@@ -1,0 +1,730 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sonora — Audio Spectrum Studio</title>
+  <meta name="description" content="Precision real-time audio spectrum analyzer, ITU-R BS.1770-4 mastering meter suite, photorealistic Hi-Fi hardware decks, and 3D acoustic environments.">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23080b10'/%3E%3Crect x='14' y='30' width='6' height='20' rx='2' fill='%2338bdf8'/%3E%3Crect x='24' y='17' width='6' height='33' rx='2' fill='%2338bdf8'/%3E%3Crect x='34' y='23' width='6' height='27' rx='2' fill='%23f59e0b'/%3E%3Crect x='44' y='34' width='6' height='16' rx='2' fill='%2310b981'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body data-ui="studio" data-theme="dark">
+  <div id="appShell" class="app-shell">
+    <!-- Top Studio Bar -->
+    <header id="topbar" class="topbar">
+      <div class="top-left">
+        <button class="brand-btn" id="btnBrand" title="Browse Visuals, Hardware Decks &amp; 3D Worlds (G)">
+          <span class="brand-glyph" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+          <span class="brand-word">Sonora</span>
+        </button>
+
+        <button class="source-pill" id="sourceStatusPill" title="Open Audio Input &amp; Capture Hub (Q)">
+          <span class="status-dot" id="statusDot"></span>
+          <span id="sourceStatusText">Select Audio Input…</span>
+          <span class="source-mini-meter" aria-hidden="true"><i id="topInputMeter"></i></span>
+          <span class="pill-caret" aria-hidden="true">▾</span>
+        </button>
+
+        <button class="action-pill system-pill" id="btnQuickSystem" title="Capture System, App, or Browser Audio">
+          <span class="ico" data-icon="desktop"></span>
+          <span id="quickSystemLabel">System Audio</span>
+        </button>
+      </div>
+
+      <div class="top-center">
+        <div class="ui-switcher" id="uiSwitcher" role="tablist" aria-label="Workspace layout">
+          <button data-ui="studio" class="active" role="tab" title="Clean Studio Stage + Input &amp; Preset Bar">Studio</button>
+          <button data-ui="console" role="tab" title="Mastering Telemetry Rail + Calibrated Stereo VU Bridge">Console</button>
+          <button data-ui="meters" role="tab" title="Full Stage + Multi-Meter Bottom Dock">Meters</button>
+          <button data-ui="minimal" role="tab" title="Distraction-Free Fullscreen Stage">Minimal</button>
+        </div>
+      </div>
+
+      <div class="top-right">
+        <button class="action-pill" id="btnOpenVisuals" title="Browse All Analyzers, Hardware Decks &amp; 3D Worlds (G)">
+          <span class="worlds-dot" id="worldsDot"></span>
+          <span>Visuals</span>
+        </button>
+
+        <button class="action-pill" id="btnStudioConsole" title="5-Band Parametric EQ &amp; Mastering Rack (E)">
+          <span>EQ &amp; DSP</span>
+        </button>
+
+        <button class="action-pill" id="btnShowMode" title="Cinema Auto-DJ: Automatically cycle visualizers every 18s (S)">
+          <span>Auto-DJ</span>
+        </button>
+
+        <button class="action-pill" id="btnSnapshot" title="Instant PNG Visual Snapshot (P)">
+          <span>Snap</span>
+        </button>
+
+        <div class="top-icons">
+          <button class="icon-btn" id="btnFreeze" data-icon="freeze" title="Freeze Spectrum Reference (X)" aria-label="Freeze spectrum"></button>
+          <button class="icon-btn" id="btnRecord" data-icon="record" title="Record 60fps WebM Clip (V)" aria-label="Record video clip"></button>
+          <button class="icon-btn" id="btnInspector" data-icon="sliders" title="Studio Settings, MIDI &amp; Snapshot (I)" aria-label="Settings"></button>
+          <button class="icon-btn" id="btnFull" data-icon="expand" title="Fullscreen (F)" aria-label="Fullscreen"></button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Console Telemetry Rail (Visible in Console Layout) -->
+    <div class="telemetry-rail" id="telemetryRail" aria-label="Mastering audio telemetry">
+      <div class="tele-cell tele-tuner" title="Real-time McLeod NSDF pitch detector">
+        <span class="tele-label">PITCH</span>
+        <div class="tuner-readout">
+          <strong id="teleNote" class="mono">—</strong>
+          <span id="teleFreq" class="mono muted">— Hz</span>
+        </div>
+        <div class="cents-track"><div class="cents-needle" id="teleCents"></div></div>
+      </div>
+      <button class="tele-cell tele-btn" id="btnTapBpm" title="Auto BPM — click to Tap Tempo">
+        <span class="tele-label">BPM</span>
+        <strong id="teleBpm" class="mono">—</strong>
+      </button>
+      <button class="tele-cell tele-btn" id="btnCycleLufs" title="ITU-R BS.1770-4 Loudness — click to cycle S / I / M / LRA · Shift+Click to reset">
+        <span class="tele-label" id="teleLufsLabel">LUFS-S</span>
+        <strong id="teleLufs" class="mono">-∞</strong>
+      </button>
+      <button class="tele-cell tele-btn" id="btnResetPeak" title="4× Oversampled True Peak — click to reset">
+        <span class="tele-label">TRUE PEAK</span>
+        <strong id="telePeak" class="mono">-∞</strong>
+      </button>
+      <div class="tele-cell" title="Dynamic Crest Factor (dB)">
+        <span class="tele-label">CREST</span>
+        <strong id="teleCrest" class="mono">0.0</strong>
+      </div>
+      <div class="tele-cell tele-phase" title="Stereo Phase Correlation (-1 to +1)">
+        <span class="tele-label">PHASE</span>
+        <div class="phase-track">
+          <div class="phase-mid"></div>
+          <div class="phase-dot" id="telePhase"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Non-Overlapping Flex Stage Row -->
+    <div id="stageRow" class="stage-row">
+      <main id="stageWrap" class="stage-wrap" aria-label="Audio visualization stage">
+        <div id="stageAM" class="stage-layer"></div>
+        <canvas id="stageCanvas" class="stage-layer hidden-layer"></canvas>
+        <div id="stageGLWrap" class="stage-layer hidden-layer"></div>
+
+        <!-- Interactive Hover Frequency Loupe -->
+        <div id="loupe" class="loupe hidden" aria-hidden="true">
+          <div class="loupe-vline"></div>
+          <div class="loupe-hline"></div>
+          <div class="loupe-badge">
+            <span id="loupeFreq" class="mono">440 Hz</span>
+            <span id="loupeNote" class="loupe-note">A4</span>
+            <span id="loupeDb" class="mono muted">-18 dB</span>
+          </div>
+        </div>
+
+        <!-- Alt+Click Pinned Reference Marker -->
+        <div id="pinMarker" class="pin-marker hidden" title="Click or Alt+Click to clear reference marker">
+          <div class="pin-vline"></div>
+          <div class="pin-hline"></div>
+          <div class="pin-tag mono" id="pinLabel">1.00 kHz · B5 · -12 dB</div>
+        </div>
+
+        <!-- Live Performance & Resource Telemetry HUD (Toggle with P) -->
+        <div id="perfHud" class="perf-hud mono hidden" role="status">
+          <span id="perfFps">60 FPS</span>
+          <span class="perf-sep">·</span>
+          <span id="perfEngine">2D Engine</span>
+          <span class="perf-sep">·</span>
+          <span id="perfGpu" class="perf-dormant">3D GPU: Dormant (0 MB)</span>
+        </div>
+
+        <!-- Recording Indicator Pill -->
+        <div id="recBadge" class="rec-badge hidden" role="status">
+          <span class="rec-dot"></span>
+          <span class="mono" id="recTimer">0:00</span>
+          <button id="btnStopRec" class="rec-stop">Stop</button>
+        </div>
+
+        <!-- Discreet Top-Right Spectrum Color Switcher (auto-shown on Spectrum presets) -->
+        <div id="spectrumColorPill" class="spec-color-pill hidden" role="group" aria-label="Spectrum color">
+          <button class="spec-swatch" data-grad="glacier" title="Glacier Cyan" style="background:linear-gradient(135deg,#38bdf8,#67e8f9)"></button>
+          <button class="spec-swatch" data-grad="emerald" title="Emerald" style="background:linear-gradient(135deg,#10b981,#6ee7b7)"></button>
+          <button class="spec-swatch" data-grad="amber" title="Amber Gold" style="background:linear-gradient(135deg,#f59e0b,#fde68a)"></button>
+          <button class="spec-swatch" data-grad="rose" title="Rose Neon" style="background:linear-gradient(135deg,#f43f5e,#f472b6)"></button>
+          <button class="spec-swatch" data-grad="violet" title="Violet" style="background:linear-gradient(135deg,#8b5cf6,#c4b5fd)"></button>
+          <button class="spec-swatch" data-grad="crimson" title="Crimson" style="background:linear-gradient(135deg,#dc2626,#fb923c)"></button>
+          <label class="spec-custom-wrap" title="Pick any custom spectrum color">
+            <input type="color" id="spectrumCustomColor" value="#38bdf8" aria-label="Custom spectrum color" />
+            <span class="spec-custom-dot"></span>
+          </label>
+          <button id="spectrumColorReset" class="spec-reset hidden" title="Reset to default preset color" aria-label="Reset spectrum color">↺</button>
+        </div>
+
+        <!-- Clean Studio Launchpad -->
+        <section id="emptyCue" class="empty-cue" aria-label="Select audio source">
+          <div class="empty-card">
+            <div class="empty-eyebrow">PRECISION SPECTRUM &amp; MASTERING STUDIO</div>
+            <h1 class="empty-title">
+              <span class="brand-glyph large" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+              <span>Sonora</span>
+            </h1>
+            <p class="empty-sub">Capture live desktop, application, or browser stream audio — or inspect local files and calibration signals across interactive visualizers, mastering meters, retro terminals, hardware decks, and 3D worlds.</p>
+            <div class="empty-actions">
+              <button class="primary-pill" id="cueSystem">
+                <span class="ico" data-icon="desktop"></span>
+                <span>Capture System Audio</span>
+              </button>
+              <button class="soft-pill" id="cueSourceHub">
+                <span class="ico" data-icon="mic"></span>
+                <span>Choose App, Tab or Input…</span>
+              </button>
+              <button class="soft-pill" id="cueFile">
+                <span class="ico" data-icon="folder"></span>
+                <span>Open Audio Files</span>
+              </button>
+              <button class="soft-pill" id="cueBrowseVisuals">
+                <span class="ico" data-icon="grid"></span>
+                <span>Browse Visuals &amp; Suites</span>
+              </button>
+              <button class="soft-pill" id="cueSynth">
+                <span class="ico" data-icon="sparkles"></span>
+                <span>Play Test Synth</span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Minimal Mode Floating Control Pill -->
+        <div id="compactBar" class="compact-bar" aria-label="Minimal stage controls">
+          <button class="icon-btn sm" id="btnCompactExpand" data-icon="expand" title="Return to Studio Layout (M)"></button>
+          <button class="icon-btn sm" id="btnCompactAudio" data-icon="desktop" title="Audio Input &amp; Capture Hub (Q)"></button>
+          <div class="compact-preset">
+            <button class="icon-btn xs" id="btnCompactPrev" data-icon="chevLeft" title="Previous visual"></button>
+            <span id="compactPresetName">Glacier</span>
+            <button class="icon-btn xs" id="btnCompactNext" data-icon="chevRight" title="Next visual"></button>
+          </div>
+          <button class="icon-btn sm" id="btnCompactPlay" data-icon="play" title="Play / Pause"></button>
+          <div class="mini-meter" title="Stereo level">
+            <div class="mini-meter-track"><div class="meter-gpu" id="compactMeterL"></div></div>
+            <div class="mini-meter-track"><div class="meter-gpu" id="compactMeterR"></div></div>
+          </div>
+        </div>
+
+        <!-- Parametric EQ & Mastering Rack (Anchored Inside Stage Above Bottom Bar) -->
+        <section id="tuningConsole" class="tuning-console hidden" aria-label="Parametric EQ and Mastering Rack">
+          <div class="tc-head">
+            <div class="tc-title-row">
+              <strong>Parametric EQ &amp; Mastering Rack</strong>
+              <span class="tc-sub mono" id="tcDspBadge">AudioWorklet · Rust SIMD128 · 4× True Peak</span>
+            </div>
+            <div class="tc-actions">
+              <div class="pill-grid" id="tcChainSnapshots" title="Recall or Shift+Click to delete custom chains"></div>
+              <button class="ghost-btn sm" id="btnSaveChainSnap" title="Save current EQ &amp; DSP chain">+ Save Chain</button>
+              <button class="dsp-btn" id="btnDBFB" title="58 Hz Resonant Sub-Bass Contour (+5.5 dB)">Bass +</button>
+              <button class="dsp-btn" id="btnDSEE" title="10.5 kHz Harmonic Air Shelf (+3.8 dB)">Air +</button>
+              <button class="dsp-btn" id="btnAutoMakeup" title="Auto-Makeup Slam: boosts signal into Limiter Ceiling so threshold drag audibly drives density &amp; punch">Slam +</button>
+              <button class="dsp-btn" id="btnTcBypass" title="Instant Master A/B Dry Compare (A)">A/B Dry</button>
+              <button class="icon-btn sm" id="btnCloseTuning" data-icon="close" aria-label="Close EQ and DSP rack"></button>
+            </div>
+          </div>
+
+          <div class="tc-grid">
+            <div class="tc-card tc-eq-card">
+              <div class="tc-card-head">
+                <span class="section-title" style="margin:0">5-Band Parametric &amp; Limiter</span>
+                <span class="mono muted" id="tcActiveBandReadout">Drag nodes: Freq × Gain · Drag red line: Limiter · Wheel: Q</span>
+              </div>
+              <canvas id="tcEqCanvas" width="460" height="124"></canvas>
+            </div>
+
+            <div class="tc-card">
+              <div class="section-title">Acoustic Space &amp; Stereo Echo</div>
+              <div class="pill-grid" id="tcSfPills" style="margin-bottom:8px"></div>
+              <div class="tc-mini-slider">
+                <span>Space Mix</span>
+                <input class="studio-range" type="range" id="tcSfMix" min="0" max="1" step="0.01" value="0.32">
+                <em class="mono" id="tcSfMixVal">32%</em>
+              </div>
+              <div class="tc-mini-slider">
+                <span>Room Size</span>
+                <input class="studio-range" type="range" id="tcRoomSize" min="0" max="1" step="0.01" value="0.5">
+                <em class="mono" id="tcRoomSizeVal">50%</em>
+              </div>
+              <div class="tc-mini-slider">
+                <span>Echo Mix</span>
+                <input class="studio-range" type="range" id="tcDelayMix" min="0" max="0.7" step="0.01" value="0">
+                <em class="mono" id="tcDelayMixVal">0%</em>
+              </div>
+              <div class="tc-mini-slider">
+                <span>Echo Time</span>
+                <input class="studio-range" type="range" id="tcDelayTime" min="0.08" max="0.95" step="0.01" value="0.34">
+                <em class="mono" id="tcDelayTimeVal">340ms</em>
+              </div>
+            </div>
+
+            <div class="tc-card">
+              <div class="section-title">Tape Harmonics, M/S Width &amp; Limiter</div>
+              <div class="tc-mini-slider">
+                <span>Tape Drive</span>
+                <input class="studio-range" type="range" id="tcTapeDrive" min="0" max="1" step="0.01" value="0">
+                <em class="mono" id="tcTapeVal">0%</em>
+              </div>
+              <div class="tc-mini-slider">
+                <span>M/S Width</span>
+                <input class="studio-range" type="range" id="tcStereoWidth" min="0" max="2" step="0.02" value="1">
+                <em class="mono" id="tcWidthVal">100%</em>
+              </div>
+              <div class="tc-mini-slider">
+                <span>Ceiling</span>
+                <input class="studio-range" type="range" id="tcCeiling" min="-36" max="0" step="0.5" value="-1.5">
+                <em class="mono" id="tcCeilingVal">-1.5dB</em>
+              </div>
+              <div class="tc-gr-row mono">
+                <span>LIMITER GR</span>
+                <div class="tc-gr-track"><div class="tc-gr-fill" id="tcGrFill"></div></div>
+                <strong id="tcGrVal">0.0 dB</strong>
+              </div>
+              <div class="tc-r128-row mono" title="ITU-R BS.1770-4 K-Weighted Loudness &amp; EBU Tech 3342 LRA">
+                <div><span>M</span><strong id="tcLufsM">-∞</strong></div>
+                <div><span>S</span><strong id="tcLufsS">-∞</strong></div>
+                <div><span>I</span><strong id="tcLufsI">-∞</strong></div>
+                <div><span>LRA</span><strong id="tcLra">0.0</strong></div>
+                <div><span>dBTP</span><strong id="tcTruePeak">-∞</strong></div>
+                <button type="button" class="tc-r128-rst" id="btnResetLoudness" title="Reset Integrated LUFS, LRA &amp; True Peak">RST</button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <!-- Docked Right Stereo VU Bridge (Visible in Console Layout) -->
+      <aside id="vuBridge" class="vu-bridge" aria-label="Stereo VU meter">
+        <div class="vu-head mono">L &nbsp; R</div>
+        <div class="vu-bars">
+          <div class="vu-col">
+            <div class="vu-fill" id="vuFillL"></div>
+            <div class="vu-peak" id="vuPeakL"></div>
+          </div>
+          <div class="vu-scale mono" aria-hidden="true">
+            <span>0</span><span>-6</span><span>-12</span><span>-24</span><span>-48</span>
+          </div>
+          <div class="vu-col">
+            <div class="vu-fill" id="vuFillR"></div>
+            <div class="vu-peak" id="vuPeakR"></div>
+          </div>
+        </div>
+      </aside>
+    </div>
+
+    <!-- Bottom Studio & Console Control Bar -->
+    <nav id="dock" class="dock" aria-label="Audio input and visual controls">
+      <div class="dock-left">
+        <div class="seg" id="segSource" role="group" aria-label="Audio input source">
+          <button data-src="system" title="Capture desktop, app, or browser tab audio">System</button>
+          <button data-src="hub" id="btnDockInputs" title="Choose specific App Window, Browser Tab, Loopback Cable, or Microphone (Q)">Inputs…</button>
+          <button data-src="file" title="Play local audio files">Files</button>
+          <button data-src="synth" title="Reference calibration signals &amp; ambient synth">Test Signal</button>
+        </div>
+      </div>
+
+      <div class="preset-nav">
+        <button class="icon-btn sm" id="btnPrevPreset" data-icon="chevLeft" title="Previous visual (←)"></button>
+        <button class="preset-chip" id="presetChip" title="Browse All Analyzers, Hardware Decks &amp; 3D Worlds (G)">
+          <span class="chip-swatch" id="chipSwatch"></span>
+          <span id="presetName">Glacier</span>
+          <span class="chip-cat" id="presetCatBadge">Spectrum</span>
+          <span class="dirty-dot" title="Modified visual settings"></span>
+        </button>
+        <button class="icon-btn sm" id="btnNextPreset" data-icon="chevRight" title="Next visual (→)"></button>
+        <button class="icon-btn sm fav-dock-btn" id="btnFavActive" title="Favorite current visual (★)" aria-label="Toggle favorite">☆</button>
+        <button class="icon-btn sm" id="btnShuffle" data-icon="shuffle" title="Randomize visual (R)"></button>
+        <button class="icon-btn sm" id="btnDrift" data-icon="drift" title="Auto-Drift visual slideshow (D)"></button>
+        <button class="dsp-btn hidden" id="btnDeckPanel" title="Show or hide physical hardware faceplate controls (H)">Faceplate</button>
+      </div>
+
+      <div class="dock-right">
+        <div id="transport" class="transport hidden">
+          <button class="icon-btn sm" id="btnPrevTrack" data-icon="prev" title="Previous track"></button>
+          <button class="icon-btn sm play-btn" id="btnPlay" data-icon="play" title="Play / Pause (Space)"></button>
+          <button class="icon-btn sm" id="btnNextTrack" data-icon="next" title="Next track"></button>
+          <div class="seek-wrap" id="seekWrap">
+            <div class="seek-track">
+              <div class="seek-fill" id="seekFill"></div>
+              <input type="range" id="seek" min="0" max="1000" value="0" aria-label="Track position">
+            </div>
+            <span id="timeReadout" class="time-readout mono">0:00</span>
+          </div>
+          <button class="dsp-btn hidden" id="btnABLoop" title="Seamless A-B Loop">A-B</button>
+        </div>
+
+        <button class="dsp-btn" id="btnMasterAB" title="Instant Master A/B Dry vs Processed Compare (A)">A/B Dry</button>
+
+        <div class="dock-meter" title="Real-time stereo level">
+          <div class="dock-meter-row"><div class="dock-meter-fill" id="dockMeterL"></div></div>
+          <div class="dock-meter-row"><div class="dock-meter-fill" id="dockMeterR"></div></div>
+        </div>
+      </div>
+    </nav>
+
+    <!-- Precision Non-Clipping Multi-Meter Dock (Visible in Meters Layout) -->
+    <section id="metersBar" class="meters-bar" aria-label="Multi-meter telemetry dock">
+      <div class="mb-cell mb-controls">
+        <div class="mb-nav-row">
+          <button class="icon-btn xs" id="mbPrev" data-icon="chevLeft" title="Previous visual"></button>
+          <button class="mb-preset-btn" id="mbPreset" title="Browse Visuals (G)">Glacier</button>
+          <button class="icon-btn xs" id="mbNext" data-icon="chevRight" title="Next visual"></button>
+        </div>
+        <button class="mb-source-btn" id="mbAudioBtn" title="Choose Audio Input or Capture System Audio (Q)">
+          <span class="status-dot" id="mbStatusDot"></span>
+          <span id="mbSourceLabel">Audio Input…</span>
+        </button>
+      </div>
+
+      <div class="mb-cell mb-panel">
+        <div class="mb-head"><span class="mb-tag mono">WAVEFORM · RGB</span></div>
+        <div class="mb-canvas-box"><canvas id="mbWave"></canvas></div>
+      </div>
+
+      <div class="mb-cell mb-panel">
+        <div class="mb-head"><span class="mb-tag mono">SPECTRUM · RTA</span></div>
+        <div class="mb-canvas-box"><canvas id="mbSpec"></canvas></div>
+      </div>
+
+      <div class="mb-cell mb-panel mb-scope">
+        <div class="mb-head"><span class="mb-tag mono">STEREO</span></div>
+        <div class="mb-canvas-box"><canvas id="mbStereo"></canvas></div>
+      </div>
+
+      <div class="mb-cell mb-readout mono">
+        <div class="mb-stat"><span class="muted">LUFS-S</span><strong id="mbLufs">-∞</strong></div>
+        <div class="mb-stat"><span class="muted">LUFS-I</span><strong id="mbLufsI">-∞</strong></div>
+        <div class="mb-stat"><span class="muted">PEAK</span><strong id="mbPeak">-∞</strong></div>
+        <div class="mb-stat"><span class="muted">PITCH</span><strong id="mbPitch">—</strong></div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Dedicated Audio Input & System Capture Hub Modal -->
+  <div id="sourceModal" class="overlay" role="dialog" aria-modal="true" aria-label="Audio Input and Capture Hub">
+    <div class="sheet source-sheet">
+      <div class="sheet-head">
+        <div>
+          <div class="eyebrow">AUDIO ROUTING &amp; LIVE LOOPBACK</div>
+          <h2>Audio Input &amp; Capture Hub</h2>
+        </div>
+        <div class="sheet-tools">
+          <label class="monitor-toggle" title="Route live captured system/mic audio to speakers (keep OFF during desktop loopback to avoid echo)">
+            <input type="checkbox" id="chkInputMonitor">
+            <span>Monitor Through Speakers</span>
+          </label>
+          <button class="ghost-btn sm hidden" id="btnStopSource">Stop Input</button>
+          <button class="icon-btn" id="btnCloseSourceModal" data-icon="close" aria-label="Close Audio Input Hub"></button>
+        </div>
+      </div>
+
+      <!-- Live Real-Time Input Signal Verification Bar -->
+      <div class="src-live-bar">
+        <div class="src-live-meta">
+          <span class="status-dot" id="srcLiveDot"></span>
+          <div>
+            <div class="src-live-title" id="srcActiveLabel">No Active Input</div>
+            <div class="src-live-sub" id="srcSilenceHint">Choose desktop audio, a browser tab, an audio interface, or a local track below.</div>
+          </div>
+        </div>
+        <div class="src-live-meters">
+          <div class="src-meter-stack">
+            <div class="src-meter-row"><span class="mono">L</span><div class="src-meter-track"><div class="src-meter-fill" id="srcMeterL"></div></div></div>
+            <div class="src-meter-row"><span class="mono">R</span><div class="src-meter-track"><div class="src-meter-fill" id="srcMeterR"></div></div></div>
+          </div>
+          <strong class="src-db-readout mono" id="srcDbReadout">-∞ dB</strong>
+        </div>
+      </div>
+
+      <!-- Diagnostic Recovery Banner (Shown Only When Audio Share Was Unchecked or Blocked) -->
+      <div id="captureIssueBanner" class="capture-alert hidden" role="alert">
+        <div class="capture-alert-text">
+          <strong id="captureIssueTitle">Audio Track Was Not Shared</strong>
+          <p id="captureIssueDesc">In the capture picker, make sure "Also share tab audio" or "Share system audio" is toggled ON before clicking Share.</p>
+        </div>
+        <button class="primary-pill sm-pill" id="btnRetryCapture">Retry Capture</button>
+      </div>
+
+      <div class="source-hub-body">
+        <!-- Section 1A: Electron Desktop Native Loopback & Window Picker -->
+        <div id="electronCaptureSec" class="hub-section hidden">
+          <div class="hub-sec-head">
+            <div>
+              <h3>Desktop &amp; Application Audio Capture</h3>
+              <p class="choice-sub">Captures crystal-clear digital WASAPI system output directly — zero virtual cables required. Pick a display or app window below, or open the native OS picker.</p>
+            </div>
+            <div class="hub-sec-actions">
+              <button class="primary-pill sm-pill" id="btnCaptureFullSystem">
+                <span class="ico" data-icon="desktop"></span>
+                <span>Capture Full System Audio</span>
+              </button>
+              <button class="ghost-btn sm" id="btnCaptureOsPicker">OS Native Picker…</button>
+              <button class="ghost-btn sm" id="btnRefreshCaptureSources">↻ Refresh Windows</button>
+            </div>
+          </div>
+          <div id="captureSourceGrid" class="capture-source-grid"></div>
+        </div>
+
+        <!-- Section 1B: Web Browser Stream & System Capture -->
+        <div id="browserCaptureSec" class="hub-section">
+          <div class="hub-sec-head">
+            <div>
+              <h3>Stream, Browser Tab &amp; Desktop Audio</h3>
+              <p class="choice-sub">Measure &amp; process Spotify Web, YouTube, SoundCloud, Twitch, or full desktop system audio directly in your browser.</p>
+            </div>
+            <div class="hub-sec-actions">
+              <label class="monitor-toggle" title="Mute original browser tab &amp; route live audio through Sonora's EQ, Acoustic Space &amp; Limiter so changes alter sound in real time">
+                <input type="checkbox" id="chkLiveProcessTab" checked>
+                <span>Live DSP on Tab Audio</span>
+              </label>
+            </div>
+          </div>
+          <div class="browser-capture-cards">
+            <button class="capture-mode-card recommended" id="btnBrowserTabAudio">
+              <div class="cm-badge">EASIEST IN BROWSER</div>
+              <div class="cm-title">Browser Tab Audio</div>
+              <div class="cm-desc">Select any playing Chrome/Edge tab (YouTube, Spotify, SoundCloud) with <strong>"Also share tab audio"</strong> enabled.</div>
+            </button>
+            <button class="capture-mode-card" id="btnBrowserScreenAudio">
+              <div class="cm-badge">FULL DESKTOP</div>
+              <div class="cm-title">Entire Screen / System Audio</div>
+              <div class="cm-desc">Capture all desktop apps on Windows or ChromeOS — switch to <strong>Entire Screen</strong> and turn ON <strong>"Share system audio"</strong>.</div>
+            </button>
+            <button class="capture-mode-card" id="btnBrowserWindowAudio">
+              <div class="cm-badge">SINGLE APP</div>
+              <div class="cm-title">Application Window</div>
+              <div class="cm-desc">Select a specific desktop application window where supported by your operating system and browser.</div>
+            </button>
+          </div>
+        </div>
+
+        <!-- Section 2: Audio Interfaces, Loopback Mixers & Microphones -->
+        <div class="hub-section">
+          <div class="hub-sec-head">
+            <div>
+              <h3>Audio Interfaces, Loopback Cables &amp; Microphones</h3>
+              <p class="choice-sub">Supports Stereo Mix, VB-Audio Cable, Voicemeeter, BlackHole, USB DACs, and studio microphones (raw uncolored DSP path).</p>
+            </div>
+            <button class="ghost-btn sm" id="btnUnlockDevices">Scan / Unlock Devices</button>
+          </div>
+          <div id="audioInputList" class="device-grid"></div>
+        </div>
+
+        <!-- Section 3: Local Audio Files & Precision Calibration Signals -->
+        <div class="hub-two-col">
+          <div class="hub-section">
+            <div class="hub-sec-head">
+              <div>
+                <h3>Local Audio Files</h3>
+                <p class="choice-sub">Drop WAV, FLAC, MP3, M4A, or OGG anywhere on the window.</p>
+              </div>
+              <button class="ghost-btn sm" id="btnAddQueue">+ Open Files</button>
+            </div>
+            <div class="ctrl-row" style="padding-top:2px">
+              <span class="choice-sub">Playback Speed</span>
+              <div class="pill-grid" id="ratePills">
+                <button class="mini-pill" data-rate="0.75">0.75×</button>
+                <button class="mini-pill active" data-rate="1">1×</button>
+                <button class="mini-pill" data-rate="1.25">1.25×</button>
+                <button class="mini-pill" data-rate="1.5">1.5×</button>
+              </div>
+            </div>
+            <div class="queue-list" id="queueList"></div>
+          </div>
+
+          <div class="hub-section">
+            <div class="hub-sec-head">
+              <div>
+                <h3>Reference Signals &amp; Synth</h3>
+                <p class="choice-sub">Built-in laboratory generators for instant meter &amp; RTA verification.</p>
+              </div>
+            </div>
+            <div class="synth-grid" id="synthList">
+              <button class="choice-card" data-synth="pink">
+                <div><div class="choice-title">Pink Noise (-3 dB/oct)</div><div class="choice-sub">Flat-RTA studio calibration</div></div>
+                <span class="mono muted">RTA</span>
+              </button>
+              <button class="choice-card" data-synth="tone1k">
+                <div><div class="choice-title">1.00 kHz Reference</div><div class="choice-sub">0 dB VU / THD level alignment</div></div>
+                <span class="mono muted">1 kHz</span>
+              </button>
+              <button class="choice-card" data-synth="tone440">
+                <div><div class="choice-title">A4 Concert Pitch</div><div class="choice-sub">Pure 440.0 Hz tuner sine</div></div>
+                <span class="mono muted">440 Hz</span>
+              </button>
+              <button class="choice-card" data-synth="sweep">
+                <div><div class="choice-title">Log Sine Sweep</div><div class="choice-sub">24 Hz – 16 kHz response sweep</div></div>
+                <span class="mono muted">SWEEP</span>
+              </button>
+              <button class="choice-card" data-synth="stereo">
+                <div><div class="choice-title">Stereo L / R Phase</div><div class="choice-sub">Alternating channel imaging check</div></div>
+                <span class="mono muted">L / R</span>
+              </button>
+              <button class="choice-card" data-synth="nocturne">
+                <div><div class="choice-title">Nocturne Synth</div><div class="choice-sub">Generative stereo chords &amp; sub</div></div>
+                <span class="mono muted">104 BPM</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Unified Visuals, Hardware Decks & 3D Worlds Browser -->
+  <div id="gallery" class="overlay" role="dialog" aria-modal="true" aria-label="Visuals, Hardware Decks and 3D Worlds">
+    <div class="sheet">
+      <div class="sheet-head">
+        <div>
+          <div class="eyebrow">PRECISION INSTRUMENTS &amp; VISUALIZERS <span class="eyebrow-count mono" id="galleryCountBadge">274 VISUALS</span></div>
+          <h2>Visuals, Hardware Decks &amp; 3D Worlds</h2>
+        </div>
+        <div class="sheet-tools">
+          <div class="pill-grid" id="engineFilterPills" title="Filter by rendering engine">
+            <button class="mini-pill active" data-eng="all">All</button>
+            <button class="mini-pill" data-eng="canvas">2D</button>
+            <button class="mini-pill" data-eng="webgl">3D</button>
+          </div>
+          <div class="search-box">
+            <span class="ico" data-icon="search"></span>
+            <input type="search" id="presetSearch" placeholder="Search 374 visuals, decks, EQs, 3D… (/)" autocomplete="off">
+            <button type="button" class="search-clear hidden" id="btnClearPresetSearch" title="Clear search" aria-label="Clear search">×</button>
+          </div>
+          <button class="ghost-btn sm" id="btnGallerySurprise" title="Pick a random visual from the current filter">Surprise Me</button>
+          <button class="ghost-btn sm" id="btnExportPresets" title="Export custom presets &amp; chains JSON">Export</button>
+          <button class="ghost-btn sm" id="btnImportPresets" title="Import presets JSON">Import</button>
+          <button class="icon-btn" id="btnCloseGallery" data-icon="close" aria-label="Close visuals browser"></button>
+        </div>
+      </div>
+
+      <div class="category-strip" id="categoryStrip" role="tablist" aria-label="Visual categories"></div>
+
+      <!-- Contextual 3D GPU Engine Bar (Shown when viewing 3D Worlds or when 3D is active) -->
+      <div id="worldsToolbar" class="worlds-banner hidden">
+        <div class="worlds-banner-text">
+          <strong id="worldsStatusTitle">3D GPU Engine Dormant (0 MB VRAM)</strong>
+          <p id="worldsStatusSub">3D environments mount WebGL on demand and release 100% of GPU memory the instant you switch back to any 2D meter or hardware deck. Drag on stage to orbit camera; double-click to reset.</p>
+        </div>
+        <div class="worlds-banner-actions">
+          <div class="pill-grid" id="glQualityPills" title="3D Render Scale">
+            <button class="mini-pill" data-q="0.65">0.65×</button>
+            <button class="mini-pill active" data-q="1">1×</button>
+            <button class="mini-pill" data-q="1.35">1.35×</button>
+          </div>
+          <button class="ghost-btn sm" id="btnToggleShaderStudio">GLSL Studio</button>
+          <button class="ghost-btn sm danger-ghost hidden" id="btnUnload3D">Unload 3D GPU</button>
+        </div>
+      </div>
+
+      <!-- Collapsible Live Custom GLSL Fragment Shader Studio -->
+      <div id="shaderStudioWrap" class="shader-studio hidden">
+        <div class="shader-studio-head">
+          <div>
+            <strong>Live Audio-Reactive GLSL Shader Studio</strong>
+            <span class="choice-sub">Supports `fft(x)`, `wave(x)`, `uBass`, `uMid`, `uHigh`, `uTime`, `uCam` &amp; Shadertoy `mainImage()`</span>
+          </div>
+          <div class="sheet-tools">
+            <button class="ghost-btn sm" id="btnLoadGlslFile">Import .glsl</button>
+            <button class="ghost-btn sm" id="btnResetGlsl">Reset Template</button>
+            <button class="primary-pill sm-pill" id="btnCompileRunGlsl">Compile &amp; Run</button>
+          </div>
+        </div>
+        <textarea id="glslEditor" class="glsl-editor mono" spellcheck="false" aria-label="Custom GLSL fragment shader source"></textarea>
+        <div id="glslStatus" class="glsl-status mono">Ready — Ctrl+Enter to compile</div>
+      </div>
+
+      <div id="galleryGrid" class="gallery-grid"></div>
+    </div>
+  </div>
+
+  <!-- Right Slide-Over Studio Settings Drawer -->
+  <aside id="drawer" class="drawer" aria-label="Studio Settings">
+    <div class="drawer-head">
+      <div>
+        <div class="eyebrow">STUDIO CONFIGURATION</div>
+        <h2 id="drawerTitle">Glacier</h2>
+      </div>
+      <button class="icon-btn" id="btnCloseDrawer" data-icon="close" aria-label="Close settings"></button>
+    </div>
+
+    <div class="drawer-tabs" id="drawerTabs" role="tablist">
+      <button data-tab="visual" class="active" role="tab">Visual</button>
+      <button data-tab="audio" role="tab">Audio &amp; MIDI</button>
+      <button data-tab="window" role="tab">System</button>
+    </div>
+
+    <div id="drawerBody" class="drawer-body">
+      <div id="tabVisual" class="tab-panel active"></div>
+      <div id="tabAudio" class="tab-panel"></div>
+      <div id="tabWindow" class="tab-panel"></div>
+    </div>
+
+    <div class="drawer-foot">
+      <button class="ghost-btn" id="btnSaveCustom">Save Preset</button>
+      <button class="ghost-btn" id="btnResetPreset">Reset Visual</button>
+    </div>
+  </aside>
+
+  <div id="scrim" class="scrim"></div>
+
+  <!-- Instant Command Palette (Ctrl+K / ⌘K) -->
+  <div id="cmdOverlay" class="overlay" role="dialog" aria-modal="true" aria-label="Command Palette">
+    <div class="cmd-sheet">
+      <div class="cmd-input-row">
+        <span class="ico" data-icon="search"></span>
+        <input type="text" id="cmdInput" placeholder="Jump to any hardware deck, analyzer, 3D world, audio source, or setting…" autocomplete="off">
+        <kbd class="mono">ESC</kbd>
+      </div>
+      <div id="cmdList" class="cmd-list"></div>
+    </div>
+  </div>
+
+  <!-- Keyboard Shortcuts Overlay -->
+  <div id="help" class="overlay" role="dialog" aria-modal="true" aria-label="Keyboard Shortcuts">
+    <div class="sheet narrow">
+      <div class="sheet-head">
+        <div>
+          <div class="eyebrow">CONTROL REFERENCE</div>
+          <h2>Keyboard &amp; Mouse Shortcuts</h2>
+        </div>
+        <button class="icon-btn" id="btnCloseHelp" data-icon="close" aria-label="Close shortcuts"></button>
+      </div>
+      <div class="keys-grid" id="keysGrid"></div>
+    </div>
+  </div>
+
+  <!-- Studio Name Dialog -->
+  <div id="nameOverlay" class="overlay" role="dialog" aria-modal="true" aria-labelledby="nameModalTitle">
+    <div class="name-sheet">
+      <div class="eyebrow">PRESET MEMORY</div>
+      <h3 id="nameModalTitle">Save Snapshot</h3>
+      <input type="text" id="nameModalInput" class="name-input" maxlength="48" autocomplete="off" spellcheck="false">
+      <div class="name-actions">
+        <button type="button" class="ghost-btn sm" id="btnNameCancel">Cancel</button>
+        <button type="button" class="primary-pill sm-pill" id="btnNameConfirm">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Drag & Drop Curtain -->
+  <div id="dropZone" class="drop-zone" aria-hidden="true">
+    <div class="drop-card">
+      <span class="ico lg" data-icon="folder"></span>
+      <h3>Drop audio or .glsl shader files</h3>
+      <p>WAV, FLAC, MP3, M4A, OGG — or drop a .glsl / .frag shader to launch in 3D</p>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <!-- Hidden File Inputs -->
+  <input type="file" id="fileInput" accept="audio/*" multiple hidden>
+  <input type="file" id="importInput" accept="application/json" hidden>
+  <input type="file" id="glslFileInput" accept=".glsl,.frag,.fs,.txt" hidden>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

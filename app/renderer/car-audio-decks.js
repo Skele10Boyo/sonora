@@ -1,0 +1,2650 @@
+import { drawSonyLogo, drawHardwareEmblem, getSurfacePattern } from './brand-emblems.js';
+import { ambientBackdrop } from './ambient-backdrop.js';
+// Sonora — Photorealistic Automotive Car Audio & Head-Unit EQ Suite
+// 18 interactive 1:1 vehicle graphic EQs, OEL/PICT video decks & vacuum tube head units.
+// Strictly zero per-frame typed-array/gradient allocations, zero ctx.shadowBlur, monotonic silence decay.
+
+import {
+  initCarVideoState,
+  resetCarVideoState,
+  handleCarVideoDrag,
+  handleCarVideoAction,
+  handleCarVideoDoubleClick,
+  handleCarVideoWheel,
+  renderCarVideoDeck,
+} from './car-video-decks.js';
+import {
+  initCarLegendState,
+  resetCarLegendState,
+  handleCarLegendDrag,
+  handleCarLegendAction,
+  handleCarLegendDoubleClick,
+  handleCarLegendWheel,
+  renderCarLegendDeck,
+} from './car-legends-decks.js';
+import {
+  initCarIconState,
+  resetCarIconState,
+  handleCarIconDrag,
+  handleCarIconAction,
+  handleCarIconDoubleClick,
+  handleCarIconWheel,
+  renderCarIconDeck,
+} from './car-icons-decks.js';
+
+const CAR_FONT_UI = '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+const CAR_FONT_MONO = '"JetBrains Mono", "SF Mono", "Cascadia Mono", ui-monospace, monospace';
+const CAR_FONT_SERIF = 'Georgia, "Times New Roman", serif';
+
+// Frequency tables matching the physical automotive hardware legends 1:1
+const CAR_XE744_FREQS = [60, 100, 180, 300, 500, 1000, 2000, 4000, 8000, 16000];
+const CAR_XE744_LABELS = ['60', '100', '180', '300', '500', '1k', '2k', '4k', '8k', '16k'];
+
+const CAR_XE8_FREQS = [50, 125, 300, 800, 2000, 4000, 12000];
+const CAR_XE8_LABELS = ['50', '125', '300', '800', '2k', '4k', '12k'];
+
+const CAR_XE90_FREQS = [50, 100, 200, 400, 800, 1500, 3000, 6000, 12000];
+const CAR_XE90_LABELS = ['50', '100', '200', '400', '800', '1.5k', '3k', '6k', '12k'];
+
+const CAR_ALP3331_FREQS = [32, 63, 125, 190, 250, 500, 1000, 2200, 4500, 9000, 18000];
+const CAR_ALP3331_LABELS = ['32', '63', '125', '190', '250', '500', '1k', '2.2k', '4.5k', '9k', '18k'];
+
+const CAR_ALP7930_FREQS = [40, 80, 160, 315, 630, 1250, 2500, 5000, 8000, 10000, 12500, 16000];
+
+const CAR_ES14_FREQS = [50, 80, 125, 200, 315, 500, 800, 1250, 2000, 3150, 5000, 8000, 12500, 17300];
+const CAR_ES14_LABELS = ['50', '80', '125', '200', '315', '500', '800', '1.25k', '2k', '3.15k', '5k', '8k', '12.5k', '17.3k'];
+
+// Precomputed EQ band curve transfer offsets mapped onto Sonora's 5-band parametric EQ
+const CAR_XE90_TO_5 = [0, 0, 1, 1, 2, 2, 3, 4, 4];
+const CAR_ALP_TO_5 = [0, 0, 1, 1, 1, 2, 2, 3, 3, 4, 4];
+const CAR_ES_TO_5 = [0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4];
+
+// Authentic 5x7 dot-matrix pixel bitmap glyph table for FL & OEL automotive panels
+const CAR_DOT_FONT = {
+  '0': [0x0e, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0e],
+  '1': [0x04, 0x0c, 0x04, 0x04, 0x04, 0x04, 0x0e],
+  '2': [0x0e, 0x11, 0x01, 0x06, 0x08, 0x10, 0x1f],
+  '3': [0x0e, 0x11, 0x01, 0x06, 0x01, 0x11, 0x0e],
+  '4': [0x02, 0x06, 0x0a, 0x12, 0x1f, 0x02, 0x02],
+  '5': [0x1f, 0x10, 0x1e, 0x01, 0x01, 0x11, 0x0e],
+  '6': [0x06, 0x08, 0x10, 0x1e, 0x11, 0x11, 0x0e],
+  '7': [0x1f, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08],
+  '8': [0x0e, 0x11, 0x11, 0x0e, 0x11, 0x11, 0x0e],
+  '9': [0x0e, 0x11, 0x11, 0x0f, 0x01, 0x02, 0x0c],
+  'A': [0x0e, 0x11, 0x11, 0x1f, 0x11, 0x11, 0x11],
+  'B': [0x1e, 0x11, 0x11, 0x1e, 0x11, 0x11, 0x1e],
+  'C': [0x0e, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0e],
+  'D': [0x1c, 0x12, 0x11, 0x11, 0x11, 0x12, 0x1c],
+  'E': [0x1f, 0x10, 0x10, 0x1e, 0x10, 0x10, 0x1f],
+  'F': [0x1f, 0x10, 0x10, 0x1e, 0x10, 0x10, 0x10],
+  'G': [0x0e, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0f],
+  'H': [0x11, 0x11, 0x11, 0x1f, 0x11, 0x11, 0x11],
+  'I': [0x0e, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0e],
+  'J': [0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0c],
+  'K': [0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11],
+  'L': [0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1f],
+  'M': [0x11, 0x1b, 0x15, 0x15, 0x11, 0x11, 0x11],
+  'N': [0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11],
+  'O': [0x0e, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0e],
+  'P': [0x1e, 0x11, 0x11, 0x1e, 0x10, 0x10, 0x10],
+  'Q': [0x0e, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0d],
+  'R': [0x1e, 0x11, 0x11, 0x1e, 0x14, 0x12, 0x11],
+  'S': [0x0f, 0x10, 0x10, 0x0e, 0x01, 0x01, 0x1e],
+  'T': [0x1f, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
+  'U': [0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0e],
+  'V': [0x11, 0x11, 0x11, 0x11, 0x11, 0x0a, 0x04],
+  'W': [0x11, 0x11, 0x11, 0x15, 0x15, 0x1b, 0x11],
+  'X': [0x11, 0x11, 0x0a, 0x04, 0x0a, 0x11, 0x11],
+  'Y': [0x11, 0x11, 0x0a, 0x04, 0x04, 0x04, 0x04],
+  'Z': [0x1f, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1f],
+  ':': [0x00, 0x04, 0x04, 0x00, 0x04, 0x04, 0x00],
+  '.': [0x00, 0x00, 0x00, 0x00, 0x00, 0x0c, 0x0c],
+  '-': [0x00, 0x00, 0x00, 0x1f, 0x00, 0x00, 0x00],
+  '/': [0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10],
+  '+': [0x00, 0x04, 0x04, 0x1f, 0x04, 0x04, 0x00],
+  ' ': [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
+};
+
+// Classic 7-segment display bitmask: a=1(top), b=2(tr), c=4(br), d=8(bot), e=16(bl), f=32(tl), g=64(mid)
+const CAR_SEG7 = {
+  '0': 63, '1': 6, '2': 91, '3': 79, '4': 102, '5': 109, '6': 125, '7': 7, '8': 127, '9': 111,
+  'A': 119, 'B': 124, 'C': 57, 'D': 94, 'E': 121, 'F': 113, 'H': 118, 'L': 56, 'O': 63,
+  'P': 115, 'R': 80, 'S': 109, 'U': 62, '-': 64, ' ': 0,
+};
+
+// OEL Jumping Dolphin 14x8 pixel art mask (rows are 14-bit bitmasks)
+const CAR_OEL_DOLPHIN = [
+  0b00001100000000,
+  0b00011110000000,
+  0b00111111100000,
+  0b01111111111001,
+  0b11111111111110,
+  0b00001111111111,
+  0b00000001110000,
+  0b00000000000000,
+];
+
+const CAR_XE744_CURVES = {
+  pops:    [2, 3, 2, 0, -1, 1, 3, 4, 3, 2],
+  rock:    [4, 3, 1, -2, -2, 0, 2, 3, 4, 4],
+  jazz:    [2, 1, 2, 3, 1, 0, 1, 2, 3, 2],
+  classic: [1, 1, 0, 0, 1, 2, 2, 1, 2, 3],
+  bgm:     [3, 2, 0, -2, -3, -2, 0, 1, 2, 2],
+};
+
+export class CarAudioDeckRenderer {
+  constructor() {
+    this._dt = 1 / 60;
+    this._time = 0;
+    this.isLight = false;
+    this.accentColor = null;
+    this.volume = 0.85;
+    this._isPlaying = false;
+    this._trackTitle = 'NO DISC';
+    this.onAction = null;
+
+    this._offX = 0;
+    this._offY = 0;
+    this._scale = 1;
+
+    this._grads = new Map();
+    this._gradDims = '';
+    this._patterns = null;
+    this._stageBdCanvas = null;
+    this._stageBdKey = '';
+
+    // Zero-allocation pre-allocated spectrum & peak buffers
+    this._spec20 = new Float32Array(20);
+    this._peak20 = new Float32Array(20);
+    this._spec16 = new Float32Array(16);
+    this._peak16 = new Float32Array(16);
+    this._spec14 = new Float32Array(14);
+    this._peak14 = new Float32Array(14);
+    this._spec12 = new Float32Array(12);
+    this._peak12 = new Float32Array(12);
+    this._spec7 = new Float32Array(7);
+    this._peak7 = new Float32Array(7);
+
+    this._binLutCache = new Map();
+    this._energy = 0;
+    this._bass = 0;
+    this._mid = 0;
+    this._high = 0;
+
+    // Interactive EQ slider states (dB in [-12, +12])
+    this._xe90Sliders = new Float32Array([2.5, -1.0, -2.5, -1.5, 2.0, 2.5, 2.0, 3.0, 1.5]);
+    this._alp3331Sliders = new Float32Array([3.0, 2.5, 1.5, 0.5, -0.5, 0.0, 1.0, 2.0, 2.5, 3.0, 2.0]);
+    this._es14Gains = new Float32Array([9.0, 8.0, 5.5, 2.0, 2.0, 0.0, -1.0, -1.0, 1.0, 2.0, 2.0, 4.0, 2.0, 3.0]);
+
+    // Tactile device states
+    this.dimmerIdx = 0;
+    this.xe744Ilm = 0;      // 0 = Classic Amber+Cobalt (image_3/4/9), 1 = Emerald-Lime+Blue (image_2), 2 = Ice Cyan
+    this.xe744Dspl = 0;     // 0 = Standard Bars + Peaks, 1 = Dual-Slope Contrast, 2 = Peak Trail
+    this.xe744SubHz = 70;   // 70Hz or 120Hz
+    this.xe744Preset = 8;   // 0..4 = P/R/J/C/B, 5..9 = 1..5
+    this.xe744SubLevel = 0.68;
+
+    this.xe8DispMode = 0;  // 0=A (Full Peaks), 1=B (Solid Bars)
+    this.xe8PresetIdx = 4; // 0..3 = 1..4, 4=POPS, 5=ROCK, 6=BGM
+    this.xe8BassSens = 0.65;
+
+    this.xe90EqOn = true;
+    this.xe90SubOn = true;
+    this.xe90FreqHz = 80;
+    this.xe90SubLevel = 0.62;
+    this.xe90FadePos = 0.52;
+    this.xe90ListPos = 0.50;
+
+    this.alp3331Defeat = false;
+    this.alp3331Sub = true;
+    this.alp3331Xover = 0.45;
+    this.alp3331SubGain = 4.5;
+    this.alp3331Fader = 0.50;
+
+    this.alp7930Loud = true;
+    this.alp7930Source = 0; // 0 = TUNER, 1 = CD, 2 = AI-NET
+    this.alp7930Preset = 2;
+
+    this.bpDso = true;
+    this.bpEq = true;
+    this.bpShuf = true;
+    this.bpRep = false;
+    this.bpSource = 0;     // CD3 / CD1 / TUNER
+
+    this.xplodAnim = 0;    // 0: Dual Wings FL, 1: OEL Boost Gauge, 2: Jumping Dolphins, 3: Horizon Wave
+
+    this.esSelectedBand = 2; // 125 Hz default (highlighted exactly like ref image_8)
+    this.esShowRta = true;
+    this.esShowCurve = true;
+
+    this.jdmOelMode = 0;   // 0: Jumping Dolphins, 1: Midnight Highway, 2: Twin Boost Gauges, 3: 3D Pillars
+    this.jdmClockMin = 734; // 12:14
+
+    // Hitbox pool
+    this.hits = Array.from({ length: 128 }, () => ({
+      x: 0, y: 0, w: 0, h: 0, action: '', param: 0, minY: 0, maxY: 0,
+    }));
+    this.hitCount = 0;
+    this.hoverIdx = -1;
+    this.dragHitIdx = -1;
+    initCarVideoState(this);
+    initCarLegendState(this);
+    initCarIconState(this);
+  }
+
+  releaseCaches() {
+    this._grads.clear();
+    this._gradDims = '';
+    this._stageBdCanvas = null;
+    this._stageBdKey = '';
+  }
+
+  reset() {
+    this._spec20.fill(0); this._peak20.fill(0);
+    this._spec16.fill(0); this._peak16.fill(0);
+    this._spec14.fill(0); this._peak14.fill(0);
+    this._spec12.fill(0); this._peak12.fill(0);
+    this._spec7.fill(0);  this._peak7.fill(0);
+    resetCarVideoState(this);
+    resetCarLegendState(this);
+    resetCarIconState(this);
+    this._energy = 0;
+    this._bass = 0;
+    this._mid = 0;
+    this._high = 0;
+    this.hitCount = 0;
+    this.hoverIdx = -1;
+    this.dragHitIdx = -1;
+  }
+
+  setAccentColor(ac) {
+    this.accentColor = ac || null;
+  }
+
+  setTheme(isLight) {
+    this.isLight = !!isLight;
+  }
+
+  _toDeckX(px) { return (px - this._offX) / (this._scale || 1); }
+  _toDeckY(py) { return (py - this._offY) / (this._scale || 1); }
+
+  _addHit(x, y, w, h, action, param = 0, minY = 0, maxY = 0) {
+    if (this.hitCount >= this.hits.length) return -1;
+    const idx = this.hitCount++;
+    const s = this.hits[idx];
+    s.x = x; s.y = y; s.w = w; s.h = h;
+    s.action = action; s.param = param;
+    s.minY = minY; s.maxY = maxY;
+    return idx;
+  }
+
+  _findHit(dx, dy) {
+    for (let i = this.hitCount - 1; i >= 0; i--) {
+      const h = this.hits[i];
+      if (dx >= h.x && dx <= h.x + h.w && dy >= h.y && dy <= h.y + h.h) return i;
+    }
+    return -1;
+  }
+
+  handlePointerMove(px, py) {
+    const dx = this._toDeckX(px);
+    const dy = this._toDeckY(py);
+    if (this.dragHitIdx >= 0 && this.dragHitIdx < this.hitCount) {
+      const h = this.hits[this.dragHitIdx];
+      const u = Math.max(0, Math.min(1, 1 - (dy - h.minY) / Math.max(1, h.maxY - h.minY)));
+      const db = Math.round(((u * 24) - 12) * 2) / 2;
+      if (h.action === 'xe90Slider') {
+        this._xe90Sliders[h.param] = db;
+        this.onAction?.('eqBand', { band: CAR_XE90_TO_5[h.param], db });
+        return true;
+      }
+      if (h.action === 'alpSlider') {
+        this._alp3331Sliders[h.param] = db;
+        this.onAction?.('eqBand', { band: CAR_ALP_TO_5[h.param], db });
+        return true;
+      }
+      if (h.action === 'esSlider') {
+        this.esSelectedBand = h.param;
+        this._es14Gains[h.param] = db;
+        this.onAction?.('eqBand', { band: CAR_ES_TO_5[h.param], db });
+        return true;
+      }
+      if (h.action === 'alp3331SubGain') {
+        this.alp3331SubGain = Math.round(((u * 30) - 15) * 2) / 2;
+        this.onAction?.('eqBand', { band: 0, db: Math.max(-12, Math.min(12, this.alp3331SubGain)) });
+        return true;
+      }
+      if (h.action === 'alp3331Fader') {
+        this.alp3331Fader = u;
+        return true;
+      }
+      if (h.action === 'alp3331Xover') {
+        const kv = Math.max(0, Math.min(1, 1 - (dy - h.y) / Math.max(1, h.h)));
+        this.alp3331Xover = kv;
+        return true;
+      }
+      if (h.action === 'xe90Sub') { this.xe90SubLevel = u; return true; }
+      if (h.action === 'xe90Fade') { this.xe90FadePos = u; return true; }
+      if (h.action === 'xe90List') { this.xe90ListPos = u; return true; }
+      if (handleCarVideoDrag(this, h, dy, u, db)) return true;
+      if (handleCarLegendDrag(this, h, dy, u, db)) return true;
+      if (handleCarIconDrag(this, h, dy, u, db)) return true;
+      if (h.action === 'volKnob') {
+        const kv = Math.max(0, Math.min(1, 1 - (dy - h.y) / Math.max(1, h.h)));
+        this.onAction?.('setVolume', kv);
+        return true;
+      }
+    }
+    this.hoverIdx = this._findHit(dx, dy);
+    return this.hoverIdx >= 0;
+  }
+
+  handlePointerDown(px, py) {
+    const dx = this._toDeckX(px);
+    const dy = this._toDeckY(py);
+    const idx = this._findHit(dx, dy);
+    if (idx < 0) return false;
+    const h = this.hits[idx];
+    this.hoverIdx = idx;
+
+    if (h.action === 'xe90Slider' || h.action === 'alpSlider' || h.action === 'esSlider'
+        || h.action === 'alp3331SubGain' || h.action === 'alp3331Fader' || h.action === 'alp3331Xover'
+        || h.action === 'xe90Sub' || h.action === 'xe90Fade' || h.action === 'xe90List' || h.action === 'volKnob'
+        || h.action === 'vrxSlider' || h.action === 'eqsKnob' || h.action === 'ivaSlider' || h.action === 'jvcSlider'
+        || h.action === 'tubeBass' || h.action === 'tubeTreble' || h.action === 'clSubVol'
+        || h.action === 'clFader' || h.action === 'eclSub' || h.action === 'nakTone'
+        || h.action === 'p99Slider' || h.action === 'alp7909Slider' || h.action === 'carrSlider'
+        || h.action === 'hudSlider' || h.action === 'blauSlider' || h.action === 'mxBass'
+        || h.action === 'mxTreb' || h.action === 'denTone'
+        || h.action === 'm88Slider' || h.action === 'a9887Slider' || h.action === 'p94Slider'
+        || h.action === 'kvtSlider' || h.action === 'drzSlider' || h.action === 'xrcSlider'
+        || h.action === 'acSlider' || h.action === 'acSweepKnob' || h.action === 'acWideKnob') {
+      this.dragHitIdx = idx;
+      this.handlePointerMove(px, py);
+      return true;
+    }
+
+    switch (h.action) {
+      case 'xe744Ilm':
+        this.xe744Ilm = (this.xe744Ilm + 1) % 3;
+        this.onAction?.('toast', `XE-744 Illumination: ${['Amber / Cobalt', 'Emerald Lime / Aqua', 'Sapphire Ice'][this.xe744Ilm]}`);
+        return true;
+      case 'xe744Dspl':
+        this.xe744Dspl = (this.xe744Dspl + 1) % 3;
+        this.onAction?.('toast', `XE-744 Display: ${['Classic Bars + Peaks', 'Contrast Split', 'Peak Hold Matrix'][this.xe744Dspl]}`);
+        return true;
+      case 'xe744SubHz':
+        this.xe744SubHz = this.xe744SubHz === 70 ? 120 : 70;
+        this.onAction?.('toast', `XE-744 Subwoofer LPF: ${this.xe744SubHz} Hz`);
+        return true;
+      case 'xe744Preset': {
+        this.xe744Preset = h.param;
+        const eqKeys = ['sonyClear', 'rock', 'jazz', 'classic', 'sub', 'flat', 'sonyClear', 'warm', 'vocal', 'sub'];
+        const mapped = ['sonyClear', 'sub', 'warm', 'vocal', 'sub', 'flat', 'sonyClear', 'warm', 'vocal', 'sub'][h.param] || 'sonyClear';
+        this.onAction?.('eqPreset', mapped);
+        this.onAction?.('toast', `XE-744 Preset ${h.param < 5 ? ['POPS', 'ROCK', 'JAZZ', 'CLASSIC', 'BGM'][h.param] : 'USER ' + (h.param - 4)}`);
+        return true;
+      }
+      case 'xe8Disp':
+        this.xe8DispMode = this.xe8DispMode === 0 ? 1 : 0;
+        this.onAction?.('toast', `XE-8MkII Display Mode ${this.xe8DispMode === 0 ? 'A (Peak)' : 'B (Contrast)'}`);
+        return true;
+      case 'xe8Preset':
+        this.xe8PresetIdx = h.param;
+        this.onAction?.('eqPreset', ['flat', 'sonyClear', 'warm', 'vocal', 'sonyClear', 'sub', 'warm'][h.param] || 'sonyClear');
+        return true;
+      case 'xe90Eq':
+        this.xe90EqOn = !this.xe90EqOn;
+        if (!this.xe90EqOn) this.onAction?.('eqPreset', 'flat');
+        this.onAction?.('toast', `XE-90MkII Equalizer: ${this.xe90EqOn ? 'ON' : 'BYPASS'}`);
+        return true;
+      case 'xe90SubBtn':
+        this.xe90SubOn = !this.xe90SubOn;
+        this.onAction?.('dbfb');
+        return true;
+      case 'xe90Freq':
+        this.xe90FreqHz = this.xe90FreqHz === 80 ? 120 : 80;
+        this.onAction?.('toast', `XE-90MkII Sub LPF: ${this.xe90FreqHz} Hz`);
+        return true;
+      case 'alpDefeat':
+        this.alp3331Defeat = !this.alp3331Defeat;
+        if (this.alp3331Defeat) this.onAction?.('eqPreset', 'flat');
+        this.onAction?.('toast', `Alpine 3331 EQ: ${this.alp3331Defeat ? 'DEFEAT' : 'ACTIVE'}`);
+        return true;
+      case 'alpSub':
+        this.alp3331Sub = !this.alp3331Sub;
+        this.onAction?.('dbfb');
+        return true;
+      case 'alpLoud':
+        this.alp7930Loud = !this.alp7930Loud;
+        this.onAction?.('dbfb');
+        return true;
+      case 'alpSrc':
+        this.alp7930Source = (this.alp7930Source + 1) % 3;
+        return true;
+      case 'bpDso':
+        this.bpDso = !this.bpDso;
+        this.onAction?.('dsee');
+        return true;
+      case 'bpEq':
+        this.bpEq = !this.bpEq;
+        this.onAction?.('eqPreset', this.bpEq ? 'sonyClear' : 'flat');
+        return true;
+      case 'xplodAnim':
+        this.xplodAnim = (this.xplodAnim + 1) % 4;
+        this.onAction?.('toast', `Sony FL Visual: ${['Dual-Wing FL', 'OEL Boost Gauges', 'Jumping Dolphins', 'Horizon Matrix'][this.xplodAnim]}`);
+        return true;
+      case 'esNudgeUp':
+      case 'esNudgeDown': {
+        const delta = h.action === 'esNudgeUp' ? 1.0 : -1.0;
+        const b = this.esSelectedBand;
+        const nv = Math.max(-12, Math.min(12, this._es14Gains[b] + delta));
+        this._es14Gains[b] = nv;
+        this.onAction?.('eqBand', { band: CAR_ES_TO_5[b], db: nv });
+        return true;
+      }
+      case 'esSave':
+        this.onAction?.('eqPreset', 'sonyClear');
+        this.onAction?.('toast', 'Mobile ES Custom EQ Curve Stored');
+        return true;
+      case 'esRta':
+        this.esShowRta = !this.esShowRta;
+        return true;
+      case 'jdmOel':
+        this.jdmOelMode = (this.jdmOelMode + 1) % 4;
+        this.onAction?.('toast', `OEL Graphic: ${['Jumping Dolphins', 'Midnight Highway', 'Twin Gauge Cluster', '3D Jump Blocks'][this.jdmOelMode]}`);
+        return true;
+      case 'dimmer':
+        this.dimmerIdx = (this.dimmerIdx + 1) % 3;
+        return true;
+      case 'volUp':
+        this.onAction?.('volStep', 0.08);
+        return true;
+      case 'volDown':
+        this.onAction?.('volStep', -0.08);
+        return true;
+      default:
+        if (handleCarVideoAction(this, h)) return true;
+        if (handleCarLegendAction(this, h)) return true;
+        if (handleCarIconAction(this, h)) return true;
+        this.onAction?.(h.action, h.param);
+        return true;
+    }
+  }
+
+  handlePointerUp() {
+    this.dragHitIdx = -1;
+  }
+
+  handleDoubleClick(px, py) {
+    const dx = this._toDeckX(px);
+    const dy = this._toDeckY(py);
+    const idx = this._findHit(dx, dy);
+    if (idx < 0) return false;
+    const h = this.hits[idx];
+    if (h.action === 'xe90Slider') {
+      this._xe90Sliders[h.param] = 0;
+      this.onAction?.('eqBand', { band: CAR_XE90_TO_5[h.param], db: 0 });
+      return true;
+    }
+    if (h.action === 'alpSlider') {
+      this._alp3331Sliders[h.param] = 0;
+      this.onAction?.('eqBand', { band: CAR_ALP_TO_5[h.param], db: 0 });
+      return true;
+    }
+    if (h.action === 'esSlider') {
+      this._es14Gains[h.param] = 0;
+      this.onAction?.('eqBand', { band: CAR_ES_TO_5[h.param], db: 0 });
+      return true;
+    }
+    if (handleCarVideoDoubleClick(this, h)) return true;
+    if (handleCarLegendDoubleClick(this, h)) return true;
+    if (handleCarIconDoubleClick(this, h)) return true;
+    return false;
+  }
+
+  handleWheel(px, py, deltaY) {
+    const dx = this._toDeckX(px);
+    const dy = this._toDeckY(py);
+    const idx = this._findHit(dx, dy);
+    if (idx < 0) return false;
+    const h = this.hits[idx];
+    const step = deltaY < 0 ? 1.0 : -1.0;
+    if (h.action === 'xe90Slider') {
+      const nv = Math.max(-12, Math.min(12, this._xe90Sliders[h.param] + step));
+      this._xe90Sliders[h.param] = nv;
+      this.onAction?.('eqBand', { band: CAR_XE90_TO_5[h.param], db: nv });
+      return true;
+    }
+    if (h.action === 'alpSlider') {
+      const nv = Math.max(-12, Math.min(12, this._alp3331Sliders[h.param] + step));
+      this._alp3331Sliders[h.param] = nv;
+      this.onAction?.('eqBand', { band: CAR_ALP_TO_5[h.param], db: nv });
+      return true;
+    }
+    if (h.action === 'esSlider') {
+      this.esSelectedBand = h.param;
+      const nv = Math.max(-12, Math.min(12, this._es14Gains[h.param] + step));
+      this._es14Gains[h.param] = nv;
+      this.onAction?.('eqBand', { band: CAR_ES_TO_5[h.param], db: nv });
+      return true;
+    }
+    if (handleCarVideoWheel(this, h, step)) return true;
+    if (handleCarLegendWheel(this, h, step)) return true;
+    if (handleCarIconWheel(this, h, step)) return true;
+    return false;
+  }
+
+  /* ---------------- Cached Automotive Material Patterns ---------------- */
+  _ensureMaterials(ctx) {
+    if (this._patterns) return this._patterns;
+    const makeDash = () => {
+      const c = document.createElement('canvas');
+      c.width = 128; c.height = 128;
+      const g = c.getContext('2d');
+      const img = g.createImageData(128, 128);
+      const d = img.data;
+      let s = 424242;
+      const rnd = () => { s = (s * 1664525 + 1013904223) >>> 0; return (s & 0xffff) / 65535; };
+      for (let y = 0; y < 128; y++) {
+        for (let x = 0; x < 128; x++) {
+          const pebble = Math.sin(x * 0.45 + Math.cos(y * 0.35) * 1.4) * Math.cos(y * 0.48) * 3.5;
+          const n = (rnd() - 0.5) * 7.5 + pebble;
+          const idx = (y * 128 + x) * 4;
+          d[idx] = Math.max(12, Math.min(54, (27 + n) | 0));
+          d[idx + 1] = Math.max(13, Math.min(56, (29 + n) | 0));
+          d[idx + 2] = Math.max(16, Math.min(62, (34 + n * 1.05) | 0));
+          d[idx + 3] = 255;
+        }
+      }
+      g.putImageData(img, 0, 0);
+      return ctx.createPattern(c, 'repeat');
+    };
+
+    const makeBrushed = (r0, g0, b0, amp, lineA) => {
+      const c = document.createElement('canvas');
+      c.width = 256; c.height = 64;
+      const g = c.getContext('2d');
+      const img = g.createImageData(256, 64);
+      const d = img.data;
+      let s = 918273;
+      const rnd = () => { s = (s * 1664525 + 1013904223) >>> 0; return (s & 0xffff) / 65535; };
+      for (let y = 0; y < 64; y++) {
+        const rb = (rnd() - 0.5) * amp;
+        let st = 0;
+        for (let x = 0; x < 256; x++) {
+          st = st * 0.9 + (rnd() - 0.5) * amp;
+          const v = rb + st;
+          const idx = (y * 256 + x) * 4;
+          d[idx] = Math.max(0, Math.min(255, (r0 + v) | 0));
+          d[idx + 1] = Math.max(0, Math.min(255, (g0 + v) | 0));
+          d[idx + 2] = Math.max(0, Math.min(255, (b0 + v * 1.05) | 0));
+          d[idx + 3] = 255;
+        }
+      }
+      g.putImageData(img, 0, 0);
+      let sb = ((lineA * 100000) | 0) ^ 0x6d2b79f5;
+      const rngB = () => { sb = (Math.imul(sb, 1664525) + 1013904223) >>> 0; return sb / 4294967296; };
+      for (let i = 0; i < 64; i++) {
+        const yy = rngB() * 64;
+        const xx = rngB() * 256;
+        const len = 30 + rngB() * 140;
+        const a = lineA * (0.25 + rngB() * 0.75);
+        g.fillStyle = i % 3 === 0 ? `rgba(0,0,0,${(a * 0.46).toFixed(4)})` : `rgba(255,255,255,${a.toFixed(4)})`;
+        g.fillRect(xx, yy, len, 0.4 + rngB() * 0.45);
+        if (xx + len > 256) g.fillRect(xx - 256, yy, len, 0.4 + rngB() * 0.45);
+      }
+      g.strokeStyle = `rgba(255,255,255,${(lineA * 0.26).toFixed(4)})`;
+      g.lineWidth = 0.5;
+      g.beginPath(); g.moveTo(42, 18); g.lineTo(74, 24); g.moveTo(182, 46); g.lineTo(208, 41); g.stroke();
+      return ctx.createPattern(c, 'repeat');
+    };
+
+    const makeTan = () => {
+      const c = document.createElement('canvas');
+      c.width = 64; c.height = 64;
+      const g = c.getContext('2d');
+      const img = g.createImageData(64, 64);
+      const d = img.data;
+      let s = 777111;
+      const rnd = () => { s = (s * 1664525 + 1013904223) >>> 0; return (s & 0xffff) / 65535; };
+      for (let y = 0; y < 64; y++) {
+        for (let x = 0; x < 64; x++) {
+          const grain = (rnd() - 0.5) * 8 + Math.sin(x * 0.35 + y * 0.25) * 3;
+          const idx = (y * 64 + x) * 4;
+          d[idx] = Math.max(120, Math.min(230, (194 + grain) | 0));
+          d[idx + 1] = Math.max(100, Math.min(210, (169 + grain) | 0));
+          d[idx + 2] = Math.max(80, Math.min(180, (134 + grain) | 0));
+          d[idx + 3] = 255;
+        }
+      }
+      g.putImageData(img, 0, 0);
+      return ctx.createPattern(c, 'repeat');
+    };
+
+    this._patterns = {
+      dash: makeDash(),
+      gunmetal: makeBrushed(44, 48, 56, 8, 0.025),
+      silver: makeBrushed(186, 193, 204, 8, 0.045),
+      black: makeBrushed(18, 20, 26, 5.5, 0.015),
+      tan: makeTan(),
+    };
+    return this._patterns;
+  }
+
+  _lgrad(ctx, key, x0, y0, x1, y1, stops) {
+    let g = this._grads.get(key);
+    if (!g) {
+      if (this._grads.size > 200) this._grads.clear();
+      g = ctx.createLinearGradient(x0, y0, x1, y1);
+      for (let i = 0; i < stops.length; i += 2) g.addColorStop(stops[i], stops[i + 1]);
+      this._grads.set(key, g);
+    }
+    return g;
+  }
+
+  _rgrad(ctx, key, x0, y0, r0, x1, y1, r1, stops) {
+    let g = this._grads.get(key);
+    if (!g) {
+      if (this._grads.size > 200) this._grads.clear();
+      g = ctx.createRadialGradient(x0, y0, r0, x1, y1, r1);
+      for (let i = 0; i < stops.length; i += 2) g.addColorStop(stops[i], stops[i + 1]);
+      this._grads.set(key, g);
+    }
+    return g;
+  }
+
+  _cgrad(ctx, key, cx, cy, startAng, stops) {
+    if (typeof ctx.createConicGradient !== 'function') return null;
+    let g = this._grads.get(key);
+    if (!g) {
+      if (this._grads.size > 200) this._grads.clear();
+      g = ctx.createConicGradient(startAng, cx, cy);
+      for (let i = 0; i < stops.length; i += 2) g.addColorStop(stops[i], stops[i + 1]);
+      this._grads.set(key, g);
+    }
+    return g;
+  }
+
+  /* ---------------- Audio Spectrum Sampling & Strict Monotonic Silence Decay ---------------- */
+  _getBinLut(freqs, nBins, sr) {
+    const key = `${freqs.length}:${nBins}:${sr}`;
+    let lut = this._binLutCache.get(key);
+    if (!lut) {
+      const nyq = (sr || 48000) * 0.5;
+      lut = new Uint16Array(freqs.length);
+      for (let i = 0; i < freqs.length; i++) {
+        lut[i] = Math.min(nBins - 1, Math.max(1, Math.round((freqs[i] / nyq) * nBins)));
+      }
+      this._binLutCache.set(key, lut);
+    }
+    return lut;
+  }
+
+  _updateSpectrumBands(data, freqs, barBuf, pkBuf, outCount = freqs.length) {
+    const silent = !data || (data.rmsLin || 0) <= 0.00012;
+    const spec = data?.specSmooth;
+    const fArr = data?.freqMain;
+    const nBins = spec ? spec.length : (fArr ? fArr.length : 1024);
+    const sr = data?.sampleRate || 48000;
+    const lut = this._getBinLut(freqs, nBins, sr);
+
+    const attA = 1 - Math.exp(-this._dt * 42);
+    const relA = 1 - Math.exp(-this._dt * 26);
+    const pkFall = 0.88 * this._dt;
+    const inv255 = 1 / 255;
+
+    for (let i = 0; i < outCount; i++) {
+      let target = 0;
+      if (!silent) {
+        const fi = freqs.length === outCount ? i : (i >> 1);
+        const b = lut[fi];
+        let peak = 0;
+        const lo = Math.max(1, b - 1), hi = Math.min(nBins - 1, b + 1);
+        for (let k = lo; k <= hi; k++) {
+          const v = spec ? spec[k] : (fArr ? fArr[k] * inv255 : 0);
+          if (v > peak) peak = v;
+        }
+        // Subtle stereo L/R offset for dual-column displays when outCount == 2 * freqs.length
+        const ch = (freqs.length !== outCount) ? ((i & 1) === 0 ? data.freqL : data.freqR) : null;
+        if (ch && ch.length > b) {
+          peak = peak * 0.45 + (ch[b] * inv255) * 0.55;
+        }
+        target = Math.pow(Math.min(1, peak * (1.24 + (fi / Math.max(1, freqs.length - 1)) * 0.72)), 0.70);
+      }
+      const prev = barBuf[i];
+      let val = silent
+        ? prev * Math.exp(-this._dt * 28)
+        : prev + (target - prev) * (target > prev ? attA : relA);
+      if (val < 0.0015) val = 0;
+      barBuf[i] = val;
+
+      let pk = silent
+        ? Math.max(val, pkBuf[i] * Math.exp(-this._dt * 26))
+        : Math.max(val, pkBuf[i] - pkFall);
+      if (pk < 0.0015) pk = 0;
+      pkBuf[i] = pk;
+    }
+  }
+
+  /* ---------------- Night Dashboard Stage Backdrop (Ultrawide Gemini Orbs + Localized DIN Shadow) ---------------- */
+  _beginCarStage(ctx, w, h, refW = 1100, refH = 350, style = 'dash') {
+    const mats = this._ensureMaterials(ctx);
+    const availW = Math.max(240, w - 34);
+    const availH = Math.max(140, h - 28);
+    const scale = Math.min(availW / refW, availH / refH, 1.56);
+    const ox = Math.round((w - refW * scale) * 0.5);
+    const oy = Math.round((h - refH * scale) * 0.5);
+
+    if (ambientBackdrop.enabled) {
+      ambientBackdrop.render(ctx, w, h, this._energy || 0, this._dt);
+
+      // Localized soft automotive console seam & drop shadow directly under DIN sleeve
+      ctx.save();
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.36)';
+      ctx.beginPath();
+      ctx.roundRect(ox - 12 * scale, oy + 8 * scale, (refW + 24) * scale, (refH + 14) * scale, 14 * scale);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.52)';
+      ctx.beginPath();
+      ctx.roundRect(ox - 6 * scale, oy + 3 * scale, (refW + 12) * scale, (refH + 6) * scale, 10 * scale);
+      ctx.fill();
+      ctx.restore();
+    } else {
+      const bdKey = `${w | 0}x${h | 0}:${refW}x${refH}:${style}`;
+      if (this._stageBdKey !== bdKey || !this._stageBdCanvas) {
+        const dpr = Math.max(1, Math.min(3, ctx.getTransform ? ctx.getTransform().a : 1));
+        const c = this._stageBdCanvas || document.createElement('canvas');
+        c.width = Math.max(1, Math.round(w * dpr));
+        c.height = Math.max(1, Math.round(h * dpr));
+        const g = c.getContext('2d');
+        g.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        const bg = g.createLinearGradient(0, 0, 0, h);
+        bg.addColorStop(0, '#0a0d12');
+        bg.addColorStop(0.5, '#07090d');
+        bg.addColorStop(1, '#030406');
+        g.fillStyle = bg;
+        g.fillRect(0, 0, w, h);
+
+        g.save();
+        g.globalAlpha = style === 'jdm' ? 0.52 : 0.36;
+        g.fillStyle = mats.dash;
+        g.fillRect(0, 0, w, h);
+        g.restore();
+
+        const spot = g.createRadialGradient(w * 0.5, h * 0.14, 18, w * 0.5, h * 0.38, Math.max(w, h) * 0.65);
+        spot.addColorStop(0, style === 'es' ? 'rgba(185, 224, 245, 0.14)' : 'rgba(255, 208, 160, 0.10)');
+        spot.addColorStop(0.55, 'rgba(60, 88, 120, 0.04)');
+        spot.addColorStop(1, 'rgba(0,0,0,0)');
+        g.fillStyle = spot;
+        g.fillRect(0, 0, w, h);
+
+        g.fillStyle = 'rgba(255,255,255,0.03)';
+        g.fillRect(0, oy - 14 * scale, w, 1.2);
+        g.fillRect(0, oy + (refH + 14) * scale, w, 1.2);
+
+        g.save();
+        g.shadowColor = 'rgba(0, 0, 0, 0.90)';
+        g.shadowBlur = 38 * scale;
+        g.shadowOffsetX = 0;
+        g.shadowOffsetY = 16 * scale;
+        g.fillStyle = '#040507';
+        g.beginPath();
+        g.roundRect(ox - 6 * scale, oy - 2 * scale, (refW + 12) * scale, (refH + 6) * scale, 10 * scale);
+        g.fill();
+        g.restore();
+
+        const vig = g.createRadialGradient(w * 0.5, h * 0.5, Math.min(w, h) * 0.25, w * 0.5, h * 0.5, Math.max(w, h) * 0.8);
+        vig.addColorStop(0, 'rgba(0,0,0,0)');
+        vig.addColorStop(1, 'rgba(0,0,0,0.72)');
+        g.fillStyle = vig;
+        g.fillRect(0, 0, w, h);
+
+        this._stageBdCanvas = c;
+        this._stageBdKey = bdKey;
+      }
+      ctx.drawImage(this._stageBdCanvas, 0, 0, w, h);
+    }
+
+    this._scale = scale;
+    this._offX = ox;
+    this._offY = oy;
+
+    ctx.save();
+    ctx.translate(ox, oy);
+    ctx.scale(scale, scale);
+    return { rx: 0, ry: 0, rw: refW, rh: refH };
+  }
+
+  _endCarStage(ctx) {
+    ctx.restore();
+  }
+
+  /* ---------------- DIN Sleeve, Beveled Faceplate & Curved Acrylic Lens ---------------- */
+  _drawDinBezel(ctx, x, y, w, h, finish = 'dash', rad = 8) {
+    const mats = this._ensureMaterials(ctx);
+    // Outer molded DIN mounting sleeve trim collar
+    ctx.fillStyle = '#06070a';
+    ctx.beginPath();
+    ctx.roundRect(x - 10, y - 8, w + 20, h + 16, rad + 4);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // Inner molded ABS or brushed chassis face
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, rad);
+    ctx.clip();
+
+    ctx.fillStyle = finish === 'gunmetal' ? mats.gunmetal
+      : finish === 'silver' ? mats.silver
+      : finish === 'piano' ? mats.black
+      : mats.dash;
+    ctx.fillRect(x, y, w, h);
+
+    const shade = this._lgrad(ctx, `dinshd:${finish}:${y}:${h}`, x, y, x, y + h, finish === 'piano'
+      ? [0, 'rgba(255,255,255,0.12)', 0.14, 'rgba(255,255,255,0.02)', 0.55, 'rgba(0,0,0,0.22)', 1, 'rgba(0,0,0,0.58)']
+      : [0, 'rgba(255,255,255,0.09)', 0.18, 'rgba(255,255,255,0.015)', 0.80, 'rgba(0,0,0,0.22)', 1, 'rgba(0,0,0,0.52)']);
+    ctx.fillStyle = shade;
+    ctx.fillRect(x, y, w, h);
+
+    // Top 45-degree diamond specular highlight + bottom lip
+    ctx.fillStyle = finish === 'piano' ? 'rgba(255,255,255,0.28)' : 'rgba(255,255,255,0.16)';
+    ctx.fillRect(x + 2, y, w - 4, 1.4);
+    ctx.fillStyle = 'rgba(0,0,0,0.75)';
+    ctx.fillRect(x + 2, y + h - 2, w - 4, 2);
+    ctx.restore();
+
+    ctx.strokeStyle = 'rgba(255,255,255,0.10)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(x + 0.5, y + 0.5, w - 1, h - 1, rad);
+    ctx.stroke();
+  }
+
+  _beginCarLens(ctx, vx, vy, vw, vh, bgCol = '#040608', rad = 6) {
+    const x = Math.round(vx), y = Math.round(vy), w = Math.round(vw), h = Math.round(vh);
+    // Deep molded bevel lip around the smoked acrylic display lens
+    ctx.fillStyle = '#040507';
+    ctx.beginPath();
+    ctx.roundRect(x - 4, y - 4, w + 8, h + 8, rad + 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, rad);
+    ctx.clip();
+
+    ctx.fillStyle = bgCol;
+    ctx.fillRect(x, y, w, h);
+
+    // Inner depth cast shadow from top bezel overhang
+    ctx.fillStyle = this._lgrad(ctx, `clensshd:${y}`, x, y, x, y + 14, [
+      0, 'rgba(0,0,0,0.75)', 1, 'rgba(0,0,0,0)',
+    ]);
+    ctx.fillRect(x, y, w, 14);
+  }
+
+  _finishCarLens(ctx, vx, vy, vw, vh, rad = 6, glareAlpha = 0.065) {
+    const x = Math.round(vx), y = Math.round(vy), w = Math.round(vw), h = Math.round(vh);
+    if (this.dimmerIdx > 0) {
+      ctx.fillStyle = this.dimmerIdx === 1 ? 'rgba(0,0,0,0.22)' : 'rgba(0,0,0,0.46)';
+      ctx.fillRect(x, y, w, h);
+    }
+
+    // Soft optical acrylic windshield reflection sheen + settled dashboard dust/micro-scuffs
+    ctx.fillStyle = this._lgrad(ctx, `clensglr2:${x}:${y}:${w}`, x, y, x + w * 0.56, y + h * 0.85, [
+      0, `rgba(255,255,255,${(glareAlpha * 0.78).toFixed(4)})`,
+      0.32, `rgba(255,255,255,${(glareAlpha * 0.24).toFixed(4)})`,
+      0.66, `rgba(255,255,255,${(glareAlpha * 0.06).toFixed(4)})`,
+      1, 'rgba(255,255,255,0)',
+    ]);
+    ctx.fillRect(x, y, w, h);
+    const dust = getSurfacePattern(ctx, 'glass-dust');
+    if (dust) {
+      ctx.globalAlpha = 0.22;
+      ctx.fillStyle = dust;
+      ctx.fillRect(x, y, w, h);
+      ctx.globalAlpha = 1;
+    }
+    ctx.restore();
+
+    ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(x + 0.5, y + 0.5, w - 1, h - 1, rad);
+    ctx.stroke();
+  }
+
+  /* ---------------- Era Optical Display Primitives (5x7 Dot-Matrix & 7-Segment) ---------------- */
+  _drawDotText(ctx, str, x, y, px = 2.6, gap = 0.8, col = '#ffffff', glowCol = null, ghostCol = 'rgba(255,255,255,0.04)') {
+    const step = px + gap;
+    const charW = step * 5 + px * 0.9;
+    const upper = String(str).toUpperCase();
+    for (let ci = 0; ci < upper.length; ci++) {
+      const ch = upper[ci];
+      const rows = CAR_DOT_FONT[ch] || CAR_DOT_FONT[' '];
+      const cx0 = x + ci * charW;
+      if (ghostCol) {
+        ctx.fillStyle = ghostCol;
+        for (let r = 0; r < 7; r++) {
+          for (let c = 0; c < 5; c++) {
+            ctx.fillRect(cx0 + c * step, y + r * step, px, px);
+          }
+        }
+      }
+      if (glowCol) {
+        ctx.fillStyle = glowCol;
+        for (let r = 0; r < 7; r++) {
+          const bits = rows[r];
+          for (let c = 0; c < 5; c++) {
+            if ((bits >> (4 - c)) & 1) {
+              ctx.fillRect(cx0 + c * step - 0.8, y + r * step - 0.8, px + 1.6, px + 1.6);
+            }
+          }
+        }
+      }
+      ctx.fillStyle = col;
+      for (let r = 0; r < 7; r++) {
+        const bits = rows[r];
+        for (let c = 0; c < 5; c++) {
+          if ((bits >> (4 - c)) & 1) {
+            ctx.fillRect(cx0 + c * step, y + r * step, px, px);
+          }
+        }
+      }
+    }
+  }
+
+  _draw7Seg(ctx, ch, x, y, w, h, col = '#fef08a', ghost = 'rgba(255,255,255,0.05)', glowCol = null, skew = -0.11) {
+    const mask = CAR_SEG7[String(ch).toUpperCase()] ?? 0;
+    const t = Math.max(2.2, Math.min(w, h) * 0.19);
+    const ht = h * 0.5;
+    const drawSeg = (on, idx) => {
+      ctx.fillStyle = on ? col : ghost;
+      if (idx === 0) ctx.fillRect(t * 0.6, 0, w - t * 1.2, t);
+      else if (idx === 1) ctx.fillRect(w - t, t * 0.6, t, ht - t * 0.9);
+      else if (idx === 2) ctx.fillRect(w - t, ht + t * 0.3, t, ht - t * 0.9);
+      else if (idx === 3) ctx.fillRect(t * 0.6, h - t, w - t * 1.2, t);
+      else if (idx === 4) ctx.fillRect(0, ht + t * 0.3, t, ht - t * 0.9);
+      else if (idx === 5) ctx.fillRect(0, t * 0.6, t, ht - t * 0.9);
+      else if (idx === 6) ctx.fillRect(t * 0.7, ht - t * 0.5, w - t * 1.4, t);
+    };
+    ctx.save();
+    ctx.translate(x, y);
+    if (skew !== 0) ctx.transform(1, 0, skew, 1, 0, 0);
+    if (glowCol) {
+      for (let s = 0; s < 7; s++) {
+        if ((mask >> s) & 1) {
+          ctx.fillStyle = glowCol;
+          if (s === 0) ctx.fillRect(t * 0.2, -1.5, w - t * 0.4, t + 3);
+          else if (s === 1) ctx.fillRect(w - t - 1.5, t * 0.4, t + 3, ht - t * 0.5);
+          else if (s === 2) ctx.fillRect(w - t - 1.5, ht, t + 3, ht - t * 0.5);
+          else if (s === 3) ctx.fillRect(t * 0.2, h - t - 1.5, w - t * 0.4, t + 3);
+          else if (s === 4) ctx.fillRect(-1.5, ht, t + 3, ht - t * 0.5);
+          else if (s === 5) ctx.fillRect(-1.5, t * 0.4, t + 3, ht - t * 0.5);
+          else if (s === 6) ctx.fillRect(t * 0.3, ht - t * 0.5 - 1.5, w - t * 0.6, t + 3);
+        }
+      }
+    }
+    for (let s = 0; s < 7; s++) drawSeg(((mask >> s) & 1) !== 0, s);
+    ctx.restore();
+  }
+
+  /* ---------------- Backlit Automotive Tactile Keys, Sliders & Rotary Encoders ---------------- */
+  _drawCarBtn(ctx, x, y, w, h, label, opts = {}) {
+    const ix = Math.round(x), iy = Math.round(y), iw = Math.round(w), ih = Math.round(h);
+    const hitIdx = opts.action ? this._addHit(ix - 2, iy - 2, iw + 4, ih + 4, opts.action, opts.param) : -1;
+    const hovered = hitIdx >= 0 && this.hoverIdx === hitIdx;
+    const rad = opts.rad ?? 3;
+
+    // Deep molded button recess well
+    ctx.fillStyle = '#050608';
+    ctx.beginPath();
+    ctx.roundRect(ix - 1.5, iy - 1.5, iw + 3, ih + 3, rad + 1);
+    ctx.fill();
+
+    // Soft-touch satin rubberized ABS keycap gradient
+    ctx.fillStyle = this._lgrad(ctx, `cbtn:${opts.greenBtn ? 'grn' : hovered ? 'h' : 'n'}:${iy}:${ih}`, ix, iy, ix, iy + ih, opts.greenBtn
+      ? (hovered ? [0, '#b9fad0', 0.45, '#68e39b', 1, '#31a862'] : [0, '#96f2ba', 0.5, '#58d489', 1, '#269454'])
+      : (hovered ? [0, '#3e4452', 0.45, '#2b303a', 1, '#1a1d24'] : [0, '#2e323c', 0.45, '#20232b', 1, '#12141a']));
+    ctx.beginPath();
+    ctx.roundRect(ix, iy, iw, ih, rad);
+    ctx.fill();
+
+    // Edge bevel highlight & bottom lip shadow
+    ctx.fillStyle = opts.greenBtn ? 'rgba(255,255,255,0.65)' : 'rgba(255,255,255,0.18)';
+    ctx.fillRect(ix + 1, iy, iw - 2, 1);
+    ctx.fillStyle = 'rgba(0,0,0,0.55)';
+    ctx.fillRect(ix + 1, iy + ih - 1, iw - 2, 1);
+
+    if (opts.litBar) {
+      ctx.fillStyle = opts.litBar;
+      ctx.fillRect(ix + 4, iy + ih - 4.5, iw - 8, 2);
+    }
+
+    if (label) {
+      const txtCol = opts.greenBtn ? '#09301a' : (opts.textCol || '#f5a96b');
+      if (opts.glowText) {
+        ctx.fillStyle = opts.glowText;
+        ctx.fillRect(ix + 3, iy + 3, iw - 6, ih - 6);
+      }
+      ctx.font = `700 ${opts.fontSize || 8.5}px ${CAR_FONT_UI}`;
+      ctx.fillStyle = txtCol;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, ix + iw * 0.5, iy + ih * 0.5 + 0.5, iw - 6);
+      ctx.textBaseline = 'alphabetic';
+    }
+  }
+
+  _drawCarSlider(ctx, x, y, w, h, valNorm, opts = {}) {
+    const ix = Math.round(x), iy = Math.round(y), iw = Math.round(w), ih = Math.round(h);
+    const padY = 12;
+    const tTop = iy + padY, tBot = iy + ih - padY;
+    const tH = tBot - tTop;
+    const cx = Math.round(ix + iw * 0.5);
+
+    const hitIdx = opts.action ? this._addHit(ix - 2, iy, iw + 4, ih, opts.action, opts.param, tTop, tBot) : -1;
+    const hovered = hitIdx >= 0 && (this.hoverIdx === hitIdx || this.dragHitIdx === hitIdx);
+
+    // Silkscreened lateral scale ticks
+    if (opts.ticks !== false) {
+      ctx.fillStyle = 'rgba(220,228,240,0.34)';
+      for (let t = 0; t <= 8; t++) {
+        const ty = Math.round(tTop + (t / 8) * tH);
+        const tw = t === 4 ? 7 : (t % 2 === 0 ? 4.5 : 2.5);
+        ctx.fillRect(cx - tw - 4.5, ty, tw, t === 4 ? 1.4 : 0.9);
+        ctx.fillRect(cx + 4.5, ty, tw, t === 4 ? 1.4 : 0.9);
+      }
+    }
+
+    // Recessed dust-shielded felt track channel
+    ctx.fillStyle = '#030406';
+    ctx.fillRect(cx - 3.5, tTop - 2, 7, tH + 4);
+    ctx.strokeStyle = hovered ? 'rgba(255,190,110,0.45)' : 'rgba(255,255,255,0.10)';
+    ctx.lineWidth = 0.8;
+    ctx.strokeRect(cx - 3.5, tTop - 2, 7, tH + 4);
+
+    // Optional live translucent RTA aura inside the mechanical slider slot
+    if (opts.slotGlow > 0.01) {
+      const gh = Math.min(tH, opts.slotGlow * tH);
+      ctx.fillStyle = opts.slotGlowCol || 'rgba(255, 118, 28, 0.34)';
+      ctx.fillRect(cx - 2.5, tBot - gh, 5, gh);
+    }
+
+    // Molded concave black slider cap with fiercely glowing internal LED bar
+    const cy = Math.round(tBot - Math.max(0, Math.min(1, valNorm)) * tH);
+    const kw = Math.min(20, iw - 2);
+    const kh = 16;
+    const kx = Math.round(cx - kw * 0.5);
+
+    ctx.fillStyle = 'rgba(0,0,0,0.68)';
+    ctx.fillRect(kx - 1, cy - 6, kw + 2, kh + 3);
+
+    ctx.fillStyle = this._lgrad(ctx, `cslid:${cy}:${hovered ? 1 : 0}`, kx, cy - 8, kx, cy + 8, [
+      0, '#3a404d', 0.22, '#22262f', 0.52, '#0d0f14', 0.82, '#252a35', 1, '#12151c',
+    ]);
+    ctx.beginPath();
+    ctx.roundRect(kx, cy - 8, kw, kh, 2);
+    ctx.fill();
+    ctx.strokeStyle = hovered ? 'rgba(255,255,255,0.45)' : 'rgba(255,255,255,0.18)';
+    ctx.lineWidth = 0.8;
+    ctx.strokeRect(kx + 0.5, cy - 7.5, kw - 1, kh - 1);
+
+    // Hot glowing internal LED light-pipe
+    const ledCol = opts.ledCol || '#ff7315';
+    const glowCol = opts.ledGlow || 'rgba(255, 115, 21, 0.42)';
+    ctx.fillStyle = glowCol;
+    ctx.fillRect(kx + 1, cy - 3.5, kw - 2, 7);
+    ctx.fillStyle = ledCol;
+    ctx.fillRect(kx + 2.5, cy - 1.5, kw - 5, 3);
+    ctx.fillStyle = 'rgba(255,255,255,0.72)';
+    ctx.fillRect(kx + 4, cy - 0.7, kw - 8, 1.3);
+  }
+
+  _drawCarKnob(ctx, cx, cy, r, normVal = 0.5, opts = {}) {
+    const ix = Math.round(cx), iy = Math.round(cy), ir = Math.round(r);
+    const hitIdx = opts.action ? this._addHit(ix - ir - 6, iy - ir - 6, (ir + 6) * 2, (ir + 6) * 2, opts.action, opts.param, iy - ir * 2, iy + ir * 2) : -1;
+    const hovered = hitIdx >= 0 && (this.hoverIdx === hitIdx || this.dragHitIdx === hitIdx);
+
+    // Optional glowing halo ring (Alpine CDA-7930 signature mint-emerald ring!)
+    if (opts.haloCol) {
+      ctx.fillStyle = opts.haloGlow || 'rgba(72, 240, 148, 0.25)';
+      ctx.beginPath(); ctx.arc(ix, iy, ir + 7.5, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = opts.haloCol;
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.arc(ix, iy, ir + 4.5, opts.haloStart ?? -Math.PI * 0.85, opts.haloEnd ?? Math.PI * 0.85);
+      ctx.stroke();
+    }
+
+    // Cast shadow + recessed collar
+    ctx.fillStyle = 'rgba(0,0,0,0.68)';
+    ctx.beginPath(); ctx.arc(ix + 2, iy + 3.5, ir + 2, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#050608';
+    ctx.beginPath(); ctx.arc(ix, iy, ir + 1.5, 0, Math.PI * 2); ctx.fill();
+
+    // Knurled rubberized outer rim
+    ctx.fillStyle = '#14171e';
+    ctx.beginPath(); ctx.arc(ix, iy, ir, 0, Math.PI * 2); ctx.fill();
+
+    const conic = this._cgrad(ctx, `cknob:${ix}:${iy}`, ix, iy, -0.7, [
+      0, '#2a2f3a', 0.2, '#434a59', 0.4, '#151820', 0.6, '#272c36', 0.8, '#3d4352', 1, '#2a2f3a',
+    ]);
+    ctx.fillStyle = conic || '#252933';
+    ctx.beginPath(); ctx.arc(ix, iy, ir - 2.5, 0, Math.PI * 2); ctx.fill();
+
+    ctx.strokeStyle = hovered ? '#4cf2ff' : 'rgba(255,255,255,0.22)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.arc(ix, iy, ir - 2.5, 0, Math.PI * 2); ctx.stroke();
+
+    // Pointer index notch
+    const ang = Math.PI * 0.75 + Math.max(0, Math.min(1, normVal)) * Math.PI * 1.5;
+    ctx.strokeStyle = opts.notchCol || '#f8fafc';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(ix + Math.cos(ang) * (ir * 0.42), iy + Math.sin(ang) * (ir * 0.42));
+    ctx.lineTo(ix + Math.cos(ang) * (ir * 0.86), iy + Math.sin(ang) * (ir * 0.86));
+    ctx.stroke();
+  }
+
+  /* ---------------- Master Router ---------------- */
+  render(ctx, w, h, mode, data, eqGains, eqFreqs, eqQs, trackTitle, volume = 0.85, dt = 0.01667, isPlaying = false) {
+    this.hitCount = 0;
+    this.volume = volume;
+    this._dt = dt > 0.0005 && dt < 0.1 ? dt : 0.01667;
+    this._time += this._dt;
+    this._isPlaying = !!isPlaying;
+    this._trackTitle = (trackTitle || 'SONORA HI-FI AUDIO').toUpperCase();
+
+    const dims = `${w}x${h}:${mode}`;
+    if (this._gradDims !== dims) {
+      this._gradDims = dims;
+      this._grads.clear();
+    }
+
+    const silent = !data || (data.rmsLin || 0) <= 0.00012;
+    if (silent) {
+      this._energy *= Math.exp(-this._dt * 28);
+      this._bass *= Math.exp(-this._dt * 28);
+      this._mid *= Math.exp(-this._dt * 28);
+      this._high *= Math.exp(-this._dt * 28);
+      if (this._energy < 0.0015) this._energy = 0;
+      if (this._bass < 0.0015) this._bass = 0;
+      if (this._mid < 0.0015) this._mid = 0;
+      if (this._high < 0.0015) this._high = 0;
+    } else {
+      const eTgt = Math.min(1, (data.rmsLin || 0) * 4.4);
+      const a = 1 - Math.exp(-this._dt * 36);
+      this._energy += (eTgt - this._energy) * a;
+      this._bass += ((data.bass || 0) - this._bass) * a;
+      this._mid += ((data.mid || 0) - this._mid) * a;
+      this._high += ((data.high || 0) - this._high) * a;
+    }
+
+    switch (mode) {
+      case 'car-sony-xe744':     this._drawSonyXE744(ctx, w, h, data); break;
+      case 'car-sony-xe8mk2':    this._drawSonyXE8Mk2(ctx, w, h, data); break;
+      case 'car-sony-xe90mk2':   this._drawSonyXE90Mk2(ctx, w, h, data); break;
+      case 'car-alpine-3331':    this._drawAlpine3331(ctx, w, h, data); break;
+      case 'car-alpine-cda7930': this._drawAlpine7930(ctx, w, h, data); break;
+      case 'car-sony-blackpanel':this._drawSonyBlackPanel(ctx, w, h, data); break;
+      case 'car-sony-xplod-m630':this._drawSonyXplodM630(ctx, w, h, data); break;
+      case 'car-sony-mobile-es': this._drawSonyMobileES(ctx, w, h, data, eqGains); break;
+      case 'car-jdm-tower':      this._drawJdmTower(ctx, w, h, data); break;
+      case 'car-pioneer-oel':
+      case 'car-kenwood-kdc':
+      case 'car-clarion-vrx':
+      case 'car-panasonic-tube':
+      case 'car-jvc-kameleon':
+      case 'car-clarion-eqs':
+      case 'car-eclipse-dsp':
+      case 'car-alpine-iva':
+      case 'car-nakamichi-cd700':
+        renderCarVideoDeck(this, ctx, w, h, mode, data, eqGains);
+        break;
+      case 'car-pioneer-p99rs':
+      case 'car-mcintosh-mx406':
+      case 'car-alpine-7909':
+      case 'car-pioneer-carrozzeria':
+      case 'car-cyber-kitt':
+      case 'car-cyber-hud':
+      case 'car-blaupunkt-bremen':
+      case 'car-denon-dct':
+        renderCarLegendDeck(this, ctx, w, h, mode, data, eqGains);
+        break;
+      case 'car-sony-cdx-m8800':
+      case 'car-alpine-cda9887':
+      case 'car-pioneer-deh-p9400mp':
+      case 'car-kenwood-kvt819':
+      case 'car-clarion-drz9255':
+      case 'car-sony-xr-c900':
+      case 'car-jdm-s2000-cluster':
+      case 'car-audiocontrol-eqs':
+        renderCarIconDeck(this, ctx, w, h, mode, data, eqGains);
+        break;
+      default:                   this._drawSonyXE744(ctx, w, h, data); break;
+    }
+  }
+
+  /* ========================================================================
+     1. SONY XE-744 SYNTHESIZED GRAPHIC EQUALIZER (Ref: image_2, image_3, image_4)
+     ======================================================================== */
+  _drawSonyXE744(ctx, w, h, data) {
+    this._updateSpectrumBands(data, CAR_XE744_FREQS, this._spec20, this._peak20, 20);
+    const { rx, ry, rw, rh } = this._beginCarStage(ctx, w, h, 1100, 368, 'dash');
+    this._drawDinBezel(ctx, rx, ry, rw, rh, 'dash', 10);
+
+    // Top-left crisp serif SONY badge + top-right model legend
+    ctx.font = `700 22px ${CAR_FONT_SERIF}`;
+    ctx.fillStyle = '#e5ebf4';
+    ctx.textAlign = 'left';
+    drawSonyLogo(ctx, rx + 36, ry + 34, 13, { finish: 'chrome' });
+
+    ctx.font = `600 10.5px ${CAR_FONT_UI}`;
+    ctx.fillStyle = '#cbd5e1';
+    ctx.textAlign = 'right';
+    ctx.fillText('SYNTHESIZED GRAPHIC EQUALIZER  XE-744', rx + rw - 118, ry + 30);
+
+    // Illumination Scheme selector: 0=Amber+Cobalt (image_3/4), 1=Emerald+Cobalt (image_2), 2=Cyan+Azure
+    const ac = this.accentColor;
+    const upperCol = ac ? ac.hex : (this.xe744Ilm === 1 ? '#b8ef42' : this.xe744Ilm === 2 ? '#58f2dc' : '#ffa72b');
+    const upperGlow = ac ? ac.rgba28 : (this.xe744Ilm === 1 ? 'rgba(184,239,66,0.22)' : this.xe744Ilm === 2 ? 'rgba(88,242,220,0.24)' : 'rgba(255,167,43,0.25)');
+    const lowerCol = this.xe744Ilm === 1 ? '#38bdf8' : this.xe744Ilm === 2 ? '#0284c7' : '#3b82f6';
+    const eqEqCol = this.xe744Ilm === 1 ? '#ffffff' : '#fef08a';
+    const btnGlowTxt = this.xe744Ilm === 1 ? '#d8e8a8' : '#ffb868';
+
+    // Left Tactile Rocker Stack: SUBW, FAD, large + / - rocker
+    this._drawCarBtn(ctx, rx + 18, ry + 54, 72, 26, 'SUBW', { textCol: btnGlowTxt, action: 'dbfb', rad: 5 });
+    this._drawCarBtn(ctx, rx + 18, ry + 96, 72, 26, 'FAD', { textCol: btnGlowTxt, action: 'xe744SubHz', rad: 5 });
+    this._drawCarBtn(ctx, rx + 18, ry + 150, 72, 66, '+', { textCol: btnGlowTxt, fontSize: 18, action: 'volUp', rad: 7 });
+    this._drawCarBtn(ctx, rx + 18, ry + 220, 72, 66, '-', { textCol: btnGlowTxt, fontSize: 20, action: 'volDown', rad: 7 });
+
+    // Right Tactile Rocker Stack: DIM, ILM, large EQ / DSPL rocker
+    this._drawCarBtn(ctx, rx + rw - 90, ry + 54, 72, 26, 'DIM', { textCol: btnGlowTxt, action: 'dimmer', rad: 5 });
+    this._drawCarBtn(ctx, rx + rw - 90, ry + 96, 72, 26, 'ILM', { textCol: btnGlowTxt, action: 'xe744Ilm', rad: 5 });
+    this._drawCarBtn(ctx, rx + rw - 90, ry + 150, 72, 66, 'EQ', { textCol: btnGlowTxt, fontSize: 12, action: 'eqPreset', param: 'sonyClear', rad: 7 });
+    this._drawCarBtn(ctx, rx + rw - 90, ry + 220, 72, 66, 'DSPL', { textCol: btnGlowTxt, fontSize: 11, action: 'xe744Dspl', rad: 7 });
+
+    // Main Smoked-Acrylic FL Display Aperture (centered between rocker columns)
+    const vx = rx + 114, vy = ry + 48, vw = rw - 228, vh = 228;
+    this._beginCarLens(ctx, vx, vy, vw, vh, '#06080b', 10);
+
+    // Bottom horizontal frequency legend strip inside glass
+    const specX = vx + 118, specW = vw - 224, specY = vy + 18, specH = vh - 56;
+    ctx.font = `600 9.5px ${CAR_FONT_MONO}`;
+    ctx.fillStyle = '#cbd5e1';
+    ctx.textAlign = 'center';
+    const bandW = specW / 10;
+    for (let b = 0; b < 10; b++) {
+      ctx.fillText(CAR_XE744_LABELS[b], specX + (b + 0.5) * bandW, vy + vh - 14);
+    }
+    ctx.textAlign = 'left';
+    ctx.fillText('Hz', specX + specW + 8, vy + vh - 14);
+
+    // Left Status Column inside glass: SUB W / FADER / SENS / [70Hz] + twin amber/green ladder
+    ctx.font = `700 10.5px ${CAR_FONT_UI}`;
+    ctx.textAlign = 'left';
+    ctx.fillStyle = this.xe744Ilm === 1 ? '#d9f99d' : '#fde047';
+    ctx.fillText('SUB W', vx + 16, vy + 32);
+    ctx.fillStyle = 'rgba(255,255,255,0.68)';
+    ctx.fillText('FADER', vx + 16, vy + 52);
+    ctx.fillText('SENS', vx + 16, vy + 72);
+
+    ctx.fillStyle = this.xe744Ilm === 1 ? '#a3e635' : '#fbbf24';
+    ctx.beginPath(); ctx.roundRect(vx + 15, vy + 82, 48, 22, 3); ctx.fill();
+    this._addHit(vx + 15, vy + 82, 48, 22, 'xe744SubHz');
+    ctx.fillStyle = '#071206';
+    ctx.font = `800 11px ${CAR_FONT_MONO}`;
+    ctx.textAlign = 'center';
+    ctx.fillText(`${this.xe744SubHz}Hz`, vx + 39, vy + 97);
+
+    // Twin left level bars matching image_2 & image_4
+    const subLvl = 0.25 + this._bass * 0.75;
+    for (let row = 0; row < 4; row++) {
+      const lit = (row / 4) < subLvl && this._bass > 0.01;
+      ctx.fillStyle = lit ? upperCol : 'rgba(255,255,255,0.08)';
+      ctx.fillRect(vx + 16, vy + 162 - row * 12, 46, 8);
+    }
+    // Thin vertical 17-segment sensitivity ladder next to left block
+    const sensSegs = 17;
+    const sensStep = specH / sensSegs;
+    const sensH = Math.max(2.5, sensStep - 2.2);
+    const sensLit = Math.round(this._energy * sensSegs);
+    for (let s = 0; s < sensSegs; s++) {
+      const sy = specY + specH - (s + 1) * sensStep;
+      const on = s < sensLit;
+      ctx.fillStyle = on ? '#e2e8f0' : 'rgba(255,255,255,0.07)';
+      ctx.fillRect(vx + 72, sy, 26, sensH);
+    }
+
+    // Center 10-Band Dual-Column Micro-Segmented Spectrum (20 columns × 17 segments)
+    const rows = 17;
+    const rowStep = specH / rows;
+    const segH = Math.max(2.6, rowStep - 2.3);
+    const colW = specW / 20;
+    const barW = Math.max(8, colW - 6);
+    const zeroRow = 7; // White 0 dB horizon row separating Cobalt lower from Amber/Lime upper
+
+    // Pass 1: Faint unlit phosphor segment matrix
+    ctx.fillStyle = 'rgba(180,210,255,0.055)';
+    for (let c = 0; c < 20; c++) {
+      const bx = specX + c * colW + (colW - barW) * 0.5;
+      for (let r = 0; r < rows; r++) {
+        ctx.fillRect(bx, specY + specH - (r + 1) * rowStep, barW, segH);
+      }
+    }
+
+    // Pass 2: Ambient phosphor glow halo behind active columns
+    ctx.fillStyle = upperGlow;
+    for (let c = 0; c < 20; c++) {
+      const val = this._spec20[c];
+      if (val <= 0.02) continue;
+      const lit = Math.round(val * rows);
+      const bx = specX + c * colW + (colW - barW) * 0.5;
+      const gh = lit * rowStep;
+      ctx.fillRect(bx - 1.5, specY + specH - gh, barW + 3, gh);
+    }
+
+    // Pass 3: Lower Cobalt Blue segments (below 0 dB equator)
+    ctx.fillStyle = lowerCol;
+    for (let c = 0; c < 20; c++) {
+      const lit = Math.round(this._spec20[c] * rows);
+      const top = Math.min(zeroRow, lit);
+      const bx = specX + c * colW + (colW - barW) * 0.5;
+      for (let r = 0; r < top; r++) {
+        ctx.fillRect(bx, specY + specH - (r + 1) * rowStep, barW, segH);
+      }
+    }
+
+    // Pass 4: Luminous White / Cream 0 dB Equator Row
+    ctx.fillStyle = eqEqCol;
+    for (let c = 0; c < 20; c++) {
+      const lit = Math.round(this._spec20[c] * rows);
+      if (lit > zeroRow || this._energy > 0.02) {
+        const bx = specX + c * colW + (colW - barW) * 0.5;
+        ctx.fillRect(bx, specY + specH - (zeroRow + 1) * rowStep, barW, segH);
+      }
+    }
+
+    // Pass 5: Upper Amber-Orange / Emerald-Lime segments + Floating Peak Caps
+    ctx.fillStyle = upperCol;
+    for (let c = 0; c < 20; c++) {
+      const lit = Math.round(this._spec20[c] * rows);
+      const pk = Math.min(rows - 1, Math.round(this._peak20[c] * rows));
+      const bx = specX + c * colW + (colW - barW) * 0.5;
+      for (let r = zeroRow + 1; r < lit; r++) {
+        ctx.fillRect(bx, specY + specH - (r + 1) * rowStep, barW, segH);
+      }
+      if (pk >= lit && this._peak20[c] > 0.025) {
+        ctx.fillRect(bx, specY + specH - (pk + 1) * rowStep, barW, segH);
+      }
+    }
+
+    // +12 / 0 / -12 right-hand scale labels & vertical calibration dots
+    const scaleX = specX + specW + 8;
+    for (let r = 0; r < rows; r++) {
+      const sy = specY + specH - (r + 0.5) * rowStep;
+      ctx.fillStyle = r === zeroRow ? '#ffffff' : 'rgba(203,213,225,0.45)';
+      ctx.fillRect(scaleX, sy - 1.2, 2.5, 2.4);
+    }
+    ctx.font = `700 8.5px ${CAR_FONT_MONO}`;
+    ctx.fillStyle = '#e2e8f0';
+    ctx.textAlign = 'left';
+    ctx.fillText('+12', scaleX + 6, specY + 10);
+    ctx.fillText('0', scaleX + 10, specY + specH - zeroRow * rowStep - 2);
+    ctx.fillText('-12', scaleX + 6, specY + specH - 2);
+
+    // Right Zone: Blue FRONT & REAR & SUB W plaques + MODE + crisp 7-segment Preset digit
+    const rzX = vx + vw - 92;
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath(); ctx.roundRect(rzX, vy + 18, 72, 24, 3); ctx.fill();
+    ctx.fillStyle = '#041222';
+    ctx.font = `800 10.5px ${CAR_FONT_UI}`;
+    ctx.textAlign = 'center';
+    ctx.fillText('FRONT', rzX + 36, vy + 34);
+
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath(); ctx.roundRect(rzX, vy + 46, 72, 42, 3); ctx.fill();
+    ctx.fillStyle = '#041222';
+    ctx.font = `800 10px ${CAR_FONT_UI}`;
+    ctx.fillText('REAR &', rzX + 36, vy + 62);
+    ctx.fillText('SUB W', rzX + 36, vy + 78);
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = `800 10.5px ${CAR_FONT_UI}`;
+    ctx.fillText('MODE', rzX + 36, vy + 108);
+
+    const modeChar = this.xe744Preset < 5 ? ['P', 'R', 'J', 'C', 'B'][this.xe744Preset] : String(this.xe744Preset - 4);
+    this._draw7Seg(ctx, modeChar, rzX + 20, vy + 118, 30, 56, this.xe744Ilm === 1 ? '#fef08a' : '#ffcf5c', 'rgba(255,255,255,0.06)', 'rgba(255,200,80,0.18)');
+
+    this._finishCarLens(ctx, vx, vy, vw, vh, 10, 0.06);
+
+    // Bottom Strip Under Lens: SENS | P R J C B | 1 2 3 4 5 | MEM pill keys with printed headers above
+    const botY = ry + 308;
+    const keys = [
+      ['', 'SENS', 'dbfb', 0],
+      ['POPS', 'P', 'xe744Preset', 0],
+      ['ROCK', 'R', 'xe744Preset', 1],
+      ['JAZZ', 'J', 'xe744Preset', 2],
+      ['CLASSIC', 'C', 'xe744Preset', 3],
+      ['BGM', 'B', 'xe744Preset', 4],
+      ['', '1', 'xe744Preset', 5],
+      ['', '2', 'xe744Preset', 6],
+      ['', '3', 'xe744Preset', 7],
+      ['', '4', 'xe744Preset', 8],
+      ['', '5', 'xe744Preset', 9],
+      ['', 'MEM', 'eqPreset', 'sonyClear'],
+    ];
+    const kx0 = rx + 126, kwSpan = rw - 252;
+    const kStep = kwSpan / 12;
+    ctx.font = `600 8px ${CAR_FONT_UI}`;
+    ctx.fillStyle = '#94a3b8';
+    ctx.textAlign = 'center';
+    // USER PRESET bracket above keys 1..5
+    const uX0 = kx0 + 6 * kStep + 4, uX1 = kx0 + 11 * kStep - 4;
+    ctx.fillRect(uX0, botY - 12, 34, 1);
+    ctx.fillRect(uX1 - 34, botY - 12, 34, 1);
+    ctx.fillText('USER PRESET', (uX0 + uX1) * 0.5, botY - 9);
+
+    for (let i = 0; i < keys.length; i++) {
+      const [topLbl, capLbl, act, prm] = keys[i];
+      const kx = kx0 + i * kStep + (kStep - 42) * 0.5;
+      if (topLbl) {
+        ctx.fillStyle = '#cbd5e1';
+        ctx.fillText(topLbl, kx + 21, botY - 9);
+      }
+      const activeKey = (act === 'xe744Preset' && this.xe744Preset === prm);
+      this._drawCarBtn(ctx, kx, botY, 42, 22, capLbl, {
+        textCol: activeKey ? '#ffffff' : btnGlowTxt,
+        litBar: activeKey ? upperCol : null,
+        fontSize: 8.5,
+        action: act,
+        param: prm,
+        rad: 4,
+      });
+    }
+
+    this._endCarStage(ctx);
+  }
+
+  /* ========================================================================
+     2. SONY XE-8MkII STEREO GRAPHIC EQUALIZER (Ref: image.png top & image_6.png)
+     ======================================================================== */
+  _drawSonyXE8Mk2(ctx, w, h, data) {
+    this._updateSpectrumBands(data, CAR_XE8_FREQS, this._spec7, this._peak7, 7);
+    const { rx, ry, rw, rh } = this._beginCarStage(ctx, w, h, 1100, 310, 'dash');
+    this._drawDinBezel(ctx, rx, ry, rw, rh, 'gunmetal', 6);
+
+    // Classic horizontal molding grooves across outer frame
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.fillRect(rx + 6, ry + 20, rw - 12, 1.5);
+    ctx.fillRect(rx + 6, ry + rh - 22, rw - 12, 1.5);
+
+    const ac = this.accentColor;
+    const warmTxt = '#f4b072';
+
+    // Left Rocker Pair: SONY / BASS SENS + FADER R/F
+    this._drawCarBtn(ctx, rx + 18, ry + 34, 146, 98, '', { action: 'dbfb', rad: 4 });
+    ctx.font = `700 26px ${CAR_FONT_SERIF}`;
+    ctx.fillStyle = '#e5ebf5'; ctx.textAlign = 'center';
+    drawSonyLogo(ctx, rx + 91, ry + 76, 12, { finish: 'titanium', align: 'center' });
+    ctx.font = `600 13px ${CAR_FONT_UI}`;
+    ctx.fillStyle = warmTxt;
+    ctx.fillText('BASS SENS', rx + 91, ry + 114);
+
+    this._drawCarBtn(ctx, rx + 18, ry + 144, 146, 130, '', { action: 'xe8Disp', rad: 4 });
+    ctx.font = `600 13px ${CAR_FONT_UI}`;
+    ctx.fillStyle = warmTxt;
+    ctx.fillText('FADER', rx + 91, ry + 182);
+    ctx.fillText('R                 F', rx + 91, ry + 246);
+
+    // Right Rocker Pair: DISPLAY A/B + LEVEL -/+
+    this._drawCarBtn(ctx, rx + rw - 164, ry + 34, 146, 98, '', { action: 'xe8Disp', rad: 4 });
+    ctx.font = `600 13px ${CAR_FONT_UI}`;
+    ctx.fillStyle = warmTxt; ctx.textAlign = 'center';
+    ctx.fillText('DISPLAY', rx + rw - 91, ry + 74);
+    ctx.fillText('A                 B', rx + rw - 91, ry + 114);
+
+    this._drawCarBtn(ctx, rx + rw - 164, ry + 144, 146, 130, '', { action: 'volUp', rad: 4 });
+    ctx.font = `600 13px ${CAR_FONT_UI}`;
+    ctx.fillStyle = warmTxt;
+    ctx.fillText('LEVEL', rx + rw - 91, ry + 182);
+    ctx.fillText('-                 +', rx + rw - 91, ry + 246);
+
+    // Center Recessed Glass Aperture (between rockers)
+    const vx = rx + 182, vy = ry + 34, vw = rw - 364, vh = 202;
+    this._beginCarLens(ctx, vx, vy, vw, vh, '#06090e', 6);
+
+    // Top inner bezel header legends inside display
+    ctx.font = `700 9.5px ${CAR_FONT_UI}`;
+    ctx.fillStyle = '#cbd5e1';
+    ctx.textAlign = 'right';
+    ctx.fillText('STEREO GRAPHIC EQUALIZER  XE-8MkII', vx + vw - 14, vy + 18);
+    ctx.textAlign = 'left';
+    ctx.fillText('BASS  FADER', vx + 14, vy + 18);
+
+    // Top frequency scale headers matching 50, 125, 300, 800, 2k, 4k, 12k
+    const specX = vx + 98, specW = vw - 196, specY = vy + 46, specH = vh - 76;
+    const colW = specW / 7;
+    ctx.font = `700 10px ${CAR_FONT_MONO}`;
+    ctx.fillStyle = '#e2e8f0';
+    ctx.textAlign = 'center';
+    for (let i = 0; i < 7; i++) {
+      ctx.fillText(CAR_XE8_LABELS[i], specX + (i + 0.5) * colW, vy + 36);
+    }
+
+    // Left vertical BASS FADER indicator stack (`120` box + F..R bars)
+    ctx.fillStyle = '#ff6d28';
+    ctx.fillRect(vx + 38, specY + 6, 26, 22);
+    ctx.fillStyle = '#07090e';
+    ctx.font = `800 9.5px ${CAR_FONT_MONO}`;
+    ctx.fillText('120', vx + 51, specY + 21);
+
+    const bassBars = Math.round(this._bass * 9);
+    for (let r = 0; r < 9; r++) {
+      const sy = specY + 34 + (8 - r) * 10;
+      const on = r < bassBars;
+      ctx.fillStyle = on ? (r >= 6 ? '#ff4d28' : '#ffb838') : 'rgba(255,140,60,0.12)';
+      ctx.fillRect(vx + 36, sy, 14, 7);
+      ctx.fillRect(vx + 53, sy, 14, 7);
+    }
+    ctx.font = `700 9px ${CAR_FONT_MONO}`;
+    ctx.fillStyle = '#f87171';
+    ctx.fillText('F', vx + 26, specY + 42);
+    ctx.fillText('R', vx + 26, specY + specH - 4);
+
+    // Center 7 Wide Bold Horizontal-Segmented Columns (Cobalt Bottom -> Pure White Mid -> Vermilion/Amber Upper!)
+    const segRows = 12;
+    const stepY = specH / segRows;
+    const segH = Math.max(4, stepY - 3.2);
+    const barW = Math.max(26, colW * 0.64);
+    const zeroIdx = 5;
+    const upperCol = ac ? ac.hex : '#ef5324';
+    const midCol = '#f8fafc';
+    const lowerCol = '#2c6cf0';
+
+    // Dim unlit segments
+    ctx.fillStyle = 'rgba(200,220,255,0.06)';
+    for (let b = 0; b < 7; b++) {
+      const bx = specX + b * colW + (colW - barW) * 0.5;
+      for (let s = 0; s < segRows; s++) {
+        ctx.fillRect(bx, specY + specH - (s + 1) * stepY, barW, segH);
+      }
+    }
+
+    for (let b = 0; b < 7; b++) {
+      const val = this._spec7[b];
+      const lit = Math.round(val * segRows);
+      const pk = Math.min(segRows - 1, Math.round(this._peak7[b] * segRows));
+      const bx = specX + b * colW + (colW - barW) * 0.5;
+      for (let s = 0; s < lit; s++) {
+        ctx.fillStyle = s < zeroIdx ? lowerCol : (s === zeroIdx ? midCol : upperCol);
+        ctx.fillRect(bx, specY + specH - (s + 1) * stepY, barW, segH);
+      }
+      if (this.xe8DispMode === 0 && pk >= lit && this._peak7[b] > 0.025) {
+        ctx.fillStyle = pk < zeroIdx ? lowerCol : (pk === zeroIdx ? midCol : '#ff9838');
+        ctx.fillRect(bx, specY + specH - (pk + 1) * stepY, barW, segH);
+      }
+    }
+
+    // Right status badges inside glass (POPS, ROCK, BGM, 1234)
+    const rxCol = specX + specW + 18;
+    const rxLabels = ['POPS', 'ROCK', 'BGM', '1234'];
+    ctx.font = `800 11.5px ${CAR_FONT_MONO}`;
+    ctx.textAlign = 'left';
+    for (let i = 0; i < rxLabels.length; i++) {
+      const ly = specY + 18 + i * 26;
+      const on = (i === 0 && this.xe8PresetIdx === 4) || (i === 1 && this.xe8PresetIdx === 5) || (i === 2 && this.xe8PresetIdx === 6) || (i === 3 && this.xe8PresetIdx < 4);
+      ctx.fillStyle = i === 3 ? '#ff5432' : '#fbbf24';
+      if (on) {
+        ctx.fillRect(rxCol - 12, ly - 9, 7, 7);
+      }
+      ctx.fillStyle = on ? (i === 3 ? '#ff6438' : '#fef08a') : 'rgba(255,215,120,0.38)';
+      ctx.fillText(rxLabels[i], rxCol, ly);
+    }
+
+    this._finishCarLens(ctx, vx, vy, vw, vh, 6, 0.07);
+
+    // Signature bottom translucent peach-amber flush keys below the lens
+    const kLabels = ['EQ', '1', '2', '3', '4', 'POPS', 'ROCK', 'BGM', 'MEMORY'];
+    const kTop = vy + vh + 8;
+    const kw = (vw - 8 * 4) / 9;
+    for (let i = 0; i < kLabels.length; i++) {
+      const kx = vx + i * (kw + 4);
+      const isAct = (i >= 1 && i <= 7) && ((i - 1) === this.xe8PresetIdx);
+      // Warm luminous peach-amber key tab matching ref image_6!
+      ctx.fillStyle = isAct ? '#ffe4c8' : '#e6bda0';
+      ctx.beginPath(); ctx.roundRect(kx, kTop, kw, 16, 2); ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.45)'; ctx.fillRect(kx + 2, kTop + 1, kw - 4, 3);
+      this._addHit(kx, kTop - 4, kw, 28, i === 0 || i === 8 ? 'eqPreset' : 'xe8Preset', i === 0 || i === 8 ? 'sonyClear' : i - 1);
+      ctx.font = `700 8px ${CAR_FONT_UI}`;
+      ctx.fillStyle = '#cbd5e1';
+      ctx.textAlign = 'center';
+      ctx.fillText(kLabels[i], kx + kw * 0.5, kTop + 28);
+    }
+
+    this._endCarStage(ctx);
+  }
+
+  /* ========================================================================
+     3. SONY XE-90MkII 9-BAND ILLUMINATED SLIDER EQ (Ref: image.png #2 & image_7)
+     ======================================================================== */
+  _drawSonyXE90Mk2(ctx, w, h, data) {
+    this._updateSpectrumBands(data, CAR_XE90_FREQS, this._spec12, this._peak12, 9);
+    const { rx, ry, rw, rh } = this._beginCarStage(ctx, w, h, 1100, 310, 'dash');
+    this._drawDinBezel(ctx, rx, ry, rw, rh, 'black', 6);
+
+    const warmOrange = '#f48c42';
+    // Left tactile switch column: SONY serif button + EQUALIZER OFF / ON
+    this._drawCarBtn(ctx, rx + 18, ry + 32, 138, 94, '', { rad: 4 });
+    ctx.font = `700 26px ${CAR_FONT_SERIF}`;
+    ctx.fillStyle = '#e5ebf4'; ctx.textAlign = 'center';
+    drawSonyLogo(ctx, rx + 87, ry + 86, 12, { finish: 'titanium', align: 'center' });
+
+    this._drawCarBtn(ctx, rx + 18, ry + 138, 138, 136, '', { action: 'xe90Eq', rad: 4 });
+    ctx.font = `700 12px ${CAR_FONT_UI}`;
+    ctx.fillStyle = warmOrange; ctx.textAlign = 'center';
+    ctx.fillText('EQUALIZER', rx + 87, ry + 182);
+    ctx.font = `700 13px ${CAR_FONT_UI}`;
+    ctx.fillStyle = !this.xe90EqOn ? '#ffe4c4' : 'rgba(244,140,66,0.45)';
+    ctx.fillText('OFF', rx + 50, ry + 240);
+    ctx.fillStyle = this.xe90EqOn ? '#ffe4c4' : 'rgba(244,140,66,0.45)';
+    ctx.fillText('ON', rx + 124, ry + 240);
+
+    // Right tactile switch column: SUB WOOFER OFF / ON + FREQUENCY 80 / 120
+    this._drawCarBtn(ctx, rx + rw - 156, ry + 32, 138, 94, '', { action: 'xe90SubBtn', rad: 4 });
+    ctx.font = `700 11.5px ${CAR_FONT_UI}`;
+    ctx.fillStyle = warmOrange; ctx.textAlign = 'center';
+    ctx.fillText('SUB WOOFER', rx + rw - 87, ry + 64);
+    ctx.font = `700 13px ${CAR_FONT_UI}`;
+    ctx.fillStyle = !this.xe90SubOn ? '#ffe4c4' : 'rgba(244,140,66,0.45)';
+    ctx.fillText('OFF', rx + rw - 122, ry + 104);
+    ctx.fillStyle = this.xe90SubOn ? '#ffe4c4' : 'rgba(244,140,66,0.45)';
+    ctx.fillText('ON', rx + rw - 52, ry + 104);
+
+    this._drawCarBtn(ctx, rx + rw - 156, ry + 138, 138, 136, '', { action: 'xe90Freq', rad: 4 });
+    ctx.font = `700 12px ${CAR_FONT_UI}`;
+    ctx.fillStyle = warmOrange; ctx.textAlign = 'center';
+    ctx.fillText('FREQUENCY', rx + rw - 87, ry + 182);
+    ctx.font = `700 13px ${CAR_FONT_UI}`;
+    ctx.fillStyle = this.xe90FreqHz === 80 ? '#ffe4c4' : 'rgba(244,140,66,0.45)';
+    ctx.fillText('80', rx + rw - 122, ry + 240);
+    ctx.fillStyle = this.xe90FreqHz === 120 ? '#ffe4c4' : 'rgba(244,140,66,0.45)';
+    ctx.fillText('120', rx + rw - 52, ry + 240);
+
+    // Center Dark Recessed Satin Mechanical Slider Bay
+    const bx = rx + 172, by = ry + 28, bw = rw - 344, bh = 250;
+    ctx.fillStyle = '#07090d';
+    ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, 5); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.12)'; ctx.lineWidth = 1; ctx.stroke();
+
+    ctx.font = `600 9.5px ${CAR_FONT_UI}`;
+    ctx.fillStyle = '#94a3b8'; ctx.textAlign = 'right';
+    ctx.fillText('STEREO GRAPHIC EQUALIZER  XE-90MkII', bx + bw - 14, by + 16);
+
+    // Far-left FREQ 80Hz / 120Hz status indicator stack
+    ctx.font = `800 11px ${CAR_FONT_UI}`;
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#f97316';
+    ctx.fillText('FREQ', bx + 16, by + 44);
+    ctx.fillStyle = this.xe90FreqHz === 80 ? '#d9f99d' : 'rgba(217,249,157,0.32)';
+    ctx.fillText('80Hz', bx + 16, by + 106);
+    ctx.fillStyle = this.xe90FreqHz === 120 ? '#d9f99d' : 'rgba(217,249,157,0.32)';
+    ctx.fillText('120Hz', bx + 16, by + 174);
+
+    // Left 2 Emerald-Green Mechanical Sliders (EQ & SUB WOOFER)
+    const slTop = by + 32, slH = 186;
+    this._drawCarSlider(ctx, bx + 68, slTop, 36, slH, 0.50, {
+      ledCol: '#58f242', ledGlow: 'rgba(88,242,66,0.35)', action: 'xe90Eq', ticks: false,
+    });
+    this._drawCarSlider(ctx, bx + 112, slTop, 36, slH, this.xe90SubLevel, {
+      ledCol: '#58f242', ledGlow: 'rgba(88,242,66,0.35)', action: 'xe90Sub', slotGlow: this._bass * 0.7, slotGlowCol: 'rgba(88,242,66,0.22)',
+    });
+    ctx.font = `700 8.5px ${CAR_FONT_MONO}`;
+    ctx.fillStyle = '#cbd5e1'; ctx.textAlign = 'center';
+    ctx.fillText('EQ', bx + 86, by + bh - 12);
+    ctx.fillText('SUB WOOFER', bx + 130, by + bh - 12);
+
+    // 9 Central Illuminated Orange-Amber Mechanical Graphic EQ Sliders
+    const midStart = bx + 164;
+    const midSpan = bw - 284;
+    const colW = midSpan / 9;
+    for (let i = 0; i < 9; i++) {
+      const sx = midStart + i * colW;
+      const db = this._xe90Sliders[i];
+      const norm = (db + 12) / 24;
+      this._drawCarSlider(ctx, sx, slTop, colW, slH, norm, {
+        ledCol: '#ff7d1c',
+        ledGlow: 'rgba(255,125,28,0.45)',
+        action: 'xe90Slider',
+        param: i,
+        slotGlow: this._spec12[i],
+        slotGlowCol: 'rgba(255, 130, 32, 0.36)',
+      });
+      ctx.font = `700 9px ${CAR_FONT_MONO}`;
+      ctx.fillStyle = '#e2e8f0';
+      ctx.textAlign = 'center';
+      ctx.fillText(CAR_XE90_LABELS[i], sx + colW * 0.5, by + bh - 12);
+    }
+
+    // Right 2 Emerald-Green Mechanical Sliders (FAD & LISTENING P)
+    this._drawCarSlider(ctx, bx + bw - 102, slTop, 38, slH, this.xe90FadePos, {
+      ledCol: '#58f242', ledGlow: 'rgba(88,242,66,0.35)', action: 'xe90Fade',
+    });
+    this._drawCarSlider(ctx, bx + bw - 56, slTop, 38, slH, this.xe90ListPos, {
+      ledCol: '#58f242', ledGlow: 'rgba(88,242,66,0.35)', action: 'xe90List',
+    });
+    ctx.font = `700 8px ${CAR_FONT_MONO}`;
+    ctx.fillStyle = '#cbd5e1'; ctx.textAlign = 'center';
+    ctx.fillText('FAD', bx + bw - 83, by + bh - 12);
+    ctx.fillText('LISTENING P', bx + bw - 37, by + bh - 12);
+
+    this._endCarStage(ctx);
+  }
+
+  /* ========================================================================
+     4. ALPINE 3331 11-BAND GRAPHIC EQ + CROSSOVER (Ref: image.png #3)
+     ======================================================================== */
+  _drawAlpine3331(ctx, w, h, data) {
+    this._updateSpectrumBands(data, CAR_ALP3331_FREQS, this._spec12, this._peak12, 11);
+    const { rx, ry, rw, rh } = this._beginCarStage(ctx, w, h, 1100, 308, 'dash');
+    this._drawDinBezel(ctx, rx, ry, rw, rh, 'gunmetal', 6);
+
+    const mintLed = '#4ef288';
+    const mintGlow = 'rgba(78, 242, 136, 0.38)';
+
+    // Far-left Alpine Crossover section: knurled rotary knob (80Hz) + model 3331 + twin glowing mint square buttons
+    ctx.font = `700 9px ${CAR_FONT_UI}`;
+    ctx.fillStyle = '#cbd5e1'; ctx.textAlign = 'center';
+    ctx.fillText('CROSSOVER', rx + 76, ry + 32);
+    ctx.font = `700 9px ${CAR_FONT_MONO}`;
+    ctx.fillText(`${Math.round(50 + this.alp3331Xover * 90)}Hz`, rx + 76, ry + 56);
+
+    this._drawCarKnob(ctx, rx + 76, ry + 132, 42, this.alp3331Xover, { action: 'alp3331Xover' });
+
+    ctx.font = `700 10px ${CAR_FONT_MONO}`;
+    ctx.fillStyle = '#94a3b8'; ctx.textAlign = 'left';
+    ctx.fillText('3331', rx + 72, ry + 266);
+
+    // Twin signature glowing translucent mint-green Alpine square pushbuttons
+    this._drawCarBtn(ctx, rx + 144, ry + 80, 34, 34, '', { greenBtn: true, action: 'alpDefeat', rad: 3 });
+    ctx.font = `700 7.5px ${CAR_FONT_UI}`;
+    ctx.fillStyle = '#e2e8f0'; ctx.textAlign = 'center';
+    ctx.fillText('DEFEAT', rx + 161, ry + 128);
+    ctx.fillText('EQ', rx + 161, ry + 138);
+
+    this._drawCarBtn(ctx, rx + 144, ry + 188, 34, 34, '', { greenBtn: true, action: 'alpSub', rad: 3 });
+    ctx.font = `700 7.5px ${CAR_FONT_UI}`;
+    ctx.fillStyle = '#e2e8f0'; ctx.textAlign = 'center';
+    ctx.fillText(this.alp3331Sub ? 'SUB ON' : 'SUB OFF', rx + 161, ry + 238);
+
+    // SUBWOOFER Fader
+    const slY = ry + 48, slH = 196;
+    ctx.font = `700 8.5px ${CAR_FONT_UI}`;
+    ctx.fillStyle = '#cbd5e1'; ctx.textAlign = 'center';
+    ctx.fillText('SUBWOOFER', rx + 218, ry + 30);
+    this._drawCarSlider(ctx, rx + 194, slY, 48, slH, (this.alp3331SubGain + 15) / 30, {
+      ledCol: mintLed, ledGlow: mintGlow, action: 'alp3331SubGain',
+      slotGlow: this._bass * 0.72, slotGlowCol: 'rgba(78, 242, 136, 0.25)',
+    });
+
+    // 11 Central Precision Mechanical Graphic EQ Faders (32 .. 18k)
+    const eqStart = rx + 258, eqEnd = rw - 110;
+    const eqW = (eqEnd - eqStart) / 11;
+    for (let b = 0; b < 11; b++) {
+      const fx = eqStart + b * eqW;
+      ctx.font = `700 9px ${CAR_FONT_MONO}`;
+      ctx.fillStyle = '#e2e8f0'; ctx.textAlign = 'center';
+      ctx.fillText(CAR_ALP3331_LABELS[b], fx + eqW * 0.5, ry + 30);
+
+      const db = this._alp3331Sliders[b];
+      this._drawCarSlider(ctx, fx, slY, eqW, slH, (db + 12) / 24, {
+        ledCol: mintLed,
+        ledGlow: mintGlow,
+        action: 'alpSlider',
+        param: b,
+        slotGlow: this._spec12[b],
+        slotGlowCol: 'rgba(78, 242, 136, 0.28)',
+      });
+    }
+
+    // Far-right FADER slider
+    ctx.font = `700 8.5px ${CAR_FONT_UI}`;
+    ctx.fillStyle = '#cbd5e1'; ctx.textAlign = 'center';
+    ctx.fillText('FADER', rx + rw - 54, ry + 30);
+    this._drawCarSlider(ctx, rx + rw - 78, slY, 48, slH, this.alp3331Fader, {
+      ledCol: mintLed, ledGlow: mintGlow, action: 'alp3331Fader',
+    });
+
+    this._endCarStage(ctx);
+  }
+
+  /* ========================================================================
+     5. ALPINE CDA-7930 EMERALD-GLOW CD RECEIVER (Ref: image.png bottom)
+     ======================================================================== */
+  _drawAlpine7930(ctx, w, h, data) {
+    this._updateSpectrumBands(data, CAR_ALP7930_FREQS, this._spec12, this._peak12, 12);
+    const { rx, ry, rw, rh } = this._beginCarStage(ctx, w, h, 1100, 358, 'dash');
+    this._drawDinBezel(ctx, rx, ry, rw, rh, 'gunmetal', 8);
+
+    const ac = this.accentColor;
+    const emGlow = ac ? ac.hex : '#66f59e';
+
+    // Top brushed silver bezel lip + horizontal CD disc loading slot + Mint Eject button
+    ctx.fillStyle = '#040507';
+    ctx.beginPath(); ctx.roundRect(rx + 250, ry + 26, rw - 324, 24, 4); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.16)';
+    ctx.fillRect(rx + 252, ry + 26, rw - 328, 1.5);
+    this._drawCarBtn(ctx, rx + rw - 68, ry + 22, 42, 34, '▲', { greenBtn: true, fontSize: 12, action: 'playPause', rad: 4 });
+
+    // Left Iconic Alpine Curved Rotary Dial Zone
+    const kcX = rx + 128, kcY = ry + 158;
+    // Outer metallic ring segments ("SOURCE / A.S.M" top arc, "TUNE / A.MEMO" bottom arc)
+    ctx.fillStyle = '#181b22';
+    ctx.beginPath(); ctx.arc(kcX, kcY, 108, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.22)'; ctx.lineWidth = 1.6; ctx.stroke();
+
+    // Glowing green curved SOURCE / TUNE labels & tactile flanks
+    ctx.font = `700 8.5px ${CAR_FONT_UI}`;
+    ctx.fillStyle = '#e2e8f0'; ctx.textAlign = 'center';
+    ctx.fillText('SOURCE', kcX, kcY - 82);
+    ctx.fillText('A.S.M', kcX, kcY - 70);
+    ctx.fillText('TUNE', kcX, kcY + 76);
+    ctx.fillText('A.MEMO', kcX, kcY + 88);
+
+    // Ruby Red IR Remote Sensor Eye dot
+    ctx.fillStyle = 'rgba(239,68,68,0.34)';
+    ctx.beginPath(); ctx.arc(rx + 42, ry + 106, 7, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#ef4444';
+    ctx.beginPath(); ctx.arc(rx + 42, ry + 106, 3.2, 0, Math.PI * 2); ctx.fill();
+
+    // Left/Right Mint-Green Glowing Control Pills flanking rotary encoder
+    this._drawCarBtn(ctx, rx + 26, ry + 126, 48, 34, 'BAND', { greenBtn: true, action: 'alpSrc', fontSize: 8.5 });
+    this._drawCarBtn(ctx, rx + 26, ry + 254, 48, 22, 'D.A.P.', { textCol: '#e2e8f0', action: 'dbfb', fontSize: 8 });
+    this._drawCarBtn(ctx, rx + 200, ry + 126, 54, 34, this._isPlaying ? 'PAUSE' : 'PLAY', { greenBtn: true, action: 'playPause', fontSize: 8 });
+    this._drawCarBtn(ctx, rx + 264, ry + 126, 48, 34, 'T.RCL', { greenBtn: true, action: 'dsee', fontSize: 8.5 });
+
+    // Glowing Alpine Mint Crescent Knob
+    this._drawCarKnob(ctx, kcX, kcY, 36, this.volume, {
+      haloCol: emGlow, haloGlow: 'rgba(102,245,158,0.28)', haloStart: -Math.PI * 0.9, haloEnd: Math.PI * 0.65, action: 'volKnob',
+    });
+
+    // Lower preset tactile array (1..6, M.I.X, RPT, SCAN)
+    const pButtons = [
+      ['MONO', 'dbfb'], ['M.I.X.', 'prev'], ['1', 'eqPreset'], ['2', 'eqPreset'],
+      ['3', 'eqPreset'], ['4', 'next'], ['5', 'pink'], ['SCAN', 'eqPreset'],
+    ];
+    for (let i = 0; i < pButtons.length; i++) {
+      const col = i % 4, row = (i / 4) | 0;
+      const bx = rx + 260 + col * 48, by = ry + 206 + row * 38;
+      this._drawCarBtn(ctx, bx, by, 42, 26, pButtons[i][0], {
+        textCol: '#cbd5e1',
+        litBar: i === this.alp7930Preset ? emGlow : null,
+        fontSize: 8,
+        action: pButtons[i][1],
+        param: 'sonyClear',
+      });
+    }
+
+    // Right Machined Silver Display Plate housing the glowing green Alpine LCD
+    const plX = rx + 472, plY = ry + 96, plW = rw - 504, plH = 228;
+    const mats = this._ensureMaterials(ctx);
+    ctx.fillStyle = mats.silver;
+    ctx.beginPath(); ctx.roundRect(plX, plY, plW, plH, 6); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.5)'; ctx.lineWidth = 1.2; ctx.stroke();
+
+    // Brushed plate bottom badges: AI-NET teal box + TUNER/CD PLAYER CDA-7930 + ALPINE italic chevron
+    ctx.fillStyle = '#0e7490';
+    ctx.beginPath(); ctx.roundRect(plX + 12, plY + plH - 22, 62, 14, 2); ctx.fill();
+    ctx.fillStyle = '#ecfeff'; ctx.font = `800 8px ${CAR_FONT_UI}`; ctx.textAlign = 'center';
+    ctx.fillText('Ai-NET', plX + 43, plY + plH - 12);
+
+    ctx.fillStyle = '#1e293b'; ctx.font = `700 8.5px ${CAR_FONT_UI}`; ctx.textAlign = 'center';
+    ctx.fillText('TUNER/CD PLAYER  CDA-7930', plX + plW * 0.5, plY + plH - 12);
+
+    drawHardwareEmblem(ctx, 'ALPINE', plX + plW - 14, plY + plH - 11, 11.5, { align: 'right', finish: 'obsidian' });
+
+    // Emerald-Mint Backlit Segmented LCD inside silver plate
+    const lx = plX + 26, ly = plY + 26, lw = plW - 52, lh = plH - 64;
+    this._beginCarLens(ctx, lx, ly, lw, lh, '#07140d', 5);
+
+    // Left Curved Tachometer Sweep Meter matching image.png bottom!
+    const tCx = lx + 64, tCy = ly + 102, tRad = 72;
+    ctx.strokeStyle = 'rgba(102,245,158,0.22)'; ctx.lineWidth = 6;
+    ctx.beginPath(); ctx.arc(tCx, tCy, tRad, -Math.PI * 0.85, -Math.PI * 0.25); ctx.stroke();
+
+    const sweepEnd = -Math.PI * 0.85 + this._energy * (Math.PI * 0.60);
+    if (this._energy > 0.01) {
+      ctx.strokeStyle = emGlow; ctx.lineWidth = 6.5;
+      ctx.beginPath(); ctx.arc(tCx, tCy, tRad, -Math.PI * 0.85, sweepEnd); ctx.stroke();
+    }
+
+    // Center & Right Upper Micro-Annunciators
+    ctx.font = `700 8.5px ${CAR_FONT_MONO}`;
+    ctx.fillStyle = this.alp7930Loud ? emGlow : 'rgba(102,245,158,0.22)';
+    ctx.textAlign = 'left';
+    ctx.fillText('LOUD', lx + 14, ly + lh - 12);
+    ctx.fillStyle = emGlow;
+    ctx.fillText('DX   SEEK   RPT   ALL   M.I.X.', lx + 146, ly + 22);
+
+    // Large Glowing Green 7-Segment Track / Tuner Digits (88 18 / 102.7)
+    const srcTxt = ['1027', 'TR03', 'CD06'][this.alp7930Source];
+    for (let i = 0; i < 4; i++) {
+      this._draw7Seg(ctx, srcTxt[i], lx + 148 + i * 32, ly + 42, 22, 42, emGlow, 'rgba(102,245,158,0.08)', 'rgba(102,245,158,0.16)');
+    }
+    const mins = '0342';
+    for (let i = 0; i < 4; i++) {
+      this._draw7Seg(ctx, mins[i], lx + 296 + i * 32, ly + 42, 22, 42, emGlow, 'rgba(102,245,158,0.08)');
+    }
+
+    // Bottom 12-band fine Emerald LCD analyzer
+    const eqX = lx + 148, eqY = ly + 98, eqW2 = lw - 166, eqH2 = lh - 110;
+    const bw = eqW2 / 12;
+    for (let b = 0; b < 12; b++) {
+      const lit = Math.round(this._spec12[b] * 6);
+      for (let s = 0; s < 6; s++) {
+        ctx.fillStyle = s < lit ? emGlow : 'rgba(102,245,158,0.10)';
+        ctx.fillRect(eqX + b * bw + 2, eqY + eqH2 - (s + 1) * (eqH2 / 6), bw - 5, eqH2 / 6 - 1.5);
+      }
+    }
+
+    this._finishCarLens(ctx, lx, ly, lw, lh, 5, 0.08);
+    this._endCarStage(ctx);
+  }
+
+  /* ========================================================================
+     6. SONY CDX-M600/M650 ACTIVE BLACK PANEL FL (Ref: image_10 & image_11)
+     ======================================================================== */
+  _drawSonyBlackPanel(ctx, w, h, data) {
+    this._updateSpectrumBands(data, CAR_ES14_FREQS, this._spec14, this._peak14, 14);
+    const { rx, ry, rw, rh } = this._beginCarStage(ctx, w, h, 1100, 340, 'dash');
+    this._drawDinBezel(ctx, rx, ry, rw, rh, 'piano', 14);
+
+    // Signature glossy obsidian motorized stealth frame + thin right vertical ruby LED slit
+    ctx.strokeStyle = 'rgba(255,255,255,0.14)'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.roundRect(rx + 28, ry + 26, rw - 56, rh - 52, 16); ctx.stroke();
+
+    ctx.font = `700 22px ${CAR_FONT_SERIF}`;
+    ctx.fillStyle = '#f8fafc'; ctx.textAlign = 'left';
+    drawSonyLogo(ctx, rx + 58, ry + 114, 12, { finish: 'chrome', align: 'center' });
+
+    // Right vertical glowing crimson standby LED slit
+    ctx.fillStyle = 'rgba(239,68,68,0.42)';
+    ctx.fillRect(rx + rw - 52, ry + 64, 10, 44);
+    ctx.fillStyle = '#ff3b30';
+    ctx.fillRect(rx + rw - 49, ry + 68, 4, 36);
+
+    // Wide High-Contrast FL Phosphor Cavity
+    const vx = rx + 184, vy = ry + 68, vw = rw - 270, vh = 186;
+    this._beginCarLens(ctx, vx, vy, vw, vh, '#020408', 6);
+
+    const ac = this.accentColor;
+    const iceBlue = ac ? ac.hex : '#7dd3fc';
+
+    // Left Zone: Chunky 5x7 dot-matrix "CD3" + spinning pixelated CD disc
+    this._drawDotText(ctx, 'CD3', vx + 16, vy + 18, 4.0, 1.0, '#e0f2fe', 'rgba(125,211,252,0.28)');
+
+    const dCx = vx + 64, dCy = vy + 112;
+    const spinA = this._isPlaying ? this._time * 2.8 : 0.4;
+    for (let gy = -5; gy <= 5; gy++) {
+      for (let gx = -7; gx <= 7; gx++) {
+        const dist = Math.hypot(gx * 0.72, gy);
+        if (dist <= 5.2 && dist >= 1.6) {
+          const ang = Math.atan2(gy, gx) + spinA;
+          const glint = Math.abs(Math.sin(ang * 2)) > 0.72;
+          ctx.fillStyle = glint ? '#ffffff' : iceBlue;
+          ctx.fillRect(dCx + gx * 6.2 - 2.4, dCy + gy * 6.2 - 2.4, 4.8, 4.8);
+        }
+      }
+    }
+
+    // Center Frame Brackets `(` ... `)` surrounding readouts & 14-band spectrum
+    const cX = vx + 136, cW = vw - 294;
+    ctx.strokeStyle = 'rgba(186,230,253,0.45)'; ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(cX + 24, vy + vh * 0.5, vh * 0.44, Math.PI * 0.65, Math.PI * 1.35);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cX + cW - 24, vy + vh * 0.5, vh * 0.44, -Math.PI * 0.35, Math.PI * 0.35);
+    ctx.stroke();
+
+    ctx.font = `700 8.5px ${CAR_FONT_UI}`;
+    ctx.fillStyle = '#e2e8f0'; ctx.textAlign = 'left';
+    ctx.fillText('DISC', cX + 44, vy + 20);
+    ctx.fillText('TRACK', cX + 148, vy + 20);
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillText('AF TA TP ST', cX + 244, vy + 20);
+
+    // Big Crisp 5x7 White Dot-Matrix Track & Clock Numerals ("6   3   8.35")
+    this._drawDotText(ctx, '6', cX + 42, vy + 34, 4.4, 1.0, '#ffffff', 'rgba(255,255,255,0.18)');
+    this._drawDotText(ctx, '3', cX + 146, vy + 34, 4.4, 1.0, '#ffffff', 'rgba(255,255,255,0.18)');
+    this._drawDotText(ctx, '8.35', cX + 240, vy + 34, 4.4, 1.0, '#ffffff', 'rgba(255,255,255,0.18)');
+
+    // 14-Band Multi-Color Horizontal-Segmented FL Bar Graph (Ice-Blue -> White -> Gold -> Crimson!)
+    const spY = vy + 104, spH = 54, spX = cX + 14, spW = cW - 28;
+    const colW = spW / 14;
+    const rows = 8;
+    for (let b = 0; b < 14; b++) {
+      const val = this._spec14[b];
+      const lit = Math.round(val * rows);
+      const pk = Math.min(rows - 1, Math.round(this._peak14[b] * rows));
+      const bx = spX + b * colW + 2;
+      const bw2 = colW - 4.5;
+      for (let r = 0; r < rows; r++) {
+        const sy = spY + spH - (r + 1) * (spH / rows);
+        const on = r < lit || (r === pk && this._peak14[b] > 0.025);
+        ctx.fillStyle = !on ? 'rgba(186,230,253,0.08)'
+          : (r >= 7 ? '#ff453a' : r >= 6 ? '#fbbf24' : r >= 4 ? '#f8fafc' : iceBlue);
+        ctx.fillRect(bx, sy, bw2, spH / rows - 2);
+      }
+    }
+
+    // Bottom status legends + coral-red DSO & EQ badges
+    ctx.font = `700 8.5px ${CAR_FONT_UI}`;
+    ctx.fillStyle = '#fde047'; ctx.textAlign = 'left';
+    ctx.fillText('SHUF    ALL     REP', spX + 10, vy + vh - 10);
+
+    const pillY = vy + vh - 21;
+    ctx.fillStyle = this.bpDso ? '#ef4444' : '#3f1d1d';
+    ctx.fillRect(cX + cW - 146, pillY, 46, 14);
+    ctx.fillStyle = '#ffffff'; ctx.textAlign = 'center';
+    ctx.fillText('DSO', cX + cW - 123, pillY + 10.5);
+    this._addHit(cX + cW - 146, pillY, 46, 18, 'bpDso');
+
+    ctx.fillStyle = this.bpEq ? '#ef4444' : '#3f1d1d';
+    ctx.fillRect(cX + cW - 92, pillY, 46, 14);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText('EQ', cX + cW - 69, pillY + 10.5);
+    this._addHit(cX + cW - 92, pillY, 46, 18, 'bpEq');
+
+    // Right 3D Perspective Curved Pixel-Matrix Wing Analyzer (Ref: image_10 & image_11!)
+    const wx = vx + vw - 148, wy = vy + 18, ww = 136, wh = vh - 34;
+    const wCols = 14, wRows = 12;
+    for (let c = 0; c < wCols; c++) {
+      const u = c / (wCols - 1);
+      const val = this._spec14[Math.min(13, c)];
+      const lit = Math.round(val * wRows);
+      const pkRow = Math.min(wRows - 1, Math.round(this._peak14[Math.min(13, c)] * wRows));
+      const px = wx + u * (ww - 9);
+      // Perspective sweep curving outward slightly upward toward the right wing
+      const colH = wh * (0.48 + u * 0.50);
+      const colY0 = wy + wh - colH * 0.85;
+      const cellH = colH / wRows;
+      for (let r = 0; r < wRows; r++) {
+        const sy = colY0 + colH - (r + 1) * cellH;
+        const on = r < lit || (r === pkRow && this._peak14[Math.min(13, c)] > 0.02);
+        ctx.fillStyle = !on ? 'rgba(147,197,253,0.12)' : (r === pkRow || r >= lit - 2 ? '#ffffff' : iceBlue);
+        ctx.fillRect(px, sy, 6.2, Math.max(2.5, cellH - 2));
+      }
+    }
+
+    this._finishCarLens(ctx, vx, vy, vw, vh, 6, 0.085);
+
+    // Subtle Piano-Black Tactile Controls Bar along bottom rim
+    const btY = ry + rh - 42;
+    this._drawCarBtn(ctx, rx + 240, btY, 96, 22, this._isPlaying ? '❚❚ PAUSE' : '▶ PLAY', { textCol: '#e2e8f0', action: 'playPause', fontSize: 8.5 });
+    this._drawCarBtn(ctx, rx + 350, btY, 96, 22, 'DSO ENHANCE', { textCol: '#fca5a5', litBar: this.bpDso ? '#ef4444' : null, action: 'bpDso', fontSize: 8.5 });
+    this._drawCarBtn(ctx, rx + 460, btY, 96, 22, 'EQ7 PRESET', { textCol: '#fde047', litBar: this.bpEq ? '#ef4444' : null, action: 'bpEq', fontSize: 8.5 });
+    this._drawCarBtn(ctx, rx + 570, btY, 96, 22, 'DIMMER', { textCol: '#93c5fd', action: 'dimmer', fontSize: 8.5 });
+
+    this._endCarStage(ctx);
+  }
+
+  /* ========================================================================
+     7. SONY XPLOD CDX-M630 DUAL-WING FL PANEL (Ref: image_12)
+     ======================================================================== */
+  _drawSonyXplodM630(ctx, w, h, data) {
+    this._updateSpectrumBands(data, CAR_ALP3331_FREQS, this._spec16, this._peak16, 16);
+    const { rx, ry, rw, rh } = this._beginCarStage(ctx, w, h, 1100, 340, 'dash');
+    this._drawDinBezel(ctx, rx, ry, rw, rh, 'piano', 14);
+
+    // Glowing Crimson Top-Left Horizontal Standby Bar
+    ctx.fillStyle = 'rgba(239,68,68,0.45)';
+    ctx.fillRect(rx + 60, ry + 34, 48, 8);
+    ctx.fillStyle = '#ff3b30';
+    ctx.fillRect(rx + 63, ry + 36, 42, 4);
+
+    ctx.font = `700 22px ${CAR_FONT_SERIF}`;
+    ctx.fillStyle = '#f8fafc'; ctx.textAlign = 'left';
+    drawSonyLogo(ctx, rx + 58, ry + 114, 12, { finish: 'chrome', align: 'center' });
+
+    const vx = rx + 184, vy = ry + 64, vw = rw - 246, vh = 192;
+    this._beginCarLens(ctx, vx, vy, vw, vh, '#02050c', 8);
+
+    const ac = this.accentColor;
+    const blueWing = ac ? ac.hex : '#93c5fd';
+
+    // Left Curved Pixel-Matrix Wing + 1:22 Timer
+    this._drawDotText(ctx, '1:22', vx + 16, vy + 20, 4.0, 1.0, '#e0f2fe', 'rgba(147,197,253,0.22)');
+    for (let c = 0; c < 11; c++) {
+      const u = c / 10;
+      const idx = 10 - c;
+      const val = this._spec16[idx];
+      const lit = Math.round(val * 10);
+      const pkRow = Math.min(9, Math.round(this._peak16[idx] * 10));
+      const colH = 66 + (1 - u) * 32;
+      const px = vx + 16 + c * 9;
+      for (let r = 0; r < 10; r++) {
+        const sy = vy + vh - 16 - (r + 1) * (colH / 10);
+        const on = r < lit || (r === pkRow && this._peak16[idx] > 0.02);
+        ctx.fillStyle = !on ? 'rgba(147,197,253,0.12)' : (r === pkRow || r >= lit - 2 ? '#ffffff' : blueWing);
+        ctx.fillRect(px, sy, 6.2, (colH / 10) - 2);
+      }
+    }
+
+    // Right Curved Pixel-Matrix Wing + Spinning Pixel Orb / CD Emblem
+    const oCx = vx + vw - 76, oCy = vy + 52;
+    const orbSpin = this._isPlaying ? this._time * 3.0 : 0.3;
+    for (let gy = -4; gy <= 4; gy++) {
+      for (let gx = -5; gx <= 5; gx++) {
+        const d = Math.hypot(gx * 0.8, gy);
+        if (d <= 4.3 && d >= 1.3) {
+          const gl = Math.sin(Math.atan2(gy, gx) + orbSpin) > 0.35;
+          ctx.fillStyle = gl ? '#ffffff' : '#bfdbfe';
+          ctx.fillRect(oCx + gx * 6.4 - 2.4, oCy + gy * 6.4 - 2.4, 4.8, 4.8);
+        }
+      }
+    }
+    for (let c = 0; c < 11; c++) {
+      const u = c / 10;
+      const idx = Math.min(15, c + 4);
+      const val = this._spec16[idx];
+      const lit = Math.round(val * 10);
+      const pkRow = Math.min(9, Math.round(this._peak16[idx] * 10));
+      const colH = 66 + u * 32;
+      const px = vx + vw - 118 + c * 9;
+      for (let r = 0; r < 10; r++) {
+        const sy = vy + vh - 16 - (r + 1) * (colH / 10);
+        const on = r < lit || (r === pkRow && this._peak16[idx] > 0.02);
+        ctx.fillStyle = !on ? 'rgba(147,197,253,0.12)' : (r === pkRow || r >= lit - 2 ? '#ffffff' : blueWing);
+        ctx.fillRect(px, sy, 6.2, (colH / 10) - 2);
+      }
+    }
+
+    // Center Crimson Parentheses Frame `(` ... `)`
+    const mX = vx + 132, mW = vw - 264;
+    ctx.strokeStyle = '#ef4444'; ctx.lineWidth = 2.6;
+    ctx.beginPath(); ctx.arc(mX + 20, vy + vh * 0.5, vh * 0.44, Math.PI * 0.65, Math.PI * 1.35); ctx.stroke();
+    ctx.beginPath(); ctx.arc(mX + mW - 20, vy + vh * 0.5, vh * 0.44, -Math.PI * 0.35, Math.PI * 0.35); ctx.stroke();
+
+    if (this.xplodAnim === 1) {
+      // Twin FL Boost & Tachometer Arcs pulsing smoothly to bass & mid
+      this._drawDotText(ctx, 'BOOST   RPM', mX + 68, vy + 18, 2.8, 0.8, '#fde047', 'rgba(253,224,71,0.22)');
+      for (let g = 0; g < 2; g++) {
+        const gCx = mX + mW * (g === 0 ? 0.30 : 0.70), gCy = vy + 124, gR = 46;
+        const val = g === 0 ? this._bass : this._mid;
+        ctx.strokeStyle = 'rgba(147,197,253,0.18)'; ctx.lineWidth = 7;
+        ctx.beginPath(); ctx.arc(gCx, gCy, gR, Math.PI * 0.80, Math.PI * 2.20); ctx.stroke();
+        if (val > 0.01) {
+          ctx.strokeStyle = g === 0 ? '#ef4444' : blueWing; ctx.lineWidth = 7;
+          ctx.beginPath(); ctx.arc(gCx, gCy, gR, Math.PI * 0.80, Math.PI * 0.80 + val * Math.PI * 1.40); ctx.stroke();
+        }
+        const nAng = Math.PI * 0.80 + val * Math.PI * 1.40;
+        ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2.6;
+        ctx.beginPath(); ctx.moveTo(gCx, gCy); ctx.lineTo(gCx + Math.cos(nAng) * (gR - 6), gCy + Math.sin(nAng) * (gR - 6)); ctx.stroke();
+      }
+    } else if (this.xplodAnim === 2) {
+      // OEL Jumping Dolphins Mode inside center FL matrix (wave height decays to 0 on silence)
+      const msg = 'SONY XPLOD // OEL DOLPHIN';
+      this._drawDotText(ctx, msg.slice(0, 14), mX + 42, vy + 18, 2.8, 0.8, '#93c5fd', 'rgba(147,197,253,0.2)');
+      const jumpPhase = (this._time * 0.75) % 1;
+      const dx = mX + 52 + jumpPhase * (mW - 140);
+      const dy = vy + 108 - Math.sin(jumpPhase * Math.PI) * 52 - this._bass * 20;
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 14; c++) {
+          if ((CAR_OEL_DOLPHIN[r] >> (13 - c)) & 1) {
+            ctx.fillStyle = '#e0f2fe';
+            ctx.fillRect(dx + c * 4.5, dy + r * 4.5, 3.6, 3.6);
+          }
+        }
+      }
+      ctx.fillStyle = '#38bdf8';
+      for (let i = 0; i < 36; i++) {
+        const wy = vy + 150 + Math.sin(i * 0.45 + this._time * 4) * (2 + this._energy * 22);
+        ctx.fillRect(mX + 36 + i * ((mW - 72) / 36), wy, 5, 4);
+      }
+    } else if (this.xplodAnim === 3) {
+      // Cyber Horizon Symmetrical Pixel Wave Matrix
+      this._drawDotText(ctx, 'CYBER MATRIX', mX + 62, vy + 18, 2.8, 0.8, '#7dd3fc', 'rgba(125,211,252,0.2)');
+      const spX = mX + 32, spW = mW - 64, midY = vy + 124;
+      const bw = spW / 16;
+      for (let b = 0; b < 16; b++) {
+        const halfLit = Math.round(this._spec16[b] * 5);
+        const bx = spX + b * bw + 1.5;
+        ctx.fillStyle = 'rgba(147,197,253,0.16)';
+        ctx.fillRect(bx, midY - 2, bw - 3.5, 4);
+        for (let r = 0; r < halfLit; r++) {
+          ctx.fillStyle = r >= 3 ? '#ffffff' : '#ef4444';
+          ctx.fillRect(bx, midY - (r + 1) * 7, bw - 3.5, 5);
+          ctx.fillRect(bx, midY + r * 7 + 2, bw - 3.5, 5);
+        }
+      }
+    } else {
+      // Iconic Center Marquee + Red EQ7/LOUD/DSO + 16-Band Sapphire-to-White FL Spectrum
+      const marquee = 'SONY XPLOD';
+      const mqW = marquee.length * 6 * (2.8 + 0.8) - 3.6;
+      this._drawDotText(ctx, marquee, mX + (mW - mqW) * 0.5, vy + 22, 2.8, 0.8, '#e0f2fe', 'rgba(191,219,254,0.22)');
+
+      ctx.fillStyle = '#ef4444'; ctx.fillRect(mX + 38, vy + 74, 34, 13);
+      ctx.fillRect(mX + 94, vy + 74, 34, 13);
+      ctx.fillRect(mX + mW - 74, vy + 74, 34, 13);
+      ctx.font = `800 8px ${CAR_FONT_UI}`; ctx.fillStyle = '#ffffff'; ctx.textAlign = 'center';
+      ctx.fillText('EQ7', mX + 55, vy + 83.5);
+      ctx.fillText('LOUD', mX + 111, vy + 83.5);
+      ctx.fillText('DSO', mX + mW - 57, vy + 83.5);
+
+      const spX = mX + 32, spW = mW - 64, spY = vy + 98, spH = 74;
+      const bw = spW / 16;
+      for (let b = 0; b < 16; b++) {
+        const lit = Math.round(this._spec16[b] * 9);
+        const pk = Math.min(8, Math.round(this._peak16[b] * 9));
+        const bx = spX + b * bw + 1.5;
+        for (let r = 0; r < 9; r++) {
+          const sy = spY + spH - (r + 1) * (spH / 9);
+          const on = r < lit || (r === pk && this._peak16[b] > 0.02);
+          ctx.fillStyle = !on ? 'rgba(147,197,253,0.10)' : (r === pk ? '#ffffff' : (r >= 6 ? '#f87171' : blueWing));
+          ctx.fillRect(bx, sy, bw - 3.5, spH / 9 - 2);
+        }
+      }
+    }
+
+    this._finishCarLens(ctx, vx, vy, vw, vh, 8, 0.085);
+
+    const btY = ry + rh - 42;
+    this._drawCarBtn(ctx, rx + 230, btY, 120, 22, `ANIM: ${['DUAL WINGS', 'BOOST', 'DOLPHINS', 'WAVE'][this.xplodAnim]}`, { textCol: '#bfdbfe', action: 'xplodAnim', fontSize: 8 });
+    this._drawCarBtn(ctx, rx + 366, btY, 96, 22, this._isPlaying ? '❚❚ PAUSE' : '▶ PLAY', { textCol: '#ffffff', action: 'playPause', fontSize: 8 });
+    this._drawCarBtn(ctx, rx + 478, btY, 96, 22, 'EQ7 CURVE', { textCol: '#fca5a5', action: 'eqPreset', param: 'sub', fontSize: 8 });
+    this._drawCarBtn(ctx, rx + 590, btY, 96, 22, 'XPLOD BASS', { textCol: '#fde047', action: 'dbfb', fontSize: 8 });
+
+    this._endCarStage(ctx);
+  }
+
+  /* ========================================================================
+     8. SONY XAV-9500ES MOBILE ES FLOATING 10.1" FLAGSHIP EQ (Ref: image_8)
+     ======================================================================== */
+  _drawSonyMobileES(ctx, w, h, data, _eqGains) {
+    this._updateSpectrumBands(data, CAR_ES14_FREQS, this._spec14, this._peak14, 14);
+    const { rx, ry, rw, rh } = this._beginCarStage(ctx, w, h, 1080, 560, 'es');
+
+    // Top protruding micro tactile capacitive hardware switches along outer top rim
+    this._drawCarBtn(ctx, rx + 64, ry - 4, 86, 14, '', { action: 'prev', rad: 2 });
+    this._drawCarBtn(ctx, rx + 190, ry - 4, 150, 14, '', { action: 'volUp', rad: 2 });
+    this._drawCarBtn(ctx, rx + rw - 340, ry - 4, 150, 14, '', { action: 'next', rad: 2 });
+    this._drawCarBtn(ctx, rx + rw - 150, ry - 4, 86, 14, '', { action: 'playPause', rad: 2 });
+
+    // Slim Gloss Obsidian Piano-Black Floating Monitor Slab
+    this._drawDinBezel(ctx, rx, ry + 6, rw, rh - 10, 'piano', 18);
+
+    // Top tiny hardware legends along glass bezel top
+    ctx.font = `600 8.5px ${CAR_FONT_UI}`;
+    ctx.fillStyle = '#94a3b8'; ctx.textAlign = 'center';
+    ctx.fillText('HOME', rx + 107, ry + 26);
+    ctx.fillText('-       VOL       +', rx + 265, ry + 26);
+    ctx.fillText('|◀◀            ▶▶|', rx + rw - 265, ry + 26);
+    ctx.fillText('VOICE', rx + rw - 107, ry + 26);
+
+    // Capacitive Full-HD Display Canvas Region
+    const sx = rx + 26, sy = ry + 36, sw = rw - 52, sh = rh - 104;
+    this._beginCarLens(ctx, sx, sy, sw, sh, '#07090d', 6);
+
+    // Top Header Bar: Circular Back Arrow + "Edit Custom EQ" + RTA Toggle + "Save" capsule pill
+    ctx.fillStyle = 'rgba(255,255,255,0.12)';
+    ctx.beginPath(); ctx.arc(sx + 48, sy + 40, 22, 0, Math.PI * 2); ctx.fill();
+    this._addHit(sx + 24, sy + 16, 48, 48, 'prevPreset');
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.arc(sx + 49, sy + 42, 7.5, -Math.PI * 0.5, Math.PI * 0.65);
+    ctx.moveTo(sx + 42, sy + 35); ctx.lineTo(sx + 49, sy + 30);
+    ctx.moveTo(sx + 42, sy + 35); ctx.lineTo(sx + 49, sy + 40);
+    ctx.stroke();
+
+    ctx.font = `500 22px ${CAR_FONT_UI}`;
+    ctx.fillStyle = '#f8fafc'; ctx.textAlign = 'left';
+    ctx.fillText('Edit Custom EQ', sx + 88, sy + 48);
+
+    // RTA Toggle + Signature Dark Frosted "Save" Capsule
+    this._drawCarBtn(ctx, sx + sw - 340, sy + 20, 118, 40, this.esShowRta ? 'RTA: LIVE' : 'RTA: OFF', {
+      textCol: this.esShowRta ? '#38bdf8' : '#94a3b8', action: 'esRta', fontSize: 10.5, rad: 20,
+    });
+    ctx.fillStyle = 'rgba(255,255,255,0.14)';
+    ctx.beginPath(); ctx.roundRect(sx + sw - 208, sy + 20, 174, 40, 20); ctx.fill();
+    this._addHit(sx + sw - 208, sy + 20, 174, 40, 'esSave');
+    ctx.font = `600 15px ${CAR_FONT_UI}`;
+    ctx.fillStyle = '#f8fafc'; ctx.textAlign = 'center';
+    ctx.fillText('Save', sx + sw - 121, sy + 45);
+
+    ctx.fillStyle = 'rgba(255,255,255,0.22)';
+    ctx.fillRect(sx + 20, sy + 78, sw - 40, 1);
+
+    // 14-Band Interactive Equalizer Plot Area
+    const eqX = sx + 104, eqW = sw - 160, eqY = sy + 114, eqH = 196;
+    const midY = eqY + eqH * 0.5;
+    const colW = eqW / 14;
+    const ac = this.accentColor;
+    const pillGold = ac ? ac.hex : '#f4ca46';
+    const selBand = this.esSelectedBand;
+
+    // Left 12 / 0 / -12 scale numbers
+    ctx.font = `500 15px ${CAR_FONT_UI}`;
+    ctx.fillStyle = '#e2e8f0'; ctx.textAlign = 'right';
+    ctx.fillText('12', eqX - 24, eqY + 6);
+    ctx.fillText('0', eqX - 24, midY + 5);
+    ctx.fillText('-12', eqX - 24, eqY + eqH + 6);
+
+    // Optional live translucent Mobile ES RTA behind the 14 faders
+    if (this.esShowRta && this._energy > 0.002) {
+      ctx.beginPath();
+      ctx.moveTo(eqX, eqY + eqH);
+      for (let i = 0; i < 14; i++) {
+        const bx = eqX + (i + 0.5) * colW;
+        const by = eqY + eqH - this._spec14[i] * eqH;
+        if (i === 0) ctx.lineTo(bx, by); else ctx.lineTo(bx, by);
+      }
+      ctx.lineTo(eqX + eqW, eqY + eqH);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(244, 202, 70, 0.14)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(244, 202, 70, 0.55)';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    }
+
+    // Smooth spline through the 14 EQ points
+    ctx.beginPath();
+    for (let i = 0; i < 14; i++) {
+      const fx = eqX + (i + 0.5) * colW;
+      const fy = midY - (this._es14Gains[i] / 12) * (eqH * 0.5);
+      if (i === 0) ctx.moveTo(fx, fy); else ctx.lineTo(fx, fy);
+    }
+    ctx.strokeStyle = 'rgba(244, 202, 70, 0.38)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // 14 Columns: Horizontal hairline step dashes + Interactive Luminous Yellow Pills
+    for (let i = 0; i < 14; i++) {
+      const cx = eqX + (i + 0.5) * colW;
+      const isSel = i === selBand;
+      const dashW = colW * 0.68;
+
+      // 11 horizontal hairline steps (top, center 0dB, bottom brighter)
+      for (let s = 0; s <= 8; s++) {
+        const ly = Math.round(eqY + (s / 8) * eqH);
+        const major = s === 0 || s === 4 || s === 8;
+        ctx.fillStyle = isSel
+          ? (major ? 'rgba(244, 202, 70, 0.85)' : 'rgba(244, 202, 70, 0.42)')
+          : (major ? 'rgba(226, 232, 240, 0.52)' : 'rgba(148, 163, 184, 0.34)');
+        ctx.fillRect(cx - dashW * 0.5, ly, dashW, major ? 1.6 : 1.1);
+      }
+
+      // Draggable luminous gold horizontal capsule thumb + bright center crease
+      const db = this._es14Gains[i];
+      const norm = (db + 12) / 24;
+      const py = midY - (db / 12) * (eqH * 0.5);
+      const pw = colW * 0.68, ph = 18;
+      this._addHit(cx - colW * 0.45, eqY - 10, colW * 0.9, eqH + 20, 'esSlider', i, eqY, eqY + eqH);
+
+      ctx.fillStyle = 'rgba(0,0,0,0.45)';
+      ctx.beginPath(); ctx.roundRect(cx - pw * 0.5, py - ph * 0.5 + 2, pw, ph, 3); ctx.fill();
+      ctx.fillStyle = pillGold;
+      ctx.beginPath(); ctx.roundRect(cx - pw * 0.5, py - ph * 0.5, pw, ph, 3); ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.75)';
+      ctx.fillRect(cx - pw * 0.46, py - 0.8, pw * 0.92, 1.6);
+
+      // Frequency label underneath
+      ctx.font = `${isSel ? 700 : 500} 14.5px ${CAR_FONT_UI}`;
+      ctx.fillStyle = isSel ? '#ffffff' : '#cbd5e1';
+      ctx.textAlign = 'center';
+      ctx.fillText(CAR_ES14_LABELS[i], cx, eqY + eqH + 34);
+    }
+
+    // Signature up / down circular chevron steppers centered beneath the currently selected band!
+    const selX = eqX + (selBand + 0.5) * colW;
+    const drawNudge = (ny, isUp, act) => {
+      const hitIdx = this._addHit(selX - 24, ny - 24, 48, 48, act);
+      ctx.fillStyle = hitIdx >= 0 && this.hoverIdx === hitIdx ? 'rgba(255,255,255,0.18)' : 'rgba(255,255,255,0.08)';
+      ctx.beginPath(); ctx.arc(selX, ny, 22, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#f8fafc'; ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      if (isUp) {
+        ctx.moveTo(selX - 8, ny + 4); ctx.lineTo(selX, ny - 5); ctx.lineTo(selX + 8, ny + 4);
+      } else {
+        ctx.moveTo(selX - 8, ny - 4); ctx.lineTo(selX, ny + 5); ctx.lineTo(selX + 8, ny - 4);
+      }
+      ctx.stroke();
+    };
+    drawNudge(eqY + eqH + 74, true, 'esNudgeUp');
+    drawNudge(eqY + eqH + 128, false, 'esNudgeDown');
+
+    this._finishCarLens(ctx, sx, sy, sw, sh, 6, 0.055);
+
+    // Bottom Piano-Black Glass Chin: White Left/Right Lightbars + Centered Brushed SONY + Gold ES Square Badge
+    const chinY = sy + sh + 26;
+    ctx.fillStyle = 'rgba(255,255,255,0.78)';
+    ctx.fillRect(rx + 66, chinY - 2, 108, 2.2);
+    ctx.fillRect(rx + rw - 246, chinY - 2, 108, 2.2);
+
+    ctx.font = `700 24px ${CAR_FONT_SERIF}`;
+    ctx.fillStyle = '#cbd5e1'; ctx.textAlign = 'center';
+    drawSonyLogo(ctx, rx + rw * 0.5, chinY + 7, 11, { finish: 'chrome', align: 'center' });
+
+    // Gold Mobile ES Hi-Res Emblem in bottom right corner
+    const esX = rx + rw - 66, esY = chinY - 12;
+    ctx.fillStyle = '#facc15';
+    ctx.beginPath(); ctx.roundRect(esX, esY, 28, 28, 3); ctx.fill();
+    ctx.fillStyle = '#090b0f';
+    ctx.font = `700 6px ${CAR_FONT_UI}`;
+    ctx.fillText('Mobile', esX + 14, esY + 10);
+    ctx.font = `900 12px ${CAR_FONT_UI}`;
+    ctx.fillText('ES', esX + 14, esY + 23);
+
+    this._endCarStage(ctx);
+  }
+
+  /* ========================================================================
+     9. 1992 JDM DREAM CENTER CONSOLE (Ref: image_9 + OEL Dolphin Deck)
+     ======================================================================== */
+  _drawJdmTower(ctx, w, h, data) {
+    this._updateSpectrumBands(data, CAR_XE744_FREQS, this._spec20, this._peak20, 20);
+    this._updateSpectrumBands(data, CAR_ALP7930_FREQS, this._spec12, this._peak12, 12);
+    const { rx, ry, rw, rh } = this._beginCarStage(ctx, w, h, 980, 610, 'jdm');
+
+    const mats = this._ensureMaterials(ctx);
+    // Warm 90s Coupe Tan/Beige Outer Dashboard Leatherette Console Bolsters
+    ctx.save();
+    ctx.beginPath(); ctx.roundRect(rx, ry, rw, rh, 22); ctx.clip();
+    ctx.fillStyle = mats.tan; ctx.fillRect(rx, ry, rw, rh);
+    ctx.fillStyle = this._lgrad(ctx, 'jdmtan', rx, ry, rx + rw, ry, [
+      0, 'rgba(0,0,0,0.28)', 0.16, 'rgba(255,255,255,0.06)', 0.5, 'rgba(0,0,0,0)', 0.84, 'rgba(255,255,255,0.06)', 1, 'rgba(0,0,0,0.34)',
+    ]);
+    ctx.fillRect(rx, ry, rw, rh);
+    ctx.restore();
+
+    // Inner Sculpted Dark Charcoal Center Console Bezel Frame
+    const cx = rx + 64, cy = ry + 18, cw = rw - 128, ch = rh - 36;
+    ctx.fillStyle = '#181a1f';
+    ctx.beginPath(); ctx.roundRect(cx, cy, cw, ch, 26); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.12)'; ctx.lineWidth = 1.6; ctx.stroke();
+
+    // Top Strip: Hazard Red Triangle Button | Recessed Green 12:14 Clock | OEM Blank Plug
+    this._drawCarBtn(ctx, cx + 44, cy + 28, 174, 52, '', { action: 'pink', rad: 6 });
+    ctx.fillStyle = '#dc2626';
+    ctx.beginPath(); ctx.roundRect(cx + 88, cy + 37, 86, 34, 4); ctx.fill();
+    ctx.strokeStyle = '#fecaca'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(cx + 131, cy + 44); ctx.lineTo(cx + 143, cy + 64); ctx.lineTo(cx + 119, cy + 64); ctx.closePath(); ctx.stroke();
+
+    // Recessed Green 4-Digit VFD Automotive Dash Clock (`12:14` or live time!)
+    this._beginCarLens(ctx, cx + 294, cy + 16, 260, 82, '#03120e', 6);
+    const now = new Date();
+    const hh = String(now.getHours()).padStart(2, '0');
+    const mm = String(now.getMinutes()).padStart(2, '0');
+    const cCol = '#58f2dc';
+    this._draw7Seg(ctx, hh[0], cx + 332, cy + 32, 22, 42, cCol, 'rgba(88,242,220,0.07)', 'rgba(88,242,220,0.16)');
+    this._draw7Seg(ctx, hh[1], cx + 370, cy + 32, 22, 42, cCol, 'rgba(88,242,220,0.07)');
+    ctx.fillStyle = ((this._time | 0) % 2 === 0) ? cCol : 'rgba(88,242,220,0.22)';
+    ctx.fillRect(cx + 412, cy + 44, 5, 5);
+    ctx.fillRect(cx + 410, cy + 60, 5, 5);
+    this._draw7Seg(ctx, mm[0], cx + 432, cy + 32, 22, 42, cCol, 'rgba(88,242,220,0.07)');
+    this._draw7Seg(ctx, mm[1], cx + 470, cy + 32, 22, 42, cCol, 'rgba(88,242,220,0.07)');
+    this._finishCarLens(ctx, cx + 294, cy + 16, 260, 82, 6, 0.08);
+
+    this._drawCarBtn(ctx, cx + cw - 218, cy + 28, 174, 52, '', { rad: 6 });
+
+    // Double-DIN Metallic Cage
+    const dx = cx + 48, dw = cw - 96;
+
+    // Upper DIN: Compact Sony XE-744 Graphic Equalizer
+    const uY = cy + 124, uH = 196;
+    this._drawDinBezel(ctx, dx, uY, dw, uH, 'dash', 6);
+    ctx.font = `700 14px ${CAR_FONT_SERIF}`; ctx.fillStyle = '#e2e8f0'; ctx.textAlign = 'left';
+    drawSonyLogo(ctx, dx + 22, uY + 24, 12, { finish: 'copper', plate: true });
+    ctx.font = `600 9px ${CAR_FONT_UI}`; ctx.fillStyle = '#94a3b8'; ctx.textAlign = 'right';
+    ctx.fillText('SYNTHESIZED GRAPHIC EQUALIZER XE-744', dx + dw - 62, uY + 22);
+
+    this._drawCarBtn(ctx, dx + 14, uY + 34, 46, 20, 'SUBW', { fontSize: 7.5, textCol: '#f5b078', action: 'dbfb' });
+    this._drawCarBtn(ctx, dx + 14, uY + 62, 46, 20, 'FAD', { fontSize: 7.5, textCol: '#f5b078', action: 'xe744Ilm' });
+    this._drawCarBtn(ctx, dx + 14, uY + 92, 46, 36, '+', { fontSize: 13, textCol: '#f5b078', action: 'volUp' });
+    this._drawCarBtn(ctx, dx + 14, uY + 132, 46, 36, '-', { fontSize: 15, textCol: '#f5b078', action: 'volDown' });
+
+    this._drawCarBtn(ctx, dx + dw - 60, uY + 34, 46, 20, 'DIM', { fontSize: 7.5, textCol: '#f5b078', action: 'dimmer' });
+    this._drawCarBtn(ctx, dx + dw - 60, uY + 62, 46, 20, 'ILM', { fontSize: 7.5, textCol: '#f5b078', action: 'xe744Ilm' });
+    this._drawCarBtn(ctx, dx + dw - 60, uY + 92, 46, 36, 'EQ', { fontSize: 9, textCol: '#f5b078', action: 'eqPreset', param: 'sonyClear' });
+    this._drawCarBtn(ctx, dx + dw - 60, uY + 132, 46, 36, 'DSPL', { fontSize: 8.5, textCol: '#f5b078', action: 'jdmOel' });
+
+    this._beginCarLens(ctx, dx + 74, uY + 32, dw - 148, 134, '#05080d', 6);
+    const sx = dx + 130, sw = dw - 294, sy = uY + 42, sh = 104;
+    const scW = sw / 20;
+    const uCol = this.xe744Ilm === 1 ? '#b8ef42' : '#ffa72b';
+    for (let c = 0; c < 20; c++) {
+      const lit = Math.round(this._spec20[c] * 12);
+      const bx = sx + c * scW + 2;
+      for (let r = 0; r < 12; r++) {
+        const py2 = sy + sh - (r + 1) * (sh / 12);
+        const on = r < lit;
+        ctx.fillStyle = !on ? 'rgba(200,220,255,0.06)' : (r < 5 ? '#3b82f6' : (r === 5 ? '#fef08a' : uCol));
+        ctx.fillRect(bx, py2, scW - 4, (sh / 12) - 1.6);
+      }
+    }
+    ctx.font = `800 10px ${CAR_FONT_UI}`; ctx.fillStyle = '#38bdf8'; ctx.textAlign = 'center';
+    ctx.fillRect(dx + dw - 140, uY + 44, 50, 32);
+    ctx.fillStyle = '#041222'; ctx.fillText('FRONT', dx + dw - 115, uY + 64);
+    this._draw7Seg(ctx, '5', dx + dw - 126, uY + 92, 22, 42, '#fde047', 'rgba(255,255,255,0.06)');
+    this._finishCarLens(ctx, dx + 74, uY + 32, dw - 148, 134, 6, 0.065);
+
+    // Lower DIN: Late-90s Organic EL (OEL) Jumping Dolphin Animated Head Unit
+    const lY = uY + uH + 14, lH = 212;
+    this._drawDinBezel(ctx, dx, lY, dw, lH, 'gunmetal', 6);
+
+    // Left OEL Rotary Knob + Right Tactile Backlit Action Buttons
+    this._drawCarKnob(ctx, dx + 56, lY + lH * 0.5, 32, this.volume, {
+      haloCol: '#38bdf8', haloGlow: 'rgba(56,189,248,0.28)', action: 'volKnob',
+    });
+    this._drawCarBtn(ctx, dx + dw - 96, lY + 26, 78, 36, 'ANIM', { textCol: '#7dd3fc', litBar: '#38bdf8', action: 'jdmOel', fontSize: 9.5 });
+    this._drawCarBtn(ctx, dx + dw - 96, lY + 72, 78, 36, this._isPlaying ? 'PAUSE' : 'PLAY', { textCol: '#7dd3fc', action: 'playPause', fontSize: 9 });
+    this._drawCarBtn(ctx, dx + dw - 96, lY + 118, 78, 36, 'EQ CURVE', { textCol: '#fde047', action: 'eqPreset', param: 'sub', fontSize: 8.5 });
+    this._drawCarBtn(ctx, dx + dw - 96, lY + 164, 78, 32, 'BASS', { textCol: '#7dd3fc', action: 'dbfb', fontSize: 8.5 });
+
+    // Wide High-Contrast Icy-Cyan OEL Pixel Matrix Screen
+    const ox = dx + 112, oy = lY + 26, ow = dw - 224, oh = lH - 52;
+    this._beginCarLens(ctx, ox, oy, ow, oh, '#020b14', 8);
+
+    const ac = this.accentColor;
+    const oelPx = ac ? ac.hex : '#92e5ff';
+    const oelSub = '#0ea5e9';
+    const pxS = 5.5;
+
+    // Fine 2px dot-matrix OEL background pixel raster grid texture
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.05)';
+    for (let gx = ox + 8; gx < ox + ow - 8; gx += pxS) {
+      for (let gy = oy + 8; gy < oy + oh - 8; gy += pxS) {
+        ctx.fillRect(gx, gy, pxS - 1.5, pxS - 1.5);
+      }
+    }
+
+    if (this.jdmOelMode === 0) {
+      // Iconic Animated Jumping OEL Dolphins arcing over sparkling pixel ocean waves!
+      this._drawDotText(ctx, 'FM1 A2   97.1MHz', ox + 16, oy + 12, 2.2, 0.7, oelPx, 'rgba(146,229,255,0.2)');
+      // Starlight twinkles
+      for (let st = 0; st < 8; st++) {
+        const sx2 = ox + 28 + st * (ow * 0.11);
+        const sy2 = oy + 32 + (st % 3) * 14;
+        ctx.fillStyle = ((this._time * 3 + st) | 0) % 2 ? '#ffffff' : oelSub;
+        ctx.fillRect(sx2, sy2, 4, 4);
+      }
+      // Twin animated leaping dolphins
+      for (let d = 0; d < 2; d++) {
+        const ph = (this._time * 0.52 + d * 0.44) % 1;
+        const dpx = ox + 40 + ph * (ow - 140);
+        const dpy = oy + 96 - Math.sin(ph * Math.PI) * (54 + this._bass * 20);
+        for (let r = 0; r < 8; r++) {
+          for (let c = 0; c < 14; c++) {
+            if ((CAR_OEL_DOLPHIN[r] >> (13 - c)) & 1) {
+              ctx.fillStyle = r < 3 ? '#ffffff' : oelPx;
+              ctx.fillRect(dpx + c * 5, dpy + r * 5, 3.8, 3.8);
+            }
+          }
+        }
+      }
+      // Pixel wave crest driven by audio spectrum
+      for (let i = 0; i < 42; i++) {
+        const barH = 12 + this._spec12[i % 12] * 34 + Math.sin(i * 0.4 + this._time * 4) * 6;
+        const wx2 = ox + 12 + i * ((ow - 24) / 42);
+        const cols = Math.round(barH / 5);
+        for (let r = 0; r < cols; r++) {
+          ctx.fillStyle = r === cols - 1 ? '#ffffff' : oelSub;
+          ctx.fillRect(wx2, oy + oh - 12 - r * 5, 7, 3.5);
+        }
+      }
+    } else if (this.jdmOelMode === 1) {
+      // Midnight Highway Perspective Grid rushing toward viewer
+      const hY = oy + oh * 0.42;
+      ctx.strokeStyle = oelPx; ctx.lineWidth = 2;
+      for (let l = -4; l <= 4; l++) {
+        ctx.beginPath();
+        ctx.moveTo(ox + ow * 0.5 + l * 10, hY);
+        ctx.lineTo(ox + ow * 0.5 + l * 65, oy + oh - 4);
+        ctx.stroke();
+      }
+      for (let z = 0; z < 5; z++) {
+        const u = ((z / 5) + this._time * (0.4 + this._energy * 1.1)) % 1;
+        const py2 = hY + (u * u) * (oh * 0.56);
+        ctx.fillStyle = oelPx; ctx.fillRect(ox + 16, py2, ow - 32, 2.5);
+      }
+      this._drawDotText(ctx, `TOUGE HIGHWAY  ${this._trackTitle.slice(0, 12)}`, ox + 16, oy + 14, 2.5, 0.7, '#ffffff');
+    } else if (this.jdmOelMode === 2) {
+      // Twin OEL Analog Speedo / Boost Gauges
+      for (let g = 0; g < 2; g++) {
+        const gx = ox + (g === 0 ? 110 : ow - 110), gy = oy + oh * 0.56, gr = 48;
+        ctx.strokeStyle = oelSub; ctx.lineWidth = 2.5;
+        ctx.beginPath(); ctx.arc(gx, gy, gr, Math.PI * 0.75, Math.PI * 2.25); ctx.stroke();
+        const val = g === 0 ? this._bass : this._high;
+        const ang = Math.PI * 0.75 + val * Math.PI * 1.5;
+        ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.moveTo(gx, gy); ctx.lineTo(gx + Math.cos(ang) * (gr - 8), gy + Math.sin(ang) * (gr - 8)); ctx.stroke();
+      }
+      this._drawDotText(ctx, 'BOOST   RPM', ox + ow * 0.5 - 64, oy + 16, 2.4, 0.7, oelPx);
+    } else {
+      // 3D Isometric Pixel Columns
+      const bw = (ow - 48) / 12;
+      for (let b = 0; b < 12; b++) {
+        const val = this._spec12[b];
+        const colH = val * (oh - 44);
+        const bx = ox + 24 + b * bw;
+        const by = oy + oh - 16 - colH;
+        ctx.fillStyle = oelSub; ctx.fillRect(bx, by, bw - 8, colH);
+        ctx.fillStyle = '#ffffff'; ctx.fillRect(bx, by, bw - 8, 5);
+      }
+      this._drawDotText(ctx, 'OEL 3D MATRIX', ox + 18, oy + 12, 2.4, 0.7, oelPx);
+    }
+
+    this._finishCarLens(ctx, ox, oy, ow, oh, 8, 0.085);
+    this._endCarStage(ctx);
+  }
+}

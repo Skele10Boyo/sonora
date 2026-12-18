@@ -1,0 +1,64 @@
+{
+  "name": "sonora-audiomotion",
+  "productName": "Sonora — Audio Spectrum Studio",
+  "version": "8.2.1",
+  "description": "Precision desktop & web audio spectrum analyzer, ITU-R BS.1770-4 mastering meter suite, photorealistic machined Hi-Fi hardware decks, effortless system/app audio capture, and on-demand 3D acoustic worlds.",
+  "main": "main.js",
+  "author": "Sonora Studio",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "web": "node server.js",
+    "build:rust": "RUSTFLAGS='-C target-feature=+simd128' cargo build --manifest-path rust-dsp/Cargo.toml --release --target wasm32-unknown-unknown && node rust-dsp/build-wasm-js.mjs",
+    "bundle-standalone": "node build-preview.mjs",
+    "dist:win": "electron-builder --win portable nsis",
+    "dist:mac": "electron-builder --mac dmg",
+    "dist:linux": "electron-builder --linux AppImage"
+  },
+  "dependencies": {
+    "audiomotion-analyzer": "^4.5.4"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.sonora.audiomotion",
+    "productName": "Sonora",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "renderer/**/*",
+      "assets/**/*",
+      "node_modules/audiomotion-analyzer/src/**/*"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.png"
+    },
+    "mac": {
+      "category": "public.app-category.music",
+      "icon": "assets/icon.png"
+    },
+    "linux": {
+      "category": "AudioVideo",
+      "icon": "assets/icon.png"
+    }
+  }
+}

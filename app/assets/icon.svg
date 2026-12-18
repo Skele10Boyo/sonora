@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0.85" y2="1">
+      <stop offset="0%" stop-color="#1e2330"/>
+      <stop offset="50%" stop-color="#0d1017"/>
+      <stop offset="100%" stop-color="#040508"/>
+    </linearGradient>
+    <linearGradient id="rimOuter" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#e2e8f0" stop-opacity="0.55"/>
+      <stop offset="28%" stop-color="#94a3b8" stop-opacity="0.22"/>
+      <stop offset="72%" stop-color="#1e293b" stop-opacity="0.4"/>
+      <stop offset="100%" stop-color="#64748b" stop-opacity="0.35"/>
+    </linearGradient>
+    <linearGradient id="glassSheen" x1="0" y1="0" x2="0.45" y2="0.72">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.14"/>
+      <stop offset="42%" stop-color="#bae6fd" stop-opacity="0.03"/>
+      <stop offset="44%" stop-color="#ffffff" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="barCyan" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0%" stop-color="#1d6fe8"/>
+      <stop offset="55%" stop-color="#56d4ff"/>
+      <stop offset="100%" stop-color="#f0fcff"/>
+    </linearGradient>
+    <linearGradient id="barWarm" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0%" stop-color="#d4580f"/>
+      <stop offset="55%" stop-color="#ffa91f"/>
+      <stop offset="100%" stop-color="#fff4d6"/>
+    </linearGradient>
+    <radialGradient id="stageGlow" cx="50%" cy="62%" r="48%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.28"/>
+      <stop offset="55%" stop-color="#0284c7" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="horizonGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#e0f2fe" stop-opacity="0.85"/>
+      <stop offset="50%" stop-color="#38bdf8" stop-opacity="0.25"/>
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect x="44" y="44" width="936" height="936" rx="216" fill="url(#bg)"/>
+  <rect x="44" y="44" width="936" height="936" rx="216" fill="url(#stageGlow)"/>
+  <rect x="44" y="44" width="936" height="936" rx="216" fill="url(#glassSheen)"/>
+  <rect x="48" y="48" width="928" height="928" rx="212" fill="none" stroke="url(#rimOuter)" stroke-width="6"/>
+  <rect x="76" y="76" width="872" height="872" rx="184" fill="none" stroke="rgba(255,255,255,0.06)" stroke-width="2"/>
+  <ellipse cx="512" cy="702" rx="340" ry="18" fill="url(#horizonGlow)" opacity="0.55"/>
+  <line x1="184" y1="702" x2="840" y2="702" stroke="rgba(255,255,255,0.22)" stroke-width="4" stroke-linecap="round"/>
+  <g stroke-linecap="round">
+    <rect x="214" y="486" width="58" height="196" rx="29" fill="url(#barCyan)" opacity="0.74"/>
+    <rect x="308" y="346" width="58" height="336" rx="29" fill="url(#barCyan)" opacity="0.93"/>
+    <rect x="402" y="240" width="58" height="442" rx="29" fill="url(#barCyan)"/>
+    <rect x="496" y="306" width="58" height="376" rx="29" fill="url(#barWarm)"/>
+    <rect x="590" y="388" width="58" height="294" rx="29" fill="url(#barWarm)" opacity="0.92"/>
+    <rect x="684" y="460" width="58" height="222" rx="29" fill="url(#barCyan)" opacity="0.84"/>
+    <rect x="778" y="544" width="36" height="138" rx="18" fill="url(#barCyan)" opacity="0.58"/>
+  </g>
+  <g opacity="0.22">
+    <rect x="214" y="718" width="58" height="52" rx="20" fill="#56d4ff"/>
+    <rect x="308" y="718" width="58" height="82" rx="20" fill="#56d4ff"/>
+    <rect x="402" y="718" width="58" height="106" rx="20" fill="#56d4ff"/>
+    <rect x="496" y="718" width="58" height="90" rx="20" fill="#ffa91f"/>
+    <rect x="590" y="718" width="58" height="70" rx="20" fill="#ffa91f"/>
+    <rect x="684" y="718" width="58" height="50" rx="20" fill="#56d4ff"/>
+    <rect x="778" y="718" width="36" height="30" rx="14" fill="#56d4ff"/>
+  </g>
+</svg>
