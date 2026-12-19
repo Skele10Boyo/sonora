@@ -1,0 +1,16 @@
+{
+  "name": "sonora-studio-web",
+  "version": "8.4.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node server.mjs",
+    "start": "node server.mjs",
+    "build": "node app/build-preview.mjs",
+    "lint": "node scripts/syntax-check.mjs",
+    "test": "node --test scripts/*.test.mjs"
+  },
+  "dependencies": {
+    "audiomotion-analyzer": "^4.5.4"
+  }
+}

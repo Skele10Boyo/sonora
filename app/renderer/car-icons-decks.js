@@ -878,9 +878,9 @@ function _cariDrawKenwoodKVT819(host, ctx, w, h, data) {
       ctx.strokeStyle = g === 0 ? kCol : '#f43f5e'; ctx.lineWidth = 8;
       ctx.beginPath(); ctx.arc(gx, gy, gr, Math.PI * 0.75, Math.PI * 0.75 + v * Math.PI * 1.5); ctx.stroke();
       ctx.font = `800 18px ${CARI_FONT_MONO}`; ctx.fillStyle = '#ffffff'; ctx.textAlign = 'center';
-      ctx.fillText(g === 0 ? `${Math.round(v * 9000)}` : `${(v * 1.4).toFixed(2)}`, gx, gy + 6);
+      ctx.fillText(g === 0 ? `${Math.round(v * 9000)}` : `${(v * 20.3).toFixed(1)}`, gx, gy + 6);
       ctx.font = `700 8px ${CARI_FONT_MONO}`; ctx.fillStyle = '#94a3b8';
-      ctx.fillText(g === 0 ? 'RPM' : 'BAR BOOST', gx, gy + 24);
+      ctx.fillText(g === 0 ? 'RPM' : 'PSI BOOST', gx, gy + 24);
     }
 
     // Center G-Force Bullseye Crosshair

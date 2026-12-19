@@ -143,6 +143,7 @@ export class HokusaiSuiteEngine {
     this._dt = 1 / 60;
     this._time = 0;
     this.isLight = false;
+    this.showEqLine = true;
     this.accentColor = null;
     this._grads = new Map();
     this._gradDims = '';
@@ -507,7 +508,7 @@ export class HokusaiSuiteEngine {
   }
 
   /* ========================================================================
-     1. GREAT WAVE OFF KANAGAWA (Exact Bezier Foam Crest + Claw Talons)
+     1. GREAT WAVE OFF KANAGAWA — Living Dynamic Multi-Layer Woodblock Ocean
      ======================================================================== */
   _drawGreatWave(ctx, w, h, data) {
     const pal = HOK_WAVE_PALETTES[this.wavePalIdx];
@@ -516,290 +517,453 @@ export class HokusaiSuiteEngine {
     const st = this._updateSpec(this._waveSpec, data, 30, 14000, 34, 14, this._wavePeak);
     const active = st.active;
 
-    const surgeTgt = active ? Math.min(1, st.bass * 1.15 + st.energy * 0.9 + this._onset * 0.55) : 0;
-    this._waveSurge += (surgeTgt - this._waveSurge) * (1 - Math.exp(-this._dt * (surgeTgt > this._waveSurge ? 28 : 14)));
+    const surgeTgt = active ? Math.min(1, st.bass * 1.15 + st.energy * 0.88 + this._onset * 0.55) : 0;
+    this._waveSurge += (surgeTgt - this._waveSurge) * (1 - Math.exp(-this._dt * (surgeTgt > this._waveSurge ? 24 : 11)));
     if (this._waveSurge < 0.002) this._waveSurge = 0;
 
-    // 1. Edo Woodblock Bokashi Sky Gradation & Multi-Lobed Suyari-Gasumi Mist Clouds
-    const skyG = this._lgrad(ctx, `gwsky:${this.wavePalIdx}:${w}x${h}`, 0, 0, 0, h * 0.72, [
-      0, pal.sky0, 0.58, pal.sky1, 1, pal.skyHaze,
+    // Monotonic fluid wave phase (smooth organic rolling ocean, never snaps backwards!)
+    this._wavePhase = (this._wavePhase || 0) + this._dt * (0.72 + this._waveSurge * 0.95);
+    const wp = this._wavePhase;
+
+    const cPru = ac ? ac.hex : pal.prussian;
+    const cInd = ac ? ac.dark : pal.indigo;
+    const cCer = ac ? ac.core : pal.cerulean;
+    const cAq  = pal.aqua;
+
+    // 1. Authentic Edo Woodblock Bokashi Sky (Warm Ochre-Cream Horizon -> Pale Rose -> Soft Slate)
+    const skyG = this._lgrad(ctx, `gwsky2:${this.wavePalIdx}:${w}x${h}`, 0, 0, 0, h * 0.78, [
+      0, pal.sky0,
+      0.38, pal.sky1,
+      0.72, pal.skyHaze,
+      1, pal.cloud,
     ]);
     ctx.fillStyle = skyG;
     ctx.fillRect(0, 0, w, h);
 
-    ctx.fillStyle = pal.cloud;
-    ctx.globalAlpha = 0.44 + this._waveSurge * 0.16;
-    for (let c = 0; c < 3; c++) {
-      const cy = h * (0.18 + c * 0.14) - this._waveSpec[c * 14] * 14;
-      const cx0 = w * (0.48 + c * 0.07) + Math.sin(t * 0.14 + c) * 12;
-      const cw = w * (0.20 - c * 0.03);
+    // Subtle warm sunlit horizon band + drifting Edo Suyari-Gasumi woodblock mist clouds
+    ctx.save();
+    for (let c = 0; c < 4; c++) {
+      const spC = this._waveSpec[(c * 13 + 4) & 63];
+      const cy = h * (0.14 + c * 0.13) - spC * 12;
+      const drift = Math.sin(wp * 0.18 + c * 1.7) * w * 0.04;
+      const cx0 = w * (0.58 + (c % 2) * 0.16) + drift;
+      const cw = w * (0.24 - c * 0.03);
+      ctx.fillStyle = pal.cloud;
+      ctx.globalAlpha = 0.36 + spC * 0.22;
       ctx.beginPath();
-      ctx.roundRect(cx0 - cw, cy - 8, cw * 2, 16, 8);
-      ctx.roundRect(cx0 - cw * 0.4, cy - 17, cw * 1.1, 14, 7);
-      ctx.fill();
-    }
-    ctx.globalAlpha = 1;
-
-    // 2. Low Distant Mount Fuji Framed Under the Wave Arch
-    const fx = w * 0.63, fy = h * 0.72;
-    const fw = w * 0.24, fh = h * 0.175 * (1 + this._waveSurge * 0.08);
-    ctx.fillStyle = ac ? ac.dark : pal.fujiBody;
-    ctx.beginPath();
-    ctx.moveTo(fx - fw, fy);
-    ctx.quadraticCurveTo(fx - fw * 0.32, fy - fh * 0.42, fx - fw * 0.08, fy - fh);
-    ctx.lineTo(fx + fw * 0.08, fy - fh);
-    ctx.quadraticCurveTo(fx + fw * 0.34, fy - fh * 0.40, fx + fw, fy);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.fillStyle = pal.fujiSnow;
-    ctx.beginPath();
-    ctx.moveTo(fx - fw * 0.08, fy - fh);
-    ctx.lineTo(fx + fw * 0.08, fy - fh);
-    ctx.lineTo(fx + fw * 0.34, fy - fh * 0.56);
-    ctx.lineTo(fx + fw * 0.18, fy - fh * 0.48);
-    ctx.lineTo(fx + fw * 0.08, fy - fh * 0.62);
-    ctx.lineTo(fx, fy - fh * 0.45);
-    ctx.lineTo(fx - fw * 0.10, fy - fh * 0.60);
-    ctx.lineTo(fx - fw * 0.24, fy - fh * 0.49);
-    ctx.lineTo(fx - fw * 0.33, fy - fh * 0.58);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = pal.sumi;
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.moveTo(fx - fw, fy);
-    ctx.quadraticCurveTo(fx - fw * 0.32, fy - fh * 0.42, fx - fw * 0.08, fy - fh);
-    ctx.lineTo(fx + fw * 0.08, fy - fh);
-    ctx.quadraticCurveTo(fx + fw * 0.34, fy - fh * 0.40, fx + fw, fy);
-    ctx.stroke();
-
-    // 3. Background Sweeping Ocean Swell Band
-    const cPru = ac ? ac.hex : pal.prussian;
-    const cInd = ac ? ac.dark : pal.indigo;
-    const cCer = ac ? ac.core : pal.cerulean;
-    ctx.fillStyle = cCer;
-    ctx.beginPath();
-    ctx.moveTo(0, h);
-    for (let i = 0; i <= 48; i++) {
-      const u = i / 48;
-      const sp = this._waveSpec[i & 63];
-      const y = h * 0.67 + Math.sin(u * 6.5 - t * 0.8) * 14 - sp * h * 0.11;
-      ctx.lineTo(u * w, y);
-    }
-    ctx.lineTo(w, h);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = pal.sumi;
-    ctx.lineWidth = 1.6;
-    ctx.stroke();
-
-    // 4. Three Curved Edo Fishing Skiffs (Oshiokuri-bune)
-    const boats = [
-      [0.34, 0.68, -0.24, 0.96],
-      [0.54, 0.72, -0.15, 0.84],
-      [0.78, 0.75, 0.18, 0.90],
-    ];
-    for (let b = 0; b < boats.length; b++) {
-      const [bu, bv, bAng, bSc] = boats[b];
-      const bSpec = this._waveSpec[(b * 16 + 8) & 63];
-      const bx = bu * w + Math.sin(t * 0.9 + b) * 6;
-      const by = bv * h - bSpec * h * 0.085 + Math.cos(t * 1.3 + b) * 4;
-      const pitch = bAng + Math.sin(t * 1.4 + b * 2) * 0.08 - bSpec * 0.24;
-      const bLen = w * 0.085 * bSc;
-      ctx.save();
-      ctx.translate(bx, by);
-      ctx.rotate(pitch);
-      ctx.fillStyle = pal.boatWood;
-      ctx.strokeStyle = pal.sumi;
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      ctx.moveTo(-bLen, 4);
-      ctx.quadraticCurveTo(0, 14, bLen * 1.05, -10);
-      ctx.lineTo(bLen * 0.85, -12);
-      ctx.quadraticCurveTo(0, 5, -bLen * 0.82, 0);
+      ctx.moveTo(cx0 - cw, cy);
+      ctx.bezierCurveTo(cx0 - cw * 0.65, cy - 18, cx0 - cw * 0.15, cy - 22, cx0 + cw * 0.22, cy - 12);
+      ctx.bezierCurveTo(cx0 + cw * 0.68, cy - 24, cx0 + cw * 0.95, cy - 6, cx0 + cw, cy + 4);
+      ctx.bezierCurveTo(cx0 + cw * 0.55, cy + 16, cx0 - cw * 0.45, cy + 14, cx0 - cw, cy);
       ctx.closePath();
       ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = pal.sumi;
-      for (let r = -2; r <= 2; r++) {
-        ctx.beginPath();
-        ctx.arc(r * bLen * 0.22, -1 + Math.abs(r) * 0.4, 2.1, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.restore();
     }
+    ctx.restore();
 
-    // 5. Hero Great Wave Breaking Arch (Exact Bezier Control Coordinates Saved for Foam Crest!)
-    const crestLift = this._waveSurge * h * 0.16 + this._waveSpec[12] * h * 0.075;
-    const p0x = -10,        p0y = h * 0.46;
-    const p1x = w * 0.14,   p1y = h * 0.28 - crestLift * 0.5;
-    const p2x = w * 0.28,   p2y = h * 0.21 - crestLift;
-    const p3x = w * 0.42,   p3y = h * 0.21 - crestLift;
-    const p4x = w * 0.50,   p4y = p3y;
-    const p5x = w * 0.55,   p5y = (h * 0.30 - crestLift * 0.7) * 0.92;
-    const p6x = w * 0.56,   p6y = h * 0.30 - crestLift * 0.7;
+    // 2. Iconic Low Mount Fuji Framed Precisely Under the Breaking Wave Arch
+    // Snow mantle is clipped strictly inside the exact concave Fuji silhouette so linework is razor-clean!
+    const fx = w * 0.655, fy = h * 0.708;
+    const fw = w * 0.205, fh = h * 0.172 * (1 + this._waveSurge * 0.025);
+    const traceSmallFuji = () => {
+      ctx.beginPath();
+      ctx.moveTo(fx - fw, fy);
+      ctx.bezierCurveTo(
+        fx - fw * 0.50, fy - fh * 0.14,
+        fx - fw * 0.21, fy - fh * 0.64,
+        fx - fw * 0.068, fy - fh
+      );
+      // Authentic slight volcanic caldera rim notch (Kengamine west rim)
+      ctx.lineTo(fx - fw * 0.026, fy - fh * 1.012);
+      ctx.quadraticCurveTo(fx, fy - fh * 0.985, fx + fw * 0.028, fy - fh * 1.006);
+      ctx.lineTo(fx + fw * 0.068, fy - fh);
+      ctx.bezierCurveTo(
+        fx + fw * 0.21, fy - fh * 0.64,
+        fx + fw * 0.50, fy - fh * 0.14,
+        fx + fw, fy
+      );
+      ctx.closePath();
+    };
 
-    const waveG = this._lgrad(ctx, `gwave:${this.wavePalIdx}:${ac ? ac.hex : ''}:${w}x${h}`, 0, h * 0.20, w * 0.55, h * 0.92, [
-      0, cCer, 0.45, cPru, 1, cInd,
+    const fujiG = this._lgrad(ctx, `gwfuji:${this.wavePalIdx}:${w}x${h}`, fx, fy - fh, fx, fy, [
+      0, pal.fujiBody, 0.58, cPru, 0.86, cInd, 1, pal.sumi,
     ]);
-    ctx.fillStyle = waveG;
+    ctx.fillStyle = fujiG;
+    traceSmallFuji();
+    ctx.fill();
+
+    // Clipped Sculpted Edo Woodblock Summit Snow Mantle & Pale Shadow Gullies
+    ctx.save();
+    traceSmallFuji();
+    ctx.clip();
+
+    // Main stark ivory-white snow cap bounded cleanly inside the clipped concave slopes
+    ctx.fillStyle = pal.fujiSnow;
     ctx.beginPath();
-    ctx.moveTo(-10, h);
-    ctx.lineTo(p0x, p0y);
-    ctx.bezierCurveTo(p1x, p1y, p2x, p2y, p3x, p3y);
-    ctx.bezierCurveTo(p4x, p4y, p5x, p5y, p6x, p6y);
-    ctx.bezierCurveTo(w * 0.42, h * 0.42, w * 0.36, h * 0.62, w * 0.54, h * 0.82);
-    ctx.lineTo(w * 0.68, h);
+    ctx.moveTo(fx - fw * 0.44, fy - fh * 1.15);
+    ctx.lineTo(fx + fw * 0.44, fy - fh * 1.15);
+    ctx.lineTo(fx + fw * 0.44, fy - fh * 0.44);
+    ctx.lineTo(fx + fw * 0.23, fy - fh * 0.55);
+    ctx.lineTo(fx + fw * 0.16, fy - fh * 0.43);
+    ctx.lineTo(fx + fw * 0.085, fy - fh * 0.60);
+    ctx.lineTo(fx + fw * 0.012, fy - fh * 0.39);
+    ctx.lineTo(fx - fw * 0.065, fy - fh * 0.59);
+    ctx.lineTo(fx - fw * 0.155, fy - fh * 0.44);
+    ctx.lineTo(fx - fw * 0.24, fy - fh * 0.56);
+    ctx.lineTo(fx - fw * 0.44, fy - fh * 0.45);
     ctx.closePath();
     ctx.fill();
 
-    // Parallel Carved Prussian-Indigo Woodblock Interior Flow Lines inside Wave
-    ctx.save();
-    ctx.clip();
-    for (let rib = 1; rib <= 6; rib++) {
-      const f = rib * 0.045;
-      ctx.strokeStyle = rib % 2 === 0 ? cInd : cCer;
-      ctx.lineWidth = 2.6 - rib * 0.2;
-      ctx.globalAlpha = 0.65;
+    // Subtle shadowed blue-slate snow-gully shading on right lee slope
+    ctx.fillStyle = 'rgba(28, 52, 86, 0.18)';
+    ctx.beginPath();
+    ctx.moveTo(fx + fw * 0.015, fy - fh * 1.02);
+    ctx.lineTo(fx + fw * 0.42, fy - fh * 0.44);
+    ctx.lineTo(fx + fw * 0.16, fy - fh * 0.43);
+    ctx.lineTo(fx + fw * 0.085, fy - fh * 0.60);
+    ctx.lineTo(fx + fw * 0.012, fy - fh * 0.39);
+    ctx.closePath();
+    ctx.fill();
+
+    // Delicate dark indigo woodblock ravine ticks beneath snowline
+    ctx.strokeStyle = 'rgba(13, 28, 52, 0.42)';
+    ctx.lineWidth = 1.0;
+    for (let r = -3; r <= 3; r++) {
       ctx.beginPath();
-      ctx.moveTo(p0x, h * (0.48 + f * 0.9));
-      ctx.bezierCurveTo(p1x, p1y + rib * 15, p2x, p2y + rib * 15, p3x, p3y + rib * 16);
-      ctx.bezierCurveTo(w * 0.38, h * (0.42 + f * 0.55), w * 0.32, h * (0.64 + f * 0.35), w * 0.48, h * 0.86);
+      ctx.moveTo(fx + r * fw * 0.055, fy - fh * 0.52);
+      ctx.lineTo(fx + r * fw * 0.14, fy - fh * 0.10);
       ctx.stroke();
     }
     ctx.restore();
 
-    // Bold Sumi Keyblock Outline on Hero Arch
+    // Crisp Anti-Aliased Sumi-Ink Keyblock Outline Drawn Cleanly ON TOP
+    ctx.save();
+    ctx.strokeStyle = pal.sumi;
+    ctx.lineWidth = 1.65;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(fx - fw, fy);
+    ctx.bezierCurveTo(
+      fx - fw * 0.50, fy - fh * 0.14,
+      fx - fw * 0.21, fy - fh * 0.64,
+      fx - fw * 0.068, fy - fh
+    );
+    ctx.lineTo(fx - fw * 0.026, fy - fh * 1.012);
+    ctx.quadraticCurveTo(fx, fy - fh * 0.985, fx + fw * 0.028, fy - fh * 1.006);
+    ctx.lineTo(fx + fw * 0.068, fy - fh);
+    ctx.bezierCurveTo(
+      fx + fw * 0.21, fy - fh * 0.64,
+      fx + fw * 0.50, fy - fh * 0.14,
+      fx + fw, fy
+    );
+    ctx.stroke();
+    ctx.restore();
+
+    // Helper: Live Animated Ocean Surface Elevation for Distant & Mid Swells
+    const backSwellY = (u) => {
+      const b = this._waveSpec[Math.min(63, (u * 58) | 0)];
+      return h * 0.665
+        + Math.sin(u * 5.2 - wp * 1.15) * (12 + this._waveSurge * 12)
+        + Math.cos(u * 11.4 - wp * 1.75) * 5
+        - b * h * 0.095;
+    };
+
+    // 3. Distant Rolling Prussian-Cerulean Sea Ridge Behind Boats
+    ctx.fillStyle = cCer;
+    ctx.beginPath();
+    ctx.moveTo(-4, h);
+    for (let i = 0; i <= 56; i++) {
+      const u = i / 56;
+      ctx.lineTo(u * w, backSwellY(u));
+    }
+    ctx.lineTo(w + 4, h);
+    ctx.closePath();
+    ctx.fill();
+    // Carved distant wave flow lines
+    ctx.save();
+    ctx.clip();
+    ctx.strokeStyle = cPru;
+    ctx.lineWidth = 2.0;
+    for (let k = 1; k <= 4; k++) {
+      ctx.globalAlpha = 0.55 - k * 0.08;
+      ctx.beginPath();
+      for (let i = 0; i <= 48; i++) {
+        const u = i / 48;
+        const y = backSwellY(u) + k * 14 + Math.sin(u * 9 - wp * 1.2 + k) * 4;
+        if (i === 0) ctx.moveTo(u * w, y); else ctx.lineTo(u * w, y);
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+    ctx.strokeStyle = pal.sumi;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    for (let i = 0; i <= 56; i++) {
+      const u = i / 56;
+      const y = backSwellY(u);
+      if (i === 0) ctx.moveTo(u * w, y); else ctx.lineTo(u * w, y);
+    }
+    ctx.stroke();
+
+    // 4. Three Authentic Edo Fishing Skiffs (Oshiokuri-bune) Heaving & Pitching on Live Wave Slope
+    const boats = [
+      { u: 0.36, yOff: 0.02, sc: 0.96, dir: -1, bIdx: 12 },
+      { u: 0.57, yOff: 0.045, sc: 0.86, dir: -1, bIdx: 28 },
+      { u: 0.79, yOff: 0.065, sc: 0.92, dir: -1, bIdx: 44 },
+    ];
+    for (let b = 0; b < boats.length; b++) {
+      const bt = boats[b];
+      const sp = this._waveSpec[bt.bIdx];
+      const uLive = bt.u + Math.sin(wp * 0.65 + b * 2.1) * 0.016;
+      const yL = backSwellY(Math.max(0.01, uLive - 0.025));
+      const yR = backSwellY(Math.min(0.99, uLive + 0.025));
+      const slopeAng = Math.atan2(yR - yL, w * 0.05);
+      const bx = uLive * w;
+      const by = (yL + yR) * 0.5 + bt.yOff * h - sp * 14;
+      const pitch = slopeAng - 0.14 - sp * 0.16 + Math.sin(wp * 1.3 + b) * 0.06;
+      const bLen = w * 0.092 * bt.sc;
+
+      ctx.save();
+      ctx.translate(bx, by);
+      ctx.rotate(pitch);
+
+      // Curved tapered cedar hull with gunwale sheer & sumi keyblock outline
+      ctx.fillStyle = pal.boatWood;
+      ctx.strokeStyle = pal.sumi;
+      ctx.lineWidth = 1.7;
+      ctx.beginPath();
+      ctx.moveTo(-bLen * 1.08, -8); // soaring upturned prow piercing into the wave
+      ctx.quadraticCurveTo(-bLen * 0.28, 12, bLen * 0.95, 2);
+      ctx.lineTo(bLen * 0.82, -5);
+      ctx.quadraticCurveTo(-bLen * 0.18, 3, -bLen * 0.92, -11);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Interior deck dark timber shadow + 6 crouching blue-clad rowers gripping the gunwales
+      ctx.strokeStyle = 'rgba(20, 25, 35, 0.5)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(-bLen * 0.75, -5);
+      ctx.quadraticCurveTo(0, 6, bLen * 0.78, -2);
+      ctx.stroke();
+      for (let r = -2; r <= 3; r++) {
+        const rx = r * bLen * 0.18;
+        const ry = -1.5 + Math.abs(r) * 0.45;
+        ctx.fillStyle = cCer;
+        ctx.beginPath(); ctx.ellipse(rx, ry, 3.2 * bt.sc, 2.2 * bt.sc, -0.2, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#f3dfc1';
+        ctx.beginPath(); ctx.arc(rx - 1.6 * bt.sc, ry - 1.4 * bt.sc, 1.8 * bt.sc, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = pal.sumi; ctx.lineWidth = 0.8; ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // 5. HERO GREAT WAVE BREAKING ARCH — Dynamically Rolling, Surging & Curling Inward!
+    const heave = Math.sin(wp * 0.92) * h * 0.022;
+    const rollX = Math.cos(wp * 0.75) * w * 0.018 + this._waveSurge * w * 0.032;
+    const crestLift = this._waveSurge * h * 0.145 + this._waveSpec[10] * h * 0.065 + heave;
+    const curlDrop = Math.sin(wp * 1.15) * h * 0.018 + this._waveSpec[18] * h * 0.045;
+
+    const p0x = -12,               p0y = h * 0.46 - heave * 0.4;
+    const p1x = w * 0.12 + rollX * 0.3, p1y = h * 0.25 - crestLift * 0.55;
+    const p2x = w * 0.27 + rollX * 0.7, p2y = h * 0.15 - crestLift;
+    const p3x = w * 0.43 + rollX,       p3y = h * 0.17 - crestLift * 0.92;
+    const p4x = w * 0.54 + rollX * 1.1, p4y = h * 0.18 - crestLift * 0.75;
+    const p5x = w * 0.59 + rollX * 1.15, p5y = h * 0.29 - crestLift * 0.45 + curlDrop;
+    const p6x = w * 0.57 + rollX * 1.05, p6y = h * 0.35 - crestLift * 0.22 + curlDrop * 1.25;
+
+    // Inner hollow barrel curve returning down toward lower right trough
+    const in1x = w * 0.43 + rollX * 0.5, in1y = h * 0.39 - crestLift * 0.15;
+    const in2x = w * 0.35,               in2y = h * 0.62;
+    const in3x = w * 0.58,               in3y = h * 0.85;
+
+    const waveG = this._lgrad(ctx, `gwave2:${this.wavePalIdx}:${ac ? ac.hex : ''}:${w}x${h}`, 0, h * 0.14, w * 0.56, h * 0.92, [
+      0, cAq, 0.26, cCer, 0.58, cPru, 1, cInd,
+    ]);
+    ctx.fillStyle = waveG;
+    ctx.beginPath();
+    ctx.moveTo(-12, h + 4);
+    ctx.lineTo(p0x, p0y);
+    ctx.bezierCurveTo(p1x, p1y, p2x, p2y, p3x, p3y);
+    ctx.bezierCurveTo(p4x, p4y, p5x, p5y, p6x, p6y);
+    ctx.bezierCurveTo(in1x, in1y, in2x, in2y, in3x, in3y);
+    ctx.lineTo(w * 0.72, h + 4);
+    ctx.closePath();
+    ctx.fill();
+
+    // Dynamic Parallel Woodblock Flow-Contour Bands Inside the Living Wave Body
+    ctx.save();
+    ctx.clip();
+    for (let rib = 1; rib <= 9; rib++) {
+      const f = rib / 10;
+      const ribSp = this._waveSpec[(rib * 5) & 63];
+      const flowShift = Math.sin(wp * 1.4 - rib * 0.55) * 6;
+      ctx.strokeStyle = rib % 3 === 0 ? cInd : rib % 3 === 1 ? cPru : cAq;
+      ctx.lineWidth = (rib % 2 === 0 ? 3.4 : 2.1) + ribSp * 1.4;
+      ctx.globalAlpha = rib % 3 === 2 ? 0.42 : 0.72;
+      ctx.beginPath();
+      ctx.moveTo(p0x, p0y + rib * (h * 0.042));
+      ctx.bezierCurveTo(
+        p1x - rib * 4, p1y + rib * 16 + flowShift,
+        p2x - rib * 7, p2y + rib * 17 + flowShift,
+        p3x - rib * 10, p3y + rib * 18
+      );
+      ctx.bezierCurveTo(
+        in1x - rib * 9, in1y + rib * 14,
+        in2x - rib * 8, in2y + rib * 12,
+        in3x - rib * 11, in3y + rib * 8
+      );
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Bold Sumi Keyblock Outline on Hero Arch & Hollow Barrel
     ctx.strokeStyle = pal.sumi;
     ctx.lineWidth = 2.2;
     ctx.beginPath();
     ctx.moveTo(p0x, p0y);
     ctx.bezierCurveTo(p1x, p1y, p2x, p2y, p3x, p3y);
     ctx.bezierCurveTo(p4x, p4y, p5x, p5y, p6x, p6y);
+    ctx.bezierCurveTo(in1x, in1y, in2x, in2y, in3x, in3y);
     ctx.stroke();
 
-    // 6. Exact-Curve Continuous Ivory Foam Collar + Curving Hokusai Crest Talons
+    // 6. Articulated Multi-Tiered Hokusai "Eagle-Claw" White Foam Crest Talons (Audio-Driven!)
     ctx.fillStyle = pal.foam;
     ctx.strokeStyle = pal.foamEdge;
-    ctx.lineWidth = 1.35;
-    for (let k = 0; k <= 20; k++) {
-      const s = k / 20;
-      let bx, by;
-      if (s < 0.58) {
-        const u = 0.42 + (s / 0.58) * 0.58;
+    ctx.lineWidth = 1.25;
+    const nClaws = 24;
+    for (let k = 0; k <= nClaws; k++) {
+      const s = k / nClaws;
+      let bx, by, tx, ty;
+      if (s < 0.56) {
+        const u = 0.32 + (s / 0.56) * 0.68;
+        const u2 = Math.min(1, u + 0.02);
         bx = HOK_CUBIC(u, p0x, p1x, p2x, p3x);
         by = HOK_CUBIC(u, p0y, p1y, p2y, p3y);
+        tx = HOK_CUBIC(u2, p0x, p1x, p2x, p3x) - bx;
+        ty = HOK_CUBIC(u2, p0y, p1y, p2y, p3y) - by;
       } else {
-        const u = (s - 0.58) / 0.42;
+        const u = (s - 0.56) / 0.44;
+        const u2 = Math.min(1, u + 0.03);
         bx = HOK_CUBIC(u, p3x, p4x, p5x, p6x);
         by = HOK_CUBIC(u, p3y, p4y, p5y, p6y);
+        tx = HOK_CUBIC(u2, p3x, p4x, p5x, p6x) - bx;
+        ty = HOK_CUBIC(u2, p3y, p4y, p5y, p6y) - by;
       }
-      const sp = this._waveSpec[(k * 3) & 63];
-      const clawLen = (15 + (k % 3) * 8 + (s > 0.5 ? 10 : 0)) * (0.72 + sp * 1.15);
+      const ang = Math.atan2(ty, tx);
+      const sp = this._waveSpec[(k * 2 + 4) & 63];
+      const whip = Math.sin(wp * 2.1 + k * 0.65) * 4.5;
+      const clawLen = (14 + (k % 3) * 8 + (s > 0.45 ? 12 : 0)) * (0.72 + sp * 1.22);
+
+      ctx.save();
+      ctx.translate(bx, by);
+      ctx.rotate(ang * 0.45 + (s > 0.6 ? 0.35 : -0.1));
       ctx.beginPath();
-      ctx.moveTo(bx - 12, by + 2);
-      ctx.quadraticCurveTo(bx + 2, by - 12, bx + 13 + sp * 10, by + clawLen * 0.65);
-      ctx.bezierCurveTo(bx + 15 + sp * 12, by + clawLen, bx + 6 + sp * 5, by + clawLen * 1.15, bx + 2, by + clawLen * 0.82);
-      ctx.quadraticCurveTo(bx - 4, by + clawLen * 0.35, bx - 12, by + 2);
+      ctx.moveTo(-11, 2);
+      ctx.quadraticCurveTo(0, -11 - sp * 6, 12 + sp * 9, clawLen * 0.55 + whip);
+      ctx.bezierCurveTo(15 + sp * 11, clawLen * 0.92 + whip, 6 + sp * 4, clawLen * 1.18 + whip, 1, clawLen * 0.85);
+      // Secondary split talon finger
+      ctx.quadraticCurveTo(-3, clawLen * 0.62, -6 - sp * 4, clawLen * 0.92 + whip * 0.6);
+      ctx.quadraticCurveTo(-9, clawLen * 0.42, -11, 2);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
+      ctx.restore();
     }
 
-    // 7. Airborne Ivory Sea-Spray Pearls (Surge on Bass/Onset)
-    ctx.fillStyle = pal.foam;
-    for (let i = 0; i < this._sprayCount; i++) {
-      const sp = this._waveSpec[i & 63];
-      const sx = this._sprayU[i] * w + Math.sin(t * 1.4 + this._sprayPh[i]) * 10;
-      const sy = this._sprayV[i] * h - crestLift * 0.65 + Math.cos(t * 1.8 + this._sprayPh[i]) * 8;
-      const rad = this._spraySz[i] * (0.75 + sp * 1.15);
-      ctx.globalAlpha = 0.48 + sp * 0.48;
-      ctx.beginPath();
-      ctx.arc(sx, sy, rad, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.globalAlpha = 1;
-
-    // 7b. Secondary Foreground Plunging Woodblock Wave Crest & Talons (Lower-Left)
+    // 7. Secondary Foreground Plunging Woodblock Wave Crest (Lower-Left, Echoing Mount Fuji's Cone!)
     {
-      const sLift = this._waveSpec[32] * h * 0.065 + this._waveSurge * h * 0.045;
+      const sLift = this._waveSpec[24] * h * 0.08 + this._waveSurge * h * 0.055 + Math.sin(wp * 1.25 + 1.1) * 7;
       ctx.fillStyle = cInd;
       ctx.strokeStyle = pal.sumi;
-      ctx.lineWidth = 1.8;
+      ctx.lineWidth = 1.9;
       ctx.beginPath();
-      ctx.moveTo(-8, h);
-      ctx.lineTo(-8, h * 0.72);
-      ctx.quadraticCurveTo(w * 0.14, h * 0.62 - sLift, w * 0.25, h * 0.70 - sLift);
-      ctx.quadraticCurveTo(w * 0.16, h * 0.76, w * 0.22, h);
+      ctx.moveTo(-10, h + 4);
+      ctx.lineTo(-10, h * 0.72 - sLift * 0.3);
+      ctx.bezierCurveTo(w * 0.09, h * 0.56 - sLift, w * 0.19, h * 0.57 - sLift, w * 0.27, h * 0.70 - sLift * 0.6);
+      ctx.quadraticCurveTo(w * 0.18, h * 0.78, w * 0.24, h + 4);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
+
+      // Secondary foam crown
       ctx.fillStyle = pal.foam;
       ctx.strokeStyle = pal.foamEdge;
       ctx.lineWidth = 1.2;
-      for (let f = 0; f < 5; f++) {
-        const fu = 0.5 + f * 0.12;
-        const fx2 = w * (0.14 + f * 0.024), fy2 = h * (0.685 + f * 0.005) - sLift * (1 - fu * 0.3);
+      for (let f = 0; f < 7; f++) {
+        const fu = f / 6;
+        const spF = this._waveSpec[(30 + f * 4) & 63];
+        const fx2 = w * (0.11 + fu * 0.16);
+        const fy2 = h * (0.645 + Math.pow(fu - 0.35, 2) * 0.12) - sLift * (0.95 - fu * 0.25);
         ctx.beginPath();
-        ctx.ellipse(fx2, fy2, 7, 11, -0.45, 0, Math.PI * 2);
-        ctx.fill(); ctx.stroke();
+        ctx.ellipse(fx2, fy2, 6 + spF * 6, 10 + spF * 8, -0.45 + fu * 0.4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
       }
     }
 
-    // 8. Foreground Woodblock Swell Ribbons with Scalloped Foam Crests + Peak-Hold Sea Pearls
+    // 8. Living Foreground Rolling Ocean Trough Ribbons (Multi-Depth Swells with Foam Crests)
     const N = this._waveSpec.length;
     const invNm1 = 1 / (N - 1);
     for (let row = 0; row < 2; row++) {
-      const yBase = h * (0.78 + row * 0.085);
-      const amp = h * (0.125 - row * 0.025);
+      const yBase = h * (0.81 + row * 0.082);
+      const amp = h * (0.105 - row * 0.022);
       ctx.fillStyle = row === 0 ? cPru : cInd;
       ctx.beginPath();
-      ctx.moveTo(0, h);
+      ctx.moveTo(-4, h + 4);
       for (let i = 0; i < N; i++) {
         const u = i * invNm1;
-        const swell = Math.sin(u * 9.0 + t * (1.2 + row * 0.35) + row * 1.4) * 10;
-        const y = yBase + swell - this._waveSpec[(i + row * 14) & 63] * amp;
+        const swell = Math.sin(u * 8.5 - wp * (1.35 + row * 0.42) + row * 1.5) * (9 + this._waveSurge * 6);
+        const spRow = this._waveSpec[(i + row * 12) & 63];
+        const y = yBase + swell - spRow * amp;
         ctx.lineTo(u * w, y);
       }
-      ctx.lineTo(w, h);
+      ctx.lineTo(w + 4, h + 4);
       ctx.closePath();
       ctx.fill();
 
-      ctx.strokeStyle = row === 0 ? pal.foam : pal.sumi;
-      ctx.lineWidth = row === 0 ? 3.2 : 2.0;
-      ctx.beginPath();
-      for (let i = 0; i < N; i++) {
-        const u = i * invNm1;
-        const swell = Math.sin(u * 9.0 + t * (1.2 + row * 0.35) + row * 1.4) * 10;
-        const y = yBase + swell - this._waveSpec[(i + row * 14) & 63] * amp;
-        if (i === 0) ctx.moveTo(u * w, y);
-        else ctx.lineTo(u * w, y);
-      }
-      ctx.stroke();
-
-      if (row === 0) {
-        ctx.fillStyle = pal.foam;
-        for (let i = 0; i < N; i += 2) {
-          const pk = this._wavePeak[i];
-          if (pk < 0.04) continue;
+      // Crisp woodblock white-foam lip & sumi contour
+      if (this.showEqLine || row === 1) {
+        ctx.strokeStyle = row === 0 ? pal.foam : pal.sumi;
+        ctx.lineWidth = row === 0 ? 2.8 : 2.0;
+        ctx.beginPath();
+        for (let i = 0; i < N; i++) {
           const u = i * invNm1;
-          const swell = Math.sin(u * 9.0 + t * 1.2) * 10;
-          const py = yBase + swell - pk * amp - 5;
-          ctx.globalAlpha = Math.min(0.95, 0.3 + pk * 0.7);
-          ctx.beginPath(); ctx.arc(u * w, py, 2.5, 0, Math.PI * 2); ctx.fill();
+          const swell = Math.sin(u * 8.5 - wp * (1.35 + row * 0.42) + row * 1.5) * (9 + this._waveSurge * 6);
+          const spRow = this._waveSpec[(i + row * 12) & 63];
+          const y = yBase + swell - spRow * amp;
+          if (i === 0) ctx.moveTo(u * w, y); else ctx.lineTo(u * w, y);
         }
-        ctx.globalAlpha = 1;
+        ctx.stroke();
       }
     }
 
-    this._drawWashiOverlay(ctx, w, h, 0.14);
+    // 9. Ballistic Airborne Ivory Sea-Spray Pearls Erupting From the Breaking Wave Claws
+    ctx.fillStyle = pal.foam;
+    ctx.strokeStyle = pal.foamEdge;
+    ctx.lineWidth = 0.65;
+    for (let i = 0; i < this._sprayCount; i++) {
+      const sp = this._waveSpec[i & 63];
+      const life = ((wp * 0.38 + this._sprayPh[i] * 0.19) % 1);
+      const sx = (p3x + (this._sprayU[i] - 0.35) * w * 0.65) + life * w * 0.14;
+      const sy = (p3y + (this._sprayV[i] - 0.22) * h * 0.55) - Math.sin(life * Math.PI) * (24 + this._waveSurge * 44) + life * life * 38;
+      const rad = this._spraySz[i] * (0.65 + sp * 1.15) * (1 - life * 0.45);
+      ctx.globalAlpha = Math.sin(life * Math.PI) * Math.min(0.95, 0.42 + sp * 0.52 + this._onset * 0.22);
+      ctx.beginPath();
+      ctx.arc(sx, sy, Math.max(0.9, rad), 0, Math.PI * 2);
+      ctx.fill();
+      if (rad > 2.2) ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+
+    this._drawWashiOverlay(ctx, w, h, 0.13);
     this._drawCartouche(ctx, ['富', '嶽', '神', '奈', '川'], pal.cartBg, pal.cartFrame, pal.sumi, pal.seal);
     this._drawBottomPills(ctx, w, h, HOK_WAVE_PALETTES, this.wavePalIdx, 'wavePal', ac ? ac.hex : cCer, pal.lightUi);
   }
 
   /* ========================================================================
-     2. FINE WIND, CLEAR MORNING (RED FUJI — Radiant Alpenglow + Pine Spectrum)
+     2. FINE WIND, CLEAR MORNING (RED FUJI — Exact Hokusai Gaifū Kaisei)
      ======================================================================== */
   _drawRedFuji(ctx, w, h, data) {
     const pal = HOK_FUJI_PALETTES[this.fujiPalIdx];
@@ -808,112 +972,248 @@ export class HokusaiSuiteEngine {
     const st = this._updateSpec(this._fujiSpec, data, 32, 15000, 34, 14, this._fujiPeak);
     const active = st.active;
 
-    const bTgt = active && this.fujiPalIdx === 2 && st.bass > 0.18 ? Math.min(1, (st.bass - 0.12) * 1.9 + this._onset * 0.6) : (active ? st.bass * 0.75 + this._onset * 0.45 : 0);
-    const bAlpha = 1 - Math.exp(-this._dt * (bTgt > this._boltGlow ? 28 : 14));
+    const bTgt = active ? Math.min(1, st.bass * 0.95 + st.energy * 0.55 + this._onset * 0.45) : 0;
+    const bAlpha = 1 - Math.exp(-this._dt * (bTgt > this._boltGlow ? 22 : 10));
     let bNext = this._boltGlow + (bTgt - this._boltGlow) * bAlpha;
     if (!active && bNext > this._boltGlow) bNext = this._boltGlow;
     if (bNext < 0.002) bNext = 0;
     this._boltGlow = bNext;
 
-    // 1. Prussian Blue to Cerulean Bokashi Sky
-    const skyG = this._lgrad(ctx, `rfsky:${this.fujiPalIdx}:${w}x${h}`, 0, 0, 0, h * 0.85, [
-      0, pal.sky0, 0.45, pal.sky1, 1, pal.sky2,
+    // Monotonic gentle southern breeze ("gaifū") cloud drift phase
+    this._fujiDrift = (this._fujiDrift || 0) + this._dt * (0.011 + this._energy * 0.014);
+
+    // 1. Stratified Prussian-Blue Zenith -> Cerulean -> Pale Morning Horizon Bokashi Sky
+    const skyG = this._lgrad(ctx, `rfsky2:${this.fujiPalIdx}:${w}x${h}`, 0, 0, 0, h * 0.88, [
+      0, pal.sky0,
+      0.28, pal.sky0,
+      0.56, pal.sky1,
+      0.84, pal.sky2,
+      1, pal.cloud,
     ]);
     ctx.fillStyle = skyG;
     ctx.fillRect(0, 0, w, h);
 
-    // Subtle Edo Sunrise Halo behind Fuji Summit
-    const fx = w * 0.66, topY = h * 0.15, baseY = h * 0.90;
+    // Warm Dawn Alpenglow Radiance Behind & Sweeping Across Fuji Summit
+    const fx = w * 0.645;
+    const topY = h * 0.145;
+    const baseY = h * 0.94;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = 0.08 + this._boltGlow * 0.24;
+    ctx.fillStyle = this._rgrad(ctx, `rfsun2:${this.fujiPalIdx}:${w}x${h}`, fx + w * 0.06, topY + h * 0.12, 10, fx, topY + h * 0.18, Math.max(w, h) * 0.62, [
+      0, pal.fuji0, 0.42, pal.fuji1, 1, 'rgba(0,0,0,0)',
+    ]);
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+
+    // 2. Iconic Hokusai Stratified Iwashigumo ("Sardine/Mackerel") Woodblock Cloud Ribs
+    // Sweeping rhythmic horizontal bands across the entire sky behind Mount Fuji, undulating with the 48-band spectrum!
+    ctx.save();
+    const nRows = 7;
+    const tuftsPerRow = 14;
+    for (let row = 0; row < nRows; row++) {
+      const rowV = 0.095 + row * 0.088;
+      const rowAlphaBase = 0.72 - row * 0.055;
+      const driftOffset = this._fujiDrift * (0.65 + (row % 3) * 0.25);
+
+      for (let j = 0; j < tuftsPerRow; j++) {
+        const sIdx = (row * 6 + j * 3) % this._fujiSpec.length;
+        const sp = this._fujiSpec[sIdx];
+        const uRaw = (j / tuftsPerRow + (row % 2) * 0.036 + driftOffset) % 1.14 - 0.07;
+        const cx = uRaw * w;
+        const waveLift = Math.sin(uRaw * 6.8 + row * 1.1 + t * 0.45) * 6;
+        const cy = rowV * h + waveLift - sp * h * 0.042;
+        const rx = w * (0.032 + ((j * 7 + row * 3) % 5) * 0.0055) * (1 + sp * 0.28);
+        const ry = h * (0.011 + ((j * 5 + row) % 4) * 0.0022) * (1 + sp * 0.48);
+
+        // Sculpted woodblock curved crescent cloud rib (flat shadowed underside, billowy curled upper scallops)
+        ctx.fillStyle = pal.cloud;
+        ctx.globalAlpha = Math.min(0.94, rowAlphaBase + sp * 0.28);
+        ctx.beginPath();
+        ctx.moveTo(cx - rx, cy + ry * 0.25);
+        ctx.quadraticCurveTo(cx - rx * 0.55, cy - ry * 1.15, cx - rx * 0.12, cy - ry * 0.75);
+        ctx.quadraticCurveTo(cx + rx * 0.24, cy - ry * 1.35, cx + rx * 0.62, cy - ry * 0.65);
+        ctx.quadraticCurveTo(cx + rx * 0.96, cy - ry * 0.35, cx + rx, cy + ry * 0.30);
+        ctx.quadraticCurveTo(cx + rx * 0.35, cy + ry * 0.58, cx - rx, cy + ry * 0.25);
+        ctx.closePath();
+        ctx.fill();
+
+        // Delicate pale cerulean cloud underside bokashi shading
+        ctx.strokeStyle = pal.sky1;
+        ctx.globalAlpha = 0.22 + sp * 0.14;
+        ctx.lineWidth = 1.0;
+        ctx.beginPath();
+        ctx.moveTo(cx - rx * 0.85, cy + ry * 0.28);
+        ctx.quadraticCurveTo(cx, cy + ry * 0.56, cx + rx * 0.85, cy + ry * 0.28);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+
+    // 3. MONUMENTAL ASYMMETRIC MOUNT FUJI — Exact Sweeping Concave Left Flank & Twin-Notched Caldera
+    const traceFuji = () => {
+      ctx.beginPath();
+      // Long graceful sweeping concave left flank reaching all the way to the left border
+      ctx.moveTo(-w * 0.04, baseY);
+      ctx.bezierCurveTo(
+        w * 0.18, baseY - (baseY - topY) * 0.11,
+        w * 0.43, topY + (baseY - topY) * 0.34,
+        fx - w * 0.052, topY + h * 0.012
+      );
+      // Authentic twin-notched volcanic caldera rim (Kengamine west peak slightly higher!)
+      ctx.lineTo(fx - w * 0.026, topY - h * 0.004);
+      ctx.quadraticCurveTo(fx, topY + h * 0.014, fx + w * 0.024, topY + h * 0.002);
+      ctx.lineTo(fx + w * 0.048, topY + h * 0.014);
+      // Firmer sweeping concave right flank descending beyond right border
+      ctx.bezierCurveTo(
+        fx + w * 0.17, topY + (baseY - topY) * 0.35,
+        fx + w * 0.34, baseY - (baseY - topY) * 0.14,
+        w * 1.06, baseY
+      );
+      ctx.lineTo(w * 1.06, h + 10);
+      ctx.lineTo(-w * 0.04, h + 10);
+      ctx.closePath();
+    };
+
+    // Museum-accurate Benigara Vermilion -> Burnt Sienna -> Ochre -> Rokusho Pine-Green Bokashi Gradient
+    const fGrad = this._lgrad(ctx, `rffuji2:${this.fujiPalIdx}:${ac ? ac.hex : ''}:${w}x${h}`, fx, topY, fx, h, [
+      0.00, ac ? ac.core : pal.fuji0,
+      0.34, ac ? ac.hex : pal.fuji0,
+      0.62, pal.fuji1,
+      0.80, pal.fujiBase,
+      1.00, pal.pine,
+    ]);
+    ctx.fillStyle = fGrad;
+    traceFuji();
+    ctx.fill();
+
+    // Clipped Volcanic Flank Details: Alpenglow Pulse + Carved Volcanic Gullies + Stippled Aokigahara Forest Sea
+    ctx.save();
+    traceFuji();
+    ctx.clip();
+
+    // Dynamic Alpenglow Sunlight Swell illuminating the sunlit upper terracotta cone on bass/harmonic peaks
     if (this._boltGlow > 0.02) {
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
-      ctx.globalAlpha = 0.14 + this._boltGlow * 0.28;
-      ctx.fillStyle = this._rgrad(ctx, `rfsun:${this.fujiPalIdx}:${w}x${h}`, fx, topY + 20, 8, fx, topY + 20, Math.min(w, h) * 0.48, [
-        0, pal.fuji0, 0.45, pal.fuji1, 1, 'rgba(0,0,0,0)',
+      ctx.globalAlpha = this._boltGlow * 0.30;
+      const ag = this._lgrad(ctx, `rfag:${this.fujiPalIdx}:${w}x${h}`, fx, topY, fx, h * 0.78, [
+        0, '#ff8a5b', 0.45, pal.fuji0, 1, 'rgba(0,0,0,0)',
       ]);
-      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = ag;
+      ctx.fillRect(0, topY, w, h - topY);
       ctx.restore();
     }
 
-    // 2. Organic Feathery Staggered Cirrocumulus Cloud Wisps (Uroko-gumo)
-    ctx.fillStyle = pal.cloud;
-    for (let i = 0; i < HOK_FUJI_WISPS.length; i++) {
-      const [wu, wv, wrx, wry, wa, sIdx] = HOK_FUJI_WISPS[i];
-      const sp = this._fujiSpec[sIdx % this._fujiSpec.length];
-      const cx = ((wu + t * 0.008 + (sIdx % 3) * 0.01) % 1.06 - 0.03) * w;
-      const cy = wv * h - sp * 34;
-      const rx = wrx * w * (1 + sp * 0.62);
-      const ry = wry * h * (1 + sp * 0.72);
-      ctx.globalAlpha = Math.min(0.95, wa + sp * 0.42);
+    // Fine carved woodblock volcanic ravine striations radiating down the upper & middle flanks
+    ctx.strokeStyle = 'rgba(28, 12, 8, 0.28)';
+    ctx.lineWidth = 1.15;
+    for (let g = -6; g <= 6; g++) {
+      const gu = g / 6;
+      const sx = fx + gu * w * 0.045;
+      const ex = fx + gu * w * (g < 0 ? 0.56 : 0.42);
+      const mx = fx + gu * w * (g < 0 ? 0.22 : 0.17);
       ctx.beginPath();
-      ctx.ellipse(cx, cy, rx, ry, -0.05, 0, Math.PI * 2);
-      ctx.ellipse(cx + rx * 0.55, cy + ry * 0.2, rx * 0.62, ry * 0.72, 0.04, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.globalAlpha = 1;
-
-    // 3. Monumental Concave Mount Fuji (Sunlit Vermilion/Terracotta Gradient + Flank Striations)
-    const halfW = w * 0.54;
-    const fGrad = this._lgrad(ctx, `rffuji:${this.fujiPalIdx}:${ac ? ac.hex : ''}:${w}x${h}`, fx - halfW * 0.3, topY, fx + halfW * 0.3, baseY, [
-      0, ac ? ac.core : pal.fuji0, 0.55, ac ? ac.hex : pal.fuji1, 1, pal.fujiBase,
-    ]);
-    ctx.fillStyle = fGrad;
-    ctx.beginPath();
-    ctx.moveTo(fx - halfW, baseY);
-    ctx.bezierCurveTo(fx - halfW * 0.48, baseY - (baseY - topY) * 0.24, fx - w * 0.14, topY + h * 0.14, fx - w * 0.045, topY);
-    ctx.lineTo(fx + w * 0.045, topY);
-    ctx.bezierCurveTo(fx + w * 0.14, topY + h * 0.15, fx + halfW * 0.46, baseY - (baseY - topY) * 0.24, fx + halfW * 0.92, baseY);
-    ctx.closePath();
-    ctx.fill();
-
-    // Alpenglow Harmonic Rim Shimmer
-    if (this._boltGlow > 0.04) {
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      ctx.globalAlpha = this._boltGlow * 0.32;
-      ctx.fillStyle = pal.fuji0;
-      ctx.fill();
-      ctx.restore();
-    }
-
-    // Subtle woodblock volcanic ridge striations along Fuji flanks
-    ctx.strokeStyle = 'rgba(20, 12, 10, 0.24)';
-    ctx.lineWidth = 1.3;
-    for (let stIdx = -3; stIdx <= 3; stIdx++) {
-      if (stIdx === 0) continue;
-      ctx.beginPath();
-      ctx.moveTo(fx + stIdx * w * 0.012, topY + h * 0.14);
-      ctx.quadraticCurveTo(fx + stIdx * w * 0.06, topY + h * 0.42, fx + stIdx * w * 0.14, baseY * 0.94);
+      ctx.moveTo(sx, topY + h * 0.04);
+      ctx.quadraticCurveTo(mx, topY + (baseY - topY) * 0.42, ex, baseY * 0.92);
       ctx.stroke();
     }
 
-    // Snow Gullies Radiating Down Summit Ridge
+    // Authentic Stark-White Radiating Summit Snow Gullies (carved sharply into the summit cone!)
     ctx.fillStyle = pal.snow;
     ctx.beginPath();
-    ctx.moveTo(fx - w * 0.045, topY);
-    ctx.lineTo(fx + w * 0.045, topY);
-    ctx.lineTo(fx + w * 0.13, topY + h * 0.12);
-    ctx.lineTo(fx + w * 0.07, topY + h * 0.10);
-    ctx.lineTo(fx + w * 0.03, topY + h * 0.18);
-    ctx.lineTo(fx, topY + h * 0.11);
-    ctx.lineTo(fx - w * 0.045, topY + h * 0.20);
-    ctx.lineTo(fx - w * 0.075, topY + h * 0.11);
-    ctx.lineTo(fx - w * 0.12, topY + h * 0.15);
+    ctx.moveTo(fx - w * 0.052, topY + h * 0.012);
+    ctx.lineTo(fx - w * 0.026, topY - h * 0.004);
+    ctx.quadraticCurveTo(fx, topY + h * 0.014, fx + w * 0.024, topY + h * 0.002);
+    ctx.lineTo(fx + w * 0.048, topY + h * 0.014);
+    // Right snow fissures
+    ctx.lineTo(fx + w * 0.115, topY + h * 0.135);
+    ctx.lineTo(fx + w * 0.068, topY + h * 0.095);
+    ctx.lineTo(fx + w * 0.072, topY + h * 0.225);
+    ctx.lineTo(fx + w * 0.036, topY + h * 0.118);
+    // Central long snow spine
+    ctx.lineTo(fx + w * 0.012, topY + h * 0.275);
+    ctx.lineTo(fx - w * 0.012, topY + h * 0.128);
+    // Left snow fissures
+    ctx.lineTo(fx - w * 0.058, topY + h * 0.245);
+    ctx.lineTo(fx - w * 0.056, topY + h * 0.112);
+    ctx.lineTo(fx - w * 0.112, topY + h * 0.185);
+    ctx.lineTo(fx - w * 0.088, topY + h * 0.092);
+    ctx.lineTo(fx - w * 0.138, topY + h * 0.142);
     ctx.closePath();
     ctx.fill();
 
-    ctx.strokeStyle = pal.sumi;
-    ctx.lineWidth = 2.2;
-    ctx.beginPath();
-    ctx.moveTo(fx - halfW, baseY);
-    ctx.bezierCurveTo(fx - halfW * 0.48, baseY - (baseY - topY) * 0.24, fx - w * 0.14, topY + h * 0.14, fx - w * 0.045, topY);
-    ctx.lineTo(fx + w * 0.045, topY);
-    ctx.bezierCurveTo(fx + w * 0.14, topY + h * 0.15, fx + halfW * 0.46, baseY - (baseY - topY) * 0.24, fx + halfW * 0.92, baseY);
+    // Subtle shadowed blue-indigo snow-gully depth edges
+    ctx.strokeStyle = 'rgba(20, 32, 52, 0.32)';
+    ctx.lineWidth = 1.0;
     ctx.stroke();
 
+    // Authentic Woodblock Stippled Forest Sea (Aokigahara Jukai) sweeping organically up the lower slopes!
+    // Each cedar cluster subtly sways and shimmers with its corresponding frequency band (NO jagged triangle bar chart!)
+    const nCanopyCols = 48;
+    for (let i = 0; i < nCanopyCols; i++) {
+      const u = i / (nCanopyCols - 1);
+      const sp = this._fujiSpec[i];
+      const cx = u * w;
+      // Natural curved treeline higher on the foothills, sweeping gently lower toward the valley center-left
+      const treelineY = h * (0.76 + Math.sin(u * 4.2 + 0.6) * 0.042 - Math.exp(-Math.pow((u - 0.64) * 2.2, 2)) * 0.075);
+      const sway = Math.sin(t * 1.4 + i * 0.55) * (1.8 + sp * 4.5);
+
+      for (let tier = 0; tier < 4; tier++) {
+        const ty = treelineY + tier * (h * 0.052) - sp * (16 - tier * 3);
+        const r = (9 + tier * 4.5 + (i % 3) * 2.4) * (0.9 + sp * 0.25);
+        ctx.fillStyle = tier === 0 ? pal.fujiBase : pal.pine;
+        ctx.globalAlpha = 0.72 + tier * 0.08;
+        ctx.beginPath();
+        ctx.arc(cx + sway * (1 - tier * 0.22), ty, r, Math.PI, 0);
+        ctx.lineTo(cx + r, h + 4);
+        ctx.lineTo(cx - r, h + 4);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+    ctx.globalAlpha = 1;
+
+    // Fine woodblock stippled pine-needle canopy highlights (responding organically to mid/high shimmer)
+    for (let d = 0; d < 120; d++) {
+      const du = ((d * 0.6180339) % 1);
+      const dv = 0.74 + ((d * 0.754877) % 1) * 0.24;
+      const sp = this._fujiSpec[Math.min(47, (du * 48) | 0)];
+      const dx = du * w + Math.sin(t * 1.3 + d) * 2.2;
+      const dy = dv * h - sp * 10;
+      ctx.fillStyle = d % 3 === 0 ? '#3a6644' : '#0f2217';
+      ctx.globalAlpha = 0.38 + sp * 0.45;
+      ctx.beginPath();
+      ctx.arc(dx, dy, 2.2 + (d % 3) * 1.1 + sp * 1.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    ctx.restore();
+
+    // Crisp Sumi Keyblock Outline on Mount Fuji's Sweeping Concave Silhouette
+    ctx.strokeStyle = pal.sumi;
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.04, baseY);
+    ctx.bezierCurveTo(
+      w * 0.18, baseY - (baseY - topY) * 0.11,
+      w * 0.43, topY + (baseY - topY) * 0.34,
+      fx - w * 0.052, topY + h * 0.012
+    );
+    ctx.lineTo(fx - w * 0.026, topY - h * 0.004);
+    ctx.quadraticCurveTo(fx, topY + h * 0.014, fx + w * 0.024, topY + h * 0.002);
+    ctx.lineTo(fx + w * 0.048, topY + h * 0.014);
+    ctx.bezierCurveTo(
+      fx + w * 0.17, topY + (baseY - topY) * 0.35,
+      fx + w * 0.34, baseY - (baseY - topY) * 0.14,
+      w * 1.06, baseY
+    );
+    ctx.stroke();
+
+    // Optional Lightning Summit Mode (Sanka Hakuu — Rainstorm Beneath the Summit!)
     if (this.fujiPalIdx === 2) {
       const boltC = ac ? ac.core : pal.bolt;
-      const glowAlpha = 0.25 + this._boltGlow * 0.75;
+      const glowAlpha = 0.22 + this._boltGlow * 0.78;
       for (let b = 0; b < HOK_BOLT_PATHS.length; b++) {
         const pts = HOK_BOLT_PATHS[b];
         ctx.beginPath();
@@ -922,69 +1222,70 @@ export class HokusaiSuiteEngine {
         ctx.save();
         ctx.globalCompositeOperation = 'lighter';
         ctx.strokeStyle = boltC;
-        ctx.lineWidth = 2.6 + this._boltGlow * 4.2;
-        ctx.globalAlpha = glowAlpha * 0.55;
+        ctx.lineWidth = 2.4 + this._boltGlow * 4.0;
+        ctx.globalAlpha = glowAlpha * 0.52;
         ctx.stroke();
         ctx.restore();
         ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 1.2 + this._boltGlow * 1.2;
+        ctx.lineWidth = 1.2 + this._boltGlow * 1.1;
         ctx.globalAlpha = glowAlpha;
         ctx.stroke();
       }
       ctx.globalAlpha = 1;
     }
 
-    // Soft valley horizon mist separating Fuji flank from foreground forest
-    ctx.fillStyle = pal.mist;
-    ctx.fillRect(0, h * 0.78, w, h * 0.09);
-
-    // 5. Misty Aokigahara Jagged Pine Canopy & 48-Band Spectrum Horizon + Peak Tips
-    const N = this._fujiSpec.length;
-    ctx.fillStyle = pal.pine;
-    ctx.beginPath();
-    ctx.moveTo(0, h);
-    for (let i = 0; i < N; i++) {
-      const u = i / (N - 1);
-      const sp = this._fujiSpec[i];
-      const spire = ((i % 2 === 0) ? 16 : 5) + Math.abs(Math.sin(u * 38)) * 12;
-      const y = h * 0.84 - spire - sp * h * 0.16;
-      ctx.lineTo(u * w, y);
-    }
-    ctx.lineTo(w, h);
-    ctx.closePath();
-    ctx.fill();
-
-    // Glowing Peak-Hold Pine Canopy Highlight Pearls
-    ctx.fillStyle = ac ? ac.core : pal.fuji0;
-    for (let i = 0; i < N; i++) {
-      const pk = this._fujiPeak[i];
-      if (pk < 0.03) continue;
-      const u = i / (N - 1);
-      const spire = ((i % 2 === 0) ? 16 : 5) + Math.abs(Math.sin(u * 38)) * 12;
-      const py = h * 0.84 - spire - pk * h * 0.16 - 4;
-      ctx.globalAlpha = Math.min(0.92, 0.25 + pk * 0.75);
-      ctx.beginPath(); ctx.arc(u * w, py, 2.2, 0, Math.PI * 2); ctx.fill();
-    }
-    ctx.globalAlpha = 1;
-
-    // 6. Seven Gliding White Cranes in Upper-Left Sky
-    for (let c = 0; c < 7; c++) {
-      const sp = this._fujiSpec[(c * 6 + 3) % 48];
-      const cx = ((0.14 + c * 0.055 + t * 0.015) % 0.88) * w;
-      const cy = h * (0.24 + (c % 3) * 0.075) + Math.sin(t * 1.4 + c) * 8 - sp * 38;
-      const flap = Math.sin(t * 4.8 + c * 1.2) * (6 + sp * 14);
-      const sc = 0.85 + (c % 3) * 0.18;
-      ctx.strokeStyle = pal.crane;
-      ctx.lineWidth = 2.4 * sc;
+    // 4. Soft Drifting Morning Valley Mist Ribbons Floating Over the Forest Foothills
+    ctx.save();
+    for (let m = 0; m < 3; m++) {
+      const my = h * (0.79 + m * 0.055);
+      const spM = this._fujiSpec[(m * 14 + 6) % 48];
+      const mx = ((this._fujiDrift * (1.2 + m * 0.4) + m * 0.37) % 1.4 - 0.2) * w;
+      const mw = w * (0.42 + m * 0.08);
+      const mg = ctx.createLinearGradient(mx - mw * 0.5, my, mx + mw * 0.5, my);
+      mg.addColorStop(0, 'rgba(245, 240, 228, 0)');
+      mg.addColorStop(0.5, `rgba(245, 240, 228, ${(0.18 + spM * 0.22).toFixed(3)})`);
+      mg.addColorStop(1, 'rgba(245, 240, 228, 0)');
+      ctx.fillStyle = mg;
       ctx.beginPath();
-      ctx.moveTo(cx - 14 * sc, cy - flap * sc);
-      ctx.quadraticCurveTo(cx - 5 * sc, cy - 3 * sc, cx, cy);
-      ctx.quadraticCurveTo(cx + 5 * sc, cy - 3 * sc, cx + 14 * sc, cy - flap * sc);
+      ctx.ellipse(mx, my - spM * 10, mw * 0.5, h * 0.026, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // 5. Optional Delicate Fine-Wind Acoustic Contour Ribbon Over Foothills (Strictly Gated by EQ Line Toggle)
+    if (this.showEqLine) {
+      const N = this._fujiSpec.length;
+      ctx.save();
+      ctx.strokeStyle = pal.cloud;
+      ctx.lineWidth = 1.7;
+      ctx.globalAlpha = 0.28 + this._boltGlow * 0.34;
+      ctx.beginPath();
+      for (let i = 0; i < N; i++) {
+        const u = i / (N - 1);
+        const y = h * 0.865 - this._fujiSpec[i] * h * 0.075 + Math.sin(u * 8 + t * 1.1) * 4;
+        if (i === 0) ctx.moveTo(u * w, y); else ctx.lineTo(u * w, y);
+      }
       ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + 8 * sc, cy - 2 * sc); ctx.stroke();
+      ctx.restore();
     }
 
-    this._drawWashiOverlay(ctx, w, h, 0.15);
+    // 6. Five Graceful Distant Cranes Soaring Across the Upper-Left Morning Breeze
+    for (let c = 0; c < 5; c++) {
+      const sp = this._fujiSpec[(c * 8 + 4) % 48];
+      const cx = ((0.10 + c * 0.068 + this._fujiDrift * 1.55) % 0.92) * w;
+      const cy = h * (0.26 + (c % 3) * 0.07) + Math.sin(t * 1.2 + c * 1.4) * 7 - sp * 28;
+      const flap = Math.sin(t * 4.2 + c * 1.3) * (5 + sp * 10);
+      const sc = 0.72 + (c % 3) * 0.15;
+      ctx.strokeStyle = pal.crane;
+      ctx.lineWidth = 2.0 * sc;
+      ctx.beginPath();
+      ctx.moveTo(cx - 13 * sc, cy - flap * sc);
+      ctx.quadraticCurveTo(cx - 5 * sc, cy - 2.5 * sc, cx, cy);
+      ctx.quadraticCurveTo(cx + 5 * sc, cy - 2.5 * sc, cx + 13 * sc, cy - flap * sc);
+      ctx.stroke();
+    }
+
+    this._drawWashiOverlay(ctx, w, h, 0.14);
     this._drawCartouche(ctx, ['凱', '風', '快', '晴'], pal.cartBg, pal.cartFrame, pal.sumi, pal.seal);
     this._drawBottomPills(ctx, w, h, HOK_FUJI_PALETTES, this.fujiPalIdx, 'fujiPal', ac ? ac.hex : pal.fuji0, pal.lightUi);
   }
@@ -1149,27 +1450,29 @@ export class HokusaiSuiteEngine {
     }
     ctx.globalAlpha = 1;
 
-    // 32-Band Plunge Pool Foam Crest & Floating Spray Peak Pearls
-    ctx.strokeStyle = cFoam;
-    ctx.lineWidth = 2.4;
-    ctx.beginPath();
-    for (let i = 0; i < N; i++) {
-      const u = i / (N - 1);
-      const px = w * (0.12 + u * 0.76);
-      const py = h * 0.80 - this._fallSpec[i] * h * 0.075;
-      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-    }
-    ctx.stroke();
+    // 32-Band Plunge Pool Foam Crest & Floating Spray Peak Pearls (gated by EQ Line toggle)
+    if (this.showEqLine) {
+      ctx.strokeStyle = cFoam;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      for (let i = 0; i < N; i++) {
+        const u = i / (N - 1);
+        const px = w * (0.12 + u * 0.76);
+        const py = h * 0.80 - this._fallSpec[i] * h * 0.075;
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
 
-    ctx.fillStyle = pal.waterFoam;
-    for (let i = 0; i < N; i++) {
-      const pk = this._fallPeak[i];
-      if (pk < 0.04) continue;
-      const u = i / (N - 1);
-      const px = w * (0.12 + u * 0.76);
-      const py = h * 0.80 - pk * h * 0.075 - 5;
-      ctx.globalAlpha = Math.min(0.95, 0.35 + pk * 0.65);
-      ctx.beginPath(); ctx.arc(px, py, 2.3, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = pal.waterFoam;
+      for (let i = 0; i < N; i++) {
+        const pk = this._fallPeak[i];
+        if (pk < 0.04) continue;
+        const u = i / (N - 1);
+        const px = w * (0.12 + u * 0.76);
+        const py = h * 0.80 - pk * h * 0.075 - 5;
+        ctx.globalAlpha = Math.min(0.95, 0.35 + pk * 0.65);
+        ctx.beginPath(); ctx.arc(px, py, 2.3, 0, Math.PI * 2); ctx.fill();
+      }
     }
 
     ctx.strokeStyle = cFoam;
@@ -1273,41 +1576,43 @@ export class HokusaiSuiteEngine {
     ctx.fillStyle = pondG;
     ctx.fillRect(0, h * 0.68, w, h * 0.32);
 
-    const N = this._craneSpec.length;
-    const xPad = w * 0.08, spanW = w * 0.84;
-    const midY = h * 0.80;
-    const maxA = h * 0.145;
-    ctx.strokeStyle = ac ? ac.core : pal.snow;
-    ctx.lineWidth = 2.4;
-    ctx.globalAlpha = 0.88;
-    ctx.beginPath();
-    for (let i = 0; i < N; i++) {
-      const px = xPad + (i / (N - 1)) * spanW;
-      const py = midY - this._craneSpec[i] * maxA;
-      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-    }
-    ctx.stroke();
+    if (this.showEqLine) {
+      const N = this._craneSpec.length;
+      const xPad = w * 0.08, spanW = w * 0.84;
+      const midY = h * 0.80;
+      const maxA = h * 0.145;
+      ctx.strokeStyle = ac ? ac.core : pal.snow;
+      ctx.lineWidth = 2.4;
+      ctx.globalAlpha = 0.88;
+      ctx.beginPath();
+      for (let i = 0; i < N; i++) {
+        const px = xPad + (i / (N - 1)) * spanW;
+        const py = midY - this._craneSpec[i] * maxA;
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
 
-    ctx.globalAlpha = 0.38;
-    ctx.beginPath();
-    for (let i = 0; i < N; i++) {
-      const px = xPad + (i / (N - 1)) * spanW;
-      const py = midY + this._craneSpec[i] * maxA * 0.65;
-      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-    }
-    ctx.stroke();
+      ctx.globalAlpha = 0.38;
+      ctx.beginPath();
+      for (let i = 0; i < N; i++) {
+        const px = xPad + (i / (N - 1)) * spanW;
+        const py = midY + this._craneSpec[i] * maxA * 0.65;
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
 
-    // Floating Ice-Ripple Peak Pearls
-    ctx.fillStyle = ac ? ac.core : pal.snow;
-    for (let i = 0; i < N; i++) {
-      const pk = this._cranePeak[i];
-      if (pk < 0.04) continue;
-      const px = xPad + (i / (N - 1)) * spanW;
-      const py = midY - pk * maxA - 4;
-      ctx.globalAlpha = Math.min(0.95, 0.35 + pk * 0.65);
-      ctx.beginPath(); ctx.arc(px, py, 2.2, 0, Math.PI * 2); ctx.fill();
+      // Floating Ice-Ripple Peak Pearls
+      ctx.fillStyle = ac ? ac.core : pal.snow;
+      for (let i = 0; i < N; i++) {
+        const pk = this._cranePeak[i];
+        if (pk < 0.04) continue;
+        const px = xPad + (i / (N - 1)) * spanW;
+        const py = midY - pk * maxA - 4;
+        ctx.globalAlpha = Math.min(0.95, 0.35 + pk * 0.65);
+        ctx.beginPath(); ctx.arc(px, py, 2.2, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.globalAlpha = 1;
     }
-    ctx.globalAlpha = 1;
 
     // 5. Gnarled Snowy Edo Pine Trunk & Radial Japanese Pine-Needle Fans
     ctx.strokeStyle = pal.bark;

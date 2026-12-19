@@ -101,6 +101,7 @@ export class WylandSuiteEngine {
     this._dt = 1 / 60;
     this._time = 0;
     this.isLight = false;
+    this.showEqLine = true;
     this.accentColor = null;
     this._grads = new Map();
     this._gradDims = '';
@@ -597,18 +598,20 @@ export class WylandSuiteEngine {
     ctx.fill();
 
     // Animated seabed caustic filaments driven by highs
-    ctx.strokeStyle = ac ? ac.core : pal.ray;
-    ctx.lineWidth = 1.4;
-    ctx.globalAlpha = 0.16 + st.high * 0.42;
-    ctx.beginPath();
-    for (let i = 0; i <= 32; i++) {
-      const u = i / 32;
-      const rx = u * w;
-      const ry = h * 0.90 + Math.sin(u * 20 + t * 2.5) * (6 + st.high * 12);
-      if (i === 0) ctx.moveTo(rx, ry); else ctx.lineTo(rx, ry);
+    if (this.showEqLine) {
+      ctx.strokeStyle = ac ? ac.core : pal.ray;
+      ctx.lineWidth = 1.4;
+      ctx.globalAlpha = 0.16 + st.high * 0.42;
+      ctx.beginPath();
+      for (let i = 0; i <= 32; i++) {
+        const u = i / 32;
+        const rx = u * w;
+        const ry = h * 0.90 + Math.sin(u * 20 + t * 2.5) * (6 + st.high * 12);
+        if (i === 0) ctx.moveTo(rx, ry); else ctx.lineTo(rx, ry);
+      }
+      ctx.stroke();
+      ctx.globalAlpha = 1;
     }
-    ctx.stroke();
-    ctx.globalAlpha = 1;
 
     for (let f = 0; f < 6; f++) {
       this._drawCoralCluster(ctx, w * (0.09 + f * 0.165), h * 0.92, pal.reef, '#0a2540', Math.sin(t * 1.2 + f) * (8 + this._whaleSpec[f * 6] * 12), 0.95);
@@ -672,51 +675,53 @@ export class WylandSuiteEngine {
     this._drawGodRays(ctx, w, h, ac ? ac.core : pal.wave, active ? st.bass * 1.25 + this._onset * 0.45 : 0);
     ctx.restore();
 
-    const N = this._dolphSpec.length;
-    const waveFillCol = ac ? ac.core : pal.wave;
-    ctx.fillStyle = waveFillCol;
-    ctx.globalAlpha = 0.28 + st.energy * 0.18;
-    ctx.beginPath();
-    ctx.moveTo(0, horizonY + 14);
-    ctx.lineTo(0, horizonY - this._dolphSpec[0] * h * 0.12);
-    for (let i = 1; i < N; i++) {
-      const pu = (i - 1) / (N - 1), nu = i / (N - 1);
-      const py = horizonY + Math.sin(pu * 10 + t * 2.2) * 5 - this._dolphSpec[i - 1] * h * 0.12;
-      const ny = horizonY + Math.sin(nu * 10 + t * 2.2) * 5 - this._dolphSpec[i] * h * 0.12;
-      ctx.quadraticCurveTo(pu * w, py, ((pu + nu) * 0.5) * w, (py + ny) * 0.5);
-    }
-    ctx.lineTo(w, horizonY + 18);
-    ctx.closePath();
-    ctx.fill();
+    if (this.showEqLine) {
+      const N = this._dolphSpec.length;
+      const waveFillCol = ac ? ac.core : pal.wave;
+      ctx.fillStyle = waveFillCol;
+      ctx.globalAlpha = 0.28 + st.energy * 0.18;
+      ctx.beginPath();
+      ctx.moveTo(0, horizonY + 14);
+      ctx.lineTo(0, horizonY - this._dolphSpec[0] * h * 0.12);
+      for (let i = 1; i < N; i++) {
+        const pu = (i - 1) / (N - 1), nu = i / (N - 1);
+        const py = horizonY + Math.sin(pu * 10 + t * 2.2) * 5 - this._dolphSpec[i - 1] * h * 0.12;
+        const ny = horizonY + Math.sin(nu * 10 + t * 2.2) * 5 - this._dolphSpec[i] * h * 0.12;
+        ctx.quadraticCurveTo(pu * w, py, ((pu + nu) * 0.5) * w, (py + ny) * 0.5);
+      }
+      ctx.lineTo(w, horizonY + 18);
+      ctx.closePath();
+      ctx.fill();
 
-    ctx.fillStyle = pal.sky2;
-    ctx.globalAlpha = 0.22;
-    ctx.fillRect(0, horizonY + 2, w, 14);
+      ctx.fillStyle = pal.sky2;
+      ctx.globalAlpha = 0.22;
+      ctx.fillRect(0, horizonY + 2, w, 14);
 
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 2.6;
-    ctx.globalAlpha = 0.92;
-    ctx.beginPath();
-    ctx.moveTo(0, horizonY - this._dolphSpec[0] * h * 0.12);
-    for (let i = 1; i < N; i++) {
-      const pu = (i - 1) / (N - 1), nu = i / (N - 1);
-      const py = horizonY + Math.sin(pu * 10 + t * 2.2) * 5 - this._dolphSpec[i - 1] * h * 0.12;
-      const ny = horizonY + Math.sin(nu * 10 + t * 2.2) * 5 - this._dolphSpec[i] * h * 0.12;
-      ctx.quadraticCurveTo(pu * w, py, ((pu + nu) * 0.5) * w, (py + ny) * 0.5);
-    }
-    ctx.stroke();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2.6;
+      ctx.globalAlpha = 0.92;
+      ctx.beginPath();
+      ctx.moveTo(0, horizonY - this._dolphSpec[0] * h * 0.12);
+      for (let i = 1; i < N; i++) {
+        const pu = (i - 1) / (N - 1), nu = i / (N - 1);
+        const py = horizonY + Math.sin(pu * 10 + t * 2.2) * 5 - this._dolphSpec[i - 1] * h * 0.12;
+        const ny = horizonY + Math.sin(nu * 10 + t * 2.2) * 5 - this._dolphSpec[i] * h * 0.12;
+        ctx.quadraticCurveTo(pu * w, py, ((pu + nu) * 0.5) * w, (py + ny) * 0.5);
+      }
+      ctx.stroke();
 
-    // Horizon Spray Peak Pearls
-    ctx.fillStyle = '#ffffff';
-    for (let i = 0; i < N; i += 2) {
-      const pk = this._dolphPeak[i];
-      if (pk < 0.04) continue;
-      const u = i / (N - 1);
-      const py = horizonY + Math.sin(u * 10 + t * 2.2) * 5 - pk * h * 0.12 - 5;
-      ctx.globalAlpha = Math.min(0.95, 0.35 + pk * 0.65);
-      ctx.beginPath(); ctx.arc(u * w, py, 2.2, 0, Math.PI * 2); ctx.fill();
+      // Horizon Spray Peak Pearls
+      ctx.fillStyle = '#ffffff';
+      for (let i = 0; i < N; i += 2) {
+        const pk = this._dolphPeak[i];
+        if (pk < 0.04) continue;
+        const u = i / (N - 1);
+        const py = horizonY + Math.sin(u * 10 + t * 2.2) * 5 - pk * h * 0.12 - 5;
+        ctx.globalAlpha = Math.min(0.95, 0.35 + pk * 0.65);
+        ctx.beginPath(); ctx.arc(u * w, py, 2.2, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.globalAlpha = 1;
     }
-    ctx.globalAlpha = 1;
 
     ctx.fillStyle = pal.reef;
     ctx.beginPath();
@@ -1023,31 +1028,33 @@ export class WylandSuiteEngine {
     }
     ctx.restore();
 
-    ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    ctx.strokeStyle = ac ? ac.core : pal.wake;
-    ctx.lineWidth = 2.6;
-    ctx.globalAlpha = 0.58 + this._wakeGlow * 0.38;
-    ctx.beginPath();
-    for (let i = 0; i < N; i++) {
-      const u = i / (N - 1);
-      const sp = this._orcaSpec[i];
-      const wy = splitY + Math.sin(u * 9 + t * 1.9) * 4 - sp * h * 0.075;
-      if (i === 0) ctx.moveTo(u * w, wy); else ctx.lineTo(u * w, wy);
-    }
-    ctx.stroke();
+    if (this.showEqLine) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = ac ? ac.core : pal.wake;
+      ctx.lineWidth = 2.6;
+      ctx.globalAlpha = 0.58 + this._wakeGlow * 0.38;
+      ctx.beginPath();
+      for (let i = 0; i < N; i++) {
+        const u = i / (N - 1);
+        const sp = this._orcaSpec[i];
+        const wy = splitY + Math.sin(u * 9 + t * 1.9) * 4 - sp * h * 0.075;
+        if (i === 0) ctx.moveTo(u * w, wy); else ctx.lineTo(u * w, wy);
+      }
+      ctx.stroke();
 
-    // Horizon Peak Bioluminescent Pearls
-    ctx.fillStyle = ac ? ac.core : pal.wake;
-    for (let i = 0; i < N; i += 2) {
-      const pk = this._orcaPeak[i];
-      if (pk < 0.04) continue;
-      const u = i / (N - 1);
-      const py = splitY + Math.sin(u * 9 + t * 1.9) * 4 - pk * h * 0.075 - 5;
-      ctx.globalAlpha = Math.min(0.95, 0.3 + pk * 0.68);
-      ctx.beginPath(); ctx.arc(u * w, py, 2.2, 0, Math.PI * 2); ctx.fill();
+      // Horizon Peak Bioluminescent Pearls
+      ctx.fillStyle = ac ? ac.core : pal.wake;
+      for (let i = 0; i < N; i += 2) {
+        const pk = this._orcaPeak[i];
+        if (pk < 0.04) continue;
+        const u = i / (N - 1);
+        const py = splitY + Math.sin(u * 9 + t * 1.9) * 4 - pk * h * 0.075 - 5;
+        ctx.globalAlpha = Math.min(0.95, 0.3 + pk * 0.68);
+        ctx.beginPath(); ctx.arc(u * w, py, 2.2, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.restore();
     }
-    ctx.restore();
 
     const orcas = [
       [0.44, 0.58, 1.12, 1, 0],

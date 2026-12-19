@@ -1,59 +1,63 @@
-// Sonora v8.1.0 — Skunk Works Aerospace & Supersonic Jet Suite
-// 4 High-Detail Tactical & Propulsion Visualizers:
-//   1. jet-afterburner-side : Side-View Stealth Raptor (Facing Right) + Left-Facing Audio-Warped Afterburner & Heat Haze
-//   2. jet-sr71-mach3       : SR-71B Blackbird Mach 3.2 Habu Cockpit & J58 Telemetry
-//   3. jet-f117-stealth-rcs : F-117A Nighthawk Faceted Stealth Airframe & Polar RCS Lobes
-//   4. jet-f22-vector-hud   : F-22A Raptor 2D Thrust-Vectoring & Holographic HMCS HUD
-// Zero ctx.shadowBlur; zero per-frame typed-array allocations; strict monotonic silence decay.
+// Sonora — Skunk Works Aerospace & Supersonic Jet Suite
+// 4 Photorealistic Aviation Visualizers (100% U.S. Imperial Standard Units: FT, KTS, °F, PSI, IN):
+//   1. jet-afterburner-side : Lockheed Martin F-22A Raptor (FF / AF 06-142) Photoreal Profile & F119 Mach-Diamond Plume
+//   2. jet-sr71-mach3       : Lockheed SR-71A/B Blackbird (AF 61-7972) Stratosphere Cruise & Properly Scaled Habu Cockpit
+//   3. jet-f117-stealth-rcs : Lockheed F-117A Nighthawk Photoreal Planform & 360° Polar Radar Cross-Section Range
+//   4. jet-f22-vector-hud   : F-22A Raptor BAE Wide-Angle Holographic HUD Combiner, ICP Glareshield & 2D Thrust-Vectoring
 
-import { ambientBackdrop } from './ambient-backdrop.js';
-import { computeAdaptiveDeckRect, drawOpticalGlassOverlay, drawChassisScrew, getSurfacePattern } from './brand-emblems.js';
+import {
+  drawOpticalGlassOverlay,
+  drawChassisScrew,
+  getSurfacePattern,
+  drawAeroEmblem,
+} from './brand-emblems.js';
+import { getKeyedSprite } from './scene-plates.js';
 
 const SKW_FONT_MONO = '"JetBrains Mono", "SF Mono", "Cascadia Mono", Consolas, monospace';
-const SKW_FONT_UI = '"Inter", "SF Pro Display", system-ui, sans-serif';
 
 const SKW_PLUME_PALS = [
   {
-    name: 'JP-7 BLUE-CORE (SR-71)',
-    sky0: '#02040a', sky1: '#071124', sky2: '#0f1f3d',
+    name: 'F119 AFTERBURNER',
+    sky0: '#040814', sky1: '#0c1d38', sky2: '#1f3b61',
     core: '#ffffff', inner: '#fef08a', mid: '#38bdf8', outer: '#f97316',
-    shock: '#e0f2fe', haze: 'rgba(56, 189, 248, 0.28)', accent: '#38bdf8',
+    shock: '#e0f2fe', accent: '#38bdf8',
   },
   {
-    name: 'F119 AFTERBURNER (F-22)',
-    sky0: '#040308', sky1: '#120a1c', sky2: '#24122b',
+    name: 'JP-7 BLUE-CORE',
+    sky0: '#02050d', sky1: '#08152b', sky2: '#12284a',
+    core: '#ffffff', inner: '#bae6fd', mid: '#60a5fa', outer: '#a855f7',
+    shock: '#f0f9ff', accent: '#60a5fa',
+  },
+  {
+    name: 'EDWARDS DUSK',
+    sky0: '#0a0712', sky1: '#231730', sky2: '#5a2d3c',
     core: '#ffffff', inner: '#fde047', mid: '#fb923c', outer: '#dc2626',
-    shock: '#fffbeb', haze: 'rgba(251, 146, 60, 0.28)', accent: '#fb923c',
-  },
-  {
-    name: 'AURORA PULSE-DET (XP-99)',
-    sky0: '#02050c', sky1: '#071a26', sky2: '#0c2b36',
-    core: '#ffffff', inner: '#a5f3fc', mid: '#22d3ee', outer: '#818cf8',
-    shock: '#f0f9ff', haze: 'rgba(34, 211, 238, 0.28)', accent: '#22d3ee',
+    shock: '#fffbeb', accent: '#fb923c',
   },
 ];
 
 const SKW_SR71_PALS = [
-  { name: 'HABU GREEN PHOSPHOR', bg: '#07090d', bezel: '#141821', phosphor: '#4ade80', amber: '#fbbf24', warn: '#ef4444' },
-  { name: 'NIGHT VISION NVG',    bg: '#040806', bezel: '#101814', phosphor: '#22d3ee', amber: '#34d399', warn: '#f43f5e' },
-  { name: 'RED COCKPIT FLOOD',   bg: '#0a0406', bezel: '#1b1115', phosphor: '#fb7185', amber: '#fb923c', warn: '#fef08a' },
+  { name: 'HABU PHOSPHOR', bg: '#0b0e14', phosphor: '#4ade80', amber: '#fbbf24', warn: '#ef4444' },
+  { name: 'NVG CYAN',      bg: '#060c0b', phosphor: '#22d3ee', amber: '#34d399', warn: '#f43f5e' },
+  { name: 'RED FLOOD',     bg: '#100709', phosphor: '#fb7185', amber: '#fb923c', warn: '#fef08a' },
 ];
 
 const SKW_F117_PALS = [
-  { name: 'OBSIDIAN RCS',  bg0: '#050811', bg1: '#020307', grid: '#38bdf8', lobe: '#22d3ee', threat: '#f43f5e' },
-  { name: 'FLIR THERMAL',  bg0: '#0b0704', bg1: '#030201', grid: '#fb923c', lobe: '#fde047', threat: '#ef4444' },
-  { name: 'HAVE BLUE',     bg0: '#040b0e', bg1: '#010406', grid: '#34d399', lobe: '#6ee7b7', threat: '#fbbf24' },
+  { name: 'X-BAND STEALTH', bg: '#03080d', grid: 'rgba(56, 189, 248, 0.22)', beam: '#38bdf8', lobe: '#22d3ee', warn: '#f43f5e' },
+  { name: 'NVG PHOSPHOR',   bg: '#030a06', grid: 'rgba(74, 222, 128, 0.22)', beam: '#4ade80', lobe: '#86efac', warn: '#fbbf24' },
+  { name: 'TONOPAH AMBER',  bg: '#0b0703', grid: 'rgba(251, 191, 36, 0.22)', beam: '#fbbf24', lobe: '#fde047', warn: '#ef4444' },
 ];
 
 const SKW_F22_PALS = [
-  { name: 'HMCS HUD GREEN', sky0: '#030a14', sky1: '#0a2238', hud: '#4ade80', warn: '#fbbf24', hot: '#fb923c' },
-  { name: 'SUPERCRUISE CYAN', sky0: '#030712', sky1: '#0f172a', hud: '#38bdf8', warn: '#f43f5e', hot: '#e879f9' },
-  { name: 'DESERT DAWN',    sky0: '#120816', sky1: '#3b182c', hud: '#fde047', warn: '#fb7185', hot: '#fb923c' },
+  { name: 'BAE EMERALD HUD', hud: '#34f59a', warn: '#fbbf24', danger: '#f43f5e', sky0: '#040a16', sky1: '#102442' },
+  { name: 'NVG CYAN HUD',    hud: '#38e8ff', warn: '#fde047', danger: '#fb7185', sky0: '#030812', sky1: '#0c2038' },
+  { name: 'DAYLIGHT AMBER',  hud: '#fbbf24', warn: '#fb923c', danger: '#ef4444', sky0: '#100b08', sky1: '#2d1c16' },
 ];
 
 export class SkunkWorksSuiteEngine {
   constructor() {
     this.isLight = false;
+    this.showEqLine = true;
     this.accentColor = null;
     this.onAction = null;
 
@@ -77,65 +81,27 @@ export class SkunkWorksSuiteEngine {
     this.hitCount = 0;
     this.hoverIdx = -1;
 
-    // Zero-alloc audio & aerospace telemetry state
-    this._spec64 = new Float32Array(64);
-    this._peak64 = new Float32Array(64);
-    this._wave96 = new Float32Array(96);
+    this._spec48 = new Float32Array(48);
+    this._peak48 = new Float32Array(48);
+    this._wave64 = new Float32Array(64);
     this._energy = 0;
     this._bass = 0;
-    this._prevBass = 0;
-    this._onset = 0;
     this._mid = 0;
     this._high = 0;
     this._balance = 0;
-    this._corr = 1;
-
-    // Offscreen cached stratospheric sky for heat-haze slice refraction
-    this._bgCanvas = document.createElement('canvas');
-    this._bgCanvas.width = 1;
-    this._bgCanvas.height = 1;
-    this._bgCtx = this._bgCanvas.getContext('2d');
-    this._bgKey = '';
-
-    // Static starfield & high-altitude speed-streaks (SOA, zero GC)
-    this._starCount = 110;
-    this._sx = new Float32Array(110);
-    this._sy = new Float32Array(110);
-    this._ssz = new Float32Array(110);
-    for (let i = 0; i < 110; i++) {
-      this._sx[i] = (i * 0.6180339887 + 0.11) % 1;
-      this._sy[i] = (i * 0.7548776662 + 0.05) % 1;
-      this._ssz[i] = 0.8 + (i % 4) * 0.55;
-    }
-
-    // Afterburner hot ember particles (84 SOA slots, shooting leftward downstream!)
-    this._emberCount = 84;
-    this._ex = new Float32Array(84);
-    this._ey = new Float32Array(84);
-    this._evx = new Float32Array(84);
-    this._evy = new Float32Array(84);
-    this._esz = new Float32Array(84);
-    for (let i = 0; i < 84; i++) {
-      this._ex[i] = i / 84;
-      this._ey[i] = ((i * 0.37) % 1) - 0.5;
-      this._evx[i] = 0.45 + (i % 7) * 0.14;
-      this._evy[i] = (((i * 19) % 13) - 6) * 0.015;
-      this._esz[i] = 1.2 + (i % 3) * 0.9;
-    }
+    this._radarAngle = -Math.PI * 0.5;
+    this._streamOffset = 0;
   }
 
   reset() {
-    this._spec64.fill(0);
-    this._peak64.fill(0);
-    this._wave96.fill(0);
+    this._spec48.fill(0);
+    this._peak48.fill(0);
+    this._wave64.fill(0);
     this._energy = 0;
     this._bass = 0;
-    this._prevBass = 0;
-    this._onset = 0;
     this._mid = 0;
     this._high = 0;
     this._balance = 0;
-    this._corr = 1;
     this.hitCount = 0;
     this.hoverIdx = -1;
   }
@@ -143,9 +109,6 @@ export class SkunkWorksSuiteEngine {
   releaseCaches() {
     this._grads.clear();
     this._gradDims = '';
-    this._bgKey = '';
-    this._bgCanvas.width = 1;
-    this._bgCanvas.height = 1;
     this.reset();
   }
 
@@ -164,17 +127,6 @@ export class SkunkWorksSuiteEngine {
     if (!g) {
       if (this._grads.size > 160) this._grads.clear();
       g = ctx.createLinearGradient(x0, y0, x1, y1);
-      for (let i = 0; i < stops.length; i += 2) g.addColorStop(stops[i], stops[i + 1]);
-      this._grads.set(key, g);
-    }
-    return g;
-  }
-
-  _rgrad(ctx, key, x0, y0, r0, x1, y1, r1, stops) {
-    let g = this._grads.get(key);
-    if (!g) {
-      if (this._grads.size > 160) this._grads.clear();
-      g = ctx.createRadialGradient(x0, y0, r0, x1, y1, r1);
       for (let i = 0; i < stops.length; i += 2) g.addColorStop(stops[i], stops[i + 1]);
       this._grads.set(key, g);
     }
@@ -224,7 +176,7 @@ export class SkunkWorksSuiteEngine {
         }
         if (h.action === 'f22Pal') {
           this.f22Pal = h.param % SKW_F22_PALS.length;
-          this.onAction?.('toast', `HMCS Visor: ${SKW_F22_PALS[this.f22Pal].name}`);
+          this.onAction?.('toast', `HUD Optics: ${SKW_F22_PALS[this.f22Pal].name}`);
           return true;
         }
       }
@@ -234,168 +186,262 @@ export class SkunkWorksSuiteEngine {
 
   _updateAudio(data) {
     const silent = !data || (data.rmsLin || 0) <= 0.00012;
-    const dec = Math.exp(-this._dt * 26);
+    const dec = Math.exp(-this._dt * 22);
+    this._radarAngle += this._dt * (1.05 + this._energy * 0.9);
+    // Calm, stately airflow cruise velocity (NOT frantic streaking!)
+    this._streamOffset += this._dt * (95 + this._energy * 140);
 
     if (silent) {
       this._energy *= dec;
       this._bass *= dec;
-      this._prevBass *= dec;
-      this._onset *= dec;
       this._mid *= dec;
       this._high *= dec;
       this._balance *= dec;
-      if (this._energy < 0.0012) this._energy = 0;
-      if (this._bass < 0.0012) this._bass = 0;
-      if (this._onset < 0.0012) this._onset = 0;
-      if (this._mid < 0.0012) this._mid = 0;
-      if (this._high < 0.0012) this._high = 0;
-      if (Math.abs(this._balance) < 0.0012) this._balance = 0;
-
-      for (let i = 0; i < 64; i++) {
-        let v = this._spec64[i] * dec;
-        if (v < 0.0012) v = 0;
-        this._spec64[i] = v;
-        let pk = Math.max(v, this._peak64[i] * dec);
-        if (pk < 0.0012) pk = 0;
-        this._peak64[i] = pk;
+      if (this._energy < 0.0015) this._energy = 0;
+      if (this._bass < 0.0015) this._bass = 0;
+      if (this._mid < 0.0015) this._mid = 0;
+      if (this._high < 0.0015) this._high = 0;
+      for (let i = 0; i < 48; i++) {
+        let v = this._spec48[i] * dec;
+        if (v < 0.0015) v = 0;
+        this._spec48[i] = v;
+        let pk = Math.max(v, this._peak48[i] * dec);
+        if (pk < 0.0015) pk = 0;
+        this._peak48[i] = pk;
       }
-      for (let i = 0; i < 96; i++) {
-        let w = this._wave96[i] * dec;
-        if (Math.abs(w) < 0.0012) w = 0;
-        this._wave96[i] = w;
+      for (let i = 0; i < 64; i++) {
+        const w = this._wave64[i] * dec;
+        this._wave64[i] = Math.abs(w) < 0.0015 ? 0 : w;
       }
       return;
     }
 
-    const att = 1 - Math.exp(-this._dt * 38);
+    const att = 1 - Math.exp(-this._dt * 30);
     const rel = 1 - Math.exp(-this._dt * 16);
-    const eTgt = Math.min(1, Math.pow((data.rmsLin || 0) * 3.8, 0.82));
+    const eTgt = Math.min(1, (data.rmsLin || 0) * 3.8);
     this._energy += (eTgt - this._energy) * (eTgt > this._energy ? att : rel);
+    this._bass += ((data.bass || 0) - this._bass) * att;
+    this._mid += ((data.mid || 0) - this._mid) * att;
+    this._high += ((data.high || 0) - this._high) * att;
+    this._balance += ((data.lrBalance || 0) - this._balance) * (1 - Math.exp(-this._dt * 8));
 
-    const rawBass = Math.min(1, (data.bass || 0) * 1.15);
-    const flux = Math.max(0, rawBass - this._prevBass);
-    this._prevBass = rawBass;
-    this._onset = Math.min(1, Math.max(this._onset * Math.exp(-this._dt * 12), flux * 3.2));
-
-    this._bass += (rawBass - this._bass) * (rawBass > this._bass ? att : rel);
-    const mTgt = Math.min(1, (data.mid || 0) * 1.15);
-    const hTgt = Math.min(1, (data.high || 0) * 1.25);
-    this._mid += (mTgt - this._mid) * (mTgt > this._mid ? att : rel);
-    this._high += (hTgt - this._high) * (hTgt > this._high ? att : rel);
-    this._balance += ((data.lrBalance || 0) - this._balance) * (1 - Math.exp(-this._dt * 12));
-    this._corr += ((data.corr ?? 1) - this._corr) * (1 - Math.exp(-this._dt * 10));
-
-    const sFloat = data.specSmooth || data.binsFloat;
-    const fBytes = data.freqMain || data.bins;
+    const sFloat = data.specSmooth;
+    const fBytes = data.freqMain;
     const nBins = sFloat ? sFloat.length : (fBytes ? fBytes.length : 1024);
     const binHz = ((data.sampleRate || 48000) * 0.5) / Math.max(1, nBins);
-    const minLog = Math.log10(26);
-    const spanLog = Math.log10(17500) - minLog;
-    const inv255 = 1 / 255;
-    const pkFall = 0.65 * this._dt;
+    const minLog = Math.log10(28);
+    const spanLog = Math.log10(17000) - minLog;
+    const pkFall = 0.72 * this._dt;
 
-    for (let i = 0; i < 64; i++) {
-      const f0 = Math.pow(10, minLog + (i / 64) * spanLog);
-      const f1 = Math.pow(10, minLog + ((i + 1) / 64) * spanLog);
+    for (let i = 0; i < 48; i++) {
+      const f0 = Math.pow(10, minLog + (i / 48) * spanLog);
+      const f1 = Math.pow(10, minLog + ((i + 1) / 48) * spanLog);
       const b0 = Math.min(nBins - 1, Math.max(1, (f0 / binHz) | 0));
       const b1 = Math.min(nBins - 1, Math.max(b0, (f1 / binHz) | 0));
       let pk = 0, sum = 0, cnt = 0;
       for (let b = b0; b <= b1; b++) {
-        const val = sFloat ? sFloat[b] : (fBytes ? fBytes[b] * inv255 : 0);
+        const val = sFloat ? sFloat[b] : (fBytes ? fBytes[b] / 255 : 0);
         if (val > pk) pk = val;
         sum += val;
         cnt++;
       }
-      const tgt = cnt ? Math.min(1, Math.pow((pk * 0.68 + (sum / cnt) * 0.32) * (1.06 + (i / 64) * 0.42), 0.78)) : 0;
-      const prev = this._spec64[i];
+      const tgt = cnt ? Math.min(1, Math.pow(pk * 0.6 + (sum / cnt) * 0.4, 0.84) * (1.02 + (i / 48) * 0.34)) : 0;
+      const prev = this._spec48[i];
       const next = prev + (tgt - prev) * (tgt > prev ? att : rel);
-      this._spec64[i] = next < 0.0012 ? 0 : next;
-      this._peak64[i] = Math.max(this._spec64[i], this._peak64[i] - pkFall);
+      this._spec48[i] = next < 0.0015 ? 0 : next;
+      this._peak48[i] = Math.max(this._spec48[i], this._peak48[i] - pkFall);
     }
 
     const tL = data.timeL;
     if (tL && tL.length) {
-      const step = Math.max(1, (tL.length / 96) | 0);
-      for (let i = 0; i < 96; i++) {
-        const smp = tL[(i * step) % tL.length] || 0;
-        this._wave96[i] += (smp - this._wave96[i]) * att;
+      const step = Math.max(1, (tL.length / 64) | 0);
+      for (let i = 0; i < 64; i++) {
+        this._wave64[i] += ((tL[(i * step) % tL.length] || 0) - this._wave64[i]) * att;
       }
     }
   }
 
-  _drawBottomPills(ctx, w, h, list, activeIdx, action, accentHex) {
-    const pillW = 166;
-    const pillH = 24;
-    const gap = 8;
-    const totalW = list.length * pillW + (list.length - 1) * gap;
-    const startX = w * 0.5 - totalW * 0.5;
-    const py = h - 38;
-    ctx.font = `700 9.5px ${SKW_FONT_UI}`;
+  _drawStars(ctx, w, maxY, count = 70) {
+    ctx.fillStyle = 'rgba(226, 238, 255, 0.75)';
+    for (let i = 0; i < count; i++) {
+      const h1 = Math.sin(i * 127.1 + 311.7) * 43758.5453;
+      const h2 = Math.sin(i * 269.5 + 183.3) * 43758.5453;
+      const sx = (h1 - Math.floor(h1)) * w;
+      const sy = (h2 - Math.floor(h2)) * maxY;
+      const r = (i % 7 === 0) ? 1.5 : 0.9;
+      ctx.globalAlpha = 0.25 + ((i * 37) % 100) * 0.006;
+      ctx.fillRect(sx, sy, r, r);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  _drawMachPlume(ctx, nozX, nozY, maxLen, nozH, pal, intensity) {
+    const len = maxLen * (0.28 + intensity * 0.72);
+    if (len < 12) return;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+
+    // Outer ionized plasma envelope
+    const outerG = ctx.createLinearGradient(nozX, nozY, nozX - len, nozY);
+    outerG.addColorStop(0, pal.inner);
+    outerG.addColorStop(0.24, pal.mid);
+    outerG.addColorStop(0.62, pal.outer);
+    outerG.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = outerG;
+    ctx.globalAlpha = 0.42 + intensity * 0.46;
+    ctx.beginPath();
+    ctx.moveTo(nozX + 4, nozY - nozH * 0.52);
+    ctx.quadraticCurveTo(nozX - len * 0.35, nozY - nozH * 0.70, nozX - len, nozY);
+    ctx.quadraticCurveTo(nozX - len * 0.35, nozY + nozH * 0.70, nozX + 4, nozY + nozH * 0.52);
+    ctx.closePath();
+    ctx.fill();
+
+    // Hot supersonic inner core
+    const coreLen = len * 0.78;
+    const coreG = ctx.createLinearGradient(nozX, nozY, nozX - coreLen, nozY);
+    coreG.addColorStop(0, '#ffffff');
+    coreG.addColorStop(0.45, pal.inner);
+    coreG.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = coreG;
+    ctx.globalAlpha = 0.62 + intensity * 0.35;
+    ctx.beginPath();
+    ctx.moveTo(nozX + 2, nozY - nozH * 0.30);
+    ctx.lineTo(nozX - coreLen, nozY);
+    ctx.lineTo(nozX + 2, nozY + nozH * 0.30);
+    ctx.closePath();
+    ctx.fill();
+
+    // Authentic standing Mach shock diamonds modulated by frequency bands
+    const diamonds = 7;
+    for (let d = 0; d < diamonds; d++) {
+      const frac = (d + 0.55) / (diamonds + 0.6);
+      const dx = nozX - frac * len * 0.88;
+      const bandBoost = this._spec48[d * 5] || 0;
+      const rx = (len / (diamonds * 2.5)) * (1 - frac * 0.42) * (0.85 + bandBoost * 0.35);
+      const ry = nozH * 0.42 * (1 - frac * 0.58) * (0.82 + bandBoost * 0.38);
+      const dg = ctx.createRadialGradient(dx, nozY, 1, dx, nozY, Math.max(rx, ry));
+      dg.addColorStop(0, '#ffffff');
+      dg.addColorStop(0.45, pal.shock);
+      dg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = dg;
+      ctx.globalAlpha = (1 - frac * 0.72) * (0.48 + intensity * 0.48);
+      ctx.beginPath();
+      ctx.ellipse(dx, nozY, Math.max(4, rx), Math.max(2, ry), 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  _drawAircraftDial(ctx, cx, cy, r, opts) {
+    const { value, min, max, label, unit, redStart = 0.82, needleCol = '#f8fafc', accent = '#4ade80', subReadout = '' } = opts;
+    ctx.save();
+
+    // Recessed machined aircraft bezel ring
+    ctx.fillStyle = '#080b10';
+    ctx.beginPath(); ctx.arc(cx, cy, r + 4, 0, Math.PI * 2); ctx.fill();
+    const bezG = ctx.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
+    bezG.addColorStop(0, '#475569'); bezG.addColorStop(0.5, '#1e2633'); bezG.addColorStop(1, '#090d14');
+    ctx.strokeStyle = bezG; ctx.lineWidth = Math.max(3, r * 0.065);
+    ctx.beginPath(); ctx.arc(cx, cy, r + 1.5, 0, Math.PI * 2); ctx.stroke();
+
+    // Anti-reflective matte-black Mil-Spec instrument dial face
+    const faceG = ctx.createRadialGradient(cx, cy - r * 0.25, r * 0.08, cx, cy, r);
+    faceG.addColorStop(0, '#181e28'); faceG.addColorStop(1, '#080b10');
+    ctx.fillStyle = faceG;
+    ctx.beginPath(); ctx.arc(cx, cy, r - 1.5, 0, Math.PI * 2); ctx.fill();
+
+    // Calibrated 270° instrument sweep (135° to 405°)
+    const a0 = Math.PI * 0.75;
+    const span = Math.PI * 1.5;
+    const majorTicks = 10;
+    const minorTicks = 40;
+
+    for (let i = 0; i <= minorTicks; i++) {
+      const t = i / minorTicks;
+      const a = a0 + t * span;
+      const isMajor = i % 4 === 0;
+      const isRed = t >= redStart;
+      const rOut = r * 0.88;
+      const rIn = r * (isMajor ? 0.72 : 0.80);
+      ctx.strokeStyle = isRed ? '#ef4444' : (isMajor ? '#f1f5f9' : 'rgba(203, 213, 225, 0.45)');
+      ctx.lineWidth = isMajor ? Math.max(1.8, r * 0.028) : Math.max(1.0, r * 0.015);
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * rIn, cy + Math.sin(a) * rIn);
+      ctx.lineTo(cx + Math.cos(a) * rOut, cy + Math.sin(a) * rOut);
+      ctx.stroke();
+    }
+
+    // Crisp numeric scale markings around dial perimeter
+    const numFont = Math.max(8.5, Math.round(r * 0.126));
+    ctx.font = `700 ${numFont}px ${SKW_FONT_MONO}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    for (let i = 0; i < list.length; i++) {
-      const px = startX + i * (pillW + gap);
-      const lit = i === activeIdx;
-      this._addHit(px, py, pillW, pillH, action, i);
-      ctx.fillStyle = 'rgba(8, 12, 22, 0.84)';
-      ctx.beginPath();
-      ctx.roundRect(px, py, pillW, pillH, 12);
-      ctx.fill();
-      if (lit) {
-        ctx.save();
-        ctx.globalAlpha = 0.28;
-        ctx.fillStyle = accentHex;
-        ctx.fill();
-        ctx.restore();
-      }
-      ctx.strokeStyle = lit ? accentHex : 'rgba(255, 255, 255, 0.24)';
-      ctx.lineWidth = lit ? 1.5 : 1;
-      ctx.stroke();
-      ctx.fillStyle = lit ? '#ffffff' : 'rgba(226, 232, 240, 0.88)';
-      ctx.fillText(list[i].name, px + pillW * 0.5, py + pillH * 0.5 + 0.5);
+    for (let i = 0; i <= majorTicks; i += 2) {
+      const t = i / majorTicks;
+      const a = a0 + t * span;
+      const valNum = min + t * (max - min);
+      const txt = max <= 5 ? valNum.toFixed(1) : Math.round(valNum).toString();
+      ctx.fillStyle = t >= redStart ? '#fca5a5' : '#cbd5e1';
+      ctx.fillText(txt, cx + Math.cos(a) * (r * 0.59), cy + Math.sin(a) * (r * 0.59));
     }
     ctx.textBaseline = 'alphabetic';
-  }
 
-  _drawCornerCaption(ctx, title, sub, accentHex) {
-    ctx.font = `700 10px ${SKW_FONT_MONO}`;
-    ctx.textAlign = 'left';
-    ctx.fillStyle = accentHex;
-    ctx.fillText(title, 24, 30);
-    ctx.font = `600 9.5px ${SKW_FONT_MONO}`;
-    ctx.fillStyle = 'rgba(203, 213, 225, 0.72)';
-    ctx.fillText(sub, 24, 46);
-  }
+    // Upper instrument title
+    ctx.font = `700 ${Math.max(9, Math.round(r * 0.135))}px ${SKW_FONT_MONO}`;
+    ctx.fillStyle = 'rgba(226, 232, 240, 0.84)';
+    ctx.textAlign = 'center';
+    ctx.fillText(label, cx, cy - r * 0.22);
 
-  _ensureSkyCache(w, h, pal) {
-    const key = `${w | 0}x${h | 0}:${this.plumePal}`;
-    if (this._bgKey === key && this._bgCanvas.width === (w | 0)) return;
-    this._bgKey = key;
-    this._bgCanvas.width = Math.max(2, w | 0);
-    this._bgCanvas.height = Math.max(2, h | 0);
-    const g = this._bgCtx;
-    const sky = g.createLinearGradient(0, 0, 0, h);
-    sky.addColorStop(0, pal.sky0);
-    sky.addColorStop(0.55, pal.sky1);
-    sky.addColorStop(1, pal.sky2);
-    g.fillStyle = sky;
-    g.fillRect(0, 0, w, h);
+    // Lower digital drum readout inside open bottom cavity (narrowed for clean clearance from outer scale numerals)
+    const drumW = r * 0.64;
+    const drumH = Math.max(16, r * 0.23);
+    const drumY = cy + r * 0.30;
+    ctx.fillStyle = '#05070b';
+    ctx.beginPath(); ctx.roundRect(cx - drumW * 0.5, drumY, drumW, drumH, 3); ctx.fill();
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)'; ctx.lineWidth = 1; ctx.stroke();
+    ctx.font = `800 ${Math.max(10, Math.round(r * 0.155))}px ${SKW_FONT_MONO}`;
+    ctx.fillStyle = accent;
+    ctx.textAlign = 'center';
+    ctx.fillText(subReadout || `${max <= 5 ? value.toFixed(2) : Math.round(value)}`, cx, drumY + drumH * 0.74);
 
-    // Distant twilight cloud strata along bottom horizon
-    for (let layer = 0; layer < 3; layer++) {
-      g.fillStyle = layer === 0 ? 'rgba(30, 58, 108, 0.22)' : layer === 1 ? 'rgba(56, 189, 248, 0.08)' : 'rgba(15, 23, 42, 0.35)';
-      g.beginPath();
-      const baseY = h * (0.70 + layer * 0.08);
-      g.moveTo(0, h);
-      g.lineTo(0, baseY);
-      for (let x = 0; x <= w; x += Math.max(24, (w / 48) | 0)) {
-        const yOff = Math.sin(x * 0.004 + layer * 1.9) * 18 + Math.cos(x * 0.011 - layer) * 9;
-        g.lineTo(x, baseY + yOff);
-      }
-      g.lineTo(w, h);
-      g.closePath();
-      g.fill();
+    if (unit) {
+      ctx.font = `700 ${Math.max(7.5, Math.round(r * 0.11))}px ${SKW_FONT_MONO}`;
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillText(unit, cx, cy + r * 0.74);
     }
+
+    // Precision tapered aircraft needle + counterweight
+    const norm = Math.max(0, Math.min(1, (value - min) / Math.max(0.0001, max - min)));
+    const na = a0 + norm * span;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(na);
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.beginPath();
+    ctx.moveTo(-r * 0.18, 2); ctx.lineTo(r * 0.80, 2); ctx.lineTo(-r * 0.18, 6);
+    ctx.closePath(); ctx.fill();
+
+    ctx.fillStyle = needleCol;
+    ctx.beginPath();
+    ctx.moveTo(-r * 0.22, -r * 0.045);
+    ctx.lineTo(r * 0.82, -r * 0.012);
+    ctx.lineTo(r * 0.82, r * 0.012);
+    ctx.lineTo(-r * 0.22, r * 0.045);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    // Brushed titanium center cap
+    const capG = ctx.createRadialGradient(cx - r * 0.04, cy - r * 0.04, 1, cx, cy, r * 0.12);
+    capG.addColorStop(0, '#94a3b8'); capG.addColorStop(1, '#1e293b');
+    ctx.fillStyle = capG;
+    ctx.beginPath(); ctx.arc(cx, cy, r * 0.11, 0, Math.PI * 2); ctx.fill();
+
+    // Subtle curved instrument glass sheen
+    ctx.fillStyle = 'rgba(255,255,255,0.04)';
+    ctx.beginPath(); ctx.ellipse(cx - r * 0.2, cy - r * 0.35, r * 0.52, r * 0.24, -0.35, 0, Math.PI * 2); ctx.fill();
+
+    ctx.restore();
   }
 
   render(ctx, w, h, mode, data, trackTitle, dt) {
@@ -412,991 +458,615 @@ export class SkunkWorksSuiteEngine {
     this._updateAudio(data);
 
     switch (mode) {
-      case 'jet-afterburner-side': this._drawAfterburnerSide(ctx, w, h, data); break;
-      case 'jet-sr71-mach3':       this._drawSR71Cockpit(ctx, w, h, data); break;
-      case 'jet-f117-stealth-rcs': this._drawF117Stealth(ctx, w, h, data); break;
-      case 'jet-f22-vector-hud':   this._drawF22Hud(ctx, w, h, data); break;
-      default:                     this._drawAfterburnerSide(ctx, w, h, data); break;
+      case 'jet-afterburner-side': this._drawF22SideView(ctx, w, h, trackTitle); break;
+      case 'jet-sr71-mach3':       this._drawSr71Cockpit(ctx, w, h, trackTitle); break;
+      case 'jet-f117-stealth-rcs': this._drawF117StealthRcs(ctx, w, h, trackTitle); break;
+      case 'jet-f22-vector-hud':   this._drawF22VectorHud(ctx, w, h, trackTitle); break;
+      default:                     this._drawF22SideView(ctx, w, h, trackTitle); break;
     }
   }
 
-  /* ========================================================================
-     1. SIDE-VIEW STEALTH RAPTOR (FACING RIGHT) & LEFT-FACING AFTERBURNER PLUME
-     ======================================================================== */
-  _drawAfterburnerSide(ctx, w, h, data) {
+  /* 1. LOCKHEED MARTIN F-22A RAPTOR (FF / AF 06-142) — Photoreal Side Profile & F119 Plume */
+  _drawF22SideView(ctx, w, h, trackTitle) {
     const pal = SKW_PLUME_PALS[this.plumePal];
     const ac = this.accentColor ? this.accentColor.hex : pal.accent;
 
-    this._ensureSkyCache(w, h, pal);
-    ctx.drawImage(this._bgCanvas, 0, 0, w, h);
+    // Deep high-altitude dusk sky gradient
+    const skyG = this._lgrad(ctx, 'f22_sky', 0, 0, 0, h, [0, pal.sky0, 0.56, pal.sky1, 0.88, pal.sky2, 1, '#09111f']);
+    ctx.fillStyle = skyG;
+    ctx.fillRect(0, 0, w, h);
 
-    const thrust = this._energy;
-    const thrustVis = thrust > 0.002 ? Math.min(1, Math.pow(thrust, 0.48) * 1.45) : 0;
+    this._drawStars(ctx, w, h * 0.42, 65);
 
-    // Airframe geometry positioned on RIGHT half pointing RIGHT; nozzle exhaust shoots LEFT!
-    const jetScale = Math.min(h * 0.62, w * 0.36);
-    const noseX = Math.min(w - 28, w * 0.90);
-    const nozX = Math.max(w * 0.48, noseX - jetScale * 2.15);
-    const fuseLen = noseX - nozX;
-    const nozR = Math.min(w, h) * (0.048 + this._bass * 0.015 + this._onset * 0.010);
-    const shakeX = (Math.sin(this._time * 62) * this._onset * 3.5);
-    const shakeY = (Math.cos(this._time * 47) * (this._onset * 4.5 + this._bass * 1.8));
-    const cy = h * 0.46 + shakeY;
-    const jNozX = nozX + shakeX;
-    const jNoseX = noseX + shakeX;
+    // Subtle atmospheric high-altitude cirrus cloud deck near horizon
+    const horY = h * 0.80;
+    const hazeG = this._lgrad(ctx, 'f22_haze', 0, horY - h * 0.14, 0, h, [0, 'rgba(56,189,248,0)', 0.55, 'rgba(148,197,255,0.12)', 1, 'rgba(7,12,24,0.85)']);
+    ctx.fillStyle = hazeG;
+    ctx.fillRect(0, horY - h * 0.14, w, h - (horY - h * 0.14));
 
-    // Supersonic High-Altitude Slipstream & Stars moving RIGHT -> LEFT (aircraft flying right!)
-    const speedMult = 0.35 + thrust * 3.6 + this._bass * 1.2;
-    for (let i = 0; i < this._starCount; i++) {
-      const sx = ((this._sx[i] * w - this._time * (28 + (i % 6) * 22) * speedMult) % w + w) % w;
-      const sy = this._sy[i] * h * 0.84;
-      ctx.fillStyle = i % 5 === 0 ? 'rgba(186, 230, 253, 0.78)' : 'rgba(248, 250, 252, 0.50)';
-      const streakW = i % 4 === 0 ? (8 + this._energy * 36) : this._ssz[i];
-      ctx.fillRect(sx, sy, streakW, 1.3);
-    }
-
-    const plumeLen = (jNozX - 18) * (0.14 + thrustVis * 0.84);
-
-    // Thermal Heat-Haze Refraction Behind Left-Shooting Exhaust Wake (sampled from cached sky canvas)
-    if (thrustVis > 0.04 && plumeLen > 40) {
-      const strips = 24;
-      const startX = Math.max(0, jNozX - plumeLen * 1.02);
-      const sliceW = (jNozX - startX) / strips;
-      const bandTop = Math.max(0, Math.floor(cy - nozR * 3.2));
-      const bandH = Math.min(h - bandTop, Math.ceil(nozR * 6.4));
-      if (bandH > 8 && sliceW >= 2) {
-        for (let s = 0; s < strips; s++) {
-          const sx = Math.floor(startX + s * sliceW);
-          const sw = Math.max(1, Math.ceil(sliceW));
-          const hazeOff = Math.sin(s * 0.85 + this._time * 28) * (1.8 + thrustVis * 7.5 + this._bass * 4.0);
-          ctx.drawImage(this._bgCanvas, sx, bandTop, sw, bandH, sx, bandTop + hazeOff, sw, bandH);
-        }
-      }
-    }
-
-    // Volumetric Atmospheric Afterburner Glow (Left of Nozzle + Reflecting Off Jet Tail)
-    if (thrust > 0.002) {
-      const bloomX = jNozX - plumeLen * 0.34;
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      ctx.fillStyle = this._rgrad(ctx, 'ab_bloom', bloomX, cy, 10, bloomX, cy, Math.max(w * 0.32, plumeLen * 0.9), [
-        0, pal.haze, 0.50, 'rgba(251, 146, 60, 0.09)', 1, 'rgba(0,0,0,0)',
-      ]);
-      ctx.globalAlpha = Math.min(1, 0.25 + thrustVis * 0.95);
-      ctx.fillRect(0, 0, w, h);
-      ctx.restore();
-    }
-
-    // ------------------------------------------------------------------
-    // LEFT-FACING AUDIO-WARPED SUPERSONIC AFTERBURNER PLUME (jNozX -> Left)
-    // ------------------------------------------------------------------
-    if (thrust > 0.002) {
-      const N = 64;
-      const dx = plumeLen / N;
-
-      // 1. Acoustic Shear-Layer Mach Shock Cones opening diagonally LEFTWARD
-      ctx.strokeStyle = 'rgba(226, 232, 240, 0.28)';
-      ctx.lineWidth = 1.3;
-      for (let m = 0; m < 10; m++) {
-        const band = this._spec64[m * 6];
-        if (band < 0.04) continue;
-        const wx = jNozX - (m / 10) * plumeLen * 0.85;
-        const len = 42 + band * h * 0.24;
-        ctx.globalAlpha = Math.min(0.8, band * 0.65);
-        ctx.beginPath();
-        ctx.moveTo(wx, cy - nozR * 1.15);
-        ctx.lineTo(wx - len * 1.12, cy - nozR * 1.15 - len * 0.72);
-        ctx.moveTo(wx, cy + nozR * 1.15);
-        ctx.lineTo(wx - len * 1.12, cy + nozR * 1.15 + len * 0.72);
-        ctx.stroke();
-      }
-
-      // 2. Outer Turbulent Plasma Sheath (Dynamically warped left by waveform + 64-band FFT)
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      ctx.fillStyle = this._lgrad(ctx, 'ab_outer', jNozX, cy, Math.max(10, jNozX - plumeLen), cy, [
-        0, pal.mid, 0.22, pal.outer, 0.76, 'rgba(180, 40, 20, 0.30)', 1, 'rgba(0,0,0,0)',
-      ]);
-      ctx.globalAlpha = Math.min(0.95, 0.30 + thrustVis * 0.70);
-      ctx.beginPath();
-      ctx.moveTo(jNozX, cy - nozR * 0.96);
-      for (let i = 1; i <= N; i++) {
-        const u = i / N;
-        const spec = this._spec64[i - 1];
-        const wav = this._wave96[((i * 1.4) | 0) % 96];
-        const warpY = wav * nozR * (0.85 + u * 2.5) * (0.45 + thrustVis);
-        const swell = Math.sin(u * Math.PI * 10 - this._time * 24) * nozR * 0.20 * (1 - u * 0.35);
-        const rad = nozR * (1.06 - u * 0.72) * (0.78 + spec * 1.25 + this._bass * 0.28) + swell;
-        ctx.lineTo(jNozX - i * dx, cy + warpY - Math.max(2, rad));
-      }
-      for (let i = N; i >= 1; i--) {
-        const u = i / N;
-        const spec = this._spec64[i - 1];
-        const wav = this._wave96[((i * 1.4) | 0) % 96];
-        const warpY = wav * nozR * (0.85 + u * 2.5) * (0.45 + thrustVis);
-        const swell = Math.cos(u * Math.PI * 10 - this._time * 24) * nozR * 0.20 * (1 - u * 0.35);
-        const rad = nozR * (1.06 - u * 0.72) * (0.78 + spec * 1.25 + this._bass * 0.28) + swell;
-        ctx.lineTo(jNozX - i * dx, cy + warpY + Math.max(2, rad));
-      }
-      ctx.lineTo(jNozX, cy + nozR * 0.96);
-      ctx.closePath();
-      ctx.fill();
-
-      // 3. Standing Mach Shock Diamonds (Trailing Leftward along the Audio-Warped Spine)
-      const nDiamonds = 9;
-      const cellW = plumeLen / nDiamonds;
-      for (let d = 0; d < nDiamonds; d++) {
-        const u = (d + 0.5) / nDiamonds;
-        const sIdx = Math.min(63, (u * 63) | 0);
-        const band = this._spec64[sIdx];
-        const wav = this._wave96[((u * 95) | 0) % 96];
-        const dCy = cy + wav * nozR * (0.85 + u * 2.5) * (0.45 + thrustVis);
-        const x0 = jNozX - d * cellW;
-        const xm = x0 - cellW * 0.5;
-        const x1 = x0 - cellW;
-        const hCell = nozR * (0.88 - u * 0.54) * (0.72 + band * 0.75 + this._bass * 0.3);
-
-        ctx.globalAlpha = (1 - u * 0.72) * Math.min(1, 0.35 + thrustVis * 0.9);
-        ctx.fillStyle = d < 3 ? pal.shock : pal.inner;
-        ctx.beginPath();
-        ctx.moveTo(x0 - 2, dCy);
-        ctx.lineTo(xm, dCy - hCell * 0.74);
-        ctx.lineTo(x1 + 2, dCy);
-        ctx.lineTo(xm, dCy + hCell * 0.74);
-        ctx.closePath();
-        ctx.fill();
-
-        // Crisp oblique Prandtl-Meyer shock X-lines
-        ctx.strokeStyle = pal.core;
-        ctx.lineWidth = 1.4;
-        ctx.beginPath();
-        ctx.moveTo(x0, dCy - hCell * 0.88);
-        ctx.lineTo(x1, dCy + hCell * 0.88);
-        ctx.moveTo(x0, dCy + hCell * 0.88);
-        ctx.lineTo(x1, dCy - hCell * 0.88);
-        ctx.stroke();
-      }
-
-      // 4. Incandescent White-Hot Inner Flame Core (Blue-Violet Root at Nozzle -> Golden-White Leftward)
-      ctx.fillStyle = this._lgrad(ctx, 'ab_core', jNozX, cy, Math.max(10, jNozX - plumeLen * 0.78), cy, [
-        0, pal.core, 0.16, pal.mid, 0.45, pal.inner, 1, 'rgba(255,255,255,0)',
-      ]);
-      ctx.globalAlpha = Math.min(1, 0.45 + thrustVis * 0.78);
-      ctx.beginPath();
-      ctx.moveTo(jNozX, cy - nozR * 0.56);
-      for (let i = 1; i <= N; i++) {
-        const u = i / N;
-        const spec = this._spec64[i - 1];
-        const wav = this._wave96[((i * 1.4) | 0) % 96];
-        const warpY = wav * nozR * (0.85 + u * 2.5) * (0.45 + thrustVis);
-        const rad = nozR * (0.60 * (1 - u * 0.86)) * (0.72 + spec * 0.85);
-        ctx.lineTo(jNozX - i * dx * 0.88, cy + warpY - Math.max(1, rad));
-      }
-      for (let i = N; i >= 1; i--) {
-        const u = i / N;
-        const spec = this._spec64[i - 1];
-        const wav = this._wave96[((i * 1.4) | 0) % 96];
-        const warpY = wav * nozR * (0.85 + u * 2.5) * (0.45 + thrustVis);
-        const rad = nozR * (0.60 * (1 - u * 0.86)) * (0.72 + spec * 0.85);
-        ctx.lineTo(jNozX - i * dx * 0.88, cy + warpY + Math.max(1, rad));
-      }
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-
-      // 5. High-Velocity Plasma Embers Streaming Leftward Downstream
-      for (let i = 0; i < this._emberCount; i++) {
-        this._ex[i] = (this._ex[i] + this._evx[i] * this._dt * (0.75 + thrustVis * 2.8)) % 1;
-        const u = this._ex[i];
-        const wav = this._wave96[((u * 95) | 0) % 96];
-        const px = jNozX - u * plumeLen * 1.06;
-        const py = cy + wav * nozR * (0.85 + u * 2.5) + this._ey[i] * nozR * (1.5 + u * 2.4);
-        ctx.globalAlpha = (1 - u) * Math.min(1, 0.25 + thrustVis * 1.15);
-        ctx.fillStyle = i % 3 === 0 ? pal.core : pal.inner;
-        ctx.fillRect(px - (4 + thrustVis * 11), py, 4 + thrustVis * 11, this._esz[i]);
-      }
-      ctx.globalAlpha = 1;
-    }
-
-    // ------------------------------------------------------------------
-    // PHOTOREAL SIDE-VIEW SKUNK WORKS F-22 RAPTOR (FACING RIGHT)
-    // ------------------------------------------------------------------
-    const uX = (frac) => jNozX + fuseLen * frac; // frac 0 = nozzle lip, 1 = nose tip
-    const fuseTop = cy - nozR * 1.38;
-    const fuseBot = cy + nozR * 1.18;
-
-    // Far Canted Vertical Stabilizer (darker stealth silhouette in background)
-    ctx.fillStyle = '#090e16';
-    ctx.beginPath();
-    ctx.moveTo(uX(0.32), fuseTop + 4);
-    ctx.lineTo(uX(0.16), fuseTop - nozR * 2.65);
-    ctx.lineTo(uX(0.03), fuseTop - nozR * 2.65);
-    ctx.lineTo(uX(0.07), fuseTop + 4);
-    ctx.closePath();
-    ctx.fill();
-
-    // Main RAM-Coated Titanium-Obsidian Fuselage Body (Nozzle Collar -> Chined Stealth Nose Tip!)
-    const traceFuselage = () => {
-      ctx.beginPath();
-      ctx.moveTo(jNozX + nozR * 0.65, fuseTop + nozR * 0.16);
-      ctx.lineTo(uX(0.35), fuseTop - nozR * 0.08);
-      ctx.lineTo(uX(0.54), cy - nozR * 1.88);
-      ctx.lineTo(uX(0.76), cy - nozR * 1.46);
-      ctx.lineTo(uX(0.95), cy - nozR * 0.24);
-      ctx.lineTo(jNoseX, cy + nozR * 0.04);
-      ctx.lineTo(uX(0.92), cy + nozR * 0.34);
-      ctx.lineTo(uX(0.68), cy + nozR * 0.92);
-      ctx.lineTo(uX(0.34), fuseBot + nozR * 0.22);
-      ctx.lineTo(jNozX + nozR * 0.65, fuseBot - nozR * 0.10);
-      ctx.closePath();
-    };
-    ctx.fillStyle = this._lgrad(ctx, 'ab_fuse', jNozX, cy - nozR * 2.2, jNozX, fuseBot + 10, [
-      0, '#3a4556', 0.24, '#1e2736', 0.56, '#101620', 0.88, '#253042', 1, '#090d13',
-    ]);
-    traceFuselage();
-    ctx.fill();
-
-    // Clipped Have Glass V RAM spray-coat mottling, stealth putty tape hatches, airflow grime & carbon soot
+    // Calm, stately laminar aerodynamic streamlines (gentle drift, never hyper-speed!)
     ctx.save();
-    traceFuselage();
-    ctx.clip();
-
-    const ramPat = getSurfacePattern(ctx, 'ram-stealth');
-    if (ramPat) {
-      ctx.globalAlpha = 0.72;
-      ctx.fillStyle = ramPat;
-      ctx.fillRect(jNozX, fuseTop - nozR * 2.5, fuseLen + 40, nozR * 5.2);
-      ctx.globalAlpha = 1;
-    }
-
-    // Contrasting Have Glass V maintenance RAM panel patches & lighter sealant putty tape borders
-    const patchDefs = [
-      [0.39, -0.95, 0.12, 1.35, 'rgba(72, 85, 106, 0.34)'],
-      [0.14, -0.78, 0.16, 1.25, 'rgba(18, 25, 36, 0.42)'],
-      [0.52, -0.58, 0.11, 0.88, 'rgba(62, 74, 94, 0.30)'],
-      [0.29, 0.20, 0.15, 0.72, 'rgba(54, 65, 84, 0.32)'],
-    ];
-    for (const [pfX, pfY, pfW, pfH, pfCol] of patchDefs) {
-      const px = uX(pfX), py = cy + nozR * pfY, pw = fuseLen * pfW, ph = nozR * pfH;
-      ctx.fillStyle = pfCol;
-      ctx.fillRect(px, py, pw, ph);
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.32)';
+    for (let i = 0; i < 14; i++) {
+      const sy = h * (0.14 + (i / 13) * 0.62);
+      const lineLen = 90 + (i % 4) * 55;
+      const sx = w - ((this._streamOffset * (0.55 + (i % 3) * 0.22) + i * 213) % (w + lineLen));
+      const lg = ctx.createLinearGradient(sx, sy, sx + lineLen, sy);
+      lg.addColorStop(0, 'rgba(186, 230, 253, 0)');
+      lg.addColorStop(0.5, `rgba(186, 230, 253, ${(0.04 + this._energy * 0.09).toFixed(3)})`);
+      lg.addColorStop(1, 'rgba(186, 230, 253, 0)');
+      ctx.strokeStyle = lg;
       ctx.lineWidth = 1.1;
-      ctx.strokeRect(px, py, pw, ph);
+      ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + lineLen, sy); ctx.stroke();
     }
-
-    // Aftward horizontal directional airflow oil/dirt grime streaks trailing from panel seams & latches
-    ctx.fillStyle = 'rgba(4, 7, 12, 0.38)';
-    for (let g = 0; g < 11; g++) {
-      const gx = uX(0.16 + ((g * 0.068) % 0.68));
-      const gy = cy + (-0.95 + ((g * 0.37) % 1.85)) * nozR;
-      const gLen = 24 + (g % 4) * 18;
-      ctx.fillRect(gx - gLen, gy, gLen, 1.4);
-    }
-
-    // Heat-blued titanium aft engine shroud & carbon soot ahead of nozzle
-    const heatG = this._lgrad(ctx, 'ab_heatshroud', jNozX, cy, uX(0.18), cy, [
-      0, 'rgba(18, 14, 16, 0.82)', 0.45, 'rgba(78, 56, 48, 0.42)', 0.78, 'rgba(46, 62, 92, 0.28)', 1, 'rgba(0, 0, 0, 0)',
-    ]);
-    ctx.fillStyle = heatG;
-    ctx.fillRect(jNozX, cy - nozR * 1.5, fuseLen * 0.22, nozR * 3.0);
-
-    // Low-Vis Tactical USAF Star-and-Bars Roundel (mid-upper fuselage flank ahead of wing root)
-    const rCx = uX(0.42), rCy = cy - nozR * 0.44, rSz = Math.max(7, nozR * 0.44);
-    ctx.fillStyle = 'rgba(148, 163, 184, 0.46)';
-    ctx.fillRect(rCx - rSz * 1.9, rCy - rSz * 0.24, rSz * 3.8, rSz * 0.48);
-    ctx.strokeStyle = 'rgba(203, 213, 225, 0.42)';
-    ctx.lineWidth = 0.9;
-    ctx.beginPath(); ctx.arc(rCx, rCy, rSz * 0.82, 0, Math.PI * 2); ctx.stroke();
-    ctx.fillStyle = 'rgba(203, 213, 225, 0.50)';
-    ctx.beginPath();
-    for (let s = 0; s < 10; s++) {
-      const ang = -Math.PI * 0.5 + (s * Math.PI) / 5;
-      const rr = s % 2 === 0 ? rSz * 0.76 : rSz * 0.30;
-      const sx = rCx + Math.cos(ang) * rr, sy = rCy + Math.sin(ang) * rr;
-      if (s === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
-    }
-    ctx.closePath();
-    ctx.fill();
-
-    // Tactical Low-Vis Stencils: DANGER INTAKE + RESCUE arrow
-    const stenPx = Math.max(7, (nozR * 0.34) | 0);
-    ctx.font = `700 ${stenPx}px ${SKW_FONT_MONO}`;
-    ctx.fillStyle = 'rgba(203, 213, 225, 0.52)';
-    ctx.textAlign = 'left';
-    ctx.fillText('◂DANGER INTAKE', uX(0.73), cy + nozR * 0.36);
-    ctx.fillText('RESCUE▸', uX(0.74), cy - nozR * 0.86);
     ctx.restore();
 
-    // Top Fuselage Catchlight & Leading-Edge Micro-Chipping Specular Highlights
-    ctx.strokeStyle = 'rgba(203, 213, 225, 0.38)';
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.moveTo(uX(0.54), cy - nozR * 1.88);
-    ctx.lineTo(uX(0.76), cy - nozR * 1.46);
-    ctx.lineTo(uX(0.95), cy - nozR * 0.24);
-    ctx.lineTo(jNoseX, cy + nozR * 0.04);
-    ctx.stroke();
+    // Scale F-22A proportionally to viewport (works on 16:9 AND 21:9/32:9 ultrawides!)
+    const spr = getKeyedSprite('sprite-f22', { threshold: 18, maxDim: 1500 });
+    const hudH = Math.max(66, Math.min(92, h * 0.11));
+    const skyUsableH = h - hudH - 20;
+    const targetW = Math.min(w * 0.58, skyUsableH * 1.95);
+    const aspect = spr ? spr.aspect : 2.85;
+    const drawW = targetW;
+    const drawH = drawW / aspect;
+    const bobY = Math.sin(this._time * 1.35) * (3 + this._bass * 6);
+    const jetX = w * 0.58 - drawW * 0.5;
+    const jetY = skyUsableH * 0.50 - drawH * 0.5 + bobY;
 
-    // Nose Pitot / Radar Radome Cone Seam (darker weathered graphite radome paint)
-    ctx.fillStyle = '#2c3748';
-    ctx.beginPath();
-    ctx.moveTo(uX(0.94), cy - nozR * 0.20);
-    ctx.lineTo(jNoseX, cy + nozR * 0.04);
-    ctx.lineTo(uX(0.94), cy + nozR * 0.26);
-    ctx.closePath();
-    ctx.fill();
+    // F119-PW-100 Mach-diamond afterburner plume anchored cleanly at left rear exhaust nozzle
+    const nozX = jetX + drawW * 0.13;
+    const nozY = jetY + drawH * 0.65;
+    const maxPlumeLen = Math.max(160, jetX + drawW * 0.08);
+    this._drawMachPlume(ctx, nozX, nozY, maxPlumeLen, Math.max(18, drawH * 0.16), pal, Math.min(1, 0.22 + this._bass * 0.65 + this._energy * 0.45));
 
-    // Caret Air Intake Mouth, Bleed Boundary Splitter & Recessed S-Duct
-    ctx.fillStyle = '#04060a';
-    ctx.strokeStyle = '#64748b';
-    ctx.lineWidth = 1.3;
-    ctx.beginPath();
-    ctx.moveTo(uX(0.72), cy + nozR * 0.14);
-    ctx.lineTo(uX(0.64), cy + nozR * 0.18);
-    ctx.lineTo(uX(0.60), cy + nozR * 0.86);
-    ctx.lineTo(uX(0.68), cy + nozR * 0.90);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    // Gold-Indium Radar-Absorbent Bubble Canopy + Pilot HGU-55/P Helmet + ACES II Seat + HUD Combiner
-    const canG = this._lgrad(ctx, 'ab_canopy', uX(0.56), cy - nozR * 2.35, uX(0.77), cy - nozR * 1.35, [
-      0, '#451a03', 0.35, '#d97706', 0.58, '#fde047', 0.82, '#78350f', 1, '#0f172a',
-    ]);
-    ctx.fillStyle = canG;
-    ctx.beginPath();
-    ctx.moveTo(uX(0.53), cy - nozR * 1.72);
-    ctx.quadraticCurveTo(uX(0.66), cy - nozR * 2.56, uX(0.77), cy - nozR * 1.38);
-    ctx.lineTo(uX(0.55), cy - nozR * 1.48);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(254, 240, 138, 0.55)';
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-
-    // Pilot Ejection Seat Headrest + Helmet + Visor + HUD Combiner Glass inside canopy
-    ctx.fillStyle = 'rgba(12, 16, 22, 0.82)';
-    ctx.fillRect(uX(0.615), cy - nozR * 1.98, nozR * 0.38, nozR * 0.44);
-    ctx.beginPath(); ctx.arc(uX(0.648), cy - nozR * 1.84, nozR * 0.25, 0, Math.PI * 2); ctx.fill();
-    // Angled HUD Glass Combiner + subtle green phosphor glint
-    ctx.strokeStyle = `rgba(74, 222, 128, ${(0.50 + thrust * 0.45).toFixed(2)})`;
-    ctx.lineWidth = 1.8;
-    ctx.beginPath();
-    ctx.moveTo(uX(0.715), cy - nozR * 1.48);
-    ctx.lineTo(uX(0.70), cy - nozR * 1.78);
-    ctx.stroke();
-
-    // Canopy Specular Reflection Ribbon
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.46)';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(uX(0.59), cy - nozR * 1.92);
-    ctx.quadraticCurveTo(uX(0.66), cy - nozR * 2.24, uX(0.72), cy - nozR * 1.80);
-    ctx.stroke();
-
-    // Titanium Fuselage Panel Seams, Chine Line & Fastener Rivet Rows
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.34)';
-    ctx.lineWidth = 1.1;
-    ctx.beginPath();
-    ctx.moveTo(jNoseX - 8, cy + nozR * 0.04);
-    ctx.lineTo(uX(0.66), cy + nozR * 0.14);
-    ctx.lineTo(jNozX + nozR * 0.72, cy + nozR * 0.06);
-    ctx.moveTo(uX(0.42), fuseTop + 4); ctx.lineTo(uX(0.42), fuseBot);
-    ctx.moveTo(uX(0.24), fuseTop + 4); ctx.lineTo(uX(0.24), fuseBot - 2);
-    ctx.moveTo(uX(0.56), fuseTop + 8); ctx.lineTo(uX(0.56), fuseBot);
-    ctx.stroke();
-
-    ctx.fillStyle = 'rgba(203, 213, 225, 0.35)';
-    for (let rv = 0; rv < 14; rv++) {
-      ctx.fillRect(uX(0.16 + rv * 0.052), cy - nozR * 0.56, 1.3, 1.3);
-      ctx.fillRect(uX(0.20 + rv * 0.048), cy + nozR * 0.62, 1.3, 1.3);
+    // Composite photorealistic Have Glass V F-22A Raptor
+    if (spr && spr.ready) {
+      ctx.save();
+      ctx.imageSmoothingEnabled = true;
+      if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(spr.canvas, jetX, jetY, drawW, drawH);
+      // Warm orange-amber afterburner bounce glow on rear horizontal tailplane
+      if (this._energy > 0.05) {
+        const bounce = ctx.createRadialGradient(nozX, nozY, 4, nozX + drawW * 0.06, nozY, Math.max(8, drawH * 0.42));
+        bounce.addColorStop(0, `rgba(251, 146, 60, ${(0.18 + this._energy * 0.25).toFixed(3)})`);
+        bounce.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.globalCompositeOperation = 'screen';
+        ctx.fillStyle = bounce;
+        ctx.fillRect(nozX - 20, nozY - drawH * 0.45, drawW * 0.28, drawH * 0.85);
+      }
+      ctx.restore();
     }
 
-    // Sawtooth RAM Radar-Absorbent Serrations
-    ctx.fillStyle = '#1e293b';
-    for (let s = 0; s < 4; s++) {
-      const sx = uX(0.36 + s * 0.04);
+    // Subtle audio-reactive acoustic shockwave spectrum ribbon along horizon (honors showEqLine!)
+    if (this.showEqLine !== false) {
+      const waveBaseY = skyUsableH - 18;
       ctx.beginPath();
-      ctx.moveTo(sx, cy - nozR * 0.25);
-      ctx.lineTo(sx + nozR * 0.25, cy);
-      ctx.lineTo(sx, cy + nozR * 0.25);
-      ctx.closePath();
-      ctx.fill();
-    }
-
-    // Near Vertical Stabilizer Tail Fin (Swept Back-Upward to Left) with Tail Code FF + Serial AF 06-142
-    const traceNearTail = () => {
-      ctx.beginPath();
-      ctx.moveTo(uX(0.30), fuseTop + 6);
-      ctx.lineTo(uX(0.14), fuseTop - nozR * 2.86);
-      ctx.lineTo(uX(0.01), fuseTop - nozR * 2.86);
-      ctx.lineTo(uX(0.05), fuseTop + 6);
-      ctx.closePath();
-    };
-    ctx.fillStyle = this._lgrad(ctx, 'ab_tail', uX(0.26), fuseTop - nozR * 2.9, uX(0.02), fuseTop, [
-      0, '#2d394d', 0.48, '#161f2e', 1, '#090d14',
-    ]);
-    traceNearTail();
-    ctx.fill();
-
-    ctx.save();
-    traceNearTail();
-    ctx.clip();
-    if (ramPat) {
-      ctx.globalAlpha = 0.65;
-      ctx.fillStyle = ramPat;
-      ctx.fillRect(uX(-0.02), fuseTop - nozR * 2.95, fuseLen * 0.36, nozR * 3.1);
+      for (let i = 0; i < 48; i++) {
+        const px = (i / 47) * w;
+        const py = waveBaseY - this._spec48[i] * Math.min(68, skyUsableH * 0.14);
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.strokeStyle = ac;
+      ctx.globalAlpha = 0.62;
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
       ctx.globalAlpha = 1;
     }
-    // Langley 1st Fighter Wing Low-Vis Fin Band
+
+    // Bottom USAF Flight-Test Telemetry Strip (100% U.S. Imperial Units)
+    const barY = h - hudH;
+    ctx.fillStyle = 'rgba(7, 11, 19, 0.90)';
+    ctx.fillRect(0, barY, w, hudH);
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(0, barY); ctx.lineTo(w, barY); ctx.stroke();
+
+    const mach = (1.42 + this._energy * 0.83).toFixed(2);
+    const altFt = Math.round(42000 + this._mid * 13000).toLocaleString('en-US');
+    const iasKts = Math.round(640 + this._energy * 210);
+    const egtF = Math.round(1180 + this._bass * 890);
+    const thrustLb = Math.round(24000 + this._energy * 46000).toLocaleString('en-US');
+
+    drawAeroEmblem(ctx, 'usaf-roundel', 44, barY + hudH * 0.5, 16);
+    ctx.font = `700 ${Math.max(10, Math.min(13, w * 0.009))}px ${SKW_FONT_MONO}`;
+    ctx.fillStyle = '#f8fafc';
+    ctx.textAlign = 'left';
+    ctx.fillText('F-22A RAPTOR · FF / AF 06-142 · 1ST FW LANGLEY', 76, barY + hudH * 0.40);
     ctx.fillStyle = ac;
-    ctx.fillRect(uX(0.0), fuseTop - nozR * 2.52, fuseLen * 0.24, nozR * 0.24);
-    ctx.fillStyle = 'rgba(203, 213, 225, 0.36)';
-    ctx.fillRect(uX(0.0), fuseTop - nozR * 2.55, fuseLen * 0.24, 1.5);
-    ctx.fillRect(uX(0.0), fuseTop - nozR * 2.27, fuseLen * 0.24, 1.5);
+    ctx.font = `700 ${Math.max(10, Math.min(12.5, w * 0.0086))}px ${SKW_FONT_MONO}`;
+    ctx.fillText(`MACH ${mach}   ·   ALT ${altFt} FT   ·   IAS ${iasKts} KTS   ·   EGT ${egtF} °F   ·   THRUST ${thrustLb} LBF`, 76, barY + hudH * 0.72);
 
-    // Authentic Military Stencil Tail Code ('FF') & Serial Number ('AF 06-142')
-    const tailCenterX = uX(0.13);
-    const codePx = Math.max(11, (nozR * 0.72) | 0);
-    const serPx = Math.max(8, (nozR * 0.38) | 0);
-    ctx.textAlign = 'center';
-    ctx.font = `800 ${codePx}px ${SKW_FONT_MONO}`;
-    ctx.fillStyle = 'rgba(203, 213, 225, 0.68)';
-    ctx.fillText('FF', tailCenterX, fuseTop - nozR * 1.48);
-    ctx.font = `700 ${serPx}px ${SKW_FONT_MONO}`;
-    ctx.fillStyle = 'rgba(186, 200, 218, 0.64)';
-    ctx.fillText('AF 06-142', tailCenterX + uX(0.01) - uX(0.0), fuseTop - nozR * 0.92);
-
-    // Leading-edge erosion glint along swept front fin spar
-    ctx.strokeStyle = 'rgba(226, 232, 240, 0.36)';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.moveTo(uX(0.30), fuseTop + 6);
-    ctx.lineTo(uX(0.14), fuseTop - nozR * 2.86);
-    ctx.stroke();
-    ctx.restore();
-
-    traceNearTail();
-    ctx.strokeStyle = 'rgba(226, 232, 240, 0.30)';
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-
-    if (this._onset > 0.08) {
-      ctx.fillStyle = pal.outer;
-      ctx.beginPath(); ctx.arc(uX(0.06), fuseTop - nozR * 2.88, 3.5 + this._onset * 5, 0, Math.PI * 2); ctx.fill();
+    // Compact propulsion palette buttons on right side of telemetry bar
+    const btnW = 122;
+    const btnH = 22;
+    for (let i = 0; i < SKW_PLUME_PALS.length; i++) {
+      const bx = w - 20 - (SKW_PLUME_PALS.length - i) * (btnW + 6);
+      const by = barY + hudH * 0.5 - btnH * 0.5;
+      const lit = i === this.plumePal;
+      this._addHit(bx, by, btnW, btnH, 'plumePal', i);
+      ctx.fillStyle = lit ? 'rgba(56, 189, 248, 0.20)' : 'rgba(15, 23, 42, 0.72)';
+      ctx.beginPath(); ctx.roundRect(bx, by, btnW, btnH, 4); ctx.fill();
+      ctx.strokeStyle = lit ? ac : 'rgba(148, 163, 184, 0.25)';
+      ctx.lineWidth = lit ? 1.4 : 1; ctx.stroke();
+      ctx.font = `700 8px ${SKW_FONT_MONO}`;
+      ctx.fillStyle = lit ? '#ffffff' : '#94a3b8';
+      ctx.textAlign = 'center';
+      ctx.fillText(SKW_PLUME_PALS[i].name, bx + btnW * 0.5, by + 14);
     }
-
-    // Foreground Delta Wing & Horizontal Stabilator Profile (with weathered putty seam + NO STEP stencil)
-    ctx.fillStyle = '#243044';
-    ctx.beginPath();
-    ctx.moveTo(uX(0.56), cy + nozR * 0.22);
-    ctx.lineTo(uX(0.22), cy + nozR * 0.42);
-    ctx.lineTo(uX(0.20), cy + nozR * 0.24);
-    ctx.lineTo(uX(0.52), cy + nozR * 0.06);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(203, 213, 225, 0.35)';
-    ctx.stroke();
-    ctx.font = `700 ${Math.max(6, (nozR * 0.24) | 0)}px ${SKW_FONT_MONO}`;
-    ctx.fillStyle = 'rgba(203, 213, 225, 0.48)';
-    ctx.textAlign = 'center';
-    ctx.fillText('NO STEP', uX(0.35), cy + nozR * 0.27);
-
-    // Articulated Heat-Tempered 2D Thrust-Vectoring Nozzle Petals at jNozX (Open wide on Bass/Thrust!)
-    const petalExpand = 0.80 + this._bass * 0.30 + this._onset * 0.14;
-    ctx.fillStyle = this._lgrad(ctx, 'ab_noz', jNozX, cy - nozR, jNozX + nozR * 0.85, cy + nozR, [
-      0, '#121014', 0.35, '#46414b', 0.65, '#68594c', 0.85, '#3b4a62', 1, '#181c24',
-    ]);
-    ctx.beginPath();
-    ctx.moveTo(jNozX + nozR * 0.78, cy - nozR * 1.12);
-    ctx.lineTo(jNozX, cy - nozR * petalExpand);
-    ctx.lineTo(jNozX, cy + nozR * petalExpand);
-    ctx.lineTo(jNozX + nozR * 0.78, cy + nozR * 1.06);
-    ctx.closePath();
-    ctx.fill();
-
-    // Metallic Nozzle Serrations & Internal Flameholder Ring Glow + carbon soot shading
-    ctx.strokeStyle = 'rgba(10, 14, 22, 0.90)';
-    ctx.lineWidth = 1.5;
-    for (let p = -3; p <= 3; p++) {
-      const py0 = cy + (p / 3.5) * nozR * 1.02;
-      const py1 = cy + (p / 3.5) * nozR * petalExpand * 0.94;
-      ctx.beginPath();
-      ctx.moveTo(jNozX + nozR * 0.72, py0);
-      ctx.lineTo(jNozX, py1);
-      ctx.stroke();
-    }
-    if (thrust > 0.004) {
-      ctx.strokeStyle = pal.core;
-      ctx.lineWidth = 3.2;
-      ctx.beginPath();
-      ctx.moveTo(jNozX + 1, cy - nozR * petalExpand * 0.88);
-      ctx.lineTo(jNozX + 1, cy + nozR * petalExpand * 0.88);
-      ctx.stroke();
-    }
-
-    // Bottom Mach Telemetry Acoustic Spectrum Bar with Peak Diamonds (above pills)
-    const specW = Math.min(w * 0.74, 820);
-    const specX = w * 0.5 - specW * 0.5;
-    const specY = h - 76;
-    const bw = specW / 64;
-    for (let i = 0; i < 64; i++) {
-      const v = this._spec64[i];
-      const pk = this._peak64[i];
-      const bh = v * 52;
-      const bx = specX + i * bw + 1;
-      ctx.fillStyle = i < 16 ? pal.mid : i < 42 ? pal.inner : pal.outer;
-      ctx.globalAlpha = 0.25 + v * 0.75;
-      if (bh > 1) ctx.fillRect(bx, specY - bh, Math.max(2, bw - 2), bh);
-      if (pk > 0.03) {
-        ctx.globalAlpha = 0.9;
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(bx, specY - pk * 52 - 2, Math.max(2, bw - 2), 2);
-      }
-    }
-    ctx.globalAlpha = 1;
-
-    const mach = thrust > 0.002 ? (1.18 + thrust * 2.12).toFixed(2) : '0.00';
-    this._drawCornerCaption(
-      ctx,
-      'SKUNK WORKS F-22A RAPTOR · LEFT-VECTORED AFTERBURNER ACOUSTIC PLUME',
-      `TURKEY-FEATHER 2D NOZZLE  ·  HEAT-HAZE REFRACTION  ·  AUDIO-WARPED MACH DIAMONDS  ·  MACH ${mach}`,
-      ac
-    );
-    this._drawBottomPills(ctx, w, h, SKW_PLUME_PALS, this.plumePal, 'plumePal', ac);
   }
 
-  /* ========================================================================
-     2. SR-71B BLACKBIRD MACH 3.2 HABU COCKPIT & J58 TELEMETRY
-     ======================================================================== */
-  _drawSR71Cockpit(ctx, w, h, data) {
+  /* 2. LOCKHEED SR-71A/B BLACKBIRD (AF 61-7972) — Photoreal Stratosphere Cruise & Properly Scaled Cockpit */
+  _drawSr71Cockpit(ctx, w, h, trackTitle) {
     const pal = SKW_SR71_PALS[this.sr71Pal];
     const ac = this.accentColor ? this.accentColor.hex : pal.phosphor;
 
-    if (ambientBackdrop.enabled) {
-      ambientBackdrop.render(ctx, w, h, this._energy, this._dt);
-      ctx.fillStyle = 'rgba(3, 6, 12, 0.52)';
-      ctx.fillRect(0, 0, w, h);
-    } else {
-      ctx.fillStyle = pal.bg;
-      ctx.fillRect(0, 0, w, h);
-    }
+    // Upper 38%: Edge-of-space 85,000 FT Stratosphere viewport
+    const skyH = Math.round(h * 0.38);
+    const skyG = this._lgrad(ctx, 'sr71_sky', 0, 0, 0, skyH, [0, '#010308', 0.52, '#061128', 0.86, '#143778', 1, '#3b82f6']);
+    ctx.fillStyle = skyG;
+    ctx.fillRect(0, 0, w, skyH);
+    this._drawStars(ctx, w, skyH * 0.68, 85);
 
-    // Center high-contrast cockpit console on ultrawide screens
-    const { rx, ry, rw, rh } = computeAdaptiveDeckRect(w, h, { maxAspect: 2.35, minPad: Math.max(20, Math.min(w, h) * 0.04) });
-
-    // Stratospheric Canopy Frame Above
-    const cowlY = ry + rh * 0.27;
+    // Subtle glowing curved Earth limb along stratosphere base
     ctx.save();
-    ctx.beginPath(); ctx.roundRect(rx, ry, rw, rh, 14); ctx.clip();
+    ctx.beginPath(); ctx.rect(0, 0, w, skyH); ctx.clip();
+    const earthR = Math.max(40, w * 2.4);
+    const limbG = ctx.createRadialGradient(w * 0.5, skyH + earthR - 22, Math.max(1, earthR - 18), w * 0.5, skyH + earthR - 22, earthR + 28);
+    limbG.addColorStop(0, 'rgba(56, 189, 248, 0.36)');
+    limbG.addColorStop(0.5, 'rgba(96, 165, 250, 0.14)');
+    limbG.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = limbG;
+    ctx.fillRect(0, skyH - 54, w, 54);
+    ctx.restore();
 
-    ctx.fillStyle = this._lgrad(ctx, 'sr_sky', rx, ry, rx, cowlY, [
-      0, '#010206', 0.62, '#07142b', 1, '#1e3a8a',
-    ]);
-    ctx.fillRect(rx, ry, rw, cowlY - ry);
-    // Earth limb curvature glow
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.42)';
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.arc(rx + rw * 0.5, cowlY + rh * 2.1, rh * 2.12, Math.PI * 1.4, Math.PI * 1.6);
-    ctx.stroke();
+    // Photorealistic SR-71A Blackbird (17972) scaled proportionally across stratosphere
+    const spr = getKeyedSprite('sprite-sr71', { threshold: 18, maxDim: 1500 });
+    const aspect = spr ? spr.aspect : 3.45;
+    const drawH = Math.min(skyH * 0.72, (w * 0.62) / aspect);
+    const drawW = drawH * aspect;
+    const bobY = Math.sin(this._time * 1.1) * (2.5 + this._bass * 4);
+    const jetX = w * 0.57 - drawW * 0.5;
+    const jetY = skyH * 0.52 - drawH * 0.5 + bobY;
 
-    for (let i = 0; i < 60; i++) {
-      ctx.fillStyle = 'rgba(248, 250, 252, 0.78)';
-      ctx.fillRect(rx + this._sx[i] * rw, ry + this._sy[i] * (cowlY - ry) * 0.75, 1.5, 1.5);
+    // Twin J58 JP-7 Mach-diamond afterburner shock cones anchored at left rear exhaust nozzle
+    const nozX = jetX + drawW * 0.08;
+    const nozY = jetY + drawH * 0.73;
+    this._drawMachPlume(ctx, nozX, nozY, Math.max(180, jetX + drawW * 0.06), Math.max(16, drawH * 0.20),
+      { inner: '#e0f2fe', mid: '#38bdf8', outer: '#f97316', shock: '#ffffff' },
+      Math.min(1, 0.35 + this._energy * 0.65));
+
+    if (spr && spr.ready) {
+      ctx.save();
+      ctx.imageSmoothingEnabled = true;
+      if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(spr.canvas, jetX, jetY, drawW, drawH);
+      ctx.restore();
     }
 
-    // Brushed Titanium Instrument Panel
-    ctx.fillStyle = pal.bezel;
-    ctx.fillRect(rx, cowlY, rw, ry + rh - cowlY);
-    ctx.fillStyle = '#090b10';
-    ctx.fillRect(rx, cowlY, rw, 5);
-
-    // Corner Torx Screws
-    drawChassisScrew(ctx, rx + 18, cowlY + 20, 5, 'dark');
-    drawChassisScrew(ctx, rx + rw - 18, cowlY + 20, 5, 'dark');
-    drawChassisScrew(ctx, rx + 18, ry + rh - 18, 5, 'dark');
-    drawChassisScrew(ctx, rx + rw - 18, ry + rh - 18, 5, 'dark');
-
-    // Center Tactical MFD (64-Band J58 Acoustic Spectrum + Peak Hold + Waveform)
-    const mfdW = Math.min(540, rw * 0.44);
-    const mfdH = Math.min(280, (ry + rh - cowlY) * 0.72);
-    const mfdX = rx + rw * 0.5 - mfdW * 0.5;
-    const mfdY = cowlY + (ry + rh - cowlY - mfdH) * 0.36;
-
-    ctx.fillStyle = '#03060a';
-    ctx.strokeStyle = '#334155';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.roundRect(mfdX, mfdY, mfdW, mfdH, 8);
-    ctx.fill();
-    ctx.stroke();
-
-    // MFD Grid
-    ctx.strokeStyle = 'rgba(74, 222, 128, 0.14)';
-    ctx.lineWidth = 1;
-    for (let g = 1; g < 4; g++) {
-      const gy = mfdY + (mfdH * g) / 4;
-      ctx.beginPath(); ctx.moveTo(mfdX + 8, gy); ctx.lineTo(mfdX + mfdW - 8, gy); ctx.stroke();
+    // Lower 62%: Commanding, Ultrawide-Scaled Matte Wrinkle-Coat SR-71B Instrument Panel
+    const panY = skyH;
+    const panH = h - skyH;
+    ctx.fillStyle = '#11151d';
+    ctx.fillRect(0, panY, w, panH);
+    const wrinkle = getSurfacePattern(ctx, 'wrinkle-coat');
+    if (wrinkle) {
+      ctx.save();
+      ctx.globalAlpha = 0.55;
+      ctx.fillStyle = wrinkle;
+      ctx.fillRect(0, panY, w, panH);
+      ctx.restore();
     }
+    // Heavy machined glare-shield sill separating canopy glass & cockpit deck
+    const sillG = this._lgrad(ctx, 'sr71_sill', 0, panY, 0, panY + 10, [0, '#04060a', 0.5, '#2b3444', 1, '#0b0e14']);
+    ctx.fillStyle = sillG;
+    ctx.fillRect(0, panY, w, 10);
 
-    const barW = (mfdW - 28) / 64;
-    for (let i = 0; i < 64; i++) {
-      const v = this._spec64[i];
-      const pk = this._peak64[i];
-      const bh = v * (mfdH - 48);
-      const bx = mfdX + 14 + i * barW;
-      ctx.fillStyle = v > 0.78 ? pal.warn : (v > 0.50 ? pal.amber : ac);
-      if (bh > 1) ctx.fillRect(bx, mfdY + mfdH - 14 - bh, Math.max(2, barW - 1.5), bh);
-      if (pk > 0.02) {
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(bx, mfdY + mfdH - 14 - pk * (mfdH - 48) - 2, Math.max(2, barW - 1.5), 2);
+    // Centered proportional cockpit module so dials & center scope NEVER scatter across ultrawides!
+    const deckW = Math.min(w - 32, Math.max(Math.min(w - 32, 920), panH * 2.55));
+    const deckX = (w - deckW) * 0.5;
+    const deckTop = panY + 14;
+    const deckH = panH - 22;
+
+    // Header badge bar: Skunk Works ADP diamond + SR-71A AF 61-7972 + NASA Dryden emblem
+    const hdrY = deckTop + 16;
+    drawAeroEmblem(ctx, 'skunkworks-adp', deckX + deckW * 0.5 - 178, hdrY, 13);
+    ctx.fillStyle = '#080b11';
+    ctx.beginPath(); ctx.roundRect(deckX + deckW * 0.5 - 148, hdrY - 11, 296, 22, 3); ctx.fill();
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)'; ctx.lineWidth = 1; ctx.stroke();
+    ctx.font = `700 10px ${SKW_FONT_MONO}`;
+    ctx.fillStyle = '#e2e8f0';
+    ctx.textAlign = 'center';
+    ctx.fillText('SR-71A · AF 61-7972 · DET 2 HABU · MACH 3.2', deckX + deckW * 0.5, hdrY + 3.5);
+    drawAeroEmblem(ctx, 'nasa-meatball', deckX + deckW * 0.5 + 174, hdrY, 13);
+
+    // 4 Corner Mil-Spec Panel Screws
+    for (const sx of [deckX + 12, deckX + deckW - 12]) {
+      for (const sy of [deckTop + 12, deckTop + deckH - 12]) {
+        drawChassisScrew(ctx, sx, sy, 5);
       }
     }
 
-    // MFD Upper Waveform
-    ctx.strokeStyle = '#f8fafc';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    for (let i = 0; i < 96; i++) {
-      const wx = mfdX + 14 + (i / 95) * (mfdW - 28);
-      const wy = mfdY + 34 + this._wave96[i] * 24;
-      if (i === 0) ctx.moveTo(wx, wy); else ctx.lineTo(wx, wy);
+    // Proportional 3-Column Instrument Layout:
+    // Left Column (25%): MACH + J58 L EGT °F
+    // Center Column (50%): Commanding J58 Harmonic Telemetry Analyzer + Inlet Spike Readout
+    // Right Column (25%): KEAS KTS + J58 R EGT °F
+    const bodyY = hdrY + 22;
+    const bodyH = deckTop + deckH - bodyY - 28;
+    const sideColW = deckW * 0.245;
+    const midColW = deckW * 0.47;
+    const midX = deckX + sideColW + deckW * 0.02;
+
+    // GENEROUS, PROPORTIONAL DIAL RADIUS (scales cleanly on 16:9, 21:9, and 32:9!)
+    const dialR = Math.max(44, Math.min(sideColW * 0.43, bodyH * 0.235));
+    const leftCx = deckX + sideColW * 0.5;
+    const rightCx = deckX + deckW - sideColW * 0.5;
+    const topCy = bodyY + bodyH * 0.26;
+    const botCy = bodyY + bodyH * 0.76;
+
+    const machVal = 2.60 + this._energy * 0.72;
+    const keasVal = 420 + this._energy * 230;
+    const egtL = 1120 + this._bass * 860;
+    const egtR = 1100 + this._mid * 820;
+
+    this._drawAircraftDial(ctx, leftCx, topCy, dialR, {
+      value: machVal, min: 0.5, max: 3.5, label: 'MACH', unit: 'CRUISE 3.2',
+      redStart: 0.85, needleCol: '#ef4444', accent: '#f8fafc', subReadout: machVal.toFixed(2),
+    });
+    this._drawAircraftDial(ctx, leftCx, botCy, dialR, {
+      value: egtL, min: 600, max: 2200, label: 'J58 L EGT', unit: 'DEG °F',
+      redStart: 0.78, needleCol: '#fb923c', accent: '#fbbf24', subReadout: `${Math.round(egtL)}°F`,
+    });
+    this._drawAircraftDial(ctx, rightCx, topCy, dialR, {
+      value: keasVal, min: 150, max: 750, label: 'KEAS', unit: 'KNOTS',
+      redStart: 0.82, needleCol: ac, accent: '#f8fafc', subReadout: `${Math.round(keasVal)} KTS`,
+    });
+    this._drawAircraftDial(ctx, rightCx, botCy, dialR, {
+      value: egtR, min: 600, max: 2200, label: 'J58 R EGT', unit: 'DEG °F',
+      redStart: 0.78, needleCol: '#fbbf24', accent: '#fbbf24', subReadout: `${Math.round(egtR)}°F`,
+    });
+
+    // Center Commanding Harmonic Acoustic Telemetry CRT
+    ctx.fillStyle = '#05080e';
+    ctx.beginPath(); ctx.roundRect(midX, bodyY, midColW, bodyH, 8); ctx.fill();
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.30)'; ctx.lineWidth = 1.6; ctx.stroke();
+
+    // Subtle phosphor graticule
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.09)'; ctx.lineWidth = 1;
+    for (let g = 1; g < 5; g++) {
+      const gy = bodyY + (bodyH / 5) * g;
+      ctx.beginPath(); ctx.moveTo(midX + 8, gy); ctx.lineTo(midX + midColW - 8, gy); ctx.stroke();
     }
-    ctx.stroke();
-    drawOpticalGlassOverlay(ctx, mfdX, mfdY, mfdW, mfdH, 8, 0.08);
 
-    // Left & Right Analog Mach / KEAS / J58 EGT Dials
-    const dialR = Math.min(82, rw * 0.095, (ry + rh - cowlY) * 0.24);
-    const leftX = rx + (mfdX - rx) * 0.50;
-    const rightX = rx + rw - (mfdX - rx) * 0.50;
-    const dialY1 = cowlY + (ry + rh - cowlY) * 0.30;
-    const dialY2 = cowlY + (ry + rh - cowlY) * 0.73;
+    // 40-bar high-resolution J58 acoustic shock spectrum
+    const bars = 40;
+    const padX = 14;
+    const barAreaW = midColW - padX * 2;
+    const barAreaH = bodyH - 46;
+    const bStep = barAreaW / bars;
+    for (let i = 0; i < bars; i++) {
+      const v = this._spec48[i];
+      const pk = this._peak48[i];
+      const bh = v * barAreaH;
+      const bx = midX + padX + i * bStep + 1;
+      const bw = Math.max(2.5, bStep - 2.5);
+      const col = v > 0.76 ? pal.warn : v > 0.48 ? pal.amber : ac;
+      ctx.fillStyle = col;
+      ctx.fillRect(bx, bodyY + bodyH - 26 - bh, bw, bh);
+      if (pk > 0.02) {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(bx, bodyY + bodyH - 26 - pk * barAreaH - 2, bw, 2);
+      }
+    }
 
-    this._drawAvionicsDial(ctx, leftX, dialY1, dialR, 'MACH', (1.1 + this._energy * 2.3).toFixed(2), this._energy, ac, pal.warn);
-    this._drawAvionicsDial(ctx, leftX, dialY2, dialR * 0.86, 'J58 L', `${(620 + this._bass * 390) | 0}°C`, this._bass, pal.amber, pal.warn);
-    this._drawAvionicsDial(ctx, rightX, dialY1, dialR, 'KEAS', `${(340 + this._mid * 520) | 0}`, this._mid, ac, pal.warn);
-    this._drawAvionicsDial(ctx, rightX, dialY2, dialR * 0.86, 'J58 R', `${(620 + this._high * 390) | 0}°C`, this._high, pal.amber, pal.warn);
-
-    ctx.restore();
-    ctx.strokeStyle = 'rgba(255,255,255,0.16)';
-    ctx.lineWidth = 1.4;
-    ctx.beginPath(); ctx.roundRect(rx, ry, rw, rh, 14); ctx.stroke();
-
-    this._drawCornerCaption(
-      ctx,
-      'LOCKHEED SR-71B BLACKBIRD · MACH 3.2 ASTRO-INERTIAL COCKPIT',
-      'ALT 85,000 FT  ·  INLET SPIKE AUTO  ·  J58 AFTERBURNER TELEMETRY',
-      ac
-    );
-    this._drawBottomPills(ctx, w, h, SKW_SR71_PALS, this.sr71Pal, 'sr71Pal', ac);
-  }
-
-  _drawAvionicsDial(ctx, cx, cy, r, label, read, val, col, warnCol) {
-    ctx.fillStyle = '#05070c';
-    ctx.strokeStyle = '#334155';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    for (let t = 0; t <= 16; t++) {
-      const a = Math.PI * 0.75 + (t / 16) * Math.PI * 1.5;
-      ctx.strokeStyle = t >= 13 ? warnCol : 'rgba(226, 232, 240, 0.58)';
-      ctx.lineWidth = t % 4 === 0 ? 2 : 1;
+    if (this.showEqLine !== false) {
       ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(a) * (r * 0.72), cy + Math.sin(a) * (r * 0.72));
-      ctx.lineTo(cx + Math.cos(a) * (r * 0.90), cy + Math.sin(a) * (r * 0.90));
+      const midY = bodyY + bodyH * 0.44;
+      for (let i = 0; i < 64; i++) {
+        const px = midX + padX + (i / 63) * barAreaW;
+        const py = midY - this._wave64[i] * barAreaH * 0.28;
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+      ctx.lineWidth = 1.5;
       ctx.stroke();
     }
 
-    const nA = Math.PI * 0.75 + Math.min(1, val) * Math.PI * 1.5;
-    ctx.strokeStyle = val > 0.78 ? warnCol : col;
-    ctx.lineWidth = 2.8;
-    ctx.beginPath();
-    ctx.moveTo(cx, cy);
-    ctx.lineTo(cx + Math.cos(nA) * (r * 0.78), cy + Math.sin(nA) * (r * 0.78));
-    ctx.stroke();
-
-    ctx.fillStyle = '#475569';
-    ctx.beginPath(); ctx.arc(cx, cy, r * 0.11, 0, Math.PI * 2); ctx.fill();
-
-    ctx.font = `700 ${Math.max(9, (r * 0.19) | 0)}px ${SKW_FONT_MONO}`;
+    // Bottom CRT Imperial flight status line
+    const spikeIn = (14.2 + this._energy * 11.8).toFixed(1);
+    const skinF = Math.round(520 + this._energy * 115);
+    ctx.font = `700 ${Math.max(9.5, Math.min(11.5, midColW * 0.022))}px ${SKW_FONT_MONO}`;
+    ctx.fillStyle = ac;
     ctx.textAlign = 'center';
-    ctx.fillStyle = 'rgba(203, 213, 225, 0.75)';
-    ctx.fillText(label, cx, cy - r * 0.25);
-    ctx.fillStyle = '#ffffff';
-    ctx.fillText(read, cx, cy + r * 0.48);
+    ctx.fillText(`INLET SPIKE ${spikeIn} IN  ·  ALT 85,000 FT  ·  TITANIUM SKIN ${skinF}°F`, midX + midColW * 0.5, bodyY + bodyH - 9);
 
-    const dialDust = getSurfacePattern(ctx, 'glass-dust');
-    if (dialDust) {
-      ctx.save();
-      ctx.beginPath(); ctx.arc(cx, cy, r - 2, 0, Math.PI * 2); ctx.clip();
-      ctx.globalAlpha = 0.35; ctx.fillStyle = dialDust; ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
-      ctx.restore();
+    drawOpticalGlassOverlay(ctx, midX, bodyY, midColW, bodyH, 8, 0.08);
+
+    // Compact cockpit lighting switches along bottom edge
+    const swW = 114;
+    const swH = 20;
+    const swY = deckTop + deckH - 22;
+    for (let i = 0; i < SKW_SR71_PALS.length; i++) {
+      const bx = deckX + deckW * 0.5 - ((SKW_SR71_PALS.length * (swW + 8) - 8) * 0.5) + i * (swW + 8);
+      const lit = i === this.sr71Pal;
+      this._addHit(bx, swY, swW, swH, 'sr71Pal', i);
+      ctx.fillStyle = lit ? 'rgba(74, 222, 128, 0.16)' : 'rgba(8, 12, 20, 0.85)';
+      ctx.beginPath(); ctx.roundRect(bx, swY, swW, swH, 3); ctx.fill();
+      ctx.strokeStyle = lit ? ac : 'rgba(148, 163, 184, 0.22)';
+      ctx.lineWidth = 1; ctx.stroke();
+      ctx.font = `700 8px ${SKW_FONT_MONO}`;
+      ctx.fillStyle = lit ? '#ffffff' : '#94a3b8';
+      ctx.textAlign = 'center';
+      ctx.fillText(SKW_SR71_PALS[i].name, bx + swW * 0.5, swY + 13);
     }
   }
 
-  /* ========================================================================
-     3. F-117A NIGHTHAWK FACETED STEALTH AIRFRAME & POLAR RCS RANGE
-     ======================================================================== */
-  _drawF117Stealth(ctx, w, h, data) {
+  /* 3. LOCKHEED F-117A NIGHTHAWK — Photoreal Faceted Planform & Polar RCS Sweep */
+  _drawF117StealthRcs(ctx, w, h, trackTitle) {
     const pal = SKW_F117_PALS[this.f117Pal];
-    const ac = this.accentColor ? this.accentColor.hex : pal.lobe;
-
-    ctx.fillStyle = this._rgrad(ctx, 'f117_bg', w * 0.5, h * 0.46, 20, w * 0.5, h * 0.46, Math.max(w, h) * 0.72, [
-      0, pal.bg0, 1, pal.bg1,
-    ]);
+    const ac = this.accentColor ? this.accentColor.hex : pal.beam;
+    ctx.fillStyle = pal.bg;
     ctx.fillRect(0, 0, w, h);
 
-    const cx = w * 0.5, cy = h * 0.46;
-    const R = Math.min(w, h) * 0.37;
+    const cx = w * 0.5;
+    const cy = h * 0.49;
+    const rMax = Math.min(w * 0.42, h * 0.41);
 
-    // Polar Radar Cross-Section (RCS) dBsm Rings
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.18)';
+    // Calibrated Anechoic Polar dBsm Range Rings & Azimuth Radials
+    ctx.strokeStyle = pal.grid;
     ctx.lineWidth = 1;
     for (let r = 1; r <= 4; r++) {
-      ctx.beginPath();
-      ctx.arc(cx, cy, (R * r) / 4, 0, Math.PI * 2);
-      ctx.stroke();
+      ctx.beginPath(); ctx.arc(cx, cy, (rMax / 4) * r, 0, Math.PI * 2); ctx.stroke();
     }
-    for (let a = 0; a < 12; a++) {
-      const ang = (a / 12) * Math.PI * 2;
+    for (let deg = 0; deg < 360; deg += 30) {
+      const a = (deg * Math.PI) / 180;
       ctx.beginPath();
       ctx.moveTo(cx, cy);
-      ctx.lineTo(cx + Math.cos(ang) * R, cy + Math.sin(ang) * R);
+      ctx.lineTo(cx + Math.cos(a) * rMax, cy + Math.sin(a) * rMax);
       ctx.stroke();
     }
 
-    // Phosphor Sweep Trail Wedge
-    const swAng = this._time * 1.45;
-    for (let k = 0; k < 8; k++) {
-      const a0 = swAng - k * 0.08;
-      const a1 = swAng - (k + 1) * 0.08;
-      ctx.fillStyle = ac;
-      ctx.globalAlpha = (1 - k / 8) * (0.12 + this._energy * 0.14);
-      ctx.beginPath();
-      ctx.moveTo(cx, cy);
-      ctx.arc(cx, cy, R, a1, a0);
-      ctx.closePath();
-      ctx.fill();
+    // dBsm Ring Labels
+    ctx.font = `700 ${Math.max(9, rMax * 0.032)}px ${SKW_FONT_MONO}`;
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.65)';
+    ctx.textAlign = 'left';
+    const dbsm = ['-40 dBsm', '-30 dBsm', '-20 dBsm', '-10 dBsm'];
+    for (let r = 1; r <= 4; r++) {
+      ctx.fillText(dbsm[r - 1], cx + 6, cy - (rMax / 4) * r + 12);
     }
-    ctx.globalAlpha = 1;
 
-    // 64-Band Polar RCS Scatter Lobe + Peak Envelope
-    ctx.strokeStyle = ac;
-    ctx.lineWidth = 2.0;
+    // Audio-Reactive Polar Stealth RCS Lobes (facets deflect radar into narrow specular spikes!)
+    ctx.save();
     ctx.beginPath();
-    for (let i = 0; i <= 64; i++) {
-      const idx = i % 64;
-      const ang = (idx / 64) * Math.PI * 2 - Math.PI * 0.5;
-      const spec = this._spec64[idx];
-      const rad = R * (0.26 + spec * 0.72);
-      const px = cx + Math.cos(ang) * rad;
-      const py = cy + Math.sin(ang) * rad;
+    const pts = 96;
+    for (let i = 0; i <= pts; i++) {
+      const a = (i / pts) * Math.PI * 2 - Math.PI * 0.5;
+      const deg = ((i / pts) * 360) % 360;
+      // Realistic F-117A bowtie specular deflection spikes perpendicular to 67.5° swept leading edges
+      const facetPeak = Math.exp(-Math.pow((deg - 67.5) / 10, 2))
+        + Math.exp(-Math.pow((deg - 292.5) / 10, 2))
+        + Math.exp(-Math.pow((deg - 155) / 14, 2)) * 0.65
+        + Math.exp(-Math.pow((deg - 205) / 14, 2)) * 0.65;
+      const bandVal = this._spec48[i % 48];
+      const rad = rMax * (0.22 + facetPeak * 0.42 + bandVal * (0.34 + facetPeak * 0.25));
+      const px = cx + Math.cos(a) * Math.min(rMax * 0.98, rad);
+      const py = cy + Math.sin(a) * Math.min(rMax * 0.98, rad);
       if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
     }
     ctx.closePath();
-    ctx.stroke();
-    ctx.save();
-    ctx.globalAlpha = 0.18 + this._energy * 0.14;
-    ctx.fillStyle = ac;
+    ctx.fillStyle = ac + '28';
     ctx.fill();
+    ctx.strokeStyle = pal.lobe;
+    ctx.lineWidth = 2.0;
+    ctx.stroke();
     ctx.restore();
 
-    // Central Faceted F-117A Nighthawk Planform (Top-Down Stealth Geometry + RAM Weathering + HO 84-0812)
-    const s = R * (0.50 + this._bass * 0.05);
-    const traceF117 = () => {
-      ctx.beginPath();
-      ctx.moveTo(cx, cy - s * 1.15);
-      ctx.lineTo(cx + s * 1.18, cy + s * 0.52);
-      ctx.lineTo(cx + s * 0.62, cy + s * 0.85);
-      ctx.lineTo(cx + s * 0.34, cy + s * 0.62);
-      ctx.lineTo(cx, cy + s * 0.82);
-      ctx.lineTo(cx - s * 0.34, cy + s * 0.62);
-      ctx.lineTo(cx - s * 0.62, cy + s * 0.85);
-      ctx.lineTo(cx - s * 1.18, cy + s * 0.52);
-      ctx.closePath();
-    };
-    ctx.fillStyle = '#0c111b';
-    traceF117();
-    ctx.fill();
+    // Rotating X-Band Radar Sweep Beam
     ctx.save();
-    traceF117();
-    ctx.clip();
-    const f117Ram = getSurfacePattern(ctx, 'ram-stealth');
-    if (f117Ram) {
-      ctx.globalAlpha = 0.55;
-      ctx.fillStyle = f117Ram;
-      ctx.fillRect(cx - s * 1.25, cy - s * 1.25, s * 2.5, s * 2.2);
-      ctx.globalAlpha = 1;
-    }
-    ctx.font = `700 ${Math.max(8, (s * 0.11) | 0)}px ${SKW_FONT_MONO}`;
-    ctx.fillStyle = 'rgba(203, 213, 225, 0.52)';
-    ctx.textAlign = 'center';
-    ctx.fillText('HO 84-0812', cx, cy + s * 0.38);
-    ctx.restore();
-
-    traceF117();
-    ctx.strokeStyle = pal.grid;
-    ctx.lineWidth = 1.6;
-    ctx.stroke();
-
-    // Facet Ridge Lines
-    ctx.strokeStyle = 'rgba(226, 232, 240, 0.38)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(cx, cy - s * 1.15); ctx.lineTo(cx, cy + s * 0.82);
-    ctx.moveTo(cx, cy - s * 0.45); ctx.lineTo(cx + s * 0.62, cy + s * 0.85);
-    ctx.moveTo(cx, cy - s * 0.45); ctx.lineTo(cx - s * 0.62, cy + s * 0.85);
-    ctx.moveTo(cx - s * 0.32, cy - s * 0.18); ctx.lineTo(cx + s * 0.32, cy - s * 0.18);
-    ctx.stroke();
-
-    // Sweeping Radar Vector Line
-    ctx.strokeStyle = pal.threat;
+    const swG = ctx.createConicGradient ? null : null;
+    ctx.strokeStyle = pal.warn;
     ctx.lineWidth = 1.6;
     ctx.beginPath();
     ctx.moveTo(cx, cy);
-    ctx.lineTo(cx + Math.cos(swAng) * R, cy + Math.sin(swAng) * R);
+    ctx.lineTo(cx + Math.cos(this._radarAngle) * rMax, cy + Math.sin(this._radarAngle) * rMax);
     ctx.stroke();
-
-    // Flanking Ultrawide RCS Return Spectral Columns (Left & Right MFDs when wide enough)
-    if (w > cx + R + 120) {
-      const mW = Math.min(180, w - (cx + R) - 56);
-      const mH = R * 1.45;
-      const mY = cy - mH * 0.5;
-      const bH = mH / 32;
-      for (const sideX of [28, w - 28 - mW]) {
-        ctx.fillStyle = 'rgba(4, 8, 16, 0.65)';
-        ctx.strokeStyle = 'rgba(56, 189, 248, 0.25)';
-        ctx.beginPath(); ctx.roundRect(sideX, mY, mW, mH, 6); ctx.fill(); ctx.stroke();
-        for (let i = 0; i < 32; i++) {
-          const v = this._spec64[i * 2];
-          const bw = v * (mW - 16);
-          ctx.fillStyle = v > 0.72 ? pal.threat : ac;
-          ctx.fillRect(sideX + 8, mY + mH - (i + 1) * bH + 1, bw, Math.max(2, bH - 2));
-        }
-      }
-    }
-
-    this._drawCornerCaption(
-      ctx,
-      'SKUNK WORKS F-117A NIGHTHAWK · FACETED RCS RANGE',
-      'HOPELESS DIAMOND POLAR RETURN  ·  STEALTH -40 dBsm',
-      ac
-    );
-    this._drawBottomPills(ctx, w, h, SKW_F117_PALS, this.f117Pal, 'f117Pal', ac);
-  }
-
-  /* ========================================================================
-     4. F-22A RAPTOR 2D THRUST-VECTORING & HOLOGRAPHIC HMCS HUD
-     ======================================================================== */
-  _drawF22Hud(ctx, w, h, data) {
-    const pal = SKW_F22_PALS[this.f22Pal];
-    const ac = this.accentColor ? this.accentColor.hex : pal.hud;
-
-    ctx.fillStyle = this._lgrad(ctx, 'f22_sky', 0, 0, 0, h, [
-      0, pal.sky0, 1, pal.sky1,
-    ]);
-    ctx.fillRect(0, 0, w, h);
-
-    // Wide Synth-FLIR Horizon Terrain Line driven by 64-band Spectrum
-    const cy = h * 0.46;
-    ctx.strokeStyle = ac;
-    ctx.globalAlpha = 0.28 + this._energy * 0.35;
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    for (let i = 0; i < 64; i++) {
-      const px = (i / 63) * w;
-      const py = h * 0.72 - this._spec64[i] * (h * 0.16);
-      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-    }
-    ctx.stroke();
-    ctx.globalAlpha = 1;
-
-    const roll = this._balance * 0.38;
-    const pitchOff = (this._bass - this._high) * 44;
-
-    // Collimated Pitch Ladder
-    ctx.save();
-    ctx.translate(w * 0.5, cy + pitchOff);
-    ctx.rotate(roll);
-    ctx.strokeStyle = ac;
-    ctx.lineWidth = 1.6;
-    ctx.font = `700 10px ${SKW_FONT_MONO}`;
-    ctx.fillStyle = ac;
-    for (let deg = -20; deg <= 20; deg += 10) {
-      const y = -deg * 4.6;
-      const gap = 46;
-      const bar = deg === 0 ? 150 : 78;
-      ctx.beginPath();
-      ctx.moveTo(-bar, y); ctx.lineTo(-gap, y);
-      ctx.moveTo(gap, y); ctx.lineTo(bar, y);
-      ctx.stroke();
-      if (deg !== 0) {
-        ctx.textAlign = 'right'; ctx.fillText(`${deg}`, -bar - 8, y + 3);
-        ctx.textAlign = 'left';  ctx.fillText(`${deg}`, bar + 8, y + 3);
-      }
-    }
     ctx.restore();
 
-    // Central F-22 APG-77 AESA Spectrum Bore-Sight Ring with Peak Pips
-    const cx = w * 0.5;
-    const hudR = Math.min(w, h) * 0.21;
-    ctx.strokeStyle = ac;
+    // Composite Photorealistic Top-Down Diamond-Faceted F-117A Nighthawk
+    const spr = getKeyedSprite('sprite-f117', { threshold: 18, maxDim: 1120 });
+    if (spr && spr.ready) {
+      const craftH = rMax * 1.18;
+      const craftW = craftH * spr.aspect;
+      ctx.save();
+      ctx.imageSmoothingEnabled = true;
+      if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(spr.canvas, cx - craftW * 0.5, cy - craftH * 0.5, craftW, craftH);
+      ctx.restore();
+    }
+
+    // Corner USAF & Skunk Works Insignia + U.S. Imperial Telemetry
+    drawAeroEmblem(ctx, 'usaf-roundel', 52, 42, 18);
+    drawAeroEmblem(ctx, 'skunkworks-adp', w - 52, 42, 18);
+    ctx.font = `700 ${Math.max(10, Math.min(12.5, w * 0.009))}px ${SKW_FONT_MONO}`;
+    ctx.fillStyle = '#e2e8f0';
+    ctx.textAlign = 'left';
+    ctx.fillText('F-117A NIGHTHAWK · AF 82-803 · 49TH FW', 86, 38);
+    ctx.fillStyle = ac;
+    const rcsSqIn = (0.14 + this._energy * 0.32).toFixed(2);
+    const altFt = Math.round(28500 + this._mid * 6500).toLocaleString('en-US');
+    const iasKts = Math.round(485 + this._energy * 95);
+    ctx.fillText(`RCS ${rcsSqIn} SQ IN · ALT ${altFt} FT · IAS ${iasKts} KTS · X-BAND 9.5 GHz`, 86, 56);
+
+    // Compact bottom sensor band selector
+    const swW = 128, swH = 22, swY = h - 34;
+    for (let i = 0; i < SKW_F117_PALS.length; i++) {
+      const bx = w * 0.5 - ((SKW_F117_PALS.length * (swW + 8) - 8) * 0.5) + i * (swW + 8);
+      const lit = i === this.f117Pal;
+      this._addHit(bx, swY, swW, swH, 'f117Pal', i);
+      ctx.fillStyle = lit ? 'rgba(56, 189, 248, 0.18)' : 'rgba(6, 12, 20, 0.85)';
+      ctx.beginPath(); ctx.roundRect(bx, swY, swW, swH, 4); ctx.fill();
+      ctx.strokeStyle = lit ? ac : 'rgba(148, 163, 184, 0.25)'; ctx.lineWidth = 1; ctx.stroke();
+      ctx.font = `700 8px ${SKW_FONT_MONO}`;
+      ctx.fillStyle = lit ? '#ffffff' : '#94a3b8';
+      ctx.textAlign = 'center';
+      ctx.fillText(SKW_F117_PALS[i].name, bx + swW * 0.5, swY + 14);
+    }
+  }
+
+  /* 4. F-22A RAPTOR BAE WIDE-ANGLE HOLOGRAPHIC HUD & ICP GLARESHIELD */
+  _drawF22VectorHud(ctx, w, h, trackTitle) {
+    const pal = SKW_F22_PALS[this.f22Pal];
+    const hc = this.accentColor ? this.accentColor.hex : pal.hud;
+
+    // Night flight horizon backdrop
+    const bgG = this._lgrad(ctx, 'f22_hud_bg', 0, 0, 0, h, [0, pal.sky0, 0.58, pal.sky1, 0.62, '#080c12', 1, '#04060a']);
+    ctx.fillStyle = bgG;
+    ctx.fillRect(0, 0, w, h);
+    this._drawStars(ctx, w, h * 0.52, 60);
+
+    // Proportionally scaled BAE Wide-Angle Holographic Combiner Glass
+    const hudH = Math.min(h * 0.68, w * 0.52);
+    const hudW = Math.min(w * 0.72, hudH * 1.48);
+    const hx = (w - hudW) * 0.5;
+    const hy = h * 0.07;
+
+    // Curved combiner glass perimeter frame
+    ctx.save();
+    ctx.fillStyle = 'rgba(16, 48, 36, 0.14)';
+    ctx.beginPath();
+    ctx.moveTo(hx + hudW * 0.08, hy);
+    ctx.lineTo(hx + hudW * 0.92, hy);
+    ctx.lineTo(hx + hudW, hy + hudH * 0.82);
+    ctx.lineTo(hx + hudW * 0.88, hy + hudH);
+    ctx.lineTo(hx + hudW * 0.12, hy + hudH);
+    ctx.lineTo(hx, hy + hudH * 0.82);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.42)';
+    ctx.lineWidth = 3.2;
+    ctx.stroke();
+    ctx.clip();
+
+    const cx = hx + hudW * 0.5;
+    const cy = hy + hudH * 0.50;
+    const roll = this._balance * 0.24;
+    const pitchPx = (this._bass - this._high) * (hudH * 0.14);
+
+    // Collimated Pitch Ladder & Artificial Horizon
+    ctx.save();
+    ctx.translate(cx, cy + pitchPx);
+    ctx.rotate(roll);
+    ctx.strokeStyle = hc;
+    ctx.fillStyle = hc;
     ctx.lineWidth = 1.8;
-    for (let i = 0; i < 64; i++) {
-      const ang = (i / 64) * Math.PI * 2 - Math.PI * 0.5;
-      const v = this._spec64[i];
-      const pk = this._peak64[i];
-      const r0 = hudR;
-      const r1 = hudR + v * (hudR * 0.62);
-      const rPk = hudR + pk * (hudR * 0.62);
+    ctx.font = `700 ${Math.max(10, hudH * 0.025)}px ${SKW_FONT_MONO}`;
+    for (let deg = -15; deg <= 15; deg += 5) {
+      const ly = -deg * (hudH * 0.026);
+      const halfSpan = deg === 0 ? hudW * 0.28 : hudW * 0.13;
+      const gap = hudW * 0.045;
+      if (deg < 0) ctx.setLineDash([6, 4]); else ctx.setLineDash([]);
       ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(ang) * r0, cy + Math.sin(ang) * r0);
-      ctx.lineTo(cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1);
+      ctx.moveTo(-halfSpan, ly); ctx.lineTo(-gap, ly);
+      ctx.moveTo(gap, ly); ctx.lineTo(halfSpan, ly);
       ctx.stroke();
-      if (pk > 0.04) {
-        ctx.fillStyle = pal.hot;
-        ctx.fillRect(cx + Math.cos(ang) * rPk - 1.5, cy + Math.sin(ang) * rPk - 1.5, 3, 3);
+      if (deg !== 0) {
+        ctx.textAlign = 'right'; ctx.fillText(`${Math.abs(deg)}`, -halfSpan - 6, ly + 4);
+        ctx.textAlign = 'left'; ctx.fillText(`${Math.abs(deg)}`, halfSpan + 6, ly + 4);
       }
     }
+    ctx.setLineDash([]);
+    ctx.restore();
 
-    // Left Speed & Right Altitude Vertical HUD Tapes
-    const tapeW = 48, tapeH = Math.min(280, h * 0.44);
-    const tY = cy - tapeH * 0.5;
-    for (const [tx, val, lbl] of [[Math.max(36, cx - hudR * 2.1), this._energy, 'MACH'], [Math.min(w - 84, cx + hudR * 2.1 - tapeW), this._bass, 'G-LD']]) {
-      ctx.strokeStyle = ac; ctx.lineWidth = 1.2;
-      ctx.strokeRect(tx, tY, tapeW, tapeH);
-      const fillH = Math.min(1, val * 1.15) * (tapeH - 8);
-      ctx.fillStyle = val > 0.78 ? pal.warn : ac;
-      ctx.fillRect(tx + 6, tY + tapeH - 4 - fillH, tapeW - 12, fillH);
-      ctx.font = `700 9px ${SKW_FONT_MONO}`;
-      ctx.fillStyle = ac; ctx.textAlign = 'center';
-      ctx.fillText(lbl, tx + tapeW * 0.5, tY - 8);
+    // Flight Path Marker (Velocity Vector)
+    ctx.strokeStyle = hc;
+    ctx.lineWidth = 2.0;
+    ctx.beginPath(); ctx.arc(cx, cy, 10, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(cx - 24, cy); ctx.lineTo(cx - 10, cy);
+    ctx.moveTo(cx + 10, cy); ctx.lineTo(cx + 24, cy);
+    ctx.moveTo(cx, cy - 10); ctx.lineTo(cx, cy - 20);
+    ctx.stroke();
+
+    // Left Airspeed Tape (KTS) & Right Altitude Tape (FT)
+    const iasKts = Math.round(520 + this._energy * 320);
+    const altFt = Math.round(34500 + this._mid * 14500);
+    const mach = (1.15 + this._energy * 0.95).toFixed(2);
+    const gLoad = (1.0 + this._bass * 6.8).toFixed(1);
+
+    ctx.font = `700 ${Math.max(12, hudH * 0.032)}px ${SKW_FONT_MONO}`;
+    ctx.fillStyle = hc;
+    ctx.strokeStyle = hc;
+    ctx.lineWidth = 1.6;
+    // Left KTS Box
+    ctx.strokeRect(hx + 22, cy - 16, 84, 32);
+    ctx.textAlign = 'center';
+    ctx.fillText(`${iasKts} KT`, hx + 64, cy + 5);
+    // Right ALT FT Box
+    ctx.strokeRect(hx + hudW - 118, cy - 16, 96, 32);
+    ctx.fillText(`${altFt.toLocaleString('en-US')}`, hx + hudW - 70, cy + 5);
+    ctx.font = `700 ${Math.max(9, hudH * 0.022)}px ${SKW_FONT_MONO}`;
+    ctx.fillText('ALT FT', hx + hudW - 70, cy - 22);
+    ctx.fillText(`M ${mach} · ${gLoad}G`, hx + 64, cy + 34);
+
+    // 2D Thrust-Vectoring Acoustic Spectrum Bars inside lower HUD glass
+    const specW = hudW * 0.64;
+    const specX = cx - specW * 0.5;
+    const specBaseY = hy + hudH - 18;
+    const bStep = specW / 32;
+    for (let i = 0; i < 32; i++) {
+      const bh = this._spec48[i] * (hudH * 0.22);
+      ctx.fillStyle = i > 26 ? pal.warn : hc;
+      ctx.globalAlpha = 0.72;
+      ctx.fillRect(specX + i * bStep + 1, specBaseY - bh, Math.max(2, bStep - 2.5), bh);
+    }
+    ctx.globalAlpha = 1;
+
+    // Optional acoustic waveform reticle (honors showEqLine!)
+    if (this.showEqLine !== false) {
+      ctx.beginPath();
+      for (let i = 0; i < 64; i++) {
+        const wx = specX + (i / 63) * specW;
+        const wy = hy + hudH * 0.74 - this._wave64[i] * (hudH * 0.09);
+        if (i === 0) ctx.moveTo(wx, wy); else ctx.lineTo(wx, wy);
+      }
+      ctx.strokeStyle = hc;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
     }
 
-    // Bottom-Left & Bottom-Right 2D Thrust-Vectoring Paddle Indicators
-    const vecDeg = (this._balance * 20).toFixed(1);
-    ctx.font = `700 11px ${SKW_FONT_MONO}`;
-    ctx.textAlign = 'left';
-    ctx.fillStyle = pal.hot;
-    ctx.fillText(`TV PITCH: ${vecDeg}°`, 28, h - 84);
-    ctx.fillText(`MACH ${(1.5 + this._energy * 0.9).toFixed(2)} SUPERCRUISE`, 28, h - 66);
+    ctx.restore();
 
-    ctx.textAlign = 'right';
-    ctx.fillStyle = ac;
-    ctx.fillText(`AOA ${(4 + this._bass * 24).toFixed(1)}°`, w - 28, h - 84);
-    ctx.fillText(`G-LOAD ${(1.0 + this._energy * 7.8).toFixed(1)}G`, w - 28, h - 66);
+    // Lower F-22A ICP Glareshield Console (proportionally scaled across bottom)
+    const icpY = hy + hudH + 10;
+    const icpH = h - icpY;
+    ctx.fillStyle = '#0e1219';
+    ctx.fillRect(0, icpY, w, icpH);
+    const wrinkle = getSurfacePattern(ctx, 'wrinkle-coat');
+    if (wrinkle) {
+      ctx.save(); ctx.globalAlpha = 0.45; ctx.fillStyle = wrinkle; ctx.fillRect(0, icpY, w, icpH); ctx.restore();
+    }
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(0, icpY); ctx.lineTo(w, icpY); ctx.stroke();
 
-    this._drawCornerCaption(
-      ctx,
-      'LOCKHEED MARTIN F-22A RAPTOR · HMCS & 2D THRUST-VECTORING HUD',
-      'AN/APG-77 AESA SPECTRAL RADAR  ·  20° VECTORING PADDLES',
-      ac
-    );
-    this._drawBottomPills(ctx, w, h, SKW_F22_PALS, this.f22Pal, 'f22Pal', ac);
+    // Center ICP Upfront Display + Thrust Vectoring Pitch Bar
+    const icpW = Math.min(w - 40, Math.max(460, hudW * 0.92));
+    const icpX = (w - icpW) * 0.5;
+    const egtF = Math.round(1240 + this._bass * 820);
+    ctx.font = `700 ${Math.max(10.5, Math.min(13, icpW * 0.017))}px ${SKW_FONT_MONO}`;
+    ctx.fillStyle = hc;
+    ctx.textAlign = 'center';
+    ctx.fillText(`F-22A ICP · 2D TVC NOZZLE ${(this._bass * 20 - 6).toFixed(1)}° · F119 EGT ${egtF}°F · ALT ${altFt.toLocaleString('en-US')} FT`, w * 0.5, icpY + Math.min(34, icpH * 0.34));
+
+    const swW = 132, swH = 22, swY = h - 32;
+    for (let i = 0; i < SKW_F22_PALS.length; i++) {
+      const bx = w * 0.5 - ((SKW_F22_PALS.length * (swW + 8) - 8) * 0.5) + i * (swW + 8);
+      const lit = i === this.f22Pal;
+      this._addHit(bx, swY, swW, swH, 'f22Pal', i);
+      ctx.fillStyle = lit ? 'rgba(52, 245, 154, 0.16)' : 'rgba(8, 12, 20, 0.85)';
+      ctx.beginPath(); ctx.roundRect(bx, swY, swW, swH, 4); ctx.fill();
+      ctx.strokeStyle = lit ? hc : 'rgba(148, 163, 184, 0.22)'; ctx.lineWidth = 1; ctx.stroke();
+      ctx.font = `700 8px ${SKW_FONT_MONO}`;
+      ctx.fillStyle = lit ? '#ffffff' : '#94a3b8';
+      ctx.textAlign = 'center';
+      ctx.fillText(SKW_F22_PALS[i].name, bx + swW * 0.5, swY + 14);
+    }
   }
 }

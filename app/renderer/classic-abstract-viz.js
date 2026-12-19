@@ -29,6 +29,7 @@ export class ClassicAbstractVizEngine {
     this._dt = 1 / 60;
     this._time = 0;
     this.isLight = false;
+    this.showEqLine = true;
     this._grads = new Map();
     this._gradDims = '';
 
@@ -603,8 +604,10 @@ export class ClassicAbstractVizEngine {
       }
 
       // Faint glass horizon seam line
-      ctx.fillStyle = 'rgba(200, 240, 255, 0.28)';
-      ctx.fillRect(vx, midY, vw, 1);
+      if (this.showEqLine) {
+        ctx.fillStyle = 'rgba(200, 240, 255, 0.28)';
+        ctx.fillRect(vx, midY, vw, 1);
+      }
     });
   }
 

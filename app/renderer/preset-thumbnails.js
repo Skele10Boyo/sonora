@@ -1,189 +1,64 @@
-// Sonora v8.2.0 — Live-Engine Offscreen Preset Thumbnail Capture Queue
-// Replaces schematic placeholder icons in the preset gallery with true 1:1 miniature
-// captures from SonoraCanvasEngine (2D Canvas suites), SonoraWebGLEngine (3D GLSL Worlds),
-// and option-faithful AudioMotion spectrum previews, queued via IntersectionObserver.
+// Sonora — Live-Engine Offscreen Preset Thumbnail Capture Queue (16:9 True-to-Life Captures)
+// Captures real 16:9 frames directly from SonoraCanvasEngine (2D suites & hardware decks),
+// SonoraWebGLEngine (3D GLSL Worlds), and option-faithful AudioMotion spectrum renderers.
 
 import { GRADIENTS, BASE } from './presets.js';
 import { SonoraCanvasEngine } from './canvas-engine.js';
 import { SonoraWebGLEngine } from './webgl-engine.js';
 import { ambientBackdrop } from './ambient-backdrop.js';
-
-const CANVAS_STAGE_W = 880;
-const CANVAS_STAGE_H = 384;
-const GL_STAGE_W = 260;
-const GL_STAGE_H = 114;
+import { hasScenePlateKey, getScenePlate } from './scene-plates.js';
+import {
+  THUMB_CANVAS_W,
+  THUMB_CANVAS_H,
+  THUMB_DISPLAY_W,
+  THUMB_DISPLAY_H,
+  THUMB_GL_W,
+  THUMB_GL_H,
+  getThumbnailWarmupPolicy,
+  buildShowcaseAudioFrame,
+} from './thumb-policy.js';
 
 const THUMB_CACHE = new Map();
-const MAX_CACHE_ENTRIES = 420;
+const MAX_CACHE_ENTRIES = 480;
 const PENDING_EL_META = new WeakMap();
 
 let offscreenCanvasEng = null;
 let offscreenGlEng = null;
-let synthAudioData = null;
+let showcasePool = null;
 
 const queue = [];
 const queuedEls = new Set();
 let observer = null;
 let observerRoot = null;
+let scrollBoundRoot = null;
+let scrollTimer = 0;
 let rafHandle = 0;
 let activeGeneration = 1;
-let enqueuedCountInGen = 0;
 
-export function getShowcaseAudioData() {
-  if (synthAudioData) return synthAudioData;
-  const nSpec = 1024;
-  const specSmooth = new Float32Array(nSpec);
-  const specFloat = new Float32Array(nSpec);
-  const specPeaks = new Float32Array(nSpec);
-  const specPreSmooth = new Float32Array(nSpec);
-  const specMid = new Float32Array(nSpec);
-  const specSide = new Float32Array(nSpec);
-  const freqMain = new Uint8Array(nSpec);
-  const freqL = new Uint8Array(nSpec);
-  const freqR = new Uint8Array(nSpec);
-  const freqPre = new Uint8Array(nSpec);
-  const freqMid = new Uint8Array(nSpec);
-  const freqSide = new Uint8Array(nSpec);
-  const dbRaw = new Float32Array(nSpec);
-  const floatDbMid = new Float32Array(nSpec);
-  const floatDbSide = new Float32Array(nSpec);
-  const frozenFreq = new Uint8Array(nSpec);
-  const frozenFloat = new Float32Array(nSpec);
-  const lufsHistory = new Float32Array(240);
-
-  for (let i = 0; i < 240; i++) {
-    lufsHistory[i] = -14 + 3.5 * Math.sin(i * 0.08);
+function getShowcasePool() {
+  if (showcasePool) return showcasePool;
+  const count = 24;
+  showcasePool = new Array(count);
+  for (let i = 0; i < count; i++) {
+    showcasePool[i] = buildShowcaseAudioFrame(i, count);
   }
+  return showcasePool;
+}
 
-  for (let i = 0; i < nSpec; i++) {
-    const u = i / (nSpec - 1);
-    const kick = Math.exp(-Math.pow((u - 0.035) / 0.032, 2)) * 0.88;
-    const warm = Math.exp(-Math.pow((u - 0.14) / 0.09, 2)) * 0.68;
-    const presence = Math.exp(-Math.pow((u - 0.36) / 0.14, 2)) * 0.58;
-    const sparkle = Math.exp(-Math.pow((u - 0.68) / 0.16, 2)) * 0.44;
-    const ripple = 0.06 * Math.sin(i * 0.37) + 0.04 * Math.cos(i * 0.91);
-    const v = Math.max(0.02, Math.min(0.96, 0.12 * (1 - u * 0.7) + kick + warm + presence + sparkle + ripple));
-    const pk = Math.min(1.0, v + 0.08 + 0.04 * Math.sin(i * 0.5));
-    const midV = v * 0.92;
-    const side = v * (0.28 + 0.34 * Math.sin(u * Math.PI * 1.4));
-    specSmooth[i] = v;
-    specFloat[i] = Math.min(1, v * 1.04);
-    specPeaks[i] = pk;
-    specPreSmooth[i] = v * 0.86;
-    specMid[i] = midV;
-    specSide[i] = side;
-    freqMain[i] = Math.min(255, (v * 255) | 0);
-    freqL[i] = Math.min(255, (v * (0.94 + 0.06 * Math.sin(i * 0.2)) * 255) | 0);
-    freqR[i] = Math.min(255, (v * (0.90 + 0.08 * Math.cos(i * 0.25)) * 255) | 0);
-    freqPre[i] = Math.min(255, (v * 0.86 * 255) | 0);
-    freqMid[i] = Math.min(255, (midV * 255) | 0);
-    freqSide[i] = Math.min(255, (side * 255) | 0);
-    dbRaw[i] = -78 + v * 72;
-    floatDbMid[i] = -74 + midV * 62;
-    floatDbSide[i] = -78 + side * 58;
-    frozenFreq[i] = freqMain[i];
-    frozenFloat[i] = v;
-  }
-
-  const timeL = new Float32Array(2048);
-  const timeR = new Float32Array(2048);
-  for (let i = 0; i < 2048; i++) {
-    const a = (i / 2048) * Math.PI * 2 * 5;
-    timeL[i] = Math.max(-1, Math.min(1, 0.56 * Math.sin(a) + 0.28 * Math.sin(a * 2.5 + 0.4) + 0.12 * Math.cos(a * 6.0)));
-    timeR[i] = Math.max(-1, Math.min(1, 0.52 * Math.sin(a + 0.78) + 0.26 * Math.cos(a * 2.5 - 0.3) + 0.14 * Math.sin(a * 5.0)));
-  }
-
-  const sootheFreqs = new Float32Array([320, 2400, 6800]);
-  const sootheReduction = new Float32Array([-1.2, -2.4, -1.6]);
-
-  synthAudioData = {
-    _isTuned: true,
-    specSmooth,
-    specFloat,
-    specPeaks,
-    specPre: specPreSmooth,
-    specPreSmooth,
-    specMid,
-    specSide,
-    freqMain,
-    freqL,
-    freqR,
-    freqPre,
-    freqMid,
-    freqSide,
-    dbRaw,
-    floatDbMid,
-    floatDbSide,
-    frozenFreq,
-    frozenFloat,
-    timeL,
-    timeR,
-    rmsL: 0.36,
-    rmsR: 0.32,
-    rmsLin: 0.34,
-    dbL: -5.8,
-    dbR: -6.4,
-    dbPeakL: -1.4,
-    dbPeakR: -1.9,
-    peakHoldL: -1.1,
-    peakHoldR: -1.5,
-    truePeak: -0.8,
-    lufs: -11.4,
-    lufsM: -10.8,
-    lufsS: -12.1,
-    lufsI: -12.6,
-    lra: 6.4,
-    plr: 9.8,
-    psr: 8.2,
-    crest: 10.6,
-    corr: 0.74,
-    lrBalance: 0.03,
-    bass: 0.72,
-    mid: 0.58,
-    high: 0.46,
-    bpm: 124,
-    pitch: { freq: 440, name: 'A', octave: '4', cents: -4, midi: 69, label: 'A4' },
-    peakBin: { freq: 440, name: 'A', octave: '4', cents: -4, midi: 69, label: 'A4', bin: 19, val: 0.88 },
-    msActive: true,
-    preActive: true,
-    frozenActive: false,
-    lufsHistory,
-    lufsHistHead: 180,
-    lufsHistLen: 180,
-    dbfb: true,
-    dsee: true,
-    soundfield: 'concert-hall',
-    sfMix: 0.38,
-    roomSize: 0.62,
-    tapeDrive: 0.24,
-    delayMix: 0.16,
-    limiterCeiling: -1.0,
-    gainReduction: -1.8,
-    sootheDepth: 0.32,
-    sootheFreqs,
-    sootheReduction,
-    eqSoloBand: -1,
-    eqAutoGain: true,
-    eqAdaptiveQ: false,
-    surfPitch: false,
-    workletActive: false,
-    sampleRate: 48000,
-    pitchHz: 440,
-    pitchCents: -4,
-    pitchMidi: 69,
-    pitchNote: 'A4',
-    pitchActive: true,
-  };
-  return synthAudioData;
+export function getShowcaseAudioData(step = 12, totalSteps = 24) {
+  const pool = getShowcasePool();
+  if (totalSteps <= 1) return pool[12];
+  const idx = Math.max(0, Math.min(pool.length - 1, Math.round((step / Math.max(1, totalSteps - 1)) * (pool.length - 1))));
+  return pool[idx];
 }
 
 function getCanvasThumbEngine() {
   if (offscreenCanvasEng) return offscreenCanvasEng;
   const cvs = document.createElement('canvas');
-  cvs.width = CANVAS_STAGE_W;
-  cvs.height = CANVAS_STAGE_H;
+  cvs.width = THUMB_CANVAS_W;
+  cvs.height = THUMB_CANVAS_H;
   const eng = new SonoraCanvasEngine(cvs);
-  eng.getTrackTitle = () => 'SONORA STUDIO MASTERING';
+  eng.getTrackTitle = () => 'SONORA MASTERING · 24-BIT / 96 KHZ';
   eng.getVolume = () => 0.85;
   eng.getLimiterCeiling = () => -1.0;
   eng.getIsPlaying = () => true;
@@ -192,11 +67,11 @@ function getCanvasThumbEngine() {
   eng.refTargetMode = 'balanced';
   eng.resize = () => {
     eng.dpr = 1;
-    eng.w = CANVAS_STAGE_W;
-    eng.h = CANVAS_STAGE_H;
-    if (eng.canvas.width !== CANVAS_STAGE_W || eng.canvas.height !== CANVAS_STAGE_H) {
-      eng.canvas.width = CANVAS_STAGE_W;
-      eng.canvas.height = CANVAS_STAGE_H;
+    eng.w = THUMB_CANVAS_W;
+    eng.h = THUMB_CANVAS_H;
+    if (eng.canvas.width !== THUMB_CANVAS_W || eng.canvas.height !== THUMB_CANVAS_H) {
+      eng.canvas.width = THUMB_CANVAS_W;
+      eng.canvas.height = THUMB_CANVAS_H;
       eng._staticKey = '';
     }
     eng.ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -210,9 +85,10 @@ function getWebGLThumbEngine() {
   if (offscreenGlEng) return offscreenGlEng;
   offscreenGlEng = new SonoraWebGLEngine(null, {
     offscreen: true,
-    width: GL_STAGE_W,
-    height: GL_STAGE_H,
+    width: THUMB_GL_W,
+    height: THUMB_GL_H,
   });
+  offscreenGlEng.setShowEqLine?.(true);
   return offscreenGlEng;
 }
 
@@ -226,57 +102,74 @@ function drawAmSpectrumPreview(ctx, w, h, preset, isLight) {
   const cMid = stops[Math.floor(stops.length * 0.5)] || stops[0];
   const cLow = stops[stops.length - 1] || cMid;
 
-  ctx.fillStyle = isLight && gradName === 'obsidianLight' ? '#eef2f7' : (gradDef.bgColor || '#07090d');
+  // Authentic studio darkroom / porcelain surface matching live AudioMotion stage
+  const bgBase = isLight && gradName === 'obsidianLight' ? '#ebe7df' : (gradDef.bgColor || '#0c0b0a');
+  ctx.fillStyle = bgBase;
   ctx.fillRect(0, 0, w, h);
 
-  const bgGlow = ctx.createRadialGradient(w * 0.5, h * 0.55, 6, w * 0.5, h * 0.55, w * 0.62);
-  bgGlow.addColorStop(0, `${cMid}28`);
+  const bgGlow = ctx.createRadialGradient(w * 0.5, h * 0.62, 10, w * 0.5, h * 0.55, w * 0.66);
+  bgGlow.addColorStop(0, `${cMid}2e`);
+  bgGlow.addColorStop(0.65, `${cLow}14`);
   bgGlow.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = bgGlow;
   ctx.fillRect(0, 0, w, h);
 
-  const audio = getShowcaseAudioData();
+  // Subtle acoustic scale gridlines
+  ctx.save();
+  ctx.strokeStyle = isLight ? 'rgba(20,18,16,0.07)' : 'rgba(255,248,235,0.06)';
+  ctx.lineWidth = 1;
+  for (let g = 1; g <= 4; g++) {
+    const gy = Math.round((h * g) / 5) + 0.5;
+    ctx.beginPath();
+    ctx.moveTo(14, gy);
+    ctx.lineTo(w - 14, gy);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  const audio = getShowcaseAudioData(14, 24);
 
   if (opt.radial) {
     const cx = w * 0.5;
     const cy = h * 0.5;
     const minDim = Math.min(w, h);
-    const baseR = minDim * Math.max(0.16, Math.min(0.42, (opt.radius || 0.28) * 1.15));
+    const baseR = minDim * Math.max(0.18, Math.min(0.40, (opt.radius || 0.28) * 1.12));
     const maxSpike = minDim * 0.34;
-    const spokes = opt.mode >= 6 ? 64 : 48;
-    const spin = (opt.spinSpeed || 0) * 0.14;
+    const spokes = opt.mode >= 6 ? 72 : 54;
+    const spin = (opt.spinSpeed || 0) * 0.16;
 
     ctx.save();
-    ctx.strokeStyle = `${cMid}55`;
-    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = `${cMid}58`;
+    ctx.lineWidth = 1.4;
     ctx.beginPath();
     ctx.arc(cx, cy, baseR, 0, Math.PI * 2);
     ctx.stroke();
 
-    const rGrad = ctx.createRadialGradient(cx, cy, baseR * 0.4, cx, cy, baseR + maxSpike);
+    const rGrad = ctx.createRadialGradient(cx, cy, baseR * 0.35, cx, cy, baseR + maxSpike);
     rGrad.addColorStop(0, cLow);
     rGrad.addColorStop(0.55, cMid);
     rGrad.addColorStop(1, cTop);
 
     ctx.fillStyle = rGrad;
-    ctx.strokeStyle = cTop;
+    ctx.strokeStyle = rGrad;
     for (let i = 0; i < spokes; i++) {
       const ang = (i / spokes) * Math.PI * 2 - Math.PI * 0.5 + spin;
       const specIdx = Math.min(1023, Math.floor(Math.pow(i / spokes, 1.45) * 680) + 4);
-      const val = audio.specSmooth[specIdx] || 0.2;
+      const val = audio.specSmooth[specIdx] || 0.22;
       const len = val * maxSpike;
-      const rIn = opt.radialInvert ? Math.max(8, baseR - len * 0.72) : baseR;
+      const rIn = opt.radialInvert ? Math.max(10, baseR - len * 0.72) : baseR;
       const rOut = opt.radialInvert ? baseR : baseR + len;
-      ctx.lineWidth = opt.ledBars ? 3.2 : 2.6;
-      ctx.globalAlpha = 0.88;
+      ctx.lineWidth = opt.ledBars ? 3.4 : 2.8;
+      ctx.globalAlpha = 0.90;
       ctx.beginPath();
       ctx.moveTo(cx + Math.cos(ang) * rIn, cy + Math.sin(ang) * rIn);
       ctx.lineTo(cx + Math.cos(ang) * rOut, cy + Math.sin(ang) * rOut);
       ctx.stroke();
       if (opt.showPeaks) {
         ctx.globalAlpha = 0.95;
-        const rp = rOut + (opt.radialInvert ? -4 : 4);
-        ctx.fillRect(cx + Math.cos(ang) * rp - 1.2, cy + Math.sin(ang) * rp - 1.2, 2.4, 2.4);
+        ctx.fillStyle = cTop;
+        const rp = rOut + (opt.radialInvert ? -5 : 5);
+        ctx.fillRect(cx + Math.cos(ang) * rp - 1.3, cy + Math.sin(ang) * rp - 1.3, 2.6, 2.6);
       }
     }
     ctx.restore();
@@ -284,15 +177,15 @@ function drawAmSpectrumPreview(ctx, w, h, preset, isLight) {
   }
 
   const reflexRatio = Math.max(0, Math.min(0.45, opt.reflexRatio || 0));
-  const floorY = Math.round(h * (1 - 0.10 - reflexRatio * 0.46));
-  const maxBarH = floorY - 16;
-  const padX = 18;
+  const floorY = Math.round(h * (1 - 0.12 - reflexRatio * 0.42));
+  const maxBarH = floorY - 20;
+  const padX = 20;
   const spanW = w - padX * 2;
 
   const isAreaLine = (opt.mode === 10 || (opt.lineWidth > 0 && opt.fillAlpha < 0.82));
   if (isAreaLine) {
-    const pts = 56;
-    const areaG = ctx.createLinearGradient(0, 16, 0, floorY);
+    const pts = 68;
+    const areaG = ctx.createLinearGradient(0, 18, 0, floorY);
     areaG.addColorStop(0, cTop);
     areaG.addColorStop(0.5, cMid);
     areaG.addColorStop(1, `${cLow}18`);
@@ -307,7 +200,7 @@ function drawAmSpectrumPreview(ctx, w, h, preset, isLight) {
     }
     ctx.lineTo(padX + spanW, floorY);
     ctx.closePath();
-    ctx.globalAlpha = Math.max(0.24, Math.min(0.85, opt.fillAlpha || 0.45));
+    ctx.globalAlpha = Math.max(0.28, Math.min(0.86, opt.fillAlpha || 0.48));
     ctx.fillStyle = areaG;
     ctx.fill();
 
@@ -321,17 +214,17 @@ function drawAmSpectrumPreview(ctx, w, h, preset, isLight) {
     }
     ctx.globalAlpha = 0.96;
     ctx.strokeStyle = cTop;
-    ctx.lineWidth = Math.max(1.8, opt.lineWidth || 2.2);
+    ctx.lineWidth = Math.max(2.0, opt.lineWidth || 2.4);
     ctx.stroke();
 
     if (reflexRatio > 0.02) {
-      ctx.globalAlpha = Math.min(0.32, (opt.reflexAlpha || 0.24) * 1.1);
+      ctx.globalAlpha = Math.min(0.32, (opt.reflexAlpha || 0.24) * 1.15);
       ctx.beginPath();
       for (let i = 0; i < pts; i++) {
         const u = i / (pts - 1);
         const val = audio.specSmooth[Math.floor(Math.pow(u, 1.55) * 720) + 4] || 0.2;
         const x = padX + u * spanW;
-        const y = floorY + val * maxBarH * reflexRatio * 0.85;
+        const y = floorY + val * maxBarH * reflexRatio * 0.82;
         if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
       }
       ctx.stroke();
@@ -344,27 +237,27 @@ function drawAmSpectrumPreview(ctx, w, h, preset, isLight) {
   const nBars = barCounts[opt.mode] || 42;
   const barSpace = Math.max(0.08, Math.min(0.45, opt.barSpace ?? 0.16));
   const stepW = spanW / nBars;
-  const bw = Math.max(2, stepW * (1 - barSpace));
+  const bw = Math.max(2.5, stepW * (1 - barSpace));
 
-  const vGrad = ctx.createLinearGradient(0, 16, 0, floorY);
+  const vGrad = ctx.createLinearGradient(0, 18, 0, floorY);
   vGrad.addColorStop(0, cTop);
   vGrad.addColorStop(0.5, cMid);
   vGrad.addColorStop(1, cLow);
 
   const isLed = Boolean(opt.ledBars || opt.trueLeds);
-  const segH = 4;
-  const segGap = 1.6;
+  const segH = 4.5;
+  const segGap = 1.8;
 
   for (let i = 0; i < nBars; i++) {
     const u = i / Math.max(1, nBars - 1);
     const idx = Math.floor(Math.pow(u, 1.6) * 740) + 4;
     const val = audio.specSmooth[idx] || 0.25;
-    const bh = Math.max(4, val * maxBarH);
+    const bh = Math.max(6, val * maxBarH);
     const x = padX + i * stepW + (stepW - bw) * 0.5;
     const y = floorY - bh;
 
     ctx.fillStyle = vGrad;
-    ctx.globalAlpha = opt.alphaBars ? (0.45 + val * 0.55) : (opt.fillAlpha ?? 0.92);
+    ctx.globalAlpha = opt.alphaBars ? (0.45 + val * 0.55) : (opt.fillAlpha ?? 0.94);
     if (isLed) {
       for (let sy = floorY - segH; sy >= y; sy -= (segH + segGap)) {
         ctx.fillRect(x, sy, bw, segH);
@@ -385,10 +278,10 @@ function drawAmSpectrumPreview(ctx, w, h, preset, isLight) {
     }
 
     if (opt.showPeaks) {
-      const py = Math.max(12, y - 5);
+      const py = Math.max(12, y - 6);
       ctx.fillStyle = cTop;
-      ctx.globalAlpha = 0.92;
-      ctx.fillRect(x, py, bw, 2);
+      ctx.globalAlpha = 0.94;
+      ctx.fillRect(x, py, bw, 2.2);
     }
 
     if (reflexRatio > 0.02) {
@@ -401,18 +294,24 @@ function drawAmSpectrumPreview(ctx, w, h, preset, isLight) {
   ctx.globalAlpha = 1;
 
   if (opt.showScaleX !== false) {
-    ctx.fillStyle = isLight ? 'rgba(15,23,42,0.22)' : 'rgba(255,255,255,0.20)';
+    ctx.fillStyle = isLight ? 'rgba(20,18,16,0.22)' : 'rgba(255,248,235,0.18)';
     ctx.fillRect(padX, floorY, spanW, 1);
+    ctx.font = '500 9px "JetBrains Mono", ui-monospace, monospace';
+    ctx.fillStyle = isLight ? 'rgba(20,18,16,0.42)' : 'rgba(235,228,215,0.40)';
+    ctx.textAlign = 'center';
+    const marks = ['60', '250', '1k', '4k', '16k'];
+    for (let m = 0; m < marks.length; m++) {
+      const mx = padX + (m / (marks.length - 1)) * spanW;
+      ctx.fillText(marks[m], mx, floorY + 12);
+    }
   }
 }
 
 function renderPresetToTargetCanvas(targetCanvas, preset, isLight) {
-  const tw = targetCanvas.width || 440;
-  const th = targetCanvas.height || 192;
+  const tw = targetCanvas.width || THUMB_DISPLAY_W;
+  const th = targetCanvas.height || THUMB_DISPLAY_H;
   const tctx = targetCanvas.getContext('2d');
   if (!tctx) return null;
-
-  const audio = getShowcaseAudioData();
 
   if (preset.engine === 'canvas') {
     const eng = getCanvasThumbEngine();
@@ -421,37 +320,43 @@ function renderPresetToTargetCanvas(targetCanvas, preset, isLight) {
     const canRestoreBd = typeof ambientBackdrop.restoreState === 'function';
     const snap = canSaveBd ? ambientBackdrop.saveState() : null;
 
-    if (eng.canvas.width !== CANVAS_STAGE_W || eng.canvas.height !== CANVAS_STAGE_H) {
-      eng.canvas.width = CANVAS_STAGE_W;
-      eng.canvas.height = CANVAS_STAGE_H;
+    if (eng.canvas.width !== THUMB_CANVAS_W || eng.canvas.height !== THUMB_CANVAS_H) {
+      eng.canvas.width = THUMB_CANVAS_W;
+      eng.canvas.height = THUMB_CANVAS_H;
       eng._staticKey = '';
     }
     eng.ctx.setTransform(1, 0, 0, 1, 0, 0);
-    eng.ctx.clearRect(0, 0, CANVAS_STAGE_W, CANVAS_STAGE_H);
+    eng.ctx.clearRect(0, 0, THUMB_CANVAS_W, THUMB_CANVAS_H);
     eng.ctx.save();
     try {
       if (canSnapBd) {
         ambientBackdrop.snapPalette({
           palette: preset.palette || GRADIENTS[preset.options?.gradient]?.stops,
           accent: preset.accent || preset.color,
-        }, 0.48, 4.2);
+        }, 0.42, 4.2);
       }
       eng.setTheme(Boolean(isLight));
       eng.setAccentColor(preset.accent || preset.color || null);
       const mode = preset.canvasMode || 'silk';
       eng.resume(mode);
       eng.clear();
-      const historyModes = mode === 'spectrogram' || mode === 'wave' || mode === 'waveform' || mode === 'ridge' || mode === 'crt' || mode === 'lufs' || mode === 'minimeters';
-      const warmFrames = historyModes ? 10 : 3;
-      for (let f = 0; f < warmFrames; f++) {
-        eng.render(audio, 1200 + f * 33, 0.033);
+
+      const policy = getThumbnailWarmupPolicy(mode);
+      if (policy.seedScrollBuffer && typeof eng.seedHistoryForThumbnail === 'function') {
+        eng.seedHistoryForThumbnail((s, total) => getShowcaseAudioData(s, total));
       }
-      tctx.fillStyle = isLight ? '#eef2f7' : '#07090d';
+
+      for (let f = 0; f < policy.warmFrames; f++) {
+        const frame = getShowcaseAudioData(f, policy.warmFrames);
+        eng.render(frame, 1800 + f * Math.round(policy.dt * 1000), policy.dt);
+      }
+
+      tctx.fillStyle = isLight ? '#ece7de' : '#0c0b0a';
       tctx.fillRect(0, 0, tw, th);
-      tctx.drawImage(eng.canvas, 0, 0, CANVAS_STAGE_W, CANVAS_STAGE_H, 0, 0, tw, th);
+      tctx.drawImage(eng.canvas, 0, 0, THUMB_CANVAS_W, THUMB_CANVAS_H, 0, 0, tw, th);
     } catch (err) {
-      eng.canvas.width = CANVAS_STAGE_W;
-      eng.canvas.height = CANVAS_STAGE_H;
+      eng.canvas.width = THUMB_CANVAS_W;
+      eng.canvas.height = THUMB_CANVAS_H;
       eng._staticKey = '';
       eng.ctx.setTransform(1, 0, 0, 1, 0, 0);
       throw err;
@@ -462,15 +367,16 @@ function renderPresetToTargetCanvas(targetCanvas, preset, isLight) {
   } else if (preset.engine === 'webgl') {
     const glEng = getWebGLThumbEngine();
     glEng.setTheme(Boolean(isLight));
+    const audio = getShowcaseAudioData(14, 24);
     const captured = glEng.renderThumbnail(preset.shaderMode || 'gaia', audio, 4.2);
-    tctx.fillStyle = '#060812';
+    tctx.fillStyle = '#0c0b0a';
     tctx.fillRect(0, 0, tw, th);
     if (captured) {
       tctx.drawImage(captured, 0, 0, captured.width, captured.height, 0, 0, tw, th);
     } else {
       const fb = tctx.createLinearGradient(0, 0, tw, th);
-      fb.addColorStop(0, preset.palette?.[0] || '#0f172a');
-      fb.addColorStop(1, preset.accent || '#38bdf8');
+      fb.addColorStop(0, preset.palette?.[0] || '#171411');
+      fb.addColorStop(1, preset.accent || '#dda050');
       tctx.fillStyle = fb;
       tctx.fillRect(0, 0, tw, th);
     }
@@ -498,11 +404,24 @@ function drawCachedUrl(targetCanvas, url) {
 }
 
 function cacheKeyFor(preset, isLight) {
-  return `${isLight ? 'L' : 'D'}:${preset.id}:${preset.engine}:${preset.canvasMode || preset.shaderMode || ''}:${preset.accent || preset.color || ''}:${preset.options?.gradient || ''}`;
+  return `v6:${isLight ? 'L' : 'D'}:${preset.id}:${preset.engine}:${preset.canvasMode || preset.shaderMode || ''}:${preset.accent || preset.color || ''}:${preset.options?.gradient || ''}`;
+}
+
+function bindScrollListener(rootEl) {
+  if (!rootEl || scrollBoundRoot === rootEl) return;
+  scrollBoundRoot = rootEl;
+  rootEl.addEventListener('scroll', () => {
+    if (scrollTimer) return;
+    scrollTimer = window.setTimeout(() => {
+      scrollTimer = 0;
+      prioritizeVisibleThumbnails(rootEl);
+    }, 60);
+  }, { passive: true });
 }
 
 function ensureObserver() {
   const rootEl = typeof document !== 'undefined' ? (document.getElementById('galleryGrid') || null) : null;
+  if (rootEl) bindScrollListener(rootEl);
   if (observer && observerRoot !== rootEl) {
     observer.disconnect();
     observer = null;
@@ -526,7 +445,43 @@ function ensureObserver() {
       queue.unshift(...batch);
       if (!rafHandle) schedulePump();
     }
-  }, { root: rootEl, rootMargin: '180px 0px', threshold: 0.01 });
+  }, { root: rootEl, rootMargin: '260px 0px', threshold: 0.01 });
+}
+
+/**
+ * Immediately moves all pending thumbnail canvases currently visible inside `gridEl`
+ * (plus a 1-viewport buffer) to the front of the render queue so zero blank cards appear.
+ */
+export function prioritizeVisibleThumbnails(gridEl) {
+  const rootEl = gridEl || (typeof document !== 'undefined' ? document.getElementById('galleryGrid') : null);
+  if (!rootEl) return;
+  const r = rootEl.getBoundingClientRect();
+  if (r.width <= 0 || r.height <= 0) return;
+
+  const topCut = r.top - 220;
+  const botCut = r.bottom + 260;
+  const canvases = rootEl.querySelectorAll('.preset-card canvas');
+  const urgent = [];
+  for (let i = 0; i < canvases.length; i++) {
+    const cvs = canvases[i];
+    const meta = PENDING_EL_META.get(cvs);
+    if (!meta || meta.gen !== activeGeneration || meta.done) continue;
+    const cr = cvs.getBoundingClientRect();
+    if (cr.bottom >= topCut && cr.top <= botCut) {
+      observer?.unobserve(cvs);
+      if (queuedEls.has(cvs)) {
+        const idx = queue.indexOf(cvs);
+        if (idx >= 0) queue.splice(idx, 1);
+      } else {
+        queuedEls.add(cvs);
+      }
+      urgent.push(cvs);
+    }
+  }
+  if (urgent.length) {
+    queue.unshift(...urgent);
+    schedulePump();
+  }
 }
 
 function schedulePump() {
@@ -544,7 +499,7 @@ function pumpQueue() {
     queuedEls.delete(el);
     if (!el.isConnected) continue;
     const meta = PENDING_EL_META.get(el);
-    if (!meta || meta.gen !== activeGeneration) continue;
+    if (!meta || meta.gen !== activeGeneration || meta.done) continue;
 
     const { preset, isLight, key } = meta;
     if (preset.engine === 'webgl' && glCount >= 1) {
@@ -555,7 +510,28 @@ function pumpQueue() {
 
     if (THUMB_CACHE.has(key)) {
       drawCachedUrl(el, THUMB_CACHE.get(key));
+      meta.done = true;
     } else {
+      const plateKey = preset.engine === 'webgl' ? preset.shaderMode : preset.canvasMode;
+      if (plateKey && hasScenePlateKey(plateKey)) {
+        const plateEntry = getScenePlate(plateKey);
+        if (plateEntry && !plateEntry.ready && !plateEntry.failed) {
+          if (!meta.waitingPlate) {
+            meta.waitingPlate = true;
+            const capturedGen = meta.gen;
+            plateEntry.promise.then(() => {
+              meta.waitingPlate = false;
+              if (capturedGen !== activeGeneration || meta.done || !el.isConnected) return;
+              if (!queuedEls.has(el)) {
+                queuedEls.add(el);
+                queue.unshift(el);
+                schedulePump();
+              }
+            });
+          }
+          continue;
+        }
+      }
       try {
         const url = renderPresetToTargetCanvas(el, preset, isLight);
         if (url) {
@@ -565,13 +541,14 @@ function pumpQueue() {
           }
           THUMB_CACHE.set(key, url);
         }
+        meta.done = true;
         if (preset.engine === 'webgl') glCount++;
       } catch (err) {
         console.warn('[SonoraThumb]', preset.id, err?.message || err);
       }
     }
 
-    if ((performance.now() - startMs) >= 16) break;
+    if ((performance.now() - startMs) >= 24) break;
   }
 
   if (queue.length > 0) schedulePump();
@@ -586,24 +563,14 @@ export function enqueuePresetThumbnail(canvas, preset, isLight = false) {
     return;
   }
 
-  // Paint instant unobtrusive card placeholder tone before live capture settles
+  // Paint quiet warm darkroom placeholder before live capture settles
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    ctx.fillStyle = isLight ? '#e2e8f0' : '#090d16';
-    ctx.fillRect(0, 0, canvas.width || 440, canvas.height || 192);
+    ctx.fillStyle = isLight ? '#e8e2d8' : '#12100e';
+    ctx.fillRect(0, 0, canvas.width || THUMB_DISPLAY_W, canvas.height || THUMB_DISPLAY_H);
   }
 
-  PENDING_EL_META.set(canvas, { preset, isLight: Boolean(isLight), key, gen: activeGeneration });
-
-  if (enqueuedCountInGen < 12) {
-    enqueuedCountInGen++;
-    if (!queuedEls.has(canvas)) {
-      queuedEls.add(canvas);
-      queue.push(canvas);
-      schedulePump();
-    }
-    return;
-  }
+  PENDING_EL_META.set(canvas, { preset, isLight: Boolean(isLight), key, gen: activeGeneration, done: false });
 
   if (typeof IntersectionObserver !== 'undefined') {
     ensureObserver();
@@ -615,9 +582,12 @@ export function enqueuePresetThumbnail(canvas, preset, isLight = false) {
   }
 }
 
+export function clearThumbnailCache() {
+  THUMB_CACHE.clear();
+}
+
 export function resetGalleryThumbnails() {
   activeGeneration++;
-  enqueuedCountInGen = 0;
   queue.length = 0;
   queuedEls.clear();
   if (observer) observer.disconnect();

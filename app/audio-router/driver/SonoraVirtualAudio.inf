@@ -1,0 +1,70 @@
+; ============================================================================
+; Sonora DSP Bridge — Windows Virtual Audio Loopback Driver INF (SysVAD WaveRT)
+; Creates a low-latency 48 kHz / 24-bit Stereo virtual playback & capture pair:
+;   Playback Endpoint : "Sonora DSP Bridge (Playback)"
+;   Capture Endpoint  : "Sonora DSP Bridge (Loopback Capture)"
+;
+; NOTE: Windows 10/11 x64 kernel-mode audio drivers require an EV Code Signing
+; certificate + Microsoft Hardware Dev Center attestation/WHQL signature before
+; pnputil installation on Secure Boot machines. See README.md in this folder.
+; ============================================================================
+
+[Version]
+Signature="$WINDOWS NT$"
+Class=MEDIA
+ClassGUID={4d36e96c-e325-11ce-bfc1-08002be10318}
+Provider=%ProviderName%
+DriverVer=12/18/2026,5.0.0.0
+CatalogFile=SonoraVirtualAudio.cat
+PnpLockdown=1
+
+[Manufacturer]
+%MfgName%=SonoraDeviceList,NTamd64
+
+[SonoraDeviceList.NTamd64]
+%SonoraDSPBridge.DeviceDesc%=SonoraDSPBridge,Root\SonoraVirtualAudio
+
+[DestinationDirs]
+SonoraDSPBridge.CopyList=13
+
+[SourceDisksNames]
+1=%DiskName%,,,""
+
+[SourceDisksFiles]
+SonoraVirtualAudio.sys=1
+
+[SonoraDSPBridge.CopyList]
+SonoraVirtualAudio.sys
+
+[SonoraDSPBridge.NTamd64]
+Include=ks.inf,wdmaudio.inf
+Needs=KS.Registration,WDMAUDIO.Registration,mssysfx.CopyFilesAndRegister
+CopyFiles=SonoraDSPBridge.CopyList
+AddReg=SonoraDSPBridge.AddReg
+
+[SonoraDSPBridge.NTamd64.Services]
+AddService=SonoraVirtualAudio,0x00000002,SonoraDSPBridge.ServiceInstall
+
+[SonoraDSPBridge.ServiceInstall]
+DisplayName=%SonoraDSPBridge.SvcDesc%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%13%\SonoraVirtualAudio.sys
+
+[SonoraDSPBridge.AddReg]
+HKR,,AssociatedFilters,,"wdmaud,redbook"
+HKR,,Driver,,SonoraVirtualAudio.sys
+HKR,,FriendlyName,,"Sonora DSP Bridge"
+HKR,Drivers,SubClasses,,"wave,topology"
+HKR,Drivers\wave\wdmaud.drv,Driver,,wdmaud.drv
+HKR,Drivers\topology\wdmaud.drv,Driver,,wdmaud.drv
+HKR,Drivers\wave\wdmaud.drv,Description,,%SonoraDSPBridge.DeviceDesc%
+HKR,Drivers\topology\wdmaud.drv,Description,,%SonoraDSPBridge.DeviceDesc%
+
+[Strings]
+ProviderName="Sonora Audio Studio"
+MfgName="Sonora Audio Studio"
+DiskName="Sonora Virtual Audio Bridge Driver Media"
+SonoraDSPBridge.DeviceDesc="Sonora DSP Bridge (Virtual Audio Loopback)"
+SonoraDSPBridge.SvcDesc="Sonora Virtual Audio DSP Bridge Kernel Service"

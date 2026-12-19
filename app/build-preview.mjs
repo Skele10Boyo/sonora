@@ -1,4 +1,4 @@
-// Sonora v8.0.0 Sovereign — Zero-Dependency Standalone HTML Bundler
+// Sonora — Zero-Dependency Standalone HTML Bundler
 // Topologically bundles audiomotion-analyzer + all renderer ES modules into isolated
 // module closures inside a single self-contained IIFE, inlines styles.css & index.html,
 // and outputs ../sonora-standalone.html.
@@ -18,7 +18,14 @@ const visited = new Set();
 const orderedFiles = [];
 
 function resolveImport(fromFile, spec) {
-  return path.resolve(path.dirname(fromFile), spec);
+  const direct = path.resolve(path.dirname(fromFile), spec);
+  if (fs.existsSync(direct)) return direct;
+  if (spec.includes('node_modules/')) {
+    const idx = spec.indexOf('node_modules/');
+    const rootFallback = path.resolve(__dirname, '..', spec.slice(idx));
+    if (fs.existsSync(rootFallback)) return rootFallback;
+  }
+  return direct;
 }
 
 function parseImports(code) {
@@ -113,14 +120,30 @@ for (const { absPath, code, imports } of orderedFiles) {
 chunks.push('\n})();\n');
 const bundledJs = chunks.join('');
 
+// Embed high-resolution scene plates as base64 data URIs for zero-dependency offline standalone playback
+const platesDir = path.join(rendererDir, 'plates');
+const embeddedPlates = {};
+if (fs.existsSync(platesDir)) {
+  const plateMime = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp' };
+  for (const fname of fs.readdirSync(platesDir).sort()) {
+    const ext = path.extname(fname).toLowerCase();
+    if (!plateMime[ext]) continue;
+    const raw = fs.readFileSync(path.join(platesDir, fname));
+    embeddedPlates[fname] = `data:${plateMime[ext]};base64,${raw.toString('base64')}`;
+  }
+}
+const platesScript = Object.keys(embeddedPlates).length
+  ? `window.__SONORA_PLATES__=${JSON.stringify(embeddedPlates)};\n`
+  : '';
+
 let finalHtml = indexHtml.replace(
   '<link rel="stylesheet" href="./styles.css">',
   () => `<style>\n${stylesCss}\n</style>`
 );
 finalHtml = finalHtml.replace(
   '<script type="module" src="./app.js"></script>',
-  () => `<script>\n${bundledJs}\n</script>`
+  () => `<script>\n${platesScript}${bundledJs}\n</script>`
 );
 
 fs.writeFileSync(outHtmlPath, finalHtml);
-console.log(`Built ${outHtmlPath} (${(Buffer.byteLength(finalHtml) / 1024).toFixed(1)} KB, ${orderedFiles.length} modules bundled)`);
+console.log(`Built ${outHtmlPath} (${(Buffer.byteLength(finalHtml) / 1024).toFixed(1)} KB, ${orderedFiles.length} modules, ${Object.keys(embeddedPlates).length} plates bundled)`);

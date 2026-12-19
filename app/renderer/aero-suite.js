@@ -63,6 +63,7 @@ export class AeroSuiteEngine {
     this._dt = 1 / 60;
     this._time = 0;
     this.isLight = false;
+    this.showEqLine = true;
     this.volume = 0.85;
     this._grads = new Map();
     this._gradDims = '';
@@ -669,17 +670,19 @@ export class AeroSuiteEngine {
     }
 
     // Subtle floating waveform ribbon gliding above the bars
-    const tL = data.timeL;
-    ctx.beginPath();
-    for (let i = 0; i <= 96; i++) {
-      const u = i / 96;
-      const sx = vx + 26 + u * (vw - 52);
-      const sy = vy + vh * 0.22 - (tL[((u * 512) | 0)] || 0) * 34;
-      if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+    if (this.showEqLine) {
+      const tL = data.timeL;
+      ctx.beginPath();
+      for (let i = 0; i <= 96; i++) {
+        const u = i / 96;
+        const sx = vx + 26 + u * (vw - 52);
+        const sy = vy + vh * 0.22 - (tL[((u * 512) | 0)] || 0) * 34;
+        if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+      }
+      ctx.strokeStyle = 'rgba(186, 244, 255, 0.58)';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
     }
-    ctx.strokeStyle = 'rgba(186, 244, 255, 0.58)';
-    ctx.lineWidth = 1.6;
-    ctx.stroke();
 
     // Diagonal curved Aero Glass Screen Reflection
     const glassArc = this._lgrad(ctx, 'wmpGlassArc', vx, vy, vx + vw * 0.4, vy + vh * 0.55, [
@@ -824,7 +827,9 @@ export class AeroSuiteEngine {
     ctx.strokeStyle = 'rgba(122, 234, 254, 0.16)';
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(pX, midY); ctx.lineTo(pX + pW, midY);
+    if (this.showEqLine !== false) {
+      ctx.moveTo(pX, midY); ctx.lineTo(pX + pW, midY);
+    }
     for (const hz of [60, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]) {
       const fx = pX + ((Math.log10(hz) - Math.log10(24)) / (Math.log10(20000) - Math.log10(24))) * pW;
       ctx.moveTo(fx, pY); ctx.lineTo(fx, pY + pH);
@@ -863,40 +868,42 @@ export class AeroSuiteEngine {
     for (let i = 1; i < 96; i++) ctx.lineTo(this._eqSpecX[i], this._eqSpecY[i]);
     ctx.stroke();
 
-    // Live Aqua/Lime Summed Parametric EQ Curve + 5 Draggable Glass Beads
-    const freqs = this._curEqFreqs || AERO_EQ_FREQS;
-    ctx.beginPath();
-    for (let i = 0; i <= 96; i++) {
-      const u = i / 96;
-      const hz = Math.pow(10, minL + u * spanL);
-      let db = data.dbfb && hz < 120 ? 5.0 * Math.exp(-Math.pow(Math.log2(hz / 58), 2)) : 0;
-      if (data.dsee && hz > 5500) db += 3.5 * Math.min(1, (hz - 5500) / 10500);
-      for (let b = 0; b < 5; b++) {
-        const g = eqGains[b] || 0;
-        if (Math.abs(g) < 0.05) continue;
-        const oct = Math.log2(hz / (freqs[b] || AERO_EQ_FREQS[b]));
-        const qVal = this._curEqQs ? (this._curEqQs[b] || 1.0) : 1.0;
-        if (b === 0) db += g / (1 + Math.exp(oct * 2.1));
-        else if (b === 4) db += g / (1 + Math.exp(-oct * 2.1));
-        else db += g * Math.exp(-(oct * oct) * (1.3 * qVal));
+    // Live Aqua/Lime Summed Parametric EQ Curve + 5 Draggable Glass Beads (obeys EQ-Line toggle)
+    if (this.showEqLine !== false) {
+      const freqs = this._curEqFreqs || AERO_EQ_FREQS;
+      ctx.beginPath();
+      for (let i = 0; i <= 96; i++) {
+        const u = i / 96;
+        const hz = Math.pow(10, minL + u * spanL);
+        let db = data.dbfb && hz < 120 ? 5.0 * Math.exp(-Math.pow(Math.log2(hz / 58), 2)) : 0;
+        if (data.dsee && hz > 5500) db += 3.5 * Math.min(1, (hz - 5500) / 10500);
+        for (let b = 0; b < 5; b++) {
+          const g = eqGains[b] || 0;
+          if (Math.abs(g) < 0.05) continue;
+          const oct = Math.log2(hz / (freqs[b] || AERO_EQ_FREQS[b]));
+          const qVal = this._curEqQs ? (this._curEqQs[b] || 1.0) : 1.0;
+          if (b === 0) db += g / (1 + Math.exp(oct * 2.1));
+          else if (b === 4) db += g / (1 + Math.exp(-oct * 2.1));
+          else db += g * Math.exp(-(oct * oct) * (1.3 * qVal));
+        }
+        const cy = Math.max(pY + 4, Math.min(pY + pH - 4, midY - db * dbScale));
+        if (i === 0) ctx.moveTo(pX + u * pW, cy); else ctx.lineTo(pX + u * pW, cy);
       }
-      const cy = Math.max(pY + 4, Math.min(pY + pH - 4, midY - db * dbScale));
-      if (i === 0) ctx.moveTo(pX + u * pW, cy); else ctx.lineTo(pX + u * pW, cy);
-    }
-    ctx.strokeStyle = '#a8ff78';
-    ctx.lineWidth = 2.6;
-    ctx.stroke();
+      ctx.strokeStyle = '#a8ff78';
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
 
-    const beadCols = ['#38bdf8', '#2dd4bf', '#a3e635', '#7aeafe', '#0689e4'];
-    for (let b = 0; b < 5; b++) {
-      const fHz = freqs[b] || AERO_EQ_FREQS[b];
-      const bx = pX + ((Math.log10(fHz) - minL) / spanL) * pW;
-      const by = Math.max(pY + 10, Math.min(pY + pH - 10, midY - (eqGains[b] || 0) * dbScale));
-      this._addHit(bx - 12, by - 12, 24, 24, 'aeroEqNode', b);
-      ctx.fillStyle = beadCols[b];
-      ctx.beginPath(); ctx.arc(bx, by, 7.5, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = 'rgba(255,255,255,0.82)';
-      ctx.beginPath(); ctx.ellipse(bx - 1.5, by - 2.5, 3.5, 2, 0, 0, Math.PI * 2); ctx.fill();
+      const beadCols = ['#38bdf8', '#2dd4bf', '#a3e635', '#7aeafe', '#0689e4'];
+      for (let b = 0; b < 5; b++) {
+        const fHz = freqs[b] || AERO_EQ_FREQS[b];
+        const bx = pX + ((Math.log10(fHz) - minL) / spanL) * pW;
+        const by = Math.max(pY + 10, Math.min(pY + pH - 10, midY - (eqGains[b] || 0) * dbScale));
+        this._addHit(bx - 12, by - 12, 24, 24, 'aeroEqNode', b);
+        ctx.fillStyle = beadCols[b];
+        ctx.beginPath(); ctx.arc(bx, by, 7.5, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = 'rgba(255,255,255,0.82)';
+        ctx.beginPath(); ctx.ellipse(bx - 1.5, by - 2.5, 3.5, 2, 0, 0, Math.PI * 2); ctx.fill();
+      }
     }
 
     // Bottom Section: 10 Translucent Liquid-Gel Faders (mapped smoothly across 5 EQ bands!)
@@ -1867,6 +1874,7 @@ export class AeroSuiteEngine {
     }
 
     // 8. Smooth Crystalline Waterlens Spectrum Ribbon (spatial 3-tap + temporal smoothing, Bézier spline)
+    if (this.showEqLine) {
     const spec = data.specSmooth;
     const f = data.freqMain;
     const nBins = spec ? spec.length : f.length;
@@ -1975,6 +1983,7 @@ export class AeroSuiteEngine {
         }
       }
     }
+    } // end showEqLine
 
     // 9. Bottom Interactive Palette Gel Pills (Lotus Dew · Coral Reef · Spring Glaze)
     for (let i = 0; i < AERO_POND_PALETTES.length; i++) {

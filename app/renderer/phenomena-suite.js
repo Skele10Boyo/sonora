@@ -995,86 +995,275 @@ export class PhenomenaSuiteEngine {
     const pal = PHEN_CHAMBER_PALS[this.chamberPal];
     const ac = this.accentColor ? this.accentColor.hex : pal.eMinus;
 
-    ctx.fillStyle = this._rgrad(ctx, 'qcbg', w * 0.5, h * 0.48, 18, w * 0.5, h * 0.48, Math.max(w, h) * 0.7, [
+    ctx.fillStyle = this._rgrad(ctx, 'qcbg', w * 0.5, h * 0.48, 18, w * 0.5, h * 0.48, Math.max(w, h) * 0.72, [
       0, pal.bg0, 1, pal.bg1,
     ]);
     ctx.fillRect(0, 0, w, h);
 
-    const cx = w * 0.5, cy = h * 0.47;
-    const scale = Math.min(w, h) * 0.38;
+    const cx = w * 0.5;
+    const cy = h * 0.475;
+    const chamberR = Math.min(w * 0.43, h * 0.41);
+    const scale = chamberR * 0.88;
 
-    // Detector Magnetic B-Field Reticle Grid & Fiducial Crosses
-    ctx.strokeStyle = pal.grid;
-    ctx.lineWidth = 1;
-    for (let r = 1; r <= 3; r++) {
+    // 1. Machined Pressurized Wilson Chamber Outer Housing & Clamping Bolts
+    ctx.save();
+    const bezelG = ctx.createLinearGradient(cx - chamberR, cy - chamberR, cx + chamberR, cy + chamberR);
+    bezelG.addColorStop(0, '#475569');
+    bezelG.addColorStop(0.28, '#1e293b');
+    bezelG.addColorStop(0.62, '#334155');
+    bezelG.addColorStop(1, '#0b111c');
+    ctx.beginPath();
+    ctx.arc(cx, cy, chamberR * 1.075, 0, Math.PI * 2);
+    ctx.fillStyle = bezelG;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.24)';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    // 12 radial stainless-steel chamber viewport flange bolts
+    for (let b = 0; b < 12; b++) {
+      const ba = (b / 12) * Math.PI * 2 + 0.13;
+      const bx = cx + Math.cos(ba) * chamberR * 1.038;
+      const by = cy + Math.sin(ba) * chamberR * 1.038;
       ctx.beginPath();
-      ctx.arc(cx, cy, (scale * r) / 3, 0, Math.PI * 2);
+      ctx.arc(bx, by, Math.max(2.6, chamberR * 0.015), 0, Math.PI * 2);
+      ctx.fillStyle = '#0f172a';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(203, 213, 225, 0.45)';
+      ctx.lineWidth = 1;
       ctx.stroke();
     }
-    for (let gx = 80; gx < w; gx += 120) {
-      for (let gy = 80; gy < h - 60; gy += 120) {
+
+    // Chilled Black Velvet Condensation Plate Interior (clipped cleanly to viewport glass)
+    ctx.beginPath();
+    ctx.arc(cx, cy, chamberR, 0, Math.PI * 2);
+    const plateG = ctx.createRadialGradient(cx, cy, chamberR * 0.05, cx, cy, chamberR);
+    plateG.addColorStop(0, '#070c16');
+    plateG.addColorStop(0.76, '#04070e');
+    plateG.addColorStop(1, '#020408');
+    ctx.fillStyle = plateG;
+    ctx.fill();
+    ctx.clip();
+
+    // Dual Collimated Side-Lamp Tyndall Illumination Cones (illuminating supersaturated alcohol mist)
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const side of [-1, 1]) {
+      const lx = cx + side * chamberR * 1.05;
+      const lampG = ctx.createRadialGradient(lx, cy, 4, cx + side * chamberR * 0.15, cy, chamberR * 1.35);
+      lampG.addColorStop(0, side < 0 ? 'rgba(186, 230, 253, 0.16)' : 'rgba(254, 243, 199, 0.12)');
+      lampG.addColorStop(0.45, 'rgba(56, 189, 248, 0.045)');
+      lampG.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = lampG;
+      ctx.fillRect(cx - chamberR, cy - chamberR, chamberR * 2, chamberR * 2);
+    }
+    ctx.restore();
+
+    // Precision Optical Calibration Grid, Concentric B-Field Reticle & Fiducial Crosses
+    ctx.strokeStyle = pal.grid;
+    ctx.lineWidth = 0.85;
+    for (let r = 1; r <= 4; r++) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, (chamberR * r) / 4, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    // Fine angular radial spokes (every 30 deg)
+    ctx.globalAlpha = 0.45;
+    for (let k = 0; k < 12; k++) {
+      const a = (k / 12) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * chamberR * 0.25, cy + Math.sin(a) * chamberR * 0.25);
+      ctx.lineTo(cx + Math.cos(a) * chamberR, cy + Math.sin(a) * chamberR);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+
+    // Fiducial photographic measurement crosses (+) on the chilled dark plate
+    const stepF = Math.max(58, Math.round(chamberR * 0.32));
+    for (let gx = cx - stepF * 3; gx <= cx + stepF * 3; gx += stepF) {
+      for (let gy = cy - stepF * 3; gy <= cy + stepF * 3; gy += stepF) {
+        if ((gx - cx) * (gx - cx) + (gy - cy) * (gy - cy) > (chamberR * 0.88) ** 2) continue;
         ctx.beginPath();
-        ctx.moveTo(gx - 5, gy); ctx.lineTo(gx + 5, gy);
-        ctx.moveTo(gx, gy - 5); ctx.lineTo(gx, gy + 5);
+        ctx.moveTo(gx - 4.5, gy); ctx.lineTo(gx + 4.5, gy);
+        ctx.moveTo(gx, gy - 4.5); ctx.lineTo(gx, gy + 4.5);
         ctx.stroke();
       }
     }
 
-    // Supersaturated Alcohol Vapor Droplet Mist
+    // 2. Drifting Supersaturated Isopropyl Alcohol Vapor Mist & Convection Wisps
     for (let i = 0; i < 64; i++) {
       const band = this._spec64[i];
-      const mx = (this._sx[i] * w + this._time * 9 * ((i % 3) - 1) + w) % w;
-      const my = this._sy[i] * (h - 70) + 20;
+      const angle = this._sx[i] * Math.PI * 2 + this._time * 0.06 * ((i % 2) ? 1 : -1);
+      const rad = Math.sqrt(this._sy[i]) * chamberR * 0.94;
+      const mx = cx + Math.cos(angle) * rad + Math.sin(this._time * 0.5 + i) * 6;
+      const my = cy + Math.sin(angle) * rad + Math.cos(this._time * 0.4 + i) * 5;
+      const dR = 0.9 + band * 2.1;
       ctx.fillStyle = pal.mist;
-      ctx.fillRect(mx, my, 1.4 + band * 2.2, 1.4);
+      ctx.globalAlpha = 0.22 + band * 0.45;
+      ctx.beginPath();
+      ctx.arc(mx, my, dR, 0, Math.PI * 2);
+      ctx.fill();
     }
+    ctx.globalAlpha = 1;
 
-    // 18 Relativistic Logarithmic e-/e+ Pair-Production Spirals & Alpha Streaks
+    // 3. Silky-Smooth High-Resolution Relativistic e-/e+ Pair-Production Spirals
+    // Physically accurate tangent-emergent Bethe-Bloch cyclotron trajectories sampled at
+    // 72 segments per full revolution (zero polygon facets or boxy kinks!)
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
     for (let i = 0; i < this._trkCount; i++) {
       const amp = this._trkAmp[i];
       if (amp < 0.015) continue;
 
-      const ang0 = this._trkAng[i] + this._time * 0.14 * this._trkChir[i];
-      const vtxR = scale * (0.14 + (i % 5) * 0.12);
+      const ang0 = this._trkAng[i] + this._time * 0.095 * this._trkChir[i];
+      const vtxR = scale * (0.10 + (i % 5) * 0.135);
       const vx = cx + Math.cos(ang0) * vtxR;
       const vy = cy + Math.sin(ang0) * vtxR;
 
-      // Twin opposite-chirality matter/antimatter spirals from gamma vertex
+      // Subtle gamma-ray conversion spark flash at pair-production vertex
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = pal.alpha;
+      ctx.globalAlpha = Math.min(0.85, amp * 0.9);
+      ctx.beginPath();
+      ctx.arc(vx, vy, 1.8 + amp * 2.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Twin opposite-chirality electron (e-) & positron (e+) Bethe-Bloch spirals
+      // Both tracks emerge strictly TANGENT to incoming photon direction ang0, then curve
+      // in opposite Lorentz-force directions as radiative energy loss shrinks Larmor radius!
       for (let pair = -1; pair <= 1; pair += 2) {
-        ctx.strokeStyle = pair < 0 ? ac : pal.ePlus;
-        ctx.globalAlpha = Math.min(1, amp * 1.15);
-        ctx.lineWidth = 1.2 + amp * 1.8;
-        ctx.beginPath();
-        const turns = 2.6 + amp * 3.2;
-        const maxR = scale * (0.12 + amp * 0.34);
-        for (let s = 0; s <= 34; s++) {
-          const u = s / 34;
-          const th = ang0 + pair * u * turns * Math.PI;
-          const sr = maxR * (1 - u * 0.86) * u * 2.4;
-          const px = vx + Math.cos(th) * sr;
-          const py = vy + Math.sin(th) * sr;
-          if (s === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        const col = pair < 0 ? ac : pal.ePlus;
+        const turns = 1.65 + amp * 2.35; // 1.65 to 4.0 full revolutions
+        const totalAngle = turns * Math.PI * 2;
+        const steps = Math.max(120, Math.min(280, Math.round(turns * 72))); // 72 segments per 360 deg!
+        const R0 = scale * (0.085 + amp * 0.195) * (pair < 0 ? 1.0 : 0.88);
+        const decay = 0.56 + (i % 4) * 0.08; // smooth Bethe-Bloch momentum decay rate
+
+        // Integrate smooth tangent-continuous cyclotron curve with decaying curvature radius
+        let px = vx;
+        let py = vy;
+        const dTheta = totalAngle / steps;
+        const ptsX = [];
+        const ptsY = [];
+        ptsX.push(px);
+        ptsY.push(py);
+        for (let s = 1; s <= steps; s++) {
+          const u = s / steps;
+          const curR = R0 * Math.exp(-u * decay * turns);
+          const heading = ang0 + pair * (s - 0.5) * dTheta;
+          const ds = curR * dTheta;
+          px += Math.cos(heading) * ds;
+          py += Math.sin(heading) * ds;
+          ptsX.push(px);
+          ptsY.push(py);
         }
+
+        // Pass A: Soft supersaturated vapor condensation halo
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.strokeStyle = col;
+        ctx.globalAlpha = Math.min(0.32, amp * 0.30);
+        ctx.lineWidth = 4.4 + amp * 2.6;
+        ctx.beginPath();
+        ctx.moveTo(ptsX[0], ptsY[0]);
+        for (let s = 1; s < ptsX.length; s++) ctx.lineTo(ptsX[s], ptsY[s]);
         ctx.stroke();
+
+        // Pass B: Razor-smooth luminous ionized track core
+        ctx.strokeStyle = col;
+        ctx.globalAlpha = Math.min(0.95, 0.28 + amp * 0.78);
+        ctx.lineWidth = 1.15 + amp * 1.15;
+        ctx.beginPath();
+        ctx.moveTo(ptsX[0], ptsY[0]);
+        for (let s = 1; s < ptsX.length; s++) ctx.lineTo(ptsX[s], ptsY[s]);
+        ctx.stroke();
+
+        // Pass C: Crisp incandescent white-vapor micro-droplet beading along track
+        ctx.fillStyle = '#f8fafc';
+        const beadStep = Math.max(4, Math.floor(steps / 32));
+        for (let s = 2; s < ptsX.length; s += beadStep) {
+          const fade = 1 - (s / ptsX.length) * 0.65;
+          ctx.globalAlpha = Math.min(0.88, amp * 0.85 * fade);
+          const br = 0.85 + (s % 3 === 0 ? 0.55 : 0) * amp;
+          ctx.beginPath();
+          ctx.arc(ptsX[s], ptsY[s], br, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
       }
 
-      // High-energy straight alpha recoil track on strong peaks
-      if (i % 3 === 0 && amp > 0.18) {
+      // 4. Heavy Straight Ionizing Alpha-Particle Recoil Streaks from Left Emitter Needle
+      if (i % 3 === 0 && amp > 0.14) {
+        const srcX = cx - chamberR * 0.90;
+        const srcY = cy + Math.sin(i * 1.7) * chamberR * 0.04;
+        const spread = ((i / this._trkCount) - 0.5) * 1.15 + Math.sin(this._time * 0.4 + i) * 0.08;
+        const len = chamberR * (0.38 + amp * 0.95);
+        const ex = srcX + Math.cos(spread) * len;
+        const ey = srcY + Math.sin(spread) * len;
+
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        // Soft dense alpha cloud sheath
         ctx.strokeStyle = pal.alpha;
-        ctx.globalAlpha = amp * 0.85;
-        ctx.lineWidth = 1.8;
+        ctx.globalAlpha = amp * 0.28;
+        ctx.lineWidth = 5.5;
         ctx.beginPath();
-        ctx.moveTo(cx, cy);
-        ctx.lineTo(cx + Math.cos(ang0) * scale * (0.55 + amp * 0.55), cy + Math.sin(ang0) * scale * (0.55 + amp * 0.55));
+        ctx.moveTo(srcX, srcY);
+        ctx.lineTo(ex, ey);
         ctx.stroke();
+
+        // Bright thick dense ionization core
+        ctx.strokeStyle = '#ffffff';
+        ctx.globalAlpha = Math.min(0.92, amp * 0.88);
+        ctx.lineWidth = 1.9;
+        ctx.beginPath();
+        ctx.moveTo(srcX, srcY);
+        ctx.lineTo(ex, ey);
+        ctx.stroke();
+
+        // Bragg peak burst at stopping range tip
+        ctx.fillStyle = pal.alpha;
+        ctx.globalAlpha = amp * 0.82;
+        ctx.beginPath();
+        ctx.arc(ex, ey, 2.2 + amp * 2.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
       }
     }
+
+    // Subtle Radioactive Source Pin Needle Mounted on Left Chamber Wall
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillRect(cx - chamberR, cy - 3, chamberR * 0.10, 6);
+    ctx.fillStyle = '#fbbf24';
+    ctx.beginPath();
+    ctx.arc(cx - chamberR * 0.90, cy, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Subtle Anti-Reflective Curved Glass Specular Rim Inside Chamber
+    const glassG = ctx.createRadialGradient(cx - chamberR * 0.28, cy - chamberR * 0.32, chamberR * 0.1, cx, cy, chamberR);
+    glassG.addColorStop(0, 'rgba(255, 255, 255, 0.055)');
+    glassG.addColorStop(0.62, 'rgba(255, 255, 255, 0.01)');
+    glassG.addColorStop(0.93, 'rgba(0, 0, 0, 0.18)');
+    glassG.addColorStop(1, 'rgba(0, 0, 0, 0.55)');
+    ctx.fillStyle = glassG;
+    ctx.fillRect(cx - chamberR, cy - chamberR, chamberR * 2, chamberR * 2);
+    ctx.restore();
+
+    // Crisp inner glass viewport chamfer ring
+    ctx.strokeStyle = 'rgba(186, 230, 253, 0.28)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(cx, cy, chamberR, 0, Math.PI * 2);
+    ctx.stroke();
     ctx.globalAlpha = 1;
 
     this._drawCornerCaption(
       ctx, w,
       'WILSON SUPERSATURATED RELATIVISTIC CLOUD CHAMBER',
-      'MATTER / ANTIMATTER PAIR-PRODUCTION SPIRALS  ·  B = 1.85 TESLA',
+      'SMOOTH BETHE-BLOCH e⁻/e⁺ PAIR-PRODUCTION SPIRALS  ·  B = 1.85 TESLA',
       ac
     );
     this._drawBottomPills(ctx, w, h, PHEN_CHAMBER_PALS, this.chamberPal, 'chamberPal', ac);

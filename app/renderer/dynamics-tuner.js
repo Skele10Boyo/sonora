@@ -1,4 +1,4 @@
-// Sonora v8.0.0 Sovereign — Universal Dynamics, Sensitivity & Motion Tuning Engine
+// Sonora — Universal Dynamics, Sensitivity & Motion Tuning Engine
 // Conditions audio FFT spectra (specSmooth, specFloat, specPeaks, freqMain, freqL, freqR),
 // waveform samples (timeL, timeR), band energies (bass, mid, high, rmsLin, rmsL, rmsR),
 // and animation dt at the shared engine choke point so EVERY visualizer (2D Canvas,
@@ -6,7 +6,8 @@
 // responds with user-tunable activity, peak punch, range of motion, and speed.
 // Zero per-frame allocations; persists settings to localStorage.
 
-const STORAGE_KEY = 'sonora_v8_dynamics_tuner';
+const STORAGE_KEY = 'sonora.dynamicsTuner';
+const LEGACY_STORAGE_KEY = 'sonora_v8_dynamics_tuner';
 
 export const DYNAMICS_PRESETS = {
   balanced: {
@@ -97,7 +98,7 @@ export class DynamicsTuner {
 
   _load() {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
+      const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed && typeof parsed === 'object') {

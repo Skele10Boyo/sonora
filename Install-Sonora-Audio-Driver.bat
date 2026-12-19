@@ -1,0 +1,39 @@
+@echo off
+setlocal enabledelayedexpansion
+title Sonora - Windows Virtual Audio Driver Installer
+echo.
+echo  ==============================================================
+echo    Sonora - Windows Virtual Audio Driver Installer
+echo    Auto-Downloads & Verifies Signed Virtual Audio Loopback
+echo  ==============================================================
+echo.
+
+set "INSTALL_PS1=%~dp0app\audio-router\install-virtual-driver.ps1"
+if not exist "%INSTALL_PS1%" set "INSTALL_PS1=%~dp0audio-router\install-virtual-driver.ps1"
+
+if not exist "%INSTALL_PS1%" (
+  echo  ERROR: Could not find install-virtual-driver.ps1 next to this launcher.
+  pause
+  exit /b 1
+)
+
+echo  Checking for a signed Windows virtual audio bridge driver...
+echo  (If none is installed, this will download and verify the signed
+echo   VB-Audio Virtual Cable driver automatically and prompt for UAC.)
+echo.
+
+powershell -NoProfile -ExecutionPolicy Bypass -File "%INSTALL_PS1%"
+set "RC=%ERRORLEVEL%"
+
+echo.
+if "%RC%"=="0" (
+  echo  Driver setup finished. You can now enable "Live Chrome / Windows DSP Bridge"
+  echo  inside Sonora's Audio Input Hub. (If Windows just added the driver for the
+  echo  first time and the device does not appear yet, reboot Windows once.)
+) else (
+  echo  Driver setup reported an issue (exit code %RC%).
+  echo  You can also install manually from: https://vb-audio.com/Cable/
+)
+echo.
+pause
+exit /b %RC%

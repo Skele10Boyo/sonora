@@ -1,8 +1,27 @@
+// Sonora — Flagship Photorealistic Hi-Fi Reference Decks Suite
+// Calibrated silkscreened analog VU / Watt meters with needle parallax shadows,
+// glass vacuum tubes with glowing cathodes & getter domes, machined NAB tape reels
+// with wound oxide tape packs, iridescent Bang & Olufsen optical CDs, and knurled controls.
+
 import { ambientBackdrop } from './ambient-backdrop.js';
 import { extractLogBands } from './dynamics-tuner.js';
-import { drawSonyLogo, drawSonyEsBadge, drawHardwareEmblem, drawMachinedChassis, drawOpticalGlassOverlay, computeAdaptiveDeckRect, drawChassisShadow, getSurfacePattern } from './brand-emblems.js';
+import {
+  drawSonyLogo, drawSonyEsBadge, drawHardwareEmblem,
+  drawMachinedChassis, drawOpticalGlassOverlay,
+  computeAdaptiveDeckRect, drawChassisShadow, getSurfacePattern,
+} from './brand-emblems.js';
 
 const MONO_FONT = '"JetBrains Mono", "SF Mono", ui-monospace, monospace';
+const VU_SCALE_MARKS = [
+  { t: 0.00, txt: '-20' },
+  { t: 0.20, txt: '-10' },
+  { t: 0.36, txt: '-7' },
+  { t: 0.50, txt: '-5' },
+  { t: 0.65, txt: '-3' },
+  { t: 0.78, txt: '0' },
+  { t: 0.90, txt: '+2' },
+  { t: 1.00, txt: '+3' },
+];
 
 export class PhotorealHifiSuite {
   constructor() {
@@ -41,12 +60,186 @@ export class PhotorealHifiSuite {
     this.vuPkL = stats.active ? Math.max(this.vuL, this.vuPkL - safeDt * 0.4) : this.vuPkL * Math.exp(-safeDt * 20);
     this.vuPkR = stats.active ? Math.max(this.vuR, this.vuPkR - safeDt * 0.4) : this.vuPkR * Math.exp(-safeDt * 20);
 
-    this.reelAngle += safeDt * (stats.active ? (0.65 + this.energy * 2.6) : 0.12);
+    this.reelAngle += safeDt * (stats.active ? (0.65 + this.energy * 2.6) : 0.14);
     this.cdCarriage = 0.5 + 0.5 * Math.sin(this.time * (stats.active ? 0.55 + this.energy * 0.7 : 0.25));
+  }
+
+  _drawKnob(ctx, cx, cy, r, angle = -0.6, isLight = false) {
+    ctx.save();
+    // 1. Calibrated hairline index ticks around larger controls
+    if (r >= 16) {
+      const startA = -1.25 * Math.PI;
+      const spanA = 1.5 * Math.PI;
+      ctx.strokeStyle = isLight ? 'rgba(30, 36, 44, 0.36)' : 'rgba(218, 226, 240, 0.34)';
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      for (let t = 0; t <= 10; t++) {
+        const a = startA + (t / 10) * spanA;
+        const r0 = r + 3.2;
+        const r1 = r + (t % 2 === 0 ? 6.2 : 4.6);
+        ctx.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
+        ctx.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
+      }
+      ctx.stroke();
+    }
+
+    // 2. Multi-stage directional 45° cast drop shadow (ambient penumbra + crisp contact shadow)
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.24)';
+    ctx.beginPath(); ctx.arc(cx + r * 0.16, cy + r * 0.22, r * 1.12, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.56)';
+    ctx.beginPath(); ctx.arc(cx + r * 0.08, cy + r * 0.13, r * 1.03, 0, Math.PI * 2); ctx.fill();
+
+    // 3. Recessed chassis well collar
+    ctx.fillStyle = isLight ? '#5c554a' : '#05070a';
+    ctx.beginPath(); ctx.arc(cx, cy, r + 1.6, 0, Math.PI * 2); ctx.fill();
+
+    // 4. Outer cylindrical machined skirt + fine directional knurling flutes
+    const skirtG = ctx.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
+    if (isLight) {
+      skirtG.addColorStop(0, '#ebe4d6');
+      skirtG.addColorStop(0.5, '#9d9484');
+      skirtG.addColorStop(1, '#4a453c');
+    } else {
+      skirtG.addColorStop(0, '#414956');
+      skirtG.addColorStop(0.5, '#191d24');
+      skirtG.addColorStop(1, '#06080b');
+    }
+    ctx.fillStyle = skirtG;
+    ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
+
+    const flutes = Math.max(20, Math.round(r * 1.25));
+    const knIn = r * 0.84, knOut = r - 0.35;
+    ctx.lineWidth = 0.95;
+    ctx.strokeStyle = isLight ? 'rgba(255, 252, 244, 0.42)' : 'rgba(255, 255, 255, 0.17)';
+    ctx.beginPath();
+    for (let f = 0; f < flutes; f++) {
+      const fa = (f / flutes) * Math.PI * 2;
+      if (Math.cos(fa + 0.82) >= 0) {
+        ctx.moveTo(cx + Math.cos(fa) * knIn, cy + Math.sin(fa) * knIn);
+        ctx.lineTo(cx + Math.cos(fa) * knOut, cy + Math.sin(fa) * knOut);
+      }
+    }
+    ctx.stroke();
+    ctx.strokeStyle = isLight ? 'rgba(30, 26, 20, 0.22)' : 'rgba(0, 0, 0, 0.42)';
+    ctx.beginPath();
+    for (let f = 0; f < flutes; f++) {
+      const fa = (f / flutes) * Math.PI * 2;
+      if (Math.cos(fa + 0.82) < 0) {
+        ctx.moveTo(cx + Math.cos(fa) * knIn, cy + Math.sin(fa) * knIn);
+        ctx.lineTo(cx + Math.cos(fa) * knOut, cy + Math.sin(fa) * knOut);
+      }
+    }
+    ctx.stroke();
+
+    // 5. Polished 45° metallic chamfer ring
+    const faceR = r * 0.82;
+    const chamG = ctx.createLinearGradient(cx - faceR, cy - faceR, cx + faceR, cy + faceR);
+    if (isLight) {
+      chamG.addColorStop(0, '#ffffff');
+      chamG.addColorStop(0.5, '#c2b9a8');
+      chamG.addColorStop(1, '#686054');
+    } else {
+      chamG.addColorStop(0, '#727c8f');
+      chamG.addColorStop(0.5, '#2b313c');
+      chamG.addColorStop(1, '#0b0d12');
+    }
+    ctx.strokeStyle = chamG;
+    ctx.lineWidth = Math.max(1.2, r * 0.08);
+    ctx.beginPath(); ctx.arc(cx, cy, faceR, 0, Math.PI * 2); ctx.stroke();
+
+    // 6. Spun-aluminum / satin-anodized top face with directional dome light + concentric lathe turning rings
+    const capG = ctx.createRadialGradient(cx - faceR * 0.34, cy - faceR * 0.34, faceR * 0.06, cx, cy, faceR);
+    if (isLight) {
+      capG.addColorStop(0, '#fcfaf4');
+      capG.addColorStop(0.55, '#d6cebe');
+      capG.addColorStop(1, '#8c8475');
+    } else {
+      capG.addColorStop(0, '#495261');
+      capG.addColorStop(0.52, '#21262f');
+      capG.addColorStop(1, '#0d1016');
+    }
+    ctx.fillStyle = capG;
+    ctx.beginPath(); ctx.arc(cx, cy, faceR * 0.94, 0, Math.PI * 2); ctx.fill();
+
+    // Fine concentric lathe-turned micro-grooves
+    ctx.strokeStyle = isLight ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.06)';
+    ctx.lineWidth = 0.6;
+    for (let ring = 0.32; ring <= 0.78; ring += 0.22) {
+      ctx.beginPath(); ctx.arc(cx, cy, faceR * ring, 0, Math.PI * 2); ctx.stroke();
+    }
+
+    // Specular upper-left rim arc catchlight
+    ctx.strokeStyle = isLight ? 'rgba(255,255,255,0.72)' : 'rgba(255,255,255,0.28)';
+    ctx.lineWidth = 1.0;
+    ctx.beginPath(); ctx.arc(cx, cy, faceR * 0.92, -Math.PI * 0.92, -Math.PI * 0.18); ctx.stroke();
+
+    // 7. Recessed engraved pointer groove + crisp indicator inlay
+    const ca = Math.cos(angle), sa = Math.sin(angle);
+    const px0 = cx + ca * (faceR * 0.26), py0 = cy + sa * (faceR * 0.26);
+    const px1 = cx + ca * (faceR * 0.88), py1 = cy + sa * (faceR * 0.88);
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = 'rgba(0,0,0,0.65)';
+    ctx.lineWidth = Math.max(2.6, r * 0.14);
+    ctx.beginPath(); ctx.moveTo(px0 + 0.6, py0 + 0.8); ctx.lineTo(px1 + 0.6, py1 + 0.8); ctx.stroke();
+
+    ctx.strokeStyle = isLight ? '#18202c' : '#f8fafc';
+    ctx.lineWidth = Math.max(1.8, r * 0.09);
+    ctx.beginPath(); ctx.moveTo(px0, py0); ctx.lineTo(px1, py1); ctx.stroke();
+    ctx.restore();
+  }
+
+  _drawVacuumTube(ctx, cx, cy, wT, hT, glowRgb, energy) {
+    ctx.save();
+    const rx = cx - wT * 0.5, ry = cy - hT * 0.5;
+    // Recessed dark glass tube window socket
+    ctx.fillStyle = '#06080c';
+    ctx.beginPath(); ctx.roundRect(rx - 4, ry - 4, wT + 8, hT + 8, 6); ctx.fill();
+
+    // Warm filament / McIntosh emerald under-glow
+    const glow = ctx.createRadialGradient(cx, cy + hT * 0.08, 2, cx, cy + hT * 0.08, wT * 1.1);
+    glow.addColorStop(0, `rgba(${glowRgb}, ${(0.72 + energy * 0.28).toFixed(3)})`);
+    glow.addColorStop(0.55, `rgba(${glowRgb}, ${(0.22 + energy * 0.24).toFixed(3)})`);
+    glow.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath(); ctx.arc(cx, cy, wT * 1.05, 0, Math.PI * 2); ctx.fill();
+
+    // Glass vacuum envelope silhouette
+    ctx.beginPath();
+    ctx.roundRect(rx + 2, ry + 2, wT - 4, hT - 6, [wT * 0.42, wT * 0.42, 3, 3]);
+    ctx.fillStyle = 'rgba(210, 225, 240, 0.10)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.36)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    // Silvered barium getter dome at top of tube
+    ctx.fillStyle = 'rgba(180, 192, 208, 0.38)';
+    ctx.beginPath();
+    ctx.arc(cx, ry + wT * 0.36, wT * 0.34, Math.PI, 0);
+    ctx.fill();
+
+    // Internal dark metallic anode box + incandescent filament core
+    ctx.fillStyle = '#1f242c';
+    ctx.fillRect(cx - wT * 0.22, cy - hT * 0.16, wT * 0.44, hT * 0.42);
+    ctx.fillStyle = `rgba(${glowRgb}, ${(0.85 + energy * 0.15).toFixed(3)})`;
+    ctx.fillRect(cx - 1.6, cy - hT * 0.14, 3.2, hT * 0.36);
+
+    // Specular glass highlight streak along left shoulder
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.46)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(rx + 5, ry + hT * 0.22);
+    ctx.lineTo(rx + 5, ry + hT * 0.76);
+    ctx.stroke();
+    ctx.restore();
   }
 
   _drawAnalogVU(ctx, x, y, w, h, val, pk, bgCol, needleCol, label, isLightDial = false) {
     ctx.save();
+    // Recessed brushed bezel frame
+    ctx.fillStyle = '#07090d';
+    ctx.beginPath(); ctx.roundRect(x - 2, y - 2, w + 4, h + 4, 7); ctx.fill();
+
     ctx.fillStyle = bgCol;
     ctx.beginPath(); ctx.roundRect(x, y, w, h, 6); ctx.fill();
     ctx.save(); ctx.clip();
@@ -64,13 +257,13 @@ export class PhotorealHifiSuite {
     let pair = this._vuBulbCache.get(bKey);
     if (!pair) {
       if (this._vuBulbCache.size > 48) this._vuBulbCache.clear();
-      const gL = ctx.createRadialGradient(x + w * 0.27, y + h * 0.04, 1, x + w * 0.27, y + h * 0.09, Math.max(24, w * 0.34));
-      gL.addColorStop(0, isLightDial ? 'rgba(255, 242, 198, 0.38)' : 'rgba(255, 226, 160, 0.22)');
-      gL.addColorStop(0.5, isLightDial ? 'rgba(255, 198, 108, 0.14)' : 'rgba(130, 210, 255, 0.08)');
+      const gL = ctx.createRadialGradient(x + w * 0.27, y + h * 0.04, 1, x + w * 0.27, y + h * 0.09, Math.max(24, w * 0.38));
+      gL.addColorStop(0, isLightDial ? 'rgba(255, 242, 198, 0.42)' : 'rgba(255, 226, 160, 0.24)');
+      gL.addColorStop(0.5, isLightDial ? 'rgba(255, 198, 108, 0.16)' : 'rgba(130, 210, 255, 0.09)');
       gL.addColorStop(1, 'rgba(0, 0, 0, 0)');
-      const gR = ctx.createRadialGradient(x + w * 0.73, y + h * 0.04, 1, x + w * 0.73, y + h * 0.09, Math.max(24, w * 0.34));
-      gR.addColorStop(0, isLightDial ? 'rgba(255, 242, 198, 0.38)' : 'rgba(255, 226, 160, 0.22)');
-      gR.addColorStop(0.5, isLightDial ? 'rgba(255, 198, 108, 0.14)' : 'rgba(130, 210, 255, 0.08)');
+      const gR = ctx.createRadialGradient(x + w * 0.73, y + h * 0.04, 1, x + w * 0.73, y + h * 0.09, Math.max(24, w * 0.38));
+      gR.addColorStop(0, isLightDial ? 'rgba(255, 242, 198, 0.42)' : 'rgba(255, 226, 160, 0.24)');
+      gR.addColorStop(0.5, isLightDial ? 'rgba(255, 198, 108, 0.16)' : 'rgba(130, 210, 255, 0.09)');
       gR.addColorStop(1, 'rgba(0, 0, 0, 0)');
       pair = [gL, gR];
       this._vuBulbCache.set(bKey, pair);
@@ -78,70 +271,158 @@ export class PhotorealHifiSuite {
     ctx.fillStyle = pair[0]; ctx.fillRect(x, y, w, h);
     ctx.fillStyle = pair[1]; ctx.fillRect(x, y, w, h);
 
-    const cx = x + w * 0.5, cy = y + h * 1.06;
-    const r = Math.min(w * 0.44, h * 0.86);
+    const cx = x + w * 0.5, cy = y + h * 1.08;
+    const r = Math.max(14, Math.min(w * 0.44, h * 0.86));
+    const startA = -Math.PI * 0.78;
+    const spanA = Math.PI * 0.56;
+
+    // Main calibrated arc + red overload zone
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, startA, startA + spanA * 0.78);
+    ctx.strokeStyle = isLightDial ? 'rgba(15,23,42,0.62)' : 'rgba(255,255,255,0.52)';
+    ctx.lineWidth = 1.8; ctx.stroke();
 
     ctx.beginPath();
-    ctx.arc(cx, cy, r, -Math.PI * 0.78, -Math.PI * 0.22);
-    ctx.strokeStyle = isLightDial ? 'rgba(15,23,42,0.55)' : 'rgba(255,255,255,0.45)';
-    ctx.lineWidth = 2; ctx.stroke();
+    ctx.arc(cx, cy, r, startA + spanA * 0.78, startA + spanA);
+    ctx.strokeStyle = '#ef4444'; ctx.lineWidth = 4.2; ctx.stroke();
 
+    // Inner Watt percentage secondary hairline scale
     ctx.beginPath();
-    ctx.arc(cx, cy, r, -Math.PI * 0.34, -Math.PI * 0.22);
-    ctx.strokeStyle = '#ef4444'; ctx.lineWidth = 4.5; ctx.stroke();
+    ctx.arc(cx, cy, Math.max(2, r - 11), startA, startA + spanA);
+    ctx.strokeStyle = isLightDial ? 'rgba(15,23,42,0.24)' : 'rgba(255,255,255,0.20)';
+    ctx.lineWidth = 1; ctx.stroke();
 
-    for (let i = 0; i <= 10; i++) {
-      const a = -Math.PI * 0.78 + (i / 10) * Math.PI * 0.56;
+    // Fine intermediate graduations (20 ticks)
+    for (let i = 0; i <= 20; i++) {
+      const u = i / 20;
+      const a = startA + u * spanA;
+      const major = i % 2 === 0;
       ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(a) * (r - 8), cy + Math.sin(a) * (r - 8));
-      ctx.lineTo(cx + Math.cos(a) * (r + 2), cy + Math.sin(a) * (r + 2));
-      ctx.strokeStyle = i >= 8 ? '#ef4444' : isLightDial ? 'rgba(15,23,42,0.75)' : 'rgba(255,255,255,0.68)';
-      ctx.lineWidth = 1.5; ctx.stroke();
+      ctx.moveTo(cx + Math.cos(a) * (r - (major ? 8 : 4.5)), cy + Math.sin(a) * (r - (major ? 8 : 4.5)));
+      ctx.lineTo(cx + Math.cos(a) * (r + (major ? 2.5 : 0.5)), cy + Math.sin(a) * (r + (major ? 2.5 : 0.5)));
+      ctx.strokeStyle = u >= 0.78 ? '#ef4444' : isLightDial ? 'rgba(15,23,42,0.75)' : 'rgba(255,255,255,0.68)';
+      ctx.lineWidth = major ? 1.5 : 1; ctx.stroke();
     }
 
+    // Silkscreened calibrated dB numerals along scale arc (when meter is large enough)
+    if (w > 120) {
+      ctx.font = `700 ${Math.max(8, Math.min(10, Math.round(w * 0.03)))}px ${MONO_FONT}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (let m = 0; m < VU_SCALE_MARKS.length; m++) {
+        const mk = VU_SCALE_MARKS[m];
+        const a = startA + mk.t * spanA;
+        const tx = cx + Math.cos(a) * (r - 19);
+        const ty = cy + Math.sin(a) * (r - 19);
+        ctx.fillStyle = mk.t >= 0.78 ? '#ef4444' : isLightDial ? '#1e293b' : 'rgba(241,245,249,0.84)';
+        ctx.fillText(mk.txt, tx, ty);
+      }
+      ctx.textBaseline = 'alphabetic';
+    }
+
+    // Red peak-hold tick
     if (pk > 0.02) {
-      const pa = -Math.PI * 0.78 + Math.min(1, pk) * Math.PI * 0.56;
+      const pa = startA + Math.min(1, pk) * spanA;
       ctx.beginPath();
       ctx.moveTo(cx + Math.cos(pa) * (r - 12), cy + Math.sin(pa) * (r - 12));
       ctx.lineTo(cx + Math.cos(pa) * (r + 4), cy + Math.sin(pa) * (r + 4));
       ctx.strokeStyle = '#ef4444'; ctx.lineWidth = 1.8; ctx.stroke();
     }
 
-    const na = -Math.PI * 0.78 + Math.min(1, Math.max(0, val)) * Math.PI * 0.56;
+    // Parallax drop-shadow cast by physical needle onto recessed dial face
+    const na = startA + Math.min(1, Math.max(0, val)) * spanA;
+    ctx.beginPath();
+    ctx.moveTo(cx + 3, cy + 2);
+    ctx.lineTo(cx + Math.cos(na) * (r + 5) + 3, cy + Math.sin(na) * (r + 5) + 2);
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.36)'; ctx.lineWidth = 3.2; ctx.lineCap = 'round'; ctx.stroke();
+
+    // Crisp tapered physical needle
     ctx.beginPath();
     ctx.moveTo(cx, cy);
     ctx.lineTo(cx + Math.cos(na) * (r + 5), cy + Math.sin(na) * (r + 5));
-    ctx.strokeStyle = needleCol; ctx.lineWidth = 2.6; ctx.lineCap = 'round'; ctx.stroke();
+    ctx.strokeStyle = needleCol; ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.stroke();
 
+    // Jewel pivot cap
     ctx.fillStyle = isLightDial ? '#cbd5e1' : '#090d14';
-    ctx.beginPath(); ctx.arc(cx, y + h, Math.min(28, w * 0.12), Math.PI, 0); ctx.fill();
+    ctx.beginPath(); ctx.arc(cx, y + h, Math.min(26, w * 0.12), Math.PI, 0); ctx.fill();
+    ctx.strokeStyle = isLightDial ? '#64748b' : 'rgba(255,255,255,0.22)';
+    ctx.lineWidth = 1; ctx.stroke();
 
-    ctx.font = `700 10px ${MONO_FONT}`;
+    ctx.font = `700 ${w > 110 ? 9.5 : 8}px ${MONO_FONT}`;
     ctx.fillStyle = isLightDial ? '#1e293b' : 'rgba(255,255,255,0.84)';
     ctx.textAlign = 'center';
-    ctx.fillText(label, cx, y + h - 22);
+    ctx.fillText(label, cx, y + h - 18);
     ctx.restore();
-    drawOpticalGlassOverlay(ctx, x, y, w, h, 6, 0.11);
+    drawOpticalGlassOverlay(ctx, x, y, w, h, 6, 0.12);
     ctx.restore();
   }
 
-  _drawTapeReel(ctx, cx, cy, r, angle, accent, flanges = 3) {
+  _drawTapeReel(ctx, cx, cy, r, angle, accent, flanges = 3, packFill = 0.72) {
     ctx.save();
+    // Cast reel shadow onto brushed deck plate
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.beginPath(); ctx.arc(cx + 3, cy + 5, r + 1, 0, Math.PI * 2); ctx.fill();
+
+    // Dark ferric-oxide magnetic tape pack wound beneath aluminum flange
+    ctx.beginPath(); ctx.arc(cx, cy, r * packFill, 0, Math.PI * 2);
+    ctx.fillStyle = '#241812'; ctx.fill();
+    ctx.strokeStyle = '#3d281d'; ctx.lineWidth = 1.5; ctx.stroke();
+
     ctx.translate(cx, cy);
     ctx.rotate(angle);
+
+    // Machined brushed aluminum NAB flange
+    const fg = ctx.createLinearGradient(-r, -r, r, r);
+    fg.addColorStop(0, '#94a3b8');
+    fg.addColorStop(0.45, '#e2e8f0');
+    fg.addColorStop(1, '#475569');
     ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2);
-    ctx.fillStyle = '#141820'; ctx.fill();
-    ctx.strokeStyle = accent; ctx.lineWidth = 2.2; ctx.stroke();
-    ctx.beginPath(); ctx.arc(0, 0, r * 0.86, 0, Math.PI * 2);
-    ctx.fillStyle = '#252a35'; ctx.fill();
+    ctx.fillStyle = fg; ctx.fill();
+    ctx.strokeStyle = accent; ctx.lineWidth = 1.8; ctx.stroke();
+
+    // Cutout NAB windows showing dark oxide magnetic tape underneath
     for (let i = 0; i < flanges; i++) {
-      const a = (i / flanges) * Math.PI * 2;
+      const a0 = (i / flanges) * Math.PI * 2 + 0.18;
+      const a1 = ((i + 1) / flanges) * Math.PI * 2 - 0.18;
       ctx.beginPath();
-      ctx.arc(Math.cos(a) * r * 0.52, Math.sin(a) * r * 0.52, r * 0.21, 0, Math.PI * 2);
-      ctx.fillStyle = '#07090d'; ctx.fill();
+      ctx.arc(0, 0, r * 0.84, a0, a1);
+      ctx.arc(0, 0, r * 0.36, a1, a0, true);
+      ctx.closePath();
+      ctx.fillStyle = '#18110d'; ctx.fill();
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.55)'; ctx.lineWidth = 1.2; ctx.stroke();
     }
-    ctx.beginPath(); ctx.arc(0, 0, r * 0.2, 0, Math.PI * 2);
-    ctx.fillStyle = '#cbd5e1'; ctx.fill();
+
+    // Machined NAB trident hub clamp
+    ctx.beginPath(); ctx.arc(0, 0, r * 0.25, 0, Math.PI * 2);
+    ctx.fillStyle = '#0f172a'; ctx.fill();
+    ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 1.6; ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, 0, r * 0.09, 0, Math.PI * 2);
+    ctx.fillStyle = '#e2e8f0'; ctx.fill();
+    ctx.restore();
+  }
+
+  _drawTapePath(ctx, lx, rx, yReel, yGuide, r) {
+    ctx.save();
+    // Ferric tape ribbon routed from left reel through chrome tension rollers & headblock to right reel
+    ctx.strokeStyle = '#4a3123';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(lx - r * 0.65, yReel + r * 0.2);
+    ctx.lineTo(lx - r * 0.35, yGuide);
+    ctx.lineTo(rx + r * 0.35, yGuide);
+    ctx.lineTo(rx + r * 0.65, yReel + r * 0.2);
+    ctx.stroke();
+    // Machined stainless tension rollers + central record/repro headblock shield
+    for (const gx of [lx - r * 0.35, rx + r * 0.35]) {
+      ctx.fillStyle = '#cbd5e1';
+      ctx.beginPath(); ctx.arc(gx, yGuide, 6.5, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#334155';
+      ctx.beginPath(); ctx.arc(gx, yGuide, 2.5, 0, Math.PI * 2); ctx.fill();
+    }
+    const midX = (lx + rx) * 0.5;
+    ctx.fillStyle = '#1e242c';
+    ctx.beginPath(); ctx.roundRect(midX - 38, yGuide - 10, 76, 16, 4); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.22)'; ctx.lineWidth = 1; ctx.stroke();
     ctx.restore();
   }
 
@@ -149,14 +430,20 @@ export class PhotorealHifiSuite {
     ctx.fillStyle = '#05080d';
     ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, 6); ctx.fill();
     const colW = bw / 24;
+    const segH = 4, segGap = 2;
     for (let i = 0; i < 24; i++) {
       const barH = this.bands[i] * (bh - 14);
+      const x = bx + i * colW + 3;
+      const wBar = Math.max(2.5, colW - 6);
+      const bottomY = by + bh - 7;
       ctx.fillStyle = i > 19 ? clipCol : barCol;
-      ctx.fillRect(bx + i * colW + 3, by + bh - barH - 7, Math.max(2, colW - 6), barH);
+      for (let sy = bottomY - segH; sy >= bottomY - barH; sy -= (segH + segGap)) {
+        ctx.fillRect(x, sy, wBar, segH);
+      }
       if (this.peaks[i] > 0.015) {
-        const pkY = by + bh - this.peaks[i] * (bh - 14) - 9;
+        const pkY = bottomY - this.peaks[i] * (bh - 14) - 2;
         ctx.fillStyle = '#ffffff';
-        ctx.fillRect(bx + i * colW + 3, pkY, Math.max(2, colW - 6), 2);
+        ctx.fillRect(x, pkY, wBar, 2);
       }
     }
     drawOpticalGlassOverlay(ctx, bx, by, bw, bh, 6, 0.07);
@@ -199,37 +486,67 @@ export class PhotorealHifiSuite {
       const vuW = rw * 0.42, vuH = rh * 0.43;
       this._drawAnalogVU(ctx, rx + rw * 0.055, ry + 54, vuW, vuH, this.vuL, this.vuPkL, '#06151c', '#fbbf24', 'CH-L POWER (WATTS)');
       this._drawAnalogVU(ctx, rx + rw * 0.525, ry + 54, vuW, vuH, this.vuR, this.vuPkR, '#06151c', '#38bdf8', 'CH-R POWER (WATTS)');
-      this._drawBottomBar(ctx, rx + 28, ry + 54 + vuH + 14, rw - 56, rh - (54 + vuH + 30), '#fbbf24', '#ef4444');
+      this._drawKnob(ctx, rx + rw * 0.08, ry + rh - 36, 18, -0.9, true);
+      this._drawKnob(ctx, rx + rw * 0.92, ry + rh - 36, 18, 0.5, true);
+      this._drawBottomBar(ctx, rx + rw * 0.14, ry + 54 + vuH + 14, rw * 0.72, rh - (54 + vuH + 30), '#fbbf24', '#ef4444');
     } else if (mode === 'hifi8-mcintosh') {
-      const vuW = rw * 0.40, vuH = rh * 0.44;
-      this._drawAnalogVU(ctx, rx + rw * 0.05, ry + 54, vuW, vuH, this.vuL, this.vuPkL, '#042246', '#e0f2fe', 'LEFT OUTPUT WATTS');
-      this._drawAnalogVU(ctx, rx + rw * 0.55, ry + 54, vuW, vuH, this.vuR, this.vuPkR, '#042246', '#e0f2fe', 'RIGHT OUTPUT WATTS');
+      // Signature McIntosh polished silver-aluminum side end-caps framing black glass faceplate
+      const capW = Math.max(8, rw * 0.012);
+      const capL = ctx.createLinearGradient(rx + 2, ry, rx + 2 + capW, ry);
+      capL.addColorStop(0, '#64748b'); capL.addColorStop(0.45, '#f1f5f9'); capL.addColorStop(1, '#334155');
+      ctx.fillStyle = capL;
+      ctx.fillRect(rx + 2, ry + 8, capW, rh - 16);
+      const capR = ctx.createLinearGradient(rx + rw - capW - 2, ry, rx + rw - 2, ry);
+      capR.addColorStop(0, '#334155'); capR.addColorStop(0.55, '#f1f5f9'); capR.addColorStop(1, '#64748b');
+      ctx.fillStyle = capR;
+      ctx.fillRect(rx + rw - capW - 2, ry + 8, capW, rh - 16);
+
+      const vuW = rw * 0.37, vuH = rh * 0.44;
+      this._drawAnalogVU(ctx, rx + rw * 0.045, ry + 54, vuW, vuH, this.vuL, this.vuPkL, '#042246', '#e0f2fe', 'LEFT OUTPUT WATTS');
+      this._drawAnalogVU(ctx, rx + rw * 0.585, ry + 54, vuW, vuH, this.vuR, this.vuPkR, '#042246', '#e0f2fe', 'RIGHT OUTPUT WATTS');
+      // Recessed black-glass vacuum tube bay & 4 Iconic McIntosh 12AX7A Vacuum Tubes with Emerald Backlighting
+      const bayX = rx + rw * 0.5 - 46, bayY = ry + 56, bayW = 92, bayH = 128;
+      ctx.fillStyle = '#04070a';
+      ctx.beginPath(); ctx.roundRect(bayX, bayY, bayW, bayH, 6); ctx.fill();
+      ctx.strokeStyle = 'rgba(78, 242, 136, 0.24)'; ctx.lineWidth = 1; ctx.stroke();
       for (let t = 0; t < 4; t++) {
-        const tx = rx + rw * 0.5 + (t < 2 ? -20 : 20), ty = ry + 84 + (t % 2) * 54;
-        const tg = ctx.createRadialGradient(tx, ty, 2, tx, ty, 16);
-        tg.addColorStop(0, `rgba(110, 231, 183, ${(0.55 + this.energy * 0.42).toFixed(3)})`);
-        tg.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = tg; ctx.beginPath(); ctx.arc(tx, ty, 16, 0, Math.PI * 2); ctx.fill();
+        const tx = rx + rw * 0.5 + (t < 2 ? -22 : 22);
+        const ty = ry + 90 + (t % 2) * 58;
+        this._drawVacuumTube(ctx, tx, ty, 22, 42, '78, 242, 136', this.energy);
       }
-      this._drawBottomBar(ctx, rx + 28, ry + 54 + vuH + 14, rw - 56, rh - (54 + vuH + 30), '#4ef288', '#ef4444');
+      ctx.font = `700 8px ${MONO_FONT}`;
+      ctx.fillStyle = '#4ef288';
+      ctx.textAlign = 'center';
+      ctx.fillText('12AX7A HYBRID', rx + rw * 0.5, bayY + bayH + 14);
+
+      this._drawKnob(ctx, rx + rw * 0.08, ry + rh - 44, 19, -0.7, false);
+      this._drawKnob(ctx, rx + rw * 0.92, ry + rh - 44, 19, 0.4, false);
+      ctx.font = `700 8.5px ${MONO_FONT}`;
+      ctx.fillStyle = '#4ef288';
+      ctx.fillText('INPUT', rx + rw * 0.08, ry + rh - 14);
+      ctx.fillText('VOLUME', rx + rw * 0.92, ry + rh - 14);
+      this._drawBottomBar(ctx, rx + rw * 0.14, ry + 54 + vuH + 14, rw * 0.72, rh - (54 + vuH + 30), '#4ef288', '#ef4444');
     } else if (mode === 'hifi8-accuphase') {
-      const vuW = rw * 0.42, vuH = rh * 0.40;
+      const vuW = rw * 0.42, vuH = rh * 0.41;
       this._drawAnalogVU(ctx, rx + rw * 0.055, ry + 54, vuW, vuH, this.vuL, this.vuPkL, '#2b200a', '#fde68a', 'LEFT CLASS-A dB');
       this._drawAnalogVU(ctx, rx + rw * 0.525, ry + 54, vuW, vuH, this.vuR, this.vuPkR, '#2b200a', '#fde68a', 'RIGHT CLASS-A dB');
-      const gx = rx + rw * 0.5 - 90, gy = ry + 54 + vuH - 36;
-      ctx.fillStyle = '#0c0804'; ctx.fillRect(gx, gy, 180, 28);
+      const gx = rx + rw * 0.5 - 92, gy = ry + 54 + vuH - 36;
+      ctx.fillStyle = '#0c0804'; ctx.beginPath(); ctx.roundRect(gx, gy, 184, 28, 4); ctx.fill();
       ctx.font = `800 13px ${MONO_FONT}`; ctx.fillStyle = '#ef4444'; ctx.textAlign = 'center';
       ctx.fillText(`-${Math.max(0, ((1 - this.energy) * 48)).toFixed(1)} dB   48.0kHz`, rx + rw * 0.5, gy + 19);
-      this._drawBottomBar(ctx, rx + 28, ry + 54 + vuH + 14, rw - 56, rh - (54 + vuH + 30), '#fbbf24', '#ef4444');
+      this._drawKnob(ctx, rx + rw * 0.08, ry + rh - 36, 18, -0.5, true);
+      this._drawKnob(ctx, rx + rw * 0.92, ry + rh - 36, 18, 0.3, true);
+      this._drawBottomBar(ctx, rx + rw * 0.14, ry + 54 + vuH + 14, rw * 0.72, rh - (54 + vuH + 30), '#fbbf24', '#ef4444');
     } else if (mode === 'hifi8-nagra') {
-      // Swiss Nagra IV-S Field Deck + Giant Coaxial Twin-Needle Modulometer
-      const rr = Math.min(rw * 0.16, rh * 0.27);
-      this._drawTapeReel(ctx, rx + rw * 0.24, ry + rh * 0.42, rr, this.reelAngle, '#f59e0b', 3);
-      this._drawTapeReel(ctx, rx + rw * 0.76, ry + rh * 0.42, rr, this.reelAngle * 1.05, '#f59e0b', 3);
-      const mx = rx + rw * 0.37, my = ry + 58, mw = rw * 0.26, mh = rh * 0.42;
+      const rr = Math.min(rw * 0.155, rh * 0.255);
+      const lx = rx + rw * 0.22, rrx = rx + rw * 0.78, ryReel = ry + rh * 0.40;
+      this._drawTapePath(ctx, lx, rrx, ryReel, ry + rh * 0.66, rr);
+      this._drawTapeReel(ctx, lx, ryReel, rr, this.reelAngle, '#f59e0b', 3, 0.78);
+      this._drawTapeReel(ctx, rrx, ryReel, rr, this.reelAngle * 1.05, '#f59e0b', 3, 0.64);
+      const mx = rx + rw * 0.38, my = ry + 56, mw = rw * 0.24, mh = rh * 0.39;
       ctx.fillStyle = '#11161c'; ctx.beginPath(); ctx.roundRect(mx, my, mw, mh, 8); ctx.fill();
       const pivX = mx + mw * 0.5, pivY = my + mh * 0.9, mr = Math.min(mw * 0.44, mh * 0.72);
-      ctx.strokeStyle = 'rgba(255,255,255,0.4)'; ctx.lineWidth = 1.6;
+      ctx.strokeStyle = 'rgba(255,255,255,0.45)'; ctx.lineWidth = 1.6;
       ctx.beginPath(); ctx.arc(pivX, pivY, mr, -Math.PI * 0.8, -Math.PI * 0.2); ctx.stroke();
       const aL = -Math.PI * 0.8 + this.vuL * Math.PI * 0.6;
       const aR = -Math.PI * 0.8 + this.vuR * Math.PI * 0.6;
@@ -239,61 +556,94 @@ export class PhotorealHifiSuite {
       ctx.beginPath(); ctx.moveTo(pivX, pivY); ctx.lineTo(pivX + Math.cos(aR) * mr, pivY + Math.sin(aR) * mr); ctx.stroke();
       ctx.font = `700 8px ${MONO_FONT}`; ctx.fillStyle = '#e2e8f0'; ctx.textAlign = 'center';
       ctx.fillText('MODULOMETER L/R', pivX, my + mh - 8);
-      drawOpticalGlassOverlay(ctx, mx, my, mw, mh, 8, 0.1);
-      this._drawBottomBar(ctx, rx + 28, ry + rh * 0.72, rw - 56, rh * 0.22, '#f59e0b', '#ef4444');
+      drawOpticalGlassOverlay(ctx, mx, my, mw, mh, 8, 0.11);
+      this._drawBottomBar(ctx, rx + 28, ry + rh * 0.73, rw - 56, rh * 0.21, '#f59e0b', '#ef4444');
     } else if (mode === 'hifi8-studer') {
-      // Studer A800 — 8-Channel Studio Meter Bridge + Master NAB Reels
-      const rr = Math.min(rw * 0.15, rh * 0.25);
-      this._drawTapeReel(ctx, rx + rw * 0.22, ry + rh * 0.36, rr, this.reelAngle, '#fb923c', 4);
-      this._drawTapeReel(ctx, rx + rw * 0.78, ry + rh * 0.36, rr, this.reelAngle * 1.03, '#fb923c', 4);
-      ctx.fillStyle = '#0a0d12'; ctx.fillRect(rx + rw * 0.36, ry + rh * 0.28, rw * 0.28, rh * 0.14);
-      ctx.font = `800 16px ${MONO_FONT}`; ctx.fillStyle = '#fb923c'; ctx.textAlign = 'center';
-      ctx.fillText(`00:${String(Math.floor(this.time) % 60).padStart(2, '0')}:18 IPS`, rx + rw * 0.5, ry + rh * 0.37);
+      const rr = Math.min(rw * 0.145, rh * 0.235);
+      const lx = rx + rw * 0.21, rrx = rx + rw * 0.79, ryReel = ry + rh * 0.34;
+      this._drawTapePath(ctx, lx, rrx, ryReel, ry + rh * 0.54, rr);
+      this._drawTapeReel(ctx, lx, ryReel, rr, this.reelAngle, '#fb923c', 3, 0.80);
+      this._drawTapeReel(ctx, rrx, ryReel, rr, this.reelAngle * 1.03, '#fb923c', 3, 0.62);
+      ctx.fillStyle = '#0a0d12'; ctx.beginPath(); ctx.roundRect(rx + rw * 0.36, ry + rh * 0.24, rw * 0.28, rh * 0.14, 4); ctx.fill();
+      ctx.font = `800 15px ${MONO_FONT}`; ctx.fillStyle = '#fb923c'; ctx.textAlign = 'center';
+      ctx.fillText(`00:${String(Math.floor(this.time) % 60).padStart(2, '0')}:15 IPS`, rx + rw * 0.5, ry + rh * 0.33);
       const chW = (rw - 72) / 8;
       for (let c = 0; c < 8; c++) {
-        this._drawAnalogVU(ctx, rx + 32 + c * chW, ry + rh * 0.60, chW - 8, rh * 0.30, this.bands[c * 3], this.peaks[c * 3], '#1c1914', '#fb923c', `TRK ${c + 1}`);
+        this._drawAnalogVU(ctx, rx + 32 + c * chW, ry + rh * 0.61, chW - 8, rh * 0.30, this.bands[c * 3], this.peaks[c * 3], '#1c1914', '#fb923c', `TRK ${c + 1}`);
       }
     } else if (mode === 'hifi8-revox') {
-      // Revox B77 MkII — Dark Nextel Grey Master Deck with Twin Oversized VU + Bargraph
-      const rr = Math.min(rw * 0.16, rh * 0.27);
-      this._drawTapeReel(ctx, rx + rw * 0.26, ry + rh * 0.39, rr, this.reelAngle, '#fcd34d', 3);
-      this._drawTapeReel(ctx, rx + rw * 0.74, ry + rh * 0.39, rr, this.reelAngle * 1.06, '#fcd34d', 3);
+      const rr = Math.min(rw * 0.155, rh * 0.255);
+      const lx = rx + rw * 0.25, rrx = rx + rw * 0.75, ryReel = ry + rh * 0.37;
+      this._drawTapePath(ctx, lx, rrx, ryReel, ry + rh * 0.60, rr);
+      this._drawTapeReel(ctx, lx, ryReel, rr, this.reelAngle, '#fcd34d', 3, 0.76);
+      this._drawTapeReel(ctx, rrx, ryReel, rr, this.reelAngle * 1.06, '#fcd34d', 3, 0.68);
       const vuW = rw * 0.28, vuH = rh * 0.26;
       this._drawAnalogVU(ctx, rx + rw * 0.06, ry + rh * 0.67, vuW, vuH, this.vuL, this.vuPkL, '#1e1b12', '#fcd34d', 'LEFT INPUT');
       this._drawAnalogVU(ctx, rx + rw * 0.66, ry + rh * 0.67, vuW, vuH, this.vuR, this.vuPkR, '#1e1b12', '#fcd34d', 'RIGHT INPUT');
       this._drawBottomBar(ctx, rx + rw * 0.36, ry + rh * 0.67, rw * 0.28, vuH, '#fcd34d', '#ef4444');
     } else if (mode === 'hifi8-beosound') {
+      // Bang & Olufsen BeoSound 9000 — 6 Iridescent Polycarbonate CDs + Motorized Optical Sledge
       const gx = rx + 26, gy = ry + 54, gw = rw - 52, gh = rh - 76;
       ctx.fillStyle = '#06080d'; ctx.beginPath(); ctx.roundRect(gx, gy, gw, gh, 8); ctx.fill();
       const cdR = Math.min(gw / 14, gh * 0.31);
+      const activeCd = Math.floor(this.cdCarriage * 5.99);
       for (let i = 0; i < 6; i++) {
-        const cx = gx + (gw / 6) * (i + 0.5), cy = gy + gh * 0.42;
-        ctx.save(); ctx.translate(cx, cy); ctx.rotate(this.reelAngle * (1 + i * 0.08));
+        const cx = gx + (gw / 6) * (i + 0.5), cy = gy + gh * 0.40;
+        ctx.save(); ctx.translate(cx, cy); ctx.rotate(this.reelAngle * (i === activeCd ? 2.4 : 0.25) + i);
+        // Silver polycarbonate disc surface
+        const discG = ctx.createRadialGradient(0, 0, cdR * 0.22, 0, 0, cdR);
+        discG.addColorStop(0, '#94a3b8');
+        discG.addColorStop(0.55, '#cbd5e1');
+        discG.addColorStop(1, '#64748b');
         ctx.beginPath(); ctx.arc(0, 0, cdR, 0, Math.PI * 2);
-        ctx.fillStyle = '#1e293b'; ctx.fill();
-        ctx.strokeStyle = i === Math.floor(this.cdCarriage * 5.9) ? '#22d3ee' : 'rgba(255,255,255,0.22)';
-        ctx.lineWidth = 2.2; ctx.stroke();
-        ctx.beginPath(); ctx.arc(0, 0, cdR * 0.25, 0, Math.PI * 2);
-        ctx.fillStyle = '#05070a'; ctx.fill();
+        ctx.fillStyle = discG; ctx.fill();
+
+        // Iridescent rainbow optical diffraction wedges across disc tracks
+        for (let s = 0; s < 2; s++) {
+          const sa = s * Math.PI + 0.35;
+          const rg = ctx.createLinearGradient(Math.cos(sa) * cdR, Math.sin(sa) * cdR, Math.cos(sa + 0.6) * cdR, Math.sin(sa + 0.6) * cdR);
+          rg.addColorStop(0, 'rgba(56, 189, 248, 0.45)');
+          rg.addColorStop(0.45, 'rgba(244, 114, 182, 0.38)');
+          rg.addColorStop(1, 'rgba(250, 204, 21, 0.42)');
+          ctx.fillStyle = rg;
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.arc(0, 0, cdR * 0.96, sa, sa + 0.65);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.strokeStyle = i === activeCd ? '#22d3ee' : 'rgba(255,255,255,0.32)';
+        ctx.lineWidth = i === activeCd ? 2.2 : 1.2;
+        ctx.beginPath(); ctx.arc(0, 0, cdR, 0, Math.PI * 2); ctx.stroke();
+
+        // Clear clamping ring & spindle hub
+        ctx.beginPath(); ctx.arc(0, 0, cdR * 0.28, 0, Math.PI * 2);
+        ctx.fillStyle = '#0f172a'; ctx.fill();
+        ctx.beginPath(); ctx.arc(0, 0, cdR * 0.14, 0, Math.PI * 2);
+        ctx.fillStyle = '#e2e8f0'; ctx.fill();
         ctx.restore();
       }
+      // Iconic gliding anodized aluminum laser pickup carriage sled
+      const sledX = gx + (gw / 6) * (activeCd + 0.5);
+      const sledY = gy + gh * 0.40;
+      ctx.fillStyle = '#e2e8f0';
+      ctx.beginPath(); ctx.roundRect(sledX - 10, sledY - 4, 20, cdR + 18, 4); ctx.fill();
+      ctx.fillStyle = '#22d3ee';
+      ctx.beginPath(); ctx.arc(sledX, sledY + cdR * 0.45, 3, 0, Math.PI * 2); ctx.fill();
+
       this._drawBottomBar(ctx, gx + 14, gy + gh * 0.72, gw - 28, gh * 0.23, '#22d3ee', '#f472b6');
-      drawOpticalGlassOverlay(ctx, gx, gy, gw, gh, 8, 0.09);
+      drawOpticalGlassOverlay(ctx, gx, gy, gw, gh, 8, 0.10);
     } else if (mode === 'hifi8-luxman') {
-      // Luxman M-10X Blasted White Silver + Warm Ivory Meters + 300B Vacuum Tube Glow
-      const vuW = rw * 0.41, vuH = rh * 0.44;
-      this._drawAnalogVU(ctx, rx + rw * 0.05, ry + 54, vuW, vuH, this.vuL, this.vuPkL, '#f6edd9', '#dc2626', 'LEFT CHANNEL dB', true);
-      this._drawAnalogVU(ctx, rx + rw * 0.54, ry + 54, vuW, vuH, this.vuR, this.vuPkR, '#f6edd9', '#dc2626', 'RIGHT CHANNEL dB', true);
-      for (let t = 0; t < 2; t++) {
-        const tx = rx + rw * 0.5, ty = ry + 96 + t * 52;
-        const tg = ctx.createRadialGradient(tx, ty, 2, tx, ty, 15);
-        tg.addColorStop(0, `rgba(255, 190, 90, ${(0.55 + this.energy * 0.45).toFixed(3)})`);
-        tg.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = tg; ctx.beginPath(); ctx.arc(tx, ty, 15, 0, Math.PI * 2); ctx.fill();
-      }
-      this._drawBottomBar(ctx, rx + 28, ry + 54 + vuH + 14, rw - 56, rh - (54 + vuH + 30), '#f59e0b', '#dc2626');
+      const vuW = rw * 0.39, vuH = rh * 0.44;
+      this._drawAnalogVU(ctx, rx + rw * 0.045, ry + 54, vuW, vuH, this.vuL, this.vuPkL, '#f6edd9', '#dc2626', 'LEFT CHANNEL dB', true);
+      this._drawAnalogVU(ctx, rx + rw * 0.565, ry + 54, vuW, vuH, this.vuR, this.vuPkR, '#f6edd9', '#dc2626', 'RIGHT CHANNEL dB', true);
+      // Pair of glowing 300B Triode Glass Vacuum Tubes centered between ivory meters
+      this._drawVacuumTube(ctx, rx + rw * 0.5, ry + 86, 26, 46, '255, 174, 72', this.energy);
+      this._drawVacuumTube(ctx, rx + rw * 0.5, ry + 144, 26, 46, '255, 174, 72', this.energy);
+      this._drawKnob(ctx, rx + rw * 0.08, ry + rh - 36, 18, -0.6, true);
+      this._drawKnob(ctx, rx + rw * 0.92, ry + rh - 36, 18, 0.6, true);
+      this._drawBottomBar(ctx, rx + rw * 0.14, ry + 54 + vuH + 14, rw * 0.72, rh - (54 + vuH + 30), '#f59e0b', '#dc2626');
     } else if (mode === 'hifi8-braun') {
-      // Braun Atelier Dieter Rams Matte-Black LED Array + Swiss Frequency Grid
       const gx = rx + 28, gy = ry + 56, gw = rw - 56, gh = rh - 82;
       ctx.fillStyle = '#0b0d11'; ctx.beginPath(); ctx.roundRect(gx, gy, gw, gh, 6); ctx.fill();
       const cw = gw / 24;
@@ -308,12 +658,14 @@ export class PhotorealHifiSuite {
           ctx.fill();
         }
       }
+      drawOpticalGlassOverlay(ctx, gx, gy, gw, gh, 6, 0.08);
     } else {
-      // hifi8-technics — Technics SE-A3MK2 Twin Panoramic Lit Wattmeters + Peak LEDs + Spectrum
-      const vuW = rw * 0.43, vuH = rh * 0.46;
+      const vuW = rw * 0.43, vuH = rh * 0.45;
       this._drawAnalogVU(ctx, rx + rw * 0.045, ry + 54, vuW, vuH, this.vuL, this.vuPkL, '#2a2110', '#f8fafc', 'LEFT POWER WATTS');
       this._drawAnalogVU(ctx, rx + rw * 0.525, ry + 54, vuW, vuH, this.vuR, this.vuPkR, '#2a2110', '#f8fafc', 'RIGHT POWER WATTS');
-      this._drawBottomBar(ctx, rx + 28, ry + 54 + vuH + 14, rw - 56, rh - (54 + vuH + 30), '#38bdf8', '#f43f5e');
+      this._drawKnob(ctx, rx + rw * 0.08, ry + rh - 36, 18, -0.8, false);
+      this._drawKnob(ctx, rx + rw * 0.92, ry + rh - 36, 18, 0.5, false);
+      this._drawBottomBar(ctx, rx + rw * 0.14, ry + 54 + vuH + 14, rw * 0.72, rh - (54 + vuH + 30), '#38bdf8', '#f43f5e');
     }
   }
 }

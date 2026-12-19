@@ -1,43 +1,25 @@
 # Sonora — Audio Spectrum Studio
 
-Precision desktop & browser real-time audio spectrum analyzer, **ITU-R BS.1770-4 / EBU R128 mastering meter suite**, **photorealistic machined Hi-Fi hardware faceplates**, **effortless system/app/browser audio capture**, and **on-demand 3D WebGL visual environments** powered by **[audioMotion-analyzer](https://github.com/hvianna/audioMotion-analyzer)** plus a multi-threaded `AudioWorklet` + `#![no_std]` Rust SIMD128 DSP kernel.
+Precision desktop & browser real-time audio spectrum analyzer, **ITU-R BS.1770-4 / EBU R128 mastering meter suite**, **photorealistic machined Hi-Fi hardware decks**, **scientific lab spectrometers**, **effortless system/app/browser audio capture**, and **on-demand 3D WebGL visual environments**.
 
-## Highlights
+## Architecture
 
-- **Effortless Audio Input & Capture Hub (`Q`)**:
-  - **Desktop App (Windows WASAPI / Electron)**: 1-click zero-cable digital system audio loopback, interactive live thumbnail grid of open Displays & Application Windows, or native OS picker — plus automatic silent-pull routing so WebAudio analyses continuously without speaker feedback.
-  - **Web Browser**: Guided 1-click cards for **Browser Tab Audio** (Spotify Web, YouTube, SoundCloud, Twitch), **Entire Screen / System Audio**, and **Application Window**, with automatic recovery diagnostics if audio sharing was left unchecked.
-  - **Audio Interfaces & Virtual Cables**: Auto-detects and badges loopback mixers (`Stereo Mix`, `VB-Audio Cable`, `Voicemeeter`, `BlackHole`) alongside studio USB interfaces, microphones, local audio playlists, and precision RTA calibration generators (`Pink Noise`, `1.00 kHz`, `440 Hz A4`, `Log Sweep`, `Stereo L/R`).
+- **Server & Entry**: `server.mjs` (local HTTP server on port 3000), `app/main.js` + `app/preload.js` (Electron desktop shell), `app/build-preview.mjs` (standalone single-file offline HTML bundler).
+- **Audio & DSP Pipeline**: `app/renderer/audio-engine.js` (multi-resolution FFT, `AudioWorklet`, 5-band parametric EQ, convolver, limiter), `app/renderer/wasm-dsp.js` (synchronous inlined WebAssembly SIMD128 kernel), `app/renderer/dynamics-tuner.js` (universal audio conditioning & sensitivity curve).
+- **Rendering Engines**:
+  - `audiomotion-analyzer` — Octave & continuous real-time RTA spectrums.
+  - `app/renderer/canvas-engine.js` — Zero-allocation High-DPI 2D engine coordinating 35+ modular suites including `lab-spectrometer-suite.js` (30 laboratory spectrometers & instruments), `photoreal-hifi-suite.js`, `mastering-eq-suite.js`, `car-audio-decks.js`, `cinematic-worlds-suite.js`, `skunkworks-suite.js`, `luxury-automotive-suite.js`, `circuit-pcb-suite.js`, and more.
+  - `app/renderer/webgl-engine.js` + `app/renderer/topo-shaders.js` — Strict on-demand 3D WebGL shader engine (0 MB VRAM when dormant) including the 20-preset **Topographical Atlas**, **Holographic & Kinetic Light**, **4K Fluid Horizons**, **Fractal Geometry**, and live **Custom GLSL Shader Studio**.
+- **Visuals Studio Atlas & Taxonomy**:
+  - `app/renderer/presets.js` — Canonical registry of all **483** presets (`347` 2D/AudioMotion + `136` 3D WebGL) across **46** curated suites.
+  - `app/renderer/gallery-taxonomy.js` — Pure taxonomy, 7-Realm hierarchy, multi-token instant search, engine filtering, and sorting logic.
+  - `app/renderer/scene-plates.js` + `app/renderer/plates/` — High-resolution photographic & art plate loader with studio alpha-keying.
 
-- **4 Streamlined Non-Clipping Workspaces (`U`)**:
-  1. **Studio** *(Default)* — Clean full-stage workspace with quick input switcher, visual selector, and stereo meters.
-  2. **Console** — Adds live broadcast telemetry rail (`Pitch/Cents`, `BPM`, `LUFS-S/I/M/LRA`, `4× True Peak`, `Crest`, `Phase`) and docked Stereo VU Bridge.
-  3. **Meters** — Full stage paired with a precision bottom multi-meter dock (`RGB Waveform`, `RTA Spectrum`, `1:1 Stereo Phase Scope`, `LUFS-S`, `LUFS-I`, `True Peak`, `Pitch`).
-  4. **Minimal** — Distraction-free edge-to-edge stage with auto-hiding floating control pill.
-
-- **118 Precision Instruments, Frutiger Aero & Windows Suites, Retro-Futuristic Terminals & 3D Worlds (`G`)**:
-  - **10 Frutiger Aero Skins & Environments**: `Media Glass 11`, `Aqua Gloss 10-Band EQ`, `Alchemy Liquid Aura`, `Hydro Biosphere`, `Vista Glass Gadget` (domed analog glass VU meters + glowing Pearl Play Orb), `Koi Pond & Waterlens` (articulated swimming koi, `LOTUS DEW` / `CORAL REEF` / `SPRING GLAZE` underwater environments, swaying aquatic flora, caustic webs, lotus blossoms & interactive tap ripples), `Crystal Amp Bento` (silver-cobalt polycarbonate Bento shell with toggleable Stereo Oscilloscope / 24-Band RTA & liquid 5-band faders), and `Frutiger Metro Vector` (multi-palette Vectorheart aurora curves & reflection spectrum) + 3D `Frutiger Aero Utopia` & `Eco-Dome Atrium` — paired with **Aero Night Glass** and **Aero Aqua Sky** UI themes (`L`).
-  - **10 Windows Vista & Windows 8 Metro Suites**: `Vista Aero Player`, `Vista Media Center`, `Vista Battery Orb`, `Alchemy Wave (Vista)`, `Win8 Start Live Tiles`, `Zune HD Kinetic`, `Xbox Neon Lightsynth`, `Xbox Music EQ & Charms` + 3D `Vista DreamScene` & `Win8 Metro Tunnel` — paired with translucent **Vista Aero Glass** and flat geometric **Windows 8 Metro** UI themes (`L`).
-  - **15 Abstract & Classic Spectrum Visualizers**: Detachable brushed-steel **`Visualizer`** decks (`Fire Storm Peaks`, `Chrome Grille Bars`, `Aurora Horizon`, `Arctic Horizon`, `Cyber Grille`, `Ocean Mist Curtain`) + creative-coding generative mathematical instruments (`Clifford Attractor`, `Fourier Epicycles`, `Voronoi Caustics`, `Pendulum Harmonograph`, `Curl-Noise Flow Field` with 720 zero-GC advected ribbons, `Superformula Cymatics` nested Gielis geometry) + 3D `Sacred Kaleidoscope`, `Wormhole Vortex`, & `Julia Set Fractal`.
-  - **6 *Alien: Isolation* Retro-Futuristic Terminals**: Cassette-futurist CRT terminals with textured ABS/polymer/brushed-steel housings, station-corridor lighting, molded embossed **Seegson**, **Weyland-Yutani**, and **Lorenz SysTech** logos, perforated speaker grilles, real-time CRT phosphor glow spill, interactive live 5-band CRT EQ charts, polar M314 motion radar, cipher-lock carrier scope, and dual tape reels + Bio-ECG monitor (`Seegson Sevastolink`, `APOLLO Core Heuristic`, `MU/TH/UR 6000`, `M314 Acoustic Tracker`, `Security Access Tuner`, `USCSS Nostromo Bio-Med`) — paired with **Sevastopol Amber** UI theme (`L`).
-  - **7 *Fallout* Atompunk Terminals & Worlds**: Cast steel, hammered Vault 33 cuff, Mojave brass Deco, cherry-red enamel, Wattz gunmetal, and Enclave brass-trimmed terminals with embossed **RobCo**, **Vault-Tec**, **Wattz Electronics**, **Enclave**, and chrome **Red Rocket** crests, caged work-lamp vault backdrops, faceted jewel pilot lamps, interactive phosphor EQ charts with CRT glow spill, glowing `12AX7` vacuum tubes, and Relay `0SC-527` radar diagnostics (`RobCo UOS Termlink`, `Pip-Boy 3000 Mk V`, `Lucky 38 Securitron OS`, `Red Rocket Quantum Deck`, `Wattz Holotape Hi-Fi 2000`, `MODUS Enclave Mainframe`, plus 3D `Vault-Tec Dusk Overlook`) — paired with **Pip-Boy Phosphor** UI theme (`L`).
-  - **16 Photorealistic Machined Hardware Decks**: Brushed black, champagne, and silver/cobalt anodized aluminum, figured Santos rosewood side cheeks, 4-sided beveled smoked-glass VFD windows, 22-row split-anode ZnO phosphor bars, lathe-turned conic-reflection knobs, interactive glass EQ curves, and calibrated analog/LED meters (`Model 8200 Mastering EQ`, `Field Modulometer IV-S`, `Broadcast 40-A`, `Nixie IN-13`, `TA-E2000`, `TA-N77`, `TA-E1000`, `TA-E9000`, `STR-AV850`, `STR-D2020`, `SDP-777`, `SEQ-711`, `SEQ-333`, `SEQ-411`, `TC-K950`, `MDS-JB940`).
-  - **37 Mastering, Harmony, Iconic GUI, Spectrum & Scope Analyzers**: Including `Pro-Q Reference` (dual-axis `±15 dB` EQ + Pre/Post spectrum + on-demand Cyan/Rose **Mid/Side** dual overlay + **0 dB Peak Normalize** + interactive Brickwall Limiter ceiling + Top-3 resonance callouts + musical frequency zones), `Loudness Radar` (selectable `Spotify / Apple / Club / EBU R128` targets, `PLR / PSR` dynamic range verdict, and 60s LUFS history strip), `Multi-Band Correlometer` (16/32/64 log-spaced phase correlation bars with `STEREO / MONO / SIDE` audit modes & `-120 Hz` mono-sub check), `Euler Tonnetz & Chords` (live 24-triad harmonic lattice + Major/Minor detection + optional 12-pitch chroma strip), upgraded `Spectrogram` (5 perceptual colormaps `Inferno / Viridis / Magma / Oceanic / Mono` + `Stereo / Mid / Side` channel waterfall + calibrated dB pill), `Vectorscope`, `Harmonic Pitch Spiral`, `Polar Stereo Field`, `Tonal Balance Target`, `Chladni Cymatic Plate`, `Analog CRT Phosphor`, `MiniMeters Quad`, `Blue Glass VU`, `Field Reel TP-7`, `Technics VFD 31`, `RGB Waveform`, and live `audioMotion` spectrums (`Glacier`, `Obsidian`, `Solar`, etc.) with a discreet top-right spectrum color switcher.
-  - **25 High-Resolution On-Demand 3D Worlds (`W`)**: Cozy sanctuaries, orbital decks, abyssal observatories, retro OS worlds & abstract wonders (`Moonlit Spruce Treehouse`, `Oculus Glass Villa`, `Orbital Observatory Deck`, `Alpine Hearth Lodge`, `Zen Koi Sanctuary`, `Abyssal Reef Observatory`, `Rainlit Loft Conservatory`, `Eco-Dome Atrium`, `Frutiger Aero Utopia`, `Vista DreamScene`, `Win8 Metro Tunnel`, `Sacred Kaleidoscope`, `Wormhole Vortex`, `Julia Set Fractal`, `Vault-Tec Dusk Overlook`, `Dispersion Prism`, `Event Horizon`, `Kinetic Pendulum Matrix`, `Orbital Earth`, `Ferrofluid Sphere`, `Obsidian Monoliths`, `Cymatic Wave Tank`, `Silk Ribbon Field`, `Borealis Sky`, and live **Custom GLSL Shader Studio**) — unloading 100% of WebGL VRAM the instant you return to 2D.
-
-- **Genuine Live WebAudio Mastering & Hardware DSP (`E`)**:
-  - Real-time 5-band parametric EQ with **Right-Click Band Solo Audition**, **Shift+Drag Spectrum Grab**, **Adaptive Console Q**, **EQ Auto-Gain**, **Surf Pitch** (fundamental pitch tracking), and 3-band **Dynamic Soothe** resonance suppression.
-  - Audible hardware acoustic space convolution (`Hall`, `Church`, `Jazz`, `Arena`, `Plate` Haas IRs), `TC-K950` analog tape harmonic saturation, stereo dub delay, `DBFB` sub contour, `DSEE HX` air shelf, interactive `-36..0 dB` **Brickwall Limiter** with Auto-Makeup `Slam +`, and **Live DSP on Tab Audio**.
-
-- **Up-to-240 FPS Continuous-`dt` Motion & Multi-Resolution FFT Engine (`I`)**:
-  - 32-bit float multi-resolution FFT fusion (`4096`-pt sub-bass + `1024`-pt `21.3 ms` fast transient + `2048`-pt Pre-EQ tap), `375 Hz` quantum-locked `AudioWorklet` telemetry, selectable `60 / 120 / 144 / 240 FPS / Uncapped` frame pacing, four ballistic profiles (`Fast`, `Precision`, `Smooth`, `Analog`), and adjustable spectral tilt.
-
-## Quick Start
+## Commands
 
 ```bash
-npm install
-npm start                  # Launch Electron desktop studio
-npm run web                # Serve browser studio
-npm run build:rust         # Recompile Rust SIMD128 WASM kernel (rust-dsp/)
-npm run bundle-standalone  # Build single-file dist-web/sonora-standalone.html
+npm run dev       # Start local web server on http://localhost:3000
+npm run build     # Build standalone offline bundle (sonora-standalone.html)
+npm run lint      # Run Node syntax checks across all JS/MJS modules
+npm test          # Run unit tests (taxonomy, visual helpers, audio router)
 ```

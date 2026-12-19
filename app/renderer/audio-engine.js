@@ -1589,6 +1589,82 @@ export class SonoraAudioEngine {
     }
   }
 
+  /* ---------------- Windows Live Chrome / System Virtual DSP Bridge ---------------- */
+  async startDspBridge(physicalSinkId = '') {
+    if (!window.desktop?.startDspBridge) {
+      return {
+        ok: false,
+        code: 'DESKTOP_REQUIRED',
+        error: 'Live Chrome / Windows DSP Bridge runs in the Sonora Windows desktop build.',
+      };
+    }
+    const route = await window.desktop.startDspBridge();
+    if (!route || !route.ok) {
+      return route || { ok: false, error: 'Could not activate Windows virtual audio bridge.' };
+    }
+
+    // Lock Sonora's DSP output directly onto the user's chosen physical speakers/headphones
+    // so routing Chrome into the virtual playback device never creates a feedback loop.
+    if (physicalSinkId) {
+      await this.setOutputDevice(physicalSinkId);
+    }
+
+    const inputs = await this.listAudioInputs(true);
+    const virtualRe = /(sonora dsp|sonora virtual|cable output|vb-audio|voicemeeter out)/i;
+    const match = inputs.find((d) =>
+      (route.virtualCaptureName && d.label.toLowerCase().includes(route.virtualCaptureName.toLowerCase().slice(0, 14)))
+      || virtualRe.test(d.label)
+    );
+    if (!match) {
+      await window.desktop.stopDspBridge().catch(() => {});
+      return {
+        ok: false,
+        code: 'CAPTURE_NOT_FOUND',
+        error: 'Virtual loopback capture endpoint was not found in Web Audio device list.',
+      };
+    }
+
+    try {
+      await this.ensureContext();
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          deviceId: { exact: match.deviceId },
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+          channelCount: 2,
+          latency: 0,
+        },
+      });
+      this.stopCurrent({ silent: true });
+      this._attachLiveStream(stream, 'mic', `Chrome DSP Bridge · ${match.label}`);
+      this.setInputMonitor(true);
+      this.dspBridgeActive = true;
+      this.onChange();
+      const baseMs = Math.round(((this.ctx.baseLatency || 0.008) + (this.ctx.outputLatency || 0.008)) * 1000);
+      this.onToast(`Live Chrome DSP Bridge ON (~${baseMs} ms) — EQ & preset effects now shape Chrome audio`);
+      return { ok: true, latencyMs: baseMs, captureLabel: match.label, route };
+    } catch {
+      await window.desktop.stopDspBridge().catch(() => {});
+      return { ok: false, error: 'Could not open low-latency virtual capture stream.' };
+    }
+  }
+
+  async stopDspBridge() {
+    this.setInputMonitor(false);
+    if (this.dspBridgeActive) {
+      this.stopCurrent({ silent: true });
+      this.dspBridgeActive = false;
+    }
+    let res = { ok: true, bridgeActive: false };
+    if (window.desktop?.stopDspBridge) {
+      res = await window.desktop.stopDspBridge().catch(() => ({ ok: true, bridgeActive: false }));
+    }
+    this.onChange();
+    this.onToast('Live Chrome DSP Bridge OFF — Windows default playback output restored');
+    return res;
+  }
+
   /* ---------------- Local Files & Playlist Queue ---------------- */
   addFiles(fileList, autoPlay = true) {
     const added = [];

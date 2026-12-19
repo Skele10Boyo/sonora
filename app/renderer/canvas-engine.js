@@ -35,6 +35,8 @@ import { KineticSculptureSuite } from './kinetic-sculpture-suite.js';
 import { LuxuryAutomotiveSuite } from './luxury-automotive-suite.js';
 import { ArchitecturalLightSuite } from './architectural-light-suite.js';
 import { NextGenDspSuite } from './nextgen-dsp-suite.js';
+import { CircuitPcbSuite } from './circuit-pcb-suite.js';
+import { LabSpectrometerSuite } from './lab-spectrometer-suite.js';
 import { wasmDsp } from './wasm-dsp.js';
 
 // Precomputed 4096-entry 12-bit #rgb hex LUT: eliminates per-frame rgb(...) string allocations
@@ -200,6 +202,8 @@ export class SonoraCanvasEngine {
     this.auto8 = new LuxuryAutomotiveSuite();
     this.lit8 = new ArchitecturalLightSuite();
     this.ndsp = new NextGenDspSuite();
+    this.pcb = new CircuitPcbSuite();
+    this.labSpec = new LabSpectrometerSuite();
 
     // Lazy scratch canvases (strictly 1x1 when dormant to save VRAM)
     this.specCanvas = document.createElement('canvas');
@@ -378,6 +382,7 @@ export class SonoraCanvasEngine {
     // Pro-Q Mastering Target Curve, Peak Callouts, Spectrum Grab, & Interactive Limiter Bar
     this.refTargetMode = 'off';
     this.showPeakCallouts = true;
+    this.showEqLine = true;
     this.proqMsOverlay = false;
     this.accentColor = null;
     this.proqNormalize = false;
@@ -490,7 +495,9 @@ export class SonoraCanvasEngine {
       this.mode.startsWith('kin8-') ||
       this.mode.startsWith('auto8-') ||
       this.mode.startsWith('lit8-') ||
-      this.mode.startsWith('ndsp-')
+      this.mode.startsWith('ndsp-') ||
+      this.mode.startsWith('pcb-') ||
+      this.mode.startsWith('spec-')
     );
   }
 
@@ -687,6 +694,7 @@ export class SonoraCanvasEngine {
   }
 
   _findProQBand(px, py) {
+    if (!this.showEqLine) return -1;
     const { eqZeroY, eqDbScale } = this._proqLayout();
     const spanLog = PROQ_MAX_LOG - PROQ_MIN_LOG;
     const eqGains = this.getEqGains();
@@ -802,6 +810,21 @@ export class SonoraCanvasEngine {
 
   setMode(mode) {
     this.resume(mode);
+  }
+
+  setShowEqLine(on) {
+    const v = !!on;
+    this.showEqLine = v;
+    const suites = [
+      this.sony, this.car, this.aero, this.win, this.cls, this.alien, this.fallout,
+      this.art, this.hokusai, this.wyland, this.phenomena, this.skunk, this.arch,
+      this.retro, this.tele, this.bio, this.astro, this.net, this.geo, this.horo,
+      this.mod, this.phys, this.meq, this.hifi8, this.cine, this.qcos, this.bio8,
+      this.arc8, this.kin8, this.auto8, this.lit8, this.ndsp, this.pcb, this.labSpec,
+    ];
+    for (let i = 0; i < suites.length; i++) {
+      if (suites[i]) suites[i].showEqLine = v;
+    }
   }
 
   setAccentColor(hex) {
@@ -978,8 +1001,42 @@ export class SonoraCanvasEngine {
     if (this.waveLen < this.maxWaveCols) this.waveLen++;
   }
 
+  seedHistoryForThumbnail(getFrame) {
+    if (this.mode === 'rgbwave') {
+      const cols = this.maxWaveCols || 320;
+      for (let i = 0; i < cols; i++) {
+        this._pushWaveSample(getFrame(i, cols));
+      }
+    } else if (this.mode === 'spectrogram') {
+      this._ensureSpecBuffer();
+      const sw = this.specCanvas.width;
+      const sh = this.specCanvas.height;
+      const sample0 = getFrame(0, 1);
+      this._specPrepare(sh, this.isLight, sample0.freqMain.length, sample0.sampleRate || 48000);
+      const lut = this._specBinLut;
+      const pal = this._specPal;
+      const col = this._specColJs32 || this._specCol32;
+      const colImg = this._specColJs || this._specCol;
+      if (!lut || !pal || !col || !colImg) return;
+      const steps = Math.ceil(sw / SPEC_SPEED);
+      for (let s = 0; s < steps; s++) {
+        const frame = getFrame(s, steps);
+        const f = frame.freqMain;
+        for (let y = 0; y < sh; y++) {
+          const c = pal[f[lut[y]]];
+          const o = y * SPEC_SPEED;
+          col[o] = c;
+          col[o + 1] = c;
+        }
+        const x = (s * SPEC_SPEED) % sw;
+        this.specCtx.putImageData(colImg, x, 0);
+      }
+      this._specHead = 0;
+    }
+  }
+
   render(data, t, dt = 0.01667) {
-    if (!this.active || this.suspended) return;
+    if (!this.active || this.suspended || this.w < 4 || this.h < 4) return;
     const rawDt = dt > 0.0004 && dt < 0.1 ? dt : 0.01667;
     if (data && data._isTuned) {
       this._dt = rawDt;
@@ -1177,6 +1234,9 @@ export class SonoraCanvasEngine {
     if (this.mode.startsWith('auto8-')) { this.auto8.render(this.ctx, this.w, this.h, this.mode, data, this.getTrackTitle(), this._dt); return; }
     if (this.mode.startsWith('lit8-')) { this.lit8.render(this.ctx, this.w, this.h, this.mode, data, this.getTrackTitle(), this._dt); return; }
     if (this.mode.startsWith('ndsp-')) { this.ndsp.render(this.ctx, this.w, this.h, this.mode, data, this.getTrackTitle(), this._dt); return; }
+    if (this.mode.startsWith('pcb-')) { this.pcb.showEqLine = this.showEqLine; this.pcb.render(this.ctx, this.w, this.h, this.mode, data, this.getTrackTitle(), this._dt); return; }
+    if (this.mode.startsWith('spec-')) { this.labSpec.showEqLine = this.showEqLine; this.labSpec.render(this.ctx, this.w, this.h, this.mode, data, this.getTrackTitle(), this._dt); return; }
+    if (this.mode === 'ecu-tunebench') { this._drawTuneBenchEcu(this.ctx, this.w, this.h, data); return; }
 
     if (this.mode.startsWith('alien-')) {
       if (this.staticCanvas.width > 1) {
@@ -1663,6 +1723,7 @@ export class SonoraCanvasEngine {
       }
     }
 
+    if (this.showEqLine) {
     // Translucent Colored Per-Band Bell/Shelf Fills for ALL active bands (Infinity EQ / Pro-Q / Ozone)
     for (let b = 0; b < 5; b++) {
       const gBand = eqGains[b] || 0;
@@ -1834,6 +1895,7 @@ export class SonoraCanvasEngine {
         ctx.fillText(txt, bx, by + 2.5);
       }
     }
+    } // end showEqLine
 
     // Overdraw ONLY active lit keys on the 88-key piano roll
     let anyLit = false;
@@ -2090,9 +2152,9 @@ export class SonoraCanvasEngine {
     }
 
     const maxRackW = Math.min(w - 64, 1060);
-    const meterGap = 32;
-    const mw = (maxRackW - meterGap - 36) * 0.5;
-    const mh = Math.min(h - 154, mw * 0.60);
+    const meterGap = Math.min(32, Math.max(10, w * 0.03));
+    const mw = Math.max(48, (maxRackW - meterGap - 36) * 0.5);
+    const mh = Math.max(36, Math.min(h - 154, mw * 0.60));
     const rx = (w - (maxRackW + 36)) * 0.5;
     const rw = maxRackW + 36;
     const rh = mh + 124;
@@ -2212,7 +2274,7 @@ export class SonoraCanvasEngine {
         sctx.strokeRect(x - bev + 0.5, y - bev + 0.5, mw + bev * 2 - 1, mh + bev * 2 - 1);
 
         sctx.beginPath(); sctx.rect(x, y, mw, mh); sctx.clip();
-        const blueGrad = sctx.createRadialGradient(x + mw * 0.5, y + mh * 0.26, mh * 0.04, x + mw * 0.5, y + mh * 0.58, mw * 0.72);
+        const blueGrad = sctx.createRadialGradient(x + mw * 0.5, y + mh * 0.26, Math.max(1, mh * 0.04), x + mw * 0.5, y + mh * 0.58, Math.max(2, mw * 0.72));
         blueGrad.addColorStop(0, '#36adff');
         blueGrad.addColorStop(0.32, '#0c78ed');
         blueGrad.addColorStop(0.70, '#0544a3');
@@ -2220,12 +2282,12 @@ export class SonoraCanvasEngine {
         sctx.fillStyle = blueGrad;
         sctx.fillRect(x, y, mw, mh);
 
-        const px = x + mw * 0.5, py = y + mh * 1.22, arcR = mh * 0.94;
+        const px = x + mw * 0.5, py = y + mh * 1.22, arcR = Math.max(12, mh * 0.94);
         const redSplit = startAng + (endAng - startAng) * 0.86;
 
         sctx.strokeStyle = 'rgba(215, 242, 255, 0.22)';
         sctx.lineWidth = 5;
-        sctx.beginPath(); sctx.arc(px, py, arcR - 4, startAng, endAng); sctx.stroke();
+        sctx.beginPath(); sctx.arc(px, py, Math.max(4, arcR - 4), startAng, endAng); sctx.stroke();
 
         sctx.strokeStyle = 'rgba(240,250,255,0.92)'; sctx.lineWidth = 1.6;
         sctx.beginPath(); sctx.arc(px, py, arcR, startAng, redSplit); sctx.stroke();
@@ -2704,27 +2766,59 @@ export class SonoraCanvasEngine {
     const { ctx, w, h, isLight } = this;
     ctx.clearRect(0, 0, w, h);
 
-    const midY = h * 0.5, maxH = h * 0.36;
-    ctx.strokeStyle = isLight ? 'rgba(15,23,42,0.07)' : 'rgba(255,255,255,0.07)';
+    // Subtle mastering deck studio backdrop gradient
+    const bgG = ctx.createLinearGradient(0, 0, 0, h);
+    if (isLight) {
+      bgG.addColorStop(0, '#f4f6fa'); bgG.addColorStop(0.5, '#eef1f7'); bgG.addColorStop(1, '#e6ebf3');
+    } else {
+      bgG.addColorStop(0, '#070a10'); bgG.addColorStop(0.5, '#0b1019'); bgG.addColorStop(1, '#06080d');
+    }
+    ctx.fillStyle = bgG;
+    ctx.fillRect(0, 0, w, h);
+
+    const midY = h * 0.51, maxH = h * 0.35;
+    // Calibrated dBFS studio grid & vertical beat-grid ruler
+    ctx.strokeStyle = isLight ? 'rgba(15,23,42,0.065)' : 'rgba(148,163,184,0.08)';
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(0, midY); ctx.lineTo(w, midY);
-    ctx.moveTo(0, midY - maxH); ctx.lineTo(w, midY - maxH);
-    ctx.moveTo(0, midY + maxH); ctx.lineTo(w, midY + maxH);
+    const beatCols = 16;
+    for (let c = 1; c < beatCols; c++) {
+      const gx = (w / beatCols) * c;
+      ctx.moveTo(gx, midY - maxH - 18); ctx.lineTo(gx, midY + maxH + 18);
+    }
+    if (this.showEqLine) {
+      for (const frac of [-1, -0.5, 0, 0.5, 1]) {
+        const gy = midY + frac * maxH;
+        ctx.moveTo(0, gy); ctx.lineTo(w, gy);
+      }
+    }
     ctx.stroke();
 
-    const step = w / this.maxWaveCols;
-    const barW = Math.max(1.8, step - 0.6);
-    const coreW = Math.max(1.5, step - 0.6);
-    const start = (this.waveCursor - this.waveLen + this.maxWaveCols) % this.maxWaveCols;
-    const coreFill = isLight ? 'rgba(255,255,255,0.45)' : 'rgba(255,255,255,0.34)';
+    // Subtle dB scale labels on left margin
+    ctx.font = '600 9px "JetBrains Mono", ui-monospace, monospace';
+    ctx.fillStyle = isLight ? 'rgba(15,23,42,0.42)' : 'rgba(148,163,184,0.45)';
+    ctx.textAlign = 'left';
+    ctx.fillText('0 dB', 14, midY - maxH + 3);
+    ctx.fillText('-6 dB', 14, midY - maxH * 0.5 + 3);
+    ctx.fillText('-∞', 14, midY + 3);
+    ctx.fillText('-6 dB', 14, midY + maxH * 0.5 + 3);
 
+    const step = w / this.maxWaveCols;
+    const barW = Math.max(1.8, step - 0.5);
+    const coreW = Math.max(1.4, step - 0.6);
+    const start = (this.waveCursor - this.waveLen + this.maxWaveCols) % this.maxWaveCols;
+    const coreFill = isLight ? 'rgba(255,255,255,0.52)' : 'rgba(255,255,255,0.42)';
+
+    let curBass = 0, curMid = 0, curHigh = 0;
     for (let i = 0; i < this.waveLen; i++) {
       const idx = (start + i) % this.maxWaveCols;
       const x = (this.maxWaveCols - this.waveLen + i) * step;
       const amp = this.waveAmp[idx];
+      if (i === this.waveLen - 1) {
+        curBass = this.waveBass[idx]; curMid = this.waveMid[idx]; curHigh = this.waveHigh[idx];
+      }
       if (amp < 0.002) {
-        ctx.fillStyle = 'rgba(148, 163, 184, 0.18)';
+        ctx.fillStyle = isLight ? 'rgba(100, 116, 139, 0.22)' : 'rgba(148, 163, 184, 0.16)';
         ctx.fillRect(x, midY - 0.5, barW, 1);
         continue;
       }
@@ -2732,15 +2826,76 @@ export class SonoraCanvasEngine {
       const r = (45 + this.waveBass[idx] * 255 + this.waveMid[idx] * 80) | 0;
       const g = (70 + this.waveMid[idx] * 210 + this.waveHigh[idx] * 90) | 0;
       const b = (90 + this.waveHigh[idx] * 255) | 0;
-      ctx.fillStyle = hex12(r, g, b);
+      const col = hex12(r, g, b);
+
+      // Soft outer harmonic bloom halo
+      ctx.fillStyle = col;
+      ctx.globalAlpha = isLight ? 0.18 : 0.22;
+      ctx.fillRect(x - 0.6, midY - bh * 1.16, barW + 1.2, bh * 2.32);
+
+      // Primary frequency-colored waveform slice
+      ctx.globalAlpha = 0.96;
       ctx.fillRect(x, midY - bh, barW, bh * 2);
+
+      // Inner RMS luminance core
       ctx.fillStyle = coreFill;
-      ctx.fillRect(x, midY - bh * 0.32, coreW, bh * 0.64);
+      ctx.fillRect(x, midY - bh * 0.30, coreW, bh * 0.60);
+    }
+    ctx.globalAlpha = 1;
+
+    // Crisp upper & lower specular peak-envelope contour lines
+    if (this.waveLen > 4) {
+      ctx.strokeStyle = isLight ? 'rgba(15, 23, 42, 0.38)' : 'rgba(241, 245, 249, 0.46)';
+      ctx.lineWidth = 1.1;
+      for (const dir of [-1, 1]) {
+        ctx.beginPath();
+        for (let i = 0; i < this.waveLen; i += 2) {
+          const idx = (start + i) % this.maxWaveCols;
+          const x = (this.maxWaveCols - this.waveLen + i) * step + barW * 0.5;
+          const y = midY + dir * Math.max(1, this.waveAmp[idx] * maxH);
+          if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
     }
 
-    ctx.strokeStyle = isLight ? '#111318' : '#ffffff';
+    // Playhead laser needle with soft radial glow
+    const phX = w - 6;
+    const phGlow = ctx.createLinearGradient(phX - 24, 0, phX + 4, 0);
+    phGlow.addColorStop(0, 'rgba(56, 189, 248, 0)');
+    phGlow.addColorStop(1, isLight ? 'rgba(15, 23, 42, 0.22)' : 'rgba(56, 189, 248, 0.35)');
+    ctx.fillStyle = phGlow;
+    ctx.fillRect(phX - 24, midY - maxH - 16, 28, (maxH + 16) * 2);
+
+    ctx.strokeStyle = isLight ? '#0f172a' : '#f8fafc';
     ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.moveTo(w - 2, midY - maxH - 12); ctx.lineTo(w - 2, midY + maxH + 12); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(phX, midY - maxH - 18); ctx.lineTo(phX, midY + maxH + 18); ctx.stroke();
+
+    // Compact studio 3-band RGB telemetry legend (top right)
+    const lx = w - 246, ly = 18;
+    ctx.fillStyle = isLight ? 'rgba(255,255,255,0.75)' : 'rgba(9,13,22,0.72)';
+    ctx.strokeStyle = isLight ? 'rgba(15,23,42,0.12)' : 'rgba(148,163,184,0.18)';
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.roundRect(lx, ly, 224, 24, 6); ctx.fill(); ctx.stroke();
+
+    const legend = [
+      ['LOW', '#f97316', curBass],
+      ['MID', '#22c55e', curMid],
+      ['HIGH', '#38bdf8', curHigh],
+    ];
+    legend.forEach(([lbl, c, v], idx) => {
+      const bx = lx + 12 + idx * 70;
+      ctx.fillStyle = c;
+      ctx.fillRect(bx, ly + 8, 7, 7);
+      ctx.font = '700 9px "JetBrains Mono", ui-monospace, monospace';
+      ctx.fillStyle = isLight ? '#0f172a' : '#e2e8f0';
+      ctx.fillText(lbl, bx + 11, ly + 15);
+      // Mini live activity bar under label
+      ctx.fillStyle = isLight ? 'rgba(15,23,42,0.1)' : 'rgba(255,255,255,0.1)';
+      ctx.fillRect(bx + 36, ly + 9, 24, 5);
+      ctx.fillStyle = c;
+      ctx.fillRect(bx + 36, ly + 9, Math.min(24, Math.max(2, v * 24)), 5);
+    });
   }
 
   /* ========================================================================
@@ -2770,9 +2925,11 @@ export class SonoraCanvasEngine {
       });
     }
 
-    ctx.strokeStyle = isLight ? 'rgba(0,0,0,0.06)' : 'rgba(255,255,255,0.06)';
-    ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.moveTo(0, cy); ctx.lineTo(w, cy); ctx.stroke();
+    if (this.showEqLine) {
+      ctx.strokeStyle = isLight ? 'rgba(0,0,0,0.06)' : 'rgba(255,255,255,0.06)';
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(0, cy); ctx.lineTo(w, cy); ctx.stroke();
+    }
 
     const idleGain = 6 + data.bass * 18;
     const driftGain = 10 + data.mid * 24;
@@ -3127,36 +3284,126 @@ export class SonoraCanvasEngine {
 
   _drawScope(data) {
     const { ctx, w, h, isLight } = this;
-    const fadeA = Math.min(0.55, Math.max(0.16, 1 - Math.exp(-this._dt * 24)));
-    ctx.fillStyle = isLight ? `rgba(243, 244, 247, ${fadeA.toFixed(2)})` : `rgba(6, 7, 10, ${fadeA.toFixed(2)})`;
+    const fadeA = Math.min(0.42, Math.max(0.14, 1 - Math.exp(-this._dt * 18)));
+    ctx.fillStyle = isLight ? `rgba(241, 244, 248, ${fadeA.toFixed(2)})` : `rgba(4, 7, 11, ${fadeA.toFixed(2)})`;
     ctx.fillRect(0, 0, w, h);
 
-    ctx.strokeStyle = isLight ? 'rgba(0,0,0,0.06)' : 'rgba(255,255,255,0.06)';
+    // Subtle calibrated oscilloscope graticule with 0.2-division center axis sub-ticks
+    const padX = Math.max(18, w * 0.025), padY = Math.max(24, h * 0.04);
+    const gw = w - padX * 2, gh = h - padY * 2;
+    const midX = padX + gw * 0.5, midY = padY + gh * 0.5;
+
+    ctx.strokeStyle = isLight ? 'rgba(15,23,42,0.08)' : 'rgba(148,163,184,0.09)';
     ctx.lineWidth = 1;
     ctx.beginPath();
-    for (let i = 1; i < 10; i++) { const x = (w / 10) * i; ctx.moveTo(x, 0); ctx.lineTo(x, h); }
-    for (let j = 1; j < 6; j++) { const y = (h / 6) * j; ctx.moveTo(0, y); ctx.lineTo(w, y); }
+    for (let i = 0; i <= 10; i++) {
+      const x = padX + (gw / 10) * i;
+      ctx.moveTo(x, padY); ctx.lineTo(x, padY + gh);
+    }
+    for (let j = 0; j <= 8; j++) {
+      const y = padY + (gh / 8) * j;
+      ctx.moveTo(padX, y); ctx.lineTo(padX + gw, y);
+    }
+    ctx.stroke();
+
+    // Precision center crosshairs with 0.2-division calibration ticks
+    ctx.strokeStyle = isLight ? 'rgba(15,23,42,0.18)' : 'rgba(148,163,184,0.22)';
+    ctx.beginPath();
+    ctx.moveTo(padX, midY); ctx.lineTo(padX + gw, midY);
+    ctx.moveTo(midX, padY); ctx.lineTo(midX, padY + gh);
+    for (let i = 0; i <= 50; i++) {
+      const tx = padX + (gw / 50) * i;
+      const tick = i % 5 === 0 ? 6 : 3;
+      ctx.moveTo(tx, midY - tick); ctx.lineTo(tx, midY + tick);
+    }
+    for (let j = 0; j <= 40; j++) {
+      const ty = padY + (gh / 40) * j;
+      const tick = j % 5 === 0 ? 6 : 3;
+      ctx.moveTo(midX - tick, ty); ctx.lineTo(midX + tick, ty);
+    }
     ctx.stroke();
 
     const tL = data.timeL, tR = data.timeR;
     const { idx: trigger, frac } = this._findSubSampleTrigger(tL);
 
-    const drawTrace = (buf, color) => {
+    // Measure live peak-to-peak amplitude for telemetry readout
+    let minV = 1, maxV = -1;
+    const sampleSpan = Math.min(512, tL.length - trigger - 1);
+    for (let i = 0; i < sampleSpan; i++) {
+      const v = tL[trigger + i];
+      if (v < minV) minV = v;
+      if (v > maxV) maxV = v;
+    }
+    const vpp = Math.max(0, maxV - minV);
+
+    const drawTrace = (buf, glowCol, coreCol, hotCol) => {
       const len = Math.min(512, buf.length - trigger - 1);
-      const stepX = w / (len - 2);
+      if (len < 4) return;
+      const stepX = gw / (len - 2);
       const xShift = -frac * stepX;
-      const midY = h * 0.5, scaleY = h * 0.34;
-      ctx.beginPath();
-      for (let i = 0; i < len; i++) {
-        const x = i * stepX + xShift;
-        const y = midY - buf[trigger + i] * scaleY;
-        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      const scaleY = gh * 0.40;
+
+      const tracePath = () => {
+        ctx.beginPath();
+        for (let i = 0; i < len; i++) {
+          const x = padX + i * stepX + xShift;
+          const y = midY - buf[trigger + i] * scaleY;
+          if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        }
+      };
+
+      // Dual-pass phosphor bloom + razor-sharp hot core trace
+      if (!isLight) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.strokeStyle = glowCol;
+        ctx.lineWidth = 7;
+        ctx.lineJoin = 'round';
+        tracePath(); ctx.stroke();
+        ctx.restore();
       }
-      ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.stroke();
+      ctx.strokeStyle = coreCol;
+      ctx.lineWidth = 2.2;
+      ctx.lineJoin = 'round';
+      tracePath(); ctx.stroke();
+
+      ctx.strokeStyle = hotCol;
+      ctx.lineWidth = 0.9;
+      tracePath(); ctx.stroke();
     };
+
     const scAc = this.accentColor;
-    drawTrace(tR, scAc ? scAc.rgba65 : (isLight ? 'rgba(18,108,212,0.75)' : 'rgba(100,210,255,0.78)'));
-    drawTrace(tL, scAc ? scAc.core : (isLight ? 'rgba(21,128,61,0.92)' : 'rgba(94,242,160,0.94)'));
+    // Right channel (cyan / accent secondary)
+    drawTrace(
+      tR,
+      scAc ? scAc.rgba24 : 'rgba(56, 189, 248, 0.22)',
+      scAc ? scAc.rgba65 : (isLight ? 'rgba(2, 132, 199, 0.78)' : 'rgba(56, 189, 248, 0.82)'),
+      isLight ? 'rgba(2, 132, 199, 0.95)' : 'rgba(224, 242, 254, 0.75)'
+    );
+    // Left channel (P31 emerald / primary accent)
+    drawTrace(
+      tL,
+      scAc ? scAc.rgba45 : 'rgba(52, 211, 153, 0.26)',
+      scAc ? scAc.core : (isLight ? 'rgba(5, 150, 105, 0.94)' : 'rgba(52, 211, 153, 0.96)'),
+      isLight ? 'rgba(6, 95, 70, 0.95)' : '#ecfdf5'
+    );
+
+    // Rising-edge trigger lock triangle indicator on left graticule edge
+    ctx.fillStyle = isLight ? '#d97706' : '#f59e0b';
+    ctx.beginPath();
+    ctx.moveTo(padX - 8, midY - 4); ctx.lineTo(padX, midY); ctx.lineTo(padX - 8, midY + 4);
+    ctx.closePath(); ctx.fill();
+
+    // Precision top telemetry strip (CH1 · CH2 · Timebase · Vpp)
+    ctx.font = '700 9.5px "JetBrains Mono", ui-monospace, monospace';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = isLight ? '#047857' : '#34d399';
+    ctx.fillText('CH1 L  500mV/div', padX + 8, padY - 8);
+    ctx.fillStyle = isLight ? '#0369a1' : '#38bdf8';
+    ctx.fillText('CH2 R  500mV/div', padX + 132, padY - 8);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = isLight ? '#334155' : '#94a3b8';
+    ctx.fillText(`TRIG ↗ 0.00V  ·  Vpp ${vpp.toFixed(2)}  ·  1.07 ms/div`, padX + gw - 8, padY - 8);
   }
 
   _prepareChromaLut(binCount, sr) {
@@ -3640,6 +3887,25 @@ export class SonoraCanvasEngine {
     const { ctx, w, h, isLight } = this;
     ctx.clearRect(0, 0, w, h);
 
+    // Subtle atmospheric depth backdrop gradient
+    const skyG = ctx.createLinearGradient(0, 0, 0, h);
+    if (isLight) {
+      skyG.addColorStop(0, '#ebeff5'); skyG.addColorStop(0.5, '#f4f6fa'); skyG.addColorStop(1, '#e8edf4');
+    } else {
+      skyG.addColorStop(0, '#04060b'); skyG.addColorStop(0.42, '#080c15'); skyG.addColorStop(1, '#040508');
+    }
+    ctx.fillStyle = skyG;
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle reactive horizon aura behind distant ridge peaks
+    const rAc = this.accentColor;
+    const auraG = ctx.createRadialGradient(w * 0.5, h * 0.24, 12, w * 0.5, h * 0.26, Math.max(w, h) * 0.44);
+    const auraAlpha = (isLight ? 0.08 : 0.14) + data.bass * 0.16;
+    auraG.addColorStop(0, rAc ? rAc.rgba45 : (isLight ? `rgba(14, 116, 144, ${auraAlpha.toFixed(2)})` : `rgba(56, 189, 248, ${auraAlpha.toFixed(2)})`));
+    auraG.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = auraG;
+    ctx.fillRect(0, 0, w, h);
+
     // Continuous sub-frame Z-advection at 30 ridges/sec (butter-smooth at 60, 144, and 240 FPS!)
     const cols = this.ridgeCols;
     const sFloat = data.specSmooth;
@@ -3661,7 +3927,6 @@ export class SonoraCanvasEngine {
         if (this.ridgeLen < this.maxRidgeRows) this.ridgeLen++;
       }
     } else {
-      // Continuously update front-most crest row (r = 0) at display refresh rate!
       const front = this.ridgePool[this.ridgeHead];
       for (let i = 0; i < cols; i++) {
         const mag = sFloat ? this._sampleFloat(sFloat, bLut[i]) : f[bLut[i] | 0] * inv255;
@@ -3669,38 +3934,87 @@ export class SonoraCanvasEngine {
       }
     }
 
-    const bgFill = isLight ? '#f3f4f7' : '#06070a';
     const strokeLut = isLight ? RIDGE_STROKE_LIGHT : RIDGE_STROKE_DARK;
-    const rAc = this.accentColor;
-    const topY = h * 0.22, botY = h * 0.86;
+    const topY = h * 0.21, botY = h * 0.87;
     const invColsM1 = 1 / (cols - 1);
 
     for (let r = this.ridgeLen - 1; r >= 0; r--) {
       const row = this.ridgePool[(this.ridgeHead + r) % this.maxRidgeRows];
       const zOff = r === 0 ? 0 : (r - 1 + this.ridgePhase);
       const depth = Math.max(0, 1 - zOff / this.maxRidgeRows);
-      const persp = Math.pow(depth, 1.45);
+      const persp = Math.pow(depth, 1.42);
       const yBase = topY + persp * (botY - topY);
-      const rowWidth = w * (0.46 + persp * 0.48);
+      const rowWidth = w * (0.44 + persp * 0.50);
       const xStart = (w - rowWidth) * 0.5;
       const stepX = rowWidth * invColsM1;
-      const amp = 28 + persp * 115;
+      const amp = 26 + persp * 124;
 
-      ctx.beginPath(); ctx.moveTo(xStart, yBase);
-      for (let i = 0; i < cols; i++) ctx.lineTo(xStart + i * stepX, yBase - row[i] * amp);
-      ctx.lineTo(xStart + rowWidth, yBase + 36); ctx.lineTo(xStart, yBase + 36); ctx.closePath();
-      ctx.fillStyle = bgFill; ctx.fill();
+      // Smooth quadratic spline ridge path (eliminates jagged straight-segment corners)
+      ctx.beginPath();
+      ctx.moveTo(xStart, yBase);
+      ctx.lineTo(xStart, yBase - row[0] * amp);
+      for (let i = 1; i < cols - 1; i++) {
+        const cx = xStart + i * stepX;
+        const cy = yBase - row[i] * amp;
+        const nx = xStart + (i + 1) * stepX;
+        const ny = yBase - row[i + 1] * amp;
+        ctx.quadraticCurveTo(cx, cy, (cx + nx) * 0.5, (cy + ny) * 0.5);
+      }
+      ctx.lineTo(xStart + rowWidth, yBase - row[cols - 1] * amp);
+      ctx.lineTo(xStart + rowWidth, yBase + 40);
+      ctx.lineTo(xStart, yBase + 40);
+      ctx.closePath();
 
+      // Atmospheric depth-graded occlusion fill
+      const fillG = ctx.createLinearGradient(0, yBase - amp * 0.85, 0, yBase + 22);
+      if (isLight) {
+        fillG.addColorStop(0, `rgba(226, 232, 240, ${(0.88 + persp * 0.12).toFixed(2)})`);
+        fillG.addColorStop(1, '#eef1f6');
+      } else {
+        const lum = Math.round(7 + persp * 10);
+        fillG.addColorStop(0, `rgb(${lum + 4}, ${lum + 10}, ${lum + 22})`);
+        fillG.addColorStop(1, '#04060a');
+      }
+      ctx.fillStyle = fillG;
+      ctx.fill();
+
+      // Smooth crest spline stroke
       ctx.beginPath();
       ctx.moveTo(xStart, yBase - row[0] * amp);
-      for (let i = 1; i < cols; i++) {
-        ctx.lineTo(xStart + i * stepX, yBase - row[i] * amp);
+      for (let i = 1; i < cols - 1; i++) {
+        const cx = xStart + i * stepX;
+        const cy = yBase - row[i] * amp;
+        const nx = xStart + (i + 1) * stepX;
+        const ny = yBase - row[i + 1] * amp;
+        ctx.quadraticCurveTo(cx, cy, (cx + nx) * 0.5, (cy + ny) * 0.5);
+      }
+      ctx.lineTo(xStart + rowWidth, yBase - row[cols - 1] * amp);
+
+      // Luminous bloom pass on the active front ridge crest
+      if (r === 0 && !isLight) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.strokeStyle = rAc ? rAc.rgba45 : 'rgba(56, 189, 248, 0.36)';
+        ctx.lineWidth = 6.5;
+        ctx.stroke();
+        ctx.restore();
       }
       ctx.strokeStyle = r === 0
-        ? (rAc ? rAc.core : (isLight ? '#0d0f14' : '#64d2ff'))
-        : (rAc ? (persp > 0.5 ? rAc.rgba45 : rAc.rgba24) : strokeLut[Math.min(63, (persp * 63) | 0)]);
-      ctx.lineWidth = r === 0 ? 1.8 : 1.0 + persp * 0.5;
+        ? (rAc ? rAc.core : (isLight ? '#0f172a' : '#bae6fd'))
+        : (rAc ? (persp > 0.52 ? rAc.rgba45 : rAc.rgba24) : strokeLut[Math.min(63, (persp * 63) | 0)]);
+      ctx.lineWidth = r === 0 ? 2.1 : 0.95 + persp * 0.65;
       ctx.stroke();
+    }
+
+    // Precision front-edge logarithmic frequency ruler along the active ridge base
+    const frontW = w * 0.94;
+    const fx0 = (w - frontW) * 0.5;
+    ctx.font = '600 9px "JetBrains Mono", ui-monospace, monospace';
+    ctx.fillStyle = isLight ? 'rgba(15, 23, 42, 0.48)' : 'rgba(148, 163, 184, 0.55)';
+    ctx.textAlign = 'center';
+    const freqs = [[0.06, '32 Hz'], [0.22, '125 Hz'], [0.40, '500 Hz'], [0.58, '2 kHz'], [0.76, '8 kHz'], [0.93, '16 kHz']];
+    for (const [u, lbl] of freqs) {
+      ctx.fillText(lbl, fx0 + frontW * u, botY + 20);
     }
   }
 
@@ -4623,6 +4937,229 @@ export class SonoraCanvasEngine {
     ctx.fillText(`CH1/CH2  VERT ×${this.crtScopeGain.toFixed(1)} AUTO  ·  LOG RTA 24Hz–20kHz`, scrX + 14, scrY + 15);
     ctx.textAlign = 'right';
     ctx.fillText(`TRIG LOCK  ${data.pitch.freq > 0 ? data.pitch.freq.toFixed(1) + ' Hz (' + data.pitch.label + ')' : 'AUTO'}  ·  ${crtAc ? 'CUSTOM PHOSPHOR' : 'P31 PHOSPHOR'}`, scrX + scrW - 14, scrY + scrH - 8);
+  }
+
+  _drawTuneBenchEcu(ctx, w, h, data) {
+    if (w < 8 || h < 8) return;
+    const isThumb = w < 300 || h < 180;
+    const cols = 12;
+    const rows = 13;
+    const freqs = data.freq || [];
+    const bass = data.bass || 0;
+    const mid = data.mid || 0;
+    const high = data.high || 0;
+    const energy = data.energy || 0;
+    const t = this.time || 0;
+
+    // Dark precision ECU calibration bench canvas
+    const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
+    bgGrad.addColorStop(0, '#0d111a');
+    bgGrad.addColorStop(1, '#080b12');
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    // Smooth thermal interpolation matching authentic TuneBench.org heatmap spectrum
+    const heatColor = (norm) => {
+      const stops = [
+        [0.00, 48, 198, 212],  // Deep cyan-turquoise (19.40)
+        [0.20, 96, 212, 168],  // Mint teal (24.65)
+        [0.40, 174, 218, 108], // Chartreuse emerald (30.58)
+        [0.58, 238, 206, 102], // Warm amber-gold (35.96)
+        [0.76, 244, 146, 92],  // Tangerine orange (41.33)
+        [1.00, 232, 82, 114],  // Vibrant coral-crimson (48.36)
+      ];
+      const v = Math.max(0, Math.min(1, norm));
+      for (let i = 0; i < stops.length - 1; i++) {
+        const a = stops[i], b = stops[i + 1];
+        if (v >= a[0] && v <= b[0]) {
+          const f = (v - a[0]) / Math.max(0.0001, b[0] - a[0]);
+          const r = Math.round(a[1] + (b[1] - a[1]) * f);
+          const g = Math.round(a[2] + (b[2] - a[2]) * f);
+          const bl = Math.round(a[3] + (b[3] - a[3]) * f);
+          return { fill: `rgb(${r},${g},${bl})`, lum: (r * 0.299 + g * 0.587 + bl * 0.114) };
+        }
+      }
+      return { fill: 'rgb(232,82,114)', lum: 130 };
+    };
+
+    // Sample 12 logarithmic FFT frequency columns
+    if (!this._ecuCols || this._ecuCols.length !== cols) {
+      this._ecuCols = new Float32Array(cols);
+    }
+    let peakCol = 0;
+    let peakVal = -1;
+    const nBins = freqs.length || 64;
+    for (let c = 0; c < cols; c++) {
+      const u = c / (cols - 1);
+      const binIdx = Math.min(nBins - 1, Math.floor(Math.pow(u, 1.55) * (nBins * 0.72) + 1));
+      const raw = (freqs[binIdx] || 0) / 255;
+      this._ecuCols[c] += (raw - this._ecuCols[c]) * 0.24;
+      if (this._ecuCols[c] > peakVal) {
+        peakVal = this._ecuCols[c];
+        peakCol = c;
+      }
+    }
+    const activeRow = Math.max(0, Math.min(rows - 1, Math.round((1 - Math.min(0.98, 0.14 + energy * 0.84)) * (rows - 1))));
+
+    const rpmLabels = ['800', '1200', '1600', '2000', '2400', '2800', '3200', '3600', '4200', '4800', '5600', '6400'];
+    const psiLabels = ['26.8', '24.5', '22.0', '19.6', '17.2', '14.8', '12.5', '10.4', '8.2', '6.4', '4.8', '3.4', '2.2'];
+
+    // Responsive margins & cell sizing (scales cleanly from 16:9 to ultrawide!)
+    const topHud = isThumb ? 4 : Math.max(46, Math.round(h * 0.082));
+    const botPad = isThumb ? 4 : (this.showEqLine ? Math.max(38, Math.round(h * 0.068)) : 18);
+    const sidePad = isThumb ? 6 : Math.max(22, Math.round(w * 0.032));
+    const axisLeftW = isThumb ? 0 : Math.max(54, Math.round(w * 0.044));
+    const axisTopH = isThumb ? 0 : 24;
+
+    const gridX = sidePad + axisLeftW;
+    const gridY = topHud + axisTopH;
+    const gridW = Math.max(20, w - gridX - sidePad);
+    const gridH = Math.max(20, h - gridY - botPad);
+    const gap = isThumb ? 1.5 : Math.max(3, Math.min(6, Math.round(Math.min(gridW / cols, gridH / rows) * 0.08)));
+    const cellW = (gridW - gap * (cols - 1)) / cols;
+    const cellH = (gridH - gap * (rows - 1)) / rows;
+    const rad = isThumb ? 2 : Math.max(4, Math.min(8, cellH * 0.18));
+
+    // Top ECU Telemetry Header Bar (U.S. Imperial PSI / °F / RPM)
+    if (!isThumb) {
+      const liveRpm = Math.round(800 + (peakCol / (cols - 1)) * 5600 + bass * 420);
+      const livePsi = (2.2 + (1 - activeRow / (rows - 1)) * 24.6 + bass * 2.1).toFixed(1);
+      const liveSpark = (14.2 + mid * 16.5 + high * 4.8).toFixed(1);
+      const liveAfr = (14.4 - energy * 2.1).toFixed(2);
+      const liveIatF = Math.round(86 + energy * 38);
+
+      ctx.save();
+      ctx.font = `700 ${Math.max(12, Math.min(16, Math.round(w * 0.011)))}px "SF Mono", "JetBrains Mono", ui-monospace, monospace`;
+      ctx.fillStyle = '#f1f5f9';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('TUNEBENCH · MAIN VE / IGNITION CALIBRATION TABLE', sidePad, topHud * 0.48);
+
+      ctx.font = `600 ${Math.max(11, Math.min(13, Math.round(w * 0.009)))}px "SF Mono", "JetBrains Mono", ui-monospace, monospace`;
+      ctx.fillStyle = '#94a3b8';
+      ctx.textAlign = 'right';
+      ctx.fillText(
+        `${liveRpm} RPM  ·  MAP ${livePsi} PSI  ·  SPARK ${liveSpark}° BTDC  ·  AFR ${liveAfr}:1  ·  IAT ${liveIatF}°F`,
+        w - sidePad,
+        topHud * 0.48
+      );
+
+      // RPM column axis headers
+      ctx.font = '700 10.5px "SF Mono", ui-monospace, monospace';
+      ctx.textAlign = 'center';
+      for (let c = 0; c < cols; c++) {
+        const cx = gridX + c * (cellW + gap) + cellW * 0.5;
+        ctx.fillStyle = c === peakCol ? '#38bdf8' : 'rgba(148, 163, 184, 0.78)';
+        ctx.fillText(`${rpmLabels[c]}`, cx, topHud + axisTopH * 0.42);
+      }
+
+      // MAP PSI row axis headers
+      ctx.textAlign = 'right';
+      for (let r = 0; r < rows; r++) {
+        const cy = gridY + r * (cellH + gap) + cellH * 0.5;
+        ctx.fillStyle = r === activeRow ? '#fb7185' : 'rgba(148, 163, 184, 0.72)';
+        ctx.fillText(`${psiLabels[r]} PSI`, gridX - 10, cy);
+      }
+      ctx.restore();
+    }
+
+    // Subtle rounded rectangle helper
+    const rrect = (x, y, rw, rh, rr) => {
+      const r = Math.min(rr, rw * 0.5, rh * 0.5);
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.arcTo(x + rw, y, x + rw, y + rh, r);
+      ctx.arcTo(x + rw, y + rh, x, y + rh, r);
+      ctx.arcTo(x, y + rh, x, y, r);
+      ctx.arcTo(x, y, x + rw, y, r);
+      ctx.closePath();
+    };
+
+    const fontSize = Math.max(9, Math.min(13.5, Math.min(cellW * 0.175, cellH * 0.38)));
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `700 ${fontSize.toFixed(1)}px "SF Mono", "JetBrains Mono", ui-monospace, monospace`;
+
+    for (let r = 0; r < rows; r++) {
+      const rowNorm = 1 - r / (rows - 1); // 0 bottom (low load) -> 1 top (WOT high load)
+      for (let c = 0; c < cols; c++) {
+        const colNorm = c / (cols - 1);
+        const fEnergy = this._ecuCols[c];
+        // Realistic smooth volumetric efficiency surface: rises with load & mid-high RPM + live FFT modulation
+        const baseSurf = rowNorm * 0.72 + Math.sin(colNorm * Math.PI * 0.85 + 0.25) * 0.22;
+        const waveMod = Math.sin(c * 0.65 - t * 2.2 + r * 0.35) * 0.035 * (0.3 + energy);
+        const audioLift = fEnergy * (0.28 + 0.14 * Math.exp(-Math.abs(r - activeRow) * 0.45));
+        const heatNorm = Math.max(0, Math.min(1, baseSurf * 0.88 + audioLift + waveMod));
+        const veVal = 19.0 + heatNorm * 29.85;
+
+        const x = gridX + c * (cellW + gap);
+        const y = gridY + r * (cellH + gap);
+        const hc = heatColor(heatNorm);
+
+        rrect(x, y, cellW, cellH, rad);
+        ctx.fillStyle = hc.fill;
+        ctx.fill();
+
+        // Subtle top inner glass bevel highlight matching TuneBench cells
+        if (!isThumb) {
+          ctx.fillStyle = 'rgba(255,255,255,0.14)';
+          rrect(x + 1, y + 1, cellW - 2, Math.max(2, cellH * 0.26), rad * 0.7);
+          ctx.fill();
+        }
+
+        // Crosshair subtle highlight on active column/row
+        if (!isThumb && (c === peakCol || r === activeRow)) {
+          rrect(x, y, cellW, cellH, rad);
+          ctx.strokeStyle = 'rgba(255,255,255,0.34)';
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+        }
+
+        // Crisp 4-decimal tabular value (exact TuneBench calibration aesthetic!)
+        if (!isThumb && cellW >= 46 && cellH >= 16) {
+          ctx.fillStyle = hc.lum > 158 ? '#111827' : '#ffffff';
+          ctx.fillText(veVal.toFixed(4), x + cellW * 0.5, y + cellH * 0.52);
+        }
+      }
+    }
+
+    // Active Live ECU Tracer Cell Highlight (double-ring luminous cursor)
+    if (!isThumb) {
+      const tx = gridX + peakCol * (cellW + gap);
+      const ty = gridY + activeRow * (cellH + gap);
+      ctx.save();
+      ctx.shadowColor = '#ffffff';
+      ctx.shadowBlur = 14;
+      rrect(tx - 1.5, ty - 1.5, cellW + 3, cellH + 3, rad + 1);
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Optional live bottom spectrum trace (honors EQ Line toggle)
+    if (!isThumb && this.showEqLine) {
+      const eqY = h - botPad * 0.42;
+      ctx.beginPath();
+      for (let i = 0; i <= 96; i++) {
+        const u = i / 96;
+        const bIdx = Math.min(nBins - 1, Math.floor(Math.pow(u, 1.55) * (nBins * 0.72) + 1));
+        const val = (freqs[bIdx] || 0) / 255;
+        const px = gridX + u * gridW;
+        const py = eqY - val * (botPad * 0.52);
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      const eqGrad = ctx.createLinearGradient(gridX, 0, gridX + gridW, 0);
+      eqGrad.addColorStop(0, '#38bdf8');
+      eqGrad.addColorStop(0.5, '#facc15');
+      eqGrad.addColorStop(1, '#fb7185');
+      ctx.strokeStyle = eqGrad;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 }
 
@@ -6274,6 +6811,17 @@ export function drawPresetPreview(canvas, preset) {
     for (let r = 0; r < 5; r++) {
       const y0 = h * 0.8 - r * 11;
       ctx.beginPath(); ctx.moveTo(14, y0); ctx.lineTo(w * 0.38, y0 - 8); ctx.lineTo(w * 0.58, y0 - 16); ctx.lineTo(w - 14, y0 - 4); ctx.stroke();
+    }
+  } else if (t === 'ecu-heatmap') {
+    ctx.fillStyle = '#0b0e14'; ctx.fillRect(0, 0, w, h);
+    const cols = 8, rows = 6, cw = (w - 20) / cols, ch = (h - 16) / rows;
+    const pal = ['#30c6d4', '#60d4a8', '#aeda6c', '#eece66', '#f4925c', '#e85272'];
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const idx = Math.min(pal.length - 1, Math.floor(((rows - 1 - r) * 0.72 + (c / cols) * 0.35) / rows * pal.length));
+        ctx.fillStyle = pal[Math.max(0, Math.min(pal.length - 1, Math.floor(((rows - 1 - r) / rows) * pal.length)))];
+        ctx.fillRect(10 + c * cw + 1, 8 + r * ch + 1, cw - 2, ch - 2);
+      }
     }
   }
   ctx.restore();

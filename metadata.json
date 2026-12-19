@@ -1,0 +1,7 @@
+{
+  "name": "Sonora — Audio Spectrum Studio",
+  "description": "Precision real-time audio spectrum analyzer, ITU-R BS.1770-4 mastering meter suite, photorealistic Hi-Fi hardware decks, and 3D acoustic environments.",
+  "requestFramePermissions": [
+    "microphone"
+  ]
+}

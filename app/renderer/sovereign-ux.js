@@ -1,13 +1,21 @@
+// Sonora — Spotlight Quick-Jump Palette, Ambient Backdrop & Universal Dynamics Drawer
+//  1. Spotlight Quick-Jump ('/' when gallery closed, or Ctrl+K via app.js)
+//  2. Ambient Chromatic Orbs backdrop ('O')
+//  3. Universal Dynamics & Motion Tuning Drawer ('Shift+D')
+
 import { dynamicsTuner, DYNAMICS_PRESETS } from './dynamics-tuner.js';
 import { ambientBackdrop } from './ambient-backdrop.js';
-// Sonora v8.0.0 Sovereign — Revolutionary UI Navigability & Tuning Suite
-// Features:
-//  1. Spotlight Command Palette (Ctrl+K / Cmd+K / '/' or topbar Search button)
-//     Instant fuzzy search across all 374 environments, hardware decks, EQs & 3D Worlds.
-//  2. Gemini Ambient Chromatic Orbs toggle ('O' or ✦ Orbs)
-//  3. Universal Dynamics & Motion Tuning Drawer ('Shift+D' or ⚡ Dynamics)
-
 import { PRESETS, WORLD_3D_PRESETS } from './presets.js';
+import { matchesPresetCategory } from './gallery-taxonomy.js';
+
+function escHtml(v) {
+  return String(v ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 export function initSovereignUX(applyPresetById, getCurrentPresetId) {
   const ALL_PRESETS = [...PRESETS, ...WORLD_3D_PRESETS];
@@ -21,7 +29,7 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId) {
     <div class="sov-modal" role="dialog" aria-label="Sonora Spotlight Command Palette">
       <div class="sov-search-row">
         <span class="sov-search-icon">⌘</span>
-        <input id="sovSearchInput" type="text" placeholder="Search ${ALL_PRESETS.length} environments, Sony decks, mastering EQs, 3D worlds…" autocomplete="off" spellcheck="false" />
+        <input id="sovSearchInput" type="text" placeholder="Search ${ALL_PRESETS.length} visuals, instruments, decks &amp; 3D worlds…" autocomplete="off" spellcheck="false" />
         <kbd class="sov-kbd">ESC</kbd>
       </div>
       <div class="sov-chips" id="sovChips"></div>
@@ -29,7 +37,7 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId) {
       <div class="sov-footer">
         <span><kbd>↑</kbd><kbd>↓</kbd> Navigate</span>
         <span><kbd>Enter</kbd> Launch</span>
-        <span id="sovCount" class="sov-count">${ALL_PRESETS.length} Environments Ready</span>
+        <span id="sovCount" class="sov-count">${ALL_PRESETS.length} Visuals Ready</span>
       </div>
     </div>
   `;
@@ -37,28 +45,16 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId) {
 
   const stageWrap = document.getElementById('stageWrap') || document.body;
 
-  // Add topbar buttons cleanly into .top-right
-  const topRight = document.querySelector('.top-right');
-  if (topRight) {
-    const btnSearch = document.createElement('button');
-    btnSearch.className = 'action-pill sov-search-pill';
-    btnSearch.id = 'btnSovSearch';
-    btnSearch.title = `Spotlight Search across all ${ALL_PRESETS.length} Environments & EQs (Ctrl+K)`;
-    btnSearch.innerHTML = `<span>Search</span><kbd class="sov-kbd">Ctrl K</kbd>`;
-    topRight.insertBefore(btnSearch, topRight.firstChild);
-    btnSearch.addEventListener('click', () => openPalette());
-  }
-
   const input = document.getElementById('sovSearchInput');
   const resultsEl = document.getElementById('sovResults');
   const chipsEl = document.getElementById('sovChips');
   const countEl = document.getElementById('sovCount');
 
   const featuredCats = [
-    'All', 'Mastering Equalizers', 'Flagship Hi-Fi Decks', 'Cinematic Realms',
-    'Quantum & Cosmos', 'Living Bioluminescence', 'Synthwave & Arcade',
-    'Kinetic Sculptures', 'Hypercar Cockpits', 'Stage & Architecture',
-    'Next-Gen DSP', 'Car Audio & EQs', 'Hardware Decks', '3D Worlds',
+    'All', 'Topographical Atlas', 'Spectrometers & Lab Instruments',
+    'Holographic & Kinetic Light', '4K Fluid Horizons', 'Hardware Decks',
+    'Mastering Equalizers', 'Cinematic Realms', 'Quantum & Cosmos',
+    'Hypercar Cockpits', '3D Worlds',
   ];
 
   let activeCat = 'All';
@@ -66,37 +62,34 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId) {
   let selIdx = 0;
 
   function renderChips() {
-    chipsEl.innerHTML = featuredCats.map((c) =>
-      `<button class="sov-chip${c === activeCat ? ' active' : ''}" data-cat="${c}">${c}</button>`
-    ).join('');
+    chipsEl.innerHTML = featuredCats.map((c) => {
+      const safeCat = escHtml(c);
+      return `<button type="button" class="sov-chip${c === activeCat ? ' active' : ''}" data-cat="${safeCat}">${safeCat}</button>`;
+    }).join('');
   }
 
   function renderResults() {
-    const q = (input.value || '').trim().toLowerCase();
+    const tokens = (input.value || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
     filtered = ALL_PRESETS.filter((p) => {
-      if (activeCat !== 'All' && p.category !== activeCat) return false;
-      if (!q) return true;
-      return (
-        p.name.toLowerCase().includes(q) ||
-        p.category.toLowerCase().includes(q) ||
-        (p.tag || '').toLowerCase().includes(q) ||
-        p.id.toLowerCase().includes(q)
-      );
+      if (!matchesPresetCategory(p, activeCat)) return false;
+      if (!tokens.length) return true;
+      const hay = `${p.name} ${p.category} ${p.tag || ''} ${p.id}`.toLowerCase();
+      return tokens.every((tk) => hay.includes(tk));
     });
     if (selIdx >= filtered.length) selIdx = Math.max(0, filtered.length - 1);
-    countEl.textContent = `${filtered.length} / ${ALL_PRESETS.length} Environments`;
+    countEl.textContent = `${filtered.length} / ${ALL_PRESETS.length} Visuals`;
 
     const slice = filtered.slice(0, 80);
     resultsEl.innerHTML = slice.map((p, i) => `
-      <button class="sov-item${i === selIdx ? ' selected' : ''}" data-id="${p.id}" data-idx="${i}">
-        <span class="sov-dot" style="background:${p.accent || '#38bdf8'}"></span>
+      <button type="button" class="sov-item${i === selIdx ? ' selected' : ''}" data-id="${escHtml(p.id)}" data-idx="${i}">
+        <span class="sov-dot" style="background:${escHtml(p.accent || '#dda050')}"></span>
         <span class="sov-item-main">
-          <strong>${p.name}</strong>
-          <small>${p.tag || ''}</small>
+          <strong>${escHtml(p.name)}</strong>
+          <small>${escHtml(p.tag || '')}</small>
         </span>
-        <span class="sov-cat-badge">${p.category}</span>
+        <span class="sov-cat-badge">${escHtml(p.category)}</span>
       </button>
-    `).join('') || '<div class="sov-empty">No matching environments found.</div>';
+    `).join('') || '<div class="sov-empty">No matching visuals found.</div>';
   }
 
   function openPalette() {
@@ -161,11 +154,7 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId) {
   window.addEventListener('keydown', (e) => {
     const tag = document.activeElement?.tagName;
     const editing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-      e.preventDefault();
-      if (paletteEl.classList.contains('hidden')) openPalette();
-      else closePalette();
-    } else if (e.key === '/' && !editing) {
+    if (e.key === '/' && !editing) {
       const gal = document.getElementById('gallery');
       if (!gal || !gal.classList.contains('open')) {
         e.preventDefault();
@@ -174,7 +163,7 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId) {
     }
   });
 
-  // 2. Live Gemini Ambient Chromatic Constellation Canvas behind AudioMotion transparent stage
+  // 2. Warm Studio Room Surface (with optional Ambient Orbs toggled via 'O' or Settings)
   const ambCanvas = document.createElement('canvas');
   ambCanvas.id = 'sovAmbientCanvas';
   ambCanvas.className = 'stage-layer sov-ambient-layer';
@@ -182,7 +171,16 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId) {
   stageWrap.insertBefore(ambCanvas, stageWrap.firstChild);
   const ambCtx = ambCanvas.getContext('2d');
   const stageAMEl = document.getElementById('stageAM');
-  let ambW = 1, ambH = 1, ambLast = performance.now();
+  let ambW = 1, ambH = 1, ambLast = performance.now(), ambRaf = 0;
+
+  function paintStaticStudioRoom() {
+    const amVisible = !stageAMEl || !stageAMEl.classList.contains('hidden-layer');
+    if (amVisible) {
+      ambientBackdrop.render(ambCtx, ambW, ambH, 0.14, 0.016);
+    } else {
+      ambCtx.clearRect(0, 0, ambW, ambH);
+    }
+  }
 
   function resizeAmb() {
     const r = stageWrap.getBoundingClientRect();
@@ -192,6 +190,7 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId) {
     ambCanvas.width = Math.floor(ambW * dpr);
     ambCanvas.height = Math.floor(ambH * dpr);
     ambCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (!ambientBackdrop.enabled) paintStaticStudioRoom();
   }
   resizeAmb();
   window.addEventListener('resize', resizeAmb);
@@ -200,45 +199,64 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId) {
   }
 
   function tickAmb(now) {
+    ambRaf = 0;
+    if (!ambientBackdrop.enabled) {
+      paintStaticStudioRoom();
+      return;
+    }
     const dt = Math.min(0.05, Math.max(0.001, (now - ambLast) / 1000));
     ambLast = now;
     const amVisible = !stageAMEl || !stageAMEl.classList.contains('hidden-layer');
-    if (ambientBackdrop.enabled && amVisible && !document.hidden) {
+    if (amVisible && !document.hidden) {
       ambientBackdrop.render(ambCtx, ambW, ambH, Math.max(0.12, dynamicsTuner.liveEnergy), dt * dynamicsTuner.params.motionSpeed);
-    } else if (!ambientBackdrop.enabled) {
-      ambCtx.clearRect(0, 0, ambW, ambH);
     }
-    requestAnimationFrame(tickAmb);
+    ambRaf = requestAnimationFrame(tickAmb);
   }
-  requestAnimationFrame(tickAmb);
+
+  function ensureAmbLoop() {
+    if (ambientBackdrop.enabled) {
+      if (!ambRaf) {
+        ambLast = performance.now();
+        ambRaf = requestAnimationFrame(tickAmb);
+      }
+    } else {
+      if (ambRaf) {
+        cancelAnimationFrame(ambRaf);
+        ambRaf = 0;
+      }
+      paintStaticStudioRoom();
+    }
+  }
+
+  function setAmbientOrbs(on) {
+    ambientBackdrop.enabled = Boolean(on);
+    document.getElementById('btnSovDrawerOrbs')?.classList.toggle('active', ambientBackdrop.enabled);
+    const chk = document.getElementById('chkAmbientOrbs');
+    if (chk) chk.checked = ambientBackdrop.enabled;
+    ensureAmbLoop();
+  }
 
   function syncAmbientPalette(presetId) {
     const p = ALL_PRESETS.find((x) => x.id === presetId);
-    if (p) ambientBackdrop.setPalette(p.palette, p.accent);
+    if (p) {
+      ambientBackdrop.setPalette(p.palette, p.accent);
+      if (!ambientBackdrop.enabled) {
+        ambientBackdrop.snapPalette({ palette: p.palette, accent: p.accent }, 0.14);
+        paintStaticStudioRoom();
+      }
+    }
   }
   if (getCurrentPresetId) syncAmbientPalette(getCurrentPresetId());
+  ensureAmbLoop();
 
-  if (topRight) {
-    const btnOrbs = document.createElement('button');
-    btnOrbs.className = 'action-pill active';
-    btnOrbs.id = 'btnSovOrbs';
-    btnOrbs.title = 'Toggle Gemini Ambient Chromatic Orbs Backdrop (O)';
-    btnOrbs.innerHTML = '<span>✦ Orbs</span>';
-    topRight.insertBefore(btnOrbs, topRight.children[2] || null);
-    const flipOrbs = () => {
-      ambientBackdrop.enabled = !ambientBackdrop.enabled;
-      btnOrbs.classList.toggle('active', ambientBackdrop.enabled);
-      document.getElementById('btnSovDrawerOrbs')?.classList.toggle('active', ambientBackdrop.enabled);
-    };
-    btnOrbs.addEventListener('click', flipOrbs);
-    window.addEventListener('keydown', (e) => {
-      if (e.key.toLowerCase() === 'o' && !e.ctrlKey && !e.metaKey && document.activeElement.tagName !== 'INPUT' && document.activeElement.tagName !== 'TEXTAREA') {
-        flipOrbs();
-      }
-    });
-  }
+  window.addEventListener('keydown', (e) => {
+    const tag = document.activeElement?.tagName;
+    if (e.key.toLowerCase() === 'o' && !e.ctrlKey && !e.metaKey && tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') {
+      setAmbientOrbs(!ambientBackdrop.enabled);
+    }
+  });
 
-  // 3. Universal Dynamics & Motion Tuning Drawer (toggle via 'D' or topbar ⚡ Dynamics button)
+  // 3. Universal Dynamics & Motion Tuning Drawer (toggle via 'Shift+D' or Settings Drawer)
   const dynEl = document.createElement('aside');
   dynEl.id = 'sovDynamicsDrawer';
   dynEl.className = 'sov-dyn-drawer hidden';
@@ -246,7 +264,7 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId) {
 
   const sliderDefs = [
     { key: 'sensitivity', label: 'Sensitivity (Gain)', min: 0.25, max: 4.0, step: 0.05, fmt: (v) => v.toFixed(2) + '×' },
-    { key: 'gamma',       label: 'Peak Lift (Lower = Higher Peaks)', min: 0.40, max: 1.80, step: 0.02, fmt: (v) => v.toFixed(2) },
+    { key: 'gamma',       label: 'Peak Lift', min: 0.40, max: 1.80, step: 0.02, fmt: (v) => v.toFixed(2) },
     { key: 'rangeScale',  label: 'Range of Motion', min: 0.40, max: 2.20, step: 0.05, fmt: (v) => v.toFixed(2) + '×' },
     { key: 'motionSpeed', label: 'Motion Speed', min: 0.15, max: 3.00, step: 0.05, fmt: (v) => v.toFixed(2) + '×' },
     { key: 'smoothing',   label: 'Response Smoothing', min: 0.00, max: 0.90, step: 0.02, fmt: (v) => Math.round(v * 100) + '%' },
@@ -259,16 +277,16 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId) {
   dynEl.innerHTML = `
     <div class="sov-dyn-head">
       <div>
-        <strong>⚡ Dynamics &amp; Motion Tuner</strong>
-        <small>Live universal response for all ${ALL_PRESETS.length} visualizers &amp; EQs</small>
+        <strong>Dynamics &amp; Motion Tuner</strong>
+        <small>Response curve across all ${ALL_PRESETS.length} visuals</small>
       </div>
-      <button class="sov-dyn-close" id="btnSovDynClose" title="Close (D)">✕</button>
+      <button type="button" class="sov-dyn-close" id="btnSovDynClose" title="Close" aria-label="Close dynamics tuner">✕</button>
     </div>
     <div class="sov-dyn-presets" id="sovDynPresets">
-      ${Object.entries(DYNAMICS_PRESETS).map(([k, p]) => `<button class="sov-chip" data-dpreset="${k}">${p.name}</button>`).join('')}
+      ${Object.entries(DYNAMICS_PRESETS).map(([k, p]) => `<button type="button" class="sov-chip" data-dpreset="${escHtml(k)}">${escHtml(p.name)}</button>`).join('')}
     </div>
     <div class="sov-dyn-toggles">
-      <button class="sov-chip active" id="btnSovDrawerOrbs" title="Toggle Gemini Ambient Chromatic Orbs (O)">✦ Ambient Orbs <kbd class="sov-kbd">O</kbd></button>
+      <button type="button" class="sov-chip" id="btnSovDrawerOrbs" title="Toggle Ambient Orbs (O)">Ambient Orbs <kbd class="sov-kbd">O</kbd></button>
     </div>
     <div class="sov-dyn-sliders" id="sovDynSliders">
       ${sliderDefs.map((s) => `
@@ -294,15 +312,11 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId) {
 
   function toggleDynamics() {
     const isHidden = dynEl.classList.toggle('hidden');
-    const btn = document.getElementById('btnSovDynamics');
-    if (btn) btn.classList.toggle('active', !isHidden);
     if (!isHidden) syncDynUI();
   }
 
   dynEl.querySelector('#btnSovDrawerOrbs')?.addEventListener('click', () => {
-    ambientBackdrop.enabled = !ambientBackdrop.enabled;
-    document.getElementById('btnSovOrbs')?.classList.toggle('active', ambientBackdrop.enabled);
-    document.getElementById('btnSovDrawerOrbs')?.classList.toggle('active', ambientBackdrop.enabled);
+    setAmbientOrbs(!ambientBackdrop.enabled);
   });
   dynEl.querySelector('#btnSovDynClose')?.addEventListener('click', toggleDynamics);
   dynEl.querySelector('#sovDynPresets')?.addEventListener('click', (e) => {
@@ -321,21 +335,17 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId) {
     if (def && out) out.textContent = def.fmt(dynamicsTuner.params[key]);
   });
 
-  if (topRight) {
-    const btnDyn = document.createElement('button');
-    btnDyn.className = 'action-pill';
-    btnDyn.id = 'btnSovDynamics';
-    btnDyn.title = 'Tune Visualizer Sensitivity, Peaks, Motion Speed & Range (Shift+D)';
-    btnDyn.innerHTML = '<span>⚡ Dynamics</span>';
-    topRight.insertBefore(btnDyn, topRight.children[3] || null);
-    btnDyn.addEventListener('click', toggleDynamics);
-    window.addEventListener('keydown', (e) => {
-      const tag = document.activeElement?.tagName;
-      if (e.shiftKey && e.key.toLowerCase() === 'd' && !e.ctrlKey && !e.metaKey && tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') {
-        toggleDynamics();
-      }
-    });
+  window.addEventListener('keydown', (e) => {
+    const tag = document.activeElement?.tagName;
+    if (e.shiftKey && e.key.toLowerCase() === 'd' && !e.ctrlKey && !e.metaKey && tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') {
+      toggleDynamics();
+    }
+  });
+
+  function togglePalette() {
+    if (paletteEl.classList.contains('hidden')) openPalette();
+    else closePalette();
   }
 
-  return { openPalette, closePalette, syncAmbientPalette, toggleDynamics };
+  return { openPalette, closePalette, togglePalette, syncAmbientPalette, toggleDynamics, setAmbientOrbs };
 }

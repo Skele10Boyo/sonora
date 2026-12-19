@@ -152,6 +152,7 @@ export class CreativeVizEngine {
     this._dt = 1 / 60;
     this._time = 0;
     this.isLight = false;
+    this.showEqLine = true;
     this.accentColor = null;
     this._grads = new Map();
     this._gradDims = '';
@@ -709,6 +710,7 @@ export class CreativeVizEngine {
     ctx.restore();
 
     // 5. Benthic Abyssal Spectrum EQ (Expressive 34% Height + Curtain Fill + Peak Pearls + Reflection)
+    if (this.showEqLine) {
     const wY = h * 0.89;
     const xPad = w * 0.06;
     const spanW = w - xPad * 2;
@@ -795,6 +797,7 @@ export class CreativeVizEngine {
       }
     }
     ctx.restore();
+    } // end showEqLine
 
     // 6. Floating Biome Pills
     this._drawBottomPills(ctx, w, h, ART_JELLY_PALETTES, this.jellyPalIdx, 'jellyPal', ac ? ac.hex : pal.wave, this.isLight);

@@ -9,6 +9,7 @@
 // Zero ctx.shadowBlur; zero per-frame typed-array or gradient allocations; strict monotonic silence decay.
 
 import { ambientBackdrop } from './ambient-backdrop.js';
+import { getSurfacePattern } from './brand-emblems.js';
 
 const ARCH_FONT_MONO = '"JetBrains Mono", "SF Mono", "Cascadia Mono", Consolas, monospace';
 const ARCH_FONT_UI = '"Inter", "SF Pro Display", system-ui, sans-serif';
@@ -484,58 +485,257 @@ export class SonicArchitectSuiteEngine {
     const pal = ARCH_STAGE_PALS[this.stagePal];
     const ac = this.accentColor ? this.accentColor.hex : pal.mid;
 
-    ctx.fillStyle = this._rgrad(ctx, 'bs_bg', w * 0.5, h * 0.56, 20, w * 0.5, h * 0.52, Math.max(w, h) * 0.72, [
+    ctx.fillStyle = this._rgrad(ctx, 'bs_bg', w * 0.5, h * 0.62, 24, w * 0.5, h * 0.55, Math.max(w, h) * 0.78, [
       0, pal.bg0, 1, pal.bg1,
     ]);
     ctx.fillRect(0, 0, w, h);
 
-    const cx = w * 0.5, cy = h * 0.64;
-    const R = Math.min(w * 0.42, h * 0.48);
+    const slate = getSurfacePattern(ctx, 'optical-slate');
+    if (slate) {
+      ctx.save();
+      ctx.globalAlpha = 0.55;
+      ctx.fillStyle = slate;
+      ctx.fillRect(0, 0, w, h);
+      ctx.restore();
+    }
 
-    // Soundstage Semi-Circular Azimuth Grid (-90° L -> 0° Center -> +90° R)
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.18)';
-    ctx.lineWidth = 1;
-    for (let ring = 1; ring <= 4; ring++) {
+    const cx = w * 0.5;
+    const cy = h * 0.69;
+    const R = Math.min(w * 0.41, h * 0.52);
+
+    // Subtle acoustic soundstage floor fill with soft radial depth lighting
+    const domeG = ctx.createRadialGradient(cx, cy, R * 0.05, cx, cy, R * 1.04);
+    domeG.addColorStop(0, 'rgba(56, 189, 248, 0.08)');
+    domeG.addColorStop(0.65, 'rgba(15, 23, 42, 0.24)');
+    domeG.addColorStop(1, 'rgba(2, 6, 14, 0.65)');
+    ctx.fillStyle = domeG;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.arc(cx, cy, R, Math.PI, Math.PI * 2);
+    ctx.closePath();
+    ctx.fill();
+
+    // Precision Soundstage Protractor: 5 range rings + fine 5° outer bezel ticks + 30° azimuth spokes
+    for (let ring = 1; ring <= 5; ring++) {
+      const rr = (R * ring) / 5;
+      ctx.strokeStyle = ring === 5 ? 'rgba(148, 163, 184, 0.36)' : 'rgba(148, 163, 184, 0.14)';
+      ctx.lineWidth = ring === 5 ? 1.4 : 0.9;
       ctx.beginPath();
-      ctx.arc(cx, cy, (R * ring) / 4, Math.PI, Math.PI * 2);
+      ctx.arc(cx, cy, rr, Math.PI, Math.PI * 2);
       ctx.stroke();
     }
-    for (let deg = -90; deg <= 90; deg += 30) {
+
+    // Outer calibrated degree tick marks (-90° .. +90°)
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.32)';
+    for (let deg = -90; deg <= 90; deg += 5) {
       const ang = -Math.PI * 0.5 + (deg * Math.PI) / 180;
+      const major = deg % 30 === 0;
+      const midT = deg % 15 === 0;
+      const r0 = R;
+      const r1 = R + (major ? 10 : midT ? 6 : 3);
+      ctx.lineWidth = major ? 1.4 : 0.8;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(ang) * r0, cy + Math.sin(ang) * r0);
+      ctx.lineTo(cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1);
+      ctx.stroke();
+      if (major) {
+        ctx.font = `600 9px ${ARCH_FONT_MONO}`;
+        ctx.fillStyle = deg === 0 ? '#e2e8f0' : 'rgba(148, 163, 184, 0.72)';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const lbl = deg === 0 ? '0° C' : `${deg > 0 ? '+' : ''}${deg}°`;
+        ctx.fillText(lbl, cx + Math.cos(ang) * (R + 22), cy + Math.sin(ang) * (R + 22));
+      }
+    }
+    ctx.textBaseline = 'alphabetic';
+
+    for (let deg = -60; deg <= 60; deg += 30) {
+      const ang = -Math.PI * 0.5 + (deg * Math.PI) / 180;
+      ctx.strokeStyle = deg === 0 ? 'rgba(226, 232, 240, 0.24)' : 'rgba(148, 163, 184, 0.14)';
+      ctx.lineWidth = deg === 0 ? 1.1 : 0.85;
+      ctx.setLineDash(deg === 0 ? [4, 4] : []);
       ctx.beginPath();
       ctx.moveTo(cx, cy);
       ctx.lineTo(cx + Math.cos(ang) * R, cy + Math.sin(ang) * R);
       ctx.stroke();
     }
+    ctx.setLineDash([]);
 
-    // 64-Band Frequency-Colored Phantom Image Arc
+    // Studio Reference Monitors at ±30° ITU-R BS.775 stereo triangle + acoustic wavefront ripples
+    for (const side of [-1, 1]) {
+      const sAng = -Math.PI * 0.5 + side * (Math.PI / 6);
+      const sx = cx + Math.cos(sAng) * (R * 0.94);
+      const sy = cy + Math.sin(sAng) * (R * 0.94);
+      const drive = side < 0 ? Math.max(0.05, this._spec64[8] + this._spec64[18] * 0.5) : Math.max(0.05, this._spec64[10] + this._spec64[22] * 0.5);
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.rotate(sAng + Math.PI * 0.5);
+      // Monitor cabinet enclosure
+      ctx.fillStyle = '#0f172a';
+      ctx.strokeStyle = 'rgba(226, 232, 240, 0.48)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.roundRect(-14, -10, 28, 16, 3);
+      ctx.fill();
+      ctx.stroke();
+      // Woofer cone highlight
+      ctx.fillStyle = ac;
+      ctx.globalAlpha = 0.35 + Math.min(0.65, drive * 0.8);
+      ctx.fillRect(-10, 4, 20, 2.5);
+      ctx.globalAlpha = 1;
+      // Radiating acoustic wavefront arcs toward listener
+      for (let wv = 1; wv <= 3; wv++) {
+        const phase = ((this._time * 1.4 + wv * 0.33) % 1);
+        ctx.strokeStyle = ac;
+        ctx.globalAlpha = (1 - phase) * (0.14 + drive * 0.35);
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.arc(0, 6, 10 + phase * 48, 0.18 * Math.PI, 0.82 * Math.PI);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // 64-Band Spatial Phantom-Image Density Cloud + Harmonic Vector Rays
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.arc(cx, cy, R - 2, Math.PI, Math.PI * 2);
+    ctx.closePath();
+    ctx.clip();
+
+    const spread = (1 - this._corr * 0.45) * 0.92;
+    let avgAng = -Math.PI * 0.5;
+    let avgDist = R * 0.45;
+    let weightSum = 0.001;
+
+    ctx.globalCompositeOperation = 'lighter';
     for (let i = 0; i < 64; i++) {
       const v = this._spec64[i];
-      if (v < 0.01) continue;
-      const spread = (1 - this._corr * 0.5) * 0.85;
-      const panOffset = this._balance * 0.55 + Math.sin(i * 1.7 + this._time * 2.2) * spread * 0.45;
-      const ang = -Math.PI * 0.5 + panOffset * (Math.PI * 0.45);
-      const dist = R * (0.24 + (i / 64) * 0.68);
+      if (v < 0.015) continue;
+      const pan = this._balance * 0.62 + Math.sin(i * 1.37 + this._time * 1.85) * spread * 0.48;
+      const ang = -Math.PI * 0.5 + Math.max(-0.94, Math.min(0.94, pan)) * (Math.PI * 0.47);
+      const dist = R * (0.20 + (i / 63) * 0.72);
       const px = cx + Math.cos(ang) * dist;
       const py = cy + Math.sin(ang) * dist;
-      ctx.fillStyle = i < 16 ? pal.sub : (i < 42 ? ac : pal.high);
-      ctx.globalAlpha = 0.28 + v * 0.72;
+      avgAng += ang * v;
+      avgDist += dist * v;
+      weightSum += v;
+
+      const col = i < 16 ? pal.sub : (i < 42 ? ac : pal.high);
+      const rad = 8 + v * 28;
+      const ng = ctx.createRadialGradient(px, py, 0.5, px, py, rad);
+      ng.addColorStop(0, col);
+      ng.addColorStop(0.4, col);
+      ng.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.globalAlpha = 0.16 + v * 0.42;
+      ctx.fillStyle = ng;
       ctx.beginPath();
-      ctx.arc(px, py, 3 + v * 12, 0, Math.PI * 2);
+      ctx.arc(px, py, rad, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Pinpoint spectral core + faint bearing line to listener
+      ctx.globalAlpha = 0.10 + v * 0.22;
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 0.85;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(px, py);
+      ctx.stroke();
+
+      ctx.globalAlpha = 0.55 + v * 0.45;
+      ctx.fillStyle = '#f8fafc';
+      ctx.beginPath();
+      ctx.arc(px, py, 1.5 + v * 3.0, 0, Math.PI * 2);
       ctx.fill();
     }
-    ctx.globalAlpha = 1;
+    ctx.restore();
 
-    // Sweet-Spot Listener Icon & Correlation Bar
-    ctx.fillStyle = '#e2e8f0';
+    // Active Stereo Centroid Bearing Needle
+    const cAng = avgAng / weightSum;
+    const cDist = Math.min(R * 0.92, avgDist / weightSum);
+    ctx.strokeStyle = ac;
+    ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.arc(cx, cy, 8, 0, Math.PI * 2);
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(cAng) * cDist, cy + Math.sin(cAng) * cDist);
+    ctx.stroke();
+    ctx.fillStyle = '#f8fafc';
+    ctx.beginPath();
+    ctx.arc(cx + Math.cos(cAng) * cDist, cy + Math.sin(cAng) * cDist, 4.2, 0, Math.PI * 2);
     ctx.fill();
+
+    // Base horizon rail + Sweet-Spot Top-Down Listener Head & Pinnae Diagram
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.42)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(cx - R - 10, cy);
+    ctx.lineTo(cx + R + 10, cy);
+    ctx.stroke();
+
+    // Listener shoulders + head + L/R ears
+    ctx.save();
+    ctx.fillStyle = '#0f172a';
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + 4, 24, 9, 0, Math.PI, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    // Ears
+    ctx.beginPath();
+    ctx.ellipse(cx - 12, cy, 3.2, 6, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx + 12, cy, 3.2, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    // Head + forward nose cone
+    ctx.beginPath();
+    ctx.arc(cx, cy, 11.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = ac;
+    ctx.beginPath();
+    ctx.moveTo(cx - 3.5, cy - 11);
+    ctx.lineTo(cx, cy - 16.5);
+    ctx.lineTo(cx + 3.5, cy - 11);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    // Calibrated Bottom Phase Correlation Bar (-1 .. 0 .. +1)
+    const barW = Math.min(340, R * 1.18);
+    const barX = cx - barW * 0.5;
+    const barY = cy + 28;
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(barX, barY, barW, 12, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    const cg = ctx.createLinearGradient(barX, 0, barX + barW, 0);
+    cg.addColorStop(0, '#ef4444');
+    cg.addColorStop(0.5, '#f59e0b');
+    cg.addColorStop(1, '#22c55e');
+    const normCorr = Math.max(0, Math.min(1, (this._corr + 1) * 0.5));
+    const midX = barX + barW * 0.5;
+    const curX = barX + normCorr * barW;
+    ctx.fillStyle = cg;
+    ctx.fillRect(Math.min(midX, curX), barY + 2.5, Math.max(3, Math.abs(curX - midX)), 7);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(curX - 1.5, barY - 1, 3, 14);
+
+    ctx.font = `600 8.5px ${ARCH_FONT_MONO}`;
+    ctx.fillStyle = '#94a3b8';
+    ctx.textAlign = 'left'; ctx.fillText('-1 PHASE', barX, barY + 24);
+    ctx.textAlign = 'center'; ctx.fillText(`CORR ${(this._corr >= 0 ? '+' : '')}${this._corr.toFixed(2)}`, cx, barY + 24);
+    ctx.textAlign = 'right'; ctx.fillText('+1 MONO', barX + barW, barY + 24);
 
     this._drawCornerCaption(
       ctx,
       'BINAURAL 3D SOUNDSTAGE & HAAS PANORAMETER',
-      `CORRELATION ${(this._corr >= 0 ? '+' : '')}${this._corr.toFixed(2)}  ·  L/R BALANCE ${(this._balance * 100).toFixed(0)}%`,
+      `ITU-R ±30° FIELD  ·  CORR ${(this._corr >= 0 ? '+' : '')}${this._corr.toFixed(2)}  ·  BAL ${(this._balance * 100).toFixed(0)}%`,
       ac
     );
     this._drawBottomPills(ctx, w, h, ARCH_STAGE_PALS, this.stagePal, 'stagePal', ac);
@@ -548,45 +748,152 @@ export class SonicArchitectSuiteEngine {
     const pal = ARCH_ORRERY_PALS[this.orreryPal];
     const ac = this.accentColor ? this.accentColor.hex : pal.ring;
 
-    ctx.fillStyle = this._rgrad(ctx, 'ho_bg', w * 0.5, h * 0.46, 20, w * 0.5, h * 0.46, Math.max(w, h) * 0.72, [
+    ctx.fillStyle = this._rgrad(ctx, 'ho_bg', w * 0.5, h * 0.47, 16, w * 0.5, h * 0.47, Math.max(w, h) * 0.74, [
       0, pal.bg0, 1, pal.bg1,
     ]);
     ctx.fillRect(0, 0, w, h);
 
-    const cx = w * 0.5, cy = h * 0.46;
-    const maxR = Math.min(w, h) * 0.36;
+    const slate = getSurfacePattern(ctx, 'optical-slate');
+    if (slate) {
+      ctx.save();
+      ctx.globalAlpha = 0.52;
+      ctx.fillStyle = slate;
+      ctx.fillRect(0, 0, w, h);
+      ctx.restore();
+    }
 
-    // 6 Harmonic Overtone Orbits (f0 .. 6f0)
+    const cx = w * 0.5, cy = h * 0.47;
+    const maxR = Math.min(w, h) * 0.375;
+
+    // Precision Astrolabe Outer Compass Ring (360° brass/obsidian engraved bezel)
+    ctx.save();
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.22)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.arc(cx, cy, maxR + 14, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.10)';
+    ctx.lineWidth = 0.8;
+    ctx.beginPath(); ctx.arc(cx, cy, maxR + 22, 0, Math.PI * 2); ctx.stroke();
+
+    for (let deg = 0; deg < 360; deg += 5) {
+      const a = (deg * Math.PI) / 180;
+      const major = deg % 30 === 0;
+      const r0 = maxR + 14;
+      const r1 = maxR + (major ? 22 : 18);
+      ctx.strokeStyle = major ? 'rgba(226, 232, 240, 0.38)' : 'rgba(148, 163, 184, 0.18)';
+      ctx.lineWidth = major ? 1.2 : 0.75;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
+      ctx.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
+      ctx.stroke();
+    }
+    // Crosshair meridian axes
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.10)';
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.moveTo(cx - maxR - 14, cy); ctx.lineTo(cx + maxR + 14, cy);
+    ctx.moveTo(cx, cy - maxR - 14); ctx.lineTo(cx, cy + maxR + 14);
+    ctx.stroke();
+
+    // Central gravitational harmonic aura
+    const coreHalo = ctx.createRadialGradient(cx, cy, 4, cx, cy, maxR * (0.45 + this._energy * 0.25));
+    coreHalo.addColorStop(0, pal.core);
+    coreHalo.addColorStop(0.22, ac);
+    coreHalo.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.globalAlpha = 0.16 + this._energy * 0.22;
+    ctx.fillStyle = coreHalo;
+    ctx.beginPath(); ctx.arc(cx, cy, maxR * 0.65, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 1;
+
+    // 6 Keplerian Harmonic Overtone Orbits (f₀ .. 6f₀) with orbital wake arcs & conjunction chords
+    const nodes = [];
     for (let k = 1; k <= 6; k++) {
       const r = (maxR * k) / 6;
-      const band = this._spec64[k * 9];
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
-      ctx.lineWidth = 1;
+      const band = this._spec64[Math.min(63, k * 9)];
+      const col = k % 2 ? ac : pal.trail;
+
+      // Subtle orbit track with audio-modulated thickness
+      ctx.strokeStyle = k % 2 ? 'rgba(255, 255, 255, 0.16)' : 'rgba(148, 163, 184, 0.14)';
+      ctx.lineWidth = 0.9 + band * 1.4;
       ctx.beginPath();
       ctx.arc(cx, cy, r, 0, Math.PI * 2);
       ctx.stroke();
 
-      const ang = this._time * (0.45 + k * 0.28) * (k % 2 ? 1 : -1);
+      // Harmonic label along upper-left diagonal
+      ctx.font = `600 8px ${ARCH_FONT_MONO}`;
+      ctx.fillStyle = 'rgba(148, 163, 184, 0.56)';
+      ctx.textAlign = 'center';
+      ctx.fillText(`${k}f₀`, cx - r * 0.707, cy - r * 0.707 - 4);
+
+      const dir = k % 2 ? 1 : -1;
+      const ang = this._time * (0.38 + k * 0.22) * dir + band * 0.5;
       const px = cx + Math.cos(ang) * r;
       const py = cy + Math.sin(ang) * r;
-      ctx.fillStyle = k % 2 ? ac : pal.trail;
+      nodes.push({ x: px, y: py, col, band });
+
+      // Luminous curved orbital wake behind planetoid
+      const wakeSpan = (0.45 + band * 0.95) * dir;
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 1.6 + band * 2.8;
+      ctx.globalAlpha = 0.28 + band * 0.48;
       ctx.beginPath();
-      ctx.arc(px, py, 4 + band * 12, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.arc(cx, cy, r, ang - wakeSpan, ang, dir < 0);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+
+      // Planetoid radial halo + specular sphere
+      const pr = 4.5 + band * 11;
+      const pg = ctx.createRadialGradient(px, py, 1, px, py, pr * 2.2);
+      pg.addColorStop(0, pal.core);
+      pg.addColorStop(0.35, col);
+      pg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = 0.45 + band * 0.55;
+      ctx.fillStyle = pg;
+      ctx.beginPath(); ctx.arc(px, py, pr * 2.2, 0, Math.PI * 2); ctx.fill();
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 1;
+
+      ctx.fillStyle = pal.core;
+      ctx.beginPath(); ctx.arc(px, py, 2.6 + band * 3.2, 0, Math.PI * 2); ctx.fill();
     }
 
-    // Center Phase-Locked Lissajous Overtone Curve
-    ctx.strokeStyle = pal.core;
-    ctx.lineWidth = 1.6;
+    // Harmonic Conjunction Chords linking adjacent overtone bodies
+    ctx.strokeStyle = ac;
+    ctx.lineWidth = 0.9;
+    ctx.globalAlpha = 0.16 + this._energy * 0.24;
     ctx.beginPath();
-    for (let i = 0; i < 96; i++) {
-      const lx = cx + this._wave96[i] * maxR * 0.72;
-      const ly = cy + this._waveR96[i] * maxR * 0.72;
-      if (i === 0) ctx.moveTo(lx, ly); else ctx.lineTo(lx, ly);
+    for (let i = 0; i < nodes.length - 1; i++) {
+      ctx.moveTo(nodes[i].x, nodes[i].y);
+      ctx.lineTo(nodes[i + 1].x, nodes[i + 1].y);
     }
     ctx.stroke();
+    ctx.globalAlpha = 1;
 
-    this._drawCornerCaption(ctx, 'POLYPHONIC LISSAJOUS & OVERTONE ORRERY', '6-HARMONIC KEPLERIAN ORBITS  ·  STEREO PHASE CURVE', ac);
+    // Center Dual-Pass Phase-Locked Stereo Lissajous Overtone Curve
+    ctx.globalCompositeOperation = 'lighter';
+    const drawLissajous = () => {
+      ctx.beginPath();
+      for (let i = 0; i < 96; i++) {
+        const lx = cx + this._wave96[i] * maxR * 0.78;
+        const ly = cy + this._waveR96[i] * maxR * 0.78;
+        if (i === 0) ctx.moveTo(lx, ly); else ctx.lineTo(lx, ly);
+      }
+    };
+    ctx.strokeStyle = ac;
+    ctx.globalAlpha = 0.28 + this._energy * 0.32;
+    ctx.lineWidth = 6.5;
+    ctx.lineJoin = 'round';
+    drawLissajous();
+    ctx.stroke();
+
+    ctx.strokeStyle = pal.core;
+    ctx.globalAlpha = 0.92;
+    ctx.lineWidth = 1.75;
+    drawLissajous();
+    ctx.stroke();
+    ctx.restore();
+
+    this._drawCornerCaption(ctx, 'POLYPHONIC LISSAJOUS & OVERTONE ORRERY', '6-HARMONIC KEPLERIAN ORBITS  ·  STEREO PHASE ASTROLABE', ac);
     this._drawBottomPills(ctx, w, h, ARCH_ORRERY_PALS, this.orreryPal, 'orreryPal', ac);
   }
 
@@ -600,40 +907,120 @@ export class SonicArchitectSuiteEngine {
     ctx.fillStyle = this._lgrad(ctx, 'vt_bg', 0, 0, 0, h, [0, pal.bg0, 1, pal.bg1]);
     ctx.fillRect(0, 0, w, h);
 
-    const baseW = w * 0.78;
-    const startY = h * 0.22;
-    const rowStepY = (h * 0.56) / this._terRows;
+    const slate = getSurfacePattern(ctx, 'optical-slate');
+    if (slate) {
+      ctx.save();
+      ctx.globalAlpha = 0.42;
+      ctx.fillStyle = slate;
+      ctx.fillRect(0, 0, w, h);
+      ctx.restore();
+    }
 
+    // Subtle atmospheric horizon luminance glow behind distant ridge crest
+    const horY = h * 0.24;
+    const hGlow = ctx.createRadialGradient(w * 0.5, horY, 12, w * 0.5, horY, w * 0.52);
+    hGlow.addColorStop(0, ac);
+    hGlow.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.save();
+    ctx.globalAlpha = 0.14 + this._energy * 0.18;
+    ctx.fillStyle = hGlow;
+    ctx.fillRect(0, 0, w, h * 0.55);
+    ctx.restore();
+
+    const baseW = w * 0.80;
+    const startY = h * 0.24;
+    const terrainH = h * 0.54;
+    const rowStepY = terrainH / this._terRows;
+
+    // Isometric formant guide rails (F1 / F2 / F3 / Brilliance)
+    const guides = [
+      { t: 0.16, lbl: 'F1 · 500 Hz' },
+      { t: 0.42, lbl: 'F2 · 1.5 kHz' },
+      { t: 0.68, lbl: 'F3 · 2.8 kHz' },
+      { t: 0.90, lbl: 'AIR · 10 kHz' },
+    ];
+    ctx.save();
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+    ctx.lineWidth = 0.85;
+    const backW = baseW * 0.56;
+    for (const g of guides) {
+      const bx = w * 0.5 - backW * 0.5 + g.t * backW;
+      const fx = w * 0.5 - baseW * 0.5 + g.t * baseW;
+      ctx.beginPath();
+      ctx.moveTo(bx, startY);
+      ctx.lineTo(fx, startY + terrainH);
+      ctx.stroke();
+      ctx.font = `600 8.5px ${ARCH_FONT_MONO}`;
+      ctx.fillStyle = 'rgba(148, 163, 184, 0.66)';
+      ctx.textAlign = 'center';
+      ctx.fillText(g.lbl, fx, startY + terrainH + 18);
+    }
+    ctx.restore();
+
+    // Painter's-algorithm smooth quadratic-spline spectral ridges with depth-graded occlusion
     for (let r = this._terRows - 1; r >= 0; r--) {
       const rowIdx = (this._terHead - r + this._terRows) % this._terRows;
       const off = rowIdx * this._terCols;
-      const depth = r / (this._terRows - 1);
-      const scale = 0.58 + (1 - depth) * 0.42;
+      const depth = r / (this._terRows - 1); // 0 = front, 1 = back
+      const near = 1 - depth;
+      const scale = 0.56 + near * 0.44;
       const rowW = baseW * scale;
       const x0 = w * 0.5 - rowW * 0.5;
-      const y0 = startY + (1 - depth) * (h * 0.52);
+      const y0 = startY + near * terrainH;
+      const ampScale = h * 0.24 * scale;
 
-      ctx.beginPath();
-      for (let c = 0; c < this._terCols; c++) {
-        const v = this._terBuf[off + c];
-        const px = x0 + (c / (this._terCols - 1)) * rowW;
-        const py = y0 - v * (h * 0.22) * scale;
-        if (c === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      const buildRidgeCurve = () => {
+        ctx.beginPath();
+        let prevX = x0;
+        let prevY = y0 - this._terBuf[off] * ampScale;
+        ctx.moveTo(prevX, prevY);
+        for (let c = 1; c < this._terCols; c++) {
+          const v = this._terBuf[off + c];
+          const px = x0 + (c / (this._terCols - 1)) * rowW;
+          const py = y0 - v * ampScale;
+          const mx = (prevX + px) * 0.5;
+          const my = (prevY + py) * 0.5;
+          ctx.quadraticCurveTo(prevX, prevY, mx, my);
+          prevX = px;
+          prevY = py;
+        }
+        ctx.lineTo(prevX, prevY);
+      };
+
+      // 1. Depth-shaded ridge body occlusion fill (vertical gradient so peaks glow subtly above valley floor)
+      buildRidgeCurve();
+      ctx.lineTo(x0 + rowW, y0 + rowStepY * 1.45);
+      ctx.lineTo(x0, y0 + rowStepY * 1.45);
+      ctx.closePath();
+
+      const fillG = ctx.createLinearGradient(0, y0 - ampScale * 0.9, 0, y0 + rowStepY);
+      fillG.addColorStop(0, r < 3 ? ac : pal.bg0);
+      fillG.addColorStop(0.28, pal.bg0);
+      fillG.addColorStop(1, pal.bg1);
+      ctx.globalAlpha = 0.92;
+      ctx.fillStyle = fillG;
+      ctx.fill();
+
+      // 2. Crisp luminous crest stroke (dual-pass glow on active front ridge)
+      if (r === 0) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.strokeStyle = ac;
+        ctx.globalAlpha = 0.42;
+        ctx.lineWidth = 6.0;
+        buildRidgeCurve();
+        ctx.stroke();
+        ctx.restore();
       }
       ctx.strokeStyle = r === 0 ? pal.peak : ac;
-      ctx.globalAlpha = 0.28 + (1 - depth) * 0.72;
-      ctx.lineWidth = r === 0 ? 2.2 : 1.3;
+      ctx.globalAlpha = 0.16 + Math.pow(near, 1.35) * 0.84;
+      ctx.lineWidth = r === 0 ? 2.2 : (0.85 + near * 0.9);
+      buildRidgeCurve();
       ctx.stroke();
-
-      ctx.lineTo(x0 + rowW, y0 + rowStepY);
-      ctx.lineTo(x0, y0 + rowStepY);
-      ctx.closePath();
-      ctx.fillStyle = pal.bg1;
-      ctx.fill();
     }
     ctx.globalAlpha = 1;
 
-    this._drawCornerCaption(ctx, 'ISOMETRIC FORMANT & HARMONIC RIDGE TERRAIN', '20-ROW ROLLING 48-BAND SPECTRAL TOPOGRAPHY', ac);
+    this._drawCornerCaption(ctx, 'ISOMETRIC FORMANT & HARMONIC RIDGE TERRAIN', '20-ROW SPLINE 48-BAND SPECTRAL TOPOGRAPHY', ac);
     this._drawBottomPills(ctx, w, h, ARCH_TERRAIN_PALS, this.terrainPal, 'terrainPal', ac);
   }
 

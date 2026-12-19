@@ -5,12 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Sonora — Audio Spectrum Studio</title>
   <meta name="description" content="Precision real-time audio spectrum analyzer, ITU-R BS.1770-4 mastering meter suite, photorealistic Hi-Fi hardware decks, and 3D acoustic environments.">
+  <meta property="og:title" content="Sonora — Audio Spectrum Studio">
+  <meta property="og:description" content="Precision real-time audio spectrum analyzer, ITU-R BS.1770-4 mastering meter suite, photorealistic Hi-Fi hardware decks, and 3D acoustic environments.">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23080b10'/%3E%3Crect x='14' y='30' width='6' height='20' rx='2' fill='%2338bdf8'/%3E%3Crect x='24' y='17' width='6' height='33' rx='2' fill='%2338bdf8'/%3E%3Crect x='34' y='23' width='6' height='27' rx='2' fill='%23f59e0b'/%3E%3Crect x='44' y='34' width='6' height='16' rx='2' fill='%2310b981'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body data-ui="studio" data-theme="dark">
   <div id="appShell" class="app-shell">
-    <!-- Top Studio Bar -->
+    <!-- Top Studio Bar (Clean 3-Zone Hardware Chrome) -->
     <header id="topbar" class="topbar">
       <div class="top-left">
         <button class="brand-btn" id="btnBrand" title="Browse Visuals, Hardware Decks &amp; 3D Worlds (G)">
@@ -18,25 +20,24 @@
           <span class="brand-word">Sonora</span>
         </button>
 
-        <button class="source-pill" id="sourceStatusPill" title="Open Audio Input &amp; Capture Hub (Q)">
+        <button class="source-pill" id="sourceStatusPill" title="Audio Input, System Capture &amp; Test Signals (Q)">
           <span class="status-dot" id="statusDot"></span>
           <span id="sourceStatusText">Select Audio Input…</span>
           <span class="source-mini-meter" aria-hidden="true"><i id="topInputMeter"></i></span>
           <span class="pill-caret" aria-hidden="true">▾</span>
         </button>
-
-        <button class="action-pill system-pill" id="btnQuickSystem" title="Capture System, App, or Browser Audio">
-          <span class="ico" data-icon="desktop"></span>
-          <span id="quickSystemLabel">System Audio</span>
-        </button>
       </div>
 
       <div class="top-center">
-        <div class="ui-switcher" id="uiSwitcher" role="tablist" aria-label="Workspace layout">
-          <button data-ui="studio" class="active" role="tab" title="Clean Studio Stage + Input &amp; Preset Bar">Studio</button>
-          <button data-ui="console" role="tab" title="Mastering Telemetry Rail + Calibrated Stereo VU Bridge">Console</button>
-          <button data-ui="meters" role="tab" title="Full Stage + Multi-Meter Bottom Dock">Meters</button>
-          <button data-ui="minimal" role="tab" title="Distraction-Free Fullscreen Stage">Minimal</button>
+        <div class="preset-nav" aria-label="Active visualizer selector">
+          <button class="icon-btn sm" id="btnPrevPreset" data-icon="chevLeft" title="Previous visual (←)" aria-label="Previous visual"></button>
+          <button class="preset-chip" id="presetChip" title="Browse All Visuals, Hardware Decks &amp; 3D Worlds (G)">
+            <span class="chip-swatch" id="chipSwatch"></span>
+            <span id="presetName">Glacier</span>
+            <span class="chip-cat" id="presetCatBadge">Spectrum</span>
+            <span class="dirty-dot" title="Modified visual settings"></span>
+          </button>
+          <button class="icon-btn sm" id="btnNextPreset" data-icon="chevRight" title="Next visual (→)" aria-label="Next visual"></button>
         </div>
       </div>
 
@@ -47,21 +48,11 @@
         </button>
 
         <button class="action-pill" id="btnStudioConsole" title="5-Band Parametric EQ &amp; Mastering Rack (E)">
-          <span>EQ &amp; DSP</span>
-        </button>
-
-        <button class="action-pill" id="btnShowMode" title="Cinema Auto-DJ: Automatically cycle visualizers every 18s (S)">
-          <span>Auto-DJ</span>
-        </button>
-
-        <button class="action-pill" id="btnSnapshot" title="Instant PNG Visual Snapshot (P)">
-          <span>Snap</span>
+          <span>EQ</span>
         </button>
 
         <div class="top-icons">
-          <button class="icon-btn" id="btnFreeze" data-icon="freeze" title="Freeze Spectrum Reference (X)" aria-label="Freeze spectrum"></button>
-          <button class="icon-btn" id="btnRecord" data-icon="record" title="Record 60fps WebM Clip (V)" aria-label="Record video clip"></button>
-          <button class="icon-btn" id="btnInspector" data-icon="sliders" title="Studio Settings, MIDI &amp; Snapshot (I)" aria-label="Settings"></button>
+          <button class="icon-btn" id="btnInspector" data-icon="sliders" title="Studio Settings, Layouts &amp; Tools (I)" aria-label="Settings"></button>
           <button class="icon-btn" id="btnFull" data-icon="expand" title="Fullscreen (F)" aria-label="Fullscreen"></button>
         </div>
       </div>
@@ -108,6 +99,7 @@
         <div id="stageAM" class="stage-layer"></div>
         <canvas id="stageCanvas" class="stage-layer hidden-layer"></canvas>
         <div id="stageGLWrap" class="stage-layer hidden-layer"></div>
+        <div id="stageBrandMark" class="stage-brand-mark hidden" aria-hidden="true"></div>
 
         <!-- Interactive Hover Frequency Loupe -->
         <div id="loupe" class="loupe hidden" aria-hidden="true">
@@ -158,35 +150,35 @@
           <button id="spectrumColorReset" class="spec-reset hidden" title="Reset to default preset color" aria-label="Reset spectrum color">↺</button>
         </div>
 
-        <!-- Clean Studio Launchpad -->
+        <!-- Warm Studio Launchpad -->
         <section id="emptyCue" class="empty-cue" aria-label="Select audio source">
           <div class="empty-card">
-            <div class="empty-eyebrow">PRECISION SPECTRUM &amp; MASTERING STUDIO</div>
+            <div class="empty-eyebrow">ACOUSTIC INSTRUMENT &amp; HARDWARE STUDIO</div>
             <h1 class="empty-title">
               <span class="brand-glyph large" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
               <span>Sonora</span>
             </h1>
-            <p class="empty-sub">Capture live desktop, application, or browser stream audio — or inspect local files and calibration signals across interactive visualizers, mastering meters, retro terminals, hardware decks, and 3D worlds.</p>
+            <p class="empty-sub">Connect live system audio, open a local recording, or start the built-in synth to drive reference meters, vintage Hi-Fi decks, and aerospace displays.</p>
             <div class="empty-actions">
-              <button class="primary-pill" id="cueSystem">
+              <button class="primary-pill" id="cueSynth">
+                <span class="ico" data-icon="sparkles"></span>
+                <span>Start Test Signal</span>
+              </button>
+              <button class="soft-pill" id="cueSystem">
                 <span class="ico" data-icon="desktop"></span>
-                <span>Capture System Audio</span>
+                <span>System Audio</span>
               </button>
               <button class="soft-pill" id="cueSourceHub">
                 <span class="ico" data-icon="mic"></span>
-                <span>Choose App, Tab or Input…</span>
+                <span>Audio Inputs…</span>
               </button>
               <button class="soft-pill" id="cueFile">
                 <span class="ico" data-icon="folder"></span>
-                <span>Open Audio Files</span>
+                <span>Open Files</span>
               </button>
               <button class="soft-pill" id="cueBrowseVisuals">
                 <span class="ico" data-icon="grid"></span>
-                <span>Browse Visuals &amp; Suites</span>
-              </button>
-              <button class="soft-pill" id="cueSynth">
-                <span class="ico" data-icon="sparkles"></span>
-                <span>Play Test Synth</span>
+                <span>Browse Visuals</span>
               </button>
             </div>
           </div>
@@ -314,38 +306,18 @@
       </aside>
     </div>
 
-    <!-- Bottom Studio & Console Control Bar -->
-    <nav id="dock" class="dock" aria-label="Audio input and visual controls">
+    <!-- Slim Tactile Studio Status & Transport Bar -->
+    <nav id="dock" class="dock" aria-label="Transport and studio level controls">
       <div class="dock-left">
-        <div class="seg" id="segSource" role="group" aria-label="Audio input source">
-          <button data-src="system" title="Capture desktop, app, or browser tab audio">System</button>
-          <button data-src="hub" id="btnDockInputs" title="Choose specific App Window, Browser Tab, Loopback Cable, or Microphone (Q)">Inputs…</button>
-          <button data-src="file" title="Play local audio files">Files</button>
-          <button data-src="synth" title="Reference calibration signals &amp; ambient synth">Test Signal</button>
-        </div>
-      </div>
-
-      <div class="preset-nav">
-        <button class="icon-btn sm" id="btnPrevPreset" data-icon="chevLeft" title="Previous visual (←)"></button>
-        <button class="preset-chip" id="presetChip" title="Browse All Analyzers, Hardware Decks &amp; 3D Worlds (G)">
-          <span class="chip-swatch" id="chipSwatch"></span>
-          <span id="presetName">Glacier</span>
-          <span class="chip-cat" id="presetCatBadge">Spectrum</span>
-          <span class="dirty-dot" title="Modified visual settings"></span>
-        </button>
-        <button class="icon-btn sm" id="btnNextPreset" data-icon="chevRight" title="Next visual (→)"></button>
-        <button class="icon-btn sm fav-dock-btn" id="btnFavActive" title="Favorite current visual (★)" aria-label="Toggle favorite">☆</button>
-        <button class="icon-btn sm" id="btnShuffle" data-icon="shuffle" title="Randomize visual (R)"></button>
-        <button class="icon-btn sm" id="btnDrift" data-icon="drift" title="Auto-Drift visual slideshow (D)"></button>
-        <button class="dsp-btn hidden" id="btnDeckPanel" title="Show or hide physical hardware faceplate controls (H)">Faceplate</button>
-      </div>
-
-      <div class="dock-right">
-        <div id="transport" class="transport hidden">
-          <button class="icon-btn sm" id="btnPrevTrack" data-icon="prev" title="Previous track"></button>
-          <button class="icon-btn sm play-btn" id="btnPlay" data-icon="play" title="Play / Pause (Space)"></button>
-          <button class="icon-btn sm" id="btnNextTrack" data-icon="next" title="Next track"></button>
-          <div class="seek-wrap" id="seekWrap">
+        <div id="transport" class="transport">
+          <button class="icon-btn sm hidden" id="btnPrevTrack" data-icon="prev" title="Previous track" aria-label="Previous track"></button>
+          <button class="icon-btn sm play-btn" id="btnPlay" data-icon="play" title="Play / Pause (Space)" aria-label="Play or pause"></button>
+          <button class="dsp-btn eq-line-btn active" id="btnEqLine" aria-pressed="true" title="Show or hide horizontal EQ / dynamic wave line on affected presets">
+            <span class="ico eq-line-ico" data-icon="eqLine" aria-hidden="true"></span>
+            <span class="eq-line-lbl">EQ Line</span>
+          </button>
+          <button class="icon-btn sm hidden" id="btnNextTrack" data-icon="next" title="Next track" aria-label="Next track"></button>
+          <div class="seek-wrap hidden" id="seekWrap">
             <div class="seek-track">
               <div class="seek-fill" id="seekFill"></div>
               <input type="range" id="seek" min="0" max="1000" value="0" aria-label="Track position">
@@ -354,9 +326,12 @@
           </div>
           <button class="dsp-btn hidden" id="btnABLoop" title="Seamless A-B Loop">A-B</button>
         </div>
+        <button class="dsp-btn hidden" id="btnDeckPanel" title="Show or hide physical hardware faceplate controls (H)">Faceplate</button>
+      </div>
 
+      <div class="dock-right">
+        <button class="icon-btn sm fav-dock-btn" id="btnFavActive" title="Favorite current visual (★)" aria-label="Toggle favorite">☆</button>
         <button class="dsp-btn" id="btnMasterAB" title="Instant Master A/B Dry vs Processed Compare (A)">A/B Dry</button>
-
         <div class="dock-meter" title="Real-time stereo level">
           <div class="dock-meter-row"><div class="dock-meter-fill" id="dockMeterL"></div></div>
           <div class="dock-meter-row"><div class="dock-meter-fill" id="dockMeterR"></div></div>
@@ -500,6 +475,23 @@
           </div>
         </div>
 
+        <!-- Section 1C: Windows Live Chrome-to-Output Virtual Audio DSP Bridge -->
+        <div id="dspBridgeSec" class="hub-section">
+          <div class="hub-sec-head">
+            <div>
+              <h3>Live Chrome / Windows DSP Bridge (Virtual Audio Driver)</h3>
+              <p class="choice-sub" id="dspBridgeStatusText">Routes Chrome &amp; Windows playback silently through Sonora's EQ, mastering hardware presets &amp; effects, then out to your selected speakers at ultra-low latency.</p>
+            </div>
+            <div class="hub-sec-actions">
+              <select id="dspPhysicalOutputSelect" aria-label="Physical Speaker or Headphone Output" style="max-width:240px;background:#181a20;color:#f1f5f9;border:1px solid rgba(255,255,255,0.18);border-radius:8px;padding:7px 10px;font-size:12px">
+                <option value="">Auto Physical Speakers / Headphones</option>
+              </select>
+              <button class="ghost-btn sm" id="btnInstallDspDriver" style="display:none">Install Virtual Audio Driver</button>
+              <button class="primary-pill sm-pill" id="btnToggleDspBridge">Enable Live Chrome DSP Bridge</button>
+            </div>
+          </div>
+        </div>
+
         <!-- Section 2: Audio Interfaces, Loopback Mixers & Microphones -->
         <div class="hub-section">
           <div class="hub-sec-head">
@@ -573,69 +565,129 @@
     </div>
   </div>
 
-  <!-- Unified Visuals, Hardware Decks & 3D Worlds Browser -->
-  <div id="gallery" class="overlay" role="dialog" aria-modal="true" aria-label="Visuals, Hardware Decks and 3D Worlds">
-    <div class="sheet">
-      <div class="sheet-head">
-        <div>
-          <div class="eyebrow">PRECISION INSTRUMENTS &amp; VISUALIZERS <span class="eyebrow-count mono" id="galleryCountBadge">274 VISUALS</span></div>
-          <h2>Visuals, Hardware Decks &amp; 3D Worlds</h2>
-        </div>
-        <div class="sheet-tools">
-          <div class="pill-grid" id="engineFilterPills" title="Filter by rendering engine">
-            <button class="mini-pill active" data-eng="all">All</button>
-            <button class="mini-pill" data-eng="canvas">2D</button>
-            <button class="mini-pill" data-eng="webgl">3D</button>
+  <!-- Visuals Studio Atlas (Two-Pane Suite Navigator & Preset Browser) -->
+  <div id="gallery" class="overlay" role="dialog" aria-modal="true" aria-label="Sonora Visuals Atlas">
+    <div class="sheet atlas-sheet">
+      <div class="atlas-shell">
+        <!-- Left Navigation Rail: Quick Access + Collapsible Realms & Suites -->
+        <aside id="atlasSidebar" class="atlas-sidebar" aria-label="Visuals suites and realms">
+          <div class="atlas-sidebar-head">
+            <div class="atlas-brand-row">
+              <span class="atlas-sidebar-title">Visuals Atlas</span>
+              <span class="atlas-total-num mono" id="atlasTotalCount">483</span>
+            </div>
+            <div class="atlas-suite-filter">
+              <span class="ico" data-icon="search"></span>
+              <input type="search" id="suiteFilterInput" placeholder="Filter suites…" autocomplete="off" aria-label="Filter suites">
+            </div>
           </div>
-          <div class="search-box">
-            <span class="ico" data-icon="search"></span>
-            <input type="search" id="presetSearch" placeholder="Search 374 visuals, decks, EQs, 3D… (/)" autocomplete="off">
-            <button type="button" class="search-clear hidden" id="btnClearPresetSearch" title="Clear search" aria-label="Clear search">×</button>
+
+          <nav id="atlasQuickNav" class="atlas-quick-nav" aria-label="Quick views"></nav>
+          <div id="atlasRealmTree" class="atlas-realm-tree" role="navigation" aria-label="Suite realms"></div>
+        </aside>
+
+        <div id="atlasSidebarBackdrop" class="atlas-sidebar-backdrop"></div>
+
+        <!-- Right Main Workspace -->
+        <div class="atlas-main">
+          <header class="atlas-topbar">
+            <div class="atlas-title-group">
+              <button type="button" class="ghost-btn sm atlas-mobile-nav-btn" id="btnToggleAtlasNav" aria-label="Toggle suites menu">Suites</button>
+              <div class="atlas-title-stack">
+                <div class="atlas-title-row">
+                  <h2 id="atlasViewTitle">Suite Directory</h2>
+                  <span class="atlas-count-num mono" id="galleryCountBadge">483 visuals</span>
+                </div>
+                <p class="atlas-suite-desc" id="atlasViewDesc">Browse curated realms, scientific instruments, hardware decks, and 3D worlds.</p>
+              </div>
+            </div>
+
+            <div class="atlas-controls">
+              <div class="search-box atlas-search-box">
+                <span class="ico" data-icon="search"></span>
+                <input type="search" id="presetSearch" placeholder="Search all visuals… (/)" autocomplete="off" aria-label="Search visuals">
+                <button type="button" class="search-clear hidden" id="btnClearPresetSearch" title="Clear search" aria-label="Clear search">×</button>
+              </div>
+
+              <div class="pill-grid" id="engineFilterPills" title="Filter by rendering engine">
+                <button type="button" class="mini-pill active" data-eng="all">All</button>
+                <button type="button" class="mini-pill" data-eng="canvas">2D</button>
+                <button type="button" class="mini-pill" data-eng="webgl">3D</button>
+              </div>
+
+              <select id="presetSortSelect" class="atlas-select" aria-label="Sort visuals" title="Sort order">
+                <option value="curated">Curated</option>
+                <option value="az">Name A–Z</option>
+                <option value="za">Name Z–A</option>
+                <option value="3d-first">3D First</option>
+                <option value="2d-first">2D First</option>
+                <option value="favorites-first">Favorites First</option>
+              </select>
+
+              <div class="pill-grid" id="atlasViewToggle" title="Switch layout density">
+                <button type="button" class="mini-pill active" data-view="grid" aria-label="Grid view">Grid</button>
+                <button type="button" class="mini-pill" data-view="list" aria-label="Compact list view">List</button>
+              </div>
+
+              <button type="button" class="ghost-btn sm" id="btnGallerySurprise" title="Launch a random visual from the current view">Shuffle</button>
+              <button type="button" class="ghost-btn sm" id="btnExportPresets" title="Export custom presets &amp; chains JSON">Export</button>
+              <button type="button" class="ghost-btn sm" id="btnImportPresets" title="Import presets JSON">Import</button>
+              <button type="button" class="icon-btn" id="btnCloseGallery" data-icon="close" aria-label="Close visuals browser"></button>
+            </div>
+          </header>
+
+          <!-- Compact Now-Playing Bar -->
+          <div class="atlas-now-bar" id="atlasNowPlaying">
+            <span class="atlas-now-swatch" id="atlasNowSwatch"></span>
+            <span class="atlas-now-label">Active</span>
+            <strong class="atlas-now-name" id="atlasNowName">Glacier</strong>
+            <span class="atlas-now-sep" aria-hidden="true">/</span>
+            <button type="button" class="atlas-now-suite" id="atlasNowSuiteBtn" title="Jump to this visual's suite">Spectrum</button>
+            <div class="atlas-now-actions">
+              <span class="atlas-now-hint">Shift+Click to audition</span>
+              <button type="button" class="ghost-btn sm" id="btnAtlasPrev" title="Previous visual">Prev</button>
+              <button type="button" class="ghost-btn sm" id="btnAtlasNext" title="Next visual">Next</button>
+              <button type="button" class="ghost-btn sm" id="btnAtlasFavNow" title="Favorite active visual">☆</button>
+            </div>
           </div>
-          <button class="ghost-btn sm" id="btnGallerySurprise" title="Pick a random visual from the current filter">Surprise Me</button>
-          <button class="ghost-btn sm" id="btnExportPresets" title="Export custom presets &amp; chains JSON">Export</button>
-          <button class="ghost-btn sm" id="btnImportPresets" title="Import presets JSON">Import</button>
-          <button class="icon-btn" id="btnCloseGallery" data-icon="close" aria-label="Close visuals browser"></button>
+
+          <!-- Contextual 3D GPU Engine Bar (Shown when viewing 3D Worlds or when 3D is active) -->
+          <div id="worldsToolbar" class="worlds-banner hidden">
+            <div class="worlds-banner-text">
+              <strong id="worldsStatusTitle">3D GPU Engine Dormant (0 MB VRAM)</strong>
+              <p id="worldsStatusSub">3D environments mount WebGL on demand and release 100% of GPU memory the instant you switch back to any 2D meter or hardware deck. Drag on stage to orbit camera; double-click to reset.</p>
+            </div>
+            <div class="worlds-banner-actions">
+              <div class="pill-grid" id="glQualityPills" title="3D Render Scale">
+                <button type="button" class="mini-pill" data-q="0.65">0.65×</button>
+                <button type="button" class="mini-pill active" data-q="1">1×</button>
+                <button type="button" class="mini-pill" data-q="1.35">1.35×</button>
+              </div>
+              <button type="button" class="ghost-btn sm" id="btnToggleShaderStudio">GLSL Studio</button>
+              <button type="button" class="ghost-btn sm danger-ghost hidden" id="btnUnload3D">Unload 3D GPU</button>
+            </div>
+          </div>
+
+          <!-- Collapsible Live Custom GLSL Fragment Shader Studio -->
+          <div id="shaderStudioWrap" class="shader-studio hidden">
+            <div class="shader-studio-head">
+              <div>
+                <strong>Live Audio-Reactive GLSL Shader Studio</strong>
+                <span class="choice-sub">Supports `fft(x)`, `wave(x)`, `uBass`, `uMid`, `uHigh`, `uTime`, `uCam` &amp; Shadertoy `mainImage()`</span>
+              </div>
+              <div class="sheet-tools">
+                <button type="button" class="ghost-btn sm" id="btnLoadGlslFile">Import .glsl</button>
+                <button type="button" class="ghost-btn sm" id="btnResetGlsl">Reset Template</button>
+                <button type="button" class="primary-pill sm-pill" id="btnCompileRunGlsl">Compile &amp; Run</button>
+              </div>
+            </div>
+            <textarea id="glslEditor" class="glsl-editor mono" spellcheck="false" aria-label="Custom GLSL fragment shader source"></textarea>
+            <div id="glslStatus" class="glsl-status mono">Ready — Ctrl+Enter to compile</div>
+          </div>
+
+          <div id="galleryGrid" class="gallery-grid"></div>
         </div>
       </div>
-
-      <div class="category-strip" id="categoryStrip" role="tablist" aria-label="Visual categories"></div>
-
-      <!-- Contextual 3D GPU Engine Bar (Shown when viewing 3D Worlds or when 3D is active) -->
-      <div id="worldsToolbar" class="worlds-banner hidden">
-        <div class="worlds-banner-text">
-          <strong id="worldsStatusTitle">3D GPU Engine Dormant (0 MB VRAM)</strong>
-          <p id="worldsStatusSub">3D environments mount WebGL on demand and release 100% of GPU memory the instant you switch back to any 2D meter or hardware deck. Drag on stage to orbit camera; double-click to reset.</p>
-        </div>
-        <div class="worlds-banner-actions">
-          <div class="pill-grid" id="glQualityPills" title="3D Render Scale">
-            <button class="mini-pill" data-q="0.65">0.65×</button>
-            <button class="mini-pill active" data-q="1">1×</button>
-            <button class="mini-pill" data-q="1.35">1.35×</button>
-          </div>
-          <button class="ghost-btn sm" id="btnToggleShaderStudio">GLSL Studio</button>
-          <button class="ghost-btn sm danger-ghost hidden" id="btnUnload3D">Unload 3D GPU</button>
-        </div>
-      </div>
-
-      <!-- Collapsible Live Custom GLSL Fragment Shader Studio -->
-      <div id="shaderStudioWrap" class="shader-studio hidden">
-        <div class="shader-studio-head">
-          <div>
-            <strong>Live Audio-Reactive GLSL Shader Studio</strong>
-            <span class="choice-sub">Supports `fft(x)`, `wave(x)`, `uBass`, `uMid`, `uHigh`, `uTime`, `uCam` &amp; Shadertoy `mainImage()`</span>
-          </div>
-          <div class="sheet-tools">
-            <button class="ghost-btn sm" id="btnLoadGlslFile">Import .glsl</button>
-            <button class="ghost-btn sm" id="btnResetGlsl">Reset Template</button>
-            <button class="primary-pill sm-pill" id="btnCompileRunGlsl">Compile &amp; Run</button>
-          </div>
-        </div>
-        <textarea id="glslEditor" class="glsl-editor mono" spellcheck="false" aria-label="Custom GLSL fragment shader source"></textarea>
-        <div id="glslStatus" class="glsl-status mono">Ready — Ctrl+Enter to compile</div>
-      </div>
-
-      <div id="galleryGrid" class="gallery-grid"></div>
     </div>
   </div>
 

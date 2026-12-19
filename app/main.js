@@ -4,8 +4,87 @@ const {
 } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const { execFile, execFileSync } = require('child_process');
 
 const ROOT = path.resolve(__dirname);
+const WIN_AUDIO_ROUTER_SCRIPT = path.join(ROOT, 'audio-router', 'win-audio-router.ps1');
+const WIN_DRIVER_INSTALL_SCRIPT = path.join(ROOT, 'audio-router', 'install-virtual-driver.ps1');
+const SAFE_ENDPOINT_ID_RE = /^[\w{}.\-:\\() ]{1,160}$/;
+let dspBridgeActive = false;
+
+function runWinAudioRouter(action, targetId = '') {
+  const allowed = new Set(['list', 'status', 'start', 'stop']);
+  if (!allowed.has(action)) return Promise.resolve({ ok: false, error: 'Invalid router action' });
+  if (process.platform !== 'win32') {
+    return Promise.resolve({
+      ok: false,
+      platformUnsupported: true,
+      driverInstalled: false,
+      bridgeActive: false,
+      physicalOutputs: [],
+      error: 'Windows Core Audio Virtual DSP Bridge runs on Windows desktop builds.',
+    });
+  }
+  const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', WIN_AUDIO_ROUTER_SCRIPT, '-Action', action];
+  if (targetId && typeof targetId === 'string' && SAFE_ENDPOINT_ID_RE.test(targetId)) {
+    args.push('-TargetId', targetId);
+  }
+  return new Promise((resolve) => {
+    execFile('powershell.exe', args, { timeout: 10000, windowsHide: true }, (err, stdout) => {
+      if (err && !stdout) {
+        resolve({ ok: false, error: err.message || 'Audio router failed' });
+        return;
+      }
+      try {
+        const parsed = JSON.parse(String(stdout || '').trim() || '{}');
+        if (typeof parsed.bridgeActive === 'boolean') dspBridgeActive = parsed.bridgeActive;
+        resolve(parsed);
+      } catch {
+        resolve({ ok: false, error: 'Invalid JSON from Windows audio router' });
+      }
+    });
+  });
+}
+
+function restoreWinAudioSync() {
+  if (process.platform !== 'win32' || !dspBridgeActive) return;
+  try {
+    execFileSync(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', WIN_AUDIO_ROUTER_SCRIPT, '-Action', 'stop'],
+      { timeout: 4500, windowsHide: true }
+    );
+    dspBridgeActive = false;
+  } catch {}
+}
+
+function runWinDriverInstaller() {
+  if (process.platform !== 'win32') {
+    return Promise.resolve({
+      ok: false,
+      platformUnsupported: true,
+      installed: false,
+      error: 'The automated Windows Virtual Audio Driver installer runs on Windows desktop builds (or run Install-Sonora-Audio-Driver.bat on Windows).',
+    });
+  }
+  const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', WIN_DRIVER_INSTALL_SCRIPT, '-Json'];
+  return new Promise((resolve) => {
+    execFile('powershell.exe', args, { timeout: 180000, windowsHide: true }, (err, stdout) => {
+      const raw = String(stdout || '').trim();
+      if (raw) {
+        try {
+          resolve(JSON.parse(raw));
+          return;
+        } catch {}
+      }
+      resolve({
+        ok: false,
+        installed: false,
+        error: (err && err.message) || 'Driver installation failed or was cancelled at the UAC prompt.',
+      });
+    });
+  });
+}
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -14,6 +93,9 @@ const MIME = {
   '.json': 'application/json; charset=utf-8',
   '.wasm': 'application/wasm',
   '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
   '.woff2': 'font/woff2',
@@ -233,13 +315,21 @@ function createWindow() {
 
 app.whenReady().then(() => {
   const rootPrefix = (ROOT + path.sep).toLowerCase();
+  const parentNodeModules = path.resolve(ROOT, '..', 'node_modules');
+  const parentNmPrefix = (parentNodeModules + path.sep).toLowerCase();
   protocol.handle('app', async (request) => {
     const url = new URL(request.url);
     let rel = decodeURIComponent(url.pathname).replace(/^[/\\]+/, '');
     if (!rel) rel = 'renderer/index.html';
-    const file = path.resolve(ROOT, rel);
+    let file = path.resolve(ROOT, rel);
     if (!file.toLowerCase().startsWith(rootPrefix)) {
       return new Response('forbidden', { status: 403 });
+    }
+    if (!fs.existsSync(file) && rel.startsWith('node_modules/')) {
+      const fallback = path.resolve(parentNodeModules, rel.slice('node_modules/'.length));
+      if (fallback.toLowerCase().startsWith(parentNmPrefix) && fs.existsSync(fallback)) {
+        file = fallback;
+      }
     }
     try {
       const data = await fs.promises.readFile(file);
@@ -279,6 +369,7 @@ app.whenReady().then(() => {
 
 app.on('window-all-closed', () => app.quit());
 app.on('before-quit', () => {
+  restoreWinAudioSync();
   globalShortcut.unregisterAll();
   if (awakeId !== null && powerSaveBlocker.isStarted(awakeId)) powerSaveBlocker.stop(awakeId);
 });
@@ -316,6 +407,22 @@ ipcMain.handle('set-capture-target', (_e, opts = {}) => {
   }
   return { sourceId: captureTargetId, useSystemPicker: captureNativePicker };
 });
+
+ipcMain.handle('list-audio-outputs', async () => runWinAudioRouter('list'));
+
+ipcMain.handle('get-dsp-bridge-status', async () => runWinAudioRouter('status'));
+
+ipcMain.handle('start-dsp-bridge', async (_e, opts = {}) => {
+  const targetId = typeof opts?.targetId === 'string' ? opts.targetId : '';
+  return runWinAudioRouter('start', targetId);
+});
+
+ipcMain.handle('stop-dsp-bridge', async (_e, opts = {}) => {
+  const restoreId = typeof opts?.restoreId === 'string' ? opts.restoreId : '';
+  return runWinAudioRouter('stop', restoreId);
+});
+
+ipcMain.handle('install-dsp-driver', async () => runWinDriverInstaller());
 
 ipcMain.handle('always-on-top', (_e, value) => {
   if (!win) return false;

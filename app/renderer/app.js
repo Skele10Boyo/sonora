@@ -1,6 +1,6 @@
 import { initSovereignUX } from './sovereign-ux.js';
 import { dynamicsTuner } from './dynamics-tuner.js';
-// Sonora — Audio Spectrum & Mastering Studio
+// Sonora — Audio Spectrum Studio
 // Master Application Controller (Zero-Allocation Up-to-240fps Loop, Live WebAudio DSP & Convolver,
 // Effortless Audio Capture Hub, Photorealistic Hardware Decks, and On-Demand 3D Worlds)
 
@@ -10,12 +10,27 @@ import {
   LEGACY_PRESET_MAP, LEGACY_SHELL_MAP,
   EQ_BANDS, EQ_PRESETS, SOUNDFIELD_MODES, DEFAULT_CUSTOM_GLSL,
 } from './presets.js';
+import {
+  GALLERY_REALMS, getSuiteMeta, computeSuiteCounts, filterAndSortPresets,
+} from './gallery-taxonomy.js';
 import { wasmDsp } from './wasm-dsp.js';
 import { SonoraAudioEngine, freqToNote } from './audio-engine.js';
-import { SonoraCanvasEngine, drawPresetPreview, hex12 } from './canvas-engine.js';
-import { enqueuePresetThumbnail, resetGalleryThumbnails, pauseGalleryThumbnails } from './preset-thumbnails.js';
+import { SonoraCanvasEngine, hex12 } from './canvas-engine.js';
+import {
+  enqueuePresetThumbnail,
+  prioritizeVisibleThumbnails,
+  clearThumbnailCache,
+  resetGalleryThumbnails,
+  pauseGalleryThumbnails,
+} from './preset-thumbnails.js';
+import { preloadAllScenePlates } from './scene-plates.js';
 import { SonoraWebGLEngine } from './webgl-engine.js';
 import { SonoraMidiController } from './midi-engine.js';
+import {
+  SONY_SVG_PATH,
+  PLAYSTATION_SVG_PATH,
+  PLAYSTATION_COLOR_PATHS,
+} from './brand-emblems.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -99,6 +114,8 @@ const ICONS = {
   desktop: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>',
   mic: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3.5" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3M9 21h6"/></svg>',
   folder: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>',
+  grid: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="1.4"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.4"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.4"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.4"/></svg>',
+  eqLine: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 13h3.5l2.5-5.5 3.2 9 2.6-6.5 2.2 3h5"/></svg>',
 };
 
 function paintIcons(root = document) {
@@ -377,14 +394,20 @@ const state = {
   customGlsl: store.get('sonora.customGlsl', DEFAULT_CUSTOM_GLSL),
   deckControls: store.get('sonora.deckControls', store.get('sonora.sonyControls', true)),
   monitorMode: store.get('sonora.monitor', 'stereo'),
-  glQuality: store.get('sonora.glQuality', 1),
+  glQuality: store.get('sonora.glQuality', 1.25),
   loupeEnabled: store.get('sonora.loupe', true),
+  showEqLine: store.get('sonora.showEqLine', true),
   perfHudOn: store.get('sonora.perfHud', false),
   keepAwake: store.get('sonora.keepAwake', true),
   driftOn: false,
   driftSeconds: store.get('sonora.driftSec', 30),
-  category: 'All',
+  category: 'Directory',
   engineFilter: 'all',
+  galleryView: store.get('sonora.galleryView', 'grid'),
+  gallerySort: store.get('sonora.gallerySort', 'curated'),
+  recents: store.get('sonora.recents', []),
+  suiteFilter: '',
+  collapsedRealms: {},
   search: '',
   selectedMicId: '',
   ghost: false,
@@ -510,6 +533,8 @@ const HIDE_LOUPE_CATEGORIES = new Set([
   'Hardware Decks', 'Car Audio & EQs', 'Mastering Equalizers', 'Flagship Hi-Fi Decks',
   'Cinematic Realms', 'Quantum & Cosmos', 'Living Bioluminescence', 'Synthwave & Arcade',
   'Kinetic Sculptures', 'Hypercar Cockpits', 'Stage & Architecture',
+  'Spectrum Circuitry', 'Fractal Geometry', 'PlayStation Visualizers', 'PlayStation Backgrounds',
+  '4K Fluid Horizons', 'Holographic & Kinetic Light',
 ]);
 
 function refreshActivePresetFlags(p) {
@@ -602,6 +627,8 @@ canvasEngine.showPeakCallouts = state.peakCallouts;
 canvasEngine.showFreqZones = state.showFreqZones;
 canvasEngine.proqMsOverlay = !!state.proqMsOverlay;
 canvasEngine.proqNormalize = !!state.proqNormalize;
+canvasEngine.setShowEqLine?.(state.showEqLine);
+webglEngine.setShowEqLine?.(state.showEqLine);
 canvasEngine.onEqDrag = (band, db, hz, q) => setEqBandValue(band, db, hz, q);
 canvasEngine.onLimiterDrag = (db) => setLimiterCeiling(db, { silent: true });
 canvasEngine.onProqAction = (ev) => {
@@ -840,7 +867,37 @@ function optionsFor(preset) {
   if (isLightTheme() && merged.gradient === 'obsidian') {
     merged.gradient = 'obsidianLight';
   }
+  if (!state.showEqLine) {
+    merged.lineWidth = 0;
+    merged.outlineBars = false;
+    merged.showPeakLine = false;
+    if (merged.mode === 10 && (!merged.fillAlpha || merged.fillAlpha <= 0)) {
+      merged.fillAlpha = 0.24;
+    }
+  }
   return merged;
+}
+
+function setShowEqLine(on, { silent = false } = {}) {
+  state.showEqLine = !!on;
+  store.set('sonora.showEqLine', state.showEqLine);
+  canvasEngine.setShowEqLine?.(state.showEqLine);
+  webglEngine.setShowEqLine?.(state.showEqLine);
+  const btn = $('btnEqLine');
+  if (btn) {
+    btn.classList.toggle('active', state.showEqLine);
+    btn.setAttribute('aria-pressed', state.showEqLine ? 'true' : 'false');
+    btn.title = state.showEqLine
+      ? 'Horizontal EQ / dynamic wave line ON — click to hide on affected presets'
+      : 'Horizontal EQ / dynamic wave line OFF — click to restore';
+  }
+  if (activePreset && activePreset.engine === 'am') {
+    try { analyzer.setOptions(optionsFor(activePreset)); } catch {}
+    wakeAmEngine(6);
+  }
+  if (!silent) {
+    toast(state.showEqLine ? 'EQ / dynamic line enabled' : 'EQ / dynamic line hidden');
+  }
 }
 
 dynamicsTuner.onChange(() => {
@@ -870,6 +927,12 @@ function applyPreset(id, { silent = false } = {}) {
   state.presetId = p.id;
   store.set('sonora.preset', p.id);
 
+  // Track up to 24 most recently launched visuals for Quick Access in Visuals Atlas
+  if (!Array.isArray(state.recents)) state.recents = [];
+  const nextRecents = [p.id, ...state.recents.filter((rid) => rid !== p.id)].slice(0, 24);
+  state.recents = nextRecents;
+  store.set('sonora.recents', nextRecents);
+
   if (p.engine !== 'webgl') {
     state.last2DPresetId = p.id;
     store.set('sonora.last2DPreset', p.id);
@@ -893,6 +956,7 @@ function applyPreset(id, { silent = false } = {}) {
 
     webglEngine.setQuality(state.glQuality);
     webglEngine.setTheme(light);
+    webglEngine.setShowEqLine?.(state.showEqLine);
     const mounted = webglEngine.mount(p.shaderMode || 'gaia');
     if (!mounted) {
       DOM.stageGLWrap.classList.add('hidden-layer');
@@ -917,12 +981,16 @@ function applyPreset(id, { silent = false } = {}) {
       DOM.stageCanvas.classList.add('hidden-layer');
       DOM.stageAM.classList.remove('hidden-layer');
       analyzer.setOptions(optionsFor(p));
-      amWakeFrames = 4;
-      if (!document.hidden) analyzer.toggleAnalyzer(true);
+      amWakeFrames = 8;
+      if (!document.hidden) {
+        analyzer.toggleAnalyzer(true);
+        try { analyzer.start?.(); } catch {}
+      }
     }
   }
 
   refreshActivePresetFlags(p);
+  syncStageBrandMark(p);
 
   setText($('presetName'), p.name);
   setText($('presetCatBadge'), p.category);
@@ -957,11 +1025,73 @@ function applyPreset(id, { silent = false } = {}) {
 
   updateChipDirty();
   updateGallerySelection();
+  syncAtlasNowPlaying();
   syncFavButton();
   sync3DStatusUI();
   syncVisualControls();
   updatePerfHudLabels();
   if (!silent) toast(`${p.name} — ${p.tag}`);
+}
+
+function syncStageBrandMark(p) {
+  const el = $('stageBrandMark');
+  if (!el) return;
+  const isPlayStation = p?.category === 'PlayStation Visualizers' || p?.category === 'PlayStation Backgrounds';
+  if (!isPlayStation) {
+    el.classList.add('hidden');
+    el.innerHTML = '';
+    return;
+  }
+  const classicColorIds = new Set([
+    'ps1-soundscope',
+    'ps5-30th-anniversary',
+    'ps5-30th-ps1',
+    'ps4-20th-anniversary',
+  ]);
+  const lightSurfaceIds = new Set([
+    'ps5-30th-anniversary',
+    'ps5-dualsense-symbols',
+    'ps5-30th-ps1',
+    'ps4-20th-anniversary',
+  ]);
+  const useColor = classicColorIds.has(p.id);
+  const isLightSurface = lightSurfaceIds.has(p.id);
+  el.classList.toggle('is-light', isLightSurface);
+
+  const psMarkup = useColor
+    ? `<svg class="brand-ps-svg" viewBox="0 0 24 24" role="img" aria-label="PlayStation">
+        <defs>
+          <linearGradient id="psMarkRight" x1="13.5" y1="17" x2="23.5" y2="16" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#00a99d"/>
+            <stop offset="30%" stop-color="#007bc1"/>
+            <stop offset="100%" stop-color="#2e6db4"/>
+          </linearGradient>
+          <linearGradient id="psMarkLeft" x1="0.4" y1="17" x2="8.4" y2="16" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#f3c300"/>
+            <stop offset="56%" stop-color="#e5b800"/>
+            <stop offset="86%" stop-color="#00a99d"/>
+            <stop offset="100%" stop-color="#00968c"/>
+          </linearGradient>
+          <linearGradient id="psMarkP" x1="9" y1="2.6" x2="18.8" y2="21.4" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#ed1c2e"/>
+            <stop offset="55%" stop-color="#df0024"/>
+            <stop offset="100%" stop-color="#b5001c"/>
+          </linearGradient>
+        </defs>
+        <path fill="url(#psMarkRight)" d="${PLAYSTATION_COLOR_PATHS.sRight}"/>
+        <path fill="url(#psMarkLeft)" d="${PLAYSTATION_COLOR_PATHS.sLeft}"/>
+        <path fill="url(#psMarkP)" d="${PLAYSTATION_COLOR_PATHS.p}"/>
+      </svg>`
+    : `<svg class="brand-ps-svg" viewBox="0 0 24 24" role="img" aria-label="PlayStation">
+        <path fill="currentColor" d="${PLAYSTATION_SVG_PATH}"/>
+      </svg>`;
+
+  const sonyMarkup = `<svg class="brand-sony-svg" viewBox="0 9.4 24 5.2" role="img" aria-label="Sony">
+      <path fill="currentColor" d="${SONY_SVG_PATH}"/>
+    </svg>`;
+
+  el.innerHTML = `${psMarkup}<span class="brand-mark-divider"></span>${sonyMarkup}`;
+  el.classList.remove('hidden');
 }
 
 function unload3DEngine() {
@@ -1433,13 +1563,15 @@ async function refreshCaptureSources() {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'cap-src-card' + (isActive ? ' active' : '');
+    const safeThumb = typeof src.thumbnail === 'string' && src.thumbnail.startsWith('data:image/') ? escHtml(src.thumbnail) : '';
+    const safeIcon = typeof src.appIcon === 'string' && src.appIcon.startsWith('data:image/') ? escHtml(src.appIcon) : '';
     btn.innerHTML = `
       <div class="cap-src-thumb">
-        ${src.thumbnail ? `<img src="${src.thumbnail}" alt="">` : ''}
+        ${safeThumb ? `<img src="${safeThumb}" alt="">` : ''}
         <span class="cap-src-kind">${src.kind === 'screen' ? 'DISPLAY · FULL AUDIO' : 'APP WINDOW'}</span>
       </div>
       <div class="cap-src-meta">
-        ${src.appIcon ? `<img class="cap-src-icon" src="${src.appIcon}" alt="">` : ''}
+        ${safeIcon ? `<img class="cap-src-icon" src="${safeIcon}" alt="">` : ''}
         <span class="cap-src-name">${escHtml(src.name)}</span>
       </div>
     `;
@@ -1499,6 +1631,48 @@ async function refreshAudioInputDevices(requestPermission = false) {
   host.appendChild(frag);
 }
 
+async function refreshDspBridgeUI() {
+  const sel = $('dspPhysicalOutputSelect');
+  const btn = $('btnToggleDspBridge');
+  const installBtn = $('btnInstallDspDriver');
+  const txt = $('dspBridgeStatusText');
+  if (!sel || !btn || !txt) return;
+
+  const outputs = await audio.listAudioOutputs();
+  const virtualRe = /(sonora dsp|sonora virtual|cable input|vb-audio|voicemeeter)/i;
+  const physical = outputs.filter((d) => d.deviceId !== 'default' && d.deviceId !== 'communications' && !virtualRe.test(d.label));
+  const prevVal = sel.value || state.dspPhysicalSinkId || '';
+  sel.innerHTML = '<option value="">Auto Physical Speakers / Headphones</option>';
+  physical.forEach((d) => {
+    const opt = document.createElement('option');
+    opt.value = d.deviceId;
+    opt.textContent = d.label;
+    sel.appendChild(opt);
+  });
+  if (prevVal && physical.some((d) => d.deviceId === prevVal)) sel.value = prevVal;
+
+  const isElectronWin = !!(window.desktop?.isElectron && window.desktop?.platform === 'win32');
+  if (!isElectronWin) {
+    if (installBtn) installBtn.style.display = 'none';
+    btn.textContent = audio.dspBridgeActive ? 'Stop Bridge & Restore Output' : 'Enable Live Chrome DSP Bridge';
+    txt.textContent = 'Windows Desktop feature: auto-downloads the signed virtual audio driver via Install-Sonora-Audio-Driver.bat (or 1-click in the Windows desktop app) and routes Chrome & Windows playback silently through Sonora EQ to your speakers. (In browser preview, use "Browser Tab Audio" with "Live DSP on Tab Audio" ON above.)';
+    return;
+  }
+
+  const st = await window.desktop.getDspBridgeStatus().catch(() => null);
+  const active = !!(audio.dspBridgeActive || st?.bridgeActive);
+  const driverReady = !!(st?.driverInstalled || active);
+  if (installBtn) installBtn.style.display = driverReady ? 'none' : '';
+  btn.textContent = active ? 'Stop Bridge & Restore Output' : 'Enable Live Chrome DSP Bridge';
+  if (active) {
+    txt.textContent = `ACTIVE — Chrome/Windows playback is routed via "${st?.virtualRenderName || 'Sonora DSP Bridge'}" → Sonora Live DSP → your selected physical speakers.`;
+  } else if (st?.driverInstalled) {
+    txt.textContent = `Ready ("${st.virtualRenderName}" detected). Select your physical speakers/headphones and click Enable to process live Chrome audio with minimal latency.`;
+  } else {
+    txt.textContent = 'Virtual audio driver not yet installed. Click "Install Virtual Audio Driver" to automatically download, verify, and install the signed driver (or place a WHQL-signed SonoraVirtualAudio.sys beside the bundled INF).';
+  }
+}
+
 function openSourceModal() {
   closeGallery();
   closeDrawer();
@@ -1507,6 +1681,7 @@ function openSourceModal() {
   DOM.sourceModal.classList.add('open');
   refreshCaptureSources();
   refreshAudioInputDevices(false);
+  refreshDspBridgeUI();
   refreshSourcesUI();
   wake();
 }
@@ -1517,47 +1692,178 @@ function closeSourceModal() {
   wake();
 }
 
-/* ---------------- Unified Visuals, Hardware Decks & 3D Worlds Browser ---------------- */
-function buildCategoryStrip() {
-  const strip = $('categoryStrip');
-  if (!strip) return;
-  strip.innerHTML = '';
-  PRESET_CATEGORIES.forEach((cat) => {
+/* ---------------- Visuals Studio Atlas (Two-Pane Realm Navigator & Preset Browser) ---------------- */
+let lastFilteredGalleryItems = [];
+
+function setAtlasSidebarOpen(open) {
+  const sb = $('atlasSidebar');
+  const bd = $('atlasSidebarBackdrop');
+  if (sb) sb.classList.toggle('mobile-open', Boolean(open));
+  if (bd) bd.classList.toggle('open', Boolean(open));
+}
+
+function selectAtlasCategory(cat, { clearSearch = false } = {}) {
+  state.category = cat;
+  if (clearSearch && state.search) {
+    state.search = '';
+    const inp = $('presetSearch');
+    if (inp) inp.value = '';
+  }
+  setAtlasSidebarOpen(false);
+  sync3DStatusUI();
+  renderAtlasSidebar();
+  renderGalleryGrid();
+  const grid = $('galleryGrid');
+  if (grid) grid.scrollTop = 0;
+}
+
+function syncAtlasNowPlaying() {
+  const p = presetById(state.presetId);
+  if (!p) return;
+  const sw = $('atlasNowSwatch');
+  if (sw) {
+    const c = p.accent || '#38bdf8';
+    sw.style.background = c;
+    sw.style.boxShadow = `0 0 8px ${c}`;
+  }
+  setText($('atlasNowName'), p.name);
+  const suiteBtn = $('atlasNowSuiteBtn');
+  if (suiteBtn) {
+    suiteBtn.textContent = p.category;
+    suiteBtn.dataset.suite = p.category;
+  }
+  const favNow = $('btnAtlasFavNow');
+  if (favNow) {
+    const isFav = state.favorites.includes(p.id);
+    favNow.textContent = isFav ? '★' : '☆';
+    favNow.classList.toggle('active', isFav);
+  }
+}
+
+function renderAtlasSidebar() {
+  const quickEl = $('atlasQuickNav');
+  const treeEl = $('atlasRealmTree');
+  if (!quickEl || !treeEl) return;
+
+  const all = allPresets();
+  const counts = computeSuiteCounts(all, state.favorites, state.recents);
+  setText($('atlasTotalCount'), String(all.length));
+
+  const quickViews = [
+    { id: 'Directory', label: 'Suite Directory', count: `${GALLERY_REALMS.reduce((s, r) => s + r.suites.length, 0)} suites` },
+    { id: 'All', label: 'All Visuals', count: String(counts.All) },
+    { id: 'Favorites', label: 'Favorites', count: String(counts.Favorites) },
+    { id: 'Recent', label: 'Recently Used', count: String(counts.Recent) },
+  ];
+
+  quickEl.innerHTML = '';
+  quickViews.forEach((item) => {
     const b = document.createElement('button');
-    b.className = 'mini-pill' + (cat === state.category ? ' active' : '');
-    b.textContent = cat;
-    b.onclick = () => {
-      state.category = cat;
-      strip.querySelectorAll('button').forEach((el) => el.classList.toggle('active', el.textContent === cat));
-      sync3DStatusUI();
-      renderGalleryGrid();
-    };
-    strip.appendChild(b);
+    b.type = 'button';
+    b.className = 'atlas-nav-btn' + (state.category === item.id ? ' active' : '');
+    b.dataset.cat = item.id;
+    b.innerHTML = `<span class="atlas-nav-label">${escHtml(item.label)}</span><span class="atlas-nav-count mono">${escHtml(item.count)}</span>`;
+    b.onclick = () => selectAtlasCategory(item.id, { clearSearch: item.id === 'Directory' });
+    quickEl.appendChild(b);
   });
+
+  const sf = (state.suiteFilter || '').trim().toLowerCase();
+  treeEl.innerHTML = '';
+
+  GALLERY_REALMS.forEach((realm) => {
+    const matchingSuites = realm.suites.filter((s) => {
+      if (!sf) return true;
+      return s.id.toLowerCase().includes(sf) || s.desc.toLowerCase().includes(sf) || realm.name.toLowerCase().includes(sf);
+    });
+    if (!matchingSuites.length) return;
+
+    const group = document.createElement('div');
+    const isCollapsed = !sf && Boolean(state.collapsedRealms[realm.id]);
+    group.className = 'atlas-realm-group' + (isCollapsed ? ' collapsed' : '');
+
+    const hdr = document.createElement('button');
+    hdr.type = 'button';
+    hdr.className = 'atlas-realm-head';
+    hdr.setAttribute('aria-expanded', isCollapsed ? 'false' : 'true');
+    const realmTotal = matchingSuites.reduce((sum, s) => sum + (counts[s.id] || 0), 0);
+    hdr.innerHTML = `
+      <span class="atlas-realm-head-left">
+        <span class="atlas-realm-chev" aria-hidden="true">▾</span>
+        <span class="atlas-nav-label">${escHtml(realm.name)}</span>
+      </span>
+      <span class="atlas-nav-count mono">${realmTotal}</span>
+    `;
+    hdr.onclick = () => {
+      state.collapsedRealms[realm.id] = !state.collapsedRealms[realm.id];
+      renderAtlasSidebar();
+    };
+    group.appendChild(hdr);
+
+    const list = document.createElement('div');
+    list.className = 'atlas-realm-list';
+    matchingSuites.forEach((suite) => {
+      const cnt = counts[suite.id] || 0;
+      const sb = document.createElement('button');
+      sb.type = 'button';
+      sb.className = 'atlas-nav-btn' + (state.category === suite.id ? ' active' : '');
+      sb.dataset.cat = suite.id;
+      sb.style.setProperty('--nav-accent', suite.accent || realm.accent || '#38bdf8');
+      sb.innerHTML = `
+        <span class="atlas-nav-label">${escHtml(suite.id)}</span>
+        <span class="atlas-nav-count mono">${cnt}</span>
+      `;
+      sb.onclick = () => selectAtlasCategory(suite.id, { clearSearch: true });
+      list.appendChild(sb);
+    });
+    group.appendChild(list);
+
+    treeEl.appendChild(group);
+  });
+
+  if (!treeEl.children.length) {
+    treeEl.innerHTML = '<div class="atlas-sidebar-empty">No matching suites</div>';
+  }
+}
+
+function buildCategoryStrip() {
+  renderAtlasSidebar();
+}
+
+function handlePresetPick(picked, evt) {
+  if (picked.id === '3d-custom-glsl') {
+    state.category = '3D Worlds';
+    renderAtlasSidebar();
+    sync3DStatusUI();
+    $('shaderStudioWrap')?.classList.remove('hidden');
+    applyPreset(picked.id);
+    return;
+  }
+  applyPreset(picked.id);
+  if (!(evt && evt.shiftKey)) {
+    closeGallery();
+  }
 }
 
 function createPresetCard(p, onPick) {
   const isFav = state.favorites.includes(p.id);
-  const badge = p.engine === 'webgl' ? '3D WebGL'
-    : p.category === 'Hardware Decks' ? 'Hardware Deck'
-    : p.category === 'Car Audio & EQs' ? 'Car Audio'
-    : p.category === 'Frutiger Aero' ? 'Frutiger Aero'
-    : p.category === 'Alien Terminals' ? 'Alien Terminal'
-    : p.category === 'Fallout Terminals' ? 'Fallout Deck'
-    : p.category === 'Iconic GUIs' ? 'Iconic GUI'
-    : p.category;
+  const engineLbl = p.engine === 'webgl' ? '3D' : '2D';
   const card = document.createElement('div');
   card.className = 'preset-card' + (p.id === state.presetId ? ' active' : '');
+  card.setAttribute('role', 'button');
+  card.tabIndex = 0;
+  card.setAttribute('aria-label', `${p.name} — ${p.category}`);
   card.dataset.id = p.id;
   card.style.setProperty('--card-accent', p.accent || '#38bdf8');
   card.innerHTML = `
     <div class="card-thumb-wrap">
-      <canvas width="440" height="192"></canvas>
-      <span class="card-badge">${escHtml(badge)}</span>
-      <button class="card-fav ${isFav ? 'fav' : ''}" title="Favorite visual" aria-label="Toggle favorite">${isFav ? '★' : '☆'}</button>
+      <canvas width="448" height="252"></canvas>
+      <button type="button" class="card-fav ${isFav ? 'fav' : ''}" title="Favorite visual" aria-label="Favorite ${escHtml(p.name)}">${isFav ? '★' : '☆'}</button>
     </div>
     <div class="card-meta">
-      <div class="card-name">${escHtml(p.name)}</div>
+      <div class="card-head-row">
+        <div class="card-name">${escHtml(p.name)}</div>
+        <span class="card-cat mono">${escHtml(engineLbl)} · ${escHtml(p.category)}</span>
+      </div>
       <div class="card-tag">${escHtml(p.tag)}</div>
     </div>
   `;
@@ -1567,11 +1873,114 @@ function createPresetCard(p, onPick) {
   card.querySelector('.card-fav').onclick = (e) => {
     e.stopPropagation();
     toggleFavorite(p.id);
-    if ($('gallery').classList.contains('open')) renderGalleryGrid();
+    if ($('gallery').classList.contains('open')) {
+      renderAtlasSidebar();
+      renderGalleryGrid();
+    }
   };
 
-  card.onclick = () => onPick(p);
+  card.onclick = (e) => onPick(p, e);
+  card.onkeydown = (e) => {
+    if ((e.key === 'Enter' || e.key === ' ') && !e.target.closest('button')) {
+      e.preventDefault();
+      onPick(p, e);
+    }
+  };
   return card;
+}
+
+function createPresetRow(p, onPick) {
+  const isFav = state.favorites.includes(p.id);
+  const engineLbl = p.engine === 'webgl' ? '3D' : '2D';
+  const row = document.createElement('div');
+  row.className = 'preset-row' + (p.id === state.presetId ? ' active' : '');
+  row.setAttribute('role', 'button');
+  row.tabIndex = 0;
+  row.setAttribute('aria-label', `${p.name} — ${p.category}`);
+  row.dataset.id = p.id;
+  row.style.setProperty('--card-accent', p.accent || '#38bdf8');
+  row.innerHTML = `
+    <div class="preset-row-thumb"><canvas width="224" height="126"></canvas></div>
+    <div class="preset-row-main">
+      <div class="preset-row-name">${escHtml(p.name)}</div>
+      <div class="preset-row-tag">${escHtml(p.tag)}</div>
+    </div>
+    <span class="preset-row-suite">${escHtml(p.category)}</span>
+    <span class="preset-row-eng mono">${engineLbl}</span>
+    <button type="button" class="preset-row-fav ${isFav ? 'fav' : ''}" title="Favorite visual" aria-label="Favorite ${escHtml(p.name)}">${isFav ? '★' : '☆'}</button>
+  `;
+
+  enqueuePresetThumbnail(row.querySelector('canvas'), p, isLightTheme());
+
+  row.querySelector('.preset-row-fav').onclick = (e) => {
+    e.stopPropagation();
+    toggleFavorite(p.id);
+    if ($('gallery').classList.contains('open')) {
+      renderAtlasSidebar();
+      renderGalleryGrid();
+    }
+  };
+
+  row.onclick = (e) => onPick(p, e);
+  row.onkeydown = (e) => {
+    if ((e.key === 'Enter' || e.key === ' ') && !e.target.closest('button')) {
+      e.preventDefault();
+      onPick(p, e);
+    }
+  };
+  return row;
+}
+
+function renderDirectoryView(grid, all, counts) {
+  grid.classList.add('view-directory');
+  grid.classList.remove('view-list');
+
+  const activePresetObj = presetById(state.presetId);
+  const frag = document.createDocumentFragment();
+
+  GALLERY_REALMS.forEach((realm) => {
+    const section = document.createElement('section');
+    section.className = 'atlas-dir-realm';
+
+    const realmTotal = realm.suites.reduce((sum, s) => sum + (counts[s.id] || 0), 0);
+    const header = document.createElement('div');
+    header.className = 'atlas-dir-realm-head';
+    header.innerHTML = `
+      <h3>${escHtml(realm.name)}</h3>
+      <span class="atlas-dir-realm-count mono">${realm.suites.length} suites · ${realmTotal} visuals</span>
+    `;
+    section.appendChild(header);
+
+    const cardsWrap = document.createElement('div');
+    cardsWrap.className = 'atlas-dir-cards';
+
+    realm.suites.forEach((suite) => {
+      const cnt = counts[suite.id] || 0;
+      const isActiveSuite = activePresetObj && activePresetObj.category === suite.id;
+      const sampleNames = all.filter((p) => p.category === suite.id).slice(0, 3).map((p) => p.name);
+
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'atlas-suite-card' + (isActiveSuite ? ' has-active' : '');
+      card.dataset.cat = suite.id;
+      card.style.setProperty('--suite-accent', suite.accent || realm.accent || '#38bdf8');
+      card.innerHTML = `
+        <div class="atlas-suite-card-head">
+          <span class="atlas-suite-card-title">${escHtml(suite.id)}</span>
+          <span class="atlas-suite-card-count mono">${cnt}</span>
+        </div>
+        <p class="atlas-suite-card-desc">${escHtml(suite.desc)}</p>
+        ${sampleNames.length ? `<div class="atlas-suite-card-samples">${escHtml(sampleNames.join(' · '))}</div>` : ''}
+      `;
+      card.onclick = () => selectAtlasCategory(suite.id, { clearSearch: true });
+      cardsWrap.appendChild(card);
+    });
+
+    section.appendChild(cardsWrap);
+    frag.appendChild(section);
+  });
+
+  grid.appendChild(frag);
 }
 
 function renderGalleryGrid() {
@@ -1579,95 +1988,97 @@ function renderGalleryGrid() {
   if (!grid) return;
   resetGalleryThumbnails();
   grid.innerHTML = '';
-  const q = state.search.trim().toLowerCase();
 
-  const items = allPresets().filter((p) => {
-    if (state.category === 'Favorites' && !state.favorites.includes(p.id)) return false;
-    if (state.category === 'Car Audio & EQs') {
-      if (p.category !== 'Car Audio & EQs' && p.id !== '3d-car-cockpit' && p.id !== '3d-tokyo-drift-dash' && p.id !== '3d-synthwave-convertible' && p.id !== '3d-cyber-hypercar' && p.id !== '3d-rainy-midnight-cockpit' && p.id !== '3d-outrun-arcade-cockpit') return false;
-    } else if (state.category === 'Frutiger Aero') {
-      if (p.category !== 'Frutiger Aero' && !p.id.startsWith('3d-aero-')) return false;
-    } else if (state.category === 'Windows Vista') {
-      if (p.category !== 'Windows Vista' && p.id !== '3d-vista-dreamscene') return false;
-    } else if (state.category === 'Windows 8 Metro') {
-      if (p.category !== 'Windows 8 Metro' && p.id !== '3d-win8-metro') return false;
-    } else if (state.category === 'Abstract & Classic') {
-      if (p.category !== 'Abstract & Classic' && p.id !== '3d-kaleidoscope' && p.id !== '3d-wormhole-tunnel' && p.id !== '3d-julia-fractal') return false;
-  } else if (state.category === 'Living Art') {
-      if (p.category !== 'Living Art' && p.id !== '3d-mycelium' && p.id !== '3d-origami') return false;
-    } else if (state.category === 'Acoustic Phenomena') {
-      if (
-        p.category !== 'Acoustic Phenomena'
-        && p.id !== '3d-crystal-cavern'
-        && p.id !== '3d-dyson-megastructure'
-        && p.id !== '3d-bioluminescent-forest'
-        && p.id !== '3d-symphony-pipe-organ'
-      ) return false;
-    } else if (state.category === 'Skunk Works Aerospace') {
-      if (
-        p.category !== 'Skunk Works Aerospace'
-        && p.id !== '3d-skunkworks-mach'
-        && p.id !== '3d-stealth-hangar'
-      ) return false;
-    } else if (state.category === 'Sonic Architecture') {
-      if (p.category !== 'Sonic Architecture') return false;
-    } else if (state.category === 'Retro Computing') {
-      if (p.category !== 'Retro Computing') return false;
-    } else if (state.category === 'Hokusai Ukiyo-e') {
-      if (p.category !== 'Hokusai Ukiyo-e' && p.id !== '3d-hokusai-wave') return false;
-    } else if (state.category === 'Wyland Ocean') {
-      if (p.category !== 'Wyland Ocean' && p.id !== '3d-wyland-reef') return false;
-    } else if (state.category === 'Alien Terminals') {
-      if (p.category !== 'Alien Terminals') return false;
-    } else if (state.category === 'Fallout Terminals') {
-      if (p.category !== 'Fallout Terminals' && p.id !== '3d-vault-atrium') return false;
-    } else if (state.category !== 'All' && state.category !== 'Favorites' && p.category !== state.category) {
-      return false;
-    }
-    if (state.engineFilter === 'webgl' && p.engine !== 'webgl') return false;
-    if (state.engineFilter === 'canvas' && p.engine === 'webgl') return false;
-    if (q && !(p.name.toLowerCase().includes(q) || p.tag.toLowerCase().includes(q) || p.category.toLowerCase().includes(q))) {
-      return false;
-    }
-    return true;
+  const all = allPresets();
+  const q = state.search.trim();
+  const showDirectory = state.category === 'Directory' && !q && state.engineFilter === 'all';
+
+  $('btnClearPresetSearch')?.classList.toggle('hidden', !q);
+
+  const titleEl = $('atlasViewTitle');
+  const descEl = $('atlasViewDesc');
+  const badgeEl = $('galleryCountBadge');
+
+  if (showDirectory) {
+    const counts = computeSuiteCounts(all, state.favorites, state.recents);
+    lastFilteredGalleryItems = all;
+    setText(titleEl, 'Suite Directory');
+    setText(descEl, 'Select any realm or suite below to explore curated visualizers, scientific instruments, hardware decks, and 3D worlds.');
+    setText(badgeEl, `${all.length} visuals · ${GALLERY_REALMS.reduce((s, r) => s + r.suites.length, 0)} suites`);
+    renderDirectoryView(grid, all, counts);
+    return;
+  }
+
+  grid.classList.remove('view-directory');
+  const isList = state.galleryView === 'list';
+  grid.classList.toggle('view-list', isList);
+
+  const items = filterAndSortPresets(all, {
+    category: state.category,
+    engineFilter: state.engineFilter,
+    search: q,
+    sort: state.gallerySort,
+    favorites: state.favorites,
+    recents: state.recents,
   });
 
   lastFilteredGalleryItems = items;
-  const badgeEl = $('galleryCountBadge');
-  if (badgeEl) badgeEl.textContent = `${items.length} ${items.length === 1 ? 'VISUAL' : 'VISUALS'}`;
-  $('btnClearPresetSearch')?.classList.toggle('hidden', !q);
+
+  if (q) {
+    const scopeLabel = state.category === 'Directory' || state.category === 'All' ? 'All Suites' : state.category;
+    setText(titleEl, `Search: "${q}"`);
+    setText(descEl, `Filtering across ${scopeLabel}. Press Shift+Click on any item to audition without closing.`);
+  } else if (state.category === 'All') {
+    setText(titleEl, 'All Visuals');
+    setText(descEl, 'Complete Sonora catalog across every 2D studio instrument, hardware deck, and 3D WebGL world.');
+  } else if (state.category === 'Favorites') {
+    setText(titleEl, 'Favorites');
+    setText(descEl, 'Your starred visualizers and instruments saved across sessions.');
+  } else if (state.category === 'Recent') {
+    setText(titleEl, 'Recently Used');
+    setText(descEl, 'Most recently launched visualizers in reverse chronological order.');
+  } else {
+    const meta = getSuiteMeta(state.category);
+    setText(titleEl, state.category);
+    setText(descEl, meta.desc);
+  }
+  setText(badgeEl, `${items.length} ${items.length === 1 ? 'visual' : 'visuals'}`);
 
   if (!items.length) {
-    grid.innerHTML = '<div style="grid-column:1/-1;text-align:center;padding:38px;color:var(--fg-muted);">No matching visuals or instruments</div>';
+    const emptyMsg = state.category === 'Favorites' && !q
+      ? 'No favorite visuals yet. Click the ☆ star on any visual to pin it here.'
+      : state.category === 'Recent' && !q
+        ? 'No recently used visuals yet. Launch any visualizer to populate your history.'
+        : 'No matching visuals or instruments.';
+    grid.innerHTML = `<div class="atlas-empty-state"><p>${escHtml(emptyMsg)}</p>${q ? '<button type="button" class="ghost-btn sm" id="btnResetAtlasFilter">Clear Search</button>' : ''}</div>`;
+    const rst = $('btnResetAtlasFilter');
+    if (rst) {
+      rst.onclick = () => {
+        state.search = '';
+        const inp = $('presetSearch');
+        if (inp) inp.value = '';
+        renderGalleryGrid();
+      };
+    }
     return;
   }
 
   const frag = document.createDocumentFragment();
   items.forEach((p) => {
-    frag.appendChild(createPresetCard(p, (picked) => {
-      if (picked.id === '3d-custom-glsl') {
-        state.category = '3D Worlds';
-        buildCategoryStrip();
-        sync3DStatusUI();
-        $('shaderStudioWrap')?.classList.remove('hidden');
-        applyPreset(picked.id);
-        return;
-      }
-      applyPreset(picked.id);
-      closeGallery();
-    }));
+    frag.appendChild(isList ? createPresetRow(p, handlePresetPick) : createPresetCard(p, handlePresetPick));
   });
   grid.appendChild(frag);
+  requestAnimationFrame(() => prioritizeVisibleThumbnails(grid));
 }
-
-let lastFilteredGalleryItems = [];
 
 function syncFavButton() {
   const btn = $('btnFavActive');
-  if (!btn) return;
-  const isFav = state.favorites.includes(state.presetId);
-  btn.textContent = isFav ? '★' : '☆';
-  btn.classList.toggle('fav', isFav);
+  if (btn) {
+    const isFav = state.favorites.includes(state.presetId);
+    btn.textContent = isFav ? '★' : '☆';
+    btn.classList.toggle('fav', isFav);
+  }
+  syncAtlasNowPlaying();
 }
 
 function toggleFavorite(id) {
@@ -1679,7 +2090,7 @@ function toggleFavorite(id) {
 }
 
 function updateGallerySelection() {
-  document.querySelectorAll('.preset-card').forEach((card) => {
+  document.querySelectorAll('.preset-card, .preset-row').forEach((card) => {
     card.classList.toggle('active', card.dataset.id === state.presetId);
   });
 }
@@ -2356,10 +2767,14 @@ function buildWindowTab() {
     </div>
 
     <div class="section">
-      <div class="section-title">Capture &amp; Quick Tools</div>
+      <div class="section-title">Studio Tools &amp; Capture</div>
       <div class="pill-grid">
+        <button class="ghost-btn sm" id="btnDrawerFreeze"><span class="ico" data-icon="freeze"></span><span>Freeze Ref (X)</span></button>
+        <button class="ghost-btn sm" id="btnDrawerRec"><span class="ico" data-icon="record"></span><span>Record WebM (V)</span></button>
         <button class="ghost-btn sm" id="btnDrawerShot"><span class="ico" data-icon="camera"></span><span>PNG Snapshot (S)</span></button>
-        <button class="ghost-btn sm" id="btnDrawerCmd"><span class="ico" data-icon="search"></span><span>Command Palette</span></button>
+        <button class="ghost-btn sm" id="btnDrawerDrift"><span class="ico" data-icon="drift"></span><span>Auto-Drift (D)</span></button>
+        <button class="ghost-btn sm" id="btnDrawerDynamics"><span class="ico" data-icon="sliders"></span><span>Dynamics Tuner</span></button>
+        <button class="ghost-btn sm" id="btnDrawerCmd"><span class="ico" data-icon="search"></span><span>Search (Ctrl+K)</span></button>
         <button class="ghost-btn sm" id="btnDrawerKeys"><span class="ico" data-icon="help"></span><span>Shortcuts (?)</span></button>
       </div>
     </div>
@@ -2369,7 +2784,7 @@ function buildWindowTab() {
       <div style="margin-bottom:8px">
         <div class="choice-sub" style="margin-bottom:6px">Studio Theme (Cycle with <strong>L</strong>)</div>
         <div class="pill-grid" id="themePills">
-          <button class="mini-pill ${state.theme === 'dark' ? 'active' : ''}" data-theme="dark">Obsidian Dark</button>
+          <button class="mini-pill ${state.theme === 'dark' ? 'active' : ''}" data-theme="dark">Warm Studio</button>
           <button class="mini-pill ${state.theme === 'light' ? 'active' : ''}" data-theme="light">Porcelain Light</button>
           <button class="mini-pill ${state.theme === 'aero-dark' ? 'active' : ''}" data-theme="aero-dark">Aero Night Glass</button>
           <button class="mini-pill ${state.theme === 'aero-light' ? 'active' : ''}" data-theme="aero-light">Aero Aqua Sky</button>
@@ -2378,6 +2793,10 @@ function buildWindowTab() {
           <button class="mini-pill ${state.theme === 'sevastopol-amber' ? 'active' : ''}" data-theme="sevastopol-amber">Sevastopol Amber</button>
           <button class="mini-pill ${state.theme === 'pipboy-phos' ? 'active' : ''}" data-theme="pipboy-phos">Vault-Tec Phos</button>
         </div>
+      </div>
+      <div class="ctrl-row">
+        <label>Ambient Floating Orbs (O)</label>
+        <label class="switch"><input type="checkbox" id="chkAmbientOrbs"><span></span></label>
       </div>
       <div class="ctrl-row">
         <label>Hover Frequency Crosshair</label>
@@ -2420,13 +2839,20 @@ function buildWindowTab() {
     card.onclick = () => setUIShell(card.dataset.shell);
   });
 
+  $('btnDrawerFreeze').onclick = () => { toggleFreeze(); };
+  $('btnDrawerRec').onclick = () => { closeDrawer(); toggleVideoRecord(); };
   $('btnDrawerShot').onclick = () => { closeDrawer(); takeSnapshot(); };
+  $('btnDrawerDrift').onclick = () => { setDrift(!state.driftOn); };
+  $('btnDrawerDynamics').onclick = () => { closeDrawer(); sovereignUX?.toggleDynamics?.(); };
   $('btnDrawerCmd').onclick = () => { closeDrawer(); openCmdPalette(); };
   $('btnDrawerKeys').onclick = () => { closeDrawer(); openHelp(); };
 
   host.querySelectorAll('#themePills button').forEach((b) => {
     b.onclick = () => setTheme(b.dataset.theme);
   });
+  $('chkAmbientOrbs').onchange = (e) => {
+    sovereignUX?.setAmbientOrbs?.(e.target.checked);
+  };
   $('chkLoupe').onchange = (e) => {
     state.loupeEnabled = e.target.checked;
     store.set('sonora.loupe', state.loupeEnabled);
@@ -2863,7 +3289,7 @@ function getCommandEntries() {
   WORLD_3D_PRESETS.forEach((p) => {
     list.push({
       label: `${p.name} — ${p.tag}`,
-      kind: '3D Worlds',
+      kind: p.category || '3D Worlds',
       run: () => applyPreset(p.id),
     });
   });
@@ -3289,19 +3715,28 @@ function openGallery(category = null) {
   closeDrawer();
   if (category) {
     state.category = category;
-    buildCategoryStrip();
   }
+  setAtlasSidebarOpen(false);
   sync3DStatusUI();
+  syncAtlasNowPlaying();
+  renderAtlasSidebar();
+  const sortSel = $('presetSortSelect');
+  if (sortSel) sortSel.value = state.gallerySort || 'curated';
+  $('atlasViewToggle')?.querySelectorAll('button').forEach((b) => {
+    b.classList.toggle('active', (b.dataset.view || 'grid') === state.galleryView);
+  });
   $('gallery').classList.add('open');
   renderGalleryGrid();
   requestAnimationFrame(() => {
-    document.querySelector('#categoryStrip button.active')?.scrollIntoView({ block: 'nearest', inline: 'center' });
-    document.querySelector('#galleryGrid .preset-card.active')?.scrollIntoView({ block: 'nearest' });
+    document.querySelector('#atlasSidebar button.active')?.scrollIntoView({ block: 'nearest' });
+    document.querySelector('#galleryGrid .preset-card.active, #galleryGrid .preset-row.active')?.scrollIntoView({ block: 'nearest' });
+    if (state.galleryView !== 'list') prioritizeVisibleThumbnails($('galleryGrid'));
   });
   wake();
 }
 
 function closeGallery() {
+  setAtlasSidebarOpen(false);
   const gal = $('gallery');
   gal.classList.remove('open');
   pauseGalleryThumbnails();
@@ -3381,17 +3816,20 @@ function syncSourceUI() {
     setText($('quickSystemLabel'), audio.kind === 'system' ? 'Capturing System' : 'System Audio');
   }
 
-  const hasTransport = audio.kind === 'file' || audio.kind === 'synth';
-  $('transport')?.classList.toggle('hidden', !hasTransport);
-  $('seekWrap')?.classList.toggle('hidden', audio.kind !== 'file');
-  $('btnPrevTrack')?.classList.toggle('hidden', audio.kind !== 'file');
-  $('btnNextTrack')?.classList.toggle('hidden', audio.kind !== 'file');
+  const isFile = audio.kind === 'file';
+  $('transport')?.classList.remove('hidden');
+  $('seekWrap')?.classList.toggle('hidden', !isFile);
+  $('btnPrevTrack')?.classList.toggle('hidden', !isFile);
+  $('btnNextTrack')?.classList.toggle('hidden', !isFile);
   syncABLoopButton();
 
   const playing = audio.isPlaying();
   const btnPlay = $('btnPlay');
   const btnCompactPlay = $('btnCompactPlay');
-  if (btnPlay) btnPlay.dataset.icon = playing ? 'pause' : 'play';
+  if (btnPlay) {
+    btnPlay.dataset.icon = playing ? 'pause' : 'play';
+    btnPlay.title = audio.kind ? 'Play / Pause (Space)' : 'Start built-in test signal (Space)';
+  }
   if (btnCompactPlay) btnCompactPlay.dataset.icon = playing ? 'pause' : 'play';
   paintIcons($('transport'));
   paintIcons($('compactBar'));
@@ -3499,14 +3937,15 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
-  if ($('sovereignPalette') && !$('sovereignPalette').classList.contains('hidden')) {
+  if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) {
+    e.preventDefault();
+    if (sovereignUX?.togglePalette) sovereignUX.togglePalette();
+    else if (sovereignUX) sovereignUX.openPalette();
+    else ($('cmdOverlay').classList.contains('open') ? closeCmdPalette() : openCmdPalette());
     return;
   }
 
-  if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) {
-    e.preventDefault();
-    if (sovereignUX) sovereignUX.openPalette();
-    else ($('cmdOverlay').classList.contains('open') ? closeCmdPalette() : openCmdPalette());
+  if ($('sovereignPalette') && !$('sovereignPalette').classList.contains('hidden')) {
     return;
   }
 
@@ -3739,17 +4178,17 @@ function wireUI() {
   // Top Studio Bar
   $('btnBrand').onclick = () => openGallery();
   $('sourceStatusPill').onclick = () => openSourceModal();
-  $('btnQuickSystem').onclick = () => triggerQuickSystemCapture();
+  if ($('btnQuickSystem')) $('btnQuickSystem').onclick = () => triggerQuickSystemCapture();
   $('btnOpenVisuals').onclick = () => openGallery();
   $('btnStudioConsole').onclick = () => toggleTuningConsole();
-  $('btnFreeze').onclick = toggleFreeze;
-  $('btnRecord').onclick = toggleVideoRecord;
+  if ($('btnFreeze')) $('btnFreeze').onclick = toggleFreeze;
+  if ($('btnRecord')) $('btnRecord').onclick = toggleVideoRecord;
   $('btnStopRec').onclick = toggleVideoRecord;
   $('btnInspector').onclick = () => ($('drawer').classList.contains('open') ? closeDrawer() : openDrawer());
   $('btnFull').onclick = toggleFullscreen;
 
-  // 4-Workspace Switcher
-  $('uiSwitcher').querySelectorAll('button').forEach((b) => {
+  // Optional 4-Workspace Switcher (when present in chrome)
+  $('uiSwitcher')?.querySelectorAll('button').forEach((b) => {
     b.onclick = () => setUIShell(b.dataset.ui);
   });
 
@@ -3810,6 +4249,58 @@ function wireUI() {
     state.lastCaptureOpts = opts;
     audio.startSystem(opts).then((ok) => { if (ok) { dismissEmptyCue(); closeSourceModal(); } });
   };
+
+  const btnInstallDriver = $('btnInstallDspDriver');
+  if (btnInstallDriver) {
+    btnInstallDriver.onclick = async () => {
+      if (!window.desktop?.installDspDriver) {
+        toast('Run Install-Sonora-Audio-Driver.bat on Windows to download and install the signed virtual audio driver.');
+        return;
+      }
+      const prevLabel = btnInstallDriver.textContent;
+      btnInstallDriver.disabled = true;
+      btnInstallDriver.textContent = 'Installing Driver…';
+      try {
+        const res = await window.desktop.installDspDriver();
+        if (res && res.ok) {
+          toast(res.message || 'Signed virtual audio driver installed.');
+        } else {
+          toast((res && res.error) || 'Driver installation did not complete.');
+        }
+      } catch (err) {
+        toast(err?.message || 'Driver installation failed.');
+      } finally {
+        btnInstallDriver.disabled = false;
+        btnInstallDriver.textContent = prevLabel;
+        await refreshAudioInputDevices(false);
+        await refreshDspBridgeUI();
+      }
+    };
+  }
+
+  const btnBridge = $('btnToggleDspBridge');
+  if (btnBridge) {
+    btnBridge.onclick = async () => {
+      if (audio.dspBridgeActive) {
+        await audio.stopDspBridge();
+        refreshDspBridgeUI();
+        return;
+      }
+      const sinkId = $('dspPhysicalOutputSelect')?.value || '';
+      state.dspPhysicalSinkId = sinkId;
+      if (!window.desktop?.startDspBridge) {
+        toast('In browser mode, click "Browser Tab Audio" above with "Live DSP on Tab Audio" enabled to process Chrome audio in real time');
+        return;
+      }
+      const res = await audio.startDspBridge(sinkId);
+      if (res && res.ok) {
+        dismissEmptyCue();
+      } else if (res && res.error) {
+        toast(res.error);
+      }
+      refreshDspBridgeUI();
+    };
+  }
 
   $('btnUnlockDevices').onclick = () => refreshAudioInputDevices(true);
   $('btnAddQueue').onclick = () => $('fileInput').click();
@@ -4262,8 +4753,8 @@ function wireUI() {
     if (audio.eqSoloBand >= 0) audio.setEqSoloBand(-1);
   }, { passive: true });
 
-  // Bottom Dock Source Buttons
-  $('segSource').querySelectorAll('button').forEach((b) => {
+  // Optional Bottom Dock Source Buttons
+  $('segSource')?.querySelectorAll('button').forEach((b) => {
     b.onclick = () => {
       const src = b.dataset.src;
       if (src === 'hub') {
@@ -4299,7 +4790,7 @@ function wireUI() {
       openGallery(activePreset?.category || 'All');
     };
   }
-  $('btnShuffle').onclick = shufflePreset;
+  if ($('btnShuffle')) $('btnShuffle').onclick = shufflePreset;
   const favDockBtn = $('btnFavActive');
   if (favDockBtn) {
     favDockBtn.onclick = () => {
@@ -4309,10 +4800,17 @@ function wireUI() {
       if ($('gallery').classList.contains('open')) renderGalleryGrid();
     };
   }
-  $('btnDrift').onclick = () => setDrift(!state.driftOn);
+  if ($('btnDrift')) $('btnDrift').onclick = () => setDrift(!state.driftOn);
 
-  // Audio File Transport + Seamless A-B Section Loop
-  $('btnPlay').onclick = () => audio.togglePlayPause();
+  // Audio Transport + Horizontal EQ Line Toggle + Seamless A-B Section Loop
+  $('btnPlay').onclick = () => {
+    if (!audio.kind) audio.startSynth('nocturne');
+    else audio.togglePlayPause();
+  };
+  if ($('btnEqLine')) {
+    $('btnEqLine').onclick = () => setShowEqLine(!state.showEqLine);
+    setShowEqLine(state.showEqLine, { silent: true });
+  }
   $('btnPrevTrack').onclick = () => audio.prevTrack();
   $('btnNextTrack').onclick = () => audio.nextTrack();
   $('btnABLoop').onclick = () => {
@@ -4344,10 +4842,17 @@ function wireUI() {
     toast('Visual restored to factory calibration');
   };
 
-  // Unified Visuals, Hardware Decks & 3D Worlds Browser
+  // Visuals Studio Atlas (Two-Pane Suite Navigator & Preset Browser)
   $('btnCloseGallery').onclick = closeGallery;
   $('gallery').onclick = (e) => { if (e.target.id === 'gallery') closeGallery(); };
   $('presetSearch').oninput = (e) => { state.search = e.target.value; renderGalleryGrid(); };
+  const suiteFilterInp = $('suiteFilterInput');
+  if (suiteFilterInp) {
+    suiteFilterInp.oninput = (e) => {
+      state.suiteFilter = e.target.value;
+      renderAtlasSidebar();
+    };
+  }
   const btnClearSearch = $('btnClearPresetSearch');
   if (btnClearSearch) {
     btnClearSearch.onclick = () => {
@@ -4356,6 +4861,59 @@ function wireUI() {
       state.search = '';
       renderGalleryGrid();
       inp?.focus();
+    };
+  }
+  const sortSel = $('presetSortSelect');
+  if (sortSel) {
+    sortSel.value = state.gallerySort || 'curated';
+    sortSel.onchange = (e) => {
+      state.gallerySort = e.target.value || 'curated';
+      store.set('sonora.gallerySort', state.gallerySort);
+      if (state.category === 'Directory') state.category = 'All';
+      renderAtlasSidebar();
+      renderGalleryGrid();
+    };
+  }
+  const viewToggle = $('atlasViewToggle');
+  if (viewToggle) {
+    viewToggle.querySelectorAll('button').forEach((b) => {
+      b.onclick = () => {
+        state.galleryView = b.dataset.view || 'grid';
+        store.set('sonora.galleryView', state.galleryView);
+        viewToggle.querySelectorAll('button').forEach((el) => el.classList.toggle('active', el === b));
+        if (state.category === 'Directory') state.category = 'All';
+        renderAtlasSidebar();
+        renderGalleryGrid();
+      };
+    });
+  }
+  const btnToggleNav = $('btnToggleAtlasNav');
+  if (btnToggleNav) {
+    btnToggleNav.onclick = () => {
+      const open = !$('atlasSidebar')?.classList.contains('mobile-open');
+      setAtlasSidebarOpen(open);
+    };
+  }
+  const sbBackdrop = $('atlasSidebarBackdrop');
+  if (sbBackdrop) sbBackdrop.onclick = () => setAtlasSidebarOpen(false);
+
+  const btnAtlasPrev = $('btnAtlasPrev');
+  if (btnAtlasPrev) btnAtlasPrev.onclick = () => stepPreset(-1);
+  const btnAtlasNext = $('btnAtlasNext');
+  if (btnAtlasNext) btnAtlasNext.onclick = () => stepPreset(1);
+  const btnAtlasFavNow = $('btnAtlasFavNow');
+  if (btnAtlasFavNow) {
+    btnAtlasFavNow.onclick = () => {
+      toggleFavorite(state.presetId);
+      renderAtlasSidebar();
+      renderGalleryGrid();
+    };
+  }
+  const btnNowSuite = $('atlasNowSuiteBtn');
+  if (btnNowSuite) {
+    btnNowSuite.onclick = () => {
+      const cur = presetById(state.presetId);
+      if (cur?.category) selectAtlasCategory(cur.category, { clearSearch: true });
     };
   }
   const btnSurprise = $('btnGallerySurprise');
@@ -4377,18 +4935,13 @@ function wireUI() {
       b.onclick = () => {
         state.engineFilter = b.dataset.eng || 'all';
         engPills.querySelectorAll('button').forEach((el) => el.classList.toggle('active', el === b));
+        if (state.category === 'Directory' && state.engineFilter !== 'all') {
+          state.category = 'All';
+          renderAtlasSidebar();
+        }
         renderGalleryGrid();
       };
     });
-  }
-  const catStripEl = $('categoryStrip');
-  if (catStripEl) {
-    catStripEl.addEventListener('wheel', (e) => {
-      if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
-        catStripEl.scrollLeft += e.deltaY;
-        e.preventDefault();
-      }
-    }, { passive: false });
   }
   $('btnExportPresets').onclick = exportPresetsJson;
   $('btnImportPresets').onclick = () => $('importInput').click();
@@ -4517,47 +5070,6 @@ function wireUI() {
     else if (cmd === 'cycle-ui') cycleUIShell();
     else if (cmd === 'toggle-mini') setUIShell(state.ui === 'minimal' ? 'studio' : 'minimal');
   });
-
-  // v7.0.0 Cinema Auto-DJ Show Mode (cycles visualizers every 18s)
-  let showModeTimer = null;
-  const btnShowMode = $('btnShowMode');
-  if (btnShowMode) {
-    btnShowMode.onclick = () => {
-      if (showModeTimer) {
-        clearInterval(showModeTimer);
-        showModeTimer = null;
-        btnShowMode.classList.remove('active');
-        toast('Cinema Auto-DJ paused');
-      } else {
-        btnShowMode.classList.add('active');
-        toast('Cinema Auto-DJ active (cycling every 18s)');
-        showModeTimer = setInterval(() => {
-          if (!document.hidden) shufflePreset();
-        }, 18000);
-      }
-    };
-  }
-
-  // v7.0.0 Instant PNG Visual Snapshot
-  const btnSnapshot = $('btnSnapshot');
-  if (btnSnapshot) {
-    btnSnapshot.onclick = () => {
-      try {
-        const cvs = activePreset.engine === 'webgl'
-          ? $('webglCanvas')
-          : (activePreset.engine === 'canvas' ? $('customCanvas') : document.querySelector('#analyzerStage canvas'));
-        if (!cvs) { toast('No active canvas to capture'); return; }
-        const url = cvs.toDataURL('image/png');
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `sonora-v7-${activePreset.id || 'snapshot'}-${Date.now()}.png`;
-        a.click();
-        toast(`Saved snapshot: ${activePreset.name}`);
-      } catch {
-        toast('Snapshot capture failed');
-      }
-    };
-  }
 }
 
 /* ---------------- Zero-Allocation Precision Meters Dock Renderer ---------------- */
@@ -4945,6 +5457,12 @@ setMonitorMode(state.monitorMode, { silent: true });
 setPerfHud(state.perfHudOn, { silent: true });
 sovereignUX = initSovereignUX((id) => applyPreset(id), () => state.presetId);
 applyPreset(state.presetId, { silent: true });
+preloadAllScenePlates().then(() => {
+  clearThumbnailCache();
+  if ($('gallery')?.classList.contains('open')) {
+    prioritizeVisibleThumbnails($('galleryGrid'));
+  }
+});
 window.desktop?.keepAwake?.(state.keepAwake);
 scheduleNextTick();
 wake();

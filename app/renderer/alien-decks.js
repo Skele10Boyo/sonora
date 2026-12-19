@@ -420,6 +420,7 @@ export class AlienDeckRenderer {
   }
 
   _findEqBand(dx, dy) {
+    if (this.showEqLine === false) return -1;
     const r = this._eqRect;
     if (dx < r.x - 16 || dx > r.x + r.w + 16 || dy < r.y - 16 || dy > r.y + r.h + 16) return -1;
     let best = -1, bestD2 = 20 * 20;
@@ -901,105 +902,107 @@ export class AlienDeckRenderer {
       ctx.stroke();
     }
 
-    // Live 5-Band Parametric EQ Curve + DBFB/DSEE Response
-    ctx.beginPath();
-    for (let i = 0; i < 128; i++) {
-      const hz = this.crtHz[i];
-      let totalDb = 0;
-      if (data.dbfb) totalDb += 5.5 * Math.exp(-Math.pow(Math.log2(hz / 58), 2) * 1.3);
-      if (data.dsee && hz > 5000) totalDb += 3.8 / (1 + Math.exp(-Math.log2(hz / 10500) * 2.4));
-      for (let b = 0; b < 5; b++) {
-        const g = this._curEqGains[b] || 0;
-        if (Math.abs(g) < 0.05) continue;
-        const f0 = this._curEqFreqs[b] || ALIEN_EQ_FREQS[b];
-        const qBase = this._curEqQs[b] || 1.0;
-        const oct = Math.log2(hz / f0);
-        if (b === 0) totalDb += g / (1 + Math.exp(oct * (1.8 + qBase * 0.6)));
-        else if (b === 4) totalDb += g / (1 + Math.exp(-oct * (1.8 + qBase * 0.6)));
-        else totalDb += g * Math.exp(-(oct * oct) * (1.25 * qBase * qBase));
-      }
-      const x = pL + (i / 127) * pW;
-      const y = Math.max(pT + 4, Math.min(pB - 4, zeroY - totalDb * dbScale));
-      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-    }
-    ctx.strokeStyle = secCol;
-    ctx.lineWidth = 2.4;
-    ctx.stroke();
-
-    // Dynamic Soothe attenuation curve overlay
-    if (this._curSoothe > 0.01 && data.sootheReduction && data.sootheFreqs) {
+    // Live 5-Band Parametric EQ Curve, Limiter Ceiling & 5 Draggable CRT Nodes (obeys EQ-Line toggle)
+    if (this.showEqLine !== false) {
       ctx.beginPath();
-      ctx.moveTo(pL, zeroY);
-      for (let i = 0; i < 128; i += 2) {
+      for (let i = 0; i < 128; i++) {
         const hz = this.crtHz[i];
-        let dip = 0;
-        for (let b = 0; b < 3; b++) {
-          if (data.sootheReduction[b] < -0.04) {
-            const oct = Math.log2(hz / data.sootheFreqs[b]);
-            dip += data.sootheReduction[b] * Math.exp(-(oct * oct) * 11.5);
-          }
+        let totalDb = 0;
+        if (data.dbfb) totalDb += 5.5 * Math.exp(-Math.pow(Math.log2(hz / 58), 2) * 1.3);
+        if (data.dsee && hz > 5000) totalDb += 3.8 / (1 + Math.exp(-Math.log2(hz / 10500) * 2.4));
+        for (let b = 0; b < 5; b++) {
+          const g = this._curEqGains[b] || 0;
+          if (Math.abs(g) < 0.05) continue;
+          const f0 = this._curEqFreqs[b] || ALIEN_EQ_FREQS[b];
+          const qBase = this._curEqQs[b] || 1.0;
+          const oct = Math.log2(hz / f0);
+          if (b === 0) totalDb += g / (1 + Math.exp(oct * (1.8 + qBase * 0.6)));
+          else if (b === 4) totalDb += g / (1 + Math.exp(-oct * (1.8 + qBase * 0.6)));
+          else totalDb += g * Math.exp(-(oct * oct) * (1.25 * qBase * qBase));
         }
-        ctx.lineTo(pL + (i / 127) * pW, zeroY - dip * dbScale);
+        const x = pL + (i / 127) * pW;
+        const y = Math.max(pT + 4, Math.min(pB - 4, zeroY - totalDb * dbScale));
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
       }
-      ctx.strokeStyle = warnCol;
-      ctx.lineWidth = 1.4;
+      ctx.strokeStyle = secCol;
+      ctx.lineWidth = 2.4;
       ctx.stroke();
-    }
 
-    // Draggable Horizontal Brickwall Limiter Ceiling Line
-    const limY = this._limiterY();
-    const gr = data.gainReduction || 0;
-    const limHot = this.dragLimiter || this.hoverLimiter || gr < -0.25;
-    ctx.strokeStyle = gr < -0.35 ? warnCol : limHot ? '#ff9944' : 'rgba(240, 120, 38, 0.62)';
-    ctx.lineWidth = limHot ? 1.8 : 1.1;
-    ctx.setLineDash([5, 4]);
-    ctx.beginPath(); ctx.moveTo(pL, limY); ctx.lineTo(pR, limY); ctx.stroke();
-    ctx.setLineDash([]);
-
-    ctx.font = `700 8px ${FONT_CRT}`;
-    ctx.fillStyle = gr < -0.25 ? warnCol : '#f07826';
-    ctx.textAlign = 'right';
-    ctx.fillText(
-      gr < -0.15 ? `LIM ${this.limiterCeiling.toFixed(1)}dB GR:${gr.toFixed(1)}` : `LIMIT ${this.limiterCeiling.toFixed(1)}dB ↕`,
-      pR - 4,
-      Math.max(pT + 10, limY - 5)
-    );
-
-    // 5 Draggable CRT Phosphor Parametric Nodes
-    const hotB = this.dragEqBand >= 0 ? this.dragEqBand : this.hoverEqBand;
-    for (let b = 0; b < 5; b++) {
-      const f0 = this._curEqFreqs[b] || ALIEN_EQ_FREQS[b];
-      const g = this._curEqGains[b] || 0;
-      const nx = pL + ((Math.log10(f0) - ALIEN_MIN_LOG) / ALIEN_SPAN_LOG) * pW;
-      const ny = Math.max(pT + 6, Math.min(pB - 6, zeroY - g * dbScale));
-      const hot = b === hotB;
-      if (hot) {
+      // Dynamic Soothe attenuation curve overlay
+      if (this._curSoothe > 0.01 && data.sootheReduction && data.sootheFreqs) {
+        ctx.beginPath();
+        ctx.moveTo(pL, zeroY);
+        for (let i = 0; i < 128; i += 2) {
+          const hz = this.crtHz[i];
+          let dip = 0;
+          for (let b = 0; b < 3; b++) {
+            if (data.sootheReduction[b] < -0.04) {
+              const oct = Math.log2(hz / data.sootheFreqs[b]);
+              dip += data.sootheReduction[b] * Math.exp(-(oct * oct) * 11.5);
+            }
+          }
+          ctx.lineTo(pL + (i / 127) * pW, zeroY - dip * dbScale);
+        }
         ctx.strokeStyle = warnCol;
-        ctx.lineWidth = 1.3;
-        ctx.strokeRect(nx - 9, ny - 9, 18, 18);
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
       }
-      ctx.fillStyle = hot ? '#ffffff' : priCol;
-      ctx.fillRect(nx - 4.5, ny - 4.5, 9, 9);
-      ctx.strokeStyle = bgDark;
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(nx - 4.5, ny - 4.5, 9, 9);
-      ctx.font = `700 7.5px ${FONT_CRT}`;
-      ctx.fillStyle = secCol;
-      ctx.textAlign = 'center';
-      ctx.fillText(String(b + 1), nx, ny - 9);
-    }
 
-    if (hotB >= 0) {
-      const f0 = this._curEqFreqs[hotB] || ALIEN_EQ_FREQS[hotB];
-      const g = this._curEqGains[hotB] || 0;
-      const qVal = this._curEqQs[hotB] || 1.0;
-      const fStr = f0 >= 1000 ? `${(f0 / 1000).toFixed(2)}k` : `${Math.round(f0)}Hz`;
-      ctx.fillStyle = bgDark;
-      ctx.fillRect(pL + 4, pT + 3, 210, 15);
-      ctx.fillStyle = '#ffffff';
-      ctx.font = `700 8.5px ${FONT_CRT}`;
-      ctx.textAlign = 'left';
-      ctx.fillText(`BAND ${hotB + 1} [${fStr}] ${g > 0 ? '+' : ''}${g.toFixed(1)}dB Q:${qVal.toFixed(2)}`, pL + 8, pT + 13.5);
+      // Draggable Horizontal Brickwall Limiter Ceiling Line
+      const limY = this._limiterY();
+      const gr = data.gainReduction || 0;
+      const limHot = this.dragLimiter || this.hoverLimiter || gr < -0.25;
+      ctx.strokeStyle = gr < -0.35 ? warnCol : limHot ? '#ff9944' : 'rgba(240, 120, 38, 0.62)';
+      ctx.lineWidth = limHot ? 1.8 : 1.1;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath(); ctx.moveTo(pL, limY); ctx.lineTo(pR, limY); ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.font = `700 8px ${FONT_CRT}`;
+      ctx.fillStyle = gr < -0.25 ? warnCol : '#f07826';
+      ctx.textAlign = 'right';
+      ctx.fillText(
+        gr < -0.15 ? `LIM ${this.limiterCeiling.toFixed(1)}dB GR:${gr.toFixed(1)}` : `LIMIT ${this.limiterCeiling.toFixed(1)}dB ↕`,
+        pR - 4,
+        Math.max(pT + 10, limY - 5)
+      );
+
+      // 5 Draggable CRT Phosphor Parametric Nodes
+      const hotB = this.dragEqBand >= 0 ? this.dragEqBand : this.hoverEqBand;
+      for (let b = 0; b < 5; b++) {
+        const f0 = this._curEqFreqs[b] || ALIEN_EQ_FREQS[b];
+        const g = this._curEqGains[b] || 0;
+        const nx = pL + ((Math.log10(f0) - ALIEN_MIN_LOG) / ALIEN_SPAN_LOG) * pW;
+        const ny = Math.max(pT + 6, Math.min(pB - 6, zeroY - g * dbScale));
+        const hot = b === hotB;
+        if (hot) {
+          ctx.strokeStyle = warnCol;
+          ctx.lineWidth = 1.3;
+          ctx.strokeRect(nx - 9, ny - 9, 18, 18);
+        }
+        ctx.fillStyle = hot ? '#ffffff' : priCol;
+        ctx.fillRect(nx - 4.5, ny - 4.5, 9, 9);
+        ctx.strokeStyle = bgDark;
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(nx - 4.5, ny - 4.5, 9, 9);
+        ctx.font = `700 7.5px ${FONT_CRT}`;
+        ctx.fillStyle = secCol;
+        ctx.textAlign = 'center';
+        ctx.fillText(String(b + 1), nx, ny - 9);
+      }
+
+      if (hotB >= 0) {
+        const f0 = this._curEqFreqs[hotB] || ALIEN_EQ_FREQS[hotB];
+        const g = this._curEqGains[hotB] || 0;
+        const qVal = this._curEqQs[hotB] || 1.0;
+        const fStr = f0 >= 1000 ? `${(f0 / 1000).toFixed(2)}k` : `${Math.round(f0)}Hz`;
+        ctx.fillStyle = bgDark;
+        ctx.fillRect(pL + 4, pT + 3, 210, 15);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = `700 8.5px ${FONT_CRT}`;
+        ctx.textAlign = 'left';
+        ctx.fillText(`BAND ${hotB + 1} [${fStr}] ${g > 0 ? '+' : ''}${g.toFixed(1)}dB Q:${qVal.toFixed(2)}`, pL + 8, pT + 13.5);
+      }
     }
 
     // Subtle CRT Scanlines & Corner Glass Glare

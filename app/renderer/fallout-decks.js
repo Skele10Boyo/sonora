@@ -327,6 +327,7 @@ export class FalloutDeckRenderer {
   }
 
   _findEqBand(dx, dy) {
+    if (this.showEqLine === false) return -1;
     let best = -1;
     let bestD2 = 19 * 19;
     for (let b = 0; b < 5; b++) {
@@ -735,68 +736,70 @@ export class FalloutDeckRenderer {
       ctx.restore();
     }
 
-    // Combined 5-Band EQ Parametric Transfer Curve
-    ctx.beginPath();
-    for (let i = 0; i <= 83; i++) {
-      const u = i / 83;
-      const hz = Math.pow(10, FO_EQ_MIN_L + u * FO_EQ_SPAN_L);
-      let sumDb = 0;
-      for (let b = 0; b < 5; b++) sumDb += this._evalBandDb(b, hz);
-      const cy = Math.max(y + 6, Math.min(baseBot - 2, midY - sumDb * dbScale));
-      this._eqCurveY[i] = cy;
-      if (i === 0) ctx.moveTo(x + u * w, cy); else ctx.lineTo(x + u * w, cy);
-    }
-    ctx.save();
-    ctx.strokeStyle = theme.glow;
-    ctx.lineWidth = 6.0;
-    ctx.globalAlpha = 0.24;
-    ctx.stroke();
-    ctx.strokeStyle = theme.curve;
-    ctx.lineWidth = 2.4;
-    ctx.globalAlpha = 1.0;
-    ctx.stroke();
-    ctx.restore();
-
-    // Area between 0dB line and EQ curve
-    ctx.lineTo(x + w, midY);
-    ctx.lineTo(x, midY);
-    ctx.closePath();
-    ctx.fillStyle = theme.curveFill;
-    ctx.fill();
-
-    // Limiter Ceiling Draggable Dashed Line
-    const limY = this._eqLimTop + ((-this._curLimCeiling) / 12) * this._eqLimSpan;
-    ctx.save();
-    ctx.setLineDash([5, 4]);
-    ctx.strokeStyle = this._eqLimHover || this._eqLimDrag ? '#ff4f4f' : theme.limLine;
-    ctx.lineWidth = this._eqLimHover || this._eqLimDrag ? 2 : 1.2;
-    ctx.beginPath(); ctx.moveTo(x + 2, limY); ctx.lineTo(x + w - 4, limY); ctx.stroke();
-    ctx.restore();
-    ctx.font = '700 8.5px "SF Mono", ui-monospace, monospace';
-    ctx.fillStyle = theme.limText;
-    ctx.textAlign = 'right';
-    ctx.fillText(`LIM ${this._curLimCeiling.toFixed(1)} dB`, x + w - 6, limY - 3);
-
-    // 5 Draggable Interactive Parametric EQ Nodes
-    for (let b = 0; b < 5; b++) {
-      const freq = Math.max(24, Math.min(20000, this._curEqFreqs[b] || FO_DEF_FREQS[b]));
-      const db = Math.max(-12, Math.min(12, this._curEqGains[b] || 0));
-      const nx = x + ((Math.log10(freq) - FO_EQ_MIN_L) / FO_EQ_SPAN_L) * w;
-      const ny = midY - db * dbScale;
-      this._nodeX[b] = nx;
-      this._nodeY[b] = ny;
-
-      const hot = this.eqHoverBand === b || this.eqDragBand === b;
-      ctx.fillStyle = hot ? '#ffffff' : theme.nodeFill;
-      ctx.beginPath(); ctx.arc(nx, ny, hot ? 7 : 5.5, 0, Math.PI * 2); ctx.fill();
-      ctx.strokeStyle = theme.curve;
-      ctx.lineWidth = hot ? 2.4 : 1.6;
+    // Combined 5-Band EQ Parametric Transfer Curve, Limiter & 5 Draggable Nodes (obeys EQ-Line toggle)
+    if (this.showEqLine !== false) {
+      ctx.beginPath();
+      for (let i = 0; i <= 83; i++) {
+        const u = i / 83;
+        const hz = Math.pow(10, FO_EQ_MIN_L + u * FO_EQ_SPAN_L);
+        let sumDb = 0;
+        for (let b = 0; b < 5; b++) sumDb += this._evalBandDb(b, hz);
+        const cy = Math.max(y + 6, Math.min(baseBot - 2, midY - sumDb * dbScale));
+        this._eqCurveY[i] = cy;
+        if (i === 0) ctx.moveTo(x + u * w, cy); else ctx.lineTo(x + u * w, cy);
+      }
+      ctx.save();
+      ctx.strokeStyle = theme.glow;
+      ctx.lineWidth = 6.0;
+      ctx.globalAlpha = 0.24;
       ctx.stroke();
+      ctx.strokeStyle = theme.curve;
+      ctx.lineWidth = 2.4;
+      ctx.globalAlpha = 1.0;
+      ctx.stroke();
+      ctx.restore();
 
-      ctx.font = '700 9px "SF Mono", ui-monospace, monospace';
-      ctx.fillStyle = theme.text;
-      ctx.textAlign = 'center';
-      ctx.fillText(`${FO_BAND_LABELS[b]} ${db > 0 ? '+' : ''}${db.toFixed(1)}`, nx, ny - 10);
+      // Area between 0dB line and EQ curve
+      ctx.lineTo(x + w, midY);
+      ctx.lineTo(x, midY);
+      ctx.closePath();
+      ctx.fillStyle = theme.curveFill;
+      ctx.fill();
+
+      // Limiter Ceiling Draggable Dashed Line
+      const limY = this._eqLimTop + ((-this._curLimCeiling) / 12) * this._eqLimSpan;
+      ctx.save();
+      ctx.setLineDash([5, 4]);
+      ctx.strokeStyle = this._eqLimHover || this._eqLimDrag ? '#ff4f4f' : theme.limLine;
+      ctx.lineWidth = this._eqLimHover || this._eqLimDrag ? 2 : 1.2;
+      ctx.beginPath(); ctx.moveTo(x + 2, limY); ctx.lineTo(x + w - 4, limY); ctx.stroke();
+      ctx.restore();
+      ctx.font = '700 8.5px "SF Mono", ui-monospace, monospace';
+      ctx.fillStyle = theme.limText;
+      ctx.textAlign = 'right';
+      ctx.fillText(`LIM ${this._curLimCeiling.toFixed(1)} dB`, x + w - 6, limY - 3);
+
+      // 5 Draggable Interactive Parametric EQ Nodes
+      for (let b = 0; b < 5; b++) {
+        const freq = Math.max(24, Math.min(20000, this._curEqFreqs[b] || FO_DEF_FREQS[b]));
+        const db = Math.max(-12, Math.min(12, this._curEqGains[b] || 0));
+        const nx = x + ((Math.log10(freq) - FO_EQ_MIN_L) / FO_EQ_SPAN_L) * w;
+        const ny = midY - db * dbScale;
+        this._nodeX[b] = nx;
+        this._nodeY[b] = ny;
+
+        const hot = this.eqHoverBand === b || this.eqDragBand === b;
+        ctx.fillStyle = hot ? '#ffffff' : theme.nodeFill;
+        ctx.beginPath(); ctx.arc(nx, ny, hot ? 7 : 5.5, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = theme.curve;
+        ctx.lineWidth = hot ? 2.4 : 1.6;
+        ctx.stroke();
+
+        ctx.font = '700 9px "SF Mono", ui-monospace, monospace';
+        ctx.fillStyle = theme.text;
+        ctx.textAlign = 'center';
+        ctx.fillText(`${FO_BAND_LABELS[b]} ${db > 0 ? '+' : ''}${db.toFixed(1)}`, nx, ny - 10);
+      }
     }
   }
 

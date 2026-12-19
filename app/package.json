@@ -1,15 +1,14 @@
 {
   "name": "sonora-audiomotion",
   "productName": "Sonora — Audio Spectrum Studio",
-  "version": "8.2.1",
-  "description": "Precision desktop & web audio spectrum analyzer, ITU-R BS.1770-4 mastering meter suite, photorealistic machined Hi-Fi hardware decks, effortless system/app audio capture, and on-demand 3D acoustic worlds.",
+  "version": "8.4.0",
+  "description": "Precision desktop & web audio spectrum analyzer, ITU-R BS.1770-4 mastering meter suite, photorealistic machined Hi-Fi hardware decks, scientific lab instruments, and on-demand 3D visual environments.",
   "main": "main.js",
   "author": "Sonora Studio",
   "license": "MIT",
   "scripts": {
     "start": "electron .",
-    "web": "node server.js",
-    "build:rust": "RUSTFLAGS='-C target-feature=+simd128' cargo build --manifest-path rust-dsp/Cargo.toml --release --target wasm32-unknown-unknown && node rust-dsp/build-wasm-js.mjs",
+    "web": "node ../server.mjs",
     "bundle-standalone": "node build-preview.mjs",
     "dist:win": "electron-builder --win portable nsis",
     "dist:mac": "electron-builder --mac dmg",
@@ -33,6 +32,7 @@
       "preload.js",
       "renderer/**/*",
       "assets/**/*",
+      "audio-router/**/*",
       "node_modules/audiomotion-analyzer/src/**/*"
     ],
     "win": {

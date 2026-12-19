@@ -1,4 +1,4 @@
-// Sonora v8.0.0 Sovereign — Gemini-Inspired Ambient Chromatic Constellation Engine
+// Sonora — Ambient Chromatic Constellation Engine
 // Renders a serene, ultra-premium field of luminous floating dots & soft bokeh orbs
 // dynamically synchronized to the active preset's onscreen color palette.
 // Designed specifically to eliminate static/empty dead space on 21:9, 32:9 ultrawide,
@@ -18,21 +18,21 @@ function hexToRgb(hex) {
 export class AmbientBackdropEngine {
   constructor() {
     this.time = 0;
-    this.enabled = true;
+    this.enabled = false;
     this.smoothEnergy = 0;
 
-    // 4-color smoothly interpolated palette (current & target RGB)
+    // 4-color smoothly interpolated studio accent palette (warm brass/tungsten default)
     this.curRgb = [
-      [56, 189, 248],
-      [129, 140, 248],
-      [244, 114, 182],
-      [45, 212, 191],
+      [221, 160, 80],
+      [148, 114, 76],
+      [186, 134, 84],
+      [110, 146, 152],
     ];
     this.tgtRgb = this.curRgb.map((c) => [...c]);
 
     // Pre-allocated 64 floating chromatic dots across 3 depth layers
     // Layer 0 (0..9):   Soft atmospheric bokeh orbs (large, very subtle)
-    // Layer 1 (10..43): Jewel-like Gemini floating dots (crisp core + soft halo)
+    // Layer 1 (10..43): Jewel-like floating chromatic dots (crisp core + soft halo)
     // Layer 2 (44..63): Fine distant micro-sparks (delicate twinkle)
     this.count = 64;
     this.baseX = new Float32Array(this.count);
@@ -163,7 +163,7 @@ export class AmbientBackdropEngine {
   }
 
   /**
-   * Renders the Gemini-style ambient chromatic constellation onto any 2D canvas context.
+   * Renders the ambient chromatic constellation onto any 2D canvas context.
    */
   render(ctx, w, h, energy = 0, dt = 0.016) {
     const safeDt = Math.min(0.05, Math.max(0.001, dt || 0.016));
@@ -178,18 +178,25 @@ export class AmbientBackdropEngine {
       this.curRgb[c][2] += (this.tgtRgb[c][2] - this.curRgb[c][2]) * lerp;
     }
 
-    // 1. Deep obsidian-velvet vignette base
+    // 1. Warm dimly-lit studio darkroom surface (grounded desk falloff + subtle accent wash)
     const cx = w * 0.5;
-    const cy = h * 0.5;
-    const maxR = Math.hypot(cx, cy);
-    const bg = ctx.createRadialGradient(cx, cy, maxR * 0.08, cx, cy, maxR);
+    const cy = h * 0.44;
+    const maxR = Math.hypot(cx, h * 0.65);
+    const bg = ctx.createRadialGradient(cx, cy, maxR * 0.06, cx, h * 0.52, maxR);
     const c0 = this.curRgb[0];
     const c1 = this.curRgb[1];
-    bg.addColorStop(0, `rgb(${Math.round(7 + c0[0] * 0.035)}, ${Math.round(9 + c0[1] * 0.035)}, ${Math.round(16 + c0[2] * 0.045)})`);
-    bg.addColorStop(0.55, `rgb(${Math.round(4 + c1[0] * 0.018)}, ${Math.round(6 + c1[1] * 0.018)}, ${Math.round(11 + c1[2] * 0.025)})`);
-    bg.addColorStop(1, '#030408');
+    bg.addColorStop(0, `rgb(${Math.round(20 + c0[0] * 0.042)}, ${Math.round(18 + c0[1] * 0.036)}, ${Math.round(16 + c0[2] * 0.030)})`);
+    bg.addColorStop(0.56, `rgb(${Math.round(12 + c1[0] * 0.020)}, ${Math.round(11 + c1[1] * 0.017)}, ${Math.round(10 + c1[2] * 0.015)})`);
+    bg.addColorStop(1, '#060504');
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, w, h);
+
+    // Subtle warm tabletop shadow horizon so hardware decks feel physically seated in the room
+    const floorGrad = ctx.createLinearGradient(0, h * 0.68, 0, h);
+    floorGrad.addColorStop(0, 'rgba(0,0,0,0)');
+    floorGrad.addColorStop(1, 'rgba(0,0,0,0.42)');
+    ctx.fillStyle = floorGrad;
+    ctx.fillRect(0, h * 0.68, w, h * 0.32);
 
     if (!this.enabled) return;
 
@@ -215,7 +222,7 @@ export class AmbientBackdropEngine {
       const lyr = this.layer[i];
 
       if (lyr === 0) {
-        // Layer 0: Ultra-soft atmospheric bokeh orb (Gemini ambient wash)
+        // Layer 0: Ultra-soft atmospheric bokeh orb (ambient wash)
         const rad = this.radius[i] * (0.95 + this.smoothEnergy * 0.20);
         const alpha = (0.048 + this.smoothEnergy * 0.038) * tw;
         const og = ctx.createRadialGradient(px, py, 0, px, py, rad);
@@ -227,7 +234,7 @@ export class AmbientBackdropEngine {
         ctx.arc(px, py, rad, 0, Math.PI * 2);
         ctx.fill();
       } else if (lyr === 1) {
-        // Layer 1: Luminous Gemini chromatic dot with delicate soft halo & jewel specular core
+        // Layer 1: Luminous chromatic dot with delicate soft halo & jewel specular core
         const rad = this.radius[i] * (0.92 + this.smoothEnergy * 0.16);
         const haloR = rad * 4.4;
         const haloAlpha = Math.min(0.44, (0.24 * tw * breath));

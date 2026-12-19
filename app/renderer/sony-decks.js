@@ -2,7 +2,7 @@
 // Zero-allocation, scale-adaptive 60/120fps machined aluminum, figured rosewood,
 // recessed smoked-glass VFD, lathe-turned conic-reflection knobs, and analog VU meters.
 
-import { drawSonyLogo, drawSonyEsBadge, drawHardwareEmblem, getSurfacePattern } from './brand-emblems.js';
+import { drawSonyLogo, drawSonyEsBadge, drawHardwareEmblem, drawBezelDustRim, getSurfacePattern } from './brand-emblems.js';
 import { ambientBackdrop } from './ambient-backdrop.js';
 
 const BANDS_7 = [63, 160, 400, 1000, 2500, 6300, 16000];
@@ -555,9 +555,9 @@ export class SonyDeckRenderer {
         g.setTransform(dpr, 0, 0, dpr, 0, 0);
 
         const wallG = g.createLinearGradient(0, 0, 0, h);
-        wallG.addColorStop(0, '#14171f');
-        wallG.addColorStop(0.58, '#0b0d12');
-        wallG.addColorStop(1, '#050609');
+        wallG.addColorStop(0, '#181511');
+        wallG.addColorStop(0.58, '#0e0c0a');
+        wallG.addColorStop(1, '#060504');
         g.fillStyle = wallG;
         g.fillRect(0, 0, w, h);
 
@@ -566,25 +566,25 @@ export class SonyDeckRenderer {
         for (let x = 0; x < w; x += slatStep) {
           g.fillStyle = 'rgba(0, 0, 0, 0.36)';
           g.fillRect(x, 0, 8, shelfY);
-          g.fillStyle = 'rgba(255, 236, 214, 0.022)';
+          g.fillStyle = 'rgba(255, 224, 186, 0.025)';
           g.fillRect(x + 8, 0, 1.5, shelfY);
         }
 
         const spot = g.createRadialGradient(w * 0.5, 0, 12, w * 0.5, h * 0.22, Math.max(w, h) * 0.62);
-        spot.addColorStop(0, 'rgba(255, 224, 184, 0.14)');
-        spot.addColorStop(0.45, 'rgba(180, 198, 230, 0.05)');
+        spot.addColorStop(0, 'rgba(245, 200, 146, 0.14)');
+        spot.addColorStop(0.45, 'rgba(194, 152, 108, 0.045)');
         spot.addColorStop(1, 'rgba(0, 0, 0, 0)');
         g.fillStyle = spot;
         g.fillRect(0, 0, w, shelfY);
 
         if (shelfY < h) {
           const deskG = g.createLinearGradient(0, shelfY, 0, h);
-          deskG.addColorStop(0, '#171a22');
-          deskG.addColorStop(0.08, '#101218');
-          deskG.addColorStop(1, '#050608');
+          deskG.addColorStop(0, '#1c1713');
+          deskG.addColorStop(0.08, '#120f0c');
+          deskG.addColorStop(1, '#060504');
           g.fillStyle = deskG;
           g.fillRect(0, shelfY, w, h - shelfY);
-          g.fillStyle = 'rgba(255, 240, 220, 0.10)';
+          g.fillStyle = 'rgba(245, 215, 178, 0.11)';
           g.fillRect(0, shelfY, w, 1.2);
         }
 
@@ -836,10 +836,13 @@ export class SonyDeckRenderer {
     ctx.rect(x + 2, y + 2, w - 4, h - 4);
     ctx.clip();
 
-    // Authentic VFD horizontal tungsten cathode filament hairlines
-    ctx.fillStyle = 'rgba(255, 118, 76, 0.026)';
+    // Authentic VFD horizontal tungsten cathode filament hairlines & warm end-post glow
     for (let fy = y + 11; fy < y + h - 6; fy += 14) {
+      ctx.fillStyle = 'rgba(255, 118, 76, 0.042)';
       ctx.fillRect(x + 4, fy, w - 8, 0.8);
+      ctx.fillStyle = 'rgba(255, 132, 72, 0.14)';
+      ctx.fillRect(x + 3, fy - 0.5, 5, 1.8);
+      ctx.fillRect(x + w - 8, fy - 0.5, 5, 1.8);
     }
 
     this._curVfdBorder = borderCol;
@@ -867,12 +870,13 @@ export class SonyDeckRenderer {
     ctx.fillRect(x, y, w, h);
     const dust = getSurfacePattern(ctx, 'glass-dust');
     if (dust) {
-      ctx.globalAlpha = 0.24;
+      ctx.globalAlpha = 0.28;
       ctx.fillStyle = dust;
       ctx.fillRect(x, y, w, h);
       ctx.globalAlpha = 1;
     }
-    ctx.fillStyle = 'rgba(255,255,255,0.042)';
+    drawBezelDustRim(ctx, x, y, w, h, 0.26);
+    ctx.fillStyle = 'rgba(255, 242, 224, 0.048)';
     ctx.fillRect(x + 2, y + h - 2, w - 4, 1.5);
     ctx.restore();
 
@@ -1448,28 +1452,30 @@ export class SonyDeckRenderer {
       ctx.fillText(dbLbls[r], eqX + 18, Math.round(plotY + (r / 4) * plotH) + 3);
     }
 
-    const px0 = eqX + 24;
-    const pw = eqW - 26;
-    const cols = 46;
-    const dw = Math.max(2.5, Math.round(pw / cols - 1.8));
-    const zeroY = Math.round(plotY + plotH * 0.5);
+    if (this.showEqLine !== false) {
+      const px0 = eqX + 24;
+      const pw = eqW - 26;
+      const cols = 46;
+      const dw = Math.max(2.5, Math.round(pw / cols - 1.8));
+      const zeroY = Math.round(plotY + plotH * 0.5);
 
-    for (let c = 0; c < cols; c++) {
-      const db = this._eqGainAtHz(eqGains, VFD_PLOT_HZ[c], data.dbfb, data.dsee);
-      const dotY = plotY + Math.round(((0.5 - db / 26) * plotH) / 3) * 3;
-      const dx = Math.round(px0 + c * (pw / cols));
+      for (let c = 0; c < cols; c++) {
+        const db = this._eqGainAtHz(eqGains, VFD_PLOT_HZ[c], data.dbfb, data.dsee);
+        const dotY = plotY + Math.round(((0.5 - db / 26) * plotH) / 3) * 3;
+        const dx = Math.round(px0 + c * (pw / cols));
 
-      // Subtle vertical stem from 0dB line when EQ boost/cut is active
-      if (Math.abs(dotY - zeroY) > 3) {
-        ctx.fillStyle = color === '#ffa238' ? 'rgba(255,162,56,0.12)' : 'rgba(82,245,223,0.12)';
-        const top = Math.min(dotY, zeroY);
-        ctx.fillRect(dx + 1, top, Math.max(1, dw - 2), Math.abs(dotY - zeroY));
+        // Subtle vertical stem from 0dB line when EQ boost/cut is active
+        if (Math.abs(dotY - zeroY) > 3) {
+          ctx.fillStyle = color === '#ffa238' ? 'rgba(255,162,56,0.12)' : 'rgba(82,245,223,0.12)';
+          const top = Math.min(dotY, zeroY);
+          ctx.fillRect(dx + 1, top, Math.max(1, dw - 2), Math.abs(dotY - zeroY));
+        }
+
+        ctx.fillStyle = color === '#ffa238' ? 'rgba(255,162,56,0.22)' : 'rgba(82,245,223,0.22)';
+        ctx.fillRect(dx - 1, dotY - 2.5, dw + 2, 5);
+        ctx.fillStyle = color;
+        ctx.fillRect(dx, dotY - 1.5, dw, 3);
       }
-
-      ctx.fillStyle = color === '#ffa238' ? 'rgba(255,162,56,0.22)' : 'rgba(82,245,223,0.22)';
-      ctx.fillRect(dx - 1, dotY - 2.5, dw + 2, 5);
-      ctx.fillStyle = color;
-      ctx.fillRect(dx, dotY - 1.5, dw, 3);
     }
   }
 
@@ -3239,85 +3245,87 @@ export class SonyDeckRenderer {
     ctx.lineWidth = 1;
     ctx.stroke();
 
-    // Translucent individual band fills + golden summed mastering EQ curve
-    const bandCols = ['#ef4444', '#facc15', '#22c55e', '#e2e8f0', '#3b82f6'];
+    // Translucent individual band fills + golden summed mastering EQ curve (obeys EQ-Line toggle)
     const bandFreqs = this._curEqFreqs || EQ_CENTER_FREQS;
-    const bandQs = this._curEqQs;
-    for (let b = 0; b < 5; b++) {
-      const g = eqGains[b] || 0;
-      if (Math.abs(g) < 0.1) continue;
-      const qMul = bandQs ? Math.max(0.35, Math.min(6, bandQs[b] || 1.1)) * 1.32 : 1.4;
-      ctx.beginPath();
-      ctx.moveTo(gX, midY);
-      for (let i = 0; i <= 96; i++) {
-        const u = i / 96;
-        const hz = Math.pow(10, minL + u * spanL);
-        const oct = Math.log2(hz / (bandFreqs[b] || EQ_CENTER_FREQS[b]));
-        const bDb = b === 0 ? g / (1 + Math.exp(oct * 2.1))
-          : b === 4 ? g / (1 + Math.exp(-oct * 2.1))
-            : g * Math.exp(-(oct * oct) * qMul);
-        ctx.lineTo(gX + u * gW, Math.max(gY + 4, Math.min(gY + gH - 4, midY - bDb * dbScale)));
-      }
-      ctx.lineTo(gX + gW, midY);
-      ctx.closePath();
-      ctx.fillStyle = `${bandCols[b]}24`;
-      ctx.fill();
-    }
-
-    // Dynamic Soothe Resonance Suppression Curve (Cyan dip across 1.6 kHz – 9.5 kHz)
-    const sootheDepth = data.sootheDepth || 0;
-    const sootheCuts = data.sootheCuts;
-    if (sootheDepth > 0.005 && sootheCuts) {
-      const sCenters = [2200, 4400, 7800];
-      ctx.beginPath();
-      let started = false;
-      for (let i = 0; i <= 96; i++) {
-        const u = i / 96;
-        const hz = Math.pow(10, minL + u * spanL);
-        let cutDb = 0;
-        for (let sb = 0; sb < 3; sb++) {
-          const oct = Math.log2(hz / sCenters[sb]);
-          cutDb += (sootheCuts[sb] || 0) * Math.exp(-(oct * oct) * 4.2);
+    if (this.showEqLine !== false) {
+      const bandCols = ['#ef4444', '#facc15', '#22c55e', '#e2e8f0', '#3b82f6'];
+      const bandQs = this._curEqQs;
+      for (let b = 0; b < 5; b++) {
+        const g = eqGains[b] || 0;
+        if (Math.abs(g) < 0.1) continue;
+        const qMul = bandQs ? Math.max(0.35, Math.min(6, bandQs[b] || 1.1)) * 1.32 : 1.4;
+        ctx.beginPath();
+        ctx.moveTo(gX, midY);
+        for (let i = 0; i <= 96; i++) {
+          const u = i / 96;
+          const hz = Math.pow(10, minL + u * spanL);
+          const oct = Math.log2(hz / (bandFreqs[b] || EQ_CENTER_FREQS[b]));
+          const bDb = b === 0 ? g / (1 + Math.exp(oct * 2.1))
+            : b === 4 ? g / (1 + Math.exp(-oct * 2.1))
+              : g * Math.exp(-(oct * oct) * qMul);
+          ctx.lineTo(gX + u * gW, Math.max(gY + 4, Math.min(gY + gH - 4, midY - bDb * dbScale)));
         }
-        const y = Math.min(gY + gH - 4, midY - cutDb * dbScale);
-        if (!started) { ctx.moveTo(gX + u * gW, y); started = true; }
-        else ctx.lineTo(gX + u * gW, y);
+        ctx.lineTo(gX + gW, midY);
+        ctx.closePath();
+        ctx.fillStyle = `${bandCols[b]}24`;
+        ctx.fill();
       }
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 1.6;
-      ctx.stroke();
-    }
 
-    // Summed bright gold curve
-    ctx.beginPath();
-    for (let i = 0; i <= 120; i++) {
-      const u = i / 120;
-      const hz = Math.pow(10, minL + u * spanL);
-      const db = this._eqGainAtHz(eqGains, hz, data.dbfb, data.dsee);
-      const y = Math.max(gY + 4, Math.min(gY + gH - 4, midY - db * dbScale));
-      if (i === 0) ctx.moveTo(gX + u * gW, y); else ctx.lineTo(gX + u * gW, y);
-    }
-    ctx.strokeStyle = '#fbbf24';
-    ctx.lineWidth = 2.4;
-    ctx.stroke();
-
-    // Interactive numbered color-coded band badges (1..5) along the curve (drag 2D Freq × Gain!)
-    for (let b = 0; b < 5; b++) {
-      const fHz = bandFreqs[b] || EQ_CENTER_FREQS[b];
-      const bx = gX + ((Math.log10(fHz) - minL) / spanL) * gW;
-      const by = Math.max(gY + 10, Math.min(gY + gH - 10, midY - (eqGains[b] || 0) * dbScale));
-      const hitIdx = this._addHit(bx - 11, by - 11, 22, 22, 'eqGraphNode', b);
-      if (hitIdx >= 0 && (this.hoverIdx === hitIdx || this.dragHitIdx === hitIdx)) {
-        ctx.strokeStyle = '#fbbf24';
+      // Dynamic Soothe Resonance Suppression Curve (Cyan dip across 1.6 kHz – 9.5 kHz)
+      const sootheDepth = data.sootheDepth || 0;
+      const sootheCuts = data.sootheCuts;
+      if (sootheDepth > 0.005 && sootheCuts) {
+        const sCenters = [2200, 4400, 7800];
+        ctx.beginPath();
+        let started = false;
+        for (let i = 0; i <= 96; i++) {
+          const u = i / 96;
+          const hz = Math.pow(10, minL + u * spanL);
+          let cutDb = 0;
+          for (let sb = 0; sb < 3; sb++) {
+            const oct = Math.log2(hz / sCenters[sb]);
+            cutDb += (sootheCuts[sb] || 0) * Math.exp(-(oct * oct) * 4.2);
+          }
+          const y = Math.min(gY + gH - 4, midY - cutDb * dbScale);
+          if (!started) { ctx.moveTo(gX + u * gW, y); started = true; }
+          else ctx.lineTo(gX + u * gW, y);
+        }
+        ctx.strokeStyle = '#38bdf8';
         ctx.lineWidth = 1.6;
-        ctx.beginPath(); ctx.arc(bx, by, 10.5, 0, Math.PI * 2); ctx.stroke();
+        ctx.stroke();
       }
-      ctx.fillStyle = bandCols[b];
-      ctx.beginPath(); ctx.arc(bx, by, 7.5, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = b === 1 || b === 3 ? '#090d14' : '#ffffff';
-      ctx.font = `700 8.5px ${FONT_MONO}`;
-      ctx.textAlign = 'center';
-      ctx.fillText(String(b + 1), bx, by + 3);
+
+      // Summed bright gold curve
+      ctx.beginPath();
+      for (let i = 0; i <= 120; i++) {
+        const u = i / 120;
+        const hz = Math.pow(10, minL + u * spanL);
+        const db = this._eqGainAtHz(eqGains, hz, data.dbfb, data.dsee);
+        const y = Math.max(gY + 4, Math.min(gY + gH - 4, midY - db * dbScale));
+        if (i === 0) ctx.moveTo(gX + u * gW, y); else ctx.lineTo(gX + u * gW, y);
+      }
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+
+      // Interactive numbered color-coded band badges (1..5) along the curve (drag 2D Freq × Gain!)
+      for (let b = 0; b < 5; b++) {
+        const fHz = bandFreqs[b] || EQ_CENTER_FREQS[b];
+        const bx = gX + ((Math.log10(fHz) - minL) / spanL) * gW;
+        const by = Math.max(gY + 10, Math.min(gY + gH - 10, midY - (eqGains[b] || 0) * dbScale));
+        const hitIdx = this._addHit(bx - 11, by - 11, 22, 22, 'eqGraphNode', b);
+        if (hitIdx >= 0 && (this.hoverIdx === hitIdx || this.dragHitIdx === hitIdx)) {
+          ctx.strokeStyle = '#fbbf24';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath(); ctx.arc(bx, by, 10.5, 0, Math.PI * 2); ctx.stroke();
+        }
+        ctx.fillStyle = bandCols[b];
+        ctx.beginPath(); ctx.arc(bx, by, 7.5, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = b === 1 || b === 3 ? '#090d14' : '#ffffff';
+        ctx.font = `700 8.5px ${FONT_MONO}`;
+        ctx.textAlign = 'center';
+        ctx.fillText(String(b + 1), bx, by + 3);
+      }
     }
 
     // Frequency labels at bottom of glass

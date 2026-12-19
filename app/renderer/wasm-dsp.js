@@ -1,5 +1,5 @@
-// SONY | Sonora ES — Zero-Allocation Rust WebAssembly SIMD128 Bridge
-// Auto-generated from rust-dsp/src/lib.rs (7567 bytes, opt-level=3, LTO, +simd128).
+// Sonora — Zero-Allocation WebAssembly SIMD128 DSP Kernel
+// Compiled from no_std Rust SIMD128 DSP sources (7567 bytes, opt-level=3, LTO, +simd128).
 // Instantiates synchronously in-memory for Electron, HTTP, AudioWorklet, and offline single-file HTML;
 // falls back cleanly to optimized JS if WebAssembly SIMD128 is unsupported.
 

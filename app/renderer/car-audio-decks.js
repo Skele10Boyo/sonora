@@ -1,4 +1,4 @@
-import { drawSonyLogo, drawHardwareEmblem, getSurfacePattern } from './brand-emblems.js';
+import { drawSonyLogo, drawSonyEsBadge, drawHardwareEmblem, getSurfacePattern } from './brand-emblems.js';
 import { ambientBackdrop } from './ambient-backdrop.js';
 // Sonora — Photorealistic Automotive Car Audio & Head-Unit EQ Suite
 // 18 interactive 1:1 vehicle graphic EQs, OEL/PICT video decks & vacuum tube head units.
@@ -727,7 +727,7 @@ export class CarAudioDeckRenderer {
     }
   }
 
-  /* ---------------- Night Dashboard Stage Backdrop (Ultrawide Gemini Orbs + Localized DIN Shadow) ---------------- */
+  /* ---------------- Night Dashboard Stage Backdrop (Ultrawide Ambient Orbs + Localized DIN Shadow) ---------------- */
   _beginCarStage(ctx, w, h, refW = 1100, refH = 350, style = 'dash') {
     const mats = this._ensureMaterials(ctx);
     const availW = Math.max(240, w - 34);
@@ -2357,16 +2357,18 @@ export class CarAudioDeckRenderer {
       ctx.stroke();
     }
 
-    // Smooth spline through the 14 EQ points
-    ctx.beginPath();
-    for (let i = 0; i < 14; i++) {
-      const fx = eqX + (i + 0.5) * colW;
-      const fy = midY - (this._es14Gains[i] / 12) * (eqH * 0.5);
-      if (i === 0) ctx.moveTo(fx, fy); else ctx.lineTo(fx, fy);
+    // Smooth spline through the 14 EQ points (obeys EQ-Line toggle)
+    if (this.showEqLine !== false) {
+      ctx.beginPath();
+      for (let i = 0; i < 14; i++) {
+        const fx = eqX + (i + 0.5) * colW;
+        const fy = midY - (this._es14Gains[i] / 12) * (eqH * 0.5);
+        if (i === 0) ctx.moveTo(fx, fy); else ctx.lineTo(fx, fy);
+      }
+      ctx.strokeStyle = 'rgba(244, 202, 70, 0.38)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
     }
-    ctx.strokeStyle = 'rgba(244, 202, 70, 0.38)';
-    ctx.lineWidth = 2;
-    ctx.stroke();
 
     // 14 Columns: Horizontal hairline step dashes + Interactive Luminous Yellow Pills
     for (let i = 0; i < 14; i++) {
@@ -2435,15 +2437,13 @@ export class CarAudioDeckRenderer {
     ctx.fillStyle = '#cbd5e1'; ctx.textAlign = 'center';
     drawSonyLogo(ctx, rx + rw * 0.5, chinY + 7, 11, { finish: 'chrome', align: 'center' });
 
-    // Gold Mobile ES Hi-Res Emblem in bottom right corner
-    const esX = rx + rw - 66, esY = chinY - 12;
-    ctx.fillStyle = '#facc15';
-    ctx.beginPath(); ctx.roundRect(esX, esY, 28, 28, 3); ctx.fill();
-    ctx.fillStyle = '#090b0f';
-    ctx.font = `700 6px ${CAR_FONT_UI}`;
-    ctx.fillText('Mobile', esX + 14, esY + 10);
-    ctx.font = `900 12px ${CAR_FONT_UI}`;
-    ctx.fillText('ES', esX + 14, esY + 23);
+    // Gold Mobile ES Hi-Res Die-Cast Emblem in bottom right corner
+    const esX = rx + rw - 72, esY = chinY - 7;
+    ctx.fillStyle = 'rgba(232, 206, 134, 0.88)';
+    ctx.font = `700 6.5px ${CAR_FONT_UI}`;
+    ctx.textAlign = 'center';
+    ctx.fillText('MOBILE', esX + 18, esY - 3);
+    drawSonyEsBadge(ctx, esX, esY, 17, { finish: 'gold' });
 
     this._endCarStage(ctx);
   }
