@@ -468,39 +468,131 @@ export class ArchitecturalLightSuite {
         ctx.fill();
       }
     } else if (mode === 'lit8-infinity') {
-      // Yayoi Kusama Infinite Mirror Chamber with Obsidian Floor Reflections & Hanging Glass Light Orbs
-      ctx.fillStyle = '#030308';
+      // Yayoi Kusama Infinite Mirror Chamber — 1-Point Perspective Lattice, Glass Orbs & Wet Obsidian Reflections
+      const horizonY = h * 0.56;
+      const vpX = cx + Math.sin(t * 0.22) * (w * 0.02);
+      const vpY = horizonY * 0.92;
+
+      const bg = ctx.createLinearGradient(0, 0, 0, h);
+      bg.addColorStop(0, '#04040c');
+      bg.addColorStop(0.50, '#0b091a');
+      bg.addColorStop(0.56, '#151029');
+      bg.addColorStop(1, '#020206');
+      ctx.fillStyle = bg;
       ctx.fillRect(0, 0, w, h);
-      for (let d = 18; d >= 1; d--) {
-        const u = d / 18;
-        const sc = 0.08 + u * 0.88;
-        const rw = w * sc, rh = h * sc;
-        const rx = (w - rw) * 0.5 + Math.sin(t * 0.6 + d * 0.22) * (10 * this.energy);
-        const ry = (h - rh) * 0.5;
-        const b = this.bands[(d * 2) % 40];
-        const col = d % 2 === 0 ? `rgba(168, 85, 247, ${(0.18 + b * 0.65).toFixed(3)})` : `rgba(56, 189, 248, ${(0.18 + b * 0.65).toFixed(3)})`;
-        ctx.strokeStyle = col;
-        ctx.lineWidth = 1.4 + u * 2.4 + b * 2.5;
+
+      // Receding perspective corner seams & mirror panel lines converging at vanishing point
+      ctx.strokeStyle = 'rgba(139, 92, 246, 0.14)';
+      ctx.lineWidth = 1;
+      for (const [ox, oy] of [[0, 0], [w, 0], [0, h], [w, h], [w * 0.25, 0], [w * 0.75, 0], [w * 0.25, h], [w * 0.75, h]]) {
+        ctx.beginPath(); ctx.moveTo(vpX, vpY); ctx.lineTo(ox, oy); ctx.stroke();
+      }
+      for (let d = 1; d <= 10; d++) {
+        const u = Math.pow(d / 10, 1.75);
+        const rw = w * (0.06 + u * 0.98);
+        const rh = h * (0.06 + u * 0.96);
+        const rx = vpX - rw * 0.5;
+        const ry = vpY - rh * 0.52;
+        ctx.strokeStyle = `rgba(125, 211, 252, ${(0.04 + (1 - u) * 0.10 + this.bass * 0.05).toFixed(3)})`;
+        ctx.lineWidth = 0.8 + u * 0.8;
         ctx.strokeRect(rx, ry, rw, rh);
       }
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      for (let i = 0; i < 48; i++) {
-        const px = this.sparks[i * 3] * w;
-        const py = this.sparks[i * 3 + 1] * h;
-        const b = this.bands[i % 40];
-        const rad = 6 + (i % 4) * 3 + b * 14;
-        const col = i % 3 === 0 ? '56, 189, 248' : i % 3 === 1 ? '232, 121, 249' : '251, 191, 36';
-        const g = ctx.createRadialGradient(px, py, 1, px, py, rad);
-        g.addColorStop(0, '#ffffff');
-        g.addColorStop(0.28, `rgba(${col}, 0.85)`);
-        g.addColorStop(1, `rgba(${col}, 0)`);
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.arc(px, py, rad, 0, Math.PI * 2);
-        ctx.fill();
+
+      // Faint dark horizon mirror line
+      ctx.strokeStyle = `rgba(216, 180, 254, ${(0.18 + this.energy * 0.18).toFixed(3)})`;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.moveTo(0, horizonY); ctx.lineTo(w, horizonY); ctx.stroke();
+
+      // 3D lattice of suspended glowing glass light orbs projected via f / Z
+      const f = Math.min(w, h) * 0.82;
+      const orbList = [];
+      const xCount = 7;
+      const zLayers = 10;
+      for (let iz = 0; iz < zLayers; iz++) {
+        const baseZ = 1.35 + ((iz + (t * 0.16) % 1) / zLayers) * 12.2;
+        for (let ix = 0; ix < xCount; ix++) {
+          const lane = ix - (xCount - 1) * 0.5;
+          const hash = ((iz * 37 + ix * 91) % 100) / 100;
+          const X = lane * 0.98 + (hash - 0.5) * 0.34;
+          const Y = 0.28 + ((ix * 19 + iz * 43) % 100) / 100 * 2.05 + Math.sin(t * 1.1 + ix + iz) * 0.08;
+          const b = this.bands[(ix * 5 + iz * 3) % 40];
+          const col = (ix + iz) % 3 === 0 ? '56, 189, 248' : (ix + iz) % 3 === 1 ? '232, 121, 249' : '251, 191, 36';
+          orbList.push({ X, Y, Z: baseZ, b, col });
+        }
       }
-      ctx.restore();
+      orbList.sort((a, b) => b.Z - a.Z);
+
+      for (let i = 0; i < orbList.length; i++) {
+        const o = orbList[i];
+        const sc = f / o.Z;
+        const sx = vpX + o.X * sc * 0.58;
+        const sy = horizonY - o.Y * sc * 0.42;
+        if (sx < -60 || sx > w + 60 || sy < -60 || sy > horizonY + 10) continue;
+        const r = Math.max(1.8, (0.085 + o.b * 0.042) * sc);
+        const depthA = Math.min(1, 1.35 / Math.pow(o.Z * 0.38 + 0.5, 1.1));
+
+        // Vertical hairline suspension wire from ceiling
+        ctx.strokeStyle = `rgba(226, 232, 240, ${(0.08 * depthA).toFixed(3)})`;
+        ctx.lineWidth = Math.max(0.5, Math.min(1.2, r * 0.08));
+        ctx.beginPath(); ctx.moveTo(sx, 0); ctx.lineTo(sx, sy - r * 0.9); ctx.stroke();
+
+        // Mirrored wet obsidian floor reflection below horizonY
+        const refY = horizonY + (horizonY - sy) * 0.88;
+        if (refY < h + 80) {
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          const refR = r * 2.2;
+          const rg = ctx.createRadialGradient(sx, refY, 0.5, sx, refY, refR);
+          rg.addColorStop(0, `rgba(${o.col}, ${(0.28 * depthA + o.b * 0.16).toFixed(3)})`);
+          rg.addColorStop(1, `rgba(${o.col}, 0)`);
+          ctx.fillStyle = rg;
+          ctx.beginPath(); ctx.ellipse(sx, refY, refR * 0.85, refR * 1.25, 0, 0, Math.PI * 2); ctx.fill();
+          ctx.restore();
+        }
+
+        // Overhead glass orb bloom halo
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const haloR = r * (2.6 + o.b * 1.1);
+        const hg = ctx.createRadialGradient(sx, sy, r * 0.1, sx, sy, haloR);
+        hg.addColorStop(0, `rgba(255, 255, 255, ${(0.92 * depthA).toFixed(3)})`);
+        hg.addColorStop(0.24, `rgba(${o.col}, ${(0.78 * depthA).toFixed(3)})`);
+        hg.addColorStop(1, `rgba(${o.col}, 0)`);
+        ctx.fillStyle = hg;
+        ctx.beginPath(); ctx.arc(sx, sy, haloR, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+
+        // Solid glass sphere + specular rim highlight
+        ctx.fillStyle = `rgba(${o.col}, ${(0.88 * depthA).toFixed(3)})`;
+        ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = `rgba(255, 255, 255, ${(0.90 * depthA).toFixed(3)})`;
+        ctx.beginPath(); ctx.arc(sx - r * 0.28, sy - r * 0.30, Math.max(0.8, r * 0.34), 0, Math.PI * 2); ctx.fill();
+      }
+
+      // Cantilevered dark matte-black viewer walkway plinth jutting from bottom-center
+      const wkTopY = h * 0.76;
+      const wkBotW = w * 0.26;
+      const wkTopW = w * 0.09;
+      const wkG = ctx.createLinearGradient(0, wkTopY, 0, h);
+      wkG.addColorStop(0, '#0a0a12');
+      wkG.addColorStop(0.35, '#06060b');
+      wkG.addColorStop(1, '#020205');
+      ctx.fillStyle = wkG;
+      ctx.beginPath();
+      ctx.moveTo(cx - wkTopW * 0.5, wkTopY);
+      ctx.lineTo(cx + wkTopW * 0.5, wkTopY);
+      ctx.lineTo(cx + wkBotW * 0.5, h);
+      ctx.lineTo(cx - wkBotW * 0.5, h);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(216, 180, 254, 0.30)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(cx - wkBotW * 0.5, h);
+      ctx.lineTo(cx - wkTopW * 0.5, wkTopY);
+      ctx.lineTo(cx + wkTopW * 0.5, wkTopY);
+      ctx.lineTo(cx + wkBotW * 0.5, h);
+      ctx.stroke();
     } else if (mode === 'lit8-neontubes') {
       // Dan Flavin Gallery Installation — Matte Architectural Wall, Anodized Tube Ballasts & Polished Floor Reflections
       const wallY = h * 0.80;
@@ -745,106 +837,264 @@ export class ArchitecturalLightSuite {
         ctx.fillRect(ex - 3, ey - 4 - b * 26, 6, 4 + b * 26);
       }
     } else if (mode === 'lit8-chandelier') {
-      // Grand Baroque Crystal Chandelier — Gilded Brass Canopy, Bead Chains & Faceted Prismatic Crystal Drops
-      const bg = ctx.createRadialGradient(cx, h * 0.22, 12, cx, h * 0.45, Math.max(w, h) * 0.72);
-      bg.addColorStop(0, '#1e160d');
-      bg.addColorStop(0.5, '#0c0907');
+      // Grand 3D Multi-Tiered Baroque Swarovski Chandelier with Gilt-Bronze Rings, Candle Arms & Wall Prism Flecks
+      const bg = ctx.createRadialGradient(cx, h * 0.30, 16, cx, h * 0.48, Math.max(w, h) * 0.74);
+      bg.addColorStop(0, '#2a1d10');
+      bg.addColorStop(0.45, '#110c08');
       bg.addColorStop(1, '#040304');
       ctx.fillStyle = bg;
       ctx.fillRect(0, 0, w, h);
 
-      // Ornate gilded-brass ceiling canopy ring
-      const canopyG = ctx.createLinearGradient(w * 0.08, 0, w * 0.92, 0);
-      canopyG.addColorStop(0, '#5a3d14');
-      canopyG.addColorStop(0.5, '#f5d27a');
-      canopyG.addColorStop(1, '#5a3d14');
-      ctx.fillStyle = canopyG;
-      ctx.fillRect(w * 0.08, 0, w * 0.84, 14);
-
-      const cols = 36;
-      for (let i = 0; i < cols; i++) {
-        const u = i / (cols - 1);
-        const px = w * 0.09 + u * w * 0.82;
-        const b = this.bands[i];
-        const arch = Math.sin(u * Math.PI);
-        const len = h * (0.20 + arch * 0.34 + b * 0.26);
-
-        // Beaded crystal suspension chain
-        ctx.strokeStyle = 'rgba(255, 248, 230, 0.24)';
-        ctx.lineWidth = 1;
-        ctx.beginPath(); ctx.moveTo(px, 14); ctx.lineTo(px, len); ctx.stroke();
-        ctx.fillStyle = 'rgba(255, 250, 238, 0.45)';
-        for (let y = 26; y < len - 14; y += 16) {
-          ctx.beginPath(); ctx.arc(px, y, 1.5, 0, Math.PI * 2); ctx.fill();
-        }
-
-        // Warm refraction halo + faceted teardrop Swarovski prism
-        const dropW = 5 + b * 5.5;
-        const dropH = 12 + b * 12;
-        const tint = i % 3 === 0 ? '253, 224, 138' : i % 3 === 1 ? '186, 230, 253' : '251, 207, 232';
-        const hg = ctx.createRadialGradient(px, len, 1, px, len, dropH * 2.2);
-        hg.addColorStop(0, `rgba(${tint}, ${(0.45 + b * 0.5).toFixed(3)})`);
-        hg.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = hg;
-        ctx.beginPath(); ctx.arc(px, len, dropH * 2.2, 0, Math.PI * 2); ctx.fill();
-
-        // Faceted diamond crystal with left/right specular planes
-        ctx.fillStyle = `rgba(${tint}, 0.86)`;
-        ctx.beginPath();
-        ctx.moveTo(px, len - dropH * 0.7);
-        ctx.lineTo(px + dropW, len);
-        ctx.lineTo(px, len + dropH);
-        ctx.lineTo(px - dropW, len);
-        ctx.closePath();
-        ctx.fill();
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
-        ctx.beginPath();
-        ctx.moveTo(px, len - dropH * 0.7);
-        ctx.lineTo(px + dropW * 0.45, len);
-        ctx.lineTo(px, len + dropH * 0.4);
-        ctx.closePath();
-        ctx.fill();
-      }
-    } else {
-      // lit8-anamorphic — Cinema Anamorphic Optical Flare Bench & Hexagonal Aperture Bokeh
-      ctx.fillStyle = '#03050a';
-      ctx.fillRect(0, 0, w, h);
+      // Drifting rainbow prismatic caustic flecks cast on dark surrounding walls
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
-      for (let i = 0; i < 16; i++) {
+      for (let i = 0; i < 32; i++) {
+        const px = this.sparks[i * 3] * w + Math.sin(t * 0.35 + i) * 20;
+        const py = this.sparks[i * 3 + 1] * h + Math.cos(t * 0.28 + i) * 14;
+        const b = this.bands[i % 40];
+        const col = i % 3 === 0 ? '253, 224, 138' : i % 3 === 1 ? '186, 230, 253' : '244, 114, 182';
+        ctx.fillStyle = `rgba(${col}, ${(0.08 + b * 0.22).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.ellipse(px, py, 3 + b * 7, 1.8 + b * 4, i * 0.7 + t * 0.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+
+      // Palace ceiling rosette medallion & heavy gilt-bronze suspension chain
+      const rosRx = Math.min(w * 0.14, 120);
+      const rosG = ctx.createRadialGradient(cx, 0, 4, cx, 0, rosRx);
+      rosG.addColorStop(0, '#f5d27a');
+      rosG.addColorStop(0.55, '#85581b');
+      rosG.addColorStop(1, '#261808');
+      ctx.fillStyle = rosG;
+      ctx.beginPath(); ctx.ellipse(cx, 4, rosRx, 18, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#d4af37';
+      ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.moveTo(cx, 12); ctx.lineTo(cx, h * 0.14); ctx.stroke();
+
+      // 4 concentric 3D foreshortened Baroque crystal tiers
+      const maxR = Math.min(w * 0.35, h * 0.44);
+      const tiers = [
+        { y: h * 0.16, rx: maxR * 0.32, ry: maxR * 0.10, n: 10, candles: false },
+        { y: h * 0.33, rx: maxR * 0.96, ry: maxR * 0.24, n: 16, candles: true },
+        { y: h * 0.52, rx: maxR * 0.66, ry: maxR * 0.18, n: 12, candles: true },
+        { y: h * 0.69, rx: maxR * 0.34, ry: maxR * 0.11, n: 8,  candles: false },
+      ];
+
+      const drawHalfRing = (tier, frontHalf) => {
+        const startA = frontHalf ? 0 : Math.PI;
+        const endA = frontHalf ? Math.PI : Math.PI * 2;
+        const bTier = this.bands[Math.floor((tier.y / h) * 32) % 40];
+
+        // Gilt-bronze hoop arc
+        ctx.strokeStyle = frontHalf ? '#f5d27a' : '#78511b';
+        ctx.lineWidth = frontHalf ? 4.2 : 2.6;
+        ctx.beginPath();
+        ctx.ellipse(cx, tier.y, tier.rx, tier.ry, 0, startA, endA);
+        ctx.stroke();
+
+        // Draped parabolic crystal bead festoons & hanging Swarovski teardrops
+        const steps = tier.n;
+        for (let i = 0; i < steps; i++) {
+          const a0 = (i / steps) * Math.PI * 2 + t * 0.10;
+          const a1 = ((i + 1) / steps) * Math.PI * 2 + t * 0.10;
+          const isFront = Math.sin(a0) >= 0;
+          if (isFront !== frontHalf) continue;
+          const x0 = cx + Math.cos(a0) * tier.rx;
+          const y0 = tier.y + Math.sin(a0) * tier.ry;
+          const x1 = cx + Math.cos(a1) * tier.rx;
+          const y1 = tier.y + Math.sin(a1) * tier.ry;
+          const mx = (x0 + x1) * 0.5;
+          const my = (y0 + y1) * 0.5 + 18 + bTier * 14;
+          const b = this.bands[(i * 2 + Math.round(tier.y)) % 40];
+
+          // Bead swag
+          ctx.strokeStyle = frontHalf ? 'rgba(255, 250, 232, 0.55)' : 'rgba(255, 240, 200, 0.22)';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath(); ctx.moveTo(x0, y0); ctx.quadraticCurveTo(mx, my, x1, y1); ctx.stroke();
+
+          // Faceted teardrop prism drop
+          const dropLen = 14 + b * 22;
+          const dropY = y0 + dropLen;
+          ctx.strokeStyle = 'rgba(255, 248, 224, 0.35)';
+          ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x0, dropY); ctx.stroke();
+          const tint = i % 3 === 0 ? '253, 224, 138' : i % 3 === 1 ? '186, 230, 253' : '251, 207, 232';
+          ctx.fillStyle = `rgba(${tint}, ${(frontHalf ? 0.90 : 0.45).toFixed(2)})`;
+          ctx.beginPath();
+          ctx.moveTo(x0, dropY - 6); ctx.lineTo(x0 + 4 + b * 2.5, dropY);
+          ctx.lineTo(x0, dropY + 9 + b * 4); ctx.lineTo(x0 - 4 - b * 2.5, dropY);
+          ctx.closePath();
+          ctx.fill();
+
+          // Curved brass S-scroll candle-arm sconces with flickering warm flame bulbs
+          if (tier.candles) {
+            const armX = cx + Math.cos(a0) * (tier.rx * 1.14);
+            const armY = tier.y + Math.sin(a0) * (tier.ry * 1.14) - 18;
+            ctx.strokeStyle = frontHalf ? '#eab308' : '#714c17';
+            ctx.lineWidth = 1.8;
+            ctx.beginPath();
+            ctx.moveTo(x0, y0);
+            ctx.quadraticCurveTo((x0 + armX) * 0.5, y0 + 12, armX, armY);
+            ctx.stroke();
+
+            ctx.fillStyle = '#fef3c7';
+            ctx.fillRect(armX - 2, armY - 12, 4, 12);
+            const flick = 0.8 + Math.sin(t * 9 + i * 2.3) * 0.16;
+            ctx.save();
+            ctx.globalCompositeOperation = 'lighter';
+            const fg = ctx.createRadialGradient(armX, armY - 15, 0.5, armX, armY - 15, (18 + b * 22) * flick);
+            fg.addColorStop(0, '#ffffff');
+            fg.addColorStop(0.25, 'rgba(253, 224, 138, 0.78)');
+            fg.addColorStop(1, 'rgba(245, 158, 11, 0)');
+            ctx.fillStyle = fg;
+            ctx.beginPath(); ctx.arc(armX, armY - 15, (18 + b * 22) * flick, 0, Math.PI * 2); ctx.fill();
+            ctx.restore();
+          }
+        }
+      };
+
+      // Central crystal baluster column + hanging bottom finial sphere
+      ctx.strokeStyle = 'rgba(253, 224, 138, 0.42)';
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(cx, h * 0.14); ctx.lineTo(cx, h * 0.78); ctx.stroke();
+
+      for (const tier of tiers) drawHalfRing(tier, false);
+      // Suspension chains sloping between upper crown and main tiers
+      ctx.strokeStyle = 'rgba(253, 230, 138, 0.34)';
+      ctx.lineWidth = 1.2;
+      for (let s = 0; s < 8; s++) {
+        const a = (s / 8) * Math.PI * 2 + t * 0.10;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(a) * tiers[0].rx, tiers[0].y + Math.sin(a) * tiers[0].ry);
+        ctx.lineTo(cx + Math.cos(a) * tiers[1].rx, tiers[1].y + Math.sin(a) * tiers[1].ry);
+        ctx.stroke();
+      }
+      for (const tier of tiers) drawHalfRing(tier, true);
+
+      // Final faceted bottom crystal orb
+      const finR = 16 + this.bass * 9;
+      const finG = ctx.createRadialGradient(cx - 4, h * 0.80 - 4, 1, cx, h * 0.80, finR * 2.2);
+      finG.addColorStop(0, '#ffffff');
+      finG.addColorStop(0.35, 'rgba(253, 224, 138, 0.85)');
+      finG.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = finG;
+      ctx.beginPath(); ctx.arc(cx, h * 0.80, finR * 2.2, 0, Math.PI * 2); ctx.fill();
+    } else {
+      // lit8-anamorphic — Cinema Anamorphic Prime Optical Bench with 7-Blade Iris & 2.39:1 Streak Flares
+      const bg = ctx.createRadialGradient(cx, cy, 10, cx, cy, Math.max(w, h) * 0.72);
+      bg.addColorStop(0, '#0a1220');
+      bg.addColorStop(0.55, '#03060d');
+      bg.addColorStop(1, '#010205');
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, w, h);
+
+      // Front-facing machined matte-anodized cinema anamorphic prime lens barrel
+      const lensR = Math.min(w, h) * 0.25;
+      const barrelG = ctx.createRadialGradient(cx - lensR * 0.25, cy - lensR * 0.25, lensR * 0.2, cx, cy, lensR * 1.15);
+      barrelG.addColorStop(0, '#2b3342');
+      barrelG.addColorStop(0.55, '#11161f');
+      barrelG.addColorStop(1, '#05070b');
+      ctx.fillStyle = barrelG;
+      ctx.beginPath(); ctx.arc(cx, cy, lensR * 1.06, 0, Math.PI * 2); ctx.fill();
+
+      // Knurled focus/iris gear ring teeth
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
+      ctx.lineWidth = 2.0;
+      for (let g = 0; g < 60; g++) {
+        const a = (g / 60) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(a) * lensR * 1.01, cy + Math.sin(a) * lensR * 1.01);
+        ctx.lineTo(cx + Math.cos(a) * lensR * 1.06, cy + Math.sin(a) * lensR * 1.06);
+        ctx.stroke();
+      }
+      // Subtle engraved lens markings
+      ctx.fillStyle = 'rgba(226, 232, 240, 0.56)';
+      ctx.font = `700 ${Math.max(8, Math.round(lensR * 0.085))}px monospace`;
+      ctx.textAlign = 'center';
+      ctx.fillText('50mm T1.5 · 2X ANAMORPHIC', cx, cy - lensR * 0.87);
+
+      // Recessed cylindrical front anamorphic squeeze glass element with multi-coat sheen
+      const glassR = lensR * 0.78;
+      const gElem = ctx.createRadialGradient(cx - glassR * 0.25, cy - glassR * 0.22, 4, cx, cy, glassR);
+      gElem.addColorStop(0, '#0ea5e955');
+      gElem.addColorStop(0.45, '#1e1b4b');
+      gElem.addColorStop(0.82, '#0b192c');
+      gElem.addColorStop(1, '#020408');
+      ctx.fillStyle = gElem;
+      ctx.beginPath(); ctx.arc(cx, cy, glassR, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.42)';
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+
+      // Audio-reactive 7-blade mechanical cinema iris
+      const irisR = glassR * (0.42 + this.bass * 0.28);
+      ctx.save();
+      ctx.beginPath(); ctx.arc(cx, cy, glassR * 0.96, 0, Math.PI * 2); ctx.clip();
+      ctx.fillStyle = 'rgba(5, 8, 14, 0.88)';
+      ctx.beginPath();
+      ctx.arc(cx, cy, glassR, 0, Math.PI * 2);
+      for (let k = 0; k < 7; k++) {
+        const a = (k / 7) * Math.PI * 2 + t * 0.12;
+        const px = cx + Math.cos(a) * irisR;
+        const py = cy + Math.sin(a) * irisR;
+        if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill('evenodd');
+      ctx.restore();
+
+      // Curved cyan/magenta multi-coating glass arcs
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath(); ctx.arc(cx, cy, glassR * 0.72, -2.6, -1.7); ctx.stroke();
+      ctx.strokeStyle = 'rgba(232, 121, 249, 0.35)';
+      ctx.beginPath(); ctx.arc(cx, cy, glassR * 0.76, 0.45, 1.35); ctx.stroke();
+
+      // Additive 2.39:1 horizontal anamorphic flares, vertical oval 2x-squeeze bokeh & AR ghost rings
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < 14; i++) {
         const b = this.bands[i * 2];
-        const py = h * 0.12 + (i / 15) * h * 0.76;
-        const sw = w * (0.28 + b * 0.72);
+        const py = h * 0.12 + (i / 13) * h * 0.76;
+        const sw = w * (0.28 + b * 0.74);
         const g = ctx.createLinearGradient(cx - sw * 0.5, py, cx + sw * 0.5, py);
         const rgb = i % 3 === 0 ? '251, 191, 36' : '56, 189, 248';
         g.addColorStop(0, `rgba(${rgb}, 0)`);
-        g.addColorStop(0.5, `rgba(${rgb}, ${(0.28 + b * 0.58).toFixed(3)})`);
+        g.addColorStop(0.5, `rgba(${rgb}, ${(0.26 + b * 0.56).toFixed(3)})`);
         g.addColorStop(1, `rgba(${rgb}, 0)`);
         ctx.fillStyle = g;
-        ctx.fillRect(cx - sw * 0.5, py - (1.2 + b * 3.8), sw, 2.4 + b * 7.6);
+        ctx.fillRect(cx - sw * 0.5, py - (1.0 + b * 3.2), sw, 2.0 + b * 6.4);
       }
-      // Hexagonal cinema iris ghost rings
+
+      // Vertical oval 2x-squeezed anamorphic bokeh discs
       for (let hIdx = 0; hIdx < 6; hIdx++) {
-        const hx = cx + (hIdx - 2.5) * w * 0.11 + Math.sin(t * 0.6 + hIdx) * 18;
-        const hy = cy + Math.cos(t * 0.5 + hIdx) * 14;
-        const hr = 18 + (hIdx % 3) * 14 + this.mid * 16;
-        ctx.strokeStyle = hIdx % 2 === 0 ? 'rgba(56, 189, 248, 0.28)' : 'rgba(251, 191, 36, 0.25)';
+        const hx = cx + (hIdx - 2.5) * w * 0.12 + Math.sin(t * 0.55 + hIdx) * 18;
+        const hy = cy + Math.cos(t * 0.45 + hIdx) * 14;
+        const hr = 11 + (hIdx % 3) * 8 + this.mid * 10;
+        ctx.strokeStyle = hIdx % 2 === 0 ? 'rgba(56, 189, 248, 0.34)' : 'rgba(232, 121, 249, 0.28)';
         ctx.lineWidth = 1.6;
         ctx.beginPath();
-        for (let k = 0; k < 6; k++) {
-          const a = (k / 6) * Math.PI * 2;
-          const x = hx + Math.cos(a) * hr, y = hy + Math.sin(a) * hr;
-          if (k === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-        }
-        ctx.closePath();
+        ctx.ellipse(hx, hy, hr, hr * 2.1, 0, 0, Math.PI * 2);
         ctx.stroke();
       }
-      const core = ctx.createRadialGradient(cx, cy, 2, cx, cy, 34 + this.bass * 45);
+
+      // Central incandescent streak core
+      const mainSw = w * (0.72 + this.bass * 0.28);
+      const mg = ctx.createLinearGradient(cx - mainSw * 0.5, cy, cx + mainSw * 0.5, cy);
+      mg.addColorStop(0, 'rgba(56, 189, 248, 0)');
+      mg.addColorStop(0.42, `rgba(56, 189, 248, ${(0.35 + this.bass * 0.45).toFixed(3)})`);
+      mg.addColorStop(0.5, `rgba(255, 255, 255, ${(0.75 + this.bass * 0.25).toFixed(3)})`);
+      mg.addColorStop(0.58, `rgba(56, 189, 248, ${(0.35 + this.bass * 0.45).toFixed(3)})`);
+      mg.addColorStop(1, 'rgba(56, 189, 248, 0)');
+      ctx.fillStyle = mg;
+      ctx.fillRect(cx - mainSw * 0.5, cy - (2 + this.bass * 4), mainSw, 4 + this.bass * 8);
+
+      const core = ctx.createRadialGradient(cx, cy, 2, cx, cy, 28 + this.bass * 38);
       core.addColorStop(0, '#ffffff');
-      core.addColorStop(0.3, 'rgba(186, 230, 253, 0.7)');
+      core.addColorStop(0.32, 'rgba(186, 230, 253, 0.72)');
       core.addColorStop(1, 'rgba(56, 189, 248, 0)');
       ctx.fillStyle = core;
-      ctx.beginPath(); ctx.arc(cx, cy, 34 + this.bass * 45, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(cx, cy, 28 + this.bass * 38, 0, Math.PI * 2); ctx.fill();
       ctx.restore();
     }
   }

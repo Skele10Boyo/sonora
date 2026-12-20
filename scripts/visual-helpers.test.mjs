@@ -12,10 +12,6 @@ import {
   getThumbnailWarmupPolicy,
   buildShowcaseAudioFrame,
 } from '../app/renderer/thumb-policy.js';
-import {
-  SCENE_PLATE_FILES,
-  hasScenePlateKey,
-} from '../app/renderer/scene-plates.js';
 
 test('thumbnail dimensions maintain exact 16:9 aspect ratios without vertical clipping', () => {
   assert.equal(THUMB_CANVAS_W * 9, THUMB_CANVAS_H * 16);
@@ -76,29 +72,12 @@ test('buildShowcaseAudioFrame emits finite, non-silent, stereo-varied telemetry'
   assert.ok(f0.specSmooth[bin440] > 0.5, 'A4 harmonic bin should be energized for chromatic/tonnetz views');
 });
 
-test('high-resolution scene plate registry maps all flagship worlds to real high-res files', () => {
-  const expectedKeys = [
-    'solardome',
-    'treehouse',
-    'mansion',
-    'hokusai3d',
-    'ukiyo-great-wave',
-    'prism',
-    'ryokan',
-    'dyson3d',
-    'qcos-dyson',
-    'organhall3d',
-    'icecavern3d',
-    'stealthhangar3d',
-  ];
-  const platesDir = path.resolve(import.meta.dirname, '../app/renderer/plates');
-  for (const key of expectedKeys) {
-    assert.equal(hasScenePlateKey(key), true, `expected scene plate key "${key}"`);
-    const filename = SCENE_PLATE_FILES[key];
-    const fullPath = path.join(platesDir, filename);
-    assert.ok(fs.existsSync(fullPath), `expected plate file on disk: ${fullPath}`);
-    const stat = fs.statSync(fullPath);
-    assert.ok(stat.size > 100_000, `plate "${filename}" should be high-resolution (>100KB), got ${stat.size}`);
+test('all flagship worlds run purely procedurally without static image plate files', () => {
+  const rendererDir = path.resolve(import.meta.dirname, '../app/renderer');
+  const platesDir = path.join(rendererDir, 'plates');
+  assert.equal(fs.existsSync(path.join(rendererDir, 'scene-plates.js')), false);
+  if (fs.existsSync(platesDir)) {
+    const imgs = fs.readdirSync(platesDir).filter((f) => /\.(jpg|jpeg|png|webp)$/i.test(f));
+    assert.deepEqual(imgs, []);
   }
-  assert.equal(hasScenePlateKey('nonexistent-preset'), false);
 });

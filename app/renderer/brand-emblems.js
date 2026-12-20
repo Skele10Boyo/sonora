@@ -1384,15 +1384,19 @@ export function drawOpticalGlassOverlay(ctx, x, y, w, h, r = 4, intensity = 0.09
  */
 export function computeAdaptiveDeckRect(w, h, opts = {}) {
   const maxAspect = opts.maxAspect ?? 2.65;
-  const minPad = opts.minPad ?? Math.max(18, Math.min(w, h) * 0.045);
+  const minAspect = opts.minAspect ?? 1.62;
+  const maxHeightRatio = opts.maxHeightRatio ?? 0.88;
+  const minPad = opts.minPad ?? Math.max(16, Math.min(w, h) * 0.042);
   const availW = Math.max(240, w - minPad * 2);
-  const availH = Math.max(180, h - minPad * 2);
+  const availH = Math.max(160, Math.min(h - minPad * 2, h * maxHeightRatio));
 
   let rw = availW;
   let rh = availH;
 
   if (rw / rh > maxAspect) {
     rw = Math.min(availW, rh * maxAspect);
+  } else if (rw / rh < minAspect) {
+    rh = Math.max(150, Math.min(availH, rw / minAspect));
   }
   const rx = (w - rw) * 0.5;
   const ry = (h - rh) * 0.5;

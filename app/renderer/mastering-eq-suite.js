@@ -712,5 +712,21 @@ export class MasteringEqSuite {
         this._drawKnob(ctx, wx + (ww / 6) * (i + 0.5), knobY, kr, 0.25 + this.bands[i * 5] * 0.7, '#06b6d4', labs[i], 'dark', false);
       }
     }
+
+    if (this.vfdSubMode === 1 || this.vfdSubMode === 2) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(wx, wy, ww, wh, 6);
+      ctx.clip();
+      ctx.globalCompositeOperation = 'lighter';
+      const lg = ctx.createRadialGradient(wx + ww * 0.5, wy + wh * 0.5, 8, wx + ww * 0.5, wy + wh * 0.5, ww * 0.55);
+      lg.addColorStop(0, this.vfdSubMode === 1
+        ? `rgba(255, 162, 64, ${(0.12 + this.energy * 0.08).toFixed(3)})`
+        : `rgba(56, 208, 255, ${(0.12 + this.energy * 0.08).toFixed(3)})`);
+      lg.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = lg;
+      ctx.fillRect(wx, wy, ww, wh);
+      ctx.restore();
+    }
   }
 }

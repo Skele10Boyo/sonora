@@ -4,7 +4,6 @@
 // and audio-reactive lighting. Zero per-frame allocations in hot loops.
 
 import { extractLogBands } from './dynamics-tuner.js';
-import { getScenePlate, drawCoverPlate } from './scene-plates.js';
 import { getSurfacePattern } from './brand-emblems.js';
 
 export class CinematicWorldsSuite {
@@ -252,28 +251,50 @@ export class CinematicWorldsSuite {
   }
 
   _renderShibuya(ctx, w, h, horizonY, t) {
-    // 4K rain-soaked Tokyo night canyon backdrop with subtle atmospheric camera drift
-    const plate = getScenePlate('cine-shibuya');
+    // Procedural multi-depth rain-soaked Tokyo night canyon with glowing tower grids & neon mist
     const panX = Math.sin(t * 0.24) * w * 0.008;
     const panY = Math.cos(t * 0.19) * h * 0.004;
-    if (plate && plate.ready) {
-      drawCoverPlate(ctx, plate, w, h, { zoom: 1.035, ox: panX, oy: panY });
-      // Deep nocturnal rain-grade wash so live neon billboards & reflections pop
-      const grade = ctx.createLinearGradient(0, 0, 0, h);
-      grade.addColorStop(0, 'rgba(6, 8, 22, 0.34)');
-      grade.addColorStop(0.55, 'rgba(12, 10, 26, 0.16)');
-      grade.addColorStop(0.66, 'rgba(14, 12, 30, 0.28)');
-      grade.addColorStop(1, 'rgba(4, 6, 14, 0.42)');
-      ctx.fillStyle = grade;
-      ctx.fillRect(0, 0, w, h);
-    } else {
-      const sky = ctx.createLinearGradient(0, 0, 0, h);
-      sky.addColorStop(0, '#060712');
-      sky.addColorStop(0.62, '#1a1230');
-      sky.addColorStop(1, '#060710');
-      ctx.fillStyle = sky;
-      ctx.fillRect(0, 0, w, h);
-    }
+    const sky = ctx.createLinearGradient(0, 0, 0, h);
+    sky.addColorStop(0, '#040614');
+    sky.addColorStop(0.45, '#12102c');
+    sky.addColorStop(0.66, '#261436');
+    sky.addColorStop(1, '#050710');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, w, h);
+
+    // Distant Tokyo skyline silhouettes + lit office window matrices framing vanishing canyon
+    const drawTower = (tx, tw, th, fill, tintA, tintB, seed) => {
+      const ty = horizonY - th;
+      ctx.fillStyle = fill;
+      ctx.fillRect(tx, ty, tw, th + 4);
+      const cols = Math.max(3, Math.floor(tw / 12));
+      const rows = Math.max(6, Math.floor(th / 14));
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const hsh = Math.sin((r * 31 + c * 17 + seed * 97) * 12.9898) * 43758.5453;
+          const v = hsh - Math.floor(hsh);
+          if (v > 0.56) {
+            ctx.fillStyle = v > 0.86 ? tintB : v > 0.72 ? tintA : 'rgba(255, 232, 180, 0.36)';
+            ctx.fillRect(tx + 3 + c * (tw / cols), ty + 5 + r * (th / rows), Math.max(2, tw / cols - 4.5), 4);
+          }
+        }
+      }
+    };
+    const canyonOff = panX * 0.6;
+    drawTower(w * 0.30 + canyonOff * 0.4, w * 0.08, h * 0.36, '#090b1a', 'rgba(56,189,248,0.34)', 'rgba(244,63,94,0.36)', 1);
+    drawTower(w * 0.40 + canyonOff * 0.3, w * 0.09, h * 0.28, '#0b0e20', 'rgba(168,85,247,0.28)', 'rgba(56,189,248,0.32)', 2);
+    drawTower(w * 0.53 + canyonOff * 0.3, w * 0.10, h * 0.32, '#090c1c', 'rgba(244,63,94,0.30)', 'rgba(251,191,36,0.34)', 3);
+    drawTower(w * 0.64 + canyonOff * 0.4, w * 0.08, h * 0.40, '#080b18', 'rgba(56,189,248,0.38)', 'rgba(236,72,153,0.34)', 4);
+    // Flanking foreground Shibuya high-rise blocks
+    drawTower(-12 + canyonOff, w * 0.26, h * 0.64, '#060814', 'rgba(244,63,94,0.44)', 'rgba(56,189,248,0.42)', 5);
+    drawTower(w * 0.76 + canyonOff, w * 0.26, h * 0.66, '#060814', 'rgba(56,189,248,0.44)', 'rgba(168,85,247,0.40)', 6);
+    // Wet dark asphalt street plane
+    const roadG = ctx.createLinearGradient(0, horizonY, 0, h);
+    roadG.addColorStop(0, '#0b0d1b');
+    roadG.addColorStop(0.45, '#070914');
+    roadG.addColorStop(1, '#03040a');
+    ctx.fillStyle = roadG;
+    ctx.fillRect(0, horizonY, w, h - horizonY);
 
     // Atmospheric neon city mist glowing down the canyon vanishing point
     const vpX = w * 0.5 + panX * 0.5;
@@ -544,19 +565,123 @@ export class CinematicWorldsSuite {
   }
 
   _renderSahara(ctx, w, h, horizonY, t) {
-    // 4K National Geographic Erg Chebbi Sahara Star-Dunes Plate + Live Solar Dust Aureole & Wind-Whipped Spindrift
-    const plate = getScenePlate('cine-sahara');
-    const panX = Math.sin(t * 0.18) * w * 0.008;
-    const panY = Math.cos(t * 0.14) * h * 0.004;
-    if (plate && plate.ready) {
-      drawCoverPlate(ctx, plate, w, h, { zoom: 1.035 + this.bass * 0.012, ox: panX, oy: panY });
-    } else {
-      const sky = ctx.createLinearGradient(0, 0, 0, h);
-      sky.addColorStop(0, '#12090d');
-      sky.addColorStop(0.45, '#9a3c16');
-      sky.addColorStop(1, '#260d05');
-      ctx.fillStyle = sky;
-      ctx.fillRect(0, 0, w, h);
+    // Procedural Erg Chebbi Sahara Star-Dunes + Live Solar Dust Aureole & Wind-Whipped Spindrift
+    const panX = Math.sin(t * 0.18) * w * 0.012;
+    const panY = Math.cos(t * 0.14) * h * 0.005;
+
+    // 1. Deep apricot-to-indigo Saharan dusk zenith sky
+    const sky = ctx.createLinearGradient(0, 0, 0, h * 0.54);
+    sky.addColorStop(0, '#0f0c20');
+    sky.addColorStop(0.28, '#3d1c36');
+    sky.addColorStop(0.56, '#9c3a1f');
+    sky.addColorStop(0.82, '#e27d2d');
+    sky.addColorStop(1, '#f8be68');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, w, h * 0.60);
+
+    // Subtle twilight stars fading toward the solar horizon
+    this._drawStars(ctx, w, h * 0.34, 0.24 + this.high * 0.20);
+
+    // Low molten Saharan sun disc with soft atmospheric flattening
+    const sunX = w * 0.86 + panX * 0.5;
+    const sunY = h * 0.29 + panY * 0.5;
+    const sunR = Math.min(w, h) * (0.048 + this.bass * 0.006);
+    const sunG = ctx.createRadialGradient(sunX, sunY, sunR * 0.1, sunX, sunY, sunR * 3.8);
+    sunG.addColorStop(0, '#fffdf0');
+    sunG.addColorStop(0.22, 'rgba(255, 228, 152, 0.92)');
+    sunG.addColorStop(0.52, 'rgba(244, 130, 44, 0.36)');
+    sunG.addColorStop(1, 'rgba(244, 130, 44, 0)');
+    ctx.fillStyle = sunG;
+    ctx.beginPath();
+    ctx.arc(sunX, sunY, sunR * 3.8, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 2. Five sculpted wind-carved Erg Chebbi star-dune layers with razor crests (lit vs violet-sienna shadow faces)
+    const dunes = [
+      { yBase: 0.39, amp: 0.042, freq: 2.1, phase: 0.4,  par: 0.16, lit: '#d47c38', shade: '#4e1f22', ridge: '#ffd68a' },
+      { yBase: 0.47, amp: 0.056, freq: 1.8, phase: 2.0,  par: 0.30, lit: '#cc6828', shade: '#3c161b', ridge: '#ffc772' },
+      { yBase: 0.57, amp: 0.072, freq: 1.5, phase: 3.7,  par: 0.48, lit: '#bc521e', shade: '#2d0f16', ridge: '#ffb45c' },
+      { yBase: 0.70, amp: 0.088, freq: 1.3, phase: 5.1,  par: 0.70, lit: '#9f3d16', shade: '#210a10', ridge: '#f79c44' },
+      { yBase: 0.85, amp: 0.105, freq: 1.15, phase: 1.2, par: 1.00, lit: '#7c2b10', shade: '#14060a', ridge: '#df8132' },
+    ];
+    for (let d = 0; d < dunes.length; d++) {
+      const dn = dunes[d];
+      const ox = panX * dn.par + t * (1.2 + d * 1.4);
+      const oy = panY * dn.par;
+      const steps = 64;
+      const crestPts = [];
+      for (let i = 0; i <= steps; i++) {
+        const u = i / steps;
+        const x = u * w;
+        const k = u * Math.PI * 2 * dn.freq + dn.phase + ox * 0.0022;
+        const ridgeShape = Math.sin(k) * 0.65 + Math.abs(Math.cos(k * 0.5 + d)) * 0.35 - 0.18;
+        const sub = Math.sin(k * 2.3 + d * 1.7) * 0.14;
+        const y = h * (dn.yBase + (ridgeShape + sub) * dn.amp) + oy;
+        crestPts.push([x, y]);
+      }
+
+      // Main windward sunlit slope gradient
+      const lg = ctx.createLinearGradient(w * 0.9, h * dn.yBase - 40, w * 0.1, h * (dn.yBase + 0.22));
+      lg.addColorStop(0, dn.lit);
+      lg.addColorStop(0.55, dn.shade);
+      lg.addColorStop(1, '#120508');
+      ctx.fillStyle = lg;
+      ctx.beginPath();
+      ctx.moveTo(0, h);
+      for (let i = 0; i < crestPts.length; i++) ctx.lineTo(crestPts[i][0], crestPts[i][1]);
+      ctx.lineTo(w, h);
+      ctx.closePath();
+      ctx.fill();
+
+      // Sharp slip-face shadow polygons falling down-left from dune peaks (Erg Chebbi signature geometry)
+      ctx.fillStyle = dn.shade;
+      ctx.globalAlpha = 0.58;
+      ctx.beginPath();
+      for (let i = 1; i < crestPts.length - 1; i++) {
+        const prev = crestPts[i - 1][1];
+        const curr = crestPts[i][1];
+        const next = crestPts[i + 1][1];
+        if (curr <= prev && curr <= next) {
+          const px = crestPts[i][0];
+          const py = curr;
+          const drop = h * (dn.amp * 2.6 + 0.09);
+          ctx.moveTo(px, py);
+          ctx.quadraticCurveTo(px - w * 0.05, py + drop * 0.45, px - w * 0.14, py + drop);
+          ctx.lineTo(px + w * 0.015, py + drop);
+          ctx.quadraticCurveTo(px - w * 0.005, py + drop * 0.35, px, py);
+        }
+      }
+      ctx.fill();
+      ctx.globalAlpha = 1;
+
+      // Subtle glowing sunlit crest rim edge
+      ctx.strokeStyle = dn.ridge;
+      ctx.globalAlpha = 0.42 + d * 0.06 + this.bass * 0.12;
+      ctx.lineWidth = 1.0 + d * 0.35;
+      ctx.beginPath();
+      for (let i = 0; i < crestPts.length; i++) {
+        if (i === 0) ctx.moveTo(crestPts[i][0], crestPts[i][1]);
+        else ctx.lineTo(crestPts[i][0], crestPts[i][1]);
+      }
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+
+      // Delicate wind-rippled sand micro-striations on nearer dunes
+      if (d >= 2) {
+        ctx.strokeStyle = `rgba(255, 206, 128, ${(0.045 + d * 0.012).toFixed(3)})`;
+        ctx.lineWidth = 0.9;
+        for (let r = 0; r < 6; r++) {
+          const ryBase = h * (dn.yBase + 0.035 + r * 0.028) + oy;
+          ctx.beginPath();
+          for (let i = 0; i <= 24; i++) {
+            const u = i / 24;
+            const x = u * w;
+            const y = ryBase + Math.sin(u * 16 + r * 1.4 + d + ox * 0.01) * 3.5;
+            if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+          }
+          ctx.stroke();
+        }
+      }
     }
 
     // Audio-reactive warm golden forward-scattered desert dust halo breathing around the low right sun
@@ -629,20 +754,204 @@ export class CinematicWorldsSuite {
   }
 
   _renderKyoto(ctx, w, h, horizonY, t) {
-    // 4K Atmospheric Kyoto Vermilion Torii & Arashiyama Bamboo Shrine Pond + Live Candlelit Lanterns & Floating Sakura
-    const plate = getScenePlate('cine-kyoto');
-    const panX = Math.sin(t * 0.16) * w * 0.007;
+    // Procedural Kyoto Vermilion Torii & Arashiyama Bamboo Shrine Pond + Live Candlelit Lanterns & Floating Sakura
+    const panX = Math.sin(t * 0.16) * w * 0.008;
     const panY = Math.cos(t * 0.13) * h * 0.004;
-    if (plate && plate.ready) {
-      drawCoverPlate(ctx, plate, w, h, { zoom: 1.035 + this.bass * 0.010, ox: panX, oy: panY });
-    } else {
-      const sky = ctx.createLinearGradient(0, 0, 0, h);
-      sky.addColorStop(0, '#040e0c');
-      sky.addColorStop(0.55, '#0b2520');
-      sky.addColorStop(1, '#020808');
-      ctx.fillStyle = sky;
-      ctx.fillRect(0, 0, w, h);
+    const waterY = h * 0.62;
+
+    // 1. Misty jade-indigo twilight sky & silver moonlit corridor haze
+    const sky = ctx.createLinearGradient(0, 0, 0, waterY);
+    sky.addColorStop(0, '#040a12');
+    sky.addColorStop(0.45, '#0b2224');
+    sky.addColorStop(0.82, '#173836');
+    sky.addColorStop(1, '#264d47');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, w, waterY + 2);
+
+    // Subtle moonlit mist glow centered behind the Torii archway
+    const moonG = ctx.createRadialGradient(w * 0.5 + panX * 0.3, h * 0.34, 14, w * 0.5, h * 0.38, w * 0.42);
+    moonG.addColorStop(0, 'rgba(186, 230, 224, 0.28)');
+    moonG.addColorStop(0.45, 'rgba(56, 134, 122, 0.14)');
+    moonG.addColorStop(1, 'rgba(10, 28, 28, 0)');
+    ctx.fillStyle = moonG;
+    ctx.fillRect(0, 0, w, waterY);
+
+    // 2. Receding layered Arashiyama jointed bamboo forest framing left & right of shrine pond
+    const drawBambooLayer = (count, par, color, alpha, widthScale, seedOff) => {
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      for (let i = 0; i < count; i++) {
+        const frac = i / Math.max(1, count - 1);
+        // Frame the central Torii pond opening cleanly
+        const side = i % 2 === 0 ? -1 : 1;
+        const spread = 0.20 + Math.pow((Math.floor(i / 2) + 0.5) / (count * 0.5), 0.92) * 0.33;
+        const bx = w * (0.5 + side * spread) + panX * par + Math.sin(t * 0.7 + i + seedOff) * (2.5 * widthScale);
+        const lean = (Math.sin(i * 4.7 + seedOff) * 0.045) + Math.sin(t * 0.55 + i) * 0.008;
+        const topX = bx + lean * h;
+        const bw = Math.max(2, (5 + ((i * 19 + seedOff) % 9)) * widthScale);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = bw;
+        ctx.beginPath();
+        ctx.moveTo(bx, waterY + 6);
+        ctx.quadraticCurveTo(bx + lean * h * 0.4, waterY * 0.5, topX, -10);
+        ctx.stroke();
+
+        // Subtle bamboo stalk node rings
+        ctx.strokeStyle = 'rgba(148, 212, 186, 0.18)';
+        ctx.lineWidth = Math.max(0.8, bw * 0.18);
+        for (let n = 1; n <= 7; n++) {
+          const nt = n / 7.5;
+          const nx = bx + lean * h * nt;
+          const ny = waterY * (1 - nt);
+          ctx.beginPath();
+          ctx.moveTo(nx - bw * 0.55, ny);
+          ctx.lineTo(nx + bw * 0.55, ny);
+          ctx.stroke();
+        }
+        // Soft overhead bamboo canopy leaf strokes
+        ctx.fillStyle = color;
+        for (let l = 0; l < 4; l++) {
+          const ly = h * (0.04 + ((i * 13 + l * 29 + seedOff) % 34) * 0.011);
+          const lx = bx + lean * (waterY - ly);
+          const dir = ((i + l) % 2 === 0 ? 1 : -1);
+          ctx.beginPath();
+          ctx.ellipse(lx + dir * bw * 2.8, ly, bw * 3.4, Math.max(2, bw * 0.65), dir * 0.32, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+    };
+    drawBambooLayer(24, 0.22, '#0d2623', 0.55, 0.55, 3);
+    drawBambooLayer(18, 0.48, '#081b18', 0.78, 0.85, 11);
+    drawBambooLayer(12, 0.82, '#040e0d', 0.94, 1.30, 23);
+
+    // Distant moss embankment across the pond
+    const bankG = ctx.createLinearGradient(0, waterY - 26, 0, waterY + 6);
+    bankG.addColorStop(0, '#0a1c19');
+    bankG.addColorStop(1, '#040b0a');
+    ctx.fillStyle = bankG;
+    ctx.beginPath();
+    ctx.moveTo(0, waterY + 2);
+    for (let i = 0; i <= 32; i++) {
+      const u = i / 32;
+      const y = waterY - 12 - Math.sin(u * Math.PI) * 10 - Math.sin(u * 14) * 4;
+      ctx.lineTo(u * w, y);
     }
+    ctx.lineTo(w, waterY + 2);
+    ctx.closePath();
+    ctx.fill();
+
+    // 3. Helper to render the iconic vermilion Myojin Torii gate & twin mossy stone Toro lanterns (both real & pond reflection)
+    const drawShrineAssembly = (scaleY, alpha) => {
+      const cx = w * 0.5 + panX * 0.85;
+      const baseY = waterY + panY * 0.4;
+      const gH = Math.min(h * 0.39, w * 0.26);
+      const gW = gH * 1.18;
+      const pilW = Math.max(7, gW * 0.068);
+      const pilX = gW * 0.30;
+
+      ctx.save();
+      ctx.translate(cx, baseY);
+      ctx.scale(1, scaleY);
+      ctx.globalAlpha = alpha;
+
+      // Twin stone base plinths (Kamebara)
+      ctx.fillStyle = '#1c2426';
+      for (const s of [-1, 1]) {
+        ctx.fillRect(s * pilX - pilW * 0.72, -gH * 0.14, pilW * 1.44, gH * 0.16);
+      }
+      // Twin slightly inward-canted vermilion pillars (Hashira)
+      const pilG = ctx.createLinearGradient(-pilX, 0, pilX, 0);
+      pilG.addColorStop(0, '#9b1c1c');
+      pilG.addColorStop(0.5, '#dc2626');
+      pilG.addColorStop(1, '#7f1d1d');
+      ctx.fillStyle = pilG;
+      for (const s of [-1, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(s * pilX - pilW * 0.54, -gH * 0.12);
+        ctx.lineTo(s * pilX + pilW * 0.54, -gH * 0.12);
+        ctx.lineTo(s * pilX * 0.94 + pilW * 0.46, -gH * 0.84);
+        ctx.lineTo(s * pilX * 0.94 - pilW * 0.46, -gH * 0.84);
+        ctx.closePath();
+        ctx.fill();
+      }
+      // Lower crossbeam (Nuki)
+      ctx.fillStyle = '#b91c1c';
+      ctx.fillRect(-gW * 0.44, -gH * 0.67, gW * 0.88, pilW * 0.72);
+      // Black stone strut caps (Gakuzuka) & shrine tablet plaque
+      ctx.fillStyle = '#111827';
+      ctx.fillRect(-pilW * 0.75, -gH * 0.81, pilW * 1.5, gH * 0.15);
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.72)';
+      ctx.lineWidth = 1.1;
+      ctx.strokeRect(-pilW * 0.62, -gH * 0.79, pilW * 1.24, gH * 0.11);
+      // Upper red lintel (Shimaki)
+      ctx.fillStyle = '#c81e1e';
+      ctx.beginPath();
+      ctx.moveTo(-gW * 0.50, -gH * 0.80);
+      ctx.quadraticCurveTo(0, -gH * 0.75, gW * 0.50, -gH * 0.80);
+      ctx.lineTo(gW * 0.54, -gH * 0.87);
+      ctx.quadraticCurveTo(0, -gH * 0.81, -gW * 0.54, -gH * 0.87);
+      ctx.closePath();
+      ctx.fill();
+      // Swept charcoal cap roof (Kasagi) with subtle silver moonlight rim
+      ctx.fillStyle = '#11161c';
+      ctx.beginPath();
+      ctx.moveTo(-gW * 0.56, -gH * 0.86);
+      ctx.quadraticCurveTo(0, -gH * 0.80, gW * 0.56, -gH * 0.86);
+      ctx.lineTo(gW * 0.58, -gH * 0.92);
+      ctx.quadraticCurveTo(0, -gH * 0.85, -gW * 0.58, -gH * 0.92);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(186, 230, 224, 0.35)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(-gW * 0.58, -gH * 0.92);
+      ctx.quadraticCurveTo(0, -gH * 0.85, gW * 0.58, -gH * 0.92);
+      ctx.stroke();
+
+      // Flanking stone Toro shrine lanterns aligned with existing candle glow at uX = 0.371 / 0.629
+      for (const uX of [0.371, 0.629]) {
+        const lx = w * uX - w * 0.5;
+        const lH = h * 0.145;
+        const lW = lH * 0.38;
+        ctx.fillStyle = '#253130';
+        // Base & pillar
+        ctx.fillRect(lx - lW * 0.55, -lH * 0.14, lW * 1.1, lH * 0.16);
+        ctx.fillRect(lx - lW * 0.24, -lH * 0.62, lW * 0.48, lH * 0.50);
+        // Glowing warm paper firebox
+        ctx.fillStyle = '#fef3c7';
+        ctx.fillRect(lx - lW * 0.28, -lH * 0.84, lW * 0.56, lH * 0.22);
+        // Stone lattice frame + swept stone pagoda roof
+        ctx.strokeStyle = '#1c2625';
+        ctx.lineWidth = 1.8;
+        ctx.strokeRect(lx - lW * 0.28, -lH * 0.84, lW * 0.56, lH * 0.22);
+        ctx.fillStyle = '#1f2b2a';
+        ctx.beginPath();
+        ctx.moveTo(lx - lW * 0.72, -lH * 0.82);
+        ctx.lineTo(lx, -lH * 1.06);
+        ctx.lineTo(lx + lW * 0.72, -lH * 0.82);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+    };
+
+    // Dark mirror shrine pond backdrop & reflected sky/bamboo gradient
+    const pondG = ctx.createLinearGradient(0, waterY, 0, h);
+    pondG.addColorStop(0, '#0f2826');
+    pondG.addColorStop(0.45, '#071415');
+    pondG.addColorStop(1, '#020708');
+    ctx.fillStyle = pondG;
+    ctx.fillRect(0, waterY, w, h - waterY);
+
+    // Draw inverted Torii & Toro reflection clipped to pond
+    ctx.save();
+    ctx.beginPath(); ctx.rect(0, waterY, w, h - waterY); ctx.clip();
+    drawShrineAssembly(-0.88, 0.34);
+    ctx.restore();
+
+    // Draw real Torii & stone Toro lanterns standing above pond
+    drawShrineAssembly(1, 0.98);
 
     // Live flickering warm candle-amber firelight inside BOTH real mossy stone Toro lanterns + mirror pond reflections
     const flicker = 0.88 + 0.12 * Math.sin(t * 8.5) + this.bass * 0.42;
@@ -1019,20 +1328,162 @@ export class CinematicWorldsSuite {
   }
 
   _renderDolomites(ctx, w, h, horizonY, t) {
-    // 4K National Geographic Italian Dolomites Alpenglow Plate + Live Glacial Lake Ripples & Drifting Shoreline Mist
-    const plate = getScenePlate('cine-dolomites');
-    const panX = Math.sin(t * 0.14) * w * 0.008;
+    // Procedural Italian Dolomites Alpenglow Spires + Glacial Lake Mirror Reflection & Drifting Shoreline Mist
+    const panX = Math.sin(t * 0.14) * w * 0.010;
     const panY = Math.cos(t * 0.11) * h * 0.004;
-    if (plate && plate.ready) {
-      drawCoverPlate(ctx, plate, w, h, { zoom: 1.035 + this.bass * 0.010, ox: panX, oy: panY });
-    } else {
-      const sky = ctx.createLinearGradient(0, 0, 0, h);
-      sky.addColorStop(0, '#060816');
-      sky.addColorStop(0.55, '#622b4f');
-      sky.addColorStop(1, '#050710');
-      ctx.fillStyle = sky;
-      ctx.fillRect(0, 0, w, h);
+    const lakeY = horizonY;
+
+    // 1. High-altitude indigo-to-rose twilight sky
+    const sky = ctx.createLinearGradient(0, 0, 0, lakeY);
+    sky.addColorStop(0, '#050716');
+    sky.addColorStop(0.32, '#1a1b3a');
+    sky.addColorStop(0.62, '#5a2d4e');
+    sky.addColorStop(0.84, '#b85360');
+    sky.addColorStop(1, '#f3a17c');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, w, lakeY + 2);
+
+    // Subtle wispy backlit twilight cirrus clouds
+    ctx.save();
+    for (let c = 0; c < 5; c++) {
+      const cx = ((c * 0.24 + t * 0.003) % 1.3 - 0.15) * w;
+      const cy = lakeY * (0.28 + (c % 3) * 0.16);
+      const cw = w * (0.16 + (c % 2) * 0.07);
+      const cg = ctx.createRadialGradient(cx, cy, 4, cx, cy, cw);
+      cg.addColorStop(0, 'rgba(255, 198, 172, 0.20)');
+      cg.addColorStop(0.55, 'rgba(212, 118, 138, 0.08)');
+      cg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(1.0, 0.18);
+      ctx.fillStyle = cg;
+      ctx.beginPath();
+      ctx.arc(0, 0, cw, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
     }
+    ctx.restore();
+
+    // 2. Jagged vertical Dolomite limestone spire peaks (lit warm coral/rose-gold left vs cool slate right)
+    const spires = [
+      { x: 0.02, h: 0.30, w: 0.16, peak: 0.44 },
+      { x: 0.18, h: 0.44, w: 0.15, peak: 0.48 },
+      { x: 0.34, h: 0.54, w: 0.16, peak: 0.36 },
+      { x: 0.48, h: 0.62, w: 0.18, peak: 0.42 }, // iconic soaring central spire
+      { x: 0.65, h: 0.48, w: 0.16, peak: 0.55 },
+      { x: 0.80, h: 0.38, w: 0.17, peak: 0.46 },
+      { x: 0.96, h: 0.32, w: 0.16, peak: 0.52 },
+    ];
+    const drawDolomiteRange = (scaleY, alpha) => {
+      ctx.save();
+      ctx.translate(panX * 0.5, lakeY + panY * 0.25);
+      ctx.scale(1, scaleY);
+      ctx.globalAlpha = alpha;
+
+      // Distant pale violet foothills ridge
+      ctx.fillStyle = '#28203a';
+      ctx.beginPath();
+      ctx.moveTo(-40, 2);
+      for (let i = 0; i <= 30; i++) {
+        const u = i / 30;
+        const y = -lakeY * (0.20 + Math.abs(Math.sin(u * 9.5 + 0.4)) * 0.18);
+        ctx.lineTo(u * (w + 80) - 40, y);
+      }
+      ctx.lineTo(w + 40, 2);
+      ctx.closePath();
+      ctx.fill();
+
+      // Main limestone spires with faceted alpenglow rock lighting
+      for (const sp of spires) {
+        const px = sp.x * w;
+        const ph = sp.h * lakeY * 1.12;
+        const hw = sp.w * w * 0.62;
+        const lx = px - hw;
+        const rx = px + hw;
+        const sh = sp.peak;
+
+        // Left warm rose-gold sunlit cliff face (Enrosadira!)
+        const litG = ctx.createLinearGradient(px - hw * 0.3, -ph, px, 0);
+        litG.addColorStop(0, '#ffbd9e');
+        litG.addColorStop(0.28, '#e87e7e');
+        litG.addColorStop(0.68, '#7a455d');
+        litG.addColorStop(1, '#261e34');
+        ctx.fillStyle = litG;
+        ctx.beginPath();
+        ctx.moveTo(lx, 2);
+        ctx.lineTo(px - hw * 0.58, -ph * 0.38);
+        ctx.lineTo(px - hw * 0.26, -ph * 0.72);
+        ctx.lineTo(px - hw * 0.08, -ph * 0.90);
+        ctx.lineTo(px, -ph);
+        ctx.lineTo(px + hw * (sh - 0.45), -ph * 0.52);
+        ctx.lineTo(px + hw * 0.08, 2);
+        ctx.closePath();
+        ctx.fill();
+
+        // Right cool slate shadowed vertical rock face
+        const shdG = ctx.createLinearGradient(px, -ph, rx, 0);
+        shdG.addColorStop(0, '#3a3456');
+        shdG.addColorStop(0.55, '#1e2138');
+        shdG.addColorStop(1, '#111524');
+        ctx.fillStyle = shdG;
+        ctx.beginPath();
+        ctx.moveTo(px, -ph);
+        ctx.lineTo(px + hw * 0.16, -ph * 0.84);
+        ctx.lineTo(px + hw * 0.36, -ph * 0.60);
+        ctx.lineTo(px + hw * 0.66, -ph * 0.30);
+        ctx.lineTo(rx, 2);
+        ctx.lineTo(px + hw * 0.04, 2);
+        ctx.lineTo(px + hw * (sh - 0.45), -ph * 0.52);
+        ctx.closePath();
+        ctx.fill();
+
+        // Crisp vertical Dolomite couloir snow gullies catching rose light
+        ctx.strokeStyle = 'rgba(255, 224, 214, 0.32)';
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        ctx.moveTo(px - hw * 0.10, -ph * 0.88);
+        ctx.lineTo(px - hw * 0.26, -ph * 0.32);
+        ctx.moveTo(px + hw * 0.12, -ph * 0.78);
+        ctx.lineTo(px + hw * 0.28, -ph * 0.26);
+        ctx.stroke();
+      }
+
+      // Dark alpine spruce tree line hugging the glacial shoreline
+      ctx.fillStyle = '#090e18';
+      ctx.beginPath();
+      ctx.moveTo(-40, 2);
+      const trees = 72;
+      for (let k = 0; k <= trees; k++) {
+        const u = k / trees;
+        const tx = u * (w + 80) - 40;
+        const valley = 0.65 + 0.55 * Math.pow(Math.abs(u - 0.5) * 2, 1.4);
+        const th = (12 + ((k * 37) % 18)) * valley;
+        ctx.lineTo(tx - 4, -th * 0.22);
+        ctx.lineTo(tx, -th);
+        ctx.lineTo(tx + 4, -th * 0.22);
+      }
+      ctx.lineTo(w + 40, 2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    };
+
+    // Inverted glacial lake sky & mirror reflection
+    const lakeG = ctx.createLinearGradient(0, lakeY, 0, h);
+    lakeG.addColorStop(0, '#5a3650');
+    lakeG.addColorStop(0.26, '#281d36');
+    lakeG.addColorStop(0.62, '#101428');
+    lakeG.addColorStop(1, '#050712');
+    ctx.fillStyle = lakeG;
+    ctx.fillRect(0, lakeY, w, h - lakeY);
+
+    ctx.save();
+    ctx.beginPath(); ctx.rect(0, lakeY, w, h - lakeY); ctx.clip();
+    drawDolomiteRange(-0.92, 0.44);
+    ctx.restore();
+
+    // Actual limestone spires above shoreline
+    drawDolomiteRange(1, 1);
 
     // Subtle twinkling high-altitude twilight stars in upper zenith
     this._drawStars(ctx, w, h * 0.52, 0.35 + this.high * 0.25);
@@ -1091,21 +1542,186 @@ export class CinematicWorldsSuite {
   }
 
   _renderVenice(ctx, w, h, horizonY, t) {
-    // 4K Blue-Hour Venice Grand Canal & Santa Maria della Salute Plate + Live Golden Lantern Bloom & Canal Ripples
-    const plate = getScenePlate('cine-venice');
-    const panX = Math.sin(t * 0.15) * w * 0.007;
+    // Procedural Blue-Hour Venice Grand Canal & Santa Maria della Salute + Live Golden Lantern Bloom & Canal Ripples
+    const panX = Math.sin(t * 0.15) * w * 0.008;
     const panY = Math.cos(t * 0.12) * h * 0.004;
     const canalY = h * 0.545;
-    if (plate && plate.ready) {
-      drawCoverPlate(ctx, plate, w, h, { zoom: 1.035 + this.bass * 0.010, ox: panX, oy: panY });
-    } else {
-      const sky = ctx.createLinearGradient(0, 0, 0, h);
-      sky.addColorStop(0, '#040814');
-      sky.addColorStop(0.55, '#0c1c38');
-      sky.addColorStop(1, '#02060f');
-      ctx.fillStyle = sky;
-      ctx.fillRect(0, 0, w, h);
+
+    // 1. Deep sapphire Venetian blue-hour sky with warm residual twilight horizon glow
+    const sky = ctx.createLinearGradient(0, 0, 0, canalY);
+    sky.addColorStop(0, '#04091a');
+    sky.addColorStop(0.45, '#0b1e42');
+    sky.addColorStop(0.80, '#1e3a66');
+    sky.addColorStop(1, '#5d4a58');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, w, canalY + 2);
+
+    this._drawStars(ctx, w, canalY * 0.65, 0.30 + this.high * 0.16);
+
+    // Subtle twilight amber horizon band behind the domes
+    const hzG = ctx.createRadialGradient(w * 0.50 + panX * 0.3, canalY, 20, w * 0.50, canalY, w * 0.56);
+    hzG.addColorStop(0, 'rgba(251, 191, 114, 0.24)');
+    hzG.addColorStop(0.55, 'rgba(99, 102, 168, 0.10)');
+    hzG.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = hzG;
+    ctx.fillRect(0, 0, w, canalY);
+
+    // 2. Architectural skyline helper (used both above canal and inverted into canal mirror water)
+    const drawVeniceSkyline = (scaleY, alpha) => {
+      ctx.save();
+      ctx.translate(panX * 0.55, canalY + panY * 0.25);
+      ctx.scale(1, scaleY);
+      ctx.globalAlpha = alpha;
+
+      // Centerpiece: Santa Maria della Salute Baroque domed basilica & twin bell-towers (campanili)
+      const cx = w * 0.50;
+      const domeR = Math.min(w * 0.088, h * 0.155);
+      const baseH = domeR * 0.85;
+      // Stone quay embankment beneath basilica
+      ctx.fillStyle = '#0e1626';
+      ctx.fillRect(cx - domeR * 2.1, -baseH * 0.18, domeR * 4.2, baseH * 0.22);
+      // Octagonal drum & Baroque portico
+      ctx.fillStyle = '#192238';
+      ctx.fillRect(cx - domeR * 1.45, -baseH, domeR * 2.9, baseH);
+      // Twin slender flanking campanili bell-towers
+      for (const s of [-1, 1]) {
+        const tx = cx + s * domeR * 1.18;
+        ctx.fillStyle = '#141d31';
+        ctx.fillRect(tx - domeR * 0.14, -baseH * 2.15, domeR * 0.28, baseH * 2.15);
+        ctx.beginPath();
+        ctx.moveTo(tx - domeR * 0.17, -baseH * 2.15);
+        ctx.lineTo(tx, -baseH * 2.65);
+        ctx.lineTo(tx + domeR * 0.17, -baseH * 2.15);
+        ctx.closePath();
+        ctx.fill();
+      }
+      // Secondary rear minor dome
+      ctx.fillStyle = '#202b44';
+      ctx.beginPath();
+      ctx.arc(cx + domeR * 0.72, -baseH * 1.15, domeR * 0.44, Math.PI, 0);
+      ctx.fill();
+      // Main grand ribbed Baroque dome + lantern cupola
+      const dG = ctx.createLinearGradient(cx - domeR, -baseH - domeR * 1.3, cx + domeR, -baseH);
+      dG.addColorStop(0, '#46536e');
+      dG.addColorStop(0.55, '#25314b');
+      dG.addColorStop(1, '#12192b');
+      ctx.fillStyle = dG;
+      ctx.beginPath();
+      ctx.arc(cx, -baseH * 1.25, domeR * 0.88, Math.PI, 0);
+      ctx.fill();
+      ctx.fillRect(cx - domeR * 0.88, -baseH * 1.32, domeR * 1.76, baseH * 0.42);
+      // Dome lantern turret & spire cross
+      ctx.fillStyle = '#33415c';
+      ctx.fillRect(cx - domeR * 0.13, -baseH * 1.25 - domeR * 1.12, domeR * 0.26, domeR * 0.28);
+      ctx.strokeStyle = 'rgba(253, 224, 150, 0.55)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(cx, -baseH * 1.25 - domeR * 1.12);
+      ctx.lineTo(cx, -baseH * 1.25 - domeR * 1.42);
+      ctx.stroke();
+      // Warm arched basilica portal & drum clerestory windows
+      ctx.fillStyle = 'rgba(253, 212, 128, 0.78)';
+      for (let i = -3; i <= 3; i++) {
+        ctx.beginPath();
+        ctx.roundRect(cx + i * domeR * 0.28 - domeR * 0.06, -baseH * 1.12, domeR * 0.12, domeR * 0.24, [6, 6, 0, 0]);
+        ctx.fill();
+      }
+      ctx.beginPath();
+      ctx.roundRect(cx - domeR * 0.18, -baseH * 0.52, domeR * 0.36, baseH * 0.50, [14, 14, 0, 0]);
+      ctx.fill();
+
+      // Flanking Venetian Gothic Palazzi facades framing left & right banks of Grand Canal
+      const palazzi = [
+        { x: 0.00, w: 0.12, h: 0.30, c: '#0c1324' },
+        { x: 0.11, w: 0.11, h: 0.24, c: '#111a2e' },
+        { x: 0.21, w: 0.10, h: 0.19, c: '#152036' },
+        { x: 0.30, w: 0.08, h: 0.13, c: '#121b2f' },
+        { x: 0.62, w: 0.09, h: 0.14, c: '#121c30' },
+        { x: 0.70, w: 0.11, h: 0.22, c: '#151f35' },
+        { x: 0.80, w: 0.11, h: 0.28, c: '#10192b' },
+        { x: 0.90, w: 0.12, h: 0.34, c: '#0b1120' },
+      ];
+      for (let p = 0; p < palazzi.length; p++) {
+        const pl = palazzi[p];
+        const px = pl.x * w;
+        const pw = pl.w * w;
+        const ph = pl.h * h;
+        ctx.fillStyle = pl.c;
+        ctx.fillRect(px, -ph, pw + 2, ph + 2);
+        // Classic Venetian cornice roofline & chimney pots
+        ctx.fillStyle = 'rgba(203, 213, 225, 0.12)';
+        ctx.fillRect(px, -ph, pw, 2.5);
+        ctx.fillStyle = pl.c;
+        ctx.fillRect(px + pw * 0.25, -ph - 12, 6, 12);
+        ctx.fillRect(px + pw * 0.22, -ph - 16, 12, 5);
+        // Warm illuminated arched Gothic windows (polifora arcade)
+        const rows = Math.max(2, Math.floor(ph / 42));
+        const cols = 4;
+        for (let r = 0; r < rows; r++) {
+          const wy = -ph + 14 + r * ((ph - 22) / rows);
+          for (let c = 0; c < cols; c++) {
+            const lit = ((p * 11 + r * 7 + c * 5) % 3) !== 0;
+            if (!lit) continue;
+            const wx = px + (c + 0.5) * (pw / cols);
+            ctx.fillStyle = (c + r + p) % 4 === 0 ? 'rgba(255, 232, 166, 0.86)' : 'rgba(245, 180, 92, 0.62)';
+            ctx.beginPath();
+            ctx.roundRect(wx - 4, wy, 8, 13, [4, 4, 0, 0]);
+            ctx.fill();
+          }
+        }
+      }
+      ctx.restore();
+    };
+
+    // Grand Canal twilight mirror surface
+    const waterG = ctx.createLinearGradient(0, canalY, 0, h);
+    waterG.addColorStop(0, '#16284a');
+    waterG.addColorStop(0.38, '#0b1830');
+    waterG.addColorStop(1, '#020612');
+    ctx.fillStyle = waterG;
+    ctx.fillRect(0, canalY, w, h - canalY);
+
+    ctx.save();
+    ctx.beginPath(); ctx.rect(0, canalY, w, h - canalY); ctx.clip();
+    drawVeniceSkyline(-0.85, 0.32);
+    ctx.restore();
+
+    drawVeniceSkyline(1, 0.98);
+
+    // 3. Striped wooden Venetian mooring poles (pali da casada) & gently bobbing silhouette gondola
+    for (const pole of [{ x: 0.14, h: 0.16 }, { x: 0.165, h: 0.13 }, { x: 0.83, h: 0.17 }, { x: 0.865, h: 0.19 }]) {
+      const px = w * pole.x + panX * 0.9;
+      const py = canalY + h * 0.08;
+      const ph = h * pole.h;
+      ctx.fillStyle = '#181012';
+      ctx.fillRect(px - 3.5, py - ph, 7, ph);
+      ctx.fillStyle = 'rgba(220, 38, 38, 0.42)';
+      for (let st = 0; st < 4; st++) {
+        ctx.fillRect(px - 3.5, py - ph * (0.2 + st * 0.18), 7, 5);
+      }
+      ctx.fillStyle = 'rgba(253, 224, 150, 0.40)';
+      ctx.beginPath(); ctx.arc(px, py - ph, 4, 0, Math.PI * 2); ctx.fill();
     }
+    // Gently bobbing Gondola gliding near foreground canal
+    const gx = w * (0.34 + Math.sin(t * 0.08) * 0.06) + panX * 0.95;
+    const gy = canalY + h * 0.22 + Math.sin(t * 1.6) * 2.5;
+    ctx.save();
+    ctx.translate(gx, gy);
+    ctx.rotate(Math.sin(t * 1.2) * 0.015);
+    ctx.fillStyle = '#060912';
+    ctx.beginPath();
+    ctx.moveTo(-64, -4);
+    ctx.quadraticCurveTo(0, 14, 68, -6);
+    ctx.quadraticCurveTo(72, -16, 62, -18);
+    ctx.lineTo(54, -2);
+    ctx.quadraticCurveTo(0, 6, -54, -2);
+    ctx.lineTo(-60, -14);
+    ctx.closePath();
+    ctx.fill();
+    // Tiny warm bow gondola lantern
+    ctx.fillStyle = '#fde68a';
+    ctx.beginPath(); ctx.arc(44, -8, 2.6, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
 
     // Live audio-reactive warm amber glow on the real waterfront gas lanterns & illuminated Salute Basilica
     ctx.save();

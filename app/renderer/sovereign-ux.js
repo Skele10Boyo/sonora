@@ -163,21 +163,30 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId) {
     }
   });
 
-  // 2. Warm Studio Room Surface (with optional Ambient Orbs toggled via 'O' or Settings)
+  // 2. Studio Room & Stage Atmosphere Surface (AudioMotion backdrop + optional 3D stage orb overlay)
   const ambCanvas = document.createElement('canvas');
   ambCanvas.id = 'sovAmbientCanvas';
   ambCanvas.className = 'stage-layer sov-ambient-layer';
+  ambCanvas.style.pointerEvents = 'none';
   ambCanvas.setAttribute('aria-hidden', 'true');
   stageWrap.insertBefore(ambCanvas, stageWrap.firstChild);
   const ambCtx = ambCanvas.getContext('2d');
   const stageAMEl = document.getElementById('stageAM');
+  const stage3DEl = document.getElementById('stageGLWrap') || document.getElementById('stage3D');
   let ambW = 1, ambH = 1, ambLast = performance.now(), ambRaf = 0;
+  let onLightingChangeCb = null;
+
+  function isStageVisible(el) {
+    return !!el && !el.classList.contains('hidden-layer');
+  }
 
   function paintStaticStudioRoom() {
-    const amVisible = !stageAMEl || !stageAMEl.classList.contains('hidden-layer');
-    if (amVisible) {
+    const glVisible = isStageVisible(stage3DEl);
+    if (!glVisible) {
+      ambCanvas.style.zIndex = '';
       ambientBackdrop.render(ambCtx, ambW, ambH, 0.14, 0.016);
     } else {
+      ambCanvas.style.zIndex = '';
       ambCtx.clearRect(0, 0, ambW, ambH);
     }
   }
@@ -200,21 +209,36 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId) {
 
   function tickAmb(now) {
     ambRaf = 0;
-    if (!ambientBackdrop.enabled) {
+    const glVisible = isStageVisible(stage3DEl);
+    const needsLoop = ambientBackdrop.enabled || (!glVisible && (ambientBackdrop.lightingRig === 'cinema' || ambientBackdrop.lightingRig === 'neon'));
+    if (!needsLoop) {
       paintStaticStudioRoom();
       return;
     }
     const dt = Math.min(0.05, Math.max(0.001, (now - ambLast) / 1000));
     ambLast = now;
-    const amVisible = !stageAMEl || !stageAMEl.classList.contains('hidden-layer');
-    if (amVisible && !document.hidden) {
-      ambientBackdrop.render(ambCtx, ambW, ambH, Math.max(0.12, dynamicsTuner.liveEnergy), dt * dynamicsTuner.params.motionSpeed);
+    if (!document.hidden) {
+      const e = Math.max(0.12, dynamicsTuner.liveEnergy);
+      const scaledDt = dt * dynamicsTuner.params.motionSpeed;
+      if (!glVisible) {
+        ambCanvas.style.zIndex = '';
+        ambientBackdrop.render(ambCtx, ambW, ambH, e, scaledDt);
+      } else if (ambientBackdrop.enabled) {
+        ambCanvas.style.zIndex = '4';
+        ambCtx.clearRect(0, 0, ambW, ambH);
+        ambientBackdrop.renderOverlay(ambCtx, ambW, ambH, e, scaledDt, { drawRig: false, drawOrbs: true });
+      } else {
+        ambCanvas.style.zIndex = '';
+        ambCtx.clearRect(0, 0, ambW, ambH);
+      }
     }
     ambRaf = requestAnimationFrame(tickAmb);
   }
 
   function ensureAmbLoop() {
-    if (ambientBackdrop.enabled) {
+    const glVisible = isStageVisible(stage3DEl);
+    const needsLoop = ambientBackdrop.enabled || (!glVisible && (ambientBackdrop.lightingRig === 'cinema' || ambientBackdrop.lightingRig === 'neon'));
+    if (needsLoop) {
       if (!ambRaf) {
         ambLast = performance.now();
         ambRaf = requestAnimationFrame(tickAmb);
@@ -233,7 +257,23 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId) {
     document.getElementById('btnSovDrawerOrbs')?.classList.toggle('active', ambientBackdrop.enabled);
     const chk = document.getElementById('chkAmbientOrbs');
     if (chk) chk.checked = ambientBackdrop.enabled;
+    const chkVis = document.getElementById('chkVisStageOrbs');
+    if (chkVis) chkVis.checked = ambientBackdrop.enabled;
     ensureAmbLoop();
+  }
+
+  function syncTheme(isLight, themeId) {
+    ambientBackdrop.setTheme(isLight, themeId);
+    ensureAmbLoop();
+    if (!ambRaf) paintStaticStudioRoom();
+  }
+
+  function syncStageLighting() {
+    dynEl.querySelectorAll('[data-lrig]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.lrig === ambientBackdrop.lightingRig);
+    });
+    ensureAmbLoop();
+    if (!ambRaf) paintStaticStudioRoom();
   }
 
   function syncAmbientPalette(presetId) {
@@ -242,9 +282,10 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId) {
       ambientBackdrop.setPalette(p.palette, p.accent);
       if (!ambientBackdrop.enabled) {
         ambientBackdrop.snapPalette({ palette: p.palette, accent: p.accent }, 0.14);
-        paintStaticStudioRoom();
       }
     }
+    ensureAmbLoop();
+    if (!ambRaf) paintStaticStudioRoom();
   }
   if (getCurrentPresetId) syncAmbientPalette(getCurrentPresetId());
   ensureAmbLoop();
@@ -256,11 +297,11 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId) {
     }
   });
 
-  // 3. Universal Dynamics & Motion Tuning Drawer (toggle via 'Shift+D' or Settings Drawer)
+  // 3. Universal Dynamics & Stage Lighting Drawer (toggle via 'Shift+D' or Settings Drawer)
   const dynEl = document.createElement('aside');
   dynEl.id = 'sovDynamicsDrawer';
   dynEl.className = 'sov-dyn-drawer hidden';
-  dynEl.setAttribute('aria-label', 'Universal Visualizer Dynamics & Motion Tuner');
+  dynEl.setAttribute('aria-label', 'Universal Visualizer Dynamics & Stage Lighting Tuner');
 
   const sliderDefs = [
     { key: 'sensitivity', label: 'Sensitivity (Gain)', min: 0.25, max: 4.0, step: 0.05, fmt: (v) => v.toFixed(2) + '×' },
@@ -277,15 +318,19 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId) {
   dynEl.innerHTML = `
     <div class="sov-dyn-head">
       <div>
-        <strong>Dynamics &amp; Motion Tuner</strong>
-        <small>Response curve across all ${ALL_PRESETS.length} visuals</small>
+        <strong>Dynamics &amp; Stage Lighting</strong>
+        <small>Response &amp; illumination across all ${ALL_PRESETS.length} visuals</small>
       </div>
       <button type="button" class="sov-dyn-close" id="btnSovDynClose" title="Close" aria-label="Close dynamics tuner">✕</button>
     </div>
     <div class="sov-dyn-presets" id="sovDynPresets">
       ${Object.entries(DYNAMICS_PRESETS).map(([k, p]) => `<button type="button" class="sov-chip" data-dpreset="${escHtml(k)}">${escHtml(p.name)}</button>`).join('')}
     </div>
-    <div class="sov-dyn-toggles">
+    <div class="sov-dyn-toggles" id="sovLightRigBar">
+      <button type="button" class="sov-chip" data-lrig="studio" title="Balanced Studio Desk Key-Light">Studio Rig</button>
+      <button type="button" class="sov-chip" data-lrig="cinema" title="Overhead Anamorphic Volumetric Key-Light">Cinema Beam</button>
+      <button type="button" class="sov-chip" data-lrig="neon" title="Dual Complementary Edge Rim Washes">Dual Rim</button>
+      <button type="button" class="sov-chip" data-lrig="blackout" title="Deep Mastering Blackout Reference">Blackout</button>
       <button type="button" class="sov-chip" id="btnSovDrawerOrbs" title="Toggle Ambient Orbs (O)">Ambient Orbs <kbd class="sov-kbd">O</kbd></button>
     </div>
     <div class="sov-dyn-sliders" id="sovDynSliders">
@@ -308,6 +353,7 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId) {
     }
     const dOrb = document.getElementById('btnSovDrawerOrbs');
     if (dOrb) dOrb.classList.toggle('active', ambientBackdrop.enabled);
+    syncStageLighting();
   }
 
   function toggleDynamics() {
@@ -317,6 +363,13 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId) {
 
   dynEl.querySelector('#btnSovDrawerOrbs')?.addEventListener('click', () => {
     setAmbientOrbs(!ambientBackdrop.enabled);
+  });
+  dynEl.querySelector('#sovLightRigBar')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-lrig]');
+    if (!btn) return;
+    ambientBackdrop.setStageLighting({ rig: btn.dataset.lrig });
+    syncStageLighting();
+    if (onLightingChangeCb) onLightingChangeCb({ rig: btn.dataset.lrig });
   });
   dynEl.querySelector('#btnSovDynClose')?.addEventListener('click', toggleDynamics);
   dynEl.querySelector('#sovDynPresets')?.addEventListener('click', (e) => {
@@ -347,5 +400,19 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId) {
     else closePalette();
   }
 
-  return { openPalette, closePalette, togglePalette, syncAmbientPalette, toggleDynamics, setAmbientOrbs };
+  function setOnLightingChange(fn) {
+    onLightingChangeCb = fn;
+  }
+
+  return {
+    openPalette,
+    closePalette,
+    togglePalette,
+    syncAmbientPalette,
+    syncTheme,
+    syncStageLighting,
+    setOnLightingChange,
+    toggleDynamics,
+    setAmbientOrbs,
+  };
 }

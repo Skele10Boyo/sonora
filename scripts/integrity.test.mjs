@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { PRESETS, WORLD_3D_PRESETS, PRESET_CATEGORIES } from '../app/renderer/presets.js';
-import { SCENE_PLATE_FILES } from '../app/renderer/scene-plates.js';
 import { buildTopoShaders } from '../app/renderer/topo-shaders.js';
 import {
   SONY_SVG_PATH,
@@ -52,17 +51,12 @@ test('every renderer JS file is reachable from app.js or index.html (zero dead m
   assert.deepEqual(unreferenced, [], `Unreferenced JS files in app/renderer: ${unreferenced.join(', ')}`);
 });
 
-test('all scene plates on disk are registered in SCENE_PLATE_FILES and all registered plates exist', () => {
-  const diskPlates = fs.readdirSync(platesDir)
-    .filter((f) => /\.(jpg|jpeg|png|webp)$/i.test(f))
-    .sort();
-  const registered = new Set(Object.values(SCENE_PLATE_FILES));
-
-  const missingOnDisk = [...registered].filter((f) => !fs.existsSync(path.join(platesDir, f)));
-  assert.deepEqual(missingOnDisk, [], `Missing scene plate files on disk: ${missingOnDisk.join(', ')}`);
-
-  const unreferencedOnDisk = diskPlates.filter((f) => !registered.has(f));
-  assert.deepEqual(unreferencedOnDisk, [], `Unreferenced plate files in app/renderer/plates: ${unreferencedOnDisk.join(', ')}`);
+test('all static background photo plates and scene-plates loader have been removed (100% procedural)', () => {
+  assert.equal(fs.existsSync(path.join(rendererDir, 'scene-plates.js')), false, 'scene-plates.js must be removed');
+  if (fs.existsSync(platesDir)) {
+    const diskPlates = fs.readdirSync(platesDir).filter((f) => /\.(jpg|jpeg|png|webp)$/i.test(f));
+    assert.deepEqual(diskPlates, [], `Static raster plates remain in app/renderer/plates: ${diskPlates.join(', ')}`);
+  }
 });
 
 test('all 483 presets have valid metadata, valid engines, and complete WebGL shader registrations', () => {
@@ -89,9 +83,10 @@ test('all 483 presets have valid metadata, valid engines, and complete WebGL sha
     }
   }
 
-  // Ensure zero GLSL shaders reference undeclared sampler uniforms (uPlateTex / uSceneTex)
-  assert.equal(/\buPlateTex\b/.test(webglSrc), false, 'webgl-engine.js must not reference undeclared uPlateTex (use uPlate)');
-  assert.equal(/\buSceneTex\b/.test(webglSrc), false, 'webgl-engine.js must not reference undeclared uSceneTex (use uPlate)');
+  // Ensure zero GLSL shaders reference removed static plate sampler/uniform names
+  for (const sym of ['uPlate', 'uHasPlate', 'uPlateRes', 'uPlateTex', 'uSceneTex']) {
+    assert.equal(new RegExp(`\\b${sym}\\b`).test(webglSrc), false, `webgl-engine.js must not reference removed static plate uniform ${sym}`);
+  }
 });
 
 test('official Sony and PlayStation corporate logo SVGs and vector renderers exist', () => {

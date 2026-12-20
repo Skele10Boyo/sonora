@@ -1,7 +1,6 @@
 // Sonora — On-Demand Zero-Waste 3D Graphics & Visual Environments Engine
 // Strictly dormant (0 MB VRAM, 0% GPU, no WebGL context) until the user opens a 3D World.
-// Supports full-resolution photographic/museum plate textures composited with real-time GLSL optics.
-import { getScenePlate, hasScenePlateKey, preloadAllScenePlates } from './scene-plates.js';
+// 100% real-time procedural GLSL shaders — zero static background photos or plates.
 import { buildTopoShaders } from './topo-shaders.js';
 
 const VERT_SRC = `
@@ -26,45 +25,49 @@ uniform float uHigh;
 uniform float uEnergy;
 uniform float uLight;
 uniform float uShowEqLine;
+uniform vec3 uStage;
 uniform sampler2D uAudio;
-uniform sampler2D uPlate;
-uniform float uHasPlate;
-uniform vec2 uPlateRes;
 
+float glHalfW() {
+  return 0.5 * uRes.x / max(1.0, min(uRes.x, uRes.y));
+}
+vec2 fitUv(float minHalfW) {
+  float denom = min(uRes.y, uRes.x / max(1.0, 2.0 * minHalfW));
+  return (gl_FragCoord.xy - 0.5 * uRes) / max(1.0, denom);
+}
 float fft(float x) {
   return texture2D(uAudio, vec2(clamp(x, 0.0, 1.0), 0.25)).r;
 }
+vec3 applyStageLight(vec3 x) {
+  float stExp = uStage.x > 0.01 ? uStage.x : 1.0;
+  float stBloom = uStage.y >= 0.0 ? uStage.y : 1.0;
+  float rig = uStage.z;
+  vec3 c = x * stExp;
+  if (rig > 2.5) {
+    c = max(vec3(0.0), c - 0.010) * 1.06;
+  } else if (rig > 1.5) {
+    float edgeL = exp(-vUv.x * 3.4);
+    float edgeR = exp(-(1.0 - vUv.x) * 3.4);
+    c += (vec3(0.08, 0.42, 0.78) * edgeL + vec3(0.78, 0.24, 0.48) * edgeR) * (0.06 + uEnergy * 0.08) * stBloom * stExp;
+  } else if (rig > 0.5) {
+    float cone = exp(-pow((vUv.x - 0.5) * 1.85, 2.0)) * smoothstep(0.05, 1.0, vUv.y);
+    c += vec3(0.56, 0.74, 1.0) * cone * (0.055 + uEnergy * 0.065) * stBloom * stExp;
+  }
+  vec3 hi = max(vec3(0.0), c - 0.48);
+  c += hi * ((stBloom - 1.0) * 0.42 + max(0.0, stBloom - 0.4) * uEnergy * 0.12);
+  if (uLight > 0.5) {
+    c = c * 1.06 + vec3(0.012, 0.013, 0.015);
+  }
+  return max(vec3(0.0), c);
+}
 vec3 acesToneMap(vec3 x) {
+  x = applyStageLight(x);
   const float a = 2.51;
   const float b = 0.03;
   const float c = 2.43;
   const float d = 0.59;
   const float e = 0.14;
   return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
-}
-vec2 plateCoverUv(vec2 screenUv, vec2 pan, float zoom) {
-  float viewAsp = uRes.x / max(1.0, uRes.y);
-  float imgAsp = uPlateRes.x / max(1.0, uPlateRes.y);
-  vec2 uv = screenUv - 0.5;
-  if (viewAsp > imgAsp) {
-    uv.y *= imgAsp / viewAsp;
-  } else {
-    uv.x *= viewAsp / imgAsp;
-  }
-  uv /= max(1.0, zoom);
-  uv += 0.5 + pan;
-  return clamp(uv, vec2(0.002), vec2(0.998));
-}
-vec3 samplePlateSharp(vec2 uv, float amount) {
-  vec2 texel = 1.0 / max(uPlateRes, vec2(512.0));
-  vec3 c = texture2D(uPlate, uv).rgb;
-  vec3 blur = 0.25 * (
-    texture2D(uPlate, uv + vec2(texel.x, 0.0)).rgb +
-    texture2D(uPlate, uv - vec2(texel.x, 0.0)).rgb +
-    texture2D(uPlate, uv + vec2(0.0, texel.y)).rgb +
-    texture2D(uPlate, uv - vec2(0.0, texel.y)).rgb
-  );
-  return clamp(c + (c - blur) * amount, 0.0, 1.0);
 }
 float wave(float x) {
   return texture2D(uAudio, vec2(clamp(x, 0.0, 1.0), 0.75)).r * 2.0 - 1.0;
@@ -209,6 +212,416 @@ vec3 psSymbolColor(float kind) {
   if (kind < 1.5) return vec3(0.95, 0.28, 0.36);      // Circle Coral Red
   if (kind < 2.5) return vec3(0.24, 0.56, 1.00);      // Cross Cobalt Blue
   return vec3(0.96, 0.44, 0.74);                      // Square Rose Pink
+}
+`;
+
+// Shared 3D-shaded automotive cockpit architecture (aspect-safe from 4:3 to 32:9 ultrawide)
+const CAR_COCKPIT_GLSL = `
+float ckBox(vec2 p, vec2 b, float r) {
+  vec2 q = abs(p) - b + vec2(r);
+  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+float ckSeg(vec2 p, vec2 a, vec2 b) {
+  vec2 pa = p - a, ba = b - a;
+  float h = clamp(dot(pa, ba) / max(1e-5, dot(ba, ba)), 0.0, 1.0);
+  return length(pa - ba * h);
+}
+
+// Panoramic A-pillars, headliner, autodimming rear-view mirror & aerodynamic side mirror
+vec3 applyCockpitFrame(vec2 euv, float hw, vec3 extCol, vec3 ambLight, float openTop) {
+  vec3 c = extCol;
+  // Subtle lower windshield interior defroster/cluster reflection on glass
+  float cowlBase = -0.155 + 0.058 * exp(-pow((euv.x + 0.32) * 3.8, 2.0));
+  if (euv.y > cowlBase && euv.y < cowlBase + 0.14) {
+    float glassGhost = exp(-(euv.y - cowlBase) * 26.0) * exp(-pow((euv.x + 0.32) * 4.2, 2.0));
+    c += ambLight * glassGhost * 0.09;
+  }
+
+  // Aerodynamic left exterior side-view mirror housing & reflective rear-traffic glass (visible on >= 15:9 viewports)
+  if (hw > 0.74) {
+    vec2 mp = euv - vec2(-hw + 0.155, -0.095);
+    vec2 mSkew = vec2(mp.x + mp.y * 0.28, mp.y);
+    float dShell = ckBox(mSkew, vec2(0.105, 0.058), 0.028);
+    float dArm = ckSeg(euv, vec2(-hw + 0.04, -0.135), vec2(-hw + 0.09, -0.11)) - 0.018;
+    float shellM = smoothstep(0.004, -0.003, min(dShell, dArm));
+    if (shellM > 0.001) {
+      vec3 shellCol = vec3(0.022, 0.025, 0.034) + ambLight * smoothstep(-0.04, 0.06, mp.y) * 0.22;
+      float dGlass = ckBox(mSkew - vec2(0.006, -0.002), vec2(0.086, 0.043), 0.020);
+      if (dGlass < 0.002) {
+        // Reflected trailing headlights & wet road neon behind vehicle
+        vec3 rView = mix(vec3(0.015, 0.022, 0.040), ambLight * 0.38, smoothstep(0.04, -0.04, mp.y));
+        float hLight1 = exp(-length(mSkew - vec2(-0.02, -0.008)) * 52.0);
+        float hLight2 = exp(-length(mSkew - vec2(0.025, -0.008)) * 52.0);
+        rView += vec3(1.0, 0.92, 0.78) * (hLight1 + hLight2) * (0.75 + uEnergy * 0.45);
+        rView += ambLight * exp(-abs(mp.y + 0.015) * 85.0) * 0.35;
+        shellCol = mix(shellCol, rView, smoothstep(0.002, -0.003, dGlass));
+      }
+      c = mix(c, shellCol, shellM);
+    }
+  }
+
+  if (openTop < 0.5) {
+    // 3D-Shaded Alcantara A-Pillars anchored to true viewport edges (±hw) with recessed tweeter speaker pods
+    float slantL = -hw + 0.055 + (euv.y + 0.5) * 0.115;
+    float slantR =  hw - 0.055 - (euv.y + 0.5) * 0.115;
+    float dPilL = euv.x - slantL;
+    float dPilR = slantR - euv.x;
+    float pilL = smoothstep(0.006, -0.004, dPilL);
+    float pilR = smoothstep(0.006, -0.004, dPilR);
+    float roofY = 0.455 - pow(euv.x / max(0.65, hw), 2.0) * 0.028;
+    float roofM = smoothstep(roofY - 0.005, roofY + 0.005, euv.y);
+    float frameM = clamp(max(max(pilL, pilR), roofM), 0.0, 1.0);
+    if (frameM > 0.001) {
+      float edgeCyl = max(exp(-abs(dPilL) * 32.0), exp(-abs(dPilR) * 32.0));
+      float alcantara = fbm(euv * 95.0) * 0.014;
+      vec3 trim = vec3(0.020, 0.023, 0.032) + alcantara + ambLight * edgeCyl * 0.24;
+      // A-pillar A/B tweeter mesh grilles near lower base
+      vec2 twL = euv - vec2(slantL - 0.030, -0.07);
+      vec2 twR = euv - vec2(slantR + 0.030, -0.07);
+      float twMask = smoothstep(0.028, 0.023, min(length(twL * vec2(1.2, 0.85)), length(twR * vec2(1.2, 0.85))));
+      if (twMask > 0.01) {
+        float mesh = 0.55 + 0.45 * sin(euv.x * 420.0) * sin(euv.y * 420.0);
+        trim = mix(trim, vec3(0.05, 0.06, 0.08) * mesh, twMask);
+        trim += vec3(0.35, 0.40, 0.48) * exp(-abs(min(length(twL * vec2(1.2, 0.85)), length(twR * vec2(1.2, 0.85))) - 0.026) * 380.0);
+      }
+      c = mix(c, trim, frameM * 0.98);
+    }
+
+    // Overhead Frameless Autodimming Rear-View Mirror + Mounting Stalk
+    float stalk = smoothstep(0.011, 0.006, abs(euv.x - 0.04)) * step(0.39, euv.y) * step(euv.y, 0.47);
+    c = mix(c, vec3(0.025, 0.028, 0.036), stalk);
+    vec2 rvP = euv - vec2(0.04, 0.375);
+    float dRv = ckBox(rvP, vec2(0.145, 0.036), 0.014);
+    float rvM = smoothstep(0.004, -0.003, dRv);
+    if (rvM > 0.001) {
+      vec3 rvCol = vec3(0.015, 0.020, 0.030);
+      if (dRv < -0.004) {
+        // Live rear-highway reflection inside mirror glass
+        rvCol = mix(vec3(0.012, 0.018, 0.034), ambLight * 0.32, smoothstep(0.03, -0.03, rvP.y));
+        float carBehind = exp(-length(rvP - vec2(-0.035, -0.006)) * 65.0) + exp(-length(rvP - vec2(0.015, -0.006)) * 65.0);
+        float carFar = exp(-length(rvP - vec2(0.075, 0.002)) * 85.0);
+        rvCol += vec3(1.0, 0.92, 0.78) * carBehind * 0.85 + ambLight * carFar * 0.75;
+        // Autodimming green power LED dot
+        rvCol += vec3(0.12, 0.95, 0.52) * smoothstep(0.004, 0.001, length(rvP - vec2(0.122, -0.022)));
+      } else {
+        rvCol = vec3(0.08, 0.10, 0.14) + ambLight * 0.18;
+      }
+      c = mix(c, rvCol, rvM);
+    }
+  } else {
+    // Open-Top Roadster Chrome Windshield Header Rail + Vintage Chrome Pedestal Rear-View Mirror
+    float wsTop = 0.445 - pow(euv.x / max(0.65, hw), 2.0) * 0.035;
+    float chromeFrame = smoothstep(0.011, 0.004, abs(euv.y - wsTop));
+    float sidePost = smoothstep(0.014, 0.006, min(abs(euv.x - (-hw + 0.04 + (euv.y + 0.5) * 0.10)), abs(euv.x - (hw - 0.04 - (euv.y + 0.5) * 0.10)))) * step(euv.y, wsTop + 0.01);
+    c = mix(c, vec3(0.55, 0.58, 0.65) + ambLight * 0.35, clamp(max(chromeFrame, sidePost), 0.0, 1.0) * 0.92);
+  }
+  return c;
+}
+
+// High-detail circular analog gauge with machined bezel, 12 major + 36 minor radial ticks, redline sector, needle shadow & glass glare
+vec3 drawCockpitDial(vec3 baseCol, vec2 p, float rad, float val, vec3 dialTint, vec3 needleTint) {
+  float r = length(p);
+  if (r > rad + 0.012) return baseCol;
+  float bezelOuter = smoothstep(rad + 0.008, rad + 0.003, r);
+  float faceMask = smoothstep(rad - 0.003, rad - 0.007, r);
+
+  // Machined metallic bevel ring with directional top catchlight
+  float bevelShade = 0.45 + 0.55 * (p.y / max(0.001, r));
+  vec3 bezelCol = mix(vec3(0.08, 0.10, 0.14), vec3(0.52, 0.58, 0.68), bevelShade) + dialTint * 0.18;
+  vec3 c = mix(baseCol, bezelCol, bezelOuter);
+
+  if (faceMask > 0.001) {
+    // Deep matte-velvet recessed gauge face + subtle inner shadow from bezel overhang
+    vec3 face = vec3(0.008, 0.010, 0.016) * (0.75 + 0.25 * smoothstep(rad, rad * 0.6, r));
+    // Convention: angle swept clockwise from 7:30 (-2.35 rad from +Y? Use atan(p.x, p.y): 0 = 12 o'clock, -2.35 = 7:30, +2.35 = 4:30)
+    float clk = atan(p.x, p.y); // -PI..+PI, 0 at 12 o'clock
+    float sweepSpan = step(abs(clk), 2.38);
+
+    // Subtle backlit outer scale halo & redline arc (clk > 1.35 .. 2.36)
+    float arcRing = exp(-abs(r - rad * 0.84) * 260.0) * sweepSpan;
+    float isRedline = smoothstep(1.32, 1.45, clk) * step(clk, 2.38);
+    face += mix(dialTint * 0.55, vec3(1.0, 0.16, 0.20), isRedline) * arcRing;
+
+    // 48 minor ticks + 11 crisp major radial ticks
+    float tickNorm = (clk + 2.35) / 4.70;
+    if (tickNorm > -0.02 && tickNorm < 1.02) {
+      float majPh = abs(fract(tickNorm * 10.0 + 0.5) - 0.5) / 10.0;
+      float minPh = abs(fract(tickNorm * 40.0 + 0.5) - 0.5) / 40.0;
+      float majTick = smoothstep(0.007, 0.002, majPh) * smoothstep(rad * 0.66, rad * 0.69, r) * smoothstep(rad * 0.86, rad * 0.83, r);
+      float minTick = smoothstep(0.004, 0.001, minPh) * smoothstep(rad * 0.75, rad * 0.77, r) * smoothstep(rad * 0.86, rad * 0.84, r);
+      vec3 tCol = mix(dialTint, vec3(1.0, 0.20, 0.24), isRedline);
+      face += tCol * (majTick * 1.25 + minTick * 0.55);
+      // Numeral dot pills inward of major ticks
+      float numPip = smoothstep(0.012, 0.004, majPh) * exp(-abs(r - rad * 0.56) * 260.0);
+      face += mix(vec3(0.82, 0.88, 0.96), vec3(1.0, 0.28, 0.28), isRedline) * numPip * 0.65;
+    }
+
+    // Mini digital OLED gear/odometer window at bottom of dial
+    float odoBox = ckBox(p - vec2(0.0, -rad * 0.42), vec2(rad * 0.26, rad * 0.11), 0.003);
+    if (odoBox < 0.0) {
+      face = vec3(0.012, 0.022, 0.036) + dialTint * (0.35 + 0.35 * step(0.35, fract(p.x * 160.0))) * smoothstep(-0.001, -0.004, odoBox);
+    }
+
+    // Illuminated tapered needle + soft drop shadow + brushed center cap
+    float tgtClk = -2.32 + clamp(val, 0.0, 1.0) * 4.64;
+    vec2 nDir = vec2(sin(tgtClk), cos(tgtClk));
+    float shadowD = ckSeg(p - vec2(0.003, -0.004), -nDir * rad * 0.14, nDir * rad * 0.80);
+    face *= 1.0 - 0.55 * smoothstep(0.008, 0.002, shadowD);
+
+    float needleD = ckSeg(p, -nDir * rad * 0.14, nDir * rad * 0.80);
+    float needleCore = smoothstep(0.0036, 0.0010, needleD);
+    float needleGlow = exp(-needleD * 145.0);
+    face += needleTint * (needleCore * 1.65 + needleGlow * 0.55);
+
+    // Center spun-aluminum needle boss
+    float capM = smoothstep(rad * 0.14, rad * 0.11, r);
+    face = mix(face, vec3(0.14, 0.16, 0.22) + vec3(0.45) * smoothstep(0.0, rad * 0.12, p.y), capM);
+    face += dialTint * exp(-abs(r - rad * 0.13) * 340.0) * 0.65;
+
+    // Curved anti-reflective watch-crystal glass sheen across upper half
+    float glare = smoothstep(0.02, -0.03, p.y - p.x * 0.35 - rad * 0.12) * smoothstep(rad * 0.95, rad * 0.2, r);
+    face += vec3(0.65, 0.78, 0.95) * glare * 0.055;
+
+    c = mix(c, face, faceMask);
+  }
+  return c;
+}
+
+// Sculpted Double-DIN Head-Unit Chassis with Physical Knurled Rotary Encoders, Tactile Backlit Buttons & High-Res Spectrum Screen
+vec3 drawCockpitHeadUnit(vec3 dashCol, vec2 p, vec2 halfSz, vec3 colLow, vec3 colHigh, float trimStyle) {
+  float dChassis = ckBox(p, halfSz + vec2(0.024, 0.020), 0.012);
+  if (dChassis > 0.006) return dashCol;
+
+  // Chamfered brushed-metal or satin-obsidian outer DIN bezel
+  vec3 bezelBase = trimStyle > 0.5
+    ? vec3(0.22, 0.24, 0.28) * (0.85 + 0.15 * sin(p.y * 420.0))
+    : vec3(0.035, 0.040, 0.054);
+  bezelBase += vec3(0.35, 0.42, 0.52) * exp(-abs(dChassis) * 280.0) * smoothstep(-halfSz.y, halfSz.y, p.y);
+  vec3 c = mix(dashCol, bezelBase, smoothstep(0.004, -0.002, dChassis));
+
+  // Inner display glass aperture (inset slightly above bottom button row & between side rotary knobs)
+  vec2 scrOff = p - vec2(0.0, 0.005);
+  vec2 scrHalf = halfSz - vec2(0.026, 0.016);
+  float dScr = ckBox(scrOff, scrHalf, 0.006);
+  if (dScr < 0.002) {
+    vec2 duv = clamp((scrOff + scrHalf) / (2.0 * scrHalf), 0.0, 1.0);
+    vec3 scr = vec3(0.006, 0.010, 0.020);
+    // Subtle VFD/OLED pixel graticule
+    scr += colLow * 0.025 * step(0.88, fract(duv.y * 16.0));
+    if (duv.x > 0.04 && duv.x < 0.96 && duv.y > 0.08 && duv.y < 0.88) {
+      float nx = (duv.x - 0.04) / 0.92;
+      float bIdx = floor(nx * 20.0);
+      float bCell = fract(nx * 20.0);
+      float u = (bIdx + 0.5) / 20.0;
+      float fv = fft(clamp(0.03 + pow(u, 1.16) * 0.88, 0.03, 0.94));
+      float barTop = 0.10 + pow(fv, 0.85) * 0.70;
+      float colM = smoothstep(0.12, 0.24, bCell) * smoothstep(0.88, 0.76, bCell);
+      float segM = 0.42 + 0.58 * step(0.22, fract((duv.y - 0.08) * 18.0));
+      float inBar = step(0.09, duv.y) * smoothstep(barTop + 0.012, barTop - 0.006, duv.y) * colM;
+      float peakCap = exp(-abs(duv.y - (barTop + 0.035)) * 95.0) * colM;
+      vec3 bTint = mix(colLow, colHigh, clamp(u * 0.65 + (duv.y - 0.1) * 0.55, 0.0, 1.0));
+      scr += bTint * inBar * segM * (1.15 + fv * 0.65);
+      scr += mix(colHigh, vec3(1.0), 0.55) * peakCap * (0.75 + fv * 0.65);
+      if (uShowEqLine > 0.5) {
+        float wy = 0.74 + wave(nx) * (0.08 + uEnergy * 0.05);
+        scr += vec3(0.92, 0.97, 1.0) * exp(-abs(duv.y - wy) * 68.0) * 0.85;
+      }
+    }
+    // Top OLED status header indicators + diagonal smoked-glass reflection
+    float statusPip = step(0.89, duv.y) * step(duv.y, 0.94) * step(0.25, fract(duv.x * 7.0)) * step(duv.x, 0.72);
+    scr += colLow * statusPip * 0.55;
+    scr += vec3(0.45, 0.58, 0.75) * smoothstep(0.14, -0.08, duv.x - duv.y * 0.75 - 0.12) * 0.065;
+    c = mix(c, scr, smoothstep(0.002, -0.002, dScr));
+  }
+
+  // Left & Right Physical Knurled Rotary Volume / DSP Encoders with Illuminated Halo Rings
+  for (int k = -1; k <= 1; k += 2) {
+    vec2 kp = p - vec2(float(k) * (halfSz.x + 0.002), -halfSz.y + 0.012);
+    float kr = length(kp);
+    if (kr < 0.024) {
+      float knurl = 0.75 + 0.25 * cos(atan(kp.y, kp.x) * 20.0);
+      vec3 knob = vec3(0.10, 0.12, 0.16) * knurl + vec3(0.35) * smoothstep(-0.015, 0.018, kp.y);
+      c = mix(c, knob, smoothstep(0.020, 0.017, kr));
+      c += colLow * exp(-abs(kr - 0.020) * 420.0) * 0.95;
+    }
+  }
+  // Row of 6 backlit tactile preset micro-keys along lower DIN chin
+  if (abs(p.x) < halfSz.x - 0.032 && abs(p.y - (-halfSz.y - 0.006)) < 0.007) {
+    float bx = (p.x + halfSz.x - 0.032) / max(0.01, 2.0 * (halfSz.x - 0.032));
+    float keyMask = smoothstep(0.12, 0.20, fract(bx * 6.0)) * smoothstep(0.88, 0.80, fract(bx * 6.0));
+    c += mix(colLow, colHigh, bx) * keyMask * exp(-abs(p.y - (-halfSz.y - 0.006)) * 420.0) * 0.85;
+  }
+  return c;
+}
+
+// True 3D-Normal-Shaded Anatomical Steering Wheel (style 0 = Perforated Leather 3-Spoke, 1 = Classic Mahogany Nardi Wood + Slotted Alloy, 2 = Forged-Carbon F1 Yoke)
+vec3 drawCockpitWheel(vec3 baseCol, vec2 p, float steerAng, vec3 rimLight, float wheelStyle) {
+  // Stationary steering column shroud & turn-signal / wiper stalks behind wheel
+  float shroud = smoothstep(0.006, -0.004, ckBox(p - vec2(0.0, -0.02), vec2(0.072, 0.065), 0.025));
+  vec3 c = mix(baseCol, vec3(0.016, 0.018, 0.025), shroud * 0.95);
+  float stalkL = smoothstep(0.009, 0.004, ckSeg(p, vec2(-0.06, 0.01), vec2(-0.195, 0.055)));
+  float stalkR = smoothstep(0.009, 0.004, ckSeg(p, vec2( 0.06, 0.01), vec2( 0.195, 0.055)));
+  c = mix(c, vec3(0.028, 0.032, 0.042) + rimLight * 0.08, clamp(max(stalkL, stalkR), 0.0, 1.0));
+
+  vec2 wp = rot2(-steerAng * 0.58) * p;
+  float r = length(wp);
+  float ang = atan(wp.y, wp.x);
+
+  // Brushed aluminum / carbon shift paddles tucked behind horizontal spokes
+  if (wheelStyle != 1.0) {
+    vec2 padP = vec2(abs(wp.x) - 0.135, wp.y - 0.042);
+    float dPad = ckBox(padP, vec2(0.022, 0.048), 0.008);
+    if (dPad < 0.003) {
+      c = mix(c, vec3(0.22, 0.25, 0.32) + rimLight * 0.22, smoothstep(0.003, -0.002, dPad));
+    }
+  }
+
+  float rimD = 1.0;
+  float tubeHalf = 0.021;
+  if (wheelStyle > 1.5) {
+    // Style 2: Angular Forged-Carbon Hypercar / F1 Yoke (open top for unobstructed OLED view!)
+    float dRect = abs(ckBox(wp, vec2(0.215, 0.125), 0.048));
+    rimD = dRect;
+    if (wp.y > 0.085 && abs(wp.x) < 0.145) rimD = 1.0; // open upper yoke cutout
+    tubeHalf = 0.020;
+  } else {
+    // Styles 0 & 1: Circular Sports Wheel with 10-and-2 Anatomical Thumb Bolsters & Optional Flat-Bottom D-Cut
+    float flatBot = (wheelStyle < 0.5 && wp.y < -0.190) ? (-0.204 - wp.y) * 0.55 : 0.0;
+    float rTarget = 0.238 - max(0.0, flatBot);
+    float bolster = (wheelStyle < 0.5) ? 0.0055 * exp(-pow((abs(ang - 1.5708) - 1.05) * 4.5, 2.0)) : 0.0;
+    tubeHalf = (wheelStyle > 0.5 ? 0.0175 : 0.0215) + bolster;
+    rimD = abs(r - rTarget);
+  }
+
+  // 3-Spoke Y-Frame + Sculpted Center Horn / Airbag Boss
+  float spkL = ckSeg(wp, vec2(-0.055, -0.005), vec2(-0.222, -0.024)) - 0.021;
+  float spkR = ckSeg(wp, vec2( 0.055, -0.005), vec2( 0.222, -0.024)) - 0.021;
+  float spkB = ckSeg(wp, vec2(0.0, -0.050), vec2(0.0, -0.222)) - 0.020;
+  float dSpokes = min(min(spkL, spkR), spkB);
+  float dBoss = length(wp * vec2(0.92, 1.04)) - 0.066;
+
+  // Composite Spokes & Center Hub first, then 3D Toroidal Rim cleanly on top
+  float spokeM = smoothstep(0.003, -0.002, dSpokes) * step(r, 0.238);
+  if (spokeM > 0.001) {
+    vec3 spkCol = wheelStyle > 0.5 && wheelStyle < 1.5
+      ? vec3(0.56, 0.60, 0.66) * (0.75 + 0.25 * (wp.y * 5.0 + 0.5)) // Classic Nardi brushed alloy spokes
+      : vec3(0.075, 0.085, 0.110) + vec3(0.18) * exp(-abs(wp.y + 0.014) * 90.0);
+    // Classic Nardi lightening holes in alloy spokes
+    if (wheelStyle > 0.5 && wheelStyle < 1.5) {
+      float hole = smoothstep(0.011, 0.007, abs(length(vec2(abs(wp.x) - 0.14, wp.y + 0.015)) - 0.002));
+      spkCol = mix(spkCol, baseCol * 0.5, hole * 0.85);
+    }
+    c = mix(c, spkCol, spokeM);
+  }
+
+  float bossM = smoothstep(0.003, -0.002, dBoss);
+  if (bossM > 0.001) {
+    float domeZ = sqrt(max(0.0, 1.0 - pow(length(wp) / 0.068, 2.0)));
+    vec3 bNorm = normalize(vec3(wp.x * 8.0, wp.y * 8.0, domeZ));
+    float bLit = max(dot(bNorm, normalize(vec3(-0.2, 0.75, 0.62))), 0.0);
+    vec3 bossCol = vec3(0.032, 0.035, 0.046) * (0.45 + bLit * 1.15) + rimLight * pow(max(bNorm.y, 0.0), 2.0) * 0.18;
+    // Recessed chrome manufacturer emblem ring in center of horn pad
+    float crestRing = exp(-abs(length(wp) - 0.024) * 380.0);
+    bossCol += mix(vec3(0.65, 0.70, 0.78), rimLight, 0.35) * crestRing * 0.85;
+    c = mix(c, bossCol, bossM);
+  }
+
+  float rimM = smoothstep(tubeHalf + 0.0025, tubeHalf - 0.0020, rimD);
+  if (rimM > 0.001) {
+    // True 3D toroidal tube cross-section normal for lifelike studio/highway rim speculars!
+    vec2 radDir = wheelStyle > 1.5 ? normalize(wp + vec2(1e-4)) : (wp / max(1e-4, r));
+    float signedCross = (wheelStyle > 1.5 ? (ckBox(wp, vec2(0.215, 0.125), 0.048)) : (r - 0.238)) / tubeHalf;
+    signedCross = clamp(signedCross, -0.98, 0.98);
+    vec3 tubeN = normalize(vec3(radDir * signedCross, sqrt(max(0.02, 1.0 - signedCross * signedCross))));
+    vec3 keyDir = normalize(vec3(0.0, 0.78, 0.62));
+    float diff = max(dot(tubeN, keyDir), 0.0);
+    float spec = pow(max(dot(reflect(-keyDir, tubeN), vec3(0.0, 0.0, 1.0)), 0.0), wheelStyle > 0.5 && wheelStyle < 1.5 ? 56.0 : 20.0);
+
+    vec3 rimMat;
+    if (wheelStyle > 0.5 && wheelStyle < 1.5) {
+      // Gloss-lacquered Italian Mahogany Wood Rim with dark ebony inlay pinstripe
+      float woodGrain = fbm(vec2(ang * 9.0, r * 45.0));
+      rimMat = mix(vec3(0.18, 0.07, 0.025), vec3(0.42, 0.17, 0.06), woodGrain) * (0.35 + diff * 1.15);
+      rimMat *= 1.0 - 0.55 * exp(-abs(signedCross) * 14.0); // classic dark Nardi center inlay line
+      rimMat += (vec3(1.0, 0.85, 0.68) + rimLight * 0.4) * spec * 0.95;
+    } else if (wheelStyle > 1.5) {
+      // Forged Carbon + Perforated Alcantara Yoke Grips + Top F1 Shift LEDs
+      float weave = 0.82 + 0.18 * sin(wp.x * 280.0) * cos(wp.y * 280.0);
+      rimMat = vec3(0.030, 0.035, 0.048) * weave * (0.42 + diff * 1.1) + rimLight * (spec * 0.55 + max(0.0, tubeN.y) * 0.22);
+    } else {
+      // Nappa Leather + Perforated Side Grip Zones + Red/Amber 12-O'Clock Rally Center Stripe
+      float sideGrip = smoothstep(0.35, 0.65, abs(wp.x) / 0.22);
+      float perf = 1.0 - 0.28 * sideGrip * smoothstep(0.32, 0.12, length(fract(wp * 165.0) - 0.5));
+      rimMat = vec3(0.032, 0.035, 0.046) * perf * (0.40 + diff * 1.05) + (vec3(0.55, 0.62, 0.72) + rimLight * 0.6) * spec * 0.36;
+      rimMat += rimLight * max(0.0, tubeN.y) * 0.18;
+      // 12 o'clock stitched leather rally centering band
+      float topBand = smoothstep(0.016, 0.010, abs(wp.x)) * step(0.18, wp.y);
+      rimMat = mix(rimMat, mix(rimLight, vec3(0.92, 0.18, 0.20), 0.65) * (0.5 + diff * 0.8), topBand);
+    }
+    c = mix(c, rimMat, rimM);
+  }
+  return c;
+}
+
+// Sculpted 3D Dashboard Cowl with Binnacle Recess, Contrast French Stitching, Brushed HVAC Vents & Ambient Light-Pipe
+vec3 drawSculptedDashSurface(vec2 euv, float hw, float cowlY, vec3 matBase, vec3 stitchCol, vec3 ambLight, float matStyle) {
+  float dy = cowlY - euv.y; // >= 0 inside dash
+  // Micro-grain leather / Alcantara / forged-carbon / Italian slatted texture
+  float tex = 1.0;
+  if (matStyle > 1.5) {
+    // Forged carbon weave
+    tex = 0.84 + 0.16 * sin((euv.x + euv.y) * 260.0) * cos((euv.x - euv.y) * 260.0);
+  } else if (matStyle > 0.5) {
+    // 1980s Italian wedge horizontal louver slats on passenger fascia
+    float isPass = smoothstep(-0.02, 0.06, euv.x);
+    tex = (0.92 + 0.08 * fbm(euv * 130.0)) * (1.0 - 0.22 * isPass * step(0.55, fract(euv.y * 110.0)));
+  } else {
+    // Fine grained Nappa leather
+    tex = 0.90 + 0.10 * fbm(euv * 145.0);
+  }
+
+  // Simulated 3D cylindrical top-roll shading along cowl brow + lower ambient footwell shadow
+  float topRoll = exp(-dy * 26.0);
+  float underBrowShadow = smoothstep(0.0, 0.045, dy);
+  vec3 dash = matBase * tex * (0.55 + 0.55 * topRoll) * (0.65 + 0.35 * underBrowShadow);
+  dash += ambLight * exp(-dy * 52.0) * (0.42 + uBass * 0.24);
+
+  // Contrast French Double-Stitching Seam following the sculpted cowl contour across the entire cabin!
+  float stitchLine1 = exp(-abs(dy - 0.022) * 520.0);
+  float stitchLine2 = exp(-abs(dy - 0.030) * 520.0);
+  float dashThread = smoothstep(0.28, 0.42, fract(euv.x * 86.0)) * smoothstep(0.86, 0.72, fract(euv.x * 86.0));
+  dash = mix(dash, stitchCol * (0.65 + 0.55 * topRoll), clamp((stitchLine1 + stitchLine2) * dashThread, 0.0, 1.0) * 0.88);
+
+  // Recessed Driver Instrument Binnacle Well (centered at x = -0.32, y = -0.275)
+  float dBin = ckBox(euv - vec2(-0.32, -0.275), vec2(0.225, 0.105), 0.048);
+  if (dBin < 0.012) {
+    float hoodBevel = exp(-abs(dBin) * 240.0) * smoothstep(-0.30, -0.16, euv.y);
+    dash = mix(dash, vec3(0.007, 0.009, 0.014), smoothstep(0.004, -0.006, dBin) * 0.94);
+    dash += (vec3(0.24, 0.28, 0.36) + ambLight * 0.45) * hoodBevel * 0.55;
+  }
+
+  // Brushed-Metal / Satin-Chrome HVAC Air Louver Vents (Passenger side + outer ultrawide vent!)
+  for (int v = 0; v < 2; v++) {
+    float vx = v == 0 ? 0.50 : (hw - 0.18);
+    if (v == 1 && hw < 0.88) continue;
+    vec2 vp = euv - vec2(vx, -0.245);
+    float dVent = ckBox(vp, vec2(0.068, 0.034), 0.008);
+    if (dVent < 0.005) {
+      float slats = step(0.38, fract(vp.y * 145.0));
+      float vaneKnob = smoothstep(0.010, 0.006, ckBox(vp, vec2(0.012, 0.006), 0.002));
+      vec3 ventIn = vec3(0.012, 0.015, 0.022) + vec3(0.12, 0.14, 0.18) * slats * 0.55;
+      ventIn = mix(ventIn, vec3(0.55, 0.60, 0.68), vaneKnob);
+      dash = mix(dash, ventIn, smoothstep(0.003, -0.002, dVent));
+      dash += vec3(0.42, 0.48, 0.58) * exp(-abs(dVent) * 340.0) * 0.75;
+    }
+  }
+
+  // Continuous Fiber-Optic Ambient Cabin Light-Pipe running from center stack to passenger door
+  if (euv.x > 0.39) {
+    float pipe = exp(-abs(euv.y - (-0.315)) * 380.0) * smoothstep(0.39, 0.43, euv.x) * smoothstep(hw - 0.04, hw - 0.10, euv.x);
+    dash += ambLight * pipe * (0.75 + uEnergy * 0.55);
+  }
+  return dash;
 }
 `;
 
@@ -359,7 +772,7 @@ void main() {
   // Filmic contrast curve
   col = col / (1.0 + col * 0.22);
   col = pow(max(col, 0.0), vec3(0.94));
-  gl_FragColor = vec4(col, 1.0);
+  gl_FragColor = vec4(clamp(applyStageLight(col), 0.0, 1.0), 1.0);
 }
 `,
 
@@ -444,7 +857,7 @@ void main() {
     col += vec3(0.24, 0.78, 1.0) * cav * (0.35 + uHigh * 0.85);
     col += vec3(1.0, 0.97, 0.92) * spec * 1.15;
   }
-  gl_FragColor = vec4(col, 1.0);
+  gl_FragColor = vec4(clamp(applyStageLight(col), 0.0, 1.0), 1.0);
 }
 `,
 
@@ -561,7 +974,7 @@ void main() {
     col = mix(col, bg, 1.0 - exp(-tCol * 0.14));
   }
 
-  gl_FragColor = vec4(col, 1.0);
+  gl_FragColor = vec4(clamp(applyStageLight(col), 0.0, 1.0), 1.0);
 }
 `,
 
@@ -662,7 +1075,7 @@ void main() {
     }
   }
 
-  gl_FragColor = vec4(col, 1.0);
+  gl_FragColor = vec4(clamp(applyStageLight(col), 0.0, 1.0), 1.0);
 }
 `,
 
@@ -824,16 +1237,16 @@ void main() {
 }
 `,
 
-  // 7. OPTICAL DISPERSION PRISM — Live 3D Rotating BK7 Crystal Prism, Snell Refraction & 18-Band Cauchy Dispersion
+  // 7. OPTICAL DISPERSION PRISM — Real-Time 3D BK7 Crystal Prism on Anodized Optical Table & Cauchy Dispersion
   prism: COMMON_HEADER + `
 vec3 spectralColor(float u) {
-  vec3 c0 = vec3(1.00, 0.12, 0.10);
-  vec3 c1 = vec3(1.00, 0.46, 0.06);
-  vec3 c2 = vec3(1.00, 0.88, 0.16);
-  vec3 c3 = vec3(0.14, 0.96, 0.42);
+  vec3 c0 = vec3(1.00, 0.10, 0.08);
+  vec3 c1 = vec3(1.00, 0.44, 0.05);
+  vec3 c2 = vec3(1.00, 0.88, 0.14);
+  vec3 c3 = vec3(0.12, 0.96, 0.44);
   vec3 c4 = vec3(0.06, 0.86, 1.00);
-  vec3 c5 = vec3(0.18, 0.42, 1.00);
-  vec3 c6 = vec3(0.58, 0.16, 1.00);
+  vec3 c5 = vec3(0.20, 0.42, 1.00);
+  vec3 c6 = vec3(0.62, 0.16, 1.00);
   float s = clamp(u, 0.0, 1.0) * 6.0;
   if (s < 1.0) return mix(c0, c1, s);
   if (s < 2.0) return mix(c1, c2, s - 1.0);
@@ -843,96 +1256,177 @@ vec3 spectralColor(float u) {
   return mix(c5, c6, s - 5.0);
 }
 
+float sdTriPrism(vec3 p, vec2 h) {
+  vec3 q = abs(p);
+  return max(q.z - h.y, max(q.x * 0.866025 + p.y * 0.5, -p.y) - h.x * 0.5);
+}
+
+float mapPrism(vec3 p) {
+  vec3 q = p - vec3(0.0, 0.08, 0.0);
+  q.xz = rot2(sin(uTime * 0.22) * 0.12 + uCam.x * 0.30) * q.xz;
+  return sdTriPrism(q, vec2(0.86, 0.62)) - 0.018;
+}
+
+vec3 prismNormal(vec3 p) {
+  vec2 e = vec2(0.0025, 0.0);
+  return normalize(vec3(
+    mapPrism(p + e.xyy) - mapPrism(p - e.xyy),
+    mapPrism(p + e.yxy) - mapPrism(p - e.yxy),
+    mapPrism(p + e.yyx) - mapPrism(p - e.yyx)
+  ));
+}
+
 void main() {
-  vec2 suv = gl_FragCoord.xy / uRes;
-  vec2 pan = vec2(uCam.x * 0.015, uCam.y * 0.012);
-  vec2 puv = plateCoverUv(suv, pan, 1.03);
+  vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
+  float yaw = uCam.x * 0.42 + sin(uTime * 0.14) * 0.08;
+  float pitch = clamp(0.24 + uCam.y * 0.26, 0.05, 0.65);
+  vec3 ro = vec3(sin(yaw) * 3.68, pitch * 2.15 + 0.22, cos(yaw) * 3.68);
+  vec3 ta = vec3(0.0, 0.08, 0.0);
+  vec3 cw = normalize(ta - ro);
+  vec3 cu = normalize(cross(cw, vec3(0.0, 1.0, 0.0)));
+  vec3 cv = cross(cu, cw);
+  vec3 rd = normalize(uv.x * cu + uv.y * cv + 1.65 * cw);
 
-  // 1. High-resolution photographic Thorlabs black-anodized optical bench & stationary BK7 glass prism
-  vec3 col;
-  if (uHasPlate > 0.5) {
-    col = samplePlateSharp(puv, 0.28);
-    // Deepen lab ambiance slightly so the optical laser and dispersed spectrum blaze realistically
-    col *= 0.92;
-  } else {
-    col = vec3(0.014, 0.018, 0.026);
+  // Dark optical laboratory studio backdrop with subtle softbox gradient
+  vec3 col = mix(vec3(0.016, 0.022, 0.036), vec3(0.006, 0.008, 0.015), clamp(rd.y * 1.6 + 0.35, 0.0, 1.0));
+  col += vec3(0.06, 0.11, 0.19) * exp(-dot(rd.xy, rd.xy) * 2.2) * (0.42 + uEnergy * 0.28);
+
+  // Precision black-anodized optical breadboard table (y = -0.37) with M6 mounting grid & caustics
+  float tableY = -0.37;
+  if (rd.y < -0.002) {
+    float tTab = (tableY - ro.y) / rd.y;
+    if (tTab > 0.0 && tTab < 18.0) {
+      vec3 tp = ro + rd * tTab;
+      float distFade = exp(-tTab * 0.16);
+      float grain = fbm(vec2(tp.x * 18.0, tp.z * 3.5)) * 0.018;
+      vec2 grid = fract(tp.xz * 3.4) - 0.5;
+      float hole = smoothstep(0.11, 0.075, length(grid));
+      float chamf = exp(-abs(length(grid) - 0.11) * 55.0);
+      vec3 tabCol = vec3(0.022, 0.026, 0.034) + grain;
+      tabCol = mix(tabCol, vec3(0.005, 0.006, 0.009), hole * 0.92);
+      tabCol += vec3(0.09, 0.11, 0.15) * chamf * 0.35;
+
+      // Soft contact shadow directly under triangular crystal plinth
+      float prSh = exp(-dot(tp.xz * vec2(1.4, 1.25), tp.xz * vec2(1.4, 1.25)) * 2.6);
+      tabCol *= 1.0 - prSh * 0.72;
+
+      // Incident white-blue laser reflection pool along left optical axis
+      if (tp.x < -0.22) {
+        float beamY = -0.08 * (tp.x + 0.25);
+        float dL = abs(tp.z - beamY);
+        tabCol += vec3(0.68, 0.88, 1.0) * exp(-dL * 8.5) * exp(-abs(tp.x + 0.55) * 0.65) * (0.28 + uEnergy * 0.38);
+      }
+
+      // Vivid Cauchy rainbow caustic projection across the anodized breadboard surface (x > 0.2)
+      if (tp.x > 0.16) {
+        float dx = tp.x - 0.16;
+        float fanSpan = 0.22 + dx * 0.72;
+        float fanU = (0.12 - tp.z / max(0.2, fanSpan)) * 0.5 + 0.5;
+        if (fanU > -0.1 && fanU < 1.1) {
+          float fBin = fft(clamp(fanU, 0.03, 0.94));
+          float mask = smoothstep(0.0, 0.12, fanU) * smoothstep(1.0, 0.88, fanU) * exp(-dx * 0.55);
+          float specCatch = 0.65 + 0.35 * (1.0 - hole) + grain * 18.0;
+          float ripple = 0.78 + 0.22 * sin(tp.x * 16.0 - uFlow * 4.0 + fanU * 14.0);
+          tabCol += spectralColor(fanU) * mask * specCatch * ripple * (0.22 + fBin * 0.68) * (1.0 - hole * 0.8);
+        }
+      }
+      col = mix(col, tabCol, distFade);
+    }
   }
 
-  // Exact photographic prism coordinates in plateCoverUv space (stationary, rock-solid on bench!)
-  vec2 entryP = vec2(0.395, 0.525);
-  vec2 exitP  = vec2(0.605, 0.510);
-
-  // 2. Incoming coherent white-blue laser beam from far left into left crystal facet
-  if (puv.x <= entryP.x + 0.015) {
-    float dx = max(0.0, entryP.x - puv.x);
-    float waveMod = uShowEqLine > 0.5 ? wave(clamp(1.0 - dx * 2.1, 0.02, 0.98)) * (0.002 + uBass * 0.007) : 0.0;
-    float yBeam = entryP.y - dx * 0.16 + waveMod;
-    float dIn = abs(puv.y - yBeam);
-    float inMask = smoothstep(entryP.x + 0.015, entryP.x - 0.008, puv.x);
-    float core = exp(-dIn * 360.0) * (1.75 + uEnergy * 0.85);
-    float halo = exp(-dIn * 52.0) * (0.28 + uEnergy * 0.42);
-    // Real airborne lab dust motes glinting as they drift through the laser beam
-    vec2 dGrid = vec2(puv.x * 96.0 - uFlow * 1.4, puv.y * 54.0);
-    vec2 dc = floor(dGrid), df = fract(dGrid) - 0.5;
-    float mote = smoothstep(0.22, 0.02, length(df)) * step(0.89, hash(dc)) * exp(-dIn * 78.0);
-    col += vec3(0.95, 0.985, 1.0) * (core + halo + mote * 0.95) * inMask;
+  // Optical collimated laser beam (world-space analytic distance-to-ray from left into left crystal facet)
+  vec3 entryW = vec3(-0.26, 0.06, 0.0);
+  vec3 inDir = normalize(vec3(1.0, -0.14, 0.0));
+  for (int s = 0; s < 16; s++) {
+    float frac = float(s) / 15.0;
+    vec3 bp = entryW - inDir * (frac * 2.45 + 0.01);
+    float wMod = uShowEqLine > 0.5 ? wave(clamp(1.0 - frac, 0.02, 0.98)) * (0.012 + uBass * 0.028) : 0.0;
+    bp.y += wMod;
+    vec3 rel = bp - ro;
+    float tP = max(0.0, dot(rel, rd));
+    float dRay = length(ro + rd * tP - bp);
+    col += vec3(0.90, 0.96, 1.0) * (exp(-dRay * 65.0) * 0.28 + exp(-dRay * 14.0) * 0.025) * (0.95 + uEnergy * 0.6);
   }
 
-  // Entry facet reflection flare & subtle optical glint
-  float entryFlare = exp(-length((puv - entryP) * vec2(1.77, 1.0)) * 34.0);
-  col += vec3(0.96, 0.99, 1.0) * entryFlare * (0.52 + uEnergy * 0.65);
+  // Emerging 24-wavelength Cauchy rainbow volumetric light sheet fanning out right of prism
+  vec3 exitW = vec3(0.24, 0.03, 0.0);
+  vec3 outProj = exitW;
+  float tPlane = (ro.z * -1.0) / (abs(rd.z) < 0.0001 ? 0.0001 : rd.z);
+  if (tPlane > 0.0 && tPlane < 12.0) {
+    vec3 hp = ro + rd * tPlane;
+    if (hp.x > 0.22 && hp.x < 3.4) {
+      float dx = hp.x - 0.22;
+      vec3 fan = vec3(0.0);
+      for (int b = 0; b < 24; b++) {
+        float u = float(b) / 23.0;
+        float mag = fft(0.03 + u * 0.90);
+        float bend = pow(u, 1.18);
+        float slope = 0.24 - bend * (0.90 + uBass * 0.08);
+        float yRay = 0.03 - (u - 0.35) * 0.14 + dx * slope;
+        float dRay = abs(hp.y - yRay);
+        float spread = 0.018 + dx * (0.068 + mag * 0.028);
+        fan += spectralColor(u) * (exp(-dRay / spread) * (0.042 + mag * 0.12) + exp(-dRay * (95.0 / (1.0 + dx * 2.5))) * (0.14 + mag * 0.45));
+      }
+      col += fan * smoothstep(0.22, 0.30, hp.x) * exp(-dx * 0.42);
+    }
+    // Fine coherent laser core line in z=0 plane on left side
+    if (hp.x < -0.22 && hp.x > -3.2) {
+      float dx = -0.22 - hp.x;
+      float wMod = uShowEqLine > 0.5 ? wave(clamp(1.0 - dx * 0.36, 0.02, 0.98)) * (0.010 + uBass * 0.024) : 0.0;
+      float yIn = 0.06 + dx * 0.14 + wMod;
+      float dIn = abs(hp.y - yIn);
+      col += vec3(0.92, 0.97, 1.0) * (exp(-dIn * 145.0) * (1.25 + uEnergy * 0.85) + exp(-dIn * 22.0) * 0.18);
+      // Glinting lab dust motes floating through laser path
+      vec2 dg = vec2(hp.x * 22.0 - uFlow * 1.1, hp.y * 22.0);
+      vec2 id = floor(dg), f = fract(dg) - 0.5;
+      float mote = smoothstep(0.20, 0.02, length(f)) * step(0.86, hash(id)) * exp(-dIn * 18.0);
+      col += vec3(0.92, 0.98, 1.0) * mote * 0.85;
+    }
+  }
 
-  // 3. Internal BK7 crystal caustic dispersion inside the stationary glass body
-  float inPrism = smoothstep(entryP.x - 0.012, entryP.x + 0.012, puv.x)
-                * smoothstep(exitP.x + 0.012, exitP.x - 0.012, puv.x)
-                * smoothstep(0.23, 0.27, puv.y)
-                * smoothstep(0.79, 0.75, puv.y);
-  if (inPrism > 0.001) {
-    float prog = clamp((puv.x - entryP.x) / max(0.01, exitP.x - entryP.x), 0.0, 1.0);
-    vec3 internalBeam = vec3(0.0);
-    for (int k = 0; k < 9; k++) {
-      float u = float(k) / 8.0;
-      float yi = mix(entryP.y, exitP.y - (u - 0.35) * 0.095, prog);
+  // Raymarch beveled 3D BK7 optical crystal prism with glass Fresnel & internal rainbow glow
+  float t = 0.2;
+  bool hit = false;
+  for (int i = 0; i < 56; i++) {
+    vec3 p = ro + rd * t;
+    float d = mapPrism(p);
+    if (d < 0.002) { hit = true; break; }
+    if (t > 9.0) break;
+    t += d * 0.82;
+  }
+  if (hit) {
+    vec3 hp = ro + rd * t;
+    vec3 n = prismNormal(hp);
+    float fres = pow(1.0 - max(dot(n, -rd), 0.0), 3.2);
+    vec3 ref = reflect(rd, n);
+    vec3 keyL = normalize(vec3(0.65, 0.88, 0.55));
+    float spec = pow(max(dot(ref, keyL), 0.0), 96.0);
+    float rim = pow(1.0 - max(dot(n, -rd), 0.0), 5.0);
+
+    // Internal chromatic caustic fanning from left facet to right facet inside crystal body
+    float prog = clamp((hp.x + 0.30) / 0.60, 0.0, 1.0);
+    vec3 internal = vec3(0.0);
+    for (int k = 0; k < 8; k++) {
+      float u = float(k) / 7.0;
+      float yi = mix(0.06, 0.03 - (u - 0.35) * 0.14, prog);
       float bi = fft(0.04 + u * 0.88);
-      internalBeam += spectralColor(u) * exp(-abs(puv.y - yi) / (0.006 + prog * 0.024)) * (0.14 + bi * 0.36);
+      internal += spectralColor(u) * exp(-abs(hp.y - yi) / (0.025 + prog * 0.065)) * (0.14 + bi * 0.42);
     }
-    // Subtle vertical prism facet shimmer reacting to high frequencies
-    float facetEdge = exp(-abs(puv.x - 0.50) * 95.0) * (0.18 + uHigh * 0.45);
-    col += (internalBeam + vec3(0.72, 0.90, 1.0) * facetEdge) * inPrism * 0.85;
+    vec3 glassTint = mix(vec3(0.06, 0.14, 0.22), vec3(0.65, 0.88, 1.0), fres);
+    vec3 prismCol = col * 0.52 + glassTint * (0.28 + fres * 0.72) + internal * 0.72 + vec3(1.0, 0.99, 0.96) * spec * 1.55;
+    // Subtle iridescent edge dispersion along beveled crystal ridges
+    float edge = smoothstep(0.55, 0.95, rim);
+    prismCol += spectralColor(fract(hp.y * 1.4 + uTime * 0.08)) * edge * (0.32 + uHigh * 0.45);
+    col = mix(col, prismCol, 0.84 + fres * 0.14);
   }
 
-  // 4. Emerging 24-wavelength Cauchy rainbow spectral fan + real metal bench caustic reflection
-  if (puv.x >= exitP.x - 0.015) {
-    float dx = max(0.0, puv.x - exitP.x);
-    float outMask = smoothstep(exitP.x - 0.015, exitP.x + 0.012, puv.x);
-    vec3 fan = vec3(0.0);
-    for (int b = 0; b < 24; b++) {
-      float u = float(b) / 23.0;
-      float mag = fft(0.03 + u * 0.90);
-      float bend = pow(u, 1.22);
-      float slope = 0.22 - bend * (0.92 + uBass * 0.10);
-      float yRay = exitP.y - (u - 0.35) * 0.088 + dx * slope;
-      float dRay = abs(puv.y - yRay);
-      float spread = 0.004 + dx * (0.034 + mag * 0.018);
-      float beam = exp(-dRay / spread);
-      float core = exp(-dRay * (165.0 / (1.0 + dx * 3.8))) * (0.22 + mag * 0.85);
-      fan += spectralColor(u) * (beam * (0.055 + mag * 0.16) + core * 0.14);
-    }
-    col += fan * outMask * exp(-dx * 0.35);
+  // Intense pinpoint facet scatter flare where laser strikes left face
+  vec3 relE = entryW - ro;
+  float te = max(0.0, dot(relE, rd));
+  float de = length(ro + rd * te - entryW);
+  col += vec3(0.96, 0.99, 1.0) * exp(-de * 26.0) * (0.58 + uEnergy * 0.68);
 
-    // Physical colored caustic reflection cast across the scratched anodized steel bench surface below!
-    float benchMask = smoothstep(0.46, 0.20, puv.y) * smoothstep(exitP.x - 0.02, exitP.x + 0.06, puv.x);
-    if (benchMask > 0.001) {
-      float fanU = clamp((0.46 - puv.y) / 0.38 + (puv.x - exitP.x) * 0.18, 0.0, 1.0);
-      float bandF = fft(0.04 + fanU * 0.88);
-      float surfLum = dot(col, vec3(0.3, 0.59, 0.11));
-      // Modulate by real metallic micro-scratches & highlight luminance so threaded holes stay dark!
-      float metalCatch = smoothstep(0.04, 0.24, surfLum);
-      col += spectralColor(fanU) * benchMask * metalCatch * (0.14 + bandF * 0.42) * exp(-dx * 1.1);
-    }
-  }
-
-  gl_FragColor = vec4(acesToneMap(col * 1.05), 1.0);
+  gl_FragColor = vec4(acesToneMap(col * 1.06), 1.0);
 }
 `,
 
@@ -1025,7 +1519,7 @@ void main() {
   vec3 col = bg + diskAccum + vec3(1.0, 0.86, 0.58) * photonRing;
 
   col = col / (1.0 + col * 0.26);
-  gl_FragColor = vec4(pow(max(col, 0.0), vec3(0.93)), 1.0);
+  gl_FragColor = vec4(clamp(applyStageLight(pow(max(col, 0.0), vec3(0.93))), 0.0, 1.0), 1.0);
 }
 `,
 
@@ -1149,7 +1643,7 @@ void main() {
   }
 
   col = col / (1.0 + col * 0.18);
-  gl_FragColor = vec4(pow(max(col, 0.0), vec3(0.95)), 1.0);
+  gl_FragColor = vec4(clamp(applyStageLight(pow(max(col, 0.0), vec3(0.95))), 0.0, 1.0), 1.0);
 }
 `,
   aero: COMMON_HEADER + `
@@ -1299,146 +1793,318 @@ void main() {
   }
 
   col = col / (1.0 + col * 0.14);
-  gl_FragColor = vec4(pow(max(col, 0.0), vec3(0.95)), 1.0);
+  gl_FragColor = vec4(clamp(applyStageLight(pow(max(col, 0.0), vec3(0.95))), 0.0, 1.0), 1.0);
 }
 `,
 
-  // 11. MOONLIT SPRUCE TREEHOUSE — Centerpiece 32-Band Canopy Aurora Spectrum & Stereo Canyon Waveform
+  // 11. MOONLIT SPRUCE TREEHOUSE — Procedural Alpine Ridge, Harvest Moon Lake, Aurora & Cedar Balcony
   treehouse: COMMON_HEADER + `
+float spruceRidge(float x, float seed, float freq, float amp) {
+  float m = fbm(vec2(x * freq + seed, seed * 0.43)) * amp;
+  float pines = abs(sin(x * freq * 38.0 + seed * 7.1)) * 0.014 + abs(sin(x * freq * 67.0 + seed * 3.7)) * 0.008;
+  return m + pines;
+}
+
 void main() {
   vec2 suv = gl_FragCoord.xy / uRes;
   vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
-  vec2 pan = vec2(uCam.x * 0.022 + sin(uTime * 0.14) * 0.004, uCam.y * 0.015);
-  vec2 puv = plateCoverUv(suv, pan, 1.05);
+  vec2 cam = vec2(uCam.x * 0.16 + sin(uTime * 0.12) * 0.025, uCam.y * 0.09);
+  vec2 p = uv + cam;
 
-  vec3 bg = uHasPlate > 0.5 ? samplePlateSharp(puv, 0.24) : mix(vec3(0.02, 0.04, 0.08), vec3(0.06, 0.12, 0.18), suv.y);
-  float centerDim = exp(-dot((suv - vec2(0.51, 0.52)) * vec2(1.5, 1.3), (suv - vec2(0.51, 0.52)) * vec2(1.5, 1.3)));
-  vec3 col = bg * mix(1.0, 0.62, centerDim * 0.65);
+  // Deep alpine twilight sky + twinkling stars
+  float horY = -0.04;
+  float skyU = clamp((p.y - horY) * 1.45, 0.0, 1.0);
+  vec3 col = mix(vec3(0.055, 0.135, 0.215), vec3(0.008, 0.018, 0.048), pow(skyU, 0.82));
+  col += starField(p * 1.35) * smoothstep(0.10, 0.58, skyU) * 0.92;
 
-  float inOpen = smoothstep(0.24, 0.30, puv.x) * smoothstep(0.78, 0.72, puv.x) * smoothstep(0.14, 0.22, puv.y) * smoothstep(0.94, 0.86, puv.y);
+  // Subtle flowing emerald-to-cyan alpine aurora ribbons synced to mids & highs
+  for (int k = 0; k < 2; k++) {
+    float fk = float(k);
+    float bandX = p.x * (1.8 + fk * 0.8) + fk * 1.4;
+    float curve = 0.24 + fk * 0.09 + sin(bandX + uTime * (0.24 + fk * 0.08)) * 0.055 + cos(bandX * 1.7 - uTime * 0.18) * 0.028;
+    float vert = (p.y - curve);
+    float curtain = exp(-abs(vert) * (10.0 - fk * 2.0)) * smoothstep(-0.08, 0.02, vert) * (0.45 + 0.55 * sin(bandX * 9.0 + uTime * 0.45));
+    float fAur = fft(clamp(0.12 + abs(p.x) * 0.72 + fk * 0.15, 0.03, 0.92));
+    vec3 aCol = mix(vec3(0.12, 0.92, 0.64), vec3(0.28, 0.68, 1.0), clamp(vert * 5.0 + fk * 0.5, 0.0, 1.0));
+    col += aCol * curtain * (0.14 + fAur * 0.42 + uHigh * 0.20);
+  }
 
-  // 1. Centerpiece 32-Band Luminous Pine-Canopy Lantern & Aurora Spectrum framed inside the cedar deck opening
-  if (suv.x > 0.22 && suv.x < 0.80 && suv.y > 0.18 && suv.y < 0.86) {
-    float nx = (suv.x - 0.22) / 0.58;
-    float bIdx = floor(nx * 32.0);
-    float cell = fract(nx * 32.0);
-    float u = (bIdx + 0.5) / 32.0;
-    float fBin = clamp(0.02 + pow(u, 1.18) * 0.88, 0.02, 0.95);
-    float amp = fft(fBin);
-    float peak = max(amp, max(fft(clamp(fBin - 0.015, 0.01, 0.96)), fft(clamp(fBin + 0.015, 0.01, 0.96))) * 0.95);
+  // Silver Harvest Moon with detailed fBm mare craters & atmospheric corona
+  vec2 moonPos = vec2(0.20, 0.24);
+  vec2 mp = p - moonPos;
+  float md = length(mp);
+  float moonR = 0.086 + uBass * 0.004;
+  col += vec3(0.55, 0.76, 0.95) * exp(-md * 5.8) * (0.34 + uEnergy * 0.18);
+  col += vec3(0.95, 0.94, 0.86) * exp(-md * 18.0) * 0.28;
+  if (md < moonR + 0.006) {
+    float mask = smoothstep(moonR + 0.004, moonR - 0.004, md);
+    vec2 mN = mp / moonR;
+    float z = sqrt(max(0.0, 1.0 - dot(mN, mN)));
+    float mare = fbm(mN * 4.2 + vec2(1.7, 3.1));
+    float craters = fbm(mN * 14.0 + vec2(4.2, 0.8));
+    vec3 mSurf = mix(vec3(0.68, 0.72, 0.78), vec3(0.98, 0.96, 0.90), smoothstep(0.32, 0.68, mare * 0.75 + craters * 0.25));
+    col = mix(col, mSurf * (0.72 + 0.34 * z), mask);
+  }
 
-    float baseY = 0.26;
-    float barTop = baseY + 0.025 + pow(amp, 0.84) * 0.44;
-    float capY = baseY + 0.025 + pow(peak, 0.84) * 0.44 + 0.018;
-    float colMask = smoothstep(0.12, 0.26, cell) * smoothstep(0.88, 0.74, cell);
-    float inBar = smoothstep(baseY - 0.004, baseY + 0.004, suv.y) * smoothstep(barTop + 0.006, barTop - 0.004, suv.y) * colMask;
-    float seg = smoothstep(0.16, 0.32, fract((suv.y - baseY) * 44.0));
-    float hNorm = clamp((suv.y - baseY) / max(0.01, barTop - baseY), 0.0, 1.0);
+  // Wispy backlit mountain clouds
+  if (p.y > 0.0) {
+    float cl = fbm(vec2(p.x * 2.6 + uTime * 0.015, p.y * 5.8));
+    float cMask = smoothstep(0.46, 0.78, cl) * smoothstep(0.0, 0.24, p.y) * smoothstep(0.58, 0.14, p.y);
+    vec3 cCol = mix(vec3(0.04, 0.08, 0.15), vec3(0.62, 0.76, 0.88), exp(-md * 2.4));
+    col = mix(col, cCol, cMask * 0.42);
+  }
 
-    vec3 barCol = mix(vec3(0.14, 0.88, 0.68), vec3(1.0, 0.78, 0.32), u * 0.55 + hNorm * 0.55);
-    col += barCol * inBar * (0.45 + 0.55 * seg) * (0.65 + amp * 1.15);
-    // Floating amber peak cap
-    float inCap = smoothstep(0.007, 0.002, abs(suv.y - capY)) * colMask;
-    col += vec3(1.0, 0.92, 0.64) * inCap * (0.85 + amp * 0.75);
-    // Soft mirror reflection into canyon mist below baseY
-    if (suv.y < baseY && suv.y > 0.18) {
-      float dy = baseY - suv.y;
-      float refMask = smoothstep(barTop - baseY, 0.0, dy * 1.9) * colMask;
-      col += barCol * refMask * exp(-dy * 16.0) * (0.28 + amp * 0.55);
+  // Distant Mountain Lake reflecting moonlit sky & peaks
+  if (p.y < horY) {
+    float depth = max(0.005, horY - p.y);
+    float rip = sin(p.x * 28.0 + 0.8 / depth - uFlow * 2.8) * (0.004 + uBass * 0.012);
+    vec3 lakeCol = mix(vec3(0.045, 0.115, 0.185), vec3(0.010, 0.025, 0.055), clamp(depth * 2.6, 0.0, 1.0));
+    float mGlint = exp(-abs(p.x - moonPos.x + rip * 2.8) * (9.5 - depth * 6.0)) * exp(-depth * 1.9);
+    float waveSpark = pow(max(0.0, 0.5 + 0.5 * sin(0.65 / depth * 4.5 - uFlow * 3.8 + p.x * 16.0)), 6.0);
+    lakeCol += vec3(0.86, 0.92, 0.98) * mGlint * (0.38 + waveSpark * 0.65 + uMid * 0.28);
+    // Faint aurora mirror shimmer
+    lakeCol += vec3(0.10, 0.78, 0.56) * exp(-depth * 3.2) * (0.08 + uHigh * 0.18) * (0.5 + 0.5 * sin(p.x * 7.0 + uTime * 0.6));
+    col = lakeCol;
+  }
+
+  // Three receding layers of misty PNW spruce-covered mountain ridges
+  for (int l = 0; l < 3; l++) {
+    float fl = float(l);
+    float baseY = horY + 0.015 - fl * 0.032;
+    float rh = baseY + spruceRidge(p.x * (1.0 + fl * 0.35), 2.1 + fl * 4.7, 1.6 + fl * 0.7, 0.20 - fl * 0.038);
+    if (p.y < rh && p.y > horY - 0.16) {
+      vec3 rCol = mix(vec3(0.065, 0.125, 0.195), vec3(0.012, 0.028, 0.044), fl / 2.0);
+      float rim = exp(-abs(p.y - rh) * 75.0) * exp(-abs(p.x - moonPos.x) * 1.6);
+      rCol += vec3(0.55, 0.76, 0.92) * rim * (0.28 - fl * 0.06);
+      col = mix(col, rCol, 0.92);
     }
+    // Layered blue valley mist hugging bases of spruce ridges
+    float mist = exp(-pow((p.y - (baseY + 0.01)) * 18.0, 2.0)) * (0.45 + 0.55 * fbm(vec2(p.x * 3.2 + uTime * 0.03 * (fl + 1.0), fl * 5.0)));
+    col += vec3(0.18, 0.34, 0.46) * mist * (0.14 + uEnergy * 0.08);
   }
 
-  // 2. Central Floating Moonlit Acoustic Compass Ring & Live Time-Domain Waveform
-  vec2 cPos = (suv - vec2(0.51, 0.64)) * vec2(uRes.x / max(1.0, uRes.y), 1.0);
-  float cR = length(cPos);
-  float cAng = atan(cPos.y, cPos.x);
-  float wVal = wave(fract((cAng + 3.14159) / 6.28318));
-  float fRing = fft(clamp(abs(cAng) / 3.14159 * 0.86 + 0.03, 0.02, 0.94));
-  float ringTarget = 0.14 + uBass * 0.025 + wVal * 0.032 + fRing * 0.045;
-  col += mix(vec3(0.45, 0.96, 0.84), vec3(1.0, 0.84, 0.44), fRing)
-    * (exp(-abs(cR - ringTarget) * 145.0) * 1.15 + exp(-abs(cR - ringTarget) * 28.0) * 0.25) * inOpen;
-
-  // 3. Warm brass porch lantern pulse + gentle canyon mist & fireflies
-  vec2 lanPos = vec2(0.162, 0.725);
-  float lanDist = length((puv - lanPos) * vec2(1.77, 1.0));
-  float lanPulse = 0.80 + 0.12 * sin(uTime * 3.4) + uBass * 0.58;
-  col += vec3(1.0, 0.62, 0.24) * exp(-lanDist * 4.6) * 0.26 * lanPulse;
-  col += vec3(1.0, 0.86, 0.52) * exp(-lanDist * 18.0) * 0.36 * lanPulse;
-
+  // Floating subtle harmonic spruce-canopy sound motes across valley clearing
+  float eqBand = fft(clamp(suv.x, 0.04, 0.94));
   if (uShowEqLine > 0.5) {
-    float wx = clamp((suv.x - 0.22) / 0.58, 0.01, 0.99);
-    float ly = 0.26 + wave(wx) * (0.045 + uEnergy * 0.035);
-    float maskX = smoothstep(0.20, 0.25, suv.x) * smoothstep(0.82, 0.77, suv.x);
-    col += vec3(0.75, 0.96, 1.0) * (exp(-abs(suv.y - ly) * 210.0) + exp(-abs(suv.y - ly) * 38.0) * 0.26) * maskX;
+    float ly = -0.06 + wave(clamp(suv.x, 0.02, 0.98)) * (0.036 + uEnergy * 0.028);
+    col += mix(vec3(0.24, 0.92, 0.72), vec3(1.0, 0.80, 0.38), suv.x) * (exp(-abs(p.y - ly) * 180.0) * 0.95 + exp(-abs(p.y - ly) * 28.0) * 0.18);
+  }
+  // Golden drifting fireflies synchronized to spectrum
+  for (int i = 0; i < 16; i++) {
+    float fi = float(i);
+    vec2 fp = vec2(sin(fi * 2.7 + uTime * (0.25 + mod(fi, 3.0) * 0.08)) * 0.68, -0.14 + cos(fi * 1.9 + uTime * 0.35) * 0.24);
+    float fv = fft(clamp(fi / 16.0, 0.05, 0.92));
+    float dF = length(p - fp);
+    col += mix(vec3(1.0, 0.84, 0.36), vec3(0.32, 0.96, 0.74), mod(fi, 2.0)) * exp(-dF * (52.0 - fv * 16.0)) * (0.28 + fv * 0.95);
   }
 
-  gl_FragColor = vec4(acesToneMap(col * 1.05), 1.0);
+  // Aspect-Adaptive 3D Cedar Treehouse Veranda, Perspective Deck Planks, Spruce Boughs & Brass Lantern (4:3 to 32:9)
+  float hw = glHalfW();
+  float postX = max(0.56, hw - 0.11);
+  vec2 lanPos = vec2(-postX + 0.18 + sin(uTime * 1.15) * 0.012 - uCam.x * 0.04, 0.21 + uCam.y * 0.025);
+
+  // 3D perspective cedar deck planks below lower railing
+  float deckHorizon = -0.33 + uCam.y * 0.02;
+  if (uv.y < deckHorizon) {
+    float dy = max(0.008, deckHorizon - uv.y);
+    float pz = 0.24 / dy;
+    float px = (uv.x - uCam.x * 0.04) / (0.35 + dy * 1.8);
+    float plankId = floor(px * 9.0);
+    float plankSeam = smoothstep(0.05, 0.015, abs(fract(px * 9.0) - 0.5));
+    float dGrain = fbm(vec2(px * 18.0 + plankId * 3.1, pz * 2.5));
+    vec3 deckWood = mix(vec3(0.055, 0.032, 0.018), vec3(0.135, 0.076, 0.040), dGrain) * (1.0 - 0.55 * plankSeam);
+    float lanPool = exp(-abs(uv.x - lanPos.x) * 2.6) * exp(-dy * 3.5);
+    deckWood += vec3(1.0, 0.58, 0.22) * lanPool * (0.38 + uBass * 0.30);
+    deckWood += vec3(0.24, 0.42, 0.62) * exp(-abs(uv.x - moonPos.x) * 2.4) * 0.16;
+    col = mix(col, deckWood * exp(-dy * 1.2), smoothstep(deckHorizon + 0.004, deckHorizon - 0.004, uv.y));
+  }
+
+  float postL = smoothstep(0.056, 0.048, abs(uv.x + postX - uCam.x * 0.04));
+  float postR = smoothstep(0.056, 0.048, abs(uv.x - postX - uCam.x * 0.04));
+  float midPosts = hw > 1.12 ? smoothstep(0.042, 0.036, abs(abs(uv.x - uCam.x * 0.04) - 0.72)) : 0.0;
+  float eaveY = 0.385 + uCam.y * 0.03 - pow(uv.x / max(0.65, hw), 2.0) * 0.025;
+  float eave = smoothstep(eaveY - 0.006, eaveY + 0.006, uv.y);
+  float railY = -0.245 + uCam.y * 0.02;
+  float railTop = smoothstep(0.022, 0.016, abs(uv.y - railY));
+  float railBot = smoothstep(0.016, 0.011, abs(uv.y - (deckHorizon + 0.01)));
+  float pickets = smoothstep(0.22, 0.13, abs(fract((uv.x - uCam.x * 0.04) * 11.0) - 0.5)) * step(uv.y, railY) * step(deckHorizon, uv.y);
+  float woodMask = clamp(max(max(max(postL, postR), midPosts), max(eave, max(railTop, max(railBot, pickets)))), 0.0, 1.0);
+  if (woodMask > 0.001) {
+    float grain = fbm(vec2(uv.x * 38.0, uv.y * 9.0));
+    vec3 cedar = mix(vec3(0.062, 0.036, 0.020), vec3(0.150, 0.085, 0.046), grain);
+    float dLan = length(uv - lanPos);
+    cedar += vec3(1.0, 0.58, 0.22) * exp(-dLan * 2.1) * (0.52 + uBass * 0.35);
+    // Cylindrical top highlight on cedar handrail & moonlight rim on timber posts
+    cedar += vec3(0.45, 0.62, 0.84) * exp(-abs(uv.y - (railY + 0.014)) * 220.0) * 0.32;
+    cedar += vec3(0.28, 0.45, 0.66) * exp(-abs(abs(uv.x - uCam.x * 0.04) - (postX - 0.045)) * 180.0) * 0.25;
+    col = mix(col, cedar, woodMask);
+  }
+
+  // Framing Evergreen Spruce Needle Boughs overhanging upper corners
+  for (int b = -1; b <= 1; b += 2) {
+    float fb = float(b);
+    vec2 bp = vec2(uv.x - fb * (hw - 0.08), uv.y - 0.34);
+    float boughR = length(bp * vec2(0.75, 1.45));
+    float needles = 0.045 * abs(sin(atan(bp.y, bp.x) * 28.0 + fb));
+    float bMask = smoothstep(0.22 + needles, 0.16, boughR) * step(0.16, uv.y);
+    col = mix(col, vec3(0.014, 0.032, 0.028) + vec3(0.22, 0.44, 0.62) * smoothstep(0.28, 0.42, uv.y) * 0.18, bMask * 0.88);
+  }
+
+  // Hanging Warm Brass Porch Lantern gently swaying from left eave beam
+  vec2 lp = uv - lanPos;
+  float chain = smoothstep(0.006, 0.002, abs(lp.x)) * step(0.04, lp.y) * step(lp.y, 0.22);
+  col = mix(col, vec3(0.10, 0.08, 0.07), chain);
+  float glass = smoothstep(0.034, 0.024, abs(lp.x)) * smoothstep(0.048, 0.038, abs(lp.y));
+  float lanPulse = 0.86 + 0.10 * sin(uTime * 3.1) + uBass * 0.35;
+  col += vec3(1.0, 0.62, 0.20) * exp(-length(lp) * 4.5) * 0.32 * lanPulse;
+  col += vec3(1.0, 0.86, 0.52) * exp(-length(lp) * 18.0) * 0.55 * lanPulse;
+  col = mix(col, vec3(1.0, 0.92, 0.66) * lanPulse, glass * 0.92);
+  float cap = smoothstep(0.044, 0.036, abs(lp.x)) * smoothstep(0.014, 0.006, abs(lp.y - 0.048)) + smoothstep(0.038, 0.032, abs(lp.x)) * smoothstep(0.010, 0.004, abs(lp.y + 0.046));
+  col = mix(col, vec3(0.14, 0.09, 0.05), clamp(cap, 0.0, 1.0));
+
+  col += vec3(0.10, 0.45, 0.38) * exp(-abs(p.y - (-0.08 + eqBand * 0.06)) * 42.0) * 0.08;
+
+  gl_FragColor = vec4(acesToneMap(col * 1.08), 1.0);
 }
 `,
 
-  // 12. OCULUS GLASS VILLA — Centerpiece 36-Band Architectural Glass Spectrum & Honed-Floor Reflections
+  // 12. OCULUS GLASS VILLA — Cantilevered Coastal Pavilion, Infinity Pool & Frosted Glass Acoustic Fins
   mansion: COMMON_HEADER + `
 void main() {
   vec2 suv = gl_FragCoord.xy / uRes;
-  vec2 pan = vec2(uCam.x * 0.020 + sin(uTime * 0.12) * 0.004, uCam.y * 0.014);
-  vec2 puv = plateCoverUv(suv, pan, 1.05);
+  vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
+  float yaw = uCam.x * 0.22 + sin(uTime * 0.11) * 0.035;
+  float pitch = uCam.y * 0.10;
+  vec3 ro = vec3(yaw * 0.8, 0.52 + pitch, 3.2);
+  vec3 rd = normalize(vec3(uv.x + yaw * 0.18, uv.y - pitch * 0.3 - 0.04, -1.45));
 
-  float waterMask = smoothstep(0.28, 0.33, puv.y) * smoothstep(0.54, 0.44, puv.y) * smoothstep(0.28, 0.34, puv.x) * smoothstep(0.96, 0.90, puv.x);
-  vec2 wOff = vec2(sin(puv.y * 95.0 - uFlow * 2.0 + puv.x * 24.0), cos(puv.x * 65.0 + uFlow * 1.5)) * (0.0012 + uBass * 0.0024) * waterMask;
-  vec3 bg = uHasPlate > 0.5 ? samplePlateSharp(clamp(puv + wOff, vec2(0.002), vec2(0.998)), 0.26) : vec3(0.04, 0.06, 0.09);
+  // Blue-hour architectural twilight sky with rose-gold western horizon band
+  float skyH = clamp(rd.y * 2.1 + 0.02, 0.0, 1.0);
+  vec3 skyCol = mix(vec3(0.92, 0.44, 0.28), vec3(0.24, 0.22, 0.44), smoothstep(0.0, 0.34, skyH));
+  skyCol = mix(skyCol, vec3(0.025, 0.055, 0.125), smoothstep(0.32, 0.92, skyH));
+  skyCol += starField(rd.xy * 1.5) * smoothstep(0.36, 0.88, skyH) * 0.65;
+  // Soft western sunset solar glow
+  vec2 sunP = vec2(rd.x - 0.28, rd.y - 0.03);
+  skyCol += vec3(1.0, 0.56, 0.28) * exp(-length(sunP) * 4.5) * (0.42 + uBass * 0.18);
+  // Thin architectural cirrus bands
+  if (rd.y > 0.0) {
+    vec2 clUv = rd.xz / (rd.y + 0.18);
+    float cl = fbm(clUv * 1.2 + vec2(uTime * 0.012, 0.0));
+    float cMask = smoothstep(0.50, 0.82, cl) * smoothstep(0.0, 0.14, rd.y) * smoothstep(0.52, 0.12, rd.y);
+    skyCol = mix(skyCol, vec3(1.0, 0.64, 0.48), cMask * 0.34);
+  }
+  vec3 col = skyCol;
 
-  // Subtle architectural contrast framing behind the central spectrum sculpture
-  float focus = exp(-dot((suv - vec2(0.56, 0.50)) * vec2(1.4, 1.5), (suv - vec2(0.56, 0.50)) * vec2(1.4, 1.5)));
-  vec3 col = bg * mix(1.0, 0.64, focus * 0.58);
+  // Distant coastal headland silhouette across twilight bay
+  if (rd.y > -0.02 && rd.y < 0.14) {
+    float head = 0.012 + 0.055 * fbm(vec2(rd.x * 2.4 + 3.2, 1.1)) * smoothstep(-0.15, 0.6, -rd.x);
+    col = mix(col, vec3(0.045, 0.055, 0.095), smoothstep(head + 0.005, head - 0.004, rd.y) * 0.88);
+  }
 
-  // 1. Centerpiece 36-Band Suspended Frosted-Glass Architectural Spectrum Sculpture + Floor Mirror Reflections
-  if (suv.x > 0.24 && suv.x < 0.92 && suv.y > 0.06 && suv.y < 0.84) {
-    float nx = (suv.x - 0.24) / 0.68;
-    float bi = floor(nx * 36.0);
-    float cell = fract(nx * 36.0);
-    float u = (bi + 0.5) / 36.0;
-    float fBin = clamp(0.02 + pow(u, 1.20) * 0.86, 0.02, 0.95);
-    float amp = fft(fBin);
-    float peak = max(amp, max(fft(clamp(fBin - 0.014, 0.01, 0.96)), fft(clamp(fBin + 0.014, 0.01, 0.96))) * 0.94);
-
-    float baseY = 0.31;
-    float barH = 0.03 + pow(amp, 0.82) * 0.42;
-    float barTop = baseY + barH;
-    float capY = baseY + 0.03 + pow(peak, 0.82) * 0.42 + 0.016;
-
-    float colM = smoothstep(0.10, 0.24, cell) * smoothstep(0.90, 0.76, cell);
-    float bevel = 1.0 - smoothstep(0.24, 0.44, cell) * smoothstep(0.76, 0.56, cell);
-    float inBar = smoothstep(baseY - 0.004, baseY + 0.004, suv.y) * smoothstep(barTop + 0.005, barTop - 0.004, suv.y) * colM;
-    float hNorm = clamp((suv.y - baseY) / max(0.01, barH), 0.0, 1.0);
-    vec3 barCol = mix(vec3(0.24, 0.76, 0.98), vec3(1.0, 0.74, 0.38), u * 0.45 + hNorm * 0.55);
-
-    col = mix(col, col * 0.45 + barCol * (0.72 + amp * 0.95), inBar * 0.82);
-    col += barCol * inBar * bevel * (0.48 + amp * 0.70);
-    // Warm architectural brushed-brass peak cap
-    float inCap = smoothstep(0.006, 0.0015, abs(suv.y - capY)) * colM;
-    col += vec3(1.0, 0.90, 0.68) * inCap * (0.95 + amp * 0.75);
-
-    // Real perspective reflection cast onto the polished concrete pavilion floor (suv.y < baseY)
-    if (suv.y < baseY) {
-      float dy = baseY - suv.y;
-      float refM = smoothstep(barH * 0.85, 0.0, dy) * colM;
-      float floorGloss = 0.78 + 0.22 * sin(suv.x * 55.0 + uFlow * 1.1);
-      col += barCol * refM * exp(-dy * 9.5) * floorGloss * (0.34 + amp * 0.62);
+  // Horizon ocean bay water plane behind infinity pool lip
+  float horY = 0.0;
+  if (rd.y < -0.002) {
+    float tOcean = -ro.y / rd.y;
+    if (tOcean > 0.0 && tOcean < 65.0) {
+      vec3 op = ro + rd * tOcean;
+      float w = sin(op.z * 1.8 + op.x * 0.8 + uTime * 1.6) * 0.5 + 0.5;
+      vec3 sea = mix(vec3(0.025, 0.065, 0.135), vec3(0.10, 0.18, 0.28), w * 0.55);
+      sea += vec3(1.0, 0.58, 0.34) * exp(-abs(op.x - 1.2) * 0.35) * exp(-tOcean * 0.05) * (0.28 + pow(w, 3.0) * 0.45);
+      col = mix(skyCol, sea, exp(-tOcean * 0.025));
     }
   }
 
-  // 2. Warm linear ceiling cove light synchronized to bass & mids
-  float coveMask = smoothstep(0.74, 0.83, puv.y) * smoothstep(0.98, 0.84, puv.y) * smoothstep(0.26, 0.34, puv.x);
-  col += vec3(1.0, 0.68, 0.32) * coveMask * exp(-abs(puv.y - 0.81) * 16.0) * (0.14 + uBass * 0.32 + uMid * 0.16);
+  // Architectural Infinity Reflection Pool & Honed Travertine Deck (y = -0.18 in screen-space floor plane)
+  float poolY = -0.14;
+  if (rd.y < poolY * 0.3 + 0.04 && suv.y < 0.44) {
+    float yNorm = clamp((0.44 - suv.y) / 0.44, 0.0, 1.0);
+    float dPool = max(0.02, 1.0 - yNorm * 0.85);
+    float cx = uv.x - yaw * 0.25;
+    float rip = sin(yNorm * 46.0 - uFlow * 3.8 + abs(cx) * 14.0) * (0.006 + uBass * 0.018);
+    vec2 refDir = normalize(vec2(cx + rip, max(0.04, yNorm * 0.65)));
+    vec3 refSky = mix(vec3(0.92, 0.46, 0.30), vec3(0.03, 0.07, 0.16), smoothstep(0.0, 0.55, refDir.y));
+    refSky += vec3(1.0, 0.62, 0.34) * exp(-length(vec2(cx - 0.18 + rip * 1.8, yNorm * 0.35)) * 4.2) * 0.42;
+    vec3 poolCol = mix(vec3(0.03, 0.09, 0.14), refSky * 0.72, 0.55 + 0.35 * (1.0 - yNorm));
+    // Crisp dark stone infinity weir edge lip
+    float weir = smoothstep(0.022, 0.0, yNorm);
+    poolCol = mix(poolCol, vec3(0.045, 0.052, 0.068), weir * 0.92);
+    // Warm architectural underwater strip LED along left stone deck edge
+    float sideDeck = smoothstep(0.56, 0.60, -cx + yNorm * 0.36);
+    if (sideDeck > 0.001) {
+      float tile = 0.88 + 0.12 * fbm(vec2(cx * 22.0, yNorm * 32.0));
+      poolCol = mix(poolCol, vec3(0.09, 0.095, 0.115) * tile + vec3(1.0, 0.66, 0.32) * exp(-abs(-cx + yNorm * 0.36 - 0.58) * 35.0) * (0.45 + uBass * 0.25), sideDeck);
+    }
+    col = mix(col, poolCol, smoothstep(0.45, 0.42, suv.y));
+  }
 
-  // 3. Live Dual-Trace Stereo Oscilloscope across the glass ocean horizon (gated by EQ Line toggle)
+  // Centerpiece 28-Band Frosted-Glass Architectural Acoustic Fins standing along the infinity pool
+  if (suv.x > 0.16 && suv.x < 0.84 && suv.y > 0.10 && suv.y < 0.80) {
+    float nx = (suv.x - 0.16) / 0.68;
+    float bi = floor(nx * 28.0);
+    float cell = fract(nx * 28.0);
+    float u = (bi + 0.5) / 28.0;
+    float fBin = clamp(0.02 + pow(u, 1.18) * 0.86, 0.02, 0.95);
+    float amp = fft(fBin);
+    float peak = max(amp, max(fft(clamp(fBin - 0.016, 0.01, 0.96)), fft(clamp(fBin + 0.016, 0.01, 0.96))) * 0.94);
+
+    float baseY = 0.43;
+    float barH = 0.024 + pow(amp, 0.84) * 0.28;
+    float barTop = baseY + barH;
+    float capY = barTop + (peak - amp) * 0.22 + 0.012;
+    float colM = smoothstep(0.14, 0.28, cell) * smoothstep(0.86, 0.72, cell);
+    float bevel = 1.0 - smoothstep(0.28, 0.44, cell) * smoothstep(0.72, 0.56, cell);
+    float inBar = smoothstep(baseY - 0.003, baseY + 0.004, suv.y) * smoothstep(barTop + 0.005, barTop - 0.003, suv.y) * colM;
+    float hNorm = clamp((suv.y - baseY) / max(0.01, barH), 0.0, 1.0);
+    vec3 finCol = mix(vec3(0.32, 0.78, 0.98), vec3(1.0, 0.76, 0.42), u * 0.45 + hNorm * 0.55);
+
+    col = mix(col, col * 0.52 + finCol * (0.48 + amp * 0.72), inBar * 0.72);
+    col += finCol * inBar * bevel * (0.42 + amp * 0.55);
+    col += vec3(1.0, 0.90, 0.68) * smoothstep(0.005, 0.0014, abs(suv.y - capY)) * colM * (0.78 + amp * 0.55);
+
+    // Real perspective rippled reflection cast down across infinity pool water
+    if (suv.y < baseY) {
+      float dy = baseY - suv.y;
+      float rCell = fract(nx * 28.0 + sin(dy * 95.0 - uFlow * 4.5 + bi) * 0.05);
+      float rColM = smoothstep(0.12, 0.28, rCell) * smoothstep(0.88, 0.72, rCell);
+      col += finCol * smoothstep(barH * 1.15, 0.0, dy) * rColM * exp(-dy * 5.8) * (0.34 + amp * 0.55);
+    }
+  }
+
+  // Cantilevered Architectural Board-Formed Concrete Soffit with Elliptical Sky Oculus & Recessed Warm Cove
+  float hw = glHalfW();
+  float soffitY = 0.78 + uCam.y * 0.03 - pow(uv.x / max(0.65, hw), 2.0) * 0.035;
+  // Elliptical oculus aperture cut cleanly through the cantilevered concrete roof slab!
+  vec2 oculusP = vec2(uv.x - uCam.x * 0.04, (suv.y - 0.90 - uCam.y * 0.03) * 2.65);
+  float dOculus = length(oculusP) - 0.24;
+  float inOculus = smoothstep(0.008, -0.008, dOculus);
+  float soffitMask = smoothstep(soffitY - 0.008, soffitY + 0.006, suv.y) * (1.0 - inOculus);
+  if (soffitMask > 0.001) {
+    float conc = 0.86 + 0.14 * fbm(vec2(uv.x * 18.0, suv.y * 14.0));
+    float boardSeam = 1.0 - 0.18 * exp(-abs(fract(uv.x * 5.5) - 0.5) * 55.0);
+    vec3 concrete = vec3(0.055, 0.062, 0.075) * conc * boardSeam;
+    float cove = exp(-abs(suv.y - (soffitY + 0.030)) * 125.0) * smoothstep(0.05, 0.14, suv.x) * smoothstep(0.95, 0.86, suv.x);
+    concrete += vec3(1.0, 0.72, 0.38) * cove * (0.78 + uBass * 0.65);
+    // Warm architectural ring cove lining the inner concrete thickness of the oculus skylight
+    concrete += vec3(1.0, 0.74, 0.42) * exp(-abs(dOculus) * 48.0) * (0.95 + uMid * 0.65);
+    col = mix(col, concrete, soffitMask);
+  }
+  // Oculus inner slab thickness rim visible at edge of skylight
+  col += vec3(1.0, 0.76, 0.46) * exp(-abs(dOculus) * 85.0) * smoothstep(soffitY - 0.01, soffitY + 0.02, suv.y) * (0.55 + uEnergy * 0.45);
+  col += vec3(1.0, 0.68, 0.34) * exp(-abs(suv.y - soffitY) * 26.0) * (0.14 + uBass * 0.18);
+
+  // Aspect-adaptive slender matte-black steel mullion columns framing the pavilion from 4:3 to 32:9
+  float mulPos = max(0.55, hw - 0.16);
+  float mulMain = smoothstep(0.018, 0.013, abs(abs(uv.x - uCam.x * 0.03) - mulPos));
+  float mulInner = hw > 1.15 ? smoothstep(0.014, 0.010, abs(abs(uv.x - uCam.x * 0.03) - 0.72)) : 0.0;
+  float mulMask = clamp(max(mulMain, mulInner), 0.0, 1.0) * (1.0 - inOculus);
+  vec3 steelCol = vec3(0.026, 0.030, 0.040) + vec3(0.35, 0.24, 0.14) * exp(-abs(abs(uv.x - uCam.x * 0.03) - (mulPos - 0.014)) * 380.0) * 0.45;
+  col = mix(col, steelCol, mulMask);
+
   if (uShowEqLine > 0.5) {
-    float wx = clamp((suv.x - 0.24) / 0.68, 0.01, 0.99);
-    float maskX = smoothstep(0.22, 0.27, suv.x) * smoothstep(0.94, 0.89, suv.x);
-    float wY = 0.52 + wave(wx) * (0.055 + uEnergy * 0.04);
-    float sY = 0.31 + fft(wx) * 0.04;
-    col += vec3(0.68, 0.94, 1.0) * (exp(-abs(suv.y - wY) * 200.0) * 1.15 + exp(-abs(suv.y - wY) * 32.0) * 0.25) * maskX;
-    col += vec3(1.0, 0.80, 0.46) * exp(-abs(suv.y - sY) * 185.0) * maskX * 0.55;
+    float wx = clamp((suv.x - 0.14) / 0.72, 0.01, 0.99);
+    float ly = 0.43 + wave(wx) * (0.042 + uEnergy * 0.03);
+    float maskX = smoothstep(0.12, 0.18, suv.x) * smoothstep(0.88, 0.82, suv.x);
+    col += vec3(0.76, 0.94, 1.0) * (exp(-abs(suv.y - ly) * 195.0) + exp(-abs(suv.y - ly) * 32.0) * 0.22) * maskX;
   }
 
   gl_FragColor = vec4(acesToneMap(col * 1.05), 1.0);
@@ -1522,31 +2188,37 @@ void main() {
     }
   }
 
-  // Crisp machined aerospace cupola bulkhead with metallic chamfer speculars
-  float archD = length(uv * vec2(0.76, 1.0)) - 0.69;
+  // Crisp machined aerospace cupola bulkhead with aspect-adaptive panoramic bays (4:3 to 32:9)
+  float hw = glHalfW();
+  float archX = clamp(hw * 0.90, 0.58, 1.58);
+  float archD = length(vec2(uv.x * (0.69 / archX), uv.y)) - 0.69;
   float outerArch = smoothstep(-px, px, archD);
-  float strutLD = abs(uv.x + 0.45 - uv.y * 0.44) - 0.014;
-  float strutRD = abs(uv.x - 0.45 + uv.y * 0.44) - 0.014;
+  float strutOff = archX * 0.58;
+  float strutLD = abs(uv.x + strutOff - uv.y * 0.44) - 0.014;
+  float strutRD = abs(uv.x - strutOff + uv.y * 0.44) - 0.014;
   float cornerStrutL = (1.0 - smoothstep(-px, px, strutLD)) * step(0.16, -uv.x);
   float cornerStrutR = (1.0 - smoothstep(-px, px, strutRD)) * step(0.16, uv.x);
+  float wideBayStrut = hw > 1.08 ? (1.0 - smoothstep(-px, px, abs(abs(uv.x) - 0.72) - 0.011)) * smoothstep(-0.36, -0.34, uv.y) : 0.0;
   float deckConsole = 1.0 - smoothstep(-0.355 - px, -0.355 + px, uv.y);
-  float frame = clamp(outerArch + max(cornerStrutL, cornerStrutR) + deckConsole, 0.0, 1.0);
+  float frame = clamp(outerArch + max(max(cornerStrutL, cornerStrutR), wideBayStrut) + deckConsole, 0.0, 1.0);
   float chamfer = exp(-abs(archD) * 180.0) + exp(-abs(strutLD) * 240.0) * step(0.16, -uv.x)
                 + exp(-abs(strutRD) * 240.0) * step(0.16, uv.x) + exp(-abs(uv.y + 0.355) * 220.0);
-  vec3 titanium = vec3(0.055, 0.068, 0.095) + vec3(0.14, 0.24, 0.36) * max(0.0, 0.45 - abs(uv.x)) * 0.45;
+  vec3 titanium = vec3(0.055, 0.068, 0.095) + vec3(0.14, 0.24, 0.36) * max(0.0, 0.55 - abs(uv.x) * 0.5) * 0.45;
   col = mix(col, titanium, frame * 0.96);
   col += vec3(0.42, 0.64, 0.85) * chamfer * 0.32;
 
   // Centerpiece Orbital Holographic 32-Band Curved Spectrum & Telemetry Arc projected on Cupola Glass
+  float hudSpan = clamp(archX * 0.72, 0.48, 0.96);
   float hudZone = (1.0 - frame) * smoothstep(-0.36, -0.32, uv.y);
   if (hudZone > 0.005) {
-    float hx = clamp((uv.x + 0.56) / 1.12, 0.0, 1.0);
-    float inSpan = step(-0.56, uv.x) * step(uv.x, 0.56);
+    float hx = clamp((uv.x + hudSpan) / (2.0 * hudSpan), 0.0, 1.0);
+    float inSpan = step(-hudSpan, uv.x) * step(uv.x, hudSpan);
     float bId = floor(hx * 32.0);
     float bLoc = fract(hx * 32.0);
     float fCoord = pow((bId + 0.5) / 32.0, 1.25) * 0.90 + 0.03;
     float amp = fft(fCoord) * (0.72 + 0.45 * pow(fCoord, 0.45));
-    float barBaseY = -0.31 + (uv.x * uv.x) * 0.16;
+    float normArcX = uv.x / max(0.48, hudSpan);
+    float barBaseY = -0.31 + (normArcX * normArcX) * 0.08;
     float barTopY = barBaseY + 0.018 + amp * 0.25;
     float inBarX = smoothstep(0.10, 0.22, bLoc) * (1.0 - smoothstep(0.78, 0.90, bLoc));
     float inBarY = smoothstep(barBaseY - px, barBaseY + px, uv.y) * (1.0 - smoothstep(barTopY - px, barTopY + px, uv.y));
@@ -1565,14 +2237,15 @@ void main() {
   }
 
   // Console deck segmented VU indicator glow along the titanium instrument brow
-  float deckLed = exp(-abs(uv.y + 0.382) * 160.0) * step(abs(uv.x), 0.58);
-  float deckBin = fft(clamp(abs(uv.x) * 1.5, 0.03, 0.94));
+  float deckLed = exp(-abs(uv.y + 0.382) * 160.0) * step(abs(uv.x), hudSpan + 0.04);
+  float deckBin = fft(clamp(abs(uv.x) / max(0.5, hudSpan), 0.03, 0.94));
   col += mix(vec3(0.10, 0.82, 1.0), vec3(1.0, 0.64, 0.18), deckBin) * deckLed * (0.45 + deckBin * 1.25);
 
   if (uShowEqLine > 0.5) {
-    float wVal = wave(clamp(uv.x * 0.62 + 0.5, 0.02, 0.98));
-    float wY = -0.33 + (uv.x * uv.x) * 0.14 + wVal * 0.045 * (0.45 + uEnergy);
-    col += vec3(0.45, 0.94, 1.0) * exp(-abs(uv.y - wY) * 140.0) * step(abs(uv.x), 0.68) * (0.45 + uMid * 0.85);
+    float wVal = wave(clamp(uv.x / (2.0 * hudSpan) + 0.5, 0.02, 0.98));
+    float normArcX = uv.x / max(0.48, hudSpan);
+    float wY = -0.33 + (normArcX * normArcX) * 0.07 + wVal * 0.045 * (0.45 + uEnergy);
+    col += vec3(0.45, 0.94, 1.0) * exp(-abs(uv.y - wY) * 140.0) * step(abs(uv.x), hudSpan + 0.08) * (0.45 + uMid * 0.85);
   }
 
   if (uLight > 0.5) col = mix(col, vec3(0.84, 0.91, 0.98), 0.08);
@@ -1585,6 +2258,8 @@ void main() {
 void main() {
   float px = 1.6 / min(uRes.x, uRes.y);
   vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
+  float hw = glHalfW();
+  float winHalfW = clamp(hw * 0.82, 0.53, 1.48);
   vec2 p = uv + uCam * vec2(0.22, 0.12);
 
   // Crisp alpine blue-hour sky with moon & high-altitude stars
@@ -1613,23 +2288,24 @@ void main() {
   float pineMask = 1.0 - smoothstep(pineH - px, pineH + px, p.y);
   col = mix(col, vec3(0.025, 0.055, 0.085), pineMask);
 
-  // Drifting backlit snowflakes outside window
-  for (int s = 0; s < 16; s++) {
+  // Drifting backlit snowflakes outside panoramic chalet window
+  for (int s = 0; s < 20; s++) {
     float fi = float(s);
-    vec2 sp = vec2(fract(fi * 0.37 + sin(uTime * 0.35 + fi) * 0.04) * 1.25 - 0.625,
+    vec2 sp = vec2((fract(fi * 0.37 + sin(uTime * 0.35 + fi) * 0.04) * 2.0 - 1.0) * (winHalfW + 0.12),
                    fract(fi * 0.29 - uTime * (0.07 + mod(fi, 3.0) * 0.025)) * 0.68 - 0.20);
     float sd = length(p - sp);
     col += vec3(0.92, 0.96, 1.0) * exp(-sd * 220.0) * 0.85;
   }
 
-  // Timber cabin wall framing panoramic picture window with frost-edged cedar mullions
-  float winX = abs(uv.x) - 0.60;
+  // Timber cabin wall framing panoramic multi-bay picture window with frost-edged cedar mullions
+  float winX = abs(uv.x) - winHalfW;
   float winY = max(-0.15 - uv.y, uv.y - 0.41);
   float winDist = max(winX, winY);
   float inWindow = 1.0 - smoothstep(-px, px, winDist);
   float mulV = 1.0 - smoothstep(0.008 - px, 0.008 + px, abs(uv.x));
+  float mulSide = winHalfW > 0.85 ? (1.0 - smoothstep(0.008 - px, 0.008 + px, abs(abs(uv.x) - 0.56))) : 0.0;
   float mulH = 1.0 - smoothstep(0.007 - px, 0.007 + px, abs(uv.y - 0.15));
-  float mullion = clamp(mulV + mulH, 0.0, 1.0);
+  float mullion = clamp(mulV + mulSide + mulH, 0.0, 1.0);
 
   // Warm oil-rubbed cedar log planks with realistic woodgrain & warm interior bounce
   float grain = fbm(vec2(uv.x * 6.0, uv.y * 55.0));
@@ -1710,81 +2386,181 @@ void main() {
 }
 `,
 
-  // 15. ZEN KOI SANCTUARY — Centerpiece 28-Band Floating Hinoki Lantern Spectrum, Cymatic Pond & Gold Waveform
+  // 15. ZEN KOI SANCTUARY — Procedural Cypress Pavilion, 3D-Shaded Koi, Lotus Blossoms, Washi Lanterns & Cymatic Moon Pond
   ryokan: COMMON_HEADER + `
+// Returns vec3(bodyMask, finMask, cylindricalShade)
+vec3 koiShape(vec2 p, vec2 pos, float dir, float phase) {
+  vec2 q = p - pos;
+  float c = cos(dir), s = sin(dir);
+  q = vec2(q.x * c + q.y * s, -q.x * s + q.y * c);
+  float wiggle = sin(phase - q.x * 34.0) * 0.013 * smoothstep(0.03, -0.09, q.x);
+  q.y -= wiggle;
+  float t = clamp((q.x + 0.078) / 0.135, 0.0, 1.0);
+  float bodyW = 0.024 * sin(pow(t, 0.64) * 3.14159) + 0.003 * (1.0 - t);
+  float body = smoothstep(bodyW + 0.0025, bodyW - 0.002, abs(q.y)) * step(-0.078, q.x) * step(q.x, 0.058);
+  // Forked translucent caudal tail + fanned pectoral fins
+  float tailW = 0.022 * clamp((-q.x - 0.066) * 26.0, 0.0, 1.0);
+  float tailNotch = smoothstep(0.004, 0.010, abs(q.y) + (q.x + 0.105) * 0.25);
+  float tail = smoothstep(tailW + 0.002, max(0.0, tailW - 0.008), abs(q.y)) * step(-0.112, q.x) * step(q.x, -0.066) * (0.5 + 0.5 * tailNotch);
+  vec2 pecP = vec2(q.x - 0.018, abs(q.y) - bodyW * 0.72);
+  pecP = rot2(-0.55) * pecP;
+  float pec = smoothstep(0.015, 0.005, length(pecP * vec2(1.4, 0.75))) * step(0.0, abs(q.y) - bodyW * 0.55);
+  float cyl = sqrt(max(0.0, 1.0 - pow(q.y / max(0.003, bodyW), 2.0)));
+  return vec3(body, clamp(max(tail, pec), 0.0, 1.0), cyl);
+}
+
 void main() {
   vec2 suv = gl_FragCoord.xy / uRes;
-  vec2 pan = vec2(uCam.x * 0.018 + sin(uTime * 0.12) * 0.004, uCam.y * 0.011);
-  vec2 puv = plateCoverUv(suv, pan, 1.04);
+  vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
+  float hw = glHalfW();
+  vec2 cam = vec2(uCam.x * 0.14 + sin(uTime * 0.10) * 0.02, uCam.y * 0.08);
+  vec2 p = uv + cam;
+  float horY = -0.02;
 
-  float horMask = smoothstep(0.50, 0.42, puv.y);
-  float leftDeck = smoothstep(0.22 + (0.44 - puv.y) * 0.16, 0.32 + (0.44 - puv.y) * 0.10, puv.x);
-  float rightDeck = smoothstep(0.78 - (0.44 - puv.y) * 0.16, 0.68 - (0.44 - puv.y) * 0.10, puv.x);
-  float waterMask = horMask * clamp(leftDeck * rightDeck + smoothstep(0.32, 0.44, puv.y) * 0.65, 0.0, 1.0);
+  // Serene twilight indigo-jade garden sky + soft veiled moon
+  float skyU = clamp((p.y - horY) * 1.65, 0.0, 1.0);
+  vec3 col = mix(vec3(0.065, 0.135, 0.175), vec3(0.012, 0.028, 0.055), skyU);
+  col += starField(p * 1.3) * smoothstep(0.18, 0.68, skyU) * 0.55;
+  vec2 moonP = p - vec2(-0.12, 0.28);
+  float md = length(moonP);
+  col += vec3(0.75, 0.88, 0.94) * exp(-md * 6.5) * 0.28;
+  col += vec3(0.98, 0.96, 0.88) * smoothstep(0.074, 0.066, md) * 0.92;
 
-  // Live audio-driven concentric koi-pond cymatic ripples
-  float dR1 = length((puv - vec2(0.50, 0.28)) * vec2(1.1, 2.3));
-  float ring1 = sin(dR1 * 56.0 - uFlow * 4.4) * exp(-dR1 * 3.0);
-  vec2 ripOff = vec2(sin(puv.y * 92.0 - uFlow * 2.2) * 0.4 + ring1, cos(puv.x * 68.0 + uFlow * 1.9) * 0.3) * (0.0014 + uBass * 0.0030) * waterMask;
+  // Layered misty Kyoto cedar & bamboo garden hillside silhouette
+  float hill1 = horY + 0.09 + 0.05 * fbm(vec2(p.x * 2.2 + 1.4, 2.0));
+  float hill2 = horY + 0.035 + 0.032 * fbm(vec2(p.x * 3.8 + 4.1, 0.7));
+  if (p.y < hill1 && p.y >= horY) col = mix(col, vec3(0.028, 0.058, 0.072), 0.88);
+  if (p.y < hill2 && p.y >= horY) col = mix(col, vec3(0.012, 0.032, 0.042), 0.94);
 
-  vec3 bg = uHasPlate > 0.5
-    ? samplePlateSharp(clamp(puv + ripOff, vec2(0.002), vec2(0.998)), 0.28)
-    : mix(vec3(0.02, 0.04, 0.07), vec3(0.06, 0.10, 0.16), suv.y);
-  float cDim = exp(-dot((suv - vec2(0.50, 0.46)) * vec2(1.5, 1.4), (suv - vec2(0.50, 0.46)) * vec2(1.5, 1.4)));
-  vec3 col = bg * mix(1.0, 0.68, cDim * 0.55);
+  // Distant mossy stone bank & delicate curved garden shrubs
+  float bankH = horY + 0.015 + 0.022 * fbm(vec2(p.x * 8.5, 1.5)) * smoothstep(0.22, 0.62, abs(p.x));
+  if (p.y < bankH && p.y > horY - 0.02) col = vec3(0.018, 0.030, 0.032);
 
-  // 1. Centerpiece 28-Band Floating Washi-Gold Acoustic Columns Rising Above the Moonlit Pond + Pond Reflections
-  if (suv.x > 0.20 && suv.x < 0.80 && suv.y > 0.08 && suv.y < 0.82) {
-    float nx = (suv.x - 0.20) / 0.60;
-    float bi = floor(nx * 28.0);
-    float cell = fract(nx * 28.0);
-    float u = (bi + 0.5) / 28.0;
-    float fBin = clamp(0.02 + pow(u, 1.18) * 0.88, 0.02, 0.94);
-    float amp = fft(fBin);
-    float peak = max(amp, max(fft(clamp(fBin - 0.016, 0.01, 0.96)), fft(clamp(fBin + 0.016, 0.01, 0.96))) * 0.94);
+  // Mirror Koi Pond with river pebbles, bass-driven cymatic concentric ripples & 3D-shaded swimming Koi
+  if (p.y < horY) {
+    float depth = max(0.005, horY - p.y);
+    float dC = length(vec2(p.x * 0.85, (p.y + 0.20) * 1.9));
+    float ripWave = sin(dC * 38.0 - uFlow * 4.4) * exp(-dC * 2.4);
+    float rip2 = sin(p.x * 24.0 + 0.65 / depth - uFlow * 2.5) * 0.35;
+    float ripOff = (ripWave * 0.012 + rip2 * 0.005) * (0.45 + uBass * 1.15);
 
-    float waterLine = 0.38;
-    float barH = 0.024 + pow(amp, 0.84) * 0.36;
-    float barTop = waterLine + barH;
-    float capY = waterLine + 0.024 + pow(peak, 0.84) * 0.36 + 0.016;
-    float colM = smoothstep(0.14, 0.28, cell) * smoothstep(0.86, 0.72, cell);
-    float inBar = smoothstep(waterLine - 0.003, waterLine + 0.004, suv.y) * smoothstep(barTop + 0.005, barTop - 0.003, suv.y) * colM;
-    float hNorm = clamp((suv.y - waterLine) / max(0.01, barH), 0.0, 1.0);
-    // Warm hinoki amber -> koi vermilion -> moonlight pearl palette
-    vec3 barCol = mix(vec3(1.0, 0.58, 0.20), vec3(0.74, 0.92, 1.0), hNorm * 0.58 + u * 0.28);
-    float ribs = 0.72 + 0.28 * sin((suv.y - waterLine) * 145.0);
-    col += barCol * inBar * ribs * (0.68 + amp * 1.15);
-    float inCap = smoothstep(0.006, 0.0015, abs(suv.y - capY)) * colM;
-    col += vec3(1.0, 0.94, 0.74) * inCap * (0.90 + amp * 0.75);
+    // Subtle submerged river-stone pebble mosaic visible through crystal garden water
+    float pebbles = fbm(vec2(p.x * 28.0, (0.28 / depth) * 3.5));
+    vec3 pond = mix(vec3(0.035, 0.095, 0.130), vec3(0.008, 0.022, 0.040), clamp(depth * 2.2, 0.0, 1.0));
+    pond += vec3(0.022, 0.048, 0.055) * smoothstep(0.45, 0.78, pebbles) * smoothstep(0.04, 0.32, depth);
+    float mRef = exp(-abs(p.x + 0.12 + ripOff * 2.8) * (7.5 - depth * 4.0)) * exp(-depth * 2.0);
+    pond += vec3(0.84, 0.92, 0.96) * mRef * (0.34 + 0.45 * pow(max(0.0, 0.5 + 0.5 * ripWave), 2.0));
+    pond += vec3(0.38, 0.84, 0.92) * pow(max(0.0, ripWave), 3.0) * (0.18 + uBass * 0.52);
 
-    // Shimmering inverted reflection across the rippled koi pond below waterLine
-    if (suv.y < waterLine) {
-      float dy = waterLine - suv.y;
-      float rShift = sin(dy * 95.0 - uFlow * 4.2 + bi) * 0.06;
-      float rCell = fract(nx * 28.0 + rShift);
-      float rColM = smoothstep(0.10, 0.26, rCell) * smoothstep(0.90, 0.74, rCell);
-      float refM = smoothstep(barH * 0.95, 0.0, dy) * rColM;
-      col += barCol * refM * exp(-dy * 9.0) * (0.36 + amp * 0.68);
+    // Three graceful 3D-shaded Koi (Kohaku Red/White, Yamabuki Gold, Sanke Tri-Color) with pond-bed shadows & fins
+    for (int f = 0; f < 3; f++) {
+      float ff = float(f);
+      float ph = uTime * (0.34 + ff * 0.09) + ff * 2.15;
+      vec2 kPos = vec2(sin(ph) * 0.38 + (ff - 1.0) * 0.12, -0.15 + sin(ph * 1.8) * 0.08 - ff * 0.048);
+      vec2 kVel = vec2(cos(ph) * 0.38, cos(ph * 1.8) * 0.144);
+      float dir = atan(kVel.y, kVel.x);
+      // Submerged shadow cast slightly below koi onto riverbed
+      vec3 kShad = koiShape(p, kPos + vec2(0.008, -0.018), dir, uTime * 7.0 + ff * 2.4);
+      pond *= 1.0 - 0.42 * max(kShad.x, kShad.y * 0.5);
+
+      vec3 ks = koiShape(p, kPos, dir, uTime * 7.0 + ff * 2.4);
+      if (ks.x > 0.001 || ks.y > 0.001) {
+        float pat = fbm(p * 26.0 + kPos * 6.0 + ff * 5.0);
+        vec3 baseKoi = f == 0
+          ? mix(vec3(0.96, 0.94, 0.90), vec3(0.94, 0.24, 0.08), smoothstep(0.42, 0.58, pat))
+          : (f == 1 ? vec3(0.98, 0.72, 0.16) : mix(mix(vec3(0.95, 0.93, 0.90), vec3(0.92, 0.22, 0.10), smoothstep(0.38, 0.52, pat)), vec3(0.06, 0.06, 0.08), smoothstep(0.68, 0.76, pat)));
+        // 3D dorsal cylindrical shading + wet scale specular shimmer
+        vec3 shadedKoi = baseKoi * (0.45 + 0.65 * ks.z) + vec3(1.0, 0.96, 0.86) * pow(ks.z, 8.0) * (0.28 + uEnergy * 0.25);
+        pond = mix(pond, vec3(0.96, 0.88, 0.78), ks.y * 0.36);
+        pond = mix(pond, shadedKoi, ks.x * 0.92);
+      }
     }
+
+    // Veined floating lotus pads & blooming pink-ivory lotus blossoms
+    for (int lp = 0; lp < 4; lp++) {
+      float fl = float(lp);
+      vec2 padPos = vec2((fl - 1.5) * 0.30 + sin(uTime * 0.18 + fl) * 0.02, -0.14 - mod(fl, 2.0) * 0.13);
+      vec2 dp = (p - padPos) * vec2(1.0, 2.05);
+      float pr = length(dp);
+      float pAng = atan(dp.y, dp.x);
+      float pad = smoothstep(0.058, 0.050, pr) * smoothstep(0.08, 0.20, abs(pAng + fl * 0.7 - 1.2));
+      if (pad > 0.001) {
+        float veins = 0.82 + 0.18 * cos(pAng * 12.0) * smoothstep(0.0, 0.05, pr);
+        vec3 padCol = mix(vec3(0.024, 0.078, 0.048), vec3(0.058, 0.155, 0.088), smoothstep(0.055, 0.01, pr)) * veins;
+        pond = mix(pond, padCol, pad * 0.94);
+      }
+      // Blooming multi-petal lotus flower on alternating pads
+      if (mod(fl, 2.0) < 0.5) {
+        vec2 bp = (p - padPos - vec2(0.008, 0.006)) * vec2(1.0, 1.55);
+        float br = length(bp);
+        float petals = 0.020 + 0.007 * abs(cos(atan(bp.y, bp.x) * 5.0 + fl));
+        float bloom = smoothstep(petals, petals - 0.006, br);
+        vec3 lotusCol = mix(vec3(0.98, 0.94, 0.88), vec3(0.96, 0.52, 0.68), smoothstep(0.006, petals, br));
+        lotusCol = mix(lotusCol, vec3(1.0, 0.82, 0.24), smoothstep(0.007, 0.003, br));
+        pond = mix(pond, lotusCol * (0.85 + uMid * 0.35), bloom * 0.96);
+      }
+    }
+
+    col = pond;
   }
 
-  // 2. Moonlit Cymatic Pond Ripple Highlights & Breathing Washi Lanterns
-  float ripGlow = pow(max(0.0, ring1), 2.0) * waterMask;
-  col += vec3(0.55, 0.85, 1.0) * ripGlow * (0.28 + uBass * 0.75);
-  float lanPulse = 0.80 + uBass * 0.48 + uMid * 0.22;
-  float lanL = exp(-length((puv - vec2(0.380, 0.600)) * vec2(1.5, 1.0)) * 7.5);
-  float lanR = exp(-length((puv - vec2(0.672, 0.652)) * vec2(1.5, 1.0)) * 6.8);
-  col += vec3(1.0, 0.68, 0.26) * (lanL * 0.24 + lanR * 0.28) * lanPulse;
+  // Twin Glowing Floating Washi Paper Lanterns on pond + reflected gold shimmer
+  for (int k = 0; k < 2; k++) {
+    float fk = float(k);
+    vec2 lp = vec2(k == 0 ? -0.34 : 0.32, k == 0 ? -0.10 : -0.16) + vec2(sin(uTime * 0.4 + fk * 2.2) * 0.015, cos(uTime * 0.5 + fk) * 0.006);
+    float band = fft(k == 0 ? 0.14 : 0.62);
+    vec2 dL = p - lp;
+    float halo = exp(-length(dL) * 5.8);
+    float box = smoothstep(0.040, 0.032, abs(dL.x)) * smoothstep(0.048, 0.040, abs(dL.y));
+    float frame = step(0.032, abs(dL.x)) * step(abs(dL.x), 0.042) * step(abs(dL.y), 0.052);
+    col += vec3(1.0, 0.62, 0.22) * halo * (0.28 + band * 0.42);
+    col = mix(col, vec3(1.0, 0.88, 0.56) * (0.85 + band * 0.45), box * 0.92);
+    col = mix(col, vec3(0.10, 0.06, 0.035), frame * 0.88);
+    vec2 rL = p - vec2(lp.x, lp.y - 0.09);
+    col += vec3(1.0, 0.60, 0.18) * exp(-abs(rL.x + sin(rL.y * 90.0 - uFlow * 4.0) * 0.008) * 26.0) * exp(-abs(rL.y) * 9.5) * smoothstep(0.02, -0.02, rL.y) * (0.40 + band * 0.45);
+  }
 
-  // 3. Live Gold-Ink Zen Harmonic Waveform Ribbon across the pond surface (gated by EQ Line toggle)
+  // Aspect-Adaptive Hinoki Cypress Pavilion: Left & Right Warm Shoji Screens, Overhanging Eave & Engawa Veranda (4:3 to 32:9)
+  float postPos = max(0.55, hw - 0.15);
+  float engawaY = -0.39 + uCam.y * 0.02;
+  if (uv.y < engawaY) {
+    float dy = max(0.006, engawaY - uv.y);
+    float px = (uv.x - uCam.x * 0.03) / (0.42 + dy * 1.9);
+    float seam = smoothstep(0.045, 0.012, abs(fract(px * 8.0) - 0.5));
+    float hGrain = fbm(vec2(px * 22.0, (0.22 / dy) * 2.0));
+    vec3 hinoki = mix(vec3(0.075, 0.045, 0.024), vec3(0.165, 0.100, 0.052), hGrain) * (1.0 - 0.5 * seam);
+    hinoki += vec3(1.0, 0.64, 0.26) * exp(-abs(abs(uv.x) - postPos) * 2.8) * (0.24 + uBass * 0.18);
+    col = mix(col, hinoki, smoothstep(engawaY + 0.004, engawaY - 0.004, uv.y));
+  }
+
+  float shojiSpan = smoothstep(postPos, postPos + 0.02, abs(uv.x - uCam.x * 0.03)) * step(engawaY, uv.y) * step(uv.y, 0.40);
+  if (shojiSpan > 0.001) {
+    float grid = step(0.88, fract((uv.x - uCam.x * 0.03) * 18.0)) + step(0.88, fract(uv.y * 12.0));
+    vec3 paper = vec3(0.92, 0.66, 0.34) * (0.30 + uBass * 0.18 + 0.08 * fbm(uv * 45.0));
+    col = mix(col, mix(paper, vec3(0.085, 0.050, 0.028), clamp(grid, 0.0, 1.0)), shojiSpan * 0.88);
+  }
+  float posts = smoothstep(0.042, 0.036, abs(abs(uv.x - uCam.x * 0.03) - postPos));
+  float eaveY = 0.395 + uCam.y * 0.02 - pow(uv.x / max(0.65, hw), 2.0) * 0.022;
+  float eave = smoothstep(eaveY - 0.006, eaveY + 0.006, uv.y);
+  vec3 cypress = mix(vec3(0.048, 0.028, 0.018), vec3(0.11, 0.065, 0.036), fbm(uv * vec2(36.0, 9.0)));
+  cypress += vec3(1.0, 0.66, 0.30) * exp(-abs(abs(uv.x - uCam.x * 0.03) - postPos) * 80.0) * 0.18;
+  col = mix(col, cypress, clamp(max(posts, eave), 0.0, 1.0));
+
   if (uShowEqLine > 0.5) {
-    float wx = clamp((suv.x - 0.18) / 0.64, 0.01, 0.99);
-    float maskX = smoothstep(0.16, 0.22, suv.x) * smoothstep(0.84, 0.78, suv.x);
-    float ly = 0.38 + wave(wx) * (0.048 + uEnergy * 0.036);
-    col += vec3(1.0, 0.88, 0.58) * (exp(-abs(suv.y - ly) * 200.0) * 1.1 + exp(-abs(suv.y - ly) * 35.0) * 0.25) * maskX;
+    float wx = clamp((suv.x - 0.14) / 0.72, 0.01, 0.99);
+    float maskX = smoothstep(0.12, 0.18, suv.x) * smoothstep(0.88, 0.82, suv.x);
+    float ly = -0.02 + wave(wx) * (0.042 + uEnergy * 0.03);
+    col += vec3(1.0, 0.88, 0.56) * (exp(-abs(p.y - ly) * 195.0) * 1.05 + exp(-abs(p.y - ly) * 32.0) * 0.22) * maskX;
   }
 
-  gl_FragColor = vec4(acesToneMap(col * 1.05), 1.0);
+  for (int s = 0; s < 12; s++) {
+    float fs = float(s);
+    vec2 sp = vec2(fract(fs * 0.173 + uTime * 0.032 + sin(uTime * 0.8 + fs) * 0.02) * 1.8 - 0.9, fract(0.85 - fs * 0.23 - uTime * 0.045) * 1.1 - 0.55);
+    float pet = smoothstep(0.014, 0.004, length((p - sp) * vec2(1.0, 1.6)));
+    col = mix(col, vec3(1.0, 0.78, 0.84), pet * 0.72);
+  }
+
+  gl_FragColor = vec4(acesToneMap(col * 1.06), 1.0);
 }
 `,
 
@@ -1807,26 +2583,51 @@ vec2 sdBoxIntersect(vec3 ro, vec3 rd, vec3 rad, out vec3 outN) {
 }
 
 vec3 sampleAtriumBackdrop(vec2 suv, vec2 pan, float blurAmt) {
-  vec2 puv = plateCoverUv(suv, pan, 1.06);
-  if (uHasPlate > 0.5) {
-    vec2 px = (1.0 / max(uPlateRes, vec2(512.0))) * (1.0 + blurAmt * 3.5);
-    vec3 c0 = texture2D(uPlate, puv).rgb;
-    vec3 c1 = texture2D(uPlate, clamp(puv + vec2(px.x, px.y), vec2(0.002), vec2(0.998))).rgb;
-    vec3 c2 = texture2D(uPlate, clamp(puv + vec2(-px.x, px.y), vec2(0.002), vec2(0.998))).rgb;
-    vec3 c3 = texture2D(uPlate, clamp(puv + vec2(px.x, -px.y), vec2(0.002), vec2(0.998))).rgb;
-    vec3 c4 = texture2D(uPlate, clamp(puv + vec2(-px.x, -px.y), vec2(0.002), vec2(0.998))).rgb;
-    return c0 * 0.44 + (c1 + c2 + c3 + c4) * 0.14;
+  vec2 uv = suv + pan * 0.45;
+  // Bright sunlit botanical sky gradient visible through curved geodesic glass dome
+  float skyH = clamp((uv.y - 0.22) * 1.35, 0.0, 1.0);
+  vec3 sky = mix(vec3(0.62, 0.86, 0.94), vec3(0.12, 0.44, 0.74), pow(skyH, 0.78));
+  // Warm sunlit solar corona shining near upper right dome glass
+  float sunD = length((uv - vec2(0.72, 0.84)) * vec2(1.4, 1.0));
+  sky += vec3(1.0, 0.94, 0.78) * exp(-sunD * 3.8) * 0.72;
+  // Soft sunlit cumulus clouds drifting outside conservatory glass
+  float cl = fbm(vec2(uv.x * 3.8 + uTime * 0.012, uv.y * 5.2));
+  sky = mix(sky, vec3(0.95, 0.98, 1.0), smoothstep(0.46, 0.82, cl) * smoothstep(0.28, 0.60, uv.y) * 0.56);
+
+  // Curved geodesic steel diagrid ribs & glass oculus skylight
+  vec2 dUv = (uv - vec2(0.5, 0.16)) * vec2(1.0, 1.25);
+  float rDome = length(dUv);
+  float angDome = atan(dUv.y, dUv.x);
+  float ribA = exp(-abs(sin(angDome * 12.0 + rDome * 6.5)) * (26.0 - blurAmt * 14.0));
+  float ribB = exp(-abs(sin(angDome * 12.0 - rDome * 6.5)) * (26.0 - blurAmt * 14.0));
+  float ring = exp(-abs(fract(rDome * 5.2) - 0.5) * (24.0 - blurAmt * 12.0));
+  float struts = clamp(max(max(ribA, ribB), ring), 0.0, 1.0) * smoothstep(0.26, 0.44, uv.y);
+  // Crisp white-silver painted architectural steel framing + subtle sunlit sky tint
+  vec3 col = mix(sky, vec3(0.84, 0.90, 0.93), struts * 0.58);
+  // Lower arched glass-curtain shadow framing
+  float archGlow = exp(-abs(rDome - 0.88) * 8.0) * 0.25;
+  col += vec3(0.85, 0.96, 0.94) * archGlow;
+
+  // Lush layered tropical botanical canopy & palm fronds encircling conservatory basin
+  float fol1 = 0.30 + 0.14 * fbm(vec2(uv.x * 7.5 + 1.2, 0.8)) + 0.05 * sin(uv.x * 26.0);
+  float fol2 = 0.27 + 0.09 * fbm(vec2(uv.x * 13.0 + 4.4, 2.1)) * (0.45 + 0.55 * abs(uv.x - 0.5) * 2.0);
+  if (uv.y < fol1 && uv.y > 0.24) {
+    float shade = smoothstep(0.24, fol1, uv.y);
+    vec3 fernFar = mix(vec3(0.04, 0.20, 0.16), vec3(0.14, 0.44, 0.28), shade);
+    col = mix(col, fernFar, smoothstep(fol1 + 0.015, fol1 - 0.02, uv.y) * 0.92);
   }
-  // Procedural sunlit geodesic conservatory sky & emerald lagoon fallback
-  vec3 sky = mix(vec3(0.18, 0.56, 0.78), vec3(0.05, 0.24, 0.48), clamp(suv.y * 1.15, 0.0, 1.0));
-  vec2 gUv = (suv - vec2(0.5, 0.28)) * vec2(10.0, 7.5);
-  float strut1 = exp(-abs(fract(gUv.x + gUv.y * 0.55) - 0.5) * 42.0);
-  float strut2 = exp(-abs(fract(gUv.x - gUv.y * 0.55) - 0.5) * 42.0);
-  float strut3 = exp(-abs(fract(gUv.y * 1.15) - 0.5) * 42.0);
-  float struts = max(max(strut1, strut2), strut3) * smoothstep(0.24, 0.44, suv.y);
-  vec3 col = mix(sky, vec3(0.86, 0.94, 0.98), struts * 0.55);
-  vec3 lagoon = mix(vec3(0.02, 0.26, 0.30), vec3(0.07, 0.44, 0.42), smoothstep(0.0, 0.36, suv.y));
-  return mix(lagoon, col, smoothstep(0.26, 0.34, suv.y));
+  if (uv.y < fol2 && uv.y > 0.23) {
+    float shade = smoothstep(0.23, fol2, uv.y);
+    vec3 fernNear = mix(vec3(0.02, 0.14, 0.11), vec3(0.10, 0.36, 0.22), shade);
+    col = mix(col, fernNear, smoothstep(fol2 + 0.01, fol2 - 0.015, uv.y) * 0.96);
+  }
+  // Curved white limestone terrace parapet separating botanical garden from lagoon
+  float rim = exp(-abs(uv.y - 0.295) * 58.0);
+  col = mix(col, vec3(0.76, 0.82, 0.80), rim * 0.55);
+
+  // Shimmering turquoise-emerald conservatory lagoon beneath the amphitheater
+  vec3 lagoon = mix(vec3(0.02, 0.22, 0.28), vec3(0.08, 0.48, 0.46), smoothstep(0.0, 0.30, uv.y));
+  return mix(lagoon, col, smoothstep(0.27, 0.32, uv.y));
 }
 
 vec3 ecoBandColor(float u) {
@@ -1890,7 +2691,8 @@ void main() {
         float fresnel = pow(1.0 - max(dot(-rd, wN), 0.0), 3.2);
         vec3 refDir = reflect(rd, wN);
         vec2 refUv = clamp(suv + vec2(wN.x * 0.14, abs(refDir.y) * 0.24 + wN.z * 0.08), vec2(0.01), vec2(0.99));
-        vec3 envRef = sampleAtriumBackdrop(refUv, bgPan, 1.0) * vec3(0.42, 0.76, 0.78);
+        float refSky = smoothstep(0.18, 0.85, refUv.y);
+        vec3 envRef = mix(vec3(0.05, 0.30, 0.30), mix(vec3(0.42, 0.74, 0.82), vec3(0.92, 0.96, 0.90), refSky * 0.45), refSky) * vec3(0.55, 0.88, 0.86);
 
         // Acoustic caustics & standing-wave rings glowing across the turquoise basin
         float ringCrest = smoothstep(0.55, 0.98, sin(ripplePhase)) * exp(-rPool * 0.72);
@@ -1978,9 +2780,8 @@ void main() {
       float edgeBevel = smoothstep(0.044, 0.030, abs(lp.x)) * smoothstep(0.036, 0.022, abs(lp.z));
       float rimLight = 1.0 - edgeBevel;
 
-      // Refract conservatory backdrop slightly through the translucent crystal glass body
-      vec2 refractUv = clamp(suv + wN.xy * 0.025, vec2(0.01), vec2(0.99));
-      vec3 glassBg = sampleAtriumBackdrop(refractUv, bgPan, 0.35) * vec3(0.32, 0.55, 0.58);
+      // Refract conservatory sky/canopy tint cleanly without re-evaluating full dome fbm inside the 32-bar loop
+      vec3 glassBg = bg * vec3(0.36, 0.60, 0.62) + vec3(0.10, 0.24, 0.28) * clamp(wN.y * 0.5 + 0.5, 0.0, 1.0);
 
       // Vertical luminosity gradient: deep rich sapphire-emerald base -> blazing luminous crown
       vec3 coreLum = mix(bandCol * 0.45, bandCol * 1.45 + vec3(0.18, 0.22, 0.16), pow(hNorm, 1.35));
@@ -2283,7 +3084,9 @@ void main() {
 
   float groove = 0.84 + 0.16 * sin(r * 52.0);
   float steelGrain = 0.88 + 0.12 * fbm(gUv * 38.0);
+  float wideRib = smoothstep(0.68, 0.78, abs(uv.x)) * (0.86 + 0.14 * cos(uv.x * 26.0)) * (0.90 + 0.10 * step(0.86, fract(uv.y * 8.0)));
   vec3 vaultSteel = mix(vec3(0.11, 0.13, 0.16), vec3(0.09, 0.30, 0.58), smoothstep(0.55, 0.66, r)) * groove * steelGrain;
+  vaultSteel = mix(vaultSteel, vaultSteel * wideRib + vec3(0.03, 0.035, 0.045) * step(0.88, fract(abs(uv.x) * 3.5)), smoothstep(0.72, 0.92, abs(uv.x)));
   col = mix(col, vaultSteel, inDoor * 0.97);
   float yellowRim = (1.0 - smoothstep(0.010 - px, 0.010 + px, abs(r - (cogEdge + 0.014)))) * inDoor;
   col = mix(col, vec3(0.95, 0.72, 0.12) * (0.75 + uBass * 0.35), yellowRim * 0.9);
@@ -2986,12 +3789,10 @@ void main() {
     col += barCol * (barMask * 0.68 + peakCap * 1.15);
   }
 
-  // Beveled dark-walnut timber window mullions & oak sill with warm hearth edge speculars
-  float m0 = abs(uv.x);
-  float m1 = abs(abs(uv.x) - 0.54);
+  // Beveled dark-walnut timber window mullions & oak sill repeating cleanly across 4:3 through 32:9 ultrawide
+  float mGrid = abs(fract(uv.x / 0.54 + 0.5) - 0.5) * 0.54;
   float mHoriz = abs(uv.y - 0.24);
-  float mullionMask = (1.0 - smoothstep(0.013 - px, 0.013 + px, m0))
-                    + (1.0 - smoothstep(0.011 - px, 0.011 + px, m1))
+  float mullionMask = (1.0 - smoothstep(0.012 - px, 0.012 + px, mGrid))
                     + (1.0 - smoothstep(0.008 - px, 0.008 + px, mHoriz));
   float sillMask = 1.0 - smoothstep(-0.38 - px, -0.38 + px, uv.y);
   float frameMask = clamp(mullionMask + sillMask, 0.0, 1.0);
@@ -3100,7 +3901,7 @@ void main() {
     col = mix(vec3(0.90, 0.96, 0.95), col * 0.78 + vec3(0.12, 0.22, 0.20), 0.78);
   }
   col = col / (1.0 + col * 0.24);
-  gl_FragColor = vec4(pow(max(col, vec3(0.0001)), vec3(0.95)), 1.0);
+  gl_FragColor = vec4(clamp(applyStageLight(pow(max(col, vec3(0.0001)), vec3(0.95))), 0.0, 1.0), 1.0);
 }
 `,
 
@@ -3193,7 +3994,7 @@ void main() {
   }
 
   col = col / (1.0 + col * 0.22);
-  gl_FragColor = vec4(pow(max(col, vec3(0.0001)), vec3(0.95)), 1.0);
+  gl_FragColor = vec4(clamp(applyStageLight(pow(max(col, vec3(0.0001)), vec3(0.95))), 0.0, 1.0), 1.0);
 }
 `,
 
@@ -3323,163 +4124,257 @@ void main() {
 
   // Subtle authentic mulberry kozo-washi paper fiber micro-grain
   col -= (hash(floor(gl_FragCoord.xy * 0.75)) - 0.5) * 0.020;
-  gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+  gl_FragColor = vec4(clamp(applyStageLight(clamp(col, 0.0, 1.0)), 0.0, 1.0), 1.0);
 }
 `,
 
-  // 29. HAWAIIAN WHALING WALL REEF 3D — 4K Underwater Sanctuary Plate, Live Optical Caustics & Whale-Song Sonar
+  // 29. HAWAIIAN WHALING WALL REEF 3D — True 3D Raymarched Humpback Whale Mother & Calf, Coral Amphitheater & Snell's Window Caustics
   wyland3d: COMMON_HEADER + `
-float wylandWhaleMask(vec2 p, float t) {
-  float tailPhase = smoothstep(0.06, -0.34, p.x);
-  float wag = sin(t * 2.2 - p.x * 5.0) * 0.032 * tailPhase;
-  float py = p.y - wag;
-  float tx = clamp((p.x + 0.26) / 0.52, 0.0, 1.0);
-  float halfH = 0.066 * sin(pow(tx, 0.72) * 3.14159) + 0.011 * (1.0 - tx);
-  float torsoD = abs(py) - halfH;
-  float maskBody = smoothstep(0.008, -0.008, max(torsoD, abs(p.x) - 0.265));
-  float dorsal = smoothstep(0.022, -0.006, length(vec2((p.x + 0.09) * 1.4, py - halfH - 0.010)));
-  vec2 fp = vec2(p.x + 0.265, py);
-  float fSpan = smoothstep(0.085, 0.0, abs(fp.y));
-  float flukeX = -0.038 * (abs(fp.y) / 0.085);
-  float flukeD = max(abs(fp.x - flukeX) - (0.018 * fSpan + 0.008), abs(fp.y) - 0.082);
-  float maskFluke = smoothstep(0.008, -0.006, flukeD);
-  vec2 wp = vec2(p.x - 0.05, p.y + 0.025);
-  float wAng = wp.x * 0.78 + wp.y * 0.62;
-  float wPerp = -wp.x * 0.62 + wp.y * 0.78;
-  float wingT = clamp(-wAng / 0.17, 0.0, 1.0);
-  float maskPec = smoothstep(0.008, -0.006, max(abs(wPerp) - 0.022 * sin(wingT * 3.14159), abs(wAng + 0.075) - 0.085));
-  return clamp(max(max(maskBody, dorsal), max(maskFluke, maskPec)), 0.0, 1.0);
+float wylandSmin(float a, float b, float k) {
+  float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
+  return mix(b, a, h) - k * h * (1.0 - h);
+}
+// True 3D Humpback Whale SDF (+X = rostrum +0.52, -X = tail flukes -0.68, Y = up, Z = lateral)
+float sdHumpback3D(vec3 p, float t) {
+  float tailPhase = smoothstep(0.10, -0.62, p.x);
+  float wagY = sin(t * 1.55 - p.x * 3.6) * 0.078 * tailPhase;
+  float pitch = cos(t * 1.55 - p.x * 3.6) * 0.16 * tailPhase;
+  vec3 q = vec3(p.x, p.y - wagY, abs(p.z));
+
+  // 1. Torso, ventral rorqual throat pouch & arched tubercle-studded rostrum
+  float u = clamp((q.x + 0.56) / 1.08, 0.0, 1.0);
+  float baseR = 0.132 * pow(max(0.001, sin(pow(u, 0.68) * 3.14159)), 0.76) + 0.014 * (1.0 - u);
+  // Expanded lower throat pleats (u = 0.52..0.88) & flattened upper rostrum jaw (u > 0.74)
+  float throatPouch = 0.036 * exp(-pow((u - 0.68) * 4.8, 2.0)) * smoothstep(0.02, -0.06, q.y);
+  float rostrumFlat = smoothstep(0.70, 0.96, u);
+  vec2 radYZ = vec2(baseR * mix(1.0, 0.56, rostrumFlat) + throatPouch, baseR * mix(0.92, 1.15, rostrumFlat * 0.5));
+  float dTorso = (length(vec2(q.y, q.z) / max(vec2(0.006), radYZ)) - 1.0) * min(radYZ.x, radYZ.y);
+  dTorso = max(dTorso, abs(q.x + 0.02) - 0.55);
+  // Subtle rostral sensory tubercles along upper jaw (tapered off tip to prevent raymarch artifacts)
+  if (u > 0.72 && u < 0.96 && q.y > 0.0) {
+    dTorso += 0.0018 * (0.5 + 0.5 * sin(q.x * 58.0) * cos(q.z * 62.0)) * rostrumFlat * smoothstep(0.96, 0.82, u);
+  }
+
+  // 2. Characteristic low humped dorsal fin at aft third (x = -0.19)
+  vec3 dp = vec3((q.x + 0.19) * 1.15, q.y - baseR * 0.86, q.z * 2.8);
+  float dDorsal = length(dp * vec2(0.85, 1.35).xyx) - 0.034;
+  float body = wylandSmin(dTorso, max(dDorsal, q.z - 0.016), 0.024);
+
+  // 3. Long Sweeping Scalloped 3D Humpback Pectoral Flippers (Megaptera "big-winged")
+  float flap = sin(t * 1.55 + 0.7) * 0.11;
+  vec3 fp = q - vec3(0.13, -0.052, 0.088);
+  // Sweep backward (-X), outward (+Z) & downward (-Y)
+  vec3 fAxis = normalize(vec3(-0.46, -0.34 + flap, 0.82));
+  float fAlong = clamp(dot(fp, fAxis), 0.0, 0.42);
+  float fT = fAlong / 0.42;
+  vec3 fPerp = fp - fAxis * fAlong;
+  // Chord direction roughly along X, thickness normal perpendicular
+  vec3 cDir = normalize(cross(vec3(0.0, 1.0, 0.35), fAxis));
+  vec3 tDir = cross(fAxis, cDir);
+  float fChordCoord = dot(fPerp, cDir);
+  float fThickCoord = dot(fPerp, tDir);
+  float scallop = 0.006 * sin(fT * 26.0) * smoothstep(0.05, 0.85, fT);
+  float halfChord = (0.044 * sin(pow(fT, 0.55) * 3.14159) + 0.008 * (1.0 - fT)) + scallop;
+  float halfThick = 0.011 * (1.0 - fT * 0.72) + 0.002;
+  float dFlipper = length(vec2(max(0.0, abs(fChordCoord) - halfChord), max(0.0, abs(fThickCoord) - halfThick))) - 0.003;
+  if (dot(fp, fAxis) < -0.02 || dot(fp, fAxis) > 0.43) dFlipper += 0.02;
+  body = wylandSmin(body, dFlipper, 0.022);
+
+  // 4. Broad Articulated 3D Horizontal Tail Flukes with Median Notch
+  vec3 tp = vec3(q.x + 0.55, q.y, q.z);
+  tp.xy = rot2(-pitch) * tp.xy;
+  float zSpan = clamp(tp.z / 0.24, 0.0, 1.0);
+  float leadX = -0.01 - zSpan * 0.075;
+  float trailX = -0.105 - zSpan * 0.045 + 0.022 * exp(-tp.z * 28.0); // median V-notch
+  float flukeThick = 0.010 * (1.0 - zSpan * 0.75) + 0.002;
+  float dFluke = max(max(tp.x - leadX, trailX - tp.x), max(tp.z - 0.24, abs(tp.y) - flukeThick)) - 0.003;
+  body = wylandSmin(body, dFluke, 0.018);
+
+  return body;
+}
+
+vec2 mapWylandScene(vec3 p) {
+  // Mother whale gliding gracefully across the sunlit reef amphitheater
+  vec3 mCen = vec3(sin(uTime * 0.16) * 0.22 - 0.04, 0.11 + cos(uTime * 0.24) * 0.035, 0.0);
+  vec3 mp = p - mCen;
+  mp.xz = rot2(-0.24 + sin(uTime * 0.14) * 0.08) * mp.xz;
+  mp.xy = rot2(0.06 * cos(uTime * 0.24)) * mp.xy;
+  float dMom = sdHumpback3D(mp, uTime);
+
+  // Young calf swimming in protective echelon formation slightly above & closer
+  vec3 cCen = mCen + vec3(-0.22, -0.21, 0.28);
+  vec3 cp = (p - cCen) / 0.54;
+  cp.xz = rot2(-0.20 + sin(uTime * 0.14 + 0.6) * 0.09) * cp.xz;
+  float dCalf = sdHumpback3D(cp, uTime * 1.25 + 1.4) * 0.54;
+
+  return dMom < dCalf ? vec2(dMom, 0.0) : vec2(dCalf, 1.0);
+}
+
+vec3 calcWylandNorm(vec3 p) {
+  vec2 e = vec2(0.0035, 0.0);
+  return normalize(vec3(
+    mapWylandScene(p + e.xyy).x - mapWylandScene(p - e.xyy).x,
+    mapWylandScene(p + e.yxy).x - mapWylandScene(p - e.yxy).x,
+    mapWylandScene(p + e.yyx).x - mapWylandScene(p - e.yyx).x
+  ));
+}
+
+float waterCausticPattern(vec2 cUv) {
+  vec2 w1 = vec2(fbm(cUv * 0.85 + vec2(uTime * 0.20, -uTime * 0.14)), fbm(cUv * 0.85 - vec2(uTime * 0.16, uTime * 0.18)));
+  float c1 = exp(-min(abs(sin((cUv.x + w1.x * 2.2) * 2.9)), abs(cos((cUv.y + w1.y * 2.2) * 2.9))) * 13.0);
+  float c2 = exp(-abs(sin((cUv.x - cUv.y + w1.y * 1.8) * 3.4 + uTime * 0.5)) * 15.0);
+  return clamp(c1 + c2 * 0.55, 0.0, 1.4);
 }
 
 void main() {
   vec2 suv = gl_FragCoord.xy / uRes;
-  vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
-  vec3 col = vec3(0.0);
+  vec2 uv = fitUv(0.84);
+  vec2 p = uv + vec2(uCam.x * 0.18 + sin(uTime * 0.14) * 0.03, uCam.y * 0.10);
 
-  if (uHasPlate > 0.5) {
-    // Subtle underwater current parallax + gentle optical water-column micro-refraction
-    vec2 drift = vec2(sin(uTime * 0.24) * 0.007 + uCam.x * 0.016, cos(uTime * 0.19) * 0.005 + uCam.y * 0.012);
-    vec2 puv = plateCoverUv(suv, drift, 1.045);
-    vec2 ripple = vec2(
-      sin(puv.y * 16.0 + uTime * 1.15) * cos(puv.x * 9.0 - uTime * 0.7),
-      cos(puv.x * 14.0 + uTime * 0.95) * sin(puv.y * 8.0 + uTime * 0.6)
-    ) * (0.0014 + uBass * 0.0012);
-    vec3 plate = samplePlateSharp(clamp(puv + ripple, 0.002, 0.998), 0.22);
-    float lum = dot(plate, vec3(0.299, 0.587, 0.114));
-
-    // Live animated optical caustic light webs dancing over sunlit whale backs & coral ledges
-    vec2 cUv = puv * vec2(7.5, 4.8);
-    vec2 cWarp = vec2(
-      fbm(cUv * 0.75 + vec2(uTime * 0.16, -uTime * 0.11)),
-      fbm(cUv * 0.75 - vec2(uTime * 0.13, uTime * 0.15))
-    );
-    float c1 = abs(sin((cUv.x + cWarp.x * 2.2) * 2.6));
-    float c2 = abs(cos((cUv.y + cWarp.y * 2.2) * 2.6));
-    float caustic = exp(-min(c1, c2) * 14.0);
-    float topSunMask = smoothstep(0.10, 0.92, puv.y) * smoothstep(0.08, 0.58, lum);
-    float spMid = fft(clamp(puv.x, 0.04, 0.94));
-    col = plate;
-    col += mix(vec3(0.22, 0.92, 0.98), vec3(0.95, 0.98, 0.82), puv.y) * caustic * topSunMask * (0.24 + uMid * 0.34 + spMid * 0.22);
-
-    // Diagonal Volumetric Snell's Window Sunbeams pulsing gently with ocean swell & bass
-    float rayAngle = puv.x * 5.8 - puv.y * 2.1;
-    float rays = pow(max(0.0, 0.5 + 0.5 * sin(rayAngle + uTime * 0.32)), 5.0)
-               * pow(max(0.0, 0.5 + 0.5 * sin(rayAngle * 1.7 - uTime * 0.18 + 1.4)), 2.0);
-    float rayFade = smoothstep(0.18, 0.95, puv.y) * smoothstep(0.95, 0.15, abs(puv.x - 0.48));
-    col += vec3(0.32, 0.90, 0.98) * rays * rayFade * (0.16 + uBass * 0.24 + uEnergy * 0.14);
-
-    // Centerpiece Bioluminescent Whale-Song Hydro-Acoustic Analyzer (48-Band Radial Sonar Halo + 32-Band Reef Spectrum)
-    vec2 songCenter = (suv - vec2(0.50, 0.54)) * vec2(uRes.x / max(1.0, uRes.y), 1.0);
-    float songR = length(songCenter);
-    float songAng = atan(songCenter.y, songCenter.x);
-    float aNorm = fract((songAng + 3.14159265) / 6.2831853 + uFlow * 0.015);
-    float tIdx = floor(aNorm * 48.0);
-    float tLoc = fract(aNorm * 48.0);
-    float fSonar = fft(clamp(0.03 + abs(tIdx / 24.0 - 1.0) * 0.86, 0.02, 0.94));
-    float baseR = 0.16 + uBass * 0.024;
-    float barLen = 0.02 + pow(fSonar, 0.85) * 0.18;
-    float radialBar = smoothstep(0.18, 0.32, tLoc) * smoothstep(0.82, 0.68, tLoc)
-      * smoothstep(baseR - 0.004, baseR + 0.004, songR)
-      * smoothstep(baseR + barLen + 0.006, baseR + barLen - 0.003, songR);
-    float waveR = baseR * 0.84 + wave(aNorm) * (0.032 + uEnergy * 0.025);
-    float sonarWave = exp(-abs(songR - waveR) * 155.0);
-    float sonarRing = exp(-abs(songR - baseR) * 140.0);
-    vec3 sonarCol = mix(vec3(0.08, 0.86, 1.0), vec3(0.45, 1.0, 0.86), fSonar);
-    col += sonarCol * radialBar * (0.78 + fSonar * 1.15);
-    col += vec3(0.75, 0.98, 1.0) * (sonarWave * 0.95 + sonarRing * 0.55);
-
-    // Bottom 32-Band Biomorphic Ocean Spectrum Curtain along the reef floor
-    if (suv.x > 0.12 && suv.x < 0.88 && suv.y > 0.06 && suv.y < 0.38) {
-      float nx = (suv.x - 0.12) / 0.76;
-      float bi = floor(nx * 32.0);
-      float cell = fract(nx * 32.0);
-      float u = (bi + 0.5) / 32.0;
-      float amp = fft(clamp(0.02 + pow(u, 1.18) * 0.88, 0.02, 0.95));
-      float bTop = 0.10 + 0.015 + pow(amp, 0.84) * 0.22;
-      float colM = smoothstep(0.14, 0.28, cell) * smoothstep(0.86, 0.72, cell);
-      float inBar = smoothstep(0.096, 0.104, suv.y) * smoothstep(bTop + 0.005, bTop - 0.003, suv.y) * colM;
-      vec3 rCol = mix(vec3(0.04, 0.78, 0.98), vec3(0.32, 1.0, 0.82), u);
-      col += rCol * inBar * (0.62 + amp * 0.95);
-    }
-
-    if (uShowEqLine > 0.5) {
-      float reefWave = -0.36 + wave(clamp(suv.x, 0.02, 0.98)) * (0.042 + uEnergy * 0.03);
-      col += vec3(0.55, 0.98, 0.98) * (exp(-abs(uv.y - reefWave) * 165.0) + exp(-abs(uv.y - reefWave) * 30.0) * 0.24);
-    }
-    gl_FragColor = vec4(acesToneMap(col * 1.04) + (hash(gl_FragCoord.xy) - 0.5) / 255.0, 1.0);
-    return;
+  // 1. Pelagic Hawaiian Ocean Depth Gradient & Overhead Rippling Snell's Window
+  float depthMix = smoothstep(0.55, -0.52, p.y);
+  vec3 col = mix(vec3(0.08, 0.68, 0.82), vec3(0.008, 0.075, 0.220), pow(depthMix, 0.86));
+  if (p.y > 0.16) {
+    float ceilY = max(0.01, 0.56 - p.y);
+    vec2 sUv = vec2(p.x / (0.40 + ceilY), 0.26 / (0.20 + ceilY) + uTime * 0.12);
+    float ripples = fbm(sUv * 4.6 + vec2(sin(uTime * 0.7), cos(uTime * 0.6)));
+    float snell = exp(-pow(p.x * 1.05, 2.0)) * smoothstep(0.16, 0.52, p.y);
+    col += mix(vec3(0.28, 0.92, 0.96), vec3(0.96, 1.0, 0.96), ripples) * snell * (0.50 + ripples * 0.44);
   }
 
-  // Procedural fallback when plate unavailable
-  vec3 ro = vec3(uCam.x * 1.2, 0.08 + uCam.y * 0.4, 2.6);
-  vec3 rd = normalize(vec3(uv.x, uv.y, -1.5));
-  rd.xz = rot2(uCam.x * 0.42) * rd.xz;
-  rd.yz = rot2(uCam.y * 0.28) * rd.yz;
-  float depthMix = smoothstep(0.55, -0.55, rd.y);
-  col = mix(vec3(0.04, 0.48, 0.66), vec3(0.015, 0.09, 0.24), depthMix);
-  float beam = pow(max(0.0, 0.5 + 0.5 * sin(uv.x * 6.4 - uv.y * 2.2 + uTime * 0.28)), 4.0);
-  col += vec3(0.28, 0.88, 0.96) * beam * (0.14 + uBass * 0.22);
-  vec2 wPos = vec2(uv.x - sin(uTime * 0.22) * 0.18, uv.y - 0.08 - cos(uTime * 0.35) * 0.03);
-  float mWhale = wylandWhaleMask(wPos, uTime);
-  vec2 cPos = (wPos - vec2(-0.18, -0.14)) * 1.65;
-  float cWhale = wylandWhaleMask(cPos, uTime + 1.2);
-  vec3 whaleCol = vec3(0.012, 0.052, 0.145) + vec3(0.10, 0.42, 0.58) * smoothstep(-0.02, 0.055, wPos.y);
-  col = mix(col, whaleCol, clamp(mWhale + cWhale * 0.84, 0.0, 1.0) * 0.92);
+  // 2. Diagonal Volumetric Sunbeams Piercing Crystal Hawaiian Water
+  float rayCoord = p.x * 5.4 - p.y * 2.2;
+  float rays = pow(max(0.0, 0.5 + 0.5 * sin(rayCoord + uTime * 0.28)), 5.0)
+             * pow(max(0.0, 0.5 + 0.5 * sin(rayCoord * 1.8 - uTime * 0.16 + 1.2)), 2.0);
+  float rayFade = smoothstep(-0.34, 0.50, p.y) * smoothstep(1.25, 0.12, abs(p.x));
+  col += vec3(0.32, 0.94, 0.98) * rays * rayFade * (0.24 + uBass * 0.24 + uEnergy * 0.16);
+
+  // 3. Far Volcanic Seamount Wall & Sculpted Coral Reef Shelf with Staghorn / Table Corals
+  float farReef = -0.18 + 0.17 * fbm(vec2(p.x * 2.4 + 1.8, 1.1)) * smoothstep(0.12, 0.78, abs(p.x));
+  if (p.y < farReef) {
+    col = mix(col, mix(vec3(0.014, 0.13, 0.27), vec3(0.04, 0.28, 0.38), smoothstep(-0.5, farReef, p.y)), 0.74);
+  }
+  float staghorn = 0.032 * pow(max(0.0, sin(p.x * 42.0 + sin(p.y * 35.0) * 1.4)), 3.0) * smoothstep(0.18, 0.65, abs(p.x));
+  float nearReef = -0.32 + 0.14 * fbm(vec2(p.x * 4.2 + 3.2, 2.3)) + 0.032 * sin(p.x * 15.0) + staghorn;
+  if (p.y < nearReef) {
+    float caustic = waterCausticPattern(p * vec2(7.2, 5.0));
+    float topMask = smoothstep(nearReef - 0.16, nearReef, p.y);
+    float polypTex = fbm(p * 32.0);
+    vec3 coralTint = mix(vec3(0.06, 0.24, 0.34), mix(vec3(0.72, 0.34, 0.38), vec3(0.84, 0.64, 0.28), polypTex), topMask * 0.62);
+    vec3 coralBase = mix(vec3(0.014, 0.065, 0.16), coralTint, 0.35 + 0.65 * topMask);
+    coralBase += vec3(0.36, 0.96, 0.98) * caustic * (0.30 + uMid * 0.40) * (0.42 + 0.58 * topMask);
+    col = mix(col, coralBase, 0.94);
+  }
+
+  // 4. Raymarch True 3D Humpback Whale Mother & Calf with Countershading, Throat Pleats & 3D Caustics
+  vec3 ro = vec3(uCam.x * 0.28, uCam.y * 0.18, 2.05);
+  vec3 rd = normalize(vec3(uv.x, uv.y, -1.62));
+  float t = 0.65;
+  bool hit = false;
+  float whaleId = 0.0;
+  for (int i = 0; i < 48; i++) {
+    vec3 hp = ro + rd * t;
+    vec2 d = mapWylandScene(hp);
+    if (d.x < 0.003) { hit = true; whaleId = d.y; break; }
+    if (t > 3.2) break;
+    t += max(0.012, d.x * 0.80);
+  }
+
+  if (hit) {
+    vec3 hp = ro + rd * t;
+    vec3 n = calcWylandNorm(hp);
+    vec3 sunDir = normalize(vec3(0.15, 0.92, 0.36));
+    float ndl = max(dot(n, sunDir), 0.0);
+    float ndv = max(dot(n, -rd), 0.0);
+    float fres = pow(1.0 - ndv, 3.0);
+
+    // Local coordinates relative to whichever whale was hit for anatomical countershading & throat grooves
+    vec3 mCen = vec3(sin(uTime * 0.16) * 0.22 - 0.04, 0.11 + cos(uTime * 0.24) * 0.035, 0.0);
+    vec3 cCen = mCen + vec3(-0.22, -0.21, 0.28);
+    vec3 lp = whaleId < 0.5 ? (hp - mCen) : ((hp - cCen) / 0.54);
+    lp.xz = rot2(whaleId < 0.5 ? (-0.24 + sin(uTime * 0.14) * 0.08) : (-0.20 + sin(uTime * 0.14 + 0.6) * 0.09)) * lp.xz;
+
+    // Countershaded slate-navy dorsal back vs mottled white rorqual grooved ventral throat & pectoral undersides
+    float bellyMask = smoothstep(0.01, -0.055, lp.y) * smoothstep(-0.35, 0.05, lp.x);
+    float flipperTip = smoothstep(0.16, 0.32, abs(lp.z));
+    float mottle = smoothstep(0.38, 0.68, fbm(lp.xy * 18.0 + lp.z * 9.0));
+    float whitePatch = clamp(bellyMask * (0.65 + 0.35 * mottle) + flipperTip * 0.78, 0.0, 1.0);
+    // Longitudinal ventral rorqual throat pleats (grooves from lower jaw to navel)
+    float pleats = 1.0 - 0.38 * bellyMask * smoothstep(-0.08, 0.42, lp.x) * (0.5 + 0.5 * sin((lp.z * 110.0) + lp.y * 65.0));
+
+    vec3 dorsalSkin = vec3(0.032, 0.085, 0.175) * (0.85 + 0.25 * fbm3(lp * 22.0));
+    vec3 ventralSkin = vec3(0.62, 0.78, 0.88) * pleats;
+    vec3 albedo = mix(dorsalSkin, ventralSkin, whitePatch);
+
+    // 3D underwater sun lighting, abyssal bounce, dancing caustic web across dorsal ridge & turquoise rim scatter
+    float wCaustic = waterCausticPattern(hp.xz * 5.2 + hp.xy * 3.4);
+    vec3 lit = albedo * (vec3(0.08, 0.26, 0.44) + vec3(0.75, 0.96, 1.0) * ndl * 1.15);
+    lit += vec3(0.42, 0.96, 1.0) * wCaustic * pow(max(0.0, n.y * 0.8 + 0.2), 1.6) * (0.38 + uMid * 0.42);
+    lit += vec3(0.20, 0.86, 0.98) * fres * (0.45 + 0.35 * max(0.0, n.y));
+    lit += vec3(0.85, 0.98, 1.0) * pow(max(dot(reflect(-sunDir, n), -rd), 0.0), 36.0) * 0.38;
+
+    // Depth-accurate turquoise pelagic water attenuation (calf slightly closer than mother)
+    float waterFog = exp(-max(0.0, t - 1.35) * 0.62);
+    vec3 fogTint = mix(vec3(0.02, 0.24, 0.44), vec3(0.08, 0.56, 0.72), clamp(hp.y + 0.5, 0.0, 1.0));
+    col = mix(fogTint, lit, clamp(waterFog, 0.35, 0.96));
+  }
+
+  // 5. Bioluminescent Whale-Song Acoustic Sonar Ring & Sparkling Refractive Bubble Columns
+  vec2 sC = p - vec2(sin(uTime * 0.16) * 0.16, 0.10);
+  float sR = length(sC);
+  float aNorm = fract((atan(sC.y, sC.x) + 3.14159) / 6.28318 + uFlow * 0.012);
+  float fSonar = fft(clamp(0.03 + abs(aNorm - 0.5) * 1.72, 0.02, 0.94));
+  float ringR = 0.30 + uBass * 0.032 + wave(aNorm) * 0.026 + fSonar * 0.042;
+  col += mix(vec3(0.12, 0.88, 1.0), vec3(0.45, 1.0, 0.86), fSonar) * (exp(-abs(sR - ringR) * 135.0) * 0.42 + exp(-abs(sR - 0.30) * 95.0) * 0.12);
+
+  for (int i = 0; i < 18; i++) {
+    float fi = float(i);
+    vec2 bp = vec2(fract(fi * 0.37 + sin(uTime * 0.5 + fi) * 0.02) * 1.7 - 0.85, fract(fi * 0.19 + uTime * (0.09 + mod(fi, 4.0) * 0.025)) * 1.15 - 0.52);
+    float rB = 0.004 + mod(fi, 3.0) * 0.0035;
+    float dB = length(p - bp);
+    col += vec3(0.76, 0.96, 1.0) * (smoothstep(rB * 1.2, rB * 0.4, dB) * 0.35 + exp(-abs(dB - rB) * 260.0) * 0.55);
+  }
+
+  if (uShowEqLine > 0.5) {
+    float reefWave = -0.34 + wave(clamp(suv.x, 0.02, 0.98)) * (0.038 + uEnergy * 0.028);
+    col += vec3(0.48, 0.98, 0.96) * (exp(-abs(p.y - reefWave) * 175.0) + exp(-abs(p.y - reefWave) * 28.0) * 0.22);
+  }
+
   gl_FragColor = vec4(acesToneMap(col * 1.06), 1.0);
 }
 `,
 
-  carcockpit3d: COMMON_HEADER + `
+  // 30. MIDNIGHT TOUGE CAR COCKPIT 3D — Wet Wangan Expressway & Sculpted 3D GT-R Cabin
+  carcockpit3d: COMMON_HEADER + CAR_COCKPIT_GLSL + `
 void main() {
-  vec2 suv = gl_FragCoord.xy / uRes;
   vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
-  float aspect = uRes.x / max(uRes.y, 1.0);
+  float hw = glHalfW();
+  float steer = uCam.x * 0.28 + sin(uTime * 0.36) * 0.10;
+  vec3 ro = vec3(steer * 0.35, 0.50, uFlow * 2.25);
+  vec3 rd = normalize(vec3(uv.x + steer * 0.18, uv.y - uCam.y * 0.10 - 0.03, 1.18));
 
-  float steer = uCam.x * 0.30 + sin(uTime * 0.36) * 0.12;
-  vec3 ro = vec3(steer * 0.35, 0.52, uFlow * 2.15);
-  vec3 rd = normalize(vec3(uv.x + steer * 0.22, uv.y - uCam.y * 0.12 - 0.15, 1.18));
-
-  // Night Wangan Expressway Sky & Distant Tokyo Bay Skyline Glow
-  vec3 skyCol = mix(vec3(0.015, 0.025, 0.058), vec3(0.08, 0.038, 0.11), clamp(1.0 - max(rd.y, 0.0) * 2.6, 0.0, 1.0));
+  // Night Wangan Expressway Sky & Distant Tokyo Skyline
+  vec3 skyCol = mix(vec3(0.015, 0.024, 0.062), vec3(0.09, 0.042, 0.125), clamp(1.0 - max(rd.y, 0.0) * 2.4, 0.0, 1.0));
+  skyCol += starField(rd.xy * 1.5) * smoothstep(0.16, 0.52, rd.y) * 0.45;
   vec3 col = skyCol;
 
-  // Wet Reflective Highway Asphalt seen through upper windshield
+  // Wet Reflective Highway Asphalt seen cleanly through windshield
   if (rd.y < -0.004) {
     float tRoad = -ro.y / rd.y;
-    if (tRoad > 0.0 && tRoad < 46.0) {
+    if (tRoad > 0.0 && tRoad < 48.0) {
       vec3 hp = ro + rd * tRoad;
-      float bend = sin(hp.z * 0.10) * 0.85;
+      float bend = sin(hp.z * 0.095) * 0.88;
       float rx = hp.x - bend;
-      float fog = exp(-tRoad * 0.085);
+      float fog = exp(-tRoad * 0.075);
       float wet = smoothstep(0.30, 0.72, fbm(vec2(rx * 1.6, hp.z * 0.35)));
-      vec3 roadCol = vec3(0.014, 0.018, 0.028) + vec3(0.016, 0.022, 0.035) * wet;
+      vec3 roadCol = vec3(0.014, 0.018, 0.030) + vec3(0.018, 0.024, 0.038) * wet;
       float centerDash = step(0.45, fract(hp.z * 0.65)) * exp(-abs(rx) * 42.0);
       float edgeLines = exp(-abs(abs(rx) - 1.18) * 38.0);
       roadCol += vec3(1.0, 0.68, 0.18) * centerDash * 0.95;
       roadCol += vec3(0.75, 0.88, 1.0) * edgeLines * 0.75;
-      float lampZ = fract(hp.z * 0.32) - 0.5;
-      float streak = exp(-abs(lampZ) * 4.5) * (0.28 + wet * 0.85);
-      roadCol += vec3(1.0, 0.56, 0.14) * streak * exp(-abs(abs(rx) - 0.82) * 3.8) * (1.1 + uBass * 0.75);
+      float lampZ = fract(hp.z * 0.30) - 0.5;
+      float streak = exp(-abs(lampZ) * 4.5) * (0.30 + wet * 0.85);
+      roadCol += vec3(1.0, 0.56, 0.14) * streak * exp(-abs(abs(rx) - 0.84) * 3.6) * (1.1 + uBass * 0.75);
       roadCol += vec3(0.18, 0.78, 1.0) * streak * exp(-abs(rx) * 2.2) * (0.35 + uMid * 0.65);
       col = mix(skyCol, roadCol, fog);
     }
@@ -3490,84 +4385,57 @@ void main() {
     float fi = float(i);
     float gz = fract(ro.z * 0.16 + fi / 6.0);
     float dist = (1.0 - gz) * 6.2;
-    if (dist > 0.18) {
-      vec2 gp = rd.xy * dist - vec2(sin((ro.z + dist) * 0.10) * 0.14, 0.16);
+    if (dist > 0.22) {
+      vec2 gp = rd.xy * dist - vec2(sin((ro.z + dist) * 0.095) * 0.14, 0.16);
       float arch = exp(-abs(length(vec2(gp.x * 0.68, max(gp.y, -0.1))) - 0.92) * 34.0);
       float fade = exp(-dist * 0.42);
-      vec3 archCol = mix(vec3(1.0, 0.55, 0.16), vec3(0.25, 0.82, 1.0), mod(fi, 2.0));
-      col += archCol * arch * fade * (0.55 + uEnergy * 0.7);
+      col += mix(vec3(1.0, 0.55, 0.16), vec3(0.25, 0.82, 1.0), mod(fi, 2.0)) * arch * fade * (0.55 + uEnergy * 0.7);
     }
   }
 
-  // Bespoke 4K 1990s JDM Skyline GT-R Alcantara & Nismo Cockpit Plate over Wangan Night Expressway
-  if (uHasPlate > 0.5) {
-    vec2 pan = vec2(uCam.x * 0.010, uCam.y * 0.008);
-    vec2 puv = plateCoverUv(suv, pan, 1.02);
-    vec3 dashCol = samplePlateSharp(puv, 0.24);
-    float lum = max(dashCol.r, max(dashCol.g, dashCol.b));
-    float dashMask = clamp(smoothstep(0.022, 0.068, lum) + smoothstep(0.555, 0.525, puv.y), 0.0, 1.0);
-    // Wangan tunnel sodium-amber & cyan night lighting cast softly across suede wheel & dash
-    dashCol = dashCol * vec3(0.76, 0.80, 0.90) + vec3(0.04, 0.03, 0.018) * (0.35 + uBass * 0.45);
+  // Aspect-Adaptive 3D JDM GT-R Cabin: Alcantara A-Pillars, Mirrors, Stitched Cowl, Precision Dials & 3D Toroidal Wheel
+  vec3 ambLight = mix(vec3(1.0, 0.56, 0.18), vec3(0.22, 0.82, 1.0), clamp(uv.x * 0.6 + 0.5, 0.0, 1.0));
+  col = applyCockpitFrame(uv, hw, col, ambLight, 0.0);
 
-    // Live illuminated GT-R Tachometer & Speedometer needles + triple boost-pod rings
-    vec2 dialL = (puv - vec2(0.305, 0.475)) * vec2(1.777, 1.0);
-    vec2 dialR = (puv - vec2(0.388, 0.475)) * vec2(1.777, 1.0);
-    float aL = 2.55 - (0.28 + uBass * 0.68) * 3.85;
-    float aR = 2.55 - (0.32 + uMid * 0.64) * 3.85;
-    vec2 dL = vec2(cos(aL), sin(aL)), dR = vec2(cos(aR), sin(aR));
-    float tL = clamp(dot(dialL, dL), 0.0, 0.034);
-    float tR = clamp(dot(dialR, dR), 0.0, 0.034);
-    float nL = exp(-length(dialL - dL * tL) * 460.0);
-    float nR = exp(-length(dialR - dR * tR) * 460.0);
-    dashCol += vec3(0.24, 0.94, 0.72) * nL * 1.25 + vec3(1.0, 0.46, 0.14) * nR * 1.25;
-    float podGlow = exp(-abs(length((puv - vec2(0.573, 0.576)) * vec2(1.777, 1.0)) - 0.024) * 210.0)
-                  + exp(-abs(length((puv - vec2(0.626, 0.576)) * vec2(1.777, 1.0)) - 0.024) * 210.0)
-                  + exp(-abs(length((puv - vec2(0.678, 0.576)) * vec2(1.777, 1.0)) - 0.024) * 210.0);
-    dashCol += vec3(1.0, 0.52, 0.14) * podGlow * (0.28 + uBass * 0.45);
+  float cowlY = -0.150 + 0.062 * exp(-pow((uv.x + 0.32) * 3.8, 2.0)) - 0.018 * smoothstep(-0.10, 0.45, uv.x);
+  float dashMask = smoothstep(cowlY + 0.005, cowlY - 0.005, uv.y);
+  if (dashMask > 0.001) {
+    vec3 dash = drawSculptedDashSurface(uv, hw, cowlY, vec3(0.026, 0.028, 0.038), vec3(0.86, 0.28, 0.18), ambLight, 0.0);
 
-    // Live Sony XE-744 Blue-White-Amber 18-Band Spectrum inside exact recessed JDM Double-DIN bay
-    vec2 scrMin = vec2(0.576, 0.202);
-    vec2 scrMax = vec2(0.713, 0.334);
-    if (puv.x > scrMin.x && puv.x < scrMax.x && puv.y > scrMin.y && puv.y < scrMax.y) {
-      vec2 duv = (puv - scrMin) / (scrMax - scrMin);
-      vec3 scr = vec3(0.008, 0.014, 0.024);
-      // Subtle recessed screen bezel vignette & anti-glare diagonal glass reflection
-      float edgeVig = smoothstep(0.0, 0.05, duv.x) * smoothstep(1.0, 0.95, duv.x)
-                    * smoothstep(0.0, 0.06, duv.y) * smoothstep(1.0, 0.94, duv.y);
-      if (duv.x > 0.04 && duv.x < 0.96 && duv.y > 0.07 && duv.y < 0.93) {
-        float bIdx = floor(duv.x * 18.0);
-        float bCell = fract(duv.x * 18.0);
-        float fv = fft(clamp((bIdx + 0.5) / 18.0, 0.03, 0.94));
-        float barOn = step(duv.y, 0.07 + fv * 0.80) * step(0.16, bCell) * step(bCell, 0.84) * step(0.20, fract(duv.y * 12.0));
-        float peakPip = exp(-abs(duv.y - (0.09 + fv * 0.82)) * 95.0) * step(0.16, bCell) * step(bCell, 0.84);
-        vec3 barCol = duv.y < 0.46 ? vec3(0.18, 0.60, 1.0) : (duv.y < 0.60 ? vec3(0.95, 0.98, 1.0) : vec3(1.0, 0.56, 0.14));
-        scr += barCol * barOn * 1.38 + vec3(0.95, 0.98, 1.0) * peakPip * 0.85;
-        if (uShowEqLine > 0.5) {
-          float wv = 0.80 + wave(duv.x) * (0.06 + uEnergy * 0.10);
-          scr += vec3(0.55, 0.92, 1.0) * exp(-abs(duv.y - wv) * 48.0) * 0.78;
-        }
-      }
-      scr += vec3(0.12, 0.18, 0.24) * smoothstep(0.68, 0.96, duv.y - duv.x * 0.35) * 0.22;
-      dashCol = mix(dashCol, scr, edgeVig);
+    // Driver Twin JDM Analog Tachometer & Speedometer (48 radial ticks, redline sector, glass glare)
+    dash = drawCockpitDial(dash, uv - vec2(-0.390, -0.262), 0.062, 0.24 + uBass * 0.68, vec3(0.20, 0.94, 0.76), vec3(1.0, 0.38, 0.14));
+    dash = drawCockpitDial(dash, uv - vec2(-0.250, -0.262), 0.062, 0.30 + uMid * 0.60, vec3(1.0, 0.56, 0.18), vec3(1.0, 0.38, 0.14));
+
+    // Classic GT-R Center Triple Angled Boost / Oil-Temp / Torque Auxiliary Pods
+    for (int k = 0; k < 3; k++) {
+      float fk = float(k);
+      float pVal = k == 0 ? (0.35 + uBass * 0.58) : (k == 1 ? (0.44 + uMid * 0.42) : (0.28 + uHigh * 0.60));
+      dash = drawCockpitDial(dash, uv - vec2(0.115 + fk * 0.062, -0.198), 0.026, pVal, vec3(1.0, 0.58, 0.18), vec3(1.0, 0.32, 0.14));
     }
-    col = mix(col, dashCol, dashMask);
+
+    // Recessed Double-DIN 20-Band JDM Spectrum Head-Unit with Knurled Encoders
+    dash = drawCockpitHeadUnit(dash, uv - vec2(0.195, -0.340), vec2(0.148, 0.072), vec3(0.18, 0.74, 1.0), vec3(1.0, 0.56, 0.16), 0.0);
+
+    // True 3D-Shaded Perforated Nappa Leather 3-Spoke Wheel with Shift Paddles & Rally Stripe
+    dash = drawCockpitWheel(dash, uv - vec2(-0.32, -0.382), steer, ambLight, 0.0);
+    col = mix(col, dash, dashMask);
   }
 
   gl_FragColor = vec4(acesToneMap(col * 1.06), 1.0);
 }
 `,
 
-  carvideo3d: COMMON_HEADER + `
+  // 31. TOKYO WANGAN NEON DASH & VIDEO DECK 3D — Rainbow Bridge & Sculpted 3D JDM OLED Cockpit
+  carvideo3d: COMMON_HEADER + CAR_COCKPIT_GLSL + `
 void main() {
   vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
-  float aspect = uRes.x / max(uRes.y, 1.0);
-
-  float steer = uCam.x * 0.32 + sin(uTime * 0.36) * 0.14;
+  float hw = glHalfW();
+  float steer = uCam.x * 0.30 + sin(uTime * 0.36) * 0.12;
   vec3 ro = vec3(steer * 0.36, 0.52, uFlow * 2.25);
-  vec3 rd = normalize(vec3(uv.x + steer * 0.22, uv.y - uCam.y * 0.16 + 0.03, 1.18));
+  vec3 rd = normalize(vec3(uv.x + steer * 0.20, uv.y - uCam.y * 0.12 + 0.04, 1.18));
 
   // Midnight Tokyo Bay Rainbow Bridge Sky & Distant City Lights
-  vec3 col = mix(vec3(0.012, 0.018, 0.048), vec3(0.06, 0.025, 0.11), clamp(1.0 - max(rd.y, 0.0) * 2.8, 0.0, 1.0));
+  vec3 col = mix(vec3(0.012, 0.018, 0.048), vec3(0.06, 0.025, 0.11), clamp(1.0 - max(rd.y, 0.0) * 2.6, 0.0, 1.0));
   if (rd.y > 0.01 && rd.y < 0.28) {
     float skyline = fract(rd.x * 18.0);
     float bH = 0.04 + 0.14 * fract(sin(floor(rd.x * 18.0) * 91.7) * 43758.5);
@@ -3577,33 +4445,27 @@ void main() {
     }
   }
 
-  // Wet Express Highway Deck + Suspension Bridge Cable Pylons
+  // Wet Express Highway Deck + Tail-Light Ribbons
   if (rd.y < -0.003) {
     float tRoad = -ro.y / rd.y;
     if (tRoad > 0.0 && tRoad < 46.0) {
       vec3 hp = ro + rd * tRoad;
       float bend = sin(hp.z * 0.09) * 0.95;
       float rx = hp.x - bend;
-      float fog = exp(-tRoad * 0.085);
+      float fog = exp(-tRoad * 0.080);
       float wet = smoothstep(0.30, 0.72, fbm(vec2(rx * 1.8, hp.z * 0.4)));
       vec3 roadCol = vec3(0.012, 0.016, 0.030) + vec3(0.016, 0.022, 0.038) * wet;
-      float laneDash = step(0.45, fract(hp.z * 0.65)) * exp(-abs(rx) * 44.0);
-      float railEdge = exp(-abs(abs(rx) - 1.25) * 40.0);
-      roadCol += vec3(0.25, 0.88, 1.0) * laneDash * 0.95;
-      roadCol += vec3(1.0, 0.36, 0.65) * railEdge * (0.65 + uBass * 0.55);
-
+      roadCol += vec3(0.25, 0.88, 1.0) * step(0.45, fract(hp.z * 0.65)) * exp(-abs(rx) * 44.0) * 0.95;
+      roadCol += vec3(1.0, 0.36, 0.65) * exp(-abs(abs(rx) - 1.25) * 40.0) * (0.65 + uBass * 0.55);
       float bayLamp = exp(-abs(fract(hp.z * 0.28) - 0.5) * 4.8) * (0.25 + wet * 0.95);
       roadCol += vec3(0.20, 0.82, 1.0) * bayLamp * exp(-abs(abs(rx) - 0.86) * 3.6) * (0.95 + uBass * 0.75);
       roadCol += vec3(1.0, 0.30, 0.65) * bayLamp * exp(-abs(rx) * 2.5) * (0.35 + uHigh * 0.65);
-
-      // Receding Twin Crimson Tail-Light Ribbons down wet Wangan lane
-      float tlGap = exp(-abs(abs(rx - 0.16) - 0.14) * 42.0) * exp(-abs(tRoad - 8.5) * 0.18);
-      roadCol += vec3(1.0, 0.12, 0.22) * tlGap * (0.85 + uEnergy * 0.9);
+      roadCol += vec3(1.0, 0.12, 0.22) * exp(-abs(abs(rx - 0.16) - 0.14) * 42.0) * exp(-abs(tRoad - 8.5) * 0.18) * (0.85 + uEnergy * 0.9);
       col = mix(col, roadCol, fog);
     }
   }
 
-  // Twin Glowing Suspension Bridge Pylons & Cables Overhead
+  // Twin Glowing Suspension Bridge Pylons Overhead
   for (int i = 0; i < 5; i++) {
     float fi = float(i);
     float pz = fract(ro.z * 0.14 + fi / 5.0);
@@ -3612,62 +4474,50 @@ void main() {
       vec2 gp = rd.xy * dist - vec2(sin((ro.z + dist) * 0.09) * 0.14, 0.18);
       float pylon = exp(-abs(abs(gp.x) - 0.68) * 38.0) * step(gp.y, 0.85) * step(-0.2, gp.y);
       float crossBar = exp(-abs(gp.y - 0.52) * 32.0) * step(abs(gp.x), 0.70);
-      float archGlow = exp(-dist * 0.36);
-      vec3 pCol = mix(vec3(0.22, 0.86, 1.0), vec3(1.0, 0.34, 0.68), mod(fi, 2.0));
-      col += pCol * (pylon + crossBar) * archGlow * (0.65 + uEnergy * 0.8);
+      col += mix(vec3(0.22, 0.86, 1.0), vec3(1.0, 0.34, 0.68), mod(fi, 2.0)) * (pylon + crossBar) * exp(-dist * 0.36) * (0.65 + uEnergy * 0.8);
     }
   }
 
-  // Bespoke 4K JDM Skyline GT-R Cockpit Plate + Pioneer OEL Cyan/Magenta Double-DIN Video Deck
-  vec2 suv = gl_FragCoord.xy / uRes;
-  if (uHasPlate > 0.5) {
-    vec2 pan = vec2(uCam.x * 0.010, uCam.y * 0.008);
-    vec2 puv = plateCoverUv(suv, pan, 1.02);
-    vec3 dashCol = samplePlateSharp(puv, 0.24);
-    float lum = max(dashCol.r, max(dashCol.g, dashCol.b));
-    float inDashZone = clamp(smoothstep(0.022, 0.068, lum) + smoothstep(0.555, 0.525, puv.y), 0.0, 1.0);
-    // Tokyo Bay neon cyan & magenta city glow softly grazing Alcantara & brushed gauges
-    dashCol = dashCol * vec3(0.72, 0.78, 0.94) + vec3(0.025, 0.038, 0.078) * (0.35 + uEnergy * 0.55);
+  // Aspect-Adaptive 3D JDM Midnight Tuner Cabin & Pioneer Carrozzeria OEL Video Deck
+  vec3 ambLight = mix(vec3(0.18, 0.88, 1.0), vec3(1.0, 0.28, 0.68), clamp(uv.x * 0.6 + 0.5, 0.0, 1.0));
+  col = applyCockpitFrame(uv, hw, col, ambLight, 0.0);
 
-    // Subtle cyan/magenta backlit boost-pod & tachometer glow
-    float podGlow = exp(-abs(length((puv - vec2(0.573, 0.576)) * vec2(1.777, 1.0)) - 0.024) * 210.0)
-                  + exp(-abs(length((puv - vec2(0.626, 0.576)) * vec2(1.777, 1.0)) - 0.024) * 210.0)
-                  + exp(-abs(length((puv - vec2(0.678, 0.576)) * vec2(1.777, 1.0)) - 0.024) * 210.0);
-    dashCol += mix(vec3(0.18, 0.88, 1.0), vec3(1.0, 0.30, 0.70), 0.5 + 0.5 * sin(uTime * 1.4)) * podGlow * (0.30 + uMid * 0.45);
+  float cowlY = -0.148 + 0.060 * exp(-pow((uv.x + 0.32) * 3.8, 2.0)) - 0.018 * smoothstep(-0.10, 0.45, uv.x);
+  float dashMask = smoothstep(cowlY + 0.005, cowlY - 0.005, uv.y);
+  if (dashMask > 0.001) {
+    vec3 dash = drawSculptedDashSurface(uv, hw, cowlY, vec3(0.022, 0.026, 0.042), vec3(0.20, 0.82, 1.0), ambLight, 0.0);
 
-    // Center JDM Recessed Double-DIN Pioneer OEL Video Spectrum Bay
-    vec2 scrMin = vec2(0.576, 0.202);
-    vec2 scrMax = vec2(0.713, 0.334);
-    if (puv.x > scrMin.x && puv.x < scrMax.x && puv.y > scrMin.y && puv.y < scrMax.y) {
-      vec2 duv = (puv - scrMin) / (scrMax - scrMin);
-      vec3 scr = vec3(0.010, 0.015, 0.034);
-      float edgeVig = smoothstep(0.0, 0.05, duv.x) * smoothstep(1.0, 0.95, duv.x)
-                    * smoothstep(0.0, 0.06, duv.y) * smoothstep(1.0, 0.94, duv.y);
-      if (duv.x > 0.04 && duv.x < 0.96 && duv.y > 0.06 && duv.y < 0.94) {
-        float bIdx = floor(duv.x * 20.0);
-        float bCell = fract(duv.x * 20.0);
-        float fVal = fft(clamp((bIdx + 0.5) / 20.0, 0.04, 0.92));
-        float barOn = step(duv.y, 0.06 + fVal * 0.74) * step(0.16, bCell) * step(bCell, 0.84) * step(0.20, fract(duv.y * 12.0));
-        vec3 barCol = mix(vec3(0.18, 0.86, 1.0), vec3(1.0, 0.32, 0.74), bIdx / 19.0);
-        scr += barCol * barOn * 1.32;
-        if (uShowEqLine > 0.5) {
-          float waveY = 0.76 + wave(duv.x) * (0.06 + uEnergy * 0.12);
-          scr += vec3(0.95, 0.98, 1.0) * exp(-abs(duv.y - waveY) * 52.0) * (0.45 + uEnergy * 0.9);
-        }
-        float rc = length(vec2(duv.x - 0.5, (duv.y - 0.56) * 0.78)) - (0.14 + uBass * 0.07);
-        scr += vec3(1.0, 0.78, 0.24) * exp(-abs(rc) * 78.0) * 0.65;
-      }
-      scr += vec3(0.14, 0.18, 0.28) * smoothstep(0.68, 0.96, duv.y - duv.x * 0.35) * 0.22;
-      dashCol = mix(dashCol, scr, edgeVig);
+    // Recessed JDM Cyber-VFD Segmented Curve Tachometer & Twin Boost Rings inside Driver Binnacle
+    vec2 bp = uv - vec2(-0.32, -0.262);
+    float dClust = ckBox(bp, vec2(0.145, 0.062), 0.018);
+    if (dClust < 0.003) {
+      vec2 guv = clamp((bp + vec2(0.145, 0.062)) / vec2(0.290, 0.124), 0.0, 1.0);
+      vec3 hood = vec3(0.006, 0.010, 0.024);
+      float bar = step(0.16, fract(guv.x * 22.0)) * step(guv.x, 0.10 + uBass * 0.86) * step(0.60, guv.y) * step(guv.y, 0.88);
+      hood += mix(vec3(0.18, 0.92, 1.0), vec3(1.0, 0.24, 0.68), guv.x) * bar * 1.45;
+      float spdBar = step(0.18, fract(guv.x * 16.0)) * step(guv.x, 0.18 + uEnergy * 0.76) * step(0.34, guv.y) * step(guv.y, 0.50);
+      hood += vec3(1.0, 0.80, 0.24) * spdBar * 1.15;
+      float ringL = exp(-abs(length((bp - vec2(-0.085, -0.026)) * vec2(1.0, 1.15)) - 0.022) * 320.0);
+      float ringR = exp(-abs(length((bp - vec2( 0.085, -0.026)) * vec2(1.0, 1.15)) - 0.022) * 320.0);
+      hood += vec3(0.20, 0.90, 1.0) * ringL + vec3(1.0, 0.34, 0.72) * ringR;
+      dash = mix(dash, hood, smoothstep(0.003, -0.002, dClust));
+      dash += vec3(0.25, 0.65, 0.95) * exp(-abs(dClust) * 320.0) * 0.55;
     }
-    col = mix(col, dashCol, inDashZone);
+
+    // Center Widescreen Pioneer Carrozzeria OEL Video Double-DIN Spectrum Bay
+    dash = drawCockpitHeadUnit(dash, uv - vec2(0.20, -0.312), vec2(0.168, 0.086), vec3(0.18, 0.88, 1.0), vec3(1.0, 0.30, 0.74), 0.0);
+
+    // True 3D-Shaded Perforated Leather Sports Wheel
+    dash = drawCockpitWheel(dash, uv - vec2(-0.32, -0.382), steer, ambLight, 0.0);
+    col = mix(col, dash, dashMask);
   }
 
   gl_FragColor = vec4(acesToneMap(col * 1.06), 1.0);
 }
 `,
 
-  carsunset3d: COMMON_HEADER + `
+  // 32. PACIFIC COAST SYNTHWAVE CONVERTIBLE 3D — Golden PCH Sunset & Classic Open-Top Italian Spider Cowl
+  carsunset3d: COMMON_HEADER + CAR_COCKPIT_GLSL + `
 float sdPalmFrond(vec2 p, float dir, float len, float droop) {
   float x = p.x * dir;
   if (x < 0.0 || x > len) return 1.0;
@@ -3678,13 +4528,13 @@ float sdPalmFrond(vec2 p, float dir, float len, float droop) {
 }
 
 void main() {
-  vec2 suv = gl_FragCoord.xy / uRes;
   vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
+  float hw = glHalfW();
   float steer = uCam.x * 0.22 + sin(uTime * 0.28) * 0.08;
   vec3 ro = vec3(steer * 0.30, 0.48, uFlow * 1.35);
-  vec3 rd = normalize(vec3(uv.x + steer * 0.14, uv.y - uCam.y * 0.10 - 0.02, 1.25));
+  vec3 rd = normalize(vec3(uv.x + steer * 0.14, uv.y - uCam.y * 0.08 + 0.03, 1.25));
 
-  // 1. Rich California Pacific Coast Golden-Hour Sky & Stratified Sunset Clouds
+  // California Pacific Coast Golden-Hour Sky & Stratified Sunset Clouds
   float skyH = clamp(rd.y * 2.3 + 0.04, 0.0, 1.0);
   vec3 col = mix(vec3(0.98, 0.44, 0.22), mix(vec3(0.46, 0.16, 0.36), vec3(0.05, 0.06, 0.18), skyH), smoothstep(0.0, 0.58, skyH));
   if (rd.y > -0.02) {
@@ -3692,23 +4542,19 @@ void main() {
     float c1 = fbm(cldUv * 1.4 + vec2(uTime * 0.015, -uFlow * 0.012));
     float c2 = fbm(cldUv * 3.1 - vec2(uTime * 0.01, 0.0));
     float cMask = smoothstep(0.46, 0.80, c1 * 0.68 + c2 * 0.32) * smoothstep(-0.01, 0.28, rd.y);
-    vec3 cLit = mix(vec3(0.32, 0.14, 0.28), vec3(1.0, 0.62, 0.34), smoothstep(0.26, 0.02, rd.y));
-    col = mix(col, cLit, cMask * 0.56);
+    col = mix(col, mix(vec3(0.32, 0.14, 0.28), vec3(1.0, 0.62, 0.34), smoothstep(0.26, 0.02, rd.y)), cMask * 0.56);
   }
 
-  // Photorealistic Golden Setting Sun + Atmospheric Mie Glow (clean, realistic horizon sun)
   vec2 sunP = vec2(rd.x + 0.24, rd.y - 0.11);
   float sunD = length(sunP);
   col += vec3(1.0, 0.58, 0.24) * exp(-sunD * 5.2) * (0.48 + uBass * 0.24);
   col += vec3(1.0, 0.88, 0.62) * smoothstep(0.095, 0.082, sunD) * 1.15;
 
-  // Distant Coastal Headland Mountain Silhouette along Pacific Horizon
   float mH = 0.015 + 0.032 * fbm(vec2(rd.x * 3.8 + 1.4, 0.5)) * smoothstep(-0.2, 0.45, rd.x);
   if (rd.y < mH && rd.y > -0.02) {
     col = mix(col, vec3(0.14, 0.07, 0.16), smoothstep(mH, mH - 0.008, rd.y) * 0.85);
   }
 
-  // 2. Dynamic 3D Pacific Ocean & Winding Asphalt Coast Highway
   if (rd.y < -0.002) {
     float tRoad = -ro.y / rd.y;
     if (tRoad > 0.0 && tRoad < 65.0) {
@@ -3716,9 +4562,7 @@ void main() {
       float curve = sin(hp.z * 0.07) * 0.85;
       float rx = hp.x - curve;
       float fog = exp(-tRoad * 0.048);
-
       if (rx < -0.95) {
-        // Shimmering Pacific Ocean Waves + Glittering Golden Sun Reflection Path
         float w1 = sin(hp.z * 1.8 + hp.x * 2.4 + uTime * 2.1);
         float w2 = fbm(vec2(rx * 2.2, hp.z * 0.85 + uTime * 0.6));
         float glitter = pow(max(0.0, w1 * 0.5 + 0.5), 4.0) * exp(-abs(rx + 2.4) * 0.48);
@@ -3726,21 +4570,16 @@ void main() {
         sea += vec3(1.0, 0.66, 0.32) * glitter * (1.25 + uBass * 0.55);
         col = mix(col, sea, fog);
       } else {
-        // Textured Asphalt PCH + Double-Yellow Center Line + Shoulder Guardrail
-        float grain = fbm(vec2(rx * 18.0, hp.z * 3.2)) * 0.022;
-        vec3 roadCol = vec3(0.048, 0.044, 0.062) + grain;
+        vec3 roadCol = vec3(0.048, 0.044, 0.062) + fbm(vec2(rx * 18.0, hp.z * 3.2)) * 0.022;
         float dblY = (exp(-abs(rx - 0.02) * 85.0) + exp(-abs(rx - 0.10) * 85.0)) * step(0.32, fract(hp.z * 0.55));
         float whiteL = exp(-abs(rx + 0.86) * 58.0) + exp(-abs(rx - 1.06) * 58.0);
-        roadCol += vec3(0.98, 0.72, 0.20) * dblY * 0.92;
-        roadCol += vec3(0.86, 0.88, 0.94) * whiteL * 0.72;
-        // Sunset reflection sheen down wet coastal tarmac
+        roadCol += vec3(0.98, 0.72, 0.20) * dblY * 0.92 + vec3(0.86, 0.88, 0.94) * whiteL * 0.72;
         roadCol += vec3(1.0, 0.44, 0.26) * exp(-abs(rx + 0.15) * 1.4) * (0.14 + uEnergy * 0.16);
         col = mix(col, roadCol, fog);
       }
     }
   }
 
-  // 3. Realistic Curved Coastal Palm Trees with Feathered Arching Fronds (ZERO pinwheels!)
   for (int i = 0; i < 6; i++) {
     float fi = float(i);
     float pz = fract(ro.z * 0.11 + fi / 6.0);
@@ -3758,90 +4597,52 @@ void main() {
     fronds = max(fronds, smoothstep(0.004, -0.002, sdPalmFrond(crown * rot2(-0.36), -1.0, 0.16, 0.07)));
     fronds = max(fronds, smoothstep(0.004, -0.002, sdPalmFrond(crown * rot2(-0.42), 1.0, 0.15, 0.13)));
     fronds = max(fronds, smoothstep(0.004, -0.002, sdPalmFrond(crown * rot2(0.42), -1.0, 0.15, 0.13)));
-    float treeSil = clamp(trunk + fronds, 0.0, 1.0) * fade;
-    col = mix(col, vec3(0.05, 0.025, 0.07), treeSil * 0.92);
+    col = mix(col, vec3(0.05, 0.025, 0.07), clamp(trunk + fronds, 0.0, 1.0) * fade * 0.92);
   }
 
-  // 4. Photorealistic Classic Italian Convertible Dashboard Overlay (Nardi Wheel + Analog Cluster + Double-DIN)
-  if (uHasPlate > 0.5) {
-    vec2 puv = plateCoverUv(suv, vec2(0.0), 1.0);
-    vec3 dashTex = samplePlateSharp(puv, 0.24);
-    float lum = max(dashTex.r, max(dashTex.g, dashTex.b));
-    // Clean upper windshield alpha cutout: pitch-black sky region in plate reveals 3D coastal sunset!
-    float isDash = smoothstep(0.025, 0.068, lum) * smoothstep(0.64, 0.59, puv.y);
-    // Keep entire lower cabin interior solidly opaque beneath cowl line
-    float lowerCabin = smoothstep(0.42, 0.36, puv.y);
-    float dashMask = max(isDash, lowerCabin);
+  // Open-Top Italian Spider Chrome Windshield Frame, Espresso Stitched Leather Cowl, Veglia Dials & Gloss Nardi Wood Wheel
+  vec3 ambLight = vec3(1.0, 0.54, 0.28);
+  col = applyCockpitFrame(uv, hw, col, ambLight, 1.0);
 
-    if (dashMask > 0.001) {
-      // Warm sunset ambient tint bouncing across the leather dash cowl
-      vec3 dashCol = dashTex + vec3(0.16, 0.06, 0.03) * smoothstep(0.42, 0.58, puv.y) * (0.45 + uBass * 0.35);
+  float cowlY = -0.160 + 0.058 * exp(-pow((uv.x + 0.32) * 3.8, 2.0)) - 0.018 * smoothstep(-0.10, 0.45, uv.x);
+  float dashMask = smoothstep(cowlY + 0.005, cowlY - 0.005, uv.y);
+  if (dashMask > 0.001) {
+    vec3 dash = drawSculptedDashSurface(uv, hw, cowlY, vec3(0.052, 0.032, 0.024), vec3(0.86, 0.62, 0.38), ambLight, 0.0);
 
-      // Live glowing analog tachometer & speedometer needles inside the real binnacle gauges!
-      vec2 tacC = vec2(0.448, 0.480);
-      vec2 spdC = vec2(0.545, 0.480);
-      for (int g = 0; g < 2; g++) {
-        vec2 gc = g == 0 ? tacC : spdC;
-        vec2 gp = (puv - gc) * vec2(1.77, 1.0);
-        float gr = length(gp);
-        if (gr < 0.055) {
-          float val = g == 0 ? (0.28 + uBass * 0.58 + uMid * 0.14) : (0.34 + uEnergy * 0.55);
-          float ang = 2.35 - val * 3.9;
-          vec2 dir = vec2(cos(ang), sin(ang));
-          float proj = clamp(dot(gp, dir), -0.006, 0.044);
-          float nDist = length(gp - dir * proj);
-          dashCol += vec3(1.0, 0.36, 0.14) * exp(-nDist * 420.0) * 1.45;
-          dashCol += vec3(1.0, 0.58, 0.22) * exp(-gr * 140.0) * 0.55;
-        }
-      }
+    // Classic Italian Veglia Borletti Chrome-Bezel Twin Dials
+    dash = drawCockpitDial(dash, uv - vec2(-0.388, -0.266), 0.060, 0.26 + uBass * 0.62, vec3(0.95, 0.84, 0.64), vec3(1.0, 0.36, 0.12));
+    dash = drawCockpitDial(dash, uv - vec2(-0.252, -0.266), 0.060, 0.32 + uEnergy * 0.56, vec3(0.95, 0.84, 0.64), vec3(1.0, 0.36, 0.12));
 
-      // Live 20-Band Sunset Spectrum Analyzer & Optional Waveform inside the real Double-DIN screen!
-      vec2 scrMin = vec2(0.707, 0.224);
-      vec2 scrMax = vec2(0.816, 0.336);
-      if (puv.x > scrMin.x && puv.x < scrMax.x && puv.y > scrMin.y && puv.y < scrMax.y) {
-        vec2 duv = (puv - scrMin) / (scrMax - scrMin);
-        vec3 scr = vec3(0.012, 0.016, 0.028);
-        // Subtle OLED grid
-        scr += vec3(0.04, 0.08, 0.12) * (step(0.95, fract(duv.y * 5.0)) * 0.4);
-        float bIdx = floor(duv.x * 20.0);
-        float bCell = fract(duv.x * 20.0);
-        float fv = fft(clamp((bIdx + 0.5) / 20.0, 0.04, 0.94));
-        float barOn = step(duv.y, fv * 0.84) * step(0.14, bCell) * step(bCell, 0.86) * step(0.18, fract(duv.y * 12.0));
-        vec3 sCol = mix(vec3(0.16, 0.90, 0.92), mix(vec3(1.0, 0.72, 0.22), vec3(1.0, 0.28, 0.42), duv.y), duv.y);
-        scr += sCol * barOn * 1.38;
-        if (uShowEqLine > 0.5) {
-          float wv = 0.82 + wave(duv.x) * (0.04 + uEnergy * 0.12);
-          scr += vec3(0.85, 0.96, 1.0) * exp(-abs(duv.y - wv) * 65.0) * 0.92;
-        }
-        // Subtle diagonal glass anti-glare sheen over Double-DIN bezel
-        scr += vec3(0.16, 0.20, 0.26) * smoothstep(0.08, 0.0, abs(duv.x - duv.y * 0.7 - 0.12)) * 0.24;
-        dashCol = mix(dashCol, scr, 0.96);
-      }
+    // Brushed-Chrome Vintage Sunset VFD Spectrum Head-Unit
+    dash = drawCockpitHeadUnit(dash, uv - vec2(0.19, -0.335), vec2(0.146, 0.072), vec3(0.16, 0.92, 0.90), vec3(1.0, 0.52, 0.28), 1.0);
 
-      col = mix(col, dashCol, dashMask);
-    }
+    // True 3D Gloss-Lacquered Italian Mahogany Nardi Wood & Slotted Brushed-Alloy Wheel
+    dash = drawCockpitWheel(dash, uv - vec2(-0.32, -0.386), steer, ambLight, 1.0);
+    col = mix(col, dash, dashMask);
   }
 
   gl_FragColor = vec4(acesToneMap(col * 1.05), 1.0);
 }
 `,
 
-  carcyber3d: COMMON_HEADER + `
+  // 33. HYPERCAR NEON TUNNEL OLED COCKPIT 3D — Raymarched Hex Tunnel & Forged-Carbon F1 Yoke Cabin
+  carcyber3d: COMMON_HEADER + CAR_COCKPIT_GLSL + `
 void main() {
-  vec2 suv = gl_FragCoord.xy / uRes;
   vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
+  float hw = glHalfW();
   float steer = uCam.x * 0.20 + sin(uTime * 0.34) * 0.07;
   float zFwd = uFlow * 2.95;
 
-  // 1. Architectural 3D Hexagonal Concrete-and-Carbon Hypercar Tunnel with Wet Mirror Asphalt
-  vec3 ro = vec3(steer * 0.32, 0.14, zFwd);
-  vec3 rd = normalize(vec3(uv.x + steer * 0.14, uv.y - uCam.y * 0.10 - 0.17, 1.24));
+  // Architectural 3D Hexagonal Concrete-and-Carbon Hypercar Tunnel with Wet Mirror Asphalt
+  float roBend = sin(zFwd * 0.065) * 0.65;
+  float roadSlope = cos(zFwd * 0.065) * 0.042;
+  vec3 ro = vec3(roBend + steer * 0.28, 0.12, zFwd);
+  vec3 rd = normalize(vec3(uv.x + roadSlope + steer * 0.16, uv.y - uCam.y * 0.07 - 0.02, 1.26));
   vec3 col = vec3(0.008, 0.012, 0.026);
 
-  // Raymarch true 3D ribbed hexagonal tunnel walls + floor
   float t = 0.0;
   bool hit = false;
-  for (int i = 0; i < 42; i++) {
+  for (int i = 0; i < 52; i++) {
     vec3 p = ro + rd * t;
     vec2 bend = vec2(sin(p.z * 0.065) * 0.65, 0.0);
     vec2 q = abs(p.xy - bend);
@@ -3852,7 +4653,6 @@ void main() {
     if (t > 28.0) break;
     t += max(0.03, d * 0.72);
   }
-
   if (hit) {
     vec3 hp = ro + rd * t;
     float fog = exp(-t * 0.095);
@@ -3861,112 +4661,66 @@ void main() {
     float ribBand = fft(clamp(fract(floor(hp.z * 0.34) * 0.13), 0.04, 0.94));
     vec3 neonTint = mix(vec3(0.14, 0.90, 1.0), vec3(0.76, 0.28, 1.0), 0.5 + 0.5 * sin(hp.z * 0.28));
     float isFloor = smoothstep(-0.62, -0.67, hp.y);
-
-    // Textured brushed-concrete ribbed tunnel cladding
     float grain = fbm(vec2(hp.x * 3.5 + hp.y * 3.5, hp.z * 1.4));
-    vec3 wallCol = vec3(0.018, 0.024, 0.040) * (0.7 + 0.6 * grain);
-    // Recessed architectural LED light strips ringing every concrete arch
-    wallCol += neonTint * ribLine * (0.85 + ribBand * 1.55);
-    // Overhead cool-white longitudinal tunnel diffuser strip
-    float topStrip = smoothstep(0.92, 1.28, hp.y) * exp(-abs(hp.x - sin(hp.z * 0.065) * 0.65) * 3.8);
-    wallCol += vec3(0.82, 0.94, 1.0) * topStrip * (0.65 + uMid * 0.55);
-
-    // Wet mirror-reflective hypercar tunnel tarmac with glowing cyan lane rails
+    vec3 wallCol = vec3(0.018, 0.024, 0.040) * (0.7 + 0.6 * grain) + neonTint * ribLine * (0.85 + ribBand * 1.55);
+    wallCol += vec3(0.82, 0.94, 1.0) * smoothstep(0.92, 1.28, hp.y) * exp(-abs(hp.x - sin(hp.z * 0.065) * 0.65) * 3.8) * (0.65 + uMid * 0.55);
     float rx = hp.x - sin(hp.z * 0.065) * 0.65;
     float wet = smoothstep(0.24, 0.76, fbm(vec2(rx * 2.8, hp.z * 0.65)));
     vec3 roadCol = vec3(0.012, 0.016, 0.028) + vec3(0.018, 0.032, 0.052) * wet;
-    float laneDash = step(0.42, fract(hp.z * 0.68)) * exp(-abs(rx) * 46.0);
-    float curbGlow = exp(-abs(abs(rx) - 0.98) * 18.0);
-    roadCol += vec3(0.95, 0.98, 1.0) * laneDash * 0.90;
-    roadCol += neonTint * (curbGlow * (0.75 + uBass * 0.85) + ribLine * (0.35 + wet * 0.85) * (0.65 + ribBand * 1.1));
+    roadCol += vec3(0.95, 0.98, 1.0) * step(0.42, fract(hp.z * 0.68)) * exp(-abs(rx) * 46.0) * 0.90;
+    roadCol += neonTint * (exp(-abs(abs(rx) - 0.98) * 18.0) * (0.75 + uBass * 0.85) + ribLine * (0.35 + wet * 0.85) * (0.65 + ribBand * 1.1));
     col = mix(vec3(0.008, 0.014, 0.032), mix(wallCol, roadCol, isFloor), fog);
   }
-  // Distant glowing tunnel portal exit bloom
-  float exitGlow = exp(-length(vec2(rd.x - steer * 0.06, rd.y + 0.03)) * 5.2);
-  col += vec3(0.24, 0.78, 1.0) * exitGlow * (0.38 + uBass * 0.42);
+  col += vec3(0.24, 0.78, 1.0) * exp(-length(vec2(rd.x - steer * 0.06, rd.y + 0.03)) * 5.2) * (0.38 + uBass * 0.42);
 
-  // 2. Photoreal Forged-Carbon & Alcantara Hypercar Cockpit Plate + Live Dual OLED Glass Displays
-  if (uHasPlate > 0.5) {
-    vec2 pan = vec2(uCam.x * 0.010, uCam.y * 0.008);
-    vec2 puv = plateCoverUv(suv, pan, 1.02);
-    vec3 dashCol = samplePlateSharp(puv, 0.24);
-    float lum = max(dashCol.r, max(dashCol.g, dashCol.b));
-    float dashMask = clamp(smoothstep(0.022, 0.062, lum) + smoothstep(0.572, 0.552, puv.y), 0.0, 1.0);
-    // Tunnel cyan/violet ambient lighting reflecting subtly across real forged carbon & Alcantara
-    vec3 tunnelBounce = mix(vec3(0.14, 0.82, 1.0), vec3(0.72, 0.30, 1.0), 0.5 + 0.5 * sin(uFlow * 0.9));
-    dashCol = dashCol * vec3(0.76, 0.82, 0.94) + tunnelBounce * (0.025 + uBass * 0.045) * smoothstep(0.15, 0.65, puv.y);
+  // Forged-Carbon Hypercar Cabin, Curved F1 OLED Cluster, 12.3" Sapphire Bay & Open-Top Carbon F1 Steering Yoke
+  vec3 tBounce = mix(vec3(0.14, 0.90, 1.0), vec3(0.78, 0.30, 1.0), 0.5 + 0.5 * sin(uFlow * 0.9));
+  col = applyCockpitFrame(uv, hw, col, tBounce, 0.0);
 
-    // Driver Trapezoidal Digital OLED Cluster behind steering wheel (naturally occluded by rim & paddles)
-    if (puv.x > 0.244 && puv.x < 0.436 && puv.y > 0.422 && puv.y < 0.556 && lum < 0.088) {
-      vec2 guv = vec2((puv.x - 0.244) / 0.192, (puv.y - 0.422) / 0.134);
-      vec3 oled = vec3(0.008, 0.014, 0.028);
-      // Curved F1 hypercar rev-shift LED arc + power bar
-      float seg = step(0.16, fract(guv.x * 24.0)) * step(guv.x, 0.14 + uBass * 0.80) * step(0.62, guv.y) * step(guv.y, 0.86);
-      vec3 revC = guv.x > 0.78 ? vec3(1.0, 0.20, 0.32) : mix(vec3(0.14, 0.92, 1.0), vec3(0.78, 0.32, 1.0), guv.x);
-      oled += revC * seg * 1.45;
-      // Live mini telemetry dial rings inside cluster
-      vec2 cL = (guv - vec2(0.28, 0.34)) * vec2(1.9, 1.0);
-      vec2 cR = (guv - vec2(0.72, 0.34)) * vec2(1.9, 1.0);
-      oled += vec3(0.18, 0.90, 1.0) * exp(-abs(length(cL) - 0.20) * 34.0) * (0.65 + uBass * 0.7);
-      oled += vec3(0.84, 0.34, 1.0) * exp(-abs(length(cR) - 0.20) * 34.0) * (0.65 + uMid * 0.7);
-      dashCol = mix(oled, dashCol, smoothstep(0.045, 0.088, lum));
+  float cowlY = -0.152 + 0.056 * exp(-pow((uv.x + 0.32) * 4.2, 2.0)) - 0.018 * smoothstep(-0.10, 0.45, uv.x);
+  float dashMask = smoothstep(cowlY + 0.005, cowlY - 0.005, uv.y);
+  if (dashMask > 0.001) {
+    vec3 dash = drawSculptedDashSurface(uv, hw, cowlY, vec3(0.020, 0.024, 0.036), vec3(0.18, 0.88, 1.0), tBounce, 2.0);
+
+    // Wide Curved Hypercar F1 Shift-LED & Dual Telemetry Ring OLED Cluster
+    vec2 op = uv - vec2(-0.32, -0.258);
+    float dOled = ckBox(op, vec2(0.165, 0.068), 0.022);
+    if (dOled < 0.003) {
+      vec2 guv = clamp((op + vec2(0.165, 0.068)) / vec2(0.330, 0.136), 0.0, 1.0);
+      vec3 oled = vec3(0.005, 0.009, 0.020);
+      float seg = step(0.22, fract(guv.x * 18.0)) * step(guv.x, 0.08 + uBass * 0.86) * step(0.72, guv.y) * step(guv.y, 0.90);
+      oled += (guv.x > 0.78 ? vec3(1.0, 0.18, 0.32) : mix(vec3(0.14, 0.94, 1.0), vec3(0.80, 0.32, 1.0), guv.x)) * seg * 1.45;
+      float rL = length(op - vec2(-0.088, -0.012));
+      float rR = length(op - vec2( 0.088, -0.012));
+      oled += vec3(0.18, 0.92, 1.0) * (exp(-abs(rL - 0.036) * 280.0) + exp(-abs(rL - 0.026) * 320.0) * 0.5) * (0.65 + uBass * 0.7);
+      oled += vec3(0.86, 0.34, 1.0) * (exp(-abs(rR - 0.036) * 280.0) + exp(-abs(rR - 0.026) * 320.0) * 0.5) * (0.65 + uMid * 0.7);
+      // Central gear / G-force vector crosshair
+      oled += tBounce * exp(-length(op - vec2(0.0, -0.012)) * 95.0) * 0.55;
+      dash = mix(dash, oled, smoothstep(0.003, -0.002, dOled));
+      dash += tBounce * exp(-abs(dOled) * 320.0) * 0.65;
     }
 
-    // Center Brushed-Titanium Recessed 12.3" OLED Infotainment Display (24-Band Spectrum + Dual Telemetry Rings)
-    vec2 scrMin = vec2(0.562, 0.214);
-    vec2 scrMax = vec2(0.752, 0.390);
-    if (puv.x > scrMin.x && puv.x < scrMax.x && puv.y > scrMin.y && puv.y < scrMax.y) {
-      vec2 ouv = (puv - scrMin) / (scrMax - scrMin);
-      vec3 scr = vec3(0.008, 0.014, 0.028);
-      if (ouv.x > 0.03 && ouv.x < 0.97 && ouv.y > 0.05 && ouv.y < 0.95) {
-        // Subtle OLED telemetry horizon grid
-        float grid = (exp(-abs(fract(ouv.x * 8.0) - 0.5) * 45.0) + exp(-abs(fract(ouv.y * 5.0) - 0.5) * 45.0)) * 0.06;
-        scr += vec3(0.16, 0.65, 0.95) * grid;
-        // Aspect-corrected dual radial telemetry gauges flanking center spectrum
-        vec2 rL = (ouv - vec2(0.15, 0.54)) * vec2(1.85, 1.0);
-        vec2 rR = (ouv - vec2(0.85, 0.54)) * vec2(1.85, 1.0);
-        float aL = atan(rL.y, rL.x);
-        float aR = atan(rR.y, rR.x);
-        float arcL = exp(-abs(length(rL) - 0.22) * 38.0) * (0.35 + 0.65 * step(aL, -3.14 + (0.35 + uBass * 0.65) * 6.28));
-        float arcR = exp(-abs(length(rR) - 0.22) * 38.0) * (0.35 + 0.65 * step(aR, -3.14 + (0.35 + uMid * 0.65) * 6.28));
-        scr += vec3(0.16, 0.92, 1.0) * arcL * (0.85 + uBass * 0.65);
-        scr += vec3(0.86, 0.34, 1.0) * arcR * (0.85 + uMid * 0.65);
+    // Center 12.3" Sapphire-Glass OLED Infotainment Bay
+    dash = drawCockpitHeadUnit(dash, uv - vec2(0.205, -0.308), vec2(0.174, 0.088), vec3(0.16, 0.92, 1.0), vec3(0.88, 0.34, 1.0), 0.0);
 
-        // Center 20-Band High-Precision Segmented Holographic Spectrum
-        if (ouv.x > 0.28 && ouv.x < 0.72) {
-          float cx = (ouv.x - 0.28) / 0.44;
-          float bIdx = floor(cx * 20.0);
-          float bCell = fract(cx * 20.0);
-          float fv = fft(clamp((bIdx + 0.5) / 20.0, 0.04, 0.92));
-          float barOn = step(ouv.y, 0.08 + fv * 0.68) * step(0.08, ouv.y) * step(0.18, bCell) * step(bCell, 0.82) * step(0.20, fract(ouv.y * 14.0));
-          vec3 bCol = mix(vec3(0.16, 0.90, 1.0), vec3(1.0, 0.38, 0.84), bIdx / 19.0);
-          scr += bCol * barOn * 1.35;
-          if (uShowEqLine > 0.5) {
-            float waveY = 0.82 + wave(cx) * (0.05 + uEnergy * 0.11);
-            scr += vec3(0.90, 0.98, 1.0) * exp(-abs(ouv.y - waveY) * 48.0) * (0.45 + uEnergy * 0.95);
-          }
-        }
-      }
-      // Subtle diagonal sapphire glass anti-glare sheen
-      scr += vec3(0.18, 0.28, 0.40) * smoothstep(0.08, 0.0, abs(ouv.x - ouv.y * 0.7 - 0.12)) * 0.14;
-      dashCol = scr;
-    }
-    col = mix(col, dashCol, dashMask);
+    // True 3D-Shaded Forged-Carbon Open-Top F1 Steering Yoke with Aluminum Shift Paddles
+    dash = drawCockpitWheel(dash, uv - vec2(-0.32, -0.392), steer, tBounce, 2.0);
+    col = mix(col, dash, dashMask);
   }
 
   gl_FragColor = vec4(acesToneMap(col * 1.06), 1.0);
 }
 `,
 
-  carrain3d: COMMON_HEADER + `
+  // 34. RAINY MIDNIGHT AUTOBAHN COCKPIT 3D — Wiper Glass & Classic German Overlapping 5-Dial Amber Cluster
+  carrain3d: COMMON_HEADER + CAR_COCKPIT_GLSL + `
 void main() {
-  vec2 suv = gl_FragCoord.xy / uRes;
   vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
+  float hw = glHalfW();
   float steer = uCam.x * 0.24 + sin(uTime * 0.28) * 0.09;
   vec3 ro = vec3(steer * 0.30, 0.52, uFlow * 2.15);
-  vec3 rd = normalize(vec3(uv.x + steer * 0.18, uv.y - uCam.y * 0.12 - 0.15, 1.18));
+  vec3 rd = normalize(vec3(uv.x + steer * 0.18, uv.y - uCam.y * 0.09 - 0.03, 1.18));
 
-  // Rainy Midnight German Autobahn Sky + Misty Highway Arches
   float skyG = clamp(rd.y * 2.6, 0.0, 1.0);
   vec3 col = mix(vec3(0.022, 0.040, 0.064), vec3(0.008, 0.012, 0.026), skyG);
   if (rd.y < -0.002) {
@@ -3975,20 +4729,17 @@ void main() {
       vec3 hp = ro + rd * tR;
       float bend = sin(hp.z * 0.08) * 0.90;
       float rx = hp.x - bend;
-      float fog = exp(-tR * 0.088);
+      float fog = exp(-tR * 0.082);
       float wet = smoothstep(0.24, 0.78, fbm(vec2(rx * 2.0, hp.z * 0.55)));
       vec3 rCol = vec3(0.014, 0.020, 0.032) + vec3(0.022, 0.044, 0.056) * wet;
-      float dash = step(0.42, fract(hp.z * 0.60)) * exp(-abs(rx) * 44.0);
-      rCol += vec3(0.95, 0.98, 1.0) * dash * 0.88;
+      rCol += vec3(0.95, 0.98, 1.0) * step(0.42, fract(hp.z * 0.60)) * exp(-abs(rx) * 44.0) * 0.88;
       float lamp = exp(-abs(fract(hp.z * 0.22) - 0.5) * 4.5) * (0.35 + wet * 0.85);
       rCol += vec3(1.0, 0.56, 0.14) * lamp * exp(-abs(abs(rx) - 0.92) * 3.5) * (0.85 + uBass * 0.65);
-      float tails = exp(-abs(abs(rx - 0.18) - 0.14) * 36.0) * exp(-abs(tR - 9.5) * 0.22);
-      rCol += vec3(1.0, 0.14, 0.20) * tails * (0.9 + uEnergy * 0.85);
+      rCol += vec3(1.0, 0.14, 0.20) * exp(-abs(abs(rx - 0.18) - 0.14) * 36.0) * exp(-abs(tR - 9.5) * 0.22) * (0.9 + uEnergy * 0.85);
       col = mix(col, rCol, fog);
     }
   }
 
-  // Autobahn Overhead Sodium & Emerald Gantry Lights
   for (int i = 0; i < 4; i++) {
     float fi = float(i);
     float pz = fract(ro.z * 0.15 + fi * 0.25);
@@ -3997,94 +4748,77 @@ void main() {
       vec2 gp = rd.xy * dist - vec2(sin((ro.z + dist) * 0.08) * 0.12, 0.16);
       float bar = exp(-abs(gp.y - 0.44) * 34.0) * step(abs(gp.x), 0.72);
       float orbs = exp(-abs(abs(gp.x) - 0.66) * 28.0) * exp(-abs(gp.y - 0.44) * 28.0);
-      float fade = exp(-dist * 0.35);
-      col += mix(vec3(1.0, 0.58, 0.16), vec3(0.20, 0.92, 0.55), mod(fi, 2.0)) * (bar * 0.55 + orbs * 1.4) * fade;
+      col += mix(vec3(1.0, 0.58, 0.16), vec3(0.20, 0.92, 0.55), mod(fi, 2.0)) * (bar * 0.55 + orbs * 1.4) * exp(-dist * 0.35);
     }
   }
 
-  // Windshield Raindrops, Glowing Streaks & Animated Twin Wiper Blades across upper glass
-  if (suv.y > 0.56) {
+  // Windshield Raindrops, Glowing Streaks & Twin Wiper Blades strictly on glass above cowlY
+  float cowlY = -0.152 + 0.060 * exp(-pow((uv.x + 0.32) * 3.6, 2.0)) - 0.018 * smoothstep(-0.10, 0.45, uv.x);
+  if (uv.y > cowlY) {
     float sweep = -0.52 + (0.5 + 0.5 * sin(uTime * 1.65)) * 1.20;
-    vec2 wp1 = uv - vec2(-0.32, 0.02);
-    vec2 wp2 = uv - vec2(0.16, 0.02);
+    vec2 wp1 = uv - vec2(-0.34, -0.19);
+    vec2 wp2 = uv - vec2( 0.14, -0.19);
     float a1 = atan(wp1.x, wp1.y);
     float a2 = atan(wp2.x, wp2.y);
-    float clear1 = smoothstep(0.06, 0.0, abs(a1 - sweep)) * step(length(wp1), 0.46);
-    float clear2 = smoothstep(0.06, 0.0, abs(a2 - sweep)) * step(length(wp2), 0.46);
+    float clear1 = smoothstep(0.06, 0.0, abs(a1 - sweep)) * step(length(wp1), 0.56);
+    float clear2 = smoothstep(0.06, 0.0, abs(a2 - sweep)) * step(length(wp2), 0.56);
     float blade = max(
-      exp(-abs(a1 - sweep) * 95.0) * step(length(wp1), 0.44) * step(0.04, length(wp1)),
-      exp(-abs(a2 - sweep) * 95.0) * step(length(wp2), 0.44) * step(0.04, length(wp2))
+      exp(-abs(a1 - sweep) * 95.0) * step(length(wp1), 0.54) * step(0.04, length(wp1)),
+      exp(-abs(a2 - sweep) * 95.0) * step(length(wp2), 0.54) * step(0.04, length(wp2))
     );
-    vec2 rGrid = vec2(uv.x * 22.0 + sin(uv.y * 4.0) * 0.35, uv.y * 12.0 + uTime * 3.4);
-    vec2 cell = floor(rGrid);
-    vec2 jit = (hash22(cell) - 0.5) * 0.56;
-    vec2 f = fract(rGrid) - 0.5 - jit;
-    float rnd = hash(cell);
-    float drop = smoothstep(0.18, 0.04, length(f * vec2(1.45, 0.8))) * step(0.66, rnd);
-    float trail = exp(-abs(f.x) * 16.0) * smoothstep(0.45, -0.45, f.y) * step(0.84, rnd);
+    float rainAmt = 0.0;
+    float rainTint = 0.0;
+    for (int rl = 0; rl < 2; rl++) {
+      float fl = float(rl);
+      float scX = rl == 0 ? 19.0 : 31.0;
+      float scY = rl == 0 ? 9.0 : 14.0;
+      vec2 rGrid = vec2(uv.x * scX + fl * 5.7 + sin(uv.y * 3.2 + fl) * 0.25, uv.y * scY + uTime * (2.6 + fl * 1.4));
+      vec2 cell = floor(rGrid);
+      vec2 off = (hash22(cell + fl * 17.3) - 0.5) * vec2(0.46, 0.28);
+      vec2 f = fract(rGrid) - 0.5 - off;
+      float rnd = hash(cell + fl * 31.7);
+      float cellFade = smoothstep(0.48, 0.24, abs(fract(rGrid).y - 0.5));
+      float drop = smoothstep(0.14, 0.03, length(f * vec2(1.65, 0.85))) * step(0.70, rnd) * cellFade;
+      float trail = exp(-abs(f.x) * 20.0) * smoothstep(0.28, 0.0, f.y) * smoothstep(-0.32, 0.0, f.y) * step(0.82, rnd) * cellFade;
+      rainAmt += drop * 0.44 + trail * 0.22;
+      rainTint += fract(rnd * 13.7) * (drop + trail);
+    }
     float wiperMask = 1.0 - 0.72 * max(clear1, clear2);
-    vec3 dropTint = mix(vec3(1.0, 0.58, 0.18), vec3(0.32, 0.86, 1.0), fract(rnd * 13.7));
-    col += dropTint * (drop * 0.52 + trail * 0.30) * wiperMask * (0.72 + uMid * 0.5);
+    col += mix(vec3(1.0, 0.58, 0.18), vec3(0.32, 0.86, 1.0), clamp(rainTint, 0.0, 1.0)) * rainAmt * wiperMask * (0.72 + uMid * 0.5);
     col = mix(col, vec3(0.04, 0.05, 0.07), clamp(blade * 1.4, 0.0, 1.0));
-    col += vec3(0.28, 0.44, 0.56) * blade * 0.45;
   }
 
-  // Bespoke 4K Classic German 911 Autobahn GT Cockpit Plate with 5-Dial Amber Cluster & Double-DIN Analyzer
-  if (uHasPlate > 0.5) {
-    vec2 pan = vec2(uCam.x * 0.010, uCam.y * 0.008);
-    vec2 puv = plateCoverUv(suv, pan, 1.02);
-    vec3 dashCol = samplePlateSharp(puv, 0.24);
-    float lum = max(dashCol.r, max(dashCol.g, dashCol.b));
-    float dashMask = clamp(smoothstep(0.022, 0.068, lum) + smoothstep(0.562, 0.532, puv.y), 0.0, 1.0);
-    // Warm rainy-night Autobahn cabin illumination cast from classic amber dials & sodium gantries
-    dashCol = dashCol * vec3(0.78, 0.74, 0.74) + vec3(0.06, 0.032, 0.012) * (0.35 + uBass * 0.45);
+  // Aspect-Adaptive German Porsche-Inspired 5-Dial Amber Cockpit & Brushed-Aluminum Double-DIN
+  vec3 ambLight = vec3(1.0, 0.54, 0.16);
+  col = applyCockpitFrame(uv, hw, col, ambLight, 0.0);
 
-    // Live warm-amber illuminated needles across the iconic German 5-dial cluster
-    vec2 dialL = (puv - vec2(0.264, 0.448)) * vec2(1.777, 1.0);
-    vec2 dialC = (puv - vec2(0.375, 0.448)) * vec2(1.777, 1.0);
-    vec2 dialR = (puv - vec2(0.484, 0.448)) * vec2(1.777, 1.0);
-    float aL = 2.55 - (0.24 + uMid * 0.64) * 3.85;
-    float aC = 2.55 - (0.32 + uBass * 0.68) * 3.85;
-    float aR = 2.55 - (0.28 + uEnergy * 0.60) * 3.85;
-    vec2 dL = vec2(cos(aL), sin(aL)), dC = vec2(cos(aC), sin(aC)), dR = vec2(cos(aR), sin(aR));
-    float nL = exp(-length(dialL - dL * clamp(dot(dialL, dL), 0.0, 0.032)) * 460.0);
-    float nC = exp(-length(dialC - dC * clamp(dot(dialC, dC), 0.0, 0.040)) * 420.0);
-    float nR = exp(-length(dialR - dR * clamp(dot(dialR, dR), 0.0, 0.032)) * 460.0);
-    dashCol += vec3(1.0, 0.54, 0.12) * (nL + nC * 1.25 + nR) * 1.25;
-    dashCol += vec3(1.0, 0.50, 0.14) * exp(-abs(length(dialC) - 0.044) * 165.0) * (0.35 + uBass * 0.35);
+  float dashMask = smoothstep(cowlY + 0.005, cowlY - 0.005, uv.y);
+  if (dashMask > 0.001) {
+    vec3 dash = drawSculptedDashSurface(uv, hw, cowlY, vec3(0.025, 0.024, 0.030), vec3(0.68, 0.58, 0.48), ambLight, 0.0);
 
-    // Recessed Brushed-Aluminum Double-DIN Vintage Amber Spectrum + Live Waveform Analyzer
-    vec2 scrMin = vec2(0.650, 0.092);
-    vec2 scrMax = vec2(0.810, 0.260);
-    if (puv.x > scrMin.x && puv.x < scrMax.x && puv.y > scrMin.y && puv.y < scrMax.y) {
-      vec2 duv = (puv - scrMin) / (scrMax - scrMin);
-      vec3 scr = vec3(0.016, 0.010, 0.006);
-      float edgeVig = smoothstep(0.0, 0.045, duv.x) * smoothstep(1.0, 0.955, duv.x)
-                    * smoothstep(0.0, 0.05, duv.y) * smoothstep(1.0, 0.95, duv.y);
-      if (duv.x > 0.04 && duv.x < 0.96 && duv.y > 0.06 && duv.y < 0.94) {
-        float bIdx = floor(duv.x * 16.0);
-        float bCell = fract(duv.x * 16.0);
-        float fv = fft(clamp((bIdx + 0.5) / 16.0, 0.04, 0.92));
-        float barOn = step(duv.y, 0.06 + fv * 0.74) * step(0.16, bCell) * step(bCell, 0.84) * step(0.20, fract(duv.y * 11.0));
-        float peakPip = exp(-abs(duv.y - (0.08 + fv * 0.76)) * 95.0) * step(0.16, bCell) * step(bCell, 0.84);
-        vec3 aCol = mix(vec3(1.0, 0.42, 0.08), vec3(1.0, 0.86, 0.38), duv.y);
-        scr += aCol * barOn * 1.38 + vec3(1.0, 0.92, 0.68) * peakPip * 0.9;
-        if (uShowEqLine > 0.5) {
-          float wv = 0.82 + wave(duv.x) * (0.06 + uEnergy * 0.10);
-          scr += vec3(1.0, 0.88, 0.62) * exp(-abs(duv.y - wv) * 48.0) * 0.85;
-        }
-      }
-      scr += vec3(0.20, 0.15, 0.10) * smoothstep(0.68, 0.96, duv.y - duv.x * 0.35) * 0.22;
-      dashCol = mix(dashCol, scr, edgeVig);
-    }
-    col = mix(col, dashCol, dashMask);
+    // Authentic Overlapping 5-Dial German Cluster (Outer Aux -> Inner Speed/Oil -> Center Dominant Tachometer on top!)
+    vec3 ambDial = vec3(1.0, 0.56, 0.16);
+    vec3 ambNeedle = vec3(1.0, 0.36, 0.10);
+    dash = drawCockpitDial(dash, uv - vec2(-0.470, -0.268), 0.035, 0.38 + uHigh * 0.45, ambDial, ambNeedle);
+    dash = drawCockpitDial(dash, uv - vec2(-0.170, -0.268), 0.035, 0.46 + uEnergy * 0.40, ambDial, ambNeedle);
+    dash = drawCockpitDial(dash, uv - vec2(-0.400, -0.263), 0.045, 0.32 + uMid * 0.56, ambDial, ambNeedle);
+    dash = drawCockpitDial(dash, uv - vec2(-0.240, -0.263), 0.045, 0.36 + uEnergy * 0.52, ambDial, ambNeedle);
+    dash = drawCockpitDial(dash, uv - vec2(-0.320, -0.258), 0.055, 0.24 + uBass * 0.70, ambDial, vec3(1.0, 0.28, 0.10));
+
+    // Brushed-Aluminum Double-DIN Vintage Amber Spectrum Head-Unit
+    dash = drawCockpitHeadUnit(dash, uv - vec2(0.195, -0.330), vec2(0.152, 0.076), vec3(1.0, 0.46, 0.10), vec3(1.0, 0.86, 0.38), 1.0);
+
+    // True 3D-Shaded Perforated Leather Autobahn Wheel
+    dash = drawCockpitWheel(dash, uv - vec2(-0.32, -0.384), steer, ambLight, 0.0);
+    col = mix(col, dash, dashMask);
   }
 
   gl_FragColor = vec4(acesToneMap(col * 1.06), 1.0);
 }
 `,
 
-  cararcade3d: COMMON_HEADER + `
+  // 35. 1986 SUPER-SCALER ARCADE RALLY DASH 3D — OutRun Coastal Highway & Pininfarina Open-Gate Shifter Cabin
+  cararcade3d: COMMON_HEADER + CAR_COCKPIT_GLSL + `
 float sdArcadePalmFrond(vec2 p, float dir, float len, float droop) {
   float x = p.x * dir;
   if (x < 0.0 || x > len) return 1.0;
@@ -4096,10 +4830,11 @@ float sdArcadePalmFrond(vec2 p, float dir, float len, float droop) {
 
 void main() {
   vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
+  float hw = glHalfW();
   float steer = uCam.x * 0.32 + sin(uTime * 0.42) * 0.14;
   float speed = uFlow * 3.8;
   vec3 ro = vec3(steer * 0.36, 0.52, speed);
-  vec3 rd = normalize(vec3(uv.x + steer * 0.18, uv.y - uCam.y * 0.12 + 0.03, 1.18));
+  vec3 rd = normalize(vec3(uv.x + steer * 0.18, uv.y - uCam.y * 0.10 + 0.04, 1.18));
 
   // Rich Twilight Coastal Sky + Volumetric Sunset Clouds + Segmented Synth Sun
   float sy = clamp(rd.y * 2.4, 0.0, 1.0);
@@ -4107,7 +4842,6 @@ void main() {
   col = mix(col, vec3(0.03, 0.05, 0.18), smoothstep(0.36, 0.95, sy));
   col += starField(rd.xy * 1.4) * smoothstep(0.32, 0.85, sy) * 0.65;
 
-  // Sunset Sun with Atmospheric Bloom & Clean Horizontal Scan Cuts
   vec2 sunP = rd.xy - vec2(-0.14 - steer * 0.06, 0.17);
   float sunR = length(sunP);
   float sunDisc = smoothstep(0.165, 0.155, sunR);
@@ -4116,30 +4850,21 @@ void main() {
   col = mix(col, sunCol * 1.25, sunDisc * clamp(sunStripes, 0.0, 1.0));
   col += vec3(1.0, 0.42, 0.28) * exp(-sunR * 5.2) * (0.42 + uBass * 0.35);
 
-  // Volumetric Sunset Cloud Banks
   if (rd.y > 0.01) {
     vec2 clUv = rd.xy / (rd.y + 0.18) * 1.4 + vec2(uTime * 0.04, 0.0);
     float cl = fbm(clUv * 1.8);
     float clMask = smoothstep(0.42, 0.78, cl) * smoothstep(0.01, 0.18, rd.y) * smoothstep(0.65, 0.15, rd.y);
-    vec3 clCol = mix(vec3(0.22, 0.14, 0.36), vec3(1.0, 0.56, 0.34), exp(-sunR * 3.0));
-    col = mix(col, clCol, clMask * 0.65);
+    col = mix(col, mix(vec3(0.22, 0.14, 0.36), vec3(1.0, 0.56, 0.34), exp(-sunR * 3.0)), clMask * 0.65);
   }
 
-  // Layered Santa Monica Coastal Mountain Range & Atmospheric Sunset Mist along Horizon
   if (rd.y > -0.02 && rd.y < 0.26) {
     float mx = rd.x * 2.2 + steer * 0.35;
     float farM = 0.048 + fbm(vec2(mx * 1.4, 2.3)) * 0.085 + sin(mx * 1.9 + 0.8) * 0.025;
     float nearM = 0.022 + fbm(vec2(mx * 2.7 + 4.1, 1.1)) * 0.055;
-    float mFarMask = smoothstep(farM + 0.008, farM - 0.004, rd.y) * smoothstep(-0.012, 0.006, rd.y);
-    float mNearMask = smoothstep(nearM + 0.006, nearM - 0.004, rd.y) * smoothstep(-0.012, 0.004, rd.y);
-    float rimFar = exp(-abs(rd.y - farM) * 90.0) * exp(-abs(rd.x + 0.14) * 1.8);
-    vec3 farCol = vec3(0.24, 0.12, 0.26) + vec3(1.0, 0.52, 0.28) * rimFar * 0.55;
-    vec3 nearCol = vec3(0.08, 0.05, 0.13) + vec3(0.75, 0.32, 0.26) * exp(-abs(rd.y - nearM) * 110.0) * 0.35;
-    col = mix(col, farCol, mFarMask * 0.85);
-    col = mix(col, nearCol, mNearMask * 0.92);
+    col = mix(col, vec3(0.24, 0.12, 0.26) + vec3(1.0, 0.52, 0.28) * exp(-abs(rd.y - farM) * 90.0) * 0.45, smoothstep(farM + 0.008, farM - 0.004, rd.y) * smoothstep(-0.012, 0.006, rd.y) * 0.85);
+    col = mix(col, vec3(0.08, 0.05, 0.13) + vec3(0.75, 0.32, 0.26) * exp(-abs(rd.y - nearM) * 110.0) * 0.35, smoothstep(nearM + 0.006, nearM - 0.004, rd.y) * smoothstep(-0.012, 0.004, rd.y) * 0.92);
   }
 
-  // True 3D Perspective Coastal Highway + Ocean Waves + Wet Specular Sunset Asphalt
   if (rd.y < -0.002) {
     float tR = -ro.y / rd.y;
     if (tR > 0.0 && tR < 68.0) {
@@ -4147,59 +4872,34 @@ void main() {
       float bend = sin(hp.z * 0.09) * 1.25;
       float rx = hp.x - bend;
       float fog = exp(-tR * 0.034) * smoothstep(0.002, 0.028, -rd.y);
-
-      // Left: Shimmering Pacific Ocean Swells with Sparkling Sun Specular Glitter Path
       float w1 = sin(hp.z * 1.5 + hp.x * 2.4 + uTime * 2.6) * 0.5 + 0.5;
       float w2 = sin(hp.z * 3.8 - hp.x * 1.7 + uTime * 3.9) * 0.5 + 0.5;
       float waveH = w1 * 0.65 + w2 * 0.35;
-      float sunRefl = exp(-abs(rx + 2.1 + sin(hp.z * 0.45) * 0.22) * 1.15) * (0.45 + pow(waveH, 2.2) * 1.15);
-      vec3 oceanCol = mix(vec3(0.02, 0.10, 0.22), vec3(0.07, 0.28, 0.44), waveH);
-      oceanCol += vec3(1.0, 0.62, 0.30) * sunRefl * (0.90 + uBass * 0.55);
-
-      // Right: Warm Twilight Malibu Coastal Bluff & Sand
-      float sandTex = fbm(vec2(rx * 2.2, hp.z * 0.7));
-      vec3 sandCol = mix(vec3(0.14, 0.08, 0.13), vec3(0.42, 0.21, 0.18), sandTex);
-
+      vec3 oceanCol = mix(vec3(0.02, 0.10, 0.22), vec3(0.07, 0.28, 0.44), waveH) + vec3(1.0, 0.62, 0.30) * exp(-abs(rx + 2.1 + sin(hp.z * 0.45) * 0.22) * 1.15) * (0.45 + pow(waveH, 2.2) * 1.15) * (0.90 + uBass * 0.55);
+      vec3 sandCol = mix(vec3(0.14, 0.08, 0.13), vec3(0.42, 0.21, 0.18), fbm(vec2(rx * 2.2, hp.z * 0.7)));
       vec3 offCol = rx < 0.0 ? oceanCol : sandCol;
 
-      // Detailed Wet Coastal Asphalt + W-Beam Steel Shoulder + Dual Lane Dashes + Specular Reflections
       float roadMask = smoothstep(1.15, 1.08, abs(rx));
-      float aspNoise = fbm(vec2(rx * 12.0, hp.z * 3.2)) * 0.045;
-      vec3 roadCol = vec3(0.055, 0.055, 0.075) + aspNoise;
-      // Wet Pacific sunset reflection corridor along road surface
-      float wetSheen = exp(-abs(rx + 0.16) * 1.45) * (0.18 + uEnergy * 0.20) * (0.7 + 0.3 * fbm(vec2(rx * 3.5, hp.z * 1.4)));
-      roadCol += vec3(0.98, 0.44, 0.34) * wetSheen;
-      // Sodium lamp reflection pools along wet shoulders
-      float lampPool = exp(-abs(abs(rx) - 0.76) * 6.5) * pow(0.5 + 0.5 * cos(hp.z * 0.628), 6.0);
-      roadCol += vec3(1.0, 0.62, 0.26) * lampPool * 0.32;
-
+      vec3 roadCol = vec3(0.055, 0.055, 0.075) + fbm(vec2(rx * 12.0, hp.z * 3.2)) * 0.045;
+      roadCol += vec3(0.98, 0.44, 0.34) * exp(-abs(rx + 0.16) * 1.45) * (0.18 + uEnergy * 0.20);
       float stripeZ = step(0.5, fract(hp.z * 0.65));
       float curb = step(0.96, abs(rx)) * step(abs(rx), 1.11);
       roadCol = mix(roadCol, stripeZ > 0.5 ? vec3(0.88, 0.18, 0.22) : vec3(0.92, 0.92, 0.95), curb * 0.85);
-      float laneL = exp(-abs(abs(rx) - 0.38) * 58.0) * step(0.45, fract(hp.z * 0.65));
-      roadCol += vec3(1.0, 0.90, 0.68) * laneL * 0.92;
-
-      vec3 surf = mix(offCol, roadCol, roadMask);
-      col = mix(col, surf, fog);
+      roadCol += vec3(1.0, 0.90, 0.68) * exp(-abs(abs(rx) - 0.38) * 58.0) * step(0.45, fract(hp.z * 0.65)) * 0.92;
+      col = mix(col, mix(offCol, roadCol, roadMask), fog);
     }
   }
 
-  // Sculpted 3D Perspective Coastal Palm Trees & Directional Sodium Lamps (strictly on landward right bluff — NEVER in ocean water!)
   for (int i = 0; i < 6; i++) {
     float fi = float(i);
     float pz = fract(ro.z * 0.10 + fi / 6.0);
     float dist = (1.0 - pz) * 9.5 + 0.45;
     vec2 gp = rd.xy * dist - vec2(sin((ro.z + dist) * 0.09) * 0.16, 0.0);
     float fade = exp(-dist * 0.19);
-    float fs = 1.0;
-    vec2 tp = gp - vec2(fs * 0.90, -0.02);
-    // Graceful leaning tapering palm trunk rooted on coastal bluff
+    vec2 tp = gp - vec2(0.90, -0.02);
     float hN = clamp((tp.y + 0.25) / 0.72, 0.0, 1.0);
     float sway = sin(hN * 2.1 + fi * 1.4) * 0.044;
-    float trunkW = mix(0.018, 0.008, hN);
-    float trunk = smoothstep(trunkW + 0.003, trunkW - 0.002, abs(tp.x - sway)) * step(-0.25, tp.y) * step(tp.y, 0.48);
-
-    // Organic curved pinnate palm canopy using drooping botanical frond curves (zero radial star pinwheels)
+    float trunk = smoothstep(mix(0.018, 0.008, hN) + 0.003, mix(0.018, 0.008, hN) - 0.002, abs(tp.x - sway)) * step(-0.25, tp.y) * step(tp.y, 0.48);
     vec2 crown = tp - vec2(sin(2.1 + fi * 1.4) * 0.044, 0.47);
     float frond = 0.0;
     frond = max(frond, smoothstep(0.004, -0.002, sdArcadePalmFrond(crown, 1.0, 0.22, 0.12)));
@@ -4208,206 +4908,323 @@ void main() {
     frond = max(frond, smoothstep(0.004, -0.002, sdArcadePalmFrond(crown * rot2(-0.34), -1.0, 0.19, 0.08)));
     frond = max(frond, smoothstep(0.004, -0.002, sdArcadePalmFrond(crown * rot2(-0.42), 1.0, 0.17, 0.14)));
     frond = max(frond, smoothstep(0.004, -0.002, sdArcadePalmFrond(crown * rot2(0.42), -1.0, 0.17, 0.14)));
-    frond = max(frond, smoothstep(0.004, -0.002, sdArcadePalmFrond(crown * rot2(0.74), 1.0, 0.14, 0.05)));
-    frond = max(frond, smoothstep(0.004, -0.002, sdArcadePalmFrond(crown * rot2(-0.74), -1.0, 0.14, 0.05)));
-
-    float palm = clamp(trunk + frond, 0.0, 1.0);
-    // Warm golden sunset rim-light grazing the ocean-facing (left) edge of the palm silhouette
-    float rimLight = smoothstep(0.0, 0.16, -crown.x) * frond * 0.55 + smoothstep(0.0, 0.014, -(tp.x - sway)) * trunk * 0.38;
-    vec3 palmCol = vec3(0.030, 0.022, 0.052) + vec3(0.92, 0.42, 0.22) * rimLight;
-    col = mix(col, palmCol, palm * fade * 0.95);
-
-    // Tapered brushed-steel cantilever highway lamp on right bluff + realistic downward volumetric light cone
-    if (mod(fi, 2.0) < 0.5) {
-      vec2 lp = gp - vec2(0.66, 0.27);
-      float pole = exp(-abs(gp.x - 0.74) * 140.0) * step(-0.25, gp.y) * step(gp.y, 0.27);
-      float arm = exp(-abs(gp.y - 0.27) * 140.0) * step(0.66, gp.x) * step(gp.x, 0.74);
-      col += vec3(0.16, 0.16, 0.22) * (pole + arm) * fade;
-      // Compact glowing refractor lens + downward directional sodium cone (no oversized glowing sphere)
-      float lampCore = exp(-length(lp) * 58.0);
-      float below = clamp(-lp.y, 0.0, 0.52);
-      float coneW = 0.03 + below * 0.44;
-      float coneMask = smoothstep(coneW, coneW * 0.12, abs(lp.x)) * smoothstep(0.0, 0.02, -lp.y) * exp(-below * 4.5);
-      col += (vec3(1.0, 0.96, 0.86) * lampCore + vec3(1.0, 0.64, 0.28) * coneMask * 0.28) * fade * (0.85 + uBass * 0.35);
-    }
+    col = mix(col, vec3(0.030, 0.022, 0.052) + vec3(0.92, 0.42, 0.22) * smoothstep(0.0, 0.16, -crown.x) * frond * 0.5, clamp(trunk + frond, 0.0, 1.0) * fade * 0.95);
   }
 
-  // Bespoke 4K 1986 Testarossa OutRun Cockpit Plate + Momo Wheel, Gated Shifter & OutRun VFD Deck
-  vec2 suv = gl_FragCoord.xy / uRes;
-  if (uHasPlate > 0.5) {
-    vec2 pan = vec2(uCam.x * 0.010, uCam.y * 0.008);
-    vec2 puv = plateCoverUv(suv, pan, 1.02);
-    vec3 dashCol = samplePlateSharp(puv, 0.24);
-    float lum = max(dashCol.r, max(dashCol.g, dashCol.b));
-    // Cleanly reveals both upper windshield AND left side window where plate is pitch-black
-    float dashMask = clamp(smoothstep(0.022, 0.068, lum) + smoothstep(0.42, 0.36, puv.y), 0.0, 1.0);
-    // Warm Miami sunset coral & magenta highlight grazing slatted leather dash & gated chrome shifter
-    dashCol = dashCol * vec3(0.96, 0.84, 0.84) + vec3(0.07, 0.028, 0.042) * (0.35 + uBass * 0.45);
+  // Open-Top 1986 Italian Wedge Spider Cockpit: Slatted Fascia, Arcade LED Bar Tach, FM 98.1 VFD & Ferrari Open-Gate H-Shifter
+  vec3 ambLight = mix(vec3(1.0, 0.34, 0.52), vec3(1.0, 0.68, 0.28), clamp(uv.x * 0.6 + 0.5, 0.0, 1.0));
+  col = applyCockpitFrame(uv, hw, col, ambLight, 1.0);
 
-    // Glowing vintage orange-red tachometer & speedo needles behind the Momo 3-spoke rim
-    vec2 dialL = (puv - vec2(0.376, 0.558)) * vec2(1.777, 1.0);
-    vec2 dialR = (puv - vec2(0.468, 0.552)) * vec2(1.777, 1.0);
-    float aL = 2.50 - (0.28 + uBass * 0.68) * 3.85;
-    float aR = 2.50 - (0.32 + uMid * 0.64) * 3.85;
-    vec2 dL = vec2(cos(aL), sin(aL)), dR = vec2(cos(aR), sin(aR));
-    float nL = exp(-length(dialL - dL * clamp(dot(dialL, dL), 0.0, 0.036)) * 440.0);
-    float nR = exp(-length(dialR - dR * clamp(dot(dialR, dR), 0.0, 0.036)) * 440.0);
-    dashCol += vec3(1.0, 0.36, 0.14) * (nL + nR) * 1.35;
+  float cowlY = -0.162 + 0.058 * exp(-pow((uv.x + 0.32) * 3.8, 2.0)) - 0.018 * smoothstep(-0.10, 0.45, uv.x);
+  float dashMask = smoothstep(cowlY + 0.005, cowlY - 0.005, uv.y);
+  if (dashMask > 0.001) {
+    vec3 dash = drawSculptedDashSurface(uv, hw, cowlY, vec3(0.030, 0.026, 0.036), vec3(0.94, 0.24, 0.28), ambLight, 1.0);
 
-    // OutRun 1986 FM 98.1 Recessed VFD Head-Unit Spectrum Display
-    vec2 scrMin = vec2(0.764, 0.184);
-    vec2 scrMax = vec2(0.864, 0.244);
-    if (puv.x > scrMin.x && puv.x < scrMax.x && puv.y > scrMin.y && puv.y < scrMax.y) {
-      vec2 duv = (puv - scrMin) / (scrMax - scrMin);
-      vec3 scr = vec3(0.014, 0.010, 0.026);
-      float edgeVig = smoothstep(0.0, 0.06, duv.x) * smoothstep(1.0, 0.94, duv.x)
-                    * smoothstep(0.0, 0.08, duv.y) * smoothstep(1.0, 0.92, duv.y);
-      if (duv.x > 0.04 && duv.x < 0.96 && duv.y > 0.08 && duv.y < 0.92) {
-        float bIdx = floor(duv.x * 14.0);
-        float bCell = fract(duv.x * 14.0);
-        float fv = fft(clamp((bIdx + 0.5) / 14.0, 0.04, 0.92));
-        float barOn = step(duv.y, 0.08 + fv * 0.78) * step(0.16, bCell) * step(bCell, 0.84) * step(0.22, fract(duv.y * 8.0));
-        vec3 rb = mix(vec3(0.15, 0.96, 0.72), mix(vec3(1.0, 0.84, 0.20), vec3(1.0, 0.22, 0.58), duv.y), duv.y);
-        scr += rb * barOn * 1.45;
-        if (uShowEqLine > 0.5) {
-          float wv = 0.82 + wave(duv.x) * (0.06 + uEnergy * 0.10);
-          scr += vec3(0.85, 0.98, 1.0) * exp(-abs(duv.y - wv) * 44.0) * 0.9;
-        }
-      }
-      dashCol = mix(dashCol, scr, edgeVig * 0.92);
+    // Classic 1986 Arcade Green-Amber-Red Segmented Bar Tachometer + Boost/Oil Strip inside Binnacle
+    vec2 ap = uv - vec2(-0.32, -0.265);
+    float dPod = ckBox(ap, vec2(0.145, 0.060), 0.016);
+    if (dPod < 0.003) {
+      vec2 guv = clamp((ap + vec2(0.145, 0.060)) / vec2(0.290, 0.120), 0.0, 1.0);
+      vec3 pod = vec3(0.008, 0.008, 0.016);
+      float bar = step(0.18, fract(guv.x * 20.0)) * step(guv.x, 0.10 + uBass * 0.88) * step(0.56, guv.y) * step(guv.y, 0.88);
+      vec3 tCol = guv.x < 0.55 ? vec3(0.16, 0.96, 0.52) : (guv.x < 0.80 ? vec3(1.0, 0.82, 0.18) : vec3(1.0, 0.20, 0.34));
+      pod += tCol * bar * 1.52;
+      float aux = step(0.18, fract(guv.x * 14.0)) * step(guv.x, 0.18 + uMid * 0.76) * step(0.20, guv.y) * step(guv.y, 0.38);
+      pod += vec3(0.24, 0.92, 1.0) * aux * 1.20;
+      dash = mix(dash, pod, smoothstep(0.003, -0.002, dPod));
+      dash += vec3(0.95, 0.42, 0.34) * exp(-abs(dPod) * 320.0) * 0.45;
     }
-    col = mix(col, dashCol, dashMask);
+
+    // Recessed OutRun 1986 FM 98.1 VFD Spectrum Head-Unit
+    dash = drawCockpitHeadUnit(dash, uv - vec2(0.175, -0.338), vec2(0.142, 0.070), vec3(0.15, 0.96, 0.72), vec3(1.0, 0.28, 0.62), 0.0);
+
+    // Machined Brushed-Steel Ferrari Open-Gate 6-Slot H-Pattern Shifter Turret + 3D Specular Ball Knob (aspect-safe even on 4:3!)
+    vec2 shP = uv - vec2(0.465, -0.385);
+    float dPlate = ckBox(shP, vec2(0.068, 0.052), 0.010);
+    if (dPlate < 0.004) {
+      vec3 plate = vec3(0.38, 0.42, 0.48) * (0.82 + 0.18 * sin(shP.x * 460.0));
+      float slots = min(
+        ckBox(shP, vec2(0.044, 0.005), 0.002),
+        min(ckBox(vec2(abs(shP.x) - 0.032, shP.y), vec2(0.005, 0.034), 0.002), ckBox(shP, vec2(0.005, 0.034), 0.002))
+      );
+      plate = mix(plate, vec3(0.012, 0.012, 0.018), smoothstep(0.002, -0.002, slots));
+      // 4 corner hex screws
+      float screw = smoothstep(0.005, 0.003, length(abs(shP) - vec2(0.054, 0.038)));
+      plate = mix(plate, vec3(0.12, 0.14, 0.18), screw);
+      dash = mix(dash, plate, smoothstep(0.003, -0.002, dPlate));
+      dash += vec3(0.75, 0.80, 0.88) * exp(-abs(dPlate) * 360.0) * 0.7;
+    }
+    // Angled chrome shift lever + glossy 3D black-ebony/chrome shifter ball knob
+    vec2 knobC = vec2(0.482, -0.342 + uBass * 0.008);
+    float shaft = smoothstep(0.007, 0.003, ckSeg(uv, vec2(0.465, -0.385), knobC));
+    dash = mix(dash, vec3(0.68, 0.72, 0.80), shaft);
+    vec2 kp = uv - knobC;
+    float kr = length(kp);
+    if (kr < 0.025) {
+      vec3 kn = normalize(vec3(kp / 0.024, sqrt(max(0.02, 1.0 - dot(kp / 0.024, kp / 0.024)))));
+      float kSpec = pow(max(dot(kn, normalize(vec3(-0.3, 0.7, 0.65))), 0.0), 32.0);
+      vec3 kCol = vec3(0.04, 0.04, 0.055) * (0.4 + 0.9 * max(0.0, kn.y)) + (vec3(1.0, 0.88, 0.82) + ambLight * 0.5) * kSpec * 1.15;
+      dash = mix(dash, kCol, smoothstep(0.024, 0.021, kr));
+    }
+
+    // True 3D-Shaded Perforated Leather Rally Wheel
+    dash = drawCockpitWheel(dash, uv - vec2(-0.32, -0.388), steer, ambLight, 0.0);
+    col = mix(col, dash, dashMask);
   }
 
   gl_FragColor = vec4(acesToneMap(col * 1.05), 1.0);
 }
 `,
 
+  // 36. SUBGLACIAL BIOLUMINESCENT CRYSTAL CAVERN 3D — Raymarched Ice Cathedral, Skylight Aurora & Mirror Lake
   icecavern3d: COMMON_HEADER + `
+float mapIceCave(vec3 p) {
+  float twist = sin(p.z * 0.18) * 0.35;
+  vec2 q = vec2(p.x - twist, p.y);
+  // Elliptical cavern tunnel carved by ancient meltwater
+  float shell = 1.92 - length(q * vec2(0.76, 1.02));
+  // Fast trig-faceted glacial crystal walls (keeps ridged3 for single hit-point bioluminescent veins!)
+  float rough = 0.24 * sin(p.x * 2.2 + p.z * 1.3) * cos(p.y * 2.6 - p.z * 0.9)
+              + 0.14 * abs(sin(p.z * 1.85 + p.x * 1.5)) - 0.08;
+  float cave = shell + rough;
+  // Hanging icicle spears from ceiling
+  vec2 grid = fract(p.xz * 0.72) - 0.5;
+  float icicle = length(grid) - 0.095 * clamp((p.y - 0.25) * 0.65, 0.0, 1.0);
+  cave = min(cave, max(icicle, 0.45 - p.y));
+  return cave;
+}
+
+vec3 iceNormal(vec3 p) {
+  vec2 e = vec2(0.014, 0.0);
+  return normalize(vec3(
+    mapIceCave(p + e.xyy) - mapIceCave(p - e.xyy),
+    mapIceCave(p + e.yxy) - mapIceCave(p - e.yxy),
+    mapIceCave(p + e.yyx) - mapIceCave(p - e.yyx)
+  ));
+}
+
 void main() {
   vec2 suv = gl_FragCoord.xy / uRes;
-  vec2 pan = vec2(uCam.x * 0.018 + sin(uTime * 0.12) * 0.004, uCam.y * 0.012);
-  vec2 puv = plateCoverUv(suv, pan, 1.04);
+  vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
+  float yaw = uCam.x * 0.36 + sin(uTime * 0.12) * 0.06;
+  float pitch = uCam.y * 0.18;
+  vec3 ro = vec3(yaw * 0.42, 0.02 + pitch * 0.4, -2.2 + uFlow * 0.18);
+  vec3 rd = normalize(vec3(uv.x + yaw * 0.28, uv.y + pitch * 0.18, 1.38));
 
-  float waterMask = smoothstep(0.36, 0.18, puv.y) * smoothstep(0.14, 0.34, puv.x) * smoothstep(0.86, 0.66, puv.x);
-  vec2 ripOff = vec2(sin(puv.y * 88.0 - uFlow * 3.0 + puv.x * 20.0), cos(puv.x * 72.0 + uFlow * 2.2)) * (0.0016 + uBass * 0.0032) * waterMask;
+  // Deep glacial aurora skylight visible down far cavern exit
+  vec3 bg = mix(vec3(0.02, 0.10, 0.24), vec3(0.06, 0.42, 0.68), smoothstep(-0.35, 0.55, rd.y));
+  float aur = exp(-abs(rd.y - 0.24 - sin(rd.x * 4.2 + uTime * 0.35) * 0.08) * 9.0);
+  bg += mix(vec3(0.12, 0.94, 0.78), vec3(0.32, 0.68, 1.0), clamp(rd.x + 0.5, 0.0, 1.0)) * aur * (0.45 + uHigh * 0.65);
+  vec3 col = bg;
 
-  vec3 bg = uHasPlate > 0.5
-    ? samplePlateSharp(clamp(puv + ripOff, vec2(0.002), vec2(0.998)), 0.30)
-    : mix(vec3(0.015, 0.065, 0.14), vec3(0.18, 0.54, 0.88), suv.y);
-  float cFocus = exp(-dot((suv - vec2(0.50, 0.48)) * vec2(1.4, 1.4), (suv - vec2(0.50, 0.48)) * vec2(1.4, 1.4)));
-  vec3 col = bg * mix(1.0, 0.66, cFocus * 0.52);
+  // Raymarch glacial ice cavern interior walls & stalactites
+  float waterY = -0.64;
+  float tW = rd.y < -0.002 ? (waterY - ro.y) / rd.y : 1e5;
+  float t = 0.0;
+  bool hit = false;
+  for (int i = 0; i < 28; i++) {
+    vec3 p = ro + rd * t;
+    float d = mapIceCave(p);
+    if (d < 0.022) { hit = true; break; }
+    if (t > 13.0 || t > tW) break;
+    t += max(0.07, d * 0.78);
+  }
+  if (hit && t < tW) {
+    vec3 hp = ro + rd * t;
+    vec3 n = -iceNormal(hp);
+    float fres = pow(1.0 - max(dot(n, -rd), 0.0), 2.8);
+    float fog = exp(-t * 0.14);
+    float band = fft(clamp(fract(hp.z * 0.18 + hp.x * 0.14), 0.04, 0.94));
+    vec3 sss = mix(vec3(0.03, 0.26, 0.56), vec3(0.18, 0.88, 1.0), pow(fres, 0.85));
+    // Internal bioluminescent quartz veins pulsing with music
+    float vein = pow(ridged3(hp * 2.4 + vec3(0.0, uTime * 0.12, 0.0)), 4.0);
+    vec3 iceCol = sss * (0.55 + 0.45 * max(0.0, n.y)) + vec3(0.42, 0.98, 1.0) * vein * (0.28 + band * 0.92 + uBass * 0.35);
+    col = mix(bg, iceCol, fog);
+  }
 
-  // 1. Centerpiece 32-Band Glacial Crystal-Prism Organ Spectrum + Meltwater Mirror Reflection
-  if (suv.x > 0.16 && suv.x < 0.84 && suv.y > 0.08 && suv.y < 0.84) {
-    float nx = (suv.x - 0.16) / 0.68;
-    float bi = floor(nx * 32.0);
-    float cell = fract(nx * 32.0);
-    float u = (bi + 0.5) / 32.0;
-    float fBin = clamp(0.02 + pow(u, 1.18) * 0.88, 0.02, 0.95);
-    float amp = fft(fBin);
-    float peak = max(amp, max(fft(clamp(fBin - 0.015, 0.01, 0.96)), fft(clamp(fBin + 0.015, 0.01, 0.96))) * 0.95);
+  // Subterranean Mirror Meltwater Lake reflecting aurora, ice vaults & crystal organ
+  if (tW > 0.0 && tW < 18.0 && (!hit || tW <= t)) {
+    vec3 wp = ro + rd * tW;
+    float rP = length(wp.xz - vec2(0.0, 2.2));
+    float rip = sin(rP * 14.0 - uFlow * 4.2) * exp(-rP * 0.28) * (0.04 + uBass * 0.08);
+    vec3 wN = normalize(vec3(wp.x * rip, 1.0, (wp.z - 2.2) * rip));
+    float fres = pow(1.0 - max(dot(-rd, wN), 0.0), 3.0);
+    float caustic = exp(-abs(sin(wp.x * 4.8 + fbm(wp.xz * 1.4 + uTime * 0.25) * 3.0)) * 10.0);
+    vec3 water = mix(vec3(0.015, 0.095, 0.22), bg * 0.85, 0.42 + fres * 0.55);
+    water += vec3(0.24, 0.92, 1.0) * caustic * exp(-tW * 0.16) * (0.24 + uMid * 0.38);
+    col = mix(bg, water, exp(-tW * 0.11));
+  }
 
-    float baseY = 0.28;
-    float barH = 0.03 + pow(amp, 0.82) * 0.44;
-    float barTop = baseY + barH;
-    float capY = baseY + 0.03 + pow(peak, 0.82) * 0.44 + 0.018;
-    float colM = smoothstep(0.12, 0.26, cell) * smoothstep(0.88, 0.74, cell);
-    float facet = 0.65 + 0.35 * abs(cell * 2.0 - 1.0);
-    float inBar = smoothstep(baseY - 0.004, baseY + 0.004, suv.y) * smoothstep(barTop + 0.006, barTop - 0.004, suv.y) * colM;
-    float hNorm = clamp((suv.y - baseY) / max(0.01, barH), 0.0, 1.0);
-    vec3 iceCol = mix(vec3(0.08, 0.68, 1.0), vec3(0.86, 0.98, 1.0), hNorm * 0.72 + u * 0.18);
-
-    col = mix(col, col * 0.35 + iceCol * facet * (0.78 + amp * 1.15), inBar * 0.85);
-    col += vec3(0.88, 0.98, 1.0) * smoothstep(0.007, 0.0018, abs(suv.y - capY)) * colM * (0.95 + amp * 0.7);
-    if (suv.y < baseY) {
-      float dy = baseY - suv.y;
-      float refM = smoothstep(barH * 0.92, 0.0, dy) * colM;
-      col += iceCol * refM * exp(-dy * 10.0) * (0.38 + amp * 0.72);
+  // Integrated Floating Ring of Translucent Crystalline Ice Resonance Prisms inside cavern heart
+  for (int k = 0; k < 16; k++) {
+    float fk = float(k);
+    float u = fk / 15.0;
+    float ang = (u - 0.5) * 2.2;
+    vec3 pc = vec3(sin(ang) * 1.55, waterY, 2.6 - cos(ang) * 0.85);
+    float fBin = fft(clamp(0.04 + u * 0.88, 0.03, 0.94));
+    float hP = 0.28 + pow(fBin, 0.84) * 1.35;
+    float tZ = (pc.z - ro.z) / (abs(rd.z) < 0.001 ? 0.001 : rd.z);
+    if (tZ > 0.2 && tZ < tW + 1.5) {
+      vec3 hp = ro + rd * tZ;
+      float dx = abs(hp.x - pc.x);
+      float inY = smoothstep(waterY - 0.02, waterY + 0.02, hp.y) * smoothstep(waterY + hP + 0.06, waterY + hP - 0.02, hp.y);
+      float crys = smoothstep(0.088, 0.052, dx) * inY;
+      float facet = 0.55 + 0.45 * abs((hp.x - pc.x) / 0.088);
+      vec3 pCol = mix(vec3(0.10, 0.68, 1.0), vec3(0.86, 0.99, 1.0), clamp((hp.y - waterY) / max(0.1, hP), 0.0, 1.0));
+      col += pCol * crys * facet * (0.48 + fBin * 0.88);
+      // Mirror reflection down meltwater directly below crystal spire
+      float refY = smoothstep(waterY + 0.01, waterY - 0.02, hp.y) * smoothstep(waterY - hP * 0.65, waterY, hp.y);
+      col += pCol * smoothstep(0.095, 0.03, dx) * refY * 0.34 * (0.4 + fBin * 0.65);
     }
   }
 
-  // 2. Suspended Cryo-Resonance Radial Waveform Halo in the cavern skylight
-  vec2 hP = (suv - vec2(0.50, 0.56)) * vec2(uRes.x / max(1.0, uRes.y), 1.0);
-  float hR = length(hP);
-  float hAng = atan(hP.y, hP.x);
-  float wRing = 0.17 + uBass * 0.03 + wave(fract((hAng + 3.14159) / 6.28318)) * 0.038;
-  col += vec3(0.58, 0.96, 1.0) * (exp(-abs(hR - wRing) * 145.0) * 1.15 + exp(-abs(hR - wRing) * 26.0) * 0.25);
-
   if (uShowEqLine > 0.5) {
-    float wx = clamp((suv.x - 0.14) / 0.72, 0.01, 0.99);
-    float ly = 0.28 + wave(wx) * (0.045 + uEnergy * 0.03);
-    float mx = smoothstep(0.12, 0.18, suv.x) * smoothstep(0.88, 0.82, suv.x);
-    col += vec3(0.62, 0.96, 1.0) * exp(-abs(suv.y - ly) * 190.0) * mx;
+    float ly = -0.18 + wave(clamp(suv.x, 0.02, 0.98)) * (0.04 + uEnergy * 0.03);
+    col += vec3(0.58, 0.98, 1.0) * (exp(-abs(uv.y - ly) * 180.0) + exp(-abs(uv.y - ly) * 28.0) * 0.22);
   }
 
-  gl_FragColor = vec4(acesToneMap(col * 1.05), 1.0);
+  gl_FragColor = vec4(acesToneMap(col * 1.06), 1.0);
 }
 `,
 
+  // 37. SOLAR DYSON SWARM & MEGASTRUCTURE RINGS 3D — True 3D Ray-Traced Convective Star & Occluded Collector Rings
   dyson3d: COMMON_HEADER + `
+float starGranules(vec3 p, float t) {
+  vec3 w = vec3(
+    fbm3(p * 2.8 + vec3(t * 0.05, -t * 0.03, 0.0)),
+    fbm3(p * 2.8 + vec3(3.1, t * 0.04, 1.7)),
+    fbm3(p * 2.8 + vec3(1.4, 5.2, -t * 0.04))
+  );
+  float base = fbm3(p * 4.4 + (w - 0.5) * 1.65);
+  float flare = ridged3(p * 8.5 + w * 2.1);
+  return base * 0.62 + flare * 0.45;
+}
+
+vec3 evalDysonRing(vec3 ro, vec3 rd, vec3 nrm, float rIn, float rOut, float tStar, float ringIdx, out float hitDist) {
+  hitDist = 1e5;
+  float denom = dot(rd, nrm);
+  if (abs(denom) < 0.002) return vec3(0.0);
+  float t = -dot(ro, nrm) / denom;
+  if (t <= 0.05 || t >= tStar) return vec3(0.0);
+  vec3 hp = ro + rd * t;
+  float r = length(hp);
+  if (r < rIn || r > rOut) return vec3(0.0);
+
+  // Build local orthonormal tangent frame on ring plane for clean angular collector nodes
+  vec3 refUp = abs(nrm.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+  vec3 t1 = normalize(cross(refUp, nrm));
+  vec3 t2 = cross(nrm, t1);
+  float ang = atan(dot(hp, t2), dot(hp, t1));
+  float spin = uTime * (0.14 - ringIdx * 0.04) * (mod(ringIdx, 2.0) < 0.5 ? 1.0 : -1.0);
+  float a = fract((ang + spin) / 6.2831853);
+  float segCount = 36.0 + ringIdx * 12.0;
+  float segLoc = fract(a * segCount);
+  float segId = floor(a * segCount);
+  float fVal = fft(clamp(0.05 + abs(segId / segCount - 0.5) * 1.72, 0.03, 0.94));
+
+  float radial = (r - rIn) / (rOut - rIn);
+  float edgeMask = smoothstep(0.0, 0.08, radial) * smoothstep(1.0, 0.92, radial);
+  float gapMask = smoothstep(0.06, 0.16, segLoc) * smoothstep(0.94, 0.84, segLoc);
+  if (gapMask < 0.05 && abs(radial - 0.5) > 0.18) return vec3(0.0);
+
+  // Solar face-lit underside vs dark space-facing titanium truss
+  vec3 starDir = -normalize(hp);
+  float hotRim = smoothstep(0.32, 0.0, radial);
+  vec3 hull = mix(vec3(0.04, 0.045, 0.06), vec3(0.18, 0.14, 0.10), hotRim * 0.65);
+  // Thin gold-to-cyan plasma relay conduit tracking along inner collector rail
+  float conduit = exp(-abs(radial - 0.22) * 32.0);
+  vec3 relayC = mix(vec3(1.0, 0.68, 0.22), vec3(0.18, 0.90, 1.0), ringIdx * 0.45);
+  hull += relayC * conduit * (0.65 + fVal * 1.65 + uBass * 0.45);
+  // Illuminated collector chevron panels pulsing cleanly with FFT
+  float panelLit = step(0.34, radial) * step(radial, 0.82) * gapMask;
+  hull += mix(vec3(0.95, 0.64, 0.22), vec3(0.28, 0.92, 1.0), fract(segId * 0.17)) * panelLit * (0.14 + fVal * 0.72);
+  // Subtle molten gold solar-reflection edge along inner perimeter
+  hull += vec3(1.0, 0.80, 0.42) * exp(-radial * 18.0) * 0.92;
+  // Crisp structural truss spine connecting swarm segments
+  float spine = exp(-abs(radial - 0.5) * 26.0) * (1.0 - gapMask * 0.5);
+  hull += vec3(0.45, 0.52, 0.62) * spine * 0.35;
+
+  hitDist = t;
+  return hull * edgeMask;
+}
+
 void main() {
-  vec2 suv = gl_FragCoord.xy / uRes;
-  vec2 pan = vec2(uCam.x * 0.018 + sin(uTime * 0.11) * 0.004, uCam.y * 0.012);
-  vec2 puv = plateCoverUv(suv, pan, 1.04);
+  vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
+  float yaw = uCam.x * 1.25 + uTime * 0.05;
+  float pitch = clamp(0.24 + uCam.y * 0.85, -0.75, 0.85);
+  vec3 ro = vec3(sin(yaw) * 4.05, pitch * 2.25, cos(yaw) * 4.05);
+  vec3 cw = normalize(-ro);
+  vec3 cu = normalize(cross(cw, vec3(0.0, 1.0, 0.0)));
+  vec3 cv = cross(cu, cw);
+  vec3 rd = normalize(uv.x * cu + uv.y * cv + 1.58 * cw);
 
-  vec2 dStar = (suv - vec2(0.50, 0.50)) * vec2(uRes.x / max(1.0, uRes.y), 1.0);
-  float rStar = length(dStar);
-  float ang = atan(dStar.y, dStar.x);
+  // Deep cosmic space + pinpoint starfield + faint galactic dust plane
+  vec3 col = vec3(0.004, 0.006, 0.014) + starField(rd.xy * 1.4 + uCam * 0.10);
+  float dustBand = exp(-abs(rd.y * 0.9 + rd.x * 0.38) * 6.5) * fbm(rd.xy * 4.5);
+  col += vec3(0.08, 0.06, 0.14) * dustBand * 0.45;
 
-  float coreMask = smoothstep(0.28, 0.12, rStar);
-  vec2 heatOff = vec2(sin(ang * 7.0 + uFlow * 1.8 + rStar * 22.0), cos(ang * 5.0 - uFlow * 1.4 + rStar * 18.0)) * (0.0012 + uBass * 0.0024) * coreMask;
+  // Analytic Star Sphere Intersection
+  float starR = 0.58 + uBass * 0.014;
+  float b = dot(ro, rd);
+  float c = dot(ro, ro) - starR * starR;
+  float h = b * b - c;
+  float tStar = 1e5;
 
-  vec3 col = uHasPlate > 0.5
-    ? samplePlateSharp(clamp(puv + heatOff, vec2(0.002), vec2(0.998)), 0.30)
-    : vec3(0.01, 0.012, 0.025);
+  // Fiery outer solar corona & seamless 2D polar-vector flare tendrils (zero atan seam!)
+  float minD = length(cross(ro, rd));
+  float cDist = max(0.0, minD - starR);
+  vec2 cDir = normalize(vec2(dot(rd, cu), dot(rd, cv)) + vec2(1e-5, 0.0));
+  float flares = fbm(cDir * 2.6 + vec2(cDist * 3.8 - uFlow * 0.35, -cDist * 2.4));
+  float corona = exp(-cDist * (5.2 - uBass * 1.2)) * (0.68 + flares * 0.85);
+  col += vec3(1.0, 0.46, 0.12) * corona * (0.72 + uEnergy * 0.35);
+  col += vec3(1.0, 0.82, 0.38) * exp(-cDist * 14.0) * 0.78;
 
-  // 1. Centerpiece 64-Band 360-Degree Orbital Dyson Solar-Collector Spectrum Halo around the blazing star
-  float aNorm = fract((ang + 3.14159265) / 6.2831853 + uFlow * 0.018);
-  float tIdx = floor(aNorm * 64.0);
-  float tLoc = fract(aNorm * 64.0);
-  float symFreq = abs(tIdx / 32.0 - 1.0);
-  float fBin = clamp(0.02 + pow(symFreq, 1.15) * 0.88, 0.02, 0.95);
-  float amp = fft(fBin);
-  float peak = max(amp, max(fft(clamp(fBin - 0.016, 0.01, 0.96)), fft(clamp(fBin + 0.016, 0.01, 0.96))) * 0.95);
-
-  float innerR = 0.21 + uBass * 0.025;
-  float vaneLen = 0.025 + pow(amp, 0.82) * 0.23;
-  float peakR = innerR + 0.025 + pow(peak, 0.82) * 0.23 + 0.016;
-  float vaneM = smoothstep(0.16, 0.30, tLoc) * smoothstep(0.84, 0.70, tLoc)
-    * smoothstep(innerR - 0.004, innerR + 0.004, rStar)
-    * smoothstep(innerR + vaneLen + 0.006, innerR + vaneLen - 0.003, rStar);
-  float peakCap = smoothstep(0.16, 0.30, tLoc) * smoothstep(0.84, 0.70, tLoc) * smoothstep(0.006, 0.0015, abs(rStar - peakR));
-
-  vec3 vaneCol = mix(vec3(1.0, 0.68, 0.22), vec3(0.24, 0.90, 1.0), symFreq * 0.75 + clamp((rStar - innerR) / 0.24, 0.0, 1.0) * 0.35);
-  col += vaneCol * vaneM * (0.85 + amp * 1.35);
-  col += vec3(1.0, 0.96, 0.82) * peakCap * (0.95 + amp * 0.80);
-
-  // 2. Live 360-Degree Plasma Containment Oscilloscope Ring & Structural Orbitals
-  float waveR = innerR - 0.022 + wave(aNorm) * (0.036 + uEnergy * 0.028);
-  col += vec3(0.45, 0.96, 1.0) * (exp(-abs(rStar - waveR) * 165.0) * 1.2 + exp(-abs(rStar - waveR) * 28.0) * 0.28);
-  col += vec3(1.0, 0.84, 0.44) * exp(-abs(rStar - innerR) * 145.0) * (0.55 + uBass * 0.75);
-
-  // 3. Inclined Dyson Megastructure Energy Relay Pulses
-  for (int k = 0; k < 3; k++) {
-    float fk = float(k);
-    vec2 rp = rot2(-0.34 + fk * 0.58) * dStar;
-    float eDist = length(vec2(rp.x, rp.y * (2.6 - fk * 0.35)));
-    float ringR = 0.36 + fk * 0.13;
-    float onRing = exp(-abs(eDist - ringR) * 72.0);
-    float rAng = atan(rp.y * (2.6 - fk * 0.35), rp.x);
-    float bv = fft(clamp(0.10 + fk * 0.28 + fract(rAng / 6.28318) * 0.25, 0.04, 0.94));
-    vec3 beamC = mix(vec3(0.22, 0.86, 1.0), vec3(1.0, 0.76, 0.28), fk * 0.48);
-    col += beamC * onRing * (0.20 + bv * 1.15);
+  if (h > 0.0) {
+    tStar = -b - sqrt(h);
+    vec3 pos = ro + rd * tStar;
+    vec3 n = normalize(pos);
+    vec3 rn = n;
+    rn.xz = rot2(uTime * 0.08) * rn.xz;
+    float gran = starGranules(rn, uTime);
+    float spots = smoothstep(0.26, 0.44, fbm3(rn * 3.8 + vec3(uTime * 0.02, 0.0, 0.0)));
+    float ndv = max(dot(n, -rd), 0.0);
+    // Physical solar limb darkening: blinding white-gold center -> fiery crimson chromosphere rim
+    vec3 coreC = mix(vec3(0.95, 0.24, 0.04), vec3(1.0, 0.76, 0.22), pow(ndv, 0.52));
+    coreC = mix(coreC, vec3(1.0, 0.98, 0.88), smoothstep(0.45, 0.92, gran) * (0.45 + 0.55 * ndv));
+    coreC *= 0.42 + 0.68 * spots;
+    coreC += vec3(1.0, 0.48, 0.10) * pow(1.0 - ndv, 3.2) * (0.95 + uBass * 0.65);
+    col = coreC;
   }
 
-  if (uShowEqLine > 0.5) {
-    float eq = fft(clamp(suv.x, 0.03, 0.97));
-    float ly = 0.12 + eq * 0.09;
-    col += vec3(1.0, 0.82, 0.38) * exp(-abs(suv.y - ly) * 175.0) * (0.30 + eq * 0.65);
+  // Three True 3D Counter-Rotating Perspective Dyson Collector Rings with Proper Star Occlusion!
+  vec3 n0 = normalize(vec3(0.24, 0.88, 0.42));
+  vec3 n1 = normalize(vec3(-0.46, 0.62, 0.64));
+  vec3 n2 = normalize(vec3(0.48, 0.52, -0.71));
+  float t0, t1, t2;
+  vec3 c0 = evalDysonRing(ro, rd, n0, 0.90, 1.10, tStar, 0.0, t0);
+  vec3 c1 = evalDysonRing(ro, rd, n1, 1.22, 1.40, tStar, 1.0, t1);
+  vec3 c2 = evalDysonRing(ro, rd, n2, 1.50, 1.66, tStar, 2.0, t2);
+  // Draw farthest valid front ring hit winning depth test against the star
+  if (t0 < 1e4 || t1 < 1e4 || t2 < 1e4) {
+    float tBest = 1e5;
+    vec3 rCol = vec3(0.0);
+    if (t0 < tBest) { tBest = t0; rCol = c0; }
+    if (t1 < tBest) { tBest = t1; rCol = c1; }
+    if (t2 < tBest) { tBest = t2; rCol = c2; }
+    if (length(rCol) > 0.01) col = mix(col, rCol, 0.94);
+  }
+  // Draw far-side ring arcs passing behind the star cleanly where unobstructed
+  if (tStar > 1e4) {
+    float bt0, bt1, bt2;
+    vec3 b0 = evalDysonRing(ro, rd, n0, 0.90, 1.10, 1e6, 0.0, bt0);
+    vec3 b1 = evalDysonRing(ro, rd, n1, 1.22, 1.40, 1e6, 1.0, bt1);
+    vec3 b2 = evalDysonRing(ro, rd, n2, 1.50, 1.66, 1e6, 2.0, bt2);
+    if (bt0 > 4.05 && length(b0) > 0.01) col = mix(col, b0 * 0.85, 0.90);
+    if (bt1 > 4.05 && length(b1) > 0.01) col = mix(col, b1 * 0.85, 0.90);
+    if (bt2 > 4.05 && length(b2) > 0.01) col = mix(col, b2 * 0.85, 0.90);
   }
 
-  gl_FragColor = vec4(acesToneMap(col * 1.04), 1.0);
+  gl_FragColor = vec4(acesToneMap(col * 1.05), 1.0);
 }
 `,
 
@@ -4504,286 +5321,741 @@ void main() {
   }
 
   col = col / (1.0 + col * 0.22);
-  gl_FragColor = vec4(pow(max(col, vec3(0.0001)), vec3(0.95)), 1.0);
+  gl_FragColor = vec4(clamp(applyStageLight(pow(max(col, vec3(0.0001)), vec3(0.95))), 0.0, 1.0), 1.0);
 }
 `,
 
+  // 39. GRAND BAROQUE PIPE-ORGAN CATHEDRAL 3D — Rose Window God-Rays, Vaulted Nave & 40 Resonator Pipes
   organhall3d: COMMON_HEADER + `
 void main() {
   vec2 suv = gl_FragCoord.xy / uRes;
-  vec2 pan = vec2(uCam.x * 0.016 + sin(uTime * 0.10) * 0.004, uCam.y * 0.011);
-  vec2 puv = plateCoverUv(suv, pan, 1.04);
+  vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
+  vec2 cam = vec2(uCam.x * 0.16 + sin(uTime * 0.10) * 0.02, uCam.y * 0.08);
+  vec2 p = uv + cam;
 
-  vec3 bg = uHasPlate > 0.5
-    ? samplePlateSharp(puv, 0.28)
-    : mix(vec3(0.02, 0.015, 0.02), vec3(0.07, 0.045, 0.03), suv.y);
-  float cDim = exp(-dot((suv - vec2(0.50, 0.52)) * vec2(1.4, 1.3), (suv - vec2(0.50, 0.52)) * vec2(1.4, 1.3)));
-  vec3 col = bg * mix(1.0, 0.66, cDim * 0.55);
+  float floorY = -0.22;
+  vec3 col = vec3(0.016, 0.012, 0.018);
 
-  // 1. Centerpiece 36-Rank True Height-Driven Cathedral Pipe-Organ Acoustic Spectrum + Marble Nave Reflections
-  if (suv.x > 0.14 && suv.x < 0.86 && suv.y > 0.08 && suv.y < 0.92) {
-    float nx = (suv.x - 0.14) / 0.72;
+  // 1. Towering Gothic Stained-Glass Rose Window high behind organ case
+  vec2 roseC = vec2(0.0, 0.28);
+  vec2 rp = p - roseC;
+  float rR = length(rp);
+  float rAng = atan(rp.y, rp.x);
+  if (p.y > floorY) {
+    // Vaulted apse stone backdrop with warm limestone gradient
+    float apseLight = exp(-length((p - vec2(0.0, 0.18)) * vec2(0.85, 0.95)) * 1.4);
+    col = mix(vec3(0.022, 0.016, 0.020), vec3(0.115, 0.075, 0.052), apseLight * 0.85);
+    // Pointed Gothic stone wall arch tracery behind organ
+    float archD = abs(length(vec2(p.x * 0.92, max(0.0, p.y - 0.05))) - 0.62);
+    col += vec3(0.14, 0.10, 0.07) * exp(-archD * 34.0) * 0.55;
+
+    // Rose window kaleidoscopic leaded stained glass (12-fold symmetry)
+    if (rR < 0.24) {
+      float petal = abs(sin(rAng * 6.0));
+      float spokes = smoothstep(0.04, 0.09, abs(sin(rAng * 6.0))) * smoothstep(0.008, 0.016, abs(rR - 0.13)) * smoothstep(0.008, 0.016, abs(rR - 0.21));
+      float fRose = fft(clamp(fract(abs(rAng) / 3.14159) * 0.82 + 0.05, 0.03, 0.94));
+      vec3 gCol = mix(vec3(0.95, 0.42, 0.14), mix(vec3(0.24, 0.54, 1.0), vec3(0.96, 0.18, 0.36), petal), smoothstep(0.08, 0.20, rR));
+      col = mix(col, gCol * (0.65 + fRose * 0.85 + uBass * 0.35), smoothstep(0.23, 0.215, rR) * spokes * 0.92);
+      // Warm golden lead-ring stone surround
+      col += vec3(0.98, 0.82, 0.48) * exp(-abs(rR - 0.225) * 85.0) * 0.28;
+    }
+    col += vec3(1.0, 0.72, 0.36) * exp(-rR * 3.2) * (0.28 + uBass * 0.28);
+  }
+
+  // 2. Sculpted Walnut & Gilded-Brass Baroque Pipe-Organ Case + 4-Manual Ivory Organ Console Desk
+  float caseTop = 0.04 + 0.22 * exp(-pow(p.x * 5.8, 2.0)) + 0.18 * exp(-pow((abs(p.x) - 0.32) * 8.5, 2.0));
+  float inCase = smoothstep(0.46, 0.44, abs(p.x)) * smoothstep(floorY - 0.02, floorY, p.y) * smoothstep(caseTop + 0.02, caseTop - 0.01, p.y);
+  if (inCase > 0.001) {
+    float woodG = fbm(vec2(p.x * 32.0, p.y * 8.0));
+    vec3 walnut = mix(vec3(0.058, 0.032, 0.018), vec3(0.135, 0.072, 0.034), woodG);
+    float goldTrim = exp(-abs(p.y - (floorY + 0.14)) * 95.0) + exp(-abs(p.y - caseTop) * 85.0);
+    walnut += vec3(0.96, 0.74, 0.32) * goldTrim * 0.72;
+    // Recessed 4-manual ivory keyboard console & ivory drawstop jambs illuminated by warm music-rack lamp
+    if (abs(p.x) < 0.14 && p.y > floorY + 0.020 && p.y < floorY + 0.105) {
+      vec3 consoleCol = vec3(0.022, 0.012, 0.008);
+      if (abs(p.x) < 0.095) {
+        float manRow = fract((p.y - floorY - 0.022) * 52.0);
+        float keyX = fract(p.x * 165.0);
+        float isIvory = step(0.32, manRow) * step(manRow, 0.82) * step(0.15, keyX);
+        consoleCol += vec3(0.94, 0.88, 0.74) * isIvory * (0.75 + uMid * 0.45);
+      } else {
+        // Flanking ivory drawstop knobs
+        float stopDot = smoothstep(0.35, 0.18, length(fract(p * vec2(110.0, 75.0)) - 0.5));
+        consoleCol += vec3(0.92, 0.84, 0.68) * stopDot * 0.75;
+      }
+      consoleCol += vec3(1.0, 0.72, 0.32) * exp(-length(p - vec2(0.0, floorY + 0.09)) * 18.0) * (0.55 + uEnergy * 0.4);
+      walnut = consoleCol;
+    }
+    col = mix(col, walnut, inCase * 0.96);
+  }
+
+  // 3. 36 Gleaming Cylindrical Tin & Burnished-Brass Resonator Pipes in Cathedral V-Towers
+  float pipeSpan = 0.84;
+  float pipeBaseY = floorY + 0.145;
+  if (abs(p.x) < pipeSpan * 0.5 && p.y > pipeBaseY - 0.01 && p.y < 0.36) {
+    float nx = (p.x + pipeSpan * 0.5) / pipeSpan;
     float pIdx = floor(nx * 36.0);
     float cell = fract(nx * 36.0);
-    float sym = abs((pIdx + 0.5) / 36.0 - 0.5) * 2.0; // Cathedral V-rank symmetry (tall sub-bass center/flanks)
-    float fBin = clamp(0.03 + pow(1.0 - sym * 0.86, 1.12) * 0.86, 0.02, 0.94);
+    float px = (pIdx + 0.5) / 36.0;
+    float sym = abs(px - 0.5) * 2.0;
+    float towerH = 0.14 + 0.18 * exp(-pow(sym * 3.8, 2.0)) + 0.14 * exp(-pow((sym - 0.76) * 6.5, 2.0));
+    float fBin = clamp(0.03 + pow(1.0 - sym * 0.82, 1.15) * 0.85, 0.02, 0.94);
     float amp = fft(fBin);
-    float peak = max(amp, max(fft(clamp(fBin - 0.015, 0.01, 0.96)), fft(clamp(fBin + 0.015, 0.01, 0.96))) * 0.95);
-
-    float baseY = 0.28;
-    float barH = 0.035 + pow(amp, 0.82) * 0.52;
-    float barTop = baseY + barH;
-    float capY = baseY + 0.035 + pow(peak, 0.82) * 0.52 + 0.018;
-    float pipeM = smoothstep(0.14, 0.28, cell) * smoothstep(0.86, 0.72, cell);
-    float cylShade = 0.55 + 0.45 * sin(cell * 3.14159);
-    float inPipe = smoothstep(baseY - 0.004, baseY + 0.004, suv.y) * smoothstep(barTop + 0.006, barTop - 0.004, suv.y) * pipeM;
-    float hNorm = clamp((suv.y - baseY) / max(0.01, barH), 0.0, 1.0);
-    vec3 pipeCol = mix(vec3(0.95, 0.58, 0.18), vec3(1.0, 0.94, 0.68), hNorm * 0.75 + amp * 0.25);
-
-    col = mix(col, col * 0.40 + pipeCol * cylShade * (0.72 + amp * 1.15), inPipe * 0.84);
-    col += vec3(1.0, 0.96, 0.78) * smoothstep(0.007, 0.0018, abs(suv.y - capY)) * pipeM * (0.95 + amp * 0.75);
-    // Warm golden reflection down the polished marble cathedral nave
-    if (suv.y < baseY) {
-      float dy = baseY - suv.y;
-      float refM = smoothstep(barH * 0.82, 0.0, dy) * pipeM;
-      col += pipeCol * refM * exp(-dy * 9.5) * (0.34 + amp * 0.65);
+    float pTop = pipeBaseY + towerH;
+    float inPipe = smoothstep(0.08, 0.22, cell) * smoothstep(0.92, 0.78, cell)
+                 * smoothstep(pipeBaseY - 0.004, pipeBaseY + 0.004, p.y)
+                 * smoothstep(pTop + 0.004, pTop - 0.004, p.y);
+    if (inPipe > 0.001) {
+      float cyl = (cell - 0.5) * 2.0;
+      float nz = sqrt(max(0.0, 1.0 - cyl * cyl));
+      float spec = pow(max(0.0, nz * 0.78 + cyl * 0.58), 14.0);
+      float specL = pow(max(0.0, nz * 0.78 - cyl * 0.58), 22.0);
+      vec3 alloy = mix(vec3(0.46, 0.44, 0.42), vec3(0.96, 0.86, 0.68), mod(pIdx, 2.0) * 0.45);
+      vec3 metal = alloy * (0.34 + 0.68 * nz) + vec3(1.0, 0.94, 0.80) * spec * 0.95 + vec3(0.48, 0.68, 0.96) * specL * 0.35;
+      float mouthY = pipeBaseY + 0.038;
+      float mouth = exp(-abs(p.y - mouthY) * 185.0) * smoothstep(0.62, 0.15, abs(cyl));
+      metal = mix(metal, vec3(0.04, 0.025, 0.015), smoothstep(0.009, 0.003, abs(p.y - mouthY)) * smoothstep(0.6, 0.2, abs(cyl)));
+      metal += vec3(1.0, 0.68, 0.26) * mouth * (0.18 + amp * 1.65);
+      float hNorm = clamp((p.y - pipeBaseY) / max(0.01, towerH), 0.0, 1.0);
+      float activeGlow = smoothstep(amp + 0.12, amp - 0.18, hNorm) * amp;
+      metal += mix(vec3(1.0, 0.66, 0.22), vec3(1.0, 0.94, 0.72), hNorm) * activeGlow * 0.72;
+      col = mix(col, metal, inPipe);
     }
   }
 
-  // Clerestory shafts + live nave waveform arc
-  float shaftL = exp(-abs((puv.x - 0.30) - (puv.y - 0.50) * 0.38) * 10.5) * smoothstep(0.10, 0.86, puv.y);
-  float shaftR = exp(-abs((puv.x - 0.70) + (puv.y - 0.50) * 0.38) * 10.5) * smoothstep(0.10, 0.86, puv.y);
-  col += vec3(1.0, 0.82, 0.46) * (shaftL + shaftR) * (0.06 + uBass * 0.14);
-
-  if (uShowEqLine > 0.5) {
-    float wx = clamp((suv.x - 0.14) / 0.72, 0.01, 0.99);
-    float ly = 0.28 + wave(wx) * (0.048 + uEnergy * 0.036);
-    float mx = smoothstep(0.12, 0.18, suv.x) * smoothstep(0.88, 0.82, suv.x);
-    col += vec3(1.0, 0.92, 0.62) * (exp(-abs(suv.y - ly) * 195.0) * 1.15 + exp(-abs(suv.y - ly) * 34.0) * 0.25) * mx;
-  }
-
-  gl_FragColor = vec4(acesToneMap(col * 1.04), 1.0);
-}
-`,
-
-  skunkmach3d: COMMON_HEADER + `
-void main() {
-  float px = 1.6 / min(uRes.x, uRes.y);
-  vec2 suv = gl_FragCoord.xy / uRes;
-  vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
-  float bank = uCam.x * 0.30 + sin(uTime * 0.36) * 0.08;
-  vec2 p = rot2(bank * 0.28) * (uv + vec2(uCam.x * 0.12, -uCam.y * 0.08));
-
-  // 1. Stratospheric 65,000 ft Sky + Earth Limb + Cloud Sea
-  float sy = clamp((p.y + 0.12) * 1.5, 0.0, 1.0);
-  vec3 col = mix(vec3(0.05, 0.22, 0.54), vec3(0.006, 0.010, 0.032), pow(sy, 0.72));
-  col += starField(p * 1.6) * smoothstep(0.24, 0.84, sy) * 0.85;
-  float horY = -0.14 - p.x * p.x * 0.16;
-  col += vec3(0.26, 0.68, 1.0) * exp(-abs(p.y - horY) * 26.0) * 0.82;
-  if (p.y < horY) {
-    float depth = max(0.022, horY - p.y);
-    vec2 clP = vec2(p.x / depth * 0.42, 0.55 / depth + uFlow * 2.1);
-    float cl = fbm(clP * 1.45);
-    col = mix(col, mix(vec3(0.02, 0.06, 0.14), vec3(0.24, 0.48, 0.76), cl) * exp(-depth * 0.52), smoothstep(0.0, 0.055, horY - p.y));
-  }
-
-  // 2. Chase-Cam F-22A Raptor Diamond-Delta Silhouette + FFT-Driven Wingtip Vortices & Afterburners
-  vec2 jP = p - vec2(0.0, 0.02 + sin(uTime * 1.5) * 0.008);
-  float ax = abs(jP.x);
-  float mainWingLead = 0.14 - ax * 0.56;
-  float mainWingTrail = -0.055 + ax * 0.14;
-  float mainWing = (1.0 - smoothstep(mainWingLead - px, mainWingLead + px, jP.y))
-                 * smoothstep(mainWingTrail - px, mainWingTrail + px, jP.y)
-                 * (1.0 - smoothstep(0.41 - px, 0.41 + px, ax));
-  float stabLead = -0.05 - max(0.0, ax - 0.08) * 0.55;
-  float stabTrail = -0.125 + max(0.0, ax - 0.08) * 0.12;
-  float stabs = (1.0 - smoothstep(stabLead - px, stabLead + px, jP.y))
-              * smoothstep(stabTrail - px, stabTrail + px, jP.y)
-              * (1.0 - smoothstep(0.21 - px, 0.21 + px, ax)) * smoothstep(0.07, 0.09, ax);
-  float fuseW = 0.095 * smoothstep(0.26, 0.02, jP.y) + 0.015;
-  float fuselage = (1.0 - smoothstep(fuseW - px, fuseW + px, ax))
-                 * smoothstep(-0.115 - px, -0.115 + px, jP.y)
-                 * (1.0 - smoothstep(0.24 - px, 0.24 + px, jP.y));
-  float tailCenter = 0.088 + max(0.0, jP.y + 0.09) * 0.58;
-  float tails = (1.0 - smoothstep(0.014 - px, 0.014 + px, abs(ax - tailCenter)))
-              * smoothstep(-0.10 - px, -0.10 + px, jP.y)
-              * (1.0 - smoothstep(0.085 - px, 0.085 + px, jP.y));
-
-  float jetMask = clamp(mainWing + stabs + fuselage + tails, 0.0, 1.0);
-  if (jetMask > 0.001) {
-    float camo = smoothstep(0.42, 0.62, fbm(jP * 14.0 + vec2(1.4, -0.8)));
-    vec3 ramCol = mix(vec3(0.065, 0.080, 0.105), vec3(0.145, 0.175, 0.220), camo);
-    ramCol += vec3(0.16, 0.26, 0.42) * smoothstep(-0.10, 0.16, jP.y) * 0.65;
-    float edgeHighlight = exp(-abs(jP.y - mainWingLead) * 180.0) * step(ax, 0.41) + exp(-abs(ax - tailCenter) * 160.0) * tails;
-    ramCol += vec3(0.36, 0.62, 0.92) * edgeHighlight * (0.42 + uHigh * 0.65);
-    float canopy = smoothstep(0.024, 0.016, length(vec2(jP.x * 1.6, (jP.y - 0.12) * 0.58)));
-    ramCol = mix(ramCol, vec3(0.68, 0.52, 0.22) + vec3(0.35, 0.45, 0.65) * smoothstep(0.08, 0.16, jP.y), canopy * 0.85);
-    col = mix(col, ramCol, jetMask);
-  }
-
-  // Twin F119 Afterburner Plumes with FFT-modulated Mach shock diamonds
-  for (int e = -1; e <= 1; e += 2) {
-    vec2 eP = jP - vec2(float(e) * 0.048, -0.118);
-    float nozBox = step(abs(eP.x), 0.028) * step(abs(eP.y - 0.006), 0.012);
-    col = mix(col, vec3(0.04, 0.04, 0.055), nozBox);
-    if (eP.y < 0.015) {
-      float down = max(0.0, -eP.y);
-      float fPlume = fft(clamp(down * 2.2, 0.03, 0.92));
-      float plumeLen = 0.18 + uBass * 0.22 + fPlume * 0.18;
-      float width = max(0.008, 0.028 * (1.0 - down / (plumeLen * 1.45)));
-      float jetCore = exp(-abs(eP.x) / width) * exp(-down / plumeLen);
-      float diamond = pow(max(0.0, cos(down * 68.0 - uFlow * 12.0)), 6.0) * exp(-abs(eP.x) / (width * 0.72)) * exp(-down / (plumeLen * 0.85));
-      col += mix(vec3(0.22, 0.72, 1.0), vec3(1.0, 0.66, 0.20), jetCore) * jetCore * (1.15 + uEnergy * 1.1);
-      col += vec3(1.0, 0.96, 0.84) * diamond * (0.55 + fPlume * 1.15);
+  // 4. Polished Dark Checkerboard Marble Cathedral Nave Floor reflecting organ & stained glass
+  if (p.y < floorY) {
+    float depth = max(0.008, floorY - p.y);
+    vec2 fUv = vec2(p.x / (0.28 + depth * 1.45), 0.34 / depth);
+    float check = mod(floor(fUv.x * 2.5) + floor(fUv.y * 2.5), 2.0);
+    float vein = fbm(fUv * 3.8) * 0.12;
+    vec3 marble = mix(vec3(0.026, 0.022, 0.028), vec3(0.095, 0.082, 0.072), check) + vein * 0.16;
+    float refPipe = 0.0;
+    if (abs(p.x) < pipeSpan * 0.5) {
+      float nx = (p.x + pipeSpan * 0.5) / pipeSpan;
+      float bi = floor(nx * 36.0);
+      float cell = fract(nx * 36.0);
+      float sym = abs((bi + 0.5) / 36.0 - 0.5) * 2.0;
+      float amp = fft(clamp(0.03 + pow(1.0 - sym * 0.82, 1.15) * 0.85, 0.02, 0.94));
+      refPipe = smoothstep(0.14, 0.30, cell) * smoothstep(0.86, 0.70, cell) * amp;
     }
+    marble += vec3(1.0, 0.74, 0.34) * refPipe * exp(-depth * 4.2) * 0.58;
+    marble += vec3(0.95, 0.58, 0.28) * exp(-abs(p.x) * 3.2) * exp(-depth * 2.4) * (0.18 + uBass * 0.24);
+    col = marble * exp(-depth * 0.85);
   }
 
-  // 3. Centerpiece Tactical HUD: 32-Band Green-Phosphor Acoustic Spectrum + Wing-Span Mach Oscilloscope
-  if (suv.x > 0.14 && suv.x < 0.86 && suv.y > 0.08 && suv.y < 0.42) {
-    float nx = (suv.x - 0.14) / 0.72;
-    float bi = floor(nx * 32.0);
-    float cell = fract(nx * 32.0);
-    float u = (bi + 0.5) / 32.0;
-    float amp = fft(clamp(0.02 + pow(u, 1.18) * 0.88, 0.02, 0.95));
-    float baseY = 0.11;
-    float barTop = baseY + 0.015 + pow(amp, 0.82) * 0.24;
-    float colM = smoothstep(0.14, 0.28, cell) * smoothstep(0.86, 0.72, cell);
-    float seg = smoothstep(0.18, 0.34, fract((suv.y - baseY) * 48.0));
-    float inBar = smoothstep(baseY - 0.003, baseY + 0.003, suv.y) * smoothstep(barTop + 0.004, barTop - 0.003, suv.y) * colM;
-    vec3 hudCol = mix(vec3(0.08, 0.96, 0.54), vec3(0.25, 0.92, 1.0), u);
-    col += hudCol * inBar * (0.50 + 0.50 * seg) * (0.75 + amp * 1.15);
+  // 5. Flanking Gothic Ribbed Limestone Nave Piers, Clerestory Lancets, Vault Ribs & Candle Sconces (4:3 to 32:9!)
+  for (int i = 0; i < 6; i++) {
+    float fi = float(i);
+    float px = 0.51 + fi * 0.22;
+    float pierW = 0.048 + fi * 0.015;
+    float ax = abs(p.x);
+    // Glowing stained-glass clerestory lancet window recessed between flanking piers
+    if (i < 5) {
+      float lancetX = px + 0.11;
+      float lancetTop = 0.26 - abs(ax - lancetX) * 1.4;
+      if (abs(ax - lancetX) < 0.042 && p.y > 0.06 && p.y < lancetTop) {
+        vec3 glassC = mix(vec3(0.18, 0.48, 0.96), vec3(0.95, 0.32, 0.20), fract(ax * 22.0 + p.y * 12.0));
+        col = mix(col, glassC * (0.45 + uMid * 0.55), 0.72);
+      }
+    }
+    float pier = smoothstep(pierW + 0.006, pierW - 0.004, abs(ax - px));
+    if (pier > 0.001) {
+      float fluting = 0.82 + 0.18 * cos((ax - px) / max(0.01, pierW) * 9.42);
+      float st = fbm(vec2(ax * 24.0, p.y * 12.0));
+      vec3 stone = mix(vec3(0.036, 0.030, 0.026), vec3(0.115, 0.095, 0.076), st) * fluting * (0.62 + 0.38 * min(1.0, fi / 3.0));
+      col = mix(col, stone, pier * 0.95);
+    }
+    // Soaring Gothic stone vault rib arching inward from top of each pier toward nave crown
+    if (p.y > 0.22) {
+      float archRib = abs(p.y - (0.22 + sqrt(max(0.0, px * px - min(px * px, ax * ax))) * 0.42));
+      col += vec3(0.13, 0.10, 0.075) * exp(-archRib * 95.0) * step(ax, px) * 0.52;
+    }
+    // Warm flickering brass candle sconce lighting each flanking nave column
+    vec2 scP = vec2(sign(p.x) * px, 0.02 - mod(fi, 3.0) * 0.025);
+    float flk = 0.85 + 0.15 * sin(uTime * 5.2 + fi * 2.7) + uBass * 0.32;
+    col += vec3(1.0, 0.64, 0.22) * exp(-length(p - scP) * 9.5) * 0.32 * flk;
   }
 
-  // Tactical HUD Targeting Reticle + Live Supersonic Pressure Waveform Ring
-  float rHud = length(uv - vec2(0.0, 0.02));
-  float aHud = atan(uv.y - 0.02, uv.x);
-  float wHud = 0.34 + wave(fract((aHud + 3.14159) / 6.28318)) * (0.032 + uEnergy * 0.024);
-  float hudArc = step(0.35, abs(cos(aHud))) * exp(-abs(rHud - 0.34) * 185.0);
-  col += vec3(0.12, 0.98, 0.56) * (hudArc * 0.65 + exp(-abs(rHud - wHud) * 175.0) * 0.85);
+  // 6. Volumetric Clerestory God-Rays & Drifting Incense Dust Motes
+  float rayL = exp(-abs((p.x + 0.22) - (p.y - 0.20) * 0.42) * 8.5) * smoothstep(floorY, 0.48, p.y);
+  float rayR = exp(-abs((p.x - 0.22) + (p.y - 0.20) * 0.42) * 8.5) * smoothstep(floorY, 0.48, p.y);
+  col += vec3(1.0, 0.80, 0.46) * (rayL + rayR) * (0.08 + uBass * 0.16 + uMid * 0.08);
 
   if (uShowEqLine > 0.5) {
-    float wx = clamp((suv.x - 0.12) / 0.76, 0.01, 0.99);
-    float ly = 0.11 + wave(wx) * (0.042 + uEnergy * 0.028);
-    col += vec3(0.25, 1.0, 0.72) * exp(-abs(suv.y - ly) * 195.0) * smoothstep(0.10, 0.16, suv.x) * smoothstep(0.90, 0.84, suv.x);
+    float wx = clamp((suv.x - 0.16) / 0.68, 0.01, 0.99);
+    float ly = floorY + 0.08 + wave(wx) * (0.04 + uEnergy * 0.03);
+    col += vec3(1.0, 0.90, 0.58) * (exp(-abs(p.y - ly) * 195.0) * 0.95 + exp(-abs(p.y - ly) * 32.0) * 0.18) * smoothstep(0.14, 0.20, suv.x) * smoothstep(0.86, 0.80, suv.x);
   }
 
   gl_FragColor = vec4(acesToneMap(col * 1.06), 1.0);
 }
 `,
 
-  stealthhangar3d: COMMON_HEADER + `
+  skunkmach3d: COMMON_HEADER + `
+float f22Smin(float a, float b, float k) {
+  float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
+  return mix(b, a, h) - k * h * (1.0 - h);
+}
+float sdF22Box(vec3 p, vec3 b) {
+  vec3 q = abs(p) - b;
+  return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0);
+}
+// Local coordinates: +Z = nose (+1.10), -Z = tail (-0.98), X = wingspan (±0.82), Y = up
+vec2 mapF22(vec3 p) {
+  vec3 q = vec3(abs(p.x), p.y, p.z);
+
+  // 1. Chined stealth fuselage + twin F119 engine nacelles
+  float zNorm = clamp((p.z + 0.90) / 2.02, 0.0, 1.0);
+  float noseTaper = pow(smoothstep(1.02, 0.52, zNorm), 0.72);
+  float aftTaper = smoothstep(-1.02, -0.72, p.z);
+  float halfW = (0.02 + 0.185 * noseTaper) * mix(0.75, 1.0, aftTaper);
+  float halfH = (0.014 + 0.078 * noseTaper) * mix(0.68, 1.0, aftTaper);
+  // Sharp radar-deflecting horizontal chine crease along y = 0
+  float chinePinch = abs(p.y) * 0.55;
+  vec2 dFuse2 = vec2(q.x - max(0.008, halfW - chinePinch), abs(p.y + 0.008 * (1.0 - zNorm)) - halfH);
+  float dFuse = max(max(dFuse2.x, dFuse2.y), abs(p.z - 0.08) - 1.02) - 0.012;
+
+  // Twin rear engine tunnels & caret intakes
+  float dEngine = sdF22Box(vec3(q.x - 0.082, p.y + 0.005, p.z + 0.34), vec3(0.055, 0.044, 0.52)) - 0.018;
+  float body = f22Smin(dFuse, dEngine, 0.045);
+
+  // 2. Clipped-diamond supersonic main delta wings (z: -0.56 .. +0.34, x: 0.12 .. 0.80)
+  float wx = max(0.0, q.x - 0.11);
+  float zLead = 0.34 - wx * 0.96;
+  float zTrail = -0.54 + wx * 0.24;
+  float wThick = max(0.005, 0.022 * (1.0 - wx / 0.74));
+  float dWing = max(max(p.z - zLead, zTrail - p.z), max(q.x - 0.80, abs(p.y + 0.004 + wx * 0.018) - wThick));
+  body = f22Smin(body, dWing, 0.024);
+
+  // 3. All-moving horizontal tailerons (z: -0.96 .. -0.58, x: 0.13 .. 0.48)
+  float tx = max(0.0, q.x - 0.12);
+  float tLead = -0.54 - tx * 0.88;
+  float tTrail = -0.94 + tx * 0.22;
+  float dStab = max(max(p.z - tLead, tTrail - p.z), max(q.x - 0.48, abs(p.y + 0.006) - 0.009));
+  body = min(body, dStab);
+
+  // 4. Iconic 28-deg outward-canted twin vertical stabilizers
+  vec3 vp = vec3(q.x - 0.145, p.y - 0.032, p.z + 0.64);
+  vp.xy = rot2(-0.47) * vp.xy; // 27 deg outward cant
+  float vh = clamp(vp.y / 0.28, 0.0, 1.0);
+  float vLead = 0.16 - vh * 0.22;
+  float vTrail = -0.20 + vh * 0.06;
+  float dVtail = max(max(vp.z - vLead, vTrail - vp.z), max(abs(vp.y - 0.14) - 0.14, abs(vp.x) - (0.012 - vh * 0.005)));
+  body = f22Smin(body, dVtail, 0.018);
+
+  // 5. Seamless frameless gold-ITO teardrop bubble canopy (matId = 1.0)
+  vec3 cp = vec3(q.x * 1.38, (p.y - 0.052) * 1.45, (p.z - 0.36) * 0.48);
+  float dCanopy = length(cp) - 0.135;
+  dCanopy = max(dCanopy, -(p.y - 0.025));
+
+  // 6. Rectangular 2D thrust-vectoring titanium nozzles (matId = 2.0)
+  float dNoz = sdF22Box(vec3(q.x - 0.082, p.y + 0.005, p.z + 0.90), vec3(0.044, 0.028, 0.07)) - 0.005;
+
+  vec2 res = vec2(body, 0.0);
+  if (dCanopy < res.x) res = vec2(dCanopy, 1.0);
+  if (dNoz < res.x) res = vec2(dNoz, 2.0);
+  return res;
+}
+vec3 calcF22Normal(vec3 p) {
+  vec2 e = vec2(0.004, 0.0);
+  return normalize(vec3(
+    mapF22(p + e.xyy).x - mapF22(p - e.xyy).x,
+    mapF22(p + e.yxy).x - mapF22(p - e.yxy).x,
+    mapF22(p + e.yyx).x - mapF22(p - e.yyx).x
+  ));
+}
+
 void main() {
   vec2 suv = gl_FragCoord.xy / uRes;
-  vec2 pan = vec2(uCam.x * 0.018 + sin(uTime * 0.11) * 0.004, uCam.y * 0.011);
-  vec2 puv = plateCoverUv(suv, pan, 1.04);
+  vec2 uv = fitUv(0.84);
+  float bank = -0.34 + uCam.x * 0.42 + sin(uTime * 0.42) * 0.11;
+  float pitch = 0.24 + uCam.y * 0.22 + cos(uTime * 0.31) * 0.03;
 
-  vec3 bg = uHasPlate > 0.5 ? samplePlateSharp(puv, 0.28) : vec3(0.014, 0.020, 0.028);
-  vec3 col = bg * 0.82;
+  // Dynamic 3D chase camera behind & slightly above the banking F-22A Raptor
+  float yaw = 0.22 + uCam.x * 0.48 + sin(uTime * 0.24) * 0.08;
+  vec3 ro = vec3(sin(yaw) * 2.15, 0.62 + pitch * 0.95, -2.05 * cos(yaw * 0.6));
+  vec3 ta = vec3(0.0, 0.02, 0.08);
+  vec3 ww = normalize(ta - ro);
+  vec3 upVec = normalize(vec3(sin(bank), cos(bank), 0.0));
+  vec3 uu = normalize(cross(ww, upVec));
+  vec3 vv = cross(uu, ww);
+  vec3 rd = normalize(uv.x * uu + uv.y * vv + 1.56 * ww);
 
-  // 1. Centerpiece 32-Band PIV Laser-Sheet Wind-Tunnel Spectrum Array + Wet Epoxy Floor Reflections
-  if (suv.x > 0.12 && suv.x < 0.88 && suv.y > 0.06 && suv.y < 0.82) {
-    float nx = (suv.x - 0.12) / 0.76;
-    float bi = floor(nx * 32.0);
-    float cell = fract(nx * 32.0);
-    float u = (bi + 0.5) / 32.0;
-    float fBin = clamp(0.02 + pow(u, 1.18) * 0.88, 0.02, 0.95);
-    float amp = fft(fBin);
-    float peak = max(amp, max(fft(clamp(fBin - 0.015, 0.01, 0.96)), fft(clamp(fBin + 0.015, 0.01, 0.96))) * 0.95);
+  // 1. 65,000 ft Stratosphere, Curved Earth Atmospheric Limb & Supersonic Cloud Sea
+  vec3 sunDir = normalize(vec3(0.58, 0.64, 0.50));
+  float skyY = clamp(rd.y * 1.4 + 0.25, 0.0, 1.0);
+  vec3 col = mix(vec3(0.08, 0.30, 0.68), vec3(0.005, 0.010, 0.035), pow(skyY, 0.68));
+  col += starField(rd.xy * 1.8) * smoothstep(0.35, 0.92, skyY) * 0.75;
+  float limb = exp(-abs(rd.y + 0.12 + rd.x * rd.x * 0.08) * 24.0);
+  col += vec3(0.36, 0.76, 1.0) * limb * 0.88;
+  col += vec3(1.0, 0.92, 0.76) * pow(max(dot(rd, sunDir), 0.0), 36.0) * 0.42;
 
-    float baseY = 0.26;
-    float barH = 0.025 + pow(amp, 0.82) * 0.42;
-    float barTop = baseY + barH;
-    float capY = baseY + 0.025 + pow(peak, 0.82) * 0.42 + 0.016;
-    float colM = smoothstep(0.14, 0.28, cell) * smoothstep(0.86, 0.72, cell);
-    float seg = smoothstep(0.16, 0.30, fract((suv.y - baseY) * 46.0));
-    float inBar = smoothstep(baseY - 0.003, baseY + 0.004, suv.y) * smoothstep(barTop + 0.005, barTop - 0.003, suv.y) * colM;
-    vec3 barCol = mix(vec3(0.06, 0.98, 0.80), vec3(0.22, 0.68, 1.0), u);
+  if (rd.y < -0.10) {
+    float tCloud = (-0.85 - ro.y) / min(-0.02, rd.y);
+    vec3 cp = ro + rd * min(tCloud, 45.0);
+    vec2 clUv = cp.xz * 0.16 + vec2(0.0, -uFlow * 2.4);
+    float cl = fbm(clUv) * 0.7 + fbm(clUv * 2.6) * 0.3;
+    vec3 cloudLit = mix(vec3(0.04, 0.10, 0.24), vec3(0.76, 0.88, 1.0), smoothstep(0.34, 0.78, cl));
+    col = mix(col, cloudLit, smoothstep(-0.10, -0.24, rd.y) * exp(-tCloud * 0.022));
+  }
 
-    col += barCol * inBar * (0.48 + 0.52 * seg) * (0.78 + amp * 1.25);
-    col += vec3(0.86, 1.0, 0.98) * smoothstep(0.006, 0.0015, abs(suv.y - capY)) * colM * (0.95 + amp * 0.75);
-    if (suv.y < baseY) {
-      float dy = baseY - suv.y;
-      float refM = smoothstep(barH * 0.88, 0.0, dy) * colM;
-      col += barCol * refM * exp(-dy * 9.5) * (0.38 + amp * 0.70);
+  // 2. Raymarch True 3D F-22A Raptor SDF
+  float t = 0.35;
+  bool hit = false;
+  float matId = 0.0;
+  for (int i = 0; i < 54; i++) {
+    vec3 hp = ro + rd * t;
+    vec2 d = mapF22(hp);
+    if (d.x < 0.0032) { hit = true; matId = d.y; break; }
+    if (t > 5.5) break;
+    t += max(0.010, d.x * 0.82);
+  }
+
+  if (hit) {
+    vec3 hp = ro + rd * t;
+    vec3 n = calcF22Normal(hp);
+    float ndl = max(dot(n, sunDir), 0.0);
+    float ndv = max(dot(n, -rd), 0.0);
+    float fres = pow(1.0 - ndv, 3.6);
+    vec3 hVec = normalize(sunDir - rd);
+    float spec = pow(max(dot(n, hVec), 0.0), 48.0);
+
+    if (matId > 1.5) {
+      // Dark ceramic/titanium thrust-vectoring nozzle paddles + inner core glow
+      vec3 nozCol = vec3(0.05, 0.055, 0.07) * (0.4 + ndl * 0.9) + vec3(0.5, 0.6, 0.75) * spec * 0.6;
+      float bore = smoothstep(0.036, 0.012, length(vec2(abs(hp.x) - 0.082, hp.y + 0.005))) * step(hp.z, -0.94);
+      nozCol += vec3(1.0, 0.58, 0.16) * bore * (1.2 + uBass * 1.4);
+      col = nozCol;
+    } else if (matId > 0.5) {
+      // Gold-ITO radar-shielded polycarbonate bubble canopy with sky reflection & HUD glow
+      vec3 refl = reflect(rd, n);
+      vec3 env = mix(vec3(0.06, 0.24, 0.58), vec3(0.85, 0.94, 1.0), clamp(refl.y * 0.5 + 0.5, 0.0, 1.0));
+      vec3 goldTint = mix(vec3(0.16, 0.13, 0.06), vec3(0.88, 0.66, 0.24), fres * 0.85 + 0.25);
+      // Subtle pilot helmet silhouette & green HUD combiner glint inside canopy
+      float hudIn = exp(-length(hp - vec3(0.0, 0.075, 0.48)) * 22.0);
+      col = mix(goldTint, env * vec3(1.0, 0.86, 0.55), 0.45 + fres * 0.45) + vec3(1.0, 0.97, 0.86) * pow(max(dot(n, hVec), 0.0), 110.0) * 1.8;
+      col += vec3(0.12, 1.0, 0.56) * hudIn * (0.45 + uHigh * 0.65);
+    } else {
+      // Two-tone Raptor metallic-graphite RAM stealth tactical camouflage + sawtooth panel lines
+      float camo = smoothstep(0.38, 0.62, fbm(hp.xz * 3.6 + vec2(1.7, -0.9)));
+      vec3 ramBase = mix(vec3(0.13, 0.155, 0.195), vec3(0.24, 0.28, 0.34), camo);
+      // Leading-edge & sawtooth RAM tape lighter titanium trim
+      float leadTrim = smoothstep(0.055, 0.015, abs(hp.z - (0.34 - max(0.0, abs(hp.x) - 0.11) * 0.96))) * step(0.12, abs(hp.x));
+      ramBase = mix(ramBase, vec3(0.34, 0.38, 0.45), leadTrim * 0.65);
+      float panelGrid = 1.0 - 0.18 * exp(-abs(fract(hp.z * 7.0 + abs(hp.x) * 3.0) - 0.5) * 48.0);
+      // Metallic RAM sheen (anisotropic metallic luster characteristic of F-22 coatings)
+      float skyFill = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
+      float bellyBounce = clamp(-n.y * 0.5 + 0.5, 0.0, 1.0);
+      vec3 lit = ramBase * panelGrid * (vec3(0.10, 0.16, 0.28) * skyFill + vec3(0.95, 0.94, 0.90) * ndl * 1.05 + vec3(0.08, 0.14, 0.24) * bellyBounce * 0.45);
+      // Warm afterburner light spill onto inner vertical tails & aft tailerons
+      float aftGlow = exp(-length(hp - vec3(sign(hp.x) * 0.082, 0.0, -0.98)) * 3.6);
+      lit += vec3(1.0, 0.52, 0.16) * aftGlow * (0.28 + uBass * 0.55);
+      // Electroluminescent green formation slime-light strips on wingtips & forward fuselage
+      float slime = smoothstep(0.014, 0.004, abs(hp.y - 0.015)) * smoothstep(0.68, 0.58, hp.z) * smoothstep(0.46, 0.54, hp.z) * step(0.09, abs(hp.x));
+      lit += vec3(0.24, 1.0, 0.58) * slime * 0.75;
+      lit += vec3(0.72, 0.86, 1.0) * (spec * 0.85 + fres * 0.34);
+      col = lit;
     }
   }
 
-  // 2. 16 Live Laminar PIV Wind-Tunnel Streamlines Arching Through Test Section
-  float cx = puv.x - 0.50;
-  for (int l = 0; l < 16; l++) {
-    float fl = float(l);
-    float u = fl / 15.0;
-    float fv = fft(clamp(u, 0.03, 0.95));
-    float yBase = 0.34 + u * 0.36;
-    float arch = exp(-cx * cx * 20.0) * (0.04 + fv * 0.13) * (0.4 + 0.6 * sin(u * 3.14159));
-    float wake = smoothstep(0.06, 0.42, cx) * sin(cx * 22.0 - uFlow * 5.0 + fl * 0.85) * (0.006 + fv * 0.020);
-    float line = exp(-abs(puv.y - (yBase + arch + wake)) * 220.0) * smoothstep(0.04, 0.16, puv.x) * smoothstep(0.96, 0.84, puv.x);
-    col += mix(vec3(0.10, 0.96, 0.82), vec3(0.24, 0.66, 1.0), u) * line * (0.22 + fv * 0.95);
+  // 3. Volumetric 3D Twin F119 Afterburner Mach Shock-Diamond Plumes & Wingtip Condensation Vortices (depth-tested against t!)
+  float maxRayT = hit ? t : 6.0;
+  for (int side = -1; side <= 1; side += 2) {
+    float fs = float(side);
+    // Analytic closest-approach distance from ray to 3D exhaust plume axis (x = ±0.082, y = -0.005, z < -0.97)
+    vec3 p0 = vec3(fs * 0.082, -0.005, -0.97);
+    vec3 oa = ro - p0;
+    // Plume axis is -Z: d = vec3(0, 0, -1)
+    float rdz = -rd.z;
+    float oaz = -oa.z;
+    float denom = max(0.0001, 1.0 - rdz * rdz);
+    float sRay = clamp((rdz * oaz - dot(oa, rd)) / denom, 0.0, maxRayT);
+    vec3 cp = ro + rd * sRay;
+    float along = -0.97 - cp.z;
+    if (along > -0.02 && along < 1.35 && sRay < maxRayT) {
+      float al = max(0.0, along);
+      float fJet = fft(clamp(al * 0.85, 0.02, 0.94));
+      float pLen = 0.45 + uBass * 0.48 + fJet * 0.32;
+      float rad = 0.036 * (1.0 - al / (pLen * 1.65)) + 0.006;
+      float rPerp = length(cp.xy - p0.xy);
+      float plumeEnv = exp(-pow(rPerp / max(0.005, rad), 1.8)) * exp(-al / pLen) * smoothstep(-0.02, 0.02, along);
+      float diamonds = pow(0.5 + 0.5 * cos(al * 36.0 - uFlow * 18.0), 5.0) * exp(-pow(rPerp / max(0.004, rad * 0.65), 2.0));
+      vec3 flame = mix(vec3(0.24, 0.72, 1.0), vec3(1.0, 0.64, 0.18), smoothstep(0.0, 0.25, al));
+      col += flame * plumeEnv * (1.15 + uEnergy * 1.25 + fJet * 0.85);
+      col += vec3(1.0, 0.96, 0.86) * diamonds * exp(-al / (pLen * 0.9)) * (0.75 + uBass * 1.15);
+    }
+
+    // 3D Wingtip high-G vapor condensation vortex trails streaming aft from (x = ±0.79, y = -0.016, z < -0.42)
+    vec3 v0 = vec3(fs * 0.79, -0.016, -0.42);
+    vec3 voa = ro - v0;
+    float vsRay = clamp((rdz * (-voa.z) - dot(voa, rd)) / denom, 0.0, maxRayT);
+    vec3 vp = ro + rd * vsRay;
+    float vAlong = -0.42 - vp.z;
+    if (vAlong > 0.0 && vAlong < 2.2 && vsRay < maxRayT) {
+      vec2 spiral = vec2(cos(vAlong * 14.0 - uFlow * 8.0), sin(vAlong * 14.0 - uFlow * 8.0)) * (0.006 + vAlong * 0.008);
+      float vDist = length(vp.xy - v0.xy - spiral);
+      float vap = exp(-vDist * (95.0 - min(60.0, vAlong * 22.0))) * exp(-vAlong * 0.85);
+      col += vec3(0.84, 0.93, 1.0) * vap * (0.32 + uHigh * 0.55 + uEnergy * 0.35);
+    }
   }
 
+  // 4. Crisp Low-Profile Tactical Flight-Test Telemetry HUD along lower viewport
+  if (suv.x > 0.14 && suv.x < 0.86 && suv.y > 0.05 && suv.y < 0.21) {
+    float nx = (suv.x - 0.14) / 0.72;
+    float bi = floor(nx * 32.0);
+    float cell = fract(nx * 32.0);
+    float u = (bi + 0.5) / 32.0;
+    float amp = fft(clamp(0.02 + pow(u, 1.18) * 0.88, 0.02, 0.95));
+    float baseY = 0.065;
+    float barTop = baseY + 0.008 + pow(amp, 0.84) * 0.125;
+    float colM = smoothstep(0.16, 0.30, cell) * smoothstep(0.84, 0.70, cell);
+    float seg = 0.55 + 0.45 * smoothstep(0.18, 0.34, fract((suv.y - baseY) * 64.0));
+    float inBar = smoothstep(baseY - 0.002, baseY + 0.002, suv.y) * smoothstep(barTop + 0.003, barTop - 0.002, suv.y) * colM;
+    vec3 hudCol = mix(vec3(0.10, 0.96, 0.58), vec3(0.32, 0.92, 1.0), u);
+    col += hudCol * inBar * seg * (0.62 + amp * 0.95);
+  }
   if (uShowEqLine > 0.5) {
-    float wx = clamp((suv.x - 0.10) / 0.80, 0.01, 0.99);
-    float ly = 0.26 + wave(wx) * (0.048 + uEnergy * 0.036);
-    col += vec3(0.45, 0.98, 1.0) * exp(-abs(suv.y - ly) * 195.0) * smoothstep(0.08, 0.14, suv.x) * smoothstep(0.92, 0.86, suv.x);
+    float wx = clamp((suv.x - 0.12) / 0.76, 0.01, 0.99);
+    float ly = 0.065 + wave(wx) * (0.030 + uEnergy * 0.024);
+    col += vec3(0.28, 1.0, 0.74) * exp(-abs(suv.y - ly) * 210.0) * smoothstep(0.10, 0.16, suv.x) * smoothstep(0.90, 0.84, suv.x) * 0.85;
   }
 
-  gl_FragColor = vec4(acesToneMap(col * 1.05), 1.0);
+  gl_FragColor = vec4(acesToneMap(col * 1.06), 1.0);
+}
+`,
+
+  // 41. AREA 51 STEALTH HANGAR & LASER WIND TUNNEL 3D — True 3D Faceted Stealth Airframe, Sting Mount, Wet Epoxy & PIV Lasers
+  stealthhangar3d: COMMON_HEADER + `
+// True 3D Faceted Low-Observable Stealth Demonstrator Airframe + Wind-Tunnel Sting Mount
+// Local coords: -Z = sharp faceted nose (-0.96) pointing into airflow, +Z = serrated trailing edge (+0.88), X = wingspan (±0.94)
+vec2 mapStealthBay(vec3 p) {
+  vec3 q = vec3(abs(p.x), p.y, p.z);
+
+  // 1. Planar diamond-faceted Have-Blue / F-117 low-observable flying-delta hull
+  // Upper faceted pyramid planes + flat bottom radar-deflecting belly
+  float leadPlane = (-0.95 - p.z) * 0.78 + q.x * 0.84; // 65-deg sharp swept leading edge
+  float trailPlane = (p.z - 0.78) - q.x * 0.32;        // serrated forward-angled trailing W-edge
+  float belly = -(p.y + 0.028);
+  // 3 distinct planar upper stealth facets meeting along sharp dorsal & wing chines
+  float dorsalRoof = (p.y - 0.165) + abs(p.z + 0.14) * 0.13 + q.x * 0.24;
+  float cheekFacet = (p.y - 0.185) + q.x * 0.42 + max(0.0, -p.z - 0.08) * 0.16;
+  float wingFacet = (p.y - 0.068) + q.x * 0.095 + abs(p.z - 0.12) * 0.055;
+  float hull = max(max(leadPlane, trailPlane), max(belly, min(max(dorsalRoof, cheekFacet), max(wingFacet, q.x - 0.22))));
+  // Full outer wing panel extending out to x = ±0.92
+  float outerWing = max(max(leadPlane, trailPlane), max(belly, max(p.y - (0.062 - q.x * 0.058), q.x - 0.92)));
+  float stealth = min(hull, outerWing);
+
+  // 2. Twin faceted V-tail stabilizers canted outward at aft deck
+  vec3 vt = vec3(q.x - 0.15, p.y - 0.03, p.z - 0.56);
+  vt.xy = rot2(-0.56) * vt.xy;
+  float vH = clamp(vt.y / 0.26, 0.0, 1.0);
+  float dVtail = max(max(abs(vt.y - 0.13) - 0.13, abs(vt.x) - (0.011 - vH * 0.005)), max(-vt.z - (0.14 - vH * 0.16), vt.z - (0.16 - vH * 0.05)));
+  stealth = min(stealth, dVtail);
+
+  // 3. Faceted gold-coated cockpit glass panes (matId = 1.0)
+  float inCockpit = max(stealth - 0.002, max(abs(p.z + 0.26) - 0.18, max(q.x - 0.13, 0.075 - p.y)));
+
+  // 4. Aerodynamic articulated wind-tunnel force-balance sting strut & floor pedestal (matId = 2.0)
+  vec3 sp = p - vec3(0.0, -0.22, 0.24);
+  sp.yz = rot2(0.28) * sp.yz;
+  float sting = max(length(sp.xy * vec2(1.6, 1.0)) - 0.034, abs(sp.y) - 0.24);
+  float basePod = max(length(p.xz - vec2(0.0, 0.31)) - 0.18, abs(p.y + 0.38) - 0.03);
+  float mount = min(sting, basePod);
+
+  vec2 res = vec2(stealth, 0.0);
+  if (inCockpit < res.x + 0.003 && p.y > 0.075 && abs(p.z + 0.26) < 0.18 && q.x < 0.13) res = vec2(stealth, 1.0);
+  if (mount < res.x) res = vec2(mount, 2.0);
+  return res;
+}
+vec3 calcStealthNorm(vec3 p) {
+  vec2 e = vec2(0.003, 0.0);
+  return normalize(vec3(
+    mapStealthBay(p + e.xyy).x - mapStealthBay(p - e.xyy).x,
+    mapStealthBay(p + e.yxy).x - mapStealthBay(p - e.yxy).x,
+    mapStealthBay(p + e.yyx).x - mapStealthBay(p - e.yyx).x
+  ));
+}
+
+void main() {
+  vec2 suv = gl_FragCoord.xy / uRes;
+  vec2 uv = fitUv(0.84);
+  // Dramatic 3/4 wind-tunnel test-section camera orbiting the sting-mounted 3D stealth airframe
+  float yaw = -0.62 + uCam.x * 0.58 + sin(uTime * 0.16) * 0.10;
+  float pitch = 0.22 + uCam.y * 0.18;
+  vec3 ro = vec3(sin(yaw) * 2.35, 0.36 + pitch * 0.85, cos(yaw) * 2.35);
+  vec3 ta = vec3(0.0, -0.02, -0.04);
+  vec3 ww = normalize(ta - ro);
+  vec3 uu = normalize(cross(ww, vec3(0.0, 1.0, 0.0)));
+  vec3 vv = cross(uu, ww);
+  vec3 rd = normalize(uv.x * uu + uv.y * vv + 1.54 * ww);
+
+  // 1. Ribbed Steel Wind-Tunnel Test Bay & Upstream Honeycomb Intake Turbine
+  vec3 col = mix(vec3(0.014, 0.024, 0.036), vec3(0.005, 0.008, 0.014), clamp(rd.y * 1.4 + 0.35, 0.0, 1.0));
+  // Upstream wind-tunnel turbine disc at z = -4.2
+  if (rd.z < -0.05) {
+    float tTun = (-4.2 - ro.z) / rd.z;
+    if (tTun > 0.0 && tTun < 18.0) {
+      vec3 tp = ro + rd * tTun;
+      float rT = length(tp.xy - vec2(0.0, 0.25));
+      float blades = 0.5 + 0.5 * sin(atan(tp.y - 0.25, tp.x) * 16.0 - uFlow * 3.6);
+      float shroud = smoothstep(1.95, 1.75, rT);
+      float ring = exp(-abs(rT - 1.78) * 18.0) + exp(-abs(rT - 0.42) * 22.0);
+      col += vec3(0.06, 0.32, 0.42) * shroud * (0.38 + 0.32 * blades + uBass * 0.35) * exp(-tTun * 0.14);
+      col += vec3(0.22, 0.72, 0.88) * ring * 0.38 * exp(-tTun * 0.14);
+    }
+  }
+  // Cylindrical hangar ribs & linear overhead cleanroom LED fixtures along tunnel ceiling
+  float cylR = 2.45;
+  float aCyl = dot(rd.xy, rd.xy);
+  if (aCyl > 0.001) {
+    vec2 ro2 = ro.xy - vec2(0.0, 0.22);
+    float bCyl = dot(ro2, rd.xy);
+    float cCyl = dot(ro2, ro2) - cylR * cylR;
+    float disc = bCyl * bCyl - aCyl * cCyl;
+    if (disc > 0.0) {
+      float tWall = (-bCyl + sqrt(disc)) / aCyl;
+      if (tWall > 0.0 && tWall < 16.0) {
+        vec3 wp = ro + rd * tWall;
+        if (wp.y > -0.38) {
+          float rib = exp(-abs(fract(wp.z * 0.72) - 0.5) * 34.0);
+          float led = exp(-abs(wp.x) * 3.6) * smoothstep(1.6, 2.3, wp.y) * smoothstep(0.08, 0.22, fract(wp.z * 0.72));
+          float sideLed = exp(-abs(abs(wp.x) - 1.85) * 5.0) * smoothstep(0.4, 1.4, wp.y) * smoothstep(0.12, 0.25, fract(wp.z * 0.72));
+          float fade = exp(-tWall * 0.16);
+          col += vec3(0.08, 0.13, 0.18) * rib * 0.65 * fade;
+          col += vec3(0.74, 0.96, 1.0) * (led * 0.95 + sideLed * 0.45) * (0.75 + uMid * 0.35) * fade;
+        }
+      }
+    }
+  }
+
+  // 2. Wet Mirror-Epoxy Wind-Tunnel Floor (y = -0.40) with True 3D Airframe AO Shadow & PIV Laser Bounce
+  float floorY = -0.40;
+  float tFloor = rd.y < -0.002 ? (floorY - ro.y) / rd.y : 1e5;
+  if (tFloor > 0.0 && tFloor < 16.0) {
+    vec3 fp = ro + rd * tFloor;
+    float tile = exp(-abs(fract(fp.x * 0.85) - 0.5) * 55.0) + exp(-abs(fract(fp.z * 0.85) - 0.5) * 55.0);
+    float puddle = fbm(fp.xz * 2.2);
+    vec3 fCol = vec3(0.010, 0.015, 0.022) * (0.75 + 0.35 * puddle) + vec3(0.03, 0.055, 0.075) * tile * 0.24;
+    // Soft shadow directly under the 3D diamond wing planform
+    float airShadow = smoothstep(0.06, 0.38, mapStealthBay(vec3(fp.x, 0.01, fp.z)).x);
+    fCol *= 0.32 + 0.68 * airShadow;
+    // Reflection of overhead cleanroom LED strip & green/cyan PIV laser sheets
+    fCol += vec3(0.45, 0.82, 0.96) * exp(-abs(fp.x) * 2.1) * (0.16 + 0.18 * puddle) * exp(-tFloor * 0.14);
+    float laserPool = exp(-abs(fp.x) * 2.8) * exp(-fp.z * fp.z * 0.45);
+    fCol += vec3(0.06, 0.96, 0.78) * laserPool * (0.28 + uBass * 0.48) * (0.5 + 0.5 * airShadow);
+    // Yellow/amber test-cell perimeter hazard line
+    fCol += vec3(0.96, 0.64, 0.12) * exp(-abs(abs(fp.x) - 1.35) * 44.0) * exp(-tFloor * 0.15) * 0.52;
+    col = mix(col, fCol, exp(-tFloor * 0.08));
+  }
+
+  // 3. Raymarch True 3D Faceted Stealth Airframe & Force-Balance Sting
+  float t = 0.25;
+  bool hit = false;
+  float matId = 0.0;
+  for (int i = 0; i < 54; i++) {
+    vec3 hp = ro + rd * t;
+    vec2 d = mapStealthBay(hp);
+    if (d.x < 0.0028) { hit = true; matId = d.y; break; }
+    if (t > 6.5 || t > tFloor) break;
+    t += max(0.010, d.x * 0.80);
+  }
+
+  if (hit) {
+    vec3 hp = ro + rd * t;
+    vec3 n = calcStealthNorm(hp);
+    vec3 keyL = normalize(vec3(-0.35, 0.88, -0.32));
+    vec3 rimL = normalize(vec3(0.75, 0.35, -0.55));
+    float ndl = max(dot(n, keyL), 0.0);
+    float ndr = max(dot(n, rimL), 0.0);
+    float ndv = max(dot(n, -rd), 0.0);
+    float fres = pow(1.0 - ndv, 3.5);
+    float spec = pow(max(dot(reflect(-keyL, n), -rd), 0.0), 42.0);
+
+    if (matId > 1.5) {
+      // Machined stainless/anodized wind-tunnel sting mount
+      col = vec3(0.08, 0.10, 0.13) * (0.35 + ndl * 0.9) + vec3(0.65, 0.82, 0.95) * spec * 0.8;
+    } else if (matId > 0.5) {
+      // Gold-indium-coated faceted radar-reflective cockpit glass + sawtooth frame
+      float sawFrame = smoothstep(0.012, 0.004, abs(hp.x)) + smoothstep(0.014, 0.005, abs(hp.z + 0.26));
+      vec3 glass = mix(vec3(0.14, 0.11, 0.04), vec3(0.92, 0.68, 0.22), fres * 0.8 + 0.25) + vec3(0.85, 0.96, 1.0) * pow(max(dot(reflect(-keyL, n), -rd), 0.0), 96.0) * 1.6;
+      col = mix(glass, vec3(0.04, 0.05, 0.065), clamp(sawFrame, 0.0, 1.0));
+    } else {
+      // Matte charcoal Iron-Ball RAM coating with crisp planar facet contrast & PIV laser intersection lines!
+      float ramTex = 0.90 + 0.10 * fbm(hp.xz * 18.0);
+      vec3 ram = vec3(0.032, 0.038, 0.048) * ramTex;
+      vec3 shade = ram * (0.35 + ndl * 1.45 + ndr * 0.55) + vec3(0.42, 0.66, 0.84) * (spec * 0.45 + fres * 0.22);
+      // 3 crisp PIV laser cross-section sheets projected directly across the 3D faceted hull at x = 0, ±0.36, ±0.68!
+      float sheet0 = exp(-abs(hp.x) * 95.0);
+      float sheet1 = exp(-abs(abs(hp.x) - 0.36) * 95.0);
+      float sheet2 = exp(-abs(abs(hp.x) - 0.68) * 95.0);
+      float f0 = fft(0.14), f1 = fft(0.44), f2 = fft(0.76);
+      shade += vec3(0.08, 1.0, 0.78) * sheet0 * (0.85 + f0 * 1.35);
+      shade += vec3(0.16, 0.86, 1.0) * sheet1 * (0.75 + f1 * 1.25);
+      shade += vec3(0.36, 0.64, 1.0) * sheet2 * (0.65 + f2 * 1.15);
+      col = shade;
+    }
+  }
+
+  // 4. True 3D Volumetric PIV Laser-Sheet Streamlines Slicing Plane x = 0 & Wrapping Over the 3D Airframe!
+  float maxT = min(hit ? t : 1e5, tFloor);
+  if (abs(rd.x) > 0.004) {
+    for (int s = -1; s <= 1; s++) {
+      float xPlane = float(s) * 0.36;
+      float tPlane = (xPlane - ro.x) / rd.x;
+      if (tPlane > 0.15 && tPlane < maxT && tPlane < 6.0) {
+        vec3 lp = ro + rd * tPlane;
+        if (lp.y > floorY && lp.y < 0.72 && abs(lp.z) < 1.55) {
+          // Streamlines deflect upward smoothly around the actual 3D airframe surface height at xPlane!
+          float chord = exp(-pow((lp.z + 0.08) * 1.45, 2.0)) * (1.0 - abs(float(s)) * 0.28);
+          float fBand = fft(clamp(0.15 + float(s + 1) * 0.28 + (lp.y + 0.2) * 0.4, 0.03, 0.94));
+          float deflect = chord * (0.14 + fBand * 0.09) * exp(-max(0.0, lp.y - 0.04) * 3.8);
+          float wake = smoothstep(0.35, 1.35, lp.z) * sin(lp.z * 16.0 - uFlow * 9.0 + float(s) * 1.7) * (0.012 + fBand * 0.032) * exp(-abs(lp.y - 0.08) * 4.5);
+          float streamY = (lp.y - deflect - wake) * 18.0;
+          float streamLine = pow(0.5 + 0.5 * cos(streamY * 6.28318), 10.0) * smoothstep(0.02, 0.08, lp.y - deflect + 0.16);
+          float zEnv = smoothstep(1.55, 0.95, abs(lp.z)) * smoothstep(0.72, 0.42, lp.y);
+          vec3 sCol = s == 0 ? vec3(0.08, 1.0, 0.80) : vec3(0.18, 0.78, 1.0);
+          // Particle seed glints racing down the laser streamlines
+          float seeds = smoothstep(0.72, 0.98, sin(lp.z * 28.0 - uFlow * 16.0 + floor(streamY) * 2.7));
+          col += sCol * streamLine * zEnv * (0.24 + fBand * 0.75 + seeds * 0.45) * (s == 0 ? 1.0 : 0.62);
+        }
+      }
+    }
+  }
+
+  // Floor telemetry waveform trace
+  if (uShowEqLine > 0.5) {
+    float wx = clamp((suv.x - 0.12) / 0.76, 0.01, 0.99);
+    float ly = 0.09 + wave(wx) * (0.032 + uEnergy * 0.025);
+    col += vec3(0.24, 0.98, 0.86) * exp(-abs(suv.y - ly) * 205.0) * smoothstep(0.10, 0.16, suv.x) * smoothstep(0.90, 0.84, suv.x) * 0.85;
+  }
+
+  gl_FragColor = vec4(acesToneMap(col * 1.06), 1.0);
 }
 `,
 
   tokyorain3d: COMMON_HEADER + `
 void main() {
+  vec2 suv = gl_FragCoord.xy / uRes;
   vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
   float yaw = uCam.x * 0.28 + sin(uTime * 0.24) * 0.08;
-  vec3 ro = vec3(yaw * 0.35, 0.56, uFlow * 2.45);
-  vec3 rd = normalize(vec3(uv.x + yaw * 0.16, uv.y - uCam.y * 0.14 + 0.02, 1.18));
+  vec3 ro = vec3(yaw * 0.35, 0.54, uFlow * 2.35);
+  vec3 rd = normalize(vec3(uv.x + yaw * 0.16, uv.y - uCam.y * 0.14 + 0.03, 1.18));
 
-  vec3 col = mix(vec3(0.035, 0.020, 0.068), vec3(0.006, 0.008, 0.022), clamp(rd.y * 2.2, 0.0, 1.0));
+  // Rain-mist Kabukicho / Shinjuku night sky glowing with scattered city neon
+  float skyY = clamp(rd.y * 2.2, 0.0, 1.0);
+  vec3 skyCol = mix(vec3(0.085, 0.035, 0.125), vec3(0.008, 0.012, 0.030), skyY);
+  skyCol += vec3(0.14, 0.58, 0.78) * exp(-length(vec2(rd.x, max(0.0, rd.y))) * 3.4) * (0.28 + uMid * 0.25);
+  vec3 col = skyCol;
 
-  if (rd.y < -0.004) {
+  // Wet Puddle-Rippled Tokyo Asphalt, Crosswalk Stripes, Traffic Ribbons & Raindrop Splash Rings
+  if (rd.y < -0.003) {
     float tR = -ro.y / rd.y;
     if (tR > 0.0 && tR < 52.0) {
       vec3 hp = ro + rd * tR;
-      float bend = sin(hp.z * 0.08) * 1.1;
+      float bend = sin(hp.z * 0.08) * 1.05;
       float rx = hp.x - bend;
-      float fog = exp(-tR * 0.062) * smoothstep(0.004, 0.035, -rd.y);
-      float wet = smoothstep(0.25, 0.78, fbm(vec2(rx * 2.4, hp.z * 0.7)));
-      vec3 road = vec3(0.012, 0.016, 0.028) + vec3(0.018, 0.032, 0.055) * wet;
-      float lane = smoothstep(0.40, 0.52, fract(hp.z * 0.55)) * exp(-abs(rx) * 42.0);
-      road += vec3(0.95, 0.98, 1.0) * lane * 0.85;
-      float reflL = exp(-abs(rx + 0.65) * 3.2) * (0.4 + wet * 0.9);
-      float reflR = exp(-abs(rx - 0.65) * 3.2) * (0.4 + wet * 0.9);
-      road += vec3(0.14, 0.88, 1.0) * reflL * (0.6 + uMid * 0.7);
-      road += vec3(1.0, 0.18, 0.56) * reflR * (0.6 + uBass * 0.7);
-      col = mix(col, road, fog);
+      float fog = exp(-tR * 0.058) * smoothstep(0.003, 0.032, -rd.y);
+      float wet = smoothstep(0.22, 0.76, fbm(vec2(rx * 2.4, hp.z * 0.75)));
+      // Expanding raindrop ripple rings in street puddles
+      vec2 pCell = floor(hp.xz * 3.2);
+      vec2 pFrac = fract(hp.xz * 3.2) - 0.5;
+      float pPh = fract(uTime * 1.6 + hash(pCell) * 6.3);
+      float splash = exp(-abs(length(pFrac) - pPh * 0.42) * 55.0) * (1.0 - pPh) * wet;
+
+      vec3 road = vec3(0.010, 0.014, 0.025) + vec3(0.020, 0.035, 0.058) * wet;
+      // Shibuya-style white zebra crosswalk blocks periodically + center dashed line
+      float isCross = step(0.86, fract(hp.z * 0.085));
+      float zebra = isCross * step(0.35, fract(rx * 2.4)) * step(abs(rx), 0.95);
+      float lane = (1.0 - isCross) * smoothstep(0.42, 0.52, fract(hp.z * 0.55)) * exp(-abs(rx) * 44.0);
+      road += vec3(0.88, 0.93, 1.0) * (lane * 0.85 + zebra * 0.55);
+      // Sidewalk curbs
+      road += vec3(0.18, 0.22, 0.30) * exp(-abs(abs(rx) - 0.92) * 38.0) * 0.65;
+
+      // Shimmering vertical neon signboard & crimson taillight reflections warped by puddle ripples
+      float warp = sin(hp.z * 8.0 + rx * 14.0 + uTime * 3.5) * 0.04 * wet;
+      float reflL = exp(-abs(rx + 0.62 + warp) * 3.0) * (0.35 + wet * 0.95);
+      float reflR = exp(-abs(rx - 0.62 - warp) * 3.0) * (0.35 + wet * 0.95);
+      float reflAmber = exp(-abs(rx + 0.32 - warp) * 4.2) * wet;
+      road += vec3(0.12, 0.90, 1.0) * reflL * (0.72 + uMid * 0.85);
+      road += vec3(1.0, 0.18, 0.58) * reflR * (0.72 + uBass * 0.85);
+      road += vec3(1.0, 0.64, 0.16) * reflAmber * (0.45 + uHigh * 0.55);
+      // Distant car crimson tail-lights & warm oncoming headlights
+      road += vec3(1.0, 0.12, 0.22) * exp(-abs(abs(rx - 0.24) - 0.13) * 40.0) * exp(-abs(tR - 9.0) * 0.20) * (0.95 + uBass * 0.85);
+      road += vec3(0.55, 0.86, 1.0) * splash * 0.55;
+      col = mix(skyCol, road, fog);
     }
   }
 
-  for (int i = 0; i < 8; i++) {
+  // Multi-Story Tokyo Tower Blocks, Recessed Windows & Cantilevered Vertical Neon Kanji Signboards
+  for (int i = 0; i < 9; i++) {
     float fi = float(i);
-    float pz = fract(ro.z * 0.10 + fi / 8.0);
-    float dist = (1.0 - pz) * 9.0 + 0.4;
+    float pz = fract(ro.z * 0.095 + fi / 9.0);
+    float dist = (1.0 - pz) * 9.8 + 0.42;
     vec2 bp = rd.xy * dist - vec2(sin((ro.z + dist) * 0.08) * 0.14, 0.0);
-    float fade = exp(-dist * 0.22);
+    float fade = exp(-dist * 0.20);
+    float fv = fft(clamp(fi / 9.0, 0.04, 0.92));
+
     for (int s = -1; s <= 1; s += 2) {
       float fs = float(s);
-      float bx = bp.x - fs * (0.95 + 0.18 * mod(fi, 2.0));
-      float inBldg = step(abs(bx), 0.22) * step(-0.35, bp.y) * step(bp.y, 0.72 + 0.18 * sin(fi * 2.3));
-      if (inBldg > 0.5) {
-        float win = step(0.45, fract(bp.x * 24.0)) * step(0.45, fract(bp.y * 22.0));
-        float fv = fft(clamp(fi / 8.0, 0.04, 0.92));
-        vec3 nCol = fs < 0.0 ? vec3(0.14, 0.88, 1.0) : vec3(1.0, 0.22, 0.58);
-        col = mix(col, vec3(0.015, 0.018, 0.030) + nCol * win * (0.45 + fv * 1.15), fade * 0.92);
+      float wallX = fs * (0.96 + 0.16 * mod(fi, 2.0));
+      float bx = (bp.x - wallX) * fs; // >= -0.24 inside building massing extending outward!
+      float bTop = 0.78 + 0.24 * sin(fi * 2.3 + fs);
+      if (bx > -0.20 && bp.y > -0.36 && bp.y < bTop) {
+        // Architectural concrete floor spandrels & warm/cool lit interior office/izakaya windows
+        float flr = fract(bp.y * 15.0);
+        float bay = fract(bx * 16.0);
+        float isWin = step(0.28, flr) * step(flr, 0.82) * step(0.22, bay) * step(bay, 0.82);
+        float roomLit = step(0.38, hash(vec2(floor(bp.y * 15.0) + fi * 7.0, floor(bx * 16.0) + fs * 3.0)));
+        vec3 winTint = mix(vec3(1.0, 0.76, 0.44), vec3(0.22, 0.86, 1.0), fract(fi * 0.37 + fs * 0.25));
+        vec3 facade = vec3(0.014, 0.017, 0.028) * (0.8 + 0.4 * step(0.88, flr));
+        facade += winTint * isWin * roomLit * (0.38 + fv * 0.75);
+        // Inner vertical neon edge trim along building corner
+        facade += (fs < 0.0 ? vec3(0.14, 0.90, 1.0) : vec3(1.0, 0.22, 0.58)) * exp(-abs(bx + 0.20) * 55.0) * 0.55;
+        col = mix(col, facade, fade * 0.94);
       }
+
+      // Projecting Vertical Illuminated Kanji Signboard Lightboxes hanging over street!
+      float signInX = wallX - fs * 0.27;
+      vec2 sp = vec2(bp.x - signInX, bp.y - (0.06 + 0.14 * mod(fi + fs + 2.0, 3.0)));
+      float sH = 0.22 + 0.06 * mod(fi, 2.0);
+      if (abs(sp.x) < 0.048 && abs(sp.y) < sH) {
+        vec3 sCol = mod(fi + (s > 0 ? 1.0 : 0.0), 3.0) < 0.5
+          ? vec3(0.12, 0.92, 1.0)
+          : (mod(fi + (s > 0 ? 1.0 : 0.0), 3.0) < 1.5 ? vec3(1.0, 0.20, 0.58) : vec3(1.0, 0.68, 0.16));
+        // Procedural stacked Japanese kanji glyph strokes inside glowing Acrylic lightbox
+        vec2 gUv = vec2(sp.x / 0.048 * 0.5 + 0.5, (sp.y + sH) / (2.0 * sH) * 5.0);
+        vec2 gCell = fract(gUv);
+        float charSeed = hash(vec2(floor(gUv.y), fi * 3.0 + fs));
+        float glyph = (step(0.22, gCell.x) * step(gCell.x, 0.78) * (step(abs(gCell.y - 0.28), 0.07) + step(abs(gCell.y - 0.68), 0.07))
+                    + step(0.22, gCell.y) * step(gCell.y, 0.80) * step(abs(gCell.x - (0.35 + 0.3 * step(0.5, charSeed))), 0.08));
+        glyph = clamp(glyph, 0.0, 1.0) * step(0.14, gCell.y) * step(gCell.y, 0.86);
+        float border = smoothstep(0.042, 0.047, abs(sp.x)) + smoothstep(sH - 0.012, sH - 0.002, abs(sp.y));
+        vec3 boxCol = mix(sCol * (0.85 + fv * 0.85), vec3(0.03, 0.02, 0.05), glyph * 0.78);
+        boxCol = mix(boxCol, vec3(0.95, 0.98, 1.0), clamp(border, 0.0, 1.0) * 0.45);
+        col = mix(col, boxCol, fade * 0.95);
+      }
+      // Ambient neon halo spilled around each signboard into the misty rain
+      col += (fs < 0.0 ? vec3(0.12, 0.88, 1.0) : vec3(1.0, 0.20, 0.56)) * exp(-length(sp * vec2(3.5, 1.6)) * 4.5) * fade * (0.16 + fv * 0.24);
     }
   }
 
-  vec2 rainUv = vec2(uv.x * 28.0 + uv.y * 4.5, uv.y * 10.0 + uFlow * 4.6);
-  vec2 rCell = floor(rainUv);
-  vec2 rf = fract(rainUv) - 0.5;
-  float rRnd = hash(rCell);
-  float streak = exp(-abs(rf.x) * 24.0) * step(0.84, rRnd);
-  col += vec3(0.42, 0.86, 1.0) * streak * (0.28 + uHigh * 0.45);
+  // Dual-Layer Parallax Slanted Rain Streaks
+  for (int rl = 0; rl < 2; rl++) {
+    float fl = float(rl);
+    vec2 rainUv = vec2(uv.x * (24.0 + fl * 18.0) + uv.y * 4.2 + fl * 7.3, uv.y * (8.5 + fl * 5.5) + uFlow * (4.4 + fl * 2.2));
+    vec2 rCell = floor(rainUv);
+    vec2 rf = fract(rainUv) - 0.5;
+    float rRnd = hash(rCell + fl * 19.1);
+    float streak = exp(-abs(rf.x) * (26.0 + fl * 10.0)) * smoothstep(0.48, 0.1, abs(rf.y)) * step(0.82 + fl * 0.04, rRnd);
+    col += mix(vec3(0.42, 0.88, 1.0), vec3(1.0, 0.55, 0.82), fract(rRnd * 9.3)) * streak * (0.26 + uHigh * 0.42);
+  }
+
+  if (uShowEqLine > 0.5) {
+    float wx = clamp((suv.x - 0.12) / 0.76, 0.01, 0.99);
+    float ly = -0.38 + wave(wx) * (0.036 + uEnergy * 0.028);
+    col += vec3(0.28, 0.92, 1.0) * exp(-abs(uv.y - ly) * 195.0) * smoothstep(0.10, 0.16, suv.x) * smoothstep(0.90, 0.84, suv.x) * 0.85;
+  }
 
   gl_FragColor = vec4(acesToneMap(col * 1.06), 1.0);
 }
@@ -5664,66 +6936,181 @@ void main() {
 `,
 
   satellite3d: COMMON_HEADER + `
+vec2 mapSatellite(vec3 q) {
+  // 1. Octagonal gold-Kapton MLI spacecraft bus + aft reaction thruster ring (partId = 1.0)
+  float octXY = max(max(abs(q.x), abs(q.y)), (abs(q.x) + abs(q.y)) * 0.7071) - 0.185;
+  float dBus = max(octXY, abs(q.z) - 0.21) - 0.010;
+  float dCollar = max(length(q.xy) - 0.12, abs(q.z - 0.23) - 0.035);
+  dBus = min(dBus, dCollar);
+
+  // 2. Twin articulated 3-panel Gallium-Arsenide sapphire solar wings (partId = 2.0)
+  vec3 wp = q;
+  wp.yz = rot2(0.28) * wp.yz; // canted toward orbital sun
+  float ax = abs(wp.x);
+  vec3 sq = vec3(ax - 0.70, wp.y, wp.z);
+  vec3 sb = abs(sq) - vec3(0.44, 0.145, 0.008);
+  float dWing = length(max(sb, 0.0)) + min(max(sb.x, max(sb.y, sb.z)), 0.0);
+  // Crisp hinge gaps between the 3 solar sub-panels
+  float hingeGap = min(abs(ax - 0.55), abs(ax - 0.85));
+  dWing = max(dWing, 0.009 - hingeGap);
+
+  // 3. Parabolic Ku-band high-gain dish, tripod feedhorn & deployment yokes (partId = 3.0)
+  float rDish = length(q.xy);
+  float paraboloid = abs(q.z + 0.235 + rDish * rDish * 1.45) - 0.009;
+  float dDish = max(paraboloid, rDish - 0.175);
+  // Central LNB feedhorn + 3 thin support struts + yoke boom
+  float dFeed = max(length(q.xy) - 0.022, abs(q.z + 0.33) - 0.026);
+  float dBoom = max(length(q.xy) - 0.014, abs(q.z + 0.28) - 0.05);
+  float dYoke = max(abs(ax - 0.23) - 0.05, max(abs(wp.y) - 0.016, abs(wp.z) - 0.012));
+  // Nadir laser comms turret on bottom (-Y) of bus
+  float dNadir = max(length(q.xz) - 0.048, abs(q.y + 0.22) - 0.038);
+  float dHardware = min(min(dDish, min(dFeed, dBoom)), min(dYoke, dNadir));
+
+  vec2 res = vec2(dBus, 1.0);
+  if (dWing < res.x) res = vec2(dWing, 2.0);
+  if (dHardware < res.x) res = vec2(dHardware, 3.0);
+  return res;
+}
+
+vec3 calcSatNorm(vec3 q) {
+  vec2 e = vec2(0.0025, 0.0);
+  return normalize(vec3(
+    mapSatellite(q + e.xyy).x - mapSatellite(q - e.xyy).x,
+    mapSatellite(q + e.yxy).x - mapSatellite(q - e.yxy).x,
+    mapSatellite(q + e.yyx).x - mapSatellite(q - e.yyx).x
+  ));
+}
+
 void main() {
-  vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
-  vec2 p = uv + vec2(uCam.x * 0.18, -uCam.y * 0.14);
+  vec2 uv = fitUv(0.84);
+  vec2 p = uv + vec2(uCam.x * 0.16, -uCam.y * 0.12);
+  vec3 sunDir = normalize(vec3(0.68, 0.48, -0.55));
 
-  vec3 col = vec3(0.003, 0.006, 0.018) + starField(p * 1.45) * 0.85;
-  // Curved Earth night limb + city-light swarm below
-  float eD = length(p - vec2(0.0, -1.28));
-  float eR = 1.06;
-  if (eD < eR) {
-    vec2 ep = (p - vec2(0.0, -1.28)) / eR;
-    float tex = fbm(ep * 5.0 + vec2(uTime * 0.02, 0.0));
-    col = mix(vec3(0.008, 0.025, 0.068), vec3(0.022, 0.08, 0.16), smoothstep(0.36, 0.72, tex));
-    col += vec3(1.0, 0.78, 0.36) * step(0.64, tex) * step(0.78, hash21(floor(ep * 110.0))) * (0.7 + uMid);
+  // 1. Deep Orbital Starfield & 3D Ray-Intersected Curved Earth Limb Below
+  vec3 col = vec3(0.002, 0.005, 0.015) + starField(p * 1.55) * 0.92;
+  vec3 eRo = vec3(0.0, 0.0, -2.55);
+  vec3 eRd = normalize(vec3(p, 1.55));
+  vec3 eCen = vec3(0.0, -2.42, 0.95);
+  float eRad = 1.98;
+  vec3 oc = eRo - eCen;
+  float bE = dot(oc, eRd);
+  float cE = dot(oc, oc) - eRad * eRad;
+  float discE = bE * bE - cE;
+  if (discE > 0.0) {
+    float tE = -bE - sqrt(discE);
+    if (tE > 0.0) {
+      vec3 ep = eRo + eRd * tE;
+      vec3 en = normalize(ep - eCen);
+      float day = smoothstep(-0.18, 0.28, dot(en, sunDir));
+      float lon = atan(en.x, en.z) + uTime * 0.014;
+      float cont = fbm(vec2(lon * 5.5, en.y * 6.5));
+      float clouds = smoothstep(0.46, 0.80, fbm(vec2(lon * 10.0 + uTime * 0.012, en.y * 12.0 + cont)));
+      vec3 daySurf = mix(vec3(0.015, 0.075, 0.22), vec3(0.10, 0.18, 0.12), smoothstep(0.50, 0.58, cont));
+      daySurf = mix(daySurf, vec3(0.92, 0.96, 1.0), clouds * 0.85);
+      float cities = smoothstep(0.51, 0.60, cont) * (1.0 - clouds * 0.7) * smoothstep(0.74, 0.95, hash(floor(vec2(lon * 150.0, en.y * 150.0))));
+      vec3 nightSurf = vec3(0.005, 0.014, 0.036) + vec3(1.0, 0.74, 0.32) * cities * (0.95 + uMid * 0.65);
+      float rim = pow(1.0 - max(dot(en, -eRd), 0.0), 3.4);
+      col = mix(nightSurf, daySurf * (0.16 + max(dot(en, sunDir), 0.0) * 1.25), day) + vec3(0.20, 0.68, 1.0) * rim * (0.45 + day * 1.1);
+    }
+  } else {
+    float miss = sqrt(max(0.0, -discE));
+    col += vec3(0.18, 0.66, 1.0) * exp(-miss * 9.5) * (0.82 + uBass * 0.42);
   }
-  col += vec3(0.20, 0.72, 1.0) * exp(-abs(eD - eR) * 32.0) * (0.85 + uBass * 0.65);
 
-  // 3D raymarched LEO communications satellite bus + solar wings
-  vec3 ro = vec3(0.0, 0.06, -2.55);
-  vec3 rd = normalize(vec3(uv - vec2(0.0, 0.08), 1.65));
-  mat2 ry = rot2(uTime * 0.26 + uCam.x * 0.8);
-  mat2 rx = rot2(-0.22 + uCam.y * 0.5);
-  float tS = 0.0;
-  float hit = 0.0;
+  // 2. Volumetric Ku-Band / Optical Telemetry Downlink Laser Fan Pulsed by Spectrum
+  if (uv.y < 0.06 && uv.y > -0.48) {
+    float dy = 0.06 - uv.y;
+    float cone = exp(-abs(uv.x) / max(0.018, dy * 0.34) * 1.55) * smoothstep(0.0, 0.04, dy);
+    float spD = fft(clamp(dy * 1.9, 0.02, 0.92));
+    float packet = smoothstep(0.35, 0.96, sin(uv.y * 52.0 + uTime * 9.5));
+    float scanBeam = exp(-abs(uv.x - sin(uTime * 2.2) * dy * 0.24) * 48.0) * smoothstep(0.45, 0.02, dy);
+    col += vec3(0.20, 0.92, 1.0) * (cone * (0.14 + packet * spD * 0.85) + scanBeam * (0.35 + uHigh * 0.65));
+  }
+
+  // 3. Raymarch True 3D LEO Communications Satellite with Crinkled Gold Kapton MLI & GaAs Solar PBR
+  vec3 ro = vec3(0.0, 0.06, -2.45);
+  vec3 rd = normalize(vec3(uv - vec2(0.0, 0.08), 1.62));
+  float yaw = uTime * 0.24 + uCam.x * 0.85;
+  float pitch = -0.24 + uCam.y * 0.50;
+  mat2 ry = rot2(yaw);
+  mat2 rx = rot2(pitch);
+  mat2 ryInv = rot2(-yaw);
+  mat2 rxInv = rot2(-pitch);
+
+  float tS = 1.1;
+  bool hit = false;
   float partId = 0.0;
-  vec3 hpS = vec3(0.0);
-  for (int i = 0; i < 40; i++) {
+  vec3 hpLocal = vec3(0.0);
+  for (int i = 0; i < 52; i++) {
     vec3 q = ro + rd * tS;
-    q.xz *= ry; q.yz *= rx;
-    // Gold Kapton central octagonal bus
-    vec3 bq = abs(q) - vec3(0.18, 0.18, 0.20);
-    float dBus = length(max(bq, 0.0)) + min(max(bq.x, max(bq.y, bq.z)), 0.0);
-    // Twin articulated sapphire solar panels
-    vec3 sq = vec3(abs(q.x) - 0.68, abs(q.y), abs(q.z)) - vec3(0.42, 0.14, 0.015);
-    float dWing = length(max(sq, 0.0)) + min(max(sq.x, max(sq.y, sq.z)), 0.0);
-    // High-gain parabolic Ku-band dish
-    float dDish = max(abs(length(q.xy) - 0.15) - 0.015, abs(q.z + 0.25) - 0.04);
-    float d = min(dBus, min(dWing, dDish));
-    if (d < 0.004 || tS > 5.0) {
-      hit = step(d, 0.02);
-      partId = d == dBus ? 1.0 : (d == dWing ? 2.0 : 3.0);
-      hpS = q;
+    q.xz *= ry;
+    q.yz *= rx;
+    vec2 d = mapSatellite(q);
+    if (d.x < 0.0025) {
+      hit = true;
+      partId = d.y;
+      hpLocal = q;
       break;
     }
-    tS += max(d * 0.85, 0.015);
-  }
-  if (hit > 0.5) {
-    float sheen = 0.6 + 0.4 * sin(hpS.x * 16.0 + hpS.y * 12.0);
-    vec3 goldFoil = vec3(0.95, 0.72, 0.22) * (0.7 + 0.35 * fbm(hpS.xy * 18.0));
-    float grid = step(0.12, fract(hpS.x * 12.0)) * step(0.12, fract(hpS.y * 14.0));
-    vec3 solarBlue = vec3(0.06, 0.28, 0.68) * (0.4 + 0.6 * grid) + vec3(0.28, 0.78, 1.0) * sheen * 0.22;
-    vec3 sCol = partId < 1.5 ? goldFoil : (partId < 2.5 ? solarBlue : vec3(0.82, 0.88, 0.94));
-    col = mix(col, sCol * (0.75 + uEnergy * 0.45), 0.95);
+    if (tS > 4.2) break;
+    tS += max(d.x * 0.80, 0.010);
   }
 
-  // Animated Ku-band telemetry downlink laser fan pulsed by FFT
-  if (uv.y < 0.10) {
-    float cone = exp(-abs(uv.x) / max(0.03, (0.12 - uv.y) * 0.38) * 1.4);
-    float spD = fft(clamp(abs(uv.y) * 1.8, 0.02, 0.92));
-    float packet = smoothstep(0.4, 0.95, sin(uv.y * 44.0 + uTime * 9.0));
-    col += vec3(0.24, 0.94, 1.0) * cone * (0.12 + packet * spD * 0.85 + uBass * 0.22);
+  if (hit) {
+    vec3 nLocal = calcSatNorm(hpLocal);
+    // Transform local normal back to world space to match orbital sun & Earthshine
+    vec3 n = nLocal;
+    n.yz *= rxInv;
+    n.xz *= ryInv;
+    n = normalize(n);
+
+    float earthFill = clamp(-n.y * 0.5 + 0.5, 0.0, 1.0);
+    float fres = pow(1.0 - max(dot(n, -rd), 0.0), 3.4);
+
+    if (partId < 1.5) {
+      // Crinkled Multi-Layer Gold Kapton MLI Thermal Foil Blanket
+      float cr1 = fbm(hpLocal.xy * 34.0 + hpLocal.z * 28.0);
+      float cr2 = fbm(hpLocal.yz * 38.0 - hpLocal.x * 24.0);
+      vec3 foilPerturb = vec3(cr1 - 0.5, cr2 - 0.5, (cr1 - cr2) * 0.7) * 0.58;
+      vec3 nFoil = normalize(n + foilPerturb);
+      float ndl = max(dot(nFoil, sunDir), 0.0);
+      float spec = pow(max(dot(reflect(-sunDir, nFoil), -rd), 0.0), 28.0);
+      float hotGlint = pow(max(dot(reflect(-sunDir, nFoil), -rd), 0.0), 96.0);
+      vec3 kaptonBase = mix(vec3(0.42, 0.20, 0.03), vec3(0.98, 0.74, 0.18), 0.35 + 0.65 * cr1);
+      vec3 lit = kaptonBase * (0.14 + ndl * 1.25)
+               + vec3(0.16, 0.45, 0.88) * earthFill * 0.26
+               + vec3(1.0, 0.84, 0.36) * spec * 1.35
+               + vec3(1.0, 0.97, 0.86) * hotGlint * 1.85;
+      col = lit;
+    } else if (partId < 2.5) {
+      // Sapphire Gallium-Arsenide Photovoltaic Cells with Silver Busbars & Glass Specular
+      vec3 wp = hpLocal;
+      wp.yz = rot2(0.28) * wp.yz;
+      float cellX = fract(wp.x * 16.0);
+      float cellY = fract(wp.y * 14.0);
+      float cellMask = smoothstep(0.05, 0.10, cellX) * smoothstep(0.95, 0.90, cellX)
+                     * smoothstep(0.06, 0.12, cellY) * smoothstep(0.94, 0.88, cellY);
+      float microTrace = step(0.86, fract(wp.x * 64.0)) * cellMask;
+      float ndl = max(dot(n, sunDir), 0.0);
+      float spec = pow(max(dot(reflect(-sunDir, n), -rd), 0.0), 54.0);
+      vec3 wafer = mix(vec3(0.55, 0.62, 0.72), vec3(0.03, 0.16, 0.48), cellMask);
+      wafer = mix(wafer, vec3(0.75, 0.80, 0.88), microTrace * 0.45);
+      // Thin-film iridescent blue-violet anti-reflective solar cell sheen
+      vec3 arCoat = mix(vec3(0.08, 0.48, 0.96), vec3(0.45, 0.22, 0.92), fres);
+      col = wafer * (0.20 + ndl * 1.15) + arCoat * (0.22 + fres * 0.65) + vec3(0.20, 0.55, 0.95) * earthFill * 0.25 + vec3(1.0, 0.96, 0.88) * spec * 1.45;
+    } else {
+      // White Aerospace Ceramic Ku-Band Parabolic Dish, Titanium Struts & Pulsing Feedhorn Beacon
+      float ndl = max(dot(n, sunDir), 0.0);
+      float spec = pow(max(dot(reflect(-sunDir, n), -rd), 0.0), 36.0);
+      float ribs = 0.90 + 0.10 * cos(atan(hpLocal.y, hpLocal.x) * 12.0);
+      vec3 hwCol = vec3(0.72, 0.76, 0.82) * ribs * (0.18 + ndl * 1.15)
+                 + vec3(0.14, 0.42, 0.82) * earthFill * 0.28
+                 + vec3(1.0, 0.96, 0.90) * spec * 0.85;
+      // Active cyan transceiver beacon at feedhorn focal point & nadir laser pod
+      float beacon = exp(-length(hpLocal - vec3(0.0, 0.0, -0.34)) * 38.0) + exp(-length(hpLocal - vec3(0.0, -0.24, 0.0)) * 34.0);
+      hwCol += vec3(0.22, 0.96, 1.0) * beacon * (0.85 + uHigh * 1.15);
+      col = hwCol;
+    }
   }
 
   vec3 mapped = acesToneMap(col * 1.08);
@@ -8510,186 +9897,579 @@ void main() {
   // CURATED REFERENCE MASTERPIECES (Aerospace, Macro Marine Art, Op-Art, String Polyhedron, GT3 RS)
   // =========================================================================================
 
-  // 15. NASA T-38 TALON · FREEDOM 250 — Flight-Test 32-Band Telemetry Spectrum, Mach Wave HUD & Afterburners
+  // 15. NASA T-38 TALON · FREEDOM 250 — True 3D Raymarched Supersonic Jet, Tandem Glass Canopy & Twin J85 Shock Diamonds
   t38freedom3d: COMMON_HEADER + `
+float t38Smin(float a, float b, float k) {
+  float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
+  return mix(b, a, h) - k * h * (1.0 - h);
+}
+// Local 3D coords: +Z = needle radome nose (+1.16), -Z = twin J85 nozzles (-0.96), X = wingspan (±0.60), Y = up
+vec2 mapT38(vec3 p) {
+  vec3 q = vec3(abs(p.x), p.y, p.z);
+  float zN = clamp((p.z + 0.96) / 2.12, 0.0, 1.0);
+
+  // 1. Area-ruled "Coke-bottle" supersonic needle fuselage
+  float noseCone = pow(smoothstep(1.01, 0.54, zN), 0.78);
+  float cokeWaist = 1.0 - 0.18 * exp(-pow((p.z + 0.08) * 2.6, 2.0));
+  float rW = (0.006 + 0.096 * noseCone) * cokeWaist * smoothstep(-1.02, -0.82, p.z) + 0.012 * step(p.z, 0.95);
+  float rH = (0.006 + 0.088 * noseCone) * smoothstep(-1.02, -0.80, p.z) + 0.010 * step(p.z, 0.95);
+  float noseDroop = -0.018 * pow(max(0.0, p.z - 0.35), 1.6);
+  float dFuse = max((length(vec2(q.x / max(0.008, rW), (p.y - noseDroop) / max(0.008, rH))) - 1.0) * min(rW, rH), abs(p.z - 0.10) - 1.06);
+
+  // Twin side D-intakes & twin J85 aft engine nacelles
+  vec3 ip = vec3(q.x - 0.078, p.y + 0.004, p.z + 0.22);
+  float dIntake = max(length(ip.xy * vec2(1.1, 1.25)) - 0.052, abs(ip.z) - 0.68);
+  float body = t38Smin(dFuse, dIntake, 0.028);
+
+  // 2. Thin supersonic low-aspect trapezoidal main wings (z: -0.44 .. +0.10, x: 0.08 .. 0.58)
+  float wx = max(0.0, q.x - 0.08);
+  float zLead = 0.08 - wx * 0.62;
+  float zTrail = -0.42 + wx * 0.14;
+  float wTh = max(0.004, 0.015 * (1.0 - wx / 0.54));
+  float dWing = max(max(p.z - zLead, zTrail - p.z), max(q.x - 0.58, abs(p.y + 0.016 + wx * 0.015) - wTh));
+  body = t38Smin(body, dWing, 0.016);
+
+  // 3. Anhedral all-moving horizontal tailplanes (z: -0.94 .. -0.62, x: 0.06 .. 0.31)
+  float tx = max(0.0, q.x - 0.05);
+  float tLead = -0.60 - tx * 0.78;
+  float tTrail = -0.93 + tx * 0.18;
+  float dHstab = max(max(p.z - tLead, tTrail - p.z), max(q.x - 0.31, abs(p.y + 0.014 + tx * 0.08) - 0.006));
+  body = min(body, dHstab);
+
+  // 4. Tall swept single vertical stabilizer (z: -0.94 .. -0.34, y: 0.04 .. 0.37)
+  float vh = clamp((p.y - 0.04) / 0.33, 0.0, 1.0);
+  float vLead = -0.34 - vh * 0.44;
+  float vTrail = -0.92 - vh * 0.04;
+  float dVfin = max(max(p.z - vLead, vTrail - p.z), max(abs(p.y - 0.205) - 0.165, q.x - (0.014 - vh * 0.007)));
+  body = t38Smin(body, dVfin, 0.018);
+
+  // 5. Tandem dual-cockpit glass bubble canopy (matId = 1.0)
+  vec3 cp = vec3(q.x * 1.65, (p.y - 0.056) * 1.55, (p.z - 0.28) * 0.34);
+  float dCan = max(length(cp) - 0.118, 0.032 - p.y);
+
+  // 6. Twin side-by-side J85 titanium afterburner nozzle rings (matId = 2.0)
+  float dNoz = max(abs(length(vec2(q.x - 0.046, p.y + 0.004)) - 0.034) - 0.007, abs(p.z + 0.94) - 0.05);
+
+  vec2 res = vec2(body, 0.0);
+  if (dCan < res.x) res = vec2(dCan, 1.0);
+  if (dNoz < res.x) res = vec2(dNoz, 2.0);
+  return res;
+}
+vec3 calcT38Norm(vec3 p) {
+  vec2 e = vec2(0.0035, 0.0);
+  return normalize(vec3(
+    mapT38(p + e.xyy).x - mapT38(p - e.xyy).x,
+    mapT38(p + e.yxy).x - mapT38(p - e.yxy).x,
+    mapT38(p + e.yyx).x - mapT38(p - e.yyx).x
+  ));
+}
+
 void main() {
-  vec2 uv = gl_FragCoord.xy / uRes;
-  vec2 p = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
+  vec2 suv = gl_FragCoord.xy / uRes;
+  vec2 uv = fitUv(0.84);
   float t = uTime;
 
-  vec2 pan = vec2(uCam.x * 0.035 + sin(t * 0.55) * 0.005, uCam.y * 0.035 + cos(t * 0.72) * 0.004);
-  vec2 pUv = plateCoverUv(uv, pan, 1.04 + uBass * 0.015);
-  vec3 col = (uHasPlate > 0.5) ? samplePlateSharp(pUv, 0.38) : mix(vec3(0.06, 0.26, 0.64), vec3(0.18, 0.48, 0.88), uv.y);
+  // Dynamic 3/4 aerial wingman camera orbiting the climbing supersonic T-38N Talon
+  float yaw = -0.96 + uCam.x * 0.55 + sin(t * 0.22) * 0.12;
+  float pitch = 0.14 + uCam.y * 0.20 + cos(t * 0.28) * 0.03;
+  float bank = 0.18 + sin(t * 0.36) * 0.06;
+  vec3 ro = vec3(sin(yaw) * 2.05, 0.26 + pitch * 0.85, cos(yaw) * 2.05);
+  vec3 ta = vec3(0.0, 0.03, 0.04);
+  vec3 ww = normalize(ta - ro);
+  vec3 upV = normalize(vec3(sin(bank) * 0.45, cos(bank), -sin(bank) * 0.35));
+  vec3 uu = normalize(cross(ww, upV));
+  vec3 vv = cross(uu, ww);
+  vec3 rd = normalize(uv.x * uu + uv.y * vv + 1.56 * ww);
 
-  // Twin J85 supersonic afterburner shock diamonds driven by FFT
-  vec2 nozOrigin = vec2(0.805, 0.265) - pan * 0.8;
-  vec2 jetDir = normalize(vec2(0.90, -0.44));
-  vec2 jetPerp = vec2(-jetDir.y, jetDir.x);
-  vec2 rel = uv - nozOrigin;
-  float along = dot(rel, jetDir);
-  float across = dot(rel, jetPerp);
-  if (along > -0.02 && along < 0.36) {
-    float spread = 0.016 + max(0.0, along) * 0.095;
-    float fJet = fft(clamp(along * 2.5, 0.02, 0.94));
-    float plumeEnv = exp(-pow(across / spread, 2.0)) * smoothstep(-0.015, 0.012, along) * exp(-max(0.0, along) * (7.2 - uBass * 3.4));
-    float diamonds = pow(0.5 + 0.5 * cos(along * 92.0 - t * 28.0), 3.0);
-    col += mix(vec3(0.28, 0.62, 1.0), vec3(1.0, 0.64, 0.28), diamonds * 0.75) * plumeEnv * (0.35 + fJet * 1.1 + diamonds * (0.35 + uEnergy * 0.65));
+  // 1. 50,000 ft Crisp Stratospheric Sky, Curved Earth Limb & High-Altitude Cumulus Sea
+  vec3 sunDir = normalize(vec3(-0.48, 0.72, 0.50));
+  float sy = clamp(rd.y * 1.45 + 0.22, 0.0, 1.0);
+  vec3 col = mix(vec3(0.32, 0.64, 0.96), vec3(0.012, 0.055, 0.20), pow(sy, 0.70));
+  col += starField(rd.xy * 1.7) * smoothstep(0.45, 0.95, sy) * 0.55;
+  float limb = exp(-abs(rd.y + 0.13 + rd.x * rd.x * 0.07) * 22.0);
+  col += vec3(0.74, 0.91, 1.0) * limb * 0.76;
+  col += vec3(1.0, 0.96, 0.86) * pow(max(dot(rd, sunDir), 0.0), 42.0) * 0.50;
+
+  if (rd.y < -0.11) {
+    float tCl = (-0.90 - ro.y) / min(-0.02, rd.y);
+    vec3 cp = ro + rd * min(tCl, 45.0);
+    vec2 clUv = cp.xz * 0.15 + vec2(0.0, -uFlow * 1.9);
+    float cl = fbm(clUv) * 0.68 + fbm(clUv * 2.5) * 0.32;
+    vec3 cloudCol = mix(vec3(0.16, 0.34, 0.62), vec3(0.95, 0.98, 1.0), smoothstep(0.34, 0.78, cl));
+    col = mix(col, cloudCol, smoothstep(-0.11, -0.24, rd.y) * exp(-tCl * 0.02));
   }
 
-  // Centerpiece Flight-Test Telemetry HUD: 32-Band Acoustic Spectrum Corridor + Mach Oscilloscope
-  if (uv.x > 0.08 && uv.x < 0.92 && uv.y > 0.08 && uv.y < 0.38) {
-    float nx = (uv.x - 0.08) / 0.84;
+  // 2. Raymarch True 3D T-38N Talon SDF
+  float rt = 0.25;
+  bool hit = false;
+  float matId = 0.0;
+  for (int i = 0; i < 54; i++) {
+    vec3 hp = ro + rd * rt;
+    vec2 d = mapT38(hp);
+    if (d.x < 0.0028) { hit = true; matId = d.y; break; }
+    if (rt > 5.2) break;
+    rt += max(0.010, d.x * 0.82);
+  }
+
+  if (hit) {
+    vec3 hp = ro + rd * rt;
+    vec3 n = calcT38Norm(hp);
+    float ndl = max(dot(n, sunDir), 0.0);
+    float ndv = max(dot(n, -rd), 0.0);
+    float fres = pow(1.0 - ndv, 3.8);
+    vec3 hVec = normalize(sunDir - rd);
+    float spec = pow(max(dot(n, hVec), 0.0), 72.0);
+
+    if (matId > 1.5) {
+      // Heat-blued titanium J85 nozzle rings + incandescent afterburner core
+      vec3 noz = vec3(0.08, 0.09, 0.12) * (0.35 + ndl) + vec3(0.65, 0.78, 0.95) * spec;
+      noz += vec3(1.0, 0.58, 0.18) * smoothstep(-0.92, -0.98, hp.z) * (1.1 + uBass * 1.3);
+      col = noz;
+    } else if (matId > 0.5) {
+      // Tandem dual-cockpit optical glass canopy + central structural arch frame
+      float bowFrame = smoothstep(0.018, 0.006, abs(hp.z - 0.28)) + smoothstep(0.016, 0.005, abs(hp.z - 0.56));
+      vec3 refl = reflect(rd, n);
+      vec3 skyRef = mix(vec3(0.10, 0.30, 0.65), vec3(0.92, 0.97, 1.0), clamp(refl.y * 0.5 + 0.5, 0.0, 1.0));
+      // Subtle tandem pilot white flight-helmet glints inside cockpit
+      float helmets = exp(-length(hp - vec3(0.0, 0.082, 0.43)) * 28.0) + exp(-length(hp - vec3(0.0, 0.086, 0.13)) * 28.0);
+      vec3 glass = mix(vec3(0.04, 0.08, 0.15) + vec3(0.75) * helmets * 0.45, skyRef, 0.42 + fres * 0.52);
+      glass += vec3(1.0, 0.98, 0.92) * pow(max(dot(n, hVec), 0.0), 120.0) * 1.9;
+      col = mix(glass, vec3(0.88, 0.91, 0.96) * (0.4 + ndl * 0.8), clamp(bowFrame, 0.0, 1.0));
+    } else {
+      // Authentic "Freedom 250" Glossy Aerospace Livery:
+      // Brilliant gloss white forward fuselage & wings -> deep midnight-navy aft sweep & vertical tail + crimson cheatline!
+      float aftLine = hp.z + hp.y * 0.65 + 0.14;
+      float navyMask = smoothstep(0.02, -0.02, aftLine);
+      float redCheat = exp(-abs(hp.y - (0.004 - max(0.0, hp.z - 0.35) * 0.022)) * 88.0) * smoothstep(-0.88, -0.78, hp.z);
+      float wingTipRed = smoothstep(0.51, 0.54, abs(hp.x));
+      vec3 albedo = mix(vec3(0.93, 0.95, 0.99), vec3(0.035, 0.095, 0.28), navyMask);
+      albedo = mix(albedo, vec3(0.86, 0.10, 0.16), clamp(max(redCheat * 1.15, wingTipRed), 0.0, 1.0));
+
+      // Crisp white commemorative starfield markings on the navy vertical stabilizer
+      if (hp.y > 0.09 && navyMask > 0.5) {
+        vec2 sg = hp.zy * 26.0;
+        float sRnd = step(0.72, hash(floor(sg)));
+        float sDot = smoothstep(0.26, 0.10, length(fract(sg) - 0.5)) * sRnd;
+        albedo = mix(albedo, vec3(0.98, 0.99, 1.0), sDot * 0.92);
+      }
+      // Anti-glare matte black nose radome tip
+      albedo = mix(albedo, vec3(0.04, 0.045, 0.055), smoothstep(1.02, 1.06, hp.z));
+
+      // Physically lit aircraft clearcoat with sky hemisphere fill + cloud deck belly bounce
+      float skyFill = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
+      float cloudBounce = clamp(-n.y * 0.5 + 0.5, 0.0, 1.0);
+      vec3 lit = albedo * (vec3(0.18, 0.28, 0.45) * skyFill + vec3(1.0, 0.97, 0.92) * ndl * 1.08 + vec3(0.22, 0.32, 0.48) * cloudBounce * 0.42);
+      lit += vec3(0.95, 0.98, 1.0) * (spec * 0.95 + fres * 0.28);
+      col = lit;
+    }
+  }
+
+  // 3. Volumetric 3D Twin J85 Supersonic Shock-Diamond Afterburner Plumes & Wingtip Vapor Trails
+  float maxT = hit ? rt : 5.5;
+  float rdz = -rd.z;
+  float denom = max(0.0001, 1.0 - rdz * rdz);
+  for (int side = -1; side <= 1; side += 2) {
+    float fs = float(side);
+    vec3 p0 = vec3(fs * 0.046, -0.004, -0.98);
+    vec3 oa = ro - p0;
+    float sRay = clamp((rdz * (-oa.z) - dot(oa, rd)) / denom, 0.0, maxT);
+    vec3 cp = ro + rd * sRay;
+    float along = -0.98 - cp.z;
+    if (along > -0.02 && along < 1.25 && sRay < maxT) {
+      float al = max(0.0, along);
+      float fJet = fft(clamp(al * 0.9, 0.02, 0.94));
+      float pLen = 0.42 + uBass * 0.44 + fJet * 0.28;
+      float rad = 0.026 * (1.0 - al / (pLen * 1.6)) + 0.005;
+      float rPerp = length(cp.xy - p0.xy);
+      float env = exp(-pow(rPerp / max(0.004, rad), 1.85)) * exp(-al / pLen) * smoothstep(-0.02, 0.02, along);
+      float diamonds = pow(0.5 + 0.5 * cos(al * 42.0 - uFlow * 20.0), 5.0) * exp(-pow(rPerp / max(0.003, rad * 0.65), 2.0));
+      col += mix(vec3(0.26, 0.70, 1.0), vec3(1.0, 0.62, 0.18), smoothstep(0.0, 0.22, al)) * env * (1.15 + uEnergy * 1.2 + fJet * 0.9);
+      col += vec3(1.0, 0.97, 0.88) * diamonds * exp(-al / (pLen * 0.88)) * (0.8 + uBass * 1.1);
+    }
+
+    // High-altitude wingtip contrails
+    vec3 w0 = vec3(fs * 0.57, -0.022, -0.35);
+    vec3 woa = ro - w0;
+    float wsRay = clamp((rdz * (-woa.z) - dot(woa, rd)) / denom, 0.0, maxT);
+    vec3 wp = ro + rd * wsRay;
+    float wAlong = -0.35 - wp.z;
+    if (wAlong > 0.0 && wAlong < 2.2 && wsRay < maxT) {
+      float wDist = length(wp.xy - w0.xy);
+      col += vec3(0.90, 0.96, 1.0) * exp(-wDist * 95.0) * exp(-wAlong * 0.9) * (0.28 + uHigh * 0.45);
+    }
+  }
+
+  // 4. Translucent Flight-Test Acoustic Telemetry Strip along lower stratosphere
+  if (suv.x > 0.12 && suv.x < 0.88 && suv.y > 0.05 && suv.y < 0.21) {
+    float nx = (suv.x - 0.12) / 0.76;
     float bi = floor(nx * 32.0);
     float cell = fract(nx * 32.0);
     float u = (bi + 0.5) / 32.0;
     float amp = fft(clamp(0.02 + pow(u, 1.18) * 0.88, 0.02, 0.95));
-    float baseY = 0.10;
-    float barTop = baseY + 0.015 + pow(amp, 0.82) * 0.22;
-    float colM = smoothstep(0.14, 0.28, cell) * smoothstep(0.86, 0.72, cell);
-    float seg = smoothstep(0.16, 0.30, fract((uv.y - baseY) * 48.0));
-    float inBar = smoothstep(baseY - 0.003, baseY + 0.003, uv.y) * smoothstep(barTop + 0.004, barTop - 0.003, uv.y) * colM;
-    // Translucent dark telemetry ribbon backing for 10/10 daylight sky legibility
-    float backMask = smoothstep(0.08, 0.11, uv.y) * smoothstep(0.36, 0.10, uv.y) * smoothstep(0.07, 0.10, uv.x) * smoothstep(0.93, 0.90, uv.x);
-    col = mix(col, col * 0.45, backMask * 0.55);
-    vec3 hudC = mix(vec3(0.24, 0.86, 1.0), vec3(1.0, 0.38, 0.34), smoothstep(0.65, 0.98, u));
-    col += hudC * inBar * (0.50 + 0.50 * seg) * (0.85 + amp * 1.15);
+    float bTop = 0.068 + 0.008 + pow(amp, 0.84) * 0.12;
+    float colM = smoothstep(0.16, 0.30, cell) * smoothstep(0.84, 0.70, cell);
+    float inBar = smoothstep(0.066, 0.070, suv.y) * smoothstep(bTop + 0.003, bTop - 0.002, suv.y) * colM;
+    col += mix(vec3(0.32, 0.88, 1.0), vec3(0.96, 0.24, 0.30), smoothstep(0.60, 0.95, u)) * inBar * (0.65 + amp * 0.90);
   }
-
   if (uShowEqLine > 0.5) {
-    float wx = clamp((uv.x - 0.08) / 0.84, 0.01, 0.99);
-    float ly = 0.10 + 0.12 + wave(wx) * (0.045 + uEnergy * 0.032);
-    float mx = smoothstep(0.07, 0.12, uv.x) * smoothstep(0.93, 0.88, uv.x);
-    col += vec3(0.88, 0.96, 1.0) * exp(-abs(uv.y - ly) * 195.0) * mx;
+    float wx = clamp((suv.x - 0.12) / 0.76, 0.01, 0.99);
+    float ly = 0.068 + wave(wx) * (0.030 + uEnergy * 0.024);
+    col += vec3(0.92, 0.97, 1.0) * exp(-abs(suv.y - ly) * 205.0) * smoothstep(0.10, 0.16, suv.x) * smoothstep(0.90, 0.84, suv.x) * 0.85;
   }
-  gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+  gl_FragColor = vec4(acesToneMap(col * 1.05), 1.0);
 }
 `,
 
-  // 16. JAPANESE MACRO MARINE SPECIMEN TRIO — Fine-Art Ink 32-Band Spectrum & Chromatic Resonance Rings
+  // 16. JAPANESE MACRO MARINE SPECIMEN TRIO — Kozo-Washi Art Plate & Animated Ink Marine Studies
   marinespec3d: COMMON_HEADER + `
 void main() {
   vec2 uv = gl_FragCoord.xy / uRes;
-  vec2 p = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
+  vec2 p = fitUv(0.84);
   float t = uTime;
 
-  float rippleX = sin(uv.y * 12.0 + t * 1.6) * (0.0015 + uMid * 0.0028);
-  float rippleY = cos(uv.x * 10.0 - t * 1.3) * (0.0015 + uBass * 0.0028);
-  vec2 pUv = plateCoverUv(uv, vec2(uCam.x * 0.03 + rippleX, uCam.y * 0.03 + rippleY), 1.02 + uBass * 0.012);
-  vec3 col = (uHasPlate > 0.5) ? samplePlateSharp(pUv, 0.36) : vec3(0.97, 0.97, 0.98);
+  // Warm museum-grade ivory Kozo-Washi paper surface with subtle cotton fibers & soft gallery vignette
+  float paperGrain = fbm(uv * 38.0) * 0.032 + fbm(uv * vec2(120.0, 26.0)) * 0.016;
+  float vig = smoothstep(0.98, 0.22, length((uv - 0.5) * vec2(1.1, 1.0)));
+  vec3 col = mix(vec3(0.91, 0.895, 0.865), vec3(0.975, 0.968, 0.948), vig) - paperGrain;
 
-  // 1. Centerpiece Fine-Art 32-Band Cobalt-Orchid-Gold Pigment Spectrum anchored cleanly along the gallery plate
-  if (uv.x > 0.10 && uv.x < 0.90 && uv.y > 0.08 && uv.y < 0.42) {
-    float nx = (uv.x - 0.10) / 0.80;
-    float bi = floor(nx * 32.0);
-    float cell = fract(nx * 32.0);
-    float u = (bi + 0.5) / 32.0;
-    float fBin = clamp(0.02 + pow(u, 1.18) * 0.88, 0.02, 0.95);
-    float amp = fft(fBin);
-    float peak = max(amp, max(fft(clamp(fBin - 0.015, 0.01, 0.96)), fft(clamp(fBin + 0.015, 0.01, 0.96))) * 0.95);
+  // Three delicate animated macro marine studies arranged in fine-art triptych
+  // Left Specimen (Cobalt Shrimp Study): graceful curving arched carapace + undulating tapered antennae
+  vec2 s1 = p - vec2(-0.46, 0.05 + sin(t * 1.2) * 0.012);
+  float cArch = abs(length(s1 - vec2(0.0, -0.07)) - 0.105);
+  float shrimpBody = smoothstep(0.030, 0.014, cArch) * smoothstep(-0.055, 0.005, s1.y) * smoothstep(-0.11, -0.06, s1.x) * smoothstep(0.10, 0.03, s1.x);
+  float shrimpTail = smoothstep(0.026, 0.006, length((s1 - vec2(-0.092, -0.025)) * vec2(1.0, 1.7)));
+  float antMask1 = smoothstep(-0.01, 0.02, s1.x) * smoothstep(0.19, 0.08, s1.x);
+  float antMask2 = smoothstep(-0.01, 0.02, s1.x) * smoothstep(0.17, 0.07, s1.x);
+  float ant1 = exp(-abs(s1.y - (0.040 + sin(s1.x * 16.0 - t * 2.8) * 0.018 + s1.x * 0.18)) * 185.0) * antMask1;
+  float ant2 = exp(-abs(s1.y - (0.010 + cos(s1.x * 14.0 - t * 2.4) * 0.016 - s1.x * 0.14)) * 185.0) * antMask2;
+  vec3 cobalt = mix(vec3(0.06, 0.24, 0.78), vec3(0.18, 0.56, 0.92), clamp((s1.y + 0.08) * 5.0, 0.0, 1.0));
+  col = mix(col, cobalt, clamp(max(max(shrimpBody, shrimpTail), max(ant1, ant2) * 0.85), 0.0, 1.0) * (0.78 + fft(0.12) * 0.22));
 
-    float baseY = 0.10;
-    float barTop = baseY + 0.015 + pow(amp, 0.82) * 0.25;
-    float capY = baseY + 0.015 + pow(peak, 0.82) * 0.25 + 0.014;
-    float colM = smoothstep(0.18, 0.32, cell) * smoothstep(0.82, 0.68, cell);
-    float inBar = smoothstep(baseY - 0.003, baseY + 0.003, uv.y) * smoothstep(barTop + 0.004, barTop - 0.003, uv.y) * colM;
-    float inCap = smoothstep(0.005, 0.0015, abs(uv.y - capY)) * colM;
-    vec3 inkCol = u < 0.5
-      ? mix(vec3(0.06, 0.24, 0.78), vec3(0.84, 0.56, 0.08), u * 2.0)
-      : mix(vec3(0.84, 0.56, 0.08), vec3(0.76, 0.14, 0.54), (u - 0.5) * 2.0);
-    col = mix(col, inkCol, clamp(inBar * 0.82 + inCap * 0.95, 0.0, 1.0));
+  // Center Specimen (Amber & Ultramarine Nudibranch Ribbon Study)
+  vec2 s2 = p - vec2(0.0, 0.05 + cos(t * 1.0) * 0.012);
+  float waveSpine = sin(s2.x * 12.0 - t * 1.8) * 0.028;
+  float nudiDist = abs(s2.y - waveSpine);
+  float nEnd = smoothstep(0.165, 0.125, abs(s2.x));
+  float nudiW = 0.056 * max(0.0, 1.0 - pow(min(1.0, abs(s2.x / 0.16)), 2.0));
+  float nudiBody = smoothstep(nudiW + 0.008, max(0.0, nudiW - 0.012), nudiDist) * nEnd;
+  float nudiRim = exp(-abs(nudiDist - nudiW * 0.88) * 115.0) * nEnd;
+  vec3 ultramarine = mix(vec3(0.08, 0.14, 0.46), vec3(0.92, 0.62, 0.08), clamp(nudiRim * 1.4, 0.0, 1.0));
+  col = mix(col, ultramarine, clamp(nudiBody * 0.92 + nudiRim * 0.85, 0.0, 1.0));
+
+  // Right Specimen (Orchid-Rose Pelagic Jellyfish Bell & Smoothly Tapered Ink Tendrils)
+  vec2 s3 = p - vec2(0.46, 0.08 + sin(t * 1.4 + 1.1) * 0.014);
+  float bellPulse = 1.0 + sin(t * 2.2) * 0.08 + uHigh * 0.10;
+  vec2 bp = s3 * vec2(1.0 / bellPulse, 1.25);
+  float bell = smoothstep(0.092, 0.074, length(bp)) * smoothstep(-0.025, 0.015, bp.y);
+  float tend = 0.0;
+  float tFade = smoothstep(-0.22, -0.05, s3.y) * smoothstep(0.02, -0.02, s3.y);
+  for (int i = 0; i < 4; i++) {
+    float fi = (float(i) - 1.5) * 0.032;
+    tend = max(tend, exp(-abs(s3.x - (fi + sin(s3.y * 22.0 - t * 2.6 + fi * 12.0) * 0.018)) * 165.0) * tFade);
   }
+  vec3 orchid = mix(vec3(0.76, 0.14, 0.54), vec3(0.96, 0.48, 0.72), smoothstep(-0.02, 0.08, s3.y));
+  col = mix(col, orchid, clamp(max(bell * 0.88, tend * 0.72), 0.0, 1.0));
 
-  // 2. Three Harmonic Pigment Resonance Rings framing the specimen trio
+  // Three Harmonic Pigment Resonance Rings framing the specimen trio
   for (int k = 0; k < 3; k++) {
     float fk = float(k);
-    vec2 center = vec2((fk - 1.0) * 0.46, 0.06);
-    vec2 q = p - center;
+    vec2 q = p - vec2((fk - 1.0) * 0.46, 0.05);
     float r = length(q);
     float ang = atan(q.y, q.x);
     float fVal = fft(clamp(0.08 + fk * 0.30 + abs(ang) / 3.14159 * 0.24, 0.02, 0.94));
     float wVal = wave(fract((ang + 3.14159) / 6.28318));
-    float rTgt = 0.19 + fVal * 0.045 + wVal * 0.018;
+    float rTgt = 0.21 + fVal * 0.042 + wVal * 0.015;
     float ring = exp(-abs(r - rTgt) * 195.0);
     vec3 rInk = fk < 0.5 ? vec3(0.06, 0.26, 0.82) : (fk < 1.5 ? vec3(0.86, 0.56, 0.06) : vec3(0.78, 0.14, 0.56));
-    col = mix(col, rInk, clamp(ring * (0.55 + fVal * 0.45), 0.0, 0.92));
+    col = mix(col, rInk, clamp(ring * (0.58 + fVal * 0.42), 0.0, 0.92));
   }
 
-  if (uShowEqLine > 0.5) {
-    float wx = clamp((uv.x - 0.10) / 0.80, 0.01, 0.99);
-    float ly = -0.38 + wave(wx) * (0.042 + uEnergy * 0.03);
-    float mx = smoothstep(0.08, 0.14, uv.x) * smoothstep(0.92, 0.86, uv.x);
-    vec3 traceCol = mix(vec3(0.08, 0.26, 0.82), vec3(0.80, 0.16, 0.58), uv.x);
-    col = mix(col, traceCol, clamp(exp(-abs(p.y - ly) * 200.0) * mx * 0.88, 0.0, 0.95));
-  }
-  gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
-}
-`,
-
-  // 17. PORSCHE 911 GT3 RS · LIQUID MARBLE — 32-Band Motorsport Telemetry Spectrum, Tach Arc & Chroma Livery
-  gt3rslivery3d: COMMON_HEADER + `
-void main() {
-  vec2 uv = gl_FragCoord.xy / uRes;
-  vec2 p = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
-  float t = uTime;
-
-  vec2 pan = vec2(uCam.x * 0.035, uCam.y * 0.03);
-  vec2 pUv = plateCoverUv(uv, pan, 1.03 + uBass * 0.014);
-  vec3 col = (uHasPlate > 0.5) ? samplePlateSharp(pUv, 0.42) : vec3(0.10, 0.10, 0.14);
-
-  // Chroma-keyed iridescent liquid-marble livery pulse driven by FFT energy
-  float maxC = max(col.r, max(col.g, col.b));
-  float minC = min(col.r, min(col.g, col.b));
-  float sat = (maxC > 0.001) ? (maxC - minC) / maxC : 0.0;
-  float wrapMask = smoothstep(0.32, 0.58, sat) * smoothstep(0.18, 0.36, col.b + col.r * 0.55) * smoothstep(0.76, 0.54, uv.y);
-  float swirl = fbm(pUv * 7.5 + vec2(t * 0.26, -t * 0.18));
-  vec3 irid = 0.52 + 0.48 * cos(swirl * 6.28318 + t * 0.85 + pUv.x * 3.0 + vec3(0.0, 1.7, 3.6));
-  float glossBand = pow(0.5 + 0.5 * sin(pUv.x * 16.0 - pUv.y * 9.0 + swirl * 6.0 - t * 2.2), 4.0);
-  col = mix(col, col * (0.72 + 0.62 * irid) + irid * glossBand * (0.28 + uEnergy * 0.58), wrapMask * (0.58 + uBass * 0.38));
-
-  // PDLS+ LED headlight pulse on bass transients
-  vec2 hlL = vec2(0.415, 0.455) - pan * 0.8;
-  vec2 hlR = vec2(0.205, 0.545) - pan * 0.8;
-  col += vec3(0.72, 0.88, 1.0) * (exp(-length((uv - hlL) * vec2(1.75, 1.0)) * 24.0) + exp(-length((uv - hlR) * vec2(1.75, 1.0)) * 28.0) * 0.72) * (0.24 + uBass * 0.82);
-
-  // Centerpiece 32-Band Motorsport Telemetry Spectrum Bar + Studio Floor Mirror Reflection
-  if (uv.x > 0.10 && uv.x < 0.90 && uv.y > 0.04 && uv.y < 0.36) {
-    float nx = (uv.x - 0.10) / 0.80;
+  // Fine-art bottom pigment spectrum
+  if (uv.x > 0.14 && uv.x < 0.86 && uv.y > 0.08 && uv.y < 0.26) {
+    float nx = (uv.x - 0.14) / 0.72;
     float bi = floor(nx * 32.0);
     float cell = fract(nx * 32.0);
     float u = (bi + 0.5) / 32.0;
-    float fBin = clamp(0.02 + pow(u, 1.18) * 0.88, 0.02, 0.95);
-    float amp = fft(fBin);
-    float peak = max(amp, max(fft(clamp(fBin - 0.015, 0.01, 0.96)), fft(clamp(fBin + 0.015, 0.01, 0.96))) * 0.95);
+    float amp = fft(clamp(0.02 + pow(u, 1.18) * 0.88, 0.02, 0.95));
+    float bTop = 0.10 + 0.008 + pow(amp, 0.86) * 0.14;
+    float colM = smoothstep(0.20, 0.34, cell) * smoothstep(0.80, 0.66, cell);
+    float inBar = smoothstep(0.098, 0.102, uv.y) * smoothstep(bTop + 0.003, bTop - 0.002, uv.y) * colM;
+    vec3 inkCol = u < 0.5 ? mix(vec3(0.06, 0.24, 0.78), vec3(0.84, 0.56, 0.08), u * 2.0) : mix(vec3(0.84, 0.56, 0.08), vec3(0.76, 0.14, 0.54), (u - 0.5) * 2.0);
+    col = mix(col, inkCol, clamp(inBar * 0.78, 0.0, 1.0));
+  }
+  if (uShowEqLine > 0.5) {
+    float wx = clamp((uv.x - 0.14) / 0.72, 0.01, 0.99);
+    float ly = -0.34 + wave(wx) * (0.032 + uEnergy * 0.025);
+    col = mix(col, mix(vec3(0.08, 0.26, 0.82), vec3(0.80, 0.16, 0.58), uv.x), clamp(exp(-abs(p.y - ly) * 210.0) * smoothstep(0.12, 0.18, uv.x) * smoothstep(0.88, 0.82, uv.x) * 0.82, 0.0, 0.92));
+  }
+  gl_FragColor = vec4(clamp(applyStageLight(clamp(col, 0.0, 1.0)), 0.0, 1.0), 1.0);
+}
+`,
 
-    float baseY = 0.13;
-    float barH = 0.016 + pow(amp, 0.82) * 0.19;
-    float barTop = baseY + barH;
-    float capY = baseY + 0.016 + pow(peak, 0.82) * 0.19 + 0.012;
-    float colM = smoothstep(0.14, 0.28, cell) * smoothstep(0.86, 0.72, cell);
-    float seg = smoothstep(0.18, 0.34, fract((uv.y - baseY) * 52.0));
-    float inBar = smoothstep(baseY - 0.003, baseY + 0.003, uv.y) * smoothstep(barTop + 0.004, barTop - 0.003, uv.y) * colM;
-    float inCap = smoothstep(0.005, 0.0015, abs(uv.y - capY)) * colM;
-    vec3 teleCol = mix(vec3(0.16, 0.88, 1.0), vec3(0.92, 0.24, 1.0), u);
-    if (u > 0.84) teleCol = vec3(1.0, 0.24, 0.32); // GT3 RS 9,000 RPM redline zone
+  // 17. PORSCHE 911 GT3 RS · LIQUID MARBLE — True 3D Raymarched 992 GT3 RS Coupe, Swan-Neck Wing & Iridescent Clearcoat
+  gt3rslivery3d: COMMON_HEADER + `
+float gtSmin(float a, float b, float k) {
+  float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
+  return mix(b, a, h) - k * h * (1.0 - h);
+}
+float gtSmax(float a, float b, float k) {
+  return -gtSmin(-a, -b, k);
+}
+float sdGtBox(vec3 p, vec3 b) {
+  vec3 q = abs(p) - b;
+  return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0);
+}
+// Local 3D coords: X = length (-1.08 front splitter .. +1.06 rear diffuser), Y = up (0 = studio floor), Z = half-width (±0.50)
+vec2 mapGt3Rs(vec3 p) {
+  vec3 q = vec3(p.x, p.y, abs(p.z));
 
-    // Sleek smoked telemetry floor reflection band
-    float bandBg = smoothstep(0.04, 0.12, uv.y) * smoothstep(0.35, 0.13, uv.y) * smoothstep(0.08, 0.12, uv.x) * smoothstep(0.92, 0.88, uv.x);
-    col = mix(col, col * 0.42, bandBg * 0.52);
-    col += teleCol * inBar * (0.50 + 0.50 * seg) * (0.82 + amp * 1.15);
-    col += vec3(0.95, 0.98, 1.0) * inCap * (0.95 + amp * 0.75);
-    if (uv.y < baseY) {
-      float dy = baseY - uv.y;
-      col += teleCol * smoothstep(barH * 0.75, 0.0, dy) * colM * exp(-dy * 14.0) * (0.36 + amp * 0.65);
+  // 1. Sculpted Porsche 992 Widebody Lower Tub + Flared Front/Rear Wheel Haunches + 911 Headlight Fender Pontoons
+  float fArch = exp(-pow((p.x + 0.63) * 3.8, 2.0));
+  float rArch = exp(-pow((p.x - 0.61) * 3.4, 2.0));
+  float nosePlan = smoothstep(-1.10, -0.78, p.x);
+  float tailPlan = smoothstep(1.09, 0.84, p.x);
+  float halfW = (0.425 + 0.048 * fArch + 0.068 * rArch) * mix(0.68, 1.0, nosePlan) * mix(0.80, 1.0, tailPlan);
+  // Subtle inward tumblehome above beltline y = 0.29
+  halfW -= max(0.0, p.y - 0.29) * 0.34;
+
+  // Authentic 911 silhouette curve: low sloping frunk + raised round headlight pontoons + fastback teardrop cabin
+  float hoodH = mix(0.155, 0.315, smoothstep(-1.05, -0.35, p.x));
+  float pontoonLift = 0.036 * exp(-pow((q.z - 0.32) * 8.5, 2.0)) * smoothstep(-0.35, -0.68, p.x) * smoothstep(-1.04, -0.86, p.x);
+  // recessed Weissach S-duct center hood channel
+  float sDuct = -0.022 * smoothstep(0.19, 0.08, q.z) * smoothstep(-0.88, -0.74, p.x) * smoothstep(-0.40, -0.52, p.x);
+  float rearDeck = mix(0.355, 0.295, smoothstep(0.45, 1.04, p.x)) + 0.028 * exp(-pow((p.x - 0.94) * 10.0, 2.0)); // ducktail lip
+  float lowerTop = p.x < -0.32 ? (hoodH + pontoonLift + sDuct) : rearDeck;
+  lowerTop += 0.024 * rArch * smoothstep(0.26, 0.44, q.z);
+
+  // Teardrop Porsche 911 fastback greenhouse (x: -0.44 .. +0.66)
+  float cabU = clamp((p.x + 0.42) / 1.08, 0.0, 1.0);
+  float cabProfile = sin(pow(cabU, 0.76) * 3.14159265);
+  float cabTop = 0.305 + 0.245 * cabProfile;
+  float cabHalfW = (0.355 - 0.055 * cabU) - max(0.0, p.y - 0.32) * 0.42;
+  float dCab = max(max(p.y - cabTop, 0.26 - p.y), max(q.z - cabHalfW, max(-0.44 - p.x, p.x - 0.66))) - 0.025;
+
+  float floorClear = 0.072 + 0.018 * smoothstep(0.75, 1.06, p.x);
+  float dLower = max(max(p.y - lowerTop, floorClear - p.y), max(q.z - halfW, abs(p.x + 0.01) - 1.05)) - 0.028;
+  float body = gtSmin(dLower, dCab, 0.048);
+
+  // Carbon front aero splitter, side skirts & side turbo intake scoop indentation
+  float splitter = sdGtBox(vec3(p.x + 0.98, p.y - 0.066, q.z), vec3(0.095, 0.010, 0.42 * mix(0.7, 1.0, nosePlan)));
+  float skirt = sdGtBox(vec3(p.x + 0.01, p.y - 0.068, q.z - 0.435), vec3(0.42, 0.011, 0.022));
+  body = min(body, min(splitter, skirt));
+  float sideScoop = length(vec3((p.x - 0.28) * 1.4, (p.y - 0.23) * 2.2, (q.z - 0.47) * 2.4)) - 0.11;
+  body = gtSmax(body, -sideScoop, 0.02);
+
+  // Carve 3D wheel wells cleanly out of fenders
+  float wellF = max(length(vec2(p.x + 0.63, p.y - 0.178)) - 0.202, 0.31 - q.z);
+  float wellR = max(length(vec2(p.x - 0.61, p.y - 0.188)) - 0.214, 0.32 - q.z);
+  body = gtSmax(body, -min(wellF, wellR), 0.016);
+
+  // 2. Towering Weissach Swan-Neck Carbon Rear GT Wing + Endplates (matId = 4.0)
+  float wingChord = sdGtBox(vec3(p.x - 0.93 + (q.z * q.z) * 0.04, p.y - 0.595 - (p.x - 0.93) * 0.18, q.z), vec3(0.088, 0.008, 0.465)) - 0.004;
+  float endPlate = sdGtBox(vec3(p.x - 0.94, p.y - 0.575, q.z - 0.472), vec3(0.115, 0.068, 0.006)) - 0.003;
+  // Twin curved top-mounted swan-neck aluminum pylons at z = ±0.165
+  vec3 pyP = vec3(p.x - 0.84 - (p.y - 0.46) * 0.34, p.y - 0.47, abs(q.z - 0.165));
+  float pylon = sdGtBox(pyP, vec3(0.028, 0.135, 0.008)) - 0.003;
+  float wing = min(min(wingChord, endPlate), pylon);
+
+  // 3. Four True 3D Center-Lock Multi-Spoke Wheels & Michelin Cup 2 Tires (matId = 2.0 tire, 3.0 forged rim)
+  vec2 wf = vec2(p.x + 0.63, p.y - 0.176);
+  vec2 wr = vec2(p.x - 0.61, p.y - 0.186);
+  bool isFront = abs(p.x + 0.63) < abs(p.x - 0.61);
+  vec2 wxy = isFront ? wf : wr;
+  float wRad = isFront ? 0.176 : 0.188;
+  float wZ = isFront ? (q.z - 0.415) : (q.z - 0.432);
+  float rCyl = length(wxy);
+  float dTire = max(rCyl - wRad, abs(wZ) - 0.068) - 0.012;
+  // Concave forged rim cavity on OUTER wheel face (wZ > 0.020)
+  float dish = smoothstep(0.0, wRad * 0.72, rCyl) * 0.014;
+  float dRim = max(rCyl - wRad * 0.72, abs(wZ - 0.036 + dish) - 0.038);
+  dTire = max(dTire, -max(rCyl - wRad * 0.70, 0.022 - wZ));
+
+  // Identify flush curved cabin glass panes (windshield, fastback rear glass, & teardrop side windows: matId = 1.0)
+  bool isWindshield = p.y > 0.325 && p.x > -0.40 && p.x < -0.06 && q.z < (0.31 - (p.y - 0.32) * 0.32);
+  bool isRearGlass = p.y > 0.34 && p.x > 0.18 && p.x < 0.62 && q.z < (0.28 - (p.y - 0.34) * 0.30);
+  bool isSideGlass = p.y > 0.335 && p.y < (cabTop - 0.028) && p.x > -0.26 && p.x < 0.36 && q.z > 0.24;
+  float bodyMat = (isWindshield || isRearGlass || isSideGlass) ? 1.0 : 0.0;
+
+  vec2 res = vec2(body, bodyMat);
+  if (wing < res.x) res = vec2(wing, 4.0);
+  if (dTire < res.x) res = vec2(dTire, 2.0);
+  if (dRim < res.x + 0.008 && rCyl < wRad * 0.72 && wZ > 0.0) res = vec2(min(res.x, dRim), 3.0);
+  return res;
+}
+vec3 calcGtNorm(vec3 p) {
+  vec2 e = vec2(0.0032, 0.0);
+  return normalize(vec3(
+    mapGt3Rs(p + e.xyy).x - mapGt3Rs(p - e.xyy).x,
+    mapGt3Rs(p + e.yxy).x - mapGt3Rs(p - e.yxy).x,
+    mapGt3Rs(p + e.yyx).x - mapGt3Rs(p - e.yyx).x
+  ));
+}
+vec3 evalStudioSoftboxes(vec3 dir) {
+  vec3 env = mix(vec3(0.022, 0.026, 0.038), vec3(0.006, 0.008, 0.014), clamp(dir.y * 1.4, 0.0, 1.0));
+  if (dir.y > 0.04) {
+    vec2 cUv = dir.xz / max(0.12, dir.y);
+    // Twin overhead linear motorsport softbox diffuser banks
+    float strip1 = smoothstep(0.32, 0.22, abs(abs(cUv.y) - 0.68)) * smoothstep(2.1, 1.5, abs(cUv.x));
+    float stripCenter = smoothstep(0.24, 0.12, abs(cUv.y)) * smoothstep(1.8, 1.2, abs(cUv.x));
+    env += vec3(0.94, 0.97, 1.0) * (strip1 * 1.35 + stripCenter * 0.95) * smoothstep(0.04, 0.25, dir.y);
+  }
+  return env;
+}
+
+void main() {
+  vec2 suv = gl_FragCoord.xy / uRes;
+  vec2 uv = fitUv(0.95);
+  float t = uTime;
+
+  // Dynamic 3/4 Turntable Studio Camera Orbiting the 3D 992 GT3 RS Coupe (4:3 to 32:9 safe framing)
+  float yaw = -2.24 + uCam.x * 0.85 + sin(t * 0.20) * 0.22;
+  float pitch = clamp(0.17 + uCam.y * 0.18, 0.05, 0.42);
+  float dist = mix(2.74, 2.48, smoothstep(0.66, 0.88, glHalfW()));
+  vec3 ta = vec3(0.02, 0.24, 0.0);
+  vec3 ro = ta + vec3(cos(yaw) * dist, pitch * 1.55, sin(yaw) * dist);
+  vec3 ww = normalize(ta - ro);
+  vec3 uu = normalize(cross(ww, vec3(0.0, 1.0, 0.0)));
+  vec3 vv = cross(uu, ww);
+  vec3 rd = normalize(uv.x * uu + uv.y * vv + 1.62 * ww);
+
+  // 1. Dark Motorsport Infinity-Cyclorama Studio Backdrop & Overhead Softboxes
+  vec3 col = evalStudioSoftboxes(rd);
+  // Subtle curved cyclorama rear wall ambient studio glow
+  col += mix(vec3(0.04, 0.16, 0.26), vec3(0.18, 0.05, 0.24), suv.x) * exp(-abs(rd.y - 0.05) * 4.2) * (0.22 + uEnergy * 0.24);
+
+  // 2. Raymarch True 3D Porsche 992 GT3 RS SDF
+  float tFloor = rd.y < -0.001 ? (-ro.y / rd.y) : 1e5;
+  float rt = 0.25;
+  bool hit = false;
+  float matId = 0.0;
+  for (int i = 0; i < 58; i++) {
+    vec3 hp = ro + rd * rt;
+    vec2 d = mapGt3Rs(hp);
+    if (d.x < 0.0026) { hit = true; matId = d.y; break; }
+    if (rt > 6.5 || (tFloor > 0.0 && rt > tFloor)) break;
+    rt += max(0.010, d.x * 0.80);
+  }
+
+  vec3 keyL = normalize(vec3(-0.45, 0.85, 0.35));
+  vec3 fillL = normalize(vec3(0.65, 0.55, -0.52));
+
+  if (hit) {
+    vec3 hp = ro + rd * rt;
+    vec3 n = calcGtNorm(hp);
+    float ndv = max(dot(n, -rd), 0.0);
+    float fres = pow(1.0 - ndv, 4.0);
+    vec3 refl = reflect(rd, n);
+    vec3 softRefl = evalStudioSoftboxes(refl);
+    float ndl = max(dot(n, keyL), 0.0);
+    float ndf = max(dot(n, fillL), 0.0);
+    float spec = pow(max(dot(refl, keyL), 0.0), 84.0);
+
+    if (matId > 3.5) {
+      // Exposed Weissach Forged/Twill Carbon-Fiber Swan-Neck Wing & Endplates
+      float weave = 0.82 + 0.18 * sin((hp.x + hp.z) * 160.0) * sin((hp.x - hp.z) * 160.0);
+      col = vec3(0.045, 0.050, 0.062) * weave * (0.45 + ndl * 1.1 + ndf * 0.5) + softRefl * (0.18 + fres * 0.55) + vec3(0.95) * spec * 0.9;
+    } else if (matId > 2.5) {
+      // Concave Center-Lock Forged Magnesium Rim + Spinning 10-Spoke Star + PCCB Yellow Brake Caliper
+      bool isF = abs(hp.x + 0.63) < abs(hp.x - 0.61);
+      vec2 wxy = isF ? vec2(hp.x + 0.63, hp.y - 0.176) : vec2(hp.x - 0.61, hp.y - 0.186);
+      float rW = length(wxy);
+      float ang = atan(wxy.y, wxy.x) + uFlow * 4.5;
+      float spokes = smoothstep(0.15, 0.58, abs(cos(ang * 5.0))) * smoothstep(0.032, 0.048, rW);
+      float outerLip = smoothstep(0.102, 0.120, rW);
+      float centerLock = smoothstep(0.030, 0.018, rW);
+      float rimMask = clamp(spokes + outerLip + centerLock, 0.0, 1.0);
+      // Drilled steel rotor + Porsche Ceramic Composite Yellow caliper behind spokes
+      float calAng = atan(wxy.y, wxy.x);
+      float caliper = smoothstep(0.55, 0.20, abs(calAng - (isF ? 0.4 : 2.7))) * smoothstep(0.05, 0.095, rW);
+      vec3 innerBrake = mix(vec3(0.22, 0.24, 0.28) * (0.55 + 0.45 * sin(rW * 220.0)), vec3(1.0, 0.78, 0.08), caliper);
+      vec3 alloy = vec3(0.72, 0.76, 0.84) * (0.56 + ndl * 0.82 + ndf * 0.55) + softRefl * 0.68 + vec3(1.0) * spec;
+      alloy = mix(alloy, vec3(0.92, 0.18, 0.20), centerLock * 0.80); // Red RS center-lock nut
+      col = mix(innerBrake * (0.55 + ndl * 0.65), alloy, rimMask);
+    } else if (matId > 1.5) {
+      // Satin-black Michelin Pilot Sport Cup 2 sidewall & tread shoulder with subtle studio rim bounce
+      float tread = 0.88 + 0.12 * sin(atan(hp.y - 0.18, hp.x + (hp.x < 0.0 ? 0.63 : -0.61)) * 46.0);
+      col = vec3(0.045, 0.050, 0.062) * tread * (0.58 + ndl * 0.85 + ndf * 0.55) + softRefl * (0.06 + fres * 0.34);
+    } else if (matId > 0.5) {
+      // Smoked Acoustic Coupe Glass with crisp studio softbox reflection & interior roll-cage hint
+      float rollCage = exp(-abs(hp.x - 0.16 - hp.y * 0.35) * 45.0) * 0.18;
+      vec3 interior = vec3(0.015, 0.018, 0.026) + vec3(0.22, 0.58, 0.75) * rollCage;
+      col = mix(interior, softRefl * 1.15 + vec3(0.08, 0.14, 0.22), 0.28 + fres * 0.72) + vec3(1.0) * spec * 1.4;
+    } else {
+      // Flowing 3D Iridescent Liquid-Marble Basecoat under Physical High-IOR Automotive Clearcoat!
+      vec3 mp = hp * 2.85 + vec3(t * 0.18, -t * 0.12, t * 0.14);
+      float w1 = fbm3(mp);
+      float w2 = fbm3(mp * 1.8 + vec3(w1 * 2.2));
+      vec3 irid = 0.52 + 0.48 * cos(w2 * 6.8 + hp.x * 2.4 + t * 0.55 + vec3(0.0, 1.95, 3.90));
+      vec3 marble = mix(vec3(0.04, 0.06, 0.12), irid, smoothstep(0.24, 0.78, w2) * (0.82 + uEnergy * 0.22));
+      // Carbon hood vents & front intake grille blackout zones
+      float frontGrille = smoothstep(-0.98, -1.03, hp.x) * smoothstep(0.18, 0.13, hp.y) * smoothstep(0.35, 0.30, abs(hp.z));
+      float hoodVents = smoothstep(0.18, 0.09, abs(hp.z)) * smoothstep(-0.78, -0.73, hp.x) * smoothstep(-0.63, -0.68, hp.x) * step(0.20, hp.y);
+      marble = mix(marble, vec3(0.02, 0.022, 0.028), clamp(frontGrille + hoodVents, 0.0, 1.0));
+
+      vec3 lit = marble * (0.24 + ndl * 0.92 + ndf * 0.45);
+      // Automotive Clearcoat Fresnel Softbox Reflections
+      lit = mix(lit, softRefl * 1.35, 0.12 + fres * 0.74) + vec3(1.0, 0.99, 0.96) * spec * 1.55;
+
+      // Iconic Porsche 4-Point Matrix LED Headlights & Full-Width 992 Crimson LED Rear Lightbar!
+      vec3 hlP = vec3(hp.x + 0.94, hp.y - 0.225, abs(hp.z) - 0.325);
+      float hlHousing = smoothstep(0.085, 0.055, length(hlP.yz * vec2(1.25, 1.0)));
+      float fourPts = exp(-length(abs(hlP.yz) - vec2(0.018, 0.022)) * 125.0) * smoothstep(-0.84, -0.94, hp.x);
+      lit = mix(lit, vec3(0.03, 0.04, 0.06), hlHousing * smoothstep(-0.86, -0.92, hp.x) * 0.7);
+      lit += vec3(0.82, 0.95, 1.0) * fourPts * (1.4 + uBass * 1.2);
+      // Full-width glowing crimson 992 rear lightblade
+      float tailBar = exp(-abs(hp.y - 0.295) * 95.0) * smoothstep(0.96, 1.03, hp.x) * smoothstep(0.43, 0.39, abs(hp.z));
+      lit += vec3(1.0, 0.10, 0.18) * tailBar * (1.65 + uBass * 1.35);
+      col = lit;
     }
+  } else if (tFloor > 0.0 && tFloor < 18.0) {
+    // 3. Glossy Studio Epoxy Cyclorama Floor with 3D Car AO Shadow, Iridescent Reflection & 32-Band Radial Telemetry Ring!
+    vec3 fp = ro + rd * tFloor;
+    float rF = length(fp.xz);
+    // True 3D SDF ambient occlusion shadow directly beneath chassis & 4 tires
+    float dCar = mapGt3Rs(vec3(fp.x, 0.09, fp.z)).x;
+    float ao = smoothstep(-0.02, 0.34, dCar);
+    float tireContact = 1.0;
+    tireContact *= smoothstep(0.04, 0.19, length(vec2(fp.x + 0.63, abs(fp.z) - 0.415)));
+    tireContact *= smoothstep(0.04, 0.20, length(vec2(fp.x - 0.61, abs(fp.z) - 0.432)));
+    float shadow = ao * (0.25 + 0.75 * tireContact);
+
+    vec3 reflDir = vec3(rd.x, -rd.y, rd.z);
+    vec3 fCol = (vec3(0.014, 0.016, 0.024) + evalStudioSoftboxes(reflDir) * 0.26) * (0.14 + 0.86 * shadow);
+
+    // Iridescent body underglow reflection & headlight/taillight floor pools
+    float carFootprint = exp(-dot(fp.xz * vec2(0.75, 1.55), fp.xz * vec2(0.75, 1.55)) * 1.35);
+    vec3 iridFloor = 0.5 + 0.5 * cos(fbm(fp.xz * 2.4 + t * 0.18) * 6.28 + t * 0.55 + vec3(0.0, 1.95, 3.90));
+    fCol += iridFloor * carFootprint * (0.16 + uEnergy * 0.26) * (0.35 + 0.65 * ao);
+    fCol += vec3(0.75, 0.92, 1.0) * exp(-length(fp.xz - vec2(-1.25, 0.0)) * 2.6) * (0.18 + uBass * 0.28);
+    fCol += vec3(1.0, 0.12, 0.20) * exp(-length(fp.xz - vec2(1.25, 0.0)) * 2.6) * (0.24 + uBass * 0.34);
+
+    // 64-Segment Recessed Studio Turntable Floor Spectrum Ring encircling the 3D GT3 RS (r = 1.38 .. 1.68)
+    if (rF > 1.30 && rF < 1.85) {
+      float ang = atan(fp.z, fp.x);
+      float aNorm = fract((ang + 3.14159265) / 6.2831853);
+      float segId = floor(aNorm * 64.0);
+      float segFr = fract(aNorm * 64.0);
+      float symU = abs(segId / 32.0 - 1.0);
+      float amp = fft(clamp(0.03 + pow(symU, 1.18) * 0.88, 0.03, 0.94));
+      float barOuter = 1.36 + 0.03 + pow(amp, 0.84) * 0.38;
+      float inSeg = smoothstep(0.16, 0.28, segFr) * smoothstep(0.84, 0.72, segFr)
+                  * smoothstep(1.35, 1.365, rF) * smoothstep(barOuter + 0.015, barOuter - 0.01, rF);
+      float ringLine = exp(-abs(rF - 1.34) * 90.0) * 0.45;
+      vec3 ringCol = mix(vec3(0.14, 0.88, 1.0), vec3(0.96, 0.24, 0.88), symU);
+      fCol += ringCol * (inSeg * (0.65 + amp * 1.15) + ringLine * 0.5);
+    }
+
+    col = mix(col, fCol, exp(-tFloor * 0.09));
   }
 
   if (uShowEqLine > 0.5) {
-    float wx = clamp((uv.x - 0.10) / 0.80, 0.01, 0.99);
-    float ly = 0.13 + wave(wx) * (0.042 + uEnergy * 0.03);
-    vec3 eqCol = mix(vec3(0.18, 0.88, 1.0), vec3(0.88, 0.28, 1.0), uv.x);
-    col += eqCol * exp(-abs(uv.y - ly) * 195.0) * smoothstep(0.08, 0.14, uv.x) * smoothstep(0.92, 0.86, uv.x);
+    float wx = clamp((suv.x - 0.12) / 0.76, 0.01, 0.99);
+    float ly = 0.065 + wave(wx) * (0.028 + uEnergy * 0.022);
+    col += mix(vec3(0.18, 0.90, 1.0), vec3(0.96, 0.32, 0.92), suv.x) * exp(-abs(suv.y - ly) * 210.0) * smoothstep(0.10, 0.16, suv.x) * smoothstep(0.90, 0.84, suv.x) * 0.82;
   }
-  gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+  gl_FragColor = vec4(acesToneMap(col * 1.06), 1.0);
 }
 `,
 
@@ -8794,7 +10574,7 @@ void main() {
     float sp = fft(clamp(uv.x, 0.02, 0.96));
     col = mix(col, lumasPalette(uv.x + t * 0.1), exp(-abs(p.y - (-0.43 + sp * 0.07)) * 185.0) * (0.45 + sp * 0.55));
   }
-  gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+  gl_FragColor = vec4(clamp(applyStageLight(clamp(col, 0.0, 1.0)), 0.0, 1.0), 1.0);
 }
 `,
 
@@ -10953,279 +12733,367 @@ void main() {
 }
 `,
 
-  // 13. BIOMORPHIC FROSTED RESIN GALLERY · 6-SCULPTURE MULTI-COLOR ACOUSTIC LIGHT VEINS (@psywhisper)
+  // 13. BIOMORPHIC FROSTED RESIN GALLERY — Raymarched 6-Sculpture Translucent Subsurface Acoustic Gallery
   holoResinVein3d: COMMON_HEADER + `
 vec2 sdCapsuleParam(vec3 p, vec3 a, vec3 b, float rA, float rB) {
   vec3 pa = p - a, ba = b - a;
   float h = clamp(dot(pa, ba) / max(0.0001, dot(ba, ba)), 0.0, 1.0);
   float rad = mix(rA, rB, h);
-  float organicBump = sin(p.x * 16.0 + p.y * 12.0) * cos(p.z * 14.0) * 0.026;
+  float organicBump = sin(p.x * 16.0 + p.y * 12.0) * cos(p.z * 14.0) * 0.022;
   return vec2(length(pa - ba * h) - rad + organicBump, h);
 }
 
-vec2 mapResinVein(vec3 p) {
-  vec3 k0 = vec3(-1.18, -0.76,  0.35);
-  vec3 k1 = vec3(-0.36, -0.34,  0.12);
-  vec3 k2 = vec3( 0.08,  0.18, -0.08);
-  vec3 k3 = vec3(-0.18,  0.66, -0.18);
-  vec3 k4 = vec3( 0.62,  0.88, -0.22);
-  vec3 k5 = vec3( 1.24,  0.54,  0.04);
-  vec2 d0 = sdCapsuleParam(p, k0, k1, 0.14, 0.18);
-  vec2 d1 = sdCapsuleParam(p, k1, k2, 0.18, 0.16);
-  vec2 d2 = sdCapsuleParam(p, k2, k3, 0.16, 0.19);
-  vec2 d3 = sdCapsuleParam(p, k3, k4, 0.19, 0.15);
-  vec2 d4 = sdCapsuleParam(p, k4, k5, 0.15, 0.09);
-  vec2 br = sdCapsuleParam(p, k2, vec3(0.76, -0.05, 0.22), 0.12, 0.07);
-  vec2 best = vec2(d0.x, d0.y * 0.20);
-  if (d1.x < best.x) best = vec2(d1.x, 0.20 + d1.y * 0.20);
-  if (d2.x < best.x) best = vec2(d2.x, 0.40 + d2.y * 0.20);
-  if (d3.x < best.x) best = vec2(d3.x, 0.60 + d3.y * 0.20);
-  if (d4.x < best.x) best = vec2(d4.x, 0.80 + d4.y * 0.20);
-  if (br.x < best.x) best = vec2(br.x, 0.42 + br.y * 0.28);
+vec2 mapResinGallery(vec3 p) {
+  vec2 best = vec2(1e4, 0.0);
+  // 1. Glacier Cyan Coral Vein (sub-bass)
+  vec3 p0 = p - vec3(-1.32, 0.0, 0.0);
+  float d0 = min(sdCapsuleParam(p0, vec3(-0.08,-0.46,0.0), vec3(0.04,0.06,0.05), 0.11, 0.085).x,
+                 sdCapsuleParam(p0, vec3(0.04,0.06,0.05), vec3(-0.10,0.48,-0.04), 0.085, 0.05).x);
+  if (d0 < best.x) best = vec2(d0, 0.0);
+  // 2. Amber-Gold Twisted Spine (bass)
+  vec3 p1 = p - vec3(-0.78, 0.0, 0.06);
+  p1.xz = rot2(p1.y * 2.2) * p1.xz;
+  float d1 = sdCapsuleParam(p1, vec3(0.08,-0.46,0.0), vec3(-0.06,0.42,0.02), 0.10, 0.065).x;
+  if (d1 < best.x) best = vec2(d1, 1.0);
+  // 3. Electric Violet Sea-Fan Arch (vocal/low-mid)
+  vec3 p2 = p - vec3(-0.24, -0.05, -0.04);
+  float d2 = length(vec2(length(p2.xy) - 0.28, p2.z)) - 0.075 + sin(p2.x * 18.0 + p2.y * 14.0) * 0.015;
+  d2 = max(d2, -p2.y - 0.42);
+  if (d2 < best.x) best = vec2(d2, 2.0);
+  // 4. Emerald-Mint Spiral Helix (mid) — tapered rounded organic capsule endpoints
+  vec3 p3 = p - vec3(0.32, 0.0, 0.04);
+  float d3 = min(
+    sdCapsuleParam(p3, vec3(-0.07, -0.44, -0.02), vec3(0.08, -0.10, 0.06), 0.088, 0.074).x,
+    min(
+      sdCapsuleParam(p3, vec3(0.08, -0.10, 0.06), vec3(-0.08, 0.18, -0.05), 0.074, 0.068).x,
+      sdCapsuleParam(p3, vec3(-0.08, 0.18, -0.05), vec3(0.03, 0.40, 0.02), 0.068, 0.042).x
+    )
+  );
+  if (d3 < best.x) best = vec2(d3, 3.0);
+  // 5. Coral-Rose Root Cluster (high-mid)
+  vec3 p4 = p - vec3(0.84, 0.0, -0.04);
+  float d4 = min(sdCapsuleParam(p4, vec3(-0.06,-0.46,0.0), vec3(0.04,0.34,0.04), 0.105, 0.055).x,
+                 sdCapsuleParam(p4, vec3(0.08,-0.42,-0.02), vec3(-0.08,0.22,0.02), 0.085, 0.045).x);
+  if (d4 < best.x) best = vec2(d4, 4.0);
+  // 6. Sapphire-Ice Biomorphic Torus (treble/air)
+  vec3 p5 = p - vec3(1.36, -0.02, 0.02);
+  p5.yz = rot2(0.28) * p5.yz;
+  float d5 = length(vec2(length(p5.xy) - 0.22, p5.z)) - 0.088 + sin(atan(p5.y, p5.x) * 6.0) * 0.014;
+  if (d5 < best.x) best = vec2(d5, 5.0);
   return best;
 }
 
 vec3 calcResinNorm(vec3 p) {
-  vec2 e = vec2(0.010, 0.0);
+  vec2 e = vec2(0.008, 0.0);
   return normalize(vec3(
-    mapResinVein(p + e.xyy).x - mapResinVein(p - e.xyy).x,
-    mapResinVein(p + e.yxy).x - mapResinVein(p - e.yxy).x,
-    mapResinVein(p + e.yyx).x - mapResinVein(p - e.yyx).x
+    mapResinGallery(p + e.xyy).x - mapResinGallery(p - e.xyy).x,
+    mapResinGallery(p + e.yxy).x - mapResinGallery(p - e.yxy).x,
+    mapResinGallery(p + e.yyx).x - mapResinGallery(p - e.yyx).x
   ));
+}
+
+vec3 resinColor(float id) {
+  if (id < 0.5) return vec3(0.14, 0.88, 1.00);
+  if (id < 1.5) return vec3(1.00, 0.68, 0.20);
+  if (id < 2.5) return vec3(0.68, 0.34, 1.00);
+  if (id < 3.5) return vec3(0.18, 0.96, 0.64);
+  if (id < 4.5) return vec3(1.00, 0.38, 0.56);
+  return vec3(0.32, 0.68, 1.00);
 }
 
 void main() {
   vec2 suv = gl_FragCoord.xy / uRes;
-  vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
-
-  // Bespoke 4K 6-Sculpture Multi-Color Translucent Frosted-Resin Gallery Plate
-  if (uHasPlate > 0.5) {
-    vec2 pan = vec2(uCam.x * 0.014 + sin(uTime * 0.18) * 0.005, uCam.y * 0.010);
-    vec2 puv = plateCoverUv(suv, pan, 1.03);
-    vec3 base = samplePlateSharp(puv, 0.24);
-    float maxC = max(base.r, max(base.g, base.b));
-    float minC = min(base.r, min(base.g, base.b));
-    float sat = maxC - minC;
-    float lum = dot(base, vec3(0.299, 0.587, 0.114));
-
-    // Isolate the 6 translucent frosted-resin sculptures & soft optical spill halo onto dark pegboard workbench
-    float resinCore = smoothstep(0.14, 0.56, maxC) * smoothstep(0.05, 0.26, sat + lum * 0.42);
-    float resinShell = smoothstep(0.07, 0.34, maxC) * smoothstep(0.03, 0.18, sat + lum * 0.30);
-
-    // 4-tap local optical subsurface bloom sample for realistic workbench & pegboard light bounce
-    vec2 bo = vec2(0.014, 0.024);
-    vec3 blurCol = 0.25 * (
-      texture2D(uPlate, clamp(puv + vec2( bo.x,  bo.y), 0.002, 0.998)).rgb +
-      texture2D(uPlate, clamp(puv + vec2(-bo.x,  bo.y), 0.002, 0.998)).rgb +
-      texture2D(uPlate, clamp(puv + vec2( bo.x, -bo.y), 0.002, 0.998)).rgb +
-      texture2D(uPlate, clamp(puv + vec2(-bo.x, -bo.y), 0.002, 0.998)).rgb
-    );
-
-    // 6 distinct sculpture zones across the workbench, each mapped to its own frequency band & traveling LED wave:
-    // 1. Glacier Cyan Coral Vein (x < 0.25)        -> Sub-bass
-    // 2. Amber-Gold Twisted Spine (0.25..0.37)     -> Bass / Kick
-    // 3. Electric Violet Sea-Fan Arch (0.37..0.55) -> Vocal / Low-Mid
-    // 4. Emerald-Mint Spiral Helix (0.54..0.64)    -> Mid
-    // 5. Coral-Rose Root Cluster (0.64..0.79)      -> High-Mid
-    // 6. Sapphire-Ice Biomorphic Torus (0.79..1.0) -> Treble / Air
-    float w1 = smoothstep(0.28, 0.20, puv.x);
-    float w2 = smoothstep(0.21, 0.27, puv.x) * smoothstep(0.39, 0.33, puv.x);
-    float w3 = smoothstep(0.34, 0.41, puv.x) * smoothstep(0.57, 0.51, puv.x);
-    float w4 = smoothstep(0.51, 0.56, puv.x) * smoothstep(0.67, 0.62, puv.x);
-    float w5 = smoothstep(0.62, 0.67, puv.x) * smoothstep(0.81, 0.76, puv.x);
-    float w6 = smoothstep(0.76, 0.82, puv.x);
-
-    float f1 = fft(0.06);
-    float f2 = fft(0.18);
-    float f3 = fft(0.34);
-    float f4 = fft(0.52);
-    float f5 = fft(0.70);
-    float f6 = fft(0.86);
-
-    // Traveling internal white-hot LED surges racing up/around each organic sculpture
-    float p1 = exp(-pow(fract(puv.y * 1.45 - uTime * 0.36 + puv.x * 0.8) - 0.5, 2.0) * 18.0);
-    float p2 = exp(-pow(fract(puv.y * 1.65 - uTime * 0.42 + 0.22) - 0.5, 2.0) * 20.0);
-    float p3 = exp(-pow(fract(length((puv - vec2(0.46, 0.42)) * vec2(1.77, 1.0)) * 2.4 - uTime * 0.34) - 0.5, 2.0) * 16.0);
-    float p4 = exp(-pow(fract(puv.y * 2.1 - uTime * 0.48 + sin(puv.y * 16.0) * 0.08) - 0.5, 2.0) * 18.0);
-    float p5 = exp(-pow(fract(puv.y * 1.55 - uTime * 0.38 + puv.x * 1.1) - 0.5, 2.0) * 18.0);
-    float p6 = exp(-pow(fract(atan(puv.y - 0.48, puv.x - 0.89) / 6.28318 + uTime * 0.32) - 0.5, 2.0) * 14.0);
-
-    float bandDrive = w1 * (f1 * 1.15 + uBass * 0.45) + w2 * (f2 * 1.15 + uBass * 0.35)
-                    + w3 * (f3 * 1.20 + uMid * 0.45)  + w4 * (f4 * 1.20 + uMid * 0.35)
-                    + w5 * (f5 * 1.20 + uHigh * 0.40) + w6 * (f6 * 1.25 + uHigh * 0.55);
-    float surge = w1 * p1 + w2 * p2 + w3 * p3 + w4 * p4 + w5 * p5 + w6 * p6;
-
-    // Modulate base brightness so quiet moments feel moody & dark, then ignite vividly with audio!
-    float darkMod = mix(0.68, 1.05, clamp(bandDrive * 0.65 + surge * 0.35, 0.0, 1.0));
-    vec3 col = base * mix(0.84, darkMod, resinShell);
-
-    // Subsurface internal chroma amplification + blinding milky-white LED core inside the frosted resin
-    vec3 pureTint = base / max(maxC, 0.08);
-    float hotCore = resinCore * (0.22 + bandDrive * 0.72 + surge * (0.78 + uEnergy * 0.55));
-    vec3 sssGlow = mix(pureTint, vec3(0.95, 0.98, 1.0), smoothstep(0.45, 1.25, hotCore));
-    col += sssGlow * hotCore * 0.62;
-
-    // Soft colored workbench & pegboard bounce light expanding around energized pieces
-    float spillEnergy = 0.16 + bandDrive * 0.42 + surge * 0.36;
-    col += blurCol * spillEnergy * (1.0 - resinCore * 0.5) * 0.48;
-
-    if (uShowEqLine > 0.5) {
-      float sp = fft(clamp(suv.x, 0.02, 0.96));
-      vec3 eqC = mix(vec3(0.22, 0.88, 1.0), vec3(0.98, 0.48, 0.65), suv.x);
-      col += eqC * exp(-abs(uv.y - (-0.43 + sp * 0.08)) * 185.0) * (0.22 + sp * 0.52);
-    }
-    gl_FragColor = vec4(acesToneMap(col * 1.04) + (hash(gl_FragCoord.xy) - 0.5) / 255.0, 1.0);
-    return;
-  }
-
-  // Procedural raymarched fallback when plate unavailable
-  float yaw = sin(uTime * 0.15) * 0.28 + uCam.x * 1.4;
-  float pitch = 0.22 + uCam.y * 0.7;
-  vec3 ro = vec3(sin(yaw) * 2.55, pitch * 1.2, cos(yaw) * 2.55);
-  vec3 ta = vec3(0.0, 0.08, 0.0);
+  vec2 uv = fitUv(0.86);
+  float yaw = uCam.x * 0.28 + sin(uTime * 0.14) * 0.05;
+  float pitch = clamp(0.14 + uCam.y * 0.22, -0.1, 0.48);
+  vec3 ro = vec3(sin(yaw) * 3.1, 0.24 + pitch * 1.1, cos(yaw) * 3.1);
+  vec3 ta = vec3(0.0, -0.02, 0.0);
   vec3 ww = normalize(ta - ro);
   vec3 uu = normalize(cross(ww, vec3(0.0, 1.0, 0.0)));
   vec3 vv = cross(uu, ww);
-  vec3 rd = normalize(uv.x * uu + uv.y * vv + 1.48 * ww);
-  vec3 col = vec3(0.012, 0.014, 0.018);
-  float dist = 0.2;
+  vec3 rd = normalize(uv.x * uu + uv.y * vv + 1.50 * ww);
+
+  // Dark gallery backdrop with subtle architectural matte pegboard depth texture
+  float peg = smoothstep(0.16, 0.08, length(fract(uv * 22.0) - 0.5));
+  vec3 col = mix(vec3(0.014, 0.016, 0.024), vec3(0.008, 0.009, 0.014), peg * 0.45);
+
+  // Dark satin obsidian gallery plinth table (y = -0.46) with bounce reflections
+  float plinthY = -0.46;
+  float tPlinth = rd.y < -0.002 ? (plinthY - ro.y) / rd.y : 1e5;
+  if (tPlinth > 0.0 && tPlinth < 14.0) {
+    vec3 pp = ro + rd * tPlinth;
+    vec3 pCol = vec3(0.018, 0.020, 0.028) + fbm(pp.xz * 8.0) * 0.008;
+    // Soft colored bounce pools beneath each of the 6 frosted-resin sculptures
+    for (int i = 0; i < 6; i++) {
+      float fi = float(i);
+      float xPos = mix(-1.32, 1.36, fi / 5.0);
+      float amp = fft(clamp(0.06 + fi * 0.16, 0.04, 0.92));
+      float pool = exp(-dot(pp.xz - vec2(xPos, 0.0), pp.xz - vec2(xPos, 0.0)) * 5.2);
+      pCol += resinColor(fi) * pool * (0.20 + amp * 0.55);
+    }
+    col = mix(col, pCol, exp(-tPlinth * 0.12));
+  }
+
+  float t = 0.25;
   bool hit = false;
-  float prog = 0.0;
-  for (int i = 0; i < 60; i++) {
-    vec3 p = ro + rd * dist;
-    vec2 h = mapResinVein(p);
-    if (h.x < 0.005) { hit = true; prog = h.y; break; }
-    dist += h.x * 0.82;
-    if (dist > 8.0) break;
+  float hitId = 0.0;
+  for (int i = 0; i < 56; i++) {
+    vec3 p = ro + rd * t;
+    vec2 h = mapResinGallery(p);
+    if (h.x < 0.006) { hit = true; hitId = h.y; break; }
+    if (t > 8.5 || t > tPlinth) break;
+    t += max(0.015, h.x * 0.78);
   }
   if (hit) {
-    vec3 hp = ro + rd * dist;
+    vec3 hp = ro + rd * t;
     vec3 n = calcResinNorm(hp);
     float ndv = max(dot(n, -rd), 0.0);
-    float fBin = fft(clamp(0.04 + prog * 0.88, 0.02, 0.94));
-    float surge1 = exp(-pow((prog - fract(uTime * 0.34)) * 4.5, 2.0));
-    float coreEnergy = 0.28 + surge1 * (1.35 + uBass * 0.85) + fBin * 1.15;
-    vec3 internalGlow = mix(vec3(0.18, 0.76, 1.00), vec3(0.92, 0.98, 1.00), smoothstep(0.28, 0.86, pow(ndv, 1.25) * coreEnergy));
-    col = vec3(0.16, 0.20, 0.25) * 0.35 + internalGlow * coreEnergy * (0.45 + 0.75 * pow(ndv, 1.25));
+    float fres = pow(1.0 - ndv, 3.0);
+    float amp = fft(clamp(0.06 + hitId * 0.16, 0.04, 0.92));
+    float surge = exp(-pow(fract(hp.y * 1.1 - uTime * 0.38 + hitId * 0.21) - 0.5, 2.0) * 16.0);
+    float energy = 0.28 + amp * 1.05 + surge * (0.85 + uBass * 0.45);
+    vec3 tint = resinColor(hitId);
+    // Frosted-resin subsurface milky-white core + soft satin edge glow
+    vec3 sss = mix(tint, vec3(0.96, 0.98, 1.0), smoothstep(0.32, 0.95, pow(ndv, 1.35) * energy));
+    vec3 mat = vec3(0.06, 0.07, 0.09) * 0.45 + sss * energy * (0.38 + 0.65 * pow(ndv, 1.2));
+    mat += tint * fres * (0.45 + amp * 0.45);
+    col = mat;
+  }
+
+  if (uShowEqLine > 0.5) {
+    float sp = fft(clamp(suv.x, 0.02, 0.96));
+    col += mix(vec3(0.22, 0.88, 1.0), vec3(0.98, 0.48, 0.65), suv.x) * exp(-abs(uv.y - (-0.42 + sp * 0.07)) * 185.0) * (0.26 + sp * 0.55);
   }
   gl_FragColor = vec4(acesToneMap(col * 1.06) + (hash(gl_FragCoord.xy) - 0.5) / 255.0, 1.0);
 }
 `,
 
-  // 14. LIQUID LASER EL PAINT · 4K PHOTOREAL ELECTROLUMINESCENT COUPE (@liquidlaser.system)
+  // 14. LIQUID LASER EL PAINT · ELECTROLUMINESCENT COUPE — True 3D Raymarched Hypercar, 3D EL Chevrons & Garage Grating Studio
   holoLiquidLaserCar3d: COMMON_HEADER + `
-float sdBox2D(vec2 p, vec2 b) {
+float elSmin(float a, float b, float k) {
+  float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
+  return mix(b, a, h) - k * h * (1.0 - h);
+}
+float elSmax(float a, float b, float k) {
+  return -elSmin(-a, -b, k);
+}
+float sdElBox2D(vec2 p, vec2 b) {
   vec2 d = abs(p) - b;
   return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0);
+}
+float sdElBox3(vec3 p, vec3 b) {
+  vec3 d = abs(p) - b;
+  return length(max(d, 0.0)) + min(max(d.x, max(d.y, d.z)), 0.0);
+}
+// Local 3D Hypercar Coords: X = length (-1.12 nose .. +1.10 tail), Y = up (0 = grating floor), Z = half-width (±0.50)
+vec2 mapLaserCoupe(vec3 p) {
+  vec3 q = vec3(p.x, p.y, abs(p.z));
+  float fArch = exp(-pow((p.x + 0.65) * 3.8, 2.0));
+  float rArch = exp(-pow((p.x - 0.64) * 3.5, 2.0));
+  float noseT = smoothstep(-1.14, -0.76, p.x);
+  float tailT = smoothstep(1.13, 0.86, p.x);
+  // Hourglass hypercar door pinch + muscular front/rear wheel arches
+  float doorPinch = -0.028 * exp(-pow(p.x * 2.1, 2.0));
+  float halfW = (0.445 + doorPinch + 0.048 * fArch + 0.062 * rArch) * mix(0.62, 1.0, noseT) * mix(0.84, 1.0, tailT);
+  halfW -= max(0.0, p.y - 0.27) * 0.36;
+
+  // Low wedge hypercar hood + aggressive fender ridges + sculpted Kammback tail
+  float wedgeTop = mix(0.135, 0.295, smoothstep(-1.10, -0.34, p.x));
+  float fenderCrease = 0.032 * exp(-pow((q.z - 0.34) * 9.0, 2.0)) * (fArch + rArch * 1.15);
+  float aftDeck = mix(0.325, 0.295, smoothstep(0.38, 1.08, p.x)) + 0.032 * smoothstep(0.88, 1.06, p.x);
+  float lowerTop = (p.x < -0.34 ? wedgeTop : aftDeck) + fenderCrease;
+
+  // Wrap-around fighter-jet teardrop glass canopy dome (x: -0.46 .. +0.58)
+  float cabU = clamp((p.x + 0.44) / 1.02, 0.0, 1.0);
+  float cabTop = 0.285 + 0.225 * sin(pow(cabU, 0.74) * 3.14159265);
+  float cabW = (0.34 - 0.06 * cabU) - max(0.0, p.y - 0.30) * 0.44;
+  float dCab = max(max(p.y - cabTop, 0.24 - p.y), max(q.z - cabW, max(-0.46 - p.x, p.x - 0.58))) - 0.024;
+
+  float floorY = 0.068 + 0.024 * smoothstep(0.76, 1.08, p.x);
+  float dBody = max(max(p.y - lowerTop, floorY - p.y), max(q.z - halfW, abs(p.x + 0.01) - 1.09)) - 0.026;
+  float body = elSmin(dBody, dCab, 0.044);
+
+  // Front aero chin blade + side carbon rocker blades + rear diffuser strakes
+  float chin = sdElBox3(vec3(p.x + 1.02, p.y - 0.060, q.z), vec3(0.09, 0.008, 0.42 * mix(0.65, 1.0, noseT)));
+  float rocker = sdElBox3(vec3(p.x, p.y - 0.064, q.z - 0.445), vec3(0.44, 0.010, 0.022));
+  body = min(body, min(chin, rocker));
+
+  // Subtractive 3D wheel wells
+  float wellF = max(length(vec2(p.x + 0.65, p.y - 0.176)) - 0.200, 0.31 - q.z);
+  float wellR = max(length(vec2(p.x - 0.64, p.y - 0.186)) - 0.212, 0.32 - q.z);
+  body = elSmax(body, -min(wellF, wellR), 0.015);
+
+  // Four True 3D Forged Wheels & Tires (matId = 2.0 tire, 3.0 EL-rimmed forged wheel)
+  bool isF = abs(p.x + 0.65) < abs(p.x - 0.64);
+  vec2 wxy = isF ? vec2(p.x + 0.65, p.y - 0.175) : vec2(p.x - 0.64, p.y - 0.185);
+  float wRad = isF ? 0.175 : 0.186;
+  float wZ = q.z - (isF ? 0.420 : 0.436);
+  float rCyl = length(wxy);
+  float dTire = max(rCyl - wRad, abs(wZ) - 0.066) - 0.011;
+  float dish = smoothstep(0.0, wRad * 0.74, rCyl) * 0.018;
+  float dRim = max(rCyl - wRad * 0.73, abs(wZ - 0.016 + dish) - 0.042);
+  dTire = max(dTire, -max(rCyl - wRad * 0.70, wZ - 0.022));
+
+  // Flush wrap-around tinted canopy glass (matId = 1.0)
+  bool isCanopyGlass = p.y > 0.315 && p.x > -0.42 && p.x < 0.48 && (q.z > 0.22 || p.x < -0.06 || p.x > 0.22) && (p.y < cabTop - 0.018 || p.x < -0.08);
+  vec2 res = vec2(body, isCanopyGlass ? 1.0 : 0.0);
+  if (dTire < res.x) res = vec2(dTire, 2.0);
+  if (dRim < res.x + 0.004 && rCyl < wRad * 0.73 && abs(wZ) < 0.075) res = vec2(min(res.x, dRim), 3.0);
+  return res;
+}
+vec3 calcLaserCoupeNorm(vec3 p) {
+  vec2 e = vec2(0.0032, 0.0);
+  return normalize(vec3(
+    mapLaserCoupe(p + e.xyy).x - mapLaserCoupe(p - e.xyy).x,
+    mapLaserCoupe(p + e.yxy).x - mapLaserCoupe(p - e.yxy).x,
+    mapLaserCoupe(p + e.yyx).x - mapLaserCoupe(p - e.yyx).x
+  ));
+}
+vec3 evalGarageTubes(vec3 dir) {
+  vec3 env = mix(vec3(0.018, 0.024, 0.036), vec3(0.005, 0.007, 0.012), clamp(dir.y * 1.5, 0.0, 1.0));
+  if (dir.y > 0.05) {
+    vec2 cUv = dir.xz / max(0.12, dir.y);
+    // Linear cyan-white cleanroom LED light tubes in dark garage ceiling
+    float tubes = exp(-abs(fract(cUv.y * 0.75 + 0.5) - 0.5) * 18.0) * smoothstep(2.2, 1.4, abs(cUv.x)) * smoothstep(1.8, 1.2, abs(cUv.y));
+    env += vec3(0.72, 0.92, 1.0) * tubes * 1.45 * smoothstep(0.05, 0.24, dir.y);
+  }
+  return env;
 }
 
 void main() {
   vec2 suv = gl_FragCoord.xy / uRes;
-  vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
+  vec2 uv = fitUv(0.84);
   vec3 elCyan = vec3(0.04, 0.92, 1.00);
-  vec3 elHot  = vec3(0.84, 0.99, 1.00);
+  vec3 elHot  = vec3(0.86, 0.99, 1.00);
 
-  // Bespoke 4K Satin-Gunmetal Coupe Plate with Spray-Masked Electroluminescent Door Chevrons & Wheel Arcs
-  if (uHasPlate > 0.5) {
-    vec2 pan = vec2(uCam.x * 0.012 + sin(uTime * 0.22) * 0.004, uCam.y * 0.008);
-    vec2 puv = plateCoverUv(suv, pan, 1.03);
-    vec3 col = samplePlateSharp(puv, 0.26);
-    float lum = dot(col, vec3(0.299, 0.587, 0.114));
+  // Dynamic 3/4 Opposing Studio Camera Orbiting the 3D Electroluminescent Hypercar
+  float yaw = -0.82 + uCam.x * 0.85 + sin(uTime * 0.19) * 0.20;
+  float pitch = clamp(0.16 + uCam.y * 0.18, 0.05, 0.42);
+  float dist = 2.50;
+  vec3 ta = vec3(-0.02, 0.23, 0.0);
+  vec3 ro = ta + vec3(cos(yaw) * dist, pitch * 1.52, sin(yaw) * dist);
+  vec3 ww = normalize(ta - ro);
+  vec3 uu = normalize(cross(ww, vec3(0.0, 1.0, 0.0)));
+  vec3 vv = cross(uu, ww);
+  vec3 rd = normalize(uv.x * uu + uv.y * vv + 1.62 * ww);
 
-    // Slightly deepen ambient studio lighting so EL phosphor paint pops like high-voltage AC panels
-    col *= 0.88;
-    // Audio-reactive overhead garage LED light-bar pulse reflected across hood & roof
-    float overheadBar = smoothstep(0.68, 0.92, puv.y) * smoothstep(0.32, 0.72, lum);
-    col += vec3(0.35, 0.72, 1.0) * overheadBar * (0.14 + uHigh * 0.42);
+  vec3 col = evalGarageTubes(rd);
+  col += elCyan * exp(-abs(rd.y - 0.04) * 5.0) * (0.06 + uEnergy * 0.10);
 
-    // Work in aspect-corrected coordinates centered on the coupe's broad unmarked satin door panel
-    // Door panel bounds in liquid_laser_coupe.jpg: puv.x in [0.335..0.675], puv.y in [0.320..0.485]
-    vec2 doorOrigin = vec2(0.505, 0.402);
-    vec2 dp = (puv - doorOrigin) * vec2(1.777, 1.0);
-    // Clean door panel boundary mask so EL chevrons sit exclusively on sculpted sheet metal
-    float doorClip = smoothstep(0.300, 0.285, abs(dp.x)) * smoothstep(0.088, 0.076, abs(dp.y));
-    float metalMask = smoothstep(0.015, 0.065, lum); // Avoid painting over deep pitch-black wheel wells
-
-    float elTotal = 0.0;
-    float elStencil = 0.0;
-    float elHalo = 0.0;
-
-    // 8 razor-sharp 26-degree forward-swept electroluminescent Liquid-Laser door chevron bars
-    for (int i = 0; i < 8; i++) {
-      float fi = float(i);
-      float u = fi / 7.0;
-      float cx = mix(-0.235, 0.235, u);
-      vec2 lp = dp - vec2(cx, 0.0);
-      vec2 sp = vec2(lp.x - lp.y * 0.48, lp.y);
-      float dBar = sdBox2D(sp, vec2(0.016, 0.056));
-      float barM = smoothstep(0.0028, -0.0018, dBar) * doorClip * metalMask;
-      elStencil = max(elStencil, barM);
-
-      // Live 8-band audio FFT + sequential AC electroluminescent sweep wave
-      float fBin = fft(clamp(0.05 + u * 0.85, 0.02, 0.94));
-      float sweep = 0.5 + 0.5 * sin(uTime * 2.4 - fi * 0.65);
-      float energized = smoothstep(0.14, 0.68, fBin * 1.18 + sweep * 0.44 + uBass * 0.42);
-      elTotal += barM * energized * (0.85 + fBin * 1.05);
-      elHalo += exp(-max(0.0, dBar) * 44.0) * energized * doorClip * 0.18;
-    }
-
-    // Precision upper & lower electroluminescent door-rail pinstripes framing the chevron array
-    float topRail = smoothstep(0.0026, -0.0016, sdBox2D(dp - vec2(0.0,  0.070), vec2(0.268, 0.0042))) * metalMask;
-    float botRail = smoothstep(0.0026, -0.0016, sdBox2D(dp - vec2(0.0, -0.070), vec2(0.268, 0.0042))) * metalMask;
-    // Lower carbon rocker-skirt EL pulse bar
-    float skirtBar = smoothstep(0.0032, -0.0018, sdBox2D((puv - vec2(0.505, 0.298)) * vec2(1.777, 1.0), vec2(0.285, 0.0055)));
-    // Front fender side-vent EL chevron accent near puv (0.295, 0.435)
-    vec2 fvp = (puv - vec2(0.295, 0.438)) * vec2(1.777, 1.0);
-    float fVent = smoothstep(0.0028, -0.0018, sdBox2D(vec2(fvp.x - fvp.y * 0.52, fvp.y), vec2(0.030, 0.0065))) * metalMask;
-
-    float rails = max(max(topRail, botRail), max(skirtBar, fVent));
-    elStencil = max(elStencil, rails);
-    float railEnergy = 0.52 + uBass * 0.85 + uEnergy * 0.45;
-    elTotal += rails * railEnergy;
-
-    // Subtle matte-silver unlit EL phosphor stencil + vivid self-emissive cyan-to-white ignition
-    col = mix(col, col + vec3(0.11, 0.14, 0.17), elStencil * 0.42);
-    col += mix(elCyan, elHot, clamp(elTotal * 0.52, 0.0, 1.0)) * elTotal * 1.42;
-    col += elCyan * elHalo;
-
-    // Pulsing Concentric Electroluminescent Wheel-Lip Arcs on Front (0.214, 0.354) & Rear (0.793, 0.354) Forged Wheels
-    vec2 wF = (puv - vec2(0.214, 0.354)) * vec2(1.777, 1.0);
-    vec2 wR = (puv - vec2(0.793, 0.354)) * vec2(1.777, 1.0);
-    for (int w = 0; w < 2; w++) {
-      vec2 wp = (w == 0) ? wF : wR;
-      float r = length(wp);
-      float ang = atan(wp.y, wp.x);
-      float segArc = smoothstep(0.15, 0.45, cos(ang * 3.0 + uTime * 2.2 * (w == 0 ? 1.0 : -1.0)));
-      float outerRing = exp(-abs(r - 0.072) * 195.0) * (0.45 + 0.55 * segArc);
-      float caliperGlow = exp(-abs(r - 0.044) * 140.0) * smoothstep(0.0, 0.4, (w == 0 ? wp.x : -wp.x) / max(r, 0.001));
-      col += elCyan * outerRing * (0.42 + uBass * 0.95);
-      col += vec3(0.10, 0.72, 1.0) * caliperGlow * (0.35 + uMid * 0.65);
-    }
-
-    // Soft Cyan Underbody Bounce Reflection pooling across the metallic garage floor grating
-    float floorMask = smoothstep(0.305, 0.245, puv.y) * smoothstep(0.05, 0.22, puv.y);
-    float underCarX = exp(-pow((puv.x - 0.505) * 2.6, 2.0));
-    col += elCyan * floorMask * underCarX * (0.18 + uEnergy * 0.42 + uBass * 0.35);
-
-    if (uShowEqLine > 0.5) {
-      float sp = fft(clamp(suv.x, 0.02, 0.96));
-      col += elCyan * exp(-abs(uv.y - (-0.43 + sp * 0.08)) * 185.0) * (0.26 + sp * 0.55);
-    }
-    gl_FragColor = vec4(acesToneMap(col * 1.04) + (hash(gl_FragCoord.xy) - 0.5) / 255.0, 1.0);
-    return;
+  // Raymarch True 3D Fastback Hypercar SDF
+  float tFloor = rd.y < -0.001 ? (-ro.y / rd.y) : 1e5;
+  float rt = 0.25;
+  bool hit = false;
+  float matId = 0.0;
+  for (int i = 0; i < 58; i++) {
+    vec3 hp = ro + rd * rt;
+    vec2 d = mapLaserCoupe(hp);
+    if (d.x < 0.0026) { hit = true; matId = d.y; break; }
+    if (rt > 6.5 || (tFloor > 0.0 && rt > tFloor)) break;
+    rt += max(0.010, d.x * 0.80);
   }
 
-  // Procedural fallback when plate unavailable
-  vec2 p = uv + vec2(uCam.x * 0.18 + sin(uTime * 0.25) * 0.03, uCam.y * 0.12);
-  vec3 col = mix(vec3(0.015, 0.018, 0.026), vec3(0.042, 0.048, 0.062), smoothstep(-0.45, 0.55, uv.y));
-  for (int i = 0; i < 8; i++) {
-    float fi = float(i);
-    float u = fi / 7.0;
-    vec2 lp = p - vec2(mix(-0.30, 0.33, u), -0.105);
-    vec2 sp = vec2(lp.x - lp.y * 0.46, lp.y);
-    float dBar = sdBox2D(sp, vec2(0.026, 0.095));
-    float fBin = fft(clamp(0.05 + u * 0.85, 0.02, 0.94));
-    col += mix(elCyan, elHot, fBin) * smoothstep(0.004, -0.003, dBar) * (0.65 + fBin * 1.1);
+  vec3 keyL = normalize(vec3(0.42, 0.88, 0.32));
+  vec3 fillL = normalize(vec3(-0.62, 0.50, -0.58));
+
+  if (hit) {
+    vec3 hp = ro + rd * rt;
+    vec3 n = calcLaserCoupeNorm(hp);
+    float ndv = max(dot(n, -rd), 0.0);
+    float fres = pow(1.0 - ndv, 3.8);
+    vec3 refl = reflect(rd, n);
+    vec3 tubeRefl = evalGarageTubes(refl);
+    float ndl = max(dot(n, keyL), 0.0);
+    float ndf = max(dot(n, fillL), 0.0);
+    float spec = pow(max(dot(refl, keyL), 0.0), 76.0);
+
+    if (matId > 2.5) {
+      // 3D Concave Forged Wheel with Pulsing Concentric Electroluminescent Rim Rings & 5-Twin Spokes
+      bool isF = abs(hp.x + 0.65) < abs(hp.x - 0.64);
+      vec2 wxy = isF ? vec2(hp.x + 0.65, hp.y - 0.175) : vec2(hp.x - 0.64, hp.y - 0.185);
+      float rW = length(wxy);
+      float ang = atan(wxy.y, wxy.x);
+      float spokes = smoothstep(0.22, 0.60, abs(cos((ang - uFlow * 4.2) * 5.0))) * smoothstep(0.028, 0.045, rW);
+      vec3 rimCol = vec3(0.08, 0.10, 0.14) * (0.4 + ndl * 0.9) + tubeRefl * 0.45 * spokes;
+      float segArc = smoothstep(0.10, 0.45, cos(ang * 3.0 + uTime * 2.4 * (isF ? 1.0 : -1.0)));
+      float outerEl = exp(-abs(rW - (isF ? 0.122 : 0.130)) * 165.0) * (0.45 + 0.55 * segArc);
+      float hubEl = exp(-abs(rW - 0.044) * 155.0);
+      rimCol += elCyan * outerEl * (1.15 + uBass * 1.35) + vec3(0.14, 0.72, 1.0) * hubEl * (0.75 + uMid * 0.95);
+      col = rimCol;
+    } else if (matId > 1.5) {
+      // Low-profile performance tire tread & sidewall
+      col = vec3(0.018, 0.020, 0.026) * (0.45 + ndl * 0.8 + ndf * 0.35) + tubeRefl * fres * 0.16;
+    } else if (matId > 0.5) {
+      // Dark Smoked Fighter-Canopy Glass reflecting linear ceiling LED tubes
+      col = mix(vec3(0.010, 0.015, 0.024), tubeRefl * 1.25 + elCyan * 0.08, 0.26 + fres * 0.72) + vec3(1.0) * spec * 1.35;
+    } else {
+      // Satin-Gunmetal Metallic Bodywork + 3D Body-Contoured Electroluminescent Liquid-Laser Chevron Array!
+      vec3 gunmetal = vec3(0.052, 0.062, 0.082) * (0.32 + ndl * 1.05 + ndf * 0.48);
+      gunmetal = mix(gunmetal, tubeRefl * 1.15, 0.10 + fres * 0.58) + vec3(0.85, 0.95, 1.0) * spec * 0.95;
+
+      // 8 Razor-Sharp 28° Forward-Swept 3D Door & Quarter-Panel EL Chevrons (mapped cleanly on both 3D flanks!)
+      float flankMask = smoothstep(0.32, 0.38, abs(hp.z)) * smoothstep(0.42, 0.38, abs(hp.x)) * smoothstep(0.08, 0.10, hp.y) * smoothstep(0.31, 0.28, hp.y);
+      float elTotal = 0.0;
+      float elHalo = 0.0;
+      if (abs(hp.z) > 0.30 && abs(hp.x) < 0.46) {
+        vec2 dp = vec2(hp.x, hp.y - 0.195);
+        for (int i = 0; i < 8; i++) {
+          float fi = float(i);
+          float u = fi / 7.0;
+          vec2 lp = dp - vec2(mix(-0.33, 0.33, u), 0.0);
+          vec2 sp = vec2(lp.x + lp.y * 0.54, lp.y);
+          float dBar = sdElBox2D(sp, vec2(0.018, 0.068));
+          float fBin = fft(clamp(0.04 + u * 0.86, 0.02, 0.94));
+          float sweep = 0.5 + 0.5 * sin(uTime * 2.6 - fi * 0.62);
+          float en = smoothstep(0.12, 0.66, fBin * 1.22 + sweep * 0.42 + uBass * 0.40);
+          elTotal += smoothstep(0.004, -0.002, dBar) * flankMask * en * (0.95 + fBin * 1.15);
+          elHalo += exp(-max(0.0, dBar) * 38.0) * flankMask * en * 0.22;
+        }
+        // Upper/lower 3D door EL laser rails + carbon rocker-skirt EL plasma strip
+        float topRail = smoothstep(0.004, -0.002, sdElBox2D(dp - vec2(0.0, 0.082), vec2(0.37, 0.004))) * smoothstep(0.32, 0.38, abs(hp.z));
+        float botRail = smoothstep(0.004, -0.002, sdElBox2D(dp - vec2(0.0, -0.082), vec2(0.37, 0.004))) * smoothstep(0.32, 0.38, abs(hp.z));
+        elTotal += max(topRail, botRail) * (0.65 + uBass * 0.85);
+      }
+      // Lower rocker-skirt EL bar & twin hood chevron pinstripes visible from 3/4 front!
+      float skirtEl = exp(-abs(hp.y - 0.072) * 140.0) * smoothstep(0.41, 0.445, abs(hp.z)) * smoothstep(0.46, 0.40, abs(hp.x));
+      float hoodEl = exp(-abs(abs(hp.z) - (0.14 + (hp.x + 1.0) * 0.16)) * 130.0) * smoothstep(-1.02, -0.92, hp.x) * smoothstep(-0.38, -0.48, hp.x) * step(0.14, hp.y);
+      elTotal += (skirtEl + hoodEl * 0.85) * (0.60 + uEnergy * 0.85 + uBass * 0.55);
+
+      gunmetal += mix(elCyan, elHot, clamp(elTotal * 0.55, 0.0, 1.0)) * elTotal * 1.65 + elCyan * elHalo;
+
+      // Aggressive Cyber-Laser DRL Headlight Blades & Full-Width Rear Laser Lightbar
+      float frontBlade = exp(-abs(hp.y - (0.175 + abs(hp.z) * 0.06)) * 115.0) * smoothstep(-0.98, -1.06, hp.x) * smoothstep(0.16, 0.22, abs(hp.z)) * smoothstep(0.41, 0.38, abs(hp.z));
+      float rearBlade = exp(-abs(hp.y - 0.285) * 110.0) * smoothstep(1.01, 1.07, hp.x) * smoothstep(0.44, 0.40, abs(hp.z));
+      gunmetal += vec3(0.82, 0.97, 1.0) * frontBlade * (1.7 + uBass * 1.3);
+      gunmetal += vec3(1.0, 0.12, 0.26) * rearBlade * (1.7 + uBass * 1.2);
+      col = gunmetal;
+    }
+  } else if (tFloor > 0.0 && tFloor < 18.0) {
+    // Metallic Garage Grating Studio Floor with True 3D Car AO Shadow & Cyan EL Underbody Bounce!
+    vec3 fp = ro + rd * tFloor;
+    float grateX = step(0.16, fract(fp.x * 11.0));
+    float grateZ = step(0.16, fract(fp.z * 11.0));
+    float grate = 0.72 + 0.28 * grateX * grateZ;
+    float dCar = mapLaserCoupe(vec3(fp.x, 0.085, fp.z)).x;
+    float ao = smoothstep(-0.02, 0.32, dCar);
+    float tireAO = smoothstep(0.04, 0.19, length(vec2(fp.x + 0.65, abs(fp.z) - 0.420)))
+                 * smoothstep(0.04, 0.20, length(vec2(fp.x - 0.64, abs(fp.z) - 0.436)));
+
+    vec3 reflDir = vec3(rd.x, -rd.y, rd.z);
+    vec3 fCol = (vec3(0.012, 0.016, 0.024) + evalGarageTubes(reflDir) * 0.22) * grate * (0.16 + 0.84 * ao * (0.25 + 0.75 * tireAO));
+
+    // Vivid Cyan EL Flank & Underbody Phosphor Bounce pooling through metallic grating
+    float flankPool = exp(-pow(abs(fp.z) - 0.46, 2.0) * 14.0) * exp(-fp.x * fp.x * 1.8);
+    float underPool = exp(-dot(fp.xz * vec2(0.8, 1.6), fp.xz * vec2(0.8, 1.6)) * 1.6);
+    fCol += elCyan * (flankPool * (0.38 + uEnergy * 0.65) + underPool * (0.22 + uBass * 0.45)) * grate;
+    fCol += vec3(0.80, 0.96, 1.0) * exp(-length(fp.xz - vec2(-1.30, 0.0)) * 2.6) * (0.20 + uBass * 0.30);
+    fCol += vec3(1.0, 0.14, 0.28) * exp(-length(fp.xz - vec2(1.30, 0.0)) * 2.6) * (0.20 + uBass * 0.30);
+    col = mix(col, fCol, exp(-tFloor * 0.09));
+  }
+
+  if (uShowEqLine > 0.5) {
+    float sp = fft(clamp(suv.x, 0.02, 0.96));
+    col += elCyan * exp(-abs(suv.y - (0.065 + sp * 0.075)) * 195.0) * smoothstep(0.08, 0.14, suv.x) * smoothstep(0.92, 0.86, suv.x) * (0.34 + sp * 0.65);
   }
   gl_FragColor = vec4(acesToneMap(col * 1.06) + (hash(gl_FragCoord.xy) - 0.5) / 255.0, 1.0);
 }
@@ -11268,8 +13136,6 @@ export class SonoraWebGLEngine {
     this.audioData = null;
     this.audioData32 = null;
     this.audioTex = null;
-    this.dummyPlateTex = null;
-    this.plateTextures = {};
     this.quadBuf = null;
     this._boundProg = null;
     this._onWinMove = null;
@@ -11287,6 +13153,15 @@ export class SonoraWebGLEngine {
     this.supported = true;
     this.customBody = '';
     this._accumFlow = 0;
+    this.stageExposure = 1.0;
+    this.stageBloom = 1.0;
+    this.stageRig = 0;
+  }
+
+  setStageLighting(exposure = 1.0, bloom = 1.0, rigIdx = 0) {
+    this.stageExposure = Math.max(0.5, Math.min(1.65, Number(exposure) || 1.0));
+    this.stageBloom = Math.max(0.0, Math.min(1.6, Number.isFinite(Number(bloom)) ? Number(bloom) : 1.0));
+    this.stageRig = Number(rigIdx) || 0;
   }
 
   setShowEqLine(on) {
@@ -11382,10 +13257,8 @@ export class SonoraWebGLEngine {
       uEnergy: gl.getUniformLocation(prog, 'uEnergy'),
       uLight: gl.getUniformLocation(prog, 'uLight'),
       uShowEqLine: gl.getUniformLocation(prog, 'uShowEqLine'),
+      uStage: gl.getUniformLocation(prog, 'uStage'),
       uAudio: gl.getUniformLocation(prog, 'uAudio'),
-      uPlate: gl.getUniformLocation(prog, 'uPlate'),
-      uHasPlate: gl.getUniformLocation(prog, 'uHasPlate'),
-      uPlateRes: gl.getUniformLocation(prog, 'uPlateRes'),
     };
     return { ok: true };
   }
@@ -11395,7 +13268,6 @@ export class SonoraWebGLEngine {
     if (!gl) return;
     this.programs = {};
     this.shaders = [];
-    this.plateTextures = {};
     this._boundProg = null;
     if (!this.audioData) {
       this.audioData = new Uint8Array(AUDIO_TEX_W * 2 * 4);
@@ -11414,17 +13286,6 @@ export class SonoraWebGLEngine {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, AUDIO_TEX_W, 2, 0, gl.RGBA, gl.UNSIGNED_BYTE, this.audioData);
-
-    // 1x1 dark fallback plate texture on TEXTURE1 so samplers are always complete
-    this.dummyPlateTex = gl.createTexture();
-    gl.activeTexture(gl.TEXTURE1);
-    gl.bindTexture(gl.TEXTURE_2D, this.dummyPlateTex);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([8, 10, 14, 255]));
-    gl.activeTexture(gl.TEXTURE0);
   }
 
   mount(mode = 'gaia') {
@@ -11462,8 +13323,6 @@ export class SonoraWebGLEngine {
         this.gl = gl;
         this._initGpuResources();
 
-        preloadAllScenePlates();
-
         canvas.addEventListener('webglcontextlost', (e) => {
           e.preventDefault();
           this.active = false;
@@ -11495,45 +13354,6 @@ export class SonoraWebGLEngine {
     return true;
   }
 
-  _bindPlateTexture(mode) {
-    const gl = this.gl;
-    if (!gl) return { ready: false, w: 1, h: 1 };
-    if (!hasScenePlateKey(mode)) {
-      gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_2D, this.dummyPlateTex);
-      gl.activeTexture(gl.TEXTURE0);
-      return { ready: false, w: 1, h: 1 };
-    }
-    const existing = this.plateTextures[mode];
-    if (existing && existing.ready) {
-      gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_2D, existing.tex);
-      gl.activeTexture(gl.TEXTURE0);
-      return existing;
-    }
-    const entry = getScenePlate(mode);
-    if (entry && entry.ready && entry.img) {
-      const tex = gl.createTexture();
-      gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_2D, tex);
-      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, entry.img);
-      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-      gl.activeTexture(gl.TEXTURE0);
-      const rec = { tex, ready: true, w: entry.width || 1600, h: entry.height || 900 };
-      this.plateTextures[mode] = rec;
-      return rec;
-    }
-    gl.activeTexture(gl.TEXTURE1);
-    gl.bindTexture(gl.TEXTURE_2D, this.dummyPlateTex);
-    gl.activeTexture(gl.TEXTURE0);
-    return { ready: false, w: 1, h: 1 };
-  }
-
   dispose() {
     this.active = false;
     if (this._onWinMove) {
@@ -11551,8 +13371,6 @@ export class SonoraWebGLEngine {
         Object.values(this.programs).forEach((p) => { if (p?.prog) gl.deleteProgram(p.prog); });
         this.shaders.forEach((s) => gl.deleteShader(s));
         if (this.audioTex) gl.deleteTexture(this.audioTex);
-        if (this.dummyPlateTex) gl.deleteTexture(this.dummyPlateTex);
-        Object.values(this.plateTextures || {}).forEach((rec) => { if (rec?.tex) gl.deleteTexture(rec.tex); });
         if (this.quadBuf) gl.deleteBuffer(this.quadBuf);
         gl.getExtension('WEBGL_lose_context')?.loseContext();
       }
@@ -11566,11 +13384,9 @@ export class SonoraWebGLEngine {
     this.gl = null;
     this.programs = {};
     this.shaders = [];
-    this.plateTextures = {};
     this.audioData = null;
     this.audioData32 = null;
     this.audioTex = null;
-    this.dummyPlateTex = null;
     this.quadBuf = null;
     this._boundProg = null;
     this._lastData = null;
@@ -11620,6 +13436,7 @@ export class SonoraWebGLEngine {
     gl.shaderSource(fs, fragSrc);
     gl.compileShader(fs);
     if (!gl.getShaderParameter(fs, gl.COMPILE_STATUS)) {
+      console.error(`[Sonora WebGL] Fragment shader compile failed for "${mode}":`, gl.getShaderInfoLog(fs));
       gl.deleteShader(vs);
       gl.deleteShader(fs);
       if (mode === 'custom') {
@@ -11635,6 +13452,7 @@ export class SonoraWebGLEngine {
     gl.attachShader(prog, fs);
     gl.linkProgram(prog);
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      console.error(`[Sonora WebGL] Program link failed for "${mode}":`, gl.getProgramInfoLog(prog));
       gl.deleteProgram(prog);
       gl.deleteShader(vs);
       gl.deleteShader(fs);
@@ -11656,10 +13474,8 @@ export class SonoraWebGLEngine {
       uEnergy: gl.getUniformLocation(prog, 'uEnergy'),
       uLight: gl.getUniformLocation(prog, 'uLight'),
       uShowEqLine: gl.getUniformLocation(prog, 'uShowEqLine'),
+      uStage: gl.getUniformLocation(prog, 'uStage'),
       uAudio: gl.getUniformLocation(prog, 'uAudio'),
-      uPlate: gl.getUniformLocation(prog, 'uPlate'),
-      uHasPlate: gl.getUniformLocation(prog, 'uHasPlate'),
-      uPlateRes: gl.getUniformLocation(prog, 'uPlateRes'),
     };
     return this.programs[mode];
   }
@@ -11766,8 +13582,6 @@ export class SonoraWebGLEngine {
     gl.bindTexture(gl.TEXTURE_2D, this.audioTex);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, AUDIO_TEX_W, 2, gl.RGBA, gl.UNSIGNED_BYTE, this.audioData);
 
-    const plateInfo = this._bindPlateTexture(this.mode);
-
     if (this._boundProg !== p.prog) {
       this._boundProg = p.prog;
       gl.useProgram(p.prog);
@@ -11775,7 +13589,6 @@ export class SonoraWebGLEngine {
       gl.enableVertexAttribArray(p.aPos);
       gl.vertexAttribPointer(p.aPos, 2, gl.FLOAT, false, 0, 0);
       gl.uniform1i(p.uAudio, 0);
-      if (p.uPlate) gl.uniform1i(p.uPlate, 1);
     }
 
     const safeDt = dt > 0.0002 && dt < 0.2 ? dt : 0.01667;
@@ -11792,8 +13605,7 @@ export class SonoraWebGLEngine {
     gl.uniform1f(p.uEnergy, energy);
     gl.uniform1f(p.uLight, this.isLight ? 1.0 : 0.0);
     if (p.uShowEqLine) gl.uniform1f(p.uShowEqLine, this.showEqLine ? 1.0 : 0.0);
-    if (p.uHasPlate) gl.uniform1f(p.uHasPlate, plateInfo.ready ? 1.0 : 0.0);
-    if (p.uPlateRes) gl.uniform2f(p.uPlateRes, plateInfo.w, plateInfo.h);
+    if (p.uStage) gl.uniform3f(p.uStage, this.stageExposure, this.stageBloom, this.stageRig);
 
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }

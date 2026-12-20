@@ -8,7 +8,6 @@ import {
   drawChassisShadow,
   drawAutoCrest,
 } from './brand-emblems.js';
-import { getScenePlate } from './scene-plates.js';
 
 const MONO_FONT = '"JetBrains Mono", "SF Mono", ui-monospace, monospace';
 
@@ -427,20 +426,35 @@ export class LuxuryAutomotiveSuite {
       ctx.fillText(`RB26DETT · BOOST ${(this.boost * 26.8).toFixed(1)} PSI · RPM ${Math.round(this.rpm * 8500)} · INJ ${(this.highLoad * 95).toFixed(0)}%`, cx, sy + 28);
     } else if (mode === 'auto8-lfa') {
       // -----------------------------------------------------------------------
-      // 2012 LEXUS LFA V10 — PHOTOREAL CARBON/ALCANTARA COWL + PHYSICALLY SLIDING TFT BEZEL RING
+      // 2012 LEXUS LFA V10 — PROCEDURAL WOVEN CARBON/ALCANTARA COWL + PHYSICALLY SLIDING TFT BEZEL RING
       // -----------------------------------------------------------------------
-      const lfaPlate = getScenePlate('cockpit-lfa');
-      if (lfaPlate && lfaPlate.ready && lfaPlate.img) {
-        ctx.save();
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(rx + 6, ry + 42, rw - 12, rh - 48, 10);
+      ctx.clip();
+      const lfaBg = ctx.createLinearGradient(rx, ry + 42, rx, ry + rh);
+      lfaBg.addColorStop(0, '#10151f');
+      lfaBg.addColorStop(0.28, '#0b0f17');
+      lfaBg.addColorStop(1, '#04060b');
+      ctx.fillStyle = lfaBg;
+      ctx.fillRect(rx + 4, ry + 30, rw - 8, rh - 26);
+      // Subtle diagonal 2x2 woven carbon-fiber twill sheen flanking the recessed TFT bay
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.065)';
+      ctx.lineWidth = 1.2;
+      for (let d = -rh; d < rw + rh; d += 11) {
         ctx.beginPath();
-        ctx.roundRect(rx + 6, ry + 42, rw - 12, rh - 48, 10);
-        ctx.clip();
-        ctx.imageSmoothingEnabled = true;
-        if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
-        ctx.globalAlpha = 0.90;
-        ctx.drawImage(lfaPlate.img, rx + 4, ry + 30, rw - 8, rh - 26);
-        ctx.restore();
+        ctx.moveTo(rx + d, ry + 42);
+        ctx.lineTo(rx + d - rh * 0.45, ry + rh);
+        ctx.stroke();
       }
+      // Sculpted upper Alcantara binnacle eyebrow highlight
+      const browG = ctx.createRadialGradient(cx, ry + 56, 20, cx, ry + 64, rw * 0.48);
+      browG.addColorStop(0, 'rgba(56, 189, 248, 0.14)');
+      browG.addColorStop(0.6, 'rgba(30, 41, 59, 0.08)');
+      browG.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = browG;
+      ctx.fillRect(rx + 6, ry + 42, rw - 12, rh * 0.30);
+      ctx.restore();
 
       // Recessed matte pitch-black TFT screen bay cleanly nested inside the Alcantara & carbon cowl
       const bayW = rw * 0.72;
@@ -596,22 +610,37 @@ export class LuxuryAutomotiveSuite {
     } else if (mode === 'auto8-countach') {
       // -----------------------------------------------------------------------
       // 1985 LAMBORGHINI COUNTACH LP5000 QV — DEAD-CENTER SYMMETRIC WEDGE DASH
-      // Photorealistic stitched Italian leather surround + centered
+      // Procedural stitched Italian saddle-black leather surround + centered
       // Bertone matte-black gauge fascia + Veglia Borletti 320 km/h & 9000 RPM +
       // 4 aux gauges + authentic rectangular Italian warning check-panel + V12 EQ
       // -----------------------------------------------------------------------
-      const cPlate = getScenePlate('cockpit-countach');
-      if (cPlate && cPlate.ready && cPlate.img) {
-        ctx.save();
-        ctx.beginPath();
-        ctx.roundRect(rx + 6, ry + 42, rw - 12, rh - 48, 10);
-        ctx.clip();
-        ctx.imageSmoothingEnabled = true;
-        if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
-        ctx.globalAlpha = 0.88;
-        ctx.drawImage(cPlate.img, rx + 4, ry + 32, rw - 8, rh - 30);
-        ctx.restore();
-      }
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(rx + 6, ry + 42, rw - 12, rh - 48, 10);
+      ctx.clip();
+      const cBg = ctx.createLinearGradient(rx, ry + 42, rx, ry + rh);
+      cBg.addColorStop(0, '#1c1512');
+      cBg.addColorStop(0.24, '#0f0d0c');
+      cBg.addColorStop(1, '#060506');
+      ctx.fillStyle = cBg;
+      ctx.fillRect(rx + 4, ry + 32, rw - 8, rh - 30);
+      // Warm amber sunset reflection grazing upper Bertone leather cowl
+      const ambG = ctx.createRadialGradient(cx, ry + 54, 18, cx, ry + 64, rw * 0.52);
+      ambG.addColorStop(0, 'rgba(251, 146, 60, 0.14)');
+      ambG.addColorStop(0.55, 'rgba(180, 83, 9, 0.05)');
+      ambG.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = ambG;
+      ctx.fillRect(rx + 6, ry + 42, rw - 12, rh * 0.34);
+      // Fine saddle-leather stitched seam accents down flanking side bolsters
+      ctx.strokeStyle = 'rgba(251, 146, 60, 0.22)';
+      ctx.lineWidth = 1.0;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(rx + 28, ry + 48); ctx.lineTo(rx + 18, ry + rh - 14);
+      ctx.moveTo(rx + rw - 28, ry + 48); ctx.lineTo(rx + rw - 18, ry + rh - 14);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
 
       const bTop = ry + 50;
       const bBot = ry + rh - 18;
@@ -872,6 +901,22 @@ export class LuxuryAutomotiveSuite {
       ctx.fillStyle = '#ffffff';
       ctx.textAlign = 'center';
       ctx.fillText(`DRS OPEN  ·  ${Math.round(this.rpm * 13500)} RPM  ·  ${Math.round(85 + this.rpm * 135)} MPH`, cx, sy + 26);
+    }
+
+    if (this.vfdSubMode === 1 || this.vfdSubMode === 2) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(rx, ry, rw, rh, 12);
+      ctx.clip();
+      ctx.globalCompositeOperation = 'lighter';
+      const lg = ctx.createRadialGradient(cx, cy, 10, cx, cy, rw * 0.55);
+      lg.addColorStop(0, this.vfdSubMode === 1
+        ? `rgba(255, 148, 48, ${(0.10 + this.rpm * 0.08).toFixed(3)})`
+        : `rgba(34, 211, 238, ${(0.10 + this.rpm * 0.08).toFixed(3)})`);
+      lg.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = lg;
+      ctx.fillRect(rx, ry, rw, rh);
+      ctx.restore();
     }
 
     drawOpticalGlassOverlay(ctx, rx, ry, rw, rh, 12, 0.05);

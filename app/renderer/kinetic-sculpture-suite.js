@@ -100,123 +100,272 @@ export class KineticSculptureSuite {
       drawFin(bx2, by2 + 64, 22 + this.high * 18, 15 + this.high * 10, -0.4 - a1, '#2563eb');
       drawFin(cx, topY + 28, 18 + this.mid * 14, 12, a0 * 0.5, '#f1f5f9');
     } else if (mode === 'kin8-strandbeest') {
-      // Theo Jansen PVC-Tube Articulated Coastal Strandbeest Walker (smooth walkPhase!)
+      // Theo Jansen Strandbeest on Noordwijk Low-Tide Wet Sand Beach with Mirror Reflections
+      const hy = h * 0.74;
       const sky = ctx.createLinearGradient(0, 0, 0, h);
-      sky.addColorStop(0, '#0c1624');
-      sky.addColorStop(0.72, '#1d2738');
-      sky.addColorStop(0.75, '#2b251c');
-      sky.addColorStop(1, '#12100d');
+      sky.addColorStop(0, '#0b1626');
+      sky.addColorStop(0.55, '#1d2d44');
+      sky.addColorStop(0.73, '#414f63');
+      sky.addColorStop(0.74, '#242933');
+      sky.addColorStop(0.84, '#1c1d22');
+      sky.addColorStop(1, '#09090d');
       ctx.fillStyle = sky;
       ctx.fillRect(0, 0, w, h);
 
-      const hy = h * 0.76;
+      // Distant North Sea surf foam ribbon at low-tide horizon
+      const foamA = 0.25 + this.high * 0.2;
+      ctx.strokeStyle = `rgba(226, 232, 240, ${foamA.toFixed(3)})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let x = 0; x <= w; x += 24) {
+        const fy = hy + Math.sin(x * 0.018 + this.time * 0.8) * 2.5;
+        if (x === 0) ctx.moveTo(x, fy); else ctx.lineTo(x, fy);
+      }
+      ctx.stroke();
+
       const spineY = cy - R * 0.18;
-      // Central bamboo/PVC spine truss + wind sails
-      ctx.strokeStyle = '#d6c69c';
-      ctx.lineWidth = 3.2;
+      // Double-tube golden-ivory PVC spine truss
+      ctx.strokeStyle = '#9c8a62';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(w * 0.14, spineY - 8);
+      ctx.lineTo(w * 0.86, spineY - 8);
+      ctx.stroke();
+      ctx.strokeStyle = '#efe5c8';
+      ctx.lineWidth = 3.8;
       ctx.beginPath();
       ctx.moveTo(w * 0.14, spineY);
       ctx.lineTo(w * 0.86, spineY);
       ctx.stroke();
 
-      for (let i = 0; i < 8; i++) {
-        const bx = w * 0.16 + (i / 7) * w * 0.68;
+      const bays = 8;
+      for (let i = 0; i < bays; i++) {
+        const bx = w * 0.16 + (i / (bays - 1)) * w * 0.68;
         const b = this.bands[i * 4];
         const ph = this.walkPhase + i * 0.85;
-        const crankX = bx + Math.cos(ph) * 26;
-        const crankY = spineY + Math.sin(ph) * 20;
-        const kneeX = bx + Math.cos(ph - 0.7) * 48;
-        const kneeY = spineY + 62 + Math.sin(ph - 0.7) * 24;
-        const footX = bx + Math.cos(ph + 0.6) * 56;
-        const footY = hy - Math.max(0, Math.sin(ph + 0.6) * (36 + b * 48));
+        const crankX = bx + Math.cos(ph) * 24;
+        const crankY = spineY + Math.sin(ph) * 18;
+        const hipX = bx - 12;
+        const hipY = spineY + 12;
+        const kneeX = bx + Math.cos(ph - 0.72) * 46;
+        const kneeY = spineY + 58 + Math.sin(ph - 0.72) * 22;
+        const ankleX = bx - Math.sin(ph + 0.3) * 34;
+        const ankleY = spineY + 86 + Math.cos(ph + 0.3) * 16;
+        const lift = Math.max(0, Math.sin(ph + 0.6));
+        const footX = bx + Math.cos(ph + 0.6) * 52;
+        const footY = hy - lift * (34 + b * 44);
 
-        // Translucent billowing ripstop nylon wind-sail above spine
-        const sailH = 44 + b * 54;
-        ctx.fillStyle = 'rgba(248, 250, 252, 0.14)';
-        ctx.strokeStyle = 'rgba(226, 232, 240, 0.36)';
+        // Inverted wet-sand mirror reflection beneath horizon
+        ctx.save();
+        ctx.globalAlpha = 0.22;
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = 2.0;
+        const ref = (y) => hy + (hy - y) * 0.48;
+        ctx.beginPath();
+        ctx.moveTo(kneeX, ref(kneeY)); ctx.lineTo(footX, ref(footY));
+        ctx.moveTo(ankleX, ref(ankleY)); ctx.lineTo(footX, ref(footY));
+        ctx.stroke();
+        ctx.restore();
+
+        // Depressed wet-sand footprint shadow under planted foot
+        if (lift < 0.24) {
+          ctx.fillStyle = `rgba(4, 6, 12, ${(0.58 * (1 - lift / 0.24)).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.ellipse(footX, hy + 2, 16, 3.8, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Translucent ribbed ripstop nylon wind-sail billowing above spine
+        const sailH = 48 + b * 54;
+        ctx.fillStyle = 'rgba(248, 250, 252, 0.16)';
+        ctx.strokeStyle = 'rgba(241, 245, 249, 0.42)';
         ctx.lineWidth = 1.2;
         ctx.beginPath();
-        ctx.moveTo(bx - 16, spineY);
-        ctx.quadraticCurveTo(bx + Math.sin(ph) * 14, spineY - sailH, bx + 16, spineY);
+        ctx.moveTo(bx - 16, spineY - 8);
+        ctx.quadraticCurveTo(bx + Math.sin(ph) * 16, spineY - sailH, bx + 16, spineY - 8);
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
-
-        // Jansen triangular tube linkage legs
-        ctx.strokeStyle = i % 2 === 0 ? '#e7dec5' : '#eab308';
-        ctx.lineWidth = 2.4;
+        ctx.strokeStyle = 'rgba(226, 232, 240, 0.24)';
         ctx.beginPath();
-        ctx.moveTo(bx, spineY);
-        ctx.lineTo(crankX, crankY);
-        ctx.lineTo(kneeX, kneeY);
-        ctx.lineTo(bx, spineY);
-        ctx.moveTo(kneeX, kneeY);
-        ctx.lineTo(footX, footY);
-        ctx.lineTo(crankX, crankY);
+        ctx.moveTo(bx, spineY - 8);
+        ctx.quadraticCurveTo(bx + Math.sin(ph) * 8, spineY - sailH * 0.55, bx + Math.sin(ph) * 6, spineY - sailH * 0.85);
         ctx.stroke();
 
+        // Central circular crankshaft ring
+        ctx.strokeStyle = '#94a3b8';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.arc(bx, spineY, 16, 0, Math.PI * 2); ctx.stroke();
+
+        // Multi-bar Jansen PVC linkage tubes (shadow base + ivory highlight stroke)
+        const strokeLinkage = (col, lw) => {
+          ctx.strokeStyle = col;
+          ctx.lineWidth = lw;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(bx, spineY); ctx.lineTo(crankX, crankY);
+          ctx.lineTo(kneeX, kneeY); ctx.lineTo(hipX, hipY); ctx.lineTo(bx, spineY);
+          ctx.moveTo(hipX, hipY); ctx.lineTo(ankleX, ankleY); ctx.lineTo(crankX, crankY);
+          ctx.moveTo(kneeX, kneeY); ctx.lineTo(footX, footY); ctx.lineTo(ankleX, ankleY);
+          ctx.stroke();
+        };
+        strokeLinkage('#5c4f32', 4.4);
+        strokeLinkage(i % 2 === 0 ? '#f3ebd0' : '#facc15', 2.2);
+
+        // Zip-tie joint nodes
+        ctx.fillStyle = '#0f172a';
+        for (const [jx, jy] of [[hipX, hipY], [kneeX, kneeY], [ankleX, ankleY]]) {
+          ctx.beginPath(); ctx.arc(jx, jy, 2.8, 0, Math.PI * 2); ctx.fill();
+        }
         ctx.fillStyle = '#38bdf8';
-        ctx.beginPath();
-        ctx.arc(crankX, crankY, 3.8, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.beginPath(); ctx.arc(crankX, crankY, 3.6, 0, Math.PI * 2); ctx.fill();
       }
     } else if (mode === 'kin8-ferrocrown') {
-      // Glossy Obsidian Ferrofluid Rosensweig Magnetic Crown with Metallic Specular Rim
+      // Glossy Obsidian Ferrofluid Rosensweig Crown in Machined Anodized Electromagnet Dish
       this._drawGalleryBackdrop(ctx, w, h, '#141923', '#040508');
+
+      // Outer brushed-titanium bezel & anodized magnet basin
+      const dishR = R * 1.04;
+      const bezG = ctx.createLinearGradient(cx - dishR, cy - dishR, cx + dishR, cy + dishR);
+      bezG.addColorStop(0, '#64748b');
+      bezG.addColorStop(0.28, '#1e293b');
+      bezG.addColorStop(0.56, '#94a3b8');
+      bezG.addColorStop(0.84, '#0f172a');
+      bezG.addColorStop(1, '#334155');
+      ctx.fillStyle = bezG;
+      ctx.beginPath(); ctx.arc(cx, cy, dishR, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#04070d';
+      ctx.beginPath(); ctx.arc(cx, cy, dishR * 0.94, 0, Math.PI * 2); ctx.fill();
+
+      // Engraved gauss calibration ticks around outer bezel
+      ctx.strokeStyle = 'rgba(203, 213, 225, 0.34)';
+      ctx.lineWidth = 1;
+      for (let tIdx = 0; tIdx < 48; tIdx++) {
+        const a = (tIdx / 48) * Math.PI * 2;
+        const inner = dishR * (tIdx % 4 === 0 ? 0.945 : 0.96);
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(a) * inner, cy + Math.sin(a) * inner);
+        ctx.lineTo(cx + Math.cos(a) * (dishR * 0.985), cy + Math.sin(a) * (dishR * 0.985));
+        ctx.stroke();
+      }
+
       for (let ring = 4; ring >= 0; ring--) {
-        const baseR = R * (0.28 + ring * 0.14);
+        const baseR = R * (0.26 + ring * 0.13);
         ctx.beginPath();
         for (let i = 0; i <= 96; i++) {
           const a = (i / 96) * Math.PI * 2;
           const b = this.bands[i % 32];
-          const spike = Math.pow(Math.max(0, Math.sin(a * 12 + this.time * 1.8 + ring * 0.4)), 3) * (18 + b * 66);
-          const rx = cx + Math.cos(a) * (baseR + spike);
-          const ry = cy + Math.sin(a) * (baseR + spike);
+          const spike = Math.pow(Math.max(0, Math.sin(a * 12 + this.time * 1.8 + ring * 0.4)), 3) * (16 + b * 56);
+          const rx = cx + Math.cos(a) * Math.min(dishR * 0.90, baseR + spike);
+          const ry = cy + Math.sin(a) * Math.min(dishR * 0.90, baseR + spike);
           if (i === 0) ctx.moveTo(rx, ry); else ctx.lineTo(rx, ry);
         }
         ctx.closePath();
-        const fg = ctx.createRadialGradient(cx - baseR * 0.25, cy - baseR * 0.3, 4, cx, cy, baseR * 1.3);
-        fg.addColorStop(0, ring === 0 ? '#334155' : '#1e293b');
-        fg.addColorStop(0.55, '#090d14');
-        fg.addColorStop(1, '#020408');
+        const fg = ctx.createRadialGradient(cx - baseR * 0.25, cy - baseR * 0.3, 4, cx, cy, baseR * 1.35);
+        fg.addColorStop(0, ring === 0 ? '#475569' : '#1e293b');
+        fg.addColorStop(0.45, '#090d14');
+        fg.addColorStop(1, '#010205');
         ctx.fillStyle = fg;
         ctx.fill();
-        ctx.strokeStyle = ring === 0 ? 'rgba(241, 245, 249, 0.85)' : 'rgba(148, 163, 184, 0.45)';
-        ctx.lineWidth = ring === 0 ? 2.4 : 1.4;
+        ctx.strokeStyle = ring === 0 ? 'rgba(248, 250, 252, 0.88)' : 'rgba(56, 189, 248, 0.35)';
+        ctx.lineWidth = ring === 0 ? 2.2 : 1.3;
         ctx.stroke();
       }
+
+      // Dual studio softbox chrome specular arc highlights on central obsidian pool
+      ctx.save();
+      ctx.strokeStyle = 'rgba(248, 250, 252, 0.72)';
+      ctx.lineWidth = 3.2;
+      ctx.beginPath(); ctx.arc(cx, cy, R * 0.19, -2.55, -1.65); ctx.stroke();
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.48)';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath(); ctx.arc(cx, cy, R * 0.21, 0.42, 1.32); ctx.stroke();
+      ctx.restore();
     } else if (mode === 'kin8-mercury') {
-      // Liquid Chrome Mercury Standing Wavefront + Specular Metallic Beads
+      // Liquid Chrome Mercury Standing Wave inside 3D Perspective Cymatic Transducer Dish
       this._drawGalleryBackdrop(ctx, w, h, '#171c26', '#05070c');
-      // Continuous reflective chrome wave surface
+      const dishCx = cx;
+      const dishCy = cy + R * 0.12;
+      const rx = Math.min(w * 0.44, R * 1.48);
+      const ry = Math.min(h * 0.30, rx * 0.42);
+
+      // Outer brushed-steel transducer pedestal shadow & rim
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+      ctx.beginPath(); ctx.ellipse(dishCx, dishCy + ry * 0.28, rx * 1.04, ry * 0.96, 0, 0, Math.PI * 2); ctx.fill();
+
+      const rimG = ctx.createLinearGradient(dishCx - rx, dishCy, dishCx + rx, dishCy);
+      rimG.addColorStop(0, '#1e293b');
+      rimG.addColorStop(0.24, '#94a3b8');
+      rimG.addColorStop(0.5, '#f8fafc');
+      rimG.addColorStop(0.76, '#475569');
+      rimG.addColorStop(1, '#0f172a');
+      ctx.fillStyle = rimG;
+      ctx.beginPath(); ctx.ellipse(dishCx, dishCy + 10, rx * 1.03, ry * 1.04, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#0c1119';
+      ctx.beginPath(); ctx.ellipse(dishCx, dishCy, rx * 0.97, ry * 0.94, 0, 0, Math.PI * 2); ctx.fill();
+
+      // Clipped mercury pool inside basin with concentric Faraday/Chladni standing ripples
+      ctx.save();
+      ctx.beginPath(); ctx.ellipse(dishCx, dishCy, rx * 0.95, ry * 0.90, 0, 0, Math.PI * 2); ctx.clip();
+      const poolG = ctx.createRadialGradient(dishCx - rx * 0.22, dishCy - ry * 0.35, 6, dishCx, dishCy, rx);
+      poolG.addColorStop(0, '#f8fafc');
+      poolG.addColorStop(0.22, '#64748b');
+      poolG.addColorStop(0.60, '#1e293b');
+      poolG.addColorStop(1, '#070a10');
+      ctx.fillStyle = poolG;
+      ctx.fillRect(dishCx - rx, dishCy - ry, rx * 2, ry * 2);
+
+      // Concentric standing-wave chrome ripples
+      for (let ring = 1; ring <= 8; ring++) {
+        const u = ring / 8;
+        const b = this.bands[(ring * 4) % 32];
+        const waveMod = Math.sin(u * 12 - this.time * 4.2) * (0.04 + b * 0.08);
+        const erx = Math.max(1.5, rx * Math.max(0.04, u * 0.9 + waveMod));
+        const ery = Math.max(1.5, ry * Math.max(0.04, u * 0.86 + waveMod));
+        ctx.strokeStyle = ring % 2 === 0
+          ? `rgba(248, 250, 252, ${(0.28 + b * 0.55).toFixed(3)})`
+          : `rgba(148, 163, 184, ${(0.22 + b * 0.40).toFixed(3)})`;
+        ctx.lineWidth = 1.6 + b * 2.4;
+        ctx.beginPath();
+        ctx.ellipse(dishCx, dishCy, erx, ery, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Crossing liquid chrome standing crest ribbon
       ctx.beginPath();
-      ctx.moveTo(0, h);
-      for (let i = 0; i <= 64; i++) {
-        const x = (i / 64) * w;
+      ctx.moveTo(dishCx - rx, dishCy + ry);
+      for (let i = 0; i <= 56; i++) {
+        const u = i / 56;
+        const x = dishCx - rx + u * rx * 2;
         const b = this.bands[i % 32];
-        const y = cy + Math.sin(i * 0.28 + this.time * 3.0) * (18 + b * 64);
+        const env = Math.sin(u * Math.PI);
+        const y = dishCy + Math.sin(i * 0.34 + this.time * 3.4) * (10 + b * 42) * env;
         ctx.lineTo(x, y);
       }
-      ctx.lineTo(w, h);
+      ctx.lineTo(dishCx + rx, dishCy + ry);
       ctx.closePath();
-      const mg = ctx.createLinearGradient(0, cy - 80, 0, h);
-      mg.addColorStop(0, '#f8fafc');
-      mg.addColorStop(0.18, '#64748b');
-      mg.addColorStop(0.55, '#1e293b');
-      mg.addColorStop(1, '#090c12');
+      const mg = ctx.createLinearGradient(0, dishCy - 50, 0, dishCy + ry);
+      mg.addColorStop(0, '#ffffff');
+      mg.addColorStop(0.24, '#94a3b8');
+      mg.addColorStop(0.58, '#1e293b');
+      mg.addColorStop(1, '#05080f');
       ctx.fillStyle = mg;
       ctx.fill();
+      ctx.restore();
 
-      // Levitating chrome specular droplets
-      for (let i = 0; i < 36; i++) {
-        const x = ((i + 0.5) / 36) * w;
+      // Levitating studio-lit chrome mercury droplets rising over the dish
+      for (let i = 0; i < 28; i++) {
+        const u = (i + 0.5) / 28;
+        const x = dishCx - rx * 0.82 + u * rx * 1.64;
         const b = this.bands[i % 32];
-        const y = cy - 20 + Math.sin(i * 0.42 + this.time * 3.2) * (16 + b * 74) - b * 45;
-        const dr = 4.5 + b * 11;
-        const dg = ctx.createRadialGradient(x - dr * 0.32, y - dr * 0.32, 0.5, x, y, dr);
+        const env = Math.sin(u * Math.PI);
+        const y = dishCy - 18 - env * (20 + b * 76) + Math.sin(i * 0.6 + this.time * 3.2) * 14;
+        const dr = 3.8 + b * 9.5;
+        const dg = ctx.createRadialGradient(x - dr * 0.34, y - dr * 0.34, 0.5, x, y, dr);
         dg.addColorStop(0, '#ffffff');
-        dg.addColorStop(0.45, '#94a3b8');
-        dg.addColorStop(1, '#1e293b');
+        dg.addColorStop(0.38, '#cbd5e1');
+        dg.addColorStop(0.75, '#334155');
+        dg.addColorStop(1, '#090d14');
         ctx.fillStyle = dg;
         ctx.beginPath();
         ctx.arc(x, y, dr, 0, Math.PI * 2);

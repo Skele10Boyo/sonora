@@ -37,6 +37,7 @@ import { ArchitecturalLightSuite } from './architectural-light-suite.js';
 import { NextGenDspSuite } from './nextgen-dsp-suite.js';
 import { CircuitPcbSuite } from './circuit-pcb-suite.js';
 import { LabSpectrometerSuite } from './lab-spectrometer-suite.js';
+import { ambientBackdrop } from './ambient-backdrop.js';
 import { wasmDsp } from './wasm-dsp.js';
 
 // Precomputed 4096-entry 12-bit #rgb hex LUT: eliminates per-frame rgb(...) string allocations
@@ -881,24 +882,51 @@ export class SonoraCanvasEngine {
     this.retro.setAccentColor(this.accentColor);
   }
 
-  setTheme(isLight) {
+  setTheme(isLight, themeId = '') {
     this.isLight = !!isLight;
+    this.themeId = themeId || (this.isLight ? 'light' : 'dark');
     this._staticKey = '';
-    this.car.setTheme(this.isLight);
-    this.aero.setTheme(this.isLight);
-    this.win.setTheme(this.isLight);
-    this.cls.setTheme(this.isLight);
-    this.art.setTheme(this.isLight);
-    this.hokusai.setTheme(this.isLight);
-    this.wyland.setTheme(this.isLight);
-    this.phenomena.setTheme(this.isLight);
-    this.skunk.setTheme(this.isLight);
-    this.arch.setTheme(this.isLight);
-    this.retro.setTheme(this.isLight);
+    ambientBackdrop.setTheme(this.isLight, this.themeId);
+    const suites = [
+      this.sony, this.car, this.aero, this.win, this.cls, this.alien, this.fallout,
+      this.art, this.hokusai, this.wyland, this.phenomena, this.skunk, this.arch,
+      this.retro, this.tele, this.bio, this.astro, this.net, this.geo, this.horo,
+      this.mod, this.phys, this.meq, this.hifi8, this.cine, this.qcos, this.bio8,
+      this.arc8, this.kin8, this.auto8, this.lit8, this.ndsp, this.pcb, this.labSpec,
+    ];
+    for (let i = 0; i < suites.length; i++) {
+      suites[i]?.setTheme?.(this.isLight, this.themeId);
+    }
     if (this.mode === 'spectrogram' && this.specCanvas.width > 1) {
       this.specCtx.clearRect(0, 0, this.specCanvas.width, this.specCanvas.height);
       this._specHead = 0;
     }
+  }
+
+  cycleDeckVfdMode() {
+    this.vfdSubMode = ((this.vfdSubMode || 0) + 1) % 3;
+    const m = this.vfdSubMode;
+    this.sony.vfdSubMode = m;
+    this.car.xe744Dspl = m;
+    this.car.xe744Ilm = m;
+    this.car.vfdSubMode = m;
+    this.hifi8.vfdSubMode = m;
+    this.meq.vfdSubMode = m;
+    this.auto8.vfdSubMode = m;
+    this.alien.vfdSubMode = m;
+    this.fallout.vfdSubMode = m;
+    this._staticKey = '';
+    return ['Reference Peak Hold', 'Warm Tube / Trail Contour', 'High-Contrast Studio'][m];
+  }
+
+  cycleDeckDimmer() {
+    this.dimmerIdx = ((this.dimmerIdx || 0) + 1) % 4;
+    const d = this.dimmerIdx;
+    this.sony.dimmerIdx = d < 3 ? d : 0;
+    this.car.dimmerIdx = d < 3 ? d : 0;
+    ambientBackdrop.deckDimmerIdx = d;
+    this._staticKey = '';
+    return ['100% Full Output', '76% Studio Dim', '52% Night Reference', '122% High-Output Boost'][d];
   }
 
   _ensureSpecBuffer() {
@@ -1045,6 +1073,76 @@ export class SonoraCanvasEngine {
       data = tuned.data;
       this._dt = tuned.dt;
     }
+    this._renderCore(data, t);
+    this._applyStageLighting(data);
+  }
+
+  _applyStageLighting(data) {
+    const { ctx, w, h, mode } = this;
+    const energy = Math.min(1, (data?.rmsLin || 0) * 3.8 + (data?.bass || 0) * 0.25);
+
+    // 1. Full-bleed Canvas suites that paint an opaque background over sovAmbientCanvas:
+    // overlay non-destructive Cinema/Neon key-light washes & optional Ambient Orbs (O).
+    const isFullBleedOpaqueSuite = /^(art-|ukiyo-|wyland-|phen-|jet-|tele-|bio-|astro-|net-|geo-|mod-|phys-|cine-|qcos-|bio8-|kin8-|lit8-|ndsp-|pcb-|spec-|ecu-)/.test(mode)
+      || (mode.startsWith('arc8-') && mode !== 'arc8-pinball');
+    if (isFullBleedOpaqueSuite) {
+      const needRig = ambientBackdrop.lightingRig === 'cinema' || ambientBackdrop.lightingRig === 'neon';
+      if (needRig || ambientBackdrop.enabled) {
+        ambientBackdrop.renderOverlay(ctx, w, h, energy, this._dt, {
+          drawRig: needRig,
+          drawOrbs: ambientBackdrop.enabled,
+        });
+      }
+    }
+
+    // 2. Universal Hardware Deck Display Dimmer & High-Output Emissive Boost
+    const isHardwareDeck = /^(hw-|sony-|car-|hifi8-|alien-|fallout-|meq-|auto8-|mcintosh$|vfd$|teenage$)/.test(mode);
+    const dim = this.dimmerIdx || 0;
+    if (isHardwareDeck && dim !== 0) {
+      const nativeDimmed = mode.startsWith('hw-') || mode.startsWith('sony-');
+      ctx.save();
+      if (dim === 3) {
+        // 122% High-Output Emissive Specular Boost across all hardware faceplates
+        ctx.globalCompositeOperation = 'lighter';
+        const c0 = ambientBackdrop.curRgb[0];
+        const bg = ctx.createRadialGradient(w * 0.5, h * 0.48, 12, w * 0.5, h * 0.5, Math.max(w, h) * 0.55);
+        bg.addColorStop(0, `rgba(${Math.min(255, (c0[0] + 60) | 0)}, ${Math.min(255, (c0[1] + 60) | 0)}, ${Math.min(255, (c0[2] + 60) | 0)}, ${(0.095 + energy * 0.055).toFixed(3)})`);
+        bg.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, w, h);
+      } else if (!nativeDimmed) {
+        // Smoked neutral-density optical display filter for decks without per-pixel VFD LUT dimming
+        ctx.fillStyle = dim === 1 ? 'rgba(3, 5, 10, 0.22)' : 'rgba(2, 4, 8, 0.44)';
+        ctx.fillRect(0, 0, w, h);
+      }
+      ctx.restore();
+    }
+
+    // 3. Global Stage Key-Light Exposure & Optical Bloom Pass
+    const exp = ambientBackdrop.stageExposure;
+    const bloom = ambientBackdrop.stageBloom;
+    if (exp < 0.96) {
+      ctx.save();
+      ctx.fillStyle = `rgba(2, 3, 6, ${Math.min(0.55, (1.0 - exp) * 0.72).toFixed(3)})`;
+      ctx.fillRect(0, 0, w, h);
+      ctx.restore();
+    } else if (exp > 1.04 || bloom > 1.12) {
+      const lift = Math.max(0, exp - 1.0) * 0.14 + Math.max(0, bloom - 1.0) * 0.085;
+      if (lift > 0.006 && !this.isLight) {
+        const c0 = ambientBackdrop.curRgb[0];
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const kg = ctx.createRadialGradient(w * 0.5, h * 0.44, 16, w * 0.5, h * 0.5, Math.max(w, h) * 0.62);
+        kg.addColorStop(0, `rgba(${c0[0] | 0}, ${c0[1] | 0}, ${c0[2] | 0}, ${Math.min(0.24, lift * (0.75 + energy * 0.45)).toFixed(3)})`);
+        kg.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = kg;
+        ctx.fillRect(0, 0, w, h);
+        ctx.restore();
+      }
+    }
+  }
+
+  _renderCore(data, t) {
 
     if (this.mode.startsWith('hw-') || this.mode.startsWith('sony-')) {
       if (this.staticCanvas.width > 1) {

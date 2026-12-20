@@ -1,5 +1,6 @@
 import { initSovereignUX } from './sovereign-ux.js';
 import { dynamicsTuner } from './dynamics-tuner.js';
+import { ambientBackdrop } from './ambient-backdrop.js';
 // Sonora — Audio Spectrum Studio
 // Master Application Controller (Zero-Allocation Up-to-240fps Loop, Live WebAudio DSP & Convolver,
 // Effortless Audio Capture Hub, Photorealistic Hardware Decks, and On-Demand 3D Worlds)
@@ -23,7 +24,6 @@ import {
   resetGalleryThumbnails,
   pauseGalleryThumbnails,
 } from './preset-thumbnails.js';
-import { preloadAllScenePlates } from './scene-plates.js';
 import { SonoraWebGLEngine } from './webgl-engine.js';
 import { SonoraMidiController } from './midi-engine.js';
 import {
@@ -395,6 +395,9 @@ const state = {
   deckControls: store.get('sonora.deckControls', store.get('sonora.sonyControls', true)),
   monitorMode: store.get('sonora.monitor', 'stereo'),
   glQuality: store.get('sonora.glQuality', 1.25),
+  lightRig: store.get('sonora.lightRig', 'studio'),
+  stageExp: store.get('sonora.stageExp', 1.0),
+  stageBloom: store.get('sonora.stageBloom', 1.0),
   loupeEnabled: store.get('sonora.loupe', true),
   showEqLine: store.get('sonora.showEqLine', true),
   perfHudOn: store.get('sonora.perfHud', false),
@@ -1224,13 +1227,63 @@ function setTheme(theme, { silent = false } = {}) {
     b.classList.toggle('active', b.dataset.theme === state.theme);
   });
   const light = isLightTheme();
-  canvasEngine.setTheme(light);
+  ambientBackdrop.setTheme(light, state.theme);
+  canvasEngine.setTheme(light, state.theme);
   webglEngine.setTheme(light);
+  sovereignUX?.syncTheme?.(light, state.theme);
   if (activePreset.engine === 'am') {
     analyzer.setOptions(optionsFor(activePreset));
     wakeAmEngine(6);
   }
   if (!silent) toast(THEME_LABELS[state.theme] || 'Obsidian Dark Studio');
+}
+
+const LIGHT_RIG_LABELS = {
+  studio: 'Studio Key-Light Rig',
+  cinema: 'Cinema Volumetric Beam',
+  neon: 'Dual Edge Rim Wash',
+  blackout: 'Mastering Reference Blackout',
+};
+
+function setStageLighting(opts = {}, { silent = false } = {}) {
+  if (opts.rig && LIGHT_RIG_LABELS[opts.rig]) {
+    state.lightRig = opts.rig;
+    store.set('sonora.lightRig', state.lightRig);
+  }
+  if (typeof opts.exposure === 'number' && !Number.isNaN(opts.exposure)) {
+    state.stageExp = Math.max(0.5, Math.min(1.65, opts.exposure));
+    store.set('sonora.stageExp', state.stageExp);
+  }
+  if (typeof opts.bloom === 'number' && !Number.isNaN(opts.bloom)) {
+    state.stageBloom = Math.max(0, Math.min(1.6, opts.bloom));
+    store.set('sonora.stageBloom', state.stageBloom);
+  }
+  ambientBackdrop.setStageLighting({
+    rig: state.lightRig,
+    exposure: state.stageExp,
+    bloom: state.stageBloom,
+  });
+  webglEngine.setStageLighting(state.stageExp, state.stageBloom, ambientBackdrop.getRigIndex());
+  sovereignUX?.syncStageLighting?.();
+  document.querySelectorAll('#stageRigPills button').forEach((b) => {
+    b.classList.toggle('active', b.dataset.rig === state.lightRig);
+  });
+  const expSl = $('stageExpSlider');
+  if (expSl && Number(expSl.value) !== state.stageExp) {
+    expSl.value = state.stageExp;
+    paintRange(expSl);
+  }
+  const expVal = $('stageExpVal');
+  if (expVal) expVal.textContent = `${Math.round(state.stageExp * 100)}%`;
+  const blmSl = $('stageBloomSlider');
+  if (blmSl && Number(blmSl.value) !== state.stageBloom) {
+    blmSl.value = state.stageBloom;
+    paintRange(blmSl);
+  }
+  const blmVal = $('stageBloomVal');
+  if (blmVal) blmVal.textContent = `${Math.round(state.stageBloom * 100)}%`;
+  wakeAmEngine(4);
+  if (!silent && opts.rig) toast(LIGHT_RIG_LABELS[state.lightRig] || 'Studio Key-Light Rig');
 }
 
 function cycleTheme() {
@@ -2233,6 +2286,55 @@ function buildVisualTab() {
     b.onclick = () => setSpectrumTilt(Number(b.dataset.tilt));
   });
 
+  // Global Stage Lighting & Optical Bloom Rig — applies across AudioMotion, 2D Canvas, Hardware Decks & 3D Worlds
+  const lightSec = document.createElement('div');
+  lightSec.id = 'stageLightingControls';
+  lightSec.className = 'section';
+  lightSec.innerHTML = `
+    <div class="section-title">Stage Lighting &amp; Optical Bloom Rig</div>
+    <div class="pill-grid" id="stageRigPills">
+      <button class="mini-pill" data-rig="studio" title="Balanced Studio Desk Key-Light">Studio Rig</button>
+      <button class="mini-pill" data-rig="cinema" title="Overhead Anamorphic Volumetric Key-Light">Cinema Beam</button>
+      <button class="mini-pill" data-rig="neon" title="Complementary Dual-Edge Rim Washes">Dual Rim</button>
+      <button class="mini-pill" data-rig="blackout" title="Deep Mastering Reference Blackout">Blackout</button>
+    </div>
+    <div class="slider-row" style="margin-top:8px">
+      <div class="slider-head"><span>Key-Light Exposure</span><span class="val" id="stageExpVal">${Math.round(state.stageExp * 100)}%</span></div>
+      <input class="studio-range" type="range" id="stageExpSlider" min="0.50" max="1.65" step="0.05" value="${state.stageExp}">
+    </div>
+    <div class="slider-row" style="margin-top:6px">
+      <div class="slider-head"><span>Optical Highlight Bloom</span><span class="val" id="stageBloomVal">${Math.round(state.stageBloom * 100)}%</span></div>
+      <input class="studio-range" type="range" id="stageBloomSlider" min="0" max="1.60" step="0.05" value="${state.stageBloom}">
+    </div>
+    <div class="ctrl-row" style="margin-top:6px">
+      <div>
+        <label>Ambient Chromatic Orbs (O)</label>
+        <div class="choice-sub">Palette-synced bokeh constellation across ultrawide &amp; studio stages</div>
+      </div>
+      <label class="switch"><input type="checkbox" id="chkVisStageOrbs" ${ambientBackdrop.enabled ? 'checked' : ''}><span></span></label>
+    </div>
+  `;
+  host.appendChild(lightSec);
+  lightSec.querySelectorAll('#stageRigPills button').forEach((b) => {
+    b.classList.toggle('active', b.dataset.rig === state.lightRig);
+    b.onclick = () => setStageLighting({ rig: b.dataset.rig });
+  });
+  const expSl = lightSec.querySelector('#stageExpSlider');
+  paintRange(expSl);
+  expSl.oninput = () => {
+    paintRange(expSl);
+    setStageLighting({ exposure: Number(expSl.value) }, { silent: true });
+  };
+  const blmSl = lightSec.querySelector('#stageBloomSlider');
+  paintRange(blmSl);
+  blmSl.oninput = () => {
+    paintRange(blmSl);
+    setStageLighting({ bloom: Number(blmSl.value) }, { silent: true });
+  };
+  lightSec.querySelector('#chkVisStageOrbs').onchange = (e) => {
+    sovereignUX?.setAmbientOrbs?.(e.target.checked);
+  };
+
   const note = document.createElement('div');
   note.id = 'canvasPresetNote';
   note.className = 'section hidden';
@@ -2304,28 +2406,28 @@ function buildVisualTab() {
   deckSec.id = 'deckVisualControls';
   deckSec.className = 'section hidden';
   deckSec.innerHTML = `
-    <div class="section-title">Hardware Deck Faceplate &amp; VFD</div>
+    <div class="section-title">Hardware Faceplate Illumination &amp; Display</div>
     <div class="ctrl-row">
       <div>
         <label>Physical Switches, Knobs &amp; Faders (H)</label>
-        <div class="choice-sub">Show interactive DSP controls around VFD</div>
+        <div class="choice-sub">Show interactive DSP controls around display</div>
       </div>
       <label class="switch"><input type="checkbox" id="chkDeckPanel" ${state.deckControls ? 'checked' : ''}><span></span></label>
     </div>
     <div class="pill-grid" style="margin-top:10px">
-      <button class="mini-pill" id="btnInspVfdMode">Cycle VFD Mode</button>
-      <button class="mini-pill" id="btnInspDimmer">Cycle VFD Dimmer</button>
+      <button class="mini-pill" id="btnInspVfdMode">Cycle Display / VFD Mode</button>
+      <button class="mini-pill" id="btnInspDimmer">Cycle Backlight Dimmer</button>
     </div>
   `;
   host.appendChild(deckSec);
   deckSec.querySelector('#chkDeckPanel').onchange = (e) => setDeckPanel(e.target.checked);
   deckSec.querySelector('#btnInspVfdMode').onclick = () => {
-    canvasEngine.sony.vfdSubMode = (canvasEngine.sony.vfdSubMode + 1) % 3;
-    toast(`VFD Mode: ${['Segmented + Peak Hold', 'Peak-Drop Trail', 'Floating Peak + Contour'][canvasEngine.sony.vfdSubMode]}`);
+    const lbl = canvasEngine.cycleDeckVfdMode();
+    toast(`Display Mode: ${lbl}`);
   };
   deckSec.querySelector('#btnInspDimmer').onclick = () => {
-    canvasEngine.sony.dimmerIdx = (canvasEngine.sony.dimmerIdx + 1) % 3;
-    toast(`VFD Brightness: ${['100% Full', '78% Studio', '54% Dimmed'][canvasEngine.sony.dimmerIdx]}`);
+    const lbl = canvasEngine.cycleDeckDimmer();
+    toast(`Faceplate Backlight: ${lbl}`);
   };
 
   const controlsWrap = document.createElement('div');
@@ -2392,7 +2494,13 @@ function setVisualOpt(key, val) {
 function syncVisualControls() {
   const p = activePreset;
   const isCustom = p.engine !== 'am';
-  const isDeck = p.category === 'Hardware Decks';
+  const cm = String(p.canvasMode || '');
+  const isDeck = p.engine === 'canvas' && (
+    p.category === 'Hardware Decks'
+    || p.category === 'Mastering Equalizers'
+    || p.category === 'Hypercar Cockpits'
+    || /^(hw-|sony-|car-|hifi8-|alien-|fallout-|meq-|auto8-|mcintosh$|vfd$|teenage$)/.test(cm)
+  );
   const isProQ = p.canvasMode === 'proq';
   $('canvasPresetNote')?.classList.toggle('hidden', !isCustom);
   $('deckVisualControls')?.classList.toggle('hidden', !isDeck);
@@ -5456,13 +5564,10 @@ setDeckPanel(state.deckControls, { silent: true });
 setMonitorMode(state.monitorMode, { silent: true });
 setPerfHud(state.perfHudOn, { silent: true });
 sovereignUX = initSovereignUX((id) => applyPreset(id), () => state.presetId);
+sovereignUX?.setOnLightingChange?.((opts) => setStageLighting(opts));
+sovereignUX?.syncTheme?.(isLightTheme(), state.theme);
+setStageLighting({ rig: state.lightRig, exposure: state.stageExp, bloom: state.stageBloom }, { silent: true });
 applyPreset(state.presetId, { silent: true });
-preloadAllScenePlates().then(() => {
-  clearThumbnailCache();
-  if ($('gallery')?.classList.contains('open')) {
-    prioritizeVisibleThumbnails($('galleryGrid'));
-  }
-});
 window.desktop?.keepAwake?.(state.keepAwake);
 scheduleNextTick();
 wake();

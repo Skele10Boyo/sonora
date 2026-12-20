@@ -20,6 +20,13 @@ export class AmbientBackdropEngine {
     this.time = 0;
     this.enabled = false;
     this.smoothEnergy = 0;
+    this.isLight = false;
+    this.themeId = 'dark';
+    this.lightingRig = 'studio'; // 'studio' | 'cinema' | 'neon' | 'blackout'
+    this.stageExposure = 1.0;    // 0.50 .. 1.65
+    this.stageBloom = 1.0;       // 0.00 .. 1.60
+    this.deckDimmerIdx = 0;      // 0: 100%, 1: 76%, 2: 52%, 3: 122%
+    this._lastStepMs = -1000;
 
     // 4-color smoothly interpolated studio accent palette (warm brass/tungsten default)
     this.curRgb = [
@@ -53,7 +60,6 @@ export class AmbientBackdropEngine {
     for (let i = 0; i < this.count; i++) {
       const u = ((i * 0.61803398875 + 0.13) % 1);
       const v = ((i * 0.38196601125 + 0.27) % 1);
-      // Slight horizontal edge-favoring bias so ultrawide margins look effortlessly balanced
       const edgeBias = (i % 3 === 0) ? (u < 0.5 ? u * 0.55 : 1 - (1 - u) * 0.55) : u;
       this.baseX[i] = edgeBias;
       this.baseY[i] = v;
@@ -90,10 +96,37 @@ export class AmbientBackdropEngine {
     }
   }
 
+  setTheme(isLight, themeId = 'dark') {
+    this.isLight = !!isLight;
+    if (themeId) this.themeId = themeId;
+  }
+
+  setStageLighting({ rig, exposure, bloom } = {}) {
+    if (rig) this.lightingRig = rig;
+    if (typeof exposure === 'number' && !Number.isNaN(exposure)) {
+      this.stageExposure = Math.max(0.5, Math.min(1.65, exposure));
+    }
+    if (typeof bloom === 'number' && !Number.isNaN(bloom)) {
+      this.stageBloom = Math.max(0, Math.min(1.6, bloom));
+    }
+  }
+
+  getRigIndex() {
+    return this.lightingRig === 'cinema' ? 1
+      : this.lightingRig === 'neon' ? 2
+        : this.lightingRig === 'blackout' ? 3
+          : 0;
+  }
+
   saveState() {
     return {
       time: this.time,
       smoothEnergy: this.smoothEnergy,
+      isLight: this.isLight,
+      themeId: this.themeId,
+      lightingRig: this.lightingRig,
+      stageExposure: this.stageExposure,
+      stageBloom: this.stageBloom,
       curRgb: this.curRgb.map((c) => [c[0], c[1], c[2]]),
       tgtRgb: this.tgtRgb.map((c) => [c[0], c[1], c[2]]),
     };
@@ -118,6 +151,11 @@ export class AmbientBackdropEngine {
     if (!snap) return;
     this.time = snap.time;
     this.smoothEnergy = snap.smoothEnergy;
+    if (typeof snap.isLight === 'boolean') this.isLight = snap.isLight;
+    if (snap.themeId) this.themeId = snap.themeId;
+    if (snap.lightingRig) this.lightingRig = snap.lightingRig;
+    if (typeof snap.stageExposure === 'number') this.stageExposure = snap.stageExposure;
+    if (typeof snap.stageBloom === 'number') this.stageBloom = snap.stageBloom;
     for (let i = 0; i < 4; i++) {
       this.curRgb[i][0] = snap.curRgb[i][0];
       this.curRgb[i][1] = snap.curRgb[i][1];
@@ -139,7 +177,6 @@ export class AmbientBackdropEngine {
         if (typeof c === 'string' && c.startsWith('#') && !raw.includes(c)) raw.push(c);
       }
     }
-    // Filter out near-black colors so dots always glow tastefully
     const vibrant = raw.filter((hex) => {
       const [r, g, b] = hexToRgb(hex);
       return (r + g + b) > 135;
@@ -148,12 +185,11 @@ export class AmbientBackdropEngine {
     for (let i = 0; i < 4; i++) {
       const hex = vibrant[i % Math.max(1, vibrant.length)] || fallback[i];
       const rgb = hexToRgb(vibrant.length ? hex : fallback[i]);
-      // Subtle harmonic hue lift for slots beyond vibrant.length so all 4 slots have rich variety
       if (vibrant.length > 0 && i >= vibrant.length) {
         const shift = (i - vibrant.length + 1) * 32;
-        this.tgtRgb[i][0] = Math.min(255, rgb[0] + (i % 2 === 0 ? shift : -shift * 0.3));
-        this.tgtRgb[i][1] = Math.min(255, rgb[1] + (i % 2 === 1 ? shift : 12));
-        this.tgtRgb[i][2] = Math.min(255, rgb[2] + shift * 0.5);
+        this.tgtRgb[i][0] = Math.min(255, Math.max(0, rgb[0] + (i % 2 === 0 ? shift : -shift * 0.3)));
+        this.tgtRgb[i][1] = Math.min(255, Math.max(0, rgb[1] + (i % 2 === 1 ? shift : 12)));
+        this.tgtRgb[i][2] = Math.min(255, Math.max(0, rgb[2] + shift * 0.5));
       } else {
         this.tgtRgb[i][0] = rgb[0];
         this.tgtRgb[i][1] = rgb[1];
@@ -162,51 +198,96 @@ export class AmbientBackdropEngine {
     }
   }
 
-  /**
-   * Renders the ambient chromatic constellation onto any 2D canvas context.
-   */
-  render(ctx, w, h, energy = 0, dt = 0.016) {
+  _advanceState(energy = 0, dt = 0.016) {
+    const now = typeof performance !== 'undefined' ? performance.now() : this.time * 1000;
+    if (now - this._lastStepMs < 3.5) return;
+    this._lastStepMs = now;
     const safeDt = Math.min(0.05, Math.max(0.001, dt || 0.016));
     this.time += safeDt;
     this.smoothEnergy += (Math.min(1, Math.max(0, energy)) - this.smoothEnergy) * Math.min(1, safeDt * 6);
-
-    // Smoothly morph current palette toward target palette (~1.1s silk transition)
     const lerp = Math.min(1, safeDt * 2.4);
     for (let c = 0; c < 4; c++) {
       this.curRgb[c][0] += (this.tgtRgb[c][0] - this.curRgb[c][0]) * lerp;
       this.curRgb[c][1] += (this.tgtRgb[c][1] - this.curRgb[c][1]) * lerp;
       this.curRgb[c][2] += (this.tgtRgb[c][2] - this.curRgb[c][2]) * lerp;
     }
+  }
 
-    // 1. Warm dimly-lit studio darkroom surface (grounded desk falloff + subtle accent wash)
-    const cx = w * 0.5;
-    const cy = h * 0.44;
-    const maxR = Math.hypot(cx, h * 0.65);
-    const bg = ctx.createRadialGradient(cx, cy, maxR * 0.06, cx, h * 0.52, maxR);
+  _drawRigAtmosphere(ctx, w, h, isOverlay = false) {
+    const exp = this.stageExposure;
+    const bloom = this.stageBloom;
+    const rig = this.lightingRig;
+    if (rig === 'blackout' && isOverlay) return;
+
     const c0 = this.curRgb[0];
-    const c1 = this.curRgb[1];
-    bg.addColorStop(0, `rgb(${Math.round(20 + c0[0] * 0.042)}, ${Math.round(18 + c0[1] * 0.036)}, ${Math.round(16 + c0[2] * 0.030)})`);
-    bg.addColorStop(0.56, `rgb(${Math.round(12 + c1[0] * 0.020)}, ${Math.round(11 + c1[1] * 0.017)}, ${Math.round(10 + c1[2] * 0.015)})`);
-    bg.addColorStop(1, '#060504');
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, w, h);
+    const c2 = this.curRgb[2];
+    const eLift = 1 + this.smoothEnergy * 0.45;
 
-    // Subtle warm tabletop shadow horizon so hardware decks feel physically seated in the room
-    const floorGrad = ctx.createLinearGradient(0, h * 0.68, 0, h);
-    floorGrad.addColorStop(0, 'rgba(0,0,0,0)');
-    floorGrad.addColorStop(1, 'rgba(0,0,0,0.42)');
-    ctx.fillStyle = floorGrad;
-    ctx.fillRect(0, h * 0.68, w, h * 0.32);
+    ctx.save();
+    if (!this.isLight) {
+      ctx.globalCompositeOperation = 'lighter';
+    }
 
-    if (!this.enabled) return;
+    if (rig === 'cinema') {
+      // Overhead anamorphic volumetric studio key-light cone + warm tungsten floor bounce
+      const beamG = ctx.createRadialGradient(w * 0.5, -h * 0.14, h * 0.04, w * 0.5, h * 0.34, Math.max(w * 0.62, h * 0.85));
+      const ka = Math.min(0.32, (isOverlay ? 0.085 : 0.135) * exp * (0.65 + bloom * 0.45) * eLift);
+      beamG.addColorStop(0, `rgba(${Math.min(255, (c0[0] * 0.45 + 145) | 0)}, ${Math.min(255, (c0[1] * 0.45 + 152) | 0)}, 255, ${ka.toFixed(3)})`);
+      beamG.addColorStop(0.45, `rgba(${c0[0] | 0}, ${c0[1] | 0}, ${c0[2] | 0}, ${(ka * 0.34).toFixed(3)})`);
+      beamG.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = beamG;
+      ctx.fillRect(0, 0, w, h);
 
-    // Adaptive dot density: scale gracefully for ultrawides (21:9 / 32:9) vs compact windows
+      // Anamorphic horizontal streak near upper third when bloom is active
+      if (bloom > 0.25) {
+        const sy = h * 0.18;
+        const sg = ctx.createLinearGradient(0, sy - 18, 0, sy + 18);
+        const sa = Math.min(0.18, 0.038 * bloom * exp * eLift);
+        sg.addColorStop(0, 'rgba(0,0,0,0)');
+        sg.addColorStop(0.5, `rgba(195, 226, 255, ${sa.toFixed(3)})`);
+        sg.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = sg;
+        ctx.fillRect(w * 0.08, sy - 18, w * 0.84, 36);
+      }
+    } else if (rig === 'neon') {
+      // Complementary architectural left & right rim washes
+      const ra = Math.min(0.34, (isOverlay ? 0.10 : 0.16) * exp * (0.6 + bloom * 0.5) * eLift);
+      const lg = ctx.createRadialGradient(0, h * 0.46, 8, 0, h * 0.46, w * 0.48);
+      lg.addColorStop(0, `rgba(${c0[0] | 0}, ${c0[1] | 0}, ${c0[2] | 0}, ${ra.toFixed(3)})`);
+      lg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = lg;
+      ctx.fillRect(0, 0, w * 0.55, h);
+
+      const rg = ctx.createRadialGradient(w, h * 0.52, 8, w, h * 0.52, w * 0.48);
+      rg.addColorStop(0, `rgba(${c2[0] | 0}, ${c2[1] | 0}, ${c2[2] | 0}, ${ra.toFixed(3)})`);
+      rg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = rg;
+      ctx.fillRect(w * 0.45, 0, w * 0.55, h);
+    } else if (rig === 'studio' && !isOverlay && Math.abs(exp - 1.0) > 0.04) {
+      const sa = Math.min(0.24, Math.max(0, (exp - 0.85) * 0.14) * (0.7 + bloom * 0.35));
+      if (sa > 0.005) {
+        const kg = ctx.createRadialGradient(w * 0.5, h * 0.22, 10, w * 0.5, h * 0.42, Math.max(w, h) * 0.58);
+        kg.addColorStop(0, `rgba(${c0[0] | 0}, ${c0[1] | 0}, ${c0[2] | 0}, ${sa.toFixed(3)})`);
+        kg.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = kg;
+        ctx.fillRect(0, 0, w, h);
+      }
+    }
+    ctx.restore();
+  }
+
+  _drawConstellation(ctx, w, h) {
     const aspect = w / Math.max(1, h);
     const activeCount = aspect > 2.0 ? this.count : aspect > 1.5 ? 52 : 42;
-    const breath = 1 + this.smoothEnergy * 0.35;
+    const bloomGain = 0.55 + this.stageBloom * 0.55;
+    const expGain = 0.65 + this.stageExposure * 0.42;
+    const breath = (1 + this.smoothEnergy * 0.35) * bloomGain;
     const t = this.time;
 
     ctx.save();
+    if (!this.isLight) {
+      ctx.globalCompositeOperation = 'lighter';
+    }
     for (let i = 0; i < activeCount; i++) {
       const px = (this.baseX[i]
         + Math.sin(t * this.speedX[i] + this.phaseX[i]) * this.ampX[i]
@@ -215,16 +296,15 @@ export class AmbientBackdropEngine {
         + Math.cos(t * this.speedY[i] + this.phaseY[i]) * this.ampY[i]
         + Math.sin(t * this.speedX[i] * 0.58 + this.phaseX[i]) * this.ampY[i] * 0.42) * h;
       const col = this.curRgb[this.colorIdx[i]];
-      const r = col[0] | 0;
-      const g = col[1] | 0;
-      const b = col[2] | 0;
+      const r = this.isLight ? Math.max(20, (col[0] * 0.82) | 0) : (col[0] | 0);
+      const g = this.isLight ? Math.max(24, (col[1] * 0.82) | 0) : (col[1] | 0);
+      const b = this.isLight ? Math.max(30, (col[2] * 0.85) | 0) : (col[2] | 0);
       const tw = 0.64 + 0.36 * Math.sin(t * this.twinkleSpeed[i] + this.twinklePhase[i]);
       const lyr = this.layer[i];
 
       if (lyr === 0) {
-        // Layer 0: Ultra-soft atmospheric bokeh orb (ambient wash)
-        const rad = this.radius[i] * (0.95 + this.smoothEnergy * 0.20);
-        const alpha = (0.048 + this.smoothEnergy * 0.038) * tw;
+        const rad = this.radius[i] * (0.95 + this.smoothEnergy * 0.20) * (0.85 + this.stageBloom * 0.22);
+        const alpha = Math.min(0.22, (this.isLight ? 0.065 : 0.052) * (1 + this.smoothEnergy * 0.65) * tw * expGain * bloomGain);
         const og = ctx.createRadialGradient(px, py, 0, px, py, rad);
         og.addColorStop(0, `rgba(${r},${g},${b},${alpha.toFixed(3)})`);
         og.addColorStop(0.55, `rgba(${r},${g},${b},${(alpha * 0.35).toFixed(3)})`);
@@ -234,10 +314,9 @@ export class AmbientBackdropEngine {
         ctx.arc(px, py, rad, 0, Math.PI * 2);
         ctx.fill();
       } else if (lyr === 1) {
-        // Layer 1: Luminous chromatic dot with delicate soft halo & jewel specular core
         const rad = this.radius[i] * (0.92 + this.smoothEnergy * 0.16);
-        const haloR = rad * 4.4;
-        const haloAlpha = Math.min(0.44, (0.24 * tw * breath));
+        const haloR = rad * (3.8 + this.stageBloom * 1.1);
+        const haloAlpha = Math.min(0.52, (this.isLight ? 0.22 : 0.24) * tw * breath * expGain);
         const hg = ctx.createRadialGradient(px, py, rad * 0.18, px, py, haloR);
         hg.addColorStop(0, `rgba(${r},${g},${b},${haloAlpha.toFixed(3)})`);
         hg.addColorStop(0.5, `rgba(${r},${g},${b},${(haloAlpha * 0.26).toFixed(3)})`);
@@ -247,27 +326,107 @@ export class AmbientBackdropEngine {
         ctx.arc(px, py, haloR, 0, Math.PI * 2);
         ctx.fill();
 
-        // Crisp jewel core
-        ctx.fillStyle = `rgba(${Math.min(255, r + 52)},${Math.min(255, g + 52)},${Math.min(255, b + 52)},${(0.74 * tw).toFixed(3)})`;
+        const coreLift = this.isLight ? 15 : 56;
+        ctx.fillStyle = `rgba(${Math.min(255, r + coreLift)},${Math.min(255, g + coreLift)},${Math.min(255, b + coreLift)},${Math.min(0.92, 0.74 * tw * expGain).toFixed(3)})`;
         ctx.beginPath();
         ctx.arc(px, py, rad, 0, Math.PI * 2);
         ctx.fill();
 
-        // Tiny bright center glint
-        ctx.fillStyle = `rgba(255,255,255,${(0.45 * tw).toFixed(3)})`;
+        ctx.fillStyle = `rgba(255,255,255,${Math.min(0.75, (this.isLight ? 0.62 : 0.48) * tw).toFixed(3)})`;
         ctx.beginPath();
         ctx.arc(px, py, rad * 0.38, 0, Math.PI * 2);
         ctx.fill();
       } else {
-        // Layer 2: Fine distant specular micro-spark
         const rad = this.radius[i];
-        ctx.fillStyle = `rgba(${Math.min(255, r + 70)},${Math.min(255, g + 70)},${Math.min(255, b + 70)},${(0.42 * tw * breath).toFixed(3)})`;
+        const sparkLift = this.isLight ? 20 : 70;
+        ctx.fillStyle = `rgba(${Math.min(255, r + sparkLift)},${Math.min(255, g + sparkLift)},${Math.min(255, b + sparkLift)},${Math.min(0.78, 0.42 * tw * breath).toFixed(3)})`;
         ctx.beginPath();
         ctx.arc(px, py, rad, 0, Math.PI * 2);
         ctx.fill();
       }
     }
     ctx.restore();
+  }
+
+  /**
+   * Renders the full theme-aware studio room surface + lighting rig + optional constellation orbs.
+   */
+  render(ctx, w, h, energy = 0, dt = 0.016) {
+    this._advanceState(energy, dt);
+
+    const cx = w * 0.5;
+    const cy = h * 0.42;
+    const maxR = Math.hypot(cx, h * 0.68);
+    const bg = ctx.createRadialGradient(cx, cy, maxR * 0.05, cx, h * 0.54, maxR);
+    const c0 = this.curRgb[0];
+    const c1 = this.curRgb[1];
+    const exp = this.stageExposure;
+
+    if (this.isLight) {
+      if (this.themeId === 'aero-light') {
+        bg.addColorStop(0, `rgb(${Math.min(255, Math.round(238 + c0[0] * 0.035))}, ${Math.min(255, Math.round(247 + c0[1] * 0.025))}, 254)`);
+        bg.addColorStop(0.58, '#dbeaf7');
+        bg.addColorStop(1, '#c6dcf0');
+      } else {
+        bg.addColorStop(0, `rgb(${Math.min(255, Math.round(246 + c0[0] * 0.022))}, ${Math.min(255, Math.round(244 + c0[1] * 0.018))}, ${Math.min(255, Math.round(239 + c0[2] * 0.015))})`);
+        bg.addColorStop(0.62, '#ebe7df');
+        bg.addColorStop(1, '#dcd7cd');
+      }
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, w, h);
+
+      // Soft museum skylight top wash + gentle architectural desk horizon
+      const skyWash = ctx.createLinearGradient(0, 0, 0, h * 0.36);
+      skyWash.addColorStop(0, `rgba(255, 255, 255, ${Math.min(0.65, 0.32 * exp).toFixed(3)})`);
+      skyWash.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      ctx.fillStyle = skyWash;
+      ctx.fillRect(0, 0, w, h * 0.36);
+
+      const floorGrad = ctx.createLinearGradient(0, h * 0.70, 0, h);
+      floorGrad.addColorStop(0, 'rgba(15, 23, 42, 0)');
+      floorGrad.addColorStop(1, 'rgba(15, 23, 42, 0.085)');
+      ctx.fillStyle = floorGrad;
+      ctx.fillRect(0, h * 0.70, w, h * 0.30);
+    } else if (this.lightingRig === 'blackout') {
+      bg.addColorStop(0, '#070709');
+      bg.addColorStop(0.6, '#030305');
+      bg.addColorStop(1, '#010102');
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, w, h);
+    } else {
+      let tr = 20, tg = 18, tb = 16;
+      if (this.themeId === 'sevastopol-amber') { tr = 28; tg = 17; tb = 9; }
+      else if (this.themeId === 'pipboy-phos') { tr = 10; tg = 24; tb = 14; }
+      else if (this.themeId === 'aero-dark' || this.themeId === 'vista-glass') { tr = 12; tg = 20; tb = 30; }
+
+      const k = Math.max(0.45, Math.min(1.65, exp));
+      bg.addColorStop(0, `rgb(${Math.min(96, Math.round((tr + c0[0] * 0.052) * k))}, ${Math.min(96, Math.round((tg + c0[1] * 0.046) * k))}, ${Math.min(104, Math.round((tb + c0[2] * 0.042) * k))})`);
+      bg.addColorStop(0.56, `rgb(${Math.min(64, Math.round((tr * 0.58 + c1[0] * 0.024) * k))}, ${Math.min(64, Math.round((tg * 0.58 + c1[1] * 0.021) * k))}, ${Math.min(72, Math.round((tb * 0.58 + c1[2] * 0.019) * k))})`);
+      bg.addColorStop(1, this.themeId === 'aero-dark' || this.themeId === 'vista-glass' ? '#03070d' : '#050504');
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, w, h);
+
+      // Grounded studio tabletop horizon & subtle specular desk bounce line
+      const floorGrad = ctx.createLinearGradient(0, h * 0.68, 0, h);
+      floorGrad.addColorStop(0, 'rgba(0,0,0,0)');
+      floorGrad.addColorStop(1, 'rgba(0,0,0,0.46)');
+      ctx.fillStyle = floorGrad;
+      ctx.fillRect(0, h * 0.68, w, h * 0.32);
+    }
+
+    this._drawRigAtmosphere(ctx, w, h, false);
+    if (!this.enabled) return;
+    this._drawConstellation(ctx, w, h);
+  }
+
+  /**
+   * Renders non-destructive stage key-light atmosphere + floating constellation orbs
+   * over full-bleed 2D Canvas suites or 3D WebGL worlds without overwriting their scene!
+   */
+  renderOverlay(ctx, w, h, energy = 0, dt = 0.016, { drawRig = true, drawOrbs = this.enabled } = {}) {
+    this._advanceState(energy, dt);
+    if (drawRig) this._drawRigAtmosphere(ctx, w, h, true);
+    if (drawOrbs) this._drawConstellation(ctx, w, h);
   }
 }
 

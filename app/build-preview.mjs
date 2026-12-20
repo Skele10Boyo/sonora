@@ -120,30 +120,14 @@ for (const { absPath, code, imports } of orderedFiles) {
 chunks.push('\n})();\n');
 const bundledJs = chunks.join('');
 
-// Embed high-resolution scene plates as base64 data URIs for zero-dependency offline standalone playback
-const platesDir = path.join(rendererDir, 'plates');
-const embeddedPlates = {};
-if (fs.existsSync(platesDir)) {
-  const plateMime = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp' };
-  for (const fname of fs.readdirSync(platesDir).sort()) {
-    const ext = path.extname(fname).toLowerCase();
-    if (!plateMime[ext]) continue;
-    const raw = fs.readFileSync(path.join(platesDir, fname));
-    embeddedPlates[fname] = `data:${plateMime[ext]};base64,${raw.toString('base64')}`;
-  }
-}
-const platesScript = Object.keys(embeddedPlates).length
-  ? `window.__SONORA_PLATES__=${JSON.stringify(embeddedPlates)};\n`
-  : '';
-
 let finalHtml = indexHtml.replace(
   '<link rel="stylesheet" href="./styles.css">',
   () => `<style>\n${stylesCss}\n</style>`
 );
 finalHtml = finalHtml.replace(
   '<script type="module" src="./app.js"></script>',
-  () => `<script>\n${platesScript}${bundledJs}\n</script>`
+  () => `<script>\n${bundledJs}\n</script>`
 );
 
 fs.writeFileSync(outHtmlPath, finalHtml);
-console.log(`Built ${outHtmlPath} (${(Buffer.byteLength(finalHtml) / 1024).toFixed(1)} KB, ${orderedFiles.length} modules, ${Object.keys(embeddedPlates).length} plates bundled)`);
+console.log(`Built ${outHtmlPath} (${(Buffer.byteLength(finalHtml) / 1024).toFixed(1)} KB, ${orderedFiles.length} modules, 100% procedural)`);

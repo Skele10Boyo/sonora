@@ -667,5 +667,24 @@ export class PhotorealHifiSuite {
       this._drawKnob(ctx, rx + rw * 0.92, ry + rh - 36, 18, 0.5, false);
       this._drawBottomBar(ctx, rx + rw * 0.14, ry + 54 + vuH + 14, rw * 0.72, rh - (54 + vuH + 30), '#38bdf8', '#f43f5e');
     }
+
+    if (this.vfdSubMode === 1 || this.vfdSubMode === 2) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(rx, ry, rw, rh, 10);
+      ctx.clip();
+      ctx.globalCompositeOperation = 'lighter';
+      const lg = ctx.createRadialGradient(rx + rw * 0.5, ry + rh * 0.46, 12, rx + rw * 0.5, ry + rh * 0.5, rw * 0.56);
+      if (this.vfdSubMode === 1) {
+        lg.addColorStop(0, `rgba(255, 166, 72, ${(0.11 + this.energy * 0.08).toFixed(3)})`);
+        lg.addColorStop(1, 'rgba(255, 132, 36, 0)');
+      } else {
+        lg.addColorStop(0, `rgba(56, 204, 255, ${(0.11 + this.energy * 0.08).toFixed(3)})`);
+        lg.addColorStop(1, 'rgba(16, 185, 129, 0)');
+      }
+      ctx.fillStyle = lg;
+      ctx.fillRect(rx, ry, rw, rh);
+      ctx.restore();
+    }
   }
 }

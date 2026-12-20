@@ -1,5 +1,4 @@
 import { extractLogBands } from './dynamics-tuner.js';
-import { getScenePlate } from './scene-plates.js';
 
 export class QuantumCosmosSuite {
   constructor() {
@@ -467,21 +466,47 @@ export class QuantumCosmosSuite {
       ctx.arc(vx, vy, 18 + this.energy * 18, 0, Math.PI * 2);
       ctx.fill();
     } else if (mode === 'qcos-crab') {
-      // Crab Nebula M1 — Deep-Field Astrophotography Plate + Live Synchrotron Wind Torus
-      const crabPlate = getScenePlate('cosmos-crab');
-      if (crabPlate && crabPlate.ready && crabPlate.img) {
-        ctx.save();
-        ctx.translate(cx, cy);
-        ctx.rotate(Math.sin(this.time * 0.08) * 0.045);
-        const z = 1.04 + this.bass * 0.055;
-        const sc = Math.max(w / (crabPlate.width || 1600), h / (crabPlate.height || 900)) * z;
-        const dw = (crabPlate.width || 1600) * sc;
-        const dh = (crabPlate.height || 900) * sc;
-        ctx.globalAlpha = 0.72 + this.energy * 0.22;
-        ctx.globalCompositeOperation = 'screen';
-        ctx.drawImage(crabPlate.img, -dw * 0.5, -dh * 0.5, dw, dh);
-        ctx.restore();
+      // Crab Nebula M1 — Procedural Deep-Field Synchrotron Nebula + Hydrogen-Alpha Filamentary Gas Clouds
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(Math.sin(this.time * 0.08) * 0.045);
+      const nebR = Math.max(w, h) * (0.48 + this.bass * 0.05);
+      // Outer deep-field supernova halo & ionized gas cloud lobes
+      const lobeDefs = [
+        { ox: -0.22, oy: -0.14, r: 0.56, c0: 'rgba(234, 88, 12, 0.34)', c1: 'rgba(124, 45, 18, 0.14)' },
+        { ox:  0.24, oy:  0.12, r: 0.58, c0: 'rgba(249, 115, 22, 0.30)', c1: 'rgba(153, 27, 27, 0.12)' },
+        { ox: -0.16, oy:  0.18, r: 0.50, c0: 'rgba(190, 24, 93, 0.22)', c1: 'rgba(67, 20, 7, 0.08)' },
+        { ox:  0.18, oy: -0.18, r: 0.48, c0: 'rgba(14, 165, 233, 0.32)', c1: 'rgba(30, 58, 138, 0.14)' },
+        { ox:  0.00, oy:  0.00, r: 0.42, c0: 'rgba(125, 211, 252, 0.44)', c1: 'rgba(37, 99, 235, 0.18)' },
+      ];
+      ctx.globalCompositeOperation = 'screen';
+      for (const lb of lobeDefs) {
+        const lg = ctx.createRadialGradient(lb.ox * nebR, lb.oy * nebR, 4, lb.ox * nebR, lb.oy * nebR, lb.r * nebR);
+        lg.addColorStop(0, lb.c0);
+        lg.addColorStop(0.52, lb.c1);
+        lg.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = lg;
+        ctx.beginPath();
+        ctx.ellipse(lb.ox * nebR, lb.oy * nebR, lb.r * nebR * 1.15, lb.r * nebR * 0.85, -0.38, 0, Math.PI * 2);
+        ctx.fill();
       }
+      // Subtle swirling ionized tendrils (Rayleigh-Taylor supernova ejecta webbing)
+      for (let f = 0; f < 18; f++) {
+        const ang = (f / 18) * Math.PI * 2 + this.time * 0.025;
+        const rr = R * (0.48 + (f % 4) * 0.18);
+        const mx = Math.cos(ang + 0.32) * rr * 0.65;
+        const my = Math.sin(ang + 0.32) * rr * 0.48;
+        const ex = Math.cos(ang) * rr * 1.18;
+        const ey = Math.sin(ang) * rr * 0.86;
+        ctx.strokeStyle = f % 3 === 0 ? 'rgba(56, 189, 248, 0.16)' : f % 2 === 0 ? 'rgba(251, 146, 60, 0.22)' : 'rgba(244, 63, 94, 0.14)';
+        ctx.lineWidth = 8 + (f % 3) * 6;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(ang - 0.18) * rr * 0.16, Math.sin(ang - 0.18) * rr * 0.12);
+        ctx.quadraticCurveTo(mx, my, ex, ey);
+        ctx.stroke();
+      }
+      ctx.restore();
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       for (let p = 0; p < 16; p++) {
@@ -534,20 +559,28 @@ export class QuantumCosmosSuite {
       ctx.fill();
       ctx.restore();
     } else if (mode === 'qcos-pulsar') {
-      // Magnetized Neutron Star Pulsar: Deep-Field Nebula Backdrop + Dipole Field Shells + Twin Relativistic Lighthouse Jets
-      const crabPlate = getScenePlate('cosmos-crab');
-      if (crabPlate && crabPlate.ready && crabPlate.img) {
-        ctx.save();
-        ctx.translate(cx, cy);
-        ctx.rotate(this.orbitPhase * 0.04);
-        const sc = Math.max(w / (crabPlate.width || 1600), h / (crabPlate.height || 900)) * 1.12;
-        const dw = (crabPlate.width || 1600) * sc;
-        const dh = (crabPlate.height || 900) * sc;
-        ctx.globalAlpha = 0.34 + this.energy * 0.16;
-        ctx.globalCompositeOperation = 'screen';
-        ctx.drawImage(crabPlate.img, -dw * 0.5, -dh * 0.5, dw, dh);
-        ctx.restore();
+      // Magnetized Neutron Star Pulsar: Procedural Wind Nebula Backdrop + Dipole Field Shells + Twin Relativistic Lighthouse Jets
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(this.orbitPhase * 0.04);
+      ctx.globalCompositeOperation = 'screen';
+      const pNebR = Math.max(w, h) * (0.44 + this.energy * 0.05);
+      for (const lobe of [
+        { x: -0.20, y: -0.10, c: 'rgba(14, 165, 233, 0.20)' },
+        { x:  0.22, y:  0.08, c: 'rgba(99, 102, 241, 0.18)' },
+        { x:  0.00, y:  0.00, c: 'rgba(56, 189, 248, 0.22)' },
+        { x: -0.08, y:  0.16, c: 'rgba(234, 88, 12, 0.10)' },
+      ]) {
+        const ng = ctx.createRadialGradient(lobe.x * pNebR, lobe.y * pNebR, 6, lobe.x * pNebR, lobe.y * pNebR, pNebR * 0.62);
+        ng.addColorStop(0, lobe.c);
+        ng.addColorStop(0.55, 'rgba(15, 23, 42, 0.08)');
+        ng.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = ng;
+        ctx.beginPath();
+        ctx.ellipse(lobe.x * pNebR, lobe.y * pNebR, pNebR * 0.72, pNebR * 0.48, 0.28, 0, Math.PI * 2);
+        ctx.fill();
       }
+      ctx.restore();
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       for (let l = 1; l <= 5; l++) {

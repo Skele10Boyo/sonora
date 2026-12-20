@@ -6,7 +6,6 @@ import { GRADIENTS, BASE } from './presets.js';
 import { SonoraCanvasEngine } from './canvas-engine.js';
 import { SonoraWebGLEngine } from './webgl-engine.js';
 import { ambientBackdrop } from './ambient-backdrop.js';
-import { hasScenePlateKey, getScenePlate } from './scene-plates.js';
 import {
   THUMB_CANVAS_W,
   THUMB_CANVAS_H,
@@ -512,26 +511,6 @@ function pumpQueue() {
       drawCachedUrl(el, THUMB_CACHE.get(key));
       meta.done = true;
     } else {
-      const plateKey = preset.engine === 'webgl' ? preset.shaderMode : preset.canvasMode;
-      if (plateKey && hasScenePlateKey(plateKey)) {
-        const plateEntry = getScenePlate(plateKey);
-        if (plateEntry && !plateEntry.ready && !plateEntry.failed) {
-          if (!meta.waitingPlate) {
-            meta.waitingPlate = true;
-            const capturedGen = meta.gen;
-            plateEntry.promise.then(() => {
-              meta.waitingPlate = false;
-              if (capturedGen !== activeGeneration || meta.done || !el.isConnected) return;
-              if (!queuedEls.has(el)) {
-                queuedEls.add(el);
-                queue.unshift(el);
-                schedulePump();
-              }
-            });
-          }
-          continue;
-        }
-      }
       try {
         const url = renderPresetToTargetCanvas(el, preset, isLight);
         if (url) {

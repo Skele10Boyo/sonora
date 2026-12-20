@@ -13,7 +13,6 @@ Precision desktop & browser real-time audio spectrum analyzer, **ITU-R BS.1770-4
 - **Visuals Studio Atlas & Taxonomy**:
   - `app/renderer/presets.js` — Canonical registry of all **483** presets (`347` 2D/AudioMotion + `136` 3D WebGL) across **46** curated suites.
   - `app/renderer/gallery-taxonomy.js` — Pure taxonomy, 7-Realm hierarchy, multi-token instant search, engine filtering, and sorting logic.
-  - `app/renderer/scene-plates.js` + `app/renderer/plates/` — High-resolution photographic & art plate loader with studio alpha-keying.
 
 ## Commands
 
