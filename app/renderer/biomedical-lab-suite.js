@@ -1144,6 +1144,11 @@ export class BiomedicalLabSuite {
     ctx.closePath();
     ctx.fill();
 
+    // Upper-right mini TIC (Total Ion Current) Sparkline Inset bounds (computed early for peak-label collision guard)
+    const ticW = Math.min(180, pw * 0.24), ticH = 44;
+    const ticX = px + pw - ticW - 6, ticY = py + 6;
+    const peakLabels = [];
+
     // Centroid mass stems + M+1 / M+2 isotopic clusters + base-peak reticle
     for (let i = 0; i < 32; i++) {
       const x = px + (i + 0.5) * bw;
@@ -1181,14 +1186,33 @@ export class BiomedicalLabSuite {
         ctx.fillText(String(mz), x, baseY + 18);
       }
       if (this.bands[i] > 0.52 || isBase) {
-        ctx.font = `700 8.5px ${MONO}`; ctx.fillStyle = isBase ? '#fef08a' : '#bae6fd'; ctx.textAlign = 'center';
-        ctx.fillText(`m/z ${mz}.1`, x, Math.max(py + 12, baseY - pkH - 11));
+        peakLabels.push({
+          text: `m/z ${mz}.1`,
+          x,
+          y: Math.max(py + 12, baseY - pkH - 11),
+          isBase,
+          amp: this.bands[i] + (isBase ? 2 : 0),
+        });
+      }
+    }
+
+    // Draw non-overlapping peak labels (highest amplitude / base peak prioritized)
+    peakLabels.sort((a, b) => b.amp - a.amp);
+    const placedBoxes = [{ x1: ticX - 6, y1: ticY - 4, x2: ticX + ticW + 6, y2: ticY + ticH + 8 }];
+    ctx.font = `700 8.5px ${MONO}`;
+    ctx.textAlign = 'center';
+    for (const pl of peakLabels) {
+      const lw = ctx.measureText(pl.text).width;
+      const box = { x1: pl.x - lw * 0.5 - 4, y1: pl.y - 10, x2: pl.x + lw * 0.5 + 4, y2: pl.y + 3 };
+      const collides = placedBoxes.some((b) => !(box.x2 < b.x1 || box.x1 > b.x2 || box.y2 < b.y1 || box.y1 > b.y2));
+      if (!collides) {
+        placedBoxes.push(box);
+        ctx.fillStyle = pl.isBase ? '#fef08a' : '#bae6fd';
+        ctx.fillText(pl.text, pl.x, pl.y);
       }
     }
 
     // Upper-right mini TIC (Total Ion Current) Sparkline Inset
-    const ticW = Math.min(180, pw * 0.24), ticH = 44;
-    const ticX = px + pw - ticW - 6, ticY = py + 6;
     ctx.fillStyle = 'rgba(8, 15, 28, 0.86)';
     ctx.strokeStyle = 'rgba(56, 189, 248, 0.32)';
     ctx.lineWidth = 1;

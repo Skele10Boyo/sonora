@@ -675,6 +675,7 @@ export function drawSonyLogo(ctx, x, y, height = 14, opts = {}, legacyAlign) {
   }
 
   ctx.restore();
+  return totalW;
 }
 
 /**
@@ -821,6 +822,7 @@ export function drawSonyEsBadge(ctx, x, y, height = 14, opts = {}) {
   ctx.fillStyle = tg;
   ctx.fillText('ES', x + w * 0.50, y + h * 0.55);
   ctx.restore();
+  return w;
 }
 
 /**
@@ -865,8 +867,7 @@ export function drawSonyXplodBadge(ctx, cx, cy, r = 9) {
 export function drawHardwareEmblem(ctx, brand, x, y, height = 12, opts = {}) {
   const b = (brand || '').toUpperCase().replace(/[^A-Z0-9&]/g, '');
   if (b === 'SONY') {
-    drawSonyLogo(ctx, x, y, height, opts);
-    return;
+    return drawSonyLogo(ctx, x, y, height, opts);
   }
 
   const align = opts.align || 'left';
@@ -932,7 +933,7 @@ export function drawHardwareEmblem(ctx, brand, x, y, height = 12, opts = {}) {
     drawPass(0, Math.max(0.45, h * 0.045), finish === 'obsidian' ? 'rgba(255,255,255,0.28)' : 'rgba(0,0,0,0.58)');
     drawPass(0, 0, ink);
     ctx.restore();
-    return;
+    return totalW;
   }
 
   // KENWOOD: authentic wide bold italic lettering with crimson delta integrated inside the 'W' peak
@@ -986,7 +987,7 @@ export function drawHardwareEmblem(ctx, brand, x, y, height = 12, opts = {}) {
     ctx.fill();
 
     ctx.restore();
-    return;
+    return totalW;
   }
 
   // SSL / SOLID STATE LOGIC: authentic 4-stripe monogram mark
@@ -1009,7 +1010,7 @@ export function drawHardwareEmblem(ctx, brand, x, y, height = 12, opts = {}) {
     ctx.fillStyle = ink;
     ctx.fillText(label, sx + barW + h * 0.35, y);
     ctx.restore();
-    return;
+    return totalW;
   }
 
   let fontFamily = '"Inter", "Segoe UI", system-ui, sans-serif';
@@ -1165,6 +1166,7 @@ export function drawHardwareEmblem(ctx, brand, x, y, height = 12, opts = {}) {
   ctx.fillText(displayText, drawX, y);
 
   ctx.restore();
+  return totalW;
 }
 
 /**

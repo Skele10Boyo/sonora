@@ -1002,17 +1002,31 @@ export class WindowsSuitesEngine {
     ctx.textAlign = 'right';
     ctx.fillText((data.pitch?.note || 'ZN').toUpperCase(), refW - 24, 158);
 
-    // Drifting Horizontal Zune Twist Editorial Phrases (behind spectrum)
+    // Drifting Horizontal Zune Twist Editorial Phrases (4 cleanly separated non-overlapping lanes)
     ctx.save();
-    for (let i = 0; i < this._zuneWords.length; i++) {
-      const spd = (0.018 + (i % 3) * 0.012) * (1 + data.bass * 1.4);
-      this._zuneX[i] = (this._zuneX[i] + spd * this._dt) % 1.25;
-      const wx = this._zuneX[i] * refW - 140;
-      const wy = 226 + (i % 4) * 38;
-      ctx.font = i % 2 === 0 ? '300 26px "Segoe UI Light", sans-serif' : '700 18px "Segoe UI", sans-serif';
-      ctx.fillStyle = i % 3 === 0 ? 'rgba(255, 46, 147, 0.11)' : i % 3 === 1 ? 'rgba(255, 119, 0, 0.10)' : 'rgba(255, 255, 255, 0.07)';
+    ctx.beginPath();
+    ctx.rect(40, 196, refW - 80, 180);
+    ctx.clip();
+    const laneCount = 4;
+    const laneSpan = refW + 420;
+    for (let lane = 0; lane < laneCount; lane++) {
+      const spd = (0.016 + (lane % 3) * 0.009) * (1 + data.bass * 1.15);
+      this._zuneX[lane] = ((this._zuneX[lane] || (lane * 0.27)) + spd * this._dt) % 1.0;
+      const wy = 224 + lane * 42;
+      const wIdx = lane % this._zuneWords.length;
+      const wIdx2 = (lane + laneCount) % this._zuneWords.length;
+      ctx.font = lane % 2 === 0 ? '300 24px "Segoe UI Light", sans-serif' : '700 17px "Segoe UI", sans-serif';
+      ctx.fillStyle = lane % 3 === 0 ? 'rgba(255, 46, 147, 0.11)' : lane % 3 === 1 ? 'rgba(255, 119, 0, 0.10)' : 'rgba(255, 255, 255, 0.07)';
       ctx.textAlign = 'left';
-      ctx.fillText(this._zuneWords[i], wx, wy);
+      const x1 = ((this._zuneX[lane] * laneSpan) % laneSpan) - 210;
+      const x2 = (((this._zuneX[lane] + 0.52) * laneSpan) % laneSpan) - 210;
+      ctx.fillText(this._zuneWords[wIdx], x1, wy);
+      if (wIdx2 !== wIdx) {
+        const w1 = ctx.measureText(this._zuneWords[wIdx]).width;
+        if (Math.abs(x2 - x1) > w1 + 48) {
+          ctx.fillText(this._zuneWords[wIdx2], x2, wy);
+        }
+      }
     }
     ctx.restore();
 

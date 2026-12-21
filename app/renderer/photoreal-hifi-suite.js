@@ -472,8 +472,8 @@ export class PhotorealHifiSuite {
 
     drawMachinedChassis(ctx, rx, ry, rw, rh, { finish: s.finish, screws: true, radius: 10 });
     if (s.brand === 'SONY') {
-      drawSonyLogo(ctx, rx + 28, ry + 36, 15, { finish: 'obsidian' });
-      drawSonyEsBadge(ctx, rx + 112, ry + 22, 16, { finish: 'gold' });
+      const sonyW = drawSonyLogo(ctx, rx + 28, ry + 36, 15, { finish: 'obsidian' }) || 85;
+      drawSonyEsBadge(ctx, rx + 28 + Math.ceil(sonyW) + 10, ry + 22, 16, { finish: 'gold' });
     } else {
       drawHardwareEmblem(ctx, s.brand, rx + 28, ry + 36, 15, { finish: s.finish === 'champagne' ? 'gold' : isLight ? 'obsidian' : 'chrome' });
     }

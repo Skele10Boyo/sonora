@@ -24,6 +24,11 @@ export class MasteringEqSuite {
     this.peaks = new Float32Array(32);
     this.midBands = new Float32Array(32);
     this.sideBands = new Float32Array(32);
+    this.midPeaks = new Float32Array(32);
+    this.sidePeaks = new Float32Array(32);
+    this.midRms = 0;
+    this.sideRms = 0;
+    this.stereoCorr = 0.85;
     this.energy = 0;
     this.bass = 0;
     this.mid = 0;
@@ -46,25 +51,83 @@ export class MasteringEqSuite {
 
     const sMid = data?.specMid;
     const sSide = data?.specSide;
-    const dec = Math.exp(-safeDt * 12);
-    if (stats.active && (sMid || sSide)) {
-      const nM = sMid ? sMid.length : 0;
-      const nS = sSide ? sSide.length : 0;
+    const hasMs = !!(data?.msActive && sMid && sSide && sMid.length > 16 && sSide.length > 16);
+    const att = 1 - Math.exp(-safeDt * 34);
+    const rel = Math.exp(-safeDt * 11);
+    const pkFall = safeDt * 0.42;
+
+    // Verify if M/S buffers contain actual non-zero spectral energy
+    let msSum = 0;
+    if (hasMs && stats.active) {
+      const step = Math.max(1, (sMid.length / 48) | 0);
+      for (let k = 0; k < sMid.length; k += step) msSum += sMid[k] + sSide[k];
+    }
+
+    let mAccum = 0;
+    let sAccum = 0;
+    if (hasMs && stats.active && msSum > 0.0005) {
+      const nM = sMid.length;
+      const nS = sSide.length;
+      const sr = data?.sampleRate || 48000;
+      const nyq = sr * 0.5;
+      const logMin = Math.log(24);
+      const logSpan = Math.log(19500 / 24);
       for (let i = 0; i < 32; i++) {
-        const u = Math.pow(i / 31, 1.9);
-        const vm = nM > 0 ? Math.min(1, sMid[Math.min(nM - 1, Math.floor(u * (nM * 0.72)))] * 1.4) : this.bands[i] * 0.9;
-        const vs = nS > 0 ? Math.min(1, sSide[Math.min(nS - 1, Math.floor(u * (nS * 0.72)))] * 1.85) : this.bands[i] * 0.5;
-        this.midBands[i] = vm > this.midBands[i] ? vm : this.midBands[i] * dec;
-        this.sideBands[i] = vs > this.sideBands[i] ? vs : this.sideBands[i] * dec;
+        const fLo = Math.exp(logMin + (i / 32) * logSpan);
+        const fHi = Math.exp(logMin + ((i + 1) / 32) * logSpan);
+        const bLoM = Math.max(1, Math.min(nM - 1, Math.floor((fLo / nyq) * (nM - 1))));
+        const bHiM = Math.max(bLoM, Math.min(nM - 1, Math.ceil((fHi / nyq) * (nM - 1))));
+        let peakM = 0, peakS = 0;
+        for (let b = bLoM; b <= bHiM; b++) {
+          if (sMid[b] > peakM) peakM = sMid[b];
+          const bs = Math.min(nS - 1, b);
+          if (sSide[bs] > peakS) peakS = sSide[bs];
+        }
+        const vm = Math.min(1, peakM * 1.18);
+        const vs = Math.min(1, peakS * 1.48);
+        this.midBands[i] = vm > this.midBands[i] ? this.midBands[i] + (vm - this.midBands[i]) * att : this.midBands[i] * rel;
+        this.sideBands[i] = vs > this.sideBands[i] ? this.sideBands[i] + (vs - this.sideBands[i]) * att : this.sideBands[i] * rel;
+        this.midPeaks[i] = Math.max(this.midBands[i], this.midPeaks[i] - pkFall);
+        this.sidePeaks[i] = Math.max(this.sideBands[i], this.sidePeaks[i] - pkFall);
+        mAccum += this.midBands[i];
+        sAccum += this.sideBands[i];
       }
     } else {
       for (let i = 0; i < 32; i++) {
-        const tm = stats.active ? Math.min(1, this.bands[i] * 0.92) : 0;
-        const ts = stats.active ? Math.min(1, this.bands[i] * (0.35 + (i / 31) * 0.45)) : 0;
-        this.midBands[i] = tm > this.midBands[i] ? tm : this.midBands[i] * dec;
-        this.sideBands[i] = ts > this.sideBands[i] ? ts : this.sideBands[i] * dec;
+        const u = i / 31;
+        const tm = stats.active ? Math.min(1, this.bands[i] * (0.96 - u * 0.14)) : 0;
+        const ts = stats.active ? Math.min(1, this.bands[i] * (0.28 + Math.sin(u * Math.PI * 0.85) * 0.56)) : 0;
+        this.midBands[i] = tm > this.midBands[i] ? this.midBands[i] + (tm - this.midBands[i]) * att : this.midBands[i] * rel;
+        this.sideBands[i] = ts > this.sideBands[i] ? this.sideBands[i] + (ts - this.sideBands[i]) * att : this.sideBands[i] * rel;
+        this.midPeaks[i] = Math.max(this.midBands[i], this.midPeaks[i] - pkFall);
+        this.sidePeaks[i] = Math.max(this.sideBands[i], this.sidePeaks[i] - pkFall);
+        mAccum += this.midBands[i];
+        sAccum += this.sideBands[i];
       }
     }
+    this.midRms = mAccum / 32;
+    this.sideRms = sAccum / 32;
+
+    // Live stereo L/R phase correlation (-1 to +1)
+    const tL = data?.timeL;
+    const tR = data?.timeR;
+    if (stats.active && tL && tR && tL.length >= 64 && tR.length >= 64) {
+      let dot = 0, eL = 0, eR = 0;
+      const len = Math.min(256, tL.length, tR.length);
+      for (let i = 0; i < len; i += 2) {
+        const l = tL[i], r = tR[i];
+        dot += l * r;
+        eL += l * l;
+        eR += r * r;
+      }
+      const denom = Math.sqrt(eL * eR);
+      const corr = denom > 1e-6 ? Math.max(-1, Math.min(1, dot / denom)) : 0.85;
+      this.stereoCorr += (corr - this.stereoCorr) * (1 - Math.exp(-safeDt * 12));
+    } else if (stats.active) {
+      const est = Math.max(-1, Math.min(1, (this.midRms - this.sideRms * 0.45) / (this.midRms + this.sideRms + 0.05)));
+      this.stereoCorr += (est - this.stereoCorr) * (1 - Math.exp(-safeDt * 8));
+    }
+
     const targetGr = stats.active ? Math.min(1, Math.max(0, (stats.bass * 0.6 + stats.energy * 0.7 - 0.14) * 1.45)) : 0;
     this.compGr += (targetGr - this.compGr) * (1 - Math.exp(-safeDt * (targetGr > this.compGr ? 28 : 8)));
   }
@@ -470,8 +533,386 @@ export class MasteringEqSuite {
     }
   }
 
+  _renderSonoraDynamicMS(ctx, w, h, data, eqGains, eqFreqs, eqQs) {
+    const SANS = 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    ctx.fillStyle = '#090a0d';
+    ctx.fillRect(0, 0, w, h);
+
+    const { rx, ry, rw, rh } = computeAdaptiveDeckRect(w, h, { maxAspect: 1.68, maxHeightRatio: 0.86, padX: 0.05, padY: 0.06 });
+    drawChassisShadow(ctx, rx, ry, rw, rh, 12);
+
+    // Floating dark-graphite mastering VST plugin frame
+    const frameG = ctx.createLinearGradient(rx, ry, rx, ry + rh);
+    frameG.addColorStop(0.00, '#22252c');
+    frameG.addColorStop(0.06, '#15171c');
+    frameG.addColorStop(1.00, '#0e1014');
+    ctx.fillStyle = frameG;
+    ctx.beginPath();
+    ctx.roundRect(rx, ry, rw, rh, 11);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.13)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    // Sleek studio titlebar ("Sonora Dynamic M/S")
+    const tbH = Math.max(24, rh * 0.072);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.025)';
+    ctx.beginPath();
+    ctx.roundRect(rx + 1, ry + 1, rw - 2, tbH, [10, 10, 0, 0]);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.07)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(rx, ry + tbH);
+    ctx.lineTo(rx + rw, ry + tbH);
+    ctx.stroke();
+
+    ctx.font = `600 ${Math.max(10, Math.round(tbH * 0.44))}px ${SANS}`;
+    ctx.fillStyle = '#e5e7eb';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('Sonora Dynamic M/S', rx + rw * 0.5, ry + tbH * 0.52);
+
+    // Subtle left chevron & right chrome icons
+    ctx.fillStyle = 'rgba(200, 206, 218, 0.45)';
+    ctx.font = `600 ${Math.max(9, Math.round(tbH * 0.4))}px ${MONO_FONT}`;
+    ctx.textAlign = 'left';
+    ctx.fillText('≡', rx + 12, ry + tbH * 0.52);
+    ctx.textAlign = 'right';
+    ctx.fillText('⚙  ✕', rx + rw - 12, ry + tbH * 0.52);
+    ctx.textBaseline = 'alphabetic';
+
+    // Layout: left dB gutter, main log frequency analyzer, right dB scale + vertical stereo meter, bottom control deck
+    const leftPad = Math.max(42, rw * 0.068);
+    const rightBayW = Math.max(66, rw * 0.11);
+    const footH = Math.max(82, rh * 0.25);
+    const gx = rx + leftPad;
+    const gy = ry + tbH + 14;
+    const gw = rw - leftPad - rightBayW - 14;
+    const gh = rh - tbH - footH - 28;
+    const zeroY = gy + gh * 0.52;
+
+    // Recessed obsidian EQ graph screen
+    ctx.fillStyle = '#0a0c10';
+    ctx.beginPath();
+    ctx.roundRect(gx, gy, gw, gh, 6);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.10)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // Logarithmic frequency gridlines (20 Hz .. 20 kHz)
+    const freqs = [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000];
+    const freqLabels = ['20', '50', '100', '200', '500', '1k', '2k', '5k', '10k', '20kHz'];
+    const logMin = Math.log10(20);
+    const logSpan = Math.log10(20000) - logMin;
+    const freqToX = (hz) => gx + ((Math.log10(Math.max(20, hz)) - logMin) / logSpan) * gw;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(gx, gy, gw, gh, 6);
+    ctx.clip();
+
+    // Minor log subdivisions
+    const minorFreqs = [30, 40, 60, 70, 80, 90, 300, 400, 600, 700, 800, 900, 3000, 4000, 6000, 7000, 8000, 9000];
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.035)';
+    ctx.lineWidth = 1;
+    for (const f of minorFreqs) {
+      const fx = freqToX(f);
+      ctx.beginPath(); ctx.moveTo(fx, gy); ctx.lineTo(fx, gy + gh); ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.075)';
+    for (const f of freqs) {
+      const fx = freqToX(f);
+      ctx.beginPath(); ctx.moveTo(fx, gy); ctx.lineTo(fx, gy + gh); ctx.stroke();
+    }
+
+    // Horizontal dB lines (-12 .. +12 dB)
+    const dbStops = [12, 8, 4, 0, -4, -8, -12];
+    const dbToY = (db) => zeroY - (db / 12) * (gh * 0.44);
+    for (const d of dbStops) {
+      const fy = dbToY(d);
+      ctx.strokeStyle = d === 0 ? 'rgba(255, 255, 255, 0.16)' : 'rgba(255, 255, 255, 0.06)';
+      ctx.beginPath(); ctx.moveTo(gx, fy); ctx.lineTo(gx + gw, fy); ctx.stroke();
+    }
+
+    // Fine-tooth real-time silver/white FFT spectrum mountain underneath curves
+    const spec = data?.specSmooth || data?.spec;
+    const nBins = 112;
+    ctx.beginPath();
+    ctx.moveTo(gx, gy + gh);
+    const fftPts = [];
+    for (let i = 0; i < nBins; i++) {
+      const u = i / (nBins - 1);
+      let v = 0;
+      if (spec && spec.length > 32) {
+        const idx = Math.min(spec.length - 1, Math.max(1, Math.floor(Math.pow(u, 1.85) * spec.length * 0.72)));
+        v = Math.min(1, spec[idx] * 1.15);
+      } else {
+        const b = Math.min(31, Math.floor(u * 31));
+        const jitter = 0.75 + 0.25 * Math.sin(i * 2.7 + this.time * 4.5);
+        v = this.bands[b] * jitter;
+      }
+      const px = gx + u * gw;
+      const py = gy + gh - v * gh * 0.72;
+      fftPts.push([px, py]);
+      ctx.lineTo(px, py);
+    }
+    ctx.lineTo(gx + gw, gy + gh);
+    ctx.closePath();
+    const fftFill = ctx.createLinearGradient(0, gy + gh * 0.22, 0, gy + gh);
+    fftFill.addColorStop(0, 'rgba(206, 214, 226, 0.22)');
+    fftFill.addColorStop(1, 'rgba(64, 72, 86, 0.03)');
+    ctx.fillStyle = fftFill;
+    ctx.fill();
+
+    ctx.beginPath();
+    for (let i = 0; i < fftPts.length; i++) {
+      if (i === 0) ctx.moveTo(fftPts[i][0], fftPts[i][1]);
+      else ctx.lineTo(fftPts[i][0], fftPts[i][1]);
+    }
+    ctx.strokeStyle = 'rgba(218, 226, 238, 0.56)';
+    ctx.lineWidth = 1.05;
+    ctx.stroke();
+
+    // Dynamic Mid (Electric Cyan) & Side (Vivid Magenta) Parametric Transfer Curves (1:1 Split-Deck hero)
+    const midBellGain = 3.8 + this.bass * 3.2;
+    const midAirGain = 4.6 + this.high * 3.0;
+    const sideCut = -10.8 + this.sideRms * 2.2;
+    const sideDip = -2.4 - this.midRms * 2.6;
+
+    const evalMidDb = (hz) => {
+      const octBell = Math.log2(hz / 175);
+      const octShelf = Math.log2(hz / 4800);
+      const base = midBellGain * Math.exp(-(octBell * octBell) * 1.05) + midAirGain / (1 + Math.exp(-octShelf * 2.3));
+      const userEq = eqGains ? this._evalEqDb(eqGains, eqFreqs, eqQs, hz) * 0.45 : 0;
+      return Math.max(-12, Math.min(12, base + userEq));
+    };
+
+    const evalSideDb = (hz) => {
+      const octLo = Math.log2(hz / 42);
+      const octDip = Math.log2(hz / 2750);
+      const loSlope = sideCut / (1 + Math.exp(octLo * 2.4));
+      const dip = sideDip * Math.exp(-(octDip * octDip) * 1.45);
+      return Math.max(-12, Math.min(12, loSlope + dip));
+    };
+
+    const renderCurve = (evalFn, strokeHex, glowRgba, fillStrong, fillSoft, nodeFreqs) => {
+      ctx.beginPath();
+      ctx.moveTo(gx, zeroY);
+      for (let i = 0; i <= 112; i++) {
+        const u = i / 112;
+        const hz = Math.pow(10, logMin + u * logSpan);
+        ctx.lineTo(gx + u * gw, dbToY(evalFn(hz)));
+      }
+      ctx.lineTo(gx + gw, zeroY);
+      ctx.closePath();
+      const fg = ctx.createLinearGradient(0, gy, 0, gy + gh);
+      fg.addColorStop(0.0, fillStrong);
+      fg.addColorStop(0.5, fillSoft);
+      fg.addColorStop(1.0, fillStrong);
+      ctx.fillStyle = fg;
+      ctx.fill();
+
+      ctx.beginPath();
+      for (let i = 0; i <= 112; i++) {
+        const u = i / 112;
+        const hz = Math.pow(10, logMin + u * logSpan);
+        const px = gx + u * gw;
+        const py = dbToY(evalFn(hz));
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.strokeStyle = glowRgba;
+      ctx.lineWidth = 6.5;
+      ctx.stroke();
+      ctx.strokeStyle = strokeHex;
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+
+      for (const nf of nodeFreqs) {
+        const nx = freqToX(nf);
+        const ny = dbToY(evalFn(nf));
+        ctx.fillStyle = '#0b1018';
+        ctx.beginPath();
+        ctx.arc(nx, ny, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = strokeHex;
+        ctx.lineWidth = 2.4;
+        ctx.stroke();
+      }
+    };
+
+    // Draw Side (Magenta) first, then Mid (Cyan) on top for crisp overlap clarity
+    renderCurve(evalSideDb, '#f44bb6', 'rgba(244, 75, 182, 0.28)', 'rgba(232, 62, 168, 0.44)', 'rgba(232, 62, 168, 0.05)', [2750]);
+    renderCurve(evalMidDb, '#42e8ff', 'rgba(66, 232, 255, 0.30)', 'rgba(54, 224, 248, 0.38)', 'rgba(54, 224, 248, 0.05)', [175, 5800]);
+    ctx.restore();
+
+    // Left dB axis labels + "dB" caption
+    ctx.font = `500 8.5px ${MONO_FONT}`;
+    ctx.fillStyle = 'rgba(205, 212, 224, 0.56)';
+    ctx.textAlign = 'right';
+    ctx.fillText('dB', gx - 7, gy + 6);
+    for (const d of dbStops) {
+      ctx.fillText(String(d), gx - 7, dbToY(d) + 3);
+    }
+    ctx.textAlign = 'center';
+    for (let i = 0; i < freqs.length; i++) {
+      ctx.fillText(freqLabels[i], freqToX(freqs[i]), gy + gh + 13);
+    }
+
+    // Right-side dB calibration numbers + glowing vertical cyan stereo output meter
+    const rScaleX = gx + gw + 26;
+    const meterX = gx + gw + 36;
+    const meterW = Math.max(12, rightBayW - 44);
+    const rightLabels = ['+12', '+6', '0', '-6', '-12', '-24', '-48'];
+    ctx.textAlign = 'right';
+    for (let i = 0; i < rightLabels.length; i++) {
+      const fy = gy + (i / (rightLabels.length - 1)) * gh + 3;
+      ctx.fillText(rightLabels[i], rScaleX, fy);
+    }
+    ctx.fillStyle = '#07090d';
+    ctx.beginPath();
+    ctx.roundRect(meterX, gy, meterW, gh, 4);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.09)';
+    ctx.stroke();
+
+    const outLv = Math.min(0.95, Math.max(0.16, this.energy * 0.92 + this.midRms * 0.28));
+    const fillH = outLv * (gh - 8);
+    const mG = ctx.createLinearGradient(0, gy, 0, gy + gh);
+    mG.addColorStop(0, '#67f2ff');
+    mG.addColorStop(0.55, '#22b8e8');
+    mG.addColorStop(1, '#104b82');
+    ctx.fillStyle = mG;
+    ctx.fillRect(meterX + 2.5, gy + gh - 4 - fillH, meterW - 5, fillH);
+    ctx.fillStyle = '#e0faff';
+    ctx.fillRect(meterX + 2.5, gy + gh - 6 - Math.min(gh - 10, fillH + 8), meterW - 5, 2);
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(210, 220, 232, 0.72)';
+    const dbReadout = (outLv * 24 - 24).toFixed(1);
+    ctx.fillText(`${dbReadout} dB`, meterX + meterW * 0.5, gy + gh + 13);
+
+    // Bottom Studio Hardware Control Strip (matching Image 2 Hero)
+    const footTop = gy + gh + 22;
+    const footMidY = footTop + footH * 0.52;
+
+    // Left: Frequency / Gain toggle cluster (Dynamic | M/S | Stereo | DV)
+    const btnW = Math.max(46, gw * 0.115);
+    const btnH = Math.max(18, footH * 0.23);
+    const leftColX = gx + 4;
+    ctx.font = `600 8.5px ${SANS}`;
+    ctx.fillStyle = 'rgba(205, 212, 224, 0.65)';
+    ctx.textAlign = 'left';
+    ctx.fillText('Frequency', leftColX, footTop + 10);
+    ctx.fillText('Gain', leftColX + btnW + 8, footTop + 10);
+
+    const drawToggle = (x, y, bw, bh, lbl, activeCol) => {
+      ctx.fillStyle = activeCol ? `${activeCol}22` : 'rgba(255, 255, 255, 0.04)';
+      ctx.beginPath();
+      ctx.roundRect(x, y, bw, bh, 4);
+      ctx.fill();
+      ctx.strokeStyle = activeCol ? `${activeCol}88` : 'rgba(255, 255, 255, 0.14)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.font = `600 8.5px ${SANS}`;
+      ctx.fillStyle = activeCol || 'rgba(215, 220, 230, 0.72)';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(lbl, x + bw * 0.5, y + bh * 0.52);
+      ctx.textBaseline = 'alphabetic';
+    };
+    drawToggle(leftColX, footTop + 18, btnW, btnH, 'Dynamic', '#38e2ff');
+    drawToggle(leftColX + btnW + 6, footTop + 18, btnW * 0.72, btnH, 'M/S', '#38e2ff');
+    drawToggle(leftColX, footTop + 24 + btnH, btnW, btnH, 'Stereo', '#f44bb6');
+    drawToggle(leftColX + btnW + 6, footTop + 24 + btnH, btnW * 0.72, btnH, 'DV', null);
+
+    // Center: 4 Photorealistic Machined Rotary Encoders (Filter 1, Band 2 Cyan, Band 3 Magenta, Filter 4)
+    const encStart = leftColX + btnW * 1.82 + 22;
+    const encSpan = Math.max(160, gw * 0.54);
+    const kr = Math.max(13, Math.min(22, footH * 0.25));
+    const encoders = [
+      { top: 'Filter 1', sub: 'Gain', val: 0.48 + this.bass * 0.26, col: 'rgba(180,190,206,0.55)' },
+      { top: 'Band 2', sub: '+4.2 dB', val: 0.56 + this.midRms * 0.34, col: '#38e2ff' },
+      { top: 'Band 3', sub: '-2.4 dB', val: 0.38 + this.sideRms * 0.36, col: '#f44bb6' },
+      { top: 'Filter 4', sub: '+5.0 dB', val: 0.62 + this.high * 0.28, col: 'rgba(180,190,206,0.55)' },
+    ];
+    for (let i = 0; i < encoders.length; i++) {
+      const e = encoders[i];
+      const ecx = encStart + ((i + 0.5) / encoders.length) * encSpan;
+      const ecy = footMidY + 2;
+      ctx.font = `600 8.5px ${SANS}`;
+      ctx.fillStyle = 'rgba(210, 218, 228, 0.76)';
+      ctx.textAlign = 'center';
+      ctx.fillText(e.top, ecx, ecy - kr - 8);
+
+      const sA = 0.75 * Math.PI;
+      const spA = 1.5 * Math.PI;
+      const ang = sA + Math.min(1, Math.max(0, e.val)) * spA;
+      ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath(); ctx.arc(ecx, ecy, kr + 3.5, sA, sA + spA); ctx.stroke();
+      ctx.strokeStyle = e.col;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath(); ctx.arc(ecx, ecy, kr + 3.5, sA, ang); ctx.stroke();
+
+      const kg = ctx.createRadialGradient(ecx - kr * 0.26, ecy - kr * 0.26, 1, ecx, ecy, kr);
+      kg.addColorStop(0, '#464d59');
+      kg.addColorStop(0.62, '#1d2027');
+      kg.addColorStop(1, '#0b0c10');
+      ctx.fillStyle = kg;
+      ctx.beginPath(); ctx.arc(ecx, ecy, kr, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      ctx.strokeStyle = '#f8fafc';
+      ctx.lineWidth = 2.0;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(ecx + Math.cos(ang) * kr * 0.35, ecy + Math.sin(ang) * kr * 0.35);
+      ctx.lineTo(ecx + Math.cos(ang) * kr * 0.86, ecy + Math.sin(ang) * kr * 0.86);
+      ctx.stroke();
+
+      ctx.font = `500 8px ${MONO_FONT}`;
+      ctx.fillStyle = 'rgba(182, 192, 206, 0.62)';
+      ctx.fillText(e.sub, ecx, ecy + kr + 15);
+    }
+
+    // Right: Active Bands dropdown & Gain power indicator
+    const rightCtrlX = encStart + encSpan + 14;
+    const dropW = Math.max(66, rx + rw - rightCtrlX - rightBayW * 0.72);
+    if (dropW > 46) {
+      ctx.font = `600 8.5px ${SANS}`;
+      ctx.fillStyle = 'rgba(205, 212, 224, 0.68)';
+      ctx.textAlign = 'left';
+      ctx.fillText('Active Bands', rightCtrlX, footTop + 14);
+      drawToggle(rightCtrlX, footMidY - btnH * 0.45, dropW, btnH + 2, 'Dynamic ▾', null);
+    }
+
+    const pwrX = meterX + meterW * 0.5;
+    ctx.font = `600 8.5px ${SANS}`;
+    ctx.fillStyle = 'rgba(205, 212, 224, 0.68)';
+    ctx.textAlign = 'center';
+    ctx.fillText('Gain', pwrX, footTop + 14);
+    ctx.fillStyle = 'rgba(56, 226, 255, 0.14)';
+    ctx.beginPath();
+    ctx.arc(pwrX, footMidY + 2, 11, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(56, 226, 255, 0.55)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.font = `700 10px ${SANS}`;
+    ctx.fillStyle = '#8ef4ff';
+    ctx.fillText('⏻', pwrX, footMidY + 5.5);
+  }
+
   render(ctx, w, h, mode, data, trackTitle, dt = 0.016, eqGains = null, eqFreqs = null, eqQs = null) {
     this._update(data, dt);
+    if (mode === 'meq-midside') {
+      this._renderSonoraDynamicMS(ctx, w, h, data, eqGains, eqFreqs, eqQs);
+      return;
+    }
     ambientBackdrop.render(ctx, w, h, this.energy, dt);
     const { rx, ry, rw, rh } = computeAdaptiveDeckRect(w, h, { maxAspect: 2.35, maxHeightRatio: 0.80 });
     drawChassisShadow(ctx, rx, ry, rw, rh, 10);
@@ -651,60 +1092,358 @@ export class MasteringEqSuite {
         this._drawKnob(ctx, wx + (ww / 7) * (i + 0.5), knobY, kr, 0.4 + this.bands[i * 4] * 0.55, '#ea580c', labs[i], 'gold', true);
       }
     } else if (mode === 'meq-midside') {
-      ctx.fillStyle = '#05080d'; ctx.beginPath(); ctx.roundRect(wx, wy, ww, wh, 6); ctx.fill();
-      const midY = wy + wh * 0.5;
-      ctx.strokeStyle = 'rgba(255,255,255,0.12)'; ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.moveTo(wx, midY); ctx.lineTo(wx + ww, midY); ctx.stroke();
+      // Recessed OLED Dual Mid/Side Mastering Analyzer + Right-Side Width & Phase Correlation Meter
+      const meterW = Math.min(182, ww * 0.22);
+      const specW = ww - meterW - 14;
+      const midY = wy + wh * 0.50;
+      const halfH = wh * 0.44;
 
-      ctx.beginPath();
-      for (let i = 0; i < 32; i++) {
-        const px = wx + (i / 31) * ww, py = midY - this.midBands[i] * wh * 0.44;
-        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-      }
-      ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2.6; ctx.stroke();
+      // 1. Main Mid/Side Dual-Mirrored Optical Spectrum Bay
+      ctx.save();
+      ctx.fillStyle = '#04070d';
+      ctx.beginPath(); ctx.roundRect(wx, wy, specW, wh, 6); ctx.fill();
+      ctx.clip();
 
-      ctx.beginPath();
-      for (let i = 0; i < 32; i++) {
-        const px = wx + (i / 31) * ww, py = midY + this.sideBands[i] * wh * 0.44;
-        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      // Subtle dB horizontal gridlines + log frequency vertical gridlines
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.08)';
+      ctx.lineWidth = 1;
+      for (const fFrac of [0.25, 0.50, 0.75]) {
+        const gyTop = midY - halfH * fFrac;
+        const gyBot = midY + halfH * fFrac;
+        ctx.beginPath(); ctx.moveTo(wx, gyTop); ctx.lineTo(wx + specW, gyTop); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(wx, gyBot); ctx.lineTo(wx + specW, gyBot); ctx.stroke();
       }
-      ctx.strokeStyle = '#ec4899'; ctx.lineWidth = 2.6; ctx.stroke();
-      ctx.font = `700 9px ${MONO_FONT}`; ctx.fillStyle = '#38bdf8'; ctx.textAlign = 'left';
-      ctx.fillText('▲ MID CHANNEL (MONO SUM)', wx + 12, wy + 18);
-      ctx.fillStyle = '#ec4899';
-      ctx.fillText('▼ SIDE CHANNEL (STEREO WIDTH)', wx + 12, wy + wh - 10);
-      drawOpticalGlassOverlay(ctx, wx, wy, ww, wh, 6, 0.08);
+      const freqTicks = [
+        { hz: 40, lbl: '40' }, { hz: 100, lbl: '100' }, { hz: 300, lbl: '300' },
+        { hz: 1000, lbl: '1k' }, { hz: 3000, lbl: '3k' }, { hz: 10000, lbl: '10k' }, { hz: 18000, lbl: '18k' },
+      ];
+      ctx.font = `600 8px ${MONO_FONT}`;
+      ctx.textAlign = 'center';
+      for (const ft of freqTicks) {
+        const u = Math.log(ft.hz / 24) / Math.log(19500 / 24);
+        const gx = wx + u * specW;
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.09)';
+        ctx.beginPath(); ctx.moveTo(gx, wy + 22); ctx.lineTo(gx, wy + wh - 20); ctx.stroke();
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.52)';
+        ctx.fillText(ft.lbl, gx, midY + 3);
+      }
+
+      // 32-band subtle translucent precision bar backing (Mid up, Side down)
+      const bw = specW / 32;
+      for (let i = 0; i < 32; i++) {
+        const bx = wx + i * bw + 1.5;
+        const barW = Math.max(2, bw - 3);
+        const mh = this.midBands[i] * halfH;
+        const sh = this.sideBands[i] * halfH;
+        if (mh > 0.5) {
+          ctx.fillStyle = 'rgba(56, 189, 248, 0.16)';
+          ctx.fillRect(bx, midY - mh, barW, mh);
+        }
+        if (sh > 0.5) {
+          ctx.fillStyle = 'rgba(236, 72, 153, 0.16)';
+          ctx.fillRect(bx, midY, barW, sh);
+        }
+      }
+
+      // Smooth quadratic spline path helper
+      const traceSmoothRibbon = (arr, dir) => {
+        const pts = [];
+        for (let i = 0; i < 32; i++) {
+          pts.push([wx + (i / 31) * specW, midY + dir * arr[i] * halfH]);
+        }
+        ctx.beginPath();
+        ctx.moveTo(pts[0][0], pts[0][1]);
+        for (let i = 0; i < pts.length - 1; i++) {
+          const mx = (pts[i][0] + pts[i + 1][0]) * 0.5;
+          const my = (pts[i][1] + pts[i + 1][1]) * 0.5;
+          ctx.quadraticCurveTo(pts[i][0], pts[i][1], mx, my);
+        }
+        ctx.lineTo(pts[pts.length - 1][0], pts[pts.length - 1][1]);
+        return pts;
+      };
+
+      // MID CHANNEL (Upper Half — Electric Cyan Fill + Phosphor Spine + Peak Hold)
+      traceSmoothRibbon(this.midBands, -1);
+      ctx.lineTo(wx + specW, midY);
+      ctx.lineTo(wx, midY);
+      ctx.closePath();
+      const midGrad = ctx.createLinearGradient(0, wy + 8, 0, midY);
+      midGrad.addColorStop(0, 'rgba(125, 211, 252, 0.52)');
+      midGrad.addColorStop(0.55, 'rgba(56, 189, 248, 0.24)');
+      midGrad.addColorStop(1, 'rgba(14, 165, 233, 0.03)');
+      ctx.fillStyle = midGrad;
+      ctx.fill();
+
+      // Glowing Mid spline trace
+      traceSmoothRibbon(this.midBands, -1);
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.34)';
+      ctx.lineWidth = 5.5;
+      ctx.stroke();
+      ctx.strokeStyle = '#7dd3fc';
+      ctx.lineWidth = 2.0;
+      ctx.stroke();
+
+      // Mid peak-hold filament
+      traceSmoothRibbon(this.midPeaks, -1);
+      ctx.strokeStyle = 'rgba(224, 242, 254, 0.52)';
+      ctx.lineWidth = 1.0;
+      ctx.stroke();
+
+      // SIDE CHANNEL (Lower Half — Magenta/Violet Fill + Phosphor Spine + Peak Hold)
+      traceSmoothRibbon(this.sideBands, 1);
+      ctx.lineTo(wx + specW, midY);
+      ctx.lineTo(wx, midY);
+      ctx.closePath();
+      const sideGrad = ctx.createLinearGradient(0, midY, 0, wy + wh - 8);
+      sideGrad.addColorStop(0, 'rgba(168, 85, 247, 0.04)');
+      sideGrad.addColorStop(0.45, 'rgba(236, 72, 153, 0.28)');
+      sideGrad.addColorStop(1, 'rgba(244, 114, 182, 0.56)');
+      ctx.fillStyle = sideGrad;
+      ctx.fill();
+
+      // Glowing Side spline trace
+      traceSmoothRibbon(this.sideBands, 1);
+      ctx.strokeStyle = 'rgba(236, 72, 153, 0.34)';
+      ctx.lineWidth = 5.5;
+      ctx.stroke();
+      ctx.strokeStyle = '#f472b6';
+      ctx.lineWidth = 2.0;
+      ctx.stroke();
+
+      // Side peak-hold filament
+      traceSmoothRibbon(this.sidePeaks, 1);
+      ctx.strokeStyle = 'rgba(252, 231, 243, 0.48)';
+      ctx.lineWidth = 1.0;
+      ctx.stroke();
+
+      // Optional Dynamic M/S Sculpting EQ Transfer Curve (including Elliptic Low-Cut on Side)
+      if (this.showEqLine !== false) {
+        ctx.save();
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        for (let i = 0; i <= 48; i++) {
+          const u = i / 48;
+          const hz = 24 * Math.pow(19500 / 24, u);
+          const eqDb = this._evalEqDb(eqGains, eqFreqs, eqQs, hz);
+          const y = midY - halfH * 0.55 - (eqDb / 18) * halfH * 0.36;
+          if (i === 0) ctx.moveTo(wx + u * specW, y); else ctx.lineTo(wx + u * specW, y);
+        }
+        ctx.strokeStyle = 'rgba(125, 211, 252, 0.48)';
+        ctx.lineWidth = 1.25;
+        ctx.stroke();
+
+        ctx.beginPath();
+        for (let i = 0; i <= 48; i++) {
+          const u = i / 48;
+          const hz = 24 * Math.pow(19500 / 24, u);
+          const eqDb = this._evalEqDb(eqGains, eqFreqs, eqQs, hz);
+          const ellipticAtten = hz < 140 ? -Math.pow((140 - hz) / 116, 1.8) * 12 : 0;
+          const y = midY + halfH * 0.55 + ((eqDb + ellipticAtten) / 18) * halfH * 0.36;
+          if (i === 0) ctx.moveTo(wx + u * specW, y); else ctx.lineTo(wx + u * specW, y);
+        }
+        ctx.strokeStyle = 'rgba(244, 114, 182, 0.48)';
+        ctx.lineWidth = 1.25;
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Crisp Center Zero-Axis Hairline
+      ctx.strokeStyle = 'rgba(226, 232, 240, 0.22)';
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(wx, midY); ctx.lineTo(wx + specW, midY); ctx.stroke();
+
+      // Clean Top/Bottom Channel Labels (with non-overlapping dB telemetry on right)
+      const midDb = this.midRms > 0.002 ? (20 * Math.log10(this.midRms)).toFixed(1) : '-∞';
+      const sideDb = this.sideRms > 0.002 ? (20 * Math.log10(this.sideRms)).toFixed(1) : '-∞';
+      ctx.font = `700 9px ${MONO_FONT}`;
+      ctx.fillStyle = '#38bdf8';
+      ctx.textAlign = 'left';
+      ctx.fillText('▲ MID CHANNEL (L+R MONO SUM)', wx + 12, wy + 17);
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#bae6fd';
+      ctx.fillText(`MID ${midDb} dB`, wx + specW - 12, wy + 17);
+
+      ctx.fillStyle = '#f472b6';
+      ctx.textAlign = 'left';
+      ctx.fillText('▼ SIDE CHANNEL (L−R STEREO WIDTH)', wx + 12, wy + wh - 9);
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#fbcfe8';
+      ctx.fillText(`SIDE ${sideDb} dB`, wx + specW - 12, wy + wh - 9);
+      ctx.restore();
+      drawOpticalGlassOverlay(ctx, wx, wy, specW, wh, 6, 0.08);
+
+      // 2. Right-Side Stereo Width & Phase Correlation Telemetry Bay
+      const mx = wx + specW + 14;
+      ctx.fillStyle = '#05080f';
+      ctx.beginPath(); ctx.roundRect(mx, wy, meterW, wh, 6); ctx.fill();
+      ctx.strokeStyle = 'rgba(168, 85, 247, 0.26)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      const widthPct = Math.round(Math.min(200, Math.max(0, (this.sideRms / (this.midRms + 0.08)) * 145)));
+      ctx.font = `700 8.5px ${MONO_FONT}`;
+      ctx.fillStyle = '#c084fc';
+      ctx.textAlign = 'center';
+      ctx.fillText('M/S STEREO FIELD', mx + meterW * 0.5, wy + 18);
+
+      // Large crisp Width % numeric readout
+      ctx.font = `800 22px ${MONO_FONT}`;
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillText(`${widthPct}%`, mx + meterW * 0.5, wy + 46);
+      ctx.font = `700 8px ${MONO_FONT}`;
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillText('STEREO WIDTH', mx + meterW * 0.5, wy + 59);
+
+      // Dual Vertical M vs S RMS Bar Meters
+      const barTop = wy + 72;
+      const barH = Math.max(36, wh - 128);
+      const barW2 = 18;
+      const mBarX = mx + meterW * 0.34 - barW2 * 0.5;
+      const sBarX = mx + meterW * 0.66 - barW2 * 0.5;
+      for (const [bx, val, col, lbl] of [
+        [mBarX, Math.min(1, this.midRms * 1.45), '#38bdf8', 'M'],
+        [sBarX, Math.min(1, this.sideRms * 1.75), '#ec4899', 'S'],
+      ]) {
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.10)';
+        ctx.beginPath(); ctx.roundRect(bx, barTop, barW2, barH, 3); ctx.fill();
+        const segs = 12;
+        const lit = Math.round(val * segs);
+        const segStep = (barH - 4) / segs;
+        for (let s = 0; s < segs; s++) {
+          const sy = barTop + barH - 2 - (s + 1) * segStep;
+          ctx.fillStyle = s < lit ? (s >= 10 ? '#fde047' : col) : 'rgba(255,255,255,0.06)';
+          ctx.fillRect(bx + 2, sy + 1, barW2 - 4, Math.max(2, segStep - 2));
+        }
+        ctx.font = `700 8.5px ${MONO_FONT}`;
+        ctx.fillStyle = col;
+        ctx.fillText(lbl, bx + barW2 * 0.5, barTop + barH + 12);
+      }
+
+      // Bottom Calibrated Stereo Phase Correlation Meter (-1 .. 0 .. +1)
+      const cX = mx + 14, cW = meterW - 28, cY = wy + wh - 24;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+      ctx.beginPath(); ctx.roundRect(cX, cY, cW, 8, 4); ctx.fill();
+      const corrU = (this.stereoCorr + 1) * 0.5;
+      const corrCol = this.stereoCorr > 0.25 ? '#22c55e' : this.stereoCorr > -0.1 ? '#f59e0b' : '#ef4444';
+      const midCX = cX + cW * 0.5;
+      const indX = cX + corrU * cW;
+      ctx.fillStyle = `${corrCol}66`;
+      ctx.fillRect(Math.min(midCX, indX), cY + 1, Math.abs(indX - midCX), 6);
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath(); ctx.arc(indX, cY + 4, 4, 0, Math.PI * 2); ctx.fill();
+      ctx.font = `700 7.5px ${MONO_FONT}`;
+      ctx.fillStyle = '#94a3b8';
+      ctx.textAlign = 'left'; ctx.fillText('-1', cX, cY - 4);
+      ctx.textAlign = 'center'; ctx.fillStyle = corrCol;
+      ctx.fillText(`Φ ${this.stereoCorr >= 0 ? '+' : ''}${this.stereoCorr.toFixed(2)}`, midCX, cY - 4);
+      ctx.textAlign = 'right'; ctx.fillStyle = '#94a3b8'; ctx.fillText('+1', cX + cW, cY - 4);
+      drawOpticalGlassOverlay(ctx, mx, wy, meterW, wh, 6, 0.08);
+
+      // 6 Machined Obsidian Rotary Encoders driven by live Mid/Side levels
       const labs = ['MID LO', 'MID HI', 'SIDE LO', 'SIDE AIR', 'ELLIPTIC', 'WIDTH %'];
+      const kVals = [
+        0.42 + this.bass * 0.45,
+        0.44 + this.midRms * 0.48,
+        0.38 + this.sideRms * 0.50,
+        0.46 + this.high * 0.44,
+        0.34 + this.bass * 0.25,
+        Math.min(0.95, 0.28 + (widthPct / 200) * 0.65),
+      ];
       const kr = calcKr(6);
       for (let i = 0; i < 6; i++) {
-        this._drawKnob(ctx, wx + (ww / 6) * (i + 0.5), knobY, kr, i % 2 === 0 ? 0.3 + this.mid * 0.65 : 0.3 + this.high * 0.65, i < 2 ? '#38bdf8' : '#ec4899', labs[i], 'dark', false);
+        this._drawKnob(ctx, wx + (ww / 6) * (i + 0.5), knobY, kr, kVals[i], i < 2 ? '#38bdf8' : '#ec4899', labs[i], 'dark', false);
       }
     } else {
-      ctx.fillStyle = '#05080d'; ctx.beginPath(); ctx.roundRect(wx, wy, ww, wh, 6); ctx.fill();
-      const cx = wx + ww * 0.25, cy = wy + wh * 0.5, rr = Math.min(ww * 0.20, wh * 0.42);
-      ctx.strokeStyle = 'rgba(6,182,212,0.35)'; ctx.lineWidth = 1.5;
+      // ATMOS 7.1.4 SPATIAL OBJECT BED & HEIGHT METER
+      ctx.save();
+      ctx.fillStyle = '#04070e';
+      ctx.beginPath(); ctx.roundRect(wx, wy, ww, wh, 6); ctx.fill();
+      ctx.clip();
+
+      const cx = wx + ww * 0.24, cy = wy + wh * 0.51, rr = Math.min(ww * 0.19, wh * 0.40);
+      // Spatial dome grid rings & listener crosshairs
+      ctx.strokeStyle = 'rgba(6, 182, 212, 0.16)';
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(cx - rr * 1.15, cy); ctx.lineTo(cx + rr * 1.15, cy); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(cx, cy - rr * 1.15); ctx.lineTo(cx, cy + rr * 1.15); ctx.stroke();
+      ctx.strokeStyle = 'rgba(6, 182, 212, 0.34)';
+      ctx.lineWidth = 1.4;
       ctx.beginPath(); ctx.arc(cx, cy, rr, 0, Math.PI * 2); ctx.stroke();
-      ctx.beginPath(); ctx.arc(cx, cy, rr * 0.52, 0, Math.PI * 2); ctx.stroke();
-      const spkAngles = [-90, -135, -45, 180, 0, 135, 45, -110, -70, 110, 70, 90];
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath(); ctx.arc(cx, cy, rr * 0.54, 0, Math.PI * 2); ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Orbiting 3D Atmos audio object beds
+      for (let o = 0; o < 3; o++) {
+        const oa = this.time * (0.85 + o * 0.32) + o * 2.1;
+        const orad = rr * (0.35 + 0.42 * Math.sin(this.time * 0.6 + o));
+        const ox = cx + Math.cos(oa) * orad;
+        const oy = cy + Math.sin(oa) * orad;
+        const oLv = this.bands[(o * 9 + 2) % 32];
+        const og = ctx.createRadialGradient(ox, oy, 1, ox, oy, 12 + oLv * 14);
+        og.addColorStop(0, '#ffffff');
+        og.addColorStop(0.35, o === 0 ? '#22d3ee' : o === 1 ? '#a855f7' : '#34d399');
+        og.addColorStop(1, 'rgba(6,182,212,0)');
+        ctx.fillStyle = og;
+        ctx.beginPath(); ctx.arc(ox, oy, 12 + oLv * 14, 0, Math.PI * 2); ctx.fill();
+      }
+
+      const spkNames = ['L', 'R', 'C', 'LFE', 'Ls', 'Rs', 'Lrs', 'Rrs', 'Ltf', 'Rtf', 'Ltr', 'Rtr'];
+      const spkAngles = [-135, -45, -90, -72, 180, 0, 135, 45, -125, -55, 125, 55];
       for (let i = 0; i < spkAngles.length; i++) {
         const a = (spkAngles[i] * Math.PI) / 180;
-        const rad = i >= 7 ? rr * 0.52 : rr;
+        const rad = i >= 8 ? rr * 0.54 : i === 3 ? rr * 0.25 : rr;
         const sx = cx + Math.cos(a) * rad, sy = cy + Math.sin(a) * rad;
-        const lv = this.bands[(i * 2) % 32];
-        ctx.fillStyle = `rgba(6, 182, 212, ${(0.25 + lv * 0.75).toFixed(3)})`;
-        ctx.beginPath(); ctx.arc(sx, sy, 5 + lv * 11, 0, Math.PI * 2); ctx.fill();
+        const lv = this.bands[(i * 2 + 1) % 32];
+        const sg = ctx.createRadialGradient(sx, sy, 1, sx, sy, 6 + lv * 14);
+        sg.addColorStop(0, '#ecfeff');
+        sg.addColorStop(0.45, i >= 8 ? '#a855f7' : '#06b6d4');
+        sg.addColorStop(1, 'rgba(6, 182, 212, 0)');
+        ctx.fillStyle = sg;
+        ctx.beginPath(); ctx.arc(sx, sy, 6 + lv * 14, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#e0f2fe';
+        ctx.beginPath(); ctx.arc(sx, sy, 2.5, 0, Math.PI * 2); ctx.fill();
       }
-      const spkNames = ['L', 'R', 'C', 'LFE', 'Ls', 'Rs', 'Lrs', 'Rrs', 'Ltf', 'Rtf', 'Ltr', 'Rtr'];
-      const bw = (ww * 0.48) / 12;
+
+      // 12-Channel Segmented LED Peak-Hold Bed & Height Meters
+      const meterX = wx + ww * 0.46;
+      const meterW2 = ww * 0.51;
+      const bw = meterW2 / 12;
+      const segs = 14;
+      const mTop = wy + 24;
+      const mH = wh - 48;
+      const segStep = mH / segs;
+
+      ctx.font = `700 8.5px ${MONO_FONT}`;
+      ctx.fillStyle = '#67e8f9';
+      ctx.textAlign = 'left';
+      ctx.fillText('7.1.4 BED & HEIGHT OBJECT METERS (dBFS)', meterX + 2, wy + 15);
+
       for (let i = 0; i < 12; i++) {
-        const lv = this.bands[(i * 2) % 32];
-        const bx = wx + ww * 0.48 + i * bw + 3;
-        const bh = lv * (wh - 36);
-        ctx.fillStyle = '#06b6d4';
-        ctx.fillRect(bx, wy + wh - 22 - bh, bw - 6, bh);
-        ctx.font = `700 8px ${MONO_FONT}`; ctx.fillStyle = '#94a3b8'; ctx.textAlign = 'center';
-        ctx.fillText(spkNames[i], bx + (bw - 6) * 0.5, wy + wh - 8);
+        const lv = this.bands[(i * 2 + 1) % 32];
+        const pk = this.peaks[(i * 2 + 1) % 32];
+        const bx = meterX + i * bw + 3;
+        const colW = Math.max(4, bw - 6);
+        const lit = Math.round(lv * segs);
+        const pkSeg = Math.min(segs - 1, Math.round(pk * segs));
+        for (let s = 0; s < segs; s++) {
+          const sy = mTop + mH - (s + 1) * segStep;
+          const isPk = s === pkSeg && pk > 0.04;
+          if (isPk) {
+            ctx.fillStyle = '#ffffff';
+          } else if (s < lit) {
+            ctx.fillStyle = s >= segs - 2 ? '#f43f5e' : s >= segs - 4 ? '#facc15' : i >= 8 ? '#a855f7' : '#06b6d4';
+          } else {
+            ctx.fillStyle = 'rgba(148, 163, 184, 0.09)';
+          }
+          ctx.fillRect(bx, sy + 1, colW, Math.max(2, segStep - 2.5));
+        }
+        ctx.font = `700 8px ${MONO_FONT}`;
+        ctx.fillStyle = i >= 8 ? '#c084fc' : '#94a3b8';
+        ctx.textAlign = 'center';
+        ctx.fillText(spkNames[i], bx + colW * 0.5, wy + wh - 8);
       }
+      ctx.restore();
       drawOpticalGlassOverlay(ctx, wx, wy, ww, wh, 6, 0.08);
       const labs = ['LCR BED', 'SURR BED', 'TOP FRONT', 'TOP REAR', 'LFE TRIM', 'DIVERGENCE'];
       const kr = calcKr(6);

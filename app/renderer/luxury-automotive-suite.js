@@ -7,6 +7,7 @@ import {
   computeAdaptiveDeckRect,
   drawChassisShadow,
   drawAutoCrest,
+  getSurfacePattern,
 } from './brand-emblems.js';
 
 const MONO_FONT = '"JetBrains Mono", "SF Mono", ui-monospace, monospace';
@@ -53,56 +54,89 @@ export class LuxuryAutomotiveSuite {
     } = opts;
 
     ctx.save();
-    // Recessed outer housing shadow
+    // Deep recessed binnacle tunnel drop shadow
+    const tunG = ctx.createRadialGradient(cx, cy + r * 0.06, r * 0.88, cx, cy + r * 0.06, r * 1.18);
+    tunG.addColorStop(0, 'rgba(0,0,0,0.72)');
+    tunG.addColorStop(0.62, 'rgba(0,0,0,0.34)');
+    tunG.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = tunG;
     ctx.beginPath();
-    ctx.arc(cx, cy, r * 1.07, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(0,0,0,0.52)';
+    ctx.arc(cx, cy + r * 0.06, r * 1.18, 0, Math.PI * 2);
     ctx.fill();
 
-    // Machined metallic bezel ring
+    // Outer stepped metallic bezel ring
     const bezG = ctx.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
     if (bezelFinish === 'chrome') {
-      bezG.addColorStop(0, '#f1f5f9');
-      bezG.addColorStop(0.35, '#64748b');
-      bezG.addColorStop(0.65, '#e2e8f0');
-      bezG.addColorStop(1, '#334155');
+      bezG.addColorStop(0, '#f8fafc');
+      bezG.addColorStop(0.28, '#64748b');
+      bezG.addColorStop(0.54, '#e2e8f0');
+      bezG.addColorStop(0.82, '#475569');
+      bezG.addColorStop(1, '#1e293b');
     } else if (bezelFinish === 'brass') {
-      bezG.addColorStop(0, '#fde68a');
-      bezG.addColorStop(0.45, '#92400e');
-      bezG.addColorStop(0.75, '#f59e0b');
+      bezG.addColorStop(0, '#fef08a');
+      bezG.addColorStop(0.32, '#92400e');
+      bezG.addColorStop(0.62, '#fbbf24');
+      bezG.addColorStop(0.88, '#78350f');
       bezG.addColorStop(1, '#451a03');
     } else {
-      bezG.addColorStop(0, '#475569');
-      bezG.addColorStop(0.42, '#1e2430');
-      bezG.addColorStop(0.75, '#334155');
+      bezG.addColorStop(0, '#64748b');
+      bezG.addColorStop(0.30, '#1e2430');
+      bezG.addColorStop(0.62, '#334155');
       bezG.addColorStop(1, '#090c12');
     }
     ctx.beginPath();
-    ctx.arc(cx, cy, r * 1.04, 0, Math.PI * 2);
+    ctx.arc(cx, cy, r * 1.05, 0, Math.PI * 2);
     ctx.fillStyle = bezG;
     ctx.fill();
 
-    // Concave dial face with subtle depth shading
+    // Inner bevel chamfer lip (reverse angle for 3D machined thickness)
+    const inBezG = ctx.createLinearGradient(cx + r * 0.8, cy + r * 0.8, cx - r * 0.8, cy - r * 0.8);
+    inBezG.addColorStop(0, bezelFinish === 'chrome' ? '#cbd5e1' : bezelFinish === 'brass' ? '#fde68a' : '#475569');
+    inBezG.addColorStop(0.5, '#0b0e14');
+    inBezG.addColorStop(1, '#020305');
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 0.995, 0, Math.PI * 2);
+    ctx.fillStyle = inBezG;
+    ctx.fill();
+
+    // Concave dial face with subtle depth shading & radial instrument grain
     const faceG = ctx.createRadialGradient(cx, cy - r * 0.25, r * 0.08, cx, cy, r);
     if (lightFace) {
-      faceG.addColorStop(0, '#f8fafc');
-      faceG.addColorStop(0.78, '#e2e8f0');
-      faceG.addColorStop(1, '#cbd5e1');
+      faceG.addColorStop(0, '#ffffff');
+      faceG.addColorStop(0.74, '#e2e8f0');
+      faceG.addColorStop(0.94, '#cbd5e1');
+      faceG.addColorStop(1, '#94a3b8');
     } else {
       faceG.addColorStop(0, bgCol);
-      faceG.addColorStop(0.82, '#07090d');
+      faceG.addColorStop(0.76, '#07090e');
       faceG.addColorStop(1, '#020305');
     }
     ctx.beginPath();
-    ctx.arc(cx, cy, r * 0.95, 0, Math.PI * 2);
+    ctx.arc(cx, cy, r * 0.94, 0, Math.PI * 2);
     ctx.fillStyle = faceG;
     ctx.fill();
 
-    // Subtle concentric hairline guilloche track
-    ctx.strokeStyle = lightFace ? 'rgba(15,23,42,0.10)' : 'rgba(255,255,255,0.06)';
+    // Subtle backlit instrument illumination halo inside dark faces
+    if (!lightFace) {
+      const backG = ctx.createRadialGradient(cx, cy, r * 0.56, cx, cy, r * 0.93);
+      backG.addColorStop(0, 'rgba(0,0,0,0)');
+      backG.addColorStop(0.78, accent + (val > 0.72 ? '26' : '14'));
+      backG.addColorStop(1, 'rgba(0,0,0,0.45)');
+      ctx.fillStyle = backG;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r * 0.94, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Concentric machined guilloche tracks
+    ctx.strokeStyle = lightFace ? 'rgba(15,23,42,0.11)' : 'rgba(255,255,255,0.065)';
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.arc(cx, cy, r * 0.86, 0, Math.PI * 2);
+    ctx.arc(cx, cy, r * 0.87, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 0.46, 0, Math.PI * 2);
+    ctx.strokeStyle = lightFace ? 'rgba(15,23,42,0.07)' : 'rgba(255,255,255,0.04)';
     ctx.stroke();
 
     const startA = 0.75 * Math.PI;
@@ -147,24 +181,35 @@ export class LuxuryAutomotiveSuite {
     }
     ctx.textBaseline = 'alphabetic';
 
-    // Optional mechanical odometer drum window placed cleanly in open upper cavity (zero numeral collision)
+    // Optional recessed mechanical odometer drum window placed cleanly in open upper cavity
     if (odometer && r >= 54) {
       const ow = r * 0.50;
       const oh = Math.max(11, r * 0.138);
       const ox = cx - ow * 0.5;
       const oy = cy - r * 0.37;
-      ctx.fillStyle = '#040507';
+      const odoG = ctx.createLinearGradient(ox, oy, ox, oy + oh);
+      odoG.addColorStop(0, '#020305');
+      odoG.addColorStop(0.5, '#11151d');
+      odoG.addColorStop(1, '#020305');
+      ctx.fillStyle = odoG;
       ctx.fillRect(ox, oy, ow, oh);
       ctx.strokeStyle = 'rgba(148,163,184,0.34)';
       ctx.lineWidth = 0.8;
       ctx.strokeRect(ox, oy, ow, oh);
+      // Individual digit roller dividers
+      const nDig = odometer.length;
+      ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+      for (let d = 1; d < nDig; d++) {
+        const dx = ox + (d / nDig) * ow;
+        ctx.beginPath(); ctx.moveTo(dx, oy + 1); ctx.lineTo(dx, oy + oh - 1); ctx.stroke();
+      }
       ctx.font = `700 ${Math.max(8, Math.round(oh * 0.72))}px ${MONO_FONT}`;
       ctx.fillStyle = '#e2e8f0';
       ctx.textAlign = 'center';
       ctx.fillText(odometer, cx, oy + oh * 0.77);
     }
 
-    // Legend & digital readout centered cleanly in lower dial well (never overlaps 0 or max numerals)
+    // Legend & digital readout centered cleanly in lower dial well
     ctx.font = `700 ${Math.max(7, Math.round(r * (compact ? 0.15 : 0.078)))}px ${MONO_FONT}`;
     ctx.fillStyle = lightFace ? '#475569' : (numColor || '#94a3b8');
     ctx.textAlign = 'center';
@@ -176,26 +221,26 @@ export class LuxuryAutomotiveSuite {
       ctx.fillText(String(Math.round(val * maxNum)), cx, cy + r * 0.65);
     }
 
-    // Tapered instrument needle with counterweight & parallax drop shadow
+    // Tapered instrument needle with counterweight, luminous spine & parallax drop shadow
     const clamped = Math.min(1, Math.max(0, val));
     const na = startA + clamped * sweep;
-    const tipX = cx + Math.cos(na) * r * 0.80;
-    const tipY = cy + Math.sin(na) * r * 0.80;
-    const tailX = cx - Math.cos(na) * r * 0.18;
-    const tailY = cy - Math.sin(na) * r * 0.18;
+    const tipX = cx + Math.cos(na) * r * 0.81;
+    const tipY = cy + Math.sin(na) * r * 0.81;
+    const tailX = cx - Math.cos(na) * r * 0.19;
+    const tailY = cy - Math.sin(na) * r * 0.19;
     const perpX = -Math.sin(na);
     const perpY = Math.cos(na);
 
-    // Shadow
-    ctx.fillStyle = 'rgba(0,0,0,0.48)';
+    // Offset shadow on recessed dial face
+    ctx.fillStyle = 'rgba(0,0,0,0.54)';
     ctx.beginPath();
-    ctx.moveTo(tipX + 2, tipY + 3);
-    ctx.lineTo(tailX + perpX * r * 0.042 + 2, tailY + perpY * r * 0.042 + 3);
-    ctx.lineTo(tailX - perpX * r * 0.042 + 2, tailY - perpY * r * 0.042 + 3);
+    ctx.moveTo(tipX + 2.4, tipY + 3.4);
+    ctx.lineTo(tailX + perpX * r * 0.044 + 2.4, tailY + perpY * r * 0.044 + 3.4);
+    ctx.lineTo(tailX - perpX * r * 0.044 + 2.4, tailY - perpY * r * 0.044 + 3.4);
     ctx.closePath();
     ctx.fill();
 
-    // Luminous tapered needle
+    // Luminous tapered needle body
     ctx.fillStyle = needleCol;
     ctx.beginPath();
     ctx.moveTo(tipX, tipY);
@@ -204,26 +249,55 @@ export class LuxuryAutomotiveSuite {
     ctx.closePath();
     ctx.fill();
 
-    // Machined center hub cap
-    const hubG = ctx.createRadialGradient(cx - r * 0.03, cy - r * 0.03, 1, cx, cy, r * 0.13);
-    hubG.addColorStop(0, '#f8fafc');
-    hubG.addColorStop(0.45, accent);
-    hubG.addColorStop(1, '#0f172a');
+    // Fine white-hot backlit acrylic needle center spine
+    ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+    ctx.lineWidth = Math.max(0.7, r * 0.011);
     ctx.beginPath();
-    ctx.arc(cx, cy, r * 0.12, 0, Math.PI * 2);
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(tipX, tipY);
+    ctx.stroke();
+
+    // Machined center hub cap with metallic ring
+    const hubG = ctx.createRadialGradient(cx - r * 0.035, cy - r * 0.035, 1, cx, cy, r * 0.135);
+    hubG.addColorStop(0, '#f8fafc');
+    hubG.addColorStop(0.42, accent);
+    hubG.addColorStop(0.85, '#1e293b');
+    hubG.addColorStop(1, '#090b10');
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 0.125, 0, Math.PI * 2);
     ctx.fillStyle = hubG;
     ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+    ctx.lineWidth = 0.8;
+    ctx.stroke();
 
-    // Curved anti-reflective instrument glass highlight
-    const glG = ctx.createLinearGradient(cx - r * 0.7, cy - r * 0.85, cx + r * 0.4, cy + r * 0.35);
-    glG.addColorStop(0, 'rgba(255,255,255,0.14)');
-    glG.addColorStop(0.45, 'rgba(255,255,255,0.03)');
-    glG.addColorStop(0.55, 'rgba(255,255,255,0)');
+    // Deep inset rim occlusion shadow cast by bezel overhang onto dial face
+    const insetG = ctx.createRadialGradient(cx, cy + r * 0.05, r * 0.78, cx, cy, r * 0.95);
+    insetG.addColorStop(0, 'rgba(0,0,0,0)');
+    insetG.addColorStop(0.72, 'rgba(0,0,0,0.08)');
+    insetG.addColorStop(1, 'rgba(0,0,0,0.62)');
+    ctx.fillStyle = insetG;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 0.94, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Curved anti-reflective sapphire instrument glass highlight + top specular arc
+    const glG = ctx.createLinearGradient(cx - r * 0.72, cy - r * 0.88, cx + r * 0.45, cy + r * 0.35);
+    glG.addColorStop(0, 'rgba(255,255,255,0.16)');
+    glG.addColorStop(0.36, 'rgba(255,255,255,0.035)');
+    glG.addColorStop(0.50, 'rgba(255,255,255,0)');
     glG.addColorStop(1, 'rgba(255,255,255,0)');
     ctx.beginPath();
     ctx.arc(cx, cy, r * 0.93, 0, Math.PI * 2);
     ctx.fillStyle = glG;
     ctx.fill();
+
+    // Top studio catchlight specular rim arc
+    ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 1.03, Math.PI * 1.16, Math.PI * 1.72);
+    ctx.stroke();
 
     ctx.restore();
   }
@@ -232,29 +306,55 @@ export class LuxuryAutomotiveSuite {
     const ledW = rw * 0.40;
     const lx = rx + (rw - ledW) * 0.5;
     const ly = ry + 48;
-    ctx.fillStyle = '#07090d';
+    ctx.save();
+    // Recessed chamfered titanium/carbon shift-light trough
+    const trG = ctx.createLinearGradient(lx, ly - 11, lx, ly + 11);
+    trG.addColorStop(0, '#04060a');
+    trG.addColorStop(0.5, '#0b0e16');
+    trG.addColorStop(1, '#1a202c');
+    ctx.fillStyle = trG;
     ctx.beginPath();
-    ctx.roundRect(lx - 12, ly - 10, ledW + 24, 20, 10);
+    ctx.roundRect(lx - 14, ly - 11, ledW + 28, 22, 11);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(148,163,184,0.22)';
+    ctx.strokeStyle = 'rgba(148,163,184,0.28)';
     ctx.lineWidth = 1;
     ctx.stroke();
 
     for (let i = 0; i < 12; i++) {
       const lit = (i / 12) < this.rpm;
-      const col = !lit ? '#1c222e' : i < 6 ? '#22c55e' : i < 9 ? accent : '#ef4444';
+      const col = !lit ? '#19202c' : i < 6 ? '#22c55e' : i < 9 ? accent : '#ef4444';
       const px = lx + (i / 11) * ledW;
+
+      // Subtle LED bloom halo when active
+      if (lit) {
+        const bg = ctx.createRadialGradient(px, ly, 1, px, ly, 12);
+        bg.addColorStop(0, col + '99');
+        bg.addColorStop(0.45, col + '33');
+        bg.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = bg;
+        ctx.beginPath();
+        ctx.arc(px, ly, 12, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Recessed LED bezel socket
+      ctx.fillStyle = '#05070c';
+      ctx.beginPath();
+      ctx.arc(px, ly, 5.4, 0, Math.PI * 2);
+      ctx.fill();
+
       ctx.fillStyle = col;
       ctx.beginPath();
-      ctx.arc(px, ly, 4.4, 0, Math.PI * 2);
+      ctx.arc(px, ly, 4.3, 0, Math.PI * 2);
       ctx.fill();
       if (lit) {
-        ctx.fillStyle = 'rgba(255,255,255,0.55)';
+        ctx.fillStyle = 'rgba(255,255,255,0.72)';
         ctx.beginPath();
-        ctx.arc(px - 1.2, ly - 1.2, 1.4, 0, Math.PI * 2);
+        ctx.arc(px - 1.2, ly - 1.2, 1.45, 0, Math.PI * 2);
         ctx.fill();
       }
     }
+    ctx.restore();
   }
 
   render(ctx, w, h, mode, data, trackTitle, dt = 0.016) {
@@ -285,9 +385,25 @@ export class LuxuryAutomotiveSuite {
     }
 
     const r = Math.min(rw * 0.165, rh * 0.305);
+    const carbonPat = getSurfacePattern(ctx, 'carbon-weave');
+    const leatherPat = getSurfacePattern(ctx, 'wrinkle-coat');
 
     if (mode === 'auto8-f40') {
       // Ferrari F40 Veglia Borletti symmetric 3-pod Kevlar/matte-black cluster (U.S. Imperial)
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(rx + 18, ry + 56, rw - 36, rh - 72, 10);
+      ctx.fillStyle = '#0a0b0f';
+      ctx.fill();
+      if (leatherPat) {
+        ctx.fillStyle = leatherPat;
+        ctx.fill();
+      }
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.22)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.restore();
+
       const podY = ry + rh * 0.56;
       this._drawDial(ctx, cx, podY - rh * 0.02, r * 1.18, this.rpm, '#ef4444', '#facc15', 'RPM x1000', 10000, {
         bgCol: '#090a0e', scaleDiv: 10, scaleUnit: 1000, redStart: 0.78, odometer: '004281',
@@ -300,7 +416,21 @@ export class LuxuryAutomotiveSuite {
       });
       this._drawShiftStrip(ctx, rx, ry, rw, '#facc15');
     } else if (mode === 'auto8-gt3rs') {
-      // Porsche 911 GT3 RS symmetric 5-dial overlapping cluster (U.S. Imperial)
+      // Porsche 911 GT3 RS symmetric 5-dial overlapping cluster with stitched Alcantara binnacle
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(rx + 16, ry + 56, rw - 32, rh - 72, 12);
+      ctx.fillStyle = '#0c0e14';
+      ctx.fill();
+      if (carbonPat) {
+        ctx.fillStyle = carbonPat;
+        ctx.fill();
+      }
+      ctx.strokeStyle = 'rgba(245, 158, 11, 0.24)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.restore();
+
       const podY = ry + rh * 0.56;
       const sr = r * 0.70;
       this._drawDial(ctx, cx - rw * 0.355, podY + rh * 0.02, sr, this.boost, '#ef4444', '#ef4444', 'OIL PSI', 120, {
@@ -328,11 +458,11 @@ export class LuxuryAutomotiveSuite {
         ctx.save();
         ctx.translate(px, podY);
         ctx.rotate(this.gearPhase * side);
-        ctx.strokeStyle = 'rgba(56,189,248,0.45)';
+        ctx.strokeStyle = 'rgba(56,189,248,0.42)';
         ctx.lineWidth = 5;
-        ctx.setLineDash([6, 6]);
+        ctx.setLineDash([6, 5]);
         ctx.beginPath();
-        ctx.arc(0, 0, r * 1.12, 0, Math.PI * 2);
+        ctx.arc(0, 0, r * 1.13, 0, Math.PI * 2);
         ctx.stroke();
         ctx.restore();
       }
@@ -350,13 +480,17 @@ export class LuxuryAutomotiveSuite {
       ctx.beginPath();
       ctx.roundRect(sx, sy, sw, sh, 8);
       ctx.fill();
-      ctx.strokeStyle = 'rgba(148,163,184,0.35)';
-      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = 'rgba(148,163,184,0.42)';
+      ctx.lineWidth = 1.4;
       ctx.stroke();
       const bw = (sw - 18) / 12;
       for (let i = 0; i < 12; i++) {
         const bh = this.bands[i * 2] * (sh - 34);
-        ctx.fillStyle = '#38bdf8';
+        const bg = ctx.createLinearGradient(0, sy + sh - bh - 12, 0, sy + sh - 12);
+        bg.addColorStop(0, '#bae6fd');
+        bg.addColorStop(0.5, '#38bdf8');
+        bg.addColorStop(1, '#0284c7');
+        ctx.fillStyle = bg;
         ctx.fillRect(sx + 9 + i * bw, sy + sh - bh - 12, Math.max(2, bw - 3), bh);
       }
       ctx.font = `700 9px ${MONO_FONT}`;
@@ -375,7 +509,14 @@ export class LuxuryAutomotiveSuite {
         ctx.beginPath();
         ctx.roundRect(px, py, panelW, ph, 8);
         ctx.fill();
-        ctx.strokeStyle = 'rgba(249, 115, 22, 0.36)';
+        if (carbonPat) {
+          ctx.save();
+          ctx.clip();
+          ctx.fillStyle = carbonPat;
+          ctx.fillRect(px, py, panelW, ph);
+          ctx.restore();
+        }
+        ctx.strokeStyle = 'rgba(249, 115, 22, 0.40)';
         ctx.lineWidth = 1.2;
         ctx.stroke();
         const cols = 10;
@@ -396,56 +537,117 @@ export class LuxuryAutomotiveSuite {
       });
       this._drawShiftStrip(ctx, rx, ry, rw, '#f97316');
     } else if (mode === 'auto8-r34mfd') {
-      // Xanavi Nismo R34 GT-R Multi-Function Display LCD
-      const sx = rx + 28, sy = ry + 52, sw = rw - 56, sh = rh - 78;
-      ctx.fillStyle = '#04121e';
+      // Xanavi Nismo R34 GT-R Multi-Function Display LCD with carbon bezel & 4-channel sub-telemetry sidebar
+      const sx = rx + 26, sy = ry + 50, sw = rw - 52, sh = rh - 74;
+      // Outer carbon-fiber MFD dash surround
+      ctx.save();
+      ctx.fillStyle = '#070a10';
       ctx.beginPath();
-      ctx.roundRect(sx, sy, sw, sh, 8);
+      ctx.roundRect(sx - 6, sy - 6, sw + 12, sh + 12, 10);
       ctx.fill();
-      ctx.strokeStyle = 'rgba(56,189,248,0.34)';
+      if (carbonPat) {
+        ctx.fillStyle = carbonPat;
+        ctx.fill();
+      }
+      ctx.strokeStyle = 'rgba(148,163,184,0.28)';
       ctx.lineWidth = 1.2;
       ctx.stroke();
-      // Subtle LCD telemetry gridlines
-      ctx.strokeStyle = 'rgba(56,189,248,0.10)';
+
+      // Recessed matte blue-black TFT panel
+      const lcdG = ctx.createLinearGradient(sx, sy, sx, sy + sh);
+      lcdG.addColorStop(0, '#041422');
+      lcdG.addColorStop(0.5, '#030d18');
+      lcdG.addColorStop(1, '#020810');
+      ctx.fillStyle = lcdG;
+      ctx.beginPath();
+      ctx.roundRect(sx, sy, sw, sh, 7);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(56,189,248,0.38)';
+      ctx.lineWidth = 1.3;
+      ctx.stroke();
+
+      // Left Nismo 4-channel real-time engine bar monitors (BOOST / OIL / H2O / TORQ)
+      const sideW = Math.min(185, sw * 0.25);
+      const specX = sx + sideW + 14;
+      const specW = sw - sideW - 28;
+      ctx.fillStyle = 'rgba(8, 22, 38, 0.72)';
+      ctx.beginPath();
+      ctx.roundRect(sx + 10, sy + 36, sideW - 8, sh - 48, 5);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(56,189,248,0.20)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      const chs = [
+        { lbl: 'BOOST', val: this.boost, txt: `${(this.boost * 26.8).toFixed(1)} PSI`, col: '#38bdf8' },
+        { lbl: 'TORQ', val: this.rpm * 0.88 + this.boost * 0.12, txt: `${Math.round((this.rpm * 0.88 + this.boost * 0.12) * 52)}% F`, col: '#fbbf24' },
+        { lbl: 'OIL P', val: 0.35 + this.rpm * 0.55, txt: `${Math.round(35 + this.rpm * 65)} PSI`, col: '#22c55e' },
+        { lbl: 'INJ', val: this.highLoad, txt: `${(this.highLoad * 95).toFixed(0)}%`, col: '#f43f5e' },
+      ];
+      const chStep = (sh - 62) / chs.length;
+      for (let c = 0; c < chs.length; c++) {
+        const ch = chs[c];
+        const cyRow = sy + 48 + c * chStep;
+        ctx.font = `700 9.5px ${MONO_FONT}`;
+        ctx.fillStyle = '#94a3b8';
+        ctx.textAlign = 'left';
+        ctx.fillText(ch.lbl, sx + 18, cyRow + 10);
+        ctx.fillStyle = '#e2e8f0';
+        ctx.textAlign = 'right';
+        ctx.fillText(ch.txt, sx + sideW - 6, cyRow + 10);
+        const barW = sideW - 24;
+        ctx.fillStyle = 'rgba(15,23,42,0.9)';
+        ctx.fillRect(sx + 18, cyRow + 16, barW, 8);
+        ctx.fillStyle = ch.col;
+        ctx.fillRect(sx + 18, cyRow + 16, barW * Math.min(1, Math.max(0.03, ch.val)), 8);
+      }
+
+      // Main right-side segmented FFT telemetry analyzer
+      ctx.strokeStyle = 'rgba(56,189,248,0.12)';
       ctx.lineWidth = 1;
       for (let g = 1; g < 4; g++) {
-        const gy = sy + 42 + (g / 4) * (sh - 68);
-        ctx.beginPath(); ctx.moveTo(sx + 16, gy); ctx.lineTo(sx + sw - 16, gy); ctx.stroke();
+        const gy = sy + 40 + (g / 4) * (sh - 62);
+        ctx.beginPath(); ctx.moveTo(specX, gy); ctx.lineTo(specX + specW, gy); ctx.stroke();
       }
-      const bw = (sw - 40) / 24;
+      const bw = specW / 24;
+      const maxH = sh - 66;
+      const segs = 14;
+      const segStep = maxH / segs;
       for (let i = 0; i < 24; i++) {
-        const bh = this.bands[i] * (sh * 0.64);
-        ctx.fillStyle = i < 8 ? '#38bdf8' : i < 16 ? '#fbbf24' : '#ef4444';
-        ctx.fillRect(sx + 20 + i * bw, sy + sh - bh - 24, Math.max(3, bw - 4), bh);
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(sx + 20 + i * bw, sy + sh - this.peaks[i] * (sh * 0.64) - 27, Math.max(3, bw - 4), 2.5);
+        const lit = Math.round(this.bands[i] * segs);
+        const pk = Math.min(segs - 1, Math.round(this.peaks[i] * segs));
+        const bx = specX + i * bw + 1.5;
+        const barW = Math.max(3, bw - 3.5);
+        for (let s = 0; s < segs; s++) {
+          const isLit = s < lit || (s === pk && this.peaks[i] > 0.03);
+          ctx.fillStyle = isLit
+            ? (s >= 11 ? '#ef4444' : s >= 7 ? '#fbbf24' : '#38bdf8')
+            : 'rgba(56, 189, 248, 0.08)';
+          ctx.fillRect(bx, sy + sh - 18 - (s + 1) * segStep, barW, Math.max(1.8, segStep - 2.2));
+        }
       }
-      ctx.font = `800 12px ${MONO_FONT}`;
+      ctx.font = `800 11.5px ${MONO_FONT}`;
       ctx.fillStyle = '#7dd3fc';
       ctx.textAlign = 'center';
-      ctx.fillText(`RB26DETT · BOOST ${(this.boost * 26.8).toFixed(1)} PSI · RPM ${Math.round(this.rpm * 8500)} · INJ ${(this.highLoad * 95).toFixed(0)}%`, cx, sy + 28);
+      ctx.fillText(`RB26DETT ATTESA E-TS PRO  ·  ${Math.round(this.rpm * 8500)} RPM  ·  ${(this.boost * 26.8).toFixed(1)} PSI`, cx, sy + 24);
+      ctx.restore();
     } else if (mode === 'auto8-lfa') {
       // -----------------------------------------------------------------------
-      // 2012 LEXUS LFA V10 — PROCEDURAL WOVEN CARBON/ALCANTARA COWL + PHYSICALLY SLIDING TFT BEZEL RING
+      // 2012 LEXUS LFA V10 — WOVEN CARBON/ALCANTARA COWL + PHYSICALLY SLIDING TFT BEZEL RING
       // -----------------------------------------------------------------------
       ctx.save();
       ctx.beginPath();
       ctx.roundRect(rx + 6, ry + 42, rw - 12, rh - 48, 10);
       ctx.clip();
       const lfaBg = ctx.createLinearGradient(rx, ry + 42, rx, ry + rh);
-      lfaBg.addColorStop(0, '#10151f');
+      lfaBg.addColorStop(0, '#121824');
       lfaBg.addColorStop(0.28, '#0b0f17');
       lfaBg.addColorStop(1, '#04060b');
       ctx.fillStyle = lfaBg;
       ctx.fillRect(rx + 4, ry + 30, rw - 8, rh - 26);
-      // Subtle diagonal 2x2 woven carbon-fiber twill sheen flanking the recessed TFT bay
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.065)';
-      ctx.lineWidth = 1.2;
-      for (let d = -rh; d < rw + rh; d += 11) {
-        ctx.beginPath();
-        ctx.moveTo(rx + d, ry + 42);
-        ctx.lineTo(rx + d - rh * 0.45, ry + rh);
-        ctx.stroke();
+      if (carbonPat) {
+        ctx.fillStyle = carbonPat;
+        ctx.fillRect(rx + 6, ry + 42, rw - 12, rh - 48);
       }
       // Sculpted upper Alcantara binnacle eyebrow highlight
       const browG = ctx.createRadialGradient(cx, ry + 56, 20, cx, ry + 64, rw * 0.48);
@@ -457,29 +659,29 @@ export class LuxuryAutomotiveSuite {
       ctx.restore();
 
       // Recessed matte pitch-black TFT screen bay cleanly nested inside the Alcantara & carbon cowl
-      const bayW = rw * 0.72;
-      const bayH = rh * 0.64;
+      const bayW = rw * 0.74;
+      const bayH = rh * 0.66;
       const bayX = cx - bayW * 0.5;
-      const bayY = ry + rh * 0.23;
+      const bayY = ry + rh * 0.22;
       ctx.save();
       ctx.fillStyle = '#03060c';
       ctx.beginPath();
       ctx.roundRect(bayX, bayY, bayW, bayH, 16);
       ctx.fill();
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.32)';
-      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.36)';
+      ctx.lineWidth = 1.6;
       ctx.stroke();
       ctx.clip();
 
       // Machined horizontal titanium slide rails behind the motorized LFA bezel ring
-      const tcy = bayY + bayH * 0.51;
-      for (const railOff of [-bayH * 0.36, bayH * 0.36]) {
+      const tcy = bayY + bayH * 0.52;
+      for (const railOff of [-bayH * 0.37, bayH * 0.37]) {
         const railG = ctx.createLinearGradient(bayX, tcy + railOff - 4, bayX, tcy + railOff + 4);
         railG.addColorStop(0, '#1e293b');
-        railG.addColorStop(0.5, '#64748b');
+        railG.addColorStop(0.45, '#94a3b8');
         railG.addColorStop(1, '#0f172a');
         ctx.fillStyle = railG;
-        ctx.fillRect(bayX + 18, tcy + railOff - 2.5, bayW - 36, 5);
+        ctx.fillRect(bayX + 18, tcy + railOff - 3, bayW - 36, 6);
       }
 
       // Smooth physically-actuated horizontal shift: ring slides rightward on high RPM to expose left telemetry!
@@ -492,11 +694,11 @@ export class LuxuryAutomotiveSuite {
       const leftW = Math.max(bayW * 0.20, (tcx - rr - 20) - (bayX + 16));
       const wingH = bayH * 0.76;
       const wingY = bayY + bayH * 0.12;
-      ctx.fillStyle = 'rgba(6, 14, 26, 0.88)';
+      ctx.fillStyle = 'rgba(6, 14, 26, 0.90)';
       ctx.beginPath();
       ctx.roundRect(bayX + 14, wingY, leftW, wingH, 8);
       ctx.fill();
-      ctx.strokeStyle = 'rgba(34, 211, 238, 0.24)';
+      ctx.strokeStyle = 'rgba(34, 211, 238, 0.26)';
       ctx.lineWidth = 1;
       ctx.stroke();
       const lCols = 10;
@@ -510,17 +712,17 @@ export class LuxuryAutomotiveSuite {
       ctx.font = `700 8.5px ${MONO_FONT}`;
       ctx.fillStyle = '#94a3b8';
       ctx.textAlign = 'center';
-      ctx.fillText(slideFrac > 0.35 ? 'SPORT MODE · SPECTRUM' : 'LOW · MID SPECTRUM', bayX + 14 + leftW * 0.5, wingY + 15);
+      ctx.fillText(slideFrac > 0.35 ? 'SPORT · SPECTRUM' : '1LR-GUE · SPECTRUM', bayX + 14 + leftW * 0.5, wingY + 15);
 
       // Right TFT Wing (harmonic load + oil/water bar)
       const rightX = tcx + rr + 18;
       const rightW = (bayX + bayW - 14) - rightX;
       if (rightW > 46) {
-        ctx.fillStyle = 'rgba(6, 14, 26, 0.88)';
+        ctx.fillStyle = 'rgba(6, 14, 26, 0.90)';
         ctx.beginPath();
         ctx.roundRect(rightX, wingY, rightW, wingH, 8);
         ctx.fill();
-        ctx.strokeStyle = 'rgba(34, 211, 238, 0.24)';
+        ctx.strokeStyle = 'rgba(34, 211, 238, 0.26)';
         ctx.stroke();
         const rCols = 6;
         const rbw = (rightW - 14) / rCols;
@@ -536,7 +738,9 @@ export class LuxuryAutomotiveSuite {
         ctx.fillText('V10 LOAD', rightX + rightW * 0.5, wingY + 15);
       }
 
-      // Motorized CNC-Machined Brushed Titanium LFA Center Bezel Ring
+      // Motorized CNC-Machined Brushed Titanium LFA Center Bezel Ring + Carriage Brackets
+      ctx.fillStyle = '#475569';
+      ctx.fillRect(tcx - 10, tcy - bayH * 0.38, 20, bayH * 0.76);
       const inRed = this.rpm > 0.78;
       const ringGlow = inRed ? '#ef4444' : (this.rpm > 0.62 ? '#f59e0b' : '#38bdf8');
       const bezG = ctx.createLinearGradient(tcx - rr, tcy - rr, tcx + rr, tcy + rr);
@@ -546,7 +750,7 @@ export class LuxuryAutomotiveSuite {
       bezG.addColorStop(1, '#1e293b');
       ctx.fillStyle = bezG;
       ctx.beginPath();
-      ctx.arc(tcx, tcy, rr + 8, 0, Math.PI * 2);
+      ctx.arc(tcx, tcy, rr + 8.5, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.fillStyle = '#030711';
@@ -594,24 +798,24 @@ export class LuxuryAutomotiveSuite {
       }
       ctx.textBaseline = 'alphabetic';
 
-      // Center Gear Box + Digital KM/H + V10 RPM
+      // Center Gear Box + Digital MPH + concise RPM (positioned cleanly clear of '0' & '9' numerals)
       const gear = 1 + Math.min(5, Math.floor(this.rpm * 6));
-      ctx.font = `900 ${Math.max(26, Math.round(rr * 0.44))}px ${MONO_FONT}`;
+      ctx.font = `900 ${Math.max(24, Math.round(rr * 0.42))}px ${MONO_FONT}`;
       ctx.fillStyle = inRed ? '#fca5a5' : '#ffffff';
       ctx.textAlign = 'center';
-      ctx.fillText(String(gear), tcx, tcy + rr * 0.10);
-      ctx.font = `800 ${Math.max(11, Math.round(rr * 0.17))}px ${MONO_FONT}`;
+      ctx.fillText(String(gear), tcx, tcy + rr * 0.06);
+      ctx.font = `800 ${Math.max(10, Math.round(rr * 0.16))}px ${MONO_FONT}`;
       ctx.fillStyle = '#e2e8f0';
-      ctx.fillText(`${Math.round(this.rpm * 202)} MPH`, tcx, tcy + rr * 0.36);
-      ctx.font = `700 9.5px ${MONO_FONT}`;
+      ctx.fillText(`${Math.round(this.rpm * 202)} MPH`, tcx, tcy + rr * 0.30);
+      ctx.font = `700 ${Math.max(8, Math.round(rr * 0.105))}px ${MONO_FONT}`;
       ctx.fillStyle = ringGlow;
-      ctx.fillText(`${Math.round(this.rpm * 9000)} RPM · 1LR-GUE`, tcx, tcy + rr * 0.56);
+      ctx.fillText(`${Math.round(this.rpm * 9000)} RPM`, tcx, tcy + rr * 0.74);
       ctx.restore();
     } else if (mode === 'auto8-countach') {
       // -----------------------------------------------------------------------
       // 1985 LAMBORGHINI COUNTACH LP5000 QV — DEAD-CENTER SYMMETRIC WEDGE DASH
-      // Procedural stitched Italian saddle-black leather surround + centered
-      // Bertone matte-black gauge fascia + Veglia Borletti 320 km/h & 9000 RPM +
+      // Procedural stitched Italian pebble-grain leather surround + centered
+      // Bertone matte-black gauge fascia + Veglia Borletti 200 MPH & 9000 RPM +
       // 4 aux gauges + authentic rectangular Italian warning check-panel + V12 EQ
       // -----------------------------------------------------------------------
       ctx.save();
@@ -619,21 +823,25 @@ export class LuxuryAutomotiveSuite {
       ctx.roundRect(rx + 6, ry + 42, rw - 12, rh - 48, 10);
       ctx.clip();
       const cBg = ctx.createLinearGradient(rx, ry + 42, rx, ry + rh);
-      cBg.addColorStop(0, '#1c1512');
-      cBg.addColorStop(0.24, '#0f0d0c');
+      cBg.addColorStop(0, '#1e1612');
+      cBg.addColorStop(0.24, '#100d0c');
       cBg.addColorStop(1, '#060506');
       ctx.fillStyle = cBg;
       ctx.fillRect(rx + 4, ry + 32, rw - 8, rh - 30);
+      if (leatherPat) {
+        ctx.fillStyle = leatherPat;
+        ctx.fillRect(rx + 6, ry + 42, rw - 12, rh - 48);
+      }
       // Warm amber sunset reflection grazing upper Bertone leather cowl
       const ambG = ctx.createRadialGradient(cx, ry + 54, 18, cx, ry + 64, rw * 0.52);
-      ambG.addColorStop(0, 'rgba(251, 146, 60, 0.14)');
-      ambG.addColorStop(0.55, 'rgba(180, 83, 9, 0.05)');
+      ambG.addColorStop(0, 'rgba(251, 146, 60, 0.15)');
+      ambG.addColorStop(0.55, 'rgba(180, 83, 9, 0.055)');
       ambG.addColorStop(1, 'rgba(0, 0, 0, 0)');
       ctx.fillStyle = ambG;
       ctx.fillRect(rx + 6, ry + 42, rw - 12, rh * 0.34);
       // Fine saddle-leather stitched seam accents down flanking side bolsters
-      ctx.strokeStyle = 'rgba(251, 146, 60, 0.22)';
-      ctx.lineWidth = 1.0;
+      ctx.strokeStyle = 'rgba(251, 146, 60, 0.28)';
+      ctx.lineWidth = 1.1;
       ctx.setLineDash([4, 4]);
       ctx.beginPath();
       ctx.moveTo(rx + 28, ry + 48); ctx.lineTo(rx + 18, ry + rh - 14);
@@ -656,12 +864,19 @@ export class LuxuryAutomotiveSuite {
       ctx.lineTo(cx - bBotHalf, bBot);
       ctx.closePath();
       const hoodG = ctx.createLinearGradient(cx, bTop, cx, bBot);
-      hoodG.addColorStop(0, 'rgba(24, 26, 32, 0.90)');
-      hoodG.addColorStop(0.16, 'rgba(10, 11, 15, 0.94)');
-      hoodG.addColorStop(1, 'rgba(5, 6, 8, 0.96)');
+      hoodG.addColorStop(0, 'rgba(28, 28, 34, 0.94)');
+      hoodG.addColorStop(0.16, 'rgba(12, 13, 17, 0.96)');
+      hoodG.addColorStop(1, 'rgba(5, 6, 8, 0.98)');
       ctx.fillStyle = hoodG;
       ctx.fill();
-      ctx.strokeStyle = 'rgba(251, 146, 60, 0.42)';
+      if (leatherPat) {
+        ctx.save();
+        ctx.clip();
+        ctx.fillStyle = leatherPat;
+        ctx.fillRect(cx - bBotHalf, bTop, bBotHalf * 2, bBot - bTop);
+        ctx.restore();
+      }
+      ctx.strokeStyle = 'rgba(251, 146, 60, 0.46)';
       ctx.lineWidth = 1.6;
       ctx.stroke();
 
@@ -676,15 +891,19 @@ export class LuxuryAutomotiveSuite {
       ctx.lineTo(cx + inBotHalf, inBot);
       ctx.lineTo(cx - inBotHalf, inBot);
       ctx.closePath();
-      ctx.fillStyle = '#06070a';
+      const fasG = ctx.createLinearGradient(cx, inTop, cx, inBot);
+      fasG.addColorStop(0, '#090b0f');
+      fasG.addColorStop(0.5, '#050609');
+      fasG.addColorStop(1, '#080a0e');
+      ctx.fillStyle = fasG;
       ctx.fill();
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.24)';
-      ctx.lineWidth = 1.1;
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
+      ctx.lineWidth = 1.2;
       ctx.stroke();
 
       // Authentic Countach orange double-stitching along top binnacle brow
-      ctx.strokeStyle = 'rgba(251, 146, 60, 0.34)';
-      ctx.lineWidth = 1;
+      ctx.strokeStyle = 'rgba(251, 146, 60, 0.42)';
+      ctx.lineWidth = 1.05;
       ctx.setLineDash([5, 4]);
       ctx.beginPath();
       ctx.moveTo(cx - bTopHalf + 14, bTop + 5);
@@ -717,10 +936,10 @@ export class LuxuryAutomotiveSuite {
       });
 
       // 3. Four Symmetric Center Auxiliary Veglia Gauges (2x2 grid dead-center between primary pods, U.S. Imperial)
-      const auxR = Math.min(mainR * 0.41, rw * 0.060);
-      const auxGapX = auxR * 1.28;
-      const auxY1 = inTop + (inBot - inTop) * 0.26;
-      const auxY2 = inTop + (inBot - inTop) * 0.50;
+      const auxR = Math.min(mainR * 0.34, rw * 0.049);
+      const auxGapX = Math.min((mainOffX - mainR * 1.12) - auxR * 1.16, auxR * 1.38);
+      const auxY1 = inTop + (inBot - inTop) * 0.24;
+      const auxY2 = inTop + (inBot - inTop) * 0.49;
 
       this._drawDial(ctx, cx - auxGapX, auxY1, auxR, this.boost, '#fb923c', '#fb923c', 'OIL PSI', 120, {
         bgCol: '#050507', scaleDiv: 4, compact: true, tickColor: '#fb923c', numColor: '#fdba74',
@@ -754,7 +973,15 @@ export class LuxuryAutomotiveSuite {
         const lw = lStep - 3;
         ctx.fillStyle = lamps[i].lit ? lamps[i].col : 'rgba(20, 24, 32, 0.92)';
         ctx.fillRect(lx, chkY, lw, chkH);
-        ctx.strokeStyle = 'rgba(148, 163, 184, 0.24)';
+        if (lamps[i].lit) {
+          const lg = ctx.createLinearGradient(lx, chkY, lx, chkY + chkH);
+          lg.addColorStop(0, 'rgba(255,255,255,0.28)');
+          lg.addColorStop(0.5, 'rgba(255,255,255,0)');
+          lg.addColorStop(1, 'rgba(0,0,0,0.22)');
+          ctx.fillStyle = lg;
+          ctx.fillRect(lx, chkY, lw, chkH);
+        }
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
         ctx.lineWidth = 0.8;
         ctx.strokeRect(lx, chkY, lw, chkH);
         ctx.font = `800 ${Math.max(7, Math.round(chkH * 0.48))}px ${MONO_FONT}`;
@@ -772,7 +999,7 @@ export class LuxuryAutomotiveSuite {
       ctx.beginPath();
       ctx.roundRect(eqX, eqY, eqW, eqH, 5);
       ctx.fill();
-      ctx.strokeStyle = 'rgba(251, 146, 60, 0.34)';
+      ctx.strokeStyle = 'rgba(251, 146, 60, 0.36)';
       ctx.lineWidth = 1;
       ctx.stroke();
 
@@ -812,52 +1039,187 @@ export class LuxuryAutomotiveSuite {
       ctx.fillText(hdrText, startHdrX + crestSize * 2 + crestGap, inTop + 18);
       ctx.restore();
     } else if (mode === 'auto8-valkyrie') {
-      // Aston Martin Valkyrie F1 Carbon Steering Wheel OLED + Cosworth V12 11.1k Rev Strip
-      const sx = rx + 34, sy = ry + 52, sw = rw - 68, sh = rh - 76;
-      ctx.fillStyle = '#040a07';
+      // Aston Martin Valkyrie Sculpted Carbon-Fiber F1 Steering Wheel + Rotary Dials + Cosworth V12 11.1k OLED
+      const wheelW = rw * 0.86;
+      const wheelH = rh - 66;
+      const wx = cx - wheelW * 0.5;
+      const wy = ry + 48;
+
+      ctx.save();
+      // Sculpted carbon-fiber butterfly F1 yoke body
       ctx.beginPath();
-      ctx.roundRect(sx, sy, sw, sh, 12);
+      ctx.roundRect(wx, wy, wheelW, wheelH, 24);
+      const wG = ctx.createLinearGradient(wx, wy, wx, wy + wheelH);
+      wG.addColorStop(0, '#171d26');
+      wG.addColorStop(0.5, '#0b0e14');
+      wG.addColorStop(1, '#06080c');
+      ctx.fillStyle = wG;
       ctx.fill();
-      ctx.strokeStyle = 'rgba(34,197,94,0.34)';
-      ctx.lineWidth = 1.2;
+      if (carbonPat) {
+        ctx.save();
+        ctx.clip();
+        ctx.fillStyle = carbonPat;
+        ctx.fillRect(wx, wy, wheelW, wheelH);
+        ctx.restore();
+      }
+      ctx.strokeStyle = 'rgba(34, 197, 94, 0.36)';
+      ctx.lineWidth = 1.6;
       ctx.stroke();
-      const ledStep = (sw - 48) / 16;
+
+      // Flanking sculpted Alcantara thumb grips & anodized CNC rotary encoders (TC / ERS / DIFF / MAP)
+      const gripW = wheelW * 0.13;
+      const rotaryColors = ['#22c55e', '#facc15', '#38bdf8', '#ef4444'];
+      const rotaryLbls = ['TC', 'ERS', 'DIFF', 'MAP'];
+      for (let side = 0; side < 2; side++) {
+        const gx = side === 0 ? wx + 12 : wx + wheelW - gripW - 12;
+        ctx.fillStyle = '#090b10';
+        ctx.beginPath();
+        ctx.roundRect(gx, wy + 18, gripW, wheelH - 36, 14);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(148,163,184,0.22)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        // 2 CNC anodized rotary switches per side
+        for (let k = 0; k < 2; k++) {
+          const idx = side * 2 + k;
+          const kx = gx + gripW * 0.5;
+          const ky = wy + wheelH * (k === 0 ? 0.34 : 0.68);
+          const kr = Math.min(18, gripW * 0.28);
+          const knG = ctx.createRadialGradient(kx - kr * 0.3, ky - kr * 0.3, 1, kx, ky, kr);
+          knG.addColorStop(0, rotaryColors[idx]);
+          knG.addColorStop(0.65, '#1e293b');
+          knG.addColorStop(1, '#090b10');
+          ctx.fillStyle = knG;
+          ctx.beginPath();
+          ctx.arc(kx, ky, kr, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = rotaryColors[idx];
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+          // Indicator notch
+          const notchA = -Math.PI * 0.5 + (k === 0 ? this.rpm : this.boost) * 1.8 - 0.9;
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(kx, ky);
+          ctx.lineTo(kx + Math.cos(notchA) * kr * 0.78, ky + Math.sin(notchA) * kr * 0.78);
+          ctx.stroke();
+          ctx.font = `700 8px ${MONO_FONT}`;
+          ctx.fillStyle = '#94a3b8';
+          ctx.textAlign = 'center';
+          ctx.fillText(rotaryLbls[idx], kx, ky + kr + 11);
+        }
+      }
+
+      // Recessed center OLED telemetry screen
+      const sx = wx + gripW + 26;
+      const sw = wheelW - (gripW + 26) * 2;
+      const sy = wy + 16;
+      const sh = wheelH - 32;
+      ctx.fillStyle = '#030806';
+      ctx.beginPath();
+      ctx.roundRect(sx, sy, sw, sh, 10);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(34,197,94,0.42)';
+      ctx.lineWidth = 1.3;
+      ctx.stroke();
+
+      // Glowing 16-LED Cosworth 11.1k RPM shift strip
+      const ledStep = (sw - 36) / 16;
       for (let i = 0; i < 16; i++) {
-        ctx.fillStyle = (i / 15) < this.rpm ? (i > 11 ? '#ef4444' : i > 6 ? '#22d3ee' : '#22c55e') : '#14201a';
-        ctx.fillRect(sx + 24 + i * ledStep, sy + 14, ledStep - 4, 10);
+        const lit = (i / 15) < this.rpm;
+        const col = i > 11 ? '#ef4444' : i > 6 ? '#22d3ee' : '#22c55e';
+        const lx = sx + 18 + i * ledStep;
+        if (lit) {
+          ctx.fillStyle = col + '36';
+          ctx.fillRect(lx - 2, sy + 9, ledStep, 16);
+        }
+        ctx.fillStyle = lit ? col : '#122019';
+        ctx.fillRect(lx, sy + 12, ledStep - 4, 10);
       }
-      const bw = (sw - 56) / 24;
+
+      // Segmented OLED harmonic spectrum
+      const bw = (sw - 40) / 24;
+      const maxH = sh - 82;
+      const segs = 12;
+      const segStep = maxH / segs;
       for (let i = 0; i < 24; i++) {
-        const bh = this.bands[i] * (sh - 86);
-        ctx.fillStyle = i > 18 ? '#22d3ee' : '#22c55e';
-        ctx.fillRect(sx + 28 + i * bw, sy + sh - 22 - bh, Math.max(3, bw - 5), bh);
+        const lit = Math.round(this.bands[i] * segs);
+        const bx = sx + 20 + i * bw;
+        for (let s = 0; s < segs; s++) {
+          ctx.fillStyle = s < lit ? (i > 18 ? '#22d3ee' : s > 9 ? '#fde047' : '#22c55e') : 'rgba(34,197,94,0.08)';
+          ctx.fillRect(bx, sy + sh - 18 - (s + 1) * segStep, Math.max(3, bw - 4.5), Math.max(1.8, segStep - 2.2));
+        }
       }
-      ctx.font = `800 12.5px ${MONO_FONT}`;
+      ctx.font = `800 11.5px ${MONO_FONT}`;
       ctx.fillStyle = '#86efac';
       ctx.textAlign = 'center';
-      ctx.fillText(`COSWORTH V12 · ERS ${(this.boost * 100).toFixed(0)}% · ${Math.round(this.rpm * 11100)} RPM`, cx, sy + 46);
+      ctx.fillText(`COSWORTH V12 · ERS ${(this.boost * 100).toFixed(0)}% · ${Math.round(this.rpm * 11100)} RPM`, cx, sy + 44);
+      ctx.restore();
     } else if (mode === 'auto8-tourbillon') {
-      // Bugatti Tourbillon skeletonized Swiss horological titanium bridge + smooth escapement
+      // Bugatti Tourbillon skeletonized Swiss horological titanium bridge + jewel bearings & chamfered escapement
       const podY = ry + rh * 0.54;
-      const brW = rw * 0.68;
-      ctx.fillStyle = '#94a3b8';
-      ctx.fillRect(cx - brW * 0.5, podY - 3, brW, 6);
+      const brW = rw * 0.72;
       ctx.save();
+      // Beveled CNC titanium structural bridge bar
+      const brG = ctx.createLinearGradient(cx, podY - 12, cx, podY + 12);
+      brG.addColorStop(0, '#e2e8f0');
+      brG.addColorStop(0.5, '#64748b');
+      brG.addColorStop(1, '#1e293b');
+      ctx.fillStyle = brG;
+      ctx.beginPath();
+      ctx.roundRect(cx - brW * 0.5, podY - 9, brW, 18, 9);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.34)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      // Synthetic ruby horological jewel bearings along bridge
+      for (const jOff of [-rw * 0.145, rw * 0.145]) {
+        const jg = ctx.createRadialGradient(cx + jOff - 1.5, podY - 1.5, 0.8, cx + jOff, podY, 6.5);
+        jg.addColorStop(0, '#fda4af');
+        jg.addColorStop(0.5, '#e11d48');
+        jg.addColorStop(1, '#4c0519');
+        ctx.fillStyle = jg;
+        ctx.beginPath();
+        ctx.arc(cx + jOff, podY, 6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#fbbf24';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      }
+
+      // Rotating skeletonized brass escapement gear wheel behind center dial
       ctx.translate(cx, podY);
       ctx.rotate(this.gearPhase * 1.4);
+      const gearR = r * 1.24;
       ctx.strokeStyle = '#fbbf24';
-      ctx.lineWidth = 3;
+      ctx.lineWidth = 3.2;
       ctx.beginPath();
-      ctx.arc(0, 0, r * 1.22, 0, Math.PI * 2);
+      ctx.arc(0, 0, gearR, 0, Math.PI * 2);
       ctx.stroke();
+      // Gear teeth around perimeter
+      ctx.strokeStyle = '#fde68a';
+      ctx.lineWidth = 3.2;
+      for (let t = 0; t < 36; t++) {
+        const a = (t / 36) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * gearR, Math.sin(a) * gearR);
+        ctx.lineTo(Math.cos(a) * (gearR + 5.5), Math.sin(a) * (gearR + 5.5));
+        ctx.stroke();
+      }
+      ctx.strokeStyle = '#d97706';
+      ctx.lineWidth = 2.6;
       for (let k = 0; k < 6; k++) {
         const a = (k / 6) * Math.PI * 2;
         ctx.beginPath();
         ctx.moveTo(0, 0);
-        ctx.lineTo(Math.cos(a) * r * 1.20, Math.sin(a) * r * 1.20);
+        ctx.lineTo(Math.cos(a) * gearR, Math.sin(a) * gearR);
         ctx.stroke();
       }
       ctx.restore();
+
       this._drawDial(ctx, cx - rw * 0.28, podY, r * 0.92, this.rpm, '#fbbf24', '#f8fafc', 'V16 NAT-ASP', 9500, {
         bgCol: '#0f172a', bezelFinish: 'brass', scaleDiv: 9, scaleUnit: 1000,
       });
@@ -868,17 +1230,38 @@ export class LuxuryAutomotiveSuite {
         bgCol: '#0f172a', bezelFinish: 'brass', scaleDiv: 8, scaleUnit: 1,
       });
     } else {
-      // auto8-f1halo — F1 Broadcast Halo Visor Telemetry Overlay
+      // auto8-f1halo — F1 Broadcast Carbon Halo Visor Telemetry Overlay
       const sx = rx + 26, sy = ry + 50, sw = rw - 52, sh = rh - 74;
-      ctx.fillStyle = '#05070c';
+      ctx.save();
+      ctx.fillStyle = '#04060b';
       ctx.beginPath();
       ctx.roundRect(sx, sy, sw, sh, 10);
       ctx.fill();
-      ctx.strokeStyle = 'rgba(239,68,68,0.45)';
-      ctx.lineWidth = 4;
+      ctx.clip();
+
+      // Subtle visor perspective speed-tunnel horizon lines
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.08)';
+      ctx.lineWidth = 1;
+      for (let k = -4; k <= 4; k++) {
+        ctx.beginPath();
+        ctx.moveTo(cx + k * 24, sy + sh * 0.34);
+        ctx.lineTo(cx + k * 140, sy + sh);
+        ctx.stroke();
+      }
+
+      // Sculpted Carbon-Fiber F1 Halo Arch + Red Racing Pinstripe
+      ctx.strokeStyle = '#181c26';
+      ctx.lineWidth = 18;
       ctx.beginPath();
-      ctx.arc(cx, sy + sh + 60, sh * 1.15, Math.PI * 1.18, Math.PI * 1.82);
+      ctx.arc(cx, sy + sh + 56, sh * 1.15, Math.PI * 1.16, Math.PI * 1.84);
       ctx.stroke();
+      ctx.strokeStyle = 'rgba(239,68,68,0.68)';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.arc(cx, sy + sh + 56, sh * 1.15 - 8, Math.PI * 1.17, Math.PI * 1.83);
+      ctx.stroke();
+
+      // Live audio G-force telemetry waveform
       const tL = data?.timeL || data?.waveMain;
       ctx.strokeStyle = '#38bdf8';
       ctx.lineWidth = 2.2;
@@ -886,21 +1269,27 @@ export class LuxuryAutomotiveSuite {
       for (let i = 0; i < 64; i++) {
         const u = i / 63;
         const samp = tL && tL.length ? tL[Math.floor(u * (tL.length - 1))] : 0;
-        const wy = sy + sh * 0.34 + samp * 36 * (0.4 + this.rpm);
+        const wy = sy + sh * 0.36 + samp * 36 * (0.4 + this.rpm);
         if (i === 0) ctx.moveTo(sx + 24 + u * (sw - 48), wy);
         else ctx.lineTo(sx + 24 + u * (sw - 48), wy);
       }
       ctx.stroke();
+
+      // 32-band segmented ERS/Aero harmonic spectrum
       const bw = (sw - 48) / 32;
       for (let i = 0; i < 32; i++) {
-        const bh = this.bands[i] * (sh * 0.44);
-        ctx.fillStyle = i > 24 ? '#ef4444' : i > 14 ? '#fbbf24' : '#38bdf8';
+        const bh = this.bands[i] * (sh * 0.42);
+        const col = i > 24 ? '#ef4444' : i > 14 ? '#fbbf24' : '#38bdf8';
+        ctx.fillStyle = col;
         ctx.fillRect(sx + 24 + i * bw, sy + sh - 18 - bh, Math.max(2, bw - 3), bh);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(sx + 24 + i * bw, sy + sh - 21 - this.peaks[i] * (sh * 0.42), Math.max(2, bw - 3), 2);
       }
-      ctx.font = `800 13px ${MONO_FONT}`;
+      ctx.font = `800 12.5px ${MONO_FONT}`;
       ctx.fillStyle = '#ffffff';
       ctx.textAlign = 'center';
       ctx.fillText(`DRS OPEN  ·  ${Math.round(this.rpm * 13500)} RPM  ·  ${Math.round(85 + this.rpm * 135)} MPH`, cx, sy + 26);
+      ctx.restore();
     }
 
     if (this.vfdSubMode === 1 || this.vfdSubMode === 2) {

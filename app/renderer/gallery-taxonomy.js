@@ -10,6 +10,11 @@ export const GALLERY_REALMS = [
     accent: '#38bdf8',
     suites: [
       {
+        id: 'Studio Benchmark Suite',
+        desc: '18 photorealistic 1:1 studio, mastering & cyberpunk neon highway reference visualizers',
+        accent: '#f5b041',
+      },
+      {
         id: 'Topographical Atlas',
         desc: '20 distinct 4K cartographic reliefs, LiDAR scans, bathymetry & holographic terrain shaders',
         accent: '#d9b982',
@@ -309,6 +314,14 @@ const CROSS_CATEGORY_IDS = {
   'Hokusai Ukiyo-e': new Set(['3d-hokusai-wave']),
   'Wyland Ocean': new Set(['3d-wyland-reef']),
   'Fallout Terminals': new Set(['3d-vault-atrium']),
+  'Synthwave & Arcade': new Set(['bench-neon-highway']),
+  'Mastering Equalizers': new Set([
+    'bench-aura-eq', 'bench-dual-curve-eq', 'bench-harmonic-eq',
+    'bench-precision-comp', 'bench-core-comp', 'bench-analog-warmth',
+    'bench-flux-widener', 'bench-stereo-pro', 'bench-reflect-reverb',
+    'bench-equinox-phaser', 'bench-velvet-tube',
+  ]),
+  'Flagship Hi-Fi Decks': new Set(['bench-chrome-cassette', 'bench-vinyl-platter', 'bench-quad-tubes']),
 };
 
 const SUITE_META_MAP = new Map();

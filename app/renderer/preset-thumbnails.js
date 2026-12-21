@@ -403,7 +403,7 @@ function drawCachedUrl(targetCanvas, url) {
 }
 
 function cacheKeyFor(preset, isLight) {
-  return `v6:${isLight ? 'L' : 'D'}:${preset.id}:${preset.engine}:${preset.canvasMode || preset.shaderMode || ''}:${preset.accent || preset.color || ''}:${preset.options?.gradient || ''}`;
+  return `v8:${isLight ? 'L' : 'D'}:${preset.id}:${preset.engine}:${preset.canvasMode || preset.shaderMode || ''}:${preset.accent || preset.color || ''}:${preset.options?.gradient || ''}`;
 }
 
 function bindScrollListener(rootEl) {
@@ -419,7 +419,15 @@ function bindScrollListener(rootEl) {
 }
 
 function ensureObserver() {
-  const rootEl = typeof document !== 'undefined' ? (document.getElementById('galleryGrid') || null) : null;
+  let rootEl = null;
+  if (typeof document !== 'undefined') {
+    const grid = document.getElementById('galleryGrid');
+    const modesStage = document.getElementById('atlasModesStage');
+    const modesVisible = modesStage && !modesStage.classList.contains('hidden');
+    if (grid && !modesVisible && grid.offsetParent !== null) {
+      rootEl = grid;
+    }
+  }
   if (rootEl) bindScrollListener(rootEl);
   if (observer && observerRoot !== rootEl) {
     observer.disconnect();
@@ -444,7 +452,7 @@ function ensureObserver() {
       queue.unshift(...batch);
       if (!rafHandle) schedulePump();
     }
-  }, { root: rootEl, rootMargin: '260px 0px', threshold: 0.01 });
+  }, { root: rootEl, rootMargin: '260px 260px', threshold: 0.01 });
 }
 
 /**
@@ -457,16 +465,19 @@ export function prioritizeVisibleThumbnails(gridEl) {
   const r = rootEl.getBoundingClientRect();
   if (r.width <= 0 || r.height <= 0) return;
 
-  const topCut = r.top - 220;
-  const botCut = r.bottom + 260;
-  const canvases = rootEl.querySelectorAll('.preset-card canvas');
-  const urgent = [];
+  const topCut = r.top - 240;
+  const botCut = r.bottom + 280;
+  const leftCut = r.left - 320;
+  const rightCut = r.right + 320;
+  const canvases = rootEl.querySelectorAll('canvas');
+  const urgentHigh = [];
+  const urgentNormal = [];
   for (let i = 0; i < canvases.length; i++) {
     const cvs = canvases[i];
     const meta = PENDING_EL_META.get(cvs);
     if (!meta || meta.gen !== activeGeneration || meta.done) continue;
     const cr = cvs.getBoundingClientRect();
-    if (cr.bottom >= topCut && cr.top <= botCut) {
+    if (cr.width > 0 && cr.height > 0 && cr.bottom >= topCut && cr.top <= botCut && cr.right >= leftCut && cr.left <= rightCut) {
       observer?.unobserve(cvs);
       if (queuedEls.has(cvs)) {
         const idx = queue.indexOf(cvs);
@@ -474,9 +485,14 @@ export function prioritizeVisibleThumbnails(gridEl) {
       } else {
         queuedEls.add(cvs);
       }
-      urgent.push(cvs);
+      if (cvs.dataset.thumbPriority === 'high') {
+        urgentHigh.push(cvs);
+      } else {
+        urgentNormal.push(cvs);
+      }
     }
   }
+  const urgent = urgentHigh.length ? urgentHigh.concat(urgentNormal) : urgentNormal;
   if (urgent.length) {
     queue.unshift(...urgent);
     schedulePump();

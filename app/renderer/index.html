@@ -574,7 +574,10 @@
           <div class="atlas-sidebar-head">
             <div class="atlas-brand-row">
               <span class="atlas-sidebar-title">Visuals Atlas</span>
-              <span class="atlas-total-num mono" id="atlasTotalCount">483</span>
+              <div class="atlas-brand-actions">
+                <span class="atlas-total-num mono" id="atlasTotalCount">505</span>
+                <button type="button" class="icon-btn sm atlas-sidebar-close-btn" id="btnCloseAtlasNav" aria-label="Close suites menu" title="Close suites menu">×</button>
+              </div>
             </div>
             <div class="atlas-suite-filter">
               <span class="ico" data-icon="search"></span>
@@ -592,11 +595,11 @@
         <div class="atlas-main">
           <header class="atlas-topbar">
             <div class="atlas-title-group">
-              <button type="button" class="ghost-btn sm atlas-mobile-nav-btn" id="btnToggleAtlasNav" aria-label="Toggle suites menu">Suites</button>
+              <button type="button" class="ghost-btn sm atlas-mobile-nav-btn" id="btnToggleAtlasNav" aria-controls="atlasSidebar" aria-expanded="false" aria-label="Toggle suites menu">Suites</button>
               <div class="atlas-title-stack">
                 <div class="atlas-title-row">
                   <h2 id="atlasViewTitle">Suite Directory</h2>
-                  <span class="atlas-count-num mono" id="galleryCountBadge">483 visuals</span>
+                  <span class="atlas-count-num mono" id="galleryCountBadge">505 visuals</span>
                 </div>
                 <p class="atlas-suite-desc" id="atlasViewDesc">Browse curated realms, scientific instruments, hardware decks, and 3D worlds.</p>
               </div>
@@ -632,6 +635,7 @@
               <button type="button" class="ghost-btn sm" id="btnGallerySurprise" title="Launch a random visual from the current view">Shuffle</button>
               <button type="button" class="ghost-btn sm" id="btnExportPresets" title="Export custom presets &amp; chains JSON">Export</button>
               <button type="button" class="ghost-btn sm" id="btnImportPresets" title="Import presets JSON">Import</button>
+              <select id="atlasQuickModeSelect" class="atlas-select" aria-label="Directory style" title="Switch directory layout"></select>
               <button type="button" class="icon-btn" id="btnCloseGallery" data-icon="close" aria-label="Close visuals browser"></button>
             </div>
           </header>
@@ -659,9 +663,9 @@
             </div>
             <div class="worlds-banner-actions">
               <div class="pill-grid" id="glQualityPills" title="3D Render Scale">
-                <button type="button" class="mini-pill" data-q="0.65">0.65×</button>
-                <button type="button" class="mini-pill active" data-q="1">1×</button>
-                <button type="button" class="mini-pill" data-q="1.35">1.35×</button>
+                <button type="button" class="mini-pill" data-q="1">1×</button>
+                <button type="button" class="mini-pill active" data-q="1.5">1.5× HQ</button>
+                <button type="button" class="mini-pill" data-q="2">2× 4K</button>
               </div>
               <button type="button" class="ghost-btn sm" id="btnToggleShaderStudio">GLSL Studio</button>
               <button type="button" class="ghost-btn sm danger-ghost hidden" id="btnUnload3D">Unload 3D GPU</button>
@@ -688,6 +692,7 @@
           <div id="galleryGrid" class="gallery-grid"></div>
         </div>
       </div>
+      <div id="atlasModesStage" class="atlas-modes-stage hidden" aria-label="Visuals directory stage"></div>
     </div>
   </div>
 

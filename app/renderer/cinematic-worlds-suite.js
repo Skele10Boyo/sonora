@@ -110,22 +110,36 @@ export class CinematicWorldsSuite {
     ctx.fillStyle = sky;
     ctx.fillRect(0, 0, w, horizonY);
 
-    // Sweeping volumetric spinner searchlights
+    // Sweeping volumetric spinner searchlights (feathered multi-pass cones, zero hard polygon edges)
     ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
     for (let b = 0; b < 4; b++) {
       const bx = w * (0.14 + b * 0.24);
       const ang = Math.sin(t * (0.42 + b * 0.11) + b * 1.9) * 0.42;
-      const g = ctx.createLinearGradient(bx, horizonY, bx + Math.sin(ang) * h, 0);
-      g.addColorStop(0, b % 2 === 0 ? `rgba(56,189,248,${(0.18 + this.mid * 0.14).toFixed(3)})` : `rgba(255,95,140,${(0.16 + this.bass * 0.14).toFixed(3)})`);
-      g.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.moveTo(bx - 12, horizonY);
-      ctx.lineTo(bx + Math.sin(ang) * h - 75, 0);
-      ctx.lineTo(bx + Math.sin(ang) * h + 75, 0);
-      ctx.lineTo(bx + 12, horizonY);
-      ctx.closePath();
-      ctx.fill();
+      const beamLen = h * 0.92;
+      const col = b % 2 === 0 ? '56, 189, 248' : '255, 95, 140';
+      const baseA = b % 2 === 0 ? (0.15 + this.mid * 0.12) : (0.13 + this.bass * 0.12);
+      ctx.save();
+      ctx.translate(bx, horizonY);
+      ctx.rotate(ang);
+      for (const [wScale, aScale] of [[1.0, 0.35], [0.56, 0.52], [0.24, 0.72]]) {
+        ctx.save();
+        ctx.scale(w * 0.085 * wScale, beamLen);
+        const sg = ctx.createRadialGradient(0, -0.05, 0.01, 0, -0.45, 0.78);
+        sg.addColorStop(0, `rgba(${col}, ${(baseA * aScale).toFixed(3)})`);
+        sg.addColorStop(0.55, `rgba(${col}, ${(baseA * aScale * 0.36).toFixed(3)})`);
+        sg.addColorStop(1, `rgba(${col}, 0)`);
+        ctx.fillStyle = sg;
+        ctx.beginPath();
+        ctx.moveTo(-0.18, 0);
+        ctx.lineTo(-1.0, -1.0);
+        ctx.lineTo(1.0, -1.0);
+        ctx.lineTo(0.18, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.restore();
     }
     ctx.restore();
 
@@ -532,16 +546,6 @@ export class CinematicWorldsSuite {
     drawPeaks(0.7, h * 0.24, '#081726', 0.26);
     drawPeaks(2.3, h * 0.16, '#040c16', 0.16);
 
-    // Warm shoreline Norwegian rorbuer fishing cabin window lights
-    for (let c = 0; c < 6; c++) {
-      const cx = w * (0.16 + c * 0.13);
-      const cy = horizonY - 4;
-      ctx.fillStyle = '#fbbf24';
-      ctx.fillRect(cx, cy - 3, 4, 3);
-      ctx.fillStyle = 'rgba(251, 191, 36, 0.24)';
-      ctx.fillRect(cx - 2, horizonY + 3, 8, 22);
-    }
-
     // Mirror-still glacial fjord reflecting emerald aurora curtains
     const fjord = ctx.createLinearGradient(0, horizonY, 0, h);
     fjord.addColorStop(0, '#07222c');
@@ -549,6 +553,44 @@ export class CinematicWorldsSuite {
     fjord.addColorStop(1, '#010810');
     ctx.fillStyle = fjord;
     ctx.fillRect(0, horizonY, w, h - horizonY);
+
+    // Warm shoreline Norwegian rorbuer fishing cabin windows + rippled water reflection columns
+    ctx.save();
+    for (let c = 0; c < 6; c++) {
+      const cx = w * (0.16 + c * 0.13);
+      const cy = horizonY - 4;
+      // Tiny dark Nordic boathouse gable silhouette
+      ctx.fillStyle = '#07101b';
+      ctx.beginPath();
+      ctx.moveTo(cx - 7, horizonY);
+      ctx.lineTo(cx - 7, cy - 6);
+      ctx.lineTo(cx + 2, cy - 11);
+      ctx.lineTo(cx + 11, cy - 6);
+      ctx.lineTo(cx + 11, horizonY);
+      ctx.closePath();
+      ctx.fill();
+      // Warm lit window + soft bloom
+      const wg = ctx.createRadialGradient(cx + 2, cy - 3, 0.5, cx + 2, cy - 3, 12);
+      wg.addColorStop(0, 'rgba(254, 240, 138, 0.92)');
+      wg.addColorStop(0.45, 'rgba(251, 191, 36, 0.25)');
+      wg.addColorStop(1, 'rgba(251, 191, 36, 0)');
+      ctx.fillStyle = wg;
+      ctx.beginPath();
+      ctx.arc(cx + 2, cy - 3, 12, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fef08a';
+      ctx.fillRect(cx, cy - 4, 4, 3);
+      // Horizontally rippled cabin shimmer in the fjord water
+      for (let r = 0; r < 9; r++) {
+        const u = (r + 0.5) / 9;
+        const ry = horizonY + 3 + Math.pow(u, 1.35) * 42;
+        const rw = (5 + u * 10) * (0.7 + 0.3 * Math.sin(t * 2.1 + r + c));
+        const sway = Math.sin(t * 2.4 + r * 1.1 + c) * (1.5 + u * 4);
+        ctx.fillStyle = `rgba(251, 191, 36, ${(0.34 * (1 - u * 0.85)).toFixed(3)})`;
+        ctx.fillRect(cx + 2 + sway - rw * 0.5, ry, rw, 1.4);
+      }
+    }
+    ctx.restore();
     this._drawWaterRipples(ctx, w, h, horizonY, '#22f5a8', '#38bdf8', 36);
 
     if (this.showEqLine) {
@@ -754,271 +796,619 @@ export class CinematicWorldsSuite {
   }
 
   _renderKyoto(ctx, w, h, horizonY, t) {
-    // Procedural Kyoto Vermilion Torii & Arashiyama Bamboo Shrine Pond + Live Candlelit Lanterns & Floating Sakura
+    // Procedural Kyoto Vermilion Myojin Torii & Misty Arashiyama Bamboo Shrine Pond
+    // 4-depth cylindrical bamboo grove with lanceolate leaf sprays, carved mossy granite Toro lanterns,
+    // transform-feathered candlelight, horizontally rippled pond reflections, moonlit rain & drifting sakura.
     const panX = Math.sin(t * 0.16) * w * 0.008;
     const panY = Math.cos(t * 0.13) * h * 0.004;
     const waterY = h * 0.62;
+    const cxShrine = w * 0.5 + panX * 0.85;
 
-    // 1. Misty jade-indigo twilight sky & silver moonlit corridor haze
+    // 1. Misty jade-indigo nocturnal sky & soft silver-jade moonlit corridor glow
     const sky = ctx.createLinearGradient(0, 0, 0, waterY);
-    sky.addColorStop(0, '#040a12');
-    sky.addColorStop(0.45, '#0b2224');
-    sky.addColorStop(0.82, '#173836');
-    sky.addColorStop(1, '#264d47');
+    sky.addColorStop(0, '#030810');
+    sky.addColorStop(0.38, '#081a1f');
+    sky.addColorStop(0.76, '#133233');
+    sky.addColorStop(1, '#214744');
     ctx.fillStyle = sky;
     ctx.fillRect(0, 0, w, waterY + 2);
 
-    // Subtle moonlit mist glow centered behind the Torii archway
-    const moonG = ctx.createRadialGradient(w * 0.5 + panX * 0.3, h * 0.34, 14, w * 0.5, h * 0.38, w * 0.42);
-    moonG.addColorStop(0, 'rgba(186, 230, 224, 0.28)');
-    moonG.addColorStop(0.45, 'rgba(56, 134, 122, 0.14)');
-    moonG.addColorStop(1, 'rgba(10, 28, 28, 0)');
-    ctx.fillStyle = moonG;
+    this._drawStars(ctx, w, waterY * 0.65, 0.26 + this.high * 0.18);
+
+    // Diffused full-moon atmospheric aureole veiled behind mountain mist above the Torii
+    const moonX = w * 0.5 + panX * 0.25;
+    const moonY = waterY * 0.36;
+    const moonHalo = ctx.createRadialGradient(moonX, moonY, 8, moonX, moonY, Math.min(w, h) * 0.56);
+    moonHalo.addColorStop(0, 'rgba(220, 245, 242, 0.34)');
+    moonHalo.addColorStop(0.20, 'rgba(153, 218, 208, 0.18)');
+    moonHalo.addColorStop(0.55, 'rgba(42, 108, 102, 0.09)');
+    moonHalo.addColorStop(1, 'rgba(8, 22, 24, 0)');
+    ctx.fillStyle = moonHalo;
     ctx.fillRect(0, 0, w, waterY);
 
-    // 2. Receding layered Arashiyama jointed bamboo forest framing left & right of shrine pond
-    const drawBambooLayer = (count, par, color, alpha, widthScale, seedOff) => {
-      ctx.save();
-      ctx.globalAlpha = alpha;
-      for (let i = 0; i < count; i++) {
-        const frac = i / Math.max(1, count - 1);
-        // Frame the central Torii pond opening cleanly
-        const side = i % 2 === 0 ? -1 : 1;
-        const spread = 0.20 + Math.pow((Math.floor(i / 2) + 0.5) / (count * 0.5), 0.92) * 0.33;
-        const bx = w * (0.5 + side * spread) + panX * par + Math.sin(t * 0.7 + i + seedOff) * (2.5 * widthScale);
-        const lean = (Math.sin(i * 4.7 + seedOff) * 0.045) + Math.sin(t * 0.55 + i) * 0.008;
-        const topX = bx + lean * h;
-        const bw = Math.max(2, (5 + ((i * 19 + seedOff) % 9)) * widthScale);
-        ctx.strokeStyle = color;
-        ctx.lineWidth = bw;
-        ctx.beginPath();
-        ctx.moveTo(bx, waterY + 6);
-        ctx.quadraticCurveTo(bx + lean * h * 0.4, waterY * 0.5, topX, -10);
-        ctx.stroke();
-
-        // Subtle bamboo stalk node rings
-        ctx.strokeStyle = 'rgba(148, 212, 186, 0.18)';
-        ctx.lineWidth = Math.max(0.8, bw * 0.18);
-        for (let n = 1; n <= 7; n++) {
-          const nt = n / 7.5;
-          const nx = bx + lean * h * nt;
-          const ny = waterY * (1 - nt);
-          ctx.beginPath();
-          ctx.moveTo(nx - bw * 0.55, ny);
-          ctx.lineTo(nx + bw * 0.55, ny);
-          ctx.stroke();
-        }
-        // Soft overhead bamboo canopy leaf strokes
-        ctx.fillStyle = color;
-        for (let l = 0; l < 4; l++) {
-          const ly = h * (0.04 + ((i * 13 + l * 29 + seedOff) % 34) * 0.011);
-          const lx = bx + lean * (waterY - ly);
-          const dir = ((i + l) % 2 === 0 ? 1 : -1);
-          ctx.beginPath();
-          ctx.ellipse(lx + dir * bw * 2.8, ly, bw * 3.4, Math.max(2, bw * 0.65), dir * 0.32, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
-      ctx.restore();
-    };
-    drawBambooLayer(24, 0.22, '#0d2623', 0.55, 0.55, 3);
-    drawBambooLayer(18, 0.48, '#081b18', 0.78, 0.85, 11);
-    drawBambooLayer(12, 0.82, '#040e0d', 0.94, 1.30, 23);
-
-    // Distant moss embankment across the pond
-    const bankG = ctx.createLinearGradient(0, waterY - 26, 0, waterY + 6);
-    bankG.addColorStop(0, '#0a1c19');
-    bankG.addColorStop(1, '#040b0a');
-    ctx.fillStyle = bankG;
+    // Subtle veiled moon disc
+    const discR = Math.min(w, h) * 0.036;
+    const discG = ctx.createRadialGradient(moonX, moonY, 1, moonX, moonY, discR * 1.6);
+    discG.addColorStop(0, 'rgba(244, 252, 250, 0.62)');
+    discG.addColorStop(0.55, 'rgba(204, 238, 232, 0.28)');
+    discG.addColorStop(1, 'rgba(180, 226, 220, 0)');
+    ctx.fillStyle = discG;
     ctx.beginPath();
-    ctx.moveTo(0, waterY + 2);
-    for (let i = 0; i <= 32; i++) {
-      const u = i / 32;
-      const y = waterY - 12 - Math.sin(u * Math.PI) * 10 - Math.sin(u * 14) * 4;
-      ctx.lineTo(u * w, y);
+    ctx.arc(moonX, moonY, discR * 1.6, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Distant misty Arashiyama cedar hills beyond the shrine pond
+    ctx.fillStyle = '#0c2322';
+    ctx.beginPath();
+    ctx.moveTo(0, waterY);
+    for (let i = 0; i <= 40; i++) {
+      const u = i / 40;
+      const ridge = Math.sin(u * Math.PI) * 0.42 + Math.sin(u * 7.2 + 0.6) * 0.18 + Math.cos(u * 15.5) * 0.07;
+      ctx.lineTo(u * w, waterY - h * (0.08 + Math.max(0, ridge) * 0.11));
     }
-    ctx.lineTo(w, waterY + 2);
+    ctx.lineTo(w, waterY);
     ctx.closePath();
     ctx.fill();
 
-    // 3. Helper to render the iconic vermilion Myojin Torii gate & twin mossy stone Toro lanterns (both real & pond reflection)
-    const drawShrineAssembly = (scaleY, alpha) => {
-      const cx = w * 0.5 + panX * 0.85;
-      const baseY = waterY + panY * 0.4;
-      const gH = Math.min(h * 0.39, w * 0.26);
-      const gW = gH * 1.18;
-      const pilW = Math.max(7, gW * 0.068);
-      const pilX = gW * 0.30;
-
+    // 2. Multi-plane Arashiyama Bamboo Grove (cylindrical shaded culms, crisp internodes & sharp willow-blade leaf sprays)
+    const drawLeafSpray = (tx, ty, dir, scale, leafCol, rimCol) => {
       ctx.save();
-      ctx.translate(cx, baseY);
-      ctx.scale(1, scaleY);
-      ctx.globalAlpha = alpha;
-
-      // Twin stone base plinths (Kamebara)
-      ctx.fillStyle = '#1c2426';
-      for (const s of [-1, 1]) {
-        ctx.fillRect(s * pilX - pilW * 0.72, -gH * 0.14, pilW * 1.44, gH * 0.16);
-      }
-      // Twin slightly inward-canted vermilion pillars (Hashira)
-      const pilG = ctx.createLinearGradient(-pilX, 0, pilX, 0);
-      pilG.addColorStop(0, '#9b1c1c');
-      pilG.addColorStop(0.5, '#dc2626');
-      pilG.addColorStop(1, '#7f1d1d');
-      ctx.fillStyle = pilG;
-      for (const s of [-1, 1]) {
-        ctx.beginPath();
-        ctx.moveTo(s * pilX - pilW * 0.54, -gH * 0.12);
-        ctx.lineTo(s * pilX + pilW * 0.54, -gH * 0.12);
-        ctx.lineTo(s * pilX * 0.94 + pilW * 0.46, -gH * 0.84);
-        ctx.lineTo(s * pilX * 0.94 - pilW * 0.46, -gH * 0.84);
-        ctx.closePath();
-        ctx.fill();
-      }
-      // Lower crossbeam (Nuki)
-      ctx.fillStyle = '#b91c1c';
-      ctx.fillRect(-gW * 0.44, -gH * 0.67, gW * 0.88, pilW * 0.72);
-      // Black stone strut caps (Gakuzuka) & shrine tablet plaque
-      ctx.fillStyle = '#111827';
-      ctx.fillRect(-pilW * 0.75, -gH * 0.81, pilW * 1.5, gH * 0.15);
-      ctx.strokeStyle = 'rgba(251, 191, 36, 0.72)';
-      ctx.lineWidth = 1.1;
-      ctx.strokeRect(-pilW * 0.62, -gH * 0.79, pilW * 1.24, gH * 0.11);
-      // Upper red lintel (Shimaki)
-      ctx.fillStyle = '#c81e1e';
+      ctx.translate(tx, ty);
+      // Slender twiglet stem arching outward
+      ctx.strokeStyle = leafCol;
+      ctx.lineWidth = Math.max(0.8, 1.3 * scale);
       ctx.beginPath();
-      ctx.moveTo(-gW * 0.50, -gH * 0.80);
-      ctx.quadraticCurveTo(0, -gH * 0.75, gW * 0.50, -gH * 0.80);
-      ctx.lineTo(gW * 0.54, -gH * 0.87);
-      ctx.quadraticCurveTo(0, -gH * 0.81, -gW * 0.54, -gH * 0.87);
-      ctx.closePath();
-      ctx.fill();
-      // Swept charcoal cap roof (Kasagi) with subtle silver moonlight rim
-      ctx.fillStyle = '#11161c';
-      ctx.beginPath();
-      ctx.moveTo(-gW * 0.56, -gH * 0.86);
-      ctx.quadraticCurveTo(0, -gH * 0.80, gW * 0.56, -gH * 0.86);
-      ctx.lineTo(gW * 0.58, -gH * 0.92);
-      ctx.quadraticCurveTo(0, -gH * 0.85, -gW * 0.58, -gH * 0.92);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(186, 230, 224, 0.35)';
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.moveTo(-gW * 0.58, -gH * 0.92);
-      ctx.quadraticCurveTo(0, -gH * 0.85, gW * 0.58, -gH * 0.92);
+      ctx.moveTo(0, 0);
+      ctx.quadraticCurveTo(dir * 16 * scale, -4 * scale, dir * 32 * scale, 10 * scale);
       ctx.stroke();
 
-      // Flanking stone Toro shrine lanterns aligned with existing candle glow at uX = 0.371 / 0.629
-      for (const uX of [0.371, 0.629]) {
-        const lx = w * uX - w * 0.5;
-        const lH = h * 0.145;
-        const lW = lH * 0.38;
-        ctx.fillStyle = '#253130';
-        // Base & pillar
-        ctx.fillRect(lx - lW * 0.55, -lH * 0.14, lW * 1.1, lH * 0.16);
-        ctx.fillRect(lx - lW * 0.24, -lH * 0.62, lW * 0.48, lH * 0.50);
-        // Glowing warm paper firebox
-        ctx.fillStyle = '#fef3c7';
-        ctx.fillRect(lx - lW * 0.28, -lH * 0.84, lW * 0.56, lH * 0.22);
-        // Stone lattice frame + swept stone pagoda roof
-        ctx.strokeStyle = '#1c2625';
-        ctx.lineWidth = 1.8;
-        ctx.strokeRect(lx - lW * 0.28, -lH * 0.84, lW * 0.56, lH * 0.22);
-        ctx.fillStyle = '#1f2b2a';
+      // 5 tapered lanceolate bamboo blades fanning naturally with gravity droop
+      const blades = [
+        { ox: 10, oy: -2, ang: -0.52, len: 24, w: 2.3 },
+        { ox: 16, oy: 0,  ang: -0.18, len: 29, w: 2.6 },
+        { ox: 22, oy: 3,  ang: 0.16,  len: 31, w: 2.7 },
+        { ox: 27, oy: 6,  ang: 0.48,  len: 26, w: 2.4 },
+        { ox: 31, oy: 9,  ang: 0.82,  len: 20, w: 2.0 },
+      ];
+      for (let b = 0; b < blades.length; b++) {
+        const bl = blades[b];
+        const bx = dir * bl.ox * scale;
+        const by = bl.oy * scale;
+        const ang = dir > 0 ? bl.ang : Math.PI - bl.ang;
+        const len = bl.len * scale;
+        const bw = bl.w * scale;
+        const ex = bx + Math.cos(ang) * len;
+        const ey = by + Math.sin(ang) * len;
+        const nx = -Math.sin(ang) * bw;
+        const ny = Math.cos(ang) * bw;
+        const mx = (bx + ex) * 0.5;
+        const my = (by + ey) * 0.5;
+        ctx.fillStyle = b === 1 ? rimCol : leafCol;
         ctx.beginPath();
-        ctx.moveTo(lx - lW * 0.72, -lH * 0.82);
-        ctx.lineTo(lx, -lH * 1.06);
-        ctx.lineTo(lx + lW * 0.72, -lH * 0.82);
+        ctx.moveTo(bx, by);
+        ctx.quadraticCurveTo(mx + nx, my + ny, ex, ey);
+        ctx.quadraticCurveTo(mx - nx, my - ny, bx, by);
         ctx.closePath();
         ctx.fill();
       }
       ctx.restore();
     };
 
-    // Dark mirror shrine pond backdrop & reflected sky/bamboo gradient
+    const drawBambooLayer = (count, par, bodyDark, bodyLit, nodeCol, alpha, widthScale, seedOff) => {
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      for (let i = 0; i < count; i++) {
+        const side = i % 2 === 0 ? -1 : 1;
+        const rank = (Math.floor(i / 2) + 0.5) / Math.max(1, count * 0.5);
+        const spread = 0.215 + Math.pow(rank, 0.90) * 0.315;
+        const bx = w * (0.5 + side * spread) + panX * par + Math.sin(t * 0.65 + i * 1.1 + seedOff) * (2.2 * widthScale);
+        const lean = (Math.sin(i * 4.7 + seedOff) * 0.042) + Math.sin(t * 0.48 + i) * 0.007;
+        const bw = Math.max(2.6, (5.5 + ((i * 19 + seedOff) % 8)) * widthScale);
+        const segs = 8;
+
+        // Draw curved cylindrical bamboo culm with moonlight rim lighting facing center pond
+        const pxAt = (u) => bx + lean * h * u + Math.sin(u * Math.PI) * lean * h * 0.22;
+        const pyAt = (u) => (waterY + 6) * (1 - u) - 16 * u;
+
+        for (let s = 0; s < segs; s++) {
+          const u0 = s / segs;
+          const u1 = (s + 1) / segs;
+          const x0 = pxAt(u0), y0 = pyAt(u0);
+          const x1 = pxAt(u1), y1 = pyAt(u1);
+          const r0 = bw * 0.5 * (1 - u0 * 0.26);
+          const r1 = bw * 0.5 * (1 - u1 * 0.26);
+
+          const culmG = ctx.createLinearGradient(x0 - r0, y0, x0 + r0, y0);
+          if (side < 0) {
+            culmG.addColorStop(0, bodyDark);
+            culmG.addColorStop(0.66, bodyDark);
+            culmG.addColorStop(0.90, bodyLit);
+            culmG.addColorStop(1, bodyDark);
+          } else {
+            culmG.addColorStop(0, bodyDark);
+            culmG.addColorStop(0.12, bodyLit);
+            culmG.addColorStop(0.38, bodyDark);
+            culmG.addColorStop(1, bodyDark);
+          }
+          ctx.fillStyle = culmG;
+          ctx.beginPath();
+          ctx.moveTo(x0 - r0, y0);
+          ctx.lineTo(x1 - r1, y1);
+          ctx.lineTo(x1 + r1, y1);
+          ctx.lineTo(x0 + r0, y0);
+          ctx.closePath();
+          ctx.fill();
+
+          // Articulated internode collar ridge + subtle pale nodal ring
+          if (s > 0) {
+            ctx.strokeStyle = 'rgba(2, 10, 9, 0.72)';
+            ctx.lineWidth = Math.max(1.1, r0 * 0.34);
+            ctx.beginPath();
+            ctx.moveTo(x0 - r0 * 1.12, y0);
+            ctx.lineTo(x0 + r0 * 1.12, y0);
+            ctx.stroke();
+
+            ctx.strokeStyle = nodeCol;
+            ctx.lineWidth = Math.max(0.7, r0 * 0.18);
+            ctx.beginPath();
+            ctx.moveTo(x0 - r0 * 1.06, y0 - Math.max(1.0, r0 * 0.22));
+            ctx.lineTo(x0 + r0 * 1.06, y0 - Math.max(1.0, r0 * 0.22));
+            ctx.stroke();
+          }
+
+          // Sprout delicate lanceolate bamboo leaf sprays from upper nodes
+          if (s >= 4 && ((i + s + seedOff) % 2 === 0)) {
+            const dir = ((i + s) % 3 === 0) ? side : -side;
+            drawLeafSpray(x0 + dir * r0 * 0.8, y0, dir, 0.55 + widthScale * 0.52, bodyDark, bodyLit);
+          }
+        }
+      }
+      ctx.restore();
+    };
+
+    // Far misty bamboo depth plane -> midground -> bold foreground framing culms
+    drawBambooLayer(24, 0.18, '#0d2926', '#1e4a44', 'rgba(150, 212, 198, 0.24)', 0.52, 0.55, 3);
+    // Low drifting mist veil separating far bamboo from midgrove
+    ctx.save();
+    for (let m = 0; m < 4; m++) {
+      const mx = ((m * 0.31 + t * 0.004) % 1.25 - 0.12) * w;
+      const my = waterY - h * (0.08 + (m % 2) * 0.06);
+      ctx.save();
+      ctx.translate(mx, my);
+      ctx.scale(w * 0.24, h * 0.08);
+      const mg = ctx.createRadialGradient(0, 0, 0.04, 0, 0, 1);
+      mg.addColorStop(0, 'rgba(165, 224, 212, 0.12)');
+      mg.addColorStop(0.55, 'rgba(90, 162, 152, 0.045)');
+      mg.addColorStop(1, 'rgba(90, 162, 152, 0)');
+      ctx.fillStyle = mg;
+      ctx.beginPath();
+      ctx.arc(0, 0, 1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.restore();
+    drawBambooLayer(18, 0.46, '#071b18', '#153b35', 'rgba(130, 198, 182, 0.22)', 0.80, 0.88, 11);
+    drawBambooLayer(12, 0.82, '#030d0c', '#0d2622', 'rgba(110, 178, 164, 0.20)', 0.96, 1.32, 23);
+
+    // Mossy stone shrine embankment & soft fern shoreline silhouette
+    const bankG = ctx.createLinearGradient(0, waterY - 26, 0, waterY + 6);
+    bankG.addColorStop(0, '#0c201b');
+    bankG.addColorStop(0.65, '#071411');
+    bankG.addColorStop(1, '#030908');
+    ctx.fillStyle = bankG;
+    ctx.beginPath();
+    ctx.moveTo(0, waterY + 3);
+    for (let i = 0; i <= 40; i++) {
+      const u = i / 40;
+      const mound = Math.sin(u * Math.PI) * 9 + Math.sin(u * 13.0) * 3.8 + Math.cos(u * 29.0) * 1.8;
+      ctx.lineTo(u * w, waterY - 10 - mound);
+    }
+    ctx.lineTo(w, waterY + 3);
+    ctx.closePath();
+    ctx.fill();
+
+    // 3. Sculpted Weathered Vermilion Myojin Torii Gate + Carved Mossy Granite Toro Lanterns
+    const gH = Math.min(h * 0.40, w * 0.27);
+    const gW = gH * 1.20;
+    const lanternOffX = Math.max(gW * 0.72, Math.min(w * 0.145, gW * 0.92));
+    const lanternH = Math.min(h * 0.165, gH * 0.44);
+
+    const drawShrineAssembly = (scaleY, alpha) => {
+      const baseY = waterY + panY * 0.35;
+      const pilW = Math.max(8, gW * 0.068);
+      const pilX = gW * 0.30;
+
+      ctx.save();
+      ctx.translate(cxShrine, baseY);
+      ctx.scale(1, scaleY);
+      ctx.globalAlpha = alpha;
+
+      // Twin carved dark basalt & moss-capped plinth footings (Kamebara) with wet waterline
+      for (const s of [-1, 1]) {
+        const px = s * pilX;
+        const plG = ctx.createLinearGradient(px - pilW * 0.8, 0, px + pilW * 0.8, 0);
+        plG.addColorStop(0, '#131b1d');
+        plG.addColorStop(0.38, '#2b3939');
+        plG.addColorStop(1, '#0c1213');
+        ctx.fillStyle = plG;
+        ctx.beginPath();
+        ctx.moveTo(px - pilW * 0.86, 2);
+        ctx.lineTo(px - pilW * 0.72, -gH * 0.15);
+        ctx.lineTo(px + pilW * 0.72, -gH * 0.15);
+        ctx.lineTo(px + pilW * 0.86, 2);
+        ctx.closePath();
+        ctx.fill();
+        // Top bevel ring (Nemaki)
+        ctx.fillStyle = '#0e1416';
+        ctx.fillRect(px - pilW * 0.66, -gH * 0.18, pilW * 1.32, gH * 0.035);
+      }
+
+      // Twin inward-canted cylindrical cinnabar-vermilion lacquered pillars (Hashira)
+      for (const s of [-1, 1]) {
+        const px = s * pilX;
+        const topPx = s * pilX * 0.935;
+        const pG = ctx.createLinearGradient(px - pilW * 0.56, 0, px + pilW * 0.56, 0);
+        pG.addColorStop(0, '#6b1214');
+        pG.addColorStop(0.28, '#c8241e');
+        pG.addColorStop(0.54, '#e03926');
+        pG.addColorStop(0.84, '#8b1718');
+        pG.addColorStop(1, '#4c0d10');
+        ctx.fillStyle = pG;
+        ctx.beginPath();
+        ctx.moveTo(px - pilW * 0.55, -gH * 0.17);
+        ctx.lineTo(px + pilW * 0.55, -gH * 0.17);
+        ctx.lineTo(topPx + pilW * 0.45, -gH * 0.84);
+        ctx.lineTo(topPx - pilW * 0.45, -gH * 0.84);
+        ctx.closePath();
+        ctx.fill();
+
+        // Subtle cylindrical collar ring (Daiwa) beneath upper lintel
+        ctx.fillStyle = '#151a20';
+        ctx.fillRect(topPx - pilW * 0.54, -gH * 0.825, pilW * 1.08, gH * 0.032);
+      }
+
+      // Lower tie-beam (Nuki) with bevel shadow + dark mortise locking wedges (Kusabi)
+      const nukiY = -gH * 0.675;
+      const nukiH = pilW * 0.72;
+      const nukiG = ctx.createLinearGradient(0, nukiY, 0, nukiY + nukiH);
+      nukiG.addColorStop(0, '#d83222');
+      nukiG.addColorStop(0.55, '#a81c19');
+      nukiG.addColorStop(1, '#5d1012');
+      ctx.fillStyle = nukiG;
+      ctx.fillRect(-gW * 0.45, nukiY, gW * 0.90, nukiH);
+      // Kusabi black iron/wood wedges flanking each pillar
+      ctx.fillStyle = '#11161c';
+      for (const s of [-1, 1]) {
+        ctx.fillRect(s * pilX * 0.955 - pilW * 0.68, nukiY - nukiH * 0.16, pilW * 1.36, nukiH * 1.32);
+      }
+      // Re-draw narrow pillar face over inner wedge center for authentic joinery
+      for (const s of [-1, 1]) {
+        ctx.fillStyle = '#c4221d';
+        ctx.fillRect(s * pilX * 0.955 - pilW * 0.44, nukiY - nukiH * 0.12, pilW * 0.88, nukiH * 1.24);
+      }
+
+      // Central carved black-lacquer shrine nameplate plaque (Gakuzuka) with gold frame & calligraphy
+      const plW = pilW * 1.56;
+      const plH = gH * 0.165;
+      const plY = -gH * 0.82;
+      ctx.fillStyle = '#0e1318';
+      ctx.fillRect(-plW * 0.5, plY, plW, plH);
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.76)';
+      ctx.lineWidth = 1.25;
+      ctx.strokeRect(-plW * 0.42, plY + plH * 0.10, plW * 0.84, plH * 0.80);
+      if (scaleY > 0) {
+        ctx.fillStyle = 'rgba(253, 224, 138, 0.82)';
+        ctx.font = `700 ${Math.max(8, Math.round(plH * 0.34))}px "Noto Serif JP", serif`;
+        ctx.textAlign = 'center';
+        ctx.fillText('音', 0, plY + plH * 0.46);
+        ctx.fillText('社', 0, plY + plH * 0.80);
+      }
+
+      // Curved vermilion under-lintel (Shimaki) with upturned Myojin eaves
+      const shimG = ctx.createLinearGradient(0, -gH * 0.89, 0, -gH * 0.76);
+      shimG.addColorStop(0, '#e03824');
+      shimG.addColorStop(0.6, '#b31d1a');
+      shimG.addColorStop(1, '#681113');
+      ctx.fillStyle = shimG;
+      ctx.beginPath();
+      ctx.moveTo(-gW * 0.52, -gH * 0.815);
+      ctx.quadraticCurveTo(0, -gH * 0.755, gW * 0.52, -gH * 0.815);
+      ctx.lineTo(gW * 0.56, -gH * 0.885);
+      ctx.quadraticCurveTo(0, -gH * 0.82, -gW * 0.56, -gH * 0.885);
+      ctx.closePath();
+      ctx.fill();
+
+      // Sweeping dark slate-copper cap roof (Kasagi) with upturned wingtips & moonlight edge catchlight
+      const capG = ctx.createLinearGradient(0, -gH * 0.96, 0, -gH * 0.83);
+      capG.addColorStop(0, '#2a363c');
+      capG.addColorStop(0.45, '#13191f');
+      capG.addColorStop(1, '#080b0e');
+      ctx.fillStyle = capG;
+      ctx.beginPath();
+      ctx.moveTo(-gW * 0.57, -gH * 0.87);
+      ctx.quadraticCurveTo(0, -gH * 0.805, gW * 0.57, -gH * 0.87);
+      ctx.lineTo(gW * 0.605, -gH * 0.945);
+      ctx.quadraticCurveTo(0, -gH * 0.855, -gW * 0.605, -gH * 0.945);
+      ctx.closePath();
+      ctx.fill();
+
+      // Crisp silver-jade moonlight rim along top ridge of Kasagi
+      ctx.strokeStyle = 'rgba(204, 240, 234, 0.45)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(-gW * 0.605, -gH * 0.945);
+      ctx.quadraticCurveTo(0, -gH * 0.855, gW * 0.605, -gH * 0.945);
+      ctx.stroke();
+
+      // Twin sculpted mossy granite Toro shrine lanterns flanking the Torii gate
+      for (const s of [-1, 1]) {
+        const lx = s * lanternOffX;
+        const lH = lanternH;
+        const lW = lH * 0.46;
+
+        // Weathered granite shading gradient (warm lantern glow + cool moonlight rim)
+        const stG = ctx.createLinearGradient(lx - lW * 0.6, 0, lx + lW * 0.6, 0);
+        stG.addColorStop(0, '#1a2423');
+        stG.addColorStop(0.42, '#344441');
+        stG.addColorStop(1, '#121a19');
+
+        // Stepped stone foundation plinth (Kiso)
+        ctx.fillStyle = stG;
+        ctx.beginPath();
+        ctx.moveTo(lx - lW * 0.62, 2);
+        ctx.lineTo(lx - lW * 0.48, -lH * 0.14);
+        ctx.lineTo(lx + lW * 0.48, -lH * 0.14);
+        ctx.lineTo(lx + lW * 0.62, 2);
+        ctx.closePath();
+        ctx.fill();
+
+        // Tapered stone shaft (Sao) with subtle emerald moss patch
+        ctx.beginPath();
+        ctx.moveTo(lx - lW * 0.24, -lH * 0.13);
+        ctx.lineTo(lx - lW * 0.19, -lH * 0.52);
+        ctx.lineTo(lx + lW * 0.19, -lH * 0.52);
+        ctx.lineTo(lx + lW * 0.24, -lH * 0.13);
+        ctx.closePath();
+        ctx.fill();
+
+        // Flared lotus stone firebox platform (Chudai)
+        ctx.beginPath();
+        ctx.moveTo(lx - lW * 0.24, -lH * 0.51);
+        ctx.lineTo(lx - lW * 0.44, -lH * 0.61);
+        ctx.lineTo(lx + lW * 0.44, -lH * 0.61);
+        ctx.lineTo(lx + lW * 0.24, -lH * 0.51);
+        ctx.closePath();
+        ctx.fill();
+
+        // Warm glowing shoji firebox chamber (Hibukuro) with inner candle gradient + wood lattice bars
+        const fbX = lx - lW * 0.28;
+        const fbY = -lH * 0.82;
+        const fbW = lW * 0.56;
+        const fbH = lH * 0.21;
+        const fbG = ctx.createRadialGradient(lx, fbY + fbH * 0.55, 1, lx, fbY + fbH * 0.5, fbW * 0.85);
+        fbG.addColorStop(0, '#fffbeb');
+        fbG.addColorStop(0.55, '#fde68a');
+        fbG.addColorStop(1, '#d97706');
+        ctx.fillStyle = fbG;
+        ctx.fillRect(fbX, fbY, fbW, fbH);
+        // Dark carved stone corner mullions & cross-lattice
+        ctx.strokeStyle = '#1b2423';
+        ctx.lineWidth = 1.6;
+        ctx.strokeRect(fbX, fbY, fbW, fbH);
+        ctx.lineWidth = 1.0;
+        ctx.beginPath();
+        ctx.moveTo(lx, fbY); ctx.lineTo(lx, fbY + fbH);
+        ctx.moveTo(fbX, fbY + fbH * 0.5); ctx.lineTo(fbX + fbW, fbY + fbH * 0.5);
+        ctx.stroke();
+
+        // Swept concave hexagonal stone pagoda roof (Kasa) with upturned eaves + lotus finial (Hoju)
+        ctx.fillStyle = stG;
+        ctx.beginPath();
+        ctx.moveTo(lx - lW * 0.72, -lH * 0.80);
+        ctx.quadraticCurveTo(lx - lW * 0.34, -lH * 0.88, lx, -lH * 1.02);
+        ctx.quadraticCurveTo(lx + lW * 0.34, -lH * 0.88, lx + lW * 0.72, -lH * 0.80);
+        ctx.quadraticCurveTo(lx, -lH * 0.84, lx - lW * 0.72, -lH * 0.80);
+        ctx.closePath();
+        ctx.fill();
+        // Subtle moss cap & moonlight rim on stone roof
+        ctx.strokeStyle = 'rgba(134, 198, 178, 0.34)';
+        ctx.lineWidth = 1.0;
+        ctx.beginPath();
+        ctx.moveTo(lx - lW * 0.68, -lH * 0.81);
+        ctx.quadraticCurveTo(lx - lW * 0.30, -lH * 0.89, lx, -lH * 1.02);
+        ctx.quadraticCurveTo(lx + lW * 0.30, -lH * 0.89, lx + lW * 0.68, -lH * 0.81);
+        ctx.stroke();
+        // Carved lotus bud finial (Hoju)
+        ctx.fillStyle = '#2d3b39';
+        ctx.beginPath();
+        ctx.moveTo(lx - lW * 0.11, -lH * 1.00);
+        ctx.quadraticCurveTo(lx, -lH * 1.15, lx + lW * 0.11, -lH * 1.00);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+    };
+
+    // 4. Mirror Shrine Pond Surface + Inverted Torii/Lantern Reflections
     const pondG = ctx.createLinearGradient(0, waterY, 0, h);
-    pondG.addColorStop(0, '#0f2826');
-    pondG.addColorStop(0.45, '#071415');
-    pondG.addColorStop(1, '#020708');
+    pondG.addColorStop(0, '#102b29');
+    pondG.addColorStop(0.32, '#08191a');
+    pondG.addColorStop(0.75, '#040e10');
+    pondG.addColorStop(1, '#020608');
     ctx.fillStyle = pondG;
     ctx.fillRect(0, waterY, w, h - waterY);
 
     // Draw inverted Torii & Toro reflection clipped to pond
     ctx.save();
-    ctx.beginPath(); ctx.rect(0, waterY, w, h - waterY); ctx.clip();
-    drawShrineAssembly(-0.88, 0.34);
+    ctx.beginPath();
+    ctx.rect(0, waterY, w, h - waterY);
+    ctx.clip();
+    drawShrineAssembly(-0.88, 0.36);
+
+    // Subtle dark horizontal ripple scan-bands breaking up the pond reflection realistically
+    const pondH = h - waterY;
+    for (let r = 0; r < 24; r++) {
+      const u = r / 24;
+      const ry = waterY + Math.pow(u, 1.25) * pondH;
+      const alpha = 0.12 + 0.08 * Math.sin(t * 2.2 + r * 0.9);
+      ctx.fillStyle = `rgba(3, 12, 14, ${alpha.toFixed(3)})`;
+      ctx.fillRect(0, ry, w, 1.2 + u * 2.2);
+    }
     ctx.restore();
 
     // Draw real Torii & stone Toro lanterns standing above pond
-    drawShrineAssembly(1, 0.98);
+    drawShrineAssembly(1, 0.99);
 
-    // Live flickering warm candle-amber firelight inside BOTH real mossy stone Toro lanterns + mirror pond reflections
-    const flicker = 0.88 + 0.12 * Math.sin(t * 8.5) + this.bass * 0.42;
+    // 5. Transform-Feathered Volumetric Candlelight + Rippled Golden Reflection Columns (ZERO hard-clipped ovals!)
+    const flicker = 0.88 + 0.12 * Math.sin(t * 8.5) + this.bass * 0.36;
+    const fireboxY = waterY + panY * 0.35 - lanternH * 0.72;
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    for (const uX of [0.371, 0.629]) {
-      const lx = w * uX + panX * 0.9;
-      const ly = h * 0.502 + panY * 0.9;
-      const rad = Math.min(w, h) * (0.095 + this.bass * 0.045);
-      const lg = ctx.createRadialGradient(lx, ly, 2, lx, ly, rad);
-      lg.addColorStop(0, `rgba(255, 244, 198, ${(0.42 * flicker).toFixed(3)})`);
-      lg.addColorStop(0.32, `rgba(245, 158, 11, ${(0.22 * flicker).toFixed(3)})`);
-      lg.addColorStop(1, 'rgba(245, 158, 11, 0)');
+    for (const s of [-1, 1]) {
+      const lx = cxShrine + s * lanternOffX;
+      const rad = Math.min(w, h) * (0.11 + this.bass * 0.045);
+
+      // Soft radial lantern glow centered directly on the carved stone firebox
+      const lg = ctx.createRadialGradient(lx, fireboxY, 2, lx, fireboxY, rad);
+      lg.addColorStop(0, `rgba(255, 248, 212, ${(0.44 * flicker).toFixed(3)})`);
+      lg.addColorStop(0.28, `rgba(251, 191, 36, ${(0.22 * flicker).toFixed(3)})`);
+      lg.addColorStop(0.62, `rgba(217, 119, 6, ${(0.07 * flicker).toFixed(3)})`);
+      lg.addColorStop(1, 'rgba(217, 119, 6, 0)');
       ctx.fillStyle = lg;
       ctx.beginPath();
-      ctx.arc(lx, ly, rad, 0, Math.PI * 2);
+      ctx.arc(lx, fireboxY, rad, 0, Math.PI * 2);
       ctx.fill();
 
-      // Shimmering pond reflection directly below each lantern
-      const ry = h * 0.742 + panY * 0.9;
-      const rg = ctx.createRadialGradient(lx, ry, 2, lx, ry, rad * 0.95);
-      rg.addColorStop(0, `rgba(251, 191, 36, ${(0.26 * flicker).toFixed(3)})`);
-      rg.addColorStop(1, 'rgba(245, 158, 11, 0)');
-      ctx.fillStyle = rg;
-      ctx.beginPath();
-      ctx.ellipse(lx, ry, rad * 0.55, rad * 0.90, 0, 0, Math.PI * 2);
-      ctx.fill();
+      // Horizontally rippled shimmering candle reflection column on the dark pond surface
+      for (let k = 0; k < 20; k++) {
+        const u = (k + 0.5) / 20;
+        const ry = waterY + 5 + Math.pow(u, 1.28) * pondH * 0.88;
+        const sway = Math.sin(t * 2.3 + k * 0.85 + s * 1.4) * (2.5 + u * 12);
+        const rw = (14 + this.bass * 14) * (0.55 + u * 1.55) * (0.72 + 0.28 * Math.sin(k * 2.1 + t * 1.7));
+        const a = (0.28 * flicker) * Math.pow(1 - u, 1.25);
+        ctx.fillStyle = k < 4
+          ? `rgba(255, 242, 188, ${a.toFixed(3)})`
+          : `rgba(251, 191, 36, ${(a * 0.82).toFixed(3)})`;
+        ctx.fillRect(lx + sway - rw * 0.5, ry, rw, Math.max(1.3, 1.2 + u * 2.4));
+      }
+    }
+
+    // Soft silver-jade moonlit corridor shimmer reflecting down center of pond
+    for (let k = 0; k < 16; k++) {
+      const u = (k + 0.5) / 16;
+      const ry = waterY + 6 + Math.pow(u, 1.32) * pondH * 0.90;
+      const sway = Math.sin(t * 1.6 + k * 0.9) * (4 + u * 16);
+      const rw = (28 + this.mid * 24) * (0.5 + u * 1.45);
+      ctx.fillStyle = `rgba(167, 232, 220, ${((0.12 + this.mid * 0.08) * (1 - u * 0.78)).toFixed(3)})`;
+      ctx.fillRect(cxShrine + sway - rw * 0.5, ry, rw, Math.max(1.2, 1.1 + u * 2.0));
     }
 
     // Soft silver moonlight haze breathing through the misty bamboo corridor behind the Torii gate
-    const mistG = ctx.createRadialGradient(w * 0.5 + panX * 0.4, h * 0.44, 10, w * 0.5, h * 0.44, w * 0.30);
-    mistG.addColorStop(0, `rgba(186, 230, 253, ${(0.09 + this.mid * 0.10).toFixed(3)})`);
+    const mistG = ctx.createRadialGradient(cxShrine, h * 0.44, 10, cxShrine, h * 0.44, w * 0.30);
+    mistG.addColorStop(0, `rgba(186, 230, 253, ${(0.09 + this.mid * 0.09).toFixed(3)})`);
     mistG.addColorStop(0.6, `rgba(110, 231, 183, ${(0.04 + this.energy * 0.05).toFixed(3)})`);
     mistG.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = mistG;
-    ctx.fillRect(0, 0, w, horizonY + 30);
+    ctx.fillRect(0, 0, w, waterY + 24);
     ctx.restore();
 
-    // Gentle living water ripples across the dark shrine reflection pond
-    this._drawWaterRipples(ctx, w, h, horizonY + h * 0.01, '#fbbf24', '#6ee7b7', 24);
+    // Expanding elliptical concentric raindrop rings across the dark pond surface
+    ctx.save();
+    for (let d = 0; d < 7; d++) {
+      const ph = (t * (0.28 + (d % 3) * 0.06) + d * 0.143) % 1;
+      const rxDrop = (0.10 + this.particles[d * 11] * 0.80) * w;
+      const ryDrop = waterY + 12 + this.particles[d * 11 + 1] * (pondH - 22);
+      const depth = (ryDrop - waterY) / Math.max(1, pondH);
+      const radX = (8 + depth * 28) * ph;
+      const radY = radX * (0.20 + depth * 0.14);
+      ctx.strokeStyle = `rgba(186, 238, 228, ${((1 - ph) * (0.24 + this.high * 0.22)).toFixed(3)})`;
+      ctx.lineWidth = 0.9 + depth * 0.6;
+      ctx.beginPath();
+      ctx.ellipse(rxDrop, ryDrop, radX, radY, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Gentle living water ripples & tasteful horizontal acoustic pond shimmer (replaces crude zigzag)
+    this._drawWaterRipples(ctx, w, h, waterY + 4, '#fbbf24', '#6ee7b7', 22);
 
     if (this.showEqLine) {
+      // Organic acoustic water-shimmer wave & broken horizontal ripple reflections (no blocky bar-chart columns)
       ctx.save();
-      ctx.strokeStyle = 'rgba(110, 231, 183, 0.38)';
-      ctx.lineWidth = 1.25;
+      ctx.globalCompositeOperation = 'lighter';
       ctx.beginPath();
+      ctx.moveTo(0, waterY + 2);
       for (let i = 0; i < 32; i++) {
         const x = (i / 31) * w;
-        const y = horizonY + 4 + this.bands[i] * (h - horizonY) * 0.22;
-        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        const sp = this.bands[i];
+        const y = waterY + 5 + sp * pondH * 0.22 + Math.sin(t * 2.2 + i * 0.55) * 2.5;
+        if (i === 0) ctx.lineTo(x, y);
+        else {
+          const prevX = ((i - 1) / 31) * w;
+          const midX = (prevX + x) * 0.5;
+          ctx.quadraticCurveTo(prevX, waterY + 5 + this.bands[i - 1] * pondH * 0.22, midX, y);
+        }
       }
-      ctx.stroke();
+      ctx.lineTo(w, waterY + 2);
+      ctx.closePath();
+      const waveG = ctx.createLinearGradient(0, waterY + 2, 0, waterY + pondH * 0.28);
+      waveG.addColorStop(0, 'rgba(110, 231, 183, 0.14)');
+      waveG.addColorStop(0.5, 'rgba(251, 191, 36, 0.06)');
+      waveG.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = waveG;
+      ctx.fill();
+
+      // Delicate broken horizontal shimmer strokes driven by spectrum energy
+      for (let i = 0; i < 32; i++) {
+        const sp = this.bands[i];
+        if (sp < 0.04) continue;
+        const bx = ((i + 0.5) / 32) * w;
+        const ripples = Math.max(1, Math.min(4, Math.ceil(sp * 4)));
+        for (let r = 0; r < ripples; r++) {
+          const frac = (r + 0.4) / 4.2;
+          const ry = waterY + 5 + frac * sp * pondH * 0.30;
+          const rw = (w / 34) * (0.45 + sp * 0.75) * (1 - frac * 0.45);
+          const sway = Math.sin(t * 2.1 + i * 0.9 + r * 1.7) * 4;
+          ctx.fillStyle = r === 0
+            ? `rgba(167, 243, 208, ${((0.16 + sp * 0.22) * (1 - frac * 0.5)).toFixed(3)})`
+            : `rgba(251, 191, 36, ${((0.10 + sp * 0.16) * (1 - frac * 0.65)).toFixed(3)})`;
+          ctx.fillRect(bx + sway - rw * 0.5, ry, rw, 1.3 + frac * 0.9);
+        }
+      }
       ctx.restore();
     }
 
-    // Delicate drifting pale-blush sakura petals catching moonlight
+    // Fine moonlit Kyoto evening drizzle threads
     ctx.save();
-    ctx.fillStyle = '#fbcfe8';
-    for (let i = 0; i < 36; i++) {
-      const px = ((this.particles[i * 3] + t * 0.036 + Math.sin(t * 0.9 + i) * 0.018) % 1) * w;
-      const py = ((this.particles[i * 3 + 1] + t * 0.048) % 1) * h;
+    ctx.strokeStyle = 'rgba(186, 230, 224, 0.13)';
+    ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    for (let i = 0; i < 48; i++) {
+      const px = ((this.particles[i * 3] + t * 0.025) % 1) * w;
+      const py = ((this.particles[i * 3 + 1] + t * (0.48 + this.energy * 0.18)) % 1) * h;
+      ctx.moveTo(px, py);
+      ctx.lineTo(px - 2.0, py + 15);
+    }
+    ctx.stroke();
+    ctx.restore();
+
+    // Delicate drifting notched pale-blush sakura petals catching moonlight
+    ctx.save();
+    for (let i = 0; i < 32; i++) {
+      const px = ((this.particles[i * 3] + t * 0.032 + Math.sin(t * 0.85 + i) * 0.018) % 1) * w;
+      const py = ((this.particles[i * 3 + 1] + t * 0.042) % 1) * h;
       ctx.save();
       ctx.translate(px, py);
-      ctx.rotate(t * 1.2 + i);
-      ctx.globalAlpha = 0.42 + this.high * 0.34;
+      ctx.rotate(t * 1.15 + i * 0.9);
+      ctx.globalAlpha = 0.44 + this.high * 0.34;
+      ctx.fillStyle = i % 3 === 0 ? '#fce7f3' : '#fbcfe8';
       ctx.beginPath();
-      ctx.ellipse(0, 0, 3.2, 1.5, 0, 0, Math.PI * 2);
+      ctx.moveTo(-3.6, 0);
+      ctx.quadraticCurveTo(0, -2.4, 3.6, -0.6);
+      ctx.lineTo(2.4, 0);
+      ctx.lineTo(3.6, 0.6);
+      ctx.quadraticCurveTo(0, 2.4, -3.6, 0);
+      ctx.closePath();
       ctx.fill();
       ctx.restore();
     }
@@ -1033,23 +1423,33 @@ export class CinematicWorldsSuite {
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, w, h);
 
-    // Dual volumetric submersible floodlights sweeping from upper corners
+    // Dual volumetric submersible floodlights sweeping from upper corners (feathered cones, zero hard edges)
     ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
     for (let s = -1; s <= 1; s += 2) {
       const sx = w * (0.5 + s * 0.36);
-      const sway = Math.sin(t * 0.45 + s) * w * 0.08;
-      const fg = ctx.createLinearGradient(sx, 0, w * 0.5 + sway, h * 0.85);
-      fg.addColorStop(0, 'rgba(56, 189, 248, 0.22)');
-      fg.addColorStop(0.7, 'rgba(6, 182, 212, 0.06)');
-      fg.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = fg;
-      ctx.beginPath();
-      ctx.moveTo(sx - 18, 0);
-      ctx.lineTo(sx + 18, 0);
-      ctx.lineTo(w * 0.5 + sway + 140, h * 0.9);
-      ctx.lineTo(w * 0.5 + sway - 140, h * 0.9);
-      ctx.closePath();
-      ctx.fill();
+      const aimAng = -s * 0.28 + Math.sin(t * 0.45 + s) * 0.10;
+      ctx.save();
+      ctx.translate(sx, -10);
+      ctx.rotate(aimAng);
+      for (const [wScale, aScale] of [[1.0, 0.32], [0.55, 0.50], [0.24, 0.70]]) {
+        ctx.save();
+        ctx.scale(w * 0.16 * wScale, h * 0.96);
+        const fg = ctx.createRadialGradient(0, 0.06, 0.01, 0, 0.42, 0.78);
+        fg.addColorStop(0, `rgba(56, 189, 248, ${(0.18 * aScale).toFixed(3)})`);
+        fg.addColorStop(0.55, `rgba(6, 182, 212, ${(0.07 * aScale).toFixed(3)})`);
+        fg.addColorStop(1, 'rgba(6, 182, 212, 0)');
+        ctx.fillStyle = fg;
+        ctx.beginPath();
+        ctx.moveTo(-0.12, 0);
+        ctx.lineTo(-1.0, 1.0);
+        ctx.lineTo(1.0, 1.0);
+        ctx.lineTo(0.12, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.restore();
     }
     ctx.restore();
 
@@ -1104,30 +1504,59 @@ export class CinematicWorldsSuite {
       ctx.fill();
     }
 
-    // Translucent bioluminescent deep-sea jellies
+    // Translucent bioluminescent deep-sea jellyfish (pulsing gelatinous bell, glowing core & ruffled oral arms)
+    ctx.save();
     for (let j = 0; j < 5; j++) {
+      const pulse = Math.sin(t * 2.1 + j * 1.5);
       const jx = w * (0.14 + j * 0.18) + Math.sin(t * 0.55 + j * 1.6) * 24;
-      const jy = h * (0.28 + (j % 3) * 0.14) + Math.cos(t * 0.7 + j) * 18;
+      const jy = h * (0.28 + (j % 3) * 0.14) + Math.cos(t * 0.7 + j) * 18 - pulse * 4;
       const sp = this.bands[(j * 5 + 6) % 32];
-      const jr = 16 + (j % 3) * 5 + sp * 8;
-      const jCol = j % 2 === 0 ? '34, 211, 238' : '129, 140, 248';
-      ctx.strokeStyle = `rgba(${jCol}, 0.75)`;
-      ctx.fillStyle = `rgba(${jCol}, 0.22)`;
-      ctx.lineWidth = 1.6;
+      const jr = (18 + (j % 3) * 6 + sp * 9) * (1 + pulse * 0.08);
+      const jCol = j % 2 === 0 ? '34, 211, 238' : '167, 139, 250';
+
+      // Soft ambient bioluminescent halo
+      const jHalo = ctx.createRadialGradient(jx, jy - jr * 0.3, 2, jx, jy, jr * 2.1);
+      jHalo.addColorStop(0, `rgba(${jCol}, ${(0.28 + sp * 0.26).toFixed(3)})`);
+      jHalo.addColorStop(0.55, `rgba(${jCol}, 0.07)`);
+      jHalo.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = jHalo;
       ctx.beginPath();
-      ctx.arc(jx, jy, jr, Math.PI, 0);
-      ctx.closePath();
+      ctx.arc(jx, jy, jr * 2.1, 0, Math.PI * 2);
       ctx.fill();
-      ctx.stroke();
-      for (let f = -2; f <= 2; f++) {
-        ctx.strokeStyle = `rgba(${jCol}, 0.42)`;
-        ctx.lineWidth = 1;
+
+      // Trailing sinusoidal stinging tentacles & central frilled oral arms
+      for (let f = -3; f <= 3; f++) {
+        const isCore = Math.abs(f) <= 1;
+        ctx.strokeStyle = `rgba(${jCol}, ${isCore ? 0.58 : 0.34})`;
+        ctx.lineWidth = isCore ? 2.2 : 1.0;
         ctx.beginPath();
-        ctx.moveTo(jx + f * jr * 0.28, jy);
-        ctx.quadraticCurveTo(jx + f * jr * 0.28 + Math.sin(t * 2.4 + j + f) * 8, jy + jr * 1.1, jx + f * jr * 0.34, jy + jr * 2.3);
+        const tx0 = jx + f * jr * 0.24;
+        ctx.moveTo(tx0, jy + 1);
+        const tLen = jr * (isCore ? 2.3 : 3.0);
+        const wv1 = Math.sin(t * 2.6 + j + f * 0.9) * (8 + jr * 0.2);
+        const wv2 = Math.cos(t * 2.2 + j * 1.3 + f) * (10 + jr * 0.25);
+        ctx.bezierCurveTo(tx0 + wv1, jy + tLen * 0.35, tx0 - wv2, jy + tLen * 0.72, tx0 + wv1 * 0.6, jy + tLen);
         ctx.stroke();
       }
+
+      // Translucent gelatinous bell dome with scalloped margin & glowing radial core
+      const bellG = ctx.createRadialGradient(jx, jy - jr * 0.45, jr * 0.1, jx, jy - jr * 0.15, jr * 1.05);
+      bellG.addColorStop(0, `rgba(255, 255, 255, ${(0.42 + sp * 0.30).toFixed(3)})`);
+      bellG.addColorStop(0.45, `rgba(${jCol}, 0.36)`);
+      bellG.addColorStop(0.88, `rgba(${jCol}, 0.14)`);
+      bellG.addColorStop(1, `rgba(${jCol}, 0.58)`);
+      ctx.fillStyle = bellG;
+      ctx.beginPath();
+      ctx.arc(jx, jy, jr, Math.PI, 0);
+      ctx.quadraticCurveTo(jx + jr * 0.45, jy + jr * 0.14, jx, jy + jr * 0.04);
+      ctx.quadraticCurveTo(jx - jr * 0.45, jy + jr * 0.14, jx - jr, jy);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = `rgba(224, 242, 254, ${(0.52 + sp * 0.32).toFixed(3)})`;
+      ctx.lineWidth = 1.25;
+      ctx.stroke();
     }
+    ctx.restore();
 
     // Rising deep marine snow
     ctx.fillStyle = 'rgba(165, 243, 252, 0.45)';
@@ -1343,128 +1772,202 @@ export class CinematicWorldsSuite {
     ctx.fillStyle = sky;
     ctx.fillRect(0, 0, w, lakeY + 2);
 
-    // Subtle wispy backlit twilight cirrus clouds
+    // Subtle wispy backlit twilight cirrus clouds (local unit-circle transform-feathered, zero clipping!)
     ctx.save();
     for (let c = 0; c < 5; c++) {
       const cx = ((c * 0.24 + t * 0.003) % 1.3 - 0.15) * w;
       const cy = lakeY * (0.28 + (c % 3) * 0.16);
       const cw = w * (0.16 + (c % 2) * 0.07);
-      const cg = ctx.createRadialGradient(cx, cy, 4, cx, cy, cw);
-      cg.addColorStop(0, 'rgba(255, 198, 172, 0.20)');
-      cg.addColorStop(0.55, 'rgba(212, 118, 138, 0.08)');
-      cg.addColorStop(1, 'rgba(0,0,0,0)');
+      const ch = cw * 0.16;
       ctx.save();
       ctx.translate(cx, cy);
-      ctx.scale(1.0, 0.18);
+      ctx.scale(cw, ch);
+      const cg = ctx.createRadialGradient(0, 0, 0.02, 0, 0, 1);
+      cg.addColorStop(0, 'rgba(255, 206, 178, 0.22)');
+      cg.addColorStop(0.52, 'rgba(212, 118, 138, 0.08)');
+      cg.addColorStop(1, 'rgba(212, 118, 138, 0)');
       ctx.fillStyle = cg;
       ctx.beginPath();
-      ctx.arc(0, 0, cw, 0, Math.PI * 2);
+      ctx.arc(0, 0, 1, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
     ctx.restore();
 
-    // 2. Jagged vertical Dolomite limestone spire peaks (lit warm coral/rose-gold left vs cool slate right)
-    const spires = [
-      { x: 0.02, h: 0.30, w: 0.16, peak: 0.44 },
-      { x: 0.18, h: 0.44, w: 0.15, peak: 0.48 },
-      { x: 0.34, h: 0.54, w: 0.16, peak: 0.36 },
-      { x: 0.48, h: 0.62, w: 0.18, peak: 0.42 }, // iconic soaring central spire
-      { x: 0.65, h: 0.48, w: 0.16, peak: 0.55 },
-      { x: 0.80, h: 0.38, w: 0.17, peak: 0.46 },
-      { x: 0.96, h: 0.32, w: 0.16, peak: 0.52 },
+    // 2. Sculpted Multi-Ridge Dolomite Limestone Massifs (Tre Cime / Seceda craggy silhouette + Enrosadira alpenglow)
+    const massifs = [
+      {
+        // Western buttress crag
+        x: 0.08, scaleW: 0.22, scaleH: 0.56,
+        ridge: [[-1.0, 0.0], [-0.72, 0.34], [-0.52, 0.44], [-0.34, 0.72], [-0.18, 0.66], [0.0, 0.94], [0.14, 0.82], [0.28, 0.88], [0.46, 0.56], [0.68, 0.34], [1.0, 0.0]],
+        crestIdx: 5,
+      },
+      {
+        // Iconic Tre Cime / Seceda sweeping jagged central massif
+        x: 0.44, scaleW: 0.34, scaleH: 0.78,
+        ridge: [[-1.0, 0.0], [-0.82, 0.28], [-0.64, 0.52], [-0.48, 0.48], [-0.34, 0.84], [-0.22, 0.74], [-0.04, 1.00], [0.08, 0.92], [0.18, 0.96], [0.32, 0.68], [0.48, 0.75], [0.64, 0.46], [0.82, 0.26], [1.0, 0.0]],
+        crestIdx: 6,
+      },
+      {
+        // Eastern cathedral spire & shoulder ridge
+        x: 0.80, scaleW: 0.28, scaleH: 0.64,
+        ridge: [[-1.0, 0.0], [-0.76, 0.30], [-0.56, 0.56], [-0.38, 0.49], [-0.20, 0.88], [-0.06, 0.78], [0.10, 0.95], [0.24, 0.72], [0.44, 0.60], [0.66, 0.38], [0.86, 0.22], [1.0, 0.0]],
+        crestIdx: 6,
+      },
     ];
+
     const drawDolomiteRange = (scaleY, alpha) => {
       ctx.save();
       ctx.translate(panX * 0.5, lakeY + panY * 0.25);
       ctx.scale(1, scaleY);
       ctx.globalAlpha = alpha;
 
-      // Distant pale violet foothills ridge
-      ctx.fillStyle = '#28203a';
+      // Far misty violet alpine range (layered atmospheric haze)
+      const farG = ctx.createLinearGradient(0, -lakeY * 0.52, 0, 0);
+      farG.addColorStop(0, '#462c4a');
+      farG.addColorStop(0.6, '#28203c');
+      farG.addColorStop(1, '#1a182e');
+      ctx.fillStyle = farG;
       ctx.beginPath();
       ctx.moveTo(-40, 2);
-      for (let i = 0; i <= 30; i++) {
-        const u = i / 30;
-        const y = -lakeY * (0.20 + Math.abs(Math.sin(u * 9.5 + 0.4)) * 0.18);
+      for (let i = 0; i <= 48; i++) {
+        const u = i / 48;
+        const crag = Math.sin(u * 11.2 + 0.6) * 0.09 + Math.sin(u * 27.4) * 0.038 + Math.cos(u * 43.0) * 0.018;
+        const y = -lakeY * Math.max(0.14, 0.30 + crag);
         ctx.lineTo(u * (w + 80) - 40, y);
       }
       ctx.lineTo(w + 40, 2);
       ctx.closePath();
       ctx.fill();
 
-      // Main limestone spires with faceted alpenglow rock lighting
-      for (const sp of spires) {
-        const px = sp.x * w;
-        const ph = sp.h * lakeY * 1.12;
-        const hw = sp.w * w * 0.62;
-        const lx = px - hw;
-        const rx = px + hw;
-        const sh = sp.peak;
+      // Main sculpted Dolomite limestone massifs with sunlit rose-gold cliffs & cool indigo shadow faces
+      for (const m of massifs) {
+        const cxM = m.x * w;
+        const mw = m.scaleW * w;
+        const mh = m.scaleH * lakeY;
+        const pts = m.ridge.map(([rx, ry]) => [cxM + rx * mw, -ry * mh]);
 
-        // Left warm rose-gold sunlit cliff face (Enrosadira!)
-        const litG = ctx.createLinearGradient(px - hw * 0.3, -ph, px, 0);
-        litG.addColorStop(0, '#ffbd9e');
-        litG.addColorStop(0.28, '#e87e7e');
-        litG.addColorStop(0.68, '#7a455d');
-        litG.addColorStop(1, '#261e34');
-        ctx.fillStyle = litG;
-        ctx.beginPath();
-        ctx.moveTo(lx, 2);
-        ctx.lineTo(px - hw * 0.58, -ph * 0.38);
-        ctx.lineTo(px - hw * 0.26, -ph * 0.72);
-        ctx.lineTo(px - hw * 0.08, -ph * 0.90);
-        ctx.lineTo(px, -ph);
-        ctx.lineTo(px + hw * (sh - 0.45), -ph * 0.52);
-        ctx.lineTo(px + hw * 0.08, 2);
-        ctx.closePath();
-        ctx.fill();
-
-        // Right cool slate shadowed vertical rock face
-        const shdG = ctx.createLinearGradient(px, -ph, rx, 0);
-        shdG.addColorStop(0, '#3a3456');
-        shdG.addColorStop(0.55, '#1e2138');
-        shdG.addColorStop(1, '#111524');
+        // Base limestone silhouette (deep twilight shadow tone)
+        const shdG = ctx.createLinearGradient(cxM - mw * 0.2, -mh, cxM + mw * 0.6, 0);
+        shdG.addColorStop(0, '#4a3d60');
+        shdG.addColorStop(0.38, '#282542');
+        shdG.addColorStop(0.76, '#17192d');
+        shdG.addColorStop(1, '#0d101d');
         ctx.fillStyle = shdG;
         ctx.beginPath();
-        ctx.moveTo(px, -ph);
-        ctx.lineTo(px + hw * 0.16, -ph * 0.84);
-        ctx.lineTo(px + hw * 0.36, -ph * 0.60);
-        ctx.lineTo(px + hw * 0.66, -ph * 0.30);
-        ctx.lineTo(rx, 2);
-        ctx.lineTo(px + hw * 0.04, 2);
-        ctx.lineTo(px + hw * (sh - 0.45), -ph * 0.52);
+        ctx.moveTo(pts[0][0], 2);
+        for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+        ctx.lineTo(pts[pts.length - 1][0], 2);
         ctx.closePath();
         ctx.fill();
 
-        // Crisp vertical Dolomite couloir snow gullies catching rose light
-        ctx.strokeStyle = 'rgba(255, 224, 214, 0.32)';
-        ctx.lineWidth = 1.25;
+        // Sunlit west-facing alpenglow rock facets (Enrosadira: warm coral-rose gold catching setting sun from left)
+        const litG = ctx.createLinearGradient(cxM - mw * 0.55, -mh, cxM + mw * 0.12, 0);
+        litG.addColorStop(0, '#ffd0b0');
+        litG.addColorStop(0.24, '#f08c84');
+        litG.addColorStop(0.56, '#9c5268');
+        litG.addColorStop(0.84, '#3d2844');
+        litG.addColorStop(1, '#1a172a');
+        ctx.fillStyle = litG;
         ctx.beginPath();
-        ctx.moveTo(px - hw * 0.10, -ph * 0.88);
-        ctx.lineTo(px - hw * 0.26, -ph * 0.32);
-        ctx.moveTo(px + hw * 0.12, -ph * 0.78);
-        ctx.lineTo(px + hw * 0.28, -ph * 0.26);
-        ctx.stroke();
+        ctx.moveTo(pts[0][0], 2);
+        for (let i = 1; i <= m.crestIdx; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+        // Craggy spine descending from main summit into shadowed amphitheater
+        const crestPt = pts[m.crestIdx];
+        ctx.lineTo(crestPt[0] + mw * 0.04, crestPt[1] * 0.74);
+        ctx.lineTo(crestPt[0] - mw * 0.03, crestPt[1] * 0.52);
+        ctx.lineTo(crestPt[0] + mw * 0.07, crestPt[1] * 0.30);
+        ctx.lineTo(crestPt[0] + mw * 0.02, 2);
+        ctx.closePath();
+        ctx.fill();
+
+        // Secondary sunlit eastern sub-peak rib so multi-pinnacle crags have real 3D relief
+        for (let i = m.crestIdx + 1; i < pts.length - 2; i++) {
+          if (pts[i][1] < pts[i - 1][1] && pts[i][1] < pts[i + 1][1]) {
+            const pPeak = pts[i];
+            const pLeft = pts[i - 1];
+            const subG = ctx.createLinearGradient(pLeft[0], pPeak[1], pPeak[0] + mw * 0.06, 0);
+            subG.addColorStop(0, 'rgba(255, 198, 166, 0.88)');
+            subG.addColorStop(0.45, 'rgba(182, 92, 110, 0.58)');
+            subG.addColorStop(1, 'rgba(34, 28, 52, 0)');
+            ctx.fillStyle = subG;
+            ctx.beginPath();
+            ctx.moveTo(pLeft[0], pLeft[1]);
+            ctx.lineTo(pPeak[0], pPeak[1]);
+            ctx.lineTo(pPeak[0] + mw * 0.05, pPeak[1] * 0.45);
+            ctx.lineTo(pLeft[0] - mw * 0.06, pLeft[1] * 0.20);
+            ctx.closePath();
+            ctx.fill();
+          }
+        }
+
+        // Subtle horizontal dolomite sedimentary strata + diagonal snow couloirs
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(pts[0][0], 2);
+        for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+        ctx.lineTo(pts[pts.length - 1][0], 2);
+        ctx.closePath();
+        ctx.clip();
+        ctx.strokeStyle = 'rgba(255, 224, 210, 0.22)';
+        ctx.lineWidth = 1.1;
+        for (let s = 1; s <= 4; s++) {
+          const sy = -mh * (0.24 + s * 0.14);
+          ctx.beginPath();
+          ctx.moveTo(cxM - mw * 0.72, sy + 14);
+          ctx.lineTo(cxM + mw * 0.58, sy - 10);
+          ctx.stroke();
+        }
+        // Tapered snow-filled couloir gullies
+        for (let g = 0; g < 3; g++) {
+          const idx = Math.min(pts.length - 2, Math.max(2, m.crestIdx - 2 + g * 2));
+          const gp = pts[idx];
+          ctx.strokeStyle = 'rgba(255, 236, 228, 0.34)';
+          ctx.lineWidth = 1.6 - g * 0.25;
+          ctx.beginPath();
+          ctx.moveTo(gp[0], gp[1] + 6);
+          ctx.quadraticCurveTo(gp[0] - mw * 0.05, gp[1] * 0.56, gp[0] - mw * 0.11, gp[1] * 0.16);
+          ctx.stroke();
+        }
+        // Scree talus apron gently sloping into alpine valley
+        const talG = ctx.createLinearGradient(0, -mh * 0.26, 0, 2);
+        talG.addColorStop(0, 'rgba(38, 30, 52, 0)');
+        talG.addColorStop(0.55, 'rgba(20, 22, 38, 0.65)');
+        talG.addColorStop(1, '#0c101d');
+        ctx.fillStyle = talG;
+        ctx.fillRect(cxM - mw, -mh * 0.28, mw * 2, mh * 0.30);
+        ctx.restore();
       }
 
-      // Dark alpine spruce tree line hugging the glacial shoreline
-      ctx.fillStyle = '#090e18';
-      ctx.beginPath();
-      ctx.moveTo(-40, 2);
-      const trees = 72;
-      for (let k = 0; k <= trees; k++) {
-        const u = k / trees;
-        const tx = u * (w + 80) - 40;
-        const valley = 0.65 + 0.55 * Math.pow(Math.abs(u - 0.5) * 2, 1.4);
-        const th = (12 + ((k * 37) % 18)) * valley;
-        ctx.lineTo(tx - 4, -th * 0.22);
-        ctx.lineTo(tx, -th);
-        ctx.lineTo(tx + 4, -th * 0.22);
+      // Organic multi-tiered Dolomite alpine spruce & larch shoreline forest (varied branching silhouettes)
+      ctx.fillStyle = '#070c16';
+      ctx.fillRect(-40, -10, w + 80, 14);
+      const treeCount = 115;
+      for (let k = 0; k <= treeCount; k++) {
+        const u = k / treeCount;
+        const hash = Math.sin(k * 78.233) * 43758.5453;
+        const rnd = hash - Math.floor(hash);
+        const tx = u * (w + 80) - 40 + (rnd - 0.5) * 9;
+        // Denser taller groves framing left/right lakeside banks, opening slightly toward valley center
+        const valley = 0.55 + 0.72 * Math.pow(Math.abs(u - 0.5) * 2, 1.35);
+        const th = (14 + rnd * 26) * valley;
+        const tw = 3.2 + rnd * 4.4;
+        ctx.fillStyle = rnd > 0.55 ? '#060a13' : '#0b1220';
+        ctx.beginPath();
+        ctx.moveTo(tx, -th);
+        ctx.lineTo(tx + tw * 0.45, -th * 0.66);
+        ctx.lineTo(tx + tw * 0.25, -th * 0.64);
+        ctx.lineTo(tx + tw * 0.78, -th * 0.34);
+        ctx.lineTo(tx + tw * 0.52, -th * 0.32);
+        ctx.lineTo(tx + tw, 2);
+        ctx.lineTo(tx - tw, 2);
+        ctx.lineTo(tx - tw * 0.52, -th * 0.32);
+        ctx.lineTo(tx - tw * 0.78, -th * 0.34);
+        ctx.lineTo(tx - tw * 0.25, -th * 0.64);
+        ctx.lineTo(tx - tw * 0.45, -th * 0.66);
+        ctx.closePath();
+        ctx.fill();
       }
-      ctx.lineTo(w + 40, 2);
-      ctx.closePath();
-      ctx.fill();
       ctx.restore();
     };
 
@@ -1600,24 +2103,46 @@ export class CinematicWorldsSuite {
       ctx.beginPath();
       ctx.arc(cx + domeR * 0.72, -baseH * 1.15, domeR * 0.44, Math.PI, 0);
       ctx.fill();
-      // Main grand ribbed Baroque dome + lantern cupola
+      // Main grand ribbed Baroque dome + scrolled stone volute buttresses + lantern cupola
       const dG = ctx.createLinearGradient(cx - domeR, -baseH - domeR * 1.3, cx + domeR, -baseH);
-      dG.addColorStop(0, '#46536e');
-      dG.addColorStop(0.55, '#25314b');
+      dG.addColorStop(0, '#5a6882');
+      dG.addColorStop(0.45, '#2b3956');
       dG.addColorStop(1, '#12192b');
       ctx.fillStyle = dG;
       ctx.beginPath();
       ctx.arc(cx, -baseH * 1.25, domeR * 0.88, Math.PI, 0);
       ctx.fill();
+      // Baroque stone dome ribs catching twilight sheen
+      ctx.strokeStyle = 'rgba(203, 213, 225, 0.18)';
+      ctx.lineWidth = 1.1;
+      for (const ribF of [-0.55, -0.22, 0.22, 0.55]) {
+        ctx.beginPath();
+        ctx.moveTo(cx + domeR * ribF * 0.96, -baseH * 1.25);
+        ctx.quadraticCurveTo(cx + domeR * ribF * 0.82, -baseH * 1.25 - domeR * 0.65, cx, -baseH * 1.25 - domeR * 0.88);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#1b263d';
       ctx.fillRect(cx - domeR * 0.88, -baseH * 1.32, domeR * 1.76, baseH * 0.42);
+      // Iconic Santa Maria della Salute scrolled Baroque volute buttresses flanking the octagonal drum
+      ctx.fillStyle = '#25324c';
+      for (const s of [-1, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(cx + s * domeR * 0.86, -baseH * 1.18);
+        ctx.quadraticCurveTo(cx + s * domeR * 1.28, -baseH * 1.12, cx + s * domeR * 1.32, -baseH * 0.86);
+        ctx.lineTo(cx + s * domeR * 0.86, -baseH * 0.86);
+        ctx.closePath();
+        ctx.fill();
+      }
       // Dome lantern turret & spire cross
-      ctx.fillStyle = '#33415c';
+      ctx.fillStyle = '#384664';
       ctx.fillRect(cx - domeR * 0.13, -baseH * 1.25 - domeR * 1.12, domeR * 0.26, domeR * 0.28);
-      ctx.strokeStyle = 'rgba(253, 224, 150, 0.55)';
+      ctx.strokeStyle = 'rgba(253, 224, 150, 0.65)';
       ctx.lineWidth = 1.6;
       ctx.beginPath();
       ctx.moveTo(cx, -baseH * 1.25 - domeR * 1.12);
-      ctx.lineTo(cx, -baseH * 1.25 - domeR * 1.42);
+      ctx.lineTo(cx, -baseH * 1.25 - domeR * 1.44);
+      ctx.moveTo(cx - domeR * 0.08, -baseH * 1.25 - domeR * 1.33);
+      ctx.lineTo(cx + domeR * 0.08, -baseH * 1.25 - domeR * 1.33);
       ctx.stroke();
       // Warm arched basilica portal & drum clerestory windows
       ctx.fillStyle = 'rgba(253, 212, 128, 0.78)';
@@ -1702,25 +2227,51 @@ export class CinematicWorldsSuite {
       ctx.fillStyle = 'rgba(253, 224, 150, 0.40)';
       ctx.beginPath(); ctx.arc(px, py - ph, 4, 0, Math.PI * 2); ctx.fill();
     }
-    // Gently bobbing Gondola gliding near foreground canal
+    // Gently bobbing Gondola gliding near foreground canal with authentic steel Ferro prow & bow wake
     const gx = w * (0.34 + Math.sin(t * 0.08) * 0.06) + panX * 0.95;
     const gy = canalY + h * 0.22 + Math.sin(t * 1.6) * 2.5;
     ctx.save();
     ctx.translate(gx, gy);
     ctx.rotate(Math.sin(t * 1.2) * 0.015);
-    ctx.fillStyle = '#060912';
+    // Soft water wake ripple beneath hull
+    ctx.strokeStyle = 'rgba(147, 197, 253, 0.22)';
+    ctx.lineWidth = 1.1;
     ctx.beginPath();
-    ctx.moveTo(-64, -4);
+    ctx.ellipse(0, 7, 74, 5.5, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    // Lacquered black hull silhouette + central velvet canopy (felze)
+    ctx.fillStyle = '#050811';
+    ctx.beginPath();
+    ctx.moveTo(-66, -4);
     ctx.quadraticCurveTo(0, 14, 68, -6);
-    ctx.quadraticCurveTo(72, -16, 62, -18);
+    ctx.quadraticCurveTo(74, -18, 63, -22);
+    ctx.lineTo(59, -15);
     ctx.lineTo(54, -2);
     ctx.quadraticCurveTo(0, 6, -54, -2);
-    ctx.lineTo(-60, -14);
+    ctx.lineTo(-62, -16);
     ctx.closePath();
     ctx.fill();
-    // Tiny warm bow gondola lantern
-    ctx.fillStyle = '#fde68a';
-    ctx.beginPath(); ctx.arc(44, -8, 2.6, 0, Math.PI * 2); ctx.fill();
+    // Curved center felze cabin
+    ctx.beginPath();
+    ctx.moveTo(-18, -1);
+    ctx.quadraticCurveTo(0, -16, 18, -1);
+    ctx.closePath();
+    ctx.fill();
+    // Glinting silver steel Ferro prow ornament + tiny warm bow lantern bloom
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.65)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(64, -14);
+    ctx.quadraticCurveTo(72, -21, 63, -23);
+    ctx.stroke();
+    const glG = ctx.createRadialGradient(44, -8, 1, 44, -8, 14);
+    glG.addColorStop(0, 'rgba(254, 240, 138, 0.92)');
+    glG.addColorStop(0.45, 'rgba(251, 191, 36, 0.28)');
+    glG.addColorStop(1, 'rgba(251, 191, 36, 0)');
+    ctx.fillStyle = glG;
+    ctx.beginPath(); ctx.arc(44, -8, 14, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#fef3c7';
+    ctx.beginPath(); ctx.arc(44, -8, 2.2, 0, Math.PI * 2); ctx.fill();
     ctx.restore();
 
     // Live audio-reactive warm amber glow on the real waterfront gas lanterns & illuminated Salute Basilica

@@ -563,9 +563,9 @@ function _drawPioneerOEL(host, ctx, w, h, data) {
   ctx.fillStyle = 'rgba(255,255,255,0.22)';
   ctx.fillRect(rx + 410, ry + 17, rw - 630, 1);
 
-  drawHardwareEmblem(ctx, 'PIONEER', rx + 24, ry + 28, 12, { align: 'left', finish: 'obsidian' });
+  const pW = drawHardwareEmblem(ctx, 'PIONEER', rx + 24, ry + 28, 12, { align: 'left', finish: 'obsidian' }) || 76;
   ctx.font = `700 9px ${CARV_FONT_MONO}`; ctx.fillStyle = '#334155'; ctx.textAlign = 'left';
-  ctx.fillText('PREMIER  DEH-P8600MP // OEL ORGANIC EL', rx + 112, ry + 27);
+  ctx.fillText('PREMIER  DEH-P8600MP // OEL ORGANIC EL', rx + 24 + Math.ceil(pW) + 12, ry + 27);
   ctx.textAlign = 'right';
   ctx.fillText('MOSFET 50Wx4', rx + rw - 24, ry + 27);
 
@@ -830,9 +830,9 @@ function _drawKenwoodKDC(host, ctx, w, h, data) {
   ctx.fillStyle = '#e11d48';
   ctx.fillRect(rx + 18, ry + 42, 6, 164);
 
-  drawHardwareEmblem(ctx, 'KENWOOD', rx + 36, ry + 30, 14, { align: 'left', finish: 'chrome' });
+  const kW = drawHardwareEmblem(ctx, 'KENWOOD', rx + 36, ry + 30, 14, { align: 'left', finish: 'chrome' }) || 92;
   ctx.font = `700 10px ${CARV_FONT_MONO}`; ctx.fillStyle = '#fda4af'; ctx.textAlign = 'left';
-  ctx.fillText('eXcelon  KDC-X969', rx + 136, ry + 30);
+  ctx.fillText('eXcelon  KDC-X969', rx + 36 + Math.ceil(kW) + 12, ry + 30);
   ctx.textAlign = 'right'; ctx.fillStyle = '#93c5fd';
   ctx.fillText('24-BIT DAC  //  64-COLOR G-ANALYZER', rx + rw - 32, ry + 30);
 
@@ -1318,9 +1318,9 @@ function _drawJvcKameleon(host, ctx, w, h, data) {
 
   // Sleek Chrome Highlight Strip Along Upper Edge + El Kameleon Logo
   ctx.fillStyle = '#94a3b8'; ctx.fillRect(rx + 28, ry + 18, rw - 56, 2);
-  drawHardwareEmblem(ctx, 'JVC', rx + 34, ry + 40, 13, { align: 'left', finish: 'chrome' });
+  const jW = drawHardwareEmblem(ctx, 'JVC', rx + 34, ry + 40, 13, { align: 'left', finish: 'chrome' }) || 36;
   ctx.font = `700 9px ${CARV_FONT_MONO}`; ctx.fillStyle = '#93c5fd'; ctx.textAlign = 'left';
-  ctx.fillText('EL KAMELEON  KD-SHX700  //  256-COLOR PICT OLED', rx + 82, ry + 39);
+  ctx.fillText('EL KAMELEON  KD-SHX700  //  256-COLOR PICT OLED', rx + 34 + Math.ceil(jW) + 12, ry + 39);
 
   // Left Touch Keys & Right Glowing Blue Jewel Rotary Knob
   host._drawCarBtn(ctx, rx + 32, ry + 72, 92, 34, 'PICT MOVIE', { fontSize: 8.5, textCol: rimCol, litBar: rimCol, action: 'jvcMode' });
@@ -1602,9 +1602,9 @@ function _drawEclipseDSP(host, ctx, w, h, data, eqGains) {
   const eclPri = ac ? ac.hex : (host.eclIlm === 1 ? '#38bdf8' : (host.eclIlm === 2 ? '#f43f5e' : '#4ef288'));
   const eclSec = host.eclIlm === 1 ? '#93c5fd' : (host.eclIlm === 2 ? '#fda4af' : '#fbbf24');
 
-  drawHardwareEmblem(ctx, 'ECLIPSE', rx + 32, ry + 30, 14, { align: 'left', finish: 'chrome' });
+  const eW = drawHardwareEmblem(ctx, 'ECLIPSE', rx + 32, ry + 30, 14, { align: 'left', finish: 'chrome' }) || 82;
   ctx.font = `700 9.5px ${CARV_FONT_MONO}`; ctx.fillStyle = '#94a3b8'; ctx.textAlign = 'left';
-  ctx.fillText('CD8455 // 8V PREOUT STUDIO DSP & TIME ALIGNMENT', rx + 128, ry + 30);
+  ctx.fillText('CD8455 // 8V PREOUT STUDIO DSP & TIME ALIGNMENT', rx + 32 + Math.ceil(eW) + 12, ry + 30);
 
   // Symmetrical Twin Machined Rotary Encoders (Left VOLUME, Right DSP/SUB)
   host._drawCarKnob(ctx, rx + 82, ry + 150, 44, host.volume, { haloCol: eclPri, action: 'volKnob' });

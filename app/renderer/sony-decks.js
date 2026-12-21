@@ -737,24 +737,24 @@ export class SonyDeckRenderer {
     ctx.save();
 
     if (isSony) {
-      drawSonyLogo(ctx, bx, by + 13.5, 13.5, { finish: lightPlate ? 'obsidian' : 'chrome' });
-      bx += 72;
+      const sonyW = drawSonyLogo(ctx, bx, by + 13.5, 13.5, { finish: lightPlate ? 'obsidian' : 'chrome' }) || 77;
+      bx += Math.ceil(sonyW) + 10;
       if (isEs) {
-        drawSonyEsBadge(ctx, bx, by + 0.5, 15, { finish: lightPlate ? 'silver' : 'gold' });
-        bx += 39;
+        const esW = drawSonyEsBadge(ctx, bx, by + 0.5, 15, { finish: lightPlate ? 'silver' : 'gold' }) || 34;
+        bx += Math.ceil(esW) + 10;
       }
     } else if (/IV-S/i.test(modelTxt || '')) {
-      drawHardwareEmblem(ctx, 'NAGRA', bx, by + 13, 13, { finish: 'obsidian' });
-      bx += 62;
+      const embW = drawHardwareEmblem(ctx, 'NAGRA', bx, by + 13, 13, { finish: 'obsidian' }) || 58;
+      bx += Math.ceil(embW) + 12;
     } else if (/40-A/i.test(modelTxt || '')) {
-      drawHardwareEmblem(ctx, 'DORROUGH', bx, by + 13, 12.5, { finish: 'chrome' });
-      bx += 86;
+      const embW = drawHardwareEmblem(ctx, 'DORROUGH', bx, by + 13, 12.5, { finish: 'chrome' }) || 82;
+      bx += Math.ceil(embW) + 12;
     } else if (/IN-13/i.test(modelTxt || '')) {
-      drawHardwareEmblem(ctx, 'NIXIE LAB', bx, by + 13, 12.5, { finish: 'copper' });
-      bx += 78;
+      const embW = drawHardwareEmblem(ctx, 'NIXIE LAB', bx, by + 13, 12.5, { finish: 'copper' }) || 74;
+      bx += Math.ceil(embW) + 12;
     } else if (/8200/i.test(modelTxt || '')) {
-      drawHardwareEmblem(ctx, 'SONTALA 8200', bx, by + 13, 12.5, { finish: 'obsidian' });
-      bx += 104;
+      const embW = drawHardwareEmblem(ctx, 'SONTALA 8200', bx, by + 13, 12.5, { finish: 'obsidian' }) || 100;
+      bx += Math.ceil(embW) + 12;
     }
 
     // Engraved anodized series badge
@@ -771,18 +771,31 @@ export class SonyDeckRenderer {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(badgeTxt, bx + bw * 0.5, by + 9);
+    const leftEdgeRight = bx + bw + 14;
 
-    // Silk-screened instrument description + model number
+    // Silk-screened model number (measured with its own 11.5px bold MONO font first!)
     ctx.textBaseline = 'alphabetic';
-    ctx.font = `600 9.5px ${FONT_UI}`;
-    ctx.fillStyle = silver ? '#333b48' : gold ? '#4a3d28' : '#949eae';
     ctx.textAlign = 'right';
-    const modelW = ctx.measureText(modelTxt).width + 18;
-    ctx.fillText(descTxt, rx + rw - 26 - modelW, ry + 28);
-
     ctx.font = `700 11.5px ${FONT_MONO}`;
     ctx.fillStyle = lightPlate ? '#11161f' : '#e6ebf5';
+    const modelW = ctx.measureText(modelTxt).width;
     ctx.fillText(modelTxt, rx + rw - 26, ry + 28.5);
+
+    // Instrument description placed strictly left of model number with collision guard against left badge
+    ctx.font = `600 9.5px ${FONT_UI}`;
+    ctx.fillStyle = silver ? '#333b48' : gold ? '#4a3d28' : '#949eae';
+    const descRight = rx + rw - 26 - modelW - 16;
+    const availDescW = descRight - leftEdgeRight;
+    if (availDescW > 48) {
+      let dStr = descTxt;
+      if (ctx.measureText(dStr).width > availDescW) {
+        while (dStr.length > 4 && ctx.measureText(dStr + '…').width > availDescW) {
+          dStr = dStr.slice(0, -1);
+        }
+        dStr += '…';
+      }
+      ctx.fillText(dStr, descRight, ry + 28);
+    }
 
     // Precision laser-etched hairline divider
     ctx.fillStyle = accentLine;

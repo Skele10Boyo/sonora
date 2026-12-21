@@ -636,14 +636,16 @@ export class RetroComputingSuiteEngine {
     ctx.fillRect(rx + 18, ry + 42, rw - 36, 2.5);
 
     // Header badge: SONY serif + MSX2 HitBit HB-F1XD
-    drawSonyLogo(ctx, rx + 24, ry + 27, 14.5, { finish: 'white', align: 'left' });
+    const sW = drawSonyLogo(ctx, rx + 24, ry + 27, 14.5, { finish: 'white', align: 'left' }) || 83;
+    const msxX = rx + 24 + Math.ceil(sW) + 12;
     ctx.font = `800 13px ${RETRO_FONT_UI}`;
     ctx.fillStyle = '#e2e8f0';
     ctx.textAlign = 'left';
-    ctx.fillText('MSX2', rx + 114, ry + 28);
+    ctx.fillText('MSX2', msxX, ry + 28);
+    const msxW = ctx.measureText('MSX2').width;
     ctx.font = `700 10px ${RETRO_FONT_MONO}`;
     ctx.fillStyle = pal.red;
-    ctx.fillText('HitBit HB-F1XD', rx + 164, ry + 28);
+    ctx.fillText('HitBit HB-F1XD', msxX + Math.ceil(msxW) + 10, ry + 28);
     ctx.textAlign = 'right';
     ctx.fillStyle = '#94a3b8';
     ctx.fillText('V9938 VDP · YM2413 FM + AY-3-8910 PSG', rx + rw - 24, ry + 28);
@@ -800,11 +802,11 @@ export class RetroComputingSuiteEngine {
     drawMachinedChassis(ctx, rx, ry, rw, rh, { finish: 'pvm', screws: true, radius: 8 });
 
     // Top bezel header: SONY serif + TRINITRON + Tally lamp + 800 TVL badge
-    drawSonyLogo(ctx, rx + 26, ry + 24, 13.5, { finish: 'white', align: 'left' });
+    const sW = drawSonyLogo(ctx, rx + 26, ry + 24, 13.5, { finish: 'white', align: 'left' }) || 77;
     ctx.font = `italic 700 12px ${RETRO_FONT_UI}`;
     ctx.fillStyle = '#cbd5e1';
     ctx.textAlign = 'left';
-    ctx.fillText('TRINITRON', rx + 114, ry + 24);
+    ctx.fillText('TRINITRON', rx + 26 + Math.ceil(sW) + 12, ry + 24);
     ctx.font = `700 9px ${RETRO_FONT_MONO}`;
     ctx.fillStyle = '#94a3b8';
     ctx.textAlign = 'right';
@@ -1602,11 +1604,11 @@ export class RetroComputingSuiteEngine {
     drawMachinedChassis(ctx, rx, ry, rw, rh, { finish, screws: true, radius: 10 });
 
     // Top engraving: SONY serif + QUALIA / HI-MD MZ-RH1
-    drawSonyLogo(ctx, rx + 28, ry + 30, 14.5, { finish: isLight ? 'obsidian' : 'white', align: 'left' });
+    const sW = drawSonyLogo(ctx, rx + 28, ry + 30, 14.5, { finish: isLight ? 'obsidian' : 'white', align: 'left' }) || 83;
     ctx.font = `700 10px ${RETRO_FONT_MONO}`;
     ctx.fillStyle = pal.gold;
     ctx.textAlign = 'left';
-    ctx.fillText('QUALIA · HI-MD MZ-RH1 MASTERING DECK', rx + 118, ry + 30);
+    ctx.fillText('QUALIA · HI-MD MZ-RH1 MASTERING DECK', rx + 28 + Math.ceil(sW) + 12, ry + 30);
     ctx.textAlign = 'right';
     ctx.fillStyle = isLight ? '#334155' : '#94a3b8';
     ctx.fillText('LINEAR PCM 16-BIT · ATRAC3plus · HD DIGITAL AMP', rx + rw - 28, ry + 30);

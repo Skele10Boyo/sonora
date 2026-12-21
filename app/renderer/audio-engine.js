@@ -608,9 +608,10 @@ export class SonoraAudioEngine {
     this.loopMode = 'all';
     this.playbackRate = 1.0;
 
-    // Studio Synth state
+    // Studio Synth & Live Stream Pause state
     this.synthMode = 'nocturne';
     this.synthPlaying = false;
+    this.streamPaused = false;
     this.synthTimers = [];
     this.synthNodes = [];
 
@@ -1374,6 +1375,8 @@ export class SonoraAudioEngine {
     this._tabSuppressed = vSettings.displaySurface === 'browser' && aSettings.suppressLocalAudioPlayback === true;
 
     this.activeStream = stream;
+    this.streamPaused = false;
+    if (this.inputGain) this._setParam(this.inputGain.gain, 1.0, 0.01);
     const src = this.ctx.createMediaStreamSource(audioOnlyStream);
     src.connect(this.inputGain);
     this.activeNode = src;
@@ -1403,6 +1406,8 @@ export class SonoraAudioEngine {
     if (this.audioEl) {
       this.audioEl.pause();
     }
+    this.streamPaused = false;
+    if (this.inputGain) this._setParam(this.inputGain.gain, 1.0, 0.01);
     this._setSpeakerOutput(false);
     this.resetLoudness();
     this.kind = null;
@@ -1775,17 +1780,38 @@ export class SonoraAudioEngine {
 
   togglePlayPause() {
     if (this.kind === 'file' && this.audioEl) {
-      if (this.audioEl.paused) {
-        this.ensureContext().then(() => this.audioEl.play().catch(() => {}));
+      if (this.audioEl.paused || this.audioEl.ended) {
+        if (this.audioEl.ended) this.audioEl.currentTime = 0;
+        this.ensureContext()
+          .then(() => this.audioEl.play())
+          .then(() => this.onChange())
+          .catch(() => this.onChange());
       } else {
         this.audioEl.pause();
+        this.onChange();
       }
-      this.onChange();
       return true;
     }
     if (this.kind === 'synth') {
-      if (this.synthPlaying) this._stopSynth();
-      else this.startSynth(this.synthMode);
+      if (this.synthPlaying) {
+        this._stopSynth();
+        this.onChange();
+        this.onToast('Test signal paused');
+      } else {
+        this.startSynth(this.synthMode).catch(() => this.onChange());
+      }
+      return true;
+    }
+    if (this.kind === 'system' || this.kind === 'mic') {
+      this.streamPaused = !this.streamPaused;
+      if (this.streamPaused) {
+        if (this.inputGain) this._setParam(this.inputGain.gain, 0.0, 0.015);
+        this.onToast('Live capture paused');
+      } else {
+        this.ensureContext().catch(() => {});
+        if (this.inputGain) this._setParam(this.inputGain.gain, 1.0, 0.015);
+        this.onToast('Live capture resumed');
+      }
       this.onChange();
       return true;
     }
@@ -1793,9 +1819,10 @@ export class SonoraAudioEngine {
   }
 
   isPlaying() {
-    if (this.kind === 'file' && this.audioEl) return !this.audioEl.paused;
+    if (this.kind === 'file' && this.audioEl) return !this.audioEl.paused && !this.audioEl.ended;
     if (this.kind === 'synth') return this.synthPlaying;
-    return this.kind === 'system' || this.kind === 'mic';
+    if (this.kind === 'system' || this.kind === 'mic') return !this.streamPaused;
+    return false;
   }
 
   /* ---------------- Built-in Studio Soundscape & Reference Generator ---------------- */

@@ -59,8 +59,13 @@ test('all static background photo plates and scene-plates loader have been remov
   }
 });
 
-test('all 483 presets have valid metadata, valid engines, and complete WebGL shader registrations', () => {
-  assert.equal(ALL_PRESETS.length, 483, `Expected 483 total presets, got ${ALL_PRESETS.length}`);
+test('all 505 presets have valid metadata, valid engines, and complete WebGL shader registrations', () => {
+  assert.equal(ALL_PRESETS.length, 505, `Expected 505 total presets, got ${ALL_PRESETS.length}`);
+  const benchCount = ALL_PRESETS.filter((p) => p.category === 'Studio Benchmark Suite').length;
+  assert.equal(benchCount, 18, `Expected 18 Studio Benchmark Suite presets, got ${benchCount}`);
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'bench-neon-highway'), 'Missing Neon Horizon Highway preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === '3d-orbital-earth'), 'Missing Orbital Earth preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'meq-midside'), 'Missing Sonora Dynamic M/S preset');
 
   const webglSrc = fs.readFileSync(path.join(rendererDir, 'webgl-engine.js'), 'utf8');
   const topoShaders = buildTopoShaders('');
@@ -111,3 +116,87 @@ test('server.mjs guards decodeURIComponent against malformed percent-encoding', 
   const srvSrc = fs.readFileSync(path.join(rootDir, 'server.mjs'), 'utf8');
   assert.ok(/try\s*\{[\s\S]*decodeURIComponent/.test(srvSrc), 'server.mjs must wrap decodeURIComponent in try/catch');
 });
+
+test('all WebGL shaders stay strictly WebGL 1 compatible (no fwidth) and Neon Horizon Highway binds neonHighway', () => {
+  const neon = ALL_PRESETS.find((p) => p.id === 'bench-neon-highway');
+  assert.ok(neon, 'Missing bench-neon-highway');
+  assert.equal(neon.engine, 'webgl');
+  assert.equal(neon.shaderMode, 'neonHighway');
+
+  const webglSrc = fs.readFileSync(path.join(rendererDir, 'webgl-engine.js'), 'utf8');
+  assert.equal(/\bfwidth\s*\(/.test(webglSrc), false, 'WebGL 1 shaders must not call fwidth()');
+});
+
+test('SonoraAudioEngine togglePlayPause and isPlaying work reliably across idle, synth, file, system, and mic states', async () => {
+  const { SonoraAudioEngine } = await import('../app/renderer/audio-engine.js');
+  const eng = Object.create(SonoraAudioEngine.prototype);
+  eng.kind = null;
+  eng.streamPaused = false;
+  eng.audioEl = null;
+  eng.synthPlaying = false;
+  eng.synthMode = 'nocturne';
+  eng.onStatus = () => {};
+  eng.onToast = () => {};
+  eng.onChange = () => {};
+  eng.ensureContext = () => Promise.resolve();
+
+  // Idle state
+  assert.equal(eng.isPlaying(), false);
+  assert.equal(eng.togglePlayPause(), false);
+
+  // Live system/mic stream pause/resume via gain gating
+  let gainVal = 1;
+  eng.ctx = {
+    state: 'running',
+    currentTime: 0,
+    resume: () => Promise.resolve(),
+  };
+  eng.inputGain = {
+    gain: {
+      cancelScheduledValues: () => {},
+      setTargetAtTime: (v) => { gainVal = v; },
+    },
+  };
+  eng.kind = 'system';
+  eng.streamPaused = false;
+  assert.equal(eng.isPlaying(), true);
+  assert.equal(eng.togglePlayPause(), true);
+  assert.equal(eng.isPlaying(), false);
+  assert.equal(gainVal, 0);
+  assert.equal(eng.togglePlayPause(), true);
+  assert.equal(eng.isPlaying(), true);
+  assert.equal(gainVal, 1);
+
+  // Synth pause/resume
+  eng.kind = 'synth';
+  eng.synthPlaying = true;
+  eng._stopSynth = () => { eng.synthPlaying = false; };
+  eng.startSynth = async () => { eng.synthPlaying = true; };
+  assert.equal(eng.isPlaying(), true);
+  assert.equal(eng.togglePlayPause(), true);
+  assert.equal(eng.isPlaying(), false);
+  assert.equal(eng.togglePlayPause(), true);
+  await Promise.resolve();
+  assert.equal(eng.isPlaying(), true);
+
+  // File pause/resume including ended rewind
+  let filePaused = false;
+  let fileTime = 42;
+  eng.kind = 'file';
+  eng.audioEl = {
+    get paused() { return filePaused; },
+    ended: true,
+    get currentTime() { return fileTime; },
+    set currentTime(v) { fileTime = v; },
+    pause: () => { filePaused = true; },
+    play: () => { filePaused = false; eng.audioEl.ended = false; return Promise.resolve(); },
+  };
+  assert.equal(eng.isPlaying(), false);
+  assert.equal(eng.togglePlayPause(), true);
+  assert.equal(fileTime, 0);
+  await Promise.resolve();
+  assert.equal(eng.isPlaying(), true);
+  assert.equal(eng.togglePlayPause(), true);
+  assert.equal(eng.isPlaying(), false);
+});
+

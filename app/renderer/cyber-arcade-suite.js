@@ -77,11 +77,11 @@ export class CyberArcadeSuite {
         ctx.textAlign = 'center';
         ctx.fillText('HOT LINE', rx + rw - 69, ry + 31);
 
-        drawSonyLogo(ctx, rx + 28, ry + 34, 15, { finish: 'chrome' });
+        const sonyW = drawSonyLogo(ctx, rx + 28, ry + 34, 15, { finish: 'chrome' }) || 85;
         ctx.font = `700 10px ${MONO_FONT}`;
         ctx.fillStyle = '#dbeafe';
         ctx.textAlign = 'left';
-        ctx.fillText('WALKMAN TPS-L2 · STEREO CASSETTE', rx + 116, ry + 32);
+        ctx.fillText('WALKMAN TPS-L2 · STEREO CASSETTE', rx + 28 + Math.ceil(sonyW) + 12, ry + 32);
 
         const sx = rx + 28, sy = ry + 54, sw = rw - 56, sh = rh - 80;
         ctx.fillStyle = '#070a10';
@@ -503,178 +503,236 @@ export class CyberArcadeSuite {
   }
 
   _drawCoastalPalmSprite(ctx, _palmUnused, baseX, baseY, treeH, u, idx, sunDir) {
-    // Procedural botanical California fan/queen palm with ringed curved trunk, swaying pinnate fronds & sunset rim light
-    const distFade = Math.min(1, Math.max(0, (u - 0.06) * 2.6));
+    // High-craft botanical California Queen/Washingtonia palm: multi-depth arched pinnate fronds,
+    // fibrous ringed trunk with shaggy petticoat crown collar, grounded embankment shadow & sunset rim light
+    const distFade = Math.min(1, Math.max(0, (u - 0.06) * 2.5));
     if (distFade <= 0.01) return;
 
-    const sway = Math.sin(this.time * 1.15 + idx * 1.9) * (0.022 + u * 0.018);
-    const heightVar = 0.88 + ((idx * 37) % 10) * 0.032;
+    const sway = Math.sin(this.time * 1.1 + idx * 1.85) * (0.020 + u * 0.016);
+    const heightVar = 0.86 + ((idx * 37) % 10) * 0.034;
     const hDraw = treeH * heightVar;
-    const leanDir = idx % 2 === 0 ? -1 : 0.45;
-    const topX = baseX + hDraw * (0.09 * leanDir + sway * 1.1);
+    const leanDir = idx % 2 === 0 ? -1.05 : 0.42;
+    const topX = baseX + hDraw * (0.105 * leanDir + sway * 1.15);
     const topY = baseY - hDraw * 0.86;
-    const cpX = baseX + hDraw * (0.02 * leanDir + sway * 0.45);
-    const cpY = baseY - hDraw * 0.48;
+    const cpX = baseX + hDraw * (0.025 * leanDir + sway * 0.45);
+    const cpY = baseY - hDraw * 0.46;
+
+    const trunkPt = (tt) => {
+      const it = 1 - tt;
+      return [
+        it * it * baseX + 2 * it * tt * cpX + tt * tt * topX,
+        it * it * baseY + 2 * it * tt * cpY + tt * tt * topY,
+      ];
+    };
 
     ctx.save();
-    ctx.globalAlpha = Math.min(0.98, 0.36 + distFade * 0.64);
+    ctx.globalAlpha = Math.min(0.99, 0.38 + distFade * 0.62);
 
-    // Grounded embankment shadow tuft
-    ctx.fillStyle = `rgba(6, 5, 12, ${(0.52 * distFade).toFixed(3)})`;
+    // Soft transform-feathered embankment shadow beneath palm base
+    ctx.save();
+    ctx.translate(baseX - sunDir * hDraw * 0.04, baseY + 2);
+    ctx.scale(Math.max(10, hDraw * 0.17), Math.max(3, hDraw * 0.038));
+    const bShG = ctx.createRadialGradient(0, 0, 0.05, 0, 0, 1);
+    bShG.addColorStop(0, `rgba(4, 3, 10, ${(0.72 * distFade).toFixed(3)})`);
+    bShG.addColorStop(1, 'rgba(4, 3, 10, 0)');
+    ctx.fillStyle = bShG;
+    ctx.beginPath(); ctx.arc(0, 0, 1, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+
+    // Organic continuous tapered palm trunk silhouette with flared root collar
+    const segs = 16;
+    const leftPts = [], rightPts = [];
+    for (let i = 0; i <= segs; i++) {
+      const t = i / segs;
+      const [px, py] = trunkPt(t);
+      const flare = Math.pow(Math.max(0, 1 - t * 4.5), 2) * 0.022;
+      const halfW = Math.max(1.0, hDraw * (0.025 - t * 0.0115 + flare));
+      leftPts.push([px - halfW, py]);
+      rightPts.push([px + halfW, py]);
+    }
+    ctx.save();
     ctx.beginPath();
-    ctx.ellipse(baseX, baseY + 2, Math.max(8, hDraw * 0.14), Math.max(3, hDraw * 0.035), 0, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.moveTo(leftPts[0][0], leftPts[0][1]);
+    for (let i = 1; i <= segs; i++) ctx.lineTo(leftPts[i][0], leftPts[i][1]);
+    for (let i = segs; i >= 0; i--) ctx.lineTo(rightPts[i][0], rightPts[i][1]);
+    ctx.closePath();
 
-    // Segmented curved palm trunk tapering cleanly toward crown with diamond bark chevrons
-    const segs = 12;
-    for (let i = 0; i < segs; i++) {
-      const t0 = i / segs;
-      const t1 = (i + 1) / segs;
-      const q = (tt) => {
-        const it = 1 - tt;
-        return [
-          it * it * baseX + 2 * it * tt * cpX + tt * tt * topX,
-          it * it * baseY + 2 * it * tt * cpY + tt * tt * topY,
-        ];
-      };
-      const [x0, y0] = q(t0);
-      const [x1, y1] = q(t1);
-      const lw = Math.max(1.8, hDraw * (0.046 - t0 * 0.022));
-      ctx.strokeStyle = i % 2 === 0 ? '#181020' : '#26182c';
-      ctx.lineWidth = lw;
-      ctx.lineCap = 'butt';
+    const trkG = ctx.createLinearGradient(baseX - hDraw * 0.04, baseY, baseX + hDraw * 0.04, baseY);
+    trkG.addColorStop(0.00, '#0d0916');
+    trkG.addColorStop(0.45, '#1d1428');
+    trkG.addColorStop(0.82, '#3a2234');
+    trkG.addColorStop(1.00, '#6e3b42');
+    ctx.fillStyle = trkG;
+    ctx.fill();
+    ctx.clip();
+
+    // Fibrous annular leaf-scar rings & diamond bark texture along trunk
+    const rings = Math.max(8, Math.round(12 + u * 18));
+    for (let r = 1; r < rings; r++) {
+      const t = r / rings;
+      const [rx, ry] = trunkPt(t);
+      const hw = Math.max(1.2, hDraw * (0.026 - t * 0.011));
+      ctx.strokeStyle = 'rgba(7, 5, 13, 0.62)';
+      ctx.lineWidth = Math.max(0.7, hDraw * 0.0048);
       ctx.beginPath();
-      ctx.moveTo(x0, y0);
-      ctx.lineTo(x1, y1);
+      ctx.moveTo(rx - hw, ry - hw * 0.14);
+      ctx.quadraticCurveTo(rx, ry + hw * 0.28, rx + hw, ry - hw * 0.10);
       ctx.stroke();
 
-      // Diamond leaf-base bark chevrons for botanical trunk texture on nearer palms
       if (u > 0.18) {
-        const xMid = (x0 + x1) * 0.5;
-        const yMid = (y0 + y1) * 0.5;
-        ctx.strokeStyle = `rgba(10, 6, 15, ${(0.55 * distFade).toFixed(3)})`;
-        ctx.lineWidth = Math.max(0.8, lw * 0.16);
+        ctx.strokeStyle = `rgba(251, 146, 108, ${(0.18 * distFade).toFixed(3)})`;
+        ctx.lineWidth = Math.max(0.5, hDraw * 0.0028);
         ctx.beginPath();
-        ctx.moveTo(x0 - lw * 0.42, y0);
-        ctx.lineTo(xMid, yMid + lw * 0.28);
-        ctx.lineTo(x0 + lw * 0.42, y0);
+        ctx.moveTo(rx + sunDir * hw * 0.05, ry - hw * 0.12);
+        ctx.lineTo(rx + sunDir * hw * 0.92, ry - hw * 0.24);
         ctx.stroke();
+      }
+    }
+    ctx.restore();
 
-        ctx.strokeStyle = `rgba(251, 146, 108, ${(0.14 * distFade).toFixed(3)})`;
-        ctx.lineWidth = Math.max(0.6, lw * 0.10);
+    // Warm sunset specular rim edge grazing the sun-facing trunk side
+    ctx.strokeStyle = `rgba(253, 186, 116, ${(0.34 * distFade).toFixed(3)})`;
+    ctx.lineWidth = Math.max(0.7, hDraw * 0.0045);
+    ctx.beginPath();
+    const rimPts = sunDir > 0 ? rightPts : leftPts;
+    for (let i = 0; i <= segs; i++) {
+      if (i === 0) ctx.moveTo(rimPts[i][0], rimPts[i][1]);
+      else ctx.lineTo(rimPts[i][0], rimPts[i][1]);
+    }
+    ctx.stroke();
+
+    // Dried golden-brown petticoat frond collar tucked cleanly beneath live crown
+    const petH = hDraw * 0.068;
+    const petW = hDraw * 0.042;
+    ctx.fillStyle = '#1b111e';
+    ctx.beginPath();
+    ctx.moveTo(topX - petW * 0.55, topY + hDraw * 0.01);
+    ctx.lineTo(topX + petW * 0.55, topY + hDraw * 0.01);
+    ctx.lineTo(topX + petW * 0.95, topY + petH);
+    ctx.lineTo(topX + petW * 0.25, topY + petH * 0.84);
+    ctx.lineTo(topX, topY + petH * 1.08);
+    ctx.lineTo(topX - petW * 0.30, topY + petH * 0.86);
+    ctx.lineTo(topX - petW * 0.92, topY + petH);
+    ctx.closePath();
+    ctx.fill();
+
+    // Helper: realistic arched pinnate palm frond with individual drooping blade leaflets
+    const drawFrond = (ang, lenFrac, archFrac, droopFrac, layer) => {
+      const fl = hDraw * lenFrac;
+      const a = ang + sway * (0.8 + layer * 0.25);
+      const cosA = Math.cos(a), sinA = Math.sin(a);
+      const mx = topX + cosA * fl * 0.52;
+      const my = topY + sinA * fl * 0.52 - hDraw * archFrac;
+      const ex = topX + cosA * fl;
+      const ey = topY + sinA * fl + hDraw * droopFrac;
+
+      const isFront = layer === 2;
+      const isMid = layer === 1;
+      const stemCol = isFront ? '#1d162a' : isMid ? '#130e1f' : '#0b0814';
+      const bladeCol = isFront ? '#181226' : isMid ? '#100c1b' : '#090712';
+
+      // Main curving rachis spine
+      ctx.strokeStyle = stemCol;
+      ctx.lineWidth = Math.max(0.9, hDraw * (isFront ? 0.011 : 0.0085));
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(topX, topY);
+      ctx.quadraticCurveTo(mx, my, ex, ey);
+      ctx.stroke();
+
+      // Sunset rim grazing upper rachis ridge
+      if (layer >= 1) {
+        ctx.strokeStyle = `rgba(253, 186, 116, ${((isFront ? 0.42 : 0.22) * distFade).toFixed(3)})`;
+        ctx.lineWidth = Math.max(0.55, hDraw * 0.004);
         ctx.beginPath();
-        ctx.moveTo(x0 + sunDir * lw * 0.06, y0 - lw * 0.12);
-        ctx.lineTo(xMid + sunDir * lw * 0.36, yMid + lw * 0.16);
+        ctx.moveTo(topX, topY - 0.8);
+        ctx.quadraticCurveTo(mx, my - 1.1, ex, ey - 0.5);
         ctx.stroke();
       }
 
-      // Warm sunset rim highlight on ocean-facing trunk edge
-      ctx.strokeStyle = `rgba(251, 146, 108, ${(0.20 * distFade).toFixed(3)})`;
-      ctx.lineWidth = Math.max(0.7, lw * 0.22);
-      ctx.beginPath();
-      ctx.moveTo(x0 + sunDir * lw * 0.34, y0);
-      ctx.lineTo(x1 + sunDir * lw * 0.34, y1);
-      ctx.stroke();
-    }
+      // Individual tapering gravity-draped pinnate leaflets along the frond spine
+      const blades = u > 0.30 ? 15 : u > 0.16 ? 11 : 7;
+      for (let b = 1; b < blades; b++) {
+        const bt = b / blades;
+        const it = 1 - bt;
+        const bx = it * it * topX + 2 * it * bt * mx + bt * bt * ex;
+        const by = it * it * topY + 2 * it * bt * my + bt * bt * ey;
+        // Tangent direction along rachis
+        const tx = 2 * it * (mx - topX) + 2 * bt * (ex - mx);
+        const ty = 2 * it * (my - topY) + 2 * bt * (ey - my);
+        const tLen = Math.hypot(tx, ty) || 1;
+        const nX = -ty / tLen;
+        const nY = tx / tLen;
 
-    // Lush drooping pinnate palm crown fronds (8 radial layered arcs)
-    const fronds = [
-      { a: -2.85, len: 0.42, droop: 0.26, w: 0.068 },
-      { a: -2.35, len: 0.48, droop: 0.20, w: 0.075 },
-      { a: -1.85, len: 0.45, droop: 0.14, w: 0.070 },
-      { a: -1.25, len: 0.43, droop: 0.14, w: 0.068 },
-      { a: -0.75, len: 0.49, droop: 0.21, w: 0.076 },
-      { a: -0.25, len: 0.42, droop: 0.27, w: 0.068 },
-      { a:  0.22, len: 0.36, droop: 0.31, w: 0.062 },
-      { a: -3.28, len: 0.36, droop: 0.31, w: 0.062 },
-    ];
-    for (let f = 0; f < fronds.length; f++) {
-      const fr = fronds[f];
-      const ang = fr.a + sway * (0.9 + (f % 3) * 0.25);
-      const fl = hDraw * fr.len;
-      const ex = topX + Math.cos(ang) * fl;
-      const ey = topY + Math.sin(ang) * fl + hDraw * fr.droop;
-      const mx = topX + Math.cos(ang) * fl * 0.52;
-      const my = topY + Math.sin(ang) * fl * 0.52 - hDraw * 0.04;
+        // Envelope peaks around mid-frond, tapers cleanly to needle tips
+        const env = Math.sin(Math.pow(bt, 0.82) * Math.PI);
+        const bLen = fl * (0.16 + env * 0.25);
+        const bWidth = Math.max(0.9, hDraw * (0.006 + env * 0.010));
+        const sweepDir = cosA >= 0 ? 1 : -1;
 
-      // Swept silhouette leaf cluster polygon
-      ctx.fillStyle = f % 2 === 0 ? '#110d1b' : '#181426';
-      ctx.beginPath();
-      ctx.moveTo(topX, topY);
-      ctx.quadraticCurveTo(mx, my - hDraw * fr.w * 0.45, ex, ey);
-      ctx.quadraticCurveTo(mx, my + hDraw * fr.w * 1.15, topX, topY + hDraw * 0.015);
-      ctx.closePath();
-      ctx.fill();
+        // Lower gravity-draping leaflet blade (tapered ribbon polygon!)
+        const tipX = bx + sweepDir * bLen * 0.42 + (tx / tLen) * bLen * 0.28;
+        const tipY = by + bLen * (0.86 + bt * 0.24);
+        const midX = (bx + tipX) * 0.5 + sweepDir * bLen * 0.12;
+        const midY = (by + tipY) * 0.5 - bLen * 0.10;
+        ctx.fillStyle = bladeCol;
+        ctx.beginPath();
+        ctx.moveTo(bx - (tx / tLen) * bWidth, by - (ty / tLen) * bWidth);
+        ctx.quadraticCurveTo(midX, midY, tipX, tipY);
+        ctx.quadraticCurveTo(midX - sweepDir * bWidth * 0.7, midY + bWidth * 0.9, bx + (tx / tLen) * bWidth * 0.7, by + (ty / tLen) * bWidth * 0.7);
+        ctx.closePath();
+        ctx.fill();
 
-      // Sunset coral-amber backlight rim along upper rachis edge
-      ctx.strokeStyle = `rgba(253, 186, 116, ${(0.26 + (u < 0.45 ? 0.14 : 0)).toFixed(3)})`;
-      ctx.lineWidth = Math.max(0.8, hDraw * 0.009);
-      ctx.beginPath();
-      ctx.moveTo(topX, topY);
-      ctx.quadraticCurveTo(mx, my - hDraw * fr.w * 0.38, ex, ey);
-      ctx.stroke();
-
-      // Dual-sided feather pinnae leaflets (shadowed lower + sunset-rimmed upper/outer)
-      if (u > 0.18) {
-        const blades = 11;
-        for (let b = 2; b < blades; b++) {
-          const bt = b / blades;
-          const it = 1 - bt;
-          const taper = Math.max(0.28, 1 - Math.abs(bt - 0.45) * 1.35);
-          const bx = it * it * topX + 2 * it * bt * mx + bt * bt * ex;
-          const by = it * it * topY + 2 * it * bt * my + bt * bt * ey;
-          const drop = hDraw * (0.042 + taper * 0.068);
-          const rise = hDraw * (0.018 + taper * 0.032);
-          const dirX = Math.cos(ang);
-          // Lower shadowed leaflet
-          ctx.strokeStyle = '#0e0b16';
-          ctx.lineWidth = Math.max(0.85, u * (1.8 * taper + 0.55));
+        // Subtle warm sunset translucency rim on outer/upper leaflets catching golden-pink sky
+        if (layer >= 1 && b % 2 === 0) {
+          const uTipX = bx + (tx / tLen) * bLen * 0.48 + nX * (nY < 0 ? 1 : -1) * bLen * 0.34;
+          const uTipY = by + (ty / tLen) * bLen * 0.22 - bLen * 0.24;
+          ctx.strokeStyle = `rgba(251, 146, 108, ${((isFront ? 0.34 : 0.18) * env * distFade).toFixed(3)})`;
+          ctx.lineWidth = Math.max(0.55, bWidth * 0.42);
           ctx.beginPath();
           ctx.moveTo(bx, by);
-          ctx.quadraticCurveTo(bx + dirX * drop * 0.18, by + drop * 0.55, bx + dirX * drop * 0.42, by + drop);
-          ctx.stroke();
-          // Upper/outer sunset-rimmed leaflet
-          ctx.strokeStyle = `rgba(251, 146, 108, ${(0.24 * distFade * taper + 0.08).toFixed(3)})`;
-          ctx.lineWidth = Math.max(0.65, u * (1.15 * taper + 0.35));
-          ctx.beginPath();
-          ctx.moveTo(bx, by);
-          ctx.quadraticCurveTo(bx + dirX * rise * 0.35, by - rise * 0.72, bx + dirX * rise * 0.92, by - rise * 0.25);
+          ctx.quadraticCurveTo((bx + uTipX) * 0.5, Math.min(by, uTipY) - bLen * 0.12, uTipX, uTipY);
           ctx.stroke();
         }
       }
-    }
+    };
 
-    // Small dark crownshaft heart beneath fronds
-    ctx.fillStyle = '#140e1d';
+    // 13 Multi-depth layered fronds (back -> mid -> foreground rim-lit crown)
+    const backFronds = [
+      [-2.95, 0.42, 0.05, 0.22], [-2.20, 0.44, 0.08, 0.14],
+      [-1.05, 0.44, 0.08, 0.14], [-0.28, 0.42, 0.05, 0.22],
+    ];
+    const midFronds = [
+      [-3.32, 0.36, 0.02, 0.29], [-2.58, 0.49, 0.09, 0.19],
+      [-1.68, 0.44, 0.11, 0.08], [-0.70, 0.49, 0.09, 0.19],
+      [ 0.18, 0.36, 0.02, 0.29],
+    ];
+    const frontFronds = [
+      [-2.82, 0.45, 0.06, 0.24], [-1.96, 0.41, 0.10, 0.12],
+      [-1.24, 0.41, 0.10, 0.12], [-0.42, 0.45, 0.06, 0.24],
+    ];
+    for (const [a, l, ar, d] of backFronds) drawFrond(a, l, ar, d, 0);
+    for (const [a, l, ar, d] of midFronds) drawFrond(a, l, ar, d, 1);
+    for (const [a, l, ar, d] of frontFronds) drawFrond(a, l, ar, d, 2);
+
+    // Crown heart + subtle coconut cluster tucked inside crownshaft shadow
+    ctx.fillStyle = '#120c1a';
     ctx.beginPath();
-    ctx.ellipse(topX, topY + hDraw * 0.025, Math.max(2, hDraw * 0.032), Math.max(3, hDraw * 0.045), sway, 0, Math.PI * 2);
+    ctx.ellipse(topX, topY + hDraw * 0.015, Math.max(2.2, hDraw * 0.028), Math.max(3, hDraw * 0.036), sway, 0, Math.PI * 2);
     ctx.fill();
-
-    // Cluster of 3-4 shaded coconuts tucked beneath crownshaft
-    if (u > 0.16) {
-      const nutR = Math.max(1.8, hDraw * 0.020);
-      const nuts = [
-        [-0.024, 0.034],
-        [ 0.022, 0.032],
-        [-0.004, 0.046],
-        [ 0.012, 0.048],
-      ];
-      for (const [nx, ny] of nuts) {
-        const cxN = topX + hDraw * nx;
-        const cyN = topY + hDraw * ny;
-        ctx.fillStyle = '#24160e';
+    if (u > 0.18) {
+      const nutR = Math.max(1.6, hDraw * 0.017);
+      for (const [nx, ny] of [[-0.020, 0.028], [0.018, 0.026], [-0.002, 0.038]]) {
+        const cxN = topX + hDraw * nx, cyN = topY + hDraw * ny;
+        ctx.fillStyle = '#22140d';
+        ctx.beginPath(); ctx.arc(cxN, cyN, nutR, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = `rgba(251, 146, 108, ${(0.38 * distFade).toFixed(3)})`;
+        ctx.lineWidth = Math.max(0.5, nutR * 0.26);
         ctx.beginPath();
-        ctx.arc(cxN, cyN, nutR, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = `rgba(251, 146, 108, ${(0.42 * distFade).toFixed(3)})`;
-        ctx.lineWidth = Math.max(0.6, nutR * 0.28);
-        ctx.beginPath();
-        const aMid = sunDir > 0 ? -0.35 : Math.PI + 0.35;
-        ctx.arc(cxN, cyN, nutR * 0.86, aMid - 0.85, aMid + 0.85);
+        ctx.arc(cxN, cyN, nutR * 0.82, sunDir > 0 ? -1.1 : Math.PI - 0.9, sunDir > 0 ? 0.9 : Math.PI + 1.1);
         ctx.stroke();
       }
     }
-
     ctx.restore();
   }
 
@@ -739,32 +797,27 @@ export class CyberArcadeSuite {
     ctx.ellipse(lensX, lensY, headW * 0.34, Math.max(1.2, headH * 0.26), 0.06, 0, Math.PI * 2);
     ctx.fill();
 
-    // 4. Physically Realistic Soft-Feathered Downward Volumetric Sodium Light Cone (zero hard geometric lines!)
+    // 4. Physically Realistic Transform-Feathered Volumetric Sodium Haze Cone (ZERO hard polygon edges!)
     ctx.globalCompositeOperation = 'lighter';
-    const coneH = Math.max(30, (py - lensY) * 1.06);
-    const coneTopW = headW * 0.34;
-    const coneBotW = (36 + u * 116) * (1 + this.bass * 0.10);
-    // Three nested softly-feathered layers eliminate razor-sharp polygon cone edges
-    const coneLayers = [
-      { spread: 1.28, topA: 0.06, midA: 0.032, lowA: 0.012 },
-      { spread: 0.86, topA: 0.11, midA: 0.055, lowA: 0.022 },
-      { spread: 0.46, topA: 0.14, midA: 0.068, lowA: 0.026 },
-    ];
-    for (const cl of coneLayers) {
-      const coneG = ctx.createLinearGradient(lensX, lensY, lensX, lensY + coneH);
-      coneG.addColorStop(0, `rgba(255, 232, 178, ${(cl.topA * distFade).toFixed(3)})`);
-      coneG.addColorStop(0.24, `rgba(251, 168, 72, ${(cl.midA * distFade * (1 + this.bass * 0.16)).toFixed(3)})`);
-      coneG.addColorStop(0.66, `rgba(245, 130, 48, ${(cl.lowA * distFade).toFixed(3)})`);
-      coneG.addColorStop(1, 'rgba(245, 130, 48, 0)');
-      ctx.fillStyle = coneG;
-      ctx.beginPath();
-      ctx.moveTo(lensX - coneTopW * cl.spread, lensY);
-      ctx.lineTo(lensX + coneTopW * cl.spread, lensY);
-      ctx.lineTo(lensX + coneBotW * 0.90 * cl.spread, lensY + coneH);
-      ctx.lineTo(lensX - coneBotW * 0.56 * cl.spread, lensY + coneH);
-      ctx.closePath();
-      ctx.fill();
-    }
+    const coneH = Math.max(28, (py - lensY) * 1.04);
+    const coneRx = (26 + u * 84) * (1 + this.bass * 0.08);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(lensX - coneRx * 1.8, lensY, coneRx * 3.6, coneH + 12);
+    ctx.clip();
+    ctx.translate(lensX + u * 6, lensY + coneH * 0.34);
+    ctx.rotate(-0.08);
+    ctx.scale(coneRx, coneH * 0.62);
+    const volG = ctx.createRadialGradient(0, -0.45, 0.03, 0, 0, 1);
+    volG.addColorStop(0.00, `rgba(255, 238, 194, ${(0.24 * distFade * (1 + this.bass * 0.14)).toFixed(3)})`);
+    volG.addColorStop(0.32, `rgba(251, 168, 72, ${(0.11 * distFade).toFixed(3)})`);
+    volG.addColorStop(0.68, `rgba(245, 130, 48, ${(0.036 * distFade).toFixed(3)})`);
+    volG.addColorStop(1.00, 'rgba(245, 130, 48, 0)');
+    ctx.fillStyle = volG;
+    ctx.beginPath();
+    ctx.arc(0, 0, 1, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
 
     // Crisp compact optical lens bloom & delicate anamorphic horizontal streak (tight, photorealistic)
     const bloomR = Math.max(5, u * 18) * (1 + this.bass * 0.15);
@@ -1453,272 +1506,480 @@ export class CyberArcadeSuite {
       }
     }
 
-    // 8. Procedural Sculpted 1986 Testarossa Spider Rear Chase Car + Spinning Tires + Louvered Taillights
+    // 8. Studio-Grade Procedural 1986 Ferrari Testarossa Spider Rear Chase View (multi-plane clearcoat, recessed louvers, quad exhausts, ZERO red tire puddles!)
     const carX = w * 0.50 + Math.sin(this.time * 0.52 - 0.35) * (w * 0.028);
     const carBaseY = h * 0.945;
     const carLean = -curveVel * 0.020;
     const bounce = Math.sin(this.time * 18.0) * (0.65 + this.energy * 1.35);
 
-    const targetW = Math.min(430, Math.max(250, w * 0.315));
+    const targetW = Math.min(440, Math.max(260, w * 0.32));
     const targetH = targetW * 0.44;
 
-    // Grounded multi-stage ambient occlusion & contact shadow on wet asphalt
+    // Transform-feathered multi-stage ambient occlusion & grounded tire contact shadow on wet asphalt
     ctx.save();
     ctx.translate(carX, carBaseY);
-    const shG = ctx.createRadialGradient(0, -6, targetW * 0.08, 0, -4, targetW * 0.56);
-    shG.addColorStop(0, 'rgba(2, 2, 6, 0.94)');
-    shG.addColorStop(0.68, 'rgba(4, 3, 10, 0.60)');
+    ctx.save();
+    ctx.translate(0, -3);
+    ctx.scale(targetW * 0.58, targetH * 0.18);
+    const shG = ctx.createRadialGradient(0, 0, 0.08, 0, 0, 1);
+    shG.addColorStop(0, 'rgba(2, 2, 7, 0.95)');
+    shG.addColorStop(0.62, 'rgba(4, 3, 10, 0.65)');
     shG.addColorStop(1, 'rgba(4, 3, 10, 0)');
     ctx.fillStyle = shG;
-    ctx.beginPath();
-    ctx.ellipse(0, -4, targetW * 0.56, targetH * 0.16, 0, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.beginPath(); ctx.arc(0, 0, 1, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
 
-    // Subtle neutral slate high-speed asphalt motion streaks beneath the center diffuser
+    // Tight dark rubber contact patches strictly beneath rear Pirelli P7 tires
+    for (const s of [-1, 1]) {
+      ctx.save();
+      ctx.translate(s * targetW * 0.408, -2);
+      ctx.scale(targetW * 0.10, targetH * 0.045);
+      const cpG = ctx.createRadialGradient(0, 0, 0.1, 0, 0, 1);
+      cpG.addColorStop(0, 'rgba(0, 0, 2, 0.95)');
+      cpG.addColorStop(1, 'rgba(0, 0, 2, 0)');
+      ctx.fillStyle = cpG;
+      ctx.beginPath(); ctx.arc(0, 0, 1, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
+
+    // Subtle neutral slate high-speed asphalt motion streaks beneath center diffuser
     this._drawVehicleUnderbodySpeed(ctx, targetW, targetH, { accentRgb: '155, 168, 196' });
 
     ctx.translate(0, bounce);
     ctx.rotate(carLean);
     {
       const cw = targetW, ch = targetH;
-      // Wide low-slung Pirelli P7 rear tires aligned flush with _drawVehicleTireMotion (±0.408, w=0.152)
+
+      // 8a. Deep shadowed wheel-arch inner housings & wide Pirelli P7 315/35ZR17 rear tires
       for (const s of [-1, 1]) {
         const tx = s > 0 ? cw * 0.332 : -cw * 0.484;
         const tw = cw * 0.152;
+        // Dark arch recess behind tire
+        ctx.fillStyle = '#040509';
+        ctx.beginPath();
+        ctx.roundRect(tx - 3, -ch * 0.38, tw + 6, ch * 0.32, 8);
+        ctx.fill();
+        // Rounded rubber barrel with realistic shoulder specular falloff
         const tireG = ctx.createLinearGradient(tx, 0, tx + tw, 0);
-        tireG.addColorStop(0, '#07080c');
-        tireG.addColorStop(0.5, '#191d28');
-        tireG.addColorStop(1, '#07080c');
+        tireG.addColorStop(0.00, '#050609');
+        tireG.addColorStop(0.16, '#141720');
+        tireG.addColorStop(0.45, '#1e222e');
+        tireG.addColorStop(0.76, '#13161f');
+        tireG.addColorStop(1.00, '#050609');
         ctx.fillStyle = tireG;
         ctx.beginPath();
-        ctx.roundRect(tx, -ch * 0.35, tw, ch * 0.335, 6);
+        ctx.roundRect(tx, -ch * 0.35, tw, ch * 0.335, [6, 6, 8, 8]);
         ctx.fill();
-        // Horizontal rain tread ribs
-        ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
-        ctx.lineWidth = 1.2;
-        for (let tr = 0; tr < 4; tr++) {
-          const ry = -ch * (0.08 + tr * 0.07);
-          ctx.beginPath(); ctx.moveTo(tx + 3, ry); ctx.lineTo(tx + tw - 3, ry); ctx.stroke();
+        // Subtle metallic brake-rotor / inner rim barrel glimpse on inboard edge
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.12)';
+        ctx.fillRect(s > 0 ? tx + 1 : tx + tw - 4, -ch * 0.28, 3, ch * 0.18);
+      }
+
+      // 8b. Iconic 1986 high-mounted single left "Monospecchio" flying mirror on aerodynamic stalk
+      ctx.save();
+      const mirStalkG = ctx.createLinearGradient(-cw * 0.36, -ch * 0.89, -cw * 0.25, -ch * 0.82);
+      mirStalkG.addColorStop(0, '#ef4444');
+      mirStalkG.addColorStop(0.6, '#b91c1c');
+      mirStalkG.addColorStop(1, '#7f1d1d');
+      ctx.fillStyle = mirStalkG;
+      ctx.beginPath();
+      ctx.moveTo(-cw * 0.250, -ch * 0.862);
+      ctx.lineTo(-cw * 0.348, -ch * 0.876);
+      ctx.lineTo(-cw * 0.356, -ch * 0.840);
+      ctx.lineTo(-cw * 0.260, -ch * 0.826);
+      ctx.closePath();
+      ctx.fill();
+      // Mirror shell with sunset clearcoat catchlight
+      const mirG = ctx.createLinearGradient(-cw * 0.415, -ch * 0.905, -cw * 0.415, -ch * 0.830);
+      mirG.addColorStop(0, '#fca5a5');
+      mirG.addColorStop(0.28, '#dc2626');
+      mirG.addColorStop(0.85, '#7f1d1d');
+      mirG.addColorStop(1, '#450a0a');
+      ctx.fillStyle = mirG;
+      ctx.beginPath();
+      ctx.roundRect(-cw * 0.418, -ch * 0.902, cw * 0.080, ch * 0.070, 6);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 224, 214, 0.42)';
+      ctx.lineWidth = 0.85;
+      ctx.stroke();
+      // Tinted mirror glass reflecting twilight sky & horizon
+      const mgG = ctx.createLinearGradient(0, -ch * 0.892, 0, -ch * 0.842);
+      mgG.addColorStop(0, '#312e81');
+      mgG.addColorStop(0.5, '#fb923c');
+      mgG.addColorStop(1, '#1e1b4b');
+      ctx.fillStyle = mgG;
+      ctx.beginPath();
+      ctx.roundRect(-cw * 0.408, -ch * 0.890, cw * 0.058, ch * 0.044, 3);
+      ctx.fill();
+      ctx.restore();
+
+      // 8c. Sculpted Spider Wraparound Windshield Frame, Tinted Glass Reflections & Connolly Tan Bucket Seats
+      // Satin-black anodized A-pillar & windshield surround
+      const frameG = ctx.createLinearGradient(0, -ch * 1.01, 0, -ch * 0.72);
+      frameG.addColorStop(0, '#334155');
+      frameG.addColorStop(0.3, '#111827');
+      frameG.addColorStop(1, '#090d16');
+      ctx.fillStyle = frameG;
+      ctx.beginPath();
+      ctx.moveTo(-cw * 0.288, -ch * 0.72);
+      ctx.quadraticCurveTo(-cw * 0.258, -ch * 0.90, -cw * 0.214, -ch * 0.988);
+      ctx.quadraticCurveTo(0, -ch * 1.018, cw * 0.214, -ch * 0.988);
+      ctx.quadraticCurveTo(cw * 0.258, -ch * 0.90, cw * 0.288, -ch * 0.72);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(253, 186, 116, 0.42)';
+      ctx.lineWidth = 1.35;
+      ctx.stroke();
+
+      // Smoked sapphire-bronze curved windshield glass with diagonal sky reflection sweep
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(-cw * 0.264, -ch * 0.735);
+      ctx.quadraticCurveTo(-cw * 0.236, -ch * 0.885, -cw * 0.198, -ch * 0.962);
+      ctx.quadraticCurveTo(0, -ch * 0.988, cw * 0.198, -ch * 0.962);
+      ctx.quadraticCurveTo(cw * 0.236, -ch * 0.885, cw * 0.264, -ch * 0.735);
+      ctx.closePath();
+      const wsG = ctx.createLinearGradient(0, -ch * 0.985, 0, -ch * 0.72);
+      wsG.addColorStop(0.00, 'rgba(253, 186, 116, 0.32)');
+      wsG.addColorStop(0.28, 'rgba(236, 72, 153, 0.22)');
+      wsG.addColorStop(0.58, 'rgba(30, 27, 75, 0.78)');
+      wsG.addColorStop(1.00, 'rgba(9, 11, 20, 0.94)');
+      ctx.fillStyle = wsG;
+      ctx.fill();
+      ctx.clip();
+      // Diagonal Fresnel sky sheen across windshield
+      ctx.fillStyle = 'rgba(255, 240, 224, 0.10)';
+      ctx.beginPath();
+      ctx.moveTo(-cw * 0.22, -ch * 0.98);
+      ctx.lineTo(-cw * 0.04, -ch * 0.98);
+      ctx.lineTo(-cw * 0.14, -ch * 0.72);
+      ctx.lineTo(-cw * 0.28, -ch * 0.72);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
+      // Center interior rearview mirror & stem
+      ctx.fillStyle = '#090d16';
+      ctx.fillRect(-1.2, -ch * 0.965, 2.4, ch * 0.032);
+      ctx.beginPath();
+      ctx.roundRect(-cw * 0.036, -ch * 0.942, cw * 0.072, ch * 0.030, 3);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(226, 232, 240, 0.28)';
+      ctx.lineWidth = 0.7;
+      ctx.stroke();
+
+      // Twin sculpted Connolly Cuoio Tan leather sports seats with bolsters & stitch quilting (NO cartoon stick heads!)
+      for (const sx of [-0.118, 0.118]) {
+        const bx = sx * cw;
+        // Seat outer bolster shell
+        const bolG = ctx.createLinearGradient(bx - cw * 0.056, -ch * 0.84, bx + cw * 0.056, -ch * 0.72);
+        bolG.addColorStop(0.0, '#c0824c');
+        bolG.addColorStop(0.35, '#8f582c');
+        bolG.addColorStop(0.8, '#533015');
+        bolG.addColorStop(1.0, '#2a1709');
+        ctx.fillStyle = bolG;
+        ctx.beginPath();
+        ctx.moveTo(bx - cw * 0.054, -ch * 0.71);
+        ctx.quadraticCurveTo(bx - cw * 0.056, -ch * 0.82, bx - cw * 0.036, -ch * 0.855);
+        ctx.quadraticCurveTo(bx, -ch * 0.868, bx + cw * 0.036, -ch * 0.855);
+        ctx.quadraticCurveTo(bx + cw * 0.056, -ch * 0.82, bx + cw * 0.054, -ch * 0.71);
+        ctx.closePath();
+        ctx.fill();
+        // Top saddle-leather highlight rim
+        ctx.strokeStyle = 'rgba(253, 210, 162, 0.38)';
+        ctx.lineWidth = 0.9;
+        ctx.stroke();
+        // Quilted center headrest inset & horizontal leather ribs
+        ctx.fillStyle = 'rgba(42, 22, 8, 0.42)';
+        ctx.beginPath();
+        ctx.roundRect(bx - cw * 0.028, -ch * 0.835, cw * 0.056, ch * 0.088, 3);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(218, 165, 114, 0.22)';
+        ctx.lineWidth = 0.7;
+        for (let rib = 0; rib < 3; rib++) {
+          const ry = -ch * (0.815 - rib * 0.024);
+          ctx.beginPath(); ctx.moveTo(bx - cw * 0.024, ry); ctx.lineTo(bx + cw * 0.024, ry); ctx.stroke();
         }
       }
 
-      // Iconic 1986 high-mounted single left Monospecchio mirror on twin-strut aerodynamic stalk
+      // Sculpted dark tan-trimmed tonneau deck collar behind the seats
+      ctx.fillStyle = '#18111a';
+      ctx.beginPath();
+      ctx.moveTo(-cw * 0.29, -ch * 0.735);
+      ctx.quadraticCurveTo(0, -ch * 0.755, cw * 0.29, -ch * 0.735);
+      ctx.lineTo(cw * 0.275, -ch * 0.69);
+      ctx.lineTo(-cw * 0.275, -ch * 0.69);
+      ctx.closePath();
+      ctx.fill();
+
+      // 8d. Sculpted Pininfarina Rosso Corsa Widebody Rear Deck, Flared Haunches & Clearcoat Horizon Reflections
       ctx.save();
-      ctx.fillStyle = '#b91c1c';
-      ctx.strokeStyle = '#fecaca';
-      ctx.lineWidth = 0.9;
       ctx.beginPath();
-      ctx.moveTo(-cw * 0.255, -ch * 0.855);
-      ctx.lineTo(-cw * 0.355, -ch * 0.875);
-      ctx.lineTo(-cw * 0.365, -ch * 0.835);
-      ctx.lineTo(-cw * 0.262, -ch * 0.822);
+      ctx.moveTo(-cw * 0.498, -ch * 0.415);
+      ctx.quadraticCurveTo(-cw * 0.496, -ch * 0.625, -cw * 0.435, -ch * 0.682);
+      ctx.quadraticCurveTo(-cw * 0.345, -ch * 0.742, -cw * 0.272, -ch * 0.782);
+      ctx.lineTo(cw * 0.272, -ch * 0.782);
+      ctx.quadraticCurveTo(cw * 0.345, -ch * 0.742, cw * 0.435, -ch * 0.682);
+      ctx.quadraticCurveTo(cw * 0.496, -ch * 0.625, cw * 0.498, -ch * 0.415);
+      ctx.quadraticCurveTo(cw * 0.494, -ch * 0.265, cw * 0.470, -ch * 0.205);
+      ctx.lineTo(cw * 0.356, -ch * 0.152);
+      ctx.lineTo(-cw * 0.356, -ch * 0.152);
+      ctx.lineTo(-cw * 0.470, -ch * 0.205);
+      ctx.quadraticCurveTo(-cw * 0.494, -ch * 0.265, -cw * 0.498, -ch * 0.415);
       ctx.closePath();
-      ctx.fill();
-      ctx.beginPath();
-      ctx.roundRect(-cw * 0.415, -ch * 0.898, cw * 0.075, ch * 0.068, 5);
-      ctx.fill();
-      ctx.stroke();
-      // Mirror glass reflection glint
-      ctx.fillStyle = 'rgba(186, 230, 253, 0.42)';
-      ctx.beginPath();
-      ctx.roundRect(-cw * 0.405, -ch * 0.886, cw * 0.055, ch * 0.044, 3);
-      ctx.fill();
-      ctx.restore();
 
-      // Sculpted cabin cockpit windscreen frame & open-top Spider interior
-      ctx.fillStyle = '#18141e';
-      ctx.beginPath();
-      ctx.moveTo(-cw * 0.285, -ch * 0.72);
-      ctx.quadraticCurveTo(-cw * 0.255, -ch * 0.89, -cw * 0.215, -ch * 0.985);
-      ctx.quadraticCurveTo(0, -ch * 1.01, cw * 0.215, -ch * 0.985);
-      ctx.quadraticCurveTo(cw * 0.255, -ch * 0.89, cw * 0.285, -ch * 0.72);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(251, 191, 160, 0.48)';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      // Glass dusk sky reflection across raked windshield
-      const wsG = ctx.createLinearGradient(0, -ch * 0.98, 0, -ch * 0.72);
-      wsG.addColorStop(0, 'rgba(251, 146, 60, 0.34)');
-      wsG.addColorStop(0.38, 'rgba(244, 63, 94, 0.24)');
-      wsG.addColorStop(1, 'rgba(15, 23, 42, 0.88)');
-      ctx.fillStyle = wsG;
-      ctx.beginPath();
-      ctx.moveTo(-cw * 0.255, -ch * 0.74);
-      ctx.lineTo(-cw * 0.195, -ch * 0.955);
-      ctx.quadraticCurveTo(0, -ch * 0.975, cw * 0.195, -ch * 0.955);
-      ctx.lineTo(cw * 0.255, -ch * 0.74);
-      ctx.closePath();
-      ctx.fill();
-
-      // Center top rear-view mirror housing
-      ctx.fillStyle = '#0f172a';
-      ctx.beginPath();
-      ctx.roundRect(-cw * 0.032, -ch * 0.938, cw * 0.064, ch * 0.032, 3);
-      ctx.fill();
-
-      // Twin brushed-steel Spider roll hoops behind headrests
-      ctx.strokeStyle = '#cbd5e1';
-      ctx.lineWidth = 3.2;
-      for (const hx of [-0.115, 0.115]) {
-        ctx.beginPath();
-        ctx.arc(hx * cw, -ch * 0.80, cw * 0.056, Math.PI, 0);
-        ctx.stroke();
-      }
-      // Driver & passenger silhouettes seated in open cockpit
-      ctx.fillStyle = '#111827';
-      for (const px of [-0.115, 0.115]) {
-        ctx.beginPath();
-        ctx.arc(px * cw, -ch * 0.835, cw * 0.034, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.beginPath();
-        ctx.roundRect((px - 0.055) * cw, -ch * 0.80, cw * 0.11, ch * 0.085, 6);
-        ctx.fill();
-      }
-      // Saddle-tan Connolly leather Spider headrest humps
-      const seatG = ctx.createLinearGradient(0, -ch * 0.82, 0, -ch * 0.69);
-      seatG.addColorStop(0, '#9a6439');
-      seatG.addColorStop(1, '#432814');
-      ctx.fillStyle = seatG;
-      ctx.beginPath(); ctx.roundRect(-cw * 0.165, -ch * 0.81, cw * 0.10, ch * 0.11, 5); ctx.fill();
-      ctx.beginPath(); ctx.roundRect(cw * 0.065, -ch * 0.81, cw * 0.10, ch * 0.11, 5); ctx.fill();
-
-      // Main Rosso Corsa Pininfarina wedge body deck & wide flared rear haunches
-      const bodyG = ctx.createLinearGradient(0, -ch * 0.78, 0, -ch * 0.14);
-      bodyG.addColorStop(0, '#fb7185');
-      bodyG.addColorStop(0.16, '#f43f5e');
-      bodyG.addColorStop(0.36, '#dc2626');
-      bodyG.addColorStop(0.70, '#991b1b');
-      bodyG.addColorStop(1, '#450a0a');
+      // Multi-stop Rosso Corsa automotive clearcoat gradient (warm sky crown -> deep crimson body -> dark dusk under-lip)
+      const bodyG = ctx.createLinearGradient(0, -ch * 0.79, 0, -ch * 0.14);
+      bodyG.addColorStop(0.00, '#ff8a80');
+      bodyG.addColorStop(0.10, '#f43f5e');
+      bodyG.addColorStop(0.24, '#dc2626');
+      bodyG.addColorStop(0.42, '#b91c1c');
+      bodyG.addColorStop(0.68, '#881322');
+      bodyG.addColorStop(0.88, '#540c16');
+      bodyG.addColorStop(1.00, '#2a060c');
       ctx.fillStyle = bodyG;
+      ctx.fill();
+      ctx.clip();
+
+      // Lateral 3D fender haunch curvature shading (brighter top crown, darker sculpted outer hips)
+      const latG = ctx.createLinearGradient(-cw * 0.50, 0, cw * 0.50, 0);
+      latG.addColorStop(0.00, 'rgba(18, 4, 12, 0.52)');
+      latG.addColorStop(0.14, 'rgba(255, 198, 172, 0.14)');
+      latG.addColorStop(0.32, 'rgba(255, 255, 255, 0.04)');
+      latG.addColorStop(0.50, 'rgba(255, 224, 200, 0.10)');
+      latG.addColorStop(0.68, 'rgba(255, 255, 255, 0.04)');
+      latG.addColorStop(0.86, 'rgba(255, 198, 172, 0.14)');
+      latG.addColorStop(1.00, 'rgba(18, 4, 12, 0.52)');
+      ctx.fillStyle = latG;
+      ctx.fillRect(-cw * 0.52, -ch * 0.80, cw * 1.04, ch * 0.68);
+
+      // Recessed black anodized Pininfarina rear engine-deck cooling louver bay on upper decklid
+      ctx.fillStyle = '#090910';
       ctx.beginPath();
-      ctx.moveTo(-cw * 0.495, -ch * 0.42);
-      ctx.quadraticCurveTo(-cw * 0.492, -ch * 0.63, -cw * 0.43, -ch * 0.68);
-      ctx.quadraticCurveTo(-cw * 0.34, -ch * 0.74, -cw * 0.27, -ch * 0.78);
-      ctx.lineTo(cw * 0.27, -ch * 0.78);
-      ctx.quadraticCurveTo(cw * 0.34, -ch * 0.74, cw * 0.43, -ch * 0.68);
-      ctx.quadraticCurveTo(cw * 0.492, -ch * 0.63, cw * 0.495, -ch * 0.42);
-      ctx.quadraticCurveTo(cw * 0.492, -ch * 0.27, cw * 0.468, -ch * 0.21);
-      ctx.lineTo(cw * 0.36, -ch * 0.155);
-      ctx.lineTo(-cw * 0.36, -ch * 0.155);
-      ctx.lineTo(-cw * 0.468, -ch * 0.21);
-      ctx.quadraticCurveTo(-cw * 0.492, -ch * 0.27, -cw * 0.495, -ch * 0.42);
+      ctx.moveTo(-cw * 0.245, -ch * 0.768);
+      ctx.lineTo(cw * 0.245, -ch * 0.768);
+      ctx.lineTo(cw * 0.280, -ch * 0.692);
+      ctx.lineTo(-cw * 0.280, -ch * 0.692);
       ctx.closePath();
       ctx.fill();
+      // Individual slatted decklid ventilation ribs
+      for (let r = 0; r < 5; r++) {
+        const ry = -ch * (0.758 - r * 0.0145);
+        const rhw = cw * (0.242 + r * 0.007);
+        ctx.fillStyle = '#201e2b';
+        ctx.fillRect(-rhw, ry, rhw * 2, ch * 0.0065);
+        ctx.fillStyle = 'rgba(253, 186, 116, 0.22)';
+        ctx.fillRect(-rhw, ry, rhw * 2, ch * 0.0022);
+      }
+      // Subtle center divider spine across engine deck
+      ctx.fillStyle = '#991b1b';
+      ctx.fillRect(-cw * 0.012, -ch * 0.770, cw * 0.024, ch * 0.080);
 
-      // Sculpted Pininfarina flying-buttress C-pillar fins sweeping onto wide deck
+      // Pininfarina flying-buttress C-pillar shoulder fins sweeping onto rear haunches
       for (const s of [-1, 1]) {
-        const finG = ctx.createLinearGradient(s * cw * 0.26, -ch * 0.78, s * cw * 0.44, -ch * 0.67);
-        finG.addColorStop(0, '#f43f5e');
-        finG.addColorStop(1, '#7f1d1d');
+        const finG = ctx.createLinearGradient(s * cw * 0.24, -ch * 0.785, s * cw * 0.44, -ch * 0.67);
+        finG.addColorStop(0.0, '#fb7185');
+        finG.addColorStop(0.4, '#dc2626');
+        finG.addColorStop(1.0, '#6e101c');
         ctx.fillStyle = finG;
         ctx.beginPath();
-        ctx.moveTo(s * cw * 0.24, -ch * 0.79);
-        ctx.quadraticCurveTo(s * cw * 0.36, -ch * 0.74, s * cw * 0.435, -ch * 0.675);
-        ctx.lineTo(s * cw * 0.35, -ch * 0.665);
-        ctx.quadraticCurveTo(s * cw * 0.28, -ch * 0.70, s * cw * 0.21, -ch * 0.75);
+        ctx.moveTo(s * cw * 0.245, -ch * 0.786);
+        ctx.quadraticCurveTo(s * cw * 0.365, -ch * 0.742, s * cw * 0.442, -ch * 0.674);
+        ctx.lineTo(s * cw * 0.352, -ch * 0.664);
+        ctx.quadraticCurveTo(s * cw * 0.285, -ch * 0.702, s * cw * 0.222, -ch * 0.750);
         ctx.closePath();
         ctx.fill();
+        // Crisp sunset specular ridge along buttress top
+        ctx.strokeStyle = 'rgba(255, 232, 214, 0.52)';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(s * cw * 0.248, -ch * 0.782);
+        ctx.quadraticCurveTo(s * cw * 0.362, -ch * 0.738, s * cw * 0.436, -ch * 0.674);
+        ctx.stroke();
       }
 
-      // Warm sunset horizon clearcoat reflection band across upper decklid & fender crowns
-      const specG = ctx.createLinearGradient(-cw * 0.46, -ch * 0.68, cw * 0.46, -ch * 0.68);
-      specG.addColorStop(0, 'rgba(255, 214, 180, 0.15)');
-      specG.addColorStop(0.5, 'rgba(255, 237, 213, 0.78)');
-      specG.addColorStop(1, 'rgba(255, 214, 180, 0.15)');
-      ctx.strokeStyle = specG;
-      ctx.lineWidth = 2.4;
-      ctx.beginPath();
-      ctx.moveTo(-cw * 0.435, -ch * 0.675);
-      ctx.quadraticCurveTo(0, -ch * 0.705, cw * 0.435, -ch * 0.675);
-      ctx.stroke();
-
-      // Deep recessed black rear straked taillight grille bay
-      ctx.fillStyle = '#09080e';
-      ctx.fillRect(-cw * 0.455, -ch * 0.608, cw * 0.91, ch * 0.168);
-      // Multi-chamber glowing ruby tail/brake lamps, amber turn blocks & inner white reverse lamps
-      const glowA = 0.78 + this.bass * 0.22;
-      ctx.fillStyle = `rgba(255, 32, 68, ${glowA.toFixed(3)})`;
-      ctx.fillRect(-cw * 0.425, -ch * 0.59, cw * 0.16, ch * 0.13);
-      ctx.fillRect(cw * 0.265, -ch * 0.59, cw * 0.16, ch * 0.13);
-      ctx.fillStyle = 'rgba(251, 146, 60, 0.80)';
-      ctx.fillRect(-cw * 0.265, -ch * 0.59, cw * 0.045, ch * 0.13);
-      ctx.fillRect(cw * 0.22, -ch * 0.59, cw * 0.045, ch * 0.13);
-      ctx.fillStyle = 'rgba(241, 245, 249, 0.52)';
-      ctx.fillRect(-cw * 0.218, -ch * 0.59, cw * 0.032, ch * 0.13);
-      ctx.fillRect(cw * 0.186, -ch * 0.59, cw * 0.032, ch * 0.13);
-      // 6 razor-sharp horizontal Pininfarina louver slats across full rear width
-      ctx.fillStyle = '#14111c';
-      for (let slat = 0; slat < 6; slat++) {
-        ctx.fillRect(-cw * 0.455, -ch * (0.598 - slat * 0.0255), cw * 0.91, ch * 0.0115);
-      }
-
-      // Polished chrome Prancing Horse (Cavallino) silhouette centered on grille
-      ctx.save();
-      ctx.translate(0, -ch * 0.524);
-      ctx.fillStyle = '#f8fafc';
-      ctx.beginPath();
-      ctx.moveTo(-cw * 0.012, ch * 0.036);
-      ctx.quadraticCurveTo(-cw * 0.018, ch * 0.008, -cw * 0.004, -ch * 0.014);
-      ctx.lineTo(cw * 0.010, -ch * 0.038);
-      ctx.lineTo(cw * 0.018, -ch * 0.026);
-      ctx.lineTo(cw * 0.008, -ch * 0.008);
-      ctx.lineTo(cw * 0.020, ch * 0.016);
-      ctx.lineTo(cw * 0.006, ch * 0.036);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-      // Subtle brushed silver testarossa script accent on right louver bar
-      ctx.fillStyle = 'rgba(226, 232, 240, 0.72)';
-      ctx.font = `italic 700 ${Math.max(5.5, Math.round(ch * 0.044))}px ${MONO_FONT}`;
-      ctx.textAlign = 'right';
-      ctx.fillText('testarossa', cw * 0.425, -ch * 0.415);
-
-      // Lower matte anthracite diffuser valence with vertical aero strakes
-      ctx.fillStyle = '#101219';
-      ctx.beginPath();
-      ctx.roundRect(-cw * 0.36, -ch * 0.36, cw * 0.72, ch * 0.205, 4);
-      ctx.fill();
-      ctx.fillStyle = '#1f2937';
-      for (const sx of [-0.28, -0.14, 0.14, 0.28]) {
-        ctx.fillRect(sx * cw - 1.5, -ch * 0.31, 3, ch * 0.15);
-      }
-
-      // Italian license plate (MO·86512) with subtle downward plate-lamp illumination
-      ctx.fillStyle = 'rgba(254, 243, 199, 0.22)';
-      ctx.fillRect(-cw * 0.095, -ch * 0.41, cw * 0.19, ch * 0.095);
-      ctx.fillStyle = '#e5e7eb';
-      ctx.fillRect(-cw * 0.088, -ch * 0.40, cw * 0.176, ch * 0.076);
-      ctx.fillStyle = '#1e3a8a';
-      ctx.fillRect(-cw * 0.088, -ch * 0.40, cw * 0.025, ch * 0.076);
-      ctx.fillStyle = '#0f172a';
-      ctx.font = `700 ${Math.max(5, Math.round(ch * 0.044))}px ${MONO_FONT}`;
-      ctx.textAlign = 'center';
-      ctx.fillText('MO·86512', cw * 0.012, -ch * 0.348);
-
-      // Quad double-walled polished chrome exhaust tips inside recessed cutouts
-      for (const ex of [-0.24, -0.19, 0.19, 0.24]) {
-        ctx.fillStyle = '#e2e8f0';
-        ctx.beginPath(); ctx.arc(ex * cw, -ch * 0.255, cw * 0.020, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = '#475569';
-        ctx.beginPath(); ctx.arc(ex * cw, -ch * 0.255, cw * 0.016, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = '#05060a';
-        ctx.beginPath(); ctx.arc(ex * cw, -ch * 0.255, cw * 0.012, 0, Math.PI * 2); ctx.fill();
-      }
-      // 5 Pininfarina side-strake intake shadow slots along both flanks
-      ctx.strokeStyle = 'rgba(20, 8, 12, 0.72)';
-      ctx.lineWidth = 1.6;
+      // Pininfarina side-strake intake shadow slots carving into the wide rear quarters
       for (const s of [-1, 1]) {
         for (let k = 0; k < 5; k++) {
+          const y0 = -ch * (0.728 - k * 0.023);
+          const y1 = -ch * (0.672 - k * 0.022);
+          ctx.strokeStyle = 'rgba(18, 4, 10, 0.78)';
+          ctx.lineWidth = 2.0;
           ctx.beginPath();
-          ctx.moveTo(s * cw * 0.33, -ch * (0.74 - k * 0.024));
-          ctx.lineTo(s * cw * 0.455, -ch * (0.68 - k * 0.024));
+          ctx.moveTo(s * cw * 0.345, y0);
+          ctx.lineTo(s * cw * 0.478, y1);
+          ctx.stroke();
+          ctx.strokeStyle = 'rgba(255, 200, 178, 0.30)';
+          ctx.lineWidth = 0.85;
+          ctx.beginPath();
+          ctx.moveTo(s * cw * 0.345, y0 - 1.4);
+          ctx.lineTo(s * cw * 0.478, y1 - 1.4);
           ctx.stroke();
         }
       }
+
+      // Crisp panel shutlines (decklid seam & lower rear bumper seam)
+      ctx.strokeStyle = 'rgba(18, 4, 10, 0.62)';
+      ctx.lineWidth = 1.05;
+      ctx.beginPath();
+      ctx.moveTo(-cw * 0.468, -ch * 0.410);
+      ctx.lineTo(cw * 0.468, -ch * 0.410);
+      ctx.stroke();
+
+      // Razor-crisp sunset horizon clearcoat specular band across upper rear decklip
+      const specG = ctx.createLinearGradient(-cw * 0.46, -ch * 0.67, cw * 0.46, -ch * 0.67);
+      specG.addColorStop(0.00, 'rgba(255, 214, 180, 0.14)');
+      specG.addColorStop(0.24, 'rgba(255, 232, 208, 0.56)');
+      specG.addColorStop(0.50, 'rgba(255, 248, 236, 0.86)');
+      specG.addColorStop(0.76, 'rgba(255, 232, 208, 0.56)');
+      specG.addColorStop(1.00, 'rgba(255, 214, 180, 0.14)');
+      ctx.strokeStyle = specG;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(-cw * 0.445, -ch * 0.662);
+      ctx.quadraticCurveTo(0, -ch * 0.692, cw * 0.445, -ch * 0.662);
+      ctx.stroke();
+      ctx.restore();
+
+      // 8e. Deep Recessed Full-Width Black Anodized Pininfarina Taillight Grille & Sculpted Louver Slats
+      const grX = -cw * 0.460, grY = -ch * 0.614, grW = cw * 0.920, grH = ch * 0.174;
+      // Beveled recessed housing well
+      ctx.fillStyle = '#07070c';
+      ctx.beginPath();
+      ctx.roundRect(grX, grY, grW, grH, 3);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 190, 170, 0.22)';
+      ctx.lineWidth = 1.0;
+      ctx.stroke();
+
+      // Multi-chamber internal optical reflectors glowing behind the louvers (ruby brake, deep crimson tail, amber turn, smoked reverse)
+      const glowA = 0.80 + this.bass * 0.20;
+      for (const s of [-1, 1]) {
+        const rx = s < 0 ? -cw * 0.432 : cw * 0.258;
+        const rw = cw * 0.174;
+        const tlG = ctx.createLinearGradient(rx, grY, rx + rw, grY);
+        tlG.addColorStop(0, `rgba(190, 18, 60, ${(glowA * 0.85).toFixed(3)})`);
+        tlG.addColorStop(0.5, `rgba(255, 42, 82, ${glowA.toFixed(3)})`);
+        tlG.addColorStop(1, `rgba(225, 29, 72, ${(glowA * 0.90).toFixed(3)})`);
+        ctx.fillStyle = tlG;
+        ctx.fillRect(rx, grY + grH * 0.10, rw, grH * 0.78);
+        // Hot internal brake filament core
+        ctx.fillStyle = `rgba(255, 212, 218, ${(0.35 + this.bass * 0.45).toFixed(3)})`;
+        ctx.fillRect(rx + rw * 0.24, grY + grH * 0.26, rw * 0.52, grH * 0.44);
+        // Smoked amber turn lens block
+        const ax = s < 0 ? -cw * 0.256 : cw * 0.208;
+        ctx.fillStyle = 'rgba(245, 130, 32, 0.76)';
+        ctx.fillRect(ax, grY + grH * 0.10, cw * 0.048, grH * 0.78);
+        // Recessed frosted white reverse lens
+        const vx = s < 0 ? -cw * 0.206 : cw * 0.174;
+        ctx.fillStyle = 'rgba(226, 232, 240, 0.46)';
+        ctx.fillRect(vx, grY + grH * 0.10, cw * 0.032, grH * 0.78);
+      }
+
+      // 7 razor-sharp 3D-beveled horizontal Pininfarina anodized louver slats spanning full width
+      for (let slat = 0; slat < 7; slat++) {
+        const sy = grY + grH * (0.04 + slat * 0.146);
+        const sh = Math.max(1.4, grH * 0.064);
+        ctx.fillStyle = '#0e0c14';
+        ctx.fillRect(grX, sy, grW, sh);
+        // Subtle metallic sunset catchlight along upper slat bevel
+        ctx.fillStyle = 'rgba(255, 200, 180, 0.18)';
+        ctx.fillRect(grX + 2, sy, grW - 4, Math.max(0.6, sh * 0.28));
+      }
+
+      // Sculpted satin-chrome Prancing Horse (Cavallino) silhouette centered on grille bridge
+      ctx.save();
+      ctx.translate(0, -ch * 0.527);
+      const horseS = ch * 0.048;
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.75)';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, horseS * 0.85, horseS * 1.15, 0, 0, Math.PI * 2);
+      ctx.fill();
+      const chG = ctx.createLinearGradient(0, -horseS, 0, horseS);
+      chG.addColorStop(0, '#ffffff');
+      chG.addColorStop(0.55, '#cbd5e1');
+      chG.addColorStop(1, '#64748b');
+      ctx.fillStyle = chG;
+      ctx.beginPath();
+      ctx.moveTo(-horseS * 0.34, horseS * 0.78);
+      ctx.quadraticCurveTo(-horseS * 0.48, horseS * 0.25, -horseS * 0.18, -horseS * 0.18);
+      ctx.lineTo(-horseS * 0.38, -horseS * 0.46);
+      ctx.lineTo(-horseS * 0.08, -horseS * 0.42);
+      ctx.lineTo(horseS * 0.14, -horseS * 0.82);
+      ctx.lineTo(horseS * 0.38, -horseS * 0.68);
+      ctx.lineTo(horseS * 0.22, -horseS * 0.32);
+      ctx.lineTo(horseS * 0.48, -horseS * 0.12);
+      ctx.lineTo(horseS * 0.18, horseS * 0.08);
+      ctx.lineTo(horseS * 0.42, horseS * 0.72);
+      ctx.lineTo(horseS * 0.14, horseS * 0.78);
+      ctx.lineTo(0, horseS * 0.32);
+      ctx.lineTo(-horseS * 0.12, horseS * 0.78);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
+      // Brushed silver 'testarossa' metallic script badge on right lower fascia
+      ctx.fillStyle = 'rgba(241, 245, 249, 0.80)';
+      ctx.font = `italic 700 ${Math.max(5.5, Math.round(ch * 0.042))}px "Georgia", serif`;
+      ctx.textAlign = 'right';
+      ctx.fillText('testarossa', cw * 0.432, -ch * 0.415);
+
+      // 8f. Matte Anthracite Lower Diffuser Valance, Aero Strakes, Italian Plate & Quad Stainless Exhausts
+      const valG = ctx.createLinearGradient(0, -ch * 0.365, 0, -ch * 0.148);
+      valG.addColorStop(0, '#181c26');
+      valG.addColorStop(0.5, '#0d1018');
+      valG.addColorStop(1, '#06070c');
+      ctx.fillStyle = valG;
+      ctx.beginPath();
+      ctx.roundRect(-cw * 0.365, -ch * 0.365, cw * 0.730, ch * 0.214, 4);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
+
+      // Vertical diffuser strake fins with metallic edge highlights
+      for (const sx of [-0.285, -0.145, 0.145, 0.285]) {
+        ctx.fillStyle = '#07090f';
+        ctx.fillRect(sx * cw - 2.2, -ch * 0.312, 4.4, ch * 0.155);
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.24)';
+        ctx.fillRect(sx * cw - 0.8, -ch * 0.312, 1.4, ch * 0.155);
+      }
+
+      // Recessed Italian plate well (MO·86512) with warm downward overhead plate-lamp wash
+      ctx.fillStyle = '#05060a';
+      ctx.fillRect(-cw * 0.102, -ch * 0.412, cw * 0.204, ch * 0.098);
+      const plLampG = ctx.createLinearGradient(0, -ch * 0.410, 0, -ch * 0.320);
+      plLampG.addColorStop(0, 'rgba(255, 244, 214, 0.38)');
+      plLampG.addColorStop(1, 'rgba(255, 244, 214, 0)');
+      ctx.fillStyle = plLampG;
+      ctx.fillRect(-cw * 0.095, -ch * 0.410, cw * 0.190, ch * 0.092);
+      ctx.fillStyle = '#e5e7eb';
+      ctx.fillRect(-cw * 0.088, -ch * 0.398, cw * 0.176, ch * 0.074);
+      ctx.fillStyle = '#1e3a8a';
+      ctx.fillRect(-cw * 0.088, -ch * 0.398, cw * 0.024, ch * 0.074);
+      ctx.fillStyle = '#0f172a';
+      ctx.font = `700 ${Math.max(5, Math.round(ch * 0.043))}px ${MONO_FONT}`;
+      ctx.textAlign = 'center';
+      ctx.fillText('MO·86512', cw * 0.012, -ch * 0.348);
+
+      // Quad beveled double-walled polished stainless exhaust tips inside dark valance cutouts
+      for (const ex of [-0.242, -0.188, 0.188, 0.242]) {
+        const px = ex * cw, py = -ch * 0.248, er = cw * 0.0215;
+        const rimG = ctx.createLinearGradient(px - er, py - er, px + er, py + er);
+        rimG.addColorStop(0.0, '#f8fafc');
+        rimG.addColorStop(0.45, '#94a3b8');
+        rimG.addColorStop(0.80, '#475569');
+        rimG.addColorStop(1.0, '#cbd5e1');
+        ctx.fillStyle = rimG;
+        ctx.beginPath(); ctx.arc(px, py, er, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#1e293b';
+        ctx.beginPath(); ctx.arc(px, py, er * 0.78, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#040508';
+        ctx.beginPath(); ctx.arc(px, py, er * 0.62, 0, Math.PI * 2); ctx.fill();
+      }
     }
 
-    // Physics-accurate UPWARD spinning Pirelli P7 rear tire tread motion (pure neutral rubber + subtle mist, ZERO red!)
+    // Physics-accurate UPWARD spinning Pirelli P7 rear tire tread motion (100% clean neutral rubber, ZERO red!)
     this._drawVehicleTireMotion(ctx, targetW, targetH, {
       xCenterFrac: 0.408,
       tireWFrac: 0.152,
@@ -1729,53 +1990,41 @@ export class CyberArcadeSuite {
       wakeRgb: '175, 186, 204',
     });
 
-    // Live audio-reactive glowing crimson rear louver taillights strictly on the car's taillight housings
+    // Live audio-reactive glowing crimson rear louver taillight optics (strictly on taillight housings, ZERO red on/under tires!)
     ctx.globalCompositeOperation = 'lighter';
-    const tailY = -targetH * 0.525;
-    for (const txFrac of [-0.325, 0.325]) {
+    const tailY = -targetH * 0.528;
+    for (const txFrac of [-0.345, 0.345]) {
       const lx = txFrac * targetW;
-      const radX = targetW * (0.115 + this.bass * 0.050);
-      const radY = targetW * (0.058 + this.bass * 0.025);
+      const radX = targetW * (0.110 + this.bass * 0.045);
+      const radY = targetH * (0.095 + this.bass * 0.038);
       ctx.save();
       ctx.translate(lx, tailY);
       ctx.scale(radX, radY);
-      const lg = ctx.createRadialGradient(0, 0, 0.05, 0, 0, 1);
-      lg.addColorStop(0, `rgba(255, 232, 236, ${(0.55 + this.bass * 0.40).toFixed(3)})`);
-      lg.addColorStop(0.32, `rgba(255, 24, 72, ${(0.50 + this.bass * 0.42).toFixed(3)})`);
-      lg.addColorStop(0.70, `rgba(225, 29, 72, ${(0.16 + this.bass * 0.20).toFixed(3)})`);
-      lg.addColorStop(1, 'rgba(225, 29, 72, 0)');
+      const lg = ctx.createRadialGradient(0, 0, 0.04, 0, 0, 1);
+      lg.addColorStop(0.00, `rgba(255, 232, 236, ${(0.52 + this.bass * 0.38).toFixed(3)})`);
+      lg.addColorStop(0.30, `rgba(255, 24, 72, ${(0.46 + this.bass * 0.38).toFixed(3)})`);
+      lg.addColorStop(0.68, `rgba(225, 29, 72, ${(0.14 + this.bass * 0.18).toFixed(3)})`);
+      lg.addColorStop(1.00, 'rgba(225, 29, 72, 0)');
       ctx.fillStyle = lg;
-      ctx.beginPath();
-      ctx.arc(0, 0, 1, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-
-      // Wet-asphalt crimson taillight reflection pools beneath rear bumper
-      ctx.save();
-      const reflX = lx;
-      const reflY = 9;
-      const reflW = targetW * (0.13 + this.bass * 0.04);
-      const rg = ctx.createRadialGradient(reflX, reflY, 1, reflX, reflY, reflW);
-      rg.addColorStop(0, `rgba(255, 36, 72, ${(0.34 + this.bass * 0.28).toFixed(3)})`);
-      rg.addColorStop(1, 'rgba(225, 29, 72, 0)');
-      ctx.fillStyle = rg;
-      ctx.beginPath();
-      ctx.ellipse(reflX, reflY, reflW, 11, 0, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.beginPath(); ctx.arc(0, 0, 1, 0, Math.PI * 2); ctx.fill();
       ctx.restore();
     }
 
-    // Subtle warm exhaust glow on strong bass transients inside the quad chrome tips
-    if (this.bass > 0.35) {
-      const exY = -targetH * 0.255;
-      const exA = (this.bass - 0.35) * 0.95;
+    // Subtle warm incandescent exhaust heat glint inside quad stainless bores on bass peaks
+    if (this.bass > 0.36) {
+      const exY = -targetH * 0.248;
+      const exA = Math.min(0.82, (this.bass - 0.36) * 1.15);
       for (const exFrac of [-0.215, 0.215]) {
-        const eg = ctx.createRadialGradient(exFrac * targetW, exY, 1, exFrac * targetW, exY, targetW * 0.06);
-        eg.addColorStop(0, `rgba(254, 243, 199, ${Math.min(0.85, exA).toFixed(3)})`);
-        eg.addColorStop(0.45, `rgba(249, 115, 22, ${(exA * 0.55).toFixed(3)})`);
-        eg.addColorStop(1, 'rgba(249, 115, 22, 0)');
+        ctx.save();
+        ctx.translate(exFrac * targetW, exY);
+        ctx.scale(targetW * 0.052, targetH * 0.048);
+        const eg = ctx.createRadialGradient(0, 0, 0.05, 0, 0, 1);
+        eg.addColorStop(0.0, `rgba(254, 243, 199, ${exA.toFixed(3)})`);
+        eg.addColorStop(0.45, `rgba(249, 115, 22, ${(exA * 0.50).toFixed(3)})`);
+        eg.addColorStop(1.0, 'rgba(249, 115, 22, 0)');
         ctx.fillStyle = eg;
-        ctx.beginPath(); ctx.arc(exFrac * targetW, exY, targetW * 0.06, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(0, 0, 1, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
       }
     }
     ctx.restore();
@@ -2412,21 +2661,22 @@ export class CyberArcadeSuite {
     ctx.fillStyle = sky;
     ctx.fillRect(0, 0, w, hy + 4);
 
-    // Volumetric golden-hour cumulus clouds catching warm western sun
+    // Volumetric golden-hour cumulus clouds in properly transform-scaled local space
     ctx.save();
     for (let c = 0; c < 7; c++) {
       const cx = ((c * 0.17 + this.time * 0.005) % 1.25 - 0.12) * w + par * 0.25;
       const cy = hy * (0.20 + (c % 3) * 0.16);
       const cw = w * (0.11 + (c % 3) * 0.045);
-      const cg = ctx.createRadialGradient(cx, cy - 8, 4, cx, cy, cw);
-      cg.addColorStop(0, 'rgba(255, 245, 214, 0.72)');
-      cg.addColorStop(0.45, 'rgba(253, 186, 116, 0.34)');
-      cg.addColorStop(1, 'rgba(217, 119, 58, 0)');
       ctx.save();
       ctx.translate(cx, cy);
-      ctx.scale(1.2, 0.36);
+      ctx.scale(cw * 1.25, cw * 0.34);
+      const cg = ctx.createRadialGradient(0, -0.22, 0.05, 0, 0, 1);
+      cg.addColorStop(0.00, 'rgba(255, 248, 224, 0.68)');
+      cg.addColorStop(0.42, 'rgba(253, 186, 116, 0.32)');
+      cg.addColorStop(0.78, 'rgba(217, 119, 58, 0.08)');
+      cg.addColorStop(1.00, 'rgba(217, 119, 58, 0)');
       ctx.fillStyle = cg;
-      ctx.beginPath(); ctx.arc(0, 0, cw, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(0, 0, 1, 0, Math.PI * 2); ctx.fill();
       ctx.restore();
     }
     ctx.restore();
@@ -2678,15 +2928,17 @@ export class CyberArcadeSuite {
 
     ctx.save();
     ctx.translate(carX, carBaseY);
-    // Grounded underbody & tire contact shadow
-    const shG = ctx.createRadialGradient(0, -8, carW * 0.08, 0, -6, carW * 0.56);
-    shG.addColorStop(0, 'rgba(2, 4, 10, 0.92)');
-    shG.addColorStop(0.68, 'rgba(4, 6, 12, 0.62)');
+    // Grounded transform-feathered underbody & tire contact shadow
+    ctx.save();
+    ctx.translate(0, -5);
+    ctx.scale(carW * 0.56, carH * 0.16);
+    const shG = ctx.createRadialGradient(0, 0, 0.08, 0, 0, 1);
+    shG.addColorStop(0, 'rgba(2, 4, 10, 0.94)');
+    shG.addColorStop(0.65, 'rgba(4, 6, 12, 0.62)');
     shG.addColorStop(1, 'rgba(4, 6, 12, 0)');
     ctx.fillStyle = shG;
-    ctx.beginPath();
-    ctx.ellipse(0, -6, carW * 0.56, carH * 0.15, 0, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.beginPath(); ctx.arc(0, 0, 1, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
 
     // High-speed asphalt motion streaks shooting beneath the rear axle & dual exhausts
     this._drawVehicleUnderbodySpeed(ctx, carW, carH, { accentRgb: '253, 224, 150' });
@@ -2912,13 +3164,17 @@ export class CyberArcadeSuite {
     ctx.fillStyle = bg;
     ctx.beginPath(); ctx.arc(0, beaconY, carW * (0.065 + this.bass * 0.04), 0, Math.PI * 2); ctx.fill();
 
-    // Warm crimson/amber tarmac reflection pool beneath taillights & center rain beacon
-    const poolG = ctx.createRadialGradient(0, 8, 2, 0, 8, carW * 0.32);
-    poolG.addColorStop(0, `rgba(239, 68, 68, ${(0.24 + this.bass * 0.20).toFixed(2)})`);
-    poolG.addColorStop(0.55, `rgba(251, 146, 60, ${(0.12 + this.bass * 0.12).toFixed(2)})`);
-    poolG.addColorStop(1, 'rgba(239, 68, 68, 0)');
+    // Soft transform-feathered warm tarmac reflection beneath center rear bumper (ZERO hard elliptical edge!)
+    ctx.save();
+    ctx.translate(0, 6);
+    ctx.scale(carW * 0.28, 12);
+    const poolG = ctx.createRadialGradient(0, 0, 0.04, 0, 0, 1);
+    poolG.addColorStop(0.00, `rgba(251, 146, 60, ${(0.18 + this.bass * 0.16).toFixed(3)})`);
+    poolG.addColorStop(0.50, `rgba(239, 68, 68, ${(0.08 + this.bass * 0.08).toFixed(3)})`);
+    poolG.addColorStop(1.00, 'rgba(239, 68, 68, 0)');
     ctx.fillStyle = poolG;
-    ctx.beginPath(); ctx.ellipse(0, 8, carW * 0.32, 12, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(0, 0, 1, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
 
     if (this.bass > 0.30) {
       const exY = -carH * 0.145;

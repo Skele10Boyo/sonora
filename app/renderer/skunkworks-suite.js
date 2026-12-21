@@ -275,58 +275,108 @@ export class SkunkWorksSuiteEngine {
   }
 
   _drawMachPlume(ctx, nozX, nozY, maxLen, nozH, pal, intensity) {
-    const len = maxLen * (0.28 + intensity * 0.72);
-    if (len < 12) return;
+    // Physically modeled supersonic afterburner plume with Prandtl-Meyer diamond shock-cell waves (ZERO floating polka dots!)
+    const len = maxLen * (0.32 + intensity * 0.68);
+    if (len < 16) return;
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
 
-    // Outer ionized plasma envelope
+    // 1. Soft transform-feathered turbulent outer thermal mixing halo
+    ctx.save();
+    ctx.translate(nozX - len * 0.42, nozY);
+    ctx.scale(len * 0.62, nozH * (1.25 + intensity * 0.45));
+    const haloG = ctx.createRadialGradient(0.45, 0, 0.04, 0, 0, 1);
+    haloG.addColorStop(0.00, pal.mid + '48');
+    haloG.addColorStop(0.45, pal.outer + '28');
+    haloG.addColorStop(1.00, 'rgba(0,0,0,0)');
+    ctx.fillStyle = haloG;
+    ctx.beginPath(); ctx.arc(0, 0, 1, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+
+    // 2. Continuous ionized supersonic jet envelope (tapered parabolic nozzle shear layer)
     const outerG = ctx.createLinearGradient(nozX, nozY, nozX - len, nozY);
-    outerG.addColorStop(0, pal.inner);
-    outerG.addColorStop(0.24, pal.mid);
-    outerG.addColorStop(0.62, pal.outer);
-    outerG.addColorStop(1, 'rgba(0,0,0,0)');
+    outerG.addColorStop(0.00, pal.inner);
+    outerG.addColorStop(0.18, pal.mid);
+    outerG.addColorStop(0.56, pal.outer);
+    outerG.addColorStop(1.00, 'rgba(0,0,0,0)');
     ctx.fillStyle = outerG;
-    ctx.globalAlpha = 0.42 + intensity * 0.46;
+    ctx.globalAlpha = 0.36 + intensity * 0.38;
     ctx.beginPath();
-    ctx.moveTo(nozX + 4, nozY - nozH * 0.52);
-    ctx.quadraticCurveTo(nozX - len * 0.35, nozY - nozH * 0.70, nozX - len, nozY);
-    ctx.quadraticCurveTo(nozX - len * 0.35, nozY + nozH * 0.70, nozX + 4, nozY + nozH * 0.52);
+    ctx.moveTo(nozX + 3, nozY - nozH * 0.48);
+    ctx.bezierCurveTo(nozX - len * 0.20, nozY - nozH * 0.64, nozX - len * 0.68, nozY - nozH * 0.28, nozX - len, nozY);
+    ctx.bezierCurveTo(nozX - len * 0.68, nozY + nozH * 0.28, nozX - len * 0.20, nozY + nozH * 0.64, nozX + 3, nozY + nozH * 0.48);
     ctx.closePath();
     ctx.fill();
 
-    // Hot supersonic inner core
-    const coreLen = len * 0.78;
+    // 3. Incandescent supersonic core jet
+    const coreLen = len * 0.72;
     const coreG = ctx.createLinearGradient(nozX, nozY, nozX - coreLen, nozY);
-    coreG.addColorStop(0, '#ffffff');
-    coreG.addColorStop(0.45, pal.inner);
-    coreG.addColorStop(1, 'rgba(0,0,0,0)');
+    coreG.addColorStop(0.00, '#ffffff');
+    coreG.addColorStop(0.32, pal.inner);
+    coreG.addColorStop(0.72, pal.mid);
+    coreG.addColorStop(1.00, 'rgba(0,0,0,0)');
     ctx.fillStyle = coreG;
-    ctx.globalAlpha = 0.62 + intensity * 0.35;
+    ctx.globalAlpha = 0.56 + intensity * 0.34;
     ctx.beginPath();
-    ctx.moveTo(nozX + 2, nozY - nozH * 0.30);
-    ctx.lineTo(nozX - coreLen, nozY);
-    ctx.lineTo(nozX + 2, nozY + nozH * 0.30);
+    ctx.moveTo(nozX + 2, nozY - nozH * 0.28);
+    ctx.quadraticCurveTo(nozX - coreLen * 0.42, nozY - nozH * 0.22, nozX - coreLen, nozY);
+    ctx.quadraticCurveTo(nozX - coreLen * 0.42, nozY + nozH * 0.22, nozX + 2, nozY + nozH * 0.28);
     ctx.closePath();
     ctx.fill();
 
-    // Authentic standing Mach shock diamonds modulated by frequency bands
-    const diamonds = 7;
-    for (let d = 0; d < diamonds; d++) {
-      const frac = (d + 0.55) / (diamonds + 0.6);
-      const dx = nozX - frac * len * 0.88;
+    // 4. Authentic Standing Prandtl-Meyer Mach Shock Diamonds (crisp faceted expansion/compression diamonds + luminous Mach discs)
+    const cells = 7;
+    let cursorX = nozX - 2;
+    for (let d = 0; d < cells; d++) {
+      const frac = d / cells;
+      const cellLen = (len * 0.86 / cells) * (1.16 - frac * 0.34);
       const bandBoost = this._spec48[d * 5] || 0;
-      const rx = (len / (diamonds * 2.5)) * (1 - frac * 0.42) * (0.85 + bandBoost * 0.35);
-      const ry = nozH * 0.42 * (1 - frac * 0.58) * (0.82 + bandBoost * 0.38);
-      const dg = ctx.createRadialGradient(dx, nozY, 1, dx, nozY, Math.max(rx, ry));
-      dg.addColorStop(0, '#ffffff');
-      dg.addColorStop(0.45, pal.shock);
-      dg.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = dg;
-      ctx.globalAlpha = (1 - frac * 0.72) * (0.48 + intensity * 0.48);
+      const halfH = nozH * (0.44 - frac * 0.24) * (0.88 + bandBoost * 0.28);
+      const midX = cursorX - cellLen * 0.50;
+      const endX = cursorX - cellLen;
+      const cellAlpha = (1 - frac * 0.76) * (0.34 + intensity * 0.48);
+
+      // Diamond compression cell facet
+      const dG = ctx.createLinearGradient(cursorX, nozY, endX, nozY);
+      dG.addColorStop(0.00, 'rgba(255,255,255,0.06)');
+      dG.addColorStop(0.48, pal.shock);
+      dG.addColorStop(0.62, '#ffffff');
+      dG.addColorStop(1.00, 'rgba(255,255,255,0.04)');
+      ctx.fillStyle = dG;
+      ctx.globalAlpha = cellAlpha * 0.72;
       ctx.beginPath();
-      ctx.ellipse(dx, nozY, Math.max(4, rx), Math.max(2, ry), 0, 0, Math.PI * 2);
+      ctx.moveTo(cursorX, nozY);
+      ctx.lineTo(midX, nozY - halfH);
+      ctx.lineTo(endX, nozY);
+      ctx.lineTo(midX, nozY + halfH);
+      ctx.closePath();
       ctx.fill();
+
+      // Delicate oblique shock-wave X-lines inside cell
+      ctx.strokeStyle = pal.shock;
+      ctx.globalAlpha = cellAlpha * 0.55;
+      ctx.lineWidth = Math.max(0.8, 1.5 - frac * 0.8);
+      ctx.beginPath();
+      ctx.moveTo(cursorX - cellLen * 0.08, nozY - halfH * 0.82);
+      ctx.lineTo(endX + cellLen * 0.08, nozY + halfH * 0.70);
+      ctx.moveTo(cursorX - cellLen * 0.08, nozY + halfH * 0.82);
+      ctx.lineTo(endX + cellLen * 0.08, nozY - halfH * 0.70);
+      ctx.stroke();
+
+      // Luminous Mach-disc stagnation node at compression focal point (transform-feathered!)
+      ctx.save();
+      ctx.translate(midX - cellLen * 0.04, nozY);
+      ctx.scale(Math.max(5, cellLen * 0.34), Math.max(2.5, halfH * 0.55));
+      const nG = ctx.createRadialGradient(0, 0, 0.04, 0, 0, 1);
+      nG.addColorStop(0.0, `rgba(255, 255, 255, ${(cellAlpha * 0.95).toFixed(3)})`);
+      nG.addColorStop(0.45, `rgba(186, 230, 253, ${(cellAlpha * 0.48).toFixed(3)})`);
+      nG.addColorStop(1.0, 'rgba(56, 189, 248, 0)');
+      ctx.fillStyle = nG;
+      ctx.globalAlpha = 1;
+      ctx.beginPath(); ctx.arc(0, 0, 1, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+
+      cursorX = endX + cellLen * 0.06;
     }
     ctx.restore();
   }
@@ -477,24 +527,63 @@ export class SkunkWorksSuiteEngine {
 
     this._drawStars(ctx, w, h * 0.42, 65);
 
-    // Subtle atmospheric high-altitude cirrus cloud deck near horizon
-    const horY = h * 0.80;
-    const hazeG = this._lgrad(ctx, 'f22_haze', 0, horY - h * 0.14, 0, h, [0, 'rgba(56,189,248,0)', 0.55, 'rgba(148,197,255,0.12)', 1, 'rgba(7,12,24,0.85)']);
+    // Multi-layered high-altitude dusk cumulus cloud deck & atmospheric scatter below flight level 450
+    const horY = h * 0.76;
+    const hazeG = this._lgrad(ctx, 'f22_haze', 0, horY - h * 0.18, 0, h, [
+      0, 'rgba(56,189,248,0)',
+      0.42, 'rgba(148,197,255,0.10)',
+      0.72, 'rgba(251,146,108,0.08)',
+      1, 'rgba(6,11,22,0.92)',
+    ]);
     ctx.fillStyle = hazeG;
-    ctx.fillRect(0, horY - h * 0.14, w, h - (horY - h * 0.14));
+    ctx.fillRect(0, horY - h * 0.18, w, h - (horY - h * 0.18));
 
-    // Calm, stately laminar aerodynamic streamlines (gentle drift, never hyper-speed!)
+    // Distant twilight Sierra mountain range silhouettes beneath the stratosphere cloud deck
+    ctx.fillStyle = 'rgba(10, 18, 34, 0.72)';
+    ctx.beginPath();
+    ctx.moveTo(0, h);
+    for (let m = 0; m <= 16; m++) {
+      const mx = (m / 16) * w;
+      const mh = Math.sin(m * 1.7 + 0.6) * 18 + Math.cos(m * 2.9) * 10;
+      ctx.lineTo(mx, horY + 14 - mh);
+    }
+    ctx.lineTo(w, h);
+    ctx.closePath();
+    ctx.fill();
+
+    // Volumetric sunlit stratospheric cloud deck drifting slowly below the Raptor
     ctx.save();
-    for (let i = 0; i < 14; i++) {
-      const sy = h * (0.14 + (i / 13) * 0.62);
+    for (let c = 0; c < 11; c++) {
+      const speed = 12 + (c % 3) * 8;
+      const cw = w * (0.14 + (c % 4) * 0.045);
+      const ch = h * (0.028 + (c % 3) * 0.014);
+      const cx = w + cw - ((this._streamOffset * (speed / 120) + c * (w * 0.16)) % (w + cw * 2));
+      const cy = horY + ((c % 3) - 1) * (h * 0.042);
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(cw, ch);
+      const clG = ctx.createRadialGradient(0, -0.30, 0.06, 0, 0, 1);
+      clG.addColorStop(0.00, 'rgba(210, 226, 248, 0.22)');
+      clG.addColorStop(0.45, 'rgba(92, 126, 172, 0.14)');
+      clG.addColorStop(1.00, 'rgba(15, 23, 42, 0)');
+      ctx.fillStyle = clG;
+      ctx.beginPath(); ctx.arc(0, 0, 1, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
+    ctx.restore();
+
+    // Calm, stately laminar aerodynamic streamlines
+    ctx.save();
+    for (let i = 0; i < 12; i++) {
+      const sy = h * (0.14 + (i / 11) * 0.56);
       const lineLen = 90 + (i % 4) * 55;
       const sx = w - ((this._streamOffset * (0.55 + (i % 3) * 0.22) + i * 213) % (w + lineLen));
       const lg = ctx.createLinearGradient(sx, sy, sx + lineLen, sy);
       lg.addColorStop(0, 'rgba(186, 230, 253, 0)');
-      lg.addColorStop(0.5, `rgba(186, 230, 253, ${(0.04 + this._energy * 0.09).toFixed(3)})`);
+      lg.addColorStop(0.5, `rgba(186, 230, 253, ${(0.035 + this._energy * 0.08).toFixed(3)})`);
       lg.addColorStop(1, 'rgba(186, 230, 253, 0)');
       ctx.strokeStyle = lg;
-      ctx.lineWidth = 1.1;
+      ctx.lineWidth = 1.05;
       ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + lineLen, sy); ctx.stroke();
     }
     ctx.restore();
@@ -648,71 +737,104 @@ export class SkunkWorksSuiteEngine {
     ctx.fillStyle = '#eab308';
     ctx.beginPath(); ctx.moveTo(114, 91); ctx.lineTo(205, 84); ctx.lineTo(208, 89); ctx.lineTo(115, 96); ctx.closePath(); ctx.fill();
     ctx.fillStyle = 'rgba(241, 245, 249, 0.85)';
-    ctx.font = '700 26px monospace';
-    ctx.fillText('FF', 136, 134);
-    ctx.font = '700 10px monospace';
-    ctx.fillStyle = 'rgba(226, 232, 240, 0.72)';
-    ctx.fillText('AF 06-142', 132, 150);
-    ctx.fillText('1ST FW', 132, 68);
+    ctx.font = '700 24px monospace';
+    ctx.fillText('FF', 150, 134);
+    ctx.font = '700 9.5px monospace';
+    ctx.fillStyle = 'rgba(226, 232, 240, 0.76)';
+    ctx.fillText('AF 06-142', 142, 150);
+    ctx.fillText('1ST FW', 139, 68);
 
-    // Frameless gold-ITO coated bubble canopy with interior pilot, ACES-II seat & green HUD glow
+    // Frameless gold-ITO coated bubble canopy with sculpted ACES-II ejection seat, HUD optics & realistic sky specular
     ctx.save();
     ctx.beginPath();
-    ctx.moveTo(626, 166);
-    ctx.quadraticCurveTo(735, 108, 848, 184);
-    ctx.lineTo(626, 178);
+    ctx.moveTo(622, 167);
+    ctx.bezierCurveTo(682, 118, 768, 122, 850, 185);
+    ctx.lineTo(622, 179);
     ctx.closePath();
-    const cG = ctx.createLinearGradient(680, 118, 760, 184);
-    cG.addColorStop(0, 'rgba(254, 240, 138, 0.88)');
-    cG.addColorStop(0.32, 'rgba(217, 155, 24, 0.72)');
-    cG.addColorStop(0.68, 'rgba(113, 63, 18, 0.78)');
-    cG.addColorStop(1, 'rgba(15, 23, 42, 0.92)');
+    const cG = ctx.createLinearGradient(680, 118, 755, 186);
+    cG.addColorStop(0.00, 'rgba(255, 244, 184, 0.72)');
+    cG.addColorStop(0.24, 'rgba(217, 155, 36, 0.62)');
+    cG.addColorStop(0.56, 'rgba(116, 72, 24, 0.76)');
+    cG.addColorStop(0.84, 'rgba(24, 28, 42, 0.90)');
+    cG.addColorStop(1.00, 'rgba(10, 14, 24, 0.96)');
     ctx.fillStyle = cG;
     ctx.fill();
     ctx.clip();
-    // ACES-II ejection seat headbox & pilot HGU-55/P helmet silhouette
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.74)';
-    ctx.beginPath(); ctx.roundRect(692, 138, 18, 42, 4); ctx.fill();
-    ctx.beginPath(); ctx.arc(722, 151, 11, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.roundRect(708, 160, 28, 22, 6); ctx.fill();
-    // Dark reflective visor
-    ctx.fillStyle = 'rgba(2, 6, 23, 0.88)';
-    ctx.beginPath(); ctx.ellipse(729, 151, 6, 4.5, 0.25, 0, Math.PI * 2); ctx.fill();
-    // Faint green HUD combiner glow in front of pilot
-    const hudG = ctx.createRadialGradient(772, 160, 1, 772, 160, 20);
-    hudG.addColorStop(0, 'rgba(74, 222, 128, 0.65)');
+    // Subtle dark cockpit tub, angled ACES-II ejection seat headbox & matte pilot helmet profile
+    ctx.fillStyle = 'rgba(10, 14, 24, 0.82)';
+    ctx.beginPath();
+    ctx.moveTo(686, 178); ctx.lineTo(695, 138); ctx.lineTo(711, 139); ctx.lineTo(706, 178); ctx.closePath();
+    ctx.fill();
+    // Contoured HGU-55/P helmet + dark visor + oxygen mask silhouette (no cartoon dot head!)
+    ctx.fillStyle = 'rgba(18, 24, 38, 0.86)';
+    ctx.beginPath();
+    ctx.moveTo(713, 162);
+    ctx.quadraticCurveTo(712, 143, 725, 143);
+    ctx.quadraticCurveTo(737, 144, 738, 155);
+    ctx.lineTo(735, 165);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = 'rgba(2, 6, 16, 0.92)';
+    ctx.beginPath();
+    ctx.moveTo(724, 146); ctx.quadraticCurveTo(736, 147, 737, 155); ctx.lineTo(726, 154); ctx.closePath();
+    ctx.fill();
+    // Angled BAE HUD combiner glass & subtle emerald collimation glint
+    ctx.strokeStyle = 'rgba(74, 222, 128, 0.72)';
+    ctx.lineWidth = 2.0;
+    ctx.beginPath(); ctx.moveTo(766, 172); ctx.lineTo(780, 152); ctx.stroke();
+    const hudG = ctx.createRadialGradient(775, 160, 1, 775, 160, 18);
+    hudG.addColorStop(0, 'rgba(74, 222, 128, 0.48)');
     hudG.addColorStop(1, 'rgba(74, 222, 128, 0)');
     ctx.fillStyle = hudG;
-    ctx.beginPath(); ctx.arc(772, 160, 20, 0, Math.PI * 2); ctx.fill();
-    // Crisp sky specular arc across gold-ITO dome
-    ctx.strokeStyle = 'rgba(255, 251, 235, 0.72)';
-    ctx.lineWidth = 3.2;
+    ctx.beginPath(); ctx.arc(775, 160, 18, 0, Math.PI * 2); ctx.fill();
+    // Dual crisp curved sky-reflection specular ribbons across gold-ITO dome
+    ctx.strokeStyle = 'rgba(255, 252, 238, 0.78)';
+    ctx.lineWidth = 2.8;
     ctx.beginPath();
-    ctx.moveTo(662, 152); ctx.quadraticCurveTo(736, 118, 814, 164);
+    ctx.moveTo(656, 153); ctx.bezierCurveTo(706, 124, 764, 128, 816, 166);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(186, 230, 253, 0.34)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(646, 162); ctx.bezierCurveTo(705, 134, 762, 138, 824, 174);
     ctx.stroke();
     ctx.restore();
-    // Canopy sill rim
-    ctx.strokeStyle = 'rgba(250, 204, 21, 0.55)'; ctx.lineWidth = 1.4;
-    ctx.beginPath(); ctx.moveTo(626, 166); ctx.quadraticCurveTo(735, 108, 848, 184); ctx.stroke();
+    // Canopy titanium-gold RAM seal edge
+    ctx.strokeStyle = 'rgba(250, 204, 21, 0.52)'; ctx.lineWidth = 1.3;
+    ctx.beginPath(); ctx.moveTo(622, 167); ctx.bezierCurveTo(682, 118, 768, 122, 850, 185); ctx.stroke();
 
-    // Articulated titanium 2D thrust-vectoring exhaust nozzle petals
-    ctx.fillStyle = '#0c1119';
-    ctx.fillRect(68, 198, 46, 39);
+    // Articulated heat-tinted titanium 2D thrust-vectoring exhaust nozzle petals
+    ctx.fillStyle = '#0a0e16';
+    ctx.fillRect(66, 198, 48, 39);
     const petalG = ctx.createLinearGradient(62, 196, 114, 238);
-    petalG.addColorStop(0, '#475569'); petalG.addColorStop(0.5, '#1e293b'); petalG.addColorStop(1, '#334155');
+    petalG.addColorStop(0.0, '#78716c');
+    petalG.addColorStop(0.32, '#475569');
+    petalG.addColorStop(0.65, '#312e4a');
+    petalG.addColorStop(1.0, '#1e293b');
     ctx.fillStyle = petalG;
-    ctx.beginPath(); ctx.moveTo(114, 196); ctx.lineTo(66, 201); ctx.lineTo(66, 208); ctx.lineTo(114, 208); ctx.closePath(); ctx.fill();
-    ctx.beginPath(); ctx.moveTo(114, 239); ctx.lineTo(66, 234); ctx.lineTo(66, 227); ctx.lineTo(114, 227); ctx.closePath(); ctx.fill();
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.32)'; ctx.lineWidth = 1;
-    ctx.strokeRect(68, 198, 46, 39);
-    if (this._energy > 0.04) {
-      const coreG = ctx.createLinearGradient(60, 217, 94, 217);
-      coreG.addColorStop(0, `rgba(254, 243, 199, ${Math.min(0.95, 0.35 + this._energy * 0.6).toFixed(3)})`);
-      coreG.addColorStop(0.55, `rgba(251, 146, 60, ${Math.min(0.85, 0.28 + this._energy * 0.5).toFixed(3)})`);
-      coreG.addColorStop(1, 'rgba(234, 88, 12, 0)');
+    ctx.beginPath(); ctx.moveTo(114, 196); ctx.lineTo(66, 200); ctx.lineTo(66, 209); ctx.lineTo(114, 209); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(114, 239); ctx.lineTo(66, 235); ctx.lineTo(66, 226); ctx.lineTo(114, 226); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = 'rgba(203, 213, 225, 0.36)'; ctx.lineWidth = 1.1;
+    ctx.strokeRect(66, 198, 48, 39);
+    if (this._energy > 0.03) {
+      const coreG = ctx.createLinearGradient(60, 217, 98, 217);
+      coreG.addColorStop(0.0, `rgba(255, 251, 235, ${Math.min(0.96, 0.42 + this._energy * 0.54).toFixed(3)})`);
+      coreG.addColorStop(0.50, `rgba(251, 146, 60, ${Math.min(0.86, 0.30 + this._energy * 0.52).toFixed(3)})`);
+      coreG.addColorStop(1.0, 'rgba(234, 88, 12, 0)');
       ctx.fillStyle = coreG;
-      ctx.fillRect(62, 206, 32, 23);
+      ctx.fillRect(62, 208, 36, 19);
     }
+
+    // Subtle wingtip condensation contrail ribbon streaming aft
+    const trailG = ctx.createLinearGradient(242, 234, -180, 236);
+    trailG.addColorStop(0, `rgba(226, 240, 255, ${(0.20 + this._energy * 0.24).toFixed(3)})`);
+    trailG.addColorStop(1, 'rgba(226, 240, 255, 0)');
+    ctx.strokeStyle = trailG;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(242, 234);
+    ctx.lineTo(-180, 236 + Math.sin(this._time * 3.0) * 3);
+    ctx.stroke();
 
     // Green electroluminescent formation slime-light strips
     ctx.fillStyle = 'rgba(74, 222, 128, 0.85)';
@@ -722,20 +844,34 @@ export class SkunkWorksSuiteEngine {
     ctx.fillRect(184, 152, 14, 3);
     ctx.restore();
 
-    // Subtle audio-reactive acoustic shockwave spectrum ribbon along horizon (honors showEqLine!)
+    // Translucent acoustic shockwave telemetry envelope along lower horizon (honors showEqLine!)
     if (this.showEqLine !== false) {
-      const waveBaseY = skyUsableH - 18;
+      const waveBaseY = skyUsableH - 12;
+      ctx.save();
       ctx.beginPath();
+      ctx.moveTo(0, waveBaseY);
       for (let i = 0; i < 48; i++) {
         const px = (i / 47) * w;
-        const py = waveBaseY - this._spec48[i] * Math.min(68, skyUsableH * 0.14);
-        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        const py = waveBaseY - this._spec48[i] * Math.min(54, skyUsableH * 0.11);
+        if (i === 0) ctx.lineTo(px, py);
+        else {
+          const ppx = ((i - 1) / 47) * w;
+          const ppy = waveBaseY - this._spec48[i - 1] * Math.min(54, skyUsableH * 0.11);
+          ctx.quadraticCurveTo(ppx, ppy, (ppx + px) * 0.5, (ppy + py) * 0.5);
+        }
       }
+      ctx.lineTo(w, waveBaseY);
+      ctx.closePath();
+      const envG = ctx.createLinearGradient(0, waveBaseY - 56, 0, waveBaseY);
+      envG.addColorStop(0, ac + '38');
+      envG.addColorStop(1, ac + '02');
+      ctx.fillStyle = envG;
+      ctx.fill();
       ctx.strokeStyle = ac;
-      ctx.globalAlpha = 0.62;
-      ctx.lineWidth = 1.8;
+      ctx.globalAlpha = 0.58;
+      ctx.lineWidth = 1.4;
       ctx.stroke();
-      ctx.globalAlpha = 1;
+      ctx.restore();
     }
 
     // Bottom USAF Flight-Test Telemetry Strip (100% U.S. Imperial Units, 4:3-safe non-overlapping layout)
@@ -839,14 +975,38 @@ export class SkunkWorksSuiteEngine {
     ctx.strokeStyle = 'rgba(203, 213, 225, 0.18)'; ctx.lineWidth = 1.1;
     ctx.beginPath(); ctx.moveTo(166, 82); ctx.lineTo(188, 192); ctx.stroke();
 
-    // Long needle titanium fuselage & lateral chine
+    // Long needle titanium fuselage, sculpted Mach-3.2 dorsal canopy fairing & lateral chine
     const sG = ctx.createLinearGradient(0, 155, 0, 234);
-    sG.addColorStop(0, '#475569'); sG.addColorStop(0.28, '#1e2736'); sG.addColorStop(0.55, '#0f141d'); sG.addColorStop(1, '#04060a');
+    sG.addColorStop(0, '#475569'); sG.addColorStop(0.26, '#1e2736'); sG.addColorStop(0.55, '#0f141d'); sG.addColorStop(1, '#04060a');
     ctx.fillStyle = sG;
     ctx.beginPath();
-    ctx.moveTo(992, 212); ctx.lineTo(800, 188); ctx.lineTo(665, 180); ctx.lineTo(98, 190);
-    ctx.lineTo(68, 200); ctx.lineTo(68, 224); ctx.lineTo(240, 232); ctx.lineTo(790, 225); ctx.closePath();
+    ctx.moveTo(992, 212);
+    ctx.lineTo(835, 192);
+    // Smooth sculpted aerodynamic Mach-3.2 tandem cockpit fairing integrated into dorsal spine
+    ctx.quadraticCurveTo(806, 187, 782, 174);
+    ctx.quadraticCurveTo(758, 171, 738, 177);
+    ctx.quadraticCurveTo(718, 172, 692, 176);
+    ctx.quadraticCurveTo(664, 181, 628, 183);
+    ctx.lineTo(98, 190);
+    ctx.lineTo(68, 200);
+    ctx.lineTo(68, 224);
+    ctx.lineTo(240, 232);
+    ctx.lineTo(790, 225);
+    ctx.closePath();
     ctx.fill();
+    // Subtle dorsal titanium ridge specular catching high-altitude stratosphere sun
+    ctx.strokeStyle = 'rgba(186, 210, 235, 0.24)';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(986, 211);
+    ctx.lineTo(835, 192);
+    ctx.quadraticCurveTo(806, 187, 782, 174);
+    ctx.quadraticCurveTo(758, 171, 738, 177);
+    ctx.quadraticCurveTo(718, 172, 692, 176);
+    ctx.quadraticCurveTo(664, 181, 628, 183);
+    ctx.lineTo(155, 189);
+    ctx.stroke();
+
     // Crisp lateral titanium chine specular ridge catching stratosphere sun
     ctx.strokeStyle = 'rgba(148, 163, 184, 0.56)'; ctx.lineWidth = 1.6;
     ctx.beginPath(); ctx.moveTo(986, 212); ctx.lineTo(780, 208); ctx.lineTo(100, 208); ctx.stroke();
@@ -857,13 +1017,71 @@ export class SkunkWorksSuiteEngine {
       ctx.beginPath(); ctx.moveTo(cxL, 192); ctx.lineTo(cxL - 12, 226); ctx.stroke();
     }
 
-    // Tandem dual cockpit windows (pilot V-windscreen + aft RSO window) with warm instrument glow
-    ctx.fillStyle = 'rgba(56, 189, 248, 0.62)';
-    ctx.beginPath(); ctx.moveTo(742, 184); ctx.lineTo(778, 174); ctx.lineTo(816, 188); ctx.lineTo(742, 189); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = 'rgba(251, 191, 36, 0.45)';
-    ctx.beginPath(); ctx.moveTo(684, 184); ctx.lineTo(724, 176); ctx.lineTo(732, 188); ctx.lineTo(684, 188); ctx.closePath(); ctx.fill();
-    ctx.strokeStyle = 'rgba(226, 232, 240, 0.45)'; ctx.lineWidth = 1.2;
-    ctx.beginPath(); ctx.moveTo(736, 176); ctx.lineTo(736, 189); ctx.stroke();
+    // Authentic Flush-Mounted Mach-3.2 Fused-Quartz Tandem Cockpit Windows (Heavy Titanium Bow Frames + Optical Glass)
+    const drawQuartzWindow = (pts, hudTint) => {
+      // Recessed dark titanium bezel well
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let k = 1; k < pts.length; k++) ctx.lineTo(pts[k][0], pts[k][1]);
+      ctx.closePath();
+      ctx.fillStyle = '#05080f';
+      ctx.fill();
+
+      // Multi-stop high-altitude optical quartz glass gradient (deep sapphire-obsidian + sky specular)
+      const minY = Math.min(...pts.map((pt) => pt[1]));
+      const maxY = Math.max(...pts.map((pt) => pt[1]));
+      const gGlass = ctx.createLinearGradient(pts[0][0], minY, pts[2][0], maxY);
+      gGlass.addColorStop(0.00, '#6ec8f5');
+      gGlass.addColorStop(0.24, '#1b4f7c');
+      gGlass.addColorStop(0.58, '#0b1e36');
+      gGlass.addColorStop(1.00, '#040914');
+      ctx.fillStyle = gGlass;
+      ctx.fill();
+
+      // Subtle internal cockpit instrument/HUD luminescence inside lower glass corner
+      ctx.clip();
+      const midX = (pts[0][0] + pts[2][0]) * 0.5;
+      const hudG = ctx.createRadialGradient(midX, maxY + 1, 1, midX, maxY, 18);
+      hudG.addColorStop(0, hudTint);
+      hudG.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = hudG;
+      ctx.fillRect(midX - 24, minY - 2, 48, (maxY - minY) + 6);
+
+      // Razor-sharp diagonal quartz specular reflection streak
+      ctx.strokeStyle = 'rgba(224, 244, 255, 0.55)';
+      ctx.lineWidth = 1.0;
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0] + 4, pts[0][1] + 1);
+      ctx.lineTo(pts[1][0] + 2, pts[1][1] + 1.5);
+      ctx.stroke();
+      ctx.restore();
+
+      // Heavy machined titanium Mach-3 window frame & corner fasteners
+      ctx.strokeStyle = '#334155';
+      ctx.lineWidth = 1.7;
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let k = 1; k < pts.length; k++) ctx.lineTo(pts[k][0], pts[k][1]);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(203, 213, 225, 0.42)';
+      ctx.lineWidth = 0.7;
+      ctx.stroke();
+    };
+
+    // Forward Pilot Split-V Fused-Quartz Windscreen + Side Quarter-Glass (flush inside dorsal fairing)
+    drawQuartzWindow([[748, 186], [776, 176.5], [812, 187.5], [750, 189]], 'rgba(56, 189, 248, 0.45)');
+    // Forward structural titanium V-mullion rib
+    ctx.strokeStyle = '#1e293b'; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.moveTo(778, 177); ctx.lineTo(784, 188.5); ctx.stroke();
+
+    // Aft RSO Recessed Side Quartz Viewport (sleek low-profile flush window, NOT a protruding triangle!)
+    drawQuartzWindow([[688, 185.5], [716, 178.5], [733, 181], [733, 188.5], [688, 188.5]], 'rgba(251, 191, 36, 0.34)');
+    // Structural titanium mid-canopy bulkhead arch between Pilot & RSO bays
+    ctx.strokeStyle = '#273244'; ctx.lineWidth = 2.0;
+    ctx.beginPath(); ctx.moveTo(741, 177); ctx.lineTo(742, 190); ctx.stroke();
 
     // Huge J58 turbo-ramjet nacelle with translating shock-cone inlet spike & bypass louvers
     const nacG = ctx.createLinearGradient(135, 192, 135, 240);
@@ -897,12 +1115,22 @@ export class SkunkWorksSuiteEngine {
     ctx.beginPath(); ctx.arc(0, 0, 7, 0, Math.PI * 2); ctx.fill();
     ctx.restore();
 
-    // Signature Habu/NASA crimson stripe & tail number
+    // Signature Habu/NASA crimson stripe & AF 61-7972 tail number — strictly clipped & centered inside canted vertical rudder!
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(154, 195); ctx.lineTo(128, 80); ctx.lineTo(208, 84); ctx.lineTo(270, 190);
+    ctx.closePath();
+    ctx.clip();
+    // Crisp NASA/Skunk Works crimson tail band spanning rudder cleanly
     ctx.fillStyle = '#dc2626';
-    ctx.fillRect(140, 134, 72, 6);
+    ctx.fillRect(130, 134, 118, 6.5);
+    // Crisp high-visibility white USAF stencil tail number centered cleanly on rudder face (never off into sky!)
     ctx.fillStyle = '#f8fafc';
-    ctx.font = '700 18px monospace';
-    ctx.fillText('17972', 142, 126);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    ctx.font = '700 15.5px "JetBrains Mono", "SF Mono", monospace';
+    ctx.fillText('17972', 184, 126);
+    ctx.restore();
     ctx.restore();
 
     // Lower 62%: Commanding, Ultrawide-Scaled Matte Wrinkle-Coat SR-71B Instrument Panel
@@ -1070,8 +1298,8 @@ export class SkunkWorksSuiteEngine {
     ctx.fillRect(0, 0, w, h);
 
     const cx = w * 0.5;
-    const cy = h * 0.49;
-    const rMax = Math.min(w * 0.42, h * 0.41);
+    const cy = h * 0.525;
+    const rMax = Math.min(w * 0.40, (h - 150) * 0.44);
 
     // Calibrated Anechoic Polar dBsm Range Rings & Azimuth Radials
     ctx.strokeStyle = pal.grid;
@@ -1285,18 +1513,19 @@ export class SkunkWorksSuiteEngine {
       ctx.restore();
     }
 
-    // Corner USAF & Skunk Works Insignia + U.S. Imperial Telemetry
-    drawAeroEmblem(ctx, 'usaf-roundel', 52, 42, 18);
-    drawAeroEmblem(ctx, 'skunkworks-adp', w - 52, 42, 18);
+    // Corner USAF & Skunk Works Insignia + U.S. Imperial Telemetry (positioned safely below top HUD bar!)
+    const safeTopY = 74;
+    drawAeroEmblem(ctx, 'usaf-roundel', 52, safeTopY + 4, 18);
+    drawAeroEmblem(ctx, 'skunkworks-adp', w - 52, safeTopY + 4, 18);
     ctx.font = `700 ${Math.max(10, Math.min(12.5, w * 0.009))}px ${SKW_FONT_MONO}`;
     ctx.fillStyle = '#e2e8f0';
     ctx.textAlign = 'left';
-    ctx.fillText('F-117A NIGHTHAWK · AF 82-803 · 49TH FW', 86, 38);
+    ctx.fillText('F-117A NIGHTHAWK · AF 82-803 · 49TH FW', 86, safeTopY);
     ctx.fillStyle = ac;
     const rcsSqIn = (0.14 + this._energy * 0.32).toFixed(2);
     const altFt = Math.round(28500 + this._mid * 6500).toLocaleString('en-US');
     const iasKts = Math.round(485 + this._energy * 95);
-    ctx.fillText(`RCS ${rcsSqIn} SQ IN · ALT ${altFt} FT · IAS ${iasKts} KTS · X-BAND 9.5 GHz`, 86, 56);
+    ctx.fillText(`RCS ${rcsSqIn} SQ IN · ALT ${altFt} FT · IAS ${iasKts} KTS · X-BAND 9.5 GHz`, 86, safeTopY + 18);
 
     // Compact bottom sensor band selector
     const swW = 128, swH = 22, swY = h - 34;

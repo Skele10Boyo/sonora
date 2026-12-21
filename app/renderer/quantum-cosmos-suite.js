@@ -481,14 +481,19 @@ export class QuantumCosmosSuite {
       ];
       ctx.globalCompositeOperation = 'screen';
       for (const lb of lobeDefs) {
-        const lg = ctx.createRadialGradient(lb.ox * nebR, lb.oy * nebR, 4, lb.ox * nebR, lb.oy * nebR, lb.r * nebR);
+        ctx.save();
+        ctx.translate(lb.ox * nebR, lb.oy * nebR);
+        ctx.rotate(-0.38);
+        ctx.scale(lb.r * nebR * 1.15, lb.r * nebR * 0.85);
+        const lg = ctx.createRadialGradient(0, 0, 0.04, 0, 0, 1);
         lg.addColorStop(0, lb.c0);
         lg.addColorStop(0.52, lb.c1);
         lg.addColorStop(1, 'rgba(0,0,0,0)');
         ctx.fillStyle = lg;
         ctx.beginPath();
-        ctx.ellipse(lb.ox * nebR, lb.oy * nebR, lb.r * nebR * 1.15, lb.r * nebR * 0.85, -0.38, 0, Math.PI * 2);
+        ctx.arc(0, 0, 1, 0, Math.PI * 2);
         ctx.fill();
+        ctx.restore();
       }
       // Subtle swirling ionized tendrils (Rayleigh-Taylor supernova ejecta webbing)
       for (let f = 0; f < 18; f++) {
@@ -571,14 +576,19 @@ export class QuantumCosmosSuite {
         { x:  0.00, y:  0.00, c: 'rgba(56, 189, 248, 0.22)' },
         { x: -0.08, y:  0.16, c: 'rgba(234, 88, 12, 0.10)' },
       ]) {
-        const ng = ctx.createRadialGradient(lobe.x * pNebR, lobe.y * pNebR, 6, lobe.x * pNebR, lobe.y * pNebR, pNebR * 0.62);
+        ctx.save();
+        ctx.translate(lobe.x * pNebR, lobe.y * pNebR);
+        ctx.rotate(0.28);
+        ctx.scale(pNebR * 0.72, pNebR * 0.48);
+        const ng = ctx.createRadialGradient(0, 0, 0.04, 0, 0, 1);
         ng.addColorStop(0, lobe.c);
         ng.addColorStop(0.55, 'rgba(15, 23, 42, 0.08)');
         ng.addColorStop(1, 'rgba(0,0,0,0)');
         ctx.fillStyle = ng;
         ctx.beginPath();
-        ctx.ellipse(lobe.x * pNebR, lobe.y * pNebR, pNebR * 0.72, pNebR * 0.48, 0.28, 0, Math.PI * 2);
+        ctx.arc(0, 0, 1, 0, Math.PI * 2);
         ctx.fill();
+        ctx.restore();
       }
       ctx.restore();
       ctx.save();
@@ -599,19 +609,27 @@ export class QuantumCosmosSuite {
       const jetAngle = this.orbitPhase * 2.2;
       for (const s of [-1, 1]) {
         const a = jetAngle + (s < 0 ? Math.PI : 0);
-        const len = Math.max(w, h) * (0.45 + this.bass * 0.25);
-        const jg = ctx.createLinearGradient(cx, cy, cx + Math.cos(a) * len, cy + Math.sin(a) * len);
-        jg.addColorStop(0, 'rgba(240, 249, 255, 0.95)');
-        jg.addColorStop(0.28, 'rgba(56, 189, 248, 0.55)');
-        jg.addColorStop(0.7, 'rgba(99, 102, 241, 0.18)');
-        jg.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = jg;
-        ctx.beginPath();
-        ctx.moveTo(cx, cy);
-        ctx.lineTo(cx + Math.cos(a - 0.14) * len, cy + Math.sin(a - 0.14) * len);
-        ctx.lineTo(cx + Math.cos(a + 0.14) * len, cy + Math.sin(a + 0.14) * len);
-        ctx.closePath();
-        ctx.fill();
+        const len = Math.max(w, h) * (0.46 + this.bass * 0.25);
+        // 3-pass feathered relativistic plasma lighthouse cone (outer synchrotron sheath -> cyan beam -> razor white core)
+        const jetLayers = [
+          { spread: 0.22, a0: 0.20, a1: 0.11, col: '99, 102, 241' },
+          { spread: 0.12, a0: 0.46, a1: 0.24, col: '56, 189, 248' },
+          { spread: 0.042, a0: 0.92, a1: 0.48, col: '240, 249, 255' },
+        ];
+        for (const jl of jetLayers) {
+          const jg = ctx.createLinearGradient(cx, cy, cx + Math.cos(a) * len, cy + Math.sin(a) * len);
+          jg.addColorStop(0, `rgba(${jl.col}, ${jl.a0})`);
+          jg.addColorStop(0.32, `rgba(${jl.col}, ${jl.a1})`);
+          jg.addColorStop(0.75, `rgba(${jl.col}, ${(jl.a1 * 0.26).toFixed(3)})`);
+          jg.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = jg;
+          ctx.beginPath();
+          ctx.moveTo(cx, cy);
+          ctx.lineTo(cx + Math.cos(a - jl.spread) * len, cy + Math.sin(a - jl.spread) * len);
+          ctx.lineTo(cx + Math.cos(a + jl.spread) * len, cy + Math.sin(a + jl.spread) * len);
+          ctx.closePath();
+          ctx.fill();
+        }
       }
       const nG = ctx.createRadialGradient(cx, cy, 0, cx, cy, 34 + this.bass * 24);
       nG.addColorStop(0, '#ffffff');

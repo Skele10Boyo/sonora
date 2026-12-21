@@ -155,17 +155,33 @@ export class LabSpectrometerSuite {
     ctx.fillStyle = textMain;
     ctx.font = `700 ${Math.max(12, Math.min(15, fw * 0.012))}px ${SANS}`;
     ctx.textAlign = 'left';
-    ctx.fillText(spec.brand, padX + 30, padY + topH * 0.62);
-
-    ctx.fillStyle = textSub;
-    ctx.font = `600 ${Math.max(10, Math.min(12, fw * 0.0095))}px ${MONO}`;
-    ctx.fillText(`  ·  ${spec.model}`, padX + 30 + ctx.measureText(spec.brand).width + 6, padY + topH * 0.62);
+    const brandX = padX + 30;
+    const headerY = padY + topH * 0.62;
+    ctx.fillText(spec.brand, brandX, headerY);
+    const brandW = ctx.measureText(spec.brand).width;
 
     // Live acquisition status LED & unit readout on right
+    const monoFont = `600 ${Math.max(10, Math.min(12, fw * 0.0095))}px ${MONO}`;
+    ctx.font = monoFont;
+    const unitsW = ctx.measureText(spec.units).width;
     ctx.textAlign = 'right';
     ctx.fillStyle = spec.darkBezel ? spec.accent : '#0f172a';
-    ctx.font = `600 ${Math.max(10, Math.min(12, fw * 0.0095))}px ${MONO}`;
-    ctx.fillText(spec.units, padX + fw - 30, padY + topH * 0.62);
+    ctx.fillText(spec.units, padX + fw - 30, headerY);
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = textSub;
+    const modelX = brandX + brandW + 10;
+    const maxModelW = Math.max(40, (padX + fw - 30 - unitsW - 18) - modelX);
+    let modelStr = `·  ${spec.model}`;
+    if (ctx.measureText(modelStr).width > maxModelW) {
+      while (modelStr.length > 4 && ctx.measureText(modelStr + '…').width > maxModelW) {
+        modelStr = modelStr.slice(0, -1);
+      }
+      modelStr += '…';
+    }
+    if (maxModelW > 48) {
+      ctx.fillText(modelStr, modelX, headerY);
+    }
 
     // Right hardware control column (knobs, softkeys, BNC jacks)
     const ctrlW = Math.max(110, Math.min(168, fw * 0.145));

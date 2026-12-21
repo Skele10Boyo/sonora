@@ -32,21 +32,33 @@ export class OrganicBioSuite {
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, w, h);
 
-    // Subtle volumetric surface light rays
+    // Soft feathered volumetric surface light shafts (zero hard polygon side edges)
     ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
     for (let s = 0; s < 5; s++) {
       const sx = w * (0.14 + s * 0.19) + Math.sin(this.time * 0.25 + s) * 28;
-      const rayG = ctx.createLinearGradient(sx, 0, sx + 80, h * 0.85);
-      rayG.addColorStop(0, `rgba(125, 211, 252, ${(0.06 + this.high * 0.05).toFixed(3)})`);
-      rayG.addColorStop(1, 'rgba(125, 211, 252, 0)');
-      ctx.fillStyle = rayG;
-      ctx.beginPath();
-      ctx.moveTo(sx - 22, 0);
-      ctx.lineTo(sx + 38, 0);
-      ctx.lineTo(sx + 130, h * 0.9);
-      ctx.lineTo(sx + 20, h * 0.9);
-      ctx.closePath();
-      ctx.fill();
+      const baseA = 0.065 + this.high * 0.05;
+      ctx.save();
+      ctx.translate(sx, -12);
+      ctx.rotate(-0.14 + (s - 2) * 0.025);
+      for (const [wScale, aScale] of [[1.0, 0.36], [0.55, 0.56], [0.24, 0.78]]) {
+        ctx.save();
+        ctx.scale(w * 0.075 * wScale, h * 0.94);
+        const rayG = ctx.createRadialGradient(0, 0.04, 0.01, 0, 0.38, 0.80);
+        rayG.addColorStop(0, `rgba(125, 211, 252, ${(baseA * aScale).toFixed(3)})`);
+        rayG.addColorStop(0.55, `rgba(56, 189, 248, ${(baseA * aScale * 0.35).toFixed(3)})`);
+        rayG.addColorStop(1, 'rgba(56, 189, 248, 0)');
+        ctx.fillStyle = rayG;
+        ctx.beginPath();
+        ctx.moveTo(-0.22, 0);
+        ctx.lineTo(-1.0, 1.0);
+        ctx.lineTo(1.0, 1.0);
+        ctx.lineTo(0.22, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.restore();
     }
     ctx.restore();
   }
@@ -58,24 +70,58 @@ export class OrganicBioSuite {
     const R = Math.min(w, h) * 0.39;
 
     if (mode === 'bio8-combjelly') {
-      // Translucent Ctenophore Comb Jelly Bell + Iridescent Bioluminescent Cilia Comb Rows
+      // Translucent Ctenophore Comb Jelly Bell + Iridescent Bioluminescent Cilia Comb Rows & Trailing Tentilla
       this._drawOceanBackdrop(ctx, w, h, '#02101d', '#010408');
-      const bellRx = R * (0.48 + this.bass * 0.12);
-      const bellRy = R * (0.68 - this.bass * 0.06);
+      const bellRx = R * (0.48 + this.bass * 0.10);
+      const bellRy = R * (0.68 - this.bass * 0.05);
       const bCy = cy - R * 0.06 + Math.sin(this.time * 1.1) * 10;
 
-      // Translucent gelatinous outer bell dome
-      const domeG = ctx.createRadialGradient(cx, bCy - bellRy * 0.25, bellRx * 0.12, cx, bCy, bellRy * 1.05);
-      domeG.addColorStop(0, 'rgba(56, 189, 248, 0.22)');
-      domeG.addColorStop(0.65, 'rgba(14, 116, 144, 0.12)');
-      domeG.addColorStop(1, 'rgba(165, 243, 252, 0.32)');
+      // Delicate twin trailing bioluminescent tentilla filaments beneath the oral lobes
+      ctx.save();
+      for (const side of [-1, 1]) {
+        const tx0 = cx + side * bellRx * 0.28;
+        const ty0 = bCy + bellRy * 0.82;
+        ctx.strokeStyle = 'rgba(165, 243, 252, 0.28)';
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        ctx.moveTo(tx0, ty0);
+        const w1 = Math.sin(this.time * 1.6 + side) * 28;
+        const w2 = Math.cos(this.time * 1.3 - side) * 34;
+        ctx.bezierCurveTo(tx0 + w1, ty0 + R * 0.28, tx0 - w2, ty0 + R * 0.56, tx0 + side * 14 + w1 * 0.5, ty0 + R * 0.85);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // Transform-feathered translucent gelatinous outer bell dome (zero radial clipping!)
+      ctx.save();
+      ctx.translate(cx, bCy);
+      ctx.scale(bellRx, bellRy);
+      const domeG = ctx.createRadialGradient(0, -0.22, 0.08, 0, 0, 1.0);
+      domeG.addColorStop(0, 'rgba(56, 189, 248, 0.24)');
+      domeG.addColorStop(0.55, 'rgba(14, 116, 144, 0.14)');
+      domeG.addColorStop(0.86, 'rgba(103, 232, 249, 0.26)');
+      domeG.addColorStop(1, 'rgba(186, 230, 253, 0.44)');
       ctx.fillStyle = domeG;
       ctx.beginPath();
-      ctx.ellipse(cx, bCy, bellRx, bellRy, 0, 0, Math.PI * 2);
+      ctx.arc(0, 0, 1, 0, Math.PI * 2);
       ctx.fill();
+      ctx.restore();
+
       ctx.strokeStyle = 'rgba(186, 230, 253, 0.36)';
-      ctx.lineWidth = 1.6;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.ellipse(cx, bCy, bellRx, bellRy, 0, 0, Math.PI * 2);
       ctx.stroke();
+
+      // Internal glowing stomodeum core
+      const coreG = ctx.createRadialGradient(cx, bCy - bellRy * 0.12, 2, cx, bCy, bellRx * 0.52);
+      coreG.addColorStop(0, `rgba(224, 242, 254, ${(0.34 + this.mid * 0.24).toFixed(3)})`);
+      coreG.addColorStop(0.55, 'rgba(56, 189, 248, 0.10)');
+      coreG.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = coreG;
+      ctx.beginPath();
+      ctx.arc(cx, bCy, bellRx * 0.52, 0, Math.PI * 2);
+      ctx.fill();
 
       // 8 iridescent bioluminescent comb-plate cilia rows
       ctx.save();
@@ -100,18 +146,23 @@ export class OrganicBioSuite {
       // Layered Bioluminescent Coral Reef Garden with Sand Caustics, Brain Corals, Sea Fans & Staghorn Antlers
       this._drawOceanBackdrop(ctx, w, h, '#042233', '#01070d');
 
-      // Shimmering sandy seafloor caustics
+      // Shimmering sandy seafloor caustics (transform-feathered unit-circle, zero clipping!)
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       for (let i = 0; i < 9; i++) {
         const cxR = w * (0.08 + i * 0.11) + Math.sin(this.time * 0.7 + i * 1.4) * 26;
-        const cg = ctx.createRadialGradient(cxR, h * 0.90, 4, cxR, h * 0.90, w * 0.10);
-        cg.addColorStop(0, `rgba(56, 189, 248, ${(0.07 + this.high * 0.08).toFixed(3)})`);
-        cg.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.save();
+        ctx.translate(cxR, h * 0.90);
+        ctx.scale(w * 0.10, h * 0.045);
+        const cg = ctx.createRadialGradient(0, 0, 0.04, 0, 0, 1);
+        cg.addColorStop(0, `rgba(56, 189, 248, ${(0.08 + this.high * 0.08).toFixed(3)})`);
+        cg.addColorStop(0.55, `rgba(56, 189, 248, ${(0.03 + this.high * 0.03).toFixed(3)})`);
+        cg.addColorStop(1, 'rgba(56, 189, 248, 0)');
         ctx.fillStyle = cg;
         ctx.beginPath();
-        ctx.ellipse(cxR, h * 0.90, w * 0.10, h * 0.045, 0, 0, Math.PI * 2);
+        ctx.arc(0, 0, 1, 0, Math.PI * 2);
         ctx.fill();
+        ctx.restore();
       }
       ctx.restore();
 
@@ -348,20 +399,33 @@ export class OrganicBioSuite {
       ctx.fillStyle = bg;
       ctx.fillRect(0, 0, w, h);
 
-      // Golden-hour canopy sunbeams & warm amber bokeh
+      // Soft feathered golden-hour canopy sunbeams & warm amber bokeh (zero hard trapezoid edges)
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       for (let r = 0; r < 5; r++) {
         const rx = w * (0.12 + r * 0.19) + Math.sin(this.time * 0.22 + r) * 24;
-        const rg = ctx.createLinearGradient(rx, 0, rx + w * 0.12, h);
-        rg.addColorStop(0, `rgba(251, 191, 36, ${(0.09 + this.high * 0.05).toFixed(3)})`);
-        rg.addColorStop(1, 'rgba(251, 146, 60, 0)');
-        ctx.fillStyle = rg;
-        ctx.beginPath();
-        ctx.moveTo(rx - 30, 0); ctx.lineTo(rx + 42, 0);
-        ctx.lineTo(rx + w * 0.20, h); ctx.lineTo(rx + w * 0.04, h);
-        ctx.closePath();
-        ctx.fill();
+        const baseA = 0.095 + this.high * 0.05;
+        ctx.save();
+        ctx.translate(rx, -14);
+        ctx.rotate(-0.16);
+        for (const [wScale, aScale] of [[1.0, 0.34], [0.52, 0.56], [0.22, 0.78]]) {
+          ctx.save();
+          ctx.scale(w * 0.085 * wScale, h * 1.06);
+          const rg = ctx.createRadialGradient(0, 0.04, 0.01, 0, 0.42, 0.80);
+          rg.addColorStop(0, `rgba(251, 191, 36, ${(baseA * aScale).toFixed(3)})`);
+          rg.addColorStop(0.55, `rgba(251, 146, 60, ${(baseA * aScale * 0.36).toFixed(3)})`);
+          rg.addColorStop(1, 'rgba(251, 146, 60, 0)');
+          ctx.fillStyle = rg;
+          ctx.beginPath();
+          ctx.moveTo(-0.22, 0);
+          ctx.lineTo(-1.0, 1.0);
+          ctx.lineTo(1.0, 1.0);
+          ctx.lineTo(0.22, 0);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
+        ctx.restore();
       }
       for (let bIdx = 0; bIdx < 24; bIdx++) {
         const bx = ((bIdx * 0.31 + Math.sin(this.time * 0.14 + bIdx) * 0.05) % 1) * w;
@@ -456,29 +520,57 @@ export class OrganicBioSuite {
         ctx.restore();
       }
     } else if (mode === 'bio8-murmuration') {
-      // Twilight Starling Murmuration Flock Ribbon
+      // Twilight Starling Murmuration Flock Ribbon over Dusk Pastoral Horizon
       const sky = ctx.createLinearGradient(0, 0, 0, h);
-      sky.addColorStop(0, '#0c1628');
-      sky.addColorStop(0.62, '#1f2942');
-      sky.addColorStop(1, '#3b242c');
+      sky.addColorStop(0, '#070f20');
+      sky.addColorStop(0.45, '#192440');
+      sky.addColorStop(0.76, '#4f2c3b');
+      sky.addColorStop(0.92, '#994b3c');
+      sky.addColorStop(1, '#26141a');
       ctx.fillStyle = sky;
       ctx.fillRect(0, 0, w, h);
 
-      for (let i = 0; i < 150; i++) {
-        const t = i / 150;
+      // Soft warm afterglow sun bloom sitting just below the horizon
+      const duskG = ctx.createRadialGradient(w * 0.5, h * 0.90, 10, w * 0.5, h * 0.90, w * 0.52);
+      duskG.addColorStop(0, `rgba(251, 168, 102, ${(0.28 + this.bass * 0.14).toFixed(3)})`);
+      duskG.addColorStop(0.5, 'rgba(180, 83, 89, 0.10)');
+      duskG.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = duskG;
+      ctx.fillRect(0, h * 0.40, w, h * 0.60);
+
+      // Depth-layered starling murmuration flock with atmospheric perspective
+      for (let i = 0; i < 180; i++) {
+        const t = i / 180;
+        const depth = 0.45 + ((i * 37) % 100) / 140; // 0.45 far -> 1.16 near
         const b = this.bands[i % 32];
-        const px = cx + Math.sin(t * 7.2 + this.swimPhase * 1.1) * (w * 0.37) + Math.cos(t * 13.5 - this.time * 0.9) * 42;
-        const py = cy + Math.cos(t * 5.4 + this.swimPhase * 0.95) * (h * 0.28) - b * 36;
-        const wing = Math.sin(this.time * 8 + i) * 3.5;
-        const sz = 3.2 + b * 3.8;
-        ctx.strokeStyle = i % 3 === 0 ? 'rgba(226, 232, 240, 0.82)' : 'rgba(15, 23, 42, 0.90)';
-        ctx.lineWidth = 1.6;
+        const px = cx + Math.sin(t * 7.2 + this.swimPhase * 1.1) * (w * 0.37) + Math.cos(t * 13.5 - this.time * 0.9) * (32 + depth * 18);
+        const py = cy * 0.92 + Math.cos(t * 5.4 + this.swimPhase * 0.95) * (h * 0.27) - b * 32;
+        const wing = Math.sin(this.time * (7.5 + (i % 4)) + i) * 3.8 * depth;
+        const sz = (2.6 + b * 3.4) * depth;
+        ctx.strokeStyle = depth > 0.92
+          ? 'rgba(10, 14, 24, 0.94)'
+          : `rgba(28, 34, 52, ${(0.42 + depth * 0.42).toFixed(2)})`;
+        ctx.lineWidth = Math.max(0.9, 1.55 * depth);
         ctx.beginPath();
         ctx.moveTo(px - sz, py + wing);
-        ctx.quadraticCurveTo(px - sz * 0.3, py - 2, px, py);
-        ctx.quadraticCurveTo(px + sz * 0.3, py - 2, px + sz, py + wing);
+        ctx.quadraticCurveTo(px - sz * 0.3, py - 2.2 * depth, px, py);
+        ctx.quadraticCurveTo(px + sz * 0.3, py - 2.2 * depth, px + sz, py + wing);
         ctx.stroke();
       }
+
+      // Distant rolling countryside ridge & dark hedgerow tree silhouettes anchoring the twilight frame
+      ctx.fillStyle = '#070910';
+      ctx.beginPath();
+      ctx.moveTo(0, h);
+      for (let i = 0; i <= 48; i++) {
+        const u = i / 48;
+        const hill = Math.sin(u * Math.PI * 1.8 + 0.4) * 14 + Math.sin(u * 14.0) * 5;
+        const treeBump = ((i * 19) % 7 === 0) ? (10 + (i % 4) * 5) : 0;
+        ctx.lineTo(u * w, h * 0.89 - hill - treeBump);
+      }
+      ctx.lineTo(w, h);
+      ctx.closePath();
+      ctx.fill();
     } else if (mode === 'bio8-koi') {
       // Tranquil Koi Pond with River-Pebble Mosaic, Caustics, 10-Segment Sinuous Koi & Blooming Lotus Flowers
       this._drawOceanBackdrop(ctx, w, h, '#051922', '#020a10');
@@ -841,25 +933,51 @@ export class OrganicBioSuite {
       // Hero mother whale
       drawWhaleBody(wx, wy, whaleScale, 1.0, false);
     } else if (mode === 'bio8-fireflies') {
-      // Nocturnal Meadow Fireflies + Layered Swaying Grass Silhouette
+      // Nocturnal Summer Meadow Fireflies + Starry Sky, Distant Treeline & Multi-Plane Botanical Reeds
       const sky = ctx.createLinearGradient(0, 0, 0, h);
-      sky.addColorStop(0, '#040a14');
-      sky.addColorStop(0.75, '#08171c');
-      sky.addColorStop(1, '#06140c');
+      sky.addColorStop(0, '#02060e');
+      sky.addColorStop(0.55, '#07141c');
+      sky.addColorStop(0.84, '#0c201b');
+      sky.addColorStop(1, '#040e08');
       ctx.fillStyle = sky;
       ctx.fillRect(0, 0, w, h);
 
-      // Soft warm bioluminescent firefly bokeh orbs
+      // Subtle summer twilight stars
+      for (let s = 0; s < 54; s++) {
+        const sx = ((s * 0.6180339) % 1) * w;
+        const sy = ((s * 0.381966 + (s % 5) * 0.08) % 1) * h * 0.58;
+        const tw = 0.4 + 0.6 * Math.abs(Math.sin(this.time * (1.2 + (s % 4) * 0.5) + s));
+        ctx.fillStyle = `rgba(226, 242, 255, ${(tw * 0.55).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(sx, sy, s % 6 === 0 ? 1.3 : 0.85, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Distant misty meadow hill & dark forest treeline silhouette
+      ctx.fillStyle = '#071512';
+      ctx.beginPath();
+      ctx.moveTo(0, h);
+      for (let i = 0; i <= 48; i++) {
+        const u = i / 48;
+        const hill = Math.sin(u * Math.PI * 1.4 + 0.5) * 18 + Math.sin(u * 19.0) * 6;
+        ctx.lineTo(u * w, h * 0.78 - hill);
+      }
+      ctx.lineTo(w, h);
+      ctx.closePath();
+      ctx.fill();
+
+      // Soft warm bioluminescent firefly bokeh orbs (depth-layered pulsing lantern glow)
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       for (let i = 0; i < 84; i++) {
         const b = this.bands[i % 32];
-        const px = (0.5 + Math.sin(this.time * (0.28 + (i % 5) * 0.06) + i * 1.37) * 0.46) * w;
-        const py = (0.44 + Math.cos(this.time * (0.24 + (i % 4) * 0.07) + i * 2.13) * 0.38) * h;
-        const glowR = 6 + b * 18;
+        const px = (0.5 + Math.sin(this.time * (0.26 + (i % 5) * 0.055) + i * 1.37) * 0.47) * w;
+        const py = (0.46 + Math.cos(this.time * (0.22 + (i % 4) * 0.065) + i * 2.13) * 0.40) * h;
+        const blink = 0.45 + 0.55 * Math.pow(0.5 + 0.5 * Math.sin(this.time * (1.8 + (i % 5) * 0.4) + i * 2.3), 1.6);
+        const glowR = (7 + b * 18) * (0.65 + (i % 3) * 0.25);
         const fg = ctx.createRadialGradient(px, py, 0, px, py, glowR);
-        fg.addColorStop(0, '#fef9c3');
-        fg.addColorStop(0.35, i % 2 === 0 ? 'rgba(190, 242, 100, 0.78)' : 'rgba(74, 222, 128, 0.72)');
+        fg.addColorStop(0, `rgba(254, 249, 195, ${(0.92 * blink).toFixed(3)})`);
+        fg.addColorStop(0.32, i % 2 === 0 ? `rgba(190, 242, 100, ${(0.70 * blink).toFixed(3)})` : `rgba(74, 222, 128, ${(0.64 * blink).toFixed(3)})`);
         fg.addColorStop(1, 'rgba(0,0,0,0)');
         ctx.fillStyle = fg;
         ctx.beginPath();
@@ -868,17 +986,44 @@ export class OrganicBioSuite {
       }
       ctx.restore();
 
-      // Foreground swaying meadow grass blades
-      for (let g = 0; g < 64; g++) {
-        const gx = (g / 63) * w;
-        const gh = h * (0.14 + (g % 5) * 0.035);
-        const sway = Math.sin(this.time * 1.3 + g * 0.45) * (10 + this.mid * 14);
-        ctx.strokeStyle = g % 2 === 0 ? '#0d2b18' : '#144226';
-        ctx.lineWidth = 2.2;
-        ctx.beginPath();
-        ctx.moveTo(gx, h);
-        ctx.quadraticCurveTo(gx + sway * 0.5, h - gh * 0.55, gx + sway, h - gh);
-        ctx.stroke();
+      // Midground & foreground organic tapered grass blades + tall feathery meadow seed-plumes
+      for (let layer = 0; layer < 2; layer++) {
+        const count = layer === 0 ? 58 : 76;
+        const colA = layer === 0 ? '#091f14' : '#05120b';
+        const colB = layer === 0 ? '#0f2f1e' : '#081b11';
+        for (let g = 0; g < count; g++) {
+          const jitter = Math.sin(g * 19.7 + layer * 7) * 0.008;
+          const gx = ((g + 0.5) / count + jitter) * w;
+          const gh = h * ((layer === 0 ? 0.18 : 0.13) + ((g * 29 + layer * 13) % 11) * 0.014);
+          const sway = Math.sin(this.time * (1.1 + layer * 0.25) + g * 0.42 + layer) * (10 + this.mid * 16);
+          const baseW = layer === 0 ? 2.6 : 4.0;
+          const tipX = gx + sway;
+          const tipY = h - gh;
+          const ctrlX = gx + sway * 0.42;
+          const ctrlY = h - gh * 0.55;
+
+          // Tapered organic grass blade polygon
+          ctx.fillStyle = g % 2 === 0 ? colA : colB;
+          ctx.beginPath();
+          ctx.moveTo(gx - baseW * 0.5, h + 2);
+          ctx.quadraticCurveTo(ctrlX - baseW * 0.22, ctrlY, tipX, tipY);
+          ctx.quadraticCurveTo(ctrlX + baseW * 0.22, ctrlY, gx + baseW * 0.5, h + 2);
+          ctx.closePath();
+          ctx.fill();
+
+          // Occasional wildflower / foxtail grass seed plumes catching faint firefly bounce light
+          if ((g * 7 + layer) % 9 === 0) {
+            ctx.fillStyle = layer === 0 ? 'rgba(134, 239, 172, 0.20)' : 'rgba(190, 242, 100, 0.14)';
+            for (let p = 0; p < 5; p++) {
+              const u = 0.72 + p * 0.065;
+              const px = (1 - u) * (1 - u) * gx + 2 * (1 - u) * u * ctrlX + u * u * tipX;
+              const py = (1 - u) * (1 - u) * h + 2 * (1 - u) * u * ctrlY + u * u * tipY;
+              ctx.beginPath();
+              ctx.arc(px + (p % 2 === 0 ? -3 : 3), py, 2.2 - p * 0.2, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+        }
       }
     } else {
       // bio8-nautilus — Iridescent Chambered Nautilus pompilius Cross-Section with Nacre, Septa & Siphuncle

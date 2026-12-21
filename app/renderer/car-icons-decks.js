@@ -1149,9 +1149,9 @@ function _cariDrawSonyXRC900(host, ctx, w, h, data) {
   const uH = 266;
   host._drawDinBezel(ctx, rx, ry, rw, uH, 'gunmetal', 8);
   ctx.fillStyle = '#b45309'; ctx.fillRect(rx + 26, ry + 14, rw - 52, 2);
-  drawSonyLogo(ctx, rx + 32, ry + 36, 13, { finish: 'copper' });
-  ctx.font = `italic 700 12px ${CARI_FONT_SERIF}`; ctx.fillStyle = '#fbbf24';
-  ctx.fillText('Mobile ES', rx + 88, ry + 36);
+  const sonyW = drawSonyLogo(ctx, rx + 32, ry + 36, 13, { finish: 'copper' }) || 74;
+  ctx.font = `italic 700 12px ${CARI_FONT_SERIF}`; ctx.fillStyle = '#fbbf24'; ctx.textAlign = 'left';
+  ctx.fillText('Mobile ES', rx + 32 + Math.ceil(sonyW) + 10, ry + 36);
   ctx.font = `700 8.5px ${CARI_FONT_MONO}`; ctx.fillStyle = '#cbd5e1'; ctx.textAlign = 'right';
   ctx.fillText('XR-C900  //  COPPER CHASSIS D-TAPE REFERENCE DECK', rx + rw - 32, ry + 35);
 

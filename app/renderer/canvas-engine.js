@@ -37,6 +37,7 @@ import { ArchitecturalLightSuite } from './architectural-light-suite.js';
 import { NextGenDspSuite } from './nextgen-dsp-suite.js';
 import { CircuitPcbSuite } from './circuit-pcb-suite.js';
 import { LabSpectrometerSuite } from './lab-spectrometer-suite.js';
+import { StudioBenchmarkSuite } from './studio-benchmark-suite.js';
 import { ambientBackdrop } from './ambient-backdrop.js';
 import { wasmDsp } from './wasm-dsp.js';
 
@@ -158,7 +159,7 @@ export class SonoraCanvasEngine {
     this.isLight = false;
     this.active = false;
     this.suspended = true;
-    this.dpr = Math.min(window.devicePixelRatio || 1, 3);
+    this.dpr = Math.min(Math.max(window.devicePixelRatio || 1, 1.5), 3);
     this.w = 1;
     this.h = 1;
     this._dt = 0.01667;
@@ -205,6 +206,7 @@ export class SonoraCanvasEngine {
     this.ndsp = new NextGenDspSuite();
     this.pcb = new CircuitPcbSuite();
     this.labSpec = new LabSpectrometerSuite();
+    this.bench = new StudioBenchmarkSuite();
 
     // Lazy scratch canvases (strictly 1x1 when dormant to save VRAM)
     this.specCanvas = document.createElement('canvas');
@@ -509,6 +511,7 @@ export class SonoraCanvasEngine {
   needsMsSpec() {
     return this.active && (
       (this.mode === 'proq' && !!this.proqMsOverlay) ||
+      this.mode === 'meq-midside' ||
       this.mode === 'correlometer' ||
       this.mode.startsWith('phys-') ||
       this.mode.startsWith('ndsp-') ||
@@ -953,12 +956,16 @@ export class SonoraCanvasEngine {
 
   resize() {
     if (this.suspended) return;
-    this.dpr = Math.min(window.devicePixelRatio || 1, 3);
     const rect = this.canvas.getBoundingClientRect();
     this.w = Math.max(1, Math.floor(rect.width));
     this.h = Math.max(1, Math.floor(rect.height));
-    const cw = Math.floor(this.w * this.dpr);
-    const ch = Math.floor(this.h * this.dpr);
+    // Target crisp 4K-equivalent supersampling on 1x displays while capping backing pixels cleanly at 3840x2160
+    const rawDpr = Math.max(window.devicePixelRatio || 1, this.w <= 1920 ? 1.75 : 1.25);
+    const maxScaleW = 3840 / Math.max(1, this.w);
+    const maxScaleH = 2160 / Math.max(1, this.h);
+    this.dpr = Math.max(1, Math.min(rawDpr, 3, maxScaleW, maxScaleH));
+    const cw = Math.max(1, Math.floor(this.w * this.dpr));
+    const ch = Math.max(1, Math.floor(this.h * this.dpr));
     if (this.canvas.width !== cw || this.canvas.height !== ch) {
       this.canvas.width = cw;
       this.canvas.height = ch;
@@ -1334,6 +1341,7 @@ export class SonoraCanvasEngine {
     if (this.mode.startsWith('ndsp-')) { this.ndsp.render(this.ctx, this.w, this.h, this.mode, data, this.getTrackTitle(), this._dt); return; }
     if (this.mode.startsWith('pcb-')) { this.pcb.showEqLine = this.showEqLine; this.pcb.render(this.ctx, this.w, this.h, this.mode, data, this.getTrackTitle(), this._dt); return; }
     if (this.mode.startsWith('spec-')) { this.labSpec.showEqLine = this.showEqLine; this.labSpec.render(this.ctx, this.w, this.h, this.mode, data, this.getTrackTitle(), this._dt); return; }
+    if (this.mode.startsWith('bench-')) { this.bench.render(this.ctx, this.w, this.h, this.mode, data, this.getTrackTitle(), this._dt); return; }
     if (this.mode === 'ecu-tunebench') { this._drawTuneBenchEcu(this.ctx, this.w, this.h, data); return; }
 
     if (this.mode.startsWith('alien-')) {

@@ -60,7 +60,7 @@ export class ArchitecturalLightSuite {
       }
       ctx.stroke();
 
-      // Volumetric crossing moving-head concert beams + fixture yoke housings
+      // Multi-pass feathered volumetric moving-head concert beams + subtle atmospheric haze
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       const heads = 10;
@@ -70,18 +70,32 @@ export class ArchitecturalLightSuite {
         const b = this.bands[Math.min(39, i * 4)];
         const sway = Math.sin(t * (0.85 + this.bass * 0.9) + i * 0.72) * (w * 0.19);
         const ex = sx + sway;
-        const beamW = 36 + b * 95;
+        const beamW = 42 + b * 96;
         const rgb = i % 3 === 0 ? '56, 189, 248' : i % 3 === 1 ? '244, 63, 94' : '168, 85, 247';
-        const g = ctx.createLinearGradient(sx, sy, ex, h);
-        g.addColorStop(0, `rgba(${rgb}, ${(0.32 + b * 0.56).toFixed(3)})`);
-        g.addColorStop(0.65, `rgba(${rgb}, ${(0.08 + b * 0.18).toFixed(3)})`);
-        g.addColorStop(1, `rgba(${rgb}, 0)`);
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.moveTo(sx - 6, sy); ctx.lineTo(sx + 6, sy);
-        ctx.lineTo(ex + beamW, h); ctx.lineTo(ex - beamW, h);
-        ctx.closePath();
-        ctx.fill();
+        const layers = [
+          { topW: 11, botMul: 1.55, a0: 0.10 + b * 0.16, a1: 0.025 + b * 0.05 },
+          { topW: 6.5, botMul: 0.96, a0: 0.20 + b * 0.34, a1: 0.05 + b * 0.11 },
+          { topW: 2.8, botMul: 0.42, a0: 0.30 + b * 0.46, a1: 0.07 + b * 0.14 },
+        ];
+        for (const ly of layers) {
+          const g = ctx.createLinearGradient(sx, sy, ex, h);
+          g.addColorStop(0, `rgba(${rgb}, ${ly.a0.toFixed(3)})`);
+          g.addColorStop(0.58, `rgba(${rgb}, ${ly.a1.toFixed(3)})`);
+          g.addColorStop(1, `rgba(${rgb}, 0)`);
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.moveTo(sx - ly.topW, sy); ctx.lineTo(sx + ly.topW, sy);
+          ctx.lineTo(ex + beamW * ly.botMul, h); ctx.lineTo(ex - beamW * ly.botMul, h);
+          ctx.closePath();
+          ctx.fill();
+        }
+        // Soft fixture lens halo
+        const lensG = ctx.createRadialGradient(sx, sy + 2, 1, sx, sy + 2, 22 + b * 24);
+        lensG.addColorStop(0, `rgba(255, 255, 255, ${(0.45 + b * 0.45).toFixed(3)})`);
+        lensG.addColorStop(0.35, `rgba(${rgb}, ${(0.28 + b * 0.32).toFixed(3)})`);
+        lensG.addColorStop(1, `rgba(${rgb}, 0)`);
+        ctx.fillStyle = lensG;
+        ctx.beginPath(); ctx.arc(sx, sy + 2, 22 + b * 24, 0, Math.PI * 2); ctx.fill();
       }
       ctx.restore();
 
@@ -122,23 +136,25 @@ export class ArchitecturalLightSuite {
 
       const R = Math.min(w, h) * 0.43;
 
-      // Dramatic volumetric stained-glass light shafts streaming down into dark cathedral nave
+      // Dramatic feathered volumetric stained-glass light shafts streaming down into dark cathedral nave
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       for (let r = 0; r < 8; r++) {
         const a = 0.28 + (r - 3.5) * 0.21;
         const reach = Math.max(w, h) * 0.78;
-        const g = ctx.createLinearGradient(cx, cy, cx + Math.cos(a) * reach, cy + Math.sin(a) * reach);
         const col = r % 3 === 0 ? '37, 99, 235' : r % 3 === 1 ? '220, 38, 38' : '245, 158, 11';
-        g.addColorStop(0, `rgba(${col}, ${(0.11 + this.energy * 0.14).toFixed(3)})`);
-        g.addColorStop(0.55, `rgba(${col}, ${(0.03 + this.energy * 0.05).toFixed(3)})`);
-        g.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.moveTo(cx, cy);
-        ctx.arc(cx, cy, reach, a - 0.055, a + 0.055);
-        ctx.closePath();
-        ctx.fill();
+        for (const [spread, mul] of [[0.095, 0.34], [0.056, 0.56], [0.024, 0.80]]) {
+          const g = ctx.createLinearGradient(cx, cy, cx + Math.cos(a) * reach, cy + Math.sin(a) * reach);
+          g.addColorStop(0, `rgba(${col}, ${((0.085 + this.energy * 0.11) * mul).toFixed(3)})`);
+          g.addColorStop(0.55, `rgba(${col}, ${((0.025 + this.energy * 0.042) * mul).toFixed(3)})`);
+          g.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.moveTo(cx, cy);
+          ctx.arc(cx, cy, reach, a - spread, a + spread);
+          ctx.closePath();
+          ctx.fill();
+        }
       }
       ctx.restore();
 
@@ -424,30 +440,36 @@ export class ArchitecturalLightSuite {
       ctx.fillStyle = flG;
       ctx.fillRect(0, floorY, w, h - floorY);
 
-      // Diagonal daylight skylight slits carving across raw concrete & floor light pools
+      // Diagonal daylight skylight slits with feathered penumbra carving across raw concrete & floor light pools
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       const slits = 8, sw = (w * 0.76) / slits;
       for (let i = 0; i < slits; i++) {
         const sx = w * 0.12 + i * sw;
         const b = this.bands[Math.min(39, i * 5)];
-        const alpha = 0.14 + b * 0.48;
+        const alpha = 0.14 + b * 0.44;
         const slant = 95 + this.energy * 35;
-        const g = ctx.createLinearGradient(sx, 0, sx + slant, floorY);
-        g.addColorStop(0, `rgba(255, 251, 240, ${(alpha * 1.15).toFixed(3)})`);
-        g.addColorStop(0.68, `rgba(226, 232, 240, ${(alpha * 0.36).toFixed(3)})`);
-        g.addColorStop(1, 'rgba(226, 232, 240, 0)');
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.moveTo(sx, 0);
-        ctx.lineTo(sx + sw * (0.20 + b * 0.22), 0);
-        ctx.lineTo(sx + sw * (0.28 + b * 0.25) + slant, floorY);
-        ctx.lineTo(sx + slant - 18, floorY);
-        ctx.closePath();
-        ctx.fill();
+        for (const [padTop, padBot, mul] of [[14, 24, 0.30], [0, 0, 0.82]]) {
+          const g = ctx.createLinearGradient(sx, 0, sx + slant, floorY);
+          g.addColorStop(0, `rgba(255, 251, 240, ${(alpha * 1.05 * mul).toFixed(3)})`);
+          g.addColorStop(0.68, `rgba(226, 232, 240, ${(alpha * 0.34 * mul).toFixed(3)})`);
+          g.addColorStop(1, 'rgba(226, 232, 240, 0)');
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.moveTo(sx - padTop, 0);
+          ctx.lineTo(sx + sw * (0.20 + b * 0.22) + padTop, 0);
+          ctx.lineTo(sx + sw * (0.28 + b * 0.25) + slant + padBot, floorY);
+          ctx.lineTo(sx + slant - 18 - padBot, floorY);
+          ctx.closePath();
+          ctx.fill();
+        }
 
-        // Crisp illuminated trapezoid light pool cast onto gallery floor
-        ctx.fillStyle = `rgba(255, 250, 236, ${(0.08 + b * 0.28).toFixed(3)})`;
+        // Illuminated trapezoid light pool cast onto polished gallery floor with soft falloff
+        const poolG = ctx.createLinearGradient(sx + slant, floorY, sx + slant + 36, h);
+        poolG.addColorStop(0, `rgba(255, 250, 236, ${(0.10 + b * 0.28).toFixed(3)})`);
+        poolG.addColorStop(0.65, `rgba(255, 250, 236, ${(0.04 + b * 0.12).toFixed(3)})`);
+        poolG.addColorStop(1, 'rgba(255, 250, 236, 0)');
+        ctx.fillStyle = poolG;
         ctx.beginPath();
         ctx.moveTo(sx + slant - 18, floorY);
         ctx.lineTo(sx + sw * (0.28 + b * 0.25) + slant, floorY);
@@ -536,17 +558,20 @@ export class ArchitecturalLightSuite {
         ctx.lineWidth = Math.max(0.5, Math.min(1.2, r * 0.08));
         ctx.beginPath(); ctx.moveTo(sx, 0); ctx.lineTo(sx, sy - r * 0.9); ctx.stroke();
 
-        // Mirrored wet obsidian floor reflection below horizonY
+        // Mirrored wet obsidian floor reflection below horizonY (transform-feathered ellipse)
         const refY = horizonY + (horizonY - sy) * 0.88;
         if (refY < h + 80) {
           ctx.save();
           ctx.globalCompositeOperation = 'lighter';
           const refR = r * 2.2;
-          const rg = ctx.createRadialGradient(sx, refY, 0.5, sx, refY, refR);
+          ctx.translate(sx, refY);
+          ctx.scale(refR * 0.85, refR * 1.25);
+          const rg = ctx.createRadialGradient(0, 0, 0.05, 0, 0, 1);
           rg.addColorStop(0, `rgba(${o.col}, ${(0.28 * depthA + o.b * 0.16).toFixed(3)})`);
+          rg.addColorStop(0.55, `rgba(${o.col}, ${(0.09 * depthA).toFixed(3)})`);
           rg.addColorStop(1, `rgba(${o.col}, 0)`);
           ctx.fillStyle = rg;
-          ctx.beginPath(); ctx.ellipse(sx, refY, refR * 0.85, refR * 1.25, 0, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.arc(0, 0, 1, 0, Math.PI * 2); ctx.fill();
           ctx.restore();
         }
 
@@ -652,22 +677,27 @@ export class ArchitecturalLightSuite {
       ctx.lineWidth = 1.5;
       ctx.strokeRect(w * 0.06, 0, w * 0.88, 16);
 
-      // Swirling drifting theatrical haze clouds catching emerald/cyan laser light
+      // Swirling drifting theatrical haze clouds catching emerald/cyan laser light (transform-feathered)
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       for (let f = 0; f < 10; f++) {
         const fx = ((this.sparks[f * 5] + t * (0.015 + (f % 3) * 0.006)) % 1.2 - 0.1) * w;
         const fy = h * (0.28 + (f % 4) * 0.14);
         const fr = w * (0.14 + (f % 3) * 0.06);
-        const fogG = ctx.createRadialGradient(fx, fy, 4, fx, fy, fr);
         const rgb = f % 2 === 0 ? '16, 185, 129' : '56, 189, 248';
-        fogG.addColorStop(0, `rgba(${rgb}, ${(0.07 + this.energy * 0.08).toFixed(3)})`);
+        ctx.save();
+        ctx.translate(fx, fy);
+        ctx.scale(fr, fr * 0.45);
+        const fogG = ctx.createRadialGradient(0, 0, 0.04, 0, 0, 1);
+        fogG.addColorStop(0, `rgba(${rgb}, ${(0.075 + this.energy * 0.085).toFixed(3)})`);
+        fogG.addColorStop(0.55, `rgba(${rgb}, ${(0.025 + this.energy * 0.03).toFixed(3)})`);
         fogG.addColorStop(1, 'rgba(0,0,0,0)');
         ctx.fillStyle = fogG;
-        ctx.beginPath(); ctx.ellipse(fx, fy, fr, fr * 0.45, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(0, 0, 1, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
       }
 
-      // 14 Crisp Volumetric Crossing Laser Beams fanning from ceiling apertures down to polished concrete floor
+      // 14 Volumetric Crossing Laser Beams fanning from ceiling apertures down to polished concrete floor
       const beams = 14;
       for (let i = 0; i < beams; i++) {
         const u = i / (beams - 1);
@@ -678,28 +708,36 @@ export class ArchitecturalLightSuite {
         const rgb = i % 2 === 0 ? '16, 185, 129' : '56, 189, 248';
         const fanW = 14 + b * 44;
 
-        const lg = ctx.createLinearGradient(sx, 16, ex, floorY);
-        lg.addColorStop(0, `rgba(${rgb}, ${(0.36 + b * 0.48).toFixed(3)})`);
-        lg.addColorStop(0.75, `rgba(${rgb}, ${(0.12 + b * 0.22).toFixed(3)})`);
-        lg.addColorStop(1, `rgba(${rgb}, 0.02)`);
-        ctx.fillStyle = lg;
-        ctx.beginPath();
-        ctx.moveTo(sx - 2, 16); ctx.lineTo(sx + 2, 16);
-        ctx.lineTo(ex + fanW, floorY); ctx.lineTo(ex - fanW, floorY);
-        ctx.closePath();
-        ctx.fill();
+        // Multi-pass feathered laser scatter fan + crisp inner beam
+        for (const [topW, botMul, mul] of [[5, 1.55, 0.34], [2, 0.88, 0.78]]) {
+          const lg = ctx.createLinearGradient(sx, 16, ex, floorY);
+          lg.addColorStop(0, `rgba(${rgb}, ${((0.34 + b * 0.44) * mul).toFixed(3)})`);
+          lg.addColorStop(0.75, `rgba(${rgb}, ${((0.11 + b * 0.20) * mul).toFixed(3)})`);
+          lg.addColorStop(1, `rgba(${rgb}, 0)`);
+          ctx.fillStyle = lg;
+          ctx.beginPath();
+          ctx.moveTo(sx - topW, 16); ctx.lineTo(sx + topW, 16);
+          ctx.lineTo(ex + fanW * botMul, floorY); ctx.lineTo(ex - fanW * botMul, floorY);
+          ctx.closePath();
+          ctx.fill();
+        }
 
         // Razor-sharp core laser ray
         ctx.strokeStyle = `rgba(220, 255, 248, ${(0.28 + b * 0.62).toFixed(3)})`;
         ctx.lineWidth = 1.2 + b * 1.4;
         ctx.beginPath(); ctx.moveTo(sx, 16); ctx.lineTo(ex, floorY); ctx.stroke();
 
-        // Floor specular reflection pool
-        const poolG = ctx.createRadialGradient(ex, floorY + 12, 2, ex, floorY + 12, fanW * 1.2);
+        // Floor specular reflection pool (transform-feathered ellipse)
+        ctx.save();
+        ctx.translate(ex, floorY + 12);
+        ctx.scale(fanW * 1.35, 22);
+        const poolG = ctx.createRadialGradient(0, 0, 0.05, 0, 0, 1);
         poolG.addColorStop(0, `rgba(${rgb}, ${(0.28 + b * 0.42).toFixed(3)})`);
+        poolG.addColorStop(0.55, `rgba(${rgb}, ${(0.09 + b * 0.14).toFixed(3)})`);
         poolG.addColorStop(1, 'rgba(0,0,0,0)');
         ctx.fillStyle = poolG;
-        ctx.beginPath(); ctx.ellipse(ex, floorY + 12, fanW * 1.2, 18, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(0, 0, 1, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
       }
 
       // Horizontal undulating laser fog-sheet wave cutting across the mid-chamber
@@ -772,19 +810,21 @@ export class ArchitecturalLightSuite {
         ctx.stroke();
       }
 
-      // Upward volumetric holographic projection cone
-      const coneG = ctx.createLinearGradient(cx, stageY, cx, h * 0.08);
-      coneG.addColorStop(0, `rgba(34, 211, 238, ${(0.24 + this.bass * 0.22).toFixed(3)})`);
-      coneG.addColorStop(0.55, `rgba(168, 85, 247, ${(0.12 + this.mid * 0.16).toFixed(3)})`);
-      coneG.addColorStop(1, 'rgba(34, 211, 238, 0)');
-      ctx.fillStyle = coneG;
-      ctx.beginPath();
-      ctx.moveTo(cx - plinthRx * 0.52, stageY + 6);
-      ctx.lineTo(cx + plinthRx * 0.52, stageY + 6);
-      ctx.lineTo(cx + plinthRx * 1.18, h * 0.10);
-      ctx.lineTo(cx - plinthRx * 1.18, h * 0.10);
-      ctx.closePath();
-      ctx.fill();
+      // Upward feathered multi-pass volumetric holographic projection cone
+      for (const [bMul, tMul, aMul] of [[0.70, 1.42, 0.34], [0.50, 1.04, 0.62], [0.28, 0.60, 0.85]]) {
+        const coneG = ctx.createLinearGradient(cx, stageY, cx, h * 0.08);
+        coneG.addColorStop(0, `rgba(34, 211, 238, ${((0.20 + this.bass * 0.18) * aMul).toFixed(3)})`);
+        coneG.addColorStop(0.55, `rgba(168, 85, 247, ${((0.10 + this.mid * 0.13) * aMul).toFixed(3)})`);
+        coneG.addColorStop(1, 'rgba(34, 211, 238, 0)');
+        ctx.fillStyle = coneG;
+        ctx.beginPath();
+        ctx.moveTo(cx - plinthRx * bMul, stageY + 6);
+        ctx.lineTo(cx + plinthRx * bMul, stageY + 6);
+        ctx.lineTo(cx + plinthRx * tMul, h * 0.09);
+        ctx.lineTo(cx - plinthRx * tMul, h * 0.09);
+        ctx.closePath();
+        ctx.fill();
+      }
 
       // 3D Projected Rotating Holographic Toroidal/Geodesic Audio Sculpture floating above the plinth
       const holoCy = h * 0.44;
@@ -862,12 +902,16 @@ export class ArchitecturalLightSuite {
 
       // Palace ceiling rosette medallion & heavy gilt-bronze suspension chain
       const rosRx = Math.min(w * 0.14, 120);
-      const rosG = ctx.createRadialGradient(cx, 0, 4, cx, 0, rosRx);
+      ctx.save();
+      ctx.translate(cx, 4);
+      ctx.scale(rosRx, 18);
+      const rosG = ctx.createRadialGradient(0, -0.2, 0.05, 0, 0, 1);
       rosG.addColorStop(0, '#f5d27a');
       rosG.addColorStop(0.55, '#85581b');
       rosG.addColorStop(1, '#261808');
       ctx.fillStyle = rosG;
-      ctx.beginPath(); ctx.ellipse(cx, 4, rosRx, 18, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(0, 0, 1, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
       ctx.strokeStyle = '#d4af37';
       ctx.lineWidth = 4;
       ctx.beginPath(); ctx.moveTo(cx, 12); ctx.lineTo(cx, h * 0.14); ctx.stroke();

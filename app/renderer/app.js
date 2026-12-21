@@ -14,6 +14,10 @@ import {
 import {
   GALLERY_REALMS, getSuiteMeta, computeSuiteCounts, filterAndSortPresets,
 } from './gallery-taxonomy.js';
+import {
+  DIRECTORY_MODES, DEFAULT_DIRECTORY_MODE, normalizeDirectoryMode,
+} from './directory-modes-data.js';
+import { createDirectoryModesController } from './directory-modes.js';
 import { wasmDsp } from './wasm-dsp.js';
 import { SonoraAudioEngine, freqToNote } from './audio-engine.js';
 import { SonoraCanvasEngine, hex12 } from './canvas-engine.js';
@@ -394,7 +398,7 @@ const state = {
   customGlsl: store.get('sonora.customGlsl', DEFAULT_CUSTOM_GLSL),
   deckControls: store.get('sonora.deckControls', store.get('sonora.sonyControls', true)),
   monitorMode: store.get('sonora.monitor', 'stereo'),
-  glQuality: store.get('sonora.glQuality', 1.25),
+  glQuality: store.get('sonora.glQuality', 1.5),
   lightRig: store.get('sonora.lightRig', 'studio'),
   stageExp: store.get('sonora.stageExp', 1.0),
   stageBloom: store.get('sonora.stageBloom', 1.0),
@@ -406,6 +410,7 @@ const state = {
   driftSeconds: store.get('sonora.driftSec', 30),
   category: 'Directory',
   engineFilter: 'all',
+  directoryMode: normalizeDirectoryMode(store.get('sonora.directoryMode', DEFAULT_DIRECTORY_MODE)),
   galleryView: store.get('sonora.galleryView', 'grid'),
   gallerySort: store.get('sonora.gallerySort', 'curated'),
   recents: store.get('sonora.recents', []),
@@ -1749,10 +1754,130 @@ function closeSourceModal() {
 let lastFilteredGalleryItems = [];
 
 function setAtlasSidebarOpen(open) {
+  const isOpen = Boolean(open);
+  const shell = document.querySelector('#gallery .atlas-shell');
   const sb = $('atlasSidebar');
   const bd = $('atlasSidebarBackdrop');
-  if (sb) sb.classList.toggle('mobile-open', Boolean(open));
-  if (bd) bd.classList.toggle('open', Boolean(open));
+  const btn = $('btnToggleAtlasNav');
+  if (shell) shell.classList.toggle('nav-open', isOpen);
+  if (sb) sb.classList.toggle('mobile-open', isOpen);
+  if (bd) bd.classList.toggle('open', isOpen);
+  if (btn) btn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+}
+
+let directoryModesCtrl = null;
+function getDirectoryModesController() {
+  if (!directoryModesCtrl) {
+    directoryModesCtrl = createDirectoryModesController({
+      hostEl: $('atlasModesStage'),
+      getAllPresets: () => allPresets(),
+      getActivePresetId: () => state.presetId,
+      getFavorites: () => state.favorites,
+      isLightTheme: () => isLightTheme(),
+      getDirectoryMode: () => state.directoryMode,
+      setDirectoryMode: (modeId) => setDirectoryMode(modeId),
+      onPickPreset: (preset, evt) => handlePresetPick(preset, evt),
+      onToggleFavorite: (presetId) => toggleFavorite(presetId),
+      onClose: () => closeGallery(),
+      onShuffle: () => {
+        const pool = allPresets();
+        if (!pool.length) return;
+        let pick = pool[Math.floor(Math.random() * pool.length)];
+        if (pool.length > 1 && pick.id === state.presetId) {
+          pick = pool[(pool.indexOf(pick) + 1) % pool.length];
+        }
+        applyPreset(pick.id);
+        closeGallery();
+      },
+      enqueueThumbnail: (canvas, preset, light) => enqueuePresetThumbnail(canvas, preset, light),
+      prioritizeThumbnails: (root) => prioritizeVisibleThumbnails(root),
+      resetThumbnails: () => resetGalleryThumbnails(),
+    });
+  }
+  return directoryModesCtrl;
+}
+
+function syncDirectoryModeSelectors() {
+  document.querySelectorAll('.dir-mode-card').forEach((card) => {
+    const active = card.dataset.dirMode === state.directoryMode;
+    card.classList.toggle('active', active);
+    card.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+  const quickSel = $('atlasQuickModeSelect');
+  if (quickSel) {
+    if (!quickSel.options.length) {
+      quickSel.innerHTML = DIRECTORY_MODES.map((m) => (
+        `<option value="${m.id}">${escHtml(m.shortName)}</option>`
+      )).join('');
+    }
+    quickSel.value = state.directoryMode;
+  }
+}
+
+function syncGalleryModeVisibility() {
+  const isClassic = state.directoryMode === 'atlas';
+  const shell = document.querySelector('#gallery .atlas-shell');
+  const stage = $('atlasModesStage');
+  if (shell) shell.classList.toggle('hidden', !isClassic);
+  if (stage) stage.classList.toggle('hidden', isClassic);
+}
+
+function setDirectoryMode(modeId, { openGalleryNow = false, silent = false } = {}) {
+  const next = normalizeDirectoryMode(modeId);
+  state.directoryMode = next;
+  store.set('sonora.directoryMode', next);
+  syncDirectoryModeSelectors();
+  syncGalleryModeVisibility();
+
+  const meta = DIRECTORY_MODES.find((m) => m.id === next);
+  const galleryWasOpen = Boolean($('gallery')?.classList.contains('open'));
+  if (openGalleryNow) {
+    openGallery();
+  } else if (galleryWasOpen) {
+    if (next === 'atlas') {
+      renderAtlasSidebar();
+      renderGalleryGrid();
+    } else {
+      getDirectoryModesController().render();
+    }
+  }
+  if (!silent && !galleryWasOpen && meta) {
+    toast(`Directory style: ${meta.name}`);
+  }
+}
+
+function createDirectoryModeSettingsSection() {
+  const sec = document.createElement('div');
+  sec.className = 'section dir-mode-settings-section';
+  sec.innerHTML = `
+    <div class="dir-mode-section-head">
+      <div>
+        <div class="section-title" style="margin-bottom:2px">Directory Browser Style</div>
+        <div class="choice-sub">Choose how all 505 visuals are organized and browsed</div>
+      </div>
+      <button type="button" class="ghost-btn sm dir-mode-open-btn" data-open-dir-preview>Open Directory</button>
+    </div>
+    <div class="shell-cards dir-mode-list" role="radiogroup" aria-label="Directory browser style">
+      ${DIRECTORY_MODES.map((m) => `
+        <button type="button"
+          class="choice-card dir-mode-card ${m.id === state.directoryMode ? 'active' : ''}"
+          data-dir-mode="${m.id}"
+          aria-pressed="${m.id === state.directoryMode ? 'true' : 'false'}">
+          <div>
+            <div class="choice-title">${escHtml(m.name)}</div>
+            <div class="choice-sub">${escHtml(m.desc)}</div>
+          </div>
+        </button>
+      `).join('')}
+    </div>
+  `;
+  sec.querySelectorAll('.dir-mode-card').forEach((btn) => {
+    btn.onclick = () => setDirectoryMode(btn.dataset.dirMode);
+  });
+  sec.querySelector('[data-open-dir-preview]')?.addEventListener('click', () => {
+    openGallery();
+  });
+  return sec;
 }
 
 function selectAtlasCategory(cat, { clearSearch = false } = {}) {
@@ -2220,6 +2345,9 @@ function buildVisualTab() {
   host.innerHTML = '';
   visualControls.length = 0;
   const isElectron = !!window.desktop?.isElectron;
+
+  // Directory Browser Style Selector — choose between all 5 curated concepts + Classic Atlas
+  host.appendChild(createDirectoryModeSettingsSection());
 
   // Global Motion & Precision Engine Card — applies across ALL 60 2D, Hardware Deck & 3D visuals
   const motionSec = document.createElement('div');
@@ -2942,6 +3070,9 @@ function buildWindowTab() {
   `;
 
   paintIcons(host);
+
+  // Insert Directory Browser Style list at the top of System tab too for easy discovery
+  host.prepend(createDirectoryModeSettingsSection());
 
   host.querySelectorAll('.shell-card').forEach((card) => {
     card.onclick = () => setUIShell(card.dataset.shell);
@@ -3825,6 +3956,18 @@ function openGallery(category = null) {
     state.category = category;
   }
   setAtlasSidebarOpen(false);
+  syncDirectoryModeSelectors();
+  syncGalleryModeVisibility();
+  $('gallery').classList.add('open');
+
+  if (state.directoryMode !== 'atlas') {
+    const ctrl = getDirectoryModesController();
+    if (category) ctrl.focusCategory(category);
+    ctrl.render();
+    wake();
+    return;
+  }
+
   sync3DStatusUI();
   syncAtlasNowPlaying();
   renderAtlasSidebar();
@@ -3833,7 +3976,6 @@ function openGallery(category = null) {
   $('atlasViewToggle')?.querySelectorAll('button').forEach((b) => {
     b.classList.toggle('active', (b.dataset.view || 'grid') === state.galleryView);
   });
-  $('gallery').classList.add('open');
   renderGalleryGrid();
   requestAnimationFrame(() => {
     document.querySelector('#atlasSidebar button.active')?.scrollIntoView({ block: 'nearest' });
@@ -4912,8 +5054,13 @@ function wireUI() {
 
   // Audio Transport + Horizontal EQ Line Toggle + Seamless A-B Section Loop
   $('btnPlay').onclick = () => {
-    if (!audio.kind) audio.startSynth('nocturne');
-    else audio.togglePlayPause();
+    if (!audio.kind) {
+      audio.startSynth('nocturne');
+      dismissEmptyCue();
+    } else if (!audio.togglePlayPause()) {
+      audio.startSynth('nocturne');
+      dismissEmptyCue();
+    }
   };
   if ($('btnEqLine')) {
     $('btnEqLine').onclick = () => setShowEqLine(!state.showEqLine);
@@ -4998,12 +5145,21 @@ function wireUI() {
   const btnToggleNav = $('btnToggleAtlasNav');
   if (btnToggleNav) {
     btnToggleNav.onclick = () => {
-      const open = !$('atlasSidebar')?.classList.contains('mobile-open');
-      setAtlasSidebarOpen(open);
+      const shell = document.querySelector('#gallery .atlas-shell');
+      const isCurrentlyOpen = Boolean(shell?.classList.contains('nav-open') || $('atlasSidebar')?.classList.contains('mobile-open'));
+      setAtlasSidebarOpen(!isCurrentlyOpen);
     };
   }
+  const btnCloseNav = $('btnCloseAtlasNav');
+  if (btnCloseNav) btnCloseNav.onclick = () => setAtlasSidebarOpen(false);
   const sbBackdrop = $('atlasSidebarBackdrop');
   if (sbBackdrop) sbBackdrop.onclick = () => setAtlasSidebarOpen(false);
+
+  const quickModeSel = $('atlasQuickModeSelect');
+  if (quickModeSel) {
+    syncDirectoryModeSelectors();
+    quickModeSel.onchange = () => setDirectoryMode(quickModeSel.value);
+  }
 
   const btnAtlasPrev = $('btnAtlasPrev');
   if (btnAtlasPrev) btnAtlasPrev.onclick = () => stepPreset(-1);

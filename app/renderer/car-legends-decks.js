@@ -669,9 +669,9 @@ function _carlDrawAlpine7909Stack(host, ctx, w, h, data) {
   // Lower 1-DIN: Alpine 3347 Spectrum Analyzer & 7-Band Illuminated Mechanical Slider EQ
   const lY = ry + uH + 20, lH = rh - uH - 20;
   host._drawDinBezel(ctx, rx, lY, rw, lH, 'dash', 8);
-  drawHardwareEmblem(ctx, 'ALPINE', rx + 26, lY + 27, 10.5, { finish: 'chrome', align: 'left' });
+  const alpW = drawHardwareEmblem(ctx, 'ALPINE', rx + 26, lY + 27, 10.5, { finish: 'chrome', align: 'left' }) || 76;
   ctx.font = `700 9.5px ${CARL_FONT_MONO}`; ctx.fillStyle = ledCol; ctx.textAlign = 'left';
-  ctx.fillText('3347  ·  DIGITAL SPECTRUM ANALYZER & 7-BAND GRAPHIC EQ', rx + 114, lY + 26);
+  ctx.fillText('3347  ·  DIGITAL SPECTRUM ANALYZER & 7-BAND GRAPHIC EQ', rx + 26 + Math.ceil(alpW) + 12, lY + 26);
 
   // Left Alpine 3347 7-Band Dual-Color Micro-LED Spectrum
   const ax = rx + 28, ay = lY + 46, aw = 340, ah = lH - 70;

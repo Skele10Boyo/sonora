@@ -625,153 +625,293 @@ vec3 drawSculptedDashSurface(vec2 euv, float hw, float cowlY, vec3 matBase, vec3
 }
 `;
 
+// Shared 3D Suspended Micro-LED Strand Curtain Optics (18 staggered depth planes, anti-aliased discrete diode cores,
+// controlled optical DOF bokeh halos, whisper-thin vertical tensioned wire glint & wide horizontal/ultrawide framing)
+const VOXEL_STRAND_GLSL = `
+float vxGyroid(vec3 p) {
+  float g1 = dot(sin(p), cos(p.yzx));
+  float g2 = dot(sin(p * 1.93 + vec3(1.4, 2.7, 0.9)), cos(p.zxy * 1.93));
+  return (g1 * 0.65 + g2 * 0.35) * 0.34 + 0.5;
+}
+void vxSetupCamera(out vec3 ro, out vec3 rd, out float spanX, float yawAmp, float camDist) {
+  vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / max(1.0, uRes.y);
+  float hw = glHalfW();
+  spanX = clamp(hw * 2.08, 1.75, 4.30);
+  // Subtle non-zero sculptural yaw & pitch offset prevents orthogonal grid lock while drifting smoothly
+  float yaw = 0.14 + sin(uTime * 0.17) * yawAmp + clamp(uCam.x * 0.58, -0.55, 0.55);
+  float pitch = 0.065 + sin(uTime * 0.12) * 0.048 + clamp(uCam.y * 0.34, -0.28, 0.28);
+  ro = vec3(sin(yaw) * camDist, pitch * 1.25, cos(yaw) * camDist);
+  vec3 ta = vec3(0.0, 0.0, 0.0);
+  vec3 ww = normalize(ta - ro);
+  vec3 uu = normalize(cross(ww, vec3(0.0, 1.0, 0.0)));
+  vec3 vv = cross(uu, ww);
+  rd = normalize(uv.x * uu + uv.y * vv + 1.42 * ww);
+}
+vec3 vxBackdrop(vec2 uv, vec3 tintA, vec3 tintB) {
+  float r = length(uv * vec2(0.52, 1.08));
+  vec3 bg = mix(tintA, vec3(0.002, 0.003, 0.007), smoothstep(0.0, 1.15, r));
+  bg += tintB * exp(-r * r * 3.4) * (0.22 + uEnergy * 0.22);
+  return bg;
+}
+vec3 vxShadeBead(vec3 hp, vec3 node, float tHit, float focusDist, float val, vec3 colLo, vec3 colHi, float edgeFade, float depthFade) {
+  float pxSz = tHit / max(480.0, uRes.y) * 1.32;
+  float dWire = abs(hp.x - node.x);
+  float dBead = length(hp.xy - node.xy);
+
+  // Whisper-thin vertical tensioned suspension filament catching delicate light near energized LEDs
+  float wireW = max(0.0014, pxSz * 0.52);
+  float wire = exp(-pow(dWire / wireW, 2.0));
+  vec3 wireCol = mix(vec3(0.18, 0.22, 0.36), colLo, 0.62) * wire * (0.0035 + val * 0.042) * edgeFade * depthFade;
+
+  if (val < 0.035) return wireCol;
+
+  // Perspective-scaled optical bokeh halo & crisp jewel-like incandescent diode core
+  float dof = 1.0 + abs(tHit - focusDist) * 0.30;
+  float coreR = max(0.0052, pxSz * 1.18) * (0.82 + 0.34 * min(val, 1.2));
+  float haloR = max(0.0140, pxSz * 2.55) * dof * (0.76 + 0.38 * min(val, 1.2));
+
+  float core = exp(-pow(dBead / coreR, 2.2));
+  float halo = exp(-pow(dBead / haloR, 1.75));
+
+  // Crisp incandescent white-tinted LED pinpoint transitioning smoothly into saturated chroma halo
+  float vClamped = clamp(val, 0.0, 1.25);
+  float hot = smoothstep(0.45, 1.05, vClamped);
+  vec3 ledCol = mix(colLo, colHi, clamp(vClamped * 0.92, 0.0, 1.0));
+  vec3 whiteCore = mix(colHi, vec3(0.99, 0.995, 1.0), 0.78);
+
+  vec3 bead = whiteCore * core * (0.88 + hot * 1.15) * vClamped
+            + ledCol * halo * (0.20 + vClamped * 0.34);
+
+  return wireCol + bead * edgeFade * depthFade;
+}
+`;
+
 const SHADERS = {
-  // 1. ORBITAL EARTH — Seamless 3D Tectonic Terrain, Relief Normals, Cloud Shadows & Rayleigh Limb
+  // 1. ORBITAL EARTH — Photorealistic Night-Side Golden City Globe + Dotted Particle Shell + 3D Prismatic Equatorial Spectrum Ring
   gaia: COMMON_HEADER + `
+float gaiaHash11(float p) {
+  return fract(sin(p * 127.1 + 311.7) * 43758.5453123);
+}
+
+float gaiaHash12(vec2 p) {
+  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+}
+
 float continentField(vec3 p) {
   vec3 warp = vec3(
-    fbm3(p * 2.1 + vec3(0.0, 1.4, 2.8)),
-    fbm3(p * 2.1 + vec3(4.2, 0.5, 1.1)),
-    fbm3(p * 2.1 + vec3(2.3, 5.1, 0.4))
+    fbm3(p * 2.0 + vec3(0.4, 1.2, 2.4)),
+    fbm3(p * 2.0 + vec3(4.1, 0.7, 1.3)),
+    fbm3(p * 2.0 + vec3(2.2, 4.9, 0.6))
   );
-  float macro = fbm3(p * 2.35 + (warp - 0.5) * 1.15);
-  float detail = fbm3(p * 9.5 + warp * 1.6);
-  float mtn = ridged3(p * 15.0 + warp * 2.0);
-  return macro * 0.72 + detail * 0.18 + mtn * 0.22 - 0.06;
+  // Subtle continental shaping biased toward rich Americas-like north-south landmass silhouette
+  float americaBias = exp(-pow((p.x + 0.08 - p.y * 0.22) * 2.2, 2.0)) * smoothstep(-0.85, 0.85, p.y) * 0.14;
+  float macro = fbm3(p * 2.25 + (warp - 0.5) * 1.18);
+  float detail = fbm3(p * 9.8 + warp * 1.6);
+  float mtn = ridged3(p * 14.5 + warp * 1.9);
+  return macro * 0.70 + detail * 0.18 + mtn * 0.20 + americaBias - 0.09;
 }
 
 float cloudField(vec3 p, float t) {
   vec3 swirl = vec3(
-    fbm3(p * 3.2 + vec3(t * 0.03, -t * 0.015, 0.0)),
-    fbm3(p * 3.2 + vec3(3.7, t * 0.025, 1.9)),
-    fbm3(p * 3.2 + vec3(1.2, 6.1, -t * 0.02))
+    fbm3(p * 3.1 + vec3(t * 0.025, -t * 0.012, 0.0)),
+    fbm3(p * 3.1 + vec3(3.7, t * 0.02, 1.9)),
+    fbm3(p * 3.1 + vec3(1.2, 6.1, -t * 0.018))
   );
-  float cBase = fbm3(p * 4.6 + (swirl - 0.5) * 1.65 + vec3(t * 0.04, 0.0, 0.0));
-  float cFine = fbm3(p * 13.5 + swirl * 2.1 - vec3(t * 0.05, 0.0, 0.0));
-  return smoothstep(0.49, 0.79, cBase * 0.76 + cFine * 0.28);
+  float cBase = fbm3(p * 4.4 + (swirl - 0.5) * 1.55 + vec3(t * 0.03, 0.0, 0.0));
+  float cFine = fbm3(p * 12.5 + swirl * 2.0 - vec3(t * 0.04, 0.0, 0.0));
+  return smoothstep(0.50, 0.80, cBase * 0.76 + cFine * 0.26);
+}
+
+vec3 rainbowSpectrum(float u) {
+  // Smooth studio-grade prismatic palette: warm amber-gold -> emerald -> cyan -> sapphire -> violet -> rose-gold
+  vec3 c0 = vec3(1.00, 0.66, 0.26);
+  vec3 c1 = vec3(0.98, 0.84, 0.34);
+  vec3 c2 = vec3(0.24, 0.86, 0.56);
+  vec3 c3 = vec3(0.22, 0.78, 1.00);
+  vec3 c4 = vec3(0.52, 0.44, 0.98);
+  vec3 c5 = vec3(0.95, 0.42, 0.72);
+  float t = fract(u) * 6.0;
+  if (t < 1.0) return mix(c0, c1, t);
+  if (t < 2.0) return mix(c1, c2, t - 1.0);
+  if (t < 3.0) return mix(c2, c3, t - 2.0);
+  if (t < 4.0) return mix(c3, c4, t - 3.0);
+  if (t < 5.0) return mix(c4, c5, t - 4.0);
+  return mix(c5, c0, t - 5.0);
+}
+
+vec3 evalEquatorialRing(vec3 hitP, float rad) {
+  float r = length(hitP.xz);
+  float ang = atan(hitP.z, hitP.x); // -pi..pi
+  float uAng = fract((ang + 3.14159265) / 6.2831853 + 0.58);
+  vec3 specCol = rainbowSpectrum(uAng);
+  float audioAmp = fft(clamp(abs(sin(ang * 2.0 + uTime * 0.15)) * 0.82 + 0.05, 0.03, 0.92));
+
+  vec3 ringCol = vec3(0.0);
+
+  // 1. Razor-sharp glowing prismatic inner ring encircling the planet
+  float coreR = rad * 1.15;
+  float dCore = abs(r - coreR);
+  float coreLine = exp(-dCore * 76.0);
+  float coreGlow = exp(-dCore * 18.0) * 0.48;
+  ringCol += (specCol * (coreLine * 1.45 + coreGlow) + vec3(1.0) * coreLine * 0.52) * (0.95 + uEnergy * 0.35);
+
+  // 2. Crisp finely spaced radial equalizer rays radiating outward from coreR
+  float raySpan = rad * (0.72 + audioAmp * 0.58 + uBass * 0.16);
+  float rStart = coreR + 0.015;
+  if (r > rStart && r < rStart + raySpan + 0.12) {
+    float spokes = 168.0;
+    float aCell = fract(uAng * spokes);
+    float spokeMask = smoothstep(0.18, 0.42, aCell) * (1.0 - smoothstep(0.58, 0.82, aCell));
+    float spokeId = floor(uAng * spokes);
+    float jitter = 0.52 + 0.48 * gaiaHash11(spokeId * 1.37);
+    float bandVal = fft(clamp(fract(spokeId / 42.0) * 0.82 + 0.04, 0.02, 0.94));
+    float localLen = rad * (0.34 + (0.32 * jitter + 0.58 * bandVal) * (0.85 + uEnergy * 0.45));
+    float radProg = clamp((r - rStart) / max(0.05, localLen), 0.0, 1.0);
+    float tipFade = (1.0 - smoothstep(0.72, 1.0, radProg)) * smoothstep(0.0, 0.06, radProg);
+    float softDisc = exp(-max(0.0, r - coreR) * 2.2) * 0.14;
+    ringCol += specCol * (spokeMask * tipFade * 0.88 + softDisc);
+  }
+
+  // 3. Delicate outer dotted orbital star-particle belt
+  float outerR = rad * 2.32;
+  float outerBand = exp(-pow((r - outerR) * 6.5, 2.0));
+  if (outerBand > 0.01) {
+    vec2 pGrid = vec2(uAng * 190.0, (r - outerR) * 28.0);
+    vec2 cellId = floor(pGrid);
+    vec2 cellF = fract(pGrid) - 0.5;
+    float rnd = gaiaHash12(cellId + vec2(3.7, 9.1));
+    float dotMask = smoothstep(0.24, 0.04, length(cellF - (vec2(rnd, fract(rnd * 17.3)) - 0.5) * 0.55));
+    float keep = step(0.58, rnd);
+    ringCol += mix(vec3(0.95, 0.90, 0.82), specCol, 0.35) * dotMask * keep * outerBand * (0.95 + uHigh * 0.45);
+  }
+  return ringCol;
+}
+
+vec3 evalParticleShell(vec3 ro, vec3 rd, float shellR) {
+  float b = dot(ro, rd);
+  float c = dot(ro, ro) - shellR * shellR;
+  float disc = b * b - c;
+  if (disc <= 0.0) return vec3(0.0);
+  float sq = sqrt(disc);
+  vec3 acc = vec3(0.0);
+  for (int k = 0; k < 2; k++) {
+    float tS = (k == 0) ? (-b - sq) : (-b + sq);
+    if (tS <= 0.0) continue;
+    vec3 p = normalize(ro + rd * tS);
+    p.xz = rot2(-uTime * 0.055) * p.xz;
+    float lat = asin(clamp(p.y, -1.0, 1.0));
+    float lon = atan(p.z, p.x);
+    vec2 g = vec2(lon * 34.0 / 3.14159, lat * 26.0 / 3.14159);
+    vec2 cid = floor(g);
+    vec2 cf = fract(g) - 0.5;
+    float rHash = gaiaHash12(cid + vec2(11.4, 5.2));
+    float dotM = smoothstep(0.18, 0.03, length(cf - (vec2(rHash, fract(rHash * 13.7)) - 0.5) * 0.45));
+    float edgeHighlight = pow(1.0 - abs(dot(p, -rd)), 1.65);
+    float goldArc = smoothstep(0.15, 0.85, dot(p, normalize(vec3(0.65, 0.65, 0.25))));
+    vec3 dCol = mix(vec3(0.72, 0.82, 0.95), vec3(1.0, 0.80, 0.44), goldArc * 0.82);
+    acc += dCol * dotM * step(0.42, rHash) * (0.24 + edgeHighlight * 0.85) * (k == 0 ? 1.0 : 0.42);
+  }
+  return acc;
 }
 
 void main() {
   vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
-  vec3 ro = vec3(0.0, 0.0, 3.25);
-  vec3 rd = normalize(vec3(uv, -1.58));
+  // Subtle camera elevation looking gently down at the equatorial spectrum plane
+  vec3 ro = vec3(0.0, 0.72, 3.35);
+  vec3 target = vec3(0.0, -0.02, 0.0);
+  vec3 fwd = normalize(target - ro);
+  vec3 rightV = normalize(cross(fwd, vec3(0.0, 1.0, 0.0)));
+  vec3 upV = cross(rightV, fwd);
+  vec3 rd = normalize(fwd * 1.72 + rightV * uv.x + upV * uv.y);
 
-  // Deep space + sub-pixel pinpoint starfield
-  vec3 col = vec3(0.006, 0.010, 0.020) + starField(uv + uCam * 0.12);
+  // Obsidian deep-space backdrop with faint studio radial vignette
+  vec3 col = vec3(0.008, 0.011, 0.018) * (1.0 - length(uv) * 0.45) + starField(uv + uCam * 0.08) * 0.55;
 
-  float rad = 0.84 + uBass * 0.012;
+  float rad = 0.78 + uBass * 0.010;
   float b = dot(ro, rd);
   float c = dot(ro, ro) - rad * rad;
   float h = b * b - c;
+  float tSphere = h > 0.0 ? (-b - sqrt(h)) : 1e9;
 
-  vec3 sunDir = normalize(vec3(1.25, 0.42, 0.78));
+  // Ray intersection with tilted equatorial spectrum plane (y = 0)
+  vec3 planeN = normalize(vec3(0.0, 1.0, 0.08));
+  float denom = dot(rd, planeN);
+  float tPlane = abs(denom) > 0.0005 ? (-dot(ro, planeN) / denom) : -1.0;
+  vec3 ringHit = ro + rd * max(tPlane, 0.0);
+  bool hasRing = tPlane > 0.0;
+  vec3 ringCol = hasRing ? evalEquatorialRing(ringHit, rad) : vec3(0.0);
 
-  // Outer Rayleigh atmospheric scattering limb
-  float minDist = length(cross(ro, rd));
-  float limbDist = max(0.0, minDist - rad);
-  float sunSide = 0.35 + 0.65 * clamp(dot(normalize(vec3(uv, 0.2)), sunDir), 0.0, 1.0);
-  float rayleigh = exp(-limbDist * 16.0) * sunSide;
-  col += vec3(0.18, 0.56, 0.98) * rayleigh * (0.48 + uEnergy * 0.22);
-
-  if (h > 0.0) {
-    float tHit = -b - sqrt(h);
-    vec3 pos = ro + rd * tHit;
-    vec3 n = normalize(pos);
-
-    // Axial tilt + smooth orbital rotation + mouse camera orbit
-    vec3 rn = n;
-    rn.yz = rot2(0.32 + uCam.y * 1.35) * rn.yz;
-    rn.xz = rot2(uTime * 0.075 + uCam.x * 2.6) * rn.xz;
-
-    float seaLevel = 0.505;
-    float elev = continentField(rn);
-    float coast = smoothstep(seaLevel - 0.012, seaLevel + 0.014, elev);
-    float landAlt = clamp((elev - seaLevel) / 0.32, 0.0, 1.0);
-
-    // 3D finite-difference terrain relief bump normal (crisp mountain shadows at terminator)
-    vec3 upRef = abs(rn.y) < 0.92 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
-    vec3 t1 = normalize(cross(upRef, rn));
-    vec3 t2 = cross(rn, t1);
-    float eps = 0.0055;
-    float dh1 = continentField(normalize(rn + t1 * eps)) - elev;
-    float dh2 = continentField(normalize(rn + t2 * eps)) - elev;
-    // Rotate relief tangent back to view space normal perturbation
-    vec3 viewT1 = normalize(cross(vec3(0.0, 1.0, 0.0), n + vec3(0.0001)));
-    vec3 viewT2 = cross(n, viewT1);
-    vec3 nBump = normalize(n - (viewT1 * dh1 + viewT2 * dh2) * (coast * 5.2));
-
-    float ndl = dot(n, sunDir);
-    float ndlBump = dot(nBump, sunDir);
-    float day = smoothstep(-0.10, 0.22, ndl);
-    float diffLand = max(0.0, ndlBump);
-    float sunset = exp(-pow((ndl - 0.02) * 6.5, 2.0));
-
-    // Bathymetry & realistic ocean shading
-    float shelf = smoothstep(seaLevel - 0.085, seaLevel, elev);
-    vec3 deepSea = vec3(0.012, 0.048, 0.135);
-    vec3 midSea  = vec3(0.024, 0.135, 0.285);
-    vec3 reefSea = vec3(0.055, 0.360, 0.460);
-    vec3 oceanCol = mix(mix(deepSea, midSea, smoothstep(-0.2, 0.8, ndl)), reefSea, shelf * 0.72);
-
-    // Physical Earth land biomes (forest, savanna/desert belt, alpine rock, snow, polar caps)
-    float lat = abs(rn.y);
-    float moisture = fbm3(rn * 6.0 + vec3(7.1, 2.3, 4.5));
-    float arid = smoothstep(0.14, 0.34, lat) * (1.0 - smoothstep(0.36, 0.58, lat)) * smoothstep(0.35, 0.68, 1.0 - moisture);
-
-    vec3 forest = mix(vec3(0.045, 0.145, 0.065), vec3(0.115, 0.235, 0.095), moisture);
-    vec3 desert = mix(vec3(0.46, 0.36, 0.22), vec3(0.62, 0.50, 0.34), moisture);
-    vec3 rock   = vec3(0.24, 0.22, 0.20);
-    vec3 snow   = vec3(0.92, 0.95, 0.98);
-
-    vec3 landCol = mix(forest, desert, arid * 0.88);
-    landCol = mix(landCol, rock, smoothstep(0.38, 0.68, landAlt));
-    landCol = mix(landCol, snow, smoothstep(0.66, 0.88, landAlt + lat * 0.28));
-
-    // Polar sea & continental ice caps
-    float iceMask = smoothstep(0.76, 0.85, lat + (moisture - 0.5) * 0.16);
-    vec3 surf = mix(oceanCol, landCol, coast);
-    surf = mix(surf, snow, iceMask);
-
-    // Dual-sample swirling 3D clouds + surface cloud shadow
-    float clouds = cloudField(rn, uTime);
-    vec3 sunRot = sunDir;
-    sunRot.yz = rot2(0.32 + uCam.y * 1.35) * sunRot.yz;
-    sunRot.xz = rot2(uTime * 0.075 + uCam.x * 2.6) * sunRot.xz;
-    float cloudShd = cloudField(normalize(rn + sunRot * 0.018), uTime);
-    surf *= 1.0 - cloudShd * 0.42 * day;
-
-    // Ocean sun specular reflection (masked by land, ice & clouds)
-    vec3 halfV = normalize(sunDir - rd);
-    float oceanMask = (1.0 - coast) * (1.0 - iceMask) * (1.0 - clouds * 0.85);
-    float spec = pow(max(dot(n, halfV), 0.0), 72.0) * oceanMask * day;
-
-    vec3 litPlanet = surf * (0.018 + mix(max(ndl, 0.0), diffLand, coast) * 1.12);
-    vec3 cloudTint = mix(vec3(0.95, 0.97, 1.0), vec3(1.0, 0.68, 0.44), sunset * 0.65);
-    litPlanet = mix(litPlanet, cloudTint * (0.04 + max(ndl + 0.06, 0.0) * 1.08), clouds * 0.88);
-    litPlanet += vec3(1.0, 0.93, 0.80) * spec * 0.85;
-
-    // Fine night-side coastal & urban filament networks (subtle audio response)
-    float urban = ridged3(rn * 42.0) * smoothstep(0.48, 0.68, fbm3(rn * 14.0));
-    float habitable = coast * (1.0 - iceMask) * (1.0 - smoothstep(0.45, 0.72, landAlt)) * (1.0 - clouds * 0.7);
-    float fftBand = fft(clamp(abs(rn.y) * 0.85 + 0.05, 0.02, 0.95));
-    float cityGlow = smoothstep(0.42, 0.78, urban) * habitable * (1.0 - smoothstep(-0.14, 0.08, ndl));
-    litPlanet += vec3(1.0, 0.74, 0.36) * cityGlow * (0.55 + fftBand * 0.95 + uMid * 0.55);
-
-    // Delicate magnetic-pole aurora crown
-    float aurBand = exp(-pow((lat - 0.76) * 14.0, 2.0));
-    float aurCurtain = smoothstep(0.45, 0.82, fbm3(vec3(rn.x * 16.0 + uTime * 0.35, rn.z * 16.0, uTime * 0.2)));
-    vec3 aurCol = mix(vec3(0.12, 0.92, 0.58), vec3(0.22, 0.68, 1.0), moisture);
-    litPlanet += aurCol * aurBand * aurCurtain * (0.28 + uBass * 0.85 + uHigh * 0.45) * (1.0 - day * 0.65);
-
-    // Inner atmospheric Fresnel scatter + golden terminator rim
-    float fres = pow(1.0 - max(dot(n, -rd), 0.0), 3.6);
-    vec3 atmoRim = mix(vec3(0.20, 0.62, 1.0), vec3(1.0, 0.56, 0.28), sunset * 0.55);
-    col = litPlanet + atmoRim * fres * (0.16 + 0.78 * smoothstep(-0.25, 0.45, ndl));
+  // Back half of the equatorial spectrum ring renders BEHIND the Earth
+  if (hasRing && tPlane >= tSphere) {
+    col += ringCol;
   }
 
-  // Filmic contrast curve
-  col = col / (1.0 + col * 0.22);
-  col = pow(max(col, 0.0), vec3(0.94));
+  // Sun coming from upper-right-back so the viewer sees a dramatic twilight/night hemisphere
+  vec3 sunDir = normalize(vec3(0.55, 0.76, -0.34));
+
+  // Outer cool-silver/cyan Rayleigh atmospheric halo around limb
+  float minDist = length(cross(ro, rd));
+  float limbDist = max(0.0, minDist - rad);
+  float rayleigh = exp(-limbDist * 22.0);
+  col += vec3(0.42, 0.68, 0.96) * rayleigh * (0.46 + uEnergy * 0.16);
+
+  if (h > 0.0) {
+    vec3 pos = ro + rd * tSphere;
+    vec3 n = normalize(pos);
+
+    vec3 rn = n;
+    rn.yz = rot2(0.18 + uCam.y * 1.15) * rn.yz;
+    rn.xz = rot2(uTime * 0.055 + 0.55 + uCam.x * 2.2) * rn.xz;
+
+    float seaLevel = 0.49;
+    float elev = continentField(rn);
+    float coast = smoothstep(seaLevel - 0.014, seaLevel + 0.016, elev);
+    float landAlt = clamp((elev - seaLevel) / 0.30, 0.0, 1.0);
+    float lat = abs(rn.y);
+
+    float ndl = dot(n, sunDir);
+    float day = smoothstep(-0.14, 0.28, ndl);
+    float clouds = cloudField(rn, uTime);
+
+    // Sleek dark midnight navy oceans & charcoal slate land under grazing polar moonlight/sunlight
+    vec3 oceanCol = mix(vec3(0.016, 0.028, 0.056), vec3(0.07, 0.15, 0.28), day);
+    vec3 landBase = mix(vec3(0.032, 0.040, 0.052), vec3(0.32, 0.36, 0.42), day);
+    vec3 snow = vec3(0.84, 0.90, 0.96);
+    float iceMask = smoothstep(0.68, 0.84, lat + (elev - 0.5) * 0.18);
+    vec3 surf = mix(oceanCol, landBase, coast);
+    surf = mix(surf, snow, iceMask * (0.35 + day * 0.65));
+
+    vec3 litPlanet = surf * (0.14 + max(ndl, 0.0) * 1.15);
+    litPlanet = mix(litPlanet, vec3(0.86, 0.91, 0.98) * (0.08 + max(ndl + 0.12, 0.0) * 1.05), clouds * 0.68);
+
+    // Rich golden-amber continental city-light constellations across the night hemisphere
+    float urbanFine = ridged3(rn * 48.0);
+    float urbanCluster = smoothstep(0.40, 0.72, fbm3(rn * 11.5 + vec3(1.7, 2.9, 0.8)));
+    float coastBoost = smoothstep(seaLevel - 0.01, seaLevel + 0.06, elev) * (1.0 - smoothstep(seaLevel + 0.06, seaLevel + 0.24, elev));
+    float habitable = coast * (1.0 - iceMask) * (1.0 - clouds * 0.55);
+    float fftBand = fft(clamp(abs(rn.y) * 0.80 + 0.06, 0.02, 0.94));
+    float nightMask = 1.0 - smoothstep(-0.08, 0.24, ndl);
+    float cityDensity = (pow(urbanFine, 2.2) * urbanCluster * 1.35 + coastBoost * urbanFine * 0.85) * habitable * nightMask;
+    vec3 cityCol = mix(vec3(1.0, 0.72, 0.30), vec3(1.0, 0.92, 0.68), smoothstep(0.45, 0.95, cityDensity));
+    litPlanet += cityCol * cityDensity * (1.35 + fftBand * 0.85 + uMid * 0.45);
+
+    // Crisp sapphire-silver atmospheric Fresnel rim light
+    float fres = pow(1.0 - max(dot(n, -rd), 0.0), 3.1);
+    vec3 atmoRim = mix(vec3(0.28, 0.62, 0.98), vec3(0.95, 0.97, 1.0), smoothstep(0.15, 0.75, ndl));
+    col = litPlanet + atmoRim * fres * (0.28 + 0.76 * smoothstep(-0.35, 0.55, ndl));
+  }
+
+  // Translucent spherical dotted particle halo shell enveloping the globe
+  col += evalParticleShell(ro, rd, rad * 1.15);
+
+  // Front half of the equatorial spectrum ring wraps cleanly IN FRONT of the Earth
+  if (hasRing && tPlane < tSphere) {
+    col += ringCol;
+  }
+
+  // Filmic studio tone mapping
+  col = col / (1.0 + col * 0.20);
+  col = pow(max(col, 0.0), vec3(0.95));
   gl_FragColor = vec4(clamp(applyStageLight(col), 0.0, 1.0), 1.0);
 }
 `,
@@ -1170,68 +1310,143 @@ void main() {
 }
 `,
 
-  // 6. BOREALIS SKY — Volumetric Arctic Ray Curtains & Fjord Mirror Water
+  // 6. BOREALIS SKY — 4K Lofoten Fjord Volumetric Aurora, Multi-Range Glacial Peaks & Rippled Mirror Water
   aurora: COMMON_HEADER + `
+float auroraRidge(float x, float seed, float freq) {
+  float h = fbm(vec2(x * freq + seed, seed * 0.7)) * 0.14;
+  float r = ridged3(vec3(x * freq * 1.9 + seed, seed * 0.4, 0.35)) * 0.11;
+  return max(0.0, h + r - 0.035);
+}
+
 vec3 evalAurora(vec2 dir, float audioLift) {
   vec3 sum = vec3(0.0);
-  for (int i = 0; i < 20; i++) {
-    float fi = float(i) / 19.0;
-    float z = 1.1 + fi * 2.6;
-    vec2 ap = vec2(dir.x * z * 1.4, z * 0.65);
-    float sway = sin(ap.x * 1.8 + uTime * 0.28 + z) * 0.28 + fbm(ap * 1.6 + vec2(uTime * 0.12, -uTime * 0.08)) * 0.55;
-    float curtain = exp(-abs(dir.y * z - 0.52 - sway * 0.42) * (9.5 - audioLift * 3.0));
-    float rays = 0.45 + 0.55 * sin(ap.x * 16.0 + sway * 9.0 - uTime * 1.1);
-    float fBin = fft(clamp(abs(dir.x) * 0.85 + 0.05, 0.02, 0.94));
-    vec3 cAlt = mix(vec3(0.10, 0.95, 0.56), vec3(0.18, 0.68, 0.98), fi);
-    cAlt = mix(cAlt, vec3(0.88, 0.28, 0.46), smoothstep(0.68, 1.0, fi) * 0.55);
-    sum += cAlt * curtain * rays * (0.044 + fBin * 0.068) * (1.0 - fi * 0.42);
+  // 26 volumetric altitude slices along geomagnetic field curtains
+  for (int i = 0; i < 26; i++) {
+    float fi = float(i) / 25.0;
+    float z = 0.85 + fi * 3.15;
+    vec2 ap = vec2(dir.x * z * 1.32, z * 0.58);
+    // Double meandering ribbon bands (primary emerald arc + secondary high-altitude corona)
+    float drift = uTime * 0.14;
+    float wave1 = sin(ap.x * 1.55 + drift * 1.6 + z * 0.85) * 0.24
+                + fbm(ap * 1.45 + vec2(drift, -drift * 0.65)) * 0.52;
+    float wave2 = cos(ap.x * 2.35 - drift * 1.2 + z * 1.4) * 0.16
+                + fbm(ap * 2.4 + vec2(-drift * 0.8, drift * 0.5)) * 0.28;
+    float altY = dir.y * z;
+    float ribbon1 = exp(-abs(altY - 0.42 - wave1 * 0.38) * (12.0 - audioLift * 3.2));
+    float ribbon2 = exp(-abs(altY - 0.68 - wave2 * 0.44) * (10.5 - audioLift * 2.5)) * 0.62;
+    float curtain = ribbon1 + ribbon2;
+    // Crisp geomagnetic vertical ray striations
+    float rayFine = 0.42 + 0.58 * pow(0.5 + 0.5 * sin(ap.x * 26.0 + wave1 * 12.0 - uTime * 1.35), 2.0);
+    float rayMicro = 0.65 + 0.35 * sin(ap.x * 64.0 + wave2 * 18.0 + uTime * 0.9);
+    float fBin = fft(clamp(abs(dir.x) * 0.82 + 0.04, 0.02, 0.94));
+    // Authentic auroral emission spectrum: N2+ violet-blue bottom edge -> O(1S) 557.7nm emerald -> O(1D) 630nm crimson crown
+    vec3 cAlt = mix(vec3(0.28, 0.22, 0.95), vec3(0.06, 0.98, 0.58), smoothstep(0.0, 0.24, fi));
+    cAlt = mix(cAlt, vec3(0.10, 0.78, 0.96), smoothstep(0.32, 0.66, fi));
+    cAlt = mix(cAlt, vec3(0.92, 0.20, 0.48), smoothstep(0.64, 0.96, fi) * 0.85);
+    float fade = smoothstep(0.0, 0.08, fi) * (1.0 - fi * 0.34);
+    sum += cAlt * curtain * rayFine * rayMicro * (0.042 + fBin * 0.072) * fade;
   }
   return sum;
 }
 
 void main() {
+  float px = 1.25 / max(320.0, min(uRes.x, uRes.y));
   vec2 p = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
   p.x += uCam.x * 0.35;
-  float horizon = -0.14 + uCam.y * 0.15;
+  float horizon = -0.14 + uCam.y * 0.14;
 
   bool isWater = p.y < horizon;
-  vec2 skyP = vec2(p.x, isWater ? (horizon + (horizon - p.y) * 0.85) : p.y);
+  float waterDepth = max(0.0, horizon - p.y);
+  float waterZ = 0.20 / max(0.004, waterDepth);
+  vec2 skyP = vec2(p.x, isWater ? (horizon + waterDepth * 0.88) : p.y);
+
+  // Rippled Arctic fjord wave normals
+  float ripple1 = 0.0;
+  float ripple2 = 0.0;
   if (isWater) {
-    float z = 0.22 / max(0.006, horizon - p.y);
-    skyP.x += (noise(vec2(p.x * 28.0, z * 5.0 - uTime * 2.0)) - 0.5) * 0.036;
+    ripple1 = fbm(vec2(p.x * 16.0, waterZ * 2.8 - uTime * 0.85)) - 0.5;
+    ripple2 = (noise(vec2(p.x * 58.0 + uTime * 0.5, waterZ * 9.0 - uTime * 2.1)) - 0.5);
+    float dispScale = smoothstep(0.0, 0.04, waterDepth);
+    skyP.x += (ripple1 * 0.026 + ripple2 * 0.010) * dispScale;
+    skyP.y += ripple2 * 0.008 * dispScale;
   }
 
   float skyH = max(0.0, skyP.y - horizon);
-  vec3 sky = mix(vec3(0.024, 0.055, 0.095), vec3(0.005, 0.010, 0.024), smoothstep(0.0, 0.65, skyH));
-  if (!isWater) {
-    sky += starField(skyP) * smoothstep(0.06, 0.28, skyH);
-  }
+  // Deep polar night zenith + subtle cold twilight band + Milky Way dust lane
+  vec3 sky = mix(vec3(0.020, 0.052, 0.092), vec3(0.003, 0.008, 0.022), smoothstep(0.0, 0.62, skyH));
+  float mwBand = exp(-pow((skyP.x * 0.62 - skyH * 0.95 + 0.18), 2.0) * 14.0);
+  float mwDust = fbm(skyP * 6.5 + vec2(1.7, 3.1));
+  sky += vec3(0.032, 0.048, 0.088) * mwBand * (0.45 + 0.55 * mwDust) * smoothstep(0.08, 0.35, skyH);
 
-  vec3 aur = evalAurora(vec2(skyP.x, skyH + 0.08), uBass * 0.7 + uEnergy * 0.4) * (0.90 + uBass * 0.68);
+  // Crisp multi-scale starfield (reflected softly on water too)
+  float starVis = smoothstep(0.04, 0.22, skyH) * (isWater ? 0.45 : 1.0);
+  sky += starField(skyP * 1.15) * starVis;
+  sky += starField(skyP * 2.4 + vec2(3.1, 1.7)) * 0.45 * starVis;
+
+  vec3 aur = evalAurora(vec2(skyP.x, skyH + 0.05), uBass * 0.72 + uEnergy * 0.42) * (0.94 + uBass * 0.65);
   vec3 col = sky + aur;
 
-  // Silhouetted Arctic mountain ridge along horizon with subtle rim moonlight
-  float mtn = (fbm(vec2(skyP.x * 3.4 + 2.1, 1.4)) * 0.09 + ridged3(vec3(skyP.x * 6.5, 1.2, 0.5)) * 0.065)
-            * smoothstep(0.0, 0.18, abs(skyP.x) + 0.08);
-  if (!isWater && p.y < horizon + mtn) {
-    float snowRim = smoothstep(0.015, 0.0, (horizon + mtn) - p.y);
-    col = vec3(0.007, 0.011, 0.020) + vec3(0.08, 0.24, 0.22) * snowRim * (0.35 + uMid * 0.5);
-  } else if (isWater) {
-    float dy = horizon - p.y;
-    float fres = 0.28 + 0.62 * exp(-dy * 5.2);
-    col = mix(vec3(0.005, 0.011, 0.022), col, fres);
+  // 3-layer Lofoten glacial mountain amphitheater (distant haze -> mid jagged peaks -> foreground fjord rock)
+  float valleyGap = smoothstep(0.02, 0.38, abs(skyP.x - 0.04));
+  float hFar = (0.04 + auroraRidge(skyP.x, 1.3, 2.2) * 1.15) * (0.42 + 0.58 * valleyGap);
+  float hMid = (0.015 + auroraRidge(skyP.x, 4.7, 3.8) * 1.05) * smoothstep(0.08, 0.48, abs(skyP.x - 0.02));
+  float hNear = auroraRidge(skyP.x, 8.9, 5.4) * 0.72 * smoothstep(0.42, 0.88, abs(skyP.x));
+
+  // Evaluate mountains in sky space (and automatically reflect them in the fjord water!)
+  vec3 aurBounce = vec3(0.08, 0.36, 0.26) * (0.35 + uMid * 0.55) + aur * 0.18;
+  float mFar = smoothstep(px, -px, skyH - hFar);
+  if (mFar > 0.001) {
+    float snowVeins = smoothstep(0.54, 0.78, fbm(vec2(skyP.x * 22.0, skyH * 36.0)));
+    float rim = smoothstep(0.016, 0.0, hFar - skyH);
+    vec3 cFar = vec3(0.012, 0.024, 0.044) + aurBounce * (0.28 + 0.42 * snowVeins + 0.65 * rim);
+    col = mix(col, cFar, mFar);
+  }
+  float mMid = smoothstep(px, -px, skyH - hMid);
+  if (mMid > 0.001) {
+    float crag = ridged3(vec3(skyP.x * 18.0, skyH * 28.0, 1.2));
+    float glacier = smoothstep(0.58, 0.84, crag);
+    float rim = smoothstep(0.012, 0.0, hMid - skyH);
+    vec3 cMid = vec3(0.007, 0.014, 0.026) + aurBounce * (0.18 + 0.48 * glacier + 0.80 * rim);
+    col = mix(col, cMid, mMid);
+  }
+  float mNear = smoothstep(px, -px, skyH - hNear);
+  if (mNear > 0.001) {
+    float rim = smoothstep(0.008, 0.0, hNear - skyH);
+    vec3 cNear = vec3(0.004, 0.007, 0.014) + aurBounce * (0.08 + 0.55 * rim);
+    col = mix(col, cNear, mNear);
+  }
+
+  // Tiny warm Scandinavian red-rorbu cabin lanterns along the distant shoreline (plus water shimmer!)
+  for (int c = 0; c < 3; c++) {
+    float fc = float(c);
+    vec2 lampPos = vec2(-0.48 + fc * 0.045, 0.008 + mod(fc, 2.0) * 0.004);
+    if (fc > 1.5) lampPos = vec2(0.52, 0.010);
+    float dL = length(vec2(skyP.x - lampPos.x, (skyH - lampPos.y) * (isWater ? 0.35 : 1.0)));
+    float glow = exp(-dL * (isWater ? 85.0 : 220.0));
+    col += vec3(1.0, 0.66, 0.24) * glow * (isWater ? 0.55 : 1.45);
+  }
+
+  if (isWater) {
+    float fres = 0.24 + 0.68 * exp(-waterDepth * 4.4);
+    vec3 deepWater = vec3(0.003, 0.009, 0.018);
+    // Subtle glint on wave crests from aurora overhead
+    float glint = smoothstep(0.22, 0.48, ripple2) * exp(-waterDepth * 3.0);
+    col = mix(deepWater, col, fres) + aur * glint * 0.22;
+    // Crisp dark shoreline seam
+    col *= smoothstep(0.0, 0.006, waterDepth) * 0.65 + 0.35;
   }
 
   if (uShowEqLine > 0.5) {
     float sp = fft(clamp(p.x * 0.55 + 0.5, 0.02, 0.98));
-    float yLine = horizon - 0.008 + sp * 0.055;
-    col += vec3(0.18, 0.98, 0.74) * exp(-abs(p.y - yLine) * 145.0) * (0.36 + sp * 0.65);
+    float yLine = horizon - 0.006 + sp * 0.055;
+    float dEq = abs(p.y - yLine);
+    col += vec3(0.16, 1.0, 0.74) * (smoothstep(px * 1.4, 0.0, dEq) * 0.85 + exp(-dEq * 130.0) * 0.45) * (0.35 + sp * 0.75);
   }
 
   if (uLight > 0.5) {
     col = mix(vec3(0.92, 0.95, 0.98), vec3(0.08, 0.48, 0.52), clamp(length(aur) * 0.85, 0.0, 0.85));
   }
-  vec3 outCol = uLight > 0.5 ? clamp(col, 0.0, 1.0) : acesToneMap(col * 1.12);
+  vec3 outCol = uLight > 0.5 ? clamp(col, 0.0, 1.0) : acesToneMap(col * 1.10);
   outCol += (hash(gl_FragCoord.xy) - 0.5) / 255.0;
   gl_FragColor = vec4(outCol, 1.0);
 }
@@ -6672,47 +6887,130 @@ void main() {
 }
 `,
 
+  // QUANTUM WAVEFUNCTION — 4K Cryogenic Paul Ion-Trap & 3D Spherical Harmonic Superposition
   quantum3d: COMMON_HEADER + `
+float qTrapSDF(vec3 p) {
+  // Precision machined gold-plated Paul ion-trap quadrupole ring & endcap electrodes
+  float ringOuter = abs(length(vec2(length(p.xz) - 1.38, p.y)) - 0.052) - 0.018;
+  float capTop = max(abs(p.y - 1.12) - 0.06, length(p.xz) - 0.36);
+  float capBot = max(abs(p.y + 1.12) - 0.06, length(p.xz) - 0.36);
+  // 4 radial titanium mounting struts
+  vec3 q = p;
+  q.xz = abs(q.xz);
+  if (q.z > q.x) q.xz = q.zx;
+  float strut = max(length(vec2(q.y, q.z)) - 0.028, max(1.36 - q.x, q.x - 2.4));
+  return min(min(ringOuter, strut), min(capTop, capBot));
+}
+
+vec3 qTrapNorm(vec3 p) {
+  vec2 e = vec2(0.0025, 0.0);
+  return normalize(vec3(
+    qTrapSDF(p + e.xyy) - qTrapSDF(p - e.xyy),
+    qTrapSDF(p + e.yxy) - qTrapSDF(p - e.yxy),
+    qTrapSDF(p + e.yyx) - qTrapSDF(p - e.yyx)
+  ));
+}
+
 void main() {
   vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
-  vec3 ro = vec3(0.0, 0.0, -2.9);
-  vec3 rd = normalize(vec3(uv, 1.4));
-  mat2 ry = rot2(uTime * 0.28 + uCam.x * 1.2);
-  mat2 rx = rot2(uCam.y * 0.9 + sin(uTime * 0.35) * 0.2);
+  vec3 ro = vec3(0.0, 0.24, -3.25);
+  vec3 rd = normalize(vec3(uv, 1.48));
+  rd.yz *= rot2(-0.08 + uCam.y * 0.28);
+  mat2 ry = rot2(uTime * 0.24 + uCam.x * 1.15);
+  mat2 rx = rot2(uCam.y * 0.55 + sin(uTime * 0.28) * 0.14);
 
-  vec3 col = vec3(0.003, 0.008, 0.018) + starField(uv * 1.2) * 0.35;
-  float t = 1.2;
-  // Ray-integrated 3D hydrogen atomic orbital lobes Y(3,2) + quantized shells
-  for (int i = 0; i < 38; i++) {
+  // Cryogenic vacuum chamber background with subtle radial laboratory grid
+  vec3 col = mix(vec3(0.008, 0.016, 0.032), vec3(0.002, 0.004, 0.010), length(uv) * 1.1);
+  col += starField(uv * 1.4) * 0.22;
+
+  // March precision metallic Paul ion-trap housing first for physical depth occlusion
+  float tHit = 10.0;
+  float t = 0.6;
+  for (int i = 0; i < 40; i++) {
     vec3 p = ro + rd * t;
     p.xz *= ry;
     p.yz *= rx;
-    float r = length(p) + 1e-4;
-    float cosT = p.y / r;
-    float sinT2 = max(0.0, 1.0 - cosT * cosT);
-    float phi = atan(p.z, p.x + 1e-5);
-    // 3d-orbital angular probability lobes & radial standing wave nodes
-    float angular = abs((3.0 * cosT * cosT - 1.0) * 0.5 + 0.45 * sinT2 * cos(2.0 * phi + uTime * 1.4));
-    float specBand = fft(clamp(r * 0.55, 0.03, 0.92));
-    float radial = exp(-pow(r - (0.52 + 0.26 * uBass + 0.18 * specBand), 2.0) * 7.5);
-    float psi2 = pow(angular, 2.2) * radial;
-    // Standing probability interference fringes
-    float fringe = 0.65 + 0.35 * sin(r * 18.0 - uFlow * 3.2);
-    vec3 qCol = mix(vec3(0.08, 0.92, 0.78), vec3(0.55, 0.38, 1.0), clamp(r * 0.8, 0.0, 1.0));
-    qCol = mix(qCol, vec3(1.0, 0.82, 0.32), smoothstep(0.6, 1.0, specBand));
-    col += qCol * psi2 * fringe * (0.14 + uEnergy * 0.26);
-    t += 0.09;
+    float d = qTrapSDF(p);
+    if (d < 0.002) { tHit = t; break; }
+    t += d * 0.85;
+    if (t > 6.5) break;
   }
 
-  // Spinning golden phase rings (Bohr-Sommerfeld quantization orbits)
-  for (int k = 0; k < 3; k++) {
-    vec2 rp = uv;
-    rp *= rot2(float(k) * 1.047 + uTime * (0.45 - float(k) * 0.16) + uCam.x);
-    rp.y *= 2.8;
-    float rw = wave(clamp(abs(rp.x) + 0.1, 0.0, 1.0)) * 0.035;
-    float ringD = abs(length(rp) - (0.42 + uBass * 0.12 + rw));
-    col += vec3(0.95, 0.82, 0.42) * exp(-ringD * 48.0) * (0.38 + uHigh * 0.8);
+  if (tHit < 9.5) {
+    vec3 p = ro + rd * tHit;
+    p.xz *= ry;
+    p.yz *= rx;
+    vec3 n = qTrapNorm(p);
+    vec3 v = normalize(-rd);
+    v.xz *= ry; v.yz *= rx;
+    // Key light from glowing quantum core + cool laboratory rim
+    vec3 lCore = normalize(-p);
+    vec3 lLab = normalize(vec3(0.6, 0.9, -0.5));
+    float diffCore = max(0.0, dot(n, lCore)) / (0.35 + dot(p, p) * 0.65);
+    float diffLab = max(0.0, dot(n, lLab));
+    float specCore = pow(max(0.0, dot(reflect(-lCore, n), v)), 42.0);
+    float specLab = pow(max(0.0, dot(reflect(-lLab, n), v)), 64.0);
+    float fres = pow(1.0 - max(0.0, dot(n, v)), 3.2);
+    vec3 gold = vec3(0.86, 0.68, 0.34);
+    vec3 metal = gold * (0.08 + diffLab * 0.42) + vec3(0.18, 0.95, 0.88) * diffCore * (0.55 + uEnergy * 0.8);
+    metal += vec3(0.45, 1.0, 0.96) * specCore * 1.15 + vec3(1.0, 0.92, 0.72) * specLab * 0.85;
+    metal += vec3(0.28, 0.56, 0.92) * fres * 0.45;
+    col = metal;
   }
+
+  // Volumetric 3D ray-integrated Hydrogenic Y(3,2) + Y(4,1) orbital probability cloud & nodal shells
+  float tMax = min(tHit, 5.2);
+  float dt = (tMax - 1.35) / 48.0;
+  vec3 vol = vec3(0.0);
+  if (dt > 0.005) {
+    for (int i = 0; i < 48; i++) {
+      float ti = 1.35 + (float(i) + 0.5) * dt;
+      vec3 p = ro + rd * ti;
+      p.xz *= ry;
+      p.yz *= rx;
+      float r = length(p) + 1e-4;
+      if (r < 1.35) {
+        float cosT = p.y / r;
+        float sinT2 = max(0.0, 1.0 - cosT * cosT);
+        float phi = atan(p.z, p.x + 1e-5);
+        // Superposition of 3d_z2 + 3d_xy + 4f_xyz harmonics with quantum phase precession
+        float y30 = (3.0 * cosT * cosT - 1.0) * 0.5;
+        float y32 = sinT2 * cos(2.0 * phi + uTime * 1.25);
+        float y41 = cosT * sqrt(sinT2) * sin(phi - uTime * 0.85);
+        float psi = y30 * 0.62 + y32 * 0.54 + y41 * (0.28 + uMid * 0.35);
+        float specBand = fft(clamp(r * 0.68, 0.03, 0.94));
+        // Double radial Laguerre probability shells
+        float rad1 = exp(-pow(r - (0.38 + uBass * 0.14), 2.0) * 18.0);
+        float rad2 = exp(-pow(r - (0.78 + specBand * 0.22), 2.0) * 10.5) * 0.85;
+        float psi2 = pow(abs(psi), 2.15) * (rad1 + rad2);
+        // Sharp standing-wave quantum interference phase contours
+        float phase = sin(r * 24.0 - uFlow * 2.8 + phi * 2.0);
+        float contour = 0.55 + 0.45 * pow(0.5 + 0.5 * phase, 3.0);
+        // Phase-mapped quantum palette (cyan-teal + phase, violet-indigo - phase, gold high-energy crest)
+        vec3 cPos = vec3(0.06, 0.96, 0.84);
+        vec3 cNeg = vec3(0.46, 0.34, 1.00);
+        vec3 qCol = mix(cNeg, cPos, smoothstep(-0.25, 0.25, psi));
+        qCol = mix(qCol, vec3(1.0, 0.84, 0.34), smoothstep(0.52, 0.95, specBand));
+        vol += qCol * psi2 * contour * (0.14 + uEnergy * 0.24) * (dt * 12.0);
+        // Glowing trapped atomic nucleus core + laser cooling cross-beams
+        float nuc = exp(-r * 16.0);
+        vol += vec3(1.0, 0.96, 0.86) * nuc * (0.18 + uBass * 0.25) * (dt * 8.0);
+        float beamX = exp(-length(p.yz) * 46.0) * smoothstep(1.3, 0.1, abs(p.x));
+        float beamY = exp(-length(p.xz) * 46.0) * smoothstep(1.1, 0.1, abs(p.y));
+        vol += vec3(0.24, 0.78, 1.0) * (beamX + beamY) * 0.018 * (0.7 + uHigh * 0.9) * (dt * 10.0);
+      }
+      // 3D geodesic Bohr-Sommerfeld quantization rings embedded in true 3D space
+      for (int k = 0; k < 3; k++) {
+        vec3 rp = p;
+        float ka = float(k) * 1.0472;
+        rp.xy *= rot2(ka + 0.35);
+        rp.yz *= rot2(0.55 - ka * 0.4 + uTime * 0.22);
+        float dRing = length(vec2(length(rp.xz) - (0.62 + float(k) * 0.16 + uBass * 0.08), rp.y));
+        vol += vec3(1.0, 0.82, 0.40) * exp(-dRing * 82.0) * (0.022 + uHigh * 0.036) * (dt * 12.0);
+      }
+    }
+  }
+  col += vol;
 
   vec3 mapped = acesToneMap(col * 1.08);
   mapped += (hash(gl_FragCoord.xy) - 0.5) / 255.0;
@@ -6819,46 +7117,90 @@ void main() {
 }
 `,
 
+  // RELATIVISTIC ACCRETION QUASAR — True 3D Geodesic Ray-Bent Black Hole, Turbulent MHD Disk & Helical Blazar Jets
   accretion3d: COMMON_HEADER + `
 void main() {
   vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
-  vec3 ro = vec3(uCam.x * 1.2, 0.78 + uCam.y * 0.5, -2.75);
-  vec3 rd = normalize(vec3(uv, 1.35));
-  rd.yz *= rot2(-0.28 + uCam.y * 0.25);
+  vec3 ro = vec3(uCam.x * 1.15, 0.72 + uCam.y * 0.55, -3.55);
+  vec3 rd = normalize(vec3(uv, 1.42));
+  rd.yz *= rot2(-0.20 + uCam.y * 0.18);
+  rd.xz *= rot2(-uCam.x * 0.24);
 
-  vec3 col = vec3(0.003, 0.004, 0.012) + starField(uv * 1.5) * 0.6;
-  // Schwarzschild horizon shadow & Einstein photon ring
-  float bImp = length(cross(ro, rd));
-  float bhMask = smoothstep(0.32, 0.36, bImp);
-  float photonRing = exp(-abs(bImp - 0.355) * 48.0);
+  vec3 pos = ro;
+  vec3 vel = rd;
+  float h2 = dot(cross(pos, vel), cross(pos, vel));
+  vec3 accum = vec3(0.0);
+  float trans = 1.0;
+  bool captured = false;
+  float minR = 10.0;
+  float rs = 0.42;
 
-  // Intersect inclined y = 0 relativistic accretion plane with raymarch glow
-  float tPlane = -ro.y / (rd.y + (abs(rd.y) < 0.001 ? 0.001 : 0.0));
-  vec3 diskCol = vec3(0.0);
-  float frontFactor = bhMask;
-  if (tPlane > 0.0) {
-    vec3 hp = ro + rd * tPlane;
-    float rD = length(hp.xz);
-    frontFactor = hp.z < 0.0 ? 1.0 : bhMask;
-    if (rD > 0.36 && rD < 1.85) {
-      float theta = atan(hp.z, hp.x + 1e-5);
-      float kepler = uTime * (1.8 / (rD + 0.2)) + theta;
-      float turb = fbm3(vec3(rD * 4.2, cos(kepler) * 2.0, sin(kepler) * 2.0));
-      float sp = fft(clamp((rD - 0.36) / 1.45, 0.02, 0.94));
-      float doppler = clamp(0.65 - hp.x * 0.42, 0.22, 1.45);
-      vec3 hot = mix(vec3(0.95, 0.28, 0.06), vec3(1.0, 0.85, 0.52), clamp(turb * 1.4 + sp * 0.5, 0.0, 1.0));
-      hot = mix(hot, vec3(0.45, 0.82, 1.0), smoothstep(0.95, 1.42, doppler));
-      float maskR = smoothstep(0.36, 0.44, rD) * smoothstep(1.85, 0.72, rD);
-      diskCol = hot * maskR * (0.48 + turb * 1.1 + sp * 1.3 + uBass * 0.5) * doppler;
+  // True 3D general-relativistic null geodesic integration (46 steps)
+  for (int i = 0; i < 46; i++) {
+    float r = length(pos);
+    minR = min(minR, r);
+    if (r < rs) { captured = true; break; }
+    if (r > 7.5 && dot(pos, vel) > 0.0) break;
+
+    float dt = clamp(r * 0.11, 0.028, 0.24);
+    // Schwarzschild geodesic acceleration a = -1.5 * rs * h^2 * pos / r^5
+    vec3 acc = -1.5 * rs * h2 * pos / max(0.002, pow(r, 5.0));
+    vec3 prevPos = pos;
+    vel = normalize(vel + acc * dt);
+    pos += vel * dt;
+
+    // Exact equatorial plane crossing (y = 0) with volumetric disk slab
+    float slab = exp(-abs(pos.y) * (16.0 - 4.0 * clamp(r * 0.4, 0.0, 1.0)));
+    if (r > rs * 1.45 && r < 2.65 && slab > 0.015) {
+      float theta = atan(pos.z, pos.x + 1e-5);
+      float omega = 1.65 / pow(r, 1.15);
+      float spiral = theta + uTime * omega + 3.2 / max(0.35, r);
+      float f1 = fbm3(vec3(r * 4.5, cos(spiral) * 1.85, sin(spiral) * 1.85));
+      float f2 = fbm3(vec3(r * 10.5 - uTime * 0.8, cos(spiral * 2.0) * 2.4, sin(spiral * 2.0) * 2.4));
+      float filaments = clamp(f1 * 0.62 + f2 * 0.55, 0.0, 1.2);
+      float sp = fft(clamp((r - 0.60) / 1.95, 0.02, 0.94));
+      // Relativistic Doppler beaming: tangential velocity v_phi points along (-z, 0, x)/r
+      vec3 tanDir = normalize(vec3(-pos.z, 0.0, pos.x + 1e-5));
+      float doppler = clamp(1.0 + dot(tanDir, vel) * 0.68, 0.22, 1.95);
+      float radialEnv = smoothstep(rs * 1.45, rs * 1.95, r) * smoothstep(2.65, 0.82, r);
+      // Blackbody plasma thermal gradient shifted by Doppler factor
+      vec3 cCool = vec3(0.88, 0.18, 0.04);
+      vec3 cMid = vec3(1.00, 0.64, 0.22);
+      vec3 cHot = vec3(0.76, 0.92, 1.00);
+      vec3 diskCol = mix(cCool, cMid, clamp(filaments * 0.95 + sp * 0.35, 0.0, 1.0));
+      diskCol = mix(diskCol, cHot, smoothstep(1.05, 1.75, doppler) * 0.82);
+      float density = slab * radialEnv * (0.24 + filaments * 0.95 + sp * 0.85 + uBass * 0.35) * dt * 2.4;
+      accum += diskCol * density * pow(doppler, 1.45) * trans;
+      trans *= exp(-density * 0.58);
+    }
+
+    // Helical magnetic polar synchrotron jets along +/- Y axis
+    float rCyl = length(pos.xz);
+    float yAbs = abs(pos.y);
+    float jetRadius = 0.09 + yAbs * 0.14;
+    if (yAbs > 0.32 && rCyl < jetRadius * 2.6) {
+      float jAng = atan(pos.z, pos.x + 1e-5);
+      float helix = pow(0.5 + 0.5 * sin(jAng * 2.0 + yAbs * 7.5 - uTime * 4.8), 2.5);
+      float core = exp(-pow(rCyl / jetRadius, 2.0) * 2.6) * exp(-yAbs * 0.52);
+      vec3 jetC = mix(vec3(0.18, 0.52, 1.0), vec3(0.76, 0.94, 1.0), helix);
+      accum += jetC * core * (0.45 + 0.85 * helix) * (0.32 + uHigh * 0.85) * dt * 1.65 * trans;
     }
   }
-  col = col * bhMask + diskCol * frontFactor;
-  col += vec3(1.0, 0.86, 0.58) * photonRing * (0.95 + uBass * 1.15);
 
-  // Polar relativistic jet cones driven by mid/high
-  float jetAxis = abs(uv.x - uCam.x * 0.12);
-  float polarJet = exp(-jetAxis * (28.0 - uEnergy * 8.0)) * smoothstep(0.18, 0.6, abs(uv.y)) * exp(-abs(uv.y) * 1.6);
-  col += vec3(0.42, 0.76, 1.0) * polarJet * (0.35 + uHigh * 0.95);
+  // Gravitationally lensed cosmic starfield & faint nebula behind the curved ray exit direction
+  vec3 bg = vec3(0.0);
+  if (!captured) {
+    vec2 skyUv = vec2(atan(vel.x, vel.z), asin(clamp(vel.y, -1.0, 1.0)));
+    float neb = fbm(skyUv * 2.8 + vec2(0.5, 1.2));
+    bg = vec3(0.002, 0.003, 0.010)
+       + mix(vec3(0.03, 0.05, 0.14), vec3(0.16, 0.05, 0.08), neb) * pow(neb, 2.4) * 0.55
+       + starField(skyUv * 1.65) * 0.92;
+  }
+  vec3 col = bg * trans + accum;
+
+  // Razor-sharp gravitationally-lensed photon sphere ring (critical impact parameter r_ph = 1.5 * rs)
+  float photonRing = exp(-abs(minR - rs * 1.48) * 34.0) * (captured ? 0.35 : 1.0);
+  col += vec3(1.0, 0.90, 0.68) * photonRing * (0.95 + uBass * 0.95);
 
   vec3 mapped = acesToneMap(col * 1.08);
   mapped += (hash(gl_FragCoord.xy) - 0.5) / 255.0;
@@ -7719,56 +8061,92 @@ void main() {
 }
 `,
 
+  // GARGANTUA EVENT HORIZON — 4K True 3D Geodesic Curved-Spacetime Black Hole (Interstellar DNGR Physics)
   gargantua3d: COMMON_HEADER + `
 void main() {
-  float px = 1.6 / min(uRes.x, uRes.y);
   vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
-  vec2 p = uv + vec2(uCam.x * 0.16, -uCam.y * 0.10);
-  // Subtle relativistic orbital tilt
-  p = rot2(-0.08 + uCam.x * 0.06) * p;
-  float r = length(p);
-  float bhR = 0.205;
+  // Subtle cinematic Dutch camera roll & low grazing inclination angle
+  uv = rot2(-0.09 + uCam.x * 0.08) * uv;
+  vec3 ro = vec3(uCam.x * 0.85, 0.34 + uCam.y * 0.42, -4.15);
+  vec3 rd = normalize(vec3(uv, 1.56));
+  rd.yz *= rot2(-0.082 + uCam.y * 0.12);
+  rd.xz *= rot2(-uCam.x * 0.18);
 
-  // Gravitational Einstein-ring deflection of background starfield
-  float bend = 0.052 / max(0.045, r * r);
-  vec2 lensedUv = p * (1.0 - bend * 0.52);
-  vec3 col = vec3(0.001, 0.002, 0.006) + starField(lensedUv * 2.2) * 0.85;
+  vec3 pos = ro;
+  vec3 vel = rd;
+  float h2 = dot(cross(pos, vel), cross(pos, vel));
+  vec3 accum = vec3(0.0);
+  float trans = 1.0;
+  bool captured = false;
+  float minR = 10.0;
+  float rs = 0.52;
 
-  // Doppler-beamed relativistic accretion plasma color (hot blue-white approaching left, amber-crimson receding right)
-  float doppler = clamp(0.92 - p.x * 0.95, 0.24, 1.75);
-  vec2 eq = vec2(p.x, p.y * 5.2);
-  float rEq = length(eq);
-  float angEq = atan(eq.y, eq.x + 1e-5);
-  float spEq = fft(clamp((rEq - 0.21) * 1.35, 0.02, 0.94));
-  float fil1 = fbm(vec2(rEq * 15.0, angEq * 3.0 + uTime * 2.4));
-  float fil2 = fbm(vec2(rEq * 32.0 - uTime * 1.2, angEq * 6.0 + uTime * 3.6));
-  float streaks = 0.55 * fil1 + 0.45 * fil2;
-  vec3 plasma = mix(vec3(1.0, 0.26, 0.04), vec3(1.0, 0.86, 0.54), streaks);
-  plasma = mix(plasma, vec3(0.66, 0.88, 1.0), smoothstep(1.08, 1.65, doppler));
+  // 52-step curved-spacetime null geodesic marcher — naturally creates upper & lower Einstein-lensed disk arches!
+  for (int i = 0; i < 52; i++) {
+    float r = length(pos);
+    minR = min(minR, r);
+    if (r < rs) { captured = true; break; }
+    if (r > 9.0 && dot(pos, vel) > 0.0) break;
 
-  // Gravitationally lensed upper & lower secondary arches of far-side accretion disk
-  float angP = atan(p.y, p.x + 1e-5);
-  float archTurb = fbm(vec2(r * 24.0, angP * 4.0 - uTime * 2.0));
-  float archMask = exp(-abs(r - (bhR + 0.058 + uBass * 0.015)) * 26.0)
-                 * smoothstep(0.02, 0.14, abs(p.y));
-  float archFine = exp(-abs(r - (bhR + 0.028)) * 68.0) * smoothstep(0.01, 0.08, abs(p.y));
-  col += plasma * (archMask * (0.85 + archTurb * 1.2) + archFine * 1.1) * doppler;
+    float dt = clamp(r * 0.095, 0.024, 0.25);
+    vec3 acc = -1.5 * rs * h2 * pos / max(0.002, pow(r, 5.0));
+    vec3 prevPos = pos;
+    vel = normalize(vel + acc * dt);
+    pos += vel * dt;
 
-  // Razor-sharp black hole shadow (event horizon)
-  float holeMask = smoothstep(bhR - px, bhR + px, r);
-  col *= holeMask;
+    // Exact thin-disk plane crossing interpolation (zero banding, razor-sharp 4K spiral rings!)
+    if ((prevPos.y > 0.0 && pos.y <= 0.0) || (prevPos.y < 0.0 && pos.y >= 0.0)) {
+      float frac = abs(prevPos.y) / max(1e-5, abs(prevPos.y - pos.y));
+      vec3 hit = mix(prevPos, pos, frac);
+      float rD = length(hit.xz);
+      if (rD > rs * 1.48 && rD < 3.45) {
+        float ang = atan(hit.z, hit.x + 1e-5);
+        float kepler = ang + uTime * (1.55 / pow(rD, 0.92)) + 5.2 / max(0.45, rD);
+        float f1 = fbm(vec2(rD * 7.5, kepler * 1.6));
+        float f2 = fbm(vec2(rD * 19.0 - uTime * 0.7, kepler * 3.2));
+        float shear = 0.62 + 0.38 * sin(rD * 44.0 - uTime * 2.2 + f1 * 4.5);
+        float streaks = clamp(f1 * 0.58 + f2 * 0.52, 0.0, 1.15) * shear;
+        float sp = fft(clamp((rD - rs * 1.5) / 2.5, 0.02, 0.94));
+        float radialEnv = smoothstep(rs * 1.48, rs * 1.72, rD) * exp(-max(0.0, rD - rs * 1.85) * 0.92);
+        // Authentic Gargantua warm amber-white blackbody + mild relativistic Doppler asymmetry
+        vec3 tanDir = normalize(vec3(-hit.z, 0.0, hit.x + 1e-5));
+        float doppler = clamp(1.0 + dot(tanDir, vel) * 0.52, 0.38, 1.65);
+        vec3 cOuter = vec3(0.95, 0.34, 0.06);
+        vec3 cMid = vec3(1.00, 0.76, 0.38);
+        vec3 cInner = vec3(1.00, 0.97, 0.90);
+        vec3 plasma = mix(cOuter, cMid, clamp(streaks * 1.25 + radialEnv * 0.45, 0.0, 1.0));
+        plasma = mix(plasma, cInner, smoothstep(0.55, 1.25, streaks + sp * 0.55) * smoothstep(2.6, 0.85, rD));
+        plasma = mix(plasma, vec3(0.84, 0.93, 1.0), smoothstep(1.22, 1.62, doppler) * 0.38);
+        float bright = radialEnv * (0.52 + streaks * 1.35 + sp * 0.95 + uBass * 0.32) * pow(doppler, 1.25);
+        accum += plasma * bright * trans;
+        trans *= exp(-radialEnv * (0.42 + streaks * 0.48));
+      }
+    }
+    // Subtle hot optically-thin coronal plasma halo hugging the equatorial sheet
+    if (r > rs * 1.42 && r < 2.8 && abs(pos.y) < 0.24) {
+      float halo = exp(-abs(pos.y) * 18.0) * smoothstep(rs * 1.42, rs * 1.75, r) * exp(-max(0.0, r - 1.0) * 1.15);
+      accum += vec3(1.0, 0.62, 0.22) * halo * (0.14 + uEnergy * 0.22) * dt * trans;
+    }
+  }
 
-  // Equatorial accretion disk crossing cleanly IN FRONT of shadow with fine shear rings
-  float diskMask = smoothstep(0.19, 0.23, rEq) * exp(-max(0.0, rEq - 0.26) * 3.6);
-  float shear = 0.65 + 0.35 * sin(rEq * 92.0 - uTime * 4.0);
-  float frontDisk = (p.y < 0.028 ? 1.0 : holeMask) * diskMask;
-  col += plasma * frontDisk * shear * (0.95 + streaks * 1.15 + spEq * 1.35 + uBass * 0.45) * doppler;
+  // Gravitationally lensed deep-space background stars & faint cosmic dust
+  vec3 bg = vec3(0.0);
+  if (!captured) {
+    vec2 skyUv = vec2(atan(vel.x, vel.z), asin(clamp(vel.y, -1.0, 1.0)));
+    bg = vec3(0.001, 0.002, 0.005)
+       + starField(skyUv * 1.9) * 0.88
+       + starField(skyUv * 3.8 + vec2(2.3, 1.4)) * 0.35;
+  }
+  vec3 col = bg * trans + accum;
 
-  // Blazing razor-thin photon sphere ring
-  float photonRing = exp(-abs(r - (bhR + 0.005)) * 185.0);
-  col += vec3(1.0, 0.94, 0.78) * photonRing * (1.8 + uBass * 1.1) * (0.75 + 0.35 * doppler);
+  // Blazing razor-thin photon sphere ring & secondary sub-ring at the shadow rim
+  float pRing1 = exp(-abs(minR - rs * 1.48) * 58.0) * (captured ? 0.18 : 1.0);
+  float pRing2 = exp(-abs(minR - rs * 1.56) * 18.0) * (captured ? 0.12 : 0.45);
+  col += vec3(1.0, 0.94, 0.80) * pRing1 * (1.35 + uBass * 0.85) + vec3(1.0, 0.68, 0.28) * pRing2 * 0.45;
 
-  gl_FragColor = vec4(acesToneMap(col * 1.05), 1.0);
+  vec3 outCol = acesToneMap(col * 1.06);
+  outCol += (hash(gl_FragCoord.xy) - 0.5) / 255.0;
+  gl_FragColor = vec4(outCol, 1.0);
 }
 `,
 
@@ -10120,87 +10498,289 @@ void main() {
 }
 `,
 
-  // 16. JAPANESE MACRO MARINE SPECIMEN TRIO — Kozo-Washi Art Plate & Animated Ink Marine Studies
+  // 16. JAPANESE MACRO MARINE SPECIMEN TRIO — 4K Botanical & Scientific Kozo-Washi Fine-Art Plate
   marinespec3d: COMMON_HEADER + `
+float msSegDist(vec2 p, vec2 a, vec2 b) {
+  vec2 pa = p - a, ba = b - a;
+  float h = clamp(dot(pa, ba) / max(1e-6, dot(ba, ba)), 0.0, 1.0);
+  return length(pa - ba * h);
+}
+
 void main() {
   vec2 uv = gl_FragCoord.xy / uRes;
   vec2 p = fitUv(0.84);
+  float px = 1.35 / max(320.0, min(uRes.x, uRes.y));
   float t = uTime;
 
-  // Warm museum-grade ivory Kozo-Washi paper surface with subtle cotton fibers & soft gallery vignette
-  float paperGrain = fbm(uv * 38.0) * 0.032 + fbm(uv * vec2(120.0, 26.0)) * 0.016;
-  float vig = smoothstep(0.98, 0.22, length((uv - 0.5) * vec2(1.1, 1.0)));
-  vec3 col = mix(vec3(0.91, 0.895, 0.865), vec3(0.975, 0.968, 0.948), vig) - paperGrain;
+  // 1. Archival 4K Japanese Kozo-Washi Handmade Rag Paper (fine organic mulberry fibers + museum deckle)
+  float fiberH = fbm(vec2(uv.x * 42.0, uv.y * 190.0));
+  float fiberV = fbm(vec2(uv.x * 165.0, uv.y * 36.0));
+  float fineGrain = (hash(floor(gl_FragCoord.xy)) - 0.5) * 0.012;
+  float paperTex = (fiberH * 0.58 + fiberV * 0.42 - 0.5) * 0.042 + fineGrain;
+  float vig = smoothstep(1.06, 0.24, length((uv - 0.5) * vec2(1.06, 1.0)));
+  vec3 col = mix(vec3(0.915, 0.896, 0.858), vec3(0.976, 0.968, 0.946), vig) + paperTex;
 
-  // Three delicate animated macro marine studies arranged in fine-art triptych
-  // Left Specimen (Cobalt Shrimp Study): graceful curving arched carapace + undulating tapered antennae
-  vec2 s1 = p - vec2(-0.46, 0.05 + sin(t * 1.2) * 0.012);
-  float cArch = abs(length(s1 - vec2(0.0, -0.07)) - 0.105);
-  float shrimpBody = smoothstep(0.030, 0.014, cArch) * smoothstep(-0.055, 0.005, s1.y) * smoothstep(-0.11, -0.06, s1.x) * smoothstep(0.10, 0.03, s1.x);
-  float shrimpTail = smoothstep(0.026, 0.006, length((s1 - vec2(-0.092, -0.025)) * vec2(1.0, 1.7)));
-  float antMask1 = smoothstep(-0.01, 0.02, s1.x) * smoothstep(0.19, 0.08, s1.x);
-  float antMask2 = smoothstep(-0.01, 0.02, s1.x) * smoothstep(0.17, 0.07, s1.x);
-  float ant1 = exp(-abs(s1.y - (0.040 + sin(s1.x * 16.0 - t * 2.8) * 0.018 + s1.x * 0.18)) * 185.0) * antMask1;
-  float ant2 = exp(-abs(s1.y - (0.010 + cos(s1.x * 14.0 - t * 2.4) * 0.016 - s1.x * 0.14)) * 185.0) * antMask2;
-  vec3 cobalt = mix(vec3(0.06, 0.24, 0.78), vec3(0.18, 0.56, 0.92), clamp((s1.y + 0.08) * 5.0, 0.0, 1.0));
-  col = mix(col, cobalt, clamp(max(max(shrimpBody, shrimpTail), max(ant1, ant2) * 0.85), 0.0, 1.0) * (0.78 + fft(0.12) * 0.22));
+  // Subtle museum botanical plate inner hairline framing rule
+  vec2 frameQ = abs(uv - 0.5);
+  float frameBox = max(frameQ.x - 0.468, frameQ.y - 0.448);
+  float frameLine = smoothstep(px * 1.4, px * 0.2, abs(frameBox));
+  col = mix(col, vec3(0.58, 0.54, 0.48), frameLine * 0.34);
 
-  // Center Specimen (Amber & Ultramarine Nudibranch Ribbon Study)
-  vec2 s2 = p - vec2(0.0, 0.05 + cos(t * 1.0) * 0.012);
-  float waveSpine = sin(s2.x * 12.0 - t * 1.8) * 0.028;
-  float nudiDist = abs(s2.y - waveSpine);
-  float nEnd = smoothstep(0.165, 0.125, abs(s2.x));
-  float nudiW = 0.056 * max(0.0, 1.0 - pow(min(1.0, abs(s2.x / 0.16)), 2.0));
-  float nudiBody = smoothstep(nudiW + 0.008, max(0.0, nudiW - 0.012), nudiDist) * nEnd;
-  float nudiRim = exp(-abs(nudiDist - nudiW * 0.88) * 115.0) * nEnd;
-  vec3 ultramarine = mix(vec3(0.08, 0.14, 0.46), vec3(0.92, 0.62, 0.08), clamp(nudiRim * 1.4, 0.0, 1.0));
-  col = mix(col, ultramarine, clamp(nudiBody * 0.92 + nudiRim * 0.85, 0.0, 1.0));
+  // Subtle vermilion Japanese artist Hanko seal in bottom-right plate margin
+  vec2 sealP = uv - vec2(0.925, 0.088);
+  float sealBox = max(abs(sealP.x) * (uRes.x / max(1.0, uRes.y)) - 0.015, abs(sealP.y) - 0.015);
+  float sealBorder = smoothstep(px * 1.6, 0.0, abs(sealBox)) * 0.85;
+  float sealCarve = smoothstep(0.0, -px * 1.2, sealBox) * step(0.45, noise(sealP * 240.0 + 3.1));
+  col = mix(col, vec3(0.76, 0.14, 0.12), clamp((sealBorder + sealCarve * 0.72) * 0.78, 0.0, 0.85));
 
-  // Right Specimen (Orchid-Rose Pelagic Jellyfish Bell & Smoothly Tapered Ink Tendrils)
-  vec2 s3 = p - vec2(0.46, 0.08 + sin(t * 1.4 + 1.1) * 0.014);
-  float bellPulse = 1.0 + sin(t * 2.2) * 0.08 + uHigh * 0.10;
-  vec2 bp = s3 * vec2(1.0 / bellPulse, 1.25);
-  float bell = smoothstep(0.092, 0.074, length(bp)) * smoothstep(-0.025, 0.015, bp.y);
-  float tend = 0.0;
-  float tFade = smoothstep(-0.22, -0.05, s3.y) * smoothstep(0.02, -0.02, s3.y);
-  for (int i = 0; i < 4; i++) {
-    float fi = (float(i) - 1.5) * 0.032;
-    tend = max(tend, exp(-abs(s3.x - (fi + sin(s3.y * 22.0 - t * 2.6 + fi * 12.0) * 0.018)) * 165.0) * tFade);
+  // =========================================================================
+  // SPECIMEN 1 (LEFT): STENOPUS HISPIDUS — Articulated Banded Cobalt Coral Shrimp
+  // =========================================================================
+  {
+    vec2 sc = p - vec2(-0.46, 0.055 + sin(t * 1.15) * 0.008);
+    float f1 = fft(0.14);
+    // Soft ambient paper shadow underneath specimen
+    vec2 shP = sc - vec2(0.006, -0.008);
+    float shR = length((shP - vec2(-0.005, -0.015)) * vec2(1.0, 1.45));
+    col *= 1.0 - exp(-shR * 12.0) * 0.055;
+
+    // Articulated 6-segment curved dorsal carapace + cephalothorax + rostrum
+    float bodyMask = 0.0;
+    vec3 bodyCol = vec3(0.0);
+    float arcR = 0.095;
+    vec2 arcC = vec2(-0.005, -0.068);
+    vec2 rel = sc - arcC;
+    float rArc = length(rel);
+    float ang = atan(rel.y, rel.x); // pi/2 at top
+    // Tapered carapace thickness along dorsal arch (ang from 0.42..2.58 rad)
+    float uSeg = clamp((ang - 0.48) / 2.05, 0.0, 1.0);
+    float inArch = smoothstep(0.45, 0.56, ang) * smoothstep(2.60, 2.46, ang);
+    float thick = (0.010 + 0.022 * sin(pow(uSeg, 0.72) * 3.14159)) * (1.0 + f1 * 0.08);
+    float dCarapace = abs(rArc - arcR) - thick;
+    float carapaceM = smoothstep(px * 1.5, -px * 0.8, dCarapace) * inArch;
+
+    // Crisp segmented chitin bands (cobalt -> ultramarine -> ivory pearl band edges)
+    float segPhase = fract(uSeg * 7.0);
+    float segRidge = smoothstep(0.06, 0.15, segPhase) * smoothstep(0.96, 0.86, segPhase);
+    float stripeBand = smoothstep(0.35, 0.44, sin(uSeg * 24.0));
+    float dorsalSpec = smoothstep(thick * 0.15, thick * 0.65, rArc - arcR);
+    vec3 shrimpInk = mix(vec3(0.05, 0.18, 0.66), vec3(0.14, 0.48, 0.88), dorsalSpec);
+    shrimpInk = mix(vec3(0.84, 0.89, 0.96), shrimpInk, 0.35 + stripeBand * 0.65);
+    shrimpInk *= 0.78 + segRidge * 0.28;
+    // Crisp dark ink anatomical outline along carapace rim
+    float rimInk = smoothstep(px * 1.8, px * 0.3, abs(dCarapace)) * inArch;
+    shrimpInk = mix(shrimpInk, vec3(0.02, 0.08, 0.34), rimInk * 0.75);
+    col = mix(col, shrimpInk, carapaceM * 0.96);
+
+    // Fan-shaped articulated uropod tail (left end of arch)
+    for (int f = -1; f <= 1; f++) {
+      float ff = float(f);
+      vec2 t0 = vec2(-0.082, -0.022);
+      vec2 t1 = t0 + vec2(-0.044, -0.018 + ff * 0.016);
+      float td = msSegDist(sc, t0, t1) - (0.0065 - 0.002 * abs(ff));
+      float tm = smoothstep(px * 1.4, -px * 0.6, td);
+      col = mix(col, mix(vec3(0.06, 0.24, 0.74), vec3(0.24, 0.62, 0.94), 0.5 + ff * 0.25), tm * 0.92);
+    }
+
+    // Delicate articulated thoracic walking legs & pleopods beneath carapace
+    for (int l = 0; l < 5; l++) {
+      float fl = float(l);
+      float la = 0.85 + fl * 0.28;
+      vec2 j0 = arcC + vec2(cos(la), sin(la)) * (arcR - 0.016);
+      vec2 j1 = j0 + vec2(0.012 - fl * 0.008, -0.032 - sin(t * 2.4 + fl) * 0.005);
+      vec2 j2 = j1 + vec2(0.018 - fl * 0.006, -0.026);
+      float ld = min(msSegDist(sc, j0, j1), msSegDist(sc, j1, j2)) - 0.0020;
+      col = mix(col, vec3(0.08, 0.26, 0.72), smoothstep(px * 1.3, 0.0, ld) * 0.84);
+    }
+
+    // Glossy obsidian stalked compound eye at anterior rostrum
+    vec2 eyeP = vec2(0.072, -0.004);
+    float dEye = length(sc - eyeP);
+    col = mix(col, vec3(0.02, 0.03, 0.08), smoothstep(0.0075 + px, 0.0055, dEye));
+    col = mix(col, vec3(0.95, 0.98, 1.0), smoothstep(0.0028, 0.0010, length(sc - (eyeP + vec2(-0.002, 0.002)))));
+
+    // Three razor-sharp gracefully sweeping triple-filament antennae
+    for (int a = 0; a < 3; a++) {
+      float fa = float(a);
+      float axMin = 0.068;
+      float axMax = 0.215 - fa * 0.022;
+      float ax = clamp((sc.x - axMin) / max(0.001, axMax - axMin), 0.0, 1.0);
+      if (sc.x >= axMin - px && sc.x <= axMax + px) {
+        float slope = (0.045 - fa * 0.036) * ax;
+        float sway = sin(ax * 5.8 - t * (2.6 + fa * 0.4) + fa * 1.7) * (0.010 + ax * 0.014 + f1 * 0.008);
+        float ay = -0.004 + slope + sway;
+        float wAnt = mix(0.0022, 0.0005, ax);
+        float ad = abs(sc.y - ay) - wAnt;
+        float am = smoothstep(px * 1.3, 0.0, ad) * smoothstep(0.0, 0.05, ax) * smoothstep(1.0, 0.88, ax);
+        col = mix(col, mix(vec3(0.05, 0.24, 0.78), vec3(0.28, 0.64, 0.96), ax), am * 0.92);
+      }
+    }
   }
-  vec3 orchid = mix(vec3(0.76, 0.14, 0.54), vec3(0.96, 0.48, 0.72), smoothstep(-0.02, 0.08, s3.y));
-  col = mix(col, orchid, clamp(max(bell * 0.88, tend * 0.72), 0.0, 1.0));
 
-  // Three Harmonic Pigment Resonance Rings framing the specimen trio
+  // =========================================================================
+  // SPECIMEN 2 (CENTER): HYPSELODORIS FESTIVA — Royal Ultramarine & Molten Gold Nudibranch
+  // =========================================================================
+  {
+    vec2 sc = p - vec2(0.0, 0.055 + cos(t * 0.95) * 0.008);
+    float f2 = fft(0.42);
+    // Crisp undulating spine curve with organic ruffled mantle perimeter
+    float spineY = sin(sc.x * 11.5 - t * 1.65) * 0.024 + cos(sc.x * 5.2 + t * 0.8) * 0.008;
+    float uX = sc.x / 0.155;
+    float bodyEnv = max(0.0, 1.0 - uX * uX);
+    float ruffle = 0.0045 * sin(sc.x * 68.0 - t * 3.2) * sqrt(bodyEnv);
+    float halfH = 0.054 * pow(bodyEnv, 0.62) + ruffle;
+    float dy = abs(sc.y - spineY);
+    float dNudi = dy - halfH;
+    float inX = smoothstep(1.02, 0.96, abs(uX));
+
+    // Soft paper drop shadow
+    float dSh = abs((sc.y + 0.009) - spineY) - (halfH + 0.004);
+    col *= 1.0 - smoothstep(0.022, -0.004, dSh) * inX * 0.07;
+
+    float nudiMask = smoothstep(px * 1.4, -px * 0.7, dNudi) * inX;
+    // Deep velvety Prussian-ultramarine body with sculptural 3D dorsal highlight + golden pearl spots
+    float normY = clamp((sc.y - spineY) / max(0.005, halfH), -1.0, 1.0);
+    float dorsalLit = 0.55 + 0.45 * smoothstep(-0.6, 0.7, normY);
+    vec3 mantleCol = mix(vec3(0.04, 0.08, 0.34), vec3(0.11, 0.22, 0.62), dorsalLit);
+    // Crisp longitudinal molten-gold dorsal ridge stripes
+    float dStripe = smoothstep(0.0042, 0.0012, abs(sc.y - spineY)) * smoothstep(0.86, 0.45, abs(uX));
+    float dStripe2 = smoothstep(0.0026, 0.0008, abs(abs(sc.y - spineY) - halfH * 0.46)) * smoothstep(0.80, 0.35, abs(uX));
+    // Crisp golden marginal border trim along entire undulating mantle edge
+    float goldMargin = smoothstep(0.0068 + px, 0.0022, abs(dNudi + 0.003)) * inX;
+    float darkOutline = smoothstep(px * 1.7, px * 0.2, abs(dNudi)) * inX;
+    vec3 goldInk = mix(vec3(0.92, 0.60, 0.04), vec3(1.0, 0.84, 0.24), dorsalLit + f2 * 0.25);
+    mantleCol = mix(mantleCol, goldInk, clamp(dStripe * 0.85 + dStripe2 * 0.52 + goldMargin * 0.96, 0.0, 1.0));
+    mantleCol = mix(mantleCol, vec3(0.03, 0.05, 0.18), darkOutline * 0.55);
+    col = mix(col, mantleCol, nudiMask * 0.98);
+
+    // Twin delicate anterior rhinophores (right head end)
+    for (int rh = -1; rh <= 1; rh += 2) {
+      vec2 r0 = vec2(0.095, sin(0.095 * 11.5 - t * 1.65) * 0.024 + float(rh) * 0.012);
+      vec2 r1 = r0 + vec2(0.024, 0.020 + float(rh) * 0.008);
+      float rd = msSegDist(sc, r0, r1) - 0.0028;
+      col = mix(col, vec3(0.95, 0.64, 0.06), smoothstep(px * 1.3, 0.0, rd) * 0.95);
+    }
+
+    // Blooming 6-plume radial posterior branchial gill rosette (left rear end)
+    vec2 gillC = vec2(-0.088, sin(-0.088 * 11.5 - t * 1.65) * 0.024 + 0.004);
+    for (int g = 0; g < 6; g++) {
+      float ga = float(g) * 1.0472 + sin(t * 1.6) * 0.18;
+      vec2 g1 = gillC + vec2(cos(ga), sin(ga)) * (0.022 + f2 * 0.006);
+      float gd = msSegDist(sc, gillC, g1) - 0.0022;
+      col = mix(col, vec3(0.96, 0.68, 0.10), smoothstep(px * 1.3, 0.0, gd) * 0.92);
+    }
+  }
+
+  // =========================================================================
+  // SPECIMEN 3 (RIGHT): CHRYSAORA PELAGIC MEDUSA — Crisp Crystalline Orchid Jellyfish
+  // =========================================================================
+  {
+    vec2 sc = p - vec2(0.46, 0.092 + sin(t * 1.35 + 1.1) * 0.010);
+    float f3 = fft(0.72);
+    float pulse = 1.0 + sin(t * 2.15) * 0.065 + uHigh * 0.085;
+    vec2 bp = vec2(sc.x / pulse, sc.y * 1.18);
+
+    // 8 ultra-crisp, finely tapered, flowing sinusoidal marginal tentacles
+    float tSpan = smoothstep(-0.225, -0.02, sc.y) * smoothstep(0.012, -0.014, sc.y);
+    for (int i = 0; i < 8; i++) {
+      float fi = (float(i) / 7.0 - 0.5) * 2.0; // -1..1
+      float xBase = fi * 0.066 * pulse;
+      float depthScale = 0.72 + 0.28 * cos(fi * 1.5);
+      float sway = sin(sc.y * (26.0 + float(i) * 1.9) - t * (2.5 + float(i) * 0.14) + fi * 3.2) * (0.010 + max(0.0, -sc.y) * 0.09);
+      float wT = mix(0.0018, 0.0005, clamp(-sc.y / 0.22, 0.0, 1.0));
+      float td = abs(sc.x - (xBase + sway)) - wT;
+      float tm = smoothstep(px * 1.3, 0.0, td) * tSpan * smoothstep(-0.225 + abs(fi) * 0.045, -0.15, sc.y);
+      vec3 tCol = mix(vec3(0.72, 0.12, 0.52), vec3(0.92, 0.36, 0.68), 0.5 + fi * 0.3);
+      col = mix(col, tCol, tm * 0.78 * depthScale);
+    }
+
+    // Central ruffled translucent oral arms
+    for (int oa = -1; oa <= 1; oa++) {
+      float fo = float(oa) * 0.018;
+      float ruffleX = fo + sin(sc.y * 42.0 - t * 2.8 + float(oa)) * 0.008;
+      float ow = 0.0065 * smoothstep(-0.16, -0.01, sc.y);
+      float od = abs(sc.x - ruffleX) - ow;
+      float om = smoothstep(px * 1.4, -px * 0.5, od) * smoothstep(-0.16, -0.08, sc.y) * smoothstep(0.01, -0.015, sc.y);
+      col = mix(col, vec3(0.86, 0.24, 0.60), om * 0.56);
+    }
+
+    // Domed translucent scalloped jellyfish umbrella bell with 4K-crisp margin & Fresnel rim
+    float bellR = 0.086 + 0.004 * sin(atan(bp.y, bp.x) * 12.0) * smoothstep(0.04, -0.01, bp.y);
+    float dCircle = length(bp) - bellR;
+    float dBottom = -(bp.y + 0.006 - 0.005 * cos(bp.x * 58.0));
+    float dBell = max(dCircle, dBottom);
+    float bellMask = smoothstep(px * 1.4, -px * 0.8, dBell);
+    // Volumetric glass thickness + crisp radial exumbrella striations + glowing internal gonads
+    float rimFres = smoothstep(0.058, 0.086, length(bp));
+    float radialRibs = 0.5 + 0.5 * cos(atan(bp.y, bp.x) * 16.0);
+    float gonads = exp(-length((bp - vec2(0.0, 0.022)) * vec2(1.4, 2.2)) * 34.0);
+    vec3 bellCol = mix(vec3(0.95, 0.78, 0.88), vec3(0.76, 0.14, 0.52), 0.35 + rimFres * 0.65);
+    bellCol = mix(bellCol, vec3(0.98, 0.44, 0.74), radialRibs * 0.22);
+    bellCol = mix(bellCol, vec3(0.92, 0.42, 0.18), gonads * (0.48 + f3 * 0.32));
+    // Crisp specular dome catchlight
+    float domeSpec = smoothstep(0.032, 0.008, length(bp - vec2(-0.026, 0.048)));
+    bellCol += vec3(0.28, 0.24, 0.26) * domeSpec;
+    // Crisp anatomical ink rim outline
+    float bellEdge = smoothstep(px * 1.8, px * 0.2, abs(dBell));
+    bellCol = mix(bellCol, vec3(0.48, 0.06, 0.34), bellEdge * 0.72);
+    col = mix(col, bellCol, bellMask * 0.92);
+  }
+
+  // =========================================================================
+  // CALLIGRAPHIC DOUBLE-RING HARMONIC RESONANCE MEDALLIONS (4K Hairline Precision)
+  // =========================================================================
   for (int k = 0; k < 3; k++) {
     float fk = float(k);
-    vec2 q = p - vec2((fk - 1.0) * 0.46, 0.05);
+    vec2 q = p - vec2((fk - 1.0) * 0.46, 0.055);
     float r = length(q);
     float ang = atan(q.y, q.x);
-    float fVal = fft(clamp(0.08 + fk * 0.30 + abs(ang) / 3.14159 * 0.24, 0.02, 0.94));
+    float fVal = fft(clamp(0.06 + fk * 0.28 + abs(ang) / 3.14159 * 0.26, 0.02, 0.94));
     float wVal = wave(fract((ang + 3.14159) / 6.28318));
-    float rTgt = 0.21 + fVal * 0.042 + wVal * 0.015;
-    float ring = exp(-abs(r - rTgt) * 195.0);
-    vec3 rInk = fk < 0.5 ? vec3(0.06, 0.26, 0.82) : (fk < 1.5 ? vec3(0.86, 0.56, 0.06) : vec3(0.78, 0.14, 0.56));
-    col = mix(col, rInk, clamp(ring * (0.58 + fVal * 0.42), 0.0, 0.92));
+    vec3 rInk = fk < 0.5 ? vec3(0.05, 0.24, 0.78) : (fk < 1.5 ? vec3(0.84, 0.54, 0.04) : vec3(0.76, 0.12, 0.52));
+
+    // Crisp static reference hairline ring + delicate compass degree ticks
+    float dRef = abs(r - 0.198);
+    float refLine = smoothstep(px * 1.15, px * 0.2, dRef);
+    float tickAng = abs(fract(ang * 36.0 / 6.2831853 + 0.5) - 0.5);
+    float tickM = smoothstep(0.06, 0.015, tickAng) * smoothstep(0.205, 0.202, r) * smoothstep(0.194, 0.197, r);
+    col = mix(col, rInk, clamp(refLine * 0.36 + tickM * 0.30, 0.0, 0.5));
+
+    // Live audio-reactive precision calligraphic ink wave ring
+    float rLive = 0.204 + fVal * 0.036 + wVal * 0.012;
+    float dLive = abs(r - rLive);
+    float liveCore = smoothstep(px * 1.75, px * 0.35, dLive);
+    float liveGlow = exp(-dLive / max(px * 5.0, 0.004)) * 0.18;
+    col = mix(col, rInk, clamp(liveCore * (0.78 + fVal * 0.22) + liveGlow, 0.0, 0.95));
   }
 
-  // Fine-art bottom pigment spectrum
-  if (uv.x > 0.14 && uv.x < 0.86 && uv.y > 0.08 && uv.y < 0.26) {
-    float nx = (uv.x - 0.14) / 0.72;
-    float bi = floor(nx * 32.0);
-    float cell = fract(nx * 32.0);
-    float u = (bi + 0.5) / 32.0;
+  // =========================================================================
+  // CRISP 48-BAND ARCHIVAL PIGMENT SPECTRUM SCALE ALONG LOWER PLATE MARGIN
+  // =========================================================================
+  if (uv.x > 0.12 && uv.x < 0.88 && uv.y > 0.075 && uv.y < 0.24) {
+    float nx = (uv.x - 0.12) / 0.76;
+    float bi = floor(nx * 48.0);
+    float cell = fract(nx * 48.0);
+    float u = (bi + 0.5) / 48.0;
     float amp = fft(clamp(0.02 + pow(u, 1.18) * 0.88, 0.02, 0.95));
-    float bTop = 0.10 + 0.008 + pow(amp, 0.86) * 0.14;
-    float colM = smoothstep(0.20, 0.34, cell) * smoothstep(0.80, 0.66, cell);
-    float inBar = smoothstep(0.098, 0.102, uv.y) * smoothstep(bTop + 0.003, bTop - 0.002, uv.y) * colM;
-    vec3 inkCol = u < 0.5 ? mix(vec3(0.06, 0.24, 0.78), vec3(0.84, 0.56, 0.08), u * 2.0) : mix(vec3(0.84, 0.56, 0.08), vec3(0.76, 0.14, 0.54), (u - 0.5) * 2.0);
-    col = mix(col, inkCol, clamp(inBar * 0.78, 0.0, 1.0));
+    float baseY = 0.092;
+    float bTop = baseY + 0.004 + pow(amp, 0.86) * 0.128;
+    float colM = smoothstep(0.18, 0.24, cell) * smoothstep(0.82, 0.76, cell);
+    float inBar = smoothstep(baseY - px, baseY + px * 0.5, uv.y) * smoothstep(bTop + px, bTop - px * 0.5, uv.y) * colM;
+    float capLine = smoothstep(px * 1.4, 0.0, abs(uv.y - (bTop + 0.005))) * colM * step(0.02, amp);
+    vec3 inkCol = u < 0.5
+      ? mix(vec3(0.05, 0.24, 0.78), vec3(0.84, 0.54, 0.04), u * 2.0)
+      : mix(vec3(0.84, 0.54, 0.04), vec3(0.76, 0.12, 0.52), (u - 0.5) * 2.0);
+    col = mix(col, inkCol, clamp(inBar * 0.86 + capLine * 0.75, 0.0, 0.96));
+    // Crisp baseline rule
+    float baseRule = smoothstep(px * 1.2, 0.0, abs(uv.y - (baseY - 0.004)));
+    col = mix(col, vec3(0.45, 0.42, 0.38), baseRule * 0.35);
   }
   if (uShowEqLine > 0.5) {
-    float wx = clamp((uv.x - 0.14) / 0.72, 0.01, 0.99);
-    float ly = -0.34 + wave(wx) * (0.032 + uEnergy * 0.025);
-    col = mix(col, mix(vec3(0.08, 0.26, 0.82), vec3(0.80, 0.16, 0.58), uv.x), clamp(exp(-abs(p.y - ly) * 210.0) * smoothstep(0.12, 0.18, uv.x) * smoothstep(0.88, 0.82, uv.x) * 0.82, 0.0, 0.92));
+    float wx = clamp((uv.x - 0.12) / 0.76, 0.01, 0.99);
+    float ly = -0.345 + wave(wx) * (0.026 + uEnergy * 0.020);
+    float eqD = abs(p.y - ly);
+    float eqLine = smoothstep(px * 1.6, px * 0.2, eqD) * smoothstep(0.11, 0.15, uv.x) * smoothstep(0.89, 0.85, uv.x);
+    col = mix(col, mix(vec3(0.06, 0.24, 0.78), vec3(0.76, 0.12, 0.52), uv.x), eqLine * 0.84);
   }
   gl_FragColor = vec4(clamp(applyStageLight(clamp(col, 0.0, 1.0)), 0.0, 1.0), 1.0);
 }
@@ -10473,106 +11053,164 @@ void main() {
 }
 `,
 
-  // 18. LUMAS KINETIC 3D OP-ART TOPOGRAPHIC WALL SCULPTURE (Sunlit Gallery Wall + 26 Stacked Chromatic Layers)
+  // 18. LUMAS KINETIC 3D OP-ART TOPOGRAPHIC WALL SCULPTURE — 4K Museum Architectural 36-Layer Laser-Cut Relief
   lumasopart3d: COMMON_HEADER + `
-float lumasAmoeba(vec2 q, float t, float bass, float mid) {
+float lumasField(vec2 q, float t, float bass, float mid) {
   float a = atan(q.y, q.x);
   float r = length(q);
-  float warp = 0.048 * sin(a * 3.0 + t * 0.75)
-             + 0.036 * cos(a * 5.0 - t * 0.62 + 1.1)
-             + 0.024 * sin(a * 7.0 + t * 0.95)
-             + 0.014 * cos(a * 2.0 - t * 0.40);
-  float radialPulse = 1.0 + bass * 0.085 + mid * 0.035 * sin(a * 4.0 - t * 1.4);
-  return r / max(0.25, (0.365 + warp) * radialPulse);
+  // Refined organic sculptural topographic contour (museum CNC-cut silhouette with subtle harmonic waves)
+  float w1 = 0.044 * sin(a * 3.0 + t * 0.45 + 0.4);
+  float w2 = 0.031 * cos(a * 5.0 - t * 0.36 + 1.3);
+  float w3 = 0.018 * sin(a * 7.0 + t * 0.52);
+  float w4 = 0.012 * cos(a * 2.0 - t * 0.22 - 0.7);
+  float w5 = 0.008 * sin(a * 9.0 - t * 0.65) * (0.4 + mid * 0.8);
+  float baseR = (0.332 + w1 + w2 + w3 + w4 + w5) * (1.0 + bass * 0.052);
+  return r - baseR;
 }
 
-vec3 lumasPalette(float h) {
-  // Authentic LUMAS kinetic op-art spectrum: Crimson -> Tangerine -> Molten Gold -> Chartreuse -> Neon Green -> Electric Violet
-  float f = fract(h) * 6.0;
-  vec3 c0 = vec3(0.92, 0.10, 0.06);
-  vec3 c1 = vec3(0.98, 0.42, 0.02);
-  vec3 c2 = vec3(0.98, 0.82, 0.02);
-  vec3 c3 = vec3(0.68, 0.94, 0.04);
-  vec3 c4 = vec3(0.08, 0.78, 0.16);
-  vec3 c5 = vec3(0.42, 0.10, 0.86);
-  if (f < 1.0) return mix(c0, c1, f);
-  if (f < 2.0) return mix(c1, c2, f - 1.0);
-  if (f < 3.0) return mix(c2, c3, f - 2.0);
-  if (f < 4.0) return mix(c3, c4, f - 3.0);
-  if (f < 5.0) return mix(c4, c5, f - 4.0);
-  return mix(c5, c0, f - 5.0);
+vec3 lumasMuseumPalette(float u) {
+  // Curated fine-art museum lacquer progression (Deep Carmine -> Terracotta -> Burnished Gold -> Botanical Viridian -> Prussian Teal -> Royal Indigo)
+  float f = fract(u) * 6.0;
+  vec3 c0 = vec3(0.68, 0.12, 0.14);
+  vec3 c1 = vec3(0.84, 0.36, 0.10);
+  vec3 c2 = vec3(0.88, 0.68, 0.16);
+  vec3 c3 = vec3(0.12, 0.54, 0.36);
+  vec3 c4 = vec3(0.08, 0.36, 0.58);
+  vec3 c5 = vec3(0.28, 0.14, 0.48);
+  if (f < 1.0) return mix(c0, c1, smoothstep(0.0, 1.0, f));
+  if (f < 2.0) return mix(c1, c2, smoothstep(0.0, 1.0, f - 1.0));
+  if (f < 3.0) return mix(c2, c3, smoothstep(0.0, 1.0, f - 2.0));
+  if (f < 4.0) return mix(c3, c4, smoothstep(0.0, 1.0, f - 3.0));
+  if (f < 5.0) return mix(c4, c5, smoothstep(0.0, 1.0, f - 4.0));
+  return mix(c5, c0, smoothstep(0.0, 1.0, f - 5.0));
 }
 
 void main() {
   vec2 uv = gl_FragCoord.xy / uRes;
   vec2 p = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
-  float t = uTime * 0.55;
+  float px = 1.35 / max(320.0, min(uRes.x, uRes.y));
+  float t = uTime * 0.45;
 
-  // Warm minimalist sunlit architectural museum wall + warm wide-plank oak gallery floor below
-  float floorY = -0.37;
-  vec3 wallCol = mix(vec3(0.60, 0.53, 0.45), vec3(0.75, 0.67, 0.58), smoothstep(-0.37, 0.48, p.y));
-  // Overhead gallery track spotlight cone
-  float spot = exp(-dot(p - vec2(0.0, 0.16), p - vec2(0.0, 0.16)) * 2.1);
-  wallCol += vec3(0.11, 0.095, 0.075) * spot;
-  // Subtle plaster wall texture
-  wallCol += (noise(gl_FragCoord.xy * 0.25) - 0.5) * 0.012;
-  // Ceiling shadow trim line
-  wallCol *= 1.0 - smoothstep(0.42, 0.50, p.y) * 0.16;
+  // 1. Architectural Museum Gallery Room — Venetian Plaster Wall + Recessed Shadow-Gap Baseboard + Brushed Oak Floor
+  float floorY = -0.375;
+  float plasterCoarse = fbm(p * 11.0);
+  float plasterFine = fbm(p * 68.0) * 0.5 + (hash(floor(gl_FragCoord.xy)) - 0.5) * 0.18;
+  vec3 wallCol = mix(vec3(0.61, 0.575, 0.535), vec3(0.75, 0.718, 0.675), smoothstep(floorY, 0.48, p.y));
+  wallCol += (plasterCoarse - 0.5) * 0.022 + (plasterFine - 0.5) * 0.012;
 
-  // Oak wood floor below floorY with perspective plank lines & warm window light reflection
+  // Directional overhead museum track-halogen gallery spotlight cone (upper-left key light)
+  vec2 spotP = (p - vec2(-0.04, 0.15)) * vec2(1.15, 0.85);
+  float spotKey = exp(-dot(spotP, spotP) * 2.35);
+  float beamCone = exp(-pow((p.x + (0.55 - p.y) * 0.18) * 1.9, 2.0)) * smoothstep(-0.35, 0.50, p.y);
+  wallCol += vec3(0.145, 0.132, 0.112) * (spotKey * 0.85 + beamCone * 0.35);
+  // Subtle architectural cornice vignette & recessed shadow-gap reveal at floor line
+  wallCol *= 1.0 - smoothstep(0.41, 0.50, p.y) * 0.16;
+  float revealGap = smoothstep(0.012, 0.0, abs(p.y - (floorY + 0.005)));
+  wallCol *= 1.0 - revealGap * 0.58;
+
   vec3 col = wallCol;
   if (p.y < floorY) {
-    float depth = max(0.015, floorY - p.y);
-    float z = 0.22 / depth;
+    // True perspective smoked European oak wide-plank gallery flooring with crisp miter seams & satin reflection
+    float depth = max(0.008, floorY - p.y);
+    float z = 0.24 / depth;
     float xFloor = p.x * z;
-    float grain = fbm(vec2(xFloor * 1.4, z * 9.0));
-    float plankSeam = smoothstep(0.04, 0.0, abs(fract(z * 1.8) - 0.5) - 0.47);
-    vec3 oak = mix(vec3(0.28, 0.19, 0.12), vec3(0.48, 0.36, 0.24), grain);
-    oak *= (1.0 - plankSeam * 0.28);
-    // Warm sunlit highlight band across floor
-    oak += vec3(0.14, 0.11, 0.08) * exp(-pow((depth - 0.03) * 18.0, 2.0));
-    col = mix(oak, wallCol * 0.62, exp(-depth * 75.0));
+    float plankRow = floor(z * 1.45);
+    float plankOffset = hash(vec2(plankRow, 4.7)) * 2.5;
+    float plankColId = floor(xFloor * 0.72 + plankOffset);
+    float plankTone = hash(vec2(plankRow, plankColId));
+    float grain = fbm(vec2(xFloor * 2.4 + plankTone * 10.0, z * 18.0));
+    float fineWood = fbm(vec2(xFloor * 24.0, z * 65.0));
+    float seamZ = smoothstep(0.024, 0.003, abs(fract(z * 1.45) - 0.5) - 0.478);
+    float seamX = smoothstep(0.018, 0.002, abs(fract(xFloor * 0.72 + plankOffset) - 0.5) - 0.484);
+    vec3 oak = mix(vec3(0.21, 0.155, 0.112), vec3(0.36, 0.275, 0.205), grain * 0.72 + fineWood * 0.28);
+    oak *= 0.88 + plankTone * 0.24;
+    oak *= 1.0 - max(seamZ, seamX) * 0.42;
+    // Soft warm halogen specular reflection across brushed hardwood planks
+    float floorSpec = exp(-pow(p.x * 1.6, 2.0)) * exp(-depth * 7.5);
+    oak += vec3(0.14, 0.125, 0.105) * floorSpec;
+    // Subtle bounced sculptural ambient shadow on floor beneath installation
+    oak *= 1.0 - exp(-pow(p.x * 2.8, 2.0)) * exp(-depth * 14.0) * 0.28;
+    // Crisp floor-wall ambient occlusion contact line
+    oak *= smoothstep(0.0, 0.010, depth);
+    col = oak;
   }
 
-  // Center sculpture anchor (slightly above center on the gallery wall)
-  vec2 center = vec2(0.0, 0.045);
+  // 2. Sculptural 34-Layer Physical CNC-Cut Lacquered Acrylic & Aluminum Wall Relief
+  vec2 center = vec2(0.0, 0.072);
   vec2 qBase = p - center;
-  // Soft realistic cast wall drop-shadow offset down-right
-  float dShadow = lumasAmoeba(qBase - vec2(0.022, -0.028), t, uBass, uMid);
-  float wallShadow = smoothstep(1.06, 0.90, dShadow) * smoothstep(floorY - 0.02, floorY + 0.05, p.y);
-  col *= (1.0 - wallShadow * 0.34);
+  vec2 lightDir = normalize(vec2(-0.62, 0.78)); // Overhead-left gallery key light
+  vec2 shadowStep = vec2(0.0019, -0.0025);      // Physical cast shadow offset per plate thickness
 
-  // 24 stacked physical 3D parallax topographic contour layers (back-to-front painter's stack!)
-  vec2 tilt = uCam * 0.055 + vec2(sin(t * 0.42) * 0.014, cos(t * 0.35) * 0.010);
-  for (int i = 0; i < 24; i++) {
+  // Realistic multi-penumbra architectural cast shadow onto Venetian plaster wall
+  float wallSh1 = lumasField(qBase - vec2(0.032, -0.042), t, uBass, uMid);
+  float wallSh2 = lumasField(qBase - vec2(0.016, -0.021), t, uBass, uMid);
+  float wallMask = smoothstep(floorY - 0.006, floorY + 0.012, p.y);
+  float umbra = smoothstep(0.048, -0.020, wallSh1) * 0.26 + smoothstep(0.018, -0.008, wallSh2) * 0.24;
+  col *= 1.0 - umbra * wallMask;
+
+  // Interactive 3D parallax camera tilt + gentle gallery depth perspective
+  vec2 tilt = uCam * 0.048 + vec2(sin(t * 0.35) * 0.009, cos(t * 0.28) * 0.007);
+
+  // Painter's back-to-front stack of 34 precision-cut physical relief plates (each with crisp bevel + cast shadow)
+  for (int i = 0; i < 34; i++) {
     float fi = float(i);
-    float u = fi / 23.0; // 0 = back outer layer, 1 = front bullseye peak
-    float layerScale = 1.0 - u * 0.92;
-    vec2 q = qBase - tilt * u;
-    // Slight organic phase shift per layer creates authentic undulating op-art topographic ridges
-    float d = lumasAmoeba(q, t - u * 0.38, uBass, uMid) / max(0.06, layerScale);
-    if (d < 1.015) {
-      float fBin = fft(clamp(0.06 + u * 0.84, 0.02, 0.94));
-      // Razor-sharp outer beveled color rim + jet-black recessed inner groove (signature LUMAS op-art depth!)
-      float outerMask = smoothstep(1.008, 0.985, d);
-      float rimBand = smoothstep(0.84, 0.94, d);
-      float hue = atan(q.y, q.x) / 6.28318 + u * 0.65 - t * 0.08 + fBin * 0.14;
-      vec3 edgeCol = lumasPalette(hue) * (0.95 + fBin * 0.42);
-      // Directional gallery top-left rim lighting across the sculpted edge
-      float light = 0.78 + 0.32 * dot(normalize(q + vec2(0.0001)), normalize(vec2(-0.55, 0.82)));
-      vec3 grooveCol = vec3(0.035, 0.030, 0.038);
-      vec3 layerCol = mix(grooveCol, edgeCol * light, rimBand);
-      // Bright bullseye core cap on top layer
-      if (i == 23) {
-        layerCol = lumasPalette(t * 0.15 + 0.22) * (1.05 + uEnergy * 0.35);
+    float u = fi / 33.0; // 0 = outer wall-mounted base plate, 1 = deepest/frontmost relief apex
+    float sc = mix(1.0, 0.085, pow(u, 0.94));
+    vec2 qL = (qBase - tilt * u) / sc;
+    float tLayer = t - u * 0.48;
+    float d = lumasField(qL, tLayer, uBass, uMid) * sc;
+
+    // Inter-plate physical cast shadow onto the plate directly underneath!
+    vec2 qSh = (qBase - tilt * u - shadowStep * (1.2 + u * 2.2)) / sc;
+    float dSh = lumasField(qSh, tLayer, uBass, uMid) * sc;
+    float plateShadow = smoothstep(0.011 + px * 2.0, -0.002, dSh);
+    col *= 1.0 - plateShadow * (0.28 + 0.14 * u);
+
+    if (d < px * 2.0) {
+      float fBin = fft(clamp(0.05 + u * 0.86, 0.02, 0.94));
+      float mask = smoothstep(px * 1.15, -px * 0.55, d);
+
+      // Compute exact analytical 2D gradient normal of this plate's contour for razor-sharp bevel lighting!
+      float eps = 0.0025;
+      float gx = lumasField(qL + vec2(eps, 0.0), tLayer, uBass, uMid) - lumasField(qL - vec2(eps, 0.0), tLayer, uBass, uMid);
+      float gy = lumasField(qL + vec2(0.0, eps), tLayer, uBass, uMid) - lumasField(qL - vec2(0.0, eps), tLayer, uBass, uMid);
+      vec2 n2 = normalize(vec2(gx, gy) + vec2(1e-5));
+      float rimLight = dot(n2, lightDir);
+
+      // Curated museum lacquer surface color with seamless C-infinity periodic azimuth gradient (ZERO branch-cut seam!)
+      float angL = atan(qL.y, qL.x);
+      float hueU = u * 0.86 + 0.14 * cos(angL - 0.65) + 0.06 * sin(angL * 2.0 + 0.4) - t * 0.03 + fBin * 0.06;
+      vec3 basePlate = lumasMuseumPalette(hueU);
+      // Subtle deep architectural contrast alternating near-matte velvet and rich lacquer
+      float sheen = 0.86 + 0.16 * dot(normalize(qBase + vec2(0.001)), lightDir);
+      vec3 plateCol = basePlate * sheen * (0.94 + fBin * 0.24);
+      // Subtle satin brushed lacquer micro-texture
+      plateCol += (noise(p * 180.0 + fi * 3.7) - 0.5) * 0.018;
+
+      // Razor-sharp 4K beveled CNC-cut acrylic rim catchlight (top-left) & dark anodized shadow bevel (bottom-right)
+      float edgeBand = smoothstep(-0.0065, -0.0005, d);
+      float specBevel = pow(max(0.0, rimLight), 2.2) * edgeBand;
+      float darkBevel = max(0.0, -rimLight) * edgeBand;
+      plateCol += vec3(0.42, 0.40, 0.36) * specBevel * 0.65;
+      plateCol *= 1.0 - darkBevel * 0.48;
+      // Subtle recessed inner contour depth shading toward center
+      plateCol *= 0.84 + 0.16 * smoothstep(-0.045, 0.0, d);
+
+      // Polished brushed-brass / obsidian museum focal apex cap on top plate
+      if (i == 33) {
+        vec3 brass = mix(vec3(0.74, 0.56, 0.24), vec3(0.98, 0.88, 0.58), clamp(0.5 + rimLight * 0.5, 0.0, 1.0));
+        plateCol = mix(plateCol, brass, 0.85);
       }
-      col = mix(col, layerCol, outerMask);
+
+      col = mix(col, plateCol, mask);
     }
   }
 
   if (uShowEqLine > 0.5) {
     float sp = fft(clamp(uv.x, 0.02, 0.96));
-    col = mix(col, lumasPalette(uv.x + t * 0.1), exp(-abs(p.y - (-0.43 + sp * 0.07)) * 185.0) * (0.45 + sp * 0.55));
+    float ly = -0.435 + sp * 0.058;
+    float eqM = smoothstep(px * 1.5, px * 0.2, abs(p.y - ly));
+    col = mix(col, lumasMuseumPalette(uv.x + t * 0.06) * 1.15, eqM * (0.45 + sp * 0.50));
   }
   gl_FragColor = vec4(clamp(applyStageLight(clamp(col, 0.0, 1.0)), 0.0, 1.0), 1.0);
 }
@@ -13098,6 +13736,660 @@ void main() {
   gl_FragColor = vec4(acesToneMap(col * 1.06) + (hash(gl_FragCoord.xy) - 0.5) / 255.0, 1.0);
 }
 `,
+
+  // 42. LUMINOUS VOXEL TIDE · 3D LED CURTAIN — Wide Panoramic Suspended LED-Strand Light Swells & Starlight Rain
+  holoVoxelTide3d: COMMON_HEADER + VOXEL_STRAND_GLSL + `
+void main() {
+  vec2 suv = gl_FragCoord.xy / uRes;
+  vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / max(1.0, uRes.y);
+  float t = uTime;
+  vec3 ro, rd;
+  float spanX;
+  vxSetupCamera(ro, rd, spanX, 0.24, 2.75);
+
+  vec3 col = vxBackdrop(uv, vec3(0.010, 0.011, 0.032), vec3(0.05, 0.06, 0.18));
+  float pitchX = 0.088;
+  float pitchY = 0.056;
+  float spanY = 0.92;
+  float spanZ = 1.28;
+
+  vec3 accum = vec3(0.0);
+  float trans = 1.0;
+  float invRdZ = 1.0 / (abs(rd.z) < 0.001 ? -0.001 : rd.z);
+  float flow = t * 0.68 + uFlow * 0.34;
+
+  // 18 staggered analytical depth planes of vertical micro-LED strands spanning the full horizontal viewport
+  for (int i = 0; i < 18; i++) {
+    float fi = float(i) / 17.0;
+    float zk = mix(spanZ, -spanZ, fi);
+    float tHit = (zk - ro.z) * invRdZ;
+    if (tHit <= 0.15) continue;
+
+    vec3 hp = ro + rd * tHit;
+    if (abs(hp.x) > spanX + 0.14 || abs(hp.y) > spanY + 0.12) continue;
+
+    // Seamless organic horizontal feather (zero box wall or rectangular border)
+    float edgeX = smoothstep(spanX + 0.04, spanX * 0.56, abs(hp.x));
+    float edgeY = smoothstep(spanY + 0.04, spanY * 0.68, abs(hp.y));
+    float edgeFade = edgeX * edgeY;
+    if (edgeFade < 0.008) continue;
+
+    // Per-plane golden-ratio sub-pitch stagger breaks orthogonal grid lock and eliminates crosshair moire
+    float stagX = (fract(float(i) * 0.618034) - 0.5) * pitchX;
+    float stagY = (fract(float(i) * 0.381966) - 0.5) * pitchY;
+    float nx = floor((hp.x - stagX) / pitchX + 0.5) * pitchX + stagX;
+    float ny = floor((hp.y - stagY) / pitchY + 0.5) * pitchY + stagY;
+    vec3 node = vec3(nx, ny, zk);
+
+    float uFreq = clamp((nx / (spanX * 2.0)) + 0.5, 0.02, 0.96);
+    float spec = fft(uFreq);
+
+    // Sculpted 3D billowing light waves (upper tide + lower swell) separated by dark atmospheric canyon
+    float turb = vxGyroid(vec3(nx * 1.45 - flow * 0.42, ny * 1.75, zk * 1.35 + flow * 0.28));
+    float crestTop = 0.46 + 0.19 * sin(nx * 1.35 - flow * 0.85 + zk * 1.15) + 0.10 * cos(zk * 1.9 - flow * 0.52) + (turb - 0.5) * 0.24;
+    float crestBot = -0.46 + 0.19 * cos(nx * 1.25 + flow * 0.78 - zk * 1.25) + 0.10 * sin(nx * 2.1 + zk * 1.4) - (turb - 0.5) * 0.24;
+
+    // Crisp translucent wave-shell envelopes (only crest bands & vortices ignite so dark 3D depth shines through!)
+    float bandW = 0.135 + uBass * 0.055 + spec * 0.075;
+    float upperWave = exp(-pow((ny - crestTop) / bandW, 2.0)) * (0.72 + 0.28 * smoothstep(crestTop - 0.15, crestTop + 0.12, ny));
+    float lowerWave = exp(-pow((ny - crestBot) / bandW, 2.0)) * (0.72 + 0.28 * smoothstep(crestBot + 0.15, crestBot - 0.12, ny));
+
+    // Swirling horizontal S-curve central vortex filament bridging upper and lower LED swells
+    float vortexY = sin(nx * 1.15 - flow * 0.72) * 0.22 + cos(zk * 1.55 + flow * 0.48) * 0.12;
+    float vortexZ = sin(nx * 0.95 + flow * 0.58) * 0.58;
+    float dVortex = length(vec2((ny - vortexY) * 1.35, (zk - vortexZ) * 0.85));
+    float bridge = exp(-dVortex * dVortex * (7.5 - uMid * 2.4)) * (0.55 + 0.45 * turb);
+
+    // Cascading fine diamond stardust sparks trickling down vertical LED strands
+    float colIdx = floor((nx - stagX) / pitchX + 0.5);
+    float rowIdx = floor((ny - stagY + t * 0.46) / (pitchY * 1.8));
+    float sparkHash = hash(vec2(colIdx * 1.73 + float(i) * 19.3, rowIdx * 2.17));
+    float rain = smoothstep(0.945 - uHigh * 0.055, 0.996, sparkHash) * (0.48 + uHigh * 0.82);
+
+    float rawField = max(max(upperWave, lowerWave), bridge * 0.92) * (0.78 + spec * 0.48 + uEnergy * 0.22);
+    float energyField = clamp(pow(smoothstep(0.14, 1.08, rawField), 1.35) * 1.12 + rain * 0.72, 0.0, 1.25);
+
+    // Electric periwinkle-cobalt -> violet-lavender -> incandescent ice-white peaks matching physical LED optics
+    vec3 colLo = mix(vec3(0.18, 0.34, 0.98), vec3(0.52, 0.34, 1.00), clamp(0.5 + 0.5 * sin(nx * 0.85 + zk * 1.1 + t * 0.32), 0.0, 1.0));
+    vec3 colHi = mix(vec3(0.80, 0.88, 1.00), vec3(0.96, 0.95, 1.00), clamp(turb, 0.0, 1.0));
+    float depthFade = mix(1.08, 0.28, fi);
+
+    vec3 contrib = vxShadeBead(hp, node, tHit, 2.75, energyField, colLo, colHi, edgeFade, depthFade);
+    accum += contrib * trans;
+    trans *= (1.0 - clamp(energyField * 0.055 * edgeFade, 0.0, 0.22));
+  }
+
+  col += accum * 0.74;
+  col += vec3(0.20, 0.26, 0.78) * exp(-length(uv * vec2(0.55, 1.25)) * 2.6) * (0.04 + uBass * 0.07);
+
+  if (uShowEqLine > 0.5) {
+    float sp = fft(clamp(suv.x, 0.02, 0.96));
+    float ly = 0.055 + sp * 0.065;
+    col += vec3(0.76, 0.84, 1.0) * exp(-abs(suv.y - ly) * 210.0) * smoothstep(0.06, 0.14, suv.x) * smoothstep(0.94, 0.86, suv.x) * (0.28 + sp * 0.55);
+  }
+  gl_FragColor = vec4(acesToneMap(col * 1.06) + (hash(gl_FragCoord.xy) - 0.5) / 255.0, 1.0);
+}
+`,
+
+  // 43. HELIX STRAND RIBBON · VOLUMETRIC LED — Wide Horizontal Double-Helix Silk Waves in Suspended Diamond-Cyan LEDs
+  holoVoxelRibbon3d: COMMON_HEADER + VOXEL_STRAND_GLSL + `
+void main() {
+  vec2 suv = gl_FragCoord.xy / uRes;
+  vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / max(1.0, uRes.y);
+  float t = uTime;
+  vec3 ro, rd;
+  float spanX;
+  vxSetupCamera(ro, rd, spanX, 0.26, 2.78);
+
+  vec3 col = vxBackdrop(uv, vec3(0.005, 0.018, 0.036), vec3(0.02, 0.11, 0.20));
+  float pitchX = 0.086;
+  float pitchY = 0.054;
+  float spanY = 0.90;
+  float spanZ = 1.24;
+
+  vec3 accum = vec3(0.0);
+  float trans = 1.0;
+  float invRdZ = 1.0 / (abs(rd.z) < 0.001 ? -0.001 : rd.z);
+  float flow = t * 0.88 + uFlow * 0.42;
+
+  for (int i = 0; i < 18; i++) {
+    float fi = float(i) / 17.0;
+    float zk = mix(spanZ, -spanZ, fi);
+    float tHit = (zk - ro.z) * invRdZ;
+    if (tHit <= 0.15) continue;
+
+    vec3 hp = ro + rd * tHit;
+    if (abs(hp.x) > spanX + 0.14 || abs(hp.y) > spanY + 0.12) continue;
+
+    float edgeX = smoothstep(spanX + 0.04, spanX * 0.56, abs(hp.x));
+    float edgeY = smoothstep(spanY + 0.04, spanY * 0.68, abs(hp.y));
+    float edgeFade = edgeX * edgeY;
+    if (edgeFade < 0.008) continue;
+
+    float stagX = (fract(float(i) * 0.618034) - 0.5) * pitchX;
+    float stagY = (fract(float(i) * 0.381966) - 0.5) * pitchY;
+    float nx = floor((hp.x - stagX) / pitchX + 0.5) * pitchX + stagX;
+    float ny = floor((hp.y - stagY) / pitchY + 0.5) * pitchY + stagY;
+    vec3 node = vec3(nx, ny, zk);
+
+    float uFreq = clamp((nx / (spanX * 2.0)) + 0.5, 0.02, 0.96);
+    float spec = fft(uFreq);
+    float wv = wave(uFreq);
+
+    // Wide horizontal twisting 3D double-helix silk ribbons sweeping across the suspended LED matrix
+    float phase = nx * 1.65 - flow * 1.05;
+    float radAmp = 0.34 + spec * 0.22 + uBass * 0.09;
+    float y1 = sin(phase) * radAmp + wv * 0.06;
+    float z1 = cos(phase) * (0.64 + uMid * 0.16);
+    float y2 = sin(phase + 3.14159) * radAmp - wv * 0.06;
+    float z2 = cos(phase + 3.14159) * (0.64 + uMid * 0.16);
+
+    // Translucent acoustic silk wave threading cleanly through the helix core
+    float sheetY = sin(nx * 1.15 + zk * 1.55 - flow * 0.72) * (0.14 + spec * 0.16);
+    float silk = exp(-pow((ny - sheetY) / (0.062 + spec * 0.045), 2.0)) * exp(-abs(zk) * 1.15) * 0.52;
+
+    float dR1 = length(vec2((ny - y1) * 1.15, (zk - z1) * 0.85));
+    float dR2 = length(vec2((ny - y2) * 1.15, (zk - z2) * 0.85));
+    float thick = 0.125 + spec * 0.055;
+    float rib1 = exp(-pow(dR1 / thick, 2.0));
+    float rib2 = exp(-pow(dR2 / thick, 2.0));
+
+    // Crisp harmonic phase-rungs linking the two strands on beats
+    float rungMask = smoothstep(0.76, 0.97, abs(sin(nx * 4.8 - flow * 1.05)));
+    float dLine = abs(ny - mix(y1, y2, clamp((zk - z1) / (z2 - z1 + 0.001), 0.0, 1.0)));
+    float zSpan = smoothstep(min(z1, z2) - 0.05, min(z1, z2) + 0.04, zk) * smoothstep(max(z1, z2) + 0.05, max(z1, z2) - 0.04, zk);
+    float rung = exp(-dLine * 20.0) * rungMask * zSpan * (0.38 + uMid * 0.58);
+
+    // Subtle floating stardust shimmer around the helix
+    float colIdx = floor((nx - stagX) / pitchX + 0.5);
+    float rowIdx = floor((ny - stagY) / pitchY + 0.5);
+    float dust = smoothstep(0.968 - uHigh * 0.03, 0.998, hash(vec2(colIdx * 2.1 + float(i) * 11.7, rowIdx * 1.9 + floor(t * 2.5)))) * 0.58;
+
+    float gMod = vxGyroid(vec3(nx * 2.0 - flow * 0.5, ny * 2.2, zk * 1.8));
+    float rawVal = max(max(rib1, rib2), max(silk, rung)) * (0.76 + 0.34 * gMod) * (0.82 + spec * 0.48);
+    float val = clamp(pow(smoothstep(0.14, 1.06, rawVal), 1.32) * 1.15 + dust, 0.0, 1.25);
+
+    // Glacial cyan-aqua on strand 1, royal sapphire-indigo on strand 2, diamond-white incandescent cores
+    float mixStrand = rib2 / max(0.001, rib1 + rib2);
+    vec3 colLo = mix(vec3(0.04, 0.78, 1.00), vec3(0.28, 0.40, 1.00), mixStrand);
+    vec3 colHi = mix(vec3(0.76, 0.98, 1.00), vec3(0.90, 0.94, 1.00), mixStrand);
+    float depthFade = mix(1.08, 0.28, fi);
+
+    vec3 contrib = vxShadeBead(hp, node, tHit, 2.78, val, colLo, colHi, edgeFade, depthFade);
+    accum += contrib * trans;
+    trans *= (1.0 - clamp(val * 0.052 * edgeFade, 0.0, 0.22));
+  }
+
+  col += accum * 0.78;
+  if (uShowEqLine > 0.5) {
+    float sp = fft(clamp(suv.x, 0.02, 0.96));
+    col += vec3(0.38, 0.90, 1.0) * exp(-abs(suv.y - (0.055 + sp * 0.065)) * 210.0) * smoothstep(0.06, 0.14, suv.x) * smoothstep(0.94, 0.86, suv.x) * (0.28 + sp * 0.55);
+  }
+  gl_FragColor = vec4(acesToneMap(col * 1.08) + (hash(gl_FragCoord.xy) - 0.5) / 255.0, 1.0);
+}
+`,
+
+  // 44. SOLAR CORONA LATTICE · AMBER & VIOLET LED — Horizontal Volumetric Aurora Drapes & Warm Gold-Rose LED Strands
+  holoVoxelAurora3d: COMMON_HEADER + VOXEL_STRAND_GLSL + `
+void main() {
+  vec2 suv = gl_FragCoord.xy / uRes;
+  vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / max(1.0, uRes.y);
+  float t = uTime;
+  vec3 ro, rd;
+  float spanX;
+  vxSetupCamera(ro, rd, spanX, 0.24, 2.74);
+
+  vec3 col = vxBackdrop(uv, vec3(0.018, 0.008, 0.022), vec3(0.14, 0.05, 0.10));
+  float pitchX = 0.086;
+  float pitchY = 0.056;
+  float spanY = 0.92;
+  float spanZ = 1.28;
+
+  vec3 accum = vec3(0.0);
+  float trans = 1.0;
+  float invRdZ = 1.0 / (abs(rd.z) < 0.001 ? -0.001 : rd.z);
+  float flow = t * 0.62 + uFlow * 0.30;
+
+  for (int i = 0; i < 18; i++) {
+    float fi = float(i) / 17.0;
+    float zk = mix(spanZ, -spanZ, fi);
+    float tHit = (zk - ro.z) * invRdZ;
+    if (tHit <= 0.15) continue;
+
+    vec3 hp = ro + rd * tHit;
+    if (abs(hp.x) > spanX + 0.14 || abs(hp.y) > spanY + 0.12) continue;
+
+    float edgeX = smoothstep(spanX + 0.04, spanX * 0.56, abs(hp.x));
+    float edgeY = smoothstep(spanY + 0.04, spanY * 0.68, abs(hp.y));
+    float edgeFade = edgeX * edgeY;
+    if (edgeFade < 0.008) continue;
+
+    float stagX = (fract(float(i) * 0.618034) - 0.5) * pitchX;
+    float stagY = (fract(float(i) * 0.381966) - 0.5) * pitchY;
+    float nx = floor((hp.x - stagX) / pitchX + 0.5) * pitchX + stagX;
+    float ny = floor((hp.y - stagY) / pitchY + 0.5) * pitchY + stagY;
+    vec3 node = vec3(nx, ny, zk);
+
+    float uFreq = clamp((nx / (spanX * 2.0)) + 0.5, 0.02, 0.96);
+    float spec = fft(uFreq);
+
+    // Sweeping dual-tier horizontal 3D aurora-curtain folds undulating cleanly in depth (Z)
+    float foldZ1 = sin(nx * 1.15 - flow * 0.78) * 0.58 + cos(nx * 2.05 + flow * 0.44) * 0.20;
+    float foldZ2 = cos(nx * 0.96 + flow * 0.64) * 0.64 - 0.10;
+    float curtain1 = exp(-pow((zk - foldZ1) / 0.26, 2.0));
+    float curtain2 = exp(-pow((zk - foldZ2) / 0.28, 2.0));
+
+    // Tall vertical solar-corona plasma plumes rising across the full vertical height of the LED matrix
+    float gField = vxGyroid(vec3(nx * 1.55 - flow * 0.34, ny * 1.35 - flow * 0.66, zk * 1.35));
+    float baseLine1 = -0.34 + 0.18 * sin(nx * 1.35 + flow * 0.72) + (gField - 0.5) * 0.20;
+    float baseLine2 =  0.14 + 0.18 * cos(nx * 1.12 - flow * 0.58) - (gField - 0.5) * 0.18;
+    float plumeH = 0.44 + spec * 0.48 + uBass * 0.20;
+    float drape1 = smoothstep(baseLine1 - 0.22, baseLine1 + 0.04, ny) * exp(-pow(max(0.0, ny - baseLine1) / plumeH, 1.45));
+    float drape2 = smoothstep(baseLine2 - 0.20, baseLine2 + 0.05, ny) * exp(-pow(max(0.0, ny - baseLine2) / (plumeH * 0.88), 1.50));
+    float ribCrest = max(exp(-pow((ny - baseLine1) / 0.12, 2.0)), exp(-pow((ny - baseLine2) / 0.11, 2.0)) * 0.92);
+
+    // Expanding radial champagne-gold bass ripple shell + rising golden stardust embers along vertical strands
+    float rad3 = length(vec3(nx * 0.55, ny * 1.05, zk * 0.72));
+    float pulseRing = exp(-pow((rad3 - fract(t * 0.30 + uBass * 0.14) * 1.75) / 0.13, 2.0)) * (0.34 + uBass * 0.68);
+    float colIdx = floor((nx - stagX) / pitchX + 0.5);
+    float rowIdx = floor((ny - stagY - t * 0.42) / (pitchY * 1.9));
+    float embers = smoothstep(0.955 - uHigh * 0.04, 0.996, hash(vec2(colIdx * 1.87 + float(i) * 15.1, rowIdx * 2.13))) * (0.52 + uHigh * 0.75);
+
+    float cVal1 = curtain1 * max(drape1 * (0.78 + 0.48 * gField), exp(-pow((ny - baseLine1) / 0.12, 2.0)));
+    float cVal2 = curtain2 * max(drape2 * (0.76 + 0.46 * gField), exp(-pow((ny - baseLine2) / 0.12, 2.0))) * 0.90;
+    float rawVal = (max(cVal1, cVal2) * 1.18 + ribCrest * max(curtain1, curtain2) * 0.35 + pulseRing * 0.58) * (0.86 + spec * 0.52);
+    float val = clamp(pow(smoothstep(0.11, 1.02, rawVal), 1.24) * 1.22 + embers * 0.68, 0.0, 1.30);
+
+    // Twilight royal amethyst base -> molten rose-coral midtones -> bright champagne-gold & ivory solar crests
+    float hMix = clamp((ny + 0.62) / 1.32, 0.0, 1.0);
+    vec3 colLo = mix(vec3(0.62, 0.22, 1.00), vec3(1.00, 0.38, 0.46), smoothstep(0.08, 0.62, hMix));
+    vec3 colHi = mix(vec3(1.00, 0.76, 0.30), vec3(1.00, 0.97, 0.86), smoothstep(0.24, 0.86, hMix + spec * 0.22));
+    float depthFade = mix(1.12, 0.32, fi);
+
+    vec3 contrib = vxShadeBead(hp, node, tHit, 2.74, val, colLo, colHi, edgeFade, depthFade);
+    accum += contrib * trans;
+    trans *= (1.0 - clamp(val * 0.052 * edgeFade, 0.0, 0.22));
+  }
+
+  col += accum * 0.94;
+  if (uShowEqLine > 0.5) {
+    float sp = fft(clamp(suv.x, 0.02, 0.96));
+    col += vec3(1.0, 0.78, 0.42) * exp(-abs(suv.y - (0.055 + sp * 0.065)) * 210.0) * smoothstep(0.06, 0.14, suv.x) * smoothstep(0.94, 0.86, suv.x) * (0.28 + sp * 0.55);
+  }
+  gl_FragColor = vec4(acesToneMap(col * 1.08) + (hash(gl_FragCoord.xy) - 0.5) / 255.0, 1.0);
+}
+`,
+
+  // 45. HARMONIC TORUS FIELD · 3D VOXEL MATRIX — Colliding Stereo Acoustic Interference Shells in Suspended Micro-LEDs
+  holoVoxelPulse3d: COMMON_HEADER + VOXEL_STRAND_GLSL + `
+void main() {
+  vec2 suv = gl_FragCoord.xy / uRes;
+  vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / max(1.0, uRes.y);
+  float t = uTime;
+  vec3 ro, rd;
+  float spanX;
+  vxSetupCamera(ro, rd, spanX, 0.26, 2.78);
+
+  vec3 col = vxBackdrop(uv, vec3(0.004, 0.018, 0.024), vec3(0.03, 0.11, 0.14));
+  float pitchX = 0.088;
+  float pitchY = 0.056;
+  float spanY = 0.92;
+  float spanZ = 1.28;
+
+  vec3 accum = vec3(0.0);
+  float trans = 1.0;
+  float invRdZ = 1.0 / (abs(rd.z) < 0.001 ? -0.001 : rd.z);
+  float flow = t * 0.84 + uFlow * 0.40;
+
+  // Twin stereo acoustic emitter foci spread horizontally across the panoramic LED volume
+  float focusOff = spanX * 0.34;
+  vec3 fL = vec3(-focusOff, sin(flow * 0.62) * 0.16, cos(flow * 0.48) * 0.30);
+  vec3 fR = vec3( focusOff, -sin(flow * 0.62) * 0.16, -cos(flow * 0.48) * 0.30);
+
+  for (int i = 0; i < 18; i++) {
+    float fi = float(i) / 17.0;
+    float zk = mix(spanZ, -spanZ, fi);
+    float tHit = (zk - ro.z) * invRdZ;
+    if (tHit <= 0.15) continue;
+
+    vec3 hp = ro + rd * tHit;
+    if (abs(hp.x) > spanX + 0.14 || abs(hp.y) > spanY + 0.12) continue;
+
+    float edgeX = smoothstep(spanX + 0.04, spanX * 0.56, abs(hp.x));
+    float edgeY = smoothstep(spanY + 0.04, spanY * 0.68, abs(hp.y));
+    float edgeFade = edgeX * edgeY;
+    if (edgeFade < 0.008) continue;
+
+    float stagX = (fract(float(i) * 0.618034) - 0.5) * pitchX;
+    float stagY = (fract(float(i) * 0.381966) - 0.5) * pitchY;
+    float nx = floor((hp.x - stagX) / pitchX + 0.5) * pitchX + stagX;
+    float ny = floor((hp.y - stagY) / pitchY + 0.5) * pitchY + stagY;
+    vec3 node = vec3(nx, ny, zk);
+
+    float uFreq = clamp((nx / (spanX * 2.0)) + 0.5, 0.02, 0.96);
+    float spec = fft(uFreq);
+
+    // Expanding 3D spherical interference wavefront shells colliding from stereo left & right nodes
+    float dL = length(node - fL);
+    float dR = length(node - fR);
+    float waveL = pow(0.5 + 0.5 * sin(dL * 7.2 - flow * 2.6), 5.2) * exp(-dL * 0.62);
+    float waveR = pow(0.5 + 0.5 * sin(dR * 7.2 - flow * 2.6 + 1.1), 5.2) * exp(-dR * 0.62);
+
+    // Sculpted rotating 3D harmonic torus ring suspended in the center between emitters
+    vec3 tp = node;
+    tp.xz = rot2(flow * 0.36) * tp.xz;
+    tp.xy = rot2(0.36 * sin(flow * 0.28) + 0.24) * tp.xy;
+    float torR = 0.60 + uBass * 0.14;
+    float dTorus = abs(length(vec2(length(tp.xz) - torR, tp.y * 1.25)) - (0.075 + uMid * 0.045));
+    float torus = exp(-dTorus * 15.0);
+
+    // Constructive interference bursts brighter where stereo wavefronts intersect
+    float interf = (waveL + waveR) * 0.72 + (waveL * waveR) * 1.85;
+    float rawVal = max(interf, torus * 1.05) * (0.80 + spec * 0.52 + uEnergy * 0.24);
+    float val = clamp(pow(smoothstep(0.14, 1.06, rawVal), 1.32) * 1.18, 0.0, 1.25);
+
+    // Bioluminescent emerald-teal on left emitter, ultraviolet on right, ice-mint white on constructive nodes
+    float lr = clamp((nx / (spanX * 1.10)) + 0.5, 0.0, 1.0);
+    vec3 colLo = mix(vec3(0.06, 0.88, 0.74), vec3(0.58, 0.32, 1.00), lr);
+    vec3 colHi = mix(vec3(0.76, 1.00, 0.96), vec3(0.92, 0.88, 1.00), lr);
+    float depthFade = mix(1.08, 0.28, fi);
+
+    vec3 contrib = vxShadeBead(hp, node, tHit, 2.78, val, colLo, colHi, edgeFade, depthFade);
+    accum += contrib * trans;
+    trans *= (1.0 - clamp(val * 0.052 * edgeFade, 0.0, 0.22));
+  }
+
+  col += accum * 0.78;
+  if (uShowEqLine > 0.5) {
+    float sp = fft(clamp(suv.x, 0.02, 0.96));
+    col += mix(vec3(0.18, 0.94, 0.82), vec3(0.68, 0.48, 1.0), suv.x) * exp(-abs(suv.y - (0.055 + sp * 0.065)) * 210.0) * smoothstep(0.06, 0.14, suv.x) * smoothstep(0.94, 0.86, suv.x) * (0.28 + sp * 0.55);
+  }
+  gl_FragColor = vec4(acesToneMap(col * 1.08) + (hash(gl_FragCoord.xy) - 0.5) / 255.0, 1.0);
+}
+`,
+  // =========================================================================
+  // NEON HORIZON HIGHWAY — 1:1 4K Raymarched Cyberpunk Canyon & Analytical Neon Road
+  // True 3D occluded cyan/magenta wireframe mountain canyons, warm peach-gold outer
+  // rails, violet perspective shoulder grid, blazing ice-cyan inner lanes, hot-magenta
+  // center dashes, glossy wet-asphalt neon reflections & starry twilight violet sky.
+  // =========================================================================
+  neonHighway: COMMON_HEADER + `
+float nhRidged2(vec2 p) {
+  float v = 0.0, a = 0.56, w = 1.0;
+  mat2 m = mat2(0.80, 0.60, -0.60, 0.80);
+  for (int i = 0; i < 3; i++) {
+    float n = 1.0 - abs(noise(p) * 2.0 - 1.0);
+    n = n * n * w;
+    w = clamp(n * 1.75, 0.0, 1.0);
+    v += n * a;
+    p = m * p * 2.04 + vec2(3.7, 1.9);
+    a *= 0.48;
+  }
+  return v;
+}
+
+float nhCanyonHeight(vec2 xz, float audioLift) {
+  float ax = abs(xz.x);
+  // Flat highway valley corridor for |x| <= 1.38, sweeping steeply up into towering canyon walls
+  float bank = smoothstep(1.36, 4.2, ax);
+  if (bank <= 0.0001) return 0.0;
+  float farClimb = 1.0 + smoothstep(2.3, 8.2, ax) * 1.70;
+  float rMain = nhRidged2(xz * vec2(0.28, 0.21) + vec2(1.4, 0.0));
+  float macroWave = 0.74 + 0.40 * sin(xz.y * 0.26 + sign(xz.x) * 1.1) * cos(xz.x * 0.32);
+  return (rMain * 2.65) * bank * farClimb * macroWave * (1.0 + audioLift * 0.24);
+}
+
+vec3 nhNeonBeam(float dist, float coreW, vec3 coreCol, vec3 glowCol, vec3 bloomCol, float px) {
+  float core = smoothstep(coreW + px * 1.3, coreW * 0.25, dist);
+  float innerGlow = exp(-dist / max(px * 1.8, coreW * 2.5));
+  float wideBloom = exp(-dist / max(0.016, coreW * 11.5));
+  return coreCol * core * 1.45 + glowCol * innerGlow * 0.92 + bloomCol * wideBloom * 0.30;
+}
+
+void main() {
+  vec2 uv = gl_FragCoord.xy / uRes;
+  float aspect = uRes.x / max(1.0, uRes.y);
+  float px = 1.15 / max(320.0, min(uRes.x, uRes.y));
+
+  // Camera framing matching reference photo 1:1 (vanishing point slightly above vertical center)
+  float hzY = 0.565 + uCam.y * 0.06;
+  float camX = uCam.x * 0.22;
+  float camH = 1.34;
+  float fov = 1.44;
+  float scroll = uFlow * 4.4 + uTime * 0.4;
+
+  // 1. Deep Velvet Cosmic-Indigo Twilight Sky + Crisp Twinkling Starfield + Luminous Horizon Haze
+  float skyT = clamp((uv.y - (hzY - 0.04)) / max(0.01, 1.0 - (hzY - 0.04)), 0.0, 1.0);
+  vec3 col = mix(vec3(0.32, 0.085, 0.50), vec3(0.040, 0.012, 0.105), pow(skyT, 0.62));
+  col = mix(col, vec3(0.020, 0.008, 0.062), smoothstep(0.55, 1.0, skyT));
+
+  // Crisp pinpoint twilight stars in upper canopy
+  vec3 stars = starField(vec2((uv.x - 0.5) * aspect, uv.y) * 1.05);
+  col += stars * smoothstep(hzY + 0.02, hzY + 0.36, uv.y) * 0.85;
+
+  // Radiant violet-magenta atmospheric horizon bloom right at the vanishing point
+  vec2 vpDelta = vec2((uv.x - 0.5) * aspect * 0.72, (uv.y - hzY) * 1.65);
+  float vpBloom = exp(-dot(vpDelta, vpDelta) * 5.2);
+  float hzRibbon = exp(-abs(uv.y - hzY) * 11.5);
+  col += vec3(0.58, 0.16, 0.88) * vpBloom * (0.48 + uBass * 0.22);
+  col += vec3(0.42, 0.10, 0.68) * hzRibbon * (0.30 + uEnergy * 0.12);
+
+  // 2. True 3D Raymarched Heightfield-Occluded Canyon Mountains (Left & Right Flanking Ridges)
+  vec3 ro = vec3(camX, camH, 0.0);
+  vec3 rd = normalize(vec3((uv.x - 0.5) * aspect, uv.y - hzY, fov));
+  float audioPeak = uBass * 0.45 + uMid * 0.40 + uHigh * 0.35;
+
+  float hitT = -1.0;
+  float prevT = 1.6;
+  float prevDiff = 10.0;
+  // Analytical road ground plane intersection for exact Z-comparison against mountain silhouettes
+  float tRoad = (uv.y < hzY - 0.0005) ? (camH / max(0.0005, -rd.y)) : 1e5;
+  float roadEdgeWorld = 1.28;
+  bool onRoadCorridor = (uv.y < hzY - 0.0005) && (abs((ro + rd * tRoad).x) < roadEdgeWorld - 0.04);
+
+  // Adaptive 3D heightfield raymarch across ENTIRE flanking canyon region (all the way down to bottom corners!)
+  if (!onRoadCorridor && abs(uv.x - 0.5) > 0.006) {
+    float t = 1.15;
+    for (int i = 0; i < 52; i++) {
+      vec3 p3 = ro + rd * t;
+      if (t > 24.0) break;
+      if (p3.y > 5.8 && rd.y > 0.0) break;
+      float hTerr = nhCanyonHeight(vec2(p3.x, p3.z + scroll), audioPeak);
+      float diff = p3.y - hTerr;
+      if (diff <= 0.0) {
+        // 5-step binary refinement for exact 4K razor silhouette precision (zero stepping!)
+        float lo = prevT, hi = t;
+        for (int b = 0; b < 5; b++) {
+          float midT = 0.5 * (lo + hi);
+          vec3 mp = ro + rd * midT;
+          float mh = nhCanyonHeight(vec2(mp.x, mp.z + scroll), audioPeak);
+          if (mp.y - mh <= 0.0) hi = midT;
+          else lo = midT;
+        }
+        hitT = hi;
+        break;
+      }
+      prevT = t;
+      prevDiff = diff;
+      t += clamp(diff * 0.30, 0.11, 0.46) * (1.0 + t * 0.026);
+    }
+  }
+
+  // Ground-floor fallback outside the highway rails so even flat canyon floor near bottom corners carries crisp wireframe mesh!
+  bool hitFloor = false;
+  if (hitT < 0.0 && uv.y < hzY - 0.0005 && !onRoadCorridor) {
+    hitT = tRoad;
+    hitFloor = true;
+  }
+
+  if (hitT > 0.0 && (hitFloor || hitT < tRoad || abs((ro + rd * tRoad).x) > roadEdgeWorld)) {
+    vec3 hp = ro + rd * hitT;
+    vec2 wz = vec2(hp.x, hp.z + scroll);
+    // Estimate terrain surface normal for subtle velvet obsidian canyon facet shading
+    float eps = 0.08;
+    float hx = hitFloor ? 0.0 : (nhCanyonHeight(wz + vec2(eps, 0.0), audioPeak) - nhCanyonHeight(wz - vec2(eps, 0.0), audioPeak));
+    float hz = hitFloor ? 0.0 : (nhCanyonHeight(wz + vec2(0.0, eps), audioPeak) - nhCanyonHeight(wz - vec2(0.0, eps), audioPeak));
+    vec3 nTerr = normalize(vec3(-hx, 2.0 * eps, -hz));
+
+    // Opaque deep obsidian-violet canyon surface (100% occludes rear ridges with authentic cyberpunk contrast!)
+    float fog = exp(-hitT * 0.072);
+    vec3 fogCol = mix(vec3(0.20, 0.060, 0.36), vec3(0.42, 0.12, 0.66), vpBloom);
+    float slopeLit = clamp(dot(nTerr, normalize(vec3(-sign(hp.x) * 0.35, 0.85, -0.4))), 0.0, 1.0);
+    vec3 surfCol = mix(vec3(0.018, 0.008, 0.056), vec3(0.062, 0.022, 0.145), slopeLit * 0.65 + smoothstep(0.0, 2.6, hp.y) * 0.25);
+
+    // Razor-sharp 4K anti-aliased 3D topographic quad wireframe mesh (thin glowing laser lines, zero chalky blur!)
+    float cellX = 0.42;
+    float cellZ = 0.54;
+    float gx = abs(fract(wz.x / cellX + 0.5) - 0.5) * cellX;
+    float gz = abs(fract(wz.y / cellZ + 0.5) - 0.5) * cellZ;
+    float lw = max(0.0075, hitT * px * 0.92);
+    float lineX = smoothstep(lw * 1.4, lw * 0.18, gx);
+    float lineZ = smoothstep(lw * 1.4, lw * 0.18, gz);
+    float wireCore = max(lineX, lineZ);
+    float wireGlow = max(exp(-gx / max(0.022, lw * 2.4)), exp(-gz / max(0.022, lw * 2.4)));
+    float nodeSpark = lineX * lineZ;
+
+    // Exact Reference Photo Dual-Tone Elevation Wireframe Palette:
+    // Lower valley skirts & floor -> electric neon magenta-violet; towering jagged peaks -> icy sky-cyan!
+    float peakMix = smoothstep(0.55, 2.15, hp.y);
+    float fBand = fft(clamp(0.08 + fract(wz.y * 0.04) * 0.75, 0.04, 0.92));
+    vec3 skirtCol = vec3(0.86, 0.16, 1.00);
+    vec3 peakCol  = vec3(0.18, 0.80, 1.00);
+    vec3 wireCol  = mix(skirtCol, peakCol, peakMix);
+    vec3 coreTint = mix(vec3(1.0, 0.66, 1.0), vec3(0.72, 0.96, 1.0), peakMix);
+
+    vec3 mtnCol = surfCol;
+    float vergeFade = smoothstep(0.0, 0.16, abs(hp.x) - 1.24);
+    mtnCol += wireCol * wireGlow * (0.28 + fBand * 0.18) * vergeFade;
+    mtnCol += mix(wireCol, coreTint, 0.35) * wireCore * (0.95 + fBand * 0.30) * vergeFade;
+    mtnCol += coreTint * nodeSpark * 0.32 * vergeFade;
+    // Fade mountain seamlessly into distant violet horizon mist
+    col = mix(fogCol, mtnCol, clamp(fog, 0.0, 1.0));
+  }
+
+  // 3. Exact Analytical 4K Perspective Neon Highway Deck (Below Horizon)
+  if (uv.y < hzY) {
+    float dy = max(0.0008, hzY - uv.y);
+    float z = camH / dy;
+    float persp = clamp(dy / max(0.001, hzY), 0.0, 1.0);
+    float rx = (uv.x - 0.5) * aspect * (z / fov) + camX;
+    float ax = abs(rx);
+
+    float rxOuter = 1.28; // Peach-gold outer highway laser rails
+    float rxInner = 0.50; // Electric cyan inner lane laser rails
+
+    // Distance fog attenuation right near vanishing point
+    float roadVis = smoothstep(0.001, 0.045, dy);
+    float distFade = exp(-z * 0.022);
+
+    // Mask dark wet-asphalt highway deck cleanly between outer gold rails
+    float onRoad = smoothstep(rxOuter + 0.09, rxOuter - 0.015, ax);
+    if (onRoad > 0.001) {
+      // Deep glossy obsidian-indigo wet asphalt base
+      vec3 asphalt = mix(vec3(0.18, 0.06, 0.34), vec3(0.028, 0.018, 0.072), smoothstep(0.0, 0.38, persp));
+      asphalt = mix(asphalt, vec3(0.018, 0.014, 0.052), smoothstep(0.45, 1.0, persp));
+      // Subtle high-frequency wet-asphalt micro-sheen streaks
+      float wetGrain = noise(vec2(rx * 22.0, (z + scroll) * 1.4)) * 0.025;
+      asphalt += vec3(0.18, 0.24, 0.46) * wetGrain * persp;
+
+      // Wet-road mirrored reflections of cyan inner rails, gold outer rails, and magenta center dashes
+      float reflCyan = exp(-abs(ax - rxInner) * 7.5) * (0.26 + uMid * 0.14);
+      float reflGold = exp(-abs(ax - rxOuter) * 6.5) * (0.22 + uBass * 0.12);
+      float reflMag  = exp(-ax * 8.5) * (0.18 + uBass * 0.14);
+      asphalt += vec3(0.10, 0.62, 1.00) * reflCyan * persp;
+      asphalt += vec3(1.00, 0.48, 0.22) * reflGold * persp;
+      asphalt += vec3(0.92, 0.18, 0.90) * reflMag * persp;
+
+      col = mix(col, asphalt, onRoad);
+    }
+
+    // Screen-space horizontal distance helper for ultra-crisp 4K perspective laser rails
+    float xScale = fov / (z * aspect); // converts world X delta -> screen uv.x delta
+    float railWOuter = mix(0.0014, 0.0056, pow(persp, 0.72));
+    float railWInner = mix(0.0013, 0.0050, pow(persp, 0.72));
+
+    // A) SCROLLING VIOLET-PURPLE PERSPECTIVE SHOULDER GRID (strictly between inner cyan & outer gold rails!)
+    float inShoulder = smoothstep(rxInner + 0.015, rxInner + 0.050, ax) * smoothstep(rxOuter - 0.015, rxOuter - 0.050, ax);
+    if (inShoulder > 0.001) {
+      float ribSpacing = 1.55;
+      float zWorld = z + scroll;
+      float ribIdx = floor(zWorld / ribSpacing + 0.5);
+      float zRib = ribIdx * ribSpacing - scroll;
+      if (zRib > 0.4) {
+        float yRib = hzY - camH / zRib;
+        float dRib = abs(uv.y - yRib);
+        float ribW = mix(0.0007, 0.0028, pow(persp, 0.75));
+        float ribCore = smoothstep(ribW + px * 1.1, ribW * 0.2, dRib);
+        float ribGlow = exp(-dRib / max(px * 1.6, ribW * 2.8));
+        vec3 ribCol = vec3(0.90, 0.76, 1.0) * ribCore * 1.15 + vec3(0.62, 0.28, 0.98) * ribGlow * 0.65;
+        col += ribCol * inShoulder * roadVis * distFade * (0.76 + uMid * 0.24);
+      }
+      // Subtle longitudinal mid-shoulder violet rail creating clean perspective shoulder tiles
+      float midShoulderX = (rxInner + rxOuter) * 0.5;
+      float dMidS = abs(ax - midShoulderX) * xScale * aspect;
+      vec3 midSGlow = nhNeonBeam(dMidS, railWInner * 0.32, vec3(0.84, 0.68, 1.0), vec3(0.54, 0.22, 0.94), vec3(0.32, 0.08, 0.68), px);
+      col += midSGlow * inShoulder * roadVis * distFade * 0.32;
+    }
+
+    // B) OUTER WARM PEACH-GOLD / AMBER TWIN LASER RAILS (Left & Right Highway Borders)
+    float dOuter = abs(ax - rxOuter) * xScale * aspect;
+    vec3 goldRail = nhNeonBeam(
+      dOuter, railWOuter,
+      vec3(1.00, 0.95, 0.84),
+      vec3(1.00, 0.62, 0.28),
+      vec3(0.98, 0.34, 0.18),
+      px
+    );
+    col += goldRail * roadVis * (0.94 + uBass * 0.24);
+
+    // C) INNER BLAZING ELECTRIC ICE-CYAN TWIN LASER RAILS (Central Driving Corridor)
+    float dInner = abs(ax - rxInner) * xScale * aspect;
+    vec3 cyanRail = nhNeonBeam(
+      dInner, railWInner,
+      vec3(0.90, 0.99, 1.00),
+      vec3(0.18, 0.84, 1.00),
+      vec3(0.08, 0.44, 0.98),
+      px
+    );
+    col += cyanRail * roadVis * (0.98 + uHigh * 0.22);
+
+    // D) CENTER HOT-MAGENTA PERSPECTIVE DASHED DIVIDER (Rushing Down Centerline)
+    float dashPeriod = 1.95;
+    float zDashCoord = z + scroll;
+    float dashFrac = fract(zDashCoord / dashPeriod);
+    // Crisp smooth dash envelope with clean anti-aliased leading & trailing ends
+    float dashEdge = max(0.025, 0.015 * z * 0.12);
+    float dashOn = smoothstep(0.06, 0.06 + dashEdge, dashFrac) * smoothstep(0.54, 0.54 - dashEdge, dashFrac);
+    float dCenter = ax * xScale * aspect;
+    float dashW = mix(0.0012, 0.0058, pow(persp, 0.74));
+    vec3 magDash = nhNeonBeam(
+      dCenter, dashW,
+      vec3(1.00, 0.88, 1.00),
+      vec3(1.00, 0.22, 0.90),
+      vec3(0.76, 0.08, 0.88),
+      px
+    );
+    col += magDash * dashOn * roadVis * (0.98 + uBass * 0.28);
+
+    // E) Horizon vanishing-point optical starflare where all laser rails converge
+    float vpFlare = exp(-length(vec2((uv.x - 0.5) * aspect * 2.2, (uv.y - hzY) * 6.5)) * 4.5);
+    col += vec3(0.86, 0.58, 1.00) * vpFlare * (0.36 + uBass * 0.24);
+  }
+
+  // Subtle optional bottom audio horizon wave if EQ Line toggle is enabled
+  if (uShowEqLine > 0.5) {
+    float wx = clamp((uv.x - 0.10) / 0.80, 0.01, 0.99);
+    float ly = 0.045 + wave(wx) * (0.020 + uEnergy * 0.018);
+    float dEq = abs(uv.y - ly);
+    float eqMask = smoothstep(0.08, 0.15, uv.x) * smoothstep(0.92, 0.85, uv.x);
+    vec3 eqCol = mix(vec3(0.20, 0.86, 1.0), vec3(1.0, 0.28, 0.90), uv.x);
+    col += eqCol * smoothstep(px * 1.6, px * 0.2, dEq) * eqMask * 0.42;
+  }
+
+  // Filmic ACES tonemapping + micro-dither (zero sky banding at 4K)
+  gl_FragColor = vec4(acesToneMap(col * 1.04) + (hash(gl_FragCoord.xy) - 0.5) / 255.0, 1.0);
+}
+`,
   ...buildTopoShaders(COMMON_HEADER),
 };
 
@@ -13126,7 +14418,7 @@ export class SonoraWebGLEngine {
     this.isMounted = false;
     this.isLight = false;
     this.showEqLine = true;
-    this.quality = 1.25; // High-fidelity native HiDPI scaling by default
+    this.quality = 1.5; // Crisp 4K-equivalent HiDPI supersampling by default
     this.camX = 0;
     this.camY = 0;
     this.targetCamX = 0;
@@ -13481,12 +14773,26 @@ export class SonoraWebGLEngine {
   }
 
   setQuality(scale) {
-    this.quality = Math.max(0.5, Math.min(2.0, Number(scale) || 1.25));
+    this.quality = Math.max(0.5, Math.min(2.5, Number(scale) || 1.5));
     if (this.isMounted) this.resize();
   }
 
   setTheme(isLight) {
     this.isLight = !!isLight;
+  }
+
+  _detectSoftwareGl() {
+    if (this._isSoftwareGl !== undefined) return this._isSoftwareGl;
+    if (!this.gl) return false;
+    let rendererStr = String(this.gl.getParameter(this.gl.RENDERER) || '');
+    try {
+      const dbg = this.gl.getExtension('WEBGL_debug_renderer_info');
+      if (dbg) {
+        rendererStr += ' ' + String(this.gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '');
+      }
+    } catch (_) {}
+    this._isSoftwareGl = /swiftshader|llvmpipe|software|mesa offscreen|subzero/i.test(rendererStr);
+    return this._isSoftwareGl;
   }
 
   resize() {
@@ -13496,13 +14802,20 @@ export class SonoraWebGLEngine {
       w = Math.max(1, this._fixedWidth || this.canvas.width || 448);
       h = Math.max(1, this._fixedHeight || this.canvas.height || 252);
     } else {
-      const rendererStr = String(this.gl.getParameter(this.gl.RENDERER) || '');
-      const isSoftware = /swiftshader|llvmpipe|software|mesa offscreen/i.test(rendererStr);
-      const maxDpr = isSoftware ? 1.0 : 2.5;
-      const dpr = Math.min((window.devicePixelRatio || 1) * (isSoftware ? Math.min(1.0, this.quality) : this.quality), maxDpr);
+      const isSoftware = this._detectSoftwareGl();
       const rect = this.hostEl.getBoundingClientRect();
-      w = Math.max(1, Math.floor(rect.width * dpr));
-      h = Math.max(1, Math.floor(rect.height * dpr));
+      const baseW = Math.max(1, rect.width);
+      const baseH = Math.max(1, rect.height);
+      const maxDpr = isSoftware ? 0.60 : 3.5;
+      const targetScale = isSoftware
+        ? 0.60
+        : Math.max(window.devicePixelRatio || 1, baseW <= 1920 ? 1.5 : 1.0) * this.quality;
+      const capW = 3840 / baseW;
+      const capH = 2160 / baseH;
+      const minDpr = isSoftware ? 0.45 : 1.0;
+      const dpr = Math.max(minDpr, Math.min(targetScale, maxDpr, capW, capH));
+      w = Math.max(1, Math.floor(baseW * dpr));
+      h = Math.max(1, Math.floor(baseH * dpr));
     }
     if (this.canvas.width !== w || this.canvas.height !== h) {
       this.canvas.width = w;
@@ -13514,6 +14827,7 @@ export class SonoraWebGLEngine {
   renderForSnapshot() {
     if (this.isMounted && this.active && this.gl) {
       if (!this.canvas || this.canvas.width < 2 || this.canvas.height < 2) this.resize();
+      this._lastSoftMode = null;
       this.render(this._lastData || this._snapFallback, performance.now());
     }
   }
@@ -13535,12 +14849,20 @@ export class SonoraWebGLEngine {
     this.startTime = 1000;
     this._accumTime = Math.max(0, timeSec - 0.016);
     this._accumFlow = Math.max(0, timeSec - 0.016);
+    this._lastSoftMode = null;
     this.render(data || this._snapFallback, this.startTime + timeSec * 1000, 0.016);
     return this.canvas;
   }
 
   render(data, nowMs, dt = 0.01667) {
     if (!this.active || !this.isMounted || !this.gl) return;
+    if (!this.offscreen && this._detectSoftwareGl()) {
+      if (this._lastSoftMode === this.mode && (nowMs - (this._lastSoftRenderMs || 0)) < 360) {
+        return;
+      }
+      this._lastSoftMode = this.mode;
+      this._lastSoftRenderMs = nowMs;
+    }
     const p = this._ensureShader(this.mode);
     if (!p) return;
     this._lastData = data;

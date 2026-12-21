@@ -610,13 +610,18 @@ export class KineticSculptureSuite {
         const mx = cx + Math.cos(ang) * pedRx * 0.65;
         const my = pedY - 6 + Math.sin(ang) * pedRx * 0.14;
         const mr = R * (0.28 + (m % 3) * 0.08 + this.bass * 0.12);
-        const mistG = ctx.createRadialGradient(mx, my, 2, mx, my, mr);
+        ctx.save();
+        ctx.translate(mx, my);
+        ctx.scale(mr, mr * 0.42);
+        const mistG = ctx.createRadialGradient(0, 0, 0.04, 0, 0, 1);
         mistG.addColorStop(0, `rgba(186, 230, 253, ${(0.12 + this.bass * 0.12).toFixed(3)})`);
+        mistG.addColorStop(0.55, `rgba(186, 230, 253, ${(0.04 + this.bass * 0.04).toFixed(3)})`);
         mistG.addColorStop(1, 'rgba(0,0,0,0)');
         ctx.fillStyle = mistG;
         ctx.beginPath();
-        ctx.ellipse(mx, my, mr, mr * 0.42, 0, 0, Math.PI * 2);
+        ctx.arc(0, 0, 1, 0, Math.PI * 2);
         ctx.fill();
+        ctx.restore();
       }
 
       // Vertical Meissner magnetic flux field lines arching between cryostat & levitating rings
