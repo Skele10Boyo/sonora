@@ -40,65 +40,180 @@ export class KineticSculptureSuite {
     const R = Math.min(w, h) * 0.39;
 
     if (mode === 'kin8-calder') {
-      // Alexander Calder Gallery Kinetic Mobile — sculptural sheet-metal biomorphic fins & gallery shadows
-      this._drawGalleryBackdrop(ctx, w, h, '#1b1d22', '#0b0c10');
-      const a0 = Math.sin(this.time * 0.65) * (0.16 + this.bass * 0.32);
-      const topY = h * 0.22;
-      const ax1 = cx + Math.cos(a0) * R * 0.90;
-      const ay1 = topY + Math.sin(a0) * 38;
-      const ax2 = cx - Math.cos(a0) * R * 0.72;
-      const ay2 = topY - Math.sin(a0) * 38;
+      // Alexander Calder Monumental Museum Atrium Mobile — Sunlit Architectural Plaster Wall,
+      // 4-Tier Hierarchical Blackened-Steel & Forged-Brass Balance Armatures, Dynamic Cast Wall Shadows
+      // & 3D-Foreshortened Matte-Enamel Biomorphic Sheet-Metal Fins
+      const wallG = ctx.createLinearGradient(0, 0, w, h);
+      wallG.addColorStop(0, '#272930');
+      wallG.addColorStop(0.45, '#1d1f26');
+      wallG.addColorStop(1, '#0e1016');
+      ctx.fillStyle = wallG;
+      ctx.fillRect(0, 0, w, h);
 
-      const a1 = Math.cos(this.time * 0.95) * (0.22 + this.high * 0.36);
-      const bx1 = ax1 + Math.cos(a1) * R * 0.48;
-      const by1 = ay1 + 74 + Math.sin(a1) * 28;
-      const bx2 = ax1 - Math.cos(a1) * R * 0.46;
-      const by2 = ay1 + 74 - Math.sin(a1) * 28;
-
-      // Soft cast wall shadow offset behind the mobile
+      // Soft angled overhead museum skylight wash illuminating the gallery wall from upper-left
       ctx.save();
-      ctx.translate(18, 22);
-      ctx.strokeStyle = 'rgba(0,0,0,0.28)';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(cx, 0); ctx.lineTo(cx, topY);
-      ctx.moveTo(ax2, ay2); ctx.lineTo(ax1, ay1);
-      ctx.moveTo(ax1, ay1); ctx.lineTo(ax1, ay1 + 74);
-      ctx.moveTo(bx2, by2); ctx.lineTo(bx1, by1);
-      ctx.stroke();
+      ctx.globalCompositeOperation = 'lighter';
+      const spot = ctx.createRadialGradient(w * 0.34, h * 0.16, 10, w * 0.48, h * 0.42, Math.max(w, h) * 0.72);
+      spot.addColorStop(0, 'rgba(255, 248, 232, 0.13)');
+      spot.addColorStop(0.5, 'rgba(218, 226, 238, 0.05)');
+      spot.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = spot;
+      ctx.fillRect(0, 0, w, h);
       ctx.restore();
 
-      // Matte-black steel wire armatures
-      ctx.strokeStyle = '#94a3b8';
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      ctx.moveTo(cx, 0); ctx.lineTo(cx, topY);
-      ctx.moveTo(ax2, ay2); ctx.lineTo(ax1, ay1);
-      ctx.moveTo(ax2, ay2); ctx.lineTo(ax2, ay2 + 64);
-      ctx.moveTo(ax1, ay1); ctx.lineTo(ax1, ay1 + 74);
-      ctx.moveTo(bx2, by2); ctx.lineTo(bx1, by1);
-      ctx.moveTo(bx1, by1); ctx.lineTo(bx1, by1 + 48);
-      ctx.moveTo(bx2, by2); ctx.lineTo(bx2, by2 + 52);
-      ctx.stroke();
+      // Subtle architectural museum wall panel seams & gallery floor plinth line
+      const floorY = h * 0.89;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.038)';
+      ctx.lineWidth = 1;
+      for (let i = 1; i <= 4; i++) {
+        ctx.beginPath(); ctx.moveTo((w / 5) * i, 0); ctx.lineTo((w / 5) * i, floorY); ctx.stroke();
+      }
+      ctx.fillStyle = '#090b0f';
+      ctx.fillRect(0, floorY, w, h - floorY);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.07)';
+      ctx.beginPath(); ctx.moveTo(0, floorY); ctx.lineTo(w, floorY); ctx.stroke();
 
-      // Sculptural painted sheet-metal biomorphic fins (vermilion, cadmium yellow, cobalt, bone)
-      const drawFin = (x, y, rx, ry, rot, col) => {
-        ctx.save();
-        ctx.translate(x, y);
-        ctx.rotate(rot);
-        ctx.fillStyle = col;
+      // Hierarchical 4-tier Calder mobile kinematics (driven smoothly by time + sub-band audio energy)
+      const t = this.time;
+      const topX = cx, topY = h * 0.16;
+      const a0 = Math.sin(t * 0.52) * (0.14 + this.bass * 0.20);
+      const a1 = Math.cos(t * 0.78 + 0.6) * (0.18 + this.mid * 0.24);
+      const a2 = Math.sin(t * 1.05 + 1.4) * (0.22 + this.high * 0.26);
+      const a3 = Math.cos(t * 0.92 + 2.3) * (0.20 + this.energy * 0.24);
+
+      // Tier 1 primary main boom
+      const p1L = [topX - Math.cos(a0) * R * 1.02, topY - Math.sin(a0) * R * 0.22 + 12];
+      const p1R = [topX + Math.cos(a0) * R * 0.88, topY + Math.sin(a0) * R * 0.22 + 12];
+      // Tier 2 left sub-boom hanging from p1L
+      const dropL = [p1L[0], p1L[1] + R * 0.34];
+      const p2LL = [dropL[0] - Math.cos(a1) * R * 0.46, dropL[1] - Math.sin(a1) * R * 0.16];
+      const p2LR = [dropL[0] + Math.cos(a1) * R * 0.38, dropL[1] + Math.sin(a1) * R * 0.16];
+      // Tier 2 right sub-boom hanging from p1R
+      const dropR = [p1R[0], p1R[1] + R * 0.30];
+      const p2RL = [dropR[0] - Math.cos(a2) * R * 0.44, dropR[1] - Math.sin(a2) * R * 0.16];
+      const p2RR = [dropR[0] + Math.cos(a2) * R * 0.52, dropR[1] + Math.sin(a2) * R * 0.16];
+      // Tier 3 delicate lower boom hanging from p2RL
+      const drop3 = [p2RL[0], p2RL[1] + R * 0.28];
+      const p3L = [drop3[0] - Math.cos(a3) * R * 0.34, drop3[1] - Math.sin(a3) * R * 0.14];
+      const p3R = [drop3[0] + Math.cos(a3) * R * 0.30, drop3[1] + Math.sin(a3) * R * 0.14];
+
+      // Biomorphic sheet-metal fin specification (with 3D yaw foreshortening + enameled colors)
+      const fins = [
+        { x: p2LL[0], y: p2LL[1] + R * 0.18, rx: R * (0.27 + this.bass * 0.08), ry: R * 0.17, rot: -0.18 + a1, yaw: t * 0.65, colA: '#ef4444', colB: '#991b1b', shape: 'teardrop', dropFrom: p2LL },
+        { x: p2LR[0], y: p2LR[1] + R * 0.20, rx: R * (0.17 + this.mid * 0.05), ry: R * 0.11, rot: 0.26 - a1, yaw: t * 0.9 + 1.2, colA: '#f8fafc', colB: '#94a3b8', shape: 'petal', dropFrom: p2LR },
+        { x: p2RR[0], y: p2RR[1] + R * 0.22, rx: R * (0.24 + this.energy * 0.07), ry: R * 0.15, rot: 0.22 + a2, yaw: t * 0.72 + 2.4, colA: '#facc15', colB: '#a16207', shape: 'crescent', dropFrom: p2RR },
+        { x: p3L[0], y: p3L[1] + R * 0.17, rx: R * (0.20 + this.high * 0.06), ry: R * 0.13, rot: -0.30 + a3, yaw: t * 1.05 + 0.5, colA: '#3b82f6', colB: '#1e3a8a', shape: 'teardrop', dropFrom: p3L },
+        { x: p3R[0], y: p3R[1] + R * 0.18, rx: R * (0.15 + this.mid * 0.05), ry: R * 0.10, rot: 0.35 - a3, yaw: t * 1.2 + 3.1, colA: '#1e293b', colB: '#020617', shape: 'petal', dropFrom: p3R },
+        { x: topX + Math.sin(a0) * 14, y: topY + R * 0.14, rx: R * (0.13 + this.mid * 0.04), ry: R * 0.085, rot: a0 * 0.8, yaw: t * 0.55 + 1.7, colA: '#f97316', colB: '#9a3412', shape: 'petal', dropFrom: [topX, topY] },
+      ];
+
+      const traceFinShape = (rx, ry, shape) => {
         ctx.beginPath();
-        ctx.moveTo(-rx, 0);
-        ctx.bezierCurveTo(-rx * 0.5, -ry * 1.1, rx * 0.8, -ry * 0.9, rx, 0);
-        ctx.bezierCurveTo(rx * 0.7, ry * 0.85, -rx * 0.6, ry * 0.75, -rx, 0);
+        if (shape === 'crescent') {
+          ctx.moveTo(-rx, 0);
+          ctx.bezierCurveTo(-rx * 0.4, -ry * 1.25, rx * 0.85, -ry * 0.95, rx, -ry * 0.1);
+          ctx.bezierCurveTo(rx * 0.45, ry * 0.35, -rx * 0.35, ry * 0.95, -rx, 0);
+        } else if (shape === 'teardrop') {
+          ctx.moveTo(-rx, -ry * 0.15);
+          ctx.bezierCurveTo(-rx * 0.3, -ry * 1.15, rx * 0.75, -ry * 0.85, rx, 0);
+          ctx.bezierCurveTo(rx * 0.72, ry * 0.92, -rx * 0.45, ry * 0.88, -rx, -ry * 0.15);
+        } else {
+          ctx.moveTo(-rx, 0);
+          ctx.bezierCurveTo(-rx * 0.5, -ry * 1.05, rx * 0.65, -ry * 0.95, rx, 0);
+          ctx.bezierCurveTo(rx * 0.65, ry * 0.95, -rx * 0.5, ry * 1.05, -rx, 0);
+        }
         ctx.closePath();
+      };
+
+      const drawArmaturePath = () => {
+        ctx.beginPath();
+        // Ceiling suspension wire
+        ctx.moveTo(topX, 0); ctx.lineTo(topX, topY);
+        // Tier 1 subtly arched steel boom
+        ctx.moveTo(p1L[0], p1L[1]); ctx.quadraticCurveTo(topX, topY - 12, p1R[0], p1R[1]);
+        // Tier 2 drops & curved booms
+        ctx.moveTo(p1L[0], p1L[1]); ctx.lineTo(dropL[0], dropL[1]);
+        ctx.moveTo(p2LL[0], p2LL[1]); ctx.quadraticCurveTo(dropL[0], dropL[1] - 8, p2LR[0], p2LR[1]);
+        ctx.moveTo(p1R[0], p1R[1]); ctx.lineTo(dropR[0], dropR[1]);
+        ctx.moveTo(p2RL[0], p2RL[1]); ctx.quadraticCurveTo(dropR[0], dropR[1] - 8, p2RR[0], p2RR[1]);
+        // Tier 3 drop & curved boom
+        ctx.moveTo(p2RL[0], p2RL[1]); ctx.lineTo(drop3[0], drop3[1]);
+        ctx.moveTo(p3L[0], p3L[1]); ctx.quadraticCurveTo(drop3[0], drop3[1] - 6, p3R[0], p3R[1]);
+        // Vertical fin hanger wires
+        for (let i = 0; i < fins.length; i++) {
+          ctx.moveTo(fins[i].dropFrom[0], fins[i].dropFrom[1]);
+          ctx.lineTo(fins[i].x, fins[i].y);
+        }
+      };
+
+      // 1. Soft Cast Gallery Wall Shadows projected down-right behind the sculpture
+      ctx.save();
+      ctx.translate(w * 0.032, h * 0.038);
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.26)';
+      ctx.lineWidth = 3.2;
+      drawArmaturePath();
+      ctx.stroke();
+      for (let i = 0; i < fins.length; i++) {
+        const f = fins[i];
+        const foreshorten = 0.34 + 0.66 * Math.abs(Math.cos(f.yaw));
+        ctx.save();
+        ctx.translate(f.x, f.y);
+        ctx.rotate(f.rot);
+        ctx.scale(foreshorten, 1);
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.24)';
+        traceFinShape(f.rx * 1.04, f.ry * 1.04, f.shape);
         ctx.fill();
         ctx.restore();
-      };
-      drawFin(ax2, ay2 + 78, 34 + this.bass * 26, 22 + this.bass * 14, -0.25 + a0, '#dc2626');
-      drawFin(bx1, by1 + 60, 24 + this.energy * 20, 16 + this.mid * 12, 0.35 + a1, '#eab308');
-      drawFin(bx2, by2 + 64, 22 + this.high * 18, 15 + this.high * 10, -0.4 - a1, '#2563eb');
-      drawFin(cx, topY + 28, 18 + this.mid * 14, 12, a0 * 0.5, '#f1f5f9');
+      }
+      ctx.restore();
+
+      // 2. Forged Blackened-Steel Wire Armatures with Metallic Specular Rim & Brass Pivot Eyelets
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 2.8;
+      drawArmaturePath();
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(203, 213, 225, 0.42)';
+      ctx.lineWidth = 1.0;
+      drawArmaturePath();
+      ctx.stroke();
+
+      // Forged brass eyelet pivot loops at each balance fulcrum
+      for (const [jx, jy] of [[topX, topY], p1L, p1R, dropL, dropR, p2RL, drop3]) {
+        ctx.fillStyle = '#0b0d14';
+        ctx.strokeStyle = '#d4a853';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.arc(jx, jy, 4.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      }
+
+      // 3. 3D-Foreshortened Matte-Enamel Biomorphic Sheet-Metal Fins with Directional Studio Shading
+      for (let i = 0; i < fins.length; i++) {
+        const f = fins[i];
+        const cosYaw = Math.cos(f.yaw);
+        const foreshorten = 0.28 + 0.72 * Math.abs(cosYaw);
+        ctx.save();
+        ctx.translate(f.x, f.y);
+        ctx.rotate(f.rot);
+        ctx.scale(foreshorten, 1);
+
+        // Directional matte-enamel paint gradient catching upper-left museum skylight
+        const fg = ctx.createLinearGradient(-f.rx, -f.ry, f.rx, f.ry);
+        fg.addColorStop(0, f.colA);
+        fg.addColorStop(0.72, f.colB);
+        fg.addColorStop(1, '#090b10');
+        ctx.fillStyle = fg;
+        traceFinShape(f.rx, f.ry, f.shape);
+        ctx.fill();
+
+        // Crisp sheet-metal bevel highlight rim
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
+
+        // Tiny brass wire rivet eyelet where hanger attaches to sheet metal
+        ctx.fillStyle = '#d4a853';
+        ctx.beginPath(); ctx.arc(0, -f.ry * 0.45, 2.2 / foreshorten, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      }
     } else if (mode === 'kin8-strandbeest') {
       // Theo Jansen Strandbeest on Noordwijk Low-Tide Wet Sand Beach with Mirror Reflections
       const hy = h * 0.74;
@@ -372,30 +487,120 @@ export class KineticSculptureSuite {
         ctx.fill();
       }
     } else if (mode === 'kin8-origami') {
-      // Miura-Ori Architectural Folding Acoustic Facets with Directional Light Shading
-      this._drawGalleryBackdrop(ctx, w, h, '#101622', '#05070c');
-      const cols = 12, rows = 6;
-      const cw = (w * 0.84) / cols, ch = (h * 0.72) / rows;
+      // 3D Perspective Miura-Ori Kinetic Architectural Pavilion — Connected Folded Tessellation Mesh
+      // with True Computed 3D Surface Normals, Studio Warm Key + Cool Rim Lighting & Recessed Crease AO
+      this._drawGalleryBackdrop(ctx, w, h, '#121826', '#04060c');
+
+      const cols = 14, rows = 8;
+      const t = this.time;
+      const focal = Math.min(w, h) * 1.25;
+      const tiltX = 0.36 + Math.sin(t * 0.25) * 0.06;
+      const tiltY = Math.sin(t * 0.20) * 0.16;
+      const cosX = Math.cos(tiltX), sinX = Math.sin(tiltX);
+      const cosY = Math.cos(tiltY), sinY = Math.sin(tiltY);
+
+      // Build interconnected 3D Miura-Ori folded vertex lattice (exact shared mountain/valley hinges!)
+      const grid = [];
+      for (let r = 0; r <= rows; r++) {
+        const row = [];
+        for (let c = 0; c <= cols; c++) {
+          const u = (c / cols) - 0.5;
+          const v = (r / rows) - 0.5;
+          const band = this.bands[(c * 2 + r * 3) % 32];
+          // Breathing kinematic folding angle modulated by traveling acoustic wave
+          const wave = Math.sin(u * 4.5 + v * 2.8 - t * 1.45) * 0.38 + 0.62;
+          const foldAmp = (0.55 + band * 0.72) * wave;
+          // Zigzag Miura-Ori herringbone displacement along rows + mountain/valley Z-creases along columns
+          const zigX = (r % 2 === 0 ? 1 : -1) * 0.022 * foldAmp;
+          const zigY = (c % 2 === 0 ? 1 : -1) * 0.018 * foldAmp;
+          const x3 = (u * 1.24 + zigX) * w * 0.72;
+          const y3 = (v * 0.92 + zigY) * h * 0.74;
+          const creaseZ = ((c % 2 === 0 ? 1 : -1) * 28 + Math.sin(u * 5.0 - t * 1.2) * 20) * foldAmp;
+
+          // Rotate in 3D space (Y yaw then X pitch) and perspective project
+          const rx1 = x3 * cosY + creaseZ * sinY;
+          const rz1 = -x3 * sinY + creaseZ * cosY;
+          const ry2 = y3 * cosX - rz1 * sinX;
+          const rz2 = y3 * sinX + rz1 * cosX;
+          const zCam = focal + 280 + rz2;
+          const sc = focal / Math.max(120, zCam);
+          row.push({
+            x: rx1, y: ry2, z: rz2,
+            sx: cx + rx1 * sc,
+            sy: cy + ry2 * sc * 0.96,
+            band,
+          });
+        }
+        grid.push(row);
+      }
+
+      // Soft warm architectural ambient halo glowing behind the kinetic titanium canopy
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const backGlow = ctx.createRadialGradient(cx, cy, 10, cx, cy, R * 1.65);
+      backGlow.addColorStop(0, `rgba(56, 189, 248, ${(0.12 + this.mid * 0.12).toFixed(3)})`);
+      backGlow.addColorStop(0.55, `rgba(251, 191, 36, ${(0.06 + this.bass * 0.08).toFixed(3)})`);
+      backGlow.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = backGlow;
+      ctx.beginPath(); ctx.arc(cx, cy, R * 1.65, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+
+      // Collect & painter-sort all Miura-Ori facets back-to-front by average Z
+      const facets = [];
       for (let r = 0; r < rows; r++) {
         for (let c = 0; c < cols; c++) {
-          const b = this.bands[(r * 4 + c * 2) % 32];
-          const sx = w * 0.08 + c * cw;
-          const sy = h * 0.14 + r * ch;
-          const dir = (r + c) % 2 === 0 ? 1 : -1;
-          const fold = dir * (6 + b * 20);
-          const lum = dir > 0 ? Math.round(42 + b * 95) : Math.round(24 + b * 55);
-          ctx.fillStyle = `rgb(${lum}, ${lum + 14}, ${lum + 32})`;
-          ctx.strokeStyle = `rgba(125, 211, 252, ${(0.25 + b * 0.55).toFixed(3)})`;
-          ctx.lineWidth = 1.2;
-          ctx.beginPath();
-          ctx.moveTo(sx + fold, sy);
-          ctx.lineTo(sx + cw + fold, sy + fold * 0.45);
-          ctx.lineTo(sx + cw - fold, sy + ch);
-          ctx.lineTo(sx - fold, sy + ch - fold * 0.45);
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
+          const p00 = grid[r][c];
+          const p10 = grid[r][c + 1];
+          const p11 = grid[r + 1][c + 1];
+          const p01 = grid[r + 1][c];
+          // Compute true 3D surface normal via cross product
+          const ax = p10.x - p00.x, ay = p10.y - p00.y, az = p10.z - p00.z;
+          const bx = p01.x - p00.x, by = p01.y - p00.y, bz = p01.z - p00.z;
+          let nx = ay * bz - az * by;
+          let ny = az * bx - ax * bz;
+          let nz = ax * by - ay * bx;
+          const nLen = Math.hypot(nx, ny, nz) || 1;
+          nx /= nLen; ny /= nLen; nz /= nLen;
+          if (nz < 0) { nx = -nx; ny = -ny; nz = -nz; }
+          const avgZ = (p00.z + p10.z + p11.z + p01.z) * 0.25;
+          facets.push({ p00, p10, p11, p01, nx, ny, nz, avgZ, band: (p00.band + p11.band) * 0.5 });
         }
+      }
+      facets.sort((a, b) => b.avgZ - a.avgZ);
+
+      // Normalized warm studio key light (upper-left) & cool cyan architectural rim light (right)
+      const keyL = [-0.52, -0.56, 0.64];
+      const rimL = [0.68, -0.22, 0.70];
+      const halfK = [-0.28, -0.30, 0.91];
+
+      for (let i = 0; i < facets.length; i++) {
+        const f = facets[i];
+        const diffKey = Math.max(0, f.nx * keyL[0] + f.ny * keyL[1] + f.nz * keyL[2]);
+        const diffRim = Math.max(0, f.nx * rimL[0] + f.ny * rimL[1] + f.nz * rimL[2]);
+        const spec = Math.pow(Math.max(0, f.nx * halfK[0] + f.ny * halfK[1] + f.nz * halfK[2]), 14);
+        const ao = 0.62 + 0.38 * f.nz;
+
+        // Brushed champagne-titanium + cool slate anodized architectural metal shading
+        const rr = Math.min(255, Math.round((20 + diffKey * 128 + diffRim * 34 + spec * 115 + f.band * 24) * ao));
+        const gg = Math.min(255, Math.round((28 + diffKey * 118 + diffRim * 76 + spec * 122 + f.band * 32) * ao));
+        const bb = Math.min(255, Math.round((44 + diffKey * 96 + diffRim * 118 + spec * 135 + f.band * 42) * ao));
+
+        ctx.beginPath();
+        ctx.moveTo(f.p00.sx, f.p00.sy);
+        ctx.lineTo(f.p10.sx, f.p10.sy);
+        ctx.lineTo(f.p11.sx, f.p11.sy);
+        ctx.lineTo(f.p01.sx, f.p01.sy);
+        ctx.closePath();
+        ctx.fillStyle = `rgb(${rr}, ${gg}, ${bb})`;
+        ctx.fill();
+
+        // Crisp metallic fold crease edge catching specular studio light
+        const edgeAlpha = (0.14 + spec * 0.45 + f.band * 0.22).toFixed(3);
+        ctx.strokeStyle = spec > 0.22
+          ? `rgba(254, 243, 199, ${edgeAlpha})`
+          : `rgba(148, 197, 232, ${edgeAlpha})`;
+        ctx.lineWidth = 0.85;
+        ctx.stroke();
       }
     } else if (mode === 'kin8-prism') {
       // Live Optical Crown-Glass Prism on M6 Optical Breadboard Splitting Collimated Laser into 14 Dispersed Spectral Rays

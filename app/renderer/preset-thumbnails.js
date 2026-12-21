@@ -403,7 +403,7 @@ function drawCachedUrl(targetCanvas, url) {
 }
 
 function cacheKeyFor(preset, isLight) {
-  return `v8:${isLight ? 'L' : 'D'}:${preset.id}:${preset.engine}:${preset.canvasMode || preset.shaderMode || ''}:${preset.accent || preset.color || ''}:${preset.options?.gradient || ''}`;
+  return `v10:${isLight ? 'L' : 'D'}:${preset.id}:${preset.engine}:${preset.canvasMode || preset.shaderMode || ''}:${preset.accent || preset.color || ''}:${preset.options?.gradient || ''}`;
 }
 
 function bindScrollListener(rootEl) {

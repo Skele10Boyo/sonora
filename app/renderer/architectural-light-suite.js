@@ -619,47 +619,181 @@ export class ArchitecturalLightSuite {
       ctx.lineTo(cx + wkBotW * 0.5, h);
       ctx.stroke();
     } else if (mode === 'lit8-neontubes') {
-      // Dan Flavin Gallery Installation — Matte Architectural Wall, Anodized Tube Ballasts & Polished Floor Reflections
-      const wallY = h * 0.80;
-      ctx.fillStyle = '#0e1015';
-      ctx.fillRect(0, 0, w, wallY);
-      ctx.fillStyle = '#07080c';
-      ctx.fillRect(0, wallY, w, h - wallY);
+      // Dan Flavin Monumental Gallery Light Corridor — 1-Point Perspective Board-Formed Concrete Room,
+      // Recessed Shadow-Gap Baseboard, Anodized Ballast Channels, Multi-Bounce Wall Wash & Mirror Epoxy Floor
+      const vpX = w * 0.5;
+      const vpY = h * 0.48;
+      // Back gallery portal rectangle in 1-point perspective
+      const bW = w * 0.36;
+      const bH = h * 0.44;
+      const bL = vpX - bW * 0.5;
+      const bR = vpX + bW * 0.5;
+      const bT = vpY - bH * 0.52;
+      const bB = vpY + bH * 0.48;
 
-      const tubes = 16;
-      const dx = (w * 0.82) / tubes;
-      for (let i = 0; i < tubes; i++) {
-        const x = w * 0.09 + i * dx + dx * 0.5;
-        const b = this.bands[Math.min(39, i * 2)];
-        const tubeH = h * (0.34 + b * 0.36);
-        const y0 = wallY - 18 - tubeH;
-        const rgb = i % 3 === 0 ? '255, 42, 133' : i % 3 === 1 ? '0, 240, 255' : '253, 224, 71';
+      // 1. Architectural Gallery Surfaces: Ceiling, Left Wall, Right Wall, Back Wall, Polished Epoxy Floor
+      const ceilG = ctx.createLinearGradient(0, 0, 0, bT);
+      ceilG.addColorStop(0, '#0a0c12');
+      ceilG.addColorStop(1, '#141720');
+      ctx.fillStyle = ceilG;
+      ctx.beginPath();
+      ctx.moveTo(0, 0); ctx.lineTo(w, 0); ctx.lineTo(bR, bT); ctx.lineTo(bL, bT); ctx.closePath(); ctx.fill();
 
-        // Soft diffused wall wash behind glass fluorescent tube
-        const wash = ctx.createRadialGradient(x, y0 + tubeH * 0.5, 4, x, y0 + tubeH * 0.5, dx * 1.45);
-        wash.addColorStop(0, `rgba(${rgb}, ${(0.28 + b * 0.36).toFixed(3)})`);
+      const lWallG = ctx.createLinearGradient(0, vpY, bL, vpY);
+      lWallG.addColorStop(0, '#12151f');
+      lWallG.addColorStop(1, '#0c0e16');
+      ctx.fillStyle = lWallG;
+      ctx.beginPath();
+      ctx.moveTo(0, 0); ctx.lineTo(bL, bT); ctx.lineTo(bL, bB); ctx.lineTo(0, h); ctx.closePath(); ctx.fill();
+
+      const rWallG = ctx.createLinearGradient(w, vpY, bR, vpY);
+      rWallG.addColorStop(0, '#12151f');
+      rWallG.addColorStop(1, '#0c0e16');
+      ctx.fillStyle = rWallG;
+      ctx.beginPath();
+      ctx.moveTo(w, 0); ctx.lineTo(bR, bT); ctx.lineTo(bR, bB); ctx.lineTo(w, h); ctx.closePath(); ctx.fill();
+
+      const backG = ctx.createLinearGradient(bL, bT, bR, bB);
+      backG.addColorStop(0, '#0e111a');
+      backG.addColorStop(0.5, '#131622');
+      backG.addColorStop(1, '#0b0d14');
+      ctx.fillStyle = backG;
+      ctx.fillRect(bL, bT, bW, bH);
+
+      const floorG = ctx.createLinearGradient(0, bB, 0, h);
+      floorG.addColorStop(0, '#0a0d14');
+      floorG.addColorStop(0.45, '#070910');
+      floorG.addColorStop(1, '#04050a');
+      ctx.fillStyle = floorG;
+      ctx.beginPath();
+      ctx.moveTo(bL, bB); ctx.lineTo(bR, bB); ctx.lineTo(w, h); ctx.lineTo(0, h); ctx.closePath(); ctx.fill();
+
+      // Subtle architectural concrete formwork panel joints & floor expansion seams converging to vp
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.045)';
+      ctx.lineWidth = 1;
+      for (let d = 1; d <= 5; d++) {
+        const u = Math.pow(d / 6, 1.35);
+        const lx = bL * (1 - u);
+        const rx = bR + (w - bR) * u;
+        const ty = bT * (1 - u);
+        const by = bB + (h - bB) * u;
+        // Vertical concrete slab seams on side walls
+        ctx.beginPath(); ctx.moveTo(lx, ty); ctx.lineTo(lx, by); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(rx, ty); ctx.lineTo(rx, by); ctx.stroke();
+        // Horizontal floor expansion joints
+        ctx.beginPath(); ctx.moveTo(lx, by); ctx.lineTo(rx, by); ctx.stroke();
+      }
+      // Subtle recessed shadow-gap reveal where walls meet floor & ceiling
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.72)';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(0, h); ctx.lineTo(bL, bB); ctx.lineTo(bR, bB); ctx.lineTo(w, h);
+      ctx.moveTo(0, 0); ctx.lineTo(bL, bT); ctx.lineTo(bR, bT); ctx.lineTo(w, 0);
+      ctx.stroke();
+
+      // Helper to render a realistic physical Dan Flavin fluorescent tube with anodized ballast housing, wall wash & floor reflection
+      const drawTube = (x, yTop, yBot, thick, rgb, energy, floorYRef, isBack) => {
+        const th = yBot - yTop;
+        const midY = (yTop + yBot) * 0.5;
+        // Multi-bounce diffused phosphor light wash across the concrete wall & ceiling
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const wRad = Math.max(48, th * 0.62);
+        const wash = ctx.createRadialGradient(x, midY, thick * 0.6, x, midY, wRad);
+        wash.addColorStop(0, `rgba(${rgb}, ${(0.28 + energy * 0.34).toFixed(3)})`);
+        wash.addColorStop(0.42, `rgba(${rgb}, ${(0.10 + energy * 0.14).toFixed(3)})`);
         wash.addColorStop(1, `rgba(${rgb}, 0)`);
         ctx.fillStyle = wash;
-        ctx.fillRect(x - dx * 1.4, y0 - 20, dx * 2.8, tubeH + 40);
+        ctx.beginPath(); ctx.arc(x, midY, wRad, 0, Math.PI * 2); ctx.fill();
 
-        // Floor specular reflection
-        const refl = ctx.createLinearGradient(x, wallY, x, h);
-        refl.addColorStop(0, `rgba(${rgb}, ${(0.24 + b * 0.32).toFixed(3)})`);
-        refl.addColorStop(1, `rgba(${rgb}, 0)`);
-        ctx.fillStyle = refl;
-        ctx.fillRect(x - 10, wallY, 20, h - wallY);
+        // Mirror-like specular reflection stretching across the poured epoxy gallery floor
+        const reflH = Math.min(h - floorYRef, th * 0.92);
+        if (reflH > 4) {
+          const rfG = ctx.createLinearGradient(x, floorYRef, x, floorYRef + reflH);
+          rfG.addColorStop(0, `rgba(${rgb}, ${(0.34 + energy * 0.30).toFixed(3)})`);
+          rfG.addColorStop(0.45, `rgba(${rgb}, ${(0.14 + energy * 0.14).toFixed(3)})`);
+          rfG.addColorStop(1, `rgba(${rgb}, 0)`);
+          ctx.fillStyle = rfG;
+          ctx.fillRect(x - thick * 1.45, floorYRef, thick * 2.9, reflH);
+          // Crisp hot reflection core near wall base
+          const coreG = ctx.createLinearGradient(x, floorYRef, x, floorYRef + reflH * 0.55);
+          coreG.addColorStop(0, `rgba(255, 255, 255, ${(0.26 + energy * 0.24).toFixed(3)})`);
+          coreG.addColorStop(1, 'rgba(255, 255, 255, 0)');
+          ctx.fillStyle = coreG;
+          ctx.fillRect(x - thick * 0.45, floorYRef, thick * 0.9, reflH * 0.55);
+        }
+        ctx.restore();
 
-        // Anodized aluminum top/bottom fluorescent sockets
-        ctx.fillStyle = '#334155';
-        ctx.fillRect(x - 5.5, y0 - 6, 11, 7);
-        ctx.fillRect(x - 5.5, y0 + tubeH - 1, 11, 7);
+        // Dark cast shadow slot behind the aluminum fixture channel
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.52)';
+        ctx.fillRect(x + (isBack ? 2 : (x < vpX ? -thick * 0.9 : thick * 0.35)), yTop - 3, thick * 0.7, th + 6);
 
-        // Glass tube outer glow + incandescent white phosphor core
+        // Brushed anodized aluminum ballast spine & end-cap fluorescent tombstone sockets
+        const sockW = thick * 1.55;
+        const sockH = Math.max(5, thick * 0.95);
+        ctx.fillStyle = '#475569';
+        ctx.fillRect(x - sockW * 0.5, yTop - sockH, sockW, sockH + 1);
+        ctx.fillRect(x - sockW * 0.5, yBot - 1, sockW, sockH + 1);
+        ctx.fillStyle = '#94a3b8';
+        ctx.fillRect(x - sockW * 0.5, yTop - sockH, sockW, 1.4);
+        ctx.fillRect(x - sockW * 0.5, yBot + sockH - 1.4, sockW, 1.4);
+
+        // Saturated outer glass phosphor envelope + incandescent pure-white inner filament core
         ctx.fillStyle = `rgb(${rgb})`;
-        ctx.fillRect(x - 4, y0, 8, tubeH);
+        ctx.fillRect(x - thick * 0.5, yTop, thick, th);
         ctx.fillStyle = '#ffffff';
-        ctx.fillRect(x - 1.6, y0 + 1, 3.2, tubeH - 2);
+        ctx.fillRect(x - thick * 0.22, yTop + 1, thick * 0.44, Math.max(2, th - 2));
+      };
+
+      // 2. Back Gallery Portal Vertical Flavin Monument Array (7 tightly-spaced iconic tubes)
+      const backCols = [
+        '255, 42, 133', '253, 224, 71', '0, 240, 255', '248, 250, 252',
+        '0, 240, 255', '253, 224, 71', '255, 42, 133',
+      ];
+      for (let i = 0; i < backCols.length; i++) {
+        const u = (i + 0.5) / backCols.length;
+        const x = bL + bW * (0.14 + u * 0.72);
+        const b = this.bands[Math.min(39, i * 4 + 4)];
+        const th = bH * (0.58 + b * 0.26);
+        const yBot = bB - bH * 0.08;
+        drawTube(x, yBot - th, yBot, Math.max(5.5, w * 0.0048), backCols[i], b, bB, true);
       }
+
+      // 3. Receding Left & Right Perspective Side-Wall Fluorescent Ribs (5 depth bays per side)
+      const sidePalette = ['0, 240, 255', '255, 42, 133', '253, 224, 71', '168, 85, 247', '0, 240, 255'];
+      for (let d = 0; d < 5; d++) {
+        const depth = Math.pow((d + 0.45) / 5.2, 1.32); // 0 = far near back wall, 1 = near viewer
+        const lx = bL * (1 - depth);
+        const rx = bR + (w - bR) * depth;
+        const wallTop = bT * (1 - depth);
+        const wallBot = bB + (h - bB) * depth;
+        const wallH = wallBot - wallTop;
+        const bLVal = this.bands[Math.min(39, d * 5 + 2)];
+        const bRVal = this.bands[Math.min(39, d * 5 + 14)];
+        const thick = (4.5 + depth * 6.5);
+        const yBotL = wallBot - wallH * 0.09;
+        const yTopL = wallTop + wallH * (0.14 - bLVal * 0.05);
+        const yBotR = wallBot - wallH * 0.09;
+        const yTopR = wallTop + wallH * (0.14 - bRVal * 0.05);
+        drawTube(lx, yTopL, yBotL, thick, sidePalette[d], bLVal, wallBot, false);
+        drawTube(rx, yTopR, yBotR, thick, sidePalette[(d + 2) % sidePalette.length], bRVal, wallBot, false);
+      }
+
+      // 4. Overhead Horizontal Neon Header Bar Framing the Back Gallery Threshold
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const barB = this.bands[10];
+      const hg = ctx.createRadialGradient(vpX, bT + 8, 4, vpX, bT + 8, bW * 0.65);
+      hg.addColorStop(0, `rgba(255, 42, 133, ${(0.28 + barB * 0.25).toFixed(3)})`);
+      hg.addColorStop(0.5, 'rgba(0, 240, 255, 0.08)');
+      hg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = hg;
+      ctx.fillRect(bL - 60, bT - 40, bW + 120, 110);
+      ctx.restore();
+      ctx.fillStyle = '#ff2a85';
+      ctx.fillRect(bL + bW * 0.08, bT + 6, bW * 0.84, 5.5);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(bL + bW * 0.08 + 2, bT + 7.6, bW * 0.84 - 4, 2.2);
     } else if (mode === 'lit8-fogmatrix') {
       // Volumetric Laser-Fog Matrix Chamber — Overhead Emitter Bar, Drifting Stage Haze, Crossing Laser Sheets & Wet Floor
       const floorY = h * 0.80;
