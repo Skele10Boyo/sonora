@@ -36,95 +36,493 @@ export class ArchitecturalLightSuite {
     const t = this.time;
 
     if (mode === 'lit8-arena') {
-      const bg = ctx.createLinearGradient(0, 0, 0, h);
-      bg.addColorStop(0, '#03050c');
-      bg.addColorStop(0.68, '#090e1c');
-      bg.addColorStop(1, '#120816');
+      // 3D 1-Point Perspective Stadium Concert Arena — Receding Box-Truss Catwalks,
+      // Curved Backstage LED Wall, Volumetric Moving-Head Beams, Stage Reflections & Rim-Lit Crowd
+      const vpX = cx;
+      const vpY = h * 0.54;
+      const stageBackY = h * 0.62;
+      const stageFrontY = h * 0.79;
+
+      // 1. Deep Vaulted Arena Atmosphere Backdrop
+      const bg = ctx.createRadialGradient(vpX, vpY * 0.9, 20, vpX, vpY, Math.max(w, h) * 0.85);
+      bg.addColorStop(0, '#13162b');
+      bg.addColorStop(0.42, '#070a16');
+      bg.addColorStop(0.78, '#04060d');
+      bg.addColorStop(1, '#020307');
       ctx.fillStyle = bg;
       ctx.fillRect(0, 0, w, h);
 
-      // Aluminum box-truss lighting rig with realistic triangular diagonal cross-bracing
-      const trussY = h * 0.075, trussH = 22;
-      ctx.strokeStyle = '#334155';
-      ctx.lineWidth = 2.6;
-      ctx.beginPath();
-      ctx.moveTo(0, trussY); ctx.lineTo(w, trussY);
-      ctx.moveTo(0, trussY + trussH); ctx.lineTo(w, trussY + trussH);
-      ctx.stroke();
-      ctx.strokeStyle = '#1e293b';
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      for (let x = 0; x < w; x += 28) {
-        ctx.moveTo(x, trussY); ctx.lineTo(x + 14, trussY + trussH);
-        ctx.lineTo(x + 28, trussY);
-      }
-      ctx.stroke();
-
-      // Multi-pass feathered volumetric moving-head concert beams + subtle atmospheric haze
+      // Subtle receding arena ceiling structural rafters & upper bowl seating tiers
       ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      const heads = 10;
-      for (let i = 0; i < heads; i++) {
-        const sx = (w / (heads + 1)) * (i + 1);
-        const sy = trussY + trussH + 8;
-        const b = this.bands[Math.min(39, i * 4)];
-        const sway = Math.sin(t * (0.85 + this.bass * 0.9) + i * 0.72) * (w * 0.19);
-        const ex = sx + sway;
-        const beamW = 42 + b * 96;
-        const rgb = i % 3 === 0 ? '56, 189, 248' : i % 3 === 1 ? '244, 63, 94' : '168, 85, 247';
-        const layers = [
-          { topW: 11, botMul: 1.55, a0: 0.10 + b * 0.16, a1: 0.025 + b * 0.05 },
-          { topW: 6.5, botMul: 0.96, a0: 0.20 + b * 0.34, a1: 0.05 + b * 0.11 },
-          { topW: 2.8, botMul: 0.42, a0: 0.30 + b * 0.46, a1: 0.07 + b * 0.14 },
-        ];
-        for (const ly of layers) {
-          const g = ctx.createLinearGradient(sx, sy, ex, h);
-          g.addColorStop(0, `rgba(${rgb}, ${ly.a0.toFixed(3)})`);
-          g.addColorStop(0.58, `rgba(${rgb}, ${ly.a1.toFixed(3)})`);
-          g.addColorStop(1, `rgba(${rgb}, 0)`);
-          ctx.fillStyle = g;
+      ctx.strokeStyle = 'rgba(51, 65, 85, 0.22)';
+      ctx.lineWidth = 1.4;
+      for (const sx of [0.02, 0.14, 0.28, 0.72, 0.86, 0.98]) {
+        ctx.beginPath();
+        ctx.moveTo(w * sx, 0);
+        ctx.lineTo(vpX + (w * sx - vpX) * 0.36, stageBackY * 0.44);
+        ctx.stroke();
+      }
+      // Distant stadium upper-tier amber/cyan exit & walkway pinpoints
+      for (let side of [-1, 1]) {
+        for (let row = 0; row < 3; row++) {
+          const ry = h * (0.34 + row * 0.075);
+          const rx0 = cx + side * (w * (0.29 + row * 0.04));
+          const rx1 = cx + side * (w * 0.49);
+          ctx.strokeStyle = 'rgba(71, 85, 105, 0.18)';
+          ctx.lineWidth = 1.0;
           ctx.beginPath();
-          ctx.moveTo(sx - ly.topW, sy); ctx.lineTo(sx + ly.topW, sy);
-          ctx.lineTo(ex + beamW * ly.botMul, h); ctx.lineTo(ex - beamW * ly.botMul, h);
-          ctx.closePath();
-          ctx.fill();
+          ctx.moveTo(rx0, ry);
+          ctx.lineTo(rx1, ry + h * 0.05);
+          ctx.stroke();
+          for (let p = 0; p < 6; p++) {
+            const u = (p + 0.5) / 6;
+            const px = rx0 + (rx1 - rx0) * u;
+            const py = ry + h * 0.05 * u;
+            ctx.fillStyle = p % 2 === 0 ? 'rgba(56, 189, 248, 0.22)' : 'rgba(251, 191, 36, 0.18)';
+            ctx.fillRect(px, py - 1, 2.2, 2.2);
+          }
         }
-        // Soft fixture lens halo
-        const lensG = ctx.createRadialGradient(sx, sy + 2, 1, sx, sy + 2, 22 + b * 24);
-        lensG.addColorStop(0, `rgba(255, 255, 255, ${(0.45 + b * 0.45).toFixed(3)})`);
-        lensG.addColorStop(0.35, `rgba(${rgb}, ${(0.28 + b * 0.32).toFixed(3)})`);
-        lensG.addColorStop(1, `rgba(${rgb}, 0)`);
-        ctx.fillStyle = lensG;
-        ctx.beginPath(); ctx.arc(sx, sy + 2, 22 + b * 24, 0, Math.PI * 2); ctx.fill();
       }
       ctx.restore();
 
-      // Fixture housings & blazing lenses
-      for (let i = 0; i < 10; i++) {
-        const sx = (w / 11) * (i + 1);
-        const sy = trussY + trussH + 6;
-        const b = this.bands[Math.min(39, i * 4)];
-        ctx.fillStyle = '#0f172a';
-        ctx.fillRect(sx - 8, trussY + trussH - 2, 16, 10);
-        ctx.fillStyle = '#ffffff';
+      // 2. Curved Panoramic Backstage High-Resolution LED Visual Monolith Wall
+      const wallL = cx - w * 0.29;
+      const wallR = cx + w * 0.29;
+      const wallW = wallR - wallL;
+      const wallT = h * 0.24;
+      const wallB = stageBackY;
+      const wallH = wallB - wallT;
+
+      ctx.save();
+      // Backlight halo spilling behind the LED wall
+      ctx.globalCompositeOperation = 'lighter';
+      const wallGlow = ctx.createRadialGradient(cx, (wallT + wallB) * 0.5, wallW * 0.08, cx, (wallT + wallB) * 0.5, wallW * 0.72);
+      wallGlow.addColorStop(0, `rgba(56, 189, 248, ${(0.18 + this.energy * 0.22).toFixed(3)})`);
+      wallGlow.addColorStop(0.5, `rgba(244, 63, 94, ${(0.12 + this.bass * 0.18).toFixed(3)})`);
+      wallGlow.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = wallGlow;
+      ctx.fillRect(wallL - 120, wallT - 80, wallW + 240, wallH + 160);
+      ctx.restore();
+
+      // Framed LED screen surface (slight concave perspective arch)
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(wallL, wallT);
+      ctx.quadraticCurveTo(cx, wallT + 14, wallR, wallT);
+      ctx.lineTo(wallR, wallB);
+      ctx.quadraticCurveTo(cx, wallB - 8, wallL, wallB);
+      ctx.closePath();
+      ctx.fillStyle = '#050814';
+      ctx.fill();
+      ctx.clip();
+
+      // Live touring concert LED backdrop production: luminous nebula horizon + concentric architectural light-portal + fine harmonic shimmer
+      const ledBg = ctx.createRadialGradient(cx, (wallT + wallB) * 0.48, 8, cx, (wallT + wallB) * 0.52, wallW * 0.62);
+      ledBg.addColorStop(0.00, `rgba(224, 242, 254, ${(0.35 + this.bass * 0.28).toFixed(3)})`);
+      ledBg.addColorStop(0.28, `rgba(56, 189, 248, ${(0.28 + this.energy * 0.24).toFixed(3)})`);
+      ledBg.addColorStop(0.62, `rgba(190, 24, 93, ${(0.22 + this.mid * 0.20).toFixed(3)})`);
+      ledBg.addColorStop(1.00, '#040610');
+      ctx.fillStyle = ledBg;
+      ctx.fillRect(wallL, wallT, wallW, wallH);
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      // Receding luminous geometric light-tunnel arches pulsing on the LED monolith
+      const portalCy = wallT + wallH * 0.52;
+      for (let p = 0; p < 7; p++) {
+        const phase = ((p / 7) + t * 0.22) % 1;
+        const sc = 0.14 + Math.pow(phase, 1.45) * 0.92;
+        const pw = wallW * 0.48 * sc;
+        const ph = wallH * 0.48 * sc;
+        const b = this.bands[(p * 5) % 32];
+        const fade = Math.sin(phase * Math.PI);
+        ctx.strokeStyle = p % 2 === 0
+          ? `rgba(125, 211, 252, ${(fade * (0.28 + b * 0.48)).toFixed(3)})`
+          : `rgba(244, 114, 182, ${(fade * (0.24 + b * 0.44)).toFixed(3)})`;
+        ctx.lineWidth = 1.4 + sc * 2.8 + b * 2.0;
         ctx.beginPath();
-        ctx.arc(sx, sy + 2, 3.5 + b * 3.5, 0, Math.PI * 2);
+        ctx.ellipse(cx, portalCy, pw, ph, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Sweeping holographic harmonic horizon ribbon across center of LED screen
+      for (let wv = 0; wv < 3; wv++) {
+        ctx.beginPath();
+        const steps = 64;
+        for (let s = 0; s <= steps; s++) {
+          const u = s / steps;
+          const sym = Math.abs(u - 0.5) * 2;
+          const b = this.bands[Math.min(39, Math.floor(sym * 30))];
+          const sx = wallL + u * wallW;
+          const env = Math.sin(u * Math.PI);
+          const sy = portalCy + Math.sin(u * Math.PI * (4 + wv * 2) - t * (2.6 + wv)) * wallH * (0.08 + b * 0.22) * env;
+          if (s === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+        }
+        ctx.strokeStyle = wv === 0
+          ? 'rgba(248, 250, 252, 0.72)'
+          : wv === 1
+            ? 'rgba(56, 189, 248, 0.55)'
+            : 'rgba(244, 63, 94, 0.48)';
+        ctx.lineWidth = wv === 0 ? 2.4 : 4.2;
+        ctx.stroke();
+      }
+
+      // Radiant glowing solar horizon disc in dead center of LED wall
+      const sunR = wallH * (0.16 + this.bass * 0.12);
+      const sunG = ctx.createRadialGradient(cx, portalCy, 2, cx, portalCy, sunR * 1.9);
+      sunG.addColorStop(0, 'rgba(255, 255, 255, 0.92)');
+      sunG.addColorStop(0.32, 'rgba(125, 211, 252, 0.55)');
+      sunG.addColorStop(0.68, 'rgba(244, 63, 94, 0.24)');
+      sunG.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = sunG;
+      ctx.beginPath();
+      ctx.arc(cx, portalCy, sunR * 1.9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Ultra-subtle LED cabinet micro-grid mullions (delicate, never blocky)
+      ctx.strokeStyle = 'rgba(2, 6, 18, 0.26)';
+      ctx.lineWidth = 0.85;
+      for (let r = 1; r < 6; r++) {
+        const y = wallT + (r / 6) * wallH;
+        ctx.beginPath();
+        ctx.moveTo(wallL, y);
+        ctx.lineTo(wallR, y);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // Structural dark-aluminum bezel framing the curved LED wall
+      ctx.strokeStyle = '#334155';
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.moveTo(wallL, wallT);
+      ctx.quadraticCurveTo(cx, wallT + 14, wallR, wallT);
+      ctx.lineTo(wallR, wallB);
+      ctx.quadraticCurveTo(cx, wallB - 8, wallL, wallB);
+      ctx.closePath();
+      ctx.stroke();
+
+      // 3. Multi-Tier Specular Perspective Concert Stage Deck & Smooth Diffused LED Reflection Wash
+      const deckBackL = cx - w * 0.33;
+      const deckBackR = cx + w * 0.33;
+      const deckFrontL = cx - w * 0.46;
+      const deckFrontR = cx + w * 0.46;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(deckBackL, stageBackY);
+      ctx.lineTo(deckBackR, stageBackY);
+      ctx.lineTo(deckFrontR, stageFrontY);
+      ctx.lineTo(deckFrontL, stageFrontY);
+      ctx.closePath();
+      const deckG = ctx.createLinearGradient(0, stageBackY, 0, stageFrontY);
+      deckG.addColorStop(0, '#0d1424');
+      deckG.addColorStop(0.42, '#070b16');
+      deckG.addColorStop(1, '#03050b');
+      ctx.fillStyle = deckG;
+      ctx.fill();
+      ctx.clip();
+
+      // Smooth diffused glossy reflection of the LED portal & horizon colors across dark obsidian stage deck
+      ctx.globalCompositeOperation = 'lighter';
+      const reflCenter = ctx.createRadialGradient(cx, stageBackY + 4, 8, cx, stageBackY + (stageFrontY - stageBackY) * 0.38, wallW * 0.56);
+      reflCenter.addColorStop(0.00, `rgba(224, 242, 254, ${(0.22 + this.bass * 0.16).toFixed(3)})`);
+      reflCenter.addColorStop(0.32, `rgba(56, 189, 248, ${(0.16 + this.energy * 0.14).toFixed(3)})`);
+      reflCenter.addColorStop(0.68, `rgba(244, 63, 94, ${(0.09 + this.mid * 0.08).toFixed(3)})`);
+      reflCenter.addColorStop(1.00, 'rgba(0,0,0,0)');
+      ctx.fillStyle = reflCenter;
+      ctx.fillRect(deckFrontL, stageBackY, deckFrontR - deckFrontL, stageFrontY - stageBackY);
+
+      // Subtle receding stage-deck panel seams (realistic matte-lacquer deck planks)
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.08)';
+      ctx.lineWidth = 1.0;
+      for (let s = 1; s < 12; s++) {
+        const u = s / 12;
+        ctx.beginPath();
+        ctx.moveTo(deckBackL + u * (deckBackR - deckBackL), stageBackY);
+        ctx.lineTo(deckFrontL + u * (deckFrontR - deckFrontL), stageFrontY);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // Stage deck edge trim, LED lip strip & sub-bass riser face
+      ctx.fillStyle = '#070a12';
+      ctx.fillRect(deckFrontL, stageFrontY, deckFrontR - deckFrontL, h * 0.07);
+      const lipG = ctx.createLinearGradient(deckFrontL, stageFrontY, deckFrontR, stageFrontY);
+      lipG.addColorStop(0, 'rgba(56, 189, 248, 0.2)');
+      lipG.addColorStop(0.3, `rgba(56, 189, 248, ${(0.55 + this.bass * 0.4).toFixed(3)})`);
+      lipG.addColorStop(0.5, '#f8fafc');
+      lipG.addColorStop(0.7, `rgba(244, 63, 94, ${(0.55 + this.bass * 0.4).toFixed(3)})`);
+      lipG.addColorStop(1, 'rgba(244, 63, 94, 0.2)');
+      ctx.strokeStyle = lipG;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(deckFrontL, stageFrontY);
+      ctx.lineTo(deckFrontR, stageFrontY);
+      ctx.stroke();
+
+      // Stage monitor wedges along the downstage lip
+      for (let m = 0; m < 6; m++) {
+        const mx = deckFrontL + ((m + 0.85) / 6.7) * (deckFrontR - deckFrontL);
+        ctx.fillStyle = '#111827';
+        ctx.strokeStyle = 'rgba(100, 116, 139, 0.42)';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(mx - 18, stageFrontY - 2);
+        ctx.lineTo(mx - 12, stageFrontY - 12);
+        ctx.lineTo(mx + 12, stageFrontY - 12);
+        ctx.lineTo(mx + 18, stageFrontY - 2);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      // 4. Perspective Overhead Aluminum Box-Truss Catwalks + Hanging J-Curve Line-Array PA Stacks
+      const drawTrussSpan = (y, xL, xR, th, alpha) => {
+        ctx.save();
+        ctx.strokeStyle = `rgba(148, 163, 184, ${(alpha * 0.72).toFixed(3)})`;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(xL, y); ctx.lineTo(xR, y);
+        ctx.moveTo(xL, y + th); ctx.lineTo(xR, y + th);
+        ctx.stroke();
+        ctx.strokeStyle = `rgba(71, 85, 105, ${(alpha * 0.85).toFixed(3)})`;
+        ctx.lineWidth = 1.25;
+        const step = Math.max(14, th * 1.15);
+        ctx.beginPath();
+        for (let x = xL; x < xR - step * 0.5; x += step) {
+          ctx.moveTo(x, y);
+          ctx.lineTo(x + step * 0.5, y + th);
+          ctx.lineTo(Math.min(xR, x + step), y);
+        }
+        ctx.stroke();
+        // Vertical steel chain hoists into dark ceiling rafters
+        ctx.strokeStyle = `rgba(100, 116, 139, ${(alpha * 0.4).toFixed(3)})`;
+        ctx.lineWidth = 1.2;
+        for (const u of [0.12, 0.38, 0.62, 0.88]) {
+          const hx = xL + (xR - xL) * u;
+          ctx.beginPath();
+          ctx.moveTo(hx, 0);
+          ctx.lineTo(hx, y);
+          ctx.stroke();
+        }
+        ctx.restore();
+      };
+
+      const backTrussY = h * 0.21;
+      const midTrussY = h * 0.135;
+      const frontTrussY = h * 0.055;
+      drawTrussSpan(backTrussY, cx - w * 0.30, cx + w * 0.30, 12, 0.55);
+      drawTrussSpan(midTrussY, cx - w * 0.39, cx + w * 0.39, 16, 0.75);
+      drawTrussSpan(frontTrussY, w * 0.02, w * 0.98, 21, 0.95);
+
+      // Receding perspective left & right side box-truss rails connecting the 3 horizontal spans
+      for (const side of [-1, 1]) {
+        const fx = cx + side * w * 0.44;
+        const bx = cx + side * w * 0.28;
+        ctx.strokeStyle = 'rgba(100, 116, 139, 0.58)';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(fx, frontTrussY); ctx.lineTo(bx, backTrussY);
+        ctx.moveTo(fx, frontTrussY + 21); ctx.lineTo(bx, backTrussY + 12);
+        ctx.stroke();
+
+        // Hanging J-curve Line-Array PA Speaker Stack
+        const paX = cx + side * w * 0.345;
+        for (let box = 0; box < 7; box++) {
+          const curve = box * box * 0.65 * side;
+          const by = midTrussY + 24 + box * 15;
+          const bw = 28 - box * 0.8;
+          ctx.fillStyle = '#0f172a';
+          ctx.strokeStyle = 'rgba(148, 163, 184, 0.36)';
+          ctx.lineWidth = 1.0;
+          ctx.fillRect(paX - bw * 0.5 + curve, by, bw, 12);
+          ctx.strokeRect(paX - bw * 0.5 + curve, by, bw, 12);
+        }
+      }
+
+      // 5. Choreographed Volumetric Moving-Head Beams + Stage Floor Gobo Light Pools
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+
+      // Upstage floor uplight beams crossing upward behind the performers
+      for (let u = 0; u < 6; u++) {
+        const fx = deckBackL + ((u + 0.5) / 6) * (deckBackR - deckBackL);
+        const fy = stageBackY + 4;
+        const b = this.bands[Math.min(39, u * 6 + 2)];
+        const fan = (u - 2.5) * 0.14 + Math.sin(t * 1.15 + u * 0.5) * 0.22;
+        const ex = fx + Math.sin(fan) * w * 0.28;
+        const ey = h * 0.04;
+        const rgb = u % 2 === 0 ? '244, 63, 94' : '56, 189, 248';
+        const ug = ctx.createLinearGradient(fx, fy, ex, ey);
+        ug.addColorStop(0, `rgba(${rgb}, ${(0.22 + b * 0.32).toFixed(3)})`);
+        ug.addColorStop(0.55, `rgba(${rgb}, ${(0.07 + b * 0.12).toFixed(3)})`);
+        ug.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = ug;
+        ctx.beginPath();
+        ctx.moveTo(fx - 4, fy);
+        ctx.lineTo(fx + 4, fy);
+        ctx.lineTo(ex + 38 + b * 36, ey);
+        ctx.lineTo(ex - 38 - b * 36, ey);
+        ctx.closePath();
         ctx.fill();
       }
 
-      // Stage deck + glowing LED riser bars
-      const deckY = h * 0.84;
-      ctx.fillStyle = '#05070e';
-      ctx.fillRect(0, deckY, w, h - deckY);
-      const bw = (w * 0.86) / 32;
-      for (let i = 0; i < 32; i++) {
-        const bh = 6 + this.bands[i] * (h * 0.16);
-        const col = i % 2 === 0 ? '#38bdf8' : '#f43f5e';
-        ctx.fillStyle = col;
-        ctx.globalAlpha = 0.25 + this.bands[i] * 0.65;
-        ctx.fillRect(w * 0.07 + i * bw + 2, deckY - bh, Math.max(2, bw - 5), bh);
+      // 10 Overhead Front-Truss Articulated Moving-Head Beams with Symmetrical Sweep & Floor Light Pools
+      const heads = 10;
+      for (let i = 0; i < heads; i++) {
+        const norm = (i + 0.5) / heads;
+        const sx = w * 0.06 + norm * w * 0.88;
+        const sy = frontTrussY + 28;
+        const sym = Math.abs(i - 4.5);
+        const b = this.bands[Math.min(39, Math.floor(sym * 7))];
+        const sideSign = i < 5 ? -1 : 1;
+        const sweep = Math.sin(t * (0.78 + this.bass * 0.45) + sym * 0.55) * (w * 0.18) * sideSign;
+        const tx = cx + (norm - 0.5) * w * 0.62 + sweep;
+        const ty = stageBackY + (stageFrontY - stageBackY) * (0.32 + 0.48 * Math.abs(Math.cos(t * 0.6 + i * 0.4)));
+        const beamW = 28 + b * 54;
+        const rgb = i % 3 === 0 ? '56, 189, 248' : i % 3 === 1 ? '244, 63, 94' : '168, 85, 247';
+
+        const layers = [
+          { topW: 8.5, botMul: 1.55, a0: 0.08 + b * 0.13, a1: 0.02 + b * 0.05 },
+          { topW: 4.8, botMul: 0.92, a0: 0.18 + b * 0.28, a1: 0.05 + b * 0.10 },
+          { topW: 2.0, botMul: 0.36, a0: 0.32 + b * 0.44, a1: 0.08 + b * 0.14 },
+        ];
+        for (const ly of layers) {
+          const g = ctx.createLinearGradient(sx, sy, tx, ty + 35);
+          g.addColorStop(0, `rgba(${rgb}, ${ly.a0.toFixed(3)})`);
+          g.addColorStop(0.68, `rgba(${rgb}, ${ly.a1.toFixed(3)})`);
+          g.addColorStop(1, `rgba(${rgb}, 0)`);
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.moveTo(sx - ly.topW, sy);
+          ctx.lineTo(sx + ly.topW, sy);
+          ctx.lineTo(tx + beamW * ly.botMul, ty + 30);
+          ctx.lineTo(tx - beamW * ly.botMul, ty + 30);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        // Elliptical gobo light pool on the glossy stage floor where the beam lands!
+        const poolG = ctx.createRadialGradient(tx, ty, 2, tx, ty, beamW * 1.1);
+        poolG.addColorStop(0, `rgba(255, 255, 255, ${(0.18 + b * 0.25).toFixed(3)})`);
+        poolG.addColorStop(0.42, `rgba(${rgb}, ${(0.18 + b * 0.24).toFixed(3)})`);
+        poolG.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = poolG;
+        ctx.beginPath();
+        ctx.ellipse(tx, ty, beamW * 1.05, beamW * 0.26, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Blazing optical fixture lens flare
+        const lensG = ctx.createRadialGradient(sx, sy, 1, sx, sy, 20 + b * 22);
+        lensG.addColorStop(0, `rgba(255, 255, 255, ${(0.55 + b * 0.40).toFixed(3)})`);
+        lensG.addColorStop(0.35, `rgba(${rgb}, ${(0.30 + b * 0.30).toFixed(3)})`);
+        lensG.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = lensG;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 20 + b * 22, 0, Math.PI * 2);
+        ctx.fill();
       }
-      ctx.globalAlpha = 1;
+      ctx.restore();
+
+      // Articulated moving-head yoke housings bolted under front truss
+      for (let i = 0; i < heads; i++) {
+        const sx = w * 0.06 + ((i + 0.5) / heads) * w * 0.88;
+        const sy = frontTrussY + 21;
+        ctx.fillStyle = '#0f172a';
+        ctx.strokeStyle = '#475569';
+        ctx.lineWidth = 1.2;
+        ctx.fillRect(sx - 9, sy, 18, 8);
+        ctx.strokeRect(sx - 9, sy, 18, 8);
+        ctx.fillStyle = '#e2e8f0';
+        ctx.beginPath();
+        ctx.arc(sx, sy + 7, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // 6. Grounded Foreground Silhouetted Concert Crowd Pit with Colored Rim-Lighting & Pit Wristbands
+      ctx.save();
+      const crowdTop = h * 0.855;
+      // Atmospheric stage-haze spill behind the audience silhouettes
+      const hazeG = ctx.createLinearGradient(0, stageFrontY, 0, h);
+      hazeG.addColorStop(0, `rgba(56, 189, 248, ${(0.07 + this.energy * 0.10).toFixed(3)})`);
+      hazeG.addColorStop(0.38, `rgba(244, 63, 94, ${(0.05 + this.bass * 0.08).toFixed(3)})`);
+      hazeG.addColorStop(1, 'rgba(2, 3, 7, 0.98)');
+      ctx.fillStyle = hazeG;
+      ctx.fillRect(0, stageFrontY, w, h - stageFrontY);
+
+      // 2 depth rows of grounded audience head & shoulder silhouettes extending solidly to y = h + 16
+      for (let row = 0; row < 2; row++) {
+        const count = row === 0 ? 52 : 36;
+        const baseY = row === 0 ? crowdTop + 6 : crowdTop + 38;
+        const headR = row === 0 ? 8.5 : 13.0;
+        const silCol = row === 0 ? '#060913' : '#020307';
+        const rimCol = row === 0
+          ? `rgba(125, 211, 252, ${(0.18 + this.energy * 0.24).toFixed(3)})`
+          : `rgba(244, 114, 182, ${(0.15 + this.bass * 0.22).toFixed(3)})`;
+
+        // Continuous grounded torso mass at bottom of each row so zero empty strip ever shows!
+        ctx.fillStyle = silCol;
+        ctx.fillRect(0, baseY + headR * 2.0, w, h - (baseY + headR * 2.0) + 12);
+
+        for (let p = 0; p < count; p++) {
+          const seed = this.sparks[(p * 3 + row * 71) % 180];
+          const px = ((p + 0.15 + seed * 0.7) / count) * w;
+          const bounce = Math.abs(Math.sin(t * 4.2 + p * 1.7 + row)) * (2.5 + this.bass * 8);
+          const py = baseY + (seed - 0.5) * 10 - bounce;
+
+          // Grounded shoulders & torso extending seamlessly down to viewport bottom
+          ctx.fillStyle = silCol;
+          ctx.beginPath();
+          ctx.arc(px, py + headR * 2.05, headR * 2.25, Math.PI, Math.PI * 2);
+          ctx.lineTo(px + headR * 2.25, h + 12);
+          ctx.lineTo(px - headR * 2.25, h + 12);
+          ctx.closePath();
+          ctx.fill();
+
+          // Head silhouette + subtle stage rim light along crown
+          ctx.beginPath();
+          ctx.arc(px, py, headR, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = rimCol;
+          ctx.lineWidth = 1.15;
+          ctx.beginPath();
+          ctx.arc(px, py, headR, Math.PI * 1.12, Math.PI * 1.88);
+          ctx.stroke();
+
+          // Occasional raised cheering arm silhouette
+          if (seed > 0.72) {
+            const side = p % 2 === 0 ? -1 : 1;
+            const hx = px + side * headR * 1.25;
+            const hy = py - headR * (1.75 + this.bass * 1.0);
+            ctx.strokeStyle = silCol;
+            ctx.lineWidth = headR * 0.42;
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.moveTo(px + side * headR * 0.9, py + headR * 0.9);
+            ctx.lineTo(hx, hy);
+            ctx.stroke();
+
+            // Subtle twinkling LED wristband / concert phone glow in the pit
+            if (seed > 0.86) {
+              ctx.save();
+              ctx.globalCompositeOperation = 'lighter';
+              const wg = ctx.createRadialGradient(hx, hy, 0, hx, hy, 7);
+              wg.addColorStop(0, 'rgba(255, 255, 255, 0.85)');
+              wg.addColorStop(0.45, p % 3 === 0 ? 'rgba(56, 189, 248, 0.55)' : 'rgba(253, 224, 71, 0.50)');
+              wg.addColorStop(1, 'rgba(0,0,0,0)');
+              ctx.fillStyle = wg;
+              ctx.beginPath();
+              ctx.arc(hx, hy, 7, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.restore();
+            }
+          }
+        }
+      }
+      ctx.restore();
     } else if (mode === 'lit8-rosewindow') {
       // Gothic Cathedral Carved Limestone Arch & Multi-Tier Leaded Stained-Glass Rose Window
       const bg = ctx.createRadialGradient(cx, cy, 20, cx, cy, Math.max(w, h) * 0.72);

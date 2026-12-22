@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { PRESETS, WORLD_3D_PRESETS, PRESET_CATEGORIES } from '../app/renderer/presets.js';
 import { buildTopoShaders } from '../app/renderer/topo-shaders.js';
+import { buildOpticalMatrixShaders } from '../app/renderer/optical-matrix-shaders.js';
 import {
   SONY_SVG_PATH,
   PLAYSTATION_SVG_PATH,
@@ -59,16 +60,18 @@ test('all static background photo plates and scene-plates loader have been remov
   }
 });
 
-test('all 505 presets have valid metadata, valid engines, and complete WebGL shader registrations', () => {
-  assert.equal(ALL_PRESETS.length, 505, `Expected 505 total presets, got ${ALL_PRESETS.length}`);
+test('all 525 presets have valid metadata, valid engines, and complete WebGL shader registrations', () => {
+  assert.equal(ALL_PRESETS.length, 525, `Expected 525 total presets, got ${ALL_PRESETS.length}`);
   const benchCount = ALL_PRESETS.filter((p) => p.category === 'Studio Benchmark Suite').length;
   assert.equal(benchCount, 18, `Expected 18 Studio Benchmark Suite presets, got ${benchCount}`);
   assert.ok(ALL_PRESETS.some((p) => p.id === 'bench-neon-highway'), 'Missing Neon Horizon Highway preset');
   assert.ok(ALL_PRESETS.some((p) => p.id === '3d-orbital-earth'), 'Missing Orbital Earth preset');
   assert.ok(ALL_PRESETS.some((p) => p.id === 'meq-midside'), 'Missing Sonora Dynamic M/S preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'opt-monos-violet-surge'), 'Missing Optical Matrix preset');
 
   const webglSrc = fs.readFileSync(path.join(rendererDir, 'webgl-engine.js'), 'utf8');
   const topoShaders = buildTopoShaders('');
+  const opticalShaders = buildOpticalMatrixShaders('');
   const validEngines = new Set(['am', 'canvas', 'webgl']);
   const catSet = new Set(PRESET_CATEGORIES);
 
@@ -83,8 +86,9 @@ test('all 505 presets have valid metadata, valid engines, and complete WebGL sha
       assert.ok(p.shaderMode, `WebGL preset ${p.id} missing shaderMode`);
       const isCustom = p.shaderMode === 'custom';
       const inTopo = Boolean(topoShaders[p.shaderMode]);
+      const inOptical = Boolean(opticalShaders[p.shaderMode]);
       const inWebgl = new RegExp(`(?:^|\\s)${p.shaderMode}\\s*:\\s*\\w*\\s*\\+\\s*\`|['"]${p.shaderMode}['"]\\s*:|${p.shaderMode}\\s*:\\s*COMMON_HEADER`, 'm').test(webglSrc);
-      assert.ok(isCustom || inTopo || inWebgl, `WebGL preset ${p.id} references unregistered shaderMode "${p.shaderMode}"`);
+      assert.ok(isCustom || inTopo || inOptical || inWebgl, `WebGL preset ${p.id} references unregistered shaderMode "${p.shaderMode}"`);
     }
   }
 
@@ -124,7 +128,9 @@ test('all WebGL shaders stay strictly WebGL 1 compatible (no fwidth) and Neon Ho
   assert.equal(neon.shaderMode, 'neonHighway');
 
   const webglSrc = fs.readFileSync(path.join(rendererDir, 'webgl-engine.js'), 'utf8');
+  const optSrc = fs.readFileSync(path.join(rendererDir, 'optical-matrix-shaders.js'), 'utf8');
   assert.equal(/\bfwidth\s*\(/.test(webglSrc), false, 'WebGL 1 shaders must not call fwidth()');
+  assert.equal(/\bfwidth\s*\(/.test(optSrc), false, 'Optical Matrix WebGL 1 shaders must not call fwidth()');
 });
 
 test('SonoraAudioEngine togglePlayPause and isPlaying work reliably across idle, synth, file, system, and mic states', async () => {

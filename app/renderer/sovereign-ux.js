@@ -51,10 +51,10 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId) {
   const countEl = document.getElementById('sovCount');
 
   const featuredCats = [
-    'All', 'Topographical Atlas', 'Spectrometers & Lab Instruments',
-    'Holographic & Kinetic Light', '4K Fluid Horizons', 'Hardware Decks',
-    'Mastering Equalizers', 'Cinematic Realms', 'Quantum & Cosmos',
-    'Hypercar Cockpits', '3D Worlds',
+    'All', 'Optical Matrix & Diffuser Light', 'Topographical Atlas',
+    'Spectrometers & Lab Instruments', 'Holographic & Kinetic Light',
+    '4K Fluid Horizons', 'Hardware Decks', 'Mastering Equalizers',
+    'Cinematic Realms', 'Quantum & Cosmos', 'Hypercar Cockpits', '3D Worlds',
   ];
 
   let activeCat = 'All';

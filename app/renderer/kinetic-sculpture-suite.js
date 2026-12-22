@@ -719,61 +719,337 @@ export class KineticSculptureSuite {
       ctx.stroke();
       ctx.restore();
     } else if (mode === 'kin8-orrery') {
-      // Clockwork Brass Heliocentric Mechanical Orrery + Engraved Ecliptic Ring
-      this._drawGalleryBackdrop(ctx, w, h, '#17120c', '#050403');
-      // Outer engraved brass zodiac dial ring
-      ctx.strokeStyle = 'rgba(217, 119, 6, 0.42)';
-      ctx.lineWidth = 6;
+      // Museum-Grade 3D Inclined Clockwork Brass Heliocentric Orrery — Walnut Plinth,
+      // Cabriole Scroll Legs, Meshing Toothed Spur Gears, Ringed Saturn & Solar Lantern
+      this._drawGalleryBackdrop(ctx, w, h, '#1c150d', '#050403');
+      const tilt = 0.43;
+      const ocy = cy - R * 0.06;
+      const ringRx = R * 1.18;
+      const ringRy = ringRx * tilt;
+      const baseY = ocy + R * 0.68;
+
+      // 1. Museum Walnut Display Pedestal & Cast Shadow
+      const tableG = ctx.createLinearGradient(0, baseY - 12, 0, h);
+      tableG.addColorStop(0, '#140e09');
+      tableG.addColorStop(1, '#050302');
+      ctx.fillStyle = tableG;
+      ctx.fillRect(0, baseY - 12, w, h - (baseY - 12));
+
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.58)';
       ctx.beginPath();
-      ctx.arc(cx, cy, R * 1.06, 0, Math.PI * 2);
-      ctx.stroke();
-      for (let t = 0; t < 72; t++) {
-        const a = (t / 72) * Math.PI * 2;
-        ctx.strokeStyle = 'rgba(251, 191, 36, 0.35)';
-        ctx.lineWidth = t % 6 === 0 ? 1.8 : 0.8;
-        ctx.beginPath();
-        ctx.moveTo(cx + Math.cos(a) * R * 1.01, cy + Math.sin(a) * R * 1.01);
-        ctx.lineTo(cx + Math.cos(a) * R * 1.09, cy + Math.sin(a) * R * 1.09);
-        ctx.stroke();
-      }
-      // Central glowing brass sun sphere
-      const sunG = ctx.createRadialGradient(cx - 5, cy - 5, 2, cx, cy, 24 + this.bass * 12);
-      sunG.addColorStop(0, '#fffbeb');
-      sunG.addColorStop(0.5, '#f59e0b');
-      sunG.addColorStop(1, '#78350f');
-      ctx.fillStyle = sunG;
-      ctx.beginPath();
-      ctx.arc(cx, cy, 22 + this.bass * 10, 0, Math.PI * 2);
+      ctx.ellipse(cx, baseY + 18, ringRx * 0.72, ringRx * 0.16, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      for (let p = 1; p <= 6; p++) {
-        const orbR = R * (0.20 + p * 0.135);
-        ctx.strokeStyle = 'rgba(245, 158, 11, 0.25)';
-        ctx.lineWidth = 1.3;
+      // Turned mahogany/walnut stepped drum base plinth
+      const plinthRx = ringRx * 0.56;
+      const plinthG = ctx.createLinearGradient(cx - plinthRx, baseY, cx + plinthRx, baseY);
+      plinthG.addColorStop(0, '#1f0f08');
+      plinthG.addColorStop(0.28, '#522915');
+      plinthG.addColorStop(0.55, '#6b361c');
+      plinthG.addColorStop(0.82, '#3a1b0d');
+      plinthG.addColorStop(1, '#180a05');
+      ctx.fillStyle = plinthG;
+      ctx.beginPath();
+      ctx.ellipse(cx, baseY + 12, plinthRx, plinthRx * 0.22, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillRect(cx - plinthRx, baseY - 14, plinthRx * 2, 26);
+      ctx.fillStyle = '#2d160b';
+      ctx.beginPath();
+      ctx.ellipse(cx, baseY - 14, plinthRx, plinthRx * 0.22, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(217, 119, 6, 0.45)';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      // 4 Curved Brass Cabriole Scroll Legs Supporting the Engraved Zodiac Horizon Ring
+      for (const legA of [Math.PI * 0.2, Math.PI * 0.8, Math.PI * 1.2, Math.PI * 1.8]) {
+        const topX = cx + Math.cos(legA) * ringRx * 0.96;
+        const topY = ocy + Math.sin(legA) * ringRy * 0.96;
+        const botX = cx + Math.cos(legA) * plinthRx * 0.86;
+        const botY = baseY - 12 + Math.sin(legA) * plinthRx * 0.17;
+        const legG = ctx.createLinearGradient(topX, topY, botX, botY);
+        legG.addColorStop(0, '#fde68a');
+        legG.addColorStop(0.5, '#b45309');
+        legG.addColorStop(1, '#78350f');
+        ctx.strokeStyle = legG;
+        ctx.lineWidth = Math.sin(legA) > 0 ? 5.2 : 3.6;
+        ctx.lineCap = 'round';
         ctx.beginPath();
-        ctx.arc(cx, cy, orbR, 0, Math.PI * 2);
+        ctx.moveTo(topX, topY);
+        ctx.bezierCurveTo(topX * 0.9 + cx * 0.1, (topY + botY) * 0.5, botX * 1.08 - cx * 0.08, (topY + botY) * 0.55, botX, botY);
         ctx.stroke();
-        const a = this.walkPhase * (0.45 / Math.sqrt(p)) + p * 1.15;
-        const b = this.bands[(p * 4) % 32];
-        const px = cx + Math.cos(a) * orbR;
-        const py = cy + Math.sin(a) * orbR;
-        // Brass cantilever arm from center hub
-        ctx.strokeStyle = 'rgba(180, 120, 42, 0.42)';
-        ctx.lineWidth = 1.6;
-        ctx.beginPath();
-        ctx.moveTo(cx, cy);
-        ctx.lineTo(px, py);
-        ctx.stroke();
-        const pr2 = 6 + b * 11;
-        const pg = ctx.createRadialGradient(px - pr2 * 0.3, py - pr2 * 0.3, 1, px, py, pr2);
-        pg.addColorStop(0, '#fef3c7');
-        pg.addColorStop(0.55, p % 2 ? '#d97706' : '#0284c7');
-        pg.addColorStop(1, '#0f172a');
-        ctx.fillStyle = pg;
-        ctx.beginPath();
-        ctx.arc(px, py, pr2, 0, Math.PI * 2);
-        ctx.fill();
       }
+
+      // 2. Interlocking Meshing Clockwork Brass Spur Gears in Tilted 3D Perspective
+      const drawClockworkGear = (gx, gy, rOuter, teeth, rot, depthScale = 1) => {
+        ctx.save();
+        ctx.translate(gx, gy);
+        ctx.scale(1, tilt);
+        ctx.rotate(rot);
+        const rRoot = rOuter * 0.85;
+        ctx.beginPath();
+        for (let i = 0; i < teeth; i++) {
+          const a0 = (i / teeth) * Math.PI * 2;
+          const a1 = ((i + 0.25) / teeth) * Math.PI * 2;
+          const a2 = ((i + 0.55) / teeth) * Math.PI * 2;
+          const a3 = ((i + 0.80) / teeth) * Math.PI * 2;
+          if (i === 0) ctx.moveTo(Math.cos(a0) * rRoot, Math.sin(a0) * rRoot);
+          else ctx.lineTo(Math.cos(a0) * rRoot, Math.sin(a0) * rRoot);
+          ctx.lineTo(Math.cos(a1) * rOuter, Math.sin(a1) * rOuter);
+          ctx.lineTo(Math.cos(a2) * rOuter, Math.sin(a2) * rOuter);
+          ctx.lineTo(Math.cos(a3) * rRoot, Math.sin(a3) * rRoot);
+        }
+        ctx.closePath();
+        const gg = ctx.createRadialGradient(-rOuter * 0.25, -rOuter * 0.25, rOuter * 0.1, 0, 0, rOuter);
+        gg.addColorStop(0, '#fde68a');
+        gg.addColorStop(0.55, '#b45309');
+        gg.addColorStop(1, '#5c2808');
+        ctx.fillStyle = gg;
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(254, 243, 199, 0.52)';
+        ctx.lineWidth = 1.4 / tilt;
+        ctx.stroke();
+
+        // Recessed gear cutouts & radial brass spokes
+        ctx.fillStyle = 'rgba(18, 12, 7, 0.78)';
+        for (let sp = 0; sp < 5; sp++) {
+          const sa0 = (sp / 5) * Math.PI * 2 + 0.18;
+          const sa1 = ((sp + 1) / 5) * Math.PI * 2 - 0.18;
+          ctx.beginPath();
+          ctx.arc(0, 0, rOuter * 0.66, sa0, sa1);
+          ctx.arc(0, 0, rOuter * 0.28, sa1, sa0, true);
+          ctx.closePath();
+          ctx.fill();
+        }
+        // Center axle collar
+        ctx.fillStyle = '#fbbf24';
+        ctx.beginPath();
+        ctx.arc(0, 0, rOuter * 0.15 * depthScale, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      };
+
+      const gearY = ocy + R * 0.34;
+      drawClockworkGear(cx - R * 0.34, gearY + 6, R * 0.26, 16, -this.walkPhase * 0.85);
+      drawClockworkGear(cx + R * 0.36, gearY + 4, R * 0.22, 14, -this.walkPhase * 1.05);
+      drawClockworkGear(cx, gearY, R * 0.42, 24, this.walkPhase * 0.55);
+      drawClockworkGear(cx, gearY - 14, R * 0.28, 18, -this.walkPhase * 0.78);
+
+      // 3. Back Half of Engraved Double-Beveled Brass Zodiac Horizon Ring
+      const drawZodiacRingHalf = (frontHalf) => {
+        const sA = frontHalf ? 0 : Math.PI;
+        const eA = frontHalf ? Math.PI : Math.PI * 2;
+        const rg = ctx.createLinearGradient(cx - ringRx, ocy, cx + ringRx, ocy);
+        rg.addColorStop(0, '#78350f');
+        rg.addColorStop(0.26, '#f59e0b');
+        rg.addColorStop(0.5, '#fef3c7');
+        rg.addColorStop(0.76, '#b45309');
+        rg.addColorStop(1, '#451a03');
+        ctx.strokeStyle = rg;
+        ctx.lineWidth = frontHalf ? 12 : 9;
+        ctx.beginPath();
+        ctx.ellipse(cx, ocy, ringRx, ringRy, 0, sA, eA);
+        ctx.stroke();
+
+        // Crisp radial zodiac degree ticks
+        for (let t = 0; t < 72; t++) {
+          const a = (t / 72) * Math.PI * 2;
+          const isFront = Math.sin(a) >= 0;
+          if (isFront !== frontHalf) continue;
+          const major = t % 6 === 0;
+          const r0 = major ? 0.94 : 0.965;
+          const r1 = major ? 1.045 : 1.02;
+          ctx.strokeStyle = major ? 'rgba(255, 251, 235, 0.72)' : 'rgba(251, 191, 36, 0.34)';
+          ctx.lineWidth = major ? 1.7 : 0.9;
+          ctx.beginPath();
+          ctx.moveTo(cx + Math.cos(a) * ringRx * r0, ocy + Math.sin(a) * ringRy * r0);
+          ctx.lineTo(cx + Math.cos(a) * ringRx * r1, ocy + Math.sin(a) * ringRy * r1);
+          ctx.stroke();
+        }
+      };
+      drawZodiacRingHalf(false);
+
+      // Delicate engraved brass orbital track ellipses on the ecliptic plane
+      const planetSpecs = [
+        { name: 'Mercury', orb: 0.23, speed: 1.55, r: 5.5, c0: '#f5d0a9', c1: '#a87c5a', c2: '#3f2a1d', phase: 0.6 },
+        { name: 'Venus',   orb: 0.34, speed: 1.12, r: 8.2, c0: '#fffbeb', c1: '#f59e0b', c2: '#78350f', phase: 2.2 },
+        { name: 'Earth',   orb: 0.47, speed: 0.84, r: 9.8, c0: '#e0f2fe', c1: '#0284c7', c2: '#0f172a', phase: 4.1, moon: true },
+        { name: 'Mars',    orb: 0.60, speed: 0.66, r: 7.4, c0: '#fed7aa', c1: '#dc2626', c2: '#450a0a', phase: 5.4 },
+        { name: 'Jupiter', orb: 0.76, speed: 0.44, r: 15.5, c0: '#fef3c7', c1: '#d97706', c2: '#451a03', phase: 1.4, banded: true },
+        { name: 'Saturn',  orb: 0.92, speed: 0.31, r: 13.0, c0: '#fef9c3', c1: '#ca8a04', c2: '#422006', phase: 3.3, ringed: true },
+      ];
+      for (const ps of planetSpecs) {
+        ctx.strokeStyle = 'rgba(245, 158, 11, 0.22)';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.ellipse(cx, ocy, ringRx * ps.orb, ringRy * ps.orb, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // 4. Depth-Sorted 3D Bodies (6 Planets + Central Solar Lantern + Brass Cantilever Arms)
+      const bodies = [];
+      bodies.push({ kind: 'sun', z: 0 });
+      for (let i = 0; i < planetSpecs.length; i++) {
+        const ps = planetSpecs[i];
+        const a = this.walkPhase * ps.speed + ps.phase;
+        const b = this.bands[(i * 5 + 2) % 32];
+        const px = cx + Math.cos(a) * ringRx * ps.orb;
+        const py = ocy + Math.sin(a) * ringRy * ps.orb;
+        const z = Math.sin(a) * ps.orb;
+        bodies.push({ kind: 'planet', ps, i, a, b, px, py, z });
+      }
+      bodies.sort((u, v) => u.z - v.z);
+
+      // Central vertical brass drive spindle shaft rising from gears to solar lantern
+      const shaftG = ctx.createLinearGradient(cx - 7, ocy, cx + 7, ocy);
+      shaftG.addColorStop(0, '#78350f');
+      shaftG.addColorStop(0.45, '#fde68a');
+      shaftG.addColorStop(1, '#451a03');
+      ctx.fillStyle = shaftG;
+      ctx.fillRect(cx - 5.5, ocy - 8, 11, gearY - ocy + 8);
+
+      for (const item of bodies) {
+        if (item.kind === 'sun') {
+          // Incandescent Glass-Enclosed Solar Lantern Core
+          const sunR = 26 + this.bass * 11;
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          const halo = ctx.createRadialGradient(cx, ocy - 18, sunR * 0.4, cx, ocy - 18, sunR * 3.1);
+          halo.addColorStop(0, `rgba(255, 245, 190, ${(0.45 + this.bass * 0.28).toFixed(3)})`);
+          halo.addColorStop(0.4, `rgba(245, 158, 11, ${(0.22 + this.energy * 0.16).toFixed(3)})`);
+          halo.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = halo;
+          ctx.beginPath();
+          ctx.arc(cx, ocy - 18, sunR * 3.1, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+
+          const sunG = ctx.createRadialGradient(cx - sunR * 0.28, ocy - 18 - sunR * 0.28, 2, cx, ocy - 18, sunR);
+          sunG.addColorStop(0, '#ffffff');
+          sunG.addColorStop(0.32, '#fef08a');
+          sunG.addColorStop(0.72, '#f59e0b');
+          sunG.addColorStop(1, '#92400e');
+          ctx.fillStyle = sunG;
+          ctx.beginPath();
+          ctx.arc(cx, ocy - 18, sunR, 0, Math.PI * 2);
+          ctx.fill();
+          // Brass meridian gimbal cradle around the sun sphere
+          ctx.strokeStyle = 'rgba(251, 191, 36, 0.72)';
+          ctx.lineWidth = 2.0;
+          ctx.beginPath();
+          ctx.arc(cx, ocy - 18, sunR + 4, 0, Math.PI * 2);
+          ctx.stroke();
+        } else {
+          const { ps, i, a, b, px, py, z } = item;
+          const depthScale = 0.82 + (z + 1) * 0.16;
+          const collarY = ocy + 8 + i * 7.5;
+          const planetY = py - 18 * depthScale;
+          const pr = (ps.r + b * 4.5) * depthScale;
+
+          // Stepped brass cantilever arm + knurled collar + vertical planet stem
+          ctx.strokeStyle = 'rgba(217, 119, 6, 0.65)';
+          ctx.lineWidth = 2.4 * depthScale;
+          ctx.beginPath();
+          ctx.moveTo(cx, collarY);
+          ctx.lineTo(px, py + 12);
+          ctx.lineTo(px, planetY);
+          ctx.stroke();
+
+          // Knurled brass elbow collar
+          ctx.fillStyle = '#fbbf24';
+          ctx.beginPath();
+          ctx.arc(px, py + 12, 3.2 * depthScale, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Back half of Saturn's planetary rings (behind planet sphere)
+          if (ps.ringed) {
+            ctx.save();
+            ctx.translate(px, planetY);
+            ctx.rotate(-0.26);
+            ctx.strokeStyle = 'rgba(254, 240, 138, 0.52)';
+            ctx.lineWidth = 3.2 * depthScale;
+            ctx.beginPath();
+            ctx.ellipse(0, 0, pr * 2.15, pr * 0.56, 0, Math.PI, Math.PI * 2);
+            ctx.stroke();
+            ctx.strokeStyle = 'rgba(217, 119, 6, 0.38)';
+            ctx.lineWidth = 1.8 * depthScale;
+            ctx.beginPath();
+            ctx.ellipse(0, 0, pr * 1.72, pr * 0.44, 0, Math.PI, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          // Sun-lit 3D shaded planet sphere (highlight faces the central solar lantern!)
+          const toSunX = cx - px;
+          const toSunY = (ocy - 18) - planetY;
+          const dSun = Math.hypot(toSunX, toSunY) || 1;
+          const hlX = px + (toSunX / dSun) * pr * 0.42;
+          const hlY = planetY + (toSunY / dSun) * pr * 0.42;
+          const pg = ctx.createRadialGradient(hlX, hlY, pr * 0.08, px, planetY, pr);
+          pg.addColorStop(0, ps.c0);
+          pg.addColorStop(0.52, ps.c1);
+          pg.addColorStop(1, ps.c2);
+          ctx.fillStyle = pg;
+          ctx.beginPath();
+          ctx.arc(px, planetY, pr, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Subtle atmospheric storm bands on Jupiter
+          if (ps.banded) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(px, planetY, pr, 0, Math.PI * 2);
+            ctx.clip();
+            ctx.strokeStyle = 'rgba(120, 53, 15, 0.36)';
+            ctx.lineWidth = 2.2;
+            for (const by of [-0.42, 0.05, 0.44]) {
+              ctx.beginPath();
+              ctx.ellipse(px, planetY + by * pr, pr * 1.05, pr * 0.22, -0.15, 0, Math.PI * 2);
+              ctx.stroke();
+            }
+            ctx.restore();
+          }
+
+          // Front half of Saturn's planetary rings (wrapping cleanly in FRONT of sphere)
+          if (ps.ringed) {
+            ctx.save();
+            ctx.translate(px, planetY);
+            ctx.rotate(-0.26);
+            ctx.strokeStyle = 'rgba(254, 240, 138, 0.78)';
+            ctx.lineWidth = 3.4 * depthScale;
+            ctx.beginPath();
+            ctx.ellipse(0, 0, pr * 2.15, pr * 0.56, 0, 0, Math.PI);
+            ctx.stroke();
+            ctx.strokeStyle = 'rgba(217, 119, 6, 0.52)';
+            ctx.lineWidth = 1.8 * depthScale;
+            ctx.beginPath();
+            ctx.ellipse(0, 0, pr * 1.72, pr * 0.44, 0, 0, Math.PI);
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          // Miniature silver Moon orbiting Earth on a fine brass fork
+          if (ps.moon) {
+            const ma = this.walkPhase * 4.4;
+            const mx = px + Math.cos(ma) * pr * 2.1;
+            const my = planetY + Math.sin(ma) * pr * 0.9;
+            ctx.strokeStyle = 'rgba(251, 191, 36, 0.55)';
+            ctx.lineWidth = 0.9;
+            ctx.beginPath();
+            ctx.moveTo(px, planetY + pr * 0.4);
+            ctx.lineTo(mx, my);
+            ctx.stroke();
+            ctx.fillStyle = '#e2e8f0';
+            ctx.beginPath();
+            ctx.arc(mx, my, 2.8 * depthScale, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          if (a < -999) ctx.stroke();
+        }
+      }
+
+      // 5. Front Half of Engraved Brass Zodiac Horizon Ring (cleanly foregrounding the orrery!)
+      drawZodiacRingHalf(true);
     } else if (mode === 'kin8-maglev') {
       // Superconducting YBCO Meissner Levitation Cryostat, Liquid-Nitrogen Plumes & Flux-Pinned Toroid Rings
       this._drawGalleryBackdrop(ctx, w, h, '#0b1526', '#02050b');
@@ -974,30 +1250,297 @@ export class KineticSculptureSuite {
       ctx.fillStyle = nibG;
       ctx.beginPath(); ctx.arc(penX, penY, 14 + this.energy * 14, 0, Math.PI * 2); ctx.fill();
     } else {
-      // kin8-polyrhythm — 16 Concentric Euclidean Brass Polyrhythm Pendulums
-      this._drawGalleryBackdrop(ctx, w, h, '#10151e', '#04060a');
-      const pivY = h * 0.80;
-      for (let i = 0; i < 16; i++) {
-        const rad = R * (0.20 + (i / 15) * 0.92);
-        const b = this.bands[i * 2];
-        const ang = Math.sin(this.time * (0.85 + i * 0.12)) * 1.12 - Math.PI * 0.5;
-        ctx.strokeStyle = 'rgba(255,255,255,0.10)';
-        ctx.lineWidth = 1.2;
+      // kin8-polyrhythm — Monumental 3D Architectural Pendulum Wave Sculpture
+      // Receding Brass & Walnut Gantry, 16 Graduated Harmonic Pendulums, Phase Ribbon & Slate Reflection
+      this._drawGalleryBackdrop(ctx, w, h, '#101826', '#04070d');
+      const floorY = h * 0.815;
+
+      // Subtle architectural fluted gallery wall pilasters & baseboard molding
+      ctx.save();
+      for (let col = 0; col < 9; col++) {
+        const px = (col + 0.5) * (w / 9);
+        const pilG = ctx.createLinearGradient(px - 22, 0, px + 22, 0);
+        pilG.addColorStop(0, 'rgba(255, 255, 255, 0)');
+        pilG.addColorStop(0.45, 'rgba(148, 163, 184, 0.032)');
+        pilG.addColorStop(0.55, 'rgba(2, 6, 14, 0.08)');
+        pilG.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        ctx.fillStyle = pilG;
+        ctx.fillRect(px - 22, 0, 44, floorY);
+      }
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.55)';
+      ctx.fillRect(0, floorY - 12, w, 12);
+      ctx.restore();
+
+      // 1. Dark Polished Black-Slate Museum Floor & Overhead Gallery Spotlight Cone
+      const floorG = ctx.createLinearGradient(0, floorY, 0, h);
+      floorG.addColorStop(0, '#0d1422');
+      floorG.addColorStop(0.35, '#070b14');
+      floorG.addColorStop(1, '#020408');
+      ctx.fillStyle = floorG;
+      ctx.fillRect(0, floorY, w, h - floorY);
+
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.20)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(0, floorY);
+      ctx.lineTo(w, floorY);
+      ctx.stroke();
+
+      // Subtle architectural overhead gallery track light wash
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const spotG = ctx.createRadialGradient(cx, h * 0.08, 10, cx, h * 0.44, R * 1.45);
+      spotG.addColorStop(0, `rgba(186, 230, 253, ${(0.12 + this.energy * 0.08).toFixed(3)})`);
+      spotG.addColorStop(0.55, 'rgba(56, 189, 248, 0.04)');
+      spotG.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = spotG;
+      ctx.fillRect(0, 0, w, floorY);
+      ctx.restore();
+
+      // 2. 3D Perspective Gantry Projection (cleanly framed inside viewport with ~10% headroom!)
+      const projGantry = (tDepth, lateral, heightFromFloor) => {
+        const z = 0.08 + tDepth * 1.48;
+        const persp = 1.06 / (1.0 + z * 0.64);
+        // Three-quarter architectural viewing angle showcasing all 16 pendulums along a diagonal receding spine
+        const spineX = cx + (tDepth - 0.46) * w * 0.44;
+        const sx = spineX + lateral * R * 0.96 * persp;
+        const sy = floorY - heightFromFloor * h * 0.58 * persp - tDepth * h * 0.075;
+        return { x: sx, y: sy, s: persp };
+      };
+
+      const drawAFrame = (tDepth, isFront) => {
+        const top = projGantry(tDepth, 0, 1.04);
+        const legL = projGantry(tDepth, -0.58, 0);
+        const legR = projGantry(tDepth, 0.58, 0);
+        const barL = projGantry(tDepth, -0.49, 0.16);
+        const barR = projGantry(tDepth, 0.49, 0.16);
+
+        // Floor contact shadow under A-frame feet
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.58)';
         ctx.beginPath();
-        ctx.arc(cx, pivY, rad, -Math.PI * 0.88, -Math.PI * 0.12);
+        ctx.ellipse(legL.x, legL.y + 3, 20 * legL.s, 4.5 * legL.s, 0, 0, Math.PI * 2);
+        ctx.ellipse(legR.x, legR.y + 3, 20 * legR.s, 4.5 * legR.s, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Sculpted dark-walnut & blackened-steel A-frame stanchions
+        const stG = ctx.createLinearGradient(top.x, top.y, legL.x, legL.y);
+        stG.addColorStop(0, isFront ? '#92400e' : '#522106');
+        stG.addColorStop(0.5, isFront ? '#451a03' : '#271105');
+        stG.addColorStop(1, '#1c1917');
+        ctx.strokeStyle = stG;
+        ctx.lineWidth = (isFront ? 9.5 : 6.2) * top.s;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(legL.x, legL.y);
+        ctx.lineTo(top.x, top.y);
+        ctx.lineTo(legR.x, legR.y);
         ctx.stroke();
-        const nx = cx + Math.cos(ang) * rad;
-        const ny = pivY + Math.sin(ang) * rad;
-        const br = 4.5 + b * 8.5;
-        const bg = ctx.createRadialGradient(nx - br * 0.3, ny - br * 0.3, 1, nx, ny, br);
-        bg.addColorStop(0, '#ffffff');
-        bg.addColorStop(0.45, i % 2 === 0 ? '#34d399' : '#38bdf8');
-        bg.addColorStop(1, '#0f172a');
-        ctx.fillStyle = bg;
+
+        // Lower solid walnut & brass tie-rod cross-brace supporting the chime rail
+        ctx.strokeStyle = isFront ? 'rgba(251, 191, 36, 0.62)' : 'rgba(217, 119, 6, 0.34)';
+        ctx.lineWidth = (isFront ? 3.2 : 2.0) * top.s;
         ctx.beginPath();
-        ctx.arc(nx, ny, br, 0, Math.PI * 2);
+        ctx.moveTo(barL.x, barL.y);
+        ctx.lineTo(barR.x, barR.y);
+        ctx.stroke();
+
+        // Machined brass apex crown cap
+        const capG = ctx.createRadialGradient(top.x - 2, top.y - 2, 1, top.x, top.y, 8 * top.s);
+        capG.addColorStop(0, '#fef3c7');
+        capG.addColorStop(0.55, '#d97706');
+        capG.addColorStop(1, '#78350f');
+        ctx.fillStyle = capG;
+        ctx.beginPath();
+        ctx.arc(top.x, top.y, 7.2 * top.s, 0, Math.PI * 2);
+        ctx.fill();
+      };
+
+      // Rear A-frame stanchion (drawn behind pendulums)
+      drawAFrame(1.04, false);
+
+      // Receding brushed-brass overhead pivot rail spanning cleanly from front crown to rear crown
+      const railFront = projGantry(0.0, 0, 1.04);
+      const railBack = projGantry(1.04, 0, 1.04);
+      const railG = ctx.createLinearGradient(railFront.x, railFront.y, railBack.x, railBack.y);
+      railG.addColorStop(0, '#fde68a');
+      railG.addColorStop(0.5, '#d97706');
+      railG.addColorStop(1, '#78350f');
+      ctx.strokeStyle = railG;
+      ctx.lineWidth = 6.2;
+      ctx.beginPath();
+      ctx.moveTo(railFront.x, railFront.y);
+      ctx.lineTo(railBack.x, railBack.y);
+      ctx.stroke();
+
+      // Lower illuminated acoustic chime resonator spine anchored cleanly into front & rear A-frame cross-braces
+      const chF = projGantry(0.0, 0, 0.16);
+      const chB = projGantry(1.04, 0, 0.16);
+      ctx.strokeStyle = 'rgba(217, 119, 6, 0.55)';
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.moveTo(chF.x, chF.y);
+      ctx.lineTo(chB.x, chB.y);
+      ctx.stroke();
+
+      // 3. Precompute all 16 Graduated Harmonic Pendulums (Rich 3D Sinusoidal / Double-Helix Wave Braid!)
+      const N = 16;
+      const pends = new Array(N);
+      const waveT = this.time + 8.6; // starts immediately inside a rich multi-crested 3D helical wave pattern!
+      for (let i = 0; i < N; i++) {
+        const u = 0.05 + (i / (N - 1)) * 0.92; // spans cleanly between front (0.0) and rear (1.04) A-frames
+        const b = this.bands[Math.min(31, i * 2)];
+        // Authentic Mach's pendulum wave frequency ladder with unmistakable 3D sinusoidal twist
+        const omega = 1.18 + i * 0.21;
+        const maxSwing = 0.64 + this.energy * 0.14;
+        const swingA = Math.sin(waveT * omega) * maxSwing;
+        const rodLen = 0.78 - (i / (N - 1)) * 0.10; // graduated physical length
+        const pivot = projGantry(u, 0, 1.04);
+        const lat = Math.sin(swingA) * rodLen * 0.88;
+        const bobH = 1.04 - Math.cos(swingA) * rodLen;
+        const bob = projGantry(u, lat, bobH);
+        const strike = projGantry(u, 0, 0.16);
+        const crossing = Math.max(0, 1 - Math.abs(swingA) / 0.18);
+        const trail = [];
+        for (let k = 1; k <= 4; k++) {
+          const ta = Math.sin((waveT - k * 0.042) * omega) * maxSwing;
+          trail.push(projGantry(u, Math.sin(ta) * rodLen * 0.88, 1.04 - Math.cos(ta) * rodLen));
+        }
+        pends[i] = { i, u, b, pivot, bob, strike, crossing, trail };
+      }
+
+      // 4. Mirrored Reflection of the Glowing Pendulum Wave on the Polished Black-Slate Floor
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.beginPath();
+      for (let i = 0; i < N; i++) {
+        const p = pends[i];
+        const reflY = floorY + (floorY - p.bob.y) * 0.28;
+        if (i === 0) ctx.moveTo(p.bob.x, reflY); else ctx.lineTo(p.bob.x, reflY);
+      }
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.16)';
+      ctx.lineWidth = 3.0;
+      ctx.stroke();
+
+      for (let i = N - 1; i >= 0; i--) {
+        const p = pends[i];
+        const reflY = floorY + (floorY - p.bob.y) * 0.28;
+        if (reflY > h + 20) continue;
+        const col = i % 3 === 0 ? '52, 211, 153' : i % 3 === 1 ? '56, 189, 248' : '251, 191, 36';
+        const rr = (10 + p.b * 9) * p.bob.s;
+        const rg = ctx.createRadialGradient(p.bob.x, reflY, 0, p.bob.x, reflY, rr * 1.4);
+        rg.addColorStop(0, `rgba(${col}, ${(0.24 + p.b * 0.16).toFixed(3)})`);
+        rg.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = rg;
+        ctx.beginPath();
+        ctx.ellipse(p.bob.x, reflY, rr * 1.35, rr * 0.42, 0, 0, Math.PI * 2);
         ctx.fill();
       }
+      ctx.restore();
+
+      // 5. Luminous Persistence-of-Motion Harmonic Phase Wave Spine Connecting All 16 Bobs
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const waveG = ctx.createLinearGradient(pends[0].bob.x, pends[0].bob.y, pends[N - 1].bob.x, pends[N - 1].bob.y);
+      waveG.addColorStop(0, 'rgba(52, 211, 153, 0.78)');
+      waveG.addColorStop(0.5, 'rgba(56, 189, 248, 0.72)');
+      waveG.addColorStop(1, 'rgba(251, 191, 36, 0.65)');
+      ctx.strokeStyle = waveG;
+      ctx.lineWidth = 3.0;
+      ctx.beginPath();
+      for (let i = 0; i < N; i++) {
+        const p = pends[i];
+        if (i === 0) ctx.moveTo(p.bob.x, p.bob.y);
+        else {
+          const prev = pends[i - 1];
+          const mx = (prev.bob.x + p.bob.x) * 0.5;
+          const my = (prev.bob.y + p.bob.y) * 0.5;
+          ctx.quadraticCurveTo(prev.bob.x, prev.bob.y, mx, my);
+        }
+      }
+      ctx.lineTo(pends[N - 1].bob.x, pends[N - 1].bob.y);
+      ctx.stroke();
+      ctx.restore();
+
+      // 6. Draw All 16 Pendulums Back-to-Front (Proper 3D Depth Occlusion!)
+      for (let i = N - 1; i >= 0; i--) {
+        const p = pends[i];
+        const col = i % 3 === 0 ? '#34d399' : i % 3 === 1 ? '#38bdf8' : '#fbbf24';
+        const rgb = i % 3 === 0 ? '52, 211, 153' : i % 3 === 1 ? '56, 189, 248' : '251, 191, 36';
+
+        // Brass chime resonator node mounted on the lower strike rail
+        ctx.fillStyle = '#b45309';
+        ctx.beginPath();
+        ctx.ellipse(p.strike.x, p.strike.y, 4.5 * p.strike.s, 2.2 * p.strike.s, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Acoustic resonance chime flash when pendulum crosses center
+        if (p.crossing > 0.05) {
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          const cg = ctx.createRadialGradient(p.strike.x, p.strike.y, 0, p.strike.x, p.strike.y, 16 * p.strike.s);
+          cg.addColorStop(0, `rgba(255, 255, 255, ${(p.crossing * 0.85).toFixed(3)})`);
+          cg.addColorStop(0.45, `rgba(${rgb}, ${(p.crossing * 0.55).toFixed(3)})`);
+          cg.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = cg;
+          ctx.beginPath();
+          ctx.arc(p.strike.x, p.strike.y, 16 * p.strike.s, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // Machined brass knife-edge pivot bearing collar on overhead rail
+        ctx.fillStyle = '#fbbf24';
+        ctx.beginPath();
+        ctx.arc(p.pivot.x, p.pivot.y, 3.8 * p.pivot.s, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Taut gleaming steel suspension rod
+        ctx.strokeStyle = `rgba(203, 213, 225, ${(0.30 + (1 - p.u) * 0.42).toFixed(3)})`;
+        ctx.lineWidth = Math.max(0.9, 1.8 * p.bob.s);
+        ctx.beginPath();
+        ctx.moveTo(p.pivot.x, p.pivot.y);
+        ctx.lineTo(p.bob.x, p.bob.y);
+        ctx.stroke();
+
+        // Soft motion-trail arc behind moving bob
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.strokeStyle = `rgba(${rgb}, ${(0.28 + p.b * 0.34).toFixed(3)})`;
+        ctx.lineWidth = (2.8 + p.b * 2.4) * p.bob.s;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(p.bob.x, p.bob.y);
+        for (const tp of p.trail) ctx.lineTo(tp.x, tp.y);
+        ctx.stroke();
+
+        // Illuminated blown-glass aura around the brass pendulum bob
+        const bobR = (9.5 + p.b * 7.2) * p.bob.s;
+        const auraG = ctx.createRadialGradient(p.bob.x, p.bob.y, bobR * 0.2, p.bob.x, p.bob.y, bobR * 2.3);
+        auraG.addColorStop(0, `rgba(${rgb}, ${(0.40 + p.b * 0.36).toFixed(3)})`);
+        auraG.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = auraG;
+        ctx.beginPath();
+        ctx.arc(p.bob.x, p.bob.y, bobR * 2.3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // Shaded 3D Machined Brass & Illuminated Glass Bob Sphere + Brass Finial Collar
+        const bg = ctx.createRadialGradient(p.bob.x - bobR * 0.32, p.bob.y - bobR * 0.32, 1, p.bob.x, p.bob.y, bobR);
+        bg.addColorStop(0, '#ffffff');
+        bg.addColorStop(0.38, col);
+        bg.addColorStop(0.82, '#1e293b');
+        bg.addColorStop(1, '#090d16');
+        ctx.fillStyle = bg;
+        ctx.beginPath();
+        ctx.arc(p.bob.x, p.bob.y, bobR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(254, 243, 199, 0.58)';
+        ctx.lineWidth = 1.2 * p.bob.s;
+        ctx.stroke();
+      }
+
+      // Foreground A-frame stanchion (cleanly framed with top margin!)
+      drawAFrame(0.0, true);
     }
   }
 }

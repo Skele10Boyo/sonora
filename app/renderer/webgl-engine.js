@@ -2,6 +2,7 @@
 // Strictly dormant (0 MB VRAM, 0% GPU, no WebGL context) until the user opens a 3D World.
 // 100% real-time procedural GLSL shaders — zero static background photos or plates.
 import { buildTopoShaders } from './topo-shaders.js';
+import { buildOpticalMatrixShaders } from './optical-matrix-shaders.js';
 
 const VERT_SRC = `
 attribute vec2 aPos;
@@ -14391,6 +14392,7 @@ void main() {
 }
 `,
   ...buildTopoShaders(COMMON_HEADER),
+  ...buildOpticalMatrixShaders(COMMON_HEADER),
 };
 
 const AUDIO_TEX_W = 256;

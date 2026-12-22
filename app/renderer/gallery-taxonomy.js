@@ -15,6 +15,11 @@ export const GALLERY_REALMS = [
         accent: '#f5b041',
       },
       {
+        id: 'Optical Matrix & Diffuser Light',
+        desc: '20 4K volumetric dot-matrix, hexagonal micro-dome & prismatic fluted glass diffuser shaders',
+        accent: '#c084fc',
+      },
+      {
         id: 'Topographical Atlas',
         desc: '20 distinct 4K cartographic reliefs, LiDAR scans, bathymetry & holographic terrain shaders',
         accent: '#d9b982',

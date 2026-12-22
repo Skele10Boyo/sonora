@@ -10,6 +10,124 @@ export class OrganicBioSuite {
     this.bass = 0;
     this.mid = 0;
     this.high = 0;
+
+    // Deterministic subterranean mycorrhizal network, gnarled tree roots & pebbles (zero per-frame alloc)
+    this._mycNodes = [];
+    this._mycEdges = [];
+    this._mycSpores = [];
+    this._mycRoots = [];
+    this._mycPebbles = [];
+    this._initMyceliumNetwork();
+  }
+
+  _initMyceliumNetwork() {
+    const hash = (n) => {
+      const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+      return x - Math.floor(x);
+    };
+    // 44 organic subterranean mycorrhizal junctions concentrated beneath 3 tree root systems
+    const rootCenters = [0.21, 0.52, 0.80];
+    for (let i = 0; i < 44; i++) {
+      const cluster = rootCenters[i % 3];
+      const spread = i < 18 ? 0.17 : 0.34;
+      const x = Math.max(0.04, Math.min(0.96, cluster + (hash(i * 19.3 + 2.1) - 0.5) * spread * 2));
+      const y = 0.29 + Math.pow(hash(i * 37.7 + 5.3), 0.85) * 0.65;
+      const z = 0.38 + hash(i * 53.1 + 1.7) * 0.62;
+      this._mycNodes.push({
+        x, y, z,
+        isHub: i < 12,
+        band: i % 32,
+        phase: hash(i * 71.9) * Math.PI * 2,
+        warm: i % 4 === 0,
+      });
+    }
+    this._mycNodes.sort((a, b) => a.z - b.z);
+    const seen = new Set();
+    for (let i = 0; i < this._mycNodes.length; i++) {
+      const a = this._mycNodes[i];
+      const dists = [];
+      for (let j = 0; j < this._mycNodes.length; j++) {
+        if (i === j) continue;
+        const b = this._mycNodes[j];
+        const d = Math.hypot(a.x - b.x, (a.y - b.y) * 1.15);
+        if (d < 0.25) dists.push({ j, d });
+      }
+      dists.sort((u, v) => u.d - v.d);
+      const deg = a.isHub ? 4 : 3;
+      for (let k = 0; k < Math.min(deg, dists.length); k++) {
+        const j = dists[k].j;
+        const lo = Math.min(i, j);
+        const hi = Math.max(i, j);
+        const key = `${lo}-${hi}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        this._mycEdges.push({
+          i: lo,
+          j: hi,
+          bend: (hash(lo * 43 + hi * 17) - 0.5) * 0.08,
+          thick: (this._mycNodes[lo].isHub && this._mycNodes[hi].isHub) ? 2.4 : 1.1,
+          phase: hash(lo * 67 + hi * 29) * Math.PI * 2,
+          warm: (lo + hi) % 3 === 0,
+        });
+      }
+    }
+    for (let s = 0; s < 48; s++) {
+      this._mycSpores.push({
+        x: hash(s * 13.7 + 4.1),
+        y: hash(s * 29.1 + 8.3) * 0.26,
+        r: 0.9 + hash(s * 41.3) * 1.8,
+        ph: hash(s * 59.7) * Math.PI * 2,
+      });
+    }
+
+    // Deterministic gnarled recursive branching tree roots descending from the 3 main trunks
+    let rSeed = 101;
+    const growRoot = (x0, y0, ang, len, thick, depth) => {
+      if (depth <= 0 || len < 0.025) return;
+      rSeed++;
+      const wobble = (hash(rSeed * 19.3) - 0.5) * 0.52;
+      const a1 = ang + wobble;
+      const x1 = x0 + Math.cos(a1) * len;
+      const y1 = y0 + Math.sin(a1) * len * 1.25;
+      const cx = (x0 + x1) * 0.5 + (hash(rSeed * 37.1) - 0.5) * len * 0.45;
+      const cy = (y0 + y1) * 0.5 + (hash(rSeed * 53.7) - 0.5) * len * 0.25;
+      this._mycRoots.push({ x0, y0, cx, cy, x1, y1, thick, depth });
+
+      const children = depth >= 3 ? 2 : (hash(rSeed * 71.3) > 0.35 ? 2 : 1);
+      for (let c = 0; c < children; c++) {
+        rSeed++;
+        const spread = (c === 0 ? -1 : 1) * (0.28 + hash(rSeed * 29.7) * 0.42);
+        const biasDown = Math.PI * 0.5;
+        const nextAng = a1 * 0.65 + biasDown * 0.35 + spread;
+        growRoot(x1, y1, nextAng, len * (0.64 + hash(rSeed * 41.9) * 0.22), thick * 0.62, depth - 1);
+      }
+    };
+
+    const trunkSpecs = [
+      { x: 0.21, baseW: 11.5, len: 0.135 },
+      { x: 0.52, baseW: 14.0, len: 0.155 },
+      { x: 0.80, baseW: 11.5, len: 0.132 },
+    ];
+    for (let t = 0; t < trunkSpecs.length; t++) {
+      const tr = trunkSpecs[t];
+      const baseAngles = [Math.PI * 0.24, Math.PI * 0.42, Math.PI * 0.54, Math.PI * 0.72];
+      for (let b = 0; b < baseAngles.length; b++) {
+        const offX = (b - 1.5) * 0.012;
+        growRoot(tr.x + offX, 0.252, baseAngles[b], tr.len * (b === 1 || b === 2 ? 1.05 : 0.85), tr.baseW * (b === 1 || b === 2 ? 0.95 : 0.72), 4);
+      }
+    }
+
+    // Buried geological river stones & mineral pebbles in the dark soil strata
+    for (let p = 0; p < 58; p++) {
+      this._mycPebbles.push({
+        x: hash(p * 17.3 + 2.7),
+        y: 0.28 + hash(p * 31.9 + 5.1) * 0.69,
+        rx: 2.2 + hash(p * 47.7) * 7.5,
+        ry: 1.4 + hash(p * 61.3) * 4.2,
+        rot: hash(p * 79.1) * Math.PI,
+        shade: 18 + Math.floor(hash(p * 97.3) * 24),
+      });
+    }
   }
 
   _update(data, dt) {
@@ -335,58 +453,353 @@ export class OrganicBioSuite {
       }
       ctx.restore();
     } else if (mode === 'bio8-mycelium') {
-      // Subterranean Forest Mycelium Hyphae Network Firing Bioluminescent ATP Signals
-      const bg = ctx.createRadialGradient(cx, cy, 10, cx, cy, Math.max(w, h) * 0.7);
-      bg.addColorStop(0, '#071412');
-      bg.addColorStop(1, '#020506');
-      ctx.fillStyle = bg;
-      ctx.fillRect(0, 0, w, h);
+      // Subterranean Forest Floor Cross-Section — Bioluminescent Mycena Mushrooms,
+      // Ancient Tree Taproots, Stratified Loam & Multi-Scale Branching Mycorrhizal Wood-Wide Web
+      const horizonY = h * 0.25;
 
-      const nodes = 30;
-      const pts = [];
-      for (let i = 0; i < nodes; i++) {
-        const a = (i / nodes) * Math.PI * 2 + 0.35;
-        const rr = R * (0.24 + ((i * 37) % 100) / 108);
-        pts.push({
-          x: cx + Math.cos(a) * rr * 1.32 + Math.sin(this.time * 0.4 + i) * 8,
-          y: cy + Math.sin(a) * rr * 0.86 + Math.cos(this.time * 0.35 + i) * 6,
-          b: this.bands[i % 32],
-        });
-      }
+      // 1. Misty Midnight Forest Air Above Horizon
+      const airG = ctx.createLinearGradient(0, 0, 0, horizonY + 18);
+      airG.addColorStop(0, '#02070c');
+      airG.addColorStop(0.58, '#061519');
+      airG.addColorStop(1, '#0b221e');
+      ctx.fillStyle = airG;
+      ctx.fillRect(0, 0, w, horizonY + 20);
+
+      // Subtle distant forest tree trunks in the night mist
       ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      for (let i = 0; i < nodes; i++) {
-        for (let step of [1, 3, 7]) {
-          const j = (i + step) % nodes;
-          const b = (pts[i].b + pts[j].b) * 0.5;
-          const mx = (pts[i].x + pts[j].x) * 0.5 + Math.sin(i * 2.1) * 18;
-          const my = (pts[i].y + pts[j].y) * 0.5 + Math.cos(j * 1.7) * 18;
-          ctx.strokeStyle = `rgba(110, 231, 183, ${(0.12 + b * 0.46).toFixed(3)})`;
-          ctx.lineWidth = 1.0 + b * 2.2;
+      for (const tx of [0.11, 0.21, 0.37, 0.52, 0.67, 0.80, 0.91]) {
+        const isMain = tx === 0.21 || tx === 0.52 || tx === 0.80;
+        const tw = isMain ? w * 0.036 : w * 0.018;
+        const trunkG = ctx.createLinearGradient(w * tx - tw, 0, w * tx + tw, 0);
+        trunkG.addColorStop(0, isMain ? '#040a0c' : 'rgba(5, 16, 18, 0.55)');
+        trunkG.addColorStop(0.65, isMain ? '#0d1c1b' : 'rgba(10, 26, 25, 0.45)');
+        trunkG.addColorStop(1, '#03080a');
+        ctx.fillStyle = trunkG;
+        ctx.fillRect(w * tx - tw * 0.5, 0, tw, horizonY + 14);
+      }
+      ctx.restore();
+
+      // 2. Stratified Subterranean Soil Cross-Section Below Moss Horizon
+      const soilPath = () => {
+        ctx.beginPath();
+        ctx.moveTo(0, h);
+        ctx.lineTo(0, horizonY);
+        for (let x = 0; x <= w; x += Math.max(24, w / 28)) {
+          const u = x / w;
+          const hill = Math.sin(u * Math.PI * 3.2 + 0.4) * 11 + Math.cos(u * Math.PI * 7.5) * 4;
+          ctx.lineTo(x, horizonY + hill);
+        }
+        ctx.lineTo(w, h);
+        ctx.closePath();
+      };
+
+      const soilG = ctx.createLinearGradient(0, horizonY, 0, h);
+      soilG.addColorStop(0.00, '#162018');
+      soilG.addColorStop(0.12, '#131612');
+      soilG.addColorStop(0.38, '#100e0c');
+      soilG.addColorStop(0.72, '#0a0909');
+      soilG.addColorStop(1.00, '#040506');
+      soilPath();
+      ctx.fillStyle = soilG;
+      ctx.fill();
+
+      // Subtle layered subterranean soil horizon strata & buried matte river pebbles
+      ctx.save();
+      soilPath();
+      ctx.clip();
+      const strata = [
+        { yFrac: 0.34, col: 'rgba(42, 33, 24, 0.24)', amp: 14 },
+        { yFrac: 0.52, col: 'rgba(30, 26, 22, 0.26)', amp: 18 },
+        { yFrac: 0.72, col: 'rgba(20, 22, 24, 0.28)', amp: 15 },
+      ];
+      for (let st = 0; st < strata.length; st++) {
+        const s = strata[st];
+        ctx.fillStyle = s.col;
+        ctx.beginPath();
+        ctx.moveTo(0, h);
+        for (let x = 0; x <= w; x += Math.max(28, w / 24)) {
+          const u = x / w;
+          const sy = h * s.yFrac + Math.sin(u * Math.PI * 2.4 + st * 1.7) * s.amp + Math.cos(u * Math.PI * 6.1 + st) * 5;
+          ctx.lineTo(x, sy);
+        }
+        ctx.lineTo(w, h);
+        ctx.closePath();
+        ctx.fill();
+      }
+      for (const pb of this._mycPebbles) {
+        ctx.save();
+        ctx.translate(pb.x * w, pb.y * h);
+        ctx.rotate(pb.rot);
+        ctx.fillStyle = `rgba(${pb.shade + 8}, ${pb.shade + 4}, ${pb.shade}, 0.52)`;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, pb.rx, pb.ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(110, 231, 183, 0.06)';
+        ctx.lineWidth = 0.7;
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.restore();
+
+      // Velvet moss crest rim along the forest floor contour
+      ctx.save();
+      ctx.beginPath();
+      for (let x = 0; x <= w; x += Math.max(18, w / 36)) {
+        const u = x / w;
+        const hill = Math.sin(u * Math.PI * 3.2 + 0.4) * 11 + Math.cos(u * Math.PI * 7.5) * 4;
+        if (x === 0) ctx.moveTo(x, horizonY + hill); else ctx.lineTo(x, horizonY + hill);
+      }
+      ctx.strokeStyle = 'rgba(52, 211, 153, 0.36)';
+      ctx.lineWidth = 4.2;
+      ctx.stroke();
+      ctx.restore();
+
+      // 3. Gnarled Organic Recursive Branching Ancient Tree Roots Intertwining into the Mycelium
+      ctx.save();
+      ctx.lineCap = 'round';
+      // Flared tree trunk root collars grounding trunks into the mossy soil horizon
+      for (const txFrac of [0.21, 0.52, 0.80]) {
+        const tx = w * txFrac;
+        const ty = horizonY + Math.sin(txFrac * Math.PI * 3.2 + 0.4) * 11;
+        const flareG = ctx.createLinearGradient(tx - 38, ty, tx + 38, ty);
+        flareG.addColorStop(0, '#120d09');
+        flareG.addColorStop(0.5, '#2b2016');
+        flareG.addColorStop(1, '#120d09');
+        ctx.fillStyle = flareG;
+        ctx.beginPath();
+        ctx.moveTo(tx - w * 0.018, ty - 14);
+        ctx.quadraticCurveTo(tx - w * 0.024, ty + 4, tx - w * 0.042, ty + 14);
+        ctx.lineTo(tx + w * 0.042, ty + 14);
+        ctx.quadraticCurveTo(tx + w * 0.024, ty + 4, tx + w * 0.018, ty - 14);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Draw recursive crooked root segments from deepest fine rootlets up to gnarled primary roots
+      for (let r = 0; r < this._mycRoots.length; r++) {
+        const seg = this._mycRoots[r];
+        const x0 = seg.x0 * w, y0 = seg.y0 * h;
+        const cxR = seg.cx * w, cyR = seg.cy * h;
+        const x1 = seg.x1 * w, y1 = seg.y1 * h;
+
+        // Dark bark silhouette shadow
+        ctx.strokeStyle = 'rgba(10, 8, 6, 0.88)';
+        ctx.lineWidth = seg.thick + 2.2;
+        ctx.beginPath();
+        ctx.moveTo(x0, y0 + 1.5);
+        ctx.quadraticCurveTo(cxR, cyR + 1.5, x1, y1 + 1.5);
+        ctx.stroke();
+
+        // Warm textured dark-walnut bark body
+        ctx.strokeStyle = seg.depth >= 3 ? 'rgba(54, 40, 28, 0.94)' : 'rgba(44, 33, 24, 0.85)';
+        ctx.lineWidth = seg.thick;
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        ctx.quadraticCurveTo(cxR, cyR, x1, y1);
+        ctx.stroke();
+
+        // Subtle emerald bioluminescent bounce catchlight on underside of gnarled roots
+        ctx.strokeStyle = `rgba(52, 211, 153, ${(0.08 + (4 - seg.depth) * 0.03 + this.energy * 0.12).toFixed(3)})`;
+        ctx.lineWidth = Math.max(0.7, seg.thick * 0.18);
+        ctx.beginPath();
+        ctx.moveTo(x0 + 1, y0 + seg.thick * 0.25);
+        ctx.quadraticCurveTo(cxR + 1, cyR + seg.thick * 0.25, x1 + 1, y1 + seg.thick * 0.22);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // 4. Sprouting Bioluminescent Mycena Mushroom Fruiting Clusters on the Moss Horizon
+      const mushroomClusters = [
+        { u: 0.16, count: 3, scale: 0.95 },
+        { u: 0.33, count: 4, scale: 1.15 },
+        { u: 0.49, count: 3, scale: 0.90 },
+        { u: 0.65, count: 4, scale: 1.10 },
+        { u: 0.84, count: 3, scale: 0.92 },
+      ];
+      for (let mc = 0; mc < mushroomClusters.length; mc++) {
+        const cl = mushroomClusters[mc];
+        const bx = w * cl.u;
+        const by = horizonY + Math.sin(cl.u * Math.PI * 3.2 + 0.4) * 11 + Math.cos(cl.u * Math.PI * 7.5) * 4;
+        const bVal = this.bands[(mc * 6) % 32];
+
+        // Soft emerald canopy glow pool on the forest floor beneath the cluster
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const mGlow = ctx.createRadialGradient(bx, by - 16, 2, bx, by - 14, (46 + bVal * 32) * cl.scale);
+        mGlow.addColorStop(0, `rgba(110, 231, 183, ${(0.28 + bVal * 0.26).toFixed(3)})`);
+        mGlow.addColorStop(0.45, `rgba(16, 185, 129, ${(0.12 + bVal * 0.14).toFixed(3)})`);
+        mGlow.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = mGlow;
+        ctx.beginPath();
+        ctx.arc(bx, by - 14, (46 + bVal * 32) * cl.scale, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        for (let m = 0; m < cl.count; m++) {
+          const off = (m - (cl.count - 1) * 0.5) * 16 * cl.scale;
+          const heightVar = (m === 1 ? 1.25 : m === 2 ? 0.78 : 1.0);
+          const sh = (22 * heightVar + (m % 2) * 11 + bVal * 7) * cl.scale;
+          const sway = Math.sin(this.time * 1.1 + mc * 2 + m) * 2.5;
+          const capX = bx + off * 1.18 + sway;
+          const capY = by - sh;
+          const capRx = (10 + (m % 2) * 5) * cl.scale;
+          const capRy = (7.0 + (m % 2) * 3) * cl.scale;
+
+          // Translucent curved glowing stem
+          ctx.strokeStyle = 'rgba(167, 243, 208, 0.78)';
+          ctx.lineWidth = 2.0 * cl.scale;
           ctx.beginPath();
-          ctx.moveTo(pts[i].x, pts[i].y);
-          ctx.quadraticCurveTo(mx, my, pts[j].x, pts[j].y);
+          ctx.moveTo(bx + off * 0.65, by + 2);
+          ctx.quadraticCurveTo(bx + off * 0.92, by - sh * 0.52, capX, capY + 2);
           ctx.stroke();
 
-          // Traveling ATP bioluminescent pulse bead
-          const u = (this.time * (0.28 + (i % 4) * 0.08) + i * 0.19) % 1;
-          const px = (1 - u) * (1 - u) * pts[i].x + 2 * (1 - u) * u * mx + u * u * pts[j].x;
-          const py = (1 - u) * (1 - u) * pts[i].y + 2 * (1 - u) * u * my + u * u * pts[j].y;
-          ctx.fillStyle = `rgba(56, 189, 248, ${(0.35 + b * 0.65).toFixed(3)})`;
+          // Luminous translucent parasol mushroom cap with striated gill underside
+          const capG = ctx.createRadialGradient(capX, capY - capRy * 0.25, 1, capX, capY, capRx * 1.15);
+          capG.addColorStop(0, '#ecfdf5');
+          capG.addColorStop(0.52, '#34d399');
+          capG.addColorStop(1, '#047857');
+          ctx.fillStyle = capG;
           ctx.beginPath();
-          ctx.arc(px, py, 1.8 + b * 3.4, 0, Math.PI * 2);
+          ctx.ellipse(capX, capY + 2, capRx, capRy, 0, Math.PI, Math.PI * 2);
+          ctx.quadraticCurveTo(capX, capY + capRy * 0.45, capX - capRx, capY + 2);
+          ctx.fill();
+
+          // Delicate glowing underside gill striations
+          ctx.strokeStyle = 'rgba(236, 253, 245, 0.45)';
+          ctx.lineWidth = 0.75;
+          for (let g = -2; g <= 2; g++) {
+            ctx.beginPath();
+            ctx.moveTo(capX, capY + 2);
+            ctx.lineTo(capX + g * capRx * 0.34, capY + 2.5);
+            ctx.stroke();
+          }
+          ctx.strokeStyle = 'rgba(209, 250, 229, 0.68)';
+          ctx.lineWidth = 0.9;
+          ctx.beginPath();
+          ctx.ellipse(capX, capY + 2, capRx, capRy, 0, Math.PI, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
+
+      // 5. Subterranean Multi-Scale Mycorrhizal Hyphae Network & Bidirectional ATP Signals
+      const live = new Array(this._mycNodes.length);
+      for (let i = 0; i < this._mycNodes.length; i++) {
+        const n = this._mycNodes[i];
+        live[i] = {
+          x: n.x * w + Math.sin(this.time * 0.34 + n.phase) * 5 * n.z,
+          y: n.y * h + Math.cos(this.time * 0.28 + n.phase * 1.2) * 4 * n.z,
+          z: n.z,
+          b: this.bands[n.band],
+          isHub: n.isHub,
+          warm: n.warm,
+          phase: n.phase,
+        };
+      }
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+
+      // Delicate hyphae strands & secondary branching capillaries
+      for (let e = 0; e < this._mycEdges.length; e++) {
+        const edge = this._mycEdges[e];
+        const a = live[edge.i];
+        const b = live[edge.j];
+        const bv = (a.b + b.b) * 0.5;
+        const depth = (a.z + b.z) * 0.5;
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const len = Math.hypot(dx, dy) || 1;
+        const nx = -dy / len;
+        const ny = dx / len;
+        const bend = edge.bend * Math.min(w, h) + Math.sin(this.time * 0.5 + edge.phase) * 5;
+        const mx = (a.x + b.x) * 0.5 + nx * bend;
+        const my = (a.y + b.y) * 0.5 + ny * bend;
+
+        // Soft outer bioluminescent sheath
+        ctx.strokeStyle = edge.warm
+          ? `rgba(251, 191, 36, ${(0.06 * depth + bv * 0.14).toFixed(3)})`
+          : `rgba(16, 185, 129, ${(0.08 * depth + bv * 0.18).toFixed(3)})`;
+        ctx.lineWidth = (edge.thick * 3.2 + bv * 4.2) * depth;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.quadraticCurveTo(mx, my, b.x, b.y);
+        ctx.stroke();
+
+        // Crisp primary rhizomorph cord + secondary fine braided capillary
+        for (const s of [-1, 1]) {
+          const smx = mx + nx * s * 4.5 * depth;
+          const smy = my + ny * s * 4.5 * depth;
+          ctx.strokeStyle = s < 0
+            ? `rgba(110, 231, 183, ${(0.18 * depth + bv * 0.48).toFixed(3)})`
+            : `rgba(56, 189, 248, ${(0.12 * depth + bv * 0.36).toFixed(3)})`;
+          ctx.lineWidth = (s < 0 ? edge.thick : 0.7) * depth;
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.quadraticCurveTo(smx, smy, b.x, b.y);
+          ctx.stroke();
+        }
+
+        // Bidirectional traveling ATP / carbon-sugar bioluminescent signal packets
+        for (let p = 0; p < 2; p++) {
+          let u = (this.time * (0.20 + bv * 0.24) + edge.phase + p * 0.5) % 1;
+          if (p === 1) u = 1 - u;
+          const inv = 1 - u;
+          const px = inv * inv * a.x + 2 * inv * u * mx + u * u * b.x;
+          const py = inv * inv * a.y + 2 * inv * u * my + u * u * b.y;
+          const pr = (2.0 + bv * 3.8) * depth;
+          const pg = ctx.createRadialGradient(px, py, 0, px, py, pr * 2.4);
+          pg.addColorStop(0, '#ffffff');
+          pg.addColorStop(0.35, p === 0 ? 'rgba(56, 189, 248, 0.85)' : 'rgba(251, 191, 36, 0.82)');
+          pg.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = pg;
+          ctx.beginPath();
+          ctx.arc(px, py, pr * 2.4, 0, Math.PI * 2);
           ctx.fill();
         }
       }
-      for (let i = 0; i < nodes; i++) {
-        const p = pts[i];
-        const ng = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, 9 + p.b * 18);
+
+      // Glowing symbiotic mycorrhizal root-tip junctions + delicate radiating capillary fans
+      for (let i = 0; i < live.length; i++) {
+        const n = live[i];
+        const r = ((n.isHub ? 11 : 6) + n.b * 16) * n.z;
+        const ng = ctx.createRadialGradient(n.x, n.y, 0, n.x, n.y, r * 1.8);
         ng.addColorStop(0, '#ecfdf5');
-        ng.addColorStop(0.4, 'rgba(52, 211, 153, 0.72)');
+        ng.addColorStop(0.32, n.warm ? 'rgba(251, 191, 36, 0.72)' : 'rgba(52, 211, 153, 0.78)');
         ng.addColorStop(1, 'rgba(0,0,0,0)');
         ctx.fillStyle = ng;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, 9 + p.b * 18, 0, Math.PI * 2);
+        ctx.arc(n.x, n.y, r * 1.8, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Fine root-hair hyphal whiskers radiating outward from hubs
+        if (n.isHub) {
+          ctx.strokeStyle = `rgba(110, 231, 183, ${(0.18 + n.b * 0.25).toFixed(3)})`;
+          ctx.lineWidth = 0.85;
+          for (let wIdx = 0; wIdx < 6; wIdx++) {
+            const wa = (wIdx / 6) * Math.PI * 2 + n.phase;
+            const wl = (14 + n.b * 18) * n.z;
+            ctx.beginPath();
+            ctx.moveTo(n.x, n.y);
+            ctx.quadraticCurveTo(
+              n.x + Math.cos(wa + 0.35) * wl * 0.6,
+              n.y + Math.sin(wa + 0.35) * wl * 0.6,
+              n.x + Math.cos(wa) * wl,
+              n.y + Math.sin(wa) * wl,
+            );
+            ctx.stroke();
+          }
+        }
+      }
+
+      // Drifting bioluminescent spores rising gently through the midnight forest air
+      for (const sp of this._mycSpores) {
+        const sx = (sp.x * w + Math.sin(this.time * 0.6 + sp.ph) * 18 + w) % w;
+        const sy = ((sp.y * h - this.time * 9) % (horizonY + 10) + (horizonY + 10)) % (horizonY + 10);
+        const tw = 0.35 + 0.65 * Math.abs(Math.sin(this.time * 1.8 + sp.ph));
+        ctx.fillStyle = `rgba(167, 243, 208, ${(tw * (0.42 + this.high * 0.4)).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(sx, sy, sp.r, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.restore();
@@ -785,31 +1198,212 @@ export class OrganicBioSuite {
         }
       }
     } else if (mode === 'bio8-fibonacci') {
-      // Golden Angle Phyllotaxis 137.5° Botanical Seed Rosette
-      const bg = ctx.createRadialGradient(cx, cy, 10, cx, cy, Math.max(w, h) * 0.65);
-      bg.addColorStop(0, '#101812');
-      bg.addColorStop(1, '#030605');
+      // Macro Botanical Phyllotaxis 137.5° Lotus Rosette — Layered Veined Translucent Petals,
+      // 13 & 21 Fibonacci Parastichy Nectar Spirals, 360 Sculpted 3D Florets & Golden Pollen
+      const bg = ctx.createRadialGradient(cx, cy, R * 0.08, cx, cy, Math.max(w, h) * 0.78);
+      bg.addColorStop(0, '#0f2419');
+      bg.addColorStop(0.48, '#06110c');
+      bg.addColorStop(1, '#020504');
       ctx.fillStyle = bg;
       ctx.fillRect(0, 0, w, h);
 
-      const golden = Math.PI * (3 - Math.sqrt(5));
-      for (let i = 0; i < 260; i++) {
-        const u = i / 260;
+      const spin = this.time * 0.095;
+      const golden = Math.PI * (3 - Math.sqrt(5)); // 137.507764° Golden Angle
+
+      // Soft backlit botanical macro studio aura behind the rosette
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const auraG = ctx.createRadialGradient(cx, cy, R * 0.15, cx, cy, R * 1.38);
+      auraG.addColorStop(0, `rgba(251, 191, 36, ${(0.16 + this.bass * 0.14).toFixed(3)})`);
+      auraG.addColorStop(0.45, `rgba(16, 185, 129, ${(0.14 + this.energy * 0.14).toFixed(3)})`);
+      auraG.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = auraG;
+      ctx.beginPath();
+      ctx.arc(cx, cy, R * 1.38, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // 1. Three Staggered Whorls of Sculpted Botanical Outer Petals with Midrib Venation
+      const whorls = [
+        { count: 13, r0: R * 0.62, len: R * 0.68, wHalf: R * 0.22, rot: spin * 0.55, cBase: '#052e16', cMid: '#065f46', cTip: '#34d399', rim: 'rgba(110, 231, 183, 0.42)' },
+        { count: 13, r0: R * 0.52, len: R * 0.56, wHalf: R * 0.18, rot: spin * 0.55 + Math.PI / 13, cBase: '#064e3b', cMid: '#0d9488', cTip: '#67e8f9', rim: 'rgba(165, 243, 252, 0.46)' },
+        { count: 21, r0: R * 0.42, len: R * 0.40, wHalf: R * 0.11, rot: -spin * 0.35, cBase: '#14532d', cMid: '#10b981', cTip: '#fde68a', rim: 'rgba(254, 240, 138, 0.48)' },
+      ];
+      for (let wi = 0; wi < whorls.length; wi++) {
+        const wh = whorls[wi];
+        for (let k = 0; k < wh.count; k++) {
+          const a = (k / wh.count) * Math.PI * 2 + wh.rot;
+          const b = this.bands[(k * 2 + wi * 7) % 32];
+          const pLen = wh.len * (0.94 + b * 0.18);
+          const pW = wh.wHalf * (0.94 + b * 0.08);
+
+          ctx.save();
+          ctx.translate(cx, cy);
+          ctx.rotate(a);
+
+          // Cast soft shadow underneath each overlapping botanical petal for 3D depth
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.36)';
+          ctx.beginPath();
+          ctx.moveTo(wh.r0, 4);
+          ctx.bezierCurveTo(wh.r0 + pLen * 0.35, -pW + 4, wh.r0 + pLen * 0.78, -pW * 0.52 + 4, wh.r0 + pLen + 3, 4);
+          ctx.bezierCurveTo(wh.r0 + pLen * 0.78, pW * 0.52 + 4, wh.r0 + pLen * 0.35, pW + 4, wh.r0, 4);
+          ctx.closePath();
+          ctx.fill();
+
+          // Pointed curved botanical petal body with subsurface translucent gradient
+          const pg = ctx.createLinearGradient(wh.r0, 0, wh.r0 + pLen, 0);
+          pg.addColorStop(0, wh.cBase);
+          pg.addColorStop(0.55, wh.cMid);
+          pg.addColorStop(1, wh.cTip);
+          ctx.fillStyle = pg;
+          ctx.beginPath();
+          ctx.moveTo(wh.r0, 0);
+          ctx.bezierCurveTo(wh.r0 + pLen * 0.35, -pW, wh.r0 + pLen * 0.78, -pW * 0.50, wh.r0 + pLen, 0);
+          ctx.bezierCurveTo(wh.r0 + pLen * 0.78, pW * 0.50, wh.r0 + pLen * 0.35, pW, wh.r0, 0);
+          ctx.closePath();
+          ctx.fill();
+
+          // Backlit translucent rim & delicate central midrib + lateral leaf veins
+          ctx.strokeStyle = wh.rim;
+          ctx.lineWidth = 1.1;
+          ctx.stroke();
+
+          ctx.strokeStyle = 'rgba(236, 253, 245, 0.24)';
+          ctx.lineWidth = 0.9;
+          ctx.beginPath();
+          ctx.moveTo(wh.r0 + 4, 0);
+          ctx.lineTo(wh.r0 + pLen * 0.90, 0);
+          for (const vFrac of [0.32, 0.54, 0.72]) {
+            const vx = wh.r0 + pLen * vFrac;
+            const vy = pW * (1 - vFrac * 0.75) * 0.65;
+            ctx.moveTo(vx, 0);
+            ctx.lineTo(vx + pLen * 0.14, -vy);
+            ctx.moveTo(vx, 0);
+            ctx.lineTo(vx + pLen * 0.14, vy);
+          }
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      // 2. Precompute 340 Golden-Angle Phyllotaxis Floret Coordinates
+      const total = 340;
+      const fx = new Float32Array(total);
+      const fy = new Float32Array(total);
+      const fa = new Float32Array(total);
+      const fb = new Float32Array(total);
+      for (let i = 0; i < total; i++) {
+        const u = (i + 0.5) / total;
         const b = this.bands[i % 32];
-        const rad = Math.sqrt(u) * R * (0.94 + b * 0.32);
-        const a = i * golden + this.time * 0.18;
-        const px = cx + Math.cos(a) * rad;
-        const py = cy + Math.sin(a) * rad;
-        const sz = (2.6 + u * 4.5 + b * 6.5);
+        const rad = Math.sqrt(u) * R * (0.86 + b * 0.08 + this.bass * 0.03);
+        const a = i * golden + spin;
+        fx[i] = cx + Math.cos(a) * rad;
+        fy[i] = cy + Math.sin(a) * rad;
+        fa[i] = a;
+        fb[i] = b;
+      }
+
+      // 3. Illuminated 13- & 21-Spiral Fibonacci Parastichy Nectar Vein Lattice
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (const step of [13, 21]) {
+        ctx.strokeStyle = step === 13
+          ? `rgba(251, 191, 36, ${(0.11 + this.mid * 0.16).toFixed(3)})`
+          : `rgba(52, 211, 153, ${(0.10 + this.high * 0.15).toFixed(3)})`;
+        ctx.lineWidth = step === 13 ? 1.15 : 0.9;
+        ctx.beginPath();
+        for (let i = 0; i < total - step; i++) {
+          ctx.moveTo(fx[i], fy[i]);
+          ctx.lineTo(fx[i + step], fy[i + step]);
+        }
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // 4. Render 340 Sculpted 3D Botanical Phyllotaxis Florets (Outer-to-Inner Overlap!)
+      for (let i = total - 1; i >= 0; i--) {
+        const u = (i + 0.5) / total;
+        const b = fb[i];
+        const px = fx[i];
+        const py = fy[i];
+        const a = fa[i];
+        const len = (4.2 + Math.pow(u, 0.72) * 14.5) * (0.92 + b * 0.34);
+        const wid = len * (0.56 - u * 0.12);
+
         ctx.save();
         ctx.translate(px, py);
         ctx.rotate(a);
-        ctx.fillStyle = u < 0.35 ? '#fbbf24' : u < 0.7 ? '#34d399' : '#0ea5e9';
+
+        // Grounding contact shadow beneath each botanical bract/floret
+        ctx.fillStyle = 'rgba(2, 10, 6, 0.55)';
         ctx.beginPath();
-        ctx.ellipse(0, 0, sz * 1.25, sz * 0.72, 0, 0, Math.PI * 2);
+        ctx.ellipse(-1.5, 2.2, len * 0.65, wid * 0.62, 0, 0, Math.PI * 2);
         ctx.fill();
+
+        // Pointed almond-shaped botanical seed/floret with 3-stop organic depth shading
+        const fg = ctx.createLinearGradient(-len * 0.6, -wid * 0.4, len * 0.8, wid * 0.4);
+        if (u < 0.18) {
+          // Inner blazing golden-amber pollen anthers
+          fg.addColorStop(0, '#92400e');
+          fg.addColorStop(0.55, '#fbbf24');
+          fg.addColorStop(1, '#fffbeb');
+        } else if (u < 0.52) {
+          // Mid-zone sunlit chartreuse-gold nectar florets
+          fg.addColorStop(0, '#065f46');
+          fg.addColorStop(0.52, '#34d399');
+          fg.addColorStop(1, '#fef08a');
+        } else {
+          // Outer lush jade-teal & cyan-tipped succulent bracts
+          fg.addColorStop(0, '#042f2e');
+          fg.addColorStop(0.52, '#0d9488');
+          fg.addColorStop(1, '#67e8f9');
+        }
+        ctx.fillStyle = fg;
+        ctx.beginPath();
+        ctx.moveTo(-len * 0.55, 0);
+        ctx.quadraticCurveTo(0, -wid, len * 0.78, 0);
+        ctx.quadraticCurveTo(0, wid, -len * 0.55, 0);
+        ctx.closePath();
+        ctx.fill();
+
+        // Crisp translucent rim highlight + specular morning dewdrop fleck on energized seeds
+        ctx.strokeStyle = u < 0.25 ? 'rgba(255, 251, 235, 0.48)' : 'rgba(167, 243, 208, 0.34)';
+        ctx.lineWidth = 0.75;
+        ctx.stroke();
+
+        if (b > 0.28 || i % 7 === 0) {
+          ctx.fillStyle = `rgba(255, 255, 255, ${(0.35 + b * 0.55).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(len * 0.22, -wid * 0.16, Math.max(1.0, wid * 0.20), 0, Math.PI * 2);
+          ctx.fill();
+        }
         ctx.restore();
       }
+
+      // 5. Incandescent Golden Pollen Center Core & Drifting Botanical Spores
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const coreG = ctx.createRadialGradient(cx, cy, 0, cx, cy, R * (0.24 + this.bass * 0.08));
+      coreG.addColorStop(0, '#fffbeb');
+      coreG.addColorStop(0.35, `rgba(251, 191, 36, ${(0.65 + this.bass * 0.3).toFixed(3)})`);
+      coreG.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = coreG;
+      ctx.beginPath();
+      ctx.arc(cx, cy, R * (0.24 + this.bass * 0.08), 0, Math.PI * 2);
+      ctx.fill();
+
+      for (let s = 0; s < 32; s++) {
+        const sa = s * golden + this.time * 0.18;
+        const sr = R * (0.75 + ((s * 0.17 + this.time * 0.06) % 0.65));
+        const sx = cx + Math.cos(sa) * sr;
+        const sy = cy + Math.sin(sa) * sr;
+        const alpha = Math.sin(((sr / R - 0.75) / 0.65) * Math.PI) * (0.35 + this.high * 0.45);
+        ctx.fillStyle = s % 2 === 0 ? `rgba(254, 240, 138, ${Math.max(0, alpha).toFixed(3)})` : `rgba(110, 231, 183, ${Math.max(0, alpha).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 1.4 + (s % 3) * 0.7, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
     } else if (mode === 'bio8-whale') {
       // Deep Pelagic Humpback/Blue Whale Mother & Calf + Volumetric Acoustic Echolocation Sonar Arcs
       this._drawOceanBackdrop(ctx, w, h, '#021a30', '#01050c');

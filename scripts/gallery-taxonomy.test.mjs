@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { PRESETS, WORLD_3D_PRESETS, PRESET_CATEGORIES } from '../app/renderer/presets.js';
 import { buildTopoShaders } from '../app/renderer/topo-shaders.js';
+import { buildOpticalMatrixShaders } from '../app/renderer/optical-matrix-shaders.js';
 import {
   GALLERY_REALMS,
   findOrphanCategories,
@@ -43,6 +44,23 @@ test('Topographical Atlas suite registers 20 unique 3D presets wired to 20 disti
   }
 });
 
+test('Optical Matrix & Diffuser Light suite registers 20 unique 3D presets wired to 20 distinct WebGL shaders', () => {
+  const optPresets = WORLD_3D_PRESETS.filter((p) => p.category === 'Optical Matrix & Diffuser Light');
+  assert.equal(optPresets.length, 20, 'Optical Matrix & Diffuser Light must contain exactly 20 presets');
+
+  const shaders = buildOpticalMatrixShaders('');
+  assert.equal(Object.keys(shaders).length, 20, 'optical-matrix-shaders.js must export exactly 20 shaders');
+
+  const usedShaderModes = new Set();
+  for (const p of optPresets) {
+    assert.equal(p.engine, 'webgl');
+    assert.ok(shaders[p.shaderMode], `missing optical shader for ${p.id}: ${p.shaderMode}`);
+    assert.ok(shaders[p.shaderMode].includes('void main()'), `optical shader ${p.shaderMode} missing main()`);
+    assert.equal(usedShaderModes.has(p.shaderMode), false, `duplicate optical shaderMode: ${p.shaderMode}`);
+    usedShaderModes.add(p.shaderMode);
+  }
+});
+
 test('Spectrometers & Lab Instruments suite registers 30 unique lab instruments wired to LabSpectrometerSuite', () => {
   const labPresets = PRESETS.filter((p) => p.category === 'Spectrometers & Lab Instruments');
   assert.equal(labPresets.length, 30, 'Spectrometers & Lab Instruments must contain exactly 30 presets');
@@ -67,6 +85,7 @@ test('GALLERY_REALMS covers 100% of PRESET_CATEGORIES with zero orphaned suites'
   assert.equal(counts.All, ALL_PRESETS.length);
   assert.equal(counts.Favorites, 2);
   assert.equal(counts.Recent, 1);
+  assert.equal(counts['Optical Matrix & Diffuser Light'], 20);
   assert.equal(counts['Topographical Atlas'], 20);
   assert.equal(counts['Spectrometers & Lab Instruments'], 30);
   assert.equal(counts['3D Worlds'], WORLD_3D_PRESETS.length);

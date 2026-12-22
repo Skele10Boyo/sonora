@@ -196,6 +196,7 @@ export function classifyColorFamily(hex) {
 
 export function mapRealmIdToNebulaId(realmId, category) {
   if (category === 'Spectrometers & Lab Instruments') return 'aerospace';
+  if (category === 'Optical Matrix & Diffuser Light') return 'worlds3d';
   if (category === 'Topographical Atlas') return 'worlds3d';
   if (category === 'Holographic & Kinetic Light') return 'worlds3d';
   if (category === '4K Fluid Horizons' || category === 'Cinematic Realms') return 'worlds3d';
