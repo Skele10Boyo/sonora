@@ -1182,6 +1182,8 @@ export class SonoraCinemaEngine {
       qualityTier: this.governor?.tier ?? 0,
       colorTintHex: this.colorTintHex,
       colorTintStrength: this.colorTintStrength,
+      showEqLine: this.showEqLine,
+      eqLineStyle: this.eqLineStyle,
       resolutionWidth: this.canvas?.width || Math.round(this._lastWidth * this._activeDpr),
       resolutionHeight: this.canvas?.height || Math.round(this._lastHeight * this._activeDpr),
     });

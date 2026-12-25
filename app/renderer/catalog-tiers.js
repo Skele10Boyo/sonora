@@ -309,6 +309,7 @@ export function classifyPhysicalScaleTier(preset) {
   }
   if (
     preset.id === 'cin3d-abyssal-ink-gold'
+    || preset.id === 'cin3d-metro-monorail'
     || preset.id === 'cin3d-subglacial-cavern'
     || preset.id === 'cin3d-hydrothermal-vents'
     || preset.id === 'cin3d-kyoto-bamboo-rain'
