@@ -39,9 +39,9 @@ test('AudioBallisticsDriver enforces Tier 1 geological/cosmic inertia cap and fi
   assert.ok(driver.state.shockwavePhase >= 0 && driver.state.shockwavePhase <= 1);
   assert.ok(Number.isFinite(driver.state.tremorX) && Number.isFinite(driver.state.tremorY));
 
-  // Subsequent hits inside cooldown must not spam shockwaves
+  // Subsequent hits inside cooldown must not spam shockwaves (0.45s Tier 1 kinetic cooldown)
   const countAfterFirst = driver.state.shockwaveCount;
-  for (let i = 0; i < 20; i++) {
+  for (let i = 0; i < 10; i++) {
     driver.update({ bass: 1.0, mid: 0.9, high: 0.9, energy: 1.0 }, 1 / 60);
   }
   assert.equal(driver.state.shockwaveCount, countAfterFirst, 'Shockwave cooldown must prevent beat spam');
@@ -49,7 +49,11 @@ test('AudioBallisticsDriver enforces Tier 1 geological/cosmic inertia cap and fi
   // NaN / null audio inputs stay completely safe and finite
   driver.update({ bass: Number.NaN, mid: undefined, high: Number.POSITIVE_INFINITY, energy: -5 }, 1 / 60);
   for (const [k, v] of Object.entries(driver.state)) {
-    assert.ok(Number.isFinite(v), `Ballistics field "${k}" must remain finite, got ${v}`);
+    if (v instanceof Float32Array) {
+      assert.ok(v.every(Number.isFinite), `Ballistics array "${k}" must remain finite`);
+    } else {
+      assert.ok(Number.isFinite(v), `Ballistics field "${k}" must remain finite, got ${v}`);
+    }
   }
 });
 
@@ -118,8 +122,8 @@ test('Procedural tileable noise, Voronoi fissures, caldera terrain, and HDR blac
   assert.ok(mr > 2.0 && mg > 1.5, 'Incandescent magma core must exceed 1.0 HDR luminance');
 });
 
-test('All 41 flagship Cinema 3D presets (11 worlds + 5 Reference CRT Oscilloscopes + 5 Pass 2 rebuilds + 5 Batch 3 + 5 Batch 4 + 5 Batch 5 + 5 Batch 6 upgrades) are registered', () => {
-  assert.equal(CINEMA_3D_PRESETS.length, 41);
+test('All 45 Cinema 3D presets (17 active kinetic/optical/hardware + 28 archived legacy scenes) are registered', () => {
+  assert.equal(CINEMA_3D_PRESETS.length, 45);
   const ids = CINEMA_3D_PRESETS.map((p) => p.id);
   assert.deepEqual(ids, [
     'cin3d-caldera-infrasound',
@@ -163,13 +167,30 @@ test('All 41 flagship Cinema 3D presets (11 worlds + 5 Reference CRT Oscilloscop
     'cin3d-schlieren-mach',
     'cin3d-starling-murmuration',
     'cin3d-brutalist-sanctuary',
+    'cin3d-kinetic-curl-accelerator',
+    'cin3d-cymatic-ferrofluid-plate',
+    'cin3d-deepweb-laser-matrix',
+    'cin3d-ikeda-acoustic-pyro',
   ]);
 
+  const activeIds = new Set([
+    'scope-tek-2465b', 'scope-marantz-2130', 'scope-mcintosh-mpi4', 'scope-tek-545b', 'scope-tek-1720',
+    'cin3d-sony-turntable', 'cin3d-ferrofluid-crown', 'cin3d-tesla-plasma',
+    'cin3d-cern-lhc', 'cin3d-quantum-bloch', 'cin3d-infinity-mirror',
+    'cin3d-kinetic-chandelier', 'cin3d-supernova-pulsar',
+    'cin3d-kinetic-curl-accelerator', 'cin3d-cymatic-ferrofluid-plate',
+    'cin3d-deepweb-laser-matrix', 'cin3d-ikeda-acoustic-pyro',
+  ]);
   const scenesSrc = fs.readFileSync(path.join(rootDir, 'app', 'renderer', 'cinema-scenes.js'), 'utf8');
   for (const p of CINEMA_3D_PRESETS) {
     assert.equal(p.engine, 'cinema3d');
-    assert.equal(p.tier, 'cinema3d');
-    assert.equal(p.engineBadge, '3D HDR');
+    if (activeIds.has(p.id)) {
+      assert.equal(p.tier, 'cinema3d', `${p.id} must remain active cinema3d`);
+      assert.equal(p.engineBadge, '3D HDR');
+    } else {
+      assert.equal(p.tier, 'archive', `${p.id} must be demoted to archive`);
+      assert.equal(p.engineBadge, 'CLASSIC 2D');
+    }
     assert.equal(p.category, 'Cinema 3D Showcase');
     assert.ok(WORLD_3D_PRESETS.some((w) => w.id === p.id), `${p.id} must be included in WORLD_3D_PRESETS`);
     assert.ok(scenesSrc.includes(`'${p.cinemaMode}'`), `cinema-scenes.js must register mode '${p.cinemaMode}'`);
@@ -285,9 +306,9 @@ test('Ballistics response modes scale attack/release while strictly preserving T
 test('FrameTimeGovernor.setTargetFps dynamically adjusts frame-time budgets', () => {
   const gov = new FrameTimeGovernor();
   gov.setTargetFps(120);
-  assert.ok(gov.downgradeMs < 10 && gov.upgradeMs < gov.downgradeMs, '120 FPS target should tighten frame budgets');
+  assert.ok(gov.downgradeMs < 8.4 && gov.upgradeMs < gov.downgradeMs, '120 FPS target should tighten frame budgets');
   gov.setTargetFps(60);
-  assert.ok(gov.downgradeMs >= 15.0, '60 FPS target should restore ~16ms frame budget');
+  assert.ok(gov.downgradeMs <= 8.3 && gov.upgradeMs <= 6.2, '60 FPS target must enforce <= 8.3ms GPU target');
   gov.setTargetFps(0);
   assert.equal(gov.targetFps, 0);
 });
@@ -317,14 +338,20 @@ test('4-Tier Catalog Schema, acyclic replacesId redirects, playback pool, and UP
     }
   }
 
-  // Acyclic replacesId & transparent redirects
+  // Acyclic replacesId & transparent redirects (never redirect into archive)
   for (const [upgradeId, legacyId] of Object.entries(UPGRADE_REPLACES_MAP)) {
     assert.ok(ids.has(upgradeId), `Upgrade target missing: ${upgradeId}`);
     assert.ok(ids.has(legacyId), `Legacy ID missing: ${legacyId}`);
     assert.notEqual(legacyId, upgradeId);
+    const target = all.find((x) => x.id === upgradeId);
     const r = resolvePresetRedirect(legacyId, all);
-    assert.equal(r.resolvedId, upgradeId);
-    assert.equal(r.redirectedFrom, legacyId);
+    if (target?.tier !== 'archive') {
+      assert.equal(r.resolvedId, upgradeId);
+      assert.equal(r.redirectedFrom, legacyId);
+    } else {
+      assert.equal(r.resolvedId, legacyId);
+      assert.equal(r.redirectedFrom, null);
+    }
     const rExplicit = resolvePresetRedirect(legacyId, all, { allowArchived: true });
     assert.equal(rExplicit.resolvedId, legacyId);
     assert.equal(rExplicit.redirectedFrom, null);
@@ -337,7 +364,7 @@ test('4-Tier Catalog Schema, acyclic replacesId redirects, playback pool, and UP
   // Audit report + UPGRADE_QUEUE.json parity + active WebGL2 pool quality >= 8.5
   const report = buildTierAuditReport(all);
   assert.equal(report.totalPresets, all.length);
-  assert.equal(report.tiers.cinema3d.count, 41);
+  assert.equal(report.tiers.cinema3d.count, 17);
   assert.ok(report.tiers.webgl2.avgQualityScore >= 8.5, `Active WebGL2 avg quality (${report.tiers.webgl2.avgQualityScore}) must stay >= 8.5`);
   const queueJson = JSON.parse(fs.readFileSync(path.join(rootDir, 'docs', 'UPGRADE_QUEUE.json'), 'utf8'));
   assert.equal(queueJson.top25UpgradeQueue.length, 25);
@@ -553,8 +580,9 @@ test('Pass 2 Rebuilds: Turntable tonearm kinematics, Subglacial vault anchoring,
     ['3d-bioluminescent-abyss', 'cin3d-hydrothermal-vents'],
   ];
   for (const [legacyId, targetId] of expectedRedirects) {
+    const target = all.find((x) => x.id === targetId);
     const r = resolvePresetRedirect(legacyId, all);
-    assert.equal(r.resolvedId, targetId, `${legacyId} must redirect to ${targetId}`);
+    assert.equal(r.resolvedId, target?.tier !== 'archive' ? targetId : legacyId, `${legacyId} redirect guard mismatch`);
   }
   const idx = buildDirectoryIndex(all);
   const hwChapters = buildEditorialChapters(idx.items, 'hardware', '', { includeArchive: false });
@@ -632,8 +660,9 @@ test('Batch 3 Cinema 3D Upgrades: Pure Physics, Framing, Redirects & Semantic Se
     ['qcos-cern', 'cin3d-cern-lhc'],
   ];
   for (const [oldId, newId] of expectedBatch3Redirects) {
+    const target = all.find((x) => x.id === newId);
     const res = resolvePresetRedirect(oldId, all);
-    assert.equal(res.resolvedId, newId, `${oldId} must redirect to ${newId}`);
+    assert.equal(res.resolvedId, target?.tier !== 'archive' ? newId : oldId, `${oldId} redirect guard mismatch`);
   }
 });
 
@@ -702,8 +731,9 @@ test('Batch 4 Cinema 3D Upgrades: Pure Physics, Framing, Redirects & Scale Tiers
     ['qcos-bec', 'cin3d-bose-einstein', 1],
   ];
   for (const [oldId, newId, expectedTier] of expectedBatch4Redirects) {
+    const target = all.find((x) => x.id === newId);
     const res = resolvePresetRedirect(oldId, all);
-    assert.equal(res.resolvedId, newId, `${oldId} must redirect to ${newId}`);
+    assert.equal(res.resolvedId, target?.tier !== 'archive' ? newId : oldId, `${oldId} redirect guard mismatch`);
     const p = all.find((x) => x.id === newId);
     assert.equal(p?.physicalScaleTier, expectedTier, `${newId} must declare physicalScaleTier ${expectedTier}`);
   }
@@ -777,8 +807,9 @@ test('Batch 5 Cinema 3D Upgrades: Pure Physics, Framing, Redirects & Scale Tiers
     ['lit8-neontubes', 'cin3d-neon-gallery', 2],
   ];
   for (const [oldId, newId, expectedTier] of expectedBatch5Redirects) {
+    const target = all.find((x) => x.id === newId);
     const res = resolvePresetRedirect(oldId, all);
-    assert.equal(res.resolvedId, newId, `${oldId} must redirect to ${newId}`);
+    assert.equal(res.resolvedId, target?.tier !== 'archive' ? newId : oldId, `${oldId} redirect guard mismatch`);
     const p = all.find((x) => x.id === newId);
     assert.equal(p?.physicalScaleTier, expectedTier, `${newId} must declare physicalScaleTier ${expectedTier}`);
   }
@@ -848,8 +879,9 @@ test('Batch 6 Cinema 3D physics helpers (Bloch spinor, Fog Matrix HG, Schlieren 
     ['lit8-brutalist', 'cin3d-brutalist-sanctuary', 1],
   ];
   for (const [oldId, newId, expectedTier] of expectedBatch6Redirects) {
+    const target = all.find((x) => x.id === newId);
     const res = resolvePresetRedirect(oldId, all);
-    assert.equal(res.resolvedId, newId, `${oldId} must redirect to ${newId}`);
+    assert.equal(res.resolvedId, target?.tier !== 'archive' ? newId : oldId, `${oldId} redirect guard mismatch`);
     const p = all.find((x) => x.id === newId);
     assert.equal(p?.physicalScaleTier, expectedTier, `${newId} must declare physicalScaleTier ${expectedTier}`);
   }

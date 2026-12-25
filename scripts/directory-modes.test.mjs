@@ -51,7 +51,7 @@ test('buildDirectoryIndex classifies 100% of 487 presets into valid nebulae, col
 
 test('Constellation layout excludes archive by default and includes all presets when opted in', () => {
   const activeOnly = computeConstellationNodes(INDEX.items, { includeArchive: false });
-  assert.equal(activeOnly.nebulae.length, 6);
+  assert.equal(activeOnly.nebulae.length, 4);
   assert.ok(activeOnly.nodes.length > 0);
   assert.ok(activeOnly.nodes.every((n) => n.tier !== 'archive'), 'Constellation default must exclude archive presets');
 
@@ -85,12 +85,16 @@ test('Cinema Vault shelves anchor on Cinema 3D & Studio first with zero archive 
   assert.ok(searchHit.some((m) => m.preset.category === 'Windows 8 Metro'));
 });
 
-test('Split-Deck excludes archive by default, ranks Cinema 3D #1 on Volcano, and filters Similar Vibes cleanly', () => {
+test('Split-Deck excludes archive by default, ranks active Cinema 3D #1, and filters Similar Vibes cleanly', () => {
   const defaultStudio = filterSplitDeckPresets(INDEX.items, { tier: 'all', includeArchive: false });
   assert.ok(defaultStudio.length > 0 && defaultStudio.every((m) => m.tier !== 'archive'));
 
-  const volcano = filterSplitDeckPresets(INDEX.items, { search: 'Volcano', includeArchive: false });
-  assert.equal(volcano[0]?.id, 'cin3d-caldera-infrasound', 'Split-Deck Volcano search must rank Cinema 3D #1');
+  const volcanoHidden = filterSplitDeckPresets(INDEX.items, { search: 'Volcano', includeArchive: false });
+  assert.equal(volcanoHidden.length, 0, 'Archived Volcano preset must stay hidden when includeArchive is false');
+  const volcanoArchived = filterSplitDeckPresets(INDEX.items, { search: 'Volcano', includeArchive: true });
+  assert.equal(volcanoArchived[0]?.id, 'cin3d-caldera-infrasound', 'Archive Split-Deck Volcano search must still rank Caldera #1');
+  const supernova = filterSplitDeckPresets(INDEX.items, { search: 'Supernova', includeArchive: false });
+  assert.equal(supernova[0]?.id, 'cin3d-supernova-pulsar', 'Active Split-Deck Supernova search must rank Cinema 3D #1');
 
   const only3d = filterSplitDeckPresets(INDEX.items, { engine: '3d', includeArchive: false });
   assert.ok(only3d.length > 0 && only3d.every((m) => m.preset.engine === 'webgl' || m.preset.engine === 'cinema3d'));

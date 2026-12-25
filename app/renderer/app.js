@@ -367,7 +367,7 @@ const migratedSnaps = (Array.isArray(rawSnaps) && rawSnaps.length ? rawSnaps : D
 
 const VALID_THEMES = ['dark', 'light', 'aero-dark', 'aero-light', 'vista-glass', 'win8-metro', 'sevastopol-amber', 'pipboy-phos'];
 const rawInitTheme = store.get('sonora.theme', 'dark');
-const DEFAULT_HERO_PRESET_ID = 'cin3d-caldera-infrasound';
+const DEFAULT_HERO_PRESET_ID = 'cin3d-kinetic-curl-accelerator';
 
 function readPresetFromHash() {
   try {
@@ -1229,7 +1229,7 @@ function applyPreset(id, { silent = false, allowArchived = false, immediate = fa
     cinemaEngine.setBallisticsMode?.(state.ballistics);
     cinemaEngine.setTargetFps?.(state.targetFps);
     cinemaEngine.setStageLighting(state.stageExp, state.stageBloom, ambientBackdrop.getRigIndex());
-    const mounted = cinemaEngine.mount(p.cinemaMode || 'caldera-infrasound');
+    const mounted = cinemaEngine.mount(p.cinemaMode || 'kinetic-curl-accelerator');
     if (mounted) {
       DOM.stageAM.classList.add('hidden-layer');
       DOM.stageCanvas.classList.add('hidden-layer');

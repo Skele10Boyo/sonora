@@ -67,12 +67,12 @@ test('Monorail Corridor enforces ZERO ghosting/feedback smear buffers and ZERO b
   assert.equal(MONORAIL_SPEC.canopyLedSegments, 32);
 });
 
-test('Monorail Corridor metadata maintains tier cinema3d, 3D HDR badge, and physicalScaleTier 2', () => {
+test('Monorail Corridor metadata tracks archived cull tier, ARCHIVE badge, and physicalScaleTier 2', () => {
   const all = [...PRESETS, ...WORLD_3D_PRESETS];
   const preset = all.find((p) => p.id === 'cin3d-metro-monorail');
   assert.ok(preset, 'cin3d-metro-monorail must exist in catalog');
-  assert.equal(preset.tier, 'cinema3d');
-  assert.equal(preset.engineBadge, '3D HDR');
+  assert.equal(preset.tier, 'archive');
+  assert.equal(preset.engineBadge, 'CLASSIC 2D');
   assert.equal(preset.physicalScaleTier, 2);
   assert.equal(preset.cinemaMode, 'metro-monorail');
 });

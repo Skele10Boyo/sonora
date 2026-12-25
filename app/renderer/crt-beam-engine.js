@@ -186,6 +186,7 @@ export class CrtBeamEngine {
         uTime: { value: 0 },
         uEnergy: { value: 0.45 },
         uFlux: { value: 0.1 },
+        uTransient: { value: 0.0 },
         uIdleBlend: { value: 0.0 },
         uBeamGain: { value: this.beamGain },
         uBeamSigma: { value: this.beamSigma },
@@ -200,6 +201,7 @@ export class CrtBeamEngine {
         uniform float uTime;
         uniform float uEnergy;
         uniform float uFlux;
+        uniform float uTransient;
         uniform float uIdleBlend;
         uniform float uBeamGain;
         uniform float uBeamSigma;
@@ -348,14 +350,14 @@ export class CrtBeamEngine {
           // Slow turning points & harmonic peaks flare white-hot > 2.2 HDR; rapid slews thin into crisp hairlines!
           float invVel = uBeamGain / (0.068 + segLen * 20.0);
           float chWeight = ch < 0.5 ? 1.0 : (uTraceMode == 1 ? 0.92 : (uTraceMode == 4 ? 0.24 : (uTraceMode == 3 ? 0.36 : 0.34)));
-          // Subtle Z-axis intensity modulation on broadcast vectorscope & transient peaks
-          float zMod = 0.70 + 0.32 * uEnergy + 0.34 * uFlux;
+          // Subtle Z-axis intensity modulation on broadcast vectorscope & crisp transient peaks
+          float zMod = 0.70 + 0.30 * uEnergy + 0.28 * uFlux + min(0.55, uTransient * 0.62);
           if (uTraceMode == 2) {
             zMod *= 0.62 + 0.52 * sin(tA * 18.8495 + uTime * 3.2) * sin(tA * 18.8495 + uTime * 3.2);
           }
           // Calm, refined beam luminance on Living Idle so standby scope looks warmly alive, never over-blown
           float idleScale = mix(1.0, 0.56, uIdleBlend);
-          vIntensity = clamp(invVel * chWeight * zMod * idleScale, 0.06, 2.65);
+          vIntensity = clamp(invVel * chWeight * zMod * idleScale, 0.06, 2.75);
           vZMod = zMod;
 
           // Tight capsule bounding quad around segment [A, B]
@@ -521,7 +523,7 @@ export class CrtBeamEngine {
           vec3 col = uScreenTint;
           if (uIsDualCascade > 0.5) {
             // P7 Dual-Layer Cascade: electric 440nm blue-white prompt filament decaying into rich 560nm amber-gold trails!
-            float amberMask = smoothstep(0.95, 0.08, fastE);
+            float amberMask = 1.0 - smoothstep(0.08, 0.95, fastE);
             col += uSlowColor * slowE * (0.35 + 1.15 * amberMask) * 1.05;
             col += uFastColor * fastE * 1.25;
             col += uHaloColor * haloE * 0.28;
@@ -583,6 +585,7 @@ export class CrtBeamEngine {
     time = 0,
     energy = 0.45,
     flux = 0.1,
+    transient = 0.0,
     idleBlend = 0.0,
     decayMul = 1.0,
     sweepPhase = null,
@@ -601,6 +604,7 @@ export class CrtBeamEngine {
     bu.uTime.value = time;
     bu.uEnergy.value = energy;
     bu.uFlux.value = flux;
+    bu.uTransient.value = transient;
     bu.uIdleBlend.value = idleBlend;
     bu.uSweepPhase.value = sweepPhase !== null ? sweepPhase : time;
 
@@ -857,8 +861,8 @@ export function createCrtTubeAssembly(renderer, {
         float grain = fract(sin(dot(vUv * 420.0, vec2(12.9898, 78.233))) * 43758.5453);
         float micro = 0.95 + 0.08 * grain;
         float edgeShade = uIsCircle > 0.5
-          ? smoothstep(1.02, 0.72, length(p))
-          : (smoothstep(1.03, 0.84, abs(p.x)) * smoothstep(1.03, 0.82, abs(p.y)));
+          ? (1.0 - smoothstep(0.72, 1.02, length(p)))
+          : ((1.0 - smoothstep(0.84, 1.03, abs(p.x))) * (1.0 - smoothstep(0.82, 1.03, abs(p.y))));
 
         // Subtle dark phosphor coating reflectance
         vec3 baseCoat = vec3(0.008, 0.015, 0.013) * (0.4 + 0.6 * edgeShade);

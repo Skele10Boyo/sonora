@@ -56,12 +56,12 @@ test('Orbital Observatory Deck enforces ZERO floating HUD rings, wireframes, or 
   assert.ok(ORBITAL_CUPOLA_SPEC.avionicsHeightRatio < 0.07, `Lower-sill avionics strip (${ORBITAL_CUPOLA_SPEC.avionicsHeightRatio}) must be strictly < 7% viewport height`);
 });
 
-test('Orbital Observatory Deck metadata maintains tier cinema3d, 3D HDR badge, and physicalScaleTier 1', () => {
+test('Orbital Observatory Deck metadata tracks archived cull tier, ARCHIVE badge, and physicalScaleTier 1', () => {
   const all = [...PRESETS, ...WORLD_3D_PRESETS];
   const preset = all.find((p) => p.id === 'cin3d-orbital-observatory');
   assert.ok(preset, 'cin3d-orbital-observatory must exist in catalog');
-  assert.equal(preset.tier, 'cinema3d');
-  assert.equal(preset.engineBadge, '3D HDR');
+  assert.equal(preset.tier, 'archive');
+  assert.equal(preset.engineBadge, 'CLASSIC 2D');
   assert.equal(preset.physicalScaleTier, 1);
   assert.equal(preset.cinemaMode, 'orbital-observatory');
 });

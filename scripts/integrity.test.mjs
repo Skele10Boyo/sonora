@@ -60,12 +60,12 @@ test('all static background photo plates and scene-plates loader have been remov
   }
 });
 
-test('all 566 presets have valid metadata, valid engines, and complete WebGL & Cinema 3D registrations', () => {
-  assert.equal(ALL_PRESETS.length, 566, `Expected 566 total presets, got ${ALL_PRESETS.length}`);
+test('all 570 presets have valid metadata, valid engines, and complete WebGL & Cinema 3D registrations', () => {
+  assert.equal(ALL_PRESETS.length, 570, `Expected 570 total presets, got ${ALL_PRESETS.length}`);
   const benchCount = ALL_PRESETS.filter((p) => p.category === 'Studio Benchmark Suite').length;
   assert.equal(benchCount, 18, `Expected 18 Studio Benchmark Suite presets, got ${benchCount}`);
   const cinemaCount = ALL_PRESETS.filter((p) => p.engine === 'cinema3d').length;
-  assert.equal(cinemaCount, 41, `Expected 41 Cinema 3D presets, got ${cinemaCount}`);
+  assert.equal(cinemaCount, 45, `Expected 45 Cinema 3D presets, got ${cinemaCount}`);
   assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-caldera-infrasound'), 'Missing Caldera Infrasound Cinema 3D preset');
   assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-theia-impact'), 'Missing Theia Planetary Impact Cinema 3D preset');
   assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-supernova-pulsar'), 'Missing Supernova Shockwave Cinema 3D preset');
@@ -107,6 +107,10 @@ test('all 566 presets have valid metadata, valid engines, and complete WebGL & C
   assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-schlieren-mach'), 'Missing Supersonic Schlieren Mach Diamonds Cinema 3D preset');
   assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-starling-murmuration'), 'Missing Starling Murmuration Twilight Flock Cinema 3D preset');
   assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-brutalist-sanctuary'), 'Missing Brutalist Light Shafts Cinema 3D preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-kinetic-curl-accelerator'), 'Missing Kinetic Curl Particle Accelerator preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-cymatic-ferrofluid-plate'), 'Missing Ferrofluid & Chladni Cymatic Plate preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-deepweb-laser-matrix'), 'Missing Deep Web Kinetic Laser Matrix preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-ikeda-acoustic-pyro'), 'Missing Ikeda Acoustic Spectrum & Pyro Matrix preset');
   assert.ok(ALL_PRESETS.some((p) => p.id === 'bench-neon-highway'), 'Missing Neon Horizon Highway preset');
   assert.ok(ALL_PRESETS.some((p) => p.id === '3d-orbital-earth'), 'Missing Orbital Earth preset');
   assert.ok(ALL_PRESETS.some((p) => p.id === 'meq-midside'), 'Missing Sonora Dynamic M/S preset');

@@ -1580,25 +1580,26 @@ export function buildInfinityMirrorScene(scene, library, options = {}) {
   trimR.position.set(1.34, 0.12, 4.4);
   catwalkGroup.add(walkway, trimL, trimR);
 
-  // --- 14 Nested Receding Architectural Light-Frame Infinity Portals (Instanced!) ---
-  const PORTAL_COUNT = 14;
-  const portalW = 11.6;
-  const portalH = 7.4;
-  const frameBarHGeo = track(new THREE.BoxGeometry(portalW, 0.22, 0.24));
-  const frameBarVGeo = track(new THREE.BoxGeometry(0.22, portalH, 0.24));
+  // --- 12 Nested Receding Architectural Light-Frame Infinity Portals (Instanced!) ---
+  const PORTAL_COUNT = 12;
+  const portalW = 11.2;
+  const portalH = 6.2;
+  const frameBarHGeo = track(new THREE.BoxGeometry(portalW, 0.20, 0.22));
+  const frameBarVGeo = track(new THREE.BoxGeometry(0.20, portalH, 0.22));
   const topBars = new THREE.InstancedMesh(frameBarHGeo, bronzeMat, PORTAL_COUNT);
   const leftBars = new THREE.InstancedMesh(frameBarVGeo, bronzeMat, PORTAL_COUNT);
   const rightBars = new THREE.InstancedMesh(frameBarVGeo, bronzeMat, PORTAL_COUNT);
 
-  // Inner optical edge-lit diffuser strips along each portal with multi-bounce mirror attenuation shader!
+  // Inner optical edge-lit diffuser strips along each portal with multi-bounce mirror attenuation & transient strobe!
   const stripGeo = track(new THREE.BoxGeometry(1.0, 1.0, 0.08));
-  const stripCount = PORTAL_COUNT * 3; // top, left, right per portal
+  const stripCount = PORTAL_COUNT * 3;
   const aStripMeta = new Float32Array(stripCount * 3); // x: bounceIdx, y: side(0=top,1=left,2=right), z: normDepth
   const stripMat = track(new THREE.ShaderMaterial({
     uniforms: {
       uTime: { value: 0 },
       uEnergy: { value: 0.5 },
       uSub: { value: 0.35 },
+      uTransient: { value: 0.0 },
       uCentroid: { value: 0.45 },
       uRigGain: { value: 1.0 },
       uAudioSpectrumTex: { value: library.noiseLut },
@@ -1619,6 +1620,7 @@ export function buildInfinityMirrorScene(scene, library, options = {}) {
       uniform float uTime;
       uniform float uEnergy;
       uniform float uSub;
+      uniform float uTransient;
       uniform float uCentroid;
       uniform float uRigGain;
       uniform sampler2D uAudioSpectrumTex;
@@ -1628,17 +1630,23 @@ export function buildInfinityMirrorScene(scene, library, options = {}) {
       void main() {
         float k = vMeta.x;
         float depthNorm = vMeta.z;
-        // Physical two-way mirror exponential bounce attenuation & green-cyan glass spectral shift
+        // Softly attenuate top-edge diffuser strips & front portal so zero top-edge white hotspot occurs
+        float topAtten = vMeta.y < 0.5 ? 0.52 : 1.0;
+        float frontSoft = smoothstep(-0.2, 1.2, k);
         float baseR = pow(0.86, k);
         vec3 glassShift = vec3(exp(-0.065 * k), exp(-0.032 * k), exp(-0.024 * k));
         float spec = texture2D(uAudioSpectrumTex, vec2(clamp(depthNorm * 0.85 + 0.05, 0.02, 0.96), fract(uSpectrumHead))).r;
-        float wave = 0.65 + 0.35 * sin(k * 0.72 - uTime * 2.1);
 
-        vec3 warmGold = vec3(1.82, 1.16, 0.48);
-        vec3 mirrorCyan = vec3(0.32, 0.92, 1.75);
+        // Traveling portal strobe pulse rushing down the mirror tunnel on uTransient!
+        float pulsePos = fract(uTime * 0.85);
+        float strobe = exp(-abs(depthNorm - pulsePos) * 14.0) * (0.45 + uTransient * 2.1);
+        float wave = 0.62 + 0.38 * sin(k * 0.78 - uTime * 2.6);
+
+        vec3 warmGold = vec3(1.52, 0.98, 0.42);
+        vec3 mirrorCyan = vec3(0.28, 0.88, 1.56);
         vec3 col = mix(warmGold, mirrorCyan, clamp(depthNorm * 0.78 + (uCentroid - 0.42) * 0.45, 0.0, 0.92));
-        float gain = baseR * (0.68 + spec * 0.72 + uSub * 0.25) * wave * uRigGain;
-        gl_FragColor = vec4(col * glassShift * gain * 1.15, 1.0);
+        float gain = baseR * (0.54 + spec * 0.58 + uSub * 0.25 + strobe) * wave * uRigGain * topAtten * (0.58 + 0.42 * frontSoft);
+        gl_FragColor = vec4(clamp(col * glassShift * gain, vec3(0.0), vec3(3.2)), 1.0);
       }
     `,
   }));
@@ -1650,7 +1658,7 @@ export function buildInfinityMirrorScene(scene, library, options = {}) {
   const _s = new THREE.Vector3(1, 1, 1);
 
   for (let i = 0; i < PORTAL_COUNT; i++) {
-    const pz = 2.6 - i * 2.95;
+    const pz = 0.8 - i * 3.1;
     _q.identity();
     _s.set(1, 1, 1);
     _v.set(0, portalH, pz);
@@ -1666,23 +1674,20 @@ export function buildInfinityMirrorScene(scene, library, options = {}) {
     rightBars.setMatrixAt(i, _m);
 
     const dn = i / (PORTAL_COUNT - 1);
-    // Top diffuser strip
-    _v.set(0, portalH - 0.16, pz + 0.06);
-    _s.set(portalW - 0.36, 0.09, 1.0);
+    _v.set(0, portalH - 0.14, pz + 0.06);
+    _s.set(portalW - 0.36, 0.075, 1.0);
     _m.compose(_v, _q, _s);
     stripInst.setMatrixAt(i * 3, _m);
     aStripMeta.set([i, 0, dn], i * 9);
 
-    // Left diffuser strip
-    _v.set(-portalW * 0.5 + 0.16, portalH * 0.5, pz + 0.06);
-    _s.set(0.09, portalH - 0.26, 1.0);
+    _v.set(-portalW * 0.5 + 0.14, portalH * 0.5, pz + 0.06);
+    _s.set(0.08, portalH - 0.24, 1.0);
     _m.compose(_v, _q, _s);
     stripInst.setMatrixAt(i * 3 + 1, _m);
     aStripMeta.set([i, 1, dn], i * 9 + 3);
 
-    // Right diffuser strip
-    _v.set(portalW * 0.5 - 0.16, portalH * 0.5, pz + 0.06);
-    _s.set(0.09, portalH - 0.26, 1.0);
+    _v.set(portalW * 0.5 - 0.14, portalH * 0.5, pz + 0.06);
+    _s.set(0.08, portalH - 0.24, 1.0);
     _m.compose(_v, _q, _s);
     stripInst.setMatrixAt(i * 3 + 2, _m);
     aStripMeta.set([i, 2, dn], i * 9 + 6);
@@ -1694,13 +1699,13 @@ export function buildInfinityMirrorScene(scene, library, options = {}) {
   stripInst.instanceMatrix.needsUpdate = true;
   scene.add(topBars, leftBars, rightBars, stripInst);
 
-  // --- 1,200 Instanced Suspended Kusama Micro-Filament Optical LEDs (10 x 6 x 20 Deep Optical Lattice!) ---
-  const NX = 10;
-  const NY = 6;
-  const NZ = 20;
+  // --- 480 Low-Poly Instanced Kusama Murano Orbs (8x5x12, 8x6 segs -> ~6.5x triangle reduction!) ---
+  const NX = 8;
+  const NY = 5;
+  const NZ = 12;
   const ORB_COUNT = NX * NY * NZ;
-  const orbGeo = track(new THREE.SphereGeometry(0.056, 12, 10));
-  const aOrbData = new Float32Array(ORB_COUNT * 4); // x: depthIdx, y: radialNorm, z: phase, w: colorSeed
+  const orbGeo = track(new THREE.SphereGeometry(0.066, 8, 6));
+  const aOrbData = new Float32Array(ORB_COUNT * 4);
 
   const orbMat = track(new THREE.ShaderMaterial({
     uniforms: {
@@ -1717,13 +1722,14 @@ export function buildInfinityMirrorScene(scene, library, options = {}) {
       attribute vec4 aOrbData;
       uniform float uTime;
       uniform float uSub;
+      uniform float uFlux;
       varying vec4 vData;
       varying vec3 vNormalV;
       varying vec3 vViewPos;
       void main() {
         vData = aOrbData;
-        float bob = sin(uTime * 0.85 + aOrbData.z) * 0.10;
-        float pulseScale = 0.88 + 0.24 * sin(uTime * 1.4 - aOrbData.x * 0.52 + aOrbData.z) + uSub * 0.16;
+        float bob = sin(uTime * 0.95 + aOrbData.z) * 0.11;
+        float pulseScale = 0.88 + 0.24 * sin(uTime * 1.6 - aOrbData.x * 0.58 + aOrbData.z) + uSub * 0.18 + uFlux * 0.22;
         vec3 pos = position * pulseScale;
         vec4 worldPos = modelMatrix * instanceMatrix * vec4(pos, 1.0);
         worldPos.y += bob;
@@ -1753,26 +1759,25 @@ export function buildInfinityMirrorScene(scene, library, options = {}) {
         vec3 V = normalize(vViewPos);
         float ndv = max(0.0, dot(N, V));
 
-        // Physical multi-bounce mirror decay + glass absorption
         float bounceR = pow(0.89, k);
         vec3 glassTint = vec3(exp(-0.048 * k), exp(-0.022 * k), exp(-0.016 * k));
 
         float spec = texture2D(uAudioSpectrumTex, vec2(clamp(rNorm * 0.82 + 0.05, 0.02, 0.96), fract(uSpectrumHead))).r;
-        float shimmer = 0.68 + 0.32 * sin(uTime * 1.6 - k * 0.65 + vData.z);
+        float wave = fract(uTime * 0.85);
+        float strobe = exp(-abs((k / 11.0) - wave) * 10.0) * uFlux * 1.4;
+        float shimmer = 0.68 + 0.32 * sin(uTime * 1.8 - k * 0.65 + vData.z);
 
-        // Warm museum filament gold, rose-amber, and deep sapphire crystal Murano orbs
-        vec3 cGold = vec3(1.92, 1.26, 0.52);
-        vec3 cIvory = vec3(1.88, 1.72, 1.38);
-        vec3 cSapphire = vec3(0.32, 0.88, 1.85);
+        vec3 cGold = vec3(1.75, 1.16, 0.48);
+        vec3 cIvory = vec3(1.70, 1.56, 1.24);
+        vec3 cSapphire = vec3(0.30, 0.86, 1.72);
         vec3 baseCol = mix(cGold, cIvory, smoothstep(0.25, 0.70, seed));
         baseCol = mix(baseCol, cSapphire, smoothstep(0.68, 0.96, seed) + clamp((uCentroid - 0.45) * 0.5, 0.0, 0.35));
 
-        // Hot filament core + glossy Murano glass Fresnel rim
-        float core = pow(ndv, 1.45);
-        float rim = pow(1.0 - ndv, 2.5);
-        float lum = bounceR * (0.58 + spec * 0.85 + uEnergy * 0.32 + uFlux * 0.24) * shimmer * uRigGain;
-        vec3 col = baseCol * glassTint * (core * 1.18 + rim * 0.55) * lum;
-        gl_FragColor = vec4(col, 1.0);
+        float core = pow(max(1e-5, ndv), 1.45);
+        float rim = pow(max(1e-5, 1.0 - ndv), 2.5);
+        float lum = bounceR * (0.56 + spec * 0.82 + uEnergy * 0.32 + strobe) * shimmer * uRigGain;
+        vec3 col = baseCol * glassTint * (core * 1.15 + rim * 0.52) * lum;
+        gl_FragColor = vec4(clamp(col, vec3(0.0), vec3(3.4)), 1.0);
       }
     `,
   }));
@@ -1780,17 +1785,16 @@ export function buildInfinityMirrorScene(scene, library, options = {}) {
   const orbInst = new THREE.InstancedMesh(orbGeo, orbMat, ORB_COUNT);
   let idx = 0;
   for (let iz = 0; iz < NZ; iz++) {
-    const z = 1.6 - iz * 2.15;
+    const z = 0.2 - iz * 2.95;
     for (let iy = 0; iy < NY; iy++) {
-      const y = 0.95 + iy * 1.08;
+      const y = 0.95 + iy * 1.05;
       for (let ix = 0; ix < NX; ix++) {
         const xn = (ix / (NX - 1)) * 2.0 - 1.0;
-        // Keep central sightline corridor open so all 14 recursive mirror portals dive cleanly into the vanishing abyss!
-        const spreadX = xn * 6.9 + (Math.abs(xn) < 0.36 ? Math.sign(xn || 1) * 1.45 : 0.0);
-        const jitterX = (rand() - 0.5) * 0.28;
-        const jitterY = (rand() - 0.5) * 0.22;
-        const jitterZ = (rand() - 0.5) * 0.24;
-        const sc = 0.65 + rand() * 0.50;
+        const spreadX = xn * 6.6 + (Math.abs(xn) < 0.36 ? Math.sign(xn || 1) * 1.45 : 0.0);
+        const jitterX = (rand() - 0.5) * 0.32;
+        const jitterY = (rand() - 0.5) * 0.24;
+        const jitterZ = (rand() - 0.5) * 0.28;
+        const sc = 0.70 + rand() * 0.52;
         _q.identity();
         _v.set(spreadX + jitterX, y + jitterY, z + jitterZ);
         _s.setScalar(sc);
@@ -1806,14 +1810,14 @@ export function buildInfinityMirrorScene(scene, library, options = {}) {
   orbInst.instanceMatrix.needsUpdate = true;
   scene.add(orbInst);
 
-  const lookTarget = new THREE.Vector3(0, 3.55, -26.0);
+  const lookTarget = new THREE.Vector3(0, 3.15, -26.0);
 
   return {
     id: 'infinity-mirror',
     scaleTier: SCALE_TIERS.TIER_1_COSMIC,
-    exposure: 0.96,
-    cameraConfig: { fov: 48, near: 0.2, far: 260, minDist: 7.5, maxDist: 16.5, baseDist: 10.2 },
-    bloom: { strength: 0.36, radius: 0.30, threshold: 1.44 },
+    exposure: 0.95,
+    cameraConfig: { fov: 48, near: 0.2, far: 260, minDist: 7.5, maxDist: 16.5, baseDist: 11.2 },
+    bloom: { strength: 0.28, radius: 0.26, threshold: 1.48 },
     getSceneMetrics: () => ({
       heroType: 'infinity-mirror-room',
       recedingPortals: PORTAL_COUNT,
@@ -1830,13 +1834,14 @@ export function buildInfinityMirrorScene(scene, library, options = {}) {
         heroHalfWidth: 6.4,
         heroHalfHeight: 4.1,
         vFovDeg: 48,
-        minDist: 8.8,
-        maxDist: 14.5,
+        minDist: 9.8,
+        maxDist: 15.6,
       });
 
-      const sub = b.subEnergy ?? 0;
+      const sub = b.punchGroove ?? b.subEnergy ?? b.subBass ?? 0;
       const flux = b.spectralFlux ?? 0;
-      const energy = b.energy ?? 0;
+      const trans = b.fastTransient ?? flux;
+      const energy = b.macroEnvelope ?? b.energy ?? 0;
       const centroid = b.spectralCentroid ?? 0.45;
       const rigGain = stageRig === 1 ? 1.22 : stageRig === 2 ? 1.14 : stageRig === 3 ? 0.84 : 1.0;
 
@@ -1850,41 +1855,42 @@ export function buildInfinityMirrorScene(scene, library, options = {}) {
       stripMat.uniforms.uTime.value = b.simTime;
       stripMat.uniforms.uEnergy.value = energy;
       stripMat.uniforms.uSub.value = sub;
+      stripMat.uniforms.uTransient.value = trans;
       stripMat.uniforms.uCentroid.value = centroid;
       stripMat.uniforms.uRigGain.value = rigGain;
 
       orbMat.uniforms.uTime.value = b.simTime;
       orbMat.uniforms.uEnergy.value = energy;
       orbMat.uniforms.uSub.value = sub;
-      orbMat.uniforms.uFlux.value = flux;
+      orbMat.uniforms.uFlux.value = Math.min(1.6, flux * 0.55 + trans * 1.45);
       orbMat.uniforms.uCentroid.value = centroid;
       orbMat.uniforms.uRigGain.value = rigGain;
 
-      warmCenterPt.intensity = (28.0 + sub * 16.0 + energy * 12.0) * rigGain;
-      deepSapphirePt.intensity = (24.0 + centroid * 14.0 + energy * 10.0) * rigGain;
+      warmCenterPt.intensity = (24.0 + sub * 14.0 + trans * 12.0) * rigGain;
+      deepSapphirePt.intensity = (22.0 + centroid * 14.0 + energy * 10.0) * rigGain;
 
       mirrorFloorPack.uniforms.uTime.value = b.simTime;
       mirrorFloorPack.uniforms.uAudioEnergy.value = 0.36 + energy * 0.65;
 
       depthMist.uniforms.uTime.value = b.simTime;
       depthMist.uniforms.uAudioEnergy.value = 0.28 + energy * 0.60;
-      depthMist.uniforms.uHighShimmer.value = flux;
+      depthMist.uniforms.uHighShimmer.value = Math.min(1.2, flux + trans * 0.8);
 
       const camYaw = Math.sin(b.slowTime * 0.14) * 0.14 + yaw * 0.28;
       const camPitch = Math.cos(b.slowTime * 0.12) * 0.03 + pitch * 0.14;
       camera.position.set(
         Math.sin(camYaw) * 2.1 + b.tremorX * 0.18,
-        3.25 + camPitch * 1.1 + Math.sin(b.slowTime * 0.22) * 0.14 + b.tremorY * 0.16,
-        framing.distance - 1.4
+        2.85 + camPitch * 1.0 + Math.sin(b.slowTime * 0.22) * 0.12 + b.tremorY * 0.16,
+        framing.distance - 0.8
       );
-      lookTarget.set(Math.sin(camYaw) * -1.4, 3.55, -28.0);
+      lookTarget.set(Math.sin(camYaw) * -1.4, 3.15, -28.0);
       camera.lookAt(lookTarget);
       camera.updateMatrixWorld();
 
       return {
         godRayX: 0.50,
         godRayY: 0.52,
-        godRayStrength: (0.05 + flux * 0.06 + sub * 0.05) * rigGain,
+        godRayStrength: (0.04 + trans * 0.06 + sub * 0.04) * rigGain,
         godRayColor: 0xffc670,
         godRayDecay: 0.925,
         heatShimmer: 0.0,
@@ -2093,7 +2099,7 @@ export function buildKineticChandelierScene(scene, library, options = {}) {
     new THREE.Vector2(0.105, 0.14),
     new THREE.Vector2(0.055, 0.22),
   ];
-  const crystalGeo = track(new THREE.LatheGeometry(crystalPts, 12));
+  const crystalGeo = track(new THREE.LatheGeometry(crystalPts, 8));
   const crystalMat = track(new THREE.ShaderMaterial({
     uniforms: {
       uCentroid: { value: 0.45 },
@@ -2128,23 +2134,22 @@ export function buildKineticChandelierScene(scene, library, options = {}) {
       void main() {
         vec3 N = normalize(vNormV);
         vec3 V = normalize(vViewPos);
-        float ndv = max(0.0, dot(N, V));
-        float fresnel = pow(1.0 - ndv, 2.8);
-        // Sculpted dark-amber lead-crystal glass body with a pinpoint internal filament spark (zero white blowout!)
-        float filament = exp(-pow(vLocalY * 8.2, 2.0)) * pow(ndv, 2.4);
+        float ndv = clamp(dot(N, V), 0.0, 1.0);
+        float fresnel = pow(max(1e-5, 1.0 - ndv), 2.8);
+        float filament = exp(-pow(vLocalY * 8.2, 2.0)) * pow(max(1e-5, ndv), 2.4);
         vec3 L1 = normalize(vec3(-0.35, 0.85, 0.45));
         vec3 L2 = normalize(vec3(0.55, 0.35, 0.72));
-        float spec = pow(max(0.0, dot(N, normalize(L1 + V))), 64.0) + pow(max(0.0, dot(N, normalize(L2 + V))), 48.0) * 0.55;
+        float spec = pow(max(1e-5, dot(N, normalize(L1 + V))), 64.0) + pow(max(1e-5, dot(N, normalize(L2 + V))), 48.0) * 0.55;
         vec3 darkGlass = vInstCol * (0.24 + 0.32 * ndv);
-        vec3 warmFilament = vInstCol * filament * 1.15;
+        vec3 warmFilament = vInstCol * filament * 1.18;
         vec3 col = darkGlass + warmFilament + vec3(0.85, 0.92, 1.15) * (fresnel * 0.32 + spec * 0.65);
-        gl_FragColor = vec4(col * uRigGain, 1.0);
+        gl_FragColor = vec4(clamp(col * uRigGain, vec3(0.0), vec3(4.0)), 1.0);
       }
     `,
   }));
 
-  const capGeo = track(new THREE.CylinderGeometry(0.062, 0.072, 0.14, 10));
-  const cableGeo = track(new THREE.CylinderGeometry(0.0085, 0.0085, 1.0, 5));
+  const capGeo = track(new THREE.CylinderGeometry(0.062, 0.072, 0.14, 8));
+  const cableGeo = track(new THREE.CylinderGeometry(0.0085, 0.0085, 1.0, 4));
 
   const crystalInst = new THREE.InstancedMesh(crystalGeo, crystalMat, PENDANT_COUNT);
   const capInst = new THREE.InstancedMesh(capGeo, satinBrassMat, PENDANT_COUNT);
@@ -2160,7 +2165,7 @@ export function buildKineticChandelierScene(scene, library, options = {}) {
     scaleTier: SCALE_TIERS.TIER_2_FLUID,
     exposure: 0.96,
     cameraConfig: { fov: 45, near: 0.2, far: 260, minDist: 10.6, maxDist: 18.5, baseDist: 13.4 },
-    bloom: { strength: 0.22, radius: 0.24, threshold: 1.38 },
+    bloom: { strength: 0.24, radius: 0.24, threshold: 1.38 },
     getSceneMetrics: () => ({
       heroType: 'kinetic-led-chandelier',
       pendantCount: PENDANT_COUNT,
@@ -2181,27 +2186,37 @@ export function buildKineticChandelierScene(scene, library, options = {}) {
         maxDist: 18.8,
       });
 
-      const sub = b.subEnergy ?? 0;
+      const groove = b.punchGroove ?? b.subEnergy ?? b.subBass ?? 0;
       const flux = b.spectralFlux ?? 0;
-      const energy = b.energy ?? 0;
+      const trans = b.fastTransient ?? flux;
+      const energy = b.macroEnvelope ?? b.energy ?? 0;
       const centroid = b.spectralCentroid ?? 0.45;
       const rigGain = stageRig === 1 ? 1.22 : stageRig === 2 ? 1.14 : stageRig === 3 ? 0.84 : 1.0;
 
+      const bands64 = b.bands64;
       const bars = audioData?.bars;
       const barLen = bars ? bars.length : 0;
       const baseHeight = 3.55;
+      const chaseAngle = (b.simTime * 3.8) % (Math.PI * 2);
 
-      // Update all 256 articulated pendants, brass collars, and steel cables (zero heap allocations!)
       for (let i = 0; i < PENDANT_COUNT; i++) {
         const p = pendants[i];
         let bandE = energy;
-        if (barLen > 0) {
+        if (bands64 && bands64.length >= 16) {
+          const bIdx = Math.min(bands64.length - 1, Math.floor((p.ringIdx / ringCounts.length) * 48));
+          bandE = Math.min(1.6, (bands64[bIdx] || 0) * 1.25 + energy * 0.30);
+        } else if (barLen > 0) {
           const bIdx = Math.min(barLen - 1, Math.floor((p.ringIdx / ringCounts.length) * barLen * 0.72));
           bandE = Math.min(1.5, (bars[bIdx] || 0) * 1.15 + energy * 0.35);
         }
 
-        const kin = computeKineticChandelierHeight(p.ringNorm, p.angle, b.simTime, bandE, flux);
-        const py = Math.max(1.35, Math.min(CANOPY_Y - 0.85, baseHeight + kin.yOffset * 1.15 + sub * (1.0 - p.ringNorm) * 0.55));
+        // Traveling radial punchGroove ripple + rapid fastTransient azimuthal strobe chase!
+        const ripple = Math.sin(p.ringNorm * 8.5 - b.simTime * 5.6) * groove * 0.48;
+        const dAng = Math.abs(Math.atan2(Math.sin(p.angle - chaseAngle), Math.cos(p.angle - chaseAngle)));
+        const strobeChase = Math.exp(-dAng * dAng * 4.5) * trans * 1.85;
+
+        const kin = computeKineticChandelierHeight(p.ringNorm, p.angle, b.simTime, bandE, Math.min(1.6, flux + trans * 0.8));
+        const py = Math.max(1.35, Math.min(CANOPY_Y - 0.85, baseHeight + kin.yOffset * 1.18 + ripple + groove * (1.0 - p.ringNorm) * 0.45));
 
         _q.identity();
         _s.set(1, 1, 1);
@@ -2220,13 +2235,12 @@ export function buildKineticChandelierScene(scene, library, options = {}) {
         _m.compose(_v, _q, _s);
         cableInst.setMatrixAt(i, _m);
 
-        // Rich champagne-amber crystal shifting toward sapphire-silver on raised harmonic crests (physically calibrated HDR!)
-        const crestT = Math.max(0, Math.min(1, (py - 3.9) * 0.55 + (centroid - 0.45) * 0.35));
-        const g = 0.55 + Math.min(1.25, kin.filamentGlow * 0.42);
+        const crestT = Math.max(0, Math.min(1, (py - 3.9) * 0.55 + (centroid - 0.45) * 0.35 + strobeChase * 0.25));
+        const g = 0.54 + Math.min(1.65, kin.filamentGlow * 0.45 + strobeChase * 0.92);
         _c.setRGB(
           (1.12 * (1 - crestT) + 0.42 * crestT) * g,
-          (0.66 * (1 - crestT) + 0.78 * crestT) * g,
-          (0.22 * (1 - crestT) + 1.18 * crestT) * g
+          (0.66 * (1 - crestT) + 0.80 * crestT) * g,
+          (0.22 * (1 - crestT) + 1.24 * crestT) * g
         );
         crystalInst.setColorAt(i, _c);
       }
@@ -2238,15 +2252,15 @@ export function buildKineticChandelierScene(scene, library, options = {}) {
       crystalMat.uniforms.uCentroid.value = centroid;
       crystalMat.uniforms.uRigGain.value = rigGain;
 
-      canopyWarmPt.intensity = (11.0 + sub * 5.0 + energy * 4.5) * rigGain;
-      warmFloorBounce.intensity = (8.0 + energy * 5.0) * rigGain;
+      canopyWarmPt.intensity = (11.0 + groove * 6.0 + energy * 4.5 + trans * 4.0) * rigGain;
+      warmFloorBounce.intensity = (8.0 + energy * 5.0 + groove * 3.5) * rigGain;
 
       marblePack.uniforms.uTime.value = b.simTime;
       marblePack.uniforms.uAudioEnergy.value = 0.38 + energy * 0.68;
 
       atriumMist.uniforms.uTime.value = b.simTime;
       atriumMist.uniforms.uAudioEnergy.value = 0.22 + energy * 0.42;
-      atriumMist.uniforms.uHighShimmer.value = flux;
+      atriumMist.uniforms.uHighShimmer.value = Math.min(1.2, flux + trans * 0.8);
 
       const camYaw = Math.sin(b.slowTime * 0.16) * 0.26 + yaw * 0.40;
       const camPitch = Math.cos(b.slowTime * 0.12) * 0.04 + pitch * 0.18;
@@ -2263,7 +2277,7 @@ export function buildKineticChandelierScene(scene, library, options = {}) {
       return {
         godRayX: 0.50,
         godRayY: 0.62,
-        godRayStrength: (0.018 + flux * 0.024 + sub * 0.015) * rigGain,
+        godRayStrength: (0.018 + trans * 0.028 + groove * 0.016) * rigGain,
         godRayColor: 0xffc86a,
         godRayDecay: 0.92,
         heatShimmer: 0.0,

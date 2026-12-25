@@ -108,11 +108,11 @@ export function computeFluidGridBudget({
   aspect = 16 / 9,
   qualityTier = 0,
   isSoftwareGl = false,
-  baseVelHeight = 256,
+  baseVelHeight = 192,
   dyeMultiplier = 2.0,
-  baseJacobiIterations = 20,
-  maxVelWidth = 1024,
-  maxDyeWidth = 2048,
+  baseJacobiIterations = 14,
+  maxVelWidth = 448,
+  maxDyeWidth = 896,
 } = {}) {
   const safeAspect = Math.max(0.75, Math.min(3.6, Number(aspect) || 16 / 9));
   const tier = Math.max(0, Math.min(3, qualityTier | 0));

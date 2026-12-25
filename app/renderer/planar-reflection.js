@@ -18,8 +18,8 @@ const TIER_REFLECTION_SCALES = [0.50, 0.42, 0.34, 0.28];
 export function computeReflectionResolution(canvasWidth, canvasHeight, qualityTier = 0, isSoftwareGl = false) {
   const tierIdx = Math.max(0, Math.min(TIER_REFLECTION_SCALES.length - 1, Number(qualityTier) || 0));
   const baseScale = isSoftwareGl ? Math.min(0.35, TIER_REFLECTION_SCALES[tierIdx]) : TIER_REFLECTION_SCALES[tierIdx];
-  const maxW = isSoftwareGl ? 720 : 1600;
-  const maxH = isSoftwareGl ? 450 : 900;
+  const maxW = isSoftwareGl ? 640 : 1024;
+  const maxH = isSoftwareGl ? 360 : 576;
 
   const rawW = Math.max(128, Math.round(canvasWidth * baseScale));
   const rawH = Math.max(96, Math.round(canvasHeight * baseScale));

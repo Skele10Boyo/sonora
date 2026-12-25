@@ -1,39 +1,41 @@
 {
-  "generatedAt": "2026-12-23",
-  "totalPresets": 566,
+  "generatedAt": "2026-12-25",
+  "totalPresets": 570,
   "tiers": {
     "cinema3d": {
-      "count": 41,
+      "count": 17,
       "badge": "3D HDR",
-      "avgQualityScore": 9.79,
+      "avgQualityScore": 9.82,
       "suiteCount": 1
     },
     "webgl2": {
-      "count": 137,
+      "count": 15,
       "badge": "GLSL 5K",
-      "avgQualityScore": 8.85,
-      "suiteCount": 14
+      "avgQualityScore": 9.09,
+      "suiteCount": 4
     },
     "hardware": {
-      "count": 164,
+      "count": 31,
       "badge": "DECK",
-      "avgQualityScore": 8.64,
-      "suiteCount": 12
+      "avgQualityScore": 9.11,
+      "suiteCount": 6
     },
     "archive": {
-      "count": 224,
+      "count": 507,
       "badge": "CLASSIC 2D",
-      "avgQualityScore": 5.83,
-      "suiteCount": 30
+      "avgQualityScore": 6.36,
+      "suiteCount": 49
     }
   },
-  "studioDefaultCount": 178,
-  "activeNonArchiveCount": 342,
-  "demotedWebglCount": 24,
+  "studioDefaultCount": 32,
+  "activeNonArchiveCount": 63,
+  "demotedCinemaCount": 28,
+  "demotedWebglCount": 146,
+  "demotedHardwareCount": 133,
   "physicalScaleTiers": {
-    "1": 137,
-    "2": 147,
-    "3": 282
+    "1": 136,
+    "2": 148,
+    "3": 286
   },
   "supersededRedirects": {
     "geo-volcano-tremor": "cin3d-caldera-infrasound",
@@ -91,6 +93,42 @@
   },
   "completedUpgrades": [
     {
+      "batch": "Kinetic Transformation (Track D)",
+      "queueSlot": 1,
+      "legacyId": null,
+      "cinema3dId": "cin3d-kinetic-curl-accelerator",
+      "status": "completed",
+      "name": "Kinetic Curl Particle Accelerator",
+      "qualityScore": 9.9
+    },
+    {
+      "batch": "Kinetic Transformation (Track D)",
+      "queueSlot": 2,
+      "legacyId": null,
+      "cinema3dId": "cin3d-cymatic-ferrofluid-plate",
+      "status": "completed",
+      "name": "Ferrofluid & Chladni Cymatic Plate",
+      "qualityScore": 9.9
+    },
+    {
+      "batch": "Kinetic Transformation (Track D)",
+      "queueSlot": 3,
+      "legacyId": null,
+      "cinema3dId": "cin3d-deepweb-laser-matrix",
+      "status": "completed",
+      "name": "Deep Web Kinetic Laser Matrix",
+      "qualityScore": 9.9
+    },
+    {
+      "batch": "Kinetic Transformation (Track D)",
+      "queueSlot": 4,
+      "legacyId": null,
+      "cinema3dId": "cin3d-ikeda-acoustic-pyro",
+      "status": "completed",
+      "name": "Ikeda Acoustic Spectrum & Pyro Matrix",
+      "qualityScore": 9.9
+    },
+    {
       "batch": "Batch 6 (Upgrade Queue #1–#5)",
       "queueSlot": 1,
       "legacyId": "qcos-bloch",
@@ -106,7 +144,7 @@
       "cinema3dId": "cin3d-fog-matrix",
       "status": "completed",
       "name": "Volumetric Fog Matrix",
-      "qualityScore": 9.8
+      "qualityScore": 7.2
     },
     {
       "batch": "Batch 6 (Upgrade Queue #1–#5)",
@@ -115,7 +153,7 @@
       "cinema3dId": "cin3d-schlieren-mach",
       "status": "completed",
       "name": "Supersonic Schlieren Mach Diamonds",
-      "qualityScore": 9.8
+      "qualityScore": 7.2
     },
     {
       "batch": "Batch 6 (Upgrade Queue #1–#5)",
@@ -124,7 +162,7 @@
       "cinema3dId": "cin3d-starling-murmuration",
       "status": "completed",
       "name": "Starling Murmuration Twilight Flock",
-      "qualityScore": 9.8
+      "qualityScore": 7.2
     },
     {
       "batch": "Batch 6 (Upgrade Queue #1–#5)",
@@ -133,7 +171,7 @@
       "cinema3dId": "cin3d-brutalist-sanctuary",
       "status": "completed",
       "name": "Brutalist Light Shafts",
-      "qualityScore": 9.8
+      "qualityScore": 7.2
     },
     {
       "batch": "Batch 5 (Upgrade Queue #1–#5)",
@@ -142,7 +180,7 @@
       "cinema3dId": "cin3d-cathedral-rose",
       "status": "completed",
       "name": "Cathedral Rose Window",
-      "qualityScore": 9.8
+      "qualityScore": 7.2
     },
     {
       "batch": "Batch 5 (Upgrade Queue #1–#5)",
@@ -151,7 +189,7 @@
       "cinema3dId": "cin3d-holographic-stage",
       "status": "completed",
       "name": "Holographic Stage",
-      "qualityScore": 9.8
+      "qualityScore": 7.2
     },
     {
       "batch": "Batch 5 (Upgrade Queue #1–#5)",
@@ -178,7 +216,7 @@
       "cinema3dId": "cin3d-neon-gallery",
       "status": "completed",
       "name": "Neon Tubing Gallery",
-      "qualityScore": 9.8
+      "qualityScore": 7.2
     },
     {
       "batch": "Batch 4 (Upgrade Queue #1–#5)",
@@ -187,7 +225,7 @@
       "cinema3dId": "cin3d-gargantua-accretion",
       "status": "completed",
       "name": "Gargantua Relativistic Accretion Disk",
-      "qualityScore": 9.8
+      "qualityScore": 7.2
     },
     {
       "batch": "Batch 4 (Upgrade Queue #1–#5)",
@@ -214,7 +252,7 @@
       "cinema3dId": "cin3d-anamorphic-rig",
       "status": "completed",
       "name": "Anamorphic Cinema Optical Stage",
-      "qualityScore": 9.8
+      "qualityScore": 7.2
     },
     {
       "batch": "Batch 4 (Upgrade Queue #1–#5)",
@@ -223,7 +261,7 @@
       "cinema3dId": "cin3d-bose-einstein",
       "status": "completed",
       "name": "Bose-Einstein Optical Lattice",
-      "qualityScore": 9.8
+      "qualityScore": 7.2
     },
     {
       "batch": "Batch 3 (Upgrade Queue #1–#5)",
@@ -232,7 +270,7 @@
       "cinema3dId": "cin3d-kyoto-bamboo-rain",
       "status": "completed",
       "name": "Kyoto Bamboo Rain",
-      "qualityScore": 9.8
+      "qualityScore": 7.2
     },
     {
       "batch": "Batch 3 (Upgrade Queue #1–#5)",
@@ -241,7 +279,7 @@
       "cinema3dId": "cin3d-venice-canal",
       "status": "completed",
       "name": "Venice Midnight Canal",
-      "qualityScore": 9.8
+      "qualityScore": 7.2
     },
     {
       "batch": "Batch 3 (Upgrade Queue #1–#5)",
@@ -250,7 +288,7 @@
       "cinema3dId": "cin3d-cosmic-web",
       "status": "completed",
       "name": "Dark Matter Cosmic Web",
-      "qualityScore": 9.8
+      "qualityScore": 7.2
     },
     {
       "batch": "Batch 3 (Upgrade Queue #1–#5)",
@@ -259,7 +297,7 @@
       "cinema3dId": "cin3d-ligo-chirp",
       "status": "completed",
       "name": "LIGO Gravity Chirp",
-      "qualityScore": 9.8
+      "qualityScore": 7.2
     },
     {
       "batch": "Batch 3 (Upgrade Queue #1–#5)",
@@ -286,7 +324,7 @@
       "cinema3dId": "cin3d-metro-monorail",
       "status": "completed",
       "name": "Elevated Metropolitan Monorail Corridor",
-      "qualityScore": 9.8
+      "qualityScore": 7.2
     },
     {
       "batch": "Live Audit Pass 2",
@@ -295,7 +333,7 @@
       "cinema3dId": "cin3d-orbital-observatory",
       "status": "completed",
       "name": "Panoramic Orbital Observatory Deck",
-      "qualityScore": 9.8
+      "qualityScore": 7.2
     },
     {
       "batch": "Live Audit Pass 2",
@@ -304,7 +342,7 @@
       "cinema3dId": "cin3d-subglacial-cavern",
       "status": "completed",
       "name": "Crystalline Subglacial Ice Cavern",
-      "qualityScore": 9.8
+      "qualityScore": 7.2
     },
     {
       "batch": "Live Audit Pass 2",
@@ -313,7 +351,7 @@
       "cinema3dId": "cin3d-hydrothermal-vents",
       "status": "completed",
       "name": "Hydrothermal Vents & Deep-Sea Jellyfish",
-      "qualityScore": 9.8
+      "qualityScore": 7.2
     },
     {
       "batch": "Batch 2 (Reference CRT Oscilloscopes)",
@@ -367,7 +405,7 @@
       "cinema3dId": "cin3d-abyssal-ink-gold",
       "status": "completed",
       "name": "Abyssal Ink & Mineral Gold (Cinema 3D)",
-      "qualityScore": 9.8
+      "qualityScore": 7.2
     },
     {
       "batch": "Batch 2 (Fluid CFD)",
@@ -376,7 +414,7 @@
       "cinema3dId": "cin3d-pelagic-swell",
       "status": "completed",
       "name": "Pelagic Storm Swell & Bioluminescent Wake (Cinema 3D)",
-      "qualityScore": 9.8
+      "qualityScore": 7.2
     },
     {
       "batch": "Batch 2 (Fluid CFD)",
@@ -385,7 +423,7 @@
       "cinema3dId": "cin3d-supercell-mesocyclone",
       "status": "completed",
       "name": "Supercell Mesocyclone & Anvil Cloud (Cinema 3D)",
-      "qualityScore": 9.8
+      "qualityScore": 7.2
     },
     {
       "batch": "Batch 1",
@@ -394,7 +432,7 @@
       "cinema3dId": "cin3d-neon-rain",
       "status": "completed",
       "name": "Neon Rain Megastructure (Cinema 3D)",
-      "qualityScore": 9.8
+      "qualityScore": 7.2
     },
     {
       "batch": "Batch 1",
@@ -403,7 +441,7 @@
       "cinema3dId": "cin3d-iceland-aurora",
       "status": "completed",
       "name": "Iceland Aurora Glacier (Cinema 3D)",
-      "qualityScore": 9.8
+      "qualityScore": 7.2
     },
     {
       "batch": "Batch 1",
@@ -412,7 +450,7 @@
       "cinema3dId": "cin3d-solar-eclipse",
       "status": "completed",
       "name": "Solar Eclipse Corona (Cinema 3D)",
-      "qualityScore": 9.7
+      "qualityScore": 7.2
     },
     {
       "batch": "Batch 1",
@@ -421,7 +459,7 @@
       "cinema3dId": "cin3d-dolomites-alpenglow",
       "status": "completed",
       "name": "Dolomites Alpenglow (Cinema 3D)",
-      "qualityScore": 9.8
+      "qualityScore": 7.2
     },
     {
       "batch": "Batch 1",
@@ -430,7 +468,7 @@
       "cinema3dId": "cin3d-sahara-dunes",
       "status": "completed",
       "name": "Sahara Golden Dunes (Cinema 3D)",
-      "qualityScore": 9.7
+      "qualityScore": 7.2
     },
     {
       "batch": "Wave 0",
@@ -439,7 +477,7 @@
       "cinema3dId": "cin3d-caldera-infrasound",
       "status": "completed",
       "name": "Caldera Infrasound (Cinema 3D)",
-      "qualityScore": 9.8
+      "qualityScore": 7.2
     },
     {
       "batch": "Wave 0",
@@ -448,7 +486,7 @@
       "cinema3dId": "cin3d-theia-impact",
       "status": "completed",
       "name": "Theia Planetary Impact (Cinema 3D)",
-      "qualityScore": 9.7
+      "qualityScore": 7.2
     },
     {
       "batch": "Wave 0",
@@ -463,6 +501,32 @@
   "top25UpgradeQueue": [
     {
       "rank": 1,
+      "id": "marine-specimen-trio",
+      "name": "Japanese Marine Specimen Trio · Macro Art",
+      "category": "Living Bioluminescence",
+      "currentEngine": "webgl",
+      "currentQualityScore": 6.9,
+      "physicalScaleTier": 2,
+      "upgradePriority": "high",
+      "conceptImpactScore": 8.7,
+      "targetEngine": "cinema3d",
+      "rationale": "High-concept Living Bioluminescence scene suited for PBR 3D geometry, HDR selective bloom, and physical-scale inertia in SonoraCinemaEngine."
+    },
+    {
+      "rank": 2,
+      "id": "nasa-t38-freedom250",
+      "name": "NASA T-38 Talon · Freedom 250 Livery",
+      "category": "Skunk Works Aerospace",
+      "currentEngine": "webgl",
+      "currentQualityScore": 6.9,
+      "physicalScaleTier": 1,
+      "upgradePriority": "medium",
+      "conceptImpactScore": 8.2,
+      "targetEngine": "cinema3d",
+      "rationale": "High-concept Skunk Works Aerospace scene suited for PBR 3D geometry, HDR selective bloom, and physical-scale inertia in SonoraCinemaEngine."
+    },
+    {
+      "rank": 3,
       "id": "bio8-whale",
       "name": "Aurora Whale Sonar",
       "category": "Living Bioluminescence",
@@ -475,7 +539,7 @@
       "rationale": "High-concept Living Bioluminescence scene suited for PBR 3D geometry, HDR selective bloom, and physical-scale inertia in SonoraCinemaEngine."
     },
     {
-      "rank": 2,
+      "rank": 4,
       "id": "bio8-fireflies",
       "name": "Canopy Fireflies",
       "category": "Living Bioluminescence",
@@ -488,7 +552,7 @@
       "rationale": "High-concept Living Bioluminescence scene suited for PBR 3D geometry, HDR selective bloom, and physical-scale inertia in SonoraCinemaEngine."
     },
     {
-      "rank": 3,
+      "rank": 5,
       "id": "phen-cymatic-water",
       "name": "Faraday Standing-Wave Water Dish",
       "category": "Acoustic Phenomena",
@@ -501,7 +565,7 @@
       "rationale": "High-concept Acoustic Phenomena scene suited for PBR 3D geometry, HDR selective bloom, and physical-scale inertia in SonoraCinemaEngine."
     },
     {
-      "rank": 4,
+      "rank": 6,
       "id": "bio8-fibonacci",
       "name": "Fibonacci Phyllotaxis",
       "category": "Living Bioluminescence",
@@ -514,7 +578,7 @@
       "rationale": "High-concept Living Bioluminescence scene suited for PBR 3D geometry, HDR selective bloom, and physical-scale inertia in SonoraCinemaEngine."
     },
     {
-      "rank": 5,
+      "rank": 7,
       "id": "bio8-koi",
       "name": "Japanese Koi Ripples",
       "category": "Living Bioluminescence",
@@ -527,7 +591,7 @@
       "rationale": "High-concept Living Bioluminescence scene suited for PBR 3D geometry, HDR selective bloom, and physical-scale inertia in SonoraCinemaEngine."
     },
     {
-      "rank": 6,
+      "rank": 8,
       "id": "bio8-monarch",
       "name": "Monarch Wing Scales",
       "category": "Living Bioluminescence",
@@ -540,7 +604,7 @@
       "rationale": "High-concept Living Bioluminescence scene suited for PBR 3D geometry, HDR selective bloom, and physical-scale inertia in SonoraCinemaEngine."
     },
     {
-      "rank": 7,
+      "rank": 9,
       "id": "bio8-nautilus",
       "name": "Nautilus Chamber Spiral",
       "category": "Living Bioluminescence",
@@ -553,7 +617,7 @@
       "rationale": "High-concept Living Bioluminescence scene suited for PBR 3D geometry, HDR selective bloom, and physical-scale inertia in SonoraCinemaEngine."
     },
     {
-      "rank": 8,
+      "rank": 10,
       "id": "phen-aurora-magnetosphere",
       "name": "Planetary Aurora Magnetosphere",
       "category": "Acoustic Phenomena",
@@ -566,7 +630,7 @@
       "rationale": "High-concept Acoustic Phenomena scene suited for PBR 3D geometry, HDR selective bloom, and physical-scale inertia in SonoraCinemaEngine."
     },
     {
-      "rank": 9,
+      "rank": 11,
       "id": "phen-quantum-chamber",
       "name": "Relativistic Cloud Chamber",
       "category": "Acoustic Phenomena",
@@ -579,7 +643,7 @@
       "rationale": "High-concept Acoustic Phenomena scene suited for PBR 3D geometry, HDR selective bloom, and physical-scale inertia in SonoraCinemaEngine."
     },
     {
-      "rank": 10,
+      "rank": 12,
       "id": "bio8-murmuration",
       "name": "Starling Murmuration",
       "category": "Living Bioluminescence",
@@ -592,7 +656,7 @@
       "rationale": "High-concept Living Bioluminescence scene suited for PBR 3D geometry, HDR selective bloom, and physical-scale inertia in SonoraCinemaEngine."
     },
     {
-      "rank": 11,
+      "rank": 13,
       "id": "lit8-arena",
       "name": "Arena Laser Rig",
       "category": "Stage & Architecture",
@@ -605,7 +669,7 @@
       "rationale": "Concert arena volumetric laser truss rig with realistic haze scattering."
     },
     {
-      "rank": 12,
+      "rank": 14,
       "id": "bio8-combjelly",
       "name": "Comb Jelly Ctenophore",
       "category": "Living Bioluminescence",
@@ -618,7 +682,7 @@
       "rationale": "Translucent deep-sea ctenophore with iridescent comb-row bioluminescence & subsurface scattering."
     },
     {
-      "rank": 13,
+      "rank": 15,
       "id": "bio8-coral",
       "name": "Coral Reef Caustics",
       "category": "Living Bioluminescence",
@@ -631,7 +695,46 @@
       "rationale": "Sunlit reef cathedral with animated underwater caustics & volumetric light shafts."
     },
     {
-      "rank": 14,
+      "rank": 16,
+      "id": "lumas-opart-sculpture",
+      "name": "LUMAS 3D Op-Art Topographic Sculpture",
+      "category": "Living Art",
+      "currentEngine": "webgl",
+      "currentQualityScore": 6.9,
+      "physicalScaleTier": 2,
+      "upgradePriority": "medium",
+      "conceptImpactScore": 7.9,
+      "targetEngine": "cinema3d",
+      "rationale": "High-concept Living Art scene suited for PBR 3D geometry, HDR selective bloom, and physical-scale inertia in SonoraCinemaEngine."
+    },
+    {
+      "rank": 17,
+      "id": "cin3d-anamorphic-rig",
+      "name": "Anamorphic Cinema Optical Stage",
+      "category": "Cinema 3D Showcase",
+      "currentEngine": "cinema3d",
+      "currentQualityScore": 7.2,
+      "physicalScaleTier": 1,
+      "upgradePriority": "low",
+      "conceptImpactScore": 7.8,
+      "targetEngine": "cinema3d",
+      "rationale": "High-concept Cinema 3D Showcase scene suited for PBR 3D geometry, HDR selective bloom, and physical-scale inertia in SonoraCinemaEngine."
+    },
+    {
+      "rank": 18,
+      "id": "cin3d-bose-einstein",
+      "name": "Bose-Einstein Optical Lattice",
+      "category": "Cinema 3D Showcase",
+      "currentEngine": "cinema3d",
+      "currentQualityScore": 7.2,
+      "physicalScaleTier": 1,
+      "upgradePriority": "low",
+      "conceptImpactScore": 7.8,
+      "targetEngine": "cinema3d",
+      "rationale": "High-concept Cinema 3D Showcase scene suited for PBR 3D geometry, HDR selective bloom, and physical-scale inertia in SonoraCinemaEngine."
+    },
+    {
+      "rank": 19,
       "id": "kin8-orrery",
       "name": "Brass Celestial Orrery",
       "category": "Kinetic Sculptures",
@@ -644,147 +747,82 @@
       "rationale": "Machined brass celestial orrery with PBR metallic bevels, gear trains & warm rim light."
     },
     {
-      "rank": 15,
-      "id": "kin8-prism",
-      "name": "Glass Prism Dispersion",
-      "category": "Kinetic Sculptures",
-      "currentEngine": "canvas",
-      "currentQualityScore": 6.1,
-      "physicalScaleTier": 3,
-      "upgradePriority": "high",
-      "conceptImpactScore": 7.7,
-      "targetEngine": "cinema3d",
-      "rationale": "Optical crown-glass dispersion prism splitting coherent beams into spectral caustics."
-    },
-    {
-      "rank": 16,
-      "id": "wyland-humpbacks",
-      "name": "Koholā: Humpback Whale Sanctuary",
-      "category": "Wyland Ocean",
-      "currentEngine": "canvas",
-      "currentQualityScore": 6.1,
-      "physicalScaleTier": 2,
-      "upgradePriority": "high",
-      "conceptImpactScore": 7.6,
-      "targetEngine": "cinema3d",
-      "rationale": "Deep Pacific humpback sanctuary with volumetric sunbeams & fluid marine particulates."
-    },
-    {
-      "rank": 17,
-      "id": "3d-synth-grid-canyon",
-      "name": "1984 Tron Vector Canyon & Laser Monolith 3D",
-      "category": "3D Worlds",
-      "currentEngine": "webgl",
-      "currentQualityScore": 6.9,
+      "rank": 20,
+      "id": "cin3d-brutalist-sanctuary",
+      "name": "Brutalist Light Shafts",
+      "category": "Cinema 3D Showcase",
+      "currentEngine": "cinema3d",
+      "currentQualityScore": 7.2,
       "physicalScaleTier": 1,
       "upgradePriority": "low",
-      "conceptImpactScore": 7.5,
+      "conceptImpactScore": 7.8,
       "targetEngine": "cinema3d",
-      "rationale": "High-concept 3D Worlds scene suited for PBR 3D geometry, HDR selective bloom, and physical-scale inertia in SonoraCinemaEngine."
-    },
-    {
-      "rank": 18,
-      "id": "ukiyo-red-fuji",
-      "name": "Fine Wind, Clear Morning (Red Fuji)",
-      "category": "Hokusai Ukiyo-e",
-      "currentEngine": "canvas",
-      "currentQualityScore": 6.1,
-      "physicalScaleTier": 1,
-      "upgradePriority": "high",
-      "conceptImpactScore": 7.5,
-      "targetEngine": "cinema3d",
-      "rationale": "Sculpted volcanic Mt. Fuji massif in stylized dawn atmospheric lighting."
-    },
-    {
-      "rank": 19,
-      "id": "horo-astrarium",
-      "name": "1364 Dondi Astrarium Planetary Orrery",
-      "category": "Precision Horology & Automata",
-      "currentEngine": "canvas",
-      "currentQualityScore": 6.1,
-      "physicalScaleTier": 1,
-      "upgradePriority": "medium",
-      "conceptImpactScore": 7.4,
-      "targetEngine": "cinema3d",
-      "rationale": "High-concept Precision Horology & Automata scene suited for PBR 3D geometry, HDR selective bloom, and physical-scale inertia in SonoraCinemaEngine."
-    },
-    {
-      "rank": 20,
-      "id": "geo-seismograph-drum",
-      "name": "3-Axis Helical Seismograph Drum",
-      "category": "Geophysics & Weather",
-      "currentEngine": "canvas",
-      "currentQualityScore": 6.1,
-      "physicalScaleTier": 1,
-      "upgradePriority": "medium",
-      "conceptImpactScore": 7.4,
-      "targetEngine": "cinema3d",
-      "rationale": "High-concept Geophysics & Weather scene suited for PBR 3D geometry, HDR selective bloom, and physical-scale inertia in SonoraCinemaEngine."
+      "rationale": "High-concept Cinema 3D Showcase scene suited for PBR 3D geometry, HDR selective bloom, and physical-scale inertia in SonoraCinemaEngine."
     },
     {
       "rank": 21,
-      "id": "jet-f117-stealth-rcs",
-      "name": "F-117A Nighthawk Faceted Stealth RCS",
-      "category": "Skunk Works Aerospace",
-      "currentEngine": "canvas",
-      "currentQualityScore": 6.1,
+      "id": "cin3d-caldera-infrasound",
+      "name": "Caldera Infrasound (Cinema 3D)",
+      "category": "Cinema 3D Showcase",
+      "currentEngine": "cinema3d",
+      "currentQualityScore": 7.2,
       "physicalScaleTier": 1,
-      "upgradePriority": "medium",
-      "conceptImpactScore": 7.4,
+      "upgradePriority": "low",
+      "conceptImpactScore": 7.8,
       "targetEngine": "cinema3d",
-      "rationale": "High-concept Skunk Works Aerospace scene suited for PBR 3D geometry, HDR selective bloom, and physical-scale inertia in SonoraCinemaEngine."
+      "rationale": "High-concept Cinema 3D Showcase scene suited for PBR 3D geometry, HDR selective bloom, and physical-scale inertia in SonoraCinemaEngine."
     },
     {
       "rank": 22,
-      "id": "jet-f22-vector-hud",
-      "name": "F-22A Raptor 2D Thrust-Vectoring HUD",
-      "category": "Skunk Works Aerospace",
-      "currentEngine": "canvas",
-      "currentQualityScore": 6.1,
+      "id": "cin3d-cathedral-rose",
+      "name": "Cathedral Rose Window",
+      "category": "Cinema 3D Showcase",
+      "currentEngine": "cinema3d",
+      "currentQualityScore": 7.2,
       "physicalScaleTier": 1,
-      "upgradePriority": "medium",
-      "conceptImpactScore": 7.4,
+      "upgradePriority": "low",
+      "conceptImpactScore": 7.8,
       "targetEngine": "cinema3d",
-      "rationale": "High-concept Skunk Works Aerospace scene suited for PBR 3D geometry, HDR selective bloom, and physical-scale inertia in SonoraCinemaEngine."
+      "rationale": "High-concept Cinema 3D Showcase scene suited for PBR 3D geometry, HDR selective bloom, and physical-scale inertia in SonoraCinemaEngine."
     },
     {
       "rank": 23,
-      "id": "astro-hr-diagram",
-      "name": "Hertzsprung-Russell Stellar Luminosity",
-      "category": "Astrophysics & Space",
-      "currentEngine": "canvas",
-      "currentQualityScore": 6.1,
+      "id": "cin3d-cosmic-web",
+      "name": "Dark Matter Cosmic Web",
+      "category": "Cinema 3D Showcase",
+      "currentEngine": "cinema3d",
+      "currentQualityScore": 7.2,
       "physicalScaleTier": 1,
-      "upgradePriority": "medium",
-      "conceptImpactScore": 7.4,
+      "upgradePriority": "low",
+      "conceptImpactScore": 7.8,
       "targetEngine": "cinema3d",
-      "rationale": "High-concept Astrophysics & Space scene suited for PBR 3D geometry, HDR selective bloom, and physical-scale inertia in SonoraCinemaEngine."
+      "rationale": "High-concept Cinema 3D Showcase scene suited for PBR 3D geometry, HDR selective bloom, and physical-scale inertia in SonoraCinemaEngine."
     },
     {
       "rank": 24,
-      "id": "astro-jwst-nirspec",
-      "name": "JWST NIRSpec Infrared Spectroscopy",
-      "category": "Astrophysics & Space",
-      "currentEngine": "canvas",
-      "currentQualityScore": 6.1,
+      "id": "cin3d-dolomites-alpenglow",
+      "name": "Dolomites Alpenglow (Cinema 3D)",
+      "category": "Cinema 3D Showcase",
+      "currentEngine": "cinema3d",
+      "currentQualityScore": 7.2,
       "physicalScaleTier": 1,
-      "upgradePriority": "medium",
-      "conceptImpactScore": 7.4,
+      "upgradePriority": "low",
+      "conceptImpactScore": 7.8,
       "targetEngine": "cinema3d",
-      "rationale": "High-concept Astrophysics & Space scene suited for PBR 3D geometry, HDR selective bloom, and physical-scale inertia in SonoraCinemaEngine."
+      "rationale": "High-concept Cinema 3D Showcase scene suited for PBR 3D geometry, HDR selective bloom, and physical-scale inertia in SonoraCinemaEngine."
     },
     {
       "rank": 25,
-      "id": "astro-exoplanet-transit",
-      "name": "Kepler/TESS Exoplanet Transit Photometry",
-      "category": "Astrophysics & Space",
-      "currentEngine": "canvas",
-      "currentQualityScore": 6.1,
+      "id": "cin3d-gargantua-accretion",
+      "name": "Gargantua Relativistic Accretion Disk",
+      "category": "Cinema 3D Showcase",
+      "currentEngine": "cinema3d",
+      "currentQualityScore": 7.2,
       "physicalScaleTier": 1,
-      "upgradePriority": "medium",
-      "conceptImpactScore": 7.4,
+      "upgradePriority": "low",
+      "conceptImpactScore": 7.8,
       "targetEngine": "cinema3d",
-      "rationale": "High-concept Astrophysics & Space scene suited for PBR 3D geometry, HDR selective bloom, and physical-scale inertia in SonoraCinemaEngine."
+      "rationale": "High-concept Cinema 3D Showcase scene suited for PBR 3D geometry, HDR selective bloom, and physical-scale inertia in SonoraCinemaEngine."
     }
   ]
 }

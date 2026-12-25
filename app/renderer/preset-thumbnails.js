@@ -399,7 +399,17 @@ function renderPresetToTargetCanvas(targetCanvas, preset, isLight) {
     cEng.setTheme(Boolean(isLight));
     cEng.setStageLighting?.(1.04, 1.0, 0);
     const audio = getShowcaseAudioData(18, 24);
-    const thumbTime = preset.id === 'cin3d-metro-monorail' ? 0.25 : 3.6;
+    const thumbTime = preset.id === 'cin3d-metro-monorail'
+      ? 0.25
+      : preset.id === 'cin3d-kinetic-curl-accelerator'
+        ? 2.4
+        : preset.id === 'cin3d-cymatic-ferrofluid-plate'
+          ? 2.6
+          : preset.id === 'cin3d-deepweb-laser-matrix'
+            ? 2.2
+            : preset.id === 'cin3d-ikeda-acoustic-pyro'
+              ? 2.8
+              : 3.6;
     const captured = cEng.renderThumbnail(preset.cinemaMode || 'caldera-infrasound', audio, thumbTime);
     tctx.fillStyle = '#070606';
     tctx.fillRect(0, 0, tw, th);
@@ -438,7 +448,7 @@ function drawCachedUrl(targetCanvas, url) {
 function cacheKeyFor(preset, isLight) {
   const ver = preset.id === 'cin3d-metro-monorail'
     ? 'v26'
-    : (preset.id === 'cin3d-orbital-observatory' ? 'v23' : 'v22');
+    : 'v23';
   return `${ver}:${isLight ? 'L' : 'D'}:${preset.id}:${preset.engine}:${preset.canvasMode || preset.shaderMode || preset.cinemaMode || ''}:${preset.accent || preset.color || ''}:${preset.options?.gradient || ''}`;
 }
 

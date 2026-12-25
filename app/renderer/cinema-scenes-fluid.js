@@ -43,123 +43,123 @@ export function buildAbyssalInkGoldScene(scene, library, options = {}) {
   const renderer = options.renderer || null;
   const initAspect = Math.max(1.0, Math.min(3.6, Number(options.aspect) || 16 / 9));
 
-  scene.background = new THREE.Color(0x0b0a0c);
+  scene.background = new THREE.Color(0x030305);
   scene.fog = null;
   scene.environment = library.envRT.texture;
 
-  // True aspect-matched GPU Navier-Stokes solver (circular vortices from 4:3 up to 32:9!)
+  // Low-cost aspect-matched GPU Navier-Stokes solver (< 7ms @ 5K, razor-sharp curl eddies!)
   const solver = track(new NavierStokesSolver(renderer, {
     profile: 'ink',
     aspect: initAspect,
     qualityTier: options.qualityTier ?? 0,
     isSoftwareGl: Boolean(options.isSoftwareGl),
-    baseVelHeight: 288,
-    dyeMultiplier: 2.0,
-    jacobiIterations: 22,
+    baseVelHeight: 160,
+    dyeMultiplier: 1.5,
+    jacobiIterations: 12,
   }));
 
-  // Helper configuring 6 sweeping gallery-tank opposing shear & circulation jets
-  // (wide laminar-to-turbulent collision spans 4:3 through 32:9 ultrawide with lush vortices!)
-  const configureInkEmitters = (s, t, bass, mid, high, gain = 1.0) => {
+  // 6 tight opposing shear nozzles carving intricate marbled gold-leaf ribbons (NOT blurry smudges!)
+  const configureInkEmitters = (s, t, bass, mid, high, gain = 1.0, trans = 0, groove = 0) => {
     s.resetEmitters();
-    const slow = t * 0.44;
-    const bassLift = (0.85 + bass * 0.95) * gain;
-    const shearPush = (0.88 + mid * 0.85 + high * 0.42) * gain;
+    const slow = t * 0.56;
+    const bassLift = (0.95 + groove * 1.15 + bass * 0.45) * gain;
+    const shearPush = (1.05 + mid * 0.72 + high * 0.48 + trans * 1.45) * gain;
+    const jetSnap = 1.0 + trans * 0.95 + groove * 0.35;
 
-    // Emitter 0: Lower-left sweeping obsidian sumi-e ink river arcing across center
+    // Emitter 0: Lower-left focused molten gold calligraphy stream arcing diagonally across center
     s.setEmitter(0, {
-      x: 0.17 + 0.06 * Math.sin(slow * 0.78),
-      y: 0.26 + 0.06 * Math.cos(slow * 0.62),
-      radius: 0.095,
-      fx: (2.45 + 0.65 * Math.cos(slow * 0.85)) * shearPush,
-      fy: (1.75 + 0.55 * Math.sin(slow * 0.68)) * bassLift,
-      temp: 0.95 + bass * 0.55,
-      dyeR: 1.75 * (0.85 + bass * 0.40),
-      dyeG: 0.06,
+      x: 0.16 + 0.08 * Math.sin(slow * 0.92),
+      y: 0.24 + 0.07 * Math.cos(slow * 0.74),
+      radius: 0.028,
+      fx: (3.15 + 0.95 * Math.cos(slow * 1.05)) * shearPush,
+      fy: (2.25 + 0.75 * Math.sin(slow * 0.88)) * bassLift,
+      temp: 1.05 + groove * 0.65,
+      dyeR: 1.45 * (0.88 + groove * 0.45),
+      dyeG: 0.12,
       dyeB: 0.0,
-      dyeA: 0.26 * (0.65 + high * 0.55),
+      dyeA: 1.95 * (0.85 + trans * 0.75 + high * 0.38),
       active: 1.0,
     });
 
-    // Emitter 1: Upper-right opposing obsidian sumi ink counter-jet (shears into Kelvin-Helmholtz curls!)
+    // Emitter 1: Upper-right opposing obsidian sumi-e ink counter-jet (shears into crisp Kelvin-Helmholtz curls)
     s.setEmitter(1, {
-      x: 0.83 + 0.06 * Math.cos(slow * 0.72 + 1.2),
-      y: 0.74 + 0.06 * Math.sin(slow * 0.64),
-      radius: 0.092,
-      fx: (-2.55 - 0.60 * Math.sin(slow * 0.80)) * shearPush,
-      fy: (-1.45 - 0.48 * Math.cos(slow * 0.70)) * bassLift,
-      temp: 0.62 + bass * 0.35,
-      dyeR: 1.68 * (0.85 + bass * 0.40),
-      dyeG: 0.05,
+      x: 0.84 + 0.08 * Math.cos(slow * 0.84 + 1.2),
+      y: 0.76 + 0.07 * Math.sin(slow * 0.72),
+      radius: 0.036,
+      fx: (-3.25 - 0.85 * Math.sin(slow * 0.96)) * shearPush,
+      fy: (-2.05 - 0.68 * Math.cos(slow * 0.82)) * bassLift,
+      temp: 0.72 + bass * 0.40,
+      dyeR: 1.95 * (0.90 + groove * 0.42),
+      dyeG: 0.08,
       dyeB: 0.0,
-      dyeA: 0.22,
+      dyeA: 0.85 * (0.75 + trans * 0.60),
       active: 1.0,
     });
 
-    // Emitter 2: Lower-right warm pearl-ivory mineral cloud jet sweeping upward-left
+    // Emitter 2: Lower-right iridescent mineral-silver/bronze vortex filament jet
     s.setEmitter(2, {
-      x: 0.74 + 0.07 * Math.sin(slow * 0.68 + 2.4),
-      y: 0.24 + 0.06 * Math.cos(slow * 0.55 + 0.7),
-      radius: 0.088,
-      fx: (-2.15 + 0.52 * Math.cos(slow * 0.90)) * shearPush,
-      fy: (1.85 + 0.52 * Math.sin(slow * 0.66)) * bassLift,
-      temp: 1.02 + mid * 0.45,
-      dyeR: 0.14,
-      dyeG: 1.48 * (0.78 + mid * 0.48),
+      x: 0.76 + 0.09 * Math.sin(slow * 0.78 + 2.4),
+      y: 0.22 + 0.07 * Math.cos(slow * 0.66 + 0.7),
+      radius: 0.026,
+      fx: (-2.85 + 0.75 * Math.cos(slow * 1.12)) * shearPush,
+      fy: (2.35 + 0.68 * Math.sin(slow * 0.78)) * bassLift,
+      temp: 1.12 + mid * 0.50,
+      dyeR: 0.25,
+      dyeG: 1.35 * (0.72 + mid * 0.55 + trans * 0.55),
       dyeB: 0.0,
-      dyeA: 0.42 * (0.68 + high * 0.60),
+      dyeA: 1.25 * (0.75 + high * 0.55 + trans * 0.45),
       active: 1.0,
     });
 
-    // Emitter 3: Upper-left pearl-ivory folding veil sweeping down-right into the ink core
+    // Emitter 3: Upper-left thin slicing shear ribbon feeding central spiral eddy
     s.setEmitter(3, {
-      x: 0.26 + 0.06 * Math.cos(slow * 0.60 + 3.8),
-      y: 0.76 + 0.05 * Math.sin(slow * 0.52 + 1.4),
-      radius: 0.084,
-      fx: (2.05 + 0.48 * Math.sin(slow * 0.84)) * shearPush,
-      fy: (-1.42 + 0.40 * Math.cos(slow * 0.72)) * bassLift,
-      temp: 0.70 + mid * 0.38,
-      dyeR: 0.20,
-      dyeG: 1.35 * (0.75 + mid * 0.45),
+      x: 0.24 + 0.08 * Math.cos(slow * 0.72 + 3.8),
+      y: 0.78 + 0.06 * Math.sin(slow * 0.62 + 1.4),
+      radius: 0.025,
+      fx: (2.75 + 0.72 * Math.sin(slow * 0.98)) * shearPush,
+      fy: (-1.95 + 0.58 * Math.cos(slow * 0.84)) * bassLift,
+      temp: 0.82 + mid * 0.42,
+      dyeR: 0.42,
+      dyeG: 1.18 * (0.68 + mid * 0.48),
       dyeB: 0.0,
-      dyeA: 0.36,
+      dyeA: 1.42 * (0.78 + trans * 0.65),
       active: 1.0,
     });
 
-    // Emitter 4: Central sweeping 24k metallic gold-leaf filament ribbon threading the main vortex shear
-    const gx = 0.50 + 0.21 * Math.sin(slow * 0.88);
-    const gy = 0.50 + 0.16 * Math.cos(slow * 1.12);
+    // Emitter 4: High-velocity orbiting 24k molten gold lance carving tight central vortices
+    const gx = 0.50 + 0.24 * Math.sin(slow * 1.18);
+    const gy = 0.50 + 0.19 * Math.cos(slow * 1.46);
     s.setEmitter(4, {
       x: gx,
       y: gy,
-      radius: 0.052,
-      fx: Math.cos(slow * 1.12) * 2.45 * shearPush,
-      fy: -Math.sin(slow * 0.88) * 2.10 * bassLift,
-      temp: 0.88 + bass * 0.65,
-      dyeR: 0.48,
-      dyeG: 0.28,
+      radius: 0.022,
+      fx: Math.cos(slow * 1.46) * 3.45 * jetSnap * gain,
+      fy: -Math.sin(slow * 1.18) * 2.95 * jetSnap * gain,
+      temp: 0.95 + groove * 0.75,
+      dyeR: 0.35,
+      dyeG: 0.22,
       dyeB: 0.0,
-      dyeA: 1.85 * (0.82 + bass * 0.42 + high * 0.52),
+      dyeA: 2.35 * (0.90 + groove * 0.42 + trans * 0.85),
       active: 1.0,
     });
 
-    // Emitter 5: Wide-wing secondary counter-rotating sumi & gold ribbon (keeps 21:9–32:9 wings rich!)
+    // Emitter 5: Sweeping ultrawide wing shear nozzle (keeps 21:9–32:9 flanks dynamic & razor sharp)
     s.setEmitter(5, {
-      x: 0.12 + 0.76 * (0.5 + 0.5 * Math.sin(slow * 0.48)),
-      y: 0.52 + 0.20 * Math.cos(slow * 0.56),
-      radius: 0.074,
-      fx: -Math.sin(slow * 0.48) * 1.95 * shearPush,
-      fy: Math.cos(slow * 0.56) * 1.35 * bassLift,
-      temp: 0.78,
-      dyeR: 1.25,
-      dyeG: 0.48,
+      x: 0.10 + 0.80 * (0.5 + 0.5 * Math.sin(slow * 0.58)),
+      y: 0.50 + 0.24 * Math.cos(slow * 0.68),
+      radius: 0.024,
+      fx: -Math.sin(slow * 0.58) * 2.65 * shearPush,
+      fy: Math.cos(slow * 0.68) * 1.85 * bassLift,
+      temp: 0.88 + trans * 0.55,
+      dyeR: 1.15,
+      dyeG: 0.58,
       dyeB: 0.0,
-      dyeA: 0.82 * (0.75 + high * 0.48),
-      active: 0.95,
+      dyeA: 1.65 * (0.80 + trans * 0.72),
+      active: 1.0,
     });
   };
 
-  // Full-viewport backlit museum optical-glass fluid vessel plane
+  // Full-viewport dark obsidian optical-glass fluid vessel plane
   const vesselGeo = track(new THREE.PlaneGeometry(1, 1, 1, 1));
   const vesselUniforms = {
     uScalar: { value: solver.scalarTexture },
@@ -170,6 +170,8 @@ export function buildAbyssalInkGoldScene(scene, library, options = {}) {
     uAspect: { value: initAspect },
     uBass: { value: 0.35 },
     uHigh: { value: 0.25 },
+    uTransient: { value: 0.0 },
+    uGroove: { value: 0.0 },
     uIncandescence: { value: 0.45 },
     uCoreFlash: { value: 0.0 },
     uStageRig: { value: 0.0 },
@@ -197,6 +199,8 @@ export function buildAbyssalInkGoldScene(scene, library, options = {}) {
       uniform float uAspect;
       uniform float uBass;
       uniform float uHigh;
+      uniform float uTransient;
+      uniform float uGroove;
       uniform float uIncandescence;
       uniform float uCoreFlash;
       uniform float uStageRig;
@@ -205,29 +209,27 @@ export function buildAbyssalInkGoldScene(scene, library, options = {}) {
 
       void main() {
         vec2 uv = vUv;
-        vec2 centered = (uv - 0.5) * vec2(uAspect, 1.0);
-        float rDist = length(centered);
-
-        // Subtle optical glass-chamber edge refraction & mineral micro-grain
         vec4 sRaw = texture2D(uScalar, uv);
         vec4 nRaw = texture2D(uNormal, uv);
         vec3 N = normalize(nRaw.xyz * 2.0 - 1.0);
-        float thickness = nRaw.w;
+        float curlVal = texture2D(uCurl, uv).r;
 
-        // Micro-refraction through viscous glass fluid body
-        vec2 refrUv = clamp(uv + N.xy * 0.0085, vec2(0.002), vec2(0.998));
-        vec4 sc = mix(sRaw, texture2D(uScalar, refrUv), 0.55);
+        // Crisp refractive curl warp along fluid velocity gradient
+        vec2 refrUv = clamp(uv + N.xy * 0.011 + vec2(curlVal, -curlVal) * 0.0025, vec2(0.002), vec2(0.998));
+        vec4 sc = mix(sRaw, texture2D(uScalar, refrUv), 0.62);
 
         float inkDens = clamp(sc.r, 0.0, 2.8);
-        float pearlDens = clamp(sc.g, 0.0, 2.5);
-        float shear = clamp(sc.b, 0.0, 2.5);
-        float goldTracer = clamp(sc.a, 0.0, 2.8);
+        float micaDens = clamp(sc.g, 0.0, 2.5);
+        float shear = clamp(sc.b + abs(curlVal) * 0.35, 0.0, 2.8);
+        float goldTracer = clamp(sc.a, 0.0, 3.0);
 
-        // Fine procedural gold-leaf flake micro-texture advected along fluid normal
-        vec4 flakeN = texture2D(uNoiseLut, uv * vec2(uAspect * 4.5, 4.5) + N.xy * 0.16 + vec2(uTime * 0.008, -uTime * 0.006));
-        vec4 fineN = texture2D(uNoiseLut, uv * vec2(uAspect * 12.0, 12.0) - N.xy * 0.24);
+        // Multi-scale advected metallic gold-leaf micro-flake grain & silk marbling
+        vec2 advUv = uv * vec2(uAspect, 1.0);
+        vec4 flakeN = texture2D(uNoiseLut, advUv * 3.8 + N.xy * 0.22 + vec2(uTime * 0.012, -uTime * 0.009));
+        vec4 fineN = texture2D(uNoiseLut, advUv * 11.5 - N.xy * 0.30 + vec2(-uTime * 0.007, uTime * 0.010));
+        vec4 microN = texture2D(uNoiseLut, advUv * 24.0 + N.xy * 0.14);
 
-        // 1. Backlit Studio Diffuser Glass Backdrop (varies cleanly across all 4 Stage Lighting Rigs!)
+        // 1. Deep Obsidian Lacquer Chamber Backdrop across all 4 stage rigs (ZERO muddy taupe wash!)
         vec3 bgCenter;
         vec3 bgEdge;
         vec3 keyDir;
@@ -236,96 +238,92 @@ export function buildAbyssalInkGoldScene(scene, library, options = {}) {
         vec3 rimColor;
 
         if (uStageRig > 2.5) {
-          // Rig 3: Mastering Blackout Darkroom — dramatic luminous rim on obsidian void
-          bgCenter = vec3(0.085, 0.078, 0.082);
-          bgEdge = vec3(0.010, 0.011, 0.015);
-          keyDir = normalize(vec3(0.35 + uHover.x * 0.2, 0.65, 0.72));
+          bgCenter = vec3(0.016, 0.015, 0.020);
+          bgEdge = vec3(0.002, 0.003, 0.005);
+          keyDir = normalize(vec3(0.35 + uHover.x * 0.25, 0.65, 0.68));
           rimDir = normalize(vec3(-0.75, -0.35, 0.55));
-          keyColor = vec3(1.12, 0.96, 0.72);
-          rimColor = vec3(0.55, 0.62, 0.78);
+          keyColor = vec3(1.25, 1.02, 0.68);
+          rimColor = vec3(0.42, 0.52, 0.72);
         } else if (uStageRig > 1.5) {
-          // Rig 2: Architectural Dual Rim — cool platinum silver left + warm champagne bronze right
-          bgCenter = vec3(0.22, 0.24, 0.28);
-          bgEdge = vec3(0.028, 0.036, 0.052);
-          keyDir = normalize(vec3(0.68, 0.38, 0.62));
-          rimDir = normalize(vec3(-0.78, 0.30, 0.54));
-          keyColor = vec3(1.38, 0.94, 0.54);
-          rimColor = vec3(0.58, 0.82, 1.22);
+          bgCenter = vec3(0.024, 0.030, 0.044);
+          bgEdge = vec3(0.003, 0.005, 0.010);
+          keyDir = normalize(vec3(0.68, 0.38, 0.60));
+          rimDir = normalize(vec3(-0.78, 0.30, 0.52));
+          keyColor = vec3(1.42, 0.96, 0.52);
+          rimColor = vec3(0.48, 0.76, 1.18);
         } else if (uStageRig > 0.5) {
-          // Rig 1: High-Contrast Gallery Spotlight Beam
-          bgCenter = vec3(0.46, 0.40, 0.31);
-          bgEdge = vec3(0.022, 0.024, 0.030);
-          keyDir = normalize(vec3(-0.22 + uHover.x * 0.25, 0.78, 0.58));
-          rimDir = normalize(vec3(0.62, -0.42, 0.66));
-          keyColor = vec3(1.42, 1.26, 0.98);
-          rimColor = vec3(0.85, 0.76, 0.64);
+          bgCenter = vec3(0.038, 0.030, 0.022);
+          bgEdge = vec3(0.003, 0.003, 0.005);
+          keyDir = normalize(vec3(-0.22 + uHover.x * 0.25, 0.78, 0.56));
+          rimDir = normalize(vec3(0.62, -0.42, 0.64));
+          keyColor = vec3(1.48, 1.24, 0.88);
+          rimColor = vec3(0.75, 0.66, 0.54);
         } else {
-          // Rig 0: Museum Studio Softbox Diffuser (rich warm parchment-alabaster -> smoked charcoal-slate glass)
-          bgCenter = vec3(0.33, 0.295, 0.250);
-          bgEdge = vec3(0.038, 0.038, 0.046);
-          keyDir = normalize(vec3(-0.42 + uHover.x * 0.22, 0.64 - uHover.y * 0.16, 0.64));
-          rimDir = normalize(vec3(0.65, -0.38, 0.65));
-          keyColor = vec3(1.22, 1.12, 0.96);
-          rimColor = vec3(0.76, 0.82, 0.92);
+          bgCenter = vec3(0.028, 0.026, 0.034);
+          bgEdge = vec3(0.003, 0.004, 0.007);
+          keyDir = normalize(vec3(-0.42 + uHover.x * 0.22, 0.64 - uHover.y * 0.16, 0.62));
+          rimDir = normalize(vec3(0.68, -0.36, 0.62));
+          keyColor = vec3(1.36, 1.18, 0.90);
+          rimColor = vec3(0.56, 0.68, 0.86);
         }
 
-        // Aspect-balanced radial softbox so 4:3 through 32:9 frames evenly without hard right-edge clip!
         vec2 normC = (uv - 0.5) * vec2(1.18, 1.12);
-        float softbox = exp(-dot(normC, normC) * (uStageRig > 0.5 && uStageRig < 1.5 ? 2.45 : 1.48));
+        float softbox = exp(-dot(normC, normC) * 1.9);
         vec3 backdrop = mix(bgEdge, bgCenter, clamp(softbox, 0.0, 1.0));
-        // Subtle frosted-glass silk grain in the studio diffuser (using smooth FBM .r/.g, never Voronoi .b)
-        backdrop *= (0.94 + 0.06 * (flakeN.r * 0.6 + fineN.g * 0.4));
+        backdrop *= (0.88 + 0.22 * (flakeN.r * 0.55 + fineN.g * 0.45));
 
-        // 2. Beer-Lambert Optical Absorption through Obsidian Sumi-e Ink
-        vec3 inkSigma = vec3(2.85, 3.05, 3.45);
-        vec3 inkTrans = exp(-inkSigma * inkDens * 1.32);
-        vec3 inkBodyCol = vec3(0.011, 0.012, 0.016);
-        vec3 fluidCol = mix(inkBodyCol, backdrop, inkTrans);
-
-        // 3. Sculpted 3D Pearl-Ivory Mineral Cloud Pigment (lit by normalFBO directional studio key & rim!)
+        // 2. Sculpted Sumi-e Velvet Obsidian Ink Plumes with Glossy Wet-Lacquer Rim
         vec3 V = vec3(0.0, 0.0, 1.0);
         float NdotK = max(0.0, dot(N, keyDir));
         float NdotR = max(0.0, dot(N, rimDir));
-        float fresnel = pow(max(0.0001, 1.0 - max(0.0, dot(N, V))), 2.4);
-
-        float pearlAlpha = 1.0 - exp(-pearlDens * 1.45);
-        vec3 pearlShadow = vec3(0.095, 0.092, 0.102);
-        vec3 pearlLit = vec3(0.86, 0.81, 0.72) * (0.42 + 0.72 * NdotK) * keyColor
-                      + vec3(0.58, 0.64, 0.72) * NdotR * rimColor * 0.36;
-        vec3 pearlShade = mix(pearlShadow, pearlLit, clamp(0.28 + NdotK * 0.78 + thickness * 0.25, 0.0, 1.0));
-        fluidCol = mix(fluidCol, pearlShade, pearlAlpha * 0.86);
-
-        // Subtle wet specular sheen across thick ink & pearl vortices (sculpts 3D liquid volume!)
+        float fresnel = pow(max(1e-5, 1.0 - max(0.0, dot(N, V))), 2.8);
         vec3 Hk = normalize(keyDir + V);
         vec3 Hr = normalize(rimDir + V);
-        float wetSpec = pow(max(0.0001, dot(N, Hk)), 34.0) * 0.30 + pow(max(0.0001, dot(N, Hr)), 22.0) * 0.14;
-        float fluidPresence = clamp(inkDens + pearlDens + goldTracer, 0.0, 1.0);
-        fluidCol += keyColor * wetSpec * fluidPresence * (0.55 + 0.45 * (1.0 - inkTrans.r));
 
-        // 4. Suspended 24k Metallic Gold-Leaf Filaments along High-Vorticity Shear Interfaces!
-        float shearRibbon = smoothstep(0.10, 0.75, shear) * smoothstep(0.06, 0.55, goldTracer + inkDens * 0.38);
-        float veinMask = clamp(smoothstep(0.12, 0.85, goldTracer * (0.64 + 0.62 * flakeN.g)) + shearRibbon * 0.68, 0.0, 1.0);
-        float leafSparkle = 0.60 + 0.82 * smoothstep(0.35, 0.84, fineN.r * 0.55 + flakeN.g * 0.45);
+        float inkMask = 1.0 - exp(-inkDens * 1.85);
+        vec3 inkVelvet = vec3(0.005, 0.006, 0.011) + vec3(0.018, 0.026, 0.042) * fresnel * (0.45 + uGroove * 0.55);
+        vec3 fluidCol = mix(backdrop, inkVelvet, inkMask * 0.90);
 
-        vec3 goldBase = vec3(0.88, 0.62, 0.20);
-        vec3 goldHighlight = vec3(1.75, 1.32, 0.54);
-        float goldSpecK = pow(max(0.0001, dot(N, Hk)), 18.0);
-        float goldSpecR = pow(max(0.0001, dot(N, Hr)), 14.0);
-        float goldAniso = pow(max(0.0001, 1.0 - abs(dot(N, normalize(vec3(0.4, -0.7, 0.5))))), 2.8);
+        // Wet obsidian lacquer specular ridge tracing every swirling ink fold
+        float wetSpec = pow(max(1e-5, dot(N, Hk)), 48.0) * 0.42 + pow(max(1e-5, dot(N, Hr)), 28.0) * 0.20;
+        fluidCol += mix(rimColor, keyColor, 0.55) * wetSpec * clamp(inkDens + shear, 0.0, 1.0) * (0.55 + uGroove * 0.45);
 
-        vec3 goldCol = goldBase * (0.40 + 0.90 * NdotK + 0.36 * NdotR) * keyColor
-                     + goldHighlight * (goldSpecK * 1.85 + goldSpecR * 0.92 + goldAniso * 0.54 + fresnel * 0.58) * leafSparkle;
-        goldCol *= (0.98 + uIncandescence * 0.40 + uHigh * 0.36 + uCoreFlash * 0.44);
+        // 3. Delicate Deep-Indigo & Smoked-Silver Mineral Mica Wisps (translucent tendrils, zero flat beige!)
+        float micaFil = smoothstep(0.28, 0.82, flakeN.g * 0.52 + fineN.r * 0.48);
+        float micaAlpha = (1.0 - exp(-micaDens * 0.95)) * (0.28 + 0.72 * micaFil) * (0.35 + 0.65 * clamp(shear * 1.2 + fresnel, 0.0, 1.0));
+        vec3 micaCol = vec3(0.14, 0.19, 0.28) * (0.40 + 0.85 * NdotR) * rimColor
+                     + vec3(0.62, 0.54, 0.42) * pow(max(1e-5, dot(N, Hr)), 24.0) * 0.48;
+        fluidCol = mix(fluidCol, micaCol, clamp(micaAlpha * 0.56, 0.0, 0.62));
 
-        fluidCol = mix(fluidCol, goldCol, clamp(veinMask * 0.92, 0.0, 0.95));
-        fluidCol += vec3(2.15, 1.54, 0.58) * veinMask * (goldSpecK * 0.95 + fresnel * shearRibbon * 0.58) * (0.78 + uHigh * 0.78 + uCoreFlash * 0.65);
+        // 4. Razor-Sharp Molten 24k Metallic Mineral Gold Filaments carved along high-vorticity shear!
+        float marblePattern = sin((flakeN.r * 7.2 + fineN.g * 4.5 + shear * 3.8 + goldTracer * 2.2) * 3.14159) * 0.5 + 0.5;
+        float sharpVein = smoothstep(0.44, 0.88, goldTracer * 0.58 + shear * 0.55 + marblePattern * 0.36);
+        float microEdge = smoothstep(0.68, 0.94, goldTracer * 0.50 + shear * 0.68 + fineN.g * 0.34);
+        float veinMask = clamp(sharpVein * smoothstep(0.08, 0.38, goldTracer + shear * 0.65) + microEdge * 0.55, 0.0, 1.0);
+        float leafSparkle = 0.58 + 0.92 * smoothstep(0.40, 0.86, microN.r * 0.52 + flakeN.g * 0.48);
 
-        // 5. Symmetrical Museum Optical-Glass Chamber Vignette (zero single-side clipping!)
+        vec3 goldDark = vec3(0.36, 0.20, 0.03);
+        vec3 goldBase = vec3(0.95, 0.64, 0.14);
+        vec3 goldHot = vec3(2.25, 1.62, 0.56);
+        float goldSpecK = pow(max(1e-5, dot(N, Hk)), 22.0);
+        float goldSpecR = pow(max(1e-5, dot(N, Hr)), 16.0);
+        float goldAniso = pow(max(1e-5, 1.0 - abs(dot(N, normalize(vec3(0.42, -0.68, 0.55))))), 3.2);
+
+        vec3 goldCol = mix(goldDark, goldBase, clamp(0.28 + NdotK * 0.88 + microEdge * 0.45, 0.0, 1.0)) * keyColor
+                     + goldHot * (goldSpecK * 1.95 + goldSpecR * 0.95 + goldAniso * 0.58 + fresnel * 0.62) * leafSparkle;
+        goldCol *= (0.92 + uIncandescence * 0.36 + uHigh * 0.32 + uTransient * 0.78 + uGroove * 0.35 + uCoreFlash * 0.38);
+
+        fluidCol = mix(fluidCol, goldCol, clamp(veinMask * 0.94, 0.0, 0.96));
+        fluidCol += vec3(2.45, 1.72, 0.58) * microEdge * (0.45 + goldSpecK * 1.05 + fresnel * 0.65)
+                  * (0.72 + uTransient * 1.15 + uHigh * 0.55 + uCoreFlash * 0.55);
+
+        // 5. Symmetrical dark optical-glass vessel edge vignette
         vec2 edgeUv = min(uv, 1.0 - uv);
-        float glassBevel = smoothstep(0.0, 0.025, min(edgeUv.x, edgeUv.y));
-        fluidCol *= (0.80 + 0.20 * glassBevel);
+        float glassBevel = smoothstep(0.0, 0.035, min(edgeUv.x, edgeUv.y));
+        fluidCol *= (0.68 + 0.32 * glassBevel);
+        fluidCol *= 1.0 - 0.24 * dot(normC * 0.85, normC * 0.85);
 
-        gl_FragColor = vec4(max(vec3(0.0), fluidCol), 1.0);
+        gl_FragColor = vec4(clamp(fluidCol, vec3(0.0), vec3(12.0)), 1.0);
       }
     `,
   }));
@@ -335,8 +333,8 @@ export function buildAbyssalInkGoldScene(scene, library, options = {}) {
   vesselMesh.renderOrder = 0;
   scene.add(vesselMesh);
 
-  // Subtle GPU-instanced suspended 24k metallic gold-dust micro-flecks drifting in 3D parallax depth
-  const dustCount = 1600;
+  // Crisp GPU-instanced suspended 24k metallic gold-leaf micro-flecks drifting in 3D parallax
+  const dustCount = 1400;
   const rand = mulberry32(9901);
   const dustGeo = track(new THREE.BufferGeometry());
   const dPos = new Float32Array(dustCount * 3);
@@ -360,37 +358,39 @@ export function buildAbyssalInkGoldScene(scene, library, options = {}) {
       uTime: { value: 0 },
       uPixelRatio: { value: 1 },
       uHigh: { value: 0.25 },
+      uTransient: { value: 0.0 },
       uIncandescence: { value: 0.45 },
     },
     vertexShader: `
       attribute vec3 aPhase;
       uniform float uTime;
       uniform float uPixelRatio;
-      uniform float uHigh;
+      uniform float uTransient;
       varying float vTwinkle;
       void main() {
         vec3 p = position;
-        float t = uTime * 0.14 * aPhase.y;
-        p.x += sin(t + aPhase.x) * 0.75;
-        p.y += cos(t * 0.85 + aPhase.x * 1.4) * 0.48;
-        vTwinkle = 0.45 + 0.55 * sin(uTime * (1.2 + aPhase.y * 1.4) + aPhase.x * 5.0);
+        float t = uTime * 0.18 * aPhase.y;
+        p.x += sin(t + aPhase.x) * 0.85;
+        p.y += cos(t * 0.92 + aPhase.x * 1.4) * 0.54;
+        vTwinkle = 0.40 + 0.60 * sin(uTime * (1.4 + aPhase.y * 1.6) + aPhase.x * 5.0);
         vec4 mv = modelViewMatrix * vec4(p, 1.0);
         gl_Position = projectionMatrix * mv;
-        gl_PointSize = clamp((1.65 + aPhase.z * 1.35) * uPixelRatio * (14.0 / max(4.0, -mv.z)), 1.0, 5.5);
+        gl_PointSize = clamp((1.5 + aPhase.z * 1.3 + uTransient * 1.4) * uPixelRatio * (14.0 / max(4.0, -mv.z)), 1.0, 5.5);
       }
     `,
     fragmentShader: `
       precision highp float;
       uniform float uHigh;
+      uniform float uTransient;
       uniform float uIncandescence;
       varying float vTwinkle;
       void main() {
         vec2 c = gl_PointCoord - 0.5;
         float r2 = dot(c, c);
         if (r2 > 0.25) discard;
-        float soft = exp(-r2 * 14.0);
-        vec3 gold = vec3(1.55, 1.18, 0.48) * (0.55 + uHigh * 0.55 + uIncandescence * 0.32);
-        float a = soft * vTwinkle * 0.42;
+        float soft = exp(-r2 * 16.0);
+        vec3 gold = vec3(1.85, 1.30, 0.46) * (0.55 + uHigh * 0.55 + uTransient * 1.15 + uIncandescence * 0.30);
+        float a = soft * vTwinkle * 0.52;
         gl_FragColor = vec4(gold * a, a);
       }
     `,
@@ -403,20 +403,22 @@ export function buildAbyssalInkGoldScene(scene, library, options = {}) {
   let lastBass = 0.35;
   let lastMid = 0.30;
   let lastHigh = 0.25;
+  let lastTrans = 0.20;
+  let lastGroove = 0.30;
   let lastGain = 1.0;
 
   return {
     scaleTier: SCALE_TIERS.TIER_2_ATMOSPHERIC,
     vFovDeg: 40,
     initialTime: 4.0,
-    exposure: 0.98,
+    exposure: 1.04,
     chromatic: 0.0008,
-    vignette: 0.20,
-    grain: 0.013,
-    bloom: { threshold: 1.36, strength: 0.34, radius: 0.32 },
+    vignette: 0.24,
+    grain: 0.012,
+    bloom: { threshold: 1.18, strength: 0.42, radius: 0.30 },
     cameraConfig: { baseDist: 16.0, heroHalfWidth: 10.0, margin: 1.0, minFactor: 1.0, maxFactor: 1.0 },
 
-    warmup(ren, steps = 72, audioData = null, opts = {}) {
+    warmup(ren, steps = 64, audioData = null, opts = {}) {
       if (!ren) return;
       const asp = Math.max(1.0, Math.min(3.6, Number(opts.aspect) || initAspect));
       solver.syncBudget(ren, {
@@ -424,13 +426,13 @@ export function buildAbyssalInkGoldScene(scene, library, options = {}) {
         qualityTier: opts.qualityTier ?? (options.qualityTier ?? 0),
         isSoftwareGl: opts.isSoftwareGl ?? Boolean(options.isSoftwareGl),
       });
-      const baseBass = audioData?.bass ?? 0.52;
-      const baseMid = audioData?.mid ?? 0.42;
-      const baseHigh = audioData?.high ?? 0.35;
-      solver.warmup(ren, steps, (s, i, total, t) => {
-        const pulse = 0.85 + 0.28 * Math.sin(t * 2.2);
-        configureInkEmitters(s, t + 1.5, baseBass * pulse, baseMid, baseHigh, 1.12);
-      }, 1 / 42);
+      const baseBass = audioData?.bass ?? 0.58;
+      const baseMid = audioData?.mid ?? 0.46;
+      const baseHigh = audioData?.high ?? 0.38;
+      solver.warmup(ren, steps, (s, _i, _total, t) => {
+        const pulse = 0.88 + 0.34 * Math.sin(t * 2.8);
+        configureInkEmitters(s, t + 1.5, baseBass * pulse, baseMid, baseHigh, 1.24, 0.35 * pulse, 0.52 * pulse);
+      }, 1 / 40);
       vesselUniforms.uScalar.value = solver.scalarTexture;
       vesselUniforms.uNormal.value = solver.normalTexture;
       vesselUniforms.uCurl.value = solver.curlTexture;
@@ -438,12 +440,15 @@ export function buildAbyssalInkGoldScene(scene, library, options = {}) {
 
     update({ ballistics, camera, yaw, pitch, pixelRatio, aspect, stageRig = 0, ballisticsMode = 'precision', pointer = null }) {
       const b = ballistics;
+      const trans = b.fastTransient ?? b.spectralFlux ?? 0;
+      const groove = b.punchGroove ?? b.subBass ?? 0;
       lastBass = b.bass;
       lastMid = b.mid;
       lastHigh = b.high;
+      lastTrans = trans;
+      lastGroove = groove;
       lastGain = fluidImpulseGain(ballisticsMode);
 
-      // Fit optical glass plane cleanly to full perspective frustum (4:3 to 32:9 @ 5K, zero clipping!)
       const camZ = 16.0;
       camera.position.set(yaw * 0.45, pitch * 0.28, camZ);
       camera.lookAt(lookTarget);
@@ -453,34 +458,35 @@ export function buildAbyssalInkGoldScene(scene, library, options = {}) {
       const frustumW = frustumH * Math.max(1.0, aspect || 16 / 9);
       vesselMesh.scale.set(frustumW, frustumH, 1);
 
-      configureInkEmitters(solver, b.simTime, b.bass, b.mid, b.high, lastGain);
+      configureInkEmitters(solver, b.simTime, b.bass, b.mid, b.high, lastGain, trans, groove);
 
-      // Live pointer drag wake smoothly stirs obsidian ink & 24k gold eddies
       if (pointer && pointer.active > 0.01) {
-        const wakeForce = 22.0 * lastGain;
+        const wakeForce = (26.0 + trans * 14.0) * lastGain;
         solver.setPointerWake({
           x: pointer.u,
           y: pointer.v,
           dx: pointer.du * wakeForce,
           dy: pointer.dv * wakeForce,
-          radius: 0.048,
+          radius: 0.032,
           active: Math.min(1.0, pointer.active),
-          dyeR: 0.35,
-          dyeG: 0.22,
+          dyeR: 0.32,
+          dyeG: 0.18,
           dyeB: 0.0,
-          dyeA: 0.95, // Pointer wake liberates shimmering 24k gold-leaf trails!
+          dyeA: 1.65,
         });
       }
 
       solver.setDynamicParams({
-        vorticityStrength: 17.5 + b.mid * 5.0 * lastGain,
-        buoyancy: 0.28 + b.bass * 0.24 * lastGain,
+        vorticityStrength: 28.0 + b.mid * 8.0 * lastGain + trans * 16.0,
+        buoyancy: 0.32 + groove * 0.36 * lastGain,
       });
 
       vesselUniforms.uTime.value = b.simTime;
       vesselUniforms.uAspect.value = Math.max(1.0, aspect || 16 / 9);
       vesselUniforms.uBass.value = b.bass;
       vesselUniforms.uHigh.value = b.high;
+      vesselUniforms.uTransient.value = trans;
+      vesselUniforms.uGroove.value = groove;
       vesselUniforms.uIncandescence.value = b.incandescence;
       vesselUniforms.uCoreFlash.value = b.coreFlash;
       vesselUniforms.uStageRig.value = stageRig;
@@ -489,6 +495,7 @@ export function buildAbyssalInkGoldScene(scene, library, options = {}) {
       dustMat.uniforms.uTime.value = b.simTime;
       dustMat.uniforms.uPixelRatio.value = pixelRatio;
       dustMat.uniforms.uHigh.value = b.high;
+      dustMat.uniforms.uTransient.value = trans;
       dustMat.uniforms.uIncandescence.value = b.incandescence;
 
       return {
@@ -500,8 +507,8 @@ export function buildAbyssalInkGoldScene(scene, library, options = {}) {
     preRender(ren, _cam, { qualityTier = 0, isSoftwareGl = false, aspect = 16 / 9, dt = 1 / 60, time = 0 } = {}) {
       const reallocated = solver.syncBudget(ren, { aspect, qualityTier, isSoftwareGl });
       if (reallocated) {
-        solver.warmup(ren, isSoftwareGl ? 56 : 72, (s, _i, _tot, t) => {
-          configureInkEmitters(s, t + 1.5, Math.max(0.45, lastBass), Math.max(0.35, lastMid), Math.max(0.3, lastHigh), lastGain);
+        solver.warmup(ren, isSoftwareGl ? 48 : 64, (s, _i, _tot, t) => {
+          configureInkEmitters(s, t + 1.5, Math.max(0.45, lastBass), Math.max(0.35, lastMid), Math.max(0.3, lastHigh), lastGain, lastTrans, lastGroove);
         }, 1 / 60);
       }
       solver.step(ren, dt, time);

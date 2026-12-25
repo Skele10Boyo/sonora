@@ -1296,6 +1296,8 @@ body[data-ui="minimal"] .dock {
   gap: 4px;
   max-width: 100%;
   min-width: 0;
+  flex: 1 1 auto;
+  justify-content: center;
 }
 
 .preset-nav .icon-btn {
@@ -1309,9 +1311,9 @@ body[data-ui="minimal"] .dock {
   gap: 7px;
   height: 30px;
   padding: 0 11px;
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   min-width: 0;
-  max-width: 100%;
+  max-width: min(460px, 100%);
   overflow: hidden;
   white-space: nowrap;
   background: var(--surface);
@@ -2434,7 +2436,7 @@ body[data-ui="meters"] .meters-bar {
 
 .fav-dock-btn {
   font-size: 13px;
-  color: var(--fg-muted);
+  color: var(--fg-secondary);
   transition: color 0.15s, border-color 0.15s;
 }
 .fav-dock-btn.fav {
@@ -4226,6 +4228,24 @@ body[data-theme="win8-metro"] .chip-btn.active {
   .color-tray-popover {
     right: -40px;
     width: min(260px, calc(100vw - 16px));
+  }
+}
+
+@media (max-width: 520px) {
+  .topbar {
+    gap: 3px;
+    padding: 0 5px;
+  }
+  .top-right .action-pill {
+    padding: 0 6px;
+  }
+  #btnOpenVisuals .pill-label {
+    display: none;
+  }
+  .preset-chip {
+    padding: 0 6px;
+    gap: 4px;
+    font-size: 11px;
   }
 }
 

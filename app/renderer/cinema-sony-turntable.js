@@ -707,7 +707,7 @@ function createDeckTopSilkscreenTexture(maxAniso) {
     ctx.fillStyle = 'rgba(230,236,246,0.84)';
     ctx.font = '700 13px "JetBrains Mono", monospace';
     ctx.textAlign = 'center';
-    ctx.fillText('PITCH CONTROL', ptx, ptTop - 22);
+    ctx.fillText('PITCH CONTROL', ptx, ptBot + 62);
 
     const tickCount = 21;
     for (let i = 0; i < tickCount; i++) {
@@ -1655,10 +1655,10 @@ export function buildSonyTurntableScene(scene, library, options = {}) {
     map: strobeColor,
     normalMap: strobeNormal,
     normalScale: new THREE.Vector2(0.85, 0.85),
-    roughness: 0.24,
-    metalness: 0.90,
-    anisotropy: 0.65,
-    envMapIntensity: 1.45,
+    roughness: 0.28,
+    metalness: 0.88,
+    anisotropy: 0.55,
+    envMapIntensity: 1.08,
   }));
   const platterSkirt = new THREE.Mesh(platterSkirtGeo, platterSkirtMat);
   platterSkirt.position.y = 0.19;
@@ -1771,8 +1771,8 @@ export function buildSonyTurntableScene(scene, library, options = {}) {
   const strobeLensMat = track(new THREE.MeshStandardMaterial({
     color: 0xff5a18,
     emissive: 0xff460e,
-    emissiveIntensity: 3.4,
-    roughness: 0.12,
+    emissiveIntensity: 1.75,
+    roughness: 0.14,
     metalness: 0.05,
   }));
   const strobeLens = new THREE.Mesh(strobeLensGeo, strobeLensMat);
@@ -1781,7 +1781,7 @@ export function buildSonyTurntableScene(scene, library, options = {}) {
   strobeGroup.add(strobeLens);
 
   // Local warm neon point light grazing the passing aluminum strobe dots
-  const strobeLight = new THREE.PointLight(0xff5216, 4.4, 4.8, 2.0);
+  const strobeLight = new THREE.PointLight(0xff5216, 2.2, 4.4, 2.0);
   strobeLight.position.set(SONY_DECK_LAYOUT.platterX - 3.24, 0.36, SONY_DECK_LAYOUT.platterZ + 1.72);
   deckGroup.add(strobeLight);
 
@@ -2322,7 +2322,7 @@ export function buildSonyTurntableScene(scene, library, options = {}) {
     grain: 0.008,
     anamorphic: 0.04,
     anamorphicTint: 0xffb878,
-    bloom: { threshold: 1.94, strength: 0.16, radius: 0.24 },
+    bloom: { threshold: 2.15, strength: 0.12, radius: 0.22 },
     cameraConfig: {
       baseDist: 14.8,
       heroHalfWidth: 6.9,
@@ -2478,10 +2478,11 @@ export function buildSonyTurntableScene(scene, library, options = {}) {
         ? Math.min(1, Math.pow(Math.max(0, audioData.rmsR) * 2.4, 0.72))
         : Math.min(1, rawEnergy * (0.92 + 0.16 * Math.cos(b.time * 4.7 + 0.6) + b.mid * 0.22));
 
-      const targetL = rawEnergy < 0.012 ? 0 : Math.min(1, Math.max(stereoBiasL, rawEnergy * 0.86));
-      const targetR = rawEnergy < 0.012 ? 0 : Math.min(1, Math.max(stereoBiasR, rawEnergy * 0.82));
-      const atk = 1 - Math.exp(-safeDt * 28.0);
-      const rel = 1 - Math.exp(-safeDt * 8.5);
+      const trans = Math.max(0, Math.min(1, b.fastTransient ?? b.spectralFlux ?? 0));
+      const targetL = rawEnergy < 0.012 ? 0 : Math.min(1, Math.max(stereoBiasL, rawEnergy * 0.86) + trans * 0.14);
+      const targetR = rawEnergy < 0.012 ? 0 : Math.min(1, Math.max(stereoBiasR, rawEnergy * 0.82) + trans * 0.14);
+      const atk = 1 - Math.exp(-safeDt * 58.0);
+      const rel = 1 - Math.exp(-safeDt * 18.0);
       vfdLevelL += (targetL - vfdLevelL) * (targetL > vfdLevelL ? atk : rel);
       vfdLevelR += (targetR - vfdLevelR) * (targetR > vfdLevelR ? atk : rel);
       if (targetL < 0.005 && vfdLevelL < 0.015) vfdLevelL = 0;
@@ -2489,17 +2490,17 @@ export function buildSonyTurntableScene(scene, library, options = {}) {
 
       if (vfdLevelL >= vfdPeakL) {
         vfdPeakL = vfdLevelL;
-        vfdPeakHoldL = 0.55;
+        vfdPeakHoldL = 0.42;
       } else {
         vfdPeakHoldL = Math.max(0, vfdPeakHoldL - safeDt);
-        if (vfdPeakHoldL <= 0) vfdPeakL = Math.max(vfdLevelL, vfdPeakL - safeDt * 0.85);
+        if (vfdPeakHoldL <= 0) vfdPeakL = Math.max(vfdLevelL, vfdPeakL - safeDt * 1.15);
       }
       if (vfdLevelR >= vfdPeakR) {
         vfdPeakR = vfdLevelR;
-        vfdPeakHoldR = 0.55;
+        vfdPeakHoldR = 0.42;
       } else {
         vfdPeakHoldR = Math.max(0, vfdPeakHoldR - safeDt);
-        if (vfdPeakHoldR <= 0) vfdPeakR = Math.max(vfdLevelR, vfdPeakR - safeDt * 0.85);
+        if (vfdPeakHoldR <= 0) vfdPeakR = Math.max(vfdLevelR, vfdPeakR - safeDt * 1.15);
       }
       vfdFrameCounter++;
       if (vfdFrameCounter % 1 === 0) {
@@ -2508,9 +2509,9 @@ export function buildSonyTurntableScene(scene, library, options = {}) {
 
       // Neon stroboscope 60Hz optical lock vs pitch-drift modulation
       const driftFreq = quartzLock ? 36.0 : (36.0 + pitchPercent * 1.85);
-      const strobeFlicker = 0.90 + 0.16 * Math.sin(b.time * driftFreq) + b.bass * 0.22;
-      strobeLensMat.emissiveIntensity = (isPlaying ? 3.2 : 1.1) * strobeFlicker * (stageRig === 3 ? 0.72 : 1.0);
-      strobeLight.intensity = (isPlaying ? 4.4 : 1.2) * strobeFlicker;
+      const strobeFlicker = 0.90 + 0.14 * Math.sin(b.time * driftFreq) + b.bass * 0.14;
+      strobeLensMat.emissiveIntensity = (isPlaying ? 1.85 : 0.75) * strobeFlicker * (stageRig === 3 ? 0.72 : 1.0);
+      strobeLight.intensity = (isPlaying ? 2.2 : 0.75) * strobeFlicker;
 
       // Top-Bar Color Tray tinting (tints studio accents, LEDs, rim & label trim while keeping aluminum & vinyl pure!)
       const tintStr = Math.max(0, Math.min(1, Number(colorTintStrength) || 0));
@@ -2522,12 +2523,12 @@ export function buildSonyTurntableScene(scene, library, options = {}) {
 
       // Stylus groove shimmer, micro-cue target lamp & Biotracer servo indicator LEDs
       const trackingActive = isPlaying && arm.isOnRecord && !cueRaised && !isDraggingArm;
-      const cueLampPower = (arm.isOnRecord || isDraggingArm) ? (1.15 + b.bass * 0.45 + (isDraggingArm ? 0.55 : 0)) : 0.35;
-      stylusGlowMat.emissiveIntensity = trackingActive ? (1.45 + b.energy * 1.25 + b.high * 0.55) : 0.25;
-      cueLampBulbMat.emissiveIntensity = 1.85 * cueLampPower;
+      const cueLampPower = (arm.isOnRecord || isDraggingArm) ? (1.05 + b.bass * 0.30 + (isDraggingArm ? 0.40 : 0)) : 0.35;
+      stylusGlowMat.emissiveIntensity = trackingActive ? (1.25 + b.energy * 0.95 + b.high * 0.42 + trans * 0.35) : 0.25;
+      cueLampBulbMat.emissiveIntensity = 1.35 * cueLampPower;
       bioRingMat.emissive.copy(_baseBioCol).lerp(_tintCol, tintStr * 0.75);
-      bioRingMat.emissiveIntensity = trackingActive ? (1.25 + b.mid * 0.65) : 0.35;
-      quartzJewelMat.emissiveIntensity = quartzLock ? (2.3 + b.mid * 0.45) : 0.12;
+      bioRingMat.emissiveIntensity = trackingActive ? (1.15 + b.mid * 0.55) : 0.35;
+      quartzJewelMat.emissiveIntensity = quartzLock ? (1.65 + b.mid * 0.35) : 0.12;
 
       // Update custom GLSL radial anisotropic micro-groove vinyl shader uniforms
       const vu = vinylTopMat.uniforms;
@@ -2539,7 +2540,7 @@ export function buildSonyTurntableScene(scene, library, options = {}) {
       vu.uStylusRadiusNorm.value = arm.stylusRadius / SONY_DECK_LAYOUT.vinylRadius;
       vu.uDragActive.value = isDraggingArm ? 1.0 : (cueRaised ? 0.35 : 0.0);
       vu.uCueLampIntensity.value = cueLampPower;
-      vu.uStrobeIntensity.value = (isPlaying ? 1.0 : 0.32) * strobeFlicker;
+      vu.uStrobeIntensity.value = (isPlaying ? 0.78 : 0.28) * strobeFlicker;
       vu.uKeyIntensity.value = stageRig === 3 ? 0.55 : stageRig === 1 ? 1.15 : 1.0;
       vu.uTintColor.value.copy(_tintCol);
       vu.uTintStrength.value = tintStr;
@@ -2556,7 +2557,7 @@ export function buildSonyTurntableScene(scene, library, options = {}) {
         else if (btnId === 'repeat') lit = repeatEnabled;
         else if (btnId === 'cue') lit = cueRaised || isDraggingArm;
         else if (btnId === 'startStop') lit = isPlaying;
-        ref.ledMat.emissiveIntensity = lit ? (2.25 + b.bass * 0.40) : 0.08;
+        ref.ledMat.emissiveIntensity = lit ? (1.75 + b.bass * 0.28) : 0.08;
       }
 
       // Stage lighting rig modulation + Color Tray studio rim tinting

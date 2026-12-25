@@ -1297,10 +1297,10 @@ export class SonyDeckRenderer {
     const litArr = this._vfdLit, pkArr = this._vfdPk, trArr = this._vfdTrail, bxArr = this._vfdBx;
     const scaleNorm = useFloat ? 1 : (1 / 255);
     const dt = this._dt;
-    const attA = 1 - Math.exp(-dt * 44);
-    const relA = 1 - Math.exp(-dt * 24);
-    const pkDecay = 0.8 * dt;
-    const trDecay = Math.exp(-dt * 3.8);
+    const attA = 1 - Math.exp(-dt * 68);
+    const relA = 1 - Math.exp(-dt * 32);
+    const pkDecay = 1.05 * dt;
+    const trDecay = Math.exp(-dt * 5.2);
 
     for (let b = 0; b < count; b++) {
       const lo = bounds[b * 2], hi = bounds[b * 2 + 1];
@@ -1498,7 +1498,7 @@ export class SonyDeckRenderer {
     this.volume = volume;
     this._dt = dt > 0.0004 && dt < 0.1 ? dt : 0.01667;
     const eTgt = data && (data.rmsLin || 0) > 0.00012 ? Math.min(1, data.rmsLin * 3.5) : 0;
-    this._energy = eTgt > this._energy ? this._energy + (eTgt - this._energy) * Math.min(1, this._dt * 18) : this._energy * Math.exp(-this._dt * 12);
+    this._energy = eTgt > this._energy ? this._energy + (eTgt - this._energy) * (1 - Math.exp(-this._dt * 34)) : this._energy * Math.exp(-this._dt * 18);
     this._curSpecSmooth = data.specSmooth || null;
     this._curSoundfield = data.soundfield || 'off';
     this._curEqFreqs = eqFreqs || EQ_CENTER_FREQS;
@@ -1618,14 +1618,14 @@ export class SonyDeckRenderer {
     const boost = this.meterRangeLow ? 16 : 0;
     const tL = Math.max(0, Math.min(1.02, (data.dbL + 58 + boost) / 58));
     const tR = Math.max(0, Math.min(1.02, (data.dbR + 58 + boost) / 58));
-    this.vuHoldL = Math.max(tL, this.vuHoldL - 0.24 * this._dt);
-    this.vuHoldR = Math.max(tR, this.vuHoldR - 0.24 * this._dt);
+    this.vuHoldL = Math.max(tL, this.vuHoldL - 0.52 * this._dt);
+    this.vuHoldR = Math.max(tR, this.vuHoldR - 0.52 * this._dt);
     const subSteps = this._dt > 0.012 ? 2 : 1;
     const hDt = this._dt / subSteps;
     for (let s = 0; s < subSteps; s++) {
-      this.vuVelL += ((tL - this.vuPosL) * 780 - this.vuVelL * 38) * hDt;
+      this.vuVelL += ((tL - this.vuPosL) * 1120 - this.vuVelL * 46) * hDt;
       this.vuPosL = Math.max(0, Math.min(1.03, this.vuPosL + this.vuVelL * hDt));
-      this.vuVelR += ((tR - this.vuPosR) * 780 - this.vuVelR * 38) * hDt;
+      this.vuVelR += ((tR - this.vuPosR) * 1120 - this.vuVelR * 46) * hDt;
       this.vuPosR = Math.max(0, Math.min(1.03, this.vuPosR + this.vuVelR * hDt));
     }
 
@@ -2627,11 +2627,12 @@ export class SonyDeckRenderer {
     drawBarMeter32(rN, this.vuHoldR, vy + 104);
 
     const spY = vy + 128, spH = vh - 142, cols = 28, cw = (vw - 36) / cols, colBarW = Math.max(3, Math.round(cw - 3.5));
-    const smA = 1 - Math.exp(-this._dt * 28);
-    const pkDecay = 0.42 * this._dt;
+    const attM = 1 - Math.exp(-this._dt * 58);
+    const relM = 1 - Math.exp(-this._dt * 28);
+    const pkDecay = 0.85 * this._dt;
     for (let i = 0; i < cols; i++) {
       const raw = Math.min(1, this._sampleBand(data.freqMain, data.sampleRate, MDS_HZ_LUT[i]) * 1.18);
-      this.barsM[i] += (raw - this.barsM[i]) * smA;
+      this.barsM[i] += (raw - this.barsM[i]) * (raw > this.barsM[i] ? attM : relM);
       this.peaksM[i] = Math.max(this.barsM[i], (this.peaksM[i] || 0) - pkDecay);
       const bh = Math.max(1.5, Math.round(this.barsM[i] * spH));
       const pkh = Math.round(this.peaksM[i] * spH);
@@ -2683,9 +2684,9 @@ export class SonyDeckRenderer {
     const subSteps = this._dt > 0.012 ? 2 : 1;
     const hDt = this._dt / subSteps;
     for (let s = 0; s < subSteps; s++) {
-      this.vuVelL += ((tL - this.vuPosL) * 920 - this.vuVelL * 42) * hDt;
+      this.vuVelL += ((tL - this.vuPosL) * 1240 - this.vuVelL * 48) * hDt;
       this.vuPosL = Math.max(0, Math.min(1.04, this.vuPosL + this.vuVelL * hDt));
-      this.vuVelR += ((tR - this.vuPosR) * 920 - this.vuVelR * 42) * hDt;
+      this.vuVelR += ((tR - this.vuPosR) * 1240 - this.vuVelR * 48) * hDt;
       this.vuPosR = Math.max(0, Math.min(1.04, this.vuPosR + this.vuVelR * hDt));
     }
 
@@ -2902,9 +2903,9 @@ export class SonyDeckRenderer {
     const rawAvgA = toNorm(avgDbA), rawAvgB = toNorm(avgDbB);
     const rawPkA = toNorm(pkDbA), rawPkB = toNorm(pkDbB);
 
-    // 600 ms average persistence integration + instant peak with smooth ballistic hold release
-    const avgAlpha = 1 - Math.exp(-this._dt * 7.0);
-    const pkDecay = 0.6 * this._dt;
+    // 600 ms average persistence integration + instant peak with crisp ballistic hold release
+    const avgAlpha = 1 - Math.exp(-this._dt * 9.5);
+    const pkDecay = 0.90 * this._dt;
     this.dorAvgL += (rawAvgA - this.dorAvgL) * avgAlpha;
     this.dorAvgR += (rawAvgB - this.dorAvgR) * avgAlpha;
     this.dorPeakL = rawPkA >= this.dorPeakL ? rawPkA : Math.max(this.dorAvgL, this.dorPeakL - pkDecay);
@@ -3057,9 +3058,9 @@ export class SonyDeckRenderer {
     const bounds = this._getBandBounds(NIXIE_BANDS_16, data.sampleRate, srcArr.length);
 
     const dt = this._dt;
-    const attA = 1 - Math.exp(-dt * 38);
-    const relA = 1 - Math.exp(-dt * 24);
-    const pkDecay = 0.8 * dt;
+    const attA = 1 - Math.exp(-dt * 64);
+    const relA = 1 - Math.exp(-dt * 30);
+    const pkDecay = 1.0 * dt;
 
     const plotX = bayX + 34, plotW = bayW - 52;
     const tubeTop = bayY + 34, tubeBot = bayY + bayH - 34;

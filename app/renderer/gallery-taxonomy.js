@@ -12,27 +12,27 @@ export const GALLERY_REALMS = [
     suites: [
       {
         id: 'Cinema 3D Showcase',
-        desc: 'Flagship Three.js HDR PBR 3D worlds with ACES filmic bloom, volumetric lighting & 30k–50k GPU particles',
+        desc: 'High-speed Three.js HDR kinetic instruments, volumetric laser rigs, reference CRT oscilloscopes & Sony direct-drive turntable',
         accent: '#ff7838',
       },
       {
         id: 'Studio Benchmark Suite',
-        desc: '18 photorealistic 1:1 studio, mastering & cyberpunk neon highway reference visualizers',
+        desc: 'Photorealistic 1:1 studio reference decks, vacuum-tube rigs & vector horizon highway visualizer',
         accent: '#f5b041',
       },
       {
         id: 'Optical Matrix & Diffuser Light',
-        desc: '20 4K volumetric dot-matrix, hexagonal micro-dome & prismatic fluted glass diffuser shaders',
+        desc: '5K volumetric dot-matrix, hexagonal micro-dome & prismatic fluted glass diffuser shaders',
         accent: '#c084fc',
       },
       {
         id: 'Topographical Atlas',
-        desc: '20 distinct 4K cartographic reliefs, LiDAR scans, bathymetry & holographic terrain shaders',
+        desc: 'High-velocity tactical vector relief, sonar bathymetry & seismic shockwave pulse shaders',
         accent: '#d9b982',
       },
       {
         id: 'Spectrometers & Lab Instruments',
-        desc: '30 authentic optical, RF, VNA, oscilloscope, SEM, AFM & quantum lab instruments',
+        desc: 'Reference RF DPX, 110 GHz eye-diagram, VNA Smith chart & analog CRT lab instruments',
         accent: '#22d3ee',
       },
       {
@@ -307,35 +307,12 @@ export const GALLERY_REALMS = [
   },
 ];
 
-// Explicit cross-engine companion presets so browsing a thematic suite also surfaces its 3D counterpart
+// Explicit cross-engine companion presets so browsing a thematic suite also surfaces its active 3D/reference counterpart
 const CROSS_CATEGORY_IDS = {
-  'Car Audio & EQs': new Set([
-    '3d-car-cockpit', '3d-tokyo-drift-dash', '3d-synthwave-convertible',
-    '3d-cyber-hypercar', '3d-rainy-midnight-cockpit', '3d-outrun-arcade-cockpit',
-  ]),
-  'Windows Vista': new Set(['3d-vista-dreamscene']),
-  'Windows 8 Metro': new Set(['3d-win8-metro']),
-  'Abstract & Classic': new Set(['3d-kaleidoscope', '3d-wormhole-tunnel', '3d-julia-fractal']),
-  'Living Art': new Set(['3d-mycelium', '3d-origami']),
-  'Acoustic Phenomena': new Set([
-    '3d-crystal-cavern', '3d-dyson-megastructure',
-    '3d-bioluminescent-forest', '3d-symphony-pipe-organ',
-  ]),
-  'Skunk Works Aerospace': new Set(['3d-skunkworks-mach', '3d-stealth-hangar']),
-  'Hokusai Ukiyo-e': new Set(['3d-hokusai-wave']),
-  'Wyland Ocean': new Set(['3d-wyland-reef']),
-  'Fallout Terminals': new Set(['3d-vault-atrium']),
   'Synthwave & Arcade': new Set(['bench-neon-highway']),
-  'Mastering Equalizers': new Set([
-    'bench-aura-eq', 'bench-dual-curve-eq', 'bench-harmonic-eq',
-    'bench-precision-comp', 'bench-core-comp', 'bench-analog-warmth',
-    'bench-flux-widener', 'bench-stereo-pro', 'bench-reflect-reverb',
-    'bench-equinox-phaser', 'bench-velvet-tube',
-  ]),
-  'Flagship Hi-Fi Decks': new Set(['bench-chrome-cassette', 'bench-vinyl-platter', 'bench-quad-tubes']),
-  'Geophysics & Weather': new Set(['cin3d-caldera-infrasound']),
-  'Quantum & Cosmos': new Set(['cin3d-theia-impact', 'cin3d-supernova-pulsar']),
-  'Astrophysics & Space': new Set(['cin3d-theia-impact', 'cin3d-supernova-pulsar']),
+  'Flagship Hi-Fi Decks': new Set(['bench-chrome-cassette', 'bench-quad-tubes']),
+  'Quantum & Cosmos': new Set(['cin3d-supernova-pulsar']),
+  'Astrophysics & Space': new Set(['cin3d-supernova-pulsar']),
 };
 
 const SUITE_META_MAP = new Map();

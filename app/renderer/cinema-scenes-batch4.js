@@ -945,16 +945,42 @@ export function buildFerrofluidCrownScene(scene, library, options = {}) {
   basinFloor.position.y = 0.34;
   apparatusGroup.add(basinFloor);
 
-  // 8 Radial Copper-Wound Helmholtz Stator Coils + Glowing Amber Current Indicators (Instanced!)
+  // 8 Radial Machined Anodized Steel Bobbins with Chamfered Flanges & Ribbed Copper Coil Windings (Instanced!)
   const STATOR_COUNT = 8;
-  const statorGeo = track(new THREE.CylinderGeometry(0.46, 0.46, 0.95, 20));
-  statorGeo.rotateZ(Math.PI * 0.5);
-  const statorMesh = new THREE.InstancedMesh(statorGeo, copperCoilMat, STATOR_COUNT);
+  const bobbinPts = [
+    new THREE.Vector2(0.001, -0.52),
+    new THREE.Vector2(0.50, -0.52),
+    new THREE.Vector2(0.56, -0.46),
+    new THREE.Vector2(0.56, -0.38),
+    new THREE.Vector2(0.41, -0.36),
+    new THREE.Vector2(0.41, 0.36),
+    new THREE.Vector2(0.56, 0.38),
+    new THREE.Vector2(0.56, 0.46),
+    new THREE.Vector2(0.50, 0.52),
+    new THREE.Vector2(0.001, 0.52),
+  ];
+  const bobbinGeo = track(new THREE.LatheGeometry(bobbinPts, 28));
+  bobbinGeo.rotateZ(Math.PI * 0.5);
+  const statorSteelMat = track(new THREE.MeshStandardMaterial({
+    color: 0x161b24,
+    normalMap: library.basalt.normalMap,
+    normalScale: new THREE.Vector2(0.22, 0.22),
+    roughness: 0.26,
+    metalness: 0.92,
+  }));
+  const statorBobbinMesh = new THREE.InstancedMesh(bobbinGeo, statorSteelMat, STATOR_COUNT);
 
-  const yokeGeo = track(new THREE.BoxGeometry(0.55, 0.72, 0.62));
+  // Stacked machined copper wire winding ribs wrapped tightly between the steel bobbin flanges
+  const WINDING_TURNS = 7;
+  const windingGeo = track(new THREE.TorusGeometry(0.44, 0.042, 10, 28));
+  windingGeo.rotateY(Math.PI * 0.5);
+  const windingMesh = new THREE.InstancedMesh(windingGeo, copperCoilMat, STATOR_COUNT * WINDING_TURNS);
+
+  // Chamfered steel mounting yoke bracket (Extrude/bevel profile instead of plain sharp box)
+  const yokeGeo = track(new THREE.BoxGeometry(0.52, 0.68, 0.58));
   const yokeMesh = new THREE.InstancedMesh(yokeGeo, anodizedMat, STATOR_COUNT);
 
-  const ledGeo = track(new THREE.BoxGeometry(0.10, 0.16, 0.26));
+  const ledGeo = track(new THREE.BoxGeometry(0.09, 0.12, 0.24));
   const ledMesh = new THREE.InstancedMesh(ledGeo, indicatorGlowMat, STATOR_COUNT);
 
   const _m = new THREE.Matrix4();
@@ -970,20 +996,29 @@ export function buildFerrofluidCrownScene(scene, library, options = {}) {
 
     _v.set(Math.cos(a) * 4.48, 0.72, Math.sin(a) * 4.48);
     _m.compose(_v, _q, _s);
-    statorMesh.setMatrixAt(i, _m);
+    statorBobbinMesh.setMatrixAt(i, _m);
 
-    _v.set(Math.cos(a) * 5.05, 0.58, Math.sin(a) * 5.05);
+    for (let w = 0; w < WINDING_TURNS; w++) {
+      const off = ((w / (WINDING_TURNS - 1)) - 0.5) * 0.60;
+      const radW = 4.48 + off;
+      _v.set(Math.cos(a) * radW, 0.72, Math.sin(a) * radW);
+      _m.compose(_v, _q, _s);
+      windingMesh.setMatrixAt(i * WINDING_TURNS + w, _m);
+    }
+
+    _v.set(Math.cos(a) * 5.06, 0.56, Math.sin(a) * 5.06);
     _m.compose(_v, _q, _s);
     yokeMesh.setMatrixAt(i, _m);
 
-    _v.set(Math.cos(a) * 4.10, 0.80, Math.sin(a) * 4.10);
+    _v.set(Math.cos(a) * 4.02, 0.78, Math.sin(a) * 4.02);
     _m.compose(_v, _q, _s);
     ledMesh.setMatrixAt(i, _m);
   }
-  statorMesh.instanceMatrix.needsUpdate = true;
+  statorBobbinMesh.instanceMatrix.needsUpdate = true;
+  windingMesh.instanceMatrix.needsUpdate = true;
   yokeMesh.instanceMatrix.needsUpdate = true;
   ledMesh.instanceMatrix.needsUpdate = true;
-  apparatusGroup.add(statorMesh, yokeMesh, ledMesh);
+  apparatusGroup.add(statorBobbinMesh, windingMesh, yokeMesh, ledMesh);
 
   // Overhead Studio Softbox Light Arch (provides crisp liquid-chrome reflection bar in planar bench & ferrofluid!)
   const archFrame = new THREE.Mesh(
@@ -1001,9 +1036,7 @@ export function buildFerrofluidCrownScene(scene, library, options = {}) {
   archDiffuser.position.set(0, 0.2, -1.55);
   apparatusGroup.add(archDiffuser);
 
-  // --- High-Subdivision (`144x96` radial polar mesh) 3D Rosensweig Liquid-Chrome Ferrofluid Crown ---
-  const ferroGeo = track(new THREE.CircleGeometry(3.56, 128));
-  // Subdivide polar disk cleanly using a dense radial grid BufferGeometry (`140 x 96` rings x spokes)
+  // --- High-Subdivision (`144x76` radial polar mesh) 3D Rosensweig Liquid-Chrome Ferrofluid Crown ---
   const RINGS = 76;
   const SPOKES = 144;
   const vCount = (RINGS + 1) * (SPOKES + 1);
@@ -1020,7 +1053,6 @@ export function buildFerrofluidCrownScene(scene, library, options = {}) {
       const vi = ri * (SPOKES + 1) + si;
       const wx = Math.cos(ang) * rad;
       const wz = Math.sin(ang) * rad;
-      // Pre-bake sculpted Rosensweig spikes so World Normals pass renders every liquid-chrome cusp crisply!
       const restH = computeRosensweigHeight(wx, wz, 0, 1.38, 7) * 0.92;
       fPos[vi * 3] = wx;
       fPos[vi * 3 + 1] = restH;
@@ -1035,23 +1067,23 @@ export function buildFerrofluidCrownScene(scene, library, options = {}) {
       const b = a + 1;
       const c = (ri + 1) * (SPOKES + 1) + si;
       const d = c + 1;
-      // Front-facing upward (+Y) CCW winding order so Three.js FrontSide renders the outer chrome crown!
       fIdx.push(a, b, c, b, d, c);
     }
   }
-  ferroGeo.dispose();
   const crownGeo = track(new THREE.BufferGeometry());
   crownGeo.setAttribute('position', new THREE.BufferAttribute(fPos, 3));
   crownGeo.setAttribute('uv', new THREE.BufferAttribute(fUv, 2));
   crownGeo.setIndex(fIdx);
   crownGeo.computeVertexNormals();
 
+  // True glossy obsidian black liquid chrome (`0x06080d`, roughness ~0.08, razor-sharp grazing silver/amber rims!)
   const ferroMat = track(new THREE.ShaderMaterial({
     uniforms: {
       uTime: { value: 0 },
       uFieldStrength: { value: 0.85 },
       uSub: { value: 0.25 },
       uFlux: { value: 0.15 },
+      uTransient: { value: 0.0 },
       uCentroid: { value: 0.45 },
       uRigGain: { value: 1.0 },
       uFluidNormalTex: { value: fluid ? fluid.normalTexture : library.basalt.normalMap },
@@ -1063,6 +1095,7 @@ export function buildFerrofluidCrownScene(scene, library, options = {}) {
       uniform float uFieldStrength;
       uniform float uSub;
       uniform float uFlux;
+      uniform float uTransient;
       uniform sampler2D uFluidScalarTex;
       uniform float uHasFluid;
 
@@ -1073,36 +1106,39 @@ export function buildFerrofluidCrownScene(scene, library, options = {}) {
 
       float evalCrownHeight(vec2 xz) {
         float r = length(xz);
-        float rimFade = smoothstep(3.54, 2.72, r);
+        float rimFade = 1.0 - smoothstep(2.72, 3.54, r);
         float env = exp(-r * r * 0.20) * rimFade;
         float theta = atan(xz.y, xz.x);
 
-        // High-frequency hexagonal 3-wave Rosensweig instability lattice + needle-sharp magnetic crown spikes
-        float k = 4.15;
-        float w1 = cos(k * xz.x + uTime * 0.58);
-        float w2 = cos(k * (-0.5 * xz.x + 0.8660254 * xz.y) - uTime * 0.46);
-        float w3 = cos(k * (-0.5 * xz.x - 0.8660254 * xz.y) + uTime * 0.39);
-        float hexPeak = pow(max(0.0, (w1 + w2 + w3 + 1.5) / 4.5), 2.85);
+        // Crisp hexagonal 3-wave Rosensweig spikes sharpened dynamically on uTransient!
+        float k = 4.25;
+        float w1 = cos(k * xz.x + uTime * 0.62);
+        float w2 = cos(k * (-0.5 * xz.x + 0.8660254 * xz.y) - uTime * 0.50);
+        float w3 = cos(k * (-0.5 * xz.x - 0.8660254 * xz.y) + uTime * 0.42);
+        float sharpness = 3.25 - min(0.85, uTransient * 0.65);
+        float hexPeak = pow(max(1e-5, (w1 + w2 + w3 + 1.5) / 4.5), sharpness);
 
-        float crownRing = pow(0.5 + 0.5 * cos(r * 5.2 - uTime * 1.25), 1.65) * (0.42 + 0.58 * pow(0.5 + 0.5 * cos(theta * 9.0 + uTime * 0.34), 1.8));
-        float outerCusps = pow(max(0.0, cos(theta * 16.0 - uTime * 0.52)), 4.5) * exp(-pow((r - 2.15) * 1.9, 2.0)) * (0.55 + uFlux * 0.85);
+        float crownRing = pow(max(1e-5, 0.5 + 0.5 * cos(r * 5.4 - uTime * 1.35)), 1.85)
+                        * (0.42 + 0.58 * pow(max(1e-5, 0.5 + 0.5 * cos(theta * 9.0 + uTime * 0.36)), 2.0));
+        float outerCusps = pow(max(1e-5, cos(theta * 16.0 - uTime * 0.58)), 5.0)
+                         * exp(-pow((r - 2.15) * 1.9, 2.0)) * (0.55 + uFlux * 0.72 + uTransient * 1.15);
 
         float fluidLift = 0.0;
         if (uHasFluid > 0.5) {
           vec2 fUv = clamp(xz / 7.2 + 0.5, vec2(0.03), vec2(0.97));
-          fluidLift = clamp(length(texture2D(uFluidScalarTex, fUv).rgb), 0.0, 1.0) * 0.24 * rimFade;
+          fluidLift = clamp(length(texture2D(uFluidScalarTex, fUv).rgb), 0.0, 1.0) * 0.22 * rimFade;
         }
 
-        float dome = 0.44 * exp(-r * r * 0.16) * rimFade;
-        float bAmp = max(0.32, uFieldStrength + uSub * 0.78);
-        return dome + env * bAmp * (1.72 * hexPeak + 0.68 * crownRing) + outerCusps * 0.65 + fluidLift;
+        float dome = 0.38 * exp(-r * r * 0.17) * rimFade;
+        float bAmp = max(0.32, uFieldStrength + uSub * 0.88 + uTransient * 0.58);
+        return dome + env * bAmp * (1.82 * hexPeak + 0.64 * crownRing) + outerCusps * 0.68 + fluidLift;
       }
 
       void main() {
         vUv = uv;
         vec2 xz = position.xz;
         float h = evalCrownHeight(xz);
-        float eps = 0.036;
+        float eps = 0.032;
         float hx = evalCrownHeight(xz + vec2(eps, 0.0));
         float hz = evalCrownHeight(xz + vec2(0.0, eps));
         vec3 nLocal = normalize(vec3(h - hx, eps, h - hz));
@@ -1118,6 +1154,7 @@ export function buildFerrofluidCrownScene(scene, library, options = {}) {
     fragmentShader: `
       precision highp float;
       uniform float uCentroid;
+      uniform float uTransient;
       uniform float uRigGain;
       uniform sampler2D uFluidNormalTex;
       uniform float uHasFluid;
@@ -1127,60 +1164,59 @@ export function buildFerrofluidCrownScene(scene, library, options = {}) {
       varying vec2 vUv;
       varying float vSpikeHeight;
 
-      // Analytical Multi-Softbox Studio Environment Reflection for museum-grade liquid-chrome ferrofluid
+      // Dark obsidian studio environment with narrow crisp silver & copper-amber strip reflections (zero pudding blowout!)
       vec3 sampleStudioEnv(vec3 R, float centroidShift) {
         float y = clamp(R.y, -1.0, 1.0);
-        vec3 base = mix(vec3(0.02, 0.03, 0.05), vec3(0.11, 0.17, 0.26), smoothstep(-0.15, 0.85, y));
+        vec3 env = mix(vec3(0.004, 0.006, 0.011), vec3(0.018, 0.025, 0.042), smoothstep(-0.15, 0.85, y));
 
-        // 1. Primary overhead curved ice-blue studio softbox reflection band
-        vec3 stripColor = mix(vec3(0.82, 1.28, 1.75), vec3(1.22, 1.62, 1.98), centroidShift);
-        float archStrip = exp(-pow((R.z + 0.18) * 3.6, 2.0)) * smoothstep(0.08, 0.58, y);
-        float frontSoftbox = exp(-pow((R.z - 0.52) * 3.2, 2.0)) * exp(-pow(R.x * 2.2, 2.0)) * smoothstep(0.05, 0.55, y);
-        base += stripColor * (archStrip * 1.45 + frontSoftbox * 1.15);
+        // 1. Narrow overhead studio softbox ribbon reflection (tight glossy chrome roughness ~0.08)
+        vec3 stripColor = mix(vec3(0.86, 0.94, 1.08), vec3(1.08, 1.02, 0.92), centroidShift * 0.5);
+        float archStrip = exp(-pow((R.z + 0.16) * 14.5, 2.0)) * smoothstep(0.18, 0.62, y);
+        float sideBar = exp(-pow((abs(R.x) - 0.62) * 11.0, 2.0)) * smoothstep(0.05, 0.45, y);
+        env += stripColor * (archStrip * 1.15 + sideBar * 0.48);
 
-        // 2. Twin warm 2700K copper/tungsten studio rim panels flanking left & right
-        float rimL = pow(max(0.0, dot(R, normalize(vec3(-0.82, 0.38, -0.35)))), 8.0);
-        float rimR = pow(max(0.0, dot(R, normalize(vec3(0.82, 0.34, -0.38)))), 8.0);
-        base += vec3(1.85, 1.02, 0.36) * (rimL * 1.35 + rimR * 1.15);
+        // 2. Twin warm copper-amber grazing rim reflections along spike silhouettes
+        float rimL = pow(max(1e-5, dot(R, normalize(vec3(-0.88, 0.28, -0.32)))), 22.0);
+        float rimR = pow(max(1e-5, dot(R, normalize(vec3(0.88, 0.24, -0.34)))), 22.0);
+        env += vec3(1.55, 0.78, 0.24) * (rimL * 1.15 + rimR * 0.95);
 
-        // 3. Razor-sharp overhead mercury specular key glint on every spike apex
-        float keySpot = pow(max(0.0, dot(R, normalize(vec3(-0.24, 0.88, 0.42)))), 32.0);
-        float keySpot2 = pow(max(0.0, dot(R, normalize(vec3(0.32, 0.82, 0.46)))), 24.0);
-        base += vec3(1.85, 2.05, 2.35) * (keySpot * 1.35 + keySpot2 * 0.72);
-        return base;
+        // 3. Pinpoint mercury specular specular glints on apexes
+        float keySpot = pow(max(1e-5, dot(R, normalize(vec3(-0.26, 0.86, 0.42)))), 96.0);
+        float keySpot2 = pow(max(1e-5, dot(R, normalize(vec3(0.38, 0.80, 0.46)))), 72.0);
+        env += vec3(1.65, 1.78, 2.05) * (keySpot * (1.25 + uTransient * 0.75) + keySpot2 * 0.68);
+        return env;
       }
 
       void main() {
         vec3 N = normalize(vNormal);
         if (uHasFluid > 0.5) {
           vec2 fn = texture2D(uFluidNormalTex, clamp(vUv, vec2(0.03), vec2(0.97))).rg * 2.0 - 1.0;
-          N = normalize(N + vec3(fn.x * 0.28, 0.0, fn.y * 0.28));
+          N = normalize(N + vec3(fn.x * 0.24, 0.0, fn.y * 0.24));
         }
         vec3 V = normalize(cameraPosition - vWorldPos);
         vec3 R = reflect(-V, N);
-        float ndv = max(0.04, dot(N, V));
+        float ndv = clamp(dot(N, V), 0.02, 1.0);
 
-        // Liquid-chrome Schlick Fresnel (F0 = 0.88 metallic reflection + subtle carrier-oil interference)
-        float fresnel = 0.88 + 0.12 * pow(1.0 - ndv, 4.0);
+        // Authentic dark obsidian black liquid-chrome Schlick Fresnel: front faces stay mirror-black, edges blaze chrome!
+        float fresnel = 0.08 + 0.92 * pow(max(1e-5, 1.0 - ndv), 4.2);
         vec3 envRefl = sampleStudioEnv(R, uCentroid);
 
-        // Subtle physical thin-film carrier oil sheen on steep Rosensweig spike flanks
-        float oilPhase = (1.0 - ndv) * 4.8 + vSpikeHeight * 1.35;
-        vec3 oilTint = vec3(
-          0.90 + 0.10 * cos(oilPhase),
-          0.93 + 0.07 * cos(oilPhase + 1.8),
-          0.98 + 0.12 * cos(oilPhase + 3.4)
-        );
+        // Subtle dark iridescent oil-film rim shift strictly on steep grazing flanks
+        float oilPhase = (1.0 - ndv) * 4.5 + vSpikeHeight * 1.25;
+        vec3 oilTint = mix(vec3(0.82, 0.86, 0.94), vec3(1.06, 0.92, 0.74), 0.5 + 0.5 * cos(oilPhase));
 
-        vec3 obsidianBase = vec3(0.018, 0.024, 0.036);
-        vec3 col = mix(obsidianBase, envRefl * oilTint, fresnel * 0.94) * uRigGain;
+        vec3 obsidianBase = vec3(0.004, 0.006, 0.011); // true glossy 0x06080d obsidian black!
+        vec3 col = mix(obsidianBase, envRefl * oilTint, fresnel) * uRigGain;
 
-        // Crisp cavity AO in valleys + extra silver specular sheen at needle tips
-        float troughAO = smoothstep(0.08, 1.05, vSpikeHeight) * 0.46 + 0.54;
+        // Deep magnetic valley cavity AO so spikes separate boldly like sculpted black chrome thorns
+        float troughAO = 0.16 + 0.84 * smoothstep(0.08, 1.15, vSpikeHeight);
         col *= troughAO;
-        col += vec3(0.42, 0.68, 0.96) * smoothstep(1.25, 2.35, vSpikeHeight) * (0.24 + 0.45 * pow(1.0 - ndv, 2.0));
 
-        gl_FragColor = vec4(col, 1.0);
+        // Crisp silver/amber grazing rim corona right on the tallest spike apexes
+        float apexMask = smoothstep(1.30, 2.35, vSpikeHeight) * pow(max(1e-5, 1.0 - ndv), 2.4);
+        col += mix(vec3(0.62, 0.78, 1.0), vec3(1.45, 0.82, 0.30), 0.45) * apexMask * (0.42 + uTransient * 0.65);
+
+        gl_FragColor = vec4(clamp(col, vec3(0.0), vec3(4.5)), 1.0);
       }
     `,
   }));
@@ -1221,9 +1257,9 @@ export function buildFerrofluidCrownScene(scene, library, options = {}) {
   return {
     id: 'ferrofluid-crown',
     scaleTier: SCALE_TIERS.TIER_2_MEDIUM,
-    exposure: 0.98,
+    exposure: 0.96,
     cameraConfig: { fov: 44, near: 0.15, far: 260, minDist: 8.6, maxDist: 16.5, baseDist: 10.8 },
-    bloom: { strength: 0.30, radius: 0.26, threshold: 1.38 },
+    bloom: { strength: 0.26, radius: 0.24, threshold: 1.44 },
     getFluidDebugTexture: () => (fluid ? fluid.scalarTexture : null),
     getSceneMetrics: () => ({
       heroType: 'ferrofluid-rosensweig-crown',
@@ -1247,7 +1283,11 @@ export function buildFerrofluidCrownScene(scene, library, options = {}) {
     preRender(renderer, cam, { qualityTier, isSoftwareGl, dt = 1 / 60, time = 0, ballistics }) {
       if (fluid) {
         fluid.syncBudget(renderer, { aspect: 1.0, qualityTier, isSoftwareGl });
-        driveFerroFluid(ballistics?.simTime ?? time, ballistics?.energy ?? 0.35, ballistics?.spectralFlux ?? 0.1);
+        driveFerroFluid(
+          ballistics?.simTime ?? time,
+          ballistics?.energy ?? 0.35,
+          ballistics?.fastTransient ?? ballistics?.spectralFlux ?? 0.1
+        );
         fluid.step(renderer, dt, time);
         ferroMat.uniforms.uFluidNormalTex.value = fluid.normalTexture;
         ferroMat.uniforms.uFluidScalarTex.value = fluid.scalarTexture;
@@ -1263,9 +1303,10 @@ export function buildFerrofluidCrownScene(scene, library, options = {}) {
         maxDist: 15.6,
       });
 
-      const sub = b.subEnergy ?? 0;
+      const sub = b.punchGroove ?? b.subEnergy ?? b.subBass ?? 0;
       const flux = b.spectralFlux ?? 0;
-      const energy = b.energy ?? 0;
+      const trans = b.fastTransient ?? flux;
+      const energy = b.macroEnvelope ?? b.energy ?? 0;
       const centroid = b.spectralCentroid ?? 0.45;
       const rigGain = stageRig === 1 ? 1.24 : stageRig === 2 ? 1.15 : stageRig === 3 ? 0.85 : 1.0;
 
@@ -1273,28 +1314,29 @@ export function buildFerrofluidCrownScene(scene, library, options = {}) {
       ferroMat.uniforms.uFieldStrength.value = 0.62 + energy * 0.72 + Math.sin(b.simTime * 0.85) * 0.10;
       ferroMat.uniforms.uSub.value = sub;
       ferroMat.uniforms.uFlux.value = flux;
+      ferroMat.uniforms.uTransient.value = trans;
       ferroMat.uniforms.uCentroid.value = centroid;
       ferroMat.uniforms.uRigGain.value = rigGain;
 
       indicatorGlowMat.color.setRGB(
-        (1.8 + sub * 1.1) * rigGain,
-        (0.95 + sub * 0.55) * rigGain,
-        (0.28 + flux * 0.35) * rigGain
+        (1.6 + sub * 1.1 + trans * 0.8) * rigGain,
+        (0.85 + sub * 0.55) * rigGain,
+        (0.24 + trans * 0.45) * rigGain
       );
       studioStripMat.color.setRGB(
-        (0.76 + centroid * 0.32) * rigGain,
-        (1.06 + centroid * 0.25) * rigGain,
-        (1.42 + energy * 0.25) * rigGain
+        (0.68 + centroid * 0.25) * rigGain,
+        (0.88 + centroid * 0.22) * rigGain,
+        (1.12 + energy * 0.22) * rigGain
       );
-      copperRimL.intensity = (24.0 + sub * 14.0) * rigGain;
-      copperRimR.intensity = (20.0 + flux * 12.0) * rigGain;
+      copperRimL.intensity = (24.0 + sub * 16.0 + trans * 10.0) * rigGain;
+      copperRimR.intensity = (20.0 + trans * 14.0) * rigGain;
 
       benchMatPack.uniforms.uTime.value = b.simTime;
       benchMatPack.uniforms.uAudioEnergy.value = 0.35 + energy * 0.75;
 
       studioMist.uniforms.uTime.value = b.simTime;
       studioMist.uniforms.uAudioEnergy.value = 0.32 + energy * 0.65;
-      studioMist.uniforms.uHighShimmer.value = flux;
+      studioMist.uniforms.uHighShimmer.value = trans;
 
       const camYaw = Math.sin(b.slowTime * 0.22) * 0.28 + yaw * 0.55;
       const camElev = 0.36 + Math.cos(b.slowTime * 0.17) * 0.04 + pitch * 0.22;
@@ -1310,7 +1352,7 @@ export function buildFerrofluidCrownScene(scene, library, options = {}) {
       return {
         godRayX: 0.5,
         godRayY: 0.62,
-        godRayStrength: (0.10 + flux * 0.14) * rigGain,
+        godRayStrength: (0.08 + trans * 0.12) * rigGain,
         godRayColor: 0x7cc8ff,
         godRayDecay: 0.94,
         heatShimmer: 0.0,
@@ -1826,107 +1868,53 @@ export function buildTeslaPlasmaScene(scene, library, options = {}) {
   motePoints.layers.set(REFLECTION_EXCLUDE_LAYER);
   globeGroup.add(motePoints);
 
-  // --- Shared Module 3: Foreground-Right Recessed Lab Diagnostics CRT (`crt-beam-engine.js`, P11 Cyan) ---
-  const crtBeam = options.renderer
-    ? track(new CrtBeamEngine(options.renderer, {
-        phosphor: 'P11',
-        traceMode: TRACE_MODES.DUAL_TRACE,
-        fboSize: 512,
-        segments: 256,
-        gain: 1.15,
-      }))
-    : null;
-
-  const crtCabinetMat = track(new THREE.MeshStandardMaterial({
-    color: 0x161a24,
-    roughness: 0.62,
-    metalness: 0.28,
-  }));
-
-  const consoleGroup = new THREE.Group();
-  consoleGroup.position.set(3.25, 0.86, 1.65);
-  consoleGroup.rotation.y = -0.44;
-  scene.add(consoleGroup);
-
-  const chassis = new THREE.Mesh(track(new THREE.BoxGeometry(2.45, 1.58, 1.20)), crtCabinetMat);
-  const bezel = new THREE.Mesh(track(new THREE.BoxGeometry(2.18, 1.28, 0.14)), brassMat);
-  bezel.position.set(0, 0.04, 0.58);
-  const crtScreenMat = track(new THREE.MeshBasicMaterial({
-    map: crtBeam ? crtBeam.texture : library.cloudSpriteA,
-    color: new THREE.Color(1.22, 1.28, 1.35),
-  }));
-  const crtScreen = new THREE.Mesh(track(new THREE.PlaneGeometry(1.98, 1.10)), crtScreenMat);
-  crtScreen.position.set(0, 0.04, 0.66);
-  consoleGroup.add(chassis, bezel, crtScreen);
-
-  const lookTarget = new THREE.Vector3(0.28, 3.28, -0.2);
+  const lookTarget = new THREE.Vector3(0.0, 3.28, -0.2);
 
   return {
     id: 'tesla-plasma',
     scaleTier: SCALE_TIERS.TIER_3_TIGHT,
-    exposure: 0.98,
+    exposure: 0.96,
     cameraConfig: { fov: 44, near: 0.15, far: 260, minDist: 10.6, maxDist: 18.0, baseDist: 12.2 },
-    bloom: { strength: 0.34, radius: 0.28, threshold: 1.36 },
-    getBeamTexture: () => (crtBeam ? crtBeam.texture : null),
+    bloom: { strength: 0.28, radius: 0.24, threshold: 1.44 },
     getSceneMetrics: () => ({
       heroType: 'tesla-plasma-sphere-lab',
       plasmaArcs: ARC_COUNT,
       gasMotes: MOTE_COUNT,
       usesPlanarReflection: true,
-      usesCrtBeamEngine: Boolean(crtBeam),
       usesVolumetricStrata: true,
       usesDiegeticEq: true,
-      beamTelemetry: crtBeam ? crtBeam.getTelemetry() : null,
     }),
-    warmup(renderer, steps = 42, audioData, opts = {}) {
-      if (!crtBeam || !renderer || !opts.audioTextures?.scopeWaveTex) return;
-      crtBeam.warmup(renderer, Math.min(48, Math.max(24, steps)), {
-        scopeWaveTex: opts.audioTextures.scopeWaveTex,
-        uploadAudioStep: opts.uploadAudioStep,
-        audioData,
-        decayMul: 1.0,
-      });
-    },
-    preRender(renderer, cam, { qualityTier, isSoftwareGl, dt = 1 / 60, time = 0, audioTextures, ballistics, phosphorDecayMul = 1.0 }) {
-      if (crtBeam && audioTextures?.scopeWaveTex) {
-        crtBeam.step(renderer, {
-          scopeWaveTex: audioTextures.scopeWaveTex,
-          dt,
-          time,
-          energy: ballistics?.energy ?? 0.45,
-          flux: ballistics?.spectralFlux ?? 0.12,
-          idleBlend: ballistics?.idleBlend ?? 0.0,
-          decayMul: phosphorDecayMul,
-          sweepPhase: time,
-        });
-        crtScreenMat.map = crtBeam.texture;
-      }
+    preRender(renderer, cam, { qualityTier, isSoftwareGl }) {
       planarRefl.render(renderer, scene, cam, benchMesh, { qualityTier, isSoftwareGl });
     },
     update({ ballistics: b, camera, yaw, pitch, aspect, pixelRatio, audioTextures, stageRig = 0 }) {
       const framing = computeBatch4CameraFraming(aspect, {
-        heroHalfWidth: 6.9,
+        heroHalfWidth: 6.2,
         heroHalfHeight: 4.75,
         vFovDeg: 44,
-        minDist: 10.8,
-        maxDist: 17.8,
+        minDist: 10.4,
+        maxDist: 17.4,
       });
 
-      const sub = b.subEnergy ?? 0;
+      const sub = b.punchGroove ?? b.subEnergy ?? b.subBass ?? 0;
       const flux = b.spectralFlux ?? 0;
-      const energy = b.energy ?? 0;
+      const trans = b.fastTransient ?? flux;
+      const energy = b.macroEnvelope ?? b.energy ?? 0;
       const centroid = b.spectralCentroid ?? 0.45;
       const rigGain = stageRig === 1 ? 1.24 : stageRig === 2 ? 1.15 : stageRig === 3 ? 0.84 : 1.0;
 
+      // Controlled sharp transient snap capped below bloom blowout
+      const arcSnap = Math.min(1.85, flux * 0.65 + trans * 1.35);
+
       electrodeMat.uniforms.uTime.value = b.simTime;
-      electrodeMat.uniforms.uSub.value = sub;
-      electrodeMat.uniforms.uFlux.value = flux;
+      electrodeMat.uniforms.uSub.value = Math.min(1.25, sub * 1.15);
+      electrodeMat.uniforms.uFlux.value = Math.min(1.5, arcSnap);
       electrodeMat.uniforms.uCentroid.value = centroid;
 
       arcMat.uniforms.uTime.value = b.simTime;
       arcMat.uniforms.uEnergy.value = energy;
       arcMat.uniforms.uSub.value = sub;
-      arcMat.uniforms.uFlux.value = flux;
+      arcMat.uniforms.uFlux.value = arcSnap;
       arcMat.uniforms.uCentroid.value = centroid;
       arcMat.uniforms.uRigGain.value = rigGain;
 
@@ -1935,7 +1923,7 @@ export function buildTeslaPlasmaScene(scene, library, options = {}) {
       glassDomeMat.uniforms.uCentroid.value = centroid;
 
       moteMat.uniforms.uTime.value = b.simTime;
-      moteMat.uniforms.uFlux.value = flux;
+      moteMat.uniforms.uFlux.value = arcSnap;
       moteMat.uniforms.uPixelRatio.value = pixelRatio || 1.0;
 
       if (audioTextures?.spectrumTex) {
@@ -1944,11 +1932,11 @@ export function buildTeslaPlasmaScene(scene, library, options = {}) {
       }
       pedMeterMat.uniforms.uEnergy.value = energy;
 
-      // Update glass contact node spheres to match wandering arc tips exactly (zero GC!)
+      // Update glass contact node spheres to match wandering arc tips with crisp transient snaps
       const rTip = 2.61;
       for (let i = 0; i < ARC_COUNT; i++) {
         const at = arcTargets[i];
-        const wT = b.simTime * 0.42 * at.speed + at.phase;
+        const wT = b.simTime * (0.42 + trans * 0.14) * at.speed + at.phase;
         let nx = at.dx + Math.sin(wT) * 0.32;
         let ny = at.dy + Math.cos(wT * 0.8) * 0.24;
         let nz = at.dz + Math.sin(wT * 1.15) * 0.32;
@@ -1957,7 +1945,7 @@ export function buildTeslaPlasmaScene(scene, library, options = {}) {
         const len2 = Math.hypot(nx, ny, nz) || 1;
         nx /= len2; ny /= len2; nz /= len2;
         const cycle = 0.5 + 0.5 * Math.sin(b.simTime * (0.9 + at.speed * 0.7) + at.phase * 2.0);
-        const sc = (at.isFork ? Math.max(0.01, Math.min(1.0, (cycle + flux * 0.55 - 0.18) / 0.57)) : (0.65 + 0.35 * cycle)) * (0.85 + flux * 0.45);
+        const sc = (at.isFork ? Math.max(0.01, Math.min(1.0, (cycle + arcSnap * 0.52 - 0.18) / 0.55)) : (0.65 + 0.35 * cycle)) * (0.85 + Math.min(0.85, arcSnap * 0.42));
         _v.set(nx * rTip, GLOBE_Y + ny * rTip, nz * rTip);
         _q.identity();
         _s.setScalar(sc);
@@ -1966,29 +1954,29 @@ export function buildTeslaPlasmaScene(scene, library, options = {}) {
       }
       nodeMesh.instanceMatrix.needsUpdate = true;
 
-      plasmaLight.intensity = (28.0 + sub * 16.0 + flux * 12.0) * rigGain;
+      plasmaLight.intensity = (24.0 + sub * 14.0 + Math.min(16.0, trans * 18.0)) * rigGain;
       benchMatPack.uniforms.uTime.value = b.simTime;
       benchMatPack.uniforms.uAudioEnergy.value = 0.40 + energy * 0.75;
 
       ozoneMist.uniforms.uTime.value = b.simTime;
       ozoneMist.uniforms.uAudioEnergy.value = 0.34 + energy * 0.65;
-      ozoneMist.uniforms.uHighShimmer.value = flux;
+      ozoneMist.uniforms.uHighShimmer.value = Math.min(1.2, arcSnap);
 
       const camYaw = Math.sin(b.slowTime * 0.20) * 0.16 + yaw * 0.42;
       const camElev = 0.13 + Math.cos(b.slowTime * 0.16) * 0.03 + pitch * 0.18;
       const dist = framing.distance;
       camera.position.set(
-        0.40 + Math.sin(camYaw) * Math.cos(camElev) * dist + b.tremorX * 0.25,
+        Math.sin(camYaw) * Math.cos(camElev) * dist + b.tremorX * 0.25,
         2.85 + Math.sin(camElev) * dist * 0.48 + b.tremorY * 0.2,
         Math.cos(camYaw) * Math.cos(camElev) * dist
       );
-      lookTarget.set(0.32, 3.28, -0.2);
+      lookTarget.set(0.0, 3.28, -0.2);
       camera.lookAt(lookTarget);
 
       return {
-        godRayX: 0.46,
+        godRayX: 0.50,
         godRayY: 0.54,
-        godRayStrength: (0.04 + flux * 0.06) * rigGain,
+        godRayStrength: (0.04 + Math.min(0.08, trans * 0.08)) * rigGain,
         godRayColor: 0x9c82ff,
         godRayDecay: 0.91,
         heatShimmer: 0.0,

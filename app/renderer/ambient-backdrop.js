@@ -229,44 +229,32 @@ export class AmbientBackdropEngine {
     }
 
     if (rig === 'cinema') {
-      // Overhead anamorphic volumetric studio key-light cone + warm tungsten floor bounce
-      const beamG = ctx.createRadialGradient(w * 0.5, -h * 0.14, h * 0.04, w * 0.5, h * 0.34, Math.max(w * 0.62, h * 0.85));
-      const ka = Math.min(0.32, (isOverlay ? 0.085 : 0.135) * exp * (0.65 + bloom * 0.45) * eLift);
-      beamG.addColorStop(0, `rgba(${Math.min(255, (c0[0] * 0.45 + 145) | 0)}, ${Math.min(255, (c0[1] * 0.45 + 152) | 0)}, 255, ${ka.toFixed(3)})`);
-      beamG.addColorStop(0.45, `rgba(${c0[0] | 0}, ${c0[1] | 0}, ${c0[2] | 0}, ${(ka * 0.34).toFixed(3)})`);
+      // Soft atmospheric studio key-light wash centered safely below top edge (no top-edge white blob)
+      const beamG = ctx.createRadialGradient(w * 0.5, h * 0.24, h * 0.08, w * 0.5, h * 0.42, Math.max(w * 0.58, h * 0.80));
+      const ka = Math.min(0.18, (isOverlay ? 0.052 : 0.092) * exp * (0.65 + bloom * 0.42) * eLift);
+      beamG.addColorStop(0, `rgba(${Math.min(255, (c0[0] * 0.55 + 95) | 0)}, ${Math.min(255, (c0[1] * 0.55 + 100) | 0)}, ${Math.min(255, (c0[2] * 0.55 + 125) | 0)}, ${ka.toFixed(3)})`);
+      beamG.addColorStop(0.50, `rgba(${c0[0] | 0}, ${c0[1] | 0}, ${c0[2] | 0}, ${(ka * 0.30).toFixed(3)})`);
       beamG.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = beamG;
       ctx.fillRect(0, 0, w, h);
-
-      // Anamorphic horizontal streak near upper third when bloom is active
-      if (bloom > 0.25) {
-        const sy = h * 0.18;
-        const sg = ctx.createLinearGradient(0, sy - 18, 0, sy + 18);
-        const sa = Math.min(0.18, 0.038 * bloom * exp * eLift);
-        sg.addColorStop(0, 'rgba(0,0,0,0)');
-        sg.addColorStop(0.5, `rgba(195, 226, 255, ${sa.toFixed(3)})`);
-        sg.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = sg;
-        ctx.fillRect(w * 0.08, sy - 18, w * 0.84, 36);
-      }
     } else if (rig === 'neon') {
       // Complementary architectural left & right rim washes
-      const ra = Math.min(0.34, (isOverlay ? 0.10 : 0.16) * exp * (0.6 + bloom * 0.5) * eLift);
-      const lg = ctx.createRadialGradient(0, h * 0.46, 8, 0, h * 0.46, w * 0.48);
+      const ra = Math.min(0.30, (isOverlay ? 0.09 : 0.14) * exp * (0.6 + bloom * 0.45) * eLift);
+      const lg = ctx.createRadialGradient(0, h * 0.48, 8, 0, h * 0.48, w * 0.46);
       lg.addColorStop(0, `rgba(${c0[0] | 0}, ${c0[1] | 0}, ${c0[2] | 0}, ${ra.toFixed(3)})`);
       lg.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = lg;
       ctx.fillRect(0, 0, w * 0.55, h);
 
-      const rg = ctx.createRadialGradient(w, h * 0.52, 8, w, h * 0.52, w * 0.48);
+      const rg = ctx.createRadialGradient(w, h * 0.52, 8, w, h * 0.52, w * 0.46);
       rg.addColorStop(0, `rgba(${c2[0] | 0}, ${c2[1] | 0}, ${c2[2] | 0}, ${ra.toFixed(3)})`);
       rg.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = rg;
       ctx.fillRect(w * 0.45, 0, w * 0.55, h);
     } else if (rig === 'studio' && !isOverlay && Math.abs(exp - 1.0) > 0.04) {
-      const sa = Math.min(0.24, Math.max(0, (exp - 0.85) * 0.14) * (0.7 + bloom * 0.35));
+      const sa = Math.min(0.20, Math.max(0, (exp - 0.85) * 0.12) * (0.7 + bloom * 0.32));
       if (sa > 0.005) {
-        const kg = ctx.createRadialGradient(w * 0.5, h * 0.22, 10, w * 0.5, h * 0.42, Math.max(w, h) * 0.58);
+        const kg = ctx.createRadialGradient(w * 0.5, h * 0.30, 10, w * 0.5, h * 0.46, Math.max(w, h) * 0.56);
         kg.addColorStop(0, `rgba(${c0[0] | 0}, ${c0[1] | 0}, ${c0[2] | 0}, ${sa.toFixed(3)})`);
         kg.addColorStop(1, 'rgba(0,0,0,0)');
         ctx.fillStyle = kg;
@@ -292,19 +280,22 @@ export class AmbientBackdropEngine {
       const px = (this.baseX[i]
         + Math.sin(t * this.speedX[i] + this.phaseX[i]) * this.ampX[i]
         + Math.cos(t * this.speedY[i] * 0.63 + this.phaseY[i]) * this.ampX[i] * 0.42) * w;
-      const py = (this.baseY[i]
+      const rawPyNorm = this.baseY[i]
         + Math.cos(t * this.speedY[i] + this.phaseY[i]) * this.ampY[i]
-        + Math.sin(t * this.speedX[i] * 0.58 + this.phaseX[i]) * this.ampY[i] * 0.42) * h;
+        + Math.sin(t * this.speedX[i] * 0.58 + this.phaseX[i]) * this.ampY[i] * 0.42;
+      const lyr = this.layer[i];
+      // Clamp Layer 0/1 constellation orbs safely below the top edge (prevents drifting top-edge white blobs)
+      const minYNorm = lyr < 2 ? 0.14 : 0.06;
+      const py = Math.max(minYNorm, Math.min(0.94, rawPyNorm)) * h;
       const col = this.curRgb[this.colorIdx[i]];
       const r = this.isLight ? Math.max(20, (col[0] * 0.82) | 0) : (col[0] | 0);
       const g = this.isLight ? Math.max(24, (col[1] * 0.82) | 0) : (col[1] | 0);
       const b = this.isLight ? Math.max(30, (col[2] * 0.85) | 0) : (col[2] | 0);
       const tw = 0.64 + 0.36 * Math.sin(t * this.twinkleSpeed[i] + this.twinklePhase[i]);
-      const lyr = this.layer[i];
 
       if (lyr === 0) {
         const rad = this.radius[i] * (0.95 + this.smoothEnergy * 0.20) * (0.85 + this.stageBloom * 0.22);
-        const alpha = Math.min(0.22, (this.isLight ? 0.065 : 0.052) * (1 + this.smoothEnergy * 0.65) * tw * expGain * bloomGain);
+        const alpha = Math.min(0.18, (this.isLight ? 0.055 : 0.044) * (1 + this.smoothEnergy * 0.60) * tw * expGain * bloomGain);
         const og = ctx.createRadialGradient(px, py, 0, px, py, rad);
         og.addColorStop(0, `rgba(${r},${g},${b},${alpha.toFixed(3)})`);
         og.addColorStop(0.55, `rgba(${r},${g},${b},${(alpha * 0.35).toFixed(3)})`);

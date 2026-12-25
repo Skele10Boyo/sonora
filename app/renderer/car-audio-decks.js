@@ -689,9 +689,9 @@ export class CarAudioDeckRenderer {
     const sr = data?.sampleRate || 48000;
     const lut = this._getBinLut(freqs, nBins, sr);
 
-    const attA = 1 - Math.exp(-this._dt * 42);
-    const relA = 1 - Math.exp(-this._dt * 26);
-    const pkFall = 0.88 * this._dt;
+    const attA = 1 - Math.exp(-this._dt * 70);
+    const relA = 1 - Math.exp(-this._dt * 34);
+    const pkFall = 1.12 * this._dt;
     const inv255 = 1 / 255;
 
     for (let i = 0; i < outCount; i++) {
@@ -1172,17 +1172,17 @@ export class CarAudioDeckRenderer {
 
     const silent = !data || (data.rmsLin || 0) <= 0.00012;
     if (silent) {
-      this._energy *= Math.exp(-this._dt * 28);
-      this._bass *= Math.exp(-this._dt * 28);
-      this._mid *= Math.exp(-this._dt * 28);
-      this._high *= Math.exp(-this._dt * 28);
+      this._energy *= Math.exp(-this._dt * 32);
+      this._bass *= Math.exp(-this._dt * 32);
+      this._mid *= Math.exp(-this._dt * 32);
+      this._high *= Math.exp(-this._dt * 32);
       if (this._energy < 0.0015) this._energy = 0;
       if (this._bass < 0.0015) this._bass = 0;
       if (this._mid < 0.0015) this._mid = 0;
       if (this._high < 0.0015) this._high = 0;
     } else {
       const eTgt = Math.min(1, (data.rmsLin || 0) * 4.4);
-      const a = 1 - Math.exp(-this._dt * 36);
+      const a = 1 - Math.exp(-this._dt * 58);
       this._energy += (eTgt - this._energy) * a;
       this._bass += ((data.bass || 0) - this._bass) * a;
       this._mid += ((data.mid || 0) - this._mid) * a;

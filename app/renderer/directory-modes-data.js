@@ -356,7 +356,7 @@ export function computeConstellationNodes(indexedItems, {
       else if (moodFilter === 'organic' && m.nebulaId !== 'organic') return false;
       else if (moodFilter === 'mastering' && m.nebulaId !== 'mastering') return false;
       else if (moodFilter === 'studio' && m.tier !== TIER_CINEMA3D && m.tier !== TIER_WEBGL2) return false;
-      else if (moodFilter === 'hardware' && m.tier !== TIER_HARDWARE && !m.preset.featuredInHardware) return false;
+      else if (moodFilter === 'hardware' && m.tier !== TIER_HARDWARE && !(m.preset.featuredInHardware && m.tier !== TIER_ARCHIVE)) return false;
     }
     if (qTokens.length > 0) {
       for (let i = 0; i < qTokens.length; i++) {
@@ -458,7 +458,7 @@ export function getCinemaShelfPresets(indexedItems, shelfId = 'studio', query = 
     if (!allowArchive && m.isArchived) return false;
     if (qTokens.length === 0) {
       if (tierSet) {
-        const allowFeaturedHw = shelf.id === 'hardware' && Boolean(m.preset.featuredInHardware);
+        const allowFeaturedHw = shelf.id === 'hardware' && Boolean(m.preset.featuredInHardware) && m.tier !== TIER_ARCHIVE;
         if (!tierSet.has(m.tier) && !allowFeaturedHw) return false;
       }
       if (realmSet && !realmSet.has(m.realmId)) return false;
@@ -498,7 +498,7 @@ export function filterSplitDeckPresets(indexedItems, {
 
     if (tier === 'cinema3d' && m.tier !== TIER_CINEMA3D) return false;
     else if (tier === 'webgl2' && m.tier !== TIER_WEBGL2) return false;
-    else if (tier === 'hardware' && m.tier !== TIER_HARDWARE && !m.preset.featuredInHardware) return false;
+    else if (tier === 'hardware' && m.tier !== TIER_HARDWARE && !(m.preset.featuredInHardware && m.tier !== TIER_ARCHIVE)) return false;
     else if (tier === 'archive' && m.tier !== TIER_ARCHIVE) return false;
     // 'studio' or 'all' includes all non-archived tiers (or all tiers if includeArchive is true)
 
@@ -638,7 +638,7 @@ export function buildEditorialChapters(indexedItems, lensId = 'studio', query = 
       chapters.push({
         id: 'Cinema 3D Flagships',
         title: 'Cinema 3D Flagships',
-        desc: 'Real-time Three.js WebGL2 HDR PBR environments with ACES filmic bloom, procedural normal maps & 30k–50k GPU particles.',
+        desc: 'High-speed Three.js WebGL2 HDR kinetic instruments, volumetric laser rigs, analytical Chladni plates & reference CRT oscilloscopes.',
         accent: '#ff6a2b',
         tier: TIER_CINEMA3D,
         items: cinemaItems,
@@ -720,7 +720,7 @@ export function buildEditorialChapters(indexedItems, lensId = 'studio', query = 
   if (lensId === 'hardware') {
     // Pin Reference CRT Oscilloscopes and Reference 3D HDR Studio Decks at the very top of Hardware Decks!
     const featuredScopes = indexedItems
-      .filter((m) => Boolean(m.preset.featuredInHardware) && m.preset.suite === 'Reference CRT Oscilloscopes')
+      .filter((m) => Boolean(m.preset.featuredInHardware) && m.tier !== TIER_ARCHIVE && m.preset.suite === 'Reference CRT Oscilloscopes')
       .sort(compareByTierAndQuality);
     if (featuredScopes.length > 0) {
       chapters.push({
@@ -734,7 +734,7 @@ export function buildEditorialChapters(indexedItems, lensId = 'studio', query = 
     }
 
     const featuredStudioDecks = indexedItems
-      .filter((m) => Boolean(m.preset.featuredInHardware) && m.preset.suite !== 'Reference CRT Oscilloscopes')
+      .filter((m) => Boolean(m.preset.featuredInHardware) && m.tier !== TIER_ARCHIVE && m.preset.suite !== 'Reference CRT Oscilloscopes')
       .sort(compareByTierAndQuality);
     if (featuredStudioDecks.length > 0) {
       chapters.push({

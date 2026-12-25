@@ -44,7 +44,7 @@ export class PhotorealHifiSuite {
     const safeDt = Math.min(0.05, Math.max(0.0004, dt || 0.016));
     this.time += safeDt;
     const stats = extractLogBands(data, this.bands, this.peaks, safeDt, {
-      minHz: 24, maxHz: 19000, attack: 38, release: 12, peakFall: 0.48,
+      minHz: 24, maxHz: 19000, attack: 68, release: 24, peakFall: 0.78,
     });
     this.energy = stats.energy;
     this.bass = stats.bass;
@@ -53,12 +53,12 @@ export class PhotorealHifiSuite {
 
     const lTgt = stats.active ? Math.min(1, Math.pow(data?.rmsL ?? data?.rmsLin ?? 0, 0.52) * 1.6 + stats.bass * 0.25) : 0;
     const rTgt = stats.active ? Math.min(1, Math.pow(data?.rmsR ?? data?.rmsLin ?? 0, 0.52) * 1.6 + stats.mid * 0.25) : 0;
-    const att = 1 - Math.exp(-safeDt * 28);
-    const rel = 1 - Math.exp(-safeDt * 12);
+    const att = 1 - Math.exp(-safeDt * 56);
+    const rel = 1 - Math.exp(-safeDt * 22);
     this.vuL += (lTgt - this.vuL) * (lTgt > this.vuL ? att : rel);
     this.vuR += (rTgt - this.vuR) * (rTgt > this.vuR ? att : rel);
-    this.vuPkL = stats.active ? Math.max(this.vuL, this.vuPkL - safeDt * 0.4) : this.vuPkL * Math.exp(-safeDt * 20);
-    this.vuPkR = stats.active ? Math.max(this.vuR, this.vuPkR - safeDt * 0.4) : this.vuPkR * Math.exp(-safeDt * 20);
+    this.vuPkL = stats.active ? Math.max(this.vuL, this.vuPkL - safeDt * 0.72) : this.vuPkL * Math.exp(-safeDt * 24);
+    this.vuPkR = stats.active ? Math.max(this.vuR, this.vuPkR - safeDt * 0.72) : this.vuPkR * Math.exp(-safeDt * 24);
 
     this.reelAngle += safeDt * (stats.active ? (0.65 + this.energy * 2.6) : 0.14);
     this.cdCarriage = 0.5 + 0.5 * Math.sin(this.time * (stats.active ? 0.55 + this.energy * 0.7 : 0.25));

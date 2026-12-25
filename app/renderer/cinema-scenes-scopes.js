@@ -128,19 +128,19 @@ export function buildTek2465BScene(scene, library, options = {}) {
     lastRoText = key;
 
     roCtx.clearRect(0, 0, 512, 512);
-    roCtx.font = '700 17px "JetBrains Mono", "SF Mono", monospace';
+    roCtx.font = '700 15px "JetBrains Mono", "SF Mono", monospace';
     roCtx.fillStyle = '#ffffff';
     roCtx.textBaseline = 'middle';
-    // Top margin Tektronix 2465B CRT vector readout
+    // Top margin Tektronix 2465B CRT vector readout (well clear of graticule 100% line)
     roCtx.textAlign = 'left';
-    roCtx.fillText('CH1 200mV~   CH2 200mV~', 32, 42);
+    roCtx.fillText('CH1 200mV~  CH2 200mV~', 32, 26);
     roCtx.textAlign = 'right';
-    roCtx.fillText(`A 500uS   ${trigStr}`, 480, 42);
+    roCtx.fillText(`A 500uS  ${trigStr}`, 480, 26);
     // Bottom margin live reactive lab readout
     roCtx.textAlign = 'left';
-    roCtx.fillText(`LVL ${dbStr}   F0 ${fStr}`, 32, 472);
+    roCtx.fillText(`LVL ${dbStr}  F0 ${fStr}`, 32, 486);
     roCtx.textAlign = 'right';
-    roCtx.fillText('TEK 2465B · 400MHz', 480, 472);
+    roCtx.fillText('TEK 2465B · 400MHz', 480, 486);
     readoutTex.needsUpdate = true;
   };
   drawTekReadout(-11.4, 440, true, 0);
@@ -161,7 +161,7 @@ export function buildTek2465BScene(scene, library, options = {}) {
   // 8x10 Division Tektronix Etched Graticule (warm amber edge-lit)
   const gratTex = track(createGraticuleTexture(renderer, (ctx, w, h) => {
     const padX = w * 0.06;
-    const padY = h * 0.08;
+    const padY = h * 0.115;
     const gw = w - padX * 2;
     const gh = h - padY * 2;
     ctx.strokeStyle = '#ffbe70';
@@ -221,8 +221,8 @@ export function buildTek2465BScene(scene, library, options = {}) {
     ctx.stroke();
     ctx.restore();
 
-    ctx.font = '600 16px "JetBrains Mono", monospace';
-    ctx.fillText('100%', padX + 10, padY + 22);
+    ctx.font = '600 15px "JetBrains Mono", monospace';
+    ctx.fillText('100%', padX + 10, padY + 20);
     ctx.fillText('90%', padX + 10, padY + gh * 0.125 - 6);
     ctx.fillText('10%', padX + 10, padY + gh * 0.875 - 6);
     ctx.fillText('0%', padX + 10, padY + gh - 8);
@@ -284,21 +284,25 @@ export function buildTek2465BScene(scene, library, options = {}) {
     ctx.fillText('2465B  400 MHz OSCILLOSCOPE', w * 0.67, 68);
 
     // Section divider lines & labels for VERTICAL, HORIZONTAL, TRIGGER
-    const drawSectionBox = (x, y, bw, bh, title) => {
+    const drawSectionBox = (x, y, bw, bh, title, alignCenter = false) => {
       ctx.strokeStyle = 'rgba(148, 184, 212, 0.45)';
       ctx.lineWidth = 2;
       ctx.strokeRect(x, y, bw, bh);
+      const pillW = title.length * 10.5 + 18;
+      const pillX = alignCenter ? (x + (bw - pillW) * 0.5) : (x + 14);
       ctx.fillStyle = '#18212b';
-      ctx.fillRect(x + 14, y - 10, title.length * 11 + 16, 20);
+      ctx.fillRect(pillX, y - 10, pillW, 20);
       ctx.fillStyle = '#9ec5e6';
       ctx.font = '700 14px "JetBrains Mono", monospace';
-      ctx.fillText(title, x + 22, y + 5);
+      ctx.textAlign = alignCenter ? 'center' : 'left';
+      ctx.fillText(title, alignCenter ? (x + bw * 0.5) : (x + 22), y + 5);
+      ctx.textAlign = 'left';
     };
 
     drawSectionBox(w * 0.575, 114, w * 0.185, 420, 'VERTICAL CH1 / CH2');
     drawSectionBox(w * 0.772, 114, w * 0.188, 250, 'A / B SWEEP SEC/DIV');
     drawSectionBox(w * 0.772, 386, w * 0.188, 148, 'TRIGGER');
-    drawSectionBox(w * 0.04, 114, w * 0.255, 420, 'CRT DISPLAY & CALIBRATOR');
+    drawSectionBox(w * 0.06, 114, w * 0.235, 420, 'CRT & CALIBRATOR', true);
 
     // Engraved calibrated dial ticks around key rotary positions
     const drawDialTicks = (cx, cy, rad, labels) => {
@@ -514,6 +518,7 @@ export function buildTek2465BScene(scene, library, options = {}) {
         time,
         energy: ballistics?.energy ?? 0.45,
         flux: ballistics?.spectralFlux ?? 0.1,
+        transient: ballistics?.fastTransient ?? ballistics?.spectralFlux ?? 0,
         idleBlend: ballistics?.idleBlend ?? 0,
         decayMul: phosphorDecayMul,
       });
@@ -860,6 +865,7 @@ export function buildMarantz2130Scene(scene, library, options = {}) {
         time,
         energy: ballistics?.energy ?? 0.45,
         flux: ballistics?.spectralFlux ?? 0.1,
+        transient: ballistics?.fastTransient ?? ballistics?.spectralFlux ?? 0,
         idleBlend: ballistics?.idleBlend ?? 0,
         decayMul: phosphorDecayMul,
       });
@@ -968,11 +974,11 @@ export function buildMcIntoshMpi4Scene(scene, library, options = {}) {
     }
   }, { width: 1024, height: 1024 }));
 
-  // 1:1 Perfect Circle CRT centered majestically in McIntosh obsidian glass panel with generous clearance above lower legends
+  // 1:1 Perfect Circle CRT centered majestically in McIntosh obsidian glass panel with generous top & bottom clearance
   const crtAssembly = track(createCrtTubeAssembly(renderer, {
     shape: 'circle',
-    radius: 2.08,
-    bulge: 0.28,
+    radius: 1.90,
+    bulge: 0.25,
     beamTexture: crtEngine.texture,
     graticuleTex: gratTex,
     graticuleColor: 0x38ff8c,
@@ -980,7 +986,7 @@ export function buildMcIntoshMpi4Scene(scene, library, options = {}) {
     glassTint: 0x07180d,
     barrelDistortion: 0.08,
   }));
-  crtAssembly.group.position.set(0, 0.62, 0.04);
+  crtAssembly.group.position.set(0, 0.36, 0.04);
   scene.add(crtAssembly.group);
 
   // Mirror-Finish Back-Painted Obsidian Black Glass Front Panel!
@@ -1003,51 +1009,95 @@ export function buildMcIntoshMpi4Scene(scene, library, options = {}) {
   const mcTex = track(createFaceplateLegendTexture(renderer, 2048, 700, (ctx, w, h) => {
     ctx.clearRect(0, 0, w, h);
 
-    // Classic McIntosh gothic-inspired backlit emerald logo & model title (top flanking left & right)
-    ctx.fillStyle = '#24f580';
-    ctx.font = '700 44px Georgia, serif';
+    // Subtle left wing technical label (no duplicate McIntosh/MPI-4 header!)
+    ctx.fillStyle = '#38f590';
+    ctx.font = '700 22px "JetBrains Mono", monospace';
     ctx.textAlign = 'left';
-    ctx.fillText('McIntosh', w * 0.065, 112);
-    ctx.fillStyle = '#56ff9e';
-    ctx.font = '700 20px "Inter", system-ui, sans-serif';
-    ctx.fillText('MPI 4  MAXIMUM PERFORMANCE INDICATOR', w * 0.065, 154);
+    ctx.fillText('ALL SOLID STATE · AUDIO', w * 0.065, 118);
+    ctx.fillStyle = 'rgba(86, 255, 158, 0.72)';
+    ctx.font = '600 17px "JetBrains Mono", monospace';
+    ctx.fillText('DUAL-CHANNEL PEAK MONITOR', w * 0.065, 150);
 
     // Right ultrawide wing backlit audio telemetry badges
     ctx.textAlign = 'right';
     ctx.fillStyle = '#24f580';
-    ctx.font = '700 24px "JetBrains Mono", monospace';
-    ctx.fillText('SPECTRUM · STEREO VECTOR', w * 0.935, 112);
+    ctx.font = '700 22px "JetBrains Mono", monospace';
+    ctx.fillText('SPECTRUM · STEREO VECTOR', w * 0.935, 118);
     ctx.fillStyle = '#ff3848';
-    ctx.font = '700 22px "Inter", system-ui, sans-serif';
-    ctx.fillText('POWER  ●   CALIBRATED', w * 0.935, 152);
+    ctx.font = '700 20px "Inter", system-ui, sans-serif';
+    ctx.fillText('POWER  ●   CALIBRATED', w * 0.935, 150);
 
-    // Flanking illuminated emerald/cyan vertical dB scale bars on ultrawide wings
+    // Flanking illuminated emerald/amber/ruby segmented LED dB bargraph meters on ultrawide wings
     const drawSideMeter = (bx, label) => {
-      ctx.strokeStyle = 'rgba(42, 240, 128, 0.65)';
-      ctx.lineWidth = 2.5;
-      ctx.strokeRect(bx, 205, 160, 265);
-      ctx.fillStyle = '#24f580';
-      ctx.font = '700 16px "JetBrains Mono", monospace';
-      ctx.textAlign = 'center';
-      ctx.fillText(label, bx + 80, 232);
-      for (let i = 0; i < 10; i++) {
-        const y = 258 + i * 20;
-        ctx.fillStyle = i < 2 ? '#ff3848' : '#26f080';
-        ctx.fillRect(bx + 26, y, 42, 11);
-        ctx.fillRect(bx + 92, y, 42, 11);
-      }
-    };
-    drawSideMeter(w * 0.08, 'LEFT CHANNEL dB');
-    drawSideMeter(w * 0.84, 'RIGHT CHANNEL dB');
+      const mw = 186;
+      const mh = 296;
+      const my = 196;
+      ctx.fillStyle = 'rgba(3, 8, 6, 0.88)';
+      ctx.fillRect(bx, my, mw, mh);
+      ctx.strokeStyle = 'rgba(42, 240, 128, 0.58)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(bx, my, mw, mh);
 
-    // Top centered backlit McIntosh MPI-4 emblem clearly visible on 4:3 AND ultrawide!
+      ctx.fillStyle = '#40ff96';
+      ctx.font = '700 14px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(label, bx + mw * 0.5, my + 24);
+
+      const segs = 16;
+      const segH = 8;
+      const segGap = 5.5;
+      const topY = my + 48;
+      const leftColX = bx + 26;
+      const rightColX = bx + mw - 66;
+      const colW = 40;
+      const ticks = [
+        [0, '+3'],
+        [2, '0'],
+        [5, '-6'],
+        [8, '-12'],
+        [11, '-20'],
+        [15, '-40'],
+      ];
+      ctx.font = '600 10px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      for (const [idx, txt] of ticks) {
+        const ty = topY + idx * (segH + segGap) + segH - 1;
+        ctx.fillStyle = idx <= 1 ? 'rgba(255, 76, 86, 0.9)' : 'rgba(110, 255, 175, 0.72)';
+        ctx.fillText(txt, bx + mw * 0.5, ty);
+      }
+
+      for (let i = 0; i < segs; i++) {
+        const sy = topY + i * (segH + segGap);
+        // Recessed dim housing behind each crisp LED cell
+        ctx.fillStyle = 'rgba(22, 42, 32, 0.55)';
+        ctx.fillRect(leftColX, sy, colW, segH);
+        ctx.fillRect(rightColX, sy, colW, segH);
+
+        const col = i < 2 ? '#ff3848' : (i < 5 ? '#ffb838' : '#24f080');
+        ctx.fillStyle = col;
+        // Static calibrated scale bar illumination profile with crisp micro-bezel inset
+        const litL = i >= 3;
+        const litR = i >= 2;
+        if (litL) ctx.fillRect(leftColX + 1.5, sy + 1, colW - 3, segH - 2);
+        if (litR) ctx.fillRect(rightColX + 1.5, sy + 1, colW - 3, segH - 2);
+      }
+
+      ctx.fillStyle = 'rgba(120, 255, 185, 0.78)';
+      ctx.font = '700 11px "JetBrains Mono", monospace';
+      ctx.fillText('A', leftColX + colW * 0.5, my + mh - 14);
+      ctx.fillText('B', rightColX + colW * 0.5, my + mh - 14);
+    };
+    drawSideMeter(w * 0.068, 'LEFT CHANNEL dB');
+    drawSideMeter(w * 0.841, 'RIGHT CHANNEL dB');
+
+    // Single centered top backlit McIntosh MPI-4 emblem clearly above the circular chrome CRT bezel!
     ctx.textAlign = 'center';
     ctx.fillStyle = '#26f582';
     ctx.font = '700 32px Georgia, serif';
     ctx.fillText('McIntosh', w * 0.50, 44);
-    ctx.fillStyle = '#70ffad';
-    ctx.font = '700 13px "JetBrains Mono", monospace';
-    ctx.fillText('MPI-4  MAXIMUM PERFORMANCE INDICATOR', w * 0.50, 68);
+    ctx.fillStyle = '#7affb4';
+    ctx.font = '700 14px "JetBrains Mono", monospace';
+    ctx.fillText('MPI-4  MAXIMUM PERFORMANCE INDICATOR', w * 0.50, 72);
 
     // Bottom illuminated emerald rotary control legends (cleanly below chrome CRT bezel with zero overlap!)
     ctx.fillStyle = '#38f590';
@@ -1074,7 +1124,7 @@ export function buildMcIntoshMpi4Scene(scene, library, options = {}) {
       map: mcTex,
       emissiveMap: mcTex,
       emissive: new THREE.Color(0xc8ffe0),
-      emissiveIntensity: 1.35,
+      emissiveIntensity: 1.15,
       transparent: true,
       roughness: 0.08,
       metalness: 0.12,
@@ -1106,11 +1156,11 @@ export function buildMcIntoshMpi4Scene(scene, library, options = {}) {
   railBot.position.set(0, -3.88, -0.96);
   scene.add(railBot);
 
-  // Chrome-Trimmed Circular CRT Bezel
+  // Chrome-Trimmed Circular CRT Bezel (generous clearance below centered MPI-4 header!)
   const bezelGeo = track(createCrtBezelGeometry({
     shape: 'circle',
-    innerRadius: 2.05,
-    outerRadius: 2.34,
+    innerRadius: 1.87,
+    outerRadius: 2.13,
     depth: 0.34,
   }));
   const bezelMat = track(new THREE.MeshStandardMaterial({
@@ -1120,11 +1170,11 @@ export function buildMcIntoshMpi4Scene(scene, library, options = {}) {
     envMapIntensity: 1.0,
   }));
   const bezelMesh = new THREE.Mesh(bezelGeo, bezelMat);
-  bezelMesh.position.set(0, 0.62, -0.02);
+  bezelMesh.position.set(0, 0.36, -0.02);
   scene.add(bezelMesh);
 
-  const chromeRing = new THREE.Mesh(track(new THREE.TorusGeometry(2.33, 0.055, 16, 72)), chromeMat);
-  chromeRing.position.set(0, 0.62, 0.35);
+  const chromeRing = new THREE.Mesh(track(new THREE.TorusGeometry(2.12, 0.05, 16, 72)), chromeMat);
+  chromeRing.position.set(0, 0.36, 0.35);
   scene.add(chromeRing);
 
   // Instanced Knurled Black-and-Chrome McIntosh Rotary Knobs (2 draw calls total!)
@@ -1197,7 +1247,7 @@ export function buildMcIntoshMpi4Scene(scene, library, options = {}) {
       lighting.applyStageRig(stageRig, b.energy);
       crtAssembly.setRigMode(stageRig);
       crtAssembly.update(b.time);
-      mcPlate.material.emissiveIntensity = (stageRig === 3 ? 1.65 : 1.32) + b.energy * 0.22;
+      mcPlate.material.emissiveIntensity = (stageRig === 3 ? 1.38 : 1.12) + b.energy * 0.16;
       return { anamorphic: 0.18 + b.dropEnergy * 0.12 };
     },
 
@@ -1208,6 +1258,7 @@ export function buildMcIntoshMpi4Scene(scene, library, options = {}) {
         time,
         energy: ballistics?.energy ?? 0.45,
         flux: ballistics?.spectralFlux ?? 0.1,
+        transient: ballistics?.fastTransient ?? ballistics?.spectralFlux ?? 0,
         idleBlend: ballistics?.idleBlend ?? 0,
         decayMul: phosphorDecayMul,
       });
@@ -1559,6 +1610,7 @@ export function buildTek545BScene(scene, library, options = {}) {
         time,
         energy: ballistics?.energy ?? 0.45,
         flux: ballistics?.spectralFlux ?? 0.1,
+        transient: ballistics?.fastTransient ?? ballistics?.spectralFlux ?? 0,
         idleBlend: ballistics?.idleBlend ?? 0,
         decayMul: phosphorDecayMul,
         sweepPhase: time * 1.15,
@@ -1937,6 +1989,7 @@ export function buildTek1720Scene(scene, library, options = {}) {
         time,
         energy: ballistics?.energy ?? 0.45,
         flux: ballistics?.spectralFlux ?? 0.1,
+        transient: ballistics?.fastTransient ?? ballistics?.spectralFlux ?? 0,
         idleBlend: ballistics?.idleBlend ?? 0,
         decayMul: phosphorDecayMul,
       });

@@ -3353,140 +3353,80 @@ export function buildCernLhcScene(scene, library, options = {}) {
   railBar.position.set(0, 0.65, -1.1);
   gantryGroup.add(catwalkDeck, railBar);
 
-  // Shared Module 3: Live `CrtBeamEngine` (P11 Broadcast Cyan-Blue Dual-Trace Beam Monitor)
-  const crtBeam = options.renderer
-    ? track(new CrtBeamEngine(options.renderer, {
-        phosphor: 'P11',
-        traceMode: TRACE_MODES.DUAL_TRACE,
-        fboSize: 512,
-        segments: 256,
-        hdrFloatSupported,
-        isSoftwareGl: Boolean(options.isSoftwareGl),
-      }))
-    : null;
-
-  // Prominently framed lower-right LHC Diagnostics Console Rack housing the live P11 CRT screen!
-  const rackGroup = new THREE.Group();
-  rackGroup.position.set(4.15, 0.72, -0.35);
-  rackGroup.rotation.y = -0.38;
-  rackGroup.rotation.x = -0.10;
-  const rackCabinet = new THREE.Mesh(track(new THREE.BoxGeometry(2.85, 1.85, 1.18)), gunmetalMat);
-  const rackBezel = new THREE.Mesh(track(new THREE.BoxGeometry(2.62, 1.56, 0.14)), titaniumMat);
-  rackBezel.position.z = 0.56;
-  const crtScreenMat = track(new THREE.MeshBasicMaterial({
-    map: crtBeam ? crtBeam.texture : null,
-    color: crtBeam ? 0xffffff : 0x20a8e0,
-  }));
-  const crtScreen = new THREE.Mesh(track(new THREE.PlaneGeometry(2.26, 1.28)), crtScreenMat);
-  crtScreen.position.z = 0.648;
-  const ledMat = track(new THREE.MeshBasicMaterial({ color: 0x38e8ff }));
-  const ledBar = new THREE.Mesh(track(new THREE.BoxGeometry(0.16, 0.08, 0.06)), ledMat);
-  ledBar.position.set(-1.12, -0.68, 0.64);
-  const ledAmber = new THREE.Mesh(track(new THREE.BoxGeometry(0.16, 0.08, 0.06)), track(new THREE.MeshBasicMaterial({ color: 0xff9c38 })));
-  ledAmber.position.set(-0.88, -0.68, 0.64);
-  rackGroup.add(rackCabinet, rackBezel, crtScreen, ledBar, ledAmber);
-  gantryGroup.add(rackGroup);
-
-  const lookTarget = new THREE.Vector3(0.35, -0.55, -1.8);
+  const lookTarget = new THREE.Vector3(0.0, -0.55, -1.8);
 
   return {
     id: 'cern-lhc',
     scaleTier: SCALE_TIERS.TIER_1_MACRO,
     cameraConfig: { fov: 46, near: 0.2, far: 420, minDist: 12.0, maxDist: 22.0, baseDist: 16.5 },
-    bloomConfig: { strength: 0.44, radius: 0.36, threshold: 1.05 },
-    getBeamTexture: () => (crtBeam ? crtBeam.texture : null),
+    bloomConfig: { strength: 0.40, radius: 0.32, threshold: 1.12 },
     getSceneMetrics: () => ({
       heroType: 'cern-lhc-superconducting-collider',
       calorimeterSectors: SECTOR_COUNT,
       collisionSparks: SPARK_COUNT,
       usesPlanarReflection: true,
       usesVolumetricStrata: true,
-      usesCrtBeamEngine: Boolean(crtBeam),
       usesDiegeticEq: true,
-      beamTelemetry: crtBeam ? crtBeam.getTelemetry() : null,
     }),
-    warmup(renderer, steps = 42, audioData, opts = {}) {
-      if (!crtBeam || !renderer || !opts.audioTextures?.scopeWaveTex) return;
-      crtBeam.warmup(renderer, Math.min(48, Math.max(24, steps)), {
-        scopeWaveTex: opts.audioTextures.scopeWaveTex,
-        uploadAudioStep: opts.uploadAudioStep,
-        audioData,
-        decayMul: 1.0,
-      });
-    },
-    preRender(renderer, cam, { qualityTier, isSoftwareGl, dt = 1 / 60, time = 0, audioTextures, ballistics, phosphorDecayMul = 1.0 }) {
-      if (crtBeam && audioTextures?.scopeWaveTex) {
-        crtBeam.step(renderer, {
-          scopeWaveTex: audioTextures.scopeWaveTex,
-          dt,
-          time,
-          energy: ballistics?.energy ?? 0.45,
-          flux: ballistics?.spectralFlux ?? 0.12,
-          idleBlend: ballistics?.idleBlend ?? 0.0,
-          decayMul: phosphorDecayMul,
-          sweepPhase: time,
-        });
-        crtScreenMat.map = crtBeam.texture;
-      }
+    preRender(renderer, cam, { qualityTier, isSoftwareGl }) {
       planarRefl.render(renderer, scene, cam, floorMesh, { qualityTier, isSoftwareGl });
     },
     update({ ballistics: b, camera, yaw, pitch, aspect, pixelRatio, audioTextures, stageRig = 0 }) {
       const framing = computeBatch3CameraFraming(aspect, {
-        heroHalfWidth: 8.6,
+        heroHalfWidth: 8.2,
         heroHalfHeight: 5.8,
         vFovDeg: 46,
-        minDist: 13.6,
-        maxDist: 19.6,
+        minDist: 13.2,
+        maxDist: 19.2,
       });
 
-      const sub = b.subEnergy ?? 0;
+      const sub = b.punchGroove ?? b.subEnergy ?? b.subBass ?? 0;
       const flux = b.spectralFlux ?? 0;
-      const energy = b.energy ?? 0;
+      const trans = b.fastTransient ?? flux;
+      const energy = b.macroEnvelope ?? b.energy ?? 0;
       const centroid = b.spectralCentroid ?? 0.45;
       const rigGain = stageRig === 1 ? 1.24 : stageRig === 2 ? 1.12 : stageRig === 3 ? 0.84 : 1.0;
+      const showerSnap = Math.min(2.2, flux * 0.65 + trans * 1.85);
 
       if (audioTextures?.spectrumTex) {
         calMat.uniforms.uAudioSpectrumTex.value = audioTextures.spectrumTex;
         calMat.uniforms.uSpectrumHead.value = audioTextures.spectrumHead ?? 0.0;
       }
       calMat.uniforms.uTime.value = b.simTime;
-      calMat.uniforms.uEnergy.value = energy;
+      calMat.uniforms.uEnergy.value = energy + trans * 0.72 + sub * 0.28;
       calMat.uniforms.uCentroid.value = centroid;
-      calMat.uniforms.uRigGain.value = rigGain;
+      calMat.uniforms.uRigGain.value = rigGain * (1.0 + trans * 0.34);
 
       beamCoreMat.uniforms.uTime.value = b.simTime;
-      beamCoreMat.uniforms.uEnergy.value = energy;
+      beamCoreMat.uniforms.uEnergy.value = energy + trans * 0.95;
 
       helixMat.uniforms.uTime.value = b.simTime;
-      helixMat.uniforms.uFlux.value = flux;
-      helixMat.uniforms.uEnergy.value = energy;
+      helixMat.uniforms.uFlux.value = showerSnap;
+      helixMat.uniforms.uEnergy.value = energy + sub * 0.45;
       helixMat.uniforms.uRigGain.value = rigGain;
 
       vertexCoreMat.uniforms.uTime.value = b.simTime;
       vertexCoreMat.uniforms.uSub.value = sub;
-      vertexCoreMat.uniforms.uFlux.value = flux;
+      vertexCoreMat.uniforms.uFlux.value = showerSnap;
       vertexCoreMat.uniforms.uRigGain.value = rigGain;
 
       sparkMat.uniforms.uTime.value = b.simTime;
       sparkMat.uniforms.uPixelRatio.value = pixelRatio;
-      sparkMat.uniforms.uFlux.value = flux;
-      sparkMat.uniforms.uEnergy.value = energy;
+      sparkMat.uniforms.uFlux.value = showerSnap * 1.25;
+      sparkMat.uniforms.uEnergy.value = energy + trans * 0.55;
       sparkMat.uniforms.uRigGain.value = rigGain;
 
-      vertexLight.intensity = (18.0 + sub * 24.0 + flux * 14.0) * rigGain;
-      cherenkovLight.intensity = (12.0 + energy * 14.0) * rigGain;
+      vertexLight.intensity = (18.0 + sub * 24.0 + Math.min(28.0, trans * 32.0)) * rigGain;
+      cherenkovLight.intensity = (12.0 + energy * 14.0 + trans * 10.0) * rigGain;
 
       floorMatPack.uniforms.uTime.value = b.time;
-      floorMatPack.uniforms.uAudioEnergy.value = (0.45 + sub * 0.85 + flux * 0.45) * rigGain;
+      floorMatPack.uniforms.uAudioEnergy.value = (0.45 + sub * 0.85 + trans * 0.65) * rigGain;
 
       cryoMist.uniforms.uTime.value = b.simTime;
       cryoMist.uniforms.uAudioEnergy.value = 0.38 + energy * 0.72;
-      cryoMist.uniforms.uHighShimmer.value = flux;
+      cryoMist.uniforms.uHighShimmer.value = Math.min(1.4, showerSnap);
 
-      // Frame live P11 CRT diagnostics console crisply in lower-right foreground across 4:3..32:9
-      rackGroup.position.x = 3.15 + framing.wideFactor * 2.1;
-
-      const camYaw = 0.10 + Math.sin(b.slowTime * 0.14) * 0.08 + yaw * 0.32;
+      const camYaw = 0.08 + Math.sin(b.slowTime * 0.14) * 0.08 + yaw * 0.32;
       const camPitch = -0.02 + Math.cos(b.slowTime * 0.12) * 0.03 + pitch * 0.18;
       camera.position.set(
         Math.sin(camYaw) * framing.distance + b.tremorX * 0.35,
@@ -3496,9 +3436,9 @@ export function buildCernLhcScene(scene, library, options = {}) {
       camera.lookAt(lookTarget);
 
       return {
-        godRayX: 0.49,
+        godRayX: 0.50,
         godRayY: 0.54,
-        godRayStrength: (0.14 + flux * 0.18 + sub * 0.10) * rigGain,
+        godRayStrength: (0.14 + Math.min(0.22, trans * 0.20) + sub * 0.10) * rigGain,
         godRayColor: 0x75d9ff,
         godRayDecay: 0.945,
         heatShimmer: 0.0,

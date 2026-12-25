@@ -8,75 +8,75 @@
 export const SCALE_TIERS = Object.freeze({
   TIER_1_COSMIC: Object.freeze({
     id: 'tier1-cosmic',
-    label: 'Geological / Cosmic',
-    energyAttack: 5.5,
-    energyRelease: 1.15,
-    subAttack: 7.0,
-    subRelease: 1.35,
-    midAttack: 4.2,
-    midRelease: 1.4,
-    highAttack: 8.5,
-    highRelease: 2.2,
-    incandescenceAttack: 6.5,
-    incandescenceRelease: 0.85,
-    coreFlashAttack: 18.0,
-    coreFlashRelease: 2.1,
-    convectionAttack: 2.4,
-    convectionRelease: 0.65,
-    maxSimSpeedBoost: 0.14, // Strict inertia cap: never accelerates matter wildly
-    shockwaveCooldown: 2.6,
-    shockwaveDuration: 4.6,
-    shockwaveThreshold: 0.14,
-    tremorDecay: 2.8,
-    tremorGain: 0.018,
+    label: 'Kinetic / Macro',
+    energyAttack: 24.0,
+    energyRelease: 5.5,
+    subAttack: 32.0,
+    subRelease: 6.2,
+    midAttack: 22.0,
+    midRelease: 6.0,
+    highAttack: 40.0,
+    highRelease: 8.5,
+    incandescenceAttack: 26.0,
+    incandescenceRelease: 4.5,
+    coreFlashAttack: 65.0,
+    coreFlashRelease: 8.5,
+    convectionAttack: 16.0,
+    convectionRelease: 4.2,
+    maxSimSpeedBoost: 0.85,
+    shockwaveCooldown: 0.45,
+    shockwaveDuration: 1.25,
+    shockwaveThreshold: 0.09,
+    tremorDecay: 9.0,
+    tremorGain: 0.022,
   }),
   TIER_2_ATMOSPHERIC: Object.freeze({
     id: 'tier2-atmospheric',
-    label: 'Atmospheric / Fluid',
-    energyAttack: 8.0,
-    energyRelease: 2.2,
-    subAttack: 9.0,
-    subRelease: 2.4,
-    midAttack: 7.0,
-    midRelease: 2.2,
-    highAttack: 12.0,
-    highRelease: 3.4,
-    incandescenceAttack: 8.5,
-    incandescenceRelease: 1.6,
-    coreFlashAttack: 20.0,
-    coreFlashRelease: 3.2,
-    convectionAttack: 4.5,
-    convectionRelease: 1.2,
-    maxSimSpeedBoost: 0.28,
-    shockwaveCooldown: 1.8,
-    shockwaveDuration: 3.2,
-    shockwaveThreshold: 0.16,
-    tremorDecay: 3.6,
-    tremorGain: 0.012,
+    label: 'Fluid / Kinetic',
+    energyAttack: 32.0,
+    energyRelease: 6.8,
+    subAttack: 40.0,
+    subRelease: 7.2,
+    midAttack: 30.0,
+    midRelease: 7.4,
+    highAttack: 48.0,
+    highRelease: 9.5,
+    incandescenceAttack: 34.0,
+    incandescenceRelease: 5.8,
+    coreFlashAttack: 85.0,
+    coreFlashRelease: 10.0,
+    convectionAttack: 22.0,
+    convectionRelease: 5.0,
+    maxSimSpeedBoost: 1.15,
+    shockwaveCooldown: 0.32,
+    shockwaveDuration: 0.95,
+    shockwaveThreshold: 0.09,
+    tremorDecay: 10.5,
+    tremorGain: 0.018,
   }),
   TIER_3_OPTICAL: Object.freeze({
     id: 'tier3-optical',
     label: 'Optical / Acoustic',
-    energyAttack: 24.0,
-    energyRelease: 7.5,
-    subAttack: 26.0,
-    subRelease: 8.0,
-    midAttack: 24.0,
-    midRelease: 8.5,
-    highAttack: 32.0,
-    highRelease: 10.0,
-    incandescenceAttack: 28.0,
-    incandescenceRelease: 6.0,
-    coreFlashAttack: 42.0,
-    coreFlashRelease: 9.0,
-    convectionAttack: 14.0,
-    convectionRelease: 4.5,
-    maxSimSpeedBoost: 0.42,
-    shockwaveCooldown: 0.6,
-    shockwaveDuration: 1.4,
-    shockwaveThreshold: 0.12,
-    tremorDecay: 8.0,
-    tremorGain: 0.008,
+    energyAttack: 64.0,
+    energyRelease: 11.0,
+    subAttack: 72.0,
+    subRelease: 11.5,
+    midAttack: 68.0,
+    midRelease: 12.0,
+    highAttack: 96.0,
+    highRelease: 14.5,
+    incandescenceAttack: 72.0,
+    incandescenceRelease: 9.0,
+    coreFlashAttack: 140.0,
+    coreFlashRelease: 14.0,
+    convectionAttack: 42.0,
+    convectionRelease: 8.5,
+    maxSimSpeedBoost: 1.50,
+    shockwaveCooldown: 0.20,
+    shockwaveDuration: 0.65,
+    shockwaveThreshold: 0.08,
+    tremorDecay: 12.5,
+    tremorGain: 0.014,
   }),
 });
 
@@ -270,6 +270,13 @@ export class AudioBallisticsDriver {
     this._trauma = 0;
     this._prevSpec = new Float32Array(256);
     this._hasPrevSpec = false;
+    this._bands64 = new Float32Array(64);
+    this._peaks64 = new Float32Array(64);
+    this._peakHold64 = new Float32Array(64);
+    this._transients64 = new Float32Array(64);
+    this._prevBands64 = new Float32Array(64);
+    this._prevRawSub = 0;
+    this._prevRawHigh = 0;
 
     // Pre-allocated state structure (zero GC per frame)
     this.state = {
@@ -304,6 +311,13 @@ export class AudioBallisticsDriver {
       idleBlend: 0,
       fundamentalHz: 440,
       levelDb: -18,
+      // Multi-Timescale Kinetic Punch channels + 64-band high-speed spectrum
+      fastTransient: 0, // 1–8ms attack, 60–130ms crisp decay
+      punchGroove: 0,   // 12–25ms attack, 160–280ms elastic decay
+      macroEnvelope: 0, // 250ms+ musical phrasing
+      bands64: this._bands64,
+      peaks64: this._peaks64,
+      transients64: this._transients64,
     };
   }
 
@@ -354,12 +368,22 @@ export class AudioBallisticsDriver {
     s.idleBlend = 0;
     s.fundamentalHz = 440;
     s.levelDb = -14;
+    s.fastTransient = 0;
+    s.punchGroove = 0.24;
+    s.macroEnvelope = 0.22;
     this._subAvg = 0.2;
     this._highAvg = 0.14;
     this._shockCooldown = 0;
     this._lightningCooldown = 0;
     this._trauma = 0;
+    this._prevRawSub = 0;
+    this._prevRawHigh = 0;
     this._prevSpec.fill(0);
+    this._bands64.fill(0);
+    this._peaks64.fill(0);
+    this._peakHold64.fill(0);
+    this._transients64.fill(0);
+    this._prevBands64.fill(0);
     this._hasPrevSpec = false;
   }
 
@@ -533,13 +557,78 @@ export class AudioBallisticsDriver {
     s.tremorY = Math.cos(s.time * 14.9) * Math.sin(s.time * 9.7) * shake;
     s.tremorZ = Math.sin(s.time * 11.1 + 1.4) * shake * 0.5;
 
-    // Physical Scale Inertia Rule: simulation rate stays strictly capped at 1.0 + maxSimSpeedBoost
-    // regardless of Ballistics Response mode so Tier 1 heavy mass never turns frantic.
-    const rawBoost = s.convection * cfg.maxSimSpeedBoost * resp.simBoostScale;
+    // Multi-Timescale Kinetic Punch DSP Channels (zero heap allocations)
+    const rawFastOnset = clamp01(
+      Math.max(0, rawHigh - this._prevRawHigh) * 3.6
+      + Math.max(0, rawSub - this._prevRawSub) * 2.8
+      + rawFlux * 1.45
+    );
+    const rawPunchTarget = clamp01(rawSub * 0.68 + rawBass * 0.34 + Math.max(0, subDelta) * 0.85);
+    const rawMacroTarget = clamp01(rawEnergy * 0.72 + s.macroRms * 0.28);
+    this._prevRawSub = rawSub;
+    this._prevRawHigh = rawHigh;
+
+    // 1–8ms crisp attack (320 s^-1 -> ~3ms tau), 60–130ms decay (12.5 s^-1 -> ~80ms tau)
+    s.fastTransient = asymDamp(s.fastTransient, rawFastOnset, 320.0 * atkMul, 12.5 * relMul, dt);
+    // 12–25ms attack (64 s^-1 -> ~15ms tau), 160–280ms elastic decay (5.2 s^-1 -> ~192ms tau)
+    s.punchGroove = asymDamp(s.punchGroove, rawPunchTarget, 64.0 * atkMul, 5.2 * relMul, dt);
+    // 250ms+ phrasing envelope (modulates palette/topology/drift, NEVER throttles foreground speed)
+    s.macroEnvelope = asymDamp(s.macroEnvelope, rawMacroTarget, 3.2, 1.4, dt);
+
+    // Zero-allocation 64-band high-speed smoothed log spectrum + ballistic peak-hold + transient pulses
+    const bAtk = 1 - Math.exp(-Math.min(180.0, 95.0 * atkMul) * dt);
+    const bRel = 1 - Math.exp(-Math.min(32.0, 11.5 * relMul) * dt);
+    const trRel = Math.exp(-Math.min(28.0, 13.5 * relMul) * dt);
+    const b64 = this._bands64;
+    const p64 = this._peaks64;
+    const h64 = this._peakHold64;
+    const t64 = this._transients64;
+    const prev64 = this._prevBands64;
+
+    for (let i = 0; i < 64; i++) {
+      let rawBin = 0;
+      if (specLen >= 16) {
+        const u = i / 63;
+        const binF = Math.pow(u, 1.55) * (specLen * 0.72);
+        const i0 = Math.min(specLen - 1, binF | 0);
+        const i1 = Math.min(specLen - 1, i0 + 1);
+        const frac = binF - i0;
+        const v0 = spec ? (spec[i0] || 0) : ((freqMain[i0] || 0) / 255);
+        const v1 = spec ? (spec[i1] || 0) : ((freqMain[i1] || 0) / 255);
+        rawBin = clamp01(v0 + (v1 - v0) * frac);
+      } else {
+        const u = i / 63;
+        rawBin = clamp01(u < 0.3 ? rawSub : u < 0.7 ? rawMid : rawHigh);
+      }
+
+      const prev = b64[i];
+      const next = prev + (rawBin - prev) * (rawBin > prev ? bAtk : bRel);
+      b64[i] = next;
+
+      // Per-band transient spike on positive jump
+      const jump = rawBin - prev64[i];
+      prev64[i] = rawBin;
+      const trPulse = jump > 0.025 ? clamp01(jump * 3.8) : 0;
+      t64[i] = Math.max(trPulse, t64[i] * trRel);
+      if (t64[i] < 0.004) t64[i] = 0;
+
+      // Ballistic peak hold with crisp gravity drop after 120ms hold
+      if (next >= p64[i]) {
+        p64[i] = next;
+        h64[i] = 0.12;
+      } else if (h64[i] > 0) {
+        h64[i] -= dt;
+      } else {
+        p64[i] = Math.max(next, p64[i] - dt * (0.95 * relMul));
+      }
+    }
+
+    // Kinetic simulation clock driven by punchGroove + fastTransient (never choked by geological inertia)
+    const rawBoost = (s.punchGroove * 0.65 + s.fastTransient * 0.45 + s.convection * 0.25) * cfg.maxSimSpeedBoost * resp.simBoostScale;
     const clampedBoost = Math.min(cfg.maxSimSpeedBoost, Math.max(0, rawBoost));
     s.simRate = 1.0 + clampedBoost;
     s.simTime += dt * s.simRate;
-    s.slowTime += dt * (0.35 + clampedBoost * 0.5);
+    s.slowTime += dt * (0.35 + s.macroEnvelope * 0.5);
 
     return s;
   }

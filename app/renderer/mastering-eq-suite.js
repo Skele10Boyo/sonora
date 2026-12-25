@@ -42,7 +42,7 @@ export class MasteringEqSuite {
     const safeDt = Math.min(0.05, Math.max(0.0004, dt || 0.016));
     this.time += safeDt;
     const stats = extractLogBands(data, this.bands, this.peaks, safeDt, {
-      minHz: 24, maxHz: 19500, attack: 38, release: 12, peakFall: 0.52,
+      minHz: 24, maxHz: 19500, attack: 68, release: 24, peakFall: 0.82,
     });
     this.energy = stats.energy;
     this.bass = stats.bass;
@@ -52,9 +52,9 @@ export class MasteringEqSuite {
     const sMid = data?.specMid;
     const sSide = data?.specSide;
     const hasMs = !!(data?.msActive && sMid && sSide && sMid.length > 16 && sSide.length > 16);
-    const att = 1 - Math.exp(-safeDt * 34);
-    const rel = Math.exp(-safeDt * 11);
-    const pkFall = safeDt * 0.42;
+    const att = 1 - Math.exp(-safeDt * 62);
+    const rel = Math.exp(-safeDt * 22);
+    const pkFall = safeDt * 0.72;
 
     // Verify if M/S buffers contain actual non-zero spectral energy
     let msSum = 0;
@@ -129,7 +129,7 @@ export class MasteringEqSuite {
     }
 
     const targetGr = stats.active ? Math.min(1, Math.max(0, (stats.bass * 0.6 + stats.energy * 0.7 - 0.14) * 1.45)) : 0;
-    this.compGr += (targetGr - this.compGr) * (1 - Math.exp(-safeDt * (targetGr > this.compGr ? 28 : 8)));
+    this.compGr += (targetGr - this.compGr) * (1 - Math.exp(-safeDt * (targetGr > this.compGr ? 48 : 18)));
   }
 
   _evalEqDb(eqGains, eqFreqs, eqQs, hz) {
@@ -742,9 +742,11 @@ export class MasteringEqSuite {
       }
     };
 
-    // Draw Side (Magenta) first, then Mid (Cyan) on top for crisp overlap clarity
-    renderCurve(evalSideDb, '#f44bb6', 'rgba(244, 75, 182, 0.28)', 'rgba(232, 62, 168, 0.44)', 'rgba(232, 62, 168, 0.05)', [2750]);
-    renderCurve(evalMidDb, '#42e8ff', 'rgba(66, 232, 255, 0.30)', 'rgba(54, 224, 248, 0.38)', 'rgba(54, 224, 248, 0.05)', [175, 5800]);
+    // Draw Side (Magenta) first, then Mid (Cyan) on top for crisp overlap clarity (obeys EQ-Line toggle)
+    if (this.showEqLine !== false) {
+      renderCurve(evalSideDb, '#f44bb6', 'rgba(244, 75, 182, 0.28)', 'rgba(232, 62, 168, 0.44)', 'rgba(232, 62, 168, 0.05)', [2750]);
+      renderCurve(evalMidDb, '#42e8ff', 'rgba(66, 232, 255, 0.30)', 'rgba(54, 224, 248, 0.38)', 'rgba(54, 224, 248, 0.05)', [175, 5800]);
+    }
     ctx.restore();
 
     // Left dB axis labels + "dB" caption

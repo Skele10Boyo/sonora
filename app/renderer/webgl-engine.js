@@ -4,6 +4,7 @@
 import { buildTopoShaders } from './topo-shaders.js';
 import { buildOpticalMatrixShaders } from './optical-matrix-shaders.js';
 import { acquireSafeWebGL1Context } from './webgl-context-guard.js';
+import { AudioBallisticsDriver, SCALE_TIERS } from './audio-ballistics.js';
 
 const VERT_SRC = `
 attribute vec2 aPos;
@@ -14,7 +15,9 @@ void main() {
 }
 `;
 
-const COMMON_HEADER = `
+const COMMON_HEADER = `#ifdef GL_OES_standard_derivatives
+#extension GL_OES_standard_derivatives : enable
+#endif
 precision highp float;
 varying vec2 vUv;
 uniform vec2 uRes;
@@ -25,6 +28,9 @@ uniform float uBass;
 uniform float uMid;
 uniform float uHigh;
 uniform float uEnergy;
+uniform float uFastTransient;
+uniform float uPunchGroove;
+uniform float uMacroEnvelope;
 uniform float uLight;
 uniform float uShowEqLine;
 uniform vec3 uStage;
@@ -40,6 +46,41 @@ vec2 fitUv(float minHalfW) {
 }
 float fft(float x) {
   return texture2D(uAudio, vec2(clamp(x, 0.0, 1.0), 0.25)).r;
+}
+float aaLineDeriv(float v, float widthPx) {
+#ifdef GL_OES_standard_derivatives
+  float d = max(1e-5, length(vec2(dFdx(v), dFdy(v))));
+  return 1.0 - smoothstep(widthPx * 0.45 * d, (widthPx * 0.55 + 1.0) * d, abs(v));
+#else
+  float d = 1.5 / max(320.0, min(uRes.x, uRes.y));
+  return 1.0 - smoothstep(widthPx * 0.45 * d, (widthPx * 0.55 + 1.0) * d, abs(v));
+#endif
+}
+vec3 glslSmoothEqOverlay(vec2 uv, vec3 col, vec3 tint) {
+  if (uShowEqLine <= 0.5) return col;
+  float mask = smoothstep(0.06, 0.13, uv.x) * smoothstep(0.94, 0.87, uv.x);
+  if (mask <= 0.001) return col;
+  float x = clamp((uv.x - 0.08) / 0.84, 0.02, 0.98);
+  float dx = 0.009;
+  float sp =
+    fft(clamp(x - 3.0 * dx, 0.02, 0.98)) * 0.05 +
+    fft(clamp(x - 2.0 * dx, 0.02, 0.98)) * 0.12 +
+    fft(clamp(x - dx, 0.02, 0.98)) * 0.20 +
+    fft(x) * 0.26 +
+    fft(clamp(x + dx, 0.02, 0.98)) * 0.20 +
+    fft(clamp(x + 2.0 * dx, 0.02, 0.98)) * 0.12 +
+    fft(clamp(x + 3.0 * dx, 0.02, 0.98)) * 0.05;
+  float spL = fft(clamp(x - dx, 0.02, 0.98));
+  float spR = fft(clamp(x + dx, 0.02, 0.98));
+  float amp = 0.058 + uPunchGroove * 0.018;
+  float yCurve = 0.052 + sp * amp;
+  float slope = ((spR - spL) * amp) / (2.0 * dx * 0.84);
+  float px = 1.0 / max(320.0, uRes.y);
+  float dist = abs(uv.y - yCurve) / sqrt(1.0 + slope * slope);
+  float line = 1.0 - smoothstep(px * 0.55, px * 1.95, dist);
+  float glow = exp(-dist / max(px * 5.0, 0.008)) * 0.28;
+  float fill = smoothstep(yCurve, 0.02, uv.y) * smoothstep(0.012, 0.032, uv.y) * 0.08;
+  return col + tint * (line * (0.72 + sp * 0.52 + uFastTransient * 0.22) + glow * (0.45 + sp * 0.55) + fill) * mask;
 }
 vec3 applyStageLight(vec3 x) {
   float stExp = uStage.x > 0.01 ? uStage.x : 1.0;
@@ -12049,7 +12090,7 @@ void main() {
         // Polyrhythmic vertical bounce ratio (2:3:4:5:6)
         float ratio = 1.0 + mod(fi, 5.0) * 0.35;
         float bounce = abs(sin(uTime * 1.15 * ratio + fi * 0.9));
-        float bellY = -0.24 + bounce * (0.58 + fBin * 0.42) + uBass * 0.08;
+        float bellY = -0.24 + bounce * (0.58 + fBin * 0.42 + uFastTransient * 0.14) + uPunchGroove * 0.14;
         vec3 nodePos = vec3(cos(ang) * rad, bellY, sin(ang) * rad);
         vec3 nodeCol = voxonPalette(fi * 0.55 + uTime * 0.08);
 
@@ -12063,16 +12104,16 @@ void main() {
         float bellD = min(capShape, stemShape);
         // Authentic Voxon horizontal volumetric sweep-plane voxel scanlines with crisp edge rim!
         float voxSlice = 0.58 + 0.42 * sin(q.y * 230.0 + uTime * 20.0);
-        float solidBell = smoothstep(0.108, 0.042, bellD) * (1.28 + fBin * 1.40);
-        float rimBell = exp(-abs(bellD - 0.074) * 92.0) * (0.95 + fBin * 0.85);
+        float solidBell = smoothstep(0.108, 0.042, bellD) * (1.28 + fBin * 1.40 + uFastTransient * 0.45);
+        float rimBell = exp(-abs(bellD - 0.074) * 92.0) * (0.95 + fBin * 0.85 + uPunchGroove * 0.35);
         float core = (solidBell + rimBell) * voxSlice;
-        float halo = exp(-bellD * 14.0) * (0.16 + fBin * 0.22);
+        float halo = exp(-bellD * 14.0) * (0.16 + fBin * 0.22 + uFastTransient * 0.10);
 
         // Thin vertical laser tether dropping from the bell down to its dotted base ring
         vec3 tetherClosest = ro + rd * clamp(dot(vec3(nodePos.x, -0.44 + (bellY + 0.44) * 0.5, nodePos.z) - ro, rd), tStart, tEnd);
         float dTether = length(tetherClosest.xz - nodePos.xz);
-        float inSpan = step(-0.44, tetherClosest.y) * step(tetherClosest.y, bellY);
-        float tether = exp(-dTether * 150.0) * inSpan * (0.28 + fBin * 0.45);
+        float inSpan = smoothstep(-0.45, -0.42, tetherClosest.y) * smoothstep(bellY + 0.02, bellY - 0.02, tetherClosest.y);
+        float tether = exp(-dTether * 150.0) * inSpan * (0.28 + fBin * 0.45 + uFastTransient * 0.25);
 
         // Top harmonic chime pulse ring expanding near dome crown on high FFT
         holoAccum += nodeCol * (core + halo) + mix(nodeCol, vec3(1.0), 0.45) * tether;
@@ -12101,7 +12142,7 @@ void main() {
     vec3 gp = ro + rd * domeT.x;
     vec3 gn = (gp.y >= cyH) ? normalize(gp - vec3(0.0, cyH, 0.0)) : normalize(vec3(gp.x, 0.0, gp.z));
     float ndv = max(dot(gn, -rd), 0.0);
-    float fres = pow(1.0 - ndv, 3.2);
+    float fres = pow(max(1e-5, 1.0 - ndv), 3.2);
     // Warm left & cool right studio specular streak reflections on curved glass
     vec3 refl = reflect(rd, gn);
     float specL = pow(max(dot(refl, normalize(vec3(-0.72, 0.38, 0.58))), 0.0), 36.0);
@@ -12112,10 +12153,7 @@ void main() {
     col += vec3(0.76, 0.88, 1.00) * specR * 0.42 + domeArc;
   }
 
-  if (uShowEqLine > 0.5) {
-    float sp = fft(clamp(gl_FragCoord.x / max(1.0, uRes.x), 0.02, 0.96));
-    col += vec3(0.24, 0.90, 1.0) * exp(-abs(uv.y - (-0.43 + sp * 0.08)) * 185.0) * (0.26 + sp * 0.55);
-  }
+  col = glslSmoothEqOverlay(gl_FragCoord.xy / max(vec2(1.0), uRes), col, vec3(0.24, 0.90, 1.0));
   gl_FragColor = vec4(acesToneMap(col * 1.08) + (hash(gl_FragCoord.xy) - 0.5) / 255.0, 1.0);
 }
 `,
@@ -13817,8 +13855,8 @@ void main() {
     float sparkHash = hash(vec2(colIdx * 1.73 + float(i) * 19.3, rowIdx * 2.17));
     float rain = smoothstep(0.945 - uHigh * 0.055, 0.996, sparkHash) * (0.48 + uHigh * 0.82);
 
-    float rawField = max(max(upperWave, lowerWave), bridge * 0.92) * (0.78 + spec * 0.48 + uEnergy * 0.22);
-    float energyField = clamp(pow(smoothstep(0.14, 1.08, rawField), 1.35) * 1.12 + rain * 0.72, 0.0, 1.25);
+    float rawField = max(max(upperWave, lowerWave), bridge * 0.92) * (0.78 + spec * 0.48 + uEnergy * 0.22 + uPunchGroove * 0.24 + uFastTransient * 0.20);
+    float energyField = clamp(pow(max(1e-5, smoothstep(0.14, 1.08, rawField)), 1.35) * 1.12 + rain * (0.72 + uFastTransient * 0.35), 0.0, 1.25);
 
     // Electric periwinkle-cobalt -> violet-lavender -> incandescent ice-white peaks matching physical LED optics
     vec3 colLo = mix(vec3(0.18, 0.34, 0.98), vec3(0.52, 0.34, 1.00), clamp(0.5 + 0.5 * sin(nx * 0.85 + zk * 1.1 + t * 0.32), 0.0, 1.0));
@@ -13831,13 +13869,9 @@ void main() {
   }
 
   col += accum * 0.74;
-  col += vec3(0.20, 0.26, 0.78) * exp(-length(uv * vec2(0.55, 1.25)) * 2.6) * (0.04 + uBass * 0.07);
+  col += vec3(0.20, 0.26, 0.78) * exp(-length(uv * vec2(0.55, 1.25)) * 2.6) * (0.04 + uPunchGroove * 0.08);
 
-  if (uShowEqLine > 0.5) {
-    float sp = fft(clamp(suv.x, 0.02, 0.96));
-    float ly = 0.055 + sp * 0.065;
-    col += vec3(0.76, 0.84, 1.0) * exp(-abs(suv.y - ly) * 210.0) * smoothstep(0.06, 0.14, suv.x) * smoothstep(0.94, 0.86, suv.x) * (0.28 + sp * 0.55);
-  }
+  col = glslSmoothEqOverlay(suv, col, vec3(0.76, 0.84, 1.0));
   gl_FragColor = vec4(acesToneMap(col * 1.06) + (hash(gl_FragCoord.xy) - 0.5) / 255.0, 1.0);
 }
 `,
@@ -13889,7 +13923,7 @@ void main() {
 
     // Wide horizontal twisting 3D double-helix silk ribbons sweeping across the suspended LED matrix
     float phase = nx * 1.65 - flow * 1.05;
-    float radAmp = 0.34 + spec * 0.22 + uBass * 0.09;
+    float radAmp = 0.34 + spec * 0.22 + uPunchGroove * 0.14 + uFastTransient * 0.08;
     float y1 = sin(phase) * radAmp + wv * 0.06;
     float z1 = cos(phase) * (0.64 + uMid * 0.16);
     float y2 = sin(phase + 3.14159) * radAmp - wv * 0.06;
@@ -13914,11 +13948,11 @@ void main() {
     // Subtle floating stardust shimmer around the helix
     float colIdx = floor((nx - stagX) / pitchX + 0.5);
     float rowIdx = floor((ny - stagY) / pitchY + 0.5);
-    float dust = smoothstep(0.968 - uHigh * 0.03, 0.998, hash(vec2(colIdx * 2.1 + float(i) * 11.7, rowIdx * 1.9 + floor(t * 2.5)))) * 0.58;
+    float dust = smoothstep(0.968 - uHigh * 0.03, 0.998, hash(vec2(colIdx * 2.1 + float(i) * 11.7, rowIdx * 1.9 + floor(t * 2.5)))) * (0.58 + uFastTransient * 0.35);
 
     float gMod = vxGyroid(vec3(nx * 2.0 - flow * 0.5, ny * 2.2, zk * 1.8));
-    float rawVal = max(max(rib1, rib2), max(silk, rung)) * (0.76 + 0.34 * gMod) * (0.82 + spec * 0.48);
-    float val = clamp(pow(smoothstep(0.14, 1.06, rawVal), 1.32) * 1.15 + dust, 0.0, 1.25);
+    float rawVal = max(max(rib1, rib2), max(silk, rung)) * (0.76 + 0.34 * gMod) * (0.82 + spec * 0.48 + uPunchGroove * 0.20 + uFastTransient * 0.22);
+    float val = clamp(pow(max(1e-5, smoothstep(0.14, 1.06, rawVal)), 1.32) * 1.15 + dust, 0.0, 1.25);
 
     // Glacial cyan-aqua on strand 1, royal sapphire-indigo on strand 2, diamond-white incandescent cores
     float mixStrand = rib2 / max(0.001, rib1 + rib2);
@@ -13932,10 +13966,7 @@ void main() {
   }
 
   col += accum * 0.78;
-  if (uShowEqLine > 0.5) {
-    float sp = fft(clamp(suv.x, 0.02, 0.96));
-    col += vec3(0.38, 0.90, 1.0) * exp(-abs(suv.y - (0.055 + sp * 0.065)) * 210.0) * smoothstep(0.06, 0.14, suv.x) * smoothstep(0.94, 0.86, suv.x) * (0.28 + sp * 0.55);
-  }
+  col = glslSmoothEqOverlay(suv, col, vec3(0.38, 0.90, 1.0));
   gl_FragColor = vec4(acesToneMap(col * 1.08) + (hash(gl_FragCoord.xy) - 0.5) / 255.0, 1.0);
 }
 `,
@@ -14126,9 +14157,9 @@ void main() {
   // =========================================================================
   neonHighway: COMMON_HEADER + `
 float nhRidged2(vec2 p) {
-  float v = 0.0, a = 0.56, w = 1.0;
+  float v = 0.0, a = 0.64, w = 1.0;
   mat2 m = mat2(0.80, 0.60, -0.60, 0.80);
-  for (int i = 0; i < 3; i++) {
+  for (int i = 0; i < 2; i++) {
     float n = 1.0 - abs(noise(p) * 2.0 - 1.0);
     n = n * n * w;
     w = clamp(n * 1.75, 0.0, 1.0);
@@ -14141,13 +14172,18 @@ float nhRidged2(vec2 p) {
 
 float nhCanyonHeight(vec2 xz, float audioLift) {
   float ax = abs(xz.x);
-  // Flat highway valley corridor for |x| <= 1.38, sweeping steeply up into towering canyon walls
-  float bank = smoothstep(1.36, 4.2, ax);
+  float bank = smoothstep(1.38, 4.6, ax);
   if (bank <= 0.0001) return 0.0;
-  float farClimb = 1.0 + smoothstep(2.3, 8.2, ax) * 1.70;
-  float rMain = nhRidged2(xz * vec2(0.28, 0.21) + vec2(1.4, 0.0));
-  float macroWave = 0.74 + 0.40 * sin(xz.y * 0.26 + sign(xz.x) * 1.1) * cos(xz.x * 0.32);
-  return (rMain * 2.65) * bank * farClimb * macroWave * (1.0 + audioLift * 0.24);
+  float farClimb = 1.0 + smoothstep(3.0, 9.5, ax) * 0.85;
+  float rMain = nhRidged2(xz * vec2(0.20, 0.16) + vec2(1.4, 0.0));
+  float macroWave = 0.76 + 0.30 * sin(xz.y * 0.22 + sign(xz.x) * 1.1) * cos(xz.x * 0.26);
+  return (rMain * 2.15) * bank * farClimb * macroWave * (1.0 + audioLift * 0.24);
+}
+
+float nhCanyonHeightAt(vec2 xz, float audioLift, float distT) {
+  float taper = smoothstep(27.5, 11.5, distT);
+  if (taper <= 0.0001) return 0.0;
+  return nhCanyonHeight(xz, audioLift) * taper;
 }
 
 vec3 nhNeonBeam(float dist, float coreW, vec3 coreCol, vec3 glowCol, vec3 bloomCol, float px) {
@@ -14188,32 +14224,30 @@ void main() {
   // 2. True 3D Raymarched Heightfield-Occluded Canyon Mountains (Left & Right Flanking Ridges)
   vec3 ro = vec3(camX, camH, 0.0);
   vec3 rd = normalize(vec3((uv.x - 0.5) * aspect, uv.y - hzY, fov));
-  float audioPeak = uBass * 0.45 + uMid * 0.40 + uHigh * 0.35;
+  float audioPeak = uBass * 0.40 + uPunchGroove * 0.50 + uMid * 0.35 + uFastTransient * 0.30;
 
   float hitT = -1.0;
-  float prevT = 1.6;
-  float prevDiff = 10.0;
+  float prevT = 1.20;
   // Analytical road ground plane intersection for exact Z-comparison against mountain silhouettes
   float tRoad = (uv.y < hzY - 0.0005) ? (camH / max(0.0005, -rd.y)) : 1e5;
   float roadEdgeWorld = 1.28;
   bool onRoadCorridor = (uv.y < hzY - 0.0005) && (abs((ro + rd * tRoad).x) < roadEdgeWorld - 0.04);
 
-  // Adaptive 3D heightfield raymarch across ENTIRE flanking canyon region (all the way down to bottom corners!)
+  // Guaranteed-reach 26-step heightfield raymarch to t=28.0 (prevents mid-air step exhaustion & floating peaks)
   if (!onRoadCorridor && abs(uv.x - 0.5) > 0.006) {
-    float t = 1.15;
-    for (int i = 0; i < 52; i++) {
+    float t = 1.20;
+    for (int i = 0; i < 26; i++) {
       vec3 p3 = ro + rd * t;
-      if (t > 24.0) break;
+      if (t > 28.0) break;
       if (p3.y > 5.8 && rd.y > 0.0) break;
-      float hTerr = nhCanyonHeight(vec2(p3.x, p3.z + scroll), audioPeak);
+      float hTerr = nhCanyonHeightAt(vec2(p3.x, p3.z + scroll), audioPeak, t);
       float diff = p3.y - hTerr;
       if (diff <= 0.0) {
-        // 5-step binary refinement for exact 4K razor silhouette precision (zero stepping!)
         float lo = prevT, hi = t;
-        for (int b = 0; b < 5; b++) {
+        for (int b = 0; b < 4; b++) {
           float midT = 0.5 * (lo + hi);
           vec3 mp = ro + rd * midT;
-          float mh = nhCanyonHeight(vec2(mp.x, mp.z + scroll), audioPeak);
+          float mh = nhCanyonHeightAt(vec2(mp.x, mp.z + scroll), audioPeak, midT);
           if (mp.y - mh <= 0.0) hi = midT;
           else lo = midT;
         }
@@ -14221,8 +14255,7 @@ void main() {
         break;
       }
       prevT = t;
-      prevDiff = diff;
-      t += clamp(diff * 0.30, 0.11, 0.46) * (1.0 + t * 0.026);
+      t += max(0.56 + t * 0.052, diff * 0.50);
     }
   }
 
@@ -14238,27 +14271,38 @@ void main() {
     vec2 wz = vec2(hp.x, hp.z + scroll);
     // Estimate terrain surface normal for subtle velvet obsidian canyon facet shading
     float eps = 0.08;
-    float hx = hitFloor ? 0.0 : (nhCanyonHeight(wz + vec2(eps, 0.0), audioPeak) - nhCanyonHeight(wz - vec2(eps, 0.0), audioPeak));
-    float hz = hitFloor ? 0.0 : (nhCanyonHeight(wz + vec2(0.0, eps), audioPeak) - nhCanyonHeight(wz - vec2(0.0, eps), audioPeak));
+    float hx = hitFloor ? 0.0 : (nhCanyonHeightAt(wz + vec2(eps, 0.0), audioPeak, hitT) - nhCanyonHeightAt(wz - vec2(eps, 0.0), audioPeak, hitT));
+    float hz = hitFloor ? 0.0 : (nhCanyonHeightAt(wz + vec2(0.0, eps), audioPeak, hitT) - nhCanyonHeightAt(wz - vec2(0.0, eps), audioPeak, hitT));
     vec3 nTerr = normalize(vec3(-hx, 2.0 * eps, -hz));
 
-    // Opaque deep obsidian-violet canyon surface (100% occludes rear ridges with authentic cyberpunk contrast!)
-    float fog = exp(-hitT * 0.072);
-    vec3 fogCol = mix(vec3(0.20, 0.060, 0.36), vec3(0.42, 0.12, 0.66), vpBloom);
+    // Opaque deep obsidian-violet canyon surface seamlessly dissolved into twilight horizon fog
+    float fog = exp(-hitT * 0.092);
+    vec3 fogCol = mix(vec3(0.26, 0.075, 0.44), vec3(0.46, 0.13, 0.72), vpBloom);
     float slopeLit = clamp(dot(nTerr, normalize(vec3(-sign(hp.x) * 0.35, 0.85, -0.4))), 0.0, 1.0);
     vec3 surfCol = mix(vec3(0.018, 0.008, 0.056), vec3(0.062, 0.022, 0.145), slopeLit * 0.65 + smoothstep(0.0, 2.6, hp.y) * 0.25);
 
-    // Razor-sharp 4K anti-aliased 3D topographic quad wireframe mesh (thin glowing laser lines, zero chalky blur!)
+    // Pre-fold Euclidean derivative anti-aliased 3D topographic quad wireframe mesh (zero steep-slope stretching!)
     float cellX = 0.42;
     float cellZ = 0.54;
-    float gx = abs(fract(wz.x / cellX + 0.5) - 0.5) * cellX;
-    float gz = abs(fract(wz.y / cellZ + 0.5) - 0.5) * cellZ;
-    float lw = max(0.0075, hitT * px * 0.92);
-    float lineX = smoothstep(lw * 1.4, lw * 0.18, gx);
-    float lineZ = smoothstep(lw * 1.4, lw * 0.18, gz);
-    float wireCore = max(lineX, lineZ);
-    float wireGlow = max(exp(-gx / max(0.022, lw * 2.4)), exp(-gz / max(0.022, lw * 2.4)));
-    float nodeSpark = lineX * lineZ;
+    vec2 gUv = vec2(wz.x / cellX, wz.y / cellZ);
+    float gx = abs(fract(gUv.x + 0.5) - 0.5);
+    float gz = abs(fract(gUv.y + 0.5) - 0.5);
+#ifdef GL_OES_standard_derivatives
+    float dx = max(0.002, length(vec2(dFdx(gUv.x), dFdy(gUv.x))));
+    float dz = max(0.002, length(vec2(dFdx(gUv.y), dFdy(gUv.y))));
+#else
+    float dx = max(0.004, hitT * px * 2.2);
+    float dz = dx;
+#endif
+    float gxPx = gx / dx;
+    float gzPx = gz / dz;
+    float lineX = smoothstep(1.35, 0.25, gxPx);
+    float lineZ = smoothstep(1.35, 0.25, gzPx);
+    float wireFadeX = smoothstep(0.45, 0.08, dx);
+    float wireFadeZ = smoothstep(0.45, 0.08, dz);
+    float wireCore = max(lineX * wireFadeX, lineZ * wireFadeZ);
+    float wireGlow = max(exp(-gxPx * 0.42) * wireFadeX, exp(-gzPx * 0.42) * wireFadeZ);
+    float nodeSpark = (lineX * wireFadeX) * (lineZ * wireFadeZ);
 
     // Exact Reference Photo Dual-Tone Elevation Wireframe Palette:
     // Lower valley skirts & floor -> electric neon magenta-violet; towering jagged peaks -> icy sky-cyan!
@@ -14271,11 +14315,12 @@ void main() {
 
     vec3 mtnCol = surfCol;
     float vergeFade = smoothstep(0.0, 0.16, abs(hp.x) - 1.24);
-    mtnCol += wireCol * wireGlow * (0.28 + fBand * 0.18) * vergeFade;
-    mtnCol += mix(wireCol, coreTint, 0.35) * wireCore * (0.95 + fBand * 0.30) * vergeFade;
-    mtnCol += coreTint * nodeSpark * 0.32 * vergeFade;
-    // Fade mountain seamlessly into distant violet horizon mist
-    col = mix(fogCol, mtnCol, clamp(fog, 0.0, 1.0));
+    mtnCol += wireCol * wireGlow * (0.28 + fBand * 0.18 + uFastTransient * 0.16) * vergeFade;
+    mtnCol += mix(wireCol, coreTint, 0.35) * wireCore * (0.95 + fBand * 0.30 + uPunchGroove * 0.25) * vergeFade;
+    mtnCol += coreTint * nodeSpark * (0.32 + uFastTransient * 0.28) * vergeFade;
+    // Safe horizon taper: h == 0 by t=27.5 so edgeFade only acts near y ≈ 0 at the horizon floor
+    float edgeFade = hitFloor ? 1.0 : smoothstep(28.0, 23.5, hitT);
+    col = mix(col, mix(fogCol, mtnCol, clamp(fog, 0.0, 1.0)), edgeFade);
   }
 
   // 3. Exact Analytical 4K Perspective Neon Highway Deck (Below Horizon)
@@ -14387,15 +14432,7 @@ void main() {
     col += vec3(0.86, 0.58, 1.00) * vpFlare * (0.36 + uBass * 0.24);
   }
 
-  // Subtle optional bottom audio horizon wave if EQ Line toggle is enabled
-  if (uShowEqLine > 0.5) {
-    float wx = clamp((uv.x - 0.10) / 0.80, 0.01, 0.99);
-    float ly = 0.045 + wave(wx) * (0.020 + uEnergy * 0.018);
-    float dEq = abs(uv.y - ly);
-    float eqMask = smoothstep(0.08, 0.15, uv.x) * smoothstep(0.92, 0.85, uv.x);
-    vec3 eqCol = mix(vec3(0.20, 0.86, 1.0), vec3(1.0, 0.28, 0.90), uv.x);
-    col += eqCol * smoothstep(px * 1.6, px * 0.2, dEq) * eqMask * 0.42;
-  }
+  col = glslSmoothEqOverlay(uv, col, mix(vec3(0.20, 0.86, 1.0), vec3(1.0, 0.28, 0.90), uv.x));
 
   // Filmic ACES tonemapping + micro-dither (zero sky banding at 4K)
   gl_FragColor = vec4(acesToneMap(col * 1.04) + (hash(gl_FragCoord.xy) - 0.5) / 255.0, 1.0);
@@ -14462,6 +14499,7 @@ export class SonoraWebGLEngine {
     this.stageRig = 0;
     this.colorTintRgb = [1, 1, 1];
     this.colorTintStrength = 0;
+    this.ballistics = new AudioBallisticsDriver(SCALE_TIERS.TIER_3_OPTICAL);
   }
 
   setStageLighting(exposure = 1.0, bloom = 1.0, rigIdx = 0) {
@@ -14472,6 +14510,7 @@ export class SonoraWebGLEngine {
 
   setShowEqLine(on) {
     this.showEqLine = Boolean(on);
+    this._lastSoftMode = null;
   }
 
   setColorTint(hex = null, strength = 0) {
@@ -14577,6 +14616,9 @@ export class SonoraWebGLEngine {
       uMid: gl.getUniformLocation(prog, 'uMid'),
       uHigh: gl.getUniformLocation(prog, 'uHigh'),
       uEnergy: gl.getUniformLocation(prog, 'uEnergy'),
+      uFastTransient: gl.getUniformLocation(prog, 'uFastTransient'),
+      uPunchGroove: gl.getUniformLocation(prog, 'uPunchGroove'),
+      uMacroEnvelope: gl.getUniformLocation(prog, 'uMacroEnvelope'),
       uLight: gl.getUniformLocation(prog, 'uLight'),
       uShowEqLine: gl.getUniformLocation(prog, 'uShowEqLine'),
       uStage: gl.getUniformLocation(prog, 'uStage'),
@@ -14589,6 +14631,7 @@ export class SonoraWebGLEngine {
   _initGpuResources() {
     const gl = this.gl;
     if (!gl) return;
+    try { gl.getExtension('OES_standard_derivatives'); } catch {}
     this.programs = {};
     this.shaders = [];
     this._boundProg = null;
@@ -14803,6 +14846,9 @@ export class SonoraWebGLEngine {
       uMid: gl.getUniformLocation(prog, 'uMid'),
       uHigh: gl.getUniformLocation(prog, 'uHigh'),
       uEnergy: gl.getUniformLocation(prog, 'uEnergy'),
+      uFastTransient: gl.getUniformLocation(prog, 'uFastTransient'),
+      uPunchGroove: gl.getUniformLocation(prog, 'uPunchGroove'),
+      uMacroEnvelope: gl.getUniformLocation(prog, 'uMacroEnvelope'),
       uLight: gl.getUniformLocation(prog, 'uLight'),
       uShowEqLine: gl.getUniformLocation(prog, 'uShowEqLine'),
       uStage: gl.getUniformLocation(prog, 'uStage'),
@@ -14846,12 +14892,12 @@ export class SonoraWebGLEngine {
       const rect = this.hostEl.getBoundingClientRect();
       const baseW = Math.max(1, rect.width);
       const baseH = Math.max(1, rect.height);
-      const maxDpr = isSoftware ? 0.60 : 3.5;
+      const maxDpr = isSoftware ? 0.60 : (baseW >= 3840 ? 1.5 : 2.0);
       const targetScale = isSoftware
         ? 0.60
-        : Math.max(window.devicePixelRatio || 1, baseW <= 1920 ? 1.5 : 1.0) * this.quality;
-      const capW = 3840 / baseW;
-      const capH = 2160 / baseH;
+        : Math.min(window.devicePixelRatio || 1, maxDpr) * Math.min(1.25, this.quality);
+      const capW = Math.max(baseW, 3840) / baseW;
+      const capH = Math.max(baseH, 2160) / baseH;
       const minDpr = isSoftware ? 0.45 : 1.0;
       const dpr = Math.max(minDpr, Math.min(targetScale, maxDpr, capW, capH));
       w = Math.max(1, Math.floor(baseW * dpr));
@@ -14889,6 +14935,7 @@ export class SonoraWebGLEngine {
     this.startTime = 1000;
     this._accumTime = Math.max(0, timeSec - 0.016);
     this._accumFlow = Math.max(0, timeSec - 0.016);
+    this.ballistics.reset(timeSec);
     this._lastSoftMode = null;
     this.render(data || this._snapFallback, this.startTime + timeSec * 1000, 0.016);
     return this.canvas;
@@ -14954,9 +15001,10 @@ export class SonoraWebGLEngine {
     }
 
     const safeDt = dt > 0.0002 && dt < 0.2 ? dt : 0.01667;
+    const b = this.ballistics.update(data, safeDt);
     const energy = Math.min(1, data.rmsLin * 4.0);
     this._accumTime += safeDt;
-    this._accumFlow += safeDt * (1.0 + Math.min(1, data.bass || 0) * 0.42 + energy * 0.30);
+    this._accumFlow += safeDt * (1.0 + b.punchGroove * 0.55 + b.fastTransient * 0.40);
     gl.uniform2f(p.uRes, this.canvas.width, this.canvas.height);
     gl.uniform2f(p.uCam, this.camX, this.camY);
     gl.uniform1f(p.uTime, this._accumTime);
@@ -14965,6 +15013,9 @@ export class SonoraWebGLEngine {
     gl.uniform1f(p.uMid, data.mid);
     gl.uniform1f(p.uHigh, data.high);
     gl.uniform1f(p.uEnergy, energy);
+    if (p.uFastTransient) gl.uniform1f(p.uFastTransient, b.fastTransient);
+    if (p.uPunchGroove) gl.uniform1f(p.uPunchGroove, b.punchGroove);
+    if (p.uMacroEnvelope) gl.uniform1f(p.uMacroEnvelope, b.macroEnvelope);
     gl.uniform1f(p.uLight, this.isLight ? 1.0 : 0.0);
     if (p.uShowEqLine) gl.uniform1f(p.uShowEqLine, this.showEqLine ? 1.0 : 0.0);
     if (p.uStage) gl.uniform3f(p.uStage, this.stageExposure, this.stageBloom, this.stageRig);

@@ -48,7 +48,7 @@ export const CINEMA_HDR_SANITIZER_SHADER = {
       bool badG = !(c.g == c.g) || abs(c.g) > 65000.0;
       bool badB = !(c.b == c.b) || abs(c.b) > 65000.0;
       vec3 clean = vec3(badR ? 0.0 : c.r, badG ? 0.0 : c.g, badB ? 0.0 : c.b);
-      return clamp(clean, vec3(0.0), vec3(32.0));
+      return clamp(clean, vec3(0.0), vec3(28.0));
     }
 
     void main() {
@@ -144,7 +144,7 @@ const CINEMA_OPTICAL_FINISH_SHADER = {
       bool badR = !(c.r == c.r) || abs(c.r) > 65000.0;
       bool badG = !(c.g == c.g) || abs(c.g) > 65000.0;
       bool badB = !(c.b == c.b) || abs(c.b) > 65000.0;
-      return clamp(vec3(badR ? 0.0 : c.r, badG ? 0.0 : c.g, badB ? 0.0 : c.b), vec3(0.0), vec3(32.0));
+      return clamp(vec3(badR ? 0.0 : c.r, badG ? 0.0 : c.g, badB ? 0.0 : c.b), vec3(0.0), vec3(28.0));
     }
 
     // Exact linear-to-sRGB transfer function (Metal-safe pow floor)
@@ -653,7 +653,10 @@ export class SonoraCinemaEngine {
     this.scene = new THREE.Scene();
 
     // Multisampled HalfFloat HDR RenderTarget (graceful UnsignedByte fallback if float FBO unsupported)
-    const budget = this.governor.getBudget(window.devicePixelRatio || 1, this.quality, 1440);
+    const initWidth = this.offscreen
+      ? this._fixedWidth
+      : Math.max(320, Math.round(this.hostEl?.getBoundingClientRect?.().width || window.innerWidth || 1440));
+    const budget = this.governor.getBudget(window.devicePixelRatio || 1, this.quality, initWidth);
     this.hdrTarget = new THREE.WebGLRenderTarget(1024, 576, {
       type: this.hdrFloatSupported ? THREE.HalfFloatType : THREE.UnsignedByteType,
       format: THREE.RGBAFormat,
@@ -666,11 +669,8 @@ export class SonoraCinemaEngine {
     this.renderPass = new RenderPass(this.scene, this.camera);
     this.composer.addPass(this.renderPass);
 
-    // Mandatory pre-bloom RGBA16F NaN/Inf Sanitizer Pass (prevents Apple Metal bloom mip black-box corruption)
-    this.sanitizerPass = new ShaderPass(CINEMA_HDR_SANITIZER_SHADER);
-    this.composer.addPass(this.sanitizerPass);
-
-    // Selective HDR UnrealBloomPass: high threshold (> 1.2) on float HDR, tuned threshold on 8-bit fallback
+    // Selective HDR UnrealBloomPass with INLINE pre-bloom RGBA16F NaN/Inf & [0.0, 28.0] sanitizer
+    // injected directly into its half-res high-pass filter (eliminates a full-res 5K ping-pong pass!)
     const baseThresh = this.hdrFloatSupported ? 1.38 : 0.72;
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(512, 288),
@@ -678,6 +678,21 @@ export class SonoraCinemaEngine {
       0.38, // radius (tight optical halo, zero full-screen milky bleed)
       baseThresh
     );
+    if (this.bloomPass.materialHighPassFilter?.fragmentShader) {
+      this.bloomPass.materialHighPassFilter.fragmentShader = this.bloomPass.materialHighPassFilter.fragmentShader.replace(
+        'vec4 texel = clamp( texture2D( tDiffuse, vUv ), 0.0, 65504.0 );',
+        `vec4 rawTexel = texture2D( tDiffuse, vUv );
+			bool _bR = !(rawTexel.r == rawTexel.r) || abs(rawTexel.r) > 65000.0;
+			bool _bG = !(rawTexel.g == rawTexel.g) || abs(rawTexel.g) > 65000.0;
+			bool _bB = !(rawTexel.b == rawTexel.b) || abs(rawTexel.b) > 65000.0;
+			vec3 _clean = clamp(vec3(_bR ? 0.0 : rawTexel.r, _bG ? 0.0 : rawTexel.g, _bB ? 0.0 : rawTexel.b), vec3(0.0), vec3(28.0));
+			float _safeA = (!(rawTexel.a == rawTexel.a) || abs(rawTexel.a) > 65000.0) ? 1.0 : clamp(rawTexel.a, 0.0, 1.0);
+			vec4 texel = vec4(_clean, _safeA);`
+      );
+      this.bloomPass.materialHighPassFilter.needsUpdate = true;
+      this._bloomSanitizerInjected = true;
+    }
+    this.sanitizerPass = null;
     this.bloomPass.enabled = this.stageBloom > 0.001;
     this.composer.addPass(this.bloomPass);
 
@@ -848,9 +863,18 @@ export class SonoraCinemaEngine {
       this.sceneController = null;
     }
     if (this.scene) {
+      this.scene.traverse((obj) => {
+        if (obj.isInstancedMesh) {
+          try {
+            obj.dispose?.();
+          } catch {}
+        }
+      });
       while (this.scene.children.length > 0) {
         this.scene.remove(this.scene.children[0]);
       }
+      this.scene.environment = null;
+      this.scene.fog = null;
     }
   }
 
@@ -919,7 +943,7 @@ export class SonoraCinemaEngine {
 
     // Deterministic fluid/phosphor warm-up on scene mount so the first visible frame has rich eddies & glow
     if (typeof this.sceneController.warmup === 'function' && this.renderer) {
-      const steps = this.isSoftwareGl ? 64 : 78;
+      const steps = this.isSoftwareGl ? 6 : 12;
       this.sceneController.warmup(this.renderer, steps, this._lastData || this._snapFallback, {
         audioTextures: this._audioTexBundle,
         ballistics: this.ballistics.state,
@@ -936,6 +960,9 @@ export class SonoraCinemaEngine {
     const spec = audioData?.specSmooth;
     const freqMain = audioData?.freqMain;
     const specLen = spec && spec.length >= 16 ? spec.length : (freqMain && freqMain.length >= 16 ? freqMain.length : 0);
+    const peaks64 = bState?.peaks64;
+    const trans64 = bState?.transients64;
+    const fastTr = bState?.fastTransient ?? 0;
     const rowOff = this._specRow * 256 * 4;
     const idle = bState?.idleBlend ?? 0;
     const t = bState?.time ?? 0;
@@ -952,14 +979,23 @@ export class SonoraCinemaEngine {
       const idleFloor = idle * (0.045 + 0.035 * Math.sin(x * 0.14 + t * 1.2) * Math.sin(x * 0.14 + t * 1.2)
         + 0.18 * Math.exp(-Math.pow((x - 72) / 14, 2)) * (0.65 + 0.35 * Math.sin(t * 0.8)));
       const mag = Math.max(0, Math.min(1, v * (1 - idle * 0.85) + idleFloor));
+      const b64 = x >> 2;
+      const peakVal = peaks64 ? Math.max(mag, peaks64[b64] || 0) : Math.min(1, mag * 1.15);
+      const trVal = trans64 ? Math.max(fastTr * 0.65, trans64[b64] || 0) : Math.max(bState?.spectralFlux ?? 0, fastTr);
       const o = rowOff + x * 4;
       const byte = Math.round(mag * 255);
       this._specBuf[o] = byte;
-      this._specBuf[o + 1] = Math.round(Math.min(1, mag * 1.15) * 255);
-      this._specBuf[o + 2] = Math.round((bState?.spectralFlux ?? 0) * 255);
+      this._specBuf[o + 1] = Math.round(Math.min(1, peakVal) * 255);
+      this._specBuf[o + 2] = Math.round(Math.min(1, trVal) * 255);
       this._specBuf[o + 3] = 255;
     }
     this._audioTexBundle.spectrumHead = this._specRow / 32;
+    this._audioTexBundle.fastTransient = fastTr;
+    this._audioTexBundle.punchGroove = bState?.punchGroove ?? 0;
+    this._audioTexBundle.macroEnvelope = bState?.macroEnvelope ?? 0;
+    this._audioTexBundle.bands64 = bState?.bands64 || null;
+    this._audioTexBundle.peaks64 = peaks64 || null;
+    this._audioTexBundle.transients64 = trans64 || null;
     this._specRow = (this._specRow + 1) & 31;
     this.audioSpectrumTex.needsUpdate = true;
 
@@ -1410,7 +1446,7 @@ export class SonoraCinemaEngine {
     this.ballistics.update(audio, 1 / 60);
     this._uploadAudioDataTextures(audio, this.ballistics.state);
     if (typeof this.sceneController.warmup === 'function') {
-      this.sceneController.warmup(this.renderer, this.isSoftwareGl ? 42 : 64, audio, {
+      this.sceneController.warmup(this.renderer, this.isSoftwareGl ? 12 : 18, audio, {
         aspect: this.camera?.aspect || 16 / 9,
         qualityTier: this.governor?.tier ?? 0,
         isSoftwareGl: this.isSoftwareGl,
@@ -1483,7 +1519,7 @@ export class SonoraCinemaEngine {
       colorTintHex: this.colorTintHex,
       colorTintStrength: this.colorTintStrength,
       eqLineStyle: this.eqLineStyle,
-      hdrSanitizerActive: Boolean(this.sanitizerPass),
+      hdrSanitizerActive: Boolean(this.sanitizerPass || this._bloomSanitizerInjected),
     };
   }
 

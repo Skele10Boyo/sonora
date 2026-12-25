@@ -41,16 +41,16 @@ export function computeAdaptiveCameraDistance({
 }
 
 /**
- * Rolling 30-frame hysteresis frame-time governor for locked 60 FPS up to 5K ultrawide.
- * Steps down bloom/volumetric resolution and DPR smoothly if rolling average exceeds 15.5ms,
- * and steps back up only when sustained average stays below 12.5ms.
+ * Rolling 40-frame hysteresis frame-time governor enforcing < 8.3ms GPU target up to 5K ultrawide.
+ * Steps down volumetric/bloom scale and DPR smoothly if rolling average exceeds 8.3ms,
+ * and steps back up only when sustained average stays below 6.2ms (zero oscillation/pop).
  */
 export class FrameTimeGovernor {
   constructor({
-    windowSize = 30,
-    downgradeMs = 15.5,
-    upgradeMs = 12.5,
-    cooldownFrames = 30,
+    windowSize = 40,
+    downgradeMs = 8.3,
+    upgradeMs = 6.2,
+    cooldownFrames = 75,
     isSoftwareGl = false,
   } = {}) {
     this.windowSize = Math.max(8, windowSize | 0);
@@ -60,13 +60,13 @@ export class FrameTimeGovernor {
     this.isSoftwareGl = Boolean(isSoftwareGl);
 
     this._samples = new Float32Array(this.windowSize);
-    this._samples.fill(10.0);
+    this._samples.fill(6.0);
     this._head = 0;
     this._count = 0;
-    this._sum = 10.0 * this.windowSize;
+    this._sum = 6.0 * this.windowSize;
     this._cooldown = 0;
-    this.tier = 0; // 0 = Native 5K/HiDPI, 1 = High, 2 = Balanced, 3 = Perf-Guarded
-    this.avgMs = 10.0;
+    this.tier = 0; // 0 = Native Sharp, 1 = High, 2 = Balanced, 3 = Perf-Guarded
+    this.avgMs = 6.0;
     this.targetFps = 0;
   }
 
@@ -74,18 +74,18 @@ export class FrameTimeGovernor {
     const n = Number(fps);
     this.targetFps = Number.isFinite(n) && n > 0 ? Math.max(30, Math.min(240, Math.round(n))) : 0;
     if (this.targetFps === 0 || this.targetFps <= 60) {
-      this.downgradeMs = 15.5;
-      this.upgradeMs = 12.5;
+      this.downgradeMs = 8.3;
+      this.upgradeMs = 6.2;
     } else {
       const budgetMs = 1000 / this.targetFps;
-      this.downgradeMs = Math.max(4.0, budgetMs * 0.94);
-      this.upgradeMs = Math.max(2.8, budgetMs * 0.72);
+      this.downgradeMs = Math.max(3.5, Math.min(8.3, budgetMs * 0.94));
+      this.upgradeMs = Math.max(2.4, Math.min(6.2, budgetMs * 0.72));
     }
     return this.targetFps;
   }
 
   recordFrame(frameMs) {
-    const ms = Number.isFinite(frameMs) ? Math.max(1.0, Math.min(100.0, frameMs)) : 16.67;
+    const ms = Number.isFinite(frameMs) ? Math.max(1.0, Math.min(100.0, frameMs)) : 8.3;
     if (this._count < this.windowSize) {
       if (this._count === 0) this._sum = 0;
       this._samples[this._head] = ms;
@@ -129,25 +129,33 @@ export class FrameTimeGovernor {
         tier: this.tier,
         dpr: 1.0,
         bloomScale: 0.5,
+        volumetricScale: 0.5,
         particleScale: 1.0,
         msaaSamples: 0,
       };
     }
 
-    // Native 5K / HiDPI caps per quality tier while keeping foreground geometry sharp
-    const tierMaxDpr = [2.0, 1.75, 1.5, 1.25][this.tier] || 1.25;
-    const bloomScale = [1.0, 0.85, 0.72, 0.62][this.tier] || 0.62;
-    const msaaSamples = this.tier <= 1 ? 4 : (this.tier === 2 ? 2 : 0);
+    const safeWidth = Math.max(320, viewportWidth || 1920);
+    const is4kPlus = safeWidth >= 3840;
+    // Crisp native DPR capped at 1.5 above 4K width and 2.0 below 4K width
+    const tierMaxDpr = is4kPlus
+      ? ([1.5, 1.35, 1.2, 1.0][this.tier] || 1.0)
+      : ([2.0, 1.75, 1.5, 1.25][this.tier] || 1.25);
+    const bloomScale = [0.5, 0.5, 0.42, 0.35][this.tier] || 0.35;
+    const volumetricScale = [0.5, 0.5, 0.42, 0.35][this.tier] || 0.35;
+    // Eliminate 4x MSAA RGBA16F bandwidth explosion above 4K
+    const msaaSamples = is4kPlus ? 0 : (this.tier === 0 ? 2 : 0);
 
-    // At 5K ultrawide (5120px CSS or physical), clamp effective backing width to 5120
-    const rawDpr = Math.max(1.0, Math.min(devicePixelRatio || 1, 2.0)) * Math.max(0.75, Math.min(1.25, userQuality / 1.5));
-    const max5kDpr = 5120 / Math.max(320, viewportWidth || 1920);
+    const rawDpr = Math.max(1.0, Math.min(devicePixelRatio || 1, is4kPlus ? 1.5 : 2.0))
+      * Math.max(0.75, Math.min(1.25, userQuality / 1.5));
+    const max5kDpr = 5120 / safeWidth;
     const dpr = Math.max(1.0, Math.min(rawDpr, tierMaxDpr, max5kDpr));
 
     return {
       tier: this.tier,
       dpr,
       bloomScale,
+      volumetricScale,
       particleScale: 1.0,
       msaaSamples,
     };

@@ -17,18 +17,21 @@ import {
 const ROOT = process.cwd();
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 
-test('Global HDR NaN/Inf Sanitizer Pass is inserted directly before UnrealBloomPass', () => {
+test('Global HDR NaN/Inf Sanitizer is inline inside UnrealBloomPass high-pass filter before mip pyramid', () => {
   const src = read('app/renderer/cinema-engine.js');
-  assert.match(src, /export const CINEMA_HDR_SANITIZER_SHADER\b/, 'CINEMA_HDR_SANITIZER_SHADER must be exported');
+  assert.match(src, /export const CINEMA_HDR_SANITIZER_SHADER\b/, 'CINEMA_HDR_SANITIZER_SHADER must remain exported');
   assert.match(src, /!\(c\.r == c\.r\)/, 'Sanitizer must detect NaN via !(c == c)');
   assert.match(src, /abs\(c\.r\) > 65000\.0/, 'Sanitizer must guard HalfFloat overflow > 65000.0');
-  assert.match(src, /clamp\(clean,\s*vec3\(0\.0\),\s*vec3\(32\.0\)\)/, 'Sanitizer must clamp linear HDR radiance to [0.0, 32.0]');
+  assert.match(src, /clamp\(clean,\s*vec3\(0\.0\),\s*vec3\(28\.0\)\)/, 'Sanitizer must clamp linear HDR radiance to [0.0, 28.0]');
+  assert.match(src, /materialHighPassFilter\.fragmentShader/, 'Sanitizer must patch UnrealBloomPass high-pass shader inline');
+  assert.match(src, /!\(rawTexel\.r == rawTexel\.r\) \|\| abs\(rawTexel\.r\) > 65000\.0/, 'Inline bloom sanitizer must guard NaN & HalfFloat overflow');
+  assert.match(src, /this\._bloomSanitizerInjected = true/, 'Engine must flag inline bloom sanitizer active');
 
   const addRenderIdx = src.indexOf('this.composer.addPass(this.renderPass)');
-  const addSanitizerIdx = src.indexOf('this.composer.addPass(this.sanitizerPass)');
   const addBloomIdx = src.indexOf('this.composer.addPass(this.bloomPass)');
-  assert.ok(addRenderIdx > 0 && addSanitizerIdx > addRenderIdx && addBloomIdx > addSanitizerIdx,
-    'Composer pass order must be renderPass -> sanitizerPass -> bloomPass');
+  const addFinishIdx = src.indexOf('this.composer.addPass(this.finishPass)');
+  assert.ok(addRenderIdx > 0 && addBloomIdx > addRenderIdx && addFinishIdx > addBloomIdx,
+    'Consolidated composer pass order must be renderPass -> bloomPass -> finishPass');
 });
 
 test('Shared shaders harden pow() against WebGL2 Apple-Metal zero/negative NaNs', () => {
@@ -155,6 +158,12 @@ test('Consolidated UI removes duplicate EQ pills from Color Tray and uses Flexbo
   const eqPopStart = html.indexOf('id="eqLinePopover"');
   assert.ok(eqPopStart > 0, 'Unified #eqLinePopover must exist inside #dock');
   assert.match(html, /id="eqModePills"/, '#eqModePills must exist as the single EQ mode selector');
+  const eqPillsStart = html.indexOf('id="eqModePills"');
+  const eqPillsEnd = html.indexOf('</div>', eqPillsStart);
+  const eqPillsBlock = html.slice(eqPillsStart, eqPillsEnd);
+  for (const mode of VALID_EQ_MODES) {
+    assert.ok(eqPillsBlock.includes(`data-eq-mode="${mode}"`), `#eqModePills must include data-eq-mode="${mode}"`);
+  }
 
   const css = read('app/renderer/styles.css');
   const topbarMatch = css.match(/\.topbar\s*\{[^}]*\}/);

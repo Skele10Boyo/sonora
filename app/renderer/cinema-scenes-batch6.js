@@ -539,8 +539,8 @@ export function buildQuantumBlochScene(scene, library, options = {}) {
       void main() {
         vec3 N = normalize(vWorldN);
         vec3 V = normalize(cameraPosition - vWorldPos);
-        float ndv = max(0.0, dot(N, V));
-        float fresnel = pow(1.0 - ndv, 3.2);
+        float ndv = clamp(dot(N, V), 0.0, 1.0);
+        float fresnel = pow(max(1e-5, 1.0 - ndv), 3.2);
 
         vec3 d = normalize(vLocalDir);
         float theta = acos(clamp(d.y, -1.0, 1.0));
@@ -554,7 +554,7 @@ export function buildQuantumBlochScene(scene, library, options = {}) {
 
         // Live quantum probability-amplitude interference wave centered on Bloch state vector
         float stateAlign = dot(d, normalize(uBlochDir));
-        float spot = pow(max(0.0, stateAlign), 12.0);
+        float spot = pow(max(1e-5, stateAlign), 12.0);
         float spec = texture2D(uAudioSpectrumTex, vec2(clamp(theta / 3.14159, 0.02, 0.98), 0.5)).r;
         float ripple = 0.5 + 0.5 * sin(acos(clamp(stateAlign, -1.0, 1.0)) * 16.0 - uTime * 3.8);
 
@@ -566,14 +566,14 @@ export function buildQuantumBlochScene(scene, library, options = {}) {
                  + glassCol * ripple * fresnel * (0.20 + spec * 0.38);
 
         float alpha = clamp(fresnel * 0.52 + grid * 0.36 + spot * 0.55, 0.0, 0.86);
-        gl_FragColor = vec4(col, alpha);
+        gl_FragColor = vec4(clamp(col, vec3(0.0), vec3(6.0)), alpha);
       }
     `,
   }));
-  const blochShell = new THREE.Mesh(track(new THREE.SphereGeometry(SPHERE_R, 72, 56)), blochShellMat);
+  const blochShell = new THREE.Mesh(track(new THREE.SphereGeometry(SPHERE_R, 56, 42)), blochShellMat);
   blochGroup.add(blochShell);
 
-  // 3. Internal Multi-Lobed Quantum Orbital Probability Wavepacket (Translucent Interference Fringes — Zero Solid Blob!)
+  // 3. Internal Multi-Lobed Quantum Orbital Probability Wavepacket (NaN-safe pow!)
   const spinorUniforms = {
     uTime: { value: 0 },
     uEnergy: { value: 0.4 },
@@ -599,7 +599,6 @@ export function buildQuantumBlochScene(scene, library, options = {}) {
         float th = acos(clamp(vDir.y, -1.0, 1.0));
         float ph = atan(vDir.z, vDir.x);
         float amp = texture2D(uAudioSpectrumTex, vec2(clamp(th / 3.14159, 0.03, 0.97), 0.5)).r;
-        // Authentic spherical harmonic Y_3,2 + d_z2 toroidal quadrupole wavepacket
         float y32 = sin(th) * sin(th) * cos(th) * cos(3.0 * ph - uTime * 1.45);
         float dz2 = 0.5 * (3.0 * vDir.y * vDir.y - 1.0);
         float harmonic = y32 * 0.75 + dz2 * 0.32;
@@ -623,23 +622,23 @@ export function buildQuantumBlochScene(scene, library, options = {}) {
       void main() {
         vec3 N = normalize(vWorldN);
         vec3 V = normalize(cameraPosition - vWorldPos);
-        float rim = pow(1.0 - abs(dot(N, V)), 2.6);
+        // NaN-safe clamp eliminates dark black-hole pixels inside bright spinor core!
+        float rim = pow(max(1e-5, 1.0 - clamp(abs(dot(N, V)), 0.0, 1.0)), 2.6);
         float th = acos(clamp(vDir.y, -1.0, 1.0));
         float ph = atan(vDir.z, vDir.x);
-        // Fine quantum interference contour fringes + phase-colored orbital lobes
         float fringe = smoothstep(0.76, 0.98, abs(sin(th * 14.0 - uTime * 2.2) * cos(ph * 6.0 + uTime * 1.1)));
         float phaseSign = smoothstep(-0.22, 0.22, vOrbital);
         vec3 cCyan = vec3(0.14, 0.78, 1.38);
         vec3 cViolet = vec3(0.56, 0.32, 1.32);
         vec3 cGold = vec3(1.36, 0.88, 0.34);
         vec3 col = mix(cViolet, cCyan, phaseSign);
-        col = mix(col, cGold, pow(max(0.0, dot(normalize(vDir), normalize(uBlochDir))), 4.0) * 0.72);
+        col = mix(col, cGold, pow(max(1e-5, dot(normalize(vDir), normalize(uBlochDir))), 4.0) * 0.72);
         float intensity = (rim * 0.78 + fringe * 0.42 + abs(vOrbital) * 0.35) * (0.58 + uEnergy * 0.45);
-        gl_FragColor = vec4(col * intensity, clamp(rim * 0.55 + fringe * 0.28, 0.0, 0.76));
+        gl_FragColor = vec4(clamp(col * intensity, vec3(0.0), vec3(6.0)), clamp(rim * 0.55 + fringe * 0.28, 0.0, 0.76));
       }
     `,
   }));
-  const spinorCore = new THREE.Mesh(track(new THREE.SphereGeometry(0.72, 72, 56)), spinorMat);
+  const spinorCore = new THREE.Mesh(track(new THREE.SphereGeometry(0.72, 48, 36)), spinorMat);
   blochGroup.add(spinorCore);
 
   // 4. Articulated Glowing Bloch State-Vector Arrow (|psi> Needle + Tip + Equatorial Projection Ring)
@@ -655,8 +654,8 @@ export function buildQuantumBlochScene(scene, library, options = {}) {
   arrowNode.position.y = SPHERE_R * 0.98;
   stateArrowGroup.add(arrowShaft, arrowTip, arrowNode);
 
-  // 5. 2,400 Coherent Rabi Precession Phase-Trail Photons
-  const PHOTON_COUNT = 2400;
+  // 5. 2,000 Coherent Rabi Precession Phase-Trail Photons
+  const PHOTON_COUNT = 2000;
   const pRand = mulberry32(60101);
   const pPos = new Float32Array(PHOTON_COUNT * 3);
   const pSeed = new Float32Array(PHOTON_COUNT * 3);
@@ -695,18 +694,18 @@ export function buildQuantumBlochScene(scene, library, options = {}) {
       varying float vMix;
       varying float vAlpha;
       void main() {
-        float ang = uTime * (0.42 + aSeed.x * 0.35) + aSeed.y * 6.2831;
+        float ang = uTime * (0.42 + aSeed.x * 0.35 + uFlux * 0.18) + aSeed.y * 6.2831;
         float c = cos(ang);
         float s = sin(ang);
         vec3 p = position;
         p.xz = mat2(c, -s, s, c) * p.xz;
-        p.y += sin(uTime * 1.2 + aSeed.x * 12.0) * (0.06 + uEnergy * 0.08);
+        p.y += sin(uTime * 1.4 + aSeed.x * 12.0) * (0.06 + uEnergy * 0.08 + uFlux * 0.14);
         vec4 mv = modelViewMatrix * vec4(p, 1.0);
         gl_Position = projectionMatrix * mv;
         vMix = aSeed.x;
-        float pulse = 0.52 + 0.48 * sin(uTime * 3.0 + aSeed.y * 18.0);
-        vAlpha = pulse * (0.58 + uFlux * 0.55 + uEnergy * 0.22);
-        gl_PointSize = clamp((24.0 * aSeed.z * uPixelRatio) / max(1.5, -mv.z), 2.0, 10.5);
+        float pulse = 0.52 + 0.48 * sin(uTime * 3.4 + aSeed.y * 18.0);
+        vAlpha = pulse * (0.58 + uFlux * 0.72 + uEnergy * 0.22);
+        gl_PointSize = clamp(((22.0 + uFlux * 12.0) * aSeed.z * uPixelRatio) / max(1.5, -mv.z), 2.0, 11.5);
       }
     `,
     fragmentShader: `
@@ -726,37 +725,7 @@ export function buildQuantumBlochScene(scene, library, options = {}) {
   photonCloud.layers.set(REFLECTION_EXCLUDE_LAYER);
   blochGroup.add(photonCloud);
 
-  // --- Shared Module 3: Elevated Lower-Right P31 Quantum State-Tomography CRT (Uncropped across 4:3/16:9/32:9!) ---
-  const crtBeam = options.renderer
-    ? track(new CrtBeamEngine(options.renderer, {
-        phosphor: 'P31',
-        traceMode: TRACE_MODES.LISSAJOUS,
-        fboSize: 512,
-        segments: 256,
-        gain: 1.12,
-      }))
-    : null;
-
-  const consoleGroup = new THREE.Group();
-  consoleGroup.position.set(4.15, 1.48, 2.25);
-  consoleGroup.rotation.y = -0.40;
-  consoleGroup.scale.setScalar(0.82);
-  scene.add(consoleGroup);
-
-  const crtPedestal = new THREE.Mesh(track(new THREE.BoxGeometry(1.70, 1.12, 0.80)), darkTitaniumMat);
-  crtPedestal.position.set(0, -1.26, -0.04);
-  const crtChassis = new THREE.Mesh(track(new THREE.BoxGeometry(2.34, 1.50, 1.08)), darkTitaniumMat);
-  const crtBezel = new THREE.Mesh(track(new THREE.BoxGeometry(2.08, 1.22, 0.12)), cryoGoldMat);
-  crtBezel.position.set(0, 0.04, 0.52);
-  const crtScreenMat = track(new THREE.MeshBasicMaterial({
-    map: crtBeam ? crtBeam.texture : library.cloudSpriteA,
-    color: new THREE.Color(1.14, 1.28, 1.20),
-  }));
-  const crtScreen = new THREE.Mesh(track(new THREE.PlaneGeometry(1.90, 1.04)), crtScreenMat);
-  crtScreen.position.set(0, 0.04, 0.59);
-  consoleGroup.add(crtPedestal, crtChassis, crtBezel, crtScreen);
-
-  const lookTarget = new THREE.Vector3(0.28, 3.85, 0.0);
+  const lookTarget = new THREE.Vector3(0.0, 3.85, 0.0);
 
   return {
     id: 'quantum-bloch',
@@ -766,53 +735,38 @@ export function buildQuantumBlochScene(scene, library, options = {}) {
     chromatic: 0.0009,
     vignette: 0.28,
     grain: 0.014,
-    bloom: { strength: 0.30, radius: 0.26, threshold: 1.42 },
-    cameraConfig: { baseDist: 13.8, heroHalfWidth: 7.4, margin: 1.12, minFactor: 0.88, maxFactor: 1.46 },
-    getBeamTexture: () => (crtBeam ? crtBeam.texture : null),
+    bloom: { strength: 0.28, radius: 0.25, threshold: 1.44 },
+    cameraConfig: { baseDist: 13.4, heroHalfWidth: 6.8, margin: 1.12, minFactor: 0.88, maxFactor: 1.46 },
     getSceneMetrics: () => ({
       heroType: 'quantum-bloch-sphere',
       photonCount: PHOTON_COUNT,
       usesPlanarReflection: true,
-      usesCrtBeamEngine: Boolean(crtBeam),
       usesVolumetricStrata: true,
       usesDiegeticEq: true,
-      beamTelemetry: crtBeam ? crtBeam.getTelemetry() : null,
     }),
-    warmup(renderer, steps = 40, audioData, opts = {}) {
-      if (!crtBeam || !renderer || !opts.audioTextures?.scopeWaveTex) return;
-      crtBeam.warmup(renderer, Math.min(48, Math.max(24, steps)), {
-        scopeWaveTex: opts.audioTextures.scopeWaveTex,
-        uploadAudioStep: opts.uploadAudioStep,
-        audioData,
-        decayMul: 1.0,
-      });
-    },
-    preRender(renderer, cam, { qualityTier, isSoftwareGl, dt = 1 / 60, time = 0, audioTextures, ballistics, phosphorDecayMul = 1.0 }) {
-      if (crtBeam && audioTextures?.scopeWaveTex) {
-        crtBeam.step(renderer, {
-          scopeWaveTex: audioTextures.scopeWaveTex,
-          dt,
-          time,
-          energy: ballistics?.energy ?? 0.45,
-          flux: ballistics?.spectralFlux ?? 0.14,
-          idleBlend: ballistics?.idleBlend ?? 0.0,
-          decayMul: phosphorDecayMul,
-          sweepPhase: time,
-        });
-        crtScreenMat.map = crtBeam.texture;
-      }
+    preRender(renderer, cam, { qualityTier, isSoftwareGl }) {
       planarRefl.render(renderer, scene, cam, floorMesh, { qualityTier, isSoftwareGl });
     },
     update({ ballistics: b, camera, yaw, pitch, aspect, pixelRatio, audioTextures, stageRig = 0 }) {
       const framing = computeBatch6CameraFraming(aspect, {
-        heroHalfWidth: 7.2,
+        heroHalfWidth: 6.6,
         heroHalfHeight: 4.9,
         vFovDeg: 44,
-        minDist: 12.6,
-        maxDist: 19.6,
+        minDist: 12.2,
+        maxDist: 19.0,
       });
 
-      const spinor = computeBlochSpinorState(Math.PI * 0.34 + b.bass * 0.42, b.slowTime * 0.65, b.simTime, 0.35 + b.energy * 0.85);
+      const groove = b.punchGroove ?? b.subBass ?? b.bass ?? 0;
+      const trans = b.fastTransient ?? b.spectralFlux ?? 0;
+      const macro = b.macroEnvelope ?? b.energy ?? 0;
+
+      // Crisp Bloch vector tilt & precession driven by punchGroove and fastTransient
+      const spinor = computeBlochSpinorState(
+        Math.PI * 0.34 + groove * 0.56 + trans * 0.38,
+        b.slowTime * 0.68 + trans * 0.42,
+        b.simTime,
+        0.35 + macro * 0.85 + trans * 0.65
+      );
       _vecA.set(spinor.blochVector.x, spinor.blochVector.y, spinor.blochVector.z).normalize();
       _quatA.setFromUnitVectors(_upY, _vecA);
       stateArrowGroup.quaternion.copy(_quatA);
@@ -823,7 +777,7 @@ export function buildQuantumBlochScene(scene, library, options = {}) {
 
       blochShellUniforms.uTime.value = b.simTime;
       blochShellUniforms.uBlochDir.value.copy(_vecA);
-      blochShellUniforms.uEnergy.value = b.energy;
+      blochShellUniforms.uEnergy.value = macro + trans * 0.55;
       blochShellUniforms.uCentroid.value = b.spectralCentroid ?? 0.5;
       if (audioTextures?.spectrumTex) {
         blochShellUniforms.uAudioSpectrumTex.value = audioTextures.spectrumTex;
@@ -832,18 +786,17 @@ export function buildQuantumBlochScene(scene, library, options = {}) {
       }
 
       spinorUniforms.uTime.value = b.simTime;
-      spinorUniforms.uEnergy.value = b.energy;
+      spinorUniforms.uEnergy.value = macro + trans * 0.65;
       spinorUniforms.uBlochDir.value.copy(_vecA);
 
-      bandBarUniforms.uEnergy.value = b.energy;
+      bandBarUniforms.uEnergy.value = macro + groove * 0.35;
       bandBarUniforms.uTime.value = b.simTime;
 
       photonUniforms.uTime.value = b.simTime;
       photonUniforms.uPixelRatio.value = pixelRatio || 1;
-      photonUniforms.uFlux.value = b.spectralFlux ?? 0.18;
-      photonUniforms.uEnergy.value = b.energy;
+      photonUniforms.uFlux.value = Math.min(2.0, (b.spectralFlux ?? 0.18) * 0.65 + trans * 1.65);
+      photonUniforms.uEnergy.value = macro;
 
-      // Stage lighting rigs
       if (stageRig === 1) {
         keyLight.intensity = 2.4;
         rimLight.intensity = 1.9;
@@ -864,14 +817,14 @@ export function buildQuantumBlochScene(scene, library, options = {}) {
         keyLight.intensity = 1.85;
         rimLight.intensity = 1.65;
       }
-      coreLight.intensity = 12.0 + b.energy * 12.0 + b.coreFlash * 8.0;
-      flangeLight.intensity = 5.5 + b.bass * 4.2;
+      coreLight.intensity = 12.0 + macro * 12.0 + b.coreFlash * 8.0 + trans * 10.0;
+      flangeLight.intensity = 5.5 + groove * 5.2;
 
       cryoMist.uniforms.uTime.value = b.simTime;
-      cryoMist.uniforms.uAudioEnergy.value = b.energy;
-      cryoMist.uniforms.uHighShimmer.value = b.high;
+      cryoMist.uniforms.uAudioEnergy.value = macro;
+      cryoMist.uniforms.uHighShimmer.value = Math.min(1.2, b.high + trans * 0.6);
       benchFloorPack.uniforms.uTime.value = b.simTime;
-      benchFloorPack.uniforms.uAudioEnergy.value = b.energy;
+      benchFloorPack.uniforms.uAudioEnergy.value = macro;
 
       const camYaw = Math.sin(b.slowTime * 0.16) * 0.12 + yaw * 0.42;
       const camElev = 3.95 + Math.sin(b.slowTime * 0.11) * 0.35 + pitch * 2.4;
@@ -909,9 +862,9 @@ export function buildFogMatrixScene(scene, library, options = {}) {
     aspect: 1.4,
     qualityTier: options.qualityTier ?? 0,
     isSoftwareGl: Boolean(options.isSoftwareGl),
-    baseVelHeight: 160,
-    dyeMultiplier: 1.6,
-    jacobiIterations: 16,
+    baseVelHeight: 112,
+    dyeMultiplier: 1.4,
+    jacobiIterations: 12,
   }));
 
   const configureFogFluids = (t, bass, mid, high, gain = 1.0) => {
@@ -1019,8 +972,8 @@ export function buildFogMatrixScene(scene, library, options = {}) {
     blueNoise: library.blueNoise,
     center: [0, 3.6, -13.5],
     size: [36, 10, 10],
-    density: 0.28,
-    steps: 18,
+    density: 0.24,
+    steps: 10,
     colorA: new THREE.Color(0x246aa8),
     colorB: new THREE.Color(0xa66428),
   }));
@@ -1121,6 +1074,7 @@ export function buildFogMatrixScene(scene, library, options = {}) {
   const beamUniforms = {
     uTime: { value: 0 },
     uEnergy: { value: 0.45 },
+    uTransient: { value: 0.0 },
     uCentroid: { value: 0.5 },
     uAudioSpectrumTex: { value: library.noiseLut },
     uFluidScalar: { value: fogSolver.scalarTexture },
@@ -1140,15 +1094,17 @@ export function buildFogMatrixScene(scene, library, options = {}) {
       precision highp float;
       uniform float uTime;
       uniform float uEnergy;
+      uniform float uTransient;
       uniform float uCentroid;
       uniform sampler2D uAudioSpectrumTex;
       varying vec4 vMeta;
       void main() {
         float spec = texture2D(uAudioSpectrumTex, vec2(clamp(vMeta.x * 0.85 + 0.06, 0.02, 0.98), 0.5)).r;
-        float rowWave = 0.68 + 0.32 * sin(uTime * 1.15 - vMeta.y * 4.2 + vMeta.x * 2.8);
+        float rowWave = 0.65 + 0.35 * sin(uTime * 1.45 - vMeta.y * 4.2 + vMeta.x * 2.8);
         float isCyan = smoothstep(0.35, 0.65, fract(vMeta.x * 3.0 + vMeta.y * 2.0) + (uCentroid - 0.5) * 0.25);
-        vec3 col = mix(vec3(1.95, 1.18, 0.45), vec3(0.42, 1.55, 2.20), isCyan);
-        gl_FragColor = vec4(col * rowWave * (0.85 + spec * 0.85 + uEnergy * 0.35), 1.0);
+        vec3 col = mix(vec3(1.18, 0.72, 0.28), vec3(0.28, 0.96, 1.38), isCyan);
+        // Controlled ceiling fixture lens brightness prevents top-edge white hotspot blowout!
+        gl_FragColor = vec4(clamp(col * rowWave * (0.62 + spec * 0.55 + uEnergy * 0.25 + uTransient * 0.45), vec3(0.0), vec3(1.85)), 1.0);
       }
     `,
   }));
@@ -1189,6 +1145,7 @@ export function buildFogMatrixScene(scene, library, options = {}) {
       precision highp float;
       uniform float uTime;
       uniform float uEnergy;
+      uniform float uTransient;
       uniform float uCentroid;
       uniform sampler2D uAudioSpectrumTex;
       uniform sampler2D uFluidScalar;
@@ -1200,32 +1157,30 @@ export function buildFogMatrixScene(scene, library, options = {}) {
       void main() {
         vec3 N = normalize(vWorldN);
         vec3 V = normalize(cameraPosition - vWorldPos);
-        // Soft volumetric cylindrical scattering profile (bright axis, silky feather edges)
-        float edge = pow(abs(dot(N, V)), 1.55);
+        // NaN-safe soft volumetric cylindrical scattering profile
+        float edge = pow(max(1e-5, abs(dot(N, V))), 1.75);
 
-        // Live GPU Navier-Stokes turbulent fog wisps slicing right through the volumetric beam!
         vec2 fUv = clamp(vec2((vWorldPos.x + 12.0) / 24.0, (vWorldPos.z + 13.0) / 17.0), vec2(0.01), vec2(0.99));
         vec4 cfd = texture2D(uFluidScalar, fUv);
         vec3 cfdN = texture2D(uFluidNormal, fUv).xyz * 2.0 - 1.0;
 
-        float fogBand = smoothstep(9.2, 0.2, vWorldPos.y);
-        float cfdFog = 0.56 + clamp(cfd.r * 0.58 + cfd.g * 0.42 + cfd.b * 0.36, 0.0, 1.35) * (0.48 + fogBand * 0.92);
-        // Luminous beam origin at ceiling aperture (vUv.y ~ 0.95) cascading crisply down into the CFD fog sea!
-        float heightFade = smoothstep(0.0, 0.14, vUv.y) * smoothstep(1.0, 0.92, vUv.y) * (0.55 + 0.55 * vUv.y);
+        float fogBand = 1.0 - smoothstep(0.2, 9.2, vWorldPos.y);
+        float cfdFog = 0.54 + clamp(cfd.r * 0.56 + cfd.g * 0.42 + cfd.b * 0.34, 0.0, 1.25) * (0.48 + fogBand * 0.88);
+        // Smooth top-edge roll-off (replaces inverted smoothstep(1.0, 0.92) & kills white ceiling hotspot!)
+        float heightFade = smoothstep(0.0, 0.16, vUv.y) * (1.0 - smoothstep(0.68, 0.99, vUv.y)) * (0.42 + 0.58 * (1.0 - fogBand * 0.35));
 
         float spec = texture2D(uAudioSpectrumTex, vec2(clamp(vMeta.x * 0.85 + 0.06, 0.02, 0.98), 0.5)).r;
-        float rowWave = 0.62 + 0.38 * sin(uTime * 1.15 - vMeta.y * 4.2 + vMeta.x * 2.8);
+        float rowWave = 0.58 + 0.42 * sin(uTime * 1.45 - vMeta.y * 4.2 + vMeta.x * 2.8);
 
-        // Alternating architectural tungsten-amber & glacial-cyan light columns
         float isCyan = smoothstep(0.35, 0.65, fract(vMeta.x * 3.0 + vMeta.y * 2.0) + (uCentroid - 0.5) * 0.25);
-        vec3 amberCol = vec3(1.38, 0.78, 0.26);
-        vec3 cyanCol = vec3(0.22, 0.96, 1.48);
+        vec3 amberCol = vec3(1.26, 0.72, 0.24);
+        vec3 cyanCol = vec3(0.20, 0.90, 1.38);
         vec3 col = mix(amberCol, cyanCol, isCyan);
 
         float wisp = 0.76 + 0.42 * clamp(cfdN.x * 0.5 + cfdN.y * 0.5 + 0.5, 0.0, 1.0);
-        float intensity = edge * heightFade * cfdFog * wisp * rowWave * (0.34 + spec * 0.56 + uEnergy * 0.22);
+        float intensity = edge * heightFade * cfdFog * wisp * rowWave * (0.30 + spec * 0.54 + uEnergy * 0.20 + uTransient * 0.42);
 
-        gl_FragColor = vec4(col * intensity * 1.42, clamp(intensity, 0.0, 0.68));
+        gl_FragColor = vec4(clamp(col * intensity * 1.28, vec3(0.0), vec3(2.4)), clamp(intensity, 0.0, 0.60));
       }
     `,
   }));
@@ -1267,11 +1222,11 @@ export function buildFogMatrixScene(scene, library, options = {}) {
         vec4 cfd = texture2D(uFluidScalar, clamp(vUv, vec2(0.01), vec2(0.99)));
         vec3 n = texture2D(uFluidNormal, clamp(vUv, vec2(0.01), vec2(0.99))).xyz * 2.0 - 1.0;
         vec2 edgeD = abs(vUv - 0.5) * 2.0;
-        float borderFade = smoothstep(1.0, 0.36, max(edgeD.x, edgeD.y));
+        float borderFade = 1.0 - smoothstep(0.36, 1.0, max(edgeD.x, edgeD.y));
         float density = clamp(cfd.r * 0.62 + cfd.g * 0.52 + cfd.b * 0.40, 0.0, 1.35) * borderFade;
         vec3 col = mix(vec3(1.12, 0.64, 0.22), vec3(0.22, 0.88, 1.38), clamp(cfd.b * 0.95 + 0.30 + n.x * 0.28, 0.0, 1.0));
         float a = density * (0.34 + uEnergy * 0.22);
-        gl_FragColor = vec4(col * a * 1.32, clamp(a, 0.0, 0.68));
+        gl_FragColor = vec4(clamp(col * a * 1.24, vec3(0.0), vec3(2.8)), clamp(a, 0.0, 0.64));
       }
     `,
   }));
@@ -1283,7 +1238,7 @@ export function buildFogMatrixScene(scene, library, options = {}) {
   fogSeaUpper.position.set(0, 1.55, -4.5);
   scene.add(fogSeaMesh, fogSeaUpper);
 
-  const lookTarget = new THREE.Vector3(0, 3.85, -4.5);
+  const lookTarget = new THREE.Vector3(0, 3.65, -4.5);
   let lastBass = 0.45;
   let lastMid = 0.35;
   let lastHigh = 0.25;
@@ -1293,11 +1248,11 @@ export function buildFogMatrixScene(scene, library, options = {}) {
     id: 'fog-matrix',
     scaleTier: SCALE_TIERS.TIER_1_COSMIC,
     vFovDeg: 46,
-    exposure: 1.04,
-    chromatic: 0.0010,
+    exposure: 1.00,
+    chromatic: 0.0009,
     vignette: 0.24,
-    grain: 0.014,
-    bloom: { strength: 0.36, radius: 0.32, threshold: 1.15 },
+    grain: 0.013,
+    bloom: { strength: 0.28, radius: 0.28, threshold: 1.32 },
     cameraConfig: { baseDist: 16.5, heroHalfWidth: 9.2, margin: 1.12, minFactor: 0.88, maxFactor: 1.45 },
     getFluidTelemetry: () => fogSolver.getTelemetry(),
     getFluidDebugTexture: () => fogSolver.velocityTexture,
@@ -1309,13 +1264,13 @@ export function buildFogMatrixScene(scene, library, options = {}) {
       usesVolumetricStrata: true,
       usesDiegeticEq: true,
     }),
-    warmup(ren, steps = 56, audioData = null, opts = {}) {
+    warmup(ren, steps = 48, audioData = null, opts = {}) {
       if (!ren) return;
       fogSolver.syncBudget(ren, { aspect: 1.4, qualityTier: opts.qualityTier ?? 0, isSoftwareGl: Boolean(opts.isSoftwareGl) });
       const b0 = audioData?.bass ?? 0.52;
       const m0 = audioData?.mid ?? 0.40;
       const h0 = audioData?.high ?? 0.30;
-      fogSolver.warmup(ren, Math.max(40, steps), (_s, _i, _tot, t) => {
+      fogSolver.warmup(ren, Math.max(36, steps), (_s, _i, _tot, t) => {
         configureFogFluids(t + 1.0, b0, m0, h0, 1.0);
       }, 1 / 60);
       beamUniforms.uFluidScalar.value = fogSolver.scalarTexture;
@@ -1326,7 +1281,7 @@ export function buildFogMatrixScene(scene, library, options = {}) {
     preRender(ren, cam, { qualityTier = 0, isSoftwareGl = false, dt = 1 / 60, time = 0 } = {}) {
       const rebuilt = fogSolver.syncBudget(ren, { aspect: 1.4, qualityTier, isSoftwareGl });
       if (rebuilt) {
-        fogSolver.warmup(ren, isSoftwareGl ? 36 : 52, (_s, _i, _tot, t) => {
+        fogSolver.warmup(ren, isSoftwareGl ? 32 : 44, (_s, _i, _tot, t) => {
           configureFogFluids(t + 1.0, Math.max(0.45, lastBass), Math.max(0.35, lastMid), Math.max(0.25, lastHigh), lastGain);
         }, 1 / 60);
       }
@@ -1338,12 +1293,16 @@ export function buildFogMatrixScene(scene, library, options = {}) {
       planarRefl.render(ren, scene, cam, floorMesh, { qualityTier, isSoftwareGl });
     },
     update({ ballistics: b, camera, yaw, pitch, aspect, audioTextures, stageRig = 0, ballisticsMode = 'precision', pointer = null }) {
-      lastBass = b.bass;
+      const groove = b.punchGroove ?? b.subBass ?? b.bass ?? 0;
+      const trans = b.fastTransient ?? b.spectralFlux ?? 0;
+      const macro = b.macroEnvelope ?? b.energy ?? 0;
+      const bands64 = b.bands64;
+      lastBass = groove;
       lastMid = b.mid;
       lastHigh = b.high;
       lastGain = ballisticsMode === 'fast' ? 1.15 : ballisticsMode === 'smooth' ? 0.80 : 1.0;
 
-      configureFogFluids(b.simTime, b.bass, b.mid, b.high, lastGain);
+      configureFogFluids(b.simTime, groove, b.mid + trans * 0.45, b.high, lastGain);
       if (pointer && pointer.active > 0.01) {
         fogSolver.setPointerWake({
           x: pointer.u,
@@ -1359,19 +1318,24 @@ export function buildFogMatrixScene(scene, library, options = {}) {
         });
       }
 
-      // Choreographed subtle moving-head gimbal tilt sweep across all 35 beams
+      // Rapid bands64 + fastTransient sweeping choreography across all 35 beams
       let k = 0;
       for (let r = 0; r < ROWS; r++) {
         for (let c = 0; c < COLS; c++) {
           const x = (c - (COLS - 1) * 0.5) * 2.85;
           const z = -10.2 + r * 3.0;
-          const tiltZ = Math.sin(b.slowTime * 0.45 + c * 0.52 + r * 0.35) * (0.14 + b.mid * 0.14);
-          const tiltX = Math.cos(b.slowTime * 0.38 + r * 0.65) * (0.10 + b.bass * 0.10);
+          const bandVal = (bands64 && bands64.length >= TOTAL_BEAMS)
+            ? (bands64[Math.min(bands64.length - 1, k)] || 0)
+            : macro;
+          const sweepPhase = b.simTime * (0.95 + trans * 0.45) + c * 0.58 + r * 0.42;
+          const tiltZ = Math.sin(sweepPhase) * (0.16 + bandVal * 0.24 + trans * 0.16);
+          const tiltX = Math.cos(sweepPhase * 0.82 + r * 0.65) * (0.12 + groove * 0.18 + bandVal * 0.12);
           _vecA.set(x, CEIL_Y - 0.18, z);
           _quatA.setFromAxisAngle(_vecB.set(1, 0, 0), tiltX);
           _quatB.setFromAxisAngle(_vecC.set(0, 0, 1), tiltZ);
           _quatA.multiply(_quatB);
-          _scaleV.set(0.92 + b.energy * 0.18, 1.0, 0.92 + b.energy * 0.18);
+          const wScale = 0.88 + bandVal * 0.26 + trans * 0.16;
+          _scaleV.set(wScale, 1.0, wScale);
           _mat4.compose(_vecA, _quatA, _scaleV);
           coneInst.setMatrixAt(k, _mat4);
           k++;
@@ -1380,12 +1344,13 @@ export function buildFogMatrixScene(scene, library, options = {}) {
       coneInst.instanceMatrix.needsUpdate = true;
 
       beamUniforms.uTime.value = b.simTime;
-      beamUniforms.uEnergy.value = b.energy;
+      beamUniforms.uEnergy.value = macro;
+      beamUniforms.uTransient.value = Math.min(1.5, trans);
       beamUniforms.uCentroid.value = b.spectralCentroid ?? 0.5;
       if (audioTextures?.spectrumTex) beamUniforms.uAudioSpectrumTex.value = audioTextures.spectrumTex;
 
       fogSeaUniforms.uTime.value = b.simTime;
-      fogSeaUniforms.uEnergy.value = b.energy;
+      fogSeaUniforms.uEnergy.value = macro + trans * 0.35;
 
       if (stageRig === 1) {
         hemiLight.intensity = 0.28;
@@ -1405,24 +1370,24 @@ export function buildFogMatrixScene(scene, library, options = {}) {
         keyAmber.intensity = 1.85;
         keyCyan.intensity = 1.75;
       }
-      hallAmberPt.intensity = 18.0 + b.bass * 14.0;
-      hallCyanPt.intensity = 18.0 + b.high * 14.0;
+      hallAmberPt.intensity = 16.0 + groove * 14.0 + trans * 8.0;
+      hallCyanPt.intensity = 16.0 + b.high * 12.0 + trans * 10.0;
 
       hallMist.uniforms.uTime.value = b.simTime;
-      hallMist.uniforms.uAudioEnergy.value = b.energy;
-      hallMist.uniforms.uHighShimmer.value = b.high;
+      hallMist.uniforms.uAudioEnergy.value = macro;
+      hallMist.uniforms.uHighShimmer.value = Math.min(1.2, b.high + trans * 0.5);
       slateFloorPack.uniforms.uTime.value = b.simTime;
-      slateFloorPack.uniforms.uAudioEnergy.value = b.energy;
+      slateFloorPack.uniforms.uAudioEnergy.value = macro;
 
       const framing = computeBatch6CameraFraming(aspect, {
         heroHalfWidth: 9.6,
         heroHalfHeight: 5.2,
         vFovDeg: 46,
-        minDist: 14.5,
-        maxDist: 23.0,
+        minDist: 15.2,
+        maxDist: 23.8,
       });
       const camYaw = Math.sin(b.slowTime * 0.14) * 0.14 + yaw * 0.40;
-      const camElev = 3.55 + Math.sin(b.slowTime * 0.10) * 0.30 + pitch * 2.2;
+      const camElev = 3.85 + Math.sin(b.slowTime * 0.10) * 0.25 + pitch * 2.0;
       camera.position.set(
         Math.sin(camYaw) * framing.distance,
         camElev,

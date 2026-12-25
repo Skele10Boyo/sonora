@@ -65,6 +65,12 @@ import {
   buildStarlingMurmurationScene,
   buildBrutalistSanctuaryScene,
 } from './cinema-scenes-batch6.js';
+import {
+  buildKineticCurlAcceleratorScene,
+  buildCymaticFerrofluidPlateScene,
+  buildDeepWebLaserMatrixScene,
+  buildIkedaAcousticPyroScene,
+} from './cinema-scenes-kinetic.js';
 import { NavierStokesSolver } from './fluid-solver.js';
 
 function mulberry32(seed) {
@@ -1999,6 +2005,10 @@ export const CINEMA_SCENE_MODES = Object.freeze([
   'schlieren-mach',
   'starling-murmuration',
   'brutalist-sanctuary',
+  'kinetic-curl-accelerator',
+  'cymatic-ferrofluid-plate',
+  'deepweb-laser-matrix',
+  'ikeda-acoustic-pyro',
 ]);
 
 export function buildCinemaScene(mode, scene, library, options = {}) {
@@ -2042,5 +2052,9 @@ export function buildCinemaScene(mode, scene, library, options = {}) {
   if (mode === 'schlieren-mach') return buildSchlierenMachScene(scene, library, options);
   if (mode === 'starling-murmuration') return buildStarlingMurmurationScene(scene, library, options);
   if (mode === 'brutalist-sanctuary') return buildBrutalistSanctuaryScene(scene, library, options);
+  if (mode === 'kinetic-curl-accelerator') return buildKineticCurlAcceleratorScene(scene, library, options);
+  if (mode === 'cymatic-ferrofluid-plate') return buildCymaticFerrofluidPlateScene(scene, library, options);
+  if (mode === 'deepweb-laser-matrix') return buildDeepWebLaserMatrixScene(scene, library, options);
+  if (mode === 'ikeda-acoustic-pyro') return buildIkedaAcousticPyroScene(scene, library, options);
   return buildCalderaInfrasoundScene(scene, library, options);
 }

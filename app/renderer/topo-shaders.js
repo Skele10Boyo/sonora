@@ -16,16 +16,36 @@ float topoRidged(vec2 p) {
   return v;
 }
 
-// Analytical WebGL1-safe pixel-scaled contour anti-aliasing & frequency band-limiting (zero fwidth!)
+// Pre-fold Euclidean screen-space derivative AA (strictly WebGL1-safe, zero fwidth!)
+float topoAaDeriv(float v, float fallback) {
+#ifdef GL_OES_standard_derivatives
+  return max(fallback * 0.25, length(vec2(dFdx(v), dFdy(v))));
+#else
+  return max(1e-4, fallback);
+#endif
+}
+
+float topoAaLine(float coord, float deriv, float minHalfW) {
+  float d = abs(fract(coord + 0.5) - 0.5);
+  float w = max(minHalfW, deriv * 1.15);
+  float line = 1.0 - smoothstep(max(0.001, w * 0.35), max(0.004, w * 1.55), d);
+  float nyquistFade = 1.0 - smoothstep(0.30, 0.76, deriv);
+  return line * nyquistFade;
+}
+
+// Smooth anti-aliased interval mask replacing hard threshold edges with pixel-soft borders
+float topoBand(float x, float halfWidth, float soft) {
+  return 1.0 - smoothstep(max(0.0, halfWidth - soft), halfWidth + soft, abs(x));
+}
+
+// Pre-fold derivative contour AA & Nyquist moire fade (evaluate before fract(); zero fwidth!, zero step!)
 float topoContour(float h, float freq, float gradLen, float thickness) {
   float s = h * freq;
-  float px = 2.4 / max(240.0, min(uRes.x, uRes.y));
-  float aaW = max(thickness, px * 1.45);
-  float dist = abs(fract(s + 0.5) - 0.5) / max(0.035, gradLen * freq);
-  float line = 1.0 - smoothstep(aaW * 0.35, aaW * 1.65, dist);
-  // Band-limit attenuation when contour density approaches Nyquist pixel pitch (eliminates jagged moire!)
-  float nyquistFade = 1.0 - smoothstep(0.28, 0.72, gradLen * freq * px);
-  return line * nyquistFade;
+  float px = 2.2 / max(240.0, min(uRes.x, uRes.y));
+  float gradFreq = max(0.035, gradLen * freq);
+  float deriv = topoAaDeriv(s, gradFreq * px);
+  float minW = clamp(thickness * gradFreq * 0.42, 0.004, 0.20);
+  return topoAaLine(s, deriv, minW);
 }
 
 vec3 topoEqOverlay(vec2 uv, vec3 col, vec3 tint) {
@@ -44,15 +64,19 @@ vec3 topoEqOverlay(vec2 uv, vec3 col, vec3 tint) {
     float sp = sM3 * 0.04 + sM2 * 0.11 + sM1 * 0.21 + s0 * 0.28 + sP1 * 0.21 + sP2 * 0.11 + sP3 * 0.04;
     float spL = sM3 * 0.12 + sM2 * 0.28 + sM1 * 0.36 + s0 * 0.24;
     float spR = s0 * 0.24 + sP1 * 0.36 + sP2 * 0.28 + sP3 * 0.12;
-    float ampScale = 0.095;
-    float yEq = -0.42 + pow(max(1e-5, sp), 0.92) * ampScale * edgeMask;
+    float ampScale = 0.095 + uMacroEnvelope * 0.018;
+    float yEq = -0.42 + pow(max(1e-5, sp), 0.90) * ampScale * edgeMask;
     float slope = ((spR - spL) * ampScale) / max(0.01, dx * 3.0);
-    float perpD = abs(uv.y - yEq) / sqrt(1.0 + slope * slope * 0.25);
     float px = 1.6 / max(240.0, min(uRes.x, uRes.y));
-    float core = 1.0 - smoothstep(px * 0.25, px * 1.75, perpD);
-    float glow = exp(-perpD / max(0.004, px * 5.6)) * 0.48;
-    vec3 coreCol = mix(tint, vec3(1.0), 0.42);
-    col += (coreCol * core * 0.95 + tint * glow) * edgeMask * (0.58 + sp * 0.65);
+    float dRaw = uv.y - yEq;
+    float dDeriv = topoAaDeriv(dRaw, px * sqrt(1.0 + slope * slope * 0.25));
+    float perpD = abs(dRaw) / sqrt(1.0 + slope * slope * 0.25);
+    float aaW = max(px * 0.95, min(dDeriv * 0.95, px * 2.8));
+    float core = 1.0 - smoothstep(aaW * 0.22, aaW * 1.45, perpD);
+    float glow = exp(-perpD / max(0.004, px * 5.8)) * (0.44 + uFastTransient * 0.22);
+    float fill = (1.0 - smoothstep(yEq - 0.012, yEq + aaW, uv.y)) * smoothstep(-0.44, yEq + 0.001, uv.y) * 0.14;
+    vec3 coreCol = mix(tint, vec3(1.0), 0.48);
+    col += (coreCol * core * 0.96 + tint * (glow + fill)) * edgeMask * (0.58 + sp * 0.65);
   }
   return col;
 }
@@ -102,7 +126,7 @@ void main() {
   base = mix(base, rockCol, smoothstep(0.45, 0.88, h) * smoothstep(0.35, 1.25, gLen));
   base = mix(base, glacierCol, smoothstep(0.76, 1.08, h));
   // Crisp alpine turquoise glacier melt river in lowest valleys
-  float river = smoothstep(0.06, -0.02, h);
+  float river = 1.0 - smoothstep(-0.02, 0.06, h);
   base = mix(base, vec3(0.32, 0.66, 0.74), river * 0.85);
 
   // Oblique NW illumination & cool blue-violet slope shadow tint
@@ -118,8 +142,8 @@ void main() {
 
   // Fine engraved cartographic graticule crosshair ticks & paper fiber grain
   vec2 gr = abs(fract(p * 0.85 + 0.5) - 0.5);
-  float crossTick = (smoothstep(0.012, 0.002, gr.x) * smoothstep(0.06, 0.0, gr.y)
-                  +  smoothstep(0.012, 0.002, gr.y) * smoothstep(0.06, 0.0, gr.x));
+  float crossTick = ((1.0 - smoothstep(0.002, 0.012, gr.x)) * (1.0 - smoothstep(0.0, 0.06, gr.y))
+                  +  (1.0 - smoothstep(0.002, 0.012, gr.y)) * (1.0 - smoothstep(0.0, 0.06, gr.x)));
   col = mix(col, vec3(0.28, 0.22, 0.18), clamp(crossTick, 0.0, 1.0) * 0.35);
   col *= 0.96 + 0.06 * noise(gl_FragCoord.xy * 0.25);
 
@@ -155,11 +179,12 @@ void main() {
     t += max(d * 0.52, 0.045);
   }
 
+  vec3 hp = ro + rd * min(t, 16.0);
+  float h0 = lidarH(hp.xz);
+  float e = 0.03;
+  vec2 g = vec2(lidarH(hp.xz + vec2(e, 0.0)) - h0, lidarH(hp.xz + vec2(0.0, e)) - h0) / e;
+  float contour = topoContour(h0, 12.0, length(g), 0.035);
   if (hit) {
-    vec3 hp = ro + rd * t;
-    float e = 0.03;
-    float h0 = lidarH(hp.xz);
-    vec2 g = vec2(lidarH(hp.xz + vec2(e, 0.0)) - h0, lidarH(hp.xz + vec2(0.0, e)) - h0) / e;
     float elev = clamp((h0 + 0.45) * 0.85, 0.0, 1.0);
 
     // Hypsometric LiDAR classification spectrum (deep indigo -> cyan -> emerald -> gold -> peak white)
@@ -174,7 +199,6 @@ void main() {
     vec2 f = fract(pGrid) - 0.5;
     vec2 jitter = (hash22(cell) - 0.5) * 0.45;
     float pt = exp(-dot(f - jitter, f - jitter) * 34.0);
-    float contour = topoContour(h0, 12.0, length(g), 0.035);
 
     // Sweeping airborne LiDAR laser swath bar moving along Z
     float scanZ = ro.z + 2.2 + mod(uTime * 3.8, 12.5);
@@ -187,14 +211,13 @@ void main() {
     col = mix(sky, surf, exp(-t * 0.105));
   }
 
-  // Subtle top-right HUD LiDAR elevation scale bar ticks
-  float barMask = step(abs(uv.x - 0.72), 0.008) * step(abs(uv.y), 0.28);
-  if (barMask > 0.5) {
-    float bv = clamp((uv.y + 0.28) / 0.56, 0.0, 1.0);
-    vec3 bc = mix(vec3(0.08, 0.32, 0.9), vec3(0.18, 0.96, 0.52), smoothstep(0.0, 0.55, bv));
-    bc = mix(bc, vec3(1.0, 0.76, 0.22), smoothstep(0.55, 1.0, bv));
-    col = mix(col, bc, 0.72);
-  }
+  // Smooth AA top-right HUD LiDAR elevation scale bar (zero step!)
+  float pxHud = 2.0 / max(240.0, min(uRes.x, uRes.y));
+  float barMask = topoBand(uv.x - 0.72, 0.008, pxHud) * topoBand(uv.y, 0.28, pxHud);
+  float bv = clamp((uv.y + 0.28) / 0.56, 0.0, 1.0);
+  vec3 bc = mix(vec3(0.08, 0.32, 0.9), vec3(0.18, 0.96, 0.52), smoothstep(0.0, 0.55, bv));
+  bc = mix(bc, vec3(1.0, 0.76, 0.22), smoothstep(0.55, 1.0, bv));
+  col = mix(col, bc, barMask * 0.72);
 
   col = topoEqOverlay(uv, col, vec3(0.16, 0.94, 1.0));
   col *= 1.0 - 0.18 * dot(uv, uv);
@@ -202,53 +225,80 @@ void main() {
 }
 `,
 
-    // 3. Abyssal Bathymetry & Multibeam Trench Sonar — Oceanic ridges with expanding radial ping ring
+    // 3. Abyssal Bathymetry & Multibeam Trench Sonar — High-speed transient sonar pings & derivative-AA isobaths
     topoBathymetrySonar3d: H + `
 float bathyH(vec2 p) {
-  // Deep central subduction trench flanked by abyssal seamounts & transform ridges
-  float trench = -exp(-pow((p.x - sin(p.y * 0.9) * 0.45) * 1.45, 2.0)) * 0.78;
-  float seamounts = topoRidged(p * 0.85 + vec2(1.4, -0.8)) * 0.75 + fbm(p * 1.5) * 0.28;
-  return trench + seamounts * (0.85 + uBass * 0.22);
+  float groove = uPunchGroove;
+  float trench = -exp(-pow((p.x - sin(p.y * 0.9) * 0.45) * 1.48, 2.0)) * 0.84;
+  float seamounts = topoRidged(p * 0.88 + vec2(1.4, -0.8)) * 0.78 + fbm(p * 1.55) * 0.26;
+  return trench + seamounts * (0.86 + uBass * 0.18 + groove * 0.24);
 }
 void main() {
   vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
-  vec2 p = uv * 2.5 + vec2(uCam.x * 1.2, uFlow * 0.16 - uCam.y * 1.1);
+  float trans = uFastTransient;
+  float groove = uPunchGroove;
+  float macro = uMacroEnvelope;
+  vec2 p = uv * 2.55 + vec2(uCam.x * 1.2, uFlow * 0.18 - uCam.y * 1.1);
   float e = 0.008;
   float h = bathyH(p);
   vec2 g = vec2(bathyH(p + vec2(e, 0.0)) - h, bathyH(p + vec2(0.0, e)) - h) / e;
   float gLen = length(g);
-  vec3 n = normalize(vec3(-g.x * 0.6, -g.y * 0.6, 1.0));
+  vec3 n = normalize(vec3(-g.x * 0.65, -g.y * 0.65, 1.0));
 
-  float diff = clamp(dot(n, normalize(vec3(-0.45, 0.65, 0.62))), 0.0, 1.0);
-  // Deep oceanic bathymetric gradient (hadal navy -> abyssal ultramarine -> seamount teal -> ridge aqua)
-  vec3 hadal = vec3(0.006, 0.016, 0.048);
-  vec3 abyss = vec3(0.014, 0.068, 0.165);
-  vec3 ridge = vec3(0.032, 0.28, 0.42);
-  vec3 crest = vec3(0.18, 0.72, 0.76);
-  vec3 col = mix(hadal, abyss, smoothstep(-0.65, -0.10, h));
+  float diff = clamp(dot(n, normalize(vec3(-0.48, 0.62, 0.62))), 0.0, 1.0);
+  // Deep obsidian-hadal oceanic gradient for crisp luminous sonar contrast
+  vec3 hadal = vec3(0.004, 0.011, 0.032);
+  vec3 abyss = vec3(0.010, 0.056, 0.145);
+  vec3 ridge = vec3(0.024, 0.26, 0.40);
+  vec3 crest = vec3(0.16, 0.78, 0.84);
+  vec3 col = mix(hadal, abyss, smoothstep(-0.68, -0.10, h));
   col = mix(col, ridge, smoothstep(-0.10, 0.36, h));
   col = mix(col, crest, smoothstep(0.36, 0.78, h));
-  col *= 0.48 + diff * 0.88;
+  col *= 0.40 + diff * 0.92;
 
-  // Expanding concentric multibeam acoustic sonar ping wave from center
+  // High-speed dual expanding multibeam acoustic sonar pings + transient concentric rings
   float r = length(uv);
-  float pingR = fract(uTime * 0.24) * 1.35;
-  float ping = exp(-abs(r - pingR) * 26.0) * smoothstep(1.35, 0.15, pingR);
-  float pingTrail = smoothstep(pingR - 0.22, pingR, r) * step(r, pingR) * 0.35;
+  float ang = atan(uv.y, uv.x);
+  float pingSpeed = 0.38 + macro * 0.14;
+  float pingR1 = fract(uTime * pingSpeed) * 1.48;
+  float pingR2 = fract(uTime * pingSpeed + 0.5) * 1.48;
+  float fade1 = 1.0 - smoothstep(0.25, 1.48, pingR1);
+  float fade2 = 1.0 - smoothstep(0.25, 1.48, pingR2);
+  float ping1 = exp(-abs(r - pingR1) * (28.0 - trans * 8.0)) * fade1;
+  float ping2 = exp(-abs(r - pingR2) * 32.0) * fade2 * 0.72;
+  // Crisp transient concentric echo wave snapped by uFastTransient
+  float shockR = fract(uTime * 0.85) * 1.15;
+  float shockRing = exp(-abs(r - shockR) * 42.0) * (1.0 - smoothstep(0.10, 1.15, shockR)) * (trans * 1.65 + groove * 0.65);
+  float ping = ping1 + ping2 + shockRing;
+  float pingTrail1 = smoothstep(pingR1 - 0.24, pingR1, r) * (1.0 - smoothstep(pingR1 - 0.004, pingR1 + 0.012, r)) * fade1;
+  float pingTrail2 = smoothstep(pingR2 - 0.18, pingR2, r) * (1.0 - smoothstep(pingR2 - 0.004, pingR2 + 0.012, r)) * fade2 * 0.65;
+  float pingTrail = (pingTrail1 + pingTrail2) * 0.42;
 
-  // Bathymetric depth isobaths (200m fine + 1000m glowing index contours)
-  float isoFine = topoContour(h, 22.0, gLen, 0.014);
-  float isoMajor = topoContour(h, 4.4, gLen, 0.026);
-  float sp = fft(clamp(r * 0.75, 0.02, 0.94));
+  // Sweeping rotary multibeam phosphor wedge
+  float sweepAng = mod(-uTime * 1.45, 6.2831853);
+  float dAng = mod(sweepAng - ang + 6.2831853, 6.2831853);
+  float sweepWedge = exp(-dAng * 3.8) * (1.0 - smoothstep(0.0, 1.38, r));
+  float sweepLine = exp(-dAng * 68.0) * (1.0 - smoothstep(0.0, 1.38, r));
 
-  col += vec3(0.08, 0.68, 0.88) * isoFine * (0.28 + ping * 1.4 + pingTrail * 0.8);
-  col += vec3(0.36, 0.96, 1.0) * isoMajor * (0.68 + ping * 1.8 + sp * 0.55);
-  col += vec3(0.24, 0.95, 0.98) * ping * (0.32 + uBass * 0.55);
+  // Pre-fold derivative AA bathymetric depth isobaths (200m fine + 1000m glowing index contours)
+  float isoFine = topoContour(h, 22.0, gLen, 0.012);
+  float isoMajor = topoContour(h, 4.4, gLen, 0.022);
+  float sp = fft(clamp(r * 0.72, 0.02, 0.94));
 
-  // Subtle nautical range circles & bearing crosshairs
-  float rangeRings = exp(-abs(fract(r * 3.5) - 0.5) * 120.0) * 0.16;
-  float axis = (exp(-abs(uv.x) * 260.0) + exp(-abs(uv.y) * 260.0)) * 0.10;
-  col += vec3(0.22, 0.78, 0.95) * (rangeRings + axis);
+  col += vec3(0.08, 0.70, 0.92) * isoFine * (0.24 + ping * 1.75 + pingTrail * 0.95 + sweepWedge * 0.85);
+  col += vec3(0.36, 0.98, 1.0) * isoMajor * (0.64 + ping * 2.1 + sweepLine * 1.2 + sp * 0.65 + groove * 0.55);
+  col += vec3(0.24, 0.96, 1.0) * ping * (0.34 + groove * 0.65 + trans * 0.85);
+  col += vec3(0.10, 0.78, 0.92) * (sweepWedge * 0.14 + sweepLine * (0.48 + trans * 0.62));
+
+  // Pre-fold derivative AA nautical range rings & bearing crosshairs
+  float px = 2.0 / max(240.0, min(uRes.x, uRes.y));
+  float ringDeriv = topoAaDeriv(r * 3.5, 3.5 * px);
+  float rangeRings = topoAaLine(r * 3.5, ringDeriv, 0.012) * (0.18 + trans * 0.20);
+  float axisDerivX = topoAaDeriv(uv.x, px);
+  float axisDerivY = topoAaDeriv(uv.y, px);
+  float axis = ((1.0 - smoothstep(axisDerivX * 0.3, axisDerivX * 1.5, abs(uv.x)))
+              + (1.0 - smoothstep(axisDerivY * 0.3, axisDerivY * 1.5, abs(uv.y)))) * 0.14;
+  col += vec3(0.26, 0.84, 1.0) * (rangeRings + axis);
 
   col = topoEqOverlay(uv, col, vec3(0.22, 0.96, 1.0));
   col *= 1.0 - 0.22 * dot(uv, uv);
@@ -291,20 +341,20 @@ void main() {
     t += max(d * 0.48, 0.032);
   }
 
+  vec3 hp = ro + rd * min(t, 12.0);
+  float e = 0.025;
+  float h0 = calderaH(hp.xz);
+  vec2 g = vec2(calderaH(hp.xz + vec2(e, 0.0)) - h0, calderaH(hp.xz + vec2(0.0, e)) - h0) / e;
+  float iso = topoContour(h0, 14.0, length(g), 0.030);
+  float isoMajor = topoContour(h0, 3.5, length(g), 0.045);
   if (hit) {
-    vec3 hp = ro + rd * t;
-    float e = 0.025;
-    float h0 = calderaH(hp.xz);
-    vec2 g = vec2(calderaH(hp.xz + vec2(e, 0.0)) - h0, calderaH(hp.xz + vec2(0.0, e)) - h0) / e;
     vec3 n = normalize(vec3(-g.x, 1.0, -g.y));
     float r = length(hp.xz);
 
     // Cooled obsidian basalt crust with molten glowing caldera lake & thermal fissures
     float diff = max(dot(n, normalize(vec3(0.4, 0.85, 0.35))), 0.0);
-    float magmaLake = smoothstep(0.62, 0.14, r) * smoothstep(0.48, 0.12, h0);
+    float magmaLake = (1.0 - smoothstep(0.14, 0.62, r)) * (1.0 - smoothstep(0.12, 0.48, h0));
     float crack = smoothstep(0.62, 0.92, topoRidged(hp.xz * 2.8)) * exp(-r * 0.65);
-    float iso = topoContour(h0, 14.0, length(g), 0.030);
-    float isoMajor = topoContour(h0, 3.5, length(g), 0.045);
 
     vec3 basalt = vec3(0.032, 0.026, 0.030) * (0.35 + diff * 1.3);
     vec3 lava = mix(vec3(0.95, 0.18, 0.02), vec3(1.0, 0.82, 0.22), clamp(magmaLake + uBass * 0.45, 0.0, 1.0));
@@ -396,7 +446,7 @@ void main() {
   float layers = 14.0;
   float stepH = floor(h * layers) / layers;
   float fracH = fract(h * layers);
-  float edgeBevel = smoothstep(0.0, 0.12, fracH) * smoothstep(1.0, 0.88, fracH);
+  float edgeBevel = smoothstep(0.0, 0.12, fracH) * (1.0 - smoothstep(0.88, 1.0, fracH));
   vec3 n = normalize(vec3(-g.x * (1.2 - edgeBevel * 0.85), -g.y * (1.2 - edgeBevel * 0.85), 1.0));
 
   // Warm museum directional gallery key spotlight + cool rim
@@ -436,7 +486,7 @@ float marsH(vec2 p) {
   float canyon = -exp(-pow((p.x - sin(p.y * 0.55) * 0.72) * 1.15, 2.0)) * 0.92;
   float mesa = smoothstep(0.25, 0.75, fbm(p * 0.65)) * 0.72;
   float cr = length(p - vec2(1.45, floor(p.y * 0.25 + 0.5) * 4.0));
-  float crater = exp(-pow((cr - 0.55) * 5.2, 2.0)) * 0.28 - smoothstep(0.55, 0.15, cr) * 0.26;
+  float crater = exp(-pow((cr - 0.55) * 5.2, 2.0)) * 0.28 - (1.0 - smoothstep(0.15, 0.55, cr)) * 0.26;
   return canyon + mesa + crater + topoRidged(p * 1.4) * 0.18 - 0.22;
 }
 void main() {
@@ -459,11 +509,12 @@ void main() {
     t += max(d * 0.50, 0.038);
   }
 
+  vec3 hp = ro + rd * min(t, 15.0);
+  float e = 0.028;
+  float h0 = marsH(hp.xz);
+  vec2 g = vec2(marsH(hp.xz + vec2(e, 0.0)) - h0, marsH(hp.xz + vec2(0.0, e)) - h0) / e;
+  float iso = topoContour(h0, 12.0, length(g), 0.024);
   if (hit) {
-    vec3 hp = ro + rd * t;
-    float e = 0.028;
-    float h0 = marsH(hp.xz);
-    vec2 g = vec2(marsH(hp.xz + vec2(e, 0.0)) - h0, marsH(hp.xz + vec2(0.0, e)) - h0) / e;
     vec3 n = normalize(vec3(-g.x, 1.0, -g.y));
 
     vec3 sunL = normalize(vec3(-0.72, 0.44, 0.52));
@@ -474,7 +525,6 @@ void main() {
     regolith = mix(regolith, vec3(0.88, 0.56, 0.34), strata * 0.28);
 
     // NASA MOLA orbital laser altimetry contour lines & scanning swath
-    float iso = topoContour(h0, 12.0, length(g), 0.024);
     float scan = exp(-abs(hp.z - (ro.z + 2.5 + mod(uTime * 3.0, 10.0))) * 3.6);
     vec3 surf = regolith * (0.24 + diff * 1.25)
               + vec3(0.98, 0.82, 0.52) * iso * (0.38 + scan * 1.15 + uMid * 0.35)
@@ -508,7 +558,7 @@ void main() {
   float diff = clamp(dot(n, sunL), 0.0, 1.0);
   float spec = pow(max(dot(reflect(-sunL, n), vec3(0.0, 0.0, 1.0)), 0.0), 42.0);
   // Subsurface glacial blue scattering inside deep crevasses
-  float crevasse = smoothstep(0.68, 0.28, h);
+  float crevasse = 1.0 - smoothstep(0.28, 0.68, h);
   vec3 deepIce = vec3(0.04, 0.28, 0.56);
   vec3 midIce = vec3(0.32, 0.74, 0.92);
   vec3 snowCap = vec3(0.92, 0.97, 1.0);
@@ -571,7 +621,7 @@ void main() {
 
   // Dark laser-charred birch edge along every physical step perimeter
   float charEdge = topoContour(h, layers, gLen, 0.022);
-  float innerHighlight = smoothstep(0.06, 0.16, fracL) * smoothstep(0.32, 0.16, fracL);
+  float innerHighlight = smoothstep(0.06, 0.16, fracL) * (1.0 - smoothstep(0.16, 0.32, fracL));
   vec3 col = mix(wood, vec3(0.16, 0.09, 0.05), charEdge * 0.88);
   col += vec3(0.10, 0.08, 0.05) * innerHighlight * 0.35;
 
@@ -585,59 +635,84 @@ void main() {
 }
 `,
 
-    // 10. Tactical 3D Vector Terrain Mesh — Perspective SAR wireframe valley with hidden-line occlusion
+    // 10. Classified Tactical Vector & Spectrum Pulse Atlas — <= 34-step AA SAR wireframe + FFT spectrum ridges + transient sweep
     topoWireframeValley3d: H + `
 float wireH(vec2 p) {
-  float valley = smoothstep(0.25, 2.2, abs(p.x - sin(p.y * 0.35) * 0.8)) * 1.15;
-  float ridges = topoRidged(p * 0.48) * 0.85;
-  float sp = fft(clamp(abs(p.x) * 0.28, 0.03, 0.94));
-  return valley * (0.65 + ridges * (0.75 + uBass * 0.35)) + sp * 0.24 - 0.55;
+  float trans = uFastTransient;
+  float groove = uPunchGroove;
+  float valley = smoothstep(0.24, 2.25, abs(p.x - sin(p.y * 0.34) * 0.78)) * 1.18;
+  float ridges = topoRidged(p * 0.48) * 0.82;
+  float bandX = clamp(abs(p.x) * 0.24, 0.02, 0.95);
+  float sp = fft(bandX);
+  float spikeCell = exp(-pow((abs(fract(p.y * 0.85) - 0.5)) * 4.6, 2.0));
+  float fftSpikes = sp * (0.42 + groove * 0.38 + trans * 0.45) * (0.45 + 0.55 * spikeCell);
+  return valley * (0.62 + ridges * (0.76 + groove * 0.36 + uBass * 0.16)) + fftSpikes - 0.58;
 }
 void main() {
   vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
-  vec3 ro = vec3(sin(uFlow * 0.22) * 0.42 + uCam.x * 1.0, 0.95 + uCam.y * 0.45, uFlow * 1.75);
-  vec3 rd = normalize(vec3(uv.x, uv.y - 0.16 - uCam.y * 0.18, 1.32));
+  float trans = uFastTransient;
+  float groove = uPunchGroove;
+  float macro = uMacroEnvelope;
+  vec3 ro = vec3(sin(uFlow * 0.26) * 0.42 + uCam.x * 1.0, 1.02 + uCam.y * 0.42, uFlow * 2.15);
+  vec3 rd = normalize(vec3(uv.x, uv.y - 0.17 - uCam.y * 0.18, 1.32));
   rd.xz *= rot2(uCam.x * 0.25);
 
-  vec3 bg = mix(vec3(0.008, 0.028, 0.022), vec3(0.002, 0.008, 0.010), smoothstep(-0.05, 0.55, rd.y));
-  vec3 col = bg;
+  vec3 bg = mix(vec3(0.004, 0.022, 0.018), vec3(0.001, 0.006, 0.009), smoothstep(-0.06, 0.55, rd.y));
+  // Subtle tactical horizon band bloom
+  float horizon = exp(-abs(rd.y - 0.02) * 18.0) * (0.28 + groove * 0.34 + trans * 0.28);
+  vec3 col = bg + vec3(0.06, 0.68, 0.44) * horizon * 0.38;
 
-  float t = 0.5;
-  bool hit = false;
-  for (int i = 0; i < 64; i++) {
+  // Blistering-fast 34-step adaptive raymarch (<= 36 steps!)
+  float t = 0.55;
+  float hitMask = 0.0;
+  for (int i = 0; i < 34; i++) {
     vec3 p = ro + rd * t;
     float d = p.y - wireH(p.xz);
-    if (d < 0.010) { hit = true; break; }
-    if (t > 17.0) break;
-    t += max(d * 0.48, 0.040);
+    if (d < 0.018) { hitMask = 1.0; break; }
+    if (t > 16.5) break;
+    t += max(d * 0.56, 0.065 + t * 0.016);
   }
 
-  if (hit) {
-    vec3 hp = ro + rd * t;
-    float h0 = wireH(hp.xz);
-    // Perspective-aware pixel-scaled anti-aliased wireframe grid & band-limited altitude contours (zero jagged aliasing!)
-    float minDim = max(320.0, min(uRes.x, uRes.y));
-    float cellPx = clamp((t * 2.2 * 2.2) / minDim, 0.008, 0.24);
-    float bandFade = 1.0 - smoothstep(0.10, 0.24, cellPx);
-    vec2 gx = abs(fract(hp.xz * 2.2 + 0.5) - 0.5);
-    float lineW = max(0.018, cellPx * 1.15);
-    float gridX = (1.0 - smoothstep(lineW * 0.35, lineW * 1.65, gx.x)) * bandFade;
-    float gridZ = (1.0 - smoothstep(lineW * 0.35, lineW * 1.65, gx.y)) * bandFade;
-    float wire = max(gridX, gridZ);
-    float altW = max(0.025, cellPx * 1.35);
-    float altIso = (1.0 - smoothstep(altW * 0.35, altW * 1.7, abs(fract(h0 * 6.5 + 0.5) - 0.5))) * bandFade;
-    // Amber peak warning above terrain-clearance threshold
-    vec3 wCol = mix(vec3(0.10, 0.95, 0.56), vec3(1.0, 0.68, 0.14), smoothstep(0.18, 0.72, h0));
-    vec3 surf = vec3(0.004, 0.012, 0.010)
-              + wCol * wire * (0.92 + uEnergy * 0.55)
-              + vec3(0.28, 1.0, 0.74) * altIso * 0.42;
-    col = mix(bg, surf, exp(-t * 0.095));
+  // Evaluate grid coords & pre-fold Euclidean screen-space derivatives in uniform control flow (zero fwidth!, zero moire!)
+  vec3 hp = ro + rd * min(t, 16.5);
+  float h0 = wireH(hp.xz);
+  float px = 2.0 / max(240.0, min(uRes.x, uRes.y));
+  float gScale = 2.25;
+  vec2 gCoord = hp.xz * gScale;
+  float dGx = topoAaDeriv(gCoord.x, (t * gScale * 1.15) * px);
+  float dGz = topoAaDeriv(gCoord.y, (t * gScale * 1.15) * px);
+  float gridX = topoAaLine(gCoord.x, dGx, 0.016);
+  float gridZ = topoAaLine(gCoord.y, dGz, 0.016);
+  float wire = max(gridX, gridZ);
+
+  float dAlt = topoAaDeriv(h0 * 6.5, max(dGx, dGz) * 1.35);
+  float altIso = topoAaLine(h0 * 6.5, dAlt, 0.022);
+
+  if (hitMask > 0.5) {
+    // High-speed transient tactical laser scan sweep racing forward down the canyon
+    float scanZ = ro.z + 2.0 + mod(uTime * (6.2 + macro * 2.5), 14.0);
+    float scanWave = exp(-abs(hp.z - scanZ) * (3.2 - trans * 1.2));
+    float sp = fft(clamp(abs(hp.x) * 0.24, 0.02, 0.95));
+
+    // Emerald tactical vector -> hot amber terrain-clearance warning -> incandescent transient sweep peak
+    vec3 wCol = mix(vec3(0.08, 0.96, 0.56), vec3(1.0, 0.68, 0.14), smoothstep(0.14, 0.68, h0));
+    wCol = mix(wCol, vec3(0.75, 1.0, 0.92), clamp(scanWave * (0.45 + trans * 0.55), 0.0, 0.85));
+
+    // Vertical FFT spectrum ridge spine accent along elevated canyon edges
+    float spineGlow = smoothstep(0.06, 0.55, sp) * smoothstep(0.10, 0.65, abs(hp.x)) * (0.45 + groove * 0.65 + trans * 0.85);
+    vec3 surf = vec3(0.003, 0.011, 0.010)
+              + wCol * wire * (0.94 + macro * 0.45 + scanWave * (1.25 + trans * 1.1))
+              + vec3(0.24, 1.0, 0.72) * altIso * (0.42 + sp * 0.48 + trans * 0.45)
+              + vec3(1.0, 0.76, 0.22) * spineGlow * gridZ * 0.65;
+    col = mix(col, surf, exp(-t * 0.095));
   }
 
-  // Subtle aerospace pitch-ladder crosshair reticle
-  float ret = (exp(-abs(uv.x) * 280.0) * step(abs(uv.y), 0.045)
-             + exp(-abs(uv.y) * 280.0) * step(abs(uv.x), 0.045)) * 0.32;
-  col += vec3(0.24, 1.0, 0.68) * ret;
+  // Smooth AA aerospace pitch-ladder crosshair reticle (zero hard step!)
+  float pxRet = 2.0 / max(240.0, min(uRes.x, uRes.y));
+  float retH = (1.0 - smoothstep(pxRet * 0.3, pxRet * 1.6, abs(uv.x))) * topoBand(uv.y, 0.048, pxRet);
+  float retV = (1.0 - smoothstep(pxRet * 0.3, pxRet * 1.6, abs(uv.y))) * topoBand(uv.x, 0.048, pxRet);
+  float retRing = (1.0 - smoothstep(pxRet * 0.4, pxRet * 1.9, abs(length(uv) - (0.095 + groove * 0.012)))) * 0.35;
+  col += vec3(0.26, 1.0, 0.70) * ((retH + retV) * (0.34 + trans * 0.36) + retRing);
 
   col = topoEqOverlay(uv, col, vec3(0.18, 1.0, 0.62));
   col *= 1.0 - 0.18 * dot(uv, uv);
@@ -677,17 +752,17 @@ void main() {
   col = mix(col, palmCanopy, smoothstep(0.32, 0.48, h));
 
   // Animated concentric white reef surf waves breaking on outer coral shelf
-  float surfZone = smoothstep(0.04, 0.14, h) * smoothstep(0.24, 0.14, h);
+  float surfZone = smoothstep(0.04, 0.14, h) * (1.0 - smoothstep(0.14, 0.24, h));
   float foam = smoothstep(0.55, 0.95, sin(h * 58.0 - uTime * 3.6 + fbm(p * 8.0) * 3.0));
   col = mix(col, vec3(0.98, 1.0, 1.0), surfZone * foam * (0.65 + uHigh * 0.35));
 
   // Underwater turquoise caustic shimmer in shallow lagoon
   float caustic = smoothstep(0.62, 0.98, sin(p.x * 16.0 + uTime) * sin(p.y * 16.0 - uTime * 0.8));
-  col += vec3(0.24, 0.92, 0.92) * caustic * smoothstep(-0.18, 0.12, h) * smoothstep(0.22, 0.06, h) * 0.18;
+  col += vec3(0.24, 0.92, 0.92) * caustic * smoothstep(-0.18, 0.12, h) * (1.0 - smoothstep(0.06, 0.22, h)) * 0.18;
 
   // Crisp hydrographic depth contour lines in deep abyssal ocean
   float iso = topoContour(h, 18.0, gLen, 0.013);
-  col += vec3(0.28, 0.82, 0.96) * iso * smoothstep(0.12, -0.25, h) * 0.48;
+  col += vec3(0.28, 0.82, 0.96) * iso * (1.0 - smoothstep(-0.25, 0.12, h)) * 0.48;
 
   col = topoEqOverlay(uv, col, vec3(0.24, 0.96, 0.92));
   col *= 1.0 - 0.18 * dot(uv, uv);
@@ -695,46 +770,64 @@ void main() {
 }
 `,
 
-    // 12. Tectonic Ridge & Seismic Wavefield — Subduction fault with concentric propagating P/S-wave shockwaves
+    // 12. Tectonic Ridge & Seismic Wavefield — High-contrast P/S shockwave pulse field snapping on uPunchGroove & uFastTransient
     topoSeismicFaultline3d: H + `
 float seismicH(vec2 p) {
+  float groove = uPunchGroove;
+  float trans = uFastTransient;
   float fault = p.y - sin(p.x * 1.2) * 0.38;
-  float slip = smoothstep(-0.25, 0.25, fault) * 0.35;
-  float ridge = topoRidged(p * 1.1 + vec2(slip, 0.0)) * 0.82;
-  // Concentric seismic P-wave & S-wave surface deformation ripples radiating from epicenter
-  float r = length(p - vec2(uCam.x * 0.5, -uCam.y * 0.5));
-  float pWave = sin(r * 16.0 - uTime * 5.2) * exp(-r * 0.72) * (0.04 + uBass * 0.12);
-  return ridge + slip + pWave;
+  float slip = smoothstep(-0.24, 0.24, fault) * (0.34 + groove * 0.12);
+  float ridge = topoRidged(p * 1.12 + vec2(slip, 0.0)) * 0.84;
+  vec2 epiP = p - vec2(uCam.x * 0.5, -uCam.y * 0.5);
+  float r = length(epiP);
+  // Crisp concentric P-wave (fast compressional) & S-wave (high-energy shear) ripples
+  float pWave = sin(r * 20.0 - uTime * 7.8) * exp(-r * 0.65) * (0.045 + groove * 0.14 + trans * 0.10);
+  float sWave = cos(r * 11.5 - uTime * 4.4) * exp(-r * 0.82) * (0.03 + groove * 0.09);
+  return ridge + slip + pWave + sWave;
 }
 void main() {
   vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
+  float trans = uFastTransient;
+  float groove = uPunchGroove;
+  float macro = uMacroEnvelope;
   vec2 p = uv * 2.4 + vec2(uCam.x * 0.6, -uCam.y * 0.6);
   float e = 0.008;
   float h = seismicH(p);
   vec2 g = vec2(seismicH(p + vec2(e, 0.0)) - h, seismicH(p + vec2(0.0, e)) - h) / e;
   float gLen = length(g);
-  vec3 n = normalize(vec3(-g.x * 0.75, -g.y * 0.75, 1.0));
+  vec3 n = normalize(vec3(-g.x * 0.78, -g.y * 0.78, 1.0));
 
   float diff = clamp(dot(n, normalize(vec3(-0.5, 0.65, 0.55))), 0.0, 1.0);
-  vec3 col = vec3(0.032, 0.036, 0.046) * (0.45 + diff * 1.15);
+  vec3 col = vec3(0.022, 0.026, 0.036) * (0.40 + diff * 1.18);
 
-  // Glowing tectonic fault rupture seam + propagating P-wave / S-wave epicenter rings
+  // Glowing tectonic fault rupture seam + rapid snapping P/S epicenter shockwave rings
   float fault = abs(p.y - sin(p.x * 1.2) * 0.38);
-  float faultGlow = exp(-fault * 14.0);
-  float r = length(p - vec2(uCam.x * 0.5, -uCam.y * 0.5));
-  float ring1 = exp(-abs(r - fract(uTime * 0.34) * 2.8) * 18.0);
-  float ring2 = exp(-abs(r - fract(uTime * 0.34 + 0.5) * 2.8) * 18.0);
+  float faultGlow = exp(-fault * (16.0 - trans * 5.0));
+  vec2 epiP = p - vec2(uCam.x * 0.5, -uCam.y * 0.5);
+  float r = length(epiP);
+  float pSpeed = 0.58 + macro * 0.18;
+  float pRad1 = fract(uTime * pSpeed) * 3.1;
+  float sRad1 = fract(uTime * pSpeed + 0.5) * 3.1;
+  float pRing = exp(-abs(r - pRad1) * (24.0 - trans * 7.0)) * (1.0 - smoothstep(0.6, 3.1, pRad1));
+  float sRing = exp(-abs(r - sRad1) * (16.0 - groove * 4.0)) * (1.0 - smoothstep(0.5, 3.1, sRad1));
+  float snapR = fract(uTime * 1.05) * 2.2;
+  float snapWave = exp(-abs(r - snapR) * 34.0) * (1.0 - smoothstep(0.15, 2.2, snapR)) * (trans * 1.85);
 
-  float isoFine = topoContour(h, 22.0, gLen, 0.014);
-  float isoIndex = topoContour(h, 4.4, gLen, 0.025);
+  float isoFine = topoContour(h, 22.0, gLen, 0.012);
+  float isoIndex = topoContour(h, 4.4, gLen, 0.022);
+  float shockLift = pRing + sRing * 0.85 + snapWave;
 
-  col += vec3(0.45, 0.56, 0.68) * isoFine * 0.35;
-  col += vec3(0.95, 0.74, 0.32) * isoIndex * (0.58 + uMid * 0.45);
-  col += vec3(1.0, 0.22, 0.14) * faultGlow * (0.95 + uBass * 1.35);
-  col += vec3(1.0, 0.36, 0.16) * (ring1 + ring2 * 0.7) * (0.65 + uBass * 0.95);
-  // Pulsing epicenter crosshair beacon
-  float epi = exp(-r * 22.0) * (1.2 + uBass * 1.6);
-  col += vec3(1.0, 0.85, 0.45) * epi;
+  col += vec3(0.46, 0.58, 0.72) * isoFine * (0.30 + shockLift * 0.95);
+  col += vec3(0.98, 0.74, 0.30) * isoIndex * (0.56 + uMid * 0.38 + shockLift * 1.15 + groove * 0.45);
+  col += vec3(1.0, 0.22, 0.12) * faultGlow * (0.90 + groove * 1.25 + trans * 1.15);
+  col += vec3(1.0, 0.40, 0.16) * (pRing * (0.85 + trans * 1.1) + sRing * (0.65 + groove * 0.95));
+  col += vec3(1.0, 0.88, 0.52) * snapWave * 0.95;
+
+  // Pulsing seismometer epicenter beacon & concentric AA reference tick ring
+  float px = 2.0 / max(240.0, min(uRes.x, uRes.y));
+  float epi = exp(-r * 22.0) * (1.15 + groove * 1.45 + trans * 1.55);
+  float refRing = (1.0 - smoothstep(px * 0.6, px * 2.6, abs(r - (0.36 + groove * 0.08)))) * (0.28 + trans * 0.42);
+  col += vec3(1.0, 0.85, 0.45) * (epi + refRing);
 
   col = topoEqOverlay(uv, col, vec3(1.0, 0.32, 0.18));
   col *= 1.0 - 0.18 * dot(uv, uv);
@@ -776,12 +869,13 @@ void main() {
   col = mix(col, vec3(0.18, 0.19, 0.21), isoFine * 0.32 * (1.0 - mist * 0.6));
   col = mix(col, vec3(0.82, 0.16, 0.12), isoVerm * (0.68 + uBass * 0.25));
 
-  // Subtle vermilion artist hanko seal stamp in bottom-right corner
+  // Smooth AA vermilion artist hanko seal stamp in bottom-right corner (zero hard step!)
+  float pxSeal = 2.0 / max(240.0, min(uRes.x, uRes.y));
   vec2 sealP = uv - vec2(0.68, -0.34);
-  float sealBox = step(abs(sealP.x), 0.032) * step(abs(sealP.y), 0.032);
-  float sealInner = step(abs(sealP.x), 0.024) * step(abs(sealP.y), 0.024);
-  float sealGlyph = step(0.5, sin(sealP.x * 160.0) * cos(sealP.y * 160.0));
-  col = mix(col, vec3(0.78, 0.14, 0.10), (sealBox - sealInner * sealGlyph) * 0.82);
+  float sealBox = topoBand(sealP.x, 0.032, pxSeal) * topoBand(sealP.y, 0.032, pxSeal);
+  float sealInner = topoBand(sealP.x, 0.024, pxSeal) * topoBand(sealP.y, 0.024, pxSeal);
+  float sealGlyph = smoothstep(0.38, 0.62, sin(sealP.x * 160.0) * cos(sealP.y * 160.0));
+  col = mix(col, vec3(0.78, 0.14, 0.10), clamp(sealBox - sealInner * sealGlyph, 0.0, 1.0) * 0.82);
 
   col = topoEqOverlay(uv, col, vec3(0.84, 0.18, 0.14));
   col *= 1.0 - 0.16 * dot(uv, uv);
@@ -794,13 +888,14 @@ void main() {
 float lunarH(vec2 p) {
   float r = length(p);
   // Multi-ring Tycho-style lunar impact crater: terraced rim, flat mare floor, central rebound peak
-  float bowl = -smoothstep(0.92, 0.24, r) * 0.62;
+  float bowl = -(1.0 - smoothstep(0.24, 0.92, r)) * 0.62;
   float rim = exp(-pow((r - 0.86) * 4.8, 2.0)) * 0.52;
   float peak = exp(-r * r * 32.0) * 0.34;
-  // Secondary micro-craters + ejecta blanket roughness
+  // Secondary micro-craters + ejecta blanket roughness (smoothstep mask, zero hard step!)
   vec2 c2 = fract(p * 1.45) - 0.5;
   float r2 = length(c2);
-  float micro = (exp(-pow((r2 - 0.22) * 14.0, 2.0)) * 0.06 - smoothstep(0.22, 0.05, r2) * 0.06) * step(0.52, hash(floor(p * 1.45)));
+  float microMask = smoothstep(0.49, 0.55, hash(floor(p * 1.45)));
+  float micro = (exp(-pow((r2 - 0.22) * 14.0, 2.0)) * 0.06 - (1.0 - smoothstep(0.05, 0.22, r2)) * 0.06) * microMask;
   return bowl + rim + peak + micro + fbm(p * 2.2) * 0.16;
 }
 void main() {
@@ -831,8 +926,8 @@ void main() {
   col += vec3(0.78, 0.92, 1.0) * isoMajor * (0.58 + uHigh * 0.35);
 
   vec2 gr = abs(fract(p * 1.1 + 0.5) - 0.5);
-  float crossTick = smoothstep(0.01, 0.002, gr.x) * smoothstep(0.04, 0.0, gr.y)
-                  + smoothstep(0.01, 0.002, gr.y) * smoothstep(0.04, 0.0, gr.x);
+  float crossTick = (1.0 - smoothstep(0.002, 0.01, gr.x)) * (1.0 - smoothstep(0.0, 0.04, gr.y))
+                  + (1.0 - smoothstep(0.002, 0.01, gr.y)) * (1.0 - smoothstep(0.0, 0.04, gr.x));
   col += vec3(0.72, 0.88, 1.0) * clamp(crossTick, 0.0, 1.0) * 0.32;
 
   col = topoEqOverlay(uv, col, vec3(0.68, 0.88, 1.0));
@@ -875,7 +970,7 @@ void main() {
   vec3 col = mix(waterRef, emeraldBund, bund * 0.94);
 
   // Soft morning valley mist drifting gently across lower basins
-  float mist = smoothstep(0.52, 0.12, h) * (0.4 + 0.6 * fbm(p * 1.4 + vec2(uTime * 0.04, 0.0)));
+  float mist = (1.0 - smoothstep(0.12, 0.52, h)) * (0.4 + 0.6 * fbm(p * 1.4 + vec2(uTime * 0.04, 0.0)));
   col = mix(col, vec3(0.95, 0.86, 0.78), mist * 0.42);
 
   col = topoEqOverlay(uv, col, vec3(1.0, 0.82, 0.48));
@@ -1054,7 +1149,7 @@ void main() {
     topoHologramTerrain3d: H + `
 float holoMapH(vec2 p) {
   float r = length(p);
-  float mask = smoothstep(1.75, 1.32, r);
+  float mask = 1.0 - smoothstep(1.32, 1.75, r);
   float m = (topoRidged(p * 0.95 + vec2(uFlow * 0.06, 0.0)) * 0.72 + fbm(p * 1.4) * 0.35) * mask;
   float sp = fft(clamp(r * 0.55, 0.03, 0.94));
   return m * (0.85 + uBass * 0.28 + sp * 0.22) - 0.22;
@@ -1085,7 +1180,7 @@ void main() {
       float ringInner = exp(-abs(pr - 1.25) * 42.0);
       float ticks = smoothstep(0.85, 0.98, sin(atan(pp.z, pp.x) * 36.0)) * exp(-abs(pr - 1.48) * 24.0);
       vec2 gridP = abs(fract(pp.xz * 2.5 + 0.5) - 0.5);
-      float pGrid = max(exp(-gridP.x * 55.0), exp(-gridP.y * 55.0)) * smoothstep(1.62, 1.40, pr);
+      float pGrid = max(exp(-gridP.x * 55.0), exp(-gridP.y * 55.0)) * (1.0 - smoothstep(1.40, 1.62, pr));
       col += vec3(0.08, 0.88, 1.0) * (ringOuter * 0.95 + ringInner * 0.45 + pGrid * 0.22);
       col += vec3(1.0, 0.68, 0.20) * ticks * 0.75;
     }
@@ -1094,24 +1189,25 @@ void main() {
   // Raymarch translucent 3D holographic terrain projection hovering above the plinth
   float t = 0.8;
   bool hit = false;
-  for (int i = 0; i < 60; i++) {
+  for (int i = 0; i < 52; i++) {
     vec3 p = ro + rd * t;
     float d = p.y - holoMapH(p.xz);
     if (d < 0.010 && length(p.xz) < 1.66) { hit = true; break; }
     if (t > 7.5) break;
-    t += max(d * 0.48, 0.036);
+    t += max(d * 0.52, 0.042);
   }
 
+  vec3 hp = ro + rd * min(t, 7.5);
+  float e = 0.025;
+  float h0 = holoMapH(hp.xz);
+  vec2 g = vec2(holoMapH(hp.xz + vec2(e, 0.0)) - h0, holoMapH(hp.xz + vec2(0.0, e)) - h0) / e;
+  float iso = topoContour(h0, 16.0, length(g), 0.030);
+  float isoMajor = topoContour(h0, 4.0, length(g), 0.045);
+
   if (hit) {
-    vec3 hp = ro + rd * t;
-    float e = 0.025;
-    float h0 = holoMapH(hp.xz);
-    vec2 g = vec2(holoMapH(hp.xz + vec2(e, 0.0)) - h0, holoMapH(hp.xz + vec2(0.0, e)) - h0) / e;
     vec3 n = normalize(vec3(-g.x, 1.0, -g.y));
 
-    float fres = pow(1.0 - max(dot(n, -rd), 0.0), 2.2);
-    float iso = topoContour(h0, 16.0, length(g), 0.030);
-    float isoMajor = topoContour(h0, 4.0, length(g), 0.045);
+    float fres = pow(max(1e-5, 1.0 - max(dot(n, -rd), 0.0)), 2.2);
     float scanLine = 0.72 + 0.28 * sin(gl_FragCoord.y * 1.45 - uTime * 8.0);
     float radarAng = atan(hp.z, hp.x);
     float sweep = exp(-abs(mod(radarAng - uTime * 1.1 + 3.14159, 6.28318) - 3.14159) * 3.2);
@@ -1119,7 +1215,7 @@ void main() {
     vec3 hCol = mix(vec3(0.04, 0.78, 1.0), vec3(1.0, 0.66, 0.18), smoothstep(0.22, 0.65, h0));
     vec3 holo = hCol * (0.14 + fres * 0.75 + iso * 0.55 + isoMajor * 1.15) * scanLine
               + vec3(0.55, 0.96, 1.0) * sweep * 0.52;
-    col += holo * smoothstep(1.66, 1.38, length(hp.xz));
+    col += holo * (1.0 - smoothstep(1.38, 1.66, length(hp.xz)));
   }
 
   col = topoEqOverlay(uv, col, vec3(0.16, 0.94, 1.0));
