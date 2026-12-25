@@ -5,8 +5,8 @@ export const THUMB_CANVAS_W = 896;
 export const THUMB_CANVAS_H = 504; // True 16:9 prevents vertical clipping on tall Hi-Fi & avionics faceplates
 export const THUMB_DISPLAY_W = 448;
 export const THUMB_DISPLAY_H = 252;
-export const THUMB_GL_W = 320;
-export const THUMB_GL_H = 180;
+export const THUMB_GL_W = 448;
+export const THUMB_GL_H = 252;
 
 const SCROLL_BUFFER_MODES = new Set(['spectrogram', 'rgbwave']);
 const PERSISTENCE_MODES = new Set([

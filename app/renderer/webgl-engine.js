@@ -3,6 +3,7 @@
 // 100% real-time procedural GLSL shaders — zero static background photos or plates.
 import { buildTopoShaders } from './topo-shaders.js';
 import { buildOpticalMatrixShaders } from './optical-matrix-shaders.js';
+import { acquireSafeWebGL1Context } from './webgl-context-guard.js';
 
 const VERT_SRC = `
 attribute vec2 aPos;
@@ -27,6 +28,7 @@ uniform float uEnergy;
 uniform float uLight;
 uniform float uShowEqLine;
 uniform vec3 uStage;
+uniform vec4 uTint;
 uniform sampler2D uAudio;
 
 float glHalfW() {
@@ -51,11 +53,19 @@ vec3 applyStageLight(vec3 x) {
     float edgeR = exp(-(1.0 - vUv.x) * 3.4);
     c += (vec3(0.08, 0.42, 0.78) * edgeL + vec3(0.78, 0.24, 0.48) * edgeR) * (0.06 + uEnergy * 0.08) * stBloom * stExp;
   } else if (rig > 0.5) {
-    float cone = exp(-pow((vUv.x - 0.5) * 1.85, 2.0)) * smoothstep(0.05, 1.0, vUv.y);
-    c += vec3(0.56, 0.74, 1.0) * cone * (0.055 + uEnergy * 0.065) * stBloom * stExp;
+    float cone = exp(-pow((vUv.x - 0.5) * 1.95, 2.0)) * smoothstep(0.08, 0.65, vUv.y) * smoothstep(1.0, 0.72, vUv.y);
+    c += vec3(0.56, 0.74, 1.0) * cone * (0.030 + uEnergy * 0.036) * stBloom * stExp;
   }
-  vec3 hi = max(vec3(0.0), c - 0.48);
-  c += hi * ((stBloom - 1.0) * 0.42 + max(0.0, stBloom - 0.4) * uEnergy * 0.12);
+  vec3 hi = max(vec3(0.0), c - 0.52);
+  c += hi * ((stBloom - 1.0) * 0.38 + max(0.0, stBloom - 0.4) * uEnergy * 0.10);
+  if (uTint.a > 0.001) {
+    float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    float mask = smoothstep(0.02, 0.28, lum);
+    vec3 tinted = c * mix(vec3(1.0), uTint.rgb * 1.18, 0.76) + uTint.rgb * (lum * 0.12);
+    float tLum = max(0.0001, dot(tinted, vec3(0.2126, 0.7152, 0.0722)));
+    tinted *= clamp(lum / tLum, 0.72, 1.28);
+    c = mix(c, tinted, uTint.a * mask);
+  }
   if (uLight > 0.5) {
     c = c * 1.06 + vec3(0.012, 0.013, 0.015);
   }
@@ -14450,6 +14460,8 @@ export class SonoraWebGLEngine {
     this.stageExposure = 1.0;
     this.stageBloom = 1.0;
     this.stageRig = 0;
+    this.colorTintRgb = [1, 1, 1];
+    this.colorTintStrength = 0;
   }
 
   setStageLighting(exposure = 1.0, bloom = 1.0, rigIdx = 0) {
@@ -14460,6 +14472,22 @@ export class SonoraWebGLEngine {
 
   setShowEqLine(on) {
     this.showEqLine = Boolean(on);
+  }
+
+  setColorTint(hex = null, strength = 0) {
+    const s = hex ? Math.max(0, Math.min(0.85, Number(strength) || 0)) : 0;
+    this.colorTintStrength = s;
+    if (hex && typeof hex === 'string' && s > 0.001) {
+      let h = hex.trim().replace('#', '');
+      if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+      const n = parseInt(h, 16);
+      if (!Number.isNaN(n) && h.length === 6) {
+        this.colorTintRgb = [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+        return;
+      }
+    }
+    this.colorTintRgb = [1, 1, 1];
+    this.colorTintStrength = 0;
   }
 
   _buildCustomFragSource(rawCode) {
@@ -14552,6 +14580,7 @@ export class SonoraWebGLEngine {
       uLight: gl.getUniformLocation(prog, 'uLight'),
       uShowEqLine: gl.getUniformLocation(prog, 'uShowEqLine'),
       uStage: gl.getUniformLocation(prog, 'uStage'),
+      uTint: gl.getUniformLocation(prog, 'uTint'),
       uAudio: gl.getUniformLocation(prog, 'uAudio'),
     };
     return { ok: true };
@@ -14585,35 +14614,34 @@ export class SonoraWebGLEngine {
   mount(mode = 'gaia') {
     this.mode = mode;
     if (!this.isMounted) {
-      const canvas = document.createElement('canvas');
-      if (this.offscreen) {
-        canvas.width = this._fixedWidth || 260;
-        canvas.height = this._fixedHeight || 114;
-      } else {
-        canvas.id = 'stageGL';
-        canvas.style.width = '100%';
-        canvas.style.height = '100%';
-        canvas.style.display = 'block';
-        if (this.hostEl) {
-          this.hostEl.innerHTML = '';
-          this.hostEl.appendChild(canvas);
-        }
-      }
-      this.canvas = canvas;
-
       try {
-        const gl = canvas.getContext('webgl', {
-          alpha: false,
-          antialias: true,
-          depth: false,
-          stencil: false,
-          preserveDrawingBuffer: this.offscreen,
-          powerPreference: 'high-performance',
-        });
-        if (!gl) {
-          this.supported = false;
+        const acquired = acquireSafeWebGL1Context(
+          () => {
+            const c = document.createElement('canvas');
+            if (this.offscreen) {
+              c.width = this._fixedWidth || 260;
+              c.height = this._fixedHeight || 114;
+            }
+            return c;
+          },
+          { preserveDrawingBuffer: this.offscreen }
+        );
+        if (!acquired) {
+          if (this.offscreen) this.supported = false;
           return false;
         }
+        const { canvas, gl } = acquired;
+        if (!this.offscreen) {
+          canvas.id = 'stageGL';
+          canvas.style.width = '100%';
+          canvas.style.height = '100%';
+          canvas.style.display = 'block';
+          if (this.hostEl) {
+            this.hostEl.innerHTML = '';
+            this.hostEl.appendChild(canvas);
+          }
+        }
+        this.canvas = canvas;
         this.gl = gl;
         this._initGpuResources();
 
@@ -14631,9 +14659,10 @@ export class SonoraWebGLEngine {
 
         this.startTime = performance.now();
         this.isMounted = true;
+        this.supported = true;
         if (!this.offscreen) this._attachOrbitDrag(canvas);
       } catch {
-        this.supported = false;
+        if (this.offscreen) this.supported = false;
         return false;
       }
     }
@@ -14646,6 +14675,14 @@ export class SonoraWebGLEngine {
     this.resize();
     this.active = true;
     return true;
+  }
+
+  /**
+   * Pauses WebGL rendering while keeping the persistent WebGL context & compiled
+   * shaders warm across rapid engine switches (prevents WebGL context exhaustion).
+   */
+  suspend() {
+    this.active = false;
   }
 
   dispose() {
@@ -14769,6 +14806,7 @@ export class SonoraWebGLEngine {
       uLight: gl.getUniformLocation(prog, 'uLight'),
       uShowEqLine: gl.getUniformLocation(prog, 'uShowEqLine'),
       uStage: gl.getUniformLocation(prog, 'uStage'),
+      uTint: gl.getUniformLocation(prog, 'uTint'),
       uAudio: gl.getUniformLocation(prog, 'uAudio'),
     };
     return this.programs[mode];
@@ -14930,6 +14968,7 @@ export class SonoraWebGLEngine {
     gl.uniform1f(p.uLight, this.isLight ? 1.0 : 0.0);
     if (p.uShowEqLine) gl.uniform1f(p.uShowEqLine, this.showEqLine ? 1.0 : 0.0);
     if (p.uStage) gl.uniform3f(p.uStage, this.stageExposure, this.stageBloom, this.stageRig);
+    if (p.uTint) gl.uniform4f(p.uTint, this.colorTintRgb[0], this.colorTintRgb[1], this.colorTintRgb[2], this.colorTintStrength);
 
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }

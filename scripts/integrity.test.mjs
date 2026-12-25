@@ -60,19 +60,63 @@ test('all static background photo plates and scene-plates loader have been remov
   }
 });
 
-test('all 525 presets have valid metadata, valid engines, and complete WebGL shader registrations', () => {
-  assert.equal(ALL_PRESETS.length, 525, `Expected 525 total presets, got ${ALL_PRESETS.length}`);
+test('all 566 presets have valid metadata, valid engines, and complete WebGL & Cinema 3D registrations', () => {
+  assert.equal(ALL_PRESETS.length, 566, `Expected 566 total presets, got ${ALL_PRESETS.length}`);
   const benchCount = ALL_PRESETS.filter((p) => p.category === 'Studio Benchmark Suite').length;
   assert.equal(benchCount, 18, `Expected 18 Studio Benchmark Suite presets, got ${benchCount}`);
+  const cinemaCount = ALL_PRESETS.filter((p) => p.engine === 'cinema3d').length;
+  assert.equal(cinemaCount, 41, `Expected 41 Cinema 3D presets, got ${cinemaCount}`);
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-caldera-infrasound'), 'Missing Caldera Infrasound Cinema 3D preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-theia-impact'), 'Missing Theia Planetary Impact Cinema 3D preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-supernova-pulsar'), 'Missing Supernova Shockwave Cinema 3D preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-neon-rain'), 'Missing Neon Rain Megastructure Cinema 3D preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-iceland-aurora'), 'Missing Iceland Aurora Glacier Cinema 3D preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-solar-eclipse'), 'Missing Solar Eclipse Corona Cinema 3D preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-dolomites-alpenglow'), 'Missing Dolomites Alpenglow Cinema 3D preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-sahara-dunes'), 'Missing Sahara Golden Dunes Cinema 3D preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-abyssal-ink-gold'), 'Missing Abyssal Ink & Mineral Gold Cinema 3D preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-pelagic-swell'), 'Missing Pelagic Storm Swell Cinema 3D preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-supercell-mesocyclone'), 'Missing Supercell Mesocyclone Cinema 3D preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'scope-tek-2465b'), 'Missing Tektronix 2465B CRT Oscilloscope preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'scope-marantz-2130'), 'Missing Marantz 2130 CRT Oscilloscope preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'scope-mcintosh-mpi4'), 'Missing McIntosh MPI-4 CRT Indicator preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'scope-tek-545b'), 'Missing Tektronix 545B P7 Dual-Phosphor preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'scope-tek-1720'), 'Missing Tektronix 1720 Broadcast Vectorscope preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-sony-turntable'), 'Missing Sony PS-X75 Turntable Cinema 3D preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-metro-monorail'), 'Missing Metro Monorail Cinema 3D preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-orbital-observatory'), 'Missing Orbital Observatory Cinema 3D preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-subglacial-cavern'), 'Missing Subglacial Cavern Cinema 3D preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-hydrothermal-vents'), 'Missing Hydrothermal Vents Cinema 3D preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-kyoto-bamboo-rain'), 'Missing Kyoto Bamboo Rain Cinema 3D preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-venice-canal'), 'Missing Venice Midnight Canal Cinema 3D preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-cosmic-web'), 'Missing Dark Matter Cosmic Web Cinema 3D preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-ligo-chirp'), 'Missing LIGO Gravity Chirp Cinema 3D preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-cern-lhc'), 'Missing CERN LHC Collision Cinema 3D preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-gargantua-accretion'), 'Missing Gargantua Relativistic Accretion Disk Cinema 3D preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-ferrofluid-crown'), 'Missing Magnetic Ferrofluid Crown Cinema 3D preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-tesla-plasma'), 'Missing High-Voltage Tesla Plasma Sphere Cinema 3D preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-anamorphic-rig'), 'Missing Anamorphic Cinema Optical Stage Cinema 3D preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-bose-einstein'), 'Missing Bose-Einstein Optical Lattice Cinema 3D preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-cathedral-rose'), 'Missing Cathedral Rose Window Cinema 3D preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-holographic-stage'), 'Missing Holographic Stage Cinema 3D preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-infinity-mirror'), 'Missing Infinity Mirror Room Cinema 3D preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-kinetic-chandelier'), 'Missing Kinetic LED Chandelier Cinema 3D preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-neon-gallery'), 'Missing Neon Tubing Gallery Cinema 3D preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-quantum-bloch'), 'Missing Quantum Bloch Sphere Cinema 3D preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-fog-matrix'), 'Missing Volumetric Fog Matrix Cinema 3D preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-schlieren-mach'), 'Missing Supersonic Schlieren Mach Diamonds Cinema 3D preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-starling-murmuration'), 'Missing Starling Murmuration Twilight Flock Cinema 3D preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-brutalist-sanctuary'), 'Missing Brutalist Light Shafts Cinema 3D preset');
   assert.ok(ALL_PRESETS.some((p) => p.id === 'bench-neon-highway'), 'Missing Neon Horizon Highway preset');
   assert.ok(ALL_PRESETS.some((p) => p.id === '3d-orbital-earth'), 'Missing Orbital Earth preset');
   assert.ok(ALL_PRESETS.some((p) => p.id === 'meq-midside'), 'Missing Sonora Dynamic M/S preset');
   assert.ok(ALL_PRESETS.some((p) => p.id === 'opt-monos-violet-surge'), 'Missing Optical Matrix preset');
 
   const webglSrc = fs.readFileSync(path.join(rendererDir, 'webgl-engine.js'), 'utf8');
+  const cinemaScenesSrc = fs.readFileSync(path.join(rendererDir, 'cinema-scenes.js'), 'utf8');
   const topoShaders = buildTopoShaders('');
   const opticalShaders = buildOpticalMatrixShaders('');
-  const validEngines = new Set(['am', 'canvas', 'webgl']);
+  const validEngines = new Set(['am', 'canvas', 'webgl', 'cinema3d']);
   const catSet = new Set(PRESET_CATEGORIES);
 
   for (const p of ALL_PRESETS) {
@@ -89,6 +133,9 @@ test('all 525 presets have valid metadata, valid engines, and complete WebGL sha
       const inOptical = Boolean(opticalShaders[p.shaderMode]);
       const inWebgl = new RegExp(`(?:^|\\s)${p.shaderMode}\\s*:\\s*\\w*\\s*\\+\\s*\`|['"]${p.shaderMode}['"]\\s*:|${p.shaderMode}\\s*:\\s*COMMON_HEADER`, 'm').test(webglSrc);
       assert.ok(isCustom || inTopo || inOptical || inWebgl, `WebGL preset ${p.id} references unregistered shaderMode "${p.shaderMode}"`);
+    } else if (p.engine === 'cinema3d') {
+      assert.ok(p.cinemaMode, `Cinema 3D preset ${p.id} missing cinemaMode`);
+      assert.ok(cinemaScenesSrc.includes(`'${p.cinemaMode}'`), `Cinema 3D preset ${p.id} references unregistered cinemaMode "${p.cinemaMode}"`);
     }
   }
 
@@ -129,8 +176,10 @@ test('all WebGL shaders stay strictly WebGL 1 compatible (no fwidth) and Neon Ho
 
   const webglSrc = fs.readFileSync(path.join(rendererDir, 'webgl-engine.js'), 'utf8');
   const optSrc = fs.readFileSync(path.join(rendererDir, 'optical-matrix-shaders.js'), 'utf8');
+  const topoSrc = fs.readFileSync(path.join(rendererDir, 'topo-shaders.js'), 'utf8');
   assert.equal(/\bfwidth\s*\(/.test(webglSrc), false, 'WebGL 1 shaders must not call fwidth()');
   assert.equal(/\bfwidth\s*\(/.test(optSrc), false, 'Optical Matrix WebGL 1 shaders must not call fwidth()');
+  assert.equal(/\bfwidth\s*\(/.test(topoSrc), false, 'Topo WebGL 1 shaders must not call fwidth()');
 });
 
 test('SonoraAudioEngine togglePlayPause and isPlaying work reliably across idle, synth, file, system, and mic states', async () => {

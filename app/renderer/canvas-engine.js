@@ -1070,6 +1070,54 @@ export class SonoraCanvasEngine {
     }
   }
 
+  _applyLegacyArchiveDamper(data, dt) {
+    if (!data) return data;
+    // Preserve crisp reference ballistics on Hardware Decks, Mastering EQs, Scopes & Spectrometers
+    const isLegacyArchive = /^(cine-|qcos-|bio8-|arc8-|kin8-|lit8-|ukiyo-|wyland-|phen-|jet-|art-|astro-|geo-|horo-|auto8-|cls-|aero-|win-)/.test(this.mode || '');
+    if (!isLegacyArchive) return data;
+
+    if (!this._archiveDamper) {
+      this._archiveDamper = {
+        mode: '',
+        bass: 0,
+        mid: 0,
+        high: 0,
+        rmsLin: 0,
+        proxy: {},
+      };
+    }
+    const st = this._archiveDamper;
+    if (st.mode !== this.mode) {
+      st.mode = this.mode;
+      st.bass = Math.min(0.82, data.bass || 0);
+      st.mid = Math.min(0.82, data.mid || 0);
+      st.high = Math.min(0.82, data.high || 0);
+      st.rmsLin = Math.min(0.65, data.rmsLin || 0);
+    }
+
+    // Asymmetric smooth attack / dignified release safety clamp prevents frantic bass jitter
+    const safeDt = Math.min(0.05, Math.max(0.004, dt || 0.01667));
+    const clampEnv = (cur, target, atkRate, relRate, ceiling) => {
+      const clamped = Math.min(ceiling, Math.max(0, Number(target) || 0));
+      const rate = clamped > cur ? atkRate : relRate;
+      const alpha = 1 - Math.exp(-safeDt * rate);
+      return cur + (clamped - cur) * alpha;
+    };
+
+    st.bass = clampEnv(st.bass, data.bass, 6.2, 2.4, 0.86);
+    st.mid = clampEnv(st.mid, data.mid, 7.5, 3.0, 0.86);
+    st.high = clampEnv(st.high, data.high, 9.0, 3.8, 0.88);
+    st.rmsLin = clampEnv(st.rmsLin, data.rmsLin, 5.5, 2.2, 0.68);
+
+    // Zero-allocation reusable proxy shallow-copying data fields with damped envelopes
+    const proxy = Object.assign(st.proxy, data);
+    proxy.bass = st.bass;
+    proxy.mid = st.mid;
+    proxy.high = st.high;
+    proxy.rmsLin = st.rmsLin;
+    return proxy;
+  }
+
   render(data, t, dt = 0.01667) {
     if (!this.active || this.suspended || this.w < 4 || this.h < 4) return;
     const rawDt = dt > 0.0004 && dt < 0.1 ? dt : 0.01667;
@@ -1080,8 +1128,9 @@ export class SonoraCanvasEngine {
       data = tuned.data;
       this._dt = tuned.dt;
     }
-    this._renderCore(data, t);
-    this._applyStageLighting(data);
+    const safeData = this._applyLegacyArchiveDamper(data, this._dt);
+    this._renderCore(safeData, t);
+    this._applyStageLighting(safeData);
   }
 
   _applyStageLighting(data) {

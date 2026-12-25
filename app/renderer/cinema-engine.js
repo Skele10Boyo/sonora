@@ -1,0 +1,1572 @@
+// Sonora — SonoraCinemaEngine (Three.js WebGL2 HDR & GPU Simulation Engine)
+// Clean parallel flagship engine tier (`engine: 'cinema3d'`) sitting alongside Canvas 2D and WebGL.
+// Features: Multisampled HalfFloat HDR EffectComposer, Selective UnrealBloomPass (threshold > 1.0),
+// custom ACES Filmic + Optical Refraction + Chromatic Dispersion + Anti-Banding Film Grain finish pass,
+// 4:3-to-32:9 @ 5K aspect-adaptive camera framing, 30-frame hysteresis 60 FPS governor, and strict GPU disposal.
+
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { AudioBallisticsDriver, SCALE_TIERS, extractTriggeredScopeFrame } from './audio-ballistics.js';
+import { FrameTimeGovernor, computeAdaptiveCameraDistance } from './cinema-math.js';
+import { createProceduralLibrary } from './procedural-pbr.js';
+import { buildCinemaScene } from './cinema-scenes.js';
+import { acquireSafeWebGL2Context } from './webgl-context-guard.js';
+
+export const VALID_DEBUG_PASSES = Object.freeze(['beauty', 'normals', 'bloom', 'depth', 'fluid', 'beam']);
+
+function readInitialDebugPass() {
+  try {
+    if (typeof window === 'undefined' || !window.location?.search) return 'beauty';
+    const p = new URLSearchParams(window.location.search).get('debugPass');
+    if (p && VALID_DEBUG_PASSES.includes(p.toLowerCase())) return p.toLowerCase();
+  } catch {}
+  return 'beauty';
+}
+
+export const CINEMA_HDR_SANITIZER_SHADER = {
+  uniforms: {
+    tDiffuse: { value: null },
+  },
+  vertexShader: `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: `
+    precision highp float;
+    uniform sampler2D tDiffuse;
+    varying vec2 vUv;
+
+    vec3 sanitizeHdrColor(vec3 c) {
+      // Apple Silicon / Metal WebGL2 RGBA16F NaN & Inf immunity before UnrealBloomPass mip pyramid
+      bool badR = !(c.r == c.r) || abs(c.r) > 65000.0;
+      bool badG = !(c.g == c.g) || abs(c.g) > 65000.0;
+      bool badB = !(c.b == c.b) || abs(c.b) > 65000.0;
+      vec3 clean = vec3(badR ? 0.0 : c.r, badG ? 0.0 : c.g, badB ? 0.0 : c.b);
+      return clamp(clean, vec3(0.0), vec3(32.0));
+    }
+
+    void main() {
+      vec4 tex = texture2D(tDiffuse, vUv);
+      vec3 safeRgb = sanitizeHdrColor(tex.rgb);
+      float safeA = (!(tex.a == tex.a) || abs(tex.a) > 65000.0) ? 1.0 : clamp(tex.a, 0.0, 1.0);
+      gl_FragColor = vec4(safeRgb, safeA);
+    }
+  `,
+};
+
+const CINEMA_OPTICAL_FINISH_SHADER = {
+  uniforms: {
+    tDiffuse: { value: null },
+    uTime: { value: 0 },
+    uResolution: { value: new THREE.Vector2(1920, 1080) },
+    uExposure: { value: 1.04 },
+    uChromatic: { value: 0.0014 },
+    uGrain: { value: 0.016 },
+    uVignette: { value: 0.28 },
+    uAnamorphic: { value: 0.14 },
+    uAnamorphicTint: { value: new THREE.Color(0xc8f0ff) },
+    uGradeLift: { value: new THREE.Vector3(0.0, 0.0, 0.0) },
+    uGradeGain: { value: new THREE.Vector3(1.0, 1.0, 1.0) },
+    uGradeSat: { value: 1.0 },
+    uShockCenter: { value: new THREE.Vector2(0.5, 0.5) },
+    uShockRadius: { value: 0.0 },
+    uShockStrength: { value: 0.0 },
+    uHeatShimmer: { value: 0.0 },
+    uLightMode: { value: 0.0 },
+    uGodRayOrigin: { value: new THREE.Vector2(0.5, 0.5) },
+    uGodRayStrength: { value: 0.0 },
+    uGodRayColor: { value: new THREE.Color(0xffe0b0) },
+    uGodRayDecay: { value: 0.90 },
+    uTintColor: { value: new THREE.Color(0xffffff) },
+    uTintStrength: { value: 0.0 },
+    uSchlierenStrength: { value: 0.0 },
+    uSchlierenAxisY: { value: 0.50 },
+  },
+  vertexShader: `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: `
+    precision highp float;
+    uniform sampler2D tDiffuse;
+    uniform float uTime;
+    uniform vec2 uResolution;
+    uniform float uExposure;
+    uniform float uChromatic;
+    uniform float uGrain;
+    uniform float uVignette;
+    uniform float uAnamorphic;
+    uniform vec3 uAnamorphicTint;
+    uniform vec3 uGradeLift;
+    uniform vec3 uGradeGain;
+    uniform float uGradeSat;
+    uniform vec2 uShockCenter;
+    uniform float uShockRadius;
+    uniform float uShockStrength;
+    uniform float uHeatShimmer;
+    uniform float uLightMode;
+    uniform vec2 uGodRayOrigin;
+    uniform float uGodRayStrength;
+    uniform vec3 uGodRayColor;
+    uniform float uGodRayDecay;
+    uniform vec3 uTintColor;
+    uniform float uTintStrength;
+    uniform float uSchlierenStrength;
+    uniform float uSchlierenAxisY;
+    varying vec2 vUv;
+
+    float hash12(vec2 p) {
+      vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+      p3 += dot(p3, p3.yzx + 33.33);
+      return fract((p3.x + p3.y) * p3.z);
+    }
+
+    // ACES Filmic Tone Mapping (linear HDR -> display linear)
+    vec3 acesFilmic(vec3 x) {
+      const float a = 2.51;
+      const float b = 0.03;
+      const float c = 2.43;
+      const float d = 0.59;
+      const float e = 0.14;
+      return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+    }
+
+    vec3 sanitizeHdr(vec3 c) {
+      bool badR = !(c.r == c.r) || abs(c.r) > 65000.0;
+      bool badG = !(c.g == c.g) || abs(c.g) > 65000.0;
+      bool badB = !(c.b == c.b) || abs(c.b) > 65000.0;
+      return clamp(vec3(badR ? 0.0 : c.r, badG ? 0.0 : c.g, badB ? 0.0 : c.b), vec3(0.0), vec3(32.0));
+    }
+
+    // Exact linear-to-sRGB transfer function (Metal-safe pow floor)
+    vec3 linearToSRGB(vec3 c) {
+      vec3 safe = max(c, vec3(0.0));
+      vec3 lo = safe * 12.92;
+      vec3 hi = 1.055 * pow(max(safe, vec3(1e-5)), vec3(1.0 / 2.4)) - 0.055;
+      return mix(lo, hi, step(vec3(0.0031308), safe));
+    }
+
+    void main() {
+      vec2 uv = vUv;
+      float aspect = uResolution.x / max(1.0, uResolution.y);
+
+      // 1. Subtle audio-synced radial shockwave lensing / thermal convection refraction
+      if (uShockStrength > 0.0005) {
+        vec2 delta = (uv - uShockCenter) * vec2(aspect, 1.0);
+        float dist = length(delta);
+        float dr = (dist - uShockRadius) * 14.0;
+        float ring = exp(-(dr * dr));
+        vec2 dir = delta / max(0.001, dist);
+        uv -= (dir / vec2(aspect, 1.0)) * ring * uShockStrength;
+      }
+
+      if (uHeatShimmer > 0.0005) {
+        float cx = (uv.x - 0.5) * aspect * 1.4;
+        float centerMask = exp(-(cx * cx)) * smoothstep(0.28, 0.72, uv.y);
+        float wave = sin(uv.y * 42.0 - uTime * 3.4 + sin(uv.x * 18.0 + uTime * 0.9)) * 0.5
+                   + cos(uv.y * 68.0 - uTime * 4.8) * 0.5;
+        uv.x += wave * uHeatShimmer * centerMask;
+      }
+
+      if (uSchlierenStrength > 0.0005) {
+        float dy = (uv.y - uSchlierenAxisY);
+        float jetBand = exp(-(dy * dy) * 34.0) * smoothstep(0.16, 0.34, uv.x) * smoothstep(0.96, 0.68, uv.x);
+        float machWave = sin(uv.x * 54.0 - abs(dy) * 38.0 - uTime * 9.5) * 0.6
+                       + cos(uv.x * 88.0 + dy * 24.0 - uTime * 14.0) * 0.4;
+        uv.y += machWave * uSchlierenStrength * jetBand;
+      }
+
+      // 2. Subtle optical edge chromatic dispersion (zero at center, gentle at outer wings)
+      vec2 centered = uv - 0.5;
+      float edgeSq = dot(centered, centered);
+      vec2 caOffset = centered * (uChromatic * edgeSq * 3.6);
+
+      vec3 hdr;
+      hdr.r = texture2D(tDiffuse, clamp(uv + caOffset, 0.001, 0.999)).r;
+      hdr.g = texture2D(tDiffuse, clamp(uv, 0.001, 0.999)).g;
+      hdr.b = texture2D(tDiffuse, clamp(uv - caOffset, 0.001, 0.999)).b;
+
+      // 2a. Subtle Anamorphic Horizontal Streak Flares strictly on extreme HDR highlights (> 2.5 luminance)
+      if (uAnamorphic > 0.002) {
+        vec3 streak = vec3(0.0);
+        float texelX = 1.0 / max(320.0, uResolution.x);
+        for (int i = 1; i <= 6; i++) {
+          float fi = float(i);
+          float off = fi * fi * 3.2 * texelX;
+          float w = exp(-fi * 0.42);
+          vec3 sL = texture2D(tDiffuse, clamp(uv - vec2(off, 0.0), 0.002, 0.998)).rgb;
+          vec3 sR = texture2D(tDiffuse, clamp(uv + vec2(off, 0.0), 0.002, 0.998)).rgb;
+          float lumL = max(sL.r, max(sL.g, sL.b));
+          float lumR = max(sR.r, max(sR.g, sR.b));
+          vec3 exL = sL * smoothstep(2.45, 3.6, lumL);
+          vec3 exR = sR * smoothstep(2.45, 3.6, lumR);
+          streak += (exL + exR) * w;
+        }
+        hdr += streak * uAnamorphicTint * (uAnamorphic * 0.14);
+      }
+
+      // 2b. Lightweight depth/occlusion-aware radial crepuscular ray & corona scatter
+      if (uGodRayStrength > 0.001) {
+        vec2 deltaRay = (uv - uGodRayOrigin);
+        vec2 stepRay = deltaRay * (0.48 / 8.0);
+        vec2 rayUv = uv;
+        float illumDecay = 1.0;
+        vec3 rayAccum = vec3(0.0);
+        for (int i = 0; i < 8; i++) {
+          rayUv -= stepRay;
+          vec3 s = texture2D(tDiffuse, clamp(rayUv, 0.002, 0.998)).rgb;
+          float lum = max(s.r, max(s.g, s.b));
+          float brightMask = smoothstep(0.62, 1.55, lum);
+          rayAccum += s * brightMask * illumDecay;
+          illumDecay *= uGodRayDecay;
+        }
+        float radialFalloff = exp(-length(deltaRay * vec2(aspect * 0.65, 1.0)) * 1.35);
+        hdr += (rayAccum / 8.0) * uGodRayColor * uGodRayStrength * (0.35 + 0.65 * radialFalloff);
+      }
+
+      // 3. Filmic exposure + ACES tone mapping + subtle per-scene color grading (strictly NaN/Inf sanitized)
+      hdr = sanitizeHdr(hdr) * uExposure;
+      vec3 mapped = acesFilmic(hdr);
+      mapped = max(vec3(0.0), mapped * uGradeGain + uGradeLift);
+      float lumPost = dot(mapped, vec3(0.2126, 0.7152, 0.0722));
+      mapped = clamp(mix(vec3(lumPost), mapped, uGradeSat), 0.0, 1.0);
+
+      // 3b. Optional Top-Bar Color Tray tint (luminance-preserving so deep blacks never wash out)
+      if (uTintStrength > 0.001) {
+        float tintMask = smoothstep(0.025, 0.30, lumPost) * (1.0 - smoothstep(0.88, 1.0, lumPost) * 0.45);
+        vec3 tinted = mapped * mix(vec3(1.0), uTintColor * 1.18, 0.78) + uTintColor * (lumPost * 0.14);
+        float tLum = max(0.0001, dot(tinted, vec3(0.2126, 0.7152, 0.0722)));
+        tinted *= clamp(lumPost / tLum, 0.72, 1.28);
+        mapped = clamp(mix(mapped, tinted, uTintStrength * tintMask), 0.0, 1.0);
+      }
+
+      // 4. Restrained aspect-compensated cinema vignette
+      vec2 vigP = (vUv - 0.5) * vec2(min(1.5, aspect * 0.72), 1.0);
+      float vig = 1.0 - dot(vigP, vigP) * uVignette;
+      mapped *= clamp(vig, 0.62, 1.0);
+
+      // 5. Convert to sRGB & apply fine luminance-weighted film grain (eliminates 5K gradient banding)
+      vec3 srgb = linearToSRGB(mapped);
+      float luma = dot(srgb, vec3(0.2126, 0.7152, 0.0722));
+      float n = (hash12(gl_FragCoord.xy + fract(uTime * 17.3) * 100.0) - 0.5) * 2.0;
+      float grainMask = (1.0 - smoothstep(0.55, 1.0, luma)) * 0.75 + 0.25;
+      srgb = clamp(srgb + n * uGrain * grainMask, 0.0, 1.0);
+
+      if (uLightMode > 0.5) {
+        srgb = clamp(srgb * 1.03 + 0.008, 0.0, 1.0);
+      }
+
+      gl_FragColor = vec4(srgb, 1.0);
+    }
+  `,
+};
+
+function createWorldNormalAovMaterial() {
+  return new THREE.ShaderMaterial({
+    vertexShader: `
+      varying vec3 vWorldN;
+      void main() {
+        vec3 n = normal;
+        vec4 localPos = vec4(position, 1.0);
+        #ifdef USE_INSTANCING
+          n = mat3(instanceMatrix) * n;
+          localPos = instanceMatrix * localPos;
+        #endif
+        vWorldN = normalize(mat3(modelMatrix) * n);
+        gl_Position = projectionMatrix * modelViewMatrix * localPos;
+      }
+    `,
+    fragmentShader: `
+      precision highp float;
+      varying vec3 vWorldN;
+      void main() {
+        vec3 n = normalize(vWorldN) * 0.5 + 0.5;
+        gl_FragColor = vec4(n, 1.0);
+      }
+    `,
+  });
+}
+
+function createLinearDepthAovMaterial() {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uNear: { value: 0.25 },
+      uFar: { value: 45.0 },
+    },
+    vertexShader: `
+      varying float vViewZ;
+      void main() {
+        vec4 localPos = vec4(position, 1.0);
+        #ifdef USE_INSTANCING
+          localPos = instanceMatrix * localPos;
+        #endif
+        vec4 mv = modelViewMatrix * localPos;
+        vViewZ = -mv.z;
+        gl_Position = projectionMatrix * mv;
+      }
+    `,
+    fragmentShader: `
+      precision highp float;
+      uniform float uNear;
+      uniform float uFar;
+      varying float vViewZ;
+      void main() {
+        float d = clamp((vViewZ - uNear) / max(0.01, uFar - uNear), 0.0, 1.0);
+        float inv = 1.0 - pow(max(1e-5, d), 0.65);
+        gl_FragColor = vec4(vec3(inv), 1.0);
+      }
+    `,
+  });
+}
+
+function createAovBlitMaterial() {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      tTex: { value: null },
+      tBase: { value: null },
+      uMode: { value: 0 }, // 0: direct tone-mapped HDR texture (beam/fluid), 1: isolated bloom diff (tTex - tBase)
+      uExposure: { value: 1.0 },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = vec4(position.xy, 0.0, 1.0);
+      }
+    `,
+    fragmentShader: `
+      precision highp float;
+      uniform sampler2D tTex;
+      uniform sampler2D tBase;
+      uniform int uMode;
+      uniform float uExposure;
+      varying vec2 vUv;
+
+      vec3 acesFilmic(vec3 x) {
+        const float a = 2.51;
+        const float b = 0.03;
+        const float c = 2.43;
+        const float d = 0.59;
+        const float e = 0.14;
+        return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+      }
+      vec3 linearToSRGB(vec3 c) {
+        vec3 safe = max(c, vec3(0.0));
+        vec3 lo = safe * 12.92;
+        vec3 hi = 1.055 * pow(max(safe, vec3(1e-5)), vec3(1.0 / 2.4)) - 0.055;
+        return mix(lo, hi, step(vec3(0.0031308), safe));
+      }
+
+      void main() {
+        vec3 c;
+        if (uMode == 1) {
+          // Isolated HDR bloom-only contribution (post-bloom minus pre-bloom linear HDR)
+          vec3 withBloom = texture2D(tTex, vUv).rgb;
+          vec3 preBloom = texture2D(tBase, vUv).rgb;
+          c = max(vec3(0.0), withBloom - preBloom) * 2.2;
+        } else if (uMode == 2) {
+          // Raw beam phosphor persistence FBO: tone-map linear HDR to sRGB clearly
+          c = max(vec3(0.0), texture2D(tTex, vUv).rgb) * uExposure;
+        } else {
+          // Fluid velocity/scalar visualization
+          vec4 f = texture2D(tTex, vUv);
+          c = abs(f.rgb) * 1.15;
+        }
+        gl_FragColor = vec4(linearToSRGB(acesFilmic(c)), 1.0);
+      }
+    `,
+    depthTest: false,
+    depthWrite: false,
+  });
+}
+
+// Software WebGL detection is now performed directly on the acquired WebGL2 context
+// inside webgl-context-guard.js (zero sacrificial probe context / WEBGL_lose_context churn).
+
+export class SonoraCinemaEngine {
+  constructor(hostEl, options = {}) {
+    this.hostEl = hostEl;
+    this.offscreen = Boolean(options.offscreen);
+    this._fixedWidth = options.width || 448;
+    this._fixedHeight = options.height || 252;
+
+    this.mode = 'caldera-infrasound';
+    this.active = false;
+    this.isMounted = false;
+    this.supported = true;
+    this.isLight = false;
+    this.showEqLine = true;
+    this.quality = 1.5;
+    this.stageExposure = 1.04;
+    this.stageBloom = 1.0;
+    this.stageRig = 0;
+    this.colorTintHex = null;
+    this.colorTintStrength = 0;
+    this.eqLineStyle = 'off';
+
+    this.canvas = null;
+    this.renderer = null;
+    this.composer = null;
+    this.renderPass = null;
+    this.sanitizerPass = null;
+    this.bloomPass = null;
+    this.finishPass = null;
+    this.hdrTarget = null;
+    this.library = null;
+    this.camera = null;
+    this.scene = null;
+    this.sceneController = null;
+
+    this.isSoftwareGl = false;
+    this.governor = null;
+    this.ballistics = new AudioBallisticsDriver(SCALE_TIERS.TIER_1_COSMIC);
+
+    // Smooth pointer parallax, drag orbit, and fluid wake UV/velocity (zero allocations)
+    this.camYaw = 0;
+    this.camPitch = 0;
+    this.targetYaw = 0;
+    this.targetPitch = 0;
+    this.hoverX = 0;
+    this.hoverY = 0;
+    this.pointerU = 0.5;
+    this.pointerV = 0.5;
+    this.pointerDu = 0;
+    this.pointerDv = 0;
+    this.pointerActive = 0;
+    this._pointerState = { u: 0.5, v: 0.5, du: 0, dv: 0, active: 0 };
+    this._onPointerMove = null;
+    this._onPointerUp = null;
+    this._onHoverMove = null;
+
+    // Software WebGL non-starving pacing
+    this._softBusy = false;
+    this._softSyncTimer = 0;
+    this._lastFrameTs = 0;
+    this._lastData = null;
+    this._activeDpr = 1;
+    this._activeBloomScale = 1;
+    this._lastWidth = 1;
+    this._lastHeight = 1;
+
+    this.targetFps = 0;
+    this.hdrFloatSupported = true;
+    this._contextLost = false;
+    this.contextLossCount = 0;
+    this._onContextLost = null;
+    this._onContextRestored = null;
+
+    // AOV diagnostic pass state (?debugPass=beauty|normals|bloom|depth|fluid|beam)
+    this.debugPass = readInitialDebugPass();
+    this._normalAovMat = null;
+    this._depthAovMat = null;
+    this._aovBlitMat = null;
+    this._aovScene = null;
+    this._aovCam = null;
+    this._aovQuadGeo = null;
+    this._bloomAovBaseRT = null;
+
+    // Zero-allocation GPU audio DataTextures (256x32 rolling spectrogram + 1024x2 stereo triggered waveform)
+    this._specBuf = new Uint8Array(256 * 32 * 4);
+    this._specRow = 0;
+    this._waveL = new Float32Array(1024);
+    this._waveR = new Float32Array(1024);
+    this._waveRGBA = new Float32Array(1024 * 2 * 4);
+    this._triggerHoldoff = { lastTriggerIdx: 0, triggered: false };
+    this.audioSpectrumTex = null;
+    this.scopeWaveTex = null;
+    this._audioTexBundle = {
+      spectrumTex: null,
+      scopeWaveTex: null,
+      spectrumHead: 0,
+      waveL: this._waveL,
+      waveR: this._waveR,
+      triggered: false,
+      isMono: false,
+    };
+
+    this._snapFallback = {
+      freqMain: new Uint8Array(256).fill(86),
+      timeL: new Float32Array(1024),
+      timeR: new Float32Array(1024),
+      bass: 0.42,
+      mid: 0.34,
+      high: 0.26,
+      rmsLin: 0.14,
+    };
+  }
+
+  setDebugPass(pass = 'beauty') {
+    const clean = String(pass || 'beauty').toLowerCase();
+    this.debugPass = VALID_DEBUG_PASSES.includes(clean) ? clean : 'beauty';
+    return this.debugPass;
+  }
+
+  setQuality(scale) {
+    this.quality = Math.max(0.5, Math.min(2.5, Number(scale) || 1.5));
+    if (this.isMounted) this.resize();
+  }
+
+  setTheme(isLight) {
+    this.isLight = Boolean(isLight);
+    if (this.finishPass) {
+      this.finishPass.uniforms.uLightMode.value = this.isLight ? 1.0 : 0.0;
+    }
+  }
+
+  setShowEqLine(flag) {
+    this.showEqLine = flag !== false;
+  }
+
+  setEqLineStyle(style = 'off') {
+    this.eqLineStyle = String(style || 'off');
+    return this.eqLineStyle;
+  }
+
+  setColorTint(hex = null, strength = 0) {
+    const s = hex ? Math.max(0, Math.min(0.85, Number(strength) || 0)) : 0;
+    this.colorTintHex = s > 0.001 ? hex : null;
+    this.colorTintStrength = s;
+    if (this.finishPass) {
+      if (this.colorTintHex) {
+        this.finishPass.uniforms.uTintColor.value.set(this.colorTintHex);
+      } else {
+        this.finishPass.uniforms.uTintColor.value.setHex(0xffffff);
+      }
+      this.finishPass.uniforms.uTintStrength.value = this.colorTintStrength;
+    }
+    return { hex: this.colorTintHex, strength: this.colorTintStrength };
+  }
+
+  invokeSceneAction(action, payload) {
+    if (typeof this.sceneController?.onAction === 'function') {
+      return this.sceneController.onAction(action, payload);
+    }
+    return null;
+  }
+
+  setBallisticsMode(mode) {
+    return this.ballistics.setResponseMode(mode);
+  }
+
+  setTargetFps(fps = 0) {
+    this.targetFps = Number(fps) || 0;
+    if (this.governor) this.governor.setTargetFps(this.targetFps);
+  }
+
+  setStageLighting(exposure = 1.04, bloom = 1.0, rig = 0) {
+    const expNum = Number(exposure);
+    const blmNum = Number(bloom);
+    this.stageExposure = Number.isFinite(expNum) ? Math.max(0.5, Math.min(2.0, expNum)) : 1.04;
+    this.stageBloom = Number.isFinite(blmNum) ? Math.max(0.0, Math.min(2.0, blmNum)) : 1.0;
+    this.stageRig = Number(rig) || 0;
+    if (this.renderer) {
+      this.renderer.toneMappingExposure = this.stageExposure;
+    }
+    if (this.bloomPass) {
+      this.bloomPass.enabled = this.stageBloom > 0.001;
+    }
+  }
+
+  _initRenderer() {
+    const acquired = acquireSafeWebGL2Context(
+      () => {
+        const c = document.createElement('canvas');
+        if (this.offscreen) {
+          c.width = this._fixedWidth;
+          c.height = this._fixedHeight;
+        }
+        return c;
+      },
+      {
+        alpha: false,
+        depth: true,
+        stencil: false,
+        antialias: false, // Handled by multisampled HalfFloat HDR render target
+        preserveDrawingBuffer: this.offscreen,
+      }
+    );
+
+    if (!acquired) {
+      return false;
+    }
+
+    const { canvas, gl, isSoftwareGl } = acquired;
+    this.isSoftwareGl = isSoftwareGl;
+    this.governor = new FrameTimeGovernor({ isSoftwareGl: this.isSoftwareGl });
+    if (this.targetFps > 0) this.governor.setTargetFps(this.targetFps);
+
+    if (!this.offscreen) {
+      canvas.id = 'stageCinema3D';
+      canvas.setAttribute('data-testid', 'cinema3d-canvas');
+      canvas.style.width = '100%';
+      canvas.style.height = '100%';
+      canvas.style.display = 'block';
+      if (this.hostEl) {
+        this.hostEl.innerHTML = '';
+        this.hostEl.appendChild(canvas);
+      }
+    }
+    this.canvas = canvas;
+
+    const renderer = new THREE.WebGLRenderer({
+      canvas,
+      context: gl,
+      antialias: false, // Handled by multisampled HalfFloat HDR render target
+      alpha: false,
+      depth: true,
+      stencil: false,
+      powerPreference: acquired.attributes.powerPreference || 'default',
+      preserveDrawingBuffer: this.offscreen,
+    });
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = this.stageExposure;
+    renderer.shadowMap.enabled = false; // Directional + volumetric + HDR lighting avoids expensive PCF shadow passes at 5K
+    renderer.info.autoReset = false;
+    this.renderer = renderer;
+
+    // Explicit HDR color buffer capability check (prevents black HDR render targets on software WebGL)
+    const activeGl = renderer.getContext();
+    const hasColorFloat = Boolean(
+      activeGl && (
+        activeGl.getExtension('EXT_color_buffer_float')
+        || activeGl.getExtension('EXT_color_buffer_half_float')
+        || activeGl.getExtension('OES_texture_half_float')
+      )
+    );
+    this.hdrFloatSupported = hasColorFloat;
+
+    // Build shared procedural PBR & volumetric texture library + HDR PMREM environment once
+    this.library = createProceduralLibrary(renderer);
+
+    // Camera with locked vertical FOV (adjusted per scene)
+    this.camera = new THREE.PerspectiveCamera(42, 16 / 9, 0.25, 600);
+    this.scene = new THREE.Scene();
+
+    // Multisampled HalfFloat HDR RenderTarget (graceful UnsignedByte fallback if float FBO unsupported)
+    const budget = this.governor.getBudget(window.devicePixelRatio || 1, this.quality, 1440);
+    this.hdrTarget = new THREE.WebGLRenderTarget(1024, 576, {
+      type: this.hdrFloatSupported ? THREE.HalfFloatType : THREE.UnsignedByteType,
+      format: THREE.RGBAFormat,
+      samples: this.offscreen || !this.hdrFloatSupported ? 0 : budget.msaaSamples,
+      depthBuffer: true,
+      stencilBuffer: false,
+    });
+
+    this.composer = new EffectComposer(renderer, this.hdrTarget);
+    this.renderPass = new RenderPass(this.scene, this.camera);
+    this.composer.addPass(this.renderPass);
+
+    // Mandatory pre-bloom RGBA16F NaN/Inf Sanitizer Pass (prevents Apple Metal bloom mip black-box corruption)
+    this.sanitizerPass = new ShaderPass(CINEMA_HDR_SANITIZER_SHADER);
+    this.composer.addPass(this.sanitizerPass);
+
+    // Selective HDR UnrealBloomPass: high threshold (> 1.2) on float HDR, tuned threshold on 8-bit fallback
+    const baseThresh = this.hdrFloatSupported ? 1.38 : 0.72;
+    this.bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(512, 288),
+      0.38, // strength
+      0.38, // radius (tight optical halo, zero full-screen milky bleed)
+      baseThresh
+    );
+    this.bloomPass.enabled = this.stageBloom > 0.001;
+    this.composer.addPass(this.bloomPass);
+
+    this.finishPass = new ShaderPass(CINEMA_OPTICAL_FINISH_SHADER);
+    this.finishPass.renderToScreen = true;
+    this.composer.addPass(this.finishPass);
+
+    // Zero-allocation GPU audio DataTextures
+    this.audioSpectrumTex = new THREE.DataTexture(this._specBuf, 256, 32, THREE.RGBAFormat, THREE.UnsignedByteType);
+    this.audioSpectrumTex.wrapS = THREE.ClampToEdgeWrapping;
+    this.audioSpectrumTex.wrapT = THREE.RepeatWrapping;
+    this.audioSpectrumTex.minFilter = THREE.LinearFilter;
+    this.audioSpectrumTex.magFilter = THREE.LinearFilter;
+    this.audioSpectrumTex.generateMipmaps = false;
+    this.audioSpectrumTex.needsUpdate = true;
+
+    this.scopeWaveTex = new THREE.DataTexture(this._waveRGBA, 1024, 2, THREE.RGBAFormat, THREE.FloatType);
+    this.scopeWaveTex.wrapS = THREE.ClampToEdgeWrapping;
+    this.scopeWaveTex.wrapT = THREE.ClampToEdgeWrapping;
+    this.scopeWaveTex.minFilter = THREE.NearestFilter;
+    this.scopeWaveTex.magFilter = THREE.NearestFilter;
+    this.scopeWaveTex.generateMipmaps = false;
+    this.scopeWaveTex.needsUpdate = true;
+
+    this._audioTexBundle.spectrumTex = this.audioSpectrumTex;
+    this._audioTexBundle.scopeWaveTex = this.scopeWaveTex;
+
+    // AOV diagnostic pass helper materials & fullscreen quad (zero per-frame allocations)
+    this._normalAovMat = createWorldNormalAovMaterial();
+    this._depthAovMat = createLinearDepthAovMaterial();
+    this._aovBlitMat = createAovBlitMaterial();
+    this._aovQuadGeo = new THREE.PlaneGeometry(2, 2);
+    this._aovScene = new THREE.Scene();
+    this._aovScene.add(new THREE.Mesh(this._aovQuadGeo, this._aovBlitMat));
+    this._aovCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    this._bloomAovBaseRT = new THREE.WebGLRenderTarget(512, 288, {
+      type: this.hdrFloatSupported ? THREE.HalfFloatType : THREE.UnsignedByteType,
+      format: THREE.RGBAFormat,
+      depthBuffer: true,
+      stencilBuffer: false,
+    });
+
+    // Explicit WebGL2 context loss & seamless restoration handlers
+    this._onContextLost = (e) => {
+      e.preventDefault();
+      this._contextLost = true;
+      this.contextLossCount += 1;
+      this.active = false;
+      this._softBusy = false;
+    };
+    this._onContextRestored = () => {
+      this._contextLost = false;
+      try {
+        this.library?.dispose?.();
+        this.library = createProceduralLibrary(this.renderer);
+        this._switchScene(this.mode);
+        this.resize();
+        this.active = true;
+      } catch (err) {
+        console.error('[Sonora Cinema3D] WebGL2 context restore failed:', err);
+      }
+    };
+    canvas.addEventListener('webglcontextlost', this._onContextLost, false);
+    canvas.addEventListener('webglcontextrestored', this._onContextRestored, false);
+
+    if (!this.offscreen) {
+      this._attachInteractions(canvas);
+    }
+    return true;
+  }
+
+  _attachInteractions(canvas) {
+    this._detachInteractions();
+    let dragging = false;
+    let sceneCapturing = false;
+    let lx = 0;
+    let ly = 0;
+
+    canvas.addEventListener('pointerdown', (e) => {
+      if (typeof this.sceneController?.onPointerDown === 'function') {
+        const captured = this.sceneController.onPointerDown(e, this.camera, canvas);
+        if (captured) {
+          sceneCapturing = true;
+          dragging = false;
+          canvas.style.cursor = 'grabbing';
+          return;
+        }
+      }
+      sceneCapturing = false;
+      dragging = true;
+      lx = e.clientX;
+      ly = e.clientY;
+    });
+
+    this._onPointerMove = (e) => {
+      if (!this.active) return;
+      if (sceneCapturing) {
+        this.sceneController?.onPointerMove?.(e, this.camera, canvas);
+        return;
+      }
+      if (typeof this.sceneController?.onPointerHover === 'function') {
+        const hoverKind = this.sceneController.onPointerHover(e, this.camera, canvas);
+        canvas.style.cursor = hoverKind ? 'grab' : '';
+      }
+      const w = Math.max(300, window.innerWidth || 1440);
+      const h = Math.max(240, window.innerHeight || 900);
+      // Subtle live pointer parallax even when not dragging
+      this.hoverX = ((e.clientX / w) - 0.5) * 2.0;
+      this.hoverY = ((e.clientY / h) - 0.5) * 2.0;
+
+      // Normalized fluid-domain UV (origin bottom-left for WebGL FBOs) + smooth wake velocity
+      const nu = Math.max(0.01, Math.min(0.99, e.clientX / w));
+      const nv = Math.max(0.01, Math.min(0.99, 1.0 - e.clientY / h));
+      const du = nu - this.pointerU;
+      const dv = nv - this.pointerV;
+      this.pointerU = nu;
+      this.pointerV = nv;
+      const speed = Math.hypot(du, dv);
+      if (speed > 0.0004) {
+        const gain = dragging ? 1.55 : 1.05;
+        this.pointerDu = Math.max(-0.22, Math.min(0.22, this.pointerDu * 0.45 + du * gain));
+        this.pointerDv = Math.max(-0.22, Math.min(0.22, this.pointerDv * 0.45 + dv * gain));
+        this.pointerActive = Math.min(1.0, this.pointerActive * 0.5 + Math.min(1.0, speed * 28.0) * (dragging ? 1.0 : 0.72));
+      }
+
+      if (!dragging) return;
+      const dx = (e.clientX - lx) / w;
+      const dy = (e.clientY - ly) / h;
+      lx = e.clientX;
+      ly = e.clientY;
+      this.targetYaw = Math.max(-1.1, Math.min(1.1, this.targetYaw + dx * 2.4));
+      this.targetPitch = Math.max(-0.55, Math.min(0.55, this.targetPitch - dy * 1.6));
+    };
+
+    this._onPointerUp = (e) => {
+      if (sceneCapturing) {
+        sceneCapturing = false;
+        this.sceneController?.onPointerUp?.(e, this.camera, canvas);
+        canvas.style.cursor = '';
+      }
+      dragging = false;
+    };
+
+    window.addEventListener('pointermove', this._onPointerMove, { passive: true });
+    window.addEventListener('pointerup', this._onPointerUp, { passive: true });
+    canvas.addEventListener('dblclick', () => {
+      this.targetYaw = 0;
+      this.targetPitch = 0;
+    });
+  }
+
+  _detachInteractions() {
+    if (this._onPointerMove) {
+      window.removeEventListener('pointermove', this._onPointerMove);
+      this._onPointerMove = null;
+    }
+    if (this._onPointerUp) {
+      window.removeEventListener('pointerup', this._onPointerUp);
+      this._onPointerUp = null;
+    }
+  }
+
+  _disposeCurrentScene() {
+    if (this.sceneController) {
+      try {
+        this.sceneController.dispose();
+      } catch {}
+      this.sceneController = null;
+    }
+    if (this.scene) {
+      while (this.scene.children.length > 0) {
+        this.scene.remove(this.scene.children[0]);
+      }
+    }
+  }
+
+  _switchScene(mode) {
+    this._disposeCurrentScene();
+    this.mode = mode;
+
+    this.sceneController = buildCinemaScene(mode, this.scene, this.library, {
+      renderer: this.renderer,
+      aspect: this.camera?.aspect || 16 / 9,
+      qualityTier: this.governor?.tier ?? 0,
+      hdrFloatSupported: this.hdrFloatSupported,
+      isSoftwareGl: this.isSoftwareGl,
+      audioTextures: this._audioTexBundle,
+    });
+    this.ballistics.setTier(this.sceneController.scaleTier || SCALE_TIERS.TIER_1_COSMIC);
+    this.ballistics.reset(this.sceneController.initialTime ?? 2.4);
+
+    // Apply scene-specific HDR bloom & optical tuning (respecting float vs 8-bit fallback)
+    const bloomCfg = this.sceneController.bloom || {};
+    this.bloomPass.threshold = this.hdrFloatSupported
+      ? Math.max(1.20, bloomCfg.threshold ?? 1.38)
+      : 0.72;
+    this.bloomPass.strength = bloomCfg.strength ?? 0.38;
+    this.bloomPass.radius = bloomCfg.radius ?? 0.38;
+    this.bloomPass.enabled = this.stageBloom > 0.001;
+
+    this.finishPass.uniforms.uChromatic.value = this.sceneController.chromatic ?? 0.0014;
+    this.finishPass.uniforms.uVignette.value = this.sceneController.vignette ?? 0.28;
+    this.finishPass.uniforms.uGrain.value = this.sceneController.grain ?? 0.015;
+    this.finishPass.uniforms.uAnamorphic.value = this.sceneController.anamorphic ?? 0.12;
+    if (this.sceneController.anamorphicTint !== undefined) {
+      this.finishPass.uniforms.uAnamorphicTint.value.setHex(this.sceneController.anamorphicTint);
+    } else {
+      this.finishPass.uniforms.uAnamorphicTint.value.setHex(0xc8f0ff);
+    }
+    this.finishPass.uniforms.uGradeLift.value.set(0, 0, 0);
+    this.finishPass.uniforms.uGradeGain.value.set(1, 1, 1);
+    this.finishPass.uniforms.uGradeSat.value = this.sceneController.gradeSat ?? 1.0;
+    this.finishPass.uniforms.uLightMode.value = this.isLight ? 1.0 : 0.0;
+    if (this.colorTintHex && this.colorTintStrength > 0.001) {
+      this.finishPass.uniforms.uTintColor.value.set(this.colorTintHex);
+      this.finishPass.uniforms.uTintStrength.value = this.colorTintStrength;
+    } else {
+      this.finishPass.uniforms.uTintColor.value.setHex(0xffffff);
+      this.finishPass.uniforms.uTintStrength.value = 0.0;
+    }
+
+    // Reset orbit & pointer wake gently
+    this.camYaw = 0;
+    this.camPitch = 0;
+    this.targetYaw = 0;
+    this.targetPitch = 0;
+    this.pointerDu = 0;
+    this.pointerDv = 0;
+    this.pointerActive = 0;
+
+    // Sync locked vertical FOV
+    this.camera.fov = this.sceneController.vFovDeg || 42;
+    this.camera.updateProjectionMatrix();
+    this.renderPass.scene = this.scene;
+    this.renderPass.camera = this.camera;
+
+    // Seed GPU audio textures before warm-up so CRT & fluid scenes see crisp signals on frame 0
+    this._uploadAudioDataTextures(this._lastData || this._snapFallback, this.ballistics.state);
+
+    // Deterministic fluid/phosphor warm-up on scene mount so the first visible frame has rich eddies & glow
+    if (typeof this.sceneController.warmup === 'function' && this.renderer) {
+      const steps = this.isSoftwareGl ? 64 : 78;
+      this.sceneController.warmup(this.renderer, steps, this._lastData || this._snapFallback, {
+        audioTextures: this._audioTexBundle,
+        ballistics: this.ballistics.state,
+        isSoftwareGl: this.isSoftwareGl,
+        qualityTier: this.governor?.tier ?? 0,
+      });
+    }
+  }
+
+  _uploadAudioDataTextures(audioData, bState) {
+    if (!this.audioSpectrumTex || !this.scopeWaveTex) return;
+
+    // 1. Update rolling 256x32 spectrogram texture row
+    const spec = audioData?.specSmooth;
+    const freqMain = audioData?.freqMain;
+    const specLen = spec && spec.length >= 16 ? spec.length : (freqMain && freqMain.length >= 16 ? freqMain.length : 0);
+    const rowOff = this._specRow * 256 * 4;
+    const idle = bState?.idleBlend ?? 0;
+    const t = bState?.time ?? 0;
+
+    for (let x = 0; x < 256; x++) {
+      let v = 0;
+      if (specLen > 0) {
+        // Log-skewed bin lookup for musically balanced swept spectrum
+        const u = x / 255;
+        const logIdx = Math.min(specLen - 1, Math.floor(Math.pow(u, 1.55) * (specLen * 0.72)));
+        v = spec ? (spec[logIdx] || 0) : ((freqMain[logIdx] || 0) / 255);
+      }
+      // Subtle living idle noise floor on swept spectrum
+      const idleFloor = idle * (0.045 + 0.035 * Math.sin(x * 0.14 + t * 1.2) * Math.sin(x * 0.14 + t * 1.2)
+        + 0.18 * Math.exp(-Math.pow((x - 72) / 14, 2)) * (0.65 + 0.35 * Math.sin(t * 0.8)));
+      const mag = Math.max(0, Math.min(1, v * (1 - idle * 0.85) + idleFloor));
+      const o = rowOff + x * 4;
+      const byte = Math.round(mag * 255);
+      this._specBuf[o] = byte;
+      this._specBuf[o + 1] = Math.round(Math.min(1, mag * 1.15) * 255);
+      this._specBuf[o + 2] = Math.round((bState?.spectralFlux ?? 0) * 255);
+      this._specBuf[o + 3] = 255;
+    }
+    this._audioTexBundle.spectrumHead = this._specRow / 32;
+    this._specRow = (this._specRow + 1) & 31;
+    this.audioSpectrumTex.needsUpdate = true;
+
+    // 2. Update 1024x2 stereo triggered time-domain scope buffer (zero-crossing trigger + Hilbert R-channel)
+    const info = extractTriggeredScopeFrame(
+      audioData,
+      this._waveL,
+      this._waveR,
+      t,
+      idle,
+      this._triggerHoldoff
+    );
+    this._audioTexBundle.triggered = info.triggered;
+    this._audioTexBundle.isMono = info.isMono;
+
+    const rgba = this._waveRGBA;
+    for (let i = 0; i < 1024; i++) {
+      const l = this._waveL[i];
+      const r = this._waveR[i];
+      const nextI = i < 1023 ? i + 1 : i;
+      const dl = this._waveL[nextI] - l;
+      const dr = this._waveR[nextI] - r;
+      const o0 = i * 4;
+      rgba[o0] = l;
+      rgba[o0 + 1] = r;
+      rgba[o0 + 2] = dl;
+      rgba[o0 + 3] = dr;
+
+      // Row 1: synchronized swept spectrum envelope (log-spaced 20Hz..20kHz) for swept audio scopes
+      let sMag = 0;
+      if (specLen > 0) {
+        const u = i / 1023;
+        const binF = Math.pow(u, 1.72) * (specLen * 0.72);
+        const b0 = Math.min(specLen - 1, Math.floor(binF));
+        const b1 = Math.min(specLen - 1, b0 + 1);
+        const frac = binF - b0;
+        const v0 = spec ? (spec[b0] || 0) : ((freqMain[b0] || 0) / 255);
+        const v1 = spec ? (spec[b1] || 0) : ((freqMain[b1] || 0) / 255);
+        sMag = v0 + (v1 - v0) * frac;
+      }
+      const idleSpec = idle * (0.06 + 0.24 * Math.exp(-Math.pow((i / 1023 - 0.28) / 0.06, 2)) * (0.65 + 0.35 * Math.sin(t * 0.9))
+        + 0.14 * Math.exp(-Math.pow((i / 1023 - 0.56) / 0.08, 2)) * (0.6 + 0.4 * Math.cos(t * 0.7)));
+      const o1 = (1024 + i) * 4;
+      rgba[o1] = Math.max(0, Math.min(1.2, sMag * (1 - idle * 0.88) + idleSpec));
+      rgba[o1 + 1] = Math.abs(l) * 0.5 + Math.abs(r) * 0.5;
+      rgba[o1 + 2] = info.effectiveIdle;
+      rgba[o1 + 3] = info.triggered ? 1.0 : 0.0;
+    }
+    this.scopeWaveTex.needsUpdate = true;
+  }
+
+  mount(mode = 'caldera-infrasound') {
+    if (!this.isMounted) {
+      try {
+        const ok = this._initRenderer();
+        if (!ok) {
+          if (!this._warnedUnsupported) {
+            this._warnedUnsupported = true;
+            console.warn('[Sonora Cinema3D] WebGL2 context unavailable; falling back to Studio Canvas.');
+          }
+          if (this.offscreen) this.supported = false;
+          return false;
+        }
+        this.isMounted = true;
+        this.supported = true;
+      } catch (err) {
+        console.warn('[Sonora Cinema3D] WebGL2 initialization fallback:', err?.message || err);
+        if (this.canvas) {
+          this.canvas.remove();
+          this.canvas = null;
+        }
+        this.renderer = null;
+        if (this.offscreen) this.supported = false;
+        return false;
+      }
+    }
+
+    if (!this.sceneController || this.mode !== mode) {
+      this._switchScene(mode);
+    }
+    this.resize();
+    this.active = true;
+    this._softBusy = false;
+    return true;
+  }
+
+  resize() {
+    if (!this.isMounted || !this.renderer || !this.composer) return;
+    let cssW;
+    let cssH;
+    if (this.offscreen) {
+      cssW = Math.max(1, this._fixedWidth);
+      cssH = Math.max(1, this._fixedHeight);
+    } else if (this.hostEl) {
+      const rect = this.hostEl.getBoundingClientRect();
+      cssW = Math.max(1, Math.round(rect.width || window.innerWidth || 1440));
+      cssH = Math.max(1, Math.round(rect.height || window.innerHeight || 900));
+    } else {
+      cssW = 1440;
+      cssH = 900;
+    }
+
+    const budget = this.governor.getBudget(
+      this.offscreen ? 1 : (window.devicePixelRatio || 1),
+      this.quality,
+      cssW
+    );
+
+    const dpr = this.offscreen ? 1.0 : budget.dpr;
+    const bloomScale = this.offscreen ? 0.5 : budget.bloomScale;
+
+    this._lastWidth = cssW;
+    this._lastHeight = cssH;
+    this._activeDpr = dpr;
+    this._activeBloomScale = bloomScale;
+
+    this.camera.aspect = cssW / Math.max(1, cssH);
+    this.camera.updateProjectionMatrix();
+
+    this.renderer.setPixelRatio(dpr);
+    this.renderer.setSize(cssW, cssH, false);
+    this.composer.setPixelRatio(dpr);
+    this.composer.setSize(cssW, cssH);
+
+    // Adaptive bloom pass resolution (preserves 100% native geometry crispness!)
+    const bw = Math.max(64, Math.floor(cssW * dpr * bloomScale * 0.5));
+    const bh = Math.max(64, Math.floor(cssH * dpr * bloomScale * 0.5));
+    this.bloomPass.setSize(bw, bh);
+    if (this._bloomAovBaseRT) {
+      this._bloomAovBaseRT.setSize(Math.max(64, Math.floor(cssW * dpr)), Math.max(64, Math.floor(cssH * dpr)));
+    }
+
+    this.finishPass.uniforms.uResolution.value.set(cssW * dpr, cssH * dpr);
+  }
+
+  _scheduleSoftwareCooldown() {
+    if (!this.renderer || this.offscreen) return;
+    this._softBusy = true;
+    const gl = this.renderer.getContext();
+    if (typeof gl.fenceSync === 'function') {
+      const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+      const poll = () => {
+        if (!this.isMounted || !this.renderer) {
+          this._softBusy = false;
+          return;
+        }
+        const status = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+        if (status === gl.UNSIGNALED) {
+          this._softSyncTimer = window.setTimeout(poll, 8);
+        } else {
+          if (sync) gl.deleteSync(sync);
+          this._softSyncTimer = window.setTimeout(() => {
+            this._softBusy = false;
+          }, 90);
+        }
+      };
+      this._softSyncTimer = window.setTimeout(poll, 8);
+    } else {
+      this._softSyncTimer = window.setTimeout(() => {
+        this._softBusy = false;
+      }, 120);
+    }
+  }
+
+  render(data, nowMs = performance.now(), dt = 0.01667, { force = false, debugPass = null } = {}) {
+    if (this._contextLost || (!this.active && !force) || !this.isMounted || !this.renderer || !this.sceneController) return;
+    if (!force && !this.offscreen && this.isSoftwareGl && this._softBusy) return;
+
+    const frameStart = performance.now();
+    const safeDt = dt > 0.0002 && dt < 0.15 ? dt : 0.01667;
+    this._lastData = data || this._snapFallback;
+
+    // 1. Update Physical Scale, Inertia & DSP Intelligence Audio Ballistics (zero heap allocations)
+    const b = this.ballistics.update(this._lastData, safeDt);
+    this._uploadAudioDataTextures(this._lastData, b);
+
+    // 2. Smooth exponential damping for pointer parallax + drag orbit
+    const damp = 1 - Math.exp(-safeDt * 6.5);
+    const goalYaw = this.targetYaw + this.hoverX * 0.14;
+    const goalPitch = this.targetPitch + this.hoverY * 0.08;
+    this.camYaw += (goalYaw - this.camYaw) * damp;
+    this.camPitch += (goalPitch - this.camPitch) * damp;
+
+    // 3. Aspect-adaptive 4:3-to-32:9 camera distance with locked vertical FOV
+    const camCfg = this.sceneController.cameraConfig;
+    const aspect = this.camera.aspect || 16 / 9;
+    const adaptiveDist = computeAdaptiveCameraDistance({
+      baseDist: camCfg.baseDist,
+      vFovDeg: this.sceneController.vFovDeg || 42,
+      aspect,
+      heroHalfWidth: camCfg.heroHalfWidth,
+      margin: camCfg.margin ?? 1.14,
+      minFactor: camCfg.minFactor ?? 0.94,
+      maxFactor: camCfg.maxFactor ?? 1.46,
+    });
+
+    // 4. Advance active 3D scene simulation & update camera/lights/shaders (with Stage Rig & pointer wake)
+    this._pointerState.u = this.pointerU;
+    this._pointerState.v = this.pointerV;
+    this._pointerState.du = this.pointerDu;
+    this._pointerState.dv = this.pointerDv;
+    this._pointerState.active = this.pointerActive;
+
+    const postFX = this.sceneController.update({
+      ballistics: b,
+      camera: this.camera,
+      adaptiveDist,
+      yaw: this.camYaw,
+      pitch: this.camPitch,
+      pixelRatio: this._activeDpr,
+      aspect,
+      dt: safeDt,
+      stageRig: this.stageRig,
+      ballisticsMode: this.ballistics.responseMode,
+      phosphorDecayMul: this.ballistics.getPhosphorDecayMultiplier(),
+      pointer: this._pointerState,
+      audioTextures: this._audioTexBundle,
+      audioData: this._lastData,
+      qualityTier: this.governor?.tier ?? 0,
+      colorTintHex: this.colorTintHex,
+      colorTintStrength: this.colorTintStrength,
+      resolutionWidth: this.canvas?.width || Math.round(this._lastWidth * this._activeDpr),
+      resolutionHeight: this.canvas?.height || Math.round(this._lastHeight * this._activeDpr),
+    });
+
+    // Smooth decay of pointer wake impulses after dispatch
+    const wakeDecay = Math.exp(-safeDt * 12.0);
+    this.pointerDu *= wakeDecay;
+    this.pointerDv *= wakeDecay;
+    this.pointerActive *= Math.exp(-safeDt * 6.5);
+
+    // 5. Update HDR Bloom & Cinema Optical Finishing pass uniforms
+    const bloomCfg = this.sceneController.bloom || {};
+    const stageBloomMul = this.stageBloom;
+    this.bloomPass.enabled = stageBloomMul > 0.001;
+    this.bloomPass.strength = stageBloomMul <= 0.001
+      ? 0
+      : (bloomCfg.strength ?? 0.38) * stageBloomMul * (0.92 + b.incandescence * 0.14 + b.coreFlash * 0.16);
+
+    const fu = this.finishPass.uniforms;
+    fu.uTime.value = b.time;
+    const rigExposureBias = this.stageRig === 1 ? 1.08 : this.stageRig === 3 ? 0.86 : 1.0;
+    fu.uExposure.value = (this.sceneController.exposure ?? 0.98) * (this.stageExposure / 1.04) * rigExposureBias;
+    this.renderer.toneMappingExposure = this.stageExposure;
+    fu.uAnamorphic.value = (postFX?.anamorphic ?? this.sceneController.anamorphic ?? 0.12) * Math.min(1.5, Math.max(0.0, stageBloomMul));
+    fu.uShockCenter.value.set(postFX?.shockCenterX ?? 0.5, postFX?.shockCenterY ?? 0.5);
+    fu.uShockRadius.value = postFX?.shockRadius ?? 0.0;
+    fu.uShockStrength.value = postFX?.shockStrength ?? 0.0;
+    fu.uHeatShimmer.value = postFX?.heatShimmer ?? 0.0;
+    fu.uSchlierenStrength.value = postFX?.schlierenStrength ?? 0.0;
+    fu.uSchlierenAxisY.value = postFX?.schlierenAxisY ?? 0.50;
+
+    if (postFX && postFX.godRayStrength > 0.001) {
+      fu.uGodRayOrigin.value.set(postFX.godRayX ?? 0.5, postFX.godRayY ?? 0.5);
+      fu.uGodRayStrength.value = postFX.godRayStrength;
+      if (postFX.godRayColor !== undefined) fu.uGodRayColor.value.setHex(postFX.godRayColor);
+      fu.uGodRayDecay.value = postFX.godRayDecay ?? 0.90;
+    } else {
+      fu.uGodRayStrength.value = 0.0;
+    }
+
+    // 6. Execute pre-render passes (CRT beam/phosphor solver, GPU Navier-Stokes CFD, planar reflections)
+    this.renderer.info.reset();
+    if (typeof this.sceneController.preRender === 'function') {
+      this.sceneController.preRender(this.renderer, this.camera, {
+        qualityTier: this.governor?.tier ?? 0,
+        isSoftwareGl: this.isSoftwareGl,
+        aspect,
+        dt: safeDt,
+        time: b.simTime,
+        audioTextures: this._audioTexBundle,
+        ballistics: b,
+        phosphorDecayMul: this.ballistics.getPhosphorDecayMultiplier(),
+      });
+    }
+
+    // 6b. Dispatch Beauty or AOV Diagnostic Pass
+    const activePass = debugPass && VALID_DEBUG_PASSES.includes(debugPass) ? debugPass : this.debugPass;
+    if (activePass === 'beauty') {
+      this.composer.render();
+    } else {
+      this._renderAovDiagnosticPass(activePass);
+    }
+
+    // 7. Update 30-frame hysteresis performance governor
+    const elapsedMs = performance.now() - frameStart;
+    if (!this.offscreen && !force) {
+      const frameDeltaMs = this._lastFrameTs > 0 ? (nowMs - this._lastFrameTs) : elapsedMs;
+      this._lastFrameTs = nowMs;
+      const tierChanged = this.governor.recordFrame(Math.max(elapsedMs, frameDeltaMs * 0.85));
+      if (tierChanged) this.resize();
+      if (this.isSoftwareGl) this._scheduleSoftwareCooldown();
+    }
+  }
+
+  _renderAovDiagnosticPass(passName) {
+    const ren = this.renderer;
+    const prevTarget = ren.getRenderTarget();
+    const prevOverride = this.scene.overrideMaterial;
+
+    if (passName === 'normals' || passName === 'depth') {
+      const hiddenProxies = [];
+      this.scene.traverse((obj) => {
+        if (obj.visible && obj.userData?.aovHideInGeoPass) {
+          obj.visible = false;
+          hiddenProxies.push(obj);
+        }
+      });
+      if (passName === 'depth') {
+        const camDist = this.camera.position.length();
+        this._depthAovMat.uniforms.uNear.value = Math.max(0.25, camDist * 0.25);
+        this._depthAovMat.uniforms.uFar.value = Math.max(12.0, camDist * 2.2);
+        this.scene.overrideMaterial = this._depthAovMat;
+      } else {
+        this.scene.overrideMaterial = this._normalAovMat;
+      }
+      ren.setRenderTarget(null);
+      ren.clear();
+      ren.render(this.scene, this.camera);
+      this.scene.overrideMaterial = prevOverride;
+      for (let i = 0; i < hiddenProxies.length; i++) hiddenProxies[i].visible = true;
+      ren.setRenderTarget(prevTarget);
+      return;
+    }
+
+    if (passName === 'bloom') {
+      // Render raw linear HDR scene into _bloomAovBaseRT, then run bloomPass into composer.readBuffer
+      // and blit ONLY the isolated additive bloom difference (verifies zero milky glow on dark chassis!)
+      const w = Math.max(64, this.canvas.width);
+      const h = Math.max(64, this.canvas.height);
+      if (this._bloomAovBaseRT.width !== w || this._bloomAovBaseRT.height !== h) {
+        this._bloomAovBaseRT.setSize(w, h);
+      }
+      ren.setRenderTarget(this._bloomAovBaseRT);
+      ren.clear();
+      ren.render(this.scene, this.camera);
+
+      // Run composer's RenderPass + BloomPass offscreen (renderToScreen=false) so bloom writes into readBuffer
+      const prevCompScreen = this.composer.renderToScreen;
+      const prevBloomScreen = this.bloomPass.renderToScreen;
+      this.composer.renderToScreen = false;
+      this.bloomPass.renderToScreen = false;
+      this.finishPass.enabled = false;
+      this.composer.render();
+      this.finishPass.enabled = true;
+      this.bloomPass.renderToScreen = prevBloomScreen;
+      this.composer.renderToScreen = prevCompScreen;
+
+      this._aovBlitMat.uniforms.tTex.value = this.composer.readBuffer.texture;
+      this._aovBlitMat.uniforms.tBase.value = this._bloomAovBaseRT.texture;
+      this._aovBlitMat.uniforms.uMode.value = 1;
+      ren.setRenderTarget(null);
+      ren.clear();
+      ren.render(this._aovScene, this._aovCam);
+      ren.setRenderTarget(prevTarget);
+      return;
+    }
+
+    if (passName === 'beam') {
+      const beamTex = typeof this.sceneController?.getBeamTexture === 'function'
+        ? this.sceneController.getBeamTexture()
+        : null;
+      if (beamTex) {
+        this._aovBlitMat.uniforms.tTex.value = beamTex;
+        this._aovBlitMat.uniforms.uMode.value = 2;
+        this._aovBlitMat.uniforms.uExposure.value = 1.15;
+        ren.setRenderTarget(null);
+        ren.clear();
+        ren.render(this._aovScene, this._aovCam);
+        ren.setRenderTarget(prevTarget);
+        return;
+      }
+    }
+
+    if (passName === 'fluid') {
+      const fluidTex = typeof this.sceneController?.getFluidDebugTexture === 'function'
+        ? this.sceneController.getFluidDebugTexture()
+        : null;
+      if (fluidTex) {
+        this._aovBlitMat.uniforms.tTex.value = fluidTex;
+        this._aovBlitMat.uniforms.uMode.value = 0;
+        ren.setRenderTarget(null);
+        ren.clear();
+        ren.render(this._aovScene, this._aovCam);
+        ren.setRenderTarget(prevTarget);
+        return;
+      }
+    }
+
+    // Fallback to beauty if requested AOV texture doesn't apply to this scene type
+    ren.setRenderTarget(prevTarget);
+    this.composer.render();
+  }
+
+  renderForSnapshot() {
+    if (this.isMounted && this.active && this.renderer) {
+      this.render(this._lastData || this._snapFallback, performance.now(), 0.01667, { force: true });
+    }
+  }
+
+  warmupScene(steps = 72, data = null) {
+    if (!this.isMounted || !this.renderer || !this.sceneController) return false;
+    if (typeof this.sceneController.warmup !== 'function') return false;
+    const audio = data || this._lastData || this._snapFallback;
+    this.ballistics.update(audio, 1 / 60);
+    this._uploadAudioDataTextures(audio, this.ballistics.state);
+    this.sceneController.warmup(this.renderer, steps, audio, {
+      aspect: this.camera?.aspect || 16 / 9,
+      qualityTier: this.governor?.tier ?? 0,
+      isSoftwareGl: this.isSoftwareGl,
+      audioTextures: this._audioTexBundle,
+      ballistics: this.ballistics.state,
+      uploadAudioStep: (stepAudio, stepDt) => {
+        const bs = this.ballistics.update(stepAudio || audio, stepDt || 1 / 60);
+        this._uploadAudioDataTextures(stepAudio || audio, bs);
+        return bs;
+      },
+    });
+    return true;
+  }
+
+  renderThumbnail(mode, data, timeSec = 3.2) {
+    if (!this.supported) return null;
+    if (!this.isMounted) {
+      if (!this.mount(mode)) return null;
+    } else if (this.mode !== mode || !this.sceneController) {
+      this._switchScene(mode);
+    }
+    if (!this.renderer || !this.canvas) return null;
+
+    this.active = true;
+    this.resize();
+    this.camYaw = 0;
+    this.camPitch = 0;
+    this.targetYaw = 0;
+    this.targetPitch = 0;
+    this.hoverX = 0;
+    this.hoverY = 0;
+    this.pointerDu = 0;
+    this.pointerDv = 0;
+    this.pointerActive = 0;
+    this.ballistics.reset(timeSec);
+
+    const audio = data || this._snapFallback;
+    this.ballistics.update(audio, 1 / 60);
+    this._uploadAudioDataTextures(audio, this.ballistics.state);
+    if (typeof this.sceneController.warmup === 'function') {
+      this.sceneController.warmup(this.renderer, this.isSoftwareGl ? 42 : 64, audio, {
+        aspect: this.camera?.aspect || 16 / 9,
+        qualityTier: this.governor?.tier ?? 0,
+        isSoftwareGl: this.isSoftwareGl,
+        audioTextures: this._audioTexBundle,
+        ballistics: this.ballistics.state,
+        uploadAudioStep: (stepAudio, stepDt) => {
+          const bs = this.ballistics.update(stepAudio || audio, stepDt || 1 / 60);
+          this._uploadAudioDataTextures(stepAudio || audio, bs);
+          return bs;
+        },
+      });
+    }
+    // Warm up 6 steady-state frames for rich HDR glow, shockwave & phosphor persistence presence
+    for (let i = 0; i < 6; i++) {
+      this.render(audio, 1000 + i * 16, 0.01667, { force: true, debugPass: 'beauty' });
+    }
+    return this.canvas;
+  }
+
+  getTelemetry() {
+    if (!this.isMounted || !this.renderer) {
+      return {
+        mounted: false,
+        active: false,
+        mode: this.mode,
+        debugPass: this.debugPass,
+        hdrFloatSupported: this.hdrFloatSupported,
+        contextLossCount: this.contextLossCount,
+        geometries: 0,
+        textures: 0,
+        calls: 0,
+        triangles: 0,
+        fluid: null,
+        crt: null,
+      };
+    }
+    const info = this.renderer.info;
+    return {
+      mounted: true,
+      active: this.active,
+      mode: this.mode,
+      debugPass: this.debugPass,
+      isSoftwareGl: this.isSoftwareGl,
+      hdrFloatSupported: this.hdrFloatSupported,
+      contextLossCount: this.contextLossCount,
+      stageExposure: this.stageExposure,
+      stageBloom: this.stageBloom,
+      stageRig: this.stageRig,
+      ballisticsMode: this.ballistics.responseMode,
+      calls: info.render.calls,
+      triangles: info.render.triangles,
+      points: info.render.points,
+      geometries: info.memory.geometries,
+      textures: info.memory.textures,
+      avgFrameMs: Number((this.governor?.avgMs || 0).toFixed(2)),
+      qualityTier: this.governor?.tier ?? 0,
+      dpr: Number(this._activeDpr.toFixed(2)),
+      width: this.canvas?.width || 0,
+      height: this.canvas?.height || 0,
+      aspect: Number((this.camera?.aspect || 0).toFixed(3)),
+      fluid: typeof this.sceneController?.getFluidTelemetry === 'function'
+        ? this.sceneController.getFluidTelemetry()
+        : null,
+      crt: typeof this.sceneController?.getCrtTelemetry === 'function'
+        ? this.sceneController.getCrtTelemetry()
+        : null,
+      sceneMetrics: typeof this.sceneController?.getSceneMetrics === 'function'
+        ? this.sceneController.getSceneMetrics()
+        : null,
+      colorTintHex: this.colorTintHex,
+      colorTintStrength: this.colorTintStrength,
+      eqLineStyle: this.eqLineStyle,
+      hdrSanitizerActive: Boolean(this.sanitizerPass),
+    };
+  }
+
+  /**
+   * Suspends rendering and disposes all scene-specific geometries/materials/textures
+   * while reusing the persistent WebGL2Renderer & shared procedural library across
+   * engine switches (prevents browser WebGL context exhaustion on rapid cycling).
+   */
+  suspend() {
+    this.active = false;
+    this._softBusy = false;
+    if (this._softSyncTimer) {
+      window.clearTimeout(this._softSyncTimer);
+      this._softSyncTimer = 0;
+    }
+    if (this.isMounted) {
+      this._disposeCurrentScene();
+    }
+  }
+
+  dispose() {
+    this.active = false;
+    this._softBusy = false;
+    if (this._softSyncTimer) {
+      window.clearTimeout(this._softSyncTimer);
+      this._softSyncTimer = 0;
+    }
+    this._detachInteractions();
+    if (!this.isMounted) return;
+
+    this._disposeCurrentScene();
+
+    try {
+      if (this.canvas) {
+        if (this._onContextLost) this.canvas.removeEventListener('webglcontextlost', this._onContextLost);
+        if (this._onContextRestored) this.canvas.removeEventListener('webglcontextrestored', this._onContextRestored);
+      }
+      this.sanitizerPass?.dispose?.();
+      this.bloomPass?.dispose?.();
+      this.finishPass?.dispose?.();
+      this.composer?.dispose?.();
+      this.hdrTarget?.dispose?.();
+      this.audioSpectrumTex?.dispose?.();
+      this.scopeWaveTex?.dispose?.();
+      this._normalAovMat?.dispose?.();
+      this._depthAovMat?.dispose?.();
+      this._aovBlitMat?.dispose?.();
+      this._aovQuadGeo?.dispose?.();
+      this._bloomAovBaseRT?.dispose?.();
+      this.library?.dispose?.();
+      if (this.renderer) {
+        this.renderer.dispose();
+        const gl = this.renderer.getContext();
+        gl?.getExtension('WEBGL_lose_context')?.loseContext();
+      }
+    } catch {}
+
+    if (this.canvas) {
+      this.canvas.width = 1;
+      this.canvas.height = 1;
+      this.canvas.remove();
+    }
+
+    this._onContextLost = null;
+    this._onContextRestored = null;
+    this.canvas = null;
+    this.renderer = null;
+    this.composer = null;
+    this.renderPass = null;
+    this.bloomPass = null;
+    this.finishPass = null;
+    this.hdrTarget = null;
+    this.audioSpectrumTex = null;
+    this.scopeWaveTex = null;
+    this._normalAovMat = null;
+    this._depthAovMat = null;
+    this._aovBlitMat = null;
+    this._aovQuadGeo = null;
+    this._aovScene = null;
+    this._aovCam = null;
+    this._bloomAovBaseRT = null;
+    this.library = null;
+    this.camera = null;
+    this.scene = null;
+    this.sceneController = null;
+    this.isMounted = false;
+  }
+}

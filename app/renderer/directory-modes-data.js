@@ -1,44 +1,54 @@
-// Sonora — Pure Directory Mode Metadata, Classification, Ranking & Layout Math
-// Zero DOM dependencies so all 5 directory experiences are deterministic and unit-tested.
+// Sonora — Pure Directory Mode Metadata, Tiering, Ranking & Layout Math
+// Zero DOM dependencies so all 6 directory experiences are deterministic and unit-tested.
 
 import { GALLERY_REALMS, getRealmForCategory, getSuiteMeta } from './gallery-taxonomy.js';
+import {
+  TIER_CINEMA3D,
+  TIER_WEBGL2,
+  TIER_HARDWARE,
+  TIER_ARCHIVE,
+  TIER_BADGES,
+  TIER_SORT_RANK,
+  PRESET_SEARCH_ALIASES,
+  isArchivedPreset,
+} from './catalog-tiers.js';
 
 export const DIRECTORY_MODES = [
   {
     id: 'constellation',
     name: 'Visual Constellation Atlas',
     shortName: 'Constellation',
-    desc: '2D spatial star-chart clustering all 505 visuals into glowing named realms with floating live previews.',
+    desc: '2D spatial star-chart plotting active Studio 3D, 5K shaders, and Hardware Decks in glowing named realms.',
   },
   {
     id: 'cinema',
     name: 'Cinema Spotlight & Cover-Flow Vault',
     shortName: 'Cinema Vault',
-    desc: 'Wide live audition stage paired with an angled 3D vinyl-crate horizontal carousel and 5 realm tabs.',
+    desc: 'Wide live audition stage anchored on Cinema 3D HDR & 5K shader hero cards with an angled cover-flow deck.',
   },
   {
     id: 'splitdeck',
     name: 'Command Palette & Live Split-Deck',
     shortName: 'Split-Deck',
-    desc: 'Instant search with engine, vibe, and color swatches beside a live preview and Similar Vibes strip.',
+    desc: 'Instant search with tier filter chips (All Studio, 3D HDR, GLSL 5K, Hardware), color swatches & Similar Vibes.',
   },
   {
     id: 'mooddial',
     name: 'Tactile Studio Mood Dial & Vibe Pad',
     shortName: 'Mood Dial',
-    desc: 'Hardware rotary Realm Selector and 2D XY Vibe Pad curating a focused 3×3 grid of 9 matches.',
+    desc: 'Hardware rotary Realm Selector and 2D XY Vibe Pad curating a focused 3×3 grid of flagship matches.',
   },
   {
     id: 'editorial',
     name: 'Editorial Contact Sheet & Floating Jump Bar',
     shortName: 'Editorial Sheet',
-    desc: 'Sidebar-free curated horizontal chapter strips with top lens tabs and a bottom quick-jump dock.',
+    desc: 'Curated Studio, Hardware Decks & opt-in Archive chapter strips with top lens tabs and quick-jump dock.',
   },
   {
     id: 'atlas',
     name: 'Classic Two-Pane Atlas',
     shortName: 'Classic Atlas',
-    desc: 'Traditional suite tree sidebar with full grid and compact list browsing.',
+    desc: 'Tier-organized suite tree sidebar (Cinema 3D, 5K Shaders, Hardware Decks & opt-in Archive) with grid/list views.',
   },
 ];
 
@@ -108,22 +118,51 @@ export const CONSTELLATION_NEBULAE = [
   },
 ];
 
-// 5 streamlined shelves used by Concept 2 (Cinema Vault)
+// Curated shelves used by Concept 2 (Cinema Spotlight & Cover-Flow Vault)
+// Anchors on Studio (cinema3d + webgl2) first, followed by Hardware Decks, Optical/Fluid 5K, 3D Worlds, and opt-in Classic Archive.
 export const CINEMA_SHELVES = [
-  { id: 'hardware', name: 'Analog Iron & Glass', realmIds: ['hifi', 'audio-eng'] },
-  { id: 'worlds3d', name: '3D Worlds', realmIds: ['worlds3d', 'featured'] },
-  { id: 'lab', name: 'Scientific Lab', realmIds: ['science'] },
-  { id: 'retro', name: 'Retro OS', realmIds: ['retro-os'] },
-  { id: 'organic', name: 'Organic Art', realmIds: ['fine-art'] },
+  { id: 'studio', name: 'Studio 3D & 5K', tiers: [TIER_CINEMA3D, TIER_WEBGL2] },
+  { id: 'hardware', name: 'Hardware Decks', tiers: [TIER_HARDWARE] },
+  { id: 'featured5k', name: 'Optical & Topo 5K', realmIds: ['featured'], tiers: [TIER_CINEMA3D, TIER_WEBGL2] },
+  { id: 'worlds3d', name: '3D Worlds', realmIds: ['worlds3d'], tiers: [TIER_CINEMA3D, TIER_WEBGL2] },
+  { id: 'archive', name: 'Classic 2D Archive', tiers: [TIER_ARCHIVE], optIn: true },
 ];
 
-// 5 top lenses used by Concept 5 (Editorial Contact Sheet)
+// Top-level curated lenses for Concept 5 (Editorial Contact Sheet) and unified browsing
 export const EDITORIAL_LENSES = [
-  { id: 'featured', name: 'Featured', realmIds: ['featured'] },
-  { id: 'hardware', name: 'Hardware Decks', realmIds: ['hifi', 'audio-eng'] },
-  { id: 'worlds3d', name: '3D Worlds', realmIds: ['worlds3d'] },
-  { id: 'lab', name: 'Lab & Data', realmIds: ['science'] },
-  { id: 'retro_art', name: 'Art & Retro', realmIds: ['retro-os', 'fine-art'] },
+  {
+    id: 'studio',
+    name: 'Studio',
+    desc: 'Cinema 3D Flagships & Precision 5K Shaders',
+    tiers: [TIER_CINEMA3D, TIER_WEBGL2],
+    realmIds: ['featured', 'worlds3d'],
+    optIn: false,
+  },
+  {
+    id: 'hardware',
+    name: 'Hardware Decks',
+    desc: 'Reference Vintage Hi-Fi, Mastering EQs, VFD Analyzers & Lab Spectrometers',
+    tiers: [TIER_HARDWARE],
+    realmIds: ['hifi', 'audio-eng', 'science'],
+    optIn: false,
+  },
+  {
+    id: 'archive',
+    name: 'Classic Archive',
+    desc: 'Legacy 2D Canvas scenes & archival visuals (opt-in)',
+    tiers: [TIER_ARCHIVE],
+    realmIds: ['retro-os', 'fine-art', 'science'],
+    optIn: true,
+  },
+];
+
+// Tier filter chips for Concept 3 (Command Palette & Live Split-Deck)
+export const SPLIT_DECK_TIER_CHIPS = [
+  { id: 'studio', label: 'All Studio' },
+  { id: 'cinema3d', label: '3D HDR' },
+  { id: 'webgl2', label: 'GLSL 5K' },
+  { id: 'hardware', label: 'Hardware' },
+  { id: 'archive', label: '+ Classic Archive' },
 ];
 
 // 5 color mood swatches for Concept 3 (Command Palette & Live Split-Deck)
@@ -137,13 +176,13 @@ export const COLOR_MOOD_SWATCHES = [
 
 // 7 rotary dial stops for Concept 4 (Tactile Studio Mood Dial)
 export const MOOD_DIAL_STOPS = [
-  { id: 'all', label: 'All Realms', angle: -135 },
+  { id: 'all', label: 'All Studio', angle: -135 },
   { id: 'worlds3d', label: '3D Worlds', angle: -90 },
   { id: 'mastering', label: 'Mastering', angle: -45 },
-  { id: 'aerospace', label: 'Cosmos & Lab', angle: 0 },
-  { id: 'hifi', label: 'Hi-Fi & Hardware', angle: 45 },
+  { id: 'aerospace', label: 'Lab & Specs', angle: 0 },
+  { id: 'hifi', label: 'Hi-Fi Decks', angle: 45 },
   { id: 'organic', label: 'Organic', angle: 90 },
-  { id: 'retro', label: 'Retro OS', angle: 135 },
+  { id: 'retro', label: 'Archive OS', angle: 135 },
 ];
 
 function hashString(str) {
@@ -195,6 +234,7 @@ export function classifyColorFamily(hex) {
 }
 
 export function mapRealmIdToNebulaId(realmId, category) {
+  if (category === 'Cinema 3D Showcase') return 'worlds3d';
   if (category === 'Spectrometers & Lab Instruments') return 'aerospace';
   if (category === 'Optical Matrix & Diffuser Light') return 'worlds3d';
   if (category === 'Topographical Atlas') return 'worlds3d';
@@ -217,7 +257,12 @@ export function enrichPresetDirectoryMeta(preset) {
   const nebulaId = mapRealmIdToNebulaId(realmId, preset.category);
   const text = `${preset.name || ''} ${preset.tag || ''} ${preset.category || ''}`.toLowerCase();
 
-  // Warmth axis: 0 = Warm Analog (amber/tubes/wood/brass), 1 = Cool Sci-Fi (cyan/laser/quantum/lab)
+  const tier = preset.tier || (preset.engine === 'cinema3d' ? TIER_CINEMA3D : preset.engine === 'webgl' ? TIER_WEBGL2 : TIER_ARCHIVE);
+  const engineBadge = preset.engineBadge || TIER_BADGES[tier] || 'CLASSIC 2D';
+  const qualityScore = typeof preset.qualityScore === 'number' ? preset.qualityScore : 7.0;
+  const physicalScaleTier = preset.physicalScaleTier || 3;
+  const isArchived = tier === TIER_ARCHIVE;
+
   let warmth = 0.5;
   if (colorFamily === 'amber') warmth -= 0.28;
   else if (colorFamily === 'crimson') warmth -= 0.14;
@@ -233,8 +278,8 @@ export function enrichPresetDirectoryMeta(preset) {
   const jitterW = (hashString(`${preset.id}:w`) - 0.5) * 0.12;
   warmth = Math.max(0.04, Math.min(0.96, warmth + jitterW));
 
-  // Density axis: 0 = Minimal (clean lines, oscilloscopes, minimalist meters), 1 = Dense (3D worlds, cockpit racks, particles)
-  let density = preset.engine === 'webgl' ? 0.72 : 0.44;
+  const is3D = preset.engine === 'webgl' || preset.engine === 'cinema3d';
+  let density = preset.engine === 'cinema3d' ? 0.86 : (preset.engine === 'webgl' ? 0.72 : 0.44);
   if (/(minimal|clean|hairline|single|pure|mono|line|wave|scope|lissajous|calm|silk|zen|editorial)/.test(text)) {
     density -= 0.24;
   }
@@ -244,7 +289,7 @@ export function enrichPresetDirectoryMeta(preset) {
   const jitterD = (hashString(`${preset.id}:d`) - 0.5) * 0.14;
   density = Math.max(0.04, Math.min(0.96, density + jitterD));
 
-  const isHardware = realmId === 'hifi' || realmId === 'audio-eng' ||
+  const isHardware = tier === TIER_HARDWARE || realmId === 'hifi' || realmId === 'audio-eng' ||
     /(deck|amp|meter|vu|eq|rack|console|synth|eurorack|cockpit|receiver|tuner|tape|turntable|hardware|oscilloscope|spectrometer)/.test(text);
 
   const vibes = new Set();
@@ -253,9 +298,17 @@ export function enrichPresetDirectoryMeta(preset) {
   if (density <= 0.46) vibes.add('minimal');
   if (isHardware) vibes.add('hardware');
 
+  const alias = PRESET_SEARCH_ALIASES[preset.id] || '';
+
   return {
     id: preset.id,
     preset,
+    tier,
+    engineBadge,
+    qualityScore,
+    physicalScaleTier,
+    replacesId: preset.replacesId || null,
+    isArchived,
     realmId,
     realmName: realm ? realm.name : 'Collection',
     nebulaId,
@@ -265,32 +318,45 @@ export function enrichPresetDirectoryMeta(preset) {
     density,
     isHardware,
     vibes: Array.from(vibes),
-    searchHay: `${preset.name} ${preset.tag || ''} ${preset.category} ${preset.id} ${realm ? realm.name : ''} ${colorFamily} ${Array.from(vibes).join(' ')} ${preset.engine === 'webgl' ? '3d webgl' : '2d canvas'}`.toLowerCase(),
+    searchHay: `${preset.name} ${preset.tag || ''} ${preset.category} ${preset.id} ${engineBadge} ${tier} ${alias} ${realm ? realm.name : ''} ${colorFamily} ${Array.from(vibes).join(' ')} ${preset.engine === 'cinema3d' ? '3d cinema3d threejs hdr webgl' : (is3D ? '3d webgl glsl 5k' : '2d canvas')}`.toLowerCase(),
   };
 }
 
 export function buildDirectoryIndex(allPresets) {
   const items = allPresets.map(enrichPresetDirectoryMeta);
   const byId = new Map(items.map((m) => [m.id, m]));
-  return { items, byId };
+  const archiveCount = items.filter((m) => m.isArchived).length;
+  return { items, byId, archiveCount };
 }
 
-// Concept 1: Deterministic constellation layout across 6 nebulae + single-nebula zoomed ring
+function compareByTierAndQuality(a, b) {
+  const ra = TIER_SORT_RANK[a.tier] ?? 9;
+  const rb = TIER_SORT_RANK[b.tier] ?? 9;
+  if (ra !== rb) return ra - rb;
+  if (b.qualityScore !== a.qualityScore) return b.qualityScore - a.qualityScore;
+  return 0;
+}
+
+// Concept 1: Deterministic constellation layout — plots ONLY active non-archived presets by default
 export function computeConstellationNodes(indexedItems, {
   moodFilter = 'all',
   query = '',
   focusedNebulaId = null,
+  includeArchive = false,
 } = {}) {
   const qTokens = (query || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
 
   const matchesItem = (m) => {
+    if (!includeArchive && m.isArchived) return false;
     if (moodFilter && moodFilter !== 'all') {
       if (moodFilter === 'warm' && m.warmth > 0.52) return false;
-      else if (moodFilter === 'kinetic3d' && m.preset.engine !== 'webgl') return false;
+      else if (moodFilter === 'kinetic3d' && m.preset.engine !== 'webgl' && m.preset.engine !== 'cinema3d') return false;
       else if (moodFilter === 'lab' && m.nebulaId !== 'aerospace') return false;
       else if (moodFilter === 'retro' && m.nebulaId !== 'retro') return false;
       else if (moodFilter === 'organic' && m.nebulaId !== 'organic') return false;
       else if (moodFilter === 'mastering' && m.nebulaId !== 'mastering') return false;
+      else if (moodFilter === 'studio' && m.tier !== TIER_CINEMA3D && m.tier !== TIER_WEBGL2) return false;
+      else if (moodFilter === 'hardware' && m.tier !== TIER_HARDWARE && !m.preset.featuredInHardware) return false;
     }
     if (qTokens.length > 0) {
       for (let i = 0; i < qTokens.length; i++) {
@@ -300,7 +366,7 @@ export function computeConstellationNodes(indexedItems, {
     return true;
   };
 
-  const filtered = indexedItems.filter(matchesItem);
+  const filtered = indexedItems.filter(matchesItem).sort(compareByTierAndQuality);
 
   if (focusedNebulaId) {
     const neb = CONSTELLATION_NEBULAE.find((n) => n.id === focusedNebulaId) || CONSTELLATION_NEBULAE[0];
@@ -317,23 +383,46 @@ export function computeConstellationNodes(indexedItems, {
         nebulaId: neb.id,
         x: Math.max(0.06, Math.min(0.94, 0.5 + Math.cos(angle) * radiusX)),
         y: Math.max(0.10, Math.min(0.90, 0.5 + Math.sin(angle) * radiusY)),
-        size: ring === 0 ? 1.15 : ring === 1 ? 0.95 : 0.82,
+        size: m.tier === TIER_CINEMA3D ? 1.35 : (ring === 0 ? 1.15 : ring === 1 ? 0.95 : 0.82),
       };
     });
-    return { nebulae: [neb], nodes, totalMatched: nebItems.length };
+    return { nebulae: [{ ...neb, count: nebItems.length }], nodes, totalMatched: nebItems.length };
   }
 
-  // Overview mode: arrange representative stars cleanly on dual orbital rings around all 6 nebulae
+  // Overview mode: plot ONLY nebulae that contain active presets (hides empty archive-only clusters cleanly!)
   const nodes = [];
   const countsByNebula = {};
+  const activeNebulae = [];
+
   for (const neb of CONSTELLATION_NEBULAE) {
     const nebItems = filtered.filter((m) => m.nebulaId === neb.id);
     countsByNebula[neb.id] = nebItems.length;
-    // Cap rendered star dots per nebula in macro overview to 24 evenly sampled stars for visual clarity
+    if (nebItems.length === 0 && !includeArchive) continue;
+    activeNebulae.push(neb);
+  }
+
+  // Re-distribute coordinates gently when fewer than 6 nebulae are populated so the star-chart stays balanced
+  const positioned = activeNebulae.map((neb, idx) => {
+    if (activeNebulae.length === 6) return { ...neb };
+    const cols = Math.min(3, activeNebulae.length);
+    const rows = Math.ceil(activeNebulae.length / cols);
+    const col = idx % cols;
+    const row = Math.floor(idx / cols);
+    const cx = cols === 1 ? 0.5 : (0.20 + (col / (cols - 1)) * 0.60);
+    const cy = rows === 1 ? 0.5 : (0.29 + (row / (rows - 1)) * 0.42);
+    return { ...neb, cx, cy };
+  });
+
+  for (const neb of positioned) {
+    const nebItems = filtered.filter((m) => m.nebulaId === neb.id);
     const maxStars = Math.min(nebItems.length, 24);
     const step = maxStars > 0 ? nebItems.length / maxStars : 1;
     for (let s = 0; s < maxStars; s++) {
-      const m = nebItems[Math.min(nebItems.length - 1, Math.floor(s * step))];
+      // Pin Cinema 3D stars explicitly in the inner hero slots
+      const idx = s < 3 && nebItems[s]?.tier === TIER_CINEMA3D
+        ? s
+        : Math.min(nebItems.length - 1, Math.floor(s * step));
+      const m = nebItems[idx];
       const ring = s % 2;
       const idxInRing = Math.floor(s / 2);
       const countInRing = Math.ceil((maxStars - ring) / 2);
@@ -345,43 +434,76 @@ export function computeConstellationNodes(indexedItems, {
         nebulaId: neb.id,
         x: Math.max(0.03, Math.min(0.97, neb.cx + Math.cos(angle) * rx)),
         y: Math.max(0.06, Math.min(0.94, neb.cy + Math.sin(angle) * ry)),
-        size: ring === 0 ? 1.05 : 0.85,
+        size: m.tier === TIER_CINEMA3D ? 1.30 : (ring === 0 ? 1.05 : 0.85),
       });
     }
   }
 
   return {
-    nebulae: CONSTELLATION_NEBULAE.map((n) => ({ ...n, count: countsByNebula[n.id] || 0 })),
+    nebulae: positioned.map((n) => ({ ...n, count: countsByNebula[n.id] || 0 })),
     nodes,
     totalMatched: filtered.length,
   };
 }
 
-// Concept 2: Cinema Vault shelf filtering
-export function getCinemaShelfPresets(indexedItems, shelfId, query = '') {
+// Concept 2: Cinema Spotlight & Cover-Flow Vault — anchors on cinema3d & webgl2 hero cards first, zero archive leakage
+export function getCinemaShelfPresets(indexedItems, shelfId = 'studio', query = '', { includeArchive = false } = {}) {
   const shelf = CINEMA_SHELVES.find((s) => s.id === shelfId) || CINEMA_SHELVES[0];
-  const realmSet = new Set(shelf.realmIds);
+  const allowArchive = includeArchive || shelf.id === 'archive';
+  const tierSet = shelf.tiers ? new Set(shelf.tiers) : null;
+  const realmSet = shelf.realmIds ? new Set(shelf.realmIds) : null;
   const qTokens = (query || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
-  return indexedItems.filter((m) => {
-    if (qTokens.length === 0 && !realmSet.has(m.realmId)) return false;
+
+  const items = indexedItems.filter((m) => {
+    if (!allowArchive && m.isArchived) return false;
+    if (qTokens.length === 0) {
+      if (tierSet) {
+        const allowFeaturedHw = shelf.id === 'hardware' && Boolean(m.preset.featuredInHardware);
+        if (!tierSet.has(m.tier) && !allowFeaturedHw) return false;
+      }
+      if (realmSet && !realmSet.has(m.realmId)) return false;
+    }
     for (let i = 0; i < qTokens.length; i++) {
       if (!m.searchHay.includes(qTokens[i])) return false;
     }
     return true;
   });
+
+  // Anchor Cinema 3D HDR flagships first, then highest-quality 5K shaders / Hardware Decks
+  return items.slice().sort(compareByTierAndQuality);
 }
 
-// Concept 3: Command Palette & Live Split-Deck filtering + Similar Vibes discovery
+// Concept 3: Command Palette & Live Split-Deck — tier filter chips + replacesId deduplication + Cinema 3D #1 ranking
 export function filterSplitDeckPresets(indexedItems, {
   query = '',
+  search = '',
+  tier = 'studio',
   engine = 'all',
   vibe = 'all',
   colorFamily = 'all',
+  includeArchive = false,
 } = {}) {
-  const qTokens = (query || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
-  return indexedItems.filter((m) => {
-    if (engine === '2d' && m.preset.engine === 'webgl') return false;
-    if (engine === '3d' && m.preset.engine !== 'webgl') return false;
+  const qTokens = (query || search || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const showArchive = includeArchive || tier === 'archive';
+
+  // Build superseded legacy set from upgrades present in catalog
+  const supersededIds = new Set();
+  for (let i = 0; i < indexedItems.length; i++) {
+    if (indexedItems[i].replacesId) supersededIds.add(indexedItems[i].replacesId);
+  }
+
+  const matched = indexedItems.filter((m) => {
+    if (!showArchive && m.isArchived) return false;
+    if (!showArchive && supersededIds.has(m.id)) return false;
+
+    if (tier === 'cinema3d' && m.tier !== TIER_CINEMA3D) return false;
+    else if (tier === 'webgl2' && m.tier !== TIER_WEBGL2) return false;
+    else if (tier === 'hardware' && m.tier !== TIER_HARDWARE && !m.preset.featuredInHardware) return false;
+    else if (tier === 'archive' && m.tier !== TIER_ARCHIVE) return false;
+    // 'studio' or 'all' includes all non-archived tiers (or all tiers if includeArchive is true)
+
+    if (engine === '2d' && (m.preset.engine === 'webgl' || m.preset.engine === 'cinema3d')) return false;
+    if (engine === '3d' && m.preset.engine !== 'webgl' && m.preset.engine !== 'cinema3d') return false;
     if (vibe !== 'all' && !m.vibes.includes(vibe)) return false;
     if (colorFamily !== 'all' && m.colorFamily !== colorFamily) return false;
     for (let i = 0; i < qTokens.length; i++) {
@@ -389,44 +511,55 @@ export function filterSplitDeckPresets(indexedItems, {
     }
     return true;
   });
+
+  return matched.slice().sort(compareByTierAndQuality);
 }
 
-export function findSimilarVibes(targetMeta, indexedItems, limit = 4) {
+export function findSimilarVibes(targetMeta, indexedItems, limit = 4, { includeArchive = false } = {}) {
   if (!targetMeta) return [];
   const scored = [];
   for (let i = 0; i < indexedItems.length; i++) {
     const m = indexedItems[i];
     if (m.id === targetMeta.id) continue;
+    if (!includeArchive && m.isArchived) continue;
     let dist = Math.hypot(m.density - targetMeta.density, m.warmth - targetMeta.warmth);
     if (m.preset.category === targetMeta.preset.category) dist -= 0.18;
     else if (m.nebulaId === targetMeta.nebulaId) dist -= 0.12;
     if (m.colorFamily === targetMeta.colorFamily) dist -= 0.10;
     if (m.preset.engine === targetMeta.preset.engine) dist -= 0.05;
+    if (m.tier === TIER_CINEMA3D) dist -= 0.08;
     scored.push({ meta: m, dist });
   }
   scored.sort((a, b) => a.dist - b.dist);
   return scored.slice(0, limit).map((s) => s.meta);
 }
 
-// Concept 4: Tactile Studio Mood Dial & XY Vibe Pad ranking (top 9 curated matches)
+// Concept 4: Tactile Studio Mood Dial & XY Vibe Pad — strictly excludes archive by default
 export function scoreVibePadMatches(indexedItems, {
   dialRealmId = 'all',
   x = 0.5, // 0 = Minimal, 1 = Dense
   y = 0.5, // 0 = Warm Analog, 1 = Cool Sci-Fi
   shufflePage = 0,
   limit = 9,
+  includeArchive = false,
 } = {}) {
   const clampedX = Math.max(0, Math.min(1, Number(x) || 0));
   const clampedY = Math.max(0, Math.min(1, Number(y) || 0));
 
-  const pool = dialRealmId && dialRealmId !== 'all'
-    ? indexedItems.filter((m) => m.nebulaId === dialRealmId)
-    : indexedItems;
+  const nonArchived = includeArchive ? indexedItems : indexedItems.filter((m) => !m.isArchived);
+  let pool = dialRealmId && dialRealmId !== 'all'
+    ? nonArchived.filter((m) => m.nebulaId === dialRealmId)
+    : nonArchived;
+
+  // If a realm stop has 0 non-archived items (e.g. Retro OS when Archive is off), fall back cleanly to non-archived pool
+  if (pool.length === 0 && !includeArchive) {
+    pool = nonArchived;
+  }
 
   const ranked = pool
     .map((m) => ({
       meta: m,
-      dist: Math.hypot(m.density - clampedX, m.warmth - clampedY),
+      dist: Math.hypot(m.density - clampedX, m.warmth - clampedY) - (m.tier === TIER_CINEMA3D ? 0.06 : 0),
     }))
     .sort((a, b) => a.dist - b.dist);
 
@@ -437,7 +570,6 @@ export function scoreVibePadMatches(indexedItems, {
   const start = safePage * limit;
   let slice = ranked.slice(start, start + limit).map((r) => r.meta);
 
-  // If the final page has fewer than `limit` items and the pool is bigger, pad from top ranked without duplicates
   if (slice.length < limit && ranked.length >= limit) {
     const seen = new Set(slice.map((m) => m.id));
     for (let i = 0; i < ranked.length && slice.length < limit; i++) {
@@ -457,16 +589,28 @@ export function scoreVibePadMatches(indexedItems, {
 }
 
 // Concept 5: Editorial Contact Sheet horizontal chapter strips
-export function buildEditorialChapters(indexedItems, lensId = 'featured', query = '') {
+// Default lens = 'studio' starting with "Cinema 3D Flagships", "Precision 5K Shaders",
+// plus dedicated "Hardware Decks" lens ("Reference Hardware Decks") and opt-in "Classic 2D Archive".
+export function buildEditorialChapters(indexedItems, lensId = 'studio', query = '', { includeArchive = false } = {}) {
   const qTokens = (query || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const showArchive = includeArchive || lensId === 'archive';
+
+  const supersededIds = new Set();
+  for (let i = 0; i < indexedItems.length; i++) {
+    if (indexedItems[i].replacesId) supersededIds.add(indexedItems[i].replacesId);
+  }
 
   if (qTokens.length > 0) {
-    const matches = indexedItems.filter((m) => {
-      for (let i = 0; i < qTokens.length; i++) {
-        if (!m.searchHay.includes(qTokens[i])) return false;
-      }
-      return true;
-    });
+    const matches = indexedItems
+      .filter((m) => {
+        if (!showArchive && (m.isArchived || supersededIds.has(m.id))) return false;
+        for (let i = 0; i < qTokens.length; i++) {
+          if (!m.searchHay.includes(qTokens[i])) return false;
+        }
+        return true;
+      })
+      .sort(compareByTierAndQuality);
+
     const byCat = new Map();
     for (const m of matches) {
       if (!byCat.has(m.preset.category)) byCat.set(m.preset.category, []);
@@ -479,27 +623,181 @@ export function buildEditorialChapters(indexedItems, lensId = 'featured', query 
         title: cat,
         desc: meta.desc,
         accent: meta.accent,
+        tier: items[0]?.tier || TIER_WEBGL2,
         items,
       };
     });
   }
 
-  const lens = EDITORIAL_LENSES.find((l) => l.id === lensId) || EDITORIAL_LENSES[0];
   const chapters = [];
-  for (const rId of lens.realmIds) {
-    const realm = GALLERY_REALMS.find((r) => r.id === rId);
-    if (!realm) continue;
-    for (const suite of realm.suites) {
-      const items = indexedItems.filter((m) => m.preset.category === suite.id);
-      if (items.length === 0) continue;
+
+  if (lensId === 'studio' || lensId === 'featured') {
+    // Chapter 1: Cinema 3D Flagships (always pinned first!)
+    const cinemaItems = indexedItems.filter((m) => m.tier === TIER_CINEMA3D);
+    if (cinemaItems.length > 0) {
       chapters.push({
-        id: suite.id,
-        title: suite.id,
-        desc: suite.desc,
-        accent: suite.accent || realm.accent,
+        id: 'Cinema 3D Flagships',
+        title: 'Cinema 3D Flagships',
+        desc: 'Real-time Three.js WebGL2 HDR PBR environments with ACES filmic bloom, procedural normal maps & 30k–50k GPU particles.',
+        accent: '#ff6a2b',
+        tier: TIER_CINEMA3D,
+        items: cinemaItems,
+      });
+    }
+
+    // Chapter 2+: Precision 5K Shaders grouped by flagship GLSL suites
+    const webglSuiteOrder = [
+      { id: 'Optical Matrix & Diffuser Light', title: 'Precision 5K Shaders · Optical Matrix & Diffuser Light' },
+      { id: 'Topographical Atlas', title: 'Precision 5K Shaders · Topographical Atlas' },
+      { id: 'Holographic & Kinetic Light', title: 'Holographic & Kinetic Light 5K' },
+      { id: '4K Fluid Horizons', title: '4K Fluid Horizons' },
+      { id: '3D Worlds', title: 'Raymarched 3D Worlds' },
+      { id: 'PlayStation Visualizers', title: 'PlayStation 5K Visualizers' },
+      { id: 'PlayStation Backgrounds', title: 'PlayStation Wave & System Backdrops' },
+      { id: 'Fractal Geometry', title: 'Fractal Geometry 5K' },
+    ];
+    const coveredWebgl = new Set();
+    for (const entry of webglSuiteOrder) {
+      const items = indexedItems.filter((m) => m.tier === TIER_WEBGL2 && m.preset.category === entry.id);
+      if (items.length === 0) continue;
+      items.forEach((m) => coveredWebgl.add(m.id));
+      const meta = getSuiteMeta(entry.id);
+      chapters.push({
+        id: entry.id,
+        title: entry.title,
+        desc: meta.desc,
+        accent: meta.accent,
+        tier: TIER_WEBGL2,
         items,
       });
     }
+    const extraWebgl = indexedItems.filter((m) => m.tier === TIER_WEBGL2 && !coveredWebgl.has(m.id));
+    if (extraWebgl.length > 0) {
+      chapters.push({
+        id: 'Bespoke 5K Shader Editions',
+        title: 'Bespoke 5K Shader Editions',
+        desc: 'Special-edition WebGL2 showcase visuals across automotive, marine, kinetic & op-art suites.',
+        accent: '#38bdf8',
+        tier: TIER_WEBGL2,
+        items: extraWebgl,
+      });
+    }
+
+    // Quick curated strip of Reference Hardware Decks at bottom of Studio lens
+    const topHardware = indexedItems
+      .filter((m) => m.tier === TIER_HARDWARE)
+      .sort((a, b) => b.qualityScore - a.qualityScore)
+      .slice(0, 14);
+    if (topHardware.length > 0) {
+      chapters.push({
+        id: 'Reference Hardware Decks',
+        title: 'Reference Hardware Decks',
+        desc: 'Flagship vintage Sony & Alpine decks, mastering EQs, VFD analyzers, and precision lab spectrometers.',
+        accent: '#dda050',
+        tier: TIER_HARDWARE,
+        items: topHardware,
+      });
+    }
+
+    // Opt-in collapsed Classic 2D Archive section only when Archive is toggled on
+    if (includeArchive) {
+      const archItems = indexedItems.filter((m) => m.tier === TIER_ARCHIVE);
+      if (archItems.length > 0) {
+        chapters.push({
+          id: 'Classic 2D Archive',
+          title: `Classic 2D Archive (${archItems.length})`,
+          desc: 'Legacy Canvas 2D environments and classic visualizers preserved for archival playback and future Cinema 3D rebuilds.',
+          accent: '#94a3b8',
+          tier: TIER_ARCHIVE,
+          collapsible: true,
+          items: archItems,
+        });
+      }
+    }
+    return chapters;
   }
+
+  if (lensId === 'hardware') {
+    // Pin Reference CRT Oscilloscopes and Reference 3D HDR Studio Decks at the very top of Hardware Decks!
+    const featuredScopes = indexedItems
+      .filter((m) => Boolean(m.preset.featuredInHardware) && m.preset.suite === 'Reference CRT Oscilloscopes')
+      .sort(compareByTierAndQuality);
+    if (featuredScopes.length > 0) {
+      chapters.push({
+        id: 'Reference CRT Oscilloscopes',
+        title: 'Reference CRT Oscilloscopes · 3D HDR',
+        desc: 'Physically replicated 3D HDR analog laboratory, Hi-Fi & broadcast CRT oscilloscopes with GPU electron-beam persistence (P31, P1, P7 cascade, P11).',
+        accent: '#2ef598',
+        tier: TIER_CINEMA3D,
+        items: featuredScopes,
+      });
+    }
+
+    const featuredStudioDecks = indexedItems
+      .filter((m) => Boolean(m.preset.featuredInHardware) && m.preset.suite !== 'Reference CRT Oscilloscopes')
+      .sort(compareByTierAndQuality);
+    if (featuredStudioDecks.length > 0) {
+      chapters.push({
+        id: 'Reference Studio Decks',
+        title: 'Reference Studio Decks · 3D HDR',
+        desc: 'Interactive 3D HDR audiophile reference decks with tactile controls and physical PBR finishes.',
+        accent: '#ff6e28',
+        tier: TIER_CINEMA3D,
+        items: featuredStudioDecks,
+      });
+    }
+
+    const hwOrder = [
+      'Hardware Decks',
+      'Flagship Hi-Fi Decks',
+      'Car Audio & EQs',
+      'Mastering Equalizers',
+      'Mastering',
+      'Spectrometers & Lab Instruments',
+      'Studio Benchmark Suite',
+      'Stereo & Scope',
+      'Spectrum',
+      'Modular Synth & Eurorack',
+      'Spectrum Circuitry',
+      'Next-Gen DSP',
+    ];
+    for (const suiteId of hwOrder) {
+      const items = indexedItems.filter((m) => m.tier === TIER_HARDWARE && m.preset.category === suiteId);
+      if (items.length === 0) continue;
+      const meta = getSuiteMeta(suiteId);
+      chapters.push({
+        id: suiteId,
+        title: suiteId === 'Hardware Decks' ? 'Reference Hardware Decks' : suiteId,
+        desc: meta.desc,
+        accent: meta.accent,
+        tier: TIER_HARDWARE,
+        items,
+      });
+    }
+    return chapters;
+  }
+
+  // Archive Vault lens (explicit opt-in)
+  if (lensId === 'archive') {
+    const byCat = new Map();
+    for (const m of indexedItems) {
+      if (m.tier !== TIER_ARCHIVE) continue;
+      if (!byCat.has(m.preset.category)) byCat.set(m.preset.category, []);
+      byCat.get(m.preset.category).push(m);
+    }
+    for (const [cat, items] of byCat.entries()) {
+      const meta = getSuiteMeta(cat);
+      chapters.push({
+        id: cat,
+        title: cat,
+        desc: meta.desc,
+        accent: meta.accent,
+        tier: TIER_ARCHIVE,
+        items,
+      });
+    }
+    return chapters;
+  }
+
   return chapters;
 }

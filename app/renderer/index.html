@@ -33,8 +33,8 @@
           <button class="icon-btn sm" id="btnPrevPreset" data-icon="chevLeft" title="Previous visual (←)" aria-label="Previous visual"></button>
           <button class="preset-chip" id="presetChip" title="Browse All Visuals, Hardware Decks &amp; 3D Worlds (G)">
             <span class="chip-swatch" id="chipSwatch"></span>
-            <span id="presetName">Glacier</span>
-            <span class="chip-cat" id="presetCatBadge">Spectrum</span>
+            <span id="presetName">Caldera Infrasound</span>
+            <span class="chip-cat" id="presetCatBadge">Cinema 3D Showcase</span>
             <span class="dirty-dot" title="Modified visual settings"></span>
           </button>
           <button class="icon-btn sm" id="btnNextPreset" data-icon="chevRight" title="Next visual (→)" aria-label="Next visual"></button>
@@ -42,6 +42,39 @@
       </div>
 
       <div class="top-right">
+        <div class="color-tray-wrap" id="colorTrayWrap">
+          <button class="action-pill color-tray-btn" id="btnColorTray" aria-expanded="false" aria-haspopup="true" title="Stage Color Tint &amp; Palette">
+            <span class="color-tray-dot" id="colorTrayDot" aria-hidden="true"></span>
+            <span class="pill-label">Color</span>
+          </button>
+          <div class="color-tray-popover hidden" id="colorTrayPopover" role="dialog" aria-label="Stage Color Tint">
+            <div class="ct-section">
+              <div class="ct-head">
+                <span class="ct-label">STAGE COLOR TINT</span>
+                <button type="button" class="ct-reset" id="btnColorTintReset" title="Reset to original scene palette">Reset</button>
+              </div>
+              <div class="ct-swatches" id="colorTintSwatches">
+                <button type="button" class="ct-swatch active" data-tint="" title="Original Palette"><span class="ct-orig"></span></button>
+                <button type="button" class="ct-swatch" data-tint="#e6c48a" title="Champagne Gold" style="background:linear-gradient(135deg,#e6c48a,#f8e4bc)"></button>
+                <button type="button" class="ct-swatch" data-tint="#38bdf8" title="Arctic Cyan" style="background:linear-gradient(135deg,#38bdf8,#7dd3fc)"></button>
+                <button type="button" class="ct-swatch" data-tint="#10b981" title="Lab Emerald" style="background:linear-gradient(135deg,#10b981,#6ee7b7)"></button>
+                <button type="button" class="ct-swatch" data-tint="#f59e0b" title="Tungsten Amber" style="background:linear-gradient(135deg,#f59e0b,#fde68a)"></button>
+                <button type="button" class="ct-swatch" data-tint="#8b5cf6" title="Ultraviolet" style="background:linear-gradient(135deg,#8b5cf6,#c4b5fd)"></button>
+                <button type="button" class="ct-swatch" data-tint="#f43f5e" title="Studio Crimson" style="background:linear-gradient(135deg,#f43f5e,#fb7185)"></button>
+                <label class="ct-custom" title="Custom color tint">
+                  <input type="color" id="colorTintCustom" value="#38bdf8" aria-label="Custom color tint">
+                  <span></span>
+                </label>
+              </div>
+              <div class="ct-slider-row">
+                <span>Tint Mix</span>
+                <input class="studio-range" type="range" id="colorTintStrength" min="0" max="0.80" step="0.02" value="0.42">
+                <em class="mono" id="colorTintStrengthVal">42%</em>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <button class="action-pill" id="btnOpenVisuals" title="Browse All Analyzers, Hardware Decks &amp; 3D Worlds (G)">
           <span class="worlds-dot" id="worldsDot"></span>
           <span>Visuals</span>
@@ -99,6 +132,8 @@
         <div id="stageAM" class="stage-layer"></div>
         <canvas id="stageCanvas" class="stage-layer hidden-layer"></canvas>
         <div id="stageGLWrap" class="stage-layer hidden-layer"></div>
+        <div id="stageCinemaWrap" class="stage-layer hidden-layer" data-testid="stage-cinema-wrap"></div>
+        <canvas id="stageEqOverlay" class="stage-eq-overlay hidden" aria-hidden="true"></canvas>
         <div id="stageBrandMark" class="stage-brand-mark hidden" aria-hidden="true"></div>
 
         <!-- Interactive Hover Frequency Loupe -->
@@ -190,7 +225,7 @@
           <button class="icon-btn sm" id="btnCompactAudio" data-icon="desktop" title="Audio Input &amp; Capture Hub (Q)"></button>
           <div class="compact-preset">
             <button class="icon-btn xs" id="btnCompactPrev" data-icon="chevLeft" title="Previous visual"></button>
-            <span id="compactPresetName">Glacier</span>
+            <span id="compactPresetName">Caldera Infrasound</span>
             <button class="icon-btn xs" id="btnCompactNext" data-icon="chevRight" title="Next visual"></button>
           </div>
           <button class="icon-btn sm" id="btnCompactPlay" data-icon="play" title="Play / Pause"></button>
@@ -312,10 +347,42 @@
         <div id="transport" class="transport">
           <button class="icon-btn sm hidden" id="btnPrevTrack" data-icon="prev" title="Previous track" aria-label="Previous track"></button>
           <button class="icon-btn sm play-btn" id="btnPlay" data-icon="play" title="Play / Pause (Space)" aria-label="Play or pause"></button>
-          <button class="dsp-btn eq-line-btn active" id="btnEqLine" aria-pressed="true" title="Show or hide horizontal EQ / dynamic wave line on affected presets">
-            <span class="ico eq-line-ico" data-icon="eqLine" aria-hidden="true"></span>
-            <span class="eq-line-lbl">EQ Line</span>
-          </button>
+          <div class="eq-line-wrap" id="eqLineWrap">
+            <button class="dsp-btn eq-line-btn active" id="btnEqLine" aria-expanded="false" aria-haspopup="true" title="Unified EQ Line style (Off, Preset Default, or HiDPI Studio curves)">
+              <span class="ico eq-line-ico" data-icon="eqLine" aria-hidden="true"></span>
+              <span class="eq-line-lbl">EQ Line</span>
+              <span class="eq-line-badge mono" id="eqLineModeBadge">Preset</span>
+            </button>
+            <div class="eq-line-popover hidden" id="eqLinePopover" role="dialog" aria-label="EQ Line Style">
+              <div class="ct-head">
+                <span class="ct-label">EQ LINE ENGINE</span>
+                <span class="ct-sub mono" id="eqStyleReadout">Preset Default</span>
+              </div>
+              <div class="eq-mode-list" id="eqModePills" role="radiogroup" aria-label="EQ Line Mode">
+                <button type="button" class="eq-mode-opt" data-eq-mode="off" role="radio" aria-checked="false">
+                  <span>Off</span><em>Hide all bottom EQ lines</em>
+                </button>
+                <button type="button" class="eq-mode-opt active" data-eq-mode="preset" role="radio" aria-checked="true">
+                  <span>Preset Default</span><em>Native preset EQ curve</em>
+                </button>
+                <button type="button" class="eq-mode-opt" data-eq-mode="silk" role="radio" aria-checked="false">
+                  <span>Silk Ribbon</span><em>Luminous Catmull-Rom ribbon</em>
+                </button>
+                <button type="button" class="eq-mode-opt" data-eq-mode="trace" role="radio" aria-checked="false">
+                  <span>Analog Trace</span><em>Precision phosphor trace</em>
+                </button>
+                <button type="button" class="eq-mode-opt" data-eq-mode="horizon" role="radio" aria-checked="false">
+                  <span>Horizon Area</span><em>Minimal horizon curve &amp; fill</em>
+                </button>
+                <button type="button" class="eq-mode-opt" data-eq-mode="mirror" role="radio" aria-checked="false">
+                  <span>Mirrored Bars</span><em>Symmetrical studio micro-bars</em>
+                </button>
+                <button type="button" class="eq-mode-opt" data-eq-mode="multiband" role="radio" aria-checked="false">
+                  <span>Multi-Band Studio</span><em>4-band Sub · Mid · Air curve</em>
+                </button>
+              </div>
+            </div>
+          </div>
           <button class="icon-btn sm hidden" id="btnNextTrack" data-icon="next" title="Next track" aria-label="Next track"></button>
           <div class="seek-wrap hidden" id="seekWrap">
             <div class="seek-track">
@@ -344,7 +411,7 @@
       <div class="mb-cell mb-controls">
         <div class="mb-nav-row">
           <button class="icon-btn xs" id="mbPrev" data-icon="chevLeft" title="Previous visual"></button>
-          <button class="mb-preset-btn" id="mbPreset" title="Browse Visuals (G)">Glacier</button>
+          <button class="mb-preset-btn" id="mbPreset" title="Browse Visuals (G)">Caldera Infrasound</button>
           <button class="icon-btn xs" id="mbNext" data-icon="chevRight" title="Next visual"></button>
         </div>
         <button class="mb-source-btn" id="mbAudioBtn" title="Choose Audio Input or Capture System Audio (Q)">
@@ -575,7 +642,7 @@
             <div class="atlas-brand-row">
               <span class="atlas-sidebar-title">Visuals Atlas</span>
               <div class="atlas-brand-actions">
-                <span class="atlas-total-num mono" id="atlasTotalCount">505</span>
+                <span class="atlas-total-num mono" id="atlasTotalCount">329</span>
                 <button type="button" class="icon-btn sm atlas-sidebar-close-btn" id="btnCloseAtlasNav" aria-label="Close suites menu" title="Close suites menu">×</button>
               </div>
             </div>
@@ -595,28 +662,37 @@
         <div class="atlas-main">
           <header class="atlas-topbar">
             <div class="atlas-title-group">
-              <button type="button" class="ghost-btn sm atlas-mobile-nav-btn" id="btnToggleAtlasNav" aria-controls="atlasSidebar" aria-expanded="false" aria-label="Toggle suites menu">Suites</button>
-              <div class="atlas-title-stack">
-                <div class="atlas-title-row">
-                  <h2 id="atlasViewTitle">Suite Directory</h2>
-                  <span class="atlas-count-num mono" id="galleryCountBadge">505 visuals</span>
+              <div class="atlas-title-left">
+                <button type="button" class="ghost-btn sm atlas-mobile-nav-btn" id="btnToggleAtlasNav" aria-controls="atlasSidebar" aria-expanded="false" aria-label="Toggle suites menu">Suites</button>
+                <div class="atlas-title-stack">
+                  <div class="atlas-title-row">
+                    <h2 id="atlasViewTitle">Suite Directory</h2>
+                    <span class="atlas-count-num mono" id="galleryCountBadge">329 visuals</span>
+                  </div>
+                  <p class="atlas-suite-desc" id="atlasViewDesc">Browse Cinema 3D HDR flagships, precision 5K shaders, and reference hardware decks.</p>
                 </div>
-                <p class="atlas-suite-desc" id="atlasViewDesc">Browse curated realms, scientific instruments, hardware decks, and 3D worlds.</p>
+              </div>
+              <div class="atlas-head-chrome">
+                <select id="atlasQuickModeSelect" class="atlas-select" aria-label="Directory style" title="Switch directory layout"></select>
+                <button type="button" class="icon-btn" id="btnCloseGallery" data-icon="close" aria-label="Close visuals browser"></button>
               </div>
             </div>
 
             <div class="atlas-controls">
               <div class="search-box atlas-search-box">
                 <span class="ico" data-icon="search"></span>
-                <input type="search" id="presetSearch" placeholder="Search all visuals… (/)" autocomplete="off" aria-label="Search visuals">
+                <input type="search" id="presetSearch" placeholder="Search studio visuals… (/)" autocomplete="off" aria-label="Search visuals">
                 <button type="button" class="search-clear hidden" id="btnClearPresetSearch" title="Clear search" aria-label="Clear search">×</button>
               </div>
 
-              <div class="pill-grid" id="engineFilterPills" title="Filter by rendering engine">
-                <button type="button" class="mini-pill active" data-eng="all">All</button>
-                <button type="button" class="mini-pill" data-eng="canvas">2D</button>
-                <button type="button" class="mini-pill" data-eng="webgl">3D</button>
+              <div class="pill-grid" id="engineFilterPills" title="Filter by catalog tier">
+                <button type="button" class="mini-pill active" data-tier="all" data-eng="all">All</button>
+                <button type="button" class="mini-pill" data-tier="cinema3d" data-eng="webgl">3D HDR</button>
+                <button type="button" class="mini-pill" data-tier="webgl2" data-eng="webgl">GLSL 5K</button>
+                <button type="button" class="mini-pill" data-tier="hardware" data-eng="canvas">Decks</button>
               </div>
+
+              <button type="button" class="ghost-btn sm dm-archive-toggle" id="btnAtlasArchiveToggle" aria-pressed="false" title="Show or hide legacy Classic 2D Archive presets">Classic 2D Archive (199)</button>
 
               <select id="presetSortSelect" class="atlas-select" aria-label="Sort visuals" title="Sort order">
                 <option value="curated">Curated</option>
@@ -635,8 +711,6 @@
               <button type="button" class="ghost-btn sm" id="btnGallerySurprise" title="Launch a random visual from the current view">Shuffle</button>
               <button type="button" class="ghost-btn sm" id="btnExportPresets" title="Export custom presets &amp; chains JSON">Export</button>
               <button type="button" class="ghost-btn sm" id="btnImportPresets" title="Import presets JSON">Import</button>
-              <select id="atlasQuickModeSelect" class="atlas-select" aria-label="Directory style" title="Switch directory layout"></select>
-              <button type="button" class="icon-btn" id="btnCloseGallery" data-icon="close" aria-label="Close visuals browser"></button>
             </div>
           </header>
 
@@ -644,9 +718,9 @@
           <div class="atlas-now-bar" id="atlasNowPlaying">
             <span class="atlas-now-swatch" id="atlasNowSwatch"></span>
             <span class="atlas-now-label">Active</span>
-            <strong class="atlas-now-name" id="atlasNowName">Glacier</strong>
+            <strong class="atlas-now-name" id="atlasNowName">Caldera Infrasound</strong>
             <span class="atlas-now-sep" aria-hidden="true">/</span>
-            <button type="button" class="atlas-now-suite" id="atlasNowSuiteBtn" title="Jump to this visual's suite">Spectrum</button>
+            <button type="button" class="atlas-now-suite" id="atlasNowSuiteBtn" title="Jump to this visual's suite">Cinema 3D Showcase</button>
             <div class="atlas-now-actions">
               <span class="atlas-now-hint">Shift+Click to audition</span>
               <button type="button" class="ghost-btn sm" id="btnAtlasPrev" title="Previous visual">Prev</button>
@@ -701,7 +775,7 @@
     <div class="drawer-head">
       <div>
         <div class="eyebrow">STUDIO CONFIGURATION</div>
-        <h2 id="drawerTitle">Glacier</h2>
+        <h2 id="drawerTitle">Caldera Infrasound</h2>
       </div>
       <button class="icon-btn" id="btnCloseDrawer" data-icon="close" aria-label="Close settings"></button>
     </div>
@@ -782,6 +856,14 @@
   <input type="file" id="importInput" accept="application/json" hidden>
   <input type="file" id="glslFileInput" accept=".glsl,.frag,.fs,.txt" hidden>
 
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "/node_modules/three/build/three.module.js",
+      "three/addons/": "/node_modules/three/examples/jsm/"
+    }
+  }
+  </script>
   <script type="module" src="./app.js"></script>
 </body>
 </html>

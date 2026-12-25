@@ -7,6 +7,7 @@ import { dynamicsTuner, DYNAMICS_PRESETS } from './dynamics-tuner.js';
 import { ambientBackdrop } from './ambient-backdrop.js';
 import { PRESETS, WORLD_3D_PRESETS } from './presets.js';
 import { matchesPresetCategory } from './gallery-taxonomy.js';
+import { PRESET_SEARCH_ALIASES, dedupeAndRankUpgrades } from './catalog-tiers.js';
 
 function escHtml(v) {
   return String(v ?? '')
@@ -17,8 +18,9 @@ function escHtml(v) {
     .replace(/'/g, '&#39;');
 }
 
-export function initSovereignUX(applyPresetById, getCurrentPresetId) {
-  const ALL_PRESETS = [...PRESETS, ...WORLD_3D_PRESETS];
+export function initSovereignUX(applyPresetById, getCurrentPresetId, opts = {}) {
+  const ALL_PRESETS = [...WORLD_3D_PRESETS, ...PRESETS];
+  const getShowArchive = typeof opts.getShowArchive === 'function' ? opts.getShowArchive : () => false;
 
   // 1. Inject Spotlight Command Palette into DOM
   const paletteEl = document.createElement('div');
@@ -29,7 +31,7 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId) {
     <div class="sov-modal" role="dialog" aria-label="Sonora Spotlight Command Palette">
       <div class="sov-search-row">
         <span class="sov-search-icon">⌘</span>
-        <input id="sovSearchInput" type="text" placeholder="Search ${ALL_PRESETS.length} visuals, instruments, decks &amp; 3D worlds…" autocomplete="off" spellcheck="false" />
+        <input id="sovSearchInput" type="text" placeholder="Search studio visuals, hardware decks &amp; 3D HDR worlds…" autocomplete="off" spellcheck="false" />
         <kbd class="sov-kbd">ESC</kbd>
       </div>
       <div class="sov-chips" id="sovChips"></div>
@@ -37,7 +39,7 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId) {
       <div class="sov-footer">
         <span><kbd>↑</kbd><kbd>↓</kbd> Navigate</span>
         <span><kbd>Enter</kbd> Launch</span>
-        <span id="sovCount" class="sov-count">${ALL_PRESETS.length} Visuals Ready</span>
+        <span id="sovCount" class="sov-count">Studio Catalog Ready</span>
       </div>
     </div>
   `;
@@ -51,10 +53,9 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId) {
   const countEl = document.getElementById('sovCount');
 
   const featuredCats = [
-    'All', 'Optical Matrix & Diffuser Light', 'Topographical Atlas',
-    'Spectrometers & Lab Instruments', 'Holographic & Kinetic Light',
-    '4K Fluid Horizons', 'Hardware Decks', 'Mastering Equalizers',
-    'Cinematic Realms', 'Quantum & Cosmos', 'Hypercar Cockpits', '3D Worlds',
+    'All', 'Cinema 3D Showcase', '3D Worlds', 'Hardware Decks',
+    'Optical Matrix & Diffuser Light', 'Spectrometers & Lab Instruments',
+    'Mastering Equalizers', '4K Fluid Horizons', 'Quantum & Cosmos', 'Hypercar Cockpits',
   ];
 
   let activeCat = 'All';
@@ -69,15 +70,20 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId) {
   }
 
   function renderResults() {
-    const tokens = (input.value || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
-    filtered = ALL_PRESETS.filter((p) => {
+    const showArchive = Boolean(getShowArchive());
+    const pool = showArchive ? ALL_PRESETS : ALL_PRESETS.filter((p) => p.tier !== 'archive');
+    const rawQuery = (input.value || '').trim();
+    const tokens = rawQuery.toLowerCase().split(/\s+/).filter(Boolean);
+    const matched = pool.filter((p) => {
       if (!matchesPresetCategory(p, activeCat)) return false;
       if (!tokens.length) return true;
-      const hay = `${p.name} ${p.category} ${p.tag || ''} ${p.id}`.toLowerCase();
+      const alias = PRESET_SEARCH_ALIASES[p.id] || '';
+      const hay = `${p.name} ${p.category} ${p.tag || ''} ${p.id} ${p.engineBadge || ''} ${alias}`.toLowerCase();
       return tokens.every((tk) => hay.includes(tk));
     });
+    filtered = dedupeAndRankUpgrades(matched, { includeArchive: showArchive, query: rawQuery });
     if (selIdx >= filtered.length) selIdx = Math.max(0, filtered.length - 1);
-    countEl.textContent = `${filtered.length} / ${ALL_PRESETS.length} Visuals`;
+    countEl.textContent = `${filtered.length} / ${pool.length} ${showArchive ? 'Visuals' : 'Studio Visuals'}`;
 
     const slice = filtered.slice(0, 80);
     resultsEl.innerHTML = slice.map((p, i) => `
@@ -87,7 +93,7 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId) {
           <strong>${escHtml(p.name)}</strong>
           <small>${escHtml(p.tag || '')}</small>
         </span>
-        <span class="sov-cat-badge">${escHtml(p.category)}</span>
+        <span class="sov-cat-badge">${escHtml(p.engineBadge || p.category)}</span>
       </button>
     `).join('') || '<div class="sov-empty">No matching visuals found.</div>';
   }
@@ -171,18 +177,33 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId) {
   ambCanvas.setAttribute('aria-hidden', 'true');
   stageWrap.insertBefore(ambCanvas, stageWrap.firstChild);
   const ambCtx = ambCanvas.getContext('2d');
-  const stageAMEl = document.getElementById('stageAM');
   const stage3DEl = document.getElementById('stageGLWrap') || document.getElementById('stage3D');
+  const stageCinemaEl = document.getElementById('stageCinemaWrap');
   let ambW = 1, ambH = 1, ambLast = performance.now(), ambRaf = 0;
   let onLightingChangeCb = null;
+  let cinemaOrbsOptIn = false;
 
   function isStageVisible(el) {
     return !!el && !el.classList.contains('hidden-layer');
   }
 
+  function isCinemaVisible() {
+    return isStageVisible(stageCinemaEl);
+  }
+
+  function isGpuVisible() {
+    return isStageVisible(stage3DEl) || isCinemaVisible();
+  }
+
+  function areOrbsActiveNow() {
+    if (!ambientBackdrop.enabled) return false;
+    if (isCinemaVisible() && !cinemaOrbsOptIn) return false;
+    return true;
+  }
+
   function paintStaticStudioRoom() {
-    const glVisible = isStageVisible(stage3DEl);
-    if (!glVisible) {
+    const gpuVisible = isGpuVisible();
+    if (!gpuVisible) {
       ambCanvas.style.zIndex = '';
       ambientBackdrop.render(ambCtx, ambW, ambH, 0.14, 0.016);
     } else {
@@ -199,7 +220,7 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId) {
     ambCanvas.width = Math.floor(ambW * dpr);
     ambCanvas.height = Math.floor(ambH * dpr);
     ambCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    if (!ambientBackdrop.enabled) paintStaticStudioRoom();
+    if (!areOrbsActiveNow()) paintStaticStudioRoom();
   }
   resizeAmb();
   window.addEventListener('resize', resizeAmb);
@@ -209,8 +230,9 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId) {
 
   function tickAmb(now) {
     ambRaf = 0;
-    const glVisible = isStageVisible(stage3DEl);
-    const needsLoop = ambientBackdrop.enabled || (!glVisible && (ambientBackdrop.lightingRig === 'cinema' || ambientBackdrop.lightingRig === 'neon'));
+    const gpuVisible = isGpuVisible();
+    const orbsOn = areOrbsActiveNow();
+    const needsLoop = orbsOn || (!gpuVisible && (ambientBackdrop.lightingRig === 'cinema' || ambientBackdrop.lightingRig === 'neon'));
     if (!needsLoop) {
       paintStaticStudioRoom();
       return;
@@ -220,10 +242,10 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId) {
     if (!document.hidden) {
       const e = Math.max(0.12, dynamicsTuner.liveEnergy);
       const scaledDt = dt * dynamicsTuner.params.motionSpeed;
-      if (!glVisible) {
+      if (!gpuVisible) {
         ambCanvas.style.zIndex = '';
         ambientBackdrop.render(ambCtx, ambW, ambH, e, scaledDt);
-      } else if (ambientBackdrop.enabled) {
+      } else if (orbsOn) {
         ambCanvas.style.zIndex = '4';
         ambCtx.clearRect(0, 0, ambW, ambH);
         ambientBackdrop.renderOverlay(ambCtx, ambW, ambH, e, scaledDt, { drawRig: false, drawOrbs: true });
@@ -236,8 +258,9 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId) {
   }
 
   function ensureAmbLoop() {
-    const glVisible = isStageVisible(stage3DEl);
-    const needsLoop = ambientBackdrop.enabled || (!glVisible && (ambientBackdrop.lightingRig === 'cinema' || ambientBackdrop.lightingRig === 'neon'));
+    const gpuVisible = isGpuVisible();
+    const orbsOn = areOrbsActiveNow();
+    const needsLoop = orbsOn || (!gpuVisible && (ambientBackdrop.lightingRig === 'cinema' || ambientBackdrop.lightingRig === 'neon'));
     if (needsLoop) {
       if (!ambRaf) {
         ambLast = performance.now();
@@ -253,12 +276,19 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId) {
   }
 
   function setAmbientOrbs(on) {
-    ambientBackdrop.enabled = Boolean(on);
-    document.getElementById('btnSovDrawerOrbs')?.classList.toggle('active', ambientBackdrop.enabled);
+    const next = Boolean(on);
+    ambientBackdrop.enabled = next;
+    if (isCinemaVisible()) {
+      cinemaOrbsOptIn = next;
+    } else if (!next) {
+      cinemaOrbsOptIn = false;
+    }
+    const active = areOrbsActiveNow();
+    document.getElementById('btnSovDrawerOrbs')?.classList.toggle('active', active);
     const chk = document.getElementById('chkAmbientOrbs');
-    if (chk) chk.checked = ambientBackdrop.enabled;
+    if (chk) chk.checked = active;
     const chkVis = document.getElementById('chkVisStageOrbs');
-    if (chkVis) chkVis.checked = ambientBackdrop.enabled;
+    if (chkVis) chkVis.checked = active;
     ensureAmbLoop();
   }
 
@@ -279,11 +309,21 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId) {
   function syncAmbientPalette(presetId) {
     const p = ALL_PRESETS.find((x) => x.id === presetId);
     if (p) {
+      // Auto-suppress Ambient Chromatic Orbs by default whenever entering a Cinema 3D HDR scene
+      if (p.engine === 'cinema3d' || p.tier === 'cinema3d') {
+        cinemaOrbsOptIn = false;
+      }
       ambientBackdrop.setPalette(p.palette, p.accent);
-      if (!ambientBackdrop.enabled) {
+      if (!areOrbsActiveNow()) {
         ambientBackdrop.snapPalette({ palette: p.palette, accent: p.accent }, 0.14);
       }
     }
+    const active = areOrbsActiveNow();
+    document.getElementById('btnSovDrawerOrbs')?.classList.toggle('active', active);
+    const chk = document.getElementById('chkAmbientOrbs');
+    if (chk) chk.checked = active;
+    const chkVis = document.getElementById('chkVisStageOrbs');
+    if (chkVis) chkVis.checked = active;
     ensureAmbLoop();
     if (!ambRaf) paintStaticStudioRoom();
   }
@@ -293,7 +333,7 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId) {
   window.addEventListener('keydown', (e) => {
     const tag = document.activeElement?.tagName;
     if (e.key.toLowerCase() === 'o' && !e.ctrlKey && !e.metaKey && tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') {
-      setAmbientOrbs(!ambientBackdrop.enabled);
+      setAmbientOrbs(!areOrbsActiveNow());
     }
   });
 

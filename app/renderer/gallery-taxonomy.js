@@ -1,6 +1,7 @@
 // Sonora — Canonical Visuals Atlas Taxonomy, Realm Directory & Filter Engine
 // Single source of truth for organizing all suites into logical Realms, computing counts,
 // matching cross-engine categories, multi-token instant search, and deterministic sorting.
+import { TIER_SORT_RANK, PRESET_SEARCH_ALIASES } from './catalog-tiers.js';
 
 export const GALLERY_REALMS = [
   {
@@ -9,6 +10,11 @@ export const GALLERY_REALMS = [
     shortName: 'Featured',
     accent: '#38bdf8',
     suites: [
+      {
+        id: 'Cinema 3D Showcase',
+        desc: 'Flagship Three.js HDR PBR 3D worlds with ACES filmic bloom, volumetric lighting & 30k–50k GPU particles',
+        accent: '#ff7838',
+      },
       {
         id: 'Studio Benchmark Suite',
         desc: '18 photorealistic 1:1 studio, mastering & cyberpunk neon highway reference visualizers',
@@ -327,6 +333,9 @@ const CROSS_CATEGORY_IDS = {
     'bench-equinox-phaser', 'bench-velvet-tube',
   ]),
   'Flagship Hi-Fi Decks': new Set(['bench-chrome-cassette', 'bench-vinyl-platter', 'bench-quad-tubes']),
+  'Geophysics & Weather': new Set(['cin3d-caldera-infrasound']),
+  'Quantum & Cosmos': new Set(['cin3d-theia-impact', 'cin3d-supernova-pulsar']),
+  'Astrophysics & Space': new Set(['cin3d-theia-impact', 'cin3d-supernova-pulsar']),
 };
 
 const SUITE_META_MAP = new Map();
@@ -357,11 +366,18 @@ export function findOrphanCategories(presetCategories) {
   return presetCategories.filter((c) => !virtual.has(c) && !SUITE_META_MAP.has(c));
 }
 
+export const ATLAS_TIER_GROUPS = Object.freeze([
+  { id: 'cinema3d', label: 'Cinema 3D Flagships', badge: '3D HDR', accent: '#ff6a2b', optIn: false },
+  { id: 'webgl2', label: 'Precision 5K Shaders', badge: 'GLSL 5K', accent: '#38bdf8', optIn: false },
+  { id: 'hardware', label: 'Reference Hardware Decks', badge: 'DECK', accent: '#dda050', optIn: false },
+  { id: 'archive', label: 'Classic 2D Archive', badge: 'CLASSIC 2D', accent: '#94a3b8', optIn: true },
+]);
+
 export function matchesPresetCategory(preset, category, favorites = [], recents = []) {
   if (!category || category === 'All' || category === 'Directory') return true;
   if (category === 'Favorites') return favorites.includes(preset.id);
   if (category === 'Recent') return recents.includes(preset.id);
-  if (category === '3D Worlds') return preset.engine === 'webgl';
+  if (category === '3D Worlds') return preset.engine === 'webgl' || preset.engine === 'cinema3d';
   if (category === 'Frutiger Aero') {
     return preset.category === 'Frutiger Aero' || preset.id.startsWith('3d-aero-');
   }
@@ -372,17 +388,19 @@ export function matchesPresetCategory(preset, category, favorites = [], recents 
   return preset.category === category;
 }
 
-export function computeSuiteCounts(allPresets, favorites = [], recents = []) {
+export function computeSuiteCounts(allPresets, favorites = [], recents = [], { includeArchive = true } = {}) {
+  const pool = includeArchive ? allPresets : allPresets.filter((p) => p.tier !== 'archive');
   const counts = {
-    All: allPresets.length,
-    Favorites: allPresets.filter((p) => favorites.includes(p.id)).length,
-    Recent: recents.filter((id) => allPresets.some((p) => p.id === id)).length,
+    All: pool.length,
+    Favorites: pool.filter((p) => favorites.includes(p.id)).length,
+    Recent: recents.filter((id) => pool.some((p) => p.id === id)).length,
+    archiveTotal: allPresets.filter((p) => p.tier === 'archive').length,
   };
   for (const realm of GALLERY_REALMS) {
     for (const suite of realm.suites) {
       let n = 0;
-      for (let i = 0; i < allPresets.length; i++) {
-        if (matchesPresetCategory(allPresets[i], suite.id, favorites, recents)) n++;
+      for (let i = 0; i < pool.length; i++) {
+        if (matchesPresetCategory(pool[i], suite.id, favorites, recents)) n++;
       }
       counts[suite.id] = n;
     }
@@ -393,23 +411,46 @@ export function computeSuiteCounts(allPresets, favorites = [], recents = []) {
 export function filterAndSortPresets(allPresets, {
   category = 'All',
   engineFilter = 'all',
+  tierFilter = 'all',
+  includeArchive = false,
   search = '',
   sort = 'curated',
   favorites = [],
   recents = [],
 } = {}) {
   const tokens = (search || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const is3D = (p) => p.engine === 'webgl' || p.engine === 'cinema3d';
+  const showArchive = includeArchive || tierFilter === 'archive';
+
+  // Build superseded legacy set so upgraded presets cleanly deduplicate when archive is off
+  const supersededIds = new Set();
+  for (let i = 0; i < allPresets.length; i++) {
+    if (allPresets[i].replacesId) supersededIds.add(allPresets[i].replacesId);
+  }
 
   let items = allPresets.filter((p) => {
-    // When searching from Directory view, search across ALL presets automatically
+    if (!showArchive && p.tier === 'archive') return false;
+    if (!showArchive && supersededIds.has(p.id)) return false;
+    if (tierFilter === 'studio' && p.tier !== 'cinema3d' && p.tier !== 'webgl2') return false;
+    if (tierFilter === 'cinema3d' && p.tier !== 'cinema3d') return false;
+    if (tierFilter === 'webgl2' && p.tier !== 'webgl2') return false;
+    if (tierFilter === 'hardware' && p.tier !== 'hardware') return false;
+    if (tierFilter === 'archive' && p.tier !== 'archive') return false;
+
+    // When searching from Directory view, search across ALL active presets automatically
     const effectiveCat = (category === 'Directory' && tokens.length > 0) ? 'All' : category;
     if (!matchesPresetCategory(p, effectiveCat, favorites, recents)) return false;
-    if (engineFilter === 'webgl' && p.engine !== 'webgl') return false;
-    if (engineFilter === 'canvas' && p.engine === 'webgl') return false;
+    if (engineFilter === 'webgl' && !is3D(p)) return false;
+    if (engineFilter === 'cinema3d' && p.engine !== 'cinema3d') return false;
+    if (engineFilter === 'canvas' && is3D(p)) return false;
 
     if (tokens.length > 0) {
       const realm = getRealmForCategory(p.category);
-      const hay = `${p.name} ${p.tag || ''} ${p.category} ${p.id} ${p.engine === 'webgl' ? '3d webgl shader' : '2d canvas'} ${realm ? realm.name : ''}`.toLowerCase();
+      const engTokens = p.engine === 'cinema3d'
+        ? '3d cinema3d threejs hdr pbr webgl shader 3d hdr'
+        : (p.engine === 'webgl' ? '3d webgl shader glsl 5k' : '2d canvas deck');
+      const alias = PRESET_SEARCH_ALIASES[p.id] || '';
+      const hay = `${p.name} ${p.tag || ''} ${p.category} ${p.id} ${p.engineBadge || ''} ${p.tier || ''} ${alias} ${engTokens} ${realm ? realm.name : ''}`.toLowerCase();
       for (let i = 0; i < tokens.length; i++) {
         if (!hay.includes(tokens[i])) return false;
       }
@@ -417,17 +458,32 @@ export function filterAndSortPresets(allPresets, {
     return true;
   });
 
-  if (category === 'Recent' && sort === 'curated') {
+  if (tokens.length > 0 && sort === 'curated') {
+    // Pin upgraded Cinema 3D flagships #1 over legacy/shader counterparts on search
+    items = items.slice().sort((a, b) => {
+      const ra = TIER_SORT_RANK[a.tier] ?? 9;
+      const rb = TIER_SORT_RANK[b.tier] ?? 9;
+      if (ra !== rb) return ra - rb;
+      return (b.qualityScore || 0) - (a.qualityScore || 0);
+    });
+  } else if (category === 'Recent' && sort === 'curated') {
     const order = new Map(recents.map((id, idx) => [id, idx]));
     items = items.slice().sort((a, b) => (order.get(a.id) ?? 9999) - (order.get(b.id) ?? 9999));
+  } else if (sort === 'curated') {
+    items = items.slice().sort((a, b) => {
+      const ra = TIER_SORT_RANK[a.tier] ?? 9;
+      const rb = TIER_SORT_RANK[b.tier] ?? 9;
+      if (ra !== rb) return ra - rb;
+      return 0;
+    });
   } else if (sort === 'az') {
     items = items.slice().sort((a, b) => a.name.localeCompare(b.name));
   } else if (sort === 'za') {
     items = items.slice().sort((a, b) => b.name.localeCompare(a.name));
   } else if (sort === '3d-first') {
-    items = items.slice().sort((a, b) => (b.engine === 'webgl' ? 1 : 0) - (a.engine === 'webgl' ? 1 : 0));
+    items = items.slice().sort((a, b) => (is3D(b) ? 1 : 0) - (is3D(a) ? 1 : 0));
   } else if (sort === '2d-first') {
-    items = items.slice().sort((a, b) => (a.engine === 'webgl' ? 1 : 0) - (b.engine === 'webgl' ? 1 : 0));
+    items = items.slice().sort((a, b) => (is3D(a) ? 1 : 0) - (is3D(b) ? 1 : 0));
   } else if (sort === 'favorites-first') {
     const favSet = new Set(favorites);
     items = items.slice().sort((a, b) => (favSet.has(b.id) ? 1 : 0) - (favSet.has(a.id) ? 1 : 0));

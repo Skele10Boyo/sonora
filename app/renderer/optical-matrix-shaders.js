@@ -67,12 +67,35 @@ vec4 optMicroBeads(vec2 p, out vec2 beadId) {
   return vec4(f, dome, rim);
 }
 
-// Optional subtle EQ horizon whisper when user enables EQ Line
+// Smooth Preset-Default EQ horizon curve (7-tap Hann/Savitzky-Golay filter + slope-corrected AA)
+// Strictly suppressed (zero pixels drawn) whenever uShowEqLine <= 0.5 (Off or Custom EQ style).
 vec3 optEqOverlay(vec2 uv, vec3 col, vec3 tint) {
   if (uShowEqLine > 0.5) {
-    float sp = fft(clamp(gl_FragCoord.x / max(1.0, uRes.x), 0.02, 0.96));
-    float yEq = -0.43 + sp * 0.07;
-    col += tint * exp(-abs(uv.y - yEq) * 180.0) * (0.34 + sp * 0.68);
+    float nx = clamp(gl_FragCoord.x / max(1.0, uRes.x), 0.0, 1.0);
+    float edgeMask = smoothstep(0.03, 0.11, nx) * (1.0 - smoothstep(0.89, 0.97, nx));
+    float u = clamp(nx * 0.92 + 0.04, 0.04, 0.96);
+    float dx = 0.014;
+    // 7-tap smooth Hann/Savitzky-Golay spectral kernel (zero jagged bin stair-stepping)
+    float sM3 = fft(clamp(u - dx * 3.0, 0.01, 0.99));
+    float sM2 = fft(clamp(u - dx * 2.0, 0.01, 0.99));
+    float sM1 = fft(clamp(u - dx,       0.01, 0.99));
+    float s0  = fft(u);
+    float sP1 = fft(clamp(u + dx,       0.01, 0.99));
+    float sP2 = fft(clamp(u + dx * 2.0, 0.01, 0.99));
+    float sP3 = fft(clamp(u + dx * 3.0, 0.01, 0.99));
+    float sp = sM3 * 0.04 + sM2 * 0.11 + sM1 * 0.21 + s0 * 0.28 + sP1 * 0.21 + sP2 * 0.11 + sP3 * 0.04;
+    float spL = sM3 * 0.12 + sM2 * 0.28 + sM1 * 0.36 + s0 * 0.24;
+    float spR = s0 * 0.24 + sP1 * 0.36 + sP2 * 0.28 + sP3 * 0.12;
+    float ampScale = 0.095;
+    float yEq = -0.42 + pow(max(1e-5, sp), 0.92) * ampScale * edgeMask;
+    float slope = ((spR - spL) * ampScale) / max(0.01, dx * 3.0);
+    float perpD = abs(uv.y - yEq) / sqrt(1.0 + slope * slope * 0.25);
+    float px = 1.6 / max(240.0, min(uRes.x, uRes.y));
+    float core = 1.0 - smoothstep(px * 0.25, px * 1.75, perpD);
+    float glow = exp(-perpD / max(0.004, px * 5.6)) * 0.48;
+    float fill = (1.0 - smoothstep(yEq - 0.025, yEq + px, uv.y)) * smoothstep(-0.44, yEq, uv.y) * 0.12;
+    vec3 coreCol = mix(tint, vec3(1.0), 0.45);
+    col += (coreCol * core * 0.95 + tint * (glow + fill)) * edgeMask * (0.58 + sp * 0.65);
   }
   return col;
 }

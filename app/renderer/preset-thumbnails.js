@@ -5,6 +5,7 @@
 import { GRADIENTS, BASE } from './presets.js';
 import { SonoraCanvasEngine } from './canvas-engine.js';
 import { SonoraWebGLEngine } from './webgl-engine.js';
+import { SonoraCinemaEngine } from './cinema-engine.js';
 import { ambientBackdrop } from './ambient-backdrop.js';
 import {
   THUMB_CANVAS_W,
@@ -23,6 +24,7 @@ const PENDING_EL_META = new WeakMap();
 
 let offscreenCanvasEng = null;
 let offscreenGlEng = null;
+let offscreenCinemaEng = null;
 let showcasePool = null;
 
 const queue = [];
@@ -88,7 +90,19 @@ function getWebGLThumbEngine() {
     height: THUMB_GL_H,
   });
   offscreenGlEng.setShowEqLine?.(true);
+  offscreenGlEng.setStageLighting?.(1.04, 1.0, 0);
   return offscreenGlEng;
+}
+
+function getCinemaThumbEngine() {
+  if (offscreenCinemaEng) return offscreenCinemaEng;
+  offscreenCinemaEng = new SonoraCinemaEngine(null, {
+    offscreen: true,
+    width: THUMB_GL_W,
+    height: THUMB_GL_H,
+  });
+  offscreenCinemaEng.setStageLighting?.(1.04, 1.0, 0);
+  return offscreenCinemaEng;
 }
 
 function drawAmSpectrumPreview(ctx, w, h, preset, isLight) {
@@ -126,7 +140,7 @@ function drawAmSpectrumPreview(ctx, w, h, preset, isLight) {
   }
   ctx.restore();
 
-  const audio = getShowcaseAudioData(14, 24);
+  const audio = getShowcaseAudioData(18, 24);
 
   if (opt.radial) {
     const cx = w * 0.5;
@@ -366,7 +380,8 @@ function renderPresetToTargetCanvas(targetCanvas, preset, isLight) {
   } else if (preset.engine === 'webgl') {
     const glEng = getWebGLThumbEngine();
     glEng.setTheme(Boolean(isLight));
-    const audio = getShowcaseAudioData(14, 24);
+    glEng.setStageLighting?.(1.04, 1.0, 0);
+    const audio = getShowcaseAudioData(18, 24);
     const captured = glEng.renderThumbnail(preset.shaderMode || 'gaia', audio, 4.2);
     tctx.fillStyle = '#0c0b0a';
     tctx.fillRect(0, 0, tw, th);
@@ -376,6 +391,23 @@ function renderPresetToTargetCanvas(targetCanvas, preset, isLight) {
       const fb = tctx.createLinearGradient(0, 0, tw, th);
       fb.addColorStop(0, preset.palette?.[0] || '#171411');
       fb.addColorStop(1, preset.accent || '#dda050');
+      tctx.fillStyle = fb;
+      tctx.fillRect(0, 0, tw, th);
+    }
+  } else if (preset.engine === 'cinema3d') {
+    const cEng = getCinemaThumbEngine();
+    cEng.setTheme(Boolean(isLight));
+    cEng.setStageLighting?.(1.04, 1.0, 0);
+    const audio = getShowcaseAudioData(18, 24);
+    const captured = cEng.renderThumbnail(preset.cinemaMode || 'caldera-infrasound', audio, 3.6);
+    tctx.fillStyle = '#070606';
+    tctx.fillRect(0, 0, tw, th);
+    if (captured) {
+      tctx.drawImage(captured, 0, 0, captured.width, captured.height, 0, 0, tw, th);
+    } else {
+      const fb = tctx.createLinearGradient(0, 0, tw, th);
+      fb.addColorStop(0, preset.palette?.[0] || '#171411');
+      fb.addColorStop(1, preset.accent || '#ff6a2b');
       tctx.fillStyle = fb;
       tctx.fillRect(0, 0, tw, th);
     }
@@ -403,7 +435,7 @@ function drawCachedUrl(targetCanvas, url) {
 }
 
 function cacheKeyFor(preset, isLight) {
-  return `v12:${isLight ? 'L' : 'D'}:${preset.id}:${preset.engine}:${preset.canvasMode || preset.shaderMode || ''}:${preset.accent || preset.color || ''}:${preset.options?.gradient || ''}`;
+  return `v22:${isLight ? 'L' : 'D'}:${preset.id}:${preset.engine}:${preset.canvasMode || preset.shaderMode || preset.cinemaMode || ''}:${preset.accent || preset.color || ''}:${preset.options?.gradient || ''}`;
 }
 
 function bindScrollListener(rootEl) {
@@ -517,7 +549,8 @@ function pumpQueue() {
     if (!meta || meta.gen !== activeGeneration || meta.done) continue;
 
     const { preset, isLight, key } = meta;
-    if (preset.engine === 'webgl' && glCount >= 1) {
+    const isGpu = preset.engine === 'webgl' || preset.engine === 'cinema3d';
+    if (isGpu && glCount >= 1) {
       queue.unshift(el);
       queuedEls.add(el);
       break;
@@ -537,7 +570,7 @@ function pumpQueue() {
           THUMB_CACHE.set(key, url);
         }
         meta.done = true;
-        if (preset.engine === 'webgl') glCount++;
+        if (isGpu) glCount++;
       } catch (err) {
         console.warn('[SonoraThumb]', preset.id, err?.message || err);
       }

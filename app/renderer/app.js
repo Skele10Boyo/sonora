@@ -12,8 +12,12 @@ import {
   EQ_BANDS, EQ_PRESETS, SOUNDFIELD_MODES, DEFAULT_CUSTOM_GLSL,
 } from './presets.js';
 import {
-  GALLERY_REALMS, getSuiteMeta, computeSuiteCounts, filterAndSortPresets,
+  GALLERY_REALMS, ATLAS_TIER_GROUPS, getSuiteMeta, computeSuiteCounts, filterAndSortPresets,
 } from './gallery-taxonomy.js';
+import {
+  resolvePresetRedirect, getPlaybackPool, isArchivedPreset, buildTierAuditReport,
+  dedupeAndRankUpgrades, PRESET_SEARCH_ALIASES,
+} from './catalog-tiers.js';
 import {
   DIRECTORY_MODES, DEFAULT_DIRECTORY_MODE, normalizeDirectoryMode,
 } from './directory-modes-data.js';
@@ -28,13 +32,24 @@ import {
   resetGalleryThumbnails,
   pauseGalleryThumbnails,
 } from './preset-thumbnails.js';
+import { buildShowcaseAudioFrame } from './thumb-policy.js';
 import { SonoraWebGLEngine } from './webgl-engine.js';
+import { SonoraCinemaEngine } from './cinema-engine.js';
 import { SonoraMidiController } from './midi-engine.js';
 import {
   SONY_SVG_PATH,
   PLAYSTATION_SVG_PATH,
   PLAYSTATION_COLOR_PATHS,
 } from './brand-emblems.js';
+import {
+  EQ_MODE_META,
+  EQ_BIN_COUNT,
+  normalizeEqMode,
+  resolveEqRouting,
+  applyBallisticEqDamping,
+  extractLogSpectrumBins,
+  renderUnifiedEqOverlay,
+} from './eq-engine.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -192,6 +207,7 @@ Object.entries(GRADIENTS).forEach(([name, g]) => {
 const audio = new SonoraAudioEngine(analyzer);
 const canvasEngine = new SonoraCanvasEngine($('stageCanvas'));
 const webglEngine = new SonoraWebGLEngine($('stageGLWrap'));
+const cinemaEngine = new SonoraCinemaEngine($('stageCinemaWrap'));
 const midi = new SonoraMidiController(store.get('sonora.midiMap', null));
 const RECOLORABLE_CANVAS_MODES = new Set([
   'proq', 'vfd', 'crt', 'vectorscope', 'scope', 'ridge', 'halo', 'polar', 'silk',
@@ -221,6 +237,7 @@ const DOM = {
   stageAM: $('stageAM'),
   stageCanvas: $('stageCanvas'),
   stageGLWrap: $('stageGLWrap'),
+  stageCinemaWrap: $('stageCinemaWrap'),
   metersBar: $('metersBar'),
   sourceModal: $('sourceModal'),
   loupe: $('loupe'),
@@ -350,10 +367,28 @@ const migratedSnaps = (Array.isArray(rawSnaps) && rawSnaps.length ? rawSnaps : D
 
 const VALID_THEMES = ['dark', 'light', 'aero-dark', 'aero-light', 'vista-glass', 'win8-metro', 'sevastopol-amber', 'pipboy-phos'];
 const rawInitTheme = store.get('sonora.theme', 'dark');
+const DEFAULT_HERO_PRESET_ID = 'cin3d-caldera-infrasound';
+
+function readPresetFromHash() {
+  try {
+    const raw = String(window.location.hash || '').replace(/^#/, '');
+    if (!raw) return null;
+    const match = raw.match(/(?:^|&)preset=([^&]+)/);
+    return match ? decodeURIComponent(match[1]) : null;
+  } catch {
+    return null;
+  }
+}
+
+const hashInitPreset = readPresetFromHash();
+const rawSavedPreset = store.get('sonora.preset', null);
+const initialPresetId = hashInitPreset
+  ? normalizePresetId(hashInitPreset)
+  : (rawSavedPreset ? normalizePresetId(rawSavedPreset) : DEFAULT_HERO_PRESET_ID);
 
 const state = {
-  presetId: normalizePresetId(store.get('sonora.preset', 'glacier')),
-  last2DPresetId: normalizePresetId(store.get('sonora.last2DPreset', 'glacier')),
+  presetId: initialPresetId,
+  last2DPresetId: normalizePresetId(store.get('sonora.last2DPreset', 'hw-ta-e2000')),
   ui: normalizeShellId(store.get('sonora.ui', 'studio')),
   theme: VALID_THEMES.includes(rawInitTheme) ? rawInitTheme : 'dark',
   overrides: store.get('sonora.overrides', {}),
@@ -402,14 +437,29 @@ const state = {
   lightRig: store.get('sonora.lightRig', 'studio'),
   stageExp: store.get('sonora.stageExp', 1.0),
   stageBloom: store.get('sonora.stageBloom', 1.0),
+  colorTintHex: store.get('sonora.colorTintHex', ''),
+  colorTintStrength: store.get('sonora.colorTintStrength', 0.42),
+  eqMode: (() => {
+    const savedMode = store.get('sonora.eqMode', null);
+    if (savedMode !== null && savedMode !== undefined && savedMode !== '') {
+      return normalizeEqMode(savedMode);
+    }
+    const legacyStyle = store.get('sonora.eqLineStyle', 'off');
+    const legacyShow = store.get('sonora.showEqLine', true);
+    return normalizeEqMode(legacyStyle, legacyShow);
+  })(),
+  eqLineStyle: 'preset',
   loupeEnabled: store.get('sonora.loupe', true),
-  showEqLine: store.get('sonora.showEqLine', true),
+  showEqLine: true,
   perfHudOn: store.get('sonora.perfHud', false),
   keepAwake: store.get('sonora.keepAwake', true),
   driftOn: false,
   driftSeconds: store.get('sonora.driftSec', 30),
   category: 'Directory',
   engineFilter: 'all',
+  tierFilter: 'all',
+  showArchive: store.get('sonora.showArchive', false),
+  includeArchiveInPlayback: store.get('sonora.includeArchiveInPlayback', false),
   directoryMode: normalizeDirectoryMode(store.get('sonora.directoryMode', DEFAULT_DIRECTORY_MODE)),
   galleryView: store.get('sonora.galleryView', 'grid'),
   gallerySort: store.get('sonora.gallerySort', 'curated'),
@@ -420,14 +470,10 @@ const state = {
   selectedMicId: '',
   ghost: false,
   lastCaptureOpts: {},
+  deterministicFrozen: false,
 };
 
 webglEngine.setCustomShader(state.customGlsl);
-
-// Start in 2D preset on fresh boot so 0 MB of 3D GPU VRAM is allocated unless requested
-if (WORLD_3D_PRESETS.some((w) => w.id === state.presetId)) {
-  state.presetId = state.last2DPresetId || 'glacier';
-}
 
 const APP_ZERO_EQ = Object.freeze([0, 0, 0, 0, 0]);
 const PITCH_CANVAS_MODES = new Set([
@@ -549,6 +595,7 @@ function refreshActivePresetFlags(p) {
   activePreset = p;
   activePresetNeedsPitch = PITCH_CANVAS_MODES.has(p.canvasMode);
   activeHideLoupe = p.engine === 'webgl'
+    || p.engine === 'cinema3d'
     || HIDE_LOUPE_CATEGORIES.has(p.category)
     || (p.engine === 'am' && !!analyzer.radial)
     || HIDE_LOUPE_MODES.has(p.canvasMode);
@@ -581,6 +628,7 @@ function handleStageLayoutResize() {
   stageRect = null;
   canvasEngine.resize();
   webglEngine.resize();
+  cinemaEngine.resize();
   syncMetersBarCanvasSizes();
   wakeAmEngine(4);
 }
@@ -635,8 +683,14 @@ canvasEngine.showPeakCallouts = state.peakCallouts;
 canvasEngine.showFreqZones = state.showFreqZones;
 canvasEngine.proqMsOverlay = !!state.proqMsOverlay;
 canvasEngine.proqNormalize = !!state.proqNormalize;
-canvasEngine.setShowEqLine?.(state.showEqLine);
-webglEngine.setShowEqLine?.(state.showEqLine);
+const initialEqRouting = resolveEqRouting(state.eqMode);
+state.eqMode = initialEqRouting.eqMode;
+state.eqLineStyle = initialEqRouting.eqMode;
+state.showEqLine = initialEqRouting.allowPresetBuiltInEq;
+canvasEngine.setShowEqLine?.(initialEqRouting.allowPresetBuiltInEq);
+webglEngine.setShowEqLine?.(initialEqRouting.allowPresetBuiltInEq);
+cinemaEngine.setShowEqLine?.(initialEqRouting.allowPresetBuiltInEq);
+cinemaEngine.setEqLineStyle?.(initialEqRouting.eqMode);
 canvasEngine.onEqDrag = (band, db, hz, q) => setEqBandValue(band, db, hz, q);
 canvasEngine.onLimiterDrag = (db) => setLimiterCeiling(db, { silent: true });
 canvasEngine.onProqAction = (ev) => {
@@ -775,7 +829,10 @@ function dispatchFaceplateAction(action, param) {
       stepPreset(1);
       break;
     case 'randViz': {
-      const pool = allPresets();
+      const pool = getPlaybackPool(allPresets(), {
+        includeArchive: state.includeArchiveInPlayback,
+        currentPreset: activePreset,
+      });
       const pick = pool[(Math.random() * pool.length) | 0];
       if (pick) applyPreset(pick.id);
       break;
@@ -875,7 +932,8 @@ function optionsFor(preset) {
   if (isLightTheme() && merged.gradient === 'obsidian') {
     merged.gradient = 'obsidianLight';
   }
-  if (!state.showEqLine) {
+  const eqRouting = resolveEqRouting(state.eqMode);
+  if (!eqRouting.allowPresetBuiltInEq) {
     merged.lineWidth = 0;
     merged.outlineBars = false;
     merged.showPeakLine = false;
@@ -886,26 +944,172 @@ function optionsFor(preset) {
   return merged;
 }
 
-function setShowEqLine(on, { silent = false } = {}) {
-  state.showEqLine = !!on;
-  store.set('sonora.showEqLine', state.showEqLine);
-  canvasEngine.setShowEqLine?.(state.showEqLine);
-  webglEngine.setShowEqLine?.(state.showEqLine);
+const eqOverlaySmooth = new Float32Array(EQ_BIN_COUNT);
+const eqOverlayRaw = new Float32Array(EQ_BIN_COUNT);
+
+function parseTintHex(hex) {
+  if (!hex || typeof hex !== 'string') return [56, 189, 248];
+  let h = hex.trim().replace('#', '');
+  if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+  const n = parseInt(h, 16);
+  if (Number.isNaN(n) || h.length !== 6) return [56, 189, 248];
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function setColorTint(hex = '', strength = null, { silent = false } = {}) {
+  const cleanHex = typeof hex === 'string' && /^#[0-9a-f]{3,6}$/i.test(hex.trim()) ? hex.trim() : '';
+  const str = strength !== null && Number.isFinite(Number(strength))
+    ? Math.max(0, Math.min(0.80, Number(strength)))
+    : state.colorTintStrength;
+  state.colorTintHex = cleanHex;
+  state.colorTintStrength = str;
+  store.set('sonora.colorTintHex', state.colorTintHex);
+  store.set('sonora.colorTintStrength', state.colorTintStrength);
+
+  const effStrength = state.colorTintHex ? state.colorTintStrength : 0;
+  cinemaEngine.setColorTint?.(state.colorTintHex || null, effStrength);
+  webglEngine.setColorTint?.(state.colorTintHex || null, effStrength);
+  if (activePreset && activePreset.engine === 'canvas') {
+    const canRecolorCanvas = RECOLORABLE_CANVAS_MODES.has(activePreset.canvasMode);
+    canvasEngine.setAccentColor(state.colorTintHex || (canRecolorCanvas ? (state.overrides[activePreset.id]?.canvasColor || null) : null));
+  }
+
+  const dot = $('colorTrayDot');
+  if (dot) {
+    dot.style.background = state.colorTintHex
+      ? state.colorTintHex
+      : 'conic-gradient(from 0deg, #e6c48a, #38bdf8, #10b981, #8b5cf6, #f43f5e, #e6c48a)';
+  }
+  const btn = $('btnColorTray');
+  if (btn) btn.classList.toggle('active', Boolean(state.colorTintHex && effStrength > 0.01));
+
+  const sl = $('colorTintStrength');
+  if (sl && Number(sl.value) !== state.colorTintStrength) sl.value = String(state.colorTintStrength);
+  setText($('colorTintStrengthVal'), `${Math.round(state.colorTintStrength * 100)}%`);
+
+  const sw = $('colorTintSwatches');
+  if (sw) {
+    let matchedSwatch = false;
+    sw.querySelectorAll('.ct-swatch').forEach((b) => {
+      const match = (b.dataset.tint || '').toLowerCase() === state.colorTintHex.toLowerCase();
+      b.classList.toggle('active', match);
+      if (match) matchedSwatch = true;
+    });
+    const customLbl = sw.querySelector('.ct-custom');
+    if (customLbl) customLbl.classList.toggle('active', Boolean(state.colorTintHex && !matchedSwatch));
+  }
+  if (!silent) {
+    toast(state.colorTintHex ? `Stage Color Tint: ${state.colorTintHex.toUpperCase()}` : 'Stage Color Tint: Original Palette');
+  }
+  return { hex: state.colorTintHex || null, strength: effStrength };
+}
+
+function setEqMode(mode = 'preset', { silent = false } = {}) {
+  const routing = resolveEqRouting(mode);
+  const clean = routing.eqMode;
+  state.eqMode = clean;
+  state.eqLineStyle = clean;
+  state.showEqLine = routing.allowPresetBuiltInEq;
+
+  store.set('sonora.eqMode', clean);
+  store.set('sonora.eqLineStyle', clean);
+  store.set('sonora.showEqLine', routing.allowPresetBuiltInEq);
+
+  // Single-source-of-truth engine routing:
+  // built-in preset bottom EQ lines render ONLY when eqMode === 'preset' (100% suppressed for 'off' & custom styles!)
+  canvasEngine.setShowEqLine?.(routing.allowPresetBuiltInEq);
+  webglEngine.setShowEqLine?.(routing.allowPresetBuiltInEq);
+  cinemaEngine.setShowEqLine?.(routing.allowPresetBuiltInEq);
+  cinemaEngine.setEqLineStyle?.(clean);
+
+  const overlay = $('stageEqOverlay');
+  if (overlay) {
+    overlay.classList.toggle('hidden', !routing.renderCustomOverlay);
+    if (!routing.renderCustomOverlay) {
+      const ctx = overlay.getContext('2d');
+      if (ctx) ctx.clearRect(0, 0, overlay.width, overlay.height);
+    }
+  }
+
+  const meta = EQ_MODE_META[clean] || EQ_MODE_META.preset;
+  setText($('eqStyleReadout'), meta.label);
+  setText($('eqLineModeBadge'), meta.short);
+
   const btn = $('btnEqLine');
   if (btn) {
-    btn.classList.toggle('active', state.showEqLine);
-    btn.setAttribute('aria-pressed', state.showEqLine ? 'true' : 'false');
-    btn.title = state.showEqLine
-      ? 'Horizontal EQ / dynamic wave line ON — click to hide on affected presets'
-      : 'Horizontal EQ / dynamic wave line OFF — click to restore';
+    btn.classList.toggle('active', clean !== 'off');
+    btn.title = `EQ Line: ${meta.label} — click to switch mode`;
   }
+
+  const pills = $('eqModePills');
+  if (pills) {
+    pills.querySelectorAll('.eq-mode-opt').forEach((opt) => {
+      const isAct = opt.dataset.eqMode === clean;
+      opt.classList.toggle('active', isAct);
+      opt.setAttribute('aria-checked', isAct ? 'true' : 'false');
+    });
+  }
+
   if (activePreset && activePreset.engine === 'am') {
     try { analyzer.setOptions(optionsFor(activePreset)); } catch {}
     wakeAmEngine(6);
   }
   if (!silent) {
-    toast(state.showEqLine ? 'EQ / dynamic line enabled' : 'EQ / dynamic line hidden');
+    toast(`EQ Line: ${meta.label}`);
   }
+  return clean;
+}
+
+function setEqLineStyle(style = 'off', opts = {}) {
+  return setEqMode(style, opts);
+}
+
+function renderStageEqOverlay(data, dtSec = 0.01667, { deterministic = false } = {}) {
+  const canvas = $('stageEqOverlay');
+  if (!canvas) return;
+  const routing = resolveEqRouting(state.eqMode);
+  if (!routing.renderCustomOverlay) {
+    canvas.classList.add('hidden');
+    return;
+  }
+  canvas.classList.remove('hidden');
+
+  const rect = canvas.parentElement?.getBoundingClientRect?.() || { width: 1280, height: 720 };
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const targetW = Math.max(64, Math.round(rect.width * dpr));
+  const targetH = Math.max(64, Math.round(rect.height * dpr));
+  if (canvas.width !== targetW || canvas.height !== targetH) {
+    canvas.width = targetW;
+    canvas.height = targetH;
+  }
+
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  ctx.clearRect(0, 0, targetW, targetH);
+
+  const smoothed = extractLogSpectrumBins(data, eqOverlayRaw);
+  applyBallisticEqDamping(smoothed, eqOverlaySmooth, dtSec, { deterministic });
+  const rgb = parseTintHex(state.colorTintHex || activePreset?.accent || '#38bdf8');
+  renderUnifiedEqOverlay(ctx, targetW, targetH, dpr, routing.eqMode, eqOverlaySmooth, { rgb });
+}
+
+function setShowEqLine(on, { silent = false } = {}) {
+  return setEqMode(on ? (state.eqMode === 'off' ? 'preset' : state.eqMode) : 'off', { silent });
+}
+
+function getEqDiagnostics() {
+  const routing = resolveEqRouting(state.eqMode);
+  const overlay = $('stageEqOverlay');
+  return {
+    eqMode: routing.eqMode,
+    allowPresetBuiltInEq: routing.allowPresetBuiltInEq,
+    builtInSuppressed: routing.builtInSuppressed,
+    renderCustomOverlay: routing.renderCustomOverlay,
+    webglShowEqLine: Boolean(webglEngine.showEqLine),
+    canvasShowEqLine: Boolean(canvasEngine.showEqLine),
+    cinemaShowEqLine: Boolean(cinemaEngine.showEqLine),
+    overlayVisible: Boolean(overlay && !overlay.classList.contains('hidden')),
+  };
 }
 
 dynamicsTuner.onChange(() => {
@@ -928,10 +1132,64 @@ function toast(msg) {
 
 audio.onToast = toast;
 
-/* ---------------- Preset Application & Strict Zero-Waste Engine Switcher ---------------- */
-function applyPreset(id, { silent = false } = {}) {
-  if (typeof sovereignUX !== 'undefined') { sovereignUX?.syncAmbientPalette?.(id); }
-  const p = presetById(id);
+/* ---------------- Preset Application & Optical Crossfade Engine Switcher ---------------- */
+let engineSuspendTimer = 0;
+
+function suspendInactiveEngines(keepEngine) {
+  if (keepEngine !== 'webgl' && webglEngine.isMounted) {
+    webglEngine.suspend();
+  }
+  if (keepEngine !== 'cinema3d' && cinemaEngine.isMounted) {
+    cinemaEngine.suspend();
+  }
+  if (keepEngine !== 'canvas') {
+    canvasEngine.suspend();
+  }
+  if (keepEngine !== 'am') {
+    analyzer.toggleAnalyzer(false);
+  }
+  sync3DStatusUI();
+  updatePerfHudLabels();
+}
+
+function setShowArchive(on, { silent = false } = {}) {
+  state.showArchive = Boolean(on);
+  store.set('sonora.showArchive', state.showArchive);
+  const chk = $('chkShowArchive');
+  if (chk) chk.checked = state.showArchive;
+  syncAtlasArchiveToggle();
+  if ($('gallery')?.classList.contains('open')) {
+    if (state.directoryMode === 'atlas') {
+      renderAtlasSidebar();
+      renderGalleryGrid();
+    } else {
+      getDirectoryModesController().render();
+    }
+  }
+  if (!silent) {
+    toast(state.showArchive
+      ? 'Classic 2D Archive unlocked in Visuals Browser'
+      : 'Classic 2D Archive hidden — Curated Studio view active');
+  }
+}
+
+function setIncludeArchiveInPlayback(on, { silent = false } = {}) {
+  state.includeArchiveInPlayback = Boolean(on);
+  store.set('sonora.includeArchiveInPlayback', state.includeArchiveInPlayback);
+  const chk = $('chkArchiveInPlayback');
+  if (chk) chk.checked = state.includeArchiveInPlayback;
+  if (!silent) {
+    toast(state.includeArchiveInPlayback
+      ? 'Shuffle & Stepping now include Classic 2D Archive'
+      : 'Shuffle & Stepping restricted to Studio & Hardware Decks');
+  }
+}
+
+function applyPreset(id, { silent = false, allowArchived = false, immediate = false } = {}) {
+  const all = allPresets();
+  const normalizedId = normalizePresetId(id);
+  const resolved = resolvePresetRedirect(normalizedId, all, { allowArchived });
+  const p = presetById(resolved.resolvedId);
   state.presetId = p.id;
   store.set('sonora.preset', p.id);
 
@@ -941,7 +1199,7 @@ function applyPreset(id, { silent = false } = {}) {
   state.recents = nextRecents;
   store.set('sonora.recents', nextRecents);
 
-  if (p.engine !== 'webgl') {
+  if (p.engine !== 'webgl' && p.engine !== 'cinema3d') {
     state.last2DPresetId = p.id;
     store.set('sonora.last2DPreset', p.id);
   }
@@ -954,51 +1212,94 @@ function applyPreset(id, { silent = false } = {}) {
     swatch.style.boxShadow = `0 0 8px ${accent}`;
   }
 
+  if (engineSuspendTimer) {
+    clearTimeout(engineSuspendTimer);
+    engineSuspendTimer = 0;
+  }
+
   const light = isLightTheme();
-  if (p.engine === 'webgl') {
-    analyzer.toggleAnalyzer(false);
-    canvasEngine.suspend();
-    DOM.stageAM.classList.add('hidden-layer');
-    DOM.stageCanvas.classList.add('hidden-layer');
-    DOM.stageGLWrap.classList.remove('hidden-layer');
+  let mountedEngine = p.engine;
 
-    webglEngine.setQuality(state.glQuality);
-    webglEngine.setTheme(light);
-    webglEngine.setShowEqLine?.(state.showEqLine);
-    const mounted = webglEngine.mount(p.shaderMode || 'gaia');
-    if (!mounted) {
+  const eqRouting = resolveEqRouting(state.eqMode);
+  if (p.engine === 'cinema3d') {
+    cinemaEngine.setQuality(state.glQuality);
+    cinemaEngine.setTheme(light);
+    cinemaEngine.setShowEqLine?.(eqRouting.allowPresetBuiltInEq);
+    cinemaEngine.setEqLineStyle?.(eqRouting.eqMode);
+    cinemaEngine.setBallisticsMode?.(state.ballistics);
+    cinemaEngine.setTargetFps?.(state.targetFps);
+    cinemaEngine.setStageLighting(state.stageExp, state.stageBloom, ambientBackdrop.getRigIndex());
+    const mounted = cinemaEngine.mount(p.cinemaMode || 'caldera-infrasound');
+    if (mounted) {
+      DOM.stageAM.classList.add('hidden-layer');
+      DOM.stageCanvas.classList.add('hidden-layer');
       DOM.stageGLWrap.classList.add('hidden-layer');
-      DOM.stageCanvas.classList.remove('hidden-layer');
-      canvasEngine.setTheme(light);
-      canvasEngine.resume('silk');
-    }
-  } else {
-    if (webglEngine.isMounted) {
-      webglEngine.dispose();
-    }
-    DOM.stageGLWrap.classList.add('hidden-layer');
-
-    if (p.engine === 'canvas') {
-      analyzer.toggleAnalyzer(false);
+      DOM.stageCinemaWrap?.classList.remove('hidden-layer');
+    } else {
+      mountedEngine = 'canvas';
+      DOM.stageCinemaWrap?.classList.add('hidden-layer');
+      DOM.stageGLWrap.classList.add('hidden-layer');
       DOM.stageAM.classList.add('hidden-layer');
       DOM.stageCanvas.classList.remove('hidden-layer');
       canvasEngine.setTheme(light);
-      canvasEngine.resume(p.canvasMode || 'silk');
-    } else {
-      canvasEngine.suspend();
-      DOM.stageCanvas.classList.add('hidden-layer');
-      DOM.stageAM.classList.remove('hidden-layer');
-      analyzer.setOptions(optionsFor(p));
-      amWakeFrames = 8;
-      if (!document.hidden) {
-        analyzer.toggleAnalyzer(true);
-        try { analyzer.start?.(); } catch {}
-      }
+      canvasEngine.setShowEqLine?.(eqRouting.allowPresetBuiltInEq);
+      canvasEngine.resume('silk');
     }
+  } else if (p.engine === 'webgl') {
+    webglEngine.setQuality(state.glQuality);
+    webglEngine.setTheme(light);
+    webglEngine.setShowEqLine?.(eqRouting.allowPresetBuiltInEq);
+    webglEngine.setStageLighting(state.stageExp, state.stageBloom, ambientBackdrop.getRigIndex());
+    const mounted = webglEngine.mount(p.shaderMode || 'gaia');
+    if (mounted) {
+      DOM.stageAM.classList.add('hidden-layer');
+      DOM.stageCanvas.classList.add('hidden-layer');
+      DOM.stageCinemaWrap?.classList.add('hidden-layer');
+      DOM.stageGLWrap.classList.remove('hidden-layer');
+    } else {
+      mountedEngine = 'canvas';
+      DOM.stageGLWrap.classList.add('hidden-layer');
+      DOM.stageCinemaWrap?.classList.add('hidden-layer');
+      DOM.stageAM.classList.add('hidden-layer');
+      DOM.stageCanvas.classList.remove('hidden-layer');
+      canvasEngine.setTheme(light);
+      canvasEngine.setShowEqLine?.(eqRouting.allowPresetBuiltInEq);
+      canvasEngine.resume('silk');
+    }
+  } else if (p.engine === 'canvas') {
+    canvasEngine.setTheme(light);
+    canvasEngine.setShowEqLine?.(eqRouting.allowPresetBuiltInEq);
+    canvasEngine.resume(p.canvasMode || 'silk');
+    DOM.stageAM.classList.add('hidden-layer');
+    DOM.stageGLWrap.classList.add('hidden-layer');
+    DOM.stageCinemaWrap?.classList.add('hidden-layer');
+    DOM.stageCanvas.classList.remove('hidden-layer');
+  } else {
+    analyzer.setOptions(optionsFor(p));
+    amWakeFrames = 8;
+    if (!document.hidden) {
+      analyzer.toggleAnalyzer(true);
+      try { analyzer.start?.(); } catch {}
+    }
+    DOM.stageCanvas.classList.add('hidden-layer');
+    DOM.stageGLWrap.classList.add('hidden-layer');
+    DOM.stageCinemaWrap?.classList.add('hidden-layer');
+    DOM.stageAM.classList.remove('hidden-layer');
+  }
+
+  // Suspend outgoing engine after the 220ms optical crossfade (or immediately for deterministic renders)
+  if (immediate) {
+    suspendInactiveEngines(mountedEngine);
+  } else {
+    engineSuspendTimer = setTimeout(() => {
+      engineSuspendTimer = 0;
+      suspendInactiveEngines(mountedEngine);
+    }, 240);
   }
 
   refreshActivePresetFlags(p);
   syncStageBrandMark(p);
+  if (typeof sovereignUX !== 'undefined') { sovereignUX?.syncAmbientPalette?.(p.id); }
 
   setText($('presetName'), p.name);
   setText($('presetCatBadge'), p.category);
@@ -1038,7 +1339,11 @@ function applyPreset(id, { silent = false } = {}) {
   sync3DStatusUI();
   syncVisualControls();
   updatePerfHudLabels();
-  if (!silent) toast(`${p.name} — ${p.tag}`);
+  if (!silent) {
+    toast(resolved.redirectedFrom
+      ? `Upgraded to ${p.name} (${p.engineBadge}) — EQ & DSP preserved`
+      : `${p.name} — ${p.tag}`);
+  }
 }
 
 function syncStageBrandMark(p) {
@@ -1103,37 +1408,50 @@ function syncStageBrandMark(p) {
 }
 
 function unload3DEngine() {
+  if (engineSuspendTimer) {
+    clearTimeout(engineSuspendTimer);
+    engineSuspendTimer = 0;
+  }
   webglEngine.dispose();
-  const target = state.last2DPresetId || 'glacier';
-  applyPreset(target, { silent: true });
+  cinemaEngine.dispose();
+  const target = state.last2DPresetId || 'hw-ta-e2000';
+  applyPreset(target, { silent: true, immediate: true });
   sync3DStatusUI();
   toast('3D GPU Engine unloaded — 0 MB VRAM');
 }
 
 function sync3DStatusUI() {
-  const mounted = webglEngine.isMounted;
-  $('btnOpenVisuals')?.classList.toggle('active', mounted);
-  $('worldsDot')?.classList.toggle('mounted', mounted);
+  const cinemaActive = cinemaEngine.active && cinemaEngine.isMounted;
+  const webglActive = webglEngine.active && webglEngine.isMounted;
+  const mounted = cinemaActive || webglActive || webglEngine.isMounted || cinemaEngine.isMounted;
+  $('btnOpenVisuals')?.classList.toggle('active', cinemaActive || webglActive);
+  $('worldsDot')?.classList.toggle('mounted', cinemaActive || webglActive);
   $('btnUnload3D')?.classList.toggle('hidden', !mounted);
   const toolbar = $('worldsToolbar');
   if (toolbar) {
-    const showToolbar = mounted || state.category === '3D Worlds';
+    const showToolbar = mounted || state.category === '3D Worlds' || state.category === 'Cinema 3D Showcase';
     toolbar.classList.toggle('hidden', !showToolbar);
-    toolbar.classList.toggle('mounted', mounted);
+    toolbar.classList.toggle('mounted', cinemaActive || webglActive);
   }
-  if (!mounted && state.category !== '3D Worlds') {
+  if (!webglActive && state.category !== '3D Worlds') {
     $('shaderStudioWrap')?.classList.add('hidden');
   }
 
   const titleEl = $('worldsStatusTitle');
   const subEl = $('worldsStatusSub');
   if (titleEl && subEl) {
-    if (mounted) {
-      titleEl.textContent = `3D GPU Engine Active · ${activePreset.name} (${state.glQuality}× Scale)`;
-      subEl.textContent = 'WebGL is mounted for real-time 3D rendering. Drag on stage to orbit camera; double-click to recenter. Switch to any 2D preset or click "Unload 3D GPU" to free VRAM.';
+    if (cinemaActive) {
+      titleEl.textContent = `Cinema 3D HDR Engine Active · ${activePreset.name} (${state.glQuality}× Scale)`;
+      subEl.textContent = 'Three.js HDR PBR + ACES Filmic Bloom reusing a single persistent WebGL2 context. Drag on stage to orbit camera; double-click to recenter. Click "Unload 3D GPU" to release 100% of VRAM.';
+    } else if (webglActive) {
+      titleEl.textContent = `Precision 5K Shader Engine Active · ${activePreset.name} (${state.glQuality}× Scale)`;
+      subEl.textContent = 'WebGL2 shader pipeline active on persistent GPU context. Drag on stage to orbit camera; double-click to recenter. Click "Unload 3D GPU" to release VRAM.';
+    } else if (mounted) {
+      titleEl.textContent = '3D GPU Context Warm (Scene Disposed)';
+      subEl.textContent = 'Scene geometry and textures were disposed cleanly while keeping the GPU context warm for instant 220ms optical crossfades. Click "Unload 3D GPU" to fully release the context.';
     } else {
       titleEl.textContent = '3D GPU Engine Dormant (0 MB VRAM)';
-      subEl.textContent = '3D environments mount WebGL on demand and release 100% of GPU memory the instant you switch back to any 2D meter or hardware deck.';
+      subEl.textContent = '3D environments mount WebGL2 on demand with optical crossfades and clean resource disposal.';
     }
   }
 
@@ -1147,18 +1465,27 @@ function updateChipDirty() {
   $('presetChip')?.classList.toggle('dirty', dirty);
 }
 
+function getActivePlaybackList() {
+  return getPlaybackPool(allPresets(), {
+    includeArchive: state.includeArchiveInPlayback,
+    currentPreset: activePreset,
+  });
+}
+
 function stepPreset(delta) {
-  const list = activePreset.engine === 'webgl' ? WORLD_3D_PRESETS : all2DPresets();
+  const list = getActivePlaybackList();
+  if (!list.length) return;
   const idx = list.findIndex((p) => p.id === state.presetId);
   const nextIdx = ((idx >= 0 ? idx : 0) + delta + list.length) % list.length;
-  applyPreset(list[nextIdx].id);
+  applyPreset(list[nextIdx].id, { allowArchived: state.includeArchiveInPlayback });
 }
 
 function shufflePreset() {
-  const list = activePreset.engine === 'webgl' ? WORLD_3D_PRESETS : all2DPresets();
+  const list = getActivePlaybackList();
+  if (!list.length) return;
   let idx = Math.floor(Math.random() * list.length);
-  if (list[idx].id === state.presetId) idx = (idx + 1) % list.length;
-  applyPreset(list[idx].id);
+  if (list.length > 1 && list[idx].id === state.presetId) idx = (idx + 1) % list.length;
+  applyPreset(list[idx].id, { allowArchived: state.includeArchiveInPlayback });
 }
 
 /* ---------------- Auto-Drift Slideshow ---------------- */
@@ -1169,13 +1496,14 @@ function setDrift(on) {
   $('btnDrift')?.classList.toggle('active', state.driftOn);
   if (state.driftOn) {
     driftTimer = setInterval(() => {
-      if (document.hidden) return;
-      const list = all2DPresets();
+      if (document.hidden || state.deterministicFrozen) return;
+      const list = getActivePlaybackList();
+      if (!list.length) return;
       const favPool = list.filter((p) => state.favorites.includes(p.id));
       const pool = favPool.length >= 2 ? favPool : list;
       const idx = pool.findIndex((p) => p.id === state.presetId);
       const next = pool[(idx + 1) % pool.length] || list[0];
-      applyPreset(next.id, { silent: true });
+      applyPreset(next.id, { silent: true, allowArchived: state.includeArchiveInPlayback });
     }, state.driftSeconds * 1000);
     toast(`Auto-Drift enabled (every ${state.driftSeconds}s)`);
   } else {
@@ -1235,6 +1563,7 @@ function setTheme(theme, { silent = false } = {}) {
   ambientBackdrop.setTheme(light, state.theme);
   canvasEngine.setTheme(light, state.theme);
   webglEngine.setTheme(light);
+  cinemaEngine.setTheme(light);
   sovereignUX?.syncTheme?.(light, state.theme);
   if (activePreset.engine === 'am') {
     analyzer.setOptions(optionsFor(activePreset));
@@ -1269,6 +1598,7 @@ function setStageLighting(opts = {}, { silent = false } = {}) {
     bloom: state.stageBloom,
   });
   webglEngine.setStageLighting(state.stageExp, state.stageBloom, ambientBackdrop.getRigIndex());
+  cinemaEngine.setStageLighting(state.stageExp, state.stageBloom, ambientBackdrop.getRigIndex());
   sovereignUX?.syncStageLighting?.();
   document.querySelectorAll('#stageRigPills button').forEach((b) => {
     b.classList.toggle('active', b.dataset.rig === state.lightRig);
@@ -1384,6 +1714,9 @@ function setTargetFps(fps, { silent = false } = {}) {
     analyzer.maxFPS = amMax;
   }
 
+  // Propagate FPS budget to Cinema 3D FrameTimeGovernor
+  cinemaEngine.setTargetFps?.(state.targetFps);
+
   // Engage 128-sample (375 Hz quantum) AudioWorklet telemetry for 120-240+ FPS motion
   audio.setHighRateTelemetry(state.targetFps === 0 || state.targetFps >= 120);
   window.desktop?.setFrameRate?.(state.targetFps > 0 ? state.targetFps : 240);
@@ -1402,6 +1735,7 @@ function setTargetFps(fps, { silent = false } = {}) {
 function setBallistics(mode, { silent = false } = {}) {
   state.ballistics = audio.setBallistics(mode);
   store.set('sonora.ballistics', state.ballistics);
+  cinemaEngine.setBallisticsMode?.(state.ballistics);
   const smoothingMap = { fast: 0.34, precision: 0.54, smooth: 0.74, analog: 0.62 };
   if (activePreset.engine === 'am' && !(state.overrides[state.presetId] && 'smoothing' in state.overrides[state.presetId])) {
     analyzer.smoothing = smoothingMap[state.ballistics] ?? 0.54;
@@ -1774,19 +2108,24 @@ function getDirectoryModesController() {
       getActivePresetId: () => state.presetId,
       getFavorites: () => state.favorites,
       isLightTheme: () => isLightTheme(),
+      getShowArchive: () => state.showArchive,
+      setShowArchive: (on) => setShowArchive(on),
       getDirectoryMode: () => state.directoryMode,
       setDirectoryMode: (modeId) => setDirectoryMode(modeId),
-      onPickPreset: (preset, evt) => handlePresetPick(preset, evt),
+      onPickPreset: (preset, evt, opts) => handlePresetPick(preset, evt, opts),
       onToggleFavorite: (presetId) => toggleFavorite(presetId),
       onClose: () => closeGallery(),
       onShuffle: () => {
-        const pool = allPresets();
+        const pool = getPlaybackPool(allPresets(), {
+          includeArchive: state.includeArchiveInPlayback,
+          currentPreset: activePreset,
+        });
         if (!pool.length) return;
         let pick = pool[Math.floor(Math.random() * pool.length)];
         if (pool.length > 1 && pick.id === state.presetId) {
           pick = pool[(pool.indexOf(pick) + 1) % pool.length];
         }
-        applyPreset(pick.id);
+        applyPreset(pick.id, { allowArchived: state.includeArchiveInPlayback });
         closeGallery();
       },
       enqueueThumbnail: (canvas, preset, light) => enqueuePresetThumbnail(canvas, preset, light),
@@ -1849,11 +2188,12 @@ function setDirectoryMode(modeId, { openGalleryNow = false, silent = false } = {
 function createDirectoryModeSettingsSection() {
   const sec = document.createElement('div');
   sec.className = 'section dir-mode-settings-section';
+  const activeCount = allPresets().filter((p) => !isArchivedPreset(p)).length;
   sec.innerHTML = `
     <div class="dir-mode-section-head">
       <div>
         <div class="section-title" style="margin-bottom:2px">Directory Browser Style</div>
-        <div class="choice-sub">Choose how all 505 visuals are organized and browsed</div>
+        <div class="choice-sub">Choose how ${activeCount} studio visuals, decks &amp; 3D worlds are organized</div>
       </div>
       <button type="button" class="ghost-btn sm dir-mode-open-btn" data-open-dir-preview>Open Directory</button>
     </div>
@@ -1918,18 +2258,32 @@ function syncAtlasNowPlaying() {
   }
 }
 
+function syncAtlasArchiveToggle() {
+  const btn = $('btnAtlasArchiveToggle');
+  if (!btn) return;
+  const archiveCount = allPresets().filter((p) => isArchivedPreset(p)).length;
+  btn.textContent = state.showArchive
+    ? `Archive On (${archiveCount})`
+    : `Classic 2D Archive (${archiveCount})`;
+  btn.classList.toggle('active', state.showArchive);
+  btn.setAttribute('aria-pressed', state.showArchive ? 'true' : 'false');
+}
+
 function renderAtlasSidebar() {
   const quickEl = $('atlasQuickNav');
   const treeEl = $('atlasRealmTree');
   if (!quickEl || !treeEl) return;
 
   const all = allPresets();
-  const counts = computeSuiteCounts(all, state.favorites, state.recents);
-  setText($('atlasTotalCount'), String(all.length));
+  const visiblePool = state.showArchive ? all : all.filter((p) => !isArchivedPreset(p));
+  const counts = computeSuiteCounts(visiblePool, state.favorites, state.recents, { includeArchive: state.showArchive });
+  setText($('atlasTotalCount'), String(visiblePool.length));
+  syncAtlasArchiveToggle();
 
+  const visibleSuiteIds = new Set(visiblePool.map((p) => p.category));
   const quickViews = [
-    { id: 'Directory', label: 'Suite Directory', count: `${GALLERY_REALMS.reduce((s, r) => s + r.suites.length, 0)} suites` },
-    { id: 'All', label: 'All Visuals', count: String(counts.All) },
+    { id: 'Directory', label: 'Suite Directory', count: `${visibleSuiteIds.size} suites` },
+    { id: 'All', label: state.showArchive ? 'All Visuals' : 'All Studio & Decks', count: String(counts.All) },
     { id: 'Favorites', label: 'Favorites', count: String(counts.Favorites) },
     { id: 'Recent', label: 'Recently Used', count: String(counts.Recent) },
   ];
@@ -1948,31 +2302,52 @@ function renderAtlasSidebar() {
   const sf = (state.suiteFilter || '').trim().toLowerCase();
   treeEl.innerHTML = '';
 
-  GALLERY_REALMS.forEach((realm) => {
-    const matchingSuites = realm.suites.filter((s) => {
+  ATLAS_TIER_GROUPS.forEach((tierGroup) => {
+    if (tierGroup.id === 'archive' && !state.showArchive) return;
+
+    const tierPresets = visiblePool.filter((p) => p.tier === tierGroup.id);
+    if (!tierPresets.length) return;
+
+    const suiteMap = new Map();
+    for (const p of tierPresets) {
+      if (!suiteMap.has(p.category)) {
+        const meta = getSuiteMeta(p.category);
+        suiteMap.set(p.category, {
+          id: p.category,
+          desc: meta.desc || '',
+          accent: meta.accent || tierGroup.accent,
+          count: 0,
+        });
+      }
+      suiteMap.get(p.category).count++;
+    }
+
+    const matchingSuites = Array.from(suiteMap.values()).filter((s) => {
       if (!sf) return true;
-      return s.id.toLowerCase().includes(sf) || s.desc.toLowerCase().includes(sf) || realm.name.toLowerCase().includes(sf);
+      return s.id.toLowerCase().includes(sf)
+        || s.desc.toLowerCase().includes(sf)
+        || tierGroup.label.toLowerCase().includes(sf);
     });
     if (!matchingSuites.length) return;
 
     const group = document.createElement('div');
-    const isCollapsed = !sf && Boolean(state.collapsedRealms[realm.id]);
+    const isCollapsed = !sf && Boolean(state.collapsedRealms[tierGroup.id]);
     group.className = 'atlas-realm-group' + (isCollapsed ? ' collapsed' : '');
 
     const hdr = document.createElement('button');
     hdr.type = 'button';
-    hdr.className = 'atlas-realm-head';
+    hdr.className = 'atlas-realm-head atlas-tier-head';
     hdr.setAttribute('aria-expanded', isCollapsed ? 'false' : 'true');
-    const realmTotal = matchingSuites.reduce((sum, s) => sum + (counts[s.id] || 0), 0);
+    const tierTotal = matchingSuites.reduce((sum, s) => sum + s.count, 0);
     hdr.innerHTML = `
       <span class="atlas-realm-head-left">
         <span class="atlas-realm-chev" aria-hidden="true">▾</span>
-        <span class="atlas-nav-label">${escHtml(realm.name)}</span>
+        <span class="atlas-nav-label">${escHtml(tierGroup.label)}</span>
       </span>
-      <span class="atlas-nav-count mono">${realmTotal}</span>
+      <span class="atlas-nav-count mono">${tierTotal}</span>
     `;
     hdr.onclick = () => {
-      state.collapsedRealms[realm.id] = !state.collapsedRealms[realm.id];
+      state.collapsedRealms[tierGroup.id] = !state.collapsedRealms[tierGroup.id];
       renderAtlasSidebar();
     };
     group.appendChild(hdr);
@@ -1980,15 +2355,14 @@ function renderAtlasSidebar() {
     const list = document.createElement('div');
     list.className = 'atlas-realm-list';
     matchingSuites.forEach((suite) => {
-      const cnt = counts[suite.id] || 0;
       const sb = document.createElement('button');
       sb.type = 'button';
       sb.className = 'atlas-nav-btn' + (state.category === suite.id ? ' active' : '');
       sb.dataset.cat = suite.id;
-      sb.style.setProperty('--nav-accent', suite.accent || realm.accent || '#38bdf8');
+      sb.style.setProperty('--nav-accent', suite.accent || tierGroup.accent || '#38bdf8');
       sb.innerHTML = `
         <span class="atlas-nav-label">${escHtml(suite.id)}</span>
-        <span class="atlas-nav-count mono">${cnt}</span>
+        <span class="atlas-nav-count mono">${suite.count}</span>
       `;
       sb.onclick = () => selectAtlasCategory(suite.id, { clearSearch: true });
       list.appendChild(sb);
@@ -2007,16 +2381,16 @@ function buildCategoryStrip() {
   renderAtlasSidebar();
 }
 
-function handlePresetPick(picked, evt) {
+function handlePresetPick(picked, evt, opts = {}) {
   if (picked.id === '3d-custom-glsl') {
     state.category = '3D Worlds';
     renderAtlasSidebar();
     sync3DStatusUI();
     $('shaderStudioWrap')?.classList.remove('hidden');
-    applyPreset(picked.id);
+    applyPreset(picked.id, { allowArchived: Boolean(opts.allowArchived) });
     return;
   }
-  applyPreset(picked.id);
+  applyPreset(picked.id, { allowArchived: Boolean(opts.allowArchived || state.showArchive) });
   if (!(evt && evt.shiftKey)) {
     closeGallery();
   }
@@ -2024,23 +2398,26 @@ function handlePresetPick(picked, evt) {
 
 function createPresetCard(p, onPick) {
   const isFav = state.favorites.includes(p.id);
-  const engineLbl = p.engine === 'webgl' ? '3D' : '2D';
+  const badgeLbl = p.engineBadge || (p.engine === 'cinema3d' ? '3D HDR' : p.engine === 'webgl' ? 'GLSL 5K' : 'CLASSIC 2D');
+  const tierCls = `tier-${p.tier || 'archive'}`;
   const card = document.createElement('div');
   card.className = 'preset-card' + (p.id === state.presetId ? ' active' : '');
   card.setAttribute('role', 'button');
   card.tabIndex = 0;
   card.setAttribute('aria-label', `${p.name} — ${p.category}`);
   card.dataset.id = p.id;
+  card.dataset.tier = p.tier || 'archive';
   card.style.setProperty('--card-accent', p.accent || '#38bdf8');
   card.innerHTML = `
     <div class="card-thumb-wrap">
       <canvas width="448" height="252"></canvas>
+      <span class="tier-corner-tag ${escHtml(tierCls)}">${escHtml(badgeLbl)}</span>
       <button type="button" class="card-fav ${isFav ? 'fav' : ''}" title="Favorite visual" aria-label="Favorite ${escHtml(p.name)}">${isFav ? '★' : '☆'}</button>
     </div>
     <div class="card-meta">
       <div class="card-head-row">
         <div class="card-name">${escHtml(p.name)}</div>
-        <span class="card-cat mono">${escHtml(engineLbl)} · ${escHtml(p.category)}</span>
+        <span class="card-cat mono">${escHtml(p.category)}</span>
       </div>
       <div class="card-tag">${escHtml(p.tag)}</div>
     </div>
@@ -2057,11 +2434,11 @@ function createPresetCard(p, onPick) {
     }
   };
 
-  card.onclick = (e) => onPick(p, e);
+  card.onclick = (e) => onPick(p, e, { allowArchived: p.tier === 'archive' });
   card.onkeydown = (e) => {
     if ((e.key === 'Enter' || e.key === ' ') && !e.target.closest('button')) {
       e.preventDefault();
-      onPick(p, e);
+      onPick(p, e, { allowArchived: p.tier === 'archive' });
     }
   };
   return card;
@@ -2069,13 +2446,14 @@ function createPresetCard(p, onPick) {
 
 function createPresetRow(p, onPick) {
   const isFav = state.favorites.includes(p.id);
-  const engineLbl = p.engine === 'webgl' ? '3D' : '2D';
+  const badgeLbl = p.engineBadge || (p.engine === 'cinema3d' ? '3D HDR' : p.engine === 'webgl' ? 'GLSL 5K' : 'CLASSIC 2D');
   const row = document.createElement('div');
   row.className = 'preset-row' + (p.id === state.presetId ? ' active' : '');
   row.setAttribute('role', 'button');
   row.tabIndex = 0;
   row.setAttribute('aria-label', `${p.name} — ${p.category}`);
   row.dataset.id = p.id;
+  row.dataset.tier = p.tier || 'archive';
   row.style.setProperty('--card-accent', p.accent || '#38bdf8');
   row.innerHTML = `
     <div class="preset-row-thumb"><canvas width="224" height="126"></canvas></div>
@@ -2084,7 +2462,7 @@ function createPresetRow(p, onPick) {
       <div class="preset-row-tag">${escHtml(p.tag)}</div>
     </div>
     <span class="preset-row-suite">${escHtml(p.category)}</span>
-    <span class="preset-row-eng mono">${engineLbl}</span>
+    <span class="preset-row-eng mono">${escHtml(badgeLbl)}</span>
     <button type="button" class="preset-row-fav ${isFav ? 'fav' : ''}" title="Favorite visual" aria-label="Favorite ${escHtml(p.name)}">${isFav ? '★' : '☆'}</button>
   `;
 
@@ -2099,53 +2477,70 @@ function createPresetRow(p, onPick) {
     }
   };
 
-  row.onclick = (e) => onPick(p, e);
+  row.onclick = (e) => onPick(p, e, { allowArchived: p.tier === 'archive' });
   row.onkeydown = (e) => {
     if ((e.key === 'Enter' || e.key === ' ') && !e.target.closest('button')) {
       e.preventDefault();
-      onPick(p, e);
+      onPick(p, e, { allowArchived: p.tier === 'archive' });
     }
   };
   return row;
 }
 
-function renderDirectoryView(grid, all, counts) {
+function renderDirectoryView(grid, visiblePool) {
   grid.classList.add('view-directory');
   grid.classList.remove('view-list');
 
   const activePresetObj = presetById(state.presetId);
   const frag = document.createDocumentFragment();
 
-  GALLERY_REALMS.forEach((realm) => {
+  ATLAS_TIER_GROUPS.forEach((tierGroup) => {
+    if (tierGroup.id === 'archive' && !state.showArchive) return;
+    const tierPresets = visiblePool.filter((p) => p.tier === tierGroup.id);
+    if (!tierPresets.length) return;
+
+    const suiteMap = new Map();
+    for (const p of tierPresets) {
+      if (!suiteMap.has(p.category)) {
+        const meta = getSuiteMeta(p.category);
+        suiteMap.set(p.category, {
+          id: p.category,
+          desc: meta.desc || tierGroup.desc,
+          accent: meta.accent || tierGroup.accent,
+          items: [],
+        });
+      }
+      suiteMap.get(p.category).items.push(p);
+    }
+    const suites = Array.from(suiteMap.values());
+
     const section = document.createElement('section');
     section.className = 'atlas-dir-realm';
 
-    const realmTotal = realm.suites.reduce((sum, s) => sum + (counts[s.id] || 0), 0);
     const header = document.createElement('div');
     header.className = 'atlas-dir-realm-head';
     header.innerHTML = `
-      <h3>${escHtml(realm.name)}</h3>
-      <span class="atlas-dir-realm-count mono">${realm.suites.length} suites · ${realmTotal} visuals</span>
+      <h3>${escHtml(tierGroup.label)}</h3>
+      <span class="atlas-dir-realm-count mono">${suites.length} ${suites.length === 1 ? 'suite' : 'suites'} · ${tierPresets.length} visuals</span>
     `;
     section.appendChild(header);
 
     const cardsWrap = document.createElement('div');
     cardsWrap.className = 'atlas-dir-cards';
 
-    realm.suites.forEach((suite) => {
-      const cnt = counts[suite.id] || 0;
+    suites.forEach((suite) => {
       const isActiveSuite = activePresetObj && activePresetObj.category === suite.id;
-      const sampleNames = all.filter((p) => p.category === suite.id).slice(0, 3).map((p) => p.name);
+      const sampleNames = suite.items.slice(0, 3).map((p) => p.name);
 
       const card = document.createElement('button');
       card.type = 'button';
       card.className = 'atlas-suite-card' + (isActiveSuite ? ' has-active' : '');
       card.dataset.cat = suite.id;
-      card.style.setProperty('--suite-accent', suite.accent || realm.accent || '#38bdf8');
+      card.style.setProperty('--suite-accent', suite.accent || tierGroup.accent || '#38bdf8');
       card.innerHTML = `
         <div class="atlas-suite-card-head">
           <span class="atlas-suite-card-title">${escHtml(suite.id)}</span>
-          <span class="atlas-suite-card-count mono">${cnt}</span>
+          <span class="atlas-suite-card-count mono">${suite.items.length}</span>
         </div>
         <p class="atlas-suite-card-desc">${escHtml(suite.desc)}</p>
         ${sampleNames.length ? `<div class="atlas-suite-card-samples">${escHtml(sampleNames.join(' · '))}</div>` : ''}
@@ -2168,22 +2563,26 @@ function renderGalleryGrid() {
   grid.innerHTML = '';
 
   const all = allPresets();
+  const visiblePool = state.showArchive ? all : all.filter((p) => !isArchivedPreset(p));
   const q = state.search.trim();
-  const showDirectory = state.category === 'Directory' && !q && state.engineFilter === 'all';
+  const showDirectory = state.category === 'Directory' && !q && state.tierFilter === 'all' && state.engineFilter === 'all';
 
   $('btnClearPresetSearch')?.classList.toggle('hidden', !q);
+  syncAtlasArchiveToggle();
 
   const titleEl = $('atlasViewTitle');
   const descEl = $('atlasViewDesc');
   const badgeEl = $('galleryCountBadge');
 
   if (showDirectory) {
-    const counts = computeSuiteCounts(all, state.favorites, state.recents);
-    lastFilteredGalleryItems = all;
+    lastFilteredGalleryItems = visiblePool;
+    const suiteCount = new Set(visiblePool.map((p) => p.category)).size;
     setText(titleEl, 'Suite Directory');
-    setText(descEl, 'Select any realm or suite below to explore curated visualizers, scientific instruments, hardware decks, and 3D worlds.');
-    setText(badgeEl, `${all.length} visuals · ${GALLERY_REALMS.reduce((s, r) => s + r.suites.length, 0)} suites`);
-    renderDirectoryView(grid, all, counts);
+    setText(descEl, state.showArchive
+      ? 'Browsing Cinema 3D HDR flagships, precision 5K shaders, hardware decks, and Classic 2D Archive.'
+      : 'Browse Cinema 3D HDR flagships, precision 5K shaders, and reference hardware decks.');
+    setText(badgeEl, `${visiblePool.length} visuals · ${suiteCount} suites`);
+    renderDirectoryView(grid, visiblePool);
     return;
   }
 
@@ -2193,7 +2592,9 @@ function renderGalleryGrid() {
 
   const items = filterAndSortPresets(all, {
     category: state.category,
-    engineFilter: state.engineFilter,
+    engineFilter: state.tierFilter === 'all' ? state.engineFilter : 'all',
+    tierFilter: state.tierFilter,
+    includeArchive: state.showArchive,
     search: q,
     sort: state.gallerySort,
     favorites: state.favorites,
@@ -2203,12 +2604,16 @@ function renderGalleryGrid() {
   lastFilteredGalleryItems = items;
 
   if (q) {
-    const scopeLabel = state.category === 'Directory' || state.category === 'All' ? 'All Suites' : state.category;
+    const scopeLabel = state.category === 'Directory' || state.category === 'All'
+      ? (state.showArchive ? 'All Visuals + Archive' : 'Studio & Hardware Catalog')
+      : state.category;
     setText(titleEl, `Search: "${q}"`);
     setText(descEl, `Filtering across ${scopeLabel}. Press Shift+Click on any item to audition without closing.`);
   } else if (state.category === 'All') {
-    setText(titleEl, 'All Visuals');
-    setText(descEl, 'Complete Sonora catalog across every 2D studio instrument, hardware deck, and 3D WebGL world.');
+    setText(titleEl, state.showArchive ? 'All Visuals (Including Archive)' : 'Studio & Hardware Decks');
+    setText(descEl, state.showArchive
+      ? 'Full Sonora catalog including opt-in Classic 2D Archive visuals.'
+      : 'Curated Cinema 3D HDR flagships, precision 5K shaders, and reference hardware decks.');
   } else if (state.category === 'Favorites') {
     setText(titleEl, 'Favorites');
     setText(descEl, 'Your starred visualizers and instruments saved across sessions.');
@@ -2639,7 +3044,10 @@ function syncVisualControls() {
     const titleEl = $('customNoteTitle');
     const descEl = $('customNoteDesc');
     if (titleEl && descEl) {
-      if (p.engine === 'webgl') {
+      if (p.engine === 'cinema3d') {
+        titleEl.textContent = `Cinema 3D HDR · ${p.name}`;
+        descEl.textContent = 'Three.js WebGL2 HDR PBR pipeline with ACES Filmic bloom, volumetric lighting, and GPU particle physics. Drag on stage to orbit camera; double-click to recenter.';
+      } else if (p.engine === 'webgl') {
         titleEl.textContent = `3D Environment · ${p.name}`;
         descEl.textContent = 'Drag on stage to orbit camera; double-click to recenter. Open Visuals → 3D Worlds (W) to adjust render scale, edit GLSL shaders, or unload VRAM.';
       } else if (isDeck) {
@@ -3043,6 +3451,20 @@ function buildWindowTab() {
         <label class="switch"><input type="checkbox" id="chkPerfHud" ${state.perfHudOn ? 'checked' : ''}><span></span></label>
       </div>
       <div class="ctrl-row">
+        <div>
+          <label>Show Classic 2D Archive in Browser</label>
+          <div class="choice-sub">Opt-in legacy 2D vault across all 6 directory modes</div>
+        </div>
+        <label class="switch"><input type="checkbox" id="chkShowArchive" ${state.showArchive ? 'checked' : ''}><span></span></label>
+      </div>
+      <div class="ctrl-row">
+        <div>
+          <label>Include Classic Archive in Shuffle/Stepping</label>
+          <div class="choice-sub">Allow Prev/Next, Shuffle &amp; Auto-Drift to visit archived 2D presets</div>
+        </div>
+        <label class="switch"><input type="checkbox" id="chkArchiveInPlayback" ${state.includeArchiveInPlayback ? 'checked' : ''}><span></span></label>
+      </div>
+      <div class="ctrl-row">
         <label>Auto-Drift Interval</label>
         <div class="select-wrap">
           <select id="selDriftSec">
@@ -3098,6 +3520,8 @@ function buildWindowTab() {
     if (!state.loupeEnabled) DOM.loupe.classList.add('hidden');
   };
   $('chkPerfHud').onchange = (e) => setPerfHud(e.target.checked);
+  $('chkShowArchive').onchange = (e) => setShowArchive(e.target.checked);
+  $('chkArchiveInPlayback').onchange = (e) => setIncludeArchiveInPlayback(e.target.checked);
 
   const driftSel = $('selDriftSec');
   driftSel.value = String(state.driftSeconds);
@@ -3153,7 +3577,8 @@ function setPerfHud(on, { silent = false } = {}) {
 
 function updatePerfHudLabels() {
   const p = activePreset;
-  const baseName = p.engine === 'webgl' ? 'WebGL 3D'
+  const baseName = p.engine === 'cinema3d' ? 'Cinema 3D HDR'
+    : p.engine === 'webgl' ? 'WebGL 3D'
     : p.category === 'Hardware Decks' ? 'Hardware VFD'
     : p.engine === 'canvas' ? 'Studio 2D' : 'audioMotion';
   const threadTag = audio.workletActive
@@ -3161,7 +3586,11 @@ function updatePerfHudLabels() {
     : (wasmDsp.active ? 'Rust SIMD' : 'JS');
   setText(DOM.perfEngine, `${baseName} · ${threadTag}`);
 
-  if (webglEngine.isMounted) {
+  if (cinemaEngine.isMounted) {
+    const tel = cinemaEngine.getTelemetry();
+    setText(DOM.perfGpu, `Cinema 3D GPU: ${tel.calls} calls · ${(tel.triangles / 1000).toFixed(0)}k tris`);
+    DOM.perfGpu.className = 'perf-active-gpu';
+  } else if (webglEngine.isMounted) {
     setText(DOM.perfGpu, `3D GPU: Active (${state.glQuality}×)`);
     DOM.perfGpu.className = 'perf-active-gpu';
   } else {
@@ -3518,18 +3947,17 @@ function getCommandEntries() {
     { label: 'Play 1.00 kHz Reference Sine Tone', kind: 'Test Signal', run: () => { audio.startSynth('tone1k'); dismissEmptyCue(); } },
     { label: 'Play Nocturne Ambient Synth', kind: 'Test Signal', run: () => { audio.startSynth('nocturne'); dismissEmptyCue(); } },
   ];
-  all2DPresets().forEach((p) => {
+  const cmdPool = dedupeAndRankUpgrades(
+    allPresets().filter((p) => state.showArchive || !isArchivedPreset(p)),
+    { includeArchive: state.showArchive, query: '' },
+  );
+  cmdPool.forEach((p) => {
+    const alias = PRESET_SEARCH_ALIASES[p.id] ? ` ${PRESET_SEARCH_ALIASES[p.id]}` : '';
     list.push({
       label: `${p.name} — ${p.tag}`,
-      kind: p.category,
-      run: () => applyPreset(p.id),
-    });
-  });
-  WORLD_3D_PRESETS.forEach((p) => {
-    list.push({
-      label: `${p.name} — ${p.tag}`,
-      kind: p.category || '3D Worlds',
-      run: () => applyPreset(p.id),
+      searchText: `${p.name} ${p.tag || ''} ${p.category || ''} ${p.engineBadge || ''} ${p.id}${alias}`.toLowerCase(),
+      kind: p.engineBadge || p.category,
+      run: () => applyPreset(p.id, { allowArchived: p.tier === 'archive' }),
     });
   });
   UI_SHELLS.forEach((s) => {
@@ -3614,7 +4042,7 @@ function renderCmdList(query) {
   const q = query.trim().toLowerCase();
   const entries = getCommandEntries();
   cmdFiltered = (q
-    ? entries.filter((e) => e.label.toLowerCase().includes(q) || e.kind.toLowerCase().includes(q))
+    ? entries.filter((e) => (e.searchText || `${e.label} ${e.kind}`.toLowerCase()).includes(q))
     : entries
   ).slice(0, 30);
   cmdIndex = Math.min(cmdIndex, Math.max(0, cmdFiltered.length - 1));
@@ -3730,6 +4158,7 @@ function importPresetsJson(file) {
 /* ---------------- Clean PNG Snapshot & 60fps WebM Video Capture ---------------- */
 function getActiveCanvas() {
   const p = activePreset;
+  if (p.engine === 'cinema3d' && cinemaEngine.isMounted && cinemaEngine.canvas) return cinemaEngine.canvas;
   if (p.engine === 'webgl' && webglEngine.isMounted && webglEngine.canvas) return webglEngine.canvas;
   if (p.engine === 'canvas') return DOM.stageCanvas;
   return DOM.stageAM.querySelector('canvas');
@@ -3738,7 +4167,9 @@ function getActiveCanvas() {
 async function takeSnapshot() {
   const srcCanvas = getActiveCanvas();
   if (!srcCanvas || srcCanvas.width <= 1) return;
-  if (activePreset.engine === 'webgl' && webglEngine.isMounted) {
+  if (activePreset.engine === 'cinema3d' && cinemaEngine.isMounted) {
+    cinemaEngine.renderForSnapshot();
+  } else if (activePreset.engine === 'webgl' && webglEngine.isMounted) {
     webglEngine.renderForSnapshot();
   }
 
@@ -5062,9 +5493,78 @@ function wireUI() {
       dismissEmptyCue();
     }
   };
-  if ($('btnEqLine')) {
-    $('btnEqLine').onclick = () => setShowEqLine(!state.showEqLine);
-    setShowEqLine(state.showEqLine, { silent: true });
+  // Unified Single-Source-of-Truth EQ Line Popover (Bottom Dock)
+  const btnEqLine = $('btnEqLine');
+  const eqLinePopover = $('eqLinePopover');
+  if (btnEqLine && eqLinePopover) {
+    const closeEqPopover = () => {
+      eqLinePopover.classList.add('hidden');
+      btnEqLine.setAttribute('aria-expanded', 'false');
+    };
+    btnEqLine.onclick = (e) => {
+      e.stopPropagation();
+      const willOpen = eqLinePopover.classList.contains('hidden');
+      eqLinePopover.classList.toggle('hidden', !willOpen);
+      btnEqLine.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+    };
+    eqLinePopover.onclick = (e) => e.stopPropagation();
+    document.addEventListener('pointerdown', (e) => {
+      if (!eqLinePopover.classList.contains('hidden') && !e.target.closest?.('#eqLineWrap')) {
+        closeEqPopover();
+      }
+    });
+    $('eqModePills')?.querySelectorAll('.eq-mode-opt').forEach((opt) => {
+      opt.onclick = () => {
+        setEqMode(opt.dataset.eqMode || 'preset');
+        closeEqPopover();
+      };
+    });
+    setEqMode(state.eqMode, { silent: true });
+  }
+
+  // Global Top-Bar Color Tint & Palette Tray (Strictly Stage Color Tint)
+  const btnColorTray = $('btnColorTray');
+  const colorPopover = $('colorTrayPopover');
+  if (btnColorTray && colorPopover) {
+    const closeColorTray = () => {
+      colorPopover.classList.add('hidden');
+      btnColorTray.setAttribute('aria-expanded', 'false');
+    };
+    btnColorTray.onclick = (e) => {
+      e.stopPropagation();
+      const willOpen = colorPopover.classList.contains('hidden');
+      colorPopover.classList.toggle('hidden', !willOpen);
+      btnColorTray.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+    };
+    colorPopover.onclick = (e) => e.stopPropagation();
+    document.addEventListener('pointerdown', (e) => {
+      if (!colorPopover.classList.contains('hidden') && !e.target.closest?.('#colorTrayWrap')) {
+        closeColorTray();
+      }
+    });
+    $('colorTintSwatches')?.querySelectorAll('.ct-swatch').forEach((btn) => {
+      btn.onclick = () => {
+        const hex = btn.dataset.tint || '';
+        setColorTint(hex, hex ? Math.max(0.28, state.colorTintStrength || 0.42) : 0);
+      };
+    });
+    const customIn = $('colorTintCustom');
+    if (customIn) {
+      customIn.oninput = () => setColorTint(customIn.value, Math.max(0.28, state.colorTintStrength || 0.42), { silent: true });
+    }
+    const strSl = $('colorTintStrength');
+    if (strSl) {
+      strSl.oninput = () => {
+        const val = Number(strSl.value) || 0;
+        const hex = state.colorTintHex || $('colorTintCustom')?.value || '#38bdf8';
+        setColorTint(val > 0.01 ? hex : '', val, { silent: true });
+      };
+    }
+    const rstBtn = $('btnColorTintReset');
+    if (rstBtn) {
+      rstBtn.onclick = () => setColorTint('', 0.42);
+    }
+    setColorTint(state.colorTintHex, state.colorTintStrength, { silent: true });
   }
   $('btnPrevTrack').onclick = () => audio.prevTrack();
   $('btnNextTrack').onclick = () => audio.nextTrack();
@@ -5183,13 +5683,16 @@ function wireUI() {
   const btnSurprise = $('btnGallerySurprise');
   if (btnSurprise) {
     btnSurprise.onclick = () => {
-      const pool = lastFilteredGalleryItems.length ? lastFilteredGalleryItems : allPresets();
+      const candidatePool = lastFilteredGalleryItems.length
+        ? lastFilteredGalleryItems.filter((p) => state.includeArchiveInPlayback || !isArchivedPreset(p))
+        : [];
+      const pool = candidatePool.length ? candidatePool : getActivePlaybackList();
       if (!pool.length) return;
       let pick = pool[Math.floor(Math.random() * pool.length)];
       if (pool.length > 1 && pick.id === state.presetId) {
         pick = pool[(pool.indexOf(pick) + 1) % pool.length];
       }
-      applyPreset(pick.id);
+      applyPreset(pick.id, { allowArchived: state.includeArchiveInPlayback });
       closeGallery();
     };
   }
@@ -5197,15 +5700,22 @@ function wireUI() {
   if (engPills) {
     engPills.querySelectorAll('button').forEach((b) => {
       b.onclick = () => {
+        state.tierFilter = b.dataset.tier || 'all';
         state.engineFilter = b.dataset.eng || 'all';
         engPills.querySelectorAll('button').forEach((el) => el.classList.toggle('active', el === b));
-        if (state.category === 'Directory' && state.engineFilter !== 'all') {
+        if (state.category === 'Directory' && state.tierFilter !== 'all') {
           state.category = 'All';
           renderAtlasSidebar();
         }
         renderGalleryGrid();
       };
     });
+  }
+  const btnAtlasArchive = $('btnAtlasArchiveToggle');
+  if (btnAtlasArchive) {
+    btnAtlasArchive.onclick = () => {
+      setShowArchive(!state.showArchive);
+    };
   }
   $('btnExportPresets').onclick = exportPresetsJson;
   $('btnImportPresets').onclick = () => $('importInput').click();
@@ -5215,6 +5725,7 @@ function wireUI() {
       state.glQuality = Number(b.dataset.q);
       store.set('sonora.glQuality', state.glQuality);
       webglEngine.setQuality(state.glQuality);
+      cinemaEngine.setQuality(state.glQuality);
       sync3DStatusUI();
       updatePerfHudLabels();
       toast(`3D Render Scale: ${state.glQuality}×`);
@@ -5500,7 +6011,7 @@ function dbToNorm(db) {
 }
 
 function scheduleNextTick() {
-  if (!rafPending && !document.hidden) {
+  if (!rafPending && !document.hidden && !state.deterministicFrozen) {
     rafPending = true;
     requestAnimationFrame(tick);
   }
@@ -5508,7 +6019,7 @@ function scheduleNextTick() {
 
 function tick(t) {
   rafPending = false;
-  if (document.hidden) return;
+  if (document.hidden || state.deterministicFrozen) return;
 
   // Drift-compensated frame pacing when user selects a specific cap < 240 FPS;
   // when targetFps === 0 (Auto VSync) or 240, render every single rAF natively up to 240Hz+
@@ -5525,7 +6036,7 @@ function tick(t) {
   lastRenderMs = t;
 
   const needPitch = activePresetNeedsPitch || state.surfPitch || state.ui === 'console' || state.ui === 'meters';
-  const needWave = canvasEngine.needsWave() || webglEngine.active || state.ui === 'meters';
+  const needWave = canvasEngine.needsWave() || webglEngine.active || cinemaEngine.active || state.ui === 'meters';
   const data = audio.sample(t, canvasEngine.needsStereoFreq(), needPitch, needWave, dtSec, canvasEngine.needsPreSpec(), canvasEngine.needsMsSpec());
 
   if (activePreset.engine === 'am') {
@@ -5549,11 +6060,13 @@ function tick(t) {
     }
   }
 
-  const tuned = (canvasEngine.active || (webglEngine.active && webglEngine.isMounted))
+  const tuned = (canvasEngine.active || (webglEngine.active && webglEngine.isMounted) || (cinemaEngine.active && cinemaEngine.isMounted))
     ? dynamicsTuner.process(data, dtSec)
     : null;
   if (canvasEngine.active) {
     canvasEngine.render(tuned.data, t, tuned.dt);
+  } else if (cinemaEngine.active && cinemaEngine.isMounted) {
+    cinemaEngine.render(tuned.data, t, tuned.dt);
   } else if (webglEngine.active && webglEngine.isMounted) {
     webglEngine.render(tuned.data, t, tuned.dt);
   } else {
@@ -5564,6 +6077,8 @@ function tick(t) {
     dynamicsTuner.liveEnergy += (amE - dynamicsTuner.liveEnergy) * (1 - Math.exp(-dtSec * rate));
     if (dynamicsTuner.liveEnergy < 0.001) dynamicsTuner.liveEnergy = 0;
   }
+
+  renderStageEqOverlay(tuned ? tuned.data : data, dtSec);
 
   if (state.ui === 'meters') {
     renderMetersBar(data);
@@ -5649,17 +6164,152 @@ function tick(t) {
   scheduleNextTick();
 }
 
+/* ---------------- Permanent Deterministic Frame Harness ---------------- */
+function scaleShowcaseAudioFrame(baseFrame, energy = 0.85) {
+  const rawE = Number(energy);
+  const e = Number.isFinite(rawE) ? Math.max(0.0, Math.min(1.5, rawE)) : 0.85;
+  const scaled = {
+    ...baseFrame,
+    specSmooth: new Float32Array(baseFrame.specSmooth.length),
+    specFloat: new Float32Array(baseFrame.specFloat.length),
+    specPeaks: new Float32Array(baseFrame.specPeaks.length),
+    freqMain: new Uint8Array(baseFrame.freqMain.length),
+    timeL: new Float32Array(baseFrame.timeL ? baseFrame.timeL.length : 1024),
+    timeR: new Float32Array(baseFrame.timeR ? baseFrame.timeR.length : 1024),
+    bass: Math.min(1, baseFrame.bass * e),
+    mid: Math.min(1, baseFrame.mid * e),
+    high: Math.min(1, baseFrame.high * e),
+    rmsL: Math.min(1, baseFrame.rmsL * e),
+    rmsR: Math.min(1, baseFrame.rmsR * e),
+    rmsLin: Math.min(1, baseFrame.rmsLin * e),
+    dbL: e <= 0.001 ? -60 : baseFrame.dbL,
+    dbR: e <= 0.001 ? -60 : baseFrame.dbR,
+  };
+  for (let i = 0; i < baseFrame.specSmooth.length; i++) {
+    const v = Math.min(1, baseFrame.specSmooth[i] * e);
+    scaled.specSmooth[i] = v;
+    scaled.specFloat[i] = Math.min(1, baseFrame.specFloat[i] * e);
+    scaled.specPeaks[i] = Math.min(1, baseFrame.specPeaks[i] * e);
+    scaled.freqMain[i] = Math.min(255, Math.round(v * 255));
+  }
+  if (baseFrame.timeL) {
+    for (let i = 0; i < baseFrame.timeL.length; i++) {
+      scaled.timeL[i] = baseFrame.timeL[i] * e;
+      scaled.timeR[i] = (baseFrame.timeR ? baseFrame.timeR[i] : baseFrame.timeL[i]) * e;
+    }
+  }
+  return scaled;
+}
+
+function renderDeterministicFrame(presetId, {
+  width = 0,
+  height = 0,
+  energy = 0.85,
+  t = 3.2,
+  freeze = true,
+  allowArchived = true,
+  resetBallistics = true,
+  warmupSteps = null,
+  debugPass = null,
+} = {}) {
+  state.deterministicFrozen = Boolean(freeze);
+  const targetId = presetId || state.presetId;
+  if (targetId && (targetId !== state.presetId || engineSuspendTimer)) {
+    applyPreset(targetId, { silent: true, allowArchived, immediate: true });
+  } else {
+    suspendInactiveEngines(activePreset.engine);
+  }
+  dismissEmptyCue();
+
+  const timeSec = Math.max(0, Number(t) || 0);
+  const stepPhase = Math.floor(timeSec * 12) % 24;
+  const frame = scaleShowcaseAudioFrame(buildShowcaseAudioFrame(stepPhase, 24), energy);
+  const timeMs = timeSec * 1000;
+  const dt = 1 / 60;
+
+  let ballisticsSnap = null;
+  let telemetry = null;
+
+  if (activePreset.engine === 'cinema3d' && cinemaEngine.isMounted) {
+    if (width > 0 && height > 0) {
+      cinemaEngine.renderer?.setSize(width, height, false);
+      cinemaEngine.composer?.setSize(width, height);
+      if (cinemaEngine.camera) {
+        cinemaEngine.camera.aspect = width / height;
+        cinemaEngine.camera.updateProjectionMatrix();
+      }
+      if (cinemaEngine.bloomPass?.resolution?.set) {
+        cinemaEngine.bloomPass.resolution.set(Math.max(64, Math.floor(width * 0.5)), Math.max(64, Math.floor(height * 0.5)));
+      }
+      if (cinemaEngine.finishPass?.uniforms?.uResolution?.value) {
+        cinemaEngine.finishPass.uniforms.uResolution.value.set(width, height);
+      }
+    } else {
+      cinemaEngine.resize();
+    }
+    if (resetBallistics) {
+      cinemaEngine.ballistics.reset(Math.max(0, timeSec - dt * 2));
+      const steps = warmupSteps !== null ? Number(warmupSteps) : 52;
+      if (steps > 0) {
+        cinemaEngine.warmupScene(steps, frame);
+      }
+      cinemaEngine.render(frame, Math.max(0, timeMs - 16.67), dt, { force: true, debugPass: 'beauty' });
+    } else if (warmupSteps && Number(warmupSteps) > 0) {
+      cinemaEngine.warmupScene(Number(warmupSteps), frame);
+    }
+    cinemaEngine.render(frame, timeMs, dt, { force: true, debugPass });
+    ballisticsSnap = { ...cinemaEngine.ballistics.state };
+    telemetry = cinemaEngine.getTelemetry();
+  } else if (activePreset.engine === 'webgl' && webglEngine.isMounted) {
+    webglEngine.resize();
+    webglEngine.render(frame, timeMs, dt);
+    telemetry = { engine: 'webgl', shaderMode: activePreset.shaderMode, isMounted: webglEngine.isMounted };
+  } else if (activePreset.engine === 'canvas') {
+    canvasEngine.resize();
+    canvasEngine.render(frame, timeMs, dt);
+    telemetry = { engine: 'canvas', canvasMode: activePreset.canvasMode, active: canvasEngine.active };
+  } else {
+    telemetry = { engine: 'am', active: true };
+  }
+
+  renderStageEqOverlay(frame, dt, { deterministic: true });
+
+  return {
+    presetId: activePreset.id,
+    name: activePreset.name,
+    tier: activePreset.tier,
+    engineBadge: activePreset.engineBadge,
+    engine: activePreset.engine,
+    physicalScaleTier: activePreset.physicalScaleTier,
+    t: timeSec,
+    energy,
+    debugPass: debugPass || cinemaEngine.debugPass,
+    frozen: state.deterministicFrozen,
+    ballistics: ballisticsSnap,
+    telemetry,
+  };
+}
+
+function unfreezeDeterministicLoop() {
+  state.deterministicFrozen = false;
+  scheduleNextTick();
+}
+
 /* ---------------- Expose Public Studio Handle ---------------- */
 window.sonora = {
   analyzer,
   audio,
   canvasEngine,
   webglEngine,
+  cinemaEngine,
   midi,
   wasmDsp,
   state,
   applyPreset: (id, opts) => applyPreset(id, { silent: true, ...opts }),
+  stepPreset,
+  shufflePreset,
   setUIShell: (id, opts) => setUIShell(id, { silent: true, ...opts }),
+  setStageLighting: (opts, meta) => setStageLighting(opts, { silent: true, ...meta }),
   setTargetFps: (fps, opts) => setTargetFps(fps, { silent: true, ...opts }),
   setBallistics: (mode, opts) => setBallistics(mode, { silent: true, ...opts }),
   setSpectrumTilt: (db, opts) => setSpectrumTilt(db, { silent: true, ...opts }),
@@ -5674,12 +6324,35 @@ window.sonora = {
   setProqNormalize: (on, opts) => setProqNormalize(on, { silent: true, ...opts }),
   setTheme: (id, opts) => setTheme(id, { silent: true, ...opts }),
   setPerfHud: (on, opts) => setPerfHud(on, { silent: true, ...opts }),
+  setShowArchive: (on, opts) => setShowArchive(on, { silent: true, ...opts }),
+  setIncludeArchiveInPlayback: (on, opts) => setIncludeArchiveInPlayback(on, { silent: true, ...opts }),
+  setDirectoryMode: (modeId, opts) => setDirectoryMode(modeId, { silent: true, ...opts }),
+  setDebugPass: (pass) => cinemaEngine.setDebugPass(pass),
+  setColorTint: (hex, strength, opts) => setColorTint(hex, strength, { silent: true, ...opts }),
+  setEqMode: (mode, opts) => setEqMode(mode, { silent: true, ...opts }),
+  getEqMode: () => state.eqMode,
+  getEqDiagnostics,
+  setEqLineStyle: (style, opts) => setEqLineStyle(style, { silent: true, ...opts }),
+  dragTurntableTonearm: (normTrackPos) => cinemaEngine.invokeSceneAction('dragTonearm', normTrackPos),
+  invokeSceneAction: (action, payload) => cinemaEngine.invokeSceneAction(action, payload),
+  openGallery,
+  closeGallery,
   openSourceModal,
   closeSourceModal,
   refreshCaptureSources,
   refreshAudioInputDevices,
+  renderDeterministicFrame,
+  unfreeze: unfreezeDeterministicLoop,
+  getCatalogSummary: () => buildTierAuditReport(allPresets()),
 };
 window.audioMotion = analyzer;
+
+window.addEventListener('hashchange', () => {
+  const hashPreset = readPresetFromHash();
+  if (hashPreset) {
+    applyPreset(hashPreset);
+  }
+});
 
 /* ---------------- Boot Sequence ---------------- */
 wireUI();
@@ -5719,11 +6392,15 @@ setSootheDepth(state.sootheDepth, { silent: true });
 setDeckPanel(state.deckControls, { silent: true });
 setMonitorMode(state.monitorMode, { silent: true });
 setPerfHud(state.perfHudOn, { silent: true });
-sovereignUX = initSovereignUX((id) => applyPreset(id), () => state.presetId);
+sovereignUX = initSovereignUX(
+  (id) => applyPreset(id),
+  () => state.presetId,
+  { getShowArchive: () => state.showArchive },
+);
 sovereignUX?.setOnLightingChange?.((opts) => setStageLighting(opts));
 sovereignUX?.syncTheme?.(isLightTheme(), state.theme);
 setStageLighting({ rig: state.lightRig, exposure: state.stageExp, bloom: state.stageBloom }, { silent: true });
-applyPreset(state.presetId, { silent: true });
+applyPreset(state.presetId, { silent: true, immediate: true });
 window.desktop?.keepAwake?.(state.keepAwake);
 scheduleNextTick();
 wake();

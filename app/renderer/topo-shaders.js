@@ -16,17 +16,43 @@ float topoRidged(vec2 p) {
   return v;
 }
 
+// Analytical WebGL1-safe pixel-scaled contour anti-aliasing & frequency band-limiting (zero fwidth!)
 float topoContour(float h, float freq, float gradLen, float thickness) {
   float s = h * freq;
+  float px = 2.4 / max(240.0, min(uRes.x, uRes.y));
+  float aaW = max(thickness, px * 1.45);
   float dist = abs(fract(s + 0.5) - 0.5) / max(0.035, gradLen * freq);
-  return 1.0 - smoothstep(thickness * 0.45, thickness * 1.45, dist);
+  float line = 1.0 - smoothstep(aaW * 0.35, aaW * 1.65, dist);
+  // Band-limit attenuation when contour density approaches Nyquist pixel pitch (eliminates jagged moire!)
+  float nyquistFade = 1.0 - smoothstep(0.28, 0.72, gradLen * freq * px);
+  return line * nyquistFade;
 }
 
 vec3 topoEqOverlay(vec2 uv, vec3 col, vec3 tint) {
   if (uShowEqLine > 0.5) {
-    float sp = fft(clamp(gl_FragCoord.x / max(1.0, uRes.x), 0.02, 0.96));
-    float yEq = -0.42 + sp * 0.075;
-    col += tint * exp(-abs(uv.y - yEq) * 165.0) * (0.36 + sp * 0.72);
+    float nx = clamp(gl_FragCoord.x / max(1.0, uRes.x), 0.0, 1.0);
+    float edgeMask = smoothstep(0.03, 0.11, nx) * (1.0 - smoothstep(0.89, 0.97, nx));
+    float u = clamp(nx * 0.92 + 0.04, 0.04, 0.96);
+    float dx = 0.014;
+    float sM3 = fft(clamp(u - dx * 3.0, 0.01, 0.99));
+    float sM2 = fft(clamp(u - dx * 2.0, 0.01, 0.99));
+    float sM1 = fft(clamp(u - dx,       0.01, 0.99));
+    float s0  = fft(u);
+    float sP1 = fft(clamp(u + dx,       0.01, 0.99));
+    float sP2 = fft(clamp(u + dx * 2.0, 0.01, 0.99));
+    float sP3 = fft(clamp(u + dx * 3.0, 0.01, 0.99));
+    float sp = sM3 * 0.04 + sM2 * 0.11 + sM1 * 0.21 + s0 * 0.28 + sP1 * 0.21 + sP2 * 0.11 + sP3 * 0.04;
+    float spL = sM3 * 0.12 + sM2 * 0.28 + sM1 * 0.36 + s0 * 0.24;
+    float spR = s0 * 0.24 + sP1 * 0.36 + sP2 * 0.28 + sP3 * 0.12;
+    float ampScale = 0.095;
+    float yEq = -0.42 + pow(max(1e-5, sp), 0.92) * ampScale * edgeMask;
+    float slope = ((spR - spL) * ampScale) / max(0.01, dx * 3.0);
+    float perpD = abs(uv.y - yEq) / sqrt(1.0 + slope * slope * 0.25);
+    float px = 1.6 / max(240.0, min(uRes.x, uRes.y));
+    float core = 1.0 - smoothstep(px * 0.25, px * 1.75, perpD);
+    float glow = exp(-perpD / max(0.004, px * 5.6)) * 0.48;
+    vec3 coreCol = mix(tint, vec3(1.0), 0.42);
+    col += (coreCol * core * 0.95 + tint * glow) * edgeMask * (0.58 + sp * 0.65);
   }
   return col;
 }
@@ -589,12 +615,17 @@ void main() {
   if (hit) {
     vec3 hp = ro + rd * t;
     float h0 = wireH(hp.xz);
-    // Crisp tactical terrain-following wireframe grid + altitude contour lines
+    // Perspective-aware pixel-scaled anti-aliased wireframe grid & band-limited altitude contours (zero jagged aliasing!)
+    float minDim = max(320.0, min(uRes.x, uRes.y));
+    float cellPx = clamp((t * 2.2 * 2.2) / minDim, 0.008, 0.24);
+    float bandFade = 1.0 - smoothstep(0.10, 0.24, cellPx);
     vec2 gx = abs(fract(hp.xz * 2.2 + 0.5) - 0.5);
-    float gridX = exp(-gx.x * (36.0 - min(t, 12.0) * 1.4));
-    float gridZ = exp(-gx.y * (36.0 - min(t, 12.0) * 1.4));
+    float lineW = max(0.018, cellPx * 1.15);
+    float gridX = (1.0 - smoothstep(lineW * 0.35, lineW * 1.65, gx.x)) * bandFade;
+    float gridZ = (1.0 - smoothstep(lineW * 0.35, lineW * 1.65, gx.y)) * bandFade;
     float wire = max(gridX, gridZ);
-    float altIso = exp(-abs(fract(h0 * 6.5 + 0.5) - 0.5) * 28.0);
+    float altW = max(0.025, cellPx * 1.35);
+    float altIso = (1.0 - smoothstep(altW * 0.35, altW * 1.7, abs(fract(h0 * 6.5 + 0.5) - 0.5))) * bandFade;
     // Amber peak warning above terrain-clearance threshold
     vec3 wCol = mix(vec3(0.10, 0.95, 0.56), vec3(1.0, 0.68, 0.14), smoothstep(0.18, 0.72, h0));
     vec3 surf = vec3(0.004, 0.012, 0.010)
@@ -873,11 +904,14 @@ void main() {
   vec3 col = mix(vec3(0.035, 0.145, 0.34), vec3(0.055, 0.21, 0.46), clamp(h * 0.65, 0.0, 1.0));
   col *= 0.92 + 0.14 * linen;
 
-  // Crisp drafting engineering grid (minor & major cadastral survey lines)
+  // Pixel-scaled anti-aliased drafting engineering grid (minor & major cadastral survey lines)
+  float pxG = 2.4 / max(240.0, min(uRes.x, uRes.y));
   vec2 gMinor = abs(fract(p * 4.0 + 0.5) - 0.5);
   vec2 gMajor = abs(fract(p * 1.0 + 0.5) - 0.5);
-  float gridM = max(smoothstep(0.018, 0.004, gMinor.x), smoothstep(0.018, 0.004, gMinor.y));
-  float gridL = max(smoothstep(0.012, 0.002, gMajor.x), smoothstep(0.012, 0.002, gMajor.y));
+  float wMin = max(0.014, pxG * 4.2);
+  float wMaj = max(0.009, pxG * 1.5);
+  float gridM = max(1.0 - smoothstep(wMin * 0.35, wMin * 1.55, gMinor.x), 1.0 - smoothstep(wMin * 0.35, wMin * 1.55, gMinor.y));
+  float gridL = max(1.0 - smoothstep(wMaj * 0.35, wMaj * 1.55, gMajor.x), 1.0 - smoothstep(wMaj * 0.35, wMaj * 1.55, gMajor.y));
   col += vec3(0.28, 0.58, 0.88) * gridM * 0.14;
   col += vec3(0.55, 0.82, 1.0) * gridL * 0.32;
 

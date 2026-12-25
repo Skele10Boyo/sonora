@@ -1,6 +1,6 @@
 // Sonora — Multi-Mode Directory Experience Engine
-// Implements all 5 visual directory concepts backed by Sonora's real 487-preset library
-// and live procedural thumbnail renderer:
+// Implements all 5 curated visual directory concepts backed by Sonora's 4-tier catalog
+// and live HiDPI procedural thumbnail renderer:
 //   1. Visual Constellation Atlas (`constellation`)
 //   2. Cinema Spotlight & Cover-Flow Vault (`cinema`)
 //   3. Command Palette & Live Split-Deck (`splitdeck`)
@@ -13,6 +13,7 @@ import {
   CONSTELLATION_NEBULAE,
   CINEMA_SHELVES,
   EDITORIAL_LENSES,
+  SPLIT_DECK_TIER_CHIPS,
   COLOR_MOOD_SWATCHES,
   MOOD_DIAL_STOPS,
   buildDirectoryIndex,
@@ -32,13 +33,19 @@ function esc(str) {
     .replace(/"/g, '&quot;');
 }
 
+function tierBadgeHtml(meta) {
+  const tier = meta?.tier || 'archive';
+  const label = meta?.engineBadge || 'CLASSIC 2D';
+  return `<span class="tier-corner-tag tier-${esc(tier)}" aria-hidden="true">${esc(label)}</span>`;
+}
+
 const CONSTELLATION_MOODS = [
-  { id: 'all', label: 'All' },
+  { id: 'all', label: 'All Active' },
+  { id: 'studio', label: 'Studio 3D & 5K' },
+  { id: 'hardware', label: 'Hardware Decks' },
   { id: 'warm', label: 'Warm Analog' },
   { id: 'kinetic3d', label: 'Kinetic 3D' },
   { id: 'lab', label: 'Precision Lab' },
-  { id: 'retro', label: 'Retro OS' },
-  { id: 'organic', label: 'Organic Bio' },
   { id: 'mastering', label: 'Mastering DSP' },
 ];
 
@@ -54,29 +61,30 @@ export function createDirectoryModesController(ctx) {
     constellationSelectedId: null,
 
     // Concept 2: Cinema Vault
-    cinemaShelf: 'worlds3d',
+    cinemaShelf: 'studio',
     cinemaQuery: '',
     cinemaIndex: 0,
 
     // Concept 3: Command Split-Deck
     splitQuery: '',
-    splitEngine: 'all',
+    splitTier: 'studio',
     splitVibe: 'all',
     splitColor: 'all',
     splitSelectedId: null,
     splitLimit: 100,
 
     // Concept 4: Mood Dial & XY Vibe Pad
-    dialRealm: 'hifi',
-    vibeX: 0.58,
-    vibeY: 0.34,
+    dialRealm: 'all',
+    vibeX: 0.62,
+    vibeY: 0.42,
     vibeShufflePage: 0,
 
     // Concept 5: Editorial Contact Sheet
-    editorialLens: 'featured',
+    editorialLens: 'studio',
     editorialQuery: '',
     editorialJumpOpen: false,
     editorialFocusSuite: null,
+    editorialArchiveCollapsed: true,
   };
 
   function getIndex() {
@@ -88,16 +96,32 @@ export function createDirectoryModesController(ctx) {
     return indexCache;
   }
 
+  function isArchiveOn() {
+    return Boolean(ctx.getShowArchive?.());
+  }
+
   function isFav(id) {
     return ctx.getFavorites().includes(id);
   }
 
-  function buildTopChromeControls(activeMode) {
+  function buildTopChromeControls(activeMode, { hideArchiveBtn = false } = {}) {
+    const { archiveCount } = getIndex();
+    const archOn = isArchiveOn();
     const opts = DIRECTORY_MODES.map((m) => (
       `<option value="${m.id}" ${m.id === activeMode ? 'selected' : ''}>${esc(m.shortName)}</option>`
     )).join('');
+    const archiveToggleHtml = hideArchiveBtn ? '' : `
+      <button type="button"
+        class="dm-archive-toggle ${archOn ? 'active' : ''}"
+        data-dm-archive-toggle
+        aria-pressed="${archOn ? 'true' : 'false'}"
+        title="${archOn ? 'Hide Classic 2D Archive from browsing and search' : 'Opt in to browse legacy Classic 2D Archive visuals'}">
+        Classic 2D Archive (${archiveCount})
+      </button>
+    `;
     return `
       <div class="dm-chrome-actions">
+        ${archiveToggleHtml}
         <select class="dm-mode-select" data-dm-mode-select aria-label="Switch directory style" title="Switch directory layout">
           ${opts}
         </select>
@@ -107,16 +131,26 @@ export function createDirectoryModesController(ctx) {
   }
 
   function bindChromeControls(root) {
-    const sel = root.querySelector('[data-dm-mode-select]');
-    if (sel) {
+    root.querySelectorAll('[data-dm-archive-toggle]').forEach((btn) => {
+      btn.onclick = () => {
+        const next = !isArchiveOn();
+        ctx.setShowArchive?.(next);
+        if (!next) {
+          if (ui.cinemaShelf === 'archive') ui.cinemaShelf = 'studio';
+          if (ui.splitTier === 'archive') ui.splitTier = 'studio';
+          if (ui.editorialLens === 'archive') ui.editorialLens = 'studio';
+        }
+        render();
+      };
+    });
+    root.querySelectorAll('[data-dm-mode-select]').forEach((sel) => {
       sel.onchange = () => {
         ctx.setDirectoryMode(sel.value);
       };
-    }
-    const closeBtn = root.querySelector('[data-dm-close]');
-    if (closeBtn) {
+    });
+    root.querySelectorAll('[data-dm-close]').forEach((closeBtn) => {
       closeBtn.onclick = () => ctx.onClose();
-    }
+    });
   }
 
   function focusCategory(category) {
@@ -124,30 +158,37 @@ export function createDirectoryModesController(ctx) {
     const realm = getRealmForCategory(category);
     const realmId = realm ? realm.id : null;
 
-    // Concept 1: zoom to matching nebula
     if (realmId) {
       const neb = CONSTELLATION_NEBULAE.find((n) => n.realmIds.includes(realmId));
       if (neb) ui.constellationFocusedNebula = neb.id;
     }
-    // Concept 2: select matching cinema shelf
-    if (realmId) {
-      const shelf = CINEMA_SHELVES.find((s) => s.realmIds.includes(realmId));
-      if (shelf) {
-        ui.cinemaShelf = shelf.id;
-        ui.cinemaIndex = 0;
-      }
+
+    if (category === 'Cinema 3D Showcase') {
+      ui.cinemaShelf = 'studio';
+      ui.cinemaIndex = 0;
+      ui.editorialLens = 'studio';
+      ui.editorialFocusSuite = 'Cinema 3D Flagships';
+      return;
     }
-    // Concept 3: filter split deck cleanly if a specific suite was requested
+
+    if (realmId === 'hifi' || realmId === 'audio-eng' || category === 'Spectrometers & Lab Instruments') {
+      ui.cinemaShelf = 'hardware';
+      ui.cinemaIndex = 0;
+      ui.editorialLens = 'hardware';
+      ui.editorialFocusSuite = category === 'Hardware Decks' ? 'Reference Hardware Decks' : category;
+      return;
+    }
+
+    if (realmId === 'worlds3d' || realmId === 'featured') {
+      ui.cinemaShelf = 'studio';
+      ui.cinemaIndex = 0;
+      ui.editorialLens = 'studio';
+      ui.editorialFocusSuite = category;
+      return;
+    }
+
     if (category !== 'Favorites' && category !== 'Recent') {
       ui.splitQuery = '';
-    }
-    // Concept 5: jump straight to the matching lens & chapter
-    if (realmId) {
-      const lens = EDITORIAL_LENSES.find((l) => l.realmIds.includes(realmId));
-      if (lens) {
-        ui.editorialLens = lens.id;
-        ui.editorialFocusSuite = category;
-      }
     }
   }
 
@@ -174,12 +215,15 @@ export function createDirectoryModesController(ctx) {
      ============================================================================ */
   function renderConstellation(host) {
     const { items, byId } = getIndex();
+    const includeArchive = isArchiveOn();
     const layout = computeConstellationNodes(items, {
       moodFilter: ui.constellationMood,
       query: ui.constellationQuery,
       focusedNebulaId: ui.constellationFocusedNebula,
+      includeArchive,
     });
 
+    const activePoolCount = includeArchive ? items.length : items.filter((m) => !m.isArchived).length;
     let selectedMeta = ui.constellationSelectedId ? byId.get(ui.constellationSelectedId) : null;
     if (!selectedMeta || !layout.nodes.some((n) => n.meta.id === selectedMeta.id)) {
       selectedMeta = layout.nodes[0]?.meta || byId.get(ctx.getActivePresetId()) || items[0];
@@ -191,7 +235,6 @@ export function createDirectoryModesController(ctx) {
       ? CONSTELLATION_NEBULAE.find((n) => n.id === ui.constellationFocusedNebula)
       : null;
 
-    // Place floating preview card cleanly away from the selected star horizontally
     const cardOnLeft = activeNode ? activeNode.x > 0.52 : false;
 
     const ringsSvg = layout.nebulae.map((neb) => {
@@ -245,7 +288,7 @@ export function createDirectoryModesController(ctx) {
           class="dm-star-node ${isSel ? 'selected' : ''} ${isAct ? 'playing' : ''}"
           data-star-id="${esc(node.meta.id)}"
           style="left:${(node.x * 100).toFixed(2)}%;top:${(node.y * 100).toFixed(2)}%;--star-color:${node.meta.accent};--star-scale:${node.size}"
-          title="${esc(node.meta.preset.name)} · ${esc(node.meta.preset.category)}"
+          title="${esc(node.meta.preset.name)} · ${esc(node.meta.engineBadge)}"
           aria-label="${esc(node.meta.preset.name)} — ${esc(node.meta.preset.category)}">
         </button>
       `;
@@ -259,12 +302,12 @@ export function createDirectoryModesController(ctx) {
       <div class="dm-root dm-constellation">
         <header class="dm-header dm-const-header">
           <div class="dm-const-brand">
-            ${focusedNeb ? `<button type="button" class="dm-pill-btn" id="dmConstBack">← All 6 Realms</button>` : ''}
+            ${focusedNeb ? `<button type="button" class="dm-pill-btn" id="dmConstBack">← All Realms</button>` : ''}
             <h2 class="dm-title">${focusedNeb ? esc(focusedNeb.name) : 'Visual Constellation Atlas'}</h2>
             <span class="dm-count mono">${layout.totalMatched} visuals</span>
           </div>
           <div class="dm-search-wrap">
-            <input type="search" id="dmConstSearch" class="dm-search-input" placeholder="Search ${items.length} visuals…" value="${esc(ui.constellationQuery)}" autocomplete="off" aria-label="Search visuals in constellation">
+            <input type="search" id="dmConstSearch" class="dm-search-input" placeholder="Search ${activePoolCount} active visuals…" value="${esc(ui.constellationQuery)}" autocomplete="off" aria-label="Search visuals in constellation">
           </div>
           ${buildTopChromeControls('constellation')}
         </header>
@@ -282,7 +325,7 @@ export function createDirectoryModesController(ctx) {
             <aside class="dm-const-preview ${cardOnLeft ? 'pos-left' : 'pos-right'}" id="dmConstPreview" style="--card-accent:${selectedMeta.accent}">
               <div class="dm-const-preview-head">
                 <div>
-                  <div class="dm-const-preview-kicker">${esc(selectedMeta.preset.category)} · ${selectedMeta.preset.engine === 'webgl' ? '3D' : '2D'}</div>
+                  <div class="dm-const-preview-kicker">${esc(selectedMeta.preset.category)} · ${esc(selectedMeta.engineBadge)}</div>
                   <h3 class="dm-const-preview-name">${esc(selectedMeta.preset.name)}</h3>
                 </div>
                 <div style="display:inline-flex;gap:6px">
@@ -292,6 +335,7 @@ export function createDirectoryModesController(ctx) {
               </div>
               <div class="dm-const-thumb">
                 <canvas width="448" height="252" id="dmConstPreviewCanvas"></canvas>
+                ${tierBadgeHtml(selectedMeta)}
               </div>
               <p class="dm-const-preview-tag">${esc(selectedMeta.preset.tag)}</p>
               <div class="dm-const-preview-actions">
@@ -299,7 +343,7 @@ export function createDirectoryModesController(ctx) {
                 ${!focusedNeb ? `<button type="button" class="dm-ghost-btn" id="dmConstZoom">Explore ${esc(CONSTELLATION_NEBULAE.find((n) => n.id === selectedMeta.nebulaId)?.name || 'Realm')}</button>` : ''}
               </div>
             </aside>
-          ` : `<div class="dm-empty-state">No visuals match that filter. Try clearing search or choosing All.</div>`}
+          ` : `<div class="dm-empty-state">No visuals match that filter. Try clearing search or toggling Classic 2D Archive.</div>`}
         </div>
 
         <footer class="dm-const-footer">
@@ -362,7 +406,7 @@ export function createDirectoryModesController(ctx) {
     });
 
     host.querySelector('#dmConstLoad')?.addEventListener('click', (e) => {
-      if (selectedMeta) ctx.onPickPreset(selectedMeta.preset, e);
+      if (selectedMeta) ctx.onPickPreset(selectedMeta.preset, e, { allowArchived: selectedMeta.isArchived });
     });
 
     host.querySelector('#dmConstFav')?.addEventListener('click', () => {
@@ -384,8 +428,14 @@ export function createDirectoryModesController(ctx) {
      CONCEPT 2: CINEMA SPOTLIGHT & COVER-FLOW VAULT
      ============================================================================ */
   function renderCinema(host) {
-    const { items } = getIndex();
-    const list = getCinemaShelfPresets(items, ui.cinemaShelf, ui.cinemaQuery);
+    const { items, archiveCount } = getIndex();
+    const includeArchive = isArchiveOn();
+    if (!includeArchive && ui.cinemaShelf === 'archive') {
+      ui.cinemaShelf = 'studio';
+      ui.cinemaIndex = 0;
+    }
+
+    const list = getCinemaShelfPresets(items, ui.cinemaShelf, ui.cinemaQuery, { includeArchive });
     const total = list.length;
     if (total > 0) {
       ui.cinemaIndex = ((ui.cinemaIndex % total) + total) % total;
@@ -394,7 +444,6 @@ export function createDirectoryModesController(ctx) {
     }
     const current = list[ui.cinemaIndex] || null;
 
-    // Render centered window of up to 9 vinyl-crate sleeves around ui.cinemaIndex for crisp 3D cover-flow performance
     const windowRadius = 4;
     const sleeves = [];
     if (total > 0) {
@@ -405,8 +454,11 @@ export function createDirectoryModesController(ctx) {
       }
     }
 
-    const tabsHtml = CINEMA_SHELVES.map((s) => `
-      <button type="button" class="dm-cinema-tab ${ui.cinemaShelf === s.id && !ui.cinemaQuery ? 'active' : ''}" data-shelf="${s.id}">${esc(s.name)}</button>
+    const visibleShelves = CINEMA_SHELVES.filter((s) => !s.optIn || includeArchive);
+    const tabsHtml = visibleShelves.map((s) => `
+      <button type="button" class="dm-cinema-tab ${ui.cinemaShelf === s.id && !ui.cinemaQuery ? 'active' : ''}" data-shelf="${s.id}">
+        ${esc(s.id === 'archive' ? `Classic 2D Archive (${archiveCount})` : s.name)}
+      </button>
     `).join('');
 
     const sleevesHtml = sleeves.map(({ idx, offset, meta }) => {
@@ -423,6 +475,7 @@ export function createDirectoryModesController(ctx) {
           aria-label="${esc(meta.preset.name)} — ${esc(meta.preset.category)}">
           <div class="dm-cf-canvas-wrap">
             <canvas width="384" height="216" data-cf-canvas="${esc(meta.id)}"></canvas>
+            ${tierBadgeHtml(meta)}
           </div>
           <div class="dm-cf-caption">
             <span class="dm-cf-name">${esc(meta.preset.name)}</span>
@@ -440,7 +493,7 @@ export function createDirectoryModesController(ctx) {
             <span class="dm-count mono">${total} visuals</span>
           </div>
           <div class="dm-search-wrap">
-            <input type="search" id="dmCinemaSearch" class="dm-search-input" placeholder="Filter vault…" value="${esc(ui.cinemaQuery)}" autocomplete="off" aria-label="Search visuals in Cinema Vault">
+            <input type="search" id="dmCinemaSearch" class="dm-search-input" placeholder="Filter active vault…" value="${esc(ui.cinemaQuery)}" autocomplete="off" aria-label="Search visuals in Cinema Vault">
           </div>
           ${buildTopChromeControls('cinema')}
         </header>
@@ -449,10 +502,11 @@ export function createDirectoryModesController(ctx) {
           ${current ? `
             <div class="dm-cinema-hero-frame">
               <canvas width="640" height="360" id="dmCinemaHeroCanvas"></canvas>
+              ${tierBadgeHtml(current)}
             </div>
             <div class="dm-cinema-overlay-bar">
               <div class="dm-cinema-info">
-                <div class="dm-cinema-meta">${esc(current.preset.name)} <span aria-hidden="true">·</span> ${esc(current.preset.category)} <span aria-hidden="true">·</span> ${current.preset.engine === 'webgl' ? '3D' : '2D'}</div>
+                <div class="dm-cinema-meta">${esc(current.preset.name)} <span aria-hidden="true">·</span> ${esc(current.preset.category)} <span aria-hidden="true">·</span> ${esc(current.engineBadge)}</div>
                 <div class="dm-cinema-tag">${esc(current.preset.tag)}</div>
               </div>
               <div class="dm-cinema-controls">
@@ -501,7 +555,7 @@ export function createDirectoryModesController(ctx) {
 
     host.querySelectorAll('.dm-cinema-tab').forEach((btn) => {
       btn.onclick = () => {
-        ui.cinemaShelf = btn.dataset.shelf || 'worlds3d';
+        ui.cinemaShelf = btn.dataset.shelf || 'studio';
         ui.cinemaQuery = '';
         ui.cinemaIndex = 0;
         renderCinema(host);
@@ -523,7 +577,7 @@ export function createDirectoryModesController(ctx) {
     });
 
     host.querySelector('#dmCinemaLoad')?.addEventListener('click', (e) => {
-      if (current) ctx.onPickPreset(current.preset, e);
+      if (current) ctx.onPickPreset(current.preset, e, { allowArchived: current.isArchived });
     });
 
     host.querySelector('#dmCinemaFav')?.addEventListener('click', () => {
@@ -537,7 +591,7 @@ export function createDirectoryModesController(ctx) {
       btn.onclick = (e) => {
         const idx = Number(btn.dataset.cfIdx);
         if (idx === ui.cinemaIndex && current) {
-          ctx.onPickPreset(current.preset, e);
+          ctx.onPickPreset(current.preset, e, { allowArchived: current.isArchived });
         } else {
           ui.cinemaIndex = idx;
           renderCinema(host);
@@ -562,12 +616,16 @@ export function createDirectoryModesController(ctx) {
      CONCEPT 3: COMMAND PALETTE & LIVE SPLIT-DECK
      ============================================================================ */
   function renderSplitDeck(host) {
-    const { items, byId } = getIndex();
+    const { items, byId, archiveCount } = getIndex();
+    const includeArchive = isArchiveOn();
+    const effectiveArchive = includeArchive || ui.splitTier === 'archive';
+
     const filtered = filterSplitDeckPresets(items, {
       query: ui.splitQuery,
-      engine: ui.splitEngine,
+      tier: ui.splitTier,
       vibe: ui.splitVibe,
       colorFamily: ui.splitColor,
+      includeArchive: effectiveArchive,
     });
 
     let selected = ui.splitSelectedId ? byId.get(ui.splitSelectedId) : null;
@@ -577,7 +635,12 @@ export function createDirectoryModesController(ctx) {
     }
 
     const visibleList = filtered.slice(0, ui.splitLimit);
-    const similar = selected ? findSimilarVibes(selected, items, 4) : [];
+    const similar = selected ? findSimilarVibes(selected, items, 4, { includeArchive: effectiveArchive }) : [];
+
+    const tierChipsHtml = SPLIT_DECK_TIER_CHIPS.map((chip) => {
+      const label = chip.id === 'archive' ? `+ Classic Archive (${archiveCount})` : chip.label;
+      return `<button type="button" class="dm-seg-btn ${ui.splitTier === chip.id ? 'active' : ''}" data-tier="${chip.id}">${esc(label)}</button>`;
+    }).join('');
 
     const swatchHtml = COLOR_MOOD_SWATCHES.map((s) => `
       <button type="button"
@@ -598,7 +661,7 @@ export function createDirectoryModesController(ctx) {
           </div>
           <div class="dm-split-row-info">
             <div class="dm-split-row-name">${esc(m.preset.name)}</div>
-            <div class="dm-split-row-sub">${esc(m.preset.category)} · ${m.preset.engine === 'webgl' ? '3D' : '2D'}</div>
+            <div class="dm-split-row-sub">${esc(m.preset.category)} · ${esc(m.engineBadge)}</div>
           </div>
           ${isFav(m.id) ? '<span class="dm-row-star" aria-label="Favorited">★</span>' : ''}
         </button>
@@ -607,7 +670,10 @@ export function createDirectoryModesController(ctx) {
 
     const similarHtml = similar.map((m) => `
       <button type="button" class="dm-sim-card" data-sim-id="${esc(m.id)}" style="--card-accent:${m.accent}">
-        <div class="dm-sim-thumb"><canvas width="256" height="144" data-thumb-priority="high" data-sim-canvas="${esc(m.id)}"></canvas></div>
+        <div class="dm-sim-thumb">
+          <canvas width="256" height="144" data-thumb-priority="high" data-sim-canvas="${esc(m.id)}"></canvas>
+          ${tierBadgeHtml(m)}
+        </div>
         <div class="dm-sim-name">${esc(m.preset.name)}</div>
       </button>
     `).join('');
@@ -615,26 +681,26 @@ export function createDirectoryModesController(ctx) {
     host.innerHTML = `
       <div class="dm-root dm-splitdeck">
         <header class="dm-split-topbar">
-          <div class="dm-split-search-wrap">
-            <input type="search" id="dmSplitSearch" class="dm-split-search" placeholder="Search by vibe, hardware, or color…" value="${esc(ui.splitQuery)}" autocomplete="off" aria-label="Search visuals by vibe, hardware, or color">
+          <div class="dm-split-head-row">
+            <div class="dm-split-search-wrap">
+              <input type="search" id="dmSplitSearch" class="dm-split-search" placeholder="Search Studio, 3D HDR, Volcano, Supernova, Decks…" value="${esc(ui.splitQuery)}" autocomplete="off" aria-label="Search visuals by vibe, hardware, or color">
+            </div>
+            ${buildTopChromeControls('splitdeck', { hideArchiveBtn: true })}
           </div>
           <div class="dm-split-facets">
-            <div class="dm-seg" role="group" aria-label="Engine filter">
-              ${['all', '2d', '3d'].map((eng) => `<button type="button" class="dm-seg-btn ${ui.splitEngine === eng ? 'active' : ''}" data-eng="${eng}">${eng === 'all' ? 'All' : eng.toUpperCase()}</button>`).join('')}
-            </div>
+            <div class="dm-seg" role="group" aria-label="Tier filter">${tierChipsHtml}</div>
             <div class="dm-seg" role="group" aria-label="Vibe filter">
               ${[['all', 'All'], ['warm', 'Warm'], ['cool', 'Cool'], ['minimal', 'Minimal'], ['hardware', 'Hardware']].map(([id, lbl]) => `<button type="button" class="dm-seg-btn ${ui.splitVibe === id ? 'active' : ''}" data-vibe="${id}">${lbl}</button>`).join('')}
             </div>
             <div class="dm-swatches" role="group" aria-label="Color mood filter">${swatchHtml}</div>
           </div>
-          ${buildTopChromeControls('splitdeck')}
         </header>
 
         <div class="dm-split-body">
           <div class="dm-split-list-col">
             <div class="dm-split-list-head">
               <span>Presets (${filtered.length})</span>
-              ${(ui.splitQuery || ui.splitEngine !== 'all' || ui.splitVibe !== 'all' || ui.splitColor !== 'all')
+              ${(ui.splitQuery || ui.splitTier !== 'studio' || ui.splitVibe !== 'all' || ui.splitColor !== 'all')
                 ? `<button type="button" class="dm-link-btn" id="dmSplitReset">Clear filters</button>` : ''}
             </div>
             <div class="dm-split-list" id="dmSplitList">
@@ -649,7 +715,7 @@ export function createDirectoryModesController(ctx) {
                 <div class="dm-split-stage-head">
                   <div>
                     <h3 class="dm-split-stage-title">${esc(selected.preset.name)}</h3>
-                    <div class="dm-split-stage-sub">${esc(selected.preset.category)} · ${selected.preset.engine === 'webgl' ? '3D WebGL' : '2D Studio'}</div>
+                    <div class="dm-split-stage-sub">${esc(selected.preset.category)} · ${esc(selected.engineBadge)}</div>
                   </div>
                   <div class="dm-split-stage-actions">
                     <button type="button" class="dm-fav-btn ${isFav(selected.id) ? 'fav' : ''}" id="dmSplitFav" aria-label="Toggle favorite">${isFav(selected.id) ? '★' : '☆'}</button>
@@ -658,6 +724,7 @@ export function createDirectoryModesController(ctx) {
                 </div>
                 <div class="dm-split-stage-frame">
                   <canvas width="640" height="360" data-thumb-priority="high" id="dmSplitHeroCanvas"></canvas>
+                  ${tierBadgeHtml(selected)}
                 </div>
                 <p class="dm-split-stage-tag">${esc(selected.preset.tag)}</p>
               </div>
@@ -713,14 +780,17 @@ export function createDirectoryModesController(ctx) {
           renderSplitDeck(host);
         } else if (e.key === 'Enter' && selected) {
           e.preventDefault();
-          ctx.onPickPreset(selected.preset, e);
+          ctx.onPickPreset(selected.preset, e, { allowArchived: selected.isArchived });
         }
       };
     }
 
-    host.querySelectorAll('[data-eng]').forEach((btn) => {
+    host.querySelectorAll('[data-tier]').forEach((btn) => {
       btn.onclick = () => {
-        ui.splitEngine = btn.dataset.eng;
+        ui.splitTier = btn.dataset.tier || 'studio';
+        if (ui.splitTier === 'archive' && !isArchiveOn()) {
+          ctx.setShowArchive?.(true);
+        }
         renderSplitDeck(host);
       };
     });
@@ -742,7 +812,7 @@ export function createDirectoryModesController(ctx) {
 
     host.querySelector('#dmSplitReset')?.addEventListener('click', () => {
       ui.splitQuery = '';
-      ui.splitEngine = 'all';
+      ui.splitTier = 'studio';
       ui.splitVibe = 'all';
       ui.splitColor = 'all';
       renderSplitDeck(host);
@@ -757,7 +827,7 @@ export function createDirectoryModesController(ctx) {
       btn.onclick = (e) => {
         const id = btn.dataset.splitId;
         if (id === ui.splitSelectedId && selected) {
-          ctx.onPickPreset(selected.preset, e);
+          ctx.onPickPreset(selected.preset, e, { allowArchived: selected.isArchived });
         } else {
           ui.splitSelectedId = id;
           renderSplitDeck(host);
@@ -766,7 +836,7 @@ export function createDirectoryModesController(ctx) {
     });
 
     host.querySelector('#dmSplitLoad')?.addEventListener('click', (e) => {
-      if (selected) ctx.onPickPreset(selected.preset, e);
+      if (selected) ctx.onPickPreset(selected.preset, e, { allowArchived: selected.isArchived });
     });
 
     host.querySelector('#dmSplitFav')?.addEventListener('click', () => {
@@ -789,24 +859,33 @@ export function createDirectoryModesController(ctx) {
      ============================================================================ */
   function renderMoodDial(host) {
     const { items } = getIndex();
+    const includeArchive = isArchiveOn();
+    const visibleStops = includeArchive
+      ? MOOD_DIAL_STOPS
+      : MOOD_DIAL_STOPS.filter((s) => s.id !== 'retro' && s.id !== 'organic');
+
+    if (!visibleStops.some((s) => s.id === ui.dialRealm)) {
+      ui.dialRealm = 'all';
+    }
+
     const result = scoreVibePadMatches(items, {
       dialRealmId: ui.dialRealm,
       x: ui.vibeX,
       y: ui.vibeY,
       shufflePage: ui.vibeShufflePage,
       limit: 9,
+      includeArchive,
     });
 
-    const activeStop = MOOD_DIAL_STOPS.find((s) => s.id === ui.dialRealm) || MOOD_DIAL_STOPS[0];
+    const activeStop = visibleStops.find((s) => s.id === ui.dialRealm) || visibleStops[0];
 
-    // 36 engraved brass tick marks around the rotary bezel
     const ticksSvg = Array.from({ length: 36 }, (_, i) => {
       const deg = i * 10;
       const major = i % 3 === 0;
       return `<line x1="100" y1="${major ? 10 : 14}" x2="100" y2="21" stroke="${major ? '#e5b96e' : 'rgba(229,185,110,0.42)'}" stroke-width="${major ? 1.8 : 1}" transform="rotate(${deg} 100 100)"/>`;
     }).join('');
 
-    const stopsHtml = MOOD_DIAL_STOPS.map((s) => `
+    const stopsHtml = visibleStops.map((s) => `
       <button type="button" class="dm-dial-stop ${ui.dialRealm === s.id ? 'active' : ''}" data-dial-realm="${s.id}">
         ${esc(s.label)}
       </button>
@@ -816,11 +895,12 @@ export function createDirectoryModesController(ctx) {
       <div class="dm-mood-card ${m.id === ctx.getActivePresetId() ? 'active' : ''}" role="button" tabindex="0" data-mood-pick="${esc(m.id)}" style="--card-accent:${m.accent}" aria-label="${esc(m.preset.name)} — ${esc(m.preset.category)}">
         <div class="dm-mood-thumb">
           <canvas width="448" height="252" data-mood-canvas="${esc(m.id)}"></canvas>
+          ${tierBadgeHtml(m)}
           <button type="button" class="dm-card-fav ${isFav(m.id) ? 'fav' : ''}" data-mood-fav="${esc(m.id)}" aria-label="Favorite ${esc(m.preset.name)}">${isFav(m.id) ? '★' : '☆'}</button>
         </div>
         <div class="dm-mood-card-meta">
           <div class="dm-mood-card-name">${esc(m.preset.name)}</div>
-          <div class="dm-mood-card-sub">${esc(m.preset.category)} · ${m.preset.engine === 'webgl' ? '3D' : '2D'}</div>
+          <div class="dm-mood-card-sub">${esc(m.preset.category)} · ${esc(m.engineBadge)}</div>
         </div>
       </div>
     `).join('');
@@ -834,7 +914,7 @@ export function createDirectoryModesController(ctx) {
           <div class="dm-console-head">
             <div>
               <h2 class="dm-title">Realm Selector</h2>
-              <div class="dm-console-sub">${esc(activeStop.label)} · ${result.totalPool} matches</div>
+              <div class="dm-console-sub">${esc(activeStop.label)} · ${result.totalPool} active matches</div>
             </div>
             <div class="dm-console-mobile-chrome">${buildTopChromeControls('mooddial')}</div>
           </div>
@@ -886,13 +966,6 @@ export function createDirectoryModesController(ctx) {
     `;
 
     bindChromeControls(host);
-    // Bind duplicate chrome selector inside mobile console header too
-    host.querySelectorAll('[data-dm-mode-select]').forEach((sel) => {
-      sel.onchange = () => ctx.setDirectoryMode(sel.value);
-    });
-    host.querySelectorAll('[data-dm-close]').forEach((btn) => {
-      btn.onclick = () => ctx.onClose();
-    });
 
     result.items.forEach((m) => {
       const cvs = host.querySelector(`[data-mood-canvas="${CSS.escape(m.id)}"]`);
@@ -901,8 +974,8 @@ export function createDirectoryModesController(ctx) {
     requestAnimationFrame(() => ctx.prioritizeThumbnails(host));
 
     host.querySelector('#dmRotaryCycle')?.addEventListener('click', () => {
-      const idx = MOOD_DIAL_STOPS.findIndex((s) => s.id === ui.dialRealm);
-      ui.dialRealm = MOOD_DIAL_STOPS[(idx + 1) % MOOD_DIAL_STOPS.length].id;
+      const idx = visibleStops.findIndex((s) => s.id === ui.dialRealm);
+      ui.dialRealm = visibleStops[(idx + 1) % visibleStops.length].id;
       ui.vibeShufflePage = 0;
       renderMoodDial(host);
     });
@@ -962,12 +1035,12 @@ export function createDirectoryModesController(ctx) {
       if (!m) return;
       card.onclick = (e) => {
         if (e.target.closest('[data-mood-fav]')) return;
-        ctx.onPickPreset(m.preset, e);
+        ctx.onPickPreset(m.preset, e, { allowArchived: m.isArchived });
       };
       card.onkeydown = (e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
-          ctx.onPickPreset(m.preset, e);
+          ctx.onPickPreset(m.preset, e, { allowArchived: m.isArchived });
         }
       };
     });
@@ -985,20 +1058,32 @@ export function createDirectoryModesController(ctx) {
      CONCEPT 5: EDITORIAL CONTACT SHEET & FLOATING JUMP BAR
      ============================================================================ */
   function renderEditorial(host) {
-    const { items } = getIndex();
-    const chapters = buildEditorialChapters(items, ui.editorialLens, ui.editorialQuery);
+    const { items, archiveCount } = getIndex();
+    const includeArchive = isArchiveOn();
+    if (!includeArchive && ui.editorialLens === 'archive') {
+      ui.editorialLens = 'studio';
+    }
 
-    const lensTabsHtml = EDITORIAL_LENSES.map((l) => `
-      <button type="button" class="dm-ed-tab ${ui.editorialLens === l.id && !ui.editorialQuery ? 'active' : ''}" data-ed-lens="${l.id}">
-        ${esc(l.name)}
-      </button>
-    `).join('');
+    const chapters = buildEditorialChapters(items, ui.editorialLens, ui.editorialQuery, { includeArchive });
+    const activePoolCount = includeArchive ? items.length : items.filter((m) => !m.isArchived).length;
+
+    const visibleLenses = EDITORIAL_LENSES.filter((l) => !l.optIn || includeArchive);
+    const lensTabsHtml = visibleLenses.map((l) => {
+      const lbl = l.id === 'archive' ? `Classic Archive (${archiveCount})` : l.name;
+      return `
+        <button type="button" class="dm-ed-tab ${ui.editorialLens === l.id && !ui.editorialQuery ? 'active' : ''}" data-ed-lens="${l.id}">
+          ${esc(lbl)}
+        </button>
+      `;
+    }).join('');
 
     const chaptersHtml = chapters.map((ch) => {
-      const cards = ch.items.map((m) => `
+      const isCollapsed = Boolean(ch.collapsible && ui.editorialArchiveCollapsed);
+      const cards = isCollapsed ? '' : ch.items.map((m) => `
         <div class="dm-ed-card ${m.id === ctx.getActivePresetId() ? 'active' : ''}" role="button" tabindex="0" data-ed-pick="${esc(m.id)}" style="--card-accent:${m.accent}" aria-label="${esc(m.preset.name)} — ${esc(ch.title)}">
           <div class="dm-ed-thumb">
             <canvas width="448" height="252" data-ed-canvas="${esc(m.id)}"></canvas>
+            ${tierBadgeHtml(m)}
             <button type="button" class="dm-card-fav ${isFav(m.id) ? 'fav' : ''}" data-ed-fav="${esc(m.id)}" aria-label="Favorite ${esc(m.preset.name)}">${isFav(m.id) ? '★' : '☆'}</button>
           </div>
           <div class="dm-ed-card-title">${esc(m.preset.name)}</div>
@@ -1007,41 +1092,50 @@ export function createDirectoryModesController(ctx) {
       `).join('');
 
       return `
-        <section class="dm-ed-chapter" data-chapter-id="${esc(ch.id)}">
+        <section class="dm-ed-chapter ${isCollapsed ? 'is-collapsed' : ''}" data-chapter-id="${esc(ch.id)}">
           <div class="dm-ed-chapter-head">
             <div class="dm-ed-chapter-titles">
               <h3 class="dm-ed-chapter-name">${esc(ch.title)}</h3>
               <span class="dm-ed-chapter-count mono">· ${ch.items.length} Visuals</span>
+              ${ch.collapsible ? `<button type="button" class="dm-link-btn" id="dmToggleEdArchiveStrip">${isCollapsed ? 'Expand Archive' : 'Collapse Archive'}</button>` : ''}
             </div>
-            <div class="dm-ed-strip-arrows">
-              <button type="button" class="dm-strip-arrow" data-scroll-dir="-1" aria-label="Scroll ${esc(ch.title)} left">‹</button>
-              <button type="button" class="dm-strip-arrow" data-scroll-dir="1" aria-label="Scroll ${esc(ch.title)} right">›</button>
-            </div>
+            ${isCollapsed ? '' : `
+              <div class="dm-ed-strip-arrows">
+                <button type="button" class="dm-strip-arrow" data-scroll-dir="-1" aria-label="Scroll ${esc(ch.title)} left">‹</button>
+                <button type="button" class="dm-strip-arrow" data-scroll-dir="1" aria-label="Scroll ${esc(ch.title)} right">›</button>
+              </div>
+            `}
           </div>
-          <div class="dm-ed-strip">${cards}</div>
+          ${isCollapsed ? '' : `<div class="dm-ed-strip ${ch.id === 'tier-cinema3d' ? 'is-flagship-strip' : ''}">${cards}</div>`}
         </section>
       `;
     }).join('');
 
-    const jumpSheetHtml = GALLERY_REALMS.map((realm) => `
-      <div class="dm-jump-realm">
-        <div class="dm-jump-realm-name">${esc(realm.name)}</div>
-        <div class="dm-jump-suites">
-          ${realm.suites.map((s) => `
-            <button type="button" class="dm-jump-suite-btn" data-jump-suite="${esc(s.id)}" data-jump-realm="${realm.id}">
-              ${esc(s.id)}
-            </button>
-          `).join('')}
+    const jumpSheetHtml = GALLERY_REALMS.map((realm) => {
+      const activeSuites = realm.suites.filter((s) => (
+        includeArchive || items.some((m) => !m.isArchived && m.preset.category === s.id)
+      ));
+      if (!activeSuites.length) return '';
+      return `
+        <div class="dm-jump-realm">
+          <div class="dm-jump-realm-name">${esc(realm.name)}</div>
+          <div class="dm-jump-suites">
+            ${activeSuites.map((s) => `
+              <button type="button" class="dm-jump-suite-btn" data-jump-suite="${esc(s.id)}" data-jump-realm="${realm.id}">
+                ${esc(s.id)}
+              </button>
+            `).join('')}
+          </div>
         </div>
-      </div>
-    `).join('');
+      `;
+    }).join('');
 
     host.innerHTML = `
       <div class="dm-root dm-editorial">
         <header class="dm-ed-topbar">
           <nav class="dm-ed-tabs" aria-label="Editorial visual lenses">${lensTabsHtml}</nav>
           <div class="dm-ed-right">
-            <input type="search" id="dmEdSearch" class="dm-search-input dm-ed-search" placeholder="Search ${items.length} visuals…" value="${esc(ui.editorialQuery)}" autocomplete="off" aria-label="Search visuals">
+            <input type="search" id="dmEdSearch" class="dm-search-input dm-ed-search" placeholder="Search ${activePoolCount} visuals…" value="${esc(ui.editorialQuery)}" autocomplete="off" aria-label="Search visuals">
             ${buildTopChromeControls('editorial')}
           </div>
         </header>
@@ -1064,7 +1158,7 @@ export function createDirectoryModesController(ctx) {
         <div class="dm-floating-dock" role="toolbar" aria-label="Quick directory actions">
           <button type="button" class="dm-dock-btn ${ui.editorialJumpOpen ? 'active' : ''}" id="dmDockJump">Jump to Realm</button>
           <span class="dm-dock-sep" aria-hidden="true">·</span>
-          <span class="dm-dock-count mono">${items.length} Visuals</span>
+          <span class="dm-dock-count mono">${activePoolCount} Active Visuals</span>
           <span class="dm-dock-sep" aria-hidden="true">·</span>
           <button type="button" class="dm-dock-btn dm-dock-gold" id="dmDockShuffle">Shuffle</button>
         </div>
@@ -1073,13 +1167,17 @@ export function createDirectoryModesController(ctx) {
 
     bindChromeControls(host);
 
-    // Enqueue thumbnails for rendered editorial cards
     const byId = getIndex().byId;
     host.querySelectorAll('[data-ed-canvas]').forEach((cvs) => {
       const m = byId.get(cvs.dataset.edCanvas);
       if (m) ctx.enqueueThumbnail(cvs, m.preset, ctx.isLightTheme());
     });
     requestAnimationFrame(() => ctx.prioritizeThumbnails(host));
+
+    host.querySelector('#dmToggleEdArchiveStrip')?.addEventListener('click', () => {
+      ui.editorialArchiveCollapsed = !ui.editorialArchiveCollapsed;
+      renderEditorial(host);
+    });
 
     const searchInput = host.querySelector('#dmEdSearch');
     if (searchInput) {
@@ -1121,12 +1219,12 @@ export function createDirectoryModesController(ctx) {
       if (!m) return;
       card.onclick = (e) => {
         if (e.target.closest('[data-ed-fav]')) return;
-        ctx.onPickPreset(m.preset, e);
+        ctx.onPickPreset(m.preset, e, { allowArchived: m.isArchived });
       };
       card.onkeydown = (e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
-          ctx.onPickPreset(m.preset, e);
+          ctx.onPickPreset(m.preset, e, { allowArchived: m.isArchived });
         }
       };
     });
@@ -1161,12 +1259,19 @@ export function createDirectoryModesController(ctx) {
     host.querySelectorAll('[data-jump-suite]').forEach((btn) => {
       btn.onclick = () => {
         const suiteId = btn.dataset.jumpSuite;
-        const realmId = btn.dataset.jumpRealm;
-        const lens = EDITORIAL_LENSES.find((l) => l.realmIds.includes(realmId)) || EDITORIAL_LENSES[0];
-        ui.editorialLens = lens.id;
+        const sample = items.find((m) => m.preset.category === suiteId && (includeArchive || !m.isArchived));
+        if (sample?.tier === 'hardware') {
+          ui.editorialLens = 'hardware';
+          ui.editorialFocusSuite = suiteId === 'Hardware Decks' ? 'Reference Hardware Decks' : suiteId;
+        } else if (sample?.tier === 'archive') {
+          ui.editorialLens = 'archive';
+          ui.editorialFocusSuite = suiteId;
+        } else {
+          ui.editorialLens = 'studio';
+          ui.editorialFocusSuite = suiteId === 'Cinema 3D Showcase' ? 'Cinema 3D Flagships' : suiteId;
+        }
         ui.editorialQuery = '';
         ui.editorialJumpOpen = false;
-        ui.editorialFocusSuite = suiteId;
         renderEditorial(host);
       };
     });

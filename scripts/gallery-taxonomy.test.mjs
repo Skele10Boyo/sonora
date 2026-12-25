@@ -81,17 +81,18 @@ test('GALLERY_REALMS covers 100% of PRESET_CATEGORIES with zero orphaned suites'
   assert.deepEqual(orphans, [], `orphaned categories not assigned to any Realm: ${orphans.join(', ')}`);
   assert.ok(GALLERY_REALMS.length >= 6 && GALLERY_REALMS.length <= 8);
 
-  const counts = computeSuiteCounts(ALL_PRESETS, ['topo-swiss-alpine', 'spec-vna-smith'], ['spec-tek-crt']);
+  const counts = computeSuiteCounts(ALL_PRESETS, ['topo-swiss-alpine', 'spec-vna-smith'], ['spec-tek-crt'], { includeArchive: true });
   assert.equal(counts.All, ALL_PRESETS.length);
   assert.equal(counts.Favorites, 2);
   assert.equal(counts.Recent, 1);
+  assert.equal(counts['Cinema 3D Showcase'], 41);
   assert.equal(counts['Optical Matrix & Diffuser Light'], 20);
   assert.equal(counts['Topographical Atlas'], 20);
   assert.equal(counts['Spectrometers & Lab Instruments'], 30);
   assert.equal(counts['3D Worlds'], WORLD_3D_PRESETS.length);
 });
 
-test('filterAndSortPresets supports multi-token search, engine filtering, Directory fallback, recents order, and sorting', () => {
+test('filterAndSortPresets supports multi-token search, tier & archive filtering, Directory fallback, recents order, and Volcano ranking', () => {
   const lidarHits = filterAndSortPresets(ALL_PRESETS, { category: 'Directory', search: 'airborne lidar' });
   assert.ok(lidarHits.some((p) => p.id === 'topo-lidar-pointcloud'));
 
@@ -99,13 +100,58 @@ test('filterAndSortPresets supports multi-token search, engine filtering, Direct
   assert.equal(smithHits.length, 1);
   assert.equal(smithHits[0].id, 'spec-vna-smith');
 
-  const only3d = filterAndSortPresets(ALL_PRESETS, { category: 'All', engineFilter: 'webgl' });
-  assert.equal(only3d.length, WORLD_3D_PRESETS.length);
-  assert.ok(only3d.every((p) => p.engine === 'webgl'));
+  // Default studio view excludes archive presets
+  const defaultAll = filterAndSortPresets(ALL_PRESETS, { category: 'All' });
+  assert.ok(defaultAll.length > 0);
+  assert.ok(defaultAll.every((p) => p.tier !== 'archive'), 'Default gallery must exclude archive presets');
 
-  const only2d = filterAndSortPresets(ALL_PRESETS, { category: 'All', engineFilter: 'canvas' });
-  assert.equal(only2d.length, PRESETS.length);
-  assert.ok(only2d.every((p) => p.engine !== 'webgl'));
+  // Searching "Volcano" ranks flagship Cinema 3D Caldera Infrasound #1
+  const volcanoHits = filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Volcano' });
+  assert.equal(volcanoHits[0]?.id, 'cin3d-caldera-infrasound', 'Volcano search must rank Cinema 3D Caldera #1');
+
+  const only3d = filterAndSortPresets(ALL_PRESETS, { category: 'All', engineFilter: 'webgl' });
+  const active3dCount = WORLD_3D_PRESETS.filter((p) => p.tier !== 'archive').length;
+  assert.equal(only3d.length, active3dCount);
+  assert.ok(only3d.every((p) => (p.engine === 'webgl' || p.engine === 'cinema3d') && p.tier !== 'archive'));
+
+  const only3dWithArchive = filterAndSortPresets(ALL_PRESETS, { category: 'All', engineFilter: 'webgl', includeArchive: true });
+  assert.equal(only3dWithArchive.length, WORLD_3D_PRESETS.length);
+
+  const onlyCinema = filterAndSortPresets(ALL_PRESETS, { category: 'All', engineFilter: 'cinema3d' });
+  assert.equal(onlyCinema.length, 41);
+  assert.ok(onlyCinema.every((p) => p.engine === 'cinema3d'));
+
+  // Pass 2, Batch 3, Batch 4 & Batch 5 flagship search rankings
+  assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'turntable' })[0]?.id, 'cin3d-sony-turntable');
+  assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'monorail' })[0]?.id, 'cin3d-metro-monorail');
+  assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'hydrothermal' })[0]?.id, 'cin3d-hydrothermal-vents');
+  assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Kyoto Bamboo' })[0]?.id, 'cin3d-kyoto-bamboo-rain');
+  assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Venice Canal' })[0]?.id, 'cin3d-venice-canal');
+  assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Cosmic Web' })[0]?.id, 'cin3d-cosmic-web');
+  assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'LIGO' })[0]?.id, 'cin3d-ligo-chirp');
+  assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'CERN LHC' })[0]?.id, 'cin3d-cern-lhc');
+  assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Gargantua Accretion' })[0]?.id, 'cin3d-gargantua-accretion');
+  assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Ferrofluid' })[0]?.id, 'cin3d-ferrofluid-crown');
+  assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Tesla Plasma' })[0]?.id, 'cin3d-tesla-plasma');
+  assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Anamorphic' })[0]?.id, 'cin3d-anamorphic-rig');
+  assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Bose-Einstein' })[0]?.id, 'cin3d-bose-einstein');
+  assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Rose Window' })[0]?.id, 'cin3d-cathedral-rose');
+  assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Holographic Stage' })[0]?.id, 'cin3d-holographic-stage');
+  assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Infinity Mirror' })[0]?.id, 'cin3d-infinity-mirror');
+  assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Kinetic LED Chandelier' })[0]?.id, 'cin3d-kinetic-chandelier');
+  assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Neon Tubing Gallery' })[0]?.id, 'cin3d-neon-gallery');
+  assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Bloch Sphere' })[0]?.id, 'cin3d-quantum-bloch');
+  assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Fog Matrix' })[0]?.id, 'cin3d-fog-matrix');
+  assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Schlieren Mach' })[0]?.id, 'cin3d-schlieren-mach');
+  assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Starling Murmuration' })[0]?.id, 'cin3d-starling-murmuration');
+  assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Brutalist Light Shafts' })[0]?.id, 'cin3d-brutalist-sanctuary');
+
+  const only2dActive = filterAndSortPresets(ALL_PRESETS, { category: 'All', engineFilter: 'canvas', includeArchive: false });
+  assert.ok(only2dActive.length > 0 && only2dActive.every((p) => p.tier === 'hardware'));
+
+  const only2dFull = filterAndSortPresets(ALL_PRESETS, { category: 'All', engineFilter: 'canvas', includeArchive: true });
+  assert.equal(only2dFull.length, PRESETS.length);
+  assert.ok(only2dFull.every((p) => p.engine !== 'webgl' && p.engine !== 'cinema3d'));
 
   const recents = ['spec-vna-smith', 'topo-swiss-alpine', 'spec-tek-crt'];
   const recentList = filterAndSortPresets(ALL_PRESETS, { category: 'Recent', recents });
@@ -118,5 +164,6 @@ test('filterAndSortPresets supports multi-token search, engine filtering, Direct
   }
 
   assert.equal(matchesPresetCategory(WORLD_3D_PRESETS[0], '3D Worlds'), true);
+  assert.equal(getSuiteMeta('Cinema 3D Showcase').realmId, 'featured');
   assert.equal(getSuiteMeta('Topographical Atlas').realmId, 'featured');
 });

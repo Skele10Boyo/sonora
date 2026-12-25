@@ -1,0 +1,546 @@
+// Sonora Cinema 3D — Physical Scale, Audio Ballistics & DSP Intelligence Driver
+// Decouples raw FFT amplitude from global simulation speed via asymmetric spring envelopes.
+// Enforces heavy geological and cosmic inertia while extracting Spectral Flux, Spectral Centroid,
+// slow Macro-Phrase Envelopes (8–16s rolling RMS + Breakdown/Drop detector), Living Idle baseline,
+// and rising-edge zero-crossing triggered stereo scope waveforms with synthetic quadrature R-channel.
+// Zero per-frame heap allocations.
+
+export const SCALE_TIERS = Object.freeze({
+  TIER_1_COSMIC: Object.freeze({
+    id: 'tier1-cosmic',
+    label: 'Geological / Cosmic',
+    energyAttack: 5.5,
+    energyRelease: 1.15,
+    subAttack: 7.0,
+    subRelease: 1.35,
+    midAttack: 4.2,
+    midRelease: 1.4,
+    highAttack: 8.5,
+    highRelease: 2.2,
+    incandescenceAttack: 6.5,
+    incandescenceRelease: 0.85,
+    coreFlashAttack: 18.0,
+    coreFlashRelease: 2.1,
+    convectionAttack: 2.4,
+    convectionRelease: 0.65,
+    maxSimSpeedBoost: 0.14, // Strict inertia cap: never accelerates matter wildly
+    shockwaveCooldown: 2.6,
+    shockwaveDuration: 4.6,
+    shockwaveThreshold: 0.14,
+    tremorDecay: 2.8,
+    tremorGain: 0.018,
+  }),
+  TIER_2_ATMOSPHERIC: Object.freeze({
+    id: 'tier2-atmospheric',
+    label: 'Atmospheric / Fluid',
+    energyAttack: 8.0,
+    energyRelease: 2.2,
+    subAttack: 9.0,
+    subRelease: 2.4,
+    midAttack: 7.0,
+    midRelease: 2.2,
+    highAttack: 12.0,
+    highRelease: 3.4,
+    incandescenceAttack: 8.5,
+    incandescenceRelease: 1.6,
+    coreFlashAttack: 20.0,
+    coreFlashRelease: 3.2,
+    convectionAttack: 4.5,
+    convectionRelease: 1.2,
+    maxSimSpeedBoost: 0.28,
+    shockwaveCooldown: 1.8,
+    shockwaveDuration: 3.2,
+    shockwaveThreshold: 0.16,
+    tremorDecay: 3.6,
+    tremorGain: 0.012,
+  }),
+  TIER_3_OPTICAL: Object.freeze({
+    id: 'tier3-optical',
+    label: 'Optical / Acoustic',
+    energyAttack: 24.0,
+    energyRelease: 7.5,
+    subAttack: 26.0,
+    subRelease: 8.0,
+    midAttack: 24.0,
+    midRelease: 8.5,
+    highAttack: 32.0,
+    highRelease: 10.0,
+    incandescenceAttack: 28.0,
+    incandescenceRelease: 6.0,
+    coreFlashAttack: 42.0,
+    coreFlashRelease: 9.0,
+    convectionAttack: 14.0,
+    convectionRelease: 4.5,
+    maxSimSpeedBoost: 0.42,
+    shockwaveCooldown: 0.6,
+    shockwaveDuration: 1.4,
+    shockwaveThreshold: 0.12,
+    tremorDecay: 8.0,
+    tremorGain: 0.008,
+  }),
+});
+
+export const BALLISTICS_MODES = Object.freeze({
+  fast: Object.freeze({ attackMul: 1.55, releaseMul: 1.35, simBoostScale: 1.0, phosphorDecayMul: 1.52 }),
+  precision: Object.freeze({ attackMul: 1.0, releaseMul: 1.0, simBoostScale: 1.0, phosphorDecayMul: 1.0 }),
+  smooth: Object.freeze({ attackMul: 0.62, releaseMul: 0.68, simBoostScale: 0.85, phosphorDecayMul: 0.70 }),
+  analog: Object.freeze({ attackMul: 0.48, releaseMul: 0.52, simBoostScale: 0.78, phosphorDecayMul: 0.52 }),
+});
+
+// Precomputed broadband antisymmetric FIR Hilbert-like quadrature impulse response
+// Spans bass, midrange, and treble periods (odd offsets ±1..±35) with zero allocations.
+const HILBERT_OFFSETS = [-35, -17, -7, -3, -1, 1, 3, 7, 17, 35];
+const HILBERT_WEIGHTS = [
+  -0.22, -0.30, -0.34, -0.40, -0.48,
+  0.48, 0.40, 0.34, 0.30, 0.22,
+];
+
+function clamp01(v) {
+  if (!Number.isFinite(v)) return 0;
+  return v < 0 ? 0 : (v > 1 ? 1 : v);
+}
+
+function asymDamp(current, target, attack, release, dt) {
+  const rate = target > current ? attack : release;
+  const alpha = 1 - Math.exp(-Math.max(0.01, rate) * dt);
+  return current + (target - current) * alpha;
+}
+
+/**
+ * Pure zero-allocation extractor for rising-edge zero-crossing triggered stereo L/R oscilloscope frames.
+ * - Finds a rock-solid rising-edge trigger point with holdoff continuity (analog CRT timebase lock).
+ * - Automatically synthesizes a smooth 90-degree quadrature R-channel via FIR Hilbert kernel if mono.
+ * - Generates an authentic Living Idle calibration trace + faint thermal floor when audio is silent.
+ */
+export function extractTriggeredScopeFrame(
+  audioData,
+  outL,
+  outR,
+  timeSec = 0,
+  idleBlend = 0,
+  holdoffState = null
+) {
+  const N = outL.length;
+  const srcL = audioData?.timeL;
+  const srcR = audioData?.timeR;
+  const srcLen = srcL && srcL.length >= 64 ? srcL.length : 0;
+
+  // Measure live signal RMS & L/R stereo difference to detect silence vs mono vs true stereo
+  let rmsSq = 0;
+  let stereoDiffSq = 0;
+  const hasSrcR = Boolean(srcR && srcR.length >= srcLen && srcLen > 0);
+  if (srcLen > 0) {
+    const stride = Math.max(1, (srcLen / 128) | 0);
+    let samples = 0;
+    for (let i = 0; i < srcLen; i += stride) {
+      const l = srcL[i];
+      if (!Number.isFinite(l)) continue;
+      rmsSq += l * l;
+      if (hasSrcR) {
+        const r = srcR[i];
+        if (Number.isFinite(r)) {
+          const d = l - r;
+          stereoDiffSq += d * d;
+        }
+      }
+      samples += 1;
+    }
+    if (samples > 0) {
+      rmsSq /= samples;
+      stereoDiffSq /= samples;
+    }
+  }
+
+  const sigRms = Math.sqrt(rmsSq);
+  const effectiveIdle = sigRms < 0.004 ? 1.0 : clamp01(idleBlend);
+  const activeWeight = 1.0 - effectiveIdle;
+
+  // Software rising-edge zero-crossing trigger with hysteresis & holdoff stability
+  let triggerIdx = 0;
+  const maxStart = Math.max(0, srcLen - N - 8);
+  if (srcLen > 0 && maxStart > 16 && activeWeight > 0.02) {
+    const prevIdx = holdoffState ? holdoffState.lastTriggerIdx : 0;
+    const searchStart = Math.min(maxStart - 1, Math.max(8, Math.min(prevIdx, (maxStart * 0.25) | 0)));
+    const searchEnd = Math.min(maxStart, searchStart + Math.min(512, maxStart - searchStart));
+    let bestIdx = searchStart;
+    let bestSlope = -1;
+    const threshold = sigRms * 0.05;
+
+    for (let i = searchStart; i < searchEnd; i++) {
+      const a = srcL[i - 1];
+      const b = srcL[i];
+      if (a <= threshold && b > threshold) {
+        const slope = b - a;
+        if (slope > bestSlope) {
+          bestSlope = slope;
+          bestIdx = i;
+          // Accept first clean strong rising edge to keep phase stable
+          if (slope > sigRms * 0.14) break;
+        }
+      }
+    }
+    triggerIdx = bestIdx;
+    if (holdoffState) {
+      holdoffState.lastTriggerIdx = triggerIdx;
+      holdoffState.triggered = bestSlope > 0;
+    }
+  } else if (holdoffState) {
+    holdoffState.triggered = false;
+  }
+
+  const isMono = !hasSrcR || stereoDiffSq < rmsSq * 0.004;
+  // Auto-normalize gentle audio slightly so quiet breakdowns remain crisp while peaks fill 85% of CRT
+  const normGain = sigRms > 0.004 ? Math.min(2.1, Math.max(0.85, 0.42 / Math.max(0.18, sigRms))) : 1.0;
+
+  // Authentic Living Idle calibration wave (subtle harmonic breathing Lissajous + faint thermal floor)
+  const slowPhase = timeSec * 0.55;
+  const idleMorph = 0.5 + 0.5 * Math.sin(timeSec * 0.28);
+  const idleAmp = 0.26 + 0.08 * Math.sin(timeSec * 0.65);
+
+  let synRmsLSq = 0;
+  let synRmsRSq = 0;
+  for (let i = 0; i < N; i++) {
+    const u = i / N;
+    // Living Idle signal: gentle breathing 1:1 -> 2:3 harmonic calibration trace + micro thermal noise
+    const th = u * Math.PI * 2.0 * 3.0 + timeSec * 1.15;
+    const noiseSeed = Math.sin(i * 12.9898 + timeSec * 57.3) * 43758.5453;
+    const thermal = ((noiseSeed - Math.floor(noiseSeed)) - 0.5) * 0.011;
+    const idleL = idleAmp * (
+      Math.sin(th) * (0.78 - 0.20 * idleMorph)
+      + Math.sin(th * 2.0 + slowPhase) * (0.22 + 0.18 * idleMorph)
+    ) + thermal;
+    const idleR = idleAmp * (
+      Math.cos(th + 0.22 * Math.sin(slowPhase)) * (0.76 - 0.18 * idleMorph)
+      + Math.cos(th * 3.0 - slowPhase * 0.85) * (0.24 + 0.18 * idleMorph)
+    ) - thermal * 0.85;
+
+    let liveL = 0;
+    let liveR = 0;
+    if (srcLen > 0 && activeWeight > 0.001) {
+      const idx = triggerIdx + ((i * Math.min(srcLen - triggerIdx, N)) / N) | 0;
+      const clampedIdx = idx < srcLen ? idx : (srcLen - 1);
+      const rawL = Number.isFinite(srcL[clampedIdx]) ? srcL[clampedIdx] : 0;
+      liveL = Math.max(-1.05, Math.min(1.05, rawL * normGain));
+
+      if (!isMono) {
+        const rawR = Number.isFinite(srcR[clampedIdx]) ? srcR[clampedIdx] : 0;
+        liveR = Math.max(-1.05, Math.min(1.05, rawR * normGain));
+      } else {
+        // Synthetic 90-degree broadband Hilbert quadrature R-channel for lush 2D stereo Lissajous on mono sources
+        let q = 0;
+        for (let k = 0; k < HILBERT_OFFSETS.length; k++) {
+          const tap = clampedIdx + HILBERT_OFFSETS[k];
+          const safeTap = tap < 0 ? 0 : (tap >= srcLen ? srcLen - 1 : tap);
+          q += (srcL[safeTap] || 0) * HILBERT_WEIGHTS[k];
+        }
+        liveR = q * normGain;
+        synRmsLSq += liveL * liveL;
+        synRmsRSq += liveR * liveR;
+      }
+    }
+
+    outL[i] = liveL * activeWeight + idleL * effectiveIdle;
+    outR[i] = liveR * activeWeight + idleR * effectiveIdle;
+  }
+
+  // Zero-alloc RMS gain matching on synthesized mono quadrature channel so circular Lissajous stays balanced across bass/mid/high
+  if (isMono && srcLen > 0 && activeWeight > 0.01 && synRmsRSq > 1e-6 && synRmsLSq > 1e-6) {
+    const gainMatch = Math.max(0.45, Math.min(2.6, Math.sqrt(synRmsLSq / synRmsRSq)));
+    for (let i = 0; i < N; i++) {
+      outR[i] = Math.max(-1.05, Math.min(1.05, outR[i] * gainMatch));
+    }
+  }
+
+  return {
+    triggered: holdoffState ? holdoffState.triggered : false,
+    isMono,
+    effectiveIdle,
+    signalRms: sigRms,
+  };
+}
+
+export class AudioBallisticsDriver {
+  constructor(tier = SCALE_TIERS.TIER_1_COSMIC, responseMode = 'precision') {
+    this.tier = tier || SCALE_TIERS.TIER_1_COSMIC;
+    this.responseMode = BALLISTICS_MODES[responseMode] ? responseMode : 'precision';
+    this._subAvg = 0.15;
+    this._highAvg = 0.12;
+    this._shockCooldown = 0;
+    this._lightningCooldown = 0;
+    this._trauma = 0;
+    this._prevSpec = new Float32Array(256);
+    this._hasPrevSpec = false;
+
+    // Pre-allocated state structure (zero GC per frame)
+    this.state = {
+      time: 0,
+      simTime: 0,
+      slowTime: 0,
+      simRate: 1.0,
+      energy: 0,
+      subBass: 0,
+      bass: 0,
+      mid: 0,
+      high: 0,
+      incandescence: 0.25,
+      coreFlash: 0,
+      convection: 0.18,
+      peakHold: 0,
+      shockwavePhase: 1.0, // 0..1 active expansion, 1.0 = dormant
+      shockwaveAmp: 0,
+      shockwaveCount: 0,
+      lightningFlash: 0,
+      lightningSeed: 1.0,
+      tremorX: 0,
+      tremorY: 0,
+      tremorZ: 0,
+      trauma: 0,
+      // Cinema Intelligence DSP metrics (zero per-frame heap allocations)
+      spectralFlux: 0,
+      spectralCentroid: 0.35,
+      macroRms: 0.22,
+      isBreakdown: 0,
+      dropEnergy: 0,
+      idleBlend: 0,
+      fundamentalHz: 440,
+      levelDb: -18,
+    };
+  }
+
+  setTier(tier) {
+    this.tier = tier || SCALE_TIERS.TIER_1_COSMIC;
+  }
+
+  setResponseMode(mode) {
+    this.responseMode = BALLISTICS_MODES[mode] ? mode : 'precision';
+    return this.responseMode;
+  }
+
+  getPhosphorDecayMultiplier() {
+    const resp = BALLISTICS_MODES[this.responseMode] || BALLISTICS_MODES.precision;
+    return resp.phosphorDecayMul ?? 1.0;
+  }
+
+  reset(initialTime = 0) {
+    const s = this.state;
+    const t = Number.isFinite(initialTime) ? Math.max(0, initialTime) : 0;
+    s.time = t;
+    s.simTime = t;
+    s.slowTime = t * 0.35;
+    s.simRate = 1.0;
+    s.energy = 0.22;
+    s.subBass = 0.24;
+    s.bass = 0.24;
+    s.mid = 0.18;
+    s.high = 0.15;
+    s.incandescence = 0.32;
+    s.coreFlash = 0.08;
+    s.convection = 0.24;
+    s.peakHold = 0.22;
+    s.shockwavePhase = 0.35;
+    s.shockwaveAmp = 0.42;
+    s.shockwaveCount = 0;
+    s.lightningFlash = 0;
+    s.lightningSeed = 1.0;
+    s.tremorX = 0;
+    s.tremorY = 0;
+    s.tremorZ = 0;
+    s.trauma = 0;
+    s.spectralFlux = 0.08;
+    s.spectralCentroid = 0.36;
+    s.macroRms = 0.24;
+    s.isBreakdown = 0;
+    s.dropEnergy = 0;
+    s.idleBlend = 0;
+    s.fundamentalHz = 440;
+    s.levelDb = -14;
+    this._subAvg = 0.2;
+    this._highAvg = 0.14;
+    this._shockCooldown = 0;
+    this._lightningCooldown = 0;
+    this._trauma = 0;
+    this._prevSpec.fill(0);
+    this._hasPrevSpec = false;
+  }
+
+  update(audioData, rawDt = 0.01667) {
+    const dt = Number.isFinite(rawDt) ? Math.min(0.05, Math.max(0.0005, rawDt)) : 0.01667;
+    const cfg = this.tier;
+    const s = this.state;
+
+    const rawBass = clamp01(audioData?.bass ?? 0);
+    const rawMid = clamp01(audioData?.mid ?? 0);
+    const rawHigh = clamp01(audioData?.high ?? 0);
+    const rawRms = clamp01((audioData?.rmsLin ?? 0) * 4.0);
+    const rawEnergy = clamp01(Math.max(rawRms, rawBass * 0.55 + rawMid * 0.30 + rawHigh * 0.15));
+
+    // Extract ultra-low sub-bass + Spectral Flux (half-wave rectified bin delta) + Spectral Centroid (0..1)
+    let rawSub = rawBass;
+    let rawFlux = 0;
+    let rawCentroid = clamp01((rawMid * 0.45 + rawHigh * 0.92) / Math.max(0.06, rawBass + rawMid + rawHigh));
+
+    const spec = audioData?.specSmooth;
+    const freqMain = audioData?.freqMain;
+    const specLen = spec && spec.length >= 16 ? spec.length : (freqMain && freqMain.length >= 16 ? freqMain.length : 0);
+
+    if (specLen >= 16) {
+      let subAcc = 0;
+      const subBins = Math.min(6, specLen);
+      for (let i = 0; i < subBins; i++) {
+        subAcc += clamp01(spec ? spec[i] : freqMain[i] / 255);
+      }
+      rawSub = clamp01((subAcc / subBins) * 0.72 + rawBass * 0.45);
+
+      const stride = Math.max(1, (specLen / 256) | 0);
+      let fluxSum = 0;
+      let weightedSum = 0;
+      let magSum = 0;
+      let count = 0;
+      for (let b = 0; b < 256; b++) {
+        const idx = b * stride;
+        if (idx >= specLen) break;
+        const mag = clamp01(spec ? spec[idx] : freqMain[idx] / 255);
+        if (this._hasPrevSpec) {
+          const diff = mag - this._prevSpec[b];
+          if (diff > 0) fluxSum += diff;
+        }
+        this._prevSpec[b] = mag;
+        weightedSum += (b / 255) * mag;
+        magSum += mag;
+        count += 1;
+      }
+      this._hasPrevSpec = true;
+      if (count > 0) {
+        rawFlux = clamp01((fluxSum / count) * 9.5);
+      }
+      if (magSum > 0.01) {
+        rawCentroid = clamp01(weightedSum / magSum);
+      }
+    } else {
+      // Fallback spectral flux from macro energy delta when full FFT buffer unavailable
+      rawFlux = clamp01(Math.max(0, rawEnergy - s.energy) * 3.8);
+    }
+
+    // Asymmetric spring-like exponential envelopes scaled by studio Ballistics Response mode
+    const resp = BALLISTICS_MODES[this.responseMode] || BALLISTICS_MODES.precision;
+    const atkMul = resp.attackMul;
+    const relMul = resp.releaseMul;
+
+    s.energy = asymDamp(s.energy, rawEnergy, cfg.energyAttack * atkMul, cfg.energyRelease * relMul, dt);
+    s.subBass = asymDamp(s.subBass, rawSub, cfg.subAttack * atkMul, cfg.subRelease * relMul, dt);
+    s.bass = asymDamp(s.bass, rawBass, cfg.subAttack * atkMul, cfg.subRelease * relMul, dt);
+    s.mid = asymDamp(s.mid, rawMid, cfg.midAttack * atkMul, cfg.midRelease * relMul, dt);
+    s.high = asymDamp(s.high, rawHigh, cfg.highAttack * atkMul, cfg.highRelease * relMul, dt);
+
+    // Cinema Intelligence: Spectral Flux, Spectral Centroid, Macro-Phrase (10.5s RMS), Breakdown & Drop detector
+    s.spectralFlux = asymDamp(s.spectralFlux, rawFlux, 22.0 * atkMul, 5.5 * relMul, dt);
+    s.spectralCentroid = asymDamp(s.spectralCentroid, rawCentroid, 6.5, 4.0, dt);
+
+    // 10.5-second rolling macro phrase energy (tracks verse vs breakdown vs chorus/drop)
+    const macroAlpha = 1 - Math.exp(-dt / 10.5);
+    s.macroRms = clamp01(s.macroRms + (rawEnergy - s.macroRms) * macroAlpha);
+
+    // Living Idle Baseline: smooth 0..1 blend when input is silent/paused
+    const isSilentFrame = rawEnergy < 0.022 && rawBass < 0.022 && rawMid < 0.022 && rawHigh < 0.022;
+    s.idleBlend = asymDamp(s.idleBlend, isSilentFrame ? 1.0 : 0.0, 2.2, 10.5, dt);
+
+    // Breakdown detector: active music whose instantaneous energy drops well below its 10s macro phrase average
+    const breakdownTarget = (!isSilentFrame && s.macroRms > 0.14)
+      ? clamp01((s.macroRms - s.energy) / Math.max(0.12, s.macroRms * 0.75))
+      : 0;
+    s.isBreakdown = asymDamp(s.isBreakdown, breakdownTarget, 1.8, 4.5, dt);
+
+    // Drop detector: sudden surge above 10s macro phrase average reinforced by strong Spectral Flux
+    const phraseSurge = Math.max(0, rawEnergy - s.macroRms - 0.14);
+    const dropTarget = clamp01(phraseSurge * 2.6 + Math.max(0, rawFlux - 0.20) * 1.45);
+    s.dropEnergy = asymDamp(s.dropEnergy, dropTarget, 16.0 * atkMul, 1.4 * relMul, dt);
+
+    // Telemetry scalars for oscilloscope vector readouts
+    const hz = Number(audioData?.pitchHz ?? audioData?.pitch?.freq);
+    s.fundamentalHz = Number.isFinite(hz) && hz > 20 && hz < 20000
+      ? hz
+      : (isSilentFrame ? 440.0 : (60.0 + s.spectralCentroid * 2400.0));
+    const dbVal = Number(audioData?.dbL);
+    s.levelDb = Number.isFinite(dbVal)
+      ? dbVal
+      : (rawEnergy > 0.0005 ? Math.max(-60, 20 * Math.log10(rawEnergy)) : -60);
+
+    // Peak hold with slow geological decay
+    if (s.energy > s.peakHold) {
+      s.peakHold = s.energy;
+    } else {
+      s.peakHold = Math.max(s.energy, s.peakHold - dt * (0.18 * relMul));
+    }
+
+    // Rolling onset baselines
+    const avgAlpha = 1 - Math.exp(-1.15 * dt);
+    const subDelta = rawSub - this._subAvg;
+    const highDelta = rawHigh - this._highAvg;
+    this._subAvg += (rawSub - this._subAvg) * avgAlpha;
+    this._highAvg += (rawHigh - this._highAvg) * avgAlpha;
+
+    // Internal thermal / radiative energy (decoupled from particle speed!)
+    const targetIncand = clamp01(0.18 + s.subBass * 0.52 + s.energy * 0.34 + Math.max(0, subDelta) * 0.75);
+    s.incandescence = asymDamp(s.incandescence, targetIncand, cfg.incandescenceAttack * atkMul, cfg.incandescenceRelease * relMul, dt);
+
+    const flashImpulse = clamp01(Math.max(0, subDelta - 0.06) * 2.8 + Math.max(0, rawSub - 0.62) * 0.85);
+    s.coreFlash = asymDamp(s.coreFlash, flashImpulse, cfg.coreFlashAttack * atkMul, cfg.coreFlashRelease * relMul, dt);
+
+    const targetConv = clamp01(0.15 + s.bass * 0.45 + s.mid * 0.35 + s.peakHold * 0.2);
+    s.convection = asymDamp(s.convection, targetConv, cfg.convectionAttack * atkMul, cfg.convectionRelease * relMul, dt);
+
+    // Slow, majestic expanding shockwave front with refractory cooldown
+    this._shockCooldown = Math.max(0, this._shockCooldown - dt);
+    if (this._shockCooldown <= 0 && subDelta > cfg.shockwaveThreshold && rawSub > 0.34) {
+      s.shockwavePhase = 0.0;
+      s.shockwaveAmp = clamp01(0.55 + rawSub * 0.45 + subDelta * 0.9);
+      s.shockwaveCount += 1;
+      this._shockCooldown = cfg.shockwaveCooldown;
+      this._trauma = Math.min(1.0, this._trauma + 0.36 + rawSub * 0.35);
+    }
+
+    if (s.shockwavePhase < 1.0) {
+      s.shockwavePhase = Math.min(1.0, s.shockwavePhase + dt / cfg.shockwaveDuration);
+      // Smooth envelope: rises rapidly at birth, decays gracefully as shell expands
+      const env = Math.sin(Math.min(1, s.shockwavePhase * 4.5) * Math.PI * 0.5)
+        * Math.pow(1.0 - s.shockwavePhase, 1.35);
+      s.shockwaveAmp = Math.max(0, s.shockwaveAmp * (1 - dt * 0.14) * (0.25 + 0.75 * env) + env * 0.12);
+      if (s.shockwavePhase >= 0.999) s.shockwaveAmp = 0;
+    } else {
+      s.shockwaveAmp = Math.max(0, s.shockwaveAmp - dt * 0.8);
+    }
+
+    // Rare branching volcanic lightning trigger (long cooldown, sharp decay)
+    this._lightningCooldown = Math.max(0, this._lightningCooldown - dt);
+    if (
+      this._lightningCooldown <= 0
+      && ((highDelta > 0.15 && rawHigh > 0.38) || (subDelta > 0.22 && rawEnergy > 0.52))
+    ) {
+      s.lightningFlash = 1.0;
+      s.lightningSeed = ((s.lightningSeed * 1.6180339 + 0.317) % 97.0) + 1.0;
+      this._lightningCooldown = 2.8 + ((s.lightningSeed * 13.7) % 2.4);
+    } else {
+      s.lightningFlash *= Math.exp(-5.8 * dt);
+      if (s.lightningFlash < 0.004) s.lightningFlash = 0;
+    }
+
+    // Low-frequency seismic camera micro-tremor (trauma^2)
+    this._trauma = Math.min(1.0, Math.max(0, this._trauma - cfg.tremorDecay * dt) + Math.max(0, subDelta - 0.12) * 0.65);
+    s.trauma = this._trauma;
+    const shake = this._trauma * this._trauma * cfg.tremorGain;
+    s.time += dt;
+    s.tremorX = Math.sin(s.time * 17.3) * Math.cos(s.time * 7.1) * shake;
+    s.tremorY = Math.cos(s.time * 14.9) * Math.sin(s.time * 9.7) * shake;
+    s.tremorZ = Math.sin(s.time * 11.1 + 1.4) * shake * 0.5;
+
+    // Physical Scale Inertia Rule: simulation rate stays strictly capped at 1.0 + maxSimSpeedBoost
+    // regardless of Ballistics Response mode so Tier 1 heavy mass never turns frantic.
+    const rawBoost = s.convection * cfg.maxSimSpeedBoost * resp.simBoostScale;
+    const clampedBoost = Math.min(cfg.maxSimSpeedBoost, Math.max(0, rawBoost));
+    s.simRate = 1.0 + clampedBoost;
+    s.simTime += dt * s.simRate;
+    s.slowTime += dt * (0.35 + clampedBoost * 0.5);
+
+    return s;
+  }
+}
