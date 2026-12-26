@@ -248,6 +248,7 @@ const DOM = {
   stageCanvas: $('stageCanvas'),
   stageGLWrap: $('stageGLWrap'),
   stageCinemaWrap: $('stageCinemaWrap'),
+  stageEqOverlay: $('stageEqOverlay'),
   metersBar: $('metersBar'),
   sourceModal: $('sourceModal'),
   loupe: $('loupe'),
@@ -314,6 +315,7 @@ const DOM = {
 const mbWaveCtx = DOM.mbWave.getContext('2d');
 const mbSpecCtx = DOM.mbSpec.getContext('2d');
 const mbStereoCtx = DOM.mbStereo.getContext('2d');
+const stageEqCtx = DOM.stageEqOverlay ? DOM.stageEqOverlay.getContext('2d') : null;
 
 /* ---------------- Migrate Legacy Saved State Cleanly ---------------- */
 function normalizePresetId(id) {
@@ -962,14 +964,32 @@ function optionsFor(preset) {
 
 const eqOverlaySmooth = new Float32Array(EQ_BIN_COUNT);
 const eqOverlayRaw = new Float32Array(EQ_BIN_COUNT);
+const eqOverlayFiltered = new Float32Array(EQ_BIN_COUNT);
+const eqOverlayOpts = { rgb: [56, 189, 248] };
+const eqDampOpts = { deterministic: false };
+const DEFAULT_EQ_STAGE_RECT = { width: 1280, height: 720 };
+let _lastEqTintHex = '';
+let _eqOverlayVisible = null;
 
-function parseTintHex(hex) {
-  if (!hex || typeof hex !== 'string') return [56, 189, 248];
-  let h = hex.trim().replace('#', '');
-  if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
-  const n = parseInt(h, 16);
-  if (Number.isNaN(n) || h.length !== 6) return [56, 189, 248];
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+function parseTintHex(hex, out = null) {
+  let r = 56, g = 189, b = 248;
+  if (hex && typeof hex === 'string') {
+    let h = hex.trim().replace('#', '');
+    if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+    const n = parseInt(h, 16);
+    if (!Number.isNaN(n) && h.length === 6) {
+      r = (n >> 16) & 255;
+      g = (n >> 8) & 255;
+      b = n & 255;
+    }
+  }
+  if (out) {
+    out[0] = r;
+    out[1] = g;
+    out[2] = b;
+    return out;
+  }
+  return [r, g, b];
 }
 
 function setColorTint(hex = '', strength = null, { silent = false } = {}) {
@@ -1038,12 +1058,12 @@ function setEqMode(mode = 'preset', { silent = false } = {}) {
   cinemaEngine.setShowEqLine?.(routing.allowPresetBuiltInEq);
   cinemaEngine.setEqLineStyle?.(clean);
 
-  const overlay = $('stageEqOverlay');
+  const overlay = DOM.stageEqOverlay;
   if (overlay) {
     overlay.classList.toggle('hidden', !routing.renderCustomOverlay);
-    if (!routing.renderCustomOverlay) {
-      const ctx = overlay.getContext('2d');
-      if (ctx) ctx.clearRect(0, 0, overlay.width, overlay.height);
+    _eqOverlayVisible = routing.renderCustomOverlay;
+    if (!routing.renderCustomOverlay && stageEqCtx) {
+      stageEqCtx.clearRect(0, 0, overlay.width, overlay.height);
     }
   }
 
@@ -1080,17 +1100,23 @@ function setEqLineStyle(style = 'off', opts = {}) {
   return setEqMode(style, opts);
 }
 
-function renderStageEqOverlay(data, dtSec = 0.01667, { deterministic = false } = {}) {
-  const canvas = $('stageEqOverlay');
+function renderStageEqOverlay(data, dtSec = 0.01667, opts = null) {
+  const canvas = DOM.stageEqOverlay;
   if (!canvas) return;
-  const routing = resolveEqRouting(state.eqMode);
-  if (!routing.renderCustomOverlay) {
-    canvas.classList.add('hidden');
+  const mode = normalizeEqMode(state.eqMode);
+  if (mode === 'off' || mode === 'preset') {
+    if (_eqOverlayVisible !== false) {
+      _eqOverlayVisible = false;
+      canvas.classList.add('hidden');
+    }
     return;
   }
-  canvas.classList.remove('hidden');
+  if (_eqOverlayVisible !== true) {
+    _eqOverlayVisible = true;
+    canvas.classList.remove('hidden');
+  }
 
-  const rect = canvas.parentElement?.getBoundingClientRect?.() || { width: 1280, height: 720 };
+  const rect = stageRect || (DOM.stageWrap ? getStageBounds() : DEFAULT_EQ_STAGE_RECT);
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   const targetW = Math.max(64, Math.round(rect.width * dpr));
   const targetH = Math.max(64, Math.round(rect.height * dpr));
@@ -1099,14 +1125,18 @@ function renderStageEqOverlay(data, dtSec = 0.01667, { deterministic = false } =
     canvas.height = targetH;
   }
 
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
-  ctx.clearRect(0, 0, targetW, targetH);
+  if (!stageEqCtx) return;
+  stageEqCtx.clearRect(0, 0, targetW, targetH);
 
-  const smoothed = extractLogSpectrumBins(data, eqOverlayRaw);
-  applyBallisticEqDamping(smoothed, eqOverlaySmooth, dtSec, { deterministic });
-  const rgb = parseTintHex(state.colorTintHex || activePreset?.accent || '#38bdf8');
-  renderUnifiedEqOverlay(ctx, targetW, targetH, dpr, routing.eqMode, eqOverlaySmooth, { rgb });
+  const smoothed = extractLogSpectrumBins(data, eqOverlayRaw, eqOverlayFiltered);
+  eqDampOpts.deterministic = Boolean(opts && opts.deterministic);
+  applyBallisticEqDamping(smoothed, eqOverlaySmooth, dtSec, eqDampOpts);
+  const tintHex = state.colorTintHex || activePreset?.accent || '#38bdf8';
+  if (tintHex !== _lastEqTintHex) {
+    _lastEqTintHex = tintHex;
+    parseTintHex(tintHex, eqOverlayOpts.rgb);
+  }
+  renderUnifiedEqOverlay(stageEqCtx, targetW, targetH, dpr, mode, eqOverlaySmooth, eqOverlayOpts);
 }
 
 function setShowEqLine(on, { silent = false } = {}) {
@@ -1330,7 +1360,7 @@ function applyPreset(id, { silent = false, allowArchived = false, includeArchive
     cinemaEngine.setTargetFps?.(state.targetFps);
     cinemaEngine.setStageLighting(state.stageExp, state.stageBloom, ambientBackdrop.getRigIndex());
     const cinSeq = cinemaEngine.allocateMountSeq?.() ?? null;
-    const mounted = cinemaEngine.mount(p.cinemaMode || 'kinetic-curl-accelerator', { seq: cinSeq });
+    const mounted = cinemaEngine.mount(p.cinemaMode || 'kinetic-curl-accelerator', { seq: cinSeq, presetId: p.id });
     if (mountSeq !== applyMountSeq) return;
     if (mounted) {
       DOM.stageAM.classList.add('hidden-layer');
@@ -3694,6 +3724,8 @@ function setPerfHud(on, { silent = false } = {}) {
   if (!silent) toast(state.perfHudOn ? 'Performance HUD enabled' : 'Performance HUD hidden');
 }
 
+let _lastPerfGpuClass = '';
+
 function updatePerfHudLabels() {
   const p = activePreset;
   const baseName = p.engine === 'cinema3d' ? 'Cinema 3D HDR'
@@ -3708,13 +3740,22 @@ function updatePerfHudLabels() {
   if (cinemaEngine.isMounted) {
     const tel = cinemaEngine.getTelemetry();
     setText(DOM.perfGpu, `Cinema 3D GPU: ${tel.calls} calls · ${(tel.triangles / 1000).toFixed(0)}k tris`);
-    DOM.perfGpu.className = 'perf-active-gpu';
+    if (_lastPerfGpuClass !== 'perf-active-gpu') {
+      _lastPerfGpuClass = 'perf-active-gpu';
+      DOM.perfGpu.className = 'perf-active-gpu';
+    }
   } else if (webglEngine.isMounted) {
     setText(DOM.perfGpu, `3D GPU: Active (${state.glQuality}×)`);
-    DOM.perfGpu.className = 'perf-active-gpu';
+    if (_lastPerfGpuClass !== 'perf-active-gpu') {
+      _lastPerfGpuClass = 'perf-active-gpu';
+      DOM.perfGpu.className = 'perf-active-gpu';
+    }
   } else {
     setText(DOM.perfGpu, '3D GPU: Dormant (0 MB)');
-    DOM.perfGpu.className = 'perf-dormant';
+    if (_lastPerfGpuClass !== 'perf-dormant') {
+      _lastPerfGpuClass = 'perf-dormant';
+      DOM.perfGpu.className = 'perf-dormant';
+    }
   }
 }
 
@@ -3914,6 +3955,16 @@ function syncTuningConsoleUI() {
     : 'Rust SIMD128 · 4× True Peak');
 }
 
+const TC_GRID_HZ = [60, 250, 1000, 4000, 12000];
+const TC_BAND_GLOW_COLORS = ['#fb718538', '#f59e0b38', '#fbbf2438', '#2dd4bf38', '#38bdf838'];
+let _lastTcPeakWarn = null;
+let _lastTcGrTenths = -1;
+let _lastTcLufsMTenths = -9999;
+let _lastTcLufsSTenths = -9999;
+let _lastTcLufsITenths = -9999;
+let _lastTcLraTenths = -1;
+let _lastTcTruePeakTenths = -9999;
+
 function renderTuningConsoleGraph(data) {
   if (!state.tuningOpen || !tcEqCtx || !tcEqCanvas) return;
   const w = tcEqCanvas.width;
@@ -3929,10 +3980,10 @@ function renderTuningConsoleGraph(data) {
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(0, midY); ctx.lineTo(w, midY);
-  [60, 250, 1000, 4000, 12000].forEach((hz) => {
-    const x = ((Math.log10(hz) - TC_MIN_LOG) / TC_SPAN_LOG) * w;
+  for (let i = 0; i < TC_GRID_HZ.length; i++) {
+    const x = ((Math.log10(TC_GRID_HZ[i]) - TC_MIN_LOG) / TC_SPAN_LOG) * w;
     ctx.moveTo(x, 0); ctx.lineTo(x, h);
-  });
+  }
   ctx.stroke();
 
   const spec = data.specSmooth;
@@ -4021,7 +4072,7 @@ function renderTuningConsoleGraph(data) {
     const isHot = b === hot;
     if (isHot) {
       ctx.beginPath(); ctx.arc(nx, ny, 11, 0, Math.PI * 2);
-      ctx.fillStyle = `${TC_BAND_COLORS[b]}38`; ctx.fill();
+      ctx.fillStyle = TC_BAND_GLOW_COLORS[b]; ctx.fill();
     }
     ctx.beginPath(); ctx.arc(nx, ny, isHot ? 6.5 : 5, 0, Math.PI * 2);
     ctx.fillStyle = TC_BAND_COLORS[b]; ctx.fill();
@@ -4030,13 +4081,41 @@ function renderTuningConsoleGraph(data) {
 
   const gr = Math.min(18, Math.abs(data.gainReduction || 0));
   setStyle(DOM.tcGrFill, 'transform', scaleXStr(gr / 14));
-  setText(DOM.tcGrVal, gr > 0.05 ? `-${gr.toFixed(1)} dB` : '0.0 dB');
-  setText(DOM.tcLufsM, data.lufsM > -69.5 ? data.lufsM.toFixed(1) : '-∞');
-  setText(DOM.tcLufsS, data.lufsS > -69.5 ? data.lufsS.toFixed(1) : '-∞');
-  setText(DOM.tcLufsI, data.lufsI > -69.5 ? data.lufsI.toFixed(1) : '-∞');
-  setText(DOM.tcLra, `${(data.lra || 0).toFixed(1)}`);
-  setText(DOM.tcTruePeak, data.truePeak > -80 ? data.truePeak.toFixed(1) : '-∞');
-  if (DOM.tcTruePeak) DOM.tcTruePeak.classList.toggle('warn', data.truePeak > -1.0);
+  const grTenths = gr > 0.05 ? Math.round(gr * 10) : 0;
+  if (grTenths !== _lastTcGrTenths) {
+    _lastTcGrTenths = grTenths;
+    setText(DOM.tcGrVal, grTenths > 0 ? `-${(grTenths * 0.1).toFixed(1)} dB` : '0.0 dB');
+  }
+  const mT = data.lufsM > -69.5 ? Math.round(data.lufsM * 10) : -999;
+  if (mT !== _lastTcLufsMTenths) {
+    _lastTcLufsMTenths = mT;
+    setText(DOM.tcLufsM, mT > -999 ? (mT * 0.1).toFixed(1) : '-∞');
+  }
+  const sT = data.lufsS > -69.5 ? Math.round(data.lufsS * 10) : -999;
+  if (sT !== _lastTcLufsSTenths) {
+    _lastTcLufsSTenths = sT;
+    setText(DOM.tcLufsS, sT > -999 ? (sT * 0.1).toFixed(1) : '-∞');
+  }
+  const iT = data.lufsI > -69.5 ? Math.round(data.lufsI * 10) : -999;
+  if (iT !== _lastTcLufsITenths) {
+    _lastTcLufsITenths = iT;
+    setText(DOM.tcLufsI, iT > -999 ? (iT * 0.1).toFixed(1) : '-∞');
+  }
+  const lraT = Math.round((data.lra || 0) * 10);
+  if (lraT !== _lastTcLraTenths) {
+    _lastTcLraTenths = lraT;
+    setText(DOM.tcLra, (lraT * 0.1).toFixed(1));
+  }
+  const tpT = data.truePeak > -80 ? Math.round(data.truePeak * 10) : -999;
+  if (tpT !== _lastTcTruePeakTenths) {
+    _lastTcTruePeakTenths = tpT;
+    setText(DOM.tcTruePeak, tpT > -999 ? (tpT * 0.1).toFixed(1) : '-∞');
+  }
+  const warn = data.truePeak > -1.0;
+  if (DOM.tcTruePeak && warn !== _lastTcPeakWarn) {
+    _lastTcPeakWarn = warn;
+    DOM.tcTruePeak.classList.toggle('warn', warn);
+  }
 }
 
 /* ---------------- Instant Command Palette (Ctrl+K / ⌘K) ---------------- */
@@ -4400,6 +4479,14 @@ function getStageBounds() {
   return stageRect;
 }
 
+const loupeResultScratch = { freq: 0, noteLabel: '—', db: -86 };
+let _loupeVisible = null;
+let _lastLoupeX = -1;
+let _lastLoupeY = -1;
+let _lastLoupeW = -1;
+let _lastLoupeFreqKey = -1;
+let _lastLoupeDb = -999;
+
 function cursorToFreqDb(x, y, w, h, telemetry) {
   const sw = Math.max(1, w);
   const sh = Math.max(1, h);
@@ -4411,29 +4498,56 @@ function cursorToFreqDb(x, y, w, h, telemetry) {
   const bin = Math.min(telemetry.freqMain.length - 1, Math.max(0, Math.round(freq / binHz)));
   const amp = telemetry.freqMain[bin] / 255;
   const db = amp > 0.005 ? Math.round(-86 + amp * 86) : -86;
-  return { freq, noteLabel: loupeNoteScratch.label, db };
+  loupeResultScratch.freq = freq;
+  loupeResultScratch.noteLabel = loupeNoteScratch.label;
+  loupeResultScratch.db = db;
+  return loupeResultScratch;
 }
 
 function updateLoupe(telemetry) {
   if (!state.loupeEnabled || activeHideLoupe || !pointerPos.inside || isOverlayOpen() || state.tuningOpen) {
-    DOM.loupe.classList.add('hidden');
+    if (_loupeVisible !== false) {
+      _loupeVisible = false;
+      DOM.loupe.classList.add('hidden');
+    }
     return;
   }
 
-  DOM.loupe.classList.remove('hidden');
+  if (_loupeVisible !== true) {
+    _loupeVisible = true;
+    DOM.loupe.classList.remove('hidden');
+  }
   const x = pointerPos.x;
   const y = pointerPos.y;
   const w = pointerPos.w;
 
-  DOM.loupeV.style.left = `${x}px`;
-  DOM.loupeH.style.top = `${y}px`;
-  DOM.loupeBadge.style.left = `${Math.min(x, w - 185)}px`;
-  DOM.loupeBadge.style.top = `${Math.max(40, y)}px`;
+  const xChanged = x !== _lastLoupeX;
+  const wChanged = w !== _lastLoupeW;
+  if (xChanged) {
+    _lastLoupeX = x;
+    setStyle(DOM.loupeV, 'left', `${x}px`);
+  }
+  if (y !== _lastLoupeY) {
+    _lastLoupeY = y;
+    setStyle(DOM.loupeH, 'top', `${y}px`);
+    setStyle(DOM.loupeBadge, 'top', `${Math.max(40, y)}px`);
+  }
+  if (xChanged || wChanged) {
+    _lastLoupeW = w;
+    setStyle(DOM.loupeBadge, 'left', `${Math.min(x, w - 185)}px`);
+  }
 
   const info = cursorToFreqDb(x, y, w, pointerPos.h, telemetry);
-  setText(DOM.loupeFreq, info.freq >= 1000 ? `${(info.freq / 1000).toFixed(2)} kHz` : `${Math.round(info.freq)} Hz`);
+  const freqKey = info.freq >= 1000 ? Math.round(info.freq * 0.1) + 100000 : Math.round(info.freq);
+  if (freqKey !== _lastLoupeFreqKey) {
+    _lastLoupeFreqKey = freqKey;
+    setText(DOM.loupeFreq, info.freq >= 1000 ? `${(info.freq / 1000).toFixed(2)} kHz` : `${Math.round(info.freq)} Hz`);
+  }
   setText(DOM.loupeNote, info.noteLabel);
-  setText(DOM.loupeDb, `${info.db} dB`);
+  if (info.db !== _lastLoupeDb) {
+    _lastLoupeDb = info.db;
+    setText(DOM.loupeDb, `${info.db} dB`);
+  }
 }
 
 function togglePinAt(x, y, w, h) {
@@ -6086,6 +6200,14 @@ function renderMetersBar(data) {
 }
 
 /* ---------------- Live Audio Input Hub Meters & Silence Guidance ---------------- */
+let _lastStatusLive = null;
+let _lastStatusArmed = null;
+let _lastSrcLive = null;
+let _lastSrcArmed = null;
+let _lastSrcDbTenths = -9999;
+let _lastSrcRateTenths = -1;
+let _lastSrcHintKind = -1;
+
 function renderSourceHubMeters(data, t) {
   const peakMax = Math.max(data.dbPeakL, data.dbPeakR);
   if (peakMax > -75) {
@@ -6096,8 +6218,15 @@ function renderSourceHubMeters(data, t) {
   const waitingForAudio = audio.kind === 'system' && isLiveSource && (t - lastSignalMs > 3000);
 
   if (isLiveSource) {
-    DOM.statusDot.classList.toggle('live', !waitingForAudio);
-    DOM.statusDot.classList.toggle('armed', waitingForAudio);
+    const liveOn = !waitingForAudio;
+    if (_lastStatusLive !== liveOn) {
+      _lastStatusLive = liveOn;
+      DOM.statusDot.classList.toggle('live', liveOn);
+    }
+    if (_lastStatusArmed !== waitingForAudio) {
+      _lastStatusArmed = waitingForAudio;
+      DOM.statusDot.classList.toggle('armed', waitingForAudio);
+    }
   }
 
   if (!DOM.sourceModal.classList.contains('open')) return;
@@ -6106,18 +6235,40 @@ function renderSourceHubMeters(data, t) {
   const normR = dbToNorm(data.dbPeakR);
   setStyle(DOM.srcMeterL, 'transform', scaleXStr(normL));
   setStyle(DOM.srcMeterR, 'transform', scaleXStr(normR));
-  setText(DOM.srcDbReadout, peakMax > -85 ? `${peakMax.toFixed(1)} dB` : '-∞ dB');
+  const dbTenths = peakMax > -85 ? Math.round(peakMax * 10) : -999;
+  if (dbTenths !== _lastSrcDbTenths) {
+    _lastSrcDbTenths = dbTenths;
+    setText(DOM.srcDbReadout, dbTenths > -999 ? `${(dbTenths * 0.1).toFixed(1)} dB` : '-∞ dB');
+  }
 
-  DOM.srcLiveDot.classList.toggle('live', isLiveSource && !waitingForAudio);
-  DOM.srcLiveDot.classList.toggle('armed', waitingForAudio);
+  const srcLiveOn = isLiveSource && !waitingForAudio;
+  if (_lastSrcLive !== srcLiveOn) {
+    _lastSrcLive = srcLiveOn;
+    DOM.srcLiveDot.classList.toggle('live', srcLiveOn);
+  }
+  if (_lastSrcArmed !== waitingForAudio) {
+    _lastSrcArmed = waitingForAudio;
+    DOM.srcLiveDot.classList.toggle('armed', waitingForAudio);
+  }
   setText(DOM.srcActiveLabel, audio.subLabel || 'No Active Input');
 
   if (!audio.kind) {
-    setText(DOM.srcSilenceHint, 'Choose desktop audio, a browser tab, an audio interface, or a local track below.');
+    if (_lastSrcHintKind !== 0) {
+      _lastSrcHintKind = 0;
+      setText(DOM.srcSilenceHint, 'Choose desktop audio, a browser tab, an audio interface, or a local track below.');
+    }
   } else if (waitingForAudio) {
-    setText(DOM.srcSilenceHint, 'Connected — waiting for audio signal. Start playback in your target app/tab, or select a different window or loopback device below.');
+    if (_lastSrcHintKind !== 1) {
+      _lastSrcHintKind = 1;
+      setText(DOM.srcSilenceHint, 'Connected — waiting for audio signal. Start playback in your target app/tab, or select a different window or loopback device below.');
+    }
   } else {
-    setText(DOM.srcSilenceHint, `Live stereo signal · ${(data.sampleRate / 1000).toFixed(1)} kHz · 32-bit float DSP`);
+    const rateTenths = Math.round(data.sampleRate * 0.01);
+    if (_lastSrcHintKind !== 2 || rateTenths !== _lastSrcRateTenths) {
+      _lastSrcHintKind = 2;
+      _lastSrcRateTenths = rateTenths;
+      setText(DOM.srcSilenceHint, `Live stereo signal · ${(rateTenths * 0.1).toFixed(1)} kHz · 32-bit float DSP`);
+    }
   }
 }
 
@@ -6127,6 +6278,14 @@ let rafPending = false;
 let lastRenderMs = performance.now();
 let fpsFrames = 0;
 let fpsLastStamp = performance.now();
+let _lastTeleFreqTenths = -999;
+let _lastTeleBpmVal = -1;
+let _lastTeleLufsMode = '';
+let _lastTeleLufsTenths = -9999;
+let _lastTelePeakTenths = -9999;
+let _lastTeleCrestTenths = -9999;
+let _lastSeekVal = -1;
+let _lastSeekSec = -1;
 
 function dbToNorm(db) {
   return Math.max(0, Math.min(1, (db + 60) / 60));
@@ -6242,19 +6401,45 @@ function tick(t) {
     setStyle(DOM.vuPeakR, 'bottom', pctStr(dbToNorm(data.peakHoldR)));
 
     setText(DOM.teleNote, data.pitch.label);
-    setText(DOM.teleFreq, data.pitch.freq > 0 ? `${data.pitch.freq.toFixed(1)} Hz` : '— Hz');
+    const freqTenths = data.pitch.freq > 0 ? Math.round(data.pitch.freq * 10) : -1;
+    if (freqTenths !== _lastTeleFreqTenths) {
+      _lastTeleFreqTenths = freqTenths;
+      setText(DOM.teleFreq, freqTenths > 0 ? `${(freqTenths * 0.1).toFixed(1)} Hz` : '— Hz');
+    }
     const centsNorm = (50 + Math.max(-50, Math.min(50, data.pitch.cents))) * 0.01;
     setStyle(DOM.teleCents, 'left', pctStr(centsNorm));
 
-    setText(DOM.teleBpm, data.bpm > 0 ? String(data.bpm) : '—');
+    const bpmInt = data.bpm > 0 ? data.bpm : 0;
+    if (bpmInt !== _lastTeleBpmVal) {
+      _lastTeleBpmVal = bpmInt;
+      setText(DOM.teleBpm, bpmInt > 0 ? String(bpmInt) : '—');
+    }
     if (state.lufsMode === 'LRA') {
-      setText(DOM.teleLufs, `${(data.lra || 0).toFixed(1)}`);
+      const lraTenths = Math.round((data.lra || 0) * 10);
+      if (state.lufsMode !== _lastTeleLufsMode || lraTenths !== _lastTeleLufsTenths) {
+        _lastTeleLufsMode = state.lufsMode;
+        _lastTeleLufsTenths = lraTenths;
+        setText(DOM.teleLufs, (lraTenths * 0.1).toFixed(1));
+      }
     } else {
       const luVal = state.lufsMode === 'I' ? data.lufsI : state.lufsMode === 'M' ? data.lufsM : data.lufs;
-      setText(DOM.teleLufs, luVal > -69.5 ? luVal.toFixed(1) : '-∞');
+      const luTenths = luVal > -69.5 ? Math.round(luVal * 10) : -999;
+      if (state.lufsMode !== _lastTeleLufsMode || luTenths !== _lastTeleLufsTenths) {
+        _lastTeleLufsMode = state.lufsMode;
+        _lastTeleLufsTenths = luTenths;
+        setText(DOM.teleLufs, luTenths > -999 ? (luTenths * 0.1).toFixed(1) : '-∞');
+      }
     }
-    setText(DOM.telePeak, data.truePeak > -80 ? data.truePeak.toFixed(1) : '-∞');
-    setText(DOM.teleCrest, data.crest.toFixed(1));
+    const peakTenths = data.truePeak > -80 ? Math.round(data.truePeak * 10) : -999;
+    if (peakTenths !== _lastTelePeakTenths) {
+      _lastTelePeakTenths = peakTenths;
+      setText(DOM.telePeak, peakTenths > -999 ? (peakTenths * 0.1).toFixed(1) : '-∞');
+    }
+    const crestTenths = Math.round(data.crest * 10);
+    if (crestTenths !== _lastTeleCrestTenths) {
+      _lastTeleCrestTenths = crestTenths;
+      setText(DOM.teleCrest, (crestTenths * 0.1).toFixed(1));
+    }
 
     setStyle(DOM.telePhase, 'left', pctStr((data.corr + 1) * 0.5));
     setStyle(DOM.telePhase, 'background', data.corr < -0.15 ? 'var(--danger)' : data.corr < 0.2 ? 'var(--accent-warm)' : 'var(--success)');
@@ -6264,8 +6449,16 @@ function tick(t) {
   if (audio.kind === 'file' && audio.audioEl && isFinite(audio.audioEl.duration) && audio.audioEl.duration > 0) {
     const frac = audio.audioEl.currentTime / audio.audioEl.duration;
     setStyle(DOM.seekFill, 'width', pctStr(frac));
-    if (!seekDragging) DOM.seek.value = (frac * 1000 + 0.5) | 0;
-    setText(DOM.timeReadout, fmtTime(audio.audioEl.currentTime));
+    const seekVal = (frac * 1000 + 0.5) | 0;
+    if (!seekDragging && seekVal !== _lastSeekVal) {
+      _lastSeekVal = seekVal;
+      DOM.seek.value = seekVal;
+    }
+    const curSec = audio.audioEl.currentTime | 0;
+    if (curSec !== _lastSeekSec) {
+      _lastSeekSec = curSec;
+      setText(DOM.timeReadout, fmtTime(curSec));
+    }
   }
 
   updateLoupe(data);
@@ -6430,6 +6623,9 @@ function getPerfTelemetry() {
     cpuMs: perf?.cpuMs ?? 0,
     timingSource: perf?.timingSource === 'gpu-timer' ? 'gpu-timer' : 'cpu-ema',
     qualityLevel: perf?.qualityLevel ?? (eng === 'cinema3d' ? (cinemaEngine.governor?.tier ?? 0) : 0),
+    qualityTierLabel: perf?.qualityTierLabel ?? (eng === 'cinema3d' ? (cinemaEngine.governor?.qualityTierLabel ?? 'native-sharp') : 'native-sharp'),
+    ultra120Active: Boolean(perf?.ultra120Active ?? (eng === 'cinema3d' ? cinemaEngine.governor?.ultra120Active : false)),
+    calibration: perf?.calibration ?? null,
     drawCalls: perf?.drawCalls ?? 0,
     sceneDrawCalls: perf?.sceneDrawCalls ?? 0,
     triangles: perf?.triangles ?? 0,
@@ -6500,18 +6696,78 @@ function updateGpuBenchHudMeta() {
   }
 }
 
-function downloadGpuTelemetryReport(report) {
+function downloadJsonFile(report, filename) {
   if (!report) return;
   const json = JSON.stringify(report, null, 2);
   const blob = new Blob([json], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = 'sonora-gpu-telemetry.json';
+  a.download = filename;
   document.body.appendChild(a);
   a.click();
   a.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function downloadGpuTelemetryReport(report) {
+  downloadJsonFile(report, 'sonora-gpu-telemetry.json');
+}
+
+function exportCalibratedGpuProfile({ download = true } = {}) {
+  let report = null;
+  try {
+    const calibrated = cinemaEngine.exportCalibratedGpuProfile?.();
+    if (calibrated && Array.isArray(calibrated.results) && calibrated.results.length > 0) {
+      report = calibrated;
+    }
+  } catch {}
+  if (!report && lastGpuSweepReport && Array.isArray(lastGpuSweepReport.results) && lastGpuSweepReport.results.length > 0) {
+    report = lastGpuSweepReport;
+  }
+  if (!report) {
+    const gpuInfo = detectGpuInfo();
+    const tel = getPerfTelemetry();
+    const vw = Math.max(1, Math.round(window.innerWidth || 1920));
+    const vh = Math.max(1, Math.round(window.innerHeight || 1080));
+    const dpr = Math.max(0.5, Number(window.devicePixelRatio) || 1);
+    const activeMs = Math.max(0.001, Number((tel.timingSource === 'gpu-timer' ? tel.gpuMs : tel.cpuMs) || 0.001));
+    report = {
+      schemaVersion: 1,
+      timestamp: new Date().toISOString(),
+      renderer: gpuInfo.renderer,
+      vendor: gpuInfo.vendor,
+      userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : 'Sonora-AutoCalibrator',
+      viewport: { width: vw, height: vh, dpr },
+      width: Math.max(1, Math.round(vw * dpr)),
+      height: Math.max(1, Math.round(vh * dpr)),
+      framesPerPreset: 1,
+      timingSource: detectActiveTimingSource(),
+      warnings: ['No calibrated gpu-timer samples captured yet; exported current snapshot'],
+      results: [
+        {
+          presetId: tel.presetId || state.presetId,
+          engine: tel.engine || activePreset?.engine || 'cinema3d',
+          tier: activePreset?.tier || tel.engine || 'cinema3d',
+          p50Ms: Number(activeMs.toFixed(3)),
+          p95Ms: Number(activeMs.toFixed(3)),
+          meanMs: Number(activeMs.toFixed(3)),
+          gpuMs: Number((tel.gpuMs || 0).toFixed(3)),
+          cpuMs: Number((tel.cpuMs || 0).toFixed(3)),
+          wallMs: Number((tel.cpuMs || 0).toFixed(3)),
+          timingSource: tel.timingSource === 'gpu-timer' ? 'gpu-timer' : 'cpu-ema',
+          qualityLevel: tel.qualityLevel ?? 0,
+          drawCalls: tel.drawCalls ?? 0,
+          sceneDrawCalls: tel.sceneDrawCalls ?? 0,
+          triangles: tel.triangles ?? 0,
+        },
+      ],
+    };
+  }
+  if (download && typeof document !== 'undefined') {
+    downloadJsonFile(report, 'sonora-gpu-calibration.json');
+  }
+  return report;
 }
 
 async function runHardwareGpuSweep({ width = 5120, height = 1440, framesPerPreset = 60, onProgress = null } = {}) {
@@ -6748,6 +7004,10 @@ function initGpuBenchHud() {
   if (dlBtn) {
     dlBtn.onclick = () => downloadGpuTelemetryReport(lastGpuSweepReport);
   }
+  const calBtn = $('btnGpuExportCalibrated');
+  if (calBtn) {
+    calBtn.onclick = () => exportCalibratedGpuProfile();
+  }
   const runBtn = $('btnGpuSweepRun');
   const startSweep = () => {
     window.sonora.runHardwareGpuSweep({ framesPerPreset: 60 }).catch((err) => {
@@ -6802,6 +7062,7 @@ window.sonora = {
   getEqMode: () => state.eqMode,
   getEqDiagnostics,
   getPerfTelemetry,
+  exportCalibratedGpuProfile,
   runHardwareGpuSweep,
   getLastGpuSweepReport: () => lastGpuSweepReport,
   isArchiveAvailable,

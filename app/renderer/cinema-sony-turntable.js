@@ -13,13 +13,21 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { SCALE_TIERS } from './audio-ballistics.js';
 import { drawSonyLogo } from './brand-emblems.js';
 
-function normalizePartGeometry(src, matrix, { color = null, customFloatAttrs = null } = {}) {
+function normalizePartGeometry(src, matrix, { color = null, customFloatAttrs = null, uvTransform = null } = {}) {
   if (!src?.attributes?.position || src.attributes.position.count === 0) return null;
   const g = src.index ? src.toNonIndexed() : src.clone();
   const count = g.attributes.position.count;
   if (!g.attributes.normal) g.computeVertexNormals();
   if (!g.attributes.uv) {
     g.setAttribute('uv', new THREE.Float32BufferAttribute(count * 2, 2));
+  }
+  if (uvTransform) {
+    const [ou, ov, su, sv] = uvTransform;
+    const uvAttr = g.attributes.uv;
+    for (let i = 0; i < count; i++) {
+      uvAttr.setXY(i, uvAttr.getX(i) * su + ou, uvAttr.getY(i) * sv + ov);
+    }
+    uvAttr.needsUpdate = true;
   }
   const keep = new Set(['position', 'normal', 'uv']);
   if (color) {
@@ -90,7 +98,15 @@ function mergeStaticObjects(parent, entries, material, track) {
     else if (entry.useMaterialColor && obj.material?.color) baseCol.copy(obj.material.color);
     const hasColor = useColor || Boolean(entry.useMaterialColor);
     const pbrAttrs = entry.useMaterialPbr
-      ? { aMatMR: [obj.material?.metalness ?? 0.0, obj.material?.roughness ?? 0.5] }
+      ? {
+          aPbrParams: [
+            obj.material?.metalness ?? 0.0,
+            obj.material?.roughness ?? 0.5,
+            obj.material?.clearcoat ?? 0.0,
+            obj.material?.clearcoatRoughness ?? 0.24,
+          ],
+          aEnvInt: [obj.material?.envMapIntensity ?? 1.0],
+        }
       : null;
     const customFloatAttrs = (entry.attrs || pbrAttrs)
       ? { ...(pbrAttrs || {}), ...(entry.attrs || {}) }
@@ -105,7 +121,11 @@ function mergeStaticObjects(parent, entries, material, track) {
           obj.getColorAt(i, instCol);
           c = c ? c.multiply(instCol) : instCol.clone();
         }
-        const g = normalizePartGeometry(obj.geometry, relMat, { color: c, customFloatAttrs });
+        const g = normalizePartGeometry(obj.geometry, relMat, {
+          color: c,
+          customFloatAttrs,
+          uvTransform: entry.uvTransform || null,
+        });
         if (g) tempGeos.push(g);
       }
     } else {
@@ -113,6 +133,7 @@ function mergeStaticObjects(parent, entries, material, track) {
       const g = normalizePartGeometry(obj.geometry, relMat, {
         color: hasColor ? baseCol : null,
         customFloatAttrs,
+        uvTransform: entry.uvTransform || null,
       });
       if (g) tempGeos.push(g);
     }
@@ -139,16 +160,26 @@ function mergeStaticObjects(parent, entries, material, track) {
 }
 
 function createPbrBatchMaterial({
+  map = null,
   normalMap = null,
   normalScale = 0.12,
-  envMapIntensity = 1.05,
+  envMapIntensity = 1.0,
+  anisotropy = 0.0,
   clearcoat = 0.0,
   clearcoatRoughness = 0.24,
+  usePerVertexEnv = true,
+  usePerVertexClearcoat = false,
+  gateMapByUseMaps = false,
+  gateNormalByUseMaps = false,
   extraUniforms = null,
   vertexDefs = '',
+  beginNormalExtra = '',
   beginVertexExtra = '',
   emissiveVertexExtra = '',
-  customProgramCacheKey = 'sony-pbr-batch-v1',
+  fragmentDefs = '',
+  normalMapsOverride = null,
+  opaquePreExtra = '',
+  customProgramCacheKey = 'sony-pbr-batch-v2',
 } = {}) {
   const mat = new THREE.MeshPhysicalMaterial({
     color: 0xffffff,
@@ -157,6 +188,8 @@ function createPbrBatchMaterial({
     metalness: 1.0,
     clearcoat,
     clearcoatRoughness,
+    ...(anisotropy > 0 ? { anisotropy } : {}),
+    ...(map ? { map } : {}),
     ...(normalMap ? { normalMap } : {}),
     normalScale: new THREE.Vector2(normalScale, normalScale),
     envMapIntensity,
@@ -170,39 +203,118 @@ function createPbrBatchMaterial({
       .replace(
         '#include <common>',
         `#include <common>
-attribute vec2 aMatMR;
-varying vec2 vMatMR;
+attribute vec4 aPbrParams;
+attribute float aEnvInt;
+varying vec4 vPbrParams;
+varying float vEnvInt;
 ${vertexDefs}`
-      )
-      .replace(
-        '#include <begin_vertex>',
-        `#include <begin_vertex>
-vMatMR = aMatMR;
+      );
+    if (beginNormalExtra) {
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <beginnormal_vertex>',
+        `#include <beginnormal_vertex>
+${beginNormalExtra}`
+      );
+    }
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      `#include <begin_vertex>
+vPbrParams = aPbrParams;
+vEnvInt = aEnvInt;
 ${beginVertexExtra}
 ${emissiveVertexExtra}`
-      );
+    );
+
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
         `#include <common>
-varying vec2 vMatMR;
-${emissiveVertexExtra ? 'varying vec3 vBatchEm;' : ''}`
+varying vec4 vPbrParams;
+varying float vEnvInt;
+${emissiveVertexExtra ? 'varying vec3 vBatchEm;' : ''}
+${fragmentDefs}`
       )
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
-roughnessFactor = clamp(vMatMR.y, 0.04, 1.0);`
+roughnessFactor = clamp(vPbrParams.y, 0.04, 1.0);`
       )
       .replace(
         '#include <metalnessmap_fragment>',
         `#include <metalnessmap_fragment>
-metalnessFactor = clamp(vMatMR.x, 0.0, 1.0);`
+metalnessFactor = clamp(vPbrParams.x, 0.0, 1.0);`
       );
+
+    if (gateMapByUseMaps) {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <map_fragment>',
+        `#ifdef USE_MAP
+if (vUseMaps > 0.5) {
+  vec4 sampledDiffuseColor = texture2D( map, vMapUv );
+  diffuseColor *= sampledDiffuseColor;
+}
+#endif`
+      );
+    }
+    if (normalMapsOverride) {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <normal_fragment_maps>',
+        normalMapsOverride
+      );
+    } else if (gateNormalByUseMaps) {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <normal_fragment_maps>',
+        `#ifdef USE_NORMALMAP_TANGENTSPACE
+vec3 mapN = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;
+#if defined( USE_PACKED_NORMALMAP )
+mapN = vec3( mapN.xy, sqrt( saturate( 1.0 - dot( mapN.xy, mapN.xy ) ) ) );
+#endif
+mapN.xy *= normalScale * vUseMaps;
+normal = normalize( tbn * mapN );
+#endif`
+      );
+    }
+    if (usePerVertexClearcoat) {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <lights_physical_fragment>',
+        `#include <lights_physical_fragment>
+#ifdef USE_CLEARCOAT
+material.clearcoat = clamp( vPbrParams.z, 0.0, 1.0 );
+material.clearcoatRoughness = clamp( max( vPbrParams.w, 0.045 ) + geometryRoughness, 0.045, 1.0 );
+#endif`
+      );
+    }
+    if (usePerVertexEnv) {
+      const patchedLightsMaps = THREE.ShaderChunk.lights_fragment_maps
+        .replace(
+          'irradiance += getIBLIrradiance( geometryNormal );',
+          'irradiance += getIBLIrradiance( geometryNormal ) * vEnvInt;'
+        )
+        .replace(
+          'radiance += iblRadiance;',
+          'radiance += iblRadiance * vEnvInt;'
+        )
+        .replace(
+          'clearcoatRadiance += getIBLRadiance( geometryViewDir, geometryClearcoatNormal, material.clearcoatRoughness );',
+          'clearcoatRadiance += getIBLRadiance( geometryViewDir, geometryClearcoatNormal, material.clearcoatRoughness ) * vEnvInt;'
+        );
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <lights_fragment_maps>',
+        patchedLightsMaps
+      );
+    }
     if (emissiveVertexExtra) {
       shader.fragmentShader = shader.fragmentShader.replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
 totalEmissiveRadiance += vBatchEm;`
+      );
+    }
+    if (opaquePreExtra) {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <opaque_fragment>',
+        `${opaquePreExtra}
+#include <opaque_fragment>`
       );
     }
   };
@@ -816,199 +928,231 @@ function createStrobeRimPBR(maxAniso) {
  * with authentic Sony Clarendon wordmark, PS-X75 Biotracer legends, and pitch scale ticks.
  * Top deck plate spans world X in [-5.45 .. +6.55] (width 12.0), Z in [-4.05 .. +3.55] (depth 7.6).
  */
-function createDeckTopSilkscreenTexture(maxAniso) {
-  return makeCanvasTex(2048, 1280, (ctx, w, h) => {
-    // Rich satin dark-gunmetal brushed Sony SBMC / anodized aluminum base
-    const grad = ctx.createLinearGradient(0, 0, w, h);
-    grad.addColorStop(0.0, '#2a2f39');
-    grad.addColorStop(0.42, '#1f232c');
-    grad.addColorStop(1.0, '#161920');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, w, h);
+function drawDeckTopSilkscreen(ctx, w, h) {
+  // Rich satin dark-gunmetal brushed Sony SBMC / anodized aluminum base
+  const grad = ctx.createLinearGradient(0, 0, w, h);
+  grad.addColorStop(0.0, '#2a2f39');
+  grad.addColorStop(0.42, '#1f232c');
+  grad.addColorStop(1.0, '#161920');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
 
-    // Fine directional horizontal brushed metal micro-streaks
-    const rng = makeSeededRng(1979);
-    for (let y = 0; y < h; y += 2) {
-      const a = 0.014 + rng() * 0.022;
-      ctx.fillStyle = rng() > 0.48 ? `rgba(255,255,255,${a.toFixed(3)})` : `rgba(0,0,0,${(a * 1.55).toFixed(3)})`;
-      ctx.fillRect(0, y, w, 1.2);
-    }
+  // Fine directional horizontal brushed metal micro-streaks
+  const rng = makeSeededRng(1979);
+  for (let y = 0; y < h; y += 2) {
+    const a = 0.014 + rng() * 0.022;
+    ctx.fillStyle = rng() > 0.48 ? `rgba(255,255,255,${a.toFixed(3)})` : `rgba(0,0,0,${(a * 1.55).toFixed(3)})`;
+    ctx.fillRect(0, y, w, 1.2);
+  }
 
-    // Subtle machined perimeter chamfer groove inlay
-    ctx.strokeStyle = 'rgba(218,228,242,0.16)';
-    ctx.lineWidth = 3;
-    ctx.strokeRect(24, 24, w - 48, h - 48);
-    ctx.strokeStyle = 'rgba(0,0,0,0.45)';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(28, 28, w - 56, h - 56);
+  // Subtle machined perimeter chamfer groove inlay
+  ctx.strokeStyle = 'rgba(218,228,242,0.16)';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(24, 24, w - 48, h - 48);
+  ctx.strokeStyle = 'rgba(0,0,0,0.45)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(28, 28, w - 56, h - 56);
 
-    // Helper: map world (wx, wz) on deck top plate [-5.45..6.55] x [-4.05..3.55] -> texture (tx, ty)
-    const mapX = (wx) => ((wx - (-5.45)) / 12.0) * w;
-    const mapY = (wz) => ((wz - (-4.05)) / 7.6) * h;
+  // Helper: map world (wx, wz) on deck top plate [-5.45..6.55] x [-4.05..3.55] -> texture (tx, ty)
+  const mapX = (wx) => ((wx - (-5.45)) / 12.0) * w;
+  const mapY = (wz) => ((wz - (-4.05)) / 7.6) * h;
 
-    // Subtle recessed platter-well surround ring shadow
-    const pcx = mapX(SONY_DECK_LAYOUT.platterX);
-    const pcy = mapY(SONY_DECK_LAYOUT.platterZ);
-    const wellR = (3.76 / 12.0) * w;
-    const wellShadow = ctx.createRadialGradient(pcx, pcy, wellR * 0.90, pcx, pcy, wellR * 1.12);
-    wellShadow.addColorStop(0.0, 'rgba(0,0,0,0.75)');
-    wellShadow.addColorStop(0.55, 'rgba(0,0,0,0.28)');
-    wellShadow.addColorStop(1.0, 'rgba(0,0,0,0)');
-    ctx.fillStyle = wellShadow;
-    ctx.beginPath();
-    ctx.arc(pcx, pcy, wellR * 1.12, 0, Math.PI * 2);
-    ctx.fill();
+  // Subtle recessed platter-well surround ring shadow
+  const pcx = mapX(SONY_DECK_LAYOUT.platterX);
+  const pcy = mapY(SONY_DECK_LAYOUT.platterZ);
+  const wellR = (3.76 / 12.0) * w;
+  const wellShadow = ctx.createRadialGradient(pcx, pcy, wellR * 0.90, pcx, pcy, wellR * 1.12);
+  wellShadow.addColorStop(0.0, 'rgba(0,0,0,0.75)');
+  wellShadow.addColorStop(0.55, 'rgba(0,0,0,0.28)');
+  wellShadow.addColorStop(1.0, 'rgba(0,0,0,0)');
+  ctx.fillStyle = wellShadow;
+  ctx.beginPath();
+  ctx.arc(pcx, pcy, wellR * 1.12, 0, Math.PI * 2);
+  ctx.fill();
 
-    // Official Yasuo Kuroki SONY Clarendon Vector Wordmark (top-left brushed-silver silkscreen, clear of platter well!)
-    drawSonyLogo(ctx, mapX(-5.20), mapY(-3.44), 34, { finish: 'chrome', align: 'left' });
+  // Official Yasuo Kuroki SONY Clarendon Vector Wordmark (top-left brushed-silver silkscreen, clear of platter well!)
+  drawSonyLogo(ctx, mapX(-5.20), mapY(-3.44), 34, { finish: 'chrome', align: 'left' });
 
-    ctx.fillStyle = 'rgba(224,232,244,0.86)';
-    ctx.font = '700 15px "Helvetica Neue", Arial, sans-serif';
-    ctx.textAlign = 'left';
-    ctx.fillText('PS-X75 · DIRECT DRIVE', mapX(-5.20), mapY(-3.04));
+  ctx.fillStyle = 'rgba(224,232,244,0.86)';
+  ctx.font = '700 15px "Helvetica Neue", Arial, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText('PS-X75 · DIRECT DRIVE', mapX(-5.20), mapY(-3.04));
 
-    ctx.fillStyle = 'rgba(226,188,122,0.86)';
-    ctx.font = '700 12px "JetBrains Mono", monospace';
-    ctx.fillText('CRYSTAL LOCK · BIOTRACER', mapX(-5.20), mapY(-2.76));
+  ctx.fillStyle = 'rgba(226,188,122,0.86)';
+  ctx.font = '700 12px "JetBrains Mono", monospace';
+  ctx.fillText('CRYSTAL LOCK · BIOTRACER', mapX(-5.20), mapY(-2.76));
 
-    // Hairline technical divider under Sony badge (strictly inside top-left clear zone)
-    ctx.fillStyle = 'rgba(220,230,244,0.28)';
-    ctx.fillRect(mapX(-5.20), mapY(-2.58), 270, 1.5);
+  // Hairline technical divider under Sony badge (strictly inside top-left clear zone)
+  ctx.fillStyle = 'rgba(220,230,244,0.28)';
+  ctx.fillRect(mapX(-5.20), mapY(-2.58), 270, 1.5);
 
-    // Quartz Lock indicator silkscreen beside front-left strobe housing
-    ctx.fillStyle = 'rgba(225,233,245,0.84)';
-    ctx.font = '700 14px "JetBrains Mono", monospace';
-    ctx.fillText('CRYSTAL LOCK', mapX(-4.88), mapY(2.96));
-    ctx.fillStyle = 'rgba(200,210,226,0.58)';
-    ctx.font = '600 11px "Helvetica Neue", Arial, sans-serif';
-    ctx.fillText('BSL MOTOR · MAGNEDISC SERVO', mapX(-4.88), mapY(3.22));
+  // Quartz Lock indicator silkscreen beside front-left strobe housing
+  ctx.fillStyle = 'rgba(225,233,245,0.84)';
+  ctx.font = '700 14px "JetBrains Mono", monospace';
+  ctx.fillText('CRYSTAL LOCK', mapX(-4.88), mapY(2.96));
+  ctx.fillStyle = 'rgba(200,210,226,0.58)';
+  ctx.font = '600 11px "Helvetica Neue", Arial, sans-serif';
+  ctx.fillText('BSL MOTOR · MAGNEDISC SERVO', mapX(-4.88), mapY(3.22));
 
-    // Biotracer gimbal dial silkscreen markings around right rear
-    ctx.fillStyle = 'rgba(220,230,244,0.78)';
-    ctx.font = '700 13px "JetBrains Mono", monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText('BIOTRACER', mapX(3.28), mapY(-3.45));
-    ctx.font = '600 11px "Helvetica Neue", Arial, sans-serif';
-    ctx.fillStyle = 'rgba(198,208,224,0.62)';
-    ctx.fillText('LINEAR TORQUE SERVO GIMBAL', mapX(3.28), mapY(-3.24));
+  // Biotracer gimbal dial silkscreen markings around right rear
+  ctx.fillStyle = 'rgba(220,230,244,0.78)';
+  ctx.font = '700 13px "JetBrains Mono", monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText('BIOTRACER', mapX(3.28), mapY(-3.45));
+  ctx.font = '600 11px "Helvetica Neue", Arial, sans-serif';
+  ctx.fillStyle = 'rgba(198,208,224,0.62)';
+  ctx.fillText('LINEAR TORQUE SERVO GIMBAL', mapX(3.28), mapY(-3.24));
 
-    ctx.fillStyle = 'rgba(218,228,242,0.78)';
-    ctx.font = '700 11px "JetBrains Mono", monospace';
-    ctx.fillText('STYLUS FORCE', mapX(5.46), mapY(-2.82));
-    ctx.fillText('ANTI-SKATE', mapX(5.46), mapY(-1.72));
+  ctx.fillStyle = 'rgba(218,228,242,0.78)';
+  ctx.font = '700 11px "JetBrains Mono", monospace';
+  ctx.fillText('STYLUS FORCE', mapX(5.46), mapY(-2.82));
+  ctx.fillText('ANTI-SKATE', mapX(5.46), mapY(-1.72));
 
-    // Precision Pitch Control Silkscreen Scale on right wing (aligned strictly with 3D pitch track at x=5.52, z=1.10)
-    const ptx = mapX(5.52);
-    const ptTop = mapY(-0.08);
-    const ptBot = mapY(2.28);
-    ctx.fillStyle = 'rgba(230,236,246,0.84)';
-    ctx.font = '700 13px "JetBrains Mono", monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText('PITCH CONTROL', ptx, ptBot + 62);
+  // Precision Pitch Control Silkscreen Scale on right wing (aligned strictly with 3D pitch track at x=5.52, z=1.10)
+  const ptx = mapX(5.52);
+  const ptTop = mapY(-0.08);
+  const ptBot = mapY(2.28);
+  ctx.fillStyle = 'rgba(230,236,246,0.84)';
+  ctx.font = '700 13px "JetBrains Mono", monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText('PITCH CONTROL', ptx, ptBot + 62);
 
-    const tickCount = 21;
-    for (let i = 0; i < tickCount; i++) {
-      const t = i / (tickCount - 1);
-      const ty = ptTop + t * (ptBot - ptTop);
-      const isCenter = i === 10;
-      const isMajor = i % 5 === 0;
-      const len = isCenter ? 36 : isMajor ? 24 : 14;
-      ctx.fillStyle = isCenter ? 'rgba(64,240,164,0.85)' : 'rgba(220,230,244,0.62)';
-      ctx.fillRect(ptx - 42 - len, ty - 1, len, isCenter ? 2.6 : 1.5);
-      ctx.fillRect(ptx + 42, ty - 1, len, isCenter ? 2.6 : 1.5);
-    }
-    ctx.font = '700 12px "JetBrains Mono", monospace';
-    ctx.fillStyle = 'rgba(230,236,246,0.78)';
-    ctx.textAlign = 'right';
-    ctx.fillText('+10%', ptx - 84, ptTop + 4);
-    ctx.fillStyle = 'rgba(64,240,164,0.92)';
-    ctx.fillText('0', ptx - 84, (ptTop + ptBot) * 0.5 + 4);
-    ctx.fillStyle = 'rgba(230,236,246,0.78)';
-    ctx.fillText('-10%', ptx - 84, ptBot + 4);
-  }, { srgb: true, maxAniso });
+  const tickCount = 21;
+  for (let i = 0; i < tickCount; i++) {
+    const t = i / (tickCount - 1);
+    const ty = ptTop + t * (ptBot - ptTop);
+    const isCenter = i === 10;
+    const isMajor = i % 5 === 0;
+    const len = isCenter ? 36 : isMajor ? 24 : 14;
+    ctx.fillStyle = isCenter ? 'rgba(64,240,164,0.85)' : 'rgba(220,230,244,0.62)';
+    ctx.fillRect(ptx - 42 - len, ty - 1, len, isCenter ? 2.6 : 1.5);
+    ctx.fillRect(ptx + 42, ty - 1, len, isCenter ? 2.6 : 1.5);
+  }
+  ctx.font = '700 12px "JetBrains Mono", monospace';
+  ctx.fillStyle = 'rgba(230,236,246,0.78)';
+  ctx.textAlign = 'right';
+  ctx.fillText('+10%', ptx - 84, ptTop + 4);
+  ctx.fillStyle = 'rgba(64,240,164,0.92)';
+  ctx.fillText('0', ptx - 84, (ptTop + ptBot) * 0.5 + 4);
+  ctx.fillStyle = 'rgba(230,236,246,0.78)';
+  ctx.fillText('-10%', ptx - 84, ptBot + 4);
 }
 
 /**
- * Generates crisp brushed-silver front sloped Sony PS-X75 control console silkscreen texture.
+ * Draws crisp brushed-silver front sloped Sony PS-X75 control console silkscreen.
  * Spans world X in [-5.55 .. +6.65] (width 12.2), Z in [3.50 .. 4.54] (depth 1.04).
  * Zero overlap: labels sit cleanly in upper bevel (y=36), LED windows at y=84, tactile keycaps at y=166.
  */
-function createFrontConsoleTexture(maxAniso) {
-  return makeCanvasTex(2048, 256, (ctx, w, h) => {
-    const grad = ctx.createLinearGradient(0, 0, 0, h);
-    grad.addColorStop(0.0, '#b4bcc9');
-    grad.addColorStop(0.18, '#939cab');
-    grad.addColorStop(0.55, '#6e7786');
-    grad.addColorStop(1.0, '#444c58');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, w, h);
+function drawFrontConsoleSilkscreen(ctx, w, h) {
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0.0, '#b4bcc9');
+  grad.addColorStop(0.18, '#939cab');
+  grad.addColorStop(0.55, '#6e7786');
+  grad.addColorStop(1.0, '#444c58');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
 
-    // Fine horizontal brushed anodized aluminum streaks
-    const rng = makeSeededRng(2465);
-    for (let y = 0; y < h; y += 2) {
-      const a = 0.028 + rng() * 0.038;
-      ctx.fillStyle = rng() > 0.5 ? `rgba(255,255,255,${a.toFixed(3)})` : `rgba(12,16,24,${a.toFixed(3)})`;
-      ctx.fillRect(0, y, w, 1);
-    }
+  // Fine horizontal brushed anodized aluminum streaks
+  const rng = makeSeededRng(2465);
+  for (let y = 0; y < h; y += 2) {
+    const a = 0.028 + rng() * 0.038;
+    ctx.fillStyle = rng() > 0.5 ? `rgba(255,255,255,${a.toFixed(3)})` : `rgba(12,16,24,${a.toFixed(3)})`;
+    ctx.fillRect(0, y, w, 1);
+  }
 
-    // Top specular chamfer line & bottom shadow bevel
-    ctx.fillStyle = 'rgba(255,255,255,0.46)';
-    ctx.fillRect(0, 0, w, 4);
-    ctx.fillStyle = 'rgba(0,0,0,0.48)';
-    ctx.fillRect(0, h - 5, w, 5);
+  // Top specular chamfer line & bottom shadow bevel
+  ctx.fillStyle = 'rgba(255,255,255,0.46)';
+  ctx.fillRect(0, 0, w, 4);
+  ctx.fillStyle = 'rgba(0,0,0,0.48)';
+  ctx.fillRect(0, h - 5, w, 5);
 
-    const mapX = (wx) => ((wx - (-5.55)) / 12.2) * w;
+  const mapX = (wx) => ((wx - (-5.55)) / 12.2) * w;
 
-    // Subtle hairline recessed panel dividers separating POWER | SONY + VFD PEAK METER | TRANSPORT KEYS
-    ctx.fillStyle = 'rgba(18,22,30,0.34)';
-    ctx.fillRect(mapX(-4.26), 14, 2, h - 28);
-    ctx.fillRect(mapX(-0.08), 14, 2, h - 28);
+  // Subtle hairline recessed panel dividers separating POWER | SONY + VFD PEAK METER | TRANSPORT KEYS
+  ctx.fillStyle = 'rgba(18,22,30,0.34)';
+  ctx.fillRect(mapX(-4.26), 14, 2, h - 28);
+  ctx.fillRect(mapX(-0.08), 14, 2, h - 28);
 
-    // Engraved SONY wordmark + model legend left of integrated VFD peak-level meter (zero button collision!)
-    drawSonyLogo(ctx, mapX(-4.04), 108, 28, { finish: 'obsidian', align: 'left' });
-    ctx.fillStyle = '#141821';
-    ctx.font = '700 13.5px "Helvetica Neue", Arial, sans-serif';
-    ctx.textAlign = 'left';
-    ctx.fillText('PS-X75 BIOTRACER', mapX(-4.04), 152);
-    ctx.fillStyle = 'rgba(20,24,33,0.72)';
-    ctx.font = '600 10.5px "JetBrains Mono", monospace';
-    ctx.fillText('DIRECT DRIVE · STEREO', mapX(-4.04), 178);
+  // Engraved SONY wordmark + model legend left of integrated VFD peak-level meter (zero button collision!)
+  drawSonyLogo(ctx, mapX(-4.04), 108, 28, { finish: 'obsidian', align: 'left' });
+  ctx.fillStyle = '#141821';
+  ctx.font = '700 13.5px "Helvetica Neue", Arial, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText('PS-X75 BIOTRACER', mapX(-4.04), 152);
+  ctx.fillStyle = 'rgba(20,24,33,0.72)';
+  ctx.font = '600 10.5px "JetBrains Mono", monospace';
+  ctx.fillText('DIRECT DRIVE · STEREO', mapX(-4.04), 178);
 
-    // Peak-level VFD strip dB scale legend cleanly above recessed meter aperture (x in [-2.68 .. -0.26])
-    ctx.fillStyle = '#141820';
-    ctx.font = '700 12px "JetBrains Mono", monospace';
-    ctx.textAlign = 'left';
-    ctx.fillText('PEAK LEVEL', mapX(-2.68), 40);
-    ctx.textAlign = 'center';
-    ctx.font = '700 11px "JetBrains Mono", monospace';
-    const dbLabels = [
-      ['-24', -2.35],
-      ['-12', -1.86],
-      ['-6', -1.42],
-      ['-3', -1.04],
-      ['0', -0.72],
-      ['+3', -0.44],
-    ];
-    for (const [lbl, lx] of dbLabels) {
-      ctx.fillStyle = lbl.startsWith('+') ? '#8e1b14' : '#161b24';
-      ctx.fillText(lbl, mapX(lx), 54);
-    }
-    ctx.textAlign = 'right';
-    ctx.fillStyle = '#141820';
-    ctx.fillText('dB', mapX(-0.24), 40);
+  // Peak-level VFD strip dB scale legend cleanly above recessed meter aperture (x in [-2.68 .. -0.26])
+  ctx.fillStyle = '#141820';
+  ctx.font = '700 12px "JetBrains Mono", monospace';
+  ctx.textAlign = 'left';
+  ctx.fillText('PEAK LEVEL', mapX(-2.68), 40);
+  ctx.textAlign = 'center';
+  ctx.font = '700 11px "JetBrains Mono", monospace';
+  const dbLabels = [
+    ['-24', -2.35],
+    ['-12', -1.86],
+    ['-6', -1.42],
+    ['-3', -1.04],
+    ['0', -0.72],
+    ['+3', -0.44],
+  ];
+  for (const [lbl, lx] of dbLabels) {
+    ctx.fillStyle = lbl.startsWith('+') ? '#8e1b14' : '#161b24';
+    ctx.fillText(lbl, mapX(lx), 54);
+  }
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#141820';
+  ctx.fillText('dB', mapX(-0.24), 40);
 
-    // Button legend labels cleanly along upper bevel (y = 38) — strictly above recessed LED bars (y ~ 82) and keycaps (y ~ 166)!
-    ctx.textAlign = 'center';
-    ctx.font = '700 15.5px "JetBrains Mono", monospace';
-    ctx.fillStyle = '#12161f';
-    ctx.fillText('POWER', mapX(-4.88), 38);
-    ctx.fillText('CRYSTAL', mapX(0.54), 38);
-    ctx.fillText('33 RPM', mapX(1.62), 38);
-    ctx.fillText('45 RPM', mapX(2.62), 38);
-    ctx.fillText('REPEAT', mapX(3.62), 38);
-    ctx.fillText('ARM CUE', mapX(4.70), 38);
-    ctx.fillText('START / STOP', mapX(5.92), 38);
+  // Button legend labels cleanly along upper bevel (y = 38) — strictly above recessed LED bars (y ~ 82) and keycaps (y ~ 166)!
+  ctx.textAlign = 'center';
+  ctx.font = '700 15.5px "JetBrains Mono", monospace';
+  ctx.fillStyle = '#12161f';
+  ctx.fillText('POWER', mapX(-4.88), 38);
+  ctx.fillText('CRYSTAL', mapX(0.54), 38);
+  ctx.fillText('33 RPM', mapX(1.62), 38);
+  ctx.fillText('45 RPM', mapX(2.62), 38);
+  ctx.fillText('REPEAT', mapX(3.62), 38);
+  ctx.fillText('ARM CUE', mapX(4.70), 38);
+  ctx.fillText('START / STOP', mapX(5.92), 38);
+}
+
+/**
+ * Packs the full-resolution 2048x1280 top deck silkscreen and 2048x256 front console silkscreen
+ * into a single 2048x1552 atlas (16px edge-bled gutter) so deckPlate + consoleFace share 1 draw call.
+ */
+function createDeckSilkscreenAtlas(maxAniso) {
+  const W = 2048;
+  const TOP_H = 1280;
+  const GUTTER = 16;
+  const CONSOLE_H = 256;
+  const TOTAL_H = TOP_H + GUTTER + CONSOLE_H; // 1552
+
+  const topCanvas = document.createElement('canvas');
+  topCanvas.width = W;
+  topCanvas.height = TOP_H;
+  drawDeckTopSilkscreen(topCanvas.getContext('2d'), W, TOP_H);
+
+  const consoleCanvas = document.createElement('canvas');
+  consoleCanvas.width = W;
+  consoleCanvas.height = CONSOLE_H;
+  drawFrontConsoleSilkscreen(consoleCanvas.getContext('2d'), W, CONSOLE_H);
+
+  const texture = makeCanvasTex(W, TOTAL_H, (ctx) => {
+    ctx.drawImage(topCanvas, 0, 0);
+    // 8px edge-duplicated bleed strips prevent mipmap seam bleeding across the atlas gutter
+    ctx.drawImage(topCanvas, 0, TOP_H - 1, W, 1, 0, TOP_H, W, GUTTER * 0.5);
+    ctx.drawImage(consoleCanvas, 0, 0, W, 1, 0, TOP_H + GUTTER * 0.5, W, GUTTER * 0.5);
+    ctx.drawImage(consoleCanvas, 0, TOP_H + GUTTER);
   }, { srgb: true, maxAniso });
+
+  return {
+    texture,
+    topUvTransform: [0, (GUTTER + CONSOLE_H) / TOTAL_H, 1, TOP_H / TOTAL_H],
+    consoleUvTransform: [0, 0, 1, CONSOLE_H / TOTAL_H],
+  };
 }
 
 /**
@@ -1557,19 +1701,8 @@ export function buildSonyTurntableScene(scene, library, options = {}) {
   slats.computeBoundingSphere();
   benchGroup.add(slats);
 
-  // Grounding contact shadow directly underneath the turntable plinth & 4 isolator feet
+  // Grounding contact shadow texture composited directly onto benchSlab inside deckHardwareMat (0 extra draw calls)
   const contactShadowTex = track(createContactShadowTexture());
-  const contactShadowGeo = track(new THREE.PlaneGeometry(15.2, 11.4));
-  const contactShadowMat = track(new THREE.MeshBasicMaterial({
-    map: contactShadowTex,
-    transparent: true,
-    opacity: 0.88,
-    depthWrite: false,
-  }));
-  const contactShadow = new THREE.Mesh(contactShadowGeo, contactShadowMat);
-  contactShadow.rotation.x = -Math.PI * 0.5;
-  contactShadow.position.set(0.55, -1.015, 0.05);
-  benchGroup.add(contactShadow);
 
   // ============================================================================
   // SHARED PBR HARDWARE MATERIALS (ZERO FLAT PLASTIC!)
@@ -1676,10 +1809,11 @@ export function buildSonyTurntableScene(scene, library, options = {}) {
   trimBand.position.set(DECK_CENTER_X, -0.09, 0.05);
   deckGroup.add(trimBand);
 
-  // 2. Top Anodized Deck Plate with TRUE Recessed Circular Platter Well Cutout + Silkscreen
-  const deckTopTex = track(createDeckTopSilkscreenTexture(maxAniso));
+  // 2. Top Anodized Deck Plate with TRUE Recessed Circular Platter Well Cutout + Silkscreen (shares atlas with front console)
+  const deckSilkscreen = createDeckSilkscreenAtlas(maxAniso);
+  track(deckSilkscreen.texture);
   const deckTopMat = track(new THREE.MeshPhysicalMaterial({
-    map: deckTopTex,
+    map: deckSilkscreen.texture,
     color: 0xffffff,
     roughness: 0.32,
     metalness: 0.74,
@@ -1713,9 +1847,8 @@ export function buildSonyTurntableScene(scene, library, options = {}) {
   deckGroup.add(wellRim);
 
   // 3. Signature Sony PS-X75 Sloped Front Brushed-Aluminum Feather-Touch Control Console Bar
-  const consoleTex = track(createFrontConsoleTexture(maxAniso));
   const consoleTopMat = track(new THREE.MeshPhysicalMaterial({
-    map: consoleTex,
+    map: deckSilkscreen.texture,
     color: 0xffffff,
     roughness: 0.30,
     metalness: 0.84,
@@ -1994,21 +2127,6 @@ export function buildSonyTurntableScene(scene, library, options = {}) {
   const interactiveMeshes = [];
   const deckButtonRefs = {};
 
-  const switchCapSilverMat = track(new THREE.MeshPhysicalMaterial({
-    color: 0x9aa4b4,
-    roughness: 0.24,
-    metalness: 0.90,
-    anisotropy: 0.75,
-    envMapIntensity: 1.32,
-  }));
-  const switchCapStartMat = track(new THREE.MeshPhysicalMaterial({
-    color: 0xcad2df,
-    roughness: 0.22,
-    metalness: 0.92,
-    anisotropy: 0.78,
-    envMapIntensity: 1.38,
-  }));
-
   const switchSpecs = [
     { id: 'power', x: -4.88, width: 0.64, ledHex: 0xff3b28, initialOn: true },
     { id: 'quartz', x: 0.54, width: 0.74, ledHex: 0x20f494, initialOn: true },
@@ -2019,29 +2137,16 @@ export function buildSonyTurntableScene(scene, library, options = {}) {
     { id: 'startStop', x: 5.92, width: 1.04, ledHex: 0xff7e24, initialOn: true },
   ];
 
-  // Single InstancedMesh for all 7 recessed switch bezels (merged into static matte batch below)
+  // Single InstancedMesh for all 7 recessed switch bezels (merged into deckHardware below)
   const unitBezelGeo = track(new THREE.BoxGeometry(1.0, 0.048, 0.40));
   const switchBezels = new THREE.InstancedMesh(unitBezelGeo, neopreneRubberMat, switchSpecs.length);
   const _swRotX = new THREE.Matrix4().makeRotationX(0.14);
   const _swScale = new THREE.Matrix4();
   const _swOffset = new THREE.Matrix4().makeTranslation(0, -0.010, 0);
 
-  // Single InstancedMesh for all 7 animated tactile button caps (preserving invisible raycast cap proxies)
+  // Invisible raycast cap proxies stay in swGroup; visual caps + LEDs merge into deckHardware (0 extra draw calls)
   const hitProxyMat = track(new THREE.MeshBasicMaterial({ visible: false }));
-  const unitCapGeo = track(new THREE.BoxGeometry(1.0, 0.082, 0.32));
-  const switchCapsInstMat = track(new THREE.MeshPhysicalMaterial({
-    color: 0xffffff,
-    roughness: 0.23,
-    metalness: 0.91,
-    anisotropy: 0.76,
-    envMapIntensity: 1.35,
-  }));
-  const switchCapsInst = new THREE.InstancedMesh(unitCapGeo, switchCapsInstMat, switchSpecs.length);
-  track(switchCapsInst);
-  const _swCapCol = new THREE.Color();
-  const _swPressMat = new THREE.Matrix4();
-  const _swBaseMat = new THREE.Matrix4();
-  const _swOutMat = new THREE.Matrix4();
+  const switchCapBatchEntries = [];
   const deckEmissiveEntries = [];
 
   switchSpecs.forEach(({ id, x, width, ledHex, initialOn }, idx) => {
@@ -2060,12 +2165,22 @@ export function buildSonyTurntableScene(scene, library, options = {}) {
     swGroup.add(cap);
     interactiveMeshes.push(cap);
 
-    _swBaseMat.makeTranslation(x, 0.098, 4.14).multiply(_swRotX);
-    _swPressMat.makeTranslation(0, 0.028, 0);
-    _swOutMat.copy(_swBaseMat).multiply(_swPressMat).multiply(_swScale.makeScale(width, 1, 1));
-    switchCapsInst.setMatrixAt(idx, _swOutMat);
-    _swCapCol.setHex(id === 'startStop' ? 0xcad2df : 0x9aa4b4);
-    switchCapsInst.setColorAt(idx, _swCapCol);
+    const capVis = new THREE.Mesh(capGeo, hitProxyMat);
+    capVis.position.y = 0.028;
+    swGroup.add(capVis);
+    switchCapBatchEntries.push({
+      mesh: capVis,
+      color: id === 'startStop' ? 0xcad2df : 0x9aa4b4,
+      attrs: {
+        aPbrParams: [0.91, 0.23, 0.0, 0.24],
+        aEnvInt: [1.35],
+        aNormalScale: [0.0],
+        aMatKind: [0.0],
+        aMoveTag: [3 + idx],
+        aEmColor: [0, 0, 0],
+        aEmIdx: [-1],
+      },
+    });
 
     // Slim recessed backlit LED window neatly between label and keycap (zero overlap!)
     const ledGeo = track(new THREE.BoxGeometry(width * 0.44, 0.024, 0.056));
@@ -2079,10 +2194,16 @@ export function buildSonyTurntableScene(scene, library, options = {}) {
     led.position.set(0, 0.020, -0.265);
     swGroup.add(led);
     const ledCol = new THREE.Color(ledHex);
+    const ledBaseCol = ledCol.clone().multiplyScalar(0.14);
     deckEmissiveEntries.push({
       mesh: led,
+      color: ledBaseCol,
       attrs: {
-        aEmBase: [ledCol.r, ledCol.g, ledCol.b],
+        aPbrParams: [0.0, 0.18, 0.0, 0.24],
+        aEnvInt: [0.35],
+        aNormalScale: [0.0],
+        aMatKind: [0.0],
+        aMoveTag: [0],
         aEmColor: [ledCol.r, ledCol.g, ledCol.b],
         aEmIdx: [idx],
       },
@@ -2094,19 +2215,15 @@ export function buildSonyTurntableScene(scene, library, options = {}) {
       width,
       cap,
       ledMat,
-      gainUniform: `uGain${idx}`,
+      pressUniform: `uBtnPress${idx}`,
+      gainUniform: `uEmGain${idx}`,
       baseY: 0.028,
       pressDepth: 0,
-      lastPressDepth: -1,
     };
   });
   switchBezels.instanceMatrix.needsUpdate = true;
   switchBezels.computeBoundingSphere();
   deckGroup.add(switchBezels);
-  switchCapsInst.instanceMatrix.needsUpdate = true;
-  if (switchCapsInst.instanceColor) switchCapsInst.instanceColor.needsUpdate = true;
-  switchCapsInst.computeBoundingSphere();
-  deckGroup.add(switchCapsInst);
 
   // Quartz Lock top-deck jewel LED (front-left)
   const quartzJewelGeo = track(new THREE.CylinderGeometry(0.075, 0.085, 0.065, 20));
@@ -2120,12 +2237,17 @@ export function buildSonyTurntableScene(scene, library, options = {}) {
   quartzJewel.position.set(-5.02, 0.195, 2.94);
   deckGroup.add(quartzJewel);
   {
-    const qBase = new THREE.Color(0x38ffaa);
+    const qBase = new THREE.Color(0x38ffaa).multiplyScalar(0.14);
     const qEm = new THREE.Color(0x1ae88a);
     deckEmissiveEntries.push({
       mesh: quartzJewel,
+      color: qBase,
       attrs: {
-        aEmBase: [qBase.r, qBase.g, qBase.b],
+        aPbrParams: [0.0, 0.14, 0.0, 0.24],
+        aEnvInt: [0.35],
+        aNormalScale: [0.0],
+        aMatKind: [0.0],
+        aMoveTag: [0],
         aEmColor: [qEm.r, qEm.g, qEm.b],
         aEmIdx: [7],
       },
@@ -2470,53 +2592,255 @@ export function buildSonyTurntableScene(scene, library, options = {}) {
   // ============================================================================
   // STATIC & RIGID-GROUP DRAW-CALL BATCHING (PRESERVES ALL PIVOTS & HIT PROXIES)
   // ============================================================================
+  const _baseBioColInit = new THREE.Color(0x16e088);
   const deckHardwareUniforms = {
+    tBenchMap: { value: benchTex.albedo },
+    tBenchNormal: { value: benchTex.normalMap },
+    tContactShadow: { value: contactShadowTex },
     uCueLiftOffsetY: { value: 0 },
     uPitchOffsetZ: { value: 0 },
+    uArmYaw: { value: 0 },
+    uBtnPress0: { value: 0 },
+    uBtnPress1: { value: 0 },
+    uBtnPress2: { value: 0 },
+    uBtnPress3: { value: 0 },
+    uBtnPress4: { value: 0 },
+    uBtnPress5: { value: 0 },
+    uBtnPress6: { value: 0 },
+    uEmGain0: { value: 2.4 },
+    uEmGain1: { value: 2.4 },
+    uEmGain2: { value: 2.4 },
+    uEmGain3: { value: 0.08 },
+    uEmGain4: { value: 0.08 },
+    uEmGain5: { value: 0.08 },
+    uEmGain6: { value: 2.4 },
+    uEmGain7: { value: 3.0 },
+    uEmGain8: { value: 1.5 },
+    uEmGain9: { value: 1.75 },
+    uBioColor: { value: _baseBioColInit.clone() },
   };
   const deckHardwareMat = track(createPbrBatchMaterial({
-    normalMap: brushedNormal,
-    normalScale: 0.12,
-    envMapIntensity: 1.05,
-    clearcoat: 0.0,
+    normalMap: brushedNormal || benchTex.normalMap,
+    normalScale: 1.0,
+    envMapIntensity: 1.0,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.42,
+    usePerVertexEnv: true,
+    usePerVertexClearcoat: true,
     extraUniforms: deckHardwareUniforms,
     vertexDefs: `
 attribute float aMoveTag;
+attribute float aNormalScale;
+attribute float aMatKind;
+attribute vec3 aEmColor;
+attribute float aEmIdx;
 uniform float uCueLiftOffsetY;
-uniform float uPitchOffsetZ;`,
+uniform float uPitchOffsetZ;
+uniform float uArmYaw;
+uniform float uBtnPress0;
+uniform float uBtnPress1;
+uniform float uBtnPress2;
+uniform float uBtnPress3;
+uniform float uBtnPress4;
+uniform float uBtnPress5;
+uniform float uBtnPress6;
+uniform float uEmGain0;
+uniform float uEmGain1;
+uniform float uEmGain2;
+uniform float uEmGain3;
+uniform float uEmGain4;
+uniform float uEmGain5;
+uniform float uEmGain6;
+uniform float uEmGain7;
+uniform float uEmGain8;
+uniform float uEmGain9;
+uniform vec3 uBioColor;
+varying float vNormalScale;
+varying float vMatKind;
+varying vec2 vRawUv;
+varying vec3 vLocalPos;
+varying vec3 vLocalNorm;
+varying vec3 vBatchEm;`,
+    beginNormalExtra: `
+if (aMoveTag > 9.5) {
+  float cy = cos(uArmYaw);
+  float sy = sin(uArmYaw);
+  float nx = objectNormal.x * cy + objectNormal.z * sy;
+  float nz = -objectNormal.x * sy + objectNormal.z * cy;
+  objectNormal.x = nx;
+  objectNormal.z = nz;
+}`,
     beginVertexExtra: `
-if (aMoveTag > 1.5) {
+vNormalScale = aNormalScale;
+vMatKind = aMatKind;
+vRawUv = uv;
+vLocalPos = transformed;
+vLocalNorm = objectNormal;
+if (aMoveTag > 9.5) {
+  float cy = cos(uArmYaw);
+  float sy = sin(uArmYaw);
+  float dx = transformed.x - ${PIV_X.toFixed(4)};
+  float dz = transformed.z - ${PIV_Z.toFixed(4)};
+  transformed.x = ${PIV_X.toFixed(4)} + dx * cy + dz * sy;
+  transformed.z = ${PIV_Z.toFixed(4)} - dx * sy + dz * cy;
+} else if (aMoveTag > 8.5) {
+  transformed.y += uBtnPress6 * 0.990216;
+  transformed.z += uBtnPress6 * 0.139543;
+} else if (aMoveTag > 7.5) {
+  transformed.y += uBtnPress5 * 0.990216;
+  transformed.z += uBtnPress5 * 0.139543;
+} else if (aMoveTag > 6.5) {
+  transformed.y += uBtnPress4 * 0.990216;
+  transformed.z += uBtnPress4 * 0.139543;
+} else if (aMoveTag > 5.5) {
+  transformed.y += uBtnPress3 * 0.990216;
+  transformed.z += uBtnPress3 * 0.139543;
+} else if (aMoveTag > 4.5) {
+  transformed.y += uBtnPress2 * 0.990216;
+  transformed.z += uBtnPress2 * 0.139543;
+} else if (aMoveTag > 3.5) {
+  transformed.y += uBtnPress1 * 0.990216;
+  transformed.z += uBtnPress1 * 0.139543;
+} else if (aMoveTag > 2.5) {
+  transformed.y += uBtnPress0 * 0.990216;
+  transformed.z += uBtnPress0 * 0.139543;
+} else if (aMoveTag > 1.5) {
   transformed.z += uPitchOffsetZ;
 } else if (aMoveTag > 0.5) {
   transformed.y += uCueLiftOffsetY;
 }`,
-    customProgramCacheKey: 'sony-deck-pbr-batch-v1',
+    emissiveVertexExtra: `
+vec3 dEm = vec3(0.0);
+if (aEmIdx > 8.5) {
+  dEm = aEmColor * uEmGain9;
+} else if (aEmIdx > 7.5) {
+  dEm = uBioColor * uEmGain8;
+} else if (aEmIdx > 6.5) {
+  dEm = aEmColor * uEmGain7;
+} else if (aEmIdx > 5.5) {
+  dEm = aEmColor * uEmGain6;
+} else if (aEmIdx > 4.5) {
+  dEm = aEmColor * uEmGain5;
+} else if (aEmIdx > 3.5) {
+  dEm = aEmColor * uEmGain4;
+} else if (aEmIdx > 2.5) {
+  dEm = aEmColor * uEmGain3;
+} else if (aEmIdx > 1.5) {
+  dEm = aEmColor * uEmGain2;
+} else if (aEmIdx > 0.5) {
+  dEm = aEmColor * uEmGain1;
+} else if (aEmIdx > -0.5) {
+  dEm = aEmColor * uEmGain0;
+}
+vBatchEm = dEm;`,
+    fragmentDefs: `
+uniform sampler2D tBenchMap;
+uniform sampler2D tBenchNormal;
+uniform sampler2D tContactShadow;
+varying float vNormalScale;
+varying float vMatKind;
+varying vec2 vRawUv;
+varying vec3 vLocalPos;
+varying vec3 vLocalNorm;`,
+    normalMapsOverride: `
+#ifdef USE_NORMALMAP_TANGENTSPACE
+vec2 benchUv = vRawUv * vec2(3.0, 2.0);
+mat3 tbnBench = getTangentFrame( - vViewPosition, nonPerturbedNormal, benchUv );
+vec3 mapNBrushed = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;
+vec3 mapNBench = texture2D( tBenchNormal, benchUv ).xyz * 2.0 - 1.0;
+#if defined( USE_PACKED_NORMALMAP )
+mapNBrushed = vec3( mapNBrushed.xy, sqrt( saturate( 1.0 - dot( mapNBrushed.xy, mapNBrushed.xy ) ) ) );
+#endif
+vec3 mapN = mix(
+  vec3( mapNBrushed.xy * vNormalScale, mapNBrushed.z ),
+  vec3( mapNBench.xy * 0.16, mapNBench.z ),
+  step( 0.5, vMatKind )
+);
+mat3 activeTbn = vMatKind > 0.5 ? tbnBench : tbn;
+normal = normalize( activeTbn * mapN );
+#endif`,
+    opaquePreExtra: `
+if (vMatKind > 0.5 && vLocalNorm.y > 0.5 && vLocalPos.y < -0.95) {
+  vec2 shUv = vec2((vLocalPos.x - 0.55) / 15.2 + 0.5, 0.5 - (vLocalPos.z - 0.05) / 11.4);
+  if (shUv.x >= 0.0 && shUv.x <= 1.0 && shUv.y >= 0.0 && shUv.y <= 1.0) {
+    float shA = texture2D(tContactShadow, shUv).a * 0.88;
+    outgoingLight *= (1.0 - shA);
+  }
+}`,
+    customProgramCacheKey: 'sony-deck-pbr-batch-v2',
+  }));
+  const baseDeckCompile = deckHardwareMat.onBeforeCompile;
+  deckHardwareMat.onBeforeCompile = (shader, rendererArg) => {
+    baseDeckCompile(shader, rendererArg);
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <map_fragment>',
+      `#include <map_fragment>
+if (vMatKind > 0.5) {
+  diffuseColor.rgb *= texture2D(tBenchMap, vRawUv * vec2(3.0, 2.0)).rgb;
+}`
+    );
+  };
+
+  // Single silkscreen batch for top deck plate + sloped front console (full 2048px width atlas)
+  const deckSilkscreenMat = track(createPbrBatchMaterial({
+    map: deckSilkscreen.texture,
+    normalMap: brushedNormal,
+    normalScale: 0.12,
+    anisotropy: 0.72,
+    envMapIntensity: 1.0,
+    clearcoat: 0.0,
+    usePerVertexEnv: true,
+    usePerVertexClearcoat: false,
+    customProgramCacheKey: 'sony-deck-silkscreen-batch-v1',
   }));
 
-  const platterHardwareMat = track(createPbrBatchMaterial({
-    normalMap: null,
-    envMapIntensity: 1.05,
-    clearcoat: 0.18,
+  // Single spinning platter batch: strobe skirt (textured + normal-mapped) + crown + spindle + rubber mat + vinyl rim
+  const platterBatchMat = track(createPbrBatchMaterial({
+    map: strobeColor,
+    normalMap: strobeNormal,
+    normalScale: 0.85,
+    envMapIntensity: 1.0,
+    clearcoat: 1.0,
     clearcoatRoughness: 0.18,
-    customProgramCacheKey: 'sony-platter-pbr-batch-v1',
+    usePerVertexEnv: true,
+    usePerVertexClearcoat: true,
+    gateMapByUseMaps: true,
+    gateNormalByUseMaps: true,
+    vertexDefs: `
+attribute float aUseMaps;
+varying float vUseMaps;`,
+    beginVertexExtra: `
+vUseMaps = aUseMaps;`,
+    fragmentDefs: `
+varying float vUseMaps;`,
+    customProgramCacheKey: 'sony-platter-pbr-batch-v2',
   }));
 
+  // Single pivoting tonearm batch: tracking-force dial (textured) + all chrome/gunmetal/gold/emissive arm parts
   const armHardwareUniforms = {
     uGain0: { value: 1.8 },
     uGain1: { value: 2.6 },
   };
-  const armHardwareMat = track(createPbrBatchMaterial({
+  const armBatchMat = track(createPbrBatchMaterial({
+    map: dialTex,
     normalMap: null,
-    envMapIntensity: 1.22,
-    clearcoat: 0.22,
+    envMapIntensity: 1.0,
+    clearcoat: 1.0,
     clearcoatRoughness: 0.14,
+    usePerVertexEnv: true,
+    usePerVertexClearcoat: true,
+    gateMapByUseMaps: true,
     extraUniforms: armHardwareUniforms,
     vertexDefs: `
+attribute float aUseMaps;
 attribute vec3 aEmColor;
 attribute float aEmIdx;
 uniform float uGain0;
 uniform float uGain1;
+varying float vUseMaps;
 varying vec3 vBatchEm;`,
+    beginVertexExtra: `
+vUseMaps = aUseMaps;`,
     emissiveVertexExtra: `
 vec3 bEm = vec3(0.0);
 if (aEmIdx > 0.5) {
@@ -2525,155 +2849,132 @@ if (aEmIdx > 0.5) {
   bEm = aEmColor * uGain0;
 }
 vBatchEm = bEm;`,
-    customProgramCacheKey: 'sony-arm-pbr-batch-v1',
+    fragmentDefs: `
+varying float vUseMaps;`,
+    customProgramCacheKey: 'sony-arm-pbr-batch-v2',
   }));
 
-  // Batch all static deck hardware + consoleBar + animated cueLiftBar/pitchKnob into 1 PBR draw call
-  const deckStaticTag = { aMoveTag: [0] };
-  mergeStaticObjects(deckGroup, [
-    // Bright brushed metals
-    { mesh: trimBand, useMaterialColor: true, useMaterialPbr: true, attrs: deckStaticTag },
-    { mesh: footRings, useMaterialColor: true, useMaterialPbr: true, attrs: deckStaticTag },
-    { mesh: hingeCaps, useMaterialColor: true, useMaterialPbr: true, attrs: deckStaticTag },
-    { mesh: screws, useMaterialColor: true, useMaterialPbr: true, attrs: deckStaticTag },
-    { mesh: strobeCap, useMaterialColor: true, useMaterialPbr: true, attrs: deckStaticTag },
-    { mesh: knobBodies, useMaterialColor: true, useMaterialPbr: true, attrs: deckStaticTag },
-    { mesh: restStem, useMaterialColor: true, useMaterialPbr: true, attrs: deckStaticTag },
-    { mesh: vtaRing, useMaterialColor: true, useMaterialPbr: true, attrs: deckStaticTag },
-    { mesh: consoleBar, useMaterialColor: true, useMaterialPbr: true, attrs: deckStaticTag },
-    // Dark metals & SBMC plinth
-    { mesh: benchTrim, useMaterialColor: true, useMaterialPbr: true, attrs: deckStaticTag },
-    { mesh: plinthCabinet, useMaterialColor: true, useMaterialPbr: true, attrs: deckStaticTag },
-    { mesh: strobeInset, useMaterialColor: true, useMaterialPbr: true, attrs: deckStaticTag },
-    { mesh: wellRim, useMaterialColor: true, useMaterialPbr: true, attrs: deckStaticTag },
-    { mesh: vfdFrame, useMaterialColor: true, useMaterialPbr: true, attrs: deckStaticTag },
-    { mesh: feet, useMaterialColor: true, useMaterialPbr: true, attrs: deckStaticTag },
-    { mesh: hingeBlocks, useMaterialColor: true, useMaterialPbr: true, attrs: deckStaticTag },
-    { mesh: strobeHood, useMaterialColor: true, useMaterialPbr: true, attrs: deckStaticTag },
-    { mesh: pitchWell, useMaterialColor: true, useMaterialPbr: true, attrs: deckStaticTag },
-    { mesh: knobCaps, useMaterialColor: true, useMaterialPbr: true, attrs: deckStaticTag },
-    { mesh: gimbalBase, useMaterialColor: true, useMaterialPbr: true, attrs: deckStaticTag },
-    { mesh: cuePillar, useMaterialColor: true, useMaterialPbr: true, attrs: deckStaticTag },
-    { mesh: restBase, useMaterialColor: true, useMaterialPbr: true, attrs: deckStaticTag },
-    // Matte architectural & rubber hardware
-    { mesh: backFelt, useMaterialColor: true, useMaterialPbr: true, attrs: deckStaticTag },
-    { mesh: slats, useMaterialColor: true, useMaterialPbr: true, attrs: deckStaticTag },
-    { mesh: wellFloor, useMaterialColor: true, useMaterialPbr: true, attrs: deckStaticTag },
-    { mesh: switchBezels, useMaterialColor: true, useMaterialPbr: true, attrs: deckStaticTag },
-    { mesh: pitchSlot, useMaterialColor: true, useMaterialPbr: true, attrs: deckStaticTag },
-    { mesh: restCradle, useMaterialColor: true, useMaterialPbr: true, attrs: deckStaticTag },
-    { mesh: knobTicks, useMaterialColor: true, useMaterialPbr: true, attrs: deckStaticTag },
-    // Animated cue lift bar (Y offset via uCueLiftOffsetY)
-    { mesh: cueLiftBar, useMaterialColor: true, useMaterialPbr: true, attrs: { aMoveTag: [1] } },
-    // Animated pitch fader cap body + dark indicator stripe (Z offset via uPitchOffsetZ)
-    { mesh: pitchBase, useMaterialColor: true, useMaterialPbr: true, attrs: { aMoveTag: [2] } },
-    { mesh: pitchStripe, useMaterialColor: true, useMaterialPbr: true, attrs: { aMoveTag: [2] } },
-  ], deckHardwareMat, track);
-
-  // Merge deck-static emissive indicators (7 switch LEDs + quartzJewel + bioRing + strobeLens) into 1 draw call
-  const _baseBioColInit = new THREE.Color(0x16e088);
-  const bioBaseCol = new THREE.Color(0x38ffaa);
-  const strobeBaseCol = new THREE.Color(0xff5a18);
+  // Build deck emissive tail entries (bioRing + strobeLens)
+  const bioBaseCol = new THREE.Color(0x38ffaa).multiplyScalar(0.14);
+  const strobeBaseCol = new THREE.Color(0xff5a18).multiplyScalar(0.14);
   const strobeEmCol = new THREE.Color(0xff460e);
   deckEmissiveEntries.push(
     {
       mesh: bioRing,
+      color: bioBaseCol,
       attrs: {
-        aEmBase: [bioBaseCol.r, bioBaseCol.g, bioBaseCol.b],
+        aPbrParams: [0.0, 0.20, 0.0, 0.24],
+        aEnvInt: [0.35],
+        aNormalScale: [0.0],
+        aMatKind: [0.0],
+        aMoveTag: [0],
         aEmColor: [_baseBioColInit.r, _baseBioColInit.g, _baseBioColInit.b],
         aEmIdx: [8],
       },
     },
     {
       mesh: strobeLens,
+      color: strobeBaseCol,
       attrs: {
-        aEmBase: [strobeBaseCol.r, strobeBaseCol.g, strobeBaseCol.b],
+        aPbrParams: [0.05, 0.14, 0.0, 0.24],
+        aEnvInt: [0.35],
+        aNormalScale: [0.0],
+        aMatKind: [0.0],
+        aMoveTag: [0],
         aEmColor: [strobeEmCol.r, strobeEmCol.g, strobeEmCol.b],
         aEmIdx: [9],
       },
     }
   );
-  const deckEmissivesMat = track(new THREE.ShaderMaterial({
-    uniforms: {
-      uGain0: { value: 2.4 },
-      uGain1: { value: 2.4 },
-      uGain2: { value: 2.4 },
-      uGain3: { value: 0.08 },
-      uGain4: { value: 0.08 },
-      uGain5: { value: 0.08 },
-      uGain6: { value: 2.4 },
-      uGain7: { value: 3.0 },
-      uGain8: { value: 1.5 },
-      uGain9: { value: 1.75 },
-      uBioColor: { value: _baseBioColInit.clone() },
-    },
-    vertexShader: `
-      attribute vec3 aEmBase;
-      attribute vec3 aEmColor;
-      attribute float aEmIdx;
-      uniform float uGain0;
-      uniform float uGain1;
-      uniform float uGain2;
-      uniform float uGain3;
-      uniform float uGain4;
-      uniform float uGain5;
-      uniform float uGain6;
-      uniform float uGain7;
-      uniform float uGain8;
-      uniform float uGain9;
-      uniform vec3 uBioColor;
-      varying vec3 vColor;
-      void main() {
-        float g = uGain0;
-        vec3 em = aEmColor;
-        if (aEmIdx > 8.5) {
-          g = uGain9;
-        } else if (aEmIdx > 7.5) {
-          g = uGain8;
-          em = uBioColor;
-        } else if (aEmIdx > 6.5) {
-          g = uGain7;
-        } else if (aEmIdx > 5.5) {
-          g = uGain6;
-        } else if (aEmIdx > 4.5) {
-          g = uGain5;
-        } else if (aEmIdx > 3.5) {
-          g = uGain4;
-        } else if (aEmIdx > 2.5) {
-          g = uGain3;
-        } else if (aEmIdx > 1.5) {
-          g = uGain2;
-        } else if (aEmIdx > 0.5) {
-          g = uGain1;
-        }
-        vColor = aEmBase * 0.14 + em * g;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }
-    `,
-    fragmentShader: `
-      precision highp float;
-      varying vec3 vColor;
-      void main() {
-        gl_FragColor = vec4(vColor, 1.0);
-      }
-    `,
-  }));
-  mergeStaticObjects(deckGroup, deckEmissiveEntries, deckEmissivesMat, track);
 
-  // Merge untextured co-moving parts inside spinning platterGroup (preserves UV-locked vinylTop & strobe platterSkirt)
+  // Batch benchSlab + static deck hardware + yokeRing + cueLiftBar + pitchKnob + switchCaps + LEDs into 1 draw call
+  const nAlum = brushedNormal ? 0.18 : 0.0;
+  const nGun = brushedNormal ? 0.16 : 0.0;
+  const nPlinth = brushedNormal ? 0.05 : 0.0;
+  const deckNoEm = { aEmColor: [0, 0, 0], aEmIdx: [-1] };
+  const makeDeckAttrs = (normalScale, moveTag = 0, matKind = 0) => ({
+    aNormalScale: [normalScale],
+    aMatKind: [matKind],
+    aMoveTag: [moveTag],
+    ...deckNoEm,
+  });
+  const dAlum = makeDeckAttrs(nAlum, 0, 0);
+  const dGun = makeDeckAttrs(nGun, 0, 0);
+  const dPlinth = makeDeckAttrs(nPlinth, 0, 0);
+  const dFlat = makeDeckAttrs(0.0, 0, 0);
+
+  // Ensure tonearmYawGroup is at neutral yaw=0 when baking yokeRing into deckGroup space
+  tonearmYawGroup.rotation.y = 0;
+  mergeStaticObjects(deckGroup, [
+    // Smoked-walnut studio bench slab with baked contact shadow shader lookup
+    { mesh: benchSlab, useMaterialColor: true, useMaterialPbr: true, attrs: makeDeckAttrs(0.0, 0, 1) },
+    // Bright brushed metals
+    { mesh: trimBand, useMaterialColor: true, useMaterialPbr: true, attrs: dAlum },
+    { mesh: footRings, useMaterialColor: true, useMaterialPbr: true, attrs: dAlum },
+    { mesh: hingeCaps, useMaterialColor: true, useMaterialPbr: true, attrs: dAlum },
+    { mesh: screws, useMaterialColor: true, useMaterialPbr: true, attrs: dAlum },
+    { mesh: strobeCap, useMaterialColor: true, useMaterialPbr: true, attrs: dAlum },
+    { mesh: knobBodies, useMaterialColor: true, useMaterialPbr: true, attrs: dAlum },
+    { mesh: restStem, useMaterialColor: true, useMaterialPbr: true, attrs: dAlum },
+    { mesh: vtaRing, useMaterialColor: true, useMaterialPbr: true, attrs: dFlat },
+    { mesh: consoleBar, useMaterialColor: true, useMaterialPbr: true, attrs: dAlum },
+    // Yaw-pivoting Biotracer gimbal yoke ring (rotated in shader via uArmYaw around PIV_X/PIV_Z)
+    { mesh: yokeRing, useMaterialColor: true, useMaterialPbr: true, attrs: makeDeckAttrs(nAlum, 10, 0) },
+    // Dark metals & SBMC plinth
+    { mesh: benchTrim, useMaterialColor: true, useMaterialPbr: true, attrs: dAlum },
+    { mesh: plinthCabinet, useMaterialColor: true, useMaterialPbr: true, attrs: dPlinth },
+    { mesh: strobeInset, useMaterialColor: true, useMaterialPbr: true, attrs: dPlinth },
+    { mesh: wellRim, useMaterialColor: true, useMaterialPbr: true, attrs: dGun },
+    { mesh: vfdFrame, useMaterialColor: true, useMaterialPbr: true, attrs: dGun },
+    { mesh: feet, useMaterialColor: true, useMaterialPbr: true, attrs: dGun },
+    { mesh: hingeBlocks, useMaterialColor: true, useMaterialPbr: true, attrs: dGun },
+    { mesh: strobeHood, useMaterialColor: true, useMaterialPbr: true, attrs: dGun },
+    { mesh: pitchWell, useMaterialColor: true, useMaterialPbr: true, attrs: dGun },
+    { mesh: knobCaps, useMaterialColor: true, useMaterialPbr: true, attrs: dGun },
+    { mesh: gimbalBase, useMaterialColor: true, useMaterialPbr: true, attrs: dGun },
+    { mesh: cuePillar, useMaterialColor: true, useMaterialPbr: true, attrs: dGun },
+    { mesh: restBase, useMaterialColor: true, useMaterialPbr: true, attrs: dGun },
+    // Matte architectural & rubber hardware
+    { mesh: backFelt, useMaterialColor: true, useMaterialPbr: true, attrs: dFlat },
+    { mesh: slats, useMaterialColor: true, useMaterialPbr: true, attrs: dFlat },
+    { mesh: wellFloor, useMaterialColor: true, useMaterialPbr: true, attrs: dFlat },
+    { mesh: switchBezels, useMaterialColor: true, useMaterialPbr: true, attrs: dFlat },
+    { mesh: pitchSlot, useMaterialColor: true, useMaterialPbr: true, attrs: dFlat },
+    { mesh: restCradle, useMaterialColor: true, useMaterialPbr: true, attrs: dFlat },
+    { mesh: knobTicks, useMaterialColor: true, useMaterialPbr: true, attrs: dFlat },
+    // Animated cue lift bar (Y offset via uCueLiftOffsetY)
+    { mesh: cueLiftBar, useMaterialColor: true, useMaterialPbr: true, attrs: makeDeckAttrs(0.0, 1, 0) },
+    // Animated pitch fader cap body + dark indicator stripe (Z offset via uPitchOffsetZ)
+    { mesh: pitchBase, useMaterialColor: true, useMaterialPbr: true, attrs: makeDeckAttrs(nAlum, 2, 0) },
+    { mesh: pitchStripe, useMaterialColor: true, useMaterialPbr: true, attrs: makeDeckAttrs(0.0, 2, 0) },
+    // Animated tactile switch caps (uBtnPress0..6) & emissive LEDs/jewel/bioRing/strobeLens (uEmGain0..9)
+    ...switchCapBatchEntries,
+    ...deckEmissiveEntries,
+  ], deckHardwareMat, track);
+
+  // Merge top deck plate + sloped front console using the single 2048x1552 silkscreen atlas (1 draw call)
+  mergeStaticObjects(deckGroup, [
+    { mesh: deckPlate, useMaterialColor: true, useMaterialPbr: true, uvTransform: deckSilkscreen.topUvTransform },
+    { mesh: consoleFace, useMaterialColor: true, useMaterialPbr: true, uvTransform: deckSilkscreen.consoleUvTransform },
+  ], deckSilkscreenMat, track);
+
+  // Merge co-moving platterGroup parts including textured strobe skirt (1 draw call; preserves UV-locked vinylTop)
+  const platTex = { aUseMaps: [1.0] };
+  const platFlat = { aUseMaps: [0.0] };
   mergeStaticObjects(platterGroup, [
-    { mesh: platterCrown, useMaterialColor: true, useMaterialPbr: true },
-    { mesh: spindle, useMaterialColor: true, useMaterialPbr: true },
-    { mesh: rubberMatMesh, useMaterialColor: true, useMaterialPbr: true },
-    { mesh: vinylRim, useMaterialColor: true, useMaterialPbr: true },
-  ], platterHardwareMat, track);
+    { mesh: platterSkirt, useMaterialColor: true, useMaterialPbr: true, attrs: platTex },
+    { mesh: platterCrown, useMaterialColor: true, useMaterialPbr: true, attrs: platFlat },
+    { mesh: spindle, useMaterialColor: true, useMaterialPbr: true, attrs: platFlat },
+    { mesh: rubberMatMesh, useMaterialColor: true, useMaterialPbr: true, attrs: platFlat },
+    { mesh: vinylRim, useMaterialColor: true, useMaterialPbr: true, attrs: platFlat },
+  ], platterBatchMat, track);
 
-  // Merge all untextured rigid parts inside pivoting tonearmPitchGroup into 1 PBR draw call
-  // (preserves tonearmYawGroup / tonearmPitchGroup / headshellGroup / trackingDial / all raycast hit proxies)
-  const armNoEm = { aEmColor: [0, 0, 0], aEmIdx: [-1] };
+  // Merge all rigid tonearmPitchGroup parts including trackingDial into 1 draw call (preserves all raycast hit proxies)
+  const armNoEm = { aUseMaps: [0.0], aEmColor: [0, 0, 0], aEmIdx: [-1] };
   const stylusEmCol = new THREE.Color(0xffa042);
   const cueEmCol = new THREE.Color(0xffb454);
   mergeStaticObjects(tonearmPitchGroup, [
+    { mesh: trackingDial, useMaterialColor: true, useMaterialPbr: true, attrs: { aUseMaps: [1.0], aEmColor: [0, 0, 0], aEmIdx: [-1] } },
     { mesh: pivotScrew, useMaterialColor: true, useMaterialPbr: true, attrs: armNoEm },
     { mesh: cwShaft, useMaterialColor: true, useMaterialPbr: true, attrs: armNoEm },
     { mesh: cwCap, useMaterialColor: true, useMaterialPbr: true, attrs: armNoEm },
@@ -2693,15 +2994,15 @@ vBatchEm = bEm;`,
       mesh: stylusTip,
       useMaterialColor: true,
       useMaterialPbr: true,
-      attrs: { aEmColor: [stylusEmCol.r, stylusEmCol.g, stylusEmCol.b], aEmIdx: [0] },
+      attrs: { aUseMaps: [0.0], aEmColor: [stylusEmCol.r, stylusEmCol.g, stylusEmCol.b], aEmIdx: [0] },
     },
     {
       mesh: cueLampBulb,
       useMaterialColor: true,
       useMaterialPbr: true,
-      attrs: { aEmColor: [cueEmCol.r, cueEmCol.g, cueEmCol.b], aEmIdx: [1] },
+      attrs: { aUseMaps: [0.0], aEmColor: [cueEmCol.r, cueEmCol.g, cueEmCol.b], aEmIdx: [1] },
     },
-  ], armHardwareMat, track);
+  ], armBatchMat, track);
 
   // ============================================================================
   // STUDIO THREE-POINT LIGHTING RIG (WARM KEY / COOL RIM / ARCHITECTURAL FILL)
@@ -2809,6 +3110,15 @@ vBatchEm = bEm;`,
 
   const initArm = computeTurntableTonearmAngle(currentTrackNorm);
   tonearmYawGroup.rotation.y = -initArm.angleRad;
+  deckHardwareUniforms.uArmYaw.value = -initArm.angleRad;
+
+  const countVisibleSceneDraws = () => {
+    let count = 0;
+    scene.traverse((obj) => {
+      if (obj.isMesh && obj.visible && obj.material?.visible !== false) count++;
+    });
+    return count;
+  };
 
   return {
     scaleTier: SCALE_TIERS.TIER_3_OPTICAL,
@@ -2889,6 +3199,7 @@ vBatchEm = bEm;`,
         currentTrackNorm = nextNorm;
         const arm = computeTurntableTonearmAngle(currentTrackNorm);
         tonearmYawGroup.rotation.y = -arm.angleRad;
+        deckHardwareUniforms.uArmYaw.value = -arm.angleRad;
         tonearmPitchGroup.rotation.x = 0.0;
         return this.getSceneMetrics();
       }
@@ -2909,6 +3220,7 @@ vBatchEm = bEm;`,
         ? Number(((speedRpm >= 40 ? 45.0 : 33.33) * (quartzLock ? 1.0 : 1.0 + pitchPercent / 100)).toFixed(2))
         : 0;
       return {
+        drawCalls: countVisibleSceneDraws(),
         tonearmAngle: Number(arm.angleRad.toFixed(4)),
         trackProgress: Number(currentTrackNorm.toFixed(4)),
         stylusRadius: Number(arm.stylusRadius.toFixed(3)),
@@ -2960,6 +3272,7 @@ vBatchEm = bEm;`,
       const arm = computeTurntableTonearmAngle(currentTrackNorm);
       // Negative Y rotation swings +Z arm inward toward -X over the spinning vinyl grooves
       tonearmYawGroup.rotation.y = -arm.angleRad;
+      deckHardwareUniforms.uArmYaw.value = -arm.angleRad;
       tonearmPitchGroup.rotation.x = -currentCueLift;
       const cueBarY = 0.54 + currentCueLift * 1.45;
       cueLiftBar.position.y = cueBarY;
@@ -3011,7 +3324,7 @@ vBatchEm = bEm;`,
       // Neon stroboscope 60Hz optical lock vs pitch-drift modulation
       const driftFreq = quartzLock ? 36.0 : (36.0 + pitchPercent * 1.85);
       const strobeFlicker = 0.90 + 0.14 * Math.sin(b.time * driftFreq) + b.bass * 0.14;
-      deckEmissivesMat.uniforms.uGain9.value = (isPlaying ? 1.85 : 0.75) * strobeFlicker * (stageRig === 3 ? 0.72 : 1.0);
+      deckHardwareUniforms.uEmGain9.value = (isPlaying ? 1.85 : 0.75) * strobeFlicker * (stageRig === 3 ? 0.72 : 1.0);
       strobeLight.intensity = (isPlaying ? 2.2 : 0.75) * strobeFlicker;
 
       // Top-Bar Color Tray tinting (tints studio accents, LEDs, rim & label trim while keeping aluminum & vinyl pure!)
@@ -3027,9 +3340,9 @@ vBatchEm = bEm;`,
       const cueLampPower = (arm.isOnRecord || isDraggingArm) ? (1.05 + b.bass * 0.30 + (isDraggingArm ? 0.40 : 0)) : 0.35;
       armHardwareUniforms.uGain0.value = trackingActive ? (1.25 + b.energy * 0.95 + b.high * 0.42 + trans * 0.35) : 0.25;
       armHardwareUniforms.uGain1.value = 1.35 * cueLampPower;
-      deckEmissivesMat.uniforms.uBioColor.value.copy(_baseBioCol).lerp(_tintCol, tintStr * 0.75);
-      deckEmissivesMat.uniforms.uGain8.value = trackingActive ? (1.15 + b.mid * 0.55) : 0.35;
-      deckEmissivesMat.uniforms.uGain7.value = quartzLock ? (1.65 + b.mid * 0.35) : 0.12;
+      deckHardwareUniforms.uBioColor.value.copy(_baseBioCol).lerp(_tintCol, tintStr * 0.75);
+      deckHardwareUniforms.uEmGain8.value = trackingActive ? (1.15 + b.mid * 0.55) : 0.35;
+      deckHardwareUniforms.uEmGain7.value = quartzLock ? (1.65 + b.mid * 0.35) : 0.12;
 
       // Update custom GLSL radial anisotropic micro-groove vinyl shader uniforms
       const vu = vinylTopMat.uniforms;
@@ -3046,21 +3359,13 @@ vBatchEm = bEm;`,
       vu.uTintColor.value.copy(_tintCol);
       vu.uTintStrength.value = tintStr;
 
-      // Update tactile button depression travel (instanced caps + hit proxies) & LED illumination states
-      let capsDirty = false;
+      // Update tactile button depression travel (shader uniforms + hit proxies) & LED illumination states
       for (const [btnId, ref] of Object.entries(deckButtonRefs)) {
         ref.pressDepth *= Math.exp(-safeDt * 16.0);
         if (ref.pressDepth < 1e-4) ref.pressDepth = 0;
-        const capY = ref.baseY - ref.pressDepth * 0.036;
-        ref.cap.position.y = capY;
-        if (Math.abs(ref.pressDepth - ref.lastPressDepth) > 1e-6) {
-          ref.lastPressDepth = ref.pressDepth;
-          _swBaseMat.makeTranslation(ref.x, 0.098, 4.14).multiply(_swRotX);
-          _swPressMat.makeTranslation(0, capY, 0);
-          _swOutMat.copy(_swBaseMat).multiply(_swPressMat).multiply(_swScale.makeScale(ref.width, 1, 1));
-          switchCapsInst.setMatrixAt(ref.idx, _swOutMat);
-          capsDirty = true;
-        }
+        const capOffsetY = -ref.pressDepth * 0.036;
+        ref.cap.position.y = ref.baseY + capOffsetY;
+        deckHardwareUniforms[ref.pressUniform].value = capOffsetY;
         let lit = false;
         if (btnId === 'power') lit = true;
         else if (btnId === 'quartz') lit = quartzLock;
@@ -3069,10 +3374,7 @@ vBatchEm = bEm;`,
         else if (btnId === 'repeat') lit = repeatEnabled;
         else if (btnId === 'cue') lit = cueRaised || isDraggingArm;
         else if (btnId === 'startStop') lit = isPlaying;
-        deckEmissivesMat.uniforms[ref.gainUniform].value = lit ? (1.75 + b.bass * 0.28) : 0.08;
-      }
-      if (capsDirty) {
-        switchCapsInst.instanceMatrix.needsUpdate = true;
+        deckHardwareUniforms[ref.gainUniform].value = lit ? (1.75 + b.bass * 0.28) : 0.08;
       }
 
       // Stage lighting rig modulation + Color Tray studio rim tinting

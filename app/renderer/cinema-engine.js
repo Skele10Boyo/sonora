@@ -10,7 +10,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { AudioBallisticsDriver, SCALE_TIERS, extractTriggeredScopeFrame } from './audio-ballistics.js';
-import { FrameTimeGovernor, computeAdaptiveCameraDistance } from './cinema-math.js';
+import { FrameTimeGovernor, GpuAutoCalibrator, computeAdaptiveCameraDistance } from './cinema-math.js';
 import { createProceduralLibrary } from './procedural-pbr.js';
 import { buildCinemaScene } from './cinema-scenes.js';
 import { acquireSafeWebGL2Context } from './webgl-context-guard.js';
@@ -616,6 +616,88 @@ export class SonoraCinemaEngine {
     this.isSoftwareGl = false;
     this.governor = null;
     this.timerRing = new GpuTimerQueryRing(null, { capacity: 5 });
+    this.gpuCalibrator = new GpuAutoCalibrator();
+    this.gpuCalibrator.load();
+    this._calibratedSamplesSinceSave = 0;
+    this._gpuRendererName = 'unknown-gpu';
+    this._gpuVendorName = 'unknown-vendor';
+    this._lastCalTimingSource = 'cpu-ema';
+    this._presetId = null;
+    this._calCtxScratch = {
+      renderer: 'unknown-gpu',
+      vendor: 'unknown-vendor',
+      viewportWidth: 1920,
+      viewportHeight: 1080,
+      dpr: 1,
+      timingSource: 'cpu-ema',
+    };
+    this._calSampleMeta = {
+      timingSource: 'cpu-ema',
+      presetId: null,
+      engine: 'cinema3d',
+      tier: 'cinema3d',
+      drawCalls: 0,
+      sceneDrawCalls: 0,
+      triangles: 0,
+      cpuMs: 0,
+      wallMs: 0,
+      qualityLevel: 0,
+    };
+    this._ultra120Meta = {
+      timingSource: 'cpu-ema',
+      viewportWidth: 0,
+      sampleCount: 0,
+      p95Ms: 0,
+      avgMs: 0,
+    };
+    this._scopeInfoScratch = {
+      triggered: false,
+      isMono: false,
+      effectiveIdle: 0,
+      signalRms: 0,
+    };
+    this._camDistOpts = {
+      baseDist: 18,
+      vFovDeg: 42,
+      aspect: 16 / 9,
+      heroHalfWidth: 6.2,
+      margin: 1.14,
+      minFactor: 0.94,
+      maxFactor: 1.46,
+    };
+    this._sceneUpdateOpts = {
+      ballistics: null,
+      camera: null,
+      adaptiveDist: 18,
+      yaw: 0,
+      pitch: 0,
+      pixelRatio: 1,
+      aspect: 16 / 9,
+      dt: 0.01667,
+      stageRig: 0,
+      ballisticsMode: 'precision',
+      phosphorDecayMul: 1,
+      pointer: null,
+      audioTextures: null,
+      audioData: null,
+      qualityTier: 0,
+      colorTintHex: null,
+      colorTintStrength: 0,
+      showEqLine: true,
+      eqLineStyle: 'off',
+      resolutionWidth: 1,
+      resolutionHeight: 1,
+    };
+    this._preRenderOpts = {
+      qualityTier: 0,
+      isSoftwareGl: false,
+      aspect: 16 / 9,
+      dt: 0.01667,
+      time: 0,
+      audioTextures: null,
+      ballistics: null,
+      phosphorDecayMul: 1,
+    };
     this.ballistics = new AudioBallisticsDriver(SCALE_TIERS.TIER_1_COSMIC);
 
     // Smooth pointer parallax, drag orbit, and fluid wake UV/velocity (zero allocations)
@@ -764,6 +846,41 @@ export class SonoraCinemaEngine {
     }
   }
 
+  _detectGpuInfo(gl) {
+    if (!gl) return;
+    let renderer = '';
+    let vendor = '';
+    try {
+      const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+      if (dbg) {
+        renderer = String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '');
+        vendor = String(gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL) || '');
+      }
+    } catch {}
+    if (!renderer) {
+      try { renderer = String(gl.getParameter(gl.RENDERER) || ''); } catch {}
+    }
+    if (!vendor) {
+      try { vendor = String(gl.getParameter(gl.VENDOR) || ''); } catch {}
+    }
+    this._gpuRendererName = renderer.trim() || 'unknown-gpu';
+    this._gpuVendorName = vendor.trim() || 'unknown-vendor';
+  }
+
+  _syncGpuCalibratorContext() {
+    if (!this.gpuCalibrator) return;
+    const timingSource = this.timerRing?.timingSource || 'cpu-ema';
+    this._lastCalTimingSource = timingSource;
+    const ctx = this._calCtxScratch;
+    ctx.renderer = this._gpuRendererName;
+    ctx.vendor = this._gpuVendorName;
+    ctx.viewportWidth = this._lastWidth > 0 ? this._lastWidth : 1920;
+    ctx.viewportHeight = this._lastHeight > 0 ? this._lastHeight : 1080;
+    ctx.dpr = this._activeDpr > 0 ? this._activeDpr : 1;
+    ctx.timingSource = timingSource;
+    this.gpuCalibrator.setContext(ctx);
+  }
+
   _initRenderer() {
     const acquired = acquireSafeWebGL2Context(
       () => {
@@ -833,6 +950,7 @@ export class SonoraCinemaEngine {
     );
     this.hdrFloatSupported = hasColorFloat;
     this.timerRing.attach(activeGl, { disabled: this.isSoftwareGl });
+    this._detectGpuInfo(activeGl);
 
     // Build shared procedural PBR & volumetric texture library + HDR PMREM environment once
     this.library = createProceduralLibrary(renderer);
@@ -846,7 +964,15 @@ export class SonoraCinemaEngine {
     const initWidth = this.offscreen
       ? this._fixedWidth
       : Math.max(320, Math.round(this.hostEl?.getBoundingClientRect?.().width || window.innerWidth || 1440));
-    const budget = this.governor.getBudget(window.devicePixelRatio || 1, this.quality, initWidth);
+    const initHeight = this.offscreen
+      ? this._fixedHeight
+      : Math.max(180, Math.round(this.hostEl?.getBoundingClientRect?.().height || window.innerHeight || 900));
+    this._lastWidth = initWidth;
+    this._lastHeight = initHeight;
+    const initDpr = this.offscreen ? 1 : (window.devicePixelRatio || 1);
+    const budget = this.governor.getBudget(initDpr, this.quality, initWidth);
+    this._activeDpr = this.offscreen ? 1.0 : budget.dpr;
+    this._syncGpuCalibratorContext();
     this.hdrTarget = new THREE.WebGLRenderTarget(1024, 576, {
       type: this.hdrFloatSupported ? THREE.HalfFloatType : THREE.UnsignedByteType,
       format: THREE.RGBAFormat,
@@ -857,6 +983,14 @@ export class SonoraCinemaEngine {
 
     this.composer = new EffectComposer(renderer, this.hdrTarget);
     this.renderPass = new RenderPass(this.scene, this.camera);
+    const origRenderPassFn = this.renderPass.render;
+    const selfEngine = this;
+    this.renderPass.render = function renderPassMeasured(ren, writeBuffer, readBuffer, deltaTime, maskActive) {
+      const c0 = selfEngine.renderer.info.render.calls;
+      const res = origRenderPassFn.call(this, ren, writeBuffer, readBuffer, deltaTime, maskActive);
+      selfEngine._lastSceneDrawCalls = Math.max(0, selfEngine.renderer.info.render.calls - c0);
+      return res;
+    };
     this.composer.addPass(this.renderPass);
 
     // Selective HDR UnrealBloomPass with INLINE pre-bloom RGBA16F NaN/Inf & [0.0, 28.0] sanitizer
@@ -1037,11 +1171,14 @@ export class SonoraCinemaEngine {
     this._onContextRestored = () => {
       this._contextLost = false;
       try {
-        this.timerRing.attach(this.renderer?.getContext?.(), { disabled: this.isSoftwareGl });
+        const restoredGl = this.renderer?.getContext?.();
+        this.timerRing.attach(restoredGl, { disabled: this.isSoftwareGl });
+        this._detectGpuInfo(restoredGl);
         this.library?.dispose?.();
         this.library = createProceduralLibrary(this.renderer);
         this._switchScene(this.mode);
         this.resize();
+        this._syncGpuCalibratorContext();
         this.active = true;
       } catch (err) {
         console.error('[Sonora Cinema3D] WebGL2 context restore failed:', err);
@@ -1173,6 +1310,7 @@ export class SonoraCinemaEngine {
   _switchScene(mode) {
     this._disposeCurrentScene();
     this.mode = mode;
+    this.gpuCalibrator.onPresetChange();
 
     this.sceneController = buildCinemaScene(mode, this.scene, this.library, {
       renderer: this.renderer,
@@ -1298,7 +1436,8 @@ export class SonoraCinemaEngine {
       this._waveR,
       t,
       idle,
-      this._triggerHoldoff
+      this._triggerHoldoff,
+      this._scopeInfoScratch
     );
     this._audioTexBundle.triggered = info.triggered;
     this._audioTexBundle.isMono = info.isMono;
@@ -1344,7 +1483,7 @@ export class SonoraCinemaEngine {
     return this._mountSeq;
   }
 
-  mount(mode = 'caldera-infrasound', { seq = null } = {}) {
+  mount(mode = 'caldera-infrasound', { seq = null, presetId = null } = {}) {
     if (seq !== null && seq !== this._mountSeq) return false;
     if (seq === null) this._mountSeq += 1;
     if (!this.isMounted) {
@@ -1373,6 +1512,7 @@ export class SonoraCinemaEngine {
     }
 
     if (seq !== null && seq !== this._mountSeq) return false;
+    this._presetId = presetId || mode;
     if (!this.sceneController || this.mode !== mode) {
       this._switchScene(mode);
     }
@@ -1411,6 +1551,7 @@ export class SonoraCinemaEngine {
     this._lastHeight = cssH;
     this._activeDpr = dpr;
     this._activeBloomScale = bloomScale;
+    this._syncGpuCalibratorContext();
 
     this.camera.aspect = cssW / Math.max(1, cssH);
     this.camera.updateProjectionMatrix();
@@ -1461,7 +1602,9 @@ export class SonoraCinemaEngine {
     }
   }
 
-  render(data, nowMs = performance.now(), dt = 0.01667, { force = false, debugPass = null } = {}) {
+  render(data, nowMs = performance.now(), dt = 0.01667, opts = null) {
+    const force = opts ? Boolean(opts.force) : false;
+    const debugPass = opts ? opts.debugPass : null;
     if (this._contextLost || (!this.active && !force) || !this.isMounted || !this.renderer || !this.sceneController) return;
     if (!force && !this.offscreen && this.isSoftwareGl && this._softBusy) return;
 
@@ -1480,18 +1623,18 @@ export class SonoraCinemaEngine {
     this.camYaw += (goalYaw - this.camYaw) * damp;
     this.camPitch += (goalPitch - this.camPitch) * damp;
 
-    // 3. Aspect-adaptive 4:3-to-32:9 camera distance with locked vertical FOV
+    // 3. Aspect-adaptive 4:3-to-32:9 camera distance with locked vertical FOV (zero-alloc opts)
     const camCfg = this.sceneController.cameraConfig;
     const aspect = this.camera.aspect || 16 / 9;
-    const adaptiveDist = computeAdaptiveCameraDistance({
-      baseDist: camCfg.baseDist,
-      vFovDeg: this.sceneController.vFovDeg || 42,
-      aspect,
-      heroHalfWidth: camCfg.heroHalfWidth,
-      margin: camCfg.margin ?? 1.14,
-      minFactor: camCfg.minFactor ?? 0.94,
-      maxFactor: camCfg.maxFactor ?? 1.46,
-    });
+    const camOpts = this._camDistOpts;
+    camOpts.baseDist = camCfg.baseDist;
+    camOpts.vFovDeg = this.sceneController.vFovDeg || 42;
+    camOpts.aspect = aspect;
+    camOpts.heroHalfWidth = camCfg.heroHalfWidth;
+    camOpts.margin = camCfg.margin ?? 1.14;
+    camOpts.minFactor = camCfg.minFactor ?? 0.94;
+    camOpts.maxFactor = camCfg.maxFactor ?? 1.46;
+    const adaptiveDist = computeAdaptiveCameraDistance(camOpts);
 
     // 4. Advance active 3D scene simulation & update camera/lights/shaders (with Stage Rig & pointer wake)
     this._pointerState.u = this.pointerU;
@@ -1500,29 +1643,29 @@ export class SonoraCinemaEngine {
     this._pointerState.dv = this.pointerDv;
     this._pointerState.active = this.pointerActive;
 
-    const postFX = this.sceneController.update({
-      ballistics: b,
-      camera: this.camera,
-      adaptiveDist,
-      yaw: this.camYaw,
-      pitch: this.camPitch,
-      pixelRatio: this._activeDpr,
-      aspect,
-      dt: safeDt,
-      stageRig: this.stageRig,
-      ballisticsMode: this.ballistics.responseMode,
-      phosphorDecayMul: this.ballistics.getPhosphorDecayMultiplier(),
-      pointer: this._pointerState,
-      audioTextures: this._audioTexBundle,
-      audioData: this._lastData,
-      qualityTier: this.governor?.tier ?? 0,
-      colorTintHex: this.colorTintHex,
-      colorTintStrength: this.colorTintStrength,
-      showEqLine: this.showEqLine,
-      eqLineStyle: this.eqLineStyle,
-      resolutionWidth: this.canvas?.width || Math.round(this._lastWidth * this._activeDpr),
-      resolutionHeight: this.canvas?.height || Math.round(this._lastHeight * this._activeDpr),
-    });
+    const uOpts = this._sceneUpdateOpts;
+    uOpts.ballistics = b;
+    uOpts.camera = this.camera;
+    uOpts.adaptiveDist = adaptiveDist;
+    uOpts.yaw = this.camYaw;
+    uOpts.pitch = this.camPitch;
+    uOpts.pixelRatio = this._activeDpr;
+    uOpts.aspect = aspect;
+    uOpts.dt = safeDt;
+    uOpts.stageRig = this.stageRig;
+    uOpts.ballisticsMode = this.ballistics.responseMode;
+    uOpts.phosphorDecayMul = this.ballistics.getPhosphorDecayMultiplier();
+    uOpts.pointer = this._pointerState;
+    uOpts.audioTextures = this._audioTexBundle;
+    uOpts.audioData = this._lastData;
+    uOpts.qualityTier = this.governor?.tier ?? 0;
+    uOpts.colorTintHex = this.colorTintHex;
+    uOpts.colorTintStrength = this.colorTintStrength;
+    uOpts.showEqLine = this.showEqLine;
+    uOpts.eqLineStyle = this.eqLineStyle;
+    uOpts.resolutionWidth = this.canvas?.width || Math.round(this._lastWidth * this._activeDpr);
+    uOpts.resolutionHeight = this.canvas?.height || Math.round(this._lastHeight * this._activeDpr);
+    const postFX = this.sceneController.update(uOpts);
 
     // Smooth decay of pointer wake impulses after dispatch
     const wakeDecay = Math.exp(-safeDt * 12.0);
@@ -1566,38 +1709,24 @@ export class SonoraCinemaEngine {
     const timerStarted = this.timerRing.begin();
     this.renderer.info.reset();
     if (typeof this.sceneController.preRender === 'function') {
-      this.sceneController.preRender(this.renderer, this.camera, {
-        qualityTier: this.governor?.tier ?? 0,
-        isSoftwareGl: this.isSoftwareGl,
-        aspect,
-        dt: safeDt,
-        time: b.simTime,
-        audioTextures: this._audioTexBundle,
-        ballistics: b,
-        phosphorDecayMul: this.ballistics.getPhosphorDecayMultiplier(),
-      });
+      const pOpts = this._preRenderOpts;
+      pOpts.qualityTier = this.governor?.tier ?? 0;
+      pOpts.isSoftwareGl = this.isSoftwareGl;
+      pOpts.aspect = aspect;
+      pOpts.dt = safeDt;
+      pOpts.time = b.simTime;
+      pOpts.audioTextures = this._audioTexBundle;
+      pOpts.ballistics = b;
+      pOpts.phosphorDecayMul = this.ballistics.getPhosphorDecayMultiplier();
+      this.sceneController.preRender(this.renderer, this.camera, pOpts);
     }
 
-    // 6b. Dispatch Beauty or AOV Diagnostic Pass
+    // 6b. Dispatch Beauty or AOV Diagnostic Pass (renderPass wrapped once in _initRenderer; zero per-frame closures)
     const activePass = debugPass && VALID_DEBUG_PASSES.includes(debugPass) ? debugPass : this.debugPass;
     const callsBeforeMain = this.renderer.info.render.calls;
     if (activePass === 'beauty') {
-      const origRenderPassFn = this.renderPass?.render;
-      if (this.renderPass && typeof origRenderPassFn === 'function') {
-        const selfEngine = this;
-        this.renderPass.render = function (...args) {
-          const c0 = selfEngine.renderer.info.render.calls;
-          const res = origRenderPassFn.apply(this, args);
-          selfEngine._lastSceneDrawCalls = Math.max(0, selfEngine.renderer.info.render.calls - c0);
-          return res;
-        };
-        try {
-          this.composer.render();
-        } finally {
-          this.renderPass.render = origRenderPassFn;
-        }
-      } else {
-        this.composer.render();
+      this.composer.render();
+      if (!this.renderPass) {
         this._lastSceneDrawCalls = Math.max(0, this.renderer.info.render.calls - callsBeforeMain);
       }
     } else {
@@ -1606,17 +1735,63 @@ export class SonoraCinemaEngine {
     }
     if (timerStarted) this.timerRing.end();
 
-    // 7. Update 30-frame hysteresis performance governor (prefers hardware GPU timer when available)
+    // 7. Update 30-frame hysteresis performance governor + autonomous GPU calibration
     const elapsedMs = performance.now() - frameStart;
     this.timerRing.recordCpu(elapsedMs);
     if (!this.offscreen && !force) {
       const frameDeltaMs = this._lastFrameTs > 0 ? (nowMs - this._lastFrameTs) : elapsedMs;
       this._lastFrameTs = nowMs;
-      const govSampleMs = this.timerRing.timingSource === 'gpu-timer'
+      const isGpuTimer = this.timerRing.timingSource === 'gpu-timer';
+      if (this._lastCalTimingSource !== this.timerRing.timingSource) {
+        this._syncGpuCalibratorContext();
+      }
+      const govSampleMs = isGpuTimer
         ? this.timerRing.gpuMs
         : Math.max(elapsedMs, frameDeltaMs * 0.85);
       const tierChanged = this.governor.recordFrame(govSampleMs);
-      if (tierChanged) this.resize();
+      let ultraChanged = false;
+      if (isGpuTimer && this.timerRing.hasSample && !this.isSoftwareGl) {
+        const calMeta = this._calSampleMeta;
+        const rInfo = this.renderer.info.render;
+        calMeta.timingSource = 'gpu-timer';
+        calMeta.presetId = this._presetId || this.mode;
+        calMeta.engine = 'cinema3d';
+        calMeta.tier = 'cinema3d';
+        calMeta.drawCalls = rInfo.calls || 0;
+        calMeta.sceneDrawCalls = this._lastSceneDrawCalls ?? 0;
+        calMeta.triangles = rInfo.triangles || 0;
+        calMeta.cpuMs = elapsedMs;
+        calMeta.wallMs = frameDeltaMs;
+        calMeta.qualityLevel = this.governor.tier;
+        const calRes = this.gpuCalibrator.recordSample(this.timerRing.gpuMs, calMeta);
+        if (calRes.recorded) {
+          this._calibratedSamplesSinceSave += 1;
+          if (this._calibratedSamplesSinceSave >= 180) {
+            this._calibratedSamplesSinceSave = 0;
+            this.gpuCalibrator.save();
+          }
+          const u120 = this._ultra120Meta;
+          u120.timingSource = 'gpu-timer';
+          u120.viewportWidth = this._lastWidth;
+          u120.sampleCount = calRes.sampleCount;
+          u120.p95Ms = calRes.p95Ms;
+          u120.avgMs = calRes.meanMs;
+          const prevUltra = this.governor.ultra120Active;
+          this.governor.updateUltra120(u120);
+          ultraChanged = this.governor.ultra120Active !== prevUltra;
+        }
+      } else {
+        const u120 = this._ultra120Meta;
+        u120.timingSource = this.timerRing.timingSource;
+        u120.viewportWidth = this._lastWidth;
+        u120.sampleCount = 0;
+        u120.p95Ms = 0;
+        u120.avgMs = 0;
+        const prevUltra = this.governor.ultra120Active;
+        this.governor.updateUltra120(u120);
+        ultraChanged = this.governor.ultra120Active !== prevUltra;
+      }
+      if (tierChanged || ultraChanged) this.resize();
       if (this.isSoftwareGl) this._scheduleSoftwareCooldown();
     }
   }
@@ -1783,13 +1958,30 @@ export class SonoraCinemaEngine {
     return this.canvas;
   }
 
+  exportCalibratedGpuProfile() {
+    this._syncGpuCalibratorContext();
+    const vw = typeof window !== 'undefined' ? (window.innerWidth || this._lastWidth) : this._lastWidth;
+    const vh = typeof window !== 'undefined' ? (window.innerHeight || this._lastHeight) : this._lastHeight;
+    const dpr = typeof window !== 'undefined' ? (window.devicePixelRatio || this._activeDpr || 1) : (this._activeDpr || 1);
+    return this.gpuCalibrator.exportCalibratedTelemetryReport({
+      userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : 'Sonora-AutoCalibrator',
+      viewport: { width: vw, height: vh, dpr },
+      width: Math.max(1, Math.round((this.canvas?.width || this._lastWidth * dpr) || vw)),
+      height: Math.max(1, Math.round((this.canvas?.height || this._lastHeight * dpr) || vh)),
+    });
+  }
+
   getPerfTelemetry() {
     const renderInfo = this.renderer?.info?.render;
+    const calSummary = this.gpuCalibrator.getBucketSummary(this._gpuRendererName, this._lastWidth);
     return {
       gpuMs: Number((this.timerRing.hasSample ? this.timerRing.gpuMs : 0).toFixed(3)),
       cpuMs: Number(this.timerRing.cpuMs.toFixed(3)),
       timingSource: this.timerRing.timingSource,
       qualityLevel: this.governor?.tier ?? 0,
+      qualityTierLabel: this.governor?.qualityTierLabel ?? 'native-sharp',
+      ultra120Active: Boolean(this.governor?.ultra120Active),
+      calibration: calSummary,
       drawCalls: renderInfo?.calls || 0,
       sceneDrawCalls: this._lastSceneDrawCalls ?? 0,
       triangles: renderInfo?.triangles || 0,
@@ -1797,6 +1989,7 @@ export class SonoraCinemaEngine {
   }
 
   getTelemetry() {
+    const calSummary = this.gpuCalibrator.getBucketSummary(this._gpuRendererName, this._lastWidth);
     if (!this.isMounted || !this.renderer) {
       return {
         mounted: false,
@@ -1814,6 +2007,9 @@ export class SonoraCinemaEngine {
         cpuMs: 0,
         timingSource: this.timerRing.timingSource,
         disjointCount: this.timerRing.disjointCount,
+        qualityTierLabel: this.governor?.qualityTierLabel ?? 'native-sharp',
+        ultra120Active: Boolean(this.governor?.ultra120Active),
+        calibration: calSummary,
         fluid: null,
         crt: null,
       };
@@ -1843,6 +2039,9 @@ export class SonoraCinemaEngine {
       disjointCount: this.timerRing.disjointCount,
       avgFrameMs: Number((this.governor?.avgMs || 0).toFixed(2)),
       qualityTier: this.governor?.tier ?? 0,
+      qualityTierLabel: this.governor?.qualityTierLabel ?? 'native-sharp',
+      ultra120Active: Boolean(this.governor?.ultra120Active),
+      calibration: calSummary,
       dpr: Number(this._activeDpr.toFixed(2)),
       width: this.canvas?.width || 0,
       height: this.canvas?.height || 0,
@@ -1871,6 +2070,10 @@ export class SonoraCinemaEngine {
   suspend() {
     this.active = false;
     this._softBusy = false;
+    if (this._calibratedSamplesSinceSave > 0) {
+      this._calibratedSamplesSinceSave = 0;
+      this.gpuCalibrator.save();
+    }
     if (this._softSyncTimer) {
       window.clearTimeout(this._softSyncTimer);
       this._softSyncTimer = 0;
@@ -1883,6 +2086,10 @@ export class SonoraCinemaEngine {
   dispose() {
     this.active = false;
     this._softBusy = false;
+    if (this._calibratedSamplesSinceSave > 0) {
+      this._calibratedSamplesSinceSave = 0;
+      this.gpuCalibrator.save();
+    }
     if (this._softSyncTimer) {
       window.clearTimeout(this._softSyncTimer);
       this._softSyncTimer = 0;

@@ -49,6 +49,87 @@ export const CALIBRATED_GOVERNOR_THRESHOLDS = Object.freeze({
 });
 // END_GPU_CALIBRATION
 
+export const GPU_CALIBRATION_STORAGE_KEY = 'sonora.gpuCalibration.v1';
+
+const ALLOWED_RESOLUTION_TIERS = new Set(['5k-ultrawide', 'qhd-4k', 'hd']);
+const QUALITY_TIER_LABELS = ['native-sharp', 'high', 'balanced', 'perf-guarded'];
+const SHELL_GAPS = [701, 301, 132, 57, 23, 10, 4, 1];
+const _defaultPercentileScratch = new Float32Array(120);
+
+function round3(n) {
+  return Math.round(n * 1000) / 1000;
+}
+
+function roundPos3(n) {
+  const r = round3(n);
+  return r > 0 ? r : n;
+}
+
+function isPlainObject(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function shellSortFloat32(buf, count) {
+  for (let g = 0; g < SHELL_GAPS.length; g++) {
+    const gap = SHELL_GAPS[g];
+    if (gap >= count) continue;
+    for (let i = gap; i < count; i++) {
+      const temp = buf[i];
+      let j = i;
+      while (j >= gap && buf[j - gap] > temp) {
+        buf[j] = buf[j - gap];
+        j -= gap;
+      }
+      buf[j] = temp;
+    }
+  }
+}
+
+function lerpSortedPercentile(sortedBuf, count, p) {
+  if (count <= 0) return 0;
+  if (count === 1) return sortedBuf[0];
+  const pct = Math.max(0, Math.min(1, Number(p) || 0));
+  const rank = pct * (count - 1);
+  const lo = Math.floor(rank);
+  const hi = Math.ceil(rank);
+  if (lo === hi) return sortedBuf[lo];
+  return sortedBuf[lo] * (1 - (rank - lo)) + sortedBuf[hi] * (rank - lo);
+}
+
+export function classifyResolutionTier(viewportWidth) {
+  const w = Number(viewportWidth) || 0;
+  if (w >= 3840) return '5k-ultrawide';
+  if (w >= 2560) return 'qhd-4k';
+  return 'hd';
+}
+
+export function computeFloatPercentile(sortedOrUnsorted, count, p, scratch = null) {
+  if (!sortedOrUnsorted) return 0;
+  const requested = count === undefined ? (sortedOrUnsorted.length || 0) : (count | 0);
+  const n = Math.min(sortedOrUnsorted.length || 0, Math.max(0, requested));
+  if (n <= 0) return 0;
+
+  const buf = scratch && scratch.length >= n
+    ? scratch
+    : (n <= _defaultPercentileScratch.length ? _defaultPercentileScratch : new Float32Array(n));
+  for (let i = 0; i < n; i++) {
+    buf[i] = sortedOrUnsorted[i];
+  }
+  shellSortFloat32(buf, n);
+  return lerpSortedPercentile(buf, n, p);
+}
+
+function isUltra120MetricsEligible(resolutionTier, sampleCount, p95Ms, meanMs) {
+  return (
+    resolutionTier === '5k-ultrawide'
+    && sampleCount >= 60
+    && Number.isFinite(p95Ms) && p95Ms > 0 && p95Ms < 4.2
+    && Number.isFinite(meanMs) && meanMs > 0 && meanMs < 4.2
+  );
+}
+
 /**
  * Rolling 40-frame hysteresis frame-time governor enforcing < 8.3ms GPU target up to 5K ultrawide.
  * Steps down volumetric/bloom scale and DPR smoothly if rolling average exceeds 8.3ms,
@@ -77,6 +158,14 @@ export class FrameTimeGovernor {
     this.tier = 0; // 0 = Native Sharp, 1 = High, 2 = Balanced, 3 = Perf-Guarded
     this.avgMs = 6.0;
     this.targetFps = 0;
+    this.ultra120Active = false;
+  }
+
+  get qualityTierLabel() {
+    if (this.ultra120Active && !this.isSoftwareGl && this.tier === 0) {
+      return 'ultra-120hz';
+    }
+    return QUALITY_TIER_LABELS[this.tier] || 'perf-guarded';
   }
 
   applyCalibratedTier(tierName = 'default') {
@@ -102,6 +191,39 @@ export class FrameTimeGovernor {
     return this.targetFps;
   }
 
+  updateUltra120({ timingSource, viewportWidth, sampleCount, p95Ms, avgMs } = {}) {
+    const safeWidth = Number(viewportWidth) || 0;
+    const safeSamples = Number(sampleCount) || 0;
+    const hasP95 = Number.isFinite(p95Ms);
+    const hasAvg = Number.isFinite(avgMs);
+
+    if (
+      this.isSoftwareGl
+      || this.tier > 0
+      || timingSource !== 'gpu-timer'
+      || safeWidth < 3840
+      || (hasP95 && p95Ms >= 6.5)
+      || (hasAvg && avgMs > 5.8)
+    ) {
+      this.ultra120Active = false;
+      return this.ultra120Active;
+    }
+
+    if (
+      !this.isSoftwareGl
+      && this.tier === 0
+      && timingSource === 'gpu-timer'
+      && safeWidth >= 3840
+      && safeSamples >= 60
+      && hasP95
+      && p95Ms < 4.2
+      && (!hasAvg || avgMs < 4.2)
+    ) {
+      this.ultra120Active = true;
+    }
+    return this.ultra120Active;
+  }
+
   recordFrame(frameMs) {
     const ms = Number.isFinite(frameMs) ? Math.max(1.0, Math.min(100.0, frameMs)) : 8.3;
     if (this._count < this.windowSize) {
@@ -119,6 +241,7 @@ export class FrameTimeGovernor {
 
     if (this.isSoftwareGl) {
       this.tier = 2;
+      this.ultra120Active = false;
       return false;
     }
 
@@ -131,6 +254,7 @@ export class FrameTimeGovernor {
     let changed = false;
     if (this.avgMs > this.downgradeMs && this.tier < 3) {
       this.tier += 1;
+      this.ultra120Active = false;
       this._cooldown = this.cooldownFrames;
       changed = true;
     } else if (this.avgMs < this.upgradeMs && this.tier > 0) {
@@ -150,17 +274,24 @@ export class FrameTimeGovernor {
         volumetricScale: 0.5,
         particleScale: 1.0,
         msaaSamples: 0,
+        ultra120Active: false,
+        qualityTierLabel: this.qualityTierLabel,
+        reflectionScale: 0.5,
+        fluidSharpnessScale: 1.0,
       };
     }
 
     const safeWidth = Math.max(320, viewportWidth || 1920);
     const is4kPlus = safeWidth >= 3840;
+    const isUltra120 = Boolean(this.ultra120Active && this.tier === 0 && is4kPlus);
     // Crisp native DPR capped at 1.5 above 4K width and 2.0 below 4K width
     const tierMaxDpr = is4kPlus
       ? ([1.5, 1.35, 1.2, 1.0][this.tier] || 1.0)
       : ([2.0, 1.75, 1.5, 1.25][this.tier] || 1.25);
-    const bloomScale = [0.5, 0.5, 0.42, 0.35][this.tier] || 0.35;
-    const volumetricScale = [0.5, 0.5, 0.42, 0.35][this.tier] || 0.35;
+    const bloomScale = isUltra120 ? 0.65 : ([0.5, 0.5, 0.42, 0.35][this.tier] || 0.35);
+    const volumetricScale = isUltra120 ? 0.62 : ([0.5, 0.5, 0.42, 0.35][this.tier] || 0.35);
+    const reflectionScale = isUltra120 ? 0.75 : 0.5;
+    const fluidSharpnessScale = isUltra120 ? 1.25 : 1.0;
     // Eliminate 4x MSAA RGBA16F bandwidth explosion above 4K
     const msaaSamples = is4kPlus ? 0 : (this.tier === 0 ? 2 : 0);
 
@@ -176,7 +307,574 @@ export class FrameTimeGovernor {
       volumetricScale,
       particleScale: 1.0,
       msaaSamples,
+      ultra120Active: isUltra120,
+      qualityTierLabel: isUltra120 ? 'ultra-120hz' : (QUALITY_TIER_LABELS[this.tier] || 'perf-guarded'),
+      reflectionScale,
+      fluidSharpnessScale,
     };
+  }
+}
+
+// ---------------- Autonomous Physical-GPU Self-Calibration ----------------
+
+function resolveStorage(storage) {
+  try {
+    return storage ?? (typeof localStorage !== 'undefined' ? localStorage : null);
+  } catch {
+    return null;
+  }
+}
+
+function validateGpuCalibrationPayload(payload) {
+  if (!isPlainObject(payload) || payload.schemaVersion !== 1 || !isPlainObject(payload.buckets)) {
+    return null;
+  }
+  const normalizedBuckets = {};
+  const entries = Object.entries(payload.buckets);
+  for (let i = 0; i < entries.length; i++) {
+    const [key, entry] = entries[i];
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+    if (!isPlainObject(entry)) return null;
+    if (typeof entry.renderer !== 'string' || !entry.renderer.trim()) return null;
+    if (!ALLOWED_RESOLUTION_TIERS.has(entry.resolutionTier)) return null;
+    if (!Number.isInteger(entry.sampleCount) || entry.sampleCount < 0) return null;
+    if (!Number.isFinite(entry.p50Ms) || entry.p50Ms <= 0) return null;
+    if (!Number.isFinite(entry.p95Ms) || entry.p95Ms <= 0) return null;
+    if (!Number.isFinite(entry.meanMs) || entry.meanMs <= 0) return null;
+    if (entry.p50Ms > entry.p95Ms + 1e-6) return null;
+
+    const renderer = entry.renderer.trim();
+    const vendor = typeof entry.vendor === 'string' && entry.vendor.trim() ? entry.vendor.trim() : 'unknown-vendor';
+    const updatedAt = typeof entry.updatedAt === 'string' && !Number.isNaN(Date.parse(entry.updatedAt))
+      ? entry.updatedAt
+      : null;
+    const p95Ms = Math.max(entry.p50Ms, entry.p95Ms);
+    normalizedBuckets[key] = {
+      renderer,
+      vendor,
+      resolutionTier: entry.resolutionTier,
+      sampleCount: entry.sampleCount,
+      p50Ms: entry.p50Ms,
+      p95Ms,
+      meanMs: entry.meanMs,
+      ultra120Eligible: isUltra120MetricsEligible(entry.resolutionTier, entry.sampleCount, p95Ms, entry.meanMs),
+      updatedAt,
+    };
+  }
+  return {
+    schemaVersion: 1,
+    updatedAt: typeof payload.updatedAt === 'string' && !Number.isNaN(Date.parse(payload.updatedAt))
+      ? payload.updatedAt
+      : null,
+    buckets: normalizedBuckets,
+  };
+}
+
+export function saveGpuCalibrationToStorage(payload, storage = undefined, storageKey = GPU_CALIBRATION_STORAGE_KEY) {
+  const valid = validateGpuCalibrationPayload(payload);
+  if (!valid) return false;
+  const store = resolveStorage(storage);
+  if (!store || typeof store.setItem !== 'function') return false;
+  try {
+    store.setItem(storageKey, JSON.stringify(valid));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function loadGpuCalibrationFromStorage(storage = undefined, storageKey = GPU_CALIBRATION_STORAGE_KEY) {
+  const store = resolveStorage(storage);
+  if (!store || typeof store.getItem !== 'function') return null;
+  try {
+    const raw = store.getItem(storageKey);
+    if (typeof raw !== 'string' || !raw.trim()) return null;
+    const parsed = JSON.parse(raw);
+    return validateGpuCalibrationPayload(parsed);
+  } catch {
+    return null;
+  }
+}
+
+function normalizeRendererKey(renderer) {
+  const raw = typeof renderer === 'string' && renderer.trim() ? renderer.trim() : 'unknown-gpu';
+  return raw.toLowerCase().replace(/\s+/g, ' ').slice(0, 160);
+}
+
+function makeCalibrationBucketKey(renderer, resolutionTier) {
+  return `${normalizeRendererKey(renderer)}::${resolutionTier}`;
+}
+
+function slugifyId(str) {
+  return String(str || 'gpu')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40) || 'gpu';
+}
+
+export class GpuAutoCalibrator {
+  constructor({
+    storageKey = GPU_CALIBRATION_STORAGE_KEY,
+    bucketCapacity = 120,
+    warmupFrames = 15,
+  } = {}) {
+    this.storageKey = typeof storageKey === 'string' && storageKey.trim()
+      ? storageKey.trim()
+      : GPU_CALIBRATION_STORAGE_KEY;
+    this.bucketCapacity = Math.max(8, bucketCapacity | 0);
+    this.warmupFrames = Math.max(0, warmupFrames | 0);
+
+    this._scratchSort = new Float32Array(this.bucketCapacity);
+    this._buckets = new Map();
+    this._presets = new Map();
+    this._warmupLeft = this.warmupFrames;
+    this._ctx = {
+      renderer: 'unknown-gpu',
+      vendor: 'unknown-vendor',
+      viewportWidth: 1920,
+      viewportHeight: 1080,
+      dpr: 1,
+      timingSource: 'cpu-ema',
+      resolutionTier: 'hd',
+      bucketKey: makeCalibrationBucketKey('unknown-gpu', 'hd'),
+    };
+  }
+
+  setContext({ renderer, vendor, viewportWidth, viewportHeight, dpr, timingSource } = {}) {
+    if (typeof renderer === 'string') {
+      this._ctx.renderer = renderer.trim() || 'unknown-gpu';
+    }
+    if (typeof vendor === 'string') {
+      this._ctx.vendor = vendor.trim() || 'unknown-vendor';
+    }
+    if (Number.isFinite(viewportWidth) && viewportWidth > 0) {
+      this._ctx.viewportWidth = viewportWidth;
+    }
+    if (Number.isFinite(viewportHeight) && viewportHeight > 0) {
+      this._ctx.viewportHeight = viewportHeight;
+    }
+    if (Number.isFinite(dpr) && dpr > 0) {
+      this._ctx.dpr = dpr;
+    }
+    if (typeof timingSource === 'string' && timingSource.trim()) {
+      this._ctx.timingSource = timingSource.trim();
+    }
+    this._ctx.resolutionTier = classifyResolutionTier(this._ctx.viewportWidth);
+    this._ctx.bucketKey = makeCalibrationBucketKey(this._ctx.renderer, this._ctx.resolutionTier);
+    return { ...this._ctx };
+  }
+
+  onPresetChange() {
+    this._warmupLeft = this.warmupFrames;
+    return this._warmupLeft;
+  }
+
+  _getOrCreateBucket(renderer, vendor, resolutionTier) {
+    const cleanRenderer = typeof renderer === 'string' && renderer.trim() ? renderer.trim() : 'unknown-gpu';
+    const cleanVendor = typeof vendor === 'string' && vendor.trim() ? vendor.trim() : 'unknown-vendor';
+    const key = makeCalibrationBucketKey(cleanRenderer, resolutionTier);
+    let bucket = this._buckets.get(key);
+    if (!bucket) {
+      bucket = {
+        key,
+        renderer: cleanRenderer,
+        vendor: cleanVendor,
+        resolutionTier,
+        samples: new Float32Array(this.bucketCapacity),
+        head: 0,
+        count: 0,
+        totalCount: 0,
+        sum: 0,
+        p50Ms: 0,
+        p95Ms: 0,
+        meanMs: 0,
+        ultra120Eligible: false,
+        updatedAtMs: 0,
+        dirty: false,
+        sinceRecompute: 0,
+        persisted: false,
+        persistedSampleCount: 0,
+      };
+      this._buckets.set(key, bucket);
+    } else if (cleanVendor !== 'unknown-vendor') {
+      bucket.vendor = cleanVendor;
+    }
+    return bucket;
+  }
+
+  _getOrCreatePreset(presetId, engine, tier) {
+    let entry = this._presets.get(presetId);
+    if (!entry) {
+      entry = {
+        presetId,
+        engine,
+        tier,
+        samples: new Float32Array(this.bucketCapacity),
+        head: 0,
+        count: 0,
+        sum: 0,
+        p50Ms: 0,
+        p95Ms: 0,
+        meanMs: 0,
+        dirty: false,
+        sinceRecompute: 0,
+        lastCpuMs: 0,
+        lastWallMs: 0,
+        lastQualityLevel: 0,
+        lastDrawCalls: 0,
+        lastSceneDrawCalls: 0,
+        lastTriangles: 0,
+      };
+      this._presets.set(presetId, entry);
+    } else {
+      entry.engine = engine;
+      entry.tier = tier;
+    }
+    return entry;
+  }
+
+  _recomputeStats(target, isBucket) {
+    const n = target.count;
+    if (n <= 0) {
+      target.dirty = false;
+      target.sinceRecompute = 0;
+      return;
+    }
+    const buf = this._scratchSort;
+    let exactSum = 0;
+    for (let i = 0; i < n; i++) {
+      const v = target.samples[i];
+      buf[i] = v;
+      exactSum += v;
+    }
+    shellSortFloat32(buf, n);
+    target.sum = exactSum;
+    target.meanMs = exactSum / n;
+    target.p50Ms = lerpSortedPercentile(buf, n, 0.5);
+    target.p95Ms = Math.max(target.p50Ms, lerpSortedPercentile(buf, n, 0.95));
+    target.dirty = false;
+    target.sinceRecompute = 0;
+    if (isBucket) {
+      target.ultra120Eligible = isUltra120MetricsEligible(
+        target.resolutionTier,
+        n,
+        target.p95Ms,
+        target.meanMs
+      );
+    }
+  }
+
+  _readBucketState(bucket) {
+    if (!bucket || (bucket.count === 0 && !bucket.persisted)) {
+      return { sampleCount: 0, p50Ms: 0, p95Ms: 0, meanMs: 0, ultra120Eligible: false };
+    }
+    const sampleCount = bucket.count > 0 ? bucket.count : bucket.persistedSampleCount;
+    return {
+      sampleCount,
+      p50Ms: bucket.p50Ms,
+      p95Ms: bucket.p95Ms,
+      meanMs: bucket.meanMs,
+      ultra120Eligible: bucket.ultra120Eligible,
+    };
+  }
+
+  recordSample(gpuMs, meta = {}) {
+    const timingSource = meta.timingSource ?? this._ctx.timingSource;
+    const renderer = meta.renderer ?? this._ctx.renderer;
+    const vendor = meta.vendor ?? this._ctx.vendor;
+    const viewportWidth = meta.viewportWidth ?? this._ctx.viewportWidth;
+    const resolutionTier = classifyResolutionTier(viewportWidth);
+    const bucketKey = makeCalibrationBucketKey(renderer, resolutionTier);
+
+    if (timingSource !== 'gpu-timer' || !(Number.isFinite(gpuMs) && gpuMs > 0 && gpuMs < 200)) {
+      const existing = this._readBucketState(this._buckets.get(bucketKey));
+      return { recorded: false, bucketKey, ...existing };
+    }
+
+    if (this._warmupLeft > 0) {
+      this._warmupLeft -= 1;
+      const existing = this._readBucketState(this._buckets.get(bucketKey));
+      return { recorded: false, bucketKey, ...existing };
+    }
+
+    const bucket = this._getOrCreateBucket(renderer, vendor, resolutionTier);
+    if (bucket.count < this.bucketCapacity) {
+      if (bucket.count === 0) {
+        bucket.sum = 0;
+        bucket.head = 0;
+        bucket.persisted = false;
+      }
+      bucket.samples[bucket.head] = gpuMs;
+      bucket.sum += gpuMs;
+      bucket.count += 1;
+    } else {
+      bucket.sum -= bucket.samples[bucket.head];
+      bucket.samples[bucket.head] = gpuMs;
+      bucket.sum += gpuMs;
+    }
+    bucket.head = (bucket.head + 1) % this.bucketCapacity;
+    bucket.totalCount += 1;
+    bucket.meanMs = bucket.sum / Math.max(1, bucket.count);
+    bucket.updatedAtMs = Date.now();
+    bucket.dirty = true;
+    bucket.sinceRecompute += 1;
+
+    if (bucket.count === 1 || bucket.count === 60 || bucket.sinceRecompute >= 15 || meta.recompute === true) {
+      this._recomputeStats(bucket, true);
+    } else {
+      bucket.ultra120Eligible = isUltra120MetricsEligible(
+        bucket.resolutionTier,
+        bucket.count,
+        bucket.p95Ms,
+        bucket.meanMs
+      );
+    }
+
+    if (typeof meta.presetId === 'string' && meta.presetId.trim()) {
+      const presetId = meta.presetId.trim();
+      const engine = typeof meta.engine === 'string' && meta.engine.trim() ? meta.engine.trim() : 'cinema3d';
+      const tier = typeof meta.tier === 'string' && meta.tier.trim() ? meta.tier.trim() : 'cinema3d';
+      const p = this._getOrCreatePreset(presetId, engine, tier);
+      if (p.count < this.bucketCapacity) {
+        if (p.count === 0) p.sum = 0;
+        p.samples[p.head] = gpuMs;
+        p.sum += gpuMs;
+        p.count += 1;
+      } else {
+        p.sum -= p.samples[p.head];
+        p.samples[p.head] = gpuMs;
+        p.sum += gpuMs;
+      }
+      p.head = (p.head + 1) % this.bucketCapacity;
+      p.meanMs = p.sum / Math.max(1, p.count);
+      p.dirty = true;
+      p.sinceRecompute += 1;
+      if (Number.isFinite(meta.cpuMs) && meta.cpuMs >= 0) p.lastCpuMs = meta.cpuMs;
+      if (Number.isFinite(meta.wallMs) && meta.wallMs >= 0) p.lastWallMs = meta.wallMs;
+      if (Number.isFinite(meta.qualityLevel) && meta.qualityLevel >= 0) p.lastQualityLevel = meta.qualityLevel;
+      if (Number.isFinite(meta.drawCalls) && meta.drawCalls >= 0) p.lastDrawCalls = meta.drawCalls;
+      if (Number.isFinite(meta.sceneDrawCalls) && meta.sceneDrawCalls >= 0) p.lastSceneDrawCalls = meta.sceneDrawCalls;
+      if (Number.isFinite(meta.triangles) && meta.triangles >= 0) p.lastTriangles = meta.triangles;
+      if (p.count === 1 || p.sinceRecompute >= 15 || meta.recompute === true) {
+        this._recomputeStats(p, false);
+      }
+    }
+
+    return {
+      recorded: true,
+      bucketKey: bucket.key,
+      sampleCount: bucket.count,
+      p50Ms: bucket.p50Ms,
+      p95Ms: bucket.p95Ms,
+      meanMs: bucket.meanMs,
+      ultra120Eligible: bucket.ultra120Eligible,
+    };
+  }
+
+  getBucketSummary(renderer = this._ctx.renderer, viewportWidth = this._ctx.viewportWidth) {
+    const resolutionTier = classifyResolutionTier(viewportWidth);
+    const key = makeCalibrationBucketKey(renderer, resolutionTier);
+    const bucket = this._buckets.get(key);
+    if (!bucket || (bucket.count === 0 && !bucket.persisted)) return null;
+    if (bucket.dirty) this._recomputeStats(bucket, true);
+    return {
+      renderer: bucket.renderer,
+      resolutionTier: bucket.resolutionTier,
+      sampleCount: bucket.count > 0 ? bucket.count : bucket.persistedSampleCount,
+      p50Ms: bucket.p50Ms,
+      p95Ms: bucket.p95Ms,
+      meanMs: bucket.meanMs,
+      ultra120Eligible: bucket.ultra120Eligible,
+      updatedAt: bucket.updatedAtMs ? new Date(bucket.updatedAtMs).toISOString() : null,
+    };
+  }
+
+  getAllBuckets() {
+    const out = [];
+    for (const bucket of this._buckets.values()) {
+      if (bucket.count === 0 && !bucket.persisted) continue;
+      if (bucket.dirty) this._recomputeStats(bucket, true);
+      out.push({
+        renderer: bucket.renderer,
+        resolutionTier: bucket.resolutionTier,
+        sampleCount: bucket.count > 0 ? bucket.count : bucket.persistedSampleCount,
+        p50Ms: bucket.p50Ms,
+        p95Ms: bucket.p95Ms,
+        meanMs: bucket.meanMs,
+        ultra120Eligible: bucket.ultra120Eligible,
+        updatedAt: bucket.updatedAtMs ? new Date(bucket.updatedAtMs).toISOString() : null,
+      });
+    }
+    return out;
+  }
+
+  save(storage = undefined) {
+    const buckets = {};
+    for (const bucket of this._buckets.values()) {
+      const sampleCount = bucket.count > 0 ? bucket.count : bucket.persistedSampleCount;
+      if (sampleCount <= 0 && !bucket.persisted) continue;
+      if (bucket.dirty) this._recomputeStats(bucket, true);
+      if (!(bucket.p50Ms > 0 && bucket.p95Ms > 0 && bucket.meanMs > 0)) continue;
+      const p50Ms = roundPos3(bucket.p50Ms);
+      const p95Ms = Math.max(p50Ms, roundPos3(bucket.p95Ms));
+      const meanMs = roundPos3(bucket.meanMs);
+      buckets[bucket.key] = {
+        renderer: bucket.renderer,
+        vendor: bucket.vendor,
+        resolutionTier: bucket.resolutionTier,
+        sampleCount,
+        p50Ms,
+        p95Ms,
+        meanMs,
+        ultra120Eligible: isUltra120MetricsEligible(bucket.resolutionTier, sampleCount, p95Ms, meanMs),
+        updatedAt: bucket.updatedAtMs ? new Date(bucket.updatedAtMs).toISOString() : new Date().toISOString(),
+      };
+    }
+    return saveGpuCalibrationToStorage(
+      {
+        schemaVersion: 1,
+        updatedAt: new Date().toISOString(),
+        buckets,
+      },
+      storage,
+      this.storageKey
+    );
+  }
+
+  load(storage = undefined) {
+    const data = loadGpuCalibrationFromStorage(storage, this.storageKey);
+    if (!data) return false;
+    const entries = Object.values(data.buckets);
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i];
+      const bucket = this._getOrCreateBucket(entry.renderer, entry.vendor, entry.resolutionTier);
+      bucket.count = 0;
+      bucket.head = 0;
+      bucket.sum = 0;
+      bucket.dirty = false;
+      bucket.sinceRecompute = 0;
+      bucket.persisted = true;
+      bucket.persistedSampleCount = entry.sampleCount;
+      bucket.p50Ms = entry.p50Ms;
+      bucket.p95Ms = entry.p95Ms;
+      bucket.meanMs = entry.meanMs;
+      bucket.ultra120Eligible = isUltra120MetricsEligible(
+        entry.resolutionTier,
+        entry.sampleCount,
+        entry.p95Ms,
+        entry.meanMs
+      );
+      bucket.updatedAtMs = entry.updatedAt ? (Date.parse(entry.updatedAt) || Date.now()) : Date.now();
+    }
+    return true;
+  }
+
+  exportCalibratedTelemetryReport({ userAgent, viewport, width, height } = {}) {
+    const results = [];
+    let maxSampleCount = 0;
+    let fallbackRenderer = '';
+    let fallbackVendor = '';
+
+    for (const p of this._presets.values()) {
+      if (p.count <= 0) continue;
+      if (p.dirty) this._recomputeStats(p, false);
+      maxSampleCount = Math.max(maxSampleCount, p.count);
+      const p50Ms = roundPos3(p.p50Ms);
+      const p95Ms = Math.max(p50Ms, roundPos3(p.p95Ms));
+      const meanMs = roundPos3(p.meanMs);
+      results.push({
+        presetId: p.presetId,
+        engine: p.engine,
+        tier: p.tier,
+        p50Ms,
+        p95Ms,
+        meanMs,
+        gpuMs: meanMs,
+        cpuMs: round3(p.lastCpuMs),
+        wallMs: round3(p.lastWallMs),
+        timingSource: 'gpu-timer',
+        qualityLevel: p.lastQualityLevel,
+        drawCalls: p.lastDrawCalls,
+        sceneDrawCalls: p.lastSceneDrawCalls,
+        triangles: p.lastTriangles,
+      });
+    }
+
+    const bucketList = [];
+    for (const bucket of this._buckets.values()) {
+      const sampleCount = bucket.count > 0 ? bucket.count : bucket.persistedSampleCount;
+      if (sampleCount <= 0 && !bucket.persisted) continue;
+      if (bucket.dirty) this._recomputeStats(bucket, true);
+      if (!(bucket.p50Ms > 0 && bucket.p95Ms > 0 && bucket.meanMs > 0)) continue;
+      bucketList.push({ bucket, sampleCount });
+      maxSampleCount = Math.max(maxSampleCount, sampleCount);
+      if (!fallbackRenderer && bucket.renderer) fallbackRenderer = bucket.renderer;
+      if (!fallbackVendor && bucket.vendor) fallbackVendor = bucket.vendor;
+    }
+
+    if (results.length === 0 && bucketList.length > 0) {
+      const seenIds = new Set();
+      for (let i = 0; i < bucketList.length; i++) {
+        const { bucket } = bucketList[i];
+        let presetId = `calibrated-${slugifyId(bucket.renderer)}-${bucket.resolutionTier}`;
+        if (seenIds.has(presetId)) presetId = `${presetId}-${i}`;
+        seenIds.add(presetId);
+        const p50Ms = roundPos3(bucket.p50Ms);
+        const p95Ms = Math.max(p50Ms, roundPos3(bucket.p95Ms));
+        const meanMs = roundPos3(bucket.meanMs);
+        results.push({
+          presetId,
+          engine: 'cinema3d',
+          tier: 'cinema3d',
+          p50Ms,
+          p95Ms,
+          meanMs,
+          gpuMs: meanMs,
+          cpuMs: 0,
+          wallMs: 0,
+          timingSource: 'gpu-timer',
+          qualityLevel: 0,
+          drawCalls: 0,
+          sceneDrawCalls: 0,
+          triangles: 0,
+        });
+      }
+    }
+
+    const safeWidth = Math.max(1, Math.round(Number(width ?? viewport?.width ?? this._ctx.viewportWidth) || 1920));
+    const safeHeight = Math.max(1, Math.round(Number(height ?? viewport?.height ?? this._ctx.viewportHeight) || 1080));
+    const safeDpr = Math.max(0.5, Number(viewport?.dpr ?? this._ctx.dpr) || 1);
+    const hasGpuResults = results.length > 0;
+    const renderer = (this._ctx.renderer && this._ctx.renderer !== 'unknown-gpu' ? this._ctx.renderer : fallbackRenderer) || 'unknown-gpu';
+    const vendor = (this._ctx.vendor && this._ctx.vendor !== 'unknown-vendor' ? this._ctx.vendor : fallbackVendor) || 'unknown-vendor';
+    const resolvedUa = typeof userAgent === 'string' && userAgent.trim()
+      ? userAgent.trim()
+      : (typeof navigator !== 'undefined' && typeof navigator.userAgent === 'string' && navigator.userAgent.trim()
+        ? navigator.userAgent
+        : 'Sonora-AutoCalibrator');
+
+    const report = {
+      schemaVersion: 1,
+      timestamp: new Date().toISOString(),
+      renderer,
+      vendor,
+      userAgent: resolvedUa,
+      viewport: {
+        width: safeWidth,
+        height: safeHeight,
+        dpr: safeDpr,
+      },
+      width: safeWidth,
+      height: safeHeight,
+      framesPerPreset: Math.max(1, Math.round(maxSampleCount || this.bucketCapacity)),
+      timingSource: hasGpuResults ? 'gpu-timer' : 'cpu-ema',
+      results,
+    };
+    if (!hasGpuResults) {
+      report.warnings = ['No calibrated gpu-timer samples captured yet'];
+    }
+    return report;
   }
 }
 

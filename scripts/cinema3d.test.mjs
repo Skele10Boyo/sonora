@@ -893,6 +893,189 @@ test('Batch 6 Cinema 3D physics helpers (Bloch spinor, Fog Matrix HG, Schlieren 
   }
 });
 
+test('Active legacy scenes cin3d-cern-lhc and cin3d-quantum-bloch compress to <= 8 scene draws with valid multi-finish PBR shaders, finite frames, and clean dispose()', async () => {
+  const THREE = await import('three');
+  const { REFLECTION_EXCLUDE_LAYER } = await import('../app/renderer/planar-reflection.js');
+  const { buildCernLhcScene, buildQuantumBlochScene } = await import('../app/renderer/cinema-scenes-active-legacy.js');
+
+  const mkTex = (w = 4, h = 4) => {
+    const t = new THREE.DataTexture(new Uint8Array(w * h * 4), w, h, THREE.RGBAFormat);
+    t.needsUpdate = true;
+    return t;
+  };
+  const mkPbrSet = () => ({ map: mkTex(), normalMap: mkTex(), roughnessMap: mkTex() });
+  const n3d = new THREE.Data3DTexture(new Uint8Array(8 * 8 * 8 * 4), 8, 8, 8);
+  n3d.needsUpdate = true;
+  const mockLibrary = {
+    envRT: { texture: mkTex(4, 4) },
+    cyberFacade: mkPbrSet(),
+    basalt: mkPbrSet(),
+    brushedMetal: mkPbrSet(),
+    brutalistConcrete: mkPbrSet(),
+    noise3D: n3d,
+    blueNoise: mkTex(8, 8),
+    noiseLut: mkTex(8, 8),
+  };
+
+  const countDraws = (root) => {
+    let sceneDraws = 0;
+    let reflDraws = 0;
+    const renderables = [];
+    root.traverse((obj) => {
+      if ((obj.isMesh || obj.isPoints || obj.isLine) && obj.visible) {
+        sceneDraws += 1;
+        renderables.push(obj);
+        if (!obj.layers.test((() => { const l = new THREE.Layers(); l.set(REFLECTION_EXCLUDE_LAYER); return l; })())) {
+          reflDraws += 1;
+        }
+      }
+    });
+    return { sceneDraws, reflDraws, renderables };
+  };
+
+  const verifyPatchedPbrMesh = (mesh, lib, expectPhysical, expectExtras, expectEnv, expectGimbal) => {
+    const geo = mesh.geometry;
+    assert.ok(geo.attributes.aPbrParams, 'Merged PBR mesh must carry aPbrParams attribute');
+    assert.ok(geo.attributes.color, 'Merged PBR mesh must carry vertex color attribute');
+    assert.ok(geo.attributes.aPbrParams.array.every(Number.isFinite), 'aPbrParams must contain only finite values');
+    assert.ok(geo.attributes.color.array.every(Number.isFinite), 'color must contain only finite values');
+
+    const roughSet = new Set();
+    const metalSet = new Set();
+    for (let i = 0; i < geo.attributes.aPbrParams.count; i++) {
+      roughSet.add(geo.attributes.aPbrParams.getX(i).toFixed(2));
+      metalSet.add(geo.attributes.aPbrParams.getY(i).toFixed(2));
+    }
+    assert.ok(roughSet.size >= 4, `Expected >= 4 distinct roughness finishes, got ${roughSet.size}`);
+    assert.ok(metalSet.size >= 4, `Expected >= 4 distinct metalness finishes, got ${metalSet.size}`);
+
+    if (expectExtras) {
+      assert.ok(geo.attributes.aPbrExtra, 'Merged PBR mesh must carry aPbrExtra attribute');
+      assert.ok(geo.attributes.aPbrExtra.array.every(Number.isFinite), 'aPbrExtra must contain only finite values');
+    }
+    if (expectEnv) {
+      assert.ok(geo.attributes.aEnvMul, 'Merged PBR mesh must carry aEnvMul attribute');
+      assert.ok(geo.attributes.aEnvMul.array.every(Number.isFinite), 'aEnvMul must contain only finite values');
+    }
+    if (expectGimbal) {
+      assert.ok(geo.attributes.aRingId, 'Quantum Bloch hardware batch must carry aRingId attribute');
+      const ringIds = new Set();
+      for (let i = 0; i < geo.attributes.aRingId.count; i++) ringIds.add(Math.round(geo.attributes.aRingId.getX(i)));
+      assert.deepEqual([...ringIds].sort(), [0, 1, 2, 3], 'Expected static (0) and all 3 gimbal rings (1,2,3)');
+    }
+
+    const baseLib = expectPhysical ? THREE.ShaderLib.physical : THREE.ShaderLib.standard;
+    const shader = {
+      vertexShader: baseLib.vertexShader,
+      fragmentShader: baseLib.fragmentShader,
+      uniforms: THREE.UniformsUtils.clone(baseLib.uniforms),
+    };
+    const origVS = shader.vertexShader;
+    const origFS = shader.fragmentShader;
+    mesh.material.onBeforeCompile(shader, null);
+    assert.notEqual(shader.vertexShader, origVS, 'onBeforeCompile must patch vertex shader');
+    assert.notEqual(shader.fragmentShader, origFS, 'onBeforeCompile must patch fragment shader');
+    assert.ok(shader.vertexShader.includes('attribute vec2 aPbrParams;'));
+    assert.ok(shader.vertexShader.includes('vPbrParams = aPbrParams;'));
+    assert.ok(shader.fragmentShader.includes('float roughnessFactor = clamp( vPbrParams.x, 0.04, 1.0 );'));
+    assert.ok(shader.fragmentShader.includes('float metalnessFactor = clamp( vPbrParams.y, 0.0, 1.0 );'));
+    assert.ok(!shader.fragmentShader.includes('#include <roughnessmap_fragment>'));
+    assert.ok(!shader.fragmentShader.includes('#include <metalnessmap_fragment>'));
+    if (expectExtras && mesh.material.map) {
+      assert.ok(shader.fragmentShader.includes('vPbrExtra.x'));
+    }
+    if (expectExtras && mesh.material.normalMap) {
+      assert.ok(shader.fragmentShader.includes('normalScale * vPbrExtra.y'));
+    }
+    if (expectExtras && expectPhysical) {
+      assert.ok(shader.fragmentShader.includes('material.clearcoat = saturate( vPbrExtra.w );'));
+    }
+    if (expectEnv) {
+      assert.ok(shader.fragmentShader.includes('* vEnvMul'));
+    }
+    if (expectGimbal) {
+      assert.ok(shader.vertexShader.includes('buildBlochGimbalRot(aRingId)'));
+      assert.ok(shader.uniforms.uEqRotZ && shader.uniforms.uMerARotY && shader.uniforms.uMerBRotX);
+    }
+    assert.ok(typeof mesh.material.customProgramCacheKey === 'function' && mesh.material.customProgramCacheKey().length > 0);
+  };
+
+  const runFrames = (ctrl, count = 5) => {
+    const cam = new THREE.PerspectiveCamera(46, 16 / 9, 0.2, 420);
+    for (let i = 0; i < count; i++) {
+      const t = i * 0.37;
+      ctrl.update({
+        ballistics: {
+          time: t,
+          simTime: t,
+          slowTime: t * 0.8,
+          punchGroove: 0.4 + 0.3 * Math.sin(t * 2),
+          fastTransient: 0.25 + 0.2 * Math.cos(t * 3),
+          macroEnvelope: 0.5,
+          spectralFlux: 0.3,
+          spectralCentroid: 0.52,
+          coreFlash: 0.15,
+          high: 0.35,
+          tremorX: 0.01,
+          tremorY: -0.01,
+        },
+        camera: cam,
+        yaw: 0.1 * i,
+        pitch: 0.05 * i,
+        aspect: 16 / 9,
+        pixelRatio: 1.5,
+        stageRig: i % 4,
+      });
+      assert.ok(Number.isFinite(cam.position.x) && Number.isFinite(cam.position.y) && Number.isFinite(cam.position.z));
+      assert.ok(Number.isFinite(cam.quaternion.x) && Number.isFinite(cam.quaternion.y) && Number.isFinite(cam.quaternion.z) && Number.isFinite(cam.quaternion.w));
+    }
+  };
+
+  // 1. CERN LHC
+  const cernScene = new THREE.Scene();
+  const cernCtrl = buildCernLhcScene(cernScene, mockLibrary, { hdrFloatSupported: true });
+  const cernCounts = countDraws(cernScene);
+  assert.ok(cernCounts.sceneDraws <= 8, `cern-lhc scene draws ${cernCounts.sceneDraws} must be <= 8`);
+  assert.equal(cernCounts.sceneDraws, 7, `cern-lhc expected 7 scene draws, got ${cernCounts.sceneDraws}`);
+  assert.equal(cernCounts.reflDraws - 1, 2, 'cern-lhc should have 2 reflected non-floor draws (calMesh + vertexCore)');
+  const cernPbrMesh = cernCounts.renderables.find((o) => o.material?.isMeshStandardMaterial);
+  assert.ok(cernPbrMesh, 'cern-lhc must contain merged multi-finish PBR detector mesh');
+  verifyPatchedPbrMesh(cernPbrMesh, mockLibrary, false, true, true, false);
+  const cernMetrics = cernCtrl.getSceneMetrics();
+  assert.equal(cernMetrics.calorimeterSectors, 32);
+  assert.equal(cernMetrics.collisionSparks, 25000);
+  runFrames(cernCtrl, 5);
+  cernCtrl.dispose();
+
+  // 2. Quantum Bloch Sphere
+  const blochScene = new THREE.Scene();
+  const blochCtrl = buildQuantumBlochScene(blochScene, mockLibrary, { hdrFloatSupported: true });
+  const blochCounts = countDraws(blochScene);
+  assert.ok(blochCounts.sceneDraws <= 8, `quantum-bloch scene draws ${blochCounts.sceneDraws} must be <= 8`);
+  assert.equal(blochCounts.sceneDraws, 7, `quantum-bloch expected 7 scene draws, got ${blochCounts.sceneDraws}`);
+  assert.equal(blochCounts.reflDraws - 1, 2, 'quantum-bloch should have 2 reflected non-floor draws (blochCavityMesh + arrowMerged)');
+  const blochPbrMesh = blochCounts.renderables.find((o) => o.material?.isMeshPhysicalMaterial);
+  assert.ok(blochPbrMesh, 'quantum-bloch must contain merged multi-finish PBR hardware + gimbal mesh');
+  verifyPatchedPbrMesh(blochPbrMesh, mockLibrary, true, true, false, true);
+  const blochMetrics = blochCtrl.getSceneMetrics();
+  assert.equal(blochMetrics.photonCount, 2000);
+  const gUniforms = blochPbrMesh.material.userData.pbrUniforms;
+  assert.equal(gUniforms.uMerARotY.value, 0);
+  runFrames(blochCtrl, 5);
+  assert.ok(gUniforms.uMerARotY.value > 0.1, 'Gimbal meridian A rotation uniform must advance over frames');
+  assert.ok(Math.abs(gUniforms.uMerBRotX.value) > 0.01, 'Gimbal meridian B rotation uniform must oscillate over frames');
+  assert.ok(Math.abs(gUniforms.uEqRotZ.value) > 0.001, 'Gimbal equatorial ring rotation uniform must oscillate over frames');
+  blochCtrl.dispose();
+
+  // Clean up mock textures
+  Object.values(mockLibrary).forEach((v) => {
+    if (v?.dispose) v.dispose();
+    else if (v?.texture?.dispose) v.texture.dispose();
+    else if (v && typeof v === 'object') Object.values(v).forEach((t) => t?.dispose?.());
+  });
+});
+
+
 
 
 

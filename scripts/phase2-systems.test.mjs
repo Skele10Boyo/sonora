@@ -3,7 +3,14 @@ import assert from 'node:assert/strict';
 import { GpuTimerQueryRing } from '../app/renderer/cinema-engine.js';
 import { DeckPlateCache, resolveCanvasDpr } from '../app/renderer/deck-plate-cache.js';
 import { TransientQuantumDetector, TransientWorkletLatch } from '../app/renderer/transient-worklet.js';
-import { AudioBallisticsDriver, SCALE_TIERS } from '../app/renderer/audio-ballistics.js';
+import { AudioBallisticsDriver, SCALE_TIERS, extractTriggeredScopeFrame } from '../app/renderer/audio-ballistics.js';
+import {
+  EQ_BIN_COUNT,
+  applyBallisticEqDamping,
+  extractLogSpectrumBins,
+  sampleCatmullRomCurve,
+  renderUnifiedEqOverlay,
+} from '../app/renderer/eq-engine.js';
 
 function createMockTimerGl({ disjoint = false, readyAfter = 2, elapsedNs = 4_200_000 } = {}) {
   let seq = 1;
@@ -184,4 +191,124 @@ test('TransientQuantumDetector + TransientWorkletLatch feed AudioBallisticsDrive
   // Live frame consumes latched 2.67ms transient peak
   const liveState = driver.update(quiet, 1 / 60);
   assert.ok(liveState.fastTransient > detFast + 0.1, `live frame should surge from latched sub-frame transient (${liveState.fastTransient} vs ${detFast})`);
+});
+
+test('120 consecutive warm frames allocate zero Float32Array or Uint8Array instances in AudioBallisticsDriver and eq-engine', () => {
+  const driver = new AudioBallisticsDriver(SCALE_TIERS.TIER_2_ATMOSPHERIC);
+  const freqMain = new Uint8Array(512);
+  const specSmooth = new Float32Array(512);
+  const timeL = new Float32Array(1024);
+  const timeR = new Float32Array(1024);
+  for (let i = 0; i < 512; i++) {
+    specSmooth[i] = 0.25 + 0.35 * Math.abs(Math.sin(i * 0.09));
+    freqMain[i] = Math.round(specSmooth[i] * 255);
+  }
+  for (let i = 0; i < 1024; i++) {
+    timeL[i] = Math.sin(i * 0.08) * 0.5;
+    timeR[i] = Math.cos(i * 0.08) * 0.5;
+  }
+  const audioFrame = {
+    bass: 0.48,
+    mid: 0.35,
+    high: 0.22,
+    rmsLin: 0.18,
+    freqMain,
+    specSmooth,
+    timeL,
+    timeR,
+  };
+
+  const scopeL = new Float32Array(1024);
+  const scopeR = new Float32Array(1024);
+  const holdoff = { lastTriggerIdx: 0, triggered: false };
+  const scopeInfo = { triggered: false, isMono: false, effectiveIdle: 0, signalRms: 0 };
+
+  const eqRaw = new Float32Array(EQ_BIN_COUNT);
+  const eqSmooth = new Float32Array(EQ_BIN_COUNT);
+  const eqState = new Float32Array(EQ_BIN_COUNT);
+  const eqXs = new Float32Array(EQ_BIN_COUNT);
+  for (let i = 0; i < EQ_BIN_COUNT; i++) eqXs[i] = (i / (EQ_BIN_COUNT - 1)) * 1280;
+  const splineOut = {
+    xs: new Float32Array((EQ_BIN_COUNT - 1) * 4 + 1),
+    ys: new Float32Array((EQ_BIN_COUNT - 1) * 4 + 1),
+  };
+  const dampOpts = { deterministic: false };
+  const eqOpts = { rgb: [56, 189, 248] };
+  const mockGrad = { addColorStop() {} };
+  const mockCtx = {
+    save() {},
+    restore() {},
+    beginPath() {},
+    closePath() {},
+    moveTo() {},
+    lineTo() {},
+    stroke() {},
+    fill() {},
+    roundRect() {},
+    fillRect() {},
+    createLinearGradient() { return mockGrad; },
+    lineJoin: 'round',
+    lineCap: 'round',
+    lineWidth: 1,
+    strokeStyle: '',
+    fillStyle: '',
+    globalAlpha: 1,
+  };
+  const eqModes = ['silk', 'trace', 'horizon', 'mirror', 'bars', 'multiband'];
+
+  // Warm up before counting allocations
+  for (let w = 0; w < 5; w++) {
+    driver.update(audioFrame, 1 / 60);
+    extractTriggeredScopeFrame(audioFrame, scopeL, scopeR, w * 0.016, 0, holdoff, scopeInfo);
+    const s = extractLogSpectrumBins(audioFrame, eqRaw, eqSmooth);
+    applyBallisticEqDamping(s, eqState, 1 / 60, dampOpts);
+    sampleCatmullRomCurve(eqXs, eqState, 4, splineOut);
+    renderUnifiedEqOverlay(mockCtx, 1920, 1080, 2, eqModes[w % eqModes.length], eqState, eqOpts);
+  }
+
+  const OrigFloat32Array = globalThis.Float32Array;
+  const OrigUint8Array = globalThis.Uint8Array;
+  let f32Allocs = 0;
+  let u8Allocs = 0;
+
+  const wrapCtor = (Target, bump) => new Proxy(Target, {
+    construct(target, args, newTarget) {
+      bump();
+      return Reflect.construct(target, args, newTarget);
+    },
+    get(target, prop, receiver) {
+      if (prop === 'from' || prop === 'of') {
+        const origFn = Reflect.get(target, prop, receiver);
+        return function (...args) {
+          bump();
+          return origFn.apply(target, args);
+        };
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+
+  try {
+    globalThis.Float32Array = wrapCtor(OrigFloat32Array, () => { f32Allocs++; });
+    globalThis.Uint8Array = wrapCtor(OrigUint8Array, () => { u8Allocs++; });
+
+    for (let f = 0; f < 120; f++) {
+      driver.update(audioFrame, 1 / 60);
+      extractTriggeredScopeFrame(audioFrame, scopeL, scopeR, f * (1 / 60), 0, holdoff, scopeInfo);
+    }
+    assert.equal(f32Allocs, 0, `AudioBallisticsDriver/extractTriggeredScopeFrame allocated ${f32Allocs} Float32Arrays in 120 warm frames`);
+    assert.equal(u8Allocs, 0, `AudioBallisticsDriver/extractTriggeredScopeFrame allocated ${u8Allocs} Uint8Arrays in 120 warm frames`);
+
+    for (let f = 0; f < 120; f++) {
+      const smoothed = extractLogSpectrumBins(audioFrame, eqRaw, eqSmooth);
+      applyBallisticEqDamping(smoothed, eqState, 1 / 60, dampOpts);
+      sampleCatmullRomCurve(eqXs, eqState, 4, splineOut);
+      renderUnifiedEqOverlay(mockCtx, 1920, 1080, 2, eqModes[f % eqModes.length], eqState, eqOpts);
+    }
+    assert.equal(f32Allocs, 0, `eq-engine allocated ${f32Allocs} Float32Arrays in 120 warm frames`);
+    assert.equal(u8Allocs, 0, `eq-engine allocated ${u8Allocs} Uint8Arrays in 120 warm frames`);
+  } finally {
+    globalThis.Float32Array = OrigFloat32Array;
+    globalThis.Uint8Array = OrigUint8Array;
+  }
 });

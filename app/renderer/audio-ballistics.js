@@ -118,7 +118,8 @@ export function extractTriggeredScopeFrame(
   outR,
   timeSec = 0,
   idleBlend = 0,
-  holdoffState = null
+  holdoffState = null,
+  outInfo = null
 ) {
   const N = outL.length;
   const srcL = audioData?.timeL;
@@ -251,8 +252,16 @@ export function extractTriggeredScopeFrame(
     }
   }
 
+  const triggered = holdoffState ? holdoffState.triggered : false;
+  if (outInfo) {
+    outInfo.triggered = triggered;
+    outInfo.isMono = isMono;
+    outInfo.effectiveIdle = effectiveIdle;
+    outInfo.signalRms = sigRms;
+    return outInfo;
+  }
   return {
-    triggered: holdoffState ? holdoffState.triggered : false,
+    triggered,
     isMono,
     effectiveIdle,
     signalRms: sigRms,

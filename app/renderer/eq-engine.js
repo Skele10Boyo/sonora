@@ -63,62 +63,60 @@ export function resolveEqRouting(mode) {
   };
 }
 
-/**
- * 5-tap cubic Savitzky-Golay frequency smoothing (`[-3, 12, 17, 12, -3] / 35`)
- * followed by gentle 3-tap Hann polish to eliminate raw FFT bin stair-stepping
- * while preserving genuine harmonic peaks.
- */
-export function smoothSpectrumSavitzkyGolay(input, output = new Float32Array(input.length)) {
-  const n = input.length;
-  if (n === 0) return output;
-  const tmp = new Float32Array(n);
-  for (let i = 0; i < n; i++) {
-    const xM2 = input[Math.max(0, i - 2)];
-    const xM1 = input[Math.max(0, i - 1)];
-    const x0 = input[i];
-    const xP1 = input[Math.min(n - 1, i + 1)];
-    const xP2 = input[Math.min(n - 1, i + 2)];
-    const sg = (-3 * xM2 + 12 * xM1 + 17 * x0 + 12 * xP1 - 3 * xP2) / 35;
-    tmp[i] = sg > 0 ? (sg < 1.25 ? sg : 1.25) : 0;
-  }
-  for (let i = 0; i < n; i++) {
-    const a = tmp[Math.max(0, i - 1)];
-    const b = tmp[i];
-    const c = tmp[Math.min(n - 1, i + 1)];
-    output[i] = 0.22 * a + 0.56 * b + 0.22 * c;
-  }
-  return output;
+const DEFAULT_EQ_RGB = [56, 189, 248];
+const MULTIBAND_CROSSOVER_FRACS = [0.25, 0.55, 0.80];
+
+let _sgTmpScratch = new Float32Array(EQ_BIN_COUNT);
+let _eqCtrlXScratch = new Float32Array(EQ_BIN_COUNT);
+let _eqCtrlYScratch = new Float32Array(EQ_BIN_COUNT);
+const _eqSplineScratch = {
+  xs: new Float32Array((EQ_BIN_COUNT - 1) * 4 + 1),
+  ys: new Float32Array((EQ_BIN_COUNT - 1) * 4 + 1),
+};
+let _lastEqRgbR = -1;
+let _lastEqRgbG = -1;
+let _lastEqRgbB = -1;
+let _eqColorCenter = '';
+let _eqColorStop0 = '';
+let _eqColorStop1 = '';
+let _eqColorStop2Mirror = '';
+let _eqColorStop2Bars = '';
+let _eqColorCap = '';
+let _eqColorAreaHorizon = '';
+let _eqColorAreaSilk = '';
+let _eqColorAreaZero = '';
+let _eqColorHaloTrace = '';
+let _eqColorHalo = '';
+let _eqColorCore = '';
+let _eqColorEcho = '';
+let _eqColorBase = '';
+
+function _syncEqPaletteStrings(r, g, b) {
+  if (r === _lastEqRgbR && g === _lastEqRgbG && b === _lastEqRgbB) return;
+  _lastEqRgbR = r;
+  _lastEqRgbG = g;
+  _lastEqRgbB = b;
+  const rHi = Math.min(255, r + 72);
+  const gHi = Math.min(255, g + 72);
+  const bHi = Math.min(255, b + 72);
+  _eqColorCenter = `rgba(${r},${g},${b},0.22)`;
+  _eqColorStop0 = `rgba(${rHi},${gHi},${bHi},0.92)`;
+  _eqColorStop1 = `rgba(${r},${g},${b},0.68)`;
+  _eqColorStop2Mirror = `rgba(${r},${g},${b},0.22)`;
+  _eqColorStop2Bars = `rgba(${r},${g},${b},0.08)`;
+  _eqColorCap = `rgba(${rHi},${gHi},${bHi},0.94)`;
+  _eqColorAreaHorizon = `rgba(${r},${g},${b},0.34)`;
+  _eqColorAreaSilk = `rgba(${r},${g},${b},0.28)`;
+  _eqColorAreaZero = `rgba(${r},${g},${b},0.0)`;
+  _eqColorHaloTrace = `rgba(${r},${g},${b},0.36)`;
+  _eqColorHalo = `rgba(${r},${g},${b},0.38)`;
+  _eqColorCore = `rgba(${rHi},${gHi},${bHi},0.94)`;
+  _eqColorEcho = `rgba(${r},${g},${b},0.34)`;
+  _eqColorBase = `rgba(${r},${g},${b},0.24)`;
 }
 
-/**
- * Asymmetric audio-ballistics temporal damping (fast musical transient attack,
- * velvety release — zero erratic frame-to-frame flicker).
- */
-export function applyBallisticEqDamping(targetBins, stateBins, dtSec = 0.01667, { deterministic = false } = {}) {
-  const safeDt = dtSec > 0.0002 && dtSec < 0.15 ? dtSec : 0.01667;
-  const attack = deterministic ? 1.0 : (1 - Math.exp(-safeDt * 11.5));
-  const release = deterministic ? 1.0 : (1 - Math.exp(-safeDt * 4.8));
-  const n = Math.min(targetBins.length, stateBins.length);
-  for (let i = 0; i < n; i++) {
-    const raw = Number.isFinite(targetBins[i]) ? Math.max(0, targetBins[i]) : 0;
-    const prev = Number.isFinite(stateBins[i]) ? stateBins[i] : 0;
-    const k = raw > prev ? attack : release;
-    stateBins[i] = prev + (raw - prev) * k;
-  }
-  return stateBins;
-}
-
-/**
- * Pure centripetal-safe Catmull-Rom cubic spline evaluator returning smoothly
- * interpolated `(x, y)` coordinates along a polyline with zero sharp corners.
- */
-export function sampleCatmullRomCurve(xs, ys, segmentsPerSpan = 4) {
-  const n = Math.min(xs.length, ys.length);
-  if (n <= 1) return { xs: Float32Array.from(xs), ys: Float32Array.from(ys) };
-  const segs = Math.max(1, segmentsPerSpan | 0);
+function _sampleCatmullRomInto(xs, ys, n, segs, outX, outY) {
   const total = (n - 1) * segs + 1;
-  const outX = new Float32Array(total);
-  const outY = new Float32Array(total);
   let idx = 0;
   for (let i = 0; i < n - 1; i++) {
     const i0 = Math.max(0, i - 1);
@@ -148,14 +146,101 @@ export function sampleCatmullRomCurve(xs, ys, segmentsPerSpan = 4) {
   }
   outX[total - 1] = xs[n - 1];
   outY[total - 1] = ys[n - 1];
+  return total;
+}
+
+function _traceSpline(ctx, xs, ys, total, baseY, scaleY) {
+  ctx.beginPath();
+  ctx.moveTo(xs[0], baseY + (ys[0] - baseY) * scaleY);
+  for (let i = 1; i < total; i++) {
+    ctx.lineTo(xs[i], baseY + (ys[i] - baseY) * scaleY);
+  }
+}
+
+/**
+ * 5-tap cubic Savitzky-Golay frequency smoothing (`[-3, 12, 17, 12, -3] / 35`)
+ * followed by gentle 3-tap Hann polish to eliminate raw FFT bin stair-stepping
+ * while preserving genuine harmonic peaks.
+ */
+export function smoothSpectrumSavitzkyGolay(input, output = new Float32Array(input.length)) {
+  const n = input.length;
+  if (n === 0) return output;
+  if (_sgTmpScratch.length < n) {
+    _sgTmpScratch = new Float32Array(n);
+  }
+  const tmp = _sgTmpScratch;
+  for (let i = 0; i < n; i++) {
+    const xM2 = input[Math.max(0, i - 2)];
+    const xM1 = input[Math.max(0, i - 1)];
+    const x0 = input[i];
+    const xP1 = input[Math.min(n - 1, i + 1)];
+    const xP2 = input[Math.min(n - 1, i + 2)];
+    const sg = (-3 * xM2 + 12 * xM1 + 17 * x0 + 12 * xP1 - 3 * xP2) / 35;
+    tmp[i] = sg > 0 ? (sg < 1.25 ? sg : 1.25) : 0;
+  }
+  for (let i = 0; i < n; i++) {
+    const a = tmp[Math.max(0, i - 1)];
+    const b = tmp[i];
+    const c = tmp[Math.min(n - 1, i + 1)];
+    output[i] = 0.22 * a + 0.56 * b + 0.22 * c;
+  }
+  return output;
+}
+
+/**
+ * Asymmetric audio-ballistics temporal damping (fast musical transient attack,
+ * velvety release — zero erratic frame-to-frame flicker).
+ */
+export function applyBallisticEqDamping(targetBins, stateBins, dtSec = 0.01667, opts = null) {
+  const deterministic = Boolean(opts && opts.deterministic);
+  const safeDt = dtSec > 0.0002 && dtSec < 0.15 ? dtSec : 0.01667;
+  const attack = deterministic ? 1.0 : (1 - Math.exp(-safeDt * 11.5));
+  const release = deterministic ? 1.0 : (1 - Math.exp(-safeDt * 4.8));
+  const n = Math.min(targetBins.length, stateBins.length);
+  for (let i = 0; i < n; i++) {
+    const raw = Number.isFinite(targetBins[i]) ? Math.max(0, targetBins[i]) : 0;
+    const prev = Number.isFinite(stateBins[i]) ? stateBins[i] : 0;
+    const k = raw > prev ? attack : release;
+    stateBins[i] = prev + (raw - prev) * k;
+  }
+  return stateBins;
+}
+
+/**
+ * Pure centripetal-safe Catmull-Rom cubic spline evaluator returning smoothly
+ * interpolated `(x, y)` coordinates along a polyline with zero sharp corners.
+ * Pass optional reusable `out = { xs, ys }` buffers to guarantee zero allocations.
+ */
+export function sampleCatmullRomCurve(xs, ys, segmentsPerSpan = 4, out = null) {
+  const n = Math.min(xs.length, ys.length);
+  if (n <= 1) {
+    if (out && out.xs && out.ys && out.xs.length >= n && out.ys.length >= n) {
+      for (let i = 0; i < n; i++) {
+        out.xs[i] = xs[i];
+        out.ys[i] = ys[i];
+      }
+      return out;
+    }
+    return { xs: Float32Array.from(xs), ys: Float32Array.from(ys) };
+  }
+  const segs = Math.max(1, segmentsPerSpan | 0);
+  const total = (n - 1) * segs + 1;
+  if (out && out.xs && out.ys && out.xs.length >= total && out.ys.length >= total) {
+    _sampleCatmullRomInto(xs, ys, n, segs, out.xs, out.ys);
+    return out;
+  }
+  const outX = new Float32Array(total);
+  const outY = new Float32Array(total);
+  _sampleCatmullRomInto(xs, ys, n, segs, outX, outY);
   return { xs: outX, ys: outY };
 }
 
 /**
  * Extracts log-spaced audio spectrum bins from engine telemetry (`specSmooth` or `freqMain`)
  * into a fixed-length Float32Array, applying Savitzky-Golay spatial smoothing.
+ * Pass optional `outSmooth` buffer for zero allocations per warm frame.
  */
-export function extractLogSpectrumBins(data, outRaw = new Float32Array(EQ_BIN_COUNT)) {
+export function extractLogSpectrumBins(data, outRaw = new Float32Array(EQ_BIN_COUNT), outSmooth = null) {
   const n = outRaw.length;
   const spec = data?.specSmooth;
   const freq = data?.freqMain;
@@ -175,24 +260,24 @@ export function extractLogSpectrumBins(data, outRaw = new Float32Array(EQ_BIN_CO
     }
     outRaw[i] = Math.max(0, Math.min(1.2, val));
   }
-  return smoothSpectrumSavitzkyGolay(outRaw);
+  return outSmooth ? smoothSpectrumSavitzkyGolay(outRaw, outSmooth) : smoothSpectrumSavitzkyGolay(outRaw);
 }
 
 /**
  * High-DPI / 5K renderer for all 6 custom EQ Line overlay styles:
  *   `'silk'`, `'trace'`, `'horizon'`, `'mirror'`, `'bars'`, `'multiband'`.
  */
-export function renderUnifiedEqOverlay(ctx, width, height, dpr, eqMode, bins, { rgb = [56, 189, 248] } = {}) {
-  const routing = resolveEqRouting(eqMode);
-  if (!routing.renderCustomOverlay) return false;
-  const mode = routing.eqMode;
+export function renderUnifiedEqOverlay(ctx, width, height, dpr, eqMode, bins, opts = null) {
+  const mode = normalizeEqMode(eqMode);
+  if (mode === 'off' || mode === 'preset') return false;
   const n = bins.length;
   if (n < 4) return false;
 
-  const [r, g, b] = rgb;
-  const rHi = Math.min(255, r + 72);
-  const gHi = Math.min(255, g + 72);
-  const bHi = Math.min(255, b + 72);
+  const rgb = (opts && opts.rgb) ? opts.rgb : DEFAULT_EQ_RGB;
+  const r = rgb[0];
+  const g = rgb[1];
+  const b = rgb[2];
+  _syncEqPaletteStrings(r, g, b);
 
   const padX = width * 0.045;
   const drawW = width - padX * 2;
@@ -206,9 +291,13 @@ export function renderUnifiedEqOverlay(ctx, width, height, dpr, eqMode, bins, { 
           : 0.145
   );
 
-  // Build smoothed control points with gentle Hann window edge feather
-  const ctrlX = new Float32Array(n);
-  const ctrlY = new Float32Array(n);
+  // Build smoothed control points with gentle Hann window edge feather (zero allocations)
+  if (_eqCtrlXScratch.length < n) {
+    _eqCtrlXScratch = new Float32Array(n);
+    _eqCtrlYScratch = new Float32Array(n);
+  }
+  const ctrlX = _eqCtrlXScratch;
+  const ctrlY = _eqCtrlYScratch;
   for (let i = 0; i < n; i++) {
     const u = i / (n - 1);
     const edgeWindow = 0.16 + 0.84 * Math.sin(u * Math.PI);
@@ -232,47 +321,51 @@ export function renderUnifiedEqOverlay(ctx, width, height, dpr, eqMode, bins, { 
     ctx.beginPath();
     ctx.moveTo(padX, baseY);
     ctx.lineTo(padX + drawW, baseY);
-    ctx.strokeStyle = `rgba(${r},${g},${b},0.22)`;
+    ctx.strokeStyle = _eqColorCenter;
     ctx.lineWidth = 1.0 * dpr;
     ctx.stroke();
 
+    const isMirror = mode === 'mirror';
+    const stop2 = isMirror ? _eqColorStop2Mirror : _eqColorStop2Bars;
+    const ampMul = isMirror ? 1.0 : 1.15;
     for (let i = 0; i < barCount; i++) {
       const u = (i + 0.5) / barCount;
       const bi = Math.min(n - 1, Math.floor(u * (n - 1)));
       const edgeWindow = 0.20 + 0.80 * Math.sin(u * Math.PI);
       const amp = Math.pow(Math.max(0, bins[bi]), 0.88) * edgeWindow;
-      const hUp = Math.max(1.5 * dpr, amp * maxAmp * (mode === 'bars' ? 1.15 : 1.0));
+      const hUp = Math.max(1.5 * dpr, amp * maxAmp * ampMul);
       const x = padX + i * step + (step - barW) * 0.5;
 
-      const grad = ctx.createLinearGradient(0, baseY - hUp, 0, baseY + (mode === 'mirror' ? hUp * 0.62 : 0));
-      grad.addColorStop(0, `rgba(${rHi},${gHi},${bHi},0.92)`);
-      grad.addColorStop(0.55, `rgba(${r},${g},${b},0.68)`);
-      grad.addColorStop(1, `rgba(${r},${g},${b},${mode === 'mirror' ? 0.22 : 0.08})`);
+      const grad = ctx.createLinearGradient(0, baseY - hUp, 0, baseY + (isMirror ? hUp * 0.62 : 0));
+      grad.addColorStop(0, _eqColorStop0);
+      grad.addColorStop(0.55, _eqColorStop1);
+      grad.addColorStop(1, stop2);
       ctx.fillStyle = grad;
 
       const yTop = baseY - hUp;
-      const totalH = mode === 'mirror' ? hUp * 1.60 : hUp;
+      const totalH = isMirror ? hUp * 1.60 : hUp;
       ctx.beginPath();
       ctx.roundRect(x, yTop, barW, totalH, radius);
       ctx.fill();
 
       // Luminous peak cap glint
-      ctx.fillStyle = `rgba(${rHi},${gHi},${bHi},0.94)`;
+      ctx.fillStyle = _eqColorCap;
       ctx.fillRect(x, yTop - 2.2 * dpr, barW, 1.5 * dpr);
     }
     ctx.restore();
     return true;
   }
 
-  // Catmull-Rom cubic spline curve for 'silk', 'trace', 'horizon', 'multiband'
-  const spline = sampleCatmullRomCurve(ctrlX, ctrlY, 4);
-  const traceSpline = (scaleY = 1.0) => {
-    ctx.beginPath();
-    ctx.moveTo(spline.xs[0], baseY + (spline.ys[0] - baseY) * scaleY);
-    for (let i = 1; i < spline.xs.length; i++) {
-      ctx.lineTo(spline.xs[i], baseY + (spline.ys[i] - baseY) * scaleY);
-    }
-  };
+  // Catmull-Rom cubic spline curve for 'silk', 'trace', 'horizon', 'multiband' (zero allocations)
+  const segs = 4;
+  const total = (n - 1) * segs + 1;
+  if (_eqSplineScratch.xs.length < total) {
+    _eqSplineScratch.xs = new Float32Array(total);
+    _eqSplineScratch.ys = new Float32Array(total);
+  }
+  const spX = _eqSplineScratch.xs;
+  const spY = _eqSplineScratch.ys;
+  _sampleCatmullRomInto(ctrlX, ctrlY, n, segs, spX, spY);
 
   if (mode === 'multiband') {
     // 4-band studio gradient (Sub Amber -> Low-Mid Cyan -> Presence Violet -> Air Pearl)
@@ -288,9 +381,9 @@ export function renderUnifiedEqOverlay(ctx, width, height, dpr, eqMode, bins, { 
     fillGrad.addColorStop(0.64, 'rgba(139, 92, 246, 0.22)');
     fillGrad.addColorStop(1.00, 'rgba(244, 114, 182, 0.20)');
 
-    traceSpline(1.0);
-    ctx.lineTo(spline.xs[spline.xs.length - 1], baseY);
-    ctx.lineTo(spline.xs[0], baseY);
+    _traceSpline(ctx, spX, spY, total, baseY, 1.0);
+    ctx.lineTo(spX[total - 1], baseY);
+    ctx.lineTo(spX[0], baseY);
     ctx.closePath();
     ctx.fillStyle = fillGrad;
     ctx.fill();
@@ -298,8 +391,8 @@ export function renderUnifiedEqOverlay(ctx, width, height, dpr, eqMode, bins, { 
     // Subtle crossover guide ticks (120Hz, 1kHz, 6kHz)
     ctx.strokeStyle = 'rgba(255,255,255,0.14)';
     ctx.lineWidth = 1.0 * dpr;
-    for (const frac of [0.25, 0.55, 0.80]) {
-      const gx = padX + drawW * frac;
+    for (let i = 0; i < MULTIBAND_CROSSOVER_FRACS.length; i++) {
+      const gx = padX + drawW * MULTIBAND_CROSSOVER_FRACS[i];
       ctx.beginPath();
       ctx.moveTo(gx, baseY - maxAmp * 0.88);
       ctx.lineTo(gx, baseY + 4 * dpr);
@@ -307,14 +400,14 @@ export function renderUnifiedEqOverlay(ctx, width, height, dpr, eqMode, bins, { 
     }
 
     // Outer optical bloom + crisp studio core
-    traceSpline(1.0);
+    _traceSpline(ctx, spX, spY, total, baseY, 1.0);
     ctx.strokeStyle = bandGrad;
     ctx.globalAlpha = 0.34;
     ctx.lineWidth = 6.0 * dpr;
     ctx.stroke();
 
     ctx.globalAlpha = 0.96;
-    traceSpline(1.0);
+    _traceSpline(ctx, spX, spY, total, baseY, 1.0);
     ctx.strokeStyle = bandGrad;
     ctx.lineWidth = 2.0 * dpr;
     ctx.stroke();
@@ -332,40 +425,40 @@ export function renderUnifiedEqOverlay(ctx, width, height, dpr, eqMode, bins, { 
   }
 
   if (mode === 'silk' || mode === 'horizon') {
-    traceSpline(1.0);
-    ctx.lineTo(spline.xs[spline.xs.length - 1], baseY);
-    ctx.lineTo(spline.xs[0], baseY);
+    _traceSpline(ctx, spX, spY, total, baseY, 1.0);
+    ctx.lineTo(spX[total - 1], baseY);
+    ctx.lineTo(spX[0], baseY);
     ctx.closePath();
     const areaGrad = ctx.createLinearGradient(0, baseY - maxAmp, 0, baseY);
-    areaGrad.addColorStop(0, `rgba(${r},${g},${b},${mode === 'horizon' ? 0.34 : 0.28})`);
-    areaGrad.addColorStop(1, `rgba(${r},${g},${b},0.0)`);
+    areaGrad.addColorStop(0, mode === 'horizon' ? _eqColorAreaHorizon : _eqColorAreaSilk);
+    areaGrad.addColorStop(1, _eqColorAreaZero);
     ctx.fillStyle = areaGrad;
     ctx.fill();
   }
 
   // Soft wide optical halo
-  traceSpline(1.0);
-  ctx.strokeStyle = `rgba(${r},${g},${b},${mode === 'trace' ? 0.36 : 0.38})`;
+  _traceSpline(ctx, spX, spY, total, baseY, 1.0);
+  ctx.strokeStyle = mode === 'trace' ? _eqColorHaloTrace : _eqColorHalo;
   ctx.lineWidth = (mode === 'trace' ? 4.2 : 6.2) * dpr;
   ctx.stroke();
 
   // Crisp HiDPI luminous core stroke
-  traceSpline(1.0);
-  ctx.strokeStyle = `rgba(${rHi},${gHi},${bHi},0.94)`;
+  _traceSpline(ctx, spX, spY, total, baseY, 1.0);
+  ctx.strokeStyle = _eqColorCore;
   ctx.lineWidth = (mode === 'trace' ? 1.55 : mode === 'horizon' ? 1.75 : 2.15) * dpr;
   ctx.stroke();
 
   // Subtle translucent silk under-echo for 'silk', crisp calibrated baseline for 'trace'/'horizon'
   if (mode === 'silk') {
-    traceSpline(0.56);
-    ctx.strokeStyle = `rgba(${r},${g},${b},0.34)`;
+    _traceSpline(ctx, spX, spY, total, baseY, 0.56);
+    ctx.strokeStyle = _eqColorEcho;
     ctx.lineWidth = 1.2 * dpr;
     ctx.stroke();
   } else {
     ctx.beginPath();
     ctx.moveTo(padX, baseY);
     ctx.lineTo(padX + drawW, baseY);
-    ctx.strokeStyle = `rgba(${r},${g},${b},0.24)`;
+    ctx.strokeStyle = _eqColorBase;
     ctx.lineWidth = 1.0 * dpr;
     ctx.stroke();
   }

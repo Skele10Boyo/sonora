@@ -239,7 +239,7 @@ export function renderBenchmarkMarkdown(report, evaluation, thresholds) {
     '   ```bash',
     '   node scripts/ingest-gpu-telemetry.mjs ~/Downloads/sonora-gpu-telemetry.json --p95-limit 6.5',
     '   ```',
-    '   > Note: Non-dry-run ingestion requires `timingSource: "gpu-timer"` unless `--allow-cpu-ema` is explicitly passed.',
+    '   > Note: Non-dry-run ingestion requires `timingSource: "gpu-timer"` unless `--allow-cpu-ema` is explicitly passed. Reports exported via **Export Calibrated Profile** (`GpuAutoCalibrator` / `sonora.gpuCalibration.v1`) use the same `schemaVersion: 1` format and pass `validateGpuTelemetry()` and `--dry-run`; autonomous `ultra-120hz` unlocks at `>= 3840px` (`gpu-timer`, `>= 60` samples, `p95 < 4.2ms`, `avg < 4.2ms`) and exits at `p95 >= 6.5ms` or `avg > 5.8ms`.',
     '',
     '## Latest Ingested Run',
     '',

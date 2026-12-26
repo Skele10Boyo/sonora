@@ -33,7 +33,7 @@ function mulberry32(seed) {
   };
 }
 
-function normalizeLegacyGeometry(src, matrix, { color = null, customFloatAttrs = null } = {}) {
+function normalizeLegacyGeometry(src, matrix, { color = null, customFloatAttrs = null, preserveAttrs = null } = {}) {
   if (!src?.attributes?.position || src.attributes.position.count === 0) return null;
   const g = src.index ? src.toNonIndexed() : src.clone();
   const count = g.attributes.position.count;
@@ -42,6 +42,11 @@ function normalizeLegacyGeometry(src, matrix, { color = null, customFloatAttrs =
     g.setAttribute('uv', new THREE.Float32BufferAttribute(count * 2, 2));
   }
   const keep = new Set(['position', 'normal', 'uv']);
+  if (preserveAttrs) {
+    for (const attrName of preserveAttrs) {
+      if (g.attributes[attrName]) keep.add(attrName);
+    }
+  }
   if (color) {
     const colArr = new Float32Array(count * 3);
     const existingCol = g.attributes.color;
@@ -146,6 +151,275 @@ function mergeStaticLegacyObjects(parent, entries, material, track) {
   }
 
   const mesh = new THREE.Mesh(merged, material);
+  parent.add(mesh);
+  return mesh;
+}
+
+/**
+ * Merges static (or vertex-shader-animated) PBR meshes and InstancedMeshes with distinct
+ * (color, roughness, metalness) — and optional per-vertex map/normalScale/roughnessMap/
+ * clearcoat/envMapIntensity overrides — into a single draw call using Three.js 0.188.0 chunks.
+ */
+function mergeMultiFinishPbrObjects(parent, entries, baseMatOpts = {}, track = (x) => x) {
+  const {
+    usePhysical = false,
+    map = null,
+    normalMap = null,
+    normalScale = 0.24,
+    roughnessMap = null,
+    envMapIntensity = 1.0,
+    clearcoat = 0.0,
+    clearcoatRoughness = 0.24,
+    perVertexExtras = false,
+    perVertexEnv = false,
+    extraUniforms = null,
+    vertexDefs = '',
+    beginNormalExtra = '',
+    beginVertexExtra = '',
+    customProgramCacheKey = 'legacy-multi-pbr-v1',
+  } = baseMatOpts;
+
+  parent.updateWorldMatrix(true, true);
+  const invParent = parent.matrixWorld.clone().invert();
+  const relMat = new THREE.Matrix4();
+  const instMat = new THREE.Matrix4();
+  const baseCol = new THREE.Color();
+  const instCol = new THREE.Color();
+  const finalCol = new THREE.Color();
+  const tempGeos = [];
+  const toRemove = new Set();
+  const safeBaseNormalScale = Math.max(1e-4, Math.abs(normalScale) || 1);
+
+  for (const entry of entries) {
+    const obj = entry.mesh || entry;
+    if (!obj || !obj.geometry) continue;
+    obj.updateWorldMatrix(true, false);
+
+    const srcMat = obj.material;
+    if (entry.color !== undefined && entry.color !== null) baseCol.set(entry.color);
+    else if (srcMat?.color) baseCol.copy(srcMat.color);
+    else baseCol.setRGB(1, 1, 1);
+
+    const roughVal = entry.roughness ?? srcMat?.roughness ?? 0.5;
+    const metalVal = entry.metalness ?? srcMat?.metalness ?? 0.0;
+    const customFloatAttrs = {
+      aPbrParams: [roughVal, metalVal],
+    };
+
+    if (perVertexExtras) {
+      const useMapVal = entry.useMap ?? (map && srcMat?.map ? 1.0 : 0.0);
+      const nsMulVal = entry.normalScaleMul ?? (
+        normalMap && srcMat?.normalMap
+          ? ((srcMat.normalScale?.x ?? normalScale) / safeBaseNormalScale)
+          : 0.0
+      );
+      const useRoughMapVal = entry.useRoughnessMap ?? (roughnessMap && srcMat?.roughnessMap ? 1.0 : 0.0);
+      const clearcoatVal = entry.clearcoat ?? srcMat?.clearcoat ?? 0.0;
+      customFloatAttrs.aPbrExtra = [useMapVal, nsMulVal, useRoughMapVal, clearcoatVal];
+    }
+
+    if (perVertexEnv) {
+      const envMulVal = entry.envMapMul ?? srcMat?.envMapIntensity ?? 1.0;
+      customFloatAttrs.aEnvMul = [envMulVal];
+    }
+
+    if (entry.attrs) {
+      Object.assign(customFloatAttrs, entry.attrs);
+    }
+
+    if (obj.isInstancedMesh) {
+      for (let i = 0; i < obj.count; i++) {
+        obj.getMatrixAt(i, instMat);
+        relMat.copy(invParent).multiply(obj.matrixWorld).multiply(instMat);
+        if (obj.instanceColor) {
+          obj.getColorAt(i, instCol);
+          finalCol.copy(baseCol).multiply(instCol);
+        } else {
+          finalCol.copy(baseCol);
+        }
+        const g = normalizeLegacyGeometry(obj.geometry, relMat, {
+          color: finalCol,
+          customFloatAttrs,
+        });
+        if (g) tempGeos.push(g);
+      }
+    } else {
+      relMat.copy(invParent).multiply(obj.matrixWorld);
+      const g = normalizeLegacyGeometry(obj.geometry, relMat, {
+        color: baseCol,
+        customFloatAttrs,
+      });
+      if (g) tempGeos.push(g);
+    }
+    toRemove.add(obj);
+  }
+
+  if (tempGeos.length === 0) return null;
+  const merged = mergeGeometries(tempGeos, false);
+  for (const g of tempGeos) g.dispose();
+  if (!merged) {
+    throw new Error('mergeMultiFinishPbrObjects: mergeGeometries returned null');
+  }
+  merged.computeBoundingSphere();
+  track(merged);
+
+  for (const obj of toRemove) {
+    if (obj.parent) obj.parent.remove(obj);
+    if (obj.isInstancedMesh) obj.dispose?.();
+  }
+
+  const matOpts = {
+    color: 0xffffff,
+    vertexColors: true,
+    roughness: 1.0,
+    metalness: 1.0,
+    envMapIntensity,
+    ...(map ? { map } : {}),
+    ...(normalMap ? { normalMap, normalScale: new THREE.Vector2(normalScale, normalScale) } : {}),
+    ...(roughnessMap ? { roughnessMap } : {}),
+    ...(usePhysical ? { clearcoat, clearcoatRoughness } : {}),
+  };
+  const mat = usePhysical
+    ? new THREE.MeshPhysicalMaterial(matOpts)
+    : new THREE.MeshStandardMaterial(matOpts);
+
+  const uniforms = extraUniforms ? { ...extraUniforms } : null;
+  if (uniforms) mat.userData.pbrUniforms = uniforms;
+
+  const cacheFlags = [
+    customProgramCacheKey,
+    usePhysical ? 'phys' : 'std',
+    map ? 'm1' : 'm0',
+    normalMap ? 'n1' : 'n0',
+    roughnessMap ? 'r1' : 'r0',
+    perVertexExtras ? 'ex1' : 'ex0',
+    perVertexEnv ? 'ev1' : 'ev0',
+    clearcoat > 0 ? 'cc1' : 'cc0',
+  ].join('-');
+  mat.customProgramCacheKey = () => cacheFlags;
+
+  mat.onBeforeCompile = (shader) => {
+    if (uniforms) Object.assign(shader.uniforms, uniforms);
+
+    const vDecls = [
+      'attribute vec2 aPbrParams;',
+      'varying vec2 vPbrParams;',
+      perVertexExtras ? 'attribute vec4 aPbrExtra;\nvarying vec4 vPbrExtra;' : '',
+      perVertexEnv ? 'attribute float aEnvMul;\nvarying float vEnvMul;' : '',
+      vertexDefs,
+    ].filter(Boolean).join('\n');
+
+    const vAssigns = [
+      'vPbrParams = aPbrParams;',
+      perVertexExtras ? 'vPbrExtra = aPbrExtra;' : '',
+      perVertexEnv ? 'vEnvMul = aEnvMul;' : '',
+      beginVertexExtra,
+    ].filter(Boolean).join('\n');
+
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>\n${vDecls}`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\n${vAssigns}`);
+
+    if (beginNormalExtra) {
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <beginnormal_vertex>',
+        `#include <beginnormal_vertex>\n${beginNormalExtra}`
+      );
+    }
+
+    const fDecls = [
+      'varying vec2 vPbrParams;',
+      perVertexExtras ? 'varying vec4 vPbrExtra;' : '',
+      perVertexEnv ? 'varying float vEnvMul;' : '',
+    ].filter(Boolean).join('\n');
+
+    let fs = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\n${fDecls}`)
+      .replace(
+        '#include <roughnessmap_fragment>',
+        perVertexExtras && roughnessMap
+          ? `float roughnessFactor = clamp( vPbrParams.x, 0.04, 1.0 );
+#ifdef USE_ROUGHNESSMAP
+  vec4 texelRoughness = texture2D( roughnessMap, vRoughnessMapUv );
+  roughnessFactor *= mix( 1.0, texelRoughness.g, vPbrExtra.z );
+#endif`
+          : 'float roughnessFactor = clamp( vPbrParams.x, 0.04, 1.0 );'
+      )
+      .replace(
+        '#include <metalnessmap_fragment>',
+        'float metalnessFactor = clamp( vPbrParams.y, 0.0, 1.0 );'
+      );
+
+    if (perVertexExtras && map) {
+      fs = fs.replace(
+        '#include <map_fragment>',
+        `#ifdef USE_MAP
+  vec4 sampledDiffuseColor = texture2D( map, vMapUv );
+  #ifdef DECODE_VIDEO_TEXTURE
+    sampledDiffuseColor = sRGBTransferEOTF( sampledDiffuseColor );
+  #endif
+  diffuseColor *= mix( vec4( 1.0 ), sampledDiffuseColor, vPbrExtra.x );
+#endif`
+      );
+    }
+
+    if (perVertexExtras && normalMap) {
+      fs = fs.replace(
+        '#include <normal_fragment_maps>',
+        `#ifdef USE_NORMALMAP_OBJECTSPACE
+  normal = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;
+  #ifdef FLIP_SIDED
+    normal = - normal;
+  #endif
+  #ifdef DOUBLE_SIDED
+    normal = normal * faceDirection;
+  #endif
+  normal = normalize( normalMatrix * normal );
+#elif defined( USE_NORMALMAP_TANGENTSPACE )
+  vec3 mapN = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;
+  #if defined( USE_PACKED_NORMALMAP )
+    mapN = vec3( mapN.xy, sqrt( saturate( 1.0 - dot( mapN.xy, mapN.xy ) ) ) );
+  #endif
+  mapN.xy *= normalScale * vPbrExtra.y;
+  normal = normalize( tbn * mapN );
+#elif defined( USE_BUMPMAP )
+  normal = perturbNormalArb( - vViewPosition, normal, dHdxy_fwd(), faceDirection );
+#endif`
+      );
+    }
+
+    if (perVertexExtras && usePhysical && clearcoat > 0) {
+      fs = fs.replace(
+        '#include <lights_physical_fragment>',
+        `#include <lights_physical_fragment>
+#ifdef USE_CLEARCOAT
+  material.clearcoat = saturate( vPbrExtra.w );
+#endif`
+      );
+    }
+
+    if (perVertexEnv && THREE.ShaderChunk.lights_fragment_maps) {
+      const patchedEnvChunk = THREE.ShaderChunk.lights_fragment_maps
+        .replace(
+          'irradiance += getIBLIrradiance( geometryNormal );',
+          'irradiance += getIBLIrradiance( geometryNormal ) * vEnvMul;'
+        )
+        .replace(
+          'radiance += iblRadiance;',
+          'radiance += iblRadiance * vEnvMul;'
+        )
+        .replace(
+          'clearcoatRadiance += getIBLRadiance( geometryViewDir, geometryClearcoatNormal, material.clearcoatRoughness );',
+          'clearcoatRadiance += getIBLRadiance( geometryViewDir, geometryClearcoatNormal, material.clearcoatRoughness ) * vEnvMul;'
+        );
+      fs = fs.replace('#include <lights_fragment_maps>', patchedEnvChunk);
+    }
+
+    shader.fragmentShader = fs;
+  };
+
+  track(mat);
+  const mesh = new THREE.Mesh(merged, mat);
   parent.add(mesh);
   return mesh;
 }
@@ -565,39 +839,8 @@ export function buildCernLhcScene(scene, library, options = {}) {
   colliderGroup.add(beamPipe);
   staticTitaniumParts.push(beamPipe);
 
-  const beamCoreMat = track(new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    uniforms: {
-      uTime: { value: 0 },
-      uEnergy: { value: 0.45 },
-    },
-    vertexShader: `
-      varying vec2 vUv;
-      void main() {
-        vUv = uv;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }
-    `,
-    fragmentShader: `
-      precision highp float;
-      uniform float uTime;
-      uniform float uEnergy;
-      varying vec2 vUv;
-      void main() {
-        float pulseA = pow(max(1e-5, sin((vUv.y * 10.0 - uTime * 7.5) * 3.14159)), 8.0);
-        float pulseB = pow(max(1e-5, sin((vUv.y * 10.0 + uTime * 7.5) * 3.14159)), 8.0);
-        vec3 col = vec3(0.36, 0.82, 1.25) * pulseA + vec3(1.35, 0.78, 0.30) * pulseB;
-        float a = clamp((pulseA + pulseB) * (0.62 + uEnergy * 0.72), 0.0, 1.0);
-        gl_FragColor = vec4(col, a);
-      }
-    `,
-  }));
-  const beamCore = new THREE.Mesh(track(new THREE.CylinderGeometry(0.11, 0.11, 22.0, 12, 1, true)), beamCoreMat);
-  beamCore.rotation.x = Math.PI * 0.5;
-  beamCore.layers.set(REFLECTION_EXCLUDE_LAYER);
-  colliderGroup.add(beamCore);
+  const beamCoreGeo = new THREE.CylinderGeometry(0.11, 0.11, 22.0, 12, 1, true);
+  beamCoreGeo.rotateX(Math.PI * 0.5);
 
   // 12. 32-Sector Diegetic ECAL / HCAL Calorimeter EQ Ring (Calibrated luminance — ZERO whiteout!)
   const SECTOR_COUNT = 32;
@@ -739,29 +982,49 @@ export function buildCernLhcScene(scene, library, options = {}) {
     tGeo.dispose();
   }
 
-  const helixGeo = track(new THREE.BufferGeometry());
-  helixGeo.setAttribute('position', new THREE.Float32BufferAttribute(helixPos, 3));
-  helixGeo.setAttribute('uv', new THREE.Float32BufferAttribute(helixUv, 2));
-  helixGeo.setAttribute('aTrackCol', new THREE.Float32BufferAttribute(helixColor, 3));
-  helixGeo.setIndex(helixIndices);
+  const helixSrcGeo = new THREE.BufferGeometry();
+  helixSrcGeo.setAttribute('position', new THREE.Float32BufferAttribute(helixPos, 3));
+  helixSrcGeo.setAttribute('uv', new THREE.Float32BufferAttribute(helixUv, 2));
+  helixSrcGeo.setAttribute('aTrackCol', new THREE.Float32BufferAttribute(helixColor, 3));
+  helixSrcGeo.setIndex(helixIndices);
 
-  const helixMat = track(new THREE.ShaderMaterial({
+  const beamNormGeo = normalizeLegacyGeometry(beamCoreGeo, null, {
+    customFloatAttrs: { aTrackCol: [0, 0, 0], aIsHelix: [0.0] },
+  });
+  const helixNormGeo = normalizeLegacyGeometry(helixSrcGeo, null, {
+    customFloatAttrs: { aIsHelix: [1.0] },
+    preserveAttrs: ['aTrackCol'],
+  });
+  beamCoreGeo.dispose();
+  helixSrcGeo.dispose();
+  const beamHelixGeo = track(mergeGeometries([beamNormGeo, helixNormGeo], false));
+  beamNormGeo.dispose();
+  helixNormGeo.dispose();
+  if (!beamHelixGeo) {
+    throw new Error('buildCernLhcScene: mergeGeometries returned null for beamHelixGeo');
+  }
+
+  const beamHelixMat = track(new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     uniforms: {
       uTime: { value: 0 },
       uFlux: { value: 0.1 },
-      uEnergy: { value: 0.4 },
+      uBeamEnergy: { value: 0.45 },
+      uHelixEnergy: { value: 0.4 },
       uRigGain: { value: 1.0 },
     },
     vertexShader: `
       attribute vec3 aTrackCol;
+      attribute float aIsHelix;
       varying vec2 vUv;
       varying vec3 vCol;
+      varying float vIsHelix;
       void main() {
         vUv = uv;
         vCol = aTrackCol;
+        vIsHelix = aIsHelix;
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }
     `,
@@ -769,24 +1032,34 @@ export function buildCernLhcScene(scene, library, options = {}) {
       precision highp float;
       uniform float uTime;
       uniform float uFlux;
-      uniform float uEnergy;
+      uniform float uBeamEnergy;
+      uniform float uHelixEnergy;
       uniform float uRigGain;
       varying vec2 vUv;
       varying vec3 vCol;
+      varying float vIsHelix;
 
       void main() {
+        if (vIsHelix < 0.5) {
+          float pulseA = pow(max(1e-5, sin((vUv.y * 10.0 - uTime * 7.5) * 3.14159)), 8.0);
+          float pulseB = pow(max(1e-5, sin((vUv.y * 10.0 + uTime * 7.5) * 3.14159)), 8.0);
+          vec3 col = vec3(0.36, 0.82, 1.25) * pulseA + vec3(1.35, 0.78, 0.30) * pulseB;
+          float a = clamp((pulseA + pulseB) * (0.62 + uBeamEnergy * 0.72), 0.0, 1.0);
+          gl_FragColor = vec4(col, a);
+          return;
+        }
         float head = fract(uTime * 0.72 + vUv.y * 3.7);
         float d = vUv.x - head;
         float trail = smoothstep(-0.48, 0.0, d) * (1.0 - smoothstep(0.0, 0.04, d));
-        float baseTrack = (1.0 - vUv.x) * (0.26 + uEnergy * 0.42);
+        float baseTrack = (1.0 - vUv.x) * (0.26 + uHelixEnergy * 0.42);
         float a = clamp((baseTrack + trail * (1.15 + uFlux * 1.25)) * uRigGain, 0.0, 1.45);
         gl_FragColor = vec4(vCol * a, min(1.0, a));
       }
     `,
   }));
-  const helixMesh = new THREE.Mesh(helixGeo, helixMat);
-  helixMesh.layers.set(REFLECTION_EXCLUDE_LAYER);
-  colliderGroup.add(helixMesh);
+  const beamHelixMesh = new THREE.Mesh(beamHelixGeo, beamHelixMat);
+  beamHelixMesh.layers.set(REFLECTION_EXCLUDE_LAYER);
+  colliderGroup.add(beamHelixMesh);
 
   // --- HDR Collision Vertex Plasma Core (spherical shell so World Normals stay clean!) ---
   const vertexCoreGeo = track(new THREE.SphereGeometry(0.95, 20, 16));
@@ -943,14 +1216,28 @@ export function buildCernLhcScene(scene, library, options = {}) {
   staticGunmetalParts.push(catwalkDeck);
   staticTitaniumParts.push(railBar);
 
-  // Batch all static collider wedges, rings, beam pipe, cavern ribs, and gantry members by shared PBR material
-  const titaniumBatch = mergeStaticLegacyObjects(colliderGroup, staticTitaniumParts, titaniumMat, track);
-  const copperBatch = mergeStaticLegacyObjects(colliderGroup, staticCopperParts, copperCoilMat, track);
-  mergeStaticLegacyObjects(colliderGroup, staticCobaltParts, cobaltCryoMat, track);
-  const gunmetalBatch = mergeStaticLegacyObjects(colliderGroup, staticGunmetalParts, gunmetalMat, track);
-  titaniumBatch?.layers.set(REFLECTION_EXCLUDE_LAYER);
-  copperBatch?.layers.set(REFLECTION_EXCLUDE_LAYER);
-  gunmetalBatch?.layers.set(REFLECTION_EXCLUDE_LAYER);
+  // Batch all static collider coils, rings, beam pipe, cavern ribs (ribMesh), and gantry members into 1 multi-finish PBR draw
+  const staticDetectorBatch = mergeMultiFinishPbrObjects(
+    colliderGroup,
+    [
+      ...staticTitaniumParts.map((mesh) => ({ mesh })),
+      ...staticCopperParts.map((mesh) => ({ mesh })),
+      ...staticCobaltParts.map((mesh) => ({ mesh })),
+      ...staticGunmetalParts.map((mesh) => ({ mesh })),
+    ],
+    {
+      usePhysical: false,
+      map: library.cyberFacade.map,
+      normalMap: library.cyberFacade.normalMap,
+      normalScale: 0.32,
+      envMapIntensity: 1.0,
+      perVertexExtras: true,
+      perVertexEnv: true,
+      customProgramCacheKey: 'cern-lhc-detector-pbr-v1',
+    },
+    track
+  );
+  staticDetectorBatch?.layers.set(REFLECTION_EXCLUDE_LAYER);
 
   const lookTarget = new THREE.Vector3(0.0, -0.55, -1.8);
 
@@ -996,13 +1283,11 @@ export function buildCernLhcScene(scene, library, options = {}) {
       calMat.uniforms.uCentroid.value = centroid;
       calMat.uniforms.uRigGain.value = rigGain * (1.0 + trans * 0.34);
 
-      beamCoreMat.uniforms.uTime.value = b.simTime;
-      beamCoreMat.uniforms.uEnergy.value = energy + trans * 0.95;
-
-      helixMat.uniforms.uTime.value = b.simTime;
-      helixMat.uniforms.uFlux.value = showerSnap;
-      helixMat.uniforms.uEnergy.value = energy + sub * 0.45;
-      helixMat.uniforms.uRigGain.value = rigGain;
+      beamHelixMat.uniforms.uTime.value = b.simTime;
+      beamHelixMat.uniforms.uBeamEnergy.value = energy + trans * 0.95;
+      beamHelixMat.uniforms.uFlux.value = showerSnap;
+      beamHelixMat.uniforms.uHelixEnergy.value = energy + sub * 0.45;
+      beamHelixMat.uniforms.uRigGain.value = rigGain;
 
       vertexCoreMat.uniforms.uTime.value = b.simTime;
       vertexCoreMat.uniforms.uSub.value = sub;
@@ -3443,9 +3728,6 @@ export function buildQuantumBlochScene(scene, library, options = {}) {
   const merRingA = new THREE.Mesh(track(new THREE.TorusGeometry(SPHERE_R * 1.12, 0.036, 14, 96)), cryoGoldMat);
   const merRingB = new THREE.Mesh(track(new THREE.TorusGeometry(SPHERE_R * 1.12, 0.036, 14, 96)), darkTitaniumMat);
   merRingB.rotation.y = Math.PI * 0.5;
-  eqRing.layers.set(REFLECTION_EXCLUDE_LAYER);
-  merRingA.layers.set(REFLECTION_EXCLUDE_LAYER);
-  merRingB.layers.set(REFLECTION_EXCLUDE_LAYER);
   blochGroup.add(eqRing, merRingA, merRingB);
 
   // 24 precision engraved degree tick lugs around the equatorial gold gimbal
@@ -3475,130 +3757,124 @@ export function buildQuantumBlochScene(scene, library, options = {}) {
   staticDarkTitaniumParts.push(axisShaft);
   staticCryoGoldParts.push(northPole, southPole);
 
-  // Batch all static dilution-fridge, pillar, coax, pedestal, innerWell, lug, and polar spire geometry into 1 draw call
-  const staticHardwareMat = track(new THREE.MeshPhysicalMaterial({
-    color: 0xffffff,
-    vertexColors: true,
-    roughness: 0.28,
-    metalness: 0.88,
-    clearcoat: 0.25,
-    normalMap: library.brushedMetal.normalMap,
-    normalScale: new THREE.Vector2(0.20, 0.20),
-    roughnessMap: library.brushedMetal.roughnessMap,
-  }));
+  // Batch all dilution-fridge, pillar, coax, pedestal, innerWell, lug, polar spire, and GPU-rotated gimbal rings into 1 multi-finish PBR draw
+  const gimbalUniforms = {
+    uGimbalCenter: { value: blochGroup.position.clone() },
+    uEqRotZ: { value: 0 },
+    uMerARotY: { value: 0 },
+    uMerBRotX: { value: 0 },
+  };
   const staticHardwareEntries = [
-    ...staticCryoGoldParts.map((mesh) => ({ mesh, useMaterialColor: true })),
-    ...staticDarkTitaniumParts.map((mesh) => ({ mesh, useMaterialColor: true })),
-    ...staticCopperCoaxParts.map((mesh) => ({ mesh, useMaterialColor: true })),
+    ...staticCryoGoldParts.map((mesh) => ({ mesh, attrs: { aRingId: [0.0] } })),
+    ...staticDarkTitaniumParts.map((mesh) => ({ mesh, attrs: { aRingId: [0.0] } })),
+    ...staticCopperCoaxParts.map((mesh) => ({ mesh, attrs: { aRingId: [0.0] } })),
+    { mesh: eqRing, attrs: { aRingId: [1.0] } },
+    { mesh: merRingA, attrs: { aRingId: [2.0] } },
+    { mesh: merRingB, attrs: { aRingId: [3.0] } },
   ];
-  const staticHardwareBatch = mergeStaticLegacyObjects(scene, staticHardwareEntries, staticHardwareMat, track);
+  const staticHardwareBatch = mergeMultiFinishPbrObjects(
+    scene,
+    staticHardwareEntries,
+    {
+      usePhysical: true,
+      normalMap: library.brushedMetal.normalMap,
+      normalScale: 0.24,
+      roughnessMap: library.brushedMetal.roughnessMap,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.0,
+      perVertexExtras: true,
+      extraUniforms: gimbalUniforms,
+      vertexDefs: `
+attribute float aRingId;
+uniform vec3 uGimbalCenter;
+uniform float uEqRotZ;
+uniform float uMerARotY;
+uniform float uMerBRotX;
+mat3 buildBlochGimbalRot(float ringId) {
+  if (ringId < 0.5) return mat3(1.0);
+  if (ringId < 1.5) {
+    float c = cos(uEqRotZ);
+    float s = sin(uEqRotZ);
+    return mat3(c, 0.0, s, 0.0, 1.0, 0.0, -s, 0.0, c);
+  }
+  if (ringId < 2.5) {
+    float c = cos(uMerARotY);
+    float s = sin(uMerARotY);
+    return mat3(c, 0.0, -s, 0.0, 1.0, 0.0, s, 0.0, c);
+  }
+  float c = cos(uMerBRotX);
+  float s = sin(uMerBRotX);
+  return mat3(1.0, 0.0, 0.0, 0.0, c, s, 0.0, -s, c);
+}`,
+      beginNormalExtra: `
+mat3 _gRot = buildBlochGimbalRot(aRingId);
+objectNormal = _gRot * objectNormal;
+#ifdef USE_TANGENT
+  objectTangent = _gRot * objectTangent;
+#endif`,
+      beginVertexExtra: `
+if (aRingId > 0.5) {
+  transformed = uGimbalCenter + _gRot * (transformed - uGimbalCenter);
+}`,
+      customProgramCacheKey: 'quantum-bloch-hardware-gimbal-v1',
+    },
+    track
+  );
   staticHardwareBatch?.layers.set(REFLECTION_EXCLUDE_LAYER);
 
-  // 2. Optical Glass Bloch Cavity Shell (Calibrated Fresnel + Latitude/Longitude Coordinate Etching)
-  const blochShellUniforms = {
+  // 2+3. Optical Glass Bloch Cavity Shell + Internal Multi-Lobed Quantum Orbital Probability Wavepacket (1 additive draw)
+  const blochShellSrcGeo = new THREE.SphereGeometry(SPHERE_R, 56, 42);
+  const spinorCoreSrcGeo = new THREE.SphereGeometry(0.72, 48, 36);
+  const blochShellNormGeo = normalizeLegacyGeometry(blochShellSrcGeo, null, { customFloatAttrs: { aIsSpinor: [0.0] } });
+  const spinorCoreNormGeo = normalizeLegacyGeometry(spinorCoreSrcGeo, null, { customFloatAttrs: { aIsSpinor: [1.0] } });
+  blochShellSrcGeo.dispose();
+  spinorCoreSrcGeo.dispose();
+  const blochCavityGeo = track(mergeGeometries([blochShellNormGeo, spinorCoreNormGeo], false));
+  blochShellNormGeo.dispose();
+  spinorCoreNormGeo.dispose();
+  if (!blochCavityGeo) {
+    throw new Error('buildQuantumBlochScene: mergeGeometries returned null for blochCavityGeo');
+  }
+
+  const blochCavityUniforms = {
     uTime: { value: 0 },
     uBlochDir: { value: new THREE.Vector3(0.5, 0.7, 0.5).normalize() },
     uAudioSpectrumTex: { value: library.noiseLut },
-    uEnergy: { value: 0.4 },
+    uShellEnergy: { value: 0.4 },
+    uSpinorEnergy: { value: 0.4 },
     uCentroid: { value: 0.5 },
   };
-  const blochShellMat = track(new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: false,
-    side: THREE.FrontSide,
-    blending: THREE.AdditiveBlending,
-    uniforms: blochShellUniforms,
-    vertexShader: `
-      varying vec3 vLocalDir;
-      varying vec3 vWorldN;
-      varying vec3 vWorldPos;
-      void main() {
-        vLocalDir = normalize(position);
-        vWorldN = normalize(mat3(modelMatrix) * normal);
-        vec4 wp = modelMatrix * vec4(position, 1.0);
-        vWorldPos = wp.xyz;
-        gl_Position = projectionMatrix * viewMatrix * wp;
-      }
-    `,
-    fragmentShader: `
-      precision highp float;
-      uniform float uTime;
-      uniform vec3 uBlochDir;
-      uniform sampler2D uAudioSpectrumTex;
-      uniform float uEnergy;
-      uniform float uCentroid;
-      varying vec3 vLocalDir;
-      varying vec3 vWorldN;
-      varying vec3 vWorldPos;
-      void main() {
-        vec3 N = normalize(vWorldN);
-        vec3 V = normalize(cameraPosition - vWorldPos);
-        float ndv = clamp(dot(N, V), 0.0, 1.0);
-        float fresnel = pow(max(1e-5, 1.0 - ndv), 3.2);
-
-        vec3 d = normalize(vLocalDir);
-        float theta = acos(clamp(d.y, -1.0, 1.0));
-        float phi = atan(d.z, d.x);
-
-        // Crisp anti-aliased spherical coordinate graticule lines
-        float latLine = smoothstep(0.955, 0.996, abs(cos(theta * 6.0)));
-        float lonLine = smoothstep(0.962, 0.996, abs(cos(phi * 6.0)));
-        float eqArg = d.y * 26.0;
-        float eqLine = exp(-eqArg * eqArg);
-        float grid = max(max(latLine, lonLine) * 0.45, eqLine * 0.85);
-
-        // Live quantum probability-amplitude interference wave centered on Bloch state vector
-        float stateAlign = dot(d, normalize(uBlochDir));
-        float spot = pow(max(1e-5, stateAlign), 12.0);
-        float spec = texture2D(uAudioSpectrumTex, vec2(clamp(theta / 3.14159, 0.02, 0.98), 0.5)).r;
-        float ripple = 0.5 + 0.5 * sin(acos(clamp(stateAlign, -1.0, 1.0)) * 16.0 - uTime * 3.8);
-
-        vec3 glassCol = mix(vec3(0.09, 0.48, 0.96), vec3(0.24, 0.86, 1.18), uCentroid);
-        vec3 goldCol = vec3(1.32, 0.88, 0.34);
-
-        vec3 col = glassCol * (fresnel * 0.72 + grid * (0.34 + spec * 0.45))
-                 + mix(glassCol, goldCol, 0.55) * spot * (0.95 + uEnergy * 0.85)
-                 + glassCol * ripple * fresnel * (0.20 + spec * 0.38);
-
-        float alpha = clamp(fresnel * 0.52 + grid * 0.36 + spot * 0.55, 0.0, 0.86);
-        gl_FragColor = vec4(clamp(col, vec3(0.0), vec3(6.0)), alpha);
-      }
-    `,
-  }));
-  const blochShell = new THREE.Mesh(track(new THREE.SphereGeometry(SPHERE_R, 56, 42)), blochShellMat);
-  blochGroup.add(blochShell);
-
-  // 3. Internal Multi-Lobed Quantum Orbital Probability Wavepacket (NaN-safe pow!)
-  const spinorUniforms = {
-    uTime: { value: 0 },
-    uEnergy: { value: 0.4 },
-    uAudioSpectrumTex: { value: library.noiseLut },
-    uBlochDir: { value: new THREE.Vector3(0.5, 0.7, 0.5).normalize() },
-  };
-  const spinorMat = track(new THREE.ShaderMaterial({
+  const blochCavityMat = track(new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
     side: THREE.DoubleSide,
     blending: THREE.AdditiveBlending,
-    uniforms: spinorUniforms,
+    uniforms: blochCavityUniforms,
     vertexShader: `
+      attribute float aIsSpinor;
       uniform float uTime;
-      uniform float uEnergy;
+      uniform float uSpinorEnergy;
       uniform sampler2D uAudioSpectrumTex;
       varying vec3 vDir;
       varying vec3 vWorldN;
       varying vec3 vWorldPos;
       varying float vOrbital;
+      varying float vIsSpinor;
       void main() {
+        vIsSpinor = aIsSpinor;
         vDir = normalize(position);
-        float th = acos(clamp(vDir.y, -1.0, 1.0));
-        float ph = atan(vDir.z, vDir.x);
-        float amp = texture2D(uAudioSpectrumTex, vec2(clamp(th / 3.14159, 0.03, 0.97), 0.5)).r;
-        float y32 = sin(th) * sin(th) * cos(th) * cos(3.0 * ph - uTime * 1.45);
-        float dz2 = 0.5 * (3.0 * vDir.y * vDir.y - 1.0);
-        float harmonic = y32 * 0.75 + dz2 * 0.32;
+        vec3 p = position;
+        float harmonic = 0.0;
+        if (aIsSpinor > 0.5) {
+          float th = acos(clamp(vDir.y, -1.0, 1.0));
+          float ph = atan(vDir.z, vDir.x);
+          float amp = texture2D(uAudioSpectrumTex, vec2(clamp(th / 3.14159, 0.03, 0.97), 0.5)).r;
+          float y32 = sin(th) * sin(th) * cos(th) * cos(3.0 * ph - uTime * 1.45);
+          float dz2 = 0.5 * (3.0 * vDir.y * vDir.y - 1.0);
+          harmonic = y32 * 0.75 + dz2 * 0.32;
+          p = position * (0.94 + (0.16 + uSpinorEnergy * 0.22 + amp * 0.20) * harmonic);
+        }
         vOrbital = harmonic;
-        vec3 p = position * (0.94 + (0.16 + uEnergy * 0.22 + amp * 0.20) * harmonic);
         vWorldN = normalize(mat3(modelMatrix) * normal);
         vec4 wp = modelMatrix * vec4(p, 1.0);
         vWorldPos = wp.xyz;
@@ -3609,32 +3885,70 @@ export function buildQuantumBlochScene(scene, library, options = {}) {
       precision highp float;
       uniform float uTime;
       uniform vec3 uBlochDir;
-      uniform float uEnergy;
+      uniform sampler2D uAudioSpectrumTex;
+      uniform float uShellEnergy;
+      uniform float uSpinorEnergy;
+      uniform float uCentroid;
       varying vec3 vDir;
       varying vec3 vWorldN;
       varying vec3 vWorldPos;
       varying float vOrbital;
+      varying float vIsSpinor;
       void main() {
         vec3 N = normalize(vWorldN);
         vec3 V = normalize(cameraPosition - vWorldPos);
+        vec3 d = normalize(vDir);
+
+        if (vIsSpinor < 0.5) {
+          if (!gl_FrontFacing) discard;
+          float ndv = clamp(dot(N, V), 0.0, 1.0);
+          float fresnel = pow(max(1e-5, 1.0 - ndv), 3.2);
+          float theta = acos(clamp(d.y, -1.0, 1.0));
+          float phi = atan(d.z, d.x);
+
+          // Crisp anti-aliased spherical coordinate graticule lines
+          float latLine = smoothstep(0.955, 0.996, abs(cos(theta * 6.0)));
+          float lonLine = smoothstep(0.962, 0.996, abs(cos(phi * 6.0)));
+          float eqArg = d.y * 26.0;
+          float eqLine = exp(-eqArg * eqArg);
+          float grid = max(max(latLine, lonLine) * 0.45, eqLine * 0.85);
+
+          // Live quantum probability-amplitude interference wave centered on Bloch state vector
+          float stateAlign = dot(d, normalize(uBlochDir));
+          float spot = pow(max(1e-5, stateAlign), 12.0);
+          float spec = texture2D(uAudioSpectrumTex, vec2(clamp(theta / 3.14159, 0.02, 0.98), 0.5)).r;
+          float ripple = 0.5 + 0.5 * sin(acos(clamp(stateAlign, -1.0, 1.0)) * 16.0 - uTime * 3.8);
+
+          vec3 glassCol = mix(vec3(0.09, 0.48, 0.96), vec3(0.24, 0.86, 1.18), uCentroid);
+          vec3 goldCol = vec3(1.32, 0.88, 0.34);
+
+          vec3 col = glassCol * (fresnel * 0.72 + grid * (0.34 + spec * 0.45))
+                   + mix(glassCol, goldCol, 0.55) * spot * (0.95 + uShellEnergy * 0.85)
+                   + glassCol * ripple * fresnel * (0.20 + spec * 0.38);
+
+          float alpha = clamp(fresnel * 0.52 + grid * 0.36 + spot * 0.55, 0.0, 0.86);
+          gl_FragColor = vec4(clamp(col, vec3(0.0), vec3(6.0)), alpha);
+          return;
+        }
+
         // NaN-safe clamp eliminates dark black-hole pixels inside bright spinor core!
         float rim = pow(max(1e-5, 1.0 - clamp(abs(dot(N, V)), 0.0, 1.0)), 2.6);
-        float th = acos(clamp(vDir.y, -1.0, 1.0));
-        float ph = atan(vDir.z, vDir.x);
+        float th = acos(clamp(d.y, -1.0, 1.0));
+        float ph = atan(d.z, d.x);
         float fringe = smoothstep(0.76, 0.98, abs(sin(th * 14.0 - uTime * 2.2) * cos(ph * 6.0 + uTime * 1.1)));
         float phaseSign = smoothstep(-0.22, 0.22, vOrbital);
         vec3 cCyan = vec3(0.14, 0.78, 1.38);
         vec3 cViolet = vec3(0.56, 0.32, 1.32);
         vec3 cGold = vec3(1.36, 0.88, 0.34);
         vec3 col = mix(cViolet, cCyan, phaseSign);
-        col = mix(col, cGold, pow(max(1e-5, dot(normalize(vDir), normalize(uBlochDir))), 4.0) * 0.72);
-        float intensity = (rim * 0.78 + fringe * 0.42 + abs(vOrbital) * 0.35) * (0.58 + uEnergy * 0.45);
+        col = mix(col, cGold, pow(max(1e-5, dot(d, normalize(uBlochDir))), 4.0) * 0.72);
+        float intensity = (rim * 0.78 + fringe * 0.42 + abs(vOrbital) * 0.35) * (0.58 + uSpinorEnergy * 0.45);
         gl_FragColor = vec4(clamp(col * intensity, vec3(0.0), vec3(6.0)), clamp(rim * 0.55 + fringe * 0.28, 0.0, 0.76));
       }
     `,
   }));
-  const spinorCore = new THREE.Mesh(track(new THREE.SphereGeometry(0.72, 48, 36)), spinorMat);
-  blochGroup.add(spinorCore);
+  const blochCavityMesh = new THREE.Mesh(blochCavityGeo, blochCavityMat);
+  blochGroup.add(blochCavityMesh);
 
   // 4. Articulated Glowing Bloch State-Vector Arrow (|psi> Needle + Tip + Equatorial Projection Ring, merged into 1 draw)
   const stateArrowGroup = new THREE.Group();
@@ -3772,23 +4086,19 @@ export function buildQuantumBlochScene(scene, library, options = {}) {
       _quatA.setFromUnitVectors(_upY, _vecA);
       stateArrowGroup.quaternion.copy(_quatA);
 
-      merRingA.rotation.y = b.slowTime * 0.24;
-      merRingB.rotation.x = Math.sin(b.slowTime * 0.18) * 0.22;
-      eqRing.rotation.z = Math.sin(b.slowTime * 0.15) * 0.06;
+      gimbalUniforms.uMerARotY.value = b.slowTime * 0.24;
+      gimbalUniforms.uMerBRotX.value = Math.sin(b.slowTime * 0.18) * 0.22;
+      gimbalUniforms.uEqRotZ.value = Math.sin(b.slowTime * 0.15) * 0.06;
 
-      blochShellUniforms.uTime.value = b.simTime;
-      blochShellUniforms.uBlochDir.value.copy(_vecA);
-      blochShellUniforms.uEnergy.value = macro + trans * 0.55;
-      blochShellUniforms.uCentroid.value = b.spectralCentroid ?? 0.5;
+      blochCavityUniforms.uTime.value = b.simTime;
+      blochCavityUniforms.uBlochDir.value.copy(_vecA);
+      blochCavityUniforms.uShellEnergy.value = macro + trans * 0.55;
+      blochCavityUniforms.uSpinorEnergy.value = macro + trans * 0.65;
+      blochCavityUniforms.uCentroid.value = b.spectralCentroid ?? 0.5;
       if (audioTextures?.spectrumTex) {
-        blochShellUniforms.uAudioSpectrumTex.value = audioTextures.spectrumTex;
-        spinorUniforms.uAudioSpectrumTex.value = audioTextures.spectrumTex;
+        blochCavityUniforms.uAudioSpectrumTex.value = audioTextures.spectrumTex;
         bandBarUniforms.uAudioSpectrumTex.value = audioTextures.spectrumTex;
       }
-
-      spinorUniforms.uTime.value = b.simTime;
-      spinorUniforms.uEnergy.value = macro + trans * 0.65;
-      spinorUniforms.uBlochDir.value.copy(_vecA);
 
       bandBarUniforms.uEnergy.value = macro + groove * 0.35;
       bandBarUniforms.uTime.value = b.simTime;

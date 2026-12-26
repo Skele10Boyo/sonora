@@ -190,10 +190,10 @@
 - [x] **Wave 1 Gate & Checkpoint:** Build/lint/test/verify-visuals exit `0` (`136/136`, `103` lint files), zero `MODULE_TYPELESS_PACKAGE_JSON` warnings, HTTP per-engine lazy-chunk Playwright gate (`browseReqs: []`, single-chunk fetches, `0` console/page/HTTP errors) + `file://` standalone boot gate passed, local commit on `kinetic-baseline`.
 
 ## Wave 2 — Legacy Draw-Call Compression (`<= 18`), Zero-GC Hot-Loop Audit & Auto GPU Self-Calibration
-- [ ] **Track 2A:** Compress `cin3d-sony-turntable` (`<= 16 / <= 7` scene draws, keeping UV-locked label, tonearm drag `0.34 -> 0.64 rad`, clickable controls, strobe, VFD meter), `cin3d-cern-lhc` (`<= 17 / <= 8`), and `cin3d-quantum-bloch` (`<= 17 / <= 8`).
-- [ ] **Track 2B:** Implement `GpuAutoCalibrator` + `ultra-120hz` tier (`p95 < 4.2ms` @ `>= 3840px`, clamp `< 6.5ms`) persisted to `localStorage` (`sonora.gpuCalibration.v1`) + 1-click **"Export Calibrated Profile"** button in `?bench=gpu` compatible with `scripts/ingest-gpu-telemetry.mjs`.
-- [ ] **Track 2C:** Zero-allocation `requestAnimationFrame` hot-path sweep across `cinema-engine.js`, `webgl-engine.js`, `audio-ballistics.js`, `eq-engine.js`, `app.js` + warm-frame zero-allocation unit test.
-- [ ] **Wave 2 Gate & Checkpoint:** Draw-call drops verified, Turntable drag/label-lock tests & `512x512` crops inspected, `30x` switch leak check (`Δgeo = 0, Δtex = 0`), local commit on `kinetic-baseline`.
+- [x] **Track 2A:** Compressed `cin3d-sony-turntable` **`23/14 -> 15/6`** scene draws (UV-locked `1024px` label, `2048x1552` silkscreen atlas, tonearm drag `0.28 -> 0.72 rad`, clickable `startStop`/`speed33`/`speed45`/`cue`, strobe, `512x96` VFD meter), `cin3d-cern-lhc` **`21/11 -> 16/7`**, and `cin3d-quantum-bloch` **`21/11 -> 17/7`**.
+- [x] **Track 2B:** Implemented `GpuAutoCalibrator` + `ultra-120hz` tier (`p95 < 4.2ms` @ `>= 3840px`, clamp `< 6.5ms`) persisted to `localStorage` (`sonora.gpuCalibration.v1`) + 1-click **"Export Calibrated Profile"** button (`#btnGpuExportCalibrated`) in `?bench=gpu` compatible with `scripts/ingest-gpu-telemetry.mjs`.
+- [x] **Track 2C:** Zero-allocation `requestAnimationFrame` hot-path sweep across `cinema-engine.js`, `webgl-engine.js`, `audio-ballistics.js`, `eq-engine.js`, `app.js` + 120-frame warm zero-allocation unit test (`0` `Float32Array`/`Uint8Array` allocs).
+- [x] **Wave 2 Gate & Checkpoint:** `143/143` tests passing, zero warnings, live SwiftShader draws verified, Turntable drag/buttons/label-lock & `512x512` crops inspected, `30x` switch leak check (`Δgeo = 0, Δtex = 0, contextLoss = 0`), local commit on `kinetic-baseline`.
 
 ## Wave 3 — Four New Pure-GPU Sound-Art Kinetic Flagships (`64 -> 68` Active Presets)
 - [ ] **`cin3d-wellenwanne-caustics`:** LFO Specular Wave Basin & Analytical Jacobian Refractive Caustics (`<= 20 / <= 6` draws, `kin >= 96`).

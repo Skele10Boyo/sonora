@@ -133,3 +133,165 @@ test('Sony PS-X75 anti-cheat structural invariants: UV-locked 1024px vinyl label
   assert.match(src, /onPointerUp\(/);
   assert.match(src, /getSceneMetrics\(/);
 });
+
+test('Sony PS-X75 compressed batching: <= 7 scene draws (6 exact), 10 interactive hit proxies, valid shader patches, and clean dispose', async () => {
+  const THREE = await import('three');
+  const { buildSonyTurntableScene } = await import('../app/renderer/cinema-sony-turntable.js');
+
+  const prevDocument = globalThis.document;
+  const noop = () => {};
+  const grad = { addColorStop: noop };
+  globalThis.document = {
+    createElement(tag) {
+      assert.equal(tag, 'canvas');
+      return {
+        width: 0,
+        height: 0,
+        getContext() {
+          return {
+            fillStyle: '', strokeStyle: '', lineWidth: 1, font: '', textAlign: '', textBaseline: '',
+            fillRect: noop, clearRect: noop, strokeRect: noop, beginPath: noop, closePath: noop,
+            moveTo: noop, lineTo: noop, quadraticCurveTo: noop, bezierCurveTo: noop,
+            arc: noop, ellipse: noop, fill: noop, stroke: noop, clip: noop, save: noop, restore: noop,
+            fillText: noop, drawImage: noop, translate: noop, scale: noop, rotate: noop, rect: noop,
+            createLinearGradient: () => grad, createRadialGradient: () => grad,
+            measureText: (t) => ({ width: String(t).length * 8 }),
+          };
+        },
+      };
+    },
+  };
+
+  const origGeoDispose = THREE.BufferGeometry.prototype.dispose;
+  const origTexDispose = THREE.Texture.prototype.dispose;
+  const origMatDispose = THREE.Material.prototype.dispose;
+  const disposedGeos = new Set();
+  const disposedTexs = new Set();
+  const disposedMats = new Set();
+  THREE.BufferGeometry.prototype.dispose = function () { disposedGeos.add(this); return origGeoDispose.call(this); };
+  THREE.Texture.prototype.dispose = function () { disposedTexs.add(this); return origTexDispose.call(this); };
+  THREE.Material.prototype.dispose = function () { disposedMats.add(this); return origMatDispose.call(this); };
+
+  try {
+    const scene = new THREE.Scene();
+    const dummyTex = new THREE.DataTexture(new Uint8Array(4), 1, 1);
+    const library = {
+      envRT: { texture: dummyTex },
+      brushedMetal: { normalMap: dummyTex, roughnessMap: dummyTex },
+      basalt: { normalMap: dummyTex },
+    };
+
+    const ctrl = buildSonyTurntableScene(scene, library, { renderer: null });
+    const visibleMeshes = [];
+    const interactiveProxies = [];
+    const liveGeos = new Set();
+    const liveMats = new Set();
+    const liveTexs = new Set();
+
+    scene.traverse((obj) => {
+      if (!obj.isMesh) return;
+      if (obj.visible && obj.material?.visible !== false) visibleMeshes.push(obj);
+      else if (obj.userData?.interactKind) interactiveProxies.push(obj);
+      if (obj.geometry) liveGeos.add(obj.geometry);
+      if (obj.material) {
+        liveMats.add(obj.material);
+        for (const val of Object.values(obj.material)) {
+          if (val?.isTexture) liveTexs.add(val);
+        }
+        const batchUniforms = obj.material.userData?.batchUniforms;
+        if (batchUniforms) {
+          for (const u of Object.values(batchUniforms)) {
+            if (u?.value?.isTexture) liveTexs.add(u.value);
+          }
+        }
+        if (obj.material.uniforms) {
+          for (const u of Object.values(obj.material.uniforms)) {
+            if (u?.value?.isTexture) liveTexs.add(u.value);
+          }
+        }
+      }
+    });
+    liveTexs.delete(dummyTex);
+
+    // Budget: <= 7 scene draws (guarantees <= 16 total draws with 9 shared post draws)
+    assert.ok(visibleMeshes.length <= 7, `Expected <= 7 visible scene meshes, got ${visibleMeshes.length}`);
+    assert.equal(visibleMeshes.length, 6, 'Expected exactly 6 batched visible scene meshes');
+    assert.equal(interactiveProxies.length, 10, 'All 7 buttons + pitch + 2 tonearm hit proxies must remain intact');
+
+    // Verify Three.js MeshPhysicalMaterial onBeforeCompile patches match ShaderLib.physical cleanly
+    for (const mat of liveMats) {
+      if (mat.isMeshPhysicalMaterial && typeof mat.onBeforeCompile === 'function') {
+        const shader = {
+          uniforms: {},
+          vertexShader: THREE.ShaderLib.physical.vertexShader,
+          fragmentShader: THREE.ShaderLib.physical.fragmentShader,
+        };
+        mat.onBeforeCompile(shader, null);
+        const key = mat.customProgramCacheKey();
+        assert.ok(shader.vertexShader.includes('vPbrParams = aPbrParams'), `${key}: missing vPbrParams`);
+        assert.ok(shader.fragmentShader.includes('roughnessFactor = clamp(vPbrParams.y'), `${key}: missing roughness patch`);
+        assert.ok(shader.fragmentShader.includes('metalnessFactor = clamp(vPbrParams.x'), `${key}: missing metalness patch`);
+        assert.ok(shader.fragmentShader.includes('irradiance += getIBLIrradiance( geometryNormal ) * vEnvInt'), `${key}: missing env patch`);
+        assert.equal((shader.vertexShader.match(/varying vec4 vPbrParams;/g) || []).length, 1);
+        assert.equal((shader.fragmentShader.match(/varying vec4 vPbrParams;/g) || []).length, 1);
+        for (const [label, code] of [['VS', shader.vertexShader], ['FS', shader.fragmentShader]]) {
+          assert.equal((code.match(/\{/g) || []).length, (code.match(/\}/g) || []).length, `${key} ${label} braces mismatch`);
+          assert.equal((code.match(/\(/g) || []).length, (code.match(/\)/g) || []).length, `${key} ${label} parens mismatch`);
+        }
+      }
+    }
+
+    const cam = new THREE.PerspectiveCamera(34, 16 / 9, 0.1, 100);
+    ctrl.update({
+      ballistics: { time: 2.5, energy: 0.6, bass: 0.7, mid: 0.5, high: 0.4, fastTransient: 0.3 },
+      audioData: { rmsL: 0.5, rmsR: 0.45 },
+      camera: cam,
+      yaw: 0,
+      pitch: 0,
+      aspect: 16 / 9,
+      dt: 1 / 60,
+      stageRig: 0,
+      colorTintHex: '#40e0ff',
+      colorTintStrength: 0.5,
+    });
+    const m0 = ctrl.getSceneMetrics();
+    assert.equal(m0.drawCalls, 6);
+
+    const mDrag = ctrl.onAction('dragTonearm', 0.75);
+    assert.ok(Math.abs(mDrag.trackProgress - 0.75) < 1e-4);
+    assert.equal(ctrl.onAction('pressButton', 'speed45').selectedRpm, 45);
+    assert.equal(ctrl.onAction('setPitch', 6.5).quartzLock, false);
+
+    ctrl.update({
+      ballistics: { time: 2.6, energy: 0.55, bass: 0.6, mid: 0.45, high: 0.35, fastTransient: 0.25 },
+      audioData: { rmsL: 0.4, rmsR: 0.4 },
+      camera: cam,
+      yaw: 0.1,
+      pitch: 0.05,
+      aspect: 16 / 9,
+      dt: 1 / 60,
+      stageRig: 1,
+      colorTintHex: '#ff9248',
+      colorTintStrength: 0,
+    });
+    const deckMesh = visibleMeshes.find((m) => m.material.customProgramCacheKey?.() === 'sony-deck-pbr-batch-v2');
+    assert.ok(deckMesh, 'Expected deckHardware batch mesh');
+    assert.ok(deckMesh.material.userData.batchUniforms.uBtnPress3.value < 0, 'Pressed button uniform must animate');
+    assert.ok(
+      Math.abs(deckMesh.material.userData.batchUniforms.uArmYaw.value - (-ctrl.getSceneMetrics().tonearmAngle)) < 1e-3,
+      'uArmYaw must stay synced to tonearm angle',
+    );
+    assert.ok(deckMesh.material.userData.batchUniforms.uPitchOffsetZ.value < 0, 'Pitch fader offset uniform must animate');
+
+    ctrl.dispose();
+    for (const g of liveGeos) assert.ok(disposedGeos.has(g), 'Every live geometry must be disposed');
+    for (const m of liveMats) assert.ok(disposedMats.has(m), 'Every live material must be disposed');
+    for (const t of liveTexs) assert.ok(disposedTexs.has(t), 'Every live texture must be disposed');
+    dummyTex.dispose();
+  } finally {
+    THREE.BufferGeometry.prototype.dispose = origGeoDispose;
+    THREE.Texture.prototype.dispose = origTexDispose;
+    THREE.Material.prototype.dispose = origMatDispose;
+    globalThis.document = prevDocument;
+  }
+});
