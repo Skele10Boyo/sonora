@@ -162,3 +162,56 @@
 
 ## Phase 3 — Push & Handoff
 - [x] Re-read contract, commit verified changes onto `kinetic-baseline`, `git push origin kinetic-baseline` (`main` + `bun.lock` untouched), output Agent Handoff & Next-Phase Inference Report.
+
+---
+
+# Overnight Phase 4 Marathon (Waves 1–5) — Gzip Standalone, Per-Engine Archive Chunks, Draw Compression, 4 Sound-Art Flagships, Full 68-Preset Audit & Chaos Soak
+
+**Baseline:** `origin/kinetic-baseline` @ `04c006fa9142a4b8214e5ec270fdf0560d5a2ecf` (`136/136` tests, `571` total = `64` active / `507` archived, `main` = `1e6520572c73e4dc2771109f0a86c5f0dd4278d6`).
+
+**Seven Locked Codebase Invariants:**
+1. GLSL3 signed squaring: `sqr(x)` strictly (never `safePow(x, 2.0)` on signed values) in `cinema-scenes-kinetic.js` / `cinema-scenes-soundart*.js`; `edge0 < edge1` in every `smoothstep()`.
+2. WebGL1 derivative guard: zero bare `\bfwidth\s*\(` in `webgl-engine.js`, `webgl-shaders-archive.js`, `optical-matrix-shaders.js`, `topo-shaders.js`.
+3. Exact catalog assembly: `[...PRESETS, ...WORLD_3D_PRESETS]`; regenerate `docs/UPGRADE_QUEUE.json` via `buildTierAuditReport(...)` + `npm run build` after preset/tier changes.
+4. Intact archived exports imported by `scripts/cinema3d.test.mjs`, `scripts/metro-monorail.test.mjs`, `scripts/orbital-observatory.test.mjs`.
+5. Synthetic `SonoraWebGLEngine.render()` frames populate `freqMain`, `specSmooth`, `timeL`, `timeR`, `rmsLin`, `bass`, `mid`, `high`.
+6. VM Lock & Branch Hygiene: no `bun install --frozen-lockfile`, no `bun.lock` edits, never touch `main` (`npm install --no-package-lock` only).
+7. 2D Deck Plate-Cache & Bulk-Blit Rule: static faceplates via `deckPlateCache.getOrRender(...)`; dynamic matrices/waterfalls/VFDs via `ImageData` or offscreen sprite blits (no per-cell `fillStyle` / `shadowBlur` loops).
+
+## Phase 0 — Baseline Sync & Contract
+- [x] Sync `kinetic-baseline` @ `04c006fa9142a4b8214e5ec270fdf0560d5a2ecf` (`main` untouched @ `1e6520572c73e4dc2771109f0a86c5f0dd4278d6`).
+- [x] Bootstrap `node_modules/` via `npm install --no-package-lock` and confirm `npm run build && npm run lint && npm test && node scripts/verify-visuals.mjs` exit `0` (`136/136`).
+- [x] Add Overnight Phase 4 Marathon (Waves 1–5) checklist to `docs/SONORA_EXECUTION_CONTRACT.md`.
+
+## Wave 1 — Standalone Gzip-Stream (`<= 1.45 MB`), 3 Per-Engine HTTP Archive Chunks & Zero Module Warnings
+- [x] **Track 1A (`app/build-preview.mjs`):** Lexer-safe GLSL template-literal minifier (preserving `/*__SONORA_USER_GLSL__*/`, `#version 300 es`, and preprocessor newlines) + `zlib.gzipSync(..., { level: 9 })` Base64 self-extracting `DecompressionStream('gzip')` bootstrap exposing `window.__SONORA_BOOT_READY__` (**`1,146,054` bytes / `1.09 MiB`**, 60.3% smaller than `2,886,091`).
+- [x] **Track 1B (`app/build-preview.mjs`, `app/renderer/archive-loader.js`, `app/renderer/preset-thumbnails.js`, `server.mjs`):** Split single `sonora-archive-chunk.js` into 3 independent HTTP chunks (`sonora-archive-webgl.js` `521,437 B`, `sonora-archive-cinema.js` `618,359 B`, `sonora-archive-canvas.js` `1,402,735 B`), `0` chunk bytes transferred when browsing/searching Archive (procedural archive thumbnails), single-engine lazy fetch on select with `_mountSeq` race guard, `file://` graceful hide/redirect.
+- [x] **Track 1C (`app/package.json`, `app/main.js`, `app/renderer/app.js`, `scripts/verify-visuals.mjs`):** Add `"type": "module"` to `app/package.json`, update `app/main.js` to ESM with zero Node warnings, wire per-engine loader into `app.js`, update `verify-visuals.mjs` to gunzip & validate `#sonora-gz-payload` + 3 sibling chunks, `git rm -f sonora-archive-chunk.js`.
+- [x] **Wave 1 Gate & Checkpoint:** Build/lint/test/verify-visuals exit `0` (`136/136`, `103` lint files), zero `MODULE_TYPELESS_PACKAGE_JSON` warnings, HTTP per-engine lazy-chunk Playwright gate (`browseReqs: []`, single-chunk fetches, `0` console/page/HTTP errors) + `file://` standalone boot gate passed, local commit on `kinetic-baseline`.
+
+## Wave 2 — Legacy Draw-Call Compression (`<= 18`), Zero-GC Hot-Loop Audit & Auto GPU Self-Calibration
+- [ ] **Track 2A:** Compress `cin3d-sony-turntable` (`<= 16 / <= 7` scene draws, keeping UV-locked label, tonearm drag `0.34 -> 0.64 rad`, clickable controls, strobe, VFD meter), `cin3d-cern-lhc` (`<= 17 / <= 8`), and `cin3d-quantum-bloch` (`<= 17 / <= 8`).
+- [ ] **Track 2B:** Implement `GpuAutoCalibrator` + `ultra-120hz` tier (`p95 < 4.2ms` @ `>= 3840px`, clamp `< 6.5ms`) persisted to `localStorage` (`sonora.gpuCalibration.v1`) + 1-click **"Export Calibrated Profile"** button in `?bench=gpu` compatible with `scripts/ingest-gpu-telemetry.mjs`.
+- [ ] **Track 2C:** Zero-allocation `requestAnimationFrame` hot-path sweep across `cinema-engine.js`, `webgl-engine.js`, `audio-ballistics.js`, `eq-engine.js`, `app.js` + warm-frame zero-allocation unit test.
+- [ ] **Wave 2 Gate & Checkpoint:** Draw-call drops verified, Turntable drag/label-lock tests & `512x512` crops inspected, `30x` switch leak check (`Δgeo = 0, Δtex = 0`), local commit on `kinetic-baseline`.
+
+## Wave 3 — Four New Pure-GPU Sound-Art Kinetic Flagships (`64 -> 68` Active Presets)
+- [ ] **`cin3d-wellenwanne-caustics`:** LFO Specular Wave Basin & Analytical Jacobian Refractive Caustics (`<= 20 / <= 6` draws, `kin >= 96`).
+- [ ] **`cin3d-xy-vector-oscilloscope`:** Stereo XY Lissajous Electron-Beam Synthesizer (`4,096` Hermite micro-segments, inverse velocity dwell intensity, `<= 20 / <= 6` draws, `kin >= 96`).
+- [ ] **`cin3d-protrude-flow-ferro`:** Dual-Pole Breathing Ferrofluid Sculptures (helical phyllotaxis spikes, `F0 = 0.92`, `PMREMGenerator` softbox, `<= 20 / <= 6` draws, `kin >= 96`).
+- [ ] **`cin3d-synchromy-light-organ`:** 64-Band Optical Sound-on-Film Light Organ (pre-fold Euclidean AA, zero 5K moiré, `planar-reflection.js`, `<= 20 / <= 6` draws, `kin >= 96`).
+- [ ] Wire into `presets.js`, `catalog-tiers.js`, `cinema-scenes.js`, `cinema-engine.js`, `preset-thumbnails.js`, `docs/UPGRADE_QUEUE.json`, `scripts/kinetic-flagships.test.mjs`, and catalog tests.
+- [ ] **Wave 3 Gate & Checkpoint:** `3840x1440` / `1600x1200` / `900x1200` + four `512x512` crops per preset visually inspected, draw-call/transient/whiteout/NaN gates passed, local commit on `kinetic-baseline`.
+
+## Wave 4 — Exhaustive 68-Preset Individualized Audit & Studio UX Polish
+- [ ] **Track 4A:** Audit & polish all `15/15` active `webgl2` shaders across `900x1200`, `1600x1200`, `3840x1440` under Silence, Peak Transient, and 3 Color Tray tints (isotropic UV, transient delta, shadow protection, zero bare `fwidth(`).
+- [ ] **Track 4B:** Audit & optimize all `31/31` active 2D hardware decks to **`<= 0.15ms`** warm CPU frame time (`1920x1080@2x` & `3840x1440`), zero `900x1200` clipping, pre-rendered phosphor strips / bulk blits.
+- [ ] **Track 4C:** Tactile studio keyboard shortcuts (`[`, `]`, `ArrowLeft`/`ArrowRight`, `E`, `C`, `V`, `F`, `Shift+G` live zero-GC telemetry micro-pill) with input-focus guards + versioned corrupt-JSON-safe `localStorage` persistence.
+- [ ] **Wave 4 Gate & Checkpoint:** All `68/68` presets audited, `31/31` 2D decks `<= 0.15ms`, keyboard & top-bar `390px–5120px` Playwright tests passed, local commit on `kinetic-baseline`.
+
+## Wave 5 — Chaos Fuzzing, 120-Switch Memory Soak, Contact Sheets & Final Push
+- [ ] Create `scripts/overnight-stress.test.mjs` pathological audio fuzzer (`0` NaNs, `0` uncaught exceptions, `0` `_lastSoftMode` stalls) + 7-invariant programmatic audit.
+- [ ] Run `120`-switch cross-engine/resize/EQ/tint Playwright soak (`68` active + `6` lazy HTTP archive presets; `Δgeo = 0, Δtex = 0, contextLoss = 0, consoleErrors = 0, pageErrors = 0`, `22/22 <= 26` draws, `>= 20/22 <= 20` draws, standalone `<= 1,600,000` bytes).
+- [ ] Generate & inspect final overview contact sheets + representative `512x512` 1:1 crops across all `68` active presets.
+- [ ] Clean final `npm run build && npm run lint && npm test && node scripts/verify-visuals.mjs`, confirm `main` + `bun.lock` untouched and clean `git status`, commit Wave 5, `git push origin kinetic-baseline`, and deliver full Handoff Report.
+

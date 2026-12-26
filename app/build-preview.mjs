@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
+import zlib from 'node:zlib';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -47,6 +48,99 @@ function isIdentPart(ch) {
   return isIdentStart(ch) || (ch >= '0' && ch <= '9');
 }
 
+const GLSL_USER_MARKER = '/*__SONORA_USER_GLSL__*/';
+const GLSL_MARKER_RE = /#version 300 es|gl_FragColor|gl_Position|void main|uniform |varying |highp |mediump |#ifdef GL_|vec3 |vec4 |layout\(/;
+const GLSL_PREPROC_RE = /^\s*#(?:version|ifdef|ifndef|if|elif|else|endif|define|undef|extension|pragma|error|line)\b/;
+
+function isGlslTemplateChunk(rawContent) {
+  return GLSL_MARKER_RE.test(rawContent);
+}
+
+/**
+ * Minifies static GLSL chunks inside JS template literals:
+ * - Preserves /*__SONORA_USER_GLSL__*\/ verbatim using a unique placeholder during comment stripping
+ * - Strips all other // and /* ... *\/ comments in a single pass
+ * - Trims horizontal indentation/trailing spaces, drops empty lines, collapses [ \t]{2,} -> ' '
+ * - Preserves #version 300 es at index 0 (zero leading whitespace) and keeps every preprocessor
+ *   directive on its own line; preserves boundary whitespace/newlines next to ${...} interpolations
+ */
+function minifyGlslTemplateLiteral(rawContent, { hasPrevExpr = false, hasNextExpr = false } = {}) {
+  if (!rawContent) return '';
+  const normalized = rawContent.replace(/\r\n?/g, '\n');
+
+  let placeholder = '__SONORA_KEEP_USER_GLSL_MARKER__';
+  while (normalized.includes(placeholder)) {
+    placeholder += '_X';
+  }
+  const hadUserMarker = normalized.includes(GLSL_USER_MARKER);
+
+  const stripped = normalized.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (m) => {
+    if (m === GLSL_USER_MARKER) return placeholder;
+    if (m.startsWith('//')) return '';
+    return m.includes('\n') ? '\n' : ' ';
+  });
+
+  const rawLines = stripped.split('\n');
+  const lines = [];
+  for (let idx = 0; idx < rawLines.length; idx++) {
+    let line = rawLines[idx];
+    const isFirst = idx === 0;
+    const isLast = idx === rawLines.length - 1;
+    const keepLeadSpace = hasPrevExpr && isFirst && /^[ \t]/.test(line);
+    const keepTrailSpace = hasNextExpr && isLast && /[ \t]$/.test(line);
+    line = line.replace(/^[ \t]+|[ \t]+$/g, '');
+    if (!line) {
+      if ((keepLeadSpace || keepTrailSpace) && lines.length === 0 && rawLines.length === 1) {
+        lines.push(' ');
+      }
+      continue;
+    }
+    line = line.replace(/[ \t]{2,}/g, ' ');
+    if (keepLeadSpace && !GLSL_PREPROC_RE.test(line)) {
+      line = ' ' + line;
+    }
+    if (keepTrailSpace) {
+      line = line + ' ';
+    }
+    lines.push(line);
+  }
+
+  let out = lines.join('\n');
+  if (out) {
+    const firstLine = lines[0];
+    const lastLine = lines[lines.length - 1];
+    const startsWithVersion = /^\s*#version\b/.test(firstLine);
+
+    if (!startsWithVersion) {
+      const rawStartsWithNl = /^[ \t]*\n/.test(stripped);
+      if (
+        rawStartsWithNl
+        && (hasPrevExpr || GLSL_PREPROC_RE.test(firstLine) || firstLine.includes(placeholder))
+      ) {
+        out = '\n' + out;
+      }
+    } else {
+      out = out.replace(/^\s+/, '');
+    }
+
+    const rawEndsWithNl = /\n[ \t]*$/.test(stripped);
+    if (rawEndsWithNl && (hasNextExpr || GLSL_PREPROC_RE.test(lastLine))) {
+      out = out + '\n';
+    }
+  } else {
+    if ((hasPrevExpr || hasNextExpr) && normalized.includes('\n')) {
+      out = '\n';
+    } else if (hasPrevExpr && hasNextExpr && /[ \t]/.test(normalized)) {
+      out = ' ';
+    }
+  }
+
+  if (hadUserMarker) {
+    out = out.replaceAll(placeholder, GLSL_USER_MARKER);
+  }
+  return out;
+}
+
 /**
  * Lexer-safe JS compactor: tracks single/double strings, nested template literals (${...}),
  * regex literals vs division, single/block comments, preserves ALL ASI-significant newlines,
@@ -58,8 +152,9 @@ function compactJsLexerSafe(code) {
   let i = 0;
 
   // Mode stack: 'code' or 'template'
-  // For 'code' entries inside template `${...}`, track braceDepth.
+  // For 'code' entries inside template `${...}`, track braceDepth and whether the template is GLSL.
   const templateBraceStack = [];
+  const templateIsGlslStack = [];
   const parenCondStack = [];
   let braceDepth = 0;
   let canStartRegex = true;
@@ -152,7 +247,7 @@ function compactJsLexerSafe(code) {
 
     // Template literal (supports nested ${...})
     if (ch === '`') {
-      let start = i;
+      const start = i;
       i++;
       while (i < len) {
         const tc = code[i];
@@ -161,16 +256,26 @@ function compactJsLexerSafe(code) {
           continue;
         }
         if (tc === '`') {
+          const rawContent = code.slice(start + 1, i);
           i++;
-          emitCodeText(code.slice(start, i));
+          const outChunk = isGlslTemplateChunk(rawContent)
+            ? minifyGlslTemplateLiteral(rawContent, { hasPrevExpr: false, hasNextExpr: false })
+            : rawContent;
+          emitCodeText('`' + outChunk + '`');
           canStartRegex = false;
           lastWord = '';
           break;
         }
         if (tc === '$' && code[i + 1] === '{') {
+          const rawContent = code.slice(start + 1, i);
           i += 2;
-          emitCodeText(code.slice(start, i));
+          const isGlsl = isGlslTemplateChunk(rawContent);
+          const outChunk = isGlsl
+            ? minifyGlslTemplateLiteral(rawContent, { hasPrevExpr: false, hasNextExpr: true })
+            : rawContent;
+          emitCodeText('`' + outChunk + '${');
           templateBraceStack.push(braceDepth);
+          templateIsGlslStack.push(isGlsl);
           braceDepth++;
           canStartRegex = true;
           lastWord = '';
@@ -250,7 +355,8 @@ function compactJsLexerSafe(code) {
       braceDepth--;
       if (templateBraceStack.length > 0 && braceDepth === templateBraceStack[templateBraceStack.length - 1]) {
         templateBraceStack.pop();
-        let start = i;
+        const wasGlsl = templateIsGlslStack.pop() || false;
+        const start = i;
         i++; // consume '}'
         while (i < len) {
           const tc = code[i];
@@ -259,16 +365,27 @@ function compactJsLexerSafe(code) {
             continue;
           }
           if (tc === '`') {
+            const rawContent = code.slice(start + 1, i);
             i++;
-            emitCodeText(code.slice(start, i));
+            const isGlsl = wasGlsl || isGlslTemplateChunk(rawContent);
+            const outChunk = isGlsl
+              ? minifyGlslTemplateLiteral(rawContent, { hasPrevExpr: true, hasNextExpr: false })
+              : rawContent;
+            emitCodeText('}' + outChunk + '`');
             canStartRegex = false;
             lastWord = '';
             break;
           }
           if (tc === '$' && code[i + 1] === '{') {
+            const rawContent = code.slice(start + 1, i);
             i += 2;
-            emitCodeText(code.slice(start, i));
+            const isGlsl = wasGlsl || isGlslTemplateChunk(rawContent);
+            const outChunk = isGlsl
+              ? minifyGlslTemplateLiteral(rawContent, { hasPrevExpr: true, hasNextExpr: true })
+              : rawContent;
+            emitCodeText('}' + outChunk + '${');
             templateBraceStack.push(braceDepth);
+            templateIsGlslStack.push(isGlsl);
             braceDepth++;
             canStartRegex = true;
             lastWord = '';
@@ -361,59 +478,100 @@ function resolveImport(fromFile, spec) {
   return direct;
 }
 
-const ARCHIVE_LOADER_HTTP_CHUNK = `let _loading = false;
-let _loadPromise = null;
+const ARCHIVE_LOADER_HTTP_CHUNK = `const _loading = { webgl: false, cinema: false, canvas: false };
+const _promises = { webgl: null, cinema: null, canvas: null };
+const _unavailable = { webgl: false, cinema: false, canvas: false };
 
-function markArchiveUnavailable() {
+export function resolveArchiveEngineKind(presetOrEngine) {
+  const raw = typeof presetOrEngine === 'string'
+    ? presetOrEngine
+    : (presetOrEngine && typeof presetOrEngine === 'object' ? presetOrEngine.engine : '');
+  const eng = String(raw || '').trim().toLowerCase();
+  if (eng === 'webgl' || eng === 'webgl2') return 'webgl';
+  if (eng === 'cinema3d' || eng === 'cinema') return 'cinema';
+  return 'canvas';
+}
+
+function normalizeKind(kind) {
+  return resolveArchiveEngineKind(kind);
+}
+
+function markArchiveUnavailable(kind) {
   if (typeof window === 'undefined') return;
-  window.__SONORA_ARCHIVE_CHUNK_UNAVAILABLE__ = true;
+  if (kind) {
+    _unavailable[kind] = true;
+    window.__SONORA_ARCHIVE_UNAVAILABLE_ENGINES__ = window.__SONORA_ARCHIVE_UNAVAILABLE_ENGINES__ || {};
+    window.__SONORA_ARCHIVE_UNAVAILABLE_ENGINES__[kind] = true;
+    if (_unavailable.webgl && _unavailable.cinema && _unavailable.canvas) {
+      window.__SONORA_ARCHIVE_CHUNK_UNAVAILABLE__ = true;
+    }
+  } else {
+    window.__SONORA_ARCHIVE_CHUNK_UNAVAILABLE__ = true;
+  }
   try {
     if (typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
-      window.dispatchEvent(new CustomEvent('sonora:archive-unavailable'));
+      window.dispatchEvent(new CustomEvent('sonora:archive-unavailable', { detail: { engine: kind || null } }));
     }
   } catch {}
 }
 
-export function isArchiveAvailable() {
+export function isArchiveAvailable(kind) {
   if (typeof window === 'undefined') return true;
   if (window.__SONORA_ARCHIVE_CHUNK_UNAVAILABLE__ === true) return false;
+  if (kind !== undefined) {
+    const k = normalizeKind(kind);
+    if (_unavailable[k] || (window.__SONORA_ARCHIVE_UNAVAILABLE_ENGINES__ && window.__SONORA_ARCHIVE_UNAVAILABLE_ENGINES__[k] === true)) {
+      return false;
+    }
+  }
   const proto = window.location && window.location.protocol;
   return proto === 'http:' || proto === 'https:';
 }
 
-export function isArchiveLoaded() {
-  return Boolean(typeof window !== 'undefined' && window.__SONORA_ARCHIVE_CHUNK_LOADED__);
+export function isArchiveEngineLoaded(kind) {
+  const k = normalizeKind(kind);
+  return Boolean(
+    typeof window !== 'undefined'
+    && window.__SONORA_ARCHIVE_LOADED_ENGINES__
+    && window.__SONORA_ARCHIVE_LOADED_ENGINES__[k] === true
+  );
 }
 
-export function isArchiveLoading() {
-  return _loading;
+export function isArchiveLoadedForPreset(presetOrEngine) {
+  return isArchiveEngineLoaded(resolveArchiveEngineKind(presetOrEngine));
 }
 
-export function ensureArchiveLoaded() {
-  if (isArchiveLoaded()) return Promise.resolve(true);
-  if (!isArchiveAvailable()) return Promise.resolve(false);
-  if (_loadPromise) return _loadPromise;
+export function isArchiveEngineLoading(kind) {
+  return Boolean(_loading[normalizeKind(kind)]);
+}
+
+export function loadArchiveEngine(kind) {
+  const k = normalizeKind(kind);
+  if (isArchiveEngineLoaded(k)) return Promise.resolve(true);
+  if (!isArchiveAvailable(k)) return Promise.resolve(false);
+  if (_promises[k]) return _promises[k];
   if (typeof document === 'undefined' || !document.head) return Promise.resolve(false);
 
-  _loading = true;
-  _loadPromise = new Promise((resolve) => {
+  _loading[k] = true;
+  _promises[k] = new Promise((resolve) => {
     const script = document.createElement('script');
-    script.src = './sonora-archive-chunk.js';
+    script.src = './sonora-archive-' + k + '.js';
     script.async = true;
 
     const finalize = () => {
-      const ok = Boolean(window.__SONORA_ARCHIVE_CHUNK_LOADED__ === true);
-      _loading = false;
-      if (!ok) _loadPromise = null;
+      const ok = isArchiveEngineLoaded(k);
+      _loading[k] = false;
+      if (!ok) _promises[k] = null;
       resolve(ok);
     };
 
     script.onload = () => {
-      const ready = window.__SONORA_ARCHIVE_READY__;
+      const ready = window.__SONORA_ARCHIVE_READY_BY_ENGINE__
+        && window.__SONORA_ARCHIVE_READY_BY_ENGINE__[k];
       if (ready && typeof ready.then === 'function') {
         ready.then(finalize, () => {
-          _loading = false;
-          _loadPromise = null;
+          _loading[k] = false;
+          _promises[k] = null;
           resolve(false);
         });
       } else {
@@ -422,25 +580,47 @@ export function ensureArchiveLoaded() {
     };
 
     script.onerror = () => {
-      _loading = false;
-      _loadPromise = null;
+      _loading[k] = false;
+      _promises[k] = null;
       try { script.remove(); } catch {}
-      markArchiveUnavailable();
+      markArchiveUnavailable(k);
       resolve(false);
     };
 
     try {
       document.head.appendChild(script);
     } catch {
-      _loading = false;
-      _loadPromise = null;
+      _loading[k] = false;
+      _promises[k] = null;
       try { script.remove(); } catch {}
-      markArchiveUnavailable();
+      markArchiveUnavailable(k);
       resolve(false);
     }
   });
 
-  return _loadPromise;
+  return _promises[k];
+}
+
+export function ensureArchiveForPreset(presetOrEngine) {
+  return loadArchiveEngine(resolveArchiveEngineKind(presetOrEngine));
+}
+
+export function isArchiveLoaded() {
+  return isArchiveEngineLoaded('webgl') && isArchiveEngineLoaded('cinema') && isArchiveEngineLoaded('canvas');
+}
+
+export function isArchiveLoading() {
+  return _loading.webgl || _loading.cinema || _loading.canvas;
+}
+
+export function ensureArchiveLoaded() {
+  if (isArchiveLoaded()) return Promise.resolve(true);
+  if (!isArchiveAvailable()) return Promise.resolve(false);
+  return Promise.all([
+    loadArchiveEngine('webgl'),
+    loadArchiveEngine('cinema'),
+    loadArchiveEngine('canvas'),
+  ]).then((results) => results.every(Boolean));
 }
 `;
 
@@ -688,96 +868,269 @@ finalHtml = finalHtml.replace(
   /<script\s+type="importmap">[\s\S]*?<\/script>\s*/i,
   ''
 );
-finalHtml = finalHtml.replace(
-  '<script type="module" src="./app.js"></script>',
-  () => `<script>\n${bundledJs}\n</script>`
-);
+
+let gzStats = null;
+if (!fullArchive) {
+  const rawBundledJsBytes = Buffer.byteLength(bundledJs, 'utf8');
+  const gzBuffer = zlib.gzipSync(Buffer.from(bundledJs, 'utf8'), { level: 9 });
+  const gzBytes = gzBuffer.length;
+  const gzBase64 = gzBuffer.toString('base64');
+  const gzBase64Bytes = Buffer.byteLength(gzBase64, 'utf8');
+
+  const inlineBootstrapJs =
+    '(function(){"use strict";' +
+    'var t0=typeof performance!=="undefined"?performance.now():Date.now();' +
+    'window.__SONORA_BOOT_READY__=new Promise(function(resolve,reject){' +
+    'try{' +
+    'var el=document.getElementById("sonora-gz-payload");' +
+    'if(!el)throw new Error("Missing sonora-gz-payload");' +
+    'var bin=atob(el.textContent.trim());' +
+    'var len=bin.length,bytes=new Uint8Array(len);' +
+    'for(var i=0;i<len;i++)bytes[i]=bin.charCodeAt(i);' +
+    'var stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));' +
+    'new Response(stream).text().then(function(jsCode){' +
+    'var t1=typeof performance!=="undefined"?performance.now():Date.now();' +
+    'window.__SONORA_GZIP_DECODE_MS__=+(t1-t0).toFixed(2);' +
+    'try{el.remove();}catch(_){}' +
+    'var s=document.createElement("script");' +
+    's.text=jsCode;' +
+    '(document.head||document.documentElement).appendChild(s);' +
+    'if(window.sonora&&window.__SONORA_MODS__){resolve(window.sonora);}' +
+    'else{var e=new Error("Sonora boot incomplete: missing window.sonora or window.__SONORA_MODS__");console.error("[Sonora Boot]",e);reject(e);}' +
+    '},function(err){console.error("[Sonora Boot] Decompression failed:",err);reject(err);});' +
+    '}catch(err){console.error("[Sonora Boot] Bootstrap failed:",err);reject(err);}' +
+    '});' +
+    '})();';
+  new vm.Script(inlineBootstrapJs, { filename: 'sonora-gz-bootstrap.js' });
+
+  finalHtml = finalHtml.replace(
+    '<script type="module" src="./app.js"></script>',
+    () => `<script id="sonora-gz-payload" type="text/plain">${gzBase64}</script>\n<script>${inlineBootstrapJs}</script>`
+  );
+  gzStats = { rawBundledJsBytes, gzBytes, gzBase64Bytes };
+} else {
+  finalHtml = finalHtml.replace(
+    '<script type="module" src="./app.js"></script>',
+    () => `<script>\n${bundledJs}\n</script>`
+  );
+}
 
 const totalBytes = Buffer.byteLength(finalHtml);
 
-let archiveChunkInfo = null;
+const WEBGL_ARCHIVE_SPECS = new Set(['./webgl-shaders-archive.js']);
+const CINEMA_ARCHIVE_SPECS = new Set([
+  './cinema-scenes-archive-core.js',
+  './cinema-scenes-batch1.js',
+  './cinema-scenes-fluid.js',
+  './cinema-scenes-rebuilds.js',
+  './cinema-scenes-batch3.js',
+  './cinema-scenes-batch4.js',
+  './cinema-scenes-batch5.js',
+  './cinema-scenes-batch6.js',
+]);
+
+function buildEngineRegistrationJs(kind) {
+  if (kind === 'webgl') {
+    return `
+const { SonoraWebGLEngine } = __mods['webgl-engine.js'];
+const { COMMON_HEADER, VOXEL_STRAND_GLSL } = SonoraWebGLEngine.getCommonShaderDeps();
+SonoraWebGLEngine.registerArchivedShaders(
+  __mods['webgl-shaders-archive.js'].buildArchivedWebGLShaders(COMMON_HEADER, VOXEL_STRAND_GLSL)
+);
+`;
+  }
+  if (kind === 'cinema') {
+    return `
+const { registerArchivedCinemaBuilders } = __mods['cinema-scenes.js'];
+const cinCore = __mods['cinema-scenes-archive-core.js'];
+const cinBatch1 = __mods['cinema-scenes-batch1.js'];
+const cinFluid = __mods['cinema-scenes-fluid.js'];
+const cinRebuilds = __mods['cinema-scenes-rebuilds.js'];
+const cinBatch3 = __mods['cinema-scenes-batch3.js'];
+const cinBatch4 = __mods['cinema-scenes-batch4.js'];
+const cinBatch5 = __mods['cinema-scenes-batch5.js'];
+const cinBatch6 = __mods['cinema-scenes-batch6.js'];
+registerArchivedCinemaBuilders({
+  'caldera-infrasound': cinCore.buildCalderaInfrasoundScene,
+  'theia-impact': cinCore.buildTheiaImpactScene,
+  'neon-rain': cinBatch1.buildNeonRainScene,
+  'iceland-aurora': cinBatch1.buildIcelandAuroraScene,
+  'solar-eclipse': cinBatch1.buildSolarEclipseScene,
+  'dolomites-alpenglow': cinBatch1.buildDolomitesAlpenglowScene,
+  'sahara-dunes': cinBatch1.buildSaharaDunesScene,
+  'abyssal-ink-gold': cinFluid.buildAbyssalInkGoldScene,
+  'pelagic-swell': cinFluid.buildPelagicSwellScene,
+  'supercell-mesocyclone': cinFluid.buildSupercellMesocycloneScene,
+  'metro-monorail': cinRebuilds.buildMetroMonorailScene,
+  'orbital-observatory': cinRebuilds.buildOrbitalObservatoryScene,
+  'subglacial-cavern': cinRebuilds.buildSubglacialCavernScene,
+  'hydrothermal-vents': cinRebuilds.buildHydrothermalVentsScene,
+  'kyoto-bamboo-rain': cinBatch3.buildKyotoBambooRainScene,
+  'venice-canal': cinBatch3.buildVeniceCanalScene,
+  'cosmic-web': cinBatch3.buildCosmicWebScene,
+  'ligo-chirp': cinBatch3.buildLigoChirpScene,
+  'gargantua-accretion': cinBatch4.buildGargantuaAccretionScene,
+  'anamorphic-rig': cinBatch4.buildAnamorphicRigScene,
+  'bose-einstein': cinBatch4.buildBoseEinsteinScene,
+  'cathedral-rose': cinBatch5.buildCathedralRoseScene,
+  'holographic-stage': cinBatch5.buildHolographicStageScene,
+  'neon-gallery': cinBatch5.buildNeonGalleryScene,
+  'fog-matrix': cinBatch6.buildFogMatrixScene,
+  'schlieren-mach': cinBatch6.buildSchlierenMachScene,
+  'starling-murmuration': cinBatch6.buildStarlingMurmurationScene,
+  'brutalist-sanctuary': cinBatch6.buildBrutalistSanctuaryScene,
+});
+`;
+  }
+  return `
+const { SonoraCanvasEngine } = __mods['canvas-engine.js'];
+const { CarAudioDeckRenderer } = __mods['car-audio-decks.js'];
+CarAudioDeckRenderer.registerArchivedCarModules({
+  video: __mods['car-video-decks.js'],
+  legends: __mods['car-legends-decks.js'],
+  icons: __mods['car-icons-decks.js'],
+});
+__mods['canvas-classic-archive.js'].installClassicCanvasArchive(SonoraCanvasEngine);
+SonoraCanvasEngine.registerArchivedSuites({
+  aero: __mods['aero-suite.js'].AeroSuiteEngine,
+  win: __mods['windows-suites.js'].WindowsSuitesEngine,
+  cls: __mods['classic-abstract-viz.js'].ClassicAbstractVizEngine,
+  alien: __mods['alien-decks.js'].AlienDeckRenderer,
+  fallout: __mods['fallout-decks.js'].FalloutDeckRenderer,
+  art: __mods['creative-viz.js'].CreativeVizEngine,
+  hokusai: __mods['hokusai-suite.js'].HokusaiSuiteEngine,
+  wyland: __mods['wyland-suite.js'].WylandSuiteEngine,
+  phenomena: __mods['phenomena-suite.js'].PhenomenaSuiteEngine,
+  skunk: __mods['skunkworks-suite.js'].SkunkWorksSuiteEngine,
+  arch: __mods['sonic-architect-suite.js'].SonicArchitectSuiteEngine,
+  retro: __mods['retro-computing-suite.js'].RetroComputingSuiteEngine,
+  tele: __mods['broadcast-telemetry-suite.js'].BroadcastTelemetrySuite,
+  bio: __mods['biomedical-lab-suite.js'].BiomedicalLabSuite,
+  astro: __mods['astrophysics-space-suite.js'].AstrophysicsSpaceSuite,
+  net: __mods['cyber-netops-suite.js'].CyberNetopsSuite,
+  geo: __mods['geophysics-weather-suite.js'].GeophysicsWeatherSuite,
+  horo: __mods['horology-automata-suite.js'].HorologyAutomataSuite,
+  mod: __mods['modular-eurorack-suite.js'].ModularEurorackSuite,
+  phys: __mods['psychoacoustic-suite.js'].PsychoacousticSuite,
+  cine: __mods['cinematic-worlds-suite.js'].CinematicWorldsSuite,
+  qcos: __mods['quantum-cosmos-suite.js'].QuantumCosmosSuite,
+  bio8: __mods['organic-bio-suite.js'].OrganicBioSuite,
+  arc8: __mods['cyber-arcade-suite.js'].CyberArcadeSuite,
+  kin8: __mods['kinetic-sculpture-suite.js'].KineticSculptureSuite,
+  auto8: __mods['luxury-automotive-suite.js'].LuxuryAutomotiveSuite,
+  lit8: __mods['architectural-light-suite.js'].ArchitecturalLightSuite,
+  ndsp: __mods['nextgen-dsp-suite.js'].NextGenDspSuite,
+  pcb: __mods['circuit-pcb-suite.js'].CircuitPcbSuite,
+});
+`;
+}
+
+const archiveChunkInfos = [];
 if (!fullArchive) {
   const archiveLoaderRaw = fs.readFileSync(archiveLoaderAbs, 'utf8');
   const archDeps = parseModuleDeps(archiveLoaderRaw, archiveLoaderAbs, { includeDynamic: true });
-  const archiveVisited = new Set();
-  const archiveOrderedFiles = [];
-  let sharedExcludedCount = 0;
-
-  const visitArchive = (absPath) => {
-    if (visited.has(absPath)) {
-      sharedExcludedCount++;
-      return;
-    }
-    if (archiveVisited.has(absPath)) return;
-    archiveVisited.add(absPath);
-    const code = fs.readFileSync(absPath, 'utf8');
-    const deps = parseModuleDeps(code, absPath, { includeDynamic: false });
-    for (const imp of deps.imports) {
-      visitArchive(resolveImport(absPath, imp.spec));
-    }
-    for (const re of deps.reexports) {
-      visitArchive(resolveImport(absPath, re.spec));
-    }
-    archiveOrderedFiles.push({ absPath, code, ...deps });
-  };
-
+  const engineSpecs = { webgl: [], cinema: [], canvas: [] };
   for (const dyn of archDeps.dynamicImports) {
-    visitArchive(resolveImport(archiveLoaderAbs, dyn.spec));
-  }
-
-  // Hard check: ensure zero archive-only modules leaked into sonora-standalone.html
-  const leaked = [];
-  for (const mod of archiveOrderedFiles) {
-    const relId = path.relative(rendererDir, mod.absPath).replace(/\\/g, '/');
-    if (preMinMainJs.includes(`__mods[${JSON.stringify(relId)}]=`)) {
-      leaked.push(relId);
+    if (WEBGL_ARCHIVE_SPECS.has(dyn.spec)) {
+      engineSpecs.webgl.push(dyn.spec);
+    } else if (CINEMA_ARCHIVE_SPECS.has(dyn.spec)) {
+      engineSpecs.cinema.push(dyn.spec);
+    } else {
+      engineSpecs.canvas.push(dyn.spec);
     }
   }
-  if (leaked.length > 0) {
-    throw new Error(`Archive modules leaked into ${path.basename(outHtmlPath)}: ${leaked.join(', ')}`);
+
+  const leaked = new Set();
+  for (const kind of ['webgl', 'cinema', 'canvas']) {
+    const engineVisited = new Set();
+    const engineOrderedFiles = [];
+    let sharedExcludedCount = 0;
+
+    const visitEngine = (absPath) => {
+      if (visited.has(absPath)) {
+        sharedExcludedCount++;
+        return;
+      }
+      if (engineVisited.has(absPath)) return;
+      engineVisited.add(absPath);
+      const code = fs.readFileSync(absPath, 'utf8');
+      const deps = parseModuleDeps(code, absPath, { includeDynamic: false });
+      for (const imp of deps.imports) {
+        visitEngine(resolveImport(absPath, imp.spec));
+      }
+      for (const re of deps.reexports) {
+        visitEngine(resolveImport(absPath, re.spec));
+      }
+      engineOrderedFiles.push({ absPath, code, ...deps });
+    };
+
+    for (const spec of engineSpecs[kind]) {
+      visitEngine(resolveImport(archiveLoaderAbs, spec));
+    }
+
+    for (const mod of engineOrderedFiles) {
+      const relId = path.relative(rendererDir, mod.absPath).replace(/\\/g, '/');
+      if (preMinMainJs.includes(`__mods[${JSON.stringify(relId)}]=`)) {
+        leaked.add(relId);
+      }
+    }
+
+    const chunkName = `sonora-archive-${kind}.js`;
+    const outChunkPath = path.resolve(projectRoot, chunkName);
+    const kindLit = JSON.stringify(kind);
+    const archChunks = [];
+    archChunks.push('(function(){\n"use strict";\n');
+    archChunks.push(`function __install(){\nconst __mods=window.__SONORA_MODS__;\nif(!__mods)return false;\n`);
+    archChunks.push(`if(window.__SONORA_ARCHIVE_LOADED_ENGINES__&&window.__SONORA_ARCHIVE_LOADED_ENGINES__[${kindLit}])return true;\n`);
+    for (const mod of engineOrderedFiles) {
+      const relId = path.relative(rendererDir, mod.absPath).replace(/\\/g, '/');
+      const idKey = JSON.stringify(relId);
+      const compiled = compileBundledModule({
+        ...mod,
+        isEntry: false,
+        assignPrefix: `if(!__mods[${idKey}])__mods[${idKey}]=`,
+      });
+      archChunks.push(compiled.compiledCode);
+    }
+    archChunks.push(buildEngineRegistrationJs(kind));
+    archChunks.push(`window.__SONORA_ARCHIVE_LOADED_ENGINES__=window.__SONORA_ARCHIVE_LOADED_ENGINES__||{};\n`);
+    archChunks.push(`window.__SONORA_ARCHIVE_LOADED_ENGINES__[${kindLit}]=true;\n`);
+    archChunks.push(
+      'if(window.__SONORA_ARCHIVE_LOADED_ENGINES__.webgl&&window.__SONORA_ARCHIVE_LOADED_ENGINES__.cinema&&window.__SONORA_ARCHIVE_LOADED_ENGINES__.canvas){window.__SONORA_ARCHIVE_CHUNK_LOADED__=true;}\n'
+    );
+    archChunks.push('return true;\n}\n');
+    archChunks.push('window.__SONORA_ARCHIVE_READY_BY_ENGINE__=window.__SONORA_ARCHIVE_READY_BY_ENGINE__||{};\n');
+    archChunks.push(
+      `if(window.__SONORA_MODS__){window.__SONORA_ARCHIVE_READY_BY_ENGINE__[${kindLit}]=Promise.resolve(__install());}` +
+      `else if(window.__SONORA_BOOT_READY__&&typeof window.__SONORA_BOOT_READY__.then==='function'){window.__SONORA_ARCHIVE_READY_BY_ENGINE__[${kindLit}]=window.__SONORA_BOOT_READY__.then(function(){return __install();},function(){return false;});}` +
+      `else{window.__SONORA_ARCHIVE_READY_BY_ENGINE__[${kindLit}]=Promise.resolve(false);}\n`
+    );
+    archChunks.push('})();\n');
+
+    const preMinChunkJs = archChunks.join('');
+    new vm.Script(preMinChunkJs, { filename: chunkName });
+    const chunkMinResult = minifyWithBun(preMinChunkJs, chunkName);
+    new vm.Script(chunkMinResult.code, { filename: chunkName });
+    fs.writeFileSync(outChunkPath, chunkMinResult.code);
+
+    archiveChunkInfos.push({
+      kind,
+      path: outChunkPath,
+      bytes: Buffer.byteLength(chunkMinResult.code),
+      moduleCount: engineOrderedFiles.length,
+      sharedExcludedCount,
+      bunUsed: chunkMinResult.bunUsed,
+    });
   }
 
-  const archChunks = [];
-  archChunks.push('(function(){\n"use strict";\nconst __mods=window.__SONORA_MODS__;\nif(!__mods)return;\n');
-  for (const mod of archiveOrderedFiles) {
-    const compiled = compileBundledModule({ ...mod, isEntry: false });
-    archChunks.push(compiled.compiledCode);
+  // Hard check: ensure zero archive-only modules from any of the 3 chunks leaked into sonora-standalone.html
+  if (leaked.size > 0) {
+    throw new Error(`Archive modules leaked into ${path.basename(outHtmlPath)}: ${Array.from(leaked).join(', ')}`);
   }
-  const compiledArchLoader = compileBundledModule({
-    absPath: archiveLoaderAbs,
-    code: archiveLoaderRaw,
-    imports: archDeps.imports,
-    reexports: archDeps.reexports,
-    dynamicImports: archDeps.dynamicImports,
-    isEntry: false,
-    assignPrefix: 'const __archReg=',
-  });
-  archChunks.push('window.__SONORA_ARCHIVE_BUNDLED__=true;\n');
-  archChunks.push(compiledArchLoader.compiledCode);
-  archChunks.push(
-    'window.__SONORA_ARCHIVE_READY__=__archReg.ensureArchiveLoaded().then(function(ok){if(ok)window.__SONORA_ARCHIVE_CHUNK_LOADED__=true;return Boolean(ok);});\n'
-  );
-  archChunks.push('})();\n');
 
-  const outChunkPath = path.resolve(projectRoot, 'sonora-archive-chunk.js');
-  const preMinChunkJs = archChunks.join('');
-  new vm.Script(preMinChunkJs, { filename: 'sonora-archive-chunk.js' });
-  const chunkMinResult = minifyWithBun(preMinChunkJs, 'sonora-archive-chunk.js');
-  new vm.Script(chunkMinResult.code, { filename: 'sonora-archive-chunk.js' });
-  fs.writeFileSync(outChunkPath, chunkMinResult.code);
-
-  const chunkBytes = Buffer.byteLength(chunkMinResult.code);
-  archiveChunkInfo = {
-    path: outChunkPath,
-    bytes: chunkBytes,
-    moduleCount: archiveOrderedFiles.length,
-    sharedExcludedCount,
-    bunUsed: chunkMinResult.bunUsed,
-  };
-
-  if (totalBytes > 2_900_000) {
+  if (totalBytes > 1_450_000) {
     throw new Error(
-      `${path.basename(outHtmlPath)} exceeded 2,900,000 byte budget: ${totalBytes} bytes`
+      `${path.basename(outHtmlPath)} exceeded 1,450,000 byte budget: ${totalBytes} bytes`
     );
   }
 }
@@ -788,9 +1141,14 @@ const modeLabel = fullArchive ? 'FULL ARCHIVE' : 'STUDIO STANDALONE';
 console.log(
   `Built ${path.basename(outHtmlPath)} [${modeLabel}] — ${totalBytes} bytes (${(totalBytes / (1024 * 1024)).toFixed(2)} MB, ${orderedFiles.length} modules, three=${path.basename(threeModulePath)}, minify=${bunUsed ? 'bun' : 'lexer'})`
 );
-if (archiveChunkInfo) {
+if (gzStats) {
   console.log(
-    `Built ${path.basename(archiveChunkInfo.path)} [ARCHIVE CHUNK] — ${archiveChunkInfo.bytes} bytes (${(archiveChunkInfo.bytes / (1024 * 1024)).toFixed(2)} MB, ${archiveChunkInfo.moduleCount} modules, sharedExcludedRefs=${archiveChunkInfo.sharedExcludedCount}, minify=${archiveChunkInfo.bunUsed ? 'bun' : 'lexer'})`
+    `  Gzip payload: rawJs=${gzStats.rawBundledJsBytes} bytes, gzip=${gzStats.gzBytes} bytes, base64=${gzStats.gzBase64Bytes} bytes, totalHtml=${totalBytes} bytes`
+  );
+}
+for (const info of archiveChunkInfos) {
+  console.log(
+    `Built ${path.basename(info.path)} [ARCHIVE:${info.kind.toUpperCase()}] — ${info.bytes} bytes (${(info.bytes / (1024 * 1024)).toFixed(2)} MB, ${info.moduleCount} modules, sharedExcludedRefs=${info.sharedExcludedCount}, minify=${info.bunUsed ? 'bun' : 'lexer'})`
   );
 }
 

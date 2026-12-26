@@ -7,6 +7,7 @@ import { SonoraCanvasEngine } from './canvas-engine.js';
 import { SonoraWebGLEngine } from './webgl-engine.js';
 import { SonoraCinemaEngine } from './cinema-engine.js';
 import { ambientBackdrop } from './ambient-backdrop.js';
+import { isArchiveLoadedForPreset } from './archive-loader.js';
 import {
   THUMB_CANVAS_W,
   THUMB_CANVAS_H,
@@ -320,11 +321,455 @@ function drawAmSpectrumPreview(ctx, w, h, preset, isLight) {
   }
 }
 
+function hashPresetSeed(input) {
+  const str = String(input || 'sonora-archive');
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h >>> 0;
+}
+
+function makeSeededRng(seed) {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function parseColorRgb(color, fallback) {
+  if (typeof color !== 'string') return fallback;
+  const s = color.trim();
+  if (s[0] === '#') {
+    const hex = s.slice(1);
+    if (hex.length === 3 || hex.length === 4) {
+      const r = parseInt(hex[0] + hex[0], 16);
+      const g = parseInt(hex[1] + hex[1], 16);
+      const b = parseInt(hex[2] + hex[2], 16);
+      if (Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b)) return { r, g, b };
+    } else if (hex.length === 6 || hex.length === 8) {
+      const r = parseInt(hex.slice(0, 2), 16);
+      const g = parseInt(hex.slice(2, 4), 16);
+      const b = parseInt(hex.slice(4, 6), 16);
+      if (Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b)) return { r, g, b };
+    }
+  }
+  const m = s.match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/i);
+  if (m) {
+    return {
+      r: Math.max(0, Math.min(255, Math.round(Number(m[1])))),
+      g: Math.max(0, Math.min(255, Math.round(Number(m[2])))),
+      b: Math.max(0, Math.min(255, Math.round(Number(m[3])))),
+    };
+  }
+  return fallback;
+}
+
+function rgba(rgb, alpha) {
+  return `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${alpha})`;
+}
+
+function drawProceduralArchivePreview(tctx, tw, th, preset, isLight) {
+  const seed = hashPresetSeed(preset?.id || preset?.name || preset?.canvasMode || preset?.shaderMode || preset?.cinemaMode);
+  const rand = makeSeededRng(seed);
+  const rawPal = Array.isArray(preset?.palette) && preset.palette.length
+    ? preset.palette
+    : (GRADIENTS[preset?.options?.gradient]?.stops || []);
+
+  const fallbackAccent = { r: 221, g: 160, b: 80 };
+  const cAccent = parseColorRgb(preset?.accent || preset?.color || rawPal[1] || rawPal[0], fallbackAccent);
+  const cHi = parseColorRgb(rawPal[0] || preset?.accent || preset?.color, { r: 245, g: 238, b: 224 });
+  const cMid = parseColorRgb(rawPal[Math.floor(rawPal.length * 0.5)] || preset?.accent || preset?.color, cAccent);
+  const cLow = parseColorRgb(rawPal[rawPal.length - 1] || preset?.color || preset?.accent, cAccent);
+
+  const scale = Math.max(0.5, Math.min(tw / THUMB_DISPLAY_W, th / THUMB_DISPLAY_H));
+  const engine = String(preset?.engine || '').trim().toLowerCase();
+
+  tctx.save();
+  tctx.globalAlpha = 1;
+
+  // Base studio darkroom / lightroom gradient
+  const bg = tctx.createLinearGradient(0, 0, tw, th);
+  if (isLight) {
+    bg.addColorStop(0, '#f0ebe2');
+    bg.addColorStop(1, '#dfd7ca');
+  } else {
+    bg.addColorStop(0, '#0f0e0d');
+    bg.addColorStop(1, '#080707');
+  }
+  tctx.fillStyle = bg;
+  tctx.fillRect(0, 0, tw, th);
+
+  // Tinted ambient studio wash positioned deterministically by preset id
+  const gx = tw * (0.28 + rand() * 0.44);
+  const gy = th * (0.26 + rand() * 0.36);
+  const wash = tctx.createRadialGradient(gx, gy, Math.max(6, tw * 0.02), gx, gy, tw * 0.68);
+  wash.addColorStop(0, rgba(cMid, isLight ? 0.24 : 0.28));
+  wash.addColorStop(0.52, rgba(cLow, isLight ? 0.10 : 0.14));
+  wash.addColorStop(1, 'rgba(0,0,0,0)');
+  tctx.fillStyle = wash;
+  tctx.fillRect(0, 0, tw, th);
+
+  // Subtle architectural / mastering grid
+  tctx.strokeStyle = isLight ? 'rgba(28, 24, 20, 0.055)' : 'rgba(255, 246, 232, 0.05)';
+  tctx.lineWidth = Math.max(0.75, scale);
+  const cols = 8;
+  const rows = 4;
+  tctx.beginPath();
+  for (let i = 1; i < cols; i++) {
+    const x = Math.round((tw * i) / cols) + 0.5;
+    tctx.moveTo(x, 0);
+    tctx.lineTo(x, th);
+  }
+  for (let j = 1; j < rows; j++) {
+    const y = Math.round((th * j) / rows) + 0.5;
+    tctx.moveTo(0, y);
+    tctx.lineTo(tw, y);
+  }
+  tctx.stroke();
+
+  if (engine === 'webgl' || engine === 'webgl2') {
+    // WebGL silhouette: polar halo rings + layered glowing horizon sine/ridge waves
+    const cx = tw * (0.42 + rand() * 0.16);
+    const cy = th * (0.38 + rand() * 0.08);
+    const baseR = Math.min(tw, th) * (0.20 + rand() * 0.08);
+
+    // Inner halo bloom
+    const halo = tctx.createRadialGradient(cx, cy, baseR * 0.15, cx, cy, baseR * 2.1);
+    halo.addColorStop(0, rgba(cHi, isLight ? 0.26 : 0.34));
+    halo.addColorStop(0.45, rgba(cAccent, isLight ? 0.16 : 0.18));
+    halo.addColorStop(1, 'rgba(0,0,0,0)');
+    tctx.fillStyle = halo;
+    tctx.fillRect(0, 0, tw, th);
+
+    // Polar halo rings
+    const ringCount = 3;
+    for (let rIdx = 0; rIdx < ringCount; rIdx++) {
+      const r = baseR * (0.76 + rIdx * 0.42);
+      const startAng = rand() * Math.PI * 2;
+      const sweep = Math.PI * (0.85 + rand() * 0.85);
+      tctx.strokeStyle = rgba(rIdx === 0 ? cHi : rIdx === 1 ? cAccent : cMid, isLight ? (0.42 - rIdx * 0.1) : (0.54 - rIdx * 0.12));
+      tctx.lineWidth = Math.max(1, (rIdx === 0 ? 1.8 : 1.15) * scale);
+      tctx.beginPath();
+      tctx.arc(cx, cy, r, 0, Math.PI * 2);
+      tctx.globalAlpha = 0.28;
+      tctx.stroke();
+
+      tctx.globalAlpha = 0.92;
+      tctx.beginPath();
+      tctx.arc(cx, cy, r, startAng, startAng + sweep);
+      tctx.stroke();
+    }
+    tctx.globalAlpha = 1;
+
+    // Crosshair micro-ticks
+    tctx.strokeStyle = isLight ? 'rgba(24,20,16,0.2)' : 'rgba(255,248,236,0.22)';
+    tctx.lineWidth = Math.max(0.75, scale * 0.9);
+    const tick = 8 * scale;
+    tctx.beginPath();
+    tctx.moveTo(cx - tick, cy);
+    tctx.lineTo(cx + tick, cy);
+    tctx.moveTo(cx, cy - tick);
+    tctx.lineTo(cx, cy + tick);
+    tctx.stroke();
+
+    // Layered glowing horizon sine/ridge waves
+    const waveCount = 4;
+    const steps = 64;
+    for (let wIdx = 0; wIdx < waveCount; wIdx++) {
+      const depth = wIdx / (waveCount - 1);
+      const baseY = th * (0.52 + depth * 0.25);
+      const amp1 = th * (0.045 + (1 - depth) * 0.065) * (0.75 + rand() * 0.5);
+      const amp2 = amp1 * (0.28 + rand() * 0.32);
+      const freq1 = 1.6 + rand() * 2.2;
+      const freq2 = freq1 * (1.8 + rand() * 1.1);
+      const ph1 = rand() * Math.PI * 2;
+      const ph2 = rand() * Math.PI * 2;
+      const ridgeMix = 0.25 + rand() * 0.45;
+      const strokeRgb = wIdx === 0 ? cHi : (wIdx % 2 === 1 ? cAccent : cMid);
+
+      tctx.beginPath();
+      tctx.moveTo(0, th);
+      for (let i = 0; i <= steps; i++) {
+        const u = i / steps;
+        const env = 0.42 + 0.58 * Math.sin(u * Math.PI);
+        const s1 = Math.sin(u * Math.PI * 2 * freq1 + ph1);
+        const s2 = Math.cos(u * Math.PI * 2 * freq2 + ph2);
+        const ridge = (1 - Math.abs(s1)) * 2 - 1;
+        const y = baseY - env * ((s1 * (1 - ridgeMix) + ridge * ridgeMix) * amp1 + s2 * amp2);
+        tctx.lineTo(u * tw, y);
+      }
+      tctx.lineTo(tw, th);
+      tctx.closePath();
+
+      const fillG = tctx.createLinearGradient(0, baseY - amp1 * 1.4, 0, th);
+      fillG.addColorStop(0, rgba(strokeRgb, isLight ? (0.14 + depth * 0.14) : (0.16 + depth * 0.18)));
+      fillG.addColorStop(1, rgba(cLow, isLight ? 0.08 : 0.42));
+      tctx.fillStyle = fillG;
+      tctx.fill();
+
+      tctx.beginPath();
+      for (let i = 0; i <= steps; i++) {
+        const u = i / steps;
+        const env = 0.42 + 0.58 * Math.sin(u * Math.PI);
+        const s1 = Math.sin(u * Math.PI * 2 * freq1 + ph1);
+        const s2 = Math.cos(u * Math.PI * 2 * freq2 + ph2);
+        const ridge = (1 - Math.abs(s1)) * 2 - 1;
+        const y = baseY - env * ((s1 * (1 - ridgeMix) + ridge * ridgeMix) * amp1 + s2 * amp2);
+        if (i === 0) tctx.moveTo(u * tw, y);
+        else tctx.lineTo(u * tw, y);
+      }
+      tctx.strokeStyle = rgba(strokeRgb, isLight ? (0.48 + depth * 0.28) : (0.52 + depth * 0.34));
+      tctx.lineWidth = Math.max(1.0, (1.1 + depth * 0.65) * scale);
+      tctx.stroke();
+    }
+  } else if (engine === 'cinema3d' || engine === 'cinema') {
+    // Cinema 3D silhouette: architectural frame/horizon + volumetric spotlight cone + glowing focal orb
+    const horizonY = th * (0.60 + rand() * 0.08);
+    const orbX = tw * (0.44 + rand() * 0.12);
+    const orbY = th * (0.41 + rand() * 0.09);
+    const orbR = Math.min(tw, th) * (0.10 + rand() * 0.045);
+    const apexX = tw * (0.28 + rand() * 0.44);
+    const apexY = -th * 0.08;
+    const beamHalfBase = tw * (0.20 + rand() * 0.12);
+
+    // Perspective floor converging to horizon
+    const floorGrad = tctx.createLinearGradient(0, horizonY, 0, th);
+    floorGrad.addColorStop(0, rgba(cLow, isLight ? 0.20 : 0.32));
+    floorGrad.addColorStop(1, isLight ? 'rgba(218, 210, 198, 0.72)' : 'rgba(6, 5, 5, 0.85)');
+    tctx.fillStyle = floorGrad;
+    tctx.fillRect(0, horizonY, tw, th - horizonY);
+
+    tctx.strokeStyle = rgba(cAccent, isLight ? 0.22 : 0.20);
+    tctx.lineWidth = Math.max(0.75, scale * 0.9);
+    tctx.beginPath();
+    for (let i = -4; i <= 4; i++) {
+      const bx = orbX + i * (tw * 0.16);
+      tctx.moveTo(orbX, horizonY);
+      tctx.lineTo(bx, th);
+    }
+    tctx.moveTo(0, Math.round(horizonY) + 0.5);
+    tctx.lineTo(tw, Math.round(horizonY) + 0.5);
+    tctx.stroke();
+
+    // Volumetric spotlight cone
+    const coneG = tctx.createLinearGradient(apexX, apexY, orbX, horizonY + th * 0.14);
+    coneG.addColorStop(0, rgba(cHi, isLight ? 0.30 : 0.38));
+    coneG.addColorStop(0.55, rgba(cAccent, isLight ? 0.14 : 0.18));
+    coneG.addColorStop(1, 'rgba(0,0,0,0)');
+    tctx.fillStyle = coneG;
+    tctx.beginPath();
+    tctx.moveTo(apexX - tw * 0.035, apexY);
+    tctx.lineTo(apexX + tw * 0.035, apexY);
+    tctx.lineTo(orbX + beamHalfBase, th);
+    tctx.lineTo(orbX - beamHalfBase, th);
+    tctx.closePath();
+    tctx.fill();
+
+    // Crisp light-shaft edges
+    tctx.strokeStyle = rgba(cHi, isLight ? 0.20 : 0.24);
+    tctx.lineWidth = Math.max(0.75, scale * 0.85);
+    tctx.beginPath();
+    tctx.moveTo(apexX - tw * 0.035, apexY);
+    tctx.lineTo(orbX - beamHalfBase * 0.86, horizonY + th * 0.22);
+    tctx.moveTo(apexX + tw * 0.035, apexY);
+    tctx.lineTo(orbX + beamHalfBase * 0.86, horizonY + th * 0.22);
+    tctx.stroke();
+
+    // Architectural aperture frame
+    const fx = tw * 0.16;
+    const fy = th * 0.13;
+    const fw = tw * 0.68;
+    const fh = th * 0.64;
+    tctx.strokeStyle = isLight ? 'rgba(28,24,20,0.22)' : 'rgba(255,246,232,0.20)';
+    tctx.lineWidth = Math.max(0.9, scale);
+    tctx.strokeRect(Math.round(fx) + 0.5, Math.round(fy) + 0.5, Math.round(fw), Math.round(fh));
+
+    // Inner corner brackets
+    const bk = 11 * scale;
+    tctx.strokeStyle = rgba(cAccent, isLight ? 0.68 : 0.78);
+    tctx.lineWidth = Math.max(1.2, 1.5 * scale);
+    tctx.beginPath();
+    tctx.moveTo(fx, fy + bk); tctx.lineTo(fx, fy); tctx.lineTo(fx + bk, fy);
+    tctx.moveTo(fx + fw - bk, fy); tctx.lineTo(fx + fw, fy); tctx.lineTo(fx + fw, fy + bk);
+    tctx.moveTo(fx, fy + fh - bk); tctx.lineTo(fx, fy + fh); tctx.lineTo(fx + bk, fy + fh);
+    tctx.moveTo(fx + fw - bk, fy + fh); tctx.lineTo(fx + fw, fy + fh); tctx.lineTo(fx + fw, fy + fh - bk);
+    tctx.stroke();
+
+    // Grounded reflection pool under orb
+    const reflG = tctx.createRadialGradient(orbX, horizonY + th * 0.05, 2, orbX, horizonY + th * 0.08, beamHalfBase * 0.75);
+    reflG.addColorStop(0, rgba(cAccent, isLight ? 0.24 : 0.34));
+    reflG.addColorStop(1, 'rgba(0,0,0,0)');
+    tctx.fillStyle = reflG;
+    tctx.beginPath();
+    tctx.ellipse(orbX, horizonY + th * 0.06, beamHalfBase * 0.72, th * 0.09, 0, 0, Math.PI * 2);
+    tctx.fill();
+
+    // Glowing focal orb + tilted orbital ring
+    const orbHalo = tctx.createRadialGradient(orbX, orbY, orbR * 0.2, orbX, orbY, orbR * 2.8);
+    orbHalo.addColorStop(0, rgba(cHi, isLight ? 0.45 : 0.56));
+    orbHalo.addColorStop(0.35, rgba(cAccent, isLight ? 0.24 : 0.30));
+    orbHalo.addColorStop(1, 'rgba(0,0,0,0)');
+    tctx.fillStyle = orbHalo;
+    tctx.fillRect(0, 0, tw, th);
+
+    const orbTilt = (rand() - 0.5) * 0.42;
+    tctx.save();
+    tctx.translate(orbX, orbY);
+    tctx.rotate(orbTilt);
+    tctx.strokeStyle = rgba(cHi, isLight ? 0.48 : 0.58);
+    tctx.lineWidth = Math.max(0.9, 1.2 * scale);
+    tctx.beginPath();
+    tctx.ellipse(0, 0, orbR * 1.95, orbR * 0.48, 0, 0, Math.PI * 2);
+    tctx.stroke();
+    tctx.restore();
+
+    const sphereG = tctx.createRadialGradient(
+      orbX - orbR * 0.32,
+      orbY - orbR * 0.32,
+      orbR * 0.08,
+      orbX,
+      orbY,
+      orbR
+    );
+    sphereG.addColorStop(0, '#fffdf9');
+    sphereG.addColorStop(0.32, rgba(cHi, 0.96));
+    sphereG.addColorStop(0.76, rgba(cAccent, 0.95));
+    sphereG.addColorStop(1, rgba(cLow, 0.92));
+    tctx.fillStyle = sphereG;
+    tctx.beginPath();
+    tctx.arc(orbX, orbY, orbR, 0, Math.PI * 2);
+    tctx.fill();
+  } else {
+    // Canvas / AM / Hardware silhouette: precision spectrum bars + VFD peak ticks + horizontal dB scale line
+    const padX = Math.round(tw * 0.08);
+    const topY = Math.round(th * 0.16);
+    const baseY = Math.round(th * 0.74);
+    const spanW = tw - padX * 2;
+    const maxH = baseY - topY;
+
+    // Subtle recessed analyzer reticle frame
+    tctx.fillStyle = isLight ? 'rgba(20,18,16,0.03)' : 'rgba(255,248,235,0.025)';
+    tctx.fillRect(padX, topY - 4 * scale, spanW, maxH + 4 * scale);
+
+    // Horizontal dB scale guide ticks
+    const dbLevels = [0, 0.25, 0.5, 0.75];
+    tctx.strokeStyle = isLight ? 'rgba(20,18,16,0.10)' : 'rgba(255,248,235,0.09)';
+    tctx.lineWidth = Math.max(0.75, scale * 0.85);
+    tctx.beginPath();
+    for (let i = 0; i < dbLevels.length; i++) {
+      const y = Math.round(topY + dbLevels[i] * maxH) + 0.5;
+      tctx.moveTo(padX, y);
+      tctx.lineTo(padX + spanW, y);
+    }
+    tctx.stroke();
+
+    // Precision spectrum bars with seeded harmonic envelope
+    const barCount = 28 + Math.floor(rand() * 9);
+    const step = spanW / barCount;
+    const bw = Math.max(2 * scale, step * 0.64);
+    const peakCenterA = 0.18 + rand() * 0.28;
+    const peakCenterB = 0.56 + rand() * 0.28;
+    const phase = rand() * Math.PI * 2;
+    const segmented = rand() > 0.42;
+
+    const barGrad = tctx.createLinearGradient(0, topY, 0, baseY);
+    barGrad.addColorStop(0, rgba(cHi, isLight ? 0.92 : 0.95));
+    barGrad.addColorStop(0.52, rgba(cAccent, isLight ? 0.84 : 0.90));
+    barGrad.addColorStop(1, rgba(cLow, isLight ? 0.62 : 0.68));
+
+    const segH = Math.max(2.5, 4.2 * scale);
+    const segGap = Math.max(1.2, 2.0 * scale);
+
+    for (let i = 0; i < barCount; i++) {
+      const u = i / Math.max(1, barCount - 1);
+      const lobeA = Math.exp(-Math.pow((u - peakCenterA) / 0.22, 2));
+      const lobeB = Math.exp(-Math.pow((u - peakCenterB) / 0.20, 2)) * (0.62 + rand() * 0.25);
+      const jitter = 0.14 + 0.18 * (0.5 + 0.5 * Math.sin(u * 19 + phase)) + rand() * 0.12;
+      const val = Math.max(0.10, Math.min(0.95, 0.22 * (1 - u * 0.35) + lobeA * 0.56 + lobeB * 0.44 + jitter * 0.42));
+      const bh = Math.max(4 * scale, val * maxH);
+      const x = padX + i * step + (step - bw) * 0.5;
+      const y = baseY - bh;
+
+      tctx.fillStyle = barGrad;
+      tctx.globalAlpha = 0.88;
+      if (segmented) {
+        for (let sy = baseY - segH; sy >= y; sy -= segH + segGap) {
+          tctx.fillRect(x, sy, bw, segH);
+        }
+      } else {
+        tctx.fillRect(x, y, bw, bh);
+      }
+
+      // Subtle VFD peak-hold tick
+      const peakLift = (5 + Math.round(rand() * 8)) * scale;
+      const py = Math.max(topY - 2 * scale, y - peakLift);
+      tctx.globalAlpha = 0.94;
+      tctx.fillStyle = rgba(cHi, isLight ? 0.85 : 0.95);
+      tctx.fillRect(x, py, bw, Math.max(1.5, 2.1 * scale));
+
+      // Subtle lower mirror echo
+      tctx.globalAlpha = isLight ? 0.16 : 0.22;
+      tctx.fillStyle = rgba(cAccent, 0.9);
+      tctx.fillRect(x, baseY + 2 * scale, bw, bh * 0.18);
+    }
+    tctx.globalAlpha = 1;
+
+    // Horizontal dB baseline + frequency scale ticks
+    tctx.strokeStyle = isLight ? 'rgba(20,18,16,0.34)' : 'rgba(255,248,235,0.28)';
+    tctx.lineWidth = Math.max(1, scale);
+    tctx.beginPath();
+    tctx.moveTo(padX, baseY + 0.5);
+    tctx.lineTo(padX + spanW, baseY + 0.5);
+    const marks = ['60', '250', '1k', '4k', '16k'];
+    for (let m = 0; m < marks.length; m++) {
+      const mx = Math.round(padX + (m / (marks.length - 1)) * spanW) + 0.5;
+      tctx.moveTo(mx, baseY);
+      tctx.lineTo(mx, baseY + 4 * scale);
+    }
+    tctx.stroke();
+
+    tctx.font = `500 ${Math.max(7, Math.round(8.5 * scale))}px "JetBrains Mono", ui-monospace, monospace`;
+    tctx.fillStyle = isLight ? 'rgba(20,18,16,0.46)' : 'rgba(235,228,215,0.44)';
+    tctx.textAlign = 'center';
+    for (let m = 0; m < marks.length; m++) {
+      const mx = padX + (m / (marks.length - 1)) * spanW;
+      tctx.fillText(marks[m], mx, baseY + 14 * scale);
+    }
+  }
+
+  // Quiet studio vignette + hairline frame
+  const vig = tctx.createRadialGradient(tw * 0.5, th * 0.48, tw * 0.24, tw * 0.5, th * 0.5, tw * 0.72);
+  vig.addColorStop(0, 'rgba(0,0,0,0)');
+  vig.addColorStop(1, isLight ? 'rgba(46, 38, 28, 0.12)' : 'rgba(0, 0, 0, 0.46)');
+  tctx.fillStyle = vig;
+  tctx.fillRect(0, 0, tw, th);
+
+  tctx.strokeStyle = isLight ? 'rgba(28, 24, 20, 0.10)' : 'rgba(255, 246, 232, 0.08)';
+  tctx.lineWidth = 1;
+  tctx.strokeRect(0.5, 0.5, tw - 1, th - 1);
+
+  tctx.restore();
+}
+
 function renderPresetToTargetCanvas(targetCanvas, preset, isLight) {
   const tw = targetCanvas.width || THUMB_DISPLAY_W;
   const th = targetCanvas.height || THUMB_DISPLAY_H;
   const tctx = targetCanvas.getContext('2d');
   if (!tctx) return null;
+
+  if (preset.tier === 'archive' && !isArchiveLoadedForPreset(preset)) {
+    drawProceduralArchivePreview(tctx, tw, th, preset, Boolean(isLight));
+    let dataUrl = targetCanvas.toDataURL('image/webp', 0.90);
+    if (!dataUrl || dataUrl.length < 40) {
+      dataUrl = targetCanvas.toDataURL('image/png');
+    }
+    return dataUrl;
+  }
 
   if (preset.engine === 'canvas') {
     const eng = getCanvasThumbEngine();
@@ -565,15 +1010,17 @@ function pumpQueue() {
     if (!meta || meta.gen !== activeGeneration || meta.done) continue;
 
     const { preset, isLight, key } = meta;
-    const isGpu = preset.engine === 'webgl' || preset.engine === 'cinema3d';
+    const isUnloadedArchive = preset.tier === 'archive' && !isArchiveLoadedForPreset(preset);
+    const effectiveKey = isUnloadedArchive ? `proc:${key}` : key;
+    const isGpu = !isUnloadedArchive && (preset.engine === 'webgl' || preset.engine === 'cinema3d');
     if (isGpu && glCount >= 1) {
       queue.unshift(el);
       queuedEls.add(el);
       break;
     }
 
-    if (THUMB_CACHE.has(key)) {
-      drawCachedUrl(el, THUMB_CACHE.get(key));
+    if (THUMB_CACHE.has(effectiveKey)) {
+      drawCachedUrl(el, THUMB_CACHE.get(effectiveKey));
       meta.done = true;
     } else {
       try {
@@ -583,7 +1030,7 @@ function pumpQueue() {
             const firstKey = THUMB_CACHE.keys().next().value;
             if (firstKey !== undefined) THUMB_CACHE.delete(firstKey);
           }
-          THUMB_CACHE.set(key, url);
+          THUMB_CACHE.set(effectiveKey, url);
         }
         meta.done = true;
         if (isGpu) glCount++;
@@ -601,9 +1048,11 @@ function pumpQueue() {
 export function enqueuePresetThumbnail(canvas, preset, isLight = false) {
   if (!canvas || !preset) return;
   const key = cacheKeyFor(preset, Boolean(isLight));
+  const isUnloadedArchive = preset.tier === 'archive' && !isArchiveLoadedForPreset(preset);
+  const effectiveKey = isUnloadedArchive ? `proc:${key}` : key;
 
-  if (THUMB_CACHE.has(key)) {
-    drawCachedUrl(canvas, THUMB_CACHE.get(key));
+  if (THUMB_CACHE.has(effectiveKey)) {
+    drawCachedUrl(canvas, THUMB_CACHE.get(effectiveKey));
     return;
   }
 

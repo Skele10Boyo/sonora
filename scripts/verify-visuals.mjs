@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
+import zlib from 'node:zlib';
 import { PRESETS, WORLD_3D_PRESETS } from '../app/renderer/presets.js';
 import {
   VALID_TIERS,
@@ -123,45 +124,67 @@ const bundlePath = path.join(rootDir, 'sonora-standalone.html');
 check(fs.existsSync(serverPath), 'Missing server.mjs');
 if (fs.existsSync(bundlePath)) {
   const html = fs.readFileSync(bundlePath, 'utf8');
-  const hasBareThree = /^\s*import\s+[^;\n]*from\s+['"]three(?:\/addons\/[^'"]+)?['"]/m.test(html);
-  check(!hasBareThree, 'sonora-standalone.html contains unresolved bare "three" specifier');
-  for (const flagId of [
-    'cin3d-supernova-pulsar',
-    'scope-tek-2465b',
-    'scope-marantz-2130',
-    'scope-mcintosh-mpi4',
-    'scope-tek-545b',
-    'scope-tek-1720',
-    'cin3d-sony-turntable',
-    'cin3d-cern-lhc',
-    'cin3d-ferrofluid-crown',
-    'cin3d-tesla-plasma',
-    'cin3d-infinity-mirror',
-    'cin3d-kinetic-chandelier',
-    'cin3d-quantum-bloch',
-    'cin3d-kinetic-curl-accelerator',
-    'cin3d-cymatic-ferrofluid-plate',
-    'cin3d-deepweb-laser-matrix',
-    'cin3d-ikeda-acoustic-pyro',
-    'cin3d-vector-highway',
-  ]) {
-    check(html.includes(flagId), `sonora-standalone.html missing active Cinema 3D preset ${flagId}`);
+  const gzMatch = html.match(/<script\b(?=[^>]*\bid=["']sonora-gz-payload["'])(?=[^>]*\btype=["']text\/plain["'])[^>]*>([\s\S]*?)<\/script>/i);
+  let inspectSrc = html;
+  if (gzMatch) {
+    check(html.includes('window.__SONORA_BOOT_READY__'), 'sonora-standalone.html missing window.__SONORA_BOOT_READY__ in gzipped wrapper');
+    check(html.includes('DecompressionStream'), 'sonora-standalone.html missing DecompressionStream bootstrap in gzipped wrapper');
+    const b64 = gzMatch[1].replace(/\s+/g, '');
+    try {
+      inspectSrc = zlib.gunzipSync(Buffer.from(b64, 'base64')).toString('utf8');
+    } catch (err) {
+      check(false, `sonora-standalone.html failed to decompress #sonora-gz-payload: ${err.message}`);
+      inspectSrc = '';
+    }
   }
-  check(html.includes('NavierStokesSolver'), 'sonora-standalone.html missing GPU NavierStokesSolver');
-  check(html.includes('CrtBeamEngine'), 'sonora-standalone.html missing GPU CrtBeamEngine');
-  check(html.includes('renderDeterministicFrame'), 'sonora-standalone.html missing deterministic harness');
+
+  if (inspectSrc) {
+    const hasBareThree = /^\s*import\s+[^;\n]*from\s+['"]three(?:\/addons\/[^'"]+)?['"]/m.test(inspectSrc);
+    check(!hasBareThree, 'sonora-standalone.html contains unresolved bare "three" specifier');
+    for (const flagId of [
+      'cin3d-supernova-pulsar',
+      'scope-tek-2465b',
+      'scope-marantz-2130',
+      'scope-mcintosh-mpi4',
+      'scope-tek-545b',
+      'scope-tek-1720',
+      'cin3d-sony-turntable',
+      'cin3d-cern-lhc',
+      'cin3d-ferrofluid-crown',
+      'cin3d-tesla-plasma',
+      'cin3d-infinity-mirror',
+      'cin3d-kinetic-chandelier',
+      'cin3d-quantum-bloch',
+      'cin3d-kinetic-curl-accelerator',
+      'cin3d-cymatic-ferrofluid-plate',
+      'cin3d-deepweb-laser-matrix',
+      'cin3d-ikeda-acoustic-pyro',
+      'cin3d-vector-highway',
+    ]) {
+      check(inspectSrc.includes(flagId), `sonora-standalone.html missing active Cinema 3D preset ${flagId}`);
+    }
+    check(inspectSrc.includes('NavierStokesSolver'), 'sonora-standalone.html missing GPU NavierStokesSolver');
+    check(inspectSrc.includes('CrtBeamEngine'), 'sonora-standalone.html missing GPU CrtBeamEngine');
+    check(inspectSrc.includes('renderDeterministicFrame'), 'sonora-standalone.html missing deterministic harness');
+  }
 
   const bundleBytes = Buffer.byteLength(html);
-  check(bundleBytes <= 2_900_000, `sonora-standalone.html (${bundleBytes} bytes) exceeds 2,900,000 byte cap`);
+  check(bundleBytes <= 1_450_000, `sonora-standalone.html (${bundleBytes} bytes) exceeds 1,450,000 byte cap`);
 
-  const chunkPath = path.join(rootDir, 'sonora-archive-chunk.js');
-  check(fs.existsSync(chunkPath), 'Missing sonora-archive-chunk.js alongside sonora-standalone.html');
-  if (fs.existsSync(chunkPath)) {
-    const chunkSrc = fs.readFileSync(chunkPath, 'utf8');
-    try {
-      new vm.Script(chunkSrc, { filename: 'sonora-archive-chunk.js' });
-    } catch (err) {
-      check(false, `sonora-archive-chunk.js failed syntax validation: ${err.message}`);
+  for (const chunkName of [
+    'sonora-archive-webgl.js',
+    'sonora-archive-cinema.js',
+    'sonora-archive-canvas.js',
+  ]) {
+    const chunkPath = path.join(rootDir, chunkName);
+    check(fs.existsSync(chunkPath), `Missing ${chunkName} alongside sonora-standalone.html`);
+    if (fs.existsSync(chunkPath)) {
+      const chunkSrc = fs.readFileSync(chunkPath, 'utf8');
+      try {
+        new vm.Script(chunkSrc, { filename: chunkName });
+      } catch (err) {
+        check(false, `${chunkName} failed syntax validation: ${err.message}`);
+      }
     }
   }
 } else {

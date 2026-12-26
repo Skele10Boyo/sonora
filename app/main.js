@@ -1,10 +1,16 @@
+import path from 'node:path';
+import fs from 'node:fs';
+import { execFile, execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+const require = createRequire(import.meta.url);
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 const {
   app, BrowserWindow, protocol, session, ipcMain, Menu, Tray, dialog,
   desktopCapturer, powerSaveBlocker, screen, nativeImage, globalShortcut,
 } = require('electron');
-const path = require('path');
-const fs = require('fs');
-const { execFile, execFileSync } = require('child_process');
 
 const ROOT = path.resolve(__dirname);
 const WIN_AUDIO_ROUTER_SCRIPT = path.join(ROOT, 'audio-router', 'win-audio-router.ps1');

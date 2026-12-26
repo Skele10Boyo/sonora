@@ -35,7 +35,16 @@ import {
 import { buildShowcaseAudioFrame } from './thumb-policy.js';
 import { SonoraWebGLEngine } from './webgl-engine.js';
 import { SonoraCinemaEngine } from './cinema-engine.js';
-import { isArchiveAvailable, isArchiveLoaded, isArchiveLoading, ensureArchiveLoaded } from './archive-loader.js';
+import {
+  isArchiveAvailable,
+  isArchiveLoaded,
+  isArchiveLoading,
+  isArchiveEngineLoaded,
+  isArchiveLoadedForPreset,
+  loadArchiveEngine,
+  ensureArchiveForPreset,
+  ensureArchiveLoaded,
+} from './archive-loader.js';
 import { SonoraMidiController } from './midi-engine.js';
 import {
   SONY_SVG_PATH,
@@ -1188,27 +1197,8 @@ function setShowArchive(on, { silent = false } = {}) {
       }
     }
   };
-  if (state.showArchive && !isArchiveLoaded()) {
-    const loadPromise = ensureArchiveLoaded();
-    syncAtlasArchiveToggle();
-    rerenderOpenGallery();
-    loadPromise.then((loaded) => {
-      if (!loaded) {
-        state.showArchive = false;
-        store.set('sonora.showArchive', false);
-        const chk2 = $('chkShowArchive');
-        if (chk2) {
-          chk2.checked = false;
-          if (!isArchiveAvailable()) chk2.disabled = true;
-        }
-      }
-      syncAtlasArchiveToggle();
-      rerenderOpenGallery();
-    });
-  } else {
-    syncAtlasArchiveToggle();
-    rerenderOpenGallery();
-  }
+  syncAtlasArchiveToggle();
+  rerenderOpenGallery();
   if (!silent) {
     toast(state.showArchive
       ? 'Classic 2D Archive unlocked in Visuals Browser'
@@ -1266,9 +1256,6 @@ function setIncludeArchiveInPlayback(on, { silent = false } = {}) {
   store.set('sonora.includeArchiveInPlayback', state.includeArchiveInPlayback);
   const chk = $('chkArchiveInPlayback');
   if (chk) chk.checked = state.includeArchiveInPlayback;
-  if (state.includeArchiveInPlayback && !isArchiveLoaded()) {
-    ensureArchiveLoaded();
-  }
   if (!silent) {
     toast(state.includeArchiveInPlayback
       ? 'Shuffle & Stepping now include Classic 2D Archive'
@@ -1287,9 +1274,9 @@ function applyPreset(id, { silent = false, allowArchived = false, includeArchive
   if (isArchivedPreset(p)) {
     if (!archiveOk) {
       p = presetById('cin3d-kinetic-curl-accelerator');
-    } else if (!isArchiveLoaded()) {
+    } else if (!isArchiveLoadedForPreset(p)) {
       const seq = ++applyMountSeq;
-      ensureArchiveLoaded().then((loaded) => {
+      ensureArchiveForPreset(p).then((loaded) => {
         if (seq !== applyMountSeq) return;
         if (loaded) {
           applyPreset(p.id, { silent, allowArchived: true, includeArchive: allowArch, immediate });
@@ -6819,6 +6806,10 @@ window.sonora = {
   getLastGpuSweepReport: () => lastGpuSweepReport,
   isArchiveAvailable,
   isArchiveLoaded,
+  isArchiveEngineLoaded,
+  isArchiveLoadedForPreset,
+  loadArchiveEngine,
+  ensureArchiveForPreset,
   ensureArchiveLoaded,
   setEqLineStyle: (style, opts) => setEqLineStyle(style, { silent: true, ...opts }),
   dragTurntableTonearm: (normTrackPos) => cinemaEngine.invokeSceneAction('dragTonearm', normTrackPos),
@@ -6894,3 +6885,6 @@ window.desktop?.keepAwake?.(state.keepAwake);
 scheduleNextTick();
 wake();
 initGpuBenchHud();
+if (typeof window.__SONORA_BOOT_READY__ === 'undefined') {
+  window.__SONORA_BOOT_READY__ = Promise.resolve(window.sonora);
+}

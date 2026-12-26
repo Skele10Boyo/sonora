@@ -23,6 +23,14 @@ const MIME = {
   '.ico': 'image/x-icon',
 };
 
+const ROOT_STANDALONE_FILES = new Set([
+  '/sonora-standalone.html',
+  '/sonora-archive-webgl.js',
+  '/sonora-archive-cinema.js',
+  '/sonora-archive-canvas.js',
+  '/sonora-archive-chunk.js',
+]);
+
 function safeResolve(baseDir, relPath) {
   const resolved = path.resolve(baseDir, relPath.replace(/^\/+/, ''));
   if (!resolved.startsWith(baseDir + path.sep) && resolved !== baseDir) return null;
@@ -198,7 +206,9 @@ const server = http.createServer((req, res) => {
   }
 
   let filePath = null;
-  if (urlPath.startsWith('/concept-images/')) {
+  if (ROOT_STANDALONE_FILES.has(urlPath)) {
+    filePath = safeResolve(__dirname, urlPath.slice(1));
+  } else if (urlPath.startsWith('/concept-images/')) {
     filePath = safeResolve(conceptImagesDir, urlPath.slice('/concept-images/'.length));
   } else if (urlPath.startsWith('/renderer/')) {
     filePath = safeResolve(rendererDir, urlPath.slice('/renderer/'.length));
