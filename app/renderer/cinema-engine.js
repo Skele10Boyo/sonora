@@ -64,6 +64,8 @@ export const CINEMA_HDR_SANITIZER_SHADER = {
 const CINEMA_OPTICAL_FINISH_SHADER = {
   uniforms: {
     tDiffuse: { value: null },
+    tBloom: { value: null },
+    uBloomEnabled: { value: 1.0 },
     uTime: { value: 0 },
     uResolution: { value: new THREE.Vector2(1920, 1080) },
     uExposure: { value: 1.04 },
@@ -99,6 +101,8 @@ const CINEMA_OPTICAL_FINISH_SHADER = {
   fragmentShader: `
     precision highp float;
     uniform sampler2D tDiffuse;
+    uniform sampler2D tBloom;
+    uniform float uBloomEnabled;
     uniform float uTime;
     uniform vec2 uResolution;
     uniform float uExposure;
@@ -195,6 +199,10 @@ const CINEMA_OPTICAL_FINISH_SHADER = {
       hdr.r = texture2D(tDiffuse, clamp(uv + caOffset, 0.001, 0.999)).r;
       hdr.g = texture2D(tDiffuse, clamp(uv, 0.001, 0.999)).g;
       hdr.b = texture2D(tDiffuse, clamp(uv - caOffset, 0.001, 0.999)).b;
+
+      if (uBloomEnabled > 0.5) {
+        hdr += sanitizeHdr(texture2D(tBloom, clamp(uv, 0.001, 0.999)).rgb);
+      }
 
       // 2a. Subtle Anamorphic Horizontal Streak Flares strictly on extreme HDR highlights (> 2.5 luminance)
       if (uAnamorphic > 0.002) {
@@ -874,11 +882,111 @@ export class SonoraCinemaEngine {
       this.bloomPass.materialHighPassFilter.needsUpdate = true;
       this._bloomSanitizerInjected = true;
     }
+
+    // Compress bloom pyramid from 5 mips to 3 mips (8 draws total instead of 13; blend omitted)
+    this.bloomPass.nMips = 3;
+    for (let i = 3; i < this.bloomPass.renderTargetsHorizontal.length; i++) {
+      this.bloomPass.renderTargetsHorizontal[i].dispose();
+      this.bloomPass.renderTargetsVertical[i].dispose();
+      this.bloomPass.separableBlurMaterials[i].dispose();
+    }
+    this.bloomPass.renderTargetsHorizontal.length = 3;
+    this.bloomPass.renderTargetsVertical.length = 3;
+    this.bloomPass.separableBlurMaterials.length = 3;
+    this.bloomPass.bloomTintColors.length = 3;
+
+    this.bloomPass.compositeMaterial.dispose();
+    this.bloomPass.compositeMaterial = this.bloomPass._getCompositeMaterial(3);
+    // Strip unused blurTexture4/5 accesses from Three.js's composite template so NUM_MIPS=3 compiles cleanly in GLSL ES
+    this.bloomPass.compositeMaterial.fragmentShader = this.bloomPass.compositeMaterial.fragmentShader
+      .replace(
+        'lerpBloomFactor( bloomFactors[ 2 ] ) * bloomTintColors[ 2 ] * texture2D( blurTexture3, vUv ).rgb +',
+        'lerpBloomFactor( bloomFactors[ 2 ] ) * bloomTintColors[ 2 ] * texture2D( blurTexture3, vUv ).rgb'
+      )
+      .replace(/^\s*lerpBloomFactor\( bloomFactors\[ [34] \] \).*$/gm, '');
+    this.bloomPass.compositeMaterial.needsUpdate = true;
+    this.bloomPass.compositeMaterial.uniforms['blurTexture1'].value = this.bloomPass.renderTargetsVertical[0].texture;
+    this.bloomPass.compositeMaterial.uniforms['blurTexture2'].value = this.bloomPass.renderTargetsVertical[1].texture;
+    this.bloomPass.compositeMaterial.uniforms['blurTexture3'].value = this.bloomPass.renderTargetsVertical[2].texture;
+    this.bloomPass.compositeMaterial.uniforms['bloomStrength'].value = this.bloomPass.strength;
+    this.bloomPass.compositeMaterial.uniforms['bloomRadius'].value = 0.38;
+    this.bloomPass.compositeMaterial.uniforms['bloomFactors'].value = [1.0, 0.78, 0.56];
+    this.bloomPass.compositeMaterial.uniforms['bloomTintColors'].value = this.bloomPass.bloomTintColors;
+
+    this.bloomPass.render = function renderCompressedBloom(ren, writeBuffer, readBuffer, deltaTime, maskActive) {
+      ren.getClearColor(this._oldClearColor);
+      this._oldClearAlpha = ren.getClearAlpha();
+      const oldAutoClear = ren.autoClear;
+      ren.autoClear = false;
+      ren.setClearColor(this.clearColor, 0);
+
+      if (maskActive) ren.state.buffers.stencil.setTest(false);
+
+      if (this.renderToScreen) {
+        this._fsQuad.material = this._basic;
+        this._basic.map = readBuffer.texture;
+        ren.setRenderTarget(null);
+        ren.clear();
+        this._fsQuad.render(ren);
+      }
+
+      // (a) High-pass bright extraction into renderTargetBright (1 draw)
+      this.highPassUniforms['tDiffuse'].value = readBuffer.texture;
+      this.highPassUniforms['luminosityThreshold'].value = this.threshold;
+      this._fsQuad.material = this.materialHighPassFilter;
+      ren.setRenderTarget(this.renderTargetBright);
+      ren.clear();
+      this._fsQuad.render(ren);
+
+      // (b) 3 mip levels x H/V separable Gaussian blurs (6 draws)
+      let inputRenderTarget = this.renderTargetBright;
+      for (let i = 0; i < this.nMips; i++) {
+        this._fsQuad.material = this.separableBlurMaterials[i];
+
+        this.separableBlurMaterials[i].uniforms['colorTexture'].value = inputRenderTarget.texture;
+        this.separableBlurMaterials[i].uniforms['direction'].value = UnrealBloomPass.BlurDirectionX;
+        ren.setRenderTarget(this.renderTargetsHorizontal[i]);
+        ren.clear();
+        this._fsQuad.render(ren);
+
+        this.separableBlurMaterials[i].uniforms['colorTexture'].value = this.renderTargetsHorizontal[i].texture;
+        this.separableBlurMaterials[i].uniforms['direction'].value = UnrealBloomPass.BlurDirectionY;
+        ren.setRenderTarget(this.renderTargetsVertical[i]);
+        ren.clear();
+        this._fsQuad.render(ren);
+
+        inputRenderTarget = this.renderTargetsVertical[i];
+      }
+
+      // (c) Composite 3 mips into renderTargetsHorizontal[0] (1 draw); additive blend omitted
+      this._fsQuad.material = this.compositeMaterial;
+      this.compositeMaterial.uniforms['bloomStrength'].value = this.strength;
+      this.compositeMaterial.uniforms['bloomRadius'].value = this.radius;
+      this.compositeMaterial.uniforms['bloomTintColors'].value = this.bloomTintColors;
+      ren.setRenderTarget(this.renderTargetsHorizontal[0]);
+      ren.clear();
+      this._fsQuad.render(ren);
+
+      if (maskActive) ren.state.buffers.stencil.setTest(true);
+
+      if (this.renderToScreen) {
+        this._fsQuad.material = this.blendMaterial;
+        this.copyUniforms['tDiffuse'].value = this.renderTargetsHorizontal[0].texture;
+        ren.setRenderTarget(null);
+        this._fsQuad.render(ren);
+      }
+
+      ren.setClearColor(this._oldClearColor, this._oldClearAlpha);
+      ren.autoClear = oldAutoClear;
+    };
+
     this.sanitizerPass = null;
     this.bloomPass.enabled = this.stageBloom > 0.001;
     this.composer.addPass(this.bloomPass);
 
     this.finishPass = new ShaderPass(CINEMA_OPTICAL_FINISH_SHADER);
+    this.finishPass.uniforms.tBloom.value = this.bloomPass.renderTargetsHorizontal[0].texture;
+    this.finishPass.uniforms.uBloomEnabled.value = this.bloomPass.enabled ? 1.0 : 0.0;
     this.finishPass.renderToScreen = true;
     this.composer.addPass(this.finishPass);
 
@@ -1431,6 +1539,8 @@ export class SonoraCinemaEngine {
       : (bloomCfg.strength ?? 0.38) * stageBloomMul * (0.92 + b.incandescence * 0.14 + b.coreFlash * 0.16);
 
     const fu = this.finishPass.uniforms;
+    fu.tBloom.value = this.bloomPass.renderTargetsHorizontal[0].texture;
+    fu.uBloomEnabled.value = this.bloomPass.enabled ? 1.0 : 0.0;
     fu.uTime.value = b.time;
     const rigExposureBias = this.stageRig === 1 ? 1.08 : this.stageRig === 3 ? 0.86 : 1.0;
     fu.uExposure.value = (this.sceneController.exposure ?? 0.98) * (this.stageExposure / 1.04) * rigExposureBias;
@@ -1542,18 +1652,8 @@ export class SonoraCinemaEngine {
     }
 
     if (passName === 'bloom') {
-      // Render raw linear HDR scene into _bloomAovBaseRT, then run bloomPass into composer.readBuffer
-      // and blit ONLY the isolated additive bloom difference (verifies zero milky glow on dark chassis!)
-      const w = Math.max(64, this.canvas.width);
-      const h = Math.max(64, this.canvas.height);
-      if (this._bloomAovBaseRT.width !== w || this._bloomAovBaseRT.height !== h) {
-        this._bloomAovBaseRT.setSize(w, h);
-      }
-      ren.setRenderTarget(this._bloomAovBaseRT);
-      ren.clear();
-      ren.render(this.scene, this.camera);
-
-      // Run composer's RenderPass + BloomPass offscreen (renderToScreen=false) so bloom writes into readBuffer
+      // Run composer's RenderPass + BloomPass offscreen (renderToScreen=false),
+      // then blit the composite bloom buffer directly to screen without re-rendering the scene.
       const prevCompScreen = this.composer.renderToScreen;
       const prevBloomScreen = this.bloomPass.renderToScreen;
       this.composer.renderToScreen = false;
@@ -1564,9 +1664,9 @@ export class SonoraCinemaEngine {
       this.bloomPass.renderToScreen = prevBloomScreen;
       this.composer.renderToScreen = prevCompScreen;
 
-      this._aovBlitMat.uniforms.tTex.value = this.composer.readBuffer.texture;
-      this._aovBlitMat.uniforms.tBase.value = this._bloomAovBaseRT.texture;
-      this._aovBlitMat.uniforms.uMode.value = 1;
+      this._aovBlitMat.uniforms.tTex.value = this.bloomPass.renderTargetsHorizontal[0].texture;
+      this._aovBlitMat.uniforms.uMode.value = 0;
+      this._aovBlitMat.uniforms.uExposure.value = 1.0;
       ren.setRenderTarget(null);
       ren.clear();
       ren.render(this._aovScene, this._aovCam);

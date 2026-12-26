@@ -815,21 +815,44 @@ export function createCrtTubeAssembly(renderer, {
   graticuleIntensity = 0.82,
   glassTint = 0x0d1b18,
   barrelDistortion = 0.08,
+  fuseGraticuleIntoPhosphor = false,
 } = {}) {
   const group = new THREE.Group();
   const disposables = [];
   const track = (x) => { disposables.push(x); return x; };
+  const fuseGrat = Boolean(fuseGraticuleIntoPhosphor);
 
-  // Layer 1: Curved Interior Phosphor Surface
+  // Layer 1: Curved Interior Phosphor Surface (optionally fusing edge-lit graticule with parallax)
   const innerGeo = track(buildConvexCrtGeometry({ shape, radius, width, height, bulge }));
+  const phosphorUniforms = {
+    uBeamTex: { value: beamTexture },
+    uBarrel: { value: barrelDistortion },
+    uIsCircle: { value: shape === 'circle' ? 1.0 : 0.0 },
+    uTime: { value: 0 },
+  };
+  if (fuseGrat) {
+    phosphorUniforms.uGratTex = { value: graticuleTex };
+    phosphorUniforms.uGratColor = { value: new THREE.Color(graticuleColor) };
+    phosphorUniforms.uGratIntensity = { value: graticuleIntensity };
+    phosphorUniforms.uHasGrat = { value: graticuleTex ? 1.0 : 0.0 };
+  }
   const phosphorMat = track(new THREE.ShaderMaterial({
-    uniforms: {
-      uBeamTex: { value: beamTexture },
-      uBarrel: { value: barrelDistortion },
-      uIsCircle: { value: shape === 'circle' ? 1.0 : 0.0 },
-      uTime: { value: 0 },
-    },
-    vertexShader: `
+    uniforms: phosphorUniforms,
+    vertexShader: fuseGrat
+      ? `
+      varying vec2 vUv;
+      varying vec3 vNormal;
+      varying vec2 vViewOffset;
+      void main() {
+        vUv = uv;
+        vNormal = normalize(normalMatrix * normal);
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        vec3 viewDir = normalize(-mvPos.xyz);
+        vViewOffset = viewDir.xy;
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `
+      : `
       varying vec2 vUv;
       varying vec3 vNormal;
       void main() {
@@ -838,7 +861,61 @@ export function createCrtTubeAssembly(renderer, {
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }
     `,
-    fragmentShader: `
+    fragmentShader: fuseGrat
+      ? `
+      precision highp float;
+      uniform sampler2D uBeamTex;
+      uniform sampler2D uGratTex;
+      uniform vec3 uGratColor;
+      uniform float uGratIntensity;
+      uniform float uHasGrat;
+      uniform float uBarrel;
+      uniform float uIsCircle;
+      uniform float uTime;
+      varying vec2 vUv;
+      varying vec3 vNormal;
+      varying vec2 vViewOffset;
+
+      void main() {
+        vec2 p = vUv * 2.0 - 1.0;
+        float r2 = dot(p, p);
+        // Subtle barrel optics warp matching real electromagnetic deflection geometry
+        vec2 warped = p * (1.0 + uBarrel * r2);
+        vec2 uv = warped * 0.5 + 0.5;
+
+        float inBounds = step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);
+        vec3 beam = texture2D(uBeamTex, clamp(uv, 0.002, 0.998)).rgb * inBounds;
+
+        // Subtle CRT phosphor powder micro-grain & curved cavity edge shadow
+        float grain = fract(sin(dot(vUv * 420.0, vec2(12.9898, 78.233))) * 43758.5453);
+        float micro = 0.95 + 0.08 * grain;
+        float edgeShade = uIsCircle > 0.5
+          ? (1.0 - smoothstep(0.72, 1.02, length(p)))
+          : ((1.0 - smoothstep(0.84, 1.03, abs(p.x))) * (1.0 - smoothstep(0.82, 1.03, abs(p.y))));
+
+        // Subtle dark phosphor coating reflectance
+        vec3 baseCoat = vec3(0.008, 0.015, 0.013) * (0.4 + 0.6 * edgeShade);
+        vec3 finalCol = baseCoat + beam * micro * (0.32 + 0.68 * edgeShade);
+
+        // Fused edge-lit etched graticule with subtle glass-thickness view-angle parallax
+        if (uHasGrat > 0.5) {
+          vec2 gratUv = vUv + vViewOffset * 0.010;
+          if (gratUv.x >= 0.0 && gratUv.x <= 1.0 && gratUv.y >= 0.0 && gratUv.y <= 1.0) {
+            vec4 g = texture2D(uGratTex, gratUv);
+            if (g.a >= 0.01) {
+              vec2 gp = gratUv * 2.0 - 1.0;
+              float r = uIsCircle > 0.5 ? length(gp) : max(abs(gp.x), abs(gp.y));
+              float edgeLamp = 0.78 + 0.36 * smoothstep(0.35, 1.0, r);
+              vec3 gCol = mix(uGratColor, g.rgb, 0.25) * uGratIntensity * edgeLamp;
+              finalCol += gCol * (g.a * 0.92);
+            }
+          }
+        }
+
+        gl_FragColor = vec4(finalCol, 1.0);
+      }
+    `
+      : `
       precision highp float;
       uniform sampler2D uBeamTex;
       uniform float uBarrel;
@@ -874,54 +951,57 @@ export function createCrtTubeAssembly(renderer, {
   const phosphorMesh = new THREE.Mesh(innerGeo, phosphorMat);
   group.add(phosphorMesh);
 
-  // Layer 2: Offset Parallax Etched Graticule Sheet (sits forward of phosphor by glass thickness!)
-  const gratGeo = track(buildConvexCrtGeometry({
-    shape,
-    radius: radius * 0.995,
-    width: width * 0.995,
-    height: height * 0.995,
-    bulge: bulge * 1.04,
-  }));
-  const gratMat = track(new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    uniforms: {
-      uGratTex: { value: graticuleTex },
-      uColor: { value: new THREE.Color(graticuleColor) },
-      uIntensity: { value: graticuleIntensity },
-      uIsCircle: { value: shape === 'circle' ? 1.0 : 0.0 },
-    },
-    vertexShader: `
-      varying vec2 vUv;
-      void main() {
-        vUv = uv;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }
-    `,
-    fragmentShader: `
-      precision highp float;
-      uniform sampler2D uGratTex;
-      uniform vec3 uColor;
-      uniform float uIntensity;
-      uniform float uIsCircle;
-      varying vec2 vUv;
+  // Layer 2: Offset Parallax Etched Graticule Sheet (skipped when fused into phosphorMat)
+  let gratMat = null;
+  if (!fuseGrat) {
+    const gratGeo = track(buildConvexCrtGeometry({
+      shape,
+      radius: radius * 0.995,
+      width: width * 0.995,
+      height: height * 0.995,
+      bulge: bulge * 1.04,
+    }));
+    gratMat = track(new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      uniforms: {
+        uGratTex: { value: graticuleTex },
+        uColor: { value: new THREE.Color(graticuleColor) },
+        uIntensity: { value: graticuleIntensity },
+        uIsCircle: { value: shape === 'circle' ? 1.0 : 0.0 },
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        precision highp float;
+        uniform sampler2D uGratTex;
+        uniform vec3 uColor;
+        uniform float uIntensity;
+        uniform float uIsCircle;
+        varying vec2 vUv;
 
-      void main() {
-        vec4 g = texture2D(uGratTex, vUv);
-        if (g.a < 0.01) discard;
-        // Authentic edge-lit acrylic/glass graticule falloff (slightly brighter near perimeter edge-lamps)
-        vec2 p = vUv * 2.0 - 1.0;
-        float r = uIsCircle > 0.5 ? length(p) : max(abs(p.x), abs(p.y));
-        float edgeLamp = 0.78 + 0.36 * smoothstep(0.35, 1.0, r);
-        vec3 col = mix(uColor, g.rgb, 0.25) * uIntensity * edgeLamp;
-        gl_FragColor = vec4(col, g.a * 0.92);
-      }
-    `,
-  }));
-  const gratMesh = new THREE.Mesh(gratGeo, gratMat);
-  gratMesh.position.z = 0.068; // True physical glass-thickness parallax!
-  group.add(gratMesh);
+        void main() {
+          vec4 g = texture2D(uGratTex, vUv);
+          if (g.a < 0.01) discard;
+          // Authentic edge-lit acrylic/glass graticule falloff (slightly brighter near perimeter edge-lamps)
+          vec2 p = vUv * 2.0 - 1.0;
+          float r = uIsCircle > 0.5 ? length(p) : max(abs(p.x), abs(p.y));
+          float edgeLamp = 0.78 + 0.36 * smoothstep(0.35, 1.0, r);
+          vec3 col = mix(uColor, g.rgb, 0.25) * uIntensity * edgeLamp;
+          gl_FragColor = vec4(col, g.a * 0.92);
+        }
+      `,
+    }));
+    const gratMesh = new THREE.Mesh(gratGeo, gratMat);
+    gratMesh.position.z = 0.068; // True physical glass-thickness parallax!
+    group.add(gratMesh);
+  }
 
   // Layer 3: Convex Outer Borosilicate Glass Shell (Schlick Fresnel + Beer-Lambert edge tint + subtle studio softbox glint)
   const glassGeo = track(buildConvexCrtGeometry({
@@ -1002,6 +1082,8 @@ export function createCrtTubeAssembly(renderer, {
   glassMesh.position.z = 0.12;
   group.add(glassMesh);
 
+  let disposed = false;
+
   return {
     group,
     phosphorMat,
@@ -1011,12 +1093,18 @@ export function createCrtTubeAssembly(renderer, {
       glassMat.uniforms.uRigMode.value = Number(rig) || 0;
     },
     setGraticuleIntensity(v) {
-      gratMat.uniforms.uIntensity.value = v;
+      if (gratMat) {
+        gratMat.uniforms.uIntensity.value = v;
+      } else if (phosphorMat.uniforms.uGratIntensity) {
+        phosphorMat.uniforms.uGratIntensity.value = v;
+      }
     },
     update(time) {
       phosphorMat.uniforms.uTime.value = time;
     },
     dispose() {
+      if (disposed) return;
+      disposed = true;
       disposables.forEach((d) => d.dispose?.());
     },
   };

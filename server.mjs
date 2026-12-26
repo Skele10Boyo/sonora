@@ -181,7 +181,9 @@ const server = http.createServer((req, res) => {
   }
 
   if (urlPath === '/' || urlPath === '/index.html') {
-    res.writeHead(302, { Location: '/renderer/index.html' });
+    const qIdx = (req.url || '').indexOf('?');
+    const search = qIdx >= 0 ? req.url.slice(qIdx) : '';
+    res.writeHead(302, { Location: `/renderer/index.html${search}` });
     res.end();
     return;
   }

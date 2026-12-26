@@ -1894,6 +1894,26 @@ export function buildTeslaPlasmaScene(scene, library, options = {}) {
   coilToruses.instanceMatrix.needsUpdate = true;
   scene.add(insStacks, coilToruses);
 
+  // Batch all static Tesla pedestal & insulator tower hardware into 1 vertex-colored draw in world space
+  globeGroup.updateMatrixWorld(true);
+  const staticTeslaHardwareMat = track(new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    vertexColors: true,
+    metalness: 0.62,
+    roughness: 0.25,
+    normalMap: library.basalt.normalMap,
+    normalScale: new THREE.Vector2(0.24, 0.24),
+  }));
+  mergeStaticLegacyObjects(scene, [
+    { mesh: insStacks, useMaterialColor: true },
+    { mesh: coilToruses, useMaterialColor: true },
+    { mesh: basePlate, useMaterialColor: true },
+    { mesh: copperPrimary, useMaterialColor: true },
+    { mesh: upperCollar, useMaterialColor: true },
+    { mesh: brassBezelRing, useMaterialColor: true },
+    { mesh: glassNeck, useMaterialColor: true },
+  ], staticTeslaHardwareMat, track);
+
   // Central High-Voltage Tungsten Electrode Sphere (`center = (0, 4.05, 0)`)
   const GLOBE_Y = 4.05;
   const GLOBE_R = 2.68;
@@ -1940,15 +1960,26 @@ export function buildTeslaPlasmaScene(scene, library, options = {}) {
   electrodeMesh.position.y = GLOBE_Y;
   globeGroup.add(electrodeMesh);
 
-  // --- 18 Live 3D Branching Dielectric Plasma Filaments (1 InstancedMesh of Ribbon-Tubes, ZERO Popping!) ---
+  // --- 18 Live 3D Branching Dielectric Plasma Filaments + Contact Nodes (1 InstancedMesh, ZERO CPU matrix loop!) ---
   const ARC_COUNT = 18;
   const ARC_SEGS = 44;
-  const arcBaseGeo = track(new THREE.CylinderGeometry(0.028, 0.042, 1.0, 6, ARC_SEGS, true));
-  arcBaseGeo.translate(0, 0.5, 0); // y goes 0..1 along arc from electrode to glass wall
+  const arcCylSrc = new THREE.CylinderGeometry(0.028, 0.042, 1.0, 6, ARC_SEGS, true);
+  arcCylSrc.translate(0, 0.5, 0); // y goes 0..1 along arc from electrode to glass wall
+  const arcTipSrc = new THREE.SphereGeometry(0.16, 12, 10);
+  arcTipSrc.translate(0, 1.0, 0);
+  const arcCylNorm = normalizeLegacyGeometry(arcCylSrc, null, { customFloatAttrs: { aIsTip: [0.0] } });
+  const arcTipNorm = normalizeLegacyGeometry(arcTipSrc, null, { customFloatAttrs: { aIsTip: [1.0] } });
+  arcCylSrc.dispose();
+  arcTipSrc.dispose();
+  const arcBaseGeo = track(mergeGeometries([arcCylNorm, arcTipNorm], false));
+  arcCylNorm.dispose();
+  arcTipNorm.dispose();
+  if (!arcBaseGeo) {
+    throw new Error('buildTeslaPlasmaScene: mergeGeometries returned null for arcBaseGeo');
+  }
 
   const aArcDir = new Float32Array(ARC_COUNT * 4);  // dirX, dirY, dirZ, seed
   const aArcMeta = new Float32Array(ARC_COUNT * 4); // speed, phase, isFork, thickness
-  const arcTargets = [];
   for (let i = 0; i < ARC_COUNT; i++) {
     // Distribute evenly around upper/front hemisphere so tendrils fill the globe heroically
     const phi = Math.acos(Math.max(-0.55, 1.0 - 1.55 * ((i + 0.5) / ARC_COUNT)));
@@ -1965,8 +1996,6 @@ export function buildTeslaPlasmaScene(scene, library, options = {}) {
     aArcMeta[i * 4 + 1] = rand() * Math.PI * 2;
     aArcMeta[i * 4 + 2] = i >= 12 ? 1.0 : 0.0; // 6 secondary reactive arcs fade in on Flux!
     aArcMeta[i * 4 + 3] = i < 12 ? 1.0 : 0.68;
-
-    arcTargets.push({ dx, dy, dz, seed: aArcDir[i * 4 + 3], speed: aArcMeta[i * 4], phase: aArcMeta[i * 4 + 1], isFork: i >= 12 });
   }
   arcBaseGeo.setAttribute('aArcDir', new THREE.InstancedBufferAttribute(aArcDir, 4));
   arcBaseGeo.setAttribute('aArcMeta', new THREE.InstancedBufferAttribute(aArcMeta, 4));
@@ -1985,6 +2014,7 @@ export function buildTeslaPlasmaScene(scene, library, options = {}) {
       uRigGain: { value: 1.0 },
     },
     vertexShader: `
+      attribute float aIsTip;
       attribute vec4 aArcDir;
       attribute vec4 aArcMeta;
       uniform float uTime;
@@ -1995,12 +2025,14 @@ export function buildTeslaPlasmaScene(scene, library, options = {}) {
       varying float vS;
       varying float vLife;
       varying float vFork;
+      varying float vIsTip;
       varying vec3 vNormal;
 
       void main() {
-        float s = clamp(position.y, 0.0, 1.0);
+        float s = aIsTip > 0.5 ? 1.0 : clamp(position.y, 0.0, 1.0);
         vS = s;
         vFork = aArcMeta.z;
+        vIsTip = aIsTip;
 
         // Smooth wandering target direction on the glass sphere (zero popping!)
         float wT = uTime * 0.42 * aArcMeta.x + aArcMeta.y;
@@ -2027,17 +2059,22 @@ export function buildTeslaPlasmaScene(scene, library, options = {}) {
                  + sin(s * 18.5 + uTime * 6.2 + seed * 8.4) * 0.26;
         float amp = (0.34 + uFlux * 0.18 + uEnergy * 0.10) * env;
 
-        vec3 centerPos = baseDir * rAlong + tangent * (j1 * amp) + bitangent * (j2 * amp);
-        // Smooth radial thickness taper
-        float thick = aArcMeta.w * (1.0 + uSub * 0.65) * (0.65 + 0.55 * (1.0 - s));
-        vec3 localOffset = (tangent * position.x + bitangent * position.z) * thick;
-
         // Smooth sinusoidal lifecycle fade (especially for secondary forked arcs)
         float cycle = 0.5 + 0.5 * sin(uTime * (0.9 + aArcMeta.x * 0.7) + aArcMeta.y * 2.0);
         vLife = aArcMeta.z > 0.5 ? smoothstep(0.18, 0.75, cycle + uFlux * 0.55) : (0.55 + 0.45 * cycle);
 
+        vec3 centerPos = baseDir * rAlong + tangent * (j1 * amp) + bitangent * (j2 * amp);
+        // Smooth radial thickness taper for filaments; spherical tip scaling for glass contact bulbs
+        float thick = aArcMeta.w * (1.0 + uSub * 0.65) * (0.65 + 0.55 * (1.0 - s));
+        float tipScale = (aArcMeta.z > 0.5 ? clamp((cycle + uFlux * 0.52 - 0.18) / 0.55, 0.01, 1.0) : (0.65 + 0.35 * cycle)) * (0.85 + min(0.85, uFlux * 0.42));
+        vec3 localOffset = (tangent * position.x + bitangent * position.z) * (aIsTip > 0.5 ? tipScale : thick)
+                         + baseDir * (position.y - 1.0) * (aIsTip > 0.5 ? tipScale : 0.0);
+
         vec3 finalLocal = vec3(0.0, 4.05, 0.0) + centerPos + localOffset;
-        vNormal = normalize(mat3(modelMatrix) * (tangent * normal.x + bitangent * normal.z));
+        vec3 nLocal = aIsTip > 0.5
+          ? (tangent * normal.x + bitangent * normal.z + baseDir * normal.y)
+          : (tangent * normal.x + bitangent * normal.z);
+        vNormal = normalize(mat3(modelMatrix) * nLocal);
         gl_Position = projectionMatrix * modelViewMatrix * vec4(finalLocal, 1.0);
       }
     `,
@@ -2049,9 +2086,15 @@ export function buildTeslaPlasmaScene(scene, library, options = {}) {
       varying float vS;
       varying float vLife;
       varying float vFork;
+      varying float vIsTip;
       varying vec3 vNormal;
 
       void main() {
+        if (vIsTip > 0.5) {
+          float nodeIntensity = 0.92 * vLife * uRigGain * (vFork > 0.5 ? 0.85 : 1.0);
+          gl_FragColor = vec4(vec3(2.2, 0.65, 1.95) * nodeIntensity, clamp(nodeIntensity, 0.0, 1.0));
+          return;
+        }
         // Hot white-magenta inner plasma core -> electric sapphire-violet stem -> glowing magenta glass contact node
         vec3 violetStem = mix(vec3(0.55, 0.34, 1.95), vec3(0.45, 0.92, 2.20), uCentroid);
         vec3 magentaTip = vec3(2.25, 0.58, 1.75);
@@ -2075,19 +2118,6 @@ export function buildTeslaPlasmaScene(scene, library, options = {}) {
   }
   arcMesh.instanceMatrix.needsUpdate = true;
   globeGroup.add(arcMesh);
-
-  // Bright Magenta-Violet Glass Contact Nodes where arcs touch the inner borosilicate wall (1 InstancedMesh)
-  const nodeGeo = track(new THREE.SphereGeometry(0.16, 12, 10));
-  const nodeMat = track(new THREE.MeshBasicMaterial({
-    color: new THREE.Color(2.2, 0.65, 1.95),
-    transparent: true,
-    opacity: 0.92,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  }));
-  const nodeMesh = new THREE.InstancedMesh(nodeGeo, nodeMat, ARC_COUNT);
-  nodeMesh.frustumCulled = false;
-  globeGroup.add(nodeMesh);
 
   // Double-Walled Thin-Shell Borosilicate Glass Dome (Fresnel + internal noble-gas Beer-Lambert glow)
   const glassDomeGeo = track(new THREE.SphereGeometry(GLOBE_R, 56, 40));
@@ -2265,28 +2295,6 @@ export function buildTeslaPlasmaScene(scene, library, options = {}) {
       }
       pedMeterMat.uniforms.uEnergy.value = energy;
 
-      // Update glass contact node spheres to match wandering arc tips with crisp transient snaps
-      const rTip = 2.61;
-      for (let i = 0; i < ARC_COUNT; i++) {
-        const at = arcTargets[i];
-        const wT = b.simTime * (0.42 + trans * 0.14) * at.speed + at.phase;
-        let nx = at.dx + Math.sin(wT) * 0.32;
-        let ny = at.dy + Math.cos(wT * 0.8) * 0.24;
-        let nz = at.dz + Math.sin(wT * 1.15) * 0.32;
-        const len1 = Math.hypot(nx, ny, nz) || 1;
-        nx /= len1; ny = Math.max(-0.45, ny / len1); nz /= len1;
-        const len2 = Math.hypot(nx, ny, nz) || 1;
-        nx /= len2; ny /= len2; nz /= len2;
-        const cycle = 0.5 + 0.5 * Math.sin(b.simTime * (0.9 + at.speed * 0.7) + at.phase * 2.0);
-        const sc = (at.isFork ? Math.max(0.01, Math.min(1.0, (cycle + arcSnap * 0.52 - 0.18) / 0.55)) : (0.65 + 0.35 * cycle)) * (0.85 + Math.min(0.85, arcSnap * 0.42));
-        _v.set(nx * rTip, GLOBE_Y + ny * rTip, nz * rTip);
-        _q.identity();
-        _s.setScalar(sc);
-        _m.compose(_v, _q, _s);
-        nodeMesh.setMatrixAt(i, _m);
-      }
-      nodeMesh.instanceMatrix.needsUpdate = true;
-
       plasmaLight.intensity = (24.0 + sub * 14.0 + Math.min(16.0, trans * 18.0)) * rigGain;
       benchMatPack.uniforms.uTime.value = b.simTime;
       benchMatPack.uniforms.uAudioEnergy.value = 0.40 + energy * 0.75;
@@ -2393,6 +2401,7 @@ export function buildInfinityMirrorScene(scene, library, options = {}) {
     colorA: new THREE.Color(0x164482),
     colorB: new THREE.Color(0xc8883a),
   }));
+  depthMist.mesh.layers.set(REFLECTION_EXCLUDE_LAYER);
   scene.add(depthMist.mesh);
 
   // --- PBR Obsidian Catwalk Plinth & Brushed Bronze Guard Rails (Grounded Foreground!) ---
@@ -2535,6 +2544,21 @@ export function buildInfinityMirrorScene(scene, library, options = {}) {
   rightBars.instanceMatrix.needsUpdate = true;
   stripInst.instanceMatrix.needsUpdate = true;
   scene.add(topBars, leftBars, rightBars, stripInst);
+
+  const mergedPortalMat = track(new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    vertexColors: true,
+    metalness: 0.82,
+    roughness: 0.26,
+  }));
+  mergeStaticLegacyObjects(scene, [
+    { mesh: walkway, color: 0x0b0e16 },
+    { mesh: trimL, color: 0xba8b46 },
+    { mesh: trimR, color: 0xba8b46 },
+    { mesh: topBars, color: 0xba8b46 },
+    { mesh: leftBars, color: 0xba8b46 },
+    { mesh: rightBars, color: 0xba8b46 },
+  ], mergedPortalMat, track);
 
   // --- 480 Low-Poly Instanced Kusama Murano Orbs (8x5x12, 8x6 segs -> ~6.5x triangle reduction!) ---
   const NX = 8;
@@ -2891,6 +2915,22 @@ export function buildKineticChandelierScene(scene, library, options = {}) {
   colRingInst.instanceMatrix.needsUpdate = true;
   scene.add(colInst, colRingInst);
 
+  const mergedAtriumMat = track(new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    vertexColors: true,
+    roughness: 0.52,
+    metalness: 0.38,
+    normalMap: library.basalt.normalMap,
+    normalScale: new THREE.Vector2(0.32, 0.32),
+  }));
+  const mergedAtriumMesh = mergeStaticLegacyObjects(scene, [
+    { mesh: medallionOuter, useMaterialColor: true },
+    { mesh: medallionInner, useMaterialColor: true },
+    { mesh: colInst, useMaterialColor: true },
+    { mesh: colRingInst, useMaterialColor: true },
+  ], mergedAtriumMat, track);
+  mergedAtriumMesh?.layers.set(REFLECTION_EXCLUDE_LAYER);
+
   // --- Monumental Stepped Brushed-Brass Ceiling Winch Canopy (y = 7.45) ---
   const CANOPY_Y = 7.45;
   const canopyGroup = new THREE.Group();
@@ -2912,6 +2952,20 @@ export function buildKineticChandelierScene(scene, library, options = {}) {
   coveRing.rotation.x = Math.PI * 0.5;
   coveRing.position.y = -0.18;
   canopyGroup.add(canopyOuter, canopyBrassRing, canopyMid, canopyInnerRing, canopyInner, coveRing);
+
+  const mergedCanopyMat = track(new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    vertexColors: true,
+    metalness: 0.86,
+    roughness: 0.30,
+  }));
+  mergeStaticLegacyObjects(canopyGroup, [
+    { mesh: canopyOuter, useMaterialColor: true },
+    { mesh: canopyMid, useMaterialColor: true },
+    { mesh: canopyInner, useMaterialColor: true },
+    { mesh: canopyBrassRing, useMaterialColor: true },
+    { mesh: canopyInnerRing, useMaterialColor: true },
+  ], mergedCanopyMat, track);
 
   // --- 256 Individually Articulated Kinetic Crystal-Glass & Satin-Brass Pendants (8 Harmonic Rings!) ---
   const ringCounts = [8, 16, 24, 28, 36, 40, 48, 56]; // Total = 256 pendants!

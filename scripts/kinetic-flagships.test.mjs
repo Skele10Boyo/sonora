@@ -18,6 +18,7 @@ import {
   computeIkedaPyroGridMetrics,
   computeKineticCameraFraming,
   computeVectorHighwaySurface,
+  evaluateVectorHighwayTransientResponse,
 } from '../app/renderer/cinema-scenes-kinetic.js';
 import {
   TransientQuantumDetector,
@@ -615,3 +616,200 @@ test('AudioBallisticsDriver merges live sub-frame transients while ignoring latc
   assert.doesNotThrow(() => driver.reset(1.0));
   assert.doesNotThrow(() => driver.update(null, NaN));
 });
+
+test('evaluateVectorHighwayTransientResponse isolates low/mid/high sub-frame transients64 with zero NaN', () => {
+  const steadyBands = new Float32Array(64).fill(0.32);
+  const zeroTr = new Float32Array(64);
+  const base = evaluateVectorHighwayTransientResponse({
+    wx: 24,
+    wz: -48,
+    scrollZ: 0,
+    sunY: 18,
+    bands64: steadyBands,
+    transients64: zeroTr,
+  });
+
+  // Low-band impulse (bins 0..11) surges chevrons and curb rails only
+  const lowTrArr = new Float32Array(64);
+  lowTrArr.fill(0.95, 0, 12);
+  const lowRes = evaluateVectorHighwayTransientResponse({
+    wx: 24,
+    wz: -48,
+    scrollZ: 0,
+    sunY: 18,
+    bands64: steadyBands,
+    transients64: lowTrArr,
+  });
+  assert.ok(lowRes.lowTr > 0.9, `expected lowTr > 0.9, got ${lowRes.lowTr}`);
+  assert.ok(lowRes.chevronLuminance - base.chevronLuminance > 1.5, 'low transient must surge chevronLuminance');
+  assert.ok(lowRes.curbLuminance - base.curbLuminance > 1.0, 'low transient must surge curbLuminance');
+  assert.equal(lowRes.ridgeHeight, base.ridgeHeight, 'low transient must not alter ridgeHeight');
+  assert.equal(lowRes.sunScanlineMod, base.sunScanlineMod, 'low transient must not alter sunScanlineMod');
+
+  // Mid-band impulses (bins 12..39) sculpt per-Z ridge elevation independently
+  const midNearArr = new Float32Array(64);
+  midNearArr.fill(1.0, 14, 19); // maps near wz = -10 (bin ~16)
+  const nearBase = evaluateVectorHighwayTransientResponse({ wx: 24, wz: -10, scrollZ: 0, sunY: 18, bands64: steadyBands, transients64: zeroTr });
+  const nearHit = evaluateVectorHighwayTransientResponse({ wx: 24, wz: -10, scrollZ: 0, sunY: 18, bands64: steadyBands, transients64: midNearArr });
+  const farUntouched = evaluateVectorHighwayTransientResponse({ wx: 24, wz: -140, scrollZ: 0, sunY: 18, bands64: steadyBands, transients64: midNearArr });
+  const farBase = evaluateVectorHighwayTransientResponse({ wx: 24, wz: -140, scrollZ: 0, sunY: 18, bands64: steadyBands, transients64: zeroTr });
+  assert.ok(nearHit.ridgeHeight - nearBase.ridgeHeight > 3.5, `mid bins 14..18 must lift near Z ridge (delta=${nearHit.ridgeHeight - nearBase.ridgeHeight})`);
+  assert.equal(farUntouched.ridgeHeight, farBase.ridgeHeight, 'mid bins 14..18 transient must leave far Z slice unchanged');
+  const midFarArr = new Float32Array(64);
+  midFarArr.fill(1.0, 32, 38); // maps far wz = -140 (bin ~35)
+  const farHit = evaluateVectorHighwayTransientResponse({ wx: 24, wz: -140, scrollZ: 0, sunY: 18, bands64: steadyBands, transients64: midFarArr });
+  const nearUntouched = evaluateVectorHighwayTransientResponse({ wx: 24, wz: -10, scrollZ: 0, sunY: 18, bands64: steadyBands, transients64: midFarArr });
+  assert.ok(farHit.ridgeHeight - farBase.ridgeHeight > 3.5, `mid bins 32..38 must lift far Z ridge (delta=${farHit.ridgeHeight - farBase.ridgeHeight})`);
+  assert.equal(nearUntouched.ridgeHeight, nearBase.ridgeHeight, 'mid bins 32..38 transient must leave near Z slice unchanged');
+  assert.equal(nearHit.chevronLuminance, nearBase.chevronLuminance, 'mid transient must not alter chevronLuminance');
+  assert.equal(nearHit.curbLuminance, nearBase.curbLuminance, 'mid transient must not alter curbLuminance');
+  assert.equal(nearHit.sunScanlineMod, nearBase.sunScanlineMod, 'mid transient must not alter sunScanlineMod');
+
+  // High-band impulse (bins 40..63) modulates solar disc scanlines only
+  const highTrArr = new Float32Array(64);
+  highTrArr.fill(0.85, 40, 64);
+  const highRes = evaluateVectorHighwayTransientResponse({
+    wx: 24,
+    wz: -48,
+    scrollZ: 0,
+    sunY: 18,
+    bands64: steadyBands,
+    transients64: highTrArr,
+  });
+  assert.ok(highRes.highTr > 0.8, `expected highTr > 0.8, got ${highRes.highTr}`);
+  assert.ok(highRes.sunScanlineMod - base.sunScanlineMod > 0.15, 'high transient must modulate sunScanlineMod');
+  assert.ok(highRes.sunScanlineMod <= 1.35, 'sunScanlineMod must remain anti-whiteout clamped');
+  assert.equal(highRes.ridgeHeight, base.ridgeHeight, 'high transient must not alter ridgeHeight');
+  assert.equal(highRes.chevronLuminance, base.chevronLuminance, 'high transient must not alter chevronLuminance');
+  assert.equal(highRes.curbLuminance, base.curbLuminance, 'high transient must not alter curbLuminance');
+
+  // Finite / NaN resilience
+  for (const res of [base, lowRes, nearHit, farUntouched, farHit, nearUntouched, highRes]) {
+    for (const v of Object.values(res)) {
+      assert.ok(Number.isFinite(v), `expected finite response metric, got ${v}`);
+    }
+  }
+  const nanRes = evaluateVectorHighwayTransientResponse({
+    wx: NaN,
+    wz: Infinity,
+    scrollZ: -Infinity,
+    sunY: NaN,
+    bands64: [NaN],
+    transients64: [Infinity, NaN],
+  });
+  for (const v of Object.values(nanRes)) {
+    assert.ok(Number.isFinite(v), `NaN-guarded metric must stay finite, got ${v}`);
+  }
+});
+
+test('vector-highway dsp.texture updates .b bytes on pulsed transients64 while keeping .r steady', () => {
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(48, 16 / 9, 0.1, 400);
+  const ctrl = buildVectorHorizonHighwayScene(scene, {}, { aspect: 16 / 9 });
+
+  const steadyBands = new Float32Array(64).fill(0.40);
+  const zeroTr = new Float32Array(64);
+  const pulsedTr = new Float32Array(64);
+  pulsedTr.fill(0.95, 2, 10);   // low impulse
+  pulsedTr.fill(0.80, 18, 28);  // mid impulse
+  pulsedTr.fill(0.75, 44, 56);  // high impulse
+
+  ctrl.update({
+    ballistics: { simTime: 2.0, fastTransient: 0, punchGroove: 0, bands64: steadyBands, transients64: zeroTr },
+    camera,
+    aspect: 16 / 9,
+    dt: 1 / 60,
+  });
+
+  // Extract dsp.texture from sky mesh uniform
+  let tex = null;
+  let dustVert = '';
+  scene.traverse((obj) => {
+    if (obj.material?.uniforms?.uAudioSpectrumTex?.value) {
+      tex = obj.material.uniforms.uAudioSpectrumTex.value;
+    }
+    if (obj.isPoints && obj.material?.vertexShader) {
+      dustVert = obj.material.vertexShader;
+    }
+  });
+  assert.ok(tex && tex.image?.data, 'expected 64x1 dsp.texture on vector-highway');
+  assert.equal(/uAudioSpectrumTex/.test(dustVert), true, 'dustMat.vertexShader must sample uAudioSpectrumTex');
+  assert.equal(ctrl.getSceneMetrics().drawCalls, 4, 'vector-highway must keep exactly 4 draw calls');
+
+  const rBefore = [];
+  const bBefore = [];
+  for (let i = 0; i < 64; i++) {
+    rBefore.push(tex.image.data[i * 4]);
+    bBefore.push(tex.image.data[i * 4 + 2]);
+  }
+
+  ctrl.update({
+    ballistics: { simTime: 2.016, fastTransient: 0, punchGroove: 0, bands64: steadyBands, transients64: pulsedTr },
+    camera,
+    aspect: 16 / 9,
+    dt: 1 / 60,
+  });
+
+  let bChanged = 0;
+  for (let i = 0; i < 64; i++) {
+    const rAfter = tex.image.data[i * 4];
+    const bAfter = tex.image.data[i * 4 + 2];
+    assert.equal(rAfter, rBefore[i], `bin ${i} .r byte must remain steady when bands64 is unchanged`);
+    if (bAfter !== bBefore[i]) bChanged += 1;
+  }
+  assert.ok(bChanged >= 25, `expected pulsed .b bytes across low/mid/high bins, saw ${bChanged}`);
+  assert.equal(tex.image.data[5 * 4 + 2], Math.round(0.95 * 255));
+  assert.equal(tex.image.data[22 * 4 + 2], Math.round(0.80 * 255));
+  assert.equal(tex.image.data[50 * 4 + 2], Math.round(0.75 * 255));
+
+  ctrl.dispose();
+});
+
+test('stepLaserNodeSprings supports both scalar transient and per-band Float32Array transients64', () => {
+  const n = 16;
+  const posS = new Float32Array(n * 3);
+  const velS = new Float32Array(n * 3);
+  const tgtS = new Float32Array(n * 3);
+  const posA = new Float32Array(n * 3);
+  const velA = new Float32Array(n * 3);
+  const tgtA = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    posS[i * 3 + 1] = tgtS[i * 3 + 1] = 4.5;
+    posA[i * 3 + 1] = tgtA[i * 3 + 1] = 4.5;
+  }
+
+  // Scalar mode matches backward-compatible impulse on all nodes
+  stepLaserNodeSprings(posS, velS, tgtS, 1 / 60, 0.9);
+  assert.ok(Math.abs(velS[5 * 3 + 1]) > 0.05);
+  assert.ok(Math.abs(velS[6 * 3 + 1]) > 0.05);
+
+  // Per-node Float32Array kicks ONLY excited bin 5 while leaving bin 6 calm
+  const perBand = new Float32Array(64);
+  perBand[5] = 0.95;
+  const stats = stepLaserNodeSprings(posA, velA, tgtA, 1 / 60, perBand);
+  assert.equal(stats.count, n);
+  assert.ok(Math.abs(velA[5 * 3 + 1]) > 0.05, 'excited node 5 must receive transient kick');
+  assert.equal(velA[6 * 3 + 1], 0, 'unexcited node 6 must remain at rest');
+});
+
+test('ikeda-acoustic-pyro fuses wall and floor into 1 environment mesh (3 total draw calls)', () => {
+  const scene = new THREE.Scene();
+  const ctrl = buildIkedaAcousticPyroScene(scene, {}, { aspect: 16 / 9 });
+  assert.equal(ctrl.getSceneMetrics().drawCalls, 3, 'ikeda-acoustic-pyro must report 3 draw calls');
+
+  const meshes = [];
+  let fusedEnv = null;
+  scene.traverse((obj) => {
+    if (obj.isMesh) {
+      meshes.push(obj);
+      if (obj.geometry?.attributes?.aIsFloor) fusedEnv = obj;
+    }
+  });
+  assert.equal(meshes.length, 3, `expected 3 scene meshes in ikeda-acoustic-pyro, got ${meshes.length}`);
+  assert.ok(fusedEnv, 'expected fused environment mesh with aIsFloor attribute');
+  const attr = fusedEnv.geometry.attributes.aIsFloor.array;
+  assert.equal(attr.length, 8, 'fused 2-quad environment should have 8 vertices');
+  assert.ok(attr.includes(0.0) && attr.includes(1.0), 'aIsFloor must distinguish wall (0.0) and floor (1.0)');
+  ctrl.dispose();
+});
+

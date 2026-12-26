@@ -40,6 +40,15 @@ export function computeAdaptiveCameraDistance({
   return clamped;
 }
 
+// BEGIN_GPU_CALIBRATION
+export const CALIBRATED_GOVERNOR_THRESHOLDS = Object.freeze({
+  default: Object.freeze({ downgradeMs: 8.3, upgradeMs: 6.2 }),
+  cinema3d: Object.freeze({ downgradeMs: 8.3, upgradeMs: 6.2 }),
+  webgl2: Object.freeze({ downgradeMs: 8.3, upgradeMs: 6.2 }),
+  hardware: Object.freeze({ downgradeMs: 8.3, upgradeMs: 6.2 }),
+});
+// END_GPU_CALIBRATION
+
 /**
  * Rolling 40-frame hysteresis frame-time governor enforcing < 8.3ms GPU target up to 5K ultrawide.
  * Steps down volumetric/bloom scale and DPR smoothly if rolling average exceeds 8.3ms,
@@ -68,6 +77,15 @@ export class FrameTimeGovernor {
     this.tier = 0; // 0 = Native Sharp, 1 = High, 2 = Balanced, 3 = Perf-Guarded
     this.avgMs = 6.0;
     this.targetFps = 0;
+  }
+
+  applyCalibratedTier(tierName = 'default') {
+    const entry = CALIBRATED_GOVERNOR_THRESHOLDS[tierName] || CALIBRATED_GOVERNOR_THRESHOLDS.default;
+    if (entry && Number.isFinite(entry.downgradeMs) && Number.isFinite(entry.upgradeMs)) {
+      this.downgradeMs = entry.downgradeMs;
+      this.upgradeMs = entry.upgradeMs;
+    }
+    return { downgradeMs: this.downgradeMs, upgradeMs: this.upgradeMs };
   }
 
   setTargetFps(fps = 0) {

@@ -216,10 +216,9 @@ export function stepLaserNodeSprings(pos, vel, targets, dt = 1 / 60, transient =
   }
 
   const safeDt = clamp(Number.isFinite(dt) ? dt : 1 / 60, 0.0005, 0.05);
-  const tr = clamp01(transient);
-  const stiffness = 36.0 + tr * 32.0;
-  const damping = 5.8 + (1.0 - tr) * 1.4;
-  const dampFactor = Math.exp(-damping * safeDt);
+  const isPerNodeTr = Array.isArray(transient) || ArrayBuffer.isView(transient);
+  const trLen = isPerNodeTr ? transient.length : 0;
+  const scalarTr = isPerNodeTr ? 0 : clamp01(transient);
   const maxSpeedCap = 26.0;
 
   let maxSpeed = 0;
@@ -227,6 +226,13 @@ export function stepLaserNodeSprings(pos, vel, targets, dt = 1 / 60, transient =
   let energySum = 0;
 
   for (let i = 0; i < count; i++) {
+    const tr = isPerNodeTr
+      ? (trLen > 0 ? clamp01(transient[i % trLen]) : 0)
+      : scalarTr;
+    const stiffness = 36.0 + tr * 32.0;
+    const damping = 5.8 + (1.0 - tr) * 1.4;
+    const dampFactor = Math.exp(-damping * safeDt);
+
     const o = i * 3;
     let px = Number.isFinite(pos[o]) ? pos[o] : 0;
     let py = Number.isFinite(pos[o + 1]) ? pos[o + 1] : 4.5;
@@ -428,6 +434,108 @@ export function computeVectorHighwaySurface(x = 0, z = 0, time = 0, punchGroove 
     isRoad,
     canyonMask,
     chevronPhase,
+  };
+}
+
+function sampleBinLinear(arr, u) {
+  if (!arr || arr.length === 0) return 0;
+  const len = arr.length;
+  const f = clamp01(u) * len - 0.5;
+  const i0 = clamp(Math.floor(f), 0, len - 1);
+  const i1 = clamp(i0 + 1, 0, len - 1);
+  const frac = clamp01(f - i0);
+  return clamp01(arr[i0] || 0) * (1 - frac) + clamp01(arr[i1] || 0) * frac;
+}
+
+/**
+ * Deterministic pure-JS twin of `cin3d-vector-highway` per-band `transients64`
+ * response with steady-state `uFastTransient = 0` and `uPunchGroove = 0`.
+ * Low (0..11) drives chevrons & curb rails, mid (12..39) sculpts per-Z ridge
+ * elevation ripples, and high (40..63) modulates solar disc scanlines.
+ */
+export function evaluateVectorHighwayTransientResponse({
+  wx = 24,
+  wz = -48,
+  scrollZ = 0,
+  sunY = 18,
+  bands64,
+  transients64,
+} = {}) {
+  const safeWx = Number.isFinite(wx) ? wx : 24;
+  const safeWz = Number.isFinite(wz) ? wz : -48;
+  const safeScrollZ = Number.isFinite(scrollZ) ? scrollZ : 0;
+  const safeSunY = Number.isFinite(sunY) ? sunY : 18;
+  const absX = Math.abs(safeWx);
+  const localScrollZ = safeWz - safeScrollZ;
+
+  // Low-band transients64 (bins 0..11): 4-tap average at bins 1, 4, 7, 10
+  const lowTr = 0.25 * (
+    sampleBinLinear(transients64, 1.5 / 64.0) +
+    sampleBinLinear(transients64, 4.5 / 64.0) +
+    sampleBinLinear(transients64, 7.5 / 64.0) +
+    sampleBinLinear(transients64, 10.5 / 64.0)
+  );
+
+  // Mid-band transients64 (bins 12..39): indexed by Z-distance slice
+  const zBand = clamp01((14.0 - safeWz) / 184.0);
+  const midU = (12.5 + (39.5 - 12.5) * zBand) / 64.0;
+  const midTr = sampleBinLinear(transients64, midU);
+
+  // High-band transients64 (bins 40..63): solar disc vertical strata + 3-tap peak
+  const sunCenterY = 17.5;
+  const sunRadius = 25.0;
+  const sunBandCoord = clamp01((safeSunY - (sunCenterY - sunRadius)) / (sunRadius * 2.0));
+  const highU = (40.5 + (63.5 - 40.5) * sunBandCoord) / 64.0;
+  const highTr = sampleBinLinear(transients64, highU);
+  const highPeak = Math.max(
+    sampleBinLinear(transients64, 43.5 / 64.0),
+    sampleBinLinear(transients64, 51.5 / 64.0),
+    sampleBinLinear(transients64, 59.5 / 64.0)
+  );
+
+  // Twin of evalHighwayHeight (uPunchGroove = 0)
+  const specU = clamp01((absX - 5.2) / 96.0);
+  const specAmp = sampleBinLinear(bands64, specU);
+  const roadHalf = 5.2;
+  const canyonMask = smoothstepJS(roadHalf, 16.0, absX);
+  let ridgeHeight = 0;
+  if (canyonMask > 0.0001) {
+    const flankNorm = clamp01((absX - roadHalf) / 36.0);
+    const flankBase = flankNorm * flankNorm * 11.5;
+    const wave1 = 0.5 + 0.5 * Math.sin(localScrollZ * 0.115 + absX * 0.17);
+    const wave2 = 0.5 + 0.5 * Math.cos(localScrollZ * 0.24 - absX * 0.31 + 1.2);
+    const ridgeDetail = (wave1 * 0.65 + wave2 * 0.35) * (3.2 + specAmp * 4.4);
+    const outerBoost = 0.72 + 0.58 * smoothstepJS(14.0, 42.0, absX);
+    const midRipple = midTr * (4.6 + 2.8 * (0.5 + 0.5 * Math.sin(localScrollZ * 0.28 - absX * 0.16))) * outerBoost;
+    const sideLiftNorm = clamp01((absX - 28.0) / 260.0);
+    const sideLift = sideLiftNorm * sideLiftNorm * 8.5;
+    ridgeHeight = canyonMask * (flankBase + ridgeDetail * outerBoost + midRipple + sideLift);
+  }
+
+  // Twin of road chevron & curb rail drives (uTime = 0, uPunchGroove = 0, uFastTransient = 0)
+  const shockZ = 10.0;
+  const waveDist = (safeWz - shockZ) / (16.0 + lowTr * 14.0);
+  const lowWave = Math.exp(-(waveDist * waveDist));
+  const chevTravel = 0.28 + 0.72 * lowWave;
+  const chevWave = 0.5 + 0.5 * Math.sin(localScrollZ * 0.24 + safeWz * 0.08);
+  const chevronLuminance = 0.18 + lowTr * (1.85 + chevTravel * 1.65 + chevWave * 0.65);
+
+  const curbPulse = 0.55 + 0.45 * Math.sin(localScrollZ * 0.19);
+  const curbLuminance = 0.58 + lowTr * (1.45 + curbPulse * 0.85);
+
+  // Twin of skyMat solar disc scanline modulation (uTime = 0)
+  const strataCoord = (safeSunY - (sunCenterY - sunRadius)) * 0.22;
+  const highStrobe = 0.5 + 0.5 * Math.sin(strataCoord * 12.56637);
+  const sunScanlineMod = clamp(1.0 + highTr * (0.24 + 0.16 * highStrobe) + highPeak * 0.10, 0.85, 1.35);
+
+  return {
+    ridgeHeight,
+    chevronLuminance,
+    curbLuminance,
+    sunScanlineMod,
+    lowTr,
+    midTr,
+    highTr,
   };
 }
 
@@ -796,7 +904,7 @@ export function buildKineticCurlAcceleratorScene(scene, library, options = {}) {
             return;
           }
 
-          float bandU = fract(float(tc.x) / 64.0 + float(tc.y) * 0.015625);
+          float bandU = (mod(float(tc.x) + float(tc.y), 64.0) + 0.5) / 64.0;
           vec3 bSample = texture(uBandsTex, vec2(bandU, 0.5)).rgb;
           float bandAmp = bSample.r;
           float bandTr = bSample.b;
@@ -804,7 +912,7 @@ export function buildKineticCurlAcceleratorScene(scene, library, options = {}) {
           // 1. Divergence-free 3D curl turbulence (dual octave for razor wispy ribbons!)
           vec3 c1 = curlTurbulence(p * (0.95 + uMacroEnvelope * 0.28), uTime * 0.72);
           vec3 c2 = curlTurbulence(p * 2.15 + vec3(4.3, -2.7, 1.9), uTime * 1.18) * 0.42;
-          vec3 curlForce = (c1 + c2) * (9.5 + uMacroEnvelope * 11.0 + bandAmp * 9.0);
+          vec3 curlForce = (c1 + c2) * (9.5 + uMacroEnvelope * 11.0 + bandAmp * 9.0 + bandTr * 18.0);
 
           // 2. Dual toroidal magnetic confinement keeps particles swirling around empty dark core
           vec3 rVec = vec3(p.x * 0.58, p.y * 1.15, p.z * 0.95);
@@ -816,21 +924,21 @@ export function buildKineticCurlAcceleratorScene(scene, library, options = {}) {
 
           // Swirl tangentially around panoramic X-Z accelerator ellipse
           vec3 tangent = safeNormalize(vec3(-p.z * 2.2, sin(atan(p.z, p.x) * 2.0 + uTime * 0.6) * 1.8, p.x * 0.95), vec3(0.0, 0.0, 1.0));
-          vec3 accelDrive = tangent * (13.0 + bandAmp * 14.0 + uPunchGroove * 12.0);
+          vec3 accelDrive = tangent * (13.0 + bandAmp * 14.0 + bandTr * 16.0 + uPunchGroove * 12.0);
 
           // Keep center dark-matter aperture clean & hollow
           float innerCore = 1.0 - smoothstep(1.1, 3.0, length(p * vec3(0.7, 1.0, 1.0)));
           vec3 coreRepel = safeNormalize(p, vec3(1.0, 0.0, 0.0)) * innerCore * 38.0;
 
-          // 3. Radial punchGroove sub-bass shockwave shell implosion/explosion
+          // 3. Radial punchGroove & per-band transients64 shockwave shell implosion/explosion
           float shellRadius = fract(uShockPhase) * 14.0;
           float waveBand = exp(-sqr((rLen - shellRadius) * 0.85));
-          vec3 shockForce = radDir * (waveBand * (uPunchGroove * 34.0 + uFastTransient * 22.0));
+          vec3 shockForce = radDir * (waveBand * (uPunchGroove * 34.0 + uFastTransient * 22.0 + bandTr * 26.0));
 
-          // 4. Instantaneous fastTransient snare/hi-hat tangential spark bursts
-          float sparkMask = smoothstep(0.18, 0.92, uFastTransient * 0.75 + bandTr * 0.65);
+          // 4. Instantaneous per-band transients64 & fastTransient tangential spark bursts
+          float sparkMask = smoothstep(0.12, 0.88, max(uFastTransient * 0.75, bandTr * 1.15));
           vec3 sparkDir = safeNormalize(cross(radDir, vec3(sin(float(tc.x)), 1.0, cos(float(tc.y)))), tangent);
-          vec3 sparkBurst = sparkDir * sparkMask * (24.0 + bandTr * 28.0);
+          vec3 sparkBurst = sparkDir * sparkMask * (24.0 + bandTr * 34.0);
 
           vec3 force = curlForce + confine + accelDrive + coreRepel + shockForce + sparkBurst;
           float drag = exp(-clamp(uDt, 0.002, 0.04) * (1.85 - uMacroEnvelope * 0.35));
@@ -1023,9 +1131,10 @@ export function buildKineticCurlAcceleratorScene(scene, library, options = {}) {
         float fid = float(rawIdx);
         float h1 = hashId(fid * 0.17);
         float h2 = hashId(fid * 0.31 + 19.4);
-        vBand = fract(fid / 64.0);
-        float bandVal = texture(uBandsTex, vec2(vBand, 0.5)).r;
-        float bandTr = texture(uBandsTex, vec2(vBand, 0.5)).b;
+        vBand = (mod(fid, 64.0) + 0.5) / 64.0;
+        vec3 bData = texture(uBandsTex, vec2(vBand, 0.5)).rgb;
+        float bandVal = bData.r;
+        float bandTr = bData.b;
 
         vec3 worldPos;
         vec3 vel;
@@ -1050,18 +1159,18 @@ export function buildKineticCurlAcceleratorScene(scene, library, options = {}) {
             sin(theta) * (3.5 + cos(phi) * minR * 0.9) * ring
           );
           vec3 c = curlTurbulence(p0 * 0.95, uTime * 0.72);
-          worldPos = p0 + c * (0.8 + uPunchGroove * 1.15);
-          vel = c * (8.5 + uFastTransient * 16.0) + vec3(-p0.z, 0.0, p0.x) * 1.4;
+          worldPos = p0 + c * (0.8 + uPunchGroove * 1.15 + bandTr * 0.75);
+          vel = c * (8.5 + uFastTransient * 16.0 + bandTr * 18.0) + vec3(-p0.z, 0.0, p0.x) * 1.4;
           age = fract(h1 + uTime * 0.14);
         }
 
         float speed = length(vel);
         vSpeedNorm = clamp(speed / 30.0, 0.0, 1.0);
         vLife = sin(age * 3.14159265);
-        vSpark = clamp(uFastTransient * 0.75 + bandTr * 0.9, 0.0, 1.0);
+        vSpark = clamp(max(uFastTransient * 0.75, bandTr * 1.05), 0.0, 1.0);
 
         vec3 velDir = safeNormalize(vel, vec3(1.0, 0.0, 0.0));
-        float streakLen = clamp(0.12 + speed * (0.032 + uFastTransient * 0.028 + bandVal * 0.014), 0.10, 1.85);
+        float streakLen = clamp(0.12 + speed * (0.032 + uFastTransient * 0.024 + bandTr * 0.036 + bandVal * 0.014), 0.10, 1.95);
         // Stretch from tail (uv.y = 0) to head (uv.y = 1)
         vec3 head = worldPos;
         vec3 tail = worldPos - velDir * streakLen;
@@ -1096,6 +1205,7 @@ export function buildKineticCurlAcceleratorScene(scene, library, options = {}) {
       in float vBand;
       out vec4 fragColor;
 
+      uniform sampler2D uBandsTex;
       uniform float uFastTransient;
       uniform float uInstanceStride;
       uniform float uStageRig;
@@ -1108,6 +1218,7 @@ export function buildKineticCurlAcceleratorScene(scene, library, options = {}) {
         float crossAA = exp(-xDist * xDist * 7.5);
         // Taper tail sharply -> razor incandescent leading head
         float along = safePow(clamp(vUv.y, 0.0, 1.0), 1.95) * smoothstep(0.0, 0.12, vUv.y) * (1.0 - smoothstep(0.95, 1.0, vUv.y) * 0.25);
+        float bandTr = texture(uBandsTex, vec2(vBand, 0.5)).b;
 
         vec3 colLow;
         vec3 colMid;
@@ -1144,15 +1255,15 @@ export function buildKineticCurlAcceleratorScene(scene, library, options = {}) {
         float s = clamp(vSpeedNorm * 0.58 + vBand * 0.42, 0.0, 1.0);
         vec3 col = mix(colLow, colMid, smoothstep(0.0, 0.40, s));
         col = mix(col, colHigh, smoothstep(0.36, 0.72, s));
-        col = mix(col, colHot, smoothstep(0.70, 1.0, s + vSpark * 0.22));
+        col = mix(col, colHot, smoothstep(0.70, 1.0, s + vSpark * 0.22 + bandTr * 0.26));
 
-        float headHot = smoothstep(0.84, 1.0, vUv.y) * (0.35 + uFastTransient * 0.95);
+        float headHot = smoothstep(0.84, 1.0, vUv.y) * (0.35 + uFastTransient * 0.75 + bandTr * 1.10);
         col += colHot * headHot * 0.28;
 
         // Normalize additive density between 131k hardware (stride=1) and 32k software GL (stride=4)
         // Note: Three.js AdditiveBlending uses (SRC_ALPHA, ONE), so keep a = 1.0 on pre-weighted HDR color.
         float densityGain = clamp(0.044 * sqrt(max(1.0, uInstanceStride)), 0.040, 0.105);
-        float intensity = crossAA * along * (0.22 + 0.78 * vLife) * (0.34 + 0.80 * vSpeedNorm + 0.55 * vSpark);
+        float intensity = crossAA * along * (0.22 + 0.78 * vLife) * (0.34 + 0.80 * vSpeedNorm + 0.55 * vSpark + 0.35 * bandTr);
         vec3 outRgb = clampHdr(col * intensity * densityGain * 1.12);
         fragColor = vec4(outRgb, 1.0);
       }
@@ -1435,24 +1546,30 @@ export function buildCymaticFerrofluidPlateScene(scene, library, options = {}) {
       float mask = 1.0 - smoothstep(0.84, 1.0, rn);
       float absC = abs(chladni);
 
-      // 1. Standing-wave nodal ridge membrane
-      float ridge = chladni * (0.22 + punch * 0.30);
-
-      // 2. Rosensweig magnetic ferrofluid spike clusters erupting along antinodes on punchGroove!
+      // Sample angular/modal and radial transients64 (.b) independently of scalar fastTransient
       float ang = atan(xz.y, xz.x);
       float bandU = fract((ang + 3.14159265) / 6.2831853);
-      float bandVal = texture(bandsTex, vec2(bandU, 0.5)).r;
+      vec3 angSample = texture(bandsTex, vec2(bandU, 0.5)).rgb;
+      float bandVal = angSample.r;
+      float bandTr = angSample.b;
+      float radTr = texture(bandsTex, vec2(clamp(rn, 0.0, 1.0), 0.5)).b;
+      float localTr = max(bandTr, radTr * 0.92);
+
+      // 1. Standing-wave nodal ridge membrane
+      float ridge = chladni * (0.22 + punch * 0.30 + localTr * 0.24);
+
+      // 2. Rosensweig magnetic ferrofluid spike clusters erupting along antinodes on punchGroove & modal transients!
       vec2 hexP = xz * 1.48;
       float hexLat = abs(sin(hexP.x) * sin(hexP.x * 0.5 + hexP.y * 0.866) * sin(-hexP.x * 0.5 + hexP.y * 0.866));
       float spikeShape = safePow(hexLat * 2.10, 2.65);
       float magEnvelope = exp(-rn * rn * 1.85) * (0.22 + 0.88 * smoothstep(0.10, 0.88, absC));
-      float spikes = spikeShape * magEnvelope * (0.26 + punch * 0.94 + bandVal * 0.28);
+      float spikes = spikeShape * magEnvelope * (0.26 + punch * 0.94 + bandVal * 0.28 + bandTr * 0.62);
 
-      // 3. Concentric fastTransient capillary shockwaves
-      float capWave = sin(r * 4.6 - wPhase * 15.0) * exp(-r * 0.21) * (0.04 + fastTr * 0.28);
+      // 3. Concentric radial transients64 & fastTransient capillary shockwaves
+      float capWave = sin(r * 4.6 - wPhase * 15.0) * exp(-r * 0.21) * (0.04 + fastTr * 0.28 + radTr * 0.34);
 
       // 4. Live 64-bin perimeter harmonic collar
-      float rimCollar = exp(-sqr((rn - 0.82) * 14.0)) * (0.08 + bandVal * 0.34);
+      float rimCollar = exp(-sqr((rn - 0.82) * 14.0)) * (0.08 + bandVal * 0.34 + bandTr * 0.36);
 
       return (ridge + spikes + capWave + rimCollar) * mask;
     }
@@ -1601,15 +1718,19 @@ export function buildCymaticFerrofluidPlateScene(scene, library, options = {}) {
         float specTight = safePow(max(0.0, dot(N, Hkey)), 180.0) * 1.9;
         float specBroad = safePow(max(0.0, dot(N, Hkey)), 32.0) * 0.14;
 
+        float radTr = texture(uBandsTex, vec2(clamp(r / 8.12, 0.0, 1.0), 0.5)).b;
+        float angTr = texture(uBandsTex, vec2(fract((atan(vXZ.y, vXZ.x) + 3.14159265) / 6.2831853), 0.5)).b;
+        float localTr = max(radTr, angTr);
+
         float nodalLine = (1.0 - smoothstep(0.0, fw * 1.8, abs(chC))) * (1.0 - smoothstep(0.84, 1.0, r / 8.12));
-        float nodalGlow = exp(-chC * chC * 110.0) * (0.20 + uFastTransient * 0.50);
+        float nodalGlow = exp(-chC * chC * 110.0) * (0.20 + uFastTransient * 0.42 + localTr * 0.56);
         vec3 nodalTint = uStageRig > 0.5 && uStageRig < 1.5
           ? vec3(1.55, 1.08, 0.36)
           : vec3(0.14, 1.12, 1.95);
 
         // Subtle metallic sheen along raised spike crowns (never white wash!)
         float tipMask = smoothstep(0.55, 1.45, max(0.0, hC));
-        vec3 tipGlint = vec3(0.28, 0.52, 0.85) * tipMask * (0.14 + uPunchGroove * 0.24 + uFastTransient * 0.32);
+        vec3 tipGlint = vec3(0.28, 0.52, 0.85) * tipMask * (0.14 + uPunchGroove * 0.24 + uFastTransient * 0.26 + localTr * 0.38);
 
         vec3 col = baseObsidian + envCol * fresnel * 0.82 + vec3(specTight + specBroad)
                  + nodalTint * (nodalLine * 1.05 + nodalGlow * 0.30)
@@ -1741,7 +1862,10 @@ export function buildCymaticFerrofluidPlateScene(scene, library, options = {}) {
 
         float ch;
         float plateY = ferroHeightAt(p, uTime, uN1, uM1, uN2, uM2, uMorph, uPunchGroove, uFastTransient, uWavePhase, uBandsTex, ch);
-        float erupt = safePow(max(0.0, uFastTransient * 0.72 + (1.0 - smoothstep(0.0, 0.20, absC)) * uPunchGroove * 0.30), 1.25)
+        float radTr = texture(uBandsTex, vec2(clamp(pr / 8.1, 0.0, 1.0), 0.5)).b;
+        float angTr = texture(uBandsTex, vec2(fract((atan(p.y, p.x) + 3.14159265) / 6.2831853), 0.5)).b;
+        float grainTr = max(radTr, angTr);
+        float erupt = safePow(max(0.0, uFastTransient * 0.58 + grainTr * 0.82 + (1.0 - smoothstep(0.0, 0.20, absC)) * uPunchGroove * 0.30), 1.25)
                     * (0.28 + 1.15 * abs(sin(jitter * 43.1 + uTime * 7.5)));
         float hover = 0.05 + erupt * 0.85;
         vec3 worldPos = vec3(p.x, plateY + hover, p.y);
@@ -2122,6 +2246,7 @@ export function buildDeepWebLaserMatrixScene(scene, library, options = {}) {
     out vec2 vUv;
     out vec3 vColor;
     out float vIntensity;
+    out float vBandU;
 
     ${GLSL3_SAFETY_HELPERS}
 
@@ -2129,6 +2254,7 @@ export function buildDeepWebLaserMatrixScene(scene, library, options = {}) {
       vUv = uv;
       vColor = aColor;
       vIntensity = aIntensity;
+      vBandU = fract((float(gl_InstanceID) + 0.5) / 64.0);
 
       vec3 p0 = safeVec3(aStart);
       vec3 p1 = safeVec3(aEnd);
@@ -2164,6 +2290,7 @@ export function buildDeepWebLaserMatrixScene(scene, library, options = {}) {
       in vec2 vUv;
       in vec3 vColor;
       in float vIntensity;
+      in float vBandU;
       out vec4 fragColor;
       ${GLSL3_SAFETY_HELPERS}
       void main() {
@@ -2213,6 +2340,7 @@ export function buildDeepWebLaserMatrixScene(scene, library, options = {}) {
   beamGeo.instanceCount = BEAM_COUNT;
 
   const beamUniforms = {
+    uBandsTex: { value: dsp.texture },
     uBeamWidth: { value: 0.044 },
     uResolution: { value: new THREE.Vector2(1920, 1080) },
     uPixelRatio: { value: 1 },
@@ -2232,12 +2360,15 @@ export function buildDeepWebLaserMatrixScene(scene, library, options = {}) {
       in vec2 vUv;
       in vec3 vColor;
       in float vIntensity;
+      in float vBandU;
       out vec4 fragColor;
+      uniform sampler2D uBandsTex;
       uniform float uTime;
       uniform float uFastTransient;
       ${GLSL3_SAFETY_HELPERS}
       void main() {
         float x = (vUv.x - 0.5) * 2.0;
+        float beamTr = texture(uBandsTex, vec2(vBandU, 0.5)).b;
         // Analytical razor laser core + prism chromatic split offset across R / G / B!
         float coreR = exp(-sqr((x - 0.14) * 9.5));
         float coreG = exp(-sqr(x * 10.5));
@@ -2245,11 +2376,11 @@ export function buildDeepWebLaserMatrixScene(scene, library, options = {}) {
         vec3 prism = vec3(coreR, coreG, coreB);
 
         float halo = exp(-x * x * 3.2) * 0.22;
-        // Instantaneous traveling strobe chase along beam length on fastTransient
-        float chase = 0.72 + 0.85 * exp(-sqr((fract(vUv.y * 1.5 - uTime * 3.8) - 0.5) * 6.0)) * (0.20 + uFastTransient * 1.25);
+        // Instantaneous traveling strobe chase along beam length on per-beam transients64 & fastTransient
+        float chase = 0.72 + 0.85 * exp(-sqr((fract(vUv.y * 1.5 - uTime * 3.8) - 0.5) * 6.0)) * (0.20 + uFastTransient * 0.95 + beamTr * 1.35);
         // Incandescent node-strike specular flares at both endpoints
         float flareEnd = exp(-vUv.y * 22.0) + exp(-(1.0 - vUv.y) * 22.0);
-        float flareSpot = exp(-x * x * 3.8) * flareEnd * (0.68 + uFastTransient * 0.95);
+        float flareSpot = exp(-x * x * 3.8) * flareEnd * (0.68 + uFastTransient * 0.65 + beamTr * 1.10);
 
         vec3 coreWhite = vec3(0.55, 0.58, 0.65) * coreG * 0.42;
         vec3 col = (vColor * (prism * 0.72 + halo) + coreWhite) * chase + mix(vColor, vec3(1.8, 1.75, 1.7), 0.45) * flareSpot;
@@ -2281,6 +2412,7 @@ export function buildDeepWebLaserMatrixScene(scene, library, options = {}) {
   fanGeo.instanceCount = FAN_COUNT;
 
   const fanUniforms = {
+    uBandsTex: { value: dsp.texture },
     uTime: { value: 0 },
     uPunchGroove: { value: 0 },
     uFastTransient: { value: 0 },
@@ -2297,6 +2429,7 @@ export function buildDeepWebLaserMatrixScene(scene, library, options = {}) {
     uniforms: fanUniforms,
     vertexShader: `
       in vec4 aFan;
+      uniform sampler2D uBandsTex;
       uniform float uTime;
       uniform float uPunchGroove;
       uniform float uMid;
@@ -2305,12 +2438,13 @@ export function buildDeepWebLaserMatrixScene(scene, library, options = {}) {
       void main() {
         vUv = uv;
         vHue = aFan.w;
+        float fanTr = texture(uBandsTex, vec2(clamp(aFan.w + 0.5 / 64.0, 0.0, 1.0), 0.5)).b;
         // Trapezoidal fan sheet sweeping down from overhead projector truss
-        float width = mix(0.28, 7.6 + uPunchGroove * 2.8, uv.y);
+        float width = mix(0.28, 7.6 + uPunchGroove * 2.8 + fanTr * 2.2, uv.y);
         float len = 12.2;
         vec3 local = vec3((uv.x - 0.5) * width, -uv.y * len, 0.0);
 
-        float sweepZ = sin(uTime * (0.68 + aFan.w * 0.45) + aFan.w * 6.2831) * (0.48 + uMid * 0.34) * aFan.z;
+        float sweepZ = sin(uTime * (0.68 + aFan.w * 0.45) + aFan.w * 6.2831) * (0.48 + uMid * 0.34 + fanTr * 0.16) * aFan.z;
         float sweepX = cos(uTime * (0.52 + aFan.w * 0.35) + aFan.y * 5.0) * 0.28;
         float cz = cos(sweepZ), sz = sin(sweepZ);
         float cx = cos(sweepX), sx = sin(sweepX);
@@ -2326,6 +2460,7 @@ export function buildDeepWebLaserMatrixScene(scene, library, options = {}) {
       in vec2 vUv;
       in float vHue;
       out vec4 fragColor;
+      uniform sampler2D uBandsTex;
       uniform float uTime;
       uniform float uPunchGroove;
       uniform float uFastTransient;
@@ -2334,6 +2469,7 @@ export function buildDeepWebLaserMatrixScene(scene, library, options = {}) {
       ${GLSL3_SAFETY_HELPERS}
       void main() {
         float x = (vUv.x - 0.5) * 2.0;
+        float fanTr = texture(uBandsTex, vec2(clamp(vHue + 0.5 / 64.0, 0.0, 1.0), 0.5)).b;
         float fanEdge = 1.0 - smoothstep(0.68, 1.0, abs(x));
         float distFade = exp(-vUv.y * 1.45) * smoothstep(0.0, 0.06, vUv.y);
         // Crisp silky internal volumetric ray striations across sheet
@@ -2348,7 +2484,7 @@ export function buildDeepWebLaserMatrixScene(scene, library, options = {}) {
           : vec3(1.48, 0.20, 1.38);
         vec3 col = mix(colA, colB, fract(vHue * 2.1 + 0.15));
 
-        float a = fanEdge * distFade * haze * (0.065 + uPunchGroove * 0.065 + uFastTransient * 0.105 + uHigh * 0.045);
+        float a = fanEdge * distFade * haze * (0.065 + uPunchGroove * 0.065 + uFastTransient * 0.085 + fanTr * 0.14 + uHigh * 0.045);
         fragColor = vec4(clampHdr(col * a * 1.15), 1.0);
       }
     `,
@@ -2546,7 +2682,7 @@ export function buildDeepWebLaserMatrixScene(scene, library, options = {}) {
         nodeTargets[o + 2] = nodeHome[o + 2] + Math.cos(u * 6.0 + s.time * 1.3 + row) * (0.65 + s.fastTransient * 0.85);
       }
 
-      stepLaserNodeSprings(nodePos, nodeVel, nodeTargets, dt, s.fastTransient);
+      stepLaserNodeSprings(nodePos, nodeVel, nodeTargets, dt, dsp.transients64);
       syncMatrixGeometry(s.time, stageRig, s.fastTransient);
 
       const framing = computeKineticCameraFraming(aspect, {
@@ -2661,8 +2797,43 @@ export function buildIkedaAcousticPyroScene(scene, library, options = {}) {
     }
   };
 
-  // --- 1st Draw Call: Ryoji Ikeda-Grade Barcode & Harmonic Telemetry Wall (Pre-Fold dFdx/dFdy AA) ---
-  const wallGeo = track(new THREE.PlaneGeometry(25.2, 9.8));
+  // --- 1st Draw Call: Fused 2-Quad Opaque Environment (Ikeda Telemetry Wall + Reflective Deck Floor) ---
+  const wallGeo = new THREE.PlaneGeometry(25.2, 9.8);
+  wallGeo.translate(0, 3.05, -3.45);
+  const floorGeo = new THREE.PlaneGeometry(54, 24);
+  floorGeo.rotateX(-Math.PI * 0.5);
+  floorGeo.translate(0, -2.58, 0.5);
+
+  const wPos = wallGeo.attributes.position.array;
+  const wUv = wallGeo.attributes.uv.array;
+  const wIdx = wallGeo.index.array;
+  const fPos = floorGeo.attributes.position.array;
+  const fUv = floorGeo.attributes.uv.array;
+  const fIdx = floorGeo.index.array;
+  const wVertCount = wallGeo.attributes.position.count;
+  const fVertCount = floorGeo.attributes.position.count;
+
+  const envPos = new Float32Array(wPos.length + fPos.length);
+  envPos.set(wPos, 0);
+  envPos.set(fPos, wPos.length);
+  const envUv = new Float32Array(wUv.length + fUv.length);
+  envUv.set(wUv, 0);
+  envUv.set(fUv, wUv.length);
+  const envIsFloor = new Float32Array(wVertCount + fVertCount);
+  envIsFloor.fill(0.0, 0, wVertCount);
+  envIsFloor.fill(1.0, wVertCount, wVertCount + fVertCount);
+  const envIdx = new Uint16Array(wIdx.length + fIdx.length);
+  envIdx.set(wIdx, 0);
+  for (let i = 0; i < fIdx.length; i++) envIdx[wIdx.length + i] = fIdx[i] + wVertCount;
+
+  const envGeo = track(new THREE.BufferGeometry());
+  envGeo.setAttribute('position', new THREE.BufferAttribute(envPos, 3));
+  envGeo.setAttribute('uv', new THREE.BufferAttribute(envUv, 2));
+  envGeo.setAttribute('aIsFloor', new THREE.BufferAttribute(envIsFloor, 1));
+  envGeo.setIndex(new THREE.BufferAttribute(envIdx, 1));
+  wallGeo.dispose();
+  floorGeo.dispose();
+
   const wallUniforms = {
     uBandsTex: { value: dsp.texture },
     uTime: { value: 0 },
@@ -2671,19 +2842,27 @@ export function buildIkedaAcousticPyroScene(scene, library, options = {}) {
     uMacroEnvelope: { value: 0.35 },
     uStageRig: { value: 0 },
   };
-  const wallMat = track(new THREE.ShaderMaterial({
+  const envMat = track(new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3,
     uniforms: wallUniforms,
     vertexShader: `
+      in float aIsFloor;
       out vec2 vUv;
+      out vec2 vXZ;
+      out float vIsFloor;
       void main() {
         vUv = uv;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        vIsFloor = aIsFloor;
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vXZ = wp.xz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
       }
     `,
     fragmentShader: `
       precision highp float;
       in vec2 vUv;
+      in vec2 vXZ;
+      in float vIsFloor;
       out vec4 fragColor;
       uniform sampler2D uBandsTex;
       uniform float uTime;
@@ -2765,20 +2944,31 @@ export function buildIkedaAcousticPyroScene(scene, library, options = {}) {
         // Crisp subtle strobe pulse on strong fastTransient peaks (no washout!)
         float flashStrip = smoothstep(0.62, 0.98, uFastTransient) * aaLine(fract(uv.y * 8.0 + uTime * 4.0) - 0.5, 0.06) * 0.28;
 
-        vec3 col = bg
-                 + whiteInk * (bcBar * (0.72 + uFastTransient * 0.65) + dividers * 0.62 + ruleTick + flashStrip)
-                 + mix(whiteInk * 0.78, cyanInk, smoothstep(0.2, 0.85, vNorm)) * barOn * midMask * (0.68 + bandVal * 0.55)
-                 + amberInk * (trStripe * 1.05 + peakTick * 1.25) * midMask
-                 + mix(whiteInk * 0.52, cyanInk, 0.48) * vernier
-                 + mix(cyanInk, amberInk, trVal) * ledOn;
+        vec3 wallCol = bg
+                     + whiteInk * (bcBar * (0.72 + uFastTransient * 0.65) + dividers * 0.62 + ruleTick + flashStrip)
+                     + mix(whiteInk * 0.78, cyanInk, smoothstep(0.2, 0.85, vNorm)) * barOn * midMask * (0.68 + bandVal * 0.55)
+                     + amberInk * (trStripe * 1.05 + peakTick * 1.25) * midMask
+                     + mix(whiteInk * 0.52, cyanInk, 0.48) * vernier
+                     + mix(cyanInk, amberInk, trVal) * ledOn;
 
-        fragColor = vec4(clampHdr(col), 1.0);
+        // Reflective dark deck floor branch (per-column uBandsTex .b trVal streak modulation)
+        float fColId = floor(min(63.0, clamp((vXZ.x + 11.6) / 23.2, 0.0, 1.0) * 64.0));
+        vec3 fb = texture(uBandsTex, vec2((fColId + 0.5) / 64.0, 0.5)).rgb;
+        float fTrVal = fb.b;
+        float inFront = smoothstep(3.2, 4.4, vXZ.y) * exp(-max(0.0, vXZ.y - 4.0) * 0.34) * exp(-abs(vXZ.x) * 0.055);
+        float streak = (0.35 + 0.65 * abs(sin(vXZ.x * 2.2 + uTime * 0.4))) * (fb.r * 0.72 + fTrVal * 1.15);
+        vec3 floorTint = uStageRig > 1.5 && uStageRig < 2.5
+          ? vec3(0.14, 0.85, 0.95)
+          : mix(vec3(0.85, 0.36, 0.10), vec3(0.18, 0.85, 1.25), clamp(fTrVal * 1.1, 0.0, 1.0));
+        vec3 floorCol = vec3(0.004, 0.006, 0.011) + floorTint * streak * inFront * (0.14 + fTrVal * 0.24 + uFastTransient * 0.18);
+
+        vec3 outCol = vIsFloor > 0.5 ? floorCol : wallCol;
+        fragColor = vec4(clampHdr(outCol), 1.0);
       }
     `,
   }));
-  const wallMesh = new THREE.Mesh(wallGeo, wallMat);
-  wallMesh.position.set(0, 3.05, -3.45);
-  scene.add(wallMesh);
+  const envMesh = new THREE.Mesh(envGeo, envMat);
+  scene.add(envMesh);
 
   // --- 2nd Draw Call: 64x24 (1,536-jet) Standing-Wave Plasma / Pyro Jet Grid ---
   const jetMeta = new Float32Array(JET_COUNT * 4); // colNorm, rowNorm, xPos, zPos
@@ -2948,52 +3138,6 @@ export function buildIkedaAcousticPyroScene(scene, library, options = {}) {
   sideLight.position.set(-12, 3, 6);
   scene.add(keyLight, sideLight);
 
-  // --- 4th Draw Call: Analytical Reflective Dark Deck Floor ---
-  const floorGeo = track(new THREE.PlaneGeometry(54, 24));
-  floorGeo.rotateX(-Math.PI * 0.5);
-  const floorUniforms = {
-    uBandsTex: { value: dsp.texture },
-    uTime: { value: 0 },
-    uFastTransient: { value: 0 },
-    uStageRig: { value: 0 },
-  };
-  const floorMat = track(new THREE.ShaderMaterial({
-    glslVersion: THREE.GLSL3,
-    uniforms: floorUniforms,
-    vertexShader: `
-      out vec2 vXZ;
-      void main() {
-        vec4 wp = modelMatrix * vec4(position, 1.0);
-        vXZ = wp.xz;
-        gl_Position = projectionMatrix * viewMatrix * wp;
-      }
-    `,
-    fragmentShader: `
-      precision highp float;
-      in vec2 vXZ;
-      out vec4 fragColor;
-      uniform sampler2D uBandsTex;
-      uniform float uTime;
-      uniform float uFastTransient;
-      uniform float uStageRig;
-      ${GLSL3_SAFETY_HELPERS}
-      void main() {
-        float u = clamp((vXZ.x + 11.6) / 23.2, 0.0, 1.0);
-        vec3 b = texture(uBandsTex, vec2(u, 0.5)).rgb;
-        float inFront = smoothstep(3.2, 4.4, vXZ.y) * exp(-max(0.0, vXZ.y - 4.0) * 0.34) * exp(-abs(vXZ.x) * 0.055);
-        float streak = (0.35 + 0.65 * abs(sin(vXZ.x * 2.2 + uTime * 0.4))) * (b.r * 0.72 + b.b * 0.85);
-        vec3 tint = uStageRig > 1.5 && uStageRig < 2.5
-          ? vec3(0.14, 0.85, 0.95)
-          : mix(vec3(0.85, 0.36, 0.10), vec3(0.18, 0.85, 1.25), b.b);
-        vec3 col = vec3(0.004, 0.006, 0.011) + tint * streak * inFront * (0.14 + uFastTransient * 0.18);
-        fragColor = vec4(clampHdr(col), 1.0);
-      }
-    `,
-  }));
-  const floorMesh = new THREE.Mesh(floorGeo, floorMat);
-  floorMesh.position.set(0, -2.76, 3.8);
-  scene.add(floorMesh);
-
   return {
     id: 'ikeda-acoustic-pyro',
     scaleTier: SCALE_TIERS.TIER_3_OPTICAL,
@@ -3014,7 +3158,7 @@ export function buildIkedaAcousticPyroScene(scene, library, options = {}) {
       gridCols: GRID_COLS,
       gridRows: GRID_ROWS,
       totalJets: JET_COUNT,
-      drawCalls: 4,
+      drawCalls: 3,
       usesFluidSolver: Boolean(pyroSolver),
       usesPreFoldAA: true,
       cornerCrtProp: false,
@@ -3057,10 +3201,6 @@ export function buildIkedaAcousticPyroScene(scene, library, options = {}) {
       jetUniforms.uFastTransient.value = s.fastTransient;
       jetUniforms.uPunchGroove.value = s.punchGroove;
       jetUniforms.uStageRig.value = stageRig;
-
-      floorUniforms.uTime.value = s.time;
-      floorUniforms.uFastTransient.value = s.fastTransient;
-      floorUniforms.uStageRig.value = stageRig;
 
       const camYaw = Math.sin(s.time * 0.12) * 0.14 + yaw * 0.40;
       const camElev = 2.05 + Math.sin(s.time * 0.09) * 0.25 + pitch * 2.2;
@@ -3226,7 +3366,20 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
         float fwStrata = max(1e-4, length(vec2(dFdx(strataCoord), dFdy(strataCoord))));
         float strataPhase = fract(strataCoord - uTime * 0.14);
         float belowFrac = clamp((sunCenter.y + sunRadius * 0.36 - p.y) / max(1.0, sunRadius * 1.36), 0.0, 1.0);
-        float slitHalf = mix(0.04, 0.38, sqr(belowFrac)) * (0.88 + 0.16 * uFastTransient);
+
+        // High-band transients64 (bins 40..63): solar disc vertical strata + 3-tap peak
+        float sunBandCoord = clamp((p.y - (sunCenter.y - sunRadius)) / max(1.0, sunRadius * 2.0), 0.0, 1.0);
+        float highU = mix(40.5 / 64.0, 63.5 / 64.0, sunBandCoord);
+        float highTr = texture(uAudioSpectrumTex, vec2(highU, 0.5)).b;
+        float highPeak = max(
+          max(texture(uAudioSpectrumTex, vec2(43.5 / 64.0, 0.5)).b,
+              texture(uAudioSpectrumTex, vec2(51.5 / 64.0, 0.5)).b),
+          texture(uAudioSpectrumTex, vec2(59.5 / 64.0, 0.5)).b
+        );
+        float highStrobe = 0.5 + 0.5 * sin(strataCoord * 12.56637 + uTime * 18.0);
+        float sunScanlineMod = clamp(1.0 + highTr * (0.24 + 0.16 * highStrobe) + highPeak * 0.10, 0.85, 1.35);
+
+        float slitHalf = mix(0.04, 0.38, sqr(belowFrac)) * (0.88 + 0.14 * uFastTransient + 0.12 * highTr);
         float slitMask = smoothstep(slitHalf - fwStrata, slitHalf + fwStrata, abs(strataPhase - 0.5));
         float cutZone = smoothstep(0.02, 0.16, belowFrac);
         float discBands = mix(1.0, slitMask, cutZone);
@@ -3236,16 +3389,16 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
         vec3 specSample = texture(uAudioSpectrumTex, vec2(specU, 0.5)).rgb;
         float discGrad = clamp((p.y - (sunCenter.y - sunRadius)) / max(1.0, sunRadius * 2.0), 0.0, 1.0);
         vec3 discCol = mix(sunBot, sunTop, smoothstep(0.05, 0.92, discGrad));
-        discCol *= (0.78 + uMacroEnvelope * 0.14 + uFastTransient * 0.24 + specSample.b * 0.14);
+        discCol *= (0.78 + uMacroEnvelope * 0.14 + uFastTransient * 0.16 + specSample.b * 0.10) * sunScanlineMod;
 
         // Tamed solar halo wrapping the disc rim (never whiteouts scanline cutouts)
         float sunHalo = exp(-sqr((dist - sunRadius * 0.85) / (15.0 + uPunchGroove * 4.5)))
-                      * (0.08 + uPunchGroove * 0.07 + uFastTransient * 0.14);
+                      * (0.08 + uPunchGroove * 0.07 + uFastTransient * 0.12 + highPeak * 0.10);
 
         // Vertical 64-bin spectral aurora pillars above the canyon
         float ridgeY = 24.0 + specSample.r * 28.0 + sin(p.x * 0.032 + uTime * 0.35) * 6.5;
         float aurora = exp(-sqr((p.y - ridgeY) / 12.5)) * exp(-sqr(p.x / 205.0))
-                     * (0.03 + specSample.r * 0.24 + specSample.b * 0.34);
+                     * (0.03 + specSample.r * 0.24 + specSample.b * 0.28 + highTr * 0.22);
 
         // Occlude atmospheric mist/halo inside dark scanline slits so cutouts stay razor-sharp obsidian
         float slitOcclude = mix(1.0, discBands, discMask * 0.92);
@@ -3299,7 +3452,7 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
 
       ${GLSL3_SAFETY_HELPERS}
 
-      float evalHighwayHeight(float wx, float wz, float specAmp, out float canyonMaskOut) {
+      float evalHighwayHeight(float wx, float wz, float specAmp, float midTr, out float canyonMaskOut) {
         float absX = abs(wx);
         float roadHalf = 5.2;
         float canyonMask = smoothstep(roadHalf, 16.0, absX);
@@ -3313,9 +3466,11 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
         float wave2 = 0.5 + 0.5 * cos(scrollZ * 0.24 - absX * 0.31 + 1.2);
         float ridgeDetail = (wave1 * 0.65 + wave2 * 0.35) * (3.2 + uPunchGroove * 5.8 + specAmp * 4.4);
         float outerBoost = 0.72 + 0.58 * smoothstep(14.0, 42.0, absX);
+        // Mid-band transients64 (bins 12..39) sculpt per-distance-band elevation ripples
+        float midRipple = midTr * (4.6 + 2.8 * (0.5 + 0.5 * sin(scrollZ * 0.28 - absX * 0.16))) * outerBoost;
         // Subtle outer horizon taper keeps extreme 32:9 flanks soaring majestically without clipping top
         float sideLift = sqr(clamp((absX - 28.0) / 260.0, 0.0, 1.0)) * (8.5 + uPunchGroove * 4.0);
-        return canyonMask * (flankBase + ridgeDetail * outerBoost + sideLift);
+        return canyonMask * (flankBase + ridgeDetail * outerBoost + midRipple + sideLift);
       }
 
       void main() {
@@ -3334,14 +3489,23 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
         float specAmp = sData.r;
         float specTr = sData.b;
 
-        float canyonMask = 0.0;
-        float h = evalHighwayHeight(wx, wz, specAmp, canyonMask);
+        float zBand = clamp((14.0 - wz) / 184.0, 0.0, 1.0);
+        float midU = mix(12.5 / 64.0, 39.5 / 64.0, zBand);
+        float midTr = texture(uAudioSpectrumTex, vec2(midU, 0.5)).b;
 
-        // Smooth analytical finite-difference normal (zero faceted triangle specular breaks)
+        float canyonMask = 0.0;
+        float h = evalHighwayHeight(wx, wz, specAmp, midTr, canyonMask);
+
+        // Smooth analytical finite-difference normal using per-offset midTr & specAmp samples
         float eps = 0.48;
         float dummy = 0.0;
-        float hx = evalHighwayHeight(wx + eps, wz, specAmp, dummy);
-        float hz = evalHighwayHeight(wx, wz + eps, specAmp, dummy);
+        float specUx = clamp((abs(wx + eps) - 5.2) / 96.0, 0.0, 1.0);
+        float specAmpX = texture(uAudioSpectrumTex, vec2(specUx, 0.5)).r;
+        float zBandZ = clamp((14.0 - (wz + eps)) / 184.0, 0.0, 1.0);
+        float midUZ = mix(12.5 / 64.0, 39.5 / 64.0, zBandZ);
+        float midTrZ = texture(uAudioSpectrumTex, vec2(midUZ, 0.5)).b;
+        float hx = evalHighwayHeight(wx + eps, wz, specAmpX, midTr, dummy);
+        float hz = evalHighwayHeight(wx, wz + eps, specAmp, midTrZ, dummy);
         vec3 nW = safeNormalize(vec3(h - hx, eps, h - hz), vec3(0.0, 1.0, 0.0));
 
         vec3 wp = vec3(wx, h, wz);
@@ -3401,6 +3565,18 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
         float scrollZ = vWorldPos.z - uScrollZ;
         float roadHalf = 5.2;
 
+        // Low-band transients64 (bins 0..11): 4-tap average at bins 1, 4, 7, 10 (ungated)
+        float lowTr = 0.25 * (
+          texture(uAudioSpectrumTex, vec2(1.5 / 64.0, 0.5)).b +
+          texture(uAudioSpectrumTex, vec2(4.5 / 64.0, 0.5)).b +
+          texture(uAudioSpectrumTex, vec2(7.5 / 64.0, 0.5)).b +
+          texture(uAudioSpectrumTex, vec2(10.5 / 64.0, 0.5)).b
+        );
+        // Mid-band transients64 (bins 12..39): per-Z-slice ridge incandescence (ungated)
+        float zBand = clamp((14.0 - vWorldPos.z) / 184.0, 0.0, 1.0);
+        float midU = mix(12.5 / 64.0, 39.5 / 64.0, zBand);
+        float midTr = texture(uAudioSpectrumTex, vec2(midU, 0.5)).b;
+
         // Distance obsidian-violet atmospheric fog kept deep dark so ridges pop crisply
         float mistFactor = 1.0 - exp(-sqr(dist * 0.0052));
         vec3 mistCol = mix(vec3(0.0025, 0.0035, 0.009), mix(sunBot * 0.12, wireCol * 0.08, 0.4), exp(-sqr(vWorldPos.x / 110.0)));
@@ -3422,24 +3598,25 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
 
         // Traveling high-velocity shockwave pulses ripping forward down the canyon ridges
         float shockZ = fract(uTime * 0.52) * -170.0 + 10.0;
-        float pulseRing = exp(-sqr((vWorldPos.z - shockZ) / (8.5 + uFastTransient * 8.0)));
+        float pulseRing = exp(-sqr((vWorldPos.z - shockZ) / (8.5 + max(uFastTransient, lowTr) * 8.0)));
         float lateralRipple = 0.5 + 0.5 * sin(absX * 0.22 + scrollZ * 0.09 - uTime * 3.0);
         float peakGlow = smoothstep(2.0, 18.0, vElevation);
 
         // Subtle specular rim reflection off true obsidian canyon facets from the horizon sun
         vec3 Lsun = safeNormalize(vec3(0.0, 18.0, -172.0) - vWorldPos, vec3(0.0, 0.15, -1.0));
         vec3 Hsun = safeNormalize(Lsun + V, N);
-        float ridgeSpec = exp(-sqr((1.0 - clamp(dot(N, Hsun), 0.0, 1.0)) * 7.5)) * (0.14 + uPunchGroove * 0.18 + uFastTransient * 0.34);
+        float ridgeSpec = exp(-sqr((1.0 - clamp(dot(N, Hsun), 0.0, 1.0)) * 7.5)) * (0.14 + uPunchGroove * 0.18 + uFastTransient * 0.34 + midTr * 0.30);
         vec3 basaltBase = vec3(0.0025, 0.0035, 0.009) + mix(sunBot, wireCol, 0.4) * ridgeSpec * peakGlow * 0.14;
 
         // Strong quiet-vs-transient HDR contrast (deep obsidian quiet -> blazing shockwave hit!)
         float quietWire = 0.28 + 0.18 * peakGlow;
         float transientSurge = uFastTransient * (1.65 + pulseRing * 2.10 + vSpecTr * 0.95)
+                             + midTr * (1.75 + pulseRing * 1.15 + peakGlow * 0.90)
                              + uPunchGroove * (0.52 + peakGlow * 0.68)
                              + vSpecAmp * 0.48;
-        vec3 canyonWireColor = mix(wireCol, pulseCol, clamp(pulseRing * 0.85 + peakGlow * 0.32 * lateralRipple + uFastTransient * 0.35, 0.0, 1.0));
+        vec3 canyonWireColor = mix(wireCol, pulseCol, clamp(pulseRing * 0.85 + peakGlow * 0.32 * lateralRipple + uFastTransient * 0.35 + midTr * 0.55, 0.0, 1.0));
         vec3 canyonCol = basaltBase
-                       + canyonWireColor * (gridBase * grazingFade * (quietWire + transientSurge) + contourLine * (0.24 + uPunchGroove * 0.72 + uFastTransient * 1.05));
+                       + canyonWireColor * (gridBase * grazingFade * (quietWire + transientSurge) + contourLine * (0.24 + uPunchGroove * 0.72 + uFastTransient * 1.05 + midTr * 1.45));
 
         // --- Wet-Obsidian Center Roadway Specular Strip & Slim Kinetic Chevrons ---
         vec3 roadBase = vec3(0.002, 0.003, 0.008);
@@ -3450,7 +3627,7 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
         float strataRefl = smoothstep(0.15, 0.85, 0.5 + 0.5 * sin(scrollZ * 0.95 - absX * 0.35));
         float wetFresnel = 0.25 + 0.75 * sqr(1.0 - NdotV);
         vec3 sunReflCol = mix(sunBot, sunTop, clamp(0.28 + 0.55 * (1.0 - mistFactor), 0.0, 1.0));
-        vec3 roadRefl = sunReflCol * sunReflBand * strataRefl * wetFresnel * (0.11 + uPunchGroove * 0.15 + uFastTransient * 0.28);
+        vec3 roadRefl = sunReflCol * sunReflBand * strataRefl * wetFresnel * (0.11 + uPunchGroove * 0.15 + uFastTransient * 0.28 + lowTr * 0.22);
 
         // Pre-fold AA outer shoulder curb rails (unfolded vWorldPos.x avoids 1px apex derivative crease)
         float dCurb = max(1e-4, length(vec2(dFdx(vWorldPos.x), dFdy(vWorldPos.x))));
@@ -3469,18 +3646,24 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
         float chevCoord = scrollZ * 0.085 + absX * 0.095;
         float dChev = max(1e-4, length(vec2(dFdx(scrollZ * 0.085), dFdy(scrollZ * 0.085))) + 0.095 * dCurb);
         float chevCell = abs(fract(chevCoord) - 0.5);
-        float chevWidth = 0.036 + uPunchGroove * 0.016;
+        float chevWidth = 0.036 + uPunchGroove * 0.016 + lowTr * 0.014;
         float chevShape = (1.0 - smoothstep(chevWidth, chevWidth + dChev * 1.5, chevCell))
                         * (1.0 - smoothstep(0.16, 0.48, dChev))
                         * (1.0 - smoothstep(3.6, 4.35, absX));
-        // Travelling strobe wave activates chevrons explosively on fastTransient hits
-        float chevTravel = 0.28 + 0.72 * exp(-sqr((vWorldPos.z - shockZ) / (16.0 + uFastTransient * 12.0)));
-        float chevDrive = chevShape * (0.18 + uPunchGroove * 0.58 + uFastTransient * (1.45 + chevTravel * 1.35));
+        // Travelling shockwave driven directly by low-band transients64 (.b) independent of uFastTransient
+        float lowWave = exp(-sqr((vWorldPos.z - shockZ) / (16.0 + max(uFastTransient, lowTr) * 14.0)));
+        float chevTravel = 0.28 + 0.72 * lowWave;
+        float chevWave = 0.5 + 0.5 * sin(scrollZ * 0.24 + vWorldPos.z * 0.08 + uTime * 2.2);
+        float lowChevBoost = lowTr * (1.85 + chevTravel * 1.65 + chevWave * 0.65);
+        float chevDrive = chevShape * (0.18 + uPunchGroove * 0.58 + uFastTransient * (1.45 + chevTravel * 1.35) + lowChevBoost);
+
+        float curbPulse = 0.55 + 0.45 * sin(scrollZ * 0.19 + uTime * 3.0);
+        float curbLowDrive = lowTr * (1.45 + curbPulse * 0.85);
 
         vec3 roadCol = roadBase
                      + roadRefl
-                     + curbCol * curbRails * (0.58 + uPunchGroove * 0.55 + uFastTransient * 1.15)
-                     + mix(sunTop, curbCol, 0.45) * centerLine * (0.48 + uFastTransient * 0.85)
+                     + curbCol * curbRails * (0.58 + uPunchGroove * 0.55 + uFastTransient * 1.15 + curbLowDrive)
+                     + mix(sunTop, curbCol, 0.45) * centerLine * (0.48 + uFastTransient * 0.85 + lowTr * 0.95)
                      + mix(pulseCol, sunTop, 0.25) * chevDrive;
 
         // Seamless shoulder blend between wet-obsidian highway & displaced wireframe canyon
@@ -3515,6 +3698,7 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
   dustGeo.setAttribute('position', new THREE.BufferAttribute(particleDummyPos, 3));
   dustGeo.setAttribute('aSeed', new THREE.BufferAttribute(particleSeeds, 4));
   const dustUniforms = {
+    uAudioSpectrumTex: { value: dsp.texture },
     uScrollZ: { value: 0 },
     uTime: { value: 0 },
     uFastTransient: { value: 0 },
@@ -3532,6 +3716,7 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
     uniforms: dustUniforms,
     vertexShader: `
       in vec4 aSeed;
+      uniform sampler2D uAudioSpectrumTex;
       uniform float uScrollZ;
       uniform float uTime;
       uniform float uFastTransient;
@@ -3541,8 +3726,14 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
       out float vHue;
       ${GLSL3_SAFETY_HELPERS}
       void main() {
+        float lowTr = 0.25 * (
+          texture(uAudioSpectrumTex, vec2(1.5 / 64.0, 0.5)).b +
+          texture(uAudioSpectrumTex, vec2(4.5 / 64.0, 0.5)).b +
+          texture(uAudioSpectrumTex, vec2(7.5 / 64.0, 0.5)).b +
+          texture(uAudioSpectrumTex, vec2(10.5 / 64.0, 0.5)).b
+        );
         float speed = 0.65 + aSeed.w * 1.15;
-        float z = 14.0 - fract(aSeed.z + uScrollZ * 0.0085 * speed) * 184.0;
+        float z = 14.0 - fract(aSeed.z + (uScrollZ + lowTr * 2.5) * 0.0085 * speed) * 184.0;
         // Fan wider into 32:9 horizon flanks while keeping center sightline clear
         float sideSign = aSeed.x < 0.0 ? -1.0 : 1.0;
         float spread = 8.0 + abs(aSeed.x) * 145.0;
@@ -3551,8 +3742,8 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
 
         vec4 mvPos = modelViewMatrix * vec4(x, y, z, 1.0);
         float dist = max(6.0, -mvPos.z);
-        gl_PointSize = clamp((18.0 + aSeed.w * 26.0 + uFastTransient * 16.0) * uPixelRatio / dist, 1.2, 6.5);
-        vAlpha = (1.0 - smoothstep(4.0, 14.0, z)) * smoothstep(-172.0, -152.0, z) * (0.24 + uPunchGroove * 0.22 + uFastTransient * 0.65);
+        gl_PointSize = clamp((18.0 + aSeed.w * 26.0 + uFastTransient * 16.0 + lowTr * 18.0) * uPixelRatio / dist, 1.2, 6.5);
+        vAlpha = (1.0 - smoothstep(4.0, 14.0, z)) * smoothstep(-172.0, -152.0, z) * (0.24 + uPunchGroove * 0.22 + uFastTransient * 0.65 + lowTr * 0.65);
         vHue = aSeed.w;
         gl_Position = projectionMatrix * mvPos;
       }
@@ -3628,13 +3819,23 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
         float specU = clamp(abs(cx), 0.0, 1.0);
         vec3 sData = texture(uAudioSpectrumTex, vec2(specU, 0.5)).rgb;
 
+        // High-band transients64 (bins 40..63): horizontal rim micro-strobe + 3-tap peak
+        float highU = mix(40.5 / 64.0, 63.5 / 64.0, specU);
+        float highTr = texture(uAudioSpectrumTex, vec2(highU, 0.5)).b;
+        float highPeak = max(
+          max(texture(uAudioSpectrumTex, vec2(43.5 / 64.0, 0.5)).b,
+              texture(uAudioSpectrumTex, vec2(51.5 / 64.0, 0.5)).b),
+          texture(uAudioSpectrumTex, vec2(59.5 / 64.0, 0.5)).b
+        );
+        float rimStrobe = 0.65 + 0.35 * sin(specU * 28.0 - uTime * 22.0);
+
         // Sleek Gaussian optical horizon streak (zero washout over sun base)
         float lineCore = exp(-sqr(cy * 14.0));
         float wideGlow = exp(-sqr(cy * 3.8)) * 0.16;
         float horizEnv = exp(-sqr(cx * 1.45));
-        float eqShimmer = 0.55 + 0.45 * sData.r + sData.b * 0.85;
+        float eqShimmer = 0.55 + 0.45 * sData.r + sData.b * 0.55 + highTr * (0.68 * rimStrobe) + highPeak * 0.22;
         float intensity = (lineCore + wideGlow) * horizEnv * eqShimmer
-                        * (0.08 + uPunchGroove * 0.16 + uFastTransient * 0.48);
+                        * (0.08 + uPunchGroove * 0.14 + uFastTransient * 0.36 + highPeak * 0.18);
         vec3 col = mix(sunTop, pulseCol, smoothstep(0.12, 0.85, abs(cx))) * intensity;
         fragColor = vec4(clampHdr(col), 1.0);
       }

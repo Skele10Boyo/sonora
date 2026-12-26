@@ -35,7 +35,7 @@ import {
 import { buildShowcaseAudioFrame } from './thumb-policy.js';
 import { SonoraWebGLEngine } from './webgl-engine.js';
 import { SonoraCinemaEngine } from './cinema-engine.js';
-import { isArchiveAvailable, isArchiveLoaded, ensureArchiveLoaded } from './archive-loader.js';
+import { isArchiveAvailable, isArchiveLoaded, isArchiveLoading, ensureArchiveLoaded } from './archive-loader.js';
 import { SonoraMidiController } from './midi-engine.js';
 import {
   SONY_SVG_PATH,
@@ -1178,8 +1178,58 @@ function setShowArchive(on, { silent = false } = {}) {
   store.set('sonora.showArchive', state.showArchive);
   const chk = $('chkShowArchive');
   if (chk) chk.checked = state.showArchive;
+  const rerenderOpenGallery = () => {
+    if ($('gallery')?.classList.contains('open')) {
+      if (state.directoryMode === 'atlas') {
+        renderAtlasSidebar();
+        renderGalleryGrid();
+      } else {
+        getDirectoryModesController().render();
+      }
+    }
+  };
   if (state.showArchive && !isArchiveLoaded()) {
-    ensureArchiveLoaded();
+    const loadPromise = ensureArchiveLoaded();
+    syncAtlasArchiveToggle();
+    rerenderOpenGallery();
+    loadPromise.then((loaded) => {
+      if (!loaded) {
+        state.showArchive = false;
+        store.set('sonora.showArchive', false);
+        const chk2 = $('chkShowArchive');
+        if (chk2) {
+          chk2.checked = false;
+          if (!isArchiveAvailable()) chk2.disabled = true;
+        }
+      }
+      syncAtlasArchiveToggle();
+      rerenderOpenGallery();
+    });
+  } else {
+    syncAtlasArchiveToggle();
+    rerenderOpenGallery();
+  }
+  if (!silent) {
+    toast(state.showArchive
+      ? 'Classic 2D Archive unlocked in Visuals Browser'
+      : 'Classic 2D Archive hidden — Curated Studio view active');
+  }
+}
+
+window.addEventListener('sonora:archive-unavailable', () => {
+  state.showArchive = false;
+  state.includeArchiveInPlayback = false;
+  store.set('sonora.showArchive', false);
+  store.set('sonora.includeArchiveInPlayback', false);
+  const chkShow = $('chkShowArchive');
+  if (chkShow) {
+    chkShow.checked = false;
+    chkShow.disabled = true;
+  }
+  const chkPlay = $('chkArchiveInPlayback');
+  if (chkPlay) {
+    chkPlay.checked = false;
+    chkPlay.disabled = true;
   }
   syncAtlasArchiveToggle();
   if ($('gallery')?.classList.contains('open')) {
@@ -1190,12 +1240,15 @@ function setShowArchive(on, { silent = false } = {}) {
       getDirectoryModesController().render();
     }
   }
-  if (!silent) {
-    toast(state.showArchive
-      ? 'Classic 2D Archive unlocked in Visuals Browser'
-      : 'Classic 2D Archive hidden — Curated Studio view active');
+  if (activePreset && isArchivedPreset(activePreset)) {
+    const redir = resolvePresetRedirect(activePreset.id, allPresets(), { allowArchived: false });
+    const redirPreset = redir.resolvedId ? presetById(redir.resolvedId) : null;
+    const fallbackId = (redirPreset && !isArchivedPreset(redirPreset))
+      ? redirPreset.id
+      : 'cin3d-kinetic-curl-accelerator';
+    applyPreset(fallbackId, { silent: true, allowArchived: false, immediate: true });
   }
-}
+});
 
 function setIncludeArchiveInPlayback(on, { silent = false } = {}) {
   const archiveOk = isArchiveAvailable();
@@ -1223,11 +1276,12 @@ function setIncludeArchiveInPlayback(on, { silent = false } = {}) {
   }
 }
 
-function applyPreset(id, { silent = false, allowArchived = false, immediate = false } = {}) {
+function applyPreset(id, { silent = false, allowArchived = false, includeArchive = false, immediate = false } = {}) {
+  const allowArch = Boolean(allowArchived || includeArchive);
   const archiveOk = isArchiveAvailable();
   const all = allPresets();
   const normalizedId = normalizePresetId(id);
-  const resolved = resolvePresetRedirect(normalizedId, all, { allowArchived: Boolean(allowArchived && archiveOk) });
+  const resolved = resolvePresetRedirect(normalizedId, all, { allowArchived: Boolean(allowArch && archiveOk) });
   let p = presetById(resolved.resolvedId);
 
   if (isArchivedPreset(p)) {
@@ -1238,11 +1292,12 @@ function applyPreset(id, { silent = false, allowArchived = false, immediate = fa
       ensureArchiveLoaded().then((loaded) => {
         if (seq !== applyMountSeq) return;
         if (loaded) {
-          applyPreset(p.id, { silent, allowArchived: true, immediate });
+          applyPreset(p.id, { silent, allowArchived: true, includeArchive: allowArch, immediate });
         } else {
-          applyPreset('cin3d-kinetic-curl-accelerator', { silent: true, immediate });
+          applyPreset('cin3d-kinetic-curl-accelerator', { silent: true, allowArchived: false, immediate });
         }
       });
+      syncAtlasArchiveToggle();
       return;
     }
   }
@@ -2325,15 +2380,23 @@ function syncAtlasArchiveToggle() {
     btn.hidden = true;
     btn.style.display = 'none';
     btn.disabled = true;
+    btn.removeAttribute('aria-busy');
     return;
   }
   btn.hidden = false;
   btn.style.display = '';
-  btn.disabled = false;
+  const loading = isArchiveLoading();
+  btn.disabled = loading;
   const archiveCount = allPresets().filter((p) => isArchivedPreset(p)).length;
-  btn.textContent = state.showArchive
-    ? `Archive On (${archiveCount})`
-    : `Classic 2D Archive (${archiveCount})`;
+  if (loading) {
+    btn.textContent = 'Loading Archive…';
+    btn.setAttribute('aria-busy', 'true');
+  } else {
+    btn.removeAttribute('aria-busy');
+    btn.textContent = state.showArchive
+      ? `Archive On (${archiveCount})`
+      : `Classic 2D Archive (${archiveCount})`;
+  }
   btn.classList.toggle('active', state.showArchive);
   btn.setAttribute('aria-pressed', state.showArchive ? 'true' : 'false');
 }
@@ -6388,7 +6451,98 @@ function getPerfTelemetry() {
   };
 }
 
-async function runHardwareGpuSweep({ width = 5120, height = 1440, framesPerPreset = 24 } = {}) {
+let lastGpuSweepReport = null;
+let gpuSweepInFlight = false;
+
+function computePercentile(values, pct) {
+  if (!Array.isArray(values) || values.length === 0) return 0;
+  const sorted = values.slice().sort((a, b) => a - b);
+  if (sorted.length === 1) return sorted[0];
+  const rank = Math.max(0, Math.min(1, pct)) * (sorted.length - 1);
+  const lo = Math.floor(rank);
+  const hi = Math.ceil(rank);
+  if (lo === hi) return sorted[lo];
+  const w = rank - lo;
+  return sorted[lo] * (1 - w) + sorted[hi] * w;
+}
+
+function detectGpuInfo() {
+  const gl = cinemaEngine.renderer?.getContext?.() || webglEngine.gl || null;
+  if (!gl) {
+    return { renderer: 'No active WebGL context', vendor: 'Unknown' };
+  }
+  let renderer = '';
+  let vendor = '';
+  try {
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    if (dbg) {
+      renderer = String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '');
+      vendor = String(gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL) || '');
+    }
+  } catch {}
+  if (!renderer) {
+    try { renderer = String(gl.getParameter(gl.RENDERER) || 'Unknown WebGL Renderer'); } catch { renderer = 'Unknown WebGL Renderer'; }
+  }
+  if (!vendor) {
+    try { vendor = String(gl.getParameter(gl.VENDOR) || 'Unknown Vendor'); } catch { vendor = 'Unknown Vendor'; }
+  }
+  return { renderer, vendor };
+}
+
+function detectActiveTimingSource() {
+  return (cinemaEngine.timerRing?.supported || webglEngine.timerRing?.supported)
+    ? 'gpu-timer'
+    : 'cpu-ema';
+}
+
+function updateGpuBenchHudMeta() {
+  const hud = $('gpuBenchHud');
+  if (!hud || hud.classList.contains('hidden')) return;
+  const info = detectGpuInfo();
+  const timing = detectActiveTimingSource();
+  setText($('gpuHudRenderer'), info.renderer);
+  const vpW = window.innerWidth;
+  const vpH = window.innerHeight;
+  const dpr = (window.devicePixelRatio || 1).toFixed(2);
+  setText($('gpuHudViewport'), `${vpW}×${vpH} @ ${dpr}x`);
+  const badge = $('gpuHudTimingSource');
+  if (badge) {
+    badge.textContent = timing;
+    badge.classList.toggle('is-gpu', timing === 'gpu-timer');
+    badge.classList.toggle('is-cpu', timing !== 'gpu-timer');
+  }
+}
+
+function downloadGpuTelemetryReport(report) {
+  if (!report) return;
+  const json = JSON.stringify(report, null, 2);
+  const blob = new Blob([json], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'sonora-gpu-telemetry.json';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function runHardwareGpuSweep({ width = 5120, height = 1440, framesPerPreset = 60, onProgress = null } = {}) {
+  if (gpuSweepInFlight && lastGpuSweepReport) return lastGpuSweepReport;
+  gpuSweepInFlight = true;
+  const runBtn = $('btnGpuSweepRun');
+  const dlBtn = $('btnGpuSweepDownload');
+  const progEl = $('gpuSweepProgress');
+  const fillEl = $('gpuSweepBarFill');
+  const sumEl = $('gpuSweepSummary');
+  const hudVisible = () => {
+    const h = $('gpuBenchHud');
+    return Boolean(h && !h.classList.contains('hidden'));
+  };
+
+  if (runBtn) runBtn.disabled = true;
+  if (dlBtn) dlBtn.disabled = true;
+
   const targets = allPresets().filter((p) => p.tier !== 'archive');
   const prevPresetId = activePreset?.id || state.presetId;
   const prevFrozen = state.deterministicFrozen;
@@ -6402,16 +6556,22 @@ async function runHardwareGpuSweep({ width = 5120, height = 1440, framesPerPrese
   state.deterministicFrozen = true;
   const results = [];
   const dt = 1 / 60;
+  const skipFirstFrame = framesPerPreset > 2;
 
   try {
-    for (const p of targets) {
+    for (let idx = 0; idx < targets.length; idx++) {
+      const p = targets[idx];
       applyPreset(p.id, { silent: true, immediate: true });
       suspendInactiveEngines(p.engine);
 
-      const frameStartMs = performance.now();
+      const wallSamples = [];
+      const gpuSamples = [];
+      const setupStartMs = performance.now();
+
       for (let fIdx = 0; fIdx < framesPerPreset; fIdx++) {
         const frame = buildShowcaseAudioFrame(fIdx, framesPerPreset);
-        const nowMs = frameStartMs + fIdx * 16.6667;
+        const fStartMs = performance.now();
+        const nowMs = setupStartMs + fIdx * 16.6667;
         if (p.engine === 'cinema3d' && cinemaEngine.isMounted) {
           if (fIdx === 0) {
             cinemaEngine.renderer?.setPixelRatio?.(1);
@@ -6429,6 +6589,10 @@ async function runHardwareGpuSweep({ width = 5120, height = 1440, framesPerPrese
             cinemaEngine.timerRing?.reset?.();
           }
           cinemaEngine.render(frame, nowMs, dt, { force: true, debugPass: 'beauty' });
+          cinemaEngine.timerRing?.poll?.();
+          if ((!skipFirstFrame || fIdx > 0) && cinemaEngine.timerRing?.timingSource === 'gpu-timer' && cinemaEngine.timerRing.hasSample && cinemaEngine.timerRing.lastRawGpuMs > 0) {
+            gpuSamples.push(cinemaEngine.timerRing.lastRawGpuMs);
+          }
         } else if (p.engine === 'webgl' && webglEngine.isMounted) {
           if (fIdx === 0 && webglEngine.canvas && webglEngine.gl) {
             webglEngine.canvas.width = width;
@@ -6437,6 +6601,10 @@ async function runHardwareGpuSweep({ width = 5120, height = 1440, framesPerPrese
             webglEngine.timerRing?.reset?.();
           }
           webglEngine.render(frame, nowMs, dt);
+          webglEngine.timerRing?.poll?.();
+          if ((!skipFirstFrame || fIdx > 0) && webglEngine.timerRing?.timingSource === 'gpu-timer' && webglEngine.timerRing.hasSample && webglEngine.timerRing.lastRawGpuMs > 0) {
+            gpuSamples.push(webglEngine.timerRing.lastRawGpuMs);
+          }
         } else if (p.engine === 'canvas') {
           if (fIdx === 0 && canvasEngine.canvas) {
             canvasEngine.canvas.width = width;
@@ -6448,29 +6616,66 @@ async function runHardwareGpuSweep({ width = 5120, height = 1440, framesPerPrese
           }
           canvasEngine.render(frame, nowMs, dt);
         }
+        const fDurMs = performance.now() - fStartMs;
+        if (!skipFirstFrame || fIdx > 0) {
+          wallSamples.push(fDurMs);
+        }
       }
-      const wallMsPerFrame = (performance.now() - frameStartMs) / Math.max(1, framesPerPreset);
+
       if (p.engine === 'cinema3d' && cinemaEngine.isMounted) {
         cinemaEngine.timerRing?.poll?.();
+        if (cinemaEngine.timerRing?.timingSource === 'gpu-timer' && cinemaEngine.timerRing.hasSample && cinemaEngine.timerRing.lastRawGpuMs > 0) {
+          gpuSamples.push(cinemaEngine.timerRing.lastRawGpuMs);
+        }
       } else if (p.engine === 'webgl' && webglEngine.isMounted) {
         webglEngine.timerRing?.poll?.();
+        if (webglEngine.timerRing?.timingSource === 'gpu-timer' && webglEngine.timerRing.hasSample && webglEngine.timerRing.lastRawGpuMs > 0) {
+          gpuSamples.push(webglEngine.timerRing.lastRawGpuMs);
+        }
       }
+
       const tel = getPerfTelemetry();
+      const useGpuSamples = gpuSamples.length > 0 && tel.timingSource === 'gpu-timer';
+      const primarySamples = useGpuSamples ? gpuSamples : wallSamples;
+      const meanOf = (arr) => arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0;
+      const p50Ms = Number(computePercentile(primarySamples, 0.5).toFixed(3));
+      const p95Ms = Number(computePercentile(primarySamples, 0.95).toFixed(3));
+      const meanMs = Number(meanOf(primarySamples).toFixed(3));
+      const wallMeanMs = Number(meanOf(wallSamples).toFixed(3));
+      const gpuMeanMs = useGpuSamples ? Number(meanOf(gpuSamples).toFixed(3)) : Number((tel.gpuMs || 0).toFixed(3));
+      const cpuMeanMs = Number((wallMeanMs || tel.cpuMs || 0).toFixed(3));
+
       results.push({
         presetId: p.id,
         engine: p.engine,
         tier: p.tier,
-        gpuMs: tel.gpuMs,
-        cpuMs: Number((tel.cpuMs || wallMsPerFrame).toFixed(3)),
-        wallMs: Number(wallMsPerFrame.toFixed(3)),
-        timingSource: tel.timingSource,
+        p50Ms,
+        p95Ms,
+        meanMs,
+        gpuMs: gpuMeanMs,
+        cpuMs: cpuMeanMs,
+        wallMs: wallMeanMs,
+        timingSource: useGpuSamples ? 'gpu-timer' : tel.timingSource,
         qualityLevel: tel.qualityLevel,
         drawCalls: tel.drawCalls,
         sceneDrawCalls: tel.sceneDrawCalls,
         triangles: tel.triangles,
       });
+
+      const progressPayload = { index: idx + 1, total: targets.length, presetId: p.id };
+      if (typeof onProgress === 'function') {
+        try { onProgress(progressPayload); } catch {}
+      }
+      if (hudVisible()) {
+        if (progEl) progEl.textContent = `${progressPayload.index}/${progressPayload.total} — ${p.id}`;
+        if (fillEl) fillEl.style.width = `${((progressPayload.index / Math.max(1, progressPayload.total)) * 100).toFixed(1)}%`;
+        updateGpuBenchHudMeta();
+      }
+      await new Promise((r) => setTimeout(r, 0));
     }
   } finally {
+    gpuSweepInFlight = false;
+    if (runBtn) runBtn.disabled = false;
     if (cinemaEngine.isMounted && prevCinW > 0 && prevCinH > 0) cinemaEngine.resize();
     if (webglEngine.isMounted && prevGlW > 0 && prevGlH > 0) webglEngine.resize();
     if (canvasEngine.canvas && prevCanvasW > 0 && prevCanvasH > 0) canvasEngine.resize();
@@ -6479,15 +6684,97 @@ async function runHardwareGpuSweep({ width = 5120, height = 1440, framesPerPrese
     if (!prevFrozen) scheduleNextTick();
   }
 
+  const gpuInfo = detectGpuInfo();
+  const gpuMeasured = results.filter((r) => r.engine === 'cinema3d' || r.engine === 'webgl');
+  const timingSource = (gpuMeasured.length > 0 && gpuMeasured.every((r) => r.timingSource === 'gpu-timer'))
+    ? 'gpu-timer'
+    : 'cpu-ema';
+
+  const p50Arr = results.map((r) => r.p50Ms);
+  const p95Arr = results.map((r) => r.p95Ms);
+  const meanArr = results.map((r) => r.meanMs);
+  const summary = {
+    presetCount: results.length,
+    p50Ms: Number(computePercentile(p50Arr, 0.5).toFixed(3)),
+    p95Ms: Number(computePercentile(p95Arr, 0.95).toFixed(3)),
+    meanMs: Number((meanArr.reduce((a, b) => a + b, 0) / Math.max(1, meanArr.length)).toFixed(3)),
+    maxP95Ms: Number(Math.max(0, ...p95Arr).toFixed(3)),
+    maxDrawCalls: Math.max(0, ...results.map((r) => r.drawCalls || 0)),
+    maxSceneDrawCalls: Math.max(0, ...results.map((r) => r.sceneDrawCalls || 0)),
+    maxTriangles: Math.max(0, ...results.map((r) => r.triangles || 0)),
+    overBudgetCount: results.filter((r) => r.p95Ms > 6.5).length,
+    gpuTimerPresets: results.filter((r) => r.timingSource === 'gpu-timer').length,
+  };
+
   const report = {
+    schemaVersion: 1,
+    timestamp: new Date().toISOString(),
+    renderer: gpuInfo.renderer,
+    vendor: gpuInfo.vendor,
+    userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : '',
+    viewport: {
+      width: window.innerWidth,
+      height: window.innerHeight,
+      dpr: window.devicePixelRatio || 1,
+    },
     width,
     height,
     framesPerPreset,
-    timestamp: new Date().toISOString(),
+    timingSource,
+    summary,
     results,
   };
+
+  lastGpuSweepReport = report;
+  if (hudVisible()) {
+    updateGpuBenchHudMeta();
+    if (progEl) progEl.textContent = `Complete — ${results.length}/${results.length} presets (${timingSource})`;
+    if (fillEl) fillEl.style.width = '100%';
+    if (sumEl) {
+      sumEl.textContent = `p50: ${summary.p50Ms.toFixed(2)}ms · p95: ${summary.p95Ms.toFixed(2)}ms · max draws: ${summary.maxDrawCalls}/${summary.maxSceneDrawCalls}`;
+    }
+    if (dlBtn) dlBtn.disabled = false;
+  }
   console.table(results);
   return report;
+}
+
+function initGpuBenchHud() {
+  let params;
+  try {
+    params = new URLSearchParams(window.location.search);
+  } catch {
+    return;
+  }
+  if (params.get('bench') !== 'gpu') return;
+  const hud = $('gpuBenchHud');
+  if (!hud) return;
+  hud.classList.remove('hidden');
+  updateGpuBenchHudMeta();
+  window.addEventListener('resize', updateGpuBenchHudMeta);
+
+  const closeBtn = $('btnGpuSweepClose');
+  if (closeBtn) {
+    closeBtn.onclick = () => hud.classList.add('hidden');
+  }
+  const dlBtn = $('btnGpuSweepDownload');
+  if (dlBtn) {
+    dlBtn.onclick = () => downloadGpuTelemetryReport(lastGpuSweepReport);
+  }
+  const runBtn = $('btnGpuSweepRun');
+  const startSweep = () => {
+    window.sonora.runHardwareGpuSweep({ framesPerPreset: 60 }).catch((err) => {
+      const progEl = $('gpuSweepProgress');
+      if (progEl) progEl.textContent = `Sweep error: ${err?.message || err}`;
+      console.warn('[Sonora GPU Sweep] Failed:', err?.message || err);
+    });
+  };
+  if (runBtn) {
+    runBtn.onclick = startSweep;
+  }
+  if (params.get('autorun') === '1') {
+    window.setTimeout(startSweep, 180);
+  }
 }
 
 /* ---------------- Expose Public Studio Handle ---------------- */
@@ -6529,6 +6816,7 @@ window.sonora = {
   getEqDiagnostics,
   getPerfTelemetry,
   runHardwareGpuSweep,
+  getLastGpuSweepReport: () => lastGpuSweepReport,
   isArchiveAvailable,
   isArchiveLoaded,
   ensureArchiveLoaded,
@@ -6605,13 +6893,4 @@ applyPreset(state.presetId, { silent: true, immediate: true });
 window.desktop?.keepAwake?.(state.keepAwake);
 scheduleNextTick();
 wake();
-
-try {
-  if (new URLSearchParams(window.location.search).get('bench') === 'gpu') {
-    window.setTimeout(() => {
-      window.sonora.runHardwareGpuSweep().catch((err) => {
-        console.warn('[Sonora GPU Sweep] Failed:', err?.message || err);
-      });
-    }, 180);
-  }
-} catch {}
+initGpuBenchHud();

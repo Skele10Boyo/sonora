@@ -94,3 +94,71 @@
 - [x] Memory Hygiene & Test Suite Gate: `30x` rapid cross-engine switches (`deltaGeometries: 0, deltaTextures: 0, contextLossCount: 0`), `npm run build && npm run lint && npm test && node scripts/verify-visuals.mjs` exit `0`.
 - [x] Adversarial 1:1 `512x512` Pixel Inspection: `cin3d-vector-highway` (`kin >= 95`, zero grazing stipple, zero sky-slice), 4 batched `cinema3d` scenes, and 4 cached 2D decks (`hw-ta-e2000`, `hw-nixie-in13`, `car-sony-xe744`, `car-pioneer-p99rs`).
 - [x] Phase 3: Sign off contract, commit & push `kinetic-baseline`, start preview server + bookmark, output Handoff Report with pushed SHA.
+
+---
+
+# Phase 3 Execution Contract — Universal `<= 28` Draw Cap, Shared Scope Shell, Sub-Frame `transients64` Choreography, HTTP Archive Chunks & `?bench=gpu` Calibration
+
+**Baseline:** `origin/kinetic-baseline` @ `ab99562913e895f1f3c78ac5b4d282ebbc96a146` (`121/121` tests, `sonora-standalone.html` = `2,840,793` bytes).
+
+**Seven Non-Negotiable Invariants:**
+1. GLSL3 signed squaring: `sqr(x)` (never `safePow(x, 2.0)` on signed values) in `app/renderer/cinema-scenes-kinetic.js`.
+2. WebGL1 derivative guard: zero bare `\bfwidth\s*\(` in `webgl-engine.js`, `webgl-shaders-archive.js`, `optical-matrix-shaders.js`, `topo-shaders.js` (use `aaLineDeriv()` / guarded `dFdx`/`dFdy`).
+3. Exact catalog assembly `[...PRESETS, ...WORLD_3D_PRESETS]` (`571` = `64` active / `507` archived); regenerate `docs/UPGRADE_QUEUE.json` via `buildTierAuditReport()` when tiers change.
+4. Intact archived module exports used by `scripts/cinema3d.test.mjs`, `scripts/metro-monorail.test.mjs`, `scripts/orbital-observatory.test.mjs`.
+5. Synthetic `SonoraWebGLEngine.render()` frames include `freqMain`, `specSmooth`, `timeL`, `timeR`, `rmsLin`, `high`.
+6. No `bun install --frozen-lockfile`, no `bun.lock` edits, never touch `main` (`npm install --no-package-lock` only).
+7. 2D decks: static plates via `deckPlateCache.getOrRender(...)`; dynamic grids/waterfalls via compact `ImageData`/offscreen blit (no per-cell `fillStyle`).
+
+## Phase 0 — Baseline Sync & File-Boundary Audit
+- [x] Sync `kinetic-baseline` @ `ab99562`, `npm install --no-package-lock`, confirm `npm run build && npm run lint && npm test` exit `0` (`121/121`).
+- [x] Measure baseline `(total / scene)` draw calls for all `18` active `cinema3d` presets in headless Chromium (SwiftShader, `1280x480`).
+- [x] Profile non-scene draw budget: shared post chain = `14` draws (`UnrealBloomPass` `nMips = 5`: `1` high-pass + `10` separable blur + `1` composite + `1` blend-copy back onto `readBuffer`; `+1` `CINEMA_OPTICAL_FINISH_SHADER`). `cin3d-ikeda-acoustic-pyro` `39/4` = `4` scene + `14` post + `21` `NavierStokesSolver` (`force, curl, vorticity, advectVel, divergence, 12× Jacobi (min clamp), gradSub, curl refresh, advectScalar, normal`). `cin3d-tesla-plasma` `37/15` = `15` scene + `14` post + `8` pre-render. CRT scopes = scene + `14` post + `3` beam/phosphor passes.
+- [x] Map exact owning files: `cin3d-tesla-plasma`, `cin3d-infinity-mirror`, `cin3d-kinetic-chandelier` → `app/renderer/cinema-scenes-active-legacy.js`; 5 CRT scopes → `app/renderer/cinema-scenes-scopes.js` (+ `crt-beam-engine.js`); `cin3d-vector-highway`, `cin3d-ikeda-acoustic-pyro` + Track D flagships → `app/renderer/cinema-scenes-kinetic.js`.
+
+| Preset | Baseline total / scene |
+|---|---|
+| `cin3d-supernova-pulsar` | 25 / 11 |
+| `scope-tek-2465b` | 31 / 14 |
+| `scope-marantz-2130` | 29 / 12 |
+| `scope-mcintosh-mpi4` | 32 / 15 |
+| `scope-tek-545b` | 32 / 15 |
+| `scope-tek-1720` | 34 / 17 |
+| `cin3d-sony-turntable` | 28 / 14 |
+| `cin3d-cern-lhc` | 26 / 11 |
+| `cin3d-ferrofluid-crown` | 25 / 6 |
+| `cin3d-tesla-plasma` | 37 / 15 |
+| `cin3d-infinity-mirror` | 33 / 10 |
+| `cin3d-kinetic-chandelier` | 31 / 15 |
+| `cin3d-quantum-bloch` | 26 / 11 |
+| `cin3d-kinetic-curl-accelerator` | 19 / 3 |
+| `cin3d-cymatic-ferrofluid-plate` | 18 / 4 |
+| `cin3d-deepweb-laser-matrix` | 25 / 6 |
+| `cin3d-ikeda-acoustic-pyro` | 39 / 4 |
+| `cin3d-vector-highway` | 18 / 4 |
+
+**Disjoint File Ownership:**
+- **Track A:** `app/renderer/cinema-engine.js`, `app/renderer/fluid-solver.js`, `app/renderer/cinema-scenes-active-legacy.js`, `scripts/cinema3d.test.mjs`, `scripts/regression-fixes.test.mjs`, `scripts/webgl-context-guard.test.mjs`, new `scripts/post-fluid-compression.test.mjs`.
+- **Track B:** new `app/renderer/scope-instrument-shell.js`, `app/renderer/cinema-scenes-scopes.js`, `app/renderer/crt-beam-engine.js`, new `scripts/scope-instrument-shell.test.mjs`.
+- **Track C:** `app/renderer/cinema-scenes-kinetic.js`, `app/renderer/webgl-engine.js`, `scripts/kinetic-flagships.test.mjs`, `scripts/integrity.test.mjs`.
+- **Track D:** `app/build-preview.mjs`, `app/renderer/archive-loader.js`, `app/renderer/app.js`, `app/renderer/index.html`, `app/renderer/styles.css`, `app/renderer/cinema-math.js`, `scripts/phase2-systems.test.mjs`, `scripts/audio-router.test.mjs`, `scripts/verify-visuals.mjs`, new `scripts/ingest-gpu-telemetry.mjs`, new `scripts/gpu-telemetry.test.mjs`, new `docs/HARDWARE_GPU_BENCHMARK.md`, build outputs (`sonora-standalone.html`, archive chunk files).
+- **Carbon:** `docs/SONORA_EXECUTION_CONTRACT.md`, `docs/UPGRADE_QUEUE.json`, integration fixes.
+
+## Phase 1 — Four File-Disjoint Parallel Tracks
+- [x] **Track A1:** Compress `SonoraCinemaEngine` post chain (3-mip `UnrealBloomPass` + direct `tBloom` sampling in `CINEMA_OPTICAL_FINISH_SHADER`, omitting additive blend-copy back into `readBuffer`: `14 -> 9` post draws; pre-bloom `NaN`/`Inf` + `[0.0, 28.0]` sanitizer intact).
+- [x] **Track A2:** `NavierStokesSolver` warm-started pressure (`PRESSURE_WARM_START_DAMPING = 0.94`, folded into first Jacobi pass) with Jacobi `14 -> 8`, single curl pass, and on-demand scalar/normal gating; `cin3d-ikeda-acoustic-pyro` `39 -> 26` total draws.
+- [x] **Track A3:** Merge/instance static hardware: `cin3d-tesla-plasma` `37/15 -> 20/8` (plus `aIsTip` contact-sphere `s = 1.0` fix), `cin3d-infinity-mirror` `33/10 -> 17/5`, `cin3d-kinetic-chandelier` `31/15 -> 19/8`.
+- [x] **Track B:** `buildBatchedScopeChassis()` shared shell (`app/renderer/scope-instrument-shell.js`) + `fuseGraticuleIntoPhosphor` (`crt-beam-engine.js`) across all 5 CRT scopes → `17/5` to `18/6` draws (plus Marantz 2130 `H-POS` label clearance polish); clean `.dispose()` (`deltaGeometries: 0`, `deltaTextures: 0`).
+- [x] **Track C1:** `cin3d-vector-highway` driven by sub-frame `transients64` (low → chevron shockwaves & curb rails, mid → per-Z canyon ridge ripples, high → sunset micro-strobe), `sqr(x)` only, exposure `0.96` / bloom threshold `1.38`, `13/4` draws (`<= 4` scene).
+- [x] **Track C2:** Per-band `transients64` in curl-accelerator (`14/3`), cymatic-ferrofluid-plate (`13/4`), deepweb-laser-matrix (`20/6`), ikeda-pyro (`26/3` fused 2-quad `envMesh`); all `15` active WebGL fragment shaders respond to `uFastTransient` / `uPunchGroove` (zero bare `fwidth(`); step-response assertions in `scripts/kinetic-flagships.test.mjs` and `scripts/integrity.test.mjs`.
+- [x] **Track D1:** Default `npm run build` emits `sonora-standalone.html` (`2,886,091` bytes / `2.75 MiB`, zero inline archive bytes) + sibling `sonora-archive-chunk.js` (`2,901,548` bytes / `2.77 MiB`, 53 archive-only modules); HTTP lazy fetch with loading indicator + `_mountSeq` race guard; `file://` / missing-chunk fallback hides Archive + redirects with zero console errors; `--full-archive` retained.
+- [x] **Track D2:** `?bench=gpu` Hardware GPU Sweep HUD (renderer string, viewport/DPR, `gpu-timer` vs `cpu-ema`, 1-click 64-preset sweep, live progress, p50/p95 summary, JSON download, `&autorun=1`; `server.mjs` root `302` redirect fixed to preserve query string) + `scripts/ingest-gpu-telemetry.mjs` (`--dry-run`, `6.5ms` p95 flags, `timingSource` validation, governor calibration, `docs/HARDWARE_GPU_BENCHMARK.md`) with unit tests.
+
+## Phase 2 — Carbon Integration & Adversarial Verification Gates
+- [x] Universal Draw-Call Gate: all `18` active `cinema3d` presets `<= 26` total draws (cap `<= 28`): ikeda `26/3`, tesla `20/8`, infinity `17/5`, chandelier `19/8`, 5 scopes `17/5–18/6`, vector-highway `13/4`, `errors: 0`.
+- [x] HTTP Lazy-Archive Gate: `sonora-standalone.html` `2,886,091 <= 2,900,000` bytes; `0` chunk requests at boot over HTTP; `1` chunk fetch on Archive open; archived `webgl2` (`3d-orbital-earth`), `cinema3d` (`cin3d-caldera-infrasound`), and `2d` (`hw-ta-e1000`) presets mount over HTTP with `0` console/network errors; `file://` boot hides Archive & redirects cleanly with `0` errors.
+- [x] `transients64` & `?bench=gpu` Gate: vector-highway pixel diff (`meanAbsDiff: 106.321`, `changedPct: 96.56%`, `whiteoutPct: 0%`, `isolatedNanBlack: 0`, draws `13/4`); `?bench=gpu` HUD fast sweep (`64/64` presets, `framesPerPreset: 6`, `max draws: 26/14`) + exported JSON passes `node scripts/ingest-gpu-telemetry.mjs --dry-run`.
+- [x] Adversarial 1:1 Pixel & Memory Gate: `3840x1440` / `1600x1200` / `900x1200` + `512x512` crops inspected for 5 scopes + ikeda/tesla/infinity/chandelier/highway; `30x` cross-engine switches (`deltaGeometries: 0`, `deltaTextures: 0`, `contextLossCount: 0`); `npm run build && npm run lint && npm test && node scripts/verify-visuals.mjs` exit `0` (`136/136` tests, `103` lint files).
+
+## Phase 3 — Push & Handoff
+- [x] Re-read contract, commit verified changes onto `kinetic-baseline`, `git push origin kinetic-baseline` (`main` + `bun.lock` untouched), output Agent Handoff & Next-Phase Inference Report.

@@ -4,6 +4,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import vm from 'node:vm';
 import { PRESETS, WORLD_3D_PRESETS } from '../app/renderer/presets.js';
 import {
   VALID_TIERS,
@@ -149,6 +150,20 @@ if (fs.existsSync(bundlePath)) {
   check(html.includes('NavierStokesSolver'), 'sonora-standalone.html missing GPU NavierStokesSolver');
   check(html.includes('CrtBeamEngine'), 'sonora-standalone.html missing GPU CrtBeamEngine');
   check(html.includes('renderDeterministicFrame'), 'sonora-standalone.html missing deterministic harness');
+
+  const bundleBytes = Buffer.byteLength(html);
+  check(bundleBytes <= 2_900_000, `sonora-standalone.html (${bundleBytes} bytes) exceeds 2,900,000 byte cap`);
+
+  const chunkPath = path.join(rootDir, 'sonora-archive-chunk.js');
+  check(fs.existsSync(chunkPath), 'Missing sonora-archive-chunk.js alongside sonora-standalone.html');
+  if (fs.existsSync(chunkPath)) {
+    const chunkSrc = fs.readFileSync(chunkPath, 'utf8');
+    try {
+      new vm.Script(chunkSrc, { filename: 'sonora-archive-chunk.js' });
+    } catch (err) {
+      check(false, `sonora-archive-chunk.js failed syntax validation: ${err.message}`);
+    }
+  }
 } else {
   console.warn('[verify-visuals] Note: sonora-standalone.html not built yet (run npm run build).');
 }

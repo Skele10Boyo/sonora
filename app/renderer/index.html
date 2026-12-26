@@ -854,6 +854,29 @@
   <!-- Toast -->
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
+  <!-- Hardware GPU Sweep HUD (Shown when ?bench=gpu) -->
+  <aside id="gpuBenchHud" class="gpu-bench-hud mono hidden" role="region" aria-label="Hardware GPU Sweep HUD">
+    <div class="gpu-bench-head">
+      <div>
+        <div class="gpu-bench-eyebrow">SONORA TELEMETRY · ?bench=gpu</div>
+        <div class="gpu-bench-title">Hardware GPU Sweep</div>
+      </div>
+      <button type="button" class="gpu-bench-close" id="btnGpuSweepClose" aria-label="Close GPU Sweep HUD">×</button>
+    </div>
+    <div class="gpu-bench-meta">
+      <div class="gpu-bench-row"><span>Renderer</span><strong id="gpuHudRenderer">Detecting…</strong></div>
+      <div class="gpu-bench-row"><span>Viewport</span><strong id="gpuHudViewport">—</strong></div>
+      <div class="gpu-bench-row"><span>Timing</span><strong id="gpuHudTimingSource" class="gpu-bench-badge">—</strong></div>
+    </div>
+    <div class="gpu-bench-actions">
+      <button type="button" class="primary-pill sm-pill" id="btnGpuSweepRun">Run 64-Preset GPU Sweep</button>
+      <button type="button" class="ghost-btn sm" id="btnGpuSweepDownload" disabled>Download sonora-gpu-telemetry.json</button>
+    </div>
+    <div id="gpuSweepProgress" class="gpu-bench-progress">Ready — 5120×1440 · 60 frames/preset</div>
+    <div class="gpu-bench-bar" aria-hidden="true"><div id="gpuSweepBarFill" class="gpu-bench-bar-fill"></div></div>
+    <div id="gpuSweepSummary" class="gpu-bench-summary">p50: — · p95: — · max draws: —</div>
+  </aside>
+
   <!-- Hidden File Inputs -->
   <input type="file" id="fileInput" accept="audio/*" multiple hidden>
   <input type="file" id="importInput" accept="application/json" hidden>

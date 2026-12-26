@@ -12,6 +12,7 @@
 import * as THREE from 'three';
 
 export const MAX_FLUID_EMITTERS = 6;
+export const PRESSURE_WARM_START_DAMPING = 0.94;
 
 /**
  * 4 physically calibrated fluid profiles (ZERO raw neon rainbow-HSV presets).
@@ -29,7 +30,7 @@ export const FLUID_PROFILES = Object.freeze({
     coolingRate: 0.014,
     advectScale: 0.62,
     maxVelocity: 1.75,
-    baseJacobiIterations: 18,
+    baseJacobiIterations: 8,
     normalStrength: 2.9,
     shearGain: 1.55,
     buoyancyDir: [0, 1],
@@ -49,7 +50,7 @@ export const FLUID_PROFILES = Object.freeze({
     coolingRate: 0.004,
     advectScale: 0.85,
     maxVelocity: 2.15,
-    baseJacobiIterations: 22,
+    baseJacobiIterations: 10,
     normalStrength: 3.6,
     shearGain: 1.25,
     buoyancyDir: [0, 1],
@@ -69,7 +70,7 @@ export const FLUID_PROFILES = Object.freeze({
     coolingRate: 0.022,
     advectScale: 0.92,
     maxVelocity: 2.55,
-    baseJacobiIterations: 18,
+    baseJacobiIterations: 8,
     normalStrength: 3.1,
     shearGain: 1.85,
     buoyancyDir: [1, 0],
@@ -89,7 +90,7 @@ export const FLUID_PROFILES = Object.freeze({
     coolingRate: 0.008,
     advectScale: 0.88,
     maxVelocity: 2.75,
-    baseJacobiIterations: 20,
+    baseJacobiIterations: 8,
     normalStrength: 3.8,
     shearGain: 1.45,
     buoyancyDir: [0, 1],
@@ -102,7 +103,7 @@ export const FLUID_PROFILES = Object.freeze({
 /**
  * Pure resolution & Jacobi iteration budget calculator governed by FrameTimeGovernor.
  * Guarantees aspect-matched simulation cells (circular vortices from 4:3 up to 32:9)
- * and adaptive Jacobi step reduction (24 -> 12) when frame times exceed 15.5ms at 5K.
+ * and adaptive Jacobi step reduction (down to 6) with 0.94 warm-start pressure damping.
  */
 export function computeFluidGridBudget({
   aspect = 16 / 9,
@@ -110,7 +111,7 @@ export function computeFluidGridBudget({
   isSoftwareGl = false,
   baseVelHeight = 192,
   dyeMultiplier = 2.0,
-  baseJacobiIterations = 14,
+  baseJacobiIterations = 8,
   maxVelWidth = 448,
   maxDyeWidth = 896,
 } = {}) {
@@ -138,10 +139,10 @@ export function computeFluidGridBudget({
     dyeH = Math.max(96, Math.round((dyeH * ratio) / 8) * 8);
   }
 
-  const baseJ = Math.max(12, Math.min(28, baseJacobiIterations | 0));
+  const baseJ = Math.max(6, Math.min(28, baseJacobiIterations | 0));
   const jacobiIterations = isSoftwareGl
-    ? 12
-    : Math.max(12, baseJ - tier * 3);
+    ? Math.min(8, baseJ)
+    : Math.max(6, baseJ - tier * 2);
 
   return {
     velWidth: velW,
@@ -269,8 +270,8 @@ export function runCpuNavierStokesStabilityCheck({
     }
     if (s === steps - 1) maxDivBeforeProj = stepDivBefore;
 
-    // Pass 5: Pressure Projection (Jacobi Iterations)
-    p.fill(0);
+    // Pass 5: Pressure Projection (Warm-started Jacobi Iterations)
+    for (let k = 0; k < n; k++) p[k] *= PRESSURE_WARM_START_DAMPING;
     for (let it = 0; it < prof.baseJacobiIterations; it++) {
       for (let y = 1; y < height - 1; y++) {
         for (let x = 1; x < width - 1; x++) {
@@ -647,17 +648,18 @@ const PRESSURE_FRAG = `
   uniform sampler2D uDivergence;
   uniform sampler2D uObstacle;
   uniform float uHasObstacle;
+  uniform float uPressureDamp;
   uniform vec2 uTexelSize;
   varying vec2 vUv;
 
   float sampleP(vec2 uv, float centerP) {
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return centerP;
     if (uHasObstacle > 0.5 && texture2D(uObstacle, uv).r > 0.55) return centerP;
-    return decodeField(texture2D(uPressure, uv)).x;
+    return decodeField(texture2D(uPressure, uv)).x * uPressureDamp;
   }
 
   void main() {
-    float pC = decodeField(texture2D(uPressure, vUv)).x;
+    float pC = decodeField(texture2D(uPressure, vUv)).x * uPressureDamp;
     float pL = sampleP(vUv - vec2(uTexelSize.x, 0.0), pC);
     float pR = sampleP(vUv + vec2(uTexelSize.x, 0.0), pC);
     float pB = sampleP(vUv - vec2(0.0, uTexelSize.y), pC);
@@ -874,6 +876,8 @@ export class NavierStokesSolver {
     jacobiIterations = null,
     wrapS = THREE.ClampToEdgeWrapping,
     wrapT = THREE.ClampToEdgeWrapping,
+    alwaysAdvectScalar = false,
+    computeNormals = false,
   } = {}) {
     const prof = FLUID_PROFILES[profile] || FLUID_PROFILES.ink;
     this.profile = prof;
@@ -901,6 +905,8 @@ export class NavierStokesSolver {
 
     this.obstacleTex = obstacleTex;
     this.slopeTex = slopeTex;
+    this._needsScalar = Boolean(alwaysAdvectScalar || computeNormals);
+    this._needsNormals = Boolean(computeNormals);
     this.stepCount = 0;
     this.isDisposed = false;
 
@@ -1062,6 +1068,7 @@ export class NavierStokesSolver {
       uDivergence: { value: null },
       uObstacle: { value: this.obstacleTex },
       uHasObstacle: { value: this.obstacleTex ? 1.0 : 0.0 },
+      uPressureDamp: { value: 1.0 },
       uTexelSize: { value: new THREE.Vector2(1 / 256, 1 / 256) },
     });
 
@@ -1337,36 +1344,37 @@ export class NavierStokesSolver {
     // Pass 5: Pressure Projection (Jacobi Poisson Solver — warm-started from previous pressure)
     const pu = this._pressureMat.uniforms;
     pu.uDivergence.value = this.divergenceFBO.texture;
-    const iters = Math.max(12, Math.min(28, this.jacobiIterations | 0));
+    const iters = Math.max(6, Math.min(28, this.jacobiIterations | 0));
     for (let i = 0; i < iters; i++) {
+      pu.uPressureDamp.value = i === 0 ? PRESSURE_WARM_START_DAMPING : 1.0;
       pu.uPressure.value = this.pressure.read.texture;
       this._renderPass(renderer, this._pressureMat, this.pressure.write);
       this.pressure.swap();
     }
 
-    // Pass 6: Gradient Subtraction (Enforce ∇·u = 0)
+    // Pass 6: Gradient Subtraction (Enforce ∇·u = 0; curl preserved since ∇ × ∇p = 0)
     const gu = this._gradSubMat.uniforms;
     gu.uPressure.value = this.pressure.read.texture;
     gu.uVelocity.value = this.velocity.read.texture;
     this._renderPass(renderer, this._gradSubMat, this.velocity.write);
     this.velocity.swap();
 
-    // Refresh curl on divergence-free velocity for crisp shear-line tearing
-    this._curlMat.uniforms.uVelocity.value = this.velocity.read.texture;
-    this._renderPass(renderer, this._curlMat, this.curlFBO);
+    // Pass 7A: High-Resolution Scalar / Dye / Foam Advection (on demand)
+    if (this._needsScalar) {
+      const asu = this._advectScalarMat.uniforms;
+      asu.uScalar.value = this.scalar.read.texture;
+      asu.uVelocity.value = this.velocity.read.texture;
+      asu.uCurl.value = this.curlFBO.texture;
+      asu.uDt.value = safeDt;
+      this._renderPass(renderer, this._advectScalarMat, this.scalar.write);
+      this.scalar.swap();
+    }
 
-    // Pass 7A: High-Resolution Scalar / Dye / Foam Advection
-    const asu = this._advectScalarMat.uniforms;
-    asu.uScalar.value = this.scalar.read.texture;
-    asu.uVelocity.value = this.velocity.read.texture;
-    asu.uCurl.value = this.curlFBO.texture;
-    asu.uDt.value = safeDt;
-    this._renderPass(renderer, this._advectScalarMat, this.scalar.write);
-    this.scalar.swap();
-
-    // Pass 7B: Sobel Gradient Surface Normal & Curvature Extraction
-    this._normalMat.uniforms.uScalar.value = this.scalar.read.texture;
-    this._renderPass(renderer, this._normalMat, this.normalFBO);
+    // Pass 7B: Sobel Gradient Surface Normal & Curvature Extraction (on demand)
+    if (this._needsNormals) {
+      this._normalMat.uniforms.uScalar.value = this.scalar.read.texture;
+      this._renderPass(renderer, this._normalMat, this.normalFBO);
+    }
 
     renderer.toneMapping = prevToneMapping;
     renderer.setRenderTarget(prevTarget);
@@ -1396,10 +1404,13 @@ export class NavierStokesSolver {
   }
 
   get scalarTexture() {
+    this._needsScalar = true;
     return this.scalar?.read?.texture || null;
   }
 
   get normalTexture() {
+    this._needsScalar = true;
+    this._needsNormals = true;
     return this.normalFBO?.texture || null;
   }
 

@@ -193,6 +193,38 @@ test('all WebGL shaders stay strictly WebGL 1 compatible (no fwidth) and Neon Ho
   assert.equal(/\bfwidth\s*\(/.test(webglArchiveSrc), false, 'Archived WebGL 1 shaders must not call fwidth()');
   assert.equal(/\bfwidth\s*\(/.test(optSrc), false, 'Optical Matrix WebGL 1 shaders must not call fwidth()');
   assert.equal(/\bfwidth\s*\(/.test(topoSrc), false, 'Topo WebGL 1 shaders must not call fwidth()');
+
+  const { SonoraWebGLEngine } = await import('../app/renderer/webgl-engine.js');
+  const activeWebgl = ALL_PRESETS.filter((p) => p.engine === 'webgl' && p.tier !== 'archive');
+  assert.equal(activeWebgl.length, 15, `Expected 15 active WebGL presets, got ${activeWebgl.length}`);
+
+  const { COMMON_HEADER } = SonoraWebGLEngine.getCommonShaderDeps();
+  const topoBodies = buildTopoShaders('');
+  const optBodies = buildOpticalMatrixShaders('');
+  const customFull = SonoraWebGLEngine.prototype._buildCustomFragSource('');
+  const customMarker = '/*__SONORA_USER_GLSL__*/';
+  const customMarkerIdx = customFull.indexOf(customMarker);
+  assert.ok(customMarkerIdx >= 0, '_buildCustomFragSource must preserve /*__SONORA_USER_GLSL__*/ marker');
+  assert.equal(/\bfwidth\s*\(/.test(customFull), false, 'default custom shader must not call fwidth()');
+
+  for (const p of activeWebgl) {
+    let body = '';
+    if (p.shaderMode === 'custom') {
+      body = customFull.slice(customMarkerIdx + customMarker.length);
+    } else if (topoBodies[p.shaderMode]) {
+      body = topoBodies[p.shaderMode];
+    } else if (optBodies[p.shaderMode]) {
+      body = optBodies[p.shaderMode];
+    } else {
+      const m = webglSrc.match(new RegExp(`${p.shaderMode}\\s*:\\s*COMMON_HEADER[\\s\\S]*?\`([\\s\\S]*?)\`,`));
+      body = m ? m[1] : '';
+    }
+    const fullSrc = `${COMMON_HEADER}\n${body}`;
+    assert.ok(body.length > 100, `Expected non-empty shader body for active preset ${p.id} (${p.shaderMode})`);
+    assert.equal(/\buFastTransient\b/.test(body), true, `Active WebGL preset ${p.id} (${p.shaderMode}) must reference uFastTransient`);
+    assert.equal(/\buPunchGroove\b/.test(body), true, `Active WebGL preset ${p.id} (${p.shaderMode}) must reference uPunchGroove`);
+    assert.equal(/\bfwidth\s*\(/.test(fullSrc), false, `Active WebGL preset ${p.id} (${p.shaderMode}) must not call bare fwidth()`);
+  }
 });
 
 test('SonoraAudioEngine togglePlayPause and isPlaying work reliably across idle, synth, file, system, and mic states', async () => {

@@ -6792,5 +6792,164 @@ body[data-theme="win8-metro"] .chip-btn.active {
   display: none;
 }
 
+/* ---------------- Hardware GPU Sweep HUD (?bench=gpu) ---------------- */
+.gpu-bench-hud {
+  position: fixed;
+  top: 62px;
+  right: 14px;
+  z-index: 95;
+  width: 340px;
+  max-width: calc(100vw - 28px);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: rgba(11, 14, 20, 0.88);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  color: #f1f5f9;
+  font-size: 11px;
+  line-height: 1.35;
+}
 
+.gpu-bench-hud.hidden {
+  display: none !important;
+}
 
+.gpu-bench-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.gpu-bench-eyebrow {
+  font-size: 9px;
+  letter-spacing: 0.1em;
+  color: var(--fg-muted, #94a3b8);
+}
+
+.gpu-bench-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #f8fafc;
+}
+
+.gpu-bench-close {
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  color: #94a3b8;
+  font-size: 16px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.gpu-bench-close:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.gpu-bench-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 9px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.gpu-bench-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.gpu-bench-row span {
+  color: #94a3b8;
+  flex-shrink: 0;
+}
+
+.gpu-bench-row strong {
+  color: #e2e8f0;
+  font-weight: 500;
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gpu-bench-badge {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(56, 189, 248, 0.16);
+  color: #7dd3fc !important;
+  border: 1px solid rgba(56, 189, 248, 0.3);
+}
+
+.gpu-bench-badge.is-cpu {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fcd34d !important;
+  border-color: rgba(245, 158, 11, 0.35);
+}
+
+.gpu-bench-badge.is-gpu {
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7 !important;
+  border-color: rgba(16, 185, 129, 0.35);
+}
+
+.gpu-bench-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.gpu-bench-actions button {
+  width: 100%;
+  justify-content: center;
+}
+
+.gpu-bench-actions button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.gpu-bench-progress {
+  font-size: 10.5px;
+  color: #cbd5e1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gpu-bench-bar {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.gpu-bench-bar-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #38bdf8, #10b981);
+  transition: width 120ms linear;
+}
+
+.gpu-bench-summary {
+  padding: 7px 9px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.32);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  color: #e2e8f0;
+  font-size: 10.5px;
+}

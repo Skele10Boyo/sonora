@@ -243,15 +243,19 @@ test('GPU Navier-Stokes fluid-solver profiles pass 300-frame peak-audio stabilit
   assert.ok(Math.abs(b329.velWidth / b329.velHeight - 32 / 9) < 0.14, '32:9 grid must preserve circular vortex aspect');
   assert.ok(b169.dyeWidth > b169.velWidth, 'Dye/Scalar FBO must run at higher resolution than velocity FBO');
 
-  // FrameTimeGovernor stepping down Jacobi iterations smoothly (24 -> 12)
+  // FrameTimeGovernor stepping down Jacobi iterations smoothly (24 -> 18, default 8 -> 6, sw cap <= 8)
   const bTier0 = computeFluidGridBudget({ aspect: 16 / 9, qualityTier: 0, isSoftwareGl: false, baseJacobiIterations: 24 });
   const bTier2 = computeFluidGridBudget({ aspect: 16 / 9, qualityTier: 2, isSoftwareGl: false, baseJacobiIterations: 24 });
   const bTier3 = computeFluidGridBudget({ aspect: 16 / 9, qualityTier: 3, isSoftwareGl: false, baseJacobiIterations: 24 });
+  const bDefaultT0 = computeFluidGridBudget({ aspect: 16 / 9, qualityTier: 0, isSoftwareGl: false });
+  const bDefaultT3 = computeFluidGridBudget({ aspect: 16 / 9, qualityTier: 3, isSoftwareGl: false });
   const bSw = computeFluidGridBudget({ aspect: 16 / 9, qualityTier: 0, isSoftwareGl: true, baseJacobiIterations: 24 });
   assert.equal(bTier0.jacobiIterations, 24);
   assert.ok(bTier2.jacobiIterations < bTier0.jacobiIterations, 'Higher governor tier must lower Jacobi iterations');
-  assert.ok(bTier3.jacobiIterations >= 12 && bTier3.jacobiIterations <= 16, 'Tier 3 Jacobi must stay within [12..16]');
-  assert.equal(bSw.jacobiIterations, 12);
+  assert.ok(bTier3.jacobiIterations < bTier2.jacobiIterations && bTier3.jacobiIterations >= 6, 'Tier 3 Jacobi must step down cleanly with floor 6');
+  assert.equal(bDefaultT0.jacobiIterations, 8);
+  assert.equal(bDefaultT3.jacobiIterations, 6);
+  assert.equal(bSw.jacobiIterations, 8);
 });
 
 test('Cinema 3D VFX modules (atmosphere-sky, planar-reflection, volumetric-strata) evaluate physically valid math & budgets', async () => {

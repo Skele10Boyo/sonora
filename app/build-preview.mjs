@@ -361,13 +361,90 @@ function resolveImport(fromFile, spec) {
   return direct;
 }
 
-const ARCHIVE_LOADER_STUB = `if (typeof window !== 'undefined') window.__SONORA_ARCHIVE_BUNDLED__ = false;
-export function isArchiveAvailable() { return false; }
-export function isArchiveLoaded() { return false; }
-export function ensureArchiveLoaded() { return Promise.resolve(false); }
+const ARCHIVE_LOADER_HTTP_CHUNK = `let _loading = false;
+let _loadPromise = null;
+
+function markArchiveUnavailable() {
+  if (typeof window === 'undefined') return;
+  window.__SONORA_ARCHIVE_CHUNK_UNAVAILABLE__ = true;
+  try {
+    if (typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+      window.dispatchEvent(new CustomEvent('sonora:archive-unavailable'));
+    }
+  } catch {}
+}
+
+export function isArchiveAvailable() {
+  if (typeof window === 'undefined') return true;
+  if (window.__SONORA_ARCHIVE_CHUNK_UNAVAILABLE__ === true) return false;
+  const proto = window.location && window.location.protocol;
+  return proto === 'http:' || proto === 'https:';
+}
+
+export function isArchiveLoaded() {
+  return Boolean(typeof window !== 'undefined' && window.__SONORA_ARCHIVE_CHUNK_LOADED__);
+}
+
+export function isArchiveLoading() {
+  return _loading;
+}
+
+export function ensureArchiveLoaded() {
+  if (isArchiveLoaded()) return Promise.resolve(true);
+  if (!isArchiveAvailable()) return Promise.resolve(false);
+  if (_loadPromise) return _loadPromise;
+  if (typeof document === 'undefined' || !document.head) return Promise.resolve(false);
+
+  _loading = true;
+  _loadPromise = new Promise((resolve) => {
+    const script = document.createElement('script');
+    script.src = './sonora-archive-chunk.js';
+    script.async = true;
+
+    const finalize = () => {
+      const ok = Boolean(window.__SONORA_ARCHIVE_CHUNK_LOADED__ === true);
+      _loading = false;
+      if (!ok) _loadPromise = null;
+      resolve(ok);
+    };
+
+    script.onload = () => {
+      const ready = window.__SONORA_ARCHIVE_READY__;
+      if (ready && typeof ready.then === 'function') {
+        ready.then(finalize, () => {
+          _loading = false;
+          _loadPromise = null;
+          resolve(false);
+        });
+      } else {
+        finalize();
+      }
+    };
+
+    script.onerror = () => {
+      _loading = false;
+      _loadPromise = null;
+      try { script.remove(); } catch {}
+      markArchiveUnavailable();
+      resolve(false);
+    };
+
+    try {
+      document.head.appendChild(script);
+    } catch {
+      _loading = false;
+      _loadPromise = null;
+      try { script.remove(); } catch {}
+      markArchiveUnavailable();
+      resolve(false);
+    }
+  });
+
+  return _loadPromise;
+}
 `;
 
-function parseModuleDeps(code, absPath) {
+function parseModuleDeps(code, absPath, { includeDynamic = false } = {}) {
   const imports = [];
   const reexports = [];
   const dynamicImports = [];
@@ -385,8 +462,7 @@ function parseModuleDeps(code, absPath) {
     reexports.push({ full: m[0], list: m[1].trim(), spec: m[2].trim() });
   }
 
-  // Only traverse dynamic import('./...') in --full-archive mode
-  if (fullArchive && absPath === archiveLoaderAbs) {
+  if (includeDynamic && absPath === archiveLoaderAbs) {
     const dynRe = /import\(\s*['"](\.\/[^'"]+\.js)['"]\s*\)/g;
     while ((m = dynRe.exec(code)) !== null) {
       dynamicImports.push({ full: m[0], spec: m[1].trim() });
@@ -399,7 +475,7 @@ function parseModuleDeps(code, absPath) {
 function readSourceForBundling(absPath) {
   if (absPath === archiveLoaderAbs) {
     if (!fullArchive) {
-      return ARCHIVE_LOADER_STUB;
+      return ARCHIVE_LOADER_HTTP_CHUNK;
     }
     const raw = fs.readFileSync(absPath, 'utf8');
     return `if (typeof window !== 'undefined') window.__SONORA_ARCHIVE_BUNDLED__ = true;\n${raw}`;
@@ -411,7 +487,9 @@ function visit(absPath) {
   if (visited.has(absPath)) return;
   visited.add(absPath);
   const code = readSourceForBundling(absPath);
-  const { imports, reexports, dynamicImports } = parseModuleDeps(code, absPath);
+  const { imports, reexports, dynamicImports } = parseModuleDeps(code, absPath, {
+    includeDynamic: fullArchive && absPath === archiveLoaderAbs,
+  });
   for (const imp of imports) {
     visit(resolveImport(absPath, imp.spec));
   }
@@ -439,15 +517,15 @@ function parseExportList(listStr) {
   return entries;
 }
 
-const entryPath = path.join(rendererDir, 'app.js');
-visit(entryPath);
-
-const chunks = [];
-chunks.push('(function(){\n"use strict";\nconst __mods=Object.create(null);\n');
-
-const stats = [];
-
-for (const { absPath, code, imports, reexports, dynamicImports } of orderedFiles) {
+function compileBundledModule({
+  absPath,
+  code,
+  imports,
+  reexports,
+  dynamicImports,
+  isEntry = false,
+  assignPrefix = null,
+}) {
   const relId = path.relative(rendererDir, absPath).replace(/\\/g, '/');
   let body = code;
 
@@ -473,7 +551,7 @@ for (const { absPath, code, imports, reexports, dynamicImports } of orderedFiles
     body = body.replace(imp.full, () => `\n${replacement}\n`);
   }
 
-  // Rewrite dynamic imports in --full-archive mode to Promise.resolve(__mods[target])
+  // Rewrite dynamic imports to Promise.resolve(__mods[target])
   for (const dyn of dynamicImports) {
     const targetRel = path.relative(rendererDir, resolveImport(absPath, dyn.spec)).replace(/\\/g, '/');
     body = body.replace(dyn.full, () => `Promise.resolve(__mods[${JSON.stringify(targetRel)}])`);
@@ -528,7 +606,6 @@ for (const { absPath, code, imports, reexports, dynamicImports } of orderedFiles
   body = compactJsLexerSafe(body);
   body = body.replace(/<\/script>/gi, '<\\/script>');
   const compactedBytes = Buffer.byteLength(body);
-  stats.push({ relId, rawBytes, compactedBytes });
 
   let exportBlock = '';
   if (reexportMergeExprs.length > 0) {
@@ -538,42 +615,35 @@ for (const { absPath, code, imports, reexports, dynamicImports } of orderedFiles
     exportBlock = `\nreturn { ${exportNames.join(', ')} };`;
   }
 
-  if (absPath === entryPath) {
-    chunks.push(`(function(){\n${body}\n})();\n`);
-  } else {
-    chunks.push(`__mods[${JSON.stringify(relId)}]=(function(){\n${body}${exportBlock}\n})();\n`);
-  }
+  const compiledCode = isEntry
+    ? `(function(){\n${body}\n})();\n`
+    : `${assignPrefix ?? `__mods[${JSON.stringify(relId)}]=`}(function(){\n${body}${exportBlock}\n})();\n`;
+
+  return { relId, rawBytes, compactedBytes, compiledCode };
 }
 
-chunks.push('})();\n');
-let bundledJs = chunks.join('');
-
-// Verify pre-minification bundled JS parses cleanly via vm.Script (zero syntax errors)
-new vm.Script(bundledJs, { filename: path.basename(outHtmlPath) });
-
-// Optional AST minification pass via local bun binary (zero bun install / zero bun.lock changes)
-const bunCandidates = [
-  process.env.BUN_BIN,
-  '/usr/local/bun/bin/bun',
-  'bun',
-].filter(Boolean);
-let bunUsed = false;
-if (!process.argv.includes('--no-minify')) {
+function minifyWithBun(sourceJs, filenameLabel) {
+  const bunCandidates = [
+    process.env.BUN_BIN,
+    '/usr/local/bun/bin/bun',
+    'bun',
+  ].filter(Boolean);
+  if (process.argv.includes('--no-minify')) {
+    return { code: sourceJs, bunUsed: false };
+  }
   for (const bunBin of bunCandidates) {
     if (bunBin.includes('/') && !fs.existsSync(bunBin)) continue;
-    const tmpIn = path.join(os.tmpdir(), `sonora-bundle-${process.pid}-${Date.now()}.js`);
+    const tmpIn = path.join(os.tmpdir(), `sonora-bundle-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.js`);
     try {
-      fs.writeFileSync(tmpIn, bundledJs);
+      fs.writeFileSync(tmpIn, sourceJs);
       const minOut = execFileSync(bunBin, ['build', tmpIn, '--minify', '--target=browser'], {
         encoding: 'utf8',
         maxBuffer: 48 * 1024 * 1024,
       });
-      if (minOut && minOut.length > 1000 && minOut.length < bundledJs.length) {
+      if (minOut && minOut.length > 1000 && minOut.length < sourceJs.length) {
         const safeMin = minOut.replace(/<\/script>/gi, '<\\/script>');
-        new vm.Script(safeMin, { filename: path.basename(outHtmlPath) });
-        bundledJs = safeMin;
-        bunUsed = true;
-        break;
+        new vm.Script(safeMin, { filename: filenameLabel });
+        return { code: safeMin, bunUsed: true };
       }
     } catch {
       // Fall back cleanly to lexer-safe compacted JS
@@ -581,7 +651,32 @@ if (!process.argv.includes('--no-minify')) {
       try { if (fs.existsSync(tmpIn)) fs.unlinkSync(tmpIn); } catch {}
     }
   }
+  return { code: sourceJs, bunUsed: false };
 }
+
+const entryPath = path.join(rendererDir, 'app.js');
+visit(entryPath);
+
+const chunks = [];
+chunks.push('(function(){\n"use strict";\nconst __mods=Object.create(null);\nif(typeof window!=="undefined")window.__SONORA_MODS__=__mods;\n');
+
+const stats = [];
+for (const mod of orderedFiles) {
+  const compiled = compileBundledModule({
+    ...mod,
+    isEntry: mod.absPath === entryPath,
+  });
+  stats.push({ relId: compiled.relId, rawBytes: compiled.rawBytes, compactedBytes: compiled.compactedBytes });
+  chunks.push(compiled.compiledCode);
+}
+chunks.push('})();\n');
+
+const preMinMainJs = chunks.join('');
+new vm.Script(preMinMainJs, { filename: path.basename(outHtmlPath) });
+
+const mainMinResult = minifyWithBun(preMinMainJs, path.basename(outHtmlPath));
+const bundledJs = mainMinResult.code;
+const bunUsed = mainMinResult.bunUsed;
 
 const compactedCss = compactCssSafe(stylesCss);
 
@@ -598,13 +693,106 @@ finalHtml = finalHtml.replace(
   () => `<script>\n${bundledJs}\n</script>`
 );
 
+const totalBytes = Buffer.byteLength(finalHtml);
+
+let archiveChunkInfo = null;
+if (!fullArchive) {
+  const archiveLoaderRaw = fs.readFileSync(archiveLoaderAbs, 'utf8');
+  const archDeps = parseModuleDeps(archiveLoaderRaw, archiveLoaderAbs, { includeDynamic: true });
+  const archiveVisited = new Set();
+  const archiveOrderedFiles = [];
+  let sharedExcludedCount = 0;
+
+  const visitArchive = (absPath) => {
+    if (visited.has(absPath)) {
+      sharedExcludedCount++;
+      return;
+    }
+    if (archiveVisited.has(absPath)) return;
+    archiveVisited.add(absPath);
+    const code = fs.readFileSync(absPath, 'utf8');
+    const deps = parseModuleDeps(code, absPath, { includeDynamic: false });
+    for (const imp of deps.imports) {
+      visitArchive(resolveImport(absPath, imp.spec));
+    }
+    for (const re of deps.reexports) {
+      visitArchive(resolveImport(absPath, re.spec));
+    }
+    archiveOrderedFiles.push({ absPath, code, ...deps });
+  };
+
+  for (const dyn of archDeps.dynamicImports) {
+    visitArchive(resolveImport(archiveLoaderAbs, dyn.spec));
+  }
+
+  // Hard check: ensure zero archive-only modules leaked into sonora-standalone.html
+  const leaked = [];
+  for (const mod of archiveOrderedFiles) {
+    const relId = path.relative(rendererDir, mod.absPath).replace(/\\/g, '/');
+    if (preMinMainJs.includes(`__mods[${JSON.stringify(relId)}]=`)) {
+      leaked.push(relId);
+    }
+  }
+  if (leaked.length > 0) {
+    throw new Error(`Archive modules leaked into ${path.basename(outHtmlPath)}: ${leaked.join(', ')}`);
+  }
+
+  const archChunks = [];
+  archChunks.push('(function(){\n"use strict";\nconst __mods=window.__SONORA_MODS__;\nif(!__mods)return;\n');
+  for (const mod of archiveOrderedFiles) {
+    const compiled = compileBundledModule({ ...mod, isEntry: false });
+    archChunks.push(compiled.compiledCode);
+  }
+  const compiledArchLoader = compileBundledModule({
+    absPath: archiveLoaderAbs,
+    code: archiveLoaderRaw,
+    imports: archDeps.imports,
+    reexports: archDeps.reexports,
+    dynamicImports: archDeps.dynamicImports,
+    isEntry: false,
+    assignPrefix: 'const __archReg=',
+  });
+  archChunks.push('window.__SONORA_ARCHIVE_BUNDLED__=true;\n');
+  archChunks.push(compiledArchLoader.compiledCode);
+  archChunks.push(
+    'window.__SONORA_ARCHIVE_READY__=__archReg.ensureArchiveLoaded().then(function(ok){if(ok)window.__SONORA_ARCHIVE_CHUNK_LOADED__=true;return Boolean(ok);});\n'
+  );
+  archChunks.push('})();\n');
+
+  const outChunkPath = path.resolve(projectRoot, 'sonora-archive-chunk.js');
+  const preMinChunkJs = archChunks.join('');
+  new vm.Script(preMinChunkJs, { filename: 'sonora-archive-chunk.js' });
+  const chunkMinResult = minifyWithBun(preMinChunkJs, 'sonora-archive-chunk.js');
+  new vm.Script(chunkMinResult.code, { filename: 'sonora-archive-chunk.js' });
+  fs.writeFileSync(outChunkPath, chunkMinResult.code);
+
+  const chunkBytes = Buffer.byteLength(chunkMinResult.code);
+  archiveChunkInfo = {
+    path: outChunkPath,
+    bytes: chunkBytes,
+    moduleCount: archiveOrderedFiles.length,
+    sharedExcludedCount,
+    bunUsed: chunkMinResult.bunUsed,
+  };
+
+  if (totalBytes > 2_900_000) {
+    throw new Error(
+      `${path.basename(outHtmlPath)} exceeded 2,900,000 byte budget: ${totalBytes} bytes`
+    );
+  }
+}
+
 fs.writeFileSync(outHtmlPath, finalHtml);
 
-const totalBytes = Buffer.byteLength(finalHtml);
 const modeLabel = fullArchive ? 'FULL ARCHIVE' : 'STUDIO STANDALONE';
 console.log(
   `Built ${path.basename(outHtmlPath)} [${modeLabel}] — ${totalBytes} bytes (${(totalBytes / (1024 * 1024)).toFixed(2)} MB, ${orderedFiles.length} modules, three=${path.basename(threeModulePath)}, minify=${bunUsed ? 'bun' : 'lexer'})`
 );
+if (archiveChunkInfo) {
+  console.log(
+    `Built ${path.basename(archiveChunkInfo.path)} [ARCHIVE CHUNK] — ${archiveChunkInfo.bytes} bytes (${(archiveChunkInfo.bytes / (1024 * 1024)).toFixed(2)} MB, ${archiveChunkInfo.moduleCount} modules, sharedExcludedRefs=${archiveChunkInfo.sharedExcludedCount}, minify=${archiveChunkInfo.bunUsed ? 'bun' : 'lexer'})`
+  );
+}
 
 if (process.argv.includes('--stats')) {
   stats.sort((a, b) => b.compactedBytes - a.compactedBytes);

@@ -890,7 +890,61 @@ export class SonoraWebGLEngine {
   _buildCustomFragSource(rawCode) {
     let body = String(rawCode || '').trim();
     if (!body) {
-      return COMMON_HEADER + '\n/*__SONORA_USER_GLSL__*/\nvoid main() { gl_FragColor = vec4(0.04, 0.06, 0.1, 1.0); }\n';
+      return COMMON_HEADER + `
+/*__SONORA_USER_GLSL__*/
+void main() {
+  vec2 suv = gl_FragCoord.xy / max(vec2(1.0), uRes);
+  vec2 p = fitUv(1.15);
+  float r = length(p);
+  float ang = atan(p.y, p.x);
+
+  // Obsidian studio backdrop with restrained depth glow
+  vec3 col = mix(vec3(0.004, 0.007, 0.016), vec3(0.009, 0.016, 0.036), exp(-r * r * 1.4));
+
+  // Rotating polar aperture grid using extension-safe aaLineDeriv()
+  vec2 rp = rot2(uFlow * 0.08 + uCam.x * 0.35) * p;
+  float gridVal = min(abs(fract(rp.x * 3.0 + 0.5) - 0.5), abs(fract(rp.y * 3.0 + 0.5) - 0.5));
+  float gridLine = aaLineDeriv(gridVal, 1.05) * exp(-r * r * 0.72) * (0.09 + uPunchGroove * 0.08);
+  col += vec3(0.08, 0.42, 0.85) * gridLine;
+
+  // Concentric harmonic rings sculpted by FFT, waveform, and uPunchGroove
+  float uSpec = abs(ang) / 3.14159265;
+  float spec = fft(clamp(uSpec * 0.85 + 0.04, 0.02, 0.96));
+  float wv = wave(clamp(uSpec * 0.92 + 0.04, 0.02, 0.96));
+  float rBase = 0.38 + uPunchGroove * 0.075 + spec * 0.085 + wv * 0.025;
+  float ringInner = aaLineDeriv(r - rBase, 1.45);
+  float ringOuter = aaLineDeriv(r - (rBase + 0.14 + uFastTransient * 0.04), 1.05);
+
+  // Traveling transient impulse shockwave ring (signed-safe square)
+  float shockR = fract(uTime * 0.48) * 1.35;
+  float dShock = (r - shockR) * 12.0;
+  float shockMask = exp(-dShock * dShock) * (0.16 + uFastTransient * 0.95);
+  float shockEdge = aaLineDeriv(r - shockR, 1.2) * (0.10 + uFastTransient * 0.72);
+
+  // 64 continuous radial harmonic ticks around the optical aperture (no seam at -PI/PI)
+  float tickWave = sin((ang + uFlow * 0.04) * 32.0);
+  float tickLine = aaLineDeriv(tickWave, 1.1);
+  float tickLen = smoothstep(rBase + 0.02, rBase + 0.035, r)
+    * (1.0 - smoothstep(rBase + 0.055 + spec * 0.16 + uFastTransient * 0.06, rBase + 0.075 + spec * 0.16 + uFastTransient * 0.06, r));
+
+  vec3 cCyan = vec3(0.10, 0.82, 1.25);
+  vec3 cViolet = vec3(0.55, 0.24, 1.15);
+  vec3 cHot = vec3(1.55, 1.18, 0.65);
+  vec3 ringTint = mix(cCyan, cViolet, 0.5 + 0.5 * sin(ang * 2.0 - uTime * 0.6));
+
+  col += ringTint * (ringInner * (0.68 + uPunchGroove * 0.45 + uFastTransient * 0.55) + ringOuter * 0.36);
+  col += mix(cCyan, cHot, clamp(uFastTransient * 0.85, 0.0, 1.0)) * (tickLine * tickLen * (0.42 + spec * 0.75) + shockEdge * 0.65);
+  col += cCyan * exp(-abs(r - rBase) * 16.0) * (0.14 + uPunchGroove * 0.18 + uFastTransient * 0.28);
+  col += cViolet * shockMask * 0.14;
+
+  // Horizon axis hairline
+  float axis = aaLineDeriv(p.y + uCam.y * 0.12, 0.9) * exp(-abs(p.x) * 0.95) * (0.16 + uFastTransient * 0.24);
+  col += cCyan * axis;
+
+  col = glslSmoothEqOverlay(suv, col, vec3(0.22, 0.86, 1.0));
+  gl_FragColor = vec4(acesToneMap(col) + (hash(gl_FragCoord.xy) - 0.5) / 255.0, 1.0);
+}
+`;
     }
     body = body.replace(/^\s*precision\s+(lowp|mediump|highp)\s+float\s*;\s*$/gm, '');
 

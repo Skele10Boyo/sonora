@@ -9,6 +9,7 @@ import { SonoraCanvasEngine } from './canvas-engine.js';
 import { CarAudioDeckRenderer } from './car-audio-decks.js';
 
 let _archiveLoaded = false;
+let _archiveLoading = false;
 let _loadPromise = null;
 
 export function isArchiveAvailable() {
@@ -19,11 +20,16 @@ export function isArchiveLoaded() {
   return _archiveLoaded;
 }
 
+export function isArchiveLoading() {
+  return _archiveLoading;
+}
+
 export function ensureArchiveLoaded() {
   if (_archiveLoaded) return Promise.resolve(true);
   if (!isArchiveAvailable()) return Promise.resolve(false);
   if (_loadPromise) return _loadPromise;
 
+  _archiveLoading = true;
   _loadPromise = Promise.all([
     import('./webgl-shaders-archive.js'),
     import('./cinema-scenes-archive-core.js'),
@@ -189,9 +195,11 @@ export function ensureArchiveLoaded() {
       });
 
       _archiveLoaded = true;
+      _archiveLoading = false;
       return true;
     })
     .catch((err) => {
+      _archiveLoading = false;
       _loadPromise = null;
       console.warn('[Sonora Archive] Failed to lazy-load archived modules:', err?.message || err);
       return false;
