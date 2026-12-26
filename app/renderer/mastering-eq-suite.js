@@ -164,7 +164,12 @@ export class MasteringEqSuite {
     let msSum = 0;
     if (hasMs && stats.active) {
       const step = Math.max(1, (sMid.length / 48) | 0);
-      for (let k = 0; k < sMid.length; k += step) msSum += sMid[k] + sSide[k];
+      for (let k = 0; k < sMid.length; k += step) {
+        const vm = sMid[k];
+        const vs = sSide[k];
+        if (Number.isFinite(vm)) msSum += vm;
+        if (Number.isFinite(vs)) msSum += vs;
+      }
     }
 
     let mAccum = 0;
@@ -183,9 +188,11 @@ export class MasteringEqSuite {
         const bHiM = Math.max(bLoM, Math.min(nM - 1, Math.ceil((fHi / nyq) * (nM - 1))));
         let peakM = 0, peakS = 0;
         for (let b = bLoM; b <= bHiM; b++) {
-          if (sMid[b] > peakM) peakM = sMid[b];
+          const valM = sMid[b];
+          if (Number.isFinite(valM) && valM > peakM) peakM = valM;
           const bs = Math.min(nS - 1, b);
-          if (sSide[bs] > peakS) peakS = sSide[bs];
+          const valS = sSide[bs];
+          if (Number.isFinite(valS) && valS > peakS) peakS = valS;
         }
         const vm = Math.min(1, peakM * 1.18);
         const vs = Math.min(1, peakS * 1.48);
@@ -219,7 +226,8 @@ export class MasteringEqSuite {
       let dot = 0, eL = 0, eR = 0;
       const len = Math.min(256, tL.length, tR.length);
       for (let i = 0; i < len; i += 2) {
-        const l = tL[i], r = tR[i];
+        const l = Number.isFinite(tL[i]) ? tL[i] : 0;
+        const r = Number.isFinite(tR[i]) ? tR[i] : 0;
         dot += l * r;
         eL += l * l;
         eR += r * r;
@@ -1532,7 +1540,8 @@ export class MasteringEqSuite {
     for (let i = 0; i < nBins; i++) {
       let v;
       if (useSpec) {
-        const s = spec[this._msFftIdx[i]] * 1.15;
+        const rawS = spec[this._msFftIdx[i]];
+        const s = Number.isFinite(rawS) ? rawS * 1.15 : 0;
         v = s > 1 ? 1 : s < 0 ? 0 : s;
       } else {
         const b = Math.min(31, (MS_FFT_U[i] * 31) | 0);

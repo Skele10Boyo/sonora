@@ -2566,7 +2566,8 @@ export class SonyDeckRenderer {
   _drawTAE9000(ctx, w, h, data, eqGains, trackTitle) {
     const refH = this.showControls ? 458 : 408;
     const curSf = data.soundfield || 'off';
-    const sfSuffix = curSf !== 'off' ? ` · ${SF_DISPLAY_NAMES[curSf]}` : '';
+    const sfDisplay = SF_DISPLAY_NAMES[curSf];
+    const sfSuffix = curSf !== 'off' && sfDisplay ? ` · ${sfDisplay}` : '';
     const titleStr = ((trackTitle || 'STUDIO CINEMA · 24-BIT PCM') + sfSuffix).toUpperCase();
     const variantKey = `sf:${curSf}|dbfb:${data.dbfb ? 1 : 0}|dsee:${data.dsee ? 1 : 0}|src:${this.activeSource}|vol:${Math.round(this.volume * 100)}|t:${titleStr}`;
 

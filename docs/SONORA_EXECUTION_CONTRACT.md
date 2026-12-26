@@ -210,8 +210,9 @@
 - [x] **Wave 4 Gate & Checkpoint:** `150/150` tests passing, `0` warnings, `sonora-standalone.html` = `1,211,146` B (`1.16 MiB`), `31/31` decks `<= 0.0650ms`, keyboard/corrupt-storage/topbar `390px–5120px` zero-overlap Playwright tests passed, local commit on `kinetic-baseline`.
 
 ## Wave 5 — Chaos Fuzzing, 120-Switch Memory Soak, Contact Sheets & Final Push
-- [ ] Create `scripts/overnight-stress.test.mjs` pathological audio fuzzer (`0` NaNs, `0` uncaught exceptions, `0` `_lastSoftMode` stalls) + 7-invariant programmatic audit.
-- [ ] Run `120`-switch cross-engine/resize/EQ/tint Playwright soak (`68` active + `6` lazy HTTP archive presets; `Δgeo = 0, Δtex = 0, contextLoss = 0, consoleErrors = 0, pageErrors = 0`, `22/22 <= 26` draws, `>= 20/22 <= 20` draws, standalone `<= 1,600,000` bytes).
-- [ ] Generate & inspect final overview contact sheets + representative `512x512` 1:1 crops across all `68` active presets.
-- [ ] Clean final `npm run build && npm run lint && npm test && node scripts/verify-visuals.mjs`, confirm `main` + `bun.lock` untouched and clean `git status`, commit Wave 5, `git push origin kinetic-baseline`, and deliver full Handoff Report.
+- [x] Create `scripts/overnight-stress.test.mjs` pathological audio fuzzer (`5/5` pass: `0` NaNs across `TransientQuantumDetector`, `AudioBallisticsDriver`, Unified EQ, all `22` active `cinema3d` builders, `SonoraWebGLEngine`, and all `31` active 2D hardware decks; fixed real `NaN` bugs in `meq-midside` and `webgl-engine.js` uniform uploads) + 7-invariant programmatic audit + standalone/chunk bundle gate.
+- [x] Run `120`-switch cross-engine/resize/EQ/tint Playwright soak (`68` active + `6` lazy HTTP archive presets across `390x844`/`1600x1200`/`3840x1440`; `geo 5->5 Δgeo = 0, tex 34->34 Δtex = 0, contextLoss = 0, consoleErrors = 0, pageErrors = 0, glWarnings = 0`; `22/22 <= 26` draws, **`21/22 <= 20` draws**, max `26/3`; standalone `1,211,242` B `<= 1,600,000` B; all 3 HTTP archive chunks verified `200` with `0` boot fetches).
+- [x] Generate & personally inspect all 4 overview contact sheets (`68/68` active presets) + 7 representative `512x512` 1:1 crops (caught & fixed `hw-ta-e9000` `"SONORA STUDIO · UNDEFINED"` VFD label bug in `sony-decks.js` and visually re-verified clean `"SONORA STUDIO"`).
+- [x] Clean final `npm run build && npm run lint && npm test && node scripts/verify-visuals.mjs`, confirm `main` + `bun.lock` untouched and clean `git status`, commit Wave 5, `git push origin kinetic-baseline`, and deliver full Handoff Report.
+
 

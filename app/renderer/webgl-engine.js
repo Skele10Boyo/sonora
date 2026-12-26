@@ -1416,7 +1416,8 @@ void main() {
         const i0 = eb < fMax ? (eb | 0) : fMax;
         const i1 = i0 < fMax ? i0 + 1 : fMax;
         const frac = eb - (eb | 0);
-        fv = ((sFloat[i0] + (sFloat[i1] - sFloat[i0]) * frac) * 255 + 0.5) | 0;
+        const rawF = sFloat[i0] + (sFloat[i1] - sFloat[i0]) * frac;
+        fv = Number.isFinite(rawF) ? ((rawF * 255 + 0.5) | 0) : 0;
         if (fv < 0) fv = 0; else if (fv > 255) fv = 255;
       } else {
         const bIdx = eb < fMax ? (eb | 0) : fMax;
@@ -1425,7 +1426,8 @@ void main() {
       ad32[i] = 0xff000000 | (fv << 16) | (fv << 8) | fv;
 
       const wIdx = WAVE_IDX_LUT[i];
-      let wv = ((tL[wIdx < tMax ? wIdx : tMax] * 0.5 + 0.5) * 255) | 0;
+      const rawW = tL[wIdx < tMax ? wIdx : tMax];
+      let wv = Number.isFinite(rawW) ? (((rawW * 0.5 + 0.5) * 255) | 0) : 128;
       if (wv < 0) wv = 0;
       else if (wv > 255) wv = 255;
       ad32[AUDIO_TEX_W + i] = 0xff000000 | (wv << 16) | (wv << 8) | wv;
@@ -1446,16 +1448,20 @@ void main() {
 
     const safeDt = dt > 0.0002 && dt < 0.2 ? dt : 0.01667;
     const b = this.ballistics.update(data, safeDt);
-    const energy = Math.min(1, data.rmsLin * 4.0);
+    const safeBass = Number.isFinite(data.bass) ? Math.max(0, Math.min(2, data.bass)) : 0;
+    const safeMid = Number.isFinite(data.mid) ? Math.max(0, Math.min(2, data.mid)) : 0;
+    const safeHigh = Number.isFinite(data.high) ? Math.max(0, Math.min(2, data.high)) : 0;
+    const safeRms = Number.isFinite(data.rmsLin) ? Math.max(0, data.rmsLin) : 0;
+    const energy = Math.min(1, safeRms * 4.0);
     this._accumTime += safeDt;
     this._accumFlow += safeDt * (1.0 + b.punchGroove * 0.55 + b.fastTransient * 0.40);
     gl.uniform2f(p.uRes, this.canvas.width, this.canvas.height);
     gl.uniform2f(p.uCam, this.camX, this.camY);
     gl.uniform1f(p.uTime, this._accumTime);
     if (p.uFlow) gl.uniform1f(p.uFlow, this._accumFlow);
-    gl.uniform1f(p.uBass, data.bass);
-    gl.uniform1f(p.uMid, data.mid);
-    gl.uniform1f(p.uHigh, data.high);
+    gl.uniform1f(p.uBass, safeBass);
+    gl.uniform1f(p.uMid, safeMid);
+    gl.uniform1f(p.uHigh, safeHigh);
     gl.uniform1f(p.uEnergy, energy);
     if (p.uFastTransient) gl.uniform1f(p.uFastTransient, b.fastTransient);
     if (p.uPunchGroove) gl.uniform1f(p.uPunchGroove, b.punchGroove);
