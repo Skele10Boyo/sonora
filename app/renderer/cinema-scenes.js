@@ -29,6 +29,12 @@ import {
   buildIkedaAcousticPyroScene,
   buildVectorHorizonHighwayScene,
 } from './cinema-scenes-kinetic.js';
+import {
+  buildWellenwanneCausticsScene,
+  buildXyVectorOscilloscopeScene,
+  buildProtrudeFlowFerroScene,
+  buildSynchromyLightOrganScene,
+} from './cinema-scenes-soundart.js';
 
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -694,6 +700,10 @@ export const CINEMA_SCENE_MODES = Object.freeze([
   'deepweb-laser-matrix',
   'ikeda-acoustic-pyro',
   'vector-highway',
+  'wellenwanne-caustics',
+  'xy-vector-oscilloscope',
+  'protrude-flow-ferro',
+  'synchromy-light-organ',
 ]);
 
 const ACTIVE_CINEMA_BUILDERS = {
@@ -715,6 +725,10 @@ const ACTIVE_CINEMA_BUILDERS = {
   'deepweb-laser-matrix': buildDeepWebLaserMatrixScene,
   'ikeda-acoustic-pyro': buildIkedaAcousticPyroScene,
   'vector-highway': buildVectorHorizonHighwayScene,
+  'wellenwanne-caustics': buildWellenwanneCausticsScene,
+  'xy-vector-oscilloscope': buildXyVectorOscilloscopeScene,
+  'protrude-flow-ferro': buildProtrudeFlowFerroScene,
+  'synchromy-light-organ': buildSynchromyLightOrganScene,
 };
 
 const _archivedCinemaBuilders = Object.create(null);

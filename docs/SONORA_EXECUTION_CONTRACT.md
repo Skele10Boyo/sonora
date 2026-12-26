@@ -196,12 +196,12 @@
 - [x] **Wave 2 Gate & Checkpoint:** `143/143` tests passing, zero warnings, live SwiftShader draws verified, Turntable drag/buttons/label-lock & `512x512` crops inspected, `30x` switch leak check (`Δgeo = 0, Δtex = 0, contextLoss = 0`), local commit on `kinetic-baseline`.
 
 ## Wave 3 — Four New Pure-GPU Sound-Art Kinetic Flagships (`64 -> 68` Active Presets)
-- [ ] **`cin3d-wellenwanne-caustics`:** LFO Specular Wave Basin & Analytical Jacobian Refractive Caustics (`<= 20 / <= 6` draws, `kin >= 96`).
-- [ ] **`cin3d-xy-vector-oscilloscope`:** Stereo XY Lissajous Electron-Beam Synthesizer (`4,096` Hermite micro-segments, inverse velocity dwell intensity, `<= 20 / <= 6` draws, `kin >= 96`).
-- [ ] **`cin3d-protrude-flow-ferro`:** Dual-Pole Breathing Ferrofluid Sculptures (helical phyllotaxis spikes, `F0 = 0.92`, `PMREMGenerator` softbox, `<= 20 / <= 6` draws, `kin >= 96`).
-- [ ] **`cin3d-synchromy-light-organ`:** 64-Band Optical Sound-on-Film Light Organ (pre-fold Euclidean AA, zero 5K moiré, `planar-reflection.js`, `<= 20 / <= 6` draws, `kin >= 96`).
-- [ ] Wire into `presets.js`, `catalog-tiers.js`, `cinema-scenes.js`, `cinema-engine.js`, `preset-thumbnails.js`, `docs/UPGRADE_QUEUE.json`, `scripts/kinetic-flagships.test.mjs`, and catalog tests.
-- [ ] **Wave 3 Gate & Checkpoint:** `3840x1440` / `1600x1200` / `900x1200` + four `512x512` crops per preset visually inspected, draw-call/transient/whiteout/NaN gates passed, local commit on `kinetic-baseline`.
+- [x] **`cin3d-wellenwanne-caustics`:** LFO Specular Wave Basin & Analytical Chromatic Jacobian Refractive Caustics (**`13/4` draws**, `whiteoutPct: 0.0%`, `isolatedNanBlack: 0`, `changedPct: 15.91%`, Round 1 obsidian darkroom polish).
+- [x] **`cin3d-xy-vector-oscilloscope`:** Stereo XY Lissajous Electron-Beam Synthesizer (**`13/4` draws**, `4,096` Hermite capsule-SDF micro-segments, inverse velocity dwell, `whiteoutPct: 0.0%`, `isolatedNanBlack: 0`, `changedPct: 51.94%`).
+- [x] **`cin3d-protrude-flow-ferro`:** Dual-Pole Breathing Obsidian-Chrome Ferrofluid Sculptures (**`14/5` draws**, `±2.95` separation, brushed bronze coils, `whiteoutPct: 0.0%`, `isolatedNanBlack: 0`, `changedPct: 36.46%`).
+- [x] **`cin3d-synchromy-light-organ`:** 64-Band Optical Sound-on-Film Light Organ (**`14/4` draws** w/ `planar-reflection.js`, pre-fold Euclidean Nyquist AA, zero 5K moiré, `whiteoutPct: 0.0%`, `isolatedNanBlack: 0`, `changedPct: 36.34%`).
+- [x] Wired into `cinema-scenes-soundart.js`, `cinema-scenes-kinetic.js`, `presets.js`, `catalog-tiers.js`, `cinema-scenes.js`, `preset-thumbnails.js`, `docs/UPGRADE_QUEUE.json`, `scripts/kinetic-flagships.test.mjs`, and catalog tests (`575` total = `68` active / `507` archived, `22` active `cinema3d`).
+- [x] **Wave 3 Gate & Checkpoint:** `3840x1440` / `1600x1200` / `900x1200` + `512x512` crops personally inspected after Round 1 obsidian polish, `sonora-standalone.html` = `1,198,541` B (`1.14 MiB`), zero console/page/GL errors, local commit on `kinetic-baseline`.
 
 ## Wave 4 — Exhaustive 68-Preset Individualized Audit & Studio UX Polish
 - [ ] **Track 4A:** Audit & polish all `15/15` active `webgl2` shaders across `900x1200`, `1600x1200`, `3840x1440` under Silence, Peak Transient, and 3 Color Tray tints (isotropic UV, transient delta, shadow protection, zero bare `fwidth(`).

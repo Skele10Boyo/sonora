@@ -155,6 +155,11 @@ export const PRESET_SEARCH_ALIASES = Object.freeze({
   'cin3d-deepweb-laser-matrix': 'deep web kinetic laser optical node matrix beams concert bauder strobe',
   'cin3d-ikeda-acoustic-pyro': 'ikeda high velocity acoustic spectrum pyro plasma matrix barcode jet',
   'cin3d-vector-highway': 'vector horizon highway neon outrun synthwave canyon grid sunset wireframe',
+  // Phase 4 Wave 3 Sound-Art Kinetic Flagships
+  'cin3d-wellenwanne-caustics': 'wellenwanne nicolai carsten wave basin caustics mercury transducer ripple lfo',
+  'cin3d-xy-vector-oscilloscope': 'lissajous xy vector oscilloscope fenderson jerobeam phosphor crt beam phase dwell',
+  'cin3d-protrude-flow-ferro': 'protrude flow kodama sachiko ferrofluid towers phyllotaxis magnetic thorns spires',
+  'cin3d-synchromy-light-organ': 'synchromy mclaren norman optical soundtrack light organ barcode matrix 64-band',
 });
 
 // Phase 0 + Phase 2 ruthless cull: 28 static/landscape/heavy/fake-3D/weak Cinema 3D scenes demoted to archive
@@ -611,6 +616,10 @@ export function classifyPhysicalScaleTier(preset) {
     || preset.id === 'cin3d-deepweb-laser-matrix'
     || preset.id === 'cin3d-ikeda-acoustic-pyro'
     || preset.id === 'cin3d-vector-highway'
+    || preset.id === 'cin3d-wellenwanne-caustics'
+    || preset.id === 'cin3d-xy-vector-oscilloscope'
+    || preset.id === 'cin3d-protrude-flow-ferro'
+    || preset.id === 'cin3d-synchromy-light-organ'
   ) {
     return 3;
   }
@@ -681,6 +690,10 @@ export function computePresetQualityScore(preset, tier) {
     if (preset.id === 'cin3d-deepweb-laser-matrix') return 9.9;
     if (preset.id === 'cin3d-ikeda-acoustic-pyro') return 9.9;
     if (preset.id === 'cin3d-vector-highway') return 9.9;
+    if (preset.id === 'cin3d-wellenwanne-caustics') return 9.9;
+    if (preset.id === 'cin3d-xy-vector-oscilloscope') return 9.9;
+    if (preset.id === 'cin3d-protrude-flow-ferro') return 9.9;
+    if (preset.id === 'cin3d-synchromy-light-organ') return 9.9;
     if (preset.id === 'cin3d-caldera-infrasound') return 9.8;
     if (preset.id === 'cin3d-neon-rain') return 9.8;
     if (preset.id === 'cin3d-iceland-aurora') return 9.8;
@@ -1012,6 +1025,10 @@ export function buildTierAuditReport(allPresets = []) {
     { batch: 'Wave 0', queueSlot: 0, legacyId: 'cine-caldera', cinema3dId: 'cin3d-caldera-infrasound', status: 'completed' },
     { batch: 'Wave 0', queueSlot: 0, legacyId: 'astro-magnetosphere', cinema3dId: 'cin3d-theia-impact', status: 'completed' },
     { batch: 'Wave 0', queueSlot: 0, legacyId: 'qcos-crab', cinema3dId: 'cin3d-supernova-pulsar', status: 'completed' },
+    { batch: 'Phase 4 Wave 3 (Sound-Art Kinetic Flagships)', queueSlot: 1, legacyId: null, cinema3dId: 'cin3d-wellenwanne-caustics', status: 'completed' },
+    { batch: 'Phase 4 Wave 3 (Sound-Art Kinetic Flagships)', queueSlot: 2, legacyId: null, cinema3dId: 'cin3d-xy-vector-oscilloscope', status: 'completed' },
+    { batch: 'Phase 4 Wave 3 (Sound-Art Kinetic Flagships)', queueSlot: 3, legacyId: null, cinema3dId: 'cin3d-protrude-flow-ferro', status: 'completed' },
+    { batch: 'Phase 4 Wave 3 (Sound-Art Kinetic Flagships)', queueSlot: 4, legacyId: null, cinema3dId: 'cin3d-synchromy-light-organ', status: 'completed' },
   ].map((entry) => ({
     ...entry,
     name: byId.get(entry.cinema3dId)?.name || trackDFallbackMeta[entry.cinema3dId]?.name || entry.cinema3dId,

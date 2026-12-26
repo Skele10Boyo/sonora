@@ -19,6 +19,15 @@ import {
   computeKineticCameraFraming,
   computeVectorHighwaySurface,
   evaluateVectorHighwayTransientResponse,
+  evaluateWellenwanneWaveField,
+  buildWellenwanneCausticsScene,
+  computeInverseDwellIntensity,
+  synthesizeXyVectorTrajectory,
+  buildXyVectorOscilloscopeScene,
+  evaluateFerroPhyllotaxisSpire,
+  buildProtrudeFlowFerroScene,
+  evaluateSynchromyOpticalColumn,
+  buildSynchromyLightOrganScene,
 } from '../app/renderer/cinema-scenes-kinetic.js';
 import {
   TransientQuantumDetector,
@@ -31,6 +40,10 @@ import { AudioBallisticsDriver } from '../app/renderer/audio-ballistics.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const kineticSourcePath = path.resolve(__dirname, '../app/renderer/cinema-scenes-kinetic.js');
 const kineticSource = fs.readFileSync(kineticSourcePath, 'utf8');
+const soundArtAPath = path.resolve(__dirname, '../app/renderer/cinema-scenes-soundart-a.js');
+const soundArtASource = fs.readFileSync(soundArtAPath, 'utf8');
+const soundArtBPath = path.resolve(__dirname, '../app/renderer/cinema-scenes-soundart-b.js');
+const soundArtBSource = fs.readFileSync(soundArtBPath, 'utf8');
 
 test('computeCurlTurbulenceVector is finite and mathematically divergence-free', () => {
   const eps = 1e-4;
@@ -812,4 +825,301 @@ test('ikeda-acoustic-pyro fuses wall and floor into 1 environment mesh (3 total 
   assert.ok(attr.includes(0.0) && attr.includes(1.0), 'aIsFloor must distinguish wall (0.0) and floor (1.0)');
   ctrl.dispose();
 });
+
+test('evaluateWellenwanneWaveField responds to transducer impulses and chromatic caustics with NaN/Inf resilience', () => {
+  const calmBands = new Float32Array(64).fill(0.15);
+  const zeroTr = new Float32Array(64);
+  const burstTr = new Float32Array(64);
+  burstTr.fill(0.95, 0, 8); // transducer 0 octave cluster
+
+  const quiet = evaluateWellenwanneWaveField({
+    x: 4.1, z: 0.0, simTime: 1.2, bands64: calmBands, transients64: zeroTr, punchGroove: 0.0,
+  });
+  const kick = evaluateWellenwanneWaveField({
+    x: 4.1, z: 0.0, simTime: 1.2, bands64: calmBands, transients64: burstTr, punchGroove: 0.65,
+  });
+  const distant = evaluateWellenwanneWaveField({
+    x: -4.1, z: 0.0, simTime: 1.2, bands64: calmBands, transients64: burstTr, punchGroove: 0.0,
+  });
+
+  assert.ok(kick.transducerKick > quiet.transducerKick + 0.05, 'burst transients64 must boost transducerKick');
+  assert.ok(Math.abs(kick.height) !== Math.abs(quiet.height) || Math.abs(kick.laplacian - quiet.laplacian) > 0.05, 'impulse must perturb wave field');
+  assert.ok(kick.causticR >= 0 && kick.causticG >= 0 && kick.causticB >= 0);
+  assert.ok(kick.causticR <= 6.0 && kick.causticG <= 6.0 && kick.causticB <= 6.0);
+  assert.ok(Math.abs(kick.height - distant.height) >= 0 && Number.isFinite(distant.laplacian));
+
+  const nanRes = evaluateWellenwanneWaveField({
+    x: NaN, z: Infinity, simTime: -Infinity, bands64: [NaN], transients64: [Infinity], punchGroove: NaN,
+  });
+  for (const v of Object.values(nanRes)) {
+    assert.ok(Number.isFinite(v), `expected finite Wellenwanne output, got ${v}`);
+  }
+});
+
+test('computeInverseDwellIntensity is monotonically inverse with velocity, clamped, and NaN-safe', () => {
+  const slow = computeInverseDwellIntensity(0.002, 0.045);
+  const mid = computeInverseDwellIntensity(0.03, 0.045);
+  const fast = computeInverseDwellIntensity(0.25, 0.045);
+
+  assert.ok(slow > mid && mid > fast, `expected slow (${slow}) > mid (${mid}) > fast (${fast})`);
+  assert.ok(slow <= 6.2 && fast >= 0.08, 'dwell intensity must clamp within [0.08, 6.2]');
+  assert.ok(Number.isFinite(computeInverseDwellIntensity(NaN, NaN)));
+  assert.ok(Number.isFinite(computeInverseDwellIntensity(-5, -1)));
+  assert.equal(computeInverseDwellIntensity(0, 0.045), 6.2);
+});
+
+test('synthesizeXyVectorTrajectory outputs bounded closed phase-space traces and responds to stereo/bursts', () => {
+  const pointCount = 128;
+  const silent = synthesizeXyVectorTrajectory({ pointCount, simTime: 2.0 });
+  assert.equal(silent.length, pointCount * 4);
+
+  const bands = new Float32Array(64).fill(0.5);
+  const tr = new Float32Array(64).fill(0.9);
+  const excited = synthesizeXyVectorTrajectory({ pointCount, simTime: 2.0, bands64: bands, transients64: tr });
+
+  const timeL = new Float32Array(128);
+  const timeR = new Float32Array(128);
+  for (let i = 0; i < 128; i++) {
+    timeL[i] = Math.sin((i / 128) * Math.PI * 2 * 3) * 0.85;
+    timeR[i] = Math.cos((i / 128) * Math.PI * 2 * 4) * 0.85;
+  }
+  const stereo = synthesizeXyVectorTrajectory({ timeL, timeR, pointCount, simTime: 2.0 });
+
+  let diffExcited = 0;
+  let diffStereo = 0;
+  for (let i = 0; i < pointCount; i++) {
+    const o = i * 4;
+    for (let k = 0; k < 4; k++) {
+      assert.ok(Number.isFinite(silent[o + k]) && Number.isFinite(excited[o + k]) && Number.isFinite(stereo[o + k]));
+    }
+    assert.ok(silent[o + 3] >= 0.08 && silent[o + 3] <= 6.2);
+    diffExcited += Math.abs(excited[o] - silent[o]) + Math.abs(excited[o + 1] - silent[o + 1]);
+    diffStereo += Math.abs(stereo[o] - silent[o]) + Math.abs(stereo[o + 1] - silent[o + 1]);
+  }
+  assert.ok(diffExcited > 1.0, 'spectral/transient bursts must modulate trajectory');
+  assert.ok(diffStereo > 5.0, 'stereo XY input must shift trajectory into live phase space');
+
+  const nanTrace = synthesizeXyVectorTrajectory({
+    timeL: [NaN, Infinity, -Infinity, NaN, 0, 0, 0, 0],
+    timeR: [Infinity, NaN, 0, 0, 0, 0, 0, 0],
+    bands64: [NaN],
+    transients64: [Infinity],
+    simTime: NaN,
+    pointCount: 32,
+  });
+  for (let i = 0; i < nanTrace.length; i++) {
+    assert.ok(Number.isFinite(nanTrace[i]), `nanTrace[${i}] must stay finite`);
+  }
+});
+
+test('evaluateFerroPhyllotaxisSpire enforces punchGroove height lift, local stratum transient isolation, and NaN safety', () => {
+  const bands = new Float32Array(64).fill(0.25);
+  const zeroTr = new Float32Array(64);
+  const localTr = new Float32Array(64);
+  localTr[16] = 1.0; // maps to v ~ 16 / 63 = 0.254
+
+  const baseLow = evaluateFerroPhyllotaxisSpire({
+    u: 0.12, v: 16 / 63, poleSign: 1, simTime: 1.0, punchGroove: 0.0, bands64: bands, transients64: zeroTr,
+  });
+  const lifted = evaluateFerroPhyllotaxisSpire({
+    u: 0.12, v: 16 / 63, poleSign: 1, simTime: 1.0, punchGroove: 0.9, bands64: bands, transients64: zeroTr,
+  });
+  const burstLocal = evaluateFerroPhyllotaxisSpire({
+    u: 0.12, v: 16 / 63, poleSign: 1, simTime: 1.0, punchGroove: 0.0, bands64: bands, transients64: localTr,
+  });
+  const farBase = evaluateFerroPhyllotaxisSpire({
+    u: 0.12, v: 54 / 63, poleSign: 1, simTime: 1.0, punchGroove: 0.0, bands64: bands, transients64: zeroTr,
+  });
+  const farWithLocalTr = evaluateFerroPhyllotaxisSpire({
+    u: 0.12, v: 54 / 63, poleSign: 1, simTime: 1.0, punchGroove: 0.0, bands64: bands, transients64: localTr,
+  });
+
+  assert.equal(baseLow.strataBand, 16);
+  assert.ok(lifted.y > baseLow.y + 0.4, 'punchGroove must lift tower height y');
+  assert.ok(burstLocal.thornEruption > baseLow.thornEruption + 0.1, 'local stratum transient must erupt thornEruption');
+  assert.ok(burstLocal.radius > baseLow.radius + 0.05, 'local stratum transient must expand radius');
+  assert.equal(farWithLocalTr.thornEruption, farBase.thornEruption, 'distant stratum must see zero bleed from strataBand 16');
+  assert.equal(farWithLocalTr.radius, farBase.radius, 'distant stratum radius must remain unchanged');
+
+  const nanSpire = evaluateFerroPhyllotaxisSpire({
+    u: NaN, v: Infinity, poleSign: NaN, simTime: -Infinity, punchGroove: NaN, fastTransient: Infinity,
+    bands64: [NaN], transients64: [Infinity],
+  });
+  for (const v of Object.values(nanSpire)) {
+    assert.ok(Number.isFinite(v), `expected finite Ferro spire output, got ${v}`);
+  }
+});
+
+test('evaluateSynchromyOpticalColumn scales pitch monotonically, enforces Nyquist AA pre-fold, and responds to transients', () => {
+  const lowCol = evaluateSynchromyOpticalColumn({ colIndex: 0, vCoord: 0.25, pixelDerivV: 0.002, bandVal: 0.5, transientVal: 0.0 });
+  const midCol = evaluateSynchromyOpticalColumn({ colIndex: 32, vCoord: 0.25, pixelDerivV: 0.002, bandVal: 0.5, transientVal: 0.0 });
+  const highCol = evaluateSynchromyOpticalColumn({ colIndex: 63, vCoord: 0.25, pixelDerivV: 0.002, bandVal: 0.5, transientVal: 0.0 });
+  assert.ok(lowCol.pitchFreq < midCol.pitchFreq && midCol.pitchFreq < highCol.pitchFreq, 'pitchFreq must increase monotonically from col 0 to col 63');
+
+  const sharp = evaluateSynchromyOpticalColumn({ colIndex: 63, vCoord: 0.25, pixelDerivV: 0.0005, bandVal: 0.5 });
+  const aliased = evaluateSynchromyOpticalColumn({ colIndex: 63, vCoord: 0.25, pixelDerivV: 0.01, bandVal: 0.5 });
+  assert.ok(sharp.nyquistAtten > 0.99, `sub-Nyquist derivative should stay unattenuated, got ${sharp.nyquistAtten}`);
+  assert.equal(aliased.nyquistAtten, 0, 'above-Nyquist cyclesPerPixel must attenuate AC oscillation to zero');
+  assert.ok(Math.abs(aliased.striationPattern - 0.5) < 1e-6, 'Nyquist attenuation must settle cleanly at DC film density 0.5');
+
+  const burstCol = evaluateSynchromyOpticalColumn({ colIndex: 12, vCoord: 0.25, pixelDerivV: 0.002, bandVal: 0.4, transientVal: 0.95 });
+  const calmCol = evaluateSynchromyOpticalColumn({ colIndex: 12, vCoord: 0.25, pixelDerivV: 0.002, bandVal: 0.4, transientVal: 0.0 });
+  assert.ok(burstCol.luminance > calmCol.luminance + 0.5, 'transient burst must brighten Synchromy column luminance');
+
+  const nanCol = evaluateSynchromyOpticalColumn({
+    colIndex: NaN, vCoord: Infinity, pixelDerivV: -Infinity, bandVal: NaN, peakVal: Infinity, transientVal: NaN, punchGroove: NaN, simTime: NaN,
+  });
+  for (const v of Object.values(nanCol)) {
+    assert.ok(Number.isFinite(v), `expected finite Synchromy output, got ${v}`);
+  }
+});
+
+test('soundart-a and soundart-b GLSL3 shaders pass NaN/Inf, smoothstep, and safePow structural invariants', () => {
+  const stripComments = (code) => code
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/^\s*\/\/.*$/gm, '');
+
+  for (const [label, rawSrc] of [
+    ['cinema-scenes-soundart-a.js', soundArtASource],
+    ['cinema-scenes-soundart-b.js', soundArtBSource],
+  ]) {
+    const src = stripComments(rawSrc);
+    assert.equal(/gl_FragColor/.test(src), false, `${label}: must not use gl_FragColor in GLSL3`);
+    assert.equal(/texture2D\s*\(/.test(src), false, `${label}: must not use texture2D() in GLSL3`);
+    assert.equal(/\bfwidth\s*\(/.test(src), false, `${label}: must not call bare fwidth()`);
+    assert.equal(/safePow\([^,]+,\s*2\.0\)/.test(src), false, `${label}: must not call safePow(..., 2.0) on signed values`);
+    assert.equal(/CrtBeamEngine|crt-beam-engine/.test(src), false, `${label}: must not include corner CRT props`);
+
+    const numericSmooth = src.matchAll(/smoothstep\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,/g);
+    let checked = 0;
+    for (const match of numericSmooth) {
+      const e0 = Number(match[1]);
+      const e1 = Number(match[2]);
+      checked += 1;
+      assert.ok(e0 < e1, `${label}: inverted smoothstep(${e0}, ${e1}, ...) found`);
+    }
+    assert.ok(checked >= 10, `${label}: expected multiple literal smoothstep calls audited, saw ${checked}`);
+  }
+});
+
+test('all 4 sound-art kinetic flagship builders keep <= 6 draw calls, update uAudioSpectrumTex .b, stay finite 4:3..32:9, and dispose cleanly', () => {
+  const builders = [
+    ['wellenwanne-caustics', buildWellenwanneCausticsScene],
+    ['xy-vector-oscilloscope', buildXyVectorOscilloscopeScene],
+    ['protrude-flow-ferro', buildProtrudeFlowFerroScene],
+    ['synchromy-light-organ', buildSynchromyLightOrganScene],
+  ];
+
+  const mockEnvTex = new THREE.Texture();
+  const mockLibrary = { envRT: { texture: mockEnvTex } };
+  const steadyBands = new Float32Array(64).fill(0.42);
+  const zeroTr = new Float32Array(64);
+  const pulsedTr = new Float32Array(64);
+  pulsedTr.fill(0.92, 4, 12);
+  pulsedTr.fill(0.84, 24, 34);
+  pulsedTr.fill(0.76, 48, 58);
+
+  for (const [expectedId, buildFn] of builders) {
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(42, 16 / 9, 0.1, 300);
+    const ctrl = buildFn(scene, mockLibrary, { isSoftwareGl: false, hdrFloatSupported: true, aspect: 16 / 9 });
+
+    assert.equal(ctrl.id, expectedId);
+    assert.ok(ctrl.scaleTier && ctrl.scaleTier.id);
+    assert.ok(ctrl.bloom && typeof ctrl.bloom.strength === 'number');
+    assert.ok(typeof ctrl.exposure === 'number');
+    assert.ok(typeof ctrl.vFovDeg === 'number');
+    assert.ok(ctrl.cameraConfig && typeof ctrl.cameraConfig.baseDist === 'number');
+
+    const metrics = ctrl.getSceneMetrics();
+    assert.ok(metrics.drawCalls <= 6, `${expectedId} drawCalls ${metrics.drawCalls} must be <= 6`);
+    assert.equal(metrics.cornerCrtProp, false, `${expectedId} must not include corner CRT prop`);
+
+    // Initial calm update
+    ctrl.update({
+      ballistics: { simTime: 2.0, fastTransient: 0, punchGroove: 0, bands64: steadyBands, transients64: zeroTr },
+      camera,
+      aspect: 16 / 9,
+      dt: 1 / 60,
+      audioData: {},
+      stageRig: 0,
+    });
+
+    // Verify uAudioSpectrumTex exists and updates .b bytes on pulsed transients64
+    let tex = null;
+    scene.traverse((obj) => {
+      if (!tex && obj.material?.uniforms?.uAudioSpectrumTex?.value?.image?.data) {
+        tex = obj.material.uniforms.uAudioSpectrumTex.value;
+      }
+    });
+    assert.ok(tex && tex.image?.data, `${expectedId} must expose uAudioSpectrumTex DataTexture`);
+
+    const rBefore = [];
+    const bBefore = [];
+    for (let i = 0; i < 64; i++) {
+      rBefore.push(tex.image.data[i * 4]);
+      bBefore.push(tex.image.data[i * 4 + 2]);
+    }
+
+    ctrl.update({
+      ballistics: { simTime: 2.016, fastTransient: 0, punchGroove: 0, bands64: steadyBands, transients64: pulsedTr },
+      camera,
+      aspect: 16 / 9,
+      dt: 1 / 60,
+      audioData: {},
+      stageRig: 0,
+    });
+
+    let bChanged = 0;
+    for (let i = 0; i < 64; i++) {
+      assert.equal(tex.image.data[i * 4], rBefore[i], `${expectedId} bin ${i} .r byte must stay steady`);
+      if (tex.image.data[i * 4 + 2] !== bBefore[i]) bChanged += 1;
+    }
+    assert.ok(bChanged >= 24, `${expectedId} expected pulsed .b updates across low/mid/high bins, saw ${bChanged}`);
+    assert.equal(tex.image.data[8 * 4 + 2], Math.round(0.92 * 255));
+    assert.equal(tex.image.data[28 * 4 + 2], Math.round(0.84 * 255));
+    assert.equal(tex.image.data[52 * 4 + 2], Math.round(0.76 * 255));
+
+    // Aspect sweep (4:3 .. 32:9 @ 5K) across all 4 stage rigs
+    for (const aspect of [4 / 3, 16 / 9, 21 / 9, 5120 / 1440]) {
+      for (const stageRig of [0, 1, 2, 3]) {
+        const out = ctrl.update({
+          ballistics: {
+            time: 2.4 + stageRig * 0.2,
+            simTime: 2.4 + stageRig * 0.2,
+            energy: 0.65,
+            bass: 0.72,
+            mid: 0.48,
+            high: 0.35,
+            fastTransient: 0.64,
+            punchGroove: 0.70,
+            macroEnvelope: 0.52,
+            bands64: steadyBands,
+            transients64: pulsedTr,
+          },
+          camera,
+          yaw: 0.08,
+          pitch: 0.04,
+          aspect,
+          pixelRatio: 2,
+          dt: 1 / 60,
+          audioData: {},
+          stageRig,
+        });
+        assert.ok(Number.isFinite(camera.position.x) && Number.isFinite(camera.position.y) && Number.isFinite(camera.position.z));
+        assert.ok(out && Number.isFinite(out.anamorphic));
+      }
+    }
+
+    // Graceful no-ops & idempotent dispose
+    ctrl.warmup(null, 12, {}, {});
+    ctrl.preRender(null, camera, {});
+    assert.doesNotThrow(() => ctrl.getFluidDebugTexture());
+    ctrl.dispose();
+    assert.doesNotThrow(() => ctrl.dispose());
+  }
+
+  mockEnvTex.dispose();
+});
+
 

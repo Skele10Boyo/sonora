@@ -85,6 +85,10 @@ for (const [query, expectedId] of [
   ['Deep Web Laser', 'cin3d-deepweb-laser-matrix'],
   ['Ikeda Pyro', 'cin3d-ikeda-acoustic-pyro'],
   ['Vector Horizon Highway', 'cin3d-vector-highway'],
+  ['Wellenwanne', 'cin3d-wellenwanne-caustics'],
+  ['XY Vector Lissajous', 'cin3d-xy-vector-oscilloscope'],
+  ['Protrude Flow', 'cin3d-protrude-flow-ferro'],
+  ['Synchromy', 'cin3d-synchromy-light-organ'],
 ]) {
   const hits = filterAndSortPresets(ALL_PRESETS, { category: 'All', search: query, includeArchive: false });
   check(hits[0]?.id === expectedId, `Atlas search "${query}" ranked ${hits[0]?.id} instead of ${expectedId}`);
@@ -112,6 +116,8 @@ if (fs.existsSync(queuePath)) {
     'docs/UPGRADE_QUEUE.json must record all 5 Batch 6 upgrades as completed');
   check(queueDoc.completedUpgrades.filter((u) => u.batch === 'Kinetic Transformation (Track D)').length >= 4,
     'docs/UPGRADE_QUEUE.json must record Track D kinetic flagships as completed');
+  check(queueDoc.completedUpgrades.filter((u) => u.batch === 'Phase 4 Wave 3 (Sound-Art Kinetic Flagships)').length === 4,
+    'docs/UPGRADE_QUEUE.json must record all 4 Phase 4 Wave 3 sound-art kinetic flagships as completed');
   for (const entry of queueDoc.top25UpgradeQueue || []) {
     const p = ALL_PRESETS.find((x) => x.id === entry.id);
     check(Boolean(p && p.tier === 'archive'), `Upgrade queue entry ${entry.id} is not a valid archive preset`);
@@ -160,6 +166,10 @@ if (fs.existsSync(bundlePath)) {
       'cin3d-deepweb-laser-matrix',
       'cin3d-ikeda-acoustic-pyro',
       'cin3d-vector-highway',
+      'cin3d-wellenwanne-caustics',
+      'cin3d-xy-vector-oscilloscope',
+      'cin3d-protrude-flow-ferro',
+      'cin3d-synchromy-light-organ',
     ]) {
       check(inspectSrc.includes(flagId), `sonora-standalone.html missing active Cinema 3D preset ${flagId}`);
     }

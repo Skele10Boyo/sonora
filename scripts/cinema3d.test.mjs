@@ -122,8 +122,8 @@ test('Procedural tileable noise, Voronoi fissures, caldera terrain, and HDR blac
   assert.ok(mr > 2.0 && mg > 1.5, 'Incandescent magma core must exceed 1.0 HDR luminance');
 });
 
-test('All 46 Cinema 3D presets (18 active kinetic/optical/hardware + 28 archived legacy scenes) are registered', () => {
-  assert.equal(CINEMA_3D_PRESETS.length, 46);
+test('All 50 Cinema 3D presets (22 active kinetic/optical/hardware + 28 archived legacy scenes) are registered', () => {
+  assert.equal(CINEMA_3D_PRESETS.length, 50);
   const ids = CINEMA_3D_PRESETS.map((p) => p.id);
   assert.deepEqual(ids, [
     'cin3d-caldera-infrasound',
@@ -172,6 +172,10 @@ test('All 46 Cinema 3D presets (18 active kinetic/optical/hardware + 28 archived
     'cin3d-deepweb-laser-matrix',
     'cin3d-ikeda-acoustic-pyro',
     'cin3d-vector-highway',
+    'cin3d-wellenwanne-caustics',
+    'cin3d-xy-vector-oscilloscope',
+    'cin3d-protrude-flow-ferro',
+    'cin3d-synchromy-light-organ',
   ]);
 
   const activeIds = new Set([
@@ -182,6 +186,8 @@ test('All 46 Cinema 3D presets (18 active kinetic/optical/hardware + 28 archived
     'cin3d-kinetic-curl-accelerator', 'cin3d-cymatic-ferrofluid-plate',
     'cin3d-deepweb-laser-matrix', 'cin3d-ikeda-acoustic-pyro',
     'cin3d-vector-highway',
+    'cin3d-wellenwanne-caustics', 'cin3d-xy-vector-oscilloscope',
+    'cin3d-protrude-flow-ferro', 'cin3d-synchromy-light-organ',
   ]);
   const scenesSrc = fs.readFileSync(path.join(rootDir, 'app', 'renderer', 'cinema-scenes.js'), 'utf8');
   for (const p of CINEMA_3D_PRESETS) {
@@ -370,7 +376,7 @@ test('4-Tier Catalog Schema, acyclic replacesId redirects, playback pool, and UP
   // Audit report + UPGRADE_QUEUE.json parity + active WebGL2 pool quality >= 8.5
   const report = buildTierAuditReport(all);
   assert.equal(report.totalPresets, all.length);
-  assert.equal(report.tiers.cinema3d.count, 18);
+  assert.equal(report.tiers.cinema3d.count, 22);
   assert.ok(report.tiers.webgl2.avgQualityScore >= 8.5, `Active WebGL2 avg quality (${report.tiers.webgl2.avgQualityScore}) must stay >= 8.5`);
   const queueJson = JSON.parse(fs.readFileSync(path.join(rootDir, 'docs', 'UPGRADE_QUEUE.json'), 'utf8'));
   assert.equal(queueJson.top25UpgradeQueue.length, 25);

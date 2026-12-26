@@ -85,7 +85,7 @@ test('GALLERY_REALMS covers 100% of PRESET_CATEGORIES with zero orphaned suites'
   assert.equal(counts.All, ALL_PRESETS.length);
   assert.equal(counts.Favorites, 2);
   assert.equal(counts.Recent, 1);
-  assert.equal(counts['Cinema 3D Showcase'], 46);
+  assert.equal(counts['Cinema 3D Showcase'], 50);
   assert.equal(counts['Optical Matrix & Diffuser Light'], 20);
   assert.equal(counts['Topographical Atlas'], 20);
   assert.equal(counts['Spectrometers & Lab Instruments'], 30);
@@ -119,10 +119,10 @@ test('filterAndSortPresets supports multi-token search, tier & archive filtering
   assert.equal(only3dWithArchive.length, WORLD_3D_PRESETS.length);
 
   const onlyCinema = filterAndSortPresets(ALL_PRESETS, { category: 'All', engineFilter: 'cinema3d' });
-  assert.equal(onlyCinema.length, 18);
+  assert.equal(onlyCinema.length, 22);
   assert.ok(onlyCinema.every((p) => p.engine === 'cinema3d'));
 
-  // Active surviving Cinema 3D + Track D flagship rankings
+  // Active surviving Cinema 3D + Track D + Wave 3 sound-art flagship rankings
   assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'turntable' })[0]?.id, 'cin3d-sony-turntable');
   assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'CERN LHC' })[0]?.id, 'cin3d-cern-lhc');
   assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Ferrofluid' })[0]?.id, 'cin3d-cymatic-ferrofluid-plate');
@@ -135,6 +135,10 @@ test('filterAndSortPresets supports multi-token search, tier & archive filtering
   assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Deep Web Laser' })[0]?.id, 'cin3d-deepweb-laser-matrix');
   assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Ikeda Pyro' })[0]?.id, 'cin3d-ikeda-acoustic-pyro');
   assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Vector Horizon Highway' })[0]?.id, 'cin3d-vector-highway');
+  assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Wellenwanne' })[0]?.id, 'cin3d-wellenwanne-caustics');
+  assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'XY Vector Lissajous' })[0]?.id, 'cin3d-xy-vector-oscilloscope');
+  assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Protrude Flow' })[0]?.id, 'cin3d-protrude-flow-ferro');
+  assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Synchromy' })[0]?.id, 'cin3d-synchromy-light-organ');
 
   // Culled Cinema 3D searches remain accessible strictly with includeArchive: true
   for (const [q, id] of [

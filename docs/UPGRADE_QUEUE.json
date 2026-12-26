@@ -1,11 +1,11 @@
 {
   "generatedAt": "2026-12-25",
-  "totalPresets": 571,
+  "totalPresets": 575,
   "tiers": {
     "cinema3d": {
-      "count": 18,
+      "count": 22,
       "badge": "3D HDR",
-      "avgQualityScore": 9.82,
+      "avgQualityScore": 9.84,
       "suiteCount": 1
     },
     "webgl2": {
@@ -27,15 +27,15 @@
       "suiteCount": 49
     }
   },
-  "studioDefaultCount": 33,
-  "activeNonArchiveCount": 64,
+  "studioDefaultCount": 37,
+  "activeNonArchiveCount": 68,
   "demotedCinemaCount": 28,
   "demotedWebglCount": 146,
   "demotedHardwareCount": 133,
   "physicalScaleTiers": {
     "1": 136,
     "2": 148,
-    "3": 287
+    "3": 291
   },
   "supersededRedirects": {
     "geo-volcano-tremor": "cin3d-caldera-infrasound",
@@ -506,6 +506,42 @@
       "status": "completed",
       "name": "Supernova Shockwave & Pulsar Nebula (Cinema 3D)",
       "qualityScore": 9.7
+    },
+    {
+      "batch": "Phase 4 Wave 3 (Sound-Art Kinetic Flagships)",
+      "queueSlot": 1,
+      "legacyId": null,
+      "cinema3dId": "cin3d-wellenwanne-caustics",
+      "status": "completed",
+      "name": "Wellenwanne LFO Wave Basin",
+      "qualityScore": 9.9
+    },
+    {
+      "batch": "Phase 4 Wave 3 (Sound-Art Kinetic Flagships)",
+      "queueSlot": 2,
+      "legacyId": null,
+      "cinema3dId": "cin3d-xy-vector-oscilloscope",
+      "status": "completed",
+      "name": "XY Vector Lissajous Beam",
+      "qualityScore": 9.9
+    },
+    {
+      "batch": "Phase 4 Wave 3 (Sound-Art Kinetic Flagships)",
+      "queueSlot": 3,
+      "legacyId": null,
+      "cinema3dId": "cin3d-protrude-flow-ferro",
+      "status": "completed",
+      "name": "Protrude, Flow Ferrofluid Towers",
+      "qualityScore": 9.9
+    },
+    {
+      "batch": "Phase 4 Wave 3 (Sound-Art Kinetic Flagships)",
+      "queueSlot": 4,
+      "legacyId": null,
+      "cinema3dId": "cin3d-synchromy-light-organ",
+      "status": "completed",
+      "name": "Synchromy 64-Band Light Organ",
+      "qualityScore": 9.9
     }
   ],
   "top25UpgradeQueue": [

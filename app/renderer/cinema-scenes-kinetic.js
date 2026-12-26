@@ -3933,3 +3933,16 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
     },
   };
 }
+
+export {
+  evaluateWellenwanneWaveField,
+  buildWellenwanneCausticsScene,
+  computeInverseDwellIntensity,
+  synthesizeXyVectorTrajectory,
+  buildXyVectorOscilloscopeScene,
+  evaluateFerroPhyllotaxisSpire,
+  buildProtrudeFlowFerroScene,
+  evaluateSynchromyOpticalColumn,
+  buildSynchromyLightOrganScene,
+} from './cinema-scenes-soundart.js';
+

@@ -229,7 +229,7 @@ export function renderBenchmarkMarkdown(report, evaluation, thresholds) {
     '1. Serve Sonora over HTTP (`npm run dev`, or host `sonora-standalone.html` + `sonora-archive-chunk.js` over HTTP/HTTPS).',
     '2. Open `http://127.0.0.1:4173/?bench=gpu` in Chrome/Edge with hardware acceleration enabled (append `&autorun=1` to auto-start immediately after boot).',
     '3. Verify the HUD displays your unmasked GPU renderer (e.g., `NVIDIA GeForce RTX 5080`) and `gpu-timer` (`EXT_disjoint_timer_query_webgl2`).',
-    '4. Click **Run 64-Preset GPU Sweep** and wait for completion.',
+    '4. Click **Run 68-Preset GPU Sweep** and wait for completion.',
     '5. Click **Download `sonora-gpu-telemetry.json`**.',
     '6. Validate without modifying repo files:',
     '   ```bash',

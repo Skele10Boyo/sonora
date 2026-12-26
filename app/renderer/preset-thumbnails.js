@@ -856,7 +856,15 @@ function renderPresetToTargetCanvas(targetCanvas, preset, isLight) {
               ? 2.8
               : preset.id === 'cin3d-vector-highway'
                 ? 2.4
-                : 3.6;
+                : preset.id === 'cin3d-wellenwanne-caustics'
+                  ? 2.4
+                  : preset.id === 'cin3d-xy-vector-oscilloscope'
+                    ? 2.6
+                    : preset.id === 'cin3d-protrude-flow-ferro'
+                      ? 2.5
+                      : preset.id === 'cin3d-synchromy-light-organ'
+                        ? 2.2
+                        : 3.6;
     const captured = cEng.renderThumbnail(preset.cinemaMode || 'caldera-infrasound', audio, thumbTime);
     tctx.fillStyle = '#070606';
     tctx.fillRect(0, 0, tw, th);
