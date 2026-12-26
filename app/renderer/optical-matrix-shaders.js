@@ -292,20 +292,20 @@ vec3 orchidInternal(vec2 p, float t, float trans, float groove) {
   float sp = fft(clamp(abs(p.x) * 0.55 + 0.05, 0.02, 0.94));
 
   float tierY = fract(p.y * 15.0 - t * (0.50 + colHash * 0.38 + trans * 0.16) + sin(colIdx * 0.9 + t * 0.65) * 0.4) - 0.5;
-  float dotCore = exp(-colX * colX * (14.0 - trans * 3.5) - tierY * tierY * (15.0 - trans * 3.5));
+  float dotCore = exp(-colX * colX * (10.5 - trans * 2.8) - tierY * tierY * (11.5 - trans * 2.8));
 
-  float waveEnv = 0.48 + 0.52 * sin(p.x * 5.2 - t * 1.25 + sin(p.y * 3.4 + t * 0.78));
-  float centerWeight = exp(-p.x * p.x * 1.38) * (0.72 + 0.28 * cos(p.y * 2.1));
-  float pulse = 0.52 + 0.48 * sin(p.y * 6.0 - t * 1.75 + colHash * 6.28);
+  float waveEnv = pow(max(1e-5, 0.50 + 0.50 * sin(p.x * 5.2 - t * 1.25 + sin(p.y * 3.4 + t * 0.78))), 1.15);
+  float centerWeight = exp(-p.x * p.x * 1.45) * (0.68 + 0.32 * cos(p.y * 2.1));
+  float pulse = 0.48 + 0.52 * sin(p.y * 6.0 - t * 1.75 + colHash * 6.28);
 
-  float intensity = (0.30 + centerWeight * 0.85) * (0.48 + waveEnv * 0.70) * (0.44 + dotCore * (1.28 + sp * 0.78 + groove * 0.58 + trans * 0.75)) * (0.68 + 0.32 * pulse);
+  float intensity = (0.10 + centerWeight * 1.05) * (0.24 + waveEnv * 0.86) * (0.20 + dotCore * (1.58 + sp * 0.82 + groove * 0.62 + trans * 0.82)) * (0.58 + 0.42 * pulse);
 
-  vec3 deepFuchsia = vec3(0.46, 0.04, 0.40);
+  vec3 deepFuchsia = vec3(0.28, 0.022, 0.26);
   vec3 hotOrchid = vec3(1.0, 0.16, 0.82);
   vec3 softLilac = vec3(0.95, 0.62, 1.0);
-  vec3 c = mix(deepFuchsia, hotOrchid, smoothstep(0.14, 0.70, intensity));
-  c = mix(c, softLilac, smoothstep(0.66, 1.22, intensity));
-  return optIncandescent(c * (0.40 + intensity * 1.02), intensity);
+  vec3 c = mix(deepFuchsia, hotOrchid, smoothstep(0.10, 0.62, intensity));
+  c = mix(c, softLilac, smoothstep(0.60, 1.18, intensity));
+  return optIncandescent(c * (0.10 + intensity * 1.45), intensity * 0.86);
 }
 void main() {
   vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
@@ -316,23 +316,23 @@ void main() {
 
   float d1 = 44.0;
   vec2 id1;
-  vec4 sq1 = optSquareMatrix(p * d1, 0.135, id1);
+  vec4 sq1 = optSquareMatrix(p * d1, 0.155, id1);
   vec2 c1 = (id1 + 0.5) / d1;
 
   vec2 pDeep = p * 0.92 + uCam * vec2(-0.045, -0.035) + vec2(sin(t * 0.25) * 0.012, 0.0);
   vec2 id2;
-  vec4 sq2 = optSquareMatrix(pDeep * 32.0, 0.16, id2);
+  vec4 sq2 = optSquareMatrix(pDeep * 32.0, 0.175, id2);
 
   vec3 lightNear = orchidInternal(c1 + sq1.xy * 0.014, t, trans, groove);
   vec3 lightDeep = orchidInternal((id2 + 0.5) / 32.0, t * 0.92, trans, groove) * (0.62 + 0.48 * sq2.z);
   vec3 milky = orchidInternal(p, t, trans, groove);
 
-  float cellSpot = 0.70 + (0.52 + trans * 0.30) * exp(-dot(sq1.xy, sq1.xy) * 10.0);
-  vec3 inner = lightNear * 0.70 + lightDeep * 0.42 + milky * 0.26;
-  vec3 wall = vec3(0.08, 0.016, 0.09) + milky * 0.44;
+  float cellSpot = 0.56 + (0.68 + trans * 0.30) * exp(-dot(sq1.xy, sq1.xy) * 10.5);
+  vec3 inner = lightNear * 0.84 + lightDeep * 0.42 + milky * 0.18;
+  vec3 wall = vec3(0.012, 0.005, 0.018) + milky * 0.12;
 
   vec3 col = mix(wall, inner * cellSpot, sq1.z);
-  col += (vec3(1.0, 0.56, 0.94) * milky + 0.03) * sq1.w * 0.30;
+  col += (vec3(1.0, 0.56, 0.94) * milky + 0.005) * sq1.w * 0.24;
   col *= optGlassFrameFade();
 
   col = optEqOverlay(uv, col, vec3(1.0, 0.35, 0.88));
@@ -350,20 +350,21 @@ vec3 cyanCore(vec2 p, float t, float trans, float groove) {
   vec2 gf = fract(g) - 0.5;
   float h = hash(gid);
 
-  float waveA = 0.52 + 0.48 * sin(p.y * 3.8 - t * 1.15 + sin(p.x * 2.6 + t * 0.55));
-  float waveB = 0.52 + 0.48 * cos(p.x * 4.2 + t * 0.88 - p.y * 1.9);
-  float radial = exp(-dot(p * vec2(0.85, 0.72), p * vec2(0.85, 0.72)) * 1.48);
-  float shimmer = 0.70 + 0.30 * sin(t * (2.4 + trans * 1.2) + h * 6.2831);
+  float waveA = sin(p.y * 3.8 - t * 1.15 + sin(p.x * 2.6 + t * 0.55));
+  float waveB = cos(p.x * 3.2 + t * 0.88 - p.y * 1.9);
+  float waveEnv = pow(max(1e-5, 0.50 + 0.50 * waveA * waveB), 1.25);
+  float radial = exp(-dot(p * vec2(0.85, 0.78), p * vec2(0.85, 0.78)) * 1.25);
+  float shimmer = 0.65 + 0.35 * sin(t * (2.6 + trans * 1.2) + h * 6.2831);
 
-  float node = exp(-dot(gf, gf) * max(4.5, 11.2 - groove * 3.2 - trans * 2.4));
-  float lum = (0.32 + radial * 0.84) * (0.55 + 0.45 * waveA * waveB) * (0.45 + node * (1.18 + sp * 0.68 + groove * 0.48 + trans * 0.72)) * shimmer;
+  float node = exp(-dot(gf, gf) * max(4.2, 9.5 - groove * 2.8 - trans * 2.2));
+  float lum = (0.08 + radial * 0.96) * (0.20 + 0.85 * waveEnv) * (0.16 + node * (1.42 + sp * 0.72 + groove * 0.58 + trans * 0.82)) * shimmer;
 
-  vec3 deepTeal = vec3(0.008, 0.24, 0.38);
-  vec3 electricCyan = vec3(0.05, 0.88, 1.0);
+  vec3 deepTeal = vec3(0.004, 0.10, 0.18);
+  vec3 electricCyan = vec3(0.04, 0.86, 1.0);
   vec3 glacierIce = vec3(0.72, 0.98, 1.0);
-  vec3 c = mix(deepTeal, electricCyan, smoothstep(0.10, 0.66, lum));
-  c = mix(c, glacierIce, smoothstep(0.62, 1.22, lum));
-  return optIncandescent(c * (0.42 + lum * 0.98), lum);
+  vec3 c = mix(deepTeal, electricCyan, smoothstep(0.08, 0.58, lum));
+  c = mix(c, glacierIce, smoothstep(0.58, 1.18, lum));
+  return optIncandescent(c * (0.08 + lum * 1.48), lum * 0.85);
 }
 void main() {
   vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
@@ -374,12 +375,12 @@ void main() {
 
   float dens = 40.0;
   vec2 cid;
-  vec4 sq = optSquareMatrix(p * dens, 0.13, cid);
+  vec4 sq = optSquareMatrix(p * dens, 0.155, cid);
   vec2 cc = (cid + 0.5) / dens;
 
   vec2 pBack = p * 0.91 - uCam * vec2(0.05, 0.04);
   vec2 bid;
-  vec4 sqBack = optSquareMatrix(pBack * 26.0, 0.17, bid);
+  vec4 sqBack = optSquareMatrix(pBack * 26.0, 0.18, bid);
 
   vec2 off = sq.xy * (0.015 + trans * 0.006);
   vec3 cR = cyanCore(cc + off * 1.2, t, trans, groove);
@@ -387,13 +388,13 @@ void main() {
   vec3 cB = cyanCore(cc + off * 0.8, t, trans, groove);
   vec3 cellCol = vec3(cR.r, cG.g, cB.b);
 
-  vec3 deepCol = cyanCore((bid + 0.5) / 26.0, t, trans, groove) * (0.60 + 0.48 * sqBack.z);
+  vec3 deepCol = cyanCore((bid + 0.5) / 26.0, t, trans, groove) * (0.58 + 0.48 * sqBack.z);
   vec3 frostBloom = cyanCore(p, t, trans, groove);
 
-  float spot = 0.74 + (0.48 + trans * 0.28) * exp(-dot(sq.xy, sq.xy) * 9.5);
-  vec3 wall = vec3(0.012, 0.10, 0.16) + frostBloom * 0.48;
-  vec3 col = mix(wall, (cellCol * 0.70 + deepCol * 0.42 + frostBloom * 0.28) * spot, sq.z);
-  col += (vec3(0.55, 0.96, 1.0) * frostBloom + 0.025) * sq.w * 0.34;
+  float spot = 0.58 + (0.68 + trans * 0.32) * exp(-dot(sq.xy, sq.xy) * 10.0);
+  vec3 wall = vec3(0.003, 0.012, 0.022) + frostBloom * 0.12;
+  vec3 col = mix(wall, (cellCol * 0.86 + deepCol * 0.42 + frostBloom * 0.18) * spot, sq.z);
+  col += (vec3(0.32, 0.86, 1.0) * frostBloom + 0.005) * sq.w * 0.24;
   col *= optGlassFrameFade();
 
   col = optEqOverlay(uv, col, vec3(0.25, 0.96, 1.0));
@@ -643,28 +644,37 @@ void main() {
   vec2 p2 = rot2(a2) * (p * (0.945 - groove * 0.012) + vec2(sin(t * 0.24), cos(t * 0.21)) * 0.04);
 
   vec2 id1, id2;
-  vec4 sq1 = optSquareMatrix(p1 * 38.0, 0.14, id1);
-  vec4 sq2 = optSquareMatrix(p2 * 38.0, 0.14, id2);
+  vec4 sq1 = optSquareMatrix(p1 * 38.0, 0.17, id1);
+  vec4 sq2 = optSquareMatrix(p2 * 38.0, 0.17, id2);
 
   float aligned = sq1.z * sq2.z;
-  float sp = fft(clamp(length(p) * 0.65, 0.03, 0.94));
-  float wave = 0.50 + 0.50 * sin(length(p) * 6.8 - t * 1.65 + atan(p.y, p.x) * 2.0);
+  float rMoire = length(p);
+  float sp = fft(clamp(rMoire * 0.65, 0.03, 0.94));
+  float angM = rMoire > 0.001 ? atan(p.y, p.x) : 0.0;
+  float wave = 0.50 + 0.50 * sin(rMoire * 6.8 - t * 1.65 + angM * 2.0);
+  float waveBand = pow(max(1e-5, wave), 1.65);
+  float rippleR = fract(uTime * 0.55) * 1.15;
+  float ripWave = exp(-pow((rMoire - rippleR) * 10.0, 2.0)) * (1.0 - smoothstep(0.10, 1.15, rippleR));
+  float burst = ripWave * (trans * 1.45 + groove * 0.65);
   float radial = exp(-dot(p, p) * 1.18);
 
-  vec3 cobalt = vec3(0.06, 0.26, 0.92);
+  vec3 cobalt = vec3(0.05, 0.24, 0.90);
   vec3 periwinkle = vec3(0.56, 0.44, 1.0);
-  vec3 pearlCyan = vec3(0.45, 0.96, 1.0);
+  vec3 pearlCyan = vec3(0.42, 0.94, 1.0);
   vec3 tint = mix(cobalt, periwinkle, 0.5 + 0.5 * sin(p.x * 2.5 - p.y * 2.1 + t * 0.65));
-  tint = mix(tint, pearlCyan, smoothstep(0.42, 0.96, wave));
+  tint = mix(tint, pearlCyan, smoothstep(0.38, 0.96, waveBand + burst * 0.45));
 
-  float lum = (0.34 + radial * 0.80) * (0.44 + wave * 0.68) * (0.42 + aligned * (1.32 + groove * 0.62 + trans * 0.78 + sp * 0.44));
-  vec3 frostedBase = vec3(0.012, 0.022, 0.068) + tint * (0.22 + radial * 0.32) * (0.5 + 0.5 * sq2.z);
-  vec3 col = mix(frostedBase, optIncandescent(tint * (0.62 + lum), lum), 0.35 + 0.65 * sq1.z);
-  col += (tint + 0.16) * (sq1.w * (0.28 + trans * 0.22) + sq2.w * 0.16) * (0.4 + radial * 0.8);
+  float lum = (0.08 + radial * 0.82) * (0.12 + waveBand * 0.96 + burst * 0.90)
+            * (0.14 + aligned * (1.28 + groove * 0.82 + trans * 1.28 + sp * 0.55));
+  vec3 frostedBase = vec3(0.004, 0.006, 0.018) + tint * (0.018 + radial * 0.055) * sq2.z * waveBand;
+  vec3 cellGlow = optIncandescent(tint * (0.16 + lum * 1.48), lum * 0.84);
+  vec3 col = mix(frostedBase, cellGlow, sq1.z * (0.28 + 0.72 * sq2.z));
+  col += tint * (sq1.w * (0.10 + trans * 0.36 + groove * 0.18) + sq2.w * (0.06 + trans * 0.18))
+       * (0.15 + radial * 0.65) * (0.18 + 0.82 * waveBand + burst * 0.70);
   col *= optGlassFrameFade();
 
   col = optEqOverlay(uv, col, vec3(0.56, 0.74, 1.0));
-  col *= 1.0 - 0.16 * dot(uv * vec2(0.7, 0.88), uv * vec2(0.7, 0.88));
+  col *= 1.0 - 0.18 * dot(uv * vec2(0.7, 0.88), uv * vec2(0.7, 0.88));
   gl_FragColor = optFinish(col);
 }
 `,
@@ -698,43 +708,44 @@ void main() {
   float px = 2.0 / max(240.0, min(uRes.x, uRes.y));
   float dR = optAaDeriv(rScaled, ringFreq * px);
   vec2 ap = abs(vec2(af, rf));
-  float sd = max(ap.x, ap.y) - 0.36;
+  float sd = max(ap.x, ap.y) - 0.31;
   float aa = max(0.045, dR * 1.15);
   float cavity = 1.0 - smoothstep(-aa, aa, sd);
-  float bevel = exp(-abs(sd) * 28.0);
+  float bevel = exp(-abs(sd) * 30.0);
 
   // Smooth non-singular central iris dome hides ringIdx == 0 polar pinch cleanly
   float centerMask = smoothstep(0.032, 0.088, r);
   float irisCap = 1.0 - smoothstep(0.025, 0.068, r);
 
   float sp = fft(clamp(r * 0.92, 0.02, 0.95));
-  float ripple = 0.5 + 0.5 * sin(r * 14.5 - t * 2.8 + sin(ang * 3.0 + t * 0.75) * 0.8);
-  float spiral = 0.5 + 0.5 * cos(ang * 4.0 - r * 7.2 + t * 1.25);
+  float ripple = pow(max(1e-5, 0.5 + 0.5 * sin(r * 14.5 - t * 2.8 + sin(ang * 3.0 + t * 0.75) * 0.8)), 2.2);
+  float spiral = pow(max(1e-5, 0.5 + 0.5 * cos(ang * 4.0 - r * 7.2 + t * 1.25)), 2.0);
   float shockR = fract(uTime * 0.65) * 0.92;
-  float shockWave = exp(-abs(r - shockR) * 22.0) * (1.0 - smoothstep(0.08, 0.92, shockR)) * (trans * 1.45 + groove * 0.55);
-  float coreBloom = exp(-r * r * 2.6);
+  float shockWave = exp(-abs(r - shockR) * 24.0) * (1.0 - smoothstep(0.08, 0.92, shockR)) * (trans * 1.55 + groove * 0.60);
+  float outerFade = 1.0 - smoothstep(0.42, 0.98, r);
+  float coreBloom = exp(-r * r * 5.2);
 
-  float lum = (0.28 + coreBloom * 0.78 + ripple * 0.56 + spiral * 0.34 + shockWave * 1.15)
-            * (0.68 + sp * 0.82 + groove * 0.48 + trans * 0.45);
+  float lum = (0.02 + coreBloom * 0.72 + ripple * 0.68 * (0.28 + 0.72 * outerFade) + spiral * 0.34 * outerFade + shockWave * 1.25)
+            * (0.48 + sp * 0.88 + groove * 0.56 + trans * 0.58);
   vec3 cCyan = vec3(0.06, 0.88, 1.0);
   vec3 cViolet = vec3(0.56, 0.24, 1.0);
   vec3 cRose = vec3(1.0, 0.24, 0.68);
   vec3 tint = mix(cViolet, cCyan, 0.5 + 0.5 * sin(r * 4.2 - t * 0.95));
   tint = mix(tint, cRose, smoothstep(0.45, 0.95, spiral) * 0.65);
 
-  float spot = 0.68 + (0.58 + trans * 0.32) * exp(-(af * af + rf * rf) * 11.0);
-  vec3 wall = vec3(0.015, 0.014, 0.045) + tint * lum * 0.28;
-  vec3 cellCol = mix(wall, optIncandescent(tint * (0.40 + lum * 0.98), lum) * spot, cavity);
-  cellCol += (tint + 0.25) * bevel * 0.26 * (0.4 + lum * 0.5);
+  float spot = 0.28 + (0.86 + trans * 0.36) * exp(-(af * af + rf * rf) * 14.0);
+  vec3 wall = vec3(0.004, 0.005, 0.014) + tint * lum * 0.04;
+  vec3 cellCol = mix(wall, optIncandescent(tint * (0.04 + lum * 1.18), lum * 0.82) * spot, cavity);
+  cellCol += tint * bevel * (0.08 + lum * 0.16);
 
   // Clean luminous center optical jewel replacing pinched center triangles
-  vec3 irisCol = optIncandescent(mix(cCyan, vec3(0.92, 0.86, 1.0), 0.55) * (0.85 + groove * 0.65 + trans * 0.95), 0.85 + trans * 0.5);
-  vec3 col = mix(irisCol * (0.55 + 0.45 * exp(-r * 28.0)), cellCol, centerMask);
-  col = mix(col, irisCol, irisCap * 0.65);
+  vec3 irisCol = optIncandescent(mix(cCyan, vec3(0.92, 0.86, 1.0), 0.55) * (0.68 + groove * 0.55 + trans * 0.85), 0.72 + trans * 0.42);
+  vec3 col = mix(irisCol * (0.42 + 0.48 * exp(-r * 28.0)), cellCol, centerMask);
+  col = mix(col, irisCol, irisCap * 0.52);
   col *= optGlassFrameFade();
 
   col = optEqOverlay(uv, col, vec3(0.48, 0.85, 1.0));
-  col *= 1.0 - 0.16 * dot(uv * vec2(0.7, 0.88), uv * vec2(0.7, 0.88));
+  col *= 1.0 - 0.18 * dot(uv * vec2(0.7, 0.88), uv * vec2(0.7, 0.88));
   gl_FragColor = optFinish(col);
 }
 `,
@@ -1051,14 +1062,17 @@ vec3 sunsetWave(vec2 p, float t, float trans, float groove) {
   float w1 = sin(p.x * 3.8 + p.y * 2.6 - t * 1.02);
   float w2 = cos(p.x * 2.4 - p.y * 3.9 + t * 0.84);
   float field = 0.5 + 0.5 * sin((w1 + w2) * 1.9 + t * 0.72);
-  float ridge = pow(max(1e-5, field), 1.65) * (0.94 + groove * 0.52 + trans * 0.58 + sp * 0.46);
+  float rDia = length(p);
+  float ripR = fract(uTime * 0.62) * 1.10;
+  float rip = exp(-abs(rDia - ripR) * 12.0) * (1.0 - smoothstep(0.08, 1.10, ripR)) * (trans * 1.45 + groove * 0.60);
+  float ridge = pow(max(1e-5, field), 1.85) * (0.62 + groove * 0.72 + trans * 1.18 + sp * 0.46) + rip * 0.90;
 
-  vec3 deepPlum = vec3(0.11, 0.018, 0.18);
+  vec3 deepPlum = vec3(0.045, 0.008, 0.085);
   vec3 coralRose = vec3(1.0, 0.22, 0.52);
   vec3 moltenGold = vec3(1.0, 0.78, 0.24);
-  vec3 c = mix(deepPlum, coralRose, smoothstep(0.08, 0.60, ridge));
-  c = mix(c, moltenGold, smoothstep(0.56, 1.10, ridge));
-  return optIncandescent(c * (0.28 + ridge * 1.16), ridge * 0.92);
+  vec3 c = mix(deepPlum, coralRose, smoothstep(0.08, 0.58, ridge));
+  c = mix(c, moltenGold, smoothstep(0.54, 1.08, ridge));
+  return optIncandescent(c * (0.12 + ridge * 1.24), ridge * 0.76);
 }
 void main() {
   vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
@@ -1096,8 +1110,8 @@ void main() {
   vec3 lens = vec3(cR.r, cG.g, cB.b);
   vec3 sub = sunsetWave(p, t, trans, groove);
 
-  vec3 col = (vec3(0.022, 0.010, 0.036) + lens * 0.84 + sub * 0.24) * (1.0 - seam * 0.36);
-  col += (vec3(1.0, 0.82, 0.58) * (0.26 + sub * 0.68)) * (spec * (0.58 + trans * 0.42) + seam * 0.16);
+  vec3 col = (vec3(0.012, 0.006, 0.022) + lens * 0.86 + sub * 0.22) * (1.0 - seam * 0.42);
+  col += (vec3(1.0, 0.82, 0.58) * (0.20 + sub * 0.72)) * (spec * (0.55 + trans * 0.95 + groove * 0.35) + seam * (0.14 + trans * 0.28));
   col *= optGlassFrameFade();
 
   col = optEqOverlay(uv, col, vec3(1.0, 0.52, 0.42));

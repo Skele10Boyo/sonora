@@ -7220,7 +7220,8 @@ export const SOUNDFIELD_MODES = [
 export const DEFAULT_CUSTOM_GLSL = `// Sonora — Custom Live GLSL Fragment Shader
 // Available inputs:
 //   vUv (0..1), uRes (px), uCam (orbit drag), uTime (sec),
-//   uBass, uMid, uHigh, uEnergy (0..1), uLight (0=dark, 1=light)
+//   uBass, uMid, uHigh, uEnergy, uFastTransient, uPunchGroove (0..1),
+//   uLight (0=dark, 1=light)
 //   fft(x)  -> 0..1 spectrum energy at normalized frequency x
 //   wave(x) -> -1..1 waveform sample at normalized position x
 
@@ -7233,17 +7234,21 @@ void main() {
   float spec = fft(clamp(abs(sin(a * 3.0 + uTime * 0.25)), 0.02, 0.95));
   float wav = wave(clamp(r * 0.8, 0.0, 1.0));
 
+  float rBase = 0.30 + spec * 0.20 + uBass * 0.06 + uPunchGroove * 0.05;
   float rings = sin(r * 18.0 - uTime * 2.4 - uBass * 5.0 + wav * 1.8);
-  float glow = 0.032 / max(0.008, abs(r - (0.30 + spec * 0.22 + uBass * 0.08)));
+  float glow = (0.018 + uFastTransient * 0.010) / max(0.012, abs(r - rBase));
+  glow *= 0.85 + uPunchGroove * 0.25 + uFastTransient * 0.35;
 
   vec3 c1 = vec3(0.22, 0.74, 0.98);
   vec3 c2 = vec3(0.96, 0.62, 0.16);
   vec3 col = mix(c1, c2, clamp(r * 1.1 + spec * 0.5, 0.0, 1.0)) * glow;
-  col += c1 * smoothstep(0.65, 1.0, rings) * 0.16 * (0.4 + uHigh * 1.4);
-  col += vec3(0.015, 0.025, 0.045) * (1.0 - r * 0.6);
+  col += c1 * smoothstep(0.65, 1.0, rings) * (0.14 + uHigh * 0.24 + uFastTransient * 0.22);
+  col += vec3(0.010, 0.016, 0.032) * max(0.0, 1.0 - r * 0.75);
 
   if (uLight > 0.5) {
-    col = clamp(vec3(0.95, 0.96, 0.98) - col * 0.65, 0.0, 1.0);
+    col = clamp(vec3(0.95, 0.96, 0.98) - acesToneMap(max(vec3(0.0), col * 0.92)) * 0.65, 0.0, 1.0);
+  } else {
+    col = acesToneMap(max(vec3(0.0), col * 0.92)) + (hash(gl_FragCoord.xy) - 0.5) / 255.0;
   }
   gl_FragColor = vec4(col, 1.0);
 }

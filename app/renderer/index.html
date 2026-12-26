@@ -30,20 +30,20 @@
 
       <div class="top-center">
         <div class="preset-nav" aria-label="Active visualizer selector">
-          <button class="icon-btn sm" id="btnPrevPreset" data-icon="chevLeft" title="Previous visual (←)" aria-label="Previous visual"></button>
-          <button class="preset-chip" id="presetChip" title="Browse All Visuals, Hardware Decks &amp; 3D Worlds (G)">
+          <button class="icon-btn sm" id="btnPrevPreset" data-icon="chevLeft" title="Previous visual (← / [)" aria-label="Previous visual"></button>
+          <button class="preset-chip" id="presetChip" title="Browse All Visuals, Hardware Decks &amp; 3D Worlds (G / V)">
             <span class="chip-swatch" id="chipSwatch"></span>
             <span id="presetName">Kinetic Curl Particle Accelerator</span>
             <span class="chip-cat" id="presetCatBadge">Cinema 3D Showcase</span>
             <span class="dirty-dot" title="Modified visual settings"></span>
           </button>
-          <button class="icon-btn sm" id="btnNextPreset" data-icon="chevRight" title="Next visual (→)" aria-label="Next visual"></button>
+          <button class="icon-btn sm" id="btnNextPreset" data-icon="chevRight" title="Next visual (→ / ])" aria-label="Next visual"></button>
         </div>
       </div>
 
       <div class="top-right">
         <div class="color-tray-wrap" id="colorTrayWrap">
-          <button class="action-pill color-tray-btn" id="btnColorTray" aria-expanded="false" aria-haspopup="true" title="Stage Color Tint &amp; Palette">
+          <button class="action-pill color-tray-btn" id="btnColorTray" aria-expanded="false" aria-haspopup="true" title="Stage Color Tint &amp; Palette (C)">
             <span class="color-tray-dot" id="colorTrayDot" aria-hidden="true"></span>
             <span class="pill-label">Color</span>
           </button>
@@ -75,12 +75,12 @@
           </div>
         </div>
 
-        <button class="action-pill" id="btnOpenVisuals" title="Browse All Analyzers, Hardware Decks &amp; 3D Worlds (G)">
+        <button class="action-pill" id="btnOpenVisuals" title="Browse All Analyzers, Hardware Decks &amp; 3D Worlds (G / V)">
           <span class="worlds-dot" id="worldsDot"></span>
           <span>Visuals</span>
         </button>
 
-        <button class="action-pill" id="btnStudioConsole" title="5-Band Parametric EQ &amp; Mastering Rack (E)">
+        <button class="action-pill" id="btnStudioConsole" title="5-Band Parametric EQ &amp; Mastering Rack (Shift+E)">
           <span>EQ</span>
         </button>
 
@@ -348,7 +348,7 @@
           <button class="icon-btn sm hidden" id="btnPrevTrack" data-icon="prev" title="Previous track" aria-label="Previous track"></button>
           <button class="icon-btn sm play-btn" id="btnPlay" data-icon="play" title="Play / Pause (Space)" aria-label="Play or pause"></button>
           <div class="eq-line-wrap" id="eqLineWrap">
-            <button class="dsp-btn eq-line-btn active" id="btnEqLine" aria-expanded="false" aria-haspopup="true" title="Unified EQ Line style (Off, Preset Default, or HiDPI Studio curves)">
+            <button class="dsp-btn eq-line-btn active" id="btnEqLine" aria-expanded="false" aria-haspopup="true" title="Unified EQ Line style (E to cycle — Off, Preset Default, or HiDPI Studio curves)">
               <span class="ico eq-line-ico" data-icon="eqLine" aria-hidden="true"></span>
               <span class="eq-line-lbl">EQ Line</span>
               <span class="eq-line-badge mono" id="eqLineModeBadge">Preset</span>
@@ -853,6 +853,9 @@
 
   <!-- Toast -->
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <!-- Zero-GC Live Telemetry Micro-Pill (Toggle with Shift+G) -->
+  <div id="liveTelemetryPill" class="live-telemetry-pill mono hidden" role="status" aria-live="off" aria-label="Live GPU Telemetry">60 FPS · 0.0ms · 0 draws · native-sharp</div>
 
   <!-- Hardware GPU Sweep HUD (Shown when ?bench=gpu) -->
   <aside id="gpuBenchHud" class="gpu-bench-hud mono hidden" role="region" aria-label="Hardware GPU Sweep HUD">

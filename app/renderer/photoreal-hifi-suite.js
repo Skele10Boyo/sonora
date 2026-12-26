@@ -45,6 +45,17 @@ const HIFI_CACHED_MODES = new Set([
   'hifi8-technics',
 ]);
 
+function createOffscreenSprite(w, h) {
+  try {
+    if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+      const c = document.createElement('canvas');
+      c.width = w; c.height = h;
+      return c;
+    }
+  } catch { /* headless Node fallback */ }
+  return null;
+}
+
 export class PhotorealHifiSuite {
   constructor() {
     this.time = 0;
@@ -63,6 +74,7 @@ export class PhotorealHifiSuite {
     this._plateIds = new Set();
     this._dynGradCache = new Map();
     this._dynGradCtx = null;
+    this._tubeSprites = new Map();
   }
 
   releaseCaches() {
@@ -71,6 +83,7 @@ export class PhotorealHifiSuite {
     if (this._vuBulbCache) this._vuBulbCache.clear();
     this._dynGradCache.clear();
     this._dynGradCtx = null;
+    this._tubeSprites.clear();
   }
 
   _update(data, dt) {
@@ -577,9 +590,8 @@ export class PhotorealHifiSuite {
   }
 
   _drawAnalogVUDynamic(ctx, x, y, w, h, val, pk, needleCol, isLightDial = false) {
-    ctx.save();
-    ctx.beginPath(); ctx.roundRect(x, y, w, h, 6); ctx.clip();
-
+    // Analytical clipping to bottom edge (y + h) eliminates 2 roundRect clip masks + save/restore per frame
+    const bottomY = y + h;
     const cx = x + w * 0.5, cy = y + h * 1.08;
     const r = Math.max(14, Math.min(w * 0.44, h * 0.86));
     const startA = -Math.PI * 0.78;
@@ -587,30 +599,39 @@ export class PhotorealHifiSuite {
 
     if (pk > 0.02) {
       const pa = startA + Math.min(1, pk) * spanA;
-      ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(pa) * (r - 12), cy + Math.sin(pa) * (r - 12));
-      ctx.lineTo(cx + Math.cos(pa) * (r + 4), cy + Math.sin(pa) * (r + 4));
-      ctx.strokeStyle = '#ef4444'; ctx.lineWidth = 1.8; ctx.stroke();
+      const cp = Math.cos(pa), sp = Math.sin(pa);
+      let r0 = r - 12;
+      if (cy + sp * r0 > bottomY) r0 = (bottomY - cy) / sp;
+      const r1 = r + 4;
+      if (r1 > r0) {
+        ctx.beginPath();
+        ctx.moveTo(cx + cp * r0, cy + sp * r0);
+        ctx.lineTo(cx + cp * r1, cy + sp * r1);
+        ctx.strokeStyle = '#ef4444'; ctx.lineWidth = 1.8; ctx.stroke();
+      }
     }
 
     const na = startA + Math.min(1, Math.max(0, val)) * spanA;
     const ca = Math.cos(na), sa = Math.sin(na);
+    const tipR = r + 5;
+    const t0s = (bottomY - (cy + 2)) / sa;
+    const t0 = (bottomY - cy) / sa;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(cx + 3, cy + 2);
-    ctx.lineTo(cx + ca * (r + 5) + 3, cy + sa * (r + 5) + 2);
+    ctx.moveTo(cx + 3 + ca * t0s, bottomY);
+    ctx.lineTo(cx + ca * tipR + 3, cy + sa * tipR + 2);
     ctx.strokeStyle = 'rgba(0, 0, 0, 0.36)'; ctx.lineWidth = 3.2; ctx.stroke();
 
     ctx.beginPath();
-    ctx.moveTo(cx, cy);
-    ctx.lineTo(cx + ca * (r + 5), cy + sa * (r + 5));
+    ctx.moveTo(cx + ca * t0, bottomY);
+    ctx.lineTo(cx + ca * tipR, cy + sa * tipR);
     ctx.strokeStyle = needleCol; ctx.lineWidth = 2.4; ctx.stroke();
+    ctx.lineCap = 'butt';
 
     ctx.fillStyle = isLightDial ? '#cbd5e1' : '#090d14';
-    ctx.beginPath(); ctx.arc(cx, y + h, Math.min(26, w * 0.12), Math.PI, 0); ctx.fill();
+    ctx.beginPath(); ctx.arc(cx, bottomY, Math.min(26, w * 0.12), Math.PI, 0); ctx.fill();
     ctx.strokeStyle = isLightDial ? '#64748b' : 'rgba(255,255,255,0.22)';
     ctx.lineWidth = 1; ctx.stroke();
-    ctx.restore();
   }
 
   _drawVacuumTubeStatic(ctx, cx, cy, wT, hT) {
@@ -643,23 +664,51 @@ export class PhotorealHifiSuite {
     ctx.restore();
   }
 
-  _drawVacuumTubeDynamic(ctx, cx, cy, wT, hT, glowRgb, energy) {
-    const gKey = `tg:${cx | 0}:${cy | 0}:${wT | 0}:${hT | 0}:${glowRgb}`;
-    const glow = this._getCachedDynGrad(ctx, gKey, () => {
-      const g = ctx.createRadialGradient(cx, cy + hT * 0.08, 2, cx, cy + hT * 0.08, wT * 1.1);
-      g.addColorStop(0, `rgba(${glowRgb}, 0.85)`);
-      g.addColorStop(0.55, `rgba(${glowRgb}, 0.28)`);
-      g.addColorStop(1, 'rgba(0,0,0,0)');
-      return g;
-    });
-    ctx.save();
+  _getTubeSprite(wT, hT, glowRgb, dpr) {
+    const key = `${wT | 0}:${hT | 0}:${glowRgb}:${Math.round(dpr * 100)}`;
+    let sp = this._tubeSprites.get(key);
+    if (sp) return sp;
+    const rad = wT * 1.1;
+    const size = Math.ceil((rad + hT * 0.1 + 2) * 2);
+    const canvas = createOffscreenSprite(Math.max(1, Math.round(size * dpr)), Math.max(1, Math.round(size * dpr)));
+    if (!canvas) return null;
+    const sctx = canvas.getContext('2d');
+    if (!sctx) return null;
+    if (typeof sctx.setTransform === 'function') sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const half = size * 0.5;
+    const g = sctx.createRadialGradient(half, half + hT * 0.08, 2, half, half + hT * 0.08, rad);
+    g.addColorStop(0, `rgba(${glowRgb}, 0.85)`);
+    g.addColorStop(0.55, `rgba(${glowRgb}, 0.28)`);
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    sctx.fillStyle = g;
+    sctx.beginPath(); sctx.arc(half, half, wT * 1.05, 0, Math.PI * 2); sctx.fill();
+    sp = { canvas, size, half };
+    if (this._tubeSprites.size > 24) this._tubeSprites.clear();
+    this._tubeSprites.set(key, sp);
+    return sp;
+  }
+
+  _drawVacuumTubeDynamic(ctx, cx, cy, wT, hT, glowRgb, energy, dpr = 1) {
+    const sp = this._getTubeSprite(wT, hT, glowRgb, dpr);
     ctx.globalAlpha = 0.55 + energy * 0.45;
-    ctx.fillStyle = glow;
-    ctx.beginPath(); ctx.arc(cx, cy, wT * 1.05, 0, Math.PI * 2); ctx.fill();
+    if (sp) {
+      ctx.drawImage(sp.canvas, cx - sp.half, cy - sp.half, sp.size, sp.size);
+    } else {
+      const gKey = `tg:${cx | 0}:${cy | 0}:${wT | 0}:${hT | 0}:${glowRgb}`;
+      const glow = this._getCachedDynGrad(ctx, gKey, () => {
+        const g = ctx.createRadialGradient(cx, cy + hT * 0.08, 2, cx, cy + hT * 0.08, wT * 1.1);
+        g.addColorStop(0, `rgba(${glowRgb}, 0.85)`);
+        g.addColorStop(0.55, `rgba(${glowRgb}, 0.28)`);
+        g.addColorStop(1, 'rgba(0,0,0,0)');
+        return g;
+      });
+      ctx.fillStyle = glow;
+      ctx.beginPath(); ctx.arc(cx, cy, wT * 1.05, 0, Math.PI * 2); ctx.fill();
+    }
     ctx.globalAlpha = 0.85 + energy * 0.15;
     ctx.fillStyle = `rgb(${glowRgb})`;
     ctx.fillRect(cx - 1.6, cy - hT * 0.14, 3.2, hT * 0.36);
-    ctx.restore();
+    ctx.globalAlpha = 1;
   }
 
   _drawBottomBarStatic(ctx, bx, by, bw, bh) {
@@ -677,20 +726,25 @@ export class PhotorealHifiSuite {
     let highestBar = 0;
 
     ctx.fillStyle = barCol;
+    let x = bx + 3;
     for (let i = 0; i < 20; i++) {
       const nSeg = Math.floor((this.bands[i] * maxBarH + segGap) / step);
-      if (nSeg <= 0) continue;
-      const topH = nSeg * step - segGap;
-      if (topH > highestBar) highestBar = topH;
-      ctx.fillRect(bx + i * colW + 3, bottomY - topH, wBar, topH);
+      if (nSeg > 0) {
+        const topH = nSeg * step - segGap;
+        if (topH > highestBar) highestBar = topH;
+        ctx.fillRect(x, bottomY - topH, wBar, topH);
+      }
+      x += colW;
     }
     ctx.fillStyle = clipCol;
     for (let i = 20; i < 24; i++) {
       const nSeg = Math.floor((this.bands[i] * maxBarH + segGap) / step);
-      if (nSeg <= 0) continue;
-      const topH = nSeg * step - segGap;
-      if (topH > highestBar) highestBar = topH;
-      ctx.fillRect(bx + i * colW + 3, bottomY - topH, wBar, topH);
+      if (nSeg > 0) {
+        const topH = nSeg * step - segGap;
+        if (topH > highestBar) highestBar = topH;
+        ctx.fillRect(x, bottomY - topH, wBar, topH);
+      }
+      x += colW;
     }
     // Single horizontal pass carves segment gaps across all 24 columns at once
     if (highestBar > segH) {
@@ -700,14 +754,17 @@ export class PhotorealHifiSuite {
       }
     }
     ctx.fillStyle = '#ffffff';
+    x = bx + 3;
     for (let i = 0; i < 24; i++) {
       if (this.peaks[i] > 0.015) {
-        ctx.fillRect(bx + i * colW + 3, bottomY - this.peaks[i] * maxBarH - 2, wBar, 2);
+        ctx.fillRect(x, bottomY - this.peaks[i] * maxBarH - 2, wBar, 2);
       }
+      x += colW;
     }
   }
 
   _drawTapeReelDynamic(ctx, cx, cy, r, angle, accent, flanges = 3) {
+    // Cached-gradient vector path avoids >256px canvas sprite batch flushes at 4K.
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(angle);
@@ -722,16 +779,20 @@ export class PhotorealHifiSuite {
     ctx.fillStyle = fg; ctx.fill();
     ctx.strokeStyle = accent; ctx.lineWidth = 1.8; ctx.stroke();
 
+    ctx.fillStyle = '#18110d';
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.55)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
     for (let i = 0; i < flanges; i++) {
       const a0 = (i / flanges) * Math.PI * 2 + 0.18;
       const a1 = ((i + 1) / flanges) * Math.PI * 2 - 0.18;
-      ctx.beginPath();
+      ctx.moveTo(Math.cos(a0) * r * 0.84, Math.sin(a0) * r * 0.84);
       ctx.arc(0, 0, r * 0.84, a0, a1);
       ctx.arc(0, 0, r * 0.36, a1, a0, true);
       ctx.closePath();
-      ctx.fillStyle = '#18110d'; ctx.fill();
-      ctx.strokeStyle = 'rgba(15, 23, 42, 0.55)'; ctx.lineWidth = 1.2; ctx.stroke();
     }
+    ctx.fill();
+    ctx.stroke();
 
     ctx.beginPath(); ctx.arc(0, 0, r * 0.25, 0, Math.PI * 2);
     ctx.fillStyle = '#0f172a'; ctx.fill();
@@ -910,10 +971,29 @@ export class PhotorealHifiSuite {
       } else if (mode === 'hifi8-mcintosh') {
         this._drawAnalogVUDynamic(ctx, L.rx + L.rw * 0.045, L.ry + 54, L.vuW, L.vuH, this.vuL, this.vuPkL, '#e0f2fe');
         this._drawAnalogVUDynamic(ctx, L.rx + L.rw * 0.585, L.ry + 54, L.vuW, L.vuH, this.vuR, this.vuPkR, '#e0f2fe');
-        for (let t = 0; t < 4; t++) {
-          const tx = L.rx + L.rw * 0.5 + (t < 2 ? -22 : 22);
-          const ty = L.ry + 90 + (t % 2) * 58;
-          this._drawVacuumTubeDynamic(ctx, tx, ty, 22, 42, '78, 242, 136', this.energy);
+        const sp = this._getTubeSprite(22, 42, '78, 242, 136', dpr);
+        const cxMid = L.rx + L.rw * 0.5;
+        if (sp) {
+          ctx.globalAlpha = 0.55 + this.energy * 0.45;
+          for (let t = 0; t < 4; t++) {
+            const tx = cxMid + (t < 2 ? -22 : 22);
+            const ty = L.ry + 90 + (t % 2) * 58;
+            ctx.drawImage(sp.canvas, tx - sp.half, ty - sp.half, sp.size, sp.size);
+          }
+          ctx.globalAlpha = 0.85 + this.energy * 0.15;
+          ctx.fillStyle = 'rgb(78, 242, 136)';
+          for (let t = 0; t < 4; t++) {
+            const tx = cxMid + (t < 2 ? -22 : 22);
+            const ty = L.ry + 90 + (t % 2) * 58;
+            ctx.fillRect(tx - 1.6, ty - 5.88, 3.2, 15.12);
+          }
+          ctx.globalAlpha = 1;
+        } else {
+          for (let t = 0; t < 4; t++) {
+            const tx = cxMid + (t < 2 ? -22 : 22);
+            const ty = L.ry + 90 + (t % 2) * 58;
+            this._drawVacuumTubeDynamic(ctx, tx, ty, 22, 42, '78, 242, 136', this.energy, dpr);
+          }
         }
         this._drawBottomBarDynamic(ctx, L.rx + L.rw * 0.14, L.ry + 54 + L.vuH + 14, L.rw * 0.72, L.rh - (54 + L.vuH + 30), '#4ef288', '#ef4444');
       } else if (mode === 'hifi8-accuphase') {

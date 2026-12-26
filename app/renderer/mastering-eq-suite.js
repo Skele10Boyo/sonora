@@ -37,6 +37,52 @@ const MEQ_CACHED_RACK_MODES = new Set([
   'meq-manley',
 ]);
 
+const MEQ_EQ_STEPS = 72;
+const MEQ_EQ_HZ = Float32Array.from({ length: MEQ_EQ_STEPS + 1 }, (_, i) => 24 * Math.pow(20000 / 24, i / MEQ_EQ_STEPS));
+const MEQ_EQ_T = Float32Array.from({ length: MEQ_EQ_STEPS + 1 }, (_, i) => i / MEQ_EQ_STEPS);
+const MEQ_PULTEC_W = Float32Array.from(MEQ_EQ_HZ, (hz) => {
+  const l1 = Math.log2(hz / 62);
+  const l2 = Math.log2(hz / 175);
+  return 4.8 * Math.exp(-(l1 * l1)) - 2.4 * Math.exp(-(l2 * l2));
+});
+const MEQ_NEVE_W = Float32Array.from(MEQ_EQ_HZ, (hz) => {
+  const l = Math.log2(hz / 110);
+  return 3.2 * Math.exp(-(l * l));
+});
+const MEQ_MANLEY_W = Float32Array.from(MEQ_EQ_HZ, (hz) => 3.5 * Math.sin(Math.log2(hz / 250)));
+const MEQ_BAR_FILL = Object.fromEntries(Object.entries(MEQ_CONFIGS).map(([k, v]) => [k, v.accent + '5a']));
+
+const MS_FFT_BINS = 112;
+const MS_LOG_MIN = Math.log10(20);
+const MS_LOG_SPAN = Math.log10(20000) - MS_LOG_MIN;
+const MS_FFT_U = Float32Array.from({ length: MS_FFT_BINS }, (_, i) => i / (MS_FFT_BINS - 1));
+const MS_FFT_POW = Float32Array.from({ length: MS_FFT_BINS }, (_, i) => Math.pow(i / (MS_FFT_BINS - 1), 1.85));
+const MS_CURVE_HZ = Float32Array.from({ length: MS_FFT_BINS + 1 }, (_, i) => Math.pow(10, MS_LOG_MIN + (i / MS_FFT_BINS) * MS_LOG_SPAN));
+const MS_MID_BELL_W = Float32Array.from(MS_CURVE_HZ, (hz) => {
+  const oct = Math.log2(hz / 175);
+  return Math.exp(-(oct * oct) * 1.05);
+});
+const MS_MID_SHELF_W = Float32Array.from(MS_CURVE_HZ, (hz) => 1 / (1 + Math.exp(-Math.log2(hz / 4800) * 2.3)));
+const MS_SIDE_LO_W = Float32Array.from(MS_CURVE_HZ, (hz) => 1 / (1 + Math.exp(Math.log2(hz / 42) * 2.4)));
+const MS_SIDE_DIP_W = Float32Array.from(MS_CURVE_HZ, (hz) => {
+  const oct = Math.log2(hz / 2750);
+  return Math.exp(-(oct * oct) * 1.45);
+});
+const MS_NODE_U_2750 = (Math.log10(2750) - MS_LOG_MIN) / MS_LOG_SPAN;
+const MS_NODE_U_175 = (Math.log10(175) - MS_LOG_MIN) / MS_LOG_SPAN;
+const MS_NODE_U_5800 = (Math.log10(5800) - MS_LOG_MIN) / MS_LOG_SPAN;
+
+function createOffscreenSprite(w, h) {
+  try {
+    if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+      const c = document.createElement('canvas');
+      c.width = w; c.height = h;
+      return c;
+    }
+  } catch { /* headless Node fallback */ }
+  return null;
+}
+
 export class MasteringEqSuite {
   constructor() {
     this.time = 0;
@@ -59,6 +105,15 @@ export class MasteringEqSuite {
     this._plateIds = new Set();
     this._dynGradCache = new Map();
     this._dynGradCtx = null;
+    this._tubeSprites = new Map();
+    this._eqCurveKey = '';
+    this._eqCurveVals = new Float32Array(MEQ_EQ_STEPS + 1);
+    this._msEqKey = '';
+    this._msEqVals = new Float32Array(MS_FFT_BINS + 1);
+    this._msMidY = new Float32Array(MS_FFT_BINS + 1);
+    this._msSideY = new Float32Array(MS_FFT_BINS + 1);
+    this._msFftSpecLen = 0;
+    this._msFftIdx = new Uint16Array(MS_FFT_BINS);
   }
 
   releaseCaches() {
@@ -67,6 +122,10 @@ export class MasteringEqSuite {
     this._miniVuCache.clear();
     this._dynGradCache.clear();
     this._dynGradCtx = null;
+    this._tubeSprites.clear();
+    this._eqCurveKey = '';
+    this._msEqKey = '';
+    this._msFftSpecLen = 0;
   }
 
   _getDynGrad(ctx, key, factory) {
@@ -673,6 +732,29 @@ export class MasteringEqSuite {
     ctx.restore();
   }
 
+  _getTubeSprite(r, glowCol, dpr) {
+    const key = `${r | 0}:${glowCol}:${Math.round(dpr * 100)}`;
+    let sp = this._tubeSprites.get(key);
+    if (sp) return sp;
+    const size = Math.ceil((r + 2) * 2);
+    const canvas = createOffscreenSprite(Math.max(1, Math.round(size * dpr)), Math.max(1, Math.round(size * dpr)));
+    if (!canvas) return null;
+    const sctx = canvas.getContext('2d');
+    if (!sctx) return null;
+    if (typeof sctx.setTransform === 'function') sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const half = size * 0.5;
+    const rg = sctx.createRadialGradient(half, half, 2, half, half, r);
+    rg.addColorStop(0, 'rgba(255,238,196,0.95)');
+    rg.addColorStop(0.45, glowCol);
+    rg.addColorStop(1, 'rgba(6,4,2,0.94)');
+    sctx.fillStyle = rg;
+    sctx.beginPath(); sctx.arc(half, half, r, 0, Math.PI * 2); sctx.fill();
+    sp = { canvas, size, half };
+    if (this._tubeSprites.size > 32) this._tubeSprites.clear();
+    this._tubeSprites.set(key, sp);
+    return sp;
+  }
+
   _drawKnobDynamic(ctx, cx, cy, r, val, accent = '#ff9f43', style = 'bakelite') {
     const v = Math.min(1, Math.max(0, val));
     const startA = 0.75 * Math.PI;
@@ -684,29 +766,117 @@ export class MasteringEqSuite {
     ctx.stroke();
 
     if (style === 'neve') {
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.rotate(ang);
+      const ca = Math.cos(ang), sa = Math.sin(ang);
+      const rx0 = -r * 0.55, ry0 = r * 0.22;
+      const rx1 = r * 0.94, ry1 = r * 0.09;
       ctx.fillStyle = '#3b73ad';
       ctx.beginPath();
-      ctx.moveTo(-r * 0.55, -r * 0.22);
-      ctx.lineTo(r * 0.94, -r * 0.09);
-      ctx.lineTo(r * 0.94, r * 0.09);
-      ctx.lineTo(-r * 0.55, r * 0.22);
+      ctx.moveTo(cx + rx0 * ca + ry0 * sa, cy + rx0 * sa - ry0 * ca);
+      ctx.lineTo(cx + rx1 * ca + ry1 * sa, cy + rx1 * sa - ry1 * ca);
+      ctx.lineTo(cx + rx1 * ca - ry1 * sa, cy + rx1 * sa + ry1 * ca);
+      ctx.lineTo(cx + rx0 * ca - ry0 * sa, cy + rx0 * sa + ry0 * ca);
       ctx.closePath();
       ctx.fill();
       ctx.strokeStyle = 'rgba(255,255,255,0.28)'; ctx.lineWidth = 1; ctx.stroke();
       ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2.8; ctx.lineCap = 'round';
-      ctx.beginPath(); ctx.moveTo(r * 0.14, 0); ctx.lineTo(r * 0.88, 0); ctx.stroke();
-      ctx.restore();
-    } else {
       ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(ang) * r * 0.38, cy + Math.sin(ang) * r * 0.38);
-      ctx.lineTo(cx + Math.cos(ang) * r * 0.90, cy + Math.sin(ang) * r * 0.90);
+      ctx.moveTo(cx + r * 0.14 * ca, cy + r * 0.14 * sa);
+      ctx.lineTo(cx + r * 0.88 * ca, cy + r * 0.88 * sa);
+      ctx.stroke();
+      ctx.lineCap = 'butt';
+    } else {
+      const ca = Math.cos(ang), sa = Math.sin(ang);
+      ctx.beginPath();
+      ctx.moveTo(cx + ca * r * 0.38, cy + sa * r * 0.38);
+      ctx.lineTo(cx + ca * r * 0.90, cy + sa * r * 0.90);
       ctx.strokeStyle = style === 'gold' ? '#1c1204' : '#ffffff';
       ctx.lineWidth = Math.max(2.6, r * 0.095);
       ctx.lineCap = 'round';
       ctx.stroke();
+      ctx.lineCap = 'butt';
+    }
+  }
+
+  _drawKnobRowDynamic(ctx, wx, span, count, knobY, kr, vals, accent, style, colors = null) {
+    const startA = 0.75 * Math.PI;
+    const spanA = 1.5 * Math.PI;
+    const step = span / count;
+    const arcR = kr + 2.4;
+    if (colors) {
+      ctx.lineWidth = 2.0;
+      for (let i = 0; i < count; i++) {
+        const cx = wx + step * (i + 0.5);
+        const v = Math.min(1, Math.max(0, vals[i]));
+        ctx.strokeStyle = colors[i];
+        ctx.beginPath();
+        ctx.arc(cx, knobY, arcR, startA, startA + v * spanA);
+        ctx.stroke();
+      }
+    } else {
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      const sx0 = Math.cos(startA) * arcR;
+      const sy0 = Math.sin(startA) * arcR;
+      for (let i = 0; i < count; i++) {
+        const cx = wx + step * (i + 0.5);
+        const v = Math.min(1, Math.max(0, vals[i]));
+        ctx.moveTo(cx + sx0, knobY + sy0);
+        ctx.arc(cx, knobY, arcR, startA, startA + v * spanA);
+      }
+      ctx.stroke();
+    }
+
+    if (style === 'neve') {
+      const rx0 = -kr * 0.55, ry0 = kr * 0.22;
+      const rx1 = kr * 0.94, ry1 = kr * 0.09;
+      ctx.fillStyle = '#3b73ad';
+      ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let i = 0; i < count; i++) {
+        const cx = wx + step * (i + 0.5);
+        const v = Math.min(1, Math.max(0, vals[i]));
+        const ang = startA + v * spanA;
+        const ca = Math.cos(ang), sa = Math.sin(ang);
+        ctx.moveTo(cx + rx0 * ca + ry0 * sa, knobY + rx0 * sa - ry0 * ca);
+        ctx.lineTo(cx + rx1 * ca + ry1 * sa, knobY + rx1 * sa - ry1 * ca);
+        ctx.lineTo(cx + rx1 * ca - ry1 * sa, knobY + rx1 * sa + ry1 * ca);
+        ctx.lineTo(cx + rx0 * ca - ry0 * sa, knobY + rx0 * sa + ry0 * ca);
+        ctx.closePath();
+      }
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2.8;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      for (let i = 0; i < count; i++) {
+        const cx = wx + step * (i + 0.5);
+        const v = Math.min(1, Math.max(0, vals[i]));
+        const ang = startA + v * spanA;
+        const ca = Math.cos(ang), sa = Math.sin(ang);
+        ctx.moveTo(cx + kr * 0.14 * ca, knobY + kr * 0.14 * sa);
+        ctx.lineTo(cx + kr * 0.88 * ca, knobY + kr * 0.88 * sa);
+      }
+      ctx.stroke();
+      ctx.lineCap = 'butt';
+    } else {
+      ctx.strokeStyle = style === 'gold' ? '#1c1204' : '#ffffff';
+      ctx.lineWidth = Math.max(2.6, kr * 0.095);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      const rIn = kr * 0.38, rOut = kr * 0.90;
+      for (let i = 0; i < count; i++) {
+        const cx = wx + step * (i + 0.5);
+        const v = Math.min(1, Math.max(0, vals[i]));
+        const ang = startA + v * spanA;
+        const ca = Math.cos(ang), sa = Math.sin(ang);
+        ctx.moveTo(cx + ca * rIn, knobY + sa * rIn);
+        ctx.lineTo(cx + ca * rOut, knobY + sa * rOut);
+      }
+      ctx.stroke();
+      ctx.lineCap = 'butt';
     }
   }
 
@@ -716,24 +886,28 @@ export class MasteringEqSuite {
     ctx.strokeStyle = 'rgba(255,255,255,0.24)'; ctx.lineWidth = 1.4; ctx.stroke();
   }
 
-  _drawTubeDynamic(ctx, cx, cy, r, glowCol = '#fb923c', energy = 0.5) {
-    const g = this._getDynGrad(ctx, `tb:${cx | 0}:${cy | 0}:${r | 0}:${glowCol}`, () => {
-      const rg = ctx.createRadialGradient(cx, cy, 2, cx, cy, r);
-      rg.addColorStop(0, 'rgba(255,238,196,0.95)');
-      rg.addColorStop(0.45, glowCol);
-      rg.addColorStop(1, 'rgba(6,4,2,0.94)');
-      return rg;
-    });
-    ctx.save();
+  _drawTubeDynamic(ctx, cx, cy, r, glowCol = '#fb923c', energy = 0.5, dpr = 1) {
+    const sp = this._getTubeSprite(r, glowCol, dpr);
     ctx.globalAlpha = 0.55 + Math.min(1, Math.max(0, energy)) * 0.45;
-    ctx.fillStyle = g;
-    ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
+    if (sp) {
+      ctx.drawImage(sp.canvas, cx - sp.half, cy - sp.half, sp.size, sp.size);
+    } else {
+      const g = this._getDynGrad(ctx, `tb:${cx | 0}:${cy | 0}:${r | 0}:${glowCol}`, () => {
+        const rg = ctx.createRadialGradient(cx, cy, 2, cx, cy, r);
+        rg.addColorStop(0, 'rgba(255,238,196,0.95)');
+        rg.addColorStop(0.45, glowCol);
+        rg.addColorStop(1, 'rgba(6,4,2,0.94)');
+        return rg;
+      });
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
+    }
     ctx.globalAlpha = 0.92;
     ctx.fillStyle = 'rgba(255,255,255,0.92)';
     ctx.fillRect(cx - r * 0.14, cy - r * 0.36, r * 0.28, r * 0.72);
     ctx.strokeStyle = 'rgba(255,200,120,0.45)'; ctx.lineWidth = 1;
     ctx.strokeRect(cx - r * 0.42, cy - r * 0.44, r * 0.84, r * 0.88);
-    ctx.restore();
+    ctx.globalAlpha = 1;
   }
 
   _drawAnalogVUStatic(ctx, x, y, w, h, label, warm = true) {
@@ -812,8 +986,9 @@ export class MasteringEqSuite {
   }
 
   _drawAnalogVUDynamic(ctx, x, y, w, h, val) {
-    ctx.save();
-    ctx.beginPath(); ctx.roundRect(x, y, w, h, 5); ctx.clip();
+    // Analytically clip the needle ray and pivot dome to the bottom edge (y + h)
+    // to avoid per-frame roundRect clip masks and save/restore overhead.
+    const bottomY = y + h;
     const cx = x + w * 0.5;
     const cy = y + h * 1.06;
     const r = Math.min(w * 0.48, h * 0.86);
@@ -821,24 +996,38 @@ export class MasteringEqSuite {
     const aMax = -Math.PI * 0.22;
     const na = a0 + Math.min(1, Math.max(0, val)) * (aMax - a0);
     const ca = Math.cos(na), sa = Math.sin(na);
+    const tipR = r + 5;
+    const t0 = (bottomY - cy) / sa;
+    const t0s = (bottomY - (cy + 2)) / sa;
 
     ctx.strokeStyle = 'rgba(0,0,0,0.22)';
     ctx.lineWidth = 2.8;
     ctx.beginPath();
-    ctx.moveTo(cx + 3, cy + 2);
-    ctx.lineTo(cx + 3 + ca * (r + 5), cy + 2 + sa * (r + 5));
+    ctx.moveTo(cx + 3 + ca * t0s, bottomY);
+    ctx.lineTo(cx + 3 + ca * tipR, cy + 2 + sa * tipR);
     ctx.stroke();
 
     ctx.strokeStyle = '#111827';
     ctx.lineWidth = 2.2;
     ctx.beginPath();
-    ctx.moveTo(cx, cy);
-    ctx.lineTo(cx + ca * (r + 5), cy + sa * (r + 5));
+    ctx.moveTo(cx + ca * t0, bottomY);
+    ctx.lineTo(cx + ca * tipR, cy + sa * tipR);
     ctx.stroke();
 
+    const domeCy = cy - 2;
+    const domeR = 11;
+    const dy = domeCy - bottomY;
     ctx.fillStyle = '#1e2430';
-    ctx.beginPath(); ctx.arc(cx, cy - 2, 11, Math.PI, 0); ctx.fill();
-    ctx.restore();
+    ctx.beginPath();
+    if (dy > 0 && dy < domeR) {
+      const half = Math.acos(dy / domeR);
+      ctx.arc(cx, domeCy, domeR, -Math.PI * 0.5 - half, -Math.PI * 0.5 + half);
+      ctx.closePath();
+      ctx.fill();
+    } else if (dy <= 0) {
+      ctx.arc(cx, bottomY, domeR, Math.PI, 0);
+      ctx.fill();
+    }
   }
 
   _drawGlassSpectrumStatic(ctx, wx, wy, ww, wh) {
@@ -859,33 +1048,52 @@ export class MasteringEqSuite {
     drawOpticalGlassOverlay(ctx, wx, wy, ww, wh, 6, 0.08);
   }
 
-  _drawGlassSpectrumDynamic(ctx, wx, wy, ww, wh, accent, eqGains, eqFreqs, eqQs, curveOverride = null) {
+  _getCachedEqCurve(eqGains, eqFreqs, eqQs) {
+    if (!eqGains) return null;
+    const key = `${eqGains[0] || 0},${eqGains[1] || 0},${eqGains[2] || 0},${eqGains[3] || 0},${eqGains[4] || 0}|${eqFreqs ? eqFreqs.join(',') : ''}|${eqQs ? eqQs.join(',') : ''}`;
+    if (key !== this._eqCurveKey) {
+      this._eqCurveKey = key;
+      for (let i = 0; i <= MEQ_EQ_STEPS; i++) {
+        this._eqCurveVals[i] = this._evalEqDb(eqGains, eqFreqs, eqQs, MEQ_EQ_HZ[i]);
+      }
+    }
+    return this._eqCurveVals;
+  }
+
+  _drawGlassSpectrumDynamic(ctx, wx, wy, ww, wh, accent, eqGains, eqFreqs, eqQs, overrideWeights = null, overrideScale = 0, barFill = null) {
     const bw = ww / 32;
     const barW = Math.max(2, bw - 4);
     const maxH = wh - 22;
     const baseBottom = wy + wh - 6;
-    ctx.fillStyle = accent + '5a';
+    ctx.fillStyle = barFill || (accent + '5a');
+    let bx = wx + 2;
     for (let i = 0; i < 32; i++) {
       const bh = this.bands[i] * maxH;
-      if (bh > 0.5) ctx.fillRect(wx + i * bw + 2, baseBottom - bh, barW, bh);
+      if (bh > 0.5) ctx.fillRect(bx, baseBottom - bh, barW, bh);
+      bx += bw;
     }
     ctx.fillStyle = '#ffffff';
+    bx = wx + 2;
     for (let i = 0; i < 32; i++) {
       if (this.peaks[i] > 0.015) {
-        ctx.fillRect(wx + i * bw + 2, wy + wh - this.peaks[i] * maxH - 8, barW, 2.4);
+        ctx.fillRect(bx, wy + wh - this.peaks[i] * maxH - 8, barW, 2.4);
       }
+      bx += bw;
     }
     if (this.showEqLine !== false) {
-      ctx.beginPath();
+      const baseEq = this._getCachedEqCurve(eqGains, eqFreqs, eqQs);
       const zeroY = wy + wh * 0.5;
-      for (let i = 0; i <= 72; i++) {
-        const t = i / 72;
-        const hz = 24 * Math.pow(20000 / 24, t);
-        let eqDb = this._evalEqDb(eqGains, eqFreqs, eqQs, hz);
-        if (curveOverride) eqDb += curveOverride(hz, t);
-        const yVal = Math.max(wy + 6, Math.min(wy + wh - 6, zeroY - (eqDb / 16) * (wh * 0.42)));
-        if (i === 0) ctx.moveTo(wx + t * ww, yVal);
-        else ctx.lineTo(wx + t * ww, yVal);
+      const yMin = wy + 6;
+      const yMax = wy + wh - 6;
+      const dbScale = (wh * 0.42) / 16;
+      ctx.beginPath();
+      for (let i = 0; i <= MEQ_EQ_STEPS; i++) {
+        let eqDb = baseEq ? baseEq[i] : 0;
+        if (overrideWeights) eqDb += overrideWeights[i] * overrideScale;
+        const yVal = Math.max(yMin, Math.min(yMax, zeroY - eqDb * dbScale));
+        const px = wx + MEQ_EQ_T[i] * ww;
+        if (i === 0) ctx.moveTo(px, yVal);
+        else ctx.lineTo(px, yVal);
       }
       ctx.strokeStyle = accent;
       ctx.lineWidth = 2.6;
@@ -1021,56 +1229,80 @@ export class MasteringEqSuite {
       L = drawStaticPlate(ctx);
     }
 
-    // Stage 2: Dynamic spectrum bars, optional EQ transfer curve, glowing tubes, VU needles & knob pointers
+    // Stage 2: Dynamic spectrum bars, cached EQ curve, tube sprites, analytical-clip VU needles & batched knob pointers
     const { wx, wy, ww, wh, knobY, scopeW, kr } = L;
     if (mode === 'meq-pultec') {
       this._drawGlassSpectrumDynamic(ctx, wx, wy, scopeW, wh, cfg.accent, eqGains, eqFreqs, eqQs,
-        (hz) => (this.bass * 4.8) * Math.exp(-Math.pow(Math.log2(hz / 62), 2)) - (this.bass * 2.4) * Math.exp(-Math.pow(Math.log2(hz / 175), 2)));
-      this._drawTubeDynamic(ctx, wx + scopeW - 38, wy + 30, 18, '#ff7b1c', this.energy);
-      this._drawTubeDynamic(ctx, wx + scopeW - 80, wy + 30, 18, '#ff9f43', this.bass);
+        MEQ_PULTEC_W, this.bass, MEQ_BAR_FILL[mode]);
+      this._drawTubeDynamic(ctx, wx + scopeW - 38, wy + 30, 18, '#ff7b1c', this.energy, dpr);
+      this._drawTubeDynamic(ctx, wx + scopeW - 80, wy + 30, 18, '#ff9f43', this.bass, dpr);
       this._drawAnalogVUDynamic(ctx, wx + scopeW + 16, wy, ww - scopeW - 16, wh, Math.min(1, this.energy * 1.45));
       const vals = [0.52 + this.bass * 0.4, 0.35 + this.bass * 0.25, 0.42, 0.55, 0.5 + this.high * 0.4, 0.3, 0.72];
-      for (let i = 0; i < 7; i++) {
-        this._drawKnobDynamic(ctx, wx + (L.kSpan / 7) * (i + 0.5), knobY, kr, vals[i], cfg.accent, 'bakelite');
-      }
+      this._drawKnobRowDynamic(ctx, wx, L.kSpan, 7, knobY, kr, vals, cfg.accent, 'bakelite');
     } else if (mode === 'meq-ssl4k') {
-      this._drawGlassSpectrumDynamic(ctx, wx, wy, scopeW, wh, cfg.accent, eqGains, eqFreqs, eqQs);
+      this._drawGlassSpectrumDynamic(ctx, wx, wy, scopeW, wh, cfg.accent, eqGains, eqFreqs, eqQs, null, 0, MEQ_BAR_FILL[mode]);
       this._drawAnalogVUDynamic(ctx, wx + scopeW + 16, wy, ww - scopeW - 16, wh, this.compGr);
       const vals = [0.5 + (eqGains?.[0] || 0) / 24, 0.35 + this.bass * 0.4, 0.5 + (eqGains?.[1] || 0) / 24, 0.48, 0.5 + (eqGains?.[3] || 0) / 24, 0.62, 0.5 + this.high * 0.4, this.compGr];
-      for (let i = 0; i < 8; i++) {
-        this._drawKnobDynamic(ctx, wx + (ww / 8) * (i + 0.5), knobY, kr, vals[i], L.sslCols[i], 'ssl');
-      }
+      this._drawKnobRowDynamic(ctx, wx, ww, 8, knobY, kr, vals, cfg.accent, 'ssl', L.sslCols);
     } else if (mode === 'meq-neve1073') {
       this._drawGlassSpectrumDynamic(ctx, wx, wy, scopeW, wh, '#60a5fa', eqGains, eqFreqs, eqQs,
-        (hz) => (this.bass * 3.2) * Math.exp(-Math.pow(Math.log2(hz / 110), 2)));
+        MEQ_NEVE_W, this.bass, '#60a5fa5a');
       const satSegs = Math.round(Math.min(1, this.energy * 1.45 + this.bass * 0.4) * 12);
       const segH = Math.max(3, L.segStep - 3);
-      for (let s = 0; s < satSegs; s++) {
-        ctx.fillStyle = s >= 9 ? '#ef4444' : s >= 6 ? '#f59e0b' : '#22c55e';
-        ctx.fillRect(L.gx + 18, wy + wh - 16 - (s + 1) * L.segStep, L.gw - 36, segH);
+      const sx0 = L.gx + 18, sw0 = L.gw - 36, baseSatY = wy + wh - 16;
+      if (satSegs > 0) {
+        ctx.fillStyle = '#22c55e';
+        for (let s = 0, lim = Math.min(6, satSegs); s < lim; s++) ctx.fillRect(sx0, baseSatY - (s + 1) * L.segStep, sw0, segH);
+      }
+      if (satSegs > 6) {
+        ctx.fillStyle = '#f59e0b';
+        for (let s = 6, lim = Math.min(9, satSegs); s < lim; s++) ctx.fillRect(sx0, baseSatY - (s + 1) * L.segStep, sw0, segH);
+      }
+      if (satSegs > 9) {
+        ctx.fillStyle = '#ef4444';
+        for (let s = 9; s < satSegs; s++) ctx.fillRect(sx0, baseSatY - (s + 1) * L.segStep, sw0, segH);
       }
       const vals = [0.6 + this.energy * 0.35, 0.55 + this.bass * 0.3, 0.38, 0.5 + this.mid * 0.3, 0.52, 0.62 + this.high * 0.3, 0.25];
-      for (let i = 0; i < 7; i++) {
-        this._drawKnobDynamic(ctx, wx + (ww / 7) * (i + 0.5), knobY, kr, vals[i], '#ef4444', 'neve');
-      }
+      this._drawKnobRowDynamic(ctx, wx, ww, 7, knobY, kr, vals, '#ef4444', 'neve');
     } else if (mode === 'meq-api5500') {
-      this._drawGlassSpectrumDynamic(ctx, wx, wy, scopeW, wh, cfg.accent, eqGains, eqFreqs, eqQs);
+      this._drawGlassSpectrumDynamic(ctx, wx, wy, scopeW, wh, cfg.accent, eqGains, eqFreqs, eqQs, null, 0, MEQ_BAR_FILL[mode]);
       this._drawAnalogVUDynamic(ctx, wx + scopeW + 14, wy, L.vuW, wh, Math.min(1, this.bass * 1.4 + this.energy * 0.4));
       this._drawAnalogVUDynamic(ctx, wx + scopeW + 24 + L.vuW, wy, L.vuW, wh, Math.min(1, this.high * 1.2 + this.energy * 0.5));
       const vals = [0.5 + this.bass * 0.35, 0.5 + this.mid * 0.3, 0.5 + this.mid * 0.25, 0.5 + this.high * 0.35, 0.65, 0.80];
-      for (let i = 0; i < 6; i++) {
-        this._drawKnobDynamic(ctx, wx + (ww / 6) * (i + 0.5), knobY, kr, vals[i], '#f59e0b', 'bakelite');
-      }
+      this._drawKnobRowDynamic(ctx, wx, ww, 6, knobY, kr, vals, '#f59e0b', 'bakelite');
     } else {
       this._drawGlassSpectrumDynamic(ctx, wx, wy, scopeW, wh, '#fbbf24', eqGains, eqFreqs, eqQs,
-        (hz) => Math.sin(Math.log2(hz / 250)) * this.energy * 3.5);
-      for (let t = 0; t < 4; t++) {
-        this._drawTubeDynamic(ctx, wx + scopeW - 34 - t * 42, wy + 28, 15, '#fbbf24', t % 2 === 0 ? this.energy : this.bass);
+        MEQ_MANLEY_W, this.energy, '#fbbf245a');
+      const sp = this._getTubeSprite(15, '#fbbf24', dpr);
+      const aEven = 0.55 + Math.min(1, Math.max(0, this.energy)) * 0.45;
+      const aOdd = 0.55 + Math.min(1, Math.max(0, this.bass)) * 0.45;
+      const ty = wy + 28;
+      if (sp) {
+        ctx.globalAlpha = aEven;
+        ctx.drawImage(sp.canvas, wx + scopeW - 34 - sp.half, ty - sp.half, sp.size, sp.size);
+        ctx.drawImage(sp.canvas, wx + scopeW - 34 - 84 - sp.half, ty - sp.half, sp.size, sp.size);
+        ctx.globalAlpha = aOdd;
+        ctx.drawImage(sp.canvas, wx + scopeW - 34 - 42 - sp.half, ty - sp.half, sp.size, sp.size);
+        ctx.drawImage(sp.canvas, wx + scopeW - 34 - 126 - sp.half, ty - sp.half, sp.size, sp.size);
+        ctx.globalAlpha = 0.92;
+        ctx.fillStyle = 'rgba(255,255,255,0.92)';
+        for (let t = 0; t < 4; t++) ctx.fillRect(wx + scopeW - 34 - t * 42 - 2.1, ty - 5.4, 4.2, 10.8);
+        ctx.strokeStyle = 'rgba(255,200,120,0.45)'; ctx.lineWidth = 1;
+        for (let t = 0; t < 4; t++) ctx.strokeRect(wx + scopeW - 34 - t * 42 - 6.3, ty - 6.6, 12.6, 13.2);
+        ctx.globalAlpha = 1;
+      } else {
+        for (let t = 0; t < 4; t++) {
+          this._drawTubeDynamic(ctx, wx + scopeW - 34 - t * 42, ty, 15, '#fbbf24', t % 2 === 0 ? this.energy : this.bass, dpr);
+        }
       }
       this._drawAnalogVUDynamic(ctx, wx + scopeW + 16, wy, ww - scopeW - 16, wh, Math.min(1, this.energy * 1.35));
-      for (let i = 0; i < 8; i++) {
-        this._drawKnobDynamic(ctx, wx + (ww / 8) * (i + 0.5), knobY, kr, 0.35 + this.bands[i * 4] * 0.6, '#d97706', 'gold');
-      }
+      const vals = [
+        0.35 + this.bands[0] * 0.6, 0.35 + this.bands[4] * 0.6,
+        0.35 + this.bands[8] * 0.6, 0.35 + this.bands[12] * 0.6,
+        0.35 + this.bands[16] * 0.6, 0.35 + this.bands[20] * 0.6,
+        0.35 + this.bands[24] * 0.6, 0.35 + this.bands[28] * 0.6,
+      ];
+      this._drawKnobRowDynamic(ctx, wx, ww, 8, knobY, kr, vals, '#d97706', 'gold');
     }
   }
 
@@ -1249,7 +1481,20 @@ export class MasteringEqSuite {
       pctx.font = `700 10px ${SANS}`; pctx.fillStyle = '#8ef4ff';
       pctx.fillText('⏻', pwrX, footMidY + 5.5);
 
-      return { gx, gy, gw, gh, zeroY, meterX, meterW, encStart, encSpan, footMidY, kr };
+      const msCurveX = Float32Array.from({ length: MS_FFT_BINS + 1 }, (_, i) => gx + (i / MS_FFT_BINS) * gw);
+      const msFftX = Float32Array.from({ length: MS_FFT_BINS }, (_, i) => gx + MS_FFT_U[i] * gw);
+      const kBase = `${gy | 0}:${gh | 0}`;
+      return {
+        gx, gy, gw, gh, zeroY, meterX, meterW, encStart, encSpan, footMidY, kr,
+        msCurveX, msFftX,
+        fftGradKey: `msfft:${kBase}`,
+        sideGradKey: `mss:${kBase}`,
+        midGradKey: `msm:${kBase}`,
+        mtrGradKey: `msmtr:${kBase}`,
+        node2750X: gx + MS_NODE_U_2750 * gw,
+        node175X: gx + MS_NODE_U_175 * gw,
+        node5800X: gx + MS_NODE_U_5800 * gw,
+      };
     };
 
     const entry = deckPlateCache.getOrRender({ presetId, w, h, dpr, variantKey: 'v1' }, drawStaticPlate);
@@ -1262,40 +1507,44 @@ export class MasteringEqSuite {
     }
 
     // Stage 2: Dynamic FFT fill, Mid/Side transfer curves, vertical meter, dB text & encoder arcs/pointers
-    const { gx, gy, gw, gh, zeroY, meterX, meterW, encStart, encSpan, footMidY, kr } = L;
-    const freqToX = (hz) => gx + ((Math.log10(Math.max(20, hz)) - logMin) / logSpan) * gw;
-    const dbToY = (db) => zeroY - (db / 12) * (gh * 0.44);
-
-    ctx.save();
-    ctx.beginPath(); ctx.roundRect(gx, gy, gw, gh, 6); ctx.clip();
+    const { gx, gy, gw, gh, zeroY, meterX, meterW, encStart, encSpan, footMidY, kr, msCurveX, msFftX } = L;
+    const dbScale = (gh * 0.44) / 12;
 
     const spec = data?.specSmooth || data?.spec;
-    const nBins = 112;
-    if (!this._msFftX || this._msFftX.length !== nBins) {
-      this._msFftX = new Float32Array(nBins);
+    const nBins = MS_FFT_BINS;
+    if (!this._msFftY || this._msFftY.length !== nBins) {
       this._msFftY = new Float32Array(nBins);
     }
-    ctx.beginPath();
-    ctx.moveTo(gx, gy + gh);
-    for (let i = 0; i < nBins; i++) {
-      const u = i / (nBins - 1);
-      let v = 0;
-      if (spec && spec.length > 32) {
-        const idx = Math.min(spec.length - 1, Math.max(1, Math.floor(Math.pow(u, 1.85) * spec.length * 0.72)));
-        v = Math.min(1, spec[idx] * 1.15);
-      } else {
-        const b = Math.min(31, Math.floor(u * 31));
-        v = this.bands[b] * (0.75 + 0.25 * Math.sin(i * 2.7 + this.time * 4.5));
+    const useSpec = spec && spec.length > 32;
+    if (useSpec && this._msFftSpecLen !== spec.length) {
+      this._msFftSpecLen = spec.length;
+      const maxIdx = spec.length - 1;
+      const span = spec.length * 0.72;
+      for (let i = 0; i < nBins; i++) {
+        this._msFftIdx[i] = Math.min(maxIdx, Math.max(1, (MS_FFT_POW[i] * span) | 0));
       }
-      const px = gx + u * gw;
-      const py = gy + gh - v * gh * 0.72;
-      this._msFftX[i] = px;
-      this._msFftY[i] = py;
-      ctx.lineTo(px, py);
     }
-    ctx.lineTo(gx + gw, gy + gh);
+    const baseBot = gy + gh;
+    const fftH = gh * 0.72;
+    const tPh = this.time * 4.5;
+    ctx.beginPath();
+    ctx.moveTo(gx, baseBot);
+    for (let i = 0; i < nBins; i++) {
+      let v;
+      if (useSpec) {
+        const s = spec[this._msFftIdx[i]] * 1.15;
+        v = s > 1 ? 1 : s < 0 ? 0 : s;
+      } else {
+        const b = Math.min(31, (MS_FFT_U[i] * 31) | 0);
+        v = this.bands[b] * (0.75 + 0.25 * Math.sin(i * 2.7 + tPh));
+      }
+      const py = baseBot - v * fftH;
+      this._msFftY[i] = py;
+      ctx.lineTo(msFftX[i], py);
+    }
+    ctx.lineTo(gx + gw, baseBot);
     ctx.closePath();
-    ctx.fillStyle = this._getDynGrad(ctx, `msfft:${gy | 0}:${gh | 0}`, () => {
+    ctx.fillStyle = this._getDynGrad(ctx, L.fftGradKey, () => {
       const fg = ctx.createLinearGradient(0, gy + gh * 0.22, 0, gy + gh);
       fg.addColorStop(0, 'rgba(206, 214, 226, 0.22)');
       fg.addColorStop(1, 'rgba(64, 72, 86, 0.03)');
@@ -1304,10 +1553,8 @@ export class MasteringEqSuite {
     ctx.fill();
 
     ctx.beginPath();
-    for (let i = 0; i < nBins; i++) {
-      if (i === 0) ctx.moveTo(this._msFftX[i], this._msFftY[i]);
-      else ctx.lineTo(this._msFftX[i], this._msFftY[i]);
-    }
+    ctx.moveTo(msFftX[0], this._msFftY[0]);
+    for (let i = 1; i < nBins; i++) ctx.lineTo(msFftX[i], this._msFftY[i]);
     ctx.strokeStyle = 'rgba(218, 226, 238, 0.56)';
     ctx.lineWidth = 1.05;
     ctx.stroke();
@@ -1318,27 +1565,34 @@ export class MasteringEqSuite {
       const sideCut = -10.8 + this.sideRms * 2.2;
       const sideDip = -2.4 - this.midRms * 2.6;
 
-      const evalMidDb = (hz) => {
-        const octBell = Math.log2(hz / 175);
-        const octShelf = Math.log2(hz / 4800);
-        const base = midBellGain * Math.exp(-(octBell * octBell) * 1.05) + midAirGain / (1 + Math.exp(-octShelf * 2.3));
-        const userEq = eqGains ? this._evalEqDb(eqGains, eqFreqs, eqQs, hz) * 0.45 : 0;
-        return Math.max(-12, Math.min(12, base + userEq));
-      };
-      const evalSideDb = (hz) => {
-        const octLo = Math.log2(hz / 42);
-        const octDip = Math.log2(hz / 2750);
-        return Math.max(-12, Math.min(12, sideCut / (1 + Math.exp(octLo * 2.4)) + sideDip * Math.exp(-(octDip * octDip) * 1.45)));
-      };
+      let userEqArr = null;
+      if (eqGains) {
+        const msKey = `${eqGains[0] || 0},${eqGains[1] || 0},${eqGains[2] || 0},${eqGains[3] || 0},${eqGains[4] || 0}|${eqFreqs ? eqFreqs.join(',') : ''}|${eqQs ? eqQs.join(',') : ''}`;
+        if (msKey !== this._msEqKey) {
+          this._msEqKey = msKey;
+          for (let i = 0; i <= MS_FFT_BINS; i++) {
+            this._msEqVals[i] = this._evalEqDb(eqGains, eqFreqs, eqQs, MS_CURVE_HZ[i]) * 0.45;
+          }
+        }
+        userEqArr = this._msEqVals;
+      }
 
-      const renderCurve = (evalFn, strokeHex, glowRgba, gradKey, fillStrong, fillSoft, nodeFreqs) => {
+      const sideY = this._msSideY;
+      const midY = this._msMidY;
+      for (let i = 0; i <= MS_FFT_BINS; i++) {
+        let sdb = sideCut * MS_SIDE_LO_W[i] + sideDip * MS_SIDE_DIP_W[i];
+        if (sdb > 12) sdb = 12; else if (sdb < -12) sdb = -12;
+        sideY[i] = zeroY - sdb * dbScale;
+
+        let mdb = midBellGain * MS_MID_BELL_W[i] + midAirGain * MS_MID_SHELF_W[i] + (userEqArr ? userEqArr[i] : 0);
+        if (mdb > 12) mdb = 12; else if (mdb < -12) mdb = -12;
+        midY[i] = zeroY - mdb * dbScale;
+      }
+
+      const renderCachedCurve = (yArr, strokeHex, glowRgba, gradKey, fillStrong, fillSoft, nodePairs) => {
         ctx.beginPath();
         ctx.moveTo(gx, zeroY);
-        for (let i = 0; i <= 112; i++) {
-          const u = i / 112;
-          const hz = Math.pow(10, logMin + u * logSpan);
-          ctx.lineTo(gx + u * gw, dbToY(evalFn(hz)));
-        }
+        for (let i = 0; i <= MS_FFT_BINS; i++) ctx.lineTo(msCurveX[i], yArr[i]);
         ctx.lineTo(gx + gw, zeroY);
         ctx.closePath();
         ctx.fillStyle = this._getDynGrad(ctx, gradKey, () => {
@@ -1351,34 +1605,36 @@ export class MasteringEqSuite {
         ctx.fill();
 
         ctx.beginPath();
-        for (let i = 0; i <= 112; i++) {
-          const u = i / 112;
-          const hz = Math.pow(10, logMin + u * logSpan);
-          const px = gx + u * gw;
-          const py = dbToY(evalFn(hz));
-          if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-        }
+        ctx.moveTo(msCurveX[0], yArr[0]);
+        for (let i = 1; i <= MS_FFT_BINS; i++) ctx.lineTo(msCurveX[i], yArr[i]);
         ctx.strokeStyle = glowRgba; ctx.lineWidth = 6.5; ctx.stroke();
         ctx.strokeStyle = strokeHex; ctx.lineWidth = 2.2; ctx.stroke();
 
-        for (const nf of nodeFreqs) {
-          const nx = freqToX(nf);
-          const ny = dbToY(evalFn(nf));
-          ctx.fillStyle = '#0b1018';
-          ctx.beginPath(); ctx.arc(nx, ny, 5.5, 0, Math.PI * 2); ctx.fill();
-          ctx.strokeStyle = strokeHex; ctx.lineWidth = 2.4; ctx.stroke();
+        ctx.fillStyle = '#0b1018';
+        ctx.strokeStyle = strokeHex;
+        ctx.lineWidth = 2.4;
+        for (let k = 0; k < nodePairs.length; k++) {
+          const nx = nodePairs[k][0];
+          const ny = nodePairs[k][1];
+          ctx.beginPath(); ctx.arc(nx, ny, 5.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
         }
       };
 
-      renderCurve(evalSideDb, '#f44bb6', 'rgba(244, 75, 182, 0.28)', `mss:${gy | 0}:${gh | 0}`, 'rgba(232, 62, 168, 0.44)', 'rgba(232, 62, 168, 0.05)', [2750]);
-      renderCurve(evalMidDb, '#42e8ff', 'rgba(66, 232, 255, 0.30)', `msm:${gy | 0}:${gh | 0}`, 'rgba(54, 224, 248, 0.38)', 'rgba(54, 224, 248, 0.05)', [175, 5800]);
+      const s2750 = Math.max(-12, Math.min(12, sideCut / (1 + Math.exp(Math.log2(2750 / 42) * 2.4)) + sideDip));
+      const m175 = Math.max(-12, Math.min(12, midBellGain + midAirGain / (1 + Math.exp(-Math.log2(175 / 4800) * 2.3)) + (eqGains ? this._evalEqDb(eqGains, eqFreqs, eqQs, 175) * 0.45 : 0)));
+      const o58 = Math.log2(5800 / 175);
+      const m5800 = Math.max(-12, Math.min(12, midBellGain * Math.exp(-(o58 * o58) * 1.05) + midAirGain / (1 + Math.exp(-Math.log2(5800 / 4800) * 2.3)) + (eqGains ? this._evalEqDb(eqGains, eqFreqs, eqQs, 5800) * 0.45 : 0)));
+
+      renderCachedCurve(sideY, '#f44bb6', 'rgba(244, 75, 182, 0.28)', L.sideGradKey, 'rgba(232, 62, 168, 0.44)', 'rgba(232, 62, 168, 0.05)',
+        [[L.node2750X, zeroY - s2750 * dbScale]]);
+      renderCachedCurve(midY, '#42e8ff', 'rgba(66, 232, 255, 0.30)', L.midGradKey, 'rgba(54, 224, 248, 0.38)', 'rgba(54, 224, 248, 0.05)',
+        [[L.node175X, zeroY - m175 * dbScale], [L.node5800X, zeroY - m5800 * dbScale]]);
     }
-    ctx.restore();
 
     // Right stereo output meter
     const outLv = Math.min(0.95, Math.max(0.16, this.energy * 0.92 + this.midRms * 0.28));
     const fillH = outLv * (gh - 8);
-    ctx.fillStyle = this._getDynGrad(ctx, `msmtr:${gy | 0}:${gh | 0}`, () => {
+    ctx.fillStyle = this._getDynGrad(ctx, L.mtrGradKey, () => {
       const g = ctx.createLinearGradient(0, gy, 0, gy + gh);
       g.addColorStop(0, '#67f2ff'); g.addColorStop(0.55, '#22b8e8'); g.addColorStop(1, '#104b82');
       return g;
@@ -1400,18 +1656,27 @@ export class MasteringEqSuite {
       [0.62 + this.high * 0.28, 'rgba(180,190,206,0.55)'],
     ];
     ctx.lineCap = 'round';
+    ctx.lineWidth = 2.6;
     for (let i = 0; i < 4; i++) {
       const ecx = encStart + ((i + 0.5) / 4) * encSpan;
       const ecy = footMidY + 2;
       const ang = 0.75 * Math.PI + Math.min(1, Math.max(0, encVals[i][0])) * 1.5 * Math.PI;
-      ctx.strokeStyle = encVals[i][1]; ctx.lineWidth = 2.6;
+      ctx.strokeStyle = encVals[i][1];
       ctx.beginPath(); ctx.arc(ecx, ecy, kr + 3.5, 0.75 * Math.PI, ang); ctx.stroke();
-      ctx.strokeStyle = '#f8fafc'; ctx.lineWidth = 2.0;
-      ctx.beginPath();
-      ctx.moveTo(ecx + Math.cos(ang) * kr * 0.35, ecy + Math.sin(ang) * kr * 0.35);
-      ctx.lineTo(ecx + Math.cos(ang) * kr * 0.86, ecy + Math.sin(ang) * kr * 0.86);
-      ctx.stroke();
     }
+    ctx.strokeStyle = '#f8fafc';
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    for (let i = 0; i < 4; i++) {
+      const ecx = encStart + ((i + 0.5) / 4) * encSpan;
+      const ecy = footMidY + 2;
+      const ang = 0.75 * Math.PI + Math.min(1, Math.max(0, encVals[i][0])) * 1.5 * Math.PI;
+      const ca = Math.cos(ang), sa = Math.sin(ang);
+      ctx.moveTo(ecx + ca * kr * 0.35, ecy + sa * kr * 0.35);
+      ctx.lineTo(ecx + ca * kr * 0.86, ecy + sa * kr * 0.86);
+    }
+    ctx.stroke();
+    ctx.lineCap = 'butt';
   }
 
   render(ctx, w, h, mode, data, trackTitle, dt = 0.016, eqGains = null, eqFreqs = null, eqQs = null) {

@@ -52,6 +52,7 @@ import {
   PLAYSTATION_COLOR_PATHS,
 } from './brand-emblems.js';
 import {
+  VALID_EQ_MODES,
   EQ_MODE_META,
   EQ_BIN_COUNT,
   normalizeEqMode,
@@ -266,6 +267,7 @@ const DOM = {
   perfFps: $('perfFps'),
   perfEngine: $('perfEngine'),
   perfGpu: $('perfGpu'),
+  liveTelemetryPill: $('liveTelemetryPill'),
   brandBars: Array.from(document.querySelectorAll('#topbar .brand-glyph i')),
   topInputMeter: $('topInputMeter'),
   statusDot: $('statusDot'),
@@ -392,11 +394,122 @@ function readPresetFromHash() {
   }
 }
 
+const STUDIO_STATE_STORAGE_KEY = 'sonora.studioState.v2';
+const STUDIO_STATE_DEFAULTS = Object.freeze({
+  schemaVersion: 2,
+  presetId: DEFAULT_HERO_PRESET_ID,
+  colorTintHex: null,
+  colorTintStrength: 0.42,
+  eqMode: 'preset',
+  exposure: 1.0,
+  bloom: 1.0,
+});
+
+function sanitizeStudioColorHex(val) {
+  if (typeof val !== 'string') return null;
+  const trimmed = val.trim();
+  return /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(trimmed) ? trimmed : null;
+}
+
+function validateStudioNumber(val, min, max, fallback) {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;
+  if (val < min || val > max) return fallback;
+  return val;
+}
+
+function clampStudioNumber(val, min, max, fallback) {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;
+  return Math.max(min, Math.min(max, val));
+}
+
+function normalizeStudioEqModeStrict(raw, legacyShowEqLine = null) {
+  if (typeof raw === 'string') {
+    const clean = raw.trim().toLowerCase();
+    if (clean === 'precision') return 'trace';
+    if (VALID_EQ_MODES.includes(clean)) {
+      if (clean === 'off' && legacyShowEqLine === true) return 'preset';
+      return clean;
+    }
+  }
+  if (legacyShowEqLine === false) return 'off';
+  return STUDIO_STATE_DEFAULTS.eqMode;
+}
+
+function loadStudioStateV2() {
+  try {
+    const raw = localStorage.getItem(STUDIO_STATE_STORAGE_KEY);
+    if (raw !== null) {
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || parsed.schemaVersion !== 2) {
+        return { ...STUDIO_STATE_DEFAULTS };
+      }
+      const presetRaw = typeof parsed.presetId === 'string' && parsed.presetId.trim().length > 0
+        ? parsed.presetId.trim()
+        : null;
+      return {
+        schemaVersion: 2,
+        presetId: presetRaw ? normalizePresetId(presetRaw) : STUDIO_STATE_DEFAULTS.presetId,
+        colorTintHex: sanitizeStudioColorHex(parsed.colorTintHex),
+        colorTintStrength: validateStudioNumber(parsed.colorTintStrength, 0, 0.85, STUDIO_STATE_DEFAULTS.colorTintStrength),
+        eqMode: normalizeStudioEqModeStrict(parsed.eqMode),
+        exposure: validateStudioNumber(parsed.exposure, 0.4, 2.0, STUDIO_STATE_DEFAULTS.exposure),
+        bloom: validateStudioNumber(parsed.bloom, 0, 2.0, STUDIO_STATE_DEFAULTS.bloom),
+      };
+    }
+
+    // Migrate smoothly from legacy sonora.* keys when sonora.studioState.v2 is absent
+    const legacyPreset = store.get('sonora.preset', null);
+    const legacyPresetStr = typeof legacyPreset === 'string' && legacyPreset.trim().length > 0
+      ? legacyPreset.trim()
+      : null;
+    const legacyMode = store.get('sonora.eqMode', null);
+    const legacyStyle = store.get('sonora.eqLineStyle', 'off');
+    const legacyShowRaw = store.get('sonora.showEqLine', true);
+    const legacyShow = typeof legacyShowRaw === 'boolean' ? legacyShowRaw : null;
+    const migratedEqMode = (typeof legacyMode === 'string' && legacyMode.trim().length > 0)
+      ? normalizeStudioEqModeStrict(legacyMode)
+      : normalizeStudioEqModeStrict(legacyStyle, legacyShow);
+
+    return {
+      schemaVersion: 2,
+      presetId: legacyPresetStr ? normalizePresetId(legacyPresetStr) : STUDIO_STATE_DEFAULTS.presetId,
+      colorTintHex: sanitizeStudioColorHex(store.get('sonora.colorTintHex', null)),
+      colorTintStrength: validateStudioNumber(store.get('sonora.colorTintStrength', STUDIO_STATE_DEFAULTS.colorTintStrength), 0, 0.85, STUDIO_STATE_DEFAULTS.colorTintStrength),
+      eqMode: migratedEqMode,
+      exposure: validateStudioNumber(store.get('sonora.stageExp', STUDIO_STATE_DEFAULTS.exposure), 0.4, 2.0, STUDIO_STATE_DEFAULTS.exposure),
+      bloom: validateStudioNumber(store.get('sonora.stageBloom', STUDIO_STATE_DEFAULTS.bloom), 0, 2.0, STUDIO_STATE_DEFAULTS.bloom),
+    };
+  } catch {
+    return { ...STUDIO_STATE_DEFAULTS };
+  }
+}
+
+function saveStudioStateV2() {
+  try {
+    const presetRaw = typeof state.presetId === 'string' && state.presetId.trim().length > 0
+      ? normalizePresetId(state.presetId.trim())
+      : STUDIO_STATE_DEFAULTS.presetId;
+    const payload = {
+      schemaVersion: 2,
+      presetId: presetRaw,
+      colorTintHex: sanitizeStudioColorHex(state.colorTintHex),
+      colorTintStrength: clampStudioNumber(state.colorTintStrength, 0, 0.85, STUDIO_STATE_DEFAULTS.colorTintStrength),
+      eqMode: normalizeStudioEqModeStrict(state.eqMode),
+      exposure: clampStudioNumber(state.stageExp, 0.4, 2.0, STUDIO_STATE_DEFAULTS.exposure),
+      bloom: clampStudioNumber(state.stageBloom, 0, 2.0, STUDIO_STATE_DEFAULTS.bloom),
+    };
+    localStorage.setItem(STUDIO_STATE_STORAGE_KEY, JSON.stringify(payload));
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
 const hashInitPreset = readPresetFromHash();
-const rawSavedPreset = store.get('sonora.preset', null);
+const studioStateV2 = loadStudioStateV2();
 const initialPresetId = hashInitPreset
   ? normalizePresetId(hashInitPreset)
-  : (rawSavedPreset ? normalizePresetId(rawSavedPreset) : DEFAULT_HERO_PRESET_ID);
+  : studioStateV2.presetId;
 
 const state = {
   presetId: initialPresetId,
@@ -447,23 +560,16 @@ const state = {
   monitorMode: store.get('sonora.monitor', 'stereo'),
   glQuality: store.get('sonora.glQuality', 1.5),
   lightRig: store.get('sonora.lightRig', 'studio'),
-  stageExp: store.get('sonora.stageExp', 1.0),
-  stageBloom: store.get('sonora.stageBloom', 1.0),
-  colorTintHex: store.get('sonora.colorTintHex', ''),
-  colorTintStrength: store.get('sonora.colorTintStrength', 0.42),
-  eqMode: (() => {
-    const savedMode = store.get('sonora.eqMode', null);
-    if (savedMode !== null && savedMode !== undefined && savedMode !== '') {
-      return normalizeEqMode(savedMode);
-    }
-    const legacyStyle = store.get('sonora.eqLineStyle', 'off');
-    const legacyShow = store.get('sonora.showEqLine', true);
-    return normalizeEqMode(legacyStyle, legacyShow);
-  })(),
+  stageExp: studioStateV2.exposure,
+  stageBloom: studioStateV2.bloom,
+  colorTintHex: studioStateV2.colorTintHex || '',
+  colorTintStrength: studioStateV2.colorTintStrength,
+  eqMode: studioStateV2.eqMode,
   eqLineStyle: 'preset',
   loupeEnabled: store.get('sonora.loupe', true),
   showEqLine: true,
   perfHudOn: store.get('sonora.perfHud', false),
+  liveTelemetryPillOn: false,
   keepAwake: store.get('sonora.keepAwake', true),
   driftOn: false,
   driftSeconds: store.get('sonora.driftSec', 30),
@@ -993,7 +1099,7 @@ function parseTintHex(hex, out = null) {
 }
 
 function setColorTint(hex = '', strength = null, { silent = false } = {}) {
-  const cleanHex = typeof hex === 'string' && /^#[0-9a-f]{3,6}$/i.test(hex.trim()) ? hex.trim() : '';
+  const cleanHex = sanitizeStudioColorHex(hex) || '';
   const str = strength !== null && Number.isFinite(Number(strength))
     ? Math.max(0, Math.min(0.80, Number(strength)))
     : state.colorTintStrength;
@@ -1001,6 +1107,7 @@ function setColorTint(hex = '', strength = null, { silent = false } = {}) {
   state.colorTintStrength = str;
   store.set('sonora.colorTintHex', state.colorTintHex);
   store.set('sonora.colorTintStrength', state.colorTintStrength);
+  saveStudioStateV2();
 
   const effStrength = state.colorTintHex ? state.colorTintStrength : 0;
   cinemaEngine.setColorTint?.(state.colorTintHex || null, effStrength);
@@ -1040,6 +1147,22 @@ function setColorTint(hex = '', strength = null, { silent = false } = {}) {
   return { hex: state.colorTintHex || null, strength: effStrength };
 }
 
+function setColorTrayOpen(open) {
+  const btnColorTray = $('btnColorTray');
+  const colorPopover = $('colorTrayPopover');
+  if (!btnColorTray || !colorPopover) return false;
+  const willOpen = Boolean(open);
+  colorPopover.classList.toggle('hidden', !willOpen);
+  btnColorTray.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+  return willOpen;
+}
+
+function toggleColorTray() {
+  const colorPopover = $('colorTrayPopover');
+  if (!colorPopover) return false;
+  return setColorTrayOpen(colorPopover.classList.contains('hidden'));
+}
+
 function setEqMode(mode = 'preset', { silent = false } = {}) {
   const routing = resolveEqRouting(mode);
   const clean = routing.eqMode;
@@ -1050,6 +1173,7 @@ function setEqMode(mode = 'preset', { silent = false } = {}) {
   store.set('sonora.eqMode', clean);
   store.set('sonora.eqLineStyle', clean);
   store.set('sonora.showEqLine', routing.allowPresetBuiltInEq);
+  saveStudioStateV2();
 
   // Single-source-of-truth engine routing:
   // built-in preset bottom EQ lines render ONLY when eqMode === 'preset' (100% suppressed for 'off' & custom styles!)
@@ -1094,6 +1218,16 @@ function setEqMode(mode = 'preset', { silent = false } = {}) {
     toast(`EQ Line: ${meta.label}`);
   }
   return clean;
+}
+
+function cycleEqMode() {
+  const cur = normalizeEqMode(state.eqMode);
+  const idx = VALID_EQ_MODES.indexOf(cur);
+  const nextMode = VALID_EQ_MODES[(idx + 1) % VALID_EQ_MODES.length];
+  setEqMode(nextMode, { silent: true });
+  const meta = EQ_MODE_META[nextMode] || EQ_MODE_META.preset;
+  toast(`EQ Line: ${meta.label}`);
+  return nextMode;
 }
 
 function setEqLineStyle(style = 'off', opts = {}) {
@@ -1322,6 +1456,7 @@ function applyPreset(id, { silent = false, allowArchived = false, includeArchive
   const mountSeq = ++applyMountSeq;
   state.presetId = p.id;
   store.set('sonora.preset', p.id);
+  saveStudioStateV2();
 
   // Track up to 24 most recently launched visuals for Quick Access in Visuals Atlas
   if (!Array.isArray(state.recents)) state.recents = [];
@@ -1716,14 +1851,18 @@ function setStageLighting(opts = {}, { silent = false } = {}) {
     state.lightRig = opts.rig;
     store.set('sonora.lightRig', state.lightRig);
   }
+  let syncStudioState = false;
   if (typeof opts.exposure === 'number' && !Number.isNaN(opts.exposure)) {
     state.stageExp = Math.max(0.5, Math.min(1.65, opts.exposure));
     store.set('sonora.stageExp', state.stageExp);
+    syncStudioState = true;
   }
   if (typeof opts.bloom === 'number' && !Number.isNaN(opts.bloom)) {
     state.stageBloom = Math.max(0, Math.min(1.6, opts.bloom));
     store.set('sonora.stageBloom', state.stageBloom);
+    syncStudioState = true;
   }
+  if (syncStudioState) saveStudioStateV2();
   ambientBackdrop.setStageLighting({
     rig: state.lightRig,
     exposure: state.stageExp,
@@ -4673,6 +4812,7 @@ function closeAllOverlays() {
   closeHelp();
   closeDrawer();
   toggleTuningConsole(false);
+  setColorTrayOpen(false);
 }
 
 let idleTimer = null;
@@ -4772,24 +4912,27 @@ function fmtTime(sec) {
 const SHORTCUTS = [
   ['Q', 'Open Audio Input & Capture Hub'],
   ['Ctrl + K', 'Instant Command Palette'],
-  ['G', 'Browse Visuals, Hardware Decks & 3D Worlds'],
+  ['G / V', 'Browse Visuals, Hardware Decks & 3D Worlds'],
   ['W', 'Jump to 3D Worlds & GLSL Studio'],
   ['U', 'Cycle Workspace (Studio / Console / Meters / Minimal)'],
-  ['E', 'Toggle Parametric EQ & Mastering Rack'],
+  ['E', 'Cycle Unified EQ Line Mode'],
+  ['Shift + E', 'Toggle Parametric EQ & Mastering Rack'],
   ['A', 'Master A/B Dry vs Processed Compare'],
-  ['C', 'Cycle Acoustic Space Convolver'],
+  ['C', 'Toggle Stage Color Tint Tray'],
+  ['Shift + C', 'Cycle Acoustic Space Convolver'],
   ['H', 'Show / hide Hardware Deck Faceplate controls'],
   ['1 – 9', 'Select presets 1–9'],
-  ['← / →', 'Previous / next visual'],
+  ['[ / ] or ← / →', 'Previous / next visual'],
   ['I', 'Toggle Studio Settings & MIDI Drawer'],
   ['B', 'Toggle 58 Hz Sub-Bass Contour'],
   ['X', 'Freeze / unfreeze spectrum reference'],
   ['Alt + Click', 'Pin frequency/dB reference crosshair'],
   ['P', 'Toggle Live FPS & GPU HUD'],
+  ['Shift + G', 'Toggle Live Telemetry Micro-Pill'],
   ['L', 'Cycle Theme (Dark / Light / Aero / Vista / Win 8 / Metro / Amber / Pip-Boy)'],
   ['R / D', 'Randomize visual / Auto-Drift slideshow'],
   ['Space', 'Play / pause Audio File or Test Signal'],
-  ['S / V', 'Save PNG snapshot / Record 60fps WebM'],
+  ['S / Shift + V', 'Save PNG snapshot / Record 60fps WebM'],
   ['F', 'Toggle Fullscreen'],
 ];
 
@@ -4896,17 +5039,21 @@ window.addEventListener('keydown', (e) => {
     }
   }
 
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+
   let ae = document.activeElement;
   if (ae && ae !== document.body && ae.closest('.overlay:not(.open), .drawer:not(.open), .hidden')) {
     ae.blur();
     ae = document.activeElement;
   }
   const tag = ae?.tagName;
+  const isEditable = Boolean(ae?.isContentEditable || ae?.getAttribute?.('contenteditable') === '' || ae?.getAttribute?.('contenteditable') === 'true');
   const nonText = tag === 'INPUT' && /^(range|checkbox|radio|button|color)$/.test(ae.type);
   if (nonText) {
     if (e.key.startsWith('Arrow') || e.key === 'Home' || e.key === 'End' || e.key === 'PageUp' || e.key === 'PageDown') return;
-    if (e.key === ' ' || e.key === 'Escape') ae.blur();
-  } else if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') {
+    if (e.key === 'Escape') { ae.blur(); return; }
+    if (e.key === ' ') ae.blur();
+  } else if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || isEditable) {
     if (e.key === 'Escape') ae.blur();
     return;
   }
@@ -4918,18 +5065,42 @@ window.addEventListener('keydown', (e) => {
   }
 
   switch (e.key) {
-    case 'ArrowRight': stepPreset(1); break;
-    case 'ArrowLeft':  stepPreset(-1); break;
+    case '[':
+    case 'ArrowLeft':
+      stepPreset(-1);
+      break;
+    case ']':
+    case 'ArrowRight':
+      stepPreset(1);
+      break;
     case 'u': case 'U': cycleUIShell(); break;
-    case 'g': case 'G': $('gallery').classList.contains('open') ? closeGallery() : openGallery(); break;
+    case 'g': case 'G':
+      if (e.shiftKey) {
+        setLiveTelemetryPill(!state.liveTelemetryPillOn);
+      } else {
+        $('gallery').classList.contains('open') ? closeGallery() : openGallery();
+      }
+      break;
     case 'w': case 'W':
       ($('gallery').classList.contains('open') && state.category === '3D Worlds')
         ? closeGallery()
         : openGallery('3D Worlds');
       break;
-    case 'e': case 'E': toggleTuningConsole(); break;
+    case 'e': case 'E':
+      if (e.shiftKey) {
+        toggleTuningConsole();
+      } else {
+        cycleEqMode();
+      }
+      break;
     case 'a': case 'A': setMasterBypass(!state.masterBypass); break;
-    case 'c': case 'C': cycleSoundfield(); break;
+    case 'c': case 'C':
+      if (e.shiftKey) {
+        cycleSoundfield();
+      } else {
+        toggleColorTray();
+      }
+      break;
     case 'h': case 'H': setDeckPanel(!state.deckControls); break;
     case 'i': case 'I': case ',': $('drawer').classList.contains('open') ? closeDrawer() : openDrawer('visual'); break;
     case 'q': case 'Q': DOM.sourceModal.classList.contains('open') ? closeSourceModal() : openSourceModal(); break;
@@ -4941,10 +5112,18 @@ window.addEventListener('keydown', (e) => {
     case 'd': case 'D': setDrift(!state.driftOn); break;
     case ' ': e.preventDefault(); if (!audio.togglePlayPause()) { audio.startSynth('nocturne'); dismissEmptyCue(); } break;
     case 's': case 'S': takeSnapshot(); break;
-    case 'v': case 'V': toggleVideoRecord(); break;
+    case 'v': case 'V':
+      if (e.shiftKey) {
+        toggleVideoRecord();
+      } else {
+        $('gallery').classList.contains('open') ? closeGallery() : openGallery();
+      }
+      break;
     case 't': case 'T': window.desktop?.toggleAlwaysOnTop?.(); break;
     case 'm': case 'M': setUIShell(state.ui === 'minimal' ? 'studio' : 'minimal'); break;
-    case 'f': case 'F': toggleFullscreen(); break;
+    case 'f': case 'F':
+      if (!e.shiftKey) toggleFullscreen();
+      break;
     case '?': $('help').classList.contains('open') ? closeHelp() : openHelp(); break;
     case '/':
       if ($('gallery').classList.contains('open')) {
@@ -5762,20 +5941,14 @@ function wireUI() {
   const btnColorTray = $('btnColorTray');
   const colorPopover = $('colorTrayPopover');
   if (btnColorTray && colorPopover) {
-    const closeColorTray = () => {
-      colorPopover.classList.add('hidden');
-      btnColorTray.setAttribute('aria-expanded', 'false');
-    };
     btnColorTray.onclick = (e) => {
       e.stopPropagation();
-      const willOpen = colorPopover.classList.contains('hidden');
-      colorPopover.classList.toggle('hidden', !willOpen);
-      btnColorTray.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+      toggleColorTray();
     };
     colorPopover.onclick = (e) => e.stopPropagation();
     document.addEventListener('pointerdown', (e) => {
       if (!colorPopover.classList.contains('hidden') && !e.target.closest?.('#colorTrayWrap')) {
-        closeColorTray();
+        setColorTrayOpen(false);
       }
     });
     $('colorTintSwatches')?.querySelectorAll('.ct-swatch').forEach((btn) => {
@@ -6278,6 +6451,51 @@ let rafPending = false;
 let lastRenderMs = performance.now();
 let fpsFrames = 0;
 let fpsLastStamp = performance.now();
+let _telePillFrames = 0;
+let _telePillLastStamp = performance.now();
+let _telePillLastFps = 60;
+let _lastTelePillText = '';
+
+function updateLiveTelemetryPill(nowMs = performance.now()) {
+  const el = DOM.liveTelemetryPill;
+  if (!el || !state.liveTelemetryPillOn) return;
+  const elapsed = nowMs - _telePillLastStamp;
+  if (elapsed >= 250 && _telePillFrames > 0) {
+    _telePillLastFps = Math.round((_telePillFrames * 1000) / elapsed);
+    _telePillFrames = 0;
+    _telePillLastStamp = nowMs;
+  } else if (elapsed > 1500) {
+    _telePillFrames = 0;
+    _telePillLastStamp = nowMs;
+  }
+  const tel = getPerfTelemetry();
+  const isGpuTimer = tel.timingSource === 'gpu-timer';
+  const msVal = isGpuTimer ? tel.gpuMs : tel.cpuMs;
+  const gpuOrCpuLabel = `${Number(msVal || 0).toFixed(1)}ms ${isGpuTimer ? 'gpu' : 'cpu'}`;
+  const tier = tel.qualityTierLabel || 'native-sharp';
+  const text = `${_telePillLastFps} FPS · ${gpuOrCpuLabel} · ${tel.drawCalls} draws · ${tier}`;
+  if (text !== _lastTelePillText) {
+    _lastTelePillText = text;
+    el.textContent = text;
+  }
+}
+
+function setLiveTelemetryPill(on, { silent = false } = {}) {
+  state.liveTelemetryPillOn = Boolean(on);
+  const el = DOM.liveTelemetryPill;
+  if (el) {
+    el.classList.toggle('hidden', !state.liveTelemetryPillOn);
+  }
+  if (state.liveTelemetryPillOn) {
+    _telePillFrames = 0;
+    _telePillLastStamp = performance.now();
+    updateLiveTelemetryPill(_telePillLastStamp);
+  }
+  if (!silent) {
+    toast(state.liveTelemetryPillOn ? 'Live Telemetry Pill: ON' : 'Live Telemetry Pill: OFF');
+  }
+  return state.liveTelemetryPillOn;
+}
 let _lastTeleFreqTenths = -999;
 let _lastTeleBpmVal = -1;
 let _lastTeleLufsMode = '';
@@ -6476,6 +6694,13 @@ function tick(t) {
     }
   }
 
+  if (state.liveTelemetryPillOn) {
+    _telePillFrames++;
+    if (t - _telePillLastStamp >= 250) {
+      updateLiveTelemetryPill(t);
+    }
+  }
+
   scheduleNextTick();
 }
 
@@ -6576,8 +6801,19 @@ function renderDeterministicFrame(presetId, {
     ballisticsSnap = { ...cinemaEngine.ballistics.state };
     telemetry = cinemaEngine.getTelemetry();
   } else if (activePreset.engine === 'webgl' && webglEngine.isMounted) {
-    webglEngine.resize();
-    webglEngine.render(frame, timeMs, dt);
+    if (width > 0 && height > 0) {
+      const targetW = Math.max(1, Math.round(width));
+      const targetH = Math.max(1, Math.round(height));
+      if (webglEngine.canvas) {
+        webglEngine.canvas.width = targetW;
+        webglEngine.canvas.height = targetH;
+      }
+      webglEngine.gl?.viewport(0, 0, targetW, targetH);
+    } else {
+      webglEngine.resize();
+    }
+    webglEngine._lastSoftMode = null;
+    webglEngine.render(frame, timeMs, dt, { force: true });
     telemetry = { engine: 'webgl', shaderMode: activePreset.shaderMode, isMounted: webglEngine.isMounted };
   } else if (activePreset.engine === 'canvas') {
     canvasEngine.resize();
@@ -7053,6 +7289,7 @@ window.sonora = {
   setProqNormalize: (on, opts) => setProqNormalize(on, { silent: true, ...opts }),
   setTheme: (id, opts) => setTheme(id, { silent: true, ...opts }),
   setPerfHud: (on, opts) => setPerfHud(on, { silent: true, ...opts }),
+  setLiveTelemetryPill: (on, opts) => setLiveTelemetryPill(on, { silent: true, ...opts }),
   setShowArchive: (on, opts) => setShowArchive(on, { silent: true, ...opts }),
   setIncludeArchiveInPlayback: (on, opts) => setIncludeArchiveInPlayback(on, { silent: true, ...opts }),
   setDirectoryMode: (modeId, opts) => setDirectoryMode(modeId, { silent: true, ...opts }),

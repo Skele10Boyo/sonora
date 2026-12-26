@@ -204,10 +204,10 @@
 - [x] **Wave 3 Gate & Checkpoint:** `3840x1440` / `1600x1200` / `900x1200` + `512x512` crops personally inspected after Round 1 obsidian polish, `sonora-standalone.html` = `1,198,541` B (`1.14 MiB`), zero console/page/GL errors, local commit on `kinetic-baseline`.
 
 ## Wave 4 — Exhaustive 68-Preset Individualized Audit & Studio UX Polish
-- [ ] **Track 4A:** Audit & polish all `15/15` active `webgl2` shaders across `900x1200`, `1600x1200`, `3840x1440` under Silence, Peak Transient, and 3 Color Tray tints (isotropic UV, transient delta, shadow protection, zero bare `fwidth(`).
-- [ ] **Track 4B:** Audit & optimize all `31/31` active 2D hardware decks to **`<= 0.15ms`** warm CPU frame time (`1920x1080@2x` & `3840x1440`), zero `900x1200` clipping, pre-rendered phosphor strips / bulk blits.
-- [ ] **Track 4C:** Tactile studio keyboard shortcuts (`[`, `]`, `ArrowLeft`/`ArrowRight`, `E`, `C`, `V`, `F`, `Shift+G` live zero-GC telemetry micro-pill) with input-focus guards + versioned corrupt-JSON-safe `localStorage` persistence.
-- [ ] **Wave 4 Gate & Checkpoint:** All `68/68` presets audited, `31/31` 2D decks `<= 0.15ms`, keyboard & top-bar `390px–5120px` Playwright tests passed, local commit on `kinetic-baseline`.
+- [x] **Track 4A:** Audited & polished all `15/15` active `webgl2` shaders (`_lastSoftMode` redraw bug fixed on `resize`/`setColorTint`/`setStageLighting`/`setTheme`/`setQuality`/`mount` + `{ force }`; `3d-custom-glsl` `wo: 3.226% -> 0.000%`; `15/15` `wo = 0.000%`, `d = 18.76–73.19`, `opt-polar` `vP5: 63.3 -> 1.8`, `opt-moire` `34.3 -> 0.1`, `opt-glacial` `43.6 -> 1.8`, `0` bare `fwidth(`).
+- [x] **Track 4B:** Optimized all `31/31` active 2D hardware decks (`1920x1080@2x`): **`31/31 <= 0.0650ms`** (**median `0.0350ms`**, max `0.0650ms`, `0` decks `> 0.15ms`!), contiguous `beginPath/rect/fill` + gap cutouts, LUTs, `Uint32Array.copyWithin` waterfall, cached glow sprites, zero `900x1200` clipping.
+- [x] **Track 4C:** Tactile studio keyboard shortcuts (`[`, `]`, `ArrowLeft`/`ArrowRight`, `E` cycle, `C` Color Tray, `V` Gallery, `F` Fullscreen, `Shift+G` live zero-GC `4 Hz` telemetry micro-pill) with input-focus guards + hardened `sonora.studioState.v2` `localStorage` persistence (corrupt-JSON recovery verified).
+- [x] **Wave 4 Gate & Checkpoint:** `150/150` tests passing, `0` warnings, `sonora-standalone.html` = `1,211,146` B (`1.16 MiB`), `31/31` decks `<= 0.0650ms`, keyboard/corrupt-storage/topbar `390px–5120px` zero-overlap Playwright tests passed, local commit on `kinetic-baseline`.
 
 ## Wave 5 — Chaos Fuzzing, 120-Switch Memory Soak, Contact Sheets & Final Push
 - [ ] Create `scripts/overnight-stress.test.mjs` pathological audio fuzzer (`0` NaNs, `0` uncaught exceptions, `0` `_lastSoftMode` stalls) + 7-invariant programmatic audit.

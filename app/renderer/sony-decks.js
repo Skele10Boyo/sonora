@@ -6,6 +6,8 @@ import { drawSonyLogo, drawSonyEsBadge, drawHardwareEmblem, drawBezelDustRim, ge
 import { ambientBackdrop } from './ambient-backdrop.js';
 import { deckPlateCache, resolveCanvasDpr, ambientVariantKey } from './deck-plate-cache.js';
 
+const BLIT_NO_CLEAR = { clear: false };
+
 const BANDS_7 = [63, 160, 400, 1000, 2500, 6300, 16000];
 const LABELS_7 = ['63', '160', '400', '1k', '2.5k', '6.3k', '16k'];
 const BANDS_9 = [40, 80, 160, 315, 630, 1250, 2500, 6300, 16000];
@@ -142,9 +144,33 @@ export class SonyDeckRenderer {
 
     this._grads = new Map();
     this._gradDims = '';
+    this._gradW = 0;
+    this._gradH = 0;
+    this._hintCtx = null;
+    this._hintDpr = 0;
     this._bandLutCache = new Map();
     this._patterns = null;
     this._plateIds = new Set();
+    this._spriteCache = new Map();
+    this._eqPlotCache = {
+      canvas: null, ctx: null, w: 0, h: 0, dpr: 0,
+      eqX: 0, plotY: 0, eqW: 0, plotH: 0, color: '',
+      dbfb: false, dsee: false,
+      gains: new Float32Array(5),
+      freqs: new Float32Array(5),
+      qs: new Float32Array(5),
+      hasQs: false,
+      valid: false,
+    };
+    this._mdsReadoutTp = -99999;
+    this._mdsReadoutLufs = -99999;
+    this._mdsReadoutPitch = null;
+    this._mdsReadoutStr = '';
+    this._av850FreqQ = -99999;
+    this._av850FreqStr = 'FM 98.75';
+    this._nixReadoutLufs = -99999;
+    this._nixReadoutPitch = null;
+    this._nixReadoutStr = '';
     this._nixPlasmaGrad = null;
     this._nixPlasmaCtx = null;
     this._nixPlasmaW = 0;
@@ -155,8 +181,16 @@ export class SonyDeckRenderer {
   releaseCaches() {
     this._grads.clear();
     this._gradDims = '';
+    this._gradW = 0;
+    this._gradH = 0;
     this._stageBdCanvas = null;
     this._stageBdKey = '';
+    this._spriteCache.clear();
+    if (this._eqPlotCache) {
+      this._eqPlotCache.valid = false;
+      this._eqPlotCache.canvas = null;
+      this._eqPlotCache.ctx = null;
+    }
     this._nixPlasmaGrad = null;
     this._nixPlasmaCtx = null;
     this._nixPlasmaW = 0;
@@ -717,15 +751,24 @@ export class SonyDeckRenderer {
     g.fillRect(0, 0, w, h);
   }
 
+  _resolveDpr(ctx, w, h) {
+    if (this._hintCtx === ctx && this._hintDpr > 0 && ctx.canvas) {
+      if (ctx.canvas.width === Math.floor(w * this._hintDpr) && ctx.canvas.height === Math.floor(h * this._hintDpr)) {
+        return this._hintDpr;
+      }
+    }
+    return resolveCanvasDpr(ctx);
+  }
+
   _renderWithSonyPlate(ctx, w, h, presetId, refW, refH, hasWood, variantKey, drawStaticFn, drawDynamicFn) {
-    this._plateIds.add(presetId);
+    if (!this._plateIds.has(presetId)) this._plateIds.add(presetId);
     const ambOn = !!ambientBackdrop.enabled;
     if (ambOn) {
       ambientBackdrop.render(ctx, w, h, this._energy || 0, this._dt);
     } else if (typeof ambientBackdrop._advanceState === 'function') {
       ambientBackdrop._advanceState(this._energy || 0, this._dt);
     }
-    const dpr = resolveCanvasDpr(ctx);
+    const dpr = this._resolveDpr(ctx, w, h);
     const fullKey = `${ambOn ? ambientVariantKey(ambientBackdrop) : 'amb0'}|ctrl:${this.showControls ? 1 : 0}|dim:${this.dimmerIdx}|vfd:${this.vfdSubMode}|h:${this.hoverIdx}|d:${this.dragHitIdx}|${variantKey}`;
     const startHits = this.hitCount;
 
@@ -768,7 +811,7 @@ export class SonyDeckRenderer {
           Object.assign(this.hits[this.hitCount++], L.hits[i]);
         }
       }
-      deckPlateCache.blit(ctx, entry, { clear: !ambOn });
+      deckPlateCache.blit(ctx, entry, BLIT_NO_CLEAR);
     } else {
       const stage = computeStage();
       this._scale = stage.scale;
@@ -783,6 +826,7 @@ export class SonyDeckRenderer {
       L = { ...stage, extra, hits: null };
     }
 
+    this._curEffDpr = Math.max(1, Math.min(4, Math.round(dpr * (L.scale || 1) * 4) / 4));
     ctx.save();
     ctx.translate(L.ox, L.oy);
     ctx.scale(L.scale, L.scale);
@@ -1422,6 +1466,28 @@ export class SonyDeckRenderer {
   }
 
   /* ---------------- High-Density Split-Anode VFD Phosphor Matrix ---------------- */
+  _getSprite(key, logW, logH, dpr, drawFn) {
+    if (typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
+    let entry = this._spriteCache.get(key);
+    if (entry) return entry;
+    if (this._spriteCache.size >= 24) {
+      const oldest = this._spriteCache.keys().next().value;
+      if (oldest !== undefined) this._spriteCache.delete(oldest);
+    }
+    const canvas = document.createElement('canvas');
+    const pw = Math.max(1, Math.ceil(logW * dpr));
+    const ph = Math.max(1, Math.ceil(logH * dpr));
+    canvas.width = pw;
+    canvas.height = ph;
+    const g = canvas.getContext('2d');
+    if (!g) return null;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    drawFn(g, logW, logH);
+    entry = { canvas, logW, logH, pw, ph, dpr };
+    this._spriteCache.set(key, entry);
+    return entry;
+  }
+
   _drawVFDSpectrumStatic(ctx, x, y, w, h, bands, labels, colors) {
     const count = bands.length;
     const rows = colors.rows || 22;
@@ -1459,6 +1525,14 @@ export class SonyDeckRenderer {
       const bx = Math.round(plotX + b * colW + (colW - barW) * 0.5);
       for (let r = 0; r < rows; r++) {
         ctx.fillRect(bx, botY - (r + 1) * stepY, barW, sh);
+      }
+    }
+
+    if (barW >= 14) {
+      ctx.fillStyle = 'rgba(3, 6, 8, 0.58)';
+      for (let b = 0; b < count; b++) {
+        const bx = Math.round(plotX + b * colW + (colW - barW) * 0.5);
+        ctx.fillRect(Math.round(bx + barW * 0.5), y, 1, h);
       }
     }
 
@@ -1523,24 +1597,24 @@ export class SonyDeckRenderer {
       if (trVal < 0.004) trVal = 0;
       this.trailM[b] = trVal;
 
-      litArr[b] = Math.round(bar * rows);
+      const lit = Math.round(bar * rows);
+      litArr[b] = lit > rows ? rows : lit;
       pkArr[b] = pkVal > 0.045 ? Math.min(rows - 1, Math.round(pkVal * rows)) : -1;
       trArr[b] = trVal > 0.05 ? Math.min(rows - 1, Math.round(trVal * rows)) : -1;
       bxArr[b] = Math.round(plotX + b * colW + (colW - barW) * 0.5);
     }
 
-    // Soft phosphor column bloom
-    ctx.fillStyle = colors.bloom || 'rgba(75, 247, 220, 0.075)';
-    for (let b = 0; b < count; b++) {
-      const lit = litArr[b];
-      if (lit > 0) {
-        const bh = Math.round(lit * stepY);
-        ctx.fillRect(bxArr[b] - 2, Math.round(botY - bh - 1), barW + 4, bh + 2);
-      }
-    }
-
+    const bloomCol = colors.bloom || 'rgba(75, 247, 220, 0.075)';
     const hotStart = rows - 4;
     if (this.vfdSubMode === 2) {
+      ctx.fillStyle = bloomCol;
+      for (let b = 0; b < count; b++) {
+        const lit = litArr[b];
+        if (lit > 0) {
+          const bh = Math.round(lit * stepY);
+          ctx.fillRect(bxArr[b] - 2, Math.round(botY - bh - 1), barW + 4, bh + 2);
+        }
+      }
       ctx.fillStyle = colors.main;
       for (let b = 0; b < count; b++) {
         const contourR = Math.max(0, litArr[b] - 1);
@@ -1554,78 +1628,115 @@ export class SonyDeckRenderer {
         if (pk >= 0) ctx.fillRect(bxArr[b], botY - (pk + 1) * stepY, barW, sh);
       }
     } else {
+      ctx.fillStyle = bloomCol;
+      ctx.beginPath();
+      for (let b = 0; b < count; b++) {
+        const lit = litArr[b];
+        if (lit > 0) {
+          const bh = Math.round(lit * stepY);
+          ctx.rect(bxArr[b] - 2, Math.round(botY - bh - 1), barW + 4, bh + 2);
+        }
+      }
+      ctx.fill();
+
       if (this.vfdSubMode === 1) {
         ctx.fillStyle = colors.trail || 'rgba(86,248,226,0.24)';
+        ctx.beginPath();
         for (let b = 0; b < count; b++) {
           const bx = bxArr[b], lit = litArr[b], tr = trArr[b], pk = pkArr[b];
           for (let r = lit; r <= tr; r++) {
-            if (r !== pk) ctx.fillRect(bx, botY - (r + 1) * stepY, barW, sh);
+            if (r !== pk) ctx.rect(bx, botY - (r + 1) * stepY, barW, sh);
           }
         }
+        ctx.fill();
       }
 
+      // Contiguous main phosphor bar per column (1 batched path)
       ctx.fillStyle = colors.main;
+      ctx.beginPath();
       for (let b = 0; b < count; b++) {
-        const bx = bxArr[b], end = Math.min(litArr[b], hotStart), pk = pkArr[b];
-        const skipCap = this.vfdSubMode === 1;
-        for (let r = 0; r < end; r++) {
-          if (!skipCap || r !== pk) ctx.fillRect(bx, botY - (r + 1) * stepY, barW, sh);
-        }
+        const end = Math.min(litArr[b], hotStart);
+        if (end > 0) ctx.rect(bxArr[b], botY - end * stepY, barW, end * stepY);
       }
+      ctx.fill();
 
+      // Contiguous hot phosphor bar per column (1 batched path)
       ctx.fillStyle = colors.hot;
+      ctx.beginPath();
+      const hotBot = botY - hotStart * stepY;
       for (let b = 0; b < count; b++) {
         const lit = litArr[b];
-        if (lit <= hotStart) continue;
-        const bx = bxArr[b], pk = pkArr[b];
-        const skipCap = this.vfdSubMode === 1;
-        for (let r = hotStart; r < lit; r++) {
-          if (!skipCap || r !== pk) ctx.fillRect(bx, botY - (r + 1) * stepY, barW, sh);
+        if (lit > hotStart) {
+          const hh = (lit - hotStart) * stepY;
+          ctx.rect(bxArr[b], hotBot - hh, barW, hh);
         }
       }
+      ctx.fill();
+
+      // Crisp horizontal glass dividers cutting exact segment gaps across all columns at once
+      const cutGap = Math.max(0.6, stepY - sh);
+      ctx.fillStyle = colors.bg || '#040608';
+      ctx.beginPath();
+      for (let r = 0; r < rows; r++) {
+        ctx.rect(plotX - 2, botY - r * stepY - cutGap, plotW + 4, cutGap);
+      }
+      ctx.fill();
 
       ctx.fillStyle = colors.peak;
+      ctx.beginPath();
       for (let b = 0; b < count; b++) {
         const pk = pkArr[b];
         if (pk >= 0 && (this.vfdSubMode === 1 || pk >= litArr[b])) {
-          ctx.fillRect(bxArr[b], botY - (pk + 1) * stepY, barW, sh);
+          ctx.rect(bxArr[b], botY - (pk + 1) * stepY, barW, sh);
         }
       }
+      ctx.fill();
     }
 
     // Authentic hot-phosphor inner filament highlight on active top & peak caps
     ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
     const coreH = Math.max(0.8, sh * 0.34);
+    ctx.beginPath();
     for (let b = 0; b < count; b++) {
       const pk = pkArr[b];
       if (pk >= 0) {
-        ctx.fillRect(bxArr[b] + 1, botY - (pk + 1) * stepY + 0.5, barW - 2, coreH);
+        ctx.rect(bxArr[b] + 1, botY - (pk + 1) * stepY + 0.5, barW - 2, coreH);
       } else if (litArr[b] > 1) {
-        ctx.fillRect(bxArr[b] + 1, botY - litArr[b] * stepY + 0.5, barW - 2, coreH);
+        ctx.rect(bxArr[b] + 1, botY - litArr[b] * stepY + 0.5, barW - 2, coreH);
       }
     }
+    ctx.fill();
 
-    // Center split-anode dark hairline over active column area
+    // Center split-anode dark hairline over active lit columns (1 batched path)
     if (splitAnode) {
       ctx.fillStyle = 'rgba(3, 6, 8, 0.58)';
+      ctx.beginPath();
+      const halfW = barW * 0.5;
       for (let b = 0; b < count; b++) {
-        ctx.fillRect(Math.round(bxArr[b] + barW * 0.5), y, 1, h);
+        const lit = litArr[b];
+        if (lit > 0) {
+          const lh = lit * stepY;
+          ctx.rect(Math.round(bxArr[b] + halfW), botY - lh, 1, lh);
+        }
       }
+      ctx.fill();
     }
 
     if (colors.eqRowFn) {
       ctx.fillStyle = 'rgba(255, 87, 56, 0.28)';
+      ctx.beginPath();
       for (let b = 0; b < count; b++) {
         const eqR = colors.eqRowFn(b, rows);
-        const sy = botY - (eqR + 1) * stepY;
-        ctx.fillRect(bxArr[b] - 2, sy - 1, barW + 4, sh + 2);
+        ctx.rect(bxArr[b] - 2, botY - (eqR + 1) * stepY - 1, barW + 4, sh + 2);
       }
+      ctx.fill();
       ctx.fillStyle = '#ff5738';
+      ctx.beginPath();
       for (let b = 0; b < count; b++) {
         const eqR = colors.eqRowFn(b, rows);
-        const sy = botY - (eqR + 1) * stepY;
-        ctx.fillRect(bxArr[b], sy, barW, sh);
+        ctx.rect(bxArr[b], botY - (eqR + 1) * stepY, barW, sh);
       }
+      ctx.fill();
     }
   }
 
@@ -1837,6 +1948,86 @@ export class SonyDeckRenderer {
 
   _drawVfdParametricPlotDynamic(ctx, eqX, plotY, eqW, plotH, eqGains, data, color = '#ffa238') {
     if (this.showEqLine === false) return;
+    const dpr = this._curEffDpr || 2;
+    const freqs = this._curEqFreqs || EQ_CENTER_FREQS;
+    const qs = this._curEqQs;
+    const hasQs = !!qs;
+    const dbfb = !!data.dbfb;
+    const dsee = !!data.dsee;
+    const cc = this._eqPlotCache;
+
+    if (typeof document !== 'undefined' && typeof document.createElement === 'function' && cc) {
+      let dirty = !cc.valid || cc.eqX !== eqX || cc.plotY !== plotY || cc.eqW !== eqW || cc.plotH !== plotH
+        || cc.color !== color || cc.dpr !== dpr || cc.dbfb !== dbfb || cc.dsee !== dsee || cc.hasQs !== hasQs;
+      if (!dirty) {
+        for (let k = 0; k < 5; k++) {
+          if (cc.gains[k] !== (eqGains[k] || 0) || cc.freqs[k] !== (freqs[k] || EQ_CENTER_FREQS[k])
+            || (hasQs && cc.qs[k] !== (qs[k] || 1.1))) {
+            dirty = true;
+            break;
+          }
+        }
+      }
+      if (dirty) {
+        const logW = Math.ceil(eqW + 8);
+        const logH = Math.ceil(plotH + 10);
+        const pw = Math.max(1, Math.ceil(logW * dpr));
+        const ph = Math.max(1, Math.ceil(logH * dpr));
+        if (!cc.canvas) {
+          cc.canvas = document.createElement('canvas');
+          cc.ctx = cc.canvas.getContext('2d');
+        }
+        if (cc.ctx) {
+          if (cc.canvas.width !== pw) cc.canvas.width = pw;
+          if (cc.canvas.height !== ph) cc.canvas.height = ph;
+          const g = cc.ctx;
+          g.setTransform(1, 0, 0, 1, 0, 0);
+          g.clearRect(0, 0, pw, ph);
+          g.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+          const ox = eqX - 4, oy = plotY - 5;
+          const px0 = eqX + 24 - ox;
+          const pwPlot = eqW - 26;
+          const cols = 46;
+          const dw = Math.max(2.5, Math.round(pwPlot / cols - 1.8));
+          const zeroY = Math.round(plotY + plotH * 0.5) - oy;
+          const stemCol = color === '#ffa238' ? 'rgba(255,162,56,0.12)' : 'rgba(82,245,223,0.12)';
+          const glowCol = color === '#ffa238' ? 'rgba(255,162,56,0.22)' : 'rgba(82,245,223,0.22)';
+          const ys = new Float32Array(cols);
+          const xs = new Int16Array(cols);
+          for (let c = 0; c < cols; c++) {
+            const db = this._eqGainAtHz(eqGains, VFD_PLOT_HZ[c], dbfb, dsee);
+            ys[c] = (plotY - oy) + Math.round(((0.5 - db / 26) * plotH) / 3) * 3;
+            xs[c] = Math.round(px0 + c * (pwPlot / cols));
+          }
+          g.fillStyle = stemCol;
+          const stemW = Math.max(1, dw - 2);
+          for (let c = 0; c < cols; c++) {
+            const dy = ys[c];
+            if (Math.abs(dy - zeroY) > 3) g.fillRect(xs[c] + 1, Math.min(dy, zeroY), stemW, Math.abs(dy - zeroY));
+          }
+          g.fillStyle = glowCol;
+          for (let c = 0; c < cols; c++) g.fillRect(xs[c] - 1, ys[c] - 2.5, dw + 2, 5);
+          g.fillStyle = color;
+          for (let c = 0; c < cols; c++) g.fillRect(xs[c], ys[c] - 1.5, dw, 3);
+
+          cc.eqX = eqX; cc.plotY = plotY; cc.eqW = eqW; cc.plotH = plotH;
+          cc.color = color; cc.dpr = dpr; cc.w = logW; cc.h = logH;
+          cc.dbfb = dbfb; cc.dsee = dsee; cc.hasQs = hasQs;
+          for (let k = 0; k < 5; k++) {
+            cc.gains[k] = eqGains[k] || 0;
+            cc.freqs[k] = freqs[k] || EQ_CENTER_FREQS[k];
+            if (hasQs) cc.qs[k] = qs[k] || 1.1;
+          }
+          cc.valid = true;
+        }
+      }
+      if (cc.valid && cc.canvas) {
+        ctx.drawImage(cc.canvas, eqX - 4, plotY - 5, cc.w, cc.h);
+        return;
+      }
+    }
+
     const px0 = eqX + 24;
     const pw = eqW - 26;
     const cols = 46;
@@ -1844,18 +2035,14 @@ export class SonyDeckRenderer {
     const zeroY = Math.round(plotY + plotH * 0.5);
     const stemCol = color === '#ffa238' ? 'rgba(255,162,56,0.12)' : 'rgba(82,245,223,0.12)';
     const glowCol = color === '#ffa238' ? 'rgba(255,162,56,0.22)' : 'rgba(82,245,223,0.22)';
-
     for (let c = 0; c < cols; c++) {
-      const db = this._eqGainAtHz(eqGains, VFD_PLOT_HZ[c], data.dbfb, data.dsee);
+      const db = this._eqGainAtHz(eqGains, VFD_PLOT_HZ[c], dbfb, dsee);
       const dotY = plotY + Math.round(((0.5 - db / 26) * plotH) / 3) * 3;
       const dx = Math.round(px0 + c * (pw / cols));
-
       if (Math.abs(dotY - zeroY) > 3) {
         ctx.fillStyle = stemCol;
-        const top = Math.min(dotY, zeroY);
-        ctx.fillRect(dx + 1, top, Math.max(1, dw - 2), Math.abs(dotY - zeroY));
+        ctx.fillRect(dx + 1, Math.min(dotY, zeroY), Math.max(1, dw - 2), Math.abs(dotY - zeroY));
       }
-
       ctx.fillStyle = glowCol;
       ctx.fillRect(dx - 1, dotY - 2.5, dw + 2, 5);
       ctx.fillStyle = color;
@@ -1919,13 +2106,13 @@ export class SonyDeckRenderer {
     this._curSoundfield = data.soundfield || 'off';
     this._curEqFreqs = eqFreqs || EQ_CENTER_FREQS;
     this._curEqQs = eqQs || null;
-    const dims = `${w}x${h}`;
-    if (this._gradDims !== dims) {
-      this._gradDims = dims;
+    if (this._gradW !== w || this._gradH !== h) {
+      this._gradW = w;
+      this._gradH = h;
       this._grads.clear();
     }
 
-    const cleanMode = mode.replace(/^sony-/, 'hw-');
+    const cleanMode = mode.charCodeAt(0) === 115 && mode.startsWith('sony-') ? 'hw-' + mode.slice(5) : mode;
     switch (cleanMode) {
       case 'hw-e2000':    this._drawTAE2000(ctx, w, h, data, eqGains, trackTitle); break;
       case 'hw-tan77':    this._drawTAN77(ctx, w, h, data, trackTitle); break;
@@ -2199,14 +2386,10 @@ export class SonyDeckRenderer {
 
         const { mLX, mRX, mY, mW, mH, a0, a1 } = extra;
         const drawVUDynamic = (mx, val, holdVal, peakDb) => {
-          dctx.save();
-          dctx.beginPath();
-          dctx.rect(mx + 1, mY + 1, mW - 2, mH - 2);
-          dctx.clip();
-
           const pivX = mx + mW * 0.5;
           const pivY = mY + mH * 1.24;
           const arcR = mH * 0.96;
+          const xMin = mx + 1, xMax = mx + mW - 1, yMin = mY + 1, yMax = mY + mH - 1;
 
           const pkLit = peakDb > -2.5;
           dctx.fillStyle = pkLit ? '#ff2a1a' : 'rgba(60,12,8,0.55)';
@@ -2227,23 +2410,34 @@ export class SonyDeckRenderer {
           const c = Math.cos(na), sn = Math.sin(na);
           const pxPerp = -sn, pyPerp = c;
           const tipR = arcR + 14;
-          const baseR = 16;
+          const rStart = Math.max(16, (yMax - pivY) / sn);
+          let rEnd = tipR;
+          if (c > 1e-4) rEnd = Math.min(rEnd, (xMax - pivX) / c);
+          else if (c < -1e-4) rEnd = Math.min(rEnd, (xMin - pivX) / c);
+          rEnd = Math.min(rEnd, (yMin - pivY) / sn);
+          const rMid = Math.min(tipR * 0.82, rEnd);
+
+          const rStartS = Math.max(16, (yMax - 4 - pivY) / sn);
+          let rEndS = tipR;
+          if (c > 1e-4) rEndS = Math.min(rEndS, (xMax - 3.5 - pivX) / c);
+          else if (c < -1e-4) rEndS = Math.min(rEndS, (xMin - 3.5 - pivX) / c);
+          rEndS = Math.min(rEndS, (yMin - 4 - pivY) / sn);
 
           dctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
           dctx.beginPath();
-          dctx.moveTo(pivX + c * baseR + pxPerp * 1.6 + 3.5, pivY + sn * baseR + pyPerp * 1.6 + 4);
-          dctx.lineTo(pivX + c * tipR + 3.5, pivY + sn * tipR + 4);
-          dctx.lineTo(pivX + c * baseR - pxPerp * 1.6 + 3.5, pivY + sn * baseR - pyPerp * 1.6 + 4);
+          dctx.moveTo(pivX + c * rStartS + pxPerp * 1.6 + 3.5, pivY + sn * rStartS + pyPerp * 1.6 + 4);
+          dctx.lineTo(pivX + c * rEndS + 3.5, pivY + sn * rEndS + 4);
+          dctx.lineTo(pivX + c * rStartS - pxPerp * 1.6 + 3.5, pivY + sn * rStartS - pyPerp * 1.6 + 4);
           dctx.closePath();
           dctx.fill();
 
           dctx.fillStyle = '#120702';
           dctx.beginPath();
-          dctx.moveTo(pivX + c * baseR + pxPerp * 1.5, pivY + sn * baseR + pyPerp * 1.5);
-          dctx.lineTo(pivX + c * (tipR * 0.82) + pxPerp * 0.65, pivY + sn * (tipR * 0.82) + pyPerp * 0.65);
-          dctx.lineTo(pivX + c * tipR, pivY + sn * tipR);
-          dctx.lineTo(pivX + c * (tipR * 0.82) - pxPerp * 0.65, pivY + sn * (tipR * 0.82) - pyPerp * 0.65);
-          dctx.lineTo(pivX + c * baseR - pxPerp * 1.5, pivY + sn * baseR - pyPerp * 1.5);
+          dctx.moveTo(pivX + c * rStart + pxPerp * 1.5, pivY + sn * rStart + pyPerp * 1.5);
+          dctx.lineTo(pivX + c * rMid + pxPerp * 0.65, pivY + sn * rMid + pyPerp * 0.65);
+          dctx.lineTo(pivX + c * rEnd, pivY + sn * rEnd);
+          dctx.lineTo(pivX + c * rMid - pxPerp * 0.65, pivY + sn * rMid - pyPerp * 0.65);
+          dctx.lineTo(pivX + c * rStart - pxPerp * 1.5, pivY + sn * rStart - pyPerp * 1.5);
           dctx.closePath();
           dctx.fill();
 
@@ -2255,11 +2449,12 @@ export class SonyDeckRenderer {
           dctx.strokeStyle = 'rgba(255,255,255,0.16)';
           dctx.lineWidth = 1;
           dctx.stroke();
-          for (const sx of [pivX - 42, pivX + 42]) {
-            dctx.fillStyle = '#525866';
-            dctx.beginPath(); dctx.arc(sx, mY + mH - 9, 2.2, 0, Math.PI * 2); dctx.fill();
-          }
-          dctx.restore();
+          dctx.fillStyle = '#525866';
+          dctx.beginPath();
+          dctx.arc(pivX - 42, mY + mH - 9, 2.2, 0, Math.PI * 2);
+          dctx.moveTo(pivX + 44.2, mY + mH - 9);
+          dctx.arc(pivX + 42, mY + mH - 9, 2.2, 0, Math.PI * 2);
+          dctx.fill();
         };
 
         drawVUDynamic(mLX, this.vuPosL, this.vuHoldL, data.dbPeakL);
@@ -2558,25 +2753,36 @@ export class SonyDeckRenderer {
         dctx.textAlign = 'center';
         dctx.fillText('WIDE AIR', lx + 30, vy + 24.5);
 
-        // Live frequency / pitch readout
+        // Live frequency / pitch readout (cached when unchanged)
         dctx.font = `700 32px ${FONT_MONO}`;
         dctx.textAlign = 'left';
-        const freqTxt = data.pitch && data.pitch.freq > 0 ? `${data.pitch.freq.toFixed(1)} Hz` : 'FM 98.75';
+        const freqQ = data.pitch && data.pitch.freq > 0 ? Math.round(data.pitch.freq * 10) : -1;
+        if (this._av850FreqQ !== freqQ) {
+          this._av850FreqQ = freqQ;
+          this._av850FreqStr = freqQ > 0 ? `${(freqQ * 0.1).toFixed(1)} Hz` : 'FM 98.75';
+        }
+        const freqTxt = this._av850FreqStr;
         dctx.fillStyle = 'rgba(86,248,226,0.16)';
         dctx.fillText(freqTxt, lx + 1, vy + 72, leftW - 24);
         dctx.fillStyle = '#56f8e2';
         dctx.fillText(freqTxt, lx, vy + 72, leftW - 24);
 
-        // Lit attenuator segments only (unlit already baked in Stage 1)
-        const litVol = Math.round(this.volume * segs);
-        dctx.fillStyle = '#4bf7dc';
-        for (let i = 0, end = Math.min(litVol, segs - 4); i < end; i++) {
-          dctx.fillRect(Math.round(lx + i * sw), volY, stepW, 11);
-        }
-        if (litVol > segs - 4) {
-          dctx.fillStyle = '#ff5738';
-          for (let i = segs - 4; i < litVol; i++) {
-            dctx.fillRect(Math.round(lx + i * sw), volY, stepW, 11);
+        // Lit attenuator segments (unlit already baked in Stage 1)
+        const litVol = Math.min(segs, Math.round(this.volume * segs));
+        if (litVol > 0) {
+          dctx.fillStyle = '#4bf7dc';
+          dctx.beginPath();
+          for (let i = 0, end = Math.min(litVol, segs - 4); i < end; i++) {
+            dctx.rect(Math.round(lx + i * sw), volY, stepW, 11);
+          }
+          dctx.fill();
+          if (litVol > segs - 4) {
+            dctx.fillStyle = '#ff5738';
+            dctx.beginPath();
+            for (let i = segs - 4; i < litVol; i++) {
+              dctx.rect(Math.round(lx + i * sw), volY, stepW, 11);
+            }
+            dctx.fill();
           }
         }
 
@@ -3030,25 +3236,47 @@ export class SonyDeckRenderer {
         const { hubY, hubLX, hubRX, mX, sw, segW, segs, vy, spX, spY, spW, spH } = extra;
         if (this.showControls && hubY) {
           this.reelAngle += (0.96 + (data.rmsLin || 0) * 4.8) * this._dt;
+          const effDpr = this._curEffDpr || 2;
+          const hubSpr = this._getSprite(`tck950-hub:${effDpr}`, 46, 46, effDpr, (g) => {
+            g.translate(23, 23);
+            g.fillStyle = '#1b1e26';
+            g.beginPath(); g.arc(0, 0, 20, 0, Math.PI * 2); g.fill();
+            g.strokeStyle = '#e5c47a';
+            g.lineWidth = 2;
+            g.beginPath(); g.arc(0, 0, 20, 0, Math.PI * 2); g.stroke();
+            g.beginPath();
+            for (let k = 0; k < 6; k++) {
+              const a = (k / 6) * Math.PI * 2;
+              g.moveTo(Math.cos(a) * 7, Math.sin(a) * 7);
+              g.lineTo(Math.cos(a) * 18, Math.sin(a) * 18);
+            }
+            g.stroke();
+            g.fillStyle = '#07080b';
+            g.beginPath(); g.arc(0, 0, 6, 0, Math.PI * 2); g.fill();
+          });
           for (let side = 0; side < 2; side++) {
             const hx = side === 0 ? hubLX : hubRX;
             dctx.save();
             dctx.translate(hx, hubY);
             dctx.rotate(-this.reelAngle);
-            dctx.fillStyle = '#1b1e26';
-            dctx.beginPath(); dctx.arc(0, 0, 20, 0, Math.PI * 2); dctx.fill();
-            dctx.strokeStyle = '#e5c47a';
-            dctx.lineWidth = 2;
-            dctx.beginPath(); dctx.arc(0, 0, 20, 0, Math.PI * 2); dctx.stroke();
-            dctx.beginPath();
-            for (let k = 0; k < 6; k++) {
-              const a = (k / 6) * Math.PI * 2;
-              dctx.moveTo(Math.cos(a) * 7, Math.sin(a) * 7);
-              dctx.lineTo(Math.cos(a) * 18, Math.sin(a) * 18);
+            if (hubSpr) {
+              dctx.drawImage(hubSpr.canvas, -23, -23, 46, 46);
+            } else {
+              dctx.fillStyle = '#1b1e26';
+              dctx.beginPath(); dctx.arc(0, 0, 20, 0, Math.PI * 2); dctx.fill();
+              dctx.strokeStyle = '#e5c47a';
+              dctx.lineWidth = 2;
+              dctx.beginPath(); dctx.arc(0, 0, 20, 0, Math.PI * 2); dctx.stroke();
+              dctx.beginPath();
+              for (let k = 0; k < 6; k++) {
+                const a = (k / 6) * Math.PI * 2;
+                dctx.moveTo(Math.cos(a) * 7, Math.sin(a) * 7);
+                dctx.lineTo(Math.cos(a) * 18, Math.sin(a) * 18);
+              }
+              dctx.stroke();
+              dctx.fillStyle = '#07080b';
+              dctx.beginPath(); dctx.arc(0, 0, 6, 0, Math.PI * 2); dctx.fill();
             }
-            dctx.stroke();
-            dctx.fillStyle = '#07080b';
-            dctx.beginPath(); dctx.arc(0, 0, 6, 0, Math.PI * 2); dctx.fill();
             dctx.restore();
           }
         }
@@ -3058,18 +3286,25 @@ export class SonyDeckRenderer {
         const holdDecay = 0.30 * this._dt;
         this.vuHoldL = Math.max(lN, this.vuHoldL - holdDecay);
         this.vuHoldR = Math.max(rN, this.vuHoldR - holdDecay);
-
-        const drawLitMeter28 = (val, hold, my) => {
-          const lit = Math.round(val * segs), pk = hold > 0.05 ? Math.min(segs - 1, Math.round(hold * segs)) : -1;
-          dctx.fillStyle = '#56f5de';
-          for (let i = 0, end = Math.min(lit, segs - 6); i < end; i++) dctx.fillRect(Math.round(mX + i * sw), my, segW, 10);
-          if (pk >= 0 && pk < segs - 6 && pk >= lit) dctx.fillRect(Math.round(mX + pk * sw), my, segW, 10);
-          dctx.fillStyle = '#ff5238';
-          for (let i = Math.max(segs - 6, 0); i < lit; i++) dctx.fillRect(Math.round(mX + i * sw), my, segW, 10);
-          if (pk >= segs - 6 && pk >= lit) dctx.fillRect(Math.round(mX + pk * sw), my, segW, 10);
-        };
-        drawLitMeter28(lN, this.vuHoldL, vy + 55);
-        drawLitMeter28(rN, this.vuHoldR, vy + 83);
+        const litL = Math.min(segs, Math.round(lN * segs));
+        const pkL = this.vuHoldL > 0.05 ? Math.min(segs - 1, Math.round(this.vuHoldL * segs)) : -1;
+        const litR = Math.min(segs, Math.round(rN * segs));
+        const pkR = this.vuHoldR > 0.05 ? Math.min(segs - 1, Math.round(this.vuHoldR * segs)) : -1;
+        const hotCut = segs - 6;
+        dctx.fillStyle = '#56f5de';
+        dctx.beginPath();
+        for (let i = 0, end = Math.min(litL, hotCut); i < end; i++) dctx.rect(Math.round(mX + i * sw), vy + 55, segW, 10);
+        if (pkL >= litL && pkL < hotCut) dctx.rect(Math.round(mX + pkL * sw), vy + 55, segW, 10);
+        for (let i = 0, end = Math.min(litR, hotCut); i < end; i++) dctx.rect(Math.round(mX + i * sw), vy + 83, segW, 10);
+        if (pkR >= litR && pkR < hotCut) dctx.rect(Math.round(mX + pkR * sw), vy + 83, segW, 10);
+        dctx.fill();
+        dctx.fillStyle = '#ff5238';
+        dctx.beginPath();
+        for (let i = hotCut; i < litL; i++) dctx.rect(Math.round(mX + i * sw), vy + 55, segW, 10);
+        if (pkL >= litL && pkL >= hotCut) dctx.rect(Math.round(mX + pkL * sw), vy + 55, segW, 10);
+        for (let i = hotCut; i < litR; i++) dctx.rect(Math.round(mX + i * sw), vy + 83, segW, 10);
+        if (pkR >= litR && pkR >= hotCut) dctx.rect(Math.round(mX + pkR * sw), vy + 83, segW, 10);
+        dctx.fill();
 
         this._drawVFDSpectrumDynamic(
           dctx, spX, spY, spW, spH,
@@ -3149,41 +3384,68 @@ export class SonyDeckRenderer {
       },
       (dctx, _rx, _ry, _rw, _rh, extra) => {
         const { vx, vy, vw, dcx, dcy, mX, segs, sw, segW, spY, spH, cols, cw, colBarW } = extra;
+        const effDpr = this._curEffDpr || 2;
         this.reelAngle += (1.2 + (data.rmsLin || 0) * 6.0) * this._dt;
+        const discSpr = this._getSprite(`mds-disc:${effDpr}`, 50, 50, effDpr, (g) => {
+          g.translate(25, 25);
+          g.strokeStyle = '#a8ebff';
+          g.lineWidth = 2;
+          g.beginPath(); g.arc(0, 0, 22, 0, Math.PI * 1.5); g.stroke();
+          g.beginPath(); g.arc(0, 0, 7, 0, Math.PI * 2); g.stroke();
+        });
         dctx.save();
         dctx.translate(dcx, dcy);
         dctx.rotate(this.reelAngle);
-        dctx.strokeStyle = '#a8ebff';
-        dctx.lineWidth = 2;
-        dctx.beginPath(); dctx.arc(0, 0, 22, 0, Math.PI * 1.5); dctx.stroke();
-        dctx.beginPath(); dctx.arc(0, 0, 7, 0, Math.PI * 2); dctx.stroke();
+        if (discSpr) {
+          dctx.drawImage(discSpr.canvas, -25, -25, 50, 50);
+        } else {
+          dctx.strokeStyle = '#a8ebff';
+          dctx.lineWidth = 2;
+          dctx.beginPath(); dctx.arc(0, 0, 22, 0, Math.PI * 1.5); dctx.stroke();
+          dctx.beginPath(); dctx.arc(0, 0, 7, 0, Math.PI * 2); dctx.stroke();
+        }
         dctx.restore();
 
-        const tpStr = data.truePeak > -80 ? `${data.truePeak.toFixed(1)} dBTP` : '-∞ dBTP';
+        const tpQ = data.truePeak > -80 ? Math.round(data.truePeak * 10) : -9999;
+        const lufsQ = data.lufs > -68 ? Math.round(data.lufs * 10) : -9999;
         const pitchLbl = (data.pitch && data.pitch.label) ? data.pitch.label : '—';
-        const lufsStr = data.lufs > -68 ? data.lufs.toFixed(1) : '-∞';
+        if (this._mdsReadoutTp !== tpQ || this._mdsReadoutLufs !== lufsQ || this._mdsReadoutPitch !== pitchLbl) {
+          this._mdsReadoutTp = tpQ;
+          this._mdsReadoutLufs = lufsQ;
+          this._mdsReadoutPitch = pitchLbl;
+          const tpStr = tpQ > -9999 ? `${(tpQ * 0.1).toFixed(1)} dBTP` : '-∞ dBTP';
+          const lufsStr = lufsQ > -9999 ? (lufsQ * 0.1).toFixed(1) : '-∞';
+          this._mdsReadoutStr = `TRUE PEAK ${tpStr}  ·  PITCH ${pitchLbl}  ·  LUFS ${lufsStr}`;
+        }
         dctx.font = `600 9.5px ${FONT_MONO}`;
         dctx.fillStyle = '#ff9f40';
         dctx.textAlign = 'left';
-        dctx.fillText(`TRUE PEAK ${tpStr}  ·  PITCH ${pitchLbl}  ·  LUFS ${lufsStr}`, vx + 110, vy + 68, vw - 128);
+        dctx.fillText(this._mdsReadoutStr, vx + 110, vy + 68, vw - 128);
 
         const lN = Math.max(0, Math.min(1, (data.dbL + 54) / 54));
         const rN = Math.max(0, Math.min(1, (data.dbR + 54) / 54));
         const holdDecay = 0.30 * this._dt;
         this.vuHoldL = Math.max(lN, this.vuHoldL - holdDecay);
         this.vuHoldR = Math.max(rN, this.vuHoldR - holdDecay);
-
-        const drawLitMeter32 = (val, hold, my) => {
-          const lit = Math.round(val * segs), pk = hold > 0.05 ? Math.min(segs - 1, Math.round(hold * segs)) : -1;
-          dctx.fillStyle = '#b8f2ff';
-          for (let i = 0, end = Math.min(lit, segs - 4); i < end; i++) dctx.fillRect(Math.round(mX + i * sw), my, segW, 8.5);
-          if (pk >= 0 && pk < segs - 4 && pk >= lit) dctx.fillRect(Math.round(mX + pk * sw), my, segW, 8.5);
-          dctx.fillStyle = '#ff4d4d';
-          for (let i = segs - 4; i < lit; i++) dctx.fillRect(Math.round(mX + i * sw), my, segW, 8.5);
-          if (pk >= segs - 4 && pk >= lit) dctx.fillRect(Math.round(mX + pk * sw), my, segW, 8.5);
-        };
-        drawLitMeter32(lN, this.vuHoldL, vy + 86);
-        drawLitMeter32(rN, this.vuHoldR, vy + 104);
+        const litL = Math.min(segs, Math.round(lN * segs));
+        const pkL = this.vuHoldL > 0.05 ? Math.min(segs - 1, Math.round(this.vuHoldL * segs)) : -1;
+        const litR = Math.min(segs, Math.round(rN * segs));
+        const pkR = this.vuHoldR > 0.05 ? Math.min(segs - 1, Math.round(this.vuHoldR * segs)) : -1;
+        const hotCut = segs - 4;
+        dctx.fillStyle = '#b8f2ff';
+        dctx.beginPath();
+        for (let i = 0, end = Math.min(litL, hotCut); i < end; i++) dctx.rect(Math.round(mX + i * sw), vy + 86, segW, 8.5);
+        if (pkL >= litL && pkL < hotCut) dctx.rect(Math.round(mX + pkL * sw), vy + 86, segW, 8.5);
+        for (let i = 0, end = Math.min(litR, hotCut); i < end; i++) dctx.rect(Math.round(mX + i * sw), vy + 104, segW, 8.5);
+        if (pkR >= litR && pkR < hotCut) dctx.rect(Math.round(mX + pkR * sw), vy + 104, segW, 8.5);
+        dctx.fill();
+        dctx.fillStyle = '#ff4d4d';
+        dctx.beginPath();
+        for (let i = hotCut; i < litL; i++) dctx.rect(Math.round(mX + i * sw), vy + 86, segW, 8.5);
+        if (pkL >= litL && pkL >= hotCut) dctx.rect(Math.round(mX + pkL * sw), vy + 86, segW, 8.5);
+        for (let i = hotCut; i < litR; i++) dctx.rect(Math.round(mX + i * sw), vy + 104, segW, 8.5);
+        if (pkR >= litR && pkR >= hotCut) dctx.rect(Math.round(mX + pkR * sw), vy + 104, segW, 8.5);
+        dctx.fill();
 
         const attM = 1 - Math.exp(-this._dt * 58);
         const relM = 1 - Math.exp(-this._dt * 28);
@@ -3192,16 +3454,37 @@ export class SonyDeckRenderer {
           const raw = Math.min(1, this._sampleBand(data.freqMain, data.sampleRate, MDS_HZ_LUT[i]) * 1.18);
           this.barsM[i] += (raw - this.barsM[i]) * (raw > this.barsM[i] ? attM : relM);
           this.peaksM[i] = Math.max(this.barsM[i], (this.peaksM[i] || 0) - pkDecay);
+        }
+        // Pass 1: all spectrum bars (1 batched path)
+        dctx.fillStyle = '#8ee8ff';
+        dctx.beginPath();
+        for (let i = 0; i < cols; i++) {
           const bh = Math.max(1.5, Math.round(this.barsM[i] * spH));
-          const pkh = Math.round(this.peaksM[i] * spH);
-          const bx = Math.round(vx + 18 + i * cw);
-          dctx.fillStyle = '#8ee8ff';
-          dctx.fillRect(bx, Math.round(spY + spH - bh), colBarW, bh);
-          if (this.peaksM[i] > 0.03) {
-            dctx.fillStyle = this.peaksM[i] > 0.82 ? '#ff9f40' : '#ffffff';
-            dctx.fillRect(bx, Math.max(spY, Math.round(spY + spH - pkh - 2.5)), colBarW, 2.5);
+          dctx.rect(Math.round(vx + 18 + i * cw), Math.round(spY + spH - bh), colBarW, bh);
+        }
+        dctx.fill();
+        // Pass 2: normal peak caps (1 batched path)
+        dctx.fillStyle = '#ffffff';
+        dctx.beginPath();
+        for (let i = 0; i < cols; i++) {
+          const pk = this.peaksM[i];
+          if (pk > 0.03 && pk <= 0.82) {
+            const pkh = Math.round(pk * spH);
+            dctx.rect(Math.round(vx + 18 + i * cw), Math.max(spY, Math.round(spY + spH - pkh - 2.5)), colBarW, 2.5);
           }
         }
+        dctx.fill();
+        // Pass 3: hot peak caps (1 batched path)
+        dctx.fillStyle = '#ff9f40';
+        dctx.beginPath();
+        for (let i = 0; i < cols; i++) {
+          const pk = this.peaksM[i];
+          if (pk > 0.82) {
+            const pkh = Math.round(pk * spH);
+            dctx.rect(Math.round(vx + 18 + i * cw), Math.max(spY, Math.round(spY + spH - pkh - 2.5)), colBarW, 2.5);
+          }
+        }
+        dctx.fill();
       }
     );
   }
@@ -3361,10 +3644,7 @@ export class SonyDeckRenderer {
           this.vuPosR = Math.max(0, Math.min(1.04, this.vuPosR + this.vuVelR * hDt));
         }
 
-        const { modCx, modCy, modR, pivX, pivY, arcR, a0, a1, stCx, stCy, spX, spY, spW, spH } = extra;
-        dctx.save();
-        dctx.beginPath(); dctx.arc(modCx, modCy, modR - 2, 0, Math.PI * 2); dctx.clip();
-
+        const { modCx, modCy, pivX, pivY, arcR, a0, a1, stCx, stCy, spX, spY, spW, spH } = extra;
         const ovLit = data.dbPeakL > -1.0 || data.dbPeakR > -1.0;
         dctx.fillStyle = ovLit ? 'rgba(255,56,40,0.38)' : 'rgba(40,10,10,0.5)';
         dctx.beginPath(); dctx.arc(modCx + 92, modCy + 54, 9, 0, Math.PI * 2); dctx.fill();
@@ -3375,11 +3655,12 @@ export class SonyDeckRenderer {
           const na = a0 + val * (a1 - a0);
           const ca = Math.cos(na), sa = Math.sin(na);
           const px = -sa, py = ca;
-          const tipR = arcR + 12;
+          const tipR = arcR + 10.5;
+          const tipRS = arcR + 9;
           dctx.fillStyle = 'rgba(0,0,0,0.45)';
           dctx.beginPath();
           dctx.moveTo(pivX + ca * 14 + px * 1.6 + 2.5, pivY + sa * 14 + py * 1.6 + 3);
-          dctx.lineTo(pivX + ca * tipR + 2.5, pivY + sa * tipR + 3);
+          dctx.lineTo(pivX + ca * tipRS + 2.5, pivY + sa * tipRS + 3);
           dctx.lineTo(pivX + ca * 14 - px * 1.6 + 2.5, pivY + sa * 14 - py * 1.6 + 3);
           dctx.closePath(); dctx.fill();
 
@@ -3400,26 +3681,47 @@ export class SonyDeckRenderer {
         dctx.beginPath(); dctx.arc(pivX, pivY, 22, 0, Math.PI * 2); dctx.stroke();
         dctx.fillStyle = '#e2e8f0';
         dctx.beginPath(); dctx.arc(pivX, pivY, 4.5, 0, Math.PI * 2); dctx.fill();
-        dctx.restore();
 
+        const effDpr = this._curEffDpr || 2;
         this.reelAngle += (1.1 + (data.rmsLin || 0) * 4.5) * this._dt;
+        const strobeSpr = this._getSprite(`nagra-strobe:${effDpr}`, 76, 76, effDpr, (g) => {
+          g.translate(38, 38);
+          g.strokeStyle = 'rgba(248,250,252,0.5)';
+          g.lineWidth = 2;
+          g.beginPath(); g.arc(0, 0, 34, 0, Math.PI * 2); g.stroke();
+          g.strokeStyle = '#ff4d38';
+          g.lineWidth = 2.4;
+          g.beginPath();
+          for (let k = 0; k < 12; k++) {
+            const a = (k / 12) * Math.PI * 2;
+            g.moveTo(Math.cos(a) * 18, Math.sin(a) * 18);
+            g.lineTo(Math.cos(a) * 31, Math.sin(a) * 31);
+          }
+          g.stroke();
+          g.fillStyle = '#e11d48';
+          g.beginPath(); g.arc(0, 0, 7, 0, Math.PI * 2); g.fill();
+        });
         dctx.save();
         dctx.translate(stCx, stCy);
         dctx.rotate(this.reelAngle);
-        dctx.strokeStyle = 'rgba(248,250,252,0.5)';
-        dctx.lineWidth = 2;
-        dctx.beginPath(); dctx.arc(0, 0, 34, 0, Math.PI * 2); dctx.stroke();
-        dctx.strokeStyle = '#ff4d38';
-        dctx.lineWidth = 2.4;
-        dctx.beginPath();
-        for (let k = 0; k < 12; k++) {
-          const a = (k / 12) * Math.PI * 2;
-          dctx.moveTo(Math.cos(a) * 18, Math.sin(a) * 18);
-          dctx.lineTo(Math.cos(a) * 31, Math.sin(a) * 31);
+        if (strobeSpr) {
+          dctx.drawImage(strobeSpr.canvas, -38, -38, 76, 76);
+        } else {
+          dctx.strokeStyle = 'rgba(248,250,252,0.5)';
+          dctx.lineWidth = 2;
+          dctx.beginPath(); dctx.arc(0, 0, 34, 0, Math.PI * 2); dctx.stroke();
+          dctx.strokeStyle = '#ff4d38';
+          dctx.lineWidth = 2.4;
+          dctx.beginPath();
+          for (let k = 0; k < 12; k++) {
+            const a = (k / 12) * Math.PI * 2;
+            dctx.moveTo(Math.cos(a) * 18, Math.sin(a) * 18);
+            dctx.lineTo(Math.cos(a) * 31, Math.sin(a) * 31);
+          }
+          dctx.stroke();
+          dctx.fillStyle = '#e11d48';
+          dctx.beginPath(); dctx.arc(0, 0, 7, 0, Math.PI * 2); dctx.fill();
         }
-        dctx.stroke();
-        dctx.fillStyle = '#e11d48';
-        dctx.beginPath(); dctx.arc(0, 0, 7, 0, Math.PI * 2); dctx.fill();
         dctx.restore();
 
         this._drawVFDSpectrumDynamic(
@@ -3686,12 +3988,18 @@ export class SonyDeckRenderer {
       },
       (dctx, _rx, _ry, _rw, _rh, extra) => {
         const { bayX, bayY, bayW, tubeBot, tubeH, tubeW, tubeXs, nTubes } = extra;
-        const lufsStr = data.lufs > -68 ? data.lufs.toFixed(1) : '-∞';
+        const lufsQ = data.lufs > -68 ? Math.round(data.lufs * 10) : -9999;
         const pitchLbl = (data.pitch && data.pitch.label) ? data.pitch.label : '—';
+        if (this._nixReadoutLufs !== lufsQ || this._nixReadoutPitch !== pitchLbl) {
+          this._nixReadoutLufs = lufsQ;
+          this._nixReadoutPitch = pitchLbl;
+          const lufsStr = lufsQ > -9999 ? (lufsQ * 0.1).toFixed(1) : '-∞';
+          this._nixReadoutStr = `LUFS ${lufsStr}  ·  PITCH ${pitchLbl}`;
+        }
         dctx.font = `600 8.5px ${FONT_MONO}`;
         dctx.fillStyle = '#ffd6a8';
         dctx.textAlign = 'right';
-        dctx.fillText(`LUFS ${lufsStr}  ·  PITCH ${pitchLbl}`, bayX + bayW - 16, bayY + 19, bayW * 0.30);
+        dctx.fillText(this._nixReadoutStr, bayX + bayW - 16, bayY + 19, bayW * 0.30);
 
         const useFloat = this._curSpecSmooth && data.freqMain.length === this._curSpecSmooth.length;
         const srcArr = useFloat ? this._curSpecSmooth : data.freqMain;
@@ -3729,20 +4037,21 @@ export class SonyDeckRenderer {
           this._nixPlasmaW = tubeW;
           this._nixPlasmaGrad = g;
         }
-        const pGrad = this._nixPlasmaGrad;
 
-        // Pass 1: Corona bloom
+        // Pass 1: Corona bloom (1 batched path)
         dctx.fillStyle = 'rgba(255, 78, 20, 0.24)';
+        dctx.beginPath();
         for (let i = 0; i < nTubes; i++) {
           const plasmaH = this.nixieBars[i] * colMaxH;
           if (plasmaH >= 0.75) {
-            dctx.fillRect(tubeXs[i] - 3, tubeBot - 10 - plasmaH - 4, tubeW + 6, plasmaH + 6);
+            dctx.rect(tubeXs[i] - 3, tubeBot - 10 - plasmaH - 4, tubeW + 6, plasmaH + 6);
           }
         }
+        dctx.fill();
 
         // Pass 2: Shared horizontal neon-argon plasma gradient across all lit tubes
         dctx.save();
-        dctx.fillStyle = pGrad;
+        dctx.fillStyle = this._nixPlasmaGrad;
         let curOff = 0;
         for (let i = 0; i < nTubes; i++) {
           const plasmaH = this.nixieBars[i] * colMaxH;
@@ -3755,34 +4064,45 @@ export class SonyDeckRenderer {
         }
         dctx.restore();
 
-        // Pass 3: Hot meniscus caps + specular glint
+        // Pass 3: Hot meniscus caps + specular glint (2 batched paths)
         dctx.fillStyle = '#fff0d6';
+        dctx.beginPath();
         for (let i = 0; i < nTubes; i++) {
           const plasmaH = this.nixieBars[i] * colMaxH;
           if (plasmaH >= 0.75) {
-            dctx.fillRect(tubeXs[i] + 2.5, tubeBot - 10 - plasmaH - 1.5, tubeW - 5, 3.5);
+            dctx.rect(tubeXs[i] + 2.5, tubeBot - 10 - plasmaH - 1.5, tubeW - 5, 3.5);
           }
         }
+        dctx.fill();
         dctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+        dctx.beginPath();
         for (let i = 0; i < nTubes; i++) {
           const plasmaH = this.nixieBars[i] * colMaxH;
           if (plasmaH >= 0.75) {
-            dctx.fillRect(tubeXs[i] + 2.5, tubeBot - 10 - plasmaH, 1.8, plasmaH);
+            dctx.rect(tubeXs[i] + 2.5, tubeBot - 10 - plasmaH, 1.8, plasmaH);
           }
         }
+        dctx.fill();
 
-        // Pass 4: Floating cathode peak-hold sparks
+        // Floating cathode peak-hold sparks (2 batched paths)
+        dctx.fillStyle = 'rgba(255, 120, 45, 0.35)';
+        dctx.beginPath();
         for (let i = 0; i < nTubes; i++) {
           const val = this.nixieBars[i], pk = this.nixiePeaks[i];
           if (pk > val + 0.025 && pk > 0.05) {
-            const tx = tubeXs[i];
-            const pkY = tubeBot - 10 - pk * colMaxH;
-            dctx.fillStyle = 'rgba(255, 120, 45, 0.35)';
-            dctx.fillRect(tx - 1, pkY - 3, tubeW + 2, 6);
-            dctx.fillStyle = '#ffd9a8';
-            dctx.fillRect(tx + 2.5, pkY - 1, tubeW - 5, 2.4);
+            dctx.rect(tubeXs[i] - 1, tubeBot - 10 - pk * colMaxH - 3, tubeW + 2, 6);
           }
         }
+        dctx.fill();
+        dctx.fillStyle = '#ffd9a8';
+        dctx.beginPath();
+        for (let i = 0; i < nTubes; i++) {
+          const val = this.nixieBars[i], pk = this.nixiePeaks[i];
+          if (pk > val + 0.025 && pk > 0.05) {
+            dctx.rect(tubeXs[i] + 2.5, tubeBot - 10 - pk * colMaxH - 1, tubeW - 5, 2.4);
+          }
+        }
+        dctx.fill();
       }
     );
   }

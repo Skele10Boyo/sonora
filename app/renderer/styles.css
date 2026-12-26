@@ -6953,3 +6953,58 @@ body[data-theme="win8-metro"] .chip-btn.active {
   color: #e2e8f0;
   font-size: 10.5px;
 }
+
+/* ---------------- Zero-GC Live Telemetry Micro-Pill (Shift+G) ---------------- */
+.live-telemetry-pill {
+  position: fixed;
+  left: 16px;
+  bottom: 16px;
+  z-index: 45;
+  pointer-events: none;
+  font-size: 11px;
+  line-height: 1.25;
+  letter-spacing: 0.02em;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(7, 9, 14, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: #d8dee9;
+  white-space: nowrap;
+  max-width: calc(100vw - 32px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.live-telemetry-pill.hidden {
+  display: none;
+}
+
+body[data-ui="studio"] .live-telemetry-pill,
+body[data-ui="console"] .live-telemetry-pill {
+  bottom: 50px;
+}
+
+body[data-ui="meters"] .live-telemetry-pill {
+  bottom: 100px;
+}
+
+@media (max-width: 600px) {
+  .live-telemetry-pill {
+    left: 10px;
+    bottom: 52px;
+    font-size: 10px;
+    padding: 4px 8px;
+    max-width: calc(100vw - 20px);
+  }
+
+  body[data-ui="meters"] .live-telemetry-pill {
+    bottom: 100px;
+  }
+
+  body[data-ui="minimal"] .live-telemetry-pill {
+    bottom: 64px;
+  }
+}
+

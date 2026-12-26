@@ -1000,11 +1000,22 @@ export class SonoraCanvasEngine {
     }
   }
 
+  _getModeFlags(mode) {
+    const key = mode || '';
+    if (this._modeFlagsKey !== key) {
+      this._modeFlagsKey = key;
+      this._isLegacyArchiveMode = /^(cine-|qcos-|bio8-|arc8-|kin8-|lit8-|ukiyo-|wyland-|phen-|jet-|art-|astro-|geo-|horo-|auto8-|cls-|aero-|win-)/.test(key);
+      this._isFullBleedOpaqueSuite = /^(art-|ukiyo-|wyland-|phen-|jet-|tele-|bio-|astro-|net-|geo-|mod-|phys-|cine-|qcos-|bio8-|kin8-|lit8-|ndsp-|pcb-|spec-|ecu-)/.test(key)
+        || (key.startsWith('arc8-') && key !== 'arc8-pinball');
+      this._isHardwareDeckMode = /^(hw-|sony-|car-|hifi8-|alien-|fallout-|meq-|auto8-|mcintosh$|vfd$|teenage$)/.test(key);
+    }
+    return this;
+  }
+
   _applyLegacyArchiveDamper(data, dt) {
     if (!data) return data;
     // Preserve crisp reference ballistics on Hardware Decks, Mastering EQs, Scopes & Spectrometers
-    const isLegacyArchive = /^(cine-|qcos-|bio8-|arc8-|kin8-|lit8-|ukiyo-|wyland-|phen-|jet-|art-|astro-|geo-|horo-|auto8-|cls-|aero-|win-)/.test(this.mode || '');
-    if (!isLegacyArchive) return data;
+    if (!this._getModeFlags(this.mode)._isLegacyArchiveMode) return data;
 
     if (!this._archiveDamper) {
       this._archiveDamper = {
@@ -1066,12 +1077,11 @@ export class SonoraCanvasEngine {
   _applyStageLighting(data) {
     const { ctx, w, h, mode } = this;
     const energy = Math.min(1, (data?.rmsLin || 0) * 3.8 + (data?.bass || 0) * 0.25);
+    const flags = this._getModeFlags(mode);
 
     // 1. Full-bleed Canvas suites that paint an opaque background over sovAmbientCanvas:
     // overlay non-destructive Cinema/Neon key-light washes & optional Ambient Orbs (O).
-    const isFullBleedOpaqueSuite = /^(art-|ukiyo-|wyland-|phen-|jet-|tele-|bio-|astro-|net-|geo-|mod-|phys-|cine-|qcos-|bio8-|kin8-|lit8-|ndsp-|pcb-|spec-|ecu-)/.test(mode)
-      || (mode.startsWith('arc8-') && mode !== 'arc8-pinball');
-    if (isFullBleedOpaqueSuite) {
+    if (flags._isFullBleedOpaqueSuite) {
       const needRig = ambientBackdrop.lightingRig === 'cinema' || ambientBackdrop.lightingRig === 'neon';
       if (needRig || ambientBackdrop.enabled) {
         ambientBackdrop.renderOverlay(ctx, w, h, energy, this._dt, {
@@ -1082,7 +1092,7 @@ export class SonoraCanvasEngine {
     }
 
     // 2. Universal Hardware Deck Display Dimmer & High-Output Emissive Boost
-    const isHardwareDeck = /^(hw-|sony-|car-|hifi8-|alien-|fallout-|meq-|auto8-|mcintosh$|vfd$|teenage$)/.test(mode);
+    const isHardwareDeck = flags._isHardwareDeckMode;
     const dim = this.dimmerIdx || 0;
     if (isHardwareDeck && dim !== 0) {
       const nativeDimmed = mode.startsWith('hw-') || mode.startsWith('sony-');
@@ -1136,6 +1146,8 @@ export class SonoraCanvasEngine {
         this.staticCanvas.height = 1;
         this._staticKey = '';
       }
+      this.sony._hintCtx = this.ctx;
+      this.sony._hintDpr = this.dpr;
       this.sony.render(
         this.ctx, this.w, this.h, this.mode, data,
         this.getEqGains(), this.getTrackTitle(), this.getVolume(), this._dt,
@@ -1150,6 +1162,8 @@ export class SonoraCanvasEngine {
         this.staticCanvas.height = 1;
         this._staticKey = '';
       }
+      this.car._hintCtx = this.ctx;
+      this.car._hintDpr = this.dpr;
       this.car.render(
         this.ctx, this.w, this.h, this.mode, data,
         this.getEqGains(), this.getEqFreqs(), this.getEqQs(),

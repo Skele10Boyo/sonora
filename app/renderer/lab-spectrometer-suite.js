@@ -39,17 +39,61 @@ const WATERFALL_RGB = (() => {
   }
   return out;
 })();
+const WATERFALL_U32 = (() => {
+  const out = new Uint32Array(256);
+  const probe = new Uint8Array(new Uint32Array([0x01020304]).buffer);
+  const isLE = probe[0] === 4;
+  for (let i = 0; i < 256; i++) {
+    const r = WATERFALL_RGB[i * 3];
+    const g = WATERFALL_RGB[i * 3 + 1];
+    const b = WATERFALL_RGB[i * 3 + 2];
+    out[i] = isLE
+      ? ((255 << 24) | (b << 16) | (g << 8) | r) >>> 0
+      : ((r << 24) | (g << 16) | (b << 8) | 255) >>> 0;
+  }
+  return out;
+})();
 function createWaterfallTile(w, h) {
   try {
-    if (typeof OffscreenCanvas !== 'undefined') return new OffscreenCanvas(w, h);
-    if (typeof document !== 'undefined') {
+    // Prefer HTMLCanvasElement over OffscreenCanvas in browsers: Chromium's
+    // Skia path avoids a much slower OffscreenCanvas putImageData+drawImage sync.
+    if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
       const c = document.createElement('canvas');
       c.width = w; c.height = h;
       return c;
     }
+    if (typeof OffscreenCanvas !== 'undefined') return new OffscreenCanvas(w, h);
   } catch { /* fall through to per-cell fillRect path */ }
   return null;
 }
+
+// Precomputed PAM4 eye-diagram tables eliminate 3,888 Math.exp and 1,944 Math.sin calls per frame
+const EYE_STEPS = 48;
+const EYE_SIG_SPAN = 8;
+const EYE_SIG_SIZE = 512;
+const EYE_SIG_SCALE = EYE_SIG_SIZE / (EYE_SIG_SPAN * 2);
+const EYE_SIGMOID_LUT = (() => {
+  const lut = new Float32Array(EYE_SIG_SIZE + 1);
+  for (let i = 0; i <= EYE_SIG_SIZE; i++) {
+    const x = -EYE_SIG_SPAN + (i / EYE_SIG_SIZE) * (EYE_SIG_SPAN * 2);
+    lut[i] = 1 / (1 + Math.exp(-x));
+  }
+  return lut;
+})();
+const EYE_U = Float32Array.from({ length: EYE_STEPS + 1 }, (_, i) => i / EYE_STEPS);
+const EYE_SIN_U = Float32Array.from({ length: EYE_STEPS + 1 }, (_, i) => Math.sin((i / EYE_STEPS) * 20));
+const EYE_COS_U = Float32Array.from({ length: EYE_STEPS + 1 }, (_, i) => Math.cos((i / EYE_STEPS) * 20));
+const EYE_LEVELS = [-0.75, -0.25, 0.25, 0.75];
+const EYE_TRACES = Array.from({ length: 24 }, (_, tr) => {
+  const lA = EYE_LEVELS[tr % 4];
+  const lB = EYE_LEVELS[(tr * 3 + 1) % 4];
+  const lC = EYE_LEVELS[(tr * 5 + 2) % 4];
+  return { tr, lA, dAB: lB - lA, dBC: lC - lB, bandIdx: tr * 2, isGold: tr % 3 === 0 };
+});
+const EYE_TRACES_GREEN = EYE_TRACES.filter((t) => !t.isGold);
+const EYE_TRACES_GOLD = EYE_TRACES.filter((t) => t.isGold);
+const SMITH_BASE_COS = Float32Array.from({ length: 64 }, (_, i) => Math.cos((i / 63) * Math.PI * 3.4));
+const SMITH_BASE_SIN = Float32Array.from({ length: 64 }, (_, i) => Math.sin((i / 63) * Math.PI * 3.4));
 
 const LAB_SPECS = {
   'spec-ftir':             { brand: 'BRUKER VERTEX 80v',     model: 'FT-IR VACUUM SPECTROMETER',     bezel: '#d8d4c8', trim: '#232830', accent: '#38bdf8', darkBezel: false, units: 'cm⁻¹ / %T' },
@@ -105,6 +149,9 @@ export class LabSpectrometerSuite {
     this._wfTile = null;
     this._wfTileCtx = null;
     this._wfImage = null;
+    this._wfU32 = null;
+    this._wfLastHistRow = -1;
+    this._tekY = new Float32Array(128);
   }
 
   releaseCaches() {
@@ -116,6 +163,8 @@ export class LabSpectrometerSuite {
     this._wfTile = null;
     this._wfTileCtx = null;
     this._wfImage = null;
+    this._wfU32 = null;
+    this._wfLastHistRow = -1;
   }
 
   _updateAudio(data, dt) {
@@ -393,13 +442,18 @@ export class LabSpectrometerSuite {
         pctx.fillText('CH1 S11 SMITH (50Ω)', gx, gy + 12);
         pctx.fillStyle = '#38bdf8';
         pctx.fillText('CH2 S21 LOG MAG 10 dB/div', rx + 8, gy + 14);
-        extra = { smithR, scx, scy, rx, rw };
+        const s21X = Float32Array.from({ length: 64 }, (_, i) => rx + (i / 63) * rw);
+        extra = { smithR, scx, scy, rx, rw, s21X, s21BaseY: gy + 24, s21AmpY: gh - 48 };
       } else if (mode === 'spec-rtsa-dpx') {
         const topH2 = gh * 0.52;
         const botY = gy + topH2 + 12;
         const botH = gh - topH2 - 12;
         this._drawGraticule(pctx, gx, gy, gw, topH2, 10, 5, 'rgba(34, 211, 238, 0.14)');
-        extra = { topH2, botY, botH };
+        const bw2 = Math.max(3, gw / 64);
+        const barW = bw2 * 0.85;
+        const barOff = bw2 * 0.4;
+        const barX = Float32Array.from({ length: 64 }, (_, i) => gx + (i / 63) * gw - barOff);
+        extra = { topH2, botY, botH, barW, barX, baseTop: gy + topH2, maxH: topH2 - 12, wfDrawW: gw, wfDrawH: botH };
       } else if (mode === 'spec-eye-diagram') {
         this._drawGraticule(pctx, gx, gy, gw, gh, 10, 8, 'rgba(74, 222, 128, 0.14)');
         pctx.strokeStyle = 'rgba(244, 63, 94, 0.75)';
@@ -411,6 +465,8 @@ export class LabSpectrometerSuite {
           pctx.moveTo(mx - 42, my); pctx.lineTo(mx, my - 12); pctx.lineTo(mx + 42, my); pctx.lineTo(mx, my + 12);
           pctx.closePath(); pctx.stroke();
         }
+        const eyeX = Float32Array.from({ length: EYE_STEPS + 1 }, (_, i) => gx + EYE_U[i] * gw);
+        extra = { eyeX, eyeMidY: gy + gh * 0.5, eyeAmpY: gh * 0.44 };
       } else if (mode === 'spec-tek-crt') {
         this._drawGraticule(pctx, gx, gy, gw, gh, 10, 8, 'rgba(74, 222, 128, 0.24)');
         pctx.strokeStyle = 'rgba(74, 222, 128, 0.42)';
@@ -422,11 +478,14 @@ export class LabSpectrometerSuite {
         pctx.font = `600 11px ${MONO}`;
         pctx.textAlign = 'left';
         pctx.fillText('CH1 200mV  CH2 200mV   A 500μs   TRIG AUTO', gx + 10, gy + gh + 18);
+        const waveX = Float32Array.from({ length: 128 }, (_, i) => gx + (i / 127) * gw);
+        extra = { waveX, baseL: gy + gh * 0.32, baseR: gy + gh * 0.68, ampY: gh * 0.30 };
       }
 
       this._drawScreenGlass(pctx, sx, sy, sw, sh);
       pctx.restore();
-      return { ...frame, gx, gy, gw, gh, extra };
+      const eqX = Float32Array.from({ length: 64 }, (_, i) => sx + 12 + (i / 63) * (sw - 24));
+      return { ...frame, gx, gy, gw, gh, eqX, eqBaseY: sy + sh - 6, extra };
     };
 
     const entry = deckPlateCache.getOrRender({ presetId: mode, w, h, dpr, variantKey: 'v1' }, drawStaticPlate);
@@ -438,30 +497,30 @@ export class LabSpectrometerSuite {
       L = drawStaticPlate(ctx);
     }
 
-    // Stage 2: Dynamic encoder knob pointer
+    // Stage 2: Dynamic encoder knob pointer (all active lab traces stay strictly inside display bounds, no roundRect clip needed)
     const kAng = -Math.PI * 0.6 + this.bass * 1.6 + Math.sin(this.time * 0.6) * 0.25;
+    const kca = Math.cos(kAng), ksa = Math.sin(kAng);
     ctx.strokeStyle = spec.accent;
     ctx.lineWidth = 2.2;
     ctx.beginPath();
-    ctx.moveTo(L.kx + Math.cos(kAng) * L.knobR * 0.28, L.ky + Math.sin(kAng) * L.knobR * 0.28);
-    ctx.lineTo(L.kx + Math.cos(kAng) * L.knobR * 0.82, L.ky + Math.sin(kAng) * L.knobR * 0.82);
+    ctx.moveTo(L.kx + kca * L.knobR * 0.28, L.ky + ksa * L.knobR * 0.28);
+    ctx.lineTo(L.kx + kca * L.knobR * 0.82, L.ky + ksa * L.knobR * 0.82);
     ctx.stroke();
 
-    const { sx, sy, sw, sh, gx, gy, gw, gh, extra } = L;
-    ctx.save();
-    ctx.beginPath();
-    ctx.roundRect(sx, sy, sw, sh, 6);
-    ctx.clip();
+    const { gx, gy, gw, gh, eqX, eqBaseY, extra } = L;
 
     if (mode === 'spec-vna-smith') {
-      const { smithR, scx, scy, rx, rw } = extra;
+      const { smithR, scx, scy, s21X, s21BaseY, s21AmpY } = extra;
+      const tAng = -this.time * 1.4;
+      const ct = Math.cos(tAng), st = Math.sin(tAng);
       ctx.beginPath();
       for (let i = 0; i < 64; i++) {
-        const u = i / 63;
-        const rad = smithR * Math.min(0.94, 0.18 + this.bands[i] * 0.72);
-        const ang = u * Math.PI * 3.4 - this.time * 1.4;
-        const px = scx + Math.cos(ang) * rad;
-        const py = scy + Math.sin(ang) * rad;
+        const b = this.bands[i];
+        const f = 0.18 + b * 0.72;
+        const rad = smithR * (f < 0.94 ? f : 0.94);
+        const bc = SMITH_BASE_COS[i], bs = SMITH_BASE_SIN[i];
+        const px = scx + (bc * ct - bs * st) * rad;
+        const py = scy + (bs * ct + bc * st) * rad;
         if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
       }
       ctx.strokeStyle = '#facc15';
@@ -470,72 +529,75 @@ export class LabSpectrometerSuite {
 
       ctx.beginPath();
       for (let i = 0; i < 64; i++) {
-        const px = rx + (i / 63) * rw;
-        const py = gy + 24 + this.bands[i] * (gh - 48);
+        const px = s21X[i];
+        const py = s21BaseY + this.bands[i] * s21AmpY;
         if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
       }
       ctx.strokeStyle = '#38bdf8';
       ctx.lineWidth = 2.0;
       ctx.stroke();
     } else if (mode === 'spec-rtsa-dpx') {
-      const { topH2, botY, botH } = extra;
+      const { topH2, botY, botH, barW, barX, baseTop, maxH, wfDrawW, wfDrawH } = extra;
       const dKey = `${gy | 0}:${topH2 | 0}`;
       if (this._dpxGradKey !== dKey || this._dpxGradCtx !== ctx || !this._dpxGrad) {
         this._dpxGradKey = dKey;
         this._dpxGradCtx = ctx;
-        const g = ctx.createLinearGradient(0, gy + topH2, 0, gy);
+        const g = ctx.createLinearGradient(0, baseTop, 0, gy);
         g.addColorStop(0, 'rgba(14, 165, 233, 0.25)');
         g.addColorStop(0.55, 'rgba(34, 197, 94, 0.72)');
         g.addColorStop(0.85, 'rgba(250, 204, 21, 0.92)');
         g.addColorStop(1, 'rgba(244, 63, 94, 1.0)');
         this._dpxGrad = g;
       }
-      const bw2 = Math.max(3, gw / 64);
-      const barW = bw2 * 0.85;
-      const barOff = bw2 * 0.4;
-      const baseTop = gy + topH2;
-      const maxH = topH2 - 12;
       ctx.fillStyle = this._dpxGrad;
       for (let i = 0; i < 64; i++) {
-        const bx = gx + (i / 63) * gw;
         const hVal = this.bands[i] * maxH;
-        ctx.fillRect(bx - barOff, baseTop - hVal, barW, hVal);
+        if (hVal > 0.25) ctx.fillRect(barX[i], baseTop - hVal, barW, hVal);
       }
       ctx.fillStyle = '#f8fafc';
       for (let i = 0; i < 64; i++) {
-        const bx = gx + (i / 63) * gw;
-        ctx.fillRect(bx - barOff, baseTop - this.peaks[i] * maxH - 2, barW, 2);
+        ctx.fillRect(barX[i], baseTop - this.peaks[i] * maxH - 2, barW, 2);
       }
 
-      const rH = botH / 32;
-      const cW = gw / 64;
       if (!this._wfTile) {
         this._wfTile = createWaterfallTile(64, 32);
         this._wfTileCtx = this._wfTile ? this._wfTile.getContext('2d') : null;
         this._wfImage = this._wfTileCtx ? this._wfTileCtx.createImageData(64, 32) : null;
+        this._wfU32 = this._wfImage ? new Uint32Array(this._wfImage.data.buffer) : null;
+        this._wfLastHistRow = -1;
       }
-      if (this._wfImage) {
-        const px = this._wfImage.data;
-        for (let r = 0; r < 32; r++) {
-          const rowOff = ((this.histRow - 1 - r + 48) % 48) * 64;
-          let o = r * 256;
+      if (this._wfU32) {
+        const u32 = this._wfU32;
+        const step = (this.histRow - this._wfLastHistRow + 48) % 48;
+        if (this._wfLastHistRow >= 0 && step === 1) {
+          // Incremental scroll: shift 31 rows down in memory and populate only the newest top row (64 px)
+          u32.copyWithin(64, 0, 31 * 64);
+          const rowOff = ((this.histRow - 1 + 48) % 48) * 64;
           for (let c = 0; c < 64; c++) {
             const v = this.history[rowOff + c];
-            const idx = v <= 0 ? 0 : v >= 1 ? 255 : Math.round(v * 255);
-            const li = idx * 3;
-            px[o] = WATERFALL_RGB[li];
-            px[o + 1] = WATERFALL_RGB[li + 1];
-            px[o + 2] = WATERFALL_RGB[li + 2];
-            px[o + 3] = 255;
-            o += 4;
+            const idx = v <= 0 ? 0 : v >= 1 ? 255 : (v * 255 + 0.5) | 0;
+            u32[c] = WATERFALL_U32[idx];
+          }
+        } else if (step !== 0 || this._wfLastHistRow < 0) {
+          for (let r = 0; r < 32; r++) {
+            const rowOff = ((this.histRow - 1 - r + 48) % 48) * 64;
+            const dst = r * 64;
+            for (let c = 0; c < 64; c++) {
+              const v = this.history[rowOff + c];
+              const idx = v <= 0 ? 0 : v >= 1 ? 255 : (v * 255 + 0.5) | 0;
+              u32[dst + c] = WATERFALL_U32[idx];
+            }
           }
         }
+        this._wfLastHistRow = this.histRow;
         this._wfTileCtx.putImageData(this._wfImage, 0, 0);
         const prevSmooth = ctx.imageSmoothingEnabled;
         ctx.imageSmoothingEnabled = false;
-        ctx.drawImage(this._wfTile, gx, botY, cW * 64, rH * 32);
+        ctx.drawImage(this._wfTile, gx, botY, wfDrawW, wfDrawH);
         ctx.imageSmoothingEnabled = prevSmooth;
       } else {
+        const rH = botH / 32;
+        const cW = gw / 64;
         const cWf = cW + 0.8;
         const rHf = rH + 0.8;
         for (let r = 0; r < 32; r++) {
@@ -549,67 +611,71 @@ export class LabSpectrometerSuite {
         }
       }
     } else if (mode === 'spec-eye-diagram') {
-      const levels = [-0.75, -0.25, 0.25, 0.75];
-      ctx.save();
+      const { eyeX, eyeMidY, eyeAmpY } = extra;
+      const tPhase = this.time * 4;
+      const highAmp = 0.03 * this.high;
+      const traceBatch = (traces, strokeStyle) => {
+        ctx.beginPath();
+        for (let ti = 0; ti < traces.length; ti++) {
+          const trObj = traces[ti];
+          const lA = trObj.lA, dAB = trObj.dAB, dBC = trObj.dBC;
+          const jitter = (this.bands[trObj.bandIdx] - 0.3) * 0.08;
+          const c1 = 0.25 + jitter;
+          const c2 = 0.75 - jitter;
+          const ph = tPhase + trObj.tr;
+          const cosP = Math.cos(ph) * highAmp;
+          const sinP = Math.sin(ph) * highAmp;
+          for (let i = 0; i <= EYE_STEPS; i++) {
+            const u = EYE_U[i];
+            const x1 = (u - c1) * 26;
+            const x2 = (u - c2) * 26;
+            const s1 = x1 <= -EYE_SIG_SPAN ? 0 : x1 >= EYE_SIG_SPAN ? 1 : EYE_SIGMOID_LUT[((x1 + EYE_SIG_SPAN) * EYE_SIG_SCALE + 0.5) | 0];
+            const s2 = x2 <= -EYE_SIG_SPAN ? 0 : x2 >= EYE_SIG_SPAN ? 1 : EYE_SIGMOID_LUT[((x2 + EYE_SIG_SPAN) * EYE_SIG_SCALE + 0.5) | 0];
+            const v = lA + dAB * s1 + dBC * s2 + (EYE_SIN_U[i] * cosP + EYE_COS_U[i] * sinP);
+            const py = eyeMidY - v * eyeAmpY;
+            if (i === 0) ctx.moveTo(eyeX[0], py); else ctx.lineTo(eyeX[i], py);
+          }
+        }
+        ctx.strokeStyle = strokeStyle;
+        ctx.stroke();
+      };
       ctx.globalCompositeOperation = 'lighter';
       ctx.lineWidth = 1.8;
-      for (let tr = 0; tr < 24; tr++) {
-        const lA = levels[tr % 4];
-        const lB = levels[(tr * 3 + 1) % 4];
-        const lC = levels[(tr * 5 + 2) % 4];
-        const jitter = (this.bands[tr * 2] - 0.3) * 0.08;
-        ctx.beginPath();
-        for (let i = 0; i <= 80; i++) {
-          const u = i / 80;
-          const s1 = 1 / (1 + Math.exp(-(u - 0.25 - jitter) * 26));
-          const s2 = 1 / (1 + Math.exp(-(u - 0.75 + jitter) * 26));
-          const v = lA + (lB - lA) * s1 + (lC - lB) * s2 + Math.sin(u * 20 + this.time * 4 + tr) * 0.03 * this.high;
-          const px = gx + u * gw, py = gy + gh * 0.5 - v * (gh * 0.44);
-          if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-        }
-        ctx.strokeStyle = tr % 3 === 0 ? 'rgba(250, 204, 21, 0.36)' : 'rgba(74, 222, 128, 0.38)';
-        ctx.stroke();
-      }
-      ctx.restore();
+      traceBatch(EYE_TRACES_GREEN, 'rgba(74, 222, 128, 0.52)');
+      traceBatch(EYE_TRACES_GOLD, 'rgba(250, 204, 21, 0.48)');
+      ctx.globalCompositeOperation = 'source-over';
     } else if (mode === 'spec-tek-crt') {
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      const traces = [[this.wave, -0.18], [this.waveR, 0.18]];
+      const { waveX, baseL, baseR, ampY } = extra;
+      const yBuf = this._tekY;
+      const traces = [[this.wave, baseL], [this.waveR, baseR]];
       const passes = [[7, 'rgba(34, 197, 94, 0.22)'], [3, 'rgba(74, 222, 128, 0.72)'], [1.2, '#ecfdf5']];
+      ctx.globalCompositeOperation = 'lighter';
       for (let t = 0; t < 2; t++) {
         const arr = traces[t][0];
-        const baseY = gy + gh * (0.5 + traces[t][1]);
-        const ampY = gh * 0.30;
+        const baseY = traces[t][1];
+        for (let i = 0; i < 128; i++) yBuf[i] = baseY - arr[i] * ampY;
+        ctx.beginPath();
+        ctx.moveTo(waveX[0], yBuf[0]);
+        for (let i = 1; i < 128; i++) ctx.lineTo(waveX[i], yBuf[i]);
         for (let p = 0; p < 3; p++) {
-          ctx.beginPath();
-          for (let i = 0; i < 128; i++) {
-            const px = gx + (i / 127) * gw;
-            const py = baseY - arr[i] * ampY;
-            if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-          }
-          ctx.strokeStyle = passes[p][1];
           ctx.lineWidth = passes[p][0];
+          ctx.strokeStyle = passes[p][1];
           ctx.stroke();
         }
       }
-      ctx.restore();
+      ctx.globalCompositeOperation = 'source-over';
     }
 
     if (this.showEqLine) {
       ctx.beginPath();
-      for (let i = 0; i < 64; i++) {
-        const px = sx + 12 + (i / 63) * (sw - 24);
-        const py = sy + sh - 6 - this.bands[i] * 14;
-        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-      }
+      ctx.moveTo(eqX[0], eqBaseY - this.bands[0] * 14);
+      for (let i = 1; i < 64; i++) ctx.lineTo(eqX[i], eqBaseY - this.bands[i] * 14);
       ctx.strokeStyle = spec.accent;
       ctx.globalAlpha = 0.55;
       ctx.lineWidth = 1.4;
       ctx.stroke();
       ctx.globalAlpha = 1;
     }
-
-    ctx.restore();
   }
 
   render(ctx, w, h, mode, data, trackTitle = '', dt = 0.0167) {

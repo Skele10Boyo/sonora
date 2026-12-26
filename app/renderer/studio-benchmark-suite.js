@@ -960,6 +960,7 @@ export class StudioBenchmarkSuite {
     }
 
     // Stage 2: Rotating 6-tooth drive hubs + live warm-amber tape level LED bar
+    // (Vector hub stays below Chromium's large-sprite 4K batch-flush cliff.)
     for (let i = 0; i < L.hubs.length; i++) {
       const hObj = L.hubs[i];
       ctx.save();
@@ -1144,7 +1145,7 @@ export class StudioBenchmarkSuite {
     }
 
     // Stage 2: Additive volumetric aura, floor reflection pool, filament column & zero-shadowBlur glowing glyph
-    ctx.save();
+    // (Cached gradients avoid >256px canvas sprite flushes at 4K.)
     ctx.globalCompositeOperation = 'lighter';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -1152,6 +1153,12 @@ export class StudioBenchmarkSuite {
     const filW = L.tubeW * 0.32;
     const filOffX = L.tubeW * 0.16;
     const meshH = L.meshBot - L.meshTop;
+    const auraR = L.tubeW * 1.45;
+    const refRy = L.tubeH * 0.11;
+    const refY = L.floorY + L.tubeH * 0.10;
+    const refRx = L.tubeW * 0.72;
+    ctx.font = glyphFont;
+    ctx.lineJoin = 'round';
 
     for (let i = 0; i < tubeSpecs.length; i++) {
       const spec = tubeSpecs[i];
@@ -1162,12 +1169,12 @@ export class StudioBenchmarkSuite {
       ctx.globalAlpha = lv;
       ctx.fillStyle = grads.aura;
       ctx.beginPath();
-      ctx.arc(tcx, tcy, L.tubeW * 1.45, 0, Math.PI * 2);
+      ctx.arc(tcx, tcy, auraR, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.fillStyle = grads.refG;
       ctx.beginPath();
-      ctx.ellipse(tcx, L.floorY + L.tubeH * 0.10, L.tubeW * 0.72, L.tubeH * 0.11, 0, 0, Math.PI * 2);
+      ctx.ellipse(tcx, refY, refRx, refRy, 0, 0, Math.PI * 2);
       ctx.fill();
 
       const barH = meshH * (0.35 + lv * 0.62);
@@ -1175,9 +1182,6 @@ export class StudioBenchmarkSuite {
       ctx.fillStyle = grads.filG;
       ctx.fillRect(tcx - filOffX, L.meshBot - barH, filW, barH);
 
-      // Soft multi-pass additive glyph halo (replaces expensive shadowBlur)
-      ctx.font = glyphFont;
-      ctx.lineJoin = 'round';
       ctx.strokeStyle = spec.col;
       ctx.globalAlpha = 0.22 * lv;
       ctx.lineWidth = 10;
@@ -1189,7 +1193,8 @@ export class StudioBenchmarkSuite {
       ctx.fillStyle = spec.core;
       ctx.fillText(spec.glyph, tcx, tcy);
     }
-    ctx.restore();
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
   }
 
   // ============================================================================

@@ -101,7 +101,7 @@ vec3 applyStageLight(vec3 x) {
   c += hi * ((stBloom - 1.0) * 0.38 + max(0.0, stBloom - 0.4) * uEnergy * 0.10);
   if (uTint.a > 0.001) {
     float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
-    float mask = smoothstep(0.02, 0.28, lum);
+    float mask = smoothstep(0.035, 0.30, lum);
     vec3 tinted = c * mix(vec3(1.0), uTint.rgb * 1.18, 0.76) + uTint.rgb * (lum * 0.12);
     float tLum = max(0.0001, dot(tinted, vec3(0.2126, 0.7152, 0.0722)));
     tinted *= clamp(lum / tLum, 0.72, 1.28);
@@ -371,6 +371,7 @@ void main() {
       vec3 wood = vec3(0.042, 0.030, 0.024) * (0.86 + 0.14 * sin(dp.x * 16.0 + dp.z * 3.0));
       float pedShadow = smoothstep(0.92, 1.48, sqrt(r2));
       col = wood * (0.32 + 0.68 * pedShadow);
+      col += vec3(0.03, 0.10, 0.18) * exp(-max(0.0, sqrt(r2) - 0.92) * 2.2) * (uFastTransient * 0.72 + uPunchGroove * 0.48);
     }
   }
 
@@ -393,7 +394,7 @@ void main() {
       float key = max(dot(n, normalize(vec3(0.6, 0.5, 0.6))), 0.0);
       pedCol = vec3(0.020, 0.021, 0.026) + vec3(0.055, 0.058, 0.068) * key + vec3(0.08, 0.09, 0.11) * rim;
       // Subtle top chamfer ring seam
-      pedCol += vec3(0.16, 0.22, 0.28) * exp(-abs(p1.y + 0.445) * 90.0) * (0.4 + uEnergy * 0.5);
+      pedCol += vec3(0.16, 0.22, 0.28) * exp(-abs(p1.y + 0.445) * 80.0) * (0.4 + uEnergy * 0.5 + uFastTransient * 0.75 + uPunchGroove * 0.42);
       hitPed = true;
     }
   }
@@ -406,7 +407,7 @@ void main() {
       tFloor = tf;
       tPed = tf;
       float r = length(fp.xz);
-      pedCol = vec3(0.008, 0.011, 0.018) + vec3(0.02, 0.04, 0.08) * exp(-r * 2.4);
+      pedCol = vec3(0.008, 0.011, 0.018) + vec3(0.02, 0.04, 0.08) * exp(-r * 2.2) * (1.0 + uFastTransient * 1.9 + uPunchGroove * 1.2);
       // Concentric dotted Voxon Polyrhythm phase rings on the optical plate!
       float ringGlow = 0.0;
       vec3 ringCol = vec3(0.0);
@@ -419,13 +420,13 @@ void main() {
         float aDot = atan(fp.z - cPos.y, fp.x - cPos.x);
         float dots = smoothstep(0.25, 0.85, cos(aDot * 16.0 + uTime * (1.2 + mod(fk, 4.0) * 0.5)));
         float fBin = fft(clamp(0.05 + fk * 0.075, 0.02, 0.94));
-        float m = exp(-dRing * 115.0) * (0.35 + 0.65 * dots) * (0.55 + fBin * 0.85);
+        float m = exp(-dRing * (102.0 - uPunchGroove * 26.0)) * (0.35 + 0.65 * dots) * (0.55 + fBin * 0.92 + uFastTransient * 0.82 + uPunchGroove * 0.48);
         ringCol += voxonPalette(fk * 0.55) * m;
         ringGlow += m;
       }
       // Outer subtle optical plate bevel ring
-      float bevel = exp(-abs(r - 0.88) * 90.0) * 0.35;
-      pedCol += ringCol * 0.95 + vec3(0.30, 0.68, 0.95) * bevel;
+      float bevel = exp(-abs(r - 0.88) * 78.0) * (0.35 + uFastTransient * 0.62 + uPunchGroove * 0.30);
+      pedCol += ringCol * 0.98 + vec3(0.30, 0.68, 0.95) * bevel;
       hitPed = true;
     }
   }
@@ -452,7 +453,7 @@ void main() {
         // Polyrhythmic vertical bounce ratio (2:3:4:5:6)
         float ratio = 1.0 + mod(fi, 5.0) * 0.35;
         float bounce = abs(sin(uTime * 1.15 * ratio + fi * 0.9));
-        float bellY = -0.24 + bounce * (0.58 + fBin * 0.42 + uFastTransient * 0.14) + uPunchGroove * 0.14;
+        float bellY = -0.24 + bounce * (0.58 + fBin * 0.44 + uFastTransient * 0.24) + uPunchGroove * 0.22;
         vec3 nodePos = vec3(cos(ang) * rad, bellY, sin(ang) * rad);
         vec3 nodeCol = voxonPalette(fi * 0.55 + uTime * 0.08);
 
@@ -466,16 +467,16 @@ void main() {
         float bellD = min(capShape, stemShape);
         // Authentic Voxon horizontal volumetric sweep-plane voxel scanlines with crisp edge rim!
         float voxSlice = 0.58 + 0.42 * sin(q.y * 230.0 + uTime * 20.0);
-        float solidBell = smoothstep(0.108, 0.042, bellD) * (1.28 + fBin * 1.40 + uFastTransient * 0.45);
-        float rimBell = exp(-abs(bellD - 0.074) * 92.0) * (0.95 + fBin * 0.85 + uPunchGroove * 0.35);
+        float solidBell = smoothstep(0.118 + uPunchGroove * 0.018, 0.042, bellD) * (1.28 + fBin * 1.45 + uFastTransient * 1.15 + uPunchGroove * 0.65);
+        float rimBell = exp(-abs(bellD - (0.078 + uPunchGroove * 0.012)) * 76.0) * (0.95 + fBin * 0.90 + uPunchGroove * 0.85 + uFastTransient * 0.72);
         float core = (solidBell + rimBell) * voxSlice;
-        float halo = exp(-bellD * 14.0) * (0.16 + fBin * 0.22 + uFastTransient * 0.10);
+        float halo = exp(-bellD * max(7.5, 11.5 - uFastTransient * 2.4)) * (0.18 + fBin * 0.24 + uFastTransient * 0.36 + uPunchGroove * 0.24);
 
         // Thin vertical laser tether dropping from the bell down to its dotted base ring
         vec3 tetherClosest = ro + rd * clamp(dot(vec3(nodePos.x, -0.44 + (bellY + 0.44) * 0.5, nodePos.z) - ro, rd), tStart, tEnd);
         float dTether = length(tetherClosest.xz - nodePos.xz);
         float inSpan = smoothstep(-0.45, -0.42, tetherClosest.y) * smoothstep(bellY + 0.02, bellY - 0.02, tetherClosest.y);
-        float tether = exp(-dTether * 150.0) * inSpan * (0.28 + fBin * 0.45 + uFastTransient * 0.25);
+        float tether = exp(-dTether * (120.0 - uFastTransient * 32.0)) * inSpan * (0.30 + fBin * 0.50 + uFastTransient * 0.85 + uPunchGroove * 0.48);
 
         // Top harmonic chime pulse ring expanding near dome crown on high FFT
         holoAccum += nodeCol * (core + halo) + mix(nodeCol, vec3(1.0), 0.45) * tether;
@@ -492,7 +493,7 @@ void main() {
         float sd = length((ro + rd * tP) - sp);
         float fS = fft(clamp(0.35 + fj * 0.07, 0.05, 0.95));
         float slice = 0.70 + 0.30 * sin((ro.y + rd.y * tP) * 210.0);
-        holoAccum += voxonPalette(fj * 0.75 + 2.0) * exp(-sd * 26.0) * (0.85 + fS * 1.1) * slice;
+        holoAccum += voxonPalette(fj * 0.75 + 2.0) * exp(-sd * (24.0 - uFastTransient * 5.0)) * (0.85 + fS * 1.1 + uFastTransient * 0.95 + uPunchGroove * 0.55) * slice;
       }
 
       col += holoAccum * 0.85;
@@ -509,8 +510,8 @@ void main() {
     vec3 refl = reflect(rd, gn);
     float specL = pow(max(dot(refl, normalize(vec3(-0.72, 0.38, 0.58))), 0.0), 36.0);
     float specR = pow(max(dot(refl, normalize(vec3(0.75, 0.46, 0.46))), 0.0), 22.0);
-    float domeArc = exp(-abs(gp.y - cyH) * 18.0) * 0.04;
-    col += vec3(0.45, 0.62, 0.88) * fres * 0.42;
+    float domeArc = exp(-abs(gp.y - cyH) * 18.0) * (0.04 + uFastTransient * 0.16 + uPunchGroove * 0.08);
+    col += vec3(0.45, 0.62, 0.88) * fres * (0.42 + uFastTransient * 0.52 + uPunchGroove * 0.28);
     col += vec3(0.95, 0.86, 0.76) * specL * 0.58;
     col += vec3(0.76, 0.88, 1.00) * specR * 0.42 + domeArc;
   }
@@ -864,6 +865,7 @@ export class SonoraWebGLEngine {
     this.stageExposure = Math.max(0.5, Math.min(1.65, Number(exposure) || 1.0));
     this.stageBloom = Math.max(0.0, Math.min(1.6, Number.isFinite(Number(bloom)) ? Number(bloom) : 1.0));
     this.stageRig = Number(rigIdx) || 0;
+    this._lastSoftMode = null;
   }
 
   setShowEqLine(on) {
@@ -874,6 +876,7 @@ export class SonoraWebGLEngine {
   setColorTint(hex = null, strength = 0) {
     const s = hex ? Math.max(0, Math.min(0.85, Number(strength) || 0)) : 0;
     this.colorTintStrength = s;
+    this._lastSoftMode = null;
     if (hex && typeof hex === 'string' && s > 0.001) {
       let h = hex.trim().replace('#', '');
       if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
@@ -954,7 +957,7 @@ void main() {
 #define iMouse vec4((uCam * 0.5 + 0.5) * uRes, 0.0, 0.0)
 /*__SONORA_USER_GLSL__*/`;
     if (/void\s+mainImage\s*\(/.test(body) && !/void\s+main\s*\(/.test(body)) {
-      return `${headerWithCompat}\n${body}\nvoid main() {\n  vec4 c = vec4(0.0);\n  mainImage(c, gl_FragCoord.xy);\n  gl_FragColor = vec4(c.rgb, 1.0);\n}\n`;
+      return `${headerWithCompat}\n${body}\nvoid main() {\n  vec4 c = vec4(0.0);\n  mainImage(c, gl_FragCoord.xy);\n  gl_FragColor = vec4(acesToneMap(max(vec3(0.0), c.rgb)), 1.0);\n}\n`;
     }
     return `${headerWithCompat}\n${body}\n`;
   }
@@ -966,6 +969,7 @@ void main() {
     if (!this.isMounted || !this.gl) {
       this.customBody = candidateBody;
       SHADERS.custom = fullSrc;
+      this._lastSoftMode = null;
       return { ok: true, deferred: true };
     }
 
@@ -1010,6 +1014,7 @@ void main() {
 
     this.customBody = candidateBody;
     SHADERS.custom = fullSrc;
+    this._lastSoftMode = null;
 
     if (this.programs.custom?.prog) {
       if (this._boundProg === this.programs.custom.prog) this._boundProg = null;
@@ -1070,6 +1075,7 @@ void main() {
 
   mount(mode = 'holoVoxonDome3d') {
     this.mode = mode;
+    this._lastSoftMode = null;
     if (!this.isMounted) {
       try {
         const acquired = acquireSafeWebGL1Context(
@@ -1283,11 +1289,13 @@ void main() {
 
   setQuality(scale) {
     this.quality = Math.max(0.5, Math.min(2.5, Number(scale) || 1.5));
+    this._lastSoftMode = null;
     if (this.isMounted) this.resize();
   }
 
   setTheme(isLight) {
     this.isLight = !!isLight;
+    this._lastSoftMode = null;
   }
 
   _detectSoftwareGl() {
@@ -1331,6 +1339,7 @@ void main() {
       this.canvas.height = h;
     }
     this.gl.viewport(0, 0, w, h);
+    this._lastSoftMode = null;
   }
 
   renderForSnapshot() {
@@ -1375,10 +1384,10 @@ void main() {
     };
   }
 
-  render(data, nowMs, dt = 0.01667) {
+  render(data, nowMs, dt = 0.01667, opts = null) {
     if (!this.active || !this.isMounted || !this.gl) return;
     if (!this.offscreen && this._detectSoftwareGl()) {
-      if (this._lastSoftMode === this.mode && (nowMs - (this._lastSoftRenderMs || 0)) < 360) {
+      if (!(opts && opts.force) && this._lastSoftMode === this.mode && (nowMs - (this._lastSoftRenderMs || 0)) < 360) {
         return;
       }
       this._lastSoftMode = this.mode;

@@ -247,14 +247,14 @@ void main() {
 
   float diff = clamp(dot(n, normalize(vec3(-0.48, 0.62, 0.62))), 0.0, 1.0);
   // Deep obsidian-hadal oceanic gradient for crisp luminous sonar contrast
-  vec3 hadal = vec3(0.004, 0.011, 0.032);
-  vec3 abyss = vec3(0.010, 0.056, 0.145);
-  vec3 ridge = vec3(0.024, 0.26, 0.40);
-  vec3 crest = vec3(0.16, 0.78, 0.84);
-  vec3 col = mix(hadal, abyss, smoothstep(-0.68, -0.10, h));
-  col = mix(col, ridge, smoothstep(-0.10, 0.36, h));
-  col = mix(col, crest, smoothstep(0.36, 0.78, h));
-  col *= 0.40 + diff * 0.92;
+  vec3 hadal = vec3(0.003, 0.008, 0.022);
+  vec3 abyss = vec3(0.006, 0.034, 0.095);
+  vec3 ridge = vec3(0.016, 0.175, 0.285);
+  vec3 crest = vec3(0.14, 0.72, 0.78);
+  vec3 col = mix(hadal, abyss, smoothstep(-0.68, -0.06, h));
+  col = mix(col, ridge, smoothstep(-0.06, 0.38, h));
+  col = mix(col, crest, smoothstep(0.38, 0.80, h));
+  col *= 0.22 + diff * 0.98;
 
   // High-speed dual expanding multibeam acoustic sonar pings + transient concentric rings
   float r = length(uv);
