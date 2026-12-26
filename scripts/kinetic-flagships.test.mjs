@@ -10,13 +10,22 @@ import {
   buildCymaticFerrofluidPlateScene,
   buildDeepWebLaserMatrixScene,
   buildIkedaAcousticPyroScene,
+  buildVectorHorizonHighwayScene,
   computeCurlTurbulenceVector,
   computeChladniEigenvalue,
   selectChladniMode,
   stepLaserNodeSprings,
   computeIkedaPyroGridMetrics,
   computeKineticCameraFraming,
+  computeVectorHighwaySurface,
 } from '../app/renderer/cinema-scenes-kinetic.js';
+import {
+  TransientQuantumDetector,
+  TransientWorkletLatch,
+  TRANSIENT_WORKLET_SRC,
+  attachTransientWorklet,
+} from '../app/renderer/transient-worklet.js';
+import { AudioBallisticsDriver } from '../app/renderer/audio-ballistics.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const kineticSourcePath = path.resolve(__dirname, '../app/renderer/cinema-scenes-kinetic.js');
@@ -317,4 +326,292 @@ test('GLSL3 shaders enforce NaN/Inf guards, edge0 < edge1 smoothstep, and zero l
 
   // No reversed smoothstep(expr, 0.0, ...) patterns
   assert.equal(/smoothstep\([^,]+,\s*0\.0\s*,/.test(kineticSource), false, 'no smoothstep(expr, 0.0, ...) reversals');
+
+  // Zero bare fwidth() calls and zero safePow(signed, 2.0) calls
+  assert.equal(/\bfwidth\s*\(/.test(kineticSource), false, 'use pre-fold length(vec2(dFdx(g), dFdy(g))) instead of fwidth()');
+  assert.equal(/safePow\([^,]+,\s*2\.0\)/.test(kineticSource), false, 'use sqr(x) instead of safePow(x, 2.0)');
+});
+
+test('computeVectorHighwaySurface keeps roadway flat, elevates canyon flanks, scrolls, and handles NaN', () => {
+  for (const rx of [-5.0, -2.5, 0.0, 2.5, 5.2]) {
+    const road = computeVectorHighwaySurface(rx, -20.0, 1.5, 0.8, 0.9);
+    assert.equal(road.isRoad, true, `x=${rx} should be roadway`);
+    assert.equal(road.canyonMask, 0, `x=${rx} canyonMask must be 0`);
+    assert.equal(road.elevation, 0, `x=${rx} roadway elevation must stay flat`);
+    assert.ok(road.chevronPhase >= 0 && road.chevronPhase < 1);
+  }
+
+  const flankQuiet = computeVectorHighwaySurface(26.0, -40.0, 1.0, 0.0, 0.0);
+  const flankGroove = computeVectorHighwaySurface(26.0, -40.0, 1.0, 1.0, 0.85);
+  const flankLeft = computeVectorHighwaySurface(-26.0, -40.0, 1.0, 1.0, 0.85);
+  assert.equal(flankQuiet.isRoad, false);
+  assert.equal(flankQuiet.canyonMask, 1);
+  assert.ok(flankQuiet.elevation > 2.0, `expected elevated ridge, got ${flankQuiet.elevation}`);
+  assert.ok(flankGroove.elevation > flankQuiet.elevation, 'punchGroove + spectrum should lift ridge');
+  assert.ok(Math.abs(flankLeft.elevation - flankGroove.elevation) < 1e-9, 'canyon elevation symmetric');
+
+  const t0 = computeVectorHighwaySurface(22.0, -35.0, 0.0, 0.5, 0.5);
+  const t1 = computeVectorHighwaySurface(22.0, -35.0, 0.75, 0.5, 0.5);
+  assert.notEqual(t0.chevronPhase, t1.chevronPhase, 'chevronPhase should scroll with time');
+  assert.notEqual(t0.elevation, t1.elevation, 'ridge wave should scroll with time');
+
+  const nanRes = computeVectorHighwaySurface(NaN, Infinity, -Infinity, NaN, undefined);
+  assert.ok(Number.isFinite(nanRes.elevation) && Number.isFinite(nanRes.canyonMask) && Number.isFinite(nanRes.chevronPhase));
+});
+
+test('buildVectorHorizonHighwayScene uses <= 6 draw calls, zero raymarching, pre-fold AA, and disposes cleanly', () => {
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(48, 5120 / 1440, 0.1, 400);
+  const mockEnvTex = new THREE.Texture();
+  const ctrl = buildVectorHorizonHighwayScene(scene, { envRT: { texture: mockEnvTex } }, { aspect: 5120 / 1440 });
+
+  assert.equal(ctrl.id, 'vector-highway');
+  assert.ok(ctrl.scaleTier && ctrl.scaleTier.id);
+  assert.ok(ctrl.bloom && typeof ctrl.bloom.strength === 'number');
+  assert.ok(typeof ctrl.exposure === 'number');
+  assert.ok(typeof ctrl.anamorphic === 'number');
+  assert.ok(typeof ctrl.initialTime === 'number');
+  assert.ok(ctrl.cameraConfig && typeof ctrl.cameraConfig.baseDist === 'number');
+
+  const metrics = ctrl.getSceneMetrics();
+  assert.ok(metrics.drawCalls <= 6, `vector-highway drawCalls ${metrics.drawCalls} must be <= 6`);
+  assert.equal(metrics.usesRaymarching, false);
+  assert.equal(metrics.usesPreFoldAA, true);
+  assert.equal(metrics.cornerCrtProp, false);
+
+  // Inspect actual compiled ShaderMaterial sources in the scene graph
+  const shaderMats = [];
+  scene.traverse((obj) => {
+    if (obj.material && obj.material.isShaderMaterial) {
+      shaderMats.push(obj.material);
+    }
+  });
+  assert.equal(shaderMats.length, metrics.drawCalls, 'scene should match reported draw call count');
+  let sawPreFoldDerivative = false;
+  for (const mat of shaderMats) {
+    const fsSrc = mat.fragmentShader;
+    assert.equal(/\b(for|while)\s*\(/.test(fsSrc), false, 'fragment shader must not contain raymarch/loop');
+    assert.equal(/\bfwidth\s*\(/.test(fsSrc), false, 'fragment shader must not call fwidth()');
+    assert.equal(/safePow\([^,]+,\s*2\.0\)/.test(fsSrc), false, 'fragment shader must not call safePow(..., 2.0)');
+    assert.equal(/safePow\([^,]+,\s*2\.0\)/.test(mat.vertexShader), false, 'vertex shader must not call safePow(..., 2.0)');
+    if (/length\s*\(\s*vec2\s*\(\s*dFdx\s*\(/.test(fsSrc)) sawPreFoldDerivative = true;
+    const smooths = fsSrc.matchAll(/smoothstep\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,/g);
+    for (const m of smooths) {
+      assert.ok(Number(m[1]) < Number(m[2]), `inverted smoothstep(${m[1]}, ${m[2]})`);
+    }
+  }
+  assert.equal(sawPreFoldDerivative, true, 'vector-highway must use pre-fold dFdx/dFdy AA');
+
+  // Verify updates across 4:3, 16:9, 32:9 @ 5K and all 4 stage rigs
+  const bands64 = new Float32Array(64).fill(0.45);
+  const transients64 = new Float32Array(64).fill(0.75);
+  for (const aspect of [4 / 3, 16 / 9, 5120 / 1440]) {
+    for (const stageRig of [0, 1, 2, 3]) {
+      const out = ctrl.update({
+        ballistics: {
+          time: 2.0 + stageRig * 0.25,
+          simTime: 2.0 + stageRig * 0.25,
+          energy: 0.6,
+          bass: 0.7,
+          mid: 0.45,
+          high: 0.35,
+          fastTransient: 0.85,
+          punchGroove: 0.72,
+          macroEnvelope: 0.55,
+          bands64,
+          transients64,
+        },
+        camera,
+        yaw: 0.1,
+        pitch: 0.05,
+        aspect,
+        pixelRatio: 2,
+        dt: 1 / 60,
+        audioData: {},
+        stageRig,
+      });
+      assert.ok(Number.isFinite(camera.position.x) && Number.isFinite(camera.position.y) && Number.isFinite(camera.position.z));
+      assert.ok(out && Number.isFinite(out.anamorphic));
+    }
+  }
+
+  ctrl.dispose();
+  assert.doesNotThrow(() => ctrl.dispose());
+  mockEnvTex.dispose();
+});
+
+test('TransientQuantumDetector separates 4 bands, latches 128-sample impulses, suppresses silence, and stays NaN-safe', () => {
+  const sr = 48000;
+  const detector = new TransientQuantumDetector(sr);
+
+  // Sustained digital silence produces zero false peaks/flux
+  const silence = new Float32Array(128);
+  assert.equal(detector.processBlock(silence, silence), false);
+  const silentSnap = detector.consume();
+  assert.equal(silentSnap.active, false);
+  assert.equal(silentSnap.quantumCount, 0);
+  assert.equal(silentSnap.broadbandPeak, 0);
+  assert.equal(silentSnap.broadbandFlux, 0);
+
+  // 128-sample impulse capture
+  const impulse = new Float32Array(128);
+  impulse[17] = 0.92;
+  assert.equal(detector.processBlock(impulse), true);
+  const impSnap = detector.consume();
+  assert.equal(impSnap.active, true);
+  assert.equal(impSnap.quantumCount, 1);
+  assert.ok(impSnap.broadbandPeak >= 0.9 && impSnap.broadbandPeak <= 1.0);
+  assert.ok(impSnap.broadbandFlux > 0.05);
+  // Consume resets cleanly
+  const afterReset = detector.consume();
+  assert.equal(afterReset.active, false);
+  assert.equal(afterReset.broadbandPeak, 0);
+
+  // Sub sine (60 Hz) excites sub > air
+  detector.reset();
+  const block = new Float32Array(128);
+  for (let b = 0; b < 8; b++) {
+    for (let i = 0; i < 128; i++) {
+      const sampleIdx = b * 128 + i;
+      block[i] = 0.85 * Math.sin((2 * Math.PI * 60 * sampleIdx) / sr);
+    }
+    detector.processBlock(block);
+  }
+  const subSnap = detector.consume();
+  assert.ok(subSnap.bandPeaks[0] > 0.4, `expected strong sub peak, got ${subSnap.bandPeaks[0]}`);
+  assert.ok(subSnap.bandPeaks[0] > subSnap.bandPeaks[3] * 10, `sub (${subSnap.bandPeaks[0]}) must dominate air (${subSnap.bandPeaks[3]})`);
+
+  // High-frequency burst (10 kHz) excites air > sub
+  detector.reset();
+  for (let b = 0; b < 4; b++) {
+    for (let i = 0; i < 128; i++) {
+      const sampleIdx = b * 128 + i;
+      block[i] = 0.85 * Math.sin((2 * Math.PI * 10000 * sampleIdx) / sr);
+    }
+    detector.processBlock(block);
+  }
+  const airSnap = detector.consume();
+  assert.ok(airSnap.bandPeaks[3] > 0.4, `expected strong air peak, got ${airSnap.bandPeaks[3]}`);
+  assert.ok(airSnap.bandPeaks[3] > airSnap.bandPeaks[0] * 10, `air (${airSnap.bandPeaks[3]}) must dominate sub (${airSnap.bandPeaks[0]})`);
+
+  // NaN / Infinity safety
+  const bad = new Float32Array(128);
+  bad[0] = NaN;
+  bad[1] = Infinity;
+  bad[2] = -Infinity;
+  bad[3] = 0.5;
+  detector.processBlock(bad);
+  const packed = new Float32Array(10);
+  detector.consume(packed);
+  for (let i = 0; i < 10; i++) {
+    assert.ok(Number.isFinite(packed[i]) && packed[i] >= 0 && packed[i] <= 1);
+  }
+});
+
+test('TransientWorkletLatch high-water latches, resets, and TRANSIENT_WORKLET_SRC runs cleanly', async () => {
+  const latch = new TransientWorkletLatch();
+  const p1 = new Float32Array([0.4, 0.2, 0.8, 0.1, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0]);
+  const p2 = new Float32Array([0.9, 0.6, 0.3, 0.2, 0.4, 0.95, 0.1, 0.15, 0.2, 0.7]);
+  assert.equal(latch.ingest(p1), true);
+  assert.equal(latch.ingest(p2), true);
+
+  const s1 = latch.consumeFrame();
+  assert.equal(s1.active, true);
+  assert.equal(s1.quantumCount, 2);
+  assert.ok(Math.abs(s1.broadbandPeak - 0.9) < 1e-6);
+  assert.ok(Math.abs(s1.broadbandFlux - 0.6) < 1e-6);
+  assert.ok(Math.abs(s1.bandPeaks[0] - 0.8) < 1e-6);
+  assert.ok(Math.abs(s1.bandPeaks[3] - 0.95) < 1e-6);
+  assert.ok(Math.abs(s1.bandFlux[0] - 0.5) < 1e-6);
+  assert.ok(Math.abs(s1.bandFlux[3] - 0.7) < 1e-6);
+
+  // Subsequent consumeFrame returns cleared zeroed snapshot
+  const s2 = latch.consumeFrame();
+  assert.equal(s2.active, false);
+  assert.equal(s2.quantumCount, 0);
+  assert.equal(s2.broadbandPeak, 0);
+  assert.equal(s2.bandPeaks[0], 0);
+
+  // Disabled latch rejects incoming packets
+  latch.setEnabled(false);
+  assert.equal(latch.ingest(p2), false);
+  assert.equal(latch.consumeFrame().active, false);
+
+  // Evaluate TRANSIENT_WORKLET_SRC against minimal mock AudioWorklet global scope
+  let RegisteredCtor = null;
+  let registeredName = null;
+  const posted = [];
+  class MockAudioWorkletProcessor {
+    constructor() {
+      this.port = {
+        onmessage: null,
+        postMessage: (msg) => posted.push(new Float32Array(msg)),
+      };
+    }
+  }
+  const fn = new Function(
+    'AudioWorkletProcessor',
+    'registerProcessor',
+    'sampleRate',
+    TRANSIENT_WORKLET_SRC
+  );
+  fn(MockAudioWorkletProcessor, (name, ctor) => {
+    registeredName = name;
+    RegisteredCtor = ctor;
+  }, 48000);
+  assert.equal(registeredName, 'sonora-transient-worklet');
+  const proc = new RegisteredCtor();
+  const inSilent = new Float32Array(128);
+  const outBuf = new Float32Array(128);
+  proc.process([[inSilent]], [[outBuf]]);
+  assert.equal(posted.length, 0, 'silence must emit zero worklet messages');
+
+  const inHit = new Float32Array(128);
+  inHit[5] = 0.88;
+  proc.process([[inHit]], [[outBuf]]);
+  assert.equal(posted.length, 1, 'active impulse must emit packed 10-float packet');
+  assert.equal(posted[0].length, 10);
+  assert.ok(posted[0][0] >= 0.85);
+  assert.ok(Math.abs(outBuf[5] - 0.88) < 1e-6, 'worklet must pass audio through transparently');
+
+  // attachTransientWorklet returns null gracefully when AudioWorklet is unavailable
+  assert.equal(await attachTransientWorklet(null, null, null), null);
+  assert.equal(await attachTransientWorklet({}, null, null), null);
+});
+
+test('AudioBallisticsDriver merges live sub-frame transients while ignoring latch in deterministic mode', () => {
+  const driver = new AudioBallisticsDriver();
+  const latch = new TransientWorkletLatch();
+  driver.attachTransientLatch(latch);
+  driver.reset(0);
+
+  // Baseline quiet frame
+  const quietAudio = { bass: 0.0, mid: 0.0, high: 0.0, rmsLin: 0.0 };
+  const sQuiet = driver.update(quietAudio, 1 / 60);
+  assert.equal(sQuiet.fastTransient, 0);
+
+  // Inter-frame 2.67ms impulse hitting sub + air bands
+  latch.ingest(new Float32Array([0.85, 0.42, 0.90, 0.0, 0.0, 0.82, 0.55, 0.0, 0.0, 0.48]));
+  const sHit = driver.update(quietAudio, 1 / 60);
+  assert.ok(sHit.fastTransient > 0.7, `expected fastTransient surge, got ${sHit.fastTransient}`);
+  assert.ok(sHit.transients64[0] > 0.5, 'sub zone [0..15] must reflect sub impulse');
+  assert.ok(sHit.transients64[15] > 0.5, 'sub zone upper edge [15] must reflect sub impulse');
+  assert.equal(sHit.transients64[20], 0, 'unexcited lowMid zone [16..31] should remain quiet');
+  assert.ok(sHit.transients64[63] > 0.5, 'air zone [48..63] must reflect air impulse');
+
+  // Deterministic frame strictly bypasses live latch (neither merges nor drains it)
+  driver.reset(0);
+  latch.ingest(new Float32Array([0.95, 0.7, 0.9, 0.9, 0.9, 0.9, 0.6, 0.6, 0.6, 0.6]));
+  const sDet = driver.update({ ...quietAudio, deterministic: true }, 1 / 60);
+  assert.equal(sDet.fastTransient, 0, 'deterministic frame must ignore live transient latch');
+  assert.equal(sDet.transients64[0], 0, 'deterministic frame must ignore live band transients');
+
+  // Latch should still hold the unconsumed packet for next live frame
+  const sLiveAfter = driver.update(quietAudio, 1 / 60);
+  assert.ok(sLiveAfter.fastTransient > 0.7, 'unconsumed latch packet fires on subsequent live frame');
+
+  // reset() with null latch never throws
+  driver.attachTransientLatch(null);
+  assert.doesNotThrow(() => driver.reset(1.0));
+  assert.doesNotThrow(() => driver.update(null, NaN));
 });

@@ -61,3 +61,36 @@
 - [x] Verified bright-core `RGBA16F` zero `#000000` NaN/overflow pixels (`isolatedNanBlack: 0`, `enclosedBlack: 0`, `hdrSanitizerActive: true`) across all 8 high-HDR stress tests incl. all 4 Track D scenes.
 - [x] Verified `30x` rapid cross-engine preset switches (`ΔGeometries = 0`, `ΔTextures = 0`, `contextLossCount = 0`) + `server.mjs` & `sonora-standalone.html` parity (`0` console/page errors, all 4 Track D scenes render non-empty frames).
 - [x] Personally inspected full-res `1600x1200` / `3840x1440` PNGs & `512x512` 1:1 crops; applied Sunk-Cost Rule to demote `cin3d-abyssal-ink-gold`, `cin3d-fog-matrix`, `holo-voxel-tide`, and `bench-neon-highway` to `archive`.
+
+---
+
+# Phase 2 Execution Contract — Bundle Slimming, GPU Timers, 2D Plate Cache, 3D Draw-Call Batching, Sub-Frame AudioWorklet & `cin3d-vector-highway`
+
+**Scope & Non-Negotiable Invariants:**
+1. GLSL3 signed squaring: `sqr(x)` strictly (never `safePow(x, 2.0)` on signed values) in `app/renderer/cinema-scenes-kinetic.js`; `edge0 < edge1` in every `smoothstep()`.
+2. WebGL1 derivative guard: zero bare `\bfwidth\s*\(` in `app/renderer/webgl-engine.js`, `app/renderer/webgl-shaders-archive.js`, `app/renderer/optical-matrix-shaders.js`, and `app/renderer/topo-shaders.js`.
+3. Exact catalog assembly: `[...PRESETS, ...WORLD_3D_PRESETS]` + regenerate `docs/UPGRADE_QUEUE.json` via `buildTierAuditReport([...PRESETS, ...WORLD_3D_PRESETS])` + `npm run build`.
+4. Preserve all archived ES module exports imported by `scripts/cinema3d.test.mjs`, `scripts/metro-monorail.test.mjs`, and `scripts/orbital-observatory.test.mjs`.
+5. Synthetic `SonoraWebGLEngine.render()` frames include `freqMain`, `specSmooth`, `timeL`, `timeR`, `rmsLin`, `bass`, `mid`, `high`.
+6. Do NOT run `bun install --frozen-lockfile` or modify `bun.lock`.
+
+## Phase 0 — Baseline Sync & Pre-Split Active Hoist
+- [x] Sync `kinetic-baseline` (`b78f4ae`), run `npm install --no-package-lock`, confirm baseline passes `npm run build && npm run lint && npm test && node scripts/verify-visuals.mjs` (`113/113` tests).
+- [x] Hoist active `car-nakamichi-cd700` (from `car-video-decks.js`) and `car-pioneer-p99rs` (from `car-legends-decks.js`) into `app/renderer/car-audio-decks.js` with `CarAudioDeckRenderer.registerArchivedCarModules()` so `car-audio-decks.js` has zero static imports of archived car modules.
+
+## Phase 1 — Parallel File-Disjoint Tracks
+- [x] **Priority 1 (Track A):** Extract 146 archived WebGL1 shaders to `webgl-shaders-archive.js`, decouple 28 archived Cinema 3D builders (`cinema-scenes-archive-core.js` + lazy module map) & 27 archived 2D suites via `archive-loader.js`, add monotonic `_mountSeq` race guards, and upgrade `app/build-preview.mjs` (Studio Standalone `<= 2.9 MB` + `--full-archive` -> `sonora-standalone-full.html`).
+- [x] **Priority 2 (Track A):** Implement non-blocking 5-slot `EXT_disjoint_timer_query_webgl2` (`TIME_ELAPSED_EXT`) ring buffer (`GpuTimerQueryRing`) inside `SonoraCinemaEngine` and `SonoraWebGLEngine`, feeding `FrameTimeGovernor` with CPU EMA fallback, and expose `window.sonora.getPerfTelemetry()` + `window.sonora.runHardwareGpuSweep()` (`?bench=gpu`).
+- [x] **Priority 3 (Track B):** Build `DeckPlateCache` (`app/renderer/deck-plate-cache.js`, LRU `maxEntries = 6`, exact physical backing pixel blit) and refactor all `31` active 2D Canvas hardware decks (`8` Sony, `6` Car, `5` Photoreal Hi-Fi, `6` Mastering EQ, `4` Lab Spectrometer, `2` Studio Benchmark) into Stage 1 static plate + Stage 2 dynamic overlay.
+- [x] **Priority 4 (Track C):** Merge static geometry / instance repeated parts via `BufferGeometryUtils.mergeGeometries` + `InstancedMesh` to compress `cin3d-sony-turntable`, `cin3d-quantum-bloch`, `cin3d-ferrofluid-crown`, and `cin3d-cern-lhc` to `<= 28` draw calls each while preserving interactive raycasting, deck actuators, UV-locked platter labels, and clean `.dispose()`.
+- [x] **Priority 5 (Track D):** Build zero-allocation inline-Blob `AudioWorklet` sub-frame transient detector (`app/renderer/transient-worklet.js`, `128` samples = `2.67ms @ 48kHz`) + `AudioBallisticsDriver` latch (`fastTransient` & `transients64`, deterministic fallback intact).
+- [x] **Priority 6 (Track D):** Build pure-GPU vertex-displaced `cin3d-vector-highway` (`buildVectorHorizonHighwayScene` in `cinema-scenes-kinetic.js`, `<= 6` draws, zero raymarching, pre-fold derivative AA, `sqr(x)`, Color Tray tint, kinetic shockwaves) and extend `scripts/kinetic-flagships.test.mjs`.
+
+## Phase 2 — Integration & Adversarial Verification Gates
+- [x] Wire `attachTransientWorklet` in `app/renderer/audio-engine.js` and register `cin3d-vector-highway` (`571` total: `64` active / `507` archived, redirecting `bench-neon-highway -> cin3d-vector-highway`), regenerate `docs/UPGRADE_QUEUE.json`, update `scripts/integrity.test.mjs` & `scripts/verify-visuals.mjs`, add `scripts/phase2-systems.test.mjs`.
+- [x] Bundle Slimming Gate: `sonora-standalone.html <= 2.9 MB`, `--full-archive` build verified, `0` console/chunk errors, clean Archive toggle suppression on standalone, lazy-loading verified on `server.mjs`.
+- [x] Draw-Call Compression Gate: All `18` active `cinema3d` presets `<= 39` draws (`cin3d-sony-turntable <= 28`, `cin3d-quantum-bloch <= 28`, `cin3d-ferrofluid-crown <= 28`, `cin3d-cern-lhc <= 28`, `cin3d-vector-highway <= 6`), Sony Turntable drag & label-lock intact.
+- [x] 2D Deck Plate-Cache Speed Gate: Cold vs. warm `render()` CPU benchmark across all `31` active hardware decks (`>= 4x` median warm speedup); `spec-rtsa-dpx` 32x64 waterfall moved from 2,048 per-cell `fillStyle` swaps to one 64x32 `ImageData` tile + nearest-neighbour `drawImage`.
+- [x] Memory Hygiene & Test Suite Gate: `30x` rapid cross-engine switches (`deltaGeometries: 0, deltaTextures: 0, contextLossCount: 0`), `npm run build && npm run lint && npm test && node scripts/verify-visuals.mjs` exit `0`.
+- [x] Adversarial 1:1 `512x512` Pixel Inspection: `cin3d-vector-highway` (`kin >= 95`, zero grazing stipple, zero sky-slice), 4 batched `cinema3d` scenes, and 4 cached 2D decks (`hw-ta-e2000`, `hw-nixie-in13`, `car-sony-xe744`, `car-pioneer-p99rs`).
+- [x] Phase 3: Sign off contract, commit & push `kinetic-baseline`, start preview server + bookmark, output Handoff Report with pushed SHA.

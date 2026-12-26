@@ -35,6 +35,7 @@ import {
 import { buildShowcaseAudioFrame } from './thumb-policy.js';
 import { SonoraWebGLEngine } from './webgl-engine.js';
 import { SonoraCinemaEngine } from './cinema-engine.js';
+import { isArchiveAvailable, isArchiveLoaded, ensureArchiveLoaded } from './archive-loader.js';
 import { SonoraMidiController } from './midi-engine.js';
 import {
   SONY_SVG_PATH,
@@ -458,8 +459,8 @@ const state = {
   category: 'Directory',
   engineFilter: 'all',
   tierFilter: 'all',
-  showArchive: store.get('sonora.showArchive', false),
-  includeArchiveInPlayback: store.get('sonora.includeArchiveInPlayback', false),
+  showArchive: isArchiveAvailable() ? store.get('sonora.showArchive', false) : false,
+  includeArchiveInPlayback: isArchiveAvailable() ? store.get('sonora.includeArchiveInPlayback', false) : false,
   directoryMode: normalizeDirectoryMode(store.get('sonora.directoryMode', DEFAULT_DIRECTORY_MODE)),
   galleryView: store.get('sonora.galleryView', 'grid'),
   gallerySort: store.get('sonora.gallerySort', 'curated'),
@@ -872,23 +873,29 @@ function dispatchFaceplateAction(action, param) {
 canvasEngine.onAction = dispatchFaceplateAction;
 canvasEngine.sony.onAction = dispatchFaceplateAction;
 canvasEngine.car.onAction = dispatchFaceplateAction;
-canvasEngine.aero.onAction = dispatchFaceplateAction;
-canvasEngine.win.onAction = dispatchFaceplateAction;
-canvasEngine.win.onEqDrag = canvasEngine.onEqDrag;
-canvasEngine.cls.onAction = dispatchFaceplateAction;
-canvasEngine.art.onAction = dispatchFaceplateAction;
-canvasEngine.hokusai.onAction = dispatchFaceplateAction;
-canvasEngine.wyland.onAction = dispatchFaceplateAction;
-canvasEngine.phenomena.onAction = dispatchFaceplateAction;
-canvasEngine.skunk.onAction = dispatchFaceplateAction;
-canvasEngine.arch.onAction = dispatchFaceplateAction;
-canvasEngine.retro.onAction = dispatchFaceplateAction;
-canvasEngine.alien.onAction = dispatchFaceplateAction;
-canvasEngine.alien.onEqDrag = canvasEngine.onEqDrag;
-canvasEngine.alien.onLimiterDrag = canvasEngine.onLimiterDrag;
-canvasEngine.fallout.onAction = dispatchFaceplateAction;
-canvasEngine.fallout.onEqDrag = canvasEngine.onEqDrag;
-canvasEngine.fallout.onLimiterDrag = canvasEngine.onLimiterDrag;
+if (canvasEngine.aero) canvasEngine.aero.onAction = dispatchFaceplateAction;
+if (canvasEngine.win) {
+  canvasEngine.win.onAction = dispatchFaceplateAction;
+  canvasEngine.win.onEqDrag = canvasEngine.onEqDrag;
+}
+if (canvasEngine.cls) canvasEngine.cls.onAction = dispatchFaceplateAction;
+if (canvasEngine.art) canvasEngine.art.onAction = dispatchFaceplateAction;
+if (canvasEngine.hokusai) canvasEngine.hokusai.onAction = dispatchFaceplateAction;
+if (canvasEngine.wyland) canvasEngine.wyland.onAction = dispatchFaceplateAction;
+if (canvasEngine.phenomena) canvasEngine.phenomena.onAction = dispatchFaceplateAction;
+if (canvasEngine.skunk) canvasEngine.skunk.onAction = dispatchFaceplateAction;
+if (canvasEngine.arch) canvasEngine.arch.onAction = dispatchFaceplateAction;
+if (canvasEngine.retro) canvasEngine.retro.onAction = dispatchFaceplateAction;
+if (canvasEngine.alien) {
+  canvasEngine.alien.onAction = dispatchFaceplateAction;
+  canvasEngine.alien.onEqDrag = canvasEngine.onEqDrag;
+  canvasEngine.alien.onLimiterDrag = canvasEngine.onLimiterDrag;
+}
+if (canvasEngine.fallout) {
+  canvasEngine.fallout.onAction = dispatchFaceplateAction;
+  canvasEngine.fallout.onEqDrag = canvasEngine.onEqDrag;
+  canvasEngine.fallout.onLimiterDrag = canvasEngine.onLimiterDrag;
+}
 
 function all2DPresets() {
   return [...PRESETS, ...state.userPresets];
@@ -1152,11 +1159,28 @@ function suspendInactiveEngines(keepEngine) {
   updatePerfHudLabels();
 }
 
+let applyMountSeq = 0;
+
 function setShowArchive(on, { silent = false } = {}) {
+  const archiveOk = isArchiveAvailable();
+  if (!archiveOk) {
+    state.showArchive = false;
+    store.set('sonora.showArchive', false);
+    const chk = $('chkShowArchive');
+    if (chk) {
+      chk.checked = false;
+      chk.disabled = true;
+    }
+    syncAtlasArchiveToggle();
+    return;
+  }
   state.showArchive = Boolean(on);
   store.set('sonora.showArchive', state.showArchive);
   const chk = $('chkShowArchive');
   if (chk) chk.checked = state.showArchive;
+  if (state.showArchive && !isArchiveLoaded()) {
+    ensureArchiveLoaded();
+  }
   syncAtlasArchiveToggle();
   if ($('gallery')?.classList.contains('open')) {
     if (state.directoryMode === 'atlas') {
@@ -1174,10 +1198,24 @@ function setShowArchive(on, { silent = false } = {}) {
 }
 
 function setIncludeArchiveInPlayback(on, { silent = false } = {}) {
+  const archiveOk = isArchiveAvailable();
+  if (!archiveOk) {
+    state.includeArchiveInPlayback = false;
+    store.set('sonora.includeArchiveInPlayback', false);
+    const chk = $('chkArchiveInPlayback');
+    if (chk) {
+      chk.checked = false;
+      chk.disabled = true;
+    }
+    return;
+  }
   state.includeArchiveInPlayback = Boolean(on);
   store.set('sonora.includeArchiveInPlayback', state.includeArchiveInPlayback);
   const chk = $('chkArchiveInPlayback');
   if (chk) chk.checked = state.includeArchiveInPlayback;
+  if (state.includeArchiveInPlayback && !isArchiveLoaded()) {
+    ensureArchiveLoaded();
+  }
   if (!silent) {
     toast(state.includeArchiveInPlayback
       ? 'Shuffle & Stepping now include Classic 2D Archive'
@@ -1186,10 +1224,30 @@ function setIncludeArchiveInPlayback(on, { silent = false } = {}) {
 }
 
 function applyPreset(id, { silent = false, allowArchived = false, immediate = false } = {}) {
+  const archiveOk = isArchiveAvailable();
   const all = allPresets();
   const normalizedId = normalizePresetId(id);
-  const resolved = resolvePresetRedirect(normalizedId, all, { allowArchived });
-  const p = presetById(resolved.resolvedId);
+  const resolved = resolvePresetRedirect(normalizedId, all, { allowArchived: Boolean(allowArchived && archiveOk) });
+  let p = presetById(resolved.resolvedId);
+
+  if (isArchivedPreset(p)) {
+    if (!archiveOk) {
+      p = presetById('cin3d-kinetic-curl-accelerator');
+    } else if (!isArchiveLoaded()) {
+      const seq = ++applyMountSeq;
+      ensureArchiveLoaded().then((loaded) => {
+        if (seq !== applyMountSeq) return;
+        if (loaded) {
+          applyPreset(p.id, { silent, allowArchived: true, immediate });
+        } else {
+          applyPreset('cin3d-kinetic-curl-accelerator', { silent: true, immediate });
+        }
+      });
+      return;
+    }
+  }
+
+  const mountSeq = ++applyMountSeq;
   state.presetId = p.id;
   store.set('sonora.preset', p.id);
 
@@ -1229,7 +1287,9 @@ function applyPreset(id, { silent = false, allowArchived = false, immediate = fa
     cinemaEngine.setBallisticsMode?.(state.ballistics);
     cinemaEngine.setTargetFps?.(state.targetFps);
     cinemaEngine.setStageLighting(state.stageExp, state.stageBloom, ambientBackdrop.getRigIndex());
-    const mounted = cinemaEngine.mount(p.cinemaMode || 'kinetic-curl-accelerator');
+    const cinSeq = cinemaEngine.allocateMountSeq?.() ?? null;
+    const mounted = cinemaEngine.mount(p.cinemaMode || 'kinetic-curl-accelerator', { seq: cinSeq });
+    if (mountSeq !== applyMountSeq) return;
     if (mounted) {
       DOM.stageAM.classList.add('hidden-layer');
       DOM.stageCanvas.classList.add('hidden-layer');
@@ -1250,7 +1310,7 @@ function applyPreset(id, { silent = false, allowArchived = false, immediate = fa
     webglEngine.setTheme(light);
     webglEngine.setShowEqLine?.(eqRouting.allowPresetBuiltInEq);
     webglEngine.setStageLighting(state.stageExp, state.stageBloom, ambientBackdrop.getRigIndex());
-    const mounted = webglEngine.mount(p.shaderMode || 'gaia');
+    const mounted = webglEngine.mount(p.shaderMode || 'holoVoxonDome3d');
     if (mounted) {
       DOM.stageAM.classList.add('hidden-layer');
       DOM.stageCanvas.classList.add('hidden-layer');
@@ -2261,6 +2321,15 @@ function syncAtlasNowPlaying() {
 function syncAtlasArchiveToggle() {
   const btn = $('btnAtlasArchiveToggle');
   if (!btn) return;
+  if (!isArchiveAvailable()) {
+    btn.hidden = true;
+    btn.style.display = 'none';
+    btn.disabled = true;
+    return;
+  }
+  btn.hidden = false;
+  btn.style.display = '';
+  btn.disabled = false;
   const archiveCount = allPresets().filter((p) => isArchivedPreset(p)).length;
   btn.textContent = state.showArchive
     ? `Archive On (${archiveCount})`
@@ -3450,19 +3519,19 @@ function buildWindowTab() {
         <label>Live FPS &amp; GPU HUD (P)</label>
         <label class="switch"><input type="checkbox" id="chkPerfHud" ${state.perfHudOn ? 'checked' : ''}><span></span></label>
       </div>
-      <div class="ctrl-row">
+      <div class="ctrl-row" ${isArchiveAvailable() ? '' : 'hidden style="display:none"'}>
         <div>
           <label>Show Classic 2D Archive in Browser</label>
           <div class="choice-sub">Opt-in legacy 2D vault across all 6 directory modes</div>
         </div>
-        <label class="switch"><input type="checkbox" id="chkShowArchive" ${state.showArchive ? 'checked' : ''}><span></span></label>
+        <label class="switch"><input type="checkbox" id="chkShowArchive" ${state.showArchive ? 'checked' : ''} ${isArchiveAvailable() ? '' : 'disabled'}><span></span></label>
       </div>
-      <div class="ctrl-row">
+      <div class="ctrl-row" ${isArchiveAvailable() ? '' : 'hidden style="display:none"'}>
         <div>
           <label>Include Classic Archive in Shuffle/Stepping</label>
           <div class="choice-sub">Allow Prev/Next, Shuffle &amp; Auto-Drift to visit archived 2D presets</div>
         </div>
-        <label class="switch"><input type="checkbox" id="chkArchiveInPlayback" ${state.includeArchiveInPlayback ? 'checked' : ''}><span></span></label>
+        <label class="switch"><input type="checkbox" id="chkArchiveInPlayback" ${state.includeArchiveInPlayback ? 'checked' : ''} ${isArchiveAvailable() ? '' : 'disabled'}><span></span></label>
       </div>
       <div class="ctrl-row">
         <label>Auto-Drift Interval</label>
@@ -5205,50 +5274,50 @@ function wireUI() {
       e.stopPropagation();
       return;
     }
-    if (isAeroMode(canvasEngine.mode) && canvasEngine.aero.handlePointerDown(px, py)) {
+    if (isAeroMode(canvasEngine.mode) && canvasEngine.aero?.handlePointerDown(px, py)) {
       e.stopPropagation();
       return;
     }
-    if (isWinMode(canvasEngine.mode) && canvasEngine.win.handlePointerDown(px, py)) {
+    if (isWinMode(canvasEngine.mode) && canvasEngine.win?.handlePointerDown(px, py)) {
       e.stopPropagation();
       return;
     }
-    if (isClassicAbsMode(canvasEngine.mode) && canvasEngine.cls.handlePointerDown(px, py)) {
+    if (isClassicAbsMode(canvasEngine.mode) && canvasEngine.cls?.handlePointerDown(px, py)) {
       e.stopPropagation();
       return;
     }
-    if (isArtMode(canvasEngine.mode) && canvasEngine.art.handlePointerDown(px, py)) {
+    if (isArtMode(canvasEngine.mode) && canvasEngine.art?.handlePointerDown(px, py)) {
       e.stopPropagation();
       return;
     }
-    if (isHokusaiMode(canvasEngine.mode) && canvasEngine.hokusai.handlePointerDown(px, py)) {
+    if (isHokusaiMode(canvasEngine.mode) && canvasEngine.hokusai?.handlePointerDown(px, py)) {
       e.stopPropagation();
       return;
     }
-    if (isWylandMode(canvasEngine.mode) && canvasEngine.wyland.handlePointerDown(px, py)) {
+    if (isWylandMode(canvasEngine.mode) && canvasEngine.wyland?.handlePointerDown(px, py)) {
       e.stopPropagation();
       return;
     }
-    if (isPhenomenaMode(canvasEngine.mode) && canvasEngine.phenomena.handlePointerDown(px, py)) {
+    if (isPhenomenaMode(canvasEngine.mode) && canvasEngine.phenomena?.handlePointerDown(px, py)) {
       e.stopPropagation();
       return;
     }
-    if (isSkunkWorksMode(canvasEngine.mode) && canvasEngine.skunk.handlePointerDown(px, py)) {
+    if (isSkunkWorksMode(canvasEngine.mode) && canvasEngine.skunk?.handlePointerDown(px, py)) {
       e.stopPropagation();
       return;
     }
-    if (isSonicArchMode(canvasEngine.mode) && canvasEngine.arch.handlePointerDown(px, py)) {
+    if (isSonicArchMode(canvasEngine.mode) && canvasEngine.arch?.handlePointerDown(px, py)) {
       e.stopPropagation();
       return;
     }
-    if (isRetroMode(canvasEngine.mode) && canvasEngine.retro.handlePointerDown(px, py)) {
+    if (isRetroMode(canvasEngine.mode) && canvasEngine.retro?.handlePointerDown(px, py)) {
       e.stopPropagation();
       return;
     }
     if (e.button === 2 && (isAlienMode(canvasEngine.mode) || isFalloutMode(canvasEngine.mode))) {
       const band = isAlienMode(canvasEngine.mode)
-        ? canvasEngine.alien.findEqBandAt(px, py)
-        : canvasEngine.fallout.findEqBandAt(px, py);
+        ? (canvasEngine.alien?.findEqBandAt(px, py) ?? -1)
+        : (canvasEngine.fallout?.findEqBandAt(px, py) ?? -1);
       if (band >= 0) {
         audio.setEqSoloBand(band);
         const rel = () => {
@@ -5262,11 +5331,11 @@ function wireUI() {
         return;
       }
     }
-    if (isAlienMode(canvasEngine.mode) && canvasEngine.alien.handlePointerDown(px, py, e.shiftKey)) {
+    if (isAlienMode(canvasEngine.mode) && canvasEngine.alien?.handlePointerDown(px, py, e.shiftKey)) {
       e.stopPropagation();
       return;
     }
-    if (isFalloutMode(canvasEngine.mode) && canvasEngine.fallout.handlePointerDown(px, py, e.shiftKey)) {
+    if (isFalloutMode(canvasEngine.mode) && canvasEngine.fallout?.handlePointerDown(px, py, e.shiftKey)) {
       e.stopPropagation();
       return;
     }
@@ -5287,11 +5356,11 @@ function wireUI() {
     } else if (isCarAudioMode(canvasEngine.mode)) {
       canvasEngine.car.handleDoubleClick(px, py);
     } else if (isWinMode(canvasEngine.mode)) {
-      canvasEngine.win.handleDoubleClick(px, py);
+      canvasEngine.win?.handleDoubleClick(px, py);
     } else if (isAlienMode(canvasEngine.mode)) {
-      canvasEngine.alien.handleDoubleClick(px, py);
+      canvasEngine.alien?.handleDoubleClick(px, py);
     } else if (isFalloutMode(canvasEngine.mode)) {
-      canvasEngine.fallout.handleDoubleClick(px, py);
+      canvasEngine.fallout?.handleDoubleClick(px, py);
     }
   });
   DOM.stageCanvas.addEventListener('wheel', (e) => {
@@ -5304,11 +5373,11 @@ function wireUI() {
     } else if (isCarAudioMode(canvasEngine.mode)) {
       handled = canvasEngine.car.handleWheel(px, py, e.deltaY);
     } else if (isWinMode(canvasEngine.mode)) {
-      handled = canvasEngine.win.handleWheel(px, py, e.deltaY);
+      handled = Boolean(canvasEngine.win?.handleWheel(px, py, e.deltaY));
     } else if (isAlienMode(canvasEngine.mode)) {
-      handled = canvasEngine.alien.handleWheel(px, py, e.deltaY);
+      handled = Boolean(canvasEngine.alien?.handleWheel(px, py, e.deltaY));
     } else if (isFalloutMode(canvasEngine.mode)) {
-      handled = canvasEngine.fallout.handleWheel(px, py, e.deltaY);
+      handled = Boolean(canvasEngine.fallout?.handleWheel(px, py, e.deltaY));
     }
     if (handled) e.preventDefault();
   }, { passive: false });
@@ -5349,68 +5418,71 @@ function wireUI() {
       return;
     }
     if (isAeroMode(canvasEngine.mode)) {
-      const over = canvasEngine.aero.handlePointerMove(px, py);
+      const over = canvasEngine.aero?.handlePointerMove(px, py);
       setStyle(DOM.stageCanvas, 'cursor', over ? 'pointer' : '');
       return;
     }
     if (isWinMode(canvasEngine.mode)) {
-      const over = canvasEngine.win.handlePointerMove(px, py);
-      setStyle(DOM.stageCanvas, 'cursor', (canvasEngine.win.eqDragSlider >= 0 || canvasEngine.win.dragHitIdx >= 0) ? 'grabbing' : (over ? 'pointer' : ''));
+      const wSuite = canvasEngine.win;
+      const over = wSuite?.handlePointerMove(px, py);
+      setStyle(DOM.stageCanvas, 'cursor', (wSuite && (wSuite.eqDragSlider >= 0 || wSuite.dragHitIdx >= 0)) ? 'grabbing' : (over ? 'pointer' : ''));
       return;
     }
     if (isClassicAbsMode(canvasEngine.mode)) {
-      const over = canvasEngine.cls.handlePointerMove(px, py);
+      const over = canvasEngine.cls?.handlePointerMove(px, py);
       setStyle(DOM.stageCanvas, 'cursor', over ? 'pointer' : '');
       return;
     }
     if (isArtMode(canvasEngine.mode)) {
-      const over = canvasEngine.art.handlePointerMove(px, py);
+      const over = canvasEngine.art?.handlePointerMove(px, py);
       setStyle(DOM.stageCanvas, 'cursor', over ? 'pointer' : '');
       return;
     }
     if (isHokusaiMode(canvasEngine.mode)) {
-      const over = canvasEngine.hokusai.handlePointerMove(px, py);
+      const over = canvasEngine.hokusai?.handlePointerMove(px, py);
       setStyle(DOM.stageCanvas, 'cursor', over ? 'pointer' : '');
       return;
     }
     if (isWylandMode(canvasEngine.mode)) {
-      const over = canvasEngine.wyland.handlePointerMove(px, py);
+      const over = canvasEngine.wyland?.handlePointerMove(px, py);
       setStyle(DOM.stageCanvas, 'cursor', over ? 'pointer' : '');
       return;
     }
     if (isPhenomenaMode(canvasEngine.mode)) {
-      const over = canvasEngine.phenomena.handlePointerMove(px, py);
+      const over = canvasEngine.phenomena?.handlePointerMove(px, py);
       setStyle(DOM.stageCanvas, 'cursor', over ? 'pointer' : '');
       return;
     }
     if (isSkunkWorksMode(canvasEngine.mode)) {
-      const over = canvasEngine.skunk.handlePointerMove(px, py);
+      const over = canvasEngine.skunk?.handlePointerMove(px, py);
       setStyle(DOM.stageCanvas, 'cursor', over ? 'pointer' : '');
       return;
     }
     if (isSonicArchMode(canvasEngine.mode)) {
-      const over = canvasEngine.arch.handlePointerMove(px, py);
+      const over = canvasEngine.arch?.handlePointerMove(px, py);
       setStyle(DOM.stageCanvas, 'cursor', over ? 'pointer' : '');
       return;
     }
     if (isRetroMode(canvasEngine.mode)) {
-      const over = canvasEngine.retro.handlePointerMove(px, py);
+      const over = canvasEngine.retro?.handlePointerMove(px, py);
       setStyle(DOM.stageCanvas, 'cursor', over ? 'pointer' : '');
       return;
     }
     if (isAlienMode(canvasEngine.mode)) {
-      const over = canvasEngine.alien.handlePointerMove(px, py);
       const a = canvasEngine.alien;
-      const c = (a.dragEqBand >= 0 || a.hoverEqBand >= 0) ? 'grab'
+      const over = a?.handlePointerMove(px, py);
+      const c = !a ? ''
+        : (a.dragEqBand >= 0 || a.hoverEqBand >= 0) ? 'grab'
         : (a.dragLimiter || a.hoverLimiter) ? 'ns-resize'
         : (over || a.dragHitIdx >= 0) ? 'pointer' : '';
       setStyle(DOM.stageCanvas, 'cursor', c);
       return;
     }
     if (isFalloutMode(canvasEngine.mode)) {
-      const over = canvasEngine.fallout.handlePointerMove(px, py);
       const f = canvasEngine.fallout;
-      const c = (f.eqDragBand >= 0 || f.eqHoverBand >= 0) ? 'grab'
+      const over = f?.handlePointerMove(px, py);
+      const c = !f ? ''
+        : (f.eqDragBand >= 0 || f.eqHoverBand >= 0) ? 'grab'
         : (f._eqLimDrag || f._eqLimHover) ? 'ns-resize'
         : (over || f.dragHitIdx >= 0) ? 'pointer' : '';
       setStyle(DOM.stageCanvas, 'cursor', c);
@@ -5426,10 +5498,10 @@ function wireUI() {
   window.addEventListener('pointerup', () => {
     canvasEngine.sony.handlePointerUp();
     canvasEngine.car.handlePointerUp();
-    canvasEngine.aero.handlePointerUp();
-    canvasEngine.win.handlePointerUp();
-    canvasEngine.alien.handlePointerUp();
-    canvasEngine.fallout.handlePointerUp();
+    canvasEngine.aero?.handlePointerUp();
+    canvasEngine.win?.handlePointerUp();
+    canvasEngine.alien?.handlePointerUp();
+    canvasEngine.fallout?.handlePointerUp();
     canvasEngine.handleProQPointerUp();
     if (audio.eqSoloBand >= 0) audio.setEqSoloBand(-1);
   }, { passive: true });
@@ -6295,6 +6367,129 @@ function unfreezeDeterministicLoop() {
   scheduleNextTick();
 }
 
+function getPerfTelemetry() {
+  const eng = activePreset?.engine || 'canvas';
+  let perf = null;
+  if (eng === 'cinema3d' && cinemaEngine.isMounted) {
+    perf = cinemaEngine.getPerfTelemetry();
+  } else if (eng === 'webgl' && webglEngine.isMounted) {
+    perf = webglEngine.getPerfTelemetry();
+  }
+  return {
+    gpuMs: perf?.gpuMs ?? 0,
+    cpuMs: perf?.cpuMs ?? 0,
+    timingSource: perf?.timingSource === 'gpu-timer' ? 'gpu-timer' : 'cpu-ema',
+    qualityLevel: perf?.qualityLevel ?? (eng === 'cinema3d' ? (cinemaEngine.governor?.tier ?? 0) : 0),
+    drawCalls: perf?.drawCalls ?? 0,
+    sceneDrawCalls: perf?.sceneDrawCalls ?? 0,
+    triangles: perf?.triangles ?? 0,
+    engine: eng,
+    presetId: activePreset?.id || state.presetId,
+  };
+}
+
+async function runHardwareGpuSweep({ width = 5120, height = 1440, framesPerPreset = 24 } = {}) {
+  const targets = allPresets().filter((p) => p.tier !== 'archive');
+  const prevPresetId = activePreset?.id || state.presetId;
+  const prevFrozen = state.deterministicFrozen;
+  const prevCanvasW = canvasEngine.canvas?.width || 0;
+  const prevCanvasH = canvasEngine.canvas?.height || 0;
+  const prevGlW = webglEngine.canvas?.width || 0;
+  const prevGlH = webglEngine.canvas?.height || 0;
+  const prevCinW = cinemaEngine.canvas?.width || 0;
+  const prevCinH = cinemaEngine.canvas?.height || 0;
+
+  state.deterministicFrozen = true;
+  const results = [];
+  const dt = 1 / 60;
+
+  try {
+    for (const p of targets) {
+      applyPreset(p.id, { silent: true, immediate: true });
+      suspendInactiveEngines(p.engine);
+
+      const frameStartMs = performance.now();
+      for (let fIdx = 0; fIdx < framesPerPreset; fIdx++) {
+        const frame = buildShowcaseAudioFrame(fIdx, framesPerPreset);
+        const nowMs = frameStartMs + fIdx * 16.6667;
+        if (p.engine === 'cinema3d' && cinemaEngine.isMounted) {
+          if (fIdx === 0) {
+            cinemaEngine.renderer?.setPixelRatio?.(1);
+            cinemaEngine.renderer?.setSize?.(width, height, false);
+            cinemaEngine.composer?.setPixelRatio?.(1);
+            cinemaEngine.composer?.setSize?.(width, height);
+            if (cinemaEngine.camera) {
+              cinemaEngine.camera.aspect = width / Math.max(1, height);
+              cinemaEngine.camera.updateProjectionMatrix();
+            }
+            if (cinemaEngine.bloomPass?.setSize) {
+              cinemaEngine.bloomPass.setSize(Math.max(64, Math.floor(width * 0.5)), Math.max(64, Math.floor(height * 0.5)));
+            }
+            cinemaEngine.finishPass?.uniforms?.uResolution?.value?.set?.(width, height);
+            cinemaEngine.timerRing?.reset?.();
+          }
+          cinemaEngine.render(frame, nowMs, dt, { force: true, debugPass: 'beauty' });
+        } else if (p.engine === 'webgl' && webglEngine.isMounted) {
+          if (fIdx === 0 && webglEngine.canvas && webglEngine.gl) {
+            webglEngine.canvas.width = width;
+            webglEngine.canvas.height = height;
+            webglEngine.gl.viewport(0, 0, width, height);
+            webglEngine.timerRing?.reset?.();
+          }
+          webglEngine.render(frame, nowMs, dt);
+        } else if (p.engine === 'canvas') {
+          if (fIdx === 0 && canvasEngine.canvas) {
+            canvasEngine.canvas.width = width;
+            canvasEngine.canvas.height = height;
+            canvasEngine.w = width;
+            canvasEngine.h = height;
+            canvasEngine.dpr = 1;
+            canvasEngine.ctx?.setTransform?.(1, 0, 0, 1, 0, 0);
+          }
+          canvasEngine.render(frame, nowMs, dt);
+        }
+      }
+      const wallMsPerFrame = (performance.now() - frameStartMs) / Math.max(1, framesPerPreset);
+      if (p.engine === 'cinema3d' && cinemaEngine.isMounted) {
+        cinemaEngine.timerRing?.poll?.();
+      } else if (p.engine === 'webgl' && webglEngine.isMounted) {
+        webglEngine.timerRing?.poll?.();
+      }
+      const tel = getPerfTelemetry();
+      results.push({
+        presetId: p.id,
+        engine: p.engine,
+        tier: p.tier,
+        gpuMs: tel.gpuMs,
+        cpuMs: Number((tel.cpuMs || wallMsPerFrame).toFixed(3)),
+        wallMs: Number(wallMsPerFrame.toFixed(3)),
+        timingSource: tel.timingSource,
+        qualityLevel: tel.qualityLevel,
+        drawCalls: tel.drawCalls,
+        sceneDrawCalls: tel.sceneDrawCalls,
+        triangles: tel.triangles,
+      });
+    }
+  } finally {
+    if (cinemaEngine.isMounted && prevCinW > 0 && prevCinH > 0) cinemaEngine.resize();
+    if (webglEngine.isMounted && prevGlW > 0 && prevGlH > 0) webglEngine.resize();
+    if (canvasEngine.canvas && prevCanvasW > 0 && prevCanvasH > 0) canvasEngine.resize();
+    applyPreset(prevPresetId, { silent: true, immediate: true });
+    state.deterministicFrozen = prevFrozen;
+    if (!prevFrozen) scheduleNextTick();
+  }
+
+  const report = {
+    width,
+    height,
+    framesPerPreset,
+    timestamp: new Date().toISOString(),
+    results,
+  };
+  console.table(results);
+  return report;
+}
+
 /* ---------------- Expose Public Studio Handle ---------------- */
 window.sonora = {
   analyzer,
@@ -6332,6 +6527,11 @@ window.sonora = {
   setEqMode: (mode, opts) => setEqMode(mode, { silent: true, ...opts }),
   getEqMode: () => state.eqMode,
   getEqDiagnostics,
+  getPerfTelemetry,
+  runHardwareGpuSweep,
+  isArchiveAvailable,
+  isArchiveLoaded,
+  ensureArchiveLoaded,
   setEqLineStyle: (style, opts) => setEqLineStyle(style, { silent: true, ...opts }),
   dragTurntableTonearm: (normTrackPos) => cinemaEngine.invokeSceneAction('dragTonearm', normTrackPos),
   invokeSceneAction: (action, payload) => cinemaEngine.invokeSceneAction(action, payload),
@@ -6400,7 +6600,18 @@ sovereignUX = initSovereignUX(
 sovereignUX?.setOnLightingChange?.((opts) => setStageLighting(opts));
 sovereignUX?.syncTheme?.(isLightTheme(), state.theme);
 setStageLighting({ rig: state.lightRig, exposure: state.stageExp, bloom: state.stageBloom }, { silent: true });
+syncAtlasArchiveToggle();
 applyPreset(state.presetId, { silent: true, immediate: true });
 window.desktop?.keepAwake?.(state.keepAwake);
 scheduleNextTick();
 wake();
+
+try {
+  if (new URLSearchParams(window.location.search).get('bench') === 'gpu') {
+    window.setTimeout(() => {
+      window.sonora.runHardwareGpuSweep().catch((err) => {
+        console.warn('[Sonora GPU Sweep] Failed:', err?.message || err);
+      });
+    }, 180);
+  }
+} catch {}

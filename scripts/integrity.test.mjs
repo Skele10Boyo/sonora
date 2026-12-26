@@ -60,12 +60,12 @@ test('all static background photo plates and scene-plates loader have been remov
   }
 });
 
-test('all 570 presets have valid metadata, valid engines, and complete WebGL & Cinema 3D registrations', () => {
-  assert.equal(ALL_PRESETS.length, 570, `Expected 570 total presets, got ${ALL_PRESETS.length}`);
+test('all 571 presets have valid metadata, valid engines, and complete WebGL & Cinema 3D registrations', () => {
+  assert.equal(ALL_PRESETS.length, 571, `Expected 571 total presets, got ${ALL_PRESETS.length}`);
   const benchCount = ALL_PRESETS.filter((p) => p.category === 'Studio Benchmark Suite').length;
   assert.equal(benchCount, 18, `Expected 18 Studio Benchmark Suite presets, got ${benchCount}`);
   const cinemaCount = ALL_PRESETS.filter((p) => p.engine === 'cinema3d').length;
-  assert.equal(cinemaCount, 45, `Expected 45 Cinema 3D presets, got ${cinemaCount}`);
+  assert.equal(cinemaCount, 46, `Expected 46 Cinema 3D presets, got ${cinemaCount}`);
   assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-caldera-infrasound'), 'Missing Caldera Infrasound Cinema 3D preset');
   assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-theia-impact'), 'Missing Theia Planetary Impact Cinema 3D preset');
   assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-supernova-pulsar'), 'Missing Supernova Shockwave Cinema 3D preset');
@@ -111,12 +111,15 @@ test('all 570 presets have valid metadata, valid engines, and complete WebGL & C
   assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-cymatic-ferrofluid-plate'), 'Missing Ferrofluid & Chladni Cymatic Plate preset');
   assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-deepweb-laser-matrix'), 'Missing Deep Web Kinetic Laser Matrix preset');
   assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-ikeda-acoustic-pyro'), 'Missing Ikeda Acoustic Spectrum & Pyro Matrix preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-vector-highway'), 'Missing Vector Horizon Highway Cinema 3D preset');
   assert.ok(ALL_PRESETS.some((p) => p.id === 'bench-neon-highway'), 'Missing Neon Horizon Highway preset');
   assert.ok(ALL_PRESETS.some((p) => p.id === '3d-orbital-earth'), 'Missing Orbital Earth preset');
   assert.ok(ALL_PRESETS.some((p) => p.id === 'meq-midside'), 'Missing Sonora Dynamic M/S preset');
   assert.ok(ALL_PRESETS.some((p) => p.id === 'opt-monos-violet-surge'), 'Missing Optical Matrix preset');
 
   const webglSrc = fs.readFileSync(path.join(rendererDir, 'webgl-engine.js'), 'utf8');
+  const webglArchiveSrc = fs.readFileSync(path.join(rendererDir, 'webgl-shaders-archive.js'), 'utf8');
+  const combinedWebglSrc = `${webglSrc}\n${webglArchiveSrc}`;
   const cinemaScenesSrc = fs.readFileSync(path.join(rendererDir, 'cinema-scenes.js'), 'utf8');
   const topoShaders = buildTopoShaders('');
   const opticalShaders = buildOpticalMatrixShaders('');
@@ -135,7 +138,7 @@ test('all 570 presets have valid metadata, valid engines, and complete WebGL & C
       const isCustom = p.shaderMode === 'custom';
       const inTopo = Boolean(topoShaders[p.shaderMode]);
       const inOptical = Boolean(opticalShaders[p.shaderMode]);
-      const inWebgl = new RegExp(`(?:^|\\s)${p.shaderMode}\\s*:\\s*\\w*\\s*\\+\\s*\`|['"]${p.shaderMode}['"]\\s*:|${p.shaderMode}\\s*:\\s*COMMON_HEADER`, 'm').test(webglSrc);
+      const inWebgl = new RegExp(`(?:^|\\s)${p.shaderMode}\\s*:\\s*\\w*\\s*\\+\\s*\`|['"]${p.shaderMode}['"]\\s*:|${p.shaderMode}\\s*:\\s*COMMON_HEADER`, 'm').test(combinedWebglSrc);
       assert.ok(isCustom || inTopo || inOptical || inWebgl, `WebGL preset ${p.id} references unregistered shaderMode "${p.shaderMode}"`);
     } else if (p.engine === 'cinema3d') {
       assert.ok(p.cinemaMode, `Cinema 3D preset ${p.id} missing cinemaMode`);
@@ -145,7 +148,7 @@ test('all 570 presets have valid metadata, valid engines, and complete WebGL & C
 
   // Ensure zero GLSL shaders reference removed static plate sampler/uniform names
   for (const sym of ['uPlate', 'uHasPlate', 'uPlateRes', 'uPlateTex', 'uSceneTex']) {
-    assert.equal(new RegExp(`\\b${sym}\\b`).test(webglSrc), false, `webgl-engine.js must not reference removed static plate uniform ${sym}`);
+    assert.equal(new RegExp(`\\b${sym}\\b`).test(combinedWebglSrc), false, `WebGL shaders must not reference removed static plate uniform ${sym}`);
   }
 });
 
@@ -172,16 +175,22 @@ test('server.mjs guards decodeURIComponent against malformed percent-encoding', 
   assert.ok(/try\s*\{[\s\S]*decodeURIComponent/.test(srvSrc), 'server.mjs must wrap decodeURIComponent in try/catch');
 });
 
-test('all WebGL shaders stay strictly WebGL 1 compatible (no fwidth) and Neon Horizon Highway binds neonHighway', () => {
+test('all WebGL shaders stay strictly WebGL 1 compatible (no fwidth) and Neon Horizon Highway redirects to cin3d-vector-highway', async () => {
   const neon = ALL_PRESETS.find((p) => p.id === 'bench-neon-highway');
   assert.ok(neon, 'Missing bench-neon-highway');
   assert.equal(neon.engine, 'webgl');
   assert.equal(neon.shaderMode, 'neonHighway');
 
+  const { resolvePresetRedirect } = await import('../app/renderer/catalog-tiers.js');
+  const redir = resolvePresetRedirect('bench-neon-highway', ALL_PRESETS);
+  assert.equal(redir.resolvedId, 'cin3d-vector-highway', 'bench-neon-highway must redirect to cin3d-vector-highway');
+
   const webglSrc = fs.readFileSync(path.join(rendererDir, 'webgl-engine.js'), 'utf8');
+  const webglArchiveSrc = fs.readFileSync(path.join(rendererDir, 'webgl-shaders-archive.js'), 'utf8');
   const optSrc = fs.readFileSync(path.join(rendererDir, 'optical-matrix-shaders.js'), 'utf8');
   const topoSrc = fs.readFileSync(path.join(rendererDir, 'topo-shaders.js'), 'utf8');
   assert.equal(/\bfwidth\s*\(/.test(webglSrc), false, 'WebGL 1 shaders must not call fwidth()');
+  assert.equal(/\bfwidth\s*\(/.test(webglArchiveSrc), false, 'Archived WebGL 1 shaders must not call fwidth()');
   assert.equal(/\bfwidth\s*\(/.test(optSrc), false, 'Optical Matrix WebGL 1 shaders must not call fwidth()');
   assert.equal(/\bfwidth\s*\(/.test(topoSrc), false, 'Topo WebGL 1 shaders must not call fwidth()');
 });

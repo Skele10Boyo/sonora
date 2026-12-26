@@ -4,6 +4,7 @@
 
 import { extractLogBands } from './dynamics-tuner.js';
 import { computeAdaptiveDeckRect, drawChassisShadow, drawOpticalGlassOverlay } from './brand-emblems.js';
+import { deckPlateCache, resolveCanvasDpr } from './deck-plate-cache.js';
 
 const MONO = '"JetBrains Mono", "SF Mono", ui-monospace, monospace';
 const SANS = 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
@@ -85,6 +86,18 @@ export class StudioBenchmarkSuite {
     this._goldCloud = makeTorusCloud(2800, 0);
     this._jadeCloud = makeTorusCloud(2800, 4096);
     this._compSeeded = false;
+    this._plateIds = new Set();
+    this._tubeGradsKey = '';
+    this._tubeGradsCtx = null;
+    this._tubeGrads = null;
+  }
+
+  releaseCaches() {
+    for (const id of this._plateIds) deckPlateCache.invalidate(id);
+    this._plateIds.clear();
+    this._tubeGradsKey = '';
+    this._tubeGradsCtx = null;
+    this._tubeGrads = null;
   }
 
   _update(data, dt) {
@@ -726,259 +739,260 @@ export class StudioBenchmarkSuite {
   // 4. TYPE II CHROME CASSETTE — Photorealistic Studio Macro Audio Cassette
   // ============================================================================
   _renderChromeCassette(ctx, w, h) {
-    // Deep studio darkroom backdrop with subtle warm overhead spotlight
-    const bg = ctx.createRadialGradient(w * 0.5, h * 0.35, 20, w * 0.5, h * 0.5, Math.max(w, h) * 0.72);
-    bg.addColorStop(0, '#1e2026');
-    bg.addColorStop(0.55, '#0e1014');
-    bg.addColorStop(1, '#06070a');
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, w, h);
+    const presetId = 'bench-chrome-cassette';
+    this._plateIds.add(presetId);
+    const dpr = resolveCanvasDpr(ctx);
 
-    // Authentic 1.58:1 Compact Cassette proportions
-    const maxW = w * 0.72;
-    const maxH = h * 0.74;
-    let cw = maxW;
-    let ch = cw / 1.58;
-    if (ch > maxH) {
-      ch = maxH;
-      cw = ch * 1.58;
-    }
-    const cx = (w - cw) * 0.5;
-    const cy = (h - ch) * 0.5;
-    const rad = Math.max(10, cw * 0.026);
+    const drawStaticPlate = (pctx) => {
+      // Deep studio darkroom backdrop with subtle warm overhead spotlight
+      const bg = pctx.createRadialGradient(w * 0.5, h * 0.35, 20, w * 0.5, h * 0.5, Math.max(w, h) * 0.72);
+      bg.addColorStop(0, '#1e2026');
+      bg.addColorStop(0.55, '#0e1014');
+      bg.addColorStop(1, '#06070a');
+      pctx.fillStyle = bg;
+      pctx.fillRect(0, 0, w, h);
 
-    drawChassisShadow(ctx, cx, cy, cw, ch, rad);
+      // Authentic 1.58:1 Compact Cassette proportions
+      const maxW = w * 0.72;
+      const maxH = h * 0.74;
+      let cw = maxW;
+      let ch = cw / 1.58;
+      if (ch > maxH) {
+        ch = maxH;
+        cw = ch * 1.58;
+      }
+      const cx = (w - cw) * 0.5;
+      const cy = (h - ch) * 0.5;
+      const rad = Math.max(10, cw * 0.026);
 
-    // Outer molded dark-charcoal cassette shell with studio bevel
-    const shellG = ctx.createLinearGradient(cx, cy, cx, cy + ch);
-    shellG.addColorStop(0.00, '#3a3d44');
-    shellG.addColorStop(0.08, '#26282d');
-    shellG.addColorStop(0.88, '#1b1d22');
-    shellG.addColorStop(1.00, '#121318');
-    ctx.fillStyle = shellG;
-    ctx.beginPath();
-    ctx.roundRect(cx, cy, cw, ch, rad);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.16)';
-    ctx.lineWidth = 1.4;
-    ctx.stroke();
+      drawChassisShadow(pctx, cx, cy, cw, ch, rad);
 
-    // Inner recessed faceplate panel
-    const px = cx + cw * 0.055;
-    const py = cy + ch * 0.08;
-    const pw = cw * 0.89;
-    const ph = ch * 0.64;
-    ctx.fillStyle = '#14161b';
-    ctx.beginPath();
-    ctx.roundRect(px, py, pw, ph, rad * 0.55);
-    ctx.fill();
+      // Outer molded dark-charcoal cassette shell with studio bevel
+      const shellG = pctx.createLinearGradient(cx, cy, cx, cy + ch);
+      shellG.addColorStop(0.00, '#3a3d44');
+      shellG.addColorStop(0.08, '#26282d');
+      shellG.addColorStop(0.88, '#1b1d22');
+      shellG.addColorStop(1.00, '#121318');
+      pctx.fillStyle = shellG;
+      pctx.beginPath();
+      pctx.roundRect(cx, cy, cw, ch, rad);
+      pctx.fill();
+      pctx.strokeStyle = 'rgba(255,255,255,0.16)';
+      pctx.lineWidth = 1.4;
+      pctx.stroke();
 
-    // Signature brushed champagne-gold cassette label strip (matching Image 1 Card 3)
-    const lblG = ctx.createLinearGradient(px, py, px + pw, py + ph);
-    lblG.addColorStop(0.00, '#dfd4be');
-    lblG.addColorStop(0.32, '#c5b494');
-    lblG.addColorStop(0.70, '#a89472');
-    lblG.addColorStop(1.00, '#8d7a5c');
-    ctx.fillStyle = lblG;
-    ctx.beginPath();
-    ctx.roundRect(px + 3, py + 3, pw - 6, ph - 6, rad * 0.42);
-    ctx.fill();
+      // Inner recessed faceplate panel
+      const px = cx + cw * 0.055;
+      const py = cy + ch * 0.08;
+      const pw = cw * 0.89;
+      const ph = ch * 0.64;
+      pctx.fillStyle = '#14161b';
+      pctx.beginPath();
+      pctx.roundRect(px, py, pw, ph, rad * 0.55);
+      pctx.fill();
 
-    // Matte dark header stripe across top of gold label
-    const hdrH = ph * 0.22;
-    ctx.fillStyle = '#1c1d21';
-    ctx.beginPath();
-    ctx.roundRect(px + 3, py + 3, pw - 6, hdrH, [rad * 0.42, rad * 0.42, 0, 0]);
-    ctx.fill();
+      // Signature brushed champagne-gold cassette label strip
+      const lblG = pctx.createLinearGradient(px, py, px + pw, py + ph);
+      lblG.addColorStop(0.00, '#dfd4be');
+      lblG.addColorStop(0.32, '#c5b494');
+      lblG.addColorStop(0.70, '#a89472');
+      lblG.addColorStop(1.00, '#8d7a5c');
+      pctx.fillStyle = lblG;
+      pctx.beginPath();
+      pctx.roundRect(px + 3, py + 3, pw - 6, ph - 6, rad * 0.42);
+      pctx.fill();
 
-    // Crisp side-A badge & studio silkscreen typography
-    const badgeW = Math.max(22, cw * 0.052);
-    ctx.fillStyle = '#e7dcc5';
-    ctx.beginPath();
-    ctx.roundRect(px + cw * 0.032, py + hdrH * 0.24, badgeW, hdrH * 0.62, 3);
-    ctx.fill();
-    ctx.font = `800 ${Math.max(10, Math.round(hdrH * 0.48))}px ${SANS}`;
-    ctx.fillStyle = '#141518';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('A', px + cw * 0.032 + badgeW * 0.5, py + hdrH * 0.56);
+      // Matte dark header stripe across top of gold label
+      const hdrH = ph * 0.22;
+      pctx.fillStyle = '#1c1d21';
+      pctx.beginPath();
+      pctx.roundRect(px + 3, py + 3, pw - 6, hdrH, [rad * 0.42, rad * 0.42, 0, 0]);
+      pctx.fill();
 
-    ctx.textAlign = 'left';
-    ctx.fillStyle = '#ece3d0';
-    ctx.font = `700 ${Math.max(8, Math.round(hdrH * 0.30))}px ${MONO}`;
-    ctx.fillText('SONORA CrO₂ 90', px + cw * 0.032 + badgeW + 10, py + hdrH * 0.56);
-    if (cw >= 320) {
-      ctx.textAlign = 'right';
-      ctx.fillStyle = '#bfa87e';
-      ctx.fillText('TYPE II · HIGH BIAS', px + pw - cw * 0.032, py + hdrH * 0.56);
-    }
-    ctx.textBaseline = 'alphabetic';
+      // Crisp side-A badge & studio silkscreen typography
+      const badgeW = Math.max(22, cw * 0.052);
+      pctx.fillStyle = '#e7dcc5';
+      pctx.beginPath();
+      pctx.roundRect(px + cw * 0.032, py + hdrH * 0.24, badgeW, hdrH * 0.62, 3);
+      pctx.fill();
+      pctx.font = `800 ${Math.max(10, Math.round(hdrH * 0.48))}px ${SANS}`;
+      pctx.fillStyle = '#141518';
+      pctx.textAlign = 'center';
+      pctx.textBaseline = 'middle';
+      pctx.fillText('A', px + cw * 0.032 + badgeW * 0.5, py + hdrH * 0.56);
 
-    // Wide recessed smoked-acrylic reel bay window
-    const wx = px + pw * 0.11;
-    const wy = py + hdrH + ph * 0.11;
-    const ww = pw * 0.78;
-    const wh = ph * 0.52;
-    ctx.fillStyle = '#090a0d';
-    ctx.beginPath();
-    ctx.roundRect(wx, wy, ww, wh, wh * 0.46);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(20, 16, 10, 0.75)';
-    ctx.lineWidth = 2.2;
-    ctx.stroke();
+      pctx.textAlign = 'left';
+      pctx.fillStyle = '#ece3d0';
+      pctx.font = `700 ${Math.max(8, Math.round(hdrH * 0.30))}px ${MONO}`;
+      pctx.fillText('SONORA CrO₂ 90', px + cw * 0.032 + badgeW + 10, py + hdrH * 0.56);
+      if (cw >= 320) {
+        pctx.textAlign = 'right';
+        pctx.fillStyle = '#bfa87e';
+        pctx.fillText('TYPE II · HIGH BIAS', px + pw - cw * 0.032, py + hdrH * 0.56);
+      }
+      pctx.textBaseline = 'alphabetic';
 
-    // Dual rotating cassette tape reels + magnetic ferric-chrome packs
-    ctx.save();
-    ctx.beginPath();
-    ctx.roundRect(wx + 2, wy + 2, ww - 4, wh - 4, wh * 0.44);
-    ctx.clip();
+      // Wide recessed smoked-acrylic reel bay window
+      const wx = px + pw * 0.11;
+      const wy = py + hdrH + ph * 0.11;
+      const ww = pw * 0.78;
+      const wh = ph * 0.52;
+      pctx.fillStyle = '#090a0d';
+      pctx.beginPath();
+      pctx.roundRect(wx, wy, ww, wh, wh * 0.46);
+      pctx.fill();
+      pctx.strokeStyle = 'rgba(20, 16, 10, 0.75)';
+      pctx.lineWidth = 2.2;
+      pctx.stroke();
 
-    const hubY = wy + wh * 0.5;
-    const hubR = wh * 0.36;
-    const hubs = [
-      { x: wx + ww * 0.24, packMul: 2.05, speed: 1.0 },
-      { x: wx + ww * 0.76, packMul: 1.62, speed: 1.24 },
-    ];
-    for (const hObj of hubs) {
-      // Dark metallic-brown chrome tape pack wound around hub
-      const pkG = ctx.createRadialGradient(hObj.x, hubY, hubR * 0.9, hObj.x, hubY, hubR * hObj.packMul);
-      pkG.addColorStop(0, '#2a221d');
-      pkG.addColorStop(0.65, '#191412');
-      pkG.addColorStop(1, '#0e0b0a');
-      ctx.fillStyle = pkG;
-      ctx.beginPath();
-      ctx.arc(hObj.x, hubY, hubR * hObj.packMul, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(180, 145, 110, 0.22)';
-      ctx.lineWidth = 1;
-      for (let t = 1; t <= 4; t++) {
-        ctx.beginPath();
-        ctx.arc(hObj.x, hubY, hubR * (1 + (hObj.packMul - 1) * (t / 4)), 0, Math.PI * 2);
-        ctx.stroke();
+      // Static ferric-chrome magnetic tape packs wound beneath rotating hubs
+      const hubY = wy + wh * 0.5;
+      const hubR = wh * 0.36;
+      const hubs = [
+        { x: wx + ww * 0.24, packMul: 2.05, speed: 1.0 },
+        { x: wx + ww * 0.76, packMul: 1.62, speed: 1.24 },
+      ];
+      pctx.save();
+      pctx.beginPath();
+      pctx.roundRect(wx + 2, wy + 2, ww - 4, wh - 4, wh * 0.44);
+      pctx.clip();
+      for (const hObj of hubs) {
+        const pkG = pctx.createRadialGradient(hObj.x, hubY, hubR * 0.9, hObj.x, hubY, hubR * hObj.packMul);
+        pkG.addColorStop(0, '#2a221d');
+        pkG.addColorStop(0.65, '#191412');
+        pkG.addColorStop(1, '#0e0b0a');
+        pctx.fillStyle = pkG;
+        pctx.beginPath();
+        pctx.arc(hObj.x, hubY, hubR * hObj.packMul, 0, Math.PI * 2);
+        pctx.fill();
+        pctx.strokeStyle = 'rgba(180, 145, 110, 0.22)';
+        pctx.lineWidth = 1;
+        for (let t = 1; t <= 4; t++) {
+          pctx.beginPath();
+          pctx.arc(hObj.x, hubY, hubR * (1 + (hObj.packMul - 1) * (t / 4)), 0, Math.PI * 2);
+          pctx.stroke();
+        }
       }
 
-      // Rotating white 6-tooth precision drive hub
+      // Center transparent calibrated tape-remaining window
+      const midW = ww * 0.26;
+      const midH = wh * 0.56;
+      const midX = wx + (ww - midW) * 0.5;
+      pctx.fillStyle = 'rgba(18, 22, 28, 0.92)';
+      pctx.beginPath();
+      pctx.roundRect(midX, hubY - midH * 0.5, midW, midH, 4);
+      pctx.fill();
+      pctx.strokeStyle = 'rgba(218, 198, 162, 0.38)';
+      pctx.lineWidth = 1;
+      pctx.stroke();
+      for (let k = 0; k <= 8; k++) {
+        const tx = midX + 8 + (k / 8) * (midW - 16);
+        const tall = k % 4 === 0 ? midH * 0.36 : midH * 0.20;
+        pctx.beginPath();
+        pctx.moveTo(tx, hubY - tall * 0.5);
+        pctx.lineTo(tx, hubY + tall * 0.5);
+        pctx.stroke();
+      }
+      pctx.restore();
+
+      drawOpticalGlassOverlay(pctx, wx, wy, ww, wh, wh * 0.46, 0.14);
+
+      // Lower cassette embossed trapezoidal capstan bridge
+      const trapW = cw * 0.68;
+      const trapH = ch * 0.20;
+      const trapX = cx + (cw - trapW) * 0.5;
+      const trapY = cy + ch - trapH;
+      const trapG = pctx.createLinearGradient(0, trapY, 0, trapY + trapH);
+      trapG.addColorStop(0, '#2d3037');
+      trapG.addColorStop(1, '#191b20');
+      pctx.fillStyle = trapG;
+      pctx.beginPath();
+      pctx.moveTo(trapX + trapW * 0.07, trapY);
+      pctx.lineTo(trapX + trapW * 0.93, trapY);
+      pctx.lineTo(trapX + trapW, trapY + trapH);
+      pctx.lineTo(trapX, trapY + trapH);
+      pctx.closePath();
+      pctx.fill();
+      pctx.strokeStyle = 'rgba(255,255,255,0.12)';
+      pctx.lineWidth = 1.2;
+      pctx.stroke();
+
+      // Precision capstan guide holes + 4 corner Phillips screws
+      const holeY = trapY + trapH * 0.56;
+      for (const hx of [trapX + trapW * 0.22, trapX + trapW * 0.78]) {
+        pctx.fillStyle = '#07080a';
+        pctx.beginPath();
+        pctx.arc(hx, holeY, Math.max(5, ch * 0.032), 0, Math.PI * 2);
+        pctx.fill();
+        pctx.strokeStyle = 'rgba(255,255,255,0.18)';
+        pctx.lineWidth = 1;
+        pctx.stroke();
+      }
+      const scOff = Math.max(12, cw * 0.035);
+      for (const [sx, sy] of [
+        [cx + scOff, cy + scOff],
+        [cx + cw - scOff, cy + scOff],
+        [cx + scOff, cy + ch - scOff],
+        [cx + cw - scOff, cy + ch - scOff],
+      ]) {
+        pctx.fillStyle = '#0d0f13';
+        pctx.beginPath();
+        pctx.arc(sx, sy, Math.max(4, cw * 0.011), 0, Math.PI * 2);
+        pctx.fill();
+        pctx.strokeStyle = 'rgba(220,224,232,0.34)';
+        pctx.lineWidth = 1;
+        pctx.beginPath();
+        pctx.moveTo(sx - 3, sy); pctx.lineTo(sx + 3, sy);
+        pctx.moveTo(sx, sy - 3); pctx.lineTo(sx, sy + 3);
+        pctx.stroke();
+      }
+
+      return { hubY, hubR, hubs, midX, midW, midH };
+    };
+
+    const entry = deckPlateCache.getOrRender({ presetId, w, h, dpr, variantKey: 'v1' }, drawStaticPlate);
+    let L;
+    if (entry) {
+      deckPlateCache.blit(ctx, entry, { clear: false });
+      L = entry.meta;
+    } else {
+      L = drawStaticPlate(ctx);
+    }
+
+    // Stage 2: Rotating 6-tooth drive hubs + live warm-amber tape level LED bar
+    for (let i = 0; i < L.hubs.length; i++) {
+      const hObj = L.hubs[i];
       ctx.save();
-      ctx.translate(hObj.x, hubY);
+      ctx.translate(hObj.x, L.hubY);
       ctx.rotate(this.reelAngle * hObj.speed);
       ctx.fillStyle = '#e7e5e0';
       ctx.beginPath();
-      ctx.arc(0, 0, hubR, 0, Math.PI * 2);
+      ctx.arc(0, 0, L.hubR, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = '#0d0f14';
       ctx.beginPath();
-      ctx.arc(0, 0, hubR * 0.62, 0, Math.PI * 2);
+      ctx.arc(0, 0, L.hubR * 0.62, 0, Math.PI * 2);
       ctx.fill();
+      ctx.fillStyle = '#e7e5e0';
       for (let t = 0; t < 6; t++) {
-        const a = (t / 6) * Math.PI * 2;
-        ctx.save();
-        ctx.rotate(a);
-        ctx.fillStyle = '#e7e5e0';
-        ctx.fillRect(hubR * 0.36, -hubR * 0.11, hubR * 0.34, hubR * 0.22);
-        ctx.restore();
+        ctx.rotate(Math.PI / 3);
+        ctx.fillRect(L.hubR * 0.36, -L.hubR * 0.11, L.hubR * 0.34, L.hubR * 0.22);
       }
       ctx.restore();
     }
 
-    // Center transparent calibrated tape-remaining window
-    const midW = ww * 0.26;
-    const midH = wh * 0.56;
-    ctx.fillStyle = 'rgba(18, 22, 28, 0.92)';
-    ctx.beginPath();
-    ctx.roundRect(wx + (ww - midW) * 0.5, hubY - midH * 0.5, midW, midH, 4);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(218, 198, 162, 0.38)';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-    for (let k = 0; k <= 8; k++) {
-      const tx = wx + (ww - midW) * 0.5 + 8 + (k / 8) * (midW - 16);
-      const tall = k % 4 === 0 ? midH * 0.36 : midH * 0.20;
-      ctx.beginPath();
-      ctx.moveTo(tx, hubY - tall * 0.5);
-      ctx.lineTo(tx, hubY + tall * 0.5);
-      ctx.stroke();
-    }
-
-    // Subtle live warm-amber stereo tape level LEDs beneath scale
-    const barW = (midW - 16) * clamp(this.energy * 1.15, 0.08, 1);
+    const barW = (L.midW - 16) * clamp(this.energy * 1.15, 0.08, 1);
     ctx.fillStyle = 'rgba(240, 176, 86, 0.85)';
-    ctx.fillRect(wx + (ww - midW) * 0.5 + 8, hubY + midH * 0.28, barW, 3);
-    ctx.restore();
-
-    drawOpticalGlassOverlay(ctx, wx, wy, ww, wh, wh * 0.46, 0.14);
-
-    // Lower cassette embossed trapezoidal capstan bridge
-    const trapW = cw * 0.68;
-    const trapH = ch * 0.20;
-    const trapX = cx + (cw - trapW) * 0.5;
-    const trapY = cy + ch - trapH;
-    const trapG = ctx.createLinearGradient(0, trapY, 0, trapY + trapH);
-    trapG.addColorStop(0, '#2d3037');
-    trapG.addColorStop(1, '#191b20');
-    ctx.fillStyle = trapG;
-    ctx.beginPath();
-    ctx.moveTo(trapX + trapW * 0.07, trapY);
-    ctx.lineTo(trapX + trapW * 0.93, trapY);
-    ctx.lineTo(trapX + trapW, trapY + trapH);
-    ctx.lineTo(trapX, trapY + trapH);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.12)';
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-
-    // Precision capstan guide holes + 4 corner Phillips screws
-    const holeY = trapY + trapH * 0.56;
-    for (const hx of [trapX + trapW * 0.22, trapX + trapW * 0.78]) {
-      ctx.fillStyle = '#07080a';
-      ctx.beginPath();
-      ctx.arc(hx, holeY, Math.max(5, ch * 0.032), 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(255,255,255,0.18)';
-      ctx.lineWidth = 1;
-      ctx.stroke();
-    }
-    const scOff = Math.max(12, cw * 0.035);
-    for (const [sx, sy] of [
-      [cx + scOff, cy + scOff],
-      [cx + cw - scOff, cy + scOff],
-      [cx + scOff, cy + ch - scOff],
-      [cx + cw - scOff, cy + ch - scOff],
-    ]) {
-      ctx.fillStyle = '#0d0f13';
-      ctx.beginPath();
-      ctx.arc(sx, sy, Math.max(4, cw * 0.011), 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(220,224,232,0.34)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(sx - 3, sy); ctx.lineTo(sx + 3, sy);
-      ctx.moveTo(sx, sy - 3); ctx.lineTo(sx, sy + 3);
-      ctx.stroke();
-    }
+    ctx.fillRect(L.midX + 8, L.hubY + L.midH * 0.28, barW, 3);
   }
 
   // ============================================================================
   // 5. QUAD NIXIE & VACUUM TUBES — 4 Photorealistic Glowing Glass Audio Tubes
   // ============================================================================
   _renderQuadTubes(ctx, w, h) {
-    // Deep studio stage with dark reflective acrylic plinth
-    const floorY = h * 0.79;
-    const bg = ctx.createLinearGradient(0, 0, 0, h);
-    bg.addColorStop(0, '#07080c');
-    bg.addColorStop(0.74, '#0c0d12');
-    bg.addColorStop(0.80, '#14151c');
-    bg.addColorStop(1, '#050608');
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, w, h);
-
-    // Horizon line of reflective glass table
-    ctx.strokeStyle = 'rgba(255,255,255,0.08)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(0, floorY);
-    ctx.lineTo(w, floorY);
-    ctx.stroke();
+    const presetId = 'bench-quad-tubes';
+    this._plateIds.add(presetId);
+    const dpr = resolveCanvasDpr(ctx);
 
     const tubeSpecs = [
       { col: '#34f5b8', core: '#d8fff2', rgb: '52, 245, 184', glyph: 'I', band: 3 },
@@ -987,142 +1001,195 @@ export class StudioBenchmarkSuite {
       { col: '#ff6426', core: '#ffe6c8', rgb: '255, 100, 38', glyph: 'Ω', band: 24 },
     ];
 
-    const tubeW = clamp(w * 0.115, 42, 128);
-    const tubeH = clamp(h * 0.56, 140, 440);
-    const gap = tubeW * 0.58;
-    const totalW = tubeSpecs.length * tubeW + (tubeSpecs.length - 1) * gap;
-    const startX = (w - totalW) * 0.5;
-    const topY = floorY - tubeH;
+    const drawStaticPlate = (pctx) => {
+      const floorY = h * 0.79;
+      const bg = pctx.createLinearGradient(0, 0, 0, h);
+      bg.addColorStop(0, '#07080c');
+      bg.addColorStop(0.74, '#0c0d12');
+      bg.addColorStop(0.80, '#14151c');
+      bg.addColorStop(1, '#050608');
+      pctx.fillStyle = bg;
+      pctx.fillRect(0, 0, w, h);
+
+      // Horizon line of reflective glass table
+      pctx.strokeStyle = 'rgba(255,255,255,0.08)';
+      pctx.lineWidth = 1;
+      pctx.beginPath();
+      pctx.moveTo(0, floorY);
+      pctx.lineTo(w, floorY);
+      pctx.stroke();
+
+      const tubeW = clamp(w * 0.115, 42, 128);
+      const tubeH = clamp(h * 0.56, 140, 440);
+      const gap = tubeW * 0.58;
+      const totalW = tubeSpecs.length * tubeW + (tubeSpecs.length - 1) * gap;
+      const startX = (w - totalW) * 0.5;
+      const topY = floorY - tubeH;
+      const baseH = tubeH * 0.11;
+      const domeR = tubeW * 0.48;
+      const meshTop = topY + tubeH * 0.22;
+      const meshBot = floorY - baseH - tubeH * 0.08;
+      const tubes = [];
+
+      for (let i = 0; i < tubeSpecs.length; i++) {
+        const tx = startX + i * (tubeW + gap);
+        const tcx = tx + tubeW * 0.5;
+        const tcy = topY + tubeH * 0.52;
+        tubes.push({ tx, tcx, tcy });
+
+        // Ceramic & brass tube socket base
+        const baseG = pctx.createLinearGradient(tx, 0, tx + tubeW, 0);
+        baseG.addColorStop(0, '#181a20');
+        baseG.addColorStop(0.45, '#3b3e48');
+        baseG.addColorStop(1, '#121318');
+        pctx.fillStyle = baseG;
+        pctx.beginPath();
+        pctx.roundRect(tx - 3, floorY - baseH, tubeW + 6, baseH, [4, 4, 2, 2]);
+        pctx.fill();
+
+        // Glass borosilicate dome envelope + internal hexagonal mesh
+        pctx.save();
+        pctx.beginPath();
+        pctx.moveTo(tx, floorY - baseH);
+        pctx.lineTo(tx, topY + domeR);
+        pctx.arc(tcx, topY + domeR, domeR, Math.PI, 0);
+        pctx.lineTo(tx + tubeW, floorY - baseH);
+        pctx.closePath();
+
+        const glassFill = pctx.createLinearGradient(tx, 0, tx + tubeW, 0);
+        glassFill.addColorStop(0.00, 'rgba(190, 210, 235, 0.14)');
+        glassFill.addColorStop(0.18, 'rgba(18, 20, 26, 0.78)');
+        glassFill.addColorStop(0.50, 'rgba(10, 12, 16, 0.86)');
+        glassFill.addColorStop(0.84, 'rgba(22, 26, 34, 0.72)');
+        glassFill.addColorStop(1.00, 'rgba(210, 226, 245, 0.18)');
+        pctx.fillStyle = glassFill;
+        pctx.fill();
+        pctx.clip();
+
+        pctx.strokeStyle = 'rgba(160, 168, 180, 0.16)';
+        pctx.lineWidth = 0.85;
+        pctx.beginPath();
+        for (let y = meshTop; y <= meshBot; y += 9) {
+          pctx.moveTo(tx + tubeW * 0.16, y);
+          pctx.lineTo(tx + tubeW * 0.84, y);
+        }
+        for (let x = tx + tubeW * 0.22; x <= tx + tubeW * 0.78; x += 10) {
+          pctx.moveTo(x, meshTop);
+          pctx.lineTo(x, meshBot);
+        }
+        pctx.stroke();
+
+        // Crisp specular glass rim highlights
+        const specL = pctx.createLinearGradient(tx + 3, 0, tx + tubeW * 0.22, 0);
+        specL.addColorStop(0, 'rgba(255,255,255,0.34)');
+        specL.addColorStop(1, 'rgba(255,255,255,0)');
+        pctx.fillStyle = specL;
+        pctx.fillRect(tx + 3, topY + domeR * 0.5, tubeW * 0.18, tubeH * 0.8);
+        pctx.fillStyle = 'rgba(255,255,255,0.18)';
+        pctx.fillRect(tx + tubeW - 6, topY + domeR * 0.6, 3, tubeH * 0.74);
+        pctx.restore();
+
+        // Outer borosilicate outline + top vacuum seal tip
+        pctx.strokeStyle = 'rgba(220, 232, 248, 0.28)';
+        pctx.lineWidth = 1.2;
+        pctx.beginPath();
+        pctx.moveTo(tx, floorY - baseH);
+        pctx.lineTo(tx, topY + domeR);
+        pctx.arc(tcx, topY + domeR, domeR, Math.PI, 0);
+        pctx.lineTo(tx + tubeW, floorY - baseH);
+        pctx.stroke();
+
+        pctx.fillStyle = 'rgba(210, 224, 240, 0.26)';
+        pctx.beginPath();
+        pctx.moveTo(tcx - 5, topY + 2);
+        pctx.quadraticCurveTo(tcx, topY - 12, tcx + 5, topY + 2);
+        pctx.fill();
+      }
+
+      return { floorY, tubeW, tubeH, topY, baseH, meshTop, meshBot, tubes };
+    };
+
+    const entry = deckPlateCache.getOrRender({ presetId, w, h, dpr, variantKey: 'v1' }, drawStaticPlate);
+    let L;
+    if (entry) {
+      deckPlateCache.blit(ctx, entry, { clear: false });
+      L = entry.meta;
+    } else {
+      L = drawStaticPlate(ctx);
+    }
+
+    // Cache per-dimension gradients so Stage 2 allocates zero gradients per frame
+    const gKey = `${w | 0}x${h | 0}`;
+    if (this._tubeGradsKey !== gKey || this._tubeGradsCtx !== ctx || !this._tubeGrads) {
+      this._tubeGradsKey = gKey;
+      this._tubeGradsCtx = ctx;
+      this._tubeGrads = tubeSpecs.map((spec, i) => {
+        const { tcx, tcy } = L.tubes[i];
+        const aura = ctx.createRadialGradient(tcx, tcy, L.tubeW * 0.08, tcx, tcy, L.tubeW * 1.45);
+        aura.addColorStop(0, `rgba(${spec.rgb}, 0.34)`);
+        aura.addColorStop(0.5, `rgba(${spec.rgb}, 0.10)`);
+        aura.addColorStop(1, 'rgba(0,0,0,0)');
+
+        const refG = ctx.createRadialGradient(tcx, L.floorY + L.tubeH * 0.11, 2, tcx, L.floorY + L.tubeH * 0.11, L.tubeW * 0.95);
+        refG.addColorStop(0, `rgba(${spec.rgb}, 0.28)`);
+        refG.addColorStop(1, 'rgba(0,0,0,0)');
+
+        const filG = ctx.createLinearGradient(0, L.meshTop, 0, L.meshBot);
+        filG.addColorStop(0, spec.core);
+        filG.addColorStop(0.45, spec.col);
+        filG.addColorStop(1, `rgba(${spec.rgb}, 0.12)`);
+
+        return { aura, refG, filG };
+      });
+    }
+
+    // Stage 2: Additive volumetric aura, floor reflection pool, filament column & zero-shadowBlur glowing glyph
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const glyphFont = `300 ${Math.round(L.tubeW * 0.72)}px ${MONO}`;
+    const filW = L.tubeW * 0.32;
+    const filOffX = L.tubeW * 0.16;
+    const meshH = L.meshBot - L.meshTop;
 
     for (let i = 0; i < tubeSpecs.length; i++) {
       const spec = tubeSpecs[i];
+      const { tcx, tcy } = L.tubes[i];
+      const grads = this._tubeGrads[i];
       const lv = clamp(0.32 + this.bands[spec.band] * 0.72, 0.25, 1);
-      const tx = startX + i * (tubeW + gap);
-      const tcx = tx + tubeW * 0.5;
-      const tcy = topY + tubeH * 0.52;
 
-      // Ambient volumetric aura around each glass envelope
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      const aura = ctx.createRadialGradient(tcx, tcy, tubeW * 0.08, tcx, tcy, tubeW * 1.45);
-      aura.addColorStop(0, `rgba(${spec.rgb}, ${(0.34 * lv).toFixed(3)})`);
-      aura.addColorStop(0.5, `rgba(${spec.rgb}, ${(0.10 * lv).toFixed(3)})`);
-      aura.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = aura;
+      ctx.globalAlpha = lv;
+      ctx.fillStyle = grads.aura;
       ctx.beginPath();
-      ctx.arc(tcx, tcy, tubeW * 1.45, 0, Math.PI * 2);
+      ctx.arc(tcx, tcy, L.tubeW * 1.45, 0, Math.PI * 2);
       ctx.fill();
 
-      // Soft colored pool reflection on black glass floor
-      const refG = ctx.createRadialGradient(tcx, floorY + tubeH * 0.11, 2, tcx, floorY + tubeH * 0.11, tubeW * 0.95);
-      refG.addColorStop(0, `rgba(${spec.rgb}, ${(0.28 * lv).toFixed(3)})`);
-      refG.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = refG;
+      ctx.fillStyle = grads.refG;
       ctx.beginPath();
-      ctx.ellipse(tcx, floorY + tubeH * 0.10, tubeW * 0.72, tubeH * 0.11, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-
-      // Ceramic & brass tube socket base
-      const baseH = tubeH * 0.11;
-      const baseG = ctx.createLinearGradient(tx, 0, tx + tubeW, 0);
-      baseG.addColorStop(0, '#181a20');
-      baseG.addColorStop(0.45, '#3b3e48');
-      baseG.addColorStop(1, '#121318');
-      ctx.fillStyle = baseG;
-      ctx.beginPath();
-      ctx.roundRect(tx - 3, floorY - baseH, tubeW + 6, baseH, [4, 4, 2, 2]);
+      ctx.ellipse(tcx, L.floorY + L.tubeH * 0.10, L.tubeW * 0.72, L.tubeH * 0.11, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Glass borosilicate dome envelope
-      const domeR = tubeW * 0.48;
-      ctx.save();
-      ctx.beginPath();
-      ctx.moveTo(tx, floorY - baseH);
-      ctx.lineTo(tx, topY + domeR);
-      ctx.arc(tcx, topY + domeR, domeR, Math.PI, 0);
-      ctx.lineTo(tx + tubeW, floorY - baseH);
-      ctx.closePath();
+      const barH = meshH * (0.35 + lv * 0.62);
+      ctx.globalAlpha = 0.92;
+      ctx.fillStyle = grads.filG;
+      ctx.fillRect(tcx - filOffX, L.meshBot - barH, filW, barH);
 
-      const glassFill = ctx.createLinearGradient(tx, 0, tx + tubeW, 0);
-      glassFill.addColorStop(0.00, 'rgba(190, 210, 235, 0.14)');
-      glassFill.addColorStop(0.18, 'rgba(18, 20, 26, 0.78)');
-      glassFill.addColorStop(0.50, 'rgba(10, 12, 16, 0.86)');
-      glassFill.addColorStop(0.84, 'rgba(22, 26, 34, 0.72)');
-      glassFill.addColorStop(1.00, 'rgba(210, 226, 245, 0.18)');
-      ctx.fillStyle = glassFill;
-      ctx.fill();
-      ctx.clip();
-
-      // Fine hexagonal metallic anode cage mesh inside tube
-      ctx.strokeStyle = 'rgba(160, 168, 180, 0.16)';
-      ctx.lineWidth = 0.85;
-      const meshTop = topY + tubeH * 0.22;
-      const meshBot = floorY - baseH - tubeH * 0.08;
-      for (let y = meshTop; y <= meshBot; y += 9) {
-        ctx.beginPath();
-        ctx.moveTo(tx + tubeW * 0.16, y);
-        ctx.lineTo(tx + tubeW * 0.84, y);
-        ctx.stroke();
-      }
-      for (let x = tx + tubeW * 0.22; x <= tx + tubeW * 0.78; x += 10) {
-        ctx.beginPath();
-        ctx.moveTo(x, meshTop);
-        ctx.lineTo(x, meshBot);
-        ctx.stroke();
-      }
-
-      // Glowing internal Nixie filament column + harmonic waveform rings
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      const barH = (meshBot - meshTop) * (0.35 + lv * 0.62);
-      const barY = meshBot - barH;
-      const filG = ctx.createLinearGradient(0, barY, 0, meshBot);
-      filG.addColorStop(0, spec.core);
-      filG.addColorStop(0.45, spec.col);
-      filG.addColorStop(1, `rgba(${spec.rgb}, 0.12)`);
-      ctx.fillStyle = filG;
-      ctx.fillRect(tcx - tubeW * 0.16, barY, tubeW * 0.32, barH);
-
-      // Glowing neon cathode glyph floating inside filament cage
-      ctx.font = `300 ${Math.round(tubeW * 0.72)}px ${MONO}`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.shadowColor = spec.col;
-      ctx.shadowBlur = 18 * lv;
+      // Soft multi-pass additive glyph halo (replaces expensive shadowBlur)
+      ctx.font = glyphFont;
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = spec.col;
+      ctx.globalAlpha = 0.22 * lv;
+      ctx.lineWidth = 10;
+      ctx.strokeText(spec.glyph, tcx, tcy);
+      ctx.globalAlpha = 0.42 * lv;
+      ctx.lineWidth = 4;
+      ctx.strokeText(spec.glyph, tcx, tcy);
+      ctx.globalAlpha = 1;
       ctx.fillStyle = spec.core;
       ctx.fillText(spec.glyph, tcx, tcy);
-      ctx.shadowBlur = 0;
-      ctx.restore();
-
-      // Crisp specular glass rim highlights (left & right vertical reflections)
-      const specL = ctx.createLinearGradient(tx + 3, 0, tx + tubeW * 0.22, 0);
-      specL.addColorStop(0, 'rgba(255,255,255,0.34)');
-      specL.addColorStop(1, 'rgba(255,255,255,0)');
-      ctx.fillStyle = specL;
-      ctx.fillRect(tx + 3, topY + domeR * 0.5, tubeW * 0.18, tubeH * 0.8);
-
-      ctx.fillStyle = 'rgba(255,255,255,0.18)';
-      ctx.fillRect(tx + tubeW - 6, topY + domeR * 0.6, 3, tubeH * 0.74);
-      ctx.restore();
-
-      // Outer borosilicate outline + top glass tip pip
-      ctx.strokeStyle = 'rgba(220, 232, 248, 0.28)';
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.moveTo(tx, floorY - baseH);
-      ctx.lineTo(tx, topY + domeR);
-      ctx.arc(tcx, topY + domeR, domeR, Math.PI, 0);
-      ctx.lineTo(tx + tubeW, floorY - baseH);
-      ctx.stroke();
-
-      // Top vacuum seal tip
-      ctx.fillStyle = 'rgba(210, 224, 240, 0.26)';
-      ctx.beginPath();
-      ctx.moveTo(tcx - 5, topY + 2);
-      ctx.quadraticCurveTo(tcx, topY - 12, tcx + 5, topY + 2);
-      ctx.fill();
     }
+    ctx.restore();
   }
 
   // ============================================================================

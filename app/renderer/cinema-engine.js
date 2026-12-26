@@ -14,6 +14,7 @@ import { FrameTimeGovernor, computeAdaptiveCameraDistance } from './cinema-math.
 import { createProceduralLibrary } from './procedural-pbr.js';
 import { buildCinemaScene } from './cinema-scenes.js';
 import { acquireSafeWebGL2Context } from './webgl-context-guard.js';
+import { REFLECTION_EXCLUDE_LAYER } from './planar-reflection.js';
 
 export const VALID_DEBUG_PASSES = Object.freeze(['beauty', 'normals', 'bloom', 'depth', 'fluid', 'beam']);
 
@@ -392,6 +393,183 @@ function createAovBlitMaterial() {
 // Software WebGL detection is now performed directly on the acquired WebGL2 context
 // inside webgl-context-guard.js (zero sacrificial probe context / WEBGL_lose_context churn).
 
+/**
+ * Non-blocking 5-slot hardware GPU timer query ring buffer (TIME_ELAPSED_EXT).
+ * Supports WebGL2 EXT_disjoint_timer_query_webgl2 and WebGL1 EXT_disjoint_timer_query.
+ * Never stalls waiting for QUERY_RESULT_AVAILABLE; discards in-flight samples on GPU_DISJOINT_EXT.
+ */
+export class GpuTimerQueryRing {
+  constructor(gl = null, { capacity = 5, disabled = false, emaAlpha = 0.2 } = {}) {
+    this.capacity = Math.max(1, capacity | 0);
+    this.emaAlpha = Math.max(0.05, Math.min(1.0, Number(emaAlpha) || 0.2));
+    this.gl = null;
+    this.ext = null;
+    this.isWebGL2 = false;
+    this.supported = false;
+    this.disabled = Boolean(disabled);
+    this._pending = [];
+    this._activeQuery = null;
+    this.gpuMs = 0;
+    this.lastRawGpuMs = 0;
+    this.cpuMs = 0;
+    this.hasSample = false;
+    this.timingSource = 'cpu-ema';
+    this.disjointCount = 0;
+    this.skippedFullCount = 0;
+    if (gl) this.attach(gl, { disabled });
+  }
+
+  attach(gl, { disabled = false } = {}) {
+    this.reset();
+    this.gl = gl || null;
+    this.disabled = Boolean(disabled);
+    this.ext = null;
+    this.isWebGL2 = false;
+    this.supported = false;
+    if (!gl || this.disabled) return false;
+    try {
+      const ext2 = gl.getExtension('EXT_disjoint_timer_query_webgl2');
+      if (ext2 && typeof gl.createQuery === 'function' && typeof gl.beginQuery === 'function' && typeof gl.getQueryParameter === 'function') {
+        this.ext = ext2;
+        this.isWebGL2 = true;
+        this.supported = true;
+        return true;
+      }
+      const ext1 = gl.getExtension('EXT_disjoint_timer_query');
+      if (ext1 && typeof ext1.createQueryEXT === 'function' && typeof ext1.beginQueryEXT === 'function' && typeof ext1.getQueryObjectEXT === 'function') {
+        this.ext = ext1;
+        this.isWebGL2 = false;
+        this.supported = true;
+        return true;
+      }
+    } catch {}
+    return false;
+  }
+
+  get pendingCount() {
+    return this._pending.length;
+  }
+
+  _deleteQuery(q) {
+    if (!q || !this.gl || !this.ext) return;
+    try {
+      if (this.isWebGL2) this.gl.deleteQuery?.(q);
+      else this.ext.deleteQueryEXT?.(q);
+    } catch {}
+  }
+
+  poll() {
+    if (!this.supported || !this.gl || !this.ext) return;
+    const gl = this.gl;
+    const ext = this.ext;
+    let disjoint = false;
+    try {
+      disjoint = Boolean(gl.getParameter(ext.GPU_DISJOINT_EXT));
+    } catch {}
+    if (disjoint) {
+      this.disjointCount += 1;
+      for (let i = 0; i < this._pending.length; i++) this._deleteQuery(this._pending[i]);
+      this._pending.length = 0;
+      return;
+    }
+
+    const availEnum = this.isWebGL2 ? gl.QUERY_RESULT_AVAILABLE : ext.QUERY_RESULT_AVAILABLE_EXT;
+    const resultEnum = this.isWebGL2 ? gl.QUERY_RESULT : ext.QUERY_RESULT_EXT;
+    while (this._pending.length > 0) {
+      const q = this._pending[0];
+      let available = false;
+      try {
+        available = Boolean(this.isWebGL2
+          ? gl.getQueryParameter(q, availEnum)
+          : ext.getQueryObjectEXT(q, availEnum));
+      } catch {
+        this._pending.shift();
+        this._deleteQuery(q);
+        continue;
+      }
+      if (!available) break;
+      this._pending.shift();
+      let ns = 0;
+      try {
+        ns = Number(this.isWebGL2
+          ? gl.getQueryParameter(q, resultEnum)
+          : ext.getQueryObjectEXT(q, resultEnum));
+      } catch {}
+      this._deleteQuery(q);
+      const ms = ns * 1e-6;
+      if (Number.isFinite(ms) && ms >= 0 && ms < 2000) {
+        this.lastRawGpuMs = ms;
+        const a = this.emaAlpha;
+        this.gpuMs = this.hasSample ? (this.gpuMs * (1 - a) + ms * a) : ms;
+        this.hasSample = true;
+        this.timingSource = 'gpu-timer';
+      }
+    }
+  }
+
+  begin() {
+    this.poll();
+    if (!this.supported || !this.gl || !this.ext || this._activeQuery) return false;
+    if (this._pending.length >= this.capacity) {
+      this.skippedFullCount += 1;
+      return false;
+    }
+    try {
+      const q = this.isWebGL2 ? this.gl.createQuery() : this.ext.createQueryEXT();
+      if (!q) return false;
+      if (this.isWebGL2) this.gl.beginQuery(this.ext.TIME_ELAPSED_EXT, q);
+      else this.ext.beginQueryEXT(this.ext.TIME_ELAPSED_EXT, q);
+      this._activeQuery = q;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  end() {
+    if (!this._activeQuery || !this.gl || !this.ext) return false;
+    const q = this._activeQuery;
+    this._activeQuery = null;
+    try {
+      if (this.isWebGL2) this.gl.endQuery(this.ext.TIME_ELAPSED_EXT);
+      else this.ext.endQueryEXT(this.ext.TIME_ELAPSED_EXT);
+      this._pending.push(q);
+      return true;
+    } catch {
+      this._deleteQuery(q);
+      return false;
+    }
+  }
+
+  recordCpu(cpuMs) {
+    if (!Number.isFinite(cpuMs) || cpuMs < 0) return;
+    const a = this.emaAlpha;
+    this.cpuMs = this.cpuMs > 0 ? (this.cpuMs * (1 - a) + cpuMs * a) : cpuMs;
+    if (!this.hasSample) this.timingSource = 'cpu-ema';
+  }
+
+  getMetricMs() {
+    return this.timingSource === 'gpu-timer' ? this.gpuMs : this.cpuMs;
+  }
+
+  reset() {
+    if (this._activeQuery) {
+      try {
+        if (this.isWebGL2) this.gl?.endQuery?.(this.ext?.TIME_ELAPSED_EXT);
+        else this.ext?.endQueryEXT?.(this.ext?.TIME_ELAPSED_EXT);
+      } catch {}
+      this._deleteQuery(this._activeQuery);
+      this._activeQuery = null;
+    }
+    for (let i = 0; i < this._pending.length; i++) this._deleteQuery(this._pending[i]);
+    this._pending.length = 0;
+    this.gpuMs = 0;
+    this.lastRawGpuMs = 0;
+    this.hasSample = false;
+    this.timingSource = 'cpu-ema';
+  }
+}
+
 export class SonoraCinemaEngine {
   constructor(hostEl, options = {}) {
     this.hostEl = hostEl;
@@ -402,6 +580,7 @@ export class SonoraCinemaEngine {
     this.mode = 'caldera-infrasound';
     this.active = false;
     this.isMounted = false;
+    this._mountSeq = 0;
     this.supported = true;
     this.isLight = false;
     this.showEqLine = true;
@@ -428,6 +607,7 @@ export class SonoraCinemaEngine {
 
     this.isSoftwareGl = false;
     this.governor = null;
+    this.timerRing = new GpuTimerQueryRing(null, { capacity: 5 });
     this.ballistics = new AudioBallisticsDriver(SCALE_TIERS.TIER_1_COSMIC);
 
     // Smooth pointer parallax, drag orbit, and fluid wake UV/velocity (zero allocations)
@@ -644,12 +824,14 @@ export class SonoraCinemaEngine {
       )
     );
     this.hdrFloatSupported = hasColorFloat;
+    this.timerRing.attach(activeGl, { disabled: this.isSoftwareGl });
 
     // Build shared procedural PBR & volumetric texture library + HDR PMREM environment once
     this.library = createProceduralLibrary(renderer);
 
     // Camera with locked vertical FOV (adjusted per scene)
     this.camera = new THREE.PerspectiveCamera(42, 16 / 9, 0.25, 600);
+    this.camera.layers.enable(REFLECTION_EXCLUDE_LAYER);
     this.scene = new THREE.Scene();
 
     // Multisampled HalfFloat HDR RenderTarget (graceful UnsignedByte fallback if float FBO unsupported)
@@ -738,6 +920,7 @@ export class SonoraCinemaEngine {
     // Explicit WebGL2 context loss & seamless restoration handlers
     this._onContextLost = (e) => {
       e.preventDefault();
+      this.timerRing.reset();
       this._contextLost = true;
       this.contextLossCount += 1;
       this.active = false;
@@ -746,6 +929,7 @@ export class SonoraCinemaEngine {
     this._onContextRestored = () => {
       this._contextLost = false;
       try {
+        this.timerRing.attach(this.renderer?.getContext?.(), { disabled: this.isSoftwareGl });
         this.library?.dispose?.();
         this.library = createProceduralLibrary(this.renderer);
         this._switchScene(this.mode);
@@ -1047,7 +1231,14 @@ export class SonoraCinemaEngine {
     this.scopeWaveTex.needsUpdate = true;
   }
 
-  mount(mode = 'caldera-infrasound') {
+  allocateMountSeq() {
+    this._mountSeq += 1;
+    return this._mountSeq;
+  }
+
+  mount(mode = 'caldera-infrasound', { seq = null } = {}) {
+    if (seq !== null && seq !== this._mountSeq) return false;
+    if (seq === null) this._mountSeq += 1;
     if (!this.isMounted) {
       try {
         const ok = this._initRenderer();
@@ -1073,6 +1264,7 @@ export class SonoraCinemaEngine {
       }
     }
 
+    if (seq !== null && seq !== this._mountSeq) return false;
     if (!this.sceneController || this.mode !== mode) {
       this._switchScene(mode);
     }
@@ -1261,6 +1453,7 @@ export class SonoraCinemaEngine {
     }
 
     // 6. Execute pre-render passes (CRT beam/phosphor solver, GPU Navier-Stokes CFD, planar reflections)
+    const timerStarted = this.timerRing.begin();
     this.renderer.info.reset();
     if (typeof this.sceneController.preRender === 'function') {
       this.sceneController.preRender(this.renderer, this.camera, {
@@ -1277,18 +1470,42 @@ export class SonoraCinemaEngine {
 
     // 6b. Dispatch Beauty or AOV Diagnostic Pass
     const activePass = debugPass && VALID_DEBUG_PASSES.includes(debugPass) ? debugPass : this.debugPass;
+    const callsBeforeMain = this.renderer.info.render.calls;
     if (activePass === 'beauty') {
-      this.composer.render();
+      const origRenderPassFn = this.renderPass?.render;
+      if (this.renderPass && typeof origRenderPassFn === 'function') {
+        const selfEngine = this;
+        this.renderPass.render = function (...args) {
+          const c0 = selfEngine.renderer.info.render.calls;
+          const res = origRenderPassFn.apply(this, args);
+          selfEngine._lastSceneDrawCalls = Math.max(0, selfEngine.renderer.info.render.calls - c0);
+          return res;
+        };
+        try {
+          this.composer.render();
+        } finally {
+          this.renderPass.render = origRenderPassFn;
+        }
+      } else {
+        this.composer.render();
+        this._lastSceneDrawCalls = Math.max(0, this.renderer.info.render.calls - callsBeforeMain);
+      }
     } else {
       this._renderAovDiagnosticPass(activePass);
+      this._lastSceneDrawCalls = Math.max(0, this.renderer.info.render.calls - callsBeforeMain);
     }
+    if (timerStarted) this.timerRing.end();
 
-    // 7. Update 30-frame hysteresis performance governor
+    // 7. Update 30-frame hysteresis performance governor (prefers hardware GPU timer when available)
     const elapsedMs = performance.now() - frameStart;
+    this.timerRing.recordCpu(elapsedMs);
     if (!this.offscreen && !force) {
       const frameDeltaMs = this._lastFrameTs > 0 ? (nowMs - this._lastFrameTs) : elapsedMs;
       this._lastFrameTs = nowMs;
-      const tierChanged = this.governor.recordFrame(Math.max(elapsedMs, frameDeltaMs * 0.85));
+      const govSampleMs = this.timerRing.timingSource === 'gpu-timer'
+        ? this.timerRing.gpuMs
+        : Math.max(elapsedMs, frameDeltaMs * 0.85);
+      const tierChanged = this.governor.recordFrame(govSampleMs);
       if (tierChanged) this.resize();
       if (this.isSoftwareGl) this._scheduleSoftwareCooldown();
     }
@@ -1466,6 +1683,19 @@ export class SonoraCinemaEngine {
     return this.canvas;
   }
 
+  getPerfTelemetry() {
+    const renderInfo = this.renderer?.info?.render;
+    return {
+      gpuMs: Number((this.timerRing.hasSample ? this.timerRing.gpuMs : 0).toFixed(3)),
+      cpuMs: Number(this.timerRing.cpuMs.toFixed(3)),
+      timingSource: this.timerRing.timingSource,
+      qualityLevel: this.governor?.tier ?? 0,
+      drawCalls: renderInfo?.calls || 0,
+      sceneDrawCalls: this._lastSceneDrawCalls ?? 0,
+      triangles: renderInfo?.triangles || 0,
+    };
+  }
+
   getTelemetry() {
     if (!this.isMounted || !this.renderer) {
       return {
@@ -1478,7 +1708,12 @@ export class SonoraCinemaEngine {
         geometries: 0,
         textures: 0,
         calls: 0,
+        sceneDrawCalls: 0,
         triangles: 0,
+        gpuMs: 0,
+        cpuMs: 0,
+        timingSource: this.timerRing.timingSource,
+        disjointCount: this.timerRing.disjointCount,
         fluid: null,
         crt: null,
       };
@@ -1497,10 +1732,15 @@ export class SonoraCinemaEngine {
       stageRig: this.stageRig,
       ballisticsMode: this.ballistics.responseMode,
       calls: info.render.calls,
+      sceneDrawCalls: this._lastSceneDrawCalls ?? 0,
       triangles: info.render.triangles,
       points: info.render.points,
       geometries: info.memory.geometries,
       textures: info.memory.textures,
+      gpuMs: Number((this.timerRing.hasSample ? this.timerRing.gpuMs : 0).toFixed(3)),
+      cpuMs: Number(this.timerRing.cpuMs.toFixed(3)),
+      timingSource: this.timerRing.timingSource,
+      disjointCount: this.timerRing.disjointCount,
       avgFrameMs: Number((this.governor?.avgMs || 0).toFixed(2)),
       qualityTier: this.governor?.tier ?? 0,
       dpr: Number(this._activeDpr.toFixed(2)),
@@ -1553,6 +1793,7 @@ export class SonoraCinemaEngine {
     this._disposeCurrentScene();
 
     try {
+      this.timerRing.reset();
       if (this.canvas) {
         if (this._onContextLost) this.canvas.removeEventListener('webglcontextlost', this._onContextLost);
         if (this._onContextRestored) this.canvas.removeEventListener('webglcontextrestored', this._onContextRestored);

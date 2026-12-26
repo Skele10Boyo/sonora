@@ -277,6 +277,7 @@ export class AudioBallisticsDriver {
     this._prevBands64 = new Float32Array(64);
     this._prevRawSub = 0;
     this._prevRawHigh = 0;
+    this._transientLatch = null;
 
     // Pre-allocated state structure (zero GC per frame)
     this.state = {
@@ -323,6 +324,11 @@ export class AudioBallisticsDriver {
 
   setTier(tier) {
     this.tier = tier || SCALE_TIERS.TIER_1_COSMIC;
+  }
+
+  attachTransientLatch(latch) {
+    this._transientLatch = latch && typeof latch.consumeFrame === 'function' ? latch : null;
+    return this._transientLatch;
   }
 
   setResponseMode(mode) {
@@ -385,6 +391,7 @@ export class AudioBallisticsDriver {
     this._transients64.fill(0);
     this._prevBands64.fill(0);
     this._hasPrevSpec = false;
+    this._transientLatch?.reset?.();
   }
 
   update(audioData, rawDt = 0.01667) {
@@ -557,12 +564,32 @@ export class AudioBallisticsDriver {
     s.tremorY = Math.cos(s.time * 14.9) * Math.sin(s.time * 9.7) * shake;
     s.tremorZ = Math.sin(s.time * 11.1 + 1.4) * shake * 0.5;
 
+    // Sub-frame AudioWorklet transient merge (2.67ms @ 48kHz high-water latch).
+    // Bypassed strictly when audioData.deterministic === true to preserve reproducible renders.
+    let subFrame = null;
+    if (audioData?.deterministic !== true) {
+      if (audioData?.subFrameTransients && audioData.subFrameTransients.active !== false) {
+        subFrame = audioData.subFrameTransients;
+      } else if (this._transientLatch) {
+        const latched = this._transientLatch.consumeFrame();
+        if (latched && latched.active && latched.quantumCount > 0) {
+          subFrame = latched;
+        }
+      }
+    }
+
     // Multi-Timescale Kinetic Punch DSP Channels (zero heap allocations)
-    const rawFastOnset = clamp01(
+    let rawFastOnset = clamp01(
       Math.max(0, rawHigh - this._prevRawHigh) * 3.6
       + Math.max(0, rawSub - this._prevRawSub) * 2.8
       + rawFlux * 1.45
     );
+    if (subFrame) {
+      const sfPeak = clamp01(subFrame.broadbandPeak);
+      const sfFlux = clamp01(subFrame.broadbandFlux);
+      const sfOnset = clamp01(sfFlux * 3.6 + Math.max(0, sfPeak - rawEnergy) * 0.95);
+      if (sfOnset > rawFastOnset) rawFastOnset = sfOnset;
+    }
     const rawPunchTarget = clamp01(rawSub * 0.68 + rawBass * 0.34 + Math.max(0, subDelta) * 0.85);
     const rawMacroTarget = clamp01(rawEnergy * 0.72 + s.macroRms * 0.28);
     this._prevRawSub = rawSub;
@@ -585,6 +612,9 @@ export class AudioBallisticsDriver {
     const t64 = this._transients64;
     const prev64 = this._prevBands64;
 
+    const sfBandPeaks = subFrame && subFrame.bandPeaks && subFrame.bandPeaks.length >= 4 ? subFrame.bandPeaks : null;
+    const sfBandFlux = subFrame && subFrame.bandFlux && subFrame.bandFlux.length >= 4 ? subFrame.bandFlux : null;
+
     for (let i = 0; i < 64; i++) {
       let rawBin = 0;
       if (specLen >= 16) {
@@ -605,11 +635,19 @@ export class AudioBallisticsDriver {
       const next = prev + (rawBin - prev) * (rawBin > prev ? bAtk : bRel);
       b64[i] = next;
 
-      // Per-band transient spike on positive jump
+      // Per-band transient spike on positive jump + 4-zone sub-frame worklet envelope
+      // ([0..15]=sub, [16..31]=lowMid, [32..47]=highMid, [48..63]=air)
       const jump = rawBin - prev64[i];
       prev64[i] = rawBin;
-      const trPulse = jump > 0.025 ? clamp01(jump * 3.8) : 0;
-      t64[i] = Math.max(trPulse, t64[i] * trRel);
+      let trPulse = jump > 0.025 ? clamp01(jump * 3.8) : 0;
+      if (sfBandPeaks || sfBandFlux) {
+        const zone = i >> 4;
+        const zPeak = sfBandPeaks ? clamp01(sfBandPeaks[zone]) : 0;
+        const zFlux = sfBandFlux ? clamp01(sfBandFlux[zone]) : 0;
+        const sfBandPulse = clamp01(zFlux * 3.4 + Math.max(0, zPeak - rawBin) * 0.85);
+        if (sfBandPulse > trPulse) trPulse = sfBandPulse;
+      }
+      t64[i] = clamp01(Math.max(trPulse, t64[i] * trRel));
       if (t64[i] < 0.004) t64[i] = 0;
 
       // Ballistic peak hold with crisp gravity drop after 120ms hold

@@ -1,9 +1,9 @@
 {
   "generatedAt": "2026-12-25",
-  "totalPresets": 570,
+  "totalPresets": 571,
   "tiers": {
     "cinema3d": {
-      "count": 17,
+      "count": 18,
       "badge": "3D HDR",
       "avgQualityScore": 9.82,
       "suiteCount": 1
@@ -27,15 +27,15 @@
       "suiteCount": 49
     }
   },
-  "studioDefaultCount": 32,
-  "activeNonArchiveCount": 63,
+  "studioDefaultCount": 33,
+  "activeNonArchiveCount": 64,
   "demotedCinemaCount": 28,
   "demotedWebglCount": 146,
   "demotedHardwareCount": 133,
   "physicalScaleTiers": {
     "1": 136,
     "2": 148,
-    "3": 286
+    "3": 287
   },
   "supersededRedirects": {
     "geo-volcano-tremor": "cin3d-caldera-infrasound",
@@ -79,6 +79,7 @@
     "phen-schlieren-shock": "cin3d-schlieren-mach",
     "phen-murmuration": "cin3d-starling-murmuration",
     "lit8-brutalist": "cin3d-brutalist-sanctuary",
+    "bench-neon-highway": "cin3d-vector-highway",
     "qcos-gargantua": "3d-blackhole-gargantua",
     "qcos-dyson": "3d-dyson-megastructure",
     "qcos-tokamak": "3d-plasma-tokamak",
@@ -92,6 +93,15 @@
     "cine-shibuya": "3d-cyber-tokyo-rain"
   },
   "completedUpgrades": [
+    {
+      "batch": "Kinetic Transformation (Phase 2)",
+      "queueSlot": 1,
+      "legacyId": "bench-neon-highway",
+      "cinema3dId": "cin3d-vector-highway",
+      "status": "completed",
+      "name": "Vector Horizon Highway",
+      "qualityScore": 9.9
+    },
     {
       "batch": "Kinetic Transformation (Track D)",
       "queueSlot": 1,

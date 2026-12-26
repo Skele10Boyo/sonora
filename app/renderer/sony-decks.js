@@ -4,6 +4,7 @@
 
 import { drawSonyLogo, drawSonyEsBadge, drawHardwareEmblem, drawBezelDustRim, getSurfacePattern } from './brand-emblems.js';
 import { ambientBackdrop } from './ambient-backdrop.js';
+import { deckPlateCache, resolveCanvasDpr, ambientVariantKey } from './deck-plate-cache.js';
 
 const BANDS_7 = [63, 160, 400, 1000, 2500, 6300, 16000];
 const LABELS_7 = ['63', '160', '400', '1k', '2.5k', '6.3k', '16k'];
@@ -143,6 +144,10 @@ export class SonyDeckRenderer {
     this._gradDims = '';
     this._bandLutCache = new Map();
     this._patterns = null;
+    this._plateIds = new Set();
+    this._nixPlasmaGrad = null;
+    this._nixPlasmaCtx = null;
+    this._nixPlasmaW = 0;
 
     this.onAction = null;
   }
@@ -150,6 +155,13 @@ export class SonyDeckRenderer {
   releaseCaches() {
     this._grads.clear();
     this._gradDims = '';
+    this._stageBdCanvas = null;
+    this._stageBdKey = '';
+    this._nixPlasmaGrad = null;
+    this._nixPlasmaCtx = null;
+    this._nixPlasmaW = 0;
+    for (const id of this._plateIds) deckPlateCache.invalidate(id);
+    this._plateIds.clear();
   }
 
   reset() {
@@ -624,6 +636,157 @@ export class SonyDeckRenderer {
   }
 
   _endDeckStage(ctx) {
+    ctx.restore();
+  }
+
+  _drawSonyStageBackdrop(g, w, h, refW, refH, { scale, ox, oy }, hasWood = false, ambOn = false) {
+    if (ambOn) {
+      const shX = ox + (hasWood && this.showControls ? -26 * scale : 0);
+      const shW = (hasWood && this.showControls ? refW + 52 : refW) * scale;
+      const shY = oy + refH * scale;
+      g.save();
+      g.fillStyle = 'rgba(0, 0, 0, 0.34)';
+      g.beginPath();
+      g.roundRect(shX - 10 * scale, oy + 10 * scale, shW + 20 * scale, refH * scale + 14 * scale, 10 * scale);
+      g.fill();
+      g.fillStyle = 'rgba(0, 0, 0, 0.48)';
+      g.beginPath();
+      g.roundRect(shX - 4 * scale, oy + 4 * scale, shW + 8 * scale, refH * scale + 6 * scale, 6 * scale);
+      g.fill();
+      const plinthG = g.createLinearGradient(shX - 40, shY + 6 * scale, shX + shW + 40, shY + 6 * scale);
+      plinthG.addColorStop(0, 'rgba(255,255,255,0)');
+      plinthG.addColorStop(0.25, 'rgba(255,255,255,0.10)');
+      plinthG.addColorStop(0.75, 'rgba(255,255,255,0.10)');
+      plinthG.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = plinthG;
+      g.fillRect(shX - 40, shY + 6 * scale, shW + 80, 1.2);
+      g.restore();
+      return;
+    }
+
+    const wallG = g.createLinearGradient(0, 0, 0, h);
+    wallG.addColorStop(0, '#181511');
+    wallG.addColorStop(0.58, '#0e0c0a');
+    wallG.addColorStop(1, '#060504');
+    g.fillStyle = wallG;
+    g.fillRect(0, 0, w, h);
+
+    const shelfY = Math.round(oy + (refH + 6) * scale);
+    for (let x = 0; x < w; x += 26) {
+      g.fillStyle = 'rgba(0, 0, 0, 0.36)';
+      g.fillRect(x, 0, 8, shelfY);
+      g.fillStyle = 'rgba(255, 224, 186, 0.025)';
+      g.fillRect(x + 8, 0, 1.5, shelfY);
+    }
+
+    const spot = g.createRadialGradient(w * 0.5, 0, 12, w * 0.5, h * 0.22, Math.max(w, h) * 0.62);
+    spot.addColorStop(0, 'rgba(245, 200, 146, 0.14)');
+    spot.addColorStop(0.45, 'rgba(194, 152, 108, 0.045)');
+    spot.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    g.fillStyle = spot;
+    g.fillRect(0, 0, w, shelfY);
+
+    if (shelfY < h) {
+      const deskG = g.createLinearGradient(0, shelfY, 0, h);
+      deskG.addColorStop(0, '#1c1713');
+      deskG.addColorStop(0.08, '#120f0c');
+      deskG.addColorStop(1, '#060504');
+      g.fillStyle = deskG;
+      g.fillRect(0, shelfY, w, h - shelfY);
+      g.fillStyle = 'rgba(245, 215, 178, 0.11)';
+      g.fillRect(0, shelfY, w, 1.2);
+    }
+
+    const shX = ox + (hasWood && this.showControls ? -24 * scale : 0);
+    const shW = (hasWood && this.showControls ? refW + 48 : refW) * scale;
+    g.save();
+    g.shadowColor = 'rgba(0, 0, 0, 0.85)';
+    g.shadowBlur = 36 * scale;
+    g.shadowOffsetX = 0;
+    g.shadowOffsetY = 16 * scale;
+    g.fillStyle = '#050608';
+    g.beginPath();
+    g.roundRect(shX + 4, oy + 4, shW - 8, refH * scale - 6, 4 * scale);
+    g.fill();
+    g.restore();
+
+    const vig = g.createRadialGradient(w * 0.5, h * 0.48, Math.min(w, h) * 0.28, w * 0.5, h * 0.5, Math.max(w, h) * 0.78);
+    vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    vig.addColorStop(1, 'rgba(0, 0, 0, 0.68)');
+    g.fillStyle = vig;
+    g.fillRect(0, 0, w, h);
+  }
+
+  _renderWithSonyPlate(ctx, w, h, presetId, refW, refH, hasWood, variantKey, drawStaticFn, drawDynamicFn) {
+    this._plateIds.add(presetId);
+    const ambOn = !!ambientBackdrop.enabled;
+    if (ambOn) {
+      ambientBackdrop.render(ctx, w, h, this._energy || 0, this._dt);
+    } else if (typeof ambientBackdrop._advanceState === 'function') {
+      ambientBackdrop._advanceState(this._energy || 0, this._dt);
+    }
+    const dpr = resolveCanvasDpr(ctx);
+    const fullKey = `${ambOn ? ambientVariantKey(ambientBackdrop) : 'amb0'}|ctrl:${this.showControls ? 1 : 0}|dim:${this.dimmerIdx}|vfd:${this.vfdSubMode}|h:${this.hoverIdx}|d:${this.dragHitIdx}|${variantKey}`;
+    const startHits = this.hitCount;
+
+    const computeStage = () => {
+      const totalRefW = hasWood && this.showControls ? refW + 52 : refW;
+      const availW = Math.max(240, w - 40);
+      const availH = Math.max(160, h - 32);
+      const scale = Math.min(availW / totalRefW, availH / (refH + 16), 1.58);
+      const ox = Math.round((w - refW * scale) * 0.5);
+      const oy = Math.round((h - refH * scale) * 0.49);
+      return { scale, ox, oy };
+    };
+
+    const entry = deckPlateCache.getOrRender({ presetId, w, h, dpr, variantKey: fullKey }, (pctx) => {
+      const stage = computeStage();
+      this._scale = stage.scale;
+      this._offX = stage.ox;
+      this._offY = stage.oy;
+      this._drawSonyStageBackdrop(pctx, w, h, refW, refH, stage, hasWood, ambOn);
+      pctx.save();
+      pctx.translate(stage.ox, stage.oy);
+      pctx.scale(stage.scale, stage.scale);
+      const extra = drawStaticFn(pctx, 0, 0, refW, refH) || null;
+      pctx.restore();
+      const hits = [];
+      for (let i = startHits; i < this.hitCount; i++) {
+        hits.push({ ...this.hits[i] });
+      }
+      return { ...stage, extra, hits };
+    });
+
+    let L;
+    if (entry) {
+      L = entry.meta;
+      this._scale = L.scale;
+      this._offX = L.ox;
+      this._offY = L.oy;
+      if (entry.hit && L.hits) {
+        for (let i = 0; i < L.hits.length && this.hitCount < this.hits.length; i++) {
+          Object.assign(this.hits[this.hitCount++], L.hits[i]);
+        }
+      }
+      deckPlateCache.blit(ctx, entry, { clear: !ambOn });
+    } else {
+      const stage = computeStage();
+      this._scale = stage.scale;
+      this._offX = stage.ox;
+      this._offY = stage.oy;
+      this._drawSonyStageBackdrop(ctx, w, h, refW, refH, stage, hasWood, ambOn);
+      ctx.save();
+      ctx.translate(stage.ox, stage.oy);
+      ctx.scale(stage.scale, stage.scale);
+      const extra = drawStaticFn(ctx, 0, 0, refW, refH) || null;
+      ctx.restore();
+      L = { ...stage, extra, hits: null };
+    }
+
+    ctx.save();
+    ctx.translate(L.ox, L.oy);
+    ctx.scale(L.scale, L.scale);
+    drawDynamicFn(ctx, 0, 0, refW, refH, L.extra);
     ctx.restore();
   }
 
@@ -1259,6 +1422,213 @@ export class SonyDeckRenderer {
   }
 
   /* ---------------- High-Density Split-Anode VFD Phosphor Matrix ---------------- */
+  _drawVFDSpectrumStatic(ctx, x, y, w, h, bands, labels, colors) {
+    const count = bands.length;
+    const rows = colors.rows || 22;
+    const gapY = colors.gapY ?? 1.6;
+    const segH = Math.max(1.8, (h - gapY * (rows - 1)) / rows);
+    const sh = Math.max(1.6, Math.round(segH * 10) / 10);
+    const stepY = segH + gapY;
+    const botY = y + h;
+
+    const showDbScale = colors.dbScale !== false && w > 240;
+    const scaleReserve = showDbScale ? 26 : 0;
+    const plotX = x + scaleReserve;
+    const plotW = w - scaleReserve;
+
+    const colW = plotW / count;
+    const barW = Math.max(5, Math.round(Math.min(colors.maxBarW || 38, colW * (colors.fillRatio || 0.7))));
+
+    if (showDbScale) {
+      ctx.font = `600 7.5px ${FONT_MONO}`;
+      ctx.fillStyle = colors.scaleColor || 'rgba(165, 215, 210, 0.45)';
+      ctx.textAlign = 'right';
+      const marks = [['0', 0.04], ['-6', 0.25], ['-12', 0.48], ['-24', 0.72], ['-40', 0.95]];
+      for (const [lbl, frac] of marks) {
+        const my = Math.round(y + frac * h);
+        ctx.fillText(lbl, x + 20, my + 3);
+        ctx.fillStyle = 'rgba(255,255,255,0.04)';
+        ctx.fillRect(plotX, my, plotW, 1);
+        ctx.fillStyle = colors.scaleColor || 'rgba(165, 215, 210, 0.45)';
+      }
+    }
+
+    // Neutral dark ZnO unlit anode matrix baked into static plate
+    ctx.fillStyle = colors.dim || 'rgba(180, 212, 208, 0.042)';
+    for (let b = 0; b < count; b++) {
+      const bx = Math.round(plotX + b * colW + (colW - barW) * 0.5);
+      for (let r = 0; r < rows; r++) {
+        ctx.fillRect(bx, botY - (r + 1) * stepY, barW, sh);
+      }
+    }
+
+    if (labels) {
+      ctx.font = `600 8px ${FONT_MONO}`;
+      ctx.fillStyle = colors.label || 'rgba(165, 240, 232, 0.72)';
+      ctx.textAlign = 'center';
+      const ly = Math.round(botY + 13);
+      for (let b = 0; b < count; b++) {
+        if (labels[b]) {
+          const bx = Math.round(plotX + b * colW + (colW - barW) * 0.5);
+          ctx.fillText(labels[b], bx + barW * 0.5, ly);
+        }
+      }
+    }
+  }
+
+  _drawVFDSpectrumDynamic(ctx, x, y, w, h, bands, chArr, sr, barBuf, pkBuf, colors) {
+    const count = bands.length;
+    const rows = colors.rows || 22;
+    const gapY = colors.gapY ?? 1.6;
+    const segH = Math.max(1.8, (h - gapY * (rows - 1)) / rows);
+    const sh = Math.max(1.6, Math.round(segH * 10) / 10);
+    const stepY = segH + gapY;
+    const botY = y + h;
+
+    const showDbScale = colors.dbScale !== false && w > 240;
+    const scaleReserve = showDbScale ? 26 : 0;
+    const plotX = x + scaleReserve;
+    const plotW = w - scaleReserve;
+
+    const colW = plotW / count;
+    const barW = Math.max(5, Math.round(Math.min(colors.maxBarW || 38, colW * (colors.fillRatio || 0.7))));
+    const splitAnode = barW >= 14;
+
+    const useFloat = this._curSpecSmooth && chArr.length === this._curSpecSmooth.length;
+    const srcArr = useFloat ? this._curSpecSmooth : chArr;
+    const bounds = this._getBandBounds(bands, sr, srcArr.length);
+    const litArr = this._vfdLit, pkArr = this._vfdPk, trArr = this._vfdTrail, bxArr = this._vfdBx;
+    const scaleNorm = useFloat ? 1 : (1 / 255);
+    const dt = this._dt;
+    const attA = 1 - Math.exp(-dt * 68);
+    const relA = 1 - Math.exp(-dt * 32);
+    const pkDecay = 1.05 * dt;
+    const trDecay = Math.exp(-dt * 5.2);
+
+    for (let b = 0; b < count; b++) {
+      const lo = bounds[b * 2], hi = bounds[b * 2 + 1];
+      let maxV = 0;
+      for (let i = lo; i <= hi; i++) {
+        if (srcArr[i] > maxV) maxV = srcArr[i];
+      }
+      const raw = maxV * scaleNorm;
+      const prev = barBuf[b];
+      let bar = prev + (raw - prev) * (raw > prev ? attA : relA);
+      if (bar < 0.002) bar = 0;
+      barBuf[b] = bar;
+      let pkVal = Math.max(bar, pkBuf[b] - pkDecay);
+      if (pkVal < 0.002) pkVal = 0;
+      pkBuf[b] = pkVal;
+      let trVal = Math.max(bar, this.trailM[b] * trDecay);
+      if (trVal < 0.004) trVal = 0;
+      this.trailM[b] = trVal;
+
+      litArr[b] = Math.round(bar * rows);
+      pkArr[b] = pkVal > 0.045 ? Math.min(rows - 1, Math.round(pkVal * rows)) : -1;
+      trArr[b] = trVal > 0.05 ? Math.min(rows - 1, Math.round(trVal * rows)) : -1;
+      bxArr[b] = Math.round(plotX + b * colW + (colW - barW) * 0.5);
+    }
+
+    // Soft phosphor column bloom
+    ctx.fillStyle = colors.bloom || 'rgba(75, 247, 220, 0.075)';
+    for (let b = 0; b < count; b++) {
+      const lit = litArr[b];
+      if (lit > 0) {
+        const bh = Math.round(lit * stepY);
+        ctx.fillRect(bxArr[b] - 2, Math.round(botY - bh - 1), barW + 4, bh + 2);
+      }
+    }
+
+    const hotStart = rows - 4;
+    if (this.vfdSubMode === 2) {
+      ctx.fillStyle = colors.main;
+      for (let b = 0; b < count; b++) {
+        const contourR = Math.max(0, litArr[b] - 1);
+        if (contourR !== pkArr[b]) {
+          ctx.fillRect(bxArr[b], botY - (contourR + 1) * stepY, barW, sh);
+        }
+      }
+      ctx.fillStyle = colors.peak;
+      for (let b = 0; b < count; b++) {
+        const pk = pkArr[b];
+        if (pk >= 0) ctx.fillRect(bxArr[b], botY - (pk + 1) * stepY, barW, sh);
+      }
+    } else {
+      if (this.vfdSubMode === 1) {
+        ctx.fillStyle = colors.trail || 'rgba(86,248,226,0.24)';
+        for (let b = 0; b < count; b++) {
+          const bx = bxArr[b], lit = litArr[b], tr = trArr[b], pk = pkArr[b];
+          for (let r = lit; r <= tr; r++) {
+            if (r !== pk) ctx.fillRect(bx, botY - (r + 1) * stepY, barW, sh);
+          }
+        }
+      }
+
+      ctx.fillStyle = colors.main;
+      for (let b = 0; b < count; b++) {
+        const bx = bxArr[b], end = Math.min(litArr[b], hotStart), pk = pkArr[b];
+        const skipCap = this.vfdSubMode === 1;
+        for (let r = 0; r < end; r++) {
+          if (!skipCap || r !== pk) ctx.fillRect(bx, botY - (r + 1) * stepY, barW, sh);
+        }
+      }
+
+      ctx.fillStyle = colors.hot;
+      for (let b = 0; b < count; b++) {
+        const lit = litArr[b];
+        if (lit <= hotStart) continue;
+        const bx = bxArr[b], pk = pkArr[b];
+        const skipCap = this.vfdSubMode === 1;
+        for (let r = hotStart; r < lit; r++) {
+          if (!skipCap || r !== pk) ctx.fillRect(bx, botY - (r + 1) * stepY, barW, sh);
+        }
+      }
+
+      ctx.fillStyle = colors.peak;
+      for (let b = 0; b < count; b++) {
+        const pk = pkArr[b];
+        if (pk >= 0 && (this.vfdSubMode === 1 || pk >= litArr[b])) {
+          ctx.fillRect(bxArr[b], botY - (pk + 1) * stepY, barW, sh);
+        }
+      }
+    }
+
+    // Authentic hot-phosphor inner filament highlight on active top & peak caps
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
+    const coreH = Math.max(0.8, sh * 0.34);
+    for (let b = 0; b < count; b++) {
+      const pk = pkArr[b];
+      if (pk >= 0) {
+        ctx.fillRect(bxArr[b] + 1, botY - (pk + 1) * stepY + 0.5, barW - 2, coreH);
+      } else if (litArr[b] > 1) {
+        ctx.fillRect(bxArr[b] + 1, botY - litArr[b] * stepY + 0.5, barW - 2, coreH);
+      }
+    }
+
+    // Center split-anode dark hairline over active column area
+    if (splitAnode) {
+      ctx.fillStyle = 'rgba(3, 6, 8, 0.58)';
+      for (let b = 0; b < count; b++) {
+        ctx.fillRect(Math.round(bxArr[b] + barW * 0.5), y, 1, h);
+      }
+    }
+
+    if (colors.eqRowFn) {
+      ctx.fillStyle = 'rgba(255, 87, 56, 0.28)';
+      for (let b = 0; b < count; b++) {
+        const eqR = colors.eqRowFn(b, rows);
+        const sy = botY - (eqR + 1) * stepY;
+        ctx.fillRect(bxArr[b] - 2, sy - 1, barW + 4, sh + 2);
+      }
+      ctx.fillStyle = '#ff5738';
+      for (let b = 0; b < count; b++) {
+        const eqR = colors.eqRowFn(b, rows);
+        const sy = botY - (eqR + 1) * stepY;
+        ctx.fillRect(bxArr[b], sy, barW, sh);
+      }
+    }
+  }
+
   _drawVFDSpectrum(ctx, x, y, w, h, bands, labels, chArr, sr, barBuf, pkBuf, colors) {
     const count = bands.length;
     const rows = colors.rows || 22;
@@ -1447,6 +1817,52 @@ export class SonyDeckRenderer {
   }
 
   /* ---------------- Calibrated Parametric Curve Grid Inside VFD ---------------- */
+  _drawVfdParametricPlotStatic(ctx, eqX, plotY, eqW, plotH, color = '#ffa238') {
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.045)';
+    for (let r = 0; r <= 4; r++) {
+      ctx.fillRect(eqX + 22, Math.round(plotY + (r / 4) * plotH), eqW - 24, 1);
+    }
+    for (let c = 1; c < 5; c++) {
+      ctx.fillRect(Math.round(eqX + 22 + (c / 5) * (eqW - 24)), plotY, 1, plotH);
+    }
+
+    ctx.font = `600 7.5px ${FONT_MONO}`;
+    ctx.fillStyle = color === '#ffa238' ? 'rgba(255,168,72,0.52)' : 'rgba(82,245,223,0.52)';
+    ctx.textAlign = 'right';
+    const dbLbls = ['+12', '+6', '0', '-6', '-12'];
+    for (let r = 0; r <= 4; r++) {
+      ctx.fillText(dbLbls[r], eqX + 18, Math.round(plotY + (r / 4) * plotH) + 3);
+    }
+  }
+
+  _drawVfdParametricPlotDynamic(ctx, eqX, plotY, eqW, plotH, eqGains, data, color = '#ffa238') {
+    if (this.showEqLine === false) return;
+    const px0 = eqX + 24;
+    const pw = eqW - 26;
+    const cols = 46;
+    const dw = Math.max(2.5, Math.round(pw / cols - 1.8));
+    const zeroY = Math.round(plotY + plotH * 0.5);
+    const stemCol = color === '#ffa238' ? 'rgba(255,162,56,0.12)' : 'rgba(82,245,223,0.12)';
+    const glowCol = color === '#ffa238' ? 'rgba(255,162,56,0.22)' : 'rgba(82,245,223,0.22)';
+
+    for (let c = 0; c < cols; c++) {
+      const db = this._eqGainAtHz(eqGains, VFD_PLOT_HZ[c], data.dbfb, data.dsee);
+      const dotY = plotY + Math.round(((0.5 - db / 26) * plotH) / 3) * 3;
+      const dx = Math.round(px0 + c * (pw / cols));
+
+      if (Math.abs(dotY - zeroY) > 3) {
+        ctx.fillStyle = stemCol;
+        const top = Math.min(dotY, zeroY);
+        ctx.fillRect(dx + 1, top, Math.max(1, dw - 2), Math.abs(dotY - zeroY));
+      }
+
+      ctx.fillStyle = glowCol;
+      ctx.fillRect(dx - 1, dotY - 2.5, dw + 2, 5);
+      ctx.fillStyle = color;
+      ctx.fillRect(dx, dotY - 1.5, dw, 3);
+    }
+  }
+
   _drawVfdParametricPlot(ctx, eqX, plotY, eqW, plotH, eqGains, data, color = '#ffa238') {
     // Subtle dB & octave calibration graticule
     ctx.fillStyle = 'rgba(255, 255, 255, 0.045)';
@@ -1535,290 +1951,321 @@ export class SonyDeckRenderer {
      1. TA-E2000ESD — Rosewood & Brushed Black Digital Control Preamplifier
      ========================================================================== */
   _drawTAE2000(ctx, w, h, data, eqGains, trackTitle) {
-    const { rx, ry, rw, rh } = this._beginDeckStage(ctx, w, h, 1120, this.showControls ? 462 : 410, true);
-    this._drawChassis(ctx, rx, ry, rw, rh, 'black', true);
-    this._drawFasciaHeader(ctx, rx, ry, rw, 'SERIES 2000 · REFERENCE', 'DIGITAL PROCESSING CONTROL AMPLIFIER', 'TA-E2000ESD');
-
-    const vx = rx + 28, vy = ry + 54;
-    const vw = this.showControls ? rw - 224 : rw - 56;
-    const vh = this.showControls ? rh - 178 : rh - 76;
-    this._drawVFDWindow(ctx, vx, vy, vw, vh, 'rgba(255,166,58,0.28)', '#060403');
-
-    ctx.font = `600 9px ${FONT_MONO}`;
-    ctx.fillStyle = '#ffa238';
-    ctx.textAlign = 'left';
+    const refH = this.showControls ? 462 : 410;
     const curSf = data.soundfield || 'off';
     const sfLabel = SF_DISPLAY_NAMES[curSf] || curSf.toUpperCase();
-    ctx.fillText(`OPTICAL 1 · ${(data.sampleRate / 1000).toFixed(1)} kHz · SPACE: ${sfLabel}`, vx + 14, vy + 19, vw * 0.58);
-    ctx.fillStyle = '#58f2dc';
-    ctx.textAlign = 'right';
-    ctx.fillText(`${data.dbfb ? 'CONTOUR ON' : 'LINEAR'} · ${data.dsee ? 'AIR HX' : '24-BIT DSP'}`, vx + vw - 14, vy + 19, vw * 0.36);
-
-    const splitX = Math.round(vx + vw * 0.46);
-    const plotY = vy + 32, plotH = vh - 58;
-
-    this._drawVfdParametricPlot(ctx, vx + 12, plotY, splitX - vx - 24, plotH, eqGains, data, '#ffa238');
-    ctx.font = `600 8px ${FONT_MONO}`;
-    ctx.fillStyle = 'rgba(255,162,56,0.68)';
-    ctx.textAlign = 'left';
-    ctx.fillText('5-BAND PARAMETRIC RESPONSE (±12 dB)', vx + 14, vy + vh - 9, splitX - vx - 26);
-
-    ctx.fillStyle = 'rgba(255,162,56,0.16)';
-    ctx.fillRect(splitX, plotY - 4, 1, plotH + 8);
-
-    this._drawVFDSpectrum(
-      ctx, splitX + 10, plotY, vw - (splitX - vx) - 24, plotH - 8,
-      BANDS_13, LABELS_13, data.freqMain, data.sampleRate, this.barsM, this.peaksM,
-      { main: '#ffa238', hot: '#ff5238', peak: '#58f2dc', bloom: 'rgba(255,162,56,0.08)', label: 'rgba(255,190,115,0.68)', rows: 22 }
-    );
+    const sr = data.sampleRate || 48000;
     const titleStr = (trackTitle || 'STUDIO MONITOR').toUpperCase();
-    ctx.font = `600 8px ${FONT_MONO}`;
-    ctx.fillStyle = 'rgba(88,242,220,0.72)';
-    ctx.textAlign = 'right';
-    ctx.fillText(titleStr, vx + vw - 14, vy + vh - 9, vw - (splitX - vx) - 28);
-    this._finishVFDGlass(ctx, vx, vy, vw, vh);
+    const variantKey = `sf:${curSf}|sr:${sr}|dbfb:${data.dbfb ? 1 : 0}|dsee:${data.dsee ? 1 : 0}|vol:${Math.round(this.volume * 100)}|mix:${Math.round((data.sfMix ?? 0.36) * 100)}|rm:${Math.round((data.roomSize ?? 0.5) * 100)}|src:${this.activeSource}|t:${titleStr}`;
 
-    if (this.showControls) {
-      const rCx = rx + rw - 98;
-      this._drawKnob(ctx, rCx, vy + vh * 0.5, 50, 'MASTER ATTENUATOR', this.volume, { action: 'volKnob' });
+    this._renderWithSonyPlate(
+      ctx, w, h, 'hw-e2000', 1120, refH, true, variantKey,
+      (pctx, rx, ry, rw, rh) => {
+        this._drawChassis(pctx, rx, ry, rw, rh, 'black', true);
+        this._drawFasciaHeader(pctx, rx, ry, rw, 'SERIES 2000 · REFERENCE', 'DIGITAL PROCESSING CONTROL AMPLIFIER', 'TA-E2000ESD');
 
-      // Recessed flip-down control bay
-      const bayX = rx + 28, bayY = vy + vh + 18, bayW = rw - 56, bayH = rh - (vh + 84);
-      ctx.fillStyle = '#090b0f';
-      ctx.beginPath(); ctx.roundRect(bayX, bayY, bayW, bayH, 3); ctx.fill();
-      ctx.strokeStyle = 'rgba(255,255,255,0.09)';
-      ctx.strokeRect(bayX + 0.5, bayY + 0.5, bayW - 1, bayH - 1);
+        const vx = rx + 28, vy = ry + 54;
+        const vw = this.showControls ? rw - 224 : rw - 56;
+        const vh = this.showControls ? rh - 178 : rh - 76;
+        this._drawVFDWindow(pctx, vx, vy, vw, vh, 'rgba(255,166,58,0.28)', '#060403');
 
-      this._drawBtn(ctx, bayX + 14, bayY + 13, 52, 23, 'POWER', { led: true, lit: true, ledColor: '#38f298', action: 'dimmer' });
-      this._drawPhonesJack(ctx, bayX + 92, bayY + 25, true, true);
-      this._drawBtn(ctx, bayX + 124, bayY + 13, 54, 23, 'HALL', { led: true, lit: curSf === 'hall', ledColor: '#ffa238', action: 'soundfield', param: 'hall' });
-      this._drawBtn(ctx, bayX + 184, bayY + 13, 58, 23, 'CHURCH', { led: true, lit: curSf === 'church', ledColor: '#ffa238', action: 'soundfield', param: 'church' });
-      this._drawBtn(ctx, bayX + 248, bayY + 13, 52, 23, 'JAZZ', { led: true, lit: curSf === 'jazz', ledColor: '#ffa238', action: 'soundfield', param: 'jazz' });
-      this._drawBtn(ctx, bayX + 306, bayY + 13, 54, 23, 'PLATE', { led: true, lit: curSf === 'plate', ledColor: '#58f2dc', action: 'soundfield', param: 'plate' });
-      this._drawBtn(ctx, bayX + 366, bayY + 13, 60, 23, 'CONTOUR', { led: true, lit: data.dbfb, action: 'dbfb' });
-      this._drawBtn(ctx, bayX + 432, bayY + 13, 56, 23, 'AIR HX', { led: true, lit: data.dsee, ledColor: '#58f2dc', action: 'dsee' });
-      this._drawBtn(ctx, bayX + 494, bayY + 13, 50, 23, 'FLAT', { action: 'eqPreset', param: 'flat' });
-      this._drawBtn(ctx, bayX + 550, bayY + 13, 56, 23, 'DISPLAY', { action: 'vfdMode' });
+        pctx.font = `600 9px ${FONT_MONO}`;
+        pctx.fillStyle = '#ffa238';
+        pctx.textAlign = 'left';
+        pctx.fillText(`OPTICAL 1 · ${(sr / 1000).toFixed(1)} kHz · SPACE: ${sfLabel}`, vx + 14, vy + 19, vw * 0.58);
+        pctx.fillStyle = '#58f2dc';
+        pctx.textAlign = 'right';
+        pctx.fillText(`${data.dbfb ? 'CONTOUR ON' : 'LINEAR'} · ${data.dsee ? 'AIR HX' : '24-BIT DSP'}`, vx + vw - 14, vy + 19, vw * 0.36);
 
-      this._drawSourceBank(ctx, bayX + 124, bayY + bayH - 33, bayW - 284, 21, SOURCES_ES, false);
-      this._drawKnob(ctx, bayX + bayW - 104, bayY + bayH * 0.46, 20, 'SPACE MIX', (data.sfMix ?? 0.36) / 0.85, { ledColor: '#ffa238', action: 'sfMixKnob' });
-      this._drawKnob(ctx, bayX + bayW - 40, bayY + bayH * 0.46, 20, 'ROOM SIZE', data.roomSize ?? 0.5, { ledColor: '#58f2dc', action: 'roomKnob' });
-    }
-    this._endDeckStage(ctx);
+        const splitX = Math.round(vx + vw * 0.46);
+        const plotY = vy + 32, plotH = vh - 58;
+        const eqX = vx + 12, eqW = splitX - vx - 24;
+        const spX = splitX + 10, spW = vw - (splitX - vx) - 24, spH = plotH - 8;
+
+        this._drawVfdParametricPlotStatic(pctx, eqX, plotY, eqW, plotH, '#ffa238');
+        pctx.font = `600 8px ${FONT_MONO}`;
+        pctx.fillStyle = 'rgba(255,162,56,0.68)';
+        pctx.textAlign = 'left';
+        pctx.fillText('5-BAND PARAMETRIC RESPONSE (±12 dB)', vx + 14, vy + vh - 9, splitX - vx - 26);
+
+        pctx.fillStyle = 'rgba(255,162,56,0.16)';
+        pctx.fillRect(splitX, plotY - 4, 1, plotH + 8);
+
+        this._drawVFDSpectrumStatic(
+          pctx, spX, plotY, spW, spH,
+          BANDS_13, LABELS_13,
+          { label: 'rgba(255,190,115,0.68)', rows: 22 }
+        );
+        pctx.font = `600 8px ${FONT_MONO}`;
+        pctx.fillStyle = 'rgba(88,242,220,0.72)';
+        pctx.textAlign = 'right';
+        pctx.fillText(titleStr, vx + vw - 14, vy + vh - 9, vw - (splitX - vx) - 28);
+        this._finishVFDGlass(pctx, vx, vy, vw, vh);
+
+        if (this.showControls) {
+          const rCx = rx + rw - 98;
+          this._drawKnob(pctx, rCx, vy + vh * 0.5, 50, 'MASTER ATTENUATOR', this.volume, { action: 'volKnob' });
+
+          const bayX = rx + 28, bayY = vy + vh + 18, bayW = rw - 56, bayH = rh - (vh + 84);
+          pctx.fillStyle = '#090b0f';
+          pctx.beginPath(); pctx.roundRect(bayX, bayY, bayW, bayH, 3); pctx.fill();
+          pctx.strokeStyle = 'rgba(255,255,255,0.09)';
+          pctx.strokeRect(bayX + 0.5, bayY + 0.5, bayW - 1, bayH - 1);
+
+          this._drawBtn(pctx, bayX + 14, bayY + 13, 52, 23, 'POWER', { led: true, lit: true, ledColor: '#38f298', action: 'dimmer' });
+          this._drawPhonesJack(pctx, bayX + 92, bayY + 25, true, true);
+          this._drawBtn(pctx, bayX + 124, bayY + 13, 54, 23, 'HALL', { led: true, lit: curSf === 'hall', ledColor: '#ffa238', action: 'soundfield', param: 'hall' });
+          this._drawBtn(pctx, bayX + 184, bayY + 13, 58, 23, 'CHURCH', { led: true, lit: curSf === 'church', ledColor: '#ffa238', action: 'soundfield', param: 'church' });
+          this._drawBtn(pctx, bayX + 248, bayY + 13, 52, 23, 'JAZZ', { led: true, lit: curSf === 'jazz', ledColor: '#ffa238', action: 'soundfield', param: 'jazz' });
+          this._drawBtn(pctx, bayX + 306, bayY + 13, 54, 23, 'PLATE', { led: true, lit: curSf === 'plate', ledColor: '#58f2dc', action: 'soundfield', param: 'plate' });
+          this._drawBtn(pctx, bayX + 366, bayY + 13, 60, 23, 'CONTOUR', { led: true, lit: data.dbfb, action: 'dbfb' });
+          this._drawBtn(pctx, bayX + 432, bayY + 13, 56, 23, 'AIR HX', { led: true, lit: data.dsee, ledColor: '#58f2dc', action: 'dsee' });
+          this._drawBtn(pctx, bayX + 494, bayY + 13, 50, 23, 'FLAT', { action: 'eqPreset', param: 'flat' });
+          this._drawBtn(pctx, bayX + 550, bayY + 13, 56, 23, 'DISPLAY', { action: 'vfdMode' });
+
+          this._drawSourceBank(pctx, bayX + 124, bayY + bayH - 33, bayW - 284, 21, SOURCES_ES, false);
+          this._drawKnob(pctx, bayX + bayW - 104, bayY + bayH * 0.46, 20, 'SPACE MIX', (data.sfMix ?? 0.36) / 0.85, { ledColor: '#ffa238', action: 'sfMixKnob' });
+          this._drawKnob(pctx, bayX + bayW - 40, bayY + bayH * 0.46, 20, 'ROOM SIZE', data.roomSize ?? 0.5, { ledColor: '#58f2dc', action: 'roomKnob' });
+        }
+        return { eqX, eqW, plotY, plotH, spX, spW, spH };
+      },
+      (dctx, _rx, _ry, _rw, _rh, extra) => {
+        const { eqX, eqW, plotY, plotH, spX, spW, spH } = extra;
+        this._drawVfdParametricPlotDynamic(dctx, eqX, plotY, eqW, plotH, eqGains, data, '#ffa238');
+        this._drawVFDSpectrumDynamic(
+          dctx, spX, plotY, spW, spH,
+          BANDS_13, data.freqMain, sr, this.barsM, this.peaksM,
+          { main: '#ffa238', hot: '#ff5238', peak: '#58f2dc', bloom: 'rgba(255,162,56,0.08)', rows: 22 }
+        );
+      }
+    );
   }
 
   /* ==========================================================================
      2. TA-N77ES — Reference Twin Incandescent Analog Watt/dB Power Amplifier
      ========================================================================== */
   _drawTAN77(ctx, w, h, data, trackTitle) {
-    const { rx, ry, rw, rh } = this._beginDeckStage(ctx, w, h, 1100, this.showControls ? 468 : 426, true);
-    this._drawChassis(ctx, rx, ry, rw, rh, 'black', true);
-    this._drawFasciaHeader(ctx, rx, ry, rw, 'CLASS A · TWIN DRIVE', 'STEREO REFERENCE POWER AMPLIFIER  270W + 270W', 'TA-N77ES');
-
-    const boost = this.meterRangeLow ? 16 : 0;
-    const tL = Math.max(0, Math.min(1.02, (data.dbL + 58 + boost) / 58));
-    const tR = Math.max(0, Math.min(1.02, (data.dbR + 58 + boost) / 58));
-    this.vuHoldL = Math.max(tL, this.vuHoldL - 0.52 * this._dt);
-    this.vuHoldR = Math.max(tR, this.vuHoldR - 0.52 * this._dt);
-    const subSteps = this._dt > 0.012 ? 2 : 1;
-    const hDt = this._dt / subSteps;
-    for (let s = 0; s < subSteps; s++) {
-      this.vuVelL += ((tL - this.vuPosL) * 1120 - this.vuVelL * 46) * hDt;
-      this.vuPosL = Math.max(0, Math.min(1.03, this.vuPosL + this.vuVelL * hDt));
-      this.vuVelR += ((tR - this.vuPosR) * 1120 - this.vuVelR * 46) * hDt;
-      this.vuPosR = Math.max(0, Math.min(1.03, this.vuPosR + this.vuVelR * hDt));
-    }
-
-    const mPadX = 32, mGap = 24;
-    const mW = Math.round((rw - mPadX * 2 - mGap) * 0.5);
-    const mH = this.showControls ? rh - 146 : rh - 76;
-    const mY = ry + 54;
+    const refH = this.showControls ? 468 : 426;
+    const titleStr = (trackTitle || 'OPTICAL FIXED BIAS · DIRECT COUPLED').toUpperCase();
     const dimScale = this.dimmerIdx === 0 ? 1 : this.dimmerIdx === 1 ? 0.7 : 0.42;
+    const variantKey = `rng:${this.meterRangeLow ? 1 : 0}|dbfb:${data.dbfb ? 1 : 0}|dsee:${data.dsee ? 1 : 0}|vol:${Math.round(this.volume * 100)}|t:${titleStr}`;
 
-    const drawIncandescentVU = (mx, val, holdVal, peakDb, chName) => {
-      // Deep 45° beveled meter housing
-      this._drawVFDWindow(ctx, mx, mY, mW, mH, 'rgba(255,195,110,0.34)', '#140802');
+    this._renderWithSonyPlate(
+      ctx, w, h, 'hw-tan77', 1100, refH, true, variantKey,
+      (pctx, rx, ry, rw, rh) => {
+        this._drawChassis(pctx, rx, ry, rw, rh, 'black', true);
+        this._drawFasciaHeader(pctx, rx, ry, rw, 'CLASS A · TWIN DRIVE', 'STEREO REFERENCE POWER AMPLIFIER  270W + 270W', 'TA-N77ES');
 
-      // Warm tungsten top-brow + radial back-plate illumination
-      const dialGlow = this._rgrad(
-        ctx, `n77dial:${mx}:${mY}:${this.dimmerIdx}`,
-        mx + mW * 0.5, mY + mH * 0.22, 18,
-        mx + mW * 0.5, mY + mH * 0.58, mW * 0.72,
-        [
-          0, `rgba(255, 206, 118, ${0.98 * dimScale})`,
-          0.38, `rgba(242, 148, 46, ${0.95 * dimScale})`,
-          0.76, `rgba(182, 82, 18, ${0.94 * dimScale})`,
-          1, `rgba(88, 30, 6, ${0.96 * dimScale})`,
-        ]
-      );
-      ctx.fillStyle = dialGlow;
-      ctx.fillRect(mx, mY, mW, mH);
+        const mPadX = 32, mGap = 24;
+        const mW = Math.round((rw - mPadX * 2 - mGap) * 0.5);
+        const mH = this.showControls ? rh - 146 : rh - 76;
+        const mY = ry + 54;
+        const a0 = -Math.PI * 0.745, a1 = -Math.PI * 0.255;
+        const redSplit = a0 + (a1 - a0) * 0.83;
 
-      // Textured silkscreened cotton dial cardstock + twin top-brow tungsten bulb hotspots
-      const fiber = getSurfacePattern(ctx, 'paper-fiber');
-      if (fiber) {
-        ctx.save();
-        ctx.globalAlpha = 0.24;
-        ctx.fillStyle = fiber;
-        ctx.fillRect(mx, mY, mW, mH);
-        ctx.restore();
+        const drawVUStatic = (mx, chName) => {
+          this._drawVFDWindow(pctx, mx, mY, mW, mH, 'rgba(255,195,110,0.34)', '#140802');
+
+          const dialGlow = this._rgrad(
+            pctx, `n77dial:${mx}:${mY}:${this.dimmerIdx}`,
+            mx + mW * 0.5, mY + mH * 0.22, 18,
+            mx + mW * 0.5, mY + mH * 0.58, mW * 0.72,
+            [
+              0, `rgba(255, 206, 118, ${0.98 * dimScale})`,
+              0.38, `rgba(242, 148, 46, ${0.95 * dimScale})`,
+              0.76, `rgba(182, 82, 18, ${0.94 * dimScale})`,
+              1, `rgba(88, 30, 6, ${0.96 * dimScale})`,
+            ]
+          );
+          pctx.fillStyle = dialGlow;
+          pctx.fillRect(mx, mY, mW, mH);
+
+          const fiber = getSurfacePattern(pctx, 'paper-fiber');
+          if (fiber) {
+            pctx.save();
+            pctx.globalAlpha = 0.24;
+            pctx.fillStyle = fiber;
+            pctx.fillRect(mx, mY, mW, mH);
+            pctx.restore();
+          }
+          pctx.fillStyle = this._rgrad(pctx, `n77bulbL:${mx}:${mY}:${this.dimmerIdx}`, mx + mW * 0.26, mY + mH * 0.04, 2, mx + mW * 0.26, mY + mH * 0.1, mW * 0.34, [
+            0, `rgba(255, 244, 205, ${0.42 * dimScale})`,
+            0.5, `rgba(255, 198, 108, ${0.14 * dimScale})`,
+            1, 'rgba(255, 160, 60, 0)',
+          ]);
+          pctx.fillRect(mx, mY, mW, mH);
+          pctx.fillStyle = this._rgrad(pctx, `n77bulbR:${mx}:${mY}:${this.dimmerIdx}`, mx + mW * 0.74, mY + mH * 0.04, 2, mx + mW * 0.74, mY + mH * 0.1, mW * 0.34, [
+            0, `rgba(255, 244, 205, ${0.42 * dimScale})`,
+            0.5, `rgba(255, 198, 108, ${0.14 * dimScale})`,
+            1, 'rgba(255, 160, 60, 0)',
+          ]);
+          pctx.fillRect(mx, mY, mW, mH);
+
+          const pivX = mx + mW * 0.5;
+          const pivY = mY + mH * 1.24;
+          const arcR = mH * 0.96;
+
+          pctx.strokeStyle = `rgba(255, 240, 205, ${0.28 * dimScale})`;
+          pctx.lineWidth = 5;
+          pctx.beginPath(); pctx.arc(pivX, pivY, arcR - 4, a0, a1); pctx.stroke();
+
+          pctx.lineWidth = 1.6;
+          pctx.strokeStyle = '#1f0d03';
+          pctx.beginPath(); pctx.arc(pivX, pivY, arcR, a0, redSplit); pctx.stroke();
+          pctx.lineWidth = 2.4;
+          pctx.strokeStyle = '#9e1106';
+          pctx.beginPath(); pctx.arc(pivX, pivY, arcR, redSplit, a1); pctx.stroke();
+
+          for (let s = 0; s <= 48; s++) {
+            const u = s / 48;
+            const a = a0 + u * (a1 - a0);
+            const c = Math.cos(a), sn = Math.sin(a);
+            const isFifth = (s % 4) === 0;
+            pctx.strokeStyle = u >= 0.83 ? '#9e1106' : 'rgba(31,13,3,0.75)';
+            pctx.lineWidth = isFifth ? 1.2 : 0.75;
+            pctx.beginPath();
+            pctx.moveTo(pivX + c * arcR, pivY + sn * arcR);
+            pctx.lineTo(pivX + c * (arcR + (isFifth ? 6 : 3.5)), pivY + sn * (arcR + (isFifth ? 6 : 3.5)));
+            pctx.stroke();
+          }
+
+          pctx.textAlign = 'center';
+          for (let i = 0; i < N77_MAJOR_MARKS.length; i++) {
+            const [u, wLbl, dbLbl] = N77_MAJOR_MARKS[i];
+            const a = a0 + u * (a1 - a0);
+            const c = Math.cos(a), sn = Math.sin(a);
+            const isRed = u >= 0.83;
+            pctx.strokeStyle = isRed ? '#9e1106' : '#1b0b02';
+            pctx.lineWidth = 1.8;
+            pctx.beginPath();
+            pctx.moveTo(pivX + c * (arcR - 8), pivY + sn * (arcR - 8));
+            pctx.lineTo(pivX + c * (arcR + 8.5), pivY + sn * (arcR + 8.5));
+            pctx.stroke();
+
+            pctx.font = `700 9.5px ${FONT_MONO}`;
+            pctx.fillStyle = isRed ? '#8f0d04' : '#1b0b02';
+            pctx.fillText(wLbl, pivX + c * (arcR + 20), pivY + sn * (arcR + 20));
+            pctx.font = `600 8px ${FONT_MONO}`;
+            pctx.fillText(dbLbl, pivX + c * (arcR - 18), pivY + sn * (arcR - 18));
+          }
+
+          pctx.font = `700 8.5px ${FONT_UI}`;
+          pctx.fillStyle = 'rgba(31,13,3,0.78)';
+          pctx.fillText('WATTS / 8Ω', mx + 46, mY + 22);
+          pctx.fillText('DECIBELS', mx + mW - 46, mY + 22);
+          pctx.font = `700 10px ${FONT_UI}`;
+          pctx.fillText(`PEAK POWER · ${chName} CHANNEL`, pivX, mY + mH - 36);
+
+          this._finishVFDGlass(pctx, mx, mY, mW, mH);
+        };
+
+        const mLX = rx + mPadX;
+        const mRX = rx + mPadX + mW + mGap;
+        drawVUStatic(mLX, 'LEFT');
+        drawVUStatic(mRX, 'RIGHT');
+
+        if (this.showControls) {
+          const by = mY + mH + 22;
+          this._drawBtn(pctx, rx + 32, by, 58, 26, 'POWER', { led: true, lit: true, ledColor: '#ff5238', action: 'dimmer' });
+          this._drawBtn(pctx, rx + 102, by, 64, 26, 'LAMP DIM', { led: true, lit: this.dimmerIdx === 0, ledColor: '#ffa238', action: 'dimmer' });
+          this._drawBtn(pctx, rx + 174, by, 76, 26, 'RANGE ×0.1', { led: true, lit: this.meterRangeLow, ledColor: '#ffa238', action: 'meterRange' });
+          this._drawBtn(pctx, rx + 258, by, 64, 26, 'CONTOUR', { led: true, lit: data.dbfb, ledColor: '#38f298', action: 'dbfb' });
+          this._drawBtn(pctx, rx + 330, by, 64, 26, 'AIR HX', { led: true, lit: data.dsee, ledColor: '#38f298', action: 'dsee' });
+
+          pctx.font = `600 8.5px ${FONT_MONO}`;
+          pctx.fillStyle = '#9c927e';
+          pctx.textAlign = 'center';
+          pctx.fillText(titleStr, rx + rw * 0.58, by + 17, 290);
+
+          this._drawKnob(pctx, rx + rw - 128, by + 13, 21, 'ATTEN L', this.volume, { action: 'volKnob' });
+          this._drawKnob(pctx, rx + rw - 58, by + 13, 21, 'ATTEN R', this.volume, { action: 'volKnob' });
+        }
+        return { mLX, mRX, mY, mW, mH, a0, a1 };
+      },
+      (dctx, _rx, _ry, _rw, _rh, extra) => {
+        const boost = this.meterRangeLow ? 16 : 0;
+        const tL = Math.max(0, Math.min(1.02, (data.dbL + 58 + boost) / 58));
+        const tR = Math.max(0, Math.min(1.02, (data.dbR + 58 + boost) / 58));
+        this.vuHoldL = Math.max(tL, this.vuHoldL - 0.52 * this._dt);
+        this.vuHoldR = Math.max(tR, this.vuHoldR - 0.52 * this._dt);
+        const subSteps = this._dt > 0.012 ? 2 : 1;
+        const hDt = this._dt / subSteps;
+        for (let s = 0; s < subSteps; s++) {
+          this.vuVelL += ((tL - this.vuPosL) * 1120 - this.vuVelL * 46) * hDt;
+          this.vuPosL = Math.max(0, Math.min(1.03, this.vuPosL + this.vuVelL * hDt));
+          this.vuVelR += ((tR - this.vuPosR) * 1120 - this.vuVelR * 46) * hDt;
+          this.vuPosR = Math.max(0, Math.min(1.03, this.vuPosR + this.vuVelR * hDt));
+        }
+
+        const { mLX, mRX, mY, mW, mH, a0, a1 } = extra;
+        const drawVUDynamic = (mx, val, holdVal, peakDb) => {
+          dctx.save();
+          dctx.beginPath();
+          dctx.rect(mx + 1, mY + 1, mW - 2, mH - 2);
+          dctx.clip();
+
+          const pivX = mx + mW * 0.5;
+          const pivY = mY + mH * 1.24;
+          const arcR = mH * 0.96;
+
+          const pkLit = peakDb > -2.5;
+          dctx.fillStyle = pkLit ? '#ff2a1a' : 'rgba(60,12,8,0.55)';
+          dctx.beginPath(); dctx.arc(mx + mW - 22, mY + mH - 20, 3.5, 0, Math.PI * 2); dctx.fill();
+
+          if (holdVal > 0.04) {
+            const pa = a0 + holdVal * (a1 - a0);
+            const pc = Math.cos(pa), ps = Math.sin(pa);
+            dctx.strokeStyle = holdVal > 0.82 ? '#ff2a1a' : '#7c1d0a';
+            dctx.lineWidth = 2.2;
+            dctx.beginPath();
+            dctx.moveTo(pivX + pc * (arcR - 9), pivY + ps * (arcR - 9));
+            dctx.lineTo(pivX + pc * (arcR + 10), pivY + ps * (arcR + 10));
+            dctx.stroke();
+          }
+
+          const na = a0 + val * (a1 - a0);
+          const c = Math.cos(na), sn = Math.sin(na);
+          const pxPerp = -sn, pyPerp = c;
+          const tipR = arcR + 14;
+          const baseR = 16;
+
+          dctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+          dctx.beginPath();
+          dctx.moveTo(pivX + c * baseR + pxPerp * 1.6 + 3.5, pivY + sn * baseR + pyPerp * 1.6 + 4);
+          dctx.lineTo(pivX + c * tipR + 3.5, pivY + sn * tipR + 4);
+          dctx.lineTo(pivX + c * baseR - pxPerp * 1.6 + 3.5, pivY + sn * baseR - pyPerp * 1.6 + 4);
+          dctx.closePath();
+          dctx.fill();
+
+          dctx.fillStyle = '#120702';
+          dctx.beginPath();
+          dctx.moveTo(pivX + c * baseR + pxPerp * 1.5, pivY + sn * baseR + pyPerp * 1.5);
+          dctx.lineTo(pivX + c * (tipR * 0.82) + pxPerp * 0.65, pivY + sn * (tipR * 0.82) + pyPerp * 0.65);
+          dctx.lineTo(pivX + c * tipR, pivY + sn * tipR);
+          dctx.lineTo(pivX + c * (tipR * 0.82) - pxPerp * 0.65, pivY + sn * (tipR * 0.82) - pyPerp * 0.65);
+          dctx.lineTo(pivX + c * baseR - pxPerp * 1.5, pivY + sn * baseR - pyPerp * 1.5);
+          dctx.closePath();
+          dctx.fill();
+
+          const capW = 112, capH = 22;
+          dctx.fillStyle = '#14161c';
+          dctx.beginPath();
+          dctx.roundRect(pivX - capW * 0.5, mY + mH - capH + 2, capW, capH, 4);
+          dctx.fill();
+          dctx.strokeStyle = 'rgba(255,255,255,0.16)';
+          dctx.lineWidth = 1;
+          dctx.stroke();
+          for (const sx of [pivX - 42, pivX + 42]) {
+            dctx.fillStyle = '#525866';
+            dctx.beginPath(); dctx.arc(sx, mY + mH - 9, 2.2, 0, Math.PI * 2); dctx.fill();
+          }
+          dctx.restore();
+        };
+
+        drawVUDynamic(mLX, this.vuPosL, this.vuHoldL, data.dbPeakL);
+        drawVUDynamic(mRX, this.vuPosR, this.vuHoldR, data.dbPeakR);
       }
-      ctx.fillStyle = this._rgrad(ctx, `n77bulbL:${mx}:${mY}:${this.dimmerIdx}`, mx + mW * 0.26, mY + mH * 0.04, 2, mx + mW * 0.26, mY + mH * 0.1, mW * 0.34, [
-        0, `rgba(255, 244, 205, ${0.42 * dimScale})`,
-        0.5, `rgba(255, 198, 108, ${0.14 * dimScale})`,
-        1, 'rgba(255, 160, 60, 0)',
-      ]);
-      ctx.fillRect(mx, mY, mW, mH);
-      ctx.fillStyle = this._rgrad(ctx, `n77bulbR:${mx}:${mY}:${this.dimmerIdx}`, mx + mW * 0.74, mY + mH * 0.04, 2, mx + mW * 0.74, mY + mH * 0.1, mW * 0.34, [
-        0, `rgba(255, 244, 205, ${0.42 * dimScale})`,
-        0.5, `rgba(255, 198, 108, ${0.14 * dimScale})`,
-        1, 'rgba(255, 160, 60, 0)',
-      ]);
-      ctx.fillRect(mx, mY, mW, mH);
-
-      const pivX = mx + mW * 0.5;
-      const pivY = mY + mH * 1.24;
-      const arcR = mH * 0.96;
-      const a0 = -Math.PI * 0.745, a1 = -Math.PI * 0.255;
-      const redSplit = a0 + (a1 - a0) * 0.83;
-
-      // Subtle metallic anti-parallax mirror band
-      ctx.strokeStyle = `rgba(255, 240, 205, ${0.28 * dimScale})`;
-      ctx.lineWidth = 5;
-      ctx.beginPath(); ctx.arc(pivX, pivY, arcR - 4, a0, a1); ctx.stroke();
-
-      // Main logarithmic dual scale arcs
-      ctx.lineWidth = 1.6;
-      ctx.strokeStyle = '#1f0d03';
-      ctx.beginPath(); ctx.arc(pivX, pivY, arcR, a0, redSplit); ctx.stroke();
-      ctx.lineWidth = 2.4;
-      ctx.strokeStyle = '#9e1106';
-      ctx.beginPath(); ctx.arc(pivX, pivY, arcR, redSplit, a1); ctx.stroke();
-
-      // 48 fine logarithmic minor graduations
-      for (let s = 0; s <= 48; s++) {
-        const u = s / 48;
-        const a = a0 + u * (a1 - a0);
-        const c = Math.cos(a), sn = Math.sin(a);
-        const isFifth = (s % 4) === 0;
-        ctx.strokeStyle = u >= 0.83 ? '#9e1106' : 'rgba(31,13,3,0.75)';
-        ctx.lineWidth = isFifth ? 1.2 : 0.75;
-        ctx.beginPath();
-        ctx.moveTo(pivX + c * arcR, pivY + sn * arcR);
-        ctx.lineTo(pivX + c * (arcR + (isFifth ? 6 : 3.5)), pivY + sn * (arcR + (isFifth ? 6 : 3.5)));
-        ctx.stroke();
-      }
-
-      // Major Watt (outer) & Decibel (inner) numerals
-      ctx.textAlign = 'center';
-      for (let i = 0; i < N77_MAJOR_MARKS.length; i++) {
-        const [u, wLbl, dbLbl] = N77_MAJOR_MARKS[i];
-        const a = a0 + u * (a1 - a0);
-        const c = Math.cos(a), sn = Math.sin(a);
-        const isRed = u >= 0.83;
-        ctx.strokeStyle = isRed ? '#9e1106' : '#1b0b02';
-        ctx.lineWidth = 1.8;
-        ctx.beginPath();
-        ctx.moveTo(pivX + c * (arcR - 8), pivY + sn * (arcR - 8));
-        ctx.lineTo(pivX + c * (arcR + 8.5), pivY + sn * (arcR + 8.5));
-        ctx.stroke();
-
-        ctx.font = `700 9.5px ${FONT_MONO}`;
-        ctx.fillStyle = isRed ? '#8f0d04' : '#1b0b02';
-        ctx.fillText(wLbl, pivX + c * (arcR + 20), pivY + sn * (arcR + 20));
-        ctx.font = `600 8px ${FONT_MONO}`;
-        ctx.fillText(dbLbl, pivX + c * (arcR - 18), pivY + sn * (arcR - 18));
-      }
-
-      // Scale legends
-      ctx.font = `700 8.5px ${FONT_UI}`;
-      ctx.fillStyle = 'rgba(31,13,3,0.78)';
-      ctx.fillText('WATTS / 8Ω', mx + 46, mY + 22);
-      ctx.fillText('DECIBELS', mx + mW - 46, mY + 22);
-      ctx.font = `700 10px ${FONT_UI}`;
-      ctx.fillText(`PEAK POWER · ${chName} CHANNEL`, pivX, mY + mH - 36);
-
-      // Peak overload jewel LED inside meter corner
-      const pkLit = peakDb > -2.5;
-      ctx.fillStyle = pkLit ? '#ff2a1a' : 'rgba(60,12,8,0.55)';
-      ctx.beginPath(); ctx.arc(mx + mW - 22, mY + mH - 20, 3.5, 0, Math.PI * 2); ctx.fill();
-
-      // Peak-hold tick mark along scale arc
-      if (holdVal > 0.04) {
-        const pa = a0 + holdVal * (a1 - a0);
-        const pc = Math.cos(pa), ps = Math.sin(pa);
-        ctx.strokeStyle = holdVal > 0.82 ? '#ff2a1a' : '#7c1d0a';
-        ctx.lineWidth = 2.2;
-        ctx.beginPath();
-        ctx.moveTo(pivX + pc * (arcR - 9), pivY + ps * (arcR - 9));
-        ctx.lineTo(pivX + pc * (arcR + 10), pivY + ps * (arcR + 10));
-        ctx.stroke();
-      }
-
-      // Tapered knife-edge pointer needle + offset dial shadow
-      const na = a0 + val * (a1 - a0);
-      const c = Math.cos(na), sn = Math.sin(na);
-      const pxPerp = -sn, pyPerp = c;
-      const tipR = arcR + 14;
-      const baseR = 16;
-
-      // Cast shadow on backlit scale
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
-      ctx.beginPath();
-      ctx.moveTo(pivX + c * baseR + pxPerp * 1.6 + 3.5, pivY + sn * baseR + pyPerp * 1.6 + 4);
-      ctx.lineTo(pivX + c * tipR + 3.5, pivY + sn * tipR + 4);
-      ctx.lineTo(pivX + c * baseR - pxPerp * 1.6 + 3.5, pivY + sn * baseR - pyPerp * 1.6 + 4);
-      ctx.closePath();
-      ctx.fill();
-
-      // Knife-edge matte black needle
-      ctx.fillStyle = '#120702';
-      ctx.beginPath();
-      ctx.moveTo(pivX + c * baseR + pxPerp * 1.5, pivY + sn * baseR + pyPerp * 1.5);
-      ctx.lineTo(pivX + c * (tipR * 0.82) + pxPerp * 0.65, pivY + sn * (tipR * 0.82) + pyPerp * 0.65);
-      ctx.lineTo(pivX + c * tipR, pivY + sn * tipR);
-      ctx.lineTo(pivX + c * (tipR * 0.82) - pxPerp * 0.65, pivY + sn * (tipR * 0.82) - pyPerp * 0.65);
-      ctx.lineTo(pivX + c * baseR - pxPerp * 1.5, pivY + sn * baseR - pyPerp * 1.5);
-      ctx.closePath();
-      ctx.fill();
-
-      // Brushed movement housing cap at bottom center
-      const capW = 112, capH = 22;
-      ctx.fillStyle = '#14161c';
-      ctx.beginPath();
-      ctx.roundRect(pivX - capW * 0.5, mY + mH - capH + 2, capW, capH, 4);
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(255,255,255,0.16)';
-      ctx.lineWidth = 1;
-      ctx.stroke();
-      for (const sx of [pivX - 42, pivX + 42]) {
-        ctx.fillStyle = '#525866';
-        ctx.beginPath(); ctx.arc(sx, mY + mH - 9, 2.2, 0, Math.PI * 2); ctx.fill();
-      }
-
-      this._finishVFDGlass(ctx, mx, mY, mW, mH);
-    };
-
-    drawIncandescentVU(rx + mPadX, this.vuPosL, this.vuHoldL, data.dbPeakL, 'LEFT');
-    drawIncandescentVU(rx + mPadX + mW + mGap, this.vuPosR, this.vuHoldR, data.dbPeakR, 'RIGHT');
-
-    if (this.showControls) {
-      const by = mY + mH + 22;
-      this._drawBtn(ctx, rx + 32, by, 58, 26, 'POWER', { led: true, lit: true, ledColor: '#ff5238', action: 'dimmer' });
-      this._drawBtn(ctx, rx + 102, by, 64, 26, 'LAMP DIM', { led: true, lit: this.dimmerIdx === 0, ledColor: '#ffa238', action: 'dimmer' });
-      this._drawBtn(ctx, rx + 174, by, 76, 26, 'RANGE ×0.1', { led: true, lit: this.meterRangeLow, ledColor: '#ffa238', action: 'meterRange' });
-      this._drawBtn(ctx, rx + 258, by, 64, 26, 'CONTOUR', { led: true, lit: data.dbfb, ledColor: '#38f298', action: 'dbfb' });
-      this._drawBtn(ctx, rx + 330, by, 64, 26, 'AIR HX', { led: true, lit: data.dsee, ledColor: '#38f298', action: 'dsee' });
-
-      ctx.font = `600 8.5px ${FONT_MONO}`;
-      ctx.fillStyle = '#9c927e';
-      ctx.textAlign = 'center';
-      ctx.fillText((trackTitle || 'OPTICAL FIXED BIAS · DIRECT COUPLED').toUpperCase(), rx + rw * 0.58, by + 17, 290);
-
-      this._drawKnob(ctx, rx + rw - 128, by + 13, 21, 'ATTEN L', this.volume, { action: 'volKnob' });
-      this._drawKnob(ctx, rx + rw - 58, by + 13, 21, 'ATTEN R', this.volume, { action: 'volKnob' });
-    }
-    this._endDeckStage(ctx);
+    );
   }
 
   /* ==========================================================================
@@ -1922,173 +2369,224 @@ export class SonyDeckRenderer {
      4. TA-E9000ES — Satin Champagne Gold Reference Control Preamplifier
      ========================================================================== */
   _drawTAE9000(ctx, w, h, data, eqGains, trackTitle) {
-    const { rx, ry, rw, rh } = this._beginDeckStage(ctx, w, h, 1120, this.showControls ? 458 : 408, true);
-    this._drawChassis(ctx, rx, ry, rw, rh, 'champagne', true);
-    this._drawFasciaHeader(ctx, rx, ry, rw, 'SERIES 9000 · GOLD', '24-BIT / 96 kHz REFERENCE CONTROL AMPLIFIER', 'TA-E9000ES', { gold: true });
-
+    const refH = this.showControls ? 458 : 408;
     const curSf = data.soundfield || 'off';
-    const vx = this.showControls ? rx + 174 : rx + 28;
-    const vy = ry + 54;
-    const vw = this.showControls ? rw - 348 : rw - 56;
-    const vh = this.showControls ? rh - 166 : rh - 76;
-    this._drawVFDWindow(ctx, vx, vy, vw, vh, 'rgba(255,190,85,0.28)', '#060503', true);
-
-    ctx.font = `700 13.5px ${FONT_MONO}`;
-    ctx.fillStyle = '#ffbe55';
-    ctx.textAlign = 'left';
     const sfSuffix = curSf !== 'off' ? ` · ${SF_DISPLAY_NAMES[curSf]}` : '';
-    ctx.fillText(((trackTitle || 'STUDIO CINEMA · 24-BIT PCM') + sfSuffix).toUpperCase(), vx + 16, vy + 25, vw - 200);
+    const titleStr = ((trackTitle || 'STUDIO CINEMA · 24-BIT PCM') + sfSuffix).toUpperCase();
+    const variantKey = `sf:${curSf}|dbfb:${data.dbfb ? 1 : 0}|dsee:${data.dsee ? 1 : 0}|src:${this.activeSource}|vol:${Math.round(this.volume * 100)}|t:${titleStr}`;
 
-    ctx.strokeStyle = 'rgba(255,190,85,0.75)';
-    ctx.font = `700 8px ${FONT_MONO}`;
-    ctx.textAlign = 'center';
-    for (let s = 0; s < 6; s++) {
-      const bx = vx + vw - 168 + s * 26;
-      ctx.strokeRect(bx + 0.5, vy + 11.5, 22, 15);
-      ctx.fillStyle = s === 5 && data.dbfb ? '#ff5738' : (s >= 3 && s <= 4 && curSf !== 'off') ? '#5ef7df' : '#ffe29e';
-      ctx.fillText(E9_SPK[s], bx + 11, vy + 22);
-    }
+    this._renderWithSonyPlate(
+      ctx, w, h, 'hw-e9000', 1120, refH, true, variantKey,
+      (pctx, rx, ry, rw, rh) => {
+        this._drawChassis(pctx, rx, ry, rw, rh, 'champagne', true);
+        this._drawFasciaHeader(pctx, rx, ry, rw, 'SERIES 9000 · GOLD', '24-BIT / 96 kHz REFERENCE CONTROL AMPLIFIER', 'TA-E9000ES', { gold: true });
 
-    this._drawVFDSpectrum(
-      ctx, vx + 16, vy + 38, vw - 32, vh - 62,
-      BANDS_18, E9_LABELS, data.freqMain, data.sampleRate, this.barsM, this.peaksM,
-      { main: '#ffb84d', hot: '#fff4d2', peak: '#5ef7df', bloom: 'rgba(255,184,77,0.09)', label: 'rgba(255,205,125,0.72)', rows: 22, maxBarW: 24 }
+        const vx = this.showControls ? rx + 174 : rx + 28;
+        const vy = ry + 54;
+        const vw = this.showControls ? rw - 348 : rw - 56;
+        const vh = this.showControls ? rh - 166 : rh - 76;
+        this._drawVFDWindow(pctx, vx, vy, vw, vh, 'rgba(255,190,85,0.28)', '#060503', true);
+
+        pctx.font = `700 13.5px ${FONT_MONO}`;
+        pctx.fillStyle = '#ffbe55';
+        pctx.textAlign = 'left';
+        pctx.fillText(titleStr, vx + 16, vy + 25, vw - 200);
+
+        pctx.strokeStyle = 'rgba(255,190,85,0.75)';
+        pctx.font = `700 8px ${FONT_MONO}`;
+        pctx.textAlign = 'center';
+        for (let s = 0; s < 6; s++) {
+          const bx = vx + vw - 168 + s * 26;
+          pctx.strokeRect(bx + 0.5, vy + 11.5, 22, 15);
+          pctx.fillStyle = s === 5 && data.dbfb ? '#ff5738' : (s >= 3 && s <= 4 && curSf !== 'off') ? '#5ef7df' : '#ffe29e';
+          pctx.fillText(E9_SPK[s], bx + 11, vy + 22);
+        }
+
+        const spX = vx + 16, spY = vy + 38, spW = vw - 32, spH = vh - 62;
+        this._drawVFDSpectrumStatic(
+          pctx, spX, spY, spW, spH,
+          BANDS_18, E9_LABELS,
+          { label: 'rgba(255,205,125,0.72)', rows: 22, maxBarW: 24 }
+        );
+        this._finishVFDGlass(pctx, vx, vy, vw, vh);
+
+        if (this.showControls) {
+          this._drawKnob(pctx, rx + 88, vy + vh * 0.5, 48, 'INPUT SELECTOR', (this.activeSource % 8) / 8, {
+            gold: true, ledDot: false, action: 'source', param: (this.activeSource + 1) % 8,
+          });
+          this._drawKnob(pctx, rx + rw - 88, vy + vh * 0.5, 48, 'MASTER VOLUME', this.volume, {
+            gold: true, ledColor: '#ff4f38', action: 'volKnob',
+          });
+
+          const doorX = rx + 174, doorY = vy + vh + 18, doorW = rw - 348, doorH = rh - vh - 86;
+          pctx.fillStyle = 'rgba(120, 102, 72, 0.22)';
+          pctx.strokeStyle = 'rgba(82, 66, 40, 0.42)';
+          pctx.beginPath(); pctx.roundRect(doorX, doorY, doorW, doorH, 3); pctx.fill(); pctx.stroke();
+
+          const bw = (doorW - 28 - 5 * 8) / 6;
+          const by = doorY + Math.round((doorH - 25) * 0.5);
+          this._drawBtn(pctx, doorX + 14, by, bw, 25, 'HALL', { gold: true, led: true, lit: curSf === 'hall', ledColor: '#22a858', action: 'soundfield', param: 'hall' });
+          this._drawBtn(pctx, doorX + 14 + (bw + 8), by, bw, 25, 'PLATE', { gold: true, led: true, lit: curSf === 'plate', ledColor: '#22a858', action: 'soundfield', param: 'plate' });
+          this._drawBtn(pctx, doorX + 14 + (bw + 8) * 2, by, bw, 25, 'CONTOUR', { gold: true, led: true, lit: data.dbfb, ledColor: '#22a858', action: 'dbfb' });
+          this._drawBtn(pctx, doorX + 14 + (bw + 8) * 3, by, bw, 25, 'AIR HX', { gold: true, led: true, lit: data.dsee, ledColor: '#22a858', action: 'dsee' });
+          this._drawBtn(pctx, doorX + 14 + (bw + 8) * 4, by, bw, 25, 'DISPLAY', { gold: true, led: true, lit: false, ledColor: '#22a858', action: 'vfdMode' });
+          this._drawBtn(pctx, doorX + 14 + (bw + 8) * 5, by, bw, 25, 'PLAY / ‖', { gold: true, led: true, lit: false, ledColor: '#22a858', action: 'playPause' });
+
+          this._drawBtn(pctx, rx + 34, doorY + 18, 66, 24, 'STANDBY', { gold: true, led: true, lit: true, ledColor: '#22a858', action: 'dimmer' });
+          this._drawPhonesJack(pctx, rx + 128, doorY + 30, true, false);
+        }
+        return { spX, spY, spW, spH };
+      },
+      (dctx, _rx, _ry, _rw, _rh, extra) => {
+        const { spX, spY, spW, spH } = extra;
+        this._drawVFDSpectrumDynamic(
+          dctx, spX, spY, spW, spH,
+          BANDS_18, data.freqMain, data.sampleRate, this.barsM, this.peaksM,
+          { main: '#ffb84d', hot: '#fff4d2', peak: '#5ef7df', bloom: 'rgba(255,184,77,0.09)', rows: 22, maxBarW: 24 }
+        );
+      }
     );
-    this._finishVFDGlass(ctx, vx, vy, vw, vh);
-
-    if (this.showControls) {
-      this._drawKnob(ctx, rx + 88, vy + vh * 0.5, 48, 'INPUT SELECTOR', (this.activeSource % 8) / 8, {
-        gold: true, ledDot: false, action: 'source', param: (this.activeSource + 1) % 8,
-      });
-      this._drawKnob(ctx, rx + rw - 88, vy + vh * 0.5, 48, 'MASTER VOLUME', this.volume, {
-        gold: true, ledColor: '#ff4f38', action: 'volKnob',
-      });
-
-      const doorX = rx + 174, doorY = vy + vh + 18, doorW = rw - 348, doorH = rh - vh - 86;
-      ctx.fillStyle = 'rgba(120, 102, 72, 0.22)';
-      ctx.strokeStyle = 'rgba(82, 66, 40, 0.42)';
-      ctx.beginPath(); ctx.roundRect(doorX, doorY, doorW, doorH, 3); ctx.fill(); ctx.stroke();
-
-      const bw = (doorW - 28 - 5 * 8) / 6;
-      const by = doorY + Math.round((doorH - 25) * 0.5);
-      this._drawBtn(ctx, doorX + 14, by, bw, 25, 'HALL', { gold: true, led: true, lit: curSf === 'hall', ledColor: '#22a858', action: 'soundfield', param: 'hall' });
-      this._drawBtn(ctx, doorX + 14 + (bw + 8), by, bw, 25, 'PLATE', { gold: true, led: true, lit: curSf === 'plate', ledColor: '#22a858', action: 'soundfield', param: 'plate' });
-      this._drawBtn(ctx, doorX + 14 + (bw + 8) * 2, by, bw, 25, 'CONTOUR', { gold: true, led: true, lit: data.dbfb, ledColor: '#22a858', action: 'dbfb' });
-      this._drawBtn(ctx, doorX + 14 + (bw + 8) * 3, by, bw, 25, 'AIR HX', { gold: true, led: true, lit: data.dsee, ledColor: '#22a858', action: 'dsee' });
-      this._drawBtn(ctx, doorX + 14 + (bw + 8) * 4, by, bw, 25, 'DISPLAY', { gold: true, led: true, lit: false, ledColor: '#22a858', action: 'vfdMode' });
-      this._drawBtn(ctx, doorX + 14 + (bw + 8) * 5, by, bw, 25, 'PLAY / ‖', { gold: true, led: true, lit: false, ledColor: '#22a858', action: 'playPause' });
-
-      this._drawBtn(ctx, rx + 34, doorY + 18, 66, 24, 'STANDBY', { gold: true, led: true, lit: true, ledColor: '#22a858', action: 'dimmer' });
-      this._drawPhonesJack(ctx, rx + 128, doorY + 30, true, false);
-    }
-    this._endDeckStage(ctx);
   }
 
   /* ==========================================================================
      5. STR-AV850 — Quartz Synthesis VFD Receiver + Direct 10-Key Pad
      ========================================================================== */
   _drawSTRAV850(ctx, w, h, data, eqGains, trackTitle) {
-    const { rx, ry, rw, rh } = this._beginDeckStage(ctx, w, h, 1120, this.showControls ? 458 : 408, false);
-    this._drawChassis(ctx, rx, ry, rw, rh, 'black', false);
-    this._drawFasciaHeader(ctx, rx, ry, rw, 'QUARTZ · LEGATO LINEAR', 'FM STEREO / DIGITAL SPECTRUM RECEIVER', 'STR-AV850', {
-      accentLine: '#b92b2b',
-    });
+    const refH = this.showControls ? 458 : 408;
+    const titleStr = (trackTitle || 'STUDIO MONITOR BUS').toUpperCase();
+    const variantKey = `dbfb:${data.dbfb ? 1 : 0}|dsee:${data.dsee ? 1 : 0}|t:${titleStr}`;
 
-    const vx = rx + 26, vy = ry + 56;
-    const vw = this.showControls ? Math.round(rw * 0.67) : rw - 52;
-    const vh = this.showControls ? rh - 160 : rh - 78;
-    this._drawVFDWindow(ctx, vx, vy, vw, vh, 'rgba(86,248,226,0.22)');
-
-    const leftW = Math.round(vw * 0.43);
-    const lx = vx + 16;
-    const pill = (bx, bw, txt, bg, fg, on) => {
-      ctx.fillStyle = on ? bg : 'rgba(255,255,255,0.035)';
-      ctx.fillRect(Math.round(bx), vy + 14, bw, 15);
-      ctx.font = `700 8px ${FONT_MONO}`;
-      ctx.fillStyle = on ? fg : 'rgba(255,255,255,0.18)';
-      ctx.textAlign = 'center';
-      ctx.fillText(txt, bx + bw * 0.5, vy + 24.5);
-    };
-    pill(lx, 60, 'WIDE AIR', 'rgba(75,247,220,0.22)', '#4bf7dc', data.dsee || Math.abs(data.corr) < 0.85);
-    pill(lx + 66, 52, 'STEREO', '#ff4f38', '#ffffff', true);
-    pill(lx + 124, 62, 'QUARTZ', 'rgba(75,247,220,0.22)', '#4bf7dc', true);
-    pill(lx + 192, 56, 'CONTOUR', '#ff7a22', '#08090c', data.dbfb);
-
-    ctx.font = `700 32px ${FONT_MONO}`;
-    ctx.textAlign = 'left';
-    const freqTxt = data.pitch.freq > 0 ? `${data.pitch.freq.toFixed(1)} Hz` : 'FM 98.75';
-    ctx.fillStyle = 'rgba(86,248,226,0.16)';
-    ctx.fillText(freqTxt, lx + 1, vy + 72, leftW - 24);
-    ctx.fillStyle = '#56f8e2';
-    ctx.fillText(freqTxt, lx, vy + 72, leftW - 24);
-
-    ctx.font = `600 10.5px ${FONT_MONO}`;
-    ctx.fillStyle = '#ff9642';
-    ctx.fillText((trackTitle || 'STUDIO MONITOR BUS').toUpperCase(), lx, vy + 98, leftW - 24);
-
-    const volY = vy + vh - 34;
-    ctx.font = `600 8px ${FONT_MONO}`;
-    ctx.fillStyle = 'rgba(86,248,226,0.62)';
-    ctx.fillText('ELECTRONIC ATTENUATOR  dB', lx, volY - 6);
-    const segs = 24, litVol = Math.round(this.volume * segs), sw = (leftW - 26) / segs;
-    const stepW = Math.max(2, Math.round(sw - 2));
-    ctx.fillStyle = 'rgba(180,215,210,0.05)';
-    for (let i = litVol; i < segs; i++) ctx.fillRect(Math.round(lx + i * sw), volY, stepW, 11);
-    ctx.fillStyle = '#4bf7dc';
-    for (let i = 0, end = Math.min(litVol, segs - 4); i < end; i++) ctx.fillRect(Math.round(lx + i * sw), volY, stepW, 11);
-    if (litVol > segs - 4) {
-      ctx.fillStyle = '#ff5738';
-      for (let i = segs - 4; i < litVol; i++) ctx.fillRect(Math.round(lx + i * sw), volY, stepW, 11);
-    }
-
-    ctx.fillStyle = 'rgba(86,248,226,0.14)';
-    ctx.fillRect(vx + leftW + 2, vy + 14, 1, vh - 28);
-
-    this._drawVFDSpectrum(
-      ctx, vx + leftW + 12, vy + 16, vw - leftW - 26, vh - 42,
-      BANDS_7, LABELS_7, data.freqMain, data.sampleRate, this.barsM, this.peaksM,
-      { main: '#4bf7dc', hot: '#ff6438', peak: '#ff9648', rows: 22 }
-    );
-    this._finishVFDGlass(ctx, vx, vy, vw, vh);
-
-    if (this.showControls) {
-      const kx = vx + vw + 22, kw = rw - vw - 74;
-      ctx.font = `600 8px ${FONT_UI}`;
-      ctx.fillStyle = '#8b93a4';
-      ctx.textAlign = 'left';
-      ctx.fillText('DIRECT ACCESS / MEMORY PRESETS', kx, vy + 9);
-
-      const kCols = 5, kbw = (kw - 20) / 5;
-      for (let i = 0; i < 10; i++) {
-        const col = i % kCols, row = (i / kCols) | 0;
-        this._drawBtn(ctx, kx + col * (kbw + 5), vy + 18 + row * 28, kbw, 22, AV850_KEYS[i], {
-          action: 'presetSlot', param: (i % 5) + 1,
+    this._renderWithSonyPlate(
+      ctx, w, h, 'hw-av850', 1120, refH, false, variantKey,
+      (pctx, rx, ry, rw, rh) => {
+        this._drawChassis(pctx, rx, ry, rw, rh, 'black', false);
+        this._drawFasciaHeader(pctx, rx, ry, rw, 'QUARTZ · LEGATO LINEAR', 'FM STEREO / DIGITAL SPECTRUM RECEIVER', 'STR-AV850', {
+          accentLine: '#b92b2b',
         });
+
+        const vx = rx + 26, vy = ry + 56;
+        const vw = this.showControls ? Math.round(rw * 0.67) : rw - 52;
+        const vh = this.showControls ? rh - 160 : rh - 78;
+        this._drawVFDWindow(pctx, vx, vy, vw, vh, 'rgba(86,248,226,0.22)');
+
+        const leftW = Math.round(vw * 0.43);
+        const lx = vx + 16;
+        const pill = (bx, bw, txt, bg, fg, on) => {
+          pctx.fillStyle = on ? bg : 'rgba(255,255,255,0.035)';
+          pctx.fillRect(Math.round(bx), vy + 14, bw, 15);
+          pctx.font = `700 8px ${FONT_MONO}`;
+          pctx.fillStyle = on ? fg : 'rgba(255,255,255,0.18)';
+          pctx.textAlign = 'center';
+          pctx.fillText(txt, bx + bw * 0.5, vy + 24.5);
+        };
+        pill(lx + 66, 52, 'STEREO', '#ff4f38', '#ffffff', true);
+        pill(lx + 124, 62, 'QUARTZ', 'rgba(75,247,220,0.22)', '#4bf7dc', true);
+        pill(lx + 192, 56, 'CONTOUR', '#ff7a22', '#08090c', data.dbfb);
+
+        pctx.font = `600 10.5px ${FONT_MONO}`;
+        pctx.fillStyle = '#ff9642';
+        pctx.textAlign = 'left';
+        pctx.fillText(titleStr, lx, vy + 98, leftW - 24);
+
+        const volY = vy + vh - 34;
+        pctx.font = `600 8px ${FONT_MONO}`;
+        pctx.fillStyle = 'rgba(86,248,226,0.62)';
+        pctx.fillText('ELECTRONIC ATTENUATOR  dB', lx, volY - 6);
+        const segs = 24, sw = (leftW - 26) / segs;
+        const stepW = Math.max(2, Math.round(sw - 2));
+        pctx.fillStyle = 'rgba(180,215,210,0.05)';
+        for (let i = 0; i < segs; i++) pctx.fillRect(Math.round(lx + i * sw), volY, stepW, 11);
+
+        pctx.fillStyle = 'rgba(86,248,226,0.14)';
+        pctx.fillRect(vx + leftW + 2, vy + 14, 1, vh - 28);
+
+        const spX = vx + leftW + 12, spY = vy + 16, spW = vw - leftW - 26, spH = vh - 42;
+        this._drawVFDSpectrumStatic(
+          pctx, spX, spY, spW, spH,
+          BANDS_7, LABELS_7,
+          { rows: 22 }
+        );
+        this._finishVFDGlass(pctx, vx, vy, vw, vh);
+
+        if (this.showControls) {
+          const kx = vx + vw + 22, kw = rw - vw - 74;
+          pctx.font = `600 8px ${FONT_UI}`;
+          pctx.fillStyle = '#8b93a4';
+          pctx.textAlign = 'left';
+          pctx.fillText('DIRECT ACCESS / MEMORY PRESETS', kx, vy + 9);
+
+          const kCols = 5, kbw = (kw - 20) / 5;
+          for (let i = 0; i < 10; i++) {
+            const col = i % kCols, row = (i / kCols) | 0;
+            this._drawBtn(pctx, kx + col * (kbw + 5), vy + 18 + row * 28, kbw, 22, AV850_KEYS[i], {
+              action: 'presetSlot', param: (i % 5) + 1,
+            });
+          }
+
+          const vpy = vy + 92;
+          pctx.fillStyle = '#8b93a4';
+          pctx.textAlign = 'left';
+          pctx.fillText('MASTER VOLUME ATTENUATOR', kx, vpy - 6);
+          this._drawBtn(pctx, kx, vpy, (kw - 8) * 0.5, 34, '▼ -dB', { action: 'volStep', param: -0.07 });
+          this._drawBtn(pctx, kx + (kw + 8) * 0.5, vpy, (kw - 8) * 0.5, 34, '▲ +dB', {
+            led: true, lit: true, ledInside: true, ledColor: '#ff453a', action: 'volStep', param: 0.07,
+          });
+
+          const dpy = vpy + 48;
+          const third = (kw - 10) / 3;
+          this._drawBtn(pctx, kx, dpy, third, 24, 'CONTOUR', { led: true, lit: data.dbfb, action: 'dbfb' });
+          this._drawBtn(pctx, kx + third + 5, dpy, third, 24, 'AIR HX', { led: true, lit: data.dsee, ledColor: '#38f298', action: 'dsee' });
+          this._drawBtn(pctx, kx + (third + 5) * 2, dpy, third, 24, 'MODE', { action: 'vfdMode' });
+
+          const by = ry + rh - 60;
+          this._drawBtn(pctx, rx + 26, by, 54, 25, 'POWER', { accentCap: true, led: true, lit: true, ledColor: '#38f298', action: 'dimmer' });
+          this._drawPhonesJack(pctx, rx + 106, by + 12, true, true);
+          this._drawBtn(pctx, rx + 138, by, 56, 25, 'DIMMER', { action: 'dimmer' });
+          this._drawBtn(pctx, rx + 200, by, 58, 25, 'PLAY/‖', { action: 'playPause' });
+          this._drawSourceBank(pctx, rx + 274, by, rw - 300, 25, SOURCES_AV, false);
+        }
+        return { lx, vy, leftW, volY, segs, sw, stepW, spX, spY, spW, spH };
+      },
+      (dctx, _rx, _ry, _rw, _rh, extra) => {
+        const { lx, vy, leftW, volY, segs, sw, stepW, spX, spY, spW, spH } = extra;
+        // Live WIDE AIR pill (depends on correlation)
+        const wideOn = data.dsee || Math.abs(data.corr || 0) < 0.85;
+        dctx.fillStyle = wideOn ? 'rgba(75,247,220,0.22)' : 'rgba(255,255,255,0.035)';
+        dctx.fillRect(Math.round(lx), vy + 14, 60, 15);
+        dctx.font = `700 8px ${FONT_MONO}`;
+        dctx.fillStyle = wideOn ? '#4bf7dc' : 'rgba(255,255,255,0.18)';
+        dctx.textAlign = 'center';
+        dctx.fillText('WIDE AIR', lx + 30, vy + 24.5);
+
+        // Live frequency / pitch readout
+        dctx.font = `700 32px ${FONT_MONO}`;
+        dctx.textAlign = 'left';
+        const freqTxt = data.pitch && data.pitch.freq > 0 ? `${data.pitch.freq.toFixed(1)} Hz` : 'FM 98.75';
+        dctx.fillStyle = 'rgba(86,248,226,0.16)';
+        dctx.fillText(freqTxt, lx + 1, vy + 72, leftW - 24);
+        dctx.fillStyle = '#56f8e2';
+        dctx.fillText(freqTxt, lx, vy + 72, leftW - 24);
+
+        // Lit attenuator segments only (unlit already baked in Stage 1)
+        const litVol = Math.round(this.volume * segs);
+        dctx.fillStyle = '#4bf7dc';
+        for (let i = 0, end = Math.min(litVol, segs - 4); i < end; i++) {
+          dctx.fillRect(Math.round(lx + i * sw), volY, stepW, 11);
+        }
+        if (litVol > segs - 4) {
+          dctx.fillStyle = '#ff5738';
+          for (let i = segs - 4; i < litVol; i++) {
+            dctx.fillRect(Math.round(lx + i * sw), volY, stepW, 11);
+          }
+        }
+
+        this._drawVFDSpectrumDynamic(
+          dctx, spX, spY, spW, spH,
+          BANDS_7, data.freqMain, data.sampleRate, this.barsM, this.peaksM,
+          { main: '#4bf7dc', hot: '#ff6438', peak: '#ff9648', rows: 22 }
+        );
       }
-
-      const vpy = vy + 92;
-      ctx.fillStyle = '#8b93a4';
-      ctx.textAlign = 'left';
-      ctx.fillText('MASTER VOLUME ATTENUATOR', kx, vpy - 6);
-      this._drawBtn(ctx, kx, vpy, (kw - 8) * 0.5, 34, '▼ -dB', { action: 'volStep', param: -0.07 });
-      this._drawBtn(ctx, kx + (kw + 8) * 0.5, vpy, (kw - 8) * 0.5, 34, '▲ +dB', {
-        led: true, lit: true, ledInside: true, ledColor: '#ff453a', action: 'volStep', param: 0.07,
-      });
-
-      const dpy = vpy + 48;
-      const third = (kw - 10) / 3;
-      this._drawBtn(ctx, kx, dpy, third, 24, 'CONTOUR', { led: true, lit: data.dbfb, action: 'dbfb' });
-      this._drawBtn(ctx, kx + third + 5, dpy, third, 24, 'AIR HX', { led: true, lit: data.dsee, ledColor: '#38f298', action: 'dsee' });
-      this._drawBtn(ctx, kx + (third + 5) * 2, dpy, third, 24, 'MODE', { action: 'vfdMode' });
-
-      const by = ry + rh - 60;
-      this._drawBtn(ctx, rx + 26, by, 54, 25, 'POWER', { accentCap: true, led: true, lit: true, ledColor: '#38f298', action: 'dimmer' });
-      this._drawPhonesJack(ctx, rx + 106, by + 12, true, true);
-      this._drawBtn(ctx, rx + 138, by, 56, 25, 'DIMMER', { action: 'dimmer' });
-      this._drawBtn(ctx, rx + 200, by, 58, 25, 'PLAY/‖', { action: 'playPause' });
-      this._drawSourceBank(ctx, rx + 274, by, rw - 300, 25, SOURCES_AV, false);
-    }
-    this._endDeckStage(ctx);
+    );
   }
 
   /* ==========================================================================
@@ -2419,463 +2917,518 @@ export class SonyDeckRenderer {
      11. TC-K950ES — 3-Head Dual Capstan Reference Tape Deck + 28-Seg Meter
      ========================================================================== */
   _drawTCK950(ctx, w, h, data, trackTitle) {
-    const { rx, ry, rw, rh } = this._beginDeckStage(ctx, w, h, 1120, this.showControls ? 452 : 408, true);
-    this._drawChassis(ctx, rx, ry, rw, rh, 'black', true);
-    this._drawFasciaHeader(ctx, rx, ry, rw, '3-HEAD · DUAL CAPSTAN', 'LASER AMORPHOUS REFERENCE CASSETTE DECK', 'TC-K950ES');
-
-    let vx = rx + 28, vw = rw - 56;
-    const vy = ry + 54;
-    const vh = this.showControls ? rh - 144 : rh - 76;
-
-    if (this.showControls) {
-      const wellW = 248;
-      // Recessed motorized cassette transport door
-      this._drawVFDWindow(ctx, rx + 28, vy, wellW, vh, 'rgba(216,180,106,0.28)', '#08090c');
-
-      // Warm cassette bay backlight window
-      const winX = rx + 48, winY = vy + 24, winW = wellW - 40, winH = vh - 54;
-      ctx.fillStyle = this._lgrad(ctx, `tapewin:${winY}`, winX, winY, winX, winY + winH, [
-        0, 'rgba(255, 182, 85, 0.16)', 0.5, 'rgba(255, 152, 54, 0.08)', 1, 'rgba(20, 14, 8, 0.4)',
-      ]);
-      ctx.fillRect(winX, winY, winW, winH);
-      ctx.strokeStyle = 'rgba(229,196,122,0.28)';
-      ctx.strokeRect(winX + 0.5, winY + 0.5, winW - 1, winH - 1);
-
-      // Magnetic tape pack spools + precision 6-spoke machined metal hubs (dt-calibrated)
-      this.reelAngle += (0.96 + data.rmsLin * 4.8) * this._dt;
-      const hubY = winY + winH * 0.5;
-      for (let side = 0; side < 2; side++) {
-        const hx = side === 0 ? rx + 100 : rx + 204;
-        // Dark brown magnetic tape pack
-        ctx.fillStyle = 'rgba(32, 20, 14, 0.92)';
-        ctx.beginPath(); ctx.arc(hx, hubY, side === 0 ? 34 : 29, 0, Math.PI * 2); ctx.fill();
-
-        ctx.save();
-        ctx.translate(hx, hubY);
-        ctx.rotate(-this.reelAngle);
-        ctx.fillStyle = '#1b1e26';
-        ctx.beginPath(); ctx.arc(0, 0, 20, 0, Math.PI * 2); ctx.fill();
-        ctx.strokeStyle = '#e5c47a';
-        ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.arc(0, 0, 20, 0, Math.PI * 2); ctx.stroke();
-        ctx.beginPath();
-        for (let k = 0; k < 6; k++) {
-          const a = (k / 6) * Math.PI * 2;
-          ctx.moveTo(Math.cos(a) * 7, Math.sin(a) * 7);
-          ctx.lineTo(Math.cos(a) * 18, Math.sin(a) * 18);
-        }
-        ctx.stroke();
-        ctx.fillStyle = '#07080b';
-        ctx.beginPath(); ctx.arc(0, 0, 6, 0, Math.PI * 2); ctx.fill();
-        ctx.restore();
-      }
-
-      // Lower head-block shield plate
-      ctx.fillStyle = '#171a22';
-      ctx.fillRect(winX + 34, winY + winH - 16, winW - 68, 16);
-      ctx.font = `600 7.5px ${FONT_MONO}`;
-      ctx.fillStyle = '#e5c47a';
-      ctx.textAlign = 'center';
-      ctx.fillText('PC-OCC LASER AMORPHOUS · TYPE IV', rx + 28 + wellW * 0.5, vy + vh - 9);
-      this._finishVFDGlass(ctx, rx + 28, vy, wellW, vh);
-
-      vx = rx + 28 + wellW + 20;
-      vw = rw - wellW - 76;
-    }
-
-    this._drawVFDWindow(ctx, vx, vy, vw, vh, 'rgba(255,160,54,0.25)');
-
-    ctx.font = `700 24px ${FONT_MONO}`;
-    ctx.fillStyle = '#56f5de';
-    ctx.textAlign = 'left';
-    ctx.fillText('04:28', vx + 16, vy + 36);
-
+    const refH = this.showControls ? 452 : 408;
     const tapePct = Math.round((data.tapeDrive || 0) * 100);
-    ctx.font = `600 9.5px ${FONT_MONO}`;
-    ctx.fillStyle = '#ffa036';
-    ctx.fillText(`HX PRO  ·  TAPE SAT ${tapePct}%  ·  ${(trackTitle || 'SOURCE MONITOR').toUpperCase()}`, vx + 108, vy + 32, vw - 126);
+    const titleStr = (trackTitle || 'SOURCE MONITOR').toUpperCase();
+    const variantKey = `dbfb:${data.dbfb ? 1 : 0}|vol:${Math.round(this.volume * 100)}|td:${tapePct}|t:${titleStr}`;
 
-    const mX = vx + 36, mW = vw - 54;
-    const segs = 28, sw = mW / segs, segW = Math.max(2, Math.round(sw - 2));
-    const lN = Math.max(0, Math.min(1, (data.dbL + 52) / 54));
-    const rN = Math.max(0, Math.min(1, (data.dbR + 52) / 54));
-    const holdDecay = 0.30 * this._dt;
-    this.vuHoldL = Math.max(lN, this.vuHoldL - holdDecay);
-    this.vuHoldR = Math.max(rN, this.vuHoldR - holdDecay);
+    this._renderWithSonyPlate(
+      ctx, w, h, 'hw-tck950', 1120, refH, true, variantKey,
+      (pctx, rx, ry, rw, rh) => {
+        this._drawChassis(pctx, rx, ry, rw, rh, 'black', true);
+        this._drawFasciaHeader(pctx, rx, ry, rw, '3-HEAD · DUAL CAPSTAN', 'LASER AMORPHOUS REFERENCE CASSETTE DECK', 'TC-K950ES');
 
-    ctx.font = `700 9.5px ${FONT_MONO}`;
-    ctx.fillStyle = '#56f5de';
-    ctx.fillText('L', mX - 18, vy + 64);
-    ctx.fillText('R', mX - 18, vy + 92);
+        let vx = rx + 28, vw = rw - 56;
+        const vy = ry + 54;
+        const vh = this.showControls ? rh - 144 : rh - 76;
+        let hubY = 0, hubLX = 0, hubRX = 0;
 
-    // dB scale between L and R bargraphs (-40 .. 0 .. +8 dB)
-    ctx.font = `600 7.2px ${FONT_MONO}`;
-    ctx.fillStyle = 'rgba(255,190,115,0.65)';
-    ctx.textAlign = 'center';
-    const dbStops = [['-40', 0.04], ['-20', 0.28], ['-10', 0.5], ['-3', 0.68], ['0', 0.78], ['+4', 0.89], ['+8', 0.98]];
-    for (const [lbl, u] of dbStops) {
-      if (u >= 0.78) ctx.fillStyle = '#ff6848';
-      ctx.fillText(lbl, mX + u * mW, vy + 78.5);
-    }
+        if (this.showControls) {
+          const wellW = 248;
+          this._drawVFDWindow(pctx, rx + 28, vy, wellW, vh, 'rgba(216,180,106,0.28)', '#08090c');
 
-    const drawBarMeter28 = (val, hold, my) => {
-      const lit = Math.round(val * segs), pk = hold > 0.05 ? Math.min(segs - 1, Math.round(hold * segs)) : -1;
-      ctx.fillStyle = 'rgba(180,215,210,0.05)';
-      for (let i = lit; i < segs; i++) if (i !== pk) ctx.fillRect(Math.round(mX + i * sw), my, segW, 10);
-      ctx.fillStyle = '#56f5de';
-      for (let i = 0, end = Math.min(lit, segs - 6); i < end; i++) ctx.fillRect(Math.round(mX + i * sw), my, segW, 10);
-      if (pk >= 0 && pk < segs - 6 && pk >= lit) ctx.fillRect(Math.round(mX + pk * sw), my, segW, 10);
-      ctx.fillStyle = '#ff5238';
-      for (let i = Math.max(segs - 6, 0); i < lit; i++) ctx.fillRect(Math.round(mX + i * sw), my, segW, 10);
-      if (pk >= segs - 6 && pk >= lit) ctx.fillRect(Math.round(mX + pk * sw), my, segW, 10);
-    };
-    drawBarMeter28(lN, this.vuHoldL, vy + 55);
-    drawBarMeter28(rN, this.vuHoldR, vy + 83);
+          const winX = rx + 48, winY = vy + 24, winW = wellW - 40, winH = vh - 54;
+          pctx.fillStyle = this._lgrad(pctx, `tapewin:${winY}`, winX, winY, winX, winY + winH, [
+            0, 'rgba(255, 182, 85, 0.16)', 0.5, 'rgba(255, 152, 54, 0.08)', 1, 'rgba(20, 14, 8, 0.4)',
+          ]);
+          pctx.fillRect(winX, winY, winW, winH);
+          pctx.strokeStyle = 'rgba(229,196,122,0.28)';
+          pctx.strokeRect(winX + 0.5, winY + 0.5, winW - 1, winH - 1);
 
-    this._drawVFDSpectrum(
-      ctx, vx + 16, vy + 108, vw - 32, vh - 132,
-      BANDS_13, LABELS_13, data.freqMain, data.sampleRate, this.barsM, this.peaksM,
-      { main: '#ffa036', hot: '#ff4f38', peak: '#56f5de', rows: 14, dbScale: false }
-    );
-    this._finishVFDGlass(ctx, vx, vy, vw, vh);
+          hubY = winY + winH * 0.5;
+          hubLX = rx + 100;
+          hubRX = rx + 204;
+          for (let side = 0; side < 2; side++) {
+            const hx = side === 0 ? hubLX : hubRX;
+            pctx.fillStyle = 'rgba(32, 20, 14, 0.92)';
+            pctx.beginPath(); pctx.arc(hx, hubY, side === 0 ? 34 : 29, 0, Math.PI * 2); pctx.fill();
+          }
 
-    if (this.showControls) {
-      const by = vy + vh + 20;
-      this._drawBtn(ctx, rx + 28, by, 54, 25, 'POWER', { led: true, lit: true, ledColor: '#38f298', action: 'dimmer' });
-      this._drawPhonesJack(ctx, rx + 106, by + 12, true, true);
-      for (let i = 0; i < TCK950_TRANS.length; i++) {
-        const [lbl, act] = TCK950_TRANS[i];
-        this._drawBtn(ctx, rx + 144 + i * 74, by, 68, 25, lbl, {
-          led: i === 1 || (act === 'dbfb' && data.dbfb),
-          lit: i === 1 || (act === 'dbfb' && data.dbfb),
-          ledColor: i === 1 ? '#38f298' : '#ffa036',
-          action: act,
-        });
+          pctx.fillStyle = '#171a22';
+          pctx.fillRect(winX + 34, winY + winH - 16, winW - 68, 16);
+          pctx.font = `600 7.5px ${FONT_MONO}`;
+          pctx.fillStyle = '#e5c47a';
+          pctx.textAlign = 'center';
+          pctx.fillText('PC-OCC LASER AMORPHOUS · TYPE IV', rx + 28 + wellW * 0.5, vy + vh - 9);
+          this._finishVFDGlass(pctx, rx + 28, vy, wellW, vh);
+
+          vx = rx + 28 + wellW + 20;
+          vw = rw - wellW - 76;
+        }
+
+        this._drawVFDWindow(pctx, vx, vy, vw, vh, 'rgba(255,160,54,0.25)');
+
+        pctx.font = `700 24px ${FONT_MONO}`;
+        pctx.fillStyle = '#56f5de';
+        pctx.textAlign = 'left';
+        pctx.fillText('04:28', vx + 16, vy + 36);
+
+        pctx.font = `600 9.5px ${FONT_MONO}`;
+        pctx.fillStyle = '#ffa036';
+        pctx.fillText(`HX PRO  ·  TAPE SAT ${tapePct}%  ·  ${titleStr}`, vx + 108, vy + 32, vw - 126);
+
+        const mX = vx + 36, mW = vw - 54;
+        const segs = 28, sw = mW / segs, segW = Math.max(2, Math.round(sw - 2));
+
+        pctx.font = `700 9.5px ${FONT_MONO}`;
+        pctx.fillStyle = '#56f5de';
+        pctx.fillText('L', mX - 18, vy + 64);
+        pctx.fillText('R', mX - 18, vy + 92);
+
+        pctx.font = `600 7.2px ${FONT_MONO}`;
+        pctx.fillStyle = 'rgba(255,190,115,0.65)';
+        pctx.textAlign = 'center';
+        const dbStops = [['-40', 0.04], ['-20', 0.28], ['-10', 0.5], ['-3', 0.68], ['0', 0.78], ['+4', 0.89], ['+8', 0.98]];
+        for (const [lbl, u] of dbStops) {
+          if (u >= 0.78) pctx.fillStyle = '#ff6848';
+          pctx.fillText(lbl, mX + u * mW, vy + 78.5);
+        }
+
+        // Unlit L/R 28-segment meter backdrops baked into static plate
+        pctx.fillStyle = 'rgba(180,215,210,0.05)';
+        for (const my of [vy + 55, vy + 83]) {
+          for (let i = 0; i < segs; i++) pctx.fillRect(Math.round(mX + i * sw), my, segW, 10);
+        }
+
+        const spX = vx + 16, spY = vy + 108, spW = vw - 32, spH = vh - 132;
+        this._drawVFDSpectrumStatic(
+          pctx, spX, spY, spW, spH,
+          BANDS_13, LABELS_13,
+          { rows: 14, dbScale: false }
+        );
+        this._finishVFDGlass(pctx, vx, vy, vw, vh);
+
+        if (this.showControls) {
+          const by = vy + vh + 20;
+          this._drawBtn(pctx, rx + 28, by, 54, 25, 'POWER', { led: true, lit: true, ledColor: '#38f298', action: 'dimmer' });
+          this._drawPhonesJack(pctx, rx + 106, by + 12, true, true);
+          for (let i = 0; i < TCK950_TRANS.length; i++) {
+            const [lbl, act] = TCK950_TRANS[i];
+            this._drawBtn(pctx, rx + 144 + i * 74, by, 68, 25, lbl, {
+              led: i === 1 || (act === 'dbfb' && data.dbfb),
+              lit: i === 1 || (act === 'dbfb' && data.dbfb),
+              ledColor: i === 1 ? '#38f298' : '#ffa036',
+              action: act,
+            });
+          }
+          this._drawKnob(pctx, rx + rw - 120, by + 12, 20, 'REC LEVEL', this.volume, { action: 'volKnob' });
+          this._drawKnob(pctx, rx + rw - 52, by + 12, 20, 'TAPE DRIVE', data.tapeDrive ?? 0, { ledColor: '#ffa036', action: 'tapeKnob' });
+        }
+        return { hubY, hubLX, hubRX, mX, sw, segW, segs, vy, spX, spY, spW, spH };
+      },
+      (dctx, _rx, _ry, _rw, _rh, extra) => {
+        const { hubY, hubLX, hubRX, mX, sw, segW, segs, vy, spX, spY, spW, spH } = extra;
+        if (this.showControls && hubY) {
+          this.reelAngle += (0.96 + (data.rmsLin || 0) * 4.8) * this._dt;
+          for (let side = 0; side < 2; side++) {
+            const hx = side === 0 ? hubLX : hubRX;
+            dctx.save();
+            dctx.translate(hx, hubY);
+            dctx.rotate(-this.reelAngle);
+            dctx.fillStyle = '#1b1e26';
+            dctx.beginPath(); dctx.arc(0, 0, 20, 0, Math.PI * 2); dctx.fill();
+            dctx.strokeStyle = '#e5c47a';
+            dctx.lineWidth = 2;
+            dctx.beginPath(); dctx.arc(0, 0, 20, 0, Math.PI * 2); dctx.stroke();
+            dctx.beginPath();
+            for (let k = 0; k < 6; k++) {
+              const a = (k / 6) * Math.PI * 2;
+              dctx.moveTo(Math.cos(a) * 7, Math.sin(a) * 7);
+              dctx.lineTo(Math.cos(a) * 18, Math.sin(a) * 18);
+            }
+            dctx.stroke();
+            dctx.fillStyle = '#07080b';
+            dctx.beginPath(); dctx.arc(0, 0, 6, 0, Math.PI * 2); dctx.fill();
+            dctx.restore();
+          }
+        }
+
+        const lN = Math.max(0, Math.min(1, (data.dbL + 52) / 54));
+        const rN = Math.max(0, Math.min(1, (data.dbR + 52) / 54));
+        const holdDecay = 0.30 * this._dt;
+        this.vuHoldL = Math.max(lN, this.vuHoldL - holdDecay);
+        this.vuHoldR = Math.max(rN, this.vuHoldR - holdDecay);
+
+        const drawLitMeter28 = (val, hold, my) => {
+          const lit = Math.round(val * segs), pk = hold > 0.05 ? Math.min(segs - 1, Math.round(hold * segs)) : -1;
+          dctx.fillStyle = '#56f5de';
+          for (let i = 0, end = Math.min(lit, segs - 6); i < end; i++) dctx.fillRect(Math.round(mX + i * sw), my, segW, 10);
+          if (pk >= 0 && pk < segs - 6 && pk >= lit) dctx.fillRect(Math.round(mX + pk * sw), my, segW, 10);
+          dctx.fillStyle = '#ff5238';
+          for (let i = Math.max(segs - 6, 0); i < lit; i++) dctx.fillRect(Math.round(mX + i * sw), my, segW, 10);
+          if (pk >= segs - 6 && pk >= lit) dctx.fillRect(Math.round(mX + pk * sw), my, segW, 10);
+        };
+        drawLitMeter28(lN, this.vuHoldL, vy + 55);
+        drawLitMeter28(rN, this.vuHoldR, vy + 83);
+
+        this._drawVFDSpectrumDynamic(
+          dctx, spX, spY, spW, spH,
+          BANDS_13, data.freqMain, data.sampleRate, this.barsM, this.peaksM,
+          { main: '#ffa036', hot: '#ff4f38', peak: '#56f5de', rows: 14, dbScale: false }
+        );
       }
-      this._drawKnob(ctx, rx + rw - 120, by + 12, 20, 'REC LEVEL', this.volume, { action: 'volKnob' });
-      this._drawKnob(ctx, rx + rw - 52, by + 12, 20, 'TAPE DRIVE', data.tapeDrive ?? 0, { ledColor: '#ffa036', action: 'tapeKnob' });
-    }
-    this._endDeckStage(ctx);
+    );
   }
 
   /* ==========================================================================
      12. MDS-JB940 — Slot-Load Digital Deck + 32-Seg Ice-Blue Bargraph
      ========================================================================== */
   _drawMDSJB940(ctx, w, h, data, trackTitle) {
-    const { rx, ry, rw, rh } = this._beginDeckStage(ctx, w, h, 1100, this.showControls ? 426 : 390, false);
-    this._drawChassis(ctx, rx, ry, rw, rh, 'black', false);
-    this._drawFasciaHeader(ctx, rx, ry, rw, '24-BIT · TYPE-R DSP', 'DIGITAL OPTICAL MASTERING RECORDER', 'MDS-JB940');
+    const refH = this.showControls ? 426 : 390;
+    const titleStr = (trackTitle || 'PCM / TYPE-R DIGITAL').toUpperCase();
+    const variantKey = `t:${titleStr}`;
 
-    // Precision recessed slot-load disc bezel centered above VFD
-    const slotW = Math.round(rw * 0.34), slotX = Math.round(rx + (rw - slotW) * 0.5);
-    ctx.fillStyle = '#040507';
-    ctx.beginPath(); ctx.roundRect(slotX, ry + 16, slotW, 9, 2); ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.12)';
-    ctx.strokeRect(slotX + 0.5, ry + 16.5, slotW - 1, 8);
+    this._renderWithSonyPlate(
+      ctx, w, h, 'hw-minidisc', 1100, refH, false, variantKey,
+      (pctx, rx, ry, rw, rh) => {
+        this._drawChassis(pctx, rx, ry, rw, rh, 'black', false);
+        this._drawFasciaHeader(pctx, rx, ry, rw, '24-BIT · TYPE-R DSP', 'DIGITAL OPTICAL MASTERING RECORDER', 'MDS-JB940');
 
-    const vx = rx + 28, vy = ry + 54;
-    const vw = this.showControls ? rw - 216 : rw - 56;
-    const vh = this.showControls ? rh - 134 : rh - 76;
-    this._drawVFDWindow(ctx, vx, vy, vw, vh, 'rgba(165,228,255,0.24)', '#03070c');
+        const slotW = Math.round(rw * 0.34), slotX = Math.round(rx + (rw - slotW) * 0.5);
+        pctx.fillStyle = '#040507';
+        pctx.beginPath(); pctx.roundRect(slotX, ry + 16, slotW, 9, 2); pctx.fill();
+        pctx.strokeStyle = 'rgba(255,255,255,0.12)';
+        pctx.strokeRect(slotX + 0.5, ry + 16.5, slotW - 1, 8);
 
-    this.reelAngle += (1.2 + data.rmsLin * 6.0) * this._dt;
-    const dcx = vx + 58, dcy = vy + 64;
-    ctx.strokeStyle = 'rgba(180,235,255,0.42)';
-    ctx.strokeRect(dcx - 32.5, dcy - 32.5, 65, 65);
-    ctx.save();
-    ctx.translate(dcx, dcy);
-    ctx.rotate(this.reelAngle);
-    ctx.strokeStyle = '#a8ebff';
-    ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(0, 0, 22, 0, Math.PI * 1.5); ctx.stroke();
-    ctx.beginPath(); ctx.arc(0, 0, 7, 0, Math.PI * 2); ctx.stroke();
-    ctx.restore();
+        const vx = rx + 28, vy = ry + 54;
+        const vw = this.showControls ? rw - 216 : rw - 56;
+        const vh = this.showControls ? rh - 134 : rh - 76;
+        this._drawVFDWindow(pctx, vx, vy, vw, vh, 'rgba(165,228,255,0.24)', '#03070c');
 
-    ctx.font = `700 18px ${FONT_MONO}`;
-    ctx.fillStyle = '#d4f6ff';
-    ctx.textAlign = 'left';
-    ctx.fillText((trackTitle || 'PCM / TYPE-R DIGITAL').toUpperCase(), vx + 110, vy + 46, vw - 128);
+        const dcx = vx + 58, dcy = vy + 64;
+        pctx.strokeStyle = 'rgba(180,235,255,0.42)';
+        pctx.strokeRect(dcx - 32.5, dcy - 32.5, 65, 65);
 
-    ctx.font = `600 9.5px ${FONT_MONO}`;
-    ctx.fillStyle = '#ff9f40';
-    ctx.fillText(`TRUE PEAK ${data.truePeak > -80 ? data.truePeak.toFixed(1) + ' dBTP' : '-∞ dBTP'}  ·  PITCH ${data.pitch.label}  ·  LUFS ${data.lufs > -68 ? data.lufs.toFixed(1) : '-∞'}`, vx + 110, vy + 68, vw - 128);
+        pctx.font = `700 18px ${FONT_MONO}`;
+        pctx.fillStyle = '#d4f6ff';
+        pctx.textAlign = 'left';
+        pctx.fillText(titleStr, vx + 110, vy + 46, vw - 128);
 
-    const mX = vx + 110, mW = vw - 130, segs = 32, sw = mW / segs, segW = Math.max(2, Math.round(sw - 2));
-    const lN = Math.max(0, Math.min(1, (data.dbL + 54) / 54));
-    const rN = Math.max(0, Math.min(1, (data.dbR + 54) / 54));
-    const holdDecay = 0.30 * this._dt;
-    this.vuHoldL = Math.max(lN, this.vuHoldL - holdDecay);
-    this.vuHoldR = Math.max(rN, this.vuHoldR - holdDecay);
+        const mX = vx + 110, mW = vw - 130, segs = 32, sw = mW / segs, segW = Math.max(2, Math.round(sw - 2));
+        pctx.font = `700 9px ${FONT_MONO}`;
+        pctx.fillStyle = '#d4f6ff';
+        pctx.fillText('L', mX - 14, vy + 94);
+        pctx.fillText('R', mX - 14, vy + 112);
 
-    ctx.font = `700 9px ${FONT_MONO}`;
-    ctx.fillStyle = '#d4f6ff';
-    ctx.fillText('L', mX - 14, vy + 94);
-    ctx.fillText('R', mX - 14, vy + 112);
+        pctx.fillStyle = 'rgba(184,242,255,0.06)';
+        for (const my of [vy + 86, vy + 104]) {
+          for (let i = 0; i < segs; i++) pctx.fillRect(Math.round(mX + i * sw), my, segW, 8.5);
+        }
 
-    const drawBarMeter32 = (val, hold, my) => {
-      const lit = Math.round(val * segs), pk = hold > 0.05 ? Math.min(segs - 1, Math.round(hold * segs)) : -1;
-      ctx.fillStyle = 'rgba(184,242,255,0.06)';
-      for (let i = lit; i < segs; i++) if (i !== pk) ctx.fillRect(Math.round(mX + i * sw), my, segW, 8.5);
-      ctx.fillStyle = '#b8f2ff';
-      for (let i = 0, end = Math.min(lit, segs - 4); i < end; i++) ctx.fillRect(Math.round(mX + i * sw), my, segW, 8.5);
-      if (pk >= 0 && pk < segs - 4 && pk >= lit) ctx.fillRect(Math.round(mX + pk * sw), my, segW, 8.5);
-      ctx.fillStyle = '#ff4d4d';
-      for (let i = segs - 4; i < lit; i++) ctx.fillRect(Math.round(mX + i * sw), my, segW, 8.5);
-      if (pk >= segs - 4 && pk >= lit) ctx.fillRect(Math.round(mX + pk * sw), my, segW, 8.5);
-    };
-    drawBarMeter32(lN, this.vuHoldL, vy + 86);
-    drawBarMeter32(rN, this.vuHoldR, vy + 104);
+        const spY = vy + 128, spH = vh - 142, cols = 28, cw = (vw - 36) / cols, colBarW = Math.max(3, Math.round(cw - 3.5));
+        pctx.fillStyle = 'rgba(168,235,255,0.05)';
+        for (let i = 0; i < cols; i++) {
+          const bx = Math.round(vx + 18 + i * cw);
+          pctx.fillRect(bx, spY, colBarW, spH);
+        }
+        this._finishVFDGlass(pctx, vx, vy, vw, vh);
 
-    const spY = vy + 128, spH = vh - 142, cols = 28, cw = (vw - 36) / cols, colBarW = Math.max(3, Math.round(cw - 3.5));
-    const attM = 1 - Math.exp(-this._dt * 58);
-    const relM = 1 - Math.exp(-this._dt * 28);
-    const pkDecay = 0.85 * this._dt;
-    for (let i = 0; i < cols; i++) {
-      const raw = Math.min(1, this._sampleBand(data.freqMain, data.sampleRate, MDS_HZ_LUT[i]) * 1.18);
-      this.barsM[i] += (raw - this.barsM[i]) * (raw > this.barsM[i] ? attM : relM);
-      this.peaksM[i] = Math.max(this.barsM[i], (this.peaksM[i] || 0) - pkDecay);
-      const bh = Math.max(1.5, Math.round(this.barsM[i] * spH));
-      const pkh = Math.round(this.peaksM[i] * spH);
-      const bx = Math.round(vx + 18 + i * cw);
-      ctx.fillStyle = 'rgba(168,235,255,0.05)';
-      ctx.fillRect(bx, spY, colBarW, spH);
-      ctx.fillStyle = '#8ee8ff';
-      ctx.fillRect(bx, Math.round(spY + spH - bh), colBarW, bh);
-      if (this.peaksM[i] > 0.03) {
-        ctx.fillStyle = this.peaksM[i] > 0.82 ? '#ff9f40' : '#ffffff';
-        ctx.fillRect(bx, Math.max(spY, Math.round(spY + spH - pkh - 2.5)), colBarW, 2.5);
+        if (this.showControls) {
+          const rCx = rx + rw - 92;
+          this._drawKnob(pctx, rCx, vy + vh * 0.46, 42, 'AMS / PUSH ENTER', 0.58, { ledColor: '#a8ebff', action: 'next' });
+          this._drawBtn(pctx, rCx - 32, vy + vh - 14, 64, 20, '▲ EJECT', { action: 'vfdMode' });
+
+          const by = vy + vh + 20;
+          this._drawBtn(pctx, rx + 28, by, 54, 24, 'STANDBY', { led: true, lit: true, ledColor: '#38f298', action: 'dimmer' });
+          this._drawPhonesJack(pctx, rx + 106, by + 12, true, true);
+          for (let i = 0; i < MDS940_TRANS.length; i++) {
+            this._drawBtn(pctx, rx + 144 + i * 74, by, 68, 24, MDS940_TRANS[i][0], { action: MDS940_TRANS[i][1] });
+          }
+        }
+        return { vx, vy, vw, dcx, dcy, mX, segs, sw, segW, spY, spH, cols, cw, colBarW };
+      },
+      (dctx, _rx, _ry, _rw, _rh, extra) => {
+        const { vx, vy, vw, dcx, dcy, mX, segs, sw, segW, spY, spH, cols, cw, colBarW } = extra;
+        this.reelAngle += (1.2 + (data.rmsLin || 0) * 6.0) * this._dt;
+        dctx.save();
+        dctx.translate(dcx, dcy);
+        dctx.rotate(this.reelAngle);
+        dctx.strokeStyle = '#a8ebff';
+        dctx.lineWidth = 2;
+        dctx.beginPath(); dctx.arc(0, 0, 22, 0, Math.PI * 1.5); dctx.stroke();
+        dctx.beginPath(); dctx.arc(0, 0, 7, 0, Math.PI * 2); dctx.stroke();
+        dctx.restore();
+
+        const tpStr = data.truePeak > -80 ? `${data.truePeak.toFixed(1)} dBTP` : '-∞ dBTP';
+        const pitchLbl = (data.pitch && data.pitch.label) ? data.pitch.label : '—';
+        const lufsStr = data.lufs > -68 ? data.lufs.toFixed(1) : '-∞';
+        dctx.font = `600 9.5px ${FONT_MONO}`;
+        dctx.fillStyle = '#ff9f40';
+        dctx.textAlign = 'left';
+        dctx.fillText(`TRUE PEAK ${tpStr}  ·  PITCH ${pitchLbl}  ·  LUFS ${lufsStr}`, vx + 110, vy + 68, vw - 128);
+
+        const lN = Math.max(0, Math.min(1, (data.dbL + 54) / 54));
+        const rN = Math.max(0, Math.min(1, (data.dbR + 54) / 54));
+        const holdDecay = 0.30 * this._dt;
+        this.vuHoldL = Math.max(lN, this.vuHoldL - holdDecay);
+        this.vuHoldR = Math.max(rN, this.vuHoldR - holdDecay);
+
+        const drawLitMeter32 = (val, hold, my) => {
+          const lit = Math.round(val * segs), pk = hold > 0.05 ? Math.min(segs - 1, Math.round(hold * segs)) : -1;
+          dctx.fillStyle = '#b8f2ff';
+          for (let i = 0, end = Math.min(lit, segs - 4); i < end; i++) dctx.fillRect(Math.round(mX + i * sw), my, segW, 8.5);
+          if (pk >= 0 && pk < segs - 4 && pk >= lit) dctx.fillRect(Math.round(mX + pk * sw), my, segW, 8.5);
+          dctx.fillStyle = '#ff4d4d';
+          for (let i = segs - 4; i < lit; i++) dctx.fillRect(Math.round(mX + i * sw), my, segW, 8.5);
+          if (pk >= segs - 4 && pk >= lit) dctx.fillRect(Math.round(mX + pk * sw), my, segW, 8.5);
+        };
+        drawLitMeter32(lN, this.vuHoldL, vy + 86);
+        drawLitMeter32(rN, this.vuHoldR, vy + 104);
+
+        const attM = 1 - Math.exp(-this._dt * 58);
+        const relM = 1 - Math.exp(-this._dt * 28);
+        const pkDecay = 0.85 * this._dt;
+        for (let i = 0; i < cols; i++) {
+          const raw = Math.min(1, this._sampleBand(data.freqMain, data.sampleRate, MDS_HZ_LUT[i]) * 1.18);
+          this.barsM[i] += (raw - this.barsM[i]) * (raw > this.barsM[i] ? attM : relM);
+          this.peaksM[i] = Math.max(this.barsM[i], (this.peaksM[i] || 0) - pkDecay);
+          const bh = Math.max(1.5, Math.round(this.barsM[i] * spH));
+          const pkh = Math.round(this.peaksM[i] * spH);
+          const bx = Math.round(vx + 18 + i * cw);
+          dctx.fillStyle = '#8ee8ff';
+          dctx.fillRect(bx, Math.round(spY + spH - bh), colBarW, bh);
+          if (this.peaksM[i] > 0.03) {
+            dctx.fillStyle = this.peaksM[i] > 0.82 ? '#ff9f40' : '#ffffff';
+            dctx.fillRect(bx, Math.max(spY, Math.round(spY + spH - pkh - 2.5)), colBarW, 2.5);
+          }
+        }
       }
-    }
-    this._finishVFDGlass(ctx, vx, vy, vw, vh);
-
-    if (this.showControls) {
-      const rCx = rx + rw - 92;
-      this._drawKnob(ctx, rCx, vy + vh * 0.46, 42, 'AMS / PUSH ENTER', 0.58, { ledColor: '#a8ebff', action: 'next' });
-      this._drawBtn(ctx, rCx - 32, vy + vh - 14, 64, 20, '▲ EJECT', { action: 'vfdMode' });
-
-      const by = vy + vh + 20;
-      this._drawBtn(ctx, rx + 28, by, 54, 24, 'STANDBY', { led: true, lit: true, ledColor: '#38f298', action: 'dimmer' });
-      this._drawPhonesJack(ctx, rx + 106, by + 12, true, true);
-      for (let i = 0; i < MDS940_TRANS.length; i++) {
-        this._drawBtn(ctx, rx + 144 + i * 74, by, 68, 24, MDS940_TRANS[i][0], { action: MDS940_TRANS[i][1] });
-      }
-    }
-    this._endDeckStage(ctx);
+    );
   }
 
   /* ==========================================================================
      13. IV-S MASTER — Swiss Brushed Silver Field Recorder & Coaxial Modulometer
      ========================================================================== */
   _drawNagraIVS(ctx, w, h, data, trackTitle) {
-    const { rx, ry, rw, rh } = this._beginDeckStage(ctx, w, h, 1100, this.showControls ? 462 : 420, false);
-    this._drawChassis(ctx, rx, ry, rw, rh, 'silver', false);
-    this._drawFasciaHeader(ctx, rx, ry, rw, 'SERIES IV-S · SWISS FIELD', 'COAXIAL DUAL-NEEDLE MODULOMETER & PILOT RECORDER', 'IV-S MASTER', { silver: true });
+    const refH = this.showControls ? 462 : 420;
+    const tapePct = Math.round((data.tapeDrive || 0) * 100);
+    const hallOn = (data.soundfield || 'off') === 'hall';
+    const titleStr = (trackTitle || 'FIELD MASTER').toUpperCase();
+    const variantKey = `nm:${this.nagraMode}|dbfb:${data.dbfb ? 1 : 0}|hall:${hallOn ? 1 : 0}|vol:${Math.round(this.volume * 100)}|td:${tapePct}|t:${titleStr}`;
 
-    // Coaxial needle targets (Mode 0: -8 dB Cal Tone Ref, Mode 1: Direct Stereo L/R, Mode 2: Mono Phase Sum)
-    let dL = data.dbPeakL, dR = data.dbPeakR;
-    if (this.nagraMode === 0) {
-      dL = -8.0; dR = -8.0;
-    } else if (this.nagraMode === 2) {
-      const monoDb = 0.5 * (dL + dR) - Math.max(0, (1 - data.corr) * 3.0);
-      dL = monoDb; dR = monoDb;
-    }
-    const tL = Math.max(0, Math.min(1.03, (dL + 44) / 48));
-    const tR = Math.max(0, Math.min(1.03, (dR + 44) / 48));
-    const subSteps = this._dt > 0.012 ? 2 : 1;
-    const hDt = this._dt / subSteps;
-    for (let s = 0; s < subSteps; s++) {
-      this.vuVelL += ((tL - this.vuPosL) * 1240 - this.vuVelL * 48) * hDt;
-      this.vuPosL = Math.max(0, Math.min(1.04, this.vuPosL + this.vuVelL * hDt));
-      this.vuVelR += ((tR - this.vuPosR) * 1240 - this.vuVelR * 48) * hDt;
-      this.vuPosR = Math.max(0, Math.min(1.04, this.vuPosR + this.vuVelR * hDt));
-    }
+    this._renderWithSonyPlate(
+      ctx, w, h, 'hw-nagra', 1100, refH, false, variantKey,
+      (pctx, rx, ry, rw, rh) => {
+        this._drawChassis(pctx, rx, ry, rw, rh, 'silver', false);
+        this._drawFasciaHeader(pctx, rx, ry, rw, 'SERIES IV-S · SWISS FIELD', 'COAXIAL DUAL-NEEDLE MODULOMETER & PILOT RECORDER', 'IV-S MASTER', { silver: true });
 
-    // Left Centerpiece: Recessed Circular Matte-Black Coaxial Modulometer
-    const modCx = rx + 216, modCy = ry + (this.showControls ? 250 : 232), modR = 152;
-    // Outer milled aluminum bezel ring + shadow
-    ctx.fillStyle = 'rgba(0,0,0,0.45)';
-    ctx.beginPath(); ctx.arc(modCx + 3, modCy + 5, modR + 10, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = this._lgrad(ctx, `nagbez:${modCx}:${modCy}`, modCx - modR, modCy - modR, modCx + modR, modCy + modR, [
-      0, '#f8fafc', 0.48, '#a6b0c0', 1, '#4c5462',
-    ]);
-    ctx.beginPath(); ctx.arc(modCx, modCy, modR + 9, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#07090d';
-    ctx.beginPath(); ctx.arc(modCx, modCy, modR, 0, Math.PI * 2); ctx.fill();
+        const modCx = rx + 216, modCy = ry + (this.showControls ? 250 : 232), modR = 152;
+        pctx.fillStyle = 'rgba(0,0,0,0.45)';
+        pctx.beginPath(); pctx.arc(modCx + 3, modCy + 5, modR + 10, 0, Math.PI * 2); pctx.fill();
+        pctx.fillStyle = this._lgrad(pctx, `nagbez:${modCx}:${modCy}`, modCx - modR, modCy - modR, modCx + modR, modCy + modR, [
+          0, '#f8fafc', 0.48, '#a6b0c0', 1, '#4c5462',
+        ]);
+        pctx.beginPath(); pctx.arc(modCx, modCy, modR + 9, 0, Math.PI * 2); pctx.fill();
+        pctx.fillStyle = '#07090d';
+        pctx.beginPath(); pctx.arc(modCx, modCy, modR, 0, Math.PI * 2); pctx.fill();
 
-    ctx.save();
-    ctx.beginPath(); ctx.arc(modCx, modCy, modR - 2, 0, Math.PI * 2); ctx.clip();
+        const pivX = modCx, pivY = modCy + 88;
+        const arcR = 178;
+        const a0 = -Math.PI * 0.76, a1 = -Math.PI * 0.24;
+        const zeroFrac = 40 / 48;
 
-    // Modulometer pivot sits near bottom of dial
-    const pivX = modCx, pivY = modCy + 88;
-    const arcR = 178;
-    const a0 = -Math.PI * 0.76, a1 = -Math.PI * 0.24;
-    const zeroFrac = 40 / 48; // 0 dB mark
+        pctx.save();
+        pctx.beginPath(); pctx.arc(modCx, modCy, modR - 2, 0, Math.PI * 2); pctx.clip();
 
-    // Anti-parallax polished mirror band
-    ctx.strokeStyle = 'rgba(215, 228, 245, 0.16)';
-    ctx.lineWidth = 6;
-    ctx.beginPath(); ctx.arc(pivX, pivY, arcR - 12, a0, a1); ctx.stroke();
+        pctx.strokeStyle = 'rgba(215, 228, 245, 0.16)';
+        pctx.lineWidth = 6;
+        pctx.beginPath(); pctx.arc(pivX, pivY, arcR - 12, a0, a1); pctx.stroke();
 
-    // Scale arcs (crisp Swiss white + vermilion +4dB zone)
-    const zeroAng = a0 + zeroFrac * (a1 - a0);
-    ctx.strokeStyle = '#eef2f8';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath(); ctx.arc(pivX, pivY, arcR, a0, zeroAng); ctx.stroke();
-    ctx.strokeStyle = '#ff4d38';
-    ctx.lineWidth = 2.5;
-    ctx.beginPath(); ctx.arc(pivX, pivY, arcR, zeroAng, a1); ctx.stroke();
+        const zeroAng = a0 + zeroFrac * (a1 - a0);
+        pctx.strokeStyle = '#eef2f8';
+        pctx.lineWidth = 1.6;
+        pctx.beginPath(); pctx.arc(pivX, pivY, arcR, a0, zeroAng); pctx.stroke();
+        pctx.strokeStyle = '#ff4d38';
+        pctx.lineWidth = 2.5;
+        pctx.beginPath(); pctx.arc(pivX, pivY, arcR, zeroAng, a1); pctx.stroke();
 
-    // Major dB marks (outer) & % Modulation marks (inner)
-    const modMarks = [
-      [-40, '1%'], [-30, '3%'], [-20, '10%'], [-14, '20%'],
-      [-10, '32%'], [-6, '50%'], [-3, '70%'], [0, '100%'], [2, '125%'], [4, '158%'],
-    ];
-    ctx.textAlign = 'center';
-    for (let i = 0; i < modMarks.length; i++) {
-      const [db, pct] = modMarks[i];
-      const u = (db + 44) / 48;
-      const a = a0 + u * (a1 - a0);
-      const ca = Math.cos(a), sa = Math.sin(a);
-      const isHot = db >= 0;
-      ctx.strokeStyle = isHot ? '#ff4d38' : '#eef2f8';
-      ctx.lineWidth = db === 0 || db === -8 ? 2.0 : 1.3;
-      ctx.beginPath();
-      ctx.moveTo(pivX + ca * (arcR - 8), pivY + sa * (arcR - 8));
-      ctx.lineTo(pivX + ca * (arcR + 8), pivY + sa * (arcR + 8));
-      ctx.stroke();
+        const modMarks = [
+          [-40, '1%'], [-30, '3%'], [-20, '10%'], [-14, '20%'],
+          [-10, '32%'], [-6, '50%'], [-3, '70%'], [0, '100%'], [2, '125%'], [4, '158%'],
+        ];
+        pctx.textAlign = 'center';
+        for (let i = 0; i < modMarks.length; i++) {
+          const [db, pct] = modMarks[i];
+          const u = (db + 44) / 48;
+          const a = a0 + u * (a1 - a0);
+          const ca = Math.cos(a), sa = Math.sin(a);
+          const isHot = db >= 0;
+          pctx.strokeStyle = isHot ? '#ff4d38' : '#eef2f8';
+          pctx.lineWidth = db === 0 || db === -8 ? 2.0 : 1.3;
+          pctx.beginPath();
+          pctx.moveTo(pivX + ca * (arcR - 8), pivY + sa * (arcR - 8));
+          pctx.lineTo(pivX + ca * (arcR + 8), pivY + sa * (arcR + 8));
+          pctx.stroke();
 
-      ctx.font = `700 9px ${FONT_MONO}`;
-      ctx.fillStyle = isHot ? '#ff5c47' : '#f1f5f9';
-      ctx.fillText(db > 0 ? `+${db}` : `${db}`, pivX + ca * (arcR + 20), pivY + sa * (arcR + 20) + 3);
-      if (i >= 2 && (i % 2 === 1 || db === 0)) {
-        ctx.font = `600 7.2px ${FONT_MONO}`;
-        ctx.fillStyle = 'rgba(203,213,225,0.68)';
-        ctx.fillText(pct, pivX + ca * (arcR - 22), pivY + sa * (arcR - 22) + 3);
+          pctx.font = `700 9px ${FONT_MONO}`;
+          pctx.fillStyle = isHot ? '#ff5c47' : '#f1f5f9';
+          pctx.fillText(db > 0 ? `+${db}` : `${db}`, pivX + ca * (arcR + 20), pivY + sa * (arcR + 20) + 3);
+          if (i >= 2 && (i % 2 === 1 || db === 0)) {
+            pctx.font = `600 7.2px ${FONT_MONO}`;
+            pctx.fillStyle = 'rgba(203,213,225,0.68)';
+            pctx.fillText(pct, pivX + ca * (arcR - 22), pivY + sa * (arcR - 22) + 3);
+          }
+        }
+
+        pctx.font = `700 9px ${FONT_MONO}`;
+        pctx.fillStyle = '#cbd5e1';
+        pctx.fillText('MODULOMETER · dB / % MOD', modCx, modCy - 18);
+        pctx.font = `600 8px ${FONT_MONO}`;
+        pctx.fillStyle = '#f8fafc';
+        pctx.fillText('── CH 1 LEFT', modCx - 48, modCy + 4);
+        pctx.fillStyle = '#ff5742';
+        pctx.fillText('── CH 2 RIGHT', modCx + 48, modCy + 4);
+
+        pctx.font = `700 7px ${FONT_MONO}`;
+        pctx.fillStyle = '#94a3b8';
+        pctx.fillText('PEAK', modCx + 92, modCy + 71);
+
+        pctx.fillStyle = this._lgrad(pctx, `nagglare:${modCx}`, modCx - modR, modCy - modR, modCx + modR * 0.4, modCy + modR * 0.4, [
+          0, 'rgba(255,255,255,0.08)', 0.45, 'rgba(255,255,255,0.015)', 0.46, 'rgba(255,255,255,0)', 1, 'rgba(255,255,255,0)',
+        ]);
+        pctx.fillRect(modCx - modR, modCy - modR, modR * 2, modR * 2);
+        pctx.restore();
+
+        const vx = rx + 408, vy = ry + 62;
+        const vw = rw - 438;
+        const vh = this.showControls ? 226 : rh - 92;
+        this._drawVFDWindow(pctx, vx, vy, vw, vh, 'rgba(88,242,220,0.28)', '#05080b');
+
+        pctx.font = `700 9px ${FONT_MONO}`;
+        pctx.fillStyle = '#58f2dc';
+        pctx.textAlign = 'left';
+        const busName = ['−8 dB CAL REF', 'STEREO 15 IPS · NAB', 'MONO PHASE SUM'][this.nagraMode];
+        pctx.fillText(`QUARTZ PILOT 60.00 Hz LOCK  ·  ${busName}`, vx + 16, vy + 20, vw * 0.64);
+        pctx.fillStyle = '#ffa238';
+        pctx.textAlign = 'right';
+        pctx.fillText(`TAPE SAT ${tapePct}%  ·  ${titleStr}`, vx + vw - 16, vy + 20, vw * 0.34);
+
+        const stCx = vx + 56, stCy = vy + vh * 0.56;
+        pctx.font = `600 7.5px ${FONT_MONO}`;
+        pctx.fillStyle = 'rgba(148,163,184,0.85)';
+        pctx.textAlign = 'center';
+        pctx.fillText('RUBY GUIDE', stCx, vy + vh - 12);
+
+        const spX = vx + 108, spY = vy + 32, spW = vw - 124, spH = vh - 56;
+        this._drawVFDSpectrumStatic(
+          pctx, spX, spY, spW, spH,
+          BANDS_9, LABELS_9,
+          { rows: 18, maxBarW: 34 }
+        );
+        this._finishVFDGlass(pctx, vx, vy, vw, vh);
+
+        if (this.showControls) {
+          const cy = vy + vh + 58;
+          this._drawKnob(pctx, vx + 48, cy, 28, 'BUS SELECT', this.nagraMode / 2, { silver: true, ledColor: '#ff4d38', action: 'nagraMode' });
+          this._drawKnob(pctx, vx + 136, cy, 28, 'CH 1/2 GAIN', this.volume, { silver: true, ledColor: '#22a858', action: 'volKnob' });
+          this._drawKnob(pctx, vx + 224, cy, 28, 'TAPE DRIVE', data.tapeDrive ?? 0, { silver: true, ledColor: '#ff4d38', action: 'tapeKnob' });
+
+          const bx0 = vx + 286, by = cy - 15;
+          this._drawBtn(pctx, bx0, by, 70, 28, 'PLAY / ‖', { silver: true, led: true, lit: true, ledColor: '#22a858', action: 'playPause' });
+          this._drawBtn(pctx, bx0 + 78, by, 72, 28, 'CONTOUR', { silver: true, led: true, lit: data.dbfb, ledColor: '#ff4d38', action: 'dbfb' });
+          this._drawBtn(pctx, bx0 + 158, by, 72, 28, 'PINK CAL', { silver: true, led: true, lit: false, ledColor: '#ff4d38', action: 'pink' });
+          this._drawBtn(pctx, bx0 + 238, by, 70, 28, 'HALL IR', { silver: true, led: true, lit: hallOn, ledColor: '#22a858', action: 'soundfield', param: 'hall' });
+          this._drawPhonesJack(pctx, vx + vw - 22, cy, false, false);
+        }
+        return { modCx, modCy, modR, pivX, pivY, arcR, a0, a1, stCx, stCy, spX, spY, spW, spH };
+      },
+      (dctx, _rx, _ry, _rw, _rh, extra) => {
+        let dL = data.dbPeakL, dR = data.dbPeakR;
+        if (this.nagraMode === 0) {
+          dL = -8.0; dR = -8.0;
+        } else if (this.nagraMode === 2) {
+          const monoDb = 0.5 * (dL + dR) - Math.max(0, (1 - (data.corr || 0)) * 3.0);
+          dL = monoDb; dR = monoDb;
+        }
+        const tL = Math.max(0, Math.min(1.03, (dL + 44) / 48));
+        const tR = Math.max(0, Math.min(1.03, (dR + 44) / 48));
+        const subSteps = this._dt > 0.012 ? 2 : 1;
+        const hDt = this._dt / subSteps;
+        for (let s = 0; s < subSteps; s++) {
+          this.vuVelL += ((tL - this.vuPosL) * 1240 - this.vuVelL * 48) * hDt;
+          this.vuPosL = Math.max(0, Math.min(1.04, this.vuPosL + this.vuVelL * hDt));
+          this.vuVelR += ((tR - this.vuPosR) * 1240 - this.vuVelR * 48) * hDt;
+          this.vuPosR = Math.max(0, Math.min(1.04, this.vuPosR + this.vuVelR * hDt));
+        }
+
+        const { modCx, modCy, modR, pivX, pivY, arcR, a0, a1, stCx, stCy, spX, spY, spW, spH } = extra;
+        dctx.save();
+        dctx.beginPath(); dctx.arc(modCx, modCy, modR - 2, 0, Math.PI * 2); dctx.clip();
+
+        const ovLit = data.dbPeakL > -1.0 || data.dbPeakR > -1.0;
+        dctx.fillStyle = ovLit ? 'rgba(255,56,40,0.38)' : 'rgba(40,10,10,0.5)';
+        dctx.beginPath(); dctx.arc(modCx + 92, modCy + 54, 9, 0, Math.PI * 2); dctx.fill();
+        dctx.fillStyle = ovLit ? '#ff3828' : '#3a0e0e';
+        dctx.beginPath(); dctx.arc(modCx + 92, modCy + 54, 5, 0, Math.PI * 2); dctx.fill();
+
+        const drawModNeedle = (val, col) => {
+          const na = a0 + val * (a1 - a0);
+          const ca = Math.cos(na), sa = Math.sin(na);
+          const px = -sa, py = ca;
+          const tipR = arcR + 12;
+          dctx.fillStyle = 'rgba(0,0,0,0.45)';
+          dctx.beginPath();
+          dctx.moveTo(pivX + ca * 14 + px * 1.6 + 2.5, pivY + sa * 14 + py * 1.6 + 3);
+          dctx.lineTo(pivX + ca * tipR + 2.5, pivY + sa * tipR + 3);
+          dctx.lineTo(pivX + ca * 14 - px * 1.6 + 2.5, pivY + sa * 14 - py * 1.6 + 3);
+          dctx.closePath(); dctx.fill();
+
+          dctx.fillStyle = col;
+          dctx.beginPath();
+          dctx.moveTo(pivX + ca * 12 + px * 1.6, pivY + sa * 12 + py * 1.6);
+          dctx.lineTo(pivX + ca * tipR, pivY + sa * tipR);
+          dctx.lineTo(pivX + ca * 12 - px * 1.6, pivY + sa * 12 - py * 1.6);
+          dctx.closePath(); dctx.fill();
+        };
+        drawModNeedle(this.vuPosR, '#ff4d38');
+        drawModNeedle(this.vuPosL, '#f8fafc');
+
+        dctx.fillStyle = '#1e2430';
+        dctx.beginPath(); dctx.arc(pivX, pivY, 22, 0, Math.PI * 2); dctx.fill();
+        dctx.strokeStyle = '#94a3b8';
+        dctx.lineWidth = 1.4;
+        dctx.beginPath(); dctx.arc(pivX, pivY, 22, 0, Math.PI * 2); dctx.stroke();
+        dctx.fillStyle = '#e2e8f0';
+        dctx.beginPath(); dctx.arc(pivX, pivY, 4.5, 0, Math.PI * 2); dctx.fill();
+        dctx.restore();
+
+        this.reelAngle += (1.1 + (data.rmsLin || 0) * 4.5) * this._dt;
+        dctx.save();
+        dctx.translate(stCx, stCy);
+        dctx.rotate(this.reelAngle);
+        dctx.strokeStyle = 'rgba(248,250,252,0.5)';
+        dctx.lineWidth = 2;
+        dctx.beginPath(); dctx.arc(0, 0, 34, 0, Math.PI * 2); dctx.stroke();
+        dctx.strokeStyle = '#ff4d38';
+        dctx.lineWidth = 2.4;
+        dctx.beginPath();
+        for (let k = 0; k < 12; k++) {
+          const a = (k / 12) * Math.PI * 2;
+          dctx.moveTo(Math.cos(a) * 18, Math.sin(a) * 18);
+          dctx.lineTo(Math.cos(a) * 31, Math.sin(a) * 31);
+        }
+        dctx.stroke();
+        dctx.fillStyle = '#e11d48';
+        dctx.beginPath(); dctx.arc(0, 0, 7, 0, Math.PI * 2); dctx.fill();
+        dctx.restore();
+
+        this._drawVFDSpectrumDynamic(
+          dctx, spX, spY, spW, spH,
+          BANDS_9, data.freqMain, data.sampleRate, this.barsM, this.peaksM,
+          { main: '#58f2dc', hot: '#ff4d38', peak: '#f8fafc', rows: 18, maxBarW: 34 }
+        );
       }
-    }
-
-    // Dial nomenclature & L (White) / R (Vermilion) legend
-    ctx.font = `700 9px ${FONT_MONO}`;
-    ctx.fillStyle = '#cbd5e1';
-    ctx.fillText('MODULOMETER · dB / % MOD', modCx, modCy - 18);
-    ctx.font = `600 8px ${FONT_MONO}`;
-    ctx.fillStyle = '#f8fafc';
-    ctx.fillText('── CH 1 LEFT', modCx - 48, modCy + 4);
-    ctx.fillStyle = '#ff5742';
-    ctx.fillText('── CH 2 RIGHT', modCx + 48, modCy + 4);
-
-    // Overload Ruby Jewel Lamp inside dial
-    const ovLit = data.dbPeakL > -1.0 || data.dbPeakR > -1.0;
-    ctx.fillStyle = ovLit ? 'rgba(255,56,40,0.38)' : 'rgba(40,10,10,0.5)';
-    ctx.beginPath(); ctx.arc(modCx + 92, modCy + 54, 9, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = ovLit ? '#ff3828' : '#3a0e0e';
-    ctx.beginPath(); ctx.arc(modCx + 92, modCy + 54, 5, 0, Math.PI * 2); ctx.fill();
-    ctx.font = `700 7px ${FONT_MONO}`;
-    ctx.fillStyle = '#94a3b8';
-    ctx.fillText('PEAK', modCx + 92, modCy + 71);
-
-    // Coaxial Needles: Right = Signal Vermilion (under), Left = Crisp White (over)
-    const drawModNeedle = (val, col) => {
-      const na = a0 + val * (a1 - a0);
-      const ca = Math.cos(na), sa = Math.sin(na);
-      const px = -sa, py = ca;
-      const tipR = arcR + 12;
-      ctx.fillStyle = 'rgba(0,0,0,0.45)';
-      ctx.beginPath();
-      ctx.moveTo(pivX + ca * 14 + px * 1.6 + 2.5, pivY + sa * 14 + py * 1.6 + 3);
-      ctx.lineTo(pivX + ca * tipR + 2.5, pivY + sa * tipR + 3);
-      ctx.lineTo(pivX + ca * 14 - px * 1.6 + 2.5, pivY + sa * 14 - py * 1.6 + 3);
-      ctx.closePath(); ctx.fill();
-
-      ctx.fillStyle = col;
-      ctx.beginPath();
-      ctx.moveTo(pivX + ca * 12 + px * 1.6, pivY + sa * 12 + py * 1.6);
-      ctx.lineTo(pivX + ca * tipR, pivY + sa * tipR);
-      ctx.lineTo(pivX + ca * 12 - px * 1.6, pivY + sa * 12 - py * 1.6);
-      ctx.closePath(); ctx.fill();
-    };
-    drawModNeedle(this.vuPosR, '#ff4d38');
-    drawModNeedle(this.vuPosL, '#f8fafc');
-
-    // Machined coaxial jewel pivot cap
-    ctx.fillStyle = '#1e2430';
-    ctx.beginPath(); ctx.arc(pivX, pivY, 22, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = '#94a3b8';
-    ctx.lineWidth = 1.4;
-    ctx.beginPath(); ctx.arc(pivX, pivY, 22, 0, Math.PI * 2); ctx.stroke();
-    ctx.fillStyle = '#e2e8f0';
-    ctx.beginPath(); ctx.arc(pivX, pivY, 4.5, 0, Math.PI * 2); ctx.fill();
-
-    // Subtle curved watch-crystal glare
-    ctx.fillStyle = this._lgrad(ctx, `nagglare:${modCx}`, modCx - modR, modCy - modR, modCx + modR * 0.4, modCy + modR * 0.4, [
-      0, 'rgba(255,255,255,0.08)', 0.45, 'rgba(255,255,255,0.015)', 0.46, 'rgba(255,255,255,0)', 1, 'rgba(255,255,255,0)',
-    ]);
-    ctx.fillRect(modCx - modR, modCy - modR, modR * 2, modR * 2);
-    ctx.restore();
-
-    // Right Section: Sapphire-Glass 9-Band Field Calibration RTA + Ruby Roller + Controls
-    const vx = rx + 408, vy = ry + 62;
-    const vw = rw - 438;
-    const vh = this.showControls ? 226 : rh - 92;
-    this._drawVFDWindow(ctx, vx, vy, vw, vh, 'rgba(88,242,220,0.28)', '#05080b');
-
-    ctx.font = `700 9px ${FONT_MONO}`;
-    ctx.fillStyle = '#58f2dc';
-    ctx.textAlign = 'left';
-    const busName = ['−8 dB CAL REF', 'STEREO 15 IPS · NAB', 'MONO PHASE SUM'][this.nagraMode];
-    ctx.fillText(`QUARTZ PILOT 60.00 Hz LOCK  ·  ${busName}`, vx + 16, vy + 20, vw * 0.64);
-    ctx.fillStyle = '#ffa238';
-    ctx.textAlign = 'right';
-    ctx.fillText(`TAPE SAT ${Math.round((data.tapeDrive || 0) * 100)}%  ·  ${(trackTitle || 'FIELD MASTER').toUpperCase()}`, vx + vw - 16, vy + 20, vw * 0.34);
-
-    // Rotating sapphire strobe wheel on left of RTA window
-    this.reelAngle += (1.1 + data.rmsLin * 4.5) * this._dt;
-    const stCx = vx + 56, stCy = vy + vh * 0.56;
-    ctx.save();
-    ctx.translate(stCx, stCy);
-    ctx.rotate(this.reelAngle);
-    ctx.strokeStyle = 'rgba(248,250,252,0.5)';
-    ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(0, 0, 34, 0, Math.PI * 2); ctx.stroke();
-    ctx.strokeStyle = '#ff4d38';
-    ctx.lineWidth = 2.4;
-    ctx.beginPath();
-    for (let k = 0; k < 12; k++) {
-      const a = (k / 12) * Math.PI * 2;
-      ctx.moveTo(Math.cos(a) * 18, Math.sin(a) * 18);
-      ctx.lineTo(Math.cos(a) * 31, Math.sin(a) * 31);
-    }
-    ctx.stroke();
-    // Synthetic ruby bearing jewel at center
-    ctx.fillStyle = '#e11d48';
-    ctx.beginPath(); ctx.arc(0, 0, 7, 0, Math.PI * 2); ctx.fill();
-    ctx.restore();
-    ctx.font = `600 7.5px ${FONT_MONO}`;
-    ctx.fillStyle = 'rgba(148,163,184,0.85)';
-    ctx.textAlign = 'center';
-    ctx.fillText('RUBY GUIDE', stCx, vy + vh - 12);
-
-    this._drawVFDSpectrum(
-      ctx, vx + 108, vy + 32, vw - 124, vh - 56,
-      BANDS_9, LABELS_9, data.freqMain, data.sampleRate, this.barsM, this.peaksM,
-      { main: '#58f2dc', hot: '#ff4d38', peak: '#f8fafc', rows: 18, maxBarW: 34 }
     );
-    this._finishVFDGlass(ctx, vx, vy, vw, vh);
-
-    if (this.showControls) {
-      const cy = vy + vh + 58;
-      this._drawKnob(ctx, vx + 48, cy, 28, 'BUS SELECT', this.nagraMode / 2, { silver: true, ledColor: '#ff4d38', action: 'nagraMode' });
-      this._drawKnob(ctx, vx + 136, cy, 28, 'CH 1/2 GAIN', this.volume, { silver: true, ledColor: '#22a858', action: 'volKnob' });
-      this._drawKnob(ctx, vx + 224, cy, 28, 'TAPE DRIVE', data.tapeDrive ?? 0, { silver: true, ledColor: '#ff4d38', action: 'tapeKnob' });
-
-      const bx0 = vx + 286, by = cy - 15;
-      this._drawBtn(ctx, bx0, by, 70, 28, 'PLAY / ‖', { silver: true, led: true, lit: true, ledColor: '#22a858', action: 'playPause' });
-      this._drawBtn(ctx, bx0 + 78, by, 72, 28, 'CONTOUR', { silver: true, led: true, lit: data.dbfb, ledColor: '#ff4d38', action: 'dbfb' });
-      this._drawBtn(ctx, bx0 + 158, by, 72, 28, 'PINK CAL', { silver: true, led: true, lit: false, ledColor: '#ff4d38', action: 'pink' });
-      this._drawBtn(ctx, bx0 + 238, by, 70, 28, 'HALL IR', { silver: true, led: true, lit: (data.soundfield || 'off') === 'hall', ledColor: '#22a858', action: 'soundfield', param: 'hall' });
-      this._drawPhonesJack(ctx, vx + vw - 22, cy, false, false);
-    }
-    this._endDeckStage(ctx);
   }
 
   /* ==========================================================================
@@ -3026,167 +3579,212 @@ export class SonyDeckRenderer {
      15. IN-13 — 16-Tube Linear Neon-Argon Cold-Cathode Plasma Spectrum Deck
      ========================================================================== */
   _drawNixieIN13(ctx, w, h, data, trackTitle) {
-    const { rx, ry, rw, rh } = this._beginDeckStage(ctx, w, h, 1120, this.showControls ? 464 : 424, true);
-    this._drawChassis(ctx, rx, ry, rw, rh, 'black', true);
-    this._drawFasciaHeader(ctx, rx, ry, rw, 'COLD-CATHODE · 140V ANODE', '16-TUBE LINEAR GAS-DISCHARGE PLASMA ANALYZER', 'IN-13 LAB');
+    const refH = this.showControls ? 464 : 424;
+    const curSf = data.soundfield || 'off';
+    const titleStr = (trackTitle || 'ANALOG BUS').toUpperCase();
+    const variantKey = `sf:${curSf}|dbfb:${data.dbfb ? 1 : 0}|dsee:${data.dsee ? 1 : 0}|vol:${Math.round(this.volume * 100)}|td:${Math.round((data.tapeDrive ?? 0) * 100)}|mix:${Math.round((data.sfMix ?? 0.36) * 100)}|t:${titleStr}`;
 
-    const bayX = rx + 28, bayY = ry + 54;
-    const bayW = this.showControls ? rw - 238 : rw - 56;
-    const bayH = rh - 78;
-    this._drawVFDWindow(ctx, bayX, bayY, bayW, bayH, 'rgba(255,132,56,0.28)', '#070403');
+    this._renderWithSonyPlate(
+      ctx, w, h, 'hw-nixie', 1120, refH, true, variantKey,
+      (pctx, rx, ry, rw, rh) => {
+        this._drawChassis(pctx, rx, ry, rw, rh, 'black', true);
+        this._drawFasciaHeader(pctx, rx, ry, rw, 'COLD-CATHODE · 140V ANODE', '16-TUBE LINEAR GAS-DISCHARGE PLASMA ANALYZER', 'IN-13 LAB');
 
-    // Warm laboratory tube-bay ambient glow
-    const amb = this._rgrad(ctx, `nixamb:${bayX}:${bayY}`, bayX + bayW * 0.5, bayY + bayH * 0.65, 24, bayX + bayW * 0.5, bayY + bayH * 0.5, bayW * 0.62, [
-      0, 'rgba(255, 94, 28, 0.12)', 0.6, 'rgba(180, 48, 12, 0.05)', 1, 'rgba(0, 0, 0, 0)',
-    ]);
-    ctx.fillStyle = amb;
-    ctx.fillRect(bayX, bayY, bayW, bayH);
+        const bayX = rx + 28, bayY = ry + 54;
+        const bayW = this.showControls ? rw - 238 : rw - 56;
+        const bayH = rh - 78;
+        this._drawVFDWindow(pctx, bayX, bayY, bayW, bayH, 'rgba(255,132,56,0.28)', '#070403');
 
-    // Header inside smoked glass bay
-    ctx.font = `600 8.5px ${FONT_MONO}`;
-    ctx.fillStyle = '#ff9a4d';
-    ctx.textAlign = 'left';
-    ctx.fillText(`NEON-ARGON PENNING MIXTURE  ·  ANODE BIAS 140 VDC  ·  ${(trackTitle || 'ANALOG BUS').toUpperCase()}`, bayX + 16, bayY + 19, bayW * 0.68);
-    ctx.fillStyle = '#ffd6a8';
-    ctx.textAlign = 'right';
-    ctx.fillText(`LUFS ${data.lufs > -68 ? data.lufs.toFixed(1) : '-∞'}  ·  PITCH ${data.pitch.label}`, bayX + bayW - 16, bayY + 19, bayW * 0.30);
-
-    const nTubes = 16;
-    const useFloat = this._curSpecSmooth && data.freqMain.length === this._curSpecSmooth.length;
-    const srcArr = useFloat ? this._curSpecSmooth : data.freqMain;
-    const scaleNorm = useFloat ? 1 : (1 / 255);
-    const bounds = this._getBandBounds(NIXIE_BANDS_16, data.sampleRate, srcArr.length);
-
-    const dt = this._dt;
-    const attA = 1 - Math.exp(-dt * 64);
-    const relA = 1 - Math.exp(-dt * 30);
-    const pkDecay = 1.0 * dt;
-
-    const plotX = bayX + 34, plotW = bayW - 52;
-    const tubeTop = bayY + 34, tubeBot = bayY + bayH - 34;
-    const tubeH = tubeBot - tubeTop;
-    const colStep = plotW / nTubes;
-    const tubeW = Math.min(24, Math.max(13, Math.round(colStep * 0.54)));
-
-    // Subtle dB calibration hairlines behind glass tubes
-    ctx.font = `600 7.5px ${FONT_MONO}`;
-    ctx.textAlign = 'right';
-    for (const [lbl, frac] of [['0', 0.06], ['-6', 0.26], ['-12', 0.48], ['-24', 0.72], ['-42', 0.94]]) {
-      const gy = Math.round(tubeTop + frac * tubeH);
-      ctx.fillStyle = 'rgba(255,180,120,0.45)';
-      ctx.fillText(lbl, bayX + 26, gy + 3);
-      ctx.fillStyle = 'rgba(255,140,70,0.07)';
-      ctx.fillRect(plotX, gy, plotW, 1);
-    }
-
-    for (let i = 0; i < nTubes; i++) {
-      const lo = bounds[i * 2], hi = bounds[i * 2 + 1];
-      let maxV = 0;
-      for (let k = lo; k <= hi; k++) if (srcArr[k] > maxV) maxV = srcArr[k];
-      const raw = maxV * scaleNorm;
-      const prev = this.nixieBars[i];
-      let val = prev + (raw - prev) * (raw > prev ? attA : relA);
-      if (val < 0.002) val = 0;
-      this.nixieBars[i] = val;
-      let pk = Math.max(val, this.nixiePeaks[i] - pkDecay);
-      if (pk < 0.002) pk = 0;
-      this.nixiePeaks[i] = pk;
-
-      const tx = Math.round(plotX + i * colStep + (colStep - tubeW) * 0.5);
-      const rDom = tubeW * 0.5;
-
-      // 1. Evacuated borosilicate glass envelope
-      ctx.fillStyle = 'rgba(14, 9, 8, 0.88)';
-      ctx.beginPath();
-      ctx.roundRect(tx, tubeTop, tubeW, tubeH, [rDom, rDom, 2, 2]);
-      ctx.fill();
-
-      // 2. Internal fine cathode mesh marks
-      ctx.fillStyle = 'rgba(255, 190, 145, 0.055)';
-      for (let my = tubeTop + 10; my < tubeBot - 10; my += 6) {
-        ctx.fillRect(tx + 3, my, tubeW - 6, 1);
-      }
-      // Central cathode rod
-      ctx.fillStyle = 'rgba(90, 62, 50, 0.55)';
-      ctx.fillRect(Math.round(tx + rDom - 1), tubeTop + 8, 2, tubeH - 16);
-
-      // 3. Continuous ionized Neon-Argon plasma column + hot meniscus tip
-      const colMaxH = tubeH - 20;
-      const plasmaH = val * colMaxH;
-      const pyTop = tubeBot - 10 - plasmaH;
-
-      if (plasmaH >= 0.75) {
-        // Outer orange-red plasma corona bloom
-        ctx.fillStyle = 'rgba(255, 78, 20, 0.24)';
-        ctx.fillRect(tx - 3, pyTop - 4, tubeW + 6, plasmaH + 6);
-
-        // Saturated neon-orange discharge column
-        const pGrad = this._lgrad(ctx, `nixcol:${tx}`, tx, 0, tx + tubeW, 0, [
-          0, 'rgba(255,68,18,0.65)', 0.28, '#ff7b29', 0.5, '#ffc482', 0.72, '#ff7b29', 1, 'rgba(255,68,18,0.65)',
+        const amb = this._rgrad(pctx, `nixamb:${bayX}:${bayY}`, bayX + bayW * 0.5, bayY + bayH * 0.65, 24, bayX + bayW * 0.5, bayY + bayH * 0.5, bayW * 0.62, [
+          0, 'rgba(255, 94, 28, 0.12)', 0.6, 'rgba(180, 48, 12, 0.05)', 1, 'rgba(0, 0, 0, 0)',
         ]);
-        ctx.fillStyle = pGrad;
-        ctx.fillRect(tx + 2.5, pyTop, tubeW - 5, plasmaH);
+        pctx.fillStyle = amb;
+        pctx.fillRect(bayX, bayY, bayW, bayH);
 
-        // Hot white-peach ionization meniscus cap
-        ctx.fillStyle = '#fff0d6';
-        ctx.fillRect(tx + 2.5, pyTop - 1.5, tubeW - 5, 3.5);
+        pctx.font = `600 8.5px ${FONT_MONO}`;
+        pctx.fillStyle = '#ff9a4d';
+        pctx.textAlign = 'left';
+        pctx.fillText(`NEON-ARGON PENNING MIXTURE  ·  ANODE BIAS 140 VDC  ·  ${titleStr}`, bayX + 16, bayY + 19, bayW * 0.68);
+
+        const nTubes = 16;
+        const plotX = bayX + 34, plotW = bayW - 52;
+        const tubeTop = bayY + 34, tubeBot = bayY + bayH - 34;
+        const tubeH = tubeBot - tubeTop;
+        const colStep = plotW / nTubes;
+        const tubeW = Math.min(24, Math.max(13, Math.round(colStep * 0.54)));
+        const rDom = tubeW * 0.5;
+
+        pctx.font = `600 7.5px ${FONT_MONO}`;
+        pctx.textAlign = 'right';
+        for (const [lbl, frac] of [['0', 0.06], ['-6', 0.26], ['-12', 0.48], ['-24', 0.72], ['-42', 0.94]]) {
+          const gy = Math.round(tubeTop + frac * tubeH);
+          pctx.fillStyle = 'rgba(255,180,120,0.45)';
+          pctx.fillText(lbl, bayX + 26, gy + 3);
+          pctx.fillStyle = 'rgba(255,140,70,0.07)';
+          pctx.fillRect(plotX, gy, plotW, 1);
+        }
+
+        const tubeXs = new Int16Array(nTubes);
+        for (let i = 0; i < nTubes; i++) {
+          const tx = Math.round(plotX + i * colStep + (colStep - tubeW) * 0.5);
+          tubeXs[i] = tx;
+
+          pctx.fillStyle = 'rgba(14, 9, 8, 0.88)';
+          pctx.beginPath();
+          pctx.roundRect(tx, tubeTop, tubeW, tubeH, [rDom, rDom, 2, 2]);
+          pctx.fill();
+
+          pctx.fillStyle = 'rgba(255, 190, 145, 0.055)';
+          for (let my = tubeTop + 10; my < tubeBot - 10; my += 6) {
+            pctx.fillRect(tx + 3, my, tubeW - 6, 1);
+          }
+          pctx.fillStyle = 'rgba(90, 62, 50, 0.55)';
+          pctx.fillRect(Math.round(tx + rDom - 1), tubeTop + 8, 2, tubeH - 16);
+
+          pctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+          pctx.fillRect(tx + 2.5, tubeTop + 8, 1.8, tubeH - 18);
+          pctx.strokeStyle = 'rgba(255, 210, 175, 0.22)';
+          pctx.lineWidth = 0.9;
+          pctx.beginPath();
+          pctx.roundRect(tx + 0.5, tubeTop + 0.5, tubeW - 1, tubeH - 1, [rDom, rDom, 2, 2]);
+          pctx.stroke();
+
+          const collarGrad = this._lgrad(pctx, `brass:${tx}`, tx - 2, 0, tx + tubeW + 2, 0, [
+            0, '#6e501f', 0.28, '#ecc978', 0.52, '#fff0be', 0.78, '#b88c3a', 1, '#573d14',
+          ]);
+          pctx.fillStyle = collarGrad;
+          pctx.fillRect(tx - 2, tubeBot - 9, tubeW + 4, 11);
+          pctx.fillStyle = 'rgba(0,0,0,0.55)';
+          pctx.fillRect(tx - 2, tubeBot - 4, tubeW + 4, 1.2);
+
+          pctx.font = `600 7.8px ${FONT_MONO}`;
+          pctx.fillStyle = 'rgba(255, 206, 158, 0.82)';
+          pctx.textAlign = 'center';
+          pctx.fillText(NIXIE_LABELS_16[i], tx + rDom, tubeBot + 15);
+        }
+        this._finishVFDGlass(pctx, bayX, bayY, bayW, bayH);
+
+        if (this.showControls) {
+          const px = bayX + bayW + 20, pw = rw - bayW - 76;
+          const cx = px + pw * 0.5;
+          this._drawKnob(pctx, cx, bayY + 62, 36, 'CATHODE GAIN', this.volume, { gold: false, ledColor: '#ff7b29', action: 'volKnob' });
+          this._drawKnob(pctx, cx - 42, bayY + 162, 22, 'TAPE WARMTH', data.tapeDrive ?? 0, { ledColor: '#ff9a4d', action: 'tapeKnob' });
+          this._drawKnob(pctx, cx + 42, bayY + 162, 22, 'SPACE MIX', (data.sfMix ?? 0.36) / 0.85, { ledColor: '#ff9a4d', action: 'sfMixKnob' });
+
+          const bw = (pw - 8) * 0.5;
+          const by0 = bayY + 216;
+          this._drawBtn(pctx, px, by0, bw, 25, 'HALL IR', { led: true, lit: curSf === 'hall', ledColor: '#ff7b29', action: 'soundfield', param: 'hall' });
+          this._drawBtn(pctx, px + bw + 8, by0, bw, 25, 'PLATE IR', { led: true, lit: curSf === 'plate', ledColor: '#ff7b29', action: 'soundfield', param: 'plate' });
+          this._drawBtn(pctx, px, by0 + 36, bw, 25, 'CONTOUR', { led: true, lit: data.dbfb, ledColor: '#ff7b29', action: 'dbfb' });
+          this._drawBtn(pctx, px + bw + 8, by0 + 36, bw, 25, 'AIR HX', { led: true, lit: data.dsee, ledColor: '#ff7b29', action: 'dsee' });
+          this._drawBtn(pctx, px, by0 + 72, bw, 25, 'TUBE DIM', { led: true, lit: this.dimmerIdx > 0, ledColor: '#38f298', action: 'dimmer' });
+          this._drawBtn(pctx, px + bw + 8, by0 + 72, bw, 25, 'PLAY / ‖', { action: 'playPause' });
+
+          this._drawPhonesJack(pctx, cx, bayY + bayH - 22, true, true);
+        }
+        return { bayX, bayY, bayW, tubeTop, tubeBot, tubeH, tubeW, tubeXs, nTubes };
+      },
+      (dctx, _rx, _ry, _rw, _rh, extra) => {
+        const { bayX, bayY, bayW, tubeBot, tubeH, tubeW, tubeXs, nTubes } = extra;
+        const lufsStr = data.lufs > -68 ? data.lufs.toFixed(1) : '-∞';
+        const pitchLbl = (data.pitch && data.pitch.label) ? data.pitch.label : '—';
+        dctx.font = `600 8.5px ${FONT_MONO}`;
+        dctx.fillStyle = '#ffd6a8';
+        dctx.textAlign = 'right';
+        dctx.fillText(`LUFS ${lufsStr}  ·  PITCH ${pitchLbl}`, bayX + bayW - 16, bayY + 19, bayW * 0.30);
+
+        const useFloat = this._curSpecSmooth && data.freqMain.length === this._curSpecSmooth.length;
+        const srcArr = useFloat ? this._curSpecSmooth : data.freqMain;
+        const scaleNorm = useFloat ? 1 : (1 / 255);
+        const bounds = this._getBandBounds(NIXIE_BANDS_16, data.sampleRate, srcArr.length);
+
+        const dt = this._dt;
+        const attA = 1 - Math.exp(-dt * 64);
+        const relA = 1 - Math.exp(-dt * 30);
+        const pkDecay = 1.0 * dt;
+        const colMaxH = tubeH - 20;
+
+        for (let i = 0; i < nTubes; i++) {
+          const lo = bounds[i * 2], hi = bounds[i * 2 + 1];
+          let maxV = 0;
+          for (let k = lo; k <= hi; k++) if (srcArr[k] > maxV) maxV = srcArr[k];
+          const raw = maxV * scaleNorm;
+          const prev = this.nixieBars[i];
+          let val = prev + (raw - prev) * (raw > prev ? attA : relA);
+          if (val < 0.002) val = 0;
+          this.nixieBars[i] = val;
+          let pk = Math.max(val, this.nixiePeaks[i] - pkDecay);
+          if (pk < 0.002) pk = 0;
+          this.nixiePeaks[i] = pk;
+        }
+
+        if (this._nixPlasmaCtx !== dctx || this._nixPlasmaW !== tubeW || !this._nixPlasmaGrad) {
+          const g = dctx.createLinearGradient(0, 0, tubeW, 0);
+          g.addColorStop(0, 'rgba(255,68,18,0.65)');
+          g.addColorStop(0.28, '#ff7b29');
+          g.addColorStop(0.5, '#ffc482');
+          g.addColorStop(0.72, '#ff7b29');
+          g.addColorStop(1, 'rgba(255,68,18,0.65)');
+          this._nixPlasmaCtx = dctx;
+          this._nixPlasmaW = tubeW;
+          this._nixPlasmaGrad = g;
+        }
+        const pGrad = this._nixPlasmaGrad;
+
+        // Pass 1: Corona bloom
+        dctx.fillStyle = 'rgba(255, 78, 20, 0.24)';
+        for (let i = 0; i < nTubes; i++) {
+          const plasmaH = this.nixieBars[i] * colMaxH;
+          if (plasmaH >= 0.75) {
+            dctx.fillRect(tubeXs[i] - 3, tubeBot - 10 - plasmaH - 4, tubeW + 6, plasmaH + 6);
+          }
+        }
+
+        // Pass 2: Shared horizontal neon-argon plasma gradient across all lit tubes
+        dctx.save();
+        dctx.fillStyle = pGrad;
+        let curOff = 0;
+        for (let i = 0; i < nTubes; i++) {
+          const plasmaH = this.nixieBars[i] * colMaxH;
+          if (plasmaH >= 0.75) {
+            const tx = tubeXs[i];
+            dctx.translate(tx - curOff, 0);
+            curOff = tx;
+            dctx.fillRect(2.5, tubeBot - 10 - plasmaH, tubeW - 5, plasmaH);
+          }
+        }
+        dctx.restore();
+
+        // Pass 3: Hot meniscus caps + specular glint
+        dctx.fillStyle = '#fff0d6';
+        for (let i = 0; i < nTubes; i++) {
+          const plasmaH = this.nixieBars[i] * colMaxH;
+          if (plasmaH >= 0.75) {
+            dctx.fillRect(tubeXs[i] + 2.5, tubeBot - 10 - plasmaH - 1.5, tubeW - 5, 3.5);
+          }
+        }
+        dctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+        for (let i = 0; i < nTubes; i++) {
+          const plasmaH = this.nixieBars[i] * colMaxH;
+          if (plasmaH >= 0.75) {
+            dctx.fillRect(tubeXs[i] + 2.5, tubeBot - 10 - plasmaH, 1.8, plasmaH);
+          }
+        }
+
+        // Pass 4: Floating cathode peak-hold sparks
+        for (let i = 0; i < nTubes; i++) {
+          const val = this.nixieBars[i], pk = this.nixiePeaks[i];
+          if (pk > val + 0.025 && pk > 0.05) {
+            const tx = tubeXs[i];
+            const pkY = tubeBot - 10 - pk * colMaxH;
+            dctx.fillStyle = 'rgba(255, 120, 45, 0.35)';
+            dctx.fillRect(tx - 1, pkY - 3, tubeW + 2, 6);
+            dctx.fillStyle = '#ffd9a8';
+            dctx.fillRect(tx + 2.5, pkY - 1, tubeW - 5, 2.4);
+          }
+        }
       }
-
-      // Auxiliary floating cathode peak-hold spark
-      if (pk > val + 0.025 && pk > 0.05) {
-        const pkY = tubeBot - 10 - pk * colMaxH;
-        ctx.fillStyle = 'rgba(255, 120, 45, 0.35)';
-        ctx.fillRect(tx - 1, pkY - 3, tubeW + 2, 6);
-        ctx.fillStyle = '#ffd9a8';
-        ctx.fillRect(tx + 2.5, pkY - 1, tubeW - 5, 2.4);
-      }
-
-      // 4. Cylindrical borosilicate glass specular streak + outline
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
-      ctx.fillRect(tx + 2.5, tubeTop + 8, 1.8, tubeH - 18);
-      ctx.strokeStyle = 'rgba(255, 210, 175, 0.22)';
-      ctx.lineWidth = 0.9;
-      ctx.beginPath();
-      ctx.roundRect(tx + 0.5, tubeTop + 0.5, tubeW - 1, tubeH - 1, [rDom, rDom, 2, 2]);
-      ctx.stroke();
-
-      // 5. Lathe-turned solid brass base socket collar
-      const collarGrad = this._lgrad(ctx, `brass:${tx}`, tx - 2, 0, tx + tubeW + 2, 0, [
-        0, '#6e501f', 0.28, '#ecc978', 0.52, '#fff0be', 0.78, '#b88c3a', 1, '#573d14',
-      ]);
-      ctx.fillStyle = collarGrad;
-      ctx.fillRect(tx - 2, tubeBot - 9, tubeW + 4, 11);
-      ctx.fillStyle = 'rgba(0,0,0,0.55)';
-      ctx.fillRect(tx - 2, tubeBot - 4, tubeW + 4, 1.2);
-
-      // Engraved frequency label
-      ctx.font = `600 7.8px ${FONT_MONO}`;
-      ctx.fillStyle = 'rgba(255, 206, 158, 0.82)';
-      ctx.textAlign = 'center';
-      ctx.fillText(NIXIE_LABELS_16[i], tx + rDom, tubeBot + 15);
-    }
-    this._finishVFDGlass(ctx, bayX, bayY, bayW, bayH);
-
-    if (this.showControls) {
-      const px = bayX + bayW + 20, pw = rw - bayW - 76;
-      const cx = px + pw * 0.5;
-      this._drawKnob(ctx, cx, bayY + 62, 36, 'CATHODE GAIN', this.volume, { gold: false, ledColor: '#ff7b29', action: 'volKnob' });
-      this._drawKnob(ctx, cx - 42, bayY + 162, 22, 'TAPE WARMTH', data.tapeDrive ?? 0, { ledColor: '#ff9a4d', action: 'tapeKnob' });
-      this._drawKnob(ctx, cx + 42, bayY + 162, 22, 'SPACE MIX', (data.sfMix ?? 0.36) / 0.85, { ledColor: '#ff9a4d', action: 'sfMixKnob' });
-
-      const curSf = data.soundfield || 'off';
-      const bw = (pw - 8) * 0.5;
-      const by0 = bayY + 216;
-      this._drawBtn(ctx, px, by0, bw, 25, 'HALL IR', { led: true, lit: curSf === 'hall', ledColor: '#ff7b29', action: 'soundfield', param: 'hall' });
-      this._drawBtn(ctx, px + bw + 8, by0, bw, 25, 'PLATE IR', { led: true, lit: curSf === 'plate', ledColor: '#ff7b29', action: 'soundfield', param: 'plate' });
-      this._drawBtn(ctx, px, by0 + 36, bw, 25, 'CONTOUR', { led: true, lit: data.dbfb, ledColor: '#ff7b29', action: 'dbfb' });
-      this._drawBtn(ctx, px + bw + 8, by0 + 36, bw, 25, 'AIR HX', { led: true, lit: data.dsee, ledColor: '#ff7b29', action: 'dsee' });
-      this._drawBtn(ctx, px, by0 + 72, bw, 25, 'TUBE DIM', { led: true, lit: this.dimmerIdx > 0, ledColor: '#38f298', action: 'dimmer' });
-      this._drawBtn(ctx, px + bw + 8, by0 + 72, bw, 25, 'PLAY / ‖', { action: 'playPause' });
-
-      this._drawPhonesJack(ctx, cx, bayY + bayH - 22, true, true);
-    }
-    this._endDeckStage(ctx);
+    );
   }
 
   /* ==========================================================================

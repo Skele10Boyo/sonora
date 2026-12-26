@@ -5120,6 +5120,19 @@ export const CINEMA_3D_PRESETS = [
     previewType: 'world-3d',
     options: {},
   },
+  {
+    id: 'cin3d-vector-highway',
+    name: 'Vector Horizon Highway',
+    category: 'Cinema 3D Showcase',
+    tag: 'Pure-GPU 160x80 vertex-displaced canyon wireframe with pre-fold Euclidean AA · stratified optical sunset disc · racing bass chevrons & transient shockwave pulses',
+    engine: 'cinema3d',
+    cinemaMode: 'vector-highway',
+    replacesId: 'bench-neon-highway',
+    accent: '#ff3ca8',
+    palette: ['#ff3ca8', '#22d3ee', '#040510'],
+    previewType: 'world-3d',
+    options: {},
+  },
 ];
 
 // Dedicated On-Demand 3D Graphics & Visual Environments

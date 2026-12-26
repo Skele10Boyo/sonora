@@ -409,7 +409,9 @@ function renderPresetToTargetCanvas(targetCanvas, preset, isLight) {
             ? 2.2
             : preset.id === 'cin3d-ikeda-acoustic-pyro'
               ? 2.8
-              : 3.6;
+              : preset.id === 'cin3d-vector-highway'
+                ? 2.4
+                : 3.6;
     const captured = cEng.renderThumbnail(preset.cinemaMode || 'caldera-infrasound', audio, thumbTime);
     tctx.fillStyle = '#070606';
     tctx.fillRect(0, 0, tw, th);
@@ -448,7 +450,7 @@ function drawCachedUrl(targetCanvas, url) {
 function cacheKeyFor(preset, isLight) {
   const ver = preset.id === 'cin3d-metro-monorail'
     ? 'v26'
-    : 'v23';
+    : 'v24';
   return `${ver}:${isLight ? 'L' : 'D'}:${preset.id}:${preset.engine}:${preset.canvasMode || preset.shaderMode || preset.cinemaMode || ''}:${preset.accent || preset.color || ''}:${preset.options?.gradient || ''}`;
 }
 

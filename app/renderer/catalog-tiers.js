@@ -74,6 +74,7 @@ export const UPGRADE_REPLACES_MAP = Object.freeze({
   'cin3d-schlieren-mach': 'phen-schlieren-shock',
   'cin3d-starling-murmuration': 'phen-murmuration',
   'cin3d-brutalist-sanctuary': 'lit8-brutalist',
+  'cin3d-vector-highway': 'bench-neon-highway',
   '3d-blackhole-gargantua': 'qcos-gargantua',
   '3d-dyson-megastructure': 'qcos-dyson',
   '3d-plasma-tokamak': 'qcos-tokamak',
@@ -153,6 +154,7 @@ export const PRESET_SEARCH_ALIASES = Object.freeze({
   'cin3d-cymatic-ferrofluid-plate': 'ferrofluid chladni cymatic resonance plate standing wave liquid chrome nodal',
   'cin3d-deepweb-laser-matrix': 'deep web kinetic laser optical node matrix beams concert bauder strobe',
   'cin3d-ikeda-acoustic-pyro': 'ikeda high velocity acoustic spectrum pyro plasma matrix barcode jet',
+  'cin3d-vector-highway': 'vector horizon highway neon outrun synthwave canyon grid sunset wireframe',
 });
 
 // Phase 0 + Phase 2 ruthless cull: 28 static/landscape/heavy/fake-3D/weak Cinema 3D scenes demoted to archive
@@ -608,6 +610,7 @@ export function classifyPhysicalScaleTier(preset) {
     || preset.id === 'cin3d-cymatic-ferrofluid-plate'
     || preset.id === 'cin3d-deepweb-laser-matrix'
     || preset.id === 'cin3d-ikeda-acoustic-pyro'
+    || preset.id === 'cin3d-vector-highway'
   ) {
     return 3;
   }
@@ -677,6 +680,7 @@ export function computePresetQualityScore(preset, tier) {
     if (preset.id === 'cin3d-cymatic-ferrofluid-plate') return 9.9;
     if (preset.id === 'cin3d-deepweb-laser-matrix') return 9.9;
     if (preset.id === 'cin3d-ikeda-acoustic-pyro') return 9.9;
+    if (preset.id === 'cin3d-vector-highway') return 9.9;
     if (preset.id === 'cin3d-caldera-infrasound') return 9.8;
     if (preset.id === 'cin3d-neon-rain') return 9.8;
     if (preset.id === 'cin3d-iceland-aurora') return 9.8;
@@ -959,8 +963,10 @@ export function buildTierAuditReport(allPresets = []) {
     'cin3d-cymatic-ferrofluid-plate': { name: 'Ferrofluid & Chladni Cymatic Resonance Plate', qualityScore: 9.9 },
     'cin3d-deepweb-laser-matrix': { name: 'Deep Web Kinetic Laser & Optical Node Matrix', qualityScore: 9.9 },
     'cin3d-ikeda-acoustic-pyro': { name: 'High-Velocity Acoustic Spectrum & Pyro/Plasma Matrix', qualityScore: 9.9 },
+    'cin3d-vector-highway': { name: 'Vector Horizon Highway', qualityScore: 9.9 },
   };
   const completedUpgrades = [
+    { batch: 'Kinetic Transformation (Phase 2)', queueSlot: 1, legacyId: 'bench-neon-highway', cinema3dId: 'cin3d-vector-highway', status: 'completed' },
     { batch: 'Kinetic Transformation (Track D)', queueSlot: 1, legacyId: null, cinema3dId: 'cin3d-kinetic-curl-accelerator', status: 'completed' },
     { batch: 'Kinetic Transformation (Track D)', queueSlot: 2, legacyId: null, cinema3dId: 'cin3d-cymatic-ferrofluid-plate', status: 'completed' },
     { batch: 'Kinetic Transformation (Track D)', queueSlot: 3, legacyId: null, cinema3dId: 'cin3d-deepweb-laser-matrix', status: 'completed' },

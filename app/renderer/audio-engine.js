@@ -4,6 +4,7 @@
 
 import { EQ_BANDS, SOUNDFIELD_MODES } from './presets.js';
 import { wasmDsp, WASM_SIMD_BYTES } from './wasm-dsp.js';
+import { attachTransientWorklet } from './transient-worklet.js';
 
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 
@@ -684,6 +685,13 @@ export class SonoraAudioEngine {
   }
 
   async _initAudioWorklet() {
+    if (!this._transientHandle && this.ctx?.audioWorklet && typeof AudioWorkletNode !== 'undefined') {
+      try {
+        this._transientHandle = await attachTransientWorklet(this.ctx, this.tapBus, this.silentPull);
+      } catch {
+        this._transientHandle = null;
+      }
+    }
     if (!wasmDsp.active || !this.ctx.audioWorklet || typeof AudioWorkletNode === 'undefined') {
       return;
     }
@@ -2223,6 +2231,7 @@ export class SonoraAudioEngine {
       out.lufsHead = this.lufsHistHead;
       out.lufsHistHead = this.lufsHistHead;
       out.lufsHistLen = this.lufsHistLen;
+      out.subFrameTransients = null;
       out.dbfb = this.dbfbEnabled; out.dsee = this.dseeEnabled;
       out.soundfield = this.soundfieldMode;
       out.sfMix = this.sfMix;
@@ -2672,6 +2681,9 @@ export class SonoraAudioEngine {
     out.eqAdaptiveQ = this.eqAdaptiveQ;
     out.surfPitch = this.surfPitch;
     out.workletActive = this.workletActive;
+    out.subFrameTransients = (this.ctx.state === 'running' && this._transientHandle?.latch)
+      ? this._transientHandle.latch.consumeFrame()
+      : null;
     out.sampleRate = this.ctx.sampleRate;
     return out;
   }

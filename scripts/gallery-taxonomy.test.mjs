@@ -85,7 +85,7 @@ test('GALLERY_REALMS covers 100% of PRESET_CATEGORIES with zero orphaned suites'
   assert.equal(counts.All, ALL_PRESETS.length);
   assert.equal(counts.Favorites, 2);
   assert.equal(counts.Recent, 1);
-  assert.equal(counts['Cinema 3D Showcase'], 45);
+  assert.equal(counts['Cinema 3D Showcase'], 46);
   assert.equal(counts['Optical Matrix & Diffuser Light'], 20);
   assert.equal(counts['Topographical Atlas'], 20);
   assert.equal(counts['Spectrometers & Lab Instruments'], 30);
@@ -119,7 +119,7 @@ test('filterAndSortPresets supports multi-token search, tier & archive filtering
   assert.equal(only3dWithArchive.length, WORLD_3D_PRESETS.length);
 
   const onlyCinema = filterAndSortPresets(ALL_PRESETS, { category: 'All', engineFilter: 'cinema3d' });
-  assert.equal(onlyCinema.length, 17);
+  assert.equal(onlyCinema.length, 18);
   assert.ok(onlyCinema.every((p) => p.engine === 'cinema3d'));
 
   // Active surviving Cinema 3D + Track D flagship rankings
@@ -134,6 +134,7 @@ test('filterAndSortPresets supports multi-token search, tier & archive filtering
   assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Cymatic Plate' })[0]?.id, 'cin3d-cymatic-ferrofluid-plate');
   assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Deep Web Laser' })[0]?.id, 'cin3d-deepweb-laser-matrix');
   assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Ikeda Pyro' })[0]?.id, 'cin3d-ikeda-acoustic-pyro');
+  assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Vector Horizon Highway' })[0]?.id, 'cin3d-vector-highway');
 
   // Culled Cinema 3D searches remain accessible strictly with includeArchive: true
   for (const [q, id] of [

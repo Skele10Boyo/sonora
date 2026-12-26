@@ -2,9 +2,54 @@
 // Authentic physical laboratory faceplates, calibrated scientific graticules, optical/RF/quantum displays.
 
 import { extractLogBands } from './dynamics-tuner.js';
+import { deckPlateCache, resolveCanvasDpr } from './deck-plate-cache.js';
 
 const MONO = "'JetBrains Mono', 'IBM Plex Mono', ui-monospace, monospace";
 const SANS = "'Plus Jakarta Sans', 'Manrope', system-ui, sans-serif";
+const LAB_CACHED_MODES = new Set(['spec-vna-smith', 'spec-rtsa-dpx', 'spec-eye-diagram', 'spec-tek-crt']);
+const WATERFALL_LUT = Array.from({ length: 256 }, (_, i) => {
+  const v = i / 255;
+  const hue = Math.round(225 - v * 215);
+  return `hsl(${hue}, 92%, ${Math.round(6 + v * 52)}%)`;
+});
+// Packed RGB twin of WATERFALL_LUT so the DPX waterfall can be written as one
+// 64x32 ImageData tile + a single scaled drawImage instead of 2,048 fillStyle
+// string swaps per frame (which made the warm path slower than the cold plate).
+const WATERFALL_RGB = (() => {
+  const out = new Uint8ClampedArray(256 * 3);
+  for (let i = 0; i < 256; i++) {
+    const v = i / 255;
+    const h = Math.round(225 - v * 215) / 360;
+    const s = 0.92;
+    const l = Math.round(6 + v * 52) / 100;
+    const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+    const p = 2 * l - q;
+    const ch = (t) => {
+      let tt = t;
+      if (tt < 0) tt += 1;
+      if (tt > 1) tt -= 1;
+      if (tt < 1 / 6) return p + (q - p) * 6 * tt;
+      if (tt < 1 / 2) return q;
+      if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
+      return p;
+    };
+    out[i * 3] = Math.round(ch(h + 1 / 3) * 255);
+    out[i * 3 + 1] = Math.round(ch(h) * 255);
+    out[i * 3 + 2] = Math.round(ch(h - 1 / 3) * 255);
+  }
+  return out;
+})();
+function createWaterfallTile(w, h) {
+  try {
+    if (typeof OffscreenCanvas !== 'undefined') return new OffscreenCanvas(w, h);
+    if (typeof document !== 'undefined') {
+      const c = document.createElement('canvas');
+      c.width = w; c.height = h;
+      return c;
+    }
+  } catch { /* fall through to per-cell fillRect path */ }
+  return null;
+}
 
 const LAB_SPECS = {
   'spec-ftir':             { brand: 'BRUKER VERTEX 80v',     model: 'FT-IR VACUUM SPECTROMETER',     bezel: '#d8d4c8', trim: '#232830', accent: '#38bdf8', darkBezel: false, units: 'cm⁻¹ / %T' },
@@ -53,6 +98,24 @@ export class LabSpectrometerSuite {
     this.mid = 0;
     this.high = 0;
     this.energy = 0;
+    this._plateIds = new Set();
+    this._dpxGradKey = '';
+    this._dpxGradCtx = null;
+    this._dpxGrad = null;
+    this._wfTile = null;
+    this._wfTileCtx = null;
+    this._wfImage = null;
+  }
+
+  releaseCaches() {
+    for (const id of this._plateIds) deckPlateCache.invalidate(id);
+    this._plateIds.clear();
+    this._dpxGradKey = '';
+    this._dpxGradCtx = null;
+    this._dpxGrad = null;
+    this._wfTile = null;
+    this._wfTileCtx = null;
+    this._wfImage = null;
   }
 
   _updateAudio(data, dt) {
@@ -100,7 +163,7 @@ export class LabSpectrometerSuite {
     this.histRow = (this.histRow + 1) % 48;
   }
 
-  _drawInstrumentFrame(ctx, w, h, spec) {
+  _drawInstrumentFrame(ctx, w, h, spec, skipPointer = false) {
     // Dark laboratory benchtop background vignette
     const bg = ctx.createRadialGradient(w * 0.5, h * 0.45, Math.min(w, h) * 0.1, w * 0.5, h * 0.5, Math.max(w, h) * 0.78);
     bg.addColorStop(0, '#131720');
@@ -230,13 +293,15 @@ export class LabSpectrometerSuite {
     ctx.strokeStyle = 'rgba(255,255,255,0.22)';
     ctx.lineWidth = 1.2;
     ctx.stroke();
-    const kAng = -Math.PI * 0.6 + this.bass * 1.6 + Math.sin(this.time * 0.6) * 0.25;
-    ctx.strokeStyle = spec.accent;
-    ctx.lineWidth = 2.2;
-    ctx.beginPath();
-    ctx.moveTo(kx + Math.cos(kAng) * knobR * 0.28, ky + Math.sin(kAng) * knobR * 0.28);
-    ctx.lineTo(kx + Math.cos(kAng) * knobR * 0.82, ky + Math.sin(kAng) * knobR * 0.82);
-    ctx.stroke();
+    if (!skipPointer) {
+      const kAng = -Math.PI * 0.6 + this.bass * 1.6 + Math.sin(this.time * 0.6) * 0.25;
+      ctx.strokeStyle = spec.accent;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(kx + Math.cos(kAng) * knobR * 0.28, ky + Math.sin(kAng) * knobR * 0.28);
+      ctx.lineTo(kx + Math.cos(kAng) * knobR * 0.82, ky + Math.sin(kAng) * knobR * 0.82);
+      ctx.stroke();
+    }
 
     // Twin metallic BNC coaxial input jacks at bottom-right
     const bncY = cy + sh - 24;
@@ -254,7 +319,7 @@ export class LabSpectrometerSuite {
       ctx.fillText(j === 0 ? 'IN A' : 'TRIG', bx, bncY - 15);
     }
 
-    return { sx, sy, sw, sh };
+    return { sx, sy, sw, sh, kx, ky, knobR };
   }
 
   _drawGraticule(ctx, x, y, w, h, cols = 10, rows = 8, color = 'rgba(148, 163, 184, 0.14)') {
@@ -284,9 +349,276 @@ export class LabSpectrometerSuite {
     ctx.fillRect(sx, sy, sw, sh);
   }
 
+  _renderCachedLabDeck(ctx, w, h, mode, spec) {
+    this._plateIds.add(mode);
+    const dpr = resolveCanvasDpr(ctx);
+
+    const drawStaticPlate = (pctx) => {
+      const frame = this._drawInstrumentFrame(pctx, w, h, spec, true);
+      const { sx, sy, sw, sh } = frame;
+      const gx = sx + 48;
+      const gy = sy + 28;
+      const gw = sw - 68;
+      const gh = sh - 60;
+
+      pctx.save();
+      pctx.beginPath();
+      pctx.roundRect(sx, sy, sw, sh, 6);
+      pctx.clip();
+
+      pctx.fillStyle = mode === 'spec-tek-crt' ? '#04120c' : '#060a11';
+      pctx.fillRect(sx, sy, sw, sh);
+
+      let extra = null;
+      if (mode === 'spec-vna-smith') {
+        const smithR = Math.min(gh * 0.45, gw * 0.24);
+        const scx = gx + smithR + 12;
+        const scy = gy + gh * 0.5;
+        pctx.strokeStyle = 'rgba(250, 204, 21, 0.38)';
+        pctx.lineWidth = 1.4;
+        pctx.beginPath(); pctx.arc(scx, scy, smithR, 0, Math.PI * 2); pctx.stroke();
+        pctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
+        pctx.lineWidth = 1;
+        for (const rVal of [0.25, 0.5, 0.75]) {
+          pctx.beginPath(); pctx.arc(scx + smithR * (1 - rVal), scy, smithR * rVal, 0, Math.PI * 2); pctx.stroke();
+        }
+        pctx.beginPath(); pctx.moveTo(scx - smithR, scy); pctx.lineTo(scx + smithR, scy); pctx.stroke();
+
+        const rx = scx + smithR + 28;
+        const rw = gw - (smithR * 2 + 40);
+        this._drawGraticule(pctx, rx, gy, rw, gh, 8, 6, 'rgba(148, 163, 184, 0.14)');
+        pctx.fillStyle = '#facc15';
+        pctx.font = `600 10px ${MONO}`;
+        pctx.textAlign = 'left';
+        pctx.fillText('CH1 S11 SMITH (50Ω)', gx, gy + 12);
+        pctx.fillStyle = '#38bdf8';
+        pctx.fillText('CH2 S21 LOG MAG 10 dB/div', rx + 8, gy + 14);
+        extra = { smithR, scx, scy, rx, rw };
+      } else if (mode === 'spec-rtsa-dpx') {
+        const topH2 = gh * 0.52;
+        const botY = gy + topH2 + 12;
+        const botH = gh - topH2 - 12;
+        this._drawGraticule(pctx, gx, gy, gw, topH2, 10, 5, 'rgba(34, 211, 238, 0.14)');
+        extra = { topH2, botY, botH };
+      } else if (mode === 'spec-eye-diagram') {
+        this._drawGraticule(pctx, gx, gy, gw, gh, 10, 8, 'rgba(74, 222, 128, 0.14)');
+        pctx.strokeStyle = 'rgba(244, 63, 94, 0.75)';
+        pctx.lineWidth = 1.4;
+        for (const ey of [-0.50, 0.0, 0.50]) {
+          const my = gy + gh * 0.5 - ey * (gh * 0.44);
+          const mx = gx + gw * 0.5;
+          pctx.beginPath();
+          pctx.moveTo(mx - 42, my); pctx.lineTo(mx, my - 12); pctx.lineTo(mx + 42, my); pctx.lineTo(mx, my + 12);
+          pctx.closePath(); pctx.stroke();
+        }
+      } else if (mode === 'spec-tek-crt') {
+        this._drawGraticule(pctx, gx, gy, gw, gh, 10, 8, 'rgba(74, 222, 128, 0.24)');
+        pctx.strokeStyle = 'rgba(74, 222, 128, 0.42)';
+        pctx.beginPath();
+        pctx.moveTo(gx, gy + gh * 0.5); pctx.lineTo(gx + gw, gy + gh * 0.5);
+        pctx.moveTo(gx + gw * 0.5, gy); pctx.lineTo(gx + gw * 0.5, gy + gh);
+        pctx.stroke();
+        pctx.fillStyle = '#86efac';
+        pctx.font = `600 11px ${MONO}`;
+        pctx.textAlign = 'left';
+        pctx.fillText('CH1 200mV  CH2 200mV   A 500μs   TRIG AUTO', gx + 10, gy + gh + 18);
+      }
+
+      this._drawScreenGlass(pctx, sx, sy, sw, sh);
+      pctx.restore();
+      return { ...frame, gx, gy, gw, gh, extra };
+    };
+
+    const entry = deckPlateCache.getOrRender({ presetId: mode, w, h, dpr, variantKey: 'v1' }, drawStaticPlate);
+    let L;
+    if (entry) {
+      deckPlateCache.blit(ctx, entry, { clear: false });
+      L = entry.meta;
+    } else {
+      L = drawStaticPlate(ctx);
+    }
+
+    // Stage 2: Dynamic encoder knob pointer
+    const kAng = -Math.PI * 0.6 + this.bass * 1.6 + Math.sin(this.time * 0.6) * 0.25;
+    ctx.strokeStyle = spec.accent;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(L.kx + Math.cos(kAng) * L.knobR * 0.28, L.ky + Math.sin(kAng) * L.knobR * 0.28);
+    ctx.lineTo(L.kx + Math.cos(kAng) * L.knobR * 0.82, L.ky + Math.sin(kAng) * L.knobR * 0.82);
+    ctx.stroke();
+
+    const { sx, sy, sw, sh, gx, gy, gw, gh, extra } = L;
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(sx, sy, sw, sh, 6);
+    ctx.clip();
+
+    if (mode === 'spec-vna-smith') {
+      const { smithR, scx, scy, rx, rw } = extra;
+      ctx.beginPath();
+      for (let i = 0; i < 64; i++) {
+        const u = i / 63;
+        const rad = smithR * Math.min(0.94, 0.18 + this.bands[i] * 0.72);
+        const ang = u * Math.PI * 3.4 - this.time * 1.4;
+        const px = scx + Math.cos(ang) * rad;
+        const py = scy + Math.sin(ang) * rad;
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+
+      ctx.beginPath();
+      for (let i = 0; i < 64; i++) {
+        const px = rx + (i / 63) * rw;
+        const py = gy + 24 + this.bands[i] * (gh - 48);
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2.0;
+      ctx.stroke();
+    } else if (mode === 'spec-rtsa-dpx') {
+      const { topH2, botY, botH } = extra;
+      const dKey = `${gy | 0}:${topH2 | 0}`;
+      if (this._dpxGradKey !== dKey || this._dpxGradCtx !== ctx || !this._dpxGrad) {
+        this._dpxGradKey = dKey;
+        this._dpxGradCtx = ctx;
+        const g = ctx.createLinearGradient(0, gy + topH2, 0, gy);
+        g.addColorStop(0, 'rgba(14, 165, 233, 0.25)');
+        g.addColorStop(0.55, 'rgba(34, 197, 94, 0.72)');
+        g.addColorStop(0.85, 'rgba(250, 204, 21, 0.92)');
+        g.addColorStop(1, 'rgba(244, 63, 94, 1.0)');
+        this._dpxGrad = g;
+      }
+      const bw2 = Math.max(3, gw / 64);
+      const barW = bw2 * 0.85;
+      const barOff = bw2 * 0.4;
+      const baseTop = gy + topH2;
+      const maxH = topH2 - 12;
+      ctx.fillStyle = this._dpxGrad;
+      for (let i = 0; i < 64; i++) {
+        const bx = gx + (i / 63) * gw;
+        const hVal = this.bands[i] * maxH;
+        ctx.fillRect(bx - barOff, baseTop - hVal, barW, hVal);
+      }
+      ctx.fillStyle = '#f8fafc';
+      for (let i = 0; i < 64; i++) {
+        const bx = gx + (i / 63) * gw;
+        ctx.fillRect(bx - barOff, baseTop - this.peaks[i] * maxH - 2, barW, 2);
+      }
+
+      const rH = botH / 32;
+      const cW = gw / 64;
+      if (!this._wfTile) {
+        this._wfTile = createWaterfallTile(64, 32);
+        this._wfTileCtx = this._wfTile ? this._wfTile.getContext('2d') : null;
+        this._wfImage = this._wfTileCtx ? this._wfTileCtx.createImageData(64, 32) : null;
+      }
+      if (this._wfImage) {
+        const px = this._wfImage.data;
+        for (let r = 0; r < 32; r++) {
+          const rowOff = ((this.histRow - 1 - r + 48) % 48) * 64;
+          let o = r * 256;
+          for (let c = 0; c < 64; c++) {
+            const v = this.history[rowOff + c];
+            const idx = v <= 0 ? 0 : v >= 1 ? 255 : Math.round(v * 255);
+            const li = idx * 3;
+            px[o] = WATERFALL_RGB[li];
+            px[o + 1] = WATERFALL_RGB[li + 1];
+            px[o + 2] = WATERFALL_RGB[li + 2];
+            px[o + 3] = 255;
+            o += 4;
+          }
+        }
+        this._wfTileCtx.putImageData(this._wfImage, 0, 0);
+        const prevSmooth = ctx.imageSmoothingEnabled;
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(this._wfTile, gx, botY, cW * 64, rH * 32);
+        ctx.imageSmoothingEnabled = prevSmooth;
+      } else {
+        const cWf = cW + 0.8;
+        const rHf = rH + 0.8;
+        for (let r = 0; r < 32; r++) {
+          const rowOff = ((this.histRow - 1 - r + 48) % 48) * 64;
+          const ry = botY + r * rH;
+          for (let c = 0; c < 64; c++) {
+            const idx = Math.max(0, Math.min(255, Math.round(this.history[rowOff + c] * 255)));
+            ctx.fillStyle = WATERFALL_LUT[idx];
+            ctx.fillRect(gx + c * cW, ry, cWf, rHf);
+          }
+        }
+      }
+    } else if (mode === 'spec-eye-diagram') {
+      const levels = [-0.75, -0.25, 0.25, 0.75];
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.lineWidth = 1.8;
+      for (let tr = 0; tr < 24; tr++) {
+        const lA = levels[tr % 4];
+        const lB = levels[(tr * 3 + 1) % 4];
+        const lC = levels[(tr * 5 + 2) % 4];
+        const jitter = (this.bands[tr * 2] - 0.3) * 0.08;
+        ctx.beginPath();
+        for (let i = 0; i <= 80; i++) {
+          const u = i / 80;
+          const s1 = 1 / (1 + Math.exp(-(u - 0.25 - jitter) * 26));
+          const s2 = 1 / (1 + Math.exp(-(u - 0.75 + jitter) * 26));
+          const v = lA + (lB - lA) * s1 + (lC - lB) * s2 + Math.sin(u * 20 + this.time * 4 + tr) * 0.03 * this.high;
+          const px = gx + u * gw, py = gy + gh * 0.5 - v * (gh * 0.44);
+          if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        }
+        ctx.strokeStyle = tr % 3 === 0 ? 'rgba(250, 204, 21, 0.36)' : 'rgba(74, 222, 128, 0.38)';
+        ctx.stroke();
+      }
+      ctx.restore();
+    } else if (mode === 'spec-tek-crt') {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const traces = [[this.wave, -0.18], [this.waveR, 0.18]];
+      const passes = [[7, 'rgba(34, 197, 94, 0.22)'], [3, 'rgba(74, 222, 128, 0.72)'], [1.2, '#ecfdf5']];
+      for (let t = 0; t < 2; t++) {
+        const arr = traces[t][0];
+        const baseY = gy + gh * (0.5 + traces[t][1]);
+        const ampY = gh * 0.30;
+        for (let p = 0; p < 3; p++) {
+          ctx.beginPath();
+          for (let i = 0; i < 128; i++) {
+            const px = gx + (i / 127) * gw;
+            const py = baseY - arr[i] * ampY;
+            if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+          }
+          ctx.strokeStyle = passes[p][1];
+          ctx.lineWidth = passes[p][0];
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+
+    if (this.showEqLine) {
+      ctx.beginPath();
+      for (let i = 0; i < 64; i++) {
+        const px = sx + 12 + (i / 63) * (sw - 24);
+        const py = sy + sh - 6 - this.bands[i] * 14;
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.strokeStyle = spec.accent;
+      ctx.globalAlpha = 0.55;
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+
+    ctx.restore();
+  }
+
   render(ctx, w, h, mode, data, trackTitle = '', dt = 0.0167) {
     this._updateAudio(data, dt);
     const spec = LAB_SPECS[mode] || LAB_SPECS['spec-ftir'];
+    if (LAB_CACHED_MODES.has(mode)) {
+      this._renderCachedLabDeck(ctx, w, h, mode, spec);
+      return;
+    }
     const { sx, sy, sw, sh } = this._drawInstrumentFrame(ctx, w, h, spec);
 
     ctx.save();
