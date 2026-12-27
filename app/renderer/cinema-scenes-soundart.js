@@ -13,3 +13,13 @@ export {
   evaluateSynchromyOpticalColumn,
   buildSynchromyLightOrganScene,
 } from './cinema-scenes-soundart-b.js';
+
+export {
+  evaluateChladniMonolithNodeField,
+  buildChladniResonantMonolithScene,
+  evaluateAcousticLevitatorPotential,
+  buildKymaticsAcousticLevitatorScene,
+  evaluateChromesthesiaCausticRibbon,
+  buildChromesthesiaGlassHarpScene,
+} from './cinema-scenes-soundart-v2.js';
+

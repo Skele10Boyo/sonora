@@ -27,6 +27,11 @@
           <span class="source-mini-meter" aria-hidden="true"><i id="topInputMeter"></i></span>
           <span class="pill-caret" aria-hidden="true">▾</span>
         </button>
+
+        <div id="smtcNowPlayingBadge" class="smtc-badge hidden" role="status" aria-live="polite" title="Windows 11 System Media Transport Controls">
+          <span class="smtc-dot" id="smtcBadgeDot" aria-hidden="true"></span>
+          <span class="smtc-text" id="smtcBadgeText">—</span>
+        </div>
       </div>
 
       <div class="top-center">
@@ -68,10 +73,14 @@
                 </label>
               </div>
               <div class="ct-slider-row">
-                <span>Tint Mix <small class="ctx-badge">Cinema 3D · WebGL2</small></span>
+                <label for="colorTintStrength">Tint Mix <small class="ctx-badge">Cinema 3D · WebGL2</small></label>
                 <input class="studio-range" type="range" id="colorTintStrength" min="0" max="0.80" step="0.02" value="0.42">
                 <em class="mono" id="colorTintStrengthVal">42%</em>
               </div>
+              <label class="ct-tint-match-row" for="chkMatchAlbumArtTint">
+                <input type="checkbox" id="chkMatchAlbumArtTint">
+                <span>Match Album Art Tint (SMTC)</span>
+              </label>
               <p class="ct-note hidden" id="colorTrayFinishNote">Fixed Hardware Finish — palette tint applies to recolorable displays and 3D scenes.</p>
             </div>
           </div>
@@ -247,13 +256,26 @@
             </div>
             <div class="tc-actions">
               <div class="pill-grid" id="tcChainSnapshots" title="Recall or Shift+Click to delete custom chains"></div>
-              <button class="ghost-btn sm" id="btnSaveChainSnap" title="Save current EQ &amp; DSP chain">+ Save Chain</button>
-              <button class="dsp-btn" id="btnDBFB" title="Sony DBFB Dynamic Bass Synthesis (~62 Hz shelf + even-harmonic punch)">DBFB</button>
-              <button class="dsp-btn" id="btnDSEE" title="10.5 kHz Harmonic Air Shelf (+3.8 dB)">Air +</button>
-              <button class="dsp-btn" id="btnAutoMakeup" title="Auto-Makeup Slam: boosts signal into Limiter Ceiling so threshold drag audibly drives density &amp; punch">Slam +</button>
-              <button class="dsp-btn" id="btnTcBypass" title="Instant Delay-Matched Master A/B Dry Compare (A)">A/B Dry</button>
-              <button class="icon-btn sm" id="btnCloseTuning" data-icon="close" aria-label="Close EQ and DSP rack"></button>
+              <button type="button" class="ghost-btn sm" id="btnSaveChainSnap" title="Save current EQ &amp; DSP chain">+ Save Chain</button>
+              <button type="button" class="dsp-btn" id="btnTcMidiLearn" aria-pressed="false" title="Arm Web MIDI Learn mode — click a slider or control then move a hardware CC knob">MIDI Learn</button>
+              <button type="button" class="ghost-btn sm" id="btnPopoutConsole" title="Detach or re-dock Mastering &amp; Soundfield Console onto secondary monitor (Shift+P)">Pop Out Deck</button>
+              <button type="button" class="dsp-btn" id="btnDBFB" title="Sony DBFB Dynamic Bass Synthesis (~62 Hz shelf + even-harmonic punch)">DBFB</button>
+              <button type="button" class="dsp-btn" id="btnDSEE" title="10.5 kHz Harmonic Air Shelf (+3.8 dB)">Air +</button>
+              <button type="button" class="dsp-btn" id="btnAutoMakeup" title="Auto-Makeup Slam: boosts signal into Limiter Ceiling so threshold drag audibly drives density &amp; punch">Slam +</button>
+              <button type="button" class="dsp-btn" id="btnTcBypass" title="Instant Delay-Matched Master A/B Dry Compare (A)">A/B Dry</button>
+              <button type="button" class="icon-btn sm" id="btnCloseTuning" data-icon="close" aria-label="Close EQ and DSP rack"></button>
             </div>
+          </div>
+
+          <div class="tc-autoeq-bar" role="region" aria-label="Headphone and Room AutoEQ Calibration">
+            <label class="tc-autoeq-label" for="tcAutoEqPresetSelect">AutoEQ</label>
+            <select id="tcAutoEqPresetSelect" class="tc-select">
+              <option value="">None (Flat Calibration)</option>
+            </select>
+            <button type="button" class="ghost-btn sm" id="btnImportAutoEq" title="Import EqualizerAPO / AutoEQ parametric or GraphicEQ .txt profile">Import .txt</button>
+            <input type="file" id="tcAutoEqFileInput" accept=".txt,text/plain" hidden>
+            <button type="button" class="dsp-btn sm" id="btnCalBypass" aria-pressed="false" title="Bypass AutoEQ calibration bank (preserves user EQ)">Bypass Cal</button>
+            <span class="tc-autoeq-badge mono" id="tcAutoEqBadge">No profile</span>
           </div>
 
           <div class="tc-grid">
@@ -278,22 +300,22 @@
               </div>
               <div class="pill-grid" id="tcSfPills" style="margin-bottom:8px"></div>
               <div class="tc-mini-slider">
-                <span>Wet / Dry</span>
-                <input class="studio-range" type="range" id="tcSfMix" min="0" max="1" step="0.01" value="0.42">
+                <label for="tcSfMix">Wet / Dry</label>
+                <input class="studio-range" type="range" id="tcSfMix" min="0" max="1" step="0.01" value="0.42" data-midi-target="sfMix">
                 <em class="mono" id="tcSfMixVal">42%</em>
               </div>
               <div class="tc-mini-slider">
-                <span>Room Size</span>
+                <label for="tcRoomSize">Room Size</label>
                 <input class="studio-range" type="range" id="tcRoomSize" min="0" max="1" step="0.01" value="0.5">
                 <em class="mono" id="tcRoomSizeVal">50%</em>
               </div>
               <div class="tc-mini-slider">
-                <span>Echo Mix</span>
+                <label for="tcDelayMix">Echo Mix</label>
                 <input class="studio-range" type="range" id="tcDelayMix" min="0" max="0.7" step="0.01" value="0">
                 <em class="mono" id="tcDelayMixVal">0%</em>
               </div>
               <div class="tc-mini-slider">
-                <span>Echo Time</span>
+                <label for="tcDelayTime">Echo Time</label>
                 <input class="studio-range" type="range" id="tcDelayTime" min="0.08" max="0.95" step="0.01" value="0.34">
                 <em class="mono" id="tcDelayTimeVal">340ms</em>
               </div>
@@ -302,22 +324,22 @@
             <div class="tc-card">
               <div class="section-title">DBFB, Tape, M/S Width &amp; Limiter</div>
               <div class="tc-mini-slider">
-                <span>DBFB Punch</span>
+                <label for="tcDbfbAmount">DBFB Punch</label>
                 <input class="studio-range" type="range" id="tcDbfbAmount" min="0" max="1" step="0.02" value="0.75">
                 <em class="mono" id="tcDbfbAmountVal">75%</em>
               </div>
               <div class="tc-mini-slider">
-                <span>Tape Drive</span>
-                <input class="studio-range" type="range" id="tcTapeDrive" min="0" max="1" step="0.01" value="0">
+                <label for="tcTapeDrive">Tape Drive</label>
+                <input class="studio-range" type="range" id="tcTapeDrive" min="0" max="1" step="0.01" value="0" data-midi-target="tapeDrive">
                 <em class="mono" id="tcTapeVal">0%</em>
               </div>
               <div class="tc-mini-slider">
-                <span>M/S Width</span>
-                <input class="studio-range" type="range" id="tcStereoWidth" min="0" max="1.8" step="0.02" value="1">
+                <label for="tcStereoWidth">M/S Width</label>
+                <input class="studio-range" type="range" id="tcStereoWidth" min="0" max="1.8" step="0.02" value="1" data-midi-target="stereoWidth">
                 <em class="mono" id="tcWidthVal">100%</em>
               </div>
               <div class="tc-mini-slider">
-                <span>Ceiling</span>
+                <label for="tcCeiling">Ceiling</label>
                 <input class="studio-range" type="range" id="tcCeiling" min="-36" max="-0.2" step="0.2" value="-1.5">
                 <em class="mono" id="tcCeilingVal">-1.5dB</em>
               </div>
@@ -326,12 +348,15 @@
                 <div class="tc-gr-track"><div class="tc-gr-fill" id="tcGrFill"></div></div>
                 <strong id="tcGrVal">0.0 dB</strong>
               </div>
-              <div class="tc-r128-row mono" title="ITU-R BS.1770-4 K-Weighted Loudness &amp; EBU Tech 3342 LRA">
+              <div class="tc-r128-row mono" title="ITU-R BS.1770-4 K-Weighted Loudness, EBU Tech 3342 LRA, Phase Correlation, Crest &amp; Live Beat/Key">
                 <div><span>M</span><strong id="tcLufsM">-∞</strong></div>
                 <div><span>S</span><strong id="tcLufsS">-∞</strong></div>
                 <div><span>I</span><strong id="tcLufsI">-∞</strong></div>
                 <div><span>LRA</span><strong id="tcLra">0.0</strong></div>
                 <div><span>dBTP</span><strong id="tcTruePeak">-∞</strong></div>
+                <div><span>CORR</span><strong id="tcCorr">+0.00</strong></div>
+                <div><span>CREST</span><strong id="tcCrest">0.0</strong></div>
+                <div class="tc-bpm-key-pill"><span>BPM·KEY</span><strong id="tcBpmKey">— · —</strong></div>
                 <button type="button" class="tc-r128-rst" id="btnResetLoudness" title="Reset Integrated LUFS, LRA &amp; True Peak">RST</button>
               </div>
             </div>
@@ -345,33 +370,47 @@
               <strong>True-Stereo Soundfield Console</strong>
               <span class="tc-sub mono">4-Ch Matrix · 0.35/0.52 Hz Chorus</span>
             </div>
-            <button type="button" class="icon-btn sm" id="btnCloseSoundfieldConsole" data-icon="close" aria-label="Close Soundfield Console"></button>
+            <div class="sfc-head-actions">
+              <button type="button" class="ghost-btn sm" id="btnSfcPopout" title="Pop Out Mastering &amp; Soundfield Console (Shift+P)">Pop Out</button>
+              <button type="button" class="icon-btn sm" id="btnCloseSoundfieldConsole" data-icon="close" aria-label="Close Soundfield Console"></button>
+            </div>
           </div>
           <div class="pill-grid" id="sfcModePills"></div>
           <p class="sfc-desc" id="sfcModeDesc">Bit-clean uncolored dry studio reference</p>
+          <div class="sfc-ir-dropzone" id="sfcIrDropzone" role="region" aria-label="Custom True-Stereo WAV Impulse Response">
+            <div class="sfc-ir-copy">
+              <strong>Custom .wav Impulse Response</strong>
+              <span class="sfc-ir-badge mono" id="sfcIrMetaBadge">Drop 1/2/4-ch .wav IR or browse</span>
+            </div>
+            <div class="sfc-ir-actions">
+              <button type="button" class="ghost-btn sm" id="btnLoadCustomIr">Load .wav</button>
+              <button type="button" class="ghost-btn sm hidden" id="btnClearCustomIr">Clear</button>
+            </div>
+            <input type="file" id="sfcIrFileInput" accept=".wav,audio/wav" hidden>
+          </div>
           <div class="tc-mini-slider">
-            <span>Decay Scale</span>
-            <input class="studio-range" type="range" id="sfcDecayScale" min="0.4" max="1.6" step="0.02" value="1.0">
+            <label for="sfcDecayScale">Decay Scale</label>
+            <input class="studio-range" type="range" id="sfcDecayScale" min="0.4" max="1.6" step="0.02" value="1.0" data-midi-target="sfDecay">
             <em class="mono" id="sfcDecayScaleVal">1.00×</em>
           </div>
           <div class="tc-mini-slider">
-            <span>Pre-Delay</span>
+            <label for="sfcPreDelay">Pre-Delay</label>
             <input class="studio-range" type="range" id="sfcPreDelay" min="0" max="160" step="1" value="26">
             <em class="mono" id="sfcPreDelayVal">26ms</em>
           </div>
           <div class="tc-mini-slider">
-            <span>Early / Late</span>
+            <label for="sfcEarlyLate">Early / Late</label>
             <input class="studio-range" type="range" id="sfcEarlyLate" min="0" max="1" step="0.02" value="0.52">
             <em class="mono" id="sfcEarlyLateVal">52%</em>
           </div>
           <div class="tc-mini-slider">
-            <span>HF Damping</span>
+            <label for="sfcHfDamping">HF Damping</label>
             <input class="studio-range" type="range" id="sfcHfDamping" min="0" max="1" step="0.02" value="0.48">
             <em class="mono" id="sfcHfDampingVal">48%</em>
           </div>
           <div class="tc-mini-slider">
-            <span>Wet / Dry</span>
-            <input class="studio-range" type="range" id="sfcWetMix" min="0" max="1" step="0.01" value="0.42">
+            <label for="sfcWetMix">Wet / Dry</label>
+            <input class="studio-range" type="range" id="sfcWetMix" min="0" max="1" step="0.01" value="0.42" data-midi-target="sfMix">
             <em class="mono" id="sfcWetMixVal">42%</em>
           </div>
         </section>
@@ -717,7 +756,7 @@
             <div class="atlas-brand-row">
               <span class="atlas-sidebar-title">Visuals Atlas</span>
               <div class="atlas-brand-actions">
-                <span class="atlas-total-num mono" id="atlasTotalCount">34</span>
+                <span class="atlas-total-num mono" id="atlasTotalCount">41</span>
                 <button type="button" class="icon-btn sm atlas-sidebar-close-btn" id="btnCloseAtlasNav" aria-label="Close suites menu" title="Close suites menu">×</button>
               </div>
             </div>
@@ -742,9 +781,9 @@
                 <div class="atlas-title-stack">
                   <div class="atlas-title-row">
                     <h2 id="atlasViewTitle">Suite Directory</h2>
-                    <span class="atlas-count-num mono" id="galleryCountBadge">34 visuals</span>
+                    <span class="atlas-count-num mono" id="galleryCountBadge">41 visuals</span>
                   </div>
-                  <p class="atlas-suite-desc" id="atlasViewDesc">Browse 11 Cinema 3D HDR flagships, 9 precision 5K shaders, and 14 reference hardware decks (526 total with archive).</p>
+                  <p class="atlas-suite-desc" id="atlasViewDesc">Browse 14 Cinema 3D HDR flagships, 9 precision 5K shaders, and 18 reference hardware decks (533 total with archive).</p>
                 </div>
               </div>
               <div class="atlas-head-chrome">
@@ -761,10 +800,10 @@
               </div>
 
               <div class="pill-grid" id="engineFilterPills" title="Filter by catalog tier">
-                <button type="button" class="mini-pill active" data-tier="all" data-eng="all">All (34)</button>
-                <button type="button" class="mini-pill" data-tier="cinema3d" data-eng="webgl">3D HDR (11)</button>
+                <button type="button" class="mini-pill active" data-tier="all" data-eng="all">All (41)</button>
+                <button type="button" class="mini-pill" data-tier="cinema3d" data-eng="webgl">3D HDR (14)</button>
                 <button type="button" class="mini-pill" data-tier="webgl2" data-eng="webgl">GLSL 5K (9)</button>
-                <button type="button" class="mini-pill" data-tier="hardware" data-eng="canvas">Decks (14)</button>
+                <button type="button" class="mini-pill" data-tier="hardware" data-eng="canvas">Decks (18)</button>
               </div>
 
               <button type="button" class="ghost-btn sm dm-archive-toggle" id="btnAtlasArchiveToggle" aria-pressed="false" title="Show or hide legacy Classic 2D Archive presets">Classic 2D Archive (492)</button>
@@ -858,9 +897,21 @@
       <div id="tabWindow" class="tab-panel"></div>
     </div>
 
+    <div class="drawer-capture-strip" role="region" aria-label="Capture Controls">
+      <button type="button" class="ghost-btn sm" id="btnCleanPng" title="Save clean 1-frame chrome-hidden full-DPR PNG snapshot (S)">Clean PNG (S)</button>
+      <label class="capture-loop-field" for="captureLoopSelect">
+        <span>Loop</span>
+        <select id="captureLoopSelect" aria-label="WebM capture loop duration">
+          <option value="0">Continuous</option>
+          <option value="4">4s Loop</option>
+          <option value="8">8s Loop</option>
+        </select>
+      </label>
+    </div>
+
     <div class="drawer-foot">
-      <button class="ghost-btn" id="btnSaveCustom">Save Preset</button>
-      <button class="ghost-btn" id="btnResetPreset">Reset Visual</button>
+      <button type="button" class="ghost-btn" id="btnSaveCustom">Save Preset</button>
+      <button type="button" class="ghost-btn" id="btnResetPreset">Reset Visual</button>
     </div>
   </aside>
 

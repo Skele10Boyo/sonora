@@ -43,6 +43,32 @@ const api = Object.freeze({
   getCloseToTray: () => ipcRenderer.invoke('sonora:get-close-to-tray'),
   setTitleBarOverlayColors: (colors) => ipcRenderer.invoke('sonora:set-titlebar-overlay', colors),
 
+  getSmtcMedia: () => ipcRenderer.invoke('sonora:get-smtc'),
+  setSmtcMock: (payload) => ipcRenderer.invoke('sonora:set-smtc-mock', payload),
+  onSmtcUpdate: (cb) => {
+    if (typeof cb !== 'function') return () => {};
+    const h = (_e, st) => cb(st);
+    ipcRenderer.on('sonora:smtc-update', h);
+    return () => ipcRenderer.removeListener('sonora:smtc-update', h);
+  },
+
+  openPopoutConsole: (opts) => ipcRenderer.invoke('sonora:open-popout-deck', opts),
+  closePopoutConsole: () => ipcRenderer.invoke('sonora:close-popout-deck'),
+  getPopoutState: () => ipcRenderer.invoke('sonora:get-popout-state'),
+  onPopoutStatus: (cb) => {
+    if (typeof cb !== 'function') return () => {};
+    const h = (_e, st) => cb(st);
+    ipcRenderer.on('sonora:popout-status', h);
+    return () => ipcRenderer.removeListener('sonora:popout-status', h);
+  },
+  sendPopoutMessage: (msg) => ipcRenderer.send('sonora:popout-message', msg),
+  onPopoutMessage: (cb) => {
+    if (typeof cb !== 'function') return () => {};
+    const h = (_e, msg) => cb(msg);
+    ipcRenderer.on('sonora:popout-message', h);
+    return () => ipcRenderer.removeListener('sonora:popout-message', h);
+  },
+
   toggleAlwaysOnTop: (value) => ipcRenderer.invoke('always-on-top', value),
   isAlwaysOnTop: () => ipcRenderer.invoke('is-always-on-top'),
   toggleFullscreen: () => ipcRenderer.invoke('toggle-fullscreen'),

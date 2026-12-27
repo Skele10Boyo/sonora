@@ -61,18 +61,23 @@ test('Optical Matrix & Diffuser Light suite registers 18 unique 3D presets wired
   }
 });
 
-test('Spectrometers & Lab Instruments suite registers 26 unique lab instruments wired to LabSpectrometerSuite', () => {
+test('Spectrometers & Lab Instruments suite registers 27 unique lab instruments (26 LabSpectrometerSuite + 1 LabR128Suite)', () => {
   const labPresets = PRESETS.filter((p) => p.category === 'Spectrometers & Lab Instruments');
-  assert.equal(labPresets.length, 26, 'Spectrometers & Lab Instruments must contain exactly 26 presets');
+  assert.equal(labPresets.length, 27, 'Spectrometers & Lab Instruments must contain exactly 27 presets');
 
   const labSrc = fs.readFileSync(path.join(rootDir, 'app', 'renderer', 'lab-spectrometer-suite.js'), 'utf8');
+  const labR128Src = fs.readFileSync(path.join(rootDir, 'app', 'renderer', 'lab-r128-suite.js'), 'utf8');
   const usedModes = new Set();
   for (const p of labPresets) {
     assert.equal(p.engine, 'canvas');
-    assert.ok(p.canvasMode.startsWith('spec-'), `expected spec-* mode for ${p.id}`);
     assert.equal(usedModes.has(p.canvasMode), false, `duplicate lab canvasMode: ${p.canvasMode}`);
     usedModes.add(p.canvasMode);
-    assert.ok(labSrc.includes(`'${p.canvasMode}'`), `lab-spectrometer-suite.js must implement ${p.canvasMode}`);
+    if (p.canvasMode.startsWith('lab-')) {
+      assert.ok(labR128Src.includes(`'${p.canvasMode}'`), `lab-r128-suite.js must implement ${p.canvasMode}`);
+    } else {
+      assert.ok(p.canvasMode.startsWith('spec-'), `expected spec-* mode for ${p.id}`);
+      assert.ok(labSrc.includes(`'${p.canvasMode}'`), `lab-spectrometer-suite.js must implement ${p.canvasMode}`);
+    }
   }
 });
 
@@ -85,10 +90,10 @@ test('GALLERY_REALMS covers 100% of PRESET_CATEGORIES with zero orphaned suites'
   assert.equal(counts.All, ALL_PRESETS.length);
   assert.equal(counts.Favorites, 2);
   assert.equal(counts.Recent, 1);
-  assert.equal(counts['Cinema 3D Showcase'], 39);
+  assert.equal(counts['Cinema 3D Showcase'], 42);
   assert.equal(counts['Optical Matrix & Diffuser Light'], 18);
   assert.equal(counts['Topographical Atlas'], 18);
-  assert.equal(counts['Spectrometers & Lab Instruments'], 26);
+  assert.equal(counts['Spectrometers & Lab Instruments'], 27);
   assert.equal(counts['3D Worlds'], WORLD_3D_PRESETS.length);
 });
 
@@ -119,10 +124,10 @@ test('filterAndSortPresets supports multi-token search, tier & archive filtering
   assert.equal(only3dWithArchive.length, WORLD_3D_PRESETS.length);
 
   const onlyCinema = filterAndSortPresets(ALL_PRESETS, { category: 'All', engineFilter: 'cinema3d' });
-  assert.equal(onlyCinema.length, 11);
+  assert.equal(onlyCinema.length, 14);
   assert.ok(onlyCinema.every((p) => p.engine === 'cinema3d'));
 
-  // Active surviving Cinema 3D + Wave 3 sound-art flagship rankings
+  // Active surviving Cinema 3D + Wave 3 & Phase 7 sound-art flagship rankings
   assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'turntable' })[0]?.id, 'cin3d-sony-turntable');
   assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Supernova' })[0]?.id, 'cin3d-supernova-pulsar');
   assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Ferrofluid Crown' })[0]?.id, 'cin3d-ferrofluid-crown');
@@ -135,6 +140,13 @@ test('filterAndSortPresets supports multi-token search, tier & archive filtering
   assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Wellenwanne' })[0]?.id, 'cin3d-wellenwanne-caustics');
   assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'XY Vector Lissajous' })[0]?.id, 'cin3d-xy-vector-oscilloscope');
   assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Synchromy' })[0]?.id, 'cin3d-synchromy-light-organ');
+  assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Chladni Monolith' })[0]?.id, 'cin3d-chladni-resonant-monolith');
+  assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Kymatics Levitator' })[0]?.id, 'cin3d-kymatics-acoustic-levitator');
+  assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Chromesthesia Harp' })[0]?.id, 'cin3d-chromesthesia-glass-harp');
+  assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'SDP-EP9ES' })[0]?.id, 'hw-sony-sdp-ep9es');
+  assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'CDP-R10' })[0]?.id, 'hw-sony-cdp-r10');
+  assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Transfer Coherence' })[0]?.id, 'lab-transfer-coherence');
+  assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'R128 Radar' })[0]?.id, 'lab-r128-radar');
 
   // Culled Cinema 3D searches remain accessible strictly with includeArchive: true
   for (const [q, id] of [

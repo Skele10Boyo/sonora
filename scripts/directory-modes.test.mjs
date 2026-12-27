@@ -30,7 +30,7 @@ test('DIRECTORY_MODES exposes all 5 new concepts plus Classic Atlas and validate
   assert.equal(normalizeDirectoryMode('nonexistent'), DEFAULT_DIRECTORY_MODE);
 });
 
-test('buildDirectoryIndex classifies 100% of 526 presets into valid nebulae, color families, and bounded XY axes', () => {
+test('buildDirectoryIndex classifies 100% of 533 presets into valid nebulae, color families, and bounded XY axes', () => {
   assert.equal(INDEX.items.length, ALL_PRESETS.length);
   const nebulaIds = new Set(CONSTELLATION_NEBULAE.map((n) => n.id));
   const validColors = new Set(['amber', 'cyan', 'emerald', 'crimson', 'mono']);

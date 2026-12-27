@@ -1,4 +1,4 @@
-// Sonora Cinema 3D — Active Showcase Scene Registry (11 Active + Lazy Archive Hook)
+// Sonora Cinema 3D — Active Showcase Scene Registry (14 Active + Lazy Archive Hook)
 // All purged builders (5 scopes + CERN LHC + Tesla Plasma + Infinity Mirror +
 // Kinetic Chandelier + Quantum Bloch + Protrude Flow Ferro) have been permanently deleted.
 
@@ -19,6 +19,9 @@ import {
   buildWellenwanneCausticsScene,
   buildXyVectorOscilloscopeScene,
   buildSynchromyLightOrganScene,
+  buildChladniResonantMonolithScene,
+  buildKymaticsAcousticLevitatorScene,
+  buildChromesthesiaGlassHarpScene,
 } from './cinema-scenes-soundart.js';
 
 function mulberry32(seed) {
@@ -722,6 +725,9 @@ export const CINEMA_SCENE_MODES = Object.freeze([
   'wellenwanne-caustics',
   'xy-vector-oscilloscope',
   'synchromy-light-organ',
+  'chladni-resonant-monolith',
+  'kymatics-acoustic-levitator',
+  'chromesthesia-glass-harp',
 ]);
 
 const ACTIVE_CINEMA_BUILDERS = {
@@ -736,6 +742,9 @@ const ACTIVE_CINEMA_BUILDERS = {
   'wellenwanne-caustics': buildWellenwanneCausticsScene,
   'xy-vector-oscilloscope': buildXyVectorOscilloscopeScene,
   'synchromy-light-organ': buildSynchromyLightOrganScene,
+  'chladni-resonant-monolith': buildChladniResonantMonolithScene,
+  'kymatics-acoustic-levitator': buildKymaticsAcousticLevitatorScene,
+  'chromesthesia-glass-harp': buildChromesthesiaGlassHarpScene,
 };
 
 const _archivedCinemaBuilders = Object.create(null);

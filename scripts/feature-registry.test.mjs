@@ -298,10 +298,10 @@ test('28-rule + All-Nixie hard purge is locked, DELETED_PRESET_REDIRECTS works, 
   const { DELETED_PRESET_REDIRECTS, resolvePresetRedirect } = await import('../app/renderer/catalog-tiers.js');
   const all = [...PRESETS, ...WORLD_3D_PRESETS];
 
-  assert.equal(all.length, 526, `Expected 526 total presets, got ${all.length}`);
-  assert.equal(all.filter((p) => p.tier === 'cinema3d').length, 11);
+  assert.equal(all.length, 533, `Expected 533 total presets, got ${all.length}`);
+  assert.equal(all.filter((p) => p.tier === 'cinema3d').length, 14);
   assert.equal(all.filter((p) => p.tier === 'webgl2').length, 9);
-  assert.equal(all.filter((p) => p.tier === 'hardware').length, 14);
+  assert.equal(all.filter((p) => p.tier === 'hardware').length, 18);
   assert.equal(all.filter((p) => p.tier === 'archive').length, 492);
 
   // Protected TEKTRONIX RSA5126B (spec-rtsa-dpx) with 512x256 DPX matrix

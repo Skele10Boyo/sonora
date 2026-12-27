@@ -95,6 +95,14 @@ const HILBERT_WEIGHTS = [
   0.48, 0.40, 0.34, 0.30, 0.22,
 ];
 
+const CHROMA_NOTE_NAMES = Object.freeze([
+  'C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B',
+]);
+const KEY_NAMES_MAJOR = Object.freeze(CHROMA_NOTE_NAMES.map((n) => `${n} maj`));
+const KEY_NAMES_MINOR = Object.freeze(CHROMA_NOTE_NAMES.map((n) => `${n} min`));
+const KK_MAJOR_PROFILE = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88];
+const KK_MINOR_PROFILE = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17];
+
 function clamp01(v) {
   if (!Number.isFinite(v)) return 0;
   return v < 0 ? 0 : (v > 1 ? 1 : v);
@@ -287,6 +295,46 @@ export class AudioBallisticsDriver {
     this._prevRawSub = 0;
     this._prevRawHigh = 0;
     this._transientLatch = null;
+    this._beatKeyLatch = null;
+    this._chroma12 = new Float32Array(12);
+    this._rawChroma12 = new Float32Array(12);
+    this._kkTemplates = new Float64Array(24 * 12);
+    for (let root = 0; root < 12; root++) {
+      let meanM = 0;
+      let meanN = 0;
+      for (let i = 0; i < 12; i++) {
+        meanM += KK_MAJOR_PROFILE[(i - root + 12) % 12];
+        meanN += KK_MINOR_PROFILE[(i - root + 12) % 12];
+      }
+      meanM /= 12;
+      meanN /= 12;
+      let normM = 0;
+      let normN = 0;
+      for (let i = 0; i < 12; i++) {
+        const vm = KK_MAJOR_PROFILE[(i - root + 12) % 12] - meanM;
+        const vn = KK_MINOR_PROFILE[(i - root + 12) % 12] - meanN;
+        this._kkTemplates[root * 12 + i] = vm;
+        this._kkTemplates[(12 + root) * 12 + i] = vn;
+        normM += vm * vm;
+        normN += vn * vn;
+      }
+      const invM = 1 / Math.sqrt(Math.max(1e-12, normM));
+      const invN = 1 / Math.sqrt(Math.max(1e-12, normN));
+      for (let i = 0; i < 12; i++) {
+        this._kkTemplates[root * 12 + i] *= invM;
+        this._kkTemplates[(12 + root) * 12 + i] *= invN;
+      }
+    }
+    this._fbPrevSub = 0;
+    this._fbLastOnsetTime = -1;
+    this._fbIntervals = new Float32Array(8);
+    this._fbIntervalIdx = 0;
+    this._fbIntervalCount = 0;
+    this._fbBpm = 0;
+    this._fbBeatPhase = 0;
+    this._fbDownbeatPulse = 0;
+    this._fbBeatConf = 0;
+    this._fbCurrentKey24 = 0;
 
     // Pre-allocated state structure (zero GC per frame)
     this.state = {
@@ -328,6 +376,17 @@ export class AudioBallisticsDriver {
       bands64: this._bands64,
       peaks64: this._peaks64,
       transients64: this._transients64,
+      // Beat/BPM/Phase & Krumhansl-Kessler Key/Chroma intelligence (zero allocations)
+      bpm: 0,
+      beatPhase: 0,
+      downbeatPulse: 0,
+      beatConfidence: 0,
+      keyIndex: 0,
+      keyMode: 'major',
+      keyName: 'C maj',
+      keyConfidence: 0,
+      keyHueDeg: 0,
+      chroma12: this._chroma12,
     };
   }
 
@@ -338,6 +397,11 @@ export class AudioBallisticsDriver {
   attachTransientLatch(latch) {
     this._transientLatch = latch && typeof latch.consumeFrame === 'function' ? latch : null;
     return this._transientLatch;
+  }
+
+  attachBeatKeyLatch(latch) {
+    this._beatKeyLatch = latch && typeof latch.consumeFrame === 'function' ? latch : null;
+    return this._beatKeyLatch;
   }
 
   setResponseMode(mode) {
@@ -386,6 +450,15 @@ export class AudioBallisticsDriver {
     s.fastTransient = 0;
     s.punchGroove = 0.24;
     s.macroEnvelope = 0.22;
+    s.bpm = 0;
+    s.beatPhase = 0;
+    s.downbeatPulse = 0;
+    s.beatConfidence = 0;
+    s.keyIndex = 0;
+    s.keyMode = 'major';
+    s.keyName = 'C maj';
+    s.keyConfidence = 0;
+    s.keyHueDeg = 0;
     this._subAvg = 0.2;
     this._highAvg = 0.14;
     this._shockCooldown = 0;
@@ -399,8 +472,21 @@ export class AudioBallisticsDriver {
     this._peakHold64.fill(0);
     this._transients64.fill(0);
     this._prevBands64.fill(0);
+    this._chroma12.fill(0);
+    this._rawChroma12.fill(0);
+    this._fbPrevSub = 0;
+    this._fbLastOnsetTime = -1;
+    this._fbIntervals.fill(0);
+    this._fbIntervalIdx = 0;
+    this._fbIntervalCount = 0;
+    this._fbBpm = 0;
+    this._fbBeatPhase = 0;
+    this._fbDownbeatPulse = 0;
+    this._fbBeatConf = 0;
+    this._fbCurrentKey24 = 0;
     this._hasPrevSpec = false;
     this._transientLatch?.reset?.();
+    this._beatKeyLatch?.reset?.();
   }
 
   update(audioData, rawDt = 0.01667) {
@@ -676,6 +762,167 @@ export class AudioBallisticsDriver {
     s.simRate = 1.0 + clampedBoost;
     s.simTime += dt * s.simRate;
     s.slowTime += dt * (0.35 + s.macroEnvelope * 0.5);
+
+    // Beat/BPM/Phase & Krumhansl-Kessler Key/Chroma (zero allocations; deterministic ignores live latch)
+    let bkLatched = null;
+    if (audioData?.deterministic !== true && this._beatKeyLatch) {
+      const candidate = this._beatKeyLatch.consumeFrame();
+      if (candidate && candidate.active) bkLatched = candidate;
+    }
+
+    const ch = this._chroma12;
+    if (bkLatched) {
+      s.bpm = Number.isFinite(bkLatched.bpm) ? bkLatched.bpm : 0;
+      s.beatPhase = clamp01(bkLatched.beatPhase);
+      s.downbeatPulse = clamp01(bkLatched.downbeatPulse);
+      s.beatConfidence = clamp01(bkLatched.beatConfidence);
+      const ki = Number.isFinite(bkLatched.keyIndex) ? (((bkLatched.keyIndex | 0) % 12) + 12) % 12 : 0;
+      const isMin = bkLatched.keyMode === 'minor';
+      s.keyIndex = ki;
+      s.keyMode = isMin ? 'minor' : 'major';
+      s.keyName = isMin ? KEY_NAMES_MINOR[ki] : KEY_NAMES_MAJOR[ki];
+      s.keyConfidence = clamp01(bkLatched.keyConfidence);
+      s.keyHueDeg = Number.isFinite(bkLatched.keyHueDeg) ? (((bkLatched.keyHueDeg % 360) + 360) % 360) : ((ki * 30) % 360);
+      const srcCh = bkLatched.chroma12;
+      if (srcCh && srcCh.length >= 12) {
+        for (let i = 0; i < 12; i++) ch[i] = clamp01(srcCh[i]);
+      }
+    } else {
+      // Zero-GC deterministic FFT-bin chroma + bass-onset fallback
+      const rawCh = this._rawChroma12;
+      for (let i = 0; i < 12; i++) rawCh[i] = 0;
+
+      if (specLen >= 16) {
+        const sr = Number.isFinite(Number(audioData?.sampleRate)) && Number(audioData.sampleRate) >= 8000
+          ? Number(audioData.sampleRate)
+          : 48000;
+        const binHz = (sr * 0.5) / specLen;
+        const maxBin = Math.min(specLen - 1, Math.ceil(1200 / Math.max(1e-3, binHz)));
+        for (let b = 1; b <= maxBin; b++) {
+          const hzVal = b * binHz;
+          if (hzVal < 65.0) continue;
+          const mag = clamp01(spec ? spec[b] : freqMain[b] / 255);
+          if (mag < 0.01) continue;
+          const midi = Math.round(69 + 12 * Math.log2(hzVal / 440));
+          const pc = ((midi % 12) + 12) % 12;
+          rawCh[pc] += mag;
+        }
+      }
+
+      let rawMax = 0;
+      for (let i = 0; i < 12; i++) {
+        if (rawCh[i] > rawMax) rawMax = rawCh[i];
+      }
+      if (rawMax > 0.02) {
+        const invMax = 1 / rawMax;
+        const cAlpha = 1 - Math.exp(-6.0 * dt);
+        let cMean = 0;
+        for (let i = 0; i < 12; i++) {
+          ch[i] += (rawCh[i] * invMax - ch[i]) * cAlpha;
+          cMean += ch[i];
+        }
+        cMean /= 12;
+        let cVar = 0;
+        for (let i = 0; i < 12; i++) {
+          const d = ch[i] - cMean;
+          cVar += d * d;
+        }
+        const cNorm = Math.sqrt(cVar);
+        if (cNorm > 1e-6) {
+          const invNorm = 1 / cNorm;
+          const tmpl = this._kkTemplates;
+          let bestKey = 0;
+          let bestCorr = -2;
+          let secondCorr = -2;
+          let curCorr = -2;
+          for (let k = 0; k < 24; k++) {
+            const off = k * 12;
+            let dot = 0;
+            for (let i = 0; i < 12; i++) {
+              dot += (ch[i] - cMean) * invNorm * tmpl[off + i];
+            }
+            if (k === this._fbCurrentKey24) curCorr = dot;
+            if (dot > bestCorr) {
+              secondCorr = bestCorr;
+              bestCorr = dot;
+              bestKey = k;
+            } else if (dot > secondCorr) {
+              secondCorr = dot;
+            }
+          }
+          if (bestKey !== this._fbCurrentKey24 && (s.keyConfidence < 0.15 || bestCorr > curCorr + 0.05)) {
+            this._fbCurrentKey24 = bestKey;
+            s.keyIndex = bestKey % 12;
+            const isMin = bestKey >= 12;
+            s.keyMode = isMin ? 'minor' : 'major';
+            s.keyName = isMin ? KEY_NAMES_MINOR[s.keyIndex] : KEY_NAMES_MAJOR[s.keyIndex];
+            s.keyHueDeg = (s.keyIndex * 30) % 360;
+          }
+          const confTarget = clamp01(Math.max(0, bestCorr) * 0.72 + Math.max(0, bestCorr - Math.max(-1, secondCorr)) * 1.4);
+          s.keyConfidence += (confTarget - s.keyConfidence) * (1 - Math.exp(-4.0 * dt));
+        }
+      } else {
+        const chDecay = Math.exp(-3.5 * dt);
+        for (let i = 0; i < 12; i++) ch[i] *= chDecay;
+        s.keyConfidence *= Math.exp(-2.0 * dt);
+        if (s.keyConfidence < 0.005) s.keyConfidence = 0;
+      }
+
+      // Bass-onset fallback for beat/BPM/phase
+      const subJump = rawSub - this._fbPrevSub;
+      this._fbPrevSub = rawSub;
+      const pulseDecay = Math.exp(-dt / 0.090);
+      this._fbDownbeatPulse *= pulseDecay;
+      if (this._fbDownbeatPulse < 0.002) this._fbDownbeatPulse = 0;
+
+      if (subJump > 0.08 && rawSub > 0.25 && (this._fbLastOnsetTime < 0 || s.time - this._fbLastOnsetTime > 0.26)) {
+        if (this._fbLastOnsetTime >= 0) {
+          const interval = s.time - this._fbLastOnsetTime;
+          if (interval >= 0.26 && interval <= 1.25) {
+            this._fbIntervals[this._fbIntervalIdx] = interval;
+            this._fbIntervalIdx = (this._fbIntervalIdx + 1) & 7;
+            if (this._fbIntervalCount < 8) this._fbIntervalCount++;
+            if (this._fbIntervalCount >= 2) {
+              let sumInt = 0;
+              for (let i = 0; i < this._fbIntervalCount; i++) sumInt += this._fbIntervals[i];
+              const avgInt = sumInt / this._fbIntervalCount;
+              let estBpm = 60 / avgInt;
+              while (estBpm < 60) estBpm *= 2;
+              while (estBpm > 185) estBpm /= 2;
+              this._fbBpm = this._fbBpm > 0 ? (this._fbBpm * 0.72 + estBpm * 0.28) : estBpm;
+              // Variance-based confidence
+              let varSum = 0;
+              for (let i = 0; i < this._fbIntervalCount; i++) {
+                const d = this._fbIntervals[i] - avgInt;
+                varSum += d * d;
+              }
+              const std = Math.sqrt(varSum / this._fbIntervalCount);
+              this._fbBeatConf = clamp01(1 - (std / Math.max(0.08, avgInt)) * 2.5);
+            }
+          }
+        }
+        this._fbLastOnsetTime = s.time;
+        this._fbDownbeatPulse = 1.0;
+        this._fbBeatPhase = 0;
+      } else if (this._fbBpm >= 60 && !isSilentFrame) {
+        this._fbBeatPhase += (this._fbBpm / 60) * dt;
+        if (this._fbBeatPhase >= 1.0) {
+          this._fbBeatPhase -= Math.floor(this._fbBeatPhase);
+          this._fbDownbeatPulse = 1.0;
+        }
+      } else if (isSilentFrame) {
+        this._fbBeatConf *= Math.exp(-1.5 * dt);
+        if (this._fbBeatConf < 0.005) this._fbBeatConf = 0;
+      }
+
+      const providedBpm = Number(audioData?.bpm);
+      s.bpm = (this._fbBpm >= 60)
+        ? this._fbBpm
+        : (Number.isFinite(providedBpm) && providedBpm >= 0 ? Math.min(260, providedBpm) : 0);
+      s.beatPhase = clamp01(this._fbBeatPhase);
+      s.downbeatPulse = clamp01(this._fbDownbeatPulse);
+      s.beatConfidence = clamp01(this._fbBeatConf);
+    }
 
     return s;
   }

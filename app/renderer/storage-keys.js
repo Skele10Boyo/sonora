@@ -28,6 +28,8 @@ export const SONORA_STORAGE_KEYS = Object.freeze({
   SHOW_EQ_LINE: 'sonora.showEqLine',
   EQ_AUTO_GAIN: 'sonora.eqAutoGain',
   EQ_ADAPTIVE_Q: 'sonora.eqAdaptiveQ',
+  CAL_EQ_PROFILE: 'sonora.calEqProfile',
+  CAL_EQ_BYPASS: 'sonora.calEqBypass',
   SURF_PITCH: 'sonora.surfPitch',
   SOOTHE_DEPTH: 'sonora.sootheDepth',
 
@@ -76,6 +78,8 @@ export const SONORA_STORAGE_KEYS = Object.freeze({
   STAGE_BLOOM: 'sonora.stageBloom',
   COLOR_TINT_HEX: 'sonora.colorTintHex',
   COLOR_TINT_STRENGTH: 'sonora.colorTintStrength',
+  SMTC_AUTO_TINT: 'sonora.smtcAutoTint',
+  CAPTURE_LOOP_SEC: 'sonora.captureLoopSec',
   LOUPE: 'sonora.loupe',
   PERF_HUD: 'sonora.perfHud',
   KEEP_AWAKE: 'sonora.keepAwake',

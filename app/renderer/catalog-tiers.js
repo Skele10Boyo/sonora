@@ -194,6 +194,14 @@ export const PRESET_SEARCH_ALIASES = Object.freeze({
   'cin3d-wellenwanne-caustics': 'wellenwanne nicolai carsten wave basin caustics mercury transducer ripple lfo',
   'cin3d-xy-vector-oscilloscope': 'lissajous xy vector oscilloscope fenderson jerobeam phosphor crt beam phase dwell',
   'cin3d-synchromy-light-organ': 'synchromy mclaren norman optical soundtrack light organ barcode matrix 64-band',
+  // Phase 7 — Sound-Art v2 Flagships, Heritage Sony ES Decks & Lab Instruments
+  'cin3d-chladni-resonant-monolith': 'chladni monolith resonant glass monolith smoked glass eigenmode nodal photonic laser',
+  'cin3d-kymatics-acoustic-levitator': 'kymatics levitator ultrasonic acoustic levitator gorkov droplet transducer standing wave',
+  'cin3d-chromesthesia-glass-harp': 'chromesthesia harp optical glass harp prism blade caustic ribbon pitch class chroma dispersion',
+  'hw-sony-sdp-ep9es': 'sdp-ep9es sony sdp ep9es surround processor digital cinema sound vectorscope rosewood es',
+  'hw-sony-cdp-r10': 'cdp-r10 sony cdp r10 reference transport dac dual mono optical disc sapphire vfd',
+  'lab-transfer-coherence': 'transfer coherence 1/12 oct apx magnitude phase group delay bode dual channel analyzer',
+  'lab-r128-radar': 'r128 radar ebu r128 bs.1770 loudness radar goniometer lissajous correlation true peak crest',
 });
 
 // Phase 0 + Phase 2 ruthless cull: 28 static/landscape/heavy/fake-3D/weak Cinema 3D scenes demoted to archive
@@ -638,6 +646,9 @@ export function classifyPhysicalScaleTier(preset) {
     || preset.id === 'cin3d-wellenwanne-caustics'
     || preset.id === 'cin3d-xy-vector-oscilloscope'
     || preset.id === 'cin3d-synchromy-light-organ'
+    || preset.id === 'cin3d-chladni-resonant-monolith'
+    || preset.id === 'cin3d-kymatics-acoustic-levitator'
+    || preset.id === 'cin3d-chromesthesia-glass-harp'
   ) {
     return 3;
   }
@@ -710,6 +721,9 @@ export function computePresetQualityScore(preset, tier) {
     if (preset.id === 'cin3d-wellenwanne-caustics') return 9.9;
     if (preset.id === 'cin3d-xy-vector-oscilloscope') return 9.9;
     if (preset.id === 'cin3d-synchromy-light-organ') return 9.9;
+    if (preset.id === 'cin3d-chladni-resonant-monolith') return 9.9;
+    if (preset.id === 'cin3d-kymatics-acoustic-levitator') return 9.9;
+    if (preset.id === 'cin3d-chromesthesia-glass-harp') return 9.9;
     if (preset.id === 'cin3d-caldera-infrasound') return 9.8;
     if (preset.id === 'cin3d-neon-rain') return 9.8;
     if (preset.id === 'cin3d-iceland-aurora') return 9.8;
@@ -757,6 +771,8 @@ export function computePresetQualityScore(preset, tier) {
     return 8.5;
   }
   if (tier === TIER_HARDWARE) {
+    if (preset.id === 'hw-sony-sdp-ep9es' || preset.id === 'hw-sony-cdp-r10') return 9.3;
+    if (preset.id === 'lab-transfer-coherence' || preset.id === 'lab-r128-radar') return 9.2;
     const cat = preset.category || '';
     if (cat === 'Flagship Hi-Fi Decks' || cat === 'Hardware Decks') return 9.2;
     if (cat === 'Mastering Equalizers' || cat === 'Mastering') return 9.1;
@@ -1020,6 +1036,9 @@ export function buildTierAuditReport(allPresets = []) {
     { batch: 'Phase 4 Wave 3 (Sound-Art Kinetic Flagships)', queueSlot: 1, legacyId: null, cinema3dId: 'cin3d-wellenwanne-caustics', status: 'completed' },
     { batch: 'Phase 4 Wave 3 (Sound-Art Kinetic Flagships)', queueSlot: 2, legacyId: null, cinema3dId: 'cin3d-xy-vector-oscilloscope', status: 'completed' },
     { batch: 'Phase 4 Wave 3 (Sound-Art Kinetic Flagships)', queueSlot: 4, legacyId: null, cinema3dId: 'cin3d-synchromy-light-organ', status: 'completed' },
+    { batch: 'Phase 7 (Sound-Art v2 Flagships)', queueSlot: 1, legacyId: null, cinema3dId: 'cin3d-chladni-resonant-monolith', status: 'completed' },
+    { batch: 'Phase 7 (Sound-Art v2 Flagships)', queueSlot: 2, legacyId: null, cinema3dId: 'cin3d-kymatics-acoustic-levitator', status: 'completed' },
+    { batch: 'Phase 7 (Sound-Art v2 Flagships)', queueSlot: 3, legacyId: null, cinema3dId: 'cin3d-chromesthesia-glass-harp', status: 'completed' },
   ].map((entry) => ({
     ...entry,
     name: byId.get(entry.cinema3dId)?.name || trackDFallbackMeta[entry.cinema3dId]?.name || entry.cinema3dId,
@@ -1027,7 +1046,7 @@ export function buildTierAuditReport(allPresets = []) {
   }));
 
   return {
-    generatedAt: '2026-12-25',
+    generatedAt: '2026-12-27',
     totalPresets: allPresets.length,
     tiers: {
       cinema3d: {

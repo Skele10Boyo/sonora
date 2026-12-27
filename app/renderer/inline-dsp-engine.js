@@ -196,6 +196,8 @@ const SOUNDFIELD_ALIASES = Object.freeze({
   studio: 'studio',
   plate: 'studio',
   room: 'studio',
+  custom: 'custom',
+  ir: 'custom',
 });
 
 export function normalizeSoundfieldMode(modeId) {
@@ -1129,6 +1131,12 @@ export class InlineDspEngine {
 
     this.masteringKernel = new MasteringDspKernel(this.sampleRate);
 
+    this._customIr = null;
+    this._customIrMeta = null;
+    this._customIrVersion = 0;
+    this._calProfile = null;
+    this.calBypass = false;
+
     this._irCache = new Map();
     this._bufferCache = new Map();
     this._limiterCurve = makeSoftKneeLimiterCurve(4097, SAFETY_CEILING_LINEAR);
@@ -1138,6 +1146,7 @@ export class InlineDspEngine {
     this.output = null;
     this.preBypassTap = null;
     this.limiterShaper = null;
+    this._sfSplitter = null;
     this._sfSlots = null;
     this._activeSlot = 0;
   }
@@ -1152,6 +1161,17 @@ export class InlineDspEngine {
 
   getImpulse(modeId = this.soundfield, roomSizeOrOpts = undefined) {
     const mode = normalizeSoundfieldMode(modeId);
+    if (mode === 'custom') {
+      if (this._customIr) return this._customIr;
+      const empty = new Float32Array(0);
+      return {
+        ll: empty, lr: empty, rl: empty, rr: empty,
+        left: empty, right: empty,
+        sampleRate: this.sampleRate,
+        mode: 'custom',
+        durationSec: 0,
+      };
+    }
     const opts = roomSizeOrOpts === undefined
       ? {
         decayScale: this.decayScale,
@@ -1177,6 +1197,18 @@ export class InlineDspEngine {
     const mode = normalizeSoundfieldMode(modeId);
     if (mode === 'off') return null;
     const sr = ctx.sampleRate || this.sampleRate;
+    if (mode === 'custom') {
+      if (!this._customIr || !this._customIr.left.length) return null;
+      const key = `custom:${sr}:v${this._customIrVersion}`;
+      let buf = this._bufferCache.get(key);
+      if (!buf) {
+        buf = ctx.createBuffer(2, Math.max(2, this._customIr.left.length), sr);
+        buf.getChannelData(0).set(this._customIr.left);
+        buf.getChannelData(1).set(this._customIr.right);
+        this._bufferCache.set(key, buf);
+      }
+      return buf;
+    }
     const opts = roomSizeOrOpts === undefined
       ? {
         decayScale: this.decayScale,
@@ -1200,6 +1232,121 @@ export class InlineDspEngine {
     return buf;
   }
 
+  _clearCustomCaches() {
+    for (const key of this._bufferCache.keys()) {
+      if (key.startsWith('custom:')) this._bufferCache.delete(key);
+    }
+    for (const key of _irSpectrumCache.keys()) {
+      if (key.startsWith('custom:')) _irSpectrumCache.delete(key);
+    }
+  }
+
+  setCustomImpulse(irData, meta = {}) {
+    if (!irData) return this.clearCustomImpulse();
+    const llSrc = irData.ll || irData.left;
+    const rrSrc = irData.rr || irData.right || llSrc;
+    if (!llSrc || !llSrc.length) {
+      throw new Error('Invalid custom impulse response: empty channel data.');
+    }
+    const len = llSrc.length;
+    const ll = new Float32Array(len);
+    const rr = new Float32Array(len);
+    const lr = new Float32Array(len);
+    const rl = new Float32Array(len);
+    const left = new Float32Array(len);
+    const right = new Float32Array(len);
+    ll.set(llSrc.subarray(0, len));
+    rr.set(rrSrc.subarray(0, Math.min(len, rrSrc.length)));
+    let hasCrossEnergy = false;
+    if (irData.lr && irData.lr.length) {
+      lr.set(irData.lr.subarray(0, Math.min(len, irData.lr.length)));
+      for (let i = 0; i < lr.length; i++) if (Math.abs(lr[i]) > 1e-7) { hasCrossEnergy = true; break; }
+    }
+    if (irData.rl && irData.rl.length) {
+      rl.set(irData.rl.subarray(0, Math.min(len, irData.rl.length)));
+      if (!hasCrossEnergy) {
+        for (let i = 0; i < rl.length; i++) if (Math.abs(rl[i]) > 1e-7) { hasCrossEnergy = true; break; }
+      }
+    }
+    if (irData.left && irData.right && irData.left.length >= len && irData.right.length >= len) {
+      left.set(irData.left.subarray(0, len));
+      right.set(irData.right.subarray(0, len));
+    } else {
+      for (let i = 0; i < len; i++) {
+        left[i] = ll[i] + 0.5 * rl[i];
+        right[i] = rr[i] + 0.5 * lr[i];
+      }
+    }
+    const sr = Number(irData.sampleRate) || this.sampleRate;
+    const isTrueStereo4Ch = Boolean(irData.isTrueStereo4Ch || hasCrossEnergy);
+    this._customIr = {
+      ll,
+      lr,
+      rl,
+      rr,
+      left,
+      right,
+      sampleRate: sr,
+      mode: 'custom',
+      isTrueStereo4Ch,
+      numChannels: irData.numChannels || (isTrueStereo4Ch ? 4 : 2),
+      durationSec: irData.durationSec || (len / sr),
+      rt60Sec: irData.rt60Sec ?? 0,
+      peakLinear: irData.peakLinear ?? 0,
+      peakDb: irData.peakDb ?? -120,
+      normGainDb: irData.normGainDb ?? 0,
+    };
+    this._customIrVersion++;
+    this._customIrMeta = {
+      name: String(meta?.name || irData.name || 'Custom IR'),
+      sampleRate: sr,
+      numChannels: this._customIr.numChannels,
+      isTrueStereo4Ch,
+      durationSec: this._customIr.durationSec,
+      rt60Sec: this._customIr.rt60Sec,
+      peakLinear: this._customIr.peakLinear,
+      peakDb: this._customIr.peakDb,
+      normGainDb: this._customIr.normGainDb,
+      version: this._customIrVersion,
+    };
+    this._clearCustomCaches();
+    return this.getCustomImpulseMeta();
+  }
+
+  clearCustomImpulse() {
+    this._customIr = null;
+    this._customIrMeta = null;
+    this._customIrVersion++;
+    this._clearCustomCaches();
+    if (this.soundfield === 'custom') {
+      this.setSoundfield('off');
+    }
+    return null;
+  }
+
+  getCustomImpulseMeta() {
+    return this._customIrMeta ? { ...this._customIrMeta } : null;
+  }
+
+  setCalibrationProfile(profile) {
+    const valid = profile && profile.ok !== false && Array.isArray(profile.filters) && profile.filters.length > 0;
+    this._calProfile = valid ? profile : null;
+    this.masteringKernel.setCalibrationProfile(this._calProfile);
+    return Boolean(this._calProfile);
+  }
+
+  clearCalibrationProfile() {
+    this._calProfile = null;
+    this.masteringKernel.clearCalibrationProfile();
+    return false;
+  }
+
+  setCalibrationBypass(on) {
+    this.calBypass = Boolean(on);
+    this.masteringKernel.setCalibrationBypass(this.calBypass);
+    return this.calBypass;
+  }
+
   makeSoftKneeLimiterCurve(length = 4097) {
     if (length === 4097) return this._limiterCurve;
     return makeSoftKneeLimiterCurve(length, SAFETY_CEILING_LINEAR);
@@ -1214,38 +1361,64 @@ export class InlineDspEngine {
     this.output = outputNode;
 
     if (!ctx || !inputNode || !outputNode) return this;
-    const convA = ctx.createConvolver();
-    const convB = ctx.createConvolver();
-    convA.normalize = false;
-    convB.normalize = false;
-    const gainA = ctx.createGain();
-    const gainB = ctx.createGain();
-    gainA.gain.value = 0;
-    gainB.gain.value = 0;
+    const hasSplitMerge = typeof ctx.createChannelSplitter === 'function' && typeof ctx.createChannelMerger === 'function';
+    this._sfSplitter = hasSplitMerge ? ctx.createChannelSplitter(2) : null;
+
+    const makeSlot = () => {
+      const convL = ctx.createConvolver();
+      const convR = hasSplitMerge ? ctx.createConvolver() : null;
+      convL.normalize = false;
+      if (convR) convR.normalize = false;
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      if (wetTargetNode) {
+        if (this._sfSplitter && convR) {
+          this._sfSplitter.connect(convL, 0);
+          this._sfSplitter.connect(convR, 1);
+          convL.connect(gain);
+          convR.connect(gain);
+        } else {
+          convL.connect(gain);
+        }
+        gain.connect(wetTargetNode);
+      }
+      return { conv: convL, convL, convR, gain, mode: 'off' };
+    };
 
     const limiterShaper = ctx.createWaveShaper();
     limiterShaper.oversample = '2x';
     limiterShaper.curve = this.makeSoftKneeLimiterCurve(4097);
     this.limiterShaper = limiterShaper;
 
-    this._sfSlots = [
-      { conv: convA, gain: gainA, mode: 'off' },
-      { conv: convB, gain: gainB, mode: 'off' },
-    ];
-    if (wetTargetNode) {
-      convA.connect(gainA);
-      convB.connect(gainB);
-      gainA.connect(wetTargetNode);
-      gainB.connect(wetTargetNode);
-    }
+    this._sfSlots = [makeSlot(), makeSlot()];
     return this;
+  }
+
+  _buildTrueStereoSlotBuffers(ctx, ir) {
+    const sr = ctx.sampleRate || this.sampleRate;
+    const len = Math.max(2, ir.ll.length);
+    const hasCross = Boolean(ir.isTrueStereo4Ch);
+    if (!hasCross) {
+      const stereo = ctx.createBuffer(2, len, sr);
+      stereo.getChannelData(0).set(ir.left);
+      stereo.getChannelData(1).set(ir.right);
+      return { bufL: stereo, bufR: null };
+    }
+    // Feed ChannelSplitter(2) -> convL [LL, LR] + convR [RL, RR]
+    const bufL = ctx.createBuffer(2, len, sr);
+    bufL.getChannelData(0).set(ir.ll);
+    bufL.getChannelData(1).set(ir.lr);
+    const bufR = ctx.createBuffer(2, len, sr);
+    bufR.getChannelData(0).set(ir.rl);
+    bufR.getChannelData(1).set(ir.rr);
+    return { bufL, bufR };
   }
 
   setSoundfield(modeId) {
     const mode = normalizeSoundfieldMode(modeId);
     this.soundfield = mode;
     const profile = SOUNDFIELD_ACOUSTIC_PROFILES[mode];
-    if (profile && mode !== 'off' && this.preDelayMs === null) {
+    if (profile && mode !== 'off' && mode !== 'custom' && this.preDelayMs === null) {
       this.earlyLateBalance = profile.earlyLateDefault ?? this.earlyLateBalance;
       this.hfDamping = profile.hfDampingDefault ?? this.hfDamping;
     }
@@ -1254,9 +1427,10 @@ export class InlineDspEngine {
       const prevSlot = this._sfSlots[this._activeSlot];
       const nextSlot = this._sfSlots[nextSlotIdx];
       const now = this.ctx.currentTime;
-      const fadeSec = 0.035;
+      const fadeSec = 0.045;
 
-      if (mode === 'off') {
+      const noCustom = mode === 'custom' && !this._customIr;
+      if (mode === 'off' || noCustom) {
         prevSlot.gain.gain.cancelScheduledValues(now);
         prevSlot.gain.gain.setTargetAtTime(0, now, fadeSec * 0.35);
         nextSlot.gain.gain.cancelScheduledValues(now);
@@ -1264,8 +1438,22 @@ export class InlineDspEngine {
         prevSlot.mode = 'off';
         nextSlot.mode = 'off';
       } else {
-        const buf = this.getAudioBuffer(this.ctx, mode);
-        if (buf) nextSlot.conv.buffer = buf;
+        if (nextSlot.convR && this._sfSplitter) {
+          const ir = this.getImpulse(mode);
+          if (ir && ir.ll && ir.ll.length) {
+            const { bufL, bufR } = this._buildTrueStereoSlotBuffers(this.ctx, ir);
+            nextSlot.convL.buffer = bufL;
+            if (bufR) {
+              nextSlot.convR.buffer = bufR;
+            } else {
+              const silent = this.ctx.createBuffer(1, 2, this.ctx.sampleRate || this.sampleRate);
+              nextSlot.convR.buffer = silent;
+            }
+          }
+        } else {
+          const buf = this.getAudioBuffer(this.ctx, mode);
+          if (buf) nextSlot.conv.buffer = buf;
+        }
         nextSlot.mode = mode;
         const steps = 8;
         const curveIn = new Float32Array(steps);
@@ -1511,6 +1699,9 @@ export class InlineDspEngine {
       graphicEq10: [...this.graphicEq10],
       parametricEq4: this.parametricEq4.map((b) => ({ ...b })),
       eqBypass: this.eqBypass,
+      calProfileActive: Boolean(this._calProfile),
+      calBypass: this.calBypass,
+      customIrMeta: this.getCustomImpulseMeta(),
       dbfb: this.dbfb,
       dbfbFreq: this.dbfbFreq,
       dbfbAmount: this.dbfbAmount,
@@ -1532,7 +1723,8 @@ export class InlineDspEngine {
   /**
    * Deterministic offline true-stereo DSP processor using 4-channel FFT overlap-add convolution,
    * quadrature LFO tail modulation (0.35 Hz / 0.52 Hz), 5-band parametric + 10-band ISO graphic +
-   * 4-band mastering EQ, Sony DBFB dynamic bass, DSEE air shelf, M/S width, and brickwall limiter.
+   * 4-band mastering EQ, AutoEQ calibration bank, Sony DBFB dynamic bass, DSEE air shelf,
+   * M/S width, and brickwall limiter.
    */
   processOffline(inputL, inputR, opts = {}) {
     const sr = Number(opts.sampleRate) || this.sampleRate || 48000;
@@ -1591,6 +1783,32 @@ export class InlineDspEngine {
       }
     }
 
+    // 1b. Dedicated AutoEQ Calibration bank (orthogonal to eqBypass; bypassed only by calBypass or abDry)
+    const calBypass = opts.calBypass !== undefined ? Boolean(opts.calBypass) : this.calBypass;
+    if (this._calProfile && !calBypass && Array.isArray(this._calProfile.filters)) {
+      const preDb = Number.isFinite(Number(this._calProfile.preampDb))
+        ? Math.max(-24, Math.min(12, Number(this._calProfile.preampDb)))
+        : 0;
+      if (Math.abs(preDb) > 1e-4) {
+        const preLin = Math.pow(10, preDb / 20);
+        for (let i = 0; i < len; i++) {
+          outL[i] *= preLin;
+          outR[i] *= preLin;
+        }
+      }
+      let calCount = 0;
+      for (let b = 0; b < this._calProfile.filters.length && calCount < 10; b++) {
+        const bd = this._calProfile.filters[b];
+        if (!bd || bd.enabled === false) continue;
+        calCount++;
+        const g = Number(bd.gainDb !== undefined ? bd.gainDb : bd.gain);
+        if (!Number.isFinite(g) || Math.abs(g) <= 1e-4) continue;
+        const c = computeRbjCoeffs(bd.type || 'peaking', bd.freq, bd.q, g, sr);
+        applyBiquadInPlace(outL, c);
+        applyBiquadInPlace(outR, c);
+      }
+    }
+
     // 2. Sony DBFB dynamic bass contour (+5.5 dB shelf/peak + gentle even-harmonic sub warmth)
     if (this.dbfb) {
       const cDbfb = computeRbjCoeffs('peaking', this.dbfbFreq, 1.15, 5.5, sr);
@@ -1608,7 +1826,16 @@ export class InlineDspEngine {
     // 4. Dry/wet true-stereo 4-channel (LL, LR, RL, RR) FFT overlap-add convolution + quadrature chorus modulation
     const sfMode = normalizeSoundfieldMode(opts.soundfield !== undefined ? opts.soundfield : this.soundfield);
     const sfMix = Math.max(0, Math.min(1, opts.soundfieldMix !== undefined ? Number(opts.soundfieldMix) : this.soundfieldMix));
-    if (sfMode !== 'off' && sfMix > 1e-4) {
+    if (sfMode === 'custom' && sfMix > 1e-4 && this._customIr && this._customIr.ll.length > 0) {
+      const cacheKey = `custom:${sr}:v${this._customIrVersion}`;
+      const { wetL, wetR } = fftConvolveTrueStereo(outL, outR, this._customIr, len, cacheKey);
+      const dryGain = Math.cos(sfMix * Math.PI * 0.36);
+      const wetGain = Math.sin(sfMix * Math.PI * 0.5) * 1.18;
+      for (let i = 0; i < len; i++) {
+        outL[i] = outL[i] * dryGain + wetL[i] * wetGain;
+        outR[i] = outR[i] * dryGain + wetR[i] * wetGain;
+      }
+    } else if (sfMode !== 'off' && sfMode !== 'custom' && sfMix > 1e-4) {
       const acOpts = opts.roomSize !== undefined
         ? opts.roomSize
         : {

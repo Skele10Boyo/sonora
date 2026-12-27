@@ -21,6 +21,7 @@ const {
   validateWindowBounds,
   createWindowsAudioEndpointManager,
 } = require('./windows-audio-endpoints.cjs');
+const { createSmtcBridge } = require('./smtc-bridge.cjs');
 
 const APP_ROOT = path.resolve(__dirname, '..');
 const PACKAGE_ROOT = path.resolve(APP_ROOT, '..');
@@ -143,6 +144,8 @@ if (isRestoreAudioCli) {
   ]);
 
   let win = null;
+  let popoutWin = null;
+  let popoutOnSecondary = false;
   let tray = null;
   let miniState = null;
   let ghostMode = false;
@@ -419,6 +422,157 @@ if (isRestoreAudioCli) {
     } catch {}
   }
 
+  function broadcastSmtcUpdate(state) {
+    if (win && !win.isDestroyed()) {
+      try {
+        win.webContents.send('sonora:smtc-update', state);
+      } catch {}
+    }
+    if (popoutWin && !popoutWin.isDestroyed()) {
+      try {
+        popoutWin.webContents.send('sonora:smtc-update', state);
+      } catch {}
+    }
+  }
+
+  const smtcBridge = createSmtcBridge({
+    nativeImageMod: nativeImage,
+    onUpdate: broadcastSmtcUpdate,
+  });
+
+  function getPopoutState() {
+    let displayCount = 1;
+    try {
+      const displays = screen.getAllDisplays();
+      if (Array.isArray(displays) && displays.length > 0) {
+        displayCount = displays.length;
+      }
+    } catch {}
+    const open = Boolean(popoutWin && !popoutWin.isDestroyed());
+    return {
+      open,
+      displayCount,
+      onSecondaryDisplay: open ? Boolean(popoutOnSecondary) : false,
+    };
+  }
+
+  function emitPopoutStatus() {
+    const status = getPopoutState();
+    if (win && !win.isDestroyed()) {
+      try {
+        win.webContents.send('sonora:popout-status', status);
+      } catch {}
+    }
+    return status;
+  }
+
+  function closePopoutDeckWindow() {
+    if (popoutWin && !popoutWin.isDestroyed()) {
+      const ref = popoutWin;
+      popoutWin = null;
+      popoutOnSecondary = false;
+      try {
+        ref.close();
+      } catch {}
+    } else {
+      popoutWin = null;
+      popoutOnSecondary = false;
+    }
+    return emitPopoutStatus();
+  }
+
+  function openPopoutDeckWindow(opts = {}) {
+    if (popoutWin && !popoutWin.isDestroyed()) {
+      if (popoutWin.isMinimized()) popoutWin.restore();
+      popoutWin.show();
+      popoutWin.focus();
+      return emitPopoutStatus();
+    }
+
+    const displays = screen.getAllDisplays() || [];
+    const mainDisp = win && !win.isDestroyed()
+      ? screen.getDisplayMatching(win.getBounds())
+      : screen.getPrimaryDisplay();
+    const secondaryDisp = displays.find((d) => mainDisp && d.id !== mainDisp.id) || null;
+    const targetDisp = secondaryDisp || mainDisp || displays[0];
+    popoutOnSecondary = Boolean(secondaryDisp && targetDisp && targetDisp.id === secondaryDisp.id);
+
+    const reqW = Number.isFinite(opts?.width) && opts.width >= 520 ? Math.round(opts.width) : 1080;
+    const reqH = Number.isFinite(opts?.height) && opts.height >= 420 ? Math.round(opts.height) : 740;
+    const wa = targetDisp && targetDisp.workArea ? targetDisp.workArea : null;
+    const desired = wa
+      ? {
+          x: Math.round(wa.x + (wa.width - Math.min(reqW, wa.width)) / 2),
+          y: Math.round(wa.y + (wa.height - Math.min(reqH, wa.height)) / 2),
+          width: Math.min(reqW, wa.width),
+          height: Math.min(reqH, wa.height),
+        }
+      : null;
+    const bounds = validateWindowBounds(
+      desired,
+      targetDisp ? [targetDisp] : displays,
+      { width: reqW, height: reqH }
+    );
+
+    const deckWin = new BrowserWindow({
+      x: bounds.x,
+      y: bounds.y,
+      width: bounds.width,
+      height: bounds.height,
+      minWidth: 640,
+      minHeight: 420,
+      backgroundColor: '#07090d',
+      show: false,
+      autoHideMenuBar: true,
+      title: 'Sonora — Mastering & Soundfield Control Deck',
+      icon: loadAppIcon(),
+      titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
+      titleBarOverlay: process.platform === 'win32'
+        ? { color: '#0b0e14', symbolColor: '#e2e8f0', height: 42 }
+        : false,
+      webPreferences: {
+        preload: path.join(__dirname, 'preload.cjs'),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: false,
+        backgroundThrottling: false,
+      },
+    });
+    popoutWin = deckWin;
+
+    deckWin.setMenuBarVisibility(false);
+    deckWin.loadURL('app://local/renderer/index.html?popout=console');
+
+    deckWin.once('ready-to-show', () => {
+      if (!deckWin || deckWin.isDestroyed()) return;
+      deckWin.show();
+      deckWin.focus();
+      emitPopoutStatus();
+      try {
+        deckWin.webContents.send('sonora:smtc-update', smtcBridge.getState());
+      } catch {}
+    });
+
+    deckWin.webContents.on('before-input-event', (e, input) => {
+      if ((input.control || input.meta) && input.shift && input.key.toLowerCase() === 'i') {
+        deckWin.webContents.toggleDevTools();
+        e.preventDefault();
+      }
+    });
+
+    deckWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+
+    deckWin.on('closed', () => {
+      if (popoutWin === deckWin) {
+        popoutWin = null;
+        popoutOnSecondary = false;
+      }
+      emitPopoutStatus();
+    });
+
+    return emitPopoutStatus();
+  }
+
   function createWindow() {
     const saved = readWindowState();
     const bounds = validateWindowBounds(saved, screen.getAllDisplays(), { width: 1440, height: 860 });
@@ -461,6 +615,10 @@ if (isRestoreAudioCli) {
       win.show();
       tray?._rebuildMenu?.();
       emitVisibilityState();
+      smtcBridge.start();
+      try {
+        win.webContents.send('sonora:smtc-update', smtcBridge.getState());
+      } catch {}
     });
 
     win.on('resize', scheduleSave);
@@ -490,6 +648,9 @@ if (isRestoreAudioCli) {
         e.preventDefault();
         hideToTray();
       }
+    });
+    win.on('closed', () => {
+      closePopoutDeckWindow();
     });
 
     win.webContents.on('before-input-event', (e, input) => {
@@ -645,6 +806,30 @@ if (isRestoreAudioCli) {
     ipcMain.handle('sonora:minimize-to-tray', () => hideToTray());
     ipcMain.handle('sonora:set-close-to-tray', (_e, enabled) => setCloseToTrayPref(enabled));
     ipcMain.handle('sonora:get-close-to-tray', () => closeToTray);
+
+    ipcMain.handle('sonora:get-smtc', () => smtcBridge.getState());
+    ipcMain.handle('sonora:set-smtc-mock', (_e, payload) => smtcBridge.setMockMedia(payload));
+
+    ipcMain.handle('sonora:open-popout-deck', (_e, opts = {}) => openPopoutDeckWindow(opts));
+    ipcMain.handle('sonora:close-popout-deck', () => closePopoutDeckWindow());
+    ipcMain.handle('sonora:get-popout-state', () => getPopoutState());
+    ipcMain.on('sonora:popout-message', (event, msg) => {
+      const sender = event && event.sender;
+      if (!sender) return;
+      if (win && !win.isDestroyed() && sender === win.webContents) {
+        if (popoutWin && !popoutWin.isDestroyed()) {
+          try {
+            popoutWin.webContents.send('sonora:popout-message', msg);
+          } catch {}
+        }
+      } else if (popoutWin && !popoutWin.isDestroyed() && sender === popoutWin.webContents) {
+        if (win && !win.isDestroyed()) {
+          try {
+            win.webContents.send('sonora:popout-message', msg);
+          } catch {}
+        }
+      }
+    });
 
     ipcMain.handle('sonora:set-titlebar-overlay', (_e, colors = {}) => {
       if (
@@ -864,6 +1049,7 @@ if (isRestoreAudioCli) {
       Menu.setApplicationMenu(null);
       createWindow();
       createTray();
+      smtcBridge.start();
 
       try {
         globalShortcut.register('CommandOrControl+Shift+G', () => {
@@ -884,6 +1070,8 @@ if (isRestoreAudioCli) {
     app.on('before-quit', () => {
       isQuitting = true;
       audioManager.restoreWinAudioSync();
+      smtcBridge.stop();
+      closePopoutDeckWindow();
       globalShortcut.unregisterAll();
       if (awakeId !== null && powerSaveBlocker.isStarted(awakeId)) {
         powerSaveBlocker.stop(awakeId);
@@ -893,12 +1081,14 @@ if (isRestoreAudioCli) {
     process.on('SIGINT', () => {
       isQuitting = true;
       audioManager.restoreWinAudioSync();
+      smtcBridge.stop();
       process.exit(0);
     });
 
     process.on('SIGTERM', () => {
       isQuitting = true;
       audioManager.restoreWinAudioSync();
+      smtcBridge.stop();
       process.exit(0);
     });
 

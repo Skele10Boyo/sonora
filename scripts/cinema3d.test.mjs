@@ -51,6 +51,8 @@ test('AudioBallisticsDriver enforces Tier 1 geological/cosmic inertia cap and fi
   for (const [k, v] of Object.entries(driver.state)) {
     if (v instanceof Float32Array) {
       assert.ok(v.every(Number.isFinite), `Ballistics array "${k}" must remain finite`);
+    } else if (typeof v === 'string') {
+      assert.ok(v.length > 0, `Ballistics string field "${k}" must remain non-empty`);
     } else {
       assert.ok(Number.isFinite(v), `Ballistics field "${k}" must remain finite, got ${v}`);
     }
@@ -131,8 +133,8 @@ test('Procedural tileable noise, Voronoi fissures, caldera terrain, and HDR blac
   assert.ok(mr > 2.0 && mg > 1.5, 'Incandescent magma core must exceed 1.0 HDR luminance');
 });
 
-test('All 39 Cinema 3D presets (11 active kinetic/optical/hardware + 28 archived legacy scenes) are registered', () => {
-  assert.equal(CINEMA_3D_PRESETS.length, 39);
+test('All 42 Cinema 3D presets (14 active kinetic/optical/hardware + 28 archived legacy scenes) are registered', () => {
+  assert.equal(CINEMA_3D_PRESETS.length, 42);
   const ids = CINEMA_3D_PRESETS.map((p) => p.id);
   assert.deepEqual(ids, [
     'cin3d-caldera-infrasound',
@@ -174,6 +176,9 @@ test('All 39 Cinema 3D presets (11 active kinetic/optical/hardware + 28 archived
     'cin3d-wellenwanne-caustics',
     'cin3d-xy-vector-oscilloscope',
     'cin3d-synchromy-light-organ',
+    'cin3d-chladni-resonant-monolith',
+    'cin3d-kymatics-acoustic-levitator',
+    'cin3d-chromesthesia-glass-harp',
   ]);
 
   const activeIds = new Set([
@@ -188,6 +193,9 @@ test('All 39 Cinema 3D presets (11 active kinetic/optical/hardware + 28 archived
     'cin3d-wellenwanne-caustics',
     'cin3d-xy-vector-oscilloscope',
     'cin3d-synchromy-light-organ',
+    'cin3d-chladni-resonant-monolith',
+    'cin3d-kymatics-acoustic-levitator',
+    'cin3d-chromesthesia-glass-harp',
   ]);
   const scenesSrc = fs.readFileSync(path.join(rootDir, 'app', 'renderer', 'cinema-scenes.js'), 'utf8');
   const archiveLoaderSrc = fs.readFileSync(path.join(rootDir, 'app', 'renderer', 'archive-loader.js'), 'utf8');
@@ -207,7 +215,7 @@ test('All 39 Cinema 3D presets (11 active kinetic/optical/hardware + 28 archived
     assert.equal(p.category, 'Cinema 3D Showcase');
     assert.ok(WORLD_3D_PRESETS.some((w) => w.id === p.id), `${p.id} must be included in WORLD_3D_PRESETS`);
   }
-  assert.equal(activeIds.size, 11);
+  assert.equal(activeIds.size, 14);
   assert.equal(archivedCount, 28);
 });
 
@@ -384,7 +392,7 @@ test('4-Tier Catalog Schema, acyclic replacesId redirects, playback pool, and UP
   // Audit report + UPGRADE_QUEUE.json parity + active WebGL2 pool quality >= 8.5
   const report = buildTierAuditReport(all);
   assert.equal(report.totalPresets, all.length);
-  assert.equal(report.tiers.cinema3d.count, 11);
+  assert.equal(report.tiers.cinema3d.count, 14);
   assert.ok(report.tiers.webgl2.avgQualityScore >= 8.5, `Active WebGL2 avg quality (${report.tiers.webgl2.avgQualityScore}) must stay >= 8.5`);
   const queueJson = JSON.parse(fs.readFileSync(path.join(rootDir, 'docs', 'UPGRADE_QUEUE.json'), 'utf8'));
   assert.equal(queueJson.top25UpgradeQueue.length, 25);
@@ -403,6 +411,8 @@ test('4-Tier Catalog Schema, acyclic replacesId redirects, playback pool, and UP
     'UPGRADE_QUEUE.json must mark all 3 surviving Batch 5 upgrades as completed');
   assert.ok(queueJson.completedUpgrades.filter((u) => u.batch === 'Batch 6 (Upgrade Queue #1–#5)').length === 4,
     'UPGRADE_QUEUE.json must mark all 4 surviving Batch 6 upgrades as completed');
+  assert.ok(queueJson.completedUpgrades.filter((u) => u.batch === 'Phase 7 (Sound-Art v2 Flagships)').length === 3,
+    'UPGRADE_QUEUE.json must mark all 3 Phase 7 Sound-Art v2 flagships as completed');
 });
 
 test('Audio DSP Intelligence: Spectral Flux, Centroid, Macro-Phrase Breakdown/Drop, Living Idle, Trigger & Hilbert Quadrature', async () => {

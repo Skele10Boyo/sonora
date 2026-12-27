@@ -2,13 +2,13 @@
 
 Sonora (`v8.4.0`) is a **5K kinetic audiovisual instrument, real-time 32-bit WebAudio mastering/DSP workstation, and photorealistic hardware deck simulator** packaged as both an Electron desktop studio (`app/`) and a clean, uncompressed native inline standalone build (`sonora-standalone.html` + 3 lazy HTTP per-engine archive chunks, zero byte-size caps, zero FOUC).
 
-- **Catalog Baseline:** `526` total presets — `34` active studio presets (`11 cinema3d`, `9 webgl2`, `14 hardware`) + `492` archived presets (`sonora-archive-webgl.js`, `sonora-archive-cinema.js`, `sonora-archive-canvas.js`). Permanently enforces the 28-rule + All-Nixie hard purge while protecting **`TEKTRONIX RSA5126B` (`spec-rtsa-dpx`)**.
+- **Catalog Baseline:** `533` total presets — `41` active studio presets (`14 cinema3d`, `9 webgl2`, `18 hardware`) + `492` archived presets (`sonora-archive-webgl.js`, `sonora-archive-cinema.js`, `sonora-archive-canvas.js`). Permanently enforces the 28-rule + All-Nixie hard purge while protecting **`TEKTRONIX RSA5126B` (`spec-rtsa-dpx`)**.
 - **Default Boot Hero:** `cin3d-kinetic-curl-accelerator` (*Kinetic Curl Particle Accelerator*, `524,288` GPU ping-pong curl-turbulence particles in `reference-unleashed`).
 - **Execution Profiles:** **`reference-unleashed`** (default on all physical desktop GPUs: `FrameTimeGovernor` locked off `mode: 'unleashed'`, native DPR up to `2.5` at 5K+, `4x MSAA`, `5`-mip bloom, `64.0` HDR ceiling, `512×1024`/`2048`-dye `24`-Jacobi CFD, `2560×1440–3840×1440` planar reflections) vs **`ci-software`** (auto-selected only on `SwiftShader`/`llvmpipe`/`Software` or `?profile=ci-software`).
 - **Render Engines:**
-  1. **`cinema3d`** — Three.js `0.188.0` WebGL2 HDR (`RGBA16F`, `4x MSAA`) post-processing pipeline with `UnrealBloomPass` (`5`-mip) and `CINEMA_OPTICAL_FINISH_SHADER` (`NaN`/`Inf` sanitizer clamped to `[0.0, 64.0]` + C1 ACES highlight rolloff + filmic dithering + Color Tray tint). Stationary Studio Camera Lock enforced across all `11` surviving scenes.
+  1. **`cinema3d`** — Three.js `0.188.0` WebGL2 HDR (`RGBA16F`, `4x MSAA`) post-processing pipeline with `UnrealBloomPass` (`5`-mip) and `CINEMA_OPTICAL_FINISH_SHADER` (`NaN`/`Inf` sanitizer clamped to `[0.0, 64.0]` + C1 ACES highlight rolloff + filmic dithering + Color Tray tint). Stationary Studio Camera Lock enforced across all `14` surviving scenes.
   2. **`webgl2`** — Custom GLSL fragment shader engine (`SonoraWebGLEngine`) with `OES_standard_derivatives` Euclidean AA (`aaLineDeriv()`), zero bare `fwidth()`, 4x rotated-grid supersampling (`RGSS`), and `9` active 5K shaders (Custom Shader Studio purged).
-  3. **`hardware`** — `14` cached photorealistic 2D Canvas hardware decks (`DeckPlateCache`, LRU `maxEntries = 48`, full physical DPR up to `4.0`, pre-baked glow sprites, Sony VFD hexagonal anode micro-mesh & glowing tungsten cathode filaments) including the rebuilt `512×256` DPX persistence **`TEKTRONIX RSA5126B` (`spec-rtsa-dpx`)**.
+  3. **`hardware`** — `18` cached photorealistic 2D Canvas hardware decks & lab instruments (`DeckPlateCache`, LRU `maxEntries = 48`, full physical DPR up to `4.0`, pre-baked glow sprites, Sony VFD hexagonal anode micro-mesh & glowing tungsten cathode filaments) including the rebuilt `512×256` DPX persistence **`TEKTRONIX RSA5126B` (`spec-rtsa-dpx`)**, `HeritageDspDecks` (`SDP-EP9ES`, `CDP-R10`), and `LabR128Suite` (`1/12-Oct Transfer & Coherence Lab`, `EBU R128 Loudness Radar & Goniometer`).
 
 ---
 
@@ -189,8 +189,9 @@ All keyboard bindings are centralized in `app/renderer/shortcut-registry.js` (`K
 | `Shift+D` | Toggle Universal Dynamics & Stage Lighting drawer | Global |
 | `P` | Toggle Live FPS, Engine & VRAM HUD overlay | Global |
 | `Shift+G` | Toggle Live FPS / GPU Monitor micro-pill (`4 Hz`, zero-GC) | Global |
-| `S` | Save PNG snapshot | Global |
-| `Shift+V` | Start / stop 60 fps WebM video recording | Global |
+| `Shift+P` | Detach or re-dock Mastering & Soundfield Control Deck for secondary monitor | Global |
+| `S` | Save clean 1-frame chrome-hidden full-DPR PNG snapshot | Global |
+| `Shift+V` | Start / stop 60 fps WebM loop capture (continuous, 4s, or 8s) | Global |
 | `Alt+Click` | Pin frequency/dB reference crosshair (pointer modifier) | Stage |
 
 ---
@@ -204,6 +205,9 @@ Every persisted browser storage key is centralized in `app/renderer/storage-keys
 | `sonora.adaptiveGovernor` | `app.js` | `false` | Opt-in adaptive `FrameTimeGovernor` toggle (off in `reference-unleashed`) |
 | `sonora.analyserTapPos` | `app.js` / `audio-engine.js` | `'post'` | Pre-DSP vs Post-DSP analyser & `TransientWorklet` tap selector |
 | `sonora.ballistics` | `app.js` | `'precision'` | Visual meter/FFT ballistics profile |
+| `sonora.calEqBypass` | `app.js` / `audio-engine.js` | `false` | Independent AutoEQ calibration bank bypass (preserves user EQ & loaded profile) |
+| `sonora.calEqProfile` | `app.js` / `audio-engine.js` | `null` | Persisted AutoEQ headphone/room calibration profile (`{ id, name, text }`) |
+| `sonora.captureLoopSec` | `app.js` | `0` | WebM capture duration (`0` = continuous, `4` = 4s loop, `8` = 8s loop) |
 | `sonora.chainSnapshots` | `app.js` | `DEFAULT_SNAPSHOTS` | Saved DSP mastering chain A/B/C/D snapshots |
 | `sonora.colorTintHex` | `app.js` | `''` / `null` | Active Stage Color Tint hex color |
 | `sonora.colorTintStrength` | `app.js` | `0.42` | Active Stage Color Tint blend strength (`0..0.85`) |
@@ -241,7 +245,7 @@ Every persisted browser storage key is centralized in `app/renderer/storage-keys
 | `sonora.liveProcessTab` | `app.js` | `true` | Live DSP tab routing preference |
 | `sonora.loupe` | `app.js` | `true` | Interactive hover frequency/dB loupe crosshair |
 | `sonora.lufsMode` | `app.js` | `'S'` | Loudness meter window mode (`M` / `S` / `I`) |
-| `sonora.midiMap` | `app.js` | `null` | Persisted Web MIDI CC learn bindings |
+| `sonora.midiMap` | `app.js` | `null` | Persisted Web MIDI CC learn bindings (`30` targets) |
 | `sonora.monitor` | `app.js` | `'stereo'` | Stereo monitoring mode (`stereo`, `mid`, `side`, `mono`) |
 | `sonora.outputSinkId` | `app.js` | `''` | Selected physical WebAudio `setSinkId` output device ID |
 | `sonora.overrides` | `app.js` | `{}` | Per-preset user visual/gradient/color overrides |
@@ -262,9 +266,10 @@ Every persisted browser storage key is centralized in `app/renderer/storage-keys
 | `sonora.showArchive` | `app.js` | `false` | Show 492 archived legacy presets in Gallery/Palette |
 | `sonora.showEqLine` | `app.js` | `true` | Legacy built-in EQ visibility flag |
 | `sonora.showFreqZones` | `app.js` | `true` | Frequency band region labels (Sub/Bass/Mid/High) |
+| `sonora.smtcAutoTint` | `app.js` | `false` | Auto-match Stage Color Tint to Windows 11 SMTC album art dominant hex |
 | `sonora.sonyControls` | `app.js` | `true` | Legacy alias for `sonora.deckControls` |
 | `sonora.sootheDepth` | `app.js` | `0` | Dynamic resonance suppressor depth |
-| `sonora.soundfield` | `app.js` | `'off'` | Active Sony Soundfield mode (`off`, `hall`, `opera`, `church`, `jazz`, `stadium`, `studio`) |
+| `sonora.soundfield` | `app.js` | `'off'` | Active Sony Soundfield mode (`off`, `hall`, `opera`, `church`, `jazz`, `stadium`, `studio`, `custom`) |
 | `sonora.soundfieldMix` | `app.js` | `0.32` | Sony Soundfield wet/dry reverb blend |
 | `sonora.spectrumTilt` | `app.js` | `3.0` | Analyzer display slope tilt (dB/oct) |
 | `sonora.stageBloom` | `app.js` | `1.0` | Optical highlight bloom multiplier (`0..2.0`) |

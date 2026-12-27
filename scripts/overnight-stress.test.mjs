@@ -31,6 +31,8 @@ import { SonyDeckRenderer } from '../app/renderer/sony-decks.js';
 import { CarAudioDeckRenderer } from '../app/renderer/car-audio-decks.js';
 import { MasteringEqSuite } from '../app/renderer/mastering-eq-suite.js';
 import { LabSpectrometerSuite } from '../app/renderer/lab-spectrometer-suite.js';
+import { HeritageDspDecks } from '../app/renderer/heritage-dsp-decks.js';
+import { LabR128Suite } from '../app/renderer/lab-r128-suite.js';
 import {
   tileableFbm2D,
   tileableVoronoi2D,
@@ -452,10 +454,10 @@ test('Chaos Fuzzer: TransientQuantumDetector, AudioBallisticsDriver, and Unified
   assert.equal(badDrawArgs.length, 0, `Unified EQ emitted non-finite draw args: ${badDrawArgs.slice(0, 6).join(', ')}`);
 });
 
-test('Chaos Fuzzer: all 11 active cinema3d scene builders survive hostile audio & dispose cleanly', () => {
+test('Chaos Fuzzer: all 14 active cinema3d scene builders survive hostile audio & dispose cleanly', () => {
   const vectors = buildHostileAudioVectors();
   const activeCinema = ALL_PRESETS.filter((p) => p.tier === 'cinema3d');
-  assert.equal(activeCinema.length, 11, `Expected 11 active cinema3d presets, got ${activeCinema.length}`);
+  assert.equal(activeCinema.length, 14, `Expected 14 active cinema3d presets, got ${activeCinema.length}`);
   const purgedModes = new Set(['cern-lhc', 'quantum-bloch', 'tesla-plasma', 'infinity-mirror', 'kinetic-chandelier', 'protrude-flow-ferro']);
   for (const p of activeCinema) {
     assert.ok(!purgedModes.has(p.cinemaMode) && !String(p.cinemaMode).startsWith('scope-'),
@@ -637,9 +639,9 @@ test('Chaos Fuzzer: SonoraWebGLEngine passes zero NaN uniforms and never stalls 
     `SonoraWebGLEngine sent non-finite uniforms: ${nonFiniteUniforms.slice(0, 8).join(', ')}`);
 });
 
-test('Chaos Fuzzer: all 14 active 2D hardware decks survive hostile audio with zero NaN draw coords', () => {
+test('Chaos Fuzzer: all 18 active 2D hardware decks & labs survive hostile audio with zero NaN draw coords', () => {
   const activeHw = ALL_PRESETS.filter((p) => p.tier === 'hardware');
-  assert.equal(activeHw.length, 14, `Expected 14 active hardware presets, got ${activeHw.length}`);
+  assert.equal(activeHw.length, 18, `Expected 18 active hardware presets, got ${activeHw.length}`);
   assert.ok(activeHw.some((p) => p.id === 'spec-rtsa-dpx'), 'Surviving spec-rtsa-dpx must remain active');
   const vectors = buildHostileAudioVectors();
   const badDrawArgs = [];
@@ -651,9 +653,11 @@ test('Chaos Fuzzer: all 14 active 2D hardware decks survive hostile audio with z
 
   try {
     const sony = new SonyDeckRenderer();
+    const heritage = new HeritageDspDecks();
     const car = new CarAudioDeckRenderer();
     const meq = new MasteringEqSuite();
     const labSpec = new LabSpectrometerSuite();
+    const labR128 = new LabR128Suite();
     const canvas = makeCanvas(1920, 1080);
     const ctx = canvas.getContext('2d');
     const eqGains = [0, 0, 0, 0, 0];
@@ -661,14 +665,18 @@ test('Chaos Fuzzer: all 14 active 2D hardware decks survive hostile audio with z
     const eqQs = [0.7, 1.0, 1.1, 1.0, 0.7];
 
     for (const p of activeHw) {
-      const m = p.mode || p.id;
+      const m = p.canvasMode || p.mode || p.id;
       for (const vec of vectors) {
-        if (m.startsWith('hw-') || m.startsWith('sony-')) {
+        if (m === 'hw-sdp-ep9es' || m === 'hw-sony-sdp-ep9es' || m === 'hw-cdp-r10' || m === 'hw-sony-cdp-r10') {
+          heritage.render(ctx, 1920, 1080, m, vec, eqGains, 'Fuzz Test', 0.85, 0.01667, eqFreqs, eqQs);
+        } else if (m.startsWith('hw-') || m.startsWith('sony-')) {
           sony.render(ctx, 1920, 1080, m, vec, eqGains, 'Fuzz Test', 0.85, 0.01667, eqFreqs, eqQs);
         } else if (m.startsWith('car-')) {
           car.render(ctx, 1920, 1080, m, vec, eqGains, eqFreqs, eqQs, 'Fuzz Test', 0.85, 0.01667, true);
         } else if (m.startsWith('meq-')) {
           meq.render(ctx, 1920, 1080, m, vec, 'Fuzz Test', 0.01667, eqGains, eqFreqs, eqQs);
+        } else if (m.startsWith('lab-')) {
+          labR128.render(ctx, 1920, 1080, m, vec, 'Fuzz Test', 0.01667, eqGains, eqFreqs, eqQs);
         } else if (m.startsWith('spec-')) {
           labSpec.render(ctx, 1920, 1080, m, vec, 'Fuzz Test', 0.01667);
         } else {
@@ -676,6 +684,8 @@ test('Chaos Fuzzer: all 14 active 2D hardware decks survive hostile audio with z
         }
       }
     }
+    heritage.releaseCaches();
+    labR128.releaseCaches();
   } finally {
     globalThis.document = origDoc;
     globalThis.window = origWin;
@@ -690,6 +700,7 @@ test('Seven Locked Codebase Invariants & Standalone/Chunk Bundle Gate', () => {
     'app/renderer/cinema-scenes-kinetic.js',
     'app/renderer/cinema-scenes-soundart-a.js',
     'app/renderer/cinema-scenes-soundart-b.js',
+    'app/renderer/cinema-scenes-soundart-v2.js',
   ]) {
     const code = stripJsComments(read(rel));
     assert.doesNotMatch(code, /safePow\s*\([^,]+,\s*2(?:\.0+)?\s*\)/,
@@ -715,13 +726,13 @@ test('Seven Locked Codebase Invariants & Standalone/Chunk Bundle Gate', () => {
   }
 
   // Invariant #3: Exact catalog assembly & CINEMA_SCENE_MODES parity
-  assert.equal(ALL_PRESETS.length, 526, `Expected 526 total presets, got ${ALL_PRESETS.length}`);
-  assert.equal(ALL_PRESETS.filter((p) => p.tier !== 'archive').length, 34);
-  assert.equal(ALL_PRESETS.filter((p) => p.tier === 'cinema3d').length, 11);
+  assert.equal(ALL_PRESETS.length, 533, `Expected 533 total presets, got ${ALL_PRESETS.length}`);
+  assert.equal(ALL_PRESETS.filter((p) => p.tier !== 'archive').length, 41);
+  assert.equal(ALL_PRESETS.filter((p) => p.tier === 'cinema3d').length, 14);
   assert.equal(ALL_PRESETS.filter((p) => p.tier === 'webgl2').length, 9);
-  assert.equal(ALL_PRESETS.filter((p) => p.tier === 'hardware').length, 14);
+  assert.equal(ALL_PRESETS.filter((p) => p.tier === 'hardware').length, 18);
   assert.equal(ALL_PRESETS.filter((p) => p.tier === 'archive').length, 492);
-  assert.equal(CINEMA_SCENE_MODES.length, 11, `Expected 11 CINEMA_SCENE_MODES, got ${CINEMA_SCENE_MODES.length}`);
+  assert.equal(CINEMA_SCENE_MODES.length, 14, `Expected 14 CINEMA_SCENE_MODES, got ${CINEMA_SCENE_MODES.length}`);
   for (const purged of ['cern-lhc', 'quantum-bloch', 'tesla-plasma', 'infinity-mirror', 'kinetic-chandelier', 'protrude-flow-ferro']) {
     assert.ok(!CINEMA_SCENE_MODES.includes(purged), `Purged mode ${purged} must not remain in CINEMA_SCENE_MODES`);
   }

@@ -1,11 +1,11 @@
 {
-  "generatedAt": "2026-12-25",
-  "totalPresets": 526,
+  "generatedAt": "2026-12-27",
+  "totalPresets": 533,
   "tiers": {
     "cinema3d": {
-      "count": 11,
+      "count": 14,
       "badge": "3D HDR",
-      "avgQualityScore": 9.86,
+      "avgQualityScore": 9.87,
       "suiteCount": 1
     },
     "webgl2": {
@@ -15,10 +15,10 @@
       "suiteCount": 3
     },
     "hardware": {
-      "count": 14,
+      "count": 18,
       "badge": "DECK",
-      "avgQualityScore": 9.08,
-      "suiteCount": 4
+      "avgQualityScore": 9.12,
+      "suiteCount": 6
     },
     "archive": {
       "count": 492,
@@ -27,15 +27,15 @@
       "suiteCount": 49
     }
   },
-  "studioDefaultCount": 20,
-  "activeNonArchiveCount": 34,
+  "studioDefaultCount": 23,
+  "activeNonArchiveCount": 41,
   "demotedCinemaCount": 28,
   "demotedWebglCount": 143,
   "demotedHardwareCount": 128,
   "physicalScaleTiers": {
     "1": 126,
     "2": 144,
-    "3": 256
+    "3": 263
   },
   "supersededRedirects": {
     "geo-volcano-tremor": "cin3d-caldera-infrasound",
@@ -437,6 +437,33 @@
       "cinema3dId": "cin3d-synchromy-light-organ",
       "status": "completed",
       "name": "Synchromy 64-Band Light Organ",
+      "qualityScore": 9.9
+    },
+    {
+      "batch": "Phase 7 (Sound-Art v2 Flagships)",
+      "queueSlot": 1,
+      "legacyId": null,
+      "cinema3dId": "cin3d-chladni-resonant-monolith",
+      "status": "completed",
+      "name": "Chladni Resonant Glass Monolith",
+      "qualityScore": 9.9
+    },
+    {
+      "batch": "Phase 7 (Sound-Art v2 Flagships)",
+      "queueSlot": 2,
+      "legacyId": null,
+      "cinema3dId": "cin3d-kymatics-acoustic-levitator",
+      "status": "completed",
+      "name": "Kymatics Ultrasonic Levitator",
+      "qualityScore": 9.9
+    },
+    {
+      "batch": "Phase 7 (Sound-Art v2 Flagships)",
+      "queueSlot": 3,
+      "legacyId": null,
+      "cinema3dId": "cin3d-chromesthesia-glass-harp",
+      "status": "completed",
+      "name": "Chromesthesia Optical Glass Harp",
       "qualityScore": 9.9
     }
   ],

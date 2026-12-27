@@ -401,6 +401,18 @@ export const KEYBOARD_SHORTCUT_REGISTRY = Object.freeze([
     desc: 'Toggle compact real-time FPS / GPU timing micro-pill',
   }),
   Object.freeze({
+    id: 'view-popout-console',
+    combo: 'Shift+P',
+    keys: Object.freeze(['p']),
+    shift: true,
+    ctrlOrMeta: false,
+    alt: false,
+    context: 'global',
+    category: 'Views & Overlays',
+    label: 'Pop-Out Control Deck',
+    desc: 'Detach or re-dock Mastering & Soundfield Console for secondary monitor',
+  }),
+  Object.freeze({
     id: 'vis-snapshot',
     combo: 'S',
     keys: Object.freeze(['s']),
@@ -410,7 +422,7 @@ export const KEYBOARD_SHORTCUT_REGISTRY = Object.freeze([
     context: 'global',
     category: 'Visuals, Capture & Monitors',
     label: 'Snapshot PNG',
-    desc: 'Save a clean PNG snapshot of the current visual',
+    desc: 'Save a clean 1-frame chrome-hidden full-DPR PNG snapshot',
   }),
   Object.freeze({
     id: 'vis-record',
@@ -422,7 +434,7 @@ export const KEYBOARD_SHORTCUT_REGISTRY = Object.freeze([
     context: 'global',
     category: 'Visuals, Capture & Monitors',
     label: 'Record WebM',
-    desc: 'Start or stop 60fps WebM video recording',
+    desc: 'Start or stop 60 fps WebM loop capture (continuous, 4s, or 8s)',
   }),
   Object.freeze({
     id: 'vis-pin-marker',

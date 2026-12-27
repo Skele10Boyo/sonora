@@ -292,3 +292,39 @@
 - [x] Verified `npx electron-builder --win dir --x64 --publish never -c.win.signAndEditExecutable=false` (Linux VM has no `wine`/`makensis`): confirmed `dist/win-unpacked/Sonora.exe`, `app.asar` (`17M` w/ `desktop`, `renderer`, `audio-router`, `icon.ico`, `three`, `audiomotion-analyzer`), `app.asar.unpacked/app/audio-router/*.ps1`, `resources/sonora-standalone.html`, 3 `sonora-archive-*.js` chunks, and `Install-Audio-Driver.cmd`; cleaned `dist/` and `app/dist/`.
 - [x] Verified headless Chromium desktop UI & DSP (`0` console/page errors): `is-desktop-app` class, `topbar` `drag` / buttons `no-drag`, Windows 11 caption clearance `150px` (`900x700`) and `162px` (`1280x720..5120x1440`) with `0` overlaps & `0` overflow, bidirectional Tray <-> `hw-ta-e2000` sync (`opera`, `A/B Dry`, canvas click `HALL`), and `sonora:visibility-state` visual pause (`rafCallsWhileHidden: 0`, `audioContextState: 'running'`, resumed cleanly).
 - [x] Ran `npm run build && npm run lint && npm test && node scripts/verify-visuals.mjs` (exit `0`, `0` warnings, `109` lint files, **`174/174` tests passing**), committed onto `kinetic-baseline`, and pushed to `origin/kinetic-baseline`.
+
+---
+
+# Phase 7 Execution Contract — Pro-Audio DSP, Sound-Art v2 Flagships, Heritage ES Decks, R128 Lab Suite & Windows 11 Integration
+
+**Mandate:** Elevate Sonora to `533` total presets (`41` active: `14 cinema3d` + `9 webgl2` + `18 hardware`, `492 archive`), adding real-time True-Stereo `.wav` IR loading, AutoEQ calibration bank, BS.1770-4 / EBU R128 metering, `AudioWorklet` BPM/key/chroma detection, 3 new Sound-Art v2 Cinema 3D flagships, 2 Heritage Sony ES DSP decks, 2 mastering lab instruments, Windows 11 SMTC album-art tint matching, 30-target Web MIDI Learn, secondary-monitor Pop-Out Control Deck (`Shift+P`), clean 1-frame chrome-hidden PNG capture (`S`), and 60 fps WebM loop capture (`Shift+V`).
+
+## Track A — Pro-Audio DSP & Worklet Telemetry
+- [x] `app/renderer/ir-loader.js`: RIFF/WAVE PCM (`8u/16s/24s/32s`), IEEE Float (`32f/64f`), `WAVE_FORMAT_EXTENSIBLE` (`0xFFFE`), 1/2/4-ch True-Stereo mapping, Hermite cubic resampler, Schroeder `T20*3` RT60, DC removal, onset safety ramp (preserving Dirac transients), 12 ms tail fade, peak/RMS normalization.
+- [x] `app/renderer/autoeq-parser.js`: EqualizerAPO/AutoEQ parametric (`Q` & `BW Oct`) & `GraphicEQ:` parser, RBJ cascade magnitude evaluator, and 4 built-in profiles (`harman-hd650`, `harman-dt1990`, `harman-lcdx`, `studio-flat-diffuse`).
+- [x] `app/renderer/r128-meter.js`: Zero-alloc BS.1770-4 K-weighting (`< 1e-6`), 100 ms sub-blocks, `lufsM`/`lufsS`/`lufsI`/`lra`, 4× polyphase Kaiser-sinc True Peak ISP, stereo phase correlation, crest factor, `radarRing(120)`.
+- [x] `app/renderer/beat-key-worklet.js`: Zero-GC `BeatKeyDetectorKernel` (`BEAT_KEY_PACKET_LEN === 20`), 60..185 BPM autocorrelation tracker, phase-locked `beatPhase` & `downbeatPulse`, 36-semitone Goertzel chroma -> Krumhansl-Kessler key lock, `BeatKeyWorkletLatch`.
+- [x] Wired into `mastering-dsp-worklet.js` (independent 10-band Float64 AutoEQ bank), `inline-dsp-engine.js` (4-ch `'custom'` IR crossfade), `audio-engine.js`, and `audio-ballistics.js`.
+
+## Track B — Sound-Art v2 Cinema 3D Flagships
+- [x] `app/renderer/cinema-scenes-soundart-v2.js` (re-exported via `cinema-scenes-soundart.js`, registered in `cinema-scenes.js` bringing `CINEMA_SCENE_MODES` to **14**):
+  - `cin3d-chladni-resonant-monolith` (`chladni-resonant-monolith`, **4 draws**, 20/12 beveled smoked-glass plates, 48K/10K particles)
+  - `cin3d-kymatics-acoustic-levitator` (`kymatics-acoustic-levitator`, **5 draws**, 64-horn dual opposed transducers, 128/64 oblate liquid-chrome droplets, 32K/8K mist)
+  - `cin3d-chromesthesia-glass-harp` (`chromesthesia-glass-harp`, **5 draws**, 12 C–B crown-glass prism blades, 36 Cauchy RGB caustic ribbons, 24K/6K motes)
+- [x] Stationary Studio Camera Lock (`posD = 0`, `quatD = 0`), GLSL3 `sqr(x)`, `edge0 < edge1`, `clampHdr`, constant-index `uChroma` sampling, zero per-frame allocations, complete `.dispose()`.
+
+## Track C — Heritage Sony ES DSP Decks & Mastering Lab Suite
+- [x] `app/renderer/heritage-dsp-decks.js`: `hw-sony-sdp-ep9es` (`hw-sdp-ep9es` — clickable 11-pad soundfield/DSP matrix, `240×144` ambience vectorscope, 14-band VFD RTA, SMTC dot-matrix title) and `hw-sony-cdp-r10` (`hw-cdp-r10` — spinning sapphire disc bay, 40-seg Dual-Mono VFD bargraphs, BPM/Key readout, 6 clickable transport/DSP pads).
+- [x] `app/renderer/lab-r128-suite.js`: `lab-transfer-coherence` (`120` 1/12-oct centers, Δ|H(f)|, ∠H(f), γ² coherence, group delay) and `lab-r128-radar` (`384×384` BS.1770-4 circular loudness radar, `256×256` phosphor Lissajous goniometer, correlation dip-hold, 6 telemetry tiles).
+- [x] Integrated into `app/renderer/canvas-engine.js` with `isHeritageDeckMode`, `handleDeckPointerDown/Move/Up`, `getActiveDeckHitRegionsCss`, `setDeckDspState`, `setDeckSmtcMeta`, `setShowControls`, `releaseCaches`.
+
+## Track D1 — Windows 11 SMTC, Pop-Out Control Deck IPC & Web MIDI Controller
+- [x] `app/desktop/smtc-bridge.cjs`: safe JSON parsing, 24-bin saturation-weighted RGBA dominant tint extraction, WinRT PowerShell snippet, single-in-flight polling, mock injection.
+- [x] `app/desktop/main.cjs` & `app/desktop/preload.cjs`: SMTC IPC (`sonora:get-smtc`, `sonora:set-smtc-mock`, `sonora:smtc-update`), secondary-monitor Pop-Out Control Deck (`?popout=console`, `sonora:open-popout-deck`, `sonora:close-popout-deck`, `sonora:get-popout-state`, `sonora:popout-status`, `sonora:popout-message`).
+- [x] `app/renderer/midi-controller.js` (+ `midi-engine.js` barrel): 30 unique CC targets grouped in `MIDI_TARGET_GROUPS`, `learnModeActive`, `armTarget`, `injectMessage`, per-channel 16×128 CC rising-edge debounce.
+
+## Track D2 — Integration, UI, Registries, Tests & Verification Gate
+- [x] Updated `storage-keys.js`, `shortcut-registry.js`, `presets.js` (**533** total), `catalog-tiers.js`, `preset-thumbnails.js` (`v27`), `index.html`, `styles.css`, `app.js`, `scripts/syntax-check.mjs`, `docs/UPGRADE_QUEUE.json`, `docs/SONORA_ARCHITECTURE_AND_FEATURES.md`, `app/README.md`.
+- [x] Updated count-coupled test suites (`integrity.test.mjs`, `cinema3d.test.mjs`, `feature-registry.test.mjs`, `gallery-taxonomy.test.mjs`, `directory-modes.test.mjs`, `overnight-stress.test.mjs`).
+- [x] Created `scripts/phase7-pro-audio.test.mjs` covering WAV IR, AutoEQ, Beat/Key, R128, SMTC, MIDI, all 7 new presets (camera lock, draw counts, GLSL3 safety, hit-regions, 28-rule/All-Nixie purge, `TEKTRONIX RSA5126B` protection).
+

@@ -60,12 +60,12 @@ test('all static background photo plates and scene-plates loader have been remov
   }
 });
 
-test('all 526 presets have valid metadata, valid engines, and complete WebGL & Cinema 3D registrations', () => {
-  assert.equal(ALL_PRESETS.length, 526, `Expected 526 total presets, got ${ALL_PRESETS.length}`);
+test('all 533 presets have valid metadata, valid engines, and complete WebGL & Cinema 3D registrations', () => {
+  assert.equal(ALL_PRESETS.length, 533, `Expected 533 total presets, got ${ALL_PRESETS.length}`);
   const benchCount = ALL_PRESETS.filter((p) => p.category === 'Studio Benchmark Suite').length;
   assert.equal(benchCount, 16, `Expected 16 Studio Benchmark Suite presets, got ${benchCount}`);
   const cinemaCount = ALL_PRESETS.filter((p) => p.engine === 'cinema3d').length;
-  assert.equal(cinemaCount, 39, `Expected 39 Cinema 3D presets, got ${cinemaCount}`);
+  assert.equal(cinemaCount, 42, `Expected 42 Cinema 3D presets, got ${cinemaCount}`);
   assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-caldera-infrasound'), 'Missing Caldera Infrasound Cinema 3D preset');
   assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-theia-impact'), 'Missing Theia Planetary Impact Cinema 3D preset');
   assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-supernova-pulsar'), 'Missing Supernova Shockwave Cinema 3D preset');
@@ -105,6 +105,13 @@ test('all 526 presets have valid metadata, valid engines, and complete WebGL & C
   assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-wellenwanne-caustics'), 'Missing Wellenwanne LFO Wave Basin Cinema 3D preset');
   assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-xy-vector-oscilloscope'), 'Missing XY Vector Lissajous Beam Cinema 3D preset');
   assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-synchromy-light-organ'), 'Missing Synchromy 64-Band Light Organ Cinema 3D preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-chladni-resonant-monolith'), 'Missing Chladni Resonant Glass Monolith preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-kymatics-acoustic-levitator'), 'Missing Kymatics Ultrasonic Levitator preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'cin3d-chromesthesia-glass-harp'), 'Missing Chromesthesia Optical Glass Harp preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'hw-sony-sdp-ep9es'), 'Missing SDP-EP9ES Surround Processor preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'hw-sony-cdp-r10'), 'Missing CDP-R10 Reference Transport & DAC preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'lab-transfer-coherence'), 'Missing 1/12-Oct Transfer & Coherence Lab preset');
+  assert.ok(ALL_PRESETS.some((p) => p.id === 'lab-r128-radar'), 'Missing EBU R128 Loudness Radar & Goniometer preset');
   assert.ok(ALL_PRESETS.some((p) => p.id === 'bench-neon-highway'), 'Missing Neon Horizon Highway preset');
   assert.ok(ALL_PRESETS.some((p) => p.id === '3d-orbital-earth'), 'Missing Orbital Earth preset');
   assert.ok(ALL_PRESETS.some((p) => p.id === 'meq-midside'), 'Missing Sonora Dynamic M/S preset');

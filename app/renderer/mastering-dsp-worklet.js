@@ -55,6 +55,21 @@ export class MasteringDspKernel {
     this.peqState = new Float64Array(4 * 4);
     this.peqActive = new Uint8Array(4);
 
+    // 10-band Float64 AutoEQ Calibration biquad bank (orthogonal to eqBypass / geq / peq)
+    this.calTypes = new Array(10).fill('peaking');
+    this.calFreqs = new Float64Array([31.25, 62.5, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]);
+    this.calGains = new Float64Array(10);
+    this.calQs = new Float64Array(10);
+    this.calQs.fill(1.4142135623730951);
+    this.calCoeffs = new Float64Array(10 * 5);
+    this.calState = new Float64Array(10 * 4);
+    this.calActive = new Uint8Array(10);
+    this.calBandCount = 0;
+    this.calPreampDb = 0.0;
+    this.calPreampLin = 1.0;
+    this.calProfileActive = false;
+    this.calBypass = false;
+
     // Sony DBFB Dynamic Bass Synthesis
     this.dbfbEnabled = false;
     this.dbfbFreq = 62;
@@ -151,6 +166,7 @@ export class MasteringDspKernel {
   reset() {
     this.geqState.fill(0);
     this.peqState.fill(0);
+    this.calState.fill(0);
     this.dbfbShelfState.fill(0);
     this.dbfbLpState.fill(0);
     this.dseeState.fill(0);
@@ -249,6 +265,9 @@ export class MasteringDspKernel {
     for (let i = 0; i < 4; i++) {
       this._recomputePeqBand(i);
     }
+    for (let i = 0; i < 10; i++) {
+      this._recomputeCalBand(i);
+    }
     this._updateDbfbCoeffs();
     this._writeRbjCoeffs(this.dbfbLpCoeffs, 0, 'lowpass', 110, 0.707, 0);
     this._writeRbjCoeffs(this.dseeCoeffs, 0, 'highshelf', 10500, 0.707, 3.8);
@@ -266,6 +285,12 @@ export class MasteringDspKernel {
     const g = this.peqGains[idx];
     this.peqActive[idx] = Math.abs(g) > 1e-4 ? 1 : 0;
     this._writeRbjCoeffs(this.peqCoeffs, idx * 5, this.peqTypes[idx], this.peqFreqs[idx], this.peqQs[idx], g);
+  }
+
+  _recomputeCalBand(idx) {
+    const g = this.calGains[idx];
+    this.calActive[idx] = (idx < this.calBandCount && Math.abs(g) > 1e-4) ? 1 : 0;
+    this._writeRbjCoeffs(this.calCoeffs, idx * 5, this.calTypes[idx], this.calFreqs[idx], this.calQs[idx], g);
   }
 
   _updateDbfbCoeffs() {
@@ -367,6 +392,68 @@ export class MasteringDspKernel {
     return this.eqBypass;
   }
 
+  setCalibrationProfile(profile = null) {
+    if (!profile || profile.ok === false || !Array.isArray(profile.filters) || profile.filters.length === 0) {
+      return this.clearCalibrationProfile();
+    }
+    this.calActive.fill(0);
+    this.calGains.fill(0);
+    this.calState.fill(0);
+
+    const rawPre = Number(profile.preampDb);
+    const preampDb = Number.isFinite(rawPre) ? Math.max(-24, Math.min(12, rawPre)) : 0;
+    this.calPreampDb = preampDb;
+    this.calPreampLin = Math.abs(preampDb) > 1e-4 ? Math.pow(10, preampDb / 20) : 1.0;
+
+    let count = 0;
+    for (let i = 0; i < profile.filters.length && count < 10; i++) {
+      const f = profile.filters[i];
+      if (!f || f.enabled === false) continue;
+      const type = (f.type === 'lowshelf' || f.type === 'highshelf' || f.type === 'peaking')
+        ? f.type
+        : 'peaking';
+      const freqRaw = Number(f.freq);
+      const gainRaw = Number(f.gainDb !== undefined ? f.gainDb : f.gain);
+      const qRaw = Number(f.q);
+      this.calTypes[count] = type;
+      this.calFreqs[count] = Number.isFinite(freqRaw)
+        ? Math.max(10, Math.min(this.sampleRate * 0.485, freqRaw))
+        : 1000;
+      this.calGains[count] = Number.isFinite(gainRaw) ? Math.max(-24, Math.min(24, gainRaw)) : 0;
+      this.calQs[count] = Number.isFinite(qRaw) ? Math.max(0.15, Math.min(18.0, qRaw)) : 1.4142135623730951;
+      count++;
+    }
+
+    this.calBandCount = count;
+    for (let i = 0; i < 10; i++) {
+      this._recomputeCalBand(i);
+    }
+    this.calProfileActive = count > 0 || Math.abs(this.calPreampDb) > 1e-4;
+    return this.calProfileActive;
+  }
+
+  clearCalibrationProfile() {
+    this.calBandCount = 0;
+    this.calGains.fill(0);
+    this.calActive.fill(0);
+    this.calState.fill(0);
+    this.calPreampDb = 0.0;
+    this.calPreampLin = 1.0;
+    this.calProfileActive = false;
+    for (let i = 0; i < 10; i++) {
+      this.calTypes[i] = 'peaking';
+      this.calFreqs[i] = this.isoFreqs[i];
+      this.calQs[i] = 1.4142135623730951;
+      this._recomputeCalBand(i);
+    }
+    return false;
+  }
+
+  setCalibrationBypass(on) {
+    this.calBypass = Boolean(on);
+    return this.calBypass;
+  }
+
   setDbfb(enabled, amountOrFreq) {
     this.dbfbEnabled = Boolean(enabled);
     if (amountOrFreq !== undefined && Number.isFinite(Number(amountOrFreq))) {
@@ -444,6 +531,10 @@ export class MasteringDspKernel {
         q: this.peqQs[i],
       })),
       eqBypass: this.eqBypass,
+      calProfileActive: this.calProfileActive,
+      calBypass: this.calBypass,
+      calPreampDb: this.calPreampDb,
+      calBandCount: this.calBandCount,
       dbfbEnabled: this.dbfbEnabled,
       dbfbFreq: this.dbfbFreq,
       dbfbAmount: this.dbfbAmount,
@@ -471,6 +562,12 @@ export class MasteringDspKernel {
     const peqC = this.peqCoeffs;
     const peqS = this.peqState;
     const peqA = this.peqActive;
+
+    const calC = this.calCoeffs;
+    const calS = this.calState;
+    const calA = this.calActive;
+    const calBandCount = this.calBandCount;
+    const calPreampLin = this.calPreampLin;
 
     const dbfbSC = this.dbfbShelfCoeffs;
     const dbfbSS = this.dbfbShelfState;
@@ -516,6 +613,7 @@ export class MasteringDspKernel {
     let abMix = this.abMix;
 
     const doEq = !this.eqBypass;
+    const doCal = this.calProfileActive && !this.calBypass;
     const doDbfb = this.dbfbEnabled && this.dbfbAmount > 1e-4;
     const doDsee = this.dseeEnabled;
     const dbfbAmt = this.dbfbAmount;
@@ -581,6 +679,35 @@ export class MasteringDspKernel {
           z2R = b2 * r - a2 * yR;
           peqS[so + 2] = z1R;
           peqS[so + 3] = z2R;
+          r = yR;
+        }
+      }
+
+      // 2b. Dedicated 10-Band AutoEQ Calibration Bank (orthogonal to eqBypass; bypassed by abDry)
+      if (doCal) {
+        if (calPreampLin !== 1.0) {
+          l *= calPreampLin;
+          r *= calPreampLin;
+        }
+        for (let b = 0; b < calBandCount; b++) {
+          if (!calA[b]) continue;
+          const co = b * 5;
+          const so = b * 4;
+          const b0 = calC[co], b1 = calC[co + 1], b2 = calC[co + 2], a1 = calC[co + 3], a2 = calC[co + 4];
+          let z1L = calS[so], z2L = calS[so + 1];
+          const yL = b0 * l + z1L;
+          z1L = b1 * l - a1 * yL + z2L;
+          z2L = b2 * l - a2 * yL;
+          calS[so] = z1L;
+          calS[so + 1] = z2L;
+          l = yL;
+
+          let z1R = calS[so + 2], z2R = calS[so + 3];
+          const yR = b0 * r + z1R;
+          z1R = b1 * r - a1 * yR + z2R;
+          z2R = b2 * r - a2 * yR;
+          calS[so + 2] = z1R;
+          calS[so + 3] = z2R;
           r = yR;
         }
       }
@@ -779,6 +906,7 @@ export class MasteringDspKernel {
     // Flush subnormal states on silence so CPU never spikes on idle audio threads
     for (let i = 0; i < 40; i++) if (Math.abs(geqS[i]) < 1e-24) geqS[i] = 0;
     for (let i = 0; i < 16; i++) if (Math.abs(peqS[i]) < 1e-24) peqS[i] = 0;
+    for (let i = 0; i < 40; i++) if (Math.abs(calS[i]) < 1e-24) calS[i] = 0;
     for (let i = 0; i < 4; i++) {
       if (Math.abs(dbfbSS[i]) < 1e-24) dbfbSS[i] = 0;
       if (Math.abs(dbfbLS[i]) < 1e-24) dbfbLS[i] = 0;
@@ -843,6 +971,9 @@ class SonoraMasteringDspProcessor extends AudioWorkletProcessor {
       k.setParametricBand(msg.index, msg.band || msg);
     }
     if (typeof msg.eqBypass === 'boolean') k.setBypassEq(msg.eqBypass);
+    if (msg.clearCalibration) k.clearCalibrationProfile();
+    if (msg.calibrationProfile !== undefined) k.setCalibrationProfile(msg.calibrationProfile);
+    if (typeof msg.calibrationBypass === 'boolean') k.setCalibrationBypass(msg.calibrationBypass);
     if (msg.dbfb !== undefined) {
       if (typeof msg.dbfb === 'object' && msg.dbfb !== null) {
         k.setDbfbParams(msg.dbfb);

@@ -1792,9 +1792,11 @@ body[data-ui="meters"] .meters-bar {
 
 .tc-card-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-width: 0;
   margin-bottom: 6px;
 }
 
@@ -3186,6 +3188,7 @@ body[data-ui="meters"] .meters-bar {
 
 .tc-eq-tabs {
   display: inline-flex;
+  flex-wrap: wrap;
   gap: 4px;
   align-items: center;
 }
@@ -7184,4 +7187,334 @@ body.is-desktop-app[data-ui="minimal"] .rec-badge {
     height: 24px;
   }
 }
+
+/* ============================================================================
+   Phase 7 — AutoEQ, Custom IR Dropzone, SMTC Badge, Pop-Out Deck & Clean Capture
+   ============================================================================ */
+
+.smtc-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 190px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  border: 1px solid var(--border);
+  font-size: 10.5px;
+  color: var(--fg-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 1;
+}
+
+.smtc-badge.hidden {
+  display: none;
+}
+
+.smtc-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #38bdf8;
+  flex-shrink: 0;
+  box-shadow: 0 0 6px currentColor;
+}
+
+.smtc-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 1080px) {
+  .smtc-badge {
+    display: none;
+  }
+}
+
+.ct-tint-match-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11px;
+  color: var(--fg-secondary);
+  cursor: pointer;
+  user-select: none;
+  padding-top: 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.ct-tint-match-row input[type="checkbox"] {
+  accent-color: var(--accent, #38bdf8);
+  cursor: pointer;
+}
+
+.tc-autoeq-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 9px;
+  padding: 6px 10px;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--well) 85%, transparent);
+  border: 1px solid var(--border);
+}
+
+.tc-autoeq-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
+}
+
+.tc-select {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--fg);
+  font-size: 11.5px;
+  max-width: 240px;
+}
+
+.tc-autoeq-badge {
+  margin-left: auto;
+  font-size: 10px;
+  color: var(--fg-muted);
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.tc-r128-row {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.tc-bpm-key-pill {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--well);
+  border: 1px solid var(--border);
+}
+
+.sfc-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sfc-ir-dropzone {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 6px 0 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  border: 1px dashed var(--border-strong);
+  background: color-mix(in srgb, var(--well) 88%, transparent);
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.sfc-ir-dropzone:hover,
+.sfc-ir-dropzone.is-dragover {
+  border-color: var(--accent, #38bdf8);
+  background: color-mix(in srgb, var(--accent, #38bdf8) 12%, var(--well));
+}
+
+.sfc-ir-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.sfc-ir-copy strong {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.sfc-ir-badge {
+  font-size: 9.8px;
+  color: var(--fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sfc-ir-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.midi-learn-armed {
+  outline: 2px solid #f59e0b !important;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.24);
+}
+
+#btnTcMidiLearn[aria-pressed="true"],
+#btnCalBypass[aria-pressed="true"] {
+  border-color: #f59e0b;
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.16);
+}
+
+.drawer-capture-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--border);
+  background: color-mix(in srgb, var(--well) 70%, transparent);
+}
+
+.capture-loop-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--fg-secondary);
+}
+
+.capture-loop-field select {
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--fg);
+  font-size: 11px;
+}
+
+#btnTcMidiLearn:focus-visible,
+#btnCalBypass:focus-visible,
+#btnPopoutConsole:focus-visible,
+#btnSfcPopout:focus-visible,
+#btnLoadCustomIr:focus-visible,
+#btnClearCustomIr:focus-visible,
+#btnImportAutoEq:focus-visible,
+#btnCleanPng:focus-visible,
+#captureLoopSelect:focus-visible,
+#tcAutoEqPresetSelect:focus-visible,
+#chkMatchAlbumArtTint:focus-visible,
+.sfc-ir-dropzone:focus-visible {
+  outline: 2px solid var(--accent, #38bdf8);
+  outline-offset: 2px;
+}
+
+/* Secondary-Monitor Pop-Out Control Deck Mode (?popout=console) */
+body.is-popout-console #topbar,
+body.is-popout-console #telemetryRail,
+body.is-popout-console #dock,
+body.is-popout-console #metersBar,
+body.is-popout-console #vuBridge,
+body.is-popout-console #emptyCue,
+body.is-popout-console #stageAM,
+body.is-popout-console #stageCanvas,
+body.is-popout-console #stageGLWrap,
+body.is-popout-console #stageCinemaWrap,
+body.is-popout-console #stageEqOverlay,
+body.is-popout-console #stageBrandMark,
+body.is-popout-console #compactBar,
+body.is-popout-console #spectrumColorPill,
+body.is-popout-console #perfHud,
+body.is-popout-console #liveTelemetryPill,
+body.is-popout-console #gpuBenchHud {
+  display: none !important;
+}
+
+body.is-popout-console .stage-wrap {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(320px, 1fr);
+  gap: 12px;
+  padding: 12px;
+  overflow: auto;
+  align-content: start;
+  background: var(--bg);
+}
+
+body.is-popout-console #tuningConsole,
+body.is-popout-console #soundfieldConsole {
+  display: block !important;
+  position: relative;
+  left: auto;
+  right: auto;
+  bottom: auto;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+}
+
+body.is-popout-console #tuningConsole .tc-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+body.is-popout-console #tuningConsole .tc-eq-card {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 960px) {
+  body.is-popout-console .stage-wrap {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Clean 1-Frame Chrome-Hidden PNG Snapshot Mode */
+body.capture-clean-frame #topbar,
+body.capture-clean-frame #telemetryRail,
+body.capture-clean-frame #dock,
+body.capture-clean-frame #metersBar,
+body.capture-clean-frame #vuBridge,
+body.capture-clean-frame #compactBar,
+body.capture-clean-frame #tuningConsole,
+body.capture-clean-frame #soundfieldConsole,
+body.capture-clean-frame #spectrumColorPill,
+body.capture-clean-frame #perfHud,
+body.capture-clean-frame #recBadge,
+body.capture-clean-frame #loupe,
+body.capture-clean-frame #pinMarker,
+body.capture-clean-frame #liveTelemetryPill,
+body.capture-clean-frame #gpuBenchHud,
+body.capture-clean-frame #toast,
+body.capture-clean-frame #emptyCue,
+body.capture-clean-frame #desktopDragStrip {
+  display: none !important;
+}
+
+body.capture-clean-frame .stage-row,
+body.capture-clean-frame .stage-wrap {
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
+/* Ensure zero horizontal overflow across 390px..5120px */
+@media (max-width: 480px) {
+  .tc-autoeq-badge {
+    margin-left: 0;
+  }
+  .tc-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 
