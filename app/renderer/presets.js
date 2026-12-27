@@ -1,6 +1,38 @@
 // Sonora — Optical Palettes, Photorealistic Hardware Decks, Mastering Analyzers,
 // High-Precision On-Demand 3D Worlds, Workspace Layouts, and DSP Presets.
 import { applyCatalogTiers } from './catalog-tiers.js';
+import { getSdkPresets } from './preset-sdk.js';
+import { registerSdkHeritageVfdPresets } from './sdk-heritage-vfd-suite.js';
+import { registerSdkHarmonicOpticsPresets } from './sdk-harmonic-optics-suite.js';
+
+registerSdkHeritageVfdPresets();
+registerSdkHarmonicOpticsPresets();
+
+function normalizeSdkPresetForCatalog(spec) {
+  const isCinema = spec.engine === 'cinema3d';
+  const rawCat = String(spec.category || '').trim();
+  const category = isCinema && (rawCat === 'Cinema 3D Worlds' || !rawCat)
+    ? 'Cinema 3D Showcase'
+    : (rawCat || (isCinema ? 'Cinema 3D Showcase' : (spec.engine === 'webgl' ? 'Optical Matrix & Diffuser Light' : 'Hardware Decks')));
+  return {
+    id: spec.id,
+    name: spec.name,
+    category,
+    tag: spec.tag || '',
+    engine: spec.engine,
+    ...(spec.canvasMode ? { canvasMode: spec.canvasMode } : {}),
+    ...(spec.cinemaMode ? { cinemaMode: spec.cinemaMode } : {}),
+    ...(spec.shaderMode ? { shaderMode: spec.shaderMode } : {}),
+    accent: spec.accent || '#38bdf8',
+    palette: Array.isArray(spec.palette) && spec.palette.length > 0
+      ? [...spec.palette]
+      : [spec.accent || '#38bdf8', '#0ea5e9', '#0a0f18'],
+    tags: Array.isArray(spec.tags) ? [...spec.tags] : [],
+    previewType: isCinema ? 'world-3d' : (spec.engine === 'webgl' ? 'shader-ps' : 'hardware'),
+    isSdkPreset: true,
+    options: {},
+  };
+}
 
 export const GRADIENTS = {
   glacier: {
@@ -1135,6 +1167,23 @@ export const SOUNDFIELD_MODES = [
   { id: 'studio',  code: 6, name: 'Studio',             desc: 'Tight control-room mastering ambience (0.42s RT60)',                            sec: 0.55 },
   { id: 'opera',   code: 7, name: 'Opera House',        desc: 'Warm horseshoe auditorium with plush balcony absorption (1.55s RT60)',          sec: 1.75 },
 ];
+
+// Merge built-in SDK proof-of-architecture presets (canvas decks -> PRESETS, cinema3d -> CINEMA_3D_PRESETS & WORLD_3D_PRESETS)
+const _sdkRegistered = getSdkPresets().filter((p) => p && !p.isUserVariant);
+const _existingPresetIds = new Set([...PRESETS, ...CINEMA_3D_PRESETS, ...WORLD_3D_PRESETS].map((p) => p.id));
+for (const rawSpec of _sdkRegistered) {
+  if (_existingPresetIds.has(rawSpec.id)) continue;
+  const entry = normalizeSdkPresetForCatalog(rawSpec);
+  _existingPresetIds.add(entry.id);
+  if (entry.engine === 'cinema3d') {
+    CINEMA_3D_PRESETS.push(entry);
+    WORLD_3D_PRESETS.push(entry);
+  } else if (entry.engine === 'webgl') {
+    WORLD_3D_PRESETS.push(entry);
+  } else {
+    PRESETS.push(entry);
+  }
+}
 
 // Deterministically annotate every preset across all registries with 4-tier catalog metadata
 applyCatalogTiers(PRESETS);

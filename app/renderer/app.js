@@ -25,12 +25,24 @@ import { createDirectoryModesController } from './directory-modes.js';
 import { wasmDsp } from './wasm-dsp.js';
 import { SonoraAudioEngine, freqToNote } from './audio-engine.js';
 import { SONORA_STORAGE_KEYS } from './storage-keys.js';
-import { KEYBOARD_SHORTCUT_REGISTRY, SHORTCUT_CATEGORIES } from './shortcut-registry.js';
+import {
+  KEYBOARD_SHORTCUT_REGISTRY,
+  SHORTCUT_CATEGORIES,
+  isRebindableShortcut,
+  getEffectiveShortcutBinding,
+  buildBindingFromKeyboardEvent,
+  detectShortcutConflict,
+  loadShortcutOverrides,
+  saveShortcutOverrides,
+  resetShortcutOverrides,
+  findShortcutByEvent,
+} from './shortcut-registry.js';
 import {
   isVirtualCableOutputDevice,
   SOUNDFIELD_PRESETS,
   ISO_GRAPHIC_FREQS,
   PARAMETRIC_DEFAULT_BANDS,
+  DYNAMIC_EQ_DEFAULT_BANDS,
   normalizeSoundfieldMode,
   CROSSFEED_MODES,
   normalizeCrossfeedMode,
@@ -74,11 +86,32 @@ import {
   resetPresetMacros,
   exportAllMacrosSnapshot,
   importAllMacrosSnapshot,
+  registerDynamicPresetMacros,
+  unregisterDynamicPresetMacros,
 } from './preset-macros.js';
 import { WetCaptureRecorder } from './wet-capture-recorder.js';
 import { isSupportedAudioFile } from './reference-track-player.js';
 import { SplitCockpitController, COMPANION_DECK_OPTIONS } from './ultrawide-cockpit.js';
 import { collectSystemDiagnostics, formatSystemDiagnosticsText } from './system-diagnostics.js';
+import {
+  getUserPresetVariants,
+  onUserPresetsChanged,
+  importPresetJson,
+  getPresetOpticalOverrides,
+  setPresetOpticalOverrides,
+  getSdkMacrosForPreset,
+} from './preset-sdk.js';
+import { createPresetStudio } from './preset-studio.js';
+import {
+  migrateStoredProfile,
+  exportStudioProfileJson,
+  importStudioProfileJson,
+  resetStudioToFactoryDefaults,
+  DEFAULT_WORKSPACE_PREFS,
+  STUDIO_PROFILE_FILE_EXT,
+} from './profile-migration.js';
+import { detectCalibrationTextKind, parseRoomEqProfile } from './room-eq-loader.js';
+import { DEFAULT_CUSTOM_BALLISTICS, normalizeCustomBallistics } from './audio-ballistics.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -136,6 +169,12 @@ const store = {
     } catch {}
   },
 };
+
+// Phase 11 schema migration & self-healing for corrupt persisted payloads (v7)
+const _profileMigrationReport = migrateStoredProfile();
+let presetStudio = null;
+let _rebindCapturingId = null;
+let _sdkPresetEntries = [];
 
 function setText(el, text) {
   if (el && el._t !== text) {
@@ -658,6 +697,21 @@ const state = {
   galleryView: store.get(SONORA_STORAGE_KEYS.GALLERY_VIEW, 'grid'),
   gallerySort: store.get(SONORA_STORAGE_KEYS.GALLERY_SORT, 'curated'),
   recents: store.get(SONORA_STORAGE_KEYS.RECENTS, []),
+  hudAutoHideSec: Number(store.get(SONORA_STORAGE_KEYS.HUD_AUTO_HIDE_SEC, DEFAULT_WORKSPACE_PREFS.hudAutoHideSec)) || 0,
+  backdropDensity: Number.isFinite(Number(store.get(SONORA_STORAGE_KEYS.BACKDROP_DENSITY, DEFAULT_WORKSPACE_PREFS.backdropDensity)))
+    ? Math.max(0, Math.min(2, Number(store.get(SONORA_STORAGE_KEYS.BACKDROP_DENSITY, DEFAULT_WORKSPACE_PREFS.backdropDensity))))
+    : DEFAULT_WORKSPACE_PREFS.backdropDensity,
+  backdropOpacity: Number.isFinite(Number(store.get(SONORA_STORAGE_KEYS.BACKDROP_OPACITY, DEFAULT_WORKSPACE_PREFS.backdropOpacity)))
+    ? Math.max(0, Math.min(1, Number(store.get(SONORA_STORAGE_KEYS.BACKDROP_OPACITY, DEFAULT_WORKSPACE_PREFS.backdropOpacity))))
+    : DEFAULT_WORKSPACE_PREFS.backdropOpacity,
+  ballisticsCustom: normalizeCustomBallistics(store.get(SONORA_STORAGE_KEYS.BALLISTICS_CUSTOM, DEFAULT_CUSTOM_BALLISTICS)),
+  shortcutOverrides: loadShortcutOverrides(null, SONORA_STORAGE_KEYS.SHORTCUT_OVERRIDES),
+  dynEqEnabled: Boolean(store.get(SONORA_STORAGE_KEYS.DYNAMIC_EQ, null)?.enabled),
+  dynEqBands: Array.isArray(store.get(SONORA_STORAGE_KEYS.DYNAMIC_EQ, null)?.bands)
+    ? store.get(SONORA_STORAGE_KEYS.DYNAMIC_EQ, null).bands.slice(0, 3)
+    : DYNAMIC_EQ_DEFAULT_BANDS.map((b) => ({ ...b })),
+  roomEqProfile: store.get(SONORA_STORAGE_KEYS.ROOM_EQ_PROFILE, null),
+  roomEqBypass: Boolean(store.get(SONORA_STORAGE_KEYS.ROOM_EQ_PROFILE, null)?.bypass),
   suiteFilter: '',
   collapsedRealms: {},
   search: '',
@@ -1187,12 +1241,75 @@ if (canvasEngine.fallout) {
   canvasEngine.fallout.onLimiterDrag = canvasEngine.onLimiterDrag;
 }
 
+function normalizeUserVariantForCatalog(spec) {
+  if (!spec || typeof spec !== 'object' || !spec.id) return null;
+  const isCinema = spec.engine === 'cinema3d';
+  const isWebgl = spec.engine === 'webgl';
+  const rawCat = String(spec.category || '').trim();
+  const category = (rawCat === 'Cinema 3D Worlds' || !rawCat)
+    ? (isCinema ? 'Cinema 3D Showcase' : (isWebgl ? 'Optical Matrix & Diffuser Light' : 'Hardware Decks'))
+    : rawCat;
+  const tier = isCinema ? 'cinema3d' : (isWebgl ? 'webgl2' : 'hardware');
+  const engineBadge = isCinema ? '3D HDR' : (isWebgl ? 'GLSL 5K' : 'DECK');
+  return {
+    id: spec.id,
+    name: spec.name || spec.id,
+    category,
+    tag: spec.tag || 'Custom Preset Variant',
+    engine: spec.engine || 'webgl',
+    tier,
+    engineBadge,
+    qualityScore: 9.5,
+    physicalScaleTier: 3,
+    canvasMode: spec.canvasMode || null,
+    cinemaMode: spec.cinemaMode || null,
+    shaderMode: spec.shaderMode || (isWebgl ? spec.id : null),
+    fragmentShader: spec.fragmentShader || null,
+    accent: spec.accent || '#38bdf8',
+    palette: Array.isArray(spec.palette) && spec.palette.length > 0 ? spec.palette : [spec.accent || '#38bdf8', '#0ea5e9', '#0a0f18'],
+    tags: ['custom', 'variant', ...(Array.isArray(spec.tags) ? spec.tags : [])],
+    basePresetId: spec.basePresetId || null,
+    isUserVariant: true,
+    updatedAt: spec.updatedAt || '',
+    opticalOverrides: spec.opticalOverrides || null,
+    macros: Array.isArray(spec.macros) ? spec.macros : [],
+    options: {},
+  };
+}
+
+function syncUserVariantsFromSdk() {
+  const prevIds = new Set(_sdkPresetEntries.map((p) => p.id));
+  const rawVariants = getUserPresetVariants();
+  const next = [];
+  const nextIds = new Set();
+  for (const v of rawVariants) {
+    const entry = normalizeUserVariantForCatalog(v);
+    if (!entry || nextIds.has(entry.id)) continue;
+    nextIds.add(entry.id);
+    next.push(entry);
+    const macros = getSdkMacrosForPreset(entry.id);
+    if (macros && macros.length > 0) {
+      registerDynamicPresetMacros(entry.id, macros);
+    } else if (entry.macros?.length) {
+      registerDynamicPresetMacros(entry.id, entry.macros);
+    }
+  }
+  for (const oldId of prevIds) {
+    if (!nextIds.has(oldId)) unregisterDynamicPresetMacros(oldId);
+  }
+  _sdkPresetEntries = next;
+  return _sdkPresetEntries;
+}
+
 function all2DPresets() {
-  return [...PRESETS, ...state.userPresets];
+  const user2d = _sdkPresetEntries.filter((p) => p.engine === 'canvas');
+  return [...PRESETS, ...state.userPresets, ...user2d];
 }
 
 function allPresets() {
-  return [...PRESETS, ...state.userPresets, ...WORLD_3D_PRESETS];
+  const existing = new Set([...PRESETS, ...state.userPresets, ...WORLD_3D_PRESETS].map((p) => p.id));
+  const extraVariants = _sdkPresetEntries.filter((p) => !existing.has(p.id));
+  return [...PRESETS, ...state.userPresets, ...WORLD_3D_PRESETS, ...extraVariants];
 }
 
 function presetById(id) {
@@ -1200,6 +1317,7 @@ function presetById(id) {
   return PRESETS.find((p) => p.id === norm)
     || state.userPresets.find((p) => p.id === norm)
     || WORLD_3D_PRESETS.find((p) => p.id === norm)
+    || _sdkPresetEntries.find((p) => p.id === norm)
     || PRESETS[0];
 }
 
@@ -1908,6 +2026,7 @@ function applyPreset(id, { silent = false, immediate = false } = {}) {
   setText($('compactPresetName'), p.name);
   setText($('mbPreset'), p.name);
   setText($('drawerTitle'), p.name);
+  presetStudio?.setActivePreset?.(p);
 
   // Show contextual Faceplate toggle only when a Hardware Deck is active
   $('btnDeckPanel')?.classList.toggle('hidden', p.category !== 'Hardware Decks');
@@ -2978,6 +3097,278 @@ async function importAutoEqFile(file) {
   }
 }
 
+/* ---------------- Phase 11: Dynamic EQ, Room EQ & Per-Sink Recall ---------------- */
+function persistDynamicEq() {
+  store.set(SONORA_STORAGE_KEYS.DYNAMIC_EQ, {
+    enabled: Boolean(state.dynEqEnabled),
+    bands: state.dynEqBands.map((b) => ({ ...b })),
+  });
+}
+
+function syncDynamicEqUI() {
+  const chk = $('chkDynEqEnabled');
+  const badge = $('tcDynEqBadge');
+  if (chk) chk.checked = Boolean(state.dynEqEnabled);
+  if (badge) setText(badge, state.dynEqEnabled ? 'Active · 3-Band' : 'Off');
+  for (let i = 0; i < 3; i++) {
+    const b = state.dynEqBands[i] || DYNAMIC_EQ_DEFAULT_BANDS[i];
+    const thr = $(`tcDynEqThr${i}`);
+    const thrV = $(`tcDynEqThrVal${i}`);
+    const rng = $(`tcDynEqRng${i}`);
+    const rngV = $(`tcDynEqRngVal${i}`);
+    if (thr) { thr.value = String(b.thresholdDb ?? -18); paintRange(thr); }
+    if (thrV) setText(thrV, `${Math.round(b.thresholdDb ?? -18)}dB`);
+    if (rng) { rng.value = String(b.maxRangeDb ?? -6); paintRange(rng); }
+    if (rngV) setText(rngV, `${Number(b.maxRangeDb ?? -6).toFixed(1)}dB`);
+  }
+}
+
+function setDynamicEqEnabled(on, { silent = false } = {}) {
+  state.dynEqEnabled = Boolean(audio.setDynamicEqEnabled ? audio.setDynamicEqEnabled(on) : on);
+  persistDynamicEq();
+  syncDynamicEqUI();
+  broadcastConsoleState('dynEq');
+  if (!silent) toast(state.dynEqEnabled ? 'Dynamic EQ (3-Band) Enabled' : 'Dynamic EQ Off');
+  return state.dynEqEnabled;
+}
+
+function setDynamicEqBandParam(idx, partial) {
+  const i = Number(idx);
+  if (!Number.isInteger(i) || i < 0 || i > 2) return;
+  const prev = state.dynEqBands[i] || { ...DYNAMIC_EQ_DEFAULT_BANDS[i] };
+  const next = { ...prev, ...partial };
+  state.dynEqBands[i] = next;
+  audio.setDynamicEqBand?.(i, next);
+  persistDynamicEq();
+  syncDynamicEqUI();
+  broadcastConsoleState('dynEq');
+}
+
+function persistRoomEq() {
+  store.set(SONORA_STORAGE_KEYS.ROOM_EQ_PROFILE, state.roomEqProfile
+    ? { ...state.roomEqProfile, bypass: Boolean(state.roomEqBypass) }
+    : null);
+}
+
+function syncRoomEqUI() {
+  const badge = $('tcRoomEqBadge');
+  const bpBtn = $('btnRoomEqBypass');
+  if (bpBtn) {
+    const bp = Boolean(state.roomEqBypass);
+    bpBtn.setAttribute('aria-pressed', bp ? 'true' : 'false');
+    bpBtn.classList.toggle('active', bp);
+  }
+  if (badge) {
+    if (state.roomEqProfile?.name) {
+      const cnt = state.roomEqProfile.filters?.length ?? audio.getRoomEqState?.()?.bandCount ?? 0;
+      const pre = Number.isFinite(state.roomEqProfile.preampDb) && state.roomEqProfile.preampDb !== 0
+        ? ` · ${state.roomEqProfile.preampDb.toFixed(1)} dB`
+        : '';
+      setText(badge, `${state.roomEqBypass ? '[BYP] ' : ''}${state.roomEqProfile.name} (${cnt}b)${pre}`);
+    } else {
+      setText(badge, 'No profile');
+    }
+  }
+}
+
+function applyRoomEqProfileText(text, name = 'Room EQ Profile', { silent = false } = {}) {
+  const res = typeof text === 'string'
+    ? audio.applyRoomEqProfile?.(text, name) || parseRoomEqProfile(text, { name, sampleRate: audio.ctx?.sampleRate || 48000 })
+    : audio.applyRoomEqProfile?.(text, name);
+  if (!res || !res.ok) {
+    if (!silent) toast(res?.error || 'Could not parse Room EQ calibration file');
+    return res;
+  }
+  state.roomEqProfile = {
+    name: res.name || name,
+    format: res.format || 'rew',
+    preampDb: res.preampDb ?? 0,
+    text: typeof text === 'string' ? text : (state.roomEqProfile?.text || ''),
+    filters: res.filters || [],
+  };
+  persistRoomEq();
+  syncRoomEqUI();
+  broadcastConsoleState('roomEq');
+  if (!silent) toast(`Room EQ Active: ${state.roomEqProfile.name} (${res.filters?.length || 0} biquads)`);
+  return res;
+}
+
+function clearRoomEqProfileUI({ silent = false } = {}) {
+  audio.clearRoomEqProfile?.();
+  state.roomEqProfile = null;
+  state.roomEqBypass = false;
+  persistRoomEq();
+  syncRoomEqUI();
+  broadcastConsoleState('roomEq');
+  if (!silent) toast('Room / Speaker EQ cleared');
+}
+
+function setRoomEqBypass(on, { silent = false } = {}) {
+  state.roomEqBypass = Boolean(audio.setRoomEqBypass ? audio.setRoomEqBypass(on) : on);
+  persistRoomEq();
+  syncRoomEqUI();
+  broadcastConsoleState('roomEq');
+  if (!silent) toast(state.roomEqBypass ? 'Room EQ Bypassed' : 'Room EQ Active');
+  return state.roomEqBypass;
+}
+
+function applyCustomBallistics(partial, { silent = false } = {}) {
+  const next = normalizeCustomBallistics({ ...state.ballisticsCustom, ...partial });
+  state.ballisticsCustom = next;
+  store.set(SONORA_STORAGE_KEYS.BALLISTICS_CUSTOM, next);
+  cinemaEngine.ballistics?.setCustomBallistics?.(next);
+  webglEngine.ballistics?.setCustomBallistics?.(next);
+  if (!silent) toast('Analyzer ballistics updated');
+  return next;
+}
+
+function setBackdropDensity(val, { persist = true } = {}) {
+  const v = Math.max(0, Math.min(2.0, Number.isFinite(Number(val)) ? Number(val) : 1.0));
+  state.backdropDensity = v;
+  ambientBackdrop.setBackdropDensity?.(v);
+  if (persist) store.set(SONORA_STORAGE_KEYS.BACKDROP_DENSITY, v);
+  return v;
+}
+
+function setBackdropOpacity(val, { persist = true } = {}) {
+  const v = Math.max(0, Math.min(1.0, Number.isFinite(Number(val)) ? Number(val) : 1.0));
+  state.backdropOpacity = v;
+  ambientBackdrop.setBackdropOpacity?.(v);
+  if (persist) store.set(SONORA_STORAGE_KEYS.BACKDROP_OPACITY, v);
+  return v;
+}
+
+function setHudAutoHideSec(sec, { persist = true } = {}) {
+  const v = Math.max(0, Math.min(300, Number.isFinite(Number(sec)) ? Number(sec) : 0));
+  state.hudAutoHideSec = v;
+  if (persist) store.set(SONORA_STORAGE_KEYS.HUD_AUTO_HIDE_SEC, v);
+  wake();
+  return v;
+}
+
+function bindCurrentCalibrationToActiveSink() {
+  const sinkId = state.outputSinkId || audio.outputSinkId || 'default';
+  const label = audio.outputSinkLabel || sinkId;
+  const bound = audio.bindActiveCalibrationToSink?.(sinkId, label);
+  if (bound) {
+    toast(`Calibration bound to ${label}`);
+  }
+  return bound;
+}
+
+function applySinkCalibrationIfPresent(sinkId, sinkLabel = '') {
+  const cal = audio.getCalibrationForSink?.(sinkId, sinkLabel);
+  if (!cal) return false;
+  if (cal.autoEqProfile?.text) {
+    applyAutoEqProfileText(cal.autoEqProfile.text, cal.autoEqProfile.name || 'AutoEQ', cal.autoEqId || 'custom', { silent: true });
+  }
+  if (cal.roomEqProfile?.text || cal.roomEqProfile?.filters?.length) {
+    applyRoomEqProfileText(cal.roomEqProfile.text || cal.roomEqProfile, cal.roomEqProfile.name || 'Room EQ', { silent: true });
+  }
+  if (typeof cal.crossfeedMode === 'string') {
+    setCrossfeedMode(cal.crossfeedMode, { silent: true });
+  }
+  if (cal.dynEqState && typeof cal.dynEqState === 'object') {
+    if (Array.isArray(cal.dynEqState.bands)) {
+      state.dynEqBands = cal.dynEqState.bands.slice(0, 3);
+      audio.setDynamicEqBands?.(state.dynEqBands);
+    }
+    setDynamicEqEnabled(Boolean(cal.dynEqState.enabled), { silent: true });
+  }
+  toast(`Recalled calibration for ${cal.label || sinkLabel || sinkId}`);
+  return true;
+}
+
+function downloadStudioProfileBackup() {
+  const json = exportStudioProfileJson({ appVersion: '9.0.0' });
+  const blob = new Blob([json], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `sonora-studio-profile${STUDIO_PROFILE_FILE_EXT}`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  toast(`Exported studio profile (${STUDIO_PROFILE_FILE_EXT})`);
+}
+
+function applyImportedProfilePayload(rawJson) {
+  const res = importStudioProfileJson(rawJson);
+  if (!res.ok) {
+    toast(res.error || 'Invalid studio profile JSON');
+    return res;
+  }
+  // Re-hydrate immediate live settings without requiring a hard reload
+  state.hudAutoHideSec = Number(store.get(SONORA_STORAGE_KEYS.HUD_AUTO_HIDE_SEC, 0)) || 0;
+  setBackdropDensity(store.get(SONORA_STORAGE_KEYS.BACKDROP_DENSITY, 1.0), { persist: false });
+  setBackdropOpacity(store.get(SONORA_STORAGE_KEYS.BACKDROP_OPACITY, 1.0), { persist: false });
+  applyCustomBallistics(store.get(SONORA_STORAGE_KEYS.BALLISTICS_CUSTOM, DEFAULT_CUSTOM_BALLISTICS), { silent: true });
+  state.shortcutOverrides = loadShortcutOverrides(null, SONORA_STORAGE_KEYS.SHORTCUT_OVERRIDES);
+  buildShortcutsSheet();
+  syncUserVariantsFromSdk();
+  renderGalleryGrid();
+  const nextTheme = store.get(SONORA_STORAGE_KEYS.THEME, state.theme);
+  if (nextTheme) setTheme(nextTheme, { silent: true });
+  toast(`Imported Studio Profile (${res.appliedKeys.length} keys)`);
+  return res;
+}
+
+function refreshAfterUserVariantChange(preferredId = null) {
+  syncUserVariantsFromSdk();
+  resetGalleryThumbnails?.();
+  if ($('gallery')?.classList.contains('open')) renderGalleryGrid();
+  if (preferredId) {
+    applyPreset(preferredId);
+  }
+}
+
+async function handlePowerStateChange(st) {
+  const phase = String(st?.phase || st?.state || '').toLowerCase();
+  if (phase === 'suspend' || phase === 'lock-screen' || st?.suspended) {
+    handleDesktopVisibilityState({ pauseVisuals: true });
+    try { await audio.ctx?.suspend?.(); } catch {}
+    return;
+  }
+  if (phase === 'resume' || phase === 'unlock-screen' || st?.suspended === false) {
+    try {
+      const outputs = await audio.listAudioOutputs();
+      const targetSink = state.outputSinkId || '';
+      if (targetSink && outputs.some((d) => d.deviceId === targetSink && !isVirtualCableOutputDevice(d.label))) {
+        await audio.setOutputDevice(targetSink);
+        applySinkCalibrationIfPresent(targetSink, outputs.find((d) => d.deviceId === targetSink)?.label || '');
+      }
+      if (audio.ctx?.state === 'suspended') {
+        await audio.ctx.resume();
+      }
+    } catch {}
+    handleDesktopVisibilityState({ pauseVisuals: false });
+  }
+}
+
+async function handleGpuProcessReset(info) {
+  try {
+    toast(`GPU process reset (${info?.reason || 'recovered'}) — restoring renderer`);
+    if (activePreset?.engine === 'cinema3d') {
+      cinemaEngine.dispose?.();
+      applyPreset(activePreset.id, { silent: true, immediate: true });
+    } else if (activePreset?.engine === 'webgl') {
+      webglEngine.dispose?.();
+      applyPreset(activePreset.id, { silent: true, immediate: true });
+    }
+  } catch {}
+}
+
+async function handleAudioDevicesChanged(outputs) {
+  if (!Array.isArray(outputs)) return;
+  const activeSink = state.outputSinkId || '';
+  if (!activeSink) return;
+  const hit = outputs.find((d) => d.deviceId === activeSink);
+  if (hit && !isVirtualCableOutputDevice(hit.label)) {
+    applySinkCalibrationIfPresent(hit.deviceId, hit.label);
+  }
+}
+
 function syncMidiLearnUI() {
   const btn = $('btnTcMidiLearn');
   if (btn) {
@@ -3088,6 +3479,10 @@ function collectConsoleSyncState() {
     masterBypass: Boolean(state.masterBypass),
     calEqBypass: Boolean(state.calEqBypass),
     calEqProfile: state.calEqProfile,
+    dynEqEnabled: Boolean(state.dynEqEnabled),
+    dynEqBands: state.dynEqBands,
+    roomEqProfile: state.roomEqProfile,
+    roomEqBypass: Boolean(state.roomEqBypass),
     smtcState: state.smtcState,
   };
 }
@@ -3157,11 +3552,24 @@ function applyRemoteConsoleState(msg) {
     } else if (s.calEqProfile === null && state.calEqProfile !== null) {
       clearAutoEqProfileUI({ silent: true });
     }
+    if (Array.isArray(s.dynEqBands)) {
+      state.dynEqBands = s.dynEqBands.slice(0, 3);
+      audio.setDynamicEqBands?.(state.dynEqBands);
+    }
+    if (typeof s.dynEqEnabled === 'boolean') setDynamicEqEnabled(s.dynEqEnabled, { silent: true });
+    if (typeof s.roomEqBypass === 'boolean') setRoomEqBypass(s.roomEqBypass, { silent: true });
+    if (s.roomEqProfile && (s.roomEqProfile.text || s.roomEqProfile.filters?.length)) {
+      applyRoomEqProfileText(s.roomEqProfile.text || s.roomEqProfile, s.roomEqProfile.name || 'Room EQ', { silent: true });
+    } else if (s.roomEqProfile === null && state.roomEqProfile !== null) {
+      clearRoomEqProfileUI({ silent: true });
+    }
     if (s.smtcState) applySmtcUpdate(s.smtcState);
     renderPresetMacrosUI();
     syncTuningConsoleUI();
     syncSoundfieldConsoleUI();
     syncAutoEqUI();
+    syncDynamicEqUI();
+    syncRoomEqUI();
   } finally {
     _applyingRemoteSync = false;
   }
@@ -5184,6 +5592,51 @@ function buildWindowTab() {
           </select>
         </div>
       </div>
+      <div class="ctrl-row">
+        <label>HUD Auto-Hide Timer</label>
+        <div class="select-wrap">
+          <select id="selHudAutoHide">
+            <option value="0">Pinned / Off</option>
+            <option value="3">3 seconds</option>
+            <option value="8">8 seconds</option>
+            <option value="15">15 seconds</option>
+          </select>
+        </div>
+      </div>
+      <div class="slider-row" style="margin-top:6px">
+        <div class="slider-head"><span>Backdrop Dot Density</span><span class="val" id="backdropDensityVal">${Math.round(state.backdropDensity * 100)}%</span></div>
+        <input class="studio-range" type="range" id="backdropDensitySlider" min="0" max="2" step="0.05" value="${state.backdropDensity}">
+      </div>
+      <div class="slider-row" style="margin-top:6px">
+        <div class="slider-head"><span>Backdrop Dot Opacity</span><span class="val" id="backdropOpacityVal">${Math.round(state.backdropOpacity * 100)}%</span></div>
+        <input class="studio-range" type="range" id="backdropOpacitySlider" min="0" max="1" step="0.05" value="${state.backdropOpacity}">
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="section-title">Analyzer Ballistics &amp; Profile Backup</div>
+      <div class="slider-row">
+        <div class="slider-head"><span>Attack Speed</span><span class="val" id="balAtkVal">${state.ballisticsCustom.attackSpeed.toFixed(2)}×</span></div>
+        <input class="studio-range" type="range" id="balAtkSlider" min="0.25" max="2.5" step="0.05" value="${state.ballisticsCustom.attackSpeed}">
+      </div>
+      <div class="slider-row">
+        <div class="slider-head"><span>Release Decay</span><span class="val" id="balRelVal">${state.ballisticsCustom.releaseDecay.toFixed(2)}×</span></div>
+        <input class="studio-range" type="range" id="balRelSlider" min="0.25" max="2.5" step="0.05" value="${state.ballisticsCustom.releaseDecay}">
+      </div>
+      <div class="slider-row">
+        <div class="slider-head"><span>Peak-Hold Hang</span><span class="val" id="balHoldVal">${Math.round(state.ballisticsCustom.peakHoldHangMs)}ms</span></div>
+        <input class="studio-range" type="range" id="balHoldSlider" min="0" max="1200" step="20" value="${state.ballisticsCustom.peakHoldHangMs}">
+      </div>
+      <div class="slider-row">
+        <div class="slider-head"><span>Transient Snap Gain</span><span class="val" id="balSnapVal">${state.ballisticsCustom.transientSnapGain.toFixed(2)}×</span></div>
+        <input class="studio-range" type="range" id="balSnapSlider" min="0.2" max="2.5" step="0.05" value="${state.ballisticsCustom.transientSnapGain}">
+      </div>
+      <div class="pill-grid" style="margin-top:10px">
+        <button type="button" class="ghost-btn sm" id="btnExportStudioProfile">Export .sonora.json</button>
+        <button type="button" class="ghost-btn sm" id="btnImportStudioProfile">Import .sonora.json</button>
+        <input type="file" id="studioProfileFileInput" accept=".json,application/json" hidden>
+        <button type="button" class="ghost-btn sm danger-ghost" id="btnFactoryResetStudio">Factory Reset</button>
+      </div>
     </div>
 
     ${isElectron ? `
@@ -5238,6 +5691,74 @@ function buildWindowTab() {
     store.set(SONORA_STORAGE_KEYS.DRIFT_SEC, state.driftSeconds);
     if (state.driftOn) setDrift(true);
   };
+
+  const hudHideSel = $('selHudAutoHide');
+  if (hudHideSel) {
+    hudHideSel.value = String(state.hudAutoHideSec || 0);
+    hudHideSel.onchange = () => setHudAutoHideSec(Number(hudHideSel.value));
+  }
+  const bdDens = $('backdropDensitySlider');
+  if (bdDens) {
+    paintRange(bdDens);
+    bdDens.oninput = () => {
+      paintRange(bdDens);
+      const v = setBackdropDensity(Number(bdDens.value));
+      setText($('backdropDensityVal'), `${Math.round(v * 100)}%`);
+    };
+  }
+  const bdOp = $('backdropOpacitySlider');
+  if (bdOp) {
+    paintRange(bdOp);
+    bdOp.oninput = () => {
+      paintRange(bdOp);
+      const v = setBackdropOpacity(Number(bdOp.value));
+      setText($('backdropOpacityVal'), `${Math.round(v * 100)}%`);
+    };
+  }
+  const bindBalSlider = (id, valId, key, fmt) => {
+    const sl = $(id);
+    if (!sl) return;
+    paintRange(sl);
+    sl.oninput = () => {
+      paintRange(sl);
+      const next = applyCustomBallistics({ [key]: Number(sl.value) }, { silent: true });
+      setText($(valId), fmt(next[key]));
+    };
+  };
+  bindBalSlider('balAtkSlider', 'balAtkVal', 'attackSpeed', (v) => `${v.toFixed(2)}×`);
+  bindBalSlider('balRelSlider', 'balRelVal', 'releaseDecay', (v) => `${v.toFixed(2)}×`);
+  bindBalSlider('balHoldSlider', 'balHoldVal', 'peakHoldHangMs', (v) => `${Math.round(v)}ms`);
+  bindBalSlider('balSnapSlider', 'balSnapVal', 'transientSnapGain', (v) => `${v.toFixed(2)}×`);
+
+  const btnExpProf = $('btnExportStudioProfile');
+  if (btnExpProf) btnExpProf.onclick = () => downloadStudioProfileBackup();
+  const btnImpProf = $('btnImportStudioProfile');
+  const profInput = $('studioProfileFileInput');
+  if (btnImpProf && profInput) {
+    btnImpProf.onclick = () => profInput.click();
+    profInput.onchange = async () => {
+      const f = profInput.files?.[0];
+      if (f) applyImportedProfilePayload(await f.text());
+      profInput.value = '';
+    };
+  }
+  const btnFactoryReset = $('btnFactoryResetStudio');
+  if (btnFactoryReset) {
+    btnFactoryReset.onclick = () => {
+      resetStudioToFactoryDefaults();
+      state.shortcutOverrides = {};
+      buildShortcutsSheet();
+      setBackdropDensity(1.0);
+      setBackdropOpacity(1.0);
+      setHudAutoHideSec(0);
+      applyCustomBallistics(DEFAULT_CUSTOM_BALLISTICS, { silent: true });
+      clearAutoEqProfileUI({ silent: true });
+      clearRoomEqProfileUI({ silent: true });
+      syncUserVariantsFromSdk();
+      renderGalleryGrid();
+      toast('Factory defaults restored');
+    };
+  }
 
   if (isElectron && desktopBridge) {
     desktopBridge.isAlwaysOnTop?.().then((on) => { const el = $('chkPin'); if (el) el.checked = !!on; });
@@ -6277,7 +6798,57 @@ function syncRefTrackPill(force = false) {
 async function handleIncomingAudioFiles(fileList) {
   const files = Array.from(fileList || []).filter(Boolean);
   if (!files.length) return;
-  const supported = files.filter((f) => isSupportedAudioFile(f));
+  const audioFiles = [];
+  for (const f of files) {
+    const lowerName = String(f.name || '').toLowerCase();
+    if (lowerName.endsWith('.sonora-preset.json')) {
+      try {
+        const res = importPresetJson(await f.text());
+        if (res && res.ok && res.preset) {
+          refreshAfterUserVariantChange(res.preset.id);
+          toast(`Imported Preset: ${res.preset.name}`);
+        } else {
+          toast(res?.error || 'Could not import preset JSON');
+        }
+      } catch {
+        toast('Could not read preset file');
+      }
+      continue;
+    }
+    if (lowerName.endsWith('.sonora.json')) {
+      try {
+        applyImportedProfilePayload(await f.text());
+      } catch {
+        toast('Could not read studio profile file');
+      }
+      continue;
+    }
+    if (lowerName.endsWith('.txt')) {
+      try {
+        const text = await f.text();
+        const kind = detectCalibrationTextKind(text);
+        const label = String(f.name || 'Calibration').replace(/\.txt$/i, '');
+        if (kind === 'rew-room') {
+          applyRoomEqProfileText(text, label);
+        } else if (kind === 'autoeq') {
+          applyAutoEqProfileText(text, label, 'custom');
+        } else {
+          const roomAttempt = applyRoomEqProfileText(text, label, { silent: true });
+          if (!roomAttempt?.ok) {
+            applyAutoEqProfileText(text, label, 'custom');
+          } else {
+            toast(`Room EQ Active: ${roomAttempt.name}`);
+          }
+        }
+      } catch {
+        toast('Could not read calibration .txt file');
+      }
+      continue;
+    }
+    audioFiles.push(f);
+  }
+  if (!audioFiles.length) return;
+  const supported = audioFiles.filter((f) => isSupportedAudioFile(f));
   if (supported.length > 0 && typeof audio.enqueueReferenceTracks === 'function') {
     try {
       await audio.enqueueReferenceTracks(supported, { autoPlay: true, replace: false });
@@ -6288,8 +6859,8 @@ async function handleIncomingAudioFiles(fileList) {
       // Fall back cleanly to single-track loader or streaming queue element
     }
   }
-  const primary = supported[0] || files[0];
-  const extras = files.filter((f) => f !== primary);
+  const primary = supported[0] || audioFiles[0];
+  const extras = audioFiles.filter((f) => f !== primary);
   if (typeof audio.loadReferenceTrack === 'function' && isSupportedAudioFile(primary)) {
     try {
       await audio.loadReferenceTrack(primary, { autoPlay: true });
@@ -6301,7 +6872,7 @@ async function handleIncomingAudioFiles(fileList) {
       // Fall back cleanly to streaming queue element if decodeAudioData rejects
     }
   }
-  audio.addFiles(files, true);
+  audio.addFiles(audioFiles, true);
   syncRefTrackPill(true);
   dismissEmptyCue();
 }
@@ -6523,7 +7094,10 @@ let idleTimer = null;
 function wake() {
   document.body.classList.remove('idle');
   clearTimeout(idleTimer);
-  if (state.ui === 'minimal' && !isOverlayOpen() && !state.tuningOpen && audio.kind) {
+  const customSec = Number(state.hudAutoHideSec) || 0;
+  if (customSec > 0 && !isOverlayOpen() && !state.tuningOpen && !presetStudio?.isOpen?.()) {
+    idleTimer = setTimeout(() => document.body.classList.add('idle'), customSec * 1000);
+  } else if (state.ui === 'minimal' && !isOverlayOpen() && !state.tuningOpen && audio.kind) {
     idleTimer = setTimeout(() => document.body.classList.add('idle'), 4500);
   }
 }
@@ -6602,25 +7176,160 @@ function fmtTime(sec) {
 }
 
 /* ---------------- Keyboard Shortcuts (Driven by KEYBOARD_SHORTCUT_REGISTRY) ---------------- */
+function setShortcutConflictMessage(msg = '') {
+  const banner = $('shortcutConflictBanner');
+  if (!banner) return;
+  if (msg) {
+    banner.textContent = msg;
+    banner.classList.remove('hidden');
+  } else {
+    banner.textContent = '';
+    banner.classList.add('hidden');
+  }
+}
+
+const SHORTCUT_ACTION_DISPATCH = {
+  'nav-prev-bracket': () => stepPreset(-1),
+  'nav-next-bracket': () => stepPreset(1),
+  'nav-random': () => shufflePreset(),
+  'nav-drift': () => setDrift(!state.driftOn),
+  'view-gallery-v': () => ($('gallery').classList.contains('open') ? closeGallery() : openGallery()),
+  'view-gallery-g': () => ($('gallery').classList.contains('open') ? closeGallery() : openGallery()),
+  'view-worlds': () => (($('gallery').classList.contains('open') && state.category === '3D Worlds') ? closeGallery() : openGallery('3D Worlds')),
+  'view-search': () => { if ($('gallery').classList.contains('open')) $('presetSearch')?.focus(); else openCmdPalette(); },
+  'view-spotlight': () => { if (sovereignUX?.togglePalette) sovereignUX.togglePalette(); else ($('cmdOverlay').classList.contains('open') ? closeCmdPalette() : openCmdPalette()); },
+  'view-help': () => ($('help').classList.contains('open') ? closeHelp() : openHelp()),
+  'view-settings': () => ($('drawer').classList.contains('open') ? closeDrawer() : openDrawer('visual')),
+  'view-layout': () => cycleUIShell(),
+  'view-minimal': () => setUIShell(state.ui === 'minimal' ? 'studio' : 'minimal'),
+  'view-fullscreen': () => toggleFullscreen(),
+  'view-ontop': () => desktopBridge?.toggleAlwaysOnTop?.(),
+  'view-split-cockpit': () => toggleSplitCockpit(),
+  'view-system-health': () => { const dlg = $('systemHealthModal'); if (dlg?.open) closeSystemHealthModal(); else openSystemHealthModal(); },
+  'view-popout-console': () => togglePopoutConsole(),
+  'view-preset-studio': () => presetStudio?.toggle?.(),
+  'dsp-soundfield': () => { cycleSoundfield(); toggleSoundfieldConsole(true); },
+  'dsp-eq-rack': () => toggleTuningConsole(),
+  'dsp-eq-overlay': () => cycleEqMode(),
+  'dsp-ab-dry': () => setMasterBypass(!state.masterBypass),
+  'dsp-dbfb': () => setDBFB(!state.dbfb),
+  'dsp-source-hub': () => (DOM.sourceModal.classList.contains('open') ? closeSourceModal() : openSourceModal()),
+  'dsp-deck-controls': () => setDeckPanel(!state.deckControls),
+  'dsp-play-pause': () => { if (!audio.togglePlayPause()) { audio.startSynth('nocturne'); dismissEmptyCue(); } },
+  'dsp-freeze': () => toggleFreeze(),
+  'vis-color-tray': () => toggleColorTray(),
+  'vis-theme': () => cycleTheme(),
+  'vis-orbs': () => sovereignUX?.setAmbientOrbs?.(!ambientBackdrop.enabled),
+  'vis-dynamics': () => sovereignUX?.toggleDynamics?.(),
+  'vis-perf-hud': () => setPerfHud(!state.perfHudOn),
+  'vis-gpu-monitor': () => setLiveTelemetryPill(!state.liveTelemetryPillOn),
+  'vis-snapshot': () => takeSnapshot(),
+  'vis-quick-snapshot': () => takeSnapshot(),
+  'vis-record': () => toggleVideoRecord(),
+};
+
 function buildShortcutsSheet() {
   const grid = $('keysGrid');
   if (!grid) return;
   const groupsHtml = SHORTCUT_CATEGORIES.map((category) => {
     const entries = KEYBOARD_SHORTCUT_REGISTRY.filter((item) => item.category === category);
     if (!entries.length) return '';
-    const rows = entries.map((item) =>
-      `<div class="key-row" title="${escHtml(item.desc)}"><span>${escHtml(item.label)}</span><kbd>${escHtml(item.combo)}</kbd></div>`,
-    ).join('');
+    const rows = entries.map((item) => {
+      const eff = getEffectiveShortcutBinding(item, state.shortcutOverrides);
+      const canRebind = isRebindableShortcut(item);
+      const isCap = _rebindCapturingId === item.id;
+      const cls = canRebind
+        ? `key-rebind-btn${isCap ? ' is-capturing' : ''}${eff?.isCustom ? ' is-custom' : ''}`
+        : '';
+      const badgeLabel = isCap ? 'Press key…' : (eff?.combo || item.combo);
+      const kbdHtml = canRebind
+        ? `<kbd class="${cls}" role="button" tabindex="0" data-shortcut-id="${escHtml(item.id)}" title="Click to rebind shortcut">${escHtml(badgeLabel)}</kbd>`
+        : `<kbd>${escHtml(badgeLabel)}</kbd>`;
+      return `<div class="key-row" title="${escHtml(item.desc)}"><span>${escHtml(item.label)}</span>${kbdHtml}</div>`;
+    }).join('');
     return `<div class="key-group"><div class="key-group-title">${escHtml(category)}</div>${rows}</div>`;
   }).join('');
   grid.innerHTML = groupsHtml;
+  grid.querySelectorAll('.key-rebind-btn').forEach((el) => {
+    const startCapture = () => {
+      _rebindCapturingId = el.dataset.shortcutId || null;
+      setShortcutConflictMessage('');
+      buildShortcutsSheet();
+    };
+    el.onclick = startCapture;
+    el.onkeydown = (ev) => {
+      if (ev.key === 'Enter' || ev.key === ' ') {
+        ev.preventDefault();
+        ev.stopPropagation();
+        startCapture();
+      }
+    };
+  });
 }
 
 window.addEventListener('keydown', (e) => {
+  if (_rebindCapturingId) {
+    if (!$('help')?.classList.contains('open')) {
+      _rebindCapturingId = null;
+    } else {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === 'Escape') {
+        _rebindCapturingId = null;
+        setShortcutConflictMessage('');
+        buildShortcutsSheet();
+        return;
+      }
+      const cand = buildBindingFromKeyboardEvent(e);
+      if (!cand) return;
+      const check = detectShortcutConflict(_rebindCapturingId, cand, state.shortcutOverrides);
+      if (check.error) {
+        setShortcutConflictMessage(check.error);
+        return;
+      }
+      if (check.conflict) {
+        setShortcutConflictMessage(`"${cand.combo}" is already bound to "${check.conflictWithLabel}". Existing binding preserved.`);
+        return;
+      }
+      state.shortcutOverrides = saveShortcutOverrides({
+        ...state.shortcutOverrides,
+        [_rebindCapturingId]: cand,
+      }, null, SONORA_STORAGE_KEYS.SHORTCUT_OVERRIDES);
+      const changedId = _rebindCapturingId;
+      _rebindCapturingId = null;
+      setShortcutConflictMessage('');
+      buildShortcutsSheet();
+      const entry = KEYBOARD_SHORTCUT_REGISTRY.find((x) => x.id === changedId);
+      toast(`Shortcut updated: ${entry?.label || changedId} → ${cand.combo}`);
+      return;
+    }
+  }
+
   if ($('nameOverlay')?.classList.contains('open')) {
     if (e.key === 'Escape') { e.preventDefault(); $('btnNameCancel')?.click(); }
     else if (e.key === 'Enter' && document.activeElement !== $('btnNameCancel')) { e.preventDefault(); $('btnNameConfirm')?.click(); }
     return;
+  }
+
+  // Honor custom user-rebound shortcuts cleanly before default handlers
+  if (state.shortcutOverrides && Object.keys(state.shortcutOverrides).length > 0) {
+    const aeChk = document.activeElement;
+    const tagChk = aeChk?.tagName;
+    const editableChk = Boolean(aeChk?.isContentEditable || aeChk?.getAttribute?.('contenteditable') === '' || aeChk?.getAttribute?.('contenteditable') === 'true');
+    if (tagChk !== 'INPUT' && tagChk !== 'SELECT' && tagChk !== 'TEXTAREA' && !editableChk) {
+      for (const [ovId] of Object.entries(state.shortcutOverrides)) {
+        const ovEntry = KEYBOARD_SHORTCUT_REGISTRY.find((x) => x.id === ovId);
+        if (!ovEntry) continue;
+        if (findShortcutByEvent(e, { [ovId]: state.shortcutOverrides[ovId] })?.id === ovId) {
+          const fn = SHORTCUT_ACTION_DISPATCH[ovId];
+          if (fn) {
+            e.preventDefault();
+            fn();
+            return;
+          }
+        }
+      }
+    }
   }
 
   if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) {
@@ -6703,91 +7412,103 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
+  // Skip default switch if that exact action was rebound to a different chord
+  const isOverridden = (id) => Boolean(state.shortcutOverrides && Object.prototype.hasOwnProperty.call(state.shortcutOverrides, id));
+
   switch (e.key) {
     case '[':
     case 'ArrowLeft':
-      stepPreset(-1);
+      if (!isOverridden('nav-prev-bracket')) stepPreset(-1);
       break;
     case ']':
     case 'ArrowRight':
-      stepPreset(1);
+      if (!isOverridden('nav-next-bracket')) stepPreset(1);
       break;
-    case 'u': case 'U': cycleUIShell(); break;
+    case 'u': case 'U': if (!isOverridden('view-layout')) cycleUIShell(); break;
     case 'g': case 'G':
       if (e.shiftKey) {
-        setLiveTelemetryPill(!state.liveTelemetryPillOn);
-      } else {
+        if (!isOverridden('vis-gpu-monitor')) setLiveTelemetryPill(!state.liveTelemetryPillOn);
+      } else if (!isOverridden('view-gallery-g')) {
         $('gallery').classList.contains('open') ? closeGallery() : openGallery();
       }
       break;
     case 'w': case 'W':
-      ($('gallery').classList.contains('open') && state.category === '3D Worlds')
-        ? closeGallery()
-        : openGallery('3D Worlds');
+      if (!isOverridden('view-worlds')) {
+        ($('gallery').classList.contains('open') && state.category === '3D Worlds')
+          ? closeGallery()
+          : openGallery('3D Worlds');
+      }
       break;
     case 'e': case 'E':
       if (e.shiftKey) {
-        toggleTuningConsole();
-      } else {
+        if (!isOverridden('dsp-eq-rack')) toggleTuningConsole();
+      } else if (!isOverridden('dsp-eq-overlay')) {
         cycleEqMode();
       }
       break;
-    case 'a': case 'A': setMasterBypass(!state.masterBypass); break;
+    case 'a': case 'A':
+      if (e.shiftKey) {
+        if (!isOverridden('view-preset-studio')) presetStudio?.toggle?.();
+      } else if (!isOverridden('dsp-ab-dry')) {
+        setMasterBypass(!state.masterBypass);
+      }
+      break;
     case 'c': case 'C':
       if (e.shiftKey) {
-        cycleSoundfield();
-        toggleSoundfieldConsole(true);
-      } else {
+        if (!isOverridden('dsp-soundfield')) { cycleSoundfield(); toggleSoundfieldConsole(true); }
+      } else if (!isOverridden('vis-color-tray')) {
         toggleColorTray();
       }
       break;
-    case 'h': case 'H': setDeckPanel(!state.deckControls); break;
+    case 'h': case 'H': if (!isOverridden('dsp-deck-controls')) setDeckPanel(!state.deckControls); break;
     case 'i': case 'I':
       if (e.shiftKey) {
-        const dlg = $('systemHealthModal');
-        if (dlg?.open) closeSystemHealthModal();
-        else openSystemHealthModal();
-      } else {
+        if (!isOverridden('view-system-health')) {
+          const dlg = $('systemHealthModal');
+          if (dlg?.open) closeSystemHealthModal();
+          else openSystemHealthModal();
+        }
+      } else if (!isOverridden('view-settings')) {
         $('drawer').classList.contains('open') ? closeDrawer() : openDrawer('visual');
       }
       break;
-    case ',': $('drawer').classList.contains('open') ? closeDrawer() : openDrawer('visual'); break;
-    case 'q': case 'Q': DOM.sourceModal.classList.contains('open') ? closeSourceModal() : openSourceModal(); break;
-    case 'b': case 'B': setDBFB(!state.dbfb); break;
-    case 'x': case 'X': toggleFreeze(); break;
+    case ',': if (!isOverridden('view-settings')) ($('drawer').classList.contains('open') ? closeDrawer() : openDrawer('visual')); break;
+    case 'q': case 'Q': if (!isOverridden('dsp-source-hub')) (DOM.sourceModal.classList.contains('open') ? closeSourceModal() : openSourceModal()); break;
+    case 'b': case 'B': if (!isOverridden('dsp-dbfb')) setDBFB(!state.dbfb); break;
+    case 'x': case 'X': if (!isOverridden('dsp-freeze')) toggleFreeze(); break;
     case 'p': case 'P':
       if (e.shiftKey) {
-        togglePopoutConsole();
-      } else {
+        if (!isOverridden('view-popout-console')) togglePopoutConsole();
+      } else if (!isOverridden('vis-perf-hud')) {
         setPerfHud(!state.perfHudOn);
       }
       break;
     case 'l': case 'L':
-      if (!e.shiftKey) cycleTheme();
+      if (!e.shiftKey && !isOverridden('vis-theme')) cycleTheme();
       break;
-    case 'r': case 'R': shufflePreset(); break;
+    case 'r': case 'R': if (!isOverridden('nav-random')) shufflePreset(); break;
     case 'd': case 'D':
       if (e.shiftKey) {
-        toggleSplitCockpit();
-      } else {
+        if (!isOverridden('view-split-cockpit')) toggleSplitCockpit();
+      } else if (!isOverridden('nav-drift')) {
         setDrift(!state.driftOn);
       }
       break;
-    case ' ': e.preventDefault(); if (!audio.togglePlayPause()) { audio.startSynth('nocturne'); dismissEmptyCue(); } break;
-    case 's': case 'S': takeSnapshot(); break;
+    case ' ': if (!isOverridden('dsp-play-pause')) { e.preventDefault(); if (!audio.togglePlayPause()) { audio.startSynth('nocturne'); dismissEmptyCue(); } } break;
+    case 's': case 'S': if (!isOverridden('vis-snapshot')) takeSnapshot(); break;
     case 'v': case 'V':
       if (e.shiftKey) {
-        takeSnapshot();
-      } else {
+        if (!isOverridden('vis-quick-snapshot')) takeSnapshot();
+      } else if (!isOverridden('view-gallery-v')) {
         $('gallery').classList.contains('open') ? closeGallery() : openGallery();
       }
       break;
-    case 't': case 'T': desktopBridge?.toggleAlwaysOnTop?.(); break;
-    case 'm': case 'M': setUIShell(state.ui === 'minimal' ? 'studio' : 'minimal'); break;
+    case 't': case 'T': if (!isOverridden('view-ontop')) desktopBridge?.toggleAlwaysOnTop?.(); break;
+    case 'm': case 'M': if (!isOverridden('view-minimal')) setUIShell(state.ui === 'minimal' ? 'studio' : 'minimal'); break;
     case 'f': case 'F':
-      if (!e.shiftKey) toggleFullscreen();
+      if (!e.shiftKey && !isOverridden('view-fullscreen')) toggleFullscreen();
       break;
-    case '?': $('help').classList.contains('open') ? closeHelp() : openHelp(); break;
+    case '?': if (!isOverridden('view-help')) ($('help').classList.contains('open') ? closeHelp() : openHelp()); break;
     case '/':
       if ($('gallery').classList.contains('open')) {
         e.preventDefault();
@@ -6935,6 +7656,18 @@ function wireUI() {
   $('sourceStatusPill').onclick = () => openSourceModal();
   $('btnOpenVisuals').onclick = () => openGallery();
   $('btnStudioConsole').onclick = () => toggleTuningConsole();
+  const btnPresetStudio = $('btnPresetStudio');
+  if (btnPresetStudio) btnPresetStudio.onclick = () => presetStudio?.toggle?.();
+  const btnResetShortcuts = $('btnResetShortcuts');
+  if (btnResetShortcuts) {
+    btnResetShortcuts.onclick = () => {
+      state.shortcutOverrides = resetShortcutOverrides(null, SONORA_STORAGE_KEYS.SHORTCUT_OVERRIDES);
+      _rebindCapturingId = null;
+      setShortcutConflictMessage('');
+      buildShortcutsSheet();
+      toast('Keyboard shortcuts reset to defaults');
+    };
+  }
   $('btnStopRec').onclick = toggleVideoRecord;
   if ($('btnHelp')) $('btnHelp').onclick = () => ($('help').classList.contains('open') ? closeHelp() : openHelp());
   $('btnInspector').onclick = () => ($('drawer').classList.contains('open') ? closeDrawer() : openDrawer());
@@ -7377,6 +8110,42 @@ function wireUI() {
   if (btnCalBypass) {
     btnCalBypass.onclick = () => setCalibrationBypass(!state.calEqBypass);
   }
+
+  // Phase 11: Dynamic EQ (3-Band) & Room / Speaker EQ controls
+  const chkDynEq = $('chkDynEqEnabled');
+  if (chkDynEq) {
+    chkDynEq.onchange = (e) => setDynamicEqEnabled(e.target.checked);
+  }
+  for (let i = 0; i < 3; i++) {
+    const thr = $(`tcDynEqThr${i}`);
+    const rng = $(`tcDynEqRng${i}`);
+    if (thr) thr.oninput = () => setDynamicEqBandParam(i, { thresholdDb: Number(thr.value) });
+    if (rng) rng.oninput = () => setDynamicEqBandParam(i, { maxRangeDb: Number(rng.value) });
+  }
+  const btnImpRoom = $('btnImportRoomEq');
+  const roomFileIn = $('tcRoomEqFileInput');
+  if (btnImpRoom && roomFileIn) {
+    btnImpRoom.onclick = () => roomFileIn.click();
+    roomFileIn.onchange = async () => {
+      const f = roomFileIn.files?.[0];
+      if (f) {
+        try {
+          const text = await f.text();
+          const label = String(f.name || 'Room EQ').replace(/\.(txt|json)$/i, '');
+          applyRoomEqProfileText(text, label);
+        } catch {
+          toast('Could not read Room EQ file');
+        }
+      }
+      roomFileIn.value = '';
+    };
+  }
+  const btnBindRoom = $('btnBindRoomEqSink');
+  if (btnBindRoom) btnBindRoom.onclick = () => bindCurrentCalibrationToActiveSink();
+  const btnRoomBp = $('btnRoomEqBypass');
+  if (btnRoomBp) btnRoomBp.onclick = () => setRoomEqBypass(!state.roomEqBypass);
+  const btnClearRoom = $('btnClearRoomEq');
+  if (btnClearRoom) btnClearRoom.onclick = () => clearRoomEqProfileUI();
 
   const irDropzone = $('sfcIrDropzone');
   const irFileInput = $('sfcIrFileInput');
@@ -8135,6 +8904,9 @@ function wireUI() {
   desktopBridge?.getVisibilityState?.()?.then?.((vis) => {
     if (vis) handleDesktopVisibilityState(vis);
   })?.catch?.(() => {});
+  // Phase 11 Session Resilience: Sleep/Wake & GPU Process Reset Recovery
+  desktopBridge?.onPowerState?.((st) => handlePowerStateChange(st));
+  desktopBridge?.onGpuProcessReset?.((info) => handleGpuProcessReset(info));
 
   // Electron System Tray DSP Commands (bidirectional sync)
   desktopBridge?.onTrayDspCommand?.((cmd) => {
@@ -9632,6 +10404,32 @@ window.sonora = {
     audioContextState: audio?.ctx?.state || 'suspended',
   }),
   setDesktopVisibilityForTest: (vis) => handleDesktopVisibilityState(vis),
+  openPresetStudio: (tabId) => presetStudio?.open?.(tabId),
+  closePresetStudio: () => presetStudio?.close?.(),
+  togglePresetStudio: (tabId) => presetStudio?.toggle?.(tabId),
+  getPresetStudio: () => presetStudio,
+  getUserPresets: () => [..._sdkPresetEntries],
+  refreshUserVariants: (id) => refreshAfterUserVariantChange(id),
+  getShortcutOverrides: () => ({ ...state.shortcutOverrides }),
+  setDynamicEqEnabled,
+  getDynamicEqState: () => ({ enabled: state.dynEqEnabled, bands: state.dynEqBands.map((b) => ({ ...b })) }),
+  applyRoomEqProfile: (text, name = 'Room EQ') => applyRoomEqProfileText(text, name, { silent: true }),
+  clearRoomEqProfile: () => clearRoomEqProfileUI({ silent: true }),
+  setRoomEqBypass,
+  getRoomEqState: () => audio.getRoomEqState?.() || { active: Boolean(state.roomEqProfile), bypass: state.roomEqBypass },
+  exportStudioProfile: () => exportStudioProfileJson({ appVersion: '9.0.0' }),
+  importStudioProfile: (raw) => applyImportedProfilePayload(raw),
+  getMemoryTelemetry: () => ({
+    cinemaInfo: cinemaEngine.renderer?.info?.memory
+      ? { geometries: cinemaEngine.renderer.info.memory.geometries, textures: cinemaEngine.renderer.info.memory.textures }
+      : { geometries: 0, textures: 0 },
+    cinemaContextLossCount: cinemaEngine.contextLossCount || 0,
+    webglContextLossCount: webglEngine.contextLossCount || 0,
+    cinemaMounted: Boolean(cinemaEngine.isMounted),
+    webglMounted: Boolean(webglEngine.isMounted),
+    activePresetId: state.presetId,
+  }),
+  getMigrationReport: () => _profileMigrationReport,
 };
 window.audioMotion = analyzer;
 
@@ -9642,8 +10440,82 @@ window.addEventListener('hashchange', () => {
   }
 });
 
+let _psMetricsTimer = 0;
+function mountPublicPresetStudio() {
+  if (presetStudio || isPopoutConsole) return presetStudio;
+  presetStudio = createPresetStudio({
+    activePreset: presetById(state.presetId),
+    getActivePresetMacros: (pid) => getPresetMacros(pid),
+    onToast: (msg) => toast(msg),
+    onMacroChange: (pid, macroId, val) => {
+      setMacroValue(pid, macroId, val);
+      store.set(SONORA_STORAGE_KEYS.PRESET_MACROS, exportAllMacrosSnapshot());
+      renderPresetMacrosUI();
+      if (!_applyingRemoteSync) broadcastConsoleState('preset-macros');
+    },
+    onOverridesChange: (pid, merged) => {
+      if (pid === state.presetId && merged && activePreset?.engine === 'canvas') {
+        canvasEngine.sdkVfd?.setThemeOverride?.(pid, merged);
+      }
+      if (!_applyingRemoteSync) broadcastConsoleState('optical-overrides');
+    },
+    onSaveVariant: (preset) => {
+      refreshAfterUserVariantChange(preset?.id || null);
+    },
+    onDeleteVariant: () => {
+      refreshAfterUserVariantChange(null);
+      if (!allPresets().some((x) => x.id === state.presetId)) {
+        applyPreset(DEFAULT_HERO_PRESET_ID);
+      }
+    },
+    onApplyPreset: (preset) => {
+      if (preset?.id) {
+        refreshAfterUserVariantChange(preset.id);
+      }
+    },
+    onCompileShader: async ({ id, fragmentShader, source }) => {
+      const code = fragmentShader || source || '';
+      const targetMode = id || state.presetId || 'ps-preview';
+      return webglEngine.compileCustomFragmentShader(targetMode, code);
+    },
+    onOpen: () => {
+      wake();
+      if (!_psMetricsTimer) {
+        _psMetricsTimer = window.setInterval(() => {
+          if (!presetStudio?.isOpen?.()) return;
+          const mem = cinemaEngine.renderer?.info?.memory;
+          const perf = getPerfTelemetry?.() || {};
+          const tel = audio._telemetry || {};
+          presetStudio.updateOpticalMetrics?.({
+            fps: perf.fps || 60,
+            frameMs: perf.frameMs || perf.gpuMs || 0,
+            drawCalls: perf.drawCalls || 0,
+            geometries: mem?.geometries || 0,
+            textures: mem?.textures || 0,
+            rmsLin: tel.rmsLin || 0,
+            bass: tel.bass || 0,
+            high: tel.high || 0,
+            crest: tel.crest || 0,
+            harmonicEnergy: tel.harmonicEnergy || 0,
+            percussiveEnergy: tel.percussiveEnergy || 0,
+          });
+        }, 250);
+      }
+    },
+    onClose: () => {
+      if (_psMetricsTimer) {
+        clearInterval(_psMetricsTimer);
+        _psMetricsTimer = 0;
+      }
+      wake();
+    },
+  });
+  return presetStudio;
+}
+
 /* ---------------- Boot Sequence ---------------- */
 if (isPopoutConsole) {
+  syncUserVariantsFromSdk();
   wireUI();
   setTheme(state.theme, { silent: true });
   state.tuningOpen = true;
@@ -9653,6 +10525,8 @@ if (isPopoutConsole) {
   syncTuningConsoleUI();
   syncSoundfieldConsoleUI();
   syncAutoEqUI();
+  syncDynamicEqUI();
+  syncRoomEqUI();
   syncCustomIrUI();
   initSmtcListener();
   initPopoutConsoleSync();
@@ -9660,7 +10534,13 @@ if (isPopoutConsole) {
     window.__SONORA_BOOT_READY__ = Promise.resolve(window.sonora);
   }
 } else {
+  syncUserVariantsFromSdk();
+  onUserPresetsChanged(() => {
+    syncUserVariantsFromSdk();
+    if ($('gallery')?.classList.contains('open')) renderGalleryGrid();
+  });
   wireUI();
+  mountPublicPresetStudio();
   setTheme(state.theme, { silent: true });
   setUIShell(state.ui, { silent: true });
   audio.setVolume(state.volume);
@@ -9684,6 +10564,26 @@ if (isPopoutConsole) {
   }
   audio.setCalibrationBypass?.(Boolean(state.calEqBypass));
   syncAutoEqUI();
+  // Restore Phase 11 Dynamic EQ & Room / Speaker EQ
+  if (Array.isArray(state.dynEqBands)) {
+    audio.setDynamicEqBands?.(state.dynEqBands);
+  }
+  audio.setDynamicEqEnabled?.(Boolean(state.dynEqEnabled));
+  syncDynamicEqUI();
+  if (state.roomEqProfile?.text || state.roomEqProfile?.filters?.length) {
+    audio.applyRoomEqProfile?.(state.roomEqProfile.text || state.roomEqProfile, state.roomEqProfile.name || 'Room EQ');
+  }
+  audio.setRoomEqBypass?.(Boolean(state.roomEqBypass));
+  syncRoomEqUI();
+  // Attach Harmonic CQT AudioWorklet latch & USB-DAC hot-plug monitor
+  audio.onCqtLatchReady?.((latch) => {
+    cinemaEngine.ballistics?.attachHarmonicCqtLatch?.(latch);
+    webglEngine.ballistics?.attachHarmonicCqtLatch?.(latch);
+  });
+  audio.attachDeviceChangeMonitor?.((outputs) => handleAudioDevicesChanged(outputs));
+  setBackdropDensity(state.backdropDensity, { persist: false });
+  setBackdropOpacity(state.backdropOpacity, { persist: false });
+  applyCustomBallistics(state.ballisticsCustom, { silent: true });
   setDbfbFrequency(state.dbfbFreq, { silent: true });
   setDbfbAmount(state.dbfbAmount, { silent: true });
   setDBFB(state.dbfb, { silent: true });

@@ -99,6 +99,10 @@
           <span>EQ</span>
         </button>
 
+        <button class="action-pill" id="btnPresetStudio" title="Preset Studio &amp; Customizer (Shift+A)" aria-label="Preset Studio and Customizer">
+          <span>Studio</span>
+        </button>
+
         <div class="top-icons">
           <button class="icon-btn" id="btnHelp" data-icon="help" title="Studio Controls &amp; Shortcuts (?)" aria-label="Studio Controls and Shortcuts"></button>
           <button class="icon-btn" id="btnInspector" data-icon="sliders" title="Studio Settings, Layouts &amp; Tools (I)" aria-label="Settings"></button>
@@ -434,6 +438,77 @@
               </div>
               <div id="tcPresetMacrosList" class="tc-macros-list"></div>
             </div>
+
+            <details id="tcDynEqCard" class="tc-card tc-collapsible" role="region" aria-label="3-Band Dynamic Mastering EQ">
+              <summary class="tc-collapsible-sum">
+                <span class="section-title" style="margin:0">Dynamic EQ (3-Band)</span>
+                <span class="tc-autoeq-badge mono" id="tcDynEqBadge">Off</span>
+              </summary>
+              <div class="tc-collapsible-body">
+                <div class="tc-card-head" style="margin-bottom:6px">
+                  <label class="monitor-toggle" style="font-size:11.5px">
+                    <input type="checkbox" id="chkDynEqEnabled">
+                    <span>Enable 3-Band Dynamic EQ</span>
+                  </label>
+                </div>
+                <div class="tc-dyneq-band">
+                  <div class="tc-dyneq-band-title"><span>Low Boom · 85 Hz</span></div>
+                  <div class="tc-mini-slider">
+                    <label for="tcDynEqThr0">Threshold</label>
+                    <input class="studio-range" type="range" id="tcDynEqThr0" min="-48" max="0" step="1" value="-18">
+                    <em class="mono" id="tcDynEqThrVal0">-18dB</em>
+                  </div>
+                  <div class="tc-mini-slider">
+                    <label for="tcDynEqRng0">Range</label>
+                    <input class="studio-range" type="range" id="tcDynEqRng0" min="-12" max="6" step="0.5" value="-6">
+                    <em class="mono" id="tcDynEqRngVal0">-6.0dB</em>
+                  </div>
+                </div>
+                <div class="tc-dyneq-band">
+                  <div class="tc-dyneq-band-title"><span>Presence · 4.2 kHz</span></div>
+                  <div class="tc-mini-slider">
+                    <label for="tcDynEqThr1">Threshold</label>
+                    <input class="studio-range" type="range" id="tcDynEqThr1" min="-48" max="0" step="1" value="-20">
+                    <em class="mono" id="tcDynEqThrVal1">-20dB</em>
+                  </div>
+                  <div class="tc-mini-slider">
+                    <label for="tcDynEqRng1">Range</label>
+                    <input class="studio-range" type="range" id="tcDynEqRng1" min="-12" max="6" step="0.5" value="-6">
+                    <em class="mono" id="tcDynEqRngVal1">-6.0dB</em>
+                  </div>
+                </div>
+                <div class="tc-dyneq-band">
+                  <div class="tc-dyneq-band-title"><span>Air Shelf · 11.5 kHz</span></div>
+                  <div class="tc-mini-slider">
+                    <label for="tcDynEqThr2">Threshold</label>
+                    <input class="studio-range" type="range" id="tcDynEqThr2" min="-48" max="0" step="1" value="-22">
+                    <em class="mono" id="tcDynEqThrVal2">-22dB</em>
+                  </div>
+                  <div class="tc-mini-slider">
+                    <label for="tcDynEqRng2">Range</label>
+                    <input class="studio-range" type="range" id="tcDynEqRng2" min="-12" max="6" step="0.5" value="-4">
+                    <em class="mono" id="tcDynEqRngVal2">-4.0dB</em>
+                  </div>
+                </div>
+              </div>
+            </details>
+
+            <details id="tcRoomEqCard" class="tc-card tc-collapsible" role="region" aria-label="Room and Speaker Correction EQ">
+              <summary class="tc-collapsible-sum">
+                <span class="section-title" style="margin:0">Room / Speaker EQ</span>
+                <span class="tc-autoeq-badge mono" id="tcRoomEqBadge">No profile</span>
+              </summary>
+              <div class="tc-collapsible-body">
+                <p class="choice-sub" style="margin:0 0 8px">Orthogonal 12-biquad Nyquist-decramped bank (runs alongside Headphone AutoEQ).</p>
+                <div class="tc-roomeq-actions">
+                  <button type="button" class="ghost-btn sm" id="btnImportRoomEq" title="Import REW .txt, Equalizer APO, or JSON room calibration">Import REW .txt</button>
+                  <input type="file" id="tcRoomEqFileInput" accept=".txt,.json,text/plain,application/json" hidden>
+                  <button type="button" class="ghost-btn sm" id="btnBindRoomEqSink" title="Bind current AutoEQ + Room EQ + Crossfeed + Dynamic EQ to active output device">Bind to Device</button>
+                  <button type="button" class="dsp-btn sm" id="btnRoomEqBypass" aria-pressed="false" title="Bypass Room / Speaker EQ bank">Bypass</button>
+                  <button type="button" class="ghost-btn sm" id="btnClearRoomEq" title="Clear active Room / Speaker EQ profile">Clear</button>
+                </div>
+              </div>
+            </details>
           </div>
         </section>
 
@@ -856,7 +931,7 @@
             <div class="atlas-brand-row">
               <span class="atlas-sidebar-title">Visuals Atlas</span>
               <div class="atlas-brand-actions">
-                <span class="atlas-total-num mono" id="atlasTotalCount">52</span>
+                <span class="atlas-total-num mono" id="atlasTotalCount">56</span>
                 <button type="button" class="icon-btn sm atlas-sidebar-close-btn" id="btnCloseAtlasNav" aria-label="Close suites menu" title="Close suites menu">×</button>
               </div>
             </div>
@@ -881,9 +956,9 @@
                 <div class="atlas-title-stack">
                   <div class="atlas-title-row">
                     <h2 id="atlasViewTitle">Suite Directory</h2>
-                    <span class="atlas-count-num mono" id="galleryCountBadge">52 visuals</span>
+                    <span class="atlas-count-num mono" id="galleryCountBadge">56 visuals</span>
                   </div>
-                  <p class="atlas-suite-desc" id="atlasViewDesc">21 Cinema 3D HDR flagships, 9 precision 5K shaders, and 22 reference hardware decks.</p>
+                  <p class="atlas-suite-desc" id="atlasViewDesc">23 Cinema 3D HDR flagships, 9 precision 5K shaders, and 24 reference hardware decks.</p>
                 </div>
               </div>
               <div class="atlas-head-chrome">
@@ -900,10 +975,10 @@
               </div>
 
               <div class="pill-grid" id="engineFilterPills" title="Filter by catalog tier">
-                <button type="button" class="mini-pill active" data-tier="all" data-eng="all">All (52)</button>
-                <button type="button" class="mini-pill" data-tier="cinema3d" data-eng="webgl">3D HDR (21)</button>
+                <button type="button" class="mini-pill active" data-tier="all" data-eng="all">All (56)</button>
+                <button type="button" class="mini-pill" data-tier="cinema3d" data-eng="webgl">3D HDR (23)</button>
                 <button type="button" class="mini-pill" data-tier="webgl2" data-eng="webgl">GLSL 5K (9)</button>
-                <button type="button" class="mini-pill" data-tier="hardware" data-eng="canvas">Decks (22)</button>
+                <button type="button" class="mini-pill" data-tier="hardware" data-eng="canvas">Decks (24)</button>
               </div>
 
               <select id="presetSortSelect" class="atlas-select" aria-label="Sort visuals" title="Sort order">
@@ -1034,11 +1109,15 @@
     <div class="sheet narrow">
       <div class="sheet-head">
         <div>
-          <div class="eyebrow">CONTROL REFERENCE</div>
+          <div class="eyebrow">CONTROL REFERENCE · CLICK ANY BADGE TO REBIND</div>
           <h2>Studio Controls &amp; Shortcuts</h2>
         </div>
-        <button class="icon-btn" id="btnCloseHelp" data-icon="close" aria-label="Close shortcuts"></button>
+        <div class="sheet-tools">
+          <button type="button" class="ghost-btn sm" id="btnResetShortcuts" title="Reset all custom keyboard shortcuts to defaults">Reset Shortcuts</button>
+          <button class="icon-btn" id="btnCloseHelp" data-icon="close" aria-label="Close shortcuts"></button>
+        </div>
       </div>
+      <div id="shortcutConflictBanner" class="shortcut-conflict-banner hidden" role="alert"></div>
       <div class="keys-grid" id="keysGrid"></div>
     </div>
   </div>
@@ -1060,8 +1139,8 @@
   <div id="dropZone" class="drop-zone" aria-hidden="true">
     <div class="drop-card">
       <span class="ico lg" data-icon="folder"></span>
-      <h3>Drop FLAC / WAV / MP3 to Play Through Sonora Mastering DSP</h3>
-      <p>Lossless FLAC, WAV, MP3, OGG, M4A &amp; AAC — decoded with metadata &amp; waveform scrubbing</p>
+      <h3>Drop Audio, Presets, Studio Profiles, or EQ Calibration</h3>
+      <p>Supports .flac / .wav / .mp3 / .ogg / .m4a / .aac, .sonora-preset.json, .sonora.json, REW Room-EQ &amp; AutoEQ .txt</p>
     </div>
   </div>
 

@@ -21,6 +21,9 @@ import { createProceduralLibrary } from './procedural-pbr.js';
 import { buildCinemaScene, CINEMA_SCENE_MODES } from './cinema-scenes.js';
 import { acquireSafeWebGL2Context } from './webgl-context-guard.js';
 import { REFLECTION_EXCLUDE_LAYER } from './planar-reflection.js';
+import { disposePbrKitCache } from './pbr-surface-kit.js';
+import { getPresetOpticalOverrides } from './preset-sdk.js';
+import { getMacroValues } from './preset-macros.js';
 
 export { isSoftwareRasterizer, resolveRenderProfile };
 
@@ -2134,6 +2137,7 @@ export class SonoraCinemaEngine {
     uOpts.pointer = this._pointerState;
     uOpts.audioTextures = this._audioTexBundle;
     uOpts.audioData = this._lastData;
+    uOpts.macros = getMacroValues(this._presetId || `cin3d-${this.mode}`);
     uOpts.qualityTier = this.governor?.tier ?? 0;
     uOpts.colorTintHex = this.colorTintHex;
     uOpts.colorTintStrength = this.colorTintStrength;
@@ -2149,9 +2153,15 @@ export class SonoraCinemaEngine {
     this.pointerDv *= wakeDecay;
     this.pointerActive *= Math.exp(-safeDt * 6.5);
 
-    // 5. Update HDR Bloom & Cinema Optical Finishing pass uniforms
+    // 5. Update HDR Bloom & Cinema Optical Finishing pass uniforms (with per-preset optical overrides)
+    const activePid = this._presetId || `cin3d-${this.mode}`;
+    const optOv = getPresetOpticalOverrides(activePid) || getPresetOpticalOverrides(this.mode) || null;
+    const ovExp = (optOv && Number.isFinite(optOv.exposure)) ? optOv.exposure : 1.0;
+    const ovBloom = (optOv && Number.isFinite(optOv.bloom)) ? optOv.bloom : 1.0;
+    const ovContrast = (optOv && Number.isFinite(optOv.contrast)) ? optOv.contrast : 1.0;
+
     const bloomCfg = this.sceneController.bloom || {};
-    const stageBloomMul = this.stageBloom;
+    const stageBloomMul = this.stageBloom * ovBloom;
     this.bloomPass.enabled = stageBloomMul > 0.001;
     this.bloomPass.strength = stageBloomMul <= 0.001
       ? 0
@@ -2162,8 +2172,11 @@ export class SonoraCinemaEngine {
     fu.uBloomEnabled.value = this.bloomPass.enabled ? 1.0 : 0.0;
     fu.uTime.value = b.time;
     const rigExposureBias = this.stageRig === 1 ? 1.08 : this.stageRig === 3 ? 0.86 : 1.0;
-    fu.uExposure.value = (this.sceneController.exposure ?? 0.98) * (this.stageExposure / 1.04) * rigExposureBias;
-    this.renderer.toneMappingExposure = this.stageExposure;
+    fu.uExposure.value = (this.sceneController.exposure ?? 0.98) * (this.stageExposure / 1.04) * rigExposureBias * ovExp;
+    this.renderer.toneMappingExposure = this.stageExposure * ovExp;
+    if (fu.uGradeGain?.value) {
+      fu.uGradeGain.value.set(ovContrast, ovContrast, ovContrast);
+    }
     fu.uAnamorphic.value = (postFX?.anamorphic ?? this.sceneController.anamorphic ?? 0.12) * Math.min(1.5, Math.max(0.0, stageBloomMul));
     fu.uShockCenter.value.set(postFX?.shockCenterX ?? 0.5, postFX?.shockCenterY ?? 0.5);
     fu.uShockRadius.value = postFX?.shockRadius ?? 0.0;
@@ -2636,6 +2649,7 @@ export class SonoraCinemaEngine {
       this._bloomAovBaseRT?.dispose?.();
       this.library?.dispose?.();
       if (this.renderer) {
+        disposePbrKitCache(this.renderer);
         this.renderer.dispose();
         const gl = this.renderer.getContext();
         gl?.getExtension('WEBGL_lose_context')?.loseContext();

@@ -437,7 +437,13 @@ function renderPresetToTargetCanvas(targetCanvas, preset, isLight) {
                                         ? 3.1
                                         : preset.id === 'cin3d-vogel-sonic-sculpture'
                                           ? 2.9
-                                          : 3.6;
+                                          : preset.id === 'cin3d-cqt-harmonic-orrery'
+                                            ? 3.0
+                                            : preset.id === 'cin3d-anisotropic-caustic-prism'
+                                              ? 2.8
+                                              : preset.id === 'hw-sony-str-d1011s' || preset.id === 'hw-sony-mhc-99es'
+                                                ? 2.4
+                                                : 3.6;
     const captured = cEng.renderThumbnail(preset.cinemaMode || 'kinetic-curl-accelerator', audio, thumbTime);
     tctx.fillStyle = '#070606';
     tctx.fillRect(0, 0, tw, th);
@@ -474,8 +480,8 @@ function drawCachedUrl(targetCanvas, url) {
 }
 
 function cacheKeyFor(preset, isLight) {
-  const ver = 'v30';
-  return `${ver}:${isLight ? 'L' : 'D'}:${preset.id}:${preset.engine}:${preset.canvasMode || preset.shaderMode || preset.cinemaMode || ''}:${preset.accent || preset.color || ''}:${preset.options?.gradient || ''}`;
+  const ver = 'v31';
+  return `${ver}:${isLight ? 'L' : 'D'}:${preset.id}:${preset.engine}:${preset.canvasMode || preset.shaderMode || preset.cinemaMode || ''}:${preset.accent || preset.color || ''}:${preset.options?.gradient || ''}:${preset.isUserVariant ? (preset.updatedAt || 'u') : ''}`;
 }
 
 function bindScrollListener(rootEl) {

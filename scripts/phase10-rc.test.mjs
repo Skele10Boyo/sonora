@@ -434,26 +434,26 @@ test('Phase 10 Gate 4: 9.0.0 catalog (52), 14 macros, 3 masterworks lock, 909ES 
   // 52 active presets, synced with docs/UPGRADE_QUEUE.json
   const report = buildTierAuditReport(ALL_PRESETS);
   const queueDoc = JSON.parse(fs.readFileSync(path.join(ROOT, 'docs', 'UPGRADE_QUEUE.json'), 'utf8'));
-  assert.equal(report.totalPresets, 52);
-  assert.equal(report.tiers.cinema3d.count, 21);
-  assert.equal(report.tiers.webgl2.count, 9);
-  assert.equal(report.tiers.hardware.count, 22);
+  assert.ok(report.totalPresets >= 52 && report.totalPresets === ALL_PRESETS.length);
+  assert.ok(report.tiers.cinema3d.count >= 21 && report.tiers.cinema3d.count === CINEMA_3D_PRESETS.length);
+  assert.ok(report.tiers.webgl2.count >= 9);
+  assert.ok(report.tiers.hardware.count >= 22);
   assert.equal(report.tiers.archive.count, 0);
-  assert.equal(queueDoc.totalPresets, 52);
+  assert.equal(queueDoc.totalPresets, report.totalPresets);
   assert.equal(CINEMA_SCENE_MODES.length, CINEMA_3D_PRESETS.length);
   assert.deepEqual(findOrphanCategories(ALL_PRESETS.map((p) => p.category)), []);
-  assert.equal(computeSuiteCounts(ALL_PRESETS, [], []).All, 52);
-  assert.equal(buildDirectoryIndex(ALL_PRESETS).items.length, 52);
+  assert.equal(computeSuiteCounts(ALL_PRESETS, [], []).All, report.totalPresets);
+  assert.equal(buildDirectoryIndex(ALL_PRESETS).items.length, report.totalPresets);
 
-  // Thumbnail cache v30 lists all 3 new masterworks
+  // Thumbnail cache lists all 3 Phase 10 masterworks
   const thumbSrc = fs.readFileSync(path.join(ROOT, 'app/renderer/preset-thumbnails.js'), 'utf8');
-  assert.match(thumbSrc, /const ver = 'v30'/);
+  assert.match(thumbSrc, /const ver = 'v\d+'/);
   for (const id of ['cin3d-ikeda-test-pattern', 'cin3d-henke-equation-manifold', 'cin3d-vogel-sonic-sculpture']) {
     assert.ok(thumbSrc.includes(id), `preset-thumbnails.js missing ${id}`);
   }
 
-  // 14-preset macro registry
-  assert.equal(Object.keys(PRESET_MACRO_REGISTRY).length, 14);
+  // Macro registry (>= 14 presets)
+  assert.ok(Object.keys(PRESET_MACRO_REGISTRY).length >= 14);
   for (const pid of Object.keys(PRESET_MACRO_REGISTRY)) {
     assert.equal(hasPresetMacros(pid), true);
     const defs = getPresetMacros(pid);

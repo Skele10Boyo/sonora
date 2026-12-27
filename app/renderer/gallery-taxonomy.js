@@ -12,7 +12,7 @@ export const GALLERY_REALMS = [
     suites: [
       {
         id: 'Cinema 3D Showcase',
-        desc: '21 Three.js HDR kinetic instruments, sound-art masterworks (Ikeda, Henke, Vogel), Mach-diamond plume, 64-beacon voice atrium & Sony turntable',
+        desc: '23 Three.js HDR kinetic instruments, CQT harmonic orrery, caustic prism, sound-art masterworks (Ikeda, Henke, Vogel), Mach-diamond plume & Sony turntable',
         accent: '#ff7838',
       },
       {

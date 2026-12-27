@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { SCALE_TIERS } from './audio-ballistics.js';
 import { createDeepStarfield } from './cinema-particles.js';
+import { getSdkCinemaBuilder } from './preset-sdk.js';
 import { buildSonyTurntableScene } from './cinema-sony-turntable.js';
 import { buildFerrofluidCrownScene } from './cinema-scenes-active-legacy.js';
 import {
@@ -740,6 +741,8 @@ export const CINEMA_SCENE_MODES = Object.freeze([
   'ikeda-test-pattern',
   'henke-equation-manifold',
   'vogel-sonic-sculpture',
+  'cqt-harmonic-orrery',
+  'anisotropic-caustic-prism',
 ]);
 
 const ACTIVE_CINEMA_BUILDERS = {
@@ -769,5 +772,9 @@ const ACTIVE_CINEMA_BUILDERS = {
 export function buildCinemaScene(mode, scene, library, options = {}) {
   const activeBuilder = ACTIVE_CINEMA_BUILDERS[mode];
   if (activeBuilder) return activeBuilder(scene, library, options);
+  const sdkBuilder = getSdkCinemaBuilder(mode);
+  if (typeof sdkBuilder === 'function') {
+    return sdkBuilder(scene, library, options);
+  }
   return buildKineticCurlAcceleratorScene(scene, library, options);
 }

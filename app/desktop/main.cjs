@@ -12,6 +12,7 @@ const {
   Tray,
   dialog,
   desktopCapturer,
+  powerMonitor,
   powerSaveBlocker,
   screen,
   nativeImage,
@@ -22,6 +23,7 @@ const {
   createWindowsAudioEndpointManager,
 } = require('./windows-audio-endpoints.cjs');
 const { createSmtcBridge } = require('./smtc-bridge.cjs');
+const { createSessionResilienceManager } = require('./session-resilience.cjs');
 
 const APP_ROOT = path.resolve(__dirname, '..');
 const PACKAGE_ROOT = path.resolve(APP_ROOT, '..');
@@ -145,6 +147,7 @@ if (isRestoreAudioCli) {
 
   let win = null;
   let popoutWin = null;
+  let resilienceManager = null;
   let popoutOnSecondary = false;
   let titleBarOverlayTheme = { color: '#0b0e14', symbolColor: '#e2e8f0' };
   let titleBarOverlayMainHeight = 46;
@@ -779,6 +782,9 @@ if (isRestoreAudioCli) {
     });
 
     deckWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    if (resilienceManager) {
+      resilienceManager.attachWebContentsRecovery(deckWin, { allowReload: false });
+    }
     deckWin.webContents.on('render-process-gone', () => {
       if (popoutWin === deckWin) {
         closePopoutDeckWindow({ emit: !isQuitting, forceDestroy: true });
@@ -891,9 +897,13 @@ if (isRestoreAudioCli) {
     });
 
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-    win.webContents.on('render-process-gone', () => {
-      audioManager.restoreWinAudioSync();
-    });
+    if (resilienceManager) {
+      resilienceManager.attachWebContentsRecovery(win, { allowReload: true });
+    } else {
+      win.webContents.on('render-process-gone', () => {
+        audioManager.restoreWinAudioSync();
+      });
+    }
   }
 
   function registerProtocolHandler() {
@@ -1033,6 +1043,24 @@ if (isRestoreAudioCli) {
     });
 
     ipcMain.handle('sonora:get-visibility-state', () => getVisibilityState());
+    ipcMain.handle('sonora:get-power-state', () => (
+      resilienceManager
+        ? resilienceManager.getState()
+        : {
+            started: false,
+            suspended: false,
+            lockScreen: false,
+            pauseVisuals: false,
+            muteTransients: false,
+            gpuResetCount: 0,
+            renderCrashCount: 0,
+            lastEvent: 'init',
+            lastEventAt: 0,
+            lastBridgeRecovered: false,
+            lastGpuReset: null,
+            lastRenderCrash: null,
+          }
+    ));
     ipcMain.handle('sonora:minimize-to-tray', () => hideToTray());
     ipcMain.handle('sonora:set-close-to-tray', (_e, enabled) => setCloseToTrayPref(enabled));
     ipcMain.handle('sonora:get-close-to-tray', () => closeToTray);
@@ -1301,6 +1329,21 @@ if (isRestoreAudioCli) {
       installDisplayMediaHandler(false);
       registerIpcHandlers();
 
+      resilienceManager = createSessionResilienceManager({
+        powerMonitor,
+        app,
+        audioManager,
+        getMainWindow: () => win,
+        getPopoutWindow: () => popoutWin,
+        emitVisibilityState,
+        onBridgeRecovered: () => {
+          trayDspState.bridgeActive = false;
+          tray?._rebuildMenu?.();
+        },
+        logger: console,
+      });
+      resilienceManager.start();
+
       Menu.setApplicationMenu(null);
       createWindow();
       registerDisplayListeners();
@@ -1325,6 +1368,7 @@ if (isRestoreAudioCli) {
 
     app.on('before-quit', () => {
       isQuitting = true;
+      resilienceManager?.stop();
       cleanupDisplayListeners();
       audioManager.restoreWinAudioSync();
       smtcBridge.stop();
@@ -1337,12 +1381,14 @@ if (isRestoreAudioCli) {
 
     app.on('will-quit', () => {
       isQuitting = true;
+      resilienceManager?.stop();
       cleanupDisplayListeners();
       closePopoutDeckWindow({ emit: false, forceDestroy: true });
     });
 
     process.on('SIGINT', () => {
       isQuitting = true;
+      resilienceManager?.stop();
       cleanupDisplayListeners();
       closePopoutDeckWindow({ emit: false, forceDestroy: true });
       audioManager.restoreWinAudioSync();
@@ -1352,6 +1398,7 @@ if (isRestoreAudioCli) {
 
     process.on('SIGTERM', () => {
       isQuitting = true;
+      resilienceManager?.stop();
       cleanupDisplayListeners();
       closePopoutDeckWindow({ emit: false, forceDestroy: true });
       audioManager.restoreWinAudioSync();

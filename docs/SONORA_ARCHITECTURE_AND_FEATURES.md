@@ -300,6 +300,17 @@ Every persisted browser storage key is centralized in `app/renderer/storage-keys
 | `sonora.uncappedFps` | `app.js` | `false` | Uncapped FPS preference (desktop relaunch switch) |
 | `sonora.userPresets` | `app.js` | `[]` | User-saved custom visual presets |
 | `sonora.volume` | `app.js` | `0.85` | Master output volume (`0..1`) |
+| `sonora.profileSchemaVersion` | `profile-migration.js` | `7` | Schema version stamp for storage migration and corruption healing |
+| `sonora.shortcutOverrides` | `shortcut-registry.js` / `app.js` | `{}` | User-customized keyboard shortcut bindings with collision protection |
+| `sonora.dynamicEq` | `app.js` / `audio-engine.js` | `{ enabled: false, bands: [...] }` | 3-band Dynamic Mastering EQ threshold/range settings |
+| `sonora.roomEqProfile` | `app.js` / `room-eq-loader.js` | `null` | Orthogonal 12-biquad Nyquist-decramped REW / APO / JSON Room EQ profile |
+| `sonora.sinkCalibrations` | `room-eq-loader.js` / `audio-engine.js` | `{}` | Per-output-device AutoEQ + Room EQ + Crossfeed + Dynamic EQ calibration recall map |
+| `sonora.hudAutoHideSec` | `app.js` | `0` | Custom HUD auto-hide inactivity timer (`0` = pinned/off, `3`, `8`, `15` s) |
+| `sonora.backdropDensity` | `app.js` / `ambient-backdrop.js` | `1.0` | Floating-dot ambient backdrop density multiplier (`0..2.0`) |
+| `sonora.backdropOpacity` | `app.js` / `ambient-backdrop.js` | `1.0` | Floating-dot ambient backdrop opacity multiplier (`0..1.0`) |
+| `sonora.ballisticsCustom` | `app.js` / `audio-ballistics.js` | `{ attackSpeed: 1, releaseDecay: 1, peakHoldHangMs: 120, transientSnapGain: 1 }` | User-tuned attack speed, release decay, peak-hold hang (ms), and transient snap gain |
+| `sonora.vfdThemeOverrides` | `preset-sdk.js` / `vfd-optics-kit.js` | `{}` | Per-deck VFD phosphor theme and chassis finish overrides |
+| `sonora.presetOpticalOverrides` | `preset-sdk.js` / `preset-studio.js` | `{}` | Per-preset optical grading overrides (exposure, bloom, contrast, reactivity, VFD theme, macros) |
 | `sonora_v8_dynamics_tuner` | `dynamics-tuner.js` | — | Legacy migration key read when `sonora.dynamicsTuner` is absent |
 
 ---
@@ -308,21 +319,23 @@ Every persisted browser storage key is centralized in `app/renderer/storage-keys
 
 - **Build & Lint:** `npm run build` (clean, uncompressed native inline HTML/CSS/JS `sonora-standalone.html` — zero Base64 gzip wrappers, zero GLSL stripping, zero byte-size caps), `npm run lint` (`scripts/syntax-check.mjs`).
 - **Verification Suites:**
-  - `scripts/phase10-rc.test.mjs` — Binaural Crossfeed acoustics & bit-exact bypass, Calibration Signal `-12 dBFS` clamp & pink slope, `ReferenceTrackPlayer` multi-track queue & `A–B` loop wrap, `14`-scene macro engine, stationary lock & non-NaN renders on `cin3d-ikeda-test-pattern` / `cin3d-henke-equation-manifold` / `cin3d-vogel-sonic-sculpture` / `hw-sony-909es-stack`, plus headless Chromium `5120×1440` Split Cockpit live click dispatch, System Health (`Shift+I`), queue/A-B UI, and `390px–5120px` overflow checks.
+  - `scripts/phase11-foundation.test.mjs` — Harmonic CQT 84-semitone resonator accuracy (`C2`, `E2`, `A4`), 16-band stereo azimuth, HPSS, Dynamic EQ, REW Nyquist-decramped Room EQ, 2× polyphase clipper, GLSL stdlib & PBR kit, Planar Reflection mirror clamping, VFD Optics Kit, public `Shift+A` Preset Studio & SDK, profile migration/healing, hotkey conflict protection, 4 new SDK flagships (56-preset catalog), Smart Dropzone, and headless Chromium visual/soak verification.
+  - `scripts/phase10-rc.test.mjs` — Binaural Crossfeed acoustics & bit-exact bypass, Calibration Signal `-12 dBFS` clamp & pink slope, `ReferenceTrackPlayer` multi-track queue & `A–B` loop wrap, macro engine, stationary lock & non-NaN renders on `cin3d-ikeda-test-pattern` / `cin3d-henke-equation-manifold` / `cin3d-vogel-sonic-sculpture` / `hw-sony-909es-stack`, plus headless Chromium `5120×1440` Split Cockpit live click dispatch, System Health (`Shift+I`), queue/A-B UI, and `390px–5120px` overflow checks.
   - `scripts/windows-installer.test.mjs`, `scripts/desktop-packaging.test.mjs`, `scripts/inline-dsp-audio.test.mjs`, `scripts/phase9-masterplan.test.mjs`, `scripts/phase8-showcase.test.mjs`, and `scripts/feature-registry.test.mjs`.
 - **Full Suite:** `npm test` (`node --test scripts/*.test.mjs`) and `node scripts/verify-visuals.mjs`.
 
 ---
 
-## 7. Native Windows 11 Desktop Suite & Installer (Phase 6–10)
+## 7. Native Windows 11 Desktop Suite & Installer (Phase 6–11)
 
-Sonora ships as a native Windows 11 Electron x64 desktop suite (`app/desktop/main.cjs`, `app/desktop/preload.cjs`, `app/desktop/windows-audio-endpoints.cjs`) with zero browser launchers and zero legacy `.bat` scripts:
+Sonora ships as a native Windows 11 Electron x64 desktop suite (`app/desktop/main.cjs`, `app/desktop/preload.cjs`, `app/desktop/session-resilience.cjs`, `app/desktop/windows-audio-endpoints.cjs`) with zero browser launchers and zero legacy `.bat` scripts:
 
 - **Distributables (`electron-builder.yml`):**
   - **`Sonora-Setup-9.0.0-x64.exe`** — Per-user NSIS installer (`oneClick: false`, configurable install directory, Desktop & Start Menu shortcuts, 7-resolution `build/icon.ico`, `asarUnpack: ["app/audio-router/**/*"]`).
   - **`Sonora-Portable-9.0.0-x64.exe`** — Self-contained x64 portable executable sharing the same unpacked virtual-cable router resources and app icon.
 - **Custom 7-Resolution Icon (`scripts/generate-desktop-assets.mjs` -> `build/icon.ico`):** Pure Node.js `4×4` supersampled rasterizer emitting `256×256` 32-bit RGBA PNG + `128, 64, 48, 32, 24, 16` 32-bit BGRA DIB payloads.
 - **System Diagnostics IPC (`sonora:get-system-diagnostics`):** Read-only Electron handler exposed via `window.sonoraDesktop.getSystemDiagnostics()` powering the native `<dialog id="systemHealthModal">` (`Shift+I`).
+- **Session Resilience (`app/desktop/session-resilience.cjs`):** `powerMonitor` suspend/resume/lock/unlock and GPU crash/reset IPC recovery (`sonora:power-state`, `sonora:gpu-process-reset`), safe USB-DAC hot-plug monitoring, and renderer WebGL recovery.
 - **Frameless Windows 11 Chrome & Snap Layouts:** `titleBarStyle: 'hidden'` + dynamic `titleBarOverlay` (`height: 46`).
 - **System Tray Background Speaker-DSP Mode:** `closeToTray` pauses visuals (`ambientBackdrop.setSystemTrayPaused(true)`) while keeping WebAudio DSP and `setSinkId` live.
 - **Crash-Safe Endpoint Sentinel & `--restore-audio` Uninstall Hook:** Atomic `%APPDATA%\Sonora\audio-endpoint-sentinel.json` + `build/installer.nsh` invoking `"$INSTDIR\Sonora.exe" --restore-audio`.
@@ -331,4 +344,16 @@ Sonora ships as a native Windows 11 Electron x64 desktop suite (`app/desktop/mai
   - **`Install-Audio-Driver.cmd`** — Locates `install-virtual-driver.ps1` across dev and unpacked ASAR layouts and runs signed VB-Cable setup.
   - **`.github/workflows/windows-desktop.yml`** — Builds, lints, tests, runs `verify-visuals.mjs`, packages both x64 `.exe` targets on `windows-latest`, and publishes GitHub Releases on `v*` tags.
 
+---
 
+## 8. Phase 11 — Flagship Platform, Harmonic CQT, Room EQ & Public Preset Studio
+
+- **Public Preset Studio (`Shift+A` / topbar `Studio` button):** Open to every user with zero hidden flags (`app/renderer/preset-studio.js` + `app/renderer/preset-sdk.js`). Three tabs: Customize & Variant, Shader Workshop (`#include <sonora/...>` live compiler with line-mapped diagnostics), and Share & Optics (`.sonora-preset.json` export/import + Optical Balance Meter).
+- **84-Semitone Harmonic CQT & 16-Band Azimuth (`app/renderer/harmonic-cqt-worklet.js`):** Stereo 2-stage cascaded complex damped resonator bank (`C1`..`B7`), HPSS harmonic vs percussive energy separation, M/S width & azimuth `[-1, +1]`, and custom ballistics scaling (`attackSpeed`, `releaseDecay`, `peakHoldHangMs`, `transientSnapGain`).
+- **3-Band Dynamic EQ, 12-Biquad Nyquist-Decramped Room EQ & 2× Polyphase Soft-Knee Clipper (`app/renderer/mastering-dsp-worklet.js`, `app/renderer/room-eq-loader.js`):** Orthogonal speaker/room correction coexisting simultaneously with headphone AutoEQ, REW `.txt`/APO/JSON parsing, and per-output-sink calibration recall (`sonora.sinkCalibrations`).
+- **4 SDK Proof-of-Architecture Flagships (56-Preset Catalog):**
+  - `hw-sony-str-d1011s` — Sony STR-D1011S Dolby Pro-Logic AV Receiver (`vfd-optics-kit.js` + `DeckPlateCache`).
+  - `hw-sony-mhc-99es` — Sony 99ES Reference Mini-Component CQT Waterfall Deck (`notes84` + `azimuth16`).
+  - `cin3d-cqt-harmonic-orrery` — CQT Harmonic Orrery (84-node quartz resonator spiral, 310 chord bridges, wet-obsidian mirror floor).
+  - `cin3d-anisotropic-caustic-prism` — Anisotropic Caustic Prism (Cauchy dispersion flint prisms, collimated xenon beam, grooved baffles).
+- **See [`docs/PRESET_SDK_AND_CUSTOMIZATION_GUIDE.md`](PRESET_SDK_AND_CUSTOMIZATION_GUIDE.md) for SDK and customization details.**

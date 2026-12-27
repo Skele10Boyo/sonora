@@ -38,6 +38,19 @@ const api = Object.freeze({
     return () => ipcRenderer.removeListener('sonora:visibility-state', h);
   },
   getVisibilityState: () => ipcRenderer.invoke('sonora:get-visibility-state'),
+  getPowerState: () => ipcRenderer.invoke('sonora:get-power-state'),
+  onPowerState: (cb) => {
+    if (typeof cb !== 'function') return () => {};
+    const h = (_e, st) => cb(st);
+    ipcRenderer.on('sonora:power-state', h);
+    return () => ipcRenderer.removeListener('sonora:power-state', h);
+  },
+  onGpuProcessReset: (cb) => {
+    if (typeof cb !== 'function') return () => {};
+    const h = (_e, info) => cb(info);
+    ipcRenderer.on('sonora:gpu-process-reset', h);
+    return () => ipcRenderer.removeListener('sonora:gpu-process-reset', h);
+  },
   minimizeToTray: () => ipcRenderer.invoke('sonora:minimize-to-tray'),
   setCloseToTray: (enabled) => ipcRenderer.invoke('sonora:set-close-to-tray', enabled),
   getCloseToTray: () => ipcRenderer.invoke('sonora:get-close-to-tray'),

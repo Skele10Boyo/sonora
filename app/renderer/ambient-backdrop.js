@@ -27,6 +27,8 @@ export class AmbientBackdropEngine {
     this.lightingRig = 'studio'; // 'studio' | 'cinema' | 'neon' | 'blackout'
     this.stageExposure = 1.0;    // 0.50 .. 1.65
     this.stageBloom = 1.0;       // 0.00 .. 1.60
+    this.density = 1.0;          // 0.00 .. 2.00 floating dot density multiplier
+    this.opacity = 1.0;          // 0.00 .. 1.00 floating dot opacity multiplier
     this.deckDimmerIdx = 0;      // 0: 100%, 1: 76%, 2: 52%, 3: 122%
     this.darkRoomMode = false;
     this.darkRoomMul = 1.0;
@@ -144,6 +146,21 @@ export class AmbientBackdropEngine {
     if (typeof bloom === 'number' && !Number.isNaN(bloom)) {
       this.stageBloom = Math.max(0, Math.min(1.6, bloom));
     }
+  }
+
+  setBackdropDensity(val) {
+    const n = Number(val);
+    this.density = Number.isFinite(n) ? Math.max(0, Math.min(2.0, n)) : 1.0;
+  }
+
+  setBackdropOpacity(val) {
+    const n = Number(val);
+    this.opacity = Number.isFinite(n) ? Math.max(0, Math.min(1.0, n)) : 1.0;
+  }
+
+  setBackdropParams({ density, opacity } = {}) {
+    if (density !== undefined) this.setBackdropDensity(density);
+    if (opacity !== undefined) this.setBackdropOpacity(opacity);
   }
 
   getRigIndex() {
@@ -327,10 +344,14 @@ export class AmbientBackdropEngine {
 
   _drawConstellation(ctx, w, h) {
     const aspect = w / Math.max(1, h);
-    const activeCount = aspect >= 2.9 ? this.count : aspect > 2.0 ? 72 : aspect > 1.5 ? 52 : 42;
+    const baseCount = aspect >= 2.9 ? this.count : aspect > 2.0 ? 72 : aspect > 1.5 ? 52 : 42;
+    const dens = Number.isFinite(this.density) ? Math.max(0, Math.min(2.0, this.density)) : 1.0;
+    const opac = Number.isFinite(this.opacity) ? Math.max(0, Math.min(1.0, this.opacity)) : 1.0;
+    const activeCount = Math.max(0, Math.min(this.count, Math.round(baseCount * dens)));
+    if (activeCount === 0 || opac <= 0.005) return;
     const bloomGain = 0.55 + this.stageBloom * 0.55;
     const expGain = 0.65 + this.stageExposure * 0.42;
-    const darkMul = Math.max(0.28, Math.min(1, Number.isFinite(this.darkRoomMul) ? this.darkRoomMul : 1));
+    const darkMul = Math.max(0.28, Math.min(1, Number.isFinite(this.darkRoomMul) ? this.darkRoomMul : 1)) * opac;
     const subB = Math.max(0, Math.min(1, Number.isFinite(this.smoothSubBass) ? this.smoothSubBass : 0));
     const breath = (1 + this.smoothEnergy * 0.35 + subB * 0.18) * bloomGain;
     const t = this.time;

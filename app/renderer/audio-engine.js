@@ -10,9 +10,22 @@ import { parseAutoEqText } from './autoeq-parser.js';
 import { R128LoudnessMeter } from './r128-meter.js';
 import { attachBeatKeyWorklet } from './beat-key-worklet.js';
 import {
+  attachHarmonicCqtWorklet,
+  CQT_NOTE_COUNT,
+  CQT_AZIMUTH_BANDS,
+} from './harmonic-cqt-worklet.js';
+import {
   InlineDspEngine,
   ISO_GRAPHIC_FREQS,
   PARAMETRIC_DEFAULT_BANDS,
+  DYNAMIC_EQ_DEFAULT_BANDS,
+  parseRoomEqProfile,
+  bindCalibrationToSink,
+  getCalibrationForSink,
+  unbindCalibrationFromSink,
+  listSinkCalibrations,
+  exportSinkCalibrations,
+  importSinkCalibrations,
   SAFETY_CEILING_LINEAR,
   SOUNDFIELD_ACOUSTIC_PROFILES,
   normalizeSoundfieldMode,
@@ -942,6 +955,19 @@ export class SonoraAudioEngine {
     this.keyHueDeg = 0;
     this._chroma12 = new Float32Array(12);
     this._beatKeyHandle = null;
+    this._cqtHandle = null;
+    this._cqtNotes84 = new Float32Array(CQT_NOTE_COUNT);
+    this._cqtAzimuth16 = new Float32Array(CQT_AZIMUTH_BANDS);
+    this._cqtSideRatio16 = new Float32Array(CQT_AZIMUTH_BANDS);
+    this._cqtHarmonicEnergy = 0;
+    this._cqtPercussiveEnergy = 0;
+    this._cqtSpectralCentroidHz = 440;
+    this._cqtListeners = new Set();
+    this._dynEqEnabled = false;
+    this._dynEqBands = DYNAMIC_EQ_DEFAULT_BANDS.map((b) => ({ ...b }));
+    this._roomEqProfile = null;
+    this._roomEqBypass = false;
+    this._deviceChangeCleanup = null;
     this._transferTapActive = false;
     this._autoEqProfile = null;
     this._autoEqBypass = false;
@@ -1034,6 +1060,18 @@ export class SonoraAudioEngine {
         this._beatKeyHandle = null;
       }
     }
+    if (!this._cqtHandle && this.ctx?.audioWorklet && typeof AudioWorkletNode !== 'undefined') {
+      try {
+        this._cqtHandle = await attachHarmonicCqtWorklet(this.ctx, this.analyserTapNode || this.tapBus, this.silentPull);
+        if (this._cqtHandle?.latch && this._cqtListeners?.size) {
+          for (const fn of this._cqtListeners) {
+            try { fn(this._cqtHandle.latch); } catch {}
+          }
+        }
+      } catch {
+        this._cqtHandle = null;
+      }
+    }
     this._initMasteringWorklet().catch(() => {});
     if (!wasmDsp.active || !this.ctx.audioWorklet || typeof AudioWorkletNode === 'undefined') {
       return;
@@ -1124,6 +1162,10 @@ export class SonoraAudioEngine {
         eqBypass: this.eqBypass,
         calibrationProfile: this._autoEqProfile,
         calibrationBypass: this._autoEqBypass,
+        dynEqEnabled: this._dynEqEnabled,
+        dynEqBands: this._dynEqBands,
+        roomEqProfile: this._roomEqProfile,
+        roomEqBypass: this._roomEqBypass,
         dbfb: { enabled: this.dbfbEnabled, freq: this.dbfbFreq, amount: this.dbfbAmount },
         dsee: this.dseeEnabled,
         stereoWidth: this.stereoWidth,
@@ -2055,6 +2097,152 @@ export class SonoraAudioEngine {
       summary: this._autoEqProfile?.summary || '',
       bandCount: this._autoEqProfile?.filters?.length ?? 0,
     };
+  }
+
+  getCqtLatch() {
+    return this._cqtHandle?.latch || null;
+  }
+
+  onCqtLatchReady(cb) {
+    if (typeof cb !== 'function') return () => {};
+    this._cqtListeners.add(cb);
+    if (this._cqtHandle?.latch) {
+      try { cb(this._cqtHandle.latch); } catch {}
+    }
+    return () => this._cqtListeners.delete(cb);
+  }
+
+  setDynamicEqEnabled(on) {
+    this._dynEqEnabled = Boolean(on);
+    this.inlineDsp?.setDynamicEqEnabled?.(this._dynEqEnabled);
+    this._postMastering({ dynEqEnabled: this._dynEqEnabled });
+    this.onChange();
+    return this._dynEqEnabled;
+  }
+
+  setDynamicEqBand(idx, cfg) {
+    const i = Number(idx);
+    if (!Number.isInteger(i) || i < 0 || i >= 3 || !cfg || typeof cfg !== 'object') {
+      return this.getDynamicEqState();
+    }
+    const prev = this._dynEqBands[i] || { ...DYNAMIC_EQ_DEFAULT_BANDS[i] };
+    const next = { ...prev, ...cfg };
+    this._dynEqBands[i] = next;
+    this.inlineDsp?.setDynamicEqBand?.(i, next);
+    this._postMastering({ dynEqBand: { index: i, band: next } });
+    this.onChange();
+    return this.getDynamicEqState();
+  }
+
+  setDynamicEqBands(bands) {
+    if (Array.isArray(bands)) {
+      for (let i = 0; i < Math.min(3, bands.length); i++) {
+        if (bands[i] && typeof bands[i] === 'object') {
+          this._dynEqBands[i] = { ...DYNAMIC_EQ_DEFAULT_BANDS[i], ...this._dynEqBands[i], ...bands[i] };
+        }
+      }
+      this.inlineDsp?.setDynamicEqBands?.(this._dynEqBands);
+      this._postMastering({ dynEqBands: this._dynEqBands });
+      this.onChange();
+    }
+    return this.getDynamicEqState();
+  }
+
+  getDynamicEqState() {
+    return {
+      enabled: Boolean(this._dynEqEnabled),
+      bands: this._dynEqBands.map((b) => ({ ...b })),
+    };
+  }
+
+  applyRoomEqProfile(textOrProfile, name = 'Room EQ Profile') {
+    const sr = this.ctx?.sampleRate || 48000;
+    const profile = typeof textOrProfile === 'string'
+      ? parseRoomEqProfile(textOrProfile, { name, sampleRate: sr })
+      : textOrProfile;
+    if (!profile || profile.ok === false || !Array.isArray(profile.filters) || profile.filters.length === 0) {
+      return profile && typeof profile === 'object'
+        ? profile
+        : { ok: false, error: 'Invalid Room EQ profile.', filters: [], preampDb: 0 };
+    }
+    this._roomEqProfile = profile;
+    this.inlineDsp?.setRoomEqProfile?.(profile);
+    this._postMastering({ roomEqProfile: profile, roomEqBypass: this._roomEqBypass });
+    this.onChange();
+    return profile;
+  }
+
+  clearRoomEqProfile() {
+    this._roomEqProfile = null;
+    this.inlineDsp?.clearRoomEqProfile?.();
+    this._postMastering({ clearRoomEq: true });
+    this.onChange();
+    return null;
+  }
+
+  setRoomEqBypass(on) {
+    this._roomEqBypass = Boolean(on);
+    this.inlineDsp?.setRoomEqBypass?.(this._roomEqBypass);
+    this._postMastering({ roomEqBypass: this._roomEqBypass });
+    this.onChange();
+    return this._roomEqBypass;
+  }
+
+  getRoomEqState() {
+    const p = this._roomEqProfile;
+    return {
+      active: Boolean(p),
+      bypass: Boolean(this._roomEqBypass),
+      profile: p || null,
+      name: p?.name || '',
+      format: p?.format || '',
+      preampDb: p?.preampDb ?? 0,
+      summary: p?.summary || '',
+      bandCount: p?.filters?.length ?? 0,
+    };
+  }
+
+  bindActiveCalibrationToSink(sinkId, sinkLabel = '') {
+    const id = typeof sinkId === 'string' && sinkId.trim() ? sinkId.trim() : (this.outputSinkId || 'default');
+    return bindCalibrationToSink(id, {
+      autoEqId: this._autoEqProfile?.id || '',
+      autoEqProfile: this._autoEqProfile || null,
+      roomEqProfile: this._roomEqProfile || null,
+      crossfeedMode: this.crossfeedMode || 'off',
+      dynEqState: this.getDynamicEqState(),
+      label: sinkLabel || this.outputSinkLabel || id,
+      updatedAt: new Date().toISOString(),
+    });
+  }
+
+  getCalibrationForSink(sinkId, sinkLabel = '') {
+    return getCalibrationForSink(sinkId, sinkLabel);
+  }
+
+  attachDeviceChangeMonitor(onDeviceChange) {
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices) return () => {};
+    if (this._deviceChangeCleanup) this._deviceChangeCleanup();
+    const handler = async () => {
+      try {
+        const outputs = await this.listAudioOutputs();
+        if (typeof onDeviceChange === 'function') onDeviceChange(outputs);
+      } catch {}
+    };
+    if (typeof navigator.mediaDevices.addEventListener === 'function') {
+      navigator.mediaDevices.addEventListener('devicechange', handler);
+      this._deviceChangeCleanup = () => {
+        try { navigator.mediaDevices.removeEventListener('devicechange', handler); } catch {}
+      };
+    } else {
+      const prev = navigator.mediaDevices.ondevicechange;
+      navigator.mediaDevices.ondevicechange = handler;
+      this._deviceChangeCleanup = () => {
+        if (navigator.mediaDevices.ondevicechange === handler) {
+          navigator.mediaDevices.ondevicechange = prev || null;
+        }
+      };
+    }
+    return this._deviceChangeCleanup;
   }
 
   _assignSlotBuffers(slot, bundle) {
@@ -3907,6 +4095,15 @@ export class SonoraAudioEngine {
       out.parametricEq4 = this.parametricEq4;
       out.calEqProfile = this._autoEqProfile;
       out.calBypass = this._autoEqBypass;
+      out.roomEqProfile = this._roomEqProfile;
+      out.roomEqBypass = this._roomEqBypass;
+      out.dynEqEnabled = this._dynEqEnabled;
+      out.notes84 = this._cqtNotes84;
+      out.azimuth16 = this._cqtAzimuth16;
+      out.sideRatio16 = this._cqtSideRatio16;
+      out.harmonicEnergy = 0;
+      out.percussiveEnergy = 0;
+      out.spectralCentroidHz = 440;
       out.floatDbMain = this.floatDbMain;
       out.floatDbPre = this.floatDbPre;
       out.floatDbPost = this.floatDbPost;
@@ -4284,6 +4481,19 @@ export class SonoraAudioEngine {
       this._chroma12.set(bkSnap.chroma12);
     }
 
+    // Consume off-main-thread 84-semitone Harmonic CQT & 16-band stereo azimuth AudioWorklet latch
+    const cqtSnap = (this.ctx.state === 'running' && this._cqtHandle?.latch)
+      ? this._cqtHandle.latch.consumeFrame()
+      : null;
+    if (cqtSnap) {
+      if (cqtSnap.notes84) this._cqtNotes84.set(cqtSnap.notes84);
+      if (cqtSnap.azimuth16) this._cqtAzimuth16.set(cqtSnap.azimuth16);
+      if (cqtSnap.sideRatio16) this._cqtSideRatio16.set(cqtSnap.sideRatio16);
+      if (Number.isFinite(cqtSnap.harmonicEnergy)) this._cqtHarmonicEnergy = cqtSnap.harmonicEnergy;
+      if (Number.isFinite(cqtSnap.percussiveEnergy)) this._cqtPercussiveEnergy = cqtSnap.percussiveEnergy;
+      if (Number.isFinite(cqtSnap.spectralCentroidHz)) this._cqtSpectralCentroidHz = cqtSnap.spectralCentroidHz;
+    }
+
     // Onset-flux auto BPM fallback (zero array allocation)
     const flux = bass - this.prevBassEnergy;
     const bassTrackAlpha = 1 - Math.exp(-dt * 18);
@@ -4404,6 +4614,15 @@ export class SonoraAudioEngine {
     out.parametricEq4 = this.parametricEq4;
     out.calEqProfile = this._autoEqProfile;
     out.calBypass = this._autoEqBypass;
+    out.roomEqProfile = this._roomEqProfile;
+    out.roomEqBypass = this._roomEqBypass;
+    out.dynEqEnabled = this._dynEqEnabled;
+    out.notes84 = this._cqtNotes84;
+    out.azimuth16 = this._cqtAzimuth16;
+    out.sideRatio16 = this._cqtSideRatio16;
+    out.harmonicEnergy = this._cqtHarmonicEnergy;
+    out.percussiveEnergy = this._cqtPercussiveEnergy;
+    out.spectralCentroidHz = this._cqtSpectralCentroidHz;
     out.floatDbMain = this.floatDbMain;
     out.floatDbPre = this.floatDbPre;
     out.floatDbPost = this.floatDbPost;

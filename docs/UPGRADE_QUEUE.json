@@ -1,11 +1,11 @@
 {
   "generatedAt": "2026-12-27",
-  "totalPresets": 52,
+  "totalPresets": 56,
   "tiers": {
     "cinema3d": {
-      "count": 21,
+      "count": 23,
       "badge": "3D HDR",
-      "avgQualityScore": 9.9,
+      "avgQualityScore": 9.91,
       "suiteCount": 1
     },
     "webgl2": {
@@ -15,9 +15,9 @@
       "suiteCount": 3
     },
     "hardware": {
-      "count": 22,
+      "count": 24,
       "badge": "DECK",
-      "avgQualityScore": 9.15,
+      "avgQualityScore": 9.17,
       "suiteCount": 6
     },
     "archive": {
@@ -27,15 +27,15 @@
       "suiteCount": 0
     }
   },
-  "studioDefaultCount": 30,
-  "activeNonArchiveCount": 52,
+  "studioDefaultCount": 32,
+  "activeNonArchiveCount": 56,
   "demotedCinemaCount": 0,
   "demotedWebglCount": 0,
   "demotedHardwareCount": 0,
   "physicalScaleTiers": {
     "1": 4,
     "2": 8,
-    "3": 40
+    "3": 44
   },
   "supersededRedirects": {
     "bench-neon-highway": "cin3d-vector-highway",
@@ -49,6 +49,24 @@
     "3d-solar-aurora-station": "cin3d-supernova-pulsar"
   },
   "completedUpgrades": [
+    {
+      "batch": "Phase 11 (SDK Harmonic Optics)",
+      "queueSlot": 1,
+      "legacyId": null,
+      "cinema3dId": "cin3d-cqt-harmonic-orrery",
+      "status": "completed",
+      "name": "CQT Harmonic Orrery",
+      "qualityScore": 9.95
+    },
+    {
+      "batch": "Phase 11 (SDK Harmonic Optics)",
+      "queueSlot": 2,
+      "legacyId": null,
+      "cinema3dId": "cin3d-anisotropic-caustic-prism",
+      "status": "completed",
+      "name": "Anisotropic Caustic Prism",
+      "qualityScore": 9.95
+    },
     {
       "batch": "Phase 10 (Sound-Art Masterworks)",
       "queueSlot": 1,

@@ -98,4 +98,16 @@ export const SONORA_STORAGE_KEYS = Object.freeze({
   GALLERY_VIEW: 'sonora.galleryView',
   GALLERY_SORT: 'sonora.gallerySort',
   RECENTS: 'sonora.recents',
+
+  PROFILE_SCHEMA_VERSION: 'sonora.profileSchemaVersion',
+  SHORTCUT_OVERRIDES: 'sonora.shortcutOverrides',
+  DYNAMIC_EQ: 'sonora.dynamicEq',
+  ROOM_EQ_PROFILE: 'sonora.roomEqProfile',
+  SINK_CALIBRATIONS: 'sonora.sinkCalibrations',
+  HUD_AUTO_HIDE_SEC: 'sonora.hudAutoHideSec',
+  BACKDROP_DENSITY: 'sonora.backdropDensity',
+  BACKDROP_OPACITY: 'sonora.backdropOpacity',
+  BALLISTICS_CUSTOM: 'sonora.ballisticsCustom',
+  VFD_THEME_OVERRIDES: 'sonora.vfdThemeOverrides',
+  PRESET_OPTICAL_OVERRIDES: 'sonora.presetOpticalOverrides',
 });

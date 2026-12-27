@@ -8140,5 +8140,299 @@ dialog.sys-health-dialog::backdrop {
     padding: 2px 5px;
     font-size: 9.5px;
   }
+  #btnPresetStudio {
+    padding: 0 7px;
+    font-size: 11px;
+  }
 }
+
+/* ============================================================================
+   Phase 11: Dynamic EQ / Room EQ Collapsible Cards, Hotkey Rebinding & Preset Studio
+   ============================================================================ */
+.tc-collapsible {
+  cursor: default;
+}
+.tc-collapsible-sum {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  list-style: none;
+  cursor: pointer;
+  padding: 2px 0;
+  user-select: none;
+}
+.tc-collapsible-sum::-webkit-details-marker {
+  display: none;
+}
+.tc-collapsible-sum::before {
+  content: '▸';
+  font-size: 11px;
+  color: var(--fg-secondary, #94a3b8);
+  transition: transform 0.16s ease;
+}
+.tc-collapsible[open] > .tc-collapsible-sum::before {
+  transform: rotate(90deg);
+}
+.tc-collapsible-body {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+.tc-dyneq-band {
+  margin-bottom: 8px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+.tc-dyneq-band:last-child {
+  margin-bottom: 0;
+}
+.tc-dyneq-band-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--fg, #e2e8f0);
+  margin-bottom: 4px;
+}
+.tc-roomeq-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.shortcut-conflict-banner {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  color: #fecaca;
+  background: rgba(220, 38, 38, 0.16);
+  border: 1px solid rgba(248, 113, 113, 0.45);
+}
+.key-row kbd.key-rebind-btn {
+  cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--fg, #f1f5f9);
+  border-radius: 6px;
+  padding: 2px 8px;
+  font-family: inherit;
+  font-size: 11.5px;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+.key-row kbd.key-rebind-btn:hover,
+.key-row kbd.key-rebind-btn:focus-visible {
+  outline: 2px solid var(--accent, #38bdf8);
+  outline-offset: 1px;
+  border-color: var(--accent, #38bdf8);
+  background: rgba(56, 189, 248, 0.16);
+}
+.key-row kbd.key-rebind-btn.is-capturing {
+  border-color: #fbbf24;
+  background: rgba(245, 158, 11, 0.25);
+  color: #fef08a;
+}
+.key-row kbd.key-rebind-btn.is-custom {
+  border-color: rgba(56, 189, 248, 0.6);
+  color: #bae6fd;
+}
+
+/* Public Preset Studio Drawer (.ps-*) overriding @layer ps-base cleanly */
+dialog.ps-drawer {
+  position: fixed;
+  inset: 0 0 0 auto;
+  margin: 0;
+  width: min(440px, 100vw);
+  max-width: 100vw;
+  height: 100dvh;
+  max-height: 100dvh;
+  padding: 0;
+  border: 0;
+  border-left: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(11, 13, 18, 0.94);
+  backdrop-filter: blur(22px) saturate(1.25);
+  color: #eef2f7;
+  box-shadow: -24px 0 60px rgba(0, 0, 0, 0.65);
+  z-index: 1200;
+}
+dialog.ps-drawer:popover-open,
+dialog.ps-drawer[open] {
+  display: flex;
+  flex-direction: column;
+}
+.ps-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 16px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.02);
+}
+.ps-tablist {
+  display: flex;
+  gap: 4px;
+  padding: 8px 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(0, 0, 0, 0.18);
+}
+.ps-tab {
+  flex: 1 1 auto;
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 12px;
+  font-weight: 560;
+  cursor: pointer;
+}
+.ps-tab:hover {
+  color: #f1f5f9;
+  background: rgba(255, 255, 255, 0.05);
+}
+.ps-tab[aria-selected="true"] {
+  color: #f8fafc;
+  border-color: color-mix(in srgb, var(--accent, #38bdf8) 55%, transparent);
+  background: color-mix(in srgb, var(--accent, #38bdf8) 16%, transparent);
+}
+.ps-tab:focus-visible,
+.ps-btn:focus-visible,
+.ps-chip:focus-visible,
+.ps-input:focus-visible,
+.ps-select:focus-visible,
+.ps-textarea:focus-visible {
+  outline: 2px solid var(--accent, #38bdf8);
+  outline-offset: 1px;
+}
+.ps-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 14px 24px;
+}
+.ps-card {
+  margin-bottom: 12px;
+  padding: 11px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.ps-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 9px;
+}
+.ps-input,
+.ps-select,
+.ps-textarea,
+.ps-code {
+  width: 100%;
+  box-sizing: border-box;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(5, 7, 12, 0.72);
+  color: #f1f5f9;
+  padding: 7px 9px;
+  font-size: 12px;
+}
+.ps-code,
+.ps-textarea {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  line-height: 1.45;
+  resize: vertical;
+}
+.ps-range {
+  width: 100%;
+  accent-color: var(--accent, #38bdf8);
+}
+.ps-chip {
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: #cbd5e1;
+  font-size: 11px;
+  cursor: pointer;
+}
+.ps-chip:hover {
+  border-color: var(--accent, #38bdf8);
+  color: #fff;
+}
+.ps-btn {
+  padding: 6px 11px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(255, 255, 255, 0.06);
+  color: #f1f5f9;
+  font-size: 12px;
+  cursor: pointer;
+}
+.ps-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+.ps-btn-primary {
+  border-color: color-mix(in srgb, var(--accent, #38bdf8) 70%, transparent);
+  background: color-mix(in srgb, var(--accent, #38bdf8) 28%, transparent);
+  color: #ffffff;
+}
+.ps-btn-danger {
+  border-color: rgba(248, 113, 113, 0.45);
+  background: rgba(220, 38, 38, 0.16);
+  color: #fecaca;
+}
+.ps-diag {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  white-space: pre-wrap;
+}
+.ps-diag-ok {
+  border: 1px solid rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.12);
+  color: #a7f3d0;
+}
+.ps-diag-err {
+  border: 1px solid rgba(248, 113, 113, 0.5);
+  background: rgba(220, 38, 38, 0.14);
+  color: #fecaca;
+}
+.ps-meter-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.ps-metric {
+  padding: 7px 9px;
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.ps-bar-track {
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+  margin-top: 4px;
+}
+.ps-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent, #38bdf8), #fbbf24);
+  transition: width 0.12s linear;
+}
+@media (max-width: 640px) {
+  dialog.ps-drawer {
+    width: 100vw;
+    border-left: 0;
+  }
+  .ps-meter-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 

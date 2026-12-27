@@ -5,6 +5,8 @@ import { buildTopoShaders } from './topo-shaders.js';
 import { buildOpticalMatrixShaders } from './optical-matrix-shaders.js';
 import { acquireSafeWebGL1Context } from './webgl-context-guard.js';
 import { AudioBallisticsDriver, SCALE_TIERS } from './audio-ballistics.js';
+import { validateGlslSource, formatShaderCompileError } from './glsl-stdlib.js';
+import { getSdkWebglShader, getPresetOpticalOverrides } from './preset-sdk.js';
 
 const VERT_SRC = `
 attribute vec2 aPos;
@@ -920,14 +922,9 @@ export class SonoraWebGLEngine {
     canvas.addEventListener('dblclick', () => { this.targetCamX = 0; this.targetCamY = 0; });
   }
 
-  _ensureShader(mode) {
-    if (!this.gl) return null;
-    if (Object.prototype.hasOwnProperty.call(this.programs, mode)) {
-      return this.programs[mode];
-    }
-    const fragSrc = SHADERS[mode] || null;
-    if (!fragSrc) {
-      return null;
+  _compileProgramForSource(mode, fragSrc, { lineMap = null, store = true, fallbackLog = true } = {}) {
+    if (!this.gl || !fragSrc) {
+      return { ok: false, error: 'WebGL context or shader source unavailable.', diagnostics: [], entry: null };
     }
     const gl = this.gl;
 
@@ -935,20 +932,30 @@ export class SonoraWebGLEngine {
     gl.shaderSource(vs, VERT_SRC);
     gl.compileShader(vs);
     if (!gl.getShaderParameter(vs, gl.COMPILE_STATUS)) {
+      const log = gl.getShaderInfoLog(vs) || 'Vertex shader compile error';
       gl.deleteShader(vs);
-      this.programs[mode] = null;
-      return null;
+      if (store) this.programs[mode] = null;
+      return { ok: false, error: log, diagnostics: [{ line: 1, message: log }], entry: null };
     }
 
     const fs = gl.createShader(gl.FRAGMENT_SHADER);
     gl.shaderSource(fs, fragSrc);
     gl.compileShader(fs);
     if (!gl.getShaderParameter(fs, gl.COMPILE_STATUS)) {
-      console.error(`[Sonora WebGL] Fragment shader compile failed for "${mode}":`, gl.getShaderInfoLog(fs));
+      const rawLog = gl.getShaderInfoLog(fs) || 'Fragment shader compile error';
+      const formatted = formatShaderCompileError(gl, rawLog, fragSrc);
+      if (fallbackLog) {
+        console.error(`[Sonora WebGL] Fragment shader compile failed for "${mode}":`, formatted);
+      }
       gl.deleteShader(vs);
       gl.deleteShader(fs);
-      this.programs[mode] = null;
-      return null;
+      if (store) this.programs[mode] = null;
+      return {
+        ok: false,
+        error: formatted,
+        diagnostics: String(formatted).split('\n').filter(Boolean).map((msg) => ({ message: msg })),
+        entry: null,
+      };
     }
 
     const prog = gl.createProgram();
@@ -956,16 +963,25 @@ export class SonoraWebGLEngine {
     gl.attachShader(prog, fs);
     gl.linkProgram(prog);
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-      console.error(`[Sonora WebGL] Program link failed for "${mode}":`, gl.getProgramInfoLog(prog));
+      const rawLog = gl.getProgramInfoLog(prog) || 'Program link error';
+      const formatted = formatShaderCompileError(gl, rawLog, fragSrc);
+      if (fallbackLog) {
+        console.error(`[Sonora WebGL] Program link failed for "${mode}":`, formatted);
+      }
       gl.deleteProgram(prog);
       gl.deleteShader(vs);
       gl.deleteShader(fs);
-      this.programs[mode] = null;
-      return null;
+      if (store) this.programs[mode] = null;
+      return {
+        ok: false,
+        error: formatted,
+        diagnostics: String(formatted).split('\n').filter(Boolean).map((msg) => ({ message: msg })),
+        entry: null,
+      };
     }
 
     this.shaders.push(vs, fs);
-    this.programs[mode] = {
+    const entry = {
       prog,
       aPos: gl.getAttribLocation(prog, 'aPos'),
       uRes: gl.getUniformLocation(prog, 'uRes'),
@@ -987,7 +1003,74 @@ export class SonoraWebGLEngine {
       uTint: gl.getUniformLocation(prog, 'uTint'),
       uAudio: gl.getUniformLocation(prog, 'uAudio'),
     };
-    return this.programs[mode];
+    if (store) {
+      if (this.programs[mode]?.prog && this.programs[mode].prog !== prog) {
+        try { gl.deleteProgram(this.programs[mode].prog); } catch {}
+      }
+      this.programs[mode] = entry;
+    }
+    return { ok: true, error: null, diagnostics: [], entry };
+  }
+
+  compileCustomFragmentShader(mode, fragmentSource) {
+    if (!fragmentSource || typeof fragmentSource !== 'string') {
+      return { ok: false, error: 'Fragment shader source is empty.', diagnostics: [] };
+    }
+    const linked = validateGlslSource(fragmentSource, { target: 'webgl1' });
+    if (!linked.ok) {
+      return {
+        ok: false,
+        error: (linked.errors || []).join('\n') || 'GLSL validation failed.',
+        diagnostics: (linked.errors || []).map((msg) => ({ message: msg })),
+      };
+    }
+    const fullFrag = `${COMMON_HEADER}\n${linked.linkedCode}`;
+    if (!this.gl) {
+      return { ok: true, error: null, diagnostics: [], linkedSource: fullFrag };
+    }
+    // Compile cleanly without evicting the active working shader on failure
+    const res = this._compileProgramForSource(mode, fullFrag, {
+      lineMap: linked.lineMap,
+      store: false,
+      fallbackLog: false,
+    });
+    if (!res.ok) {
+      return { ok: false, error: res.error, diagnostics: res.diagnostics };
+    }
+    if (this.programs[mode]?.prog) {
+      try { this.gl.deleteProgram(this.programs[mode].prog); } catch {}
+    }
+    this.programs[mode] = res.entry;
+    this._boundProg = null;
+    this._lastSoftMode = null;
+    return { ok: true, error: null, diagnostics: [] };
+  }
+
+  _ensureShader(mode) {
+    if (!this.gl) return null;
+    if (Object.prototype.hasOwnProperty.call(this.programs, mode)) {
+      return this.programs[mode];
+    }
+    let fragSrc = SHADERS[mode] || null;
+    let lineMap = null;
+    if (!fragSrc) {
+      const customRaw = getSdkWebglShader(mode);
+      if (typeof customRaw === 'string' && customRaw.trim()) {
+        const linked = validateGlslSource(customRaw, { target: 'webgl1' });
+        if (linked.ok) {
+          fragSrc = `${COMMON_HEADER}\n${linked.linkedCode}`;
+          lineMap = linked.lineMap;
+        } else {
+          console.error(`[Sonora WebGL] Custom shader validation failed for "${mode}":`, linked.errors?.join('; '));
+          this.programs[mode] = null;
+          return null;
+        }
+      }
+    }
+    if (!fragSrc) {
+      return null;
+    }
+    return this._compileProgramForSource(mode, fragSrc, { lineMap, store: true, fallbackLog: true }).entry;
   }
 
   setQuality(scale) {
@@ -1177,18 +1260,22 @@ export class SonoraWebGLEngine {
     gl.uniform2f(p.uCam, this.camX, this.camY);
     gl.uniform1f(p.uTime, this._accumTime);
     if (p.uFlow) gl.uniform1f(p.uFlow, this._accumFlow);
-    gl.uniform1f(p.uBass, safeBass);
-    gl.uniform1f(p.uMid, safeMid);
-    gl.uniform1f(p.uHigh, safeHigh);
-    gl.uniform1f(p.uEnergy, energy);
-    if (p.uFastTransient) gl.uniform1f(p.uFastTransient, Number.isFinite(b.fastTransient) ? b.fastTransient : 0);
-    if (p.uPunchGroove) gl.uniform1f(p.uPunchGroove, Number.isFinite(b.punchGroove) ? b.punchGroove : 0);
-    if (p.uMacroEnvelope) gl.uniform1f(p.uMacroEnvelope, Number.isFinite(b.macroEnvelope) ? b.macroEnvelope : 0);
+    const optOv = getPresetOpticalOverrides(this.mode);
+    const ovExp = (optOv && Number.isFinite(optOv.exposure)) ? optOv.exposure : 1.0;
+    const ovBloom = (optOv && Number.isFinite(optOv.bloom)) ? optOv.bloom : 1.0;
+    const ovReact = (optOv && Number.isFinite(optOv.reactivity)) ? optOv.reactivity : 1.0;
+    gl.uniform1f(p.uBass, safeBass * ovReact);
+    gl.uniform1f(p.uMid, safeMid * ovReact);
+    gl.uniform1f(p.uHigh, safeHigh * ovReact);
+    gl.uniform1f(p.uEnergy, Math.min(2, energy * ovReact));
+    if (p.uFastTransient) gl.uniform1f(p.uFastTransient, (Number.isFinite(b.fastTransient) ? b.fastTransient : 0) * ovReact);
+    if (p.uPunchGroove) gl.uniform1f(p.uPunchGroove, (Number.isFinite(b.punchGroove) ? b.punchGroove : 0) * ovReact);
+    if (p.uMacroEnvelope) gl.uniform1f(p.uMacroEnvelope, (Number.isFinite(b.macroEnvelope) ? b.macroEnvelope : 0) * ovReact);
     if (p.uDownbeatPulse) gl.uniform1f(p.uDownbeatPulse, safeDownbeat);
     if (p.uBeatPhase) gl.uniform1f(p.uBeatPhase, safeBeatPhase);
     gl.uniform1f(p.uLight, this.isLight ? 1.0 : 0.0);
     if (p.uShowEqLine) gl.uniform1f(p.uShowEqLine, this.showEqLine ? 1.0 : 0.0);
-    if (p.uStage) gl.uniform3f(p.uStage, this.stageExposure, this.stageBloom, this.stageRig);
+    if (p.uStage) gl.uniform3f(p.uStage, this.stageExposure * ovExp, this.stageBloom * ovBloom, this.stageRig);
     if (p.uTint) gl.uniform4f(p.uTint, this.colorTintRgb[0], this.colorTintRgb[1], this.colorTintRgb[2], this.colorTintStrength);
 
     const timerStarted = this.timerRing.begin();

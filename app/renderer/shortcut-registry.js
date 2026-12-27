@@ -1,6 +1,8 @@
 // Sonora — Canonical Keyboard & Mouse Shortcut Registry
 // Single source of truth powering the `?` Studio Controls & Shortcuts overlay and preventing collisions.
 
+import { SONORA_STORAGE_KEYS } from './storage-keys.js';
+
 export const SHORTCUT_CATEGORIES = Object.freeze([
   'Navigation',
   'Views & Overlays',
@@ -485,6 +487,18 @@ export const KEYBOARD_SHORTCUT_REGISTRY = Object.freeze([
     desc: 'Start or stop 60 fps wet-audio + video loop capture (continuous, 4s, or 8s)',
   }),
   Object.freeze({
+    id: 'view-preset-studio',
+    combo: 'Shift+A',
+    keys: Object.freeze(['a']),
+    shift: true,
+    ctrlOrMeta: false,
+    alt: false,
+    context: 'global',
+    category: 'Views & Overlays',
+    label: 'Preset Studio & Customizer',
+    desc: 'Open the public Preset Studio to customize macros, VFD themes, optical grading, GLSL shaders, and share presets',
+  }),
+  Object.freeze({
     id: 'vis-pin-marker',
     combo: 'Alt+Click',
     keys: Object.freeze(['MouseClick']),
@@ -497,3 +511,205 @@ export const KEYBOARD_SHORTCUT_REGISTRY = Object.freeze([
     desc: 'Pin a frequency/dB crosshair reference on 2D spectrum',
   }),
 ]);
+
+// Interactive User Hotkey Rebinding (Zero raw localStorage literals)
+const REBIND_FORBIDDEN_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'NumLock', 'ScrollLock', 'Tab']);
+const OVERRIDE_STORAGE_KEY = SONORA_STORAGE_KEYS.SHORTCUT_OVERRIDES;
+
+export function normalizeShortcutKeyToken(rawKey) {
+  const k = String(rawKey ?? '').trim();
+  if (!k) return '';
+  if (k === ' ') return ' ';
+  if (k.toLowerCase() === 'space' || k.toLowerCase() === 'spacebar') return ' ';
+  if (k.length === 1) return k.toLowerCase();
+  return k;
+}
+
+export function formatShortcutCombo(binding) {
+  if (!binding || !binding.key) return '';
+  const parts = [];
+  if (binding.ctrlOrMeta) parts.push('Ctrl');
+  if (binding.alt) parts.push('Alt');
+  if (binding.shift) parts.push('Shift');
+  const k = String(binding.key);
+  let label = k;
+  if (k === ' ') label = 'Space';
+  else if (k === 'Escape') label = 'Esc';
+  else if (k.length === 1) label = k.toUpperCase();
+  parts.push(label);
+  return parts.join('+');
+}
+
+export function isRebindableShortcut(entry) {
+  if (!entry || entry.context !== 'global') return false;
+  if (!Array.isArray(entry.keys) || entry.keys.length === 0) return false;
+  if (entry.keys.includes('MouseClick')) return false;
+  if (entry.id === 'nav-quick-slots' || entry.id === 'nav-studio-scenes') return false;
+  return true;
+}
+
+export function sanitizeShortcutOverrideMap(raw) {
+  const clean = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return clean;
+  const knownIds = new Set(KEYBOARD_SHORTCUT_REGISTRY.filter(isRebindableShortcut).map((e) => e.id));
+  for (const [id, val] of Object.entries(raw)) {
+    if (!knownIds.has(id)) continue;
+    if (!val || typeof val !== 'object' || Array.isArray(val)) continue;
+    const key = normalizeShortcutKeyToken(val.key);
+    if (!key || REBIND_FORBIDDEN_KEYS.has(key)) continue;
+    clean[id] = {
+      key,
+      shift: Boolean(val.shift),
+      ctrlOrMeta: Boolean(val.ctrlOrMeta),
+      alt: Boolean(val.alt),
+      combo: formatShortcutCombo({
+        key,
+        shift: Boolean(val.shift),
+        ctrlOrMeta: Boolean(val.ctrlOrMeta),
+        alt: Boolean(val.alt),
+      }),
+    };
+  }
+  return clean;
+}
+
+export function getEffectiveShortcutBinding(entry, overrides = {}) {
+  if (!entry) return null;
+  const ov = overrides && typeof overrides === 'object' && Object.prototype.hasOwnProperty.call(overrides, entry.id)
+    ? overrides[entry.id]
+    : null;
+  if (ov && ov.key) {
+    const key = normalizeShortcutKeyToken(ov.key);
+    const shift = Boolean(ov.shift);
+    const ctrlOrMeta = Boolean(ov.ctrlOrMeta);
+    const alt = Boolean(ov.alt);
+    return {
+      key,
+      keys: [key],
+      shift,
+      ctrlOrMeta,
+      alt,
+      combo: formatShortcutCombo({ key, shift, ctrlOrMeta, alt }),
+      isCustom: true,
+    };
+  }
+  return {
+    key: entry.keys?.[0] ?? '',
+    keys: entry.keys ? [...entry.keys] : [],
+    shift: Boolean(entry.shift),
+    ctrlOrMeta: Boolean(entry.ctrlOrMeta),
+    alt: Boolean(entry.alt),
+    combo: entry.combo || '',
+    isCustom: false,
+  };
+}
+
+function makeBindingTuple(key, shift, ctrlOrMeta, alt, context = 'global') {
+  return `${normalizeShortcutKeyToken(key)}|shift=${Boolean(shift)}|ctrl=${Boolean(ctrlOrMeta)}|alt=${Boolean(alt)}|ctx=${context}`;
+}
+
+export function detectShortcutConflict(entryId, candidateBinding, overrides = {}) {
+  if (!candidateBinding || !candidateBinding.key) {
+    return { conflict: false, conflictWithId: null, conflictWithLabel: null, error: 'Missing key' };
+  }
+  const normKey = normalizeShortcutKeyToken(candidateBinding.key);
+  if (!normKey || REBIND_FORBIDDEN_KEYS.has(normKey)) {
+    return { conflict: false, conflictWithId: null, conflictWithLabel: null, error: 'Modifier keys alone cannot be bound.' };
+  }
+  const candTuple = makeBindingTuple(normKey, candidateBinding.shift, candidateBinding.ctrlOrMeta, candidateBinding.alt, 'global');
+  for (const entry of KEYBOARD_SHORTCUT_REGISTRY) {
+    if (entry.id === entryId) continue;
+    if (entry.context !== 'global') continue;
+    const eff = getEffectiveShortcutBinding(entry, overrides);
+    if (!eff || !eff.keys.length) continue;
+    for (const k of eff.keys) {
+      const tuple = makeBindingTuple(k, eff.shift, eff.ctrlOrMeta, eff.alt, entry.context);
+      if (tuple === candTuple) {
+        return {
+          conflict: true,
+          conflictWithId: entry.id,
+          conflictWithLabel: entry.label,
+          combo: eff.combo || formatShortcutCombo(candidateBinding),
+          error: null,
+        };
+      }
+    }
+  }
+  return { conflict: false, conflictWithId: null, conflictWithLabel: null, error: null };
+}
+
+export function buildBindingFromKeyboardEvent(e) {
+  if (!e || typeof e.key !== 'string') return null;
+  if (REBIND_FORBIDDEN_KEYS.has(e.key)) return null;
+  const key = normalizeShortcutKeyToken(e.key);
+  if (!key) return null;
+  const ctrlOrMeta = Boolean(e.ctrlKey || e.metaKey);
+  const alt = Boolean(e.altKey);
+  // Treat shifted punctuation like '?' / '!' cleanly as non-shift symbol unless letter/arrow/etc.
+  const isShiftedPunct = e.shiftKey && key.length === 1 && !/[a-z]/i.test(key) && !ctrlOrMeta && !alt;
+  const shift = isShiftedPunct ? false : Boolean(e.shiftKey);
+  return {
+    key,
+    shift,
+    ctrlOrMeta,
+    alt,
+    combo: formatShortcutCombo({ key, shift, ctrlOrMeta, alt }),
+  };
+}
+
+export function matchShortcutEvent(e, entry, overrides = {}) {
+  if (!e || !entry) return false;
+  const eff = getEffectiveShortcutBinding(entry, overrides);
+  if (!eff || !eff.keys.length) return false;
+  const ctrlOrMeta = Boolean(e.ctrlKey || e.metaKey);
+  const alt = Boolean(e.altKey);
+  const evKey = normalizeShortcutKeyToken(e.key);
+  const isShiftedPunct = e.shiftKey && evKey.length === 1 && !/[a-z]/i.test(evKey) && !ctrlOrMeta && !alt;
+  const shift = isShiftedPunct ? false : Boolean(e.shiftKey);
+  if (ctrlOrMeta !== eff.ctrlOrMeta || alt !== eff.alt || shift !== eff.shift) return false;
+  for (let i = 0; i < eff.keys.length; i++) {
+    if (normalizeShortcutKeyToken(eff.keys[i]) === evKey) return true;
+  }
+  return false;
+}
+
+export function findShortcutByEvent(e, overrides = {}, { context = 'global' } = {}) {
+  for (const entry of KEYBOARD_SHORTCUT_REGISTRY) {
+    if (context && entry.context !== context) continue;
+    if (matchShortcutEvent(e, entry, overrides)) return entry;
+  }
+  return null;
+}
+
+export function loadShortcutOverrides(storage = null, storageKey = OVERRIDE_STORAGE_KEY) {
+  const store = storage || (typeof globalThis !== 'undefined' ? globalThis.localStorage : null);
+  if (!store || typeof store.getItem !== 'function') return {};
+  try {
+    const raw = store.getItem(storageKey);
+    if (!raw) return {};
+    return sanitizeShortcutOverrideMap(JSON.parse(raw));
+  } catch {
+    return {};
+  }
+}
+
+export function saveShortcutOverrides(overrides, storage = null, storageKey = OVERRIDE_STORAGE_KEY) {
+  const clean = sanitizeShortcutOverrideMap(overrides);
+  const store = storage || (typeof globalThis !== 'undefined' ? globalThis.localStorage : null);
+  if (store && typeof store.setItem === 'function') {
+    try {
+      store.setItem(storageKey, JSON.stringify(clean));
+    } catch {}
+  }
+  return clean;
+}
+
+export function resetShortcutOverrides(storage = null, storageKey = OVERRIDE_STORAGE_KEY) {
+  const store = storage || (typeof globalThis !== 'undefined' ? globalThis.localStorage : null);
+  if (store && typeof store.removeItem === 'function') {
+    try {
+      store.removeItem(storageKey);
+    } catch {}
+  }
+  return {};
+}

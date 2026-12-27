@@ -12,6 +12,7 @@ import {
   MasteringDspKernel,
   ISO_GRAPHIC_FREQS,
   PARAMETRIC_DEFAULT_BANDS,
+  DYNAMIC_EQ_DEFAULT_BANDS,
   MASTERING_CEILING_DB,
   MASTERING_CEILING_LINEAR,
   LOOKAHEAD_MS,
@@ -20,11 +21,21 @@ import {
   MASTERING_WORKLET_SOURCE,
   createMasteringWorkletBlobUrl,
 } from './mastering-dsp-worklet.js';
+import {
+  parseRoomEqProfile,
+  bindCalibrationToSink,
+  getCalibrationForSink,
+  unbindCalibrationFromSink,
+  listSinkCalibrations,
+  exportSinkCalibrations,
+  importSinkCalibrations,
+} from './room-eq-loader.js';
 
 export {
   MasteringDspKernel,
   ISO_GRAPHIC_FREQS,
   PARAMETRIC_DEFAULT_BANDS,
+  DYNAMIC_EQ_DEFAULT_BANDS,
   MASTERING_CEILING_DB,
   MASTERING_CEILING_LINEAR,
   LOOKAHEAD_MS,
@@ -32,6 +43,13 @@ export {
   normalizeCrossfeedMode,
   MASTERING_WORKLET_SOURCE,
   createMasteringWorkletBlobUrl,
+  parseRoomEqProfile,
+  bindCalibrationToSink,
+  getCalibrationForSink,
+  unbindCalibrationFromSink,
+  listSinkCalibrations,
+  exportSinkCalibrations,
+  importSinkCalibrations,
 };
 
 export const SAFETY_CEILING_DB = -0.3;
@@ -1842,7 +1860,90 @@ export class InlineDspEngine {
     return { ok: true, sinkId: this.outputSinkId, ...check };
   }
 
+  setDynamicEqEnabled(on) {
+    const enabled = Boolean(on);
+    this.dynEqEnabled = enabled;
+    this.masteringKernel.setDynamicEqEnabled(enabled);
+    return enabled;
+  }
+
+  setDynamicEqBand(idx, cfg) {
+    this.masteringKernel.setDynamicEqBand(idx, cfg);
+    const st = this.masteringKernel.getDynamicEqState();
+    this.dynEqBands = st.bands;
+    return st;
+  }
+
+  setDynamicEqBands(bands) {
+    this.masteringKernel.setDynamicEqBands(bands);
+    const st = this.masteringKernel.getDynamicEqState();
+    this.dynEqBands = st.bands;
+    return st;
+  }
+
+  getDynamicEqState() {
+    return this.masteringKernel.getDynamicEqState();
+  }
+
+  setRoomEqProfile(rawInput, opts = {}) {
+    if (!rawInput) {
+      this.clearRoomEqProfile();
+      return { ok: true, cleared: true };
+    }
+    const parsed = (typeof rawInput === 'object' && Array.isArray(rawInput.filters) && rawInput.ok !== false)
+      ? rawInput
+      : parseRoomEqProfile(rawInput, { sampleRate: this.sampleRate, ...opts });
+    if (!parsed || !parsed.ok) {
+      return parsed || { ok: false, error: 'Invalid Room EQ profile.', filters: [], preampDb: 0 };
+    }
+    this._roomEqProfile = parsed;
+    this.masteringKernel.setRoomEqProfile(parsed);
+    return parsed;
+  }
+
+  clearRoomEqProfile() {
+    this._roomEqProfile = null;
+    this.masteringKernel.clearRoomEqProfile();
+  }
+
+  setRoomEqBypass(on) {
+    this.roomEqBypass = Boolean(on);
+    this.masteringKernel.setRoomEqBypass(this.roomEqBypass);
+    return this.roomEqBypass;
+  }
+
+  getRoomEqState() {
+    const p = this._roomEqProfile;
+    return {
+      active: Boolean(p),
+      bypass: Boolean(this.roomEqBypass),
+      name: p?.name || '',
+      format: p?.format || '',
+      preampDb: p?.preampDb ?? 0,
+      bandCount: p?.filters?.length ?? 0,
+      summary: p?.summary || '',
+      profile: p || null,
+    };
+  }
+
+  bindCalibrationToSink(sinkId, binding) {
+    return bindCalibrationToSink(sinkId, binding);
+  }
+
+  getCalibrationForSink(sinkId, sinkLabel = '') {
+    return getCalibrationForSink(sinkId, sinkLabel);
+  }
+
+  unbindCalibrationFromSink(sinkId) {
+    return unbindCalibrationFromSink(sinkId);
+  }
+
+  listSinkCalibrations() {
+    return listSinkCalibrations();
+  }
+
   getState() {
+    const dyn = this.masteringKernel.getDynamicEqState();
     return {
       soundfield: this.soundfield,
       soundfieldMix: this.soundfieldMix,
@@ -1859,6 +1960,13 @@ export class InlineDspEngine {
       eqBypass: this.eqBypass,
       calProfileActive: Boolean(this._calProfile),
       calBypass: this.calBypass,
+      dynEqEnabled: dyn.enabled,
+      dynEqBands: dyn.bands,
+      roomEqProfileActive: Boolean(this._roomEqProfile),
+      roomEqBypass: Boolean(this.roomEqBypass),
+      roomEqPreampDb: this._roomEqProfile?.preampDb ?? 0,
+      roomEqBandCount: this._roomEqProfile?.filters?.length ?? 0,
+      roomEqName: this._roomEqProfile?.name || '',
       customIrMeta: this.getCustomImpulseMeta(),
       dbfb: this.dbfb,
       dbfbFreq: this.dbfbFreq,

@@ -79,6 +79,30 @@ export const PRESET_MACRO_REGISTRY = Object.freeze({
     { id: 'accretionShockGain', label: 'Accretion Shock Gain', min: 0.3, max: 2.0, default: 1.0, step: 0.05, unit: 'x' },
     { id: 'starfieldIncandescence', label: 'Starfield Incandescence', min: 0.3, max: 2.0, default: 1.0, step: 0.05, unit: 'x' },
   ]),
+  'hw-sony-str-d1011s': freezeMacroList([
+    { id: 'filament-glow', label: 'Filament Glow', min: 0, max: 1, default: 0.72, step: 0.02, unit: '' },
+    { id: 'anode-mesh-depth', label: 'Anode Mesh Depth', min: 0, max: 1, default: 0.58, step: 0.02, unit: '' },
+    { id: 'spectrum-peak-hold', label: 'Spectrum Peak Hold', min: 0.1, max: 2, default: 0.75, step: 0.05, unit: 's' },
+    { id: 'chassis-finish', label: 'Chassis Finish', min: 0, max: 3, default: 0, step: 1, unit: '' },
+  ]),
+  'hw-sony-mhc-99es': freezeMacroList([
+    { id: 'waterfall-decay', label: 'Waterfall Decay', min: 0.7, max: 0.99, default: 0.92, step: 0.01, unit: '' },
+    { id: 'vfd-brightness', label: 'VFD Brightness', min: 0.35, max: 1.5, default: 1, step: 0.05, unit: 'x' },
+    { id: 'azimuth-span', label: 'Azimuth Span', min: 0.25, max: 2, default: 1, step: 0.05, unit: 'x' },
+    { id: 'eq-presence', label: 'EQ Presence', min: 0, max: 1.5, default: 1, step: 0.05, unit: 'x' },
+  ]),
+  'cin3d-cqt-harmonic-orrery': freezeMacroList([
+    { id: 'chordbridgebrilliance', label: 'Chord Bridge Brilliance', min: 0.1, max: 2.5, default: 1, step: 0.05, unit: 'x' },
+    { id: 'harmonicsustain', label: 'Harmonic Sustain', min: 0.2, max: 2.5, default: 1, step: 0.05, unit: 'x' },
+    { id: 'stereoazimuthspan', label: 'Stereo Azimuth Span', min: 0, max: 2.5, default: 1, step: 0.05, unit: 'x' },
+    { id: 'mirrorfloorreflectivity', label: 'Mirror Floor Reflectivity', min: 0, max: 2, default: 1, step: 0.05, unit: 'x' },
+  ]),
+  'cin3d-anisotropic-caustic-prism': freezeMacroList([
+    { id: 'cauchydispersionindex', label: 'Cauchy Dispersion Index', min: 0.3, max: 2.5, default: 1, step: 0.05, unit: 'x' },
+    { id: 'xenonbeamaperture', label: 'Xenon Beam Aperture', min: 0.3, max: 2.2, default: 1, step: 0.05, unit: 'x' },
+    { id: 'bafflecausticgrazing', label: 'Baffle Caustic Grazing', min: 0.2, max: 2.4, default: 1, step: 0.05, unit: 'x' },
+    { id: 'spectralhaze', label: 'Spectral Haze', min: 0, max: 2, default: 1, step: 0.05, unit: 'x' },
+  ]),
 });
 
 const EMPTY_MACROS = Object.freeze([]);
@@ -88,6 +112,7 @@ const PRESET_IDS = Object.freeze(Object.keys(PRESET_MACRO_REGISTRY));
 // Pre-allocated mutable live store and descriptor lookup (zero per-frame heap allocations)
 const _liveStore = Object.create(null);
 const _descLookup = Object.create(null);
+const _dynamicMacros = Object.create(null);
 
 for (let i = 0; i < PRESET_IDS.length; i++) {
   const pid = PRESET_IDS[i];
@@ -115,10 +140,62 @@ function clampFinite(value, min, max, fallback) {
 }
 
 /**
+ * Registers or replaces dynamic macro descriptors for an SDK or user-variant preset.
+ */
+export function registerDynamicPresetMacros(presetId, descriptors = []) {
+  if (typeof presetId !== 'string' || !presetId.trim()) return EMPTY_MACROS;
+  if (presetId === '__proto__' || presetId === 'constructor' || presetId === 'prototype') return EMPTY_MACROS;
+  const normalized = [];
+  if (Array.isArray(descriptors)) {
+    for (let i = 0; i < Math.min(8, descriptors.length); i++) {
+      const d = descriptors[i];
+      if (!d || typeof d.id !== 'string' || !d.id.trim()) continue;
+      const min = Number.isFinite(Number(d.min)) ? Number(d.min) : 0;
+      const max = Number.isFinite(Number(d.max)) && Number(d.max) > min ? Number(d.max) : min + 1;
+      const def = clampFinite(d.default, min, max, min);
+      const step = Number.isFinite(Number(d.step)) && Number(d.step) > 0 ? Number(d.step) : 0.05;
+      normalized.push(Object.freeze({
+        id: d.id.trim(),
+        label: typeof d.label === 'string' && d.label.trim() ? d.label.trim() : d.id.trim(),
+        min,
+        max,
+        default: def,
+        step,
+        unit: typeof d.unit === 'string' ? d.unit : '',
+      }));
+    }
+  }
+  const frozen = Object.freeze(normalized);
+  _dynamicMacros[presetId] = frozen;
+  const prevValues = _liveStore[presetId];
+  const valuesObj = {};
+  const mapObj = Object.create(null);
+  for (let i = 0; i < frozen.length; i++) {
+    const desc = frozen[i];
+    mapObj[desc.id] = desc;
+    const prev = prevValues && Object.prototype.hasOwnProperty.call(prevValues, desc.id) ? prevValues[desc.id] : desc.default;
+    valuesObj[desc.id] = clampFinite(prev, desc.min, desc.max, desc.default);
+  }
+  _liveStore[presetId] = valuesObj;
+  _descLookup[presetId] = mapObj;
+  return frozen;
+}
+
+export function unregisterDynamicPresetMacros(presetId) {
+  if (typeof presetId !== 'string' || Object.prototype.hasOwnProperty.call(PRESET_MACRO_REGISTRY, presetId)) return;
+  delete _dynamicMacros[presetId];
+  delete _liveStore[presetId];
+  delete _descLookup[presetId];
+}
+
+/**
  * Returns the frozen macro descriptor array for `presetId`, or an empty frozen array.
  */
 export function getPresetMacros(presetId) {
   if (typeof presetId !== 'string') return EMPTY_MACROS;
+  if (Object.prototype.hasOwnProperty.call(_dynamicMacros, presetId)) {
+    return _dynamicMacros[presetId];
+  }
   return Object.prototype.hasOwnProperty.call(PRESET_MACRO_REGISTRY, presetId)
     ? PRESET_MACRO_REGISTRY[presetId]
     : EMPTY_MACROS;
@@ -179,10 +256,12 @@ export function setMacroValueBySlot(presetId, slotIndex, normalized01) {
  */
 export function resetPresetMacros(presetId) {
   if (presetId === undefined || presetId === null) {
-    for (let i = 0; i < PRESET_IDS.length; i++) {
-      const pid = PRESET_IDS[i];
-      const defs = PRESET_MACRO_REGISTRY[pid];
+    const allIds = Object.keys(_descLookup);
+    for (let i = 0; i < allIds.length; i++) {
+      const pid = allIds[i];
+      const defs = getPresetMacros(pid);
       const store = _liveStore[pid];
+      if (!store) continue;
       for (let j = 0; j < defs.length; j++) {
         store[defs[j].id] = defs[j].default;
       }
@@ -219,8 +298,9 @@ export function exportMacroSnapshot(presetId) {
  */
 export function exportAllMacrosSnapshot() {
   const out = {};
-  for (let i = 0; i < PRESET_IDS.length; i++) {
-    const pid = PRESET_IDS[i];
+  const allIds = Object.keys(_descLookup);
+  for (let i = 0; i < allIds.length; i++) {
+    const pid = allIds[i];
     out[pid] = exportMacroSnapshot(pid);
   }
   return out;
@@ -249,8 +329,9 @@ export function importMacroSnapshot(presetId, valuesObj) {
  */
 export function importAllMacrosSnapshot(allMap) {
   if (allMap && typeof allMap === 'object') {
-    for (let i = 0; i < PRESET_IDS.length; i++) {
-      const pid = PRESET_IDS[i];
+    const allIds = Object.keys(_descLookup);
+    for (let i = 0; i < allIds.length; i++) {
+      const pid = allIds[i];
       if (Object.prototype.hasOwnProperty.call(allMap, pid)) {
         importMacroSnapshot(pid, allMap[pid]);
       }

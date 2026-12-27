@@ -149,6 +149,19 @@ Quick desktop-file sanity check:
 ```bash
 node --check app/desktop/main.cjs
 node --check app/desktop/preload.cjs
+node --check app/desktop/session-resilience.cjs
 node --check app/desktop/smtc-bridge.cjs
 ```
 
+---
+
+## 6. Phase 11 Showcase Tour & Customization Checklist
+
+- [ ] **Sony STR-D1011S (`hw-sony-str-d1011s`)** — Toggle VFD phosphor themes (`futaba-cyan`, `es-amber`, `crimson-peak`) and chassis finishes (`obsidian`, `champagne-gold`, `brushed-silver`, `brushed-titanium`) live in Preset Studio (`Shift+A`).
+- [ ] **Sony 99ES (`hw-sony-mhc-99es`)** — Verify 42-column CQT phosphor waterfall, 16-band stereo azimuth shimmer, and 5-band parametric EQ bay drag.
+- [ ] **CQT Harmonic Orrery (`cin3d-cqt-harmonic-orrery`)** — Verify 84-semitone spiral quartz resonators, chord bridges reacting to harmonics, and planar obsidian mirror reflection.
+- [ ] **Anisotropic Caustic Prism (`cin3d-anisotropic-caustic-prism`)** — Verify Cauchy spectral ray fan dispersion, xenon beam aperture macro, and grooved obsidian baffles.
+- [ ] **Public Preset Studio (`Shift+A` / `Studio` topbar button)** — Customize macros & optical grading, compile a `#include <sonora/blackbody>` WebGL shader in Shader Workshop, export/import `.sonora-preset.json`.
+- [ ] **Dynamic EQ & Room / Speaker EQ (`Shift+E`)** — Enable 3-band Dynamic EQ, import a REW `.txt` Room EQ profile alongside Headphone AutoEQ, and bind calibration to an output device.
+- [ ] **Hotkey Rebinding (`?`)** — Click any shortcut badge to rebind, confirm conflict banner blocks duplicate chords without clobbering, and test `Reset Shortcuts`.
+- [ ] **Smart Dropzone & Studio Profile Backup (`.sonora.json`)** — Drop audio, `.sonora-preset.json`, `.sonora.json`, and REW/AutoEQ `.txt` files directly onto the stage; verify Export / Import / Factory Reset in System Settings.

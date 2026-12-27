@@ -9,6 +9,9 @@ import { LabSpectrometerSuite } from './lab-spectrometer-suite.js';
 import { HeritageDspDecks } from './heritage-dsp-decks.js';
 import { LabR128Suite } from './lab-r128-suite.js';
 import { ambientBackdrop } from './ambient-backdrop.js';
+import { SdkHeritageVfdRenderer } from './sdk-heritage-vfd-suite.js';
+import { getSdkCanvasRenderer, getPresetOpticalOverrides } from './preset-sdk.js';
+import { getMacroValues } from './preset-macros.js';
 
 // Precomputed 4096-entry 12-bit #rgb hex LUT: eliminates per-frame rgb(...) string allocations
 export const HEX12_LUT = (() => {
@@ -64,6 +67,8 @@ export class SonoraCanvasEngine {
     this.labSpec = new LabSpectrometerSuite();
     this.heritageDecks = new HeritageDspDecks();
     this.labR128 = new LabR128Suite();
+    this.sdkVfd = new SdkHeritageVfdRenderer();
+    this._sdkDspState = null;
 
 
     // Lazy scratch canvases (strictly 1x1 when dormant to save VRAM)
@@ -1015,9 +1020,12 @@ export class SonoraCanvasEngine {
       ctx.restore();
     }
 
-    // 3. Global Stage Key-Light Exposure & Optical Bloom Pass
-    const exp = ambientBackdrop.stageExposure;
-    const bloom = ambientBackdrop.stageBloom;
+    // 3. Global Stage Key-Light Exposure, Optical Bloom & Per-Preset Optical Overrides
+    const ov = getPresetOpticalOverrides(mode);
+    const ovExp = (ov && Number.isFinite(ov.exposure)) ? ov.exposure : 1.0;
+    const ovBloom = (ov && Number.isFinite(ov.bloom)) ? ov.bloom : 1.0;
+    const exp = ambientBackdrop.stageExposure * ovExp;
+    const bloom = ambientBackdrop.stageBloom * ovBloom;
     if (exp < 0.96) {
       ctx.save();
       ctx.fillStyle = `rgba(2, 3, 6, ${Math.min(0.55, (1.0 - exp) * 0.72).toFixed(3)})`;
@@ -1039,7 +1047,59 @@ export class SonoraCanvasEngine {
     }
   }
 
+  _isSdkVfdMode(mode = this.mode) {
+    return mode === 'hw-sony-str-d1011s' || mode === 'hw-sony-mhc-99es';
+  }
+
   _renderCore(data, t) {
+    if (this._isSdkVfdMode(this.mode) && this.sdkVfd) {
+      if (this.staticCanvas.width > 1) {
+        this.staticCanvas.width = 1;
+        this.staticCanvas.height = 1;
+        this._staticKey = '';
+      }
+      const ov = getPresetOpticalOverrides(this.mode);
+      const macros = getMacroValues(this.mode);
+      this.sdkVfd.onAction = this._onAction;
+      if (ov) this.sdkVfd.setThemeOverride(this.mode, ov);
+      if (macros) this.sdkVfd.setMacroValues(this.mode, macros);
+      this.sdkVfd.render(this.ctx, this.mode, this.w, this.h, this.dpr, t, data, {
+        eqGains: this.getEqGains(),
+        eqFreqs: this.getEqFreqs(),
+        eqQs: this.getEqQs(),
+        trackTitle: this.getTrackTitle(),
+        volume: this.getVolume(),
+        dt: this._dt,
+        isPlaying: this.getIsPlaying(),
+        dspState: this._sdkDspState,
+        smtcMeta: this.smtcMeta,
+        overrides: ov,
+        macros,
+        onAction: this._onAction,
+      });
+      return;
+    }
+
+    const customSdkRenderer = getSdkCanvasRenderer(this.mode);
+    if (typeof customSdkRenderer === 'function') {
+      const ov = getPresetOpticalOverrides(this.mode);
+      const macros = getMacroValues(this.mode);
+      customSdkRenderer(this.ctx, this.w, this.h, this.dpr, t, data, {
+        eqGains: this.getEqGains(),
+        eqFreqs: this.getEqFreqs(),
+        eqQs: this.getEqQs(),
+        trackTitle: this.getTrackTitle(),
+        volume: this.getVolume(),
+        dt: this._dt,
+        isPlaying: this.getIsPlaying(),
+        dspState: this._sdkDspState,
+        smtcMeta: this.smtcMeta,
+        overrides: ov,
+        macros,
+        onAction: this._onAction,
+      });
+      return;
+    }
 
     if (this.isHeritageDeckMode(this.mode)) {
       if (this.staticCanvas.width > 1) {
@@ -1207,6 +1267,7 @@ export class SonoraCanvasEngine {
     if (this.car) this.car.onAction = this._onAction;
     if (this.labR128) this.labR128.onAction = this._onAction;
     if (this.labSpec) this.labSpec.onAction = this._onAction;
+    if (this.sdkVfd) this.sdkVfd.onAction = this._onAction;
   }
 
   isHeritageDeckMode(mode = this.mode) {
@@ -1244,10 +1305,14 @@ export class SonoraCanvasEngine {
     this.labR128?.releaseCaches?.();
     this.labSpec?.releaseCaches?.();
     this.meq?.releaseCaches?.();
+    this.sdkVfd?.reset?.();
   }
 
   handleDeckPointerDown(px, py) {
     const m = String(this.mode || '');
+    if (this._isSdkVfdMode(m)) {
+      return Boolean(this.sdkVfd?.handleClick?.(px, py));
+    }
     if (this.isHeritageDeckMode(m)) {
       return !!this.heritageDecks?.handlePointerDown?.(px, py);
     }
@@ -1265,6 +1330,9 @@ export class SonoraCanvasEngine {
 
   handleDeckPointerMove(px, py) {
     const m = String(this.mode || '');
+    if (this._isSdkVfdMode(m)) {
+      return Boolean(this.sdkVfd?.handlePointerMove?.(px, py));
+    }
     if (this.isHeritageDeckMode(m)) {
       return !!this.heritageDecks?.handlePointerMove?.(px, py);
     }
@@ -1285,10 +1353,14 @@ export class SonoraCanvasEngine {
     this.sony?.handlePointerUp?.();
     this.car?.handlePointerUp?.();
     this.labR128?.handlePointerUp?.();
+    this.sdkVfd?.handlePointerUp?.();
   }
 
   getActiveDeckHitRegionsCss() {
     const m = String(this.mode || '');
+    if (this._isSdkVfdMode(m)) {
+      return this.sdkVfd?.getHitRegionsCss?.() || [];
+    }
     if (this.isHeritageDeckMode(m)) {
       return this.heritageDecks?.getHitRegionsCss?.() || [];
     }
@@ -1305,6 +1377,7 @@ export class SonoraCanvasEngine {
   }
 
   setDeckDspState(st) {
+    this._sdkDspState = st || null;
     this.sony?.setDspState?.(st);
     this.heritageDecks?.setDspState?.(st);
     this.car?.setDspState?.(st);

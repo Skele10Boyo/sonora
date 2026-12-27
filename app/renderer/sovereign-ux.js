@@ -170,7 +170,7 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId, opts = {}) 
 
   window.addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey || isTextEditing() || isModalBlocking()) return;
-    if (e.key === '/') {
+    if (e.key === '/' && !e.shiftKey) {
       const gal = document.getElementById('gallery');
       if (!gal || !gal.classList.contains('open')) {
         e.preventDefault();

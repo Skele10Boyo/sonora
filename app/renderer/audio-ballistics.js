@@ -87,6 +87,32 @@ export const BALLISTICS_MODES = Object.freeze({
   analog: Object.freeze({ attackMul: 0.48, releaseMul: 0.52, simBoostScale: 0.78, phosphorDecayMul: 0.52 }),
 });
 
+export const DEFAULT_CUSTOM_BALLISTICS = Object.freeze({
+  attackSpeed: 1.0,
+  releaseDecay: 1.0,
+  peakHoldHangMs: 120,
+  transientSnapGain: 1.0,
+});
+
+function clampRange(v, min, max, fallback) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return fallback;
+  return n < min ? min : (n > max ? max : n);
+}
+
+/**
+ * Normalizes and clamps custom ballistics tuning parameters to safe finite bounds.
+ */
+export function normalizeCustomBallistics(cfg) {
+  const src = cfg && typeof cfg === 'object' ? cfg : DEFAULT_CUSTOM_BALLISTICS;
+  return {
+    attackSpeed: clampRange(src.attackSpeed, 0.25, 2.5, DEFAULT_CUSTOM_BALLISTICS.attackSpeed),
+    releaseDecay: clampRange(src.releaseDecay, 0.25, 2.5, DEFAULT_CUSTOM_BALLISTICS.releaseDecay),
+    peakHoldHangMs: clampRange(src.peakHoldHangMs, 0, 1200, DEFAULT_CUSTOM_BALLISTICS.peakHoldHangMs),
+    transientSnapGain: clampRange(src.transientSnapGain, 0.2, 2.5, DEFAULT_CUSTOM_BALLISTICS.transientSnapGain),
+  };
+}
+
 // Precomputed broadband antisymmetric FIR Hilbert-like quadrature impulse response
 // Spans bass, midrange, and treble periods (odd offsets ±1..±35) with zero allocations.
 const HILBERT_OFFSETS = [-35, -17, -7, -3, -1, 1, 3, 7, 17, 35];
@@ -296,6 +322,17 @@ export class AudioBallisticsDriver {
     this._prevRawHigh = 0;
     this._transientLatch = null;
     this._beatKeyLatch = null;
+    this._cqtLatch = null;
+    this._customBallistics = { ...DEFAULT_CUSTOM_BALLISTICS };
+    this._notes84 = new Float32Array(84);
+    this._notePeaks84 = new Float32Array(84);
+    this._notePeakHold84 = new Float32Array(84);
+    this._azimuth16 = new Float32Array(16);
+    this._sideRatio16 = new Float32Array(16);
+    this._cqtFreqs84 = new Float64Array(84);
+    for (let k = 0; k < 84; k++) {
+      this._cqtFreqs84[k] = 440.0 * Math.pow(2.0, (k - 45.0) / 12.0);
+    }
     this._chroma12 = new Float32Array(12);
     this._rawChroma12 = new Float32Array(12);
     this._kkTemplates = new Float64Array(24 * 12);
@@ -387,6 +424,14 @@ export class AudioBallisticsDriver {
       keyConfidence: 0,
       keyHueDeg: 0,
       chroma12: this._chroma12,
+      // 84-Note Stereo Harmonic CQT, HPSS & 16-Band Azimuth/Width (zero allocations)
+      notes84: this._notes84,
+      notePeaks84: this._notePeaks84,
+      azimuth16: this._azimuth16,
+      sideRatio16: this._sideRatio16,
+      harmonicEnergy: 0,
+      percussiveEnergy: 0,
+      spectralCentroidHz: 440,
     };
   }
 
@@ -402,6 +447,37 @@ export class AudioBallisticsDriver {
   attachBeatKeyLatch(latch) {
     this._beatKeyLatch = latch && typeof latch.consumeFrame === 'function' ? latch : null;
     return this._beatKeyLatch;
+  }
+
+  attachHarmonicCqtLatch(latch) {
+    this._cqtLatch = latch && typeof latch.consumeFrame === 'function' ? latch : null;
+    return this._cqtLatch;
+  }
+
+  setCustomBallistics(partial) {
+    if (partial && typeof partial === 'object') {
+      const cur = this._customBallistics;
+      const merged = {
+        attackSpeed: Object.prototype.hasOwnProperty.call(partial, 'attackSpeed') && partial.attackSpeed !== undefined
+          ? partial.attackSpeed
+          : cur.attackSpeed,
+        releaseDecay: Object.prototype.hasOwnProperty.call(partial, 'releaseDecay') && partial.releaseDecay !== undefined
+          ? partial.releaseDecay
+          : cur.releaseDecay,
+        peakHoldHangMs: Object.prototype.hasOwnProperty.call(partial, 'peakHoldHangMs') && partial.peakHoldHangMs !== undefined
+          ? partial.peakHoldHangMs
+          : cur.peakHoldHangMs,
+        transientSnapGain: Object.prototype.hasOwnProperty.call(partial, 'transientSnapGain') && partial.transientSnapGain !== undefined
+          ? partial.transientSnapGain
+          : cur.transientSnapGain,
+      };
+      this._customBallistics = normalizeCustomBallistics(merged);
+    }
+    return { ...this._customBallistics };
+  }
+
+  getCustomBallistics() {
+    return { ...this._customBallistics };
   }
 
   setResponseMode(mode) {
@@ -459,6 +535,9 @@ export class AudioBallisticsDriver {
     s.keyName = 'C maj';
     s.keyConfidence = 0;
     s.keyHueDeg = 0;
+    s.harmonicEnergy = 0;
+    s.percussiveEnergy = 0;
+    s.spectralCentroidHz = 440;
     this._subAvg = 0.2;
     this._highAvg = 0.14;
     this._shockCooldown = 0;
@@ -472,6 +551,11 @@ export class AudioBallisticsDriver {
     this._peakHold64.fill(0);
     this._transients64.fill(0);
     this._prevBands64.fill(0);
+    this._notes84.fill(0);
+    this._notePeaks84.fill(0);
+    this._notePeakHold84.fill(0);
+    this._azimuth16.fill(0);
+    this._sideRatio16.fill(0);
     this._chroma12.fill(0);
     this._rawChroma12.fill(0);
     this._fbPrevSub = 0;
@@ -487,6 +571,7 @@ export class AudioBallisticsDriver {
     this._hasPrevSpec = false;
     this._transientLatch?.reset?.();
     this._beatKeyLatch?.reset?.();
+    this._cqtLatch?.reset?.();
   }
 
   update(audioData, rawDt = 0.01667) {
@@ -547,10 +632,13 @@ export class AudioBallisticsDriver {
       rawFlux = clamp01(Math.max(0, rawEnergy - s.energy) * 3.8);
     }
 
-    // Asymmetric spring-like exponential envelopes scaled by studio Ballistics Response mode
+    // Asymmetric spring-like exponential envelopes scaled by studio Ballistics Response mode + custom overrides
     const resp = BALLISTICS_MODES[this.responseMode] || BALLISTICS_MODES.precision;
-    const atkMul = resp.attackMul;
-    const relMul = resp.releaseMul;
+    const cb = this._customBallistics;
+    const atkMul = resp.attackMul * cb.attackSpeed;
+    const relMul = resp.releaseMul * cb.releaseDecay;
+    const holdSec = cb.peakHoldHangMs * 0.001;
+    const trGain = cb.transientSnapGain;
 
     s.energy = asymDamp(s.energy, rawEnergy, cfg.energyAttack * atkMul, cfg.energyRelease * relMul, dt);
     s.subBass = asymDamp(s.subBass, rawSub, cfg.subAttack * atkMul, cfg.subRelease * relMul, dt);
@@ -675,14 +763,14 @@ export class AudioBallisticsDriver {
 
     // Multi-Timescale Kinetic Punch DSP Channels (zero heap allocations)
     let rawFastOnset = clamp01(
-      Math.max(0, rawHigh - this._prevRawHigh) * 3.6
+      (Math.max(0, rawHigh - this._prevRawHigh) * 3.6
       + Math.max(0, rawSub - this._prevRawSub) * 2.8
-      + rawFlux * 1.45
+      + rawFlux * 1.45) * trGain
     );
     if (subFrame) {
       const sfPeak = clamp01(subFrame.broadbandPeak);
       const sfFlux = clamp01(subFrame.broadbandFlux);
-      const sfOnset = clamp01(sfFlux * 3.6 + Math.max(0, sfPeak - rawEnergy) * 0.95);
+      const sfOnset = clamp01((sfFlux * 3.6 + Math.max(0, sfPeak - rawEnergy) * 0.95) * trGain);
       if (sfOnset > rawFastOnset) rawFastOnset = sfOnset;
     }
     const rawPunchTarget = clamp01(rawSub * 0.68 + rawBass * 0.34 + Math.max(0, subDelta) * 0.85);
@@ -734,23 +822,24 @@ export class AudioBallisticsDriver {
       // ([0..15]=sub, [16..31]=lowMid, [32..47]=highMid, [48..63]=air)
       const jump = rawBin - prev64[i];
       prev64[i] = rawBin;
-      let trPulse = jump > 0.025 ? clamp01(jump * 3.8) : 0;
+      let trPulse = jump > 0.025 ? clamp01(jump * 3.8 * trGain) : 0;
       if (sfBandPeaks || sfBandFlux) {
         const zone = i >> 4;
         const zPeak = sfBandPeaks ? clamp01(sfBandPeaks[zone]) : 0;
         const zFlux = sfBandFlux ? clamp01(sfBandFlux[zone]) : 0;
-        const sfBandPulse = clamp01(zFlux * 3.4 + Math.max(0, zPeak - rawBin) * 0.85);
+        const sfBandPulse = clamp01((zFlux * 3.4 + Math.max(0, zPeak - rawBin) * 0.85) * trGain);
         if (sfBandPulse > trPulse) trPulse = sfBandPulse;
       }
       t64[i] = clamp01(Math.max(trPulse, t64[i] * trRel));
       if (t64[i] < 0.004) t64[i] = 0;
 
-      // Ballistic peak hold with crisp gravity drop after 120ms hold
+      // Ballistic peak hold with crisp gravity drop after custom peakHoldHangMs (default 120ms)
       if (next >= p64[i]) {
         p64[i] = next;
-        h64[i] = 0.12;
+        h64[i] = holdSec;
       } else if (h64[i] > 0) {
-        h64[i] -= dt;
+        if (h64[i] > holdSec) h64[i] = holdSec;
+        h64[i] = Math.max(0, h64[i] - dt);
       } else {
         p64[i] = Math.max(next, p64[i] - dt * (0.95 * relMul));
       }
@@ -922,6 +1011,135 @@ export class AudioBallisticsDriver {
       s.beatPhase = clamp01(this._fbBeatPhase);
       s.downbeatPulse = clamp01(this._fbDownbeatPulse);
       s.beatConfidence = clamp01(this._fbBeatConf);
+    }
+
+    // 84-Note Stereo Harmonic CQT, HPSS & 16-Band Azimuth/Width (zero allocations; deterministic ignores live latch)
+    const cqtObj = audioData?.cqt && typeof audioData.cqt === 'object' ? audioData.cqt : null;
+    let cqtLatched = null;
+    if (!cqtObj && audioData?.deterministic !== true && this._cqtLatch) {
+      const candidate = this._cqtLatch.consumeFrame();
+      if (candidate && candidate.active) cqtLatched = candidate;
+    }
+
+    const srcNotes = (cqtObj?.notes84 && cqtObj.notes84.length >= 84)
+      ? cqtObj.notes84
+      : ((audioData?.notes84 && audioData.notes84.length >= 84)
+        ? audioData.notes84
+        : ((cqtLatched?.notes84 && cqtLatched.notes84.length >= 84) ? cqtLatched.notes84 : null));
+    const srcAz = (cqtObj?.azimuth16 && cqtObj.azimuth16.length >= 16)
+      ? cqtObj.azimuth16
+      : ((audioData?.azimuth16 && audioData.azimuth16.length >= 16)
+        ? audioData.azimuth16
+        : ((cqtLatched?.azimuth16 && cqtLatched.azimuth16.length >= 16) ? cqtLatched.azimuth16 : null));
+    const srcSr = (cqtObj?.sideRatio16 && cqtObj.sideRatio16.length >= 16)
+      ? cqtObj.sideRatio16
+      : ((audioData?.sideRatio16 && audioData.sideRatio16.length >= 16)
+        ? audioData.sideRatio16
+        : ((cqtLatched?.sideRatio16 && cqtLatched.sideRatio16.length >= 16) ? cqtLatched.sideRatio16 : null));
+
+    const n84 = this._notes84;
+    const np84 = this._notePeaks84;
+    const nh84 = this._notePeakHold84;
+    const cqtFreqs = this._cqtFreqs84;
+    const cqtSr = Number.isFinite(Number(audioData?.sampleRate)) && Number(audioData.sampleRate) >= 8000
+      ? Number(audioData.sampleRate)
+      : 48000;
+    const cqtBinHz = specLen >= 16 ? ((cqtSr * 0.5) / specLen) : 0;
+
+    let centNum = 0;
+    let centDen = 0;
+    for (let k = 0; k < 84; k++) {
+      let rawNote = 0;
+      if (srcNotes) {
+        rawNote = clamp01(Number(srcNotes[k]));
+      } else if (specLen >= 16 && cqtBinHz > 0) {
+        const binF = cqtFreqs[k] / cqtBinHz;
+        if (binF >= 0 && binF <= specLen - 1) {
+          const i0 = binF | 0;
+          const i1 = i0 + 1 < specLen ? i0 + 1 : i0;
+          const frac = binF - i0;
+          const v0 = spec ? (spec[i0] || 0) : ((freqMain[i0] || 0) / 255);
+          const v1 = spec ? (spec[i1] || 0) : ((freqMain[i1] || 0) / 255);
+          rawNote = clamp01(v0 + (v1 - v0) * frac);
+        }
+      } else {
+        const idxF = (k / 83) * 63;
+        const i0 = idxF | 0;
+        const i1 = i0 < 63 ? i0 + 1 : 63;
+        const frac = idxF - i0;
+        rawNote = clamp01(b64[i0] + (b64[i1] - b64[i0]) * frac);
+      }
+
+      const prev = n84[k];
+      const next = prev + (rawNote - prev) * (rawNote > prev ? bAtk : bRel);
+      const val = Number.isFinite(next) ? clamp01(next) : 0;
+      n84[k] = val;
+
+      // Ballistic peak hold with custom peakHoldHangMs (default 120ms)
+      if (val >= np84[k]) {
+        np84[k] = val;
+        nh84[k] = holdSec;
+      } else if (nh84[k] > 0) {
+        if (nh84[k] > holdSec) nh84[k] = holdSec;
+        nh84[k] = Math.max(0, nh84[k] - dt);
+      } else {
+        np84[k] = Math.max(val, np84[k] - dt * (0.95 * relMul));
+      }
+
+      const w = val * val;
+      centNum += w * cqtFreqs[k];
+      centDen += w;
+    }
+
+    const az16 = this._azimuth16;
+    const sr16 = this._sideRatio16;
+    const rawLr = audioData?.lrBalance != null ? Number(audioData.lrBalance) : NaN;
+    const fallbackAz = (!isSilentFrame && Number.isFinite(rawLr))
+      ? (rawLr < -1 ? -1 : (rawLr > 1 ? 1 : rawLr))
+      : 0;
+    const rawWidth = audioData?.stereoWidth != null ? Number(audioData.stereoWidth) : NaN;
+    const rawSide = audioData?.sideRatio != null ? Number(audioData.sideRatio) : NaN;
+    const fallbackSr = isSilentFrame
+      ? 0
+      : (Number.isFinite(rawWidth)
+        ? clamp01(rawWidth)
+        : (Number.isFinite(rawSide) ? clamp01(rawSide) : Math.abs(fallbackAz) * 0.5));
+    const azAlpha = 1 - Math.exp(-Math.min(180.0, 120.0 * atkMul) * dt);
+
+    for (let b = 0; b < 16; b++) {
+      let targetAz = fallbackAz;
+      if (srcAz) {
+        const aRaw = Number(srcAz[b]);
+        targetAz = Number.isFinite(aRaw) ? (aRaw < -1 ? -1 : (aRaw > 1 ? 1 : aRaw)) : 0;
+      }
+      const nextAz = az16[b] + (targetAz - az16[b]) * azAlpha;
+      az16[b] = Number.isFinite(nextAz) ? (nextAz < -1 ? -1 : (nextAz > 1 ? 1 : nextAz)) : 0;
+
+      const targetSr = srcSr ? clamp01(Number(srcSr[b])) : fallbackSr;
+      const nextSr = sr16[b] + (targetSr - sr16[b]) * azAlpha;
+      sr16[b] = Number.isFinite(nextSr) ? clamp01(nextSr) : 0;
+    }
+
+    const rawHarmVal = cqtObj?.harmonicEnergy ?? audioData?.harmonicEnergy ?? cqtLatched?.harmonicEnergy;
+    const rawPercVal = cqtObj?.percussiveEnergy ?? audioData?.percussiveEnergy ?? cqtLatched?.percussiveEnergy;
+    const targetHarm = (rawHarmVal != null && Number.isFinite(Number(rawHarmVal)))
+      ? clamp01(Number(rawHarmVal))
+      : (isSilentFrame ? 0 : clamp01(Math.max(0, rawEnergy - (s.fastTransient * 0.85 + rawFlux * 0.45) * 0.55) * 0.95 + s.macroEnvelope * 0.15));
+    const targetPerc = (rawPercVal != null && Number.isFinite(Number(rawPercVal)))
+      ? clamp01(Number(rawPercVal))
+      : (isSilentFrame ? 0 : clamp01(s.fastTransient * 0.85 + rawFlux * 0.45));
+
+    s.harmonicEnergy = clamp01(asymDamp(s.harmonicEnergy, targetHarm, 55.0 * atkMul, 16.0 * relMul, dt));
+    s.percussiveEnergy = clamp01(asymDamp(s.percussiveEnergy, targetPerc, 180.0 * atkMul, 11.0 * relMul, dt));
+
+    const rawCentHz = Number(cqtObj?.spectralCentroidHz ?? audioData?.spectralCentroidHz ?? cqtLatched?.spectralCentroidHz);
+    if (Number.isFinite(rawCentHz) && rawCentHz > 0) {
+      s.spectralCentroidHz = rawCentHz < 20 ? 20 : (rawCentHz > 20000 ? 20000 : rawCentHz);
+    } else if (centDen > 1e-8) {
+      const cHz = centNum / centDen;
+      s.spectralCentroidHz = Number.isFinite(cHz) ? (cHz < 32.70319566257483 ? 32.70319566257483 : (cHz > 3951.066410048992 ? 3951.066410048992 : cHz)) : 440;
+    } else {
+      s.spectralCentroidHz = 440;
     }
 
     return s;

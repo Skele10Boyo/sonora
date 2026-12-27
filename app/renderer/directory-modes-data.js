@@ -625,7 +625,7 @@ export function buildEditorialChapters(indexedItems, lensId = 'studio', query = 
       chapters.push({
         id: 'Cinema 3D Flagships',
         title: 'Cinema 3D Flagships',
-        desc: '21 Three.js WebGL2 HDR kinetic instruments, sound-art masterworks, Mach-diamond plume, 64-beacon voice atrium & Sony turntable.',
+        desc: '23 Three.js WebGL2 HDR kinetic instruments, CQT harmonic orrery, caustic prism, sound-art masterworks, Mach-diamond plume & Sony turntable.',
         accent: '#ff6a2b',
         tier: TIER_CINEMA3D,
         items: cinemaItems,

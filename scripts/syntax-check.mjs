@@ -9,6 +9,7 @@ const files = [
   path.join(rootDir, 'server.mjs'),
   path.join(rootDir, 'app', 'desktop', 'main.cjs'),
   path.join(rootDir, 'app', 'desktop', 'preload.cjs'),
+  path.join(rootDir, 'app', 'desktop', 'session-resilience.cjs'),
   path.join(rootDir, 'app', 'desktop', 'smtc-bridge.cjs'),
   path.join(rootDir, 'app', 'desktop', 'windows-audio-endpoints.cjs'),
   path.join(rootDir, 'scripts', 'generate-desktop-assets.mjs'),
