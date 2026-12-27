@@ -270,8 +270,39 @@ test('classifyResolutionTier and computeFloatPercentile handle boundary and unso
   assert.ok(Math.abs(computeFloatPercentile(large, 150, 0.5) - 75.5) < 1e-4);
 });
 
-test('FrameTimeGovernor ultra-120hz unlock, hysteresis, exit guards, and budget caps', () => {
-  const gov = new FrameTimeGovernor({ cooldownFrames: 10 });
+test('FrameTimeGovernor unleashed defaults, adaptive ultra-120hz unlock, hysteresis, exit guards, and budget caps', () => {
+  // Default mode is 'unleashed': tier locked at 0, full native quality budgets
+  const unleashedGov = new FrameTimeGovernor({ cooldownFrames: 10 });
+  assert.equal(unleashedGov.mode, 'unleashed');
+  assert.equal(unleashedGov.unthrottled, true);
+  assert.equal(unleashedGov.tier, 0);
+  assert.equal(unleashedGov.ultra120Active, false);
+  assert.equal(unleashedGov.qualityTierLabel, 'native-sharp');
+
+  const unleashedBudget = unleashedGov.getBudget(2.0, 2.0, 5120);
+  assert.equal(unleashedBudget.mode, 'unleashed');
+  assert.equal(unleashedBudget.unthrottled, true);
+  assert.equal(unleashedBudget.tier, 0);
+  assert.equal(unleashedBudget.dpr, 2.5);
+  assert.equal(unleashedBudget.msaaSamples, 4);
+  assert.equal(unleashedBudget.bloomScale, 1.0);
+  assert.equal(unleashedBudget.reflectionScale, 0.75);
+
+  // Heavy frames never downgrade while in unleashed mode
+  for (let i = 0; i < 45; i++) unleashedGov.recordFrame(12.0);
+  assert.equal(unleashedGov.tier, 0);
+
+  // Switching to adaptive mode via setMode('adaptive') enables hysteresis downgrades
+  unleashedGov.setMode('adaptive');
+  assert.equal(unleashedGov.mode, 'adaptive');
+  assert.equal(unleashedGov.unthrottled, false);
+  unleashedGov.recordFrame(12.0);
+  assert.equal(unleashedGov.tier, 1);
+
+  // Fresh adaptive governor for ultra-120hz unlock, hysteresis, and downgrade guards
+  const gov = new FrameTimeGovernor({ mode: 'adaptive', cooldownFrames: 10 });
+  assert.equal(gov.mode, 'adaptive');
+  assert.equal(gov.unthrottled, false);
   assert.equal(gov.ultra120Active, false);
   assert.equal(gov.qualityTierLabel, 'native-sharp');
 
@@ -282,8 +313,9 @@ test('FrameTimeGovernor ultra-120hz unlock, hysteresis, exit guards, and budget 
   assert.equal(gov.updateUltra120({ timingSource: 'gpu-timer', viewportWidth: 5120, sampleCount: 90, p95Ms: 4.2, avgMs: 3.1 }), false);
   assert.equal(gov.updateUltra120({ timingSource: 'gpu-timer', viewportWidth: 5120, sampleCount: 90, p95Ms: 3.9, avgMs: 4.2 }), false);
 
-  // Software GL can never unlock ultra-120hz
+  // Software GL defaults to ci-software and can never unlock ultra-120hz
   const swGov = new FrameTimeGovernor({ isSoftwareGl: true });
+  assert.equal(swGov.mode, 'ci-software');
   swGov.tier = 0;
   assert.equal(swGov.updateUltra120({ timingSource: 'gpu-timer', viewportWidth: 5120, sampleCount: 120, p95Ms: 2.5, avgMs: 2.2 }), false);
   assert.equal(swGov.getBudget(2, 2.0, 5120).ultra120Active, false);

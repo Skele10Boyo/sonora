@@ -10,8 +10,6 @@ export {
 } from './cinema-scenes-soundart-a.js';
 
 export {
-  evaluateFerroPhyllotaxisSpire,
-  buildProtrudeFlowFerroScene,
   evaluateSynchromyOpticalColumn,
   buildSynchromyLightOrganScene,
 } from './cinema-scenes-soundart-b.js';

@@ -1,4 +1,4 @@
-// Sonora — Spectrometers & Lab Instruments Suite (30 Distinct 4K Studio Scientific Instruments)
+// Sonora — Spectrometers & Lab Instruments Suite (26 Distinct 4K Studio Scientific Instruments)
 // Authentic physical laboratory faceplates, calibrated scientific graticules, optical/RF/quantum displays.
 
 import { extractLogBands } from './dynamics-tuner.js';
@@ -6,69 +6,111 @@ import { deckPlateCache, resolveCanvasDpr } from './deck-plate-cache.js';
 
 const MONO = "'JetBrains Mono', 'IBM Plex Mono', ui-monospace, monospace";
 const SANS = "'Plus Jakarta Sans', 'Manrope', system-ui, sans-serif";
-const LAB_CACHED_MODES = new Set(['spec-vna-smith', 'spec-rtsa-dpx', 'spec-eye-diagram', 'spec-tek-crt']);
-const WATERFALL_LUT = Array.from({ length: 256 }, (_, i) => {
-  const v = i / 255;
-  const hue = Math.round(225 - v * 215);
-  return `hsl(${hue}, 92%, ${Math.round(6 + v * 52)}%)`;
-});
-// Packed RGB twin of WATERFALL_LUT so the DPX waterfall can be written as one
-// 64x32 ImageData tile + a single scaled drawImage instead of 2,048 fillStyle
-// string swaps per frame (which made the warm path slower than the cold plate).
-const WATERFALL_RGB = (() => {
-  const out = new Uint8ClampedArray(256 * 3);
-  for (let i = 0; i < 256; i++) {
-    const v = i / 255;
-    const h = Math.round(225 - v * 215) / 360;
-    const s = 0.92;
-    const l = Math.round(6 + v * 52) / 100;
-    const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
-    const p = 2 * l - q;
-    const ch = (t) => {
-      let tt = t;
-      if (tt < 0) tt += 1;
-      if (tt > 1) tt -= 1;
-      if (tt < 1 / 6) return p + (q - p) * 6 * tt;
-      if (tt < 1 / 2) return q;
-      if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
-      return p;
-    };
-    out[i * 3] = Math.round(ch(h + 1 / 3) * 255);
-    out[i * 3 + 1] = Math.round(ch(h) * 255);
-    out[i * 3 + 2] = Math.round(ch(h - 1 / 3) * 255);
-  }
-  return out;
-})();
-const WATERFALL_U32 = (() => {
+const LAB_CACHED_MODES = new Set(['spec-vna-smith', 'spec-rtsa-dpx', 'spec-eye-diagram']);
+
+const DPX_W = 512;
+const DPX_H = 256;
+const WF_W = 512;
+const WF_H = 180;
+const SMITH_RES = 512;
+const EYE_W = 512;
+const EYE_H = 256;
+
+const IS_LITTLE_ENDIAN = new Uint8Array(new Uint32Array([0x01020304]).buffer)[0] === 4;
+function packRGBA32(r, g, b, a = 255) {
+  return IS_LITTLE_ENDIAN
+    ? (((a & 255) << 24) | ((b & 255) << 16) | ((g & 255) << 8) | (r & 255)) >>> 0
+    : (((r & 255) << 24) | ((g & 255) << 16) | ((b & 255) << 8) | (a & 255)) >>> 0;
+}
+
+function lerpStopsLut(stops, transparentZero = false) {
   const out = new Uint32Array(256);
-  const probe = new Uint8Array(new Uint32Array([0x01020304]).buffer);
-  const isLE = probe[0] === 4;
   for (let i = 0; i < 256; i++) {
-    const r = WATERFALL_RGB[i * 3];
-    const g = WATERFALL_RGB[i * 3 + 1];
-    const b = WATERFALL_RGB[i * 3 + 2];
-    out[i] = isLE
-      ? ((255 << 24) | (b << 16) | (g << 8) | r) >>> 0
-      : ((r << 24) | (g << 16) | (b << 8) | 255) >>> 0;
+    if (transparentZero && i === 0) { out[0] = 0; continue; }
+    const t = i / 255;
+    let s0 = stops[0], s1 = stops[stops.length - 1];
+    for (let k = 0; k < stops.length - 1; k++) {
+      if (t >= stops[k][0] && t <= stops[k + 1][0]) {
+        s0 = stops[k]; s1 = stops[k + 1]; break;
+      }
+    }
+    const u = s1[0] > s0[0] ? (t - s0[0]) / (s1[0] - s0[0]) : 0;
+    const r = Math.round(s0[1] + (s1[1] - s0[1]) * u);
+    const g = Math.round(s0[2] + (s1[2] - s0[2]) * u);
+    const b = Math.round(s0[3] + (s1[3] - s0[3]) * u);
+    const a = Math.round(s0[4] + (s1[4] - s0[4]) * u);
+    out[i] = packRGBA32(r, g, b, a);
   }
   return out;
-})();
-function createWaterfallTile(w, h) {
+}
+
+// Tektronix RSA5126B thermal/rainbow DPX Digital Phosphor density LUT (transparent at 0 so graticule shows sharply)
+const DPX_U32 = lerpStopsLut([
+  [0.00, 4,   12,  32,  0],
+  [0.04, 8,   38,  112, 165],
+  [0.18, 12,  140, 215, 225],
+  [0.36, 26,  218, 120, 240],
+  [0.58, 245, 218, 32,  250],
+  [0.78, 255, 118, 22,  255],
+  [0.92, 255, 36,  64,  255],
+  [1.00, 255, 244, 240, 255],
+], true);
+
+// 512x180 High-Res Scrolling Spectrogram Waterfall LUT (opaque thermal spectrum)
+const WATERFALL_U32 = lerpStopsLut([
+  [0.00, 4,   8,   18,  255],
+  [0.14, 12,  38,  112, 255],
+  [0.32, 10,  145, 212, 255],
+  [0.54, 34,  204, 106, 255],
+  [0.76, 250, 206, 28,  255],
+  [0.92, 246, 72,  48,  255],
+  [1.00, 255, 238, 226, 255],
+], false);
+
+// Keysight PNA-X Smith Chart S11 golden-phosphor persistence LUT
+const SMITH_U32 = lerpStopsLut([
+  [0.00, 0,   0,   0,   0],
+  [0.08, 120, 74,  10,  90],
+  [0.35, 232, 168, 20,  210],
+  [0.72, 252, 212, 56,  245],
+  [1.00, 255, 252, 210, 255],
+], true);
+
+// Keysight Infiniium UXR PAM4 Digital Phosphor Eye persistence LUT
+const EYE_U32 = lerpStopsLut([
+  [0.00, 0,   0,   0,   0],
+  [0.06, 12,  92,  64,  150],
+  [0.24, 34,  205, 118, 225],
+  [0.52, 185, 236, 48,  245],
+  [0.78, 252, 186, 28,  255],
+  [0.93, 252, 72,  62,  255],
+  [1.00, 255, 250, 235, 255],
+], true);
+
+function createPixelSurface(w, h) {
   try {
     // Prefer HTMLCanvasElement over OffscreenCanvas in browsers: Chromium's
     // Skia path avoids a much slower OffscreenCanvas putImageData+drawImage sync.
     if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
       const c = document.createElement('canvas');
       c.width = w; c.height = h;
-      return c;
+      const ctx = c.getContext('2d');
+      const img = ctx ? ctx.createImageData(w, h) : null;
+      const u32 = img ? new Uint32Array(img.data.buffer) : null;
+      return { canvas: c, ctx, img, u32 };
     }
-    if (typeof OffscreenCanvas !== 'undefined') return new OffscreenCanvas(w, h);
-  } catch { /* fall through to per-cell fillRect path */ }
+    if (typeof OffscreenCanvas !== 'undefined') {
+      const c = new OffscreenCanvas(w, h);
+      const ctx = c.getContext('2d');
+      const img = ctx ? ctx.createImageData(w, h) : null;
+      const u32 = img ? new Uint32Array(img.data.buffer) : null;
+      return { canvas: c, ctx, img, u32 };
+    }
+  } catch { /* fall through */ }
   return null;
 }
 
-// Precomputed PAM4 eye-diagram tables eliminate 3,888 Math.exp and 1,944 Math.sin calls per frame
-const EYE_STEPS = 48;
+// Precomputed PAM4 eye-diagram tables eliminate Math.exp and Math.sin calls per pixel
 const EYE_SIG_SPAN = 8;
 const EYE_SIG_SIZE = 512;
 const EYE_SIG_SCALE = EYE_SIG_SIZE / (EYE_SIG_SPAN * 2);
@@ -80,18 +122,16 @@ const EYE_SIGMOID_LUT = (() => {
   }
   return lut;
 })();
-const EYE_U = Float32Array.from({ length: EYE_STEPS + 1 }, (_, i) => i / EYE_STEPS);
-const EYE_SIN_U = Float32Array.from({ length: EYE_STEPS + 1 }, (_, i) => Math.sin((i / EYE_STEPS) * 20));
-const EYE_COS_U = Float32Array.from({ length: EYE_STEPS + 1 }, (_, i) => Math.cos((i / EYE_STEPS) * 20));
+const EYE_U_512 = Float32Array.from({ length: EYE_W }, (_, i) => i / (EYE_W - 1));
+const EYE_SIN_512 = Float32Array.from({ length: EYE_W }, (_, i) => Math.sin((i / (EYE_W - 1)) * 20));
+const EYE_COS_512 = Float32Array.from({ length: EYE_W }, (_, i) => Math.cos((i / (EYE_W - 1)) * 20));
 const EYE_LEVELS = [-0.75, -0.25, 0.25, 0.75];
 const EYE_TRACES = Array.from({ length: 24 }, (_, tr) => {
   const lA = EYE_LEVELS[tr % 4];
   const lB = EYE_LEVELS[(tr * 3 + 1) % 4];
   const lC = EYE_LEVELS[(tr * 5 + 2) % 4];
-  return { tr, lA, dAB: lB - lA, dBC: lC - lB, bandIdx: tr * 2, isGold: tr % 3 === 0 };
+  return { tr, lA, dAB: lB - lA, dBC: lC - lB, bandIdx: tr * 2 };
 });
-const EYE_TRACES_GREEN = EYE_TRACES.filter((t) => !t.isGold);
-const EYE_TRACES_GOLD = EYE_TRACES.filter((t) => t.isGold);
 const SMITH_BASE_COS = Float32Array.from({ length: 64 }, (_, i) => Math.cos((i / 63) * Math.PI * 3.4));
 const SMITH_BASE_SIN = Float32Array.from({ length: 64 }, (_, i) => Math.sin((i / 63) * Math.PI * 3.4));
 
@@ -110,12 +150,9 @@ const LAB_SPECS = {
   'spec-rtsa-dpx':         { brand: 'TEKTRONIX RSA5126B',    model: 'REAL-TIME DPX RF ANALYZER',     bezel: '#232a34', trim: '#11161d', accent: '#22d3ee', darkBezel: true,  units: '2.44 GHz · DPX' },
   'spec-rf-constellation': { brand: 'ROHDE & SCHWARZ FSW85', model: 'VECTOR SIGNAL & QAM ANALYZER',  bezel: '#1e2533', trim: '#0f131c', accent: '#38bdf8', darkBezel: true,  units: '64-QAM · EVM' },
   'spec-eye-diagram':      { brand: 'KEYSIGHT INFINIIUM UXR',model: '110 GHz PAM4 EYE ANALYZER',     bezel: '#252930', trim: '#12151a', accent: '#4ade80', darkBezel: true,  units: '224 Gbps PAM4' },
-  'spec-tdr-cable':        { brand: 'TEKTRONIX DSA8300',     model: 'TIME-DOMAIN REFLECTOMETER',     bezel: '#222832', trim: '#10141a', accent: '#38bdf8', darkBezel: true,  units: 'Ω · ns' },
   'spec-phase-noise':      { brand: 'ROHDE & SCHWARZ FSWP',  model: 'PHASE NOISE & VCO ANALYZER',    bezel: '#1f2634', trim: '#0f131b', accent: '#facc15', darkBezel: true,  units: 'dBc/Hz' },
   'spec-emi-receiver':     { brand: 'R&S ESW44 EMI',         model: 'CISPR EMC COMPLIANCE RECEIVER', bezel: '#262b35', trim: '#13161c', accent: '#f43f5e', darkBezel: true,  units: 'dBμV · QP' },
-  'spec-tek-crt':          { brand: 'TEKTRONIX 2465B',       model: '400 MHz ANALOG CRT OSCILLOSCOPE',bezel: '#3b4b5c', trim: '#1d2630', accent: '#4ade80', darkBezel: true,  units: 'P31 PHOSPHOR' },
   'spec-mso-mixed':        { brand: 'TELEDYNE LECROY HDO',   model: '12-BIT MIXED-SIGNAL MSO',       bezel: '#20242c', trim: '#0f1116', accent: '#38bdf8', darkBezel: true,  units: '4CH + 12 DIG' },
-  'spec-curve-tracer':     { brand: 'TEKTRONIX 576',         model: 'SEMICONDUCTOR CURVE TRACER',    bezel: '#34414e', trim: '#1a222a', accent: '#34d399', darkBezel: true,  units: 'Ic / Vce' },
   'spec-bode-fra':         { brand: 'AUDIO PRECISION APx555',model: 'BODE & THD+N ANALYZER',         bezel: '#22262e', trim: '#111419', accent: '#60a5fa', darkBezel: true,  units: 'dBr / DEG' },
   'spec-logic-state':      { brand: 'HEWLETT-PACKARD 16500C',model: 'MODULAR LOGIC & TIMING SYSTEM', bezel: '#cfc9bc', trim: '#292d34', accent: '#22d3ee', darkBezel: false, units: '1.25 GHz STATE' },
   'spec-lockin-amp':       { brand: 'STANFORD RESEARCH SR865A',model: 'DSP LOCK-IN AMPLIFIER',       bezel: '#1b1e24', trim: '#0c0e12', accent: '#2dd4bf', darkBezel: true,  units: 'nV · R/θ' },
@@ -123,10 +160,37 @@ const LAB_SPECS = {
   'spec-sem-microscope':   { brand: 'JEOL JSM-IT800',        model: 'FIELD-EMISSION SEM MICROSCOPE', bezel: '#1c1f24', trim: '#0d0f12', accent: '#e2e8f0', darkBezel: true,  units: '15.0 kV · ×4500' },
   'spec-afm-topo':         { brand: 'BRUKER DIMENSION ICON', model: 'ATOMIC FORCE MICROSCOPE (AFM)', bezel: '#232022', trim: '#121011', accent: '#fb923c', darkBezel: true,  units: 'nm · pN' },
   'spec-interferometer':   { brand: 'ZYGO VERIFIRE HDX',     model: '632.8nm FIZEAU INTERFEROMETER', bezel: '#1b1d26', trim: '#0c0e14', accent: '#f43f5e', darkBezel: true,  units: 'λ/100 PV' },
-  'spec-cern-calorimeter': { brand: 'CERN CMS / ATLAS',      model: 'COLLIDER CALORIMETER DISPLAY',  bezel: '#141821', trim: '#080b10', accent: '#38bdf8', darkBezel: true,  units: '13.6 TeV · r-φ' },
   'spec-cryo-qubit':       { brand: 'ZURICH INSTRUMENTS SHFQC',model: '15 mK QUBIT READOUT CONSOLE', bezel: '#141b26', trim: '#090d14', accent: '#818cf8', darkBezel: true,  units: 'BLOCH · RABI' },
   'spec-chromatograph-gc': { brand: 'AGILENT 8890 GC-FID',   model: 'GAS CHROMATOGRAPH INTEGRATOR',  bezel: '#d2d7de', trim: '#1e2631', accent: '#10b981', darkBezel: false, units: 'pA · MIN' },
 };
+
+function _plotPersistenceLine(hist, w, h, x0, y0, x1, y1, val) {
+  if (!Number.isFinite(x0) || !Number.isFinite(y0) || !Number.isFinite(x1) || !Number.isFinite(y1)) return;
+  let ix0 = Math.round(x0), iy0 = Math.round(y0);
+  const ix1 = Math.round(x1), iy1 = Math.round(y1);
+  const dx = ix1 - ix0, dy = iy1 - iy0;
+  const steps = Math.max(Math.abs(dx), Math.abs(dy));
+  if (steps === 0) {
+    if (ix0 >= 0 && ix0 < w && iy0 >= 0 && iy0 < h) {
+      const idx = iy0 * w + ix0;
+      const nv = hist[idx] + val;
+      hist[idx] = nv > 1 ? 1 : nv;
+    }
+    return;
+  }
+  const inv = 1 / steps;
+  const sx = dx * inv, sy = dy * inv;
+  let fx = ix0, fy = iy0;
+  for (let s = 0; s <= steps; s++) {
+    const px = fx | 0, py = fy | 0;
+    if (px >= 0 && px < w && py >= 0 && py < h) {
+      const idx = py * w + px;
+      const nv = hist[idx] + val;
+      hist[idx] = nv > 1 ? 1 : nv;
+    }
+    fx += sx; fy += sy;
+  }
+}
 
 export class LabSpectrometerSuite {
   constructor() {
@@ -143,41 +207,64 @@ export class LabSpectrometerSuite {
     this.high = 0;
     this.energy = 0;
     this._plateIds = new Set();
-    this._dpxGradKey = '';
-    this._dpxGradCtx = null;
-    this._dpxGrad = null;
-    this._wfTile = null;
-    this._wfTileCtx = null;
-    this._wfImage = null;
-    this._wfU32 = null;
-    this._wfLastHistRow = -1;
-    this._tekY = new Float32Array(128);
+    // Flagship 512x256 DPX + 512x180 Waterfall (TEKTRONIX RSA5126B) zero-GC buffers
+    this._dpxHist = null;
+    this._dpxSpec512 = null;
+    this._dpxAvg512 = null;
+    this._dpxMax512 = null;
+    this._dpxSurf = null;
+    this._wfRing512 = null;
+    this._wfRingRow = 0;
+    this._wfSurf = null;
+    this._dpxFrame = 0;
+    // 512x512 Smith Chart persistence buffer
+    this._smithHist = null;
+    this._smithSurf = null;
+    // 512x256 PAM4 Eye Diagram persistence buffer
+    this._eyeHist = null;
+    this._eyeSurf = null;
+    this._lastData = null;
   }
 
   releaseCaches() {
     for (const id of this._plateIds) deckPlateCache.invalidate(id);
     this._plateIds.clear();
-    this._dpxGradKey = '';
-    this._dpxGradCtx = null;
-    this._dpxGrad = null;
-    this._wfTile = null;
-    this._wfTileCtx = null;
-    this._wfImage = null;
-    this._wfU32 = null;
-    this._wfLastHistRow = -1;
+    this._dpxHist = null;
+    this._dpxSpec512 = null;
+    this._dpxAvg512 = null;
+    this._dpxMax512 = null;
+    this._dpxSurf = null;
+    this._wfRing512 = null;
+    this._wfRingRow = 0;
+    this._wfSurf = null;
+    this._smithHist = null;
+    this._smithSurf = null;
+    this._eyeHist = null;
+    this._eyeSurf = null;
+    this._lastData = null;
   }
 
   _updateAudio(data, dt) {
-    const safeDt = Math.min(0.05, Math.max(0.001, dt || 0.0167));
+    this._lastData = data;
+    const rawDt = Number.isFinite(dt) ? dt : 0.0167;
+    const safeDt = Math.min(0.05, Math.max(0.001, rawDt));
     this.time += safeDt;
 
     const stats = extractLogBands(data, this.bands, this.peaks, safeDt, {
       minHz: 24, maxHz: 18500, attack: 32, release: 10, peakFall: 0.42,
     });
-    this.bass = stats.bass;
-    this.mid = stats.mid;
-    this.high = stats.high;
-    this.energy = stats.energy;
+    this.bass = Number.isFinite(stats.bass) ? Math.max(0, Math.min(1, stats.bass)) : 0;
+    this.mid = Number.isFinite(stats.mid) ? Math.max(0, Math.min(1, stats.mid)) : 0;
+    this.high = Number.isFinite(stats.high) ? Math.max(0, Math.min(1, stats.high)) : 0;
+    this.energy = Number.isFinite(stats.energy) ? Math.max(0, Math.min(1, stats.energy)) : 0;
+
+    // Sanitize bands/peaks against NaN/Inf chaos audio fuzzing
+    for (let i = 0; i < 64; i++) {
+      const b = this.bands[i];
+      this.bands[i] = Number.isFinite(b) ? Math.max(0, Math.min(1, b)) : 0;
+      const p = this.peaks[i];
+      this.peaks[i] = Number.isFinite(p) ? Math.max(0, Math.min(1, p)) : 0;
+    }
 
     // Gentle calibrated thermal noise floor when idle so scientific instruments stay alive on benchtop
     if (!stats.active) {
@@ -194,8 +281,10 @@ export class LabSpectrometerSuite {
       const step = Math.max(1, Math.floor(timeL.length / 128));
       for (let i = 0; i < 128; i++) {
         const idx = Math.min(timeL.length - 1, i * step);
-        this.wave[i] = Math.max(-1, Math.min(1, timeL[idx] || 0));
-        this.waveR[i] = Math.max(-1, Math.min(1, (timeR && timeR[idx]) || this.wave[i]));
+        const wl = timeL[idx];
+        const wr = timeR ? timeR[idx] : wl;
+        this.wave[i] = Number.isFinite(wl) ? Math.max(-1, Math.min(1, wl)) : 0;
+        this.waveR[i] = Number.isFinite(wr) ? Math.max(-1, Math.min(1, wr)) : this.wave[i];
       }
     } else {
       for (let i = 0; i < 128; i++) {
@@ -206,7 +295,7 @@ export class LabSpectrometerSuite {
       }
     }
 
-    // Push rolling history row for DPX/EEM waterfalls
+    // Push rolling history row for EEM/lock-in strip charts
     const rowOff = this.histRow * 64;
     for (let i = 0; i < 64; i++) this.history[rowOff + i] = this.bands[i];
     this.histRow = (this.histRow + 1) % 48;
@@ -398,6 +487,51 @@ export class LabSpectrometerSuite {
     ctx.fillRect(sx, sy, sw, sh);
   }
 
+  _ensureDpxBuffers() {
+    if (!this._dpxHist) {
+      this._dpxHist = new Float32Array(DPX_W * DPX_H);
+      this._dpxSpec512 = new Float32Array(DPX_W);
+      this._dpxAvg512 = new Float32Array(DPX_W);
+      this._dpxMax512 = new Float32Array(DPX_W);
+      this._dpxSurf = createPixelSurface(DPX_W, DPX_H);
+      this._wfRing512 = new Float32Array(WF_W * WF_H);
+      this._wfRingRow = 0;
+      this._wfSurf = createPixelSurface(WF_W, WF_H);
+      this._dpxFrame = 0;
+    }
+  }
+
+  _sampleSpectrum512(out) {
+    const freqMain = this._lastData?.freqMain;
+    const hasFft = freqMain && freqMain.length >= 64;
+    const sr = Number.isFinite(this._lastData?.sampleRate) && this._lastData.sampleRate > 0 ? this._lastData.sampleRate : 48000;
+    const nyq = sr * 0.5;
+    const logMin = Math.log(28);
+    const logSpan = Math.log(Math.min(20000, nyq * 0.94)) - logMin;
+    const fftLen = hasFft ? freqMain.length : 0;
+
+    for (let x = 0; x < DPX_W; x++) {
+      const u = x / (DPX_W - 1);
+      const bi = u * 63;
+      const b0 = bi | 0;
+      const b1 = b0 < 63 ? b0 + 1 : 63;
+      const frac = bi - b0;
+      let val = this.bands[b0] + (this.bands[b1] - this.bands[b0]) * frac;
+      if (hasFft && fftLen > 2) {
+        const hz = Math.exp(logMin + u * logSpan);
+        const fIdx = (hz / nyq) * (fftLen - 1);
+        const i0 = Math.max(0, Math.min(fftLen - 1, fIdx | 0));
+        const db = freqMain[i0];
+        if (Number.isFinite(db)) {
+          const lin = Math.max(0, Math.min(1, (db + 96) / 90));
+          // Blend high-res FFT detail onto calibrated log-band envelope for authentic RBW skirts
+          val = val * 0.55 + lin * 0.45;
+        }
+      }
+      out[x] = Number.isFinite(val) ? (val < 0 ? 0 : val > 1 ? 1 : val) : 0;
+    }
+  }
+
   _renderCachedLabDeck(ctx, w, h, mode, spec) {
     this._plateIds.add(mode);
     const dpr = resolveCanvasDpr(ctx);
@@ -415,7 +549,7 @@ export class LabSpectrometerSuite {
       pctx.roundRect(sx, sy, sw, sh, 6);
       pctx.clip();
 
-      pctx.fillStyle = mode === 'spec-tek-crt' ? '#04120c' : '#060a11';
+      pctx.fillStyle = '#060a11';
       pctx.fillRect(sx, sy, sw, sh);
 
       let extra = null;
@@ -423,15 +557,18 @@ export class LabSpectrometerSuite {
         const smithR = Math.min(gh * 0.45, gw * 0.24);
         const scx = gx + smithR + 12;
         const scy = gy + gh * 0.5;
-        pctx.strokeStyle = 'rgba(250, 204, 21, 0.38)';
+        pctx.strokeStyle = 'rgba(250, 204, 21, 0.42)';
         pctx.lineWidth = 1.4;
         pctx.beginPath(); pctx.arc(scx, scy, smithR, 0, Math.PI * 2); pctx.stroke();
-        pctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
+        pctx.strokeStyle = 'rgba(148, 163, 184, 0.24)';
         pctx.lineWidth = 1;
         for (const rVal of [0.25, 0.5, 0.75]) {
           pctx.beginPath(); pctx.arc(scx + smithR * (1 - rVal), scy, smithR * rVal, 0, Math.PI * 2); pctx.stroke();
         }
-        pctx.beginPath(); pctx.moveTo(scx - smithR, scy); pctx.lineTo(scx + smithR, scy); pctx.stroke();
+        pctx.beginPath();
+        pctx.moveTo(scx - smithR, scy); pctx.lineTo(scx + smithR, scy);
+        pctx.moveTo(scx, scy - smithR); pctx.lineTo(scx, scy + smithR);
+        pctx.stroke();
 
         const rx = scx + smithR + 28;
         const rw = gw - (smithR * 2 + 40);
@@ -439,47 +576,56 @@ export class LabSpectrometerSuite {
         pctx.fillStyle = '#facc15';
         pctx.font = `600 10px ${MONO}`;
         pctx.textAlign = 'left';
-        pctx.fillText('CH1 S11 SMITH (50Ω)', gx, gy + 12);
+        pctx.fillText('CH1 S11 SMITH (50Ω · 512² PERSIST)', gx, gy + 12);
         pctx.fillStyle = '#38bdf8';
         pctx.fillText('CH2 S21 LOG MAG 10 dB/div', rx + 8, gy + 14);
         const s21X = Float32Array.from({ length: 64 }, (_, i) => rx + (i / 63) * rw);
         extra = { smithR, scx, scy, rx, rw, s21X, s21BaseY: gy + 24, s21AmpY: gh - 48 };
       } else if (mode === 'spec-rtsa-dpx') {
-        const topH2 = gh * 0.52;
-        const botY = gy + topH2 + 12;
-        const botH = gh - topH2 - 12;
-        this._drawGraticule(pctx, gx, gy, gw, topH2, 10, 5, 'rgba(34, 211, 238, 0.14)');
-        const bw2 = Math.max(3, gw / 64);
-        const barW = bw2 * 0.85;
-        const barOff = bw2 * 0.4;
-        const barX = Float32Array.from({ length: 64 }, (_, i) => gx + (i / 63) * gw - barOff);
-        extra = { topH2, botY, botH, barW, barX, baseTop: gy + topH2, maxH: topH2 - 12, wfDrawW: gw, wfDrawH: botH };
-      } else if (mode === 'spec-eye-diagram') {
-        this._drawGraticule(pctx, gx, gy, gw, gh, 10, 8, 'rgba(74, 222, 128, 0.14)');
-        pctx.strokeStyle = 'rgba(244, 63, 94, 0.75)';
-        pctx.lineWidth = 1.4;
-        for (const ey of [-0.50, 0.0, 0.50]) {
-          const my = gy + gh * 0.5 - ey * (gh * 0.44);
-          const mx = gx + gw * 0.5;
-          pctx.beginPath();
-          pctx.moveTo(mx - 42, my); pctx.lineTo(mx, my - 12); pctx.lineTo(mx + 42, my); pctx.lineTo(mx, my + 12);
-          pctx.closePath(); pctx.stroke();
+        const topH2 = Math.round(gh * 0.56);
+        const botY = gy + topH2 + 16;
+        const botH = gh - topH2 - 16;
+        // Precision 10x10 calibrated DPX graticule
+        this._drawGraticule(pctx, gx, gy, gw, topH2, 10, 10, 'rgba(34, 211, 238, 0.16)');
+        pctx.strokeStyle = 'rgba(34, 211, 238, 0.28)';
+        pctx.lineWidth = 1;
+        pctx.strokeRect(gx + 0.5, botY + 0.5, gw - 1, botH - 1);
+
+        // Static dBm & frequency axis scales
+        pctx.fillStyle = '#94a3b8';
+        pctx.font = `500 9px ${MONO}`;
+        pctx.textAlign = 'right';
+        for (let r = 0; r <= 5; r++) {
+          const dbLbl = `${-r * 20}`;
+          pctx.fillText(dbLbl, gx - 6, gy + (r / 5) * topH2 + 3);
         }
-        const eyeX = Float32Array.from({ length: EYE_STEPS + 1 }, (_, i) => gx + EYE_U[i] * gw);
-        extra = { eyeX, eyeMidY: gy + gh * 0.5, eyeAmpY: gh * 0.44 };
-      } else if (mode === 'spec-tek-crt') {
-        this._drawGraticule(pctx, gx, gy, gw, gh, 10, 8, 'rgba(74, 222, 128, 0.24)');
-        pctx.strokeStyle = 'rgba(74, 222, 128, 0.42)';
-        pctx.beginPath();
-        pctx.moveTo(gx, gy + gh * 0.5); pctx.lineTo(gx + gw, gy + gh * 0.5);
-        pctx.moveTo(gx + gw * 0.5, gy); pctx.lineTo(gx + gw * 0.5, gy + gh);
-        pctx.stroke();
-        pctx.fillStyle = '#86efac';
-        pctx.font = `600 11px ${MONO}`;
+        pctx.fillStyle = '#64748b';
+        pctx.fillText('0s', gx - 6, botY + 8);
+        pctx.fillText('-9s', gx - 6, botY + botH * 0.5 + 3);
+        pctx.fillText('-18s', gx - 6, botY + botH - 2);
+
+        pctx.textAlign = 'center';
+        pctx.fillStyle = '#94a3b8';
+        const freqLbls = ['2.420', '2.430', '2.440', '2.450', '2.460 GHz'];
+        for (let i = 0; i < freqLbls.length; i++) {
+          pctx.fillText(freqLbls[i], gx + (i / (freqLbls.length - 1)) * gw, botY + botH + 13);
+        }
+        // Top RSA5126B static RF parameter strip
         pctx.textAlign = 'left';
-        pctx.fillText('CH1 200mV  CH2 200mV   A 500μs   TRIG AUTO', gx + 10, gy + gh + 18);
-        const waveX = Float32Array.from({ length: 128 }, (_, i) => gx + (i / 127) * gw);
-        extra = { waveX, baseL: gy + gh * 0.32, baseR: gy + gh * 0.68, ampY: gh * 0.30 };
+        pctx.fillStyle = '#22d3ee';
+        pctx.font = `600 9.5px ${MONO}`;
+        pctx.fillText('CF 2.440 GHz  SPAN 40.0 MHz  RBW 100 kHz  VBW 30 kHz  REF 0.0 dBm', gx, gy - 9);
+        pctx.textAlign = 'right';
+        pctx.fillStyle = '#facc15';
+        pctx.fillText('DPX 292,000 wfms/s · 512×256', gx + gw, gy - 9);
+        extra = { topH2, botY, botH, wfDrawW: gw, wfDrawH: botH };
+      } else if (mode === 'spec-eye-diagram') {
+        this._drawGraticule(pctx, gx, gy, gw, gh, 10, 8, 'rgba(74, 222, 128, 0.16)');
+        pctx.fillStyle = '#86efac';
+        pctx.font = `600 9.5px ${MONO}`;
+        pctx.textAlign = 'left';
+        pctx.fillText('PAM4 224 Gbps · 512×256 DIGITAL PHOSPHOR PERSISTENCE · BER < 1e-12', gx, gy - 9);
+        extra = { eyeMidY: gy + gh * 0.5, eyeAmpY: gh * 0.44 };
       }
 
       this._drawScreenGlass(pctx, sx, sy, sw, sh);
@@ -488,7 +634,7 @@ export class LabSpectrometerSuite {
       return { ...frame, gx, gy, gw, gh, eqX, eqBaseY: sy + sh - 6, extra };
     };
 
-    const entry = deckPlateCache.getOrRender({ presetId: mode, w, h, dpr, variantKey: 'v1' }, drawStaticPlate);
+    const entry = deckPlateCache.getOrRender({ presetId: mode, w, h, dpr, variantKey: 'v2' }, drawStaticPlate);
     let L;
     if (entry) {
       deckPlateCache.blit(ctx, entry, { clear: false });
@@ -497,7 +643,7 @@ export class LabSpectrometerSuite {
       L = drawStaticPlate(ctx);
     }
 
-    // Stage 2: Dynamic encoder knob pointer (all active lab traces stay strictly inside display bounds, no roundRect clip needed)
+    // Stage 2: Dynamic encoder knob pointer
     const kAng = -Math.PI * 0.6 + this.bass * 1.6 + Math.sin(this.time * 0.6) * 0.25;
     const kca = Math.cos(kAng), ksa = Math.sin(kAng);
     ctx.strokeStyle = spec.accent;
@@ -511,9 +657,54 @@ export class LabSpectrometerSuite {
 
     if (mode === 'spec-vna-smith') {
       const { smithR, scx, scy, s21X, s21BaseY, s21AmpY } = extra;
+      if (!this._smithHist) {
+        this._smithHist = new Float32Array(SMITH_RES * SMITH_RES);
+        this._smithSurf = createPixelSurface(SMITH_RES, SMITH_RES);
+      }
+      const sHist = this._smithHist;
+      const sLen = SMITH_RES * SMITH_RES;
+      for (let i = 0; i < sLen; i++) {
+        const v = sHist[i] * 0.89;
+        sHist[i] = v < 0.004 ? 0 : v;
+      }
+
+      const half = (SMITH_RES - 1) * 0.5;
+      for (let swp = 0; swp < 3; swp++) {
+        const tAng = -this.time * 1.4 - swp * 0.06;
+        const ct = Math.cos(tAng), st = Math.sin(tAng);
+        const wgt = swp === 0 ? 0.52 : 0.22;
+        let px0 = 0, py0 = 0;
+        for (let i = 0; i < 64; i++) {
+          const b = this.bands[i];
+          const f = 0.18 + b * 0.72 + (swp - 1) * 0.012;
+          const rNorm = f < 0.94 ? (f < 0.02 ? 0.02 : f) : 0.94;
+          const bc = SMITH_BASE_COS[i], bs = SMITH_BASE_SIN[i];
+          const px1 = half + (bc * ct - bs * st) * half * rNorm;
+          const py1 = half + (bs * ct + bc * st) * half * rNorm;
+          if (i > 0) _plotPersistenceLine(sHist, SMITH_RES, SMITH_RES, px0, py0, px1, py1, wgt);
+          px0 = px1; py0 = py1;
+        }
+      }
+
+      const sSurf = this._smithSurf;
+      if (sSurf && sSurf.u32 && sSurf.ctx && sSurf.img) {
+        const u32 = sSurf.u32;
+        for (let i = 0; i < sLen; i++) {
+          const v = sHist[i];
+          u32[i] = v <= 0 ? 0 : SMITH_U32[v >= 1 ? 255 : ((v * 255 + 0.5) | 0)];
+        }
+        sSurf.ctx.putImageData(sSurf.img, 0, 0);
+        const prevSmooth = ctx.imageSmoothingEnabled;
+        ctx.imageSmoothingEnabled = true;
+        ctx.drawImage(sSurf.canvas, scx - smithR, scy - smithR, smithR * 2, smithR * 2);
+        ctx.imageSmoothingEnabled = prevSmooth;
+      }
+
+      // Live crisp S11 vector trace on top
       const tAng = -this.time * 1.4;
       const ct = Math.cos(tAng), st = Math.sin(tAng);
       ctx.beginPath();
+      let mx = scx, my = scy;
       for (let i = 0; i < 64; i++) {
         const b = this.bands[i];
         const f = 0.18 + b * 0.72;
@@ -521,149 +712,266 @@ export class LabSpectrometerSuite {
         const bc = SMITH_BASE_COS[i], bs = SMITH_BASE_SIN[i];
         const px = scx + (bc * ct - bs * st) * rad;
         const py = scy + (bs * ct + bc * st) * rad;
+        if (!Number.isFinite(px) || !Number.isFinite(py)) continue;
         if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        if (i === 32) { mx = px; my = py; }
       }
-      ctx.strokeStyle = '#facc15';
-      ctx.lineWidth = 2.2;
+      ctx.strokeStyle = '#fef08a';
+      ctx.lineWidth = 1.8;
       ctx.stroke();
+      const sGlow = deckPlateCache.getGlowSprite('#facc15', 14, dpr);
+      if (sGlow && Number.isFinite(mx) && Number.isFinite(my)) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = 0.65;
+        ctx.drawImage(sGlow.canvas, mx - sGlow.half, my - sGlow.half, sGlow.size, sGlow.size);
+        ctx.restore();
+      }
 
+      // Right S21 log-mag trace
       ctx.beginPath();
       for (let i = 0; i < 64; i++) {
         const px = s21X[i];
         const py = s21BaseY + this.bands[i] * s21AmpY;
+        if (!Number.isFinite(px) || !Number.isFinite(py)) continue;
         if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
       }
       ctx.strokeStyle = '#38bdf8';
       ctx.lineWidth = 2.0;
       ctx.stroke();
     } else if (mode === 'spec-rtsa-dpx') {
-      const { topH2, botY, botH, barW, barX, baseTop, maxH, wfDrawW, wfDrawH } = extra;
-      const dKey = `${gy | 0}:${topH2 | 0}`;
-      if (this._dpxGradKey !== dKey || this._dpxGradCtx !== ctx || !this._dpxGrad) {
-        this._dpxGradKey = dKey;
-        this._dpxGradCtx = ctx;
-        const g = ctx.createLinearGradient(0, baseTop, 0, gy);
-        g.addColorStop(0, 'rgba(14, 165, 233, 0.25)');
-        g.addColorStop(0.55, 'rgba(34, 197, 94, 0.72)');
-        g.addColorStop(0.85, 'rgba(250, 204, 21, 0.92)');
-        g.addColorStop(1, 'rgba(244, 63, 94, 1.0)');
-        this._dpxGrad = g;
+      const { topH2, botY, wfDrawW, wfDrawH } = extra;
+      this._ensureDpxBuffers();
+      const dHist = this._dpxHist;
+      const spec512 = this._dpxSpec512;
+      const avg512 = this._dpxAvg512;
+      const max512 = this._dpxMax512;
+      const wfRing = this._wfRing512;
+      this._sampleSpectrum512(spec512);
+
+      // Update exponential Average & Max-Hold traces across 512 bins
+      let peakBin = 0, peakVal = 0;
+      for (let x = 0; x < DPX_W; x++) {
+        const s = spec512[x];
+        if (this._dpxFrame === 0) {
+          avg512[x] = s;
+          max512[x] = s;
+        } else {
+          avg512[x] += (s - avg512[x]) * 0.14;
+          const m = max512[x] - 0.0035;
+          max512[x] = s > m ? s : (m < 0 ? 0 : m);
+        }
+        if (s > peakVal) { peakVal = s; peakBin = x; }
       }
-      ctx.fillStyle = this._dpxGrad;
-      for (let i = 0; i < 64; i++) {
-        const hVal = this.bands[i] * maxH;
-        if (hVal > 0.25) ctx.fillRect(barX[i], baseTop - hVal, barW, hVal);
-      }
-      ctx.fillStyle = '#f8fafc';
-      for (let i = 0; i < 64; i++) {
-        ctx.fillRect(barX[i], baseTop - this.peaks[i] * maxH - 2, barW, 2);
+      this._dpxFrame++;
+
+      // Decay 512x256 DPX persistence matrix
+      const dLen = DPX_W * DPX_H;
+      for (let i = 0; i < dLen; i++) {
+        const v = dHist[i] * 0.895;
+        dHist[i] = v < 0.004 ? 0 : v;
       }
 
-      if (!this._wfTile) {
-        this._wfTile = createWaterfallTile(64, 32);
-        this._wfTileCtx = this._wfTile ? this._wfTile.getContext('2d') : null;
-        this._wfImage = this._wfTileCtx ? this._wfTileCtx.createImageData(64, 32) : null;
-        this._wfU32 = this._wfImage ? new Uint32Array(this._wfImage.data.buffer) : null;
-        this._wfLastHistRow = -1;
-      }
-      if (this._wfU32) {
-        const u32 = this._wfU32;
-        const step = (this.histRow - this._wfLastHistRow + 48) % 48;
-        if (this._wfLastHistRow >= 0 && step === 1) {
-          // Incremental scroll: shift 31 rows down in memory and populate only the newest top row (64 px)
-          u32.copyWithin(64, 0, 31 * 64);
-          const rowOff = ((this.histRow - 1 + 48) % 48) * 64;
-          for (let c = 0; c < 64; c++) {
-            const v = this.history[rowOff + c];
-            const idx = v <= 0 ? 0 : v >= 1 ? 255 : (v * 255 + 0.5) | 0;
-            u32[c] = WATERFALL_U32[idx];
-          }
-        } else if (step !== 0 || this._wfLastHistRow < 0) {
-          for (let r = 0; r < 32; r++) {
-            const rowOff = ((this.histRow - 1 - r + 48) % 48) * 64;
-            const dst = r * 64;
-            for (let c = 0; c < 64; c++) {
-              const v = this.history[rowOff + c];
-              const idx = v <= 0 ? 0 : v >= 1 ? 255 : (v * 255 + 0.5) | 0;
-              u32[dst + c] = WATERFALL_U32[idx];
+      // Accumulate 6 interpolated multi-trace RF sweeps for authentic DPX probability density cloud
+      const wave = this.wave;
+      const waveR = this.waveR;
+      const hAmp = 0.012 + this.high * 0.025;
+      const phaseBase = this.time * 9.0;
+      const maxY = DPX_H - 1;
+      for (let tr = 0; tr < 6; tr++) {
+        const trSpread = (tr - 2.5) * hAmp;
+        const trWgt = tr === 2 || tr === 3 ? 0.34 : 0.19;
+        let prevY = 0;
+        for (let x = 0; x < DPX_W; x++) {
+          const wIdx = (x >> 2) & 127;
+          const micro = (tr & 1) === 0 ? wave[wIdx] : waveR[wIdx];
+          const mod = trSpread + micro * 0.018 * (0.4 + this.energy) + Math.sin(x * 0.17 + phaseBase + tr * 1.9) * 0.008;
+          let v = spec512[x] + mod;
+          if (v < 0) v = 0; else if (v > 1) v = 1;
+          const iy = ((1 - v) * maxY + 0.5) | 0;
+          if (x === 0) {
+            const idx = iy * DPX_W + x;
+            const nv = dHist[idx] + trWgt;
+            dHist[idx] = nv > 1 ? 1 : nv;
+          } else {
+            const yMin = iy < prevY ? iy : prevY;
+            const yMax = iy > prevY ? iy : prevY;
+            for (let y = yMin; y <= yMax; y++) {
+              const idx = y * DPX_W + x;
+              const nv = dHist[idx] + trWgt;
+              dHist[idx] = nv > 1 ? 1 : nv;
             }
           }
+          prevY = iy;
         }
-        this._wfLastHistRow = this.histRow;
-        this._wfTileCtx.putImageData(this._wfImage, 0, 0);
+      }
+
+      // Blit 512x256 DPX Digital Phosphor ImageData surface 1:1 into spectrum window
+      const dSurf = this._dpxSurf;
+      if (dSurf && dSurf.u32 && dSurf.ctx && dSurf.img) {
+        const u32 = dSurf.u32;
+        for (let i = 0; i < dLen; i++) {
+          const v = dHist[i];
+          u32[i] = v <= 0 ? 0 : DPX_U32[v >= 1 ? 255 : ((v * 255 + 0.5) | 0)];
+        }
+        dSurf.ctx.putImageData(dSurf.img, 0, 0);
         const prevSmooth = ctx.imageSmoothingEnabled;
-        ctx.imageSmoothingEnabled = false;
-        ctx.drawImage(this._wfTile, gx, botY, wfDrawW, wfDrawH);
+        ctx.imageSmoothingEnabled = true;
+        ctx.drawImage(dSurf.canvas, gx, gy, gw, topH2);
         ctx.imageSmoothingEnabled = prevSmooth;
-      } else {
-        const rH = botH / 32;
-        const cW = gw / 64;
-        const cWf = cW + 0.8;
-        const rHf = rH + 0.8;
-        for (let r = 0; r < 32; r++) {
-          const rowOff = ((this.histRow - 1 - r + 48) % 48) * 64;
-          const ry = botY + r * rH;
-          for (let c = 0; c < 64; c++) {
-            const idx = Math.max(0, Math.min(255, Math.round(this.history[rowOff + c] * 255)));
-            ctx.fillStyle = WATERFALL_LUT[idx];
-            ctx.fillRect(gx + c * cW, ry, cWf, rHf);
-          }
+      }
+
+      // Crisp Average trace (#38bdf8) & Max-Hold trace (#f8fafc)
+      ctx.lineWidth = 1.35;
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.88)';
+      ctx.beginPath();
+      for (let x = 0; x < DPX_W; x += 2) {
+        const px = gx + (x / (DPX_W - 1)) * gw;
+        const py = gy + (1 - avg512[x]) * (topH2 - 4) + 2;
+        if (x === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = 'rgba(248, 250, 252, 0.92)';
+      ctx.beginPath();
+      for (let x = 0; x < DPX_W; x += 2) {
+        const px = gx + (x / (DPX_W - 1)) * gw;
+        const py = gy + (1 - max512[x]) * (topH2 - 4) + 2;
+        if (x === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+
+      // Live RF Peak Marker M1 diamond + phosphor glow sprite
+      const m1x = gx + (peakBin / (DPX_W - 1)) * gw;
+      const m1y = gy + (1 - peakVal) * (topH2 - 4) + 2;
+      if (Number.isFinite(m1x) && Number.isFinite(m1y)) {
+        const dpxGlow = deckPlateCache.getGlowSprite('#22d3ee', 14, dpr);
+        if (dpxGlow) {
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = 0.65;
+          ctx.drawImage(dpxGlow.canvas, m1x - dpxGlow.half, m1y - dpxGlow.half, dpxGlow.size, dpxGlow.size);
+          ctx.restore();
         }
+        ctx.fillStyle = '#facc15';
+        ctx.beginPath();
+        ctx.moveTo(m1x, m1y - 5);
+        ctx.lineTo(m1x + 4, m1y);
+        ctx.lineTo(m1x, m1y + 5);
+        ctx.lineTo(m1x - 4, m1y);
+        ctx.closePath();
+        ctx.fill();
+        const m1Freq = (2.42 + (peakBin / (DPX_W - 1)) * 0.04).toFixed(4);
+        const m1Dbm = (-100 + peakVal * 100).toFixed(1);
+        ctx.font = `600 9.5px ${MONO}`;
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#facc15';
+        ctx.fillText(`M1 ${m1Freq} GHz  ${m1Dbm} dBm`, gx + 8, gy + 14);
+        ctx.textAlign = 'right';
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillText('MAX HOLD', gx + gw - 8, gy + 14);
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillText('AVG', gx + gw - 74, gy + 14);
+      }
+
+      // 512x180 High-Resolution Scrolling Spectrogram Waterfall (zero-GC circular ring + Uint32Array shift)
+      const ringOff = this._wfRingRow * WF_W;
+      wfRing.set(spec512, ringOff);
+      this._wfRingRow = (this._wfRingRow + 1) % WF_H;
+
+      const wSurf = this._wfSurf;
+      if (wSurf && wSurf.u32 && wSurf.ctx && wSurf.img) {
+        const wu32 = wSurf.u32;
+        wu32.copyWithin(WF_W, 0, (WF_H - 1) * WF_W);
+        for (let c = 0; c < WF_W; c++) {
+          const v = spec512[c];
+          wu32[c] = WATERFALL_U32[v <= 0 ? 0 : v >= 1 ? 255 : ((v * 255 + 0.5) | 0)];
+        }
+        wSurf.ctx.putImageData(wSurf.img, 0, 0);
+        const prevSmooth = ctx.imageSmoothingEnabled;
+        ctx.imageSmoothingEnabled = true;
+        ctx.drawImage(wSurf.canvas, gx, botY, wfDrawW, wfDrawH);
+        ctx.imageSmoothingEnabled = prevSmooth;
       }
     } else if (mode === 'spec-eye-diagram') {
-      const { eyeX, eyeMidY, eyeAmpY } = extra;
+      const { eyeMidY, eyeAmpY } = extra;
+      if (!this._eyeHist) {
+        this._eyeHist = new Float32Array(EYE_W * EYE_H);
+        this._eyeSurf = createPixelSurface(EYE_W, EYE_H);
+      }
+      const eHist = this._eyeHist;
+      const eLen = EYE_W * EYE_H;
+      for (let i = 0; i < eLen; i++) {
+        const v = eHist[i] * 0.86;
+        eHist[i] = v < 0.004 ? 0 : v;
+      }
+
       const tPhase = this.time * 4;
       const highAmp = 0.03 * this.high;
-      const traceBatch = (traces, strokeStyle) => {
-        ctx.beginPath();
-        for (let ti = 0; ti < traces.length; ti++) {
-          const trObj = traces[ti];
-          const lA = trObj.lA, dAB = trObj.dAB, dBC = trObj.dBC;
-          const jitter = (this.bands[trObj.bandIdx] - 0.3) * 0.08;
-          const c1 = 0.25 + jitter;
-          const c2 = 0.75 - jitter;
-          const ph = tPhase + trObj.tr;
-          const cosP = Math.cos(ph) * highAmp;
-          const sinP = Math.sin(ph) * highAmp;
-          for (let i = 0; i <= EYE_STEPS; i++) {
-            const u = EYE_U[i];
-            const x1 = (u - c1) * 26;
-            const x2 = (u - c2) * 26;
-            const s1 = x1 <= -EYE_SIG_SPAN ? 0 : x1 >= EYE_SIG_SPAN ? 1 : EYE_SIGMOID_LUT[((x1 + EYE_SIG_SPAN) * EYE_SIG_SCALE + 0.5) | 0];
-            const s2 = x2 <= -EYE_SIG_SPAN ? 0 : x2 >= EYE_SIG_SPAN ? 1 : EYE_SIGMOID_LUT[((x2 + EYE_SIG_SPAN) * EYE_SIG_SCALE + 0.5) | 0];
-            const v = lA + dAB * s1 + dBC * s2 + (EYE_SIN_U[i] * cosP + EYE_COS_U[i] * sinP);
-            const py = eyeMidY - v * eyeAmpY;
-            if (i === 0) ctx.moveTo(eyeX[0], py); else ctx.lineTo(eyeX[i], py);
+      const midRow = (EYE_H - 1) * 0.5;
+      const ampRow = EYE_H * 0.44;
+      for (let ti = 0; ti < EYE_TRACES.length; ti++) {
+        const trObj = EYE_TRACES[ti];
+        const lA = trObj.lA, dAB = trObj.dAB, dBC = trObj.dBC;
+        const bVal = this.bands[trObj.bandIdx] || 0;
+        const jitter = (bVal - 0.3) * 0.08;
+        const c1 = 0.25 + jitter;
+        const c2 = 0.75 - jitter;
+        const ph = tPhase + trObj.tr;
+        const cosP = Math.cos(ph) * highAmp;
+        const sinP = Math.sin(ph) * highAmp;
+        let prevY = 0;
+        for (let x = 0; x < EYE_W; x++) {
+          const u = EYE_U_512[x];
+          const x1 = (u - c1) * 26;
+          const x2 = (u - c2) * 26;
+          const s1 = x1 <= -EYE_SIG_SPAN ? 0 : x1 >= EYE_SIG_SPAN ? 1 : EYE_SIGMOID_LUT[((x1 + EYE_SIG_SPAN) * EYE_SIG_SCALE + 0.5) | 0];
+          const s2 = x2 <= -EYE_SIG_SPAN ? 0 : x2 >= EYE_SIG_SPAN ? 1 : EYE_SIGMOID_LUT[((x2 + EYE_SIG_SPAN) * EYE_SIG_SCALE + 0.5) | 0];
+          const v = lA + dAB * s1 + dBC * s2 + (EYE_SIN_512[x] * cosP + EYE_COS_512[x] * sinP);
+          let iy = Math.round(midRow - v * ampRow);
+          if (iy < 0) iy = 0; else if (iy >= EYE_H) iy = EYE_H - 1;
+          if (x === 0) {
+            const idx = iy * EYE_W + x;
+            const nv = eHist[idx] + 0.24;
+            eHist[idx] = nv > 1 ? 1 : nv;
+          } else {
+            const yMin = iy < prevY ? iy : prevY;
+            const yMax = iy > prevY ? iy : prevY;
+            for (let y = yMin; y <= yMax; y++) {
+              const idx = y * EYE_W + x;
+              const nv = eHist[idx] + 0.22;
+              eHist[idx] = nv > 1 ? 1 : nv;
+            }
           }
-        }
-        ctx.strokeStyle = strokeStyle;
-        ctx.stroke();
-      };
-      ctx.globalCompositeOperation = 'lighter';
-      ctx.lineWidth = 1.8;
-      traceBatch(EYE_TRACES_GREEN, 'rgba(74, 222, 128, 0.52)');
-      traceBatch(EYE_TRACES_GOLD, 'rgba(250, 204, 21, 0.48)');
-      ctx.globalCompositeOperation = 'source-over';
-    } else if (mode === 'spec-tek-crt') {
-      const { waveX, baseL, baseR, ampY } = extra;
-      const yBuf = this._tekY;
-      const traces = [[this.wave, baseL], [this.waveR, baseR]];
-      const passes = [[7, 'rgba(34, 197, 94, 0.22)'], [3, 'rgba(74, 222, 128, 0.72)'], [1.2, '#ecfdf5']];
-      ctx.globalCompositeOperation = 'lighter';
-      for (let t = 0; t < 2; t++) {
-        const arr = traces[t][0];
-        const baseY = traces[t][1];
-        for (let i = 0; i < 128; i++) yBuf[i] = baseY - arr[i] * ampY;
-        ctx.beginPath();
-        ctx.moveTo(waveX[0], yBuf[0]);
-        for (let i = 1; i < 128; i++) ctx.lineTo(waveX[i], yBuf[i]);
-        for (let p = 0; p < 3; p++) {
-          ctx.lineWidth = passes[p][0];
-          ctx.strokeStyle = passes[p][1];
-          ctx.stroke();
+          prevY = iy;
         }
       }
-      ctx.globalCompositeOperation = 'source-over';
+
+      const eSurf = this._eyeSurf;
+      if (eSurf && eSurf.u32 && eSurf.ctx && eSurf.img) {
+        const eu32 = eSurf.u32;
+        for (let i = 0; i < eLen; i++) {
+          const v = eHist[i];
+          eu32[i] = v <= 0 ? 0 : EYE_U32[v >= 1 ? 255 : ((v * 255 + 0.5) | 0)];
+        }
+        eSurf.ctx.putImageData(eSurf.img, 0, 0);
+        const prevSmooth = ctx.imageSmoothingEnabled;
+        ctx.imageSmoothingEnabled = true;
+        ctx.drawImage(eSurf.canvas, gx, gy, gw, gh);
+        ctx.imageSmoothingEnabled = prevSmooth;
+      }
+
+      // Red compliance eye-mask diamonds drawn crisply over phosphor persistence
+      ctx.strokeStyle = 'rgba(244, 63, 94, 0.90)';
+      ctx.lineWidth = 1.6;
+      const mx = gx + gw * 0.5;
+      for (const ey of [-0.50, 0.0, 0.50]) {
+        const my = eyeMidY - ey * eyeAmpY;
+        ctx.beginPath();
+        ctx.moveTo(mx - 42, my); ctx.lineTo(mx, my - 12); ctx.lineTo(mx + 42, my); ctx.lineTo(mx, my + 12);
+        ctx.closePath(); ctx.stroke();
+      }
     }
 
     if (this.showEqLine) {
@@ -692,8 +1000,8 @@ export class LabSpectrometerSuite {
     ctx.roundRect(sx, sy, sw, sh, 6);
     ctx.clip();
 
-    // Base dark OLED/CRT display well
-    ctx.fillStyle = mode === 'spec-tek-crt' || mode === 'spec-curve-tracer' ? '#04120c' : '#060a11';
+    // Base dark OLED display well
+    ctx.fillStyle = '#060a11';
     ctx.fillRect(sx, sy, sw, sh);
 
     const gx = sx + 48;
@@ -1092,86 +1400,6 @@ export class LabSpectrometerSuite {
         ctx.textAlign = 'right';
         ctx.fillText(`m=${42 + o}`, gx - 6, ry + barH * 0.82);
       }
-    } else if (mode === 'spec-vna-smith') {
-      // 11. Keysight PNA-X VNA — Calibrated Circular Smith Impedance Chart + S11/S21 Return Loss
-      const smithR = Math.min(gh * 0.45, gw * 0.24);
-      const scx = gx + smithR + 12;
-      const scy = gy + gh * 0.5;
-      // Outer |Γ|=1 unity circle + constant-resistance circles + constant-reactance arcs
-      ctx.strokeStyle = 'rgba(250, 204, 21, 0.38)';
-      ctx.lineWidth = 1.4;
-      ctx.beginPath(); ctx.arc(scx, scy, smithR, 0, Math.PI * 2); ctx.stroke();
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
-      ctx.lineWidth = 1;
-      for (const rVal of [0.25, 0.5, 0.75]) {
-        ctx.beginPath(); ctx.arc(scx + smithR * (1 - rVal), scy, smithR * rVal, 0, Math.PI * 2); ctx.stroke();
-      }
-      ctx.beginPath(); ctx.moveTo(scx - smithR, scy); ctx.lineTo(scx + smithR, scy); ctx.stroke();
-      // Live complex impedance locus spiral driven by FFT & stereo phase
-      ctx.beginPath();
-      for (let i = 0; i < 64; i++) {
-        const u = i / 63;
-        const rad = smithR * Math.min(0.94, 0.18 + this.bands[i] * 0.72);
-        const ang = u * Math.PI * 3.4 - this.time * 1.4;
-        const px = scx + Math.cos(ang) * rad;
-        const py = scy + Math.sin(ang) * rad;
-        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-      }
-      ctx.strokeStyle = '#facc15';
-      ctx.lineWidth = 2.2;
-      ctx.stroke();
-
-      // Right S11 Return Loss & S21 Insertion Loss Log-Mag plot
-      const rx = scx + smithR + 28, rw = gw - (smithR * 2 + 40);
-      this._drawGraticule(ctx, rx, gy, rw, gh, 8, 6, 'rgba(148, 163, 184, 0.14)');
-      ctx.beginPath();
-      for (let i = 0; i < 64; i++) {
-        const px = rx + (i / 63) * rw;
-        const py = gy + 24 + this.bands[i] * (gh - 48);
-        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-      }
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 2.0;
-      ctx.stroke();
-      ctx.fillStyle = '#facc15';
-      ctx.font = `600 10px ${MONO}`;
-      ctx.textAlign = 'left';
-      ctx.fillText('CH1 S11 SMITH (50Ω)', gx, gy + 12);
-      ctx.fillStyle = '#38bdf8';
-      ctx.fillText('CH2 S21 LOG MAG 10 dB/div', rx + 8, gy + 14);
-    } else if (mode === 'spec-rtsa-dpx') {
-      // 12. Tektronix RSA Real-Time DPX Spectrum Heatmap + Waterfall Spectrogram
-      const topH2 = gh * 0.52;
-      const botY = gy + topH2 + 12;
-      const botH = gh - topH2 - 12;
-      this._drawGraticule(ctx, gx, gy, gw, topH2, 10, 5, 'rgba(34, 211, 238, 0.14)');
-      // DPX persistence density cloud (thermal cyan -> emerald -> yellow -> crimson)
-      for (let i = 0; i < 64; i++) {
-        const bx = gx + (i / 63) * gw;
-        const bw2 = Math.max(3, gw / 64);
-        const hVal = this.bands[i] * (topH2 - 12);
-        const pk = this.peaks[i] * (topH2 - 12);
-        const grad = ctx.createLinearGradient(0, gy + topH2, 0, gy + topH2 - hVal);
-        grad.addColorStop(0, 'rgba(14, 165, 233, 0.25)');
-        grad.addColorStop(0.55, 'rgba(34, 197, 94, 0.72)');
-        grad.addColorStop(0.85, 'rgba(250, 204, 21, 0.92)');
-        grad.addColorStop(1, 'rgba(244, 63, 94, 1.0)');
-        ctx.fillStyle = grad;
-        ctx.fillRect(bx - bw2 * 0.4, gy + topH2 - hVal, bw2 * 0.85, hVal);
-        ctx.fillStyle = '#f8fafc';
-        ctx.fillRect(bx - bw2 * 0.4, gy + topH2 - pk - 2, bw2 * 0.85, 2);
-      }
-      // Scrolling RF Waterfall Spectrogram below
-      const rH = botH / 32;
-      for (let r = 0; r < 32; r++) {
-        const idxRow = (this.histRow - 1 - r + 48) % 48;
-        for (let c = 0; c < 64; c++) {
-          const v = this.history[idxRow * 64 + c];
-          const hue = 225 - v * 215;
-          ctx.fillStyle = `hsl(${hue}, 92%, ${Math.round(6 + v * 52)}%)`;
-          ctx.fillRect(gx + (c / 64) * gw, botY + r * rH, gw / 64 + 0.8, rH + 0.8);
-        }
-      }
     } else if (mode === 'spec-rf-constellation') {
       // 13. R&S FSW Vector Signal Analyzer — 64-QAM I/Q Constellation Scatter + EVM Bar Chart
       const boxS = Math.min(gh * 0.92, gw * 0.44);
@@ -1205,66 +1433,6 @@ export class LabSpectrometerSuite {
       ctx.font = `600 11px ${MONO}`;
       ctx.textAlign = 'left';
       ctx.fillText(`64-QAM · EVM ${(1.2 + this.high * 6.8).toFixed(2)}% RMS · MER ${(36 - this.high * 12).toFixed(1)} dB`, rx + 10, gy + 18);
-    } else if (mode === 'spec-eye-diagram') {
-      // 14. Keysight Infiniium 110 GHz PAM4 Persistence Eye Diagram
-      this._drawGraticule(ctx, gx, gy, gw, gh, 10, 8, 'rgba(74, 222, 128, 0.14)');
-      const levels = [-0.75, -0.25, 0.25, 0.75];
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      for (let tr = 0; tr < 24; tr++) {
-        const lA = levels[tr % 4];
-        const lB = levels[(tr * 3 + 1) % 4];
-        const lC = levels[(tr * 5 + 2) % 4];
-        const jitter = (this.bands[tr * 2] - 0.3) * 0.08;
-        ctx.beginPath();
-        for (let i = 0; i <= 80; i++) {
-          const u = i / 80;
-          const s1 = 1 / (1 + Math.exp(-(u - 0.25 - jitter) * 26));
-          const s2 = 1 / (1 + Math.exp(-(u - 0.75 + jitter) * 26));
-          const v = lA + (lB - lA) * s1 + (lC - lB) * s2 + Math.sin(u * 20 + this.time * 4 + tr) * 0.03 * this.high;
-          const px = gx + u * gw, py = gy + gh * 0.5 - v * (gh * 0.44);
-          if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-        }
-        ctx.strokeStyle = tr % 3 === 0 ? 'rgba(250, 204, 21, 0.36)' : 'rgba(74, 222, 128, 0.38)';
-        ctx.lineWidth = 1.8;
-        ctx.stroke();
-      }
-      ctx.restore();
-      // Red compliance eye-mask diamonds inside each PAM4 eye opening
-      ctx.strokeStyle = 'rgba(244, 63, 94, 0.75)';
-      ctx.lineWidth = 1.4;
-      for (const ey of [-0.50, 0.0, 0.50]) {
-        const my = gy + gh * 0.5 - ey * (gh * 0.44);
-        const mx = gx + gw * 0.5;
-        ctx.beginPath();
-        ctx.moveTo(mx - 42, my); ctx.lineTo(mx, my - 12); ctx.lineTo(mx + 42, my); ctx.lineTo(mx, my + 12);
-        ctx.closePath(); ctx.stroke();
-      }
-    } else if (mode === 'spec-tdr-cable') {
-      // 15. Tektronix TDR Time-Domain Reflectometer — 50-ohm Impedance Profile vs Cable Distance
-      this._drawGraticule(ctx, gx, gy, gw, gh, 10, 6, 'rgba(56, 189, 248, 0.14)');
-      const midY = gy + gh * 0.52;
-      ctx.strokeStyle = 'rgba(250, 204, 21, 0.45)';
-      ctx.setLineDash([5, 4]);
-      ctx.beginPath(); ctx.moveTo(gx, midY); ctx.lineTo(gx + gw, midY); ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.beginPath();
-      for (let i = 0; i <= 160; i++) {
-        const u = i / 160;
-        const stepJump = u > 0.78 ? 0.38 : 0;
-        const dip = -Math.exp(-Math.pow((u - 0.36) * 28, 2)) * (0.22 + this.bass * 0.25);
-        const bump = Math.exp(-Math.pow((u - 0.58) * 24, 2)) * (0.18 + this.mid * 0.24);
-        const ripple = this.wave[Math.floor(u * 127)] * 0.14;
-        const px = gx + u * gw, py = midY - (stepJump + dip + bump + ripple) * (gh * 0.85);
-        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-      }
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 2.4;
-      ctx.stroke();
-      ctx.fillStyle = '#bae6fd';
-      ctx.font = `600 10px ${MONO}`;
-      ctx.textAlign = 'left';
-      ctx.fillText(`Z0 = ${(50.0 + (this.bass - 0.3) * 4.2).toFixed(2)} Ω · OPEN @ 14.82 m`, gx + 10, gy + 18);
     } else if (mode === 'spec-phase-noise') {
       // 16. R&S FSWP Phase Noise Analyzer (Log-decade offset 10Hz -> 100MHz vs -60..-180 dBc/Hz)
       this._drawGraticule(ctx, gx, gy, gw, gh, 7, 6, 'rgba(250, 204, 21, 0.12)');
@@ -1320,36 +1488,6 @@ export class LabSpectrometerSuite {
       ctx.font = `600 10px ${MONO}`;
       ctx.textAlign = 'left';
       ctx.fillText('CISPR 32 CLASS B LIMIT · 30 MHz – 1 GHz · QUASI-PEAK / AVG', gx + 8, gy + 16);
-    } else if (mode === 'spec-tek-crt') {
-      // 18. Tektronix 2465B 400 MHz Analog P31 Phosphor CRT Oscilloscope
-      this._drawGraticule(ctx, gx, gy, gw, gh, 10, 8, 'rgba(74, 222, 128, 0.24)');
-      // Center illuminated graticule cross-axis ticks
-      ctx.strokeStyle = 'rgba(74, 222, 128, 0.42)';
-      ctx.beginPath();
-      ctx.moveTo(gx, gy + gh * 0.5); ctx.lineTo(gx + gw, gy + gh * 0.5);
-      ctx.moveTo(gx + gw * 0.5, gy); ctx.lineTo(gx + gw * 0.5, gy + gh);
-      ctx.stroke();
-      // Multi-pass blooming P31 phosphor dual-channel electron beam traces
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      for (const [arr, yOff] of [[this.wave, -0.18], [this.waveR, 0.18]]) {
-        for (const [lw, col] of [[7, 'rgba(34, 197, 94, 0.22)'], [3, 'rgba(74, 222, 128, 0.72)'], [1.2, '#ecfdf5']]) {
-          ctx.beginPath();
-          for (let i = 0; i < 128; i++) {
-            const px = gx + (i / 127) * gw;
-            const py = gy + gh * (0.5 + yOff) - arr[i] * (gh * 0.30);
-            if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-          }
-          ctx.strokeStyle = col;
-          ctx.lineWidth = lw;
-          ctx.stroke();
-        }
-      }
-      ctx.restore();
-      ctx.fillStyle = '#86efac';
-      ctx.font = `600 11px ${MONO}`;
-      ctx.textAlign = 'left';
-      ctx.fillText('CH1 200mV  CH2 200mV   A 500μs   TRIG AUTO', gx + 10, gy + gh + 18);
     } else if (mode === 'spec-mso-mixed') {
       // 19. LeCroy 12-Bit Mixed-Signal MSO — 4 Analog Traces + 12 Synchronized Digital Logic Channels
       const anaH = gh * 0.55;
@@ -1390,31 +1528,6 @@ export class LabSpectrometerSuite {
         }
         ctx.stroke();
       }
-    } else if (mode === 'spec-curve-tracer') {
-      // 20. Tektronix 576 Semiconductor Curve Tracer — Transistor Ic vs Vce Characteristic Family
-      this._drawGraticule(ctx, gx, gy, gw, gh, 10, 8, 'rgba(52, 211, 153, 0.18)');
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      for (let step = 1; step <= 10; step++) {
-        const ib = step / 10;
-        const beta = 0.65 + this.bands[step * 5] * 0.55;
-        ctx.beginPath();
-        for (let i = 0; i <= 120; i++) {
-          const vce = i / 120;
-          const ic = (1 - Math.exp(-vce * (10 + step * 1.4))) * ib * beta * (1 + vce * 0.14);
-          const px = gx + vce * gw;
-          const py = gy + gh - Math.min(0.96, ic) * (gh - 12);
-          if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-        }
-        ctx.strokeStyle = step === 10 ? '#a7f3d0' : 'rgba(52, 211, 153, 0.72)';
-        ctx.lineWidth = step === 10 ? 2.4 : 1.7;
-        ctx.stroke();
-      }
-      ctx.restore();
-      ctx.fillStyle = '#6ee7b7';
-      ctx.font = `600 10px ${MONO}`;
-      ctx.textAlign = 'left';
-      ctx.fillText(`NPN 2N3055 · β(hFE) = ${Math.round(85 + this.bass * 110)} · STEP 200 μA/DIV`, gx + 10, gy + 18);
     } else if (mode === 'spec-bode-fra') {
       // 21. Audio Precision APx555 Dual Bode Magnitude & Phase Analyzer
       const halfH = (gh - 14) * 0.5;
@@ -1611,44 +1724,6 @@ export class LabSpectrometerSuite {
       ctx.beginPath(); ctx.arc(cx2, cy2, rad, 0, Math.PI * 2); ctx.stroke();
       ctx.fillStyle = '#fecdd3'; ctx.font = `600 10px ${MONO}`; ctx.textAlign = 'left';
       ctx.fillText(`λ = 632.8 nm · PV ${(0.04 + this.energy * 0.28).toFixed(3)} λ · RMS 0.012 λ`, gx + 8, gy + 16);
-    } else if (mode === 'spec-cern-calorimeter') {
-      // 28. CERN LHC Transverse Barrel Particle Detector — Curving Charged Tracks & ECAL/HCAL Energy Towers
-      const maxR = Math.min(gw, gh) * 0.45;
-      const cx2 = gx + gw * 0.5, cy2 = gy + gh * 0.5;
-      // Concentric silicon tracker, ECAL, HCAL, and muon chamber rings
-      for (const [f, col] of [[0.24, 'rgba(56,189,248,0.28)'], [0.54, 'rgba(74,222,128,0.34)'], [0.76, 'rgba(250,204,21,0.34)'], [0.98, 'rgba(148,163,184,0.26)']]) {
-        ctx.strokeStyle = col; ctx.lineWidth = 1.4;
-        ctx.beginPath(); ctx.arc(cx2, cy2, maxR * f, 0, Math.PI * 2); ctx.stroke();
-      }
-      // Radial calorimeter energy deposit bars around perimeter (64 azimuthal towers)
-      for (let i = 0; i < 64; i++) {
-        const ang = (i / 64) * Math.PI * 2;
-        const e = this.bands[i];
-        const r0 = maxR * 0.55;
-        const r1 = r0 + e * maxR * 0.42;
-        ctx.strokeStyle = e > 0.55 ? '#facc15' : '#4ade80';
-        ctx.lineWidth = Math.max(2, (maxR * 0.08));
-        ctx.beginPath();
-        ctx.moveTo(cx2 + Math.cos(ang) * r0, cy2 + Math.sin(ang) * r0);
-        ctx.lineTo(cx2 + Math.cos(ang) * r1, cy2 + Math.sin(ang) * r1);
-        ctx.stroke();
-      }
-      // Curving charged-particle Lorentz trajectories inside 3.8T magnetic field
-      for (let p = 0; p < 18; p++) {
-        const ang0 = (p / 18) * Math.PI * 2 + this.time * 0.35;
-        const curv = (p % 2 === 0 ? 1 : -1) * (0.45 + this.bands[p * 3] * 1.1);
-        ctx.strokeStyle = p % 3 === 0 ? '#38bdf8' : p % 3 === 1 ? '#f472b6' : '#fef08a';
-        ctx.lineWidth = 1.6;
-        ctx.beginPath();
-        ctx.moveTo(cx2, cy2);
-        for (let s = 1; s <= 18; s++) {
-          const u = s / 18;
-          const r = u * maxR * 0.85;
-          const a = ang0 + u * u * curv;
-          ctx.lineTo(cx2 + Math.cos(a) * r, cy2 + Math.sin(a) * r);
-        }
-        ctx.stroke();
-      }
     } else if (mode === 'spec-cryo-qubit') {
       // 29. Quantum Qubit Readout Console — 3D Precessing Bloch Sphere + Rabi Oscillation Trace
       const bR = Math.min(gh * 0.42, gw * 0.22);

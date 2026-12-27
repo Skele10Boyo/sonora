@@ -240,19 +240,22 @@ float vxGyroid(vec3 p) {
   float g2 = dot(sin(p * 1.93 + vec3(1.4, 2.7, 0.9)), cos(p.zxy * 1.93));
   return (g1 * 0.65 + g2 * 0.35) * 0.34 + 0.5;
 }
-void vxSetupCamera(out vec3 ro, out vec3 rd, out float spanX, float yawAmp, float camDist) {
-  vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / max(1.0, uRes.y);
+void vxSetupCameraAt(vec2 fragCoord, out vec3 ro, out vec3 rd, out float spanX, float camDist) {
+  vec2 uv = (fragCoord - 0.5 * uRes) / max(1.0, uRes.y);
   float hw = glHalfW();
   spanX = clamp(hw * 2.08, 1.75, 4.30);
-  // Subtle non-zero sculptural yaw & pitch offset prevents orthogonal grid lock while drifting smoothly
-  float yaw = 0.14 + sin(uTime * 0.17) * yawAmp + clamp(uCam.x * 0.58, -0.55, 0.55);
-  float pitch = 0.065 + sin(uTime * 0.12) * 0.048 + clamp(uCam.y * 0.34, -0.28, 0.28);
+  // Stationary Studio Camera Lock: fixed sculptural yaw & pitch (aspect-adaptive framing only)
+  float yaw = 0.14;
+  float pitch = 0.065;
   ro = vec3(sin(yaw) * camDist, pitch * 1.25, cos(yaw) * camDist);
   vec3 ta = vec3(0.0, 0.0, 0.0);
   vec3 ww = normalize(ta - ro);
   vec3 uu = normalize(cross(ww, vec3(0.0, 1.0, 0.0)));
   vec3 vv = cross(uu, ww);
   rd = normalize(uv.x * uu + uv.y * vv + 1.42 * ww);
+}
+void vxSetupCamera(out vec3 ro, out vec3 rd, out float spanX, float yawAmp, float camDist) {
+  vxSetupCameraAt(gl_FragCoord.xy, ro, rd, spanX, camDist);
 }
 vec3 vxBackdrop(vec2 uv, vec3 tintA, vec3 tintB) {
   float r = length(uv * vec2(0.52, 1.08));
@@ -295,252 +298,28 @@ vec3 vxShadeBead(vec3 hp, vec3 node, float tHit, float focusDist, float val, vec
 
 // Active inline WebGL1 shaders kept eagerly; 118 archived inline shaders live in webgl-shaders-archive.js.
 const SHADERS = {
-  // 1. VOXON POLYRHYTHM · VOLUMETRIC GLASS DOME (1:1 Faithful Match to Voxon Photonics Bell-Jar Demo)
-  holoVoxonDome3d: COMMON_HEADER + `
-vec3 voxonPalette(float idx) {
-  vec3 c0 = vec3(0.08, 0.95, 1.00); // Electric Cyan
-  vec3 c1 = vec3(0.16, 0.58, 1.00); // Azure Cobalt
-  vec3 c2 = vec3(0.68, 0.30, 1.00); // Violet Orchid
-  vec3 c3 = vec3(1.00, 0.34, 0.22); // Coral Vermilion
-  vec3 c4 = vec3(1.00, 0.72, 0.24); // Warm Amber Gold
-  vec3 c5 = vec3(0.18, 1.00, 0.72); // Mint Aqua
-  float m = mod(idx, 6.0);
-  if (m < 1.0) return mix(c0, c1, fract(m));
-  if (m < 2.0) return mix(c1, c2, fract(m));
-  if (m < 3.0) return mix(c2, c3, fract(m));
-  if (m < 4.0) return mix(c3, c4, fract(m));
-  if (m < 5.0) return mix(c4, c5, fract(m));
-  return mix(c5, c0, fract(m));
-}
-
-// Ray-cylinder + hemisphere glass bell jar intersection helper
-vec2 intersectDome(vec3 ro, vec3 rd, float R, float cyH) {
-  // Cylinder body y in [-0.45, cyH]
-  float a = dot(rd.xz, rd.xz);
-  float b = dot(ro.xz, rd.xz);
-  float c = dot(ro.xz, ro.xz) - R * R;
-  float disc = b * b - a * c;
-  float tNear = 1e5, tFar = -1e5;
-  if (disc > 0.0 && a > 1e-5) {
-    float s = sqrt(disc);
-    float t1 = (-b - s) / a;
-    float t2 = (-b + s) / a;
-    vec3 p1 = ro + rd * t1;
-    vec3 p2 = ro + rd * t2;
-    if (t1 > 0.0 && p1.y >= -0.46 && p1.y <= cyH) { tNear = min(tNear, t1); tFar = max(tFar, t1); }
-    if (t2 > 0.0 && p2.y >= -0.46 && p2.y <= cyH) { tNear = min(tNear, t2); tFar = max(tFar, t2); }
-  }
-  // Top hemisphere centered at (0, cyH, 0)
-  vec3 oc = ro - vec3(0.0, cyH, 0.0);
-  float bs = dot(oc, rd);
-  float cs = dot(oc, oc) - R * R;
-  float ds = bs * bs - cs;
-  if (ds > 0.0) {
-    float sq = sqrt(ds);
-    float s1 = -bs - sq;
-    float s2 = -bs + sq;
-    vec3 q1 = ro + rd * s1;
-    vec3 q2 = ro + rd * s2;
-    if (s1 > 0.0 && q1.y >= cyH) { tNear = min(tNear, s1); tFar = max(tFar, s1); }
-    if (s2 > 0.0 && q2.y >= cyH) { tNear = min(tNear, s2); tFar = max(tFar, s2); }
-  }
-  return vec2(tNear, tFar);
-}
-
-void main() {
-  vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
-  float yaw = uTime * 0.24 + uCam.x * 2.6;
-  float pitch = 0.36 + sin(uTime * 0.19) * 0.12 + uCam.y * 0.85;
-  vec3 ro = vec3(sin(yaw) * cos(pitch), sin(pitch) + 0.14, cos(yaw) * cos(pitch)) * 3.95;
-  vec3 ta = vec3(0.0, 0.14, 0.0);
-  vec3 ww = normalize(ta - ro);
-  vec3 uu = normalize(cross(ww, vec3(0.0, 1.0, 0.0)));
-  vec3 vv = cross(uu, ww);
-  vec3 rd = normalize(uv.x * uu + uv.y * vv + 1.55 * ww);
-
-  // Warm-dark desk studio backdrop with subtle soft bokeh studio depth
-  vec3 col = mix(vec3(0.022, 0.017, 0.016), vec3(0.055, 0.036, 0.028), smoothstep(-0.5, 0.55, uv.y));
-  col += vec3(0.06, 0.045, 0.032) * exp(-dot(uv - vec2(0.32, 0.28), uv - vec2(0.32, 0.28)) * 3.0);
-
-  // Desk plane y = -1.06 & matte-black Voxon cylindrical pedestal (R = 0.94, y in [-1.06, -0.44])
-  if (rd.y < -0.001) {
-    float td = (-1.06 - ro.y) / rd.y;
-    if (td > 0.0 && td < 24.0) {
-      vec3 dp = ro + rd * td;
-      float r2 = dot(dp.xz, dp.xz);
-      vec3 wood = vec3(0.042, 0.030, 0.024) * (0.86 + 0.14 * sin(dp.x * 16.0 + dp.z * 3.0));
-      float pedShadow = smoothstep(0.92, 1.48, sqrt(r2));
-      col = wood * (0.32 + 0.68 * pedShadow);
-      col += vec3(0.03, 0.10, 0.18) * exp(-max(0.0, sqrt(r2) - 0.92) * 2.2) * (uFastTransient * 0.72 + uPunchGroove * 0.48);
-    }
-  }
-
-  // Matte-black cylindrical Voxon pedestal body
-  float Rped = 0.95;
-  float aP = dot(rd.xz, rd.xz);
-  float bP = dot(ro.xz, rd.xz);
-  float cP = dot(ro.xz, ro.xz) - Rped * Rped;
-  float dP = bP * bP - aP * cP;
-  float tPed = 1e5;
-  vec3 pedCol = vec3(0.0);
-  bool hitPed = false;
-  if (dP > 0.0 && aP > 1e-5) {
-    float t1 = (-bP - sqrt(dP)) / aP;
-    vec3 p1 = ro + rd * t1;
-    if (t1 > 0.0 && p1.y >= -1.06 && p1.y <= -0.44) {
-      tPed = t1;
-      vec3 n = normalize(vec3(p1.x, 0.0, p1.z));
-      float rim = pow(1.0 - max(dot(n, -rd), 0.0), 2.5);
-      float key = max(dot(n, normalize(vec3(0.6, 0.5, 0.6))), 0.0);
-      pedCol = vec3(0.020, 0.021, 0.026) + vec3(0.055, 0.058, 0.068) * key + vec3(0.08, 0.09, 0.11) * rim;
-      // Subtle top chamfer ring seam
-      pedCol += vec3(0.16, 0.22, 0.28) * exp(-abs(p1.y + 0.445) * 80.0) * (0.4 + uEnergy * 0.5 + uFastTransient * 0.75 + uPunchGroove * 0.42);
-      hitPed = true;
-    }
-  }
-  // Dark optical projection top plate of pedestal y = -0.44
-  float tFloor = 1e5;
-  if (abs(rd.y) > 0.001) {
-    float tf = (-0.44 - ro.y) / rd.y;
-    vec3 fp = ro + rd * tf;
-    if (tf > 0.0 && length(fp.xz) <= Rped && tf < tPed) {
-      tFloor = tf;
-      tPed = tf;
-      float r = length(fp.xz);
-      pedCol = vec3(0.008, 0.011, 0.018) + vec3(0.02, 0.04, 0.08) * exp(-r * 2.2) * (1.0 + uFastTransient * 1.9 + uPunchGroove * 1.2);
-      // Concentric dotted Voxon Polyrhythm phase rings on the optical plate!
-      float ringGlow = 0.0;
-      vec3 ringCol = vec3(0.0);
-      for (int k = 0; k < 12; k++) {
-        float fk = float(k);
-        float ang = fk * 6.283185 / 12.0 + uTime * 0.14;
-        float rad = mix(0.26, 0.74, mod(fk, 3.0) * 0.5);
-        vec2 cPos = vec2(cos(ang), sin(ang)) * rad;
-        float dRing = abs(length(fp.xz - cPos) - 0.11);
-        float aDot = atan(fp.z - cPos.y, fp.x - cPos.x);
-        float dots = smoothstep(0.25, 0.85, cos(aDot * 16.0 + uTime * (1.2 + mod(fk, 4.0) * 0.5)));
-        float fBin = fft(clamp(0.05 + fk * 0.075, 0.02, 0.94));
-        float m = exp(-dRing * (102.0 - uPunchGroove * 26.0)) * (0.35 + 0.65 * dots) * (0.55 + fBin * 0.92 + uFastTransient * 0.82 + uPunchGroove * 0.48);
-        ringCol += voxonPalette(fk * 0.55) * m;
-        ringGlow += m;
-      }
-      // Outer subtle optical plate bevel ring
-      float bevel = exp(-abs(r - 0.88) * 78.0) * (0.35 + uFastTransient * 0.62 + uPunchGroove * 0.30);
-      pedCol += ringCol * 0.98 + vec3(0.30, 0.68, 0.95) * bevel;
-      hitPed = true;
-    }
-  }
-  if (hitPed) col = pedCol;
-
-  // Volumetric Glass Bell Jar intersection (R = 0.90, cylinder up to y = 0.62, dome top at 1.52)
-  float Rdome = 0.90;
-  float cyH = 0.60;
-  vec2 domeT = intersectDome(ro, rd, Rdome, cyH);
-  bool hitsDome = (domeT.x < 1e4 && domeT.x < tPed);
-
-  // Volumetric 3D Polyrhythm Hologram inside the glass bell jar!
-  if (domeT.x < 1e4) {
-    float tStart = max(0.02, domeT.x);
-    float tEnd = min(domeT.y, tPed);
-    if (tEnd > tStart) {
-      vec3 holoAccum = vec3(0.0);
-      // 12 polyrhythmic floating glowing voxel bells/mushrooms + vertical light tethers
-      for (int i = 0; i < 12; i++) {
-        float fi = float(i);
-        float ang = fi * 6.283185 / 12.0 + uTime * 0.14;
-        float rad = mix(0.26, 0.72, mod(fi, 3.0) * 0.5);
-        float fBin = fft(clamp(0.04 + fi * 0.075, 0.02, 0.94));
-        // Polyrhythmic vertical bounce ratio (2:3:4:5:6)
-        float ratio = 1.0 + mod(fi, 5.0) * 0.35;
-        float bounce = abs(sin(uTime * 1.15 * ratio + fi * 0.9));
-        float bellY = -0.24 + bounce * (0.58 + fBin * 0.44 + uFastTransient * 0.24) + uPunchGroove * 0.22;
-        vec3 nodePos = vec3(cos(ang) * rad, bellY, sin(ang) * rad);
-        vec3 nodeCol = voxonPalette(fi * 0.55 + uTime * 0.08);
-
-        // Closest approach of ray to the hovering volumetric mushroom/bell node
-        float tProj = clamp(dot(nodePos - ro, rd), tStart, tEnd);
-        vec3 q = ro + rd * tProj;
-        vec3 d = q - nodePos;
-        // Sculpted mushroom/bell silhouette (crisp rounded dome cap on top, tapered glowing stem below)
-        float capShape = length(vec3(d.x, (d.y - 0.032) * 1.55, d.z));
-        float stemShape = length(vec3(d.x * 2.35, clamp(d.y + 0.045, -0.09, 0.04), d.z * 2.35));
-        float bellD = min(capShape, stemShape);
-        // Authentic Voxon horizontal volumetric sweep-plane voxel scanlines with crisp edge rim!
-        float voxSlice = 0.58 + 0.42 * sin(q.y * 230.0 + uTime * 20.0);
-        float solidBell = smoothstep(0.118 + uPunchGroove * 0.018, 0.042, bellD) * (1.28 + fBin * 1.45 + uFastTransient * 1.15 + uPunchGroove * 0.65);
-        float rimBell = exp(-abs(bellD - (0.078 + uPunchGroove * 0.012)) * 76.0) * (0.95 + fBin * 0.90 + uPunchGroove * 0.85 + uFastTransient * 0.72);
-        float core = (solidBell + rimBell) * voxSlice;
-        float halo = exp(-bellD * max(7.5, 11.5 - uFastTransient * 2.4)) * (0.18 + fBin * 0.24 + uFastTransient * 0.36 + uPunchGroove * 0.24);
-
-        // Thin vertical laser tether dropping from the bell down to its dotted base ring
-        vec3 tetherClosest = ro + rd * clamp(dot(vec3(nodePos.x, -0.44 + (bellY + 0.44) * 0.5, nodePos.z) - ro, rd), tStart, tEnd);
-        float dTether = length(tetherClosest.xz - nodePos.xz);
-        float inSpan = smoothstep(-0.45, -0.42, tetherClosest.y) * smoothstep(bellY + 0.02, bellY - 0.02, tetherClosest.y);
-        float tether = exp(-dTether * (120.0 - uFastTransient * 32.0)) * inSpan * (0.30 + fBin * 0.50 + uFastTransient * 0.85 + uPunchGroove * 0.48);
-
-        // Top harmonic chime pulse ring expanding near dome crown on high FFT
-        holoAccum += nodeCol * (core + halo) + mix(nodeCol, vec3(1.0), 0.45) * tether;
-      }
-
-      // Central floating polyrhythmic harmonic spiral core (like the top spiral of the Voxon demo)
-      for (int j = 0; j < 8; j++) {
-        float fj = float(j);
-        float sAng = fj * 0.78 + uTime * 0.95;
-        float sR = 0.10 + fj * 0.055;
-        float sY = 0.48 + fj * 0.085 + sin(uTime * 2.2 + fj) * 0.04;
-        vec3 sp = vec3(cos(sAng) * sR, sY, sin(sAng) * sR);
-        float tP = clamp(dot(sp - ro, rd), tStart, tEnd);
-        float sd = length((ro + rd * tP) - sp);
-        float fS = fft(clamp(0.35 + fj * 0.07, 0.05, 0.95));
-        float slice = 0.70 + 0.30 * sin((ro.y + rd.y * tP) * 210.0);
-        holoAccum += voxonPalette(fj * 0.75 + 2.0) * exp(-sd * (24.0 - uFastTransient * 5.0)) * (0.85 + fS * 1.1 + uFastTransient * 0.95 + uPunchGroove * 0.55) * slice;
-      }
-
-      col += holoAccum * 0.85;
-    }
-  }
-
-  // Physically-inspired crystal-clear Glass Bell Jar outer Fresnel rim & studio window streaks
-  if (hitsDome) {
-    vec3 gp = ro + rd * domeT.x;
-    vec3 gn = (gp.y >= cyH) ? normalize(gp - vec3(0.0, cyH, 0.0)) : normalize(vec3(gp.x, 0.0, gp.z));
-    float ndv = max(dot(gn, -rd), 0.0);
-    float fres = pow(max(1e-5, 1.0 - ndv), 3.2);
-    // Warm left & cool right studio specular streak reflections on curved glass
-    vec3 refl = reflect(rd, gn);
-    float specL = pow(max(dot(refl, normalize(vec3(-0.72, 0.38, 0.58))), 0.0), 36.0);
-    float specR = pow(max(dot(refl, normalize(vec3(0.75, 0.46, 0.46))), 0.0), 22.0);
-    float domeArc = exp(-abs(gp.y - cyH) * 18.0) * (0.04 + uFastTransient * 0.16 + uPunchGroove * 0.08);
-    col += vec3(0.45, 0.62, 0.88) * fres * (0.42 + uFastTransient * 0.52 + uPunchGroove * 0.28);
-    col += vec3(0.95, 0.86, 0.76) * specL * 0.58;
-    col += vec3(0.76, 0.88, 1.00) * specR * 0.42 + domeArc;
-  }
-
-  col = glslSmoothEqOverlay(gl_FragCoord.xy / max(vec2(1.0), uRes), col, vec3(0.24, 0.90, 1.0));
-  gl_FragColor = vec4(acesToneMap(col * 1.08) + (hash(gl_FragCoord.xy) - 0.5) / 255.0, 1.0);
-}
-`,
-
-  // 43. HELIX STRAND RIBBON · VOLUMETRIC LED — Wide Horizontal Double-Helix Silk Waves in Suspended Diamond-Cyan LEDs
+  // 43. HELIX STRAND RIBBON · VOLUMETRIC LED — 4x RGSS Stationary Double-Helix Silk Matrix
   holoVoxelRibbon3d: COMMON_HEADER + VOXEL_STRAND_GLSL + `
-void main() {
-  vec2 suv = gl_FragCoord.xy / uRes;
-  vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / max(1.0, uRes.y);
+vec3 evalVoxelRibbon(vec2 fragCoord) {
+  vec2 uv = (fragCoord - 0.5 * uRes) / max(1.0, uRes.y);
   float t = uTime;
   vec3 ro, rd;
   float spanX;
-  vxSetupCamera(ro, rd, spanX, 0.26, 2.78);
+  vxSetupCameraAt(fragCoord, ro, rd, spanX, 2.78);
 
-  vec3 col = vxBackdrop(uv, vec3(0.005, 0.018, 0.036), vec3(0.02, 0.11, 0.20));
-  float pitchX = 0.086;
-  float pitchY = 0.054;
+  // Deeper true-black HDR void for crisp Color Tray tint separation
+  vec3 col = vxBackdrop(uv, vec3(0.001, 0.005, 0.012), vec3(0.008, 0.048, 0.105));
+  float pitchX = 0.084;
+  float pitchY = 0.052;
   float spanY = 0.90;
   float spanZ = 1.24;
 
   vec3 accum = vec3(0.0);
   float trans = 1.0;
   float invRdZ = 1.0 / (abs(rd.z) < 0.001 ? -0.001 : rd.z);
-  float flow = t * 0.88 + uFlow * 0.42;
+  float flow = t * 0.88 + uFlow * 0.44;
+  float snapTrans = uFastTransient;
+  float snapGroove = uPunchGroove;
 
   for (int i = 0; i < 18; i++) {
     float fi = float(i) / 17.0;
@@ -566,53 +345,66 @@ void main() {
     float spec = fft(uFreq);
     float wv = wave(uFreq);
 
-    // Wide horizontal twisting 3D double-helix silk ribbons sweeping across the suspended LED matrix
-    float phase = nx * 1.65 - flow * 1.05;
-    float radAmp = 0.34 + spec * 0.22 + uPunchGroove * 0.14 + uFastTransient * 0.08;
-    float y1 = sin(phase) * radAmp + wv * 0.06;
+    // Primary & secondary octave twisting 3D double-helix silk ribbons
+    float phase = nx * 1.68 - flow * 1.05;
+    float harm = sin(nx * 3.85 + flow * 0.62) * (0.045 + uMid * 0.035);
+    float radAmp = 0.34 + spec * 0.24 + snapGroove * 0.16 + snapTrans * 0.10;
+    float y1 = sin(phase) * radAmp + harm + wv * 0.065;
     float z1 = cos(phase) * (0.64 + uMid * 0.16);
-    float y2 = sin(phase + 3.14159) * radAmp - wv * 0.06;
+    float y2 = sin(phase + 3.14159) * radAmp - harm - wv * 0.065;
     float z2 = cos(phase + 3.14159) * (0.64 + uMid * 0.16);
 
-    // Translucent acoustic silk wave threading cleanly through the helix core
-    float sheetY = sin(nx * 1.15 + zk * 1.55 - flow * 0.72) * (0.14 + spec * 0.16);
-    float silk = exp(-pow((ny - sheetY) / (0.062 + spec * 0.045), 2.0)) * exp(-abs(zk) * 1.15) * 0.52;
+    // Dual-octave translucent acoustic silk membrane threading through helix core
+    float sheetY = sin(nx * 1.15 + zk * 1.55 - flow * 0.72) * (0.14 + spec * 0.16)
+                 + cos(nx * 2.65 - zk * 2.30 + flow * 0.92) * (0.04 + uHigh * 0.04);
+    float silk = exp(-pow((ny - sheetY) / (0.058 + spec * 0.042), 2.0)) * exp(-abs(zk) * 1.18) * 0.54;
 
-    float dR1 = length(vec2((ny - y1) * 1.15, (zk - z1) * 0.85));
-    float dR2 = length(vec2((ny - y2) * 1.15, (zk - z2) * 0.85));
-    float thick = 0.125 + spec * 0.055;
+    float dR1 = length(vec2((ny - y1) * 1.18, (zk - z1) * 0.85));
+    float dR2 = length(vec2((ny - y2) * 1.18, (zk - z2) * 0.85));
+    float thick = 0.118 + spec * 0.056 + snapGroove * 0.018;
     float rib1 = exp(-pow(dR1 / thick, 2.0));
     float rib2 = exp(-pow(dR2 / thick, 2.0));
 
-    // Crisp harmonic phase-rungs linking the two strands on beats
-    float rungMask = smoothstep(0.76, 0.97, abs(sin(nx * 4.8 - flow * 1.05)));
+    // Crisp harmonic phase-rungs snapping cleanly on fast transients
+    float rungMask = smoothstep(0.75, 0.97, abs(sin(nx * 4.85 - flow * 1.05)));
     float dLine = abs(ny - mix(y1, y2, clamp((zk - z1) / (z2 - z1 + 0.001), 0.0, 1.0)));
     float zSpan = smoothstep(min(z1, z2) - 0.05, min(z1, z2) + 0.04, zk) * smoothstep(max(z1, z2) + 0.05, max(z1, z2) - 0.04, zk);
-    float rung = exp(-dLine * 20.0) * rungMask * zSpan * (0.38 + uMid * 0.58);
+    float rung = exp(-dLine * 22.0) * rungMask * zSpan * (0.36 + uMid * 0.60 + snapTrans * 0.65);
 
-    // Subtle floating stardust shimmer around the helix
+    // Multi-octave gyroid shimmer & jewel-like micro-stardust
     float colIdx = floor((nx - stagX) / pitchX + 0.5);
     float rowIdx = floor((ny - stagY) / pitchY + 0.5);
-    float dust = smoothstep(0.968 - uHigh * 0.03, 0.998, hash(vec2(colIdx * 2.1 + float(i) * 11.7, rowIdx * 1.9 + floor(t * 2.5)))) * (0.58 + uFastTransient * 0.35);
+    float dust = smoothstep(0.966 - uHigh * 0.032, 0.998, hash(vec2(colIdx * 2.1 + float(i) * 11.7, rowIdx * 1.9 + floor(t * 2.5)))) * (0.58 + snapTrans * 0.58);
 
     float gMod = vxGyroid(vec3(nx * 2.0 - flow * 0.5, ny * 2.2, zk * 1.8));
-    float rawVal = max(max(rib1, rib2), max(silk, rung)) * (0.76 + 0.34 * gMod) * (0.82 + spec * 0.48 + uPunchGroove * 0.20 + uFastTransient * 0.22);
-    float val = clamp(pow(max(1e-5, smoothstep(0.14, 1.06, rawVal)), 1.32) * 1.15 + dust, 0.0, 1.25);
+    float gFine = vxGyroid(vec3(nx * 4.2 + flow * 0.35, ny * 4.4, zk * 3.6));
+    float rawVal = max(max(rib1, rib2), max(silk, rung)) * (0.68 + 0.26 * gMod + 0.14 * gFine) * (0.80 + spec * 0.52 + snapGroove * 0.30 + snapTrans * 0.36);
+    float val = clamp(pow(max(1e-5, smoothstep(0.16, 1.04, rawVal)), 1.42) * 1.24 + dust, 0.0, 1.38);
 
     // Glacial cyan-aqua on strand 1, royal sapphire-indigo on strand 2, diamond-white incandescent cores
     float mixStrand = rib2 / max(0.001, rib1 + rib2);
-    vec3 colLo = mix(vec3(0.04, 0.78, 1.00), vec3(0.28, 0.40, 1.00), mixStrand);
-    vec3 colHi = mix(vec3(0.76, 0.98, 1.00), vec3(0.90, 0.94, 1.00), mixStrand);
-    float depthFade = mix(1.08, 0.28, fi);
+    vec3 colLo = mix(vec3(0.02, 0.78, 1.00), vec3(0.28, 0.36, 1.00), mixStrand);
+    vec3 colHi = mix(vec3(0.78, 0.98, 1.00), vec3(0.92, 0.95, 1.00), mixStrand);
+    float depthFade = mix(1.12, 0.24, fi);
 
     vec3 contrib = vxShadeBead(hp, node, tHit, 2.78, val, colLo, colHi, edgeFade, depthFade);
     accum += contrib * trans;
-    trans *= (1.0 - clamp(val * 0.052 * edgeFade, 0.0, 0.22));
+    trans *= (1.0 - clamp(val * 0.055 * edgeFade, 0.0, 0.24));
   }
 
-  col += accum * 0.78;
+  return col + accum * 0.86;
+}
+void main() {
+  vec2 suv = gl_FragCoord.xy / uRes;
+  // 4x Rotated-Grid Supersampled Anti-Aliasing (RGSS)
+  vec3 col = 0.25 * (
+    evalVoxelRibbon(gl_FragCoord.xy + vec2(-0.125, -0.375)) +
+    evalVoxelRibbon(gl_FragCoord.xy + vec2( 0.375, -0.125)) +
+    evalVoxelRibbon(gl_FragCoord.xy + vec2(-0.375,  0.125)) +
+    evalVoxelRibbon(gl_FragCoord.xy + vec2( 0.125,  0.375))
+  );
   col = glslSmoothEqOverlay(suv, col, vec3(0.38, 0.90, 1.0));
-  gl_FragColor = vec4(acesToneMap(col * 1.08) + (hash(gl_FragCoord.xy) - 0.5) / 255.0, 1.0);
+  gl_FragColor = vec4(acesToneMap(col * 1.12) + (hash(gl_FragCoord.xy) - 0.5) / 255.0, 1.0);
 }
 `,
 
@@ -806,7 +598,7 @@ export class SonoraWebGLEngine {
   }
 
   static hasShader(mode) {
-    return Boolean(mode === 'custom' || SHADERS[mode] || _archivedWebGLShaders[mode]);
+    return Boolean(SHADERS[mode] || _archivedWebGLShaders[mode]);
   }
 
   constructor(hostEl, opts = {}) {
@@ -818,7 +610,7 @@ export class SonoraWebGLEngine {
     this.gl = null;
     this.programs = {};
     this.shaders = [];
-    this.mode = 'holoVoxonDome3d';
+    this.mode = 'holoVoxelRibbon3d';
     this.active = false;
     this.isMounted = false;
     this.isLight = false;
@@ -848,7 +640,6 @@ export class SonoraWebGLEngine {
       rmsLin: 0.05,
     };
     this.supported = true;
-    this.customBody = '';
     this._accumFlow = 0;
     this.stageExposure = 1.0;
     this.stageBloom = 1.0;
@@ -890,161 +681,6 @@ export class SonoraWebGLEngine {
     this.colorTintStrength = 0;
   }
 
-  _buildCustomFragSource(rawCode) {
-    let body = String(rawCode || '').trim();
-    if (!body) {
-      return COMMON_HEADER + `
-/*__SONORA_USER_GLSL__*/
-void main() {
-  vec2 suv = gl_FragCoord.xy / max(vec2(1.0), uRes);
-  vec2 p = fitUv(1.15);
-  float r = length(p);
-  float ang = atan(p.y, p.x);
-
-  // Obsidian studio backdrop with restrained depth glow
-  vec3 col = mix(vec3(0.004, 0.007, 0.016), vec3(0.009, 0.016, 0.036), exp(-r * r * 1.4));
-
-  // Rotating polar aperture grid using extension-safe aaLineDeriv()
-  vec2 rp = rot2(uFlow * 0.08 + uCam.x * 0.35) * p;
-  float gridVal = min(abs(fract(rp.x * 3.0 + 0.5) - 0.5), abs(fract(rp.y * 3.0 + 0.5) - 0.5));
-  float gridLine = aaLineDeriv(gridVal, 1.05) * exp(-r * r * 0.72) * (0.09 + uPunchGroove * 0.08);
-  col += vec3(0.08, 0.42, 0.85) * gridLine;
-
-  // Concentric harmonic rings sculpted by FFT, waveform, and uPunchGroove
-  float uSpec = abs(ang) / 3.14159265;
-  float spec = fft(clamp(uSpec * 0.85 + 0.04, 0.02, 0.96));
-  float wv = wave(clamp(uSpec * 0.92 + 0.04, 0.02, 0.96));
-  float rBase = 0.38 + uPunchGroove * 0.075 + spec * 0.085 + wv * 0.025;
-  float ringInner = aaLineDeriv(r - rBase, 1.45);
-  float ringOuter = aaLineDeriv(r - (rBase + 0.14 + uFastTransient * 0.04), 1.05);
-
-  // Traveling transient impulse shockwave ring (signed-safe square)
-  float shockR = fract(uTime * 0.48) * 1.35;
-  float dShock = (r - shockR) * 12.0;
-  float shockMask = exp(-dShock * dShock) * (0.16 + uFastTransient * 0.95);
-  float shockEdge = aaLineDeriv(r - shockR, 1.2) * (0.10 + uFastTransient * 0.72);
-
-  // 64 continuous radial harmonic ticks around the optical aperture (no seam at -PI/PI)
-  float tickWave = sin((ang + uFlow * 0.04) * 32.0);
-  float tickLine = aaLineDeriv(tickWave, 1.1);
-  float tickLen = smoothstep(rBase + 0.02, rBase + 0.035, r)
-    * (1.0 - smoothstep(rBase + 0.055 + spec * 0.16 + uFastTransient * 0.06, rBase + 0.075 + spec * 0.16 + uFastTransient * 0.06, r));
-
-  vec3 cCyan = vec3(0.10, 0.82, 1.25);
-  vec3 cViolet = vec3(0.55, 0.24, 1.15);
-  vec3 cHot = vec3(1.55, 1.18, 0.65);
-  vec3 ringTint = mix(cCyan, cViolet, 0.5 + 0.5 * sin(ang * 2.0 - uTime * 0.6));
-
-  col += ringTint * (ringInner * (0.68 + uPunchGroove * 0.45 + uFastTransient * 0.55) + ringOuter * 0.36);
-  col += mix(cCyan, cHot, clamp(uFastTransient * 0.85, 0.0, 1.0)) * (tickLine * tickLen * (0.42 + spec * 0.75) + shockEdge * 0.65);
-  col += cCyan * exp(-abs(r - rBase) * 16.0) * (0.14 + uPunchGroove * 0.18 + uFastTransient * 0.28);
-  col += cViolet * shockMask * 0.14;
-
-  // Horizon axis hairline
-  float axis = aaLineDeriv(p.y + uCam.y * 0.12, 0.9) * exp(-abs(p.x) * 0.95) * (0.16 + uFastTransient * 0.24);
-  col += cCyan * axis;
-
-  col = glslSmoothEqOverlay(suv, col, vec3(0.22, 0.86, 1.0));
-  gl_FragColor = vec4(acesToneMap(col) + (hash(gl_FragCoord.xy) - 0.5) / 255.0, 1.0);
-}
-`;
-    }
-    body = body.replace(/^\s*precision\s+(lowp|mediump|highp)\s+float\s*;\s*$/gm, '');
-
-    const headerWithCompat = COMMON_HEADER + `
-#define iResolution vec3(uRes, 1.0)
-#define iTime uTime
-#define iMouse vec4((uCam * 0.5 + 0.5) * uRes, 0.0, 0.0)
-/*__SONORA_USER_GLSL__*/`;
-    if (/void\s+mainImage\s*\(/.test(body) && !/void\s+main\s*\(/.test(body)) {
-      return `${headerWithCompat}\n${body}\nvoid main() {\n  vec4 c = vec4(0.0);\n  mainImage(c, gl_FragCoord.xy);\n  gl_FragColor = vec4(acesToneMap(max(vec3(0.0), c.rgb)), 1.0);\n}\n`;
-    }
-    return `${headerWithCompat}\n${body}\n`;
-  }
-
-  setCustomShader(rawCode) {
-    const candidateBody = String(rawCode || '');
-    const fullSrc = this._buildCustomFragSource(candidateBody);
-
-    if (!this.isMounted || !this.gl) {
-      this.customBody = candidateBody;
-      SHADERS.custom = fullSrc;
-      this._lastSoftMode = null;
-      return { ok: true, deferred: true };
-    }
-
-    const gl = this.gl;
-    const markerIdx = fullSrc.indexOf('/*__SONORA_USER_GLSL__*/');
-    const headerLines = markerIdx >= 0 ? (fullSrc.slice(0, markerIdx).match(/\n/g) || []).length + 1 : 0;
-
-    const vs = gl.createShader(gl.VERTEX_SHADER);
-    gl.shaderSource(vs, VERT_SRC);
-    gl.compileShader(vs);
-    if (!gl.getShaderParameter(vs, gl.COMPILE_STATUS)) {
-      const err = gl.getShaderInfoLog(vs) || 'Vertex shader error';
-      gl.deleteShader(vs);
-      return { ok: false, error: err };
-    }
-
-    const fs = gl.createShader(gl.FRAGMENT_SHADER);
-    gl.shaderSource(fs, fullSrc);
-    gl.compileShader(fs);
-    if (!gl.getShaderParameter(fs, gl.COMPILE_STATUS)) {
-      let rawLog = gl.getShaderInfoLog(fs) || 'Fragment shader compile error';
-      rawLog = rawLog.replace(/ERROR:\s*\d+:(\d+):/g, (_, ln) => {
-        const adj = Math.max(1, Number(ln) - headerLines);
-        return `Line ${adj}:`;
-      });
-      gl.deleteShader(vs);
-      gl.deleteShader(fs);
-      return { ok: false, error: rawLog.trim() };
-    }
-
-    const prog = gl.createProgram();
-    gl.attachShader(prog, vs);
-    gl.attachShader(prog, fs);
-    gl.linkProgram(prog);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-      const linkErr = gl.getProgramInfoLog(prog) || 'Program link error';
-      gl.deleteProgram(prog);
-      gl.deleteShader(vs);
-      gl.deleteShader(fs);
-      return { ok: false, error: linkErr.trim() };
-    }
-
-    this.customBody = candidateBody;
-    SHADERS.custom = fullSrc;
-    this._lastSoftMode = null;
-
-    if (this.programs.custom?.prog) {
-      if (this._boundProg === this.programs.custom.prog) this._boundProg = null;
-      gl.deleteProgram(this.programs.custom.prog);
-    }
-
-    this.shaders.push(vs, fs);
-    this.programs.custom = {
-      prog,
-      aPos: gl.getAttribLocation(prog, 'aPos'),
-      uRes: gl.getUniformLocation(prog, 'uRes'),
-      uCam: gl.getUniformLocation(prog, 'uCam'),
-      uTime: gl.getUniformLocation(prog, 'uTime'),
-      uFlow: gl.getUniformLocation(prog, 'uFlow'),
-      uBass: gl.getUniformLocation(prog, 'uBass'),
-      uMid: gl.getUniformLocation(prog, 'uMid'),
-      uHigh: gl.getUniformLocation(prog, 'uHigh'),
-      uEnergy: gl.getUniformLocation(prog, 'uEnergy'),
-      uFastTransient: gl.getUniformLocation(prog, 'uFastTransient'),
-      uPunchGroove: gl.getUniformLocation(prog, 'uPunchGroove'),
-      uMacroEnvelope: gl.getUniformLocation(prog, 'uMacroEnvelope'),
-      uLight: gl.getUniformLocation(prog, 'uLight'),
-      uShowEqLine: gl.getUniformLocation(prog, 'uShowEqLine'),
-      uStage: gl.getUniformLocation(prog, 'uStage'),
-      uTint: gl.getUniformLocation(prog, 'uTint'),
-      uAudio: gl.getUniformLocation(prog, 'uAudio'),
-    };
-    return { ok: true };
-  }
-
   _initGpuResources() {
     const gl = this.gl;
     if (!gl) return;
@@ -1073,7 +709,7 @@ void main() {
     this.timerRing.attach(gl, { disabled: this._detectSoftwareGl() });
   }
 
-  mount(mode = 'holoVoxonDome3d') {
+  mount(mode = 'holoVoxelRibbon3d') {
     this.mode = mode;
     this._lastSoftMode = null;
     if (!this.isMounted) {
@@ -1130,10 +766,6 @@ void main() {
         if (this.offscreen) this.supported = false;
         return false;
       }
-    }
-
-    if (this.mode === 'custom' && !SHADERS.custom) {
-      SHADERS.custom = this._buildCustomFragSource(this.customBody);
     }
 
     this._ensureShader(this.mode);
@@ -1216,9 +848,6 @@ void main() {
     if (Object.prototype.hasOwnProperty.call(this.programs, mode)) {
       return this.programs[mode];
     }
-    if (mode === 'custom' && !SHADERS.custom) {
-      SHADERS.custom = this._buildCustomFragSource(this.customBody);
-    }
     const fragSrc = SHADERS[mode] || _archivedWebGLShaders[mode] || null;
     if (!fragSrc) {
       // Do not cache null for unbundled/unloaded archive shaders so later registration compiles cleanly.
@@ -1242,10 +871,6 @@ void main() {
       console.error(`[Sonora WebGL] Fragment shader compile failed for "${mode}":`, gl.getShaderInfoLog(fs));
       gl.deleteShader(vs);
       gl.deleteShader(fs);
-      if (mode === 'custom') {
-        SHADERS.custom = this._buildCustomFragSource('');
-        return this._ensureShader('custom');
-      }
       this.programs[mode] = null;
       return null;
     }

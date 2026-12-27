@@ -35,10 +35,12 @@ export function ambientVariantKey(ambient) {
 }
 
 export class DeckPlateCache {
-  constructor({ maxEntries = 6, canvasFactory = null } = {}) {
+  constructor({ maxEntries = 48, maxGlowSprites = 96, canvasFactory = null } = {}) {
     this.maxEntries = Math.max(1, maxEntries | 0);
+    this.maxGlowSprites = Math.max(8, maxGlowSprites | 0);
     this._canvasFactory = typeof canvasFactory === 'function' ? canvasFactory : null;
     this._entries = new Map();
+    this._glowSprites = new Map();
     this._hits = 0;
     this._misses = 0;
     this._evictions = 0;
@@ -181,6 +183,95 @@ export class DeckPlateCache {
     return true;
   }
 
+  _parseColorRgb(colorHex) {
+    const raw = String(colorHex || '#38bdf8').trim();
+    if (raw.startsWith('#')) {
+      const hex = raw.slice(1);
+      if (hex.length === 3) {
+        const r = parseInt(hex[0] + hex[0], 16) || 0;
+        const g = parseInt(hex[1] + hex[1], 16) || 0;
+        const b = parseInt(hex[2] + hex[2], 16) || 0;
+        return `${r},${g},${b}`;
+      }
+      if (hex.length >= 6) {
+        const r = parseInt(hex.slice(0, 2), 16) || 0;
+        const g = parseInt(hex.slice(2, 4), 16) || 0;
+        const b = parseInt(hex.slice(4, 6), 16) || 0;
+        return `${r},${g},${b}`;
+      }
+    }
+    const rgbMatch = raw.match(/(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})/);
+    if (rgbMatch) {
+      return `${Math.min(255, +rgbMatch[1])},${Math.min(255, +rgbMatch[2])},${Math.min(255, +rgbMatch[3])}`;
+    }
+    return '56,189,248';
+  }
+
+  /**
+   * Fetch or bake a HiDPI radial soft phosphor glow sprite for fast drawImage() halation blits.
+   * Returns `{ canvas, size, half, radius, dpr, rgb }` or `null` in canvas-less environments.
+   */
+  getGlowSprite(colorHex, radiusPx = 16, dpr = 1) {
+    const rgb = this._parseColorRgb(colorHex);
+    const r = Math.max(2, Math.min(256, Math.round(Number(radiusPx) || 16)));
+    const safeDpr = Math.max(0.5, Math.min(4, Math.round((Number(dpr) || 1) * 4) / 4));
+    const key = `${rgb}|${r}|${safeDpr}`;
+
+    const existing = this._glowSprites.get(key);
+    if (existing) {
+      this._glowSprites.delete(key);
+      this._glowSprites.set(key, existing);
+      return existing;
+    }
+
+    const size = r * 2;
+    const pw = Math.max(2, Math.round(size * safeDpr));
+    const ph = pw;
+
+    let recycled = null;
+    if (this._glowSprites.size >= this.maxGlowSprites) {
+      const oldestKey = this._glowSprites.keys().next().value;
+      if (oldestKey !== undefined) {
+        recycled = this._glowSprites.get(oldestKey);
+        this._glowSprites.delete(oldestKey);
+      }
+    }
+
+    let canvas;
+    let ctx;
+    if (recycled && recycled.canvas && recycled.ctx) {
+      canvas = recycled.canvas;
+      ctx = recycled.ctx;
+      if (canvas.width !== pw) canvas.width = pw;
+      if (canvas.height !== ph) canvas.height = ph;
+    } else {
+      const created = this._createCanvas(pw, ph);
+      if (!created) return null;
+      canvas = created.canvas;
+      ctx = created.ctx;
+    }
+
+    if (typeof ctx.save === 'function') ctx.save();
+    if (typeof ctx.setTransform === 'function') ctx.setTransform(1, 0, 0, 1, 0, 0);
+    if (typeof ctx.clearRect === 'function') ctx.clearRect(0, 0, pw, ph);
+    if (typeof ctx.setTransform === 'function') ctx.setTransform(safeDpr, 0, 0, safeDpr, 0, 0);
+
+    // Dual-radius Gaussian-like phosphor halation curve (hot core + wide soft scatter)
+    const grad = ctx.createRadialGradient(r, r, 0, r, r, r);
+    grad.addColorStop(0.0, `rgba(${rgb}, 0.96)`);
+    grad.addColorStop(0.18, `rgba(${rgb}, 0.62)`);
+    grad.addColorStop(0.45, `rgba(${rgb}, 0.24)`);
+    grad.addColorStop(0.75, `rgba(${rgb}, 0.06)`);
+    grad.addColorStop(1.0, `rgba(${rgb}, 0)`);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+    if (typeof ctx.restore === 'function') ctx.restore();
+
+    const sprite = { canvas, size, half: r, radius: r, dpr: safeDpr, rgb };
+    this._glowSprites.set(key, sprite);
+    return sprite;
+  }
+
   invalidate(presetId) {
     const prefix = `${presetId}|`;
     for (const [key, entry] of this._entries) {
@@ -196,6 +287,10 @@ export class DeckPlateCache {
       this._releaseCanvas(entry);
     }
     this._entries.clear();
+    for (const sp of this._glowSprites.values()) {
+      this._releaseCanvas(sp);
+    }
+    this._glowSprites.clear();
   }
 
   getStats() {
@@ -203,9 +298,13 @@ export class DeckPlateCache {
     for (const entry of this._entries.values()) {
       estimatedBytes += entry.pixelWidth * entry.pixelHeight * 4;
     }
+    for (const sp of this._glowSprites.values()) {
+      estimatedBytes += (sp.canvas?.width || 0) * (sp.canvas?.height || 0) * 4;
+    }
     return {
       size: this._entries.size,
       maxEntries: this.maxEntries,
+      glowSpriteCount: this._glowSprites.size,
       hits: this._hits,
       misses: this._misses,
       evictions: this._evictions,
@@ -214,4 +313,4 @@ export class DeckPlateCache {
   }
 }
 
-export const deckPlateCache = new DeckPlateCache({ maxEntries: 6 });
+export const deckPlateCache = new DeckPlateCache({ maxEntries: 48 });

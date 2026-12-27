@@ -1,14 +1,13 @@
 // Sonora Phase 4 Wave 5 — Permanent Chaos Audio Fuzzer & 7-Invariant Stress Suite
 // Exercises hostile audio vectors against TransientQuantumDetector, TransientWorkletLatch,
-// AudioBallisticsDriver, Unified EQ overlay, all 22 active cinema3d builders,
-// SonoraWebGLEngine (including _lastSoftMode & uniform NaN guards), and all 31 active 2D decks.
+// AudioBallisticsDriver, Unified EQ overlay, all 11 active cinema3d builders,
+// SonoraWebGLEngine (including _lastSoftMode & uniform NaN guards), and all 14 active 2D decks.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import zlib from 'node:zlib';
 import * as THREE from 'three';
 
 import { PRESETS, WORLD_3D_PRESETS } from '../app/renderer/presets.js';
@@ -26,14 +25,12 @@ import {
   sampleCatmullRomCurve,
   renderUnifiedEqOverlay,
 } from '../app/renderer/eq-engine.js';
-import { buildCinemaScene } from '../app/renderer/cinema-scenes.js';
+import { buildCinemaScene, CINEMA_SCENE_MODES } from '../app/renderer/cinema-scenes.js';
 import { SonoraWebGLEngine } from '../app/renderer/webgl-engine.js';
 import { SonyDeckRenderer } from '../app/renderer/sony-decks.js';
 import { CarAudioDeckRenderer } from '../app/renderer/car-audio-decks.js';
 import { MasteringEqSuite } from '../app/renderer/mastering-eq-suite.js';
-import { PhotorealHifiSuite } from '../app/renderer/photoreal-hifi-suite.js';
 import { LabSpectrometerSuite } from '../app/renderer/lab-spectrometer-suite.js';
-import { StudioBenchmarkSuite } from '../app/renderer/studio-benchmark-suite.js';
 import {
   tileableFbm2D,
   tileableVoronoi2D,
@@ -455,10 +452,17 @@ test('Chaos Fuzzer: TransientQuantumDetector, AudioBallisticsDriver, and Unified
   assert.equal(badDrawArgs.length, 0, `Unified EQ emitted non-finite draw args: ${badDrawArgs.slice(0, 6).join(', ')}`);
 });
 
-test('Chaos Fuzzer: all 22 active cinema3d scene builders survive hostile audio & dispose cleanly', () => {
+test('Chaos Fuzzer: all 11 active cinema3d scene builders survive hostile audio & dispose cleanly', () => {
   const vectors = buildHostileAudioVectors();
   const activeCinema = ALL_PRESETS.filter((p) => p.tier === 'cinema3d');
-  assert.equal(activeCinema.length, 22, `Expected 22 active cinema3d presets, got ${activeCinema.length}`);
+  assert.equal(activeCinema.length, 11, `Expected 11 active cinema3d presets, got ${activeCinema.length}`);
+  const purgedModes = new Set(['cern-lhc', 'quantum-bloch', 'tesla-plasma', 'infinity-mirror', 'kinetic-chandelier', 'protrude-flow-ferro']);
+  for (const p of activeCinema) {
+    assert.ok(!purgedModes.has(p.cinemaMode) && !String(p.cinemaMode).startsWith('scope-'),
+      `Purged cinemaMode survived in active catalog: ${p.cinemaMode}`);
+    assert.ok(CINEMA_SCENE_MODES.includes(p.cinemaMode),
+      `Active cinemaMode missing from CINEMA_SCENE_MODES: ${p.cinemaMode}`);
+  }
   const lib = createMockCinemaLibrary();
   const driver = new AudioBallisticsDriver(SCALE_TIERS.TIER_2_ATMOSPHERIC);
 
@@ -598,7 +602,7 @@ test('Chaos Fuzzer: SonoraWebGLEngine passes zero NaN uniforms and never stalls 
   try {
     const eng = new SonoraWebGLEngine(hostEl, { offscreen: false });
     const activeWebgl = ALL_PRESETS.filter((p) => p.tier === 'webgl2');
-    assert.equal(activeWebgl.length, 15, `Expected 15 active webgl2 presets, got ${activeWebgl.length}`);
+    assert.equal(activeWebgl.length, 9, `Expected 9 active webgl2 presets, got ${activeWebgl.length}`);
     assert.equal(eng.mount(activeWebgl[0].shaderMode), true, 'Expected mock WebGL mount success');
     eng.active = true;
 
@@ -633,9 +637,10 @@ test('Chaos Fuzzer: SonoraWebGLEngine passes zero NaN uniforms and never stalls 
     `SonoraWebGLEngine sent non-finite uniforms: ${nonFiniteUniforms.slice(0, 8).join(', ')}`);
 });
 
-test('Chaos Fuzzer: all 31 active 2D hardware decks survive hostile audio with zero NaN draw coords', () => {
+test('Chaos Fuzzer: all 14 active 2D hardware decks survive hostile audio with zero NaN draw coords', () => {
   const activeHw = ALL_PRESETS.filter((p) => p.tier === 'hardware');
-  assert.equal(activeHw.length, 31, `Expected 31 active hardware presets, got ${activeHw.length}`);
+  assert.equal(activeHw.length, 14, `Expected 14 active hardware presets, got ${activeHw.length}`);
+  assert.ok(activeHw.some((p) => p.id === 'spec-rtsa-dpx'), 'Surviving spec-rtsa-dpx must remain active');
   const vectors = buildHostileAudioVectors();
   const badDrawArgs = [];
   const { makeCanvas } = createMockCanvasAndCtx(badDrawArgs);
@@ -648,9 +653,7 @@ test('Chaos Fuzzer: all 31 active 2D hardware decks survive hostile audio with z
     const sony = new SonyDeckRenderer();
     const car = new CarAudioDeckRenderer();
     const meq = new MasteringEqSuite();
-    const hifi8 = new PhotorealHifiSuite();
     const labSpec = new LabSpectrometerSuite();
-    const bench = new StudioBenchmarkSuite();
     const canvas = makeCanvas(1920, 1080);
     const ctx = canvas.getContext('2d');
     const eqGains = [0, 0, 0, 0, 0];
@@ -666,12 +669,8 @@ test('Chaos Fuzzer: all 31 active 2D hardware decks survive hostile audio with z
           car.render(ctx, 1920, 1080, m, vec, eqGains, eqFreqs, eqQs, 'Fuzz Test', 0.85, 0.01667, true);
         } else if (m.startsWith('meq-')) {
           meq.render(ctx, 1920, 1080, m, vec, 'Fuzz Test', 0.01667, eqGains, eqFreqs, eqQs);
-        } else if (m.startsWith('hifi8-')) {
-          hifi8.render(ctx, 1920, 1080, m, vec, 'Fuzz Test', 0.01667);
         } else if (m.startsWith('spec-')) {
           labSpec.render(ctx, 1920, 1080, m, vec, 'Fuzz Test', 0.01667);
-        } else if (m.startsWith('bench-')) {
-          bench.render(ctx, 1920, 1080, m, vec, 'Fuzz Test', 0.01667);
         } else {
           assert.fail(`Unhandled hardware deck prefix for preset ${p.id} (mode=${m})`);
         }
@@ -715,13 +714,18 @@ test('Seven Locked Codebase Invariants & Standalone/Chunk Bundle Gate', () => {
       `Invariant #2 violated: bare fwidth() found in ${rel}`);
   }
 
-  // Invariant #3: Exact catalog assembly
-  assert.equal(ALL_PRESETS.length, 575, `Expected 575 total presets, got ${ALL_PRESETS.length}`);
-  assert.equal(ALL_PRESETS.filter((p) => p.tier !== 'archive').length, 68);
-  assert.equal(ALL_PRESETS.filter((p) => p.tier === 'cinema3d').length, 22);
-  assert.equal(ALL_PRESETS.filter((p) => p.tier === 'webgl2').length, 15);
-  assert.equal(ALL_PRESETS.filter((p) => p.tier === 'hardware').length, 31);
-  assert.equal(ALL_PRESETS.filter((p) => p.tier === 'archive').length, 507);
+  // Invariant #3: Exact catalog assembly & CINEMA_SCENE_MODES parity
+  assert.equal(ALL_PRESETS.length, 526, `Expected 526 total presets, got ${ALL_PRESETS.length}`);
+  assert.equal(ALL_PRESETS.filter((p) => p.tier !== 'archive').length, 34);
+  assert.equal(ALL_PRESETS.filter((p) => p.tier === 'cinema3d').length, 11);
+  assert.equal(ALL_PRESETS.filter((p) => p.tier === 'webgl2').length, 9);
+  assert.equal(ALL_PRESETS.filter((p) => p.tier === 'hardware').length, 14);
+  assert.equal(ALL_PRESETS.filter((p) => p.tier === 'archive').length, 492);
+  assert.equal(CINEMA_SCENE_MODES.length, 11, `Expected 11 CINEMA_SCENE_MODES, got ${CINEMA_SCENE_MODES.length}`);
+  for (const purged of ['cern-lhc', 'quantum-bloch', 'tesla-plasma', 'infinity-mirror', 'kinetic-chandelier', 'protrude-flow-ferro']) {
+    assert.ok(!CINEMA_SCENE_MODES.includes(purged), `Purged mode ${purged} must not remain in CINEMA_SCENE_MODES`);
+  }
+  assert.ok(CINEMA_SCENE_MODES.every((m) => !m.startsWith('scope-')), 'No scope-* modes may remain in CINEMA_SCENE_MODES');
 
   // Invariant #4: Archived module exports stay intact
   assert.equal(typeof tileableFbm2D, 'function');
@@ -731,15 +735,13 @@ test('Seven Locked Codebase Invariants & Standalone/Chunk Bundle Gate', () => {
   assert.ok(MONORAIL_SPEC && typeof computeMonorailTrainKinematics === 'function');
   assert.ok(ORBITAL_CUPOLA_SPEC && typeof computeOrbitalAudioDrive === 'function');
 
-  // Bundle gate: valid gzip payload (syntax-checked) + 3 syntax-valid archive chunks
+  // Bundle gate: uncompressed native HTML + 3 syntax-valid archive chunks (zero byte-size caps)
   const standalonePath = path.join(ROOT, 'sonora-standalone.html');
   assert.ok(fs.existsSync(standalonePath), 'sonora-standalone.html missing');
   const html = fs.readFileSync(standalonePath, 'utf8');
-  const gzMatch = html.match(/<script\b(?=[^>]*\bid=["']sonora-gz-payload["'])(?=[^>]*\btype=["']text\/plain["'])[^>]*>([\s\S]*?)<\/script>/i);
-  assert.ok(gzMatch, 'sonora-standalone.html missing #sonora-gz-payload');
-  const inflated = zlib.gunzipSync(Buffer.from(gzMatch[1].replace(/\s+/g, ''), 'base64')).toString('utf8');
-  assert.ok(inflated.length > 500_000, `Unexpectedly small gunzipped payload: ${inflated.length}`);
-  new vm.Script(inflated, { filename: 'sonora-standalone-payload.js' });
+  assert.ok(!html.includes('sonora-gz-payload'), 'sonora-standalone.html must not contain #sonora-gz-payload');
+  assert.ok(html.includes('<style>'), 'sonora-standalone.html missing inline <style>');
+  assert.ok(html.includes('window.__SONORA_BOOT_READY__'), 'sonora-standalone.html missing window.__SONORA_BOOT_READY__');
 
   for (const chunkName of [
     'sonora-archive-webgl.js',

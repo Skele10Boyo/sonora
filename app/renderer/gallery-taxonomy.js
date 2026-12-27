@@ -12,27 +12,27 @@ export const GALLERY_REALMS = [
     suites: [
       {
         id: 'Cinema 3D Showcase',
-        desc: 'High-speed Three.js HDR kinetic instruments, volumetric laser rigs, reference CRT oscilloscopes & Sony direct-drive turntable',
+        desc: 'High-speed Three.js HDR kinetic instruments, volumetric laser rigs, wave caustics & Sony direct-drive turntable',
         accent: '#ff7838',
       },
       {
         id: 'Studio Benchmark Suite',
-        desc: 'Photorealistic 1:1 studio reference decks, vacuum-tube rigs & vector horizon highway visualizer',
+        desc: 'Photorealistic 1:1 studio reference decks & vector horizon highway visualizer',
         accent: '#f5b041',
       },
       {
         id: 'Optical Matrix & Diffuser Light',
-        desc: '5K volumetric dot-matrix, hexagonal micro-dome & prismatic fluted glass diffuser shaders',
+        desc: '5K volumetric dot-matrix, moire interference & prismatic fluted glass diffuser shaders',
         accent: '#c084fc',
       },
       {
         id: 'Topographical Atlas',
-        desc: 'High-velocity tactical vector relief, sonar bathymetry & seismic shockwave pulse shaders',
+        desc: 'High-velocity tactical vector relief & contour horizon shaders',
         accent: '#d9b982',
       },
       {
         id: 'Spectrometers & Lab Instruments',
-        desc: 'Reference RF DPX, 110 GHz eye-diagram, VNA Smith chart & analog CRT lab instruments',
+        desc: 'Reference RF DPX, 110 GHz eye-diagram & VNA Smith chart lab instruments',
         accent: '#22d3ee',
       },
       {
@@ -60,7 +60,7 @@ export const GALLERY_REALMS = [
     suites: [
       {
         id: '3D Worlds',
-        desc: 'On-demand WebGL sanctuaries, orbital observatories, physics scenes & live GLSL studio',
+        desc: 'On-demand WebGL sanctuaries, orbital observatories & procedural physics shaders',
         accent: '#818cf8',
       },
       {
@@ -310,7 +310,6 @@ export const GALLERY_REALMS = [
 // Explicit cross-engine companion presets so browsing a thematic suite also surfaces its active 3D/reference counterpart
 const CROSS_CATEGORY_IDS = {
   'Synthwave & Arcade': new Set(['bench-neon-highway']),
-  'Flagship Hi-Fi Decks': new Set(['bench-chrome-cassette', 'bench-quad-tubes']),
   'Quantum & Cosmos': new Set(['cin3d-supernova-pulsar']),
   'Astrophysics & Space': new Set(['cin3d-supernova-pulsar']),
 };

@@ -30,7 +30,7 @@ test('DIRECTORY_MODES exposes all 5 new concepts plus Classic Atlas and validate
   assert.equal(normalizeDirectoryMode('nonexistent'), DEFAULT_DIRECTORY_MODE);
 });
 
-test('buildDirectoryIndex classifies 100% of 487 presets into valid nebulae, color families, and bounded XY axes', () => {
+test('buildDirectoryIndex classifies 100% of 526 presets into valid nebulae, color families, and bounded XY axes', () => {
   assert.equal(INDEX.items.length, ALL_PRESETS.length);
   const nebulaIds = new Set(CONSTELLATION_NEBULAE.map((n) => n.id));
   const validColors = new Set(['amber', 'cyan', 'emerald', 'crimson', 'mono']);
@@ -75,7 +75,12 @@ test('Cinema Vault shelves anchor on Cinema 3D & Studio first with zero archive 
   for (const shelf of CINEMA_SHELVES) {
     if (shelf.id === 'archive') continue;
     const items = getCinemaShelfPresets(INDEX.items, shelf.id, '', { includeArchive: false });
-    assert.ok(items.length > 0, `Cinema shelf ${shelf.id} should not be empty`);
+    if (shelf.id === 'worlds3d') {
+      // All surviving active cinema3d & webgl2 presets belong to the 'featured' realm; worlds3d realm presets are archived
+      assert.equal(items.length, 0, 'Cinema shelf worlds3d should be empty while all worlds3d realm presets are archived');
+    } else {
+      assert.ok(items.length > 0, `Cinema shelf ${shelf.id} should not be empty`);
+    }
     assert.ok(items.every((m) => m.tier !== 'archive'), `Cinema shelf ${shelf.id} leaked archive preset`);
   }
   const studioShelf = getCinemaShelfPresets(INDEX.items, 'studio', '', { includeArchive: false });
@@ -129,8 +134,9 @@ test('Editorial Contact Sheet leads with Studio & Hardware Decks and keeps Class
 
   const hwChapters = buildEditorialChapters(INDEX.items, 'hardware', '', { includeArchive: false });
   assert.ok(hwChapters.length > 0);
-  assert.equal(hwChapters[0].title, 'Reference CRT Oscilloscopes · 3D HDR');
-  assert.equal(hwChapters[0].items.length, 5);
+  assert.equal(hwChapters[0].title, 'Reference Studio Decks · 3D HDR');
+  assert.equal(hwChapters[0].items.length, 1);
+  assert.equal(hwChapters[0].items[0].id, 'cin3d-sony-turntable');
   assert.ok(hwChapters.every((ch) => ch.items.every((m) => m.tier === 'hardware' || Boolean(m.preset.featuredInHardware))));
 
   const coveredSuites = new Set();

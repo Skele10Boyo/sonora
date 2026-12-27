@@ -68,18 +68,8 @@ check(volcanoArchive[0]?.id === 'cin3d-caldera-infrasound', `Archive Atlas searc
 
 for (const [query, expectedId] of [
   ['Supernova', 'cin3d-supernova-pulsar'],
-  ['2465B', 'scope-tek-2465b'],
-  ['Marantz 2130', 'scope-marantz-2130'],
-  ['McIntosh MPI-4', 'scope-mcintosh-mpi4'],
-  ['545B', 'scope-tek-545b'],
-  ['1720', 'scope-tek-1720'],
   ['turntable', 'cin3d-sony-turntable'],
-  ['CERN LHC', 'cin3d-cern-lhc'],
   ['Ferrofluid', 'cin3d-cymatic-ferrofluid-plate'],
-  ['Tesla Plasma', 'cin3d-tesla-plasma'],
-  ['Infinity Mirror', 'cin3d-infinity-mirror'],
-  ['Kinetic LED Chandelier', 'cin3d-kinetic-chandelier'],
-  ['Bloch Sphere', 'cin3d-quantum-bloch'],
   ['Curl Accelerator', 'cin3d-kinetic-curl-accelerator'],
   ['Cymatic Plate', 'cin3d-cymatic-ferrofluid-plate'],
   ['Deep Web Laser', 'cin3d-deepweb-laser-matrix'],
@@ -87,8 +77,8 @@ for (const [query, expectedId] of [
   ['Vector Horizon Highway', 'cin3d-vector-highway'],
   ['Wellenwanne', 'cin3d-wellenwanne-caustics'],
   ['XY Vector Lissajous', 'cin3d-xy-vector-oscilloscope'],
-  ['Protrude Flow', 'cin3d-protrude-flow-ferro'],
   ['Synchromy', 'cin3d-synchromy-light-organ'],
+  ['RSA5126B', 'spec-rtsa-dpx'],
 ]) {
   const hits = filterAndSortPresets(ALL_PRESETS, { category: 'All', search: query, includeArchive: false });
   check(hits[0]?.id === expectedId, `Atlas search "${query}" ranked ${hits[0]?.id} instead of ${expectedId}`);
@@ -108,75 +98,44 @@ if (fs.existsSync(queuePath)) {
     'docs/UPGRADE_QUEUE.json must contain exactly 25 ranked archive entries');
   check(Array.isArray(queueDoc.completedUpgrades) && queueDoc.completedUpgrades.filter((u) => u.batch === 'Batch 1').length === 5,
     'docs/UPGRADE_QUEUE.json must record all 5 Batch 1 upgrades as completed');
-  check(queueDoc.completedUpgrades.filter((u) => u.batch === 'Batch 4 (Upgrade Queue #1–#5)').length === 5,
-    'docs/UPGRADE_QUEUE.json must record all 5 Batch 4 upgrades as completed');
-  check(queueDoc.completedUpgrades.filter((u) => u.batch === 'Batch 5 (Upgrade Queue #1–#5)').length === 5,
-    'docs/UPGRADE_QUEUE.json must record all 5 Batch 5 upgrades as completed');
-  check(queueDoc.completedUpgrades.filter((u) => u.batch === 'Batch 6 (Upgrade Queue #1–#5)').length === 5,
-    'docs/UPGRADE_QUEUE.json must record all 5 Batch 6 upgrades as completed');
   check(queueDoc.completedUpgrades.filter((u) => u.batch === 'Kinetic Transformation (Track D)').length >= 4,
     'docs/UPGRADE_QUEUE.json must record Track D kinetic flagships as completed');
-  check(queueDoc.completedUpgrades.filter((u) => u.batch === 'Phase 4 Wave 3 (Sound-Art Kinetic Flagships)').length === 4,
-    'docs/UPGRADE_QUEUE.json must record all 4 Phase 4 Wave 3 sound-art kinetic flagships as completed');
   for (const entry of queueDoc.top25UpgradeQueue || []) {
     const p = ALL_PRESETS.find((x) => x.id === entry.id);
     check(Boolean(p && p.tier === 'archive'), `Upgrade queue entry ${entry.id} is not a valid archive preset`);
   }
 }
 
-// 5. Dual-Build Artifact Parity (server.mjs + sonora-standalone.html)
+// 5. Dual-Build Artifact Parity (server.mjs + clean uncompressed native sonora-standalone.html)
 const serverPath = path.join(rootDir, 'server.mjs');
 const bundlePath = path.join(rootDir, 'sonora-standalone.html');
 check(fs.existsSync(serverPath), 'Missing server.mjs');
 if (fs.existsSync(bundlePath)) {
   const html = fs.readFileSync(bundlePath, 'utf8');
-  const gzMatch = html.match(/<script\b(?=[^>]*\bid=["']sonora-gz-payload["'])(?=[^>]*\btype=["']text\/plain["'])[^>]*>([\s\S]*?)<\/script>/i);
-  let inspectSrc = html;
-  if (gzMatch) {
-    check(html.includes('window.__SONORA_BOOT_READY__'), 'sonora-standalone.html missing window.__SONORA_BOOT_READY__ in gzipped wrapper');
-    check(html.includes('DecompressionStream'), 'sonora-standalone.html missing DecompressionStream bootstrap in gzipped wrapper');
-    const b64 = gzMatch[1].replace(/\s+/g, '');
-    try {
-      inspectSrc = zlib.gunzipSync(Buffer.from(b64, 'base64')).toString('utf8');
-    } catch (err) {
-      check(false, `sonora-standalone.html failed to decompress #sonora-gz-payload: ${err.message}`);
-      inspectSrc = '';
-    }
-  }
+  check(!html.includes('sonora-gz-payload'), 'sonora-standalone.html must NOT use Base64 gzip payload wrapping');
+  check(!html.includes('DecompressionStream'), 'sonora-standalone.html must NOT use DecompressionStream wrapping');
+  check(html.includes('<style>') && html.includes('window.__SONORA_BOOT_READY__'), 'sonora-standalone.html must inline native <style> and boot readiness promise');
 
-  if (inspectSrc) {
-    const hasBareThree = /^\s*import\s+[^;\n]*from\s+['"]three(?:\/addons\/[^'"]+)?['"]/m.test(inspectSrc);
-    check(!hasBareThree, 'sonora-standalone.html contains unresolved bare "three" specifier');
-    for (const flagId of [
-      'cin3d-supernova-pulsar',
-      'scope-tek-2465b',
-      'scope-marantz-2130',
-      'scope-mcintosh-mpi4',
-      'scope-tek-545b',
-      'scope-tek-1720',
-      'cin3d-sony-turntable',
-      'cin3d-cern-lhc',
-      'cin3d-ferrofluid-crown',
-      'cin3d-tesla-plasma',
-      'cin3d-infinity-mirror',
-      'cin3d-kinetic-chandelier',
-      'cin3d-quantum-bloch',
-      'cin3d-kinetic-curl-accelerator',
-      'cin3d-cymatic-ferrofluid-plate',
-      'cin3d-deepweb-laser-matrix',
-      'cin3d-ikeda-acoustic-pyro',
-      'cin3d-vector-highway',
-      'cin3d-wellenwanne-caustics',
-      'cin3d-xy-vector-oscilloscope',
-      'cin3d-protrude-flow-ferro',
-      'cin3d-synchromy-light-organ',
-    ]) {
-      check(inspectSrc.includes(flagId), `sonora-standalone.html missing active Cinema 3D preset ${flagId}`);
-    }
-    check(inspectSrc.includes('NavierStokesSolver'), 'sonora-standalone.html missing GPU NavierStokesSolver');
-    check(inspectSrc.includes('CrtBeamEngine'), 'sonora-standalone.html missing GPU CrtBeamEngine');
-    check(inspectSrc.includes('renderDeterministicFrame'), 'sonora-standalone.html missing deterministic harness');
+  const hasBareThree = /^\s*import\s+[^;\n]*from\s+['"]three(?:\/addons\/[^'"]+)?['"]/m.test(html);
+  check(!hasBareThree, 'sonora-standalone.html contains unresolved bare "three" specifier');
+  for (const flagId of [
+    'cin3d-supernova-pulsar',
+    'cin3d-sony-turntable',
+    'cin3d-ferrofluid-crown',
+    'cin3d-kinetic-curl-accelerator',
+    'cin3d-cymatic-ferrofluid-plate',
+    'cin3d-deepweb-laser-matrix',
+    'cin3d-ikeda-acoustic-pyro',
+    'cin3d-vector-highway',
+    'cin3d-wellenwanne-caustics',
+    'cin3d-xy-vector-oscilloscope',
+    'cin3d-synchromy-light-organ',
+    'spec-rtsa-dpx',
+  ]) {
+    check(html.includes(flagId), `sonora-standalone.html missing active flagship preset ${flagId}`);
   }
+  check(html.includes('NavierStokesSolver'), 'sonora-standalone.html missing GPU NavierStokesSolver');
+  check(html.includes('renderDeterministicFrame'), 'sonora-standalone.html missing deterministic harness');
 
   for (const chunkName of [
     'sonora-archive-webgl.js',

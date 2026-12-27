@@ -1,41 +1,41 @@
 {
   "generatedAt": "2026-12-25",
-  "totalPresets": 575,
+  "totalPresets": 526,
   "tiers": {
     "cinema3d": {
-      "count": 22,
+      "count": 11,
       "badge": "3D HDR",
-      "avgQualityScore": 9.84,
+      "avgQualityScore": 9.86,
       "suiteCount": 1
     },
     "webgl2": {
-      "count": 15,
+      "count": 9,
       "badge": "GLSL 5K",
-      "avgQualityScore": 9.09,
-      "suiteCount": 4
+      "avgQualityScore": 9.16,
+      "suiteCount": 3
     },
     "hardware": {
-      "count": 31,
+      "count": 14,
       "badge": "DECK",
-      "avgQualityScore": 9.11,
-      "suiteCount": 6
+      "avgQualityScore": 9.08,
+      "suiteCount": 4
     },
     "archive": {
-      "count": 507,
+      "count": 492,
       "badge": "CLASSIC 2D",
-      "avgQualityScore": 6.36,
+      "avgQualityScore": 6.37,
       "suiteCount": 49
     }
   },
-  "studioDefaultCount": 37,
-  "activeNonArchiveCount": 68,
+  "studioDefaultCount": 20,
+  "activeNonArchiveCount": 34,
   "demotedCinemaCount": 28,
-  "demotedWebglCount": 146,
-  "demotedHardwareCount": 133,
+  "demotedWebglCount": 143,
+  "demotedHardwareCount": 128,
   "physicalScaleTiers": {
-    "1": 136,
-    "2": 148,
-    "3": 291
+    "1": 126,
+    "2": 144,
+    "3": 256
   },
   "supersededRedirects": {
     "geo-volcano-tremor": "cin3d-caldera-infrasound",
@@ -63,18 +63,13 @@
     "cine-venice": "cin3d-venice-canal",
     "qcos-cosmicweb": "cin3d-cosmic-web",
     "qcos-ligo": "cin3d-ligo-chirp",
-    "qcos-cern": "cin3d-cern-lhc",
     "phen-blackhole-lensing": "cin3d-gargantua-accretion",
     "phen-ferrofluid": "cin3d-ferrofluid-crown",
-    "phen-tesla-plasma": "cin3d-tesla-plasma",
     "lit8-anamorphic": "cin3d-anamorphic-rig",
     "qcos-bec": "cin3d-bose-einstein",
     "lit8-rosewindow": "cin3d-cathedral-rose",
     "lit8-holostage": "cin3d-holographic-stage",
-    "lit8-infinity": "cin3d-infinity-mirror",
-    "lit8-chandelier": "cin3d-kinetic-chandelier",
     "lit8-neontubes": "cin3d-neon-gallery",
-    "qcos-bloch": "cin3d-quantum-bloch",
     "lit8-fogmatrix": "cin3d-fog-matrix",
     "phen-schlieren-shock": "cin3d-schlieren-mach",
     "phen-murmuration": "cin3d-starling-murmuration",
@@ -140,15 +135,6 @@
     },
     {
       "batch": "Batch 6 (Upgrade Queue #1–#5)",
-      "queueSlot": 1,
-      "legacyId": "qcos-bloch",
-      "cinema3dId": "cin3d-quantum-bloch",
-      "status": "completed",
-      "name": "Quantum Bloch Sphere",
-      "qualityScore": 9.8
-    },
-    {
-      "batch": "Batch 6 (Upgrade Queue #1–#5)",
       "queueSlot": 2,
       "legacyId": "lit8-fogmatrix",
       "cinema3dId": "cin3d-fog-matrix",
@@ -203,24 +189,6 @@
     },
     {
       "batch": "Batch 5 (Upgrade Queue #1–#5)",
-      "queueSlot": 3,
-      "legacyId": "lit8-infinity",
-      "cinema3dId": "cin3d-infinity-mirror",
-      "status": "completed",
-      "name": "Infinity Mirror Room",
-      "qualityScore": 9.8
-    },
-    {
-      "batch": "Batch 5 (Upgrade Queue #1–#5)",
-      "queueSlot": 4,
-      "legacyId": "lit8-chandelier",
-      "cinema3dId": "cin3d-kinetic-chandelier",
-      "status": "completed",
-      "name": "Kinetic LED Chandelier",
-      "qualityScore": 9.8
-    },
-    {
-      "batch": "Batch 5 (Upgrade Queue #1–#5)",
       "queueSlot": 5,
       "legacyId": "lit8-neontubes",
       "cinema3dId": "cin3d-neon-gallery",
@@ -244,15 +212,6 @@
       "cinema3dId": "cin3d-ferrofluid-crown",
       "status": "completed",
       "name": "Magnetic Ferrofluid Crown",
-      "qualityScore": 9.8
-    },
-    {
-      "batch": "Batch 4 (Upgrade Queue #1–#5)",
-      "queueSlot": 3,
-      "legacyId": "phen-tesla-plasma",
-      "cinema3dId": "cin3d-tesla-plasma",
-      "status": "completed",
-      "name": "High-Voltage Tesla Plasma Sphere",
       "qualityScore": 9.8
     },
     {
@@ -310,15 +269,6 @@
       "qualityScore": 7.2
     },
     {
-      "batch": "Batch 3 (Upgrade Queue #1–#5)",
-      "queueSlot": 5,
-      "legacyId": "qcos-cern",
-      "cinema3dId": "cin3d-cern-lhc",
-      "status": "completed",
-      "name": "CERN LHC Collision",
-      "qualityScore": 9.8
-    },
-    {
       "batch": "Live Audit Pass 2",
       "queueSlot": 1,
       "legacyId": "bench-vinyl-platter",
@@ -362,51 +312,6 @@
       "status": "completed",
       "name": "Hydrothermal Vents & Deep-Sea Jellyfish",
       "qualityScore": 7.2
-    },
-    {
-      "batch": "Batch 2 (Reference CRT Oscilloscopes)",
-      "queueSlot": 1,
-      "legacyId": null,
-      "cinema3dId": "scope-tek-2465b",
-      "status": "completed",
-      "name": "Tektronix 2465B — 400 MHz Analog Lab Legend",
-      "qualityScore": 9.8
-    },
-    {
-      "batch": "Batch 2 (Reference CRT Oscilloscopes)",
-      "queueSlot": 2,
-      "legacyId": null,
-      "cinema3dId": "scope-marantz-2130",
-      "status": "completed",
-      "name": "Marantz 2130 / 4400 — Golden-Era Hi-Fi Gyro-Touch Scope",
-      "qualityScore": 9.8
-    },
-    {
-      "batch": "Batch 2 (Reference CRT Oscilloscopes)",
-      "queueSlot": 3,
-      "legacyId": null,
-      "cinema3dId": "scope-mcintosh-mpi4",
-      "status": "completed",
-      "name": "McIntosh MPI-4 — Black-Glass Audiophile Indicator",
-      "qualityScore": 9.8
-    },
-    {
-      "batch": "Batch 2 (Reference CRT Oscilloscopes)",
-      "queueSlot": 4,
-      "legacyId": null,
-      "cinema3dId": "scope-tek-545b",
-      "status": "completed",
-      "name": "Tektronix 545B — 1960s Vacuum-Tube Dual-Phosphor Titan",
-      "qualityScore": 9.8
-    },
-    {
-      "batch": "Batch 2 (Reference CRT Oscilloscopes)",
-      "queueSlot": 5,
-      "legacyId": null,
-      "cinema3dId": "scope-tek-1720",
-      "status": "completed",
-      "name": "Tektronix 1720 — Studio Broadcast Vectorscope",
-      "qualityScore": 9.8
     },
     {
       "batch": "Batch 2 (Fluid CFD)",
@@ -523,15 +428,6 @@
       "cinema3dId": "cin3d-xy-vector-oscilloscope",
       "status": "completed",
       "name": "XY Vector Lissajous Beam",
-      "qualityScore": 9.9
-    },
-    {
-      "batch": "Phase 4 Wave 3 (Sound-Art Kinetic Flagships)",
-      "queueSlot": 3,
-      "legacyId": null,
-      "cinema3dId": "cin3d-protrude-flow-ferro",
-      "status": "completed",
-      "name": "Protrude, Flow Ferrofluid Towers",
       "qualityScore": 9.9
     },
     {

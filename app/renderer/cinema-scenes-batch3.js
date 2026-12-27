@@ -2826,8 +2826,3 @@ export function buildLigoChirpScene(scene, library, options = {}) {
     },
   };
 }
-
-// ============================================================================
-// 5. CERN LHC COLLISION (Active builder hosted in cinema-scenes-active-legacy.js)
-// ============================================================================
-export { buildCernLhcScene } from './cinema-scenes-active-legacy.js';

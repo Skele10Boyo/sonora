@@ -81,7 +81,7 @@
           <span class="pill-label">Visuals</span>
         </button>
 
-        <button class="action-pill" id="btnStudioConsole" title="5-Band Parametric EQ &amp; Mastering Rack (Shift+E)">
+        <button class="action-pill" id="btnStudioConsole" title="Mastering EQ &amp; DSP Rack (Shift+E)">
           <span>EQ</span>
         </button>
 
@@ -241,16 +241,16 @@
         <section id="tuningConsole" class="tuning-console hidden" aria-label="Parametric EQ and Mastering Rack">
           <div class="tc-head">
             <div class="tc-title-row">
-              <strong>Parametric EQ &amp; Mastering Rack</strong>
-              <span class="tc-sub mono" id="tcDspBadge">AudioWorklet · Rust SIMD128 · 4× True Peak</span>
+              <strong>Mastering EQ &amp; DSP Rack</strong>
+              <span class="tc-sub mono" id="tcDspBadge">AudioWorklet · Float64 10+4 EQ · -0.2 dBTP</span>
             </div>
             <div class="tc-actions">
               <div class="pill-grid" id="tcChainSnapshots" title="Recall or Shift+Click to delete custom chains"></div>
               <button class="ghost-btn sm" id="btnSaveChainSnap" title="Save current EQ &amp; DSP chain">+ Save Chain</button>
-              <button class="dsp-btn" id="btnDBFB" title="58 Hz Resonant Sub-Bass Contour (+5.5 dB)">Bass +</button>
+              <button class="dsp-btn" id="btnDBFB" title="Sony DBFB Dynamic Bass Synthesis (~62 Hz shelf + even-harmonic punch)">DBFB</button>
               <button class="dsp-btn" id="btnDSEE" title="10.5 kHz Harmonic Air Shelf (+3.8 dB)">Air +</button>
               <button class="dsp-btn" id="btnAutoMakeup" title="Auto-Makeup Slam: boosts signal into Limiter Ceiling so threshold drag audibly drives density &amp; punch">Slam +</button>
-              <button class="dsp-btn" id="btnTcBypass" title="Instant Master A/B Dry Compare (A)">A/B Dry</button>
+              <button class="dsp-btn" id="btnTcBypass" title="Instant Delay-Matched Master A/B Dry Compare (A)">A/B Dry</button>
               <button class="icon-btn sm" id="btnCloseTuning" data-icon="close" aria-label="Close EQ and DSP rack"></button>
             </div>
           </div>
@@ -258,19 +258,28 @@
           <div class="tc-grid">
             <div class="tc-card tc-eq-card">
               <div class="tc-card-head">
-                <span class="section-title" style="margin:0">5-Band Parametric &amp; Limiter</span>
-                <span class="mono muted" id="tcActiveBandReadout">Drag nodes: Freq × Gain · Drag red line: Limiter · Wheel: Q</span>
+                <div class="tc-eq-tabs" role="tablist" aria-label="EQ Bank Mode">
+                  <button type="button" class="mini-pill active" id="btnTcTabEq5" data-eqtab="eq5" role="tab" aria-selected="true">5-Band Interactive</button>
+                  <button type="button" class="mini-pill" id="btnTcTabGeq10" data-eqtab="geq10" role="tab" aria-selected="false">10-Band ISO</button>
+                  <button type="button" class="mini-pill" id="btnTcTabPeq4" data-eqtab="peq4" role="tab" aria-selected="false">4-Band Master</button>
+                </div>
+                <span class="mono muted" id="tcActiveBandReadout">Drag nodes: Freq × Gain · Red line: Limiter · Wheel: Q</span>
               </div>
               <canvas id="tcEqCanvas" width="460" height="124"></canvas>
+              <div id="tcGeq10Grid" class="tc-geq-grid hidden" aria-label="10-Band ISO Graphic EQ"></div>
+              <div id="tcPeq4Grid" class="tc-peq-grid hidden" aria-label="4-Band Parametric Mastering EQ"></div>
             </div>
 
             <div class="tc-card">
-              <div class="section-title">Acoustic Space &amp; Stereo Echo</div>
+              <div class="tc-card-head">
+                <span class="section-title" style="margin:0">Acoustic Space &amp; Echo</span>
+                <button type="button" class="ghost-btn sm" id="btnOpenSfConsole" title="Open dedicated Soundfield Console (Shift+C)">Console…</button>
+              </div>
               <div class="pill-grid" id="tcSfPills" style="margin-bottom:8px"></div>
               <div class="tc-mini-slider">
-                <span>Space Mix</span>
-                <input class="studio-range" type="range" id="tcSfMix" min="0" max="1" step="0.01" value="0.32">
-                <em class="mono" id="tcSfMixVal">32%</em>
+                <span>Wet / Dry</span>
+                <input class="studio-range" type="range" id="tcSfMix" min="0" max="1" step="0.01" value="0.42">
+                <em class="mono" id="tcSfMixVal">42%</em>
               </div>
               <div class="tc-mini-slider">
                 <span>Room Size</span>
@@ -290,7 +299,12 @@
             </div>
 
             <div class="tc-card">
-              <div class="section-title">Tape Harmonics, M/S Width &amp; Limiter</div>
+              <div class="section-title">DBFB, Tape, M/S Width &amp; Limiter</div>
+              <div class="tc-mini-slider">
+                <span>DBFB Punch</span>
+                <input class="studio-range" type="range" id="tcDbfbAmount" min="0" max="1" step="0.02" value="0.75">
+                <em class="mono" id="tcDbfbAmountVal">75%</em>
+              </div>
               <div class="tc-mini-slider">
                 <span>Tape Drive</span>
                 <input class="studio-range" type="range" id="tcTapeDrive" min="0" max="1" step="0.01" value="0">
@@ -298,12 +312,12 @@
               </div>
               <div class="tc-mini-slider">
                 <span>M/S Width</span>
-                <input class="studio-range" type="range" id="tcStereoWidth" min="0" max="2" step="0.02" value="1">
+                <input class="studio-range" type="range" id="tcStereoWidth" min="0" max="1.8" step="0.02" value="1">
                 <em class="mono" id="tcWidthVal">100%</em>
               </div>
               <div class="tc-mini-slider">
                 <span>Ceiling</span>
-                <input class="studio-range" type="range" id="tcCeiling" min="-36" max="0" step="0.5" value="-1.5">
+                <input class="studio-range" type="range" id="tcCeiling" min="-36" max="-0.2" step="0.2" value="-1.5">
                 <em class="mono" id="tcCeilingVal">-1.5dB</em>
               </div>
               <div class="tc-gr-row mono">
@@ -320,6 +334,44 @@
                 <button type="button" class="tc-r128-rst" id="btnResetLoudness" title="Reset Integrated LUFS, LRA &amp; True Peak">RST</button>
               </div>
             </div>
+          </div>
+        </section>
+
+        <!-- Dedicated Shift+C True-Stereo Soundfield Console -->
+        <section id="soundfieldConsole" class="soundfield-console hidden" aria-label="True-Stereo Soundfield Console">
+          <div class="sfc-head">
+            <div class="tc-title-row">
+              <strong>True-Stereo Soundfield Console</strong>
+              <span class="tc-sub mono">4-Ch Matrix · 0.35/0.52 Hz Chorus</span>
+            </div>
+            <button type="button" class="icon-btn sm" id="btnCloseSoundfieldConsole" data-icon="close" aria-label="Close Soundfield Console"></button>
+          </div>
+          <div class="pill-grid" id="sfcModePills"></div>
+          <p class="sfc-desc" id="sfcModeDesc">Bit-clean uncolored dry studio reference</p>
+          <div class="tc-mini-slider">
+            <span>Decay Scale</span>
+            <input class="studio-range" type="range" id="sfcDecayScale" min="0.4" max="1.6" step="0.02" value="1.0">
+            <em class="mono" id="sfcDecayScaleVal">1.00×</em>
+          </div>
+          <div class="tc-mini-slider">
+            <span>Pre-Delay</span>
+            <input class="studio-range" type="range" id="sfcPreDelay" min="0" max="160" step="1" value="26">
+            <em class="mono" id="sfcPreDelayVal">26ms</em>
+          </div>
+          <div class="tc-mini-slider">
+            <span>Early / Late</span>
+            <input class="studio-range" type="range" id="sfcEarlyLate" min="0" max="1" step="0.02" value="0.52">
+            <em class="mono" id="sfcEarlyLateVal">52%</em>
+          </div>
+          <div class="tc-mini-slider">
+            <span>HF Damping</span>
+            <input class="studio-range" type="range" id="sfcHfDamping" min="0" max="1" step="0.02" value="0.48">
+            <em class="mono" id="sfcHfDampingVal">48%</em>
+          </div>
+          <div class="tc-mini-slider">
+            <span>Wet / Dry</span>
+            <input class="studio-range" type="range" id="sfcWetMix" min="0" max="1" step="0.01" value="0.42">
+            <em class="mono" id="sfcWetMixVal">42%</em>
           </div>
         </section>
       </main>
@@ -664,7 +716,7 @@
             <div class="atlas-brand-row">
               <span class="atlas-sidebar-title">Visuals Atlas</span>
               <div class="atlas-brand-actions">
-                <span class="atlas-total-num mono" id="atlasTotalCount">68</span>
+                <span class="atlas-total-num mono" id="atlasTotalCount">34</span>
                 <button type="button" class="icon-btn sm atlas-sidebar-close-btn" id="btnCloseAtlasNav" aria-label="Close suites menu" title="Close suites menu">×</button>
               </div>
             </div>
@@ -689,9 +741,9 @@
                 <div class="atlas-title-stack">
                   <div class="atlas-title-row">
                     <h2 id="atlasViewTitle">Suite Directory</h2>
-                    <span class="atlas-count-num mono" id="galleryCountBadge">68 visuals</span>
+                    <span class="atlas-count-num mono" id="galleryCountBadge">34 visuals</span>
                   </div>
-                  <p class="atlas-suite-desc" id="atlasViewDesc">Browse Cinema 3D HDR flagships, precision 5K shaders, and reference hardware decks.</p>
+                  <p class="atlas-suite-desc" id="atlasViewDesc">Browse 11 Cinema 3D HDR flagships, 9 precision 5K shaders, and 14 reference hardware decks (526 total with archive).</p>
                 </div>
               </div>
               <div class="atlas-head-chrome">
@@ -708,13 +760,13 @@
               </div>
 
               <div class="pill-grid" id="engineFilterPills" title="Filter by catalog tier">
-                <button type="button" class="mini-pill active" data-tier="all" data-eng="all">All</button>
-                <button type="button" class="mini-pill" data-tier="cinema3d" data-eng="webgl">3D HDR</button>
-                <button type="button" class="mini-pill" data-tier="webgl2" data-eng="webgl">GLSL 5K</button>
-                <button type="button" class="mini-pill" data-tier="hardware" data-eng="canvas">Decks</button>
+                <button type="button" class="mini-pill active" data-tier="all" data-eng="all">All (34)</button>
+                <button type="button" class="mini-pill" data-tier="cinema3d" data-eng="webgl">3D HDR (11)</button>
+                <button type="button" class="mini-pill" data-tier="webgl2" data-eng="webgl">GLSL 5K (9)</button>
+                <button type="button" class="mini-pill" data-tier="hardware" data-eng="canvas">Decks (14)</button>
               </div>
 
-              <button type="button" class="ghost-btn sm dm-archive-toggle" id="btnAtlasArchiveToggle" aria-pressed="false" title="Show or hide legacy Classic 2D Archive presets">Classic 2D Archive (507)</button>
+              <button type="button" class="ghost-btn sm dm-archive-toggle" id="btnAtlasArchiveToggle" aria-pressed="false" title="Show or hide legacy Classic 2D Archive presets">Classic 2D Archive (492)</button>
 
               <select id="presetSortSelect" class="atlas-select" aria-label="Sort visuals" title="Sort order">
                 <option value="curated">Curated</option>
@@ -755,35 +807,25 @@
           <div id="worldsToolbar" class="worlds-banner hidden">
             <div class="worlds-banner-text">
               <strong id="worldsStatusTitle">3D GPU Engine Dormant (0 MB VRAM)</strong>
-              <p id="worldsStatusSub">3D environments mount WebGL on demand and release 100% of GPU memory the instant you switch back to any 2D meter or hardware deck. Drag on stage to orbit camera; double-click to reset.</p>
+              <p id="worldsStatusSub">3D environments mount WebGL2 on demand and release 100% of GPU memory the instant you switch back to any 2D meter or hardware deck. Drag on stage to orbit camera; double-click to reset.</p>
             </div>
             <div class="worlds-banner-actions">
+              <select id="selWorldsRenderProfile" class="render-profile-select" aria-label="Render Profile">
+                <option value="reference-unleashed">Reference Unleashed · Native 5K · 4× MSAA · Ultra CFD</option>
+                <option value="ci-software">CI Software</option>
+              </select>
+              <label class="monitor-toggle" title="Optional dynamic resolution governor (Off by default for full unleashed fidelity)">
+                <input type="checkbox" id="chkWorldsAdaptiveGov">
+                <span>Adaptive Governor</span>
+              </label>
               <div class="pill-grid" id="glQualityPills" title="3D Render Scale (Cinema 3D · WebGL2)">
                 <span class="ctx-badge" aria-hidden="true">Cinema 3D · WebGL2</span>
                 <button type="button" class="mini-pill" data-q="1">1×</button>
                 <button type="button" class="mini-pill active" data-q="1.5">1.5× HQ</button>
                 <button type="button" class="mini-pill" data-q="2">2× 4K</button>
               </div>
-              <button type="button" class="ghost-btn sm" id="btnToggleShaderStudio">GLSL Studio</button>
               <button type="button" class="ghost-btn sm danger-ghost hidden" id="btnUnload3D">Unload 3D GPU</button>
             </div>
-          </div>
-
-          <!-- Collapsible Live Custom GLSL Fragment Shader Studio -->
-          <div id="shaderStudioWrap" class="shader-studio hidden">
-            <div class="shader-studio-head">
-              <div>
-                <strong>Live Audio-Reactive GLSL Shader Studio</strong>
-                <span class="choice-sub">Supports `fft(x)`, `wave(x)`, `uBass`, `uMid`, `uHigh`, `uTime`, `uCam` &amp; Shadertoy `mainImage()`</span>
-              </div>
-              <div class="sheet-tools">
-                <button type="button" class="ghost-btn sm" id="btnLoadGlslFile">Import .glsl</button>
-                <button type="button" class="ghost-btn sm" id="btnResetGlsl">Reset Template</button>
-                <button type="button" class="primary-pill sm-pill" id="btnCompileRunGlsl">Compile &amp; Run</button>
-              </div>
-            </div>
-            <textarea id="glslEditor" class="glsl-editor mono" spellcheck="false" aria-label="Custom GLSL fragment shader source"></textarea>
-            <div id="glslStatus" class="glsl-status mono">Ready — Ctrl+Enter to compile</div>
           </div>
 
           <div id="galleryGrid" class="gallery-grid"></div>
@@ -866,8 +908,8 @@
   <div id="dropZone" class="drop-zone" aria-hidden="true">
     <div class="drop-card">
       <span class="ico lg" data-icon="folder"></span>
-      <h3>Drop audio or .glsl shader files</h3>
-      <p>WAV, FLAC, MP3, M4A, OGG — or drop a .glsl / .frag shader to launch in 3D</p>
+      <h3>Drop audio files</h3>
+      <p>WAV, FLAC, MP3, M4A, OGG — instant playback through Sonora's 32-bit mastering rack</p>
     </div>
   </div>
 
@@ -892,7 +934,7 @@
       <div class="gpu-bench-row"><span>Timing</span><strong id="gpuHudTimingSource" class="gpu-bench-badge">—</strong></div>
     </div>
     <div class="gpu-bench-actions">
-      <button type="button" class="primary-pill sm-pill" id="btnGpuSweepRun">Run 68-Preset GPU Sweep</button>
+      <button type="button" class="primary-pill sm-pill" id="btnGpuSweepRun">Run 34-Preset GPU Sweep</button>
       <button type="button" class="ghost-btn sm" id="btnGpuSweepDownload" disabled>Download sonora-gpu-telemetry.json</button>
       <button type="button" class="ghost-btn sm" id="btnGpuExportCalibrated" title="Export learned hardware GPU calibration profile (compatible with ingest-gpu-telemetry.mjs)">Export Calibrated Profile</button>
     </div>
@@ -904,7 +946,6 @@
   <!-- Hidden File Inputs -->
   <input type="file" id="fileInput" accept="audio/*" multiple hidden>
   <input type="file" id="importInput" accept="application/json" hidden>
-  <input type="file" id="glslFileInput" accept=".glsl,.frag,.fs,.txt" hidden>
 
   <script type="importmap">
   {

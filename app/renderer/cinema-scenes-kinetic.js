@@ -722,11 +722,12 @@ export function buildKineticCurlAcceleratorScene(scene, library, options = {}) {
 
   const renderer = options.renderer || null;
   const isSoft = Boolean(options.isSoftwareGl);
-  const SIM_W = 512;
-  const SIM_H = 256;
-  const SIM_CAPACITY = SIM_W * SIM_H; // 131,072 GPU ping-pong particles
-  const DRAW_COUNT = isSoft ? 32768 : SIM_CAPACITY;
-  const INSTANCE_STRIDE = Math.max(1, Math.floor(SIM_CAPACITY / DRAW_COUNT));
+  const SIM_W = isSoft ? 128 : 1024;
+  const SIM_H = isSoft ? 128 : 512;
+  const SIM_SHIFT_Y = isSoft ? 7 : 10;
+  const SIM_CAPACITY = SIM_W * SIM_H; // 524,288 full / 16,384 soft GPU ping-pong particles
+  const DRAW_COUNT = SIM_CAPACITY;
+  const INSTANCE_STRIDE = 1;
 
   const floatCaps = detectFloatFluidSupport(renderer);
   const useFloatFbo = Boolean(renderer && options.hdrFloatSupported !== false && floatCaps.floatFbo);
@@ -909,36 +910,40 @@ export function buildKineticCurlAcceleratorScene(scene, library, options = {}) {
           float bandAmp = bSample.r;
           float bandTr = bSample.b;
 
-          // 1. Divergence-free 3D curl turbulence (dual octave for razor wispy ribbons!)
+          // 1. Divergence-free 3D curl turbulence (3-octave cascade for razor wispy filaments!)
           vec3 c1 = curlTurbulence(p * (0.95 + uMacroEnvelope * 0.28), uTime * 0.72);
-          vec3 c2 = curlTurbulence(p * 2.15 + vec3(4.3, -2.7, 1.9), uTime * 1.18) * 0.42;
-          vec3 curlForce = (c1 + c2) * (9.5 + uMacroEnvelope * 11.0 + bandAmp * 9.0 + bandTr * 18.0);
+          vec3 c2 = curlTurbulence(p * 2.15 + vec3(4.3, -2.7, 1.9), uTime * 1.18) * 0.36;
+          vec3 c3 = curlTurbulence(p * 4.35 + vec3(-2.1, 3.7, -4.4), uTime * 1.72) * 0.16;
+          vec3 curlForce = (c1 + c2 + c3) * (7.2 + uMacroEnvelope * 8.0 + bandAmp * 7.5 + bandTr * 14.0);
 
           // 2. Dual toroidal magnetic confinement keeps particles swirling around empty dark core
-          vec3 rVec = vec3(p.x * 0.58, p.y * 1.15, p.z * 0.95);
+          vec3 rVec = vec3(p.x * 0.58, p.y * 1.18, p.z * 0.95);
           float rLen = max(0.25, length(rVec));
-          float targetR = 4.2 + uPunchGroove * 1.45 + 0.65 * sin(uTime * 1.1 + atan(p.z, p.x) * 3.0);
+          float targetR = 4.35 + uPunchGroove * 1.15 + 0.55 * sin(uTime * 1.1 + atan(p.z, p.x) * 3.0);
           vec3 radDir = safeNormalize(rVec, vec3(1.0, 0.0, 0.0));
           float shellErr = rLen - targetR;
-          vec3 confine = -radDir * shellErr * (11.5 + uMacroEnvelope * 6.0);
+          vec3 confine = -radDir * shellErr * (22.5 + uMacroEnvelope * 8.0);
 
           // Swirl tangentially around panoramic X-Z accelerator ellipse
-          vec3 tangent = safeNormalize(vec3(-p.z * 2.2, sin(atan(p.z, p.x) * 2.0 + uTime * 0.6) * 1.8, p.x * 0.95), vec3(0.0, 0.0, 1.0));
-          vec3 accelDrive = tangent * (13.0 + bandAmp * 14.0 + bandTr * 16.0 + uPunchGroove * 12.0);
+          vec3 tangent = safeNormalize(vec3(-p.z * 2.2, sin(atan(p.z, p.x) * 2.0 + uTime * 0.6) * 1.6, p.x * 0.95), vec3(0.0, 0.0, 1.0));
+          vec3 accelDrive = tangent * (12.5 + bandAmp * 11.5 + bandTr * 13.0 + uPunchGroove * 10.0);
 
-          // Keep center dark-matter aperture clean & hollow
-          float innerCore = 1.0 - smoothstep(1.1, 3.0, length(p * vec3(0.7, 1.0, 1.0)));
-          vec3 coreRepel = safeNormalize(p, vec3(1.0, 0.0, 0.0)) * innerCore * 38.0;
+          // Keep center dark-matter aperture clean & hollow (cylindrical X-Y sightline + 3D core repel)
+          float innerCore = 1.0 - smoothstep(1.8, 3.9, length(p * vec3(0.75, 1.0, 0.85)));
+          float apertureCyl = 1.0 - smoothstep(1.9, 3.4, length(p.xy));
+          vec3 coreRepel = safeNormalize(p, vec3(1.0, 0.0, 0.0)) * innerCore * 64.0
+                         + safeNormalize(vec3(p.xy, 0.0), vec3(1.0, 0.0, 0.0)) * apertureCyl * 42.0;
 
-          // 3. Radial punchGroove & per-band transients64 shockwave shell implosion/explosion
-          float shellRadius = fract(uShockPhase) * 14.0;
-          float waveBand = exp(-sqr((rLen - shellRadius) * 0.85));
-          vec3 shockForce = radDir * (waveBand * (uPunchGroove * 34.0 + uFastTransient * 22.0 + bandTr * 26.0));
+          // 3. Per-band transients64 spherical shockwave shells + global punchGroove pulse
+          float shellRadius = fract(uShockPhase + bandU * 0.35) * 14.5;
+          float waveBand = exp(-sqr((rLen - shellRadius) * 0.92));
+          float globalShell = exp(-sqr((rLen - fract(uShockPhase) * 14.0) * 0.85));
+          vec3 shockForce = radDir * (globalShell * uPunchGroove * 16.0 + waveBand * (uFastTransient * 14.0 + bandTr * 20.0));
 
           // 4. Instantaneous per-band transients64 & fastTransient tangential spark bursts
-          float sparkMask = smoothstep(0.12, 0.88, max(uFastTransient * 0.75, bandTr * 1.15));
+          float sparkMask = smoothstep(0.18, 0.90, max(uFastTransient * 0.75, bandTr * 1.15));
           vec3 sparkDir = safeNormalize(cross(radDir, vec3(sin(float(tc.x)), 1.0, cos(float(tc.y)))), tangent);
-          vec3 sparkBurst = sparkDir * sparkMask * (24.0 + bandTr * 34.0);
+          vec3 sparkBurst = sparkDir * sparkMask * (11.0 + bandTr * 16.0);
 
           vec3 force = curlForce + confine + accelDrive + coreRepel + shockForce + sparkBurst;
           float drag = exp(-clamp(uDt, 0.002, 0.04) * (1.85 - uMacroEnvelope * 0.35));
@@ -1125,8 +1130,8 @@ export function buildKineticCurlAcceleratorScene(scene, library, options = {}) {
       void main() {
         vUv = uv;
         int rawIdx = int(float(gl_InstanceID) * uInstanceStride);
-        int ix = rawIdx & 511;
-        int iy = (rawIdx >> 9) & 255;
+        int ix = rawIdx & ${SIM_W - 1};
+        int iy = (rawIdx >> ${SIM_SHIFT_Y}) & ${SIM_H - 1};
 
         float fid = float(rawIdx);
         float h1 = hashId(fid * 0.17);
@@ -1165,12 +1170,12 @@ export function buildKineticCurlAcceleratorScene(scene, library, options = {}) {
         }
 
         float speed = length(vel);
-        vSpeedNorm = clamp(speed / 30.0, 0.0, 1.0);
+        vSpeedNorm = clamp((speed - 6.0) / 36.0, 0.0, 1.0);
         vLife = sin(age * 3.14159265);
         vSpark = clamp(max(uFastTransient * 0.75, bandTr * 1.05), 0.0, 1.0);
 
         vec3 velDir = safeNormalize(vel, vec3(1.0, 0.0, 0.0));
-        float streakLen = clamp(0.12 + speed * (0.032 + uFastTransient * 0.024 + bandTr * 0.036 + bandVal * 0.014), 0.10, 1.95);
+        float streakLen = clamp(0.10 + speed * (0.018 + uFastTransient * 0.014 + bandTr * 0.020 + bandVal * 0.008), 0.08, 0.92);
         // Stretch from tail (uv.y = 0) to head (uv.y = 1)
         vec3 head = worldPos;
         vec3 tail = worldPos - velDir * streakLen;
@@ -1188,9 +1193,9 @@ export function buildKineticCurlAcceleratorScene(scene, library, options = {}) {
         vec2 perp = segLen > 1e-5 ? vec2(-segDir.y, segDir.x) / segLen : vec2(0.0, 1.0);
 
         float aspectFix = max(0.5, uResolution.x / max(1.0, uResolution.y));
-        float worldW = (0.007 + 0.010 * vSpeedNorm + 0.010 * vSpark) * (0.70 + 0.55 * h2);
-        // Minimum crisp ~0.85px equivalent ribbon thickness so zero particles vanish/shimmer at 5K
-        float pxHalfW = max(worldW / max(0.35, clipPos.w * 0.25), (0.85 * uPixelRatio) / max(320.0, uResolution.y));
+        float worldW = (0.0045 + 0.0075 * vSpeedNorm + 0.0075 * vSpark) * (0.70 + 0.55 * h2);
+        // Minimum crisp ~0.55px equivalent ribbon thickness so zero particles vanish/shimmer at 5K
+        float pxHalfW = max(worldW / max(0.35, clipPos.w * 0.25), (0.55 * uPixelRatio) / max(320.0, uResolution.y));
         clipPos.xy += vec2(perp.x / aspectFix, perp.y) * (uv.x - 0.5) * 2.0 * pxHalfW * clipPos.w;
 
         gl_Position = clipPos;
@@ -1209,6 +1214,7 @@ export function buildKineticCurlAcceleratorScene(scene, library, options = {}) {
       uniform float uFastTransient;
       uniform float uInstanceStride;
       uniform float uStageRig;
+      uniform vec2 uResolution;
 
       ${GLSL3_SAFETY_HELPERS}
 
@@ -1251,20 +1257,26 @@ export function buildKineticCurlAcceleratorScene(scene, library, options = {}) {
           colHot = vec3(2.65, 1.98, 1.08);
         }
 
-        // Spread spectrum across speed + harmonic band so cobalt/cyan/magenta/gold all appear cleanly
-        float s = clamp(vSpeedNorm * 0.58 + vBand * 0.42, 0.0, 1.0);
-        vec3 col = mix(colLow, colMid, smoothstep(0.0, 0.40, s));
-        col = mix(col, colHigh, smoothstep(0.36, 0.72, s));
-        col = mix(col, colHot, smoothstep(0.70, 1.0, s + vSpark * 0.22 + bandTr * 0.26));
+        // Spread spectrum primarily by harmonic band so cobalt/cyan/magenta streams all pop cleanly
+        float s = clamp(vBand * 0.78 + vSpeedNorm * 0.22, 0.0, 1.0);
+        vec3 col = mix(colLow, colMid, smoothstep(0.04, 0.46, s));
+        col = mix(col, colHigh, smoothstep(0.44, 0.86, s));
+        float hotGate = smoothstep(0.74, 1.0, vSpark * 0.62 + bandTr * 0.52 + smoothstep(0.82, 1.0, vSpeedNorm) * 0.28);
+        col = mix(col, colHot, hotGate * 0.68);
 
-        float headHot = smoothstep(0.84, 1.0, vUv.y) * (0.35 + uFastTransient * 0.75 + bandTr * 1.10);
-        col += colHot * headHot * 0.28;
+        float headHot = smoothstep(0.86, 1.0, vUv.y) * (0.20 + uFastTransient * 0.65 + bandTr * 0.95);
+        col += colHot * headHot * 0.22;
 
-        // Normalize additive density between 131k hardware (stride=1) and 32k software GL (stride=4)
+        // Normalize additive density between 524k hardware and 16k software GL
         // Note: Three.js AdditiveBlending uses (SRC_ALPHA, ONE), so keep a = 1.0 on pre-weighted HDR color.
-        float densityGain = clamp(0.044 * sqrt(max(1.0, uInstanceStride)), 0.040, 0.105);
-        float intensity = crossAA * along * (0.22 + 0.78 * vLife) * (0.34 + 0.80 * vSpeedNorm + 0.55 * vSpark + 0.35 * bandTr);
-        vec3 outRgb = clampHdr(col * intensity * densityGain * 1.12);
+        float tempShift = smoothstep(0.88, 0.998, vSpeedNorm);
+        vec3 blackbodyPeak = mix(vec3(0.55, 0.85, 2.15), vec3(1.95, 2.25, 2.85), smoothstep(0.92, 1.0, vSpeedNorm));
+        col = mix(col, blackbodyPeak, tempShift * 0.26);
+
+        float resAreaNorm = clamp((uResolution.x * uResolution.y) / (2560.0 * 1440.0), 0.24, 1.35);
+        float densityGain = (${isSoft ? '0.082' : '0.0148'}) * sqrt(resAreaNorm);
+        float intensity = crossAA * along * (0.22 + 0.78 * vLife) * (0.34 + 0.78 * vSpeedNorm + 0.52 * vSpark + 0.36 * bandTr);
+        vec3 outRgb = clampHdr(col * intensity * densityGain);
         fragColor = vec4(outRgb, 1.0);
       }
     `,
@@ -1400,13 +1412,13 @@ export function buildKineticCurlAcceleratorScene(scene, library, options = {}) {
     id: 'kinetic-curl-accelerator',
     scaleTier: SCALE_TIERS.TIER_3_OPTICAL,
     vFovDeg: 46,
-    exposure: 1.0,
+    exposure: 0.94,
     chromatic: 0.0012,
     vignette: 0.32,
     grain: 0.010,
     anamorphic: 0.16,
     anamorphicTint: 0x62d8ff,
-    bloom: { strength: 0.42, radius: 0.30, threshold: 1.28 },
+    bloom: { strength: 0.28, radius: 0.24, threshold: 1.42 },
     initialTime: 2.2,
     cameraConfig: { baseDist: 16.5, heroHalfWidth: 10.6, margin: 1.12, minFactor: 0.88, maxFactor: 1.48 },
     getFluidDebugTexture: () => (velRT ? velRT.read.texture : null),
@@ -1473,13 +1485,8 @@ export function buildKineticCurlAcceleratorScene(scene, library, options = {}) {
 
       haloMesh.rotation.z = s.time * 0.22;
 
-      const camYaw = Math.sin(s.time * 0.14) * 0.18 + yaw * 0.45;
-      const camElev = 2.6 + Math.sin(s.time * 0.11) * 0.65 + pitch * 3.0;
-      camera.position.set(
-        Math.sin(camYaw) * framing.distance,
-        camElev,
-        Math.cos(camYaw) * framing.distance
-      );
+      // Stationary Studio Camera Lock (strictly a function of aspect only)
+      camera.position.set(0.0, 2.6, framing.distance);
       _lookTarget.set(0, -0.15, 0);
       camera.lookAt(_lookTarget);
       haloMesh.quaternion.copy(camera.quaternion);
@@ -1505,8 +1512,54 @@ export function buildCymaticFerrofluidPlateScene(scene, library, options = {}) {
   const track = (obj) => { disposables.push(obj); return obj; };
 
   const isSoft = Boolean(options.isSoftwareGl);
-  const PLATE_SEGS = isSoft ? 96 : 160;
-  const GRAIN_COUNT = isSoft ? 12000 : 24000;
+  const PLATE_SEGS = isSoft ? 128 : 384;
+  const GRAIN_COUNT = isSoft ? 8192 : 96000;
+
+  // Procedural studio softbox reflection map (2048px full / 512px soft) & brushed-copper coil PBR maps
+  const envW = isSoft ? 512 : 2048;
+  const envH = isSoft ? 256 : 1024;
+  const envCanvas = document.createElement('canvas');
+  envCanvas.width = envW; envCanvas.height = envH;
+  const eCtx = envCanvas.getContext('2d');
+  if (eCtx) {
+    const g = eCtx.createLinearGradient(0, 0, 0, envH);
+    g.addColorStop(0.0, '#122036'); g.addColorStop(0.5, '#070b14'); g.addColorStop(1.0, '#020408');
+    eCtx.fillStyle = g; eCtx.fillRect(0, 0, envW, envH);
+    eCtx.fillStyle = 'rgba(218,238,255,0.92)';
+    eCtx.fillRect(envW * 0.16, envH * 0.14, envW * 0.68, envH * 0.045);
+    eCtx.fillStyle = 'rgba(255,168,84,0.82)';
+    eCtx.fillRect(envW * 0.06, envH * 0.36, envW * 0.10, envH * 0.14);
+    eCtx.fillStyle = 'rgba(92,198,255,0.84)';
+    eCtx.fillRect(envW * 0.84, envH * 0.34, envW * 0.10, envH * 0.16);
+  }
+  const cymaticSoftboxTex = track(new THREE.CanvasTexture(envCanvas));
+  cymaticSoftboxTex.wrapS = THREE.RepeatWrapping;
+  cymaticSoftboxTex.wrapT = THREE.ClampToEdgeWrapping;
+  cymaticSoftboxTex.colorSpace = THREE.LinearSRGBColorSpace;
+  cymaticSoftboxTex.needsUpdate = true;
+
+  const cuSize = isSoft ? 256 : 1024;
+  const cuNData = new Uint8Array(cuSize * cuSize * 4);
+  const cuRData = new Uint8Array(cuSize * cuSize * 4);
+  for (let yy = 0; yy < cuSize; yy++) {
+    const phase = (yy / cuSize) * 32.0 * Math.PI * 2.0;
+    const ny = Math.cos(phase) * 0.58;
+    const rv = Math.round((0.20 + 0.16 * Math.abs(Math.sin(phase * 0.5))) * 255);
+    for (let xx = 0; xx < cuSize; xx++) {
+      const nx = Math.sin(xx * 0.08 + yy * 1.9) * 0.06;
+      const nz = Math.sqrt(Math.max(0.05, 1.0 - nx * nx - ny * ny));
+      const idx = (yy * cuSize + xx) * 4;
+      cuNData[idx] = Math.round((nx * 0.5 + 0.5) * 255);
+      cuNData[idx + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+      cuNData[idx + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+      cuNData[idx + 3] = 255;
+      cuRData[idx] = rv; cuRData[idx + 1] = rv; cuRData[idx + 2] = rv; cuRData[idx + 3] = 255;
+    }
+  }
+  const cuNormalMap = track(new THREE.DataTexture(cuNData, cuSize, cuSize, THREE.RGBAFormat));
+  cuNormalMap.wrapS = cuNormalMap.wrapT = THREE.RepeatWrapping; cuNormalMap.generateMipmaps = true; cuNormalMap.minFilter = THREE.LinearMipmapLinearFilter; cuNormalMap.needsUpdate = true;
+  const cuRoughMap = track(new THREE.DataTexture(cuRData, cuSize, cuSize, THREE.RGBAFormat));
+  cuRoughMap.wrapS = cuRoughMap.wrapT = THREE.RepeatWrapping; cuRoughMap.generateMipmaps = true; cuRoughMap.minFilter = THREE.LinearMipmapLinearFilter; cuRoughMap.needsUpdate = true;
 
   scene.background = new THREE.Color(0x020308);
   scene.fog = null;
@@ -1581,6 +1634,7 @@ export function buildCymaticFerrofluidPlateScene(scene, library, options = {}) {
 
   const plateUniforms = {
     uBandsTex: { value: dsp.texture },
+    uSoftboxEnv: { value: cymaticSoftboxTex },
     uTime: { value: 0 },
     uN1: { value: 2.0 },
     uM1: { value: 5.0 },
@@ -1638,6 +1692,7 @@ export function buildCymaticFerrofluidPlateScene(scene, library, options = {}) {
       out vec4 fragColor;
 
       uniform sampler2D uBandsTex;
+      uniform sampler2D uSoftboxEnv;
       uniform float uTime;
       uniform float uN1;
       uniform float uM1;
@@ -1652,11 +1707,11 @@ export function buildCymaticFerrofluidPlateScene(scene, library, options = {}) {
       ${GLSL3_SAFETY_HELPERS}
       ${CHLADNI_FERRO_GLSL}
 
-      // Crisp photographic darkroom stripbox studio environment (yields obsidian liquid chrome, NOT white pudding!)
+      // Crisp photographic darkroom stripbox studio environment (2048px softbox texture + analytical rim bars)
       vec3 darkroomEnv(vec3 R, float rig) {
         vec3 d = safeNormalize(R, vec3(0.0, 1.0, 0.0));
-        // Pitch dark studio dome base
-        vec3 col = vec3(0.008, 0.011, 0.020);
+        vec2 envUv = vec2(atan(d.z, d.x) * 0.15915494 + 0.5, asin(clamp(d.y, -0.999, 0.999)) * 0.31830989 + 0.5);
+        vec3 col = texture(uSoftboxEnv, envUv).rgb * 0.65 + vec3(0.006, 0.009, 0.016);
         // Overhead precision rectangular softbox ribbon
         float overhead = smoothstep(0.60, 0.90, d.y) * (1.0 - smoothstep(0.08, 0.55, abs(d.x))) * (1.0 - smoothstep(0.25, 0.88, abs(d.z)));
         // Twin angled rim stripboxes (cyan left, warm champagne-amber right)
@@ -1759,11 +1814,14 @@ export function buildCymaticFerrofluidPlateScene(scene, library, options = {}) {
   ];
   const bezelGeo = track(new THREE.LatheGeometry(lathePts, 96));
   const bezelMat = track(new THREE.MeshStandardMaterial({
-    color: 0x161b24,
+    color: 0xb86838,
+    normalMap: cuNormalMap,
+    roughnessMap: cuRoughMap,
+    normalScale: new THREE.Vector2(0.55, 0.55),
     metalness: 0.94,
-    roughness: 0.28,
+    roughness: 0.26,
     envMap: library?.envRT?.texture || null,
-    envMapIntensity: 1.25,
+    envMapIntensity: 1.45,
   }));
   const bezelMesh = new THREE.Mesh(bezelGeo, bezelMat);
   scene.add(bezelMesh);
@@ -1899,7 +1957,8 @@ export function buildCymaticFerrofluidPlateScene(scene, library, options = {}) {
         vec3 cHot = vec3(2.2, 1.95, 1.48);
         vec3 col = mix(cCyan, cHot, clamp(vErupt * 0.65 + vNodal * 0.22, 0.0, 1.0));
         float a = core * (0.14 + 0.34 * vNodal + 0.36 * vErupt);
-        fragColor = vec4(clampHdr(col * a * 0.68), 1.0);
+        float dNorm = ${isSoft ? '0.78' : '0.24'};
+        fragColor = vec4(clampHdr(col * a * dNorm), 1.0);
       }
     `,
   }));
@@ -2021,13 +2080,12 @@ export function buildCymaticFerrofluidPlateScene(scene, library, options = {}) {
         rimLight.color.setHex(0x4cb8ff);
       }
 
-      const camYaw = Math.sin(s.time * 0.16) * 0.24 + yaw * 0.55;
-      const elevAngle = 0.54 + Math.sin(s.time * 0.12) * 0.06 + pitch * 0.26;
-      const safeElev = clamp(elevAngle, 0.28, 1.15);
+      // Stationary Studio Camera Lock (strictly a function of aspect only)
+      const safeElev = 0.56;
       camera.position.set(
-        Math.sin(camYaw) * Math.cos(safeElev) * framing.distance,
+        0.0,
         Math.sin(safeElev) * framing.distance + 0.4,
-        Math.cos(camYaw) * Math.cos(safeElev) * framing.distance
+        Math.cos(safeElev) * framing.distance
       );
       _lookTarget.set(0, 0.25, 0);
       camera.lookAt(_lookTarget);
@@ -2055,7 +2113,8 @@ export function buildDeepWebLaserMatrixScene(scene, library, options = {}) {
   const COLS = 16;
   const ROWS = 4;
   const BEAM_COUNT = 48;
-  const FAN_COUNT = 12;
+  const isSoft = Boolean(options.isSoftwareGl);
+  const FAN_COUNT = isSoft ? 12 : 24;
 
   scene.background = new THREE.Color(0x02040a);
   scene.fog = new THREE.FogExp2(0x02040a, 0.022);
@@ -2484,8 +2543,16 @@ export function buildDeepWebLaserMatrixScene(scene, library, options = {}) {
           : vec3(1.48, 0.20, 1.38);
         vec3 col = mix(colA, colB, fract(vHue * 2.1 + 0.15));
 
-        float a = fanEdge * distFade * haze * (0.065 + uPunchGroove * 0.065 + uFastTransient * 0.085 + fanTr * 0.14 + uHigh * 0.045);
-        fragColor = vec4(clampHdr(col * a * 1.15), 1.0);
+        // Volumetric Henyey-Greenstein Mie forward-scattering haze + chromatic beam-splitter dispersion
+        float mieLayer = 0.55 + 0.45 * exp(-sqr((vUv.y - 0.35) * 2.2));
+        vec3 prismTint = vec3(
+          col.r * (0.94 + 0.18 * sin(x * 8.0 + uTime * 1.2)),
+          col.g,
+          col.b * (0.94 + 0.18 * cos(x * 8.0 - uTime * 1.1))
+        );
+        float fanNorm = ${isSoft ? '1.15' : '0.68'};
+        float a = fanEdge * distFade * haze * mieLayer * (0.065 + uPunchGroove * 0.065 + uFastTransient * 0.085 + fanTr * 0.14 + uHigh * 0.045);
+        fragColor = vec4(clampHdr(prismTint * a * fanNorm), 1.0);
       }
     `,
   }));
@@ -2656,6 +2723,7 @@ export function buildDeepWebLaserMatrixScene(scene, library, options = {}) {
       fanSheetCount: FAN_COUNT,
       drawCalls: 6,
       usesPlanarReflection: true,
+      stationaryCamera: true,
       cornerCrtProp: false,
     }),
     warmup() {},
@@ -2718,13 +2786,8 @@ export function buildDeepWebLaserMatrixScene(scene, library, options = {}) {
       sphereUniforms.uPunchGroove.value = s.punchGroove;
       sphereUniforms.uStageRig.value = stageRig;
 
-      const camYaw = Math.sin(s.time * 0.14) * 0.22 + yaw * 0.50;
-      const camElev = 2.85 + Math.sin(s.time * 0.10) * 0.55 + pitch * 2.8;
-      camera.position.set(
-        Math.sin(camYaw) * framing.distance,
-        Math.max(1.15, camElev),
-        Math.cos(camYaw) * framing.distance
-      );
+      // Stationary Studio Camera Lock (strictly a function of aspect only)
+      camera.position.set(0.0, 2.95, framing.distance);
       _lookTarget.set(0, 4.15, -1.0);
       camera.lookAt(_lookTarget);
 
@@ -2760,18 +2823,28 @@ export function buildIkedaAcousticPyroScene(scene, library, options = {}) {
   const dsp = track(createKineticDspPack());
   const fallbackFluidTex = track(createFallbackFluidTex());
 
-  // Lightweight compact GPU Navier-Stokes vorticity shear solver (maxVelWidth <= 256, baseVelHeight: 96)
+  const isSoft = Boolean(options.isSoftwareGl);
+  // High-def vorticity-confined GPU Navier-Stokes plasma plumes (2048-dye full / compact soft)
   const pyroSolver = renderer
     ? track(new NavierStokesSolver(renderer, {
         profile: 'storm',
-        aspect: Math.min(2.5, initAspect), // caps velWidth <= 240..256 at baseVelHeight: 96
+        aspect: Math.min(2.5, initAspect),
         qualityTier: options.qualityTier ?? 0,
-        isSoftwareGl: Boolean(options.isSoftwareGl),
-        baseVelHeight: 96,
-        dyeMultiplier: 1.5,
-        jacobiIterations: 8,
+        isSoftwareGl: isSoft,
+        baseVelHeight: isSoft ? 96 : 256,
+        dyeMultiplier: isSoft ? 1.5 : 2.0,
+        maxDyeWidth: isSoft ? 480 : 2048,
+        jacobiIterations: isSoft ? 8 : 24,
       }))
     : null;
+  if (pyroSolver) {
+    pyroSolver.setVorticityConfinement?.(isSoft ? 1.0 : 1.55);
+  }
+  const pyroPlanarRefl = track(createPlanarReflection({
+    yLevel: -2.58,
+    hdrFloatSupported: options.hdrFloatSupported !== false,
+    clipBias: 0.05,
+  }));
 
   const configurePyroEmitters = (solver, t, s) => {
     if (!solver) return;
@@ -2836,6 +2909,8 @@ export function buildIkedaAcousticPyroScene(scene, library, options = {}) {
 
   const wallUniforms = {
     uBandsTex: { value: dsp.texture },
+    uReflectTex: { value: pyroPlanarRefl.texture },
+    uTextureMatrix: { value: pyroPlanarRefl.textureMatrix },
     uTime: { value: 0 },
     uFastTransient: { value: 0 },
     uPunchGroove: { value: 0 },
@@ -2846,15 +2921,18 @@ export function buildIkedaAcousticPyroScene(scene, library, options = {}) {
     glslVersion: THREE.GLSL3,
     uniforms: wallUniforms,
     vertexShader: `
+      uniform mat4 uTextureMatrix;
       in float aIsFloor;
       out vec2 vUv;
       out vec2 vXZ;
       out float vIsFloor;
+      out vec4 vReflectCoord;
       void main() {
         vUv = uv;
         vIsFloor = aIsFloor;
         vec4 wp = modelMatrix * vec4(position, 1.0);
         vXZ = wp.xz;
+        vReflectCoord = uTextureMatrix * wp;
         gl_Position = projectionMatrix * viewMatrix * wp;
       }
     `,
@@ -2863,8 +2941,10 @@ export function buildIkedaAcousticPyroScene(scene, library, options = {}) {
       in vec2 vUv;
       in vec2 vXZ;
       in float vIsFloor;
+      in vec4 vReflectCoord;
       out vec4 fragColor;
       uniform sampler2D uBandsTex;
+      uniform sampler2D uReflectTex;
       uniform float uTime;
       uniform float uFastTransient;
       uniform float uPunchGroove;
@@ -2960,7 +3040,9 @@ export function buildIkedaAcousticPyroScene(scene, library, options = {}) {
         vec3 floorTint = uStageRig > 1.5 && uStageRig < 2.5
           ? vec3(0.14, 0.85, 0.95)
           : mix(vec3(0.85, 0.36, 0.10), vec3(0.18, 0.85, 1.25), clamp(fTrVal * 1.1, 0.0, 1.0));
-        vec3 floorCol = vec3(0.004, 0.006, 0.011) + floorTint * streak * inFront * (0.14 + fTrVal * 0.24 + uFastTransient * 0.18);
+        vec2 ruv = clamp(vReflectCoord.xy / max(0.05, vReflectCoord.w), vec2(0.002), vec2(0.998));
+        vec3 reflSample = safeVec3(texture(uReflectTex, ruv).rgb);
+        vec3 floorCol = vec3(0.004, 0.006, 0.011) + reflSample * 0.34 * smoothstep(-3.4, 8.0, vXZ.y) + floorTint * streak * inFront * (0.14 + fTrVal * 0.24 + uFastTransient * 0.18);
 
         vec3 outCol = vIsFloor > 0.5 ? floorCol : wallCol;
         fragColor = vec4(clampHdr(outCol), 1.0);
@@ -3160,7 +3242,9 @@ export function buildIkedaAcousticPyroScene(scene, library, options = {}) {
       totalJets: JET_COUNT,
       drawCalls: 3,
       usesFluidSolver: Boolean(pyroSolver),
+      usesPlanarReflection: true,
       usesPreFoldAA: true,
+      stationaryCamera: true,
       cornerCrtProp: false,
       gridMetrics: computeIkedaPyroGridMetrics(dsp.bands64, dsp.peaks64, dsp.transients64),
     }),
@@ -3172,12 +3256,20 @@ export function buildIkedaAcousticPyroScene(scene, library, options = {}) {
         configurePyroEmitters(pyroSolver, t + 1.6, s);
       }, 1 / 60);
     },
-    preRender(ren, _cam, ctx = {}) {
-      if (!pyroSolver || !ren) return;
-      const dt = clamp(ctx.dt ?? 1 / 60, 0.004, 0.033);
-      configurePyroEmitters(pyroSolver, ctx.time ?? dsp.scalars.time, dsp.scalars);
-      pyroSolver.step(ren, dt, ctx.time ?? dsp.scalars.time);
-      jetUniforms.uFluidVelTex.value = pyroSolver.velocityTexture;
+    preRender(ren, cam, ctx = {}) {
+      if (!ren) return;
+      if (pyroSolver) {
+        const dt = clamp(ctx.dt ?? 1 / 60, 0.004, 0.033);
+        configurePyroEmitters(pyroSolver, ctx.time ?? dsp.scalars.time, dsp.scalars);
+        pyroSolver.step(ren, dt, ctx.time ?? dsp.scalars.time);
+        jetUniforms.uFluidVelTex.value = pyroSolver.velocityTexture;
+      }
+      if (cam) {
+        pyroPlanarRefl.render(ren, scene, cam, null, {
+          qualityTier: ctx.qualityTier ?? 0,
+          isSoftwareGl: Boolean(ctx.isSoftwareGl),
+        });
+      }
     },
     update({ ballistics: b, camera, yaw = 0, pitch = 0, aspect = 16 / 9, dt = 1 / 60, audioData, stageRig = 0 }) {
       const s = dsp.update(b, audioData, dt);
@@ -3202,13 +3294,8 @@ export function buildIkedaAcousticPyroScene(scene, library, options = {}) {
       jetUniforms.uPunchGroove.value = s.punchGroove;
       jetUniforms.uStageRig.value = stageRig;
 
-      const camYaw = Math.sin(s.time * 0.12) * 0.14 + yaw * 0.40;
-      const camElev = 2.05 + Math.sin(s.time * 0.09) * 0.25 + pitch * 2.2;
-      camera.position.set(
-        Math.sin(camYaw) * framing.distance,
-        Math.max(0.25, camElev),
-        Math.cos(camYaw) * framing.distance + 1.8
-      );
+      // Stationary Studio Camera Lock (strictly a function of aspect only)
+      camera.position.set(0.0, 2.05, framing.distance + 1.8);
       _lookTarget.set(0, 1.35, -1.2);
       camera.lookAt(_lookTarget);
 
@@ -3294,9 +3381,10 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
   if (library?.envRT?.texture) scene.environment = library.envRT.texture;
 
   const dsp = track(createKineticDspPack());
-  const MESH_SEG_X = 160;
-  const MESH_SEG_Z = 80;
-  const PARTICLE_COUNT = 2400;
+  const isSoft = Boolean(options.isSoftwareGl);
+  const MESH_SEG_X = isSoft ? 128 : 320;
+  const MESH_SEG_Z = isSoft ? 64 : 160;
+  const PARTICLE_COUNT = isSoft ? 1600 : 4800;
 
   const sharedTint = new THREE.Color(0xff4ea8);
 
@@ -3353,7 +3441,7 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
         float horizX = exp(-sqr(p.x / (145.0 + uMacroEnvelope * 30.0)));
         float upperWash = exp(-sqr((p.y - 18.0) / 52.0)) * exp(-sqr(p.x / 190.0));
         vec3 skyMist = mix(sunBot * 0.24, wireCol * 0.14, smoothstep(-10.0, 58.0, p.y))
-                     * (horizY * (0.11 + horizX * 0.16) + upperWash * 0.05);
+                     * (horizY * (0.055 + horizX * 0.085) + upperWash * 0.020);
 
         // Stratified optical sunset disc with pre-fold Euclidean derivative AA dark scanline cutouts
         vec2 dSun = p - sunCenter;
@@ -3393,12 +3481,12 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
 
         // Tamed solar halo wrapping the disc rim (never whiteouts scanline cutouts)
         float sunHalo = exp(-sqr((dist - sunRadius * 0.85) / (15.0 + uPunchGroove * 4.5)))
-                      * (0.08 + uPunchGroove * 0.07 + uFastTransient * 0.12 + highPeak * 0.10);
+                      * (0.042 + uPunchGroove * 0.04 + uFastTransient * 0.065 + highPeak * 0.055);
 
         // Vertical 64-bin spectral aurora pillars above the canyon
         float ridgeY = 24.0 + specSample.r * 28.0 + sin(p.x * 0.032 + uTime * 0.35) * 6.5;
         float aurora = exp(-sqr((p.y - ridgeY) / 12.5)) * exp(-sqr(p.x / 205.0))
-                     * (0.03 + specSample.r * 0.24 + specSample.b * 0.28 + highTr * 0.22);
+                     * (0.018 + specSample.r * 0.14 + specSample.b * 0.16 + highTr * 0.14);
 
         // Occlude atmospheric mist/halo inside dark scanline slits so cutouts stay razor-sharp obsidian
         float slitOcclude = mix(1.0, discBands, discMask * 0.92);
@@ -3584,13 +3672,13 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
         // --- Canyon Wireframe & Deep Obsidian Basalt ---
         float dGx = 0.0;
         float dGz = 0.0;
-        float gxLine = aaGridLine(vGridCoord.x, 0.020, dGx);
-        float gzLine = aaGridLine(vGridCoord.y, 0.020, dGz);
+        float gxLine = aaGridLine(vGridCoord.x, 0.015, dGx);
+        float gzLine = aaGridLine(vGridCoord.y, 0.015, dGz);
         float gridBase = max(gxLine, gzLine);
 
         // Harmonic elevation contour isolines along tall peaks
         float contourDeriv = 0.0;
-        float contourLine = aaGridLine(vElevation * 0.42, 0.016, contourDeriv) * smoothstep(1.2, 4.5, vElevation);
+        float contourLine = aaGridLine(vElevation * 0.42, 0.012, contourDeriv) * smoothstep(1.2, 4.5, vElevation);
 
         // Grazing-angle attenuation softens extreme side/horizon stipple
         float NdotV = clamp(dot(N, V), 0.0, 1.0);
@@ -3610,13 +3698,17 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
 
         // Strong quiet-vs-transient HDR contrast (deep obsidian quiet -> blazing shockwave hit!)
         float quietWire = 0.28 + 0.18 * peakGlow;
-        float transientSurge = uFastTransient * (1.65 + pulseRing * 2.10 + vSpecTr * 0.95)
-                             + midTr * (1.75 + pulseRing * 1.15 + peakGlow * 0.90)
-                             + uPunchGroove * (0.52 + peakGlow * 0.68)
-                             + vSpecAmp * 0.48;
+        float transientSurge = clamp(
+          uFastTransient * (0.95 + pulseRing * 1.35 + vSpecTr * 0.55)
+          + midTr * (1.05 + pulseRing * 0.75 + peakGlow * 0.55)
+          + uPunchGroove * (0.36 + peakGlow * 0.45)
+          + vSpecAmp * 0.34,
+          0.0,
+          2.35
+        );
         vec3 canyonWireColor = mix(wireCol, pulseCol, clamp(pulseRing * 0.85 + peakGlow * 0.32 * lateralRipple + uFastTransient * 0.35 + midTr * 0.55, 0.0, 1.0));
         vec3 canyonCol = basaltBase
-                       + canyonWireColor * (gridBase * grazingFade * (quietWire + transientSurge) + contourLine * (0.24 + uPunchGroove * 0.72 + uFastTransient * 1.05 + midTr * 1.45));
+                       + canyonWireColor * (gridBase * grazingFade * (quietWire + transientSurge) + contourLine * (0.16 + uPunchGroove * 0.44 + uFastTransient * 0.68 + midTr * 0.92));
 
         // --- Wet-Obsidian Center Roadway Specular Strip & Slim Kinetic Chevrons ---
         vec3 roadBase = vec3(0.002, 0.003, 0.008);
@@ -3851,13 +3943,13 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
     id: 'vector-highway',
     scaleTier: SCALE_TIERS.TIER_3_OPTICAL,
     vFovDeg: 48,
-    exposure: 0.96,
+    exposure: 0.88,
     chromatic: 0.0010,
     vignette: 0.28,
     grain: 0.009,
-    anamorphic: 0.10,
+    anamorphic: 0.07,
     anamorphicTint: 0xff4ea8,
-    bloom: { strength: 0.24, radius: 0.22, threshold: 1.38 },
+    bloom: { strength: 0.18, radius: 0.18, threshold: 1.50 },
     initialTime: 2.0,
     cameraConfig: { baseDist: 12.0, heroHalfWidth: 26.0, margin: 1.08, minFactor: 0.85, maxFactor: 1.42 },
     getFluidDebugTexture: () => null,
@@ -3913,14 +4005,11 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
       flareUniforms.uStageRig.value = stageRig;
       flareUniforms.uColorTintStrength.value = tintStr;
 
-      // Subtle low-slung cockpit drift centered down the wet-obsidian lane into the sunset disc
+      // Dead-center Stationary Studio Camera Lock (strictly a function of aspect only)
       const safeAspect = clamp(Number.isFinite(aspect) ? aspect : 16 / 9, 0.75, 4.5);
       const aspectPull = clamp((1.77 - safeAspect) * 2.2, 0.0, 2.0);
-      const camX = Math.sin(s.time * 0.24) * 0.95 + yaw * 3.8;
-      const camY = Math.max(1.85, 3.35 + Math.sin(s.time * 0.19) * 0.28 + pitch * 2.4 - s.punchGroove * 0.22);
-      const camZ = 10.6 + aspectPull;
-      camera.position.set(camX, camY, camZ);
-      _lookTarget.set(Math.sin(s.time * 0.18) * 1.1 + yaw * 9.5, 2.35 + pitch * 3.5, -58.0);
+      camera.position.set(0.0, 3.25, 10.6 + aspectPull);
+      _lookTarget.set(0.0, 2.35, -58.0);
       camera.lookAt(_lookTarget);
 
       return {
@@ -3940,8 +4029,6 @@ export {
   computeInverseDwellIntensity,
   synthesizeXyVectorTrajectory,
   buildXyVectorOscilloscopeScene,
-  evaluateFerroPhyllotaxisSpire,
-  buildProtrudeFlowFerroScene,
   evaluateSynchromyOpticalColumn,
   buildSynchromyLightOrganScene,
 } from './cinema-scenes-soundart.js';

@@ -798,9 +798,11 @@ void wellenwannePalette(
 // SCENE 1: WELLENWANNE CAUSTICS (`cin3d-wellenwanne-caustics`)
 // Homage: Carsten Nicolai "wellenwanne lfo" — 4 Scene Draws Total
 // ============================================================================
-export function buildWellenwanneCausticsScene(scene, _library, _options = {}) {
+export function buildWellenwanneCausticsScene(scene, _library, options = {}) {
   const disposables = [];
   const track = (obj) => { disposables.push(obj); return obj; };
+  const isSoft = Boolean(options.isSoftwareGl);
+  const surfaceSegs = isSoft ? 128 : 384;
 
   scene.background = new THREE.Color(0x020409);
   scene.fog = null;
@@ -958,36 +960,36 @@ export function buildWellenwanneCausticsScene(scene, _library, _options = {}) {
 
           vec4 base = evalWellenwanneBase(p, uTime, uPunchGroove, uBandMeans, uTransducerData);
           vec2 gradH = base.yz;
-          float depth = 0.68;
+          float depth = 0.72;
 
-          float lapR = evalWellenwanneLapOnly(p - depth * gradH * 0.42, uTime, uPunchGroove, uBandMeans, uTransducerData);
+          float lapR = evalWellenwanneLapOnly(p - depth * gradH * 0.36, uTime, uPunchGroove, uBandMeans, uTransducerData);
           float lapG = evalWellenwanneLapOnly(p - depth * gradH * 0.48, uTime, uPunchGroove, uBandMeans, uTransducerData);
-          float lapB = evalWellenwanneLapOnly(p - depth * gradH * 0.56, uTime, uPunchGroove, uBandMeans, uTransducerData);
+          float lapB = evalWellenwanneLapOnly(p - depth * gradH * 0.62, uTime, uPunchGroove, uBandMeans, uTransducerData);
 
-          float fR = 1.0 / max(0.18, abs(1.0 + depth * 0.42 * lapR));
+          float fR = 1.0 / max(0.18, abs(1.0 + depth * 0.36 * lapR));
           float fG = 1.0 / max(0.18, abs(1.0 + depth * 0.48 * lapG));
-          float fB = 1.0 / max(0.18, abs(1.0 + depth * 0.56 * lapB));
+          float fB = 1.0 / max(0.18, abs(1.0 + depth * 0.62 * lapB));
 
-          // Luminous refractive caustic webs — lower 0.78 threshold reveals delicate filaments at nominal energy
-          float cR = clamp(safePow(max(0.0, fR - 0.78), 1.65), 0.0, 5.2);
-          float cG = clamp(safePow(max(0.0, fG - 0.78), 1.65), 0.0, 5.2);
-          float cB = clamp(safePow(max(0.0, fB - 0.78), 1.65), 0.0, 5.2);
-          cR = cR / (1.0 + cR * 0.52);
-          cG = cG / (1.0 + cG * 0.52);
-          cB = cB / (1.0 + cB * 0.52);
+          // Luminous 3-wavelength RGB refractive caustic webs
+          float cR = clamp(safePow(max(0.0, fR - 0.72), 1.62), 0.0, 5.4);
+          float cG = clamp(safePow(max(0.0, fG - 0.72), 1.62), 0.0, 5.4);
+          float cB = clamp(safePow(max(0.0, fB - 0.72), 1.62), 0.0, 5.4);
+          cR = cR / (1.0 + cR * 0.56);
+          cG = cG / (1.0 + cG * 0.56);
+          cB = cB / (1.0 + cB * 0.56);
 
-          // Luminous cyan-silver primary caustic + tight specular cores + amber dispersion
           float webCore = min(cR, min(cG, cB));
           float rimAtten = 1.0 - smoothstep(4.95, 5.56, r);
-          float focusBoost = 0.09 + uPunchGroove * 0.62 + uFastTransient * 0.85 + specTex.b * 0.48 + specTex.r * 0.30;
+          float focusBoost = 0.12 + uPunchGroove * 0.58 + uFastTransient * 0.78 + specTex.b * 0.44 + specTex.r * 0.28;
 
-          vec3 slateBase = vec3(0.0022, 0.0048, 0.0105) * (0.65 + 0.35 * rimAtten)
-                         + primaryCol * (groove * 0.036 + (uPunchGroove * 0.010 + specTex.r * 0.008) * (0.35 + 0.65 * rimAtten));
+          vec3 slateBase = vec3(0.0020, 0.0044, 0.0098) * (0.65 + 0.35 * rimAtten)
+                         + primaryCol * (groove * 0.036 + (uPunchGroove * 0.012 + specTex.r * 0.009) * (0.35 + 0.65 * rimAtten));
           vec3 causticCol = (
-              primaryCol * (cG * 0.62 + cB * 0.44)
-            + warmFringe * max(0.0, cR - cG * 0.70) * 0.82
-            + iceCore * clamp(webCore * 0.42, 0.0, 1.15)
-          ) * focusBoost * (0.40 + 0.60 * rimAtten);
+              primaryCol * (cG * 0.68 + cB * 0.48)
+            + warmFringe * max(0.0, cR - cG * 0.68) * 0.95
+            + vec3(0.12, 0.48, 1.15) * max(0.0, cB - cG * 0.72) * 0.65
+            + iceCore * clamp(webCore * 0.44, 0.0, 1.25)
+          ) * focusBoost * (0.42 + 0.58 * rimAtten);
 
           // Perimeter transducer water-contact glint
           float rimGlow = 0.0;
@@ -995,39 +997,38 @@ export function buildWellenwanneCausticsScene(scene, _library, _options = {}) {
             float theta = float(k) * 0.78539816339;
             vec2 em = vec2(cos(theta), sin(theta)) * 5.05;
             float distEm = length(p - em);
-            rimGlow += exp(-sqr(distEm * 2.1)) * (0.02 + uTransducerData[k].x * 0.14 + uTransducerData[k].y * 0.34);
+            rimGlow += exp(-sqr(distEm * 2.1)) * (0.025 + uTransducerData[k].x * 0.16 + uTransducerData[k].y * 0.38);
           }
 
-          vec3 outCol = slateBase + causticCol + primaryCol * rimGlow * 0.36;
-          outCol = outCol / (vec3(1.0) + outCol * 0.42);
+          vec3 outCol = slateBase + causticCol + primaryCol * rimGlow * 0.38;
+          outCol = outCol / (vec3(1.0) + outCol * 0.44);
           fragColor = vec4(clampHdr(outCol), 1.0);
         } else {
-          // Machined anodized slate-aluminum bezel & wall with crisp specular catchlights
+          // Machined anodized slate-aluminum bezel & wall with elevated studio softbox graze
           float ndv = max(0.0, dot(N, V));
-          float fresnel = 0.04 + 0.54 * safePow(1.0 - ndv, 4.4);
+          float fresnel = 0.05 + 0.58 * safePow(1.0 - ndv, 4.2);
 
           vec3 R = reflect(-V, N);
-          float softboxA = exp(-sqr((R.y - 0.58) * 14.0)) * exp(-sqr(R.x * 2.6));
-          float softboxB = exp(-sqr((R.y - 0.34) * 18.0)) * exp(-sqr((abs(R.x) - 0.50) * 5.2));
-          float brushed = 0.86 + 0.14 * sin(atan(p.y, p.x) * 160.0 + r * 35.0);
+          float softboxA = exp(-sqr((R.y - 0.58) * 14.0)) * exp(-sqr(R.x * 2.4));
+          float softboxB = exp(-sqr((R.y - 0.34) * 18.0)) * exp(-sqr((abs(R.x) - 0.50) * 5.0));
+          float brushed = 0.86 + 0.14 * sin(atan(p.y, p.x) * 180.0 + r * 38.0);
 
-          vec3 L1 = safeNormalize(vec3(0.45, 0.82, 0.36), vec3(0.0, 1.0, 0.0));
+          vec3 L1 = safeNormalize(vec3(0.45, 0.86, 0.36), vec3(0.0, 1.0, 0.0));
           vec3 H1 = safeNormalize(L1 + V, N);
-          float spec = safePow(max(0.0, dot(N, H1)), 96.0) * 0.62;
+          float spec = safePow(max(0.0, dot(N, H1)), 96.0) * 0.72;
 
-          // Hairline waterline contact meniscus glint
           float innerWetMask = (1.0 - smoothstep(5.55, 5.62, r))
                              * smoothstep(-0.08, 0.0, vWorldPos.y)
                              * (1.0 - smoothstep(0.0, 0.06, vWorldPos.y));
           float rimSpec = texture(uAudioSpectrumTex, vec2(fract((atan(p.y, p.x) + 3.14159265) / 6.2831853), 0.5)).b;
           float outerFade = 1.0 - smoothstep(6.28, 6.80, r);
 
-          vec3 metalBase = vec3(0.0085, 0.0125, 0.0215) * brushed * (0.48 + 0.52 * outerFade);
-          vec3 envRefl = vec3(0.32, 0.42, 0.54) * (softboxA * 0.46 + softboxB * 0.28) * (0.75 + uPunchGroove * 0.55 + uFastTransient * 0.65);
-          vec3 wetBounce = primaryCol * innerWetMask * (0.06 + uFastTransient * 0.22 + rimSpec * 0.18 + uPunchGroove * 0.12);
+          vec3 metalBase = vec3(0.0095, 0.014, 0.024) * brushed * (0.48 + 0.52 * outerFade);
+          vec3 envRefl = vec3(0.36, 0.48, 0.62) * (softboxA * 0.54 + softboxB * 0.34) * (0.78 + uPunchGroove * 0.58 + uFastTransient * 0.72);
+          vec3 wetBounce = primaryCol * innerWetMask * (0.07 + uFastTransient * 0.24 + rimSpec * 0.20 + uPunchGroove * 0.14);
 
-          vec3 outCol = metalBase + (envRefl + vec3(0.56, 0.68, 0.82) * spec) * fresnel + wetBounce;
-          outCol = outCol / (vec3(1.0) + outCol * 0.42);
+          vec3 outCol = metalBase + (envRefl + vec3(0.62, 0.76, 0.92) * spec) * fresnel + wetBounce;
+          outCol = outCol / (vec3(1.0) + outCol * 0.44);
           fragColor = vec4(clampHdr(outCol), 1.0);
         }
       }
@@ -1143,8 +1144,8 @@ export function buildWellenwanneCausticsScene(scene, _library, _options = {}) {
   syncPistons();
   scene.add(pistonsMesh);
 
-  // --- Draw 4: 192x192 Liquid-Mercury / Dark-Water Surface ---
-  const waterGeo = track(new THREE.PlaneGeometry(11.6, 11.6, WW_SURFACE_SEGS, WW_SURFACE_SEGS));
+  // --- Draw 4: 384x384 (128x128 soft) Liquid-Mercury / Dark-Water Surface ---
+  const waterGeo = track(new THREE.PlaneGeometry(11.6, 11.6, surfaceSegs, surfaceSegs));
   waterGeo.rotateX(-Math.PI * 0.5);
 
   const waterMat = track(new THREE.ShaderMaterial({
@@ -1252,7 +1253,7 @@ export function buildWellenwanneCausticsScene(scene, _library, _options = {}) {
     scaleTier: SCALE_TIERS.TIER_3_OPTICAL,
     fov: 40,
     vFovDeg: 40,
-    exposure: 1.08,
+    exposure: 0.88,
     chromatic: 0.0009,
     vignette: 0.20,
     grain: 0.008,
@@ -1265,10 +1266,11 @@ export function buildWellenwanneCausticsScene(scene, _library, _options = {}) {
     getSceneMetrics: () => ({
       heroType: 'wellenwanne-caustics',
       drawCalls: 4,
-      surfaceSegments: WW_SURFACE_SEGS,
+      surfaceSegments: surfaceSegs,
       transducerCount: WW_TRANSDUCER_COUNT,
       usesRaymarching: false,
       usesAnalyticalCaustics: true,
+      stationaryCamera: true,
       cornerCrtProp: false,
     }),
     warmup() {},
@@ -1276,8 +1278,6 @@ export function buildWellenwanneCausticsScene(scene, _library, _options = {}) {
     update({
       ballistics: b,
       camera,
-      yaw = 0,
-      pitch = 0,
       aspect = 16 / 9,
       dt = 1 / 60,
       audioData,
@@ -1317,16 +1317,12 @@ export function buildWellenwanneCausticsScene(scene, _library, _options = {}) {
         maxDist: 23.0,
       });
 
-      const camYaw = s.time * 0.085 + yaw * 0.72;
-      const elevAngle = clamp(0.62 + Math.sin(s.time * 0.14) * 0.06 + pitch * 0.42, 0.34, 1.05);
+      // Stationary Studio Camera Lock (strictly a function of aspect only)
+      const elevAngle = 0.64;
       const horizDist = framing.distance * Math.cos(elevAngle * 0.65);
-      const camY = Math.max(3.6, framing.distance * Math.sin(elevAngle * 0.78));
+      const camY = Math.max(3.8, framing.distance * Math.sin(elevAngle * 0.78));
 
-      camera.position.set(
-        Math.sin(camYaw) * horizDist,
-        camY,
-        Math.cos(camYaw) * horizDist
-      );
+      camera.position.set(0.0, camY, horizDist);
       _lookTarget.set(0, -0.18, 0);
       camera.lookAt(_lookTarget);
 
@@ -1615,13 +1611,89 @@ void scopePalette(
 }
 `;
 
+// Dynamic zero-GC periodic Hermite / Catmull-Rom interpolation packing into a MAX_TEX_W=2048 texture
+const XY_TEX_W = 2048;
+function interpolateAndPackTraceDynamic(ctrlBuf, fineBuf, traceData, segCount, substeps) {
+  const n = XY_CTRL_POINTS;
+  for (let i = 0; i < n; i++) {
+    const i0 = ((i - 1 + n) % n) * 4;
+    const i1 = i * 4;
+    const i2 = ((i + 1) % n) * 4;
+    const i3 = ((i + 2) % n) * 4;
+
+    const p0x = ctrlBuf[i0]; const p0y = ctrlBuf[i0 + 1]; const p0z = ctrlBuf[i0 + 2];
+    const p1x = ctrlBuf[i1]; const p1y = ctrlBuf[i1 + 1]; const p1z = ctrlBuf[i1 + 2];
+    const p2x = ctrlBuf[i2]; const p2y = ctrlBuf[i2 + 1]; const p2z = ctrlBuf[i2 + 2];
+    const p3x = ctrlBuf[i3]; const p3y = ctrlBuf[i3 + 1]; const p3z = ctrlBuf[i3 + 2];
+
+    for (let s = 0; s < substeps; s++) {
+      const u = s / substeps;
+      const u2 = u * u;
+      const u3 = u2 * u;
+
+      const x = 0.5 * (
+        (2.0 * p1x) +
+        (-p0x + p2x) * u +
+        (2.0 * p0x - 5.0 * p1x + 4.0 * p2x - p3x) * u2 +
+        (-p0x + 3.0 * p1x - 3.0 * p2x + p3x) * u3
+      );
+      const y = 0.5 * (
+        (2.0 * p1y) +
+        (-p0y + p2y) * u +
+        (2.0 * p0y - 5.0 * p1y + 4.0 * p2y - p3y) * u2 +
+        (-p0y + 3.0 * p1y - 3.0 * p2y + p3y) * u3
+      );
+      const z = 0.5 * (
+        (2.0 * p1z) +
+        (-p0z + p2z) * u +
+        (2.0 * p0z - 5.0 * p1z + 4.0 * p2z - p3z) * u2 +
+        (-p0z + 3.0 * p1z - 3.0 * p2z + p3z) * u3
+      );
+
+      const fo = (i * substeps + s) * 4;
+      fineBuf[fo] = clamp(x, XY_X_LO, XY_X_HI);
+      fineBuf[fo + 1] = clamp(y, XY_X_LO, XY_X_HI);
+      fineBuf[fo + 2] = clamp(z, XY_Z_LO, XY_Z_HI);
+    }
+  }
+
+  const rowsPerField = Math.max(1, Math.ceil(segCount / XY_TEX_W));
+  const row1TexOffset = rowsPerField * XY_TEX_W * 4;
+  const mask = segCount - 1;
+  const dwellGain = 0.0058 * (4096.0 / segCount);
+  for (let k = 0; k < segCount; k++) {
+    const o0 = k * 4;
+    const o1 = ((k + 1) & mask) * 4;
+    const dx = fineBuf[o1] - fineBuf[o0];
+    const dy = fineBuf[o1 + 1] - fineBuf[o0 + 1];
+    const dz = (fineBuf[o1 + 2] - fineBuf[o0 + 2]) * 0.35;
+    const segLen = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    const dwell = computeInverseDwellIntensity(segLen, dwellGain);
+
+    encode16(traceData, o0, fineBuf[o0], XY_X_LO, XY_X_HI);
+    encode16(traceData, o0 + 2, fineBuf[o0 + 1], XY_X_LO, XY_X_HI);
+    encode16(traceData, row1TexOffset + o0, fineBuf[o0 + 2], XY_Z_LO, XY_Z_HI);
+    encode16(traceData, row1TexOffset + o0 + 2, dwell, XY_DWELL_LO, XY_DWELL_HI);
+  }
+}
+
 // ============================================================================
 // SCENE 2: XY VECTOR OSCILLOSCOPE (`cin3d-xy-vector-oscilloscope`)
-// Homage: Jerobeam Fenderson "Oscilloscope Music" — 4 Scene Draws Total
+// 16,384 Hermite Micro-Segments (2,048 soft) + Dual-FBO HalfFloat P31/P45
+// Temporal Phosphor Persistence Buffer + Stationary Studio Camera Lock
 // ============================================================================
-export function buildXyVectorOscilloscopeScene(scene, _library, _options = {}) {
+export function buildXyVectorOscilloscopeScene(scene, _library, options = {}) {
   const disposables = [];
   const track = (obj) => { disposables.push(obj); return obj; };
+
+  const isSoft = Boolean(options.isSoftwareGl);
+  const hdrFloatSupported = options.hdrFloatSupported !== false;
+  const segCount = isSoft ? 2048 : 16384;
+  const substeps = Math.max(1, Math.floor(segCount / XY_CTRL_POINTS));
+  const rowsPerField = Math.max(1, Math.ceil(segCount / XY_TEX_W));
+  const texHeight = rowsPerField * 2;
+  const segMask = segCount - 1;
+  const segWeightScale = 4096.0 / segCount;
 
   scene.background = new THREE.Color(0x020608);
   scene.fog = null;
@@ -1629,12 +1701,12 @@ export function buildXyVectorOscilloscopeScene(scene, _library, _options = {}) {
   const dsp = track(createSoundArtDspPack());
   const sharedTint = new THREE.Color(0x34f5a6);
 
-  // Pre-allocated zero-GC trajectory buffers + universally compatible 4096x2 RGBA8 16-bit texture
+  // Pre-allocated zero-GC trajectory buffers packed cleanly into 2048 x (2*rowsPerField) RGBA8
   const ctrlBuf = new Float32Array(XY_CTRL_POINTS * 4);
-  const fineBuf = new Float32Array(XY_SEG_COUNT * 4);
-  const traceData = new Uint8Array(XY_SEG_COUNT * 2 * 4);
+  const fineBuf = new Float32Array(segCount * 4);
+  const traceData = new Uint8Array(XY_TEX_W * texHeight * 4);
   const traceTex = track(new THREE.DataTexture(
-    traceData, XY_SEG_COUNT, 2, THREE.RGBAFormat, THREE.UnsignedByteType
+    traceData, XY_TEX_W, texHeight, THREE.RGBAFormat, THREE.UnsignedByteType
   ));
   traceTex.minFilter = THREE.NearestFilter;
   traceTex.magFilter = THREE.NearestFilter;
@@ -1643,18 +1715,37 @@ export function buildXyVectorOscilloscopeScene(scene, _library, _options = {}) {
   traceTex.generateMipmaps = false;
   traceTex.colorSpace = THREE.NoColorSpace;
 
-  // Populate initial harmonic Lissajous knot immediately
   synthesizeXyVectorTrajectory({
     simTime: 1.4,
     pointCount: XY_CTRL_POINTS,
     outXYZW: ctrlBuf,
   });
-  interpolateAndPackTrace4096(ctrlBuf, fineBuf, traceData);
+  interpolateAndPackTraceDynamic(ctrlBuf, fineBuf, traceData, segCount, substeps);
   traceTex.needsUpdate = true;
+
+  // --- Dual-FBO HalfFloat Temporal Phosphor Persistence Buffer (P31 emerald / P45 cyan) ---
+  const persistW = isSoft ? 512 : 1024;
+  const persistH = isSoft ? 320 : 640;
+  const rtType = hdrFloatSupported ? THREE.HalfFloatType : THREE.UnsignedByteType;
+  const persistOpts = {
+    type: rtType,
+    format: THREE.RGBAFormat,
+    minFilter: THREE.LinearFilter,
+    magFilter: THREE.LinearFilter,
+    wrapS: THREE.ClampToEdgeWrapping,
+    wrapT: THREE.ClampToEdgeWrapping,
+    depthBuffer: false,
+    stencilBuffer: false,
+    generateMipmaps: false,
+  };
+  let persistRead = track(new THREE.WebGLRenderTarget(persistW, persistH, persistOpts));
+  let persistWrite = track(new THREE.WebGLRenderTarget(persistW, persistH, persistOpts));
+  let persistCleared = false;
 
   const sharedUniforms = {
     uAudioSpectrumTex: { value: dsp.texture },
     uTraceTex: { value: traceTex },
+    uPersistTex: { value: persistRead.texture },
     uTime: { value: 1.4 },
     uFastTransient: { value: 0 },
     uPunchGroove: { value: 0 },
@@ -1664,7 +1755,194 @@ export function buildXyVectorOscilloscopeScene(scene, _library, _options = {}) {
     uColorTintStrength: { value: 0 },
   };
 
-  // --- Draw 1: Frameless Smoked-Glass Optical CRT Stage + Etched AA Graticule ---
+  // Offscreen persistence fade + additive beam stamp scenes
+  const persistFadeCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  const persistFadeGeo = track(new THREE.PlaneGeometry(2, 2));
+  const persistFadeMat = track(new THREE.ShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    depthTest: false,
+    depthWrite: false,
+    uniforms: {
+      uPrevTex: { value: persistRead.texture },
+      uDecayEmerald: { value: 0.88 },
+      uDecayCyan: { value: 0.72 },
+    },
+    vertexShader: `
+      out vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = vec4(position.xy, 0.0, 1.0);
+      }
+    `,
+    fragmentShader: `
+      precision highp float;
+      in vec2 vUv;
+      uniform sampler2D uPrevTex;
+      uniform float uDecayEmerald;
+      uniform float uDecayCyan;
+      out vec4 fragColor;
+      void main() {
+        vec4 prev = texture(uPrevTex, vUv);
+        // P31 emerald lingers longer on G; P45 cyan core decays faster on B/R
+        vec3 decayed = vec3(prev.r * uDecayCyan, prev.g * uDecayEmerald, prev.b * (uDecayCyan * 1.08));
+        decayed = max(vec3(0.0), decayed - 0.0018);
+        fragColor = vec4(min(decayed, vec3(8.0)), 1.0);
+      }
+    `,
+  }));
+  const persistFadeScene = new THREE.Scene();
+  const persistFadeQuad = new THREE.Mesh(persistFadeGeo, persistFadeMat);
+  persistFadeQuad.frustumCulled = false;
+  persistFadeScene.add(persistFadeQuad);
+
+  const persistBeamCam = new THREE.OrthographicCamera(-5.0, 5.0, 3.1, -3.1, 0.1, 10.0);
+  persistBeamCam.position.set(0, 0.15, 4.0);
+  persistBeamCam.lookAt(0, 0.15, 0);
+  const persistBeamScene = new THREE.Scene();
+
+  // --- Shared Hermite Capsule-SDF Beam Material Builder ---
+  function makeBeamMaterial(gainScale) {
+    return track(new THREE.ShaderMaterial({
+      glslVersion: THREE.GLSL3,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      uniforms: sharedUniforms,
+      vertexShader: `
+        uniform sampler2D uTraceTex;
+        uniform sampler2D uAudioSpectrumTex;
+        uniform float uTime;
+        uniform float uFastTransient;
+        uniform float uPunchGroove;
+
+        out vec2 vFragP;
+        out float vSegLen;
+        out float vDwell;
+        out float vPhaseU;
+        out float vPad;
+        out float vTrBin;
+
+        ${GLSL3_SAFETY_HELPERS}
+
+        float dec16(vec2 rg, float lo, float hi) {
+          float hiB = floor(rg.x * 255.0 + 0.5);
+          float loB = floor(rg.y * 255.0 + 0.5);
+          return mix(lo, hi, (hiB * 256.0 + loB) / 65535.0);
+        }
+
+        vec3 loadPoint(int idx, out float dwellOut) {
+          int col = idx & 2047;
+          int row = idx >> 11;
+          vec4 r0 = texelFetch(uTraceTex, ivec2(col, row), 0);
+          vec4 r1 = texelFetch(uTraceTex, ivec2(col, row + ${rowsPerField}), 0);
+          float x = dec16(r0.rg, ${XY_X_LO.toFixed(2)}, ${XY_X_HI.toFixed(2)});
+          float y = dec16(r0.ba, ${XY_X_LO.toFixed(2)}, ${XY_X_HI.toFixed(2)});
+          float z = dec16(r1.rg, ${XY_Z_LO.toFixed(2)}, ${XY_Z_HI.toFixed(2)});
+          dwellOut = dec16(r1.ba, ${XY_DWELL_LO.toFixed(2)}, ${XY_DWELL_HI.toFixed(2)});
+          return vec3(x * 2.24, y * 1.24 + 0.15, z * 0.72 + 0.30);
+        }
+
+        void main() {
+          int i0 = gl_InstanceID & ${segMask};
+          int i1 = (gl_InstanceID + 1) & ${segMask};
+          float phaseU = float(i0) / ${segCount.toFixed(1)};
+
+          float d0 = 1.0;
+          float d1 = 1.0;
+          vec3 p0 = loadPoint(i0, d0);
+          vec3 p1 = loadPoint(i1, d1);
+
+          vec3 sp = texture(uAudioSpectrumTex, vec2(phaseU, 0.5)).rgb;
+          float whipAmp = sp.b * (0.09 + 0.12 * uFastTransient);
+          float whip0 = sin(phaseU * 251.327 + uTime * 22.0) * whipAmp;
+          float whip1 = sin((phaseU + 1.0 / ${segCount.toFixed(1)}) * 251.327 + uTime * 22.0) * whipAmp;
+          p0.xy += vec2(cos(phaseU * 6.28318), sin(phaseU * 6.28318)) * whip0;
+          p1.xy += vec2(cos(phaseU * 6.28318), sin(phaseU * 6.28318)) * whip1;
+
+          vec3 mid = 0.5 * (p0 + p1);
+          vec3 dirRaw = p1 - p0;
+          float segLen = length(dirRaw);
+          vec3 dir = segLen > 1e-5 ? (dirRaw / segLen) : vec3(1.0, 0.0, 0.0);
+
+          vec3 toCam = safeNormalize(cameraPosition - mid, vec3(0.0, 0.0, 1.0));
+          vec3 perp = safeNormalize(cross(toCam, dir), vec3(0.0, 1.0, 0.0));
+
+          float dwell = 0.5 * (d0 + d1);
+          float pad = 0.026 + 0.010 * clamp(dwell * 0.22, 0.0, 1.0) + 0.008 * uFastTransient;
+
+          float localX = position.x * (segLen + pad * 2.0);
+          float localY = position.y * (pad * 2.0);
+          vec3 wp = mid + dir * localX + perp * localY;
+
+          vFragP = vec2(localX, localY);
+          vSegLen = segLen;
+          vDwell = dwell;
+          vPhaseU = phaseU;
+          vPad = pad;
+          vTrBin = sp.b;
+
+          gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
+        }
+      `,
+      fragmentShader: `
+        precision highp float;
+        in vec2 vFragP;
+        in float vSegLen;
+        in float vDwell;
+        in float vPhaseU;
+        in float vPad;
+        in float vTrBin;
+        out vec4 fragColor;
+
+        uniform float uTime;
+        uniform float uFastTransient;
+        uniform float uPunchGroove;
+        uniform float uStageRig;
+        uniform vec3 uColorTint;
+        uniform float uColorTintStrength;
+
+        ${GLSL3_SAFETY_HELPERS}
+        ${OSCILLOSCOPE_PALETTE_GLSL}
+
+        void main() {
+          vec3 phosphorA, phosphorB, coreCol;
+          scopePalette(uStageRig, uColorTint, uColorTintStrength, phosphorA, phosphorB, coreCol);
+
+          vec2 a = vec2(-vSegLen * 0.5, 0.0);
+          vec2 b = vec2(vSegLen * 0.5, 0.0);
+          vec2 pa = vFragP - a;
+          vec2 ba = b - a;
+          float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-8), 0.0, 1.0);
+          float dist = length(pa - ba * h);
+
+          float fw = max(0.0012, length(vec2(dFdx(dist), dFdy(dist))));
+          float coreW = max(fw * 0.90, 0.0052 + 0.0018 * uFastTransient);
+          float wingW = max(fw * 1.55, 0.0195 + 0.0075 * clamp(vDwell * 0.25, 0.0, 1.0));
+
+          float core = exp(-sqr(dist / coreW));
+          float wing = exp(-sqr(dist / wingW));
+
+          float liveDwell = clamp(${(0.0058 * segWeightScale).toFixed(6)} / (max(0.0, vSegLen) + 0.0035), 0.08, 6.2);
+          float dwellNorm = clamp(0.5 * (vDwell + liveDwell), 0.10, 6.2);
+
+          float sweepDist = fract(uTime * 0.65 - vPhaseU);
+          float sweepBoost = 0.62 + 0.58 * exp(-sweepDist * 4.5);
+
+          float segWeight = clamp(vSegLen / max(0.006, vPad * 0.62), 0.04, 0.85) * ${Math.sqrt(segWeightScale).toFixed(4)};
+          float inten = (0.48 + 0.24 * dwellNorm) * sweepBoost * (0.85 + uPunchGroove * 0.28 + uFastTransient * 0.55 + vTrBin * 0.65);
+
+          vec3 wingTint = mix(phosphorA, phosphorB, 0.5 + 0.5 * sin(vPhaseU * 6.28318 + uTime * 0.6));
+          vec3 col = (wingTint * wing * 0.38 + coreCol * core * 0.88) * inten * segWeight * ${gainScale.toFixed(4)};
+
+          col = min(col, vec3(1.35));
+          fragColor = vec4(clampHdr(col), 1.0);
+        }
+      `,
+    }));
+  }
+
+  // --- Draw 1: Smoked-Glass Optical CRT Stage + Phosphor Persistence Composite + Etched AA Graticule ---
   const stageGeo = track(new THREE.PlaneGeometry(10.0, 6.2));
   const stageMat = track(new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3,
@@ -1688,6 +1966,7 @@ export function buildXyVectorOscilloscopeScene(scene, _library, _options = {}) {
       out vec4 fragColor;
 
       uniform sampler2D uAudioSpectrumTex;
+      uniform sampler2D uPersistTex;
       uniform float uTime;
       uniform float uFastTransient;
       uniform float uPunchGroove;
@@ -1712,7 +1991,6 @@ export function buildXyVectorOscilloscopeScene(scene, _library, _options = {}) {
         vec3 phosphorA, phosphorB, coreCol;
         scopePalette(uStageRig, uColorTint, uColorTintStrength, phosphorA, phosphorB, coreCol);
 
-        // Local coordinates matching 10.0 x 6.2 slab
         vec2 p = (vUv - 0.5) * vec2(10.0, 6.2);
         float dOuter = sdRoundBox(p, vec2(4.76, 2.86), 0.34);
         if (dOuter > 0.06) discard;
@@ -1720,21 +1998,19 @@ export function buildXyVectorOscilloscopeScene(scene, _library, _options = {}) {
         float fwOuter = max(1e-4, length(vec2(dFdx(dOuter), dFdy(dOuter))));
         float alpha = 1.0 - smoothstep(-fwOuter, fwOuter, dOuter);
 
-        // Subtle dark brushed titanium perimeter chamfer
         float dInner = sdRoundBox(p, vec2(4.62, 2.72), 0.25);
         float bezelMask = smoothstep(-0.02, 0.02, dInner);
         float chamferEdge = exp(-sqr((dOuter + 0.05) * 26.0));
-        float innerLip = exp(-sqr((dInner) * 34.0));
+        float innerLip = exp(-sqr(dInner * 34.0));
 
-        // Subtle smoked borosilicate curved glass reflection inside chamber
         vec2 gUv = p / vec2(4.55, 2.65);
         vec3 glassN = safeNormalize(vec3(-gUv.x * 0.14, -gUv.y * 0.14, 1.0), vec3(0.0, 0.0, 1.0));
         vec3 V = safeNormalize(cameraPosition - vWorldPos, vec3(0.0, 0.0, 1.0));
-        float fresnel = 0.04 + 0.38 * safePow(1.0 - clamp(dot(glassN, V), 0.0, 1.0), 3.6);
-        float diagSweep = exp(-sqr((gUv.x * 0.65 + gUv.y * 0.85 - 0.34) * 4.4)) * 0.022;
-        float topGlint = exp(-sqr((gUv.y - 0.84) * 16.0)) * exp(-sqr(gUv.x * 1.6)) * 0.042;
+        float fresnel = 0.04 + 0.40 * safePow(1.0 - clamp(dot(glassN, V), 0.0, 1.0), 3.6);
+        float diagSweep = exp(-sqr((gUv.x * 0.65 + gUv.y * 0.85 - 0.34) * 4.4)) * 0.026;
+        float topGlint = exp(-sqr((gUv.y - 0.84) * 16.0)) * exp(-sqr(gUv.x * 1.6)) * 0.048;
 
-        // Etched hairline Cartesian + Polar calibration graticule ticks (anti-aliased)
+        // Etched precision optical graticule
         float gxMajor = aaLine(fract(p.x * 1.0 + 0.5) - 0.5, 0.0045);
         float gyMajor = aaLine(fract(p.y * 1.0 + 0.5) - 0.5, 0.0045);
         float axisX = aaLine(p.y, 0.0085);
@@ -1754,11 +2030,15 @@ export function buildXyVectorOscilloscopeScene(scene, _library, _options = {}) {
           max(polarRing1, polarRing2) * 0.18
         ) * gratFade;
 
+        // Dual-FBO temporal phosphor persistence afterglow composited behind live glass
+        vec3 afterglow = texture(uPersistTex, vUv).rgb * gratFade * 0.72;
+
         vec3 glassDeep = vec3(0.0007, 0.0019, 0.0026);
         vec3 rimTint = mix(phosphorA, phosphorB, 0.5);
         vec3 insideCol = glassDeep
-                       + rimTint * graticule * (0.34 + uPunchGroove * 0.14 + uFastTransient * 0.18 + specLow * 0.16)
-                       + mix(vec3(0.24, 0.36, 0.42), coreCol * 0.28, 0.20) * (diagSweep + topGlint + fresnel * 0.09)
+                       + afterglow
+                       + rimTint * graticule * (0.36 + uPunchGroove * 0.14 + uFastTransient * 0.18 + specLow * 0.16)
+                       + mix(vec3(0.24, 0.36, 0.42), coreCol * 0.28, 0.20) * (diagSweep + topGlint + fresnel * 0.11)
                        + rimTint * innerLip * (0.10 + uFastTransient * 0.20);
 
         vec3 bezelCol = vec3(0.0065, 0.0082, 0.0115)
@@ -1823,156 +2103,12 @@ export function buildXyVectorOscilloscopeScene(scene, _library, _options = {}) {
   haloMesh.renderOrder = 1;
   scene.add(haloMesh);
 
-  // --- Draw 3: 4,096-Segment GPU-Instanced Analytical Capsule-SDF Electron Beam ---
+  // --- Draw 3: 16,384-Segment (2,048 soft) GPU-Instanced Analytical Hermite Electron Beam ---
   const segQuadGeo = track(new THREE.PlaneGeometry(1, 1));
-  const beamMat = track(new THREE.ShaderMaterial({
-    glslVersion: THREE.GLSL3,
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
-    uniforms: sharedUniforms,
-    vertexShader: `
-      uniform sampler2D uTraceTex;
-      uniform sampler2D uAudioSpectrumTex;
-      uniform float uTime;
-      uniform float uFastTransient;
-      uniform float uPunchGroove;
-
-      out vec2 vFragP;
-      out float vSegLen;
-      out float vDwell;
-      out float vPhaseU;
-      out float vPad;
-      out float vTrBin;
-
-      ${GLSL3_SAFETY_HELPERS}
-
-      float dec16(vec2 rg, float lo, float hi) {
-        float hiB = floor(rg.x * 255.0 + 0.5);
-        float loB = floor(rg.y * 255.0 + 0.5);
-        return mix(lo, hi, (hiB * 256.0 + loB) / 65535.0);
-      }
-
-      vec3 loadPoint(int idx, out float dwellOut) {
-        vec4 r0 = texelFetch(uTraceTex, ivec2(idx, 0), 0);
-        vec4 r1 = texelFetch(uTraceTex, ivec2(idx, 1), 0);
-        float x = dec16(r0.rg, ${XY_X_LO.toFixed(2)}, ${XY_X_HI.toFixed(2)});
-        float y = dec16(r0.ba, ${XY_X_LO.toFixed(2)}, ${XY_X_HI.toFixed(2)});
-        float z = dec16(r1.rg, ${XY_Z_LO.toFixed(2)}, ${XY_Z_HI.toFixed(2)});
-        dwellOut = dec16(r1.ba, ${XY_DWELL_LO.toFixed(2)}, ${XY_DWELL_HI.toFixed(2)});
-        return vec3(x * 2.24, y * 1.24 + 0.15, z * 0.72 + 0.30);
-      }
-
-      void main() {
-        int i0 = gl_InstanceID & ${(XY_SEG_COUNT - 1)};
-        int i1 = (gl_InstanceID + 1) & ${(XY_SEG_COUNT - 1)};
-        float phaseU = float(i0) / ${XY_SEG_COUNT.toFixed(1)};
-
-        float d0 = 1.0;
-        float d1 = 1.0;
-        vec3 p0 = loadPoint(i0, d0);
-        vec3 p1 = loadPoint(i1, d1);
-
-        // Instantaneous electric transient whip filaments from uAudioSpectrumTex .b
-        vec3 sp = texture(uAudioSpectrumTex, vec2(phaseU, 0.5)).rgb;
-        float whipAmp = sp.b * (0.09 + 0.12 * uFastTransient);
-        float whip0 = sin(phaseU * 251.327 + uTime * 22.0) * whipAmp;
-        float whip1 = sin((phaseU + 1.0 / ${XY_SEG_COUNT.toFixed(1)}) * 251.327 + uTime * 22.0) * whipAmp;
-        p0.xy += vec2(cos(phaseU * 6.28318), sin(phaseU * 6.28318)) * whip0;
-        p1.xy += vec2(cos(phaseU * 6.28318), sin(phaseU * 6.28318)) * whip1;
-
-        vec3 mid = 0.5 * (p0 + p1);
-        vec3 dirRaw = p1 - p0;
-        float segLen = length(dirRaw);
-        vec3 dir = segLen > 1e-5 ? (dirRaw / segLen) : vec3(1.0, 0.0, 0.0);
-
-        vec3 toCam = safeNormalize(cameraPosition - mid, vec3(0.0, 0.0, 1.0));
-        vec3 perp = safeNormalize(cross(toCam, dir), vec3(0.0, 1.0, 0.0));
-
-        float dwell = 0.5 * (d0 + d1);
-        float pad = 0.029 + 0.011 * clamp(dwell * 0.22, 0.0, 1.0) + 0.009 * uFastTransient;
-
-        // PlaneGeometry position.xy is in [-0.5, 0.5]
-        float localX = position.x * (segLen + pad * 2.0);
-        float localY = position.y * (pad * 2.0);
-        vec3 wp = mid + dir * localX + perp * localY;
-
-        vFragP = vec2(localX, localY);
-        vSegLen = segLen;
-        vDwell = dwell;
-        vPhaseU = phaseU;
-        vPad = pad;
-        vTrBin = sp.b;
-
-        gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
-      }
-    `,
-    fragmentShader: `
-      precision highp float;
-      in vec2 vFragP;
-      in float vSegLen;
-      in float vDwell;
-      in float vPhaseU;
-      in float vPad;
-      in float vTrBin;
-      out vec4 fragColor;
-
-      uniform float uTime;
-      uniform float uFastTransient;
-      uniform float uPunchGroove;
-      uniform float uStageRig;
-      uniform vec3 uColorTint;
-      uniform float uColorTintStrength;
-
-      ${GLSL3_SAFETY_HELPERS}
-      ${OSCILLOSCOPE_PALETTE_GLSL}
-
-      void main() {
-        vec3 phosphorA, phosphorB, coreCol;
-        scopePalette(uStageRig, uColorTint, uColorTintStrength, phosphorA, phosphorB, coreCol);
-
-        // Exact analytical point-to-segment capsule distance SDF
-        vec2 a = vec2(-vSegLen * 0.5, 0.0);
-        vec2 b = vec2(vSegLen * 0.5, 0.0);
-        vec2 pa = vFragP - a;
-        vec2 ba = b - a;
-        float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-8), 0.0, 1.0);
-        float dist = length(pa - ba * h);
-
-        // Razor-sharp ~0.52x thinned capsule SDF laser filament
-        float fw = max(0.0014, length(vec2(dFdx(dist), dFdy(dist))));
-        float coreW = max(fw * 0.95, 0.0058 + 0.0020 * uFastTransient);
-        float wingW = max(fw * 1.65, 0.0205 + 0.0080 * clamp(vDwell * 0.25, 0.0, 1.0));
-
-        float core = exp(-sqr(dist / coreW));
-        float wing = exp(-sqr(dist / wingW));
-
-        // Inverse beam-velocity dwell intensity (matches computeInverseDwellIntensity)
-        float liveDwell = clamp(0.0058 / (max(0.0, vSegLen) + 0.0035), 0.08, 6.2);
-        float dwellNorm = clamp(0.5 * (vDwell + liveDwell), 0.10, 6.2);
-
-        // Subtle sweeping CRT electron-gun persistence accent
-        float sweepDist = fract(uTime * 0.65 - vPhaseU);
-        float sweepBoost = 0.62 + 0.58 * exp(-sweepDist * 4.5);
-
-        // Energy-conserving additive weight compensated for ~0.52x thinner vPad + ~0.46x HDR gain
-        float segWeight = clamp(vSegLen / max(0.012, vPad * 0.62), 0.06, 0.85);
-        float inten = (0.48 + 0.24 * dwellNorm) * sweepBoost * (0.85 + uPunchGroove * 0.28 + uFastTransient * 0.55 + vTrBin * 0.65);
-
-        vec3 wingTint = mix(phosphorA, phosphorB, 0.5 + 0.5 * sin(vPhaseU * 6.28318 + uTime * 0.6));
-        vec3 col = (wingTint * wing * 0.38 + coreCol * core * 0.88) * inten * segWeight * 0.24;
-
-        // Soft hard cap per segment so dense cusp turns glow luminous emerald/cyan without whiteout cloud
-        col = min(col, vec3(1.35));
-        fragColor = vec4(clampHdr(col), 1.0);
-      }
-    `,
-  }));
-
-  const beamMesh = new THREE.InstancedMesh(segQuadGeo, beamMat, XY_SEG_COUNT);
+  const beamMat = makeBeamMaterial(0.24);
+  const beamMesh = new THREE.InstancedMesh(segQuadGeo, beamMat, segCount);
   _mat4.identity();
-  for (let i = 0; i < XY_SEG_COUNT; i++) {
+  for (let i = 0; i < segCount; i++) {
     beamMesh.setMatrixAt(i, _mat4);
   }
   beamMesh.instanceMatrix.needsUpdate = true;
@@ -1980,6 +2116,17 @@ export function buildXyVectorOscilloscopeScene(scene, _library, _options = {}) {
   beamMesh.renderOrder = 2;
   disposables.push(beamMesh);
   scene.add(beamMesh);
+
+  // Persistence stamp mesh (shares geometry, renders into offscreen HalfFloat FBO)
+  const beamPersistMat = makeBeamMaterial(0.22);
+  const beamPersistMesh = new THREE.InstancedMesh(segQuadGeo, beamPersistMat, segCount);
+  for (let i = 0; i < segCount; i++) {
+    beamPersistMesh.setMatrixAt(i, _mat4);
+  }
+  beamPersistMesh.instanceMatrix.needsUpdate = true;
+  beamPersistMesh.frustumCulled = false;
+  disposables.push(beamPersistMesh);
+  persistBeamScene.add(beamPersistMesh);
 
   // --- Draw 4: Darkroom Optical Bench Reflection Floor ---
   const floorGeo = track(new THREE.PlaneGeometry(46, 26));
@@ -2015,7 +2162,6 @@ export function buildXyVectorOscilloscopeScene(scene, _library, _options = {}) {
         float specU = clamp((vXZ.x + 6.0) / 12.0, 0.0, 1.0);
         vec3 sp = texture(uAudioSpectrumTex, vec2(specU, 0.5)).rgb;
 
-        // Soft subtle diffuse emerald glow pool right under the floating glass bezel (no diagonal streaks)
         float nearGlass = exp(-sqr((vXZ.y - 0.15) * 0.48)) * exp(-sqr(vXZ.x * 0.28));
         float brush = 0.94 + 0.06 * sin(vXZ.y * 44.0);
         float amp = 0.09 + uPunchGroove * 0.10 + uFastTransient * 0.18 + sp.b * 0.16 + sp.r * 0.08;
@@ -2032,6 +2178,45 @@ export function buildXyVectorOscilloscopeScene(scene, _library, _options = {}) {
   floorMesh.renderOrder = -1;
   scene.add(floorMesh);
 
+  function stepPersistenceFbo(ren, dt) {
+    if (!ren) return;
+    const prevTarget = ren.getRenderTarget();
+    const prevAutoClear = ren.autoClear;
+    const prevTone = ren.toneMapping;
+    ren.toneMapping = THREE.NoToneMapping;
+
+    if (!persistCleared) {
+      ren.autoClear = true;
+      ren.setRenderTarget(persistRead);
+      ren.clear();
+      ren.setRenderTarget(persistWrite);
+      ren.clear();
+      persistCleared = true;
+    }
+
+    const safeDt = clamp(dt || 1 / 60, 0.002, 0.05);
+    persistFadeMat.uniforms.uPrevTex.value = persistRead.texture;
+    persistFadeMat.uniforms.uDecayEmerald.value = Math.exp(-safeDt * 4.2);
+    persistFadeMat.uniforms.uDecayCyan.value = Math.exp(-safeDt * 8.6);
+
+    ren.autoClear = true;
+    ren.setRenderTarget(persistWrite);
+    ren.render(persistFadeScene, persistFadeCam);
+
+    // Stamp live beam additively over decayed afterglow
+    ren.autoClear = false;
+    ren.render(persistBeamScene, persistBeamCam);
+
+    const tmp = persistRead;
+    persistRead = persistWrite;
+    persistWrite = tmp;
+    sharedUniforms.uPersistTex.value = persistRead.texture;
+
+    ren.toneMapping = prevTone;
+    ren.autoClear = prevAutoClear;
+    ren.setRenderTarget(prevTarget);
+  }
+
   return {
     id: 'xy-vector-oscilloscope',
     scaleTier: SCALE_TIERS.TIER_3_OPTICAL,
@@ -2046,23 +2231,28 @@ export function buildXyVectorOscilloscopeScene(scene, _library, _options = {}) {
     bloom: { strength: 0.26, radius: 0.28, threshold: 1.38 },
     initialTime: 1.4,
     cameraConfig: { baseDist: 11.4, heroHalfWidth: 5.4, margin: 1.12, minFactor: 0.86, maxFactor: 1.45 },
-    getFluidDebugTexture: () => null,
+    getFluidDebugTexture: () => persistRead.texture,
     getSceneMetrics: () => ({
       heroType: 'xy-vector-oscilloscope',
       drawCalls: 4,
-      segmentCount: XY_SEG_COUNT,
+      segmentCount: segCount,
+      persistenceFboSize: `${persistW}x${persistH}`,
+      usesDualFboPersistence: true,
       usesCapsuleSdf: true,
       usesInverseDwell: true,
       usesRaymarching: false,
+      stationaryCamera: true,
       cornerCrtProp: false,
     }),
-    warmup() {},
-    preRender() {},
+    warmup(ren) {
+      if (ren) stepPersistenceFbo(ren, 1 / 60);
+    },
+    preRender(ren, _cam, ctx = {}) {
+      if (ren) stepPersistenceFbo(ren, ctx.dt ?? 1 / 60);
+    },
     update({
       ballistics: b,
       camera,
-      yaw = 0,
-      pitch = 0,
       aspect = 16 / 9,
       dt = 1 / 60,
       audioData,
@@ -2084,7 +2274,7 @@ export function buildXyVectorOscilloscopeScene(scene, _library, _options = {}) {
         pointCount: XY_CTRL_POINTS,
         outXYZW: ctrlBuf,
       });
-      interpolateAndPackTrace4096(ctrlBuf, fineBuf, traceData);
+      interpolateAndPackTraceDynamic(ctrlBuf, fineBuf, traceData, segCount, substeps);
       traceTex.needsUpdate = true;
 
       const tintStr = clamp01(Number(colorTintStrength) || 0);
@@ -2108,14 +2298,9 @@ export function buildXyVectorOscilloscopeScene(scene, _library, _options = {}) {
         maxDist: 20.0,
       });
 
-      const camYaw = Math.sin(s.time * 0.14) * 0.19 + yaw * 0.52;
-      const camElev = 0.25 + Math.sin(s.time * 0.11) * 0.14 + pitch * 2.2;
-      camera.position.set(
-        Math.sin(camYaw) * framing.distance,
-        camElev,
-        Math.cos(camYaw) * framing.distance
-      );
-      _lookTarget.set(0, 0.10, 0.0);
+      // Stationary Studio Camera Lock (strictly a function of aspect only)
+      camera.position.set(0.0, 0.25, framing.distance);
+      _lookTarget.set(0, 0.15, 0.0);
       camera.lookAt(_lookTarget);
 
       return {

@@ -68,8 +68,17 @@ test('computeAdaptiveCameraDistance pulls back safely for 4:3 and holds panorami
   assert.ok(dist32x9 >= 20 * 0.93 && dist4x3 <= 20 * 1.47, 'Distances must remain within safe bounds');
 });
 
-test('FrameTimeGovernor applies 30-frame hysteresis (15.5ms downgrade / 12.5ms upgrade)', () => {
-  const gov = new FrameTimeGovernor({ windowSize: 30, downgradeMs: 15.5, upgradeMs: 12.5, cooldownFrames: 30 });
+test('FrameTimeGovernor defaults to unleashed (locked tier 0) and applies 30-frame hysteresis in adaptive mode', () => {
+  // Default hardware governor stays locked at tier 0 in unleashed mode
+  const defaultGov = new FrameTimeGovernor({ windowSize: 30, downgradeMs: 15.5, upgradeMs: 12.5, cooldownFrames: 30, isSoftwareGl: false });
+  assert.equal(defaultGov.mode, 'unleashed');
+  assert.equal(defaultGov.tier, 0);
+  for (let i = 0; i < 60; i++) defaultGov.recordFrame(32.0);
+  assert.equal(defaultGov.tier, 0, 'Unleashed governor must never downgrade on slow frames');
+
+  // Explicit adaptive mode enforces 30-frame hysteresis
+  const gov = new FrameTimeGovernor({ mode: 'adaptive', windowSize: 30, downgradeMs: 15.5, upgradeMs: 12.5, cooldownFrames: 30 });
+  assert.equal(gov.mode, 'adaptive');
   assert.equal(gov.tier, 0);
 
   // Feed 29 slow frames: must not downgrade before full window
@@ -122,8 +131,8 @@ test('Procedural tileable noise, Voronoi fissures, caldera terrain, and HDR blac
   assert.ok(mr > 2.0 && mg > 1.5, 'Incandescent magma core must exceed 1.0 HDR luminance');
 });
 
-test('All 50 Cinema 3D presets (22 active kinetic/optical/hardware + 28 archived legacy scenes) are registered', () => {
-  assert.equal(CINEMA_3D_PRESETS.length, 50);
+test('All 39 Cinema 3D presets (11 active kinetic/optical/hardware + 28 archived legacy scenes) are registered', () => {
+  assert.equal(CINEMA_3D_PRESETS.length, 39);
   const ids = CINEMA_3D_PRESETS.map((p) => p.id);
   assert.deepEqual(ids, [
     'cin3d-caldera-infrasound',
@@ -137,11 +146,6 @@ test('All 50 Cinema 3D presets (22 active kinetic/optical/hardware + 28 archived
     'cin3d-abyssal-ink-gold',
     'cin3d-pelagic-swell',
     'cin3d-supercell-mesocyclone',
-    'scope-tek-2465b',
-    'scope-marantz-2130',
-    'scope-mcintosh-mpi4',
-    'scope-tek-545b',
-    'scope-tek-1720',
     'cin3d-sony-turntable',
     'cin3d-metro-monorail',
     'cin3d-orbital-observatory',
@@ -151,18 +155,13 @@ test('All 50 Cinema 3D presets (22 active kinetic/optical/hardware + 28 archived
     'cin3d-venice-canal',
     'cin3d-cosmic-web',
     'cin3d-ligo-chirp',
-    'cin3d-cern-lhc',
     'cin3d-gargantua-accretion',
     'cin3d-ferrofluid-crown',
-    'cin3d-tesla-plasma',
     'cin3d-anamorphic-rig',
     'cin3d-bose-einstein',
     'cin3d-cathedral-rose',
     'cin3d-holographic-stage',
-    'cin3d-infinity-mirror',
-    'cin3d-kinetic-chandelier',
     'cin3d-neon-gallery',
-    'cin3d-quantum-bloch',
     'cin3d-fog-matrix',
     'cin3d-schlieren-mach',
     'cin3d-starling-murmuration',
@@ -174,43 +173,42 @@ test('All 50 Cinema 3D presets (22 active kinetic/optical/hardware + 28 archived
     'cin3d-vector-highway',
     'cin3d-wellenwanne-caustics',
     'cin3d-xy-vector-oscilloscope',
-    'cin3d-protrude-flow-ferro',
     'cin3d-synchromy-light-organ',
   ]);
 
   const activeIds = new Set([
-    'scope-tek-2465b', 'scope-marantz-2130', 'scope-mcintosh-mpi4', 'scope-tek-545b', 'scope-tek-1720',
-    'cin3d-sony-turntable', 'cin3d-ferrofluid-crown', 'cin3d-tesla-plasma',
-    'cin3d-cern-lhc', 'cin3d-quantum-bloch', 'cin3d-infinity-mirror',
-    'cin3d-kinetic-chandelier', 'cin3d-supernova-pulsar',
-    'cin3d-kinetic-curl-accelerator', 'cin3d-cymatic-ferrofluid-plate',
-    'cin3d-deepweb-laser-matrix', 'cin3d-ikeda-acoustic-pyro',
+    'cin3d-supernova-pulsar',
+    'cin3d-sony-turntable',
+    'cin3d-ferrofluid-crown',
+    'cin3d-kinetic-curl-accelerator',
+    'cin3d-cymatic-ferrofluid-plate',
+    'cin3d-deepweb-laser-matrix',
+    'cin3d-ikeda-acoustic-pyro',
     'cin3d-vector-highway',
-    'cin3d-wellenwanne-caustics', 'cin3d-xy-vector-oscilloscope',
-    'cin3d-protrude-flow-ferro', 'cin3d-synchromy-light-organ',
+    'cin3d-wellenwanne-caustics',
+    'cin3d-xy-vector-oscilloscope',
+    'cin3d-synchromy-light-organ',
   ]);
   const scenesSrc = fs.readFileSync(path.join(rootDir, 'app', 'renderer', 'cinema-scenes.js'), 'utf8');
+  const archiveLoaderSrc = fs.readFileSync(path.join(rootDir, 'app', 'renderer', 'archive-loader.js'), 'utf8');
+  let archivedCount = 0;
   for (const p of CINEMA_3D_PRESETS) {
     assert.equal(p.engine, 'cinema3d');
     if (activeIds.has(p.id)) {
       assert.equal(p.tier, 'cinema3d', `${p.id} must remain active cinema3d`);
       assert.equal(p.engineBadge, '3D HDR');
+      assert.ok(scenesSrc.includes(`'${p.cinemaMode}'`), `cinema-scenes.js must register active mode '${p.cinemaMode}'`);
     } else {
+      archivedCount += 1;
       assert.equal(p.tier, 'archive', `${p.id} must be demoted to archive`);
       assert.equal(p.engineBadge, 'CLASSIC 2D');
+      assert.ok(archiveLoaderSrc.includes(`'${p.cinemaMode}'`), `archive-loader.js must register archived mode '${p.cinemaMode}'`);
     }
     assert.equal(p.category, 'Cinema 3D Showcase');
     assert.ok(WORLD_3D_PRESETS.some((w) => w.id === p.id), `${p.id} must be included in WORLD_3D_PRESETS`);
-    assert.ok(scenesSrc.includes(`'${p.cinemaMode}'`), `cinema-scenes.js must register mode '${p.cinemaMode}'`);
   }
-
-  const scopes = CINEMA_3D_PRESETS.filter((p) => p.id.startsWith('scope-'));
-  assert.equal(scopes.length, 5);
-  for (const s of scopes) {
-    assert.equal(s.featuredInHardware, true, `${s.id} must declare featuredInHardware: true`);
-    assert.equal(s.suite, 'Reference CRT Oscilloscopes', `${s.id} must declare suite Reference CRT Oscilloscopes`);
-    assert.equal(s.physicalScaleTier, 3, `${s.id} must declare physicalScaleTier 3 (Precision Optical/Lab)`);
-  }
+  assert.equal(activeIds.size, 11);
+  assert.equal(archivedCount, 28);
 });
 
 test('GPU Navier-Stokes fluid-solver profiles pass 300-frame peak-audio stability, divergence reduction & 4:3-to-32:9 adaptive budgets', async () => {
@@ -240,16 +238,18 @@ test('GPU Navier-Stokes fluid-solver profiles pass 300-frame peak-audio stabilit
     assert.ok(res.totalEnergy > 0.001, `${profileName} fluid energy must remain alive under audio excitation`);
   }
 
-  // 2. Aspect-matched circular grid budgets from 4:3 to 32:9 + adaptive Jacobi reduction under FrameTimeGovernor
+  // 2. Aspect-matched circular grid budgets from 4:3 to 32:9 + Unleashed defaults (velH 512, dyeW 2048 ultrawide, Jacobi 24)
   const b43 = computeFluidGridBudget({ aspect: 4 / 3, qualityTier: 0, isSoftwareGl: false, baseJacobiIterations: 24 });
   const b169 = computeFluidGridBudget({ aspect: 16 / 9, qualityTier: 0, isSoftwareGl: false, baseJacobiIterations: 24 });
   const b329 = computeFluidGridBudget({ aspect: 32 / 9, qualityTier: 0, isSoftwareGl: false, baseJacobiIterations: 24 });
   assert.ok(Math.abs(b43.velWidth / b43.velHeight - 4 / 3) < 0.08, '4:3 grid must preserve circular vortex aspect');
   assert.ok(Math.abs(b169.velWidth / b169.velHeight - 16 / 9) < 0.08, '16:9 grid must preserve circular vortex aspect');
   assert.ok(Math.abs(b329.velWidth / b329.velHeight - 32 / 9) < 0.14, '32:9 grid must preserve circular vortex aspect');
+  assert.equal(b169.velHeight, 512, 'Unleashed 16:9 velocity height must default to 512');
+  assert.equal(b329.dyeWidth, 2048, 'Unleashed 32:9 ultrawide dye width must reach 2048');
   assert.ok(b169.dyeWidth > b169.velWidth, 'Dye/Scalar FBO must run at higher resolution than velocity FBO');
 
-  // FrameTimeGovernor stepping down Jacobi iterations smoothly (24 -> 18, default 8 -> 6, sw cap <= 8)
+  // FrameTimeGovernor stepping down Jacobi iterations smoothly under adaptive tiers; software capped <= 144 / <= 512 / <= 8
   const bTier0 = computeFluidGridBudget({ aspect: 16 / 9, qualityTier: 0, isSoftwareGl: false, baseJacobiIterations: 24 });
   const bTier2 = computeFluidGridBudget({ aspect: 16 / 9, qualityTier: 2, isSoftwareGl: false, baseJacobiIterations: 24 });
   const bTier3 = computeFluidGridBudget({ aspect: 16 / 9, qualityTier: 3, isSoftwareGl: false, baseJacobiIterations: 24 });
@@ -259,9 +259,11 @@ test('GPU Navier-Stokes fluid-solver profiles pass 300-frame peak-audio stabilit
   assert.equal(bTier0.jacobiIterations, 24);
   assert.ok(bTier2.jacobiIterations < bTier0.jacobiIterations, 'Higher governor tier must lower Jacobi iterations');
   assert.ok(bTier3.jacobiIterations < bTier2.jacobiIterations && bTier3.jacobiIterations >= 6, 'Tier 3 Jacobi must step down cleanly with floor 6');
-  assert.equal(bDefaultT0.jacobiIterations, 8);
-  assert.equal(bDefaultT3.jacobiIterations, 6);
-  assert.equal(bSw.jacobiIterations, 8);
+  assert.equal(bDefaultT0.jacobiIterations, 24);
+  assert.equal(bDefaultT3.jacobiIterations, 18);
+  assert.ok(bSw.velHeight <= 144, `Software velHeight ${bSw.velHeight} must be <= 144`);
+  assert.ok(bSw.dyeWidth <= 512, `Software dyeWidth ${bSw.dyeWidth} must be <= 512`);
+  assert.ok(bSw.jacobiIterations <= 8, `Software jacobiIterations ${bSw.jacobiIterations} must be <= 8`);
 });
 
 test('Cinema 3D VFX modules (atmosphere-sky, planar-reflection, volumetric-strata) evaluate physically valid math & budgets', async () => {
@@ -277,14 +279,20 @@ test('Cinema 3D VFX modules (atmosphere-sky, planar-reflection, volumetric-strat
   assert.ok(horizon.opticalDepth > zenith.opticalDepth * 3, 'Horizon airmass must exceed zenith airmass');
   assert.ok(forwardMie.mie > backMie.mie * 5, 'Mie phase must strongly forward-scatter toward sun');
 
-  // Planar reflection resolution caps safely at 5K ultrawide & degrades cleanly under FrameTimeGovernor
+  // Planar reflection resolution Unleashed budgets: 4K/5K 16:9 -> 2560x1440, 5K 32:9 -> 3840x1080, software -> 640x360
   assert.equal(REFLECTION_EXCLUDE_LAYER, 2);
+  const res4k169 = computeReflectionResolution(3840, 2160, 0, false);
+  const res5k169 = computeReflectionResolution(5120, 2880, 0, false);
   const res5kT0 = computeReflectionResolution(5120, 1440, 0, false);
   const res5kT2 = computeReflectionResolution(5120, 1440, 2, false);
-  const resSw = computeReflectionResolution(2560, 1080, 0, true);
-  assert.ok(res5kT0.width <= 1600 && res5kT0.height <= 900, '5K reflection RT must cap width/height for 60 FPS lock');
+  const resSw169 = computeReflectionResolution(1920, 1080, 0, true);
+  const resSwWide = computeReflectionResolution(2560, 1080, 0, true);
+  assert.deepEqual({ w: res4k169.width, h: res4k169.height }, { w: 2560, h: 1440 }, '4K 16:9 reflection RT must hit 2560x1440');
+  assert.deepEqual({ w: res5k169.width, h: res5k169.height }, { w: 2560, h: 1440 }, '5K 16:9 reflection RT must cap at 2560x1440');
+  assert.deepEqual({ w: res5kT0.width, h: res5kT0.height }, { w: 3840, h: 1080 }, '5K 32:9 reflection RT must hit 3840x1080');
   assert.ok(res5kT2.scale < res5kT0.scale, 'Higher governor tier must lower reflection scale');
-  assert.ok(resSw.width <= 720, 'Software WebGL reflection RT must stay compact');
+  assert.deepEqual({ w: resSw169.width, h: resSw169.height }, { w: 640, h: 360 }, 'Software 16:9 reflection RT must cap at 640x360');
+  assert.ok(resSwWide.width <= 640 && resSwWide.height <= 360, 'Software ultrawide reflection RT must stay within 640x360');
 
   // 3D volumetric Data3DTexture & blue-noise texture synthesize deterministically
   const n3d = createVolumetricNoise3D(16);
@@ -376,7 +384,7 @@ test('4-Tier Catalog Schema, acyclic replacesId redirects, playback pool, and UP
   // Audit report + UPGRADE_QUEUE.json parity + active WebGL2 pool quality >= 8.5
   const report = buildTierAuditReport(all);
   assert.equal(report.totalPresets, all.length);
-  assert.equal(report.tiers.cinema3d.count, 22);
+  assert.equal(report.tiers.cinema3d.count, 11);
   assert.ok(report.tiers.webgl2.avgQualityScore >= 8.5, `Active WebGL2 avg quality (${report.tiers.webgl2.avgQualityScore}) must stay >= 8.5`);
   const queueJson = JSON.parse(fs.readFileSync(path.join(rootDir, 'docs', 'UPGRADE_QUEUE.json'), 'utf8'));
   assert.equal(queueJson.top25UpgradeQueue.length, 25);
@@ -385,18 +393,16 @@ test('4-Tier Catalog Schema, acyclic replacesId redirects, playback pool, and UP
     'UPGRADE_QUEUE.json must mark all 5 Batch 1 upgrades as completed');
   assert.ok(queueJson.completedUpgrades.filter((u) => u.batch === 'Batch 2 (Fluid CFD)').length === 3,
     'UPGRADE_QUEUE.json must mark all 3 Batch 2 Fluid CFD upgrades as completed');
-  assert.ok(queueJson.completedUpgrades.filter((u) => u.batch === 'Batch 2 (Reference CRT Oscilloscopes)').length === 5,
-    'UPGRADE_QUEUE.json must mark all 5 Reference CRT Oscilloscopes as completed');
   assert.ok(queueJson.completedUpgrades.filter((u) => u.batch === 'Live Audit Pass 2').length === 5,
     'UPGRADE_QUEUE.json must mark all 5 Live Audit Pass 2 rebuilds as completed');
-  assert.ok(queueJson.completedUpgrades.filter((u) => u.batch === 'Batch 3 (Upgrade Queue #1–#5)').length === 5,
-    'UPGRADE_QUEUE.json must mark all 5 Batch 3 upgrades as completed');
-  assert.ok(queueJson.completedUpgrades.filter((u) => u.batch === 'Batch 4 (Upgrade Queue #1–#5)').length === 5,
-    'UPGRADE_QUEUE.json must mark all 5 Batch 4 upgrades as completed');
-  assert.ok(queueJson.completedUpgrades.filter((u) => u.batch === 'Batch 5 (Upgrade Queue #1–#5)').length === 5,
-    'UPGRADE_QUEUE.json must mark all 5 Batch 5 upgrades as completed');
-  assert.ok(queueJson.completedUpgrades.filter((u) => u.batch === 'Batch 6 (Upgrade Queue #1–#5)').length === 5,
-    'UPGRADE_QUEUE.json must mark all 5 Batch 6 upgrades as completed');
+  assert.ok(queueJson.completedUpgrades.filter((u) => u.batch === 'Batch 3 (Upgrade Queue #1–#5)').length === 4,
+    'UPGRADE_QUEUE.json must mark all 4 surviving Batch 3 upgrades as completed');
+  assert.ok(queueJson.completedUpgrades.filter((u) => u.batch === 'Batch 4 (Upgrade Queue #1–#5)').length === 4,
+    'UPGRADE_QUEUE.json must mark all 4 surviving Batch 4 upgrades as completed');
+  assert.ok(queueJson.completedUpgrades.filter((u) => u.batch === 'Batch 5 (Upgrade Queue #1–#5)').length === 3,
+    'UPGRADE_QUEUE.json must mark all 3 surviving Batch 5 upgrades as completed');
+  assert.ok(queueJson.completedUpgrades.filter((u) => u.batch === 'Batch 6 (Upgrade Queue #1–#5)').length === 4,
+    'UPGRADE_QUEUE.json must mark all 4 surviving Batch 6 upgrades as completed');
 });
 
 test('Audio DSP Intelligence: Spectral Flux, Centroid, Macro-Phrase Breakdown/Drop, Living Idle, Trigger & Hilbert Quadrature', async () => {
@@ -478,11 +484,9 @@ test('Audio DSP Intelligence: Spectral Flux, Centroid, Macro-Phrase Breakdown/Dr
   assert.ok(idlePeak > 0.15 && idlePeak < 0.75, `Living Idle must synthesize graceful breathing baseline, got peak=${idlePeak}`);
 });
 
-test('CRT P7 Dual-Layer Phosphor Cascade, Bench Camera 4:3..32:9 Framing, and Hardware Decks Pinning', async () => {
+test('CRT P7 Dual-Layer Phosphor Cascade and Bench Camera 4:3..32:9 Framing', async () => {
   const { PHOSPHOR_PROFILES, stepPhosphorDecayCpu } = await import('../app/renderer/crt-beam-engine.js');
   const { computeBenchCameraFraming } = await import('../app/renderer/cinema-camera.js');
-  const { PRESETS } = await import('../app/renderer/presets.js');
-  const { buildDirectoryIndex, buildEditorialChapters, filterSplitDeckPresets } = await import('../app/renderer/directory-modes-data.js');
 
   // 1. P7 dual-layer cascade: fast 440nm blue-white flash decays into long-persistence 560nm amber-gold afterglow
   assert.ok(PHOSPHOR_PROFILES.P31 && PHOSPHOR_PROFILES.P1 && PHOSPHOR_PROFILES.P7 && PHOSPHOR_PROFILES.P11);
@@ -506,17 +510,6 @@ test('CRT P7 Dual-Layer Phosphor Cascade, Bench Camera 4:3..32:9 Framing, and Ha
   const f329 = computeBenchCameraFraming({ aspect: 32 / 9, heroHalfWidth: 3.1, heroHalfHeight: 2.0, vFovDeg: 28 });
   assert.ok(f43.distance > f169.distance, `4:3 bench distance (${f43.distance}) must pull back vs 16:9 (${f169.distance})`);
   assert.ok(f329.distance >= f169.distance * 0.95 && Number.isFinite(f329.distance));
-
-  // 3. Hardware Decks pins all 5 Reference CRT Oscilloscopes at the top without duplicating search hits
-  const all = [...PRESETS, ...WORLD_3D_PRESETS];
-  const idx = buildDirectoryIndex(all);
-  const hwChapters = buildEditorialChapters(idx.items, 'hardware', '', { includeArchive: false });
-  assert.equal(hwChapters[0].title, 'Reference CRT Oscilloscopes · 3D HDR', 'Hardware Decks must pin Reference CRT Oscilloscopes chapter #1');
-  assert.equal(hwChapters[0].items.length, 5, 'Reference CRT Oscilloscopes chapter must list all 5 scopes');
-  const tekSearch = filterSplitDeckPresets(idx.items, { search: 'Tektronix 2465B', includeArchive: false });
-  const tekMatches = tekSearch.filter((m) => m.id === 'scope-tek-2465b');
-  assert.equal(tekMatches.length, 1, 'Search must return zero duplicate hits for featuredInHardware scopes');
-  assert.equal(tekSearch[0].id, 'scope-tek-2465b', 'Tektronix 2465B search must rank scope-tek-2465b #1');
 });
 
 test('Pass 2 Rebuilds: Turntable tonearm kinematics, Subglacial vault anchoring, Abyssal zero-clipping clearance & ultrawide camera', async () => {
@@ -669,13 +662,14 @@ test('Batch 3 Cinema 3D Upgrades: Pure Physics, Framing, Redirects & Semantic Se
     ['cine-venice', 'cin3d-venice-canal'],
     ['qcos-cosmicweb', 'cin3d-cosmic-web'],
     ['qcos-ligo', 'cin3d-ligo-chirp'],
-    ['qcos-cern', 'cin3d-cern-lhc'],
   ];
   for (const [oldId, newId] of expectedBatch3Redirects) {
     const target = all.find((x) => x.id === newId);
     const res = resolvePresetRedirect(oldId, all);
     assert.equal(res.resolvedId, target?.tier !== 'archive' ? newId : oldId, `${oldId} redirect guard mismatch`);
   }
+  assert.equal(resolvePresetRedirect('qcos-cern', all).resolvedId, 'cin3d-kinetic-curl-accelerator');
+  assert.equal(resolvePresetRedirect('qcos-cern', all, { allowArchived: true }).resolvedId, 'cin3d-kinetic-curl-accelerator');
 });
 
 test('Batch 4 Cinema 3D Upgrades: Pure Physics, Framing, Redirects & Scale Tiers', async () => {
@@ -738,7 +732,6 @@ test('Batch 4 Cinema 3D Upgrades: Pure Physics, Framing, Redirects & Scale Tiers
   const expectedBatch4Redirects = [
     ['phen-blackhole-lensing', 'cin3d-gargantua-accretion', 1],
     ['phen-ferrofluid', 'cin3d-ferrofluid-crown', 2],
-    ['phen-tesla-plasma', 'cin3d-tesla-plasma', 3],
     ['lit8-anamorphic', 'cin3d-anamorphic-rig', 1],
     ['qcos-bec', 'cin3d-bose-einstein', 1],
   ];
@@ -749,6 +742,8 @@ test('Batch 4 Cinema 3D Upgrades: Pure Physics, Framing, Redirects & Scale Tiers
     const p = all.find((x) => x.id === newId);
     assert.equal(p?.physicalScaleTier, expectedTier, `${newId} must declare physicalScaleTier ${expectedTier}`);
   }
+  assert.equal(resolvePresetRedirect('phen-tesla-plasma', all).resolvedId, 'cin3d-kinetic-curl-accelerator');
+  assert.equal(resolvePresetRedirect('phen-tesla-plasma', all, { allowArchived: true }).resolvedId, 'cin3d-kinetic-curl-accelerator');
 });
 
 test('Batch 5 Cinema 3D Upgrades: Pure Physics, Framing, Redirects & Scale Tiers', async () => {
@@ -814,8 +809,6 @@ test('Batch 5 Cinema 3D Upgrades: Pure Physics, Framing, Redirects & Scale Tiers
   const expectedBatch5Redirects = [
     ['lit8-rosewindow', 'cin3d-cathedral-rose', 1],
     ['lit8-holostage', 'cin3d-holographic-stage', 1],
-    ['lit8-infinity', 'cin3d-infinity-mirror', 1],
-    ['lit8-chandelier', 'cin3d-kinetic-chandelier', 2],
     ['lit8-neontubes', 'cin3d-neon-gallery', 2],
   ];
   for (const [oldId, newId, expectedTier] of expectedBatch5Redirects) {
@@ -824,6 +817,10 @@ test('Batch 5 Cinema 3D Upgrades: Pure Physics, Framing, Redirects & Scale Tiers
     assert.equal(res.resolvedId, target?.tier !== 'archive' ? newId : oldId, `${oldId} redirect guard mismatch`);
     const p = all.find((x) => x.id === newId);
     assert.equal(p?.physicalScaleTier, expectedTier, `${newId} must declare physicalScaleTier ${expectedTier}`);
+  }
+  for (const purgedId of ['lit8-infinity', 'lit8-chandelier']) {
+    assert.equal(resolvePresetRedirect(purgedId, all).resolvedId, 'cin3d-kinetic-curl-accelerator');
+    assert.equal(resolvePresetRedirect(purgedId, all, { allowArchived: true }).resolvedId, 'cin3d-kinetic-curl-accelerator');
   }
 });
 
@@ -884,7 +881,6 @@ test('Batch 6 Cinema 3D physics helpers (Bloch spinor, Fog Matrix HG, Schlieren 
   // 7. All 5 Batch 6 legacy redirects resolve cleanly & scale tiers match blueprint (T1/T1/T2/T2/T1)
   const all = [...PRESETS, ...WORLD_3D_PRESETS];
   const expectedBatch6Redirects = [
-    ['qcos-bloch', 'cin3d-quantum-bloch', 1],
     ['lit8-fogmatrix', 'cin3d-fog-matrix', 1],
     ['phen-schlieren-shock', 'cin3d-schlieren-mach', 2],
     ['phen-murmuration', 'cin3d-starling-murmuration', 2],
@@ -897,193 +893,6 @@ test('Batch 6 Cinema 3D physics helpers (Bloch spinor, Fog Matrix HG, Schlieren 
     const p = all.find((x) => x.id === newId);
     assert.equal(p?.physicalScaleTier, expectedTier, `${newId} must declare physicalScaleTier ${expectedTier}`);
   }
+  assert.equal(resolvePresetRedirect('qcos-bloch', all).resolvedId, 'cin3d-kinetic-curl-accelerator');
+  assert.equal(resolvePresetRedirect('qcos-bloch', all, { allowArchived: true }).resolvedId, 'cin3d-kinetic-curl-accelerator');
 });
-
-test('Active legacy scenes cin3d-cern-lhc and cin3d-quantum-bloch compress to <= 8 scene draws with valid multi-finish PBR shaders, finite frames, and clean dispose()', async () => {
-  const THREE = await import('three');
-  const { REFLECTION_EXCLUDE_LAYER } = await import('../app/renderer/planar-reflection.js');
-  const { buildCernLhcScene, buildQuantumBlochScene } = await import('../app/renderer/cinema-scenes-active-legacy.js');
-
-  const mkTex = (w = 4, h = 4) => {
-    const t = new THREE.DataTexture(new Uint8Array(w * h * 4), w, h, THREE.RGBAFormat);
-    t.needsUpdate = true;
-    return t;
-  };
-  const mkPbrSet = () => ({ map: mkTex(), normalMap: mkTex(), roughnessMap: mkTex() });
-  const n3d = new THREE.Data3DTexture(new Uint8Array(8 * 8 * 8 * 4), 8, 8, 8);
-  n3d.needsUpdate = true;
-  const mockLibrary = {
-    envRT: { texture: mkTex(4, 4) },
-    cyberFacade: mkPbrSet(),
-    basalt: mkPbrSet(),
-    brushedMetal: mkPbrSet(),
-    brutalistConcrete: mkPbrSet(),
-    noise3D: n3d,
-    blueNoise: mkTex(8, 8),
-    noiseLut: mkTex(8, 8),
-  };
-
-  const countDraws = (root) => {
-    let sceneDraws = 0;
-    let reflDraws = 0;
-    const renderables = [];
-    root.traverse((obj) => {
-      if ((obj.isMesh || obj.isPoints || obj.isLine) && obj.visible) {
-        sceneDraws += 1;
-        renderables.push(obj);
-        if (!obj.layers.test((() => { const l = new THREE.Layers(); l.set(REFLECTION_EXCLUDE_LAYER); return l; })())) {
-          reflDraws += 1;
-        }
-      }
-    });
-    return { sceneDraws, reflDraws, renderables };
-  };
-
-  const verifyPatchedPbrMesh = (mesh, lib, expectPhysical, expectExtras, expectEnv, expectGimbal) => {
-    const geo = mesh.geometry;
-    assert.ok(geo.attributes.aPbrParams, 'Merged PBR mesh must carry aPbrParams attribute');
-    assert.ok(geo.attributes.color, 'Merged PBR mesh must carry vertex color attribute');
-    assert.ok(geo.attributes.aPbrParams.array.every(Number.isFinite), 'aPbrParams must contain only finite values');
-    assert.ok(geo.attributes.color.array.every(Number.isFinite), 'color must contain only finite values');
-
-    const roughSet = new Set();
-    const metalSet = new Set();
-    for (let i = 0; i < geo.attributes.aPbrParams.count; i++) {
-      roughSet.add(geo.attributes.aPbrParams.getX(i).toFixed(2));
-      metalSet.add(geo.attributes.aPbrParams.getY(i).toFixed(2));
-    }
-    assert.ok(roughSet.size >= 4, `Expected >= 4 distinct roughness finishes, got ${roughSet.size}`);
-    assert.ok(metalSet.size >= 4, `Expected >= 4 distinct metalness finishes, got ${metalSet.size}`);
-
-    if (expectExtras) {
-      assert.ok(geo.attributes.aPbrExtra, 'Merged PBR mesh must carry aPbrExtra attribute');
-      assert.ok(geo.attributes.aPbrExtra.array.every(Number.isFinite), 'aPbrExtra must contain only finite values');
-    }
-    if (expectEnv) {
-      assert.ok(geo.attributes.aEnvMul, 'Merged PBR mesh must carry aEnvMul attribute');
-      assert.ok(geo.attributes.aEnvMul.array.every(Number.isFinite), 'aEnvMul must contain only finite values');
-    }
-    if (expectGimbal) {
-      assert.ok(geo.attributes.aRingId, 'Quantum Bloch hardware batch must carry aRingId attribute');
-      const ringIds = new Set();
-      for (let i = 0; i < geo.attributes.aRingId.count; i++) ringIds.add(Math.round(geo.attributes.aRingId.getX(i)));
-      assert.deepEqual([...ringIds].sort(), [0, 1, 2, 3], 'Expected static (0) and all 3 gimbal rings (1,2,3)');
-    }
-
-    const baseLib = expectPhysical ? THREE.ShaderLib.physical : THREE.ShaderLib.standard;
-    const shader = {
-      vertexShader: baseLib.vertexShader,
-      fragmentShader: baseLib.fragmentShader,
-      uniforms: THREE.UniformsUtils.clone(baseLib.uniforms),
-    };
-    const origVS = shader.vertexShader;
-    const origFS = shader.fragmentShader;
-    mesh.material.onBeforeCompile(shader, null);
-    assert.notEqual(shader.vertexShader, origVS, 'onBeforeCompile must patch vertex shader');
-    assert.notEqual(shader.fragmentShader, origFS, 'onBeforeCompile must patch fragment shader');
-    assert.ok(shader.vertexShader.includes('attribute vec2 aPbrParams;'));
-    assert.ok(shader.vertexShader.includes('vPbrParams = aPbrParams;'));
-    assert.ok(shader.fragmentShader.includes('float roughnessFactor = clamp( vPbrParams.x, 0.04, 1.0 );'));
-    assert.ok(shader.fragmentShader.includes('float metalnessFactor = clamp( vPbrParams.y, 0.0, 1.0 );'));
-    assert.ok(!shader.fragmentShader.includes('#include <roughnessmap_fragment>'));
-    assert.ok(!shader.fragmentShader.includes('#include <metalnessmap_fragment>'));
-    if (expectExtras && mesh.material.map) {
-      assert.ok(shader.fragmentShader.includes('vPbrExtra.x'));
-    }
-    if (expectExtras && mesh.material.normalMap) {
-      assert.ok(shader.fragmentShader.includes('normalScale * vPbrExtra.y'));
-    }
-    if (expectExtras && expectPhysical) {
-      assert.ok(shader.fragmentShader.includes('material.clearcoat = saturate( vPbrExtra.w );'));
-    }
-    if (expectEnv) {
-      assert.ok(shader.fragmentShader.includes('* vEnvMul'));
-    }
-    if (expectGimbal) {
-      assert.ok(shader.vertexShader.includes('buildBlochGimbalRot(aRingId)'));
-      assert.ok(shader.uniforms.uEqRotZ && shader.uniforms.uMerARotY && shader.uniforms.uMerBRotX);
-    }
-    assert.ok(typeof mesh.material.customProgramCacheKey === 'function' && mesh.material.customProgramCacheKey().length > 0);
-  };
-
-  const runFrames = (ctrl, count = 5) => {
-    const cam = new THREE.PerspectiveCamera(46, 16 / 9, 0.2, 420);
-    for (let i = 0; i < count; i++) {
-      const t = i * 0.37;
-      ctrl.update({
-        ballistics: {
-          time: t,
-          simTime: t,
-          slowTime: t * 0.8,
-          punchGroove: 0.4 + 0.3 * Math.sin(t * 2),
-          fastTransient: 0.25 + 0.2 * Math.cos(t * 3),
-          macroEnvelope: 0.5,
-          spectralFlux: 0.3,
-          spectralCentroid: 0.52,
-          coreFlash: 0.15,
-          high: 0.35,
-          tremorX: 0.01,
-          tremorY: -0.01,
-        },
-        camera: cam,
-        yaw: 0.1 * i,
-        pitch: 0.05 * i,
-        aspect: 16 / 9,
-        pixelRatio: 1.5,
-        stageRig: i % 4,
-      });
-      assert.ok(Number.isFinite(cam.position.x) && Number.isFinite(cam.position.y) && Number.isFinite(cam.position.z));
-      assert.ok(Number.isFinite(cam.quaternion.x) && Number.isFinite(cam.quaternion.y) && Number.isFinite(cam.quaternion.z) && Number.isFinite(cam.quaternion.w));
-    }
-  };
-
-  // 1. CERN LHC
-  const cernScene = new THREE.Scene();
-  const cernCtrl = buildCernLhcScene(cernScene, mockLibrary, { hdrFloatSupported: true });
-  const cernCounts = countDraws(cernScene);
-  assert.ok(cernCounts.sceneDraws <= 8, `cern-lhc scene draws ${cernCounts.sceneDraws} must be <= 8`);
-  assert.equal(cernCounts.sceneDraws, 7, `cern-lhc expected 7 scene draws, got ${cernCounts.sceneDraws}`);
-  assert.equal(cernCounts.reflDraws - 1, 2, 'cern-lhc should have 2 reflected non-floor draws (calMesh + vertexCore)');
-  const cernPbrMesh = cernCounts.renderables.find((o) => o.material?.isMeshStandardMaterial);
-  assert.ok(cernPbrMesh, 'cern-lhc must contain merged multi-finish PBR detector mesh');
-  verifyPatchedPbrMesh(cernPbrMesh, mockLibrary, false, true, true, false);
-  const cernMetrics = cernCtrl.getSceneMetrics();
-  assert.equal(cernMetrics.calorimeterSectors, 32);
-  assert.equal(cernMetrics.collisionSparks, 25000);
-  runFrames(cernCtrl, 5);
-  cernCtrl.dispose();
-
-  // 2. Quantum Bloch Sphere
-  const blochScene = new THREE.Scene();
-  const blochCtrl = buildQuantumBlochScene(blochScene, mockLibrary, { hdrFloatSupported: true });
-  const blochCounts = countDraws(blochScene);
-  assert.ok(blochCounts.sceneDraws <= 8, `quantum-bloch scene draws ${blochCounts.sceneDraws} must be <= 8`);
-  assert.equal(blochCounts.sceneDraws, 7, `quantum-bloch expected 7 scene draws, got ${blochCounts.sceneDraws}`);
-  assert.equal(blochCounts.reflDraws - 1, 2, 'quantum-bloch should have 2 reflected non-floor draws (blochCavityMesh + arrowMerged)');
-  const blochPbrMesh = blochCounts.renderables.find((o) => o.material?.isMeshPhysicalMaterial);
-  assert.ok(blochPbrMesh, 'quantum-bloch must contain merged multi-finish PBR hardware + gimbal mesh');
-  verifyPatchedPbrMesh(blochPbrMesh, mockLibrary, true, true, false, true);
-  const blochMetrics = blochCtrl.getSceneMetrics();
-  assert.equal(blochMetrics.photonCount, 2000);
-  const gUniforms = blochPbrMesh.material.userData.pbrUniforms;
-  assert.equal(gUniforms.uMerARotY.value, 0);
-  runFrames(blochCtrl, 5);
-  assert.ok(gUniforms.uMerARotY.value > 0.1, 'Gimbal meridian A rotation uniform must advance over frames');
-  assert.ok(Math.abs(gUniforms.uMerBRotX.value) > 0.01, 'Gimbal meridian B rotation uniform must oscillate over frames');
-  assert.ok(Math.abs(gUniforms.uEqRotZ.value) > 0.001, 'Gimbal equatorial ring rotation uniform must oscillate over frames');
-  blochCtrl.dispose();
-
-  // Clean up mock textures
-  Object.values(mockLibrary).forEach((v) => {
-    if (v?.dispose) v.dispose();
-    else if (v?.texture?.dispose) v.texture.dispose();
-    else if (v && typeof v === 'object') Object.values(v).forEach((t) => t?.dispose?.());
-  });
-});
-
-
-
-
-
-
-

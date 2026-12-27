@@ -22,7 +22,7 @@ test('Global HDR NaN/Inf Sanitizer is inline inside UnrealBloomPass high-pass fi
   assert.match(src, /export const CINEMA_HDR_SANITIZER_SHADER\b/, 'CINEMA_HDR_SANITIZER_SHADER must remain exported');
   assert.match(src, /!\(c\.r == c\.r\)/, 'Sanitizer must detect NaN via !(c == c)');
   assert.match(src, /abs\(c\.r\) > 65000\.0/, 'Sanitizer must guard HalfFloat overflow > 65000.0');
-  assert.match(src, /clamp\(clean,\s*vec3\(0\.0\),\s*vec3\(28\.0\)\)/, 'Sanitizer must clamp linear HDR radiance to [0.0, 28.0]');
+  assert.match(src, /clamp\(clean,\s*vec3\(0\.0\),\s*vec3\(64\.0\)\)/, 'Sanitizer must clamp linear HDR radiance to [0.0, 64.0]');
   assert.match(src, /materialHighPassFilter\.fragmentShader/, 'Sanitizer must patch UnrealBloomPass high-pass shader inline');
   assert.match(src, /!\(rawTexel\.r == rawTexel\.r\) \|\| abs\(rawTexel\.r\) > 65000\.0/, 'Inline bloom sanitizer must guard NaN & HalfFloat overflow');
   assert.match(src, /this\._bloomSanitizerInjected = true/, 'Engine must flag inline bloom sanitizer active');
@@ -61,7 +61,7 @@ test('Supernova Pulsar Cinema 3D scene eliminates all banned primitives and uses
   assert.match(body, /safeNorm\(/, 'Supernova volumetric shader must use safeNorm()');
   assert.match(body, /CatmullRomCurve3/, 'Supernova scene must include 3D curved filament ribbons');
   assert.match(body, /createDeepStarfield/, 'Supernova scene must include crisp sub-pixel multi-temperature starfield');
-  assert.match(body, /clamp\(finalRgb,\s*vec3\(0\.0\),\s*vec3\(18\.0\)\)/, 'Volumetric shader must clamp HDR radiance');
+  assert.match(body, /clamp\(accum \+ pulsarCoreCol,\s*vec3\(0\.0\),\s*vec3\(18\.0\)\)/, 'Volumetric shader must clamp HDR radiance');
 });
 
 test('Unified EQ Engine routing enforces single-source-of-truth with zero double lines', () => {

@@ -1,7 +1,7 @@
 import { drawHardwareEmblem } from './brand-emblems.js';
 // Sonora — Legendary Competition Car Decks, Dual-DIN Stacks & Concept Cockpit Displays
-// 8 1:1 photorealistic interactive automotive visualizers:
-// Pioneer DEX-P99RS Reference OEL, McIntosh MPM4000+MX406 Dual-DIN, Alpine 7909J+3347 Pull-Out Stack,
+// 7 1:1 photorealistic interactive automotive visualizers:
+// Pioneer DEX-P99RS Reference OEL, Alpine 7909J+3347 Pull-Out Stack,
 // Pioneer Carrozzeria FH-P999MDR JDM 2-DIN, 1984 Turbo-Digital KITT Voice & CRT Concept Dash,
 // Hypercar 12.3" Carbon Panoramic OLED HUD, Blaupunkt Bremen SQR 46 + BEA 80 Autobahn Stack,
 // and Denon DCT-Z1 Copper-Chassis Reference Deck.
@@ -313,7 +313,6 @@ export function handleCarLegendWheel(host, h, step) {
 export function renderCarLegendDeck(host, ctx, w, h, mode, data, eqGains) {
   switch (mode) {
     case 'car-pioneer-p99rs':       _carlDrawPioneerP99RS(host, ctx, w, h, data); break;
-    case 'car-mcintosh-mx406':      _carlDrawMcIntoshMX406(host, ctx, w, h, data); break;
     case 'car-alpine-7909':         _carlDrawAlpine7909Stack(host, ctx, w, h, data); break;
     case 'car-pioneer-carrozzeria': _carlDrawCarrozzeria(host, ctx, w, h, data); break;
     case 'car-cyber-kitt':          _carlDrawCyberKITT(host, ctx, w, h, data); break;
@@ -476,138 +475,6 @@ function _carlDrawPioneerP99RS(host, ctx, w, h, data) {
       action: i === 4 ? 'playPause' : 'p99Mode', param: i === 4 ? 0 : i,
     });
   }
-  host._endCarStage(ctx);
-}
-
-/* ========================================================================
-   2. MCINTOSH MPM4000 + MX406 — DUAL-DIN BLUE WATTMETERS & CD TUNER STACK
-   ======================================================================== */
-function _carlDrawMcIntoshMX406(host, ctx, w, h, data) {
-  host._updateSpectrumBands(data, CARL_FREQ_12, host._spec12, host._peak12, 12);
-  _carlUpdateVU(host, data);
-  const { rx, ry, rw, rh } = host._beginCarStage(ctx, w, h, 1060, 585, 'dash');
-
-  const ac = host.accentColor;
-  const mcEm = '#4ef288';
-
-  // Upper 1-DIN: McIntosh MPM4000 Black Glass Twin Panoramic Blue Power Meter Unit
-  const uH = 290;
-  host._drawDinBezel(ctx, rx, ry, rw, uH, 'piano', 8);
-  // Machined Silver Brushed End Caps (Signature McIntosh Automotive Bezel!)
-  ctx.fillStyle = host._ensureMaterials(ctx).silver;
-  ctx.fillRect(rx + 6, ry + 6, 30, uH - 12);
-  ctx.fillRect(rx + rw - 36, ry + 6, 30, uH - 12);
-  ctx.fillStyle = '#040608';
-  ctx.fillRect(rx + 42, ry + 10, rw - 84, uH - 20);
-
-  drawHardwareEmblem(ctx, 'MCINTOSH', rx + rw * 0.5, ry + 34, 15, { align: 'center', finish: 'emerald' });
-  ctx.font = `700 8px ${CARL_FONT_MONO}`; ctx.fillStyle = '#94a3b8'; ctx.textAlign = 'center';
-  ctx.fillText('MPM4000  //  QUAD BALANCED AUTOFORMER OUTPUT METER', rx + rw * 0.5, ry + 48);
-
-  // Twin Luminous Cobalt-Blue Rectangular Analog Power Meters
-  for (let m = 0; m < 2; m++) {
-    const mx = rx + (m === 0 ? 74 : rw * 0.5 + 18);
-    const my = ry + 62, mw = rw * 0.5 - 92, mh = 182;
-    const val = m === 0 ? host._lVuL : host._lVuR;
-    const pk = m === 0 ? host._lVuPkL : host._lVuPkR;
-
-    ctx.save();
-    ctx.beginPath(); ctx.roundRect(mx, my, mw, mh, 6); ctx.clip();
-    ctx.fillStyle = host._lgrad(ctx, `mcbm:${m}:${my | 0}`, mx, my, mx, my + mh, [
-      0, ac ? ac.hex : '#1d4ed8', 0.45, '#1e40af', 1, '#091a4a',
-    ]);
-    ctx.fillRect(mx, my, mw, mh);
-
-    // Watt/dB Curved Scale Arc inside Meter
-    const pCx = mx + mw * 0.5, pCy = my + mh + 22, arcR = mh * 0.88;
-    const a0 = -Math.PI * 0.72, a1 = -Math.PI * 0.28;
-    const aRed = a0 + 0.74 * (a1 - a0);
-    ctx.lineWidth = 2.4;
-    ctx.strokeStyle = '#ffffff'; ctx.beginPath(); ctx.arc(pCx, pCy, arcR, a0, aRed); ctx.stroke();
-    ctx.strokeStyle = '#ef4444'; ctx.beginPath(); ctx.arc(pCx, pCy, arcR, aRed, a1); ctx.stroke();
-
-    const wLabs = ['0.02', '0.2', '2.0', '20', '100', '200'];
-    ctx.font = `700 8.5px ${CARL_FONT_MONO}`; ctx.textAlign = 'center';
-    for (let t = 0; t < wLabs.length; t++) {
-      const ang = a0 + (t / 5) * (a1 - a0);
-      ctx.fillStyle = t === 5 ? '#f87171' : '#e0f2fe';
-      ctx.fillText(wLabs[t], pCx + Math.cos(ang) * (arcR + 14), pCy + Math.sin(ang) * (arcR + 14));
-      ctx.strokeStyle = t === 5 ? '#ef4444' : '#ffffff'; ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.moveTo(pCx + Math.cos(ang) * (arcR - 4), pCy + Math.sin(ang) * (arcR - 4));
-      ctx.lineTo(pCx + Math.cos(ang) * (arcR + 4), pCy + Math.sin(ang) * (arcR + 4));
-      ctx.stroke();
-    }
-    ctx.font = `700 8px ${CARL_FONT_UI}`; ctx.fillStyle = '#bfdbfe';
-    ctx.fillText(m === 0 ? 'LEFT CHANNEL WATTS' : 'RIGHT CHANNEL WATTS', mx + mw * 0.5, my + mh - 14);
-
-    // Illuminated White Meter Needle + Red Peak Tick
-    const nAng = a0 + Math.min(1, val) * (a1 - a0);
-    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2.4;
-    ctx.beginPath(); ctx.moveTo(pCx, pCy); ctx.lineTo(pCx + Math.cos(nAng) * (arcR - 2), pCy + Math.sin(nAng) * (arcR - 2)); ctx.stroke();
-    if (pk > 0.02) {
-      const pkAng = a0 + Math.min(1, pk) * (a1 - a0);
-      ctx.strokeStyle = '#ef4444'; ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.moveTo(pCx + Math.cos(pkAng) * (arcR - 10), pCy + Math.sin(pkAng) * (arcR - 10));
-      ctx.lineTo(pCx + Math.cos(pkAng) * (arcR + 4), pCy + Math.sin(pkAng) * (arcR + 4));
-      ctx.stroke();
-    }
-
-    // Power Guard Ruby LED inside meter top-right
-    const guardOn = val > 0.72;
-    ctx.fillStyle = guardOn ? '#ef4444' : '#3b0712';
-    ctx.beginPath(); ctx.arc(mx + mw - 24, my + 24, 5, 0, Math.PI * 2); ctx.fill();
-    ctx.font = `700 7px ${CARL_FONT_MONO}`; ctx.fillStyle = '#94a3b8'; ctx.textAlign = 'right';
-    ctx.fillText('POWER GUARD', mx + mw - 34, my + 27);
-    ctx.restore();
-
-    ctx.strokeStyle = 'rgba(255,255,255,0.28)'; ctx.lineWidth = 1.6;
-    ctx.beginPath(); ctx.roundRect(mx, my, mw, mh, 6); ctx.stroke();
-  }
-
-  // Lower 1-DIN: McIntosh MX406 Reference CD Control Receiver
-  const lY = ry + uH + 20, lH = rh - uH - 20;
-  host._drawDinBezel(ctx, rx, lY, rw, lH, 'piano', 8);
-  ctx.fillStyle = host._ensureMaterials(ctx).silver;
-  ctx.fillRect(rx + 6, lY + 6, 30, lH - 12);
-  ctx.fillRect(rx + rw - 36, lY + 6, 30, lH - 12);
-
-  // Upper Disc Slot + Emerald MX406 LCD Window + 12-Band Micro-RTA
-  ctx.fillStyle = '#030507'; ctx.fillRect(rx + 280, lY + 18, rw - 560, 8);
-  const lx = rx + 260, ly = lY + 38, lw = rw - 520, lh = 132;
-  host._beginCarLens(ctx, lx, ly, lw, lh, '#031208', 6);
-  host._drawDotText(ctx, `MX406  ${_carlCleanDot(host._trackTitle, 12)}`, lx + 16, ly + 14, 2.2, 0.7, mcEm);
-  const bw = (lw - 36) / 12;
-  for (let b = 0; b < 12; b++) {
-    const bh = host._spec12[b] * 56;
-    ctx.fillStyle = mcEm;
-    ctx.fillRect(lx + 18 + b * bw + 2, ly + lh - 16 - bh, bw - 5, bh);
-    if (host._peak12[b] > 0.02) {
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(lx + 18 + b * bw + 2, ly + lh - 18 - host._peak12[b] * 56, bw - 5, 2);
-    }
-  }
-  host._finishCarLens(ctx, lx, ly, lw, lh, 6, 0.055);
-
-  // 3 Emerald-Halo Machined Rotary Knobs (VOLUME, BASS, TREBLE)
-  host._drawCarKnob(ctx, rx + 116, lY + 116, 42, host.volume, { haloCol: mcEm, haloGlow: 'rgba(78,242,136,0.22)', action: 'volKnob' });
-  host._drawCarKnob(ctx, rx + 206, lY + 116, 26, host._mxBass, { haloCol: mcEm, action: 'mxBass' });
-  host._drawCarKnob(ctx, rx + rw - 116, lY + 116, 42, host._mxTreb, { haloCol: mcEm, haloGlow: 'rgba(78,242,136,0.22)', action: 'mxTreb' });
-  ctx.font = `700 8px ${CARL_FONT_MONO}`; ctx.fillStyle = mcEm; ctx.textAlign = 'center';
-  ctx.fillText('VOLUME', rx + 116, lY + 178);
-  ctx.fillText('BASS', rx + 206, lY + 162);
-  ctx.fillText('TREBLE', rx + rw - 116, lY + 178);
-
-  // Bottom Row: Iconic Emerald Backlit Preset Keys (1..6, LOUD, PLAY/PAUSE)
-  for (let p = 0; p < 6; p++) {
-    host._drawCarBtn(ctx, rx + 260 + p * 64, lY + 190, 54, 28, `${p + 1}`, {
-      fontSize: 9, textCol: p === host.mxPreset ? '#ffffff' : mcEm,
-      litBar: p === host.mxPreset ? mcEm : null, action: 'mxPreset', param: p,
-    });
-  }
-  host._drawCarBtn(ctx, rx + 650, lY + 190, 64, 28, host.mxLoud ? 'LOUD*' : 'LOUD', { fontSize: 8.5, textCol: mcEm, action: 'mxLoud' });
-  host._drawCarBtn(ctx, rx + 724, lY + 190, 74, 28, host._isPlaying ? 'PAUSE' : 'PLAY', { fontSize: 8.5, textCol: '#ffffff', action: 'playPause' });
   host._endCarStage(ctx);
 }
 

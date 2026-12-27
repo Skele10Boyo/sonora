@@ -9,17 +9,18 @@ import * as THREE from 'three';
 // reflection camera automatically skips them for locked 60 FPS at 5K ultrawide.
 export const REFLECTION_EXCLUDE_LAYER = 2;
 
-const TIER_REFLECTION_SCALES = [0.50, 0.42, 0.34, 0.28];
+const TIER_REFLECTION_SCALES = [0.75, 0.55, 0.42, 0.34];
 
 /**
  * Pure resolution budget calculator governed by FrameTimeGovernor tier.
- * Caps reflection buffer width so 5K ultrawide stays firmly within 60 FPS.
+ * Yields up to 2560x1440 on 4K/5K 16:9 and 3840x1080-3840x1440 on 5K ultrawide under
+ * reference-unleashed; caps to 640x360 under ci-software.
  */
 export function computeReflectionResolution(canvasWidth, canvasHeight, qualityTier = 0, isSoftwareGl = false) {
   const tierIdx = Math.max(0, Math.min(TIER_REFLECTION_SCALES.length - 1, Number(qualityTier) || 0));
   const baseScale = isSoftwareGl ? Math.min(0.35, TIER_REFLECTION_SCALES[tierIdx]) : TIER_REFLECTION_SCALES[tierIdx];
-  const maxW = isSoftwareGl ? 640 : 1024;
-  const maxH = isSoftwareGl ? 360 : 576;
+  const maxW = isSoftwareGl ? 640 : 3840;
+  const maxH = isSoftwareGl ? 360 : 1440;
 
   const rawW = Math.max(128, Math.round(canvasWidth * baseScale));
   const rawH = Math.max(96, Math.round(canvasHeight * baseScale));
@@ -313,22 +314,31 @@ const WET_SURFACE_FRAGMENT = `
       mapN.y * normalAmp + rippleSlope.y * uDistortion
     ));
 
-    // Projective reflection UV with grazing-angle-safe normal perturbation
+    // Distance-hardening contact sharpness: razor-sharp at near contact planes, gently softens with distance
+    float contactSharp = smoothstep(2.5, 28.0, dist);
+    float grazingStretch = 1.0 + (1.0 - clamp(V.y, 0.05, 1.0)) * 2.2;
     vec2 projUv = vReflectCoord.xy / max(0.0001, vReflectCoord.w);
     float distScale = 1.0 / (1.0 + dist * 0.018);
-    vec2 perturb = N.xz * (uDistortion * (0.35 + rough * 1.45)) * distScale;
+    float perturbScale = mix(0.28, 1.0, contactSharp);
+    vec2 perturb = N.xz * (uDistortion * (0.35 + rough * 1.45) * perturbScale) * distScale;
     vec2 reflUv = clamp(projUv + perturb, 0.002, 0.998);
 
-    // 5-tap roughness-weighted reflection blur (simulates glossy vs puddle wet-reflection scatter)
+    // Dual-tap anisotropic roughness blur (grazing wet-obsidian vertical streak + tighter lateral spread)
     vec3 refl = texture2D(tReflection, reflUv).rgb;
-    float blurRad = rough * 0.014;
-    if (blurRad > 0.0008) {
-      vec3 rSum = refl * 0.36;
-      rSum += texture2D(tReflection, clamp(reflUv + vec2(blurRad, 0.0), 0.002, 0.998)).rgb * 0.16;
-      rSum += texture2D(tReflection, clamp(reflUv - vec2(blurRad, 0.0), 0.002, 0.998)).rgb * 0.16;
-      rSum += texture2D(tReflection, clamp(reflUv + vec2(0.0, blurRad * 1.4), 0.002, 0.998)).rgb * 0.16;
-      rSum += texture2D(tReflection, clamp(reflUv - vec2(0.0, blurRad * 1.4), 0.002, 0.998)).rgb * 0.16;
-      refl = rSum;
+    float baseBlur = rough * 0.014 * (0.28 + 0.72 * contactSharp);
+    if (baseBlur > 0.0005) {
+      vec2 anisoY = vec2(0.0, baseBlur * grazingStretch * 1.65);
+      vec2 anisoX = vec2(baseBlur * 0.55, 0.0);
+      vec3 rVert = 0.5 * (
+        texture2D(tReflection, clamp(reflUv + anisoY, 0.002, 0.998)).rgb +
+        texture2D(tReflection, clamp(reflUv - anisoY, 0.002, 0.998)).rgb
+      );
+      vec3 rHoriz = 0.5 * (
+        texture2D(tReflection, clamp(reflUv + anisoX, 0.002, 0.998)).rgb +
+        texture2D(tReflection, clamp(reflUv - anisoX, 0.002, 0.998)).rgb
+      );
+      float blurBlend = mix(0.22, 0.62, contactSharp) * clamp(rough * 2.4, 0.15, 1.0);
+      refl = mix(refl, rVert * 0.68 + rHoriz * 0.32, blurBlend);
     }
 
     // Physical Schlick Fresnel + roughness-modulated reflection energy: reflection * (1 - roughness)

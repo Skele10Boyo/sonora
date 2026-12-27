@@ -1,13 +1,12 @@
 // Sonora — Acoustic Phenomena & Real-Time Physics Visualizers Suite
-// 8 awe-worthy interactive acoustic-physics visualizers:
+// 7 awe-worthy interactive acoustic-physics visualizers:
 // 1. Magnetic Ferrofluid Crown (phen-ferrofluid)
-// 2. High-Voltage Tesla Plasma Sphere (phen-tesla-plasma)
-// 3. Faraday Standing-Wave Water Dish (phen-cymatic-water)
-// 4. Planetary Aurora Magnetosphere (phen-aurora-magnetosphere)
-// 5. Relativistic Cloud Chamber (phen-quantum-chamber)
-// 6. Gargantua Relativistic Accretion Disk (phen-blackhole-lensing)
-// 7. Starling Murmuration Twilight Flock (phen-murmuration)
-// 8. Supersonic Schlieren Mach Diamonds (phen-schlieren-shock)
+// 2. Faraday Standing-Wave Water Dish (phen-cymatic-water)
+// 3. Planetary Aurora Magnetosphere (phen-aurora-magnetosphere)
+// 4. Relativistic Cloud Chamber (phen-quantum-chamber)
+// 5. Gargantua Relativistic Accretion Disk (phen-blackhole-lensing)
+// 6. Starling Murmuration Twilight Flock (phen-murmuration)
+// 7. Supersonic Schlieren Mach Diamonds (phen-schlieren-shock)
 // Strictly zero per-frame typed-array/gradient allocations, zero shadow Blur calls, monotonic silence decay.
 
 const PHEN_FONT_UI = '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
@@ -31,30 +30,6 @@ const PHEN_FERRO_PALS = [
     bg0: '#181006', bg1: '#070402', pool: '#0d0803',
     metalDark: '#291805', metalMid: '#f59e0b', metalHi: '#fef9c3',
     rim: '#fde047', refl: 'rgba(251, 191, 36, 0.25)', ring: 'rgba(245, 158, 11, 0.34)',
-  },
-];
-
-const PHEN_TESLA_PALS = [
-  {
-    name: 'XENON VIOLET',
-    bg0: '#09061a', bg1: '#030208', glass: '#38bdf8',
-    core0: '#ffffff', core1: '#e879f9', core2: '#6d28d9',
-    arcOuter: 'rgba(168, 85, 247, 0.38)', arcMid: '#e879f9', arcCore: '#ffffff',
-    pad: '#f472b6',
-  },
-  {
-    name: 'ARGON CYAN',
-    bg0: '#041222', bg1: '#01050c', glass: '#67e8f9',
-    core0: '#ffffff', core1: '#22d3ee', core2: '#0284c7',
-    arcOuter: 'rgba(34, 211, 238, 0.38)', arcMid: '#67e8f9', arcCore: '#ffffff',
-    pad: '#34d399',
-  },
-  {
-    name: 'HELIUM CRIMSON',
-    bg0: '#1a060d', bg1: '#070204', glass: '#fda4af',
-    core0: '#fffbeb', core1: '#fb7185', core2: '#be123c',
-    arcOuter: 'rgba(244, 63, 94, 0.38)', arcMid: '#fb923c', arcCore: '#fef08a',
-    pad: '#fbbf24',
   },
 ];
 
@@ -192,9 +167,8 @@ export class PhenomenaSuiteEngine {
     this._grads = new Map();
     this._gradDims = '';
 
-    // Palette indices for each of the 8 visualizers
+    // Palette indices for each of the 7 visualizers
     this.ferroPal = 0;
-    this.teslaPal = 0;
     this.cymaticPal = 0;
     this.auroraPal = 0;
     this.chamberPal = 0;
@@ -202,7 +176,7 @@ export class PhenomenaSuiteEngine {
     this.murmPal = 0;
     this.schlierenPal = 0;
 
-    // Interactive pointer tracking (attracts Tesla arc, steers Murmuration, perturbs Faraday dish)
+    // Interactive pointer tracking (steers Murmuration, perturbs Faraday dish)
     this._ptrX = -1;
     this._ptrY = -1;
     this._ptrInside = false;
@@ -359,10 +333,6 @@ export class PhenomenaSuiteEngine {
       case 'ferroPal':
         this.ferroPal = h.param % PHEN_FERRO_PALS.length;
         this.onAction?.('toast', `Ferrofluid Suspension: ${PHEN_FERRO_PALS[this.ferroPal].name}`);
-        return true;
-      case 'teslaPal':
-        this.teslaPal = h.param % PHEN_TESLA_PALS.length;
-        this.onAction?.('toast', `Noble Gas Fill: ${PHEN_TESLA_PALS[this.teslaPal].name}`);
         return true;
       case 'cymaticPal':
         this.cymaticPal = h.param % PHEN_CYMATIC_PALS.length;
@@ -535,7 +505,7 @@ export class PhenomenaSuiteEngine {
     this._time += this._dt;
     this.hitCount = 0;
 
-    const dims = `${w | 0}x${h | 0}:${mode}:${this.ferroPal}:${this.teslaPal}:${this.cymaticPal}:${this.auroraPal}:${this.chamberPal}:${this.bhPal}:${this.murmPal}:${this.schlierenPal}:${this.accentColor?.hex || ''}`;
+    const dims = `${w | 0}x${h | 0}:${mode}:${this.ferroPal}:${this.cymaticPal}:${this.auroraPal}:${this.chamberPal}:${this.bhPal}:${this.murmPal}:${this.schlierenPal}:${this.accentColor?.hex || ''}`;
     if (this._gradDims !== dims) {
       this._gradDims = dims;
       this._grads.clear();
@@ -545,7 +515,6 @@ export class PhenomenaSuiteEngine {
 
     switch (mode) {
       case 'phen-ferrofluid':           this._drawFerrofluid(ctx, w, h, data); break;
-      case 'phen-tesla-plasma':         this._drawTeslaPlasma(ctx, w, h, data); break;
       case 'phen-cymatic-water':        this._drawCymaticWater(ctx, w, h, data); break;
       case 'phen-aurora-magnetosphere': this._drawAuroraMagnetosphere(ctx, w, h, data); break;
       case 'phen-quantum-chamber':      this._drawQuantumChamber(ctx, w, h, data); break;
@@ -659,149 +628,6 @@ export class PhenomenaSuiteEngine {
       ac
     );
     this._drawBottomPills(ctx, w, h, PHEN_FERRO_PALS, this.ferroPal, 'ferroPal', ac);
-  }
-
-  /* ========================================================================
-     2. HIGH-VOLTAGE TESLA PLASMA SPHERE — LICHTENBERG NOBLE-GAS ARCS
-     ======================================================================== */
-  _drawTeslaPlasma(ctx, w, h, data) {
-    const pal = PHEN_TESLA_PALS[this.teslaPal];
-    const ac = this.accentColor ? this.accentColor.hex : pal.arcMid;
-
-    ctx.fillStyle = this._rgrad(ctx, 'tpbg', w * 0.5, h * 0.46, 18, w * 0.5, h * 0.46, Math.max(w, h) * 0.72, [
-      0, pal.bg0, 1, pal.bg1,
-    ]);
-    ctx.fillRect(0, 0, w, h);
-
-    const cx = w * 0.5, cy = h * 0.46;
-    const R = Math.min(w, h) * 0.35;
-    const coreR = R * (0.12 + this._bass * 0.045);
-
-    // Pedestal Ceramic Collar Beneath Sphere
-    ctx.fillStyle = '#090d16';
-    ctx.beginPath();
-    ctx.moveTo(cx - R * 0.34, cy + R * 0.94);
-    ctx.lineTo(cx + R * 0.34, cy + R * 0.94);
-    ctx.lineTo(cx + R * 0.46, h);
-    ctx.lineTo(cx - R * 0.46, h);
-    ctx.closePath();
-    ctx.fill();
-
-    // Borosilicate Sphere Interior Noble-Gas Glow
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(cx, cy, R, 0, Math.PI * 2);
-    ctx.clip();
-
-    ctx.fillStyle = this._rgrad(ctx, 'tpgas', cx, cy, coreR * 0.4, cx, cy, R, [
-      0, pal.core1, 0.25, pal.arcOuter, 0.82, 'rgba(6, 8, 22, 0.35)', 1, 'rgba(120, 200, 255, 0.16)',
-    ]);
-    ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
-
-    // 24 Articulated Lichtenberg Plasma Filaments Driven by 24 Spectral Bands
-    const nArcs = 24;
-    for (let i = 0; i < nArcs; i++) {
-      const band = this._spec24[i];
-      const baseAng = (i / nArcs) * Math.PI * 2 + Math.sin(this._time * 0.55 + i) * 0.16 + this._time * 0.12;
-      const reach = R * (0.28 + band * 0.71);
-      if (band < 0.004 && this._energy < 0.002) continue;
-
-      const segs = 9;
-      // Outer plasma sheath + bright ionized core
-      for (let pass = 0; pass < 2; pass++) {
-        ctx.strokeStyle = pass === 0 ? pal.arcOuter : (band > 0.52 ? pal.arcCore : ac);
-        ctx.lineWidth = pass === 0 ? (3.2 + band * 4.5) : (1.1 + band * 1.8);
-        ctx.beginPath();
-        let lx = cx + Math.cos(baseAng) * coreR * 0.85;
-        let ly = cy + Math.sin(baseAng) * coreR * 0.85;
-        ctx.moveTo(lx, ly);
-
-        for (let s = 1; s <= segs; s++) {
-          const u = s / segs;
-          const r = coreR + (reach - coreR) * u;
-          const wriggle = Math.sin(u * 8.5 - this._time * 9.5 + i * 2.3) * (0.14 * (1 - u * 0.45)) * (0.35 + band);
-          const ang = baseAng + wriggle;
-          lx = cx + Math.cos(ang) * r;
-          ly = cy + Math.sin(ang) * r;
-          ctx.lineTo(lx, ly);
-
-          // High-frequency corona fork at 65% radius
-          if (pass === 1 && s === 6 && band > 0.28) {
-            const fAng = ang + (i % 2 ? 0.32 : -0.32);
-            const fR = Math.min(R * 0.98, r + R * 0.22 * band);
-            ctx.moveTo(lx, ly);
-            ctx.lineTo(cx + Math.cos(fAng) * fR, cy + Math.sin(fAng) * fR);
-            ctx.moveTo(lx, ly);
-          }
-        }
-        ctx.stroke();
-      }
-
-      // Glowing Capacitive Contact Pad where filament kisses the inner glass wall
-      if (reach > R * 0.84) {
-        const endAng = baseAng + Math.sin(8.5 - this._time * 9.5 + i * 2.3) * 0.07 * (0.35 + band);
-        const px = cx + Math.cos(endAng) * (R - 3);
-        const py = cy + Math.sin(endAng) * (R - 3);
-        ctx.fillStyle = pal.pad;
-        ctx.beginPath();
-        ctx.arc(px, py, 2.5 + band * 5.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#ffffff';
-        ctx.beginPath();
-        ctx.arc(px, py, 1.4 + band * 2.0, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-
-    // Sympathetic Pointer Touch Arc when hovering near/inside glass sphere!
-    if (this._ptrInside && this._energy > 0.005) {
-      const dx = this._ptrX - cx, dy = this._ptrY - cy;
-      const dist = Math.hypot(dx, dy);
-      if (dist > 12 && dist < R * 1.35) {
-        const tAng = Math.atan2(dy, dx);
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 2.4;
-        ctx.beginPath();
-        for (let s = 0; s <= 10; s++) {
-          const u = s / 10;
-          const r = coreR + (R - 3 - coreR) * u;
-          const a = tAng + Math.sin(u * 10 - this._time * 14) * 0.08 * (1 - u);
-          const x = cx + Math.cos(a) * r, y = cy + Math.sin(a) * r;
-          if (s === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-        }
-        ctx.stroke();
-      }
-    }
-
-    // Central High-Frequency Thorium Electrode Core
-    ctx.fillStyle = this._rgrad(ctx, 'tpcore', cx, cy, 2, cx, cy, coreR * 1.45, [
-      0, pal.core0, 0.45, pal.core1, 0.85, pal.core2, 1, 'rgba(0,0,0,0)',
-    ]);
-    ctx.beginPath();
-    ctx.arc(cx, cy, coreR * 1.45, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-
-    // Specular Borosilicate Glass Rim & Curved Studio Window Reflection
-    ctx.strokeStyle = pal.glass;
-    ctx.lineWidth = 1.8;
-    ctx.beginPath();
-    ctx.arc(cx, cy, R, 0, Math.PI * 2);
-    ctx.stroke();
-
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
-    ctx.lineWidth = 3.2;
-    ctx.beginPath();
-    ctx.arc(cx, cy, R - 7, -Math.PI * 0.78, -Math.PI * 0.46);
-    ctx.stroke();
-
-    this._drawCornerCaption(
-      ctx, w,
-      'HIGH-VOLTAGE TESLA NOBLE-GAS PLASMA SPHERE',
-      '24 HARMONIC CORONA FILAMENTS  ·  MOVE CURSOR OVER GLASS TO DRAW ARC',
-      ac
-    );
-    this._drawBottomPills(ctx, w, h, PHEN_TESLA_PALS, this.teslaPal, 'teslaPal', ac);
   }
 
   /* ========================================================================

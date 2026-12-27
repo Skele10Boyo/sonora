@@ -23,7 +23,7 @@ Sonora includes a turnkey `?bench=gpu` hardware sweep HUD (`#gpuBenchHud`) that 
    - **Renderer**: your unmasked GPU string via `WEBGL_debug_renderer_info` (e.g., `ANGLE (NVIDIA, NVIDIA GeForce RTX 5080 ...)`).
    - **Viewport**: active browser resolution and DPR (`width×height @ dprx`).
    - **Timing**: `gpu-timer` badge (green). If it reads `cpu-ema` (amber), check `chrome://gpu` for WebGL2 timer query support or software rendering fallback.
-4. Click **Run 68-Preset GPU Sweep**. Progress displays live (`12/68 — preset-id`), yielding to the browser between presets so the UI stays responsive.
+4. Click **Run 34-Preset GPU Sweep**. Progress displays live (`12/34 — preset-id`), yielding to the browser between presets so the UI stays responsive.
 5. Inspect the HUD summary (`p50`, `p95`, and `max total/scene draw calls`), then click **Download `sonora-gpu-telemetry.json`**.
 
 ## 3. Validate & Ingest Telemetry

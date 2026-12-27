@@ -5,20 +5,6 @@ import { drawMachinedChassis, drawOpticalGlassOverlay, computeAdaptiveDeckRect, 
 const MONO = '"JetBrains Mono", "SF Mono", ui-monospace, monospace';
 const SERIF = '"Georgia", "Times New Roman", serif';
 
-// Authentic IN-18 curved cathode digit polylines (normalized 0..1 box)
-const NIXIE_GLYPHS = [
-  [[0.5,0.06],[0.8,0.16],[0.84,0.5],[0.8,0.84],[0.5,0.94],[0.2,0.84],[0.16,0.5],[0.2,0.16],[0.5,0.06]], // 0
-  [[0.36,0.18],[0.54,0.06],[0.54,0.94]], // 1
-  [[0.2,0.24],[0.34,0.08],[0.68,0.08],[0.82,0.24],[0.78,0.44],[0.2,0.92],[0.84,0.92]], // 2
-  [[0.22,0.12],[0.78,0.12],[0.52,0.46],[0.76,0.54],[0.82,0.74],[0.68,0.92],[0.32,0.92],[0.18,0.8]], // 3
-  [[0.68,0.94],[0.68,0.08],[0.16,0.64],[0.86,0.64]], // 4
-  [[0.78,0.08],[0.26,0.08],[0.22,0.46],[0.66,0.44],[0.82,0.62],[0.76,0.86],[0.5,0.94],[0.22,0.86]], // 5
-  [[0.74,0.1],[0.46,0.08],[0.22,0.38],[0.2,0.76],[0.44,0.94],[0.74,0.88],[0.82,0.64],[0.64,0.46],[0.24,0.5]], // 6
-  [[0.18,0.08],[0.84,0.08],[0.44,0.94]], // 7
-  [[0.5,0.48],[0.24,0.34],[0.24,0.16],[0.5,0.06],[0.76,0.16],[0.76,0.34],[0.5,0.48],[0.2,0.64],[0.22,0.86],[0.5,0.94],[0.78,0.86],[0.8,0.64],[0.5,0.48]], // 8
-  [[0.76,0.48],[0.36,0.52],[0.18,0.34],[0.26,0.12],[0.56,0.06],[0.8,0.24],[0.78,0.62],[0.54,0.92],[0.26,0.9]], // 9
-];
-
 const ROMAN = ['XII', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI'];
 const ZODIAC = ['♈', '♉', '♊', '♋', '♌', '♍', '♎', '♏', '♐', '♑', '♒', '♓'];
 const TEMPO_MARKS = [
@@ -55,7 +41,6 @@ export class HorologyAutomataSuite {
     this.variants = {
       'horo-tourbillon': 0,
       'horo-astrarium': 0,
-      'horo-nixie-chronometer': 0,
       'horo-antikythera': 0,
       'horo-metronome-pendulum': 0,
       'horo-music-box': 0,
@@ -252,128 +237,6 @@ export class HorologyAutomataSuite {
     ctx.beginPath(); ctx.arc(0, 0, rootR * 0.99, 0, Math.PI * 2); ctx.stroke();
 
     ctx.restore();
-  }
-
-  _drawNixieTube(ctx, x, y, w, h, digitIdx, energy) {
-    // Brass base socket collar
-    const baseH = h * 0.11;
-    const baseGrad = ctx.createLinearGradient(x, y + h - baseH, x + w, y + h - baseH);
-    baseGrad.addColorStop(0, '#5c3c16');
-    baseGrad.addColorStop(0.35, '#d4a14c');
-    baseGrad.addColorStop(0.65, '#8a5d22');
-    baseGrad.addColorStop(1, '#42290e');
-    ctx.fillStyle = baseGrad;
-    ctx.beginPath();
-    ctx.roundRect(x - 2, y + h - baseH, w + 4, baseH + 4, [3, 3, 6, 6]);
-    ctx.fill();
-
-    // Borosilicate glass dome envelope + top exhaust pip
-    ctx.save();
-    const domeR = w * 0.44;
-    const glassGrad = ctx.createLinearGradient(x, y, x + w, y);
-    glassGrad.addColorStop(0, '#16110e');
-    glassGrad.addColorStop(0.2, '#0b0806');
-    glassGrad.addColorStop(0.5, '#070504');
-    glassGrad.addColorStop(0.85, '#120d0a');
-    glassGrad.addColorStop(1, '#261c15');
-    ctx.fillStyle = glassGrad;
-    ctx.beginPath();
-    ctx.roundRect(x, y + 6, w, h - baseH - 4, [domeR, domeR, 6, 6]);
-    ctx.fill();
-
-    // Exhaust glass pip at top
-    ctx.fillStyle = '#241b15';
-    ctx.beginPath();
-    ctx.moveTo(x + w * 0.43, y + 7);
-    ctx.quadraticCurveTo(x + w * 0.5, y - 4, x + w * 0.57, y + 7);
-    ctx.fill();
-
-    // Clip interior
-    ctx.clip();
-
-    // Warm internal neon plasma background bloom
-    const glow = ctx.createRadialGradient(
-      x + w * 0.5, y + h * 0.48, w * 0.06,
-      x + w * 0.5, y + h * 0.48, w * 0.75
-    );
-    glow.addColorStop(0, `rgba(255, 115, 20, ${(0.34 + energy * 0.36).toFixed(3)})`);
-    glow.addColorStop(0.55, `rgba(234, 88, 12, ${(0.12 + energy * 0.16).toFixed(3)})`);
-    glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    ctx.fillStyle = glow;
-    ctx.fillRect(x, y, w, h);
-
-    // Fine hexagonal anode wire mesh
-    ctx.strokeStyle = 'rgba(255, 195, 130, 0.09)';
-    ctx.lineWidth = 0.8;
-    const step = 8;
-    for (let my = y + 12; my < y + h - baseH; my += step) {
-      ctx.beginPath();
-      for (let mx = x + 4; mx < x + w - 4; mx += step) {
-        const zig = ((Math.floor(mx / step) + Math.floor(my / step)) % 2) * 3;
-        if (mx === x + 4) ctx.moveTo(mx, my + zig);
-        else ctx.lineTo(mx, my + zig);
-      }
-      ctx.stroke();
-    }
-
-    // Dimmed inactive cathode wire silhouettes stacked behind
-    const padX = x + w * 0.2, padY = y + h * 0.17;
-    const gw = w * 0.6, gh = h * 0.62;
-    const ghostDigits = [(digitIdx + 3) % 10, (digitIdx + 7) % 10];
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    for (const gd of ghostDigits) {
-      const pts = NIXIE_GLYPHS[gd];
-      ctx.beginPath();
-      for (let i = 0; i < pts.length; i++) {
-        const px = padX + pts[i][0] * gw, py = padY + pts[i][1] * gh;
-        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-      }
-      ctx.strokeStyle = 'rgba(180, 120, 75, 0.12)';
-      ctx.lineWidth = 1.6;
-      ctx.stroke();
-    }
-
-    // Active glowing neon cathode digit
-    const pts = NIXIE_GLYPHS[Math.max(0, Math.min(9, digitIdx))];
-    const traceDigit = () => {
-      ctx.beginPath();
-      for (let i = 0; i < pts.length; i++) {
-        const px = padX + pts[i][0] * gw, py = padY + pts[i][1] * gh;
-        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-      }
-    };
-    traceDigit();
-    ctx.strokeStyle = `rgba(255, 85, 0, ${(0.38 + energy * 0.35).toFixed(3)})`;
-    ctx.lineWidth = Math.max(9, w * 0.17);
-    ctx.stroke();
-
-    traceDigit();
-    ctx.strokeStyle = '#ff6d14';
-    ctx.lineWidth = Math.max(4.2, w * 0.085);
-    ctx.stroke();
-
-    traceDigit();
-    ctx.strokeStyle = '#fff3c4';
-    ctx.lineWidth = Math.max(1.8, w * 0.036);
-    ctx.stroke();
-
-    // Specular curved glass highlight streak along left/right rim
-    const specL = ctx.createLinearGradient(x + w * 0.08, 0, x + w * 0.24, 0);
-    specL.addColorStop(0, 'rgba(255,255,255,0)');
-    specL.addColorStop(0.5, 'rgba(255,255,255,0.22)');
-    specL.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.fillStyle = specL;
-    ctx.fillRect(x + w * 0.08, y + 12, w * 0.16, h - baseH - 18);
-
-    ctx.restore();
-
-    // Glass rim stroke
-    ctx.strokeStyle = 'rgba(253, 224, 171, 0.28)';
-    ctx.lineWidth = 1.3;
-    ctx.beginPath();
-    ctx.roundRect(x, y + 6, w, h - baseH - 4, [domeR, domeR, 6, 6]);
-    ctx.stroke();
   }
 
   _renderTourbillon(ctx, w, h) {
@@ -929,73 +792,6 @@ export class HorologyAutomataSuite {
     const safeDt = Math.min(0.05, Math.max(0.001, dt || 0.016));
     this.time += safeDt;
     this._updateAudio(binsOrData, safeDt);
-
-    if (mode === 'horo-nixie-chronometer') {
-      ambientBackdrop.render(ctx, w, h, this.energy, safeDt);
-      const { rx, ry, rw, rh } = computeAdaptiveDeckRect(w, h, { maxAspect: 2.55 });
-      drawChassisShadow(ctx, rx, ry, rw, rh, 14);
-      drawMachinedChassis(ctx, rx, ry, rw, rh, { finish: 'pultec', screws: true, radius: 14 });
-
-      // Brass nameplate header
-      ctx.font = `800 11px ${MONO}`; ctx.fillStyle = '#fbbf24'; ctx.textAlign = 'left';
-      ctx.fillText('IN-18 NIXIE CHRONOMETER · REAL-TIME PEAK & HARMONIC METER', rx + 28, ry + 30);
-      ctx.textAlign = 'right'; ctx.fillStyle = 'rgba(253, 230, 138, 0.65)';
-      ctx.fillText('HV 170V DC · COLD CATHODE', rx + rw - 28, ry + 30);
-
-      const tubeAreaW = rw - 72;
-      const tubeW = Math.min(92, (tubeAreaW - 92) / 6);
-      const tubeH = rh * 0.52;
-      const totalRowW = tubeW * 6 + 6 * 12 + 24;
-      const startX = rx + (rw - totalRowW) * 0.5;
-      const tubeY = ry + 44;
-
-      const dbVal = Math.round(Math.max(0, Math.min(99, this.energy * 98)));
-      const hzBand = Math.round(20 + this.bass * 79);
-      const secVal = Math.floor(this.time) % 60;
-      const digits = [Math.floor(dbVal / 10), dbVal % 10, Math.floor(hzBand / 10), hzBand % 10, Math.floor(secVal / 10), secVal % 10];
-      for (let i = 0; i < 6; i++) {
-        const tx = startX + i * (tubeW + 12) + (i >= 2 ? 12 : 0) + (i >= 4 ? 12 : 0);
-        this._drawNixieTube(ctx, tx, tubeY, tubeW, tubeH, digits[i], this.bands[i * 5]);
-        // Twin neon colon bulbs between pairs
-        if (i === 1 || i === 3) {
-          const cxDot = tx + tubeW + 12;
-          const pulse = 0.45 + this.bass * 0.55;
-          [0.38, 0.62].forEach((f) => {
-            const cyDot = tubeY + tubeH * f;
-            const g = ctx.createRadialGradient(cxDot, cyDot, 1, cxDot, cyDot, 10);
-            g.addColorStop(0, '#fff3c4');
-            g.addColorStop(0.4, `rgba(255, 115, 20, ${pulse.toFixed(3)})`);
-            g.addColorStop(1, 'rgba(255, 115, 20, 0)');
-            ctx.fillStyle = g;
-            ctx.beginPath(); ctx.arc(cxDot, cyDot, 10, 0, Math.PI * 2); ctx.fill();
-          });
-        }
-      }
-
-      // IN-13 Glowing warm plasma 24-band bargraph bank underneath
-      const bx = rx + 28, by = tubeY + tubeH + 18, bw = rw - 56, bh = rh - (tubeY + tubeH - ry) - 34;
-      ctx.fillStyle = '#090604';
-      ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, 8); ctx.fill();
-      ctx.strokeStyle = 'rgba(251, 191, 36, 0.25)'; ctx.lineWidth = 1.2; ctx.stroke();
-
-      const cw = (bw - 16) / 24;
-      for (let i = 0; i < 24; i++) {
-        const b = this.bands[i], barH = Math.max(2, b * (bh - 16));
-        const px = bx + 8 + i * cw + 2;
-        const barW = Math.max(3, cw - 5);
-        const bg = ctx.createLinearGradient(0, by + bh - 8, 0, by + 8);
-        bg.addColorStop(0, '#c2410c');
-        bg.addColorStop(0.65, '#ff7b1c');
-        bg.addColorStop(1, '#fff3c4');
-        ctx.fillStyle = bg;
-        ctx.fillRect(px, by + bh - 8 - barH, barW, barH);
-        const pkY = by + bh - 8 - this.peaks[i] * (bh - 16);
-        ctx.fillStyle = '#fef08a';
-        ctx.fillRect(px, pkY - 2, barW, 2);
-      }
-      drawOpticalGlassOverlay(ctx, bx, by, bw, bh, 8, 0.08);
-      return;
-    }
 
     if (mode === 'horo-tourbillon') {
       this._renderTourbillon(ctx, w, h);

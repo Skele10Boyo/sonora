@@ -292,3 +292,91 @@ test('Live FPS / GPU Monitor (Shift+G) and Local 5K GPU Benchmark (?bench=gpu) c
     'Expected ?bench=gpu benchmark entry point reference'
   );
 });
+
+test('28-rule + All-Nixie hard purge is locked, DELETED_PRESET_REDIRECTS works, and TEKTRONIX RSA5126B is protected', async () => {
+  const { PRESETS, WORLD_3D_PRESETS } = await import('../app/renderer/presets.js');
+  const { DELETED_PRESET_REDIRECTS, resolvePresetRedirect } = await import('../app/renderer/catalog-tiers.js');
+  const all = [...PRESETS, ...WORLD_3D_PRESETS];
+
+  assert.equal(all.length, 526, `Expected 526 total presets, got ${all.length}`);
+  assert.equal(all.filter((p) => p.tier === 'cinema3d').length, 11);
+  assert.equal(all.filter((p) => p.tier === 'webgl2').length, 9);
+  assert.equal(all.filter((p) => p.tier === 'hardware').length, 14);
+  assert.equal(all.filter((p) => p.tier === 'archive').length, 492);
+
+  // Protected TEKTRONIX RSA5126B (spec-rtsa-dpx) with 512x256 DPX matrix
+  const rsa = all.find((p) => p.id === 'spec-rtsa-dpx');
+  assert.ok(rsa && rsa.tier === 'hardware', 'TEKTRONIX RSA5126B (spec-rtsa-dpx) must remain active');
+  const labSrc = fs.readFileSync(path.join(rendererDir, 'lab-spectrometer-suite.js'), 'utf8');
+  assert.match(labSrc, /const\s+DPX_W\s*=\s*512;\s*const\s+DPX_H\s*=\s*256;/, 'spec-rtsa-dpx must run a 512x256 DPX persistence matrix');
+  assert.match(labSrc, /const\s+WF_W\s*=\s*512;\s*const\s+WF_H\s*=\s*180;/, 'spec-rtsa-dpx must run a 512x180 scrolling spectrogram waterfall');
+  assert.match(labSrc, /new\s+Float32Array\(DPX_W\s*\*\s*DPX_H\)/, 'spec-rtsa-dpx must allocate Float32Array(DPX_W * DPX_H)');
+
+  // Zero banned IDs survive in active or archive catalog
+  const idSet = new Set(all.map((p) => p.id));
+  const bannedIds = [
+    'scope-tek-2465b', 'scope-marantz-2130', 'scope-mcintosh-mpi4', 'scope-tek-545b', 'scope-tek-1720',
+    'cin3d-cern-lhc', 'cin3d-tesla-plasma', 'cin3d-infinity-mirror', 'cin3d-kinetic-chandelier',
+    'cin3d-quantum-bloch', 'cin3d-protrude-flow-ferro', '3d-custom-glsl', 'holo-voxon-polyrhythm',
+    'topo-bathymetry-sonar', 'topo-seismic-faultline', 'opt-emerald-honeycomb-caustic', 'opt-polar-radial-matrix',
+    'hw-ta-n77', 'hw-nagra-ivs', 'hw-nixie-in13', 'car-alpine-cda7930', 'meq-pultec', 'meq-ssl4k',
+    'meq-neve1073', 'meq-api5500', 'meq-manley', 'hifi8-sony-es', 'hifi8-mcintosh', 'hifi8-accuphase',
+    'hifi8-nagra', 'hifi8-technics', 'spec-tek-crt', 'bench-chrome-cassette', 'bench-quad-tubes',
+    'mod-tektronix-xy', 'spec-tdr-cable', 'spec-curve-tracer', 'car-mcintosh-mx406', 'mcintosh-vu',
+    'qcos-cern', 'spec-cern-calorimeter', 'phen-tesla-plasma', 'lit8-infinity', 'lit8-chandelier',
+    'qcos-bloch', 'holo-voxon-helix', 'holo-voxon-orrery', 'holo-voxon-megacity', 'horo-nixie-chronometer',
+  ];
+  for (const bid of bannedIds) {
+    assert.equal(idSet.has(bid), false, `Banned preset leaked into catalog: ${bid}`);
+    assert.ok(Object.prototype.hasOwnProperty.call(DELETED_PRESET_REDIRECTS, bid), `Missing redirect for deleted preset ${bid}`);
+    const rActive = resolvePresetRedirect(bid, all, { allowArchived: false });
+    const rArch = resolvePresetRedirect(bid, all, { allowArchived: true });
+    assert.ok(idSet.has(rActive.resolvedId), `Redirect target missing for ${bid}: ${rActive.resolvedId}`);
+    assert.equal(rActive.resolvedId, rArch.resolvedId, `Deleted redirect must ignore allowArchived for ${bid}`);
+  }
+
+  // Zero Nixie presets or code anywhere in catalog or renderer modules (except redirect keys)
+  const nixieRe = /nixie|\bin-13\b|\bin-14\b|\bin-18\b/i;
+  for (const p of all) {
+    const blob = [p.id, p.name, p.subtitle, p.desc, p.canvasMode, p.cinemaMode, p.webglMode, ...(p.tags || [])].filter(Boolean).join(' ');
+    assert.equal(nixieRe.test(blob), false, `Nixie preset leaked into catalog: ${p.id}`);
+  }
+  const nixieCodeHits = [];
+  for (const file of listRendererJsFiles()) {
+    const lines = fs.readFileSync(path.join(rendererDir, file), 'utf8').split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (!nixieRe.test(line)) continue;
+      if ((file === 'presets.js' || file === 'catalog-tiers.js') && /(hw-nixie|horo-nixie-chronometer)/.test(line) && /hw-ta-e2000/.test(line)) {
+        continue;
+      }
+      nixieCodeHits.push(`${file}:${i + 1}: ${line.trim()}`);
+    }
+  }
+  assert.deepEqual(nixieCodeHits, [], `Nixie references remain in app/renderer/*.js:\n${nixieCodeHits.join('\n')}`);
+  for (const chunkName of ['sonora-archive-webgl.js', 'sonora-archive-cinema.js', 'sonora-archive-canvas.js']) {
+    const chunkPath = path.join(rootDir, chunkName);
+    if (fs.existsSync(chunkPath)) {
+      const chunkSrc = fs.readFileSync(chunkPath, 'utf8');
+      assert.equal(nixieRe.test(chunkSrc), false, `Nixie leaked into ${chunkName}`);
+    }
+  }
+
+  // Emptied modules stay deleted
+  for (const rel of [
+    'app/renderer/cinema-scenes-scopes.js',
+    'app/renderer/scope-instrument-shell.js',
+    'app/renderer/photoreal-hifi-suite.js',
+    'scripts/scope-instrument-shell.test.mjs',
+  ]) {
+    assert.equal(fs.existsSync(path.join(rootDir, rel)), false, `Deleted module must not reappear: ${rel}`);
+  }
+
+  // Unleashed DeckPlateCache (48 slots) & Stationary Camera Lock (no passive hover parallax)
+  const cacheSrc = fs.readFileSync(path.join(rendererDir, 'deck-plate-cache.js'), 'utf8');
+  assert.match(cacheSrc, /maxEntries\s*=\s*48/, 'DeckPlateCache default maxEntries must be 48');
+  assert.match(cacheSrc, /maxEntries:\s*48/, 'Singleton deckPlateCache must be initialized with maxEntries: 48');
+  const engineSrc = fs.readFileSync(path.join(rendererDir, 'cinema-engine.js'), 'utf8');
+  assert.match(engineSrc, /goalYaw\s*=\s*this\.targetYaw/, 'Passive hover yaw parallax must remain locked off');
+  assert.match(engineSrc, /goalPitch\s*=\s*this\.targetPitch/, 'Passive hover pitch parallax must remain locked off');
+});

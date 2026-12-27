@@ -1,27 +1,13 @@
-// Sonora Cinema 3D — Active Showcase Scene Registry (17 Active + Lazy Archive Hook)
-// Archived builders (28 scenes) are lazy-loaded via archive-loader.js and registered via
-// registerArchivedCinemaBuilders().
+// Sonora Cinema 3D — Active Showcase Scene Registry (11 Active + Lazy Archive Hook)
+// All purged builders (5 scopes + CERN LHC + Tesla Plasma + Infinity Mirror +
+// Kinetic Chandelier + Quantum Bloch + Protrude Flow Ferro) have been permanently deleted.
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { SCALE_TIERS } from './audio-ballistics.js';
 import { createDeepStarfield } from './cinema-particles.js';
-import {
-  buildTek2465BScene,
-  buildMarantz2130Scene,
-  buildMcIntoshMpi4Scene,
-  buildTek545BScene,
-  buildTek1720Scene,
-} from './cinema-scenes-scopes.js';
 import { buildSonyTurntableScene } from './cinema-sony-turntable.js';
-import {
-  buildCernLhcScene,
-  buildFerrofluidCrownScene,
-  buildTeslaPlasmaScene,
-  buildInfinityMirrorScene,
-  buildKineticChandelierScene,
-  buildQuantumBlochScene,
-} from './cinema-scenes-active-legacy.js';
+import { buildFerrofluidCrownScene } from './cinema-scenes-active-legacy.js';
 import {
   buildKineticCurlAcceleratorScene,
   buildCymaticFerrofluidPlateScene,
@@ -32,7 +18,6 @@ import {
 import {
   buildWellenwanneCausticsScene,
   buildXyVectorOscilloscopeScene,
-  buildProtrudeFlowFerroScene,
   buildSynchromyLightOrganScene,
 } from './cinema-scenes-soundart.js';
 
@@ -48,9 +33,9 @@ function mulberry32(seed) {
 }
 
 // ============================================================================
-// SCENE 3: SUPERNOVA SHOCKWAVE & PULSAR NEBULA (CINEMA 3D)
-// JWST / Crab Nebula Volumetric Raymarched Remnant, Continuous Relativistic
-// Accretion Plasma, Magnetically Collimated Helical Bipolar Jets & Dark Dust
+// SUPERNOVA SHOCKWAVE & PULSAR NEBULA (`cin3d-supernova-pulsar`)
+// 64-Step Volumetric Raymarch (28 soft) + 160,000 Relativistic Accretion/Jet
+// Particles (16,000 soft) + Volumetric Magnetic Field Ribbons + Stationary Lock
 // ============================================================================
 function buildSupernovaPulsarScene(scene, library, options = {}) {
   const disposables = [];
@@ -59,11 +44,12 @@ function buildSupernovaPulsarScene(scene, library, options = {}) {
 
   scene.background = new THREE.Color(0x010205);
   scene.fog = null;
-  scene.environment = library.envRT.texture;
+  if (library?.envRT?.texture) scene.environment = library.envRT.texture;
 
   // 1. Pitch-Black Astronomical Deep-Space Backdrop + Subtle Faint Galactic Dust
   const bgGeo = track(new THREE.SphereGeometry(280, 48, 32));
   const bgMat = track(new THREE.ShaderMaterial({
+    glslVersion: THREE.GLSL3,
     side: THREE.BackSide,
     depthWrite: false,
     uniforms: {
@@ -71,7 +57,7 @@ function buildSupernovaPulsarScene(scene, library, options = {}) {
       uCoreFlash: { value: 0.0 },
     },
     vertexShader: `
-      varying vec3 vDir;
+      out vec3 vDir;
       void main() {
         vDir = position / max(1e-4, length(position));
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
@@ -81,17 +67,18 @@ function buildSupernovaPulsarScene(scene, library, options = {}) {
       precision highp float;
       uniform sampler2D uNoiseLut;
       uniform float uCoreFlash;
-      varying vec3 vDir;
+      in vec3 vDir;
+      out vec4 fragColor;
       void main() {
         vec3 d = vDir / max(1e-4, length(vDir));
         vec2 uv = vec2(atan(d.z, d.x) / 6.2831853 + 0.5, d.y * 0.5 + 0.5);
-        vec4 n1 = texture2D(uNoiseLut, uv * vec2(2.6, 1.8));
-        vec4 n2 = texture2D(uNoiseLut, uv * vec2(5.2, 3.4) + vec2(0.37, 0.19));
-        vec3 base = vec3(0.0018, 0.0024, 0.0065);
+        vec4 n1 = texture(uNoiseLut, uv * vec2(2.6, 1.8));
+        vec4 n2 = texture(uNoiseLut, uv * vec2(5.2, 3.4) + vec2(0.37, 0.19));
+        vec3 base = vec3(0.0014, 0.0020, 0.0056);
         float band = exp(-abs(d.y * 0.85 + d.x * 0.25) * 4.2);
         vec3 dust = mix(vec3(0.008, 0.004, 0.014), vec3(0.004, 0.011, 0.022), n1.g);
         vec3 col = base + dust * (0.22 + n1.r * 0.35 + n2.g * 0.25) * (0.35 + band * 0.85) * (1.0 + uCoreFlash * 0.18);
-        gl_FragColor = vec4(clamp(col, vec3(0.0), vec3(4.0)), 1.0);
+        fragColor = vec4(clamp(col, vec3(0.0), vec3(4.0)), 1.0);
       }
     `,
   }));
@@ -99,19 +86,18 @@ function buildSupernovaPulsarScene(scene, library, options = {}) {
   bgMesh.userData.aovHideInGeoPass = true;
   scene.add(bgMesh);
 
-  // Crisp sub-pixel multi-temperature Planck blackbody starfield
-  const stars = track(createDeepStarfield({ count: 7200, radius: 242, galaxyTilt: -0.30 }));
+  const stars = track(createDeepStarfield({ count: isSoft ? 3600 : 12000, radius: 242, galaxyTilt: -0.30 }));
   stars.mesh.userData.aovHideInGeoPass = true;
   scene.add(stars.mesh);
 
-  // Tilted Pulsar Reference Frame (drifts gently with cosmic inertia)
+  // Stationary tilted pulsar reference frame (internal accretion/jets animate in GLSL!)
   const pulsarGroup = new THREE.Group();
   pulsarGroup.rotation.set(0.32, 0.0, -0.38);
   scene.add(pulsarGroup);
 
-  // Tiny solid neutron-star core geometry (crisp center anchor in Normals/Depth AOVs)
   const coreAnchorGeo = track(new THREE.IcosahedronGeometry(0.34, 3));
   const coreAnchorMat = track(new THREE.ShaderMaterial({
+    glslVersion: THREE.GLSL3,
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
@@ -122,19 +108,21 @@ function buildSupernovaPulsarScene(scene, library, options = {}) {
     `,
     fragmentShader: `
       precision highp float;
+      out vec4 fragColor;
       void main() {
-        gl_FragColor = vec4(2.4, 2.8, 3.6, 1.0);
+        fragColor = vec4(2.4, 2.8, 3.6, 1.0);
       }
     `,
   }));
   pulsarGroup.add(new THREE.Mesh(coreAnchorGeo, coreAnchorMat));
 
-  // 2. True 3D Volumetric Raymarched Supernova Remnant, Continuous Accretion Plasma,
-  //    Blazing Sub-Pixel Neutron-Star Core & Helical Magnetically Collimated Bipolar Jets
-  const raySteps = isSoft ? 28 : 40;
+  // 2. 64-Step Volumetric Raymarched Supernova Remnant, Accretion Disk & Helical Bipolar Jets
+  const raySteps = isSoft ? 28 : 64;
   const volBoxGeo = track(new THREE.BoxGeometry(28.0, 26.0, 26.0));
-  const invPulsarMat = new THREE.Matrix4();
+  pulsarGroup.updateMatrixWorld(true);
+  const invPulsarMat = new THREE.Matrix4().copy(pulsarGroup.matrixWorld).invert();
   const volMat = track(new THREE.ShaderMaterial({
+    glslVersion: THREE.GLSL3,
     side: THREE.BackSide,
     transparent: true,
     depthWrite: false,
@@ -147,11 +135,11 @@ function buildSupernovaPulsarScene(scene, library, options = {}) {
       uShockRadius: { value: 5.5 },
       uShockAmp: { value: 0.45 },
       uSpectralCentroid: { value: 0.45 },
-      uInvPulsarMat: { value: new THREE.Matrix4() },
+      uInvPulsarMat: { value: invPulsarMat.clone() },
       uNoiseLut: { value: library.noiseLut },
     },
     vertexShader: `
-      varying vec3 vWorldPos;
+      out vec3 vWorldPos;
       void main() {
         vec4 wp = modelMatrix * vec4(position, 1.0);
         vWorldPos = wp.xyz;
@@ -169,34 +157,26 @@ function buildSupernovaPulsarScene(scene, library, options = {}) {
       uniform float uSpectralCentroid;
       uniform mat4 uInvPulsarMat;
       uniform sampler2D uNoiseLut;
-      varying vec3 vWorldPos;
+      in vec3 vWorldPos;
+      out vec4 fragColor;
 
-      float safePow(float x, float y) {
-        return pow(max(1e-5, x), y);
-      }
+      float sqr(float x) { return x * x; }
+      float safePow(float x, float y) { return pow(max(1e-5, x), y); }
+      vec3 safeNorm(vec3 v) { return v / max(1e-5, length(v)); }
 
-      vec3 safeNorm(vec3 v) {
-        return v / max(1e-5, length(v));
-      }
+      float gyroid(vec3 p) { return dot(sin(p), cos(p.yzx)); }
 
-      // 3D Gyroid curl basis: full [-1.5, +1.5] contrast for razor-sharp cosmic filament sheets
-      float gyroid(vec3 p) {
-        return dot(sin(p), cos(p.yzx));
-      }
-
-      // Fast continuous 3D noise via dual-slice bilinear LUT sampling (2 fetches, Metal-safe)
       float sample3D(vec3 p) {
         vec3 s = p * 0.12;
         float iz = floor(s.z * 8.0);
         float fz = fract(s.z * 8.0);
         vec2 uv0 = s.xy + vec2(iz * 0.1731, iz * 0.3173);
         vec2 uv1 = s.xy + vec2((iz + 1.0) * 0.1731, (iz + 1.0) * 0.3173);
-        vec2 a = texture2D(uNoiseLut, uv0).rg;
-        vec2 b = texture2D(uNoiseLut, uv1).rg;
+        vec2 a = texture(uNoiseLut, uv0).rg;
+        vec2 b = texture(uNoiseLut, uv1).rg;
         return mix(mix(a.r, b.r, fz), mix(a.g, b.g, fz), 0.36);
       }
 
-      // Intersect ray with bounding ellipsoid centered at origin
       vec2 rayEllipsoid(vec3 ro, vec3 rd, vec3 rad) {
         vec3 o = ro / rad;
         vec3 d = rd / rad;
@@ -221,7 +201,6 @@ function buildSupernovaPulsarScene(scene, library, options = {}) {
         vec3 hitLocal = (uInvPulsarMat * vec4(vWorldPos, 1.0)).xyz;
         vec3 rd = safeNorm(hitLocal - ro);
 
-        // Bounding ellipsoid sized to frame the full Crab-Nebula remnant + bipolar jets inside 4:3, 16:9 & 21:9
         vec3 boundRad = vec3(13.2, 12.6, 12.2);
         vec2 span = rayEllipsoid(ro, rd, boundRad);
         if (span.y <= max(0.0, span.x)) discard;
@@ -236,32 +215,30 @@ function buildSupernovaPulsarScene(scene, library, options = {}) {
         vec3 accum = vec3(0.0);
         float trans = 1.0;
 
-        // Narrowband JWST / Crab Nebula physical emission palette (rich chroma, zero whiteout!)
-        vec3 cSynchInner = vec3(0.18, 0.62, 1.42);   // Interior synchrotron wind blue-cyan
-        vec3 cOIII       = vec3(0.05, 0.88, 1.04);   // Ionized Oxygen [O III] luminous teal
-        vec3 cHaCrimson  = vec3(1.32, 0.14, 0.28);   // Ionized Hydrogen-Alpha crimson tendrils
-        vec3 cGoldDust   = vec3(1.28, 0.64, 0.14);   // Heavy-element sulfur/gold ejecta
-        vec3 cJetCore    = vec3(0.68, 1.18, 2.05);   // Relativistic jet synchrotron core
-        vec3 cJetRim     = vec3(0.38, 0.24, 1.38);   // Cherenkov violet-indigo sheath
+        vec3 cSynchInner = vec3(0.18, 0.62, 1.42);
+        vec3 cOIII       = vec3(0.05, 0.88, 1.04);
+        vec3 cHaCrimson  = vec3(1.32, 0.14, 0.28);
+        vec3 cGoldDust   = vec3(1.28, 0.64, 0.14);
+        vec3 cJetCore    = vec3(0.68, 1.18, 2.05);
+        vec3 cJetRim     = vec3(0.38, 0.24, 1.38);
 
         float powerScale = 0.76 + uIncandescence * 0.28 + uCoreFlash * 0.34;
+        float rotA = uSlowTime * 0.16;
+        float cR = cos(rotA), sR = sin(rotA);
 
         for (int i = 0; i < STEPS; i++) {
           float t = tStart + (float(i) + jitter) * dt;
-          vec3 p = ro + rd * t;
+          vec3 pRaw = ro + rd * t;
+          // Internal swirl rotation without rotating root group
+          vec3 p = vec3(pRaw.x * cR - pRaw.z * sR, pRaw.y, pRaw.x * sR + pRaw.z * cR);
 
-          // Asymmetric ellipsoidal remnant coordinates (elongated Crab-Nebula silhouette)
           vec3 q = p * vec3(0.76, 1.08, 0.94);
           float r = length(q);
           float rXZ = length(p.xz);
           float ay = abs(p.y);
 
-          // ------------------------------------------------------------------
-          // A. VOLUMETRIC FILAMENTARY SUPERNOVA REMNANT SHELL (Sparse Gyroid Curl)
-          // ------------------------------------------------------------------
           if (r > 1.0 && r < 10.6) {
             vec3 flowP = q * 0.52 + vec3(uSlowTime * 0.05, -uSlowTime * 0.04, uSlowTime * 0.03);
-            // Divergence-free analytic curl warp tears the shell into organic cosmic webs
             vec3 warp = vec3(
               gyroid(flowP * 0.95),
               gyroid(flowP * 0.95 + vec3(2.3, -1.7, 1.1)),
@@ -273,24 +250,18 @@ function buildSupernovaPulsarScene(scene, library, options = {}) {
             float g2 = gyroid(wp * 1.92 + vec3(3.1, -2.4, 1.7));
             float nFine = sample3D(wp * 1.6);
 
-            // Torn irregular remnant radius — zero spherical soap bubble!
             float rWarped = r + g1 * 1.45 + g2 * 0.65;
-
-            // Razor-thin intersecting filament webs separated by ~80% pure black deep-space void!
             float sheetA = exp(-abs(g1) * 5.8);
             float sheetB = exp(-abs(g2) * 7.2);
             float vein = sheetA * sheetB * 1.85 + sheetA * 0.32 * smoothstep(0.36, 0.74, nFine);
             float wisp = smoothstep(0.46, 0.84, nFine) * sheetA * 0.42;
 
-            // Concentric-but-ragged ionization strata with proper outer void fade
             float outerFade = 1.0 - smoothstep(6.8, 10.2, r);
-            float synchEnv = exp(-((rWarped - 2.6) * (rWarped - 2.6)) * 0.36) * smoothstep(0.9, 1.9, r);
-            float oiiiEnv  = exp(-((rWarped - 4.7) * (rWarped - 4.7)) * 0.22) * outerFade;
-            float haEnv    = exp(-((rWarped - 6.6) * (rWarped - 6.6)) * 0.14) * outerFade;
+            float synchEnv = exp(-sqr(rWarped - 2.6) * 0.36) * smoothstep(0.9, 1.9, r);
+            float oiiiEnv  = exp(-sqr(rWarped - 4.7) * 0.22) * outerFade;
+            float haEnv    = exp(-sqr(rWarped - 6.6) * 0.14) * outerFade;
 
-            // Expanding audio shockwave excites 3D plasma filaments as it sweeps outward
-            float dShock = (rWarped - uShockRadius) * 0.72;
-            float shockExcite = exp(-(dShock * dShock)) * uShockAmp;
+            float shockExcite = exp(-sqr((rWarped - uShockRadius) * 0.72)) * uShockAmp;
 
             float synchD = synchEnv * (0.12 + vein * 0.85 + wisp * 0.45);
             float oiiiD  = oiiiEnv * (vein * 1.15 + wisp * 0.35);
@@ -301,31 +272,26 @@ function buildSupernovaPulsarScene(scene, library, options = {}) {
                         + cOIII * oiiiD * (0.88 + uSpectralCentroid * 0.30)
                         + mix(cHaCrimson, cGoldDust, goldMix) * haD * 0.96;
 
-            // Shockwave passage illuminates filament ridges with luminous ice-cyan / amber energy
             vec3 shockTint = mix(vec3(0.38, 1.15, 1.95), vec3(1.65, 1.02, 0.38), haEnv * 0.75);
             nebCol += shockTint * (vein + 0.08) * shockExcite * 0.65;
 
-            float coreLit = 1.0 + (uCoreFlash * 0.85) / (1.0 + r * r * 0.14);
+            float coreLit = 1.0 + (uCoreFlash * 0.85) / (1.0 + sqr(r) * 0.14);
             float dens = (synchD + oiiiD + haD) * 0.18;
             accum += nebCol * coreLit * (dt * 0.068) * trans;
             trans *= exp(-dens * dt * 0.24);
           }
 
-          // ------------------------------------------------------------------
-          // B. CONTINUOUS RELATIVISTIC SHEARED ACCRETION PLASMA DISK
-          // ------------------------------------------------------------------
           float diskThick = 0.09 + rXZ * 0.062;
           if (rXZ > 0.38 && rXZ < 5.2 && ay < diskThick * 3.4) {
             float ang = atan(p.z, p.x);
             float logR = log(max(0.32, rXZ));
-            // Smooth continuous Keplerian spiral shear (zero concentric dotted rings!)
             float spiralPhase = ang + 3.15 * logR - uTime * (0.95 / (0.55 + rXZ * 0.28));
             vec2 shearUv = vec2(spiralPhase * 0.159155, logR * 0.56 - uTime * 0.045);
-            float wispA = texture2D(uNoiseLut, shearUv * vec2(2.0, 2.8)).r;
-            float wispB = texture2D(uNoiseLut, shearUv * vec2(4.0, 4.4) + vec2(0.41, -0.27)).g;
+            float wispA = texture(uNoiseLut, shearUv * vec2(2.0, 2.8)).r;
+            float wispB = texture(uNoiseLut, shearUv * vec2(4.0, 4.4) + vec2(0.41, -0.27)).g;
             float silkyFlow = 0.18 + 0.82 * smoothstep(0.28, 0.78, wispA * 0.62 + wispB * 0.38);
 
-            float vFall = exp(-(ay * ay) / max(0.01, diskThick * diskThick));
+            float vFall = exp(-sqr(ay) / max(0.01, sqr(diskThick)));
             float rInner = smoothstep(0.38, 0.88, rXZ);
             float rOuter = exp(-max(0.0, rXZ - 1.15) * 0.68);
             float doppler = 0.78 + 0.36 * sin(ang - 0.65);
@@ -340,9 +306,6 @@ function buildSupernovaPulsarScene(scene, library, options = {}) {
             accum += diskCol * diskDens * powerScale * (dt * 0.28) * trans;
           }
 
-          // ------------------------------------------------------------------
-          // C. MAGNETICALLY COLLIMATED HELICAL BIPOLAR RELATIVISTIC JETS (±Y)
-          // ------------------------------------------------------------------
           if (ay > 0.32 && ay < 11.8) {
             float jetR = 0.10 + 0.036 * safePow(ay, 1.14);
             if (rXZ < jetR * 4.2) {
@@ -354,8 +317,8 @@ function buildSupernovaPulsarScene(scene, library, options = {}) {
               float helixOffset = 0.24 * jetR * sin(helixPhase * 0.5);
               float radialDist = abs(rXZ - abs(helixOffset));
 
-              float spine = exp(-(radialDist * radialDist) / max(0.004, jetR * jetR * 0.30));
-              float sheath = exp(-(rXZ * rXZ) / max(0.014, jetR * jetR * 1.9));
+              float spine = exp(-sqr(radialDist) / max(0.004, sqr(jetR) * 0.30));
+              float sheath = exp(-sqr(rXZ) / max(0.014, sqr(jetR) * 1.9));
 
               float knotWave = 0.5 + 0.5 * sin(ay * 1.45 - uTime * 3.1 + uShockRadius * 0.22);
               float knots = safePow(knotWave, 6.0) * (0.55 + uCoreFlash * 1.05);
@@ -370,32 +333,22 @@ function buildSupernovaPulsarScene(scene, library, options = {}) {
           if (trans < 0.06) break;
         }
 
-        // --------------------------------------------------------------------
-        // D. ANALYTICAL BLAZING SUB-PIXEL NEUTRON-STAR CORE & JWST DIFFRACTION
-        //    (Zero raymarch stepping, zero mesh seam, 100% pure-black immune!)
-        // --------------------------------------------------------------------
         float tClosest = max(0.0, -dot(ro, rd));
         vec3 pClosest = ro + rd * tClosest;
         float dCore = length(pClosest);
-
-        float coreTight = 1.0 / (0.012 + dCore * dCore * 38.0);
+        float coreTight = 1.0 / (0.012 + sqr(dCore) * 38.0);
         float coreCorona = exp(-dCore * 2.65) * 0.48 + exp(-dCore * 0.95) * 0.12;
-
-        // Crisp 4-point JWST optical diffraction spikes oriented in pulsar frame
-        vec3 cView = pClosest;
-        float spikeA = exp(-abs(cView.x) * 14.5) * exp(-dCore * 0.92);
-        float spikeB = exp(-abs(cView.y) * 14.5) * exp(-dCore * 0.92);
+        float spikeA = exp(-abs(pClosest.x) * 14.5) * exp(-dCore * 0.92);
+        float spikeB = exp(-abs(pClosest.y) * 14.5) * exp(-dCore * 0.92);
         float spikes = (spikeA + spikeB) * 0.24 * (0.65 + uCoreFlash * 0.65);
 
         vec3 pulsarCoreCol = vec3(1.45, 1.85, 2.65) * coreTight * (0.52 + uIncandescence * 0.22 + uCoreFlash * 0.42)
                            + vec3(0.36, 0.88, 1.75) * coreCorona * (0.72 + uCoreFlash * 0.42)
                            + vec3(1.15, 1.52, 2.25) * spikes;
 
-        vec3 finalRgb = accum + pulsarCoreCol;
-        // Strict HDR linear radiance clamp (Metal RGBA16F overflow immunity)
-        finalRgb = clamp(finalRgb, vec3(0.0), vec3(18.0));
+        vec3 finalRgb = clamp(accum + pulsarCoreCol, vec3(0.0), vec3(18.0));
         float outA = clamp(max(finalRgb.r, max(finalRgb.g, finalRgb.b)), 0.0, 1.0);
-        gl_FragColor = vec4(finalRgb, outA);
+        fragColor = vec4(finalRgb, outA);
       }
     `,
   }));
@@ -404,9 +357,116 @@ function buildSupernovaPulsarScene(scene, library, options = {}) {
   volBox.userData.aovHideInGeoPass = true;
   pulsarGroup.add(volBox);
 
-  // 3. Sculpted 3D Braided Filament Ribbons (18 curved 3D tendrils for parallax & rich Normals/Depth AOVs)
+  // 3. Unleashed 160,000 (16,000 soft) Relativistic Accretion & Bipolar Jet Particles
+  const PARTICLE_COUNT = isSoft ? 16000 : 160000;
+  const pPos = new Float32Array(PARTICLE_COUNT * 3);
+  const pSeed = new Float32Array(PARTICLE_COUNT * 4);
+  const pRng = mulberry32(81929);
+  for (let i = 0; i < PARTICLE_COUNT; i++) {
+    pPos[i * 3] = 0; pPos[i * 3 + 1] = 0; pPos[i * 3 + 2] = 0;
+    pSeed[i * 4] = pRng(); // species (<0.55 accretion, <0.82 helical jets, >=0.82 outer filament halo)
+    pSeed[i * 4 + 1] = pRng() * Math.PI * 2;
+    pSeed[i * 4 + 2] = pRng();
+    pSeed[i * 4 + 3] = pRng();
+  }
+  const pGeo = track(new THREE.BufferGeometry());
+  pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
+  pGeo.setAttribute('aSeed', new THREE.BufferAttribute(pSeed, 4));
+  const pMat = track(new THREE.ShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    uniforms: {
+      uTime: { value: 0 },
+      uCoreFlash: { value: 0.2 },
+      uIncandescence: { value: 0.45 },
+      uShockRadius: { value: 5.5 },
+      uPixelRatio: { value: 1 },
+      uIsSoft: { value: isSoft ? 1.0 : 0.0 },
+    },
+    vertexShader: `
+      in vec4 aSeed;
+      uniform float uTime;
+      uniform float uCoreFlash;
+      uniform float uIncandescence;
+      uniform float uShockRadius;
+      uniform float uPixelRatio;
+      out vec3 vColor;
+      out float vAlpha;
+      float sqr(float x) { return x * x; }
+      float safePow(float x, float y) { return pow(max(1e-5, x), y); }
+      void main() {
+        float sp = aSeed.x;
+        float phi0 = aSeed.y;
+        float u = aSeed.z;
+        float v = aSeed.w;
+        vec3 p;
+        vec3 col;
+        float a;
+
+        if (sp < 0.56) {
+          // Relativistic Keplerian accretion disk swarm
+          float rad = 0.85 + safePow(u, 0.82) * 5.8;
+          float ang = phi0 + uTime * (1.85 / (0.48 + rad * 0.32)) + rad * 1.45;
+          float y = (v - 0.5) * (0.14 + rad * 0.095);
+          p = vec3(cos(ang) * rad, y, sin(ang) * rad);
+          float doppler = 0.72 + 0.45 * sin(ang - 0.65);
+          col = mix(vec3(0.24, 0.72, 1.55), vec3(1.55, 0.62, 0.28), smoothstep(1.4, 5.8, rad)) * doppler;
+          col = mix(col, vec3(1.35, 1.75, 2.45), exp(-max(0.0, rad - 0.8) * 1.1));
+          a = 0.45 + 0.55 * (1.0 - smoothstep(4.2, 6.6, rad));
+        } else if (sp < 0.84) {
+          // Magnetically collimated helical bipolar relativistic jets
+          float sgn = v > 0.5 ? 1.0 : -1.0;
+          float dist = fract(u + uTime * (0.28 + 0.22 * fract(v * 7.3))) * 11.4 + 0.45;
+          float jetR = (0.09 + 0.038 * safePow(dist, 1.12)) * (0.35 + 0.95 * fract(v * 13.1));
+          float helix = phi0 - sgn * dist * 1.5 + uTime * 2.6;
+          p = vec3(cos(helix) * jetR, sgn * dist, sin(helix) * jetR);
+          col = mix(vec3(0.42, 0.28, 1.55), vec3(0.68, 1.28, 2.25), 0.5 + 0.5 * cos(dist * 1.4));
+          a = smoothstep(0.45, 1.2, dist) * exp(-dist * 0.14) * (0.65 + uCoreFlash * 0.85);
+        } else {
+          // Outer filament halo particles excited by expanding shockwave
+          float rad = 3.2 + u * 6.8;
+          float theta = phi0 + uTime * 0.05;
+          float elev = (v - 0.5) * 2.2;
+          p = vec3(cos(theta) * cos(elev) * rad * 1.18, sin(elev) * rad * 0.85, sin(theta) * cos(elev) * rad);
+          float shockHit = exp(-sqr((rad - uShockRadius) * 0.72));
+          col = mix(vec3(0.08, 0.82, 1.18), vec3(1.42, 0.36, 0.32), fract(v * 5.7));
+          col += vec3(1.1, 1.45, 1.95) * shockHit * 0.9;
+          a = (0.22 + 0.65 * shockHit) * (1.0 - smoothstep(7.5, 10.2, rad));
+        }
+
+        vec4 mv = modelViewMatrix * vec4(p, 1.0);
+        float zDist = max(2.0, -mv.z);
+        gl_PointSize = clamp((10.5 + v * 12.0 + uCoreFlash * 6.0) * uPixelRatio / zDist, 0.8, 3.2);
+        vColor = col;
+        vAlpha = a * (0.55 + uIncandescence * 0.45);
+        gl_Position = projectionMatrix * mv;
+      }
+    `,
+    fragmentShader: `
+      precision highp float;
+      in vec3 vColor;
+      in float vAlpha;
+      uniform float uIsSoft;
+      out vec4 fragColor;
+      float sqr(float x) { return x * x; }
+      void main() {
+        vec2 c = gl_PointCoord - 0.5;
+        float core = exp(-(sqr(c.x) + sqr(c.y)) * 22.0);
+        float norm = uIsSoft > 0.5 ? 0.36 : 0.11;
+        fragColor = vec4(clamp(vColor * core * vAlpha * norm, vec3(0.0), vec3(3.0)), 1.0);
+      }
+    `,
+  }));
+  const particlePoints = new THREE.Points(pGeo, pMat);
+  particlePoints.frustumCulled = false;
+  pulsarGroup.add(particlePoints);
+
+  // 4. Sculpted 3D Braided Volumetric Magnetic Field Ribbons (24 curved tendrils)
   const rand = mulberry32(4093);
   const ribbonMat = track(new THREE.ShaderMaterial({
+    glslVersion: THREE.GLSL3,
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
@@ -420,10 +480,10 @@ function buildSupernovaPulsarScene(scene, library, options = {}) {
       uNoiseLut: { value: library.noiseLut },
     },
     vertexShader: `
-      attribute float aSpecies;
-      varying vec2 vUv;
-      varying float vSpecies;
-      varying float vRad;
+      in float aSpecies;
+      out vec2 vUv;
+      out float vSpecies;
+      out float vRad;
       void main() {
         vUv = uv;
         vSpecies = aSpecies;
@@ -440,21 +500,21 @@ function buildSupernovaPulsarScene(scene, library, options = {}) {
       uniform float uCoreFlash;
       uniform float uIncandescence;
       uniform sampler2D uNoiseLut;
-      varying vec2 vUv;
-      varying float vSpecies;
-      varying float vRad;
+      in vec2 vUv;
+      in float vSpecies;
+      in float vRad;
+      out vec4 fragColor;
+
+      float sqr(float x) { return x * x; }
 
       void main() {
-        // Soft Gaussian cross-section across tube circumference & tapered tips
         float across = abs(vUv.y - 0.5) * 2.0;
-        float profile = exp(-(across * across) * 5.8);
+        float profile = exp(-sqr(across) * 5.8);
         float tipFade = smoothstep(0.0, 0.18, vUv.x) * (1.0 - smoothstep(0.76, 1.0, vUv.x));
 
-        vec4 n = texture2D(uNoiseLut, vec2(vUv.x * 3.8 - uTime * 0.045, vUv.y * 1.4 + vSpecies * 0.31));
+        vec4 n = texture(uNoiseLut, vec2(vUv.x * 3.8 - uTime * 0.045, vUv.y * 1.4 + vSpecies * 0.31));
         float wisp = smoothstep(0.32, 0.84, n.r * 0.65 + n.g * 0.35);
-
-        float dShock = (vRad - uShockRadius) * 0.65;
-        float shockHit = exp(-(dShock * dShock)) * uShockAmp;
+        float shockHit = exp(-sqr((vRad - uShockRadius) * 0.65)) * uShockAmp;
 
         vec3 cOIII = vec3(0.08, 0.86, 1.24);
         vec3 cHa   = vec3(1.36, 0.16, 0.32);
@@ -463,16 +523,15 @@ function buildSupernovaPulsarScene(scene, library, options = {}) {
         col = mix(col, vec3(1.25, 1.75, 2.35), clamp(shockHit * 0.55, 0.0, 0.72));
 
         float intensity = profile * tipFade * (0.20 + wisp * 0.78) * (0.22 + uIncandescence * 0.14 + shockHit * 0.38 + uCoreFlash * 0.12);
-        vec3 outCol = clamp(col * intensity, vec3(0.0), vec3(6.0));
-        gl_FragColor = vec4(outCol, clamp(intensity, 0.0, 0.85));
+        fragColor = vec4(clamp(col * intensity, vec3(0.0), vec3(6.0)), clamp(intensity, 0.0, 0.85));
       }
     `,
   }));
 
   const ribbonGeos = [];
-  for (let i = 0; i < 18; i++) {
+  for (let i = 0; i < 24; i++) {
     const phi = i * 2.3999632 + (rand() - 0.5) * 0.45;
-    const elev = ((i + 0.5) / 18) * 1.35 - 0.675;
+    const elev = ((i + 0.5) / 24) * 1.35 - 0.675;
     const cosE = Math.cos(elev);
     const dx = cosE * Math.cos(phi);
     const dy = Math.sin(elev) * 0.78;
@@ -492,10 +551,9 @@ function buildSupernovaPulsarScene(scene, library, options = {}) {
       ));
     }
     const curve = new THREE.CatmullRomCurve3(pts);
-    const tubeGeo = new THREE.TubeGeometry(curve, 28, 0.14 + rand() * 0.16, 6, false);
+    const tubeGeo = new THREE.TubeGeometry(curve, 32, 0.13 + rand() * 0.15, 6, false);
     const vCount = tubeGeo.attributes.position.count;
-    const speciesArr = new Float32Array(vCount).fill(i % 3);
-    tubeGeo.setAttribute('aSpecies', new THREE.BufferAttribute(speciesArr, 1));
+    tubeGeo.setAttribute('aSpecies', new THREE.BufferAttribute(new Float32Array(vCount).fill(i % 3), 1));
     ribbonGeos.push(tubeGeo);
   }
   const mergedRibbonsGeo = mergeGeometries(ribbonGeos, false);
@@ -505,10 +563,10 @@ function buildSupernovaPulsarScene(scene, library, options = {}) {
     pulsarGroup.add(new THREE.Mesh(mergedRibbonsGeo, ribbonMat));
   }
 
-  // 4. Subtle Foreground Dark-Dust Absorption Silhouettes (NormalBlending, depthWrite: false)
-  //    Strictly positioned outside r > 6.5 so they NEVER occlude or darken the bright pulsar core!
+  // 5. Foreground Dark-Dust Absorption Silhouettes
   const dustGroup = new THREE.Group();
   const dustMat = track(new THREE.ShaderMaterial({
+    glslVersion: THREE.GLSL3,
     transparent: true,
     depthWrite: false,
     blending: THREE.NormalBlending,
@@ -517,7 +575,7 @@ function buildSupernovaPulsarScene(scene, library, options = {}) {
       uTime: { value: 0.0 },
     },
     vertexShader: `
-      varying vec2 vUv;
+      out vec2 vUv;
       void main() {
         vUv = uv;
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
@@ -527,15 +585,16 @@ function buildSupernovaPulsarScene(scene, library, options = {}) {
       precision highp float;
       uniform sampler2D uCloudTex;
       uniform float uTime;
-      varying vec2 vUv;
+      in vec2 vUv;
+      out vec4 fragColor;
       void main() {
-        vec4 tex = texture2D(uCloudTex, vUv);
+        vec4 tex = texture(uCloudTex, vUv);
         float radial = length((vUv - 0.5) * 2.0);
         float mask = 1.0 - smoothstep(0.18, 0.95, radial);
         float a = tex.a * mask * 0.34;
         if (a < 0.01) discard;
         vec3 dustCol = vec3(0.008, 0.007, 0.016) + vec3(0.022, 0.012, 0.010) * tex.b;
-        gl_FragColor = vec4(dustCol, a);
+        fragColor = vec4(dustCol, a);
       }
     `,
   }));
@@ -579,16 +638,17 @@ function buildSupernovaPulsarScene(scene, library, options = {}) {
       return {
         architecture: 'volumetric-raymarch-crab-nebula',
         raySteps,
+        particleCount: PARTICLE_COUNT,
         filamentRibbons: ribbonGeos.length,
         darkDustPillars: dustMeshes.length,
+        stationaryCamera: true,
         bannedPrimitives: 0,
       };
     },
-    update({ ballistics, camera, adaptiveDist, yaw, pitch, pixelRatio, stageRig = 0 }) {
+    update({ ballistics, camera, adaptiveDist, pixelRatio = 1, stageRig = 0 }) {
       const b = ballistics;
       const rigGain = stageRig === 1 ? 1.18 : stageRig === 2 ? 1.12 : stageRig === 3 ? 0.74 : 1.0;
 
-      // Audio-triggered radial shockwave sweeping through the 3D plasma filaments
       const shockActive = b.shockwavePhase < 0.995 && b.shockwaveAmp > 0.02;
       const shockPhase = shockActive ? b.shockwavePhase : ((b.slowTime * 0.14) % 1.0);
       const shockRadius = 2.0 + shockPhase * 7.8;
@@ -599,11 +659,6 @@ function buildSupernovaPulsarScene(scene, library, options = {}) {
       const rigIncand = Math.min(1.35, b.incandescence * rigGain);
       const rigFlash = Math.min(1.4, b.coreFlash * rigGain);
 
-      // Slow majestic cosmic pulsar frame precession
-      pulsarGroup.rotation.y = b.slowTime * 0.16;
-      pulsarGroup.updateMatrixWorld(true);
-      invPulsarMat.copy(pulsarGroup.matrixWorld).invert();
-
       volMat.uniforms.uTime.value = b.simTime;
       volMat.uniforms.uSlowTime.value = b.slowTime;
       volMat.uniforms.uCoreFlash.value = rigFlash;
@@ -611,7 +666,12 @@ function buildSupernovaPulsarScene(scene, library, options = {}) {
       volMat.uniforms.uShockRadius.value = shockRadius;
       volMat.uniforms.uShockAmp.value = shockAmp;
       volMat.uniforms.uSpectralCentroid.value = b.spectralCentroid ?? 0.45;
-      volMat.uniforms.uInvPulsarMat.value.copy(invPulsarMat);
+
+      pMat.uniforms.uTime.value = b.simTime;
+      pMat.uniforms.uCoreFlash.value = rigFlash;
+      pMat.uniforms.uIncandescence.value = rigIncand;
+      pMat.uniforms.uShockRadius.value = shockRadius;
+      pMat.uniforms.uPixelRatio.value = Math.max(1, pixelRatio || 1);
 
       ribbonMat.uniforms.uTime.value = b.simTime;
       ribbonMat.uniforms.uShockRadius.value = shockRadius;
@@ -623,18 +683,15 @@ function buildSupernovaPulsarScene(scene, library, options = {}) {
       dustMat.uniforms.uTime.value = b.slowTime;
       stars.update(b.time, pixelRatio);
 
-      // Slow panoramic camera drift + pointer parallax
-      const orbYaw = Math.sin(b.slowTime * 0.12) * 0.24 + yaw * 0.72;
-      const orbPitch = 0.09 + Math.cos(b.slowTime * 0.10) * 0.09 + pitch * 0.52;
-      const cosP = Math.cos(orbPitch);
+      // Stationary Studio Camera Lock (strictly a function of adaptiveDist/aspect only)
+      const orbPitch = 0.09;
       camera.position.set(
-        Math.sin(orbYaw) * cosP * adaptiveDist + b.tremorX * 4.5,
-        Math.sin(orbPitch) * adaptiveDist + b.tremorY * 4.5,
-        Math.cos(orbYaw) * cosP * adaptiveDist
+        0.0,
+        Math.sin(orbPitch) * adaptiveDist,
+        Math.cos(orbPitch) * adaptiveDist
       );
       camera.lookAt(lookTarget);
 
-      // Keep outer foreground dark-dust silhouettes gently billboarded toward camera
       for (let i = 0; i < dustMeshes.length; i++) {
         dustMeshes[i].lookAt(camera.position);
       }
@@ -654,47 +711,9 @@ function buildSupernovaPulsarScene(scene, library, options = {}) {
 }
 
 export const CINEMA_SCENE_MODES = Object.freeze([
-  'caldera-infrasound',
-  'theia-impact',
   'supernova-pulsar',
-  'neon-rain',
-  'iceland-aurora',
-  'solar-eclipse',
-  'dolomites-alpenglow',
-  'sahara-dunes',
-  'abyssal-ink-gold',
-  'pelagic-swell',
-  'supercell-mesocyclone',
-  'scope-tek-2465b',
-  'scope-marantz-2130',
-  'scope-mcintosh-mpi4',
-  'scope-tek-545b',
-  'scope-tek-1720',
   'sony-turntable',
-  'metro-monorail',
-  'orbital-observatory',
-  'subglacial-cavern',
-  'hydrothermal-vents',
-  'kyoto-bamboo-rain',
-  'venice-canal',
-  'cosmic-web',
-  'ligo-chirp',
-  'cern-lhc',
-  'gargantua-accretion',
   'ferrofluid-crown',
-  'tesla-plasma',
-  'anamorphic-rig',
-  'bose-einstein',
-  'cathedral-rose',
-  'holographic-stage',
-  'infinity-mirror',
-  'kinetic-chandelier',
-  'neon-gallery',
-  'quantum-bloch',
-  'fog-matrix',
-  'schlieren-mach',
-  'starling-murmuration',
-  'brutalist-sanctuary',
   'kinetic-curl-accelerator',
   'cymatic-ferrofluid-plate',
   'deepweb-laser-matrix',
@@ -702,24 +721,13 @@ export const CINEMA_SCENE_MODES = Object.freeze([
   'vector-highway',
   'wellenwanne-caustics',
   'xy-vector-oscilloscope',
-  'protrude-flow-ferro',
   'synchromy-light-organ',
 ]);
 
 const ACTIVE_CINEMA_BUILDERS = {
   'supernova-pulsar': buildSupernovaPulsarScene,
-  'scope-tek-2465b': buildTek2465BScene,
-  'scope-marantz-2130': buildMarantz2130Scene,
-  'scope-mcintosh-mpi4': buildMcIntoshMpi4Scene,
-  'scope-tek-545b': buildTek545BScene,
-  'scope-tek-1720': buildTek1720Scene,
   'sony-turntable': buildSonyTurntableScene,
-  'cern-lhc': buildCernLhcScene,
   'ferrofluid-crown': buildFerrofluidCrownScene,
-  'tesla-plasma': buildTeslaPlasmaScene,
-  'infinity-mirror': buildInfinityMirrorScene,
-  'kinetic-chandelier': buildKineticChandelierScene,
-  'quantum-bloch': buildQuantumBlochScene,
   'kinetic-curl-accelerator': buildKineticCurlAcceleratorScene,
   'cymatic-ferrofluid-plate': buildCymaticFerrofluidPlateScene,
   'deepweb-laser-matrix': buildDeepWebLaserMatrixScene,
@@ -727,7 +735,6 @@ const ACTIVE_CINEMA_BUILDERS = {
   'vector-highway': buildVectorHorizonHighwayScene,
   'wellenwanne-caustics': buildWellenwanneCausticsScene,
   'xy-vector-oscilloscope': buildXyVectorOscilloscopeScene,
-  'protrude-flow-ferro': buildProtrudeFlowFerroScene,
   'synchromy-light-organ': buildSynchromyLightOrganScene,
 };
 
@@ -750,5 +757,5 @@ export function buildCinemaScene(mode, scene, library, options = {}) {
   if (activeBuilder) return activeBuilder(scene, library, options);
   const archivedBuilder = _archivedCinemaBuilders[mode];
   if (archivedBuilder) return archivedBuilder(scene, library, options);
-  return buildSupernovaPulsarScene(scene, library, options);
+  return buildKineticCurlAcceleratorScene(scene, library, options);
 }

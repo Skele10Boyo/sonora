@@ -232,11 +232,6 @@ export function computeBatch6CameraFraming(aspect = 16 / 9, {
 }
 
 // ============================================================================
-// SCENE 1: QUANTUM BLOCH SPHERE (Active builder hosted in cinema-scenes-active-legacy.js)
-// ============================================================================
-export { buildQuantumBlochScene } from './cinema-scenes-active-legacy.js';
-
-// ============================================================================
 // SCENE 2: VOLUMETRIC FOG MATRIX (`cin3d-fog-matrix`) — TIER 1 + LIVE GPU CFD
 // ============================================================================
 export function buildFogMatrixScene(scene, library, options = {}) {

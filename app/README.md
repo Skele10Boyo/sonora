@@ -8,10 +8,10 @@ Precision desktop & browser real-time audio spectrum analyzer, **ITU-R BS.1770-4
 - **Audio & DSP Pipeline**: `app/renderer/audio-engine.js` (multi-resolution FFT, `AudioWorklet`, 5-band parametric EQ, convolver, limiter), `app/renderer/wasm-dsp.js` (synchronous inlined WebAssembly SIMD128 kernel), `app/renderer/dynamics-tuner.js` (universal audio conditioning & sensitivity curve).
 - **Rendering Engines**:
   - `audiomotion-analyzer` — Octave & continuous real-time RTA spectrums.
-  - `app/renderer/canvas-engine.js` — Zero-allocation High-DPI 2D engine coordinating 35+ modular suites including `lab-spectrometer-suite.js` (30 laboratory spectrometers & instruments), `photoreal-hifi-suite.js`, `mastering-eq-suite.js`, `car-audio-decks.js`, `cinematic-worlds-suite.js`, `skunkworks-suite.js`, `luxury-automotive-suite.js`, `circuit-pcb-suite.js`, and more.
-  - `app/renderer/webgl-engine.js` + `app/renderer/topo-shaders.js` — Strict on-demand 3D WebGL shader engine (0 MB VRAM when dormant) including the 20-preset **Topographical Atlas**, **Holographic & Kinetic Light**, **4K Fluid Horizons**, **Fractal Geometry**, and live **Custom GLSL Shader Studio**.
+  - `app/renderer/canvas-engine.js` — Zero-allocation High-DPI 2D engine coordinating modular suites including `lab-spectrometer-suite.js` (`TEKTRONIX RSA5126B` `512×256` DPX), `mastering-eq-suite.js`, `car-audio-decks.js`, `sony-decks.js`, and lazy-loaded archived suites.
+  - `app/renderer/webgl-engine.js` + `app/renderer/topo-shaders.js` — On-demand 3D WebGL shader engine running 9 active RGSS-antialiased shaders.
 - **Visuals Studio Atlas & Taxonomy**:
-  - `app/renderer/presets.js` — Canonical registry of all **575** presets (`68` active / `507` archive) across **46** curated suites.
+  - `app/renderer/presets.js` — Canonical registry of all **526** presets (`34` active / `492` archive).
   - `app/renderer/gallery-taxonomy.js` — Pure taxonomy, 7-Realm hierarchy, multi-token instant search, engine filtering, and sorting logic.
 
 ## Commands

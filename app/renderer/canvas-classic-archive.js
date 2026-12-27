@@ -1,6 +1,15 @@
 // Sonora — Archived Classic 2D Visualizer Methods & Legacy Procedural Preview
 // Lazy-loaded on demand via archive-loader.js; excluded from sonora-standalone.html.
-import { drawHardwareEmblem } from './brand-emblems.js';
+import {
+  drawHardwareEmblem,
+  drawMachinedChassis,
+  drawOpticalGlassOverlay,
+  computeAdaptiveDeckRect,
+  drawChassisShadow,
+  getSurfacePattern,
+} from './brand-emblems.js';
+import { ambientBackdrop } from './ambient-backdrop.js';
+import { extractLogBands } from './dynamics-tuner.js';
 import { wasmDsp } from './wasm-dsp.js';
 import { hex12 } from './canvas-engine.js';
 
@@ -30,11 +39,6 @@ const PROQ_FREQ_LABELS = PROQ_FREQS.map((hz) => (hz >= 1000 ? `${hz / 1000}k` : 
 const PROQ_DB_LINES = [12, 0, -12, -24, -36, -48];
 const PROQ_DB_LABELS = PROQ_DB_LINES.map((db) => `${db > 0 ? '+' : ''}${db} dB`);
 const PROQ_EQ_FREQS = [60, 230, 910, 3600, 12000];
-
-const MC_TICKS = [
-  [0.00, '-50', '0.02', false], [0.18, '-40', '0.2', false], [0.36, '-30', '2.0', false],
-  [0.54, '-20', '20', false], [0.72, '-10', '100', false], [0.86, '0', '200', true], [1.00, '+3', '400', true],
-];
 
 // Precomputed Ridge alpha stroke tables (eliminates 42 rgba(...toFixed) strings per frame)
 const RIDGE_STROKE_DARK = Array.from({ length: 64 }, (_, i) => `rgba(226, 236, 248, ${(0.12 + (i / 63) * 0.84).toFixed(3)})`);
@@ -924,278 +928,6 @@ class ClassicCanvasArchiveMethods {
       ctx.fillStyle = data.corr < 0 ? '#ff453a' : '#30d158';
       ctx.beginPath(); ctx.arc(cPos, by + 2, 4.5, 0, Math.PI * 2); ctx.fill();
     }
-  }
-
-  /* ========================================================================
-     McIntosh MC-452 Fiber-Optic Black-Glass Dual VU Reference (Zero-Alloc)
-     ======================================================================== */
-  _drawMcIntoshVU(data) {
-    const { ctx, w, h, dpr } = this;
-    const silent = !data || (data.rmsLin || 0) <= 0.00025;
-
-    const targetL = silent ? 0 : Math.max(0, Math.min(1.03, (data.dbL + 46) / 42));
-    const targetR = silent ? 0 : Math.max(0, Math.min(1.03, (data.dbR + 46) / 42));
-    if (silent) {
-      const k = Math.exp(-this._dt * 28);
-      this.vuPosL *= k; this.vuPosR *= k;
-      this.vuVelL = 0; this.vuVelR = 0;
-      if (this.vuPosL < 0.0015) this.vuPosL = 0;
-      if (this.vuPosR < 0.0015) this.vuPosR = 0;
-    } else {
-      const subSteps = this._dt > 0.012 ? 2 : 1;
-      const hDt = this._dt / subSteps;
-      for (let s = 0; s < subSteps; s++) {
-        this.vuVelL += ((targetL - this.vuPosL) * 760 - this.vuVelL * 36) * hDt;
-        this.vuPosL = Math.max(0, Math.min(1.05, this.vuPosL + this.vuVelL * hDt));
-        this.vuVelR += ((targetR - this.vuPosR) * 760 - this.vuVelR * 36) * hDt;
-        this.vuPosR = Math.max(0, Math.min(1.05, this.vuPosR + this.vuVelR * hDt));
-      }
-    }
-
-    const maxRackW = Math.min(w - 64, 1060);
-    const meterGap = Math.min(32, Math.max(10, w * 0.03));
-    const mw = Math.max(48, (maxRackW - meterGap - 36) * 0.5);
-    const mh = Math.max(36, Math.min(h - 154, mw * 0.60));
-    const rx = (w - (maxRackW + 36)) * 0.5;
-    const rw = maxRackW + 36;
-    const rh = mh + 124;
-    const ry = Math.max(16, (h - rh) * 0.5);
-    const startX = rx + 36;
-    const startY = ry + 34;
-    const startAng = -Math.PI * 0.735, endAng = -Math.PI * 0.265;
-
-    const staticKey = `mc2:${w}x${h}:${dpr}`;
-    if (this._staticKey !== staticKey) {
-      this._staticKey = staticKey;
-      const sctx = this._ensureStaticCanvas();
-      const bgGrad = sctx.createRadialGradient(w * 0.5, h * 0.42, 40, w * 0.5, h * 0.5, Math.max(w, h) * 0.75);
-      bgGrad.addColorStop(0, '#131720');
-      bgGrad.addColorStop(0.6, '#090b10');
-      bgGrad.addColorStop(1, '#040507');
-      sctx.fillStyle = bgGrad;
-      sctx.fillRect(0, 0, w, h);
-
-      // Console shelf edge
-      const shelfY = ry + rh + 6;
-      if (shelfY < h) {
-        const dg = sctx.createLinearGradient(0, shelfY, 0, h);
-        dg.addColorStop(0, '#171a22'); dg.addColorStop(1, '#050608');
-        sctx.fillStyle = dg; sctx.fillRect(0, shelfY, w, h - shelfY);
-        sctx.fillStyle = 'rgba(255,244,225,0.09)'; sctx.fillRect(0, shelfY, w, 1.2);
-      }
-
-      // Isolation feet + baked drop shadow
-      for (const fx of [rx + 64, rx + rw - 140]) {
-        sctx.fillStyle = '#050608'; sctx.fillRect(fx, ry + rh, 76, 6);
-        sctx.fillStyle = '#a08c68'; sctx.fillRect(fx + 6, ry + rh + 4, 64, 2);
-      }
-      sctx.save();
-      sctx.shadowColor = 'rgba(0,0,0,0.84)';
-      sctx.shadowBlur = 38;
-      sctx.shadowOffsetY = 16;
-      sctx.fillStyle = '#07080b';
-      sctx.beginPath(); sctx.roundRect(rx, ry, rw, rh, 6); sctx.fill();
-      sctx.restore();
-
-      // Piano-Black Optical Front Glass Chassis + Lower Satin Aluminum Chin Strip
-      const glassGrad = sctx.createLinearGradient(rx, ry, rx, ry + rh - 54);
-      glassGrad.addColorStop(0, '#151922');
-      glassGrad.addColorStop(0.12, '#090b10');
-      glassGrad.addColorStop(0.88, '#07090d');
-      glassGrad.addColorStop(1, '#0f1219');
-      sctx.fillStyle = glassGrad;
-      sctx.beginPath(); sctx.roundRect(rx, ry, rw, rh, 6); sctx.fill();
-
-      // Bottom Machined Satin Silver Chin Bar (McIntosh lower trim)
-      const chinG = sctx.createLinearGradient(rx, ry + rh - 54, rx, ry + rh);
-      chinG.addColorStop(0, '#cdd5e0');
-      chinG.addColorStop(0.35, '#9ea8b6');
-      chinG.addColorStop(1, '#58606d');
-      sctx.fillStyle = chinG;
-      sctx.fillRect(rx + 18, ry + rh - 54, rw - 36, 54);
-
-      // Machined Aluminum Left/Right Rack End-Caps with hex socket screws
-      const railG = sctx.createLinearGradient(rx, ry, rx + 20, ry);
-      railG.addColorStop(0, '#464d59'); railG.addColorStop(0.3, '#e2e8f0'); railG.addColorStop(0.7, '#94a3b8'); railG.addColorStop(1, '#22262f');
-      sctx.fillStyle = railG;
-      sctx.fillRect(rx, ry, 20, rh);
-      sctx.fillRect(rx + rw - 20, ry, 20, rh);
-
-      for (const sx of [rx + 10, rx + rw - 10]) {
-        for (const sy of [ry + 18, ry + rh - 18]) {
-          sctx.fillStyle = '#181c24'; sctx.beginPath(); sctx.arc(sx, sy, 4.5, 0, Math.PI * 2); sctx.fill();
-          sctx.fillStyle = '#64748b'; sctx.beginPath(); sctx.arc(sx - 0.5, sy - 0.5, 2.2, 0, Math.PI * 2); sctx.fill();
-        }
-      }
-
-      // Upper Backlit Emerald Fiber-Optic Title
-      drawHardwareEmblem(sctx, 'McIntosh', w * 0.5, ry + 20, 14, { align: 'center', finish: 'emerald' });
-      sctx.font = '700 8px "Inter", sans-serif';
-      sctx.fillStyle = '#7de8b8'; sctx.textAlign = 'center';
-      sctx.fillText('MC452  QUAD BALANCED  ·  AUTOFORMER  OUTPUT', w * 0.5, ry + mh + 53);
-
-      // Dual Lower Rotary Knobs (METER on Left, POWER on Right) on silver chin bar
-      const drawChinKnob = (kx, ky, label) => {
-        sctx.fillStyle = 'rgba(0,0,0,0.42)'; sctx.beginPath(); sctx.arc(kx + 1.5, ky + 3, 18, 0, Math.PI * 2); sctx.fill();
-        const kG = sctx.createRadialGradient(kx - 4, ky - 4, 2, kx, ky, 17);
-        kG.addColorStop(0, '#3e4452'); kG.addColorStop(0.7, '#181c24'); kG.addColorStop(1, '#090b10');
-        sctx.fillStyle = kG; sctx.beginPath(); sctx.arc(kx, ky, 17, 0, Math.PI * 2); sctx.fill();
-        const capG = sctx.createLinearGradient(kx - 10, ky - 10, kx + 10, ky + 10);
-        capG.addColorStop(0, '#f1f5f9'); capG.addColorStop(0.5, '#cbd5e1'); capG.addColorStop(1, '#64748b');
-        sctx.fillStyle = capG; sctx.beginPath(); sctx.arc(kx, ky, 10, 0, Math.PI * 2); sctx.fill();
-        sctx.font = '700 8px "Inter", sans-serif'; sctx.fillStyle = '#0f172a'; sctx.textAlign = 'center';
-        sctx.fillText(label, kx, ky - 21);
-      };
-      drawChinKnob(rx + 96, ry + rh - 24, 'METER  HOLD');
-      drawChinKnob(rx + rw - 96, ry + rh - 24, 'POWER  ON');
-
-      // Dual Ruby POWER GUARD Badges in center chin
-      sctx.font = '700 8.5px "SF Mono", ui-monospace, monospace';
-      sctx.fillStyle = '#0f172a'; sctx.textAlign = 'center';
-      sctx.fillText('LEFT POWER GUARD', w * 0.5 - 92, ry + rh - 29);
-      sctx.fillText('RIGHT POWER GUARD', w * 0.5 + 92, ry + rh - 29);
-
-      const makeGlare = (gx, gy) => {
-        const g = ctx.createLinearGradient(gx, gy, gx + mw * 0.42, gy + mh * 0.65);
-        g.addColorStop(0, 'rgba(255,255,255,0.085)');
-        g.addColorStop(0.42, 'rgba(255,255,255,0.02)');
-        g.addColorStop(0.43, 'rgba(255,255,255,0)');
-        return g;
-      };
-      this._mcGlareL = makeGlare(startX, startY);
-      this._mcGlareR = makeGlare(startX + mw + meterGap, startY);
-
-      const paintStaticMeter = (x, y, chLabel) => {
-        sctx.save();
-        const bev = 6;
-        sctx.fillStyle = '#04060a';
-        sctx.fillRect(x - bev, y - bev, mw + bev * 2, mh + bev * 2);
-        sctx.strokeStyle = 'rgba(130, 195, 255, 0.28)';
-        sctx.lineWidth = 1.2;
-        sctx.strokeRect(x - bev + 0.5, y - bev + 0.5, mw + bev * 2 - 1, mh + bev * 2 - 1);
-
-        sctx.beginPath(); sctx.rect(x, y, mw, mh); sctx.clip();
-        const blueGrad = sctx.createRadialGradient(x + mw * 0.5, y + mh * 0.26, Math.max(1, mh * 0.04), x + mw * 0.5, y + mh * 0.58, Math.max(2, mw * 0.72));
-        blueGrad.addColorStop(0, '#36adff');
-        blueGrad.addColorStop(0.32, '#0c78ed');
-        blueGrad.addColorStop(0.70, '#0544a3');
-        blueGrad.addColorStop(1, '#021740');
-        sctx.fillStyle = blueGrad;
-        sctx.fillRect(x, y, mw, mh);
-
-        const px = x + mw * 0.5, py = y + mh * 1.22, arcR = Math.max(12, mh * 0.94);
-        const redSplit = startAng + (endAng - startAng) * 0.86;
-
-        sctx.strokeStyle = 'rgba(215, 242, 255, 0.22)';
-        sctx.lineWidth = 5;
-        sctx.beginPath(); sctx.arc(px, py, Math.max(4, arcR - 4), startAng, endAng); sctx.stroke();
-
-        sctx.strokeStyle = 'rgba(240,250,255,0.92)'; sctx.lineWidth = 1.6;
-        sctx.beginPath(); sctx.arc(px, py, arcR, startAng, redSplit); sctx.stroke();
-        sctx.strokeStyle = '#ff4d4d'; sctx.lineWidth = 2.4;
-        sctx.beginPath(); sctx.arc(px, py, arcR, redSplit, endAng); sctx.stroke();
-
-        for (let s = 0; s <= 48; s++) {
-          const u = s / 48;
-          const ang = startAng + u * (endAng - startAng);
-          const ca = Math.cos(ang), sa = Math.sin(ang);
-          const fifth = (s % 4) === 0;
-          sctx.strokeStyle = u >= 0.86 ? '#ff5e5e' : 'rgba(230,245,255,0.66)';
-          sctx.lineWidth = fifth ? 1.2 : 0.75;
-          sctx.beginPath();
-          sctx.moveTo(px + ca * arcR, py + sa * arcR);
-          sctx.lineTo(px + ca * (arcR + (fifth ? 6 : 3.5)), py + sa * (arcR + (fifth ? 6 : 3.5)));
-          sctx.stroke();
-        }
-
-        for (let i = 0; i < MC_TICKS.length; i++) {
-          const [p, db, wLbl, red] = MC_TICKS[i];
-          const ang = startAng + p * (endAng - startAng);
-          const ca = Math.cos(ang), sa = Math.sin(ang);
-          sctx.strokeStyle = red ? '#ff6464' : '#ffffff';
-          sctx.lineWidth = 1.8;
-          sctx.beginPath(); sctx.moveTo(px + ca * (arcR - 8), py + sa * (arcR - 8)); sctx.lineTo(px + ca * (arcR + 8.5), py + sa * (arcR + 8.5)); sctx.stroke();
-          sctx.font = '700 9.5px "SF Mono", ui-monospace, monospace';
-          sctx.fillStyle = red ? '#ff8888' : '#f0f8ff'; sctx.textAlign = 'center';
-          sctx.fillText(wLbl, px + ca * (arcR + 20), py + sa * (arcR + 20));
-          sctx.font = '600 8px "SF Mono", ui-monospace, monospace';
-          sctx.fillStyle = 'rgba(215,238,255,0.78)';
-          sctx.fillText(db, px + ca * (arcR - 18), py + sa * (arcR - 18));
-        }
-
-        sctx.font = '700 8.5px "Inter", -apple-system, sans-serif';
-        sctx.fillStyle = 'rgba(225,244,255,0.76)';
-        sctx.fillText('WATTS', x + 38, y + 20);
-        sctx.fillText('DECIBELS', x + mw - 44, y + 20);
-        sctx.font = '700 10px "Inter", -apple-system, sans-serif';
-        sctx.fillStyle = 'rgba(235,248,255,0.88)'; sctx.textAlign = 'center';
-        sctx.fillText(`${chLabel}  CHANNEL`, px, y + mh - 34);
-
-        const topShd = sctx.createLinearGradient(x, y, x, y + 14);
-        topShd.addColorStop(0, 'rgba(0,0,0,0.62)'); topShd.addColorStop(1, 'rgba(0,0,0,0)');
-        sctx.fillStyle = topShd; sctx.fillRect(x, y, mw, 14);
-        sctx.restore();
-      };
-
-      paintStaticMeter(startX, startY, 'LEFT');
-      paintStaticMeter(startX + mw + meterGap, startY, 'RIGHT');
-
-      // Glass outer specular bezel seal
-      sctx.strokeStyle = 'rgba(255,255,255,0.18)'; sctx.lineWidth = 1.2;
-      sctx.beginPath(); sctx.roundRect(rx + 0.5, ry + 0.5, rw - 1, rh - 1, 6); sctx.stroke();
-    }
-
-    ctx.drawImage(this.staticCanvas, 0, 0, w, h);
-
-    // Live Amber POWER GUARD indicators on chin bar
-    const pgL = !silent && data.dbPeakL > -3;
-    const pgR = !silent && data.dbPeakR > -3;
-    ctx.fillStyle = pgL ? '#ff881a' : '#2a1608';
-    ctx.beginPath(); ctx.arc(w * 0.5 - 92, ry + rh - 18, 4.5, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = pgR ? '#ff881a' : '#2a1608';
-    ctx.beginPath(); ctx.arc(w * 0.5 + 92, ry + rh - 18, 4.5, 0, Math.PI * 2); ctx.fill();
-
-    const drawNeedle = (x, y, level, peakDb, glareGrad) => {
-      ctx.save();
-      ctx.beginPath(); ctx.rect(x, y, mw, mh); ctx.clip();
-      const px = x + mw * 0.5, py = y + mh * 1.22, arcR = mh * 0.94;
-      const needleAng = startAng + Math.min(1.03, level) * (endAng - startAng);
-      const c = Math.cos(needleAng), s = Math.sin(needleAng);
-      const pxPerp = -s, pyPerp = c;
-      const tipR = arcR + 13, baseR = 16;
-
-      ctx.fillStyle = 'rgba(0, 8, 24, 0.45)';
-      ctx.beginPath();
-      ctx.moveTo(px + c * baseR + pxPerp * 1.6 + 3.5, py + s * baseR + pyPerp * 1.6 + 4);
-      ctx.lineTo(px + c * tipR + 3.5, py + s * tipR + 4);
-      ctx.lineTo(px + c * baseR - pxPerp * 1.6 + 3.5, py + s * baseR - pyPerp * 1.6 + 4);
-      ctx.closePath(); ctx.fill();
-
-      ctx.fillStyle = '#f8fbff';
-      ctx.beginPath();
-      ctx.moveTo(px + c * baseR + pxPerp * 1.5, py + s * baseR + pyPerp * 1.5);
-      ctx.lineTo(px + c * (tipR * 0.82) + pxPerp * 0.65, py + s * (tipR * 0.82) + pyPerp * 0.65);
-      ctx.lineTo(px + c * tipR, py + s * tipR);
-      ctx.lineTo(px + c * (tipR * 0.82) - pxPerp * 0.65, py + s * (tipR * 0.82) - pyPerp * 0.65);
-      ctx.lineTo(px + c * baseR - pxPerp * 1.5, py + s * baseR - pyPerp * 1.5);
-      ctx.closePath(); ctx.fill();
-
-      const capW = 108, capH = 20;
-      ctx.fillStyle = '#0d1017';
-      ctx.beginPath(); ctx.roundRect(px - capW * 0.5, y + mh - capH + 2, capW, capH, 4); ctx.fill();
-      ctx.strokeStyle = 'rgba(255,255,255,0.18)'; ctx.lineWidth = 1; ctx.stroke();
-
-      ctx.beginPath(); ctx.arc(x + mw - 20, y + mh - 18, 4, 0, Math.PI * 2);
-      ctx.fillStyle = (!silent && peakDb > -3) ? '#ff453a' : 'rgba(255, 69, 58, 0.22)';
-      ctx.fill();
-
-      ctx.fillStyle = glareGrad;
-      ctx.fillRect(x, y, mw, mh);
-      ctx.restore();
-    };
-
-    drawNeedle(startX, startY, this.vuPosL, data.dbPeakL, this._mcGlareL);
-    drawNeedle(startX + mw + meterGap, startY, this.vuPosR, data.dbPeakR, this._mcGlareR);
   }
 
   /* ========================================================================
@@ -3884,8 +3616,360 @@ class ClassicCanvasArchiveMethods {
   }
 }
 
+/* ========================================================================
+   Compact Archived Legacy Hi-Fi Renderer (5 surviving non-banned presets)
+   ======================================================================== */
+const LEGACY_HIFI_MONO = '"JetBrains Mono", "SF Mono", ui-monospace, monospace';
+const LEGACY_VU_MARKS = [
+  { t: 0.00, txt: '-20' }, { t: 0.20, txt: '-10' }, { t: 0.36, txt: '-7' },
+  { t: 0.50, txt: '-5' },  { t: 0.65, txt: '-3' },  { t: 0.78, txt: '0' },
+  { t: 0.90, txt: '+2' },  { t: 1.00, txt: '+3' },
+];
+const LEGACY_HIFI_SPECS = {
+  'hifi8-studer':   { finish: 'obsidian', brand: 'STUDER A800', sub: '8-CHANNEL MASTERING METER BRIDGE' },
+  'hifi8-beosound': { finish: 'silver',   brand: 'B&O 9000',    sub: 'BEOSOUND VERTICAL 6-CD GLASS' },
+  'hifi8-revox':    { finish: 'obsidian', brand: 'REVOX B77',   sub: 'MKII NEXTEL STUDIO RECORDER' },
+  'hifi8-luxman':   { finish: 'silver',   brand: 'LUXMAN',      sub: 'M-10X 300B TRIODE REFERENCE' },
+  'hifi8-braun':    { finish: 'obsidian', brand: 'BRAUN',       sub: 'ATELIER DIETER RAMS HI-FI' },
+};
+
+export class LegacyHifiArchiveSuite {
+  constructor() {
+    this.time = 0;
+    this.vuL = 0; this.vuR = 0; this.vuPkL = 0; this.vuPkR = 0;
+    this.energy = 0; this.bass = 0; this.mid = 0; this.high = 0;
+    this.bands = new Float32Array(24);
+    this.peaks = new Float32Array(24);
+    this.reelAngle = 0;
+    this.cdCarriage = 0;
+    this.vfdSubMode = 0;
+    this._vuBulbCache = new Map();
+  }
+
+  releaseCaches() {
+    this._vuBulbCache.clear();
+  }
+
+  getHitRegionsCss() { return []; }
+  handlePointerDown() { return false; }
+  handlePointerMove() { return false; }
+  handlePointerUp() {}
+
+  _update(data, dt) {
+    const safeDt = Math.min(0.05, Math.max(0.0004, Number.isFinite(dt) ? dt : 0.016));
+    this.time += safeDt;
+    const stats = extractLogBands(data, this.bands, this.peaks, safeDt, {
+      minHz: 24, maxHz: 19000, attack: 68, release: 24, peakFall: 0.78,
+    });
+    this.energy = Number.isFinite(stats.energy) ? stats.energy : 0;
+    this.bass = Number.isFinite(stats.bass) ? stats.bass : 0;
+    this.mid = Number.isFinite(stats.mid) ? stats.mid : 0;
+    this.high = Number.isFinite(stats.high) ? stats.high : 0;
+    const rL = Number.isFinite(data?.rmsL) ? data.rmsL : (Number.isFinite(data?.rmsLin) ? data.rmsLin : 0);
+    const rR = Number.isFinite(data?.rmsR) ? data.rmsR : (Number.isFinite(data?.rmsLin) ? data.rmsLin : 0);
+    const lTgt = stats.active ? Math.min(1, Math.pow(Math.max(0, rL), 0.52) * 1.6 + this.bass * 0.25) : 0;
+    const rTgt = stats.active ? Math.min(1, Math.pow(Math.max(0, rR), 0.52) * 1.6 + this.mid * 0.25) : 0;
+    const att = 1 - Math.exp(-safeDt * 56);
+    const rel = 1 - Math.exp(-safeDt * 22);
+    this.vuL += (lTgt - this.vuL) * (lTgt > this.vuL ? att : rel);
+    this.vuR += (rTgt - this.vuR) * (rTgt > this.vuR ? att : rel);
+    this.vuPkL = stats.active ? Math.max(this.vuL, this.vuPkL - safeDt * 0.72) : this.vuPkL * Math.exp(-safeDt * 24);
+    this.vuPkR = stats.active ? Math.max(this.vuR, this.vuPkR - safeDt * 0.72) : this.vuPkR * Math.exp(-safeDt * 24);
+    this.reelAngle += safeDt * (stats.active ? (0.65 + this.energy * 2.6) : 0.14);
+    this.cdCarriage = 0.5 + 0.5 * Math.sin(this.time * (stats.active ? 0.55 + this.energy * 0.7 : 0.25));
+  }
+
+  _drawKnob(ctx, cx, cy, r, angle = -0.6, isLight = false) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(0,0,0,0.46)';
+    ctx.beginPath(); ctx.arc(cx + r * 0.1, cy + r * 0.14, r * 1.04, 0, Math.PI * 2); ctx.fill();
+    const skirtG = ctx.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
+    if (isLight) {
+      skirtG.addColorStop(0, '#ebe4d6'); skirtG.addColorStop(0.5, '#9d9484'); skirtG.addColorStop(1, '#4a453c');
+    } else {
+      skirtG.addColorStop(0, '#414956'); skirtG.addColorStop(0.5, '#191d24'); skirtG.addColorStop(1, '#06080b');
+    }
+    ctx.fillStyle = skirtG;
+    ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
+    const faceR = r * 0.82;
+    const capG = ctx.createRadialGradient(cx - faceR * 0.34, cy - faceR * 0.34, 1, cx, cy, faceR);
+    if (isLight) {
+      capG.addColorStop(0, '#fcfaf4'); capG.addColorStop(1, '#8c8475');
+    } else {
+      capG.addColorStop(0, '#495261'); capG.addColorStop(1, '#0d1016');
+    }
+    ctx.fillStyle = capG;
+    ctx.beginPath(); ctx.arc(cx, cy, faceR * 0.94, 0, Math.PI * 2); ctx.fill();
+    const ca = Math.cos(angle), sa = Math.sin(angle);
+    ctx.strokeStyle = isLight ? '#18202c' : '#f8fafc';
+    ctx.lineWidth = Math.max(1.6, r * 0.09);
+    ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(cx + ca * faceR * 0.25, cy + sa * faceR * 0.25); ctx.lineTo(cx + ca * faceR * 0.88, cy + sa * faceR * 0.88); ctx.stroke();
+    ctx.restore();
+  }
+
+  _drawVacuumTube(ctx, cx, cy, wT, hT, glowRgb, energy) {
+    ctx.save();
+    const rx = cx - wT * 0.5, ry = cy - hT * 0.5;
+    ctx.fillStyle = '#06080c';
+    ctx.beginPath(); ctx.roundRect(rx - 4, ry - 4, wT + 8, hT + 8, 6); ctx.fill();
+    const glow = ctx.createRadialGradient(cx, cy + hT * 0.08, 2, cx, cy + hT * 0.08, wT * 1.1);
+    glow.addColorStop(0, `rgba(${glowRgb}, ${(0.72 + energy * 0.28).toFixed(3)})`);
+    glow.addColorStop(0.55, `rgba(${glowRgb}, ${(0.22 + energy * 0.24).toFixed(3)})`);
+    glow.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath(); ctx.arc(cx, cy, wT * 1.05, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.roundRect(rx + 2, ry + 2, wT - 4, hT - 6, [wT * 0.42, wT * 0.42, 3, 3]);
+    ctx.fillStyle = 'rgba(210, 225, 240, 0.10)'; ctx.fill();
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.36)'; ctx.lineWidth = 1.2; ctx.stroke();
+    ctx.fillStyle = '#1f242c';
+    ctx.fillRect(cx - wT * 0.22, cy - hT * 0.16, wT * 0.44, hT * 0.42);
+    ctx.fillStyle = `rgba(${glowRgb}, ${(0.85 + energy * 0.15).toFixed(3)})`;
+    ctx.fillRect(cx - 1.6, cy - hT * 0.14, 3.2, hT * 0.36);
+    ctx.restore();
+  }
+
+  _drawAnalogVU(ctx, x, y, w, h, val, pk, bgCol, needleCol, label, isLightDial = false) {
+    ctx.save();
+    ctx.fillStyle = '#07090d';
+    ctx.beginPath(); ctx.roundRect(x - 2, y - 2, w + 4, h + 4, 7); ctx.fill();
+    ctx.fillStyle = bgCol;
+    ctx.beginPath(); ctx.roundRect(x, y, w, h, 6); ctx.fill();
+    ctx.save(); ctx.clip();
+    const fiber = getSurfacePattern(ctx, 'paper-fiber');
+    if (fiber) {
+      ctx.save();
+      ctx.globalAlpha = isLightDial ? 0.28 : 0.16;
+      ctx.fillStyle = fiber;
+      ctx.fillRect(x, y, w, h);
+      ctx.restore();
+    }
+    const bKey = `${x | 0}:${y | 0}:${w | 0}:${h | 0}:${isLightDial ? 1 : 0}`;
+    let pair = this._vuBulbCache.get(bKey);
+    if (!pair) {
+      if (this._vuBulbCache.size > 48) this._vuBulbCache.clear();
+      const mk = (bx) => {
+        const g = ctx.createRadialGradient(bx, y + h * 0.04, 1, bx, y + h * 0.09, Math.max(24, w * 0.38));
+        g.addColorStop(0, isLightDial ? 'rgba(255,242,198,0.42)' : 'rgba(255,226,160,0.24)');
+        g.addColorStop(1, 'rgba(0,0,0,0)');
+        return g;
+      };
+      pair = [mk(x + w * 0.27), mk(x + w * 0.73)];
+      this._vuBulbCache.set(bKey, pair);
+    }
+    ctx.fillStyle = pair[0]; ctx.fillRect(x, y, w, h);
+    ctx.fillStyle = pair[1]; ctx.fillRect(x, y, w, h);
+    const cx = x + w * 0.5, cy = y + h * 1.08;
+    const r = Math.max(14, Math.min(w * 0.44, h * 0.86));
+    const startA = -Math.PI * 0.78, spanA = Math.PI * 0.56;
+    ctx.beginPath(); ctx.arc(cx, cy, r, startA, startA + spanA * 0.78);
+    ctx.strokeStyle = isLightDial ? 'rgba(15,23,42,0.62)' : 'rgba(255,255,255,0.52)';
+    ctx.lineWidth = 1.8; ctx.stroke();
+    ctx.beginPath(); ctx.arc(cx, cy, r, startA + spanA * 0.78, startA + spanA);
+    ctx.strokeStyle = '#ef4444'; ctx.lineWidth = 4.2; ctx.stroke();
+    for (let i = 0; i <= 20; i++) {
+      const u = i / 20, a = startA + u * spanA, major = i % 2 === 0;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * (r - (major ? 8 : 4.5)), cy + Math.sin(a) * (r - (major ? 8 : 4.5)));
+      ctx.lineTo(cx + Math.cos(a) * (r + (major ? 2.5 : 0.5)), cy + Math.sin(a) * (r + (major ? 2.5 : 0.5)));
+      ctx.strokeStyle = u >= 0.78 ? '#ef4444' : isLightDial ? 'rgba(15,23,42,0.75)' : 'rgba(255,255,255,0.68)';
+      ctx.lineWidth = major ? 1.5 : 1; ctx.stroke();
+    }
+    if (w > 120) {
+      ctx.font = `700 ${Math.max(8, Math.min(10, Math.round(w * 0.03)))}px ${LEGACY_HIFI_MONO}`;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      for (let m = 0; m < LEGACY_VU_MARKS.length; m++) {
+        const mk = LEGACY_VU_MARKS[m], a = startA + mk.t * spanA;
+        ctx.fillStyle = mk.t >= 0.78 ? '#ef4444' : isLightDial ? '#1e293b' : 'rgba(241,245,249,0.84)';
+        ctx.fillText(mk.txt, cx + Math.cos(a) * (r - 19), cy + Math.sin(a) * (r - 19));
+      }
+      ctx.textBaseline = 'alphabetic';
+    }
+    const safePk = Number.isFinite(pk) ? Math.min(1, Math.max(0, pk)) : 0;
+    const safeVal = Number.isFinite(val) ? Math.min(1, Math.max(0, val)) : 0;
+    if (safePk > 0.02) {
+      const pa = startA + safePk * spanA;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(pa) * (r - 12), cy + Math.sin(pa) * (r - 12));
+      ctx.lineTo(cx + Math.cos(pa) * (r + 4), cy + Math.sin(pa) * (r + 4));
+      ctx.strokeStyle = '#ef4444'; ctx.lineWidth = 1.8; ctx.stroke();
+    }
+    const na = startA + safeVal * spanA;
+    ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(cx + 3, cy + 2); ctx.lineTo(cx + Math.cos(na) * (r + 5) + 3, cy + Math.sin(na) * (r + 5) + 2);
+    ctx.strokeStyle = 'rgba(0,0,0,0.36)'; ctx.lineWidth = 3.2; ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(na) * (r + 5), cy + Math.sin(na) * (r + 5));
+    ctx.strokeStyle = needleCol; ctx.lineWidth = 2.4; ctx.stroke();
+    ctx.fillStyle = isLightDial ? '#cbd5e1' : '#090d14';
+    ctx.beginPath(); ctx.arc(cx, y + h, Math.min(26, w * 0.12), Math.PI, 0); ctx.fill();
+    ctx.font = `700 ${w > 110 ? 9.5 : 8}px ${LEGACY_HIFI_MONO}`;
+    ctx.fillStyle = isLightDial ? '#1e293b' : 'rgba(255,255,255,0.84)';
+    ctx.textAlign = 'center';
+    ctx.fillText(label, cx, y + h - 18);
+    ctx.restore();
+    drawOpticalGlassOverlay(ctx, x, y, w, h, 6, 0.12);
+    ctx.restore();
+  }
+
+  _drawTapeReel(ctx, cx, cy, r, angle, accent, flanges = 3, packFill = 0.72) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.beginPath(); ctx.arc(cx + 3, cy + 5, r + 1, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(cx, cy, r * packFill, 0, Math.PI * 2);
+    ctx.fillStyle = '#241812'; ctx.fill();
+    ctx.strokeStyle = '#3d281d'; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.translate(cx, cy); ctx.rotate(angle);
+    const fg = ctx.createLinearGradient(-r, -r, r, r);
+    fg.addColorStop(0, '#94a3b8'); fg.addColorStop(0.45, '#e2e8f0'); fg.addColorStop(1, '#475569');
+    ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fillStyle = fg; ctx.fill(); ctx.strokeStyle = accent; ctx.lineWidth = 1.8; ctx.stroke();
+    for (let i = 0; i < flanges; i++) {
+      const a0 = (i / flanges) * Math.PI * 2 + 0.18, a1 = ((i + 1) / flanges) * Math.PI * 2 - 0.18;
+      ctx.beginPath(); ctx.arc(0, 0, r * 0.84, a0, a1); ctx.arc(0, 0, r * 0.36, a1, a0, true); ctx.closePath();
+      ctx.fillStyle = '#18110d'; ctx.fill();
+    }
+    ctx.beginPath(); ctx.arc(0, 0, r * 0.25, 0, Math.PI * 2); ctx.fillStyle = '#0f172a'; ctx.fill();
+    ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 1.6; ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, 0, r * 0.09, 0, Math.PI * 2); ctx.fillStyle = '#e2e8f0'; ctx.fill();
+    ctx.restore();
+  }
+
+  _drawTapePath(ctx, lx, rx, yReel, yGuide, r) {
+    ctx.save();
+    ctx.strokeStyle = '#4a3123'; ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(lx - r * 0.65, yReel + r * 0.2); ctx.lineTo(lx - r * 0.35, yGuide);
+    ctx.lineTo(rx + r * 0.35, yGuide); ctx.lineTo(rx + r * 0.65, yReel + r * 0.2);
+    ctx.stroke();
+    for (const gx of [lx - r * 0.35, rx + r * 0.35]) {
+      ctx.fillStyle = '#cbd5e1'; ctx.beginPath(); ctx.arc(gx, yGuide, 6.5, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#334155'; ctx.beginPath(); ctx.arc(gx, yGuide, 2.5, 0, Math.PI * 2); ctx.fill();
+    }
+    const midX = (lx + rx) * 0.5;
+    ctx.fillStyle = '#1e242c'; ctx.beginPath(); ctx.roundRect(midX - 38, yGuide - 10, 76, 16, 4); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.22)'; ctx.lineWidth = 1; ctx.stroke();
+    ctx.restore();
+  }
+
+  _drawBottomBar(ctx, bx, by, bw, bh, barCol, clipCol = '#ef4444') {
+    ctx.fillStyle = '#05080d';
+    ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, 6); ctx.fill();
+    const colW = bw / 24, segH = 4, segGap = 2, wBar = Math.max(2.5, colW - 6), bottomY = by + bh - 7;
+    for (let i = 0; i < 24; i++) {
+      const barH = this.bands[i] * (bh - 14), x = bx + i * colW + 3;
+      ctx.fillStyle = i > 19 ? clipCol : barCol;
+      for (let sy = bottomY - segH; sy >= bottomY - barH; sy -= (segH + segGap)) ctx.fillRect(x, sy, wBar, segH);
+      if (this.peaks[i] > 0.015) {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(x, bottomY - this.peaks[i] * (bh - 14) - 2, wBar, 2);
+      }
+    }
+    drawOpticalGlassOverlay(ctx, bx, by, bw, bh, 6, 0.07);
+  }
+
+  render(ctx, w, h, mode, data, trackTitle, dt = 0.016) {
+    const s = LEGACY_HIFI_SPECS[mode];
+    if (!s) return;
+    this._update(data || {}, dt);
+    const isLight = s.finish === 'silver';
+    ambientBackdrop.render(ctx, w, h, this.energy, dt);
+    const { rx, ry, rw, rh } = computeAdaptiveDeckRect(w, h, { maxAspect: 2.55 });
+    drawChassisShadow(ctx, rx, ry, rw, rh, 10);
+    drawMachinedChassis(ctx, rx, ry, rw, rh, { finish: s.finish, screws: true, radius: 10 });
+    drawHardwareEmblem(ctx, s.brand, rx + 28, ry + 36, 15, { finish: isLight ? 'obsidian' : 'chrome' });
+    ctx.font = `700 9.5px ${LEGACY_HIFI_MONO}`;
+    ctx.fillStyle = isLight ? '#1e293b' : 'rgba(226,232,240,0.82)';
+    ctx.textAlign = 'right';
+    ctx.fillText(s.sub, rx + rw - 28, ry + 34);
+
+    if (mode === 'hifi8-studer') {
+      const rr = Math.min(rw * 0.145, rh * 0.235);
+      const lx = rx + rw * 0.21, rrx = rx + rw * 0.79, ryReel = ry + rh * 0.34;
+      this._drawTapePath(ctx, lx, rrx, ryReel, ry + rh * 0.54, rr);
+      this._drawTapeReel(ctx, lx, ryReel, rr, this.reelAngle, '#fb923c', 3, 0.80);
+      this._drawTapeReel(ctx, rrx, ryReel, rr, this.reelAngle * 1.03, '#fb923c', 3, 0.62);
+      ctx.fillStyle = '#0a0d12'; ctx.beginPath(); ctx.roundRect(rx + rw * 0.36, ry + rh * 0.24, rw * 0.28, rh * 0.14, 4); ctx.fill();
+      ctx.font = `800 15px ${LEGACY_HIFI_MONO}`; ctx.fillStyle = '#fb923c'; ctx.textAlign = 'center';
+      ctx.fillText(`00:${String(Math.floor(this.time) % 60).padStart(2, '0')}:15 IPS`, rx + rw * 0.5, ry + rh * 0.33);
+      const chW = (rw - 72) / 8;
+      for (let c = 0; c < 8; c++) {
+        this._drawAnalogVU(ctx, rx + 32 + c * chW, ry + rh * 0.61, chW - 8, rh * 0.30, this.bands[c * 3], this.peaks[c * 3], '#1c1914', '#fb923c', `TRK ${c + 1}`);
+      }
+    } else if (mode === 'hifi8-revox') {
+      const rr = Math.min(rw * 0.155, rh * 0.255);
+      const lx = rx + rw * 0.25, rrx = rx + rw * 0.75, ryReel = ry + rh * 0.37;
+      this._drawTapePath(ctx, lx, rrx, ryReel, ry + rh * 0.60, rr);
+      this._drawTapeReel(ctx, lx, ryReel, rr, this.reelAngle, '#fcd34d', 3, 0.76);
+      this._drawTapeReel(ctx, rrx, ryReel, rr, this.reelAngle * 1.06, '#fcd34d', 3, 0.68);
+      const vuW = rw * 0.28, vuH = rh * 0.26;
+      this._drawAnalogVU(ctx, rx + rw * 0.06, ry + rh * 0.67, vuW, vuH, this.vuL, this.vuPkL, '#1e1b12', '#fcd34d', 'LEFT INPUT');
+      this._drawAnalogVU(ctx, rx + rw * 0.66, ry + rh * 0.67, vuW, vuH, this.vuR, this.vuPkR, '#1e1b12', '#fcd34d', 'RIGHT INPUT');
+      this._drawBottomBar(ctx, rx + rw * 0.36, ry + rh * 0.67, rw * 0.28, vuH, '#fcd34d', '#ef4444');
+    } else if (mode === 'hifi8-beosound') {
+      const gx = rx + 26, gy = ry + 54, gw = rw - 52, gh = rh - 76;
+      ctx.fillStyle = '#06080d'; ctx.beginPath(); ctx.roundRect(gx, gy, gw, gh, 8); ctx.fill();
+      const cdR = Math.min(gw / 14, gh * 0.31);
+      const activeCd = Math.floor(this.cdCarriage * 5.99);
+      for (let i = 0; i < 6; i++) {
+        const cx = gx + (gw / 6) * (i + 0.5), cy = gy + gh * 0.40;
+        ctx.save(); ctx.translate(cx, cy); ctx.rotate(this.reelAngle * (i === activeCd ? 2.4 : 0.25) + i);
+        const discG = ctx.createRadialGradient(0, 0, cdR * 0.22, 0, 0, cdR);
+        discG.addColorStop(0, '#94a3b8'); discG.addColorStop(0.55, '#cbd5e1'); discG.addColorStop(1, '#64748b');
+        ctx.beginPath(); ctx.arc(0, 0, cdR, 0, Math.PI * 2); ctx.fillStyle = discG; ctx.fill();
+        for (let st = 0; st < 2; st++) {
+          const sa = st * Math.PI + 0.35;
+          const rg = ctx.createLinearGradient(Math.cos(sa) * cdR, Math.sin(sa) * cdR, Math.cos(sa + 0.6) * cdR, Math.sin(sa + 0.6) * cdR);
+          rg.addColorStop(0, 'rgba(56,189,248,0.45)'); rg.addColorStop(0.45, 'rgba(244,114,182,0.38)'); rg.addColorStop(1, 'rgba(250,204,21,0.42)');
+          ctx.fillStyle = rg;
+          ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, cdR * 0.96, sa, sa + 0.65); ctx.closePath(); ctx.fill();
+        }
+        ctx.strokeStyle = i === activeCd ? '#22d3ee' : 'rgba(255,255,255,0.32)';
+        ctx.lineWidth = i === activeCd ? 2.2 : 1.2;
+        ctx.beginPath(); ctx.arc(0, 0, cdR, 0, Math.PI * 2); ctx.stroke();
+        ctx.beginPath(); ctx.arc(0, 0, cdR * 0.28, 0, Math.PI * 2); ctx.fillStyle = '#0f172a'; ctx.fill();
+        ctx.beginPath(); ctx.arc(0, 0, cdR * 0.14, 0, Math.PI * 2); ctx.fillStyle = '#e2e8f0'; ctx.fill();
+        ctx.restore();
+      }
+      const sledX = gx + (gw / 6) * (activeCd + 0.5), sledY = gy + gh * 0.40;
+      ctx.fillStyle = '#e2e8f0'; ctx.beginPath(); ctx.roundRect(sledX - 10, sledY - 4, 20, cdR + 18, 4); ctx.fill();
+      ctx.fillStyle = '#22d3ee'; ctx.beginPath(); ctx.arc(sledX, sledY + cdR * 0.45, 3, 0, Math.PI * 2); ctx.fill();
+      this._drawBottomBar(ctx, gx + 14, gy + gh * 0.72, gw - 28, gh * 0.23, '#22d3ee', '#f472b6');
+      drawOpticalGlassOverlay(ctx, gx, gy, gw, gh, 8, 0.10);
+    } else if (mode === 'hifi8-luxman') {
+      const vuW = rw * 0.39, vuH = rh * 0.44;
+      this._drawAnalogVU(ctx, rx + rw * 0.045, ry + 54, vuW, vuH, this.vuL, this.vuPkL, '#f6edd9', '#dc2626', 'LEFT CHANNEL dB', true);
+      this._drawAnalogVU(ctx, rx + rw * 0.565, ry + 54, vuW, vuH, this.vuR, this.vuPkR, '#f6edd9', '#dc2626', 'RIGHT CHANNEL dB', true);
+      this._drawVacuumTube(ctx, rx + rw * 0.5, ry + 86, 26, 46, '255, 174, 72', this.energy);
+      this._drawVacuumTube(ctx, rx + rw * 0.5, ry + 144, 26, 46, '255, 174, 72', this.energy);
+      this._drawKnob(ctx, rx + rw * 0.08, ry + rh - 36, 18, -0.6, true);
+      this._drawKnob(ctx, rx + rw * 0.92, ry + rh - 36, 18, 0.6, true);
+      this._drawBottomBar(ctx, rx + rw * 0.14, ry + 54 + vuH + 14, rw * 0.72, rh - (54 + vuH + 30), '#f59e0b', '#dc2626');
+    } else if (mode === 'hifi8-braun') {
+      const gx = rx + 28, gy = ry + 56, gw = rw - 56, gh = rh - 82;
+      ctx.fillStyle = '#0b0d11'; ctx.beginPath(); ctx.roundRect(gx, gy, gw, gh, 6); ctx.fill();
+      const cw = gw / 24;
+      for (let i = 0; i < 24; i++) {
+        const lit = Math.round(this.bands[i] * 14);
+        const pk = Math.min(13, Math.round(this.peaks[i] * 14));
+        for (let r = 0; r < 14; r++) {
+          const on = r < lit || (r === pk && this.peaks[i] > 0.02);
+          ctx.fillStyle = !on ? 'rgba(255,255,255,0.06)' : (r === pk ? '#ffffff' : (r >= 11 ? '#ef4444' : '#22c55e'));
+          ctx.beginPath();
+          ctx.arc(gx + i * cw + cw * 0.5, gy + gh - 24 - r * ((gh - 36) / 14), Math.min(5, cw * 0.28), 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      drawOpticalGlassOverlay(ctx, gx, gy, gw, gh, 6, 0.08);
+    }
+  }
+}
+
 export function installClassicCanvasArchive(SonoraCanvasEngine) {
   if (typeof SonoraCanvasEngine !== 'function' || !SonoraCanvasEngine.prototype) return false;
+  if (typeof SonoraCanvasEngine.registerArchivedSuites === 'function') {
+    SonoraCanvasEngine.registerArchivedSuites({ hifi8: LegacyHifiArchiveSuite });
+  }
+  SonoraCanvasEngine._legacyHifiRenderer = LegacyHifiArchiveSuite;
   if (SonoraCanvasEngine._classicArchiveInstalled) return true;
   const srcProto = ClassicCanvasArchiveMethods.prototype;
   const dstProto = SonoraCanvasEngine.prototype;

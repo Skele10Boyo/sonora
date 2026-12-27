@@ -787,13 +787,9 @@ export function buildGargantuaAccretionScene(scene, library, options = {}) {
 }
 
 // ============================================================================
-// 2. MAGNETIC FERROFLUID CROWN & 3. TESLA PLASMA SPHERE
-// (Active builders hosted in cinema-scenes-active-legacy.js)
+// 2. MAGNETIC FERROFLUID CROWN (Active builder hosted in cinema-scenes-active-legacy.js)
 // ============================================================================
-export {
-  buildFerrofluidCrownScene,
-  buildTeslaPlasmaScene,
-} from './cinema-scenes-active-legacy.js';
+export { buildFerrofluidCrownScene } from './cinema-scenes-active-legacy.js';
 
 
 // ============================================================================

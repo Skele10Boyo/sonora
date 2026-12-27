@@ -146,6 +146,7 @@ function loadCanvasArchive() {
     import('./architectural-light-suite.js'),
     import('./nextgen-dsp-suite.js'),
     import('./circuit-pcb-suite.js'),
+    import('./studio-benchmark-suite.js'),
     import('./canvas-classic-archive.js'),
   ]).then(([
     carVideo,
@@ -180,6 +181,7 @@ function loadCanvasArchive() {
     lit8Mod,
     ndspMod,
     pcbMod,
+    benchMod,
     classicCanvasMod,
   ]) => {
     CarAudioDeckRenderer.registerArchivedCarModules({
@@ -220,6 +222,7 @@ function loadCanvasArchive() {
       lit8: lit8Mod.ArchitecturalLightSuite,
       ndsp: ndspMod.NextGenDspSuite,
       pcb: pcbMod.CircuitPcbSuite,
+      bench: benchMod.StudioBenchmarkSuite,
     });
   });
 }

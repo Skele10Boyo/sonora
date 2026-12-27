@@ -5,12 +5,10 @@ import { dynamicsTuner } from './dynamics-tuner.js';
 import { SonyDeckRenderer } from './sony-decks.js';
 import { CarAudioDeckRenderer } from './car-audio-decks.js';
 import { MasteringEqSuite } from './mastering-eq-suite.js';
-import { PhotorealHifiSuite } from './photoreal-hifi-suite.js';
 import { LabSpectrometerSuite } from './lab-spectrometer-suite.js';
-import { StudioBenchmarkSuite } from './studio-benchmark-suite.js';
 import { ambientBackdrop } from './ambient-backdrop.js';
 
-// Module-level lazy registry for the 29 archived 2D suite constructors.
+// Module-level lazy registry for archived 2D suite constructors (including hifi8 & bench).
 const _archivedSuiteCtors = Object.create(null);
 
 // Precomputed 4096-entry 12-bit #rgb hex LUT: eliminates per-frame rgb(...) string allocations
@@ -85,7 +83,7 @@ export class SonoraCanvasEngine {
     this.isLight = false;
     this.active = false;
     this.suspended = true;
-    this.dpr = Math.min(Math.max(window.devicePixelRatio || 1, 1.5), 3);
+    this.dpr = Math.min(Math.max(window.devicePixelRatio || 1, 1.0), 4);
     this.w = 1;
     this.h = 1;
     this._dt = 0.01667;
@@ -98,15 +96,15 @@ export class SonoraCanvasEngine {
     this.getLimiterCeiling = () => -1.0;
     this.getIsPlaying = () => false;
 
-    // Only the 6 active hardware deck suites are instantiated eagerly.
+    // Only the 4 active hardware deck & spectrometer suites are instantiated eagerly.
     this.sony = new SonyDeckRenderer();
     this.car = new CarAudioDeckRenderer();
     this.meq = new MasteringEqSuite();
-    this.hifi8 = new PhotorealHifiSuite();
     this.labSpec = new LabSpectrometerSuite();
-    this.bench = new StudioBenchmarkSuite();
+    this.hifi8 = null;
+    this.bench = null;
 
-    // 29 archived 2D suites are registered via registerArchivedSuites() and instantiated on demand.
+    // Archived 2D suites are registered via registerArchivedSuites() and instantiated on demand.
     this.aero = null;
     this.win = null;
     this.cls = null;
@@ -156,7 +154,7 @@ export class SonoraCanvasEngine {
     this.crtCtx = this.crtCanvas.getContext('2d');
     this.crtScopeGain = 1.8;
 
-    // Shared static background cache for Pro-Q, MiniMeters, McIntosh VU, Technics VFD, Polar, Radar, Tonal
+    // Shared static background cache for Pro-Q, MiniMeters, Technics VFD, Polar, Radar, Tonal
     this.staticCanvas = document.createElement('canvas');
     this.staticCanvas.width = 1;
     this.staticCanvas.height = 1;
@@ -267,7 +265,7 @@ export class SonoraCanvasEngine {
       this.chladniY[i] = ((cSeed & 0xffff) / 65535) * 2 - 1;
     }
 
-    // McIntosh spring-needle physics
+    // Analog VU spring-needle physics
     this.vuPosL = 0; this.vuVelL = 0;
     this.vuPosR = 0; this.vuVelR = 0;
 
@@ -739,6 +737,8 @@ export class SonoraCanvasEngine {
     this.retro?.releaseCaches?.();
     this.alien?.releaseCaches?.();
     this.fallout?.releaseCaches?.();
+    this.hifi8?.releaseCaches?.();
+    this.bench?.releaseCaches?.();
   }
 
   setMode(mode) {
@@ -752,7 +752,7 @@ export class SonoraCanvasEngine {
       this.sony, this.car, this.aero, this.win, this.cls, this.alien, this.fallout,
       this.art, this.hokusai, this.wyland, this.phenomena, this.skunk, this.arch,
       this.retro, this.tele, this.bio, this.astro, this.net, this.geo, this.horo,
-      this.mod, this.phys, this.meq, this.hifi8, this.cine, this.qcos, this.bio8,
+      this.mod, this.phys, this.meq, this.hifi8, this.bench, this.cine, this.qcos, this.bio8,
       this.arc8, this.kin8, this.auto8, this.lit8, this.ndsp, this.pcb, this.labSpec,
     ];
     for (let i = 0; i < suites.length; i++) {
@@ -823,7 +823,7 @@ export class SonoraCanvasEngine {
       this.sony, this.car, this.aero, this.win, this.cls, this.alien, this.fallout,
       this.art, this.hokusai, this.wyland, this.phenomena, this.skunk, this.arch,
       this.retro, this.tele, this.bio, this.astro, this.net, this.geo, this.horo,
-      this.mod, this.phys, this.meq, this.hifi8, this.cine, this.qcos, this.bio8,
+      this.mod, this.phys, this.meq, this.hifi8, this.bench, this.cine, this.qcos, this.bio8,
       this.arc8, this.kin8, this.auto8, this.lit8, this.ndsp, this.pcb, this.labSpec,
     ];
     for (let i = 0; i < suites.length; i++) {
@@ -842,7 +842,7 @@ export class SonoraCanvasEngine {
     this.car.xe744Dspl = m;
     this.car.xe744Ilm = m;
     this.car.vfdSubMode = m;
-    this.hifi8.vfdSubMode = m;
+    if (this.hifi8) this.hifi8.vfdSubMode = m;
     this.meq.vfdSubMode = m;
     if (this.auto8) this.auto8.vfdSubMode = m;
     if (this.alien) this.alien.vfdSubMode = m;
@@ -888,11 +888,11 @@ export class SonoraCanvasEngine {
     const rect = this.canvas.getBoundingClientRect();
     this.w = Math.max(1, Math.floor(rect.width));
     this.h = Math.max(1, Math.floor(rect.height));
-    // Target crisp 4K-equivalent supersampling on 1x displays while capping backing pixels cleanly at 3840x2160
-    const rawDpr = Math.max(window.devicePixelRatio || 1, this.w <= 1920 ? 1.75 : 1.25);
-    const maxScaleW = 3840 / Math.max(1, this.w);
-    const maxScaleH = 2160 / Math.max(1, this.h);
-    this.dpr = Math.max(1, Math.min(rawDpr, 3, maxScaleW, maxScaleH));
+    // Preserve native physical DPR up to 4x with an 8K safety clamp
+    const rawDpr = Math.min(Math.max(window.devicePixelRatio || 1, 1.0), 4);
+    const maxScaleW = 7680 / Math.max(1, this.w);
+    const maxScaleH = 4320 / Math.max(1, this.h);
+    this.dpr = Math.max(1.0, Math.min(rawDpr, 4, maxScaleW, maxScaleH));
     const cw = Math.max(1, Math.floor(this.w * this.dpr));
     const ch = Math.max(1, Math.floor(this.h * this.dpr));
     if (this.canvas.width !== cw || this.canvas.height !== ch) {
@@ -1007,7 +1007,7 @@ export class SonoraCanvasEngine {
       this._isLegacyArchiveMode = /^(cine-|qcos-|bio8-|arc8-|kin8-|lit8-|ukiyo-|wyland-|phen-|jet-|art-|astro-|geo-|horo-|auto8-|cls-|aero-|win-)/.test(key);
       this._isFullBleedOpaqueSuite = /^(art-|ukiyo-|wyland-|phen-|jet-|tele-|bio-|astro-|net-|geo-|mod-|phys-|cine-|qcos-|bio8-|kin8-|lit8-|ndsp-|pcb-|spec-|ecu-)/.test(key)
         || (key.startsWith('arc8-') && key !== 'arc8-pinball');
-      this._isHardwareDeckMode = /^(hw-|sony-|car-|hifi8-|alien-|fallout-|meq-|auto8-|mcintosh$|vfd$|teenage$)/.test(key);
+      this._isHardwareDeckMode = /^(hw-|sony-|car-|hifi8-|alien-|fallout-|meq-|auto8-|vfd$|teenage$)/.test(key);
     }
     return this;
   }
@@ -1323,7 +1323,10 @@ export class SonoraCanvasEngine {
       this.meq.render(this.ctx, this.w, this.h, this.mode, data, this.getTrackTitle(), this._dt, this.getEqGains(), this.getEqFreqs(), this.getEqQs());
       return;
     }
-    if (this.mode.startsWith('hifi8-')) { this.hifi8.render(this.ctx, this.w, this.h, this.mode, data, this.getTrackTitle(), this._dt); return; }
+    if (this.mode.startsWith('hifi8-')) {
+      this._ensureArchivedSuite('hifi8')?.render(this.ctx, this.w, this.h, this.mode, data, this.getTrackTitle(), this._dt);
+      return;
+    }
     if (this.mode.startsWith('cine-')) { this._ensureArchivedSuite('cine')?.render(this.ctx, this.w, this.h, this.mode, data, this.getTrackTitle(), this._dt); return; }
     if (this.mode.startsWith('qcos-')) { this._ensureArchivedSuite('qcos')?.render(this.ctx, this.w, this.h, this.mode, data, this.getTrackTitle(), this._dt); return; }
     if (this.mode.startsWith('bio8-')) { this._ensureArchivedSuite('bio8')?.render(this.ctx, this.w, this.h, this.mode, data, this.getTrackTitle(), this._dt); return; }
@@ -1334,7 +1337,10 @@ export class SonoraCanvasEngine {
     if (this.mode.startsWith('ndsp-')) { this._ensureArchivedSuite('ndsp')?.render(this.ctx, this.w, this.h, this.mode, data, this.getTrackTitle(), this._dt); return; }
     if (this.mode.startsWith('pcb-')) { const s = this._ensureArchivedSuite('pcb'); if (s) { s.showEqLine = this.showEqLine; s.render(this.ctx, this.w, this.h, this.mode, data, this.getTrackTitle(), this._dt); } return; }
     if (this.mode.startsWith('spec-')) { this.labSpec.showEqLine = this.showEqLine; this.labSpec.render(this.ctx, this.w, this.h, this.mode, data, this.getTrackTitle(), this._dt); return; }
-    if (this.mode.startsWith('bench-')) { this.bench.render(this.ctx, this.w, this.h, this.mode, data, this.getTrackTitle(), this._dt); return; }
+    if (this.mode.startsWith('bench-')) {
+      this._ensureArchivedSuite('bench')?.render(this.ctx, this.w, this.h, this.mode, data, this.getTrackTitle(), this._dt);
+      return;
+    }
     if (this.mode === 'ecu-tunebench') { if (typeof this._drawTuneBenchEcu === 'function') this._drawTuneBenchEcu(this.ctx, this.w, this.h, data); else this.ctx.clearRect(0, 0, this.w, this.h); return; }
 
     if (this.mode.startsWith('alien-')) {
@@ -1384,7 +1390,6 @@ export class SonoraCanvasEngine {
       case 'halo':        this._drawHalo(data); break;
       case 'proq':        this._drawProQ(data); break;
       case 'minimeters':  this._drawMiniMetersQuad(data); break;
-      case 'mcintosh':    this._drawMcIntoshVU(data); break;
       case 'teenage':     this._drawTeenageField(data); break;
       case 'vfd':         this._drawTechnicsVFD(data); break;
       case 'rgbwave':     this._drawRgbWaveform(); break;

@@ -8,6 +8,7 @@ import {
   validateOutputSinkForCapture,
   selectSafePhysicalOutputSink,
 } from '../app/renderer/inline-dsp-engine.js';
+import { MasteringDspKernel } from '../app/renderer/mastering-dsp-worklet.js';
 
 const SAMPLE_RATE = 48000;
 
@@ -151,8 +152,8 @@ test('Hall vs Bypass Dirac impulse reverberation produces true-stereo tail and d
   assert.equal(toDb(offRmsL), -Infinity);
   assert.equal(toDb(offRmsR), -Infinity);
 
-  // All 6 active Soundfield IRs exist, are finite, stereo, and ordered in tail energy
-  const expectedModes = ['hall', 'church', 'jazz', 'stadium', 'live', 'studio'];
+  // All 6 active non-bypass Soundfield IRs exist, are finite, stereo, and ordered in tail energy ('live' aliases 'studio')
+  const expectedModes = ['hall', 'opera', 'church', 'jazz', 'stadium', 'studio'];
   const modeIds = INLINE_SOUNDFIELD_MODES.map((m) => (typeof m === 'string' ? m : m.id));
   for (const mode of expectedModes) {
     assert.ok(modeIds.includes(mode), `INLINE_SOUNDFIELD_MODES must include '${mode}'`);
@@ -175,15 +176,21 @@ test('Hall vs Bypass Dirac impulse reverberation produces true-stereo tail and d
     `Expected church (${irTailEnergies.church.toFixed(3)}) > hall (${irTailEnergies.hall.toFixed(3)}) tail energy`
   );
   assert.ok(
-    irTailEnergies.hall > irTailEnergies.jazz,
-    `Expected hall (${irTailEnergies.hall.toFixed(3)}) > jazz (${irTailEnergies.jazz.toFixed(3)}) tail energy`
+    irTailEnergies.hall > irTailEnergies.opera,
+    `Expected hall (${irTailEnergies.hall.toFixed(3)}) > opera (${irTailEnergies.opera.toFixed(3)}) tail energy`
+  );
+  assert.ok(
+    irTailEnergies.opera > irTailEnergies.jazz,
+    `Expected opera (${irTailEnergies.opera.toFixed(3)}) > jazz (${irTailEnergies.jazz.toFixed(3)}) tail energy`
   );
   assert.ok(
     irTailEnergies.jazz > irTailEnergies.studio,
     `Expected jazz (${irTailEnergies.jazz.toFixed(3)}) > studio (${irTailEnergies.studio.toFixed(3)}) tail energy`
   );
 
+  assert.equal(normalizeSoundfieldMode('live'), 'studio', "Legacy 'live' mode must normalize to 'studio'");
   assert.equal(normalizeSoundfieldMode('plate'), 'studio', "Legacy 'plate' mode must normalize to 'studio'");
+  assert.equal(normalizeSoundfieldMode('direct'), 'off', "'direct' mode must normalize to 'off'");
 });
 
 test('5-band parametric EQ and DBFB deliver accurate flat, boost, and cut frequency response', () => {
@@ -376,4 +383,182 @@ test('hard feedback-loop interlock rejects virtual cable/empty sinks and selects
     false,
     'Expected { safe: false } when only virtual cable outputs exist'
   );
+});
+
+test('MasteringDspKernel at 96 kHz: 10-band ISO GEQ, 4-band PEQ, DBFB, M/S width, +18 dB true-peak limiter <= 0.978, and delay-matched A/B Dry bypass', () => {
+  const SR = 96000;
+  const BLOCK = 128;
+
+  const runKernel = (kernel, inL, inR) => {
+    const outL = new Float32Array(inL.length);
+    const outR = new Float32Array(inR.length);
+    for (let offset = 0; offset < inL.length; offset += BLOCK) {
+      const end = Math.min(inL.length, offset + BLOCK);
+      kernel.processBlock(
+        inL.subarray(offset, end),
+        inR.subarray(offset, end),
+        outL.subarray(offset, end),
+        outR.subarray(offset, end),
+      );
+    }
+    assertFiniteStereo(outL, outR);
+    return { outL, outR };
+  };
+
+  const makeSine96 = (freqHz, durationSec, ampL, ampR = ampL, phaseR = 0) => {
+    const n = Math.floor(SR * durationSec);
+    const inL = new Float32Array(n);
+    const inR = new Float32Array(n);
+    const w = (2 * Math.PI * freqHz) / SR;
+    for (let i = 0; i < n; i++) {
+      inL[i] = ampL * Math.sin(w * i);
+      inR[i] = ampR * Math.sin(w * i + phaseR);
+    }
+    return { inL, inR };
+  };
+
+  // Latency & ceiling constants at 96 kHz
+  const base = new MasteringDspKernel(SR);
+  const lookahead = base.getLatencySamples();
+  assert.equal(base.sampleRate, SR);
+  assert.equal(lookahead, Math.round(SR * 0.0015)); // 144 samples @ 96 kHz
+  assert.ok(base.ceilingLinear <= 0.978);
+
+  // 1. 10-band ISO graphic EQ (flat, +9 dB boost, -9 dB cut)
+  const durationSec = 0.25;
+  const amp = 0.2;
+  const dryRms = amp / Math.SQRT2;
+  const steadyStart = Math.floor(SR * 0.08);
+  const steadyEnd = Math.floor(SR * durationSec);
+
+  for (const [bandIdx, freqHz] of [[1, 62.5], [5, 1000], [9, 16000]]) {
+    const { inL, inR } = makeSine96(freqHz, durationSec, amp);
+
+    const kFlat = new MasteringDspKernel(SR);
+    kFlat.setGraphicEqBand(bandIdx, 0);
+    const flatOut = runKernel(kFlat, inL, inR);
+    const flatRms = rms(flatOut.outL, steadyStart, steadyEnd);
+    assert.ok(Math.abs(toDb(flatRms / dryRms)) <= 0.2, `GEQ flat error at ${freqHz} Hz exceeded ±0.2 dB`);
+
+    const kBoost = new MasteringDspKernel(SR);
+    kBoost.setGraphicEqBand(bandIdx, 9);
+    const boostOut = runKernel(kBoost, inL, inR);
+    const boostDb = toDb(rms(boostOut.outL, steadyStart, steadyEnd) / flatRms);
+    assert.ok(boostDb > 6.5, `GEQ +9 dB boost at ${freqHz} Hz expected > +6.5 dB, got ${boostDb.toFixed(2)} dB`);
+
+    const kCut = new MasteringDspKernel(SR);
+    kCut.setGraphicEqBand(bandIdx, -9);
+    const cutOut = runKernel(kCut, inL, inR);
+    const cutDb = toDb(rms(cutOut.outL, steadyStart, steadyEnd) / flatRms);
+    assert.ok(cutDb < -6.5, `GEQ -9 dB cut at ${freqHz} Hz expected < -6.5 dB, got ${cutDb.toFixed(2)} dB`);
+  }
+
+  // 2. 4-band parametric EQ
+  for (const [bandIdx, cfg, testFreq, expectedSign] of [
+    [0, { type: 'lowshelf', freq: 80, gainDb: 8, q: 0.707 }, 40, 1],
+    [1, { type: 'peaking', freq: 320, gainDb: 8, q: 1.0 }, 320, 1],
+    [2, { type: 'peaking', freq: 2800, gainDb: -8, q: 1.0 }, 2800, -1],
+    [3, { type: 'highshelf', freq: 10000, gainDb: 8, q: 0.707 }, 16000, 1],
+  ]) {
+    const { inL, inR } = makeSine96(testFreq, durationSec, amp);
+    const kFlat = new MasteringDspKernel(SR);
+    const flatRms = rms(runKernel(kFlat, inL, inR).outL, steadyStart, steadyEnd);
+
+    const kPeq = new MasteringDspKernel(SR);
+    kPeq.setParametricBand(bandIdx, cfg);
+    const peqDb = toDb(rms(runKernel(kPeq, inL, inR).outL, steadyStart, steadyEnd) / flatRms);
+    if (expectedSign > 0) {
+      assert.ok(peqDb > 5.0, `PEQ band ${bandIdx} boost at ${testFreq} Hz expected > +5 dB, got ${peqDb.toFixed(2)} dB`);
+    } else {
+      assert.ok(peqDb < -5.0, `PEQ band ${bandIdx} cut at ${testFreq} Hz expected < -5 dB, got ${peqDb.toFixed(2)} dB`);
+    }
+  }
+
+  // 3. DBFB punch at 96 kHz
+  const { inL: subL, inR: subR } = makeSine96(62, durationSec, amp);
+  const kDbfbOff = new MasteringDspKernel(SR);
+  const dbfbOffRms = rms(runKernel(kDbfbOff, subL, subR).outL, steadyStart, steadyEnd);
+  const kDbfbOn = new MasteringDspKernel(SR);
+  kDbfbOn.setDbfb(true);
+  const dbfbDb = toDb(rms(runKernel(kDbfbOn, subL, subR).outL, steadyStart, steadyEnd) / dbfbOffRms);
+  assert.ok(dbfbDb > 3.0, `DBFB at 96 kHz expected > +3 dB boost at 62 Hz, got ${dbfbDb.toFixed(2)} dB`);
+
+  // 4. M/S stereo width: 0.0 (mono collapse) vs 1.0 (unity) vs 1.8 (wide)
+  const { inL: stL, inR: stR } = makeSine96(1000, 0.2, 0.25, 0.15, Math.PI * 0.5);
+  const sideRms = (outL, outR, s, e) => {
+    let sumSq = 0;
+    for (let i = s; i < e; i++) {
+      const d = 0.5 * (outL[i] - outR[i]);
+      sumSq += d * d;
+    }
+    return Math.sqrt(sumSq / (e - s));
+  };
+  const kMono = new MasteringDspKernel(SR);
+  kMono.setStereoWidth(0.0);
+  const monoOut = runKernel(kMono, stL, stR);
+  let maxMonoDiff = 0;
+  for (let i = lookahead + 200; i < monoOut.outL.length; i++) {
+    maxMonoDiff = Math.max(maxMonoDiff, Math.abs(monoOut.outL[i] - monoOut.outR[i]));
+  }
+  assert.ok(maxMonoDiff < 1e-5, `M/S width 0.0 must collapse to mono (< 1e-5), got ${maxMonoDiff}`);
+
+  const kUnity = new MasteringDspKernel(SR);
+  kUnity.setStereoWidth(1.0);
+  const unityOut = runKernel(kUnity, stL, stR);
+  const unitySide = sideRms(unityOut.outL, unityOut.outR, lookahead + 200, unityOut.outL.length);
+
+  const kWide = new MasteringDspKernel(SR);
+  kWide.setStereoWidth(1.8);
+  const wideOut = runKernel(kWide, stL, stR);
+  const wideSide = sideRms(wideOut.outL, wideOut.outR, lookahead + 200, wideOut.outL.length);
+  const widthRatio = wideSide / unitySide;
+  assert.ok(Math.abs(widthRatio - 1.8) < 0.05, `M/S width 1.8 expected ~1.8x side energy, got ${widthRatio.toFixed(3)}x`);
+
+  // 5. True-peak lookahead brickwall limiter clamping +18 dB bursts strictly <= 0.978 with zero NaNs
+  const burstLen = Math.floor(SR * 0.35);
+  const hotL = new Float32Array(burstLen);
+  const hotR = new Float32Array(burstLen);
+  const plus18 = Math.pow(10, 18 / 20); // ~7.943
+  for (let i = 0; i < burstLen; i++) {
+    const t = i / SR;
+    const burst = Math.sin(2 * Math.PI * 55 * t) * ((i % 9600) < 4800 ? 1.0 : 0.25);
+    const isp = (i % 64 < 32) ? (i % 2 === 0 ? 1.0 : -0.95) : 0.0;
+    hotL[i] = plus18 * (0.75 * burst + 0.35 * isp);
+    hotR[i] = plus18 * (0.75 * burst - 0.35 * isp);
+  }
+  const kLim = new MasteringDspKernel(SR);
+  kLim.setGraphicEqBand(1, 6);
+  kLim.setDbfb(true);
+  const limOut = runKernel(kLim, hotL, hotR);
+  const limPeakL = peakAbs(limOut.outL);
+  const limPeakR = peakAbs(limOut.outR);
+  assert.ok(limPeakL <= 0.978 && limPeakR <= 0.978, `96 kHz limiter exceeded 0.978 ceiling: L=${limPeakL}, R=${limPeakR}`);
+  assert.ok(limPeakL > 0.7 && limPeakR > 0.7, `96 kHz limited bursts should stay energetic: L=${limPeakL.toFixed(3)}, R=${limPeakR.toFixed(3)}`);
+
+  // Hostile NaN / Infinity inputs are sanitized cleanly with zero NaNs emitted
+  const kNan = new MasteringDspKernel(SR);
+  const nanL = new Float32Array([Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 0.5]);
+  const nanR = new Float32Array([Number.NEGATIVE_INFINITY, Number.NaN, 0.5, Number.POSITIVE_INFINITY]);
+  runKernel(kNan, nanL, nanR);
+
+  // 6. Delay-matched A/B Dry unity bypass after lookaheadSamples
+  const { inL: dryInL, inR: dryInR } = makeSine96(440, 0.05, 0.4, 0.22, 0.9);
+  const kDry = new MasteringDspKernel(SR);
+  kDry.setGraphicEqBand(0, 12);
+  kDry.setGraphicEqBand(9, -12);
+  kDry.setParametricBand(1, { type: 'peaking', freq: 440, gainDb: 12, q: 1.0 });
+  kDry.setDbfb(true);
+  kDry.setDsee(true);
+  kDry.setStereoWidth(1.8);
+  kDry.setAbDry(true, { snap: true });
+  const dryOut = runKernel(kDry, dryInL, dryInR);
+
+  let maxDryErrL = 0;
+  let maxDryErrR = 0;
+  for (let i = lookahead; i < dryInL.length; i++) {
+    maxDryErrL = Math.max(maxDryErrL, Math.abs(dryOut.outL[i] - dryInL[i - lookahead]));
+    maxDryErrR = Math.max(maxDryErrR, Math.abs(dryOut.outR[i] - dryInR[i - lookahead]));
+  }
+  assert.ok(maxDryErrL < 1e-6, `96 kHz delay-matched A/B Dry L error >= 1e-6: ${maxDryErrL}`);
+  assert.ok(maxDryErrR < 1e-6, `96 kHz delay-matched A/B Dry R error >= 1e-6: ${maxDryErrR}`);
 });

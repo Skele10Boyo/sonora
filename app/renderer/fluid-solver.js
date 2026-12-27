@@ -30,12 +30,12 @@ export const FLUID_PROFILES = Object.freeze({
     coolingRate: 0.014,
     advectScale: 0.62,
     maxVelocity: 1.75,
-    baseJacobiIterations: 8,
+    baseJacobiIterations: 24,
     normalStrength: 2.9,
     shearGain: 1.55,
     buoyancyDir: [0, 1],
     swirlStrength: 0.0,
-    baseVelHeight: 256,
+    baseVelHeight: 512,
     dyeMultiplier: 2.0,
   }),
   ink: Object.freeze({
@@ -50,12 +50,12 @@ export const FLUID_PROFILES = Object.freeze({
     coolingRate: 0.004,
     advectScale: 0.85,
     maxVelocity: 2.15,
-    baseJacobiIterations: 10,
+    baseJacobiIterations: 24,
     normalStrength: 3.6,
     shearGain: 1.25,
     buoyancyDir: [0, 1],
     swirlStrength: 0.08,
-    baseVelHeight: 288,
+    baseVelHeight: 512,
     dyeMultiplier: 2.0,
   }),
   ocean: Object.freeze({
@@ -70,12 +70,12 @@ export const FLUID_PROFILES = Object.freeze({
     coolingRate: 0.022,
     advectScale: 0.92,
     maxVelocity: 2.55,
-    baseJacobiIterations: 8,
+    baseJacobiIterations: 24,
     normalStrength: 3.1,
     shearGain: 1.85,
     buoyancyDir: [1, 0],
     swirlStrength: 0.0,
-    baseVelHeight: 256,
+    baseVelHeight: 512,
     dyeMultiplier: 2.0,
   }),
   storm: Object.freeze({
@@ -90,30 +90,32 @@ export const FLUID_PROFILES = Object.freeze({
     coolingRate: 0.008,
     advectScale: 0.88,
     maxVelocity: 2.75,
-    baseJacobiIterations: 8,
+    baseJacobiIterations: 24,
     normalStrength: 3.8,
     shearGain: 1.45,
     buoyancyDir: [0, 1],
     swirlStrength: 0.58,
-    baseVelHeight: 256,
+    baseVelHeight: 512,
     dyeMultiplier: 2.0,
   }),
 });
 
 /**
  * Pure resolution & Jacobi iteration budget calculator governed by FrameTimeGovernor.
- * Guarantees aspect-matched simulation cells (circular vortices from 4:3 up to 32:9)
- * and adaptive Jacobi step reduction (down to 6) with 0.94 warm-start pressure damping.
+ * Guarantees aspect-matched simulation cells (circular vortices from 4:3 up to 32:9).
+ * Under reference-unleashed (!isSoftwareGl): up to 512px velocity height, 1024px velW,
+ * 2048px dyeW, and 24 Jacobi iterations with 0.94 warm-start pressure damping.
+ * Under ci-software (isSoftwareGl): capped to <=144px velH, <=256px velW, <=512px dyeW, <=8 Jacobi (floor 6).
  */
 export function computeFluidGridBudget({
   aspect = 16 / 9,
   qualityTier = 0,
   isSoftwareGl = false,
-  baseVelHeight = 192,
+  baseVelHeight = 512,
   dyeMultiplier = 2.0,
-  baseJacobiIterations = 8,
-  maxVelWidth = 448,
-  maxDyeWidth = 896,
+  baseJacobiIterations = 24,
+  maxVelWidth = 1024,
+  maxDyeWidth = 2048,
 } = {}) {
   const safeAspect = Math.max(0.75, Math.min(3.6, Number(aspect) || 16 / 9));
   const tier = Math.max(0, Math.min(3, qualityTier | 0));
@@ -121,18 +123,19 @@ export function computeFluidGridBudget({
   const tierVelScale = isSoftwareGl ? 0.40 : ([1.0, 0.9, 0.78, 0.65][tier] || 0.65);
   const tierDyeMul = isSoftwareGl ? 1.5 : ([dyeMultiplier, Math.min(dyeMultiplier, 1.75), 1.5, 1.25][tier] || 1.25);
 
-  const rawVelH = Math.max(64, Math.min(320, Math.round((baseVelHeight * tierVelScale) / 8) * 8));
+  const maxVelH = isSoftwareGl ? 144 : 512;
+  const rawVelH = Math.max(64, Math.min(maxVelH, Math.round((baseVelHeight * tierVelScale) / 8) * 8));
   let velH = rawVelH;
   let velW = Math.max(64, Math.round((velH * safeAspect) / 8) * 8);
-  const capVelW = isSoftwareGl ? 320 : maxVelWidth;
+  const capVelW = isSoftwareGl ? Math.min(256, maxVelWidth) : maxVelWidth;
   if (velW > capVelW) {
     velW = Math.round(capVelW / 8) * 8;
-    velH = Math.max(64, Math.round((velW / safeAspect) / 8) * 8);
+    velH = Math.max(64, Math.min(maxVelH, Math.round((velW / safeAspect) / 8) * 8));
   }
 
   let dyeW = Math.round((velW * tierDyeMul) / 8) * 8;
   let dyeH = Math.round((velH * tierDyeMul) / 8) * 8;
-  const capDyeW = isSoftwareGl ? 480 : maxDyeWidth;
+  const capDyeW = isSoftwareGl ? Math.min(512, maxDyeWidth) : maxDyeWidth;
   if (dyeW > capDyeW) {
     const ratio = capDyeW / dyeW;
     dyeW = Math.round(capDyeW / 8) * 8;
@@ -141,7 +144,7 @@ export function computeFluidGridBudget({
 
   const baseJ = Math.max(6, Math.min(28, baseJacobiIterations | 0));
   const jacobiIterations = isSoftwareGl
-    ? Math.min(8, baseJ)
+    ? Math.max(6, Math.min(8, baseJ))
     : Math.max(6, baseJ - tier * 2);
 
   return {
@@ -889,6 +892,9 @@ export class NavierStokesSolver {
     this.floatFboSupported = caps.floatFbo;
     this.encodedMode = !caps.floatFbo;
     this.encodeRange = 4.0;
+    this._isSoftwareGl = Boolean(isSoftwareGl);
+    this._baseVorticityStrength = prof.vorticityStrength;
+    this._vorticityConfinementScale = this._isSoftwareGl ? 1.0 : 1.25;
     this._baseVelHeight = baseVelHeight || prof.baseVelHeight;
     this._dyeMultiplier = dyeMultiplier || prof.dyeMultiplier;
     this._baseJacobi = jacobiIterations || prof.baseJacobiIterations;
@@ -896,7 +902,7 @@ export class NavierStokesSolver {
     this.budget = computeFluidGridBudget({
       aspect,
       qualityTier,
-      isSoftwareGl,
+      isSoftwareGl: this._isSoftwareGl,
       baseVelHeight: this._baseVelHeight,
       dyeMultiplier: this._dyeMultiplier,
       baseJacobiIterations: this._baseJacobi,
@@ -1038,7 +1044,7 @@ export class NavierStokesSolver {
       uObstacle: { value: this.obstacleTex },
       uHasObstacle: { value: this.obstacleTex ? 1.0 : 0.0 },
       uTexelSize: { value: new THREE.Vector2(1 / 256, 1 / 256) },
-      uVorticityStrength: { value: p.vorticityStrength },
+      uVorticityStrength: { value: p.vorticityStrength * this._vorticityConfinementScale },
       uDt: { value: 1 / 60 },
       uMaxVelocity: { value: p.maxVelocity },
     });
@@ -1271,6 +1277,16 @@ export class NavierStokesSolver {
     this._pointerDye.set(dyeR, dyeG, dyeB, dyeA);
   }
 
+  setVorticityConfinement(scale = 1.0) {
+    const n = Number(scale);
+    this._vorticityConfinementScale = Number.isFinite(n) ? Math.max(0.0, Math.min(4.0, n)) : 1.0;
+    if (this._vorticityMat?.uniforms?.uVorticityStrength) {
+      this._vorticityMat.uniforms.uVorticityStrength.value =
+        this._baseVorticityStrength * this._vorticityConfinementScale;
+    }
+    return this._vorticityConfinementScale;
+  }
+
   setDynamicParams({
     vorticityStrength,
     buoyancy,
@@ -1282,7 +1298,11 @@ export class NavierStokesSolver {
     advectScale,
     normalStrength,
   } = {}) {
-    if (vorticityStrength !== undefined) this._vorticityMat.uniforms.uVorticityStrength.value = vorticityStrength;
+    if (vorticityStrength !== undefined) {
+      this._baseVorticityStrength = vorticityStrength;
+      this._vorticityMat.uniforms.uVorticityStrength.value =
+        this._baseVorticityStrength * this._vorticityConfinementScale;
+    }
     if (buoyancy !== undefined) this._forceMat.uniforms.uBuoyancy.value = buoyancy;
     if (swirlStrength !== undefined) this._forceMat.uniforms.uSwirlStrength.value = swirlStrength;
     if (swirlCenterX !== undefined && swirlCenterY !== undefined) {
@@ -1427,6 +1447,7 @@ export class NavierStokesSolver {
       dyeHeight: this.budget.dyeHeight,
       aspect: this.budget.aspect,
       jacobiIterations: this.jacobiIterations,
+      vorticityConfinementScale: this._vorticityConfinementScale,
       floatFboSupported: this.floatFboSupported,
       encodedMode: this.encodedMode,
       stepCount: this.stepCount,

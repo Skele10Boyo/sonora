@@ -111,15 +111,15 @@ test('Sony PS-X75 camera framing adapts cleanly across narrow mobile, 4:3, 16:9,
   assert.ok(results['narrow-400x720'].distance > results['4:3'].distance + 4.0);
 });
 
-test('Sony PS-X75 anti-cheat structural invariants: UV-locked 1024px vinyl label, PMREM studio reflections, PBR materials, zero detached DOM overlays', () => {
+test('Sony PS-X75 anti-cheat structural invariants: UV-locked 4096px/1024px vinyl label, PMREM studio reflections, PBR materials, zero detached DOM overlays', () => {
   const src = fs.readFileSync(path.join(ROOT, 'app/renderer/cinema-sony-turntable.js'), 'utf8');
 
   // Must use dedicated studio softbox PMREMGenerator reflections & MeshPhysicalMaterial
   assert.match(src, /PMREMGenerator/, 'Must generate studio softbox HDR environment via PMREMGenerator');
   assert.match(src, /MeshPhysicalMaterial/, 'Must use MeshPhysicalMaterial for authentic brushed aluminum, vinyl & chrome');
 
-  // Must bake 1024x1024 UV-locked vinyl + center label maps directly onto rotating 3D disc
-  assert.match(src, /const SIZE = 1024;[\s\S]*?makeCanvasTex\(SIZE,\s*SIZE/, 'Center vinyl label + grooves must be baked at 1024x1024');
+  // Must bake 4096x4096 (1024x1024 software) UV-locked vinyl + center label maps directly onto rotating 3D disc
+  assert.match(src, /const SIZE = (?:isSoft \? 1024 : 4096|4096|1024);[\s\S]*?makeCanvasTex\(SIZE,\s*SIZE/, 'Center vinyl label + grooves must be baked at 4096x4096 (1024x1024 software)');
   assert.match(src, /drawSonyLogo/, 'Must draw authentic Clarendon slab-serif SONY vector wordmark on plinth silkscreen');
   assert.match(src, /library\.brushedMetal/, 'Must consume procedural brushed-metal PBR maps from procedural-pbr.js');
 

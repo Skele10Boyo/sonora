@@ -132,10 +132,58 @@ function isUltra120MetricsEligible(resolutionTier, sampleCount, p95Ms, meanMs) {
   );
 }
 
+const SOFTWARE_RASTERIZER_RE = /SwiftShader|llvmpipe|Software|Microsoft Basic Render/i;
+
 /**
- * Rolling 40-frame hysteresis frame-time governor enforcing < 8.3ms GPU target up to 5K ultrawide.
- * Steps down volumetric/bloom scale and DPR smoothly if rolling average exceeds 8.3ms,
- * and steps back up only when sustained average stays below 6.2ms (zero oscillation/pop).
+ * Checks WEBGL_debug_renderer_info (UNMASKED_RENDERER_WEBGL / RENDERER) for known
+ * software rasterizers (SwiftShader, llvmpipe, Software, Microsoft Basic Render).
+ */
+export function isSoftwareRasterizer(gl) {
+  if (!gl || typeof gl.getParameter !== 'function') return false;
+  try {
+    let rendererStr = '';
+    if (typeof gl.getExtension === 'function') {
+      const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+      if (dbg && dbg.UNMASKED_RENDERER_WEBGL !== undefined) {
+        rendererStr = String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '');
+      }
+    }
+    if (!rendererStr) {
+      rendererStr = String(gl.getParameter(gl.RENDERER) || '');
+    }
+    return SOFTWARE_RASTERIZER_RE.test(rendererStr);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Resolves active render profile ('reference-unleashed' | 'ci-software').
+ * Explicit ?profile=reference-unleashed wins; otherwise ?profile=ci-software,
+ * isSoftwareGl, or a detected software rasterizer selects 'ci-software'.
+ */
+export function resolveRenderProfile({ gl = null, isSoftwareGl = false, search = '' } = {}) {
+  let requested = '';
+  if (typeof search === 'string' && search.length > 0) {
+    try {
+      const q = search.startsWith('?')
+        ? search
+        : (search.includes('?') ? search.slice(search.indexOf('?')) : search);
+      requested = String(new URLSearchParams(q).get('profile') || '').trim().toLowerCase();
+    } catch {}
+  }
+  if (requested === 'reference-unleashed') return 'reference-unleashed';
+  if (requested === 'ci-software' || isSoftwareGl || (gl && isSoftwareRasterizer(gl))) {
+    return 'ci-software';
+  }
+  return 'reference-unleashed';
+}
+
+/**
+ * Frame-time governor supporting three modes:
+ *   - 'unleashed' (default on hardware GPUs): tier locked at 0, native DPR up to 2.5, 4x MSAA.
+ *   - 'ci-software' (default on software rasterizers): lightweight budget, 0x MSAA, DPR 1.0.
+ *   - 'adaptive' (strictly opt-in via setMode('adaptive')): rolling hysteresis auto-scaling.
  */
 export class FrameTimeGovernor {
   constructor({
@@ -144,6 +192,7 @@ export class FrameTimeGovernor {
     upgradeMs = 6.2,
     cooldownFrames = 75,
     isSoftwareGl = false,
+    mode = null,
   } = {}) {
     this.windowSize = Math.max(8, windowSize | 0);
     this.downgradeMs = downgradeMs;
@@ -161,10 +210,36 @@ export class FrameTimeGovernor {
     this.avgMs = 6.0;
     this.targetFps = 0;
     this.ultra120Active = false;
+
+    const initialMode = (mode === 'unleashed' || mode === 'adaptive' || mode === 'ci-software')
+      ? mode
+      : (this.isSoftwareGl ? 'ci-software' : 'unleashed');
+    this.mode = initialMode;
+    this.unthrottled = (this.mode === 'unleashed');
+    if (this.mode === 'ci-software') {
+      this.tier = 2;
+    }
+  }
+
+  setMode(mode) {
+    if (mode !== 'unleashed' && mode !== 'adaptive' && mode !== 'ci-software') {
+      return this.mode;
+    }
+    this.mode = mode;
+    this.unthrottled = (this.mode === 'unleashed');
+    if (this.mode === 'unleashed') {
+      this.tier = 0;
+      this._cooldown = 0;
+    } else if (this.mode === 'ci-software') {
+      this.tier = 2;
+      this.ultra120Active = false;
+      this._cooldown = 0;
+    }
+    return this.mode;
   }
 
   get qualityTierLabel() {
-    if (this.ultra120Active && !this.isSoftwareGl && this.tier === 0) {
+    if (this.ultra120Active && this.mode !== 'ci-software' && this.tier === 0) {
       return 'ultra-120hz';
     }
     return QUALITY_TIER_LABELS[this.tier] || 'perf-guarded';
@@ -200,7 +275,7 @@ export class FrameTimeGovernor {
     const hasAvg = Number.isFinite(avgMs);
 
     if (
-      this.isSoftwareGl
+      this.mode === 'ci-software'
       || this.tier > 0
       || timingSource !== 'gpu-timer'
       || safeWidth < 3840
@@ -212,7 +287,7 @@ export class FrameTimeGovernor {
     }
 
     if (
-      !this.isSoftwareGl
+      this.mode !== 'ci-software'
       && this.tier === 0
       && timingSource === 'gpu-timer'
       && safeWidth >= 3840
@@ -241,9 +316,14 @@ export class FrameTimeGovernor {
     this._head = (this._head + 1) % this.windowSize;
     this.avgMs = this._sum / Math.max(1, this._count);
 
-    if (this.isSoftwareGl) {
+    if (this.mode === 'ci-software') {
       this.tier = 2;
       this.ultra120Active = false;
+      return false;
+    }
+
+    if (this.mode === 'unleashed') {
+      this.tier = 0;
       return false;
     }
 
@@ -268,7 +348,7 @@ export class FrameTimeGovernor {
   }
 
   getBudget(devicePixelRatio = 1, userQuality = 1.5, viewportWidth = 1920) {
-    if (this.isSoftwareGl) {
+    if (this.mode === 'ci-software') {
       return {
         tier: this.tier,
         dpr: 1.0,
@@ -278,15 +358,36 @@ export class FrameTimeGovernor {
         msaaSamples: 0,
         ultra120Active: false,
         qualityTierLabel: this.qualityTierLabel,
-        reflectionScale: 0.5,
+        reflectionScale: 0.35,
         fluidSharpnessScale: 1.0,
+        mode: this.mode,
+        unthrottled: false,
+      };
+    }
+
+    if (this.mode === 'unleashed') {
+      this.tier = 0;
+      const dpr = Math.min(Math.max(1.0, (devicePixelRatio || 1) * (userQuality / 1.5)), 2.5);
+      return {
+        tier: 0,
+        dpr,
+        bloomScale: 1.0,
+        volumetricScale: 1.0,
+        particleScale: 1.0,
+        msaaSamples: 4,
+        ultra120Active: Boolean(this.ultra120Active),
+        qualityTierLabel: this.ultra120Active ? 'ultra-120hz' : (QUALITY_TIER_LABELS[0] || 'native-sharp'),
+        reflectionScale: 0.75,
+        fluidSharpnessScale: 1.25,
+        mode: this.mode,
+        unthrottled: true,
       };
     }
 
     const safeWidth = Math.max(320, viewportWidth || 1920);
     const is4kPlus = safeWidth >= 3840;
     const isUltra120 = Boolean(this.ultra120Active && this.tier === 0 && is4kPlus);
-    // Crisp native DPR capped at 1.5 above 4K width and 2.0 below 4K width
+    // Opt-in adaptive DPR capped at 1.5 above 4K width and 2.0 below 4K width
     const tierMaxDpr = is4kPlus
       ? ([1.5, 1.35, 1.2, 1.0][this.tier] || 1.0)
       : ([2.0, 1.75, 1.5, 1.25][this.tier] || 1.25);
@@ -294,7 +395,6 @@ export class FrameTimeGovernor {
     const volumetricScale = isUltra120 ? 0.62 : ([0.5, 0.5, 0.42, 0.35][this.tier] || 0.35);
     const reflectionScale = isUltra120 ? 0.75 : 0.5;
     const fluidSharpnessScale = isUltra120 ? 1.25 : 1.0;
-    // Eliminate 4x MSAA RGBA16F bandwidth explosion above 4K
     const msaaSamples = is4kPlus ? 0 : (this.tier === 0 ? 2 : 0);
 
     const rawDpr = Math.max(1.0, Math.min(devicePixelRatio || 1, is4kPlus ? 1.5 : 2.0))
@@ -313,6 +413,8 @@ export class FrameTimeGovernor {
       qualityTierLabel: isUltra120 ? 'ultra-120hz' : (QUALITY_TIER_LABELS[this.tier] || 'perf-guarded'),
       reflectionScale,
       fluidSharpnessScale,
+      mode: this.mode,
+      unthrottled: false,
     };
   }
 }

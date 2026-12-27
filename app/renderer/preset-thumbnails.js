@@ -860,12 +860,10 @@ function renderPresetToTargetCanvas(targetCanvas, preset, isLight) {
                   ? 2.4
                   : preset.id === 'cin3d-xy-vector-oscilloscope'
                     ? 2.6
-                    : preset.id === 'cin3d-protrude-flow-ferro'
-                      ? 2.5
-                      : preset.id === 'cin3d-synchromy-light-organ'
-                        ? 2.2
-                        : 3.6;
-    const captured = cEng.renderThumbnail(preset.cinemaMode || 'caldera-infrasound', audio, thumbTime);
+                    : preset.id === 'cin3d-synchromy-light-organ'
+                      ? 2.2
+                      : 3.6;
+    const captured = cEng.renderThumbnail(preset.cinemaMode || 'kinetic-curl-accelerator', audio, thumbTime);
     tctx.fillStyle = '#070606';
     tctx.fillRect(0, 0, tw, th);
     if (captured) {
@@ -901,9 +899,7 @@ function drawCachedUrl(targetCanvas, url) {
 }
 
 function cacheKeyFor(preset, isLight) {
-  const ver = preset.id === 'cin3d-metro-monorail'
-    ? 'v26'
-    : 'v25';
+  const ver = 'v26';
   return `${ver}:${isLight ? 'L' : 'D'}:${preset.id}:${preset.engine}:${preset.canvasMode || preset.shaderMode || preset.cinemaMode || ''}:${preset.accent || preset.color || ''}:${preset.options?.gradient || ''}`;
 }
 

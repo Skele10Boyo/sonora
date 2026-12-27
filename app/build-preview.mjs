@@ -7,7 +7,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
-import zlib from 'node:zlib';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -48,99 +47,6 @@ function isIdentPart(ch) {
   return isIdentStart(ch) || (ch >= '0' && ch <= '9');
 }
 
-const GLSL_USER_MARKER = '/*__SONORA_USER_GLSL__*/';
-const GLSL_MARKER_RE = /#version 300 es|gl_FragColor|gl_Position|void main|uniform |varying |highp |mediump |#ifdef GL_|vec3 |vec4 |layout\(/;
-const GLSL_PREPROC_RE = /^\s*#(?:version|ifdef|ifndef|if|elif|else|endif|define|undef|extension|pragma|error|line)\b/;
-
-function isGlslTemplateChunk(rawContent) {
-  return GLSL_MARKER_RE.test(rawContent);
-}
-
-/**
- * Minifies static GLSL chunks inside JS template literals:
- * - Preserves /*__SONORA_USER_GLSL__*\/ verbatim using a unique placeholder during comment stripping
- * - Strips all other // and /* ... *\/ comments in a single pass
- * - Trims horizontal indentation/trailing spaces, drops empty lines, collapses [ \t]{2,} -> ' '
- * - Preserves #version 300 es at index 0 (zero leading whitespace) and keeps every preprocessor
- *   directive on its own line; preserves boundary whitespace/newlines next to ${...} interpolations
- */
-function minifyGlslTemplateLiteral(rawContent, { hasPrevExpr = false, hasNextExpr = false } = {}) {
-  if (!rawContent) return '';
-  const normalized = rawContent.replace(/\r\n?/g, '\n');
-
-  let placeholder = '__SONORA_KEEP_USER_GLSL_MARKER__';
-  while (normalized.includes(placeholder)) {
-    placeholder += '_X';
-  }
-  const hadUserMarker = normalized.includes(GLSL_USER_MARKER);
-
-  const stripped = normalized.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (m) => {
-    if (m === GLSL_USER_MARKER) return placeholder;
-    if (m.startsWith('//')) return '';
-    return m.includes('\n') ? '\n' : ' ';
-  });
-
-  const rawLines = stripped.split('\n');
-  const lines = [];
-  for (let idx = 0; idx < rawLines.length; idx++) {
-    let line = rawLines[idx];
-    const isFirst = idx === 0;
-    const isLast = idx === rawLines.length - 1;
-    const keepLeadSpace = hasPrevExpr && isFirst && /^[ \t]/.test(line);
-    const keepTrailSpace = hasNextExpr && isLast && /[ \t]$/.test(line);
-    line = line.replace(/^[ \t]+|[ \t]+$/g, '');
-    if (!line) {
-      if ((keepLeadSpace || keepTrailSpace) && lines.length === 0 && rawLines.length === 1) {
-        lines.push(' ');
-      }
-      continue;
-    }
-    line = line.replace(/[ \t]{2,}/g, ' ');
-    if (keepLeadSpace && !GLSL_PREPROC_RE.test(line)) {
-      line = ' ' + line;
-    }
-    if (keepTrailSpace) {
-      line = line + ' ';
-    }
-    lines.push(line);
-  }
-
-  let out = lines.join('\n');
-  if (out) {
-    const firstLine = lines[0];
-    const lastLine = lines[lines.length - 1];
-    const startsWithVersion = /^\s*#version\b/.test(firstLine);
-
-    if (!startsWithVersion) {
-      const rawStartsWithNl = /^[ \t]*\n/.test(stripped);
-      if (
-        rawStartsWithNl
-        && (hasPrevExpr || GLSL_PREPROC_RE.test(firstLine) || firstLine.includes(placeholder))
-      ) {
-        out = '\n' + out;
-      }
-    } else {
-      out = out.replace(/^\s+/, '');
-    }
-
-    const rawEndsWithNl = /\n[ \t]*$/.test(stripped);
-    if (rawEndsWithNl && (hasNextExpr || GLSL_PREPROC_RE.test(lastLine))) {
-      out = out + '\n';
-    }
-  } else {
-    if ((hasPrevExpr || hasNextExpr) && normalized.includes('\n')) {
-      out = '\n';
-    } else if (hasPrevExpr && hasNextExpr && /[ \t]/.test(normalized)) {
-      out = ' ';
-    }
-  }
-
-  if (hadUserMarker) {
-    out = out.replaceAll(placeholder, GLSL_USER_MARKER);
-  }
-  return out;
-}
-
 /**
  * Lexer-safe JS compactor: tracks single/double strings, nested template literals (${...}),
  * regex literals vs division, single/block comments, preserves ALL ASI-significant newlines,
@@ -152,9 +58,8 @@ function compactJsLexerSafe(code) {
   let i = 0;
 
   // Mode stack: 'code' or 'template'
-  // For 'code' entries inside template `${...}`, track braceDepth and whether the template is GLSL.
+  // For 'code' entries inside template `${...}`, track braceDepth.
   const templateBraceStack = [];
-  const templateIsGlslStack = [];
   const parenCondStack = [];
   let braceDepth = 0;
   let canStartRegex = true;
@@ -245,7 +150,7 @@ function compactJsLexerSafe(code) {
       continue;
     }
 
-    // Template literal (supports nested ${...})
+    // Template literal (supports nested ${...}; preserved verbatim so GLSL is never altered)
     if (ch === '`') {
       const start = i;
       i++;
@@ -258,10 +163,7 @@ function compactJsLexerSafe(code) {
         if (tc === '`') {
           const rawContent = code.slice(start + 1, i);
           i++;
-          const outChunk = isGlslTemplateChunk(rawContent)
-            ? minifyGlslTemplateLiteral(rawContent, { hasPrevExpr: false, hasNextExpr: false })
-            : rawContent;
-          emitCodeText('`' + outChunk + '`');
+          emitCodeText('`' + rawContent + '`');
           canStartRegex = false;
           lastWord = '';
           break;
@@ -269,13 +171,8 @@ function compactJsLexerSafe(code) {
         if (tc === '$' && code[i + 1] === '{') {
           const rawContent = code.slice(start + 1, i);
           i += 2;
-          const isGlsl = isGlslTemplateChunk(rawContent);
-          const outChunk = isGlsl
-            ? minifyGlslTemplateLiteral(rawContent, { hasPrevExpr: false, hasNextExpr: true })
-            : rawContent;
-          emitCodeText('`' + outChunk + '${');
+          emitCodeText('`' + rawContent + '${');
           templateBraceStack.push(braceDepth);
-          templateIsGlslStack.push(isGlsl);
           braceDepth++;
           canStartRegex = true;
           lastWord = '';
@@ -355,7 +252,6 @@ function compactJsLexerSafe(code) {
       braceDepth--;
       if (templateBraceStack.length > 0 && braceDepth === templateBraceStack[templateBraceStack.length - 1]) {
         templateBraceStack.pop();
-        const wasGlsl = templateIsGlslStack.pop() || false;
         const start = i;
         i++; // consume '}'
         while (i < len) {
@@ -367,11 +263,7 @@ function compactJsLexerSafe(code) {
           if (tc === '`') {
             const rawContent = code.slice(start + 1, i);
             i++;
-            const isGlsl = wasGlsl || isGlslTemplateChunk(rawContent);
-            const outChunk = isGlsl
-              ? minifyGlslTemplateLiteral(rawContent, { hasPrevExpr: true, hasNextExpr: false })
-              : rawContent;
-            emitCodeText('}' + outChunk + '`');
+            emitCodeText('}' + rawContent + '`');
             canStartRegex = false;
             lastWord = '';
             break;
@@ -379,13 +271,8 @@ function compactJsLexerSafe(code) {
           if (tc === '$' && code[i + 1] === '{') {
             const rawContent = code.slice(start + 1, i);
             i += 2;
-            const isGlsl = wasGlsl || isGlslTemplateChunk(rawContent);
-            const outChunk = isGlsl
-              ? minifyGlslTemplateLiteral(rawContent, { hasPrevExpr: true, hasNextExpr: true })
-              : rawContent;
-            emitCodeText('}' + outChunk + '${');
+            emitCodeText('}' + rawContent + '${');
             templateBraceStack.push(braceDepth);
-            templateIsGlslStack.push(isGlsl);
             braceDepth++;
             canStartRegex = true;
             lastWord = '';
@@ -803,14 +690,14 @@ function compileBundledModule({
 }
 
 function minifyWithBun(sourceJs, filenameLabel) {
+  if (!process.argv.includes('--minify')) {
+    return { code: sourceJs, bunUsed: false };
+  }
   const bunCandidates = [
     process.env.BUN_BIN,
     '/usr/local/bun/bin/bun',
     'bun',
   ].filter(Boolean);
-  if (process.argv.includes('--no-minify')) {
-    return { code: sourceJs, bunUsed: false };
-  }
   for (const bunBin of bunCandidates) {
     if (bunBin.includes('/') && !fs.existsSync(bunBin)) continue;
     const tmpIn = path.join(os.tmpdir(), `sonora-bundle-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.js`);
@@ -818,7 +705,7 @@ function minifyWithBun(sourceJs, filenameLabel) {
       fs.writeFileSync(tmpIn, sourceJs);
       const minOut = execFileSync(bunBin, ['build', tmpIn, '--minify', '--target=browser'], {
         encoding: 'utf8',
-        maxBuffer: 48 * 1024 * 1024,
+        maxBuffer: 128 * 1024 * 1024,
       });
       if (minOut && minOut.length > 1000 && minOut.length < sourceJs.length) {
         const safeMin = minOut.replace(/<\/script>/gi, '<\\/script>');
@@ -855,74 +742,23 @@ const preMinMainJs = chunks.join('');
 new vm.Script(preMinMainJs, { filename: path.basename(outHtmlPath) });
 
 const mainMinResult = minifyWithBun(preMinMainJs, path.basename(outHtmlPath));
-const bundledJs = mainMinResult.code;
+const bundledJs = mainMinResult.code.replace(/<\/script>/gi, '<\\/script>');
 const bunUsed = mainMinResult.bunUsed;
 
 const compactedCss = compactCssSafe(stylesCss);
 
-let finalHtml;
-let gzStats = null;
-if (!fullArchive) {
-  finalHtml = indexHtml.replace(
-    '<link rel="stylesheet" href="./styles.css">',
-    () => `<style>\n${compactedCss}\n</style>`
-  );
-  finalHtml = finalHtml.replace(
-    /<script\s+type="importmap">[\s\S]*?<\/script>\s*/i,
-    ''
-  );
-
-  const rawBundledJsBytes = Buffer.byteLength(bundledJs, 'utf8');
-  const gzBuffer = zlib.gzipSync(Buffer.from(bundledJs, 'utf8'), { level: 9 });
-  const gzBytes = gzBuffer.length;
-  const gzBase64 = gzBuffer.toString('base64');
-  const gzBase64Bytes = Buffer.byteLength(gzBase64, 'utf8');
-
-  const inlineBootstrapJs =
-    '(function(){"use strict";' +
-    'var t0=typeof performance!=="undefined"?performance.now():Date.now();' +
-    'window.__SONORA_BOOT_READY__=new Promise(function(resolve,reject){' +
-    'try{' +
-    'var el=document.getElementById("sonora-gz-payload");' +
-    'if(!el)throw new Error("Missing sonora-gz-payload");' +
-    'var bin=atob(el.textContent.trim());' +
-    'var len=bin.length,bytes=new Uint8Array(len);' +
-    'for(var i=0;i<len;i++)bytes[i]=bin.charCodeAt(i);' +
-    'var stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));' +
-    'new Response(stream).text().then(function(jsCode){' +
-    'var t1=typeof performance!=="undefined"?performance.now():Date.now();' +
-    'window.__SONORA_GZIP_DECODE_MS__=+(t1-t0).toFixed(2);' +
-    'try{el.remove();}catch(_){}' +
-    'var s=document.createElement("script");' +
-    's.text=jsCode;' +
-    '(document.head||document.documentElement).appendChild(s);' +
-    'if(window.sonora&&window.__SONORA_MODS__){resolve(window.sonora);}' +
-    'else{var e=new Error("Sonora boot incomplete: missing window.sonora or window.__SONORA_MODS__");console.error("[Sonora Boot]",e);reject(e);}' +
-    '},function(err){console.error("[Sonora Boot] Decompression failed:",err);reject(err);});' +
-    '}catch(err){console.error("[Sonora Boot] Bootstrap failed:",err);reject(err);}' +
-    '});' +
-    '})();';
-  new vm.Script(inlineBootstrapJs, { filename: 'sonora-gz-bootstrap.js' });
-
-  finalHtml = finalHtml.replace(
-    '<script type="module" src="./app.js"></script>',
-    () => `<script id="sonora-gz-payload" type="text/plain">${gzBase64}</script>\n<script>${inlineBootstrapJs}</script>`
-  );
-  gzStats = { rawBundledJsBytes, gzBytes, gzBase64Bytes };
-} else {
-  finalHtml = indexHtml.replace(
-    '<link rel="stylesheet" href="./styles.css">',
-    () => `<style>\n${compactedCss}\n</style>`
-  );
-  finalHtml = finalHtml.replace(
-    /<script\s+type="importmap">[\s\S]*?<\/script>\s*/i,
-    ''
-  );
-  finalHtml = finalHtml.replace(
-    '<script type="module" src="./app.js"></script>',
-    () => `<script>\n${bundledJs}\n</script>`
-  );
-}
+let finalHtml = indexHtml.replace(
+  '<link rel="stylesheet" href="./styles.css">',
+  () => `<style>\n${compactedCss}\n</style>`
+);
+finalHtml = finalHtml.replace(
+  /<script\s+type="importmap">[\s\S]*?<\/script>\s*/i,
+  ''
+);
+finalHtml = finalHtml.replace(
+  '<script type="module" src="./app.js"></script>',
+  () => `<script>\n${bundledJs}\nwindow.__SONORA_BOOT_READY__ = Promise.resolve(window.sonora);\n</script>`
+);
 
 const totalBytes = Buffer.byteLength(finalHtml);
 
@@ -1030,6 +866,7 @@ SonoraCanvasEngine.registerArchivedSuites({
   lit8: __mods['architectural-light-suite.js'].ArchitecturalLightSuite,
   ndsp: __mods['nextgen-dsp-suite.js'].NextGenDspSuite,
   pcb: __mods['circuit-pcb-suite.js'].CircuitPcbSuite,
+  bench: __mods['studio-benchmark-suite.js'].StudioBenchmarkSuite,
 });
 `;
 }
@@ -1144,11 +981,6 @@ const modeLabel = fullArchive ? 'FULL ARCHIVE' : 'STUDIO STANDALONE';
 console.log(
   `Built ${path.basename(outHtmlPath)} [${modeLabel}] — ${totalBytes} bytes (${(totalBytes / (1024 * 1024)).toFixed(2)} MB, ${orderedFiles.length} modules, three=${path.basename(threeModulePath)}, minify=${bunUsed ? 'bun' : 'lexer'})`
 );
-if (gzStats) {
-  console.log(
-    `  Gzip payload: rawJs=${gzStats.rawBundledJsBytes} bytes, gzip=${gzStats.gzBytes} bytes, base64=${gzStats.gzBase64Bytes} bytes, totalHtml=${totalBytes} bytes`
-  );
-}
 for (const info of archiveChunkInfos) {
   console.log(
     `Built ${path.basename(info.path)} [ARCHIVE:${info.kind.toUpperCase()}] — ${info.bytes} bytes (${(info.bytes / (1024 * 1024)).toFixed(2)} MB, ${info.moduleCount} modules, sharedExcludedRefs=${info.sharedExcludedCount}, minify=${info.bunUsed ? 'bun' : 'lexer'})`

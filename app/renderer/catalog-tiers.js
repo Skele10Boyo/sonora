@@ -51,18 +51,13 @@ export const UPGRADE_REPLACES_MAP = Object.freeze({
   'cin3d-venice-canal': 'cine-venice',
   'cin3d-cosmic-web': 'qcos-cosmicweb',
   'cin3d-ligo-chirp': 'qcos-ligo',
-  'cin3d-cern-lhc': 'qcos-cern',
   'cin3d-gargantua-accretion': 'phen-blackhole-lensing',
   'cin3d-ferrofluid-crown': 'phen-ferrofluid',
-  'cin3d-tesla-plasma': 'phen-tesla-plasma',
   'cin3d-anamorphic-rig': 'lit8-anamorphic',
   'cin3d-bose-einstein': 'qcos-bec',
   'cin3d-cathedral-rose': 'lit8-rosewindow',
   'cin3d-holographic-stage': 'lit8-holostage',
-  'cin3d-infinity-mirror': 'lit8-infinity',
-  'cin3d-kinetic-chandelier': 'lit8-chandelier',
   'cin3d-neon-gallery': 'lit8-neontubes',
-  'cin3d-quantum-bloch': 'qcos-bloch',
   'cin3d-fog-matrix': 'lit8-fogmatrix',
   'cin3d-schlieren-mach': 'phen-schlieren-shock',
   'cin3d-starling-murmuration': 'phen-murmuration',
@@ -79,6 +74,63 @@ export const UPGRADE_REPLACES_MAP = Object.freeze({
   '3d-symphony-pipe-organ': 'lit8-organpipes',
   '3d-mycelium': 'bio8-mycelium',
   '3d-cyber-tokyo-rain': 'cine-shibuya',
+});
+
+// Hard-purged preset redirects (all 49 deleted IDs + 3 canvasMode aliases -> surviving active presets).
+// Evaluated FIRST inside resolvePresetRedirect() BEFORE `allowArchived`.
+export const DELETED_PRESET_REDIRECTS = Object.freeze({
+  'scope-tek-2465b': 'cin3d-xy-vector-oscilloscope',
+  'scope-marantz-2130': 'cin3d-xy-vector-oscilloscope',
+  'scope-mcintosh-mpi4': 'cin3d-xy-vector-oscilloscope',
+  'scope-tek-545b': 'cin3d-xy-vector-oscilloscope',
+  'scope-tek-1720': 'cin3d-xy-vector-oscilloscope',
+  'spec-tek-crt': 'spec-rtsa-dpx',
+  'spec-tdr-cable': 'spec-rtsa-dpx',
+  'spec-curve-tracer': 'spec-rtsa-dpx',
+  'spec-cern-calorimeter': 'spec-rtsa-dpx',
+  'mod-tektronix-xy': 'spec-rtsa-dpx',
+  'meq-pultec': 'meq-midside',
+  'meq-ssl4k': 'meq-midside',
+  'meq-neve1073': 'meq-midside',
+  'meq-api5500': 'meq-midside',
+  'meq-manley': 'meq-midside',
+  'hw-ta-n77': 'hw-ta-e2000',
+  'hw-nagra-ivs': 'hw-ta-e2000',
+  'hw-nixie-in13': 'hw-ta-e2000',
+  'hifi8-sony-es': 'hw-ta-e2000',
+  'hifi8-mcintosh': 'hw-ta-e2000',
+  'hifi8-accuphase': 'hw-ta-e2000',
+  'hifi8-nagra': 'hw-ta-e2000',
+  'hifi8-technics': 'hw-ta-e2000',
+  'bench-chrome-cassette': 'hw-ta-e2000',
+  'bench-quad-tubes': 'hw-ta-e2000',
+  'horo-nixie-chronometer': 'hw-ta-e2000',
+  'mcintosh-vu': 'hw-ta-e2000',
+  'hw-nixie': 'hw-ta-e2000',
+  'hw-tan77': 'hw-ta-e2000',
+  'hw-nagra': 'hw-ta-e2000',
+  'car-alpine-cda7930': 'car-sony-xe744',
+  'car-mcintosh-mx406': 'car-sony-xe744',
+  'cin3d-cern-lhc': 'cin3d-kinetic-curl-accelerator',
+  'cin3d-tesla-plasma': 'cin3d-kinetic-curl-accelerator',
+  'cin3d-infinity-mirror': 'cin3d-kinetic-curl-accelerator',
+  'cin3d-kinetic-chandelier': 'cin3d-kinetic-curl-accelerator',
+  'cin3d-quantum-bloch': 'cin3d-kinetic-curl-accelerator',
+  'cin3d-protrude-flow-ferro': 'cin3d-kinetic-curl-accelerator',
+  'qcos-cern': 'cin3d-kinetic-curl-accelerator',
+  'qcos-bloch': 'cin3d-kinetic-curl-accelerator',
+  'phen-tesla-plasma': 'cin3d-kinetic-curl-accelerator',
+  'lit8-infinity': 'cin3d-kinetic-curl-accelerator',
+  'lit8-chandelier': 'cin3d-kinetic-curl-accelerator',
+  '3d-custom-glsl': 'holo-voxel-ribbon',
+  'holo-voxon-polyrhythm': 'holo-voxel-ribbon',
+  'holo-voxon-helix': 'holo-voxel-ribbon',
+  'holo-voxon-orrery': 'holo-voxel-ribbon',
+  'holo-voxon-megacity': 'holo-voxel-ribbon',
+  'topo-bathymetry-sonar': 'topo-wireframe-valley',
+  'topo-seismic-faultline': 'topo-wireframe-valley',
+  'opt-emerald-honeycomb-caustic': 'opt-monos-violet-surge',
+  'opt-polar-radial-matrix': 'opt-monos-violet-surge',
 });
 
 // Additional legacy alias redirects (superseded legacy ID -> upgraded flagship ID)
@@ -112,11 +164,6 @@ export const PRESET_SEARCH_ALIASES = Object.freeze({
   'cin3d-abyssal-ink-gold': 'ink sumi kintsugi gold fluid liquid obsidian pearl marble watercolor glass',
   'cin3d-pelagic-swell': 'ocean sea wave swell storm pelagic bioluminescent wake water foam marine',
   'cin3d-supercell-mesocyclone': 'supercell mesocyclone storm thunderhead anvil cloud tornado lightning weather',
-  'scope-tek-2465b': 'tektronix 2465b oscilloscope crt p31 dual trace analog lab 400mhz hardware deck',
-  'scope-marantz-2130': 'marantz 2130 4400 oscilloscope crt p1 lissajous hifi vintage champagne gold tuner hardware deck',
-  'scope-mcintosh-mpi4': 'mcintosh mpi4 mpi-4 oscilloscope crt p1 black glass spectrum audiophile hardware deck',
-  'scope-tek-545b': 'tektronix 545b oscilloscope crt p7 dual phosphor amber blue cascade vacuum tube hardware deck',
-  'scope-tek-1720': 'tektronix 1720 vectorscope oscilloscope crt p11 broadcast polar stereo rack hardware deck',
   'cin3d-sony-turntable': 'sony ps-x75 turntable vinyl platter record player direct drive tonearm stylus hifi hardware deck',
   'cin3d-metro-monorail': 'monorail subway metro train viaduct elevated rail corridor transit express cyberpunk',
   'cin3d-orbital-observatory': 'orbital observatory space station cupola earth planet horizon iss cosmos',
@@ -126,24 +173,19 @@ export const PRESET_SEARCH_ALIASES = Object.freeze({
   'cin3d-venice-canal': 'venice midnight canal gondola bridge palazzo lagoon italy reflection water adriatic',
   'cin3d-cosmic-web': 'dark matter cosmic web filaments supercluster galaxies laniakea cosmos universe void',
   'cin3d-ligo-chirp': 'ligo gravity chirp gravitational wave binary black hole inspiral spacetime relativity metric',
-  'cin3d-cern-lhc': 'cern lhc collision large hadron collider atlas cms particle detector calorimeter superconductivity',
   'cin3d-gargantua-accretion': 'gargantua black hole accretion disk gravitational lensing einstein photon ring doppler kerr event horizon',
   'cin3d-ferrofluid-crown': 'ferrofluid magnetic crown rosensweig spikes liquid chrome electromagnet helmholtz studio mercury',
-  'cin3d-tesla-plasma': 'tesla plasma sphere globe high voltage dielectric lightning arcs borosilicate glass coil electrode',
   'cin3d-anamorphic-rig': 'anamorphic lens flare cinema optical stage gantry fresnel cobalt streak panavision dimmer',
   'cin3d-bose-einstein': 'bose einstein condensate bec optical lattice rubidium quantum laser cryogenic superfluid uhv chamber',
   'cin3d-cathedral-rose': 'cathedral rose window gothic stained glass chartres notre dame nave lancet tracery sunbeams architecture',
   'cin3d-holographic-stage': 'holographic stage concert truss volumetric hologram laser projection arena auditorium foh',
-  'cin3d-infinity-mirror': 'infinity mirror room kusama recursive reflection portal led filaments obsidian chamber optical depth',
-  'cin3d-kinetic-chandelier': 'kinetic led chandelier crystal pendants brass sculpture wave choreography atrium gallery lighting',
   'cin3d-neon-gallery': 'neon tubing gallery borosilicate noble gas sculpture crimson cobalt amber violet glass art museum',
-  'cin3d-quantum-bloch': 'quantum bloch sphere qubit spinor rabi precession dilution refrigerator cryogenic gold gimbal tomography',
   'cin3d-fog-matrix': 'volumetric fog matrix laser beam grid fluid cfd smoke gallery brutalist light installation',
   'cin3d-schlieren-mach': 'supersonic schlieren mach diamonds shockwave de laval rocket nozzle wind tunnel afterburner aerodynamics',
   'cin3d-starling-murmuration': 'starling murmuration twilight flock boids birds sunset estuary marshland silhouette swarm',
   'cin3d-brutalist-sanctuary': 'brutalist light shafts tadao ando raw concrete sanctuary god rays crepuscular dust motes monolith architecture',
   // Track D Pure-GPU Kinetic Reference Flagships
-  'cin3d-kinetic-curl-accelerator': 'kinetic vector curl particle accelerator ribbon turbulence shockwave 131k',
+  'cin3d-kinetic-curl-accelerator': 'kinetic vector curl particle accelerator ribbon turbulence shockwave 524k',
   'cin3d-cymatic-ferrofluid-plate': 'ferrofluid chladni cymatic resonance plate standing wave liquid chrome nodal',
   'cin3d-deepweb-laser-matrix': 'deep web kinetic laser optical node matrix beams concert bauder strobe',
   'cin3d-ikeda-acoustic-pyro': 'ikeda high velocity acoustic spectrum pyro plasma matrix barcode jet',
@@ -151,12 +193,11 @@ export const PRESET_SEARCH_ALIASES = Object.freeze({
   // Phase 4 Wave 3 Sound-Art Kinetic Flagships
   'cin3d-wellenwanne-caustics': 'wellenwanne nicolai carsten wave basin caustics mercury transducer ripple lfo',
   'cin3d-xy-vector-oscilloscope': 'lissajous xy vector oscilloscope fenderson jerobeam phosphor crt beam phase dwell',
-  'cin3d-protrude-flow-ferro': 'protrude flow kodama sachiko ferrofluid towers phyllotaxis magnetic thorns spires',
   'cin3d-synchromy-light-organ': 'synchromy mclaren norman optical soundtrack light organ barcode matrix 64-band',
 });
 
 // Phase 0 + Phase 2 ruthless cull: 28 static/landscape/heavy/fake-3D/weak Cinema 3D scenes demoted to archive
-// so only the 13 surviving kinetic/CRT/turntable flagships (+ 4 new Track D flagships = 17) stay active.
+// so only the 11 surviving kinetic/turntable flagships stay active.
 export const DEMOTED_CINEMA_IDS = new Set([
   'cin3d-abyssal-ink-gold',
   'cin3d-anamorphic-rig',
@@ -189,7 +230,7 @@ export const DEMOTED_CINEMA_IDS = new Set([
 ]);
 
 // Audited bottom-tier / simplistic / superseded / Phase-0 + Phase-2-culled WebGL shaders cleanly
-// demoted to Classic Archive so only the 15 surviving high-velocity shaders stay in active webgl2.
+// demoted to Classic Archive so only the 9 surviving high-velocity shaders stay in active webgl2.
 export const DEMOTED_WEBGL_IDS = new Set([
   'bench-neon-highway',        // Phase 2 sunk-cost gate: 9.14ms est 3840x1440 (>9.0ms) & grazing wireframe stipple
   // Existing 24 demoted legacy WebGL shaders
@@ -282,9 +323,6 @@ export const DEMOTED_WEBGL_IDS = new Set([
   'holo-voxel-aurora',
   'holo-voxel-pulse',
   'holo-voxel-tide',
-  'holo-voxon-helix',
-  'holo-voxon-megacity',
-  'holo-voxon-orrery',
   'lumas-opart-sculpture',
   'marine-specimen-trio',
   'nasa-t38-freedom250',
@@ -342,7 +380,7 @@ export const DEMOTED_WEBGL_IDS = new Set([
 ]);
 
 // Phase 0 ruthless cull: 133 sluggish/filler/redundant hardware, AudioMotion & chart presets
-// demoted to archive so only the 31 iconic reference decks remain in active hardware.
+// demoted to archive so only the 14 iconic reference decks remain in active hardware.
 export const DEMOTED_HARDWARE_IDS = new Set([
   'bench-analog-warmth',
   'bench-aura-eq',
@@ -375,7 +413,6 @@ export const DEMOTED_HARDWARE_IDS = new Set([
   'car-jvc-kameleon',
   'car-kenwood-kdc',
   'car-kenwood-kvt819',
-  'car-mcintosh-mx406',
   'car-panasonic-tube',
   'car-pioneer-carrozzeria',
   'car-pioneer-deh-p9400mp',
@@ -420,7 +457,6 @@ export const DEMOTED_HARDWARE_IDS = new Set([
   'mod-fairlight-cmi',
   'mod-moog-system55',
   'mod-tb303-acid',
-  'mod-tektronix-xy',
   'multiband-correlometer',
   'ndsp-cepstrum',
   'ndsp-chordwheel',
@@ -446,10 +482,8 @@ export const DEMOTED_HARDWARE_IDS = new Set([
   'solaris',
   'spec-afm-topo',
   'spec-bode-fra',
-  'spec-cern-calorimeter',
   'spec-chromatograph-gc',
   'spec-cryo-qubit',
-  'spec-curve-tracer',
   'spec-echelle-astro',
   'spec-emi-receiver',
   'spec-fluorescence',
@@ -467,7 +501,6 @@ export const DEMOTED_HARDWARE_IDS = new Set([
   'spec-raman',
   'spec-rf-constellation',
   'spec-sem-microscope',
-  'spec-tdr-cable',
   'spec-uvvis',
   'spec-xrd',
   'spectrogram',
@@ -496,8 +529,6 @@ const HARDWARE_CATEGORIES = new Set([
 
 // Hardware/rack instruments inside Studio Benchmark Suite (abstract benchmark shapes stay archived)
 const BENCHMARK_HARDWARE_IDS = new Set([
-  'bench-chrome-cassette',
-  'bench-quad-tubes',
   'bench-dual-curve-eq',
   'bench-harmonic-eq',
   'bench-aura-eq',
@@ -552,10 +583,8 @@ const HIGH_PRIORITY_ARCHIVE_SCORES = Object.freeze({
   'cine-venice': { score: 9.2, rationale: 'Venetian midnight canal with physically based water reflections & warm tungsten architectural lighting.' },
   'qcos-cosmicweb': { score: 9.1, rationale: 'Large-scale dark matter filamentary cosmic web with 60k GPU galactic nodes and deep parallax.' },
   'qcos-ligo': { score: 9.0, rationale: 'Binary black hole inspiral & spacetime metric ripple distortion mesh in HDR 3D.' },
-  'qcos-cern': { score: 8.9, rationale: 'Superconducting detector cavern & relativistic particle shower trajectories in volumetric 3D.' },
   'phen-blackhole-lensing': { score: 8.8, rationale: 'Gravitational lensing accretion disk with true Doppler beaming & HDR photon ring.' },
   'phen-ferrofluid': { score: 8.7, rationale: 'High-resolution magnetic Rosensweig spikes with PMREM chrome reflections and acoustic field modulation.' },
-  'phen-tesla-plasma': { score: 8.6, rationale: 'Glass plasma globe with 3D branching dielectric arcs & internal volumetric glow.' },
   'phen-schlieren-shock': { score: 8.5, rationale: 'Supersonic Mach diamond shockwave cones with optical density-gradient refraction.' },
   'phen-murmuration': { score: 8.4, rationale: 'GPU boids murmuration of 20k twilight starlings silhouetted over dusk horizon.' },
   'lit8-brutalist': { score: 8.3, rationale: 'Monumental brutalist concrete sanctuary with volumetric god-ray light shafts & dust motes.' },
@@ -601,9 +630,6 @@ export function classifyPhysicalScaleTier(preset) {
   if (!preset) return 3;
   if (
     preset.featuredInHardware
-    || preset.suite === 'Reference CRT Oscilloscopes'
-    || String(preset.id || '').startsWith('scope-')
-    || preset.id === 'cin3d-tesla-plasma'
     || preset.id === 'cin3d-kinetic-curl-accelerator'
     || preset.id === 'cin3d-cymatic-ferrofluid-plate'
     || preset.id === 'cin3d-deepweb-laser-matrix'
@@ -611,7 +637,6 @@ export function classifyPhysicalScaleTier(preset) {
     || preset.id === 'cin3d-vector-highway'
     || preset.id === 'cin3d-wellenwanne-caustics'
     || preset.id === 'cin3d-xy-vector-oscilloscope'
-    || preset.id === 'cin3d-protrude-flow-ferro'
     || preset.id === 'cin3d-synchromy-light-organ'
   ) {
     return 3;
@@ -623,7 +648,6 @@ export function classifyPhysicalScaleTier(preset) {
     || preset.id === 'cin3d-hydrothermal-vents'
     || preset.id === 'cin3d-kyoto-bamboo-rain'
     || preset.id === 'cin3d-ferrofluid-crown'
-    || preset.id === 'cin3d-kinetic-chandelier'
     || preset.id === 'cin3d-neon-gallery'
     || preset.id === 'cin3d-schlieren-mach'
     || preset.id === 'cin3d-starling-murmuration'
@@ -685,7 +709,6 @@ export function computePresetQualityScore(preset, tier) {
     if (preset.id === 'cin3d-vector-highway') return 9.9;
     if (preset.id === 'cin3d-wellenwanne-caustics') return 9.9;
     if (preset.id === 'cin3d-xy-vector-oscilloscope') return 9.9;
-    if (preset.id === 'cin3d-protrude-flow-ferro') return 9.9;
     if (preset.id === 'cin3d-synchromy-light-organ') return 9.9;
     if (preset.id === 'cin3d-caldera-infrasound') return 9.8;
     if (preset.id === 'cin3d-neon-rain') return 9.8;
@@ -698,11 +721,6 @@ export function computePresetQualityScore(preset, tier) {
     if (preset.id === 'cin3d-abyssal-ink-gold') return 9.8;
     if (preset.id === 'cin3d-pelagic-swell') return 9.8;
     if (preset.id === 'cin3d-supercell-mesocyclone') return 9.8;
-    if (preset.id === 'scope-tek-2465b') return 9.8;
-    if (preset.id === 'scope-marantz-2130') return 9.8;
-    if (preset.id === 'scope-mcintosh-mpi4') return 9.8;
-    if (preset.id === 'scope-tek-545b') return 9.8;
-    if (preset.id === 'scope-tek-1720') return 9.8;
     if (preset.id === 'cin3d-sony-turntable') return 9.8;
     if (preset.id === 'cin3d-metro-monorail') return 9.8;
     if (preset.id === 'cin3d-orbital-observatory') return 9.8;
@@ -712,18 +730,13 @@ export function computePresetQualityScore(preset, tier) {
     if (preset.id === 'cin3d-venice-canal') return 9.8;
     if (preset.id === 'cin3d-cosmic-web') return 9.8;
     if (preset.id === 'cin3d-ligo-chirp') return 9.8;
-    if (preset.id === 'cin3d-cern-lhc') return 9.8;
     if (preset.id === 'cin3d-gargantua-accretion') return 9.8;
     if (preset.id === 'cin3d-ferrofluid-crown') return 9.8;
-    if (preset.id === 'cin3d-tesla-plasma') return 9.8;
     if (preset.id === 'cin3d-anamorphic-rig') return 9.8;
     if (preset.id === 'cin3d-bose-einstein') return 9.8;
     if (preset.id === 'cin3d-cathedral-rose') return 9.8;
     if (preset.id === 'cin3d-holographic-stage') return 9.8;
-    if (preset.id === 'cin3d-infinity-mirror') return 9.8;
-    if (preset.id === 'cin3d-kinetic-chandelier') return 9.8;
     if (preset.id === 'cin3d-neon-gallery') return 9.8;
-    if (preset.id === 'cin3d-quantum-bloch') return 9.8;
     if (preset.id === 'cin3d-fog-matrix') return 9.8;
     if (preset.id === 'cin3d-schlieren-mach') return 9.8;
     if (preset.id === 'cin3d-starling-murmuration') return 9.8;
@@ -831,7 +844,11 @@ export function isArchivedPreset(preset) {
  * `allowArchived: true` (e.g., when the user explicitly clicks an archived preset inside the Archive Vault).
  */
 export function resolvePresetRedirect(id, allPresets = [], { allowArchived = false } = {}) {
-  if (!id || allowArchived) return { resolvedId: id, redirectedFrom: null };
+  if (!id) return { resolvedId: id, redirectedFrom: null };
+  if (DELETED_PRESET_REDIRECTS[id]) {
+    return { resolvedId: DELETED_PRESET_REDIRECTS[id], redirectedFrom: id };
+  }
+  if (allowArchived) return { resolvedId: id, redirectedFrom: null };
   const byId = new Map(allPresets.map((p) => [p.id, p]));
   let cur = id;
   const visited = new Set();
@@ -969,36 +986,26 @@ export function buildTierAuditReport(allPresets = []) {
     { batch: 'Kinetic Transformation (Track D)', queueSlot: 2, legacyId: null, cinema3dId: 'cin3d-cymatic-ferrofluid-plate', status: 'completed' },
     { batch: 'Kinetic Transformation (Track D)', queueSlot: 3, legacyId: null, cinema3dId: 'cin3d-deepweb-laser-matrix', status: 'completed' },
     { batch: 'Kinetic Transformation (Track D)', queueSlot: 4, legacyId: null, cinema3dId: 'cin3d-ikeda-acoustic-pyro', status: 'completed' },
-    { batch: 'Batch 6 (Upgrade Queue #1–#5)', queueSlot: 1, legacyId: 'qcos-bloch', cinema3dId: 'cin3d-quantum-bloch', status: 'completed' },
     { batch: 'Batch 6 (Upgrade Queue #1–#5)', queueSlot: 2, legacyId: 'lit8-fogmatrix', cinema3dId: 'cin3d-fog-matrix', status: 'completed' },
     { batch: 'Batch 6 (Upgrade Queue #1–#5)', queueSlot: 3, legacyId: 'phen-schlieren-shock', cinema3dId: 'cin3d-schlieren-mach', status: 'completed' },
     { batch: 'Batch 6 (Upgrade Queue #1–#5)', queueSlot: 4, legacyId: 'phen-murmuration', cinema3dId: 'cin3d-starling-murmuration', status: 'completed' },
     { batch: 'Batch 6 (Upgrade Queue #1–#5)', queueSlot: 5, legacyId: 'lit8-brutalist', cinema3dId: 'cin3d-brutalist-sanctuary', status: 'completed' },
     { batch: 'Batch 5 (Upgrade Queue #1–#5)', queueSlot: 1, legacyId: 'lit8-rosewindow', cinema3dId: 'cin3d-cathedral-rose', status: 'completed' },
     { batch: 'Batch 5 (Upgrade Queue #1–#5)', queueSlot: 2, legacyId: 'lit8-holostage', cinema3dId: 'cin3d-holographic-stage', status: 'completed' },
-    { batch: 'Batch 5 (Upgrade Queue #1–#5)', queueSlot: 3, legacyId: 'lit8-infinity', cinema3dId: 'cin3d-infinity-mirror', status: 'completed' },
-    { batch: 'Batch 5 (Upgrade Queue #1–#5)', queueSlot: 4, legacyId: 'lit8-chandelier', cinema3dId: 'cin3d-kinetic-chandelier', status: 'completed' },
     { batch: 'Batch 5 (Upgrade Queue #1–#5)', queueSlot: 5, legacyId: 'lit8-neontubes', cinema3dId: 'cin3d-neon-gallery', status: 'completed' },
     { batch: 'Batch 4 (Upgrade Queue #1–#5)', queueSlot: 1, legacyId: 'phen-blackhole-lensing', cinema3dId: 'cin3d-gargantua-accretion', status: 'completed' },
     { batch: 'Batch 4 (Upgrade Queue #1–#5)', queueSlot: 2, legacyId: 'phen-ferrofluid', cinema3dId: 'cin3d-ferrofluid-crown', status: 'completed' },
-    { batch: 'Batch 4 (Upgrade Queue #1–#5)', queueSlot: 3, legacyId: 'phen-tesla-plasma', cinema3dId: 'cin3d-tesla-plasma', status: 'completed' },
     { batch: 'Batch 4 (Upgrade Queue #1–#5)', queueSlot: 4, legacyId: 'lit8-anamorphic', cinema3dId: 'cin3d-anamorphic-rig', status: 'completed' },
     { batch: 'Batch 4 (Upgrade Queue #1–#5)', queueSlot: 5, legacyId: 'qcos-bec', cinema3dId: 'cin3d-bose-einstein', status: 'completed' },
     { batch: 'Batch 3 (Upgrade Queue #1–#5)', queueSlot: 1, legacyId: 'cine-kyoto', cinema3dId: 'cin3d-kyoto-bamboo-rain', status: 'completed' },
     { batch: 'Batch 3 (Upgrade Queue #1–#5)', queueSlot: 2, legacyId: 'cine-venice', cinema3dId: 'cin3d-venice-canal', status: 'completed' },
     { batch: 'Batch 3 (Upgrade Queue #1–#5)', queueSlot: 3, legacyId: 'qcos-cosmicweb', cinema3dId: 'cin3d-cosmic-web', status: 'completed' },
     { batch: 'Batch 3 (Upgrade Queue #1–#5)', queueSlot: 4, legacyId: 'qcos-ligo', cinema3dId: 'cin3d-ligo-chirp', status: 'completed' },
-    { batch: 'Batch 3 (Upgrade Queue #1–#5)', queueSlot: 5, legacyId: 'qcos-cern', cinema3dId: 'cin3d-cern-lhc', status: 'completed' },
     { batch: 'Live Audit Pass 2', queueSlot: 1, legacyId: 'bench-vinyl-platter', cinema3dId: 'cin3d-sony-turntable', status: 'completed' },
     { batch: 'Live Audit Pass 2', queueSlot: 2, legacyId: '3d-cyberpunk-monorail', cinema3dId: 'cin3d-metro-monorail', status: 'completed' },
     { batch: 'Live Audit Pass 2', queueSlot: 3, legacyId: '3d-spacestation', cinema3dId: 'cin3d-orbital-observatory', status: 'completed' },
     { batch: 'Live Audit Pass 2', queueSlot: 4, legacyId: '3d-crystal-cavern', cinema3dId: 'cin3d-subglacial-cavern', status: 'completed' },
     { batch: 'Live Audit Pass 2', queueSlot: 5, legacyId: '3d-bioluminescent-abyss', cinema3dId: 'cin3d-hydrothermal-vents', status: 'completed' },
-    { batch: 'Batch 2 (Reference CRT Oscilloscopes)', queueSlot: 1, legacyId: null, cinema3dId: 'scope-tek-2465b', status: 'completed' },
-    { batch: 'Batch 2 (Reference CRT Oscilloscopes)', queueSlot: 2, legacyId: null, cinema3dId: 'scope-marantz-2130', status: 'completed' },
-    { batch: 'Batch 2 (Reference CRT Oscilloscopes)', queueSlot: 3, legacyId: null, cinema3dId: 'scope-mcintosh-mpi4', status: 'completed' },
-    { batch: 'Batch 2 (Reference CRT Oscilloscopes)', queueSlot: 4, legacyId: null, cinema3dId: 'scope-tek-545b', status: 'completed' },
-    { batch: 'Batch 2 (Reference CRT Oscilloscopes)', queueSlot: 5, legacyId: null, cinema3dId: 'scope-tek-1720', status: 'completed' },
     { batch: 'Batch 2 (Fluid CFD)', queueSlot: 1, legacyId: 'art-kintsugi', cinema3dId: 'cin3d-abyssal-ink-gold', status: 'completed' },
     { batch: 'Batch 2 (Fluid CFD)', queueSlot: 2, legacyId: 'viz-ocean-mist', cinema3dId: 'cin3d-pelagic-swell', status: 'completed' },
     { batch: 'Batch 2 (Fluid CFD)', queueSlot: 3, legacyId: 'geo-lightning-strike', cinema3dId: 'cin3d-supercell-mesocyclone', status: 'completed' },
@@ -1012,7 +1019,6 @@ export function buildTierAuditReport(allPresets = []) {
     { batch: 'Wave 0', queueSlot: 0, legacyId: 'qcos-crab', cinema3dId: 'cin3d-supernova-pulsar', status: 'completed' },
     { batch: 'Phase 4 Wave 3 (Sound-Art Kinetic Flagships)', queueSlot: 1, legacyId: null, cinema3dId: 'cin3d-wellenwanne-caustics', status: 'completed' },
     { batch: 'Phase 4 Wave 3 (Sound-Art Kinetic Flagships)', queueSlot: 2, legacyId: null, cinema3dId: 'cin3d-xy-vector-oscilloscope', status: 'completed' },
-    { batch: 'Phase 4 Wave 3 (Sound-Art Kinetic Flagships)', queueSlot: 3, legacyId: null, cinema3dId: 'cin3d-protrude-flow-ferro', status: 'completed' },
     { batch: 'Phase 4 Wave 3 (Sound-Art Kinetic Flagships)', queueSlot: 4, legacyId: null, cinema3dId: 'cin3d-synchromy-light-organ', status: 'completed' },
   ].map((entry) => ({
     ...entry,

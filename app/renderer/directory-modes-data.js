@@ -637,7 +637,7 @@ export function buildEditorialChapters(indexedItems, lensId = 'studio', query = 
       chapters.push({
         id: 'Cinema 3D Flagships',
         title: 'Cinema 3D Flagships',
-        desc: 'High-speed Three.js WebGL2 HDR kinetic instruments, volumetric laser rigs, analytical Chladni plates & reference CRT oscilloscopes.',
+        desc: 'High-speed Three.js WebGL2 HDR kinetic instruments, volumetric laser rigs, analytical Chladni plates & Sony direct-drive turntable.',
         accent: '#ff6a2b',
         tier: TIER_CINEMA3D,
         items: cinemaItems,
@@ -717,23 +717,8 @@ export function buildEditorialChapters(indexedItems, lensId = 'studio', query = 
   }
 
   if (lensId === 'hardware') {
-    // Pin Reference CRT Oscilloscopes and Reference 3D HDR Studio Decks at the very top of Hardware Decks!
-    const featuredScopes = indexedItems
-      .filter((m) => Boolean(m.preset.featuredInHardware) && m.tier !== TIER_ARCHIVE && m.preset.suite === 'Reference CRT Oscilloscopes')
-      .sort(compareByTierAndQuality);
-    if (featuredScopes.length > 0) {
-      chapters.push({
-        id: 'Reference CRT Oscilloscopes',
-        title: 'Reference CRT Oscilloscopes · 3D HDR',
-        desc: 'Physically replicated 3D HDR analog laboratory, Hi-Fi & broadcast CRT oscilloscopes with GPU electron-beam persistence (P31, P1, P7 cascade, P11).',
-        accent: '#2ef598',
-        tier: TIER_CINEMA3D,
-        items: featuredScopes,
-      });
-    }
-
     const featuredStudioDecks = indexedItems
-      .filter((m) => Boolean(m.preset.featuredInHardware) && m.tier !== TIER_ARCHIVE && m.preset.suite !== 'Reference CRT Oscilloscopes')
+      .filter((m) => Boolean(m.preset.featuredInHardware) && m.tier !== TIER_ARCHIVE)
       .sort(compareByTierAndQuality);
     if (featuredStudioDecks.length > 0) {
       chapters.push({

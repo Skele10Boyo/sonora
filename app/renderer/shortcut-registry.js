@@ -106,7 +106,7 @@ export const KEYBOARD_SHORTCUT_REGISTRY = Object.freeze([
     context: 'global',
     category: 'Views & Overlays',
     label: '3D Worlds',
-    desc: 'Jump straight to 3D Worlds & GLSL Studio',
+    desc: 'Jump straight to 3D Worlds & Cinema 3D HDR environments',
   }),
   Object.freeze({
     id: 'view-search',
@@ -227,8 +227,8 @@ export const KEYBOARD_SHORTCUT_REGISTRY = Object.freeze([
     alt: false,
     context: 'global',
     category: 'DSP, Soundfield & EQ',
-    label: 'Cycle Sony Soundfield',
-    desc: 'Cycle Direct / Hall / Church / Jazz / Stadium / Live / Studio',
+    label: 'Sony Soundfield Console',
+    desc: 'Cycle Direct / Hall / Opera / Church / Jazz / Stadium / Studio & open Soundfield Console',
   }),
   Object.freeze({
     id: 'dsp-eq-rack',
@@ -240,7 +240,7 @@ export const KEYBOARD_SHORTCUT_REGISTRY = Object.freeze([
     context: 'global',
     category: 'DSP, Soundfield & EQ',
     label: 'Parametric EQ & Mastering Rack',
-    desc: 'Toggle the 5-band Parametric EQ & Mastering console',
+    desc: 'Toggle the 10-band ISO Graphic EQ, 4-band Parametric & Mastering console',
   }),
   Object.freeze({
     id: 'dsp-eq-overlay',
@@ -435,17 +435,5 @@ export const KEYBOARD_SHORTCUT_REGISTRY = Object.freeze([
     category: 'Visuals, Capture & Monitors',
     label: 'Pin Frequency Marker',
     desc: 'Pin a frequency/dB crosshair reference on 2D spectrum',
-  }),
-  Object.freeze({
-    id: 'vis-compile-glsl',
-    combo: 'Ctrl+Enter',
-    keys: Object.freeze(['Enter']),
-    shift: false,
-    ctrlOrMeta: true,
-    alt: false,
-    context: 'glsl-editor',
-    category: 'Visuals, Capture & Monitors',
-    label: 'Compile Custom GLSL',
-    desc: 'Compile and launch the shader currently in GLSL Studio',
   }),
 ]);

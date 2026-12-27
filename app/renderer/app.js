@@ -9,7 +9,7 @@ import AudioMotionAnalyzer from '../node_modules/audiomotion-analyzer/src/audioM
 import {
   PRESETS, WORLD_3D_PRESETS, BASE, GRADIENTS, UI_SHELLS,
   LEGACY_PRESET_MAP, LEGACY_SHELL_MAP,
-  EQ_BANDS, EQ_PRESETS, SOUNDFIELD_MODES, DEFAULT_CUSTOM_GLSL,
+  EQ_BANDS, EQ_PRESETS, SOUNDFIELD_MODES,
 } from './presets.js';
 import {
   ATLAS_TIER_GROUPS, getSuiteMeta, computeSuiteCounts, filterAndSortPresets,
@@ -26,7 +26,13 @@ import { wasmDsp } from './wasm-dsp.js';
 import { SonoraAudioEngine, freqToNote } from './audio-engine.js';
 import { SONORA_STORAGE_KEYS } from './storage-keys.js';
 import { KEYBOARD_SHORTCUT_REGISTRY, SHORTCUT_CATEGORIES } from './shortcut-registry.js';
-import { isVirtualCableOutputDevice } from './inline-dsp-engine.js';
+import {
+  isVirtualCableOutputDevice,
+  SOUNDFIELD_PRESETS,
+  ISO_GRAPHIC_FREQS,
+  PARAMETRIC_DEFAULT_BANDS,
+  normalizeSoundfieldMode,
+} from './inline-dsp-engine.js';
 import { SonoraCanvasEngine, hex12 } from './canvas-engine.js';
 import {
   enqueuePresetThumbnail,
@@ -201,7 +207,7 @@ function askStudioName(title, defaultValue = '') {
 /* ---------------- Initialize Visual & Audio Engines ---------------- */
 let audioCtx;
 try {
-  audioCtx = new AudioContext({ latencyHint: 'interactive', sampleRate: 48000 });
+  audioCtx = new AudioContext({ latencyHint: 'interactive' });
 } catch {
   audioCtx = new AudioContext();
 }
@@ -338,8 +344,8 @@ function normalizeShellId(id) {
 }
 
 const DEFAULT_FAVORITES = [
-  'cin3d-kinetic-curl-accelerator', 'cin3d-wellenwanne-caustics', 'cin3d-sony-turntable', 'scope-tek-2465b',
-  'hw-ta-e2000', 'hifi8-sony-es', 'meq-midside', 'holo-voxon-polyrhythm',
+  'cin3d-kinetic-curl-accelerator', 'cin3d-wellenwanne-caustics', 'cin3d-sony-turntable', 'spec-rtsa-dpx',
+  'hw-ta-e2000', 'meq-midside', 'holo-voxon-polyrhythm',
 ];
 
 const DEFAULT_SNAPSHOTS = [
@@ -533,10 +539,17 @@ const state = {
   eqBypass: store.get(SONORA_STORAGE_KEYS.EQ_BYPASS, false),
   dbfb: store.get(SONORA_STORAGE_KEYS.DBFB, false),
   dbfbFreq: store.get(SONORA_STORAGE_KEYS.DBFB_FREQ, 58),
+  dbfbAmount: store.get(SONORA_STORAGE_KEYS.DBFB_AMOUNT, 0.75),
   dsee: store.get(SONORA_STORAGE_KEYS.DSEE, false),
   soundfield: store.get(SONORA_STORAGE_KEYS.SOUNDFIELD, 'off'),
   soundfieldMix: store.get(SONORA_STORAGE_KEYS.SOUNDFIELD_MIX, 0.42),
   roomSize: store.get(SONORA_STORAGE_KEYS.ROOM_SIZE, 0.5),
+  sfDecayScale: store.get(SONORA_STORAGE_KEYS.SF_DECAY_SCALE, 1.0),
+  sfPreDelayMs: store.get(SONORA_STORAGE_KEYS.SF_PREDELAY_MS, null),
+  sfEarlyLate: store.get(SONORA_STORAGE_KEYS.SF_EARLY_LATE, 0.52),
+  sfHfDamping: store.get(SONORA_STORAGE_KEYS.SF_HF_DAMPING, 0.48),
+  graphicEq10: store.get(SONORA_STORAGE_KEYS.GRAPHIC_EQ_10, new Array(10).fill(0)),
+  parametricEq4: store.get(SONORA_STORAGE_KEYS.PARAMETRIC_EQ_4, PARAMETRIC_DEFAULT_BANDS.map((b) => ({ ...b }))),
   tapeDrive: store.get(SONORA_STORAGE_KEYS.TAPE_DRIVE, 0),
   delayMix: store.get(SONORA_STORAGE_KEYS.DELAY_MIX, 0),
   delayTime: store.get(SONORA_STORAGE_KEYS.DELAY_TIME, 0.34),
@@ -548,6 +561,8 @@ const state = {
   analyserTapPos: store.get(SONORA_STORAGE_KEYS.ANALYSER_TAP_POS, 'post'),
   targetFps: store.get(SONORA_STORAGE_KEYS.TARGET_FPS, 0),
   uncappedFps: store.get(SONORA_STORAGE_KEYS.UNCAPPED_FPS, false),
+  renderProfile: store.get(SONORA_STORAGE_KEYS.RENDER_PROFILE, null),
+  adaptiveGovernor: store.get(SONORA_STORAGE_KEYS.ADAPTIVE_GOVERNOR, false),
   ballistics: store.get(SONORA_STORAGE_KEYS.BALLISTICS, 'precision'),
   spectrumTilt: store.get(SONORA_STORAGE_KEYS.SPECTRUM_TILT, 3.0),
   peakCallouts: store.get(SONORA_STORAGE_KEYS.PEAK_CALLOUTS, true),
@@ -561,9 +576,10 @@ const state = {
   lufsMode: store.get(SONORA_STORAGE_KEYS.LUFS_MODE, 'S'),
   masterBypass: false,
   tuningOpen: false,
+  soundfieldConsoleOpen: false,
+  tcEqTab: 'eq5',
   chainSnapshots: migratedSnaps,
   refTarget: store.get(SONORA_STORAGE_KEYS.REF_TARGET, 'off'),
-  customGlsl: store.get(SONORA_STORAGE_KEYS.CUSTOM_GLSL, DEFAULT_CUSTOM_GLSL),
   deckControls: store.get(SONORA_STORAGE_KEYS.DECK_CONTROLS, store.get(SONORA_STORAGE_KEYS.LEGACY_SONY_CONTROLS, true)),
   monitorMode: store.get(SONORA_STORAGE_KEYS.MONITOR, 'stereo'),
   glQuality: store.get(SONORA_STORAGE_KEYS.GL_QUALITY, 1.5),
@@ -599,16 +615,14 @@ const state = {
   deterministicFrozen: false,
 };
 
-webglEngine.setCustomShader(state.customGlsl);
-
 const APP_ZERO_EQ = Object.freeze([0, 0, 0, 0, 0]);
 const PITCH_CANVAS_MODES = new Set([
   'minimeters', 'teenage', 'chromatic', 'spiral', 'chladni', 'crt', 'tonnetz',
-  'hw-av850', 'hw-minidisc', 'hw-nixie', 'sony-av850', 'sony-mds940', 'sony-tck950',
+  'hw-av850', 'hw-minidisc', 'sony-av850', 'sony-mds940', 'sony-tck950',
   'aero-wmp11', 'aero-biosphere', 'win8-start-tiles', 'win8-zune-twist',
   'alien-sevastolink', 'alien-tuner',
   'fallout-pipboy3000', 'fallout-amber-vegas', 'fallout-enclave',
-  'art-astrolabe', 'phen-cymatic-water', 'ndsp-chordwheel', 'horo-nixie-chronometer',
+  'art-astrolabe', 'phen-cymatic-water', 'ndsp-chordwheel',
 ]);
 const HIDE_LOUPE_MODES = new Set([
   'vectorscope', 'chromatic', 'halo', 'minimeters', 'mcintosh', 'teenage', 'rgbwave',
@@ -1512,6 +1526,14 @@ function applyPreset(id, { silent = false, allowArchived = false, includeArchive
     const mounted = cinemaEngine.mount(p.cinemaMode || 'kinetic-curl-accelerator', { seq: cinSeq, presetId: p.id });
     if (mountSeq !== applyMountSeq) return;
     if (mounted) {
+      const urlProf = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('profile') : null;
+      if (!urlProf && !store.get(SONORA_STORAGE_KEYS.RENDER_PROFILE, null) && cinemaEngine.renderProfile) {
+        state.renderProfile = cinemaEngine.renderProfile;
+        const sA = $('selRenderProfile');
+        if (sA) sA.value = state.renderProfile;
+        const sB = $('selWorldsRenderProfile');
+        if (sB) sB.value = state.renderProfile;
+      }
       DOM.stageAM.classList.add('hidden-layer');
       DOM.stageCanvas.classList.add('hidden-layer');
       DOM.stageGLWrap.classList.add('hidden-layer');
@@ -1716,9 +1738,10 @@ function sync3DStatusUI() {
     toolbar.classList.toggle('hidden', !showToolbar);
     toolbar.classList.toggle('mounted', cinemaActive || webglActive);
   }
-  if (!webglActive && state.category !== '3D Worlds') {
-    $('shaderStudioWrap')?.classList.add('hidden');
-  }
+  const selWorldsRp = $('selWorldsRenderProfile');
+  if (selWorldsRp) selWorldsRp.value = state.renderProfile;
+  const chkWorldsGov = $('chkWorldsAdaptiveGov');
+  if (chkWorldsGov) chkWorldsGov.checked = !!state.adaptiveGovernor;
 
   const titleEl = $('worldsStatusTitle');
   const subEl = $('worldsStatusSub');
@@ -1954,25 +1977,282 @@ function setDSEE(on, { silent = false } = {}) {
   if (!silent) toast(state.dsee ? 'Harmonic Air Shelf Active (+3.8 dB @ 10.5 kHz)' : 'Harmonic Air Off');
 }
 
+function setRenderProfile(profile, { silent = false, persist = true } = {}) {
+  const next = profile === 'ci-software' ? 'ci-software' : 'reference-unleashed';
+  state.renderProfile = next;
+  if (persist) store.set(SONORA_STORAGE_KEYS.RENDER_PROFILE, next);
+  cinemaEngine.setRenderProfile?.(next);
+  const selA = $('selRenderProfile');
+  if (selA) selA.value = next;
+  const selB = $('selWorldsRenderProfile');
+  if (selB) selB.value = next;
+  sync3DStatusUI();
+  updatePerfHudLabels();
+  if (!silent) {
+    toast(next === 'ci-software'
+      ? 'Render Profile: CI Software'
+      : 'Render Profile: Reference Unleashed · Native 5K · 4× MSAA · Ultra CFD');
+  }
+  return next;
+}
+
+function setAdaptiveGovernor(on, { silent = false } = {}) {
+  state.adaptiveGovernor = Boolean(on);
+  store.set(SONORA_STORAGE_KEYS.ADAPTIVE_GOVERNOR, state.adaptiveGovernor);
+  cinemaEngine.setGovernorMode?.(
+    state.adaptiveGovernor
+      ? 'adaptive'
+      : (cinemaEngine.renderProfile === 'ci-software' ? 'ci-software' : 'unleashed')
+  );
+  const chkA = $('chkAdaptiveGovernor');
+  if (chkA) chkA.checked = state.adaptiveGovernor;
+  const chkB = $('chkWorldsAdaptiveGov');
+  if (chkB) chkB.checked = state.adaptiveGovernor;
+  updatePerfHudLabels();
+  if (!silent) {
+    toast(state.adaptiveGovernor ? 'Adaptive Governor: ON' : 'Adaptive Governor: OFF (Unleashed)');
+  }
+  return state.adaptiveGovernor;
+}
+
+function setDbfbAmount(amount, { silent = true } = {}) {
+  const n = Number(amount);
+  state.dbfbAmount = Math.max(0, Math.min(1, Number.isFinite(n) ? n : 0.75));
+  store.set(SONORA_STORAGE_KEYS.DBFB_AMOUNT, state.dbfbAmount);
+  audio.setDbfbAmount?.(state.dbfbAmount);
+  const sl = $('tcDbfbAmount');
+  if (sl) { sl.value = state.dbfbAmount; paintRange(sl); }
+  setText($('tcDbfbAmountVal'), `${Math.round(state.dbfbAmount * 100)}%`);
+  if (!silent) toast(`DBFB Punch: ${Math.round(state.dbfbAmount * 100)}%`);
+  return state.dbfbAmount;
+}
+
+function setGraphicEqBand(idx, db) {
+  if (idx < 0 || idx >= 10) return 0;
+  if (!Array.isArray(state.graphicEq10) || state.graphicEq10.length !== 10) {
+    state.graphicEq10 = new Array(10).fill(0);
+  }
+  const clamped = Math.max(-12, Math.min(12, Math.round(Number(db) * 2) / 2));
+  state.graphicEq10[idx] = clamped;
+  store.set(SONORA_STORAGE_KEYS.GRAPHIC_EQ_10, state.graphicEq10);
+  audio.setGraphicEqBand?.(idx, clamped);
+  return clamped;
+}
+
+function setGraphicEq10(gains) {
+  if (!Array.isArray(gains)) return state.graphicEq10;
+  state.graphicEq10 = Array.from({ length: 10 }, (_, i) => Math.max(-12, Math.min(12, Number(gains[i]) || 0)));
+  store.set(SONORA_STORAGE_KEYS.GRAPHIC_EQ_10, state.graphicEq10);
+  audio.setGraphicEq10?.(state.graphicEq10);
+  buildTcGeq10();
+  return state.graphicEq10;
+}
+
+function setParametricBand(idx, cfg = {}) {
+  if (idx < 0 || idx >= 4) return null;
+  if (!Array.isArray(state.parametricEq4) || state.parametricEq4.length !== 4) {
+    state.parametricEq4 = PARAMETRIC_DEFAULT_BANDS.map((b) => ({ ...b }));
+  }
+  const next = { ...state.parametricEq4[idx], ...cfg };
+  state.parametricEq4[idx] = next;
+  store.set(SONORA_STORAGE_KEYS.PARAMETRIC_EQ_4, state.parametricEq4);
+  audio.setParametricBand?.(idx, next);
+  return next;
+}
+
+function setParametricEq4(bands) {
+  if (!Array.isArray(bands)) return state.parametricEq4;
+  state.parametricEq4 = PARAMETRIC_DEFAULT_BANDS.map((def, i) => ({ ...def, ...(bands[i] || {}) }));
+  store.set(SONORA_STORAGE_KEYS.PARAMETRIC_EQ_4, state.parametricEq4);
+  audio.setParametricEq4?.(state.parametricEq4);
+  buildTcPeq4();
+  return state.parametricEq4;
+}
+
+function setTcEqTab(tab) {
+  const mode = tab === 'geq10' || tab === 'peq4' ? tab : 'eq5';
+  state.tcEqTab = mode;
+  $('btnTcTabEq5')?.classList.toggle('active', mode === 'eq5');
+  $('btnTcTabEq5')?.setAttribute('aria-selected', String(mode === 'eq5'));
+  $('btnTcTabGeq10')?.classList.toggle('active', mode === 'geq10');
+  $('btnTcTabGeq10')?.setAttribute('aria-selected', String(mode === 'geq10'));
+  $('btnTcTabPeq4')?.classList.toggle('active', mode === 'peq4');
+  $('btnTcTabPeq4')?.setAttribute('aria-selected', String(mode === 'peq4'));
+  $('tcEqCanvas')?.classList.toggle('hidden', mode !== 'eq5');
+  $('tcGeq10Grid')?.classList.toggle('hidden', mode !== 'geq10');
+  $('tcPeq4Grid')?.classList.toggle('hidden', mode !== 'peq4');
+  if (mode === 'eq5') setText($('tcActiveBandReadout'), 'Drag nodes: Freq × Gain · Red line: Limiter · Wheel: Q');
+  else if (mode === 'geq10') setText($('tcActiveBandReadout'), '10-Band ISO Graphic EQ (31.25 Hz–16 kHz, ±12 dB)');
+  else setText($('tcActiveBandReadout'), '4-Band Parametric Mastering EQ (Shelf / Peak / Shelf)');
+}
+
+function buildTcGeq10() {
+  const host = $('tcGeq10Grid');
+  if (!host) return;
+  const gains = Array.isArray(state.graphicEq10) && state.graphicEq10.length === 10
+    ? state.graphicEq10
+    : new Array(10).fill(0);
+  host.innerHTML = ISO_GRAPHIC_FREQS.map((hz, i) => {
+    const lbl = hz >= 1000 ? `${hz / 1000}k` : (hz < 100 ? hz.toFixed(hz % 1 === 0 ? 0 : 1) : String(hz));
+    const v = Number(gains[i]) || 0;
+    return `<div class="tc-geq-col">
+      <em class="mono" data-geqval="${i}">${v > 0 ? '+' : ''}${v.toFixed(1)}</em>
+      <input type="range" min="-12" max="12" step="0.5" value="${v}" data-geq="${i}" aria-label="${lbl} Hz">
+      <span class="mono">${lbl}</span>
+    </div>`;
+  }).join('');
+  host.querySelectorAll('input[data-geq]').forEach((inp) => {
+    inp.oninput = (e) => {
+      const idx = Number(e.target.dataset.geq);
+      const val = setGraphicEqBand(idx, Number(e.target.value));
+      const em = host.querySelector(`em[data-geqval="${idx}"]`);
+      if (em) em.textContent = `${val > 0 ? '+' : ''}${val.toFixed(1)}`;
+    };
+  });
+}
+
+function buildTcPeq4() {
+  const host = $('tcPeq4Grid');
+  if (!host) return;
+  const labels = ['Low Shelf', 'Low-Mid', 'High-Mid', 'High Shelf'];
+  const bands = Array.isArray(state.parametricEq4) && state.parametricEq4.length === 4
+    ? state.parametricEq4
+    : PARAMETRIC_DEFAULT_BANDS;
+  host.innerHTML = bands.map((b, i) => `
+    <div class="tc-peq-row mono">
+      <strong>${labels[i]}</strong>
+      <label class="tc-peq-cell"><span>Freq (${Math.round(b.freq)}Hz)</span><input type="range" class="studio-range" min="${i === 0 ? 20 : i === 1 ? 80 : i === 2 ? 600 : 2500}" max="${i === 0 ? 450 : i === 1 ? 1800 : i === 2 ? 9000 : 18000}" step="5" value="${b.freq}" data-peq-f="${i}"></label>
+      <label class="tc-peq-cell"><span>Gain (${b.gainDb > 0 ? '+' : ''}${Number(b.gainDb).toFixed(1)}dB)</span><input type="range" class="studio-range" min="-12" max="12" step="0.5" value="${b.gainDb}" data-peq-g="${i}"></label>
+      <label class="tc-peq-cell"><span>Q (${Number(b.q).toFixed(2)})</span><input type="range" class="studio-range" min="0.25" max="8" step="0.05" value="${b.q}" data-peq-q="${i}"></label>
+    </div>
+  `).join('');
+  host.querySelectorAll('input[data-peq-f]').forEach((inp) => {
+    paintRange(inp);
+    inp.oninput = (e) => {
+      const i = Number(e.target.dataset.peqF);
+      const val = Number(e.target.value);
+      setParametricBand(i, { freq: val });
+      const sp = e.target.parentElement?.querySelector('span');
+      if (sp) sp.textContent = `Freq (${Math.round(val)}Hz)`;
+      paintRange(e.target);
+    };
+  });
+  host.querySelectorAll('input[data-peq-g]').forEach((inp) => {
+    paintRange(inp);
+    inp.oninput = (e) => {
+      const i = Number(e.target.dataset.peqG);
+      const val = Number(e.target.value);
+      setParametricBand(i, { gainDb: val });
+      const sp = e.target.parentElement?.querySelector('span');
+      if (sp) sp.textContent = `Gain (${val > 0 ? '+' : ''}${val.toFixed(1)}dB)`;
+      paintRange(e.target);
+    };
+  });
+  host.querySelectorAll('input[data-peq-q]').forEach((inp) => {
+    paintRange(inp);
+    inp.oninput = (e) => {
+      const i = Number(e.target.dataset.peqQ);
+      const val = Number(e.target.value);
+      setParametricBand(i, { q: val });
+      const sp = e.target.parentElement?.querySelector('span');
+      if (sp) sp.textContent = `Q (${val.toFixed(2)})`;
+      paintRange(e.target);
+    };
+  });
+}
+
+function toggleSoundfieldConsole(force) {
+  state.soundfieldConsoleOpen = typeof force === 'boolean' ? force : !state.soundfieldConsoleOpen;
+  $('soundfieldConsole')?.classList.toggle('hidden', !state.soundfieldConsoleOpen);
+  if (state.soundfieldConsoleOpen) {
+    syncSoundfieldConsoleUI();
+    wake();
+  }
+}
+
+function syncSoundfieldConsoleUI() {
+  const pills = $('sfcModePills');
+  const curNorm = normalizeSoundfieldMode(state.soundfield);
+  const curMeta = SOUNDFIELD_PRESETS.find((m) => normalizeSoundfieldMode(m.id) === curNorm) || SOUNDFIELD_PRESETS[0];
+  if (pills) {
+    pills.innerHTML = SOUNDFIELD_PRESETS.map((m) => {
+      const mNorm = normalizeSoundfieldMode(m.id);
+      const lbl = m.id === 'direct' ? 'Direct' : (m.shortLabel ? m.shortLabel[0] + m.shortLabel.slice(1).toLowerCase() : escHtml(m.name));
+      return `<button type="button" class="mini-pill ${mNorm === curNorm ? 'active' : ''}" data-sfc="${m.canonicalId || m.id}" title="${escHtml(m.desc)}">${lbl}</button>`;
+    }).join('');
+    pills.querySelectorAll('button').forEach((b) => {
+      b.onclick = () => setSoundfield(b.dataset.sfc);
+    });
+  }
+  setText($('sfcModeDesc'), curMeta.desc);
+  const dSl = $('sfcDecayScale');
+  if (dSl) { dSl.value = state.sfDecayScale; paintRange(dSl); setText($('sfcDecayScaleVal'), `${Number(state.sfDecayScale).toFixed(2)}×`); }
+  const preEff = state.sfPreDelayMs !== null ? state.sfPreDelayMs : Math.round((curMeta.preDelayMs || 0) * state.sfDecayScale);
+  const pSl = $('sfcPreDelay');
+  if (pSl) { pSl.value = preEff; paintRange(pSl); setText($('sfcPreDelayVal'), `${Math.round(preEff)}ms`); }
+  const eSl = $('sfcEarlyLate');
+  if (eSl) { eSl.value = state.sfEarlyLate; paintRange(eSl); setText($('sfcEarlyLateVal'), `${Math.round(state.sfEarlyLate * 100)}%`); }
+  const hSl = $('sfcHfDamping');
+  if (hSl) { hSl.value = state.sfHfDamping; paintRange(hSl); setText($('sfcHfDampingVal'), `${Math.round(state.sfHfDamping * 100)}%`); }
+  const wSl = $('sfcWetMix');
+  if (wSl) { wSl.value = state.soundfieldMix; paintRange(wSl); setText($('sfcWetMixVal'), `${Math.round(state.soundfieldMix * 100)}%`); }
+}
+
+function setAcousticParams(params = {}, { silent = true } = {}) {
+  if (params.decayScale !== undefined && Number.isFinite(Number(params.decayScale))) {
+    state.sfDecayScale = Math.max(0.4, Math.min(1.6, Number(params.decayScale)));
+    state.roomSize = Math.max(0, Math.min(1, (state.sfDecayScale - 0.65) / 0.70));
+    store.set(SONORA_STORAGE_KEYS.SF_DECAY_SCALE, state.sfDecayScale);
+    store.set(SONORA_STORAGE_KEYS.ROOM_SIZE, state.roomSize);
+  }
+  if (params.preDelayMs !== undefined) {
+    state.sfPreDelayMs = params.preDelayMs === null ? null : Math.max(0, Math.min(160, Number(params.preDelayMs)));
+    store.set(SONORA_STORAGE_KEYS.SF_PREDELAY_MS, state.sfPreDelayMs);
+  }
+  if (params.earlyLateBalance !== undefined && Number.isFinite(Number(params.earlyLateBalance))) {
+    state.sfEarlyLate = Math.max(0, Math.min(1, Number(params.earlyLateBalance)));
+    store.set(SONORA_STORAGE_KEYS.SF_EARLY_LATE, state.sfEarlyLate);
+  }
+  if (params.hfDamping !== undefined && Number.isFinite(Number(params.hfDamping))) {
+    state.sfHfDamping = Math.max(0, Math.min(1, Number(params.hfDamping)));
+    store.set(SONORA_STORAGE_KEYS.SF_HF_DAMPING, state.sfHfDamping);
+  }
+  audio.setAcousticParams?.({
+    decayScale: state.sfDecayScale,
+    preDelayMs: state.sfPreDelayMs,
+    earlyLateBalance: state.sfEarlyLate,
+    hfDamping: state.sfHfDamping,
+  });
+  syncSoundfieldConsoleUI();
+  const tcRoom = $('tcRoomSize');
+  if (tcRoom) { tcRoom.value = state.roomSize; paintRange(tcRoom); setText($('tcRoomSizeVal'), `${Math.round(state.roomSize * 100)}%`); }
+  const drRoom = $('sfRoomSlider');
+  if (drRoom) { drRoom.value = state.roomSize; paintRange(drRoom); setText($('sfRoomVal'), `${Math.round(state.roomSize * 100)}%`); }
+  if (!silent) toast('Acoustic parameters updated');
+}
+
 function setSoundfield(modeId, { silent = false } = {}) {
   state.soundfield = audio.setSoundfield(modeId);
   store.set(SONORA_STORAGE_KEYS.SOUNDFIELD, state.soundfield);
-  const meta = SOUNDFIELD_MODES.find((m) => m.id === state.soundfield) || SOUNDFIELD_MODES[0];
+  const curNorm = normalizeSoundfieldMode(state.soundfield);
+  const meta = SOUNDFIELD_PRESETS.find((m) => normalizeSoundfieldMode(m.id) === curNorm) || SOUNDFIELD_PRESETS[0];
   document.querySelectorAll('#soundfieldPills button').forEach((b) => {
-    b.classList.toggle('active', b.dataset.sf === state.soundfield);
+    b.classList.toggle('active', normalizeSoundfieldMode(b.dataset.sf) === curNorm);
   });
   const subEl = $('sfDescSub');
   if (subEl) subEl.textContent = meta.desc;
   if (state.tuningOpen) syncTuningConsoleUI();
+  if (state.soundfieldConsoleOpen) syncSoundfieldConsoleUI();
   if (!silent) {
-    toast(state.soundfield === 'off' ? 'Acoustic Space: Direct (Bypass)' : `Acoustic Space: ${meta.name}`);
+    toast(state.soundfield === 'off' ? 'Acoustic Space: Direct / Bypass' : `Acoustic Space: ${meta.name}`);
   }
 }
 
 function cycleSoundfield() {
-  const idx = SOUNDFIELD_MODES.findIndex((m) => m.id === state.soundfield);
-  const next = SOUNDFIELD_MODES[(idx + 1) % SOUNDFIELD_MODES.length];
-  setSoundfield(next.id);
+  const curNorm = normalizeSoundfieldMode(state.soundfield);
+  const idx = SOUNDFIELD_PRESETS.findIndex((m) => normalizeSoundfieldMode(m.id) === curNorm);
+  const next = SOUNDFIELD_PRESETS[(idx + 1) % SOUNDFIELD_PRESETS.length];
+  setSoundfield(next.canonicalId || next.id);
 }
 
 function setSoundfieldMix(val, { silent = false } = {}) {
@@ -1984,18 +2264,23 @@ function setSoundfieldMix(val, { silent = false } = {}) {
   if (lbl) lbl.textContent = `${Math.round(state.soundfieldMix * 100)}%`;
   const tcSl = $('tcSfMix');
   if (tcSl) { tcSl.value = state.soundfieldMix; paintRange(tcSl); setText($('tcSfMixVal'), `${Math.round(state.soundfieldMix * 100)}%`); }
+  const sfcSl = $('sfcWetMix');
+  if (sfcSl) { sfcSl.value = state.soundfieldMix; paintRange(sfcSl); setText($('sfcWetMixVal'), `${Math.round(state.soundfieldMix * 100)}%`); }
   if (!silent) toast(`Space Mix: ${Math.round(state.soundfieldMix * 100)}%`);
 }
 
 function setRoomSize(val, { silent = true } = {}) {
   state.roomSize = audio.setRoomSize(val);
+  state.sfDecayScale = 0.65 + state.roomSize * 0.70;
   store.set(SONORA_STORAGE_KEYS.ROOM_SIZE, state.roomSize);
+  store.set(SONORA_STORAGE_KEYS.SF_DECAY_SCALE, state.sfDecayScale);
   const sl = $('sfRoomSlider');
   if (sl) { sl.value = state.roomSize; paintRange(sl); }
   const lbl = $('sfRoomVal');
   if (lbl) lbl.textContent = `${Math.round(state.roomSize * 100)}%`;
   const tcSl = $('tcRoomSize');
   if (tcSl) { tcSl.value = state.roomSize; paintRange(tcSl); setText($('tcRoomSizeVal'), `${Math.round(state.roomSize * 100)}%`); }
+  if (state.soundfieldConsoleOpen) syncSoundfieldConsoleUI();
   if (!silent) toast(`Acoustic Room Size: ${Math.round(state.roomSize * 100)}%`);
 }
 
@@ -2745,14 +3030,6 @@ function renderAtlasSidebar() {
 }
 
 function handlePresetPick(picked, evt, opts = {}) {
-  if (picked.id === '3d-custom-glsl') {
-    state.category = '3D Worlds';
-    renderAtlasSidebar();
-    sync3DStatusUI();
-    $('shaderStudioWrap')?.classList.remove('hidden');
-    applyPreset(picked.id, { allowArchived: Boolean(opts.allowArchived) });
-    return;
-  }
   applyPreset(picked.id, { allowArchived: Boolean(opts.allowArchived || state.showArchive) });
   if (!(evt && evt.shiftKey)) {
     closeGallery();
@@ -3117,12 +3394,29 @@ function buildVisualTab() {
   // Directory Browser Style Selector — choose between all 5 curated concepts + Classic Atlas
   host.appendChild(createDirectoryModeSettingsSection());
 
-  // Global Motion & Precision Engine Card — applies across ALL 60 2D, Hardware Deck & 3D visuals
+  // Global Motion & Precision Engine Card — applies across ALL 526 2D, Hardware Deck & 3D visuals
   const motionSec = document.createElement('div');
   motionSec.id = 'motionEngineControls';
   motionSec.className = 'section';
   motionSec.innerHTML = `
-    <div class="section-title">Motion &amp; Precision Engine (Up to 240 FPS)</div>
+    <div class="section-title">Motion, Render Profile &amp; Precision Engine</div>
+    <div class="ctrl-row" style="margin-bottom:8px">
+      <div>
+        <label for="selRenderProfile">Render Profile</label>
+        <div class="choice-sub">Default unleashed fidelity on hardware GPUs</div>
+      </div>
+      <select id="selRenderProfile" class="render-profile-select" aria-label="Render Profile">
+        <option value="reference-unleashed">Reference Unleashed · Native 5K · 4× MSAA · Ultra CFD</option>
+        <option value="ci-software">CI Software</option>
+      </select>
+    </div>
+    <div class="ctrl-row" style="margin-bottom:10px">
+      <div>
+        <label>Adaptive Governor</label>
+        <div class="choice-sub">Opt-in dynamic resolution scaling (Off by default)</div>
+      </div>
+      <label class="switch"><input type="checkbox" id="chkAdaptiveGovernor" ${state.adaptiveGovernor ? 'checked' : ''}><span></span></label>
+    </div>
     <div class="choice-sub" style="margin-bottom:6px">Frame Rate Target · Continuous Δt Sub-Pixel Interpolation</div>
     <div class="pill-grid" id="fpsTargetPills">
       <button class="mini-pill" data-fps="0" title="Lock to native monitor refresh rate (60Hz / 120Hz / 144Hz / 240Hz+)">Auto VSync</button>
@@ -3155,6 +3449,16 @@ function buildVisualTab() {
     </div>
   `;
   host.appendChild(motionSec);
+
+  const selRp = motionSec.querySelector('#selRenderProfile');
+  if (selRp) {
+    selRp.value = state.renderProfile;
+    selRp.onchange = (e) => setRenderProfile(e.target.value);
+  }
+  const chkGov = motionSec.querySelector('#chkAdaptiveGovernor');
+  if (chkGov) {
+    chkGov.onchange = (e) => setAdaptiveGovernor(e.target.checked);
+  }
 
   motionSec.querySelectorAll('#fpsTargetPills button').forEach((b) => {
     b.classList.toggle('active', Number(b.dataset.fps) === state.targetFps);
@@ -3391,7 +3695,7 @@ function syncVisualControls() {
         descEl.textContent = 'Three.js WebGL2 HDR PBR pipeline with ACES Filmic bloom, volumetric lighting, and GPU particle physics. Drag on stage to orbit camera; double-click to recenter.';
       } else if (p.engine === 'webgl') {
         titleEl.textContent = `3D Environment · ${p.name}`;
-        descEl.textContent = 'Drag on stage to orbit camera; double-click to recenter. Open Visuals → 3D Worlds (W) to adjust render scale, edit GLSL shaders, or unload VRAM.';
+        descEl.textContent = 'Drag on stage to orbit camera; double-click to recenter. Open Visuals → 3D Worlds (W) to adjust render scale, select Render Profile, or unload VRAM.';
       } else if (isDeck) {
         titleEl.textContent = `Hardware Deck · ${p.name}`;
         descEl.textContent = 'Buttons, rotary knobs, and faders on this faceplate genuinely alter live sound (Hall/Church/Jazz/Arena/Plate reverb, Tape Drive, EQ & Volume).';
@@ -3445,7 +3749,8 @@ async function refreshAudioOutputDevices() {
 function buildAudioTab() {
   const host = $('tabAudio');
   if (!host) return;
-  const curSf = SOUNDFIELD_MODES.find((m) => m.id === state.soundfield) || SOUNDFIELD_MODES[0];
+  const curSfNorm = normalizeSoundfieldMode(state.soundfield);
+  const curSf = SOUNDFIELD_PRESETS.find((m) => normalizeSoundfieldMode(m.id) === curSfNorm) || SOUNDFIELD_PRESETS[0];
   const sinkSupported = typeof AudioContext !== 'undefined' && typeof AudioContext.prototype.setSinkId === 'function';
 
   host.innerHTML = `
@@ -3478,9 +3783,12 @@ function buildAudioTab() {
     </div>
 
     <div class="section">
-      <div class="section-title">Acoustic Space Convolver (Shift+C)</div>
+      <div class="ctrl-row" style="padding:0 0 6px">
+        <div class="section-title" style="margin:0">Acoustic Space Convolver (Shift+C)</div>
+        <button type="button" class="ghost-btn sm" id="btnAudioOpenSfConsole">Console…</button>
+      </div>
       <div class="pill-grid" id="soundfieldPills">
-        ${SOUNDFIELD_MODES.map((m) => `<button class="mini-pill ${m.id === state.soundfield ? 'active' : ''}" data-sf="${m.id}">${m.name}</button>`).join('')}
+        ${SOUNDFIELD_PRESETS.map((m) => `<button class="mini-pill ${normalizeSoundfieldMode(m.id) === normalizeSoundfieldMode(state.soundfield) ? 'active' : ''}" data-sf="${m.canonicalId || m.id}">${escHtml(m.name)}</button>`).join('')}
       </div>
       <div class="choice-sub" id="sfDescSub" style="margin-top:6px">${curSf.desc}</div>
       <div class="slider-row" style="margin-top:4px">
@@ -3571,6 +3879,7 @@ function buildAudioTab() {
   $('chkDBFB').onchange = (e) => setDBFB(e.target.checked);
   $('chkDSEE').onchange = (e) => setDSEE(e.target.checked);
 
+  $('btnAudioOpenSfConsole')?.addEventListener('click', () => { closeDrawer(); toggleSoundfieldConsole(true); });
   $('soundfieldPills').querySelectorAll('button').forEach((b) => {
     b.onclick = () => setSoundfield(b.dataset.sf);
   });
@@ -4130,10 +4439,13 @@ async function saveChainSnapshot() {
 
 function syncTuningConsoleUI() {
   const sfHost = $('tcSfPills');
+  const curSfNorm = normalizeSoundfieldMode(state.soundfield);
   if (sfHost) {
-    sfHost.innerHTML = SOUNDFIELD_MODES.map((m) =>
-      `<button class="mini-pill ${m.id === state.soundfield ? 'active' : ''}" data-tcsf="${m.id}">${m.id === 'off' ? 'Direct' : escHtml(m.name.split(' ')[0])}</button>`
-    ).join('');
+    sfHost.innerHTML = SOUNDFIELD_PRESETS.map((m) => {
+      const mNorm = normalizeSoundfieldMode(m.id);
+      const label = m.id === 'direct' ? 'Direct' : (m.shortLabel ? m.shortLabel[0] + m.shortLabel.slice(1).toLowerCase() : escHtml(m.name.split(' ')[0]));
+      return `<button class="mini-pill ${mNorm === curSfNorm ? 'active' : ''}" data-tcsf="${m.canonicalId || m.id}" title="${escHtml(m.desc)}">${label}</button>`;
+    }).join('');
     sfHost.querySelectorAll('button').forEach((b) => {
       b.onclick = () => { setSoundfield(b.dataset.tcsf); syncTuningConsoleUI(); };
     });
@@ -4159,6 +4471,10 @@ function syncTuningConsoleUI() {
     });
   }
 
+  setTcEqTab(state.tcEqTab || 'eq5');
+  buildTcGeq10();
+  buildTcPeq4();
+
   const sfMix = $('tcSfMix');
   if (sfMix) { sfMix.value = state.soundfieldMix; paintRange(sfMix); setText($('tcSfMixVal'), `${Math.round(state.soundfieldMix * 100)}%`); }
   const rSize = $('tcRoomSize');
@@ -4167,17 +4483,21 @@ function syncTuningConsoleUI() {
   if (dMix) { dMix.value = state.delayMix; paintRange(dMix); setText($('tcDelayMixVal'), `${Math.round(state.delayMix * 100)}%`); }
   const dTime = $('tcDelayTime');
   if (dTime) { dTime.value = state.delayTime; paintRange(dTime); setText($('tcDelayTimeVal'), `${Math.round(state.delayTime * 1000)}ms`); }
+  const dbfbAmt = $('tcDbfbAmount');
+  if (dbfbAmt) { dbfbAmt.value = state.dbfbAmount; paintRange(dbfbAmt); setText($('tcDbfbAmountVal'), `${Math.round(state.dbfbAmount * 100)}%`); }
   const tDrv = $('tcTapeDrive');
   if (tDrv) { tDrv.value = state.tapeDrive; paintRange(tDrv); setText($('tcTapeVal'), `${Math.round(state.tapeDrive * 100)}%`); }
   const sWid = $('tcStereoWidth');
   if (sWid) { sWid.value = state.stereoWidth; paintRange(sWid); setText($('tcWidthVal'), `${Math.round(state.stereoWidth * 100)}%`); }
   const ceil = $('tcCeiling');
-  if (ceil) { ceil.value = state.limiterCeiling; paintRange(ceil); setText($('tcCeilingVal'), `${state.limiterCeiling.toFixed(1)}dB`); }
+  if (ceil) { ceil.value = Math.min(-0.2, state.limiterCeiling); paintRange(ceil); setText($('tcCeilingVal'), `${Math.min(-0.2, state.limiterCeiling).toFixed(1)}dB`); }
   $('btnAutoMakeup')?.classList.toggle('active', state.limiterMakeup);
 
-  setText($('tcDspBadge'), audio.workletActive
-    ? 'AudioWorklet · Multi-Res Float FFT · 4× True Peak'
-    : 'Rust SIMD128 · 4× True Peak');
+  setText($('tcDspBadge'), audio.masteringWorkletActive
+    ? 'AudioWorklet · Float64 10+4 EQ · -0.2 dBTP'
+    : (audio.workletActive
+      ? 'WebAudio Fallback + SIMD128 · 4× True Peak'
+      : 'WebAudio Fallback · Float32 · 4× True Peak'));
 }
 
 const TC_GRID_HZ = [60, 250, 1000, 4000, 12000];
@@ -4388,11 +4708,11 @@ function getCommandEntries() {
       run: () => setUIShell(s.id),
     });
   });
-  SOUNDFIELD_MODES.forEach((sf) => {
+  SOUNDFIELD_PRESETS.forEach((sf) => {
     list.push({
       label: `Acoustic Space: ${sf.name} — ${sf.desc}`,
       kind: 'DSP',
-      run: () => setSoundfield(sf.id),
+      run: () => setSoundfield(sf.canonicalId || sf.id),
     });
   });
   state.chainSnapshots.forEach((snap) => {
@@ -4403,10 +4723,12 @@ function getCommandEntries() {
     });
   });
   list.push(
-    { label: 'Toggle Parametric EQ & Mastering Rack (Shift+E)', kind: 'DSP', run: () => toggleTuningConsole() },
-    { label: 'Master A/B Compare: Dry vs Processed (A)', kind: 'Mastering', run: () => setMasterBypass(!state.masterBypass) },
+    { label: 'Toggle Mastering EQ & DSP Rack (Shift+E)', kind: 'DSP', run: () => toggleTuningConsole() },
+    { label: 'Open True-Stereo Soundfield Console (Shift+C)', kind: 'DSP', run: () => toggleSoundfieldConsole(true) },
+    { label: 'Render Profile: Reference Unleashed (Native 5K · 4× MSAA · Ultra CFD)', kind: '3D Engine', run: () => setRenderProfile('reference-unleashed') },
+    { label: 'Render Profile: CI Software', kind: '3D Engine', run: () => setRenderProfile('ci-software') },
+    { label: 'Master A/B Compare: Delay-Matched Dry vs Processed (A)', kind: 'Mastering', run: () => setMasterBypass(!state.masterBypass) },
     { label: 'Reset EBU R128 Loudness, LRA & 4× True Peak', kind: 'Metering', run: () => { audio.resetPeakHold(); audio.resetLoudness(); toast('Reset EBU R128 Loudness & 4× True Peak'); } },
-    { label: 'Open Live GLSL Fragment Shader Studio', kind: '3D Studio', run: () => { openGallery('3D Worlds'); $('shaderStudioWrap')?.classList.remove('hidden'); } },
     { label: 'Toggle Hardware Deck Faceplate Controls (H)', kind: 'Hardware Deck', run: () => setDeckPanel(!state.deckControls) },
     { label: 'Unload 3D GPU Engine & Free VRAM', kind: 'Performance', run: unload3DEngine },
     { label: 'Freeze / Unfreeze Spectrum Reference Curve (X)', kind: 'Mastering', run: toggleFreeze },
@@ -4522,7 +4844,6 @@ function exportPresetsJson() {
     overrides: state.overrides,
     userPresets: state.userPresets,
     chainSnapshots: state.chainSnapshots,
-    customGlsl: state.customGlsl,
   };
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
@@ -4560,12 +4881,6 @@ function importPresetsJson(file) {
         }
         store.set(SONORA_STORAGE_KEYS.CHAIN_SNAPSHOTS, state.chainSnapshots);
         syncTuningConsoleUI();
-      }
-      if (typeof data.customGlsl === 'string' && data.customGlsl.trim()) {
-        state.customGlsl = data.customGlsl;
-        store.set(SONORA_STORAGE_KEYS.CUSTOM_GLSL, state.customGlsl);
-        const ed = $('glslEditor');
-        if (ed) ed.value = state.customGlsl;
       }
       renderGalleryGrid();
       toast('Imported studio presets & chains');
@@ -4894,6 +5209,7 @@ function closeAllOverlays() {
   closeHelp();
   closeDrawer();
   toggleTuningConsole(false);
+  toggleSoundfieldConsole(false);
   setColorTrayOpen(false);
 }
 
@@ -4994,49 +5310,6 @@ function buildShortcutsSheet() {
   grid.innerHTML = groupsHtml;
 }
 
-function compileAndRunCustomGlsl(launch = true) {
-  const editor = $('glslEditor');
-  const statusEl = $('glslStatus');
-  if (!editor) return false;
-  const src = editor.value;
-
-  if (launch && state.presetId !== '3d-custom-glsl') {
-    applyPreset('3d-custom-glsl', { silent: true });
-  }
-  const res = webglEngine.setCustomShader(src);
-  if (res.ok) {
-    state.customGlsl = src;
-    store.set(SONORA_STORAGE_KEYS.CUSTOM_GLSL, src);
-  }
-  if (statusEl) {
-    if (res.ok) {
-      statusEl.classList.remove('err');
-      statusEl.textContent = webglEngine.isMounted
-        ? 'Compiled & running live on GPU'
-        : 'Validated & saved — click "Compile & Run" to launch';
-    } else {
-      statusEl.classList.add('err');
-      statusEl.textContent = res.error;
-    }
-  }
-  if (res.ok && launch) toast('Custom GLSL Shader compiled on GPU');
-  else if (!res.ok && launch) toast('GLSL compile error — check line diagnostics');
-  return !!res.ok;
-}
-
-function loadGlslFile(file) {
-  if (!file) return;
-  const reader = new FileReader();
-  reader.onload = () => {
-    const code = String(reader.result || '');
-    const editor = $('glslEditor');
-    if (editor) editor.value = code;
-    $('shaderStudioWrap')?.classList.remove('hidden');
-    compileAndRunCustomGlsl(true);
-  };
-  reader.readAsText(file);
-}
-
 window.addEventListener('keydown', (e) => {
   if ($('nameOverlay')?.classList.contains('open')) {
     if (e.key === 'Escape') { e.preventDefault(); $('btnNameCancel')?.click(); }
@@ -5053,12 +5326,6 @@ window.addEventListener('keydown', (e) => {
   }
 
   if ($('sovereignPalette') && !$('sovereignPalette').classList.contains('hidden')) {
-    return;
-  }
-
-  if (document.activeElement?.id === 'glslEditor' && (e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-    e.preventDefault();
-    compileAndRunCustomGlsl(true);
     return;
   }
 
@@ -5147,6 +5414,7 @@ window.addEventListener('keydown', (e) => {
     case 'c': case 'C':
       if (e.shiftKey) {
         cycleSoundfield();
+        toggleSoundfieldConsole(true);
       } else {
         toggleColorTray();
       }
@@ -5550,9 +5818,34 @@ function wireUI() {
   if (tcRoom) tcRoom.oninput = (e) => setRoomSize(Number(e.target.value), { silent: true });
   $('tcDelayMix').oninput = (e) => setDelayMix(Number(e.target.value), { silent: true });
   $('tcDelayTime').oninput = (e) => setDelayTime(Number(e.target.value), { silent: true });
+  const tcDbfbAmt = $('tcDbfbAmount');
+  if (tcDbfbAmt) tcDbfbAmt.oninput = (e) => setDbfbAmount(Number(e.target.value), { silent: true });
   $('tcTapeDrive').oninput = (e) => setTapeDrive(Number(e.target.value), { silent: true });
   $('tcStereoWidth').oninput = (e) => setStereoWidth(Number(e.target.value), { silent: true });
   $('tcCeiling').oninput = (e) => setLimiterCeiling(Number(e.target.value), { silent: true });
+
+  const btnOpenSfc = $('btnOpenSfConsole');
+  if (btnOpenSfc) btnOpenSfc.onclick = () => toggleSoundfieldConsole(true);
+  const btnCloseSfc = $('btnCloseSoundfieldConsole');
+  if (btnCloseSfc) btnCloseSfc.onclick = () => toggleSoundfieldConsole(false);
+
+  const btnEq5 = $('btnTcTabEq5');
+  const btnGeq10 = $('btnTcTabGeq10');
+  const btnPeq4 = $('btnTcTabPeq4');
+  if (btnEq5) btnEq5.onclick = () => setTcEqTab('eq5');
+  if (btnGeq10) btnGeq10.onclick = () => setTcEqTab('geq10');
+  if (btnPeq4) btnPeq4.onclick = () => setTcEqTab('peq4');
+
+  const sfcDecay = $('sfcDecayScale');
+  if (sfcDecay) sfcDecay.oninput = (e) => setAcousticParams({ decayScale: Number(e.target.value) }, { silent: true });
+  const sfcPre = $('sfcPreDelay');
+  if (sfcPre) sfcPre.oninput = (e) => setAcousticParams({ preDelayMs: Number(e.target.value) }, { silent: true });
+  const sfcEl = $('sfcEarlyLate');
+  if (sfcEl) sfcEl.oninput = (e) => setAcousticParams({ earlyLateBalance: Number(e.target.value) }, { silent: true });
+  const sfcHf = $('sfcHfDamping');
+  if (sfcHf) sfcHf.oninput = (e) => setAcousticParams({ hfDamping: Number(e.target.value) }, { silent: true });
+  const sfcWet = $('sfcWetMix');
+  if (sfcWet) sfcWet.oninput = (e) => setSoundfieldMix(Number(e.target.value), { silent: true });
 
   if (tcEqCanvas) {
     const tcCoords = (e) => {
@@ -6192,25 +6485,16 @@ function wireUI() {
     };
   });
 
-  const glslEd = $('glslEditor');
-  if (glslEd) glslEd.value = state.customGlsl;
-  $('btnToggleShaderStudio').onclick = () => {
-    $('shaderStudioWrap')?.classList.toggle('hidden');
-  };
-  $('btnCompileRunGlsl').onclick = () => {
-    if (compileAndRunCustomGlsl(true)) closeGallery();
-    else $('glslEditor')?.focus();
-  };
-  $('btnResetGlsl').onclick = () => {
-    if (glslEd) glslEd.value = DEFAULT_CUSTOM_GLSL;
-    compileAndRunCustomGlsl(false);
-    toast('Restored default GLSL template');
-  };
-  $('btnLoadGlslFile').onclick = () => $('glslFileInput').click();
-  $('glslFileInput').onchange = (e) => {
-    loadGlslFile(e.target.files[0]);
-    e.target.value = '';
-  };
+  const selWorldsRp = $('selWorldsRenderProfile');
+  if (selWorldsRp) {
+    selWorldsRp.value = state.renderProfile;
+    selWorldsRp.onchange = (e) => setRenderProfile(e.target.value);
+  }
+  const chkWorldsGov = $('chkWorldsAdaptiveGov');
+  if (chkWorldsGov) {
+    chkWorldsGov.checked = !!state.adaptiveGovernor;
+    chkWorldsGov.onchange = (e) => setAdaptiveGovernor(e.target.checked);
+  }
 
   // Command Palette & Shortcuts
   $('cmdOverlay').onclick = (e) => { if (e.target.id === 'cmdOverlay') closeCmdPalette(); };
@@ -6257,12 +6541,6 @@ function wireUI() {
     $('dropZone').classList.remove('active');
     const files = Array.from(e.dataTransfer?.files || []);
     if (!files.length) return;
-    const glslFile = files.find((f) => /\.(glsl|frag|fs)$/i.test(f.name));
-    if (glslFile) {
-      loadGlslFile(glslFile);
-      dismissEmptyCue();
-      return;
-    }
     audio.addFiles(files, true);
     dismissEmptyCue();
   });
@@ -6864,8 +7142,12 @@ function renderDeterministicFrame(presetId, {
         cinemaEngine.camera.aspect = width / height;
         cinemaEngine.camera.updateProjectionMatrix();
       }
-      if (cinemaEngine.bloomPass?.resolution?.set) {
-        cinemaEngine.bloomPass.resolution.set(Math.max(64, Math.floor(width * 0.5)), Math.max(64, Math.floor(height * 0.5)));
+      if (cinemaEngine.bloomPass?.setSize) {
+        const bScale = cinemaEngine.governor?.getBudget?.(1, cinemaEngine.quality, width)?.bloomScale ?? 1.0;
+        cinemaEngine.bloomPass.setSize(Math.max(128, Math.floor(width * bScale)), Math.max(128, Math.floor(height * bScale)));
+        if (cinemaEngine.finishPass?.uniforms?.tBloom && cinemaEngine.bloomPass.renderTargetsHorizontal?.[0]) {
+          cinemaEngine.finishPass.uniforms.tBloom.value = cinemaEngine.bloomPass.renderTargetsHorizontal[0].texture;
+        }
       }
       if (cinemaEngine.finishPass?.uniforms?.uResolution?.value) {
         cinemaEngine.finishPass.uniforms.uResolution.value.set(width, height);
@@ -7366,6 +7648,13 @@ window.sonora = {
   setBallistics: (mode, opts) => setBallistics(mode, { silent: true, ...opts }),
   setSpectrumTilt: (db, opts) => setSpectrumTilt(db, { silent: true, ...opts }),
   setSoundfield: (mode, opts) => setSoundfield(mode, { silent: true, ...opts }),
+  setAcousticParams: (params, opts) => setAcousticParams(params, { silent: true, ...opts }),
+  toggleSoundfieldConsole: (force) => toggleSoundfieldConsole(force),
+  setGraphicEq10: (gains) => setGraphicEq10(gains),
+  setParametricEq4: (bands) => setParametricEq4(bands),
+  setDbfbAmount: (amt, opts) => setDbfbAmount(amt, { silent: true, ...opts }),
+  setRenderProfile: (profile, opts) => setRenderProfile(profile, { silent: true, ...opts }),
+  setAdaptiveGovernor: (on, opts) => setAdaptiveGovernor(on, { silent: true, ...opts }),
   setDbfbFrequency: (hz, opts) => setDbfbFrequency(hz, { silent: true, ...opts }),
   setAnalyserTapPosition: (pos, opts) => setAnalyserTapPosition(pos, { silent: true, ...opts }),
   setLimiterCeiling: (db, opts) => setLimiterCeiling(db, { silent: true, ...opts }),
@@ -7451,19 +7740,43 @@ state.eqGains.forEach((db, i) => {
   audio.setEqFreq(i, state.eqFreqs[i] ?? EQ_BANDS[i].freq);
   audio.setEqQ(i, state.eqQs[i] ?? EQ_BANDS[i].q);
 });
+if (Array.isArray(state.graphicEq10) && state.graphicEq10.length === 10) {
+  audio.setGraphicEq10(state.graphicEq10);
+}
+if (Array.isArray(state.parametricEq4) && state.parametricEq4.length === 4) {
+  audio.setParametricEq4(state.parametricEq4);
+}
 audio.setEqBypass(state.eqBypass);
 setDbfbFrequency(state.dbfbFreq, { silent: true });
+setDbfbAmount(state.dbfbAmount, { silent: true });
 setDBFB(state.dbfb, { silent: true });
 setDSEE(state.dsee, { silent: true });
 setSoundfield(state.soundfield, { silent: true });
 setSoundfieldMix(state.soundfieldMix, { silent: true });
 setRoomSize(state.roomSize, { silent: true });
+setAcousticParams({
+  decayScale: state.sfDecayScale,
+  preDelayMs: state.sfPreDelayMs,
+  earlyLateBalance: state.sfEarlyLate,
+  hfDamping: state.sfHfDamping,
+}, { silent: true });
 setTapeDrive(state.tapeDrive, { silent: true });
 setDelayMix(state.delayMix, { silent: true });
 setDelayTime(state.delayTime, { silent: true });
 setStereoWidth(state.stereoWidth, { silent: true });
 setLimiterCeiling(state.limiterCeiling, { silent: true });
 setLimiterAutoMakeup(state.limiterMakeup, { silent: true });
+const bootUrlProfile = typeof window !== 'undefined'
+  ? new URLSearchParams(window.location.search).get('profile')
+  : null;
+if (bootUrlProfile === 'ci-software' || bootUrlProfile === 'reference-unleashed') {
+  setRenderProfile(bootUrlProfile, { silent: true, persist: false });
+} else if (state.renderProfile === 'ci-software' || state.renderProfile === 'reference-unleashed') {
+  setRenderProfile(state.renderProfile, { silent: true, persist: true });
+} else {
+  state.renderProfile = cinemaEngine.renderProfile || null;
+}
+setAdaptiveGovernor(state.adaptiveGovernor, { silent: true });
 setTargetFps(state.targetFps, { silent: true });
 setBallistics(state.ballistics, { silent: true });
 setSpectrumTilt(state.spectrumTilt, { silent: true });

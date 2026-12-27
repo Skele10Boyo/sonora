@@ -580,18 +580,32 @@ function makeSeededRng(seed) {
  *  - normalMap (linear): concentric physical sinusoidal LP micro-grooves + glossy silent track bands + label pressing ring ridge + paper grain
  *  - roughnessMap (linear): glossy black vinyl (0.14-0.28) vs uncoated matte cotton-paper label (0.78-0.88)
  */
-function createVinylPBRTriad(maxAniso) {
-  const SIZE = 1024;
+function createVinylPBRTriad(maxAniso, isSoft = false) {
+  const SIZE = isSoft ? 1024 : 4096;
+  const LSIZE = 1024;
+  const texScale = SIZE / LSIZE;
+  const cxL = LSIZE * 0.5;
+  const cyL = LSIZE * 0.5;
+  const RL = LSIZE * 0.494;
+  const lblRL = RL * (SONY_DECK_LAYOUT.labelRadius / SONY_DECK_LAYOUT.vinylRadius); // ~0.3343 * R
   const cx = SIZE * 0.5;
   const cy = SIZE * 0.5;
   const R = SIZE * 0.494;
-  const lblR = R * (SONY_DECK_LAYOUT.labelRadius / SONY_DECK_LAYOUT.vinylRadius); // ~0.3343 * R
+  const lblR = R * (SONY_DECK_LAYOUT.labelRadius / SONY_DECK_LAYOUT.vinylRadius);
   const trackGaps = [0.445, 0.575, 0.715, 0.845, 0.962];
 
-  // 1. 1024x1024 Albedo/Color Map (UV-locked directly to spinning vinyl top disc)
-  const colorMap = makeCanvasTex(SIZE, SIZE, (ctx, w, h) => {
+  // 1. 4096x4096 (1024x1024 soft) Albedo/Color Map (UV-locked directly to spinning vinyl top disc)
+  const colorMap = makeCanvasTex(SIZE, SIZE, (ctx) => {
     const rng = makeSeededRng(75070);
-    ctx.fillStyle = '#060709';
+    ctx.save();
+    ctx.scale(texScale, texScale);
+    const w = LSIZE;
+    const h = LSIZE;
+    const cx = cxL;
+    const cy = cyL;
+    const R = RL;
+    const lblR = lblRL;
+    ctx.fillStyle = '#050608';
     ctx.fillRect(0, 0, w, h);
 
     // Deep jet-black pressed PVC vinyl disc base
@@ -608,8 +622,9 @@ function createVinylPBRTriad(maxAniso) {
     ctx.arc(cx, cy, R, 0, Math.PI * 2);
     ctx.fill();
 
-    // Subtle concentric track-density modulation & mirror-gloss track dividers
-    for (let r = lblR * 1.04; r < R * 0.992; r += 1.6) {
+    // Ultra-fine concentric track-density modulation & mirror-gloss track dividers
+    const grooveStep = isSoft ? 1.6 : 0.75;
+    for (let r = lblR * 1.04; r < R * 0.992; r += grooveStep) {
       const rn = r / R;
       const inRunout = rn < 0.405;
       const nearGap = trackGaps.some((g) => Math.abs(rn - g) < 0.010);
@@ -744,72 +759,88 @@ function createVinylPBRTriad(maxAniso) {
     ctx.stroke();
 
     ctx.restore();
+    ctx.restore();
   }, { srgb: true, maxAniso });
 
-  // 2. 1024x1024 Procedural Radial Micro-Groove + Press-Ring Normal Map & Roughness Map
+  // 2. 4096x4096 (1024x1024 soft) Procedural FM Spiral Micro-Groove + Press-Ring Normal & Roughness Maps
   const normalData = new Uint8Array(SIZE * SIZE * 4);
   const roughData = new Uint8Array(SIZE * SIZE * 4);
-  const rng = makeSeededRng(91204);
+  const invRMax = 1.0 / R;
+  const pr = lblR * 0.44;
+  const pressScale = 3.2 * texScale;
+  const grooveBaseFreq = isSoft ? 1.95 : 1.95 / (texScale * 0.5);
+  const spiralPitch = grooveBaseFreq * (1.0 / (Math.PI * 2));
+  const inv255 = 127.5;
+  let hashState = 91204 | 0;
 
   for (let y = 0; y < SIZE; y++) {
     const dy = y - cy;
+    const dy2 = dy * dy;
     for (let x = 0; x < SIZE; x++) {
       const dx = x - cx;
-      const dist = Math.hypot(dx, dy);
-      const rn = dist / R;
-      const idx = (y * SIZE + x) * 4;
+      const dist = Math.sqrt(dx * dx + dy2);
+      const rn = dist * invRMax;
+      const idx = (y * SIZE + x) << 2;
 
-      let slopeRadial = 0;
-      let slopeTan = 0;
+      let slopeRadial = 0.0;
+      let slopeTan = 0.0;
       let rough = 0.22;
 
       if (dist <= lblR) {
-        // Matte uncoated paper label with tactile center press-ring ridge
-        const pr = lblR * 0.44;
-        const dPress = (dist - pr) / 3.2;
-        if (Math.abs(dPress) < 2.2) {
-          slopeRadial = -dPress * Math.exp(-dPress * dPress * 0.6) * 0.42;
+        // Matte uncoated cotton-rag paper label with tactile center press-ring ridge
+        const dPress = (dist - pr) / pressScale;
+        if (dPress > -2.2 && dPress < 2.2) {
+          slopeRadial = -dPress * Math.exp(-dPress * dPress * 0.6) * 0.44;
         }
-        const grain = (rng() - 0.5) * 0.14;
-        slopeRadial += grain;
-        slopeTan = (rng() - 0.5) * 0.14;
-        rough = 0.80 + (rng() - 0.5) * 0.08;
+        hashState = (hashState * 1664525 + 1013904223) | 0;
+        const r1 = ((hashState >>> 8) & 0xffff) / 65535 - 0.5;
+        hashState = (hashState * 1664525 + 1013904223) | 0;
+        const r2 = ((hashState >>> 8) & 0xffff) / 65535 - 0.5;
+        slopeRadial += r1 * 0.14;
+        slopeTan = r2 * 0.14;
+        rough = 0.80 + r1 * 0.09;
       } else if (rn <= 1.0) {
-        // Concentric black vinyl micro-grooves + glossy silent track bands
-        const inRunout = rn < 0.405;
-        const nearGap = trackGaps.some((g) => Math.abs(rn - g) < 0.011);
-        if (inRunout) {
-          slopeRadial = Math.cos(dist * 0.35) * 0.06;
-          rough = 0.13;
+        const nearGap =
+          (rn > 0.434 && rn < 0.456) ||
+          (rn > 0.564 && rn < 0.586) ||
+          (rn > 0.704 && rn < 0.726) ||
+          (rn > 0.834 && rn < 0.856) ||
+          (rn > 0.951 && rn < 0.973);
+        if (rn < 0.405) {
+          // Mirror-smooth deadwax run-out spiral groove
+          const ang = Math.atan2(dy, dx);
+          slopeRadial = Math.cos(dist * 0.28 + ang * 1.0) * 0.075;
+          slopeTan = Math.sin(dist * 0.28 + ang) * 0.015;
+          rough = 0.125;
         } else if (nearGap) {
           slopeRadial = 0.0;
-          rough = 0.10;
+          rough = 0.095;
         } else {
-          // Physical V-groove radial normal oscillation (creates genuine sweeping light-bowtie!)
-          const grooveFreq = 1.95;
-          const microMod = 0.72 + 0.28 * Math.sin(dist * 0.11);
-          slopeRadial = Math.cos(dist * grooveFreq) * 0.48 * microMod;
-          // Subtle tangential micro-modulation simulating audio groove deflection
+          // Frequency-modulated spiral 180g LP micro-groove walls catching live anisotropic specular highlights
           const ang = Math.atan2(dy, dx);
-          slopeTan = Math.sin(ang * 48.0 + dist * 0.65) * 0.04;
-          rough = 0.21 + 0.06 * (0.5 + 0.5 * Math.sin(dist * 0.27));
+          const fmCarrier = Math.sin(ang * 24.0 + rn * 92.0) * 0.28 + Math.cos(ang * 64.0 - rn * 185.0) * 0.16;
+          const spiralPhase = dist * grooveBaseFreq + ang * spiralPitch + fmCarrier;
+          const microMod = 0.70 + 0.30 * Math.sin(rn * 120.0);
+          slopeRadial = Math.cos(spiralPhase) * 0.52 * microMod;
+          slopeTan = Math.sin(spiralPhase * 2.0 + ang * 36.0) * (0.055 + 0.035 * Math.abs(fmCarrier));
+          rough = 0.20 + 0.065 * (0.5 + 0.5 * Math.sin(rn * 290.0 + fmCarrier * 0.4));
         }
       }
 
-      const invR = dist > 0.001 ? 1.0 / dist : 0;
+      const invR = dist > 0.001 ? 1.0 / dist : 0.0;
       const ux = dx * invR;
       const uy = dy * invR;
       const nxRaw = ux * slopeRadial - uy * slopeTan;
       const nyRaw = uy * slopeRadial + ux * slopeTan;
-      const nzRaw = 1.0;
-      const invLen = 1.0 / Math.hypot(nxRaw, nyRaw, nzRaw);
+      const invLen = 1.0 / Math.sqrt(nxRaw * nxRaw + nyRaw * nyRaw + 1.0);
 
-      normalData[idx] = Math.round((nxRaw * invLen * 0.5 + 0.5) * 255);
-      normalData[idx + 1] = Math.round((-nyRaw * invLen * 0.5 + 0.5) * 255);
-      normalData[idx + 2] = Math.round((nzRaw * invLen * 0.5 + 0.5) * 255);
+      normalData[idx] = ((nxRaw * invLen + 1.0) * inv255 + 0.5) | 0;
+      normalData[idx + 1] = ((-nyRaw * invLen + 1.0) * inv255 + 0.5) | 0;
+      normalData[idx + 2] = ((invLen + 1.0) * inv255 + 0.5) | 0;
       normalData[idx + 3] = 255;
 
-      const rv = Math.max(0, Math.min(255, Math.round(rough * 255)));
+      let rv = (rough * 255.0 + 0.5) | 0;
+      if (rv < 0) rv = 0; else if (rv > 255) rv = 255;
       roughData[idx] = rv;
       roughData[idx + 1] = rv;
       roughData[idx + 2] = rv;
@@ -840,9 +871,13 @@ function createVinylPBRTriad(maxAniso) {
  * Generates high-DPI die-cast aluminum platter beveled stroboscope rim textures
  * (albedo + raised-dot normal map + roughness map) for authentic Sony PS-X75 timing dots.
  */
-function createStrobeRimPBR(maxAniso) {
-  const W = 2048;
-  const H = 256;
+function createStrobeRimPBR(maxAniso, isSoft = false) {
+  const W = isSoft ? 2048 : 4096;
+  const H = isSoft ? 256 : 512;
+  const LW = 2048;
+  const LH = 256;
+  const sx = W / LW;
+  const sy = H / LH;
 
   // Rows of machined timing dots (33⅓ & 45 RPM @ 50Hz / 60Hz)
   const rows = [
@@ -852,9 +887,13 @@ function createStrobeRimPBR(maxAniso) {
     { y: 190, count: 168, rx: 3.6, ry: 4.5 },
   ];
 
-  const colorMap = makeCanvasTex(W, H, (ctx, w, h) => {
+  const colorMap = makeCanvasTex(W, H, (ctx) => {
+    ctx.save();
+    ctx.scale(sx, sy);
+    const w = LW;
+    const h = LH;
     // Dark anodized strobe groove recess framed by satin-machined aluminum chamfer bands
-    ctx.fillStyle = '#181c23';
+    ctx.fillStyle = '#151920';
     ctx.fillRect(0, 0, w, h);
 
     // Upper & lower turned aluminum bevel edges
@@ -898,10 +937,15 @@ function createStrobeRimPBR(maxAniso) {
         ctx.fill();
       }
     }
+    ctx.restore();
   }, { srgb: true, maxAniso });
 
-  // Matching raised-emboss normal map for stroboscope dots so neon strobe & studio softboxes glint off each raised boss
-  const normalMap = makeCanvasTex(W, H, (ctx, w, h) => {
+  // Matching raised-emboss normal map for stroboscope dots so neon strobe prism & studio softboxes glint off each raised boss
+  const normalMap = makeCanvasTex(W, H, (ctx) => {
+    ctx.save();
+    ctx.scale(sx, sy);
+    const w = LW;
+    const h = LH;
     ctx.fillStyle = 'rgb(128,128,255)';
     ctx.fillRect(0, 0, w, h);
     for (const row of rows) {
@@ -918,6 +962,7 @@ function createStrobeRimPBR(maxAniso) {
         ctx.fill();
       }
     }
+    ctx.restore();
   }, { srgb: false, maxAniso });
 
   return { colorMap, normalMap };
@@ -1216,6 +1261,92 @@ function createStudioBenchTextures(maxAniso) {
 }
 
 /**
+ * Procedural radial/linear hairline brushed aluminum & SBMC satin plinth grain PBR maps.
+ */
+function createTurntableChassisPbrMaps(maxAniso, isSoft = false) {
+  const alumSize = isSoft ? 512 : 2048;
+  const plinthSize = isSoft ? 512 : 1024;
+
+  const alumNormalData = new Uint8Array(alumSize * alumSize * 4);
+  const alumRoughData = new Uint8Array(alumSize * alumSize * 4);
+  const ac = alumSize * 0.5;
+  let hs = 197901 | 0;
+  for (let y = 0; y < alumSize; y++) {
+    const dy = y - ac;
+    for (let x = 0; x < alumSize; x++) {
+      const dx = x - ac;
+      const dist = Math.sqrt(dx * dx + dy * dy);
+      const ang = Math.atan2(dy, dx);
+      // Radial lathe-turned hairline brushed aluminum mixed with linear grain
+      const hairline = Math.sin(dist * 2.4 + Math.sin(ang * 12.0) * 0.4) * 0.22 + Math.cos(dist * 0.85) * 0.12;
+      hs = (hs * 1664525 + 1013904223) | 0;
+      const fine = (((hs >>> 8) & 0xffff) / 65535 - 0.5) * 0.10;
+      const invR = dist > 0.001 ? 1.0 / dist : 0.0;
+      const nx = (dx * invR) * (hairline + fine);
+      const ny = (dy * invR) * (hairline + fine);
+      const invL = 1.0 / Math.sqrt(nx * nx + ny * ny + 1.0);
+      const idx = (y * alumSize + x) << 2;
+      alumNormalData[idx] = ((nx * invL + 1.0) * 127.5 + 0.5) | 0;
+      alumNormalData[idx + 1] = ((ny * invL + 1.0) * 127.5 + 0.5) | 0;
+      alumNormalData[idx + 2] = ((invL + 1.0) * 127.5 + 0.5) | 0;
+      alumNormalData[idx + 3] = 255;
+      const rVal = Math.max(0, Math.min(255, Math.round((0.24 + 0.09 * Math.abs(hairline) + fine * 0.25) * 255)));
+      alumRoughData[idx] = rVal;
+      alumRoughData[idx + 1] = rVal;
+      alumRoughData[idx + 2] = rVal;
+      alumRoughData[idx + 3] = 255;
+    }
+  }
+  const alumNormalMap = new THREE.DataTexture(alumNormalData, alumSize, alumSize, THREE.RGBAFormat);
+  alumNormalMap.colorSpace = THREE.NoColorSpace;
+  alumNormalMap.generateMipmaps = true;
+  alumNormalMap.minFilter = THREE.LinearMipmapLinearFilter;
+  alumNormalMap.magFilter = THREE.LinearFilter;
+  alumNormalMap.wrapS = THREE.RepeatWrapping;
+  alumNormalMap.wrapT = THREE.RepeatWrapping;
+  alumNormalMap.anisotropy = Math.max(1, maxAniso);
+  alumNormalMap.needsUpdate = true;
+
+  const alumRoughMap = new THREE.DataTexture(alumRoughData, alumSize, alumSize, THREE.RGBAFormat);
+  alumRoughMap.colorSpace = THREE.NoColorSpace;
+  alumRoughMap.generateMipmaps = true;
+  alumRoughMap.minFilter = THREE.LinearMipmapLinearFilter;
+  alumRoughMap.magFilter = THREE.LinearFilter;
+  alumRoughMap.wrapS = THREE.RepeatWrapping;
+  alumRoughMap.wrapT = THREE.RepeatWrapping;
+  alumRoughMap.anisotropy = Math.max(1, maxAniso);
+  alumRoughMap.needsUpdate = true;
+
+  // Sony Bulk Molding Compound (SBMC) satin mineral-composite grain map
+  const plinthNormalData = new Uint8Array(plinthSize * plinthSize * 4);
+  let ps = 750075 | 0;
+  for (let i = 0; i < plinthSize * plinthSize; i++) {
+    ps = (ps * 1664525 + 1013904223) | 0;
+    const gx = (((ps >>> 8) & 0xffff) / 65535 - 0.5) * 0.34;
+    ps = (ps * 1664525 + 1013904223) | 0;
+    const gy = (((ps >>> 8) & 0xffff) / 65535 - 0.5) * 0.34;
+    const invL = 1.0 / Math.sqrt(gx * gx + gy * gy + 1.0);
+    const idx = i << 2;
+    plinthNormalData[idx] = ((gx * invL + 1.0) * 127.5 + 0.5) | 0;
+    plinthNormalData[idx + 1] = ((gy * invL + 1.0) * 127.5 + 0.5) | 0;
+    plinthNormalData[idx + 2] = ((invL + 1.0) * 127.5 + 0.5) | 0;
+    plinthNormalData[idx + 3] = 255;
+  }
+  const sbmcNormalMap = new THREE.DataTexture(plinthNormalData, plinthSize, plinthSize, THREE.RGBAFormat);
+  sbmcNormalMap.colorSpace = THREE.NoColorSpace;
+  sbmcNormalMap.generateMipmaps = true;
+  sbmcNormalMap.minFilter = THREE.LinearMipmapLinearFilter;
+  sbmcNormalMap.magFilter = THREE.LinearFilter;
+  sbmcNormalMap.wrapS = THREE.RepeatWrapping;
+  sbmcNormalMap.wrapT = THREE.RepeatWrapping;
+  sbmcNormalMap.repeat.set(3, 3);
+  sbmcNormalMap.anisotropy = Math.max(1, maxAniso);
+  sbmcNormalMap.needsUpdate = true;
+
+  return { alumNormalMap, alumRoughMap, sbmcNormalMap };
+}
+
+/**
  * Custom GLSL Radial Anisotropic Micro-Groove Vinyl Shader.
  * Produces authentic sweeping double-lobed hourglass studio light reflections across concentric
  * micro-grooves, distinct glossy track-gap bands, matte-paper center label shading (zero plastic sheen),
@@ -1415,72 +1546,95 @@ function createAnisotropicVinylMaterial({ colorMap, normalMap, roughnessMap }) {
  */
 function createStereoVfdMeter(maxAniso) {
   const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 96;
+  canvas.width = 1024;
+  canvas.height = 256;
   const ctx = canvas.getContext('2d');
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = Math.max(1, maxAniso);
 
-  const SEGMENTS = 16;
-  const padX = 28;
-  const barW = canvas.width - padX - 14;
+  const SEGMENTS = 24;
+  const padX = 64;
+  const barW = canvas.width - padX - 28;
   const segStep = barW / SEGMENTS;
-  const segW = segStep - 5;
+  const segW = segStep - 7;
+  const dbTicks = [
+    { idx: 0, label: '-30' },
+    { idx: 4, label: '-20' },
+    { idx: 8, label: '-12' },
+    { idx: 12, label: '-6' },
+    { idx: 15, label: '-3' },
+    { idx: 17, label: '0' },
+    { idx: 20, label: '+3' },
+    { idx: 23, label: '+6' },
+  ];
 
   function renderLevels(leftNorm, rightNorm, peakL, peakR, tintHex = null, tintStrength = 0) {
     // Deep recessed dark-smoked VFD glass backing
-    ctx.fillStyle = '#070a0f';
+    ctx.fillStyle = '#05080d';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-    // Subtle internal phosphor grid lines
-    ctx.strokeStyle = 'rgba(255,255,255,0.04)';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(2, 2, canvas.width - 4, canvas.height - 4);
+    // Fine phosphor vacuum-grid frame & vertical tick hairline
+    ctx.strokeStyle = 'rgba(180,220,240,0.08)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(4, 4, canvas.width - 8, canvas.height - 8);
+    ctx.fillStyle = 'rgba(255,255,255,0.03)';
+    for (let y = 12; y < canvas.height - 8; y += 8) {
+      ctx.fillRect(6, y, canvas.width - 12, 1);
+    }
 
-    // Channel L / R labels in crisp VFD phosphor cyan-white
-    ctx.fillStyle = 'rgba(186,216,236,0.88)';
-    ctx.font = '700 18px "JetBrains Mono", monospace';
+    // Channel L / R labels & dB center scale in crisp VFD phosphor cyan-white
+    ctx.fillStyle = 'rgba(196,228,246,0.92)';
+    ctx.font = '700 40px "JetBrains Mono", monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('L', 14, 30);
-    ctx.fillText('R', 14, 66);
+    ctx.fillText('L', 32, 68);
+    ctx.fillText('R', 32, 190);
+
+    ctx.font = '600 22px "JetBrains Mono", monospace';
+    for (const tick of dbTicks) {
+      const tx = padX + tick.idx * segStep + segW * 0.5;
+      ctx.fillStyle = tick.idx >= 20 ? 'rgba(255,92,80,0.88)' : (tick.idx >= 17 ? 'rgba(255,198,96,0.88)' : 'rgba(168,214,232,0.72)');
+      ctx.fillText(tick.label, tx, 129);
+    }
 
     const drawRow = (y, level, peak) => {
       const litCount = Math.round(Math.max(0, Math.min(1, level)) * SEGMENTS);
-      const peakIdx = peak > 0.03 ? Math.min(SEGMENTS - 1, Math.floor(peak * SEGMENTS)) : -1;
+      const peakIdx = peak > 0.025 ? Math.min(SEGMENTS - 1, Math.floor(peak * SEGMENTS)) : -1;
 
       for (let i = 0; i < SEGMENTS; i++) {
         const x = padX + i * segStep;
         const isLit = i < litCount;
         const isPeak = i === peakIdx;
 
-        // Authentic Sony ES VFD color zones: emerald-cyan (-24..-3dB), warm amber (0dB), crimson (+3..+6dB)
+        // Authentic Sony ES VFD color zones: emerald-cyan (-30..-3dB), warm amber (0dB), crimson (+3..+6dB)
         let onColor = '#28f0a4';
-        let offColor = '#102420';
-        if (i >= 13) {
+        let offColor = '#0c1f1c';
+        if (i >= 20) {
           onColor = '#ff3d32';
-          offColor = '#291214';
-        } else if (i >= 10) {
+          offColor = '#281012';
+        } else if (i >= 16) {
           onColor = '#ffb432';
-          offColor = '#261e10';
-        } else if (tintHex && tintStrength > 0.25 && i < 10) {
+          offColor = '#241b0c';
+        } else if (tintHex && tintStrength > 0.25) {
           onColor = tintHex;
         }
 
         ctx.fillStyle = (isLit || isPeak) ? onColor : offColor;
-        ctx.fillRect(x, y, segW, 20);
+        ctx.fillRect(x, y, segW, 56);
 
         if (isLit || isPeak) {
-          // Crisp bright VFD anode core highlight
-          ctx.fillStyle = 'rgba(255,255,255,0.34)';
-          ctx.fillRect(x + 2, y + 3, segW - 4, 5);
+          // Crisp bright VFD anode core highlight + subtle scanline sheen
+          ctx.fillStyle = 'rgba(255,255,255,0.40)';
+          ctx.fillRect(x + 3, y + 7, segW - 6, 12);
+          ctx.fillStyle = 'rgba(255,255,255,0.16)';
+          ctx.fillRect(x + 3, y + 36, segW - 6, 6);
         }
       }
     };
 
-    drawRow(20, leftNorm, peakL);
-    drawRow(56, rightNorm, peakR);
+    drawRow(40, leftNorm, peakL);
+    drawRow(162, rightNorm, peakR);
     tex.needsUpdate = true;
   }
 
@@ -1625,6 +1779,7 @@ export function buildSonyTurntableScene(scene, library, options = {}) {
   const track = (obj) => { disposables.push(obj); return obj; };
 
   const renderer = options.renderer || null;
+  const isSoft = Boolean(options.isSoftwareGl);
   const maxAniso = renderer ? Math.min(8, renderer.capabilities.getMaxAnisotropy?.() || 4) : 4;
 
   // Dedicated high-contrast Studio Softbox PMREM environment for authentic metallic & vinyl reflections
@@ -1707,30 +1862,35 @@ export function buildSonyTurntableScene(scene, library, options = {}) {
   // ============================================================================
   // SHARED PBR HARDWARE MATERIALS (ZERO FLAT PLASTIC!)
   // ============================================================================
-  const brushedNormal = library.brushedMetal?.normalMap || null;
-  const brushedRough = library.brushedMetal?.roughnessMap || null;
-  const microNormal = library.basalt?.normalMap || null;
+  const chassisPbr = createTurntableChassisPbrMaps(maxAniso, isSoft);
+  track(chassisPbr.alumNormalMap);
+  track(chassisPbr.alumRoughMap);
+  track(chassisPbr.sbmcNormalMap);
+
+  const brushedNormal = chassisPbr.alumNormalMap || library.brushedMetal?.normalMap || null;
+  const brushedRough = chassisPbr.alumRoughMap || library.brushedMetal?.roughnessMap || null;
+  const microNormal = chassisPbr.sbmcNormalMap || library.basalt?.normalMap || null;
 
   const sbmcPlinthMat = track(new THREE.MeshPhysicalMaterial({
     color: 0x1b1f27,
     roughness: 0.44,
     metalness: 0.36,
-    clearcoat: 0.24,
-    clearcoatRoughness: 0.42,
-    ...(microNormal ? { normalMap: microNormal } : {}),
-    normalScale: new THREE.Vector2(0.05, 0.05),
+    clearcoat: 0.26,
+    clearcoatRoughness: 0.40,
+    normalMap: microNormal,
+    normalScale: new THREE.Vector2(0.08, 0.08),
     envMapIntensity: 1.05,
   }));
 
   const satinAluminumMat = track(new THREE.MeshPhysicalMaterial({
     color: 0xc2cad6,
-    roughness: 0.30,
-    metalness: 0.90,
-    anisotropy: 0.78,
-    ...(brushedNormal ? { normalMap: brushedNormal } : {}),
-    ...(brushedRough ? { roughnessMap: brushedRough } : {}),
-    normalScale: new THREE.Vector2(0.18, 0.18),
-    envMapIntensity: 1.08,
+    roughness: 0.28,
+    metalness: 0.92,
+    anisotropy: 0.84,
+    normalMap: brushedNormal,
+    roughnessMap: brushedRough,
+    normalScale: new THREE.Vector2(0.22, 0.22),
+    envMapIntensity: 1.12,
   }));
 
   const gunmetalAnodizedMat = track(new THREE.MeshPhysicalMaterial({
@@ -1981,7 +2141,7 @@ export function buildSonyTurntableScene(scene, library, options = {}) {
   platterGroup.position.set(SONY_DECK_LAYOUT.platterX, 0.08, SONY_DECK_LAYOUT.platterZ);
   deckGroup.add(platterGroup);
 
-  const { colorMap: strobeColor, normalMap: strobeNormal } = createStrobeRimPBR(maxAniso);
+  const { colorMap: strobeColor, normalMap: strobeNormal } = createStrobeRimPBR(maxAniso, isSoft);
   track(strobeColor);
   track(strobeNormal);
 
@@ -2027,7 +2187,7 @@ export function buildSonyTurntableScene(scene, library, options = {}) {
   platterGroup.add(rubberMatMesh);
 
   // 180g Heavyweight 12" Black Vinyl LP Disc with 1024x1024 UV-locked center label + micro-groove PBR triad
-  const { colorMap: vinylColor, normalMap: vinylNormal, roughnessMap: vinylRough } = createVinylPBRTriad(maxAniso);
+  const { colorMap: vinylColor, normalMap: vinylNormal, roughnessMap: vinylRough } = createVinylPBRTriad(maxAniso, isSoft);
   track(vinylColor);
   track(vinylNormal);
   track(vinylRough);
@@ -3239,6 +3399,10 @@ varying float vUseMaps;`,
         vfdLeftLevel: Number(vfdLevelL.toFixed(3)),
         vfdRightLevel: Number(vfdLevelR.toFixed(3)),
         labelLockedToUv: true,
+        stationaryCamera: true,
+        vinylMapSize: isSoft ? 1024 : 4096,
+        strobeMapSize: isSoft ? '2048x256' : '4096x512',
+        vfdMapSize: '1024x256',
         selectedRpm: speedRpm >= 40 ? 45.0 : 33.33,
         rpm: effectiveRpm,
       };
@@ -3387,8 +3551,8 @@ varying float vUseMaps;`,
       // Aspect-adaptive framing across 400px narrow, 900x700, 4:3, 16:9, 21:9, and 32:9 @ 5K
       const framing = computeSonyDeckCameraFraming(aspect, {
         vFovDeg: 34,
-        yaw,
-        pitch,
+        yaw: 0,
+        pitch: 0,
       });
       camera.position.set(framing.posX, framing.posY, framing.posZ);
       _lookTarget.set(framing.lookX, framing.lookY, framing.lookZ);

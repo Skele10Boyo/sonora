@@ -7,6 +7,8 @@ import { wasmDsp, WASM_SIMD_BYTES } from './wasm-dsp.js';
 import { attachTransientWorklet } from './transient-worklet.js';
 import {
   InlineDspEngine,
+  ISO_GRAPHIC_FREQS,
+  PARAMETRIC_DEFAULT_BANDS,
   SAFETY_CEILING_LINEAR,
   SOUNDFIELD_ACOUSTIC_PROFILES,
   normalizeSoundfieldMode,
@@ -14,6 +16,8 @@ import {
   isVirtualCableCaptureDevice,
   validateOutputSinkForCapture,
   selectSafePhysicalOutputSink,
+  MASTERING_WORKLET_SOURCE,
+  createMasteringWorkletBlobUrl,
 } from './inline-dsp-engine.js';
 
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
@@ -353,31 +357,98 @@ export class SonoraAudioEngine {
     this.delayNodeR.connect(this.delayMerger, 0, 1);
     this.delayMerger.connect(this.delayWet);
 
-    // Vintage Sony DSP-1 / TA-E1000ESD Dual-Convolver Digital Soundfield (35ms click-free equal-power crossfade)
+    // Vintage Sony DSP-1 / TA-E1000ESD True-Stereo (LL, LR, RL, RR) Dual-Convolver Digital Soundfield
+    // + Quadrature LFO Stereo Chorus Modulation (0.35 Hz / 0.52 Hz sub-ms pitch-safe late-tail shimmer)
     this.soundfieldMode = 'off';
     this.soundfieldMix = 0.42;
     this.roomSize = 0.5;
+    this.decayScale = 1.0;
+    this.preDelayMs = null; // null = preset default
+    this.earlyLateBalance = 0.52;
+    this.hfDamping = 0.48;
+    this.graphicEq10 = new Array(10).fill(0);
+    this.parametricEq4 = PARAMETRIC_DEFAULT_BANDS.map((b) => ({ ...b }));
+    this.dbfbAmount = 0.75;
+    this.masteringWorkletNode = null;
+    this.masteringWorkletActive = false;
+    this._masteringWorkletGrDb = 0;
+
     this._irCache = new Map();
-    this.sfPreDelay = this.ctx.createDelay(0.18);
-    this.sfPreDelay.delayTime.value = 0.024;
-    this.sfConvA = this.ctx.createConvolver();
-    this.sfConvB = this.ctx.createConvolver();
-    this.sfConvA.normalize = false;
-    this.sfConvB.normalize = false;
-    this.sfGainA = this.ctx.createGain();
-    this.sfGainB = this.ctx.createGain();
-    this.sfGainA.gain.value = 0;
-    this.sfGainB.gain.value = 0;
+    this.sfPreDelay = this.ctx.createDelay(0.20);
+    this.sfPreDelay.delayTime.value = 0.026;
+    this.sfInSplit = typeof this.ctx.createChannelSplitter === 'function' ? this.ctx.createChannelSplitter(2) : null;
+
+    const makeTrueStereoSlot = () => {
+      const cLL = this.ctx.createConvolver();
+      const cLR = this.ctx.createConvolver();
+      const cRL = this.ctx.createConvolver();
+      const cRR = this.ctx.createConvolver();
+      cLL.normalize = false; cLR.normalize = false; cRL.normalize = false; cRR.normalize = false;
+      const merge = typeof this.ctx.createChannelMerger === 'function' ? this.ctx.createChannelMerger(2) : null;
+      const gain = this.ctx.createGain();
+      gain.gain.value = 0;
+      if (merge) {
+        cLL.connect(merge, 0, 0);
+        cRL.connect(merge, 0, 0);
+        cLR.connect(merge, 0, 1);
+        cRR.connect(merge, 0, 1);
+        merge.connect(gain);
+      } else {
+        cLL.connect(gain);
+      }
+      if (this.sfInSplit) {
+        this.sfInSplit.connect(cLL, 0);
+        this.sfInSplit.connect(cLR, 0);
+        this.sfInSplit.connect(cRL, 1);
+        this.sfInSplit.connect(cRR, 1);
+      }
+      return { cLL, cLR, cRL, cRR, merge, gain };
+    };
+
+    this._sfSlotA = makeTrueStereoSlot();
+    this._sfSlotB = makeTrueStereoSlot();
+    this.sfConvA = this._sfSlotA.cLL; // back-compat aliases
+    this.sfConvB = this._sfSlotB.cLL;
+    this.sfGainA = this._sfSlotA.gain;
+    this.sfGainB = this._sfSlotB.gain;
     this._sfActiveSlot = 0;
-    this.convolver = this.sfConvA; // back-compat alias
+    this.convolver = this.sfConvA;
+
     this.sfToneHP = this.ctx.createBiquadFilter();
     this.sfToneHP.type = 'highpass';
-    this.sfToneHP.frequency.value = 105;
+    this.sfToneHP.frequency.value = 95;
     this.sfToneHP.Q.value = 0.65;
     this.sfToneLP = this.ctx.createBiquadFilter();
     this.sfToneLP.type = 'lowpass';
-    this.sfToneLP.frequency.value = 6000;
+    this.sfToneLP.frequency.value = 6800;
     this.sfToneLP.Q.value = 0.65;
+
+    // Live quadrature LFO chorus modulation across wet tail (eliminates static metallic comb ringing)
+    this.sfDirectWet = this.ctx.createGain();
+    this.sfDirectWet.gain.value = 0.52;
+    this.sfModWet = this.ctx.createGain();
+    this.sfModWet.gain.value = 0.48;
+    this._sfModStarted = false;
+    this._sfModLfos = [];
+    if (typeof this.ctx.createChannelSplitter === 'function' && typeof this.ctx.createChannelMerger === 'function') {
+      this.sfModSplit = this.ctx.createChannelSplitter(2);
+      this.sfModDelayL = this.ctx.createDelay(0.02);
+      this.sfModDelayR = this.ctx.createDelay(0.02);
+      this.sfModDelayL.delayTime.value = 0.0014;
+      this.sfModDelayR.delayTime.value = 0.0014;
+      this.sfModMerge = this.ctx.createChannelMerger(2);
+      this.sfModSplit.connect(this.sfModDelayL, 0);
+      this.sfModSplit.connect(this.sfModDelayR, 1);
+      this.sfModDelayL.connect(this.sfModMerge, 0, 0);
+      this.sfModDelayR.connect(this.sfModMerge, 0, 1);
+      this.sfModMerge.connect(this.sfModWet);
+    } else {
+      this.sfModSplit = null;
+      this.sfModDelayL = null;
+      this.sfModDelayR = null;
+      this.sfModMerge = null;
+    }
+
     this.sfDryGain = this.ctx.createGain();
     this.sfWetGain = this.ctx.createGain();
     this.sfSum = this.ctx.createGain();
@@ -385,13 +456,21 @@ export class SonoraAudioEngine {
     this.sfWetGain.gain.value = 0.0;
     this.sfConnected = false;
 
-    this.sfPreDelay.connect(this.sfConvA);
-    this.sfPreDelay.connect(this.sfConvB);
-    this.sfConvA.connect(this.sfGainA);
-    this.sfConvB.connect(this.sfGainB);
+    if (this.sfInSplit) {
+      this.sfPreDelay.connect(this.sfInSplit);
+    } else {
+      this.sfPreDelay.connect(this.sfConvA);
+      this.sfPreDelay.connect(this.sfConvB);
+    }
     this.sfGainA.connect(this.sfToneHP);
     this.sfGainB.connect(this.sfToneHP);
     this.sfToneHP.connect(this.sfToneLP);
+    this.sfToneLP.connect(this.sfDirectWet);
+    this.sfDirectWet.connect(this.sfWetGain);
+    if (this.sfModSplit) {
+      this.sfToneLP.connect(this.sfModSplit);
+      this.sfModWet.connect(this.sfWetGain);
+    }
 
     // Mastering brickwall peak limiter (-36..0 dB ceiling + optional loudness makeup)
     this.limiterCeiling = -1.5;
@@ -757,6 +836,7 @@ export class SonoraAudioEngine {
         this._transientHandle = null;
       }
     }
+    this._initMasteringWorklet().catch(() => {});
     if (!wasmDsp.active || !this.ctx.audioWorklet || typeof AudioWorkletNode === 'undefined') {
       return;
     }
@@ -795,6 +875,98 @@ export class SonoraAudioEngine {
       this.workletActive = false;
     } finally {
       if (blobUrl) URL.revokeObjectURL(blobUrl);
+    }
+  }
+
+  _postMastering(msg) {
+    if (this.masteringWorkletActive && this.masteringWorkletNode) {
+      try { this.masteringWorkletNode.port.postMessage(msg); } catch {}
+    }
+  }
+
+  _syncFallbackNodeGains() {
+    // When the Float64 MasteringDspWorklet owns EQ/DBFB/DSEE/width/limiting, keep fallback nodes unity
+    // so signal is never double-filtered or double-limited.
+    const useFallback = !this.masteringWorkletActive;
+    const eqOff = !useFallback || this.eqBypass || this.masterBypass;
+    for (let i = 0; i < this.eqNodes.length; i++) {
+      this._setParam(this.eqNodes[i].gain, eqOff ? 0 : this.eqGains[i], 0.02);
+    }
+    this._setParam(this.dbfbFilter.gain, (useFallback && this.dbfbEnabled && !this.masterBypass) ? 5.5 : 0, 0.02);
+    this._setParam(this.dseeFilter.gain, (useFallback && this.dseeEnabled && !this.masterBypass) ? 3.8 : 0, 0.02);
+    this._applyLimiterParams();
+    this._applyMonitorGains();
+  }
+
+  async _initMasteringWorklet() {
+    if (!this.ctx?.audioWorklet || typeof AudioWorkletNode === 'undefined') {
+      this.masteringWorkletActive = false;
+      return false;
+    }
+    let blobUrl = '';
+    try {
+      blobUrl = createMasteringWorkletBlobUrl();
+      if (blobUrl) {
+        try {
+          await this.ctx.audioWorklet.addModule(blobUrl);
+        } catch {
+          // file:// (null origin) rejects blob: worklet modules in Chromium — data: URLs are allowed
+          const b64 = btoa(unescape(encodeURIComponent(MASTERING_WORKLET_SOURCE)));
+          await this.ctx.audioWorklet.addModule(`data:application/javascript;base64,${b64}`);
+        }
+      } else {
+        const b64 = btoa(unescape(encodeURIComponent(MASTERING_WORKLET_SOURCE)));
+        await this.ctx.audioWorklet.addModule(`data:application/javascript;base64,${b64}`);
+      }
+
+      const initialState = {
+        graphicEq10: this.graphicEq10,
+        parametricEq4: this.parametricEq4,
+        eqBypass: this.eqBypass,
+        dbfb: { enabled: this.dbfbEnabled, freq: this.dbfbFreq, amount: this.dbfbAmount },
+        dsee: this.dseeEnabled,
+        stereoWidth: this.stereoWidth,
+        ceilingDb: Math.min(-0.2, this.limiterCeiling),
+        abDry: this.masterBypass,
+      };
+      const node = new AudioWorkletNode(this.ctx, 'sonora-mastering-dsp', {
+        numberOfInputs: 1,
+        numberOfOutputs: 1,
+        outputChannelCount: [2],
+        channelCount: 2,
+        channelCountMode: 'explicit',
+        processorOptions: { initialState },
+      });
+      node.port.onmessage = (e) => {
+        const d = e.data;
+        if (d && d.length >= 1 && Number.isFinite(d[0])) {
+          this._masteringWorkletGrDb = d[0];
+        }
+      };
+
+      // Swap smoothly onto the post-makeup mastering bus (fallback nodes zeroed cleanly)
+      try { this.limiterMakeup.disconnect(this.limiterShaper); } catch {}
+      try { this.limiterShaper.disconnect(this.soloDryGain); } catch {}
+      this.limiterMakeup.connect(node);
+      node.connect(this.soloDryGain);
+
+      this.masteringWorkletNode = node;
+      this.masteringWorkletActive = true;
+      // Only push legacy 5-band into graphic EQ if user has no explicit 10-band adjustments
+      const hasGeq10 = this.graphicEq10.some((v) => Math.abs(v) > 0.01);
+      if (!hasGeq10 && this.eqGains.some((v) => Math.abs(v) > 0.01)) {
+        this._postMastering({ eqGains5: this.eqGains });
+      }
+      this._syncFallbackNodeGains();
+      return true;
+    } catch {
+      this.masteringWorkletActive = false;
+      this.masteringWorkletNode = null;
+      return false;
+    } finally {
+      if (blobUrl && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+        URL.revokeObjectURL(blobUrl);
+      }
     }
   }
 
@@ -960,11 +1132,59 @@ export class SonoraAudioEngine {
     const clamped = Math.max(-18, Math.min(18, Number.isFinite(n) ? n : 0));
     this.eqGains[index] = clamped;
     this.inlineDsp?.setEqGain(index, clamped);
-    if (!this.eqBypass && !this.masterBypass) {
+    this._postMastering({ eqGains5: this.eqGains });
+    if (!this.masteringWorkletActive && !this.eqBypass && !this.masterBypass) {
       this._setParam(this.eqNodes[index].gain, clamped, 0.02);
+    } else if (this.masteringWorkletActive) {
+      this._setParam(this.eqNodes[index].gain, 0, 0.02);
     }
     if (this.eqAdaptiveQ) this._applyEffectiveQ(index);
     this._updateEqAutoGain();
+  }
+
+  setGraphicEqBand(idx, db) {
+    if (idx < 0 || idx >= 10) return 0;
+    const n = Number(db);
+    const clamped = Math.max(-12, Math.min(12, Number.isFinite(n) ? n : 0));
+    this.graphicEq10[idx] = clamped;
+    this.inlineDsp?.setGraphicEq10(this.graphicEq10);
+    this._postMastering({ graphicEq10: this.graphicEq10 });
+    return clamped;
+  }
+
+  setGraphicEq10(gains) {
+    if (!gains || typeof gains.length !== 'number') return this.graphicEq10;
+    for (let i = 0; i < Math.min(10, gains.length); i++) {
+      const n = Number(gains[i]);
+      this.graphicEq10[i] = Math.max(-12, Math.min(12, Number.isFinite(n) ? n : 0));
+    }
+    this.inlineDsp?.setGraphicEq10(this.graphicEq10);
+    this._postMastering({ graphicEq10: this.graphicEq10 });
+    return this.graphicEq10;
+  }
+
+  setParametricBand(idx, cfg = {}) {
+    if (idx < 0 || idx >= 4 || !cfg || typeof cfg !== 'object') return null;
+    const cur = this.parametricEq4[idx];
+    const next = {
+      ...cur,
+      ...(cfg.type ? { type: cfg.type } : {}),
+      ...(cfg.freq !== undefined && Number.isFinite(Number(cfg.freq)) ? { freq: Math.max(20, Math.min(20000, Number(cfg.freq))) } : {}),
+      ...(cfg.gainDb !== undefined && Number.isFinite(Number(cfg.gainDb)) ? { gainDb: Math.max(-18, Math.min(18, Number(cfg.gainDb))) } : {}),
+      ...(cfg.q !== undefined && Number.isFinite(Number(cfg.q)) ? { q: Math.max(0.2, Math.min(16, Number(cfg.q))) } : {}),
+    };
+    this.parametricEq4[idx] = next;
+    this.inlineDsp?.setParametricEq4(this.parametricEq4);
+    this._postMastering({ type: 'parametricBand', index: idx, band: next });
+    return next;
+  }
+
+  setParametricEq4(bands) {
+    if (!Array.isArray(bands)) return this.parametricEq4;
+    for (let i = 0; i < Math.min(4, bands.length); i++) {
+      if (bands[i]) this.setParametricBand(i, bands[i]);
+    }
+    return this.parametricEq4;
   }
 
   setEqFreq(index, hz) {
@@ -991,7 +1211,8 @@ export class SonoraAudioEngine {
   setEqBypass(bypass) {
     this.eqBypass = !!bypass;
     this.inlineDsp?.setEqBypass(this.eqBypass);
-    const off = this.eqBypass || this.masterBypass;
+    this._postMastering({ eqBypass: this.eqBypass });
+    const off = this.masteringWorkletActive || this.eqBypass || this.masterBypass;
     for (let i = 0; i < this.eqNodes.length; i++) {
       this._setParam(this.eqNodes[i].gain, off ? 0 : this.eqGains[i], 0.02);
     }
@@ -1044,18 +1265,28 @@ export class SonoraAudioEngine {
 
   setDBFB(on) {
     this.dbfbEnabled = !!on;
-    this.inlineDsp?.setDbfb(this.dbfbEnabled);
-    this._setParam(this.dbfbFilter.gain, (this.dbfbEnabled && !this.masterBypass) ? 5.5 : 0, 0.025);
+    this.inlineDsp?.setDbfb(this.dbfbEnabled, this.dbfbAmount);
+    this._postMastering({ dbfb: { enabled: this.dbfbEnabled, freq: this.dbfbFreq, amount: this.dbfbAmount } });
+    this._setParam(this.dbfbFilter.gain, (!this.masteringWorkletActive && this.dbfbEnabled && !this.masterBypass) ? 5.5 : 0, 0.025);
     return this.dbfbEnabled;
+  }
+
+  setDbfbAmount(amount) {
+    const n = Number(amount);
+    this.dbfbAmount = Math.max(0, Math.min(1, Number.isFinite(n) ? n : 0.75));
+    this.inlineDsp?.setDbfb(this.dbfbEnabled, this.dbfbAmount);
+    this._postMastering({ dbfb: { enabled: this.dbfbEnabled, freq: this.dbfbFreq, amount: this.dbfbAmount } });
+    return this.dbfbAmount;
   }
 
   setDbfbFrequency(hz) {
     const n = Number(hz);
-    const freq = (n === 70 || n === 120 || n === 58)
+    const freq = (n === 70 || n === 120 || n === 58 || n === 62)
       ? n
       : (Number.isFinite(n) ? Math.max(35, Math.min(180, n)) : 58);
     this.dbfbFreq = freq;
     this.inlineDsp?.setDbfbFrequency(freq);
+    this._postMastering({ dbfb: { enabled: this.dbfbEnabled, freq: this.dbfbFreq, amount: this.dbfbAmount } });
     this._setParam(this.dbfbFilter.frequency, freq, 0.02);
     return this.dbfbFreq;
   }
@@ -1063,7 +1294,8 @@ export class SonoraAudioEngine {
   setDSEE(on) {
     this.dseeEnabled = !!on;
     this.inlineDsp?.setDsee(this.dseeEnabled);
-    this._setParam(this.dseeFilter.gain, (this.dseeEnabled && !this.masterBypass) ? 3.8 : 0, 0.025);
+    this._postMastering({ dsee: this.dseeEnabled });
+    this._setParam(this.dseeFilter.gain, (!this.masteringWorkletActive && this.dseeEnabled && !this.masterBypass) ? 3.8 : 0, 0.025);
     return this.dseeEnabled;
   }
 
@@ -1177,8 +1409,15 @@ export class SonoraAudioEngine {
       this._setParam(this.limiterMakeup.gain, 1.0, 0.02);
       return;
     }
-    this._setParam(this.limiter.threshold, this.limiterCeiling, 0.015);
-    this._setParam(this.limiter.ratio, 20, 0.015);
+    if (this.masteringWorkletActive) {
+      // Worklet owns -0.2 dBFS true-peak lookahead brickwall limiting; keep fallback compressor bypassed
+      this._setParam(this.limiter.threshold, 0, 0.02);
+      this._setParam(this.limiter.ratio, 1, 0.02);
+      this._postMastering({ ceilingDb: Math.min(-0.2, this.limiterCeiling) });
+    } else {
+      this._setParam(this.limiter.threshold, this.limiterCeiling, 0.015);
+      this._setParam(this.limiter.ratio, 20, 0.015);
+    }
     // When Auto-Makeup is ON, compensate ~55% of threshold reduction so dragging down drives dense loudness;
     // when OFF, pure brickwall ceiling audibly clamps output level down to exact threshold ceiling.
     const makeupDb = this.limiterAutoMakeup ? Math.min(18, Math.max(0, (-this.limiterCeiling - 1.5) * 0.58)) : 0;
@@ -1189,9 +1428,16 @@ export class SonoraAudioEngine {
   setMasterBypass(bypass) {
     this.masterBypass = !!bypass;
     this.inlineDsp?.setAbDry(this.masterBypass);
+    this._postMastering({ abDry: this.masterBypass });
     if (this.dryBypassGain && this.wetMasterGain) {
-      this._setParam(this.dryBypassGain.gain, this.masterBypass ? 1.0 : 0.0, 0.015);
-      this._setParam(this.wetMasterGain.gain, this.masterBypass ? 0.0 : 1.0, 0.015);
+      if (this.masteringWorkletActive) {
+        // Use the worklet's 1.5 ms delay-matched dry ring crossfader for comb-free unity A/B
+        this._setParam(this.dryBypassGain.gain, 0.0, 0.015);
+        this._setParam(this.wetMasterGain.gain, 1.0, 0.015);
+      } else {
+        this._setParam(this.dryBypassGain.gain, this.masterBypass ? 1.0 : 0.0, 0.015);
+        this._setParam(this.wetMasterGain.gain, this.masterBypass ? 0.0 : 1.0, 0.015);
+      }
     }
     this.setEqBypass(this.eqBypass);
     this.setDBFB(this.dbfbEnabled);
@@ -1204,44 +1450,185 @@ export class SonoraAudioEngine {
     return this.masterBypass;
   }
 
-  /* -------- Sony DSP-1 / TA-E1000ESD Dual-Convolver Digital Soundfield -------- */
+  /* -------- Sony DSP-1 / TA-E1000ESD True-Stereo (LL, LR, RL, RR) Dual-Convolver Digital Soundfield -------- */
+  _ensureSoundfieldLfos() {
+    if (this._sfModStarted || !this.sfModDelayL || !this.sfModDelayR || typeof this.ctx.createOscillator !== 'function') {
+      return;
+    }
+    try {
+      const lfoA = this.ctx.createOscillator();
+      const lfoACos = this.ctx.createOscillator();
+      lfoA.type = 'sine';
+      lfoA.frequency.value = 0.35;
+      if (typeof this.ctx.createPeriodicWave === 'function') {
+        const cosWave = this.ctx.createPeriodicWave(new Float32Array([0, 1]), new Float32Array([0, 0]));
+        lfoACos.setPeriodicWave(cosWave);
+      } else {
+        lfoACos.type = 'triangle';
+      }
+      lfoACos.frequency.value = 0.35;
+
+      const lfoB = this.ctx.createOscillator();
+      const lfoBCos = this.ctx.createOscillator();
+      lfoB.type = 'sine';
+      lfoB.frequency.value = 0.52;
+      if (typeof this.ctx.createPeriodicWave === 'function') {
+        const cosWaveB = this.ctx.createPeriodicWave(new Float32Array([0, 1]), new Float32Array([0, 0]));
+        lfoBCos.setPeriodicWave(cosWaveB);
+      } else {
+        lfoBCos.type = 'triangle';
+      }
+      lfoBCos.frequency.value = 0.52;
+
+      const gAL = this.ctx.createGain(); gAL.gain.value = 0.00038;
+      const gAR = this.ctx.createGain(); gAR.gain.value = 0.00038;
+      const gBL = this.ctx.createGain(); gBL.gain.value = 0.00022;
+      const gBR = this.ctx.createGain(); gBR.gain.value = 0.00022;
+
+      lfoA.connect(gAL); gAL.connect(this.sfModDelayL.delayTime);
+      lfoACos.connect(gAR); gAR.connect(this.sfModDelayR.delayTime);
+      lfoB.connect(gBL); gBL.connect(this.sfModDelayL.delayTime);
+      lfoBCos.connect(gBR); gBR.connect(this.sfModDelayR.delayTime);
+
+      lfoA.start(); lfoACos.start(); lfoB.start(); lfoBCos.start();
+      this._sfModLfos = [lfoA, lfoACos, lfoB, lfoBCos, gAL, gAR, gBL, gBR];
+      this._sfModStarted = true;
+    } catch {
+      this._sfModStarted = false;
+    }
+  }
+
+  _irAcousticCacheKey(modeId) {
+    const sr = this.ctx.sampleRate || 48000;
+    const dKey = Math.round(this.decayScale * 20) / 20;
+    const pdKey = this.preDelayMs === null ? 'def' : Math.round(this.preDelayMs);
+    const elKey = Math.round(this.earlyLateBalance * 20) / 20;
+    const hfKey = Math.round(this.hfDamping * 20) / 20;
+    return `${modeId}:${sr}:${dKey}:${pdKey}:${elKey}:${hfKey}`;
+  }
+
   _buildImpulseBuffer(metaOrId) {
     const modeId = normalizeSoundfieldMode(typeof metaOrId === 'string' ? metaOrId : metaOrId?.id);
     if (modeId === 'off') return null;
-    const sizeKey = Math.round(Math.max(0, Math.min(1, this.roomSize)) * 20) / 20;
     const sr = this.ctx.sampleRate || 48000;
-    const cacheKey = `${modeId}:${sr}:${sizeKey}`;
+    const cacheKey = this._irAcousticCacheKey(modeId);
     const cached = this._irCache.get(cacheKey);
     if (cached) return cached;
 
     if (this._irCache.size > 16) this._irCache.clear();
-    const ir = synthesizeSoundfieldImpulse(modeId, sr, sizeKey);
-    const buf = this.ctx.createBuffer(2, Math.max(2, ir.left.length), sr);
-    buf.getChannelData(0).set(ir.left);
-    buf.getChannelData(1).set(ir.right);
-    this._irCache.set(cacheKey, buf);
-    return buf;
+    const ir = synthesizeSoundfieldImpulse(modeId, sr, {
+      decayScale: this.decayScale,
+      preDelayMs: this.preDelayMs,
+      earlyLateBalance: this.earlyLateBalance,
+      hfDamping: this.hfDamping,
+    });
+    const len = Math.max(2, ir.ll.length);
+    const mkMono = (arr) => {
+      const b = this.ctx.createBuffer(1, len, sr);
+      b.getChannelData(0).set(arr);
+      return b;
+    };
+    const stereoBuf = this.ctx.createBuffer(2, len, sr);
+    stereoBuf.getChannelData(0).set(ir.left);
+    stereoBuf.getChannelData(1).set(ir.right);
+
+    const bundle = {
+      ll: mkMono(ir.ll),
+      lr: mkMono(ir.lr),
+      rl: mkMono(ir.rl),
+      rr: mkMono(ir.rr),
+      stereo: stereoBuf,
+    };
+    this._irCache.set(cacheKey, bundle);
+    return bundle;
+  }
+
+  _assignSlotBuffers(slot, bundle) {
+    if (!slot || !bundle) return;
+    if (this.sfInSplit) {
+      slot.cLL.buffer = bundle.ll;
+      slot.cLR.buffer = bundle.lr;
+      slot.cRL.buffer = bundle.rl;
+      slot.cRR.buffer = bundle.rr;
+    } else {
+      slot.cLL.buffer = bundle.stereo;
+    }
   }
 
   _applySoundfieldVoicing(modeId) {
     const mode = normalizeSoundfieldMode(modeId);
     const p = SOUNDFIELD_ACOUSTIC_PROFILES[mode] || SOUNDFIELD_ACOUSTIC_PROFILES.hall;
-    const sizeScale = 0.65 + this.roomSize * 0.70;
-    this._setParam(this.sfPreDelay.delayTime, Math.min(0.15, (p.preDelayMs * 0.001) * sizeScale), 0.025);
+    const preMs = this.preDelayMs !== null ? this.preDelayMs : (p.preDelayMs * this.decayScale);
+    this._setParam(this.sfPreDelay.delayTime, Math.min(0.18, Math.max(0, preMs * 0.001)), 0.025);
     this._setParam(this.sfToneHP.frequency, p.hpHz, 0.025);
-    this._setParam(this.sfToneLP.frequency, Math.max(1800, Math.min(14000, p.lpHz * (1.14 - this.roomSize * 0.28))), 0.025);
+    const dampScale = 1.38 - this.hfDamping * 0.78;
+    this._setParam(this.sfToneLP.frequency, Math.max(1800, Math.min(18000, p.lpHz * dampScale)), 0.025);
+  }
+
+  setAcousticParams(params = {}) {
+    const prevMode = this.soundfieldMode;
+    if (params.decayScale !== undefined && Number.isFinite(Number(params.decayScale))) {
+      this.decayScale = Math.max(0.4, Math.min(1.6, Number(params.decayScale)));
+      this.roomSize = Math.max(0, Math.min(1, (this.decayScale - 0.65) / 0.70));
+    }
+    if (params.preDelayMs !== undefined) {
+      if (params.preDelayMs === null || params.preDelayMs === '') {
+        this.preDelayMs = null;
+      } else if (Number.isFinite(Number(params.preDelayMs))) {
+        this.preDelayMs = Math.max(0, Math.min(160, Number(params.preDelayMs)));
+      }
+    }
+    if (params.earlyLateBalance !== undefined && Number.isFinite(Number(params.earlyLateBalance))) {
+      this.earlyLateBalance = Math.max(0, Math.min(1, Number(params.earlyLateBalance)));
+    }
+    if (params.hfDamping !== undefined && Number.isFinite(Number(params.hfDamping))) {
+      this.hfDamping = Math.max(0, Math.min(1, Number(params.hfDamping)));
+    }
+    if (params.wetMix !== undefined && Number.isFinite(Number(params.wetMix))) {
+      this.setSoundfieldMix(params.wetMix);
+    }
+    if (params.stereoWidth !== undefined && Number.isFinite(Number(params.stereoWidth))) {
+      this.setStereoWidth(params.stereoWidth);
+    }
+
+    this.inlineDsp?.setAcousticParams({
+      decayScale: this.decayScale,
+      preDelayMs: this.preDelayMs,
+      earlyLateBalance: this.earlyLateBalance,
+      hfDamping: this.hfDamping,
+      wetMix: this.soundfieldMix,
+      stereoWidth: this.stereoWidth,
+    });
+
+    if (prevMode !== 'off' && !this.masterBypass) {
+      this._applySoundfieldVoicing(prevMode);
+      const activeSlot = this._sfActiveSlot === 0 ? this._sfSlotA : this._sfSlotB;
+      const bundle = this._buildImpulseBuffer(prevMode);
+      if (activeSlot && bundle) {
+        try { this._assignSlotBuffers(activeSlot, bundle); } catch {}
+      }
+    }
+    return {
+      decayScale: this.decayScale,
+      preDelayMs: this.preDelayMs,
+      earlyLateBalance: this.earlyLateBalance,
+      hfDamping: this.hfDamping,
+      wetMix: this.soundfieldMix,
+      stereoWidth: this.stereoWidth,
+    };
   }
 
   setRoomSize(norm) {
     const n = Number(norm);
     this.roomSize = Math.max(0, Math.min(1, Number.isFinite(n) ? n : 0.5));
+    this.decayScale = 0.65 + this.roomSize * 0.70;
     this.inlineDsp?.setRoomSize(this.roomSize);
     if (this.soundfieldMode !== 'off') {
       this._applySoundfieldVoicing(this.soundfieldMode);
-      const nextSlot = this._sfActiveSlot === 0 ? this.sfConvA : this.sfConvB;
-      const buf = this._buildImpulseBuffer(this.soundfieldMode);
-      if (nextSlot && buf) {
-        try { nextSlot.buffer = buf; } catch {}
+      const activeSlot = this._sfActiveSlot === 0 ? this._sfSlotA : this._sfSlotB;
+      const bundle = this._buildImpulseBuffer(this.soundfieldMode);
+      if (activeSlot && bundle) {
+        try { this._assignSlotBuffers(activeSlot, bundle); } catch {}
       }
     }
     return this.roomSize;
@@ -1251,6 +1638,11 @@ export class SonoraAudioEngine {
     const mode = normalizeSoundfieldMode(modeId);
     const meta = SOUNDFIELD_MODES.find((m) => m.id === mode) || SOUNDFIELD_MODES[0];
     this.soundfieldMode = mode;
+    const p = SOUNDFIELD_ACOUSTIC_PROFILES[mode];
+    if (p && mode !== 'off' && this.preDelayMs === null) {
+      this.earlyLateBalance = p.earlyLateDefault ?? this.earlyLateBalance;
+      this.hfDamping = p.hfDampingDefault ?? this.hfDamping;
+    }
     this.inlineDsp?.setSoundfield(mode);
 
     if (mode === 'off' || meta.code === 0 || this.masterBypass) {
@@ -1260,27 +1652,26 @@ export class SonoraAudioEngine {
       this._setParam(this.sfGainB.gain, 0, 0.02);
       if (this.sfConnected) {
         try { this.tapeOut.disconnect(this.sfPreDelay); } catch {}
-        try { this.sfToneLP.disconnect(this.sfWetGain); } catch {}
         this.sfConnected = false;
       }
       return this.soundfieldMode;
     }
 
-    const buf = this._buildImpulseBuffer(mode);
+    this._ensureSoundfieldLfos();
+    const bundle = this._buildImpulseBuffer(mode);
     const prevIdx = this._sfActiveSlot;
     const nextIdx = 1 - prevIdx;
     const prevGain = prevIdx === 0 ? this.sfGainA.gain : this.sfGainB.gain;
     const nextGain = nextIdx === 0 ? this.sfGainA.gain : this.sfGainB.gain;
-    const nextConv = nextIdx === 0 ? this.sfConvA : this.sfConvB;
-    if (buf && nextConv) {
-      nextConv.buffer = buf;
-      this.convolver = nextConv;
+    const nextSlot = nextIdx === 0 ? this._sfSlotA : this._sfSlotB;
+    if (bundle && nextSlot) {
+      this._assignSlotBuffers(nextSlot, bundle);
+      this.convolver = nextSlot.cLL;
     }
 
     this._applySoundfieldVoicing(mode);
     if (!this.sfConnected) {
       this.tapeOut.connect(this.sfPreDelay);
-      this.sfToneLP.connect(this.sfWetGain);
       this.sfConnected = true;
     }
 
@@ -1329,7 +1720,7 @@ export class SonoraAudioEngine {
   _applySoundfieldMix() {
     const w = this.soundfieldMix;
     const dry = Math.cos(w * Math.PI * 0.36);
-    const wet = Math.sin(w * Math.PI * 0.5) * 1.28;
+    const wet = Math.sin(w * Math.PI * 0.5) * 1.18;
     this._setParam(this.sfDryGain.gain, dry, 0.025);
     this._setParam(this.sfWetGain.gain, wet, 0.025);
   }
@@ -1369,8 +1760,9 @@ export class SonoraAudioEngine {
 
   setStereoWidth(width) {
     const n = Number(width);
-    this.stereoWidth = Math.max(0, Math.min(2, Number.isFinite(n) ? n : 1.0));
+    this.stereoWidth = Math.max(0, Math.min(1.8, Number.isFinite(n) ? n : 1.0));
     this.inlineDsp?.setStereoWidth(this.stereoWidth);
+    this._postMastering({ stereoWidth: this.stereoWidth });
     this._applyMonitorGains();
     return this.stereoWidth;
   }
@@ -1381,10 +1773,8 @@ export class SonoraAudioEngine {
       ll = 0.5; rl = 0.5; lr = 0.5; rr = 0.5;
     } else if (this.monitorMode === 'side') {
       ll = 0.5; rl = -0.5; lr = -0.5; rr = 0.5;
-    } else {
-      // Mid/Side Continuous Stereo Width Matrix:
-      // OutL = Mid + width * Side = 0.5*(1+w)*L + 0.5*(1-w)*R
-      // OutR = Mid - width * Side = 0.5*(1-w)*L + 0.5*(1+w)*R
+    } else if (!this.masteringWorkletActive) {
+      // Mid/Side Continuous Stereo Width Matrix (fallback when worklet is unavailable):
       const w = this.masterBypass ? 1.0 : this.stereoWidth;
       ll = 0.5 * (1 + w);
       rl = 0.5 * (1 - w);
@@ -1448,6 +1838,27 @@ export class SonoraAudioEngine {
     } catch {
       return [];
     }
+  }
+
+  setOutputSink(sinkId) {
+    return this.setOutputDevice(sinkId);
+  }
+
+  getMasteringState() {
+    return {
+      isoFreqs: ISO_GRAPHIC_FREQS,
+      graphicEq10: [...this.graphicEq10],
+      parametricEq4: this.parametricEq4.map((b) => ({ ...b })),
+      dbfbEnabled: this.dbfbEnabled,
+      dbfbFreq: this.dbfbFreq,
+      dbfbAmount: this.dbfbAmount,
+      dseeEnabled: this.dseeEnabled,
+      stereoWidth: this.stereoWidth,
+      limiterCeiling: this.limiterCeiling,
+      masteringWorkletActive: this.masteringWorkletActive,
+      gainReductionDb: this.masteringWorkletActive ? this._masteringWorkletGrDb : (this.limiter.reduction || 0),
+      sampleRate: this.ctx.sampleRate || 48000,
+    };
   }
 
   async setOutputDevice(sinkId) {
@@ -1733,7 +2144,6 @@ export class SonoraAudioEngine {
       noiseSuppression: false,
       autoGainControl: false,
       channelCount: 2,
-      sampleRate: 48000,
     };
     if (deviceId) strictAudio.deviceId = { exact: deviceId };
     try {
@@ -2911,7 +3321,9 @@ export class SonoraAudioEngine {
     out.tapeDrive = this.tapeDrive;
     out.delayMix = this.delayMix;
     out.limiterCeiling = this.limiterCeiling;
-    out.gainReduction = this.limiter.reduction || 0;
+    out.gainReduction = this.masteringWorkletActive
+      ? (this._masteringWorkletGrDb || 0)
+      : (this.limiter.reduction || 0);
     out.analyserTap = this.analyserTapPos;
     out.inlineDspSafe = !this.safeMonitorBlockedReason;
     out.safeMonitorBlockedReason = this.safeMonitorBlockedReason;
@@ -2923,6 +3335,7 @@ export class SonoraAudioEngine {
     out.eqAdaptiveQ = this.eqAdaptiveQ;
     out.surfPitch = this.surfPitch;
     out.workletActive = this.workletActive;
+    out.masteringWorkletActive = this.masteringWorkletActive;
     out.subFrameTransients = (this.ctx.state === 'running' && this._transientHandle?.latch)
       ? this._transientHandle.latch.consumeFrame()
       : null;

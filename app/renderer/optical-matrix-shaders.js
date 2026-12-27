@@ -136,75 +136,77 @@ vec3 surgeField(vec2 p, float t, float bass, float mid, float energy, float tran
   float split = smoothstep(0.45, 0.92, 0.5 + 0.5 * sin(t * 0.40 - 0.8));
   float sp = fft(clamp(abs(p.x) * 0.52 + 0.08, 0.02, 0.94));
 
-  // Primary vertical luminous core column, softly tapered strictly inside the dark obsidian frame
-  float sway = sin(p.y * 3.1 - t * 1.2) * 0.08 + cos(p.y * 1.7 + t * 0.75) * 0.045;
+  // Primary vertical luminous core column with multi-octave harmonic modulation
+  float sway = sin(p.y * 3.1 - t * 1.2) * 0.075 + cos(p.y * 5.8 + t * 0.95) * 0.032 + sin(p.y * 1.7 + t * 0.72) * 0.030;
   float rx = abs(p.x - sway);
-  float riseY = mix(-0.34, 0.08, cycle) + groove * 0.10;
+  float riseY = mix(-0.34, 0.08, cycle) + groove * 0.11;
   float vEnv = (1.0 - smoothstep(0.24, 0.48, abs(p.y)));
-  float colGlow = exp(-rx * rx * (6.2 - groove * 1.8 - trans * 1.2))
+  float colGlow = exp(-rx * rx * (6.8 - groove * 2.0 - trans * 1.4))
                 * (1.0 - smoothstep(riseY - 0.18, riseY + 0.46, p.y))
-                * (0.28 + 0.72 * vEnv);
+                * (0.24 + 0.76 * vEnv);
 
-  // Dual floating upper & lower pulsing harmonic orbs kept cleanly inside [-0.28, +0.26]
-  vec2 orbTop = vec2(sin(t * 0.65) * 0.11, 0.19 + sin(t * 0.95) * 0.045);
-  vec2 orbBot = vec2(-sin(t * 0.55) * 0.09, -0.22 - cos(t * 0.85) * 0.040);
+  // Dual symmetric pulsing harmonic orbs locked vertically with internal shimmer
+  vec2 orbTop = vec2(0.0, 0.19 + sin(t * 0.95) * 0.042);
+  vec2 orbBot = vec2(0.0, -0.22 - cos(t * 0.85) * 0.038);
   float dTop = length((p - orbTop) * vec2(1.18, 1.38));
   float dBot = length((p - orbBot) * vec2(1.08, 1.28));
-  float orbs = (exp(-dTop * dTop * (9.0 - mid * 2.2 - trans * 2.0))
-              + exp(-dBot * dBot * (8.0 - groove * 2.2 - trans * 1.6))) * (0.48 + split * 0.82 + trans * 0.58);
+  float orbs = (exp(-dTop * dTop * (9.5 - mid * 2.2 - trans * 2.2))
+              + exp(-dBot * dBot * (8.5 - groove * 2.4 - trans * 1.8))) * (0.50 + split * 0.85 + trans * 0.72);
 
   // Internal 3D LED node column array snapping sharply with uFastTransient
-  vec2 ledGrid = vec2(p.x * 16.0, p.y * 16.0 - t * 0.62);
+  vec2 ledGrid = vec2(p.x * 16.0, p.y * 16.0 - t * 0.65);
   vec2 lf = fract(ledGrid) - 0.5;
-  float ledNode = exp(-dot(lf, lf) * (15.5 - trans * 3.5));
-  float lum = (colGlow * (0.92 + sp * 0.68 + groove * 0.42) + orbs * (0.88 + energy * 0.45 + trans * 0.72)) * (0.66 + 0.68 * ledNode);
+  float ledNode = exp(-dot(lf, lf) * (16.5 - trans * 4.2));
+  float microRipple = 0.86 + 0.14 * sin(p.y * 28.0 - t * 2.4 + abs(p.x) * 14.0);
+  float lum = (colGlow * (0.94 + sp * 0.72 + groove * 0.50) + orbs * (0.90 + energy * 0.48 + trans * 0.85)) * (0.62 + 0.78 * ledNode) * microRipple;
 
-  vec3 deepViolet = vec3(0.18, 0.05, 0.48);
-  vec3 elecLavender = vec3(0.54, 0.30, 1.0);
-  vec3 cyanWhisper = vec3(0.28, 0.82, 1.0);
-  vec3 base = mix(deepViolet, elecLavender, smoothstep(0.08, 0.60, lum));
-  base = mix(base, cyanWhisper, smoothstep(-0.32, 0.28, -p.y) * 0.40 * (1.0 - split * 0.5));
-  return optIncandescent(base * (0.14 + lum * 1.38), lum * 0.94) * (0.20 + 0.80 * vEnv);
+  vec3 deepViolet = vec3(0.14, 0.03, 0.44);
+  vec3 elecLavender = vec3(0.56, 0.30, 1.0);
+  vec3 cyanWhisper = vec3(0.24, 0.86, 1.0);
+  vec3 base = mix(deepViolet, elecLavender, smoothstep(0.10, 0.62, lum));
+  base = mix(base, cyanWhisper, smoothstep(-0.32, 0.28, -p.y) * 0.42 * (1.0 - split * 0.45));
+  return optIncandescent(base * (0.08 + lum * 1.48), lum * 0.96) * (0.16 + 0.84 * vEnv);
 }
-void main() {
-  vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
-  vec2 p = uv + uCam * vec2(0.16, 0.11);
-  float t = uFlow * 0.86;
-  float trans = uFastTransient;
-  float groove = uPunchGroove;
-
-  // Fine frosted chamfered square diffuser matrix
+vec3 evalMonosViolet(vec2 fragCoord, float t, float trans, float groove) {
+  vec2 p = (fragCoord - 0.5 * uRes) / min(uRes.x, uRes.y);
   float density = 42.0;
   vec2 cid;
-  vec4 sq = optSquareMatrix(p * density, 0.135, cid);
+  vec4 sq = optSquareMatrix(p * density, 0.14, cid);
   vec2 cellCenter = (cid + 0.5) / density;
 
-  // Refracted cavity sample (subtle RGB dispersion across micro-lens)
-  vec2 nLens = sq.xy * (0.018 + trans * 0.008);
-  vec3 cR = surgeField(cellCenter + nLens * 1.18, t, uBass, uMid, uEnergy, trans, groove);
+  vec2 nLens = sq.xy * (0.018 + trans * 0.010);
+  vec3 cR = surgeField(cellCenter + nLens * 1.22, t, uBass, uMid, uEnergy, trans, groove);
   vec3 cG = surgeField(cellCenter + nLens * 1.00, t, uBass, uMid, uEnergy, trans, groove);
-  vec3 cB = surgeField(cellCenter + nLens * 0.82, t, uBass, uMid, uEnergy, trans, groove);
+  vec3 cB = surgeField(cellCenter + nLens * 0.78, t, uBass, uMid, uEnergy, trans, groove);
   vec3 cavityLight = vec3(cR.r, cG.g, cB.b);
 
   vec3 scatter = surgeField(p, t, uBass, uMid, uEnergy, trans, groove);
   vec3 scatterWide = 0.25 * (
-    surgeField(p + vec2(0.055, 0.0), t, uBass, uMid, uEnergy, trans, groove) +
-    surgeField(p - vec2(0.055, 0.0), t, uBass, uMid, uEnergy, trans, groove) +
-    surgeField(p + vec2(0.0, 0.055), t, uBass, uMid, uEnergy, trans, groove) +
-    surgeField(p - vec2(0.0, 0.055), t, uBass, uMid, uEnergy, trans, groove)
+    surgeField(p + vec2(0.052, 0.0), t, uBass, uMid, uEnergy, trans, groove) +
+    surgeField(p - vec2(0.052, 0.0), t, uBass, uMid, uEnergy, trans, groove) +
+    surgeField(p + vec2(0.0, 0.052), t, uBass, uMid, uEnergy, trans, groove) +
+    surgeField(p - vec2(0.0, 0.052), t, uBass, uMid, uEnergy, trans, groove)
   );
 
-  float lensFocus = 0.68 + (0.56 + trans * 0.34) * exp(-dot(sq.xy, sq.xy) * 10.0);
-  // Deep smoked obsidian glass frame so glowing violet core pops crisply with zero top-edge wash
-  vec3 wallCol = vec3(0.014, 0.008, 0.032) + scatterWide * 0.36;
-  vec3 col = mix(wallCol, cavityLight * lensFocus + scatter * 0.24, sq.z);
-  col += (vec3(0.62, 0.48, 1.0) * scatterWide + 0.010) * sq.w * 0.30;
-
-  float edgeAtten = optGlassFrameFade();
-  col *= edgeAtten;
-  col += vec3(0.016, 0.009, 0.038) * (0.45 + 0.55 * (1.0 - smoothstep(0.10, 0.95, length(uv))));
+  float lensFocus = 0.64 + (0.64 + trans * 0.42) * exp(-dot(sq.xy, sq.xy) * 10.5);
+  vec3 wallCol = vec3(0.004, 0.002, 0.011) + scatterWide * 0.28;
+  vec3 col = mix(wallCol, cavityLight * lensFocus + scatter * 0.22, sq.z);
+  col += (vec3(0.66, 0.50, 1.0) * scatterWide + 0.004) * sq.w * (0.30 + trans * 0.16);
+  return col * optGlassFrameFade();
+}
+void main() {
+  vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
+  float t = uFlow * 0.86;
+  float trans = uFastTransient;
+  float groove = uPunchGroove;
+  vec3 col = 0.25 * (
+    evalMonosViolet(gl_FragCoord.xy + vec2(-0.125, -0.375), t, trans, groove) +
+    evalMonosViolet(gl_FragCoord.xy + vec2( 0.375, -0.125), t, trans, groove) +
+    evalMonosViolet(gl_FragCoord.xy + vec2(-0.375,  0.125), t, trans, groove) +
+    evalMonosViolet(gl_FragCoord.xy + vec2( 0.125,  0.375), t, trans, groove)
+  );
   col = optEqOverlay(uv, col, vec3(0.68, 0.48, 1.0));
-  col *= 1.0 - 0.20 * dot(uv * vec2(0.7, 0.92), uv * vec2(0.7, 0.92));
+  col *= 1.0 - 0.24 * dot(uv * vec2(0.7, 0.92), uv * vec2(0.7, 0.92));
   gl_FragColor = optFinish(col);
 }
 `,
@@ -216,9 +218,9 @@ vec3 dichroicRibbon(vec2 p, float t, float trans, float groove) {
   // Smooth vertical containment keeps luminous folds floating inside obsidian glass (zero top/bottom edge blowout!)
   float vEnv = (1.0 - smoothstep(0.24, 0.48, abs(p.y)));
   // Dual intertwining 3D sinuous S-curve sculpted ribbons
-  float w1 = sin(p.y * 5.2 - t * 1.12 + sin(p.y * 2.1 + t * 0.58) * 0.8) * (0.21 + groove * 0.08);
-  float w2 = sin(p.y * 4.4 + t * 0.92 + 2.1) * (0.22 + uMid * 0.07 + trans * 0.05);
-  float w3 = cos(p.y * 6.5 - t * 0.78) * 0.12;
+  float w1 = sin(p.y * 5.2 - t * 1.12 + sin(p.y * 2.1 + t * 0.58) * 0.8) * (0.21 + groove * 0.09) + sin(p.y * 11.4 - t * 1.8) * 0.018;
+  float w2 = sin(p.y * 4.4 + t * 0.92 + 2.1) * (0.22 + uMid * 0.08 + trans * 0.06) + cos(p.y * 9.8 + t * 1.5) * 0.016;
+  float w3 = cos(p.y * 6.5 - t * 0.78) * 0.12 + sin(p.y * 13.0 - t * 1.4) * 0.014;
 
   float thick1 = 0.095 + 0.055 * sin(p.y * 3.8 + t * 0.9) + sp * 0.035 + groove * 0.025;
   float thick2 = 0.088 + 0.052 * cos(p.y * 3.2 - t * 0.75) + trans * 0.032;
@@ -247,38 +249,42 @@ vec3 dichroicRibbon(vec2 p, float t, float trans, float groove) {
   float lum = dot(sum, vec3(0.3, 0.5, 0.2));
   return optIncandescent(sum, lum * 0.78);
 }
-void main() {
-  vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
-  vec2 p = uv + uCam * vec2(0.14, 0.10);
-  float t = uFlow * 0.82;
-  float trans = uFastTransient;
-  float groove = uPunchGroove;
-
-  // Ultra-fine diagonal micro-dimple lenticular bead diffuser
+vec3 evalPrismaticDichroic(vec2 fragCoord, float t, float trans, float groove) {
+  vec2 p = (fragCoord - 0.5 * uRes) / min(uRes.x, uRes.y);
   float scale = 58.0;
   vec2 bid;
   vec4 bd = optMicroBeads(p * scale, bid);
   vec2 cellP = (bid + vec2(0.5 - mod(bid.y, 2.0) * 0.5, 0.5)) / vec2(scale, scale * 1.1547);
 
-  vec2 refractOff = bd.xy * (0.042 + trans * 0.016);
-  vec3 rC = dichroicRibbon(cellP + refractOff * 1.25, t, trans, groove);
+  vec2 refractOff = bd.xy * (0.044 + trans * 0.020);
+  vec3 rC = dichroicRibbon(cellP + refractOff * 1.28, t, trans, groove);
   vec3 gC = dichroicRibbon(cellP + refractOff * 1.00, t, trans, groove);
-  vec3 bC = dichroicRibbon(cellP + refractOff * 0.75, t, trans, groove);
+  vec3 bC = dichroicRibbon(cellP + refractOff * 0.72, t, trans, groove);
   vec3 lensCol = vec3(rC.r, gC.g, bC.b);
 
-  vec3 sub = dichroicRibbon(p, t, trans, groove) * 0.32;
-  float domeShade = 0.46 + 0.74 * bd.z;
-  float spec = pow(max(1e-5, dot(normalize(vec3(bd.xy * 2.2, bd.z + 0.35)), normalize(vec3(-0.35, 0.55, 0.76)))), 16.0);
+  vec3 sub = dichroicRibbon(p, t, trans, groove) * 0.28;
+  float domeShade = 0.44 + 0.80 * bd.z;
+  float spec = pow(max(1e-5, dot(normalize(vec3(bd.xy * 2.2, bd.z + 0.35)), normalize(vec3(-0.35, 0.55, 0.76)))), 18.0);
 
-  // Dark obsidian substrate gives razor-sharp luminous ribbon separation
-  vec3 baseSubstrate = vec3(0.012, 0.010, 0.020);
-  vec3 col = baseSubstrate + (sub + lensCol * domeShade * (0.74 + 0.44 * (1.0 - bd.w)));
-  col += (lensCol + vec3(0.14, 0.12, 0.18)) * spec * (0.30 + trans * 0.24);
-  col *= 0.86 + 0.18 * bd.z;
-  col *= optGlassFrameFade();
-
+  vec3 baseSubstrate = vec3(0.003, 0.002, 0.006);
+  vec3 col = baseSubstrate + (sub + lensCol * domeShade * (0.78 + 0.44 * (1.0 - bd.w)));
+  col += (lensCol + vec3(0.10, 0.09, 0.14)) * spec * (0.34 + trans * 0.36 + groove * 0.18);
+  col *= 0.84 + 0.22 * bd.z;
+  return col * optGlassFrameFade();
+}
+void main() {
+  vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
+  float t = uFlow * 0.82;
+  float trans = uFastTransient;
+  float groove = uPunchGroove;
+  vec3 col = 0.25 * (
+    evalPrismaticDichroic(gl_FragCoord.xy + vec2(-0.125, -0.375), t, trans, groove) +
+    evalPrismaticDichroic(gl_FragCoord.xy + vec2( 0.375, -0.125), t, trans, groove) +
+    evalPrismaticDichroic(gl_FragCoord.xy + vec2(-0.375,  0.125), t, trans, groove) +
+    evalPrismaticDichroic(gl_FragCoord.xy + vec2( 0.125,  0.375), t, trans, groove)
+  );
   col = optEqOverlay(uv, col, vec3(1.0, 0.38, 0.78));
-  col *= 1.0 - 0.18 * dot(uv * vec2(0.68, 0.90), uv * vec2(0.68, 0.90));
+  col *= 1.0 - 0.22 * dot(uv * vec2(0.68, 0.90), uv * vec2(0.68, 0.90));
   gl_FragColor = optFinish(col);
 }
 `,
@@ -307,36 +313,43 @@ vec3 orchidInternal(vec2 p, float t, float trans, float groove) {
   c = mix(c, softLilac, smoothstep(0.60, 1.18, intensity));
   return optIncandescent(c * (0.10 + intensity * 1.45), intensity * 0.86);
 }
+vec3 evalOrchidCascade(vec2 fragCoord, float t, float trans, float groove) {
+  vec2 p = (fragCoord - 0.5 * uRes) / min(uRes.x, uRes.y);
+  float d1 = 44.0;
+  vec2 id1;
+  vec4 sq1 = optSquareMatrix(p * d1, 0.16, id1);
+  vec2 c1 = (id1 + 0.5) / d1;
+
+  // Stationary deep parallax layer (zero lateral sin sway or uCam pan)
+  vec2 pDeep = p * 0.92;
+  vec2 id2;
+  vec4 sq2 = optSquareMatrix(pDeep * 32.0, 0.18, id2);
+
+  vec3 lightNear = orchidInternal(c1 + sq1.xy * 0.015, t, trans, groove);
+  vec3 lightDeep = orchidInternal((id2 + 0.5) / 32.0, t * 0.92, trans, groove) * (0.64 + 0.48 * sq2.z);
+  vec3 milky = orchidInternal(p, t, trans, groove);
+
+  float cellSpot = 0.52 + (0.76 + trans * 0.42 + groove * 0.18) * exp(-dot(sq1.xy, sq1.xy) * 11.0);
+  vec3 inner = lightNear * 0.88 + lightDeep * 0.44 + milky * 0.18;
+  vec3 wall = vec3(0.003, 0.001, 0.006) + milky * 0.09;
+
+  vec3 col = mix(wall, inner * cellSpot, sq1.z);
+  col += (vec3(1.0, 0.56, 0.94) * milky + 0.002) * sq1.w * (0.26 + trans * 0.14);
+  return col * optGlassFrameFade();
+}
 void main() {
   vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
-  vec2 p = uv + uCam * vec2(0.18, 0.13);
   float t = uFlow * 0.88;
   float trans = uFastTransient;
   float groove = uPunchGroove;
-
-  float d1 = 44.0;
-  vec2 id1;
-  vec4 sq1 = optSquareMatrix(p * d1, 0.155, id1);
-  vec2 c1 = (id1 + 0.5) / d1;
-
-  vec2 pDeep = p * 0.92 + uCam * vec2(-0.045, -0.035) + vec2(sin(t * 0.25) * 0.012, 0.0);
-  vec2 id2;
-  vec4 sq2 = optSquareMatrix(pDeep * 32.0, 0.175, id2);
-
-  vec3 lightNear = orchidInternal(c1 + sq1.xy * 0.014, t, trans, groove);
-  vec3 lightDeep = orchidInternal((id2 + 0.5) / 32.0, t * 0.92, trans, groove) * (0.62 + 0.48 * sq2.z);
-  vec3 milky = orchidInternal(p, t, trans, groove);
-
-  float cellSpot = 0.56 + (0.68 + trans * 0.30) * exp(-dot(sq1.xy, sq1.xy) * 10.5);
-  vec3 inner = lightNear * 0.84 + lightDeep * 0.42 + milky * 0.18;
-  vec3 wall = vec3(0.012, 0.005, 0.018) + milky * 0.12;
-
-  vec3 col = mix(wall, inner * cellSpot, sq1.z);
-  col += (vec3(1.0, 0.56, 0.94) * milky + 0.005) * sq1.w * 0.24;
-  col *= optGlassFrameFade();
-
+  vec3 col = 0.25 * (
+    evalOrchidCascade(gl_FragCoord.xy + vec2(-0.125, -0.375), t, trans, groove) +
+    evalOrchidCascade(gl_FragCoord.xy + vec2( 0.375, -0.125), t, trans, groove) +
+    evalOrchidCascade(gl_FragCoord.xy + vec2(-0.375,  0.125), t, trans, groove) +
+    evalOrchidCascade(gl_FragCoord.xy + vec2( 0.125,  0.375), t, trans, groove)
+  );
   col = optEqOverlay(uv, col, vec3(1.0, 0.35, 0.88));
-  col *= 1.0 - 0.16 * dot(uv * vec2(0.7, 0.88), uv * vec2(0.7, 0.88));
+  col *= 1.0 - 0.20 * dot(uv * vec2(0.7, 0.88), uv * vec2(0.7, 0.88));
   gl_FragColor = optFinish(col);
 }
 `,
@@ -366,102 +379,45 @@ vec3 cyanCore(vec2 p, float t, float trans, float groove) {
   c = mix(c, glacierIce, smoothstep(0.58, 1.18, lum));
   return optIncandescent(c * (0.08 + lum * 1.48), lum * 0.85);
 }
-void main() {
-  vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
-  vec2 p = uv + uCam * vec2(0.18, 0.14);
-  float t = uFlow * 0.84;
-  float trans = uFastTransient;
-  float groove = uPunchGroove;
-
+vec3 evalGlacialCyan(vec2 fragCoord, float t, float trans, float groove) {
+  vec2 p = (fragCoord - 0.5 * uRes) / min(uRes.x, uRes.y);
   float dens = 40.0;
   vec2 cid;
-  vec4 sq = optSquareMatrix(p * dens, 0.155, cid);
+  vec4 sq = optSquareMatrix(p * dens, 0.16, cid);
   vec2 cc = (cid + 0.5) / dens;
 
-  vec2 pBack = p * 0.91 - uCam * vec2(0.05, 0.04);
+  vec2 pBack = p * 0.91;
   vec2 bid;
   vec4 sqBack = optSquareMatrix(pBack * 26.0, 0.18, bid);
 
-  vec2 off = sq.xy * (0.015 + trans * 0.006);
-  vec3 cR = cyanCore(cc + off * 1.2, t, trans, groove);
+  vec2 off = sq.xy * (0.016 + trans * 0.008);
+  vec3 cR = cyanCore(cc + off * 1.24, t, trans, groove);
   vec3 cG = cyanCore(cc + off, t, trans, groove);
-  vec3 cB = cyanCore(cc + off * 0.8, t, trans, groove);
+  vec3 cB = cyanCore(cc + off * 0.76, t, trans, groove);
   vec3 cellCol = vec3(cR.r, cG.g, cB.b);
 
-  vec3 deepCol = cyanCore((bid + 0.5) / 26.0, t, trans, groove) * (0.58 + 0.48 * sqBack.z);
+  vec3 deepCol = cyanCore((bid + 0.5) / 26.0, t, trans, groove) * (0.60 + 0.48 * sqBack.z);
   vec3 frostBloom = cyanCore(p, t, trans, groove);
 
-  float spot = 0.58 + (0.68 + trans * 0.32) * exp(-dot(sq.xy, sq.xy) * 10.0);
-  vec3 wall = vec3(0.003, 0.012, 0.022) + frostBloom * 0.12;
-  vec3 col = mix(wall, (cellCol * 0.86 + deepCol * 0.42 + frostBloom * 0.18) * spot, sq.z);
-  col += (vec3(0.32, 0.86, 1.0) * frostBloom + 0.005) * sq.w * 0.24;
-  col *= optGlassFrameFade();
-
-  col = optEqOverlay(uv, col, vec3(0.25, 0.96, 1.0));
-  col *= 1.0 - 0.15 * dot(uv * vec2(0.68, 0.88), uv * vec2(0.68, 0.88));
-  gl_FragColor = optFinish(col);
-}
-`,
-
-    // 5. Emerald Honeycomb · Macro Dimple (Ref: 00:08-00:11 right lamp + full-screen 3D embossed hex micro-dome array!)
-    optEmeraldHoneycomb3d: H + `
-vec3 emeraldWave(vec2 p, float t, float trans, float groove) {
-  float sp = fft(clamp(p.y * 0.5 + 0.5, 0.03, 0.94));
-  float s1 = sin(p.y * 4.8 - t * 1.02) * (0.22 + groove * 0.09);
-  float s2 = cos(p.y * 3.6 + t * 0.78) * (0.26 + uMid * 0.06 + trans * 0.04);
-  float pinch = 0.105 + 0.065 * sin(p.y * 3.2 - t * 1.15) + sp * 0.045 + trans * 0.025;
-
-  float d1 = abs(p.x - s1) / max(0.035, pinch);
-  float d2 = abs(p.x - s2) / max(0.045, pinch * 1.25);
-  float lobeA = exp(-d1 * d1 * 1.95);
-  float lobeB = exp(-d2 * d2 * 2.35);
-
-  float caustic = 0.5 + 0.5 * sin((p.x - s1) * 12.0 + p.y * 5.0 - t * 1.75);
-  float lum = lobeA * (0.90 + 0.48 * caustic + groove * 0.52 + trans * 0.55) + lobeB * (0.65 + uHigh * 0.40 + trans * 0.45);
-
-  vec3 abyssTeal = vec3(0.010, 0.10, 0.13);
-  vec3 jadeGreen = vec3(0.05, 0.70, 0.54);
-  vec3 electricMint = vec3(0.46, 1.0, 0.78);
-  vec3 c = mix(abyssTeal, jadeGreen, smoothstep(0.04, 0.56, lum));
-  c = mix(c, electricMint, smoothstep(0.52, 1.12, lum));
-  return optIncandescent(c * (0.28 + lum * 1.22), lum * 0.90);
+  float spot = 0.54 + (0.76 + trans * 0.42 + groove * 0.20) * exp(-dot(sq.xy, sq.xy) * 10.5);
+  vec3 wall = vec3(0.001, 0.004, 0.008) + frostBloom * 0.09;
+  vec3 col = mix(wall, (cellCol * 0.90 + deepCol * 0.44 + frostBloom * 0.18) * spot, sq.z);
+  col += (vec3(0.32, 0.88, 1.0) * frostBloom + 0.002) * sq.w * (0.26 + trans * 0.15);
+  return col * optGlassFrameFade();
 }
 void main() {
   vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
-  vec2 p = uv + uCam * vec2(0.18, 0.14);
-  float t = uFlow * 0.80;
+  float t = uFlow * 0.84;
   float trans = uFastTransient;
   float groove = uPunchGroove;
-
-  float hexScale = 24.0;
-  vec2 hid;
-  vec4 hx = optHexGrid(p * hexScale, hid);
-  vec2 cellP = hid / hexScale;
-
-  float r = clamp(hx.w * 2.0, 0.0, 1.0);
-  float domeZ = sqrt(max(0.05, 1.0 - r * r * 0.85));
-  vec3 nHex = normalize(vec3(hx.xy * 2.4, domeZ));
-  vec3 lightDir1 = normalize(vec3(-0.48, 0.58, 0.66));
-  vec3 lightDir2 = normalize(vec3(0.55, -0.35, 0.75));
-  float spec1 = pow(max(1e-5, dot(nHex, lightDir1)), 18.0);
-  float spec2 = pow(max(1e-5, dot(nHex, lightDir2)), 10.0);
-  float ridgeRim = 1.0 - smoothstep(0.0, 0.12, hx.z);
-
-  vec2 refr = hx.xy * (0.055 + trans * 0.018);
-  vec3 cR = emeraldWave(cellP + refr * 1.22, t, trans, groove);
-  vec3 cG = emeraldWave(cellP + refr * 1.00, t, trans, groove);
-  vec3 cB = emeraldWave(cellP + refr * 0.78, t, trans, groove);
-  vec3 refrLight = vec3(cR.r, cG.g, cB.b);
-  vec3 subLight = emeraldWave(p, t, trans, groove);
-
-  float cavityShade = 0.42 + 0.78 * (1.0 - smoothstep(0.15, 0.95, r));
-  vec3 substrate = vec3(0.010, 0.044, 0.058) * (0.65 + 0.65 * ridgeRim);
-  vec3 col = substrate + refrLight * cavityShade * 0.88 + subLight * 0.22;
-  col += (vec3(0.32, 0.88, 0.84) * (0.28 + subLight * 0.85)) * (spec1 * (0.62 + trans * 0.35) + spec2 * 0.24 + ridgeRim * 0.26);
-  col *= optGlassFrameFade();
-
-  col = optEqOverlay(uv, col, vec3(0.32, 1.0, 0.72));
-  col *= 1.0 - 0.16 * dot(uv * vec2(0.7, 0.88), uv * vec2(0.7, 0.88));
+  vec3 col = 0.25 * (
+    evalGlacialCyan(gl_FragCoord.xy + vec2(-0.125, -0.375), t, trans, groove) +
+    evalGlacialCyan(gl_FragCoord.xy + vec2( 0.375, -0.125), t, trans, groove) +
+    evalGlacialCyan(gl_FragCoord.xy + vec2(-0.375,  0.125), t, trans, groove) +
+    evalGlacialCyan(gl_FragCoord.xy + vec2( 0.125,  0.375), t, trans, groove)
+  );
+  col = optEqOverlay(uv, col, vec3(0.25, 0.96, 1.0));
+  col *= 1.0 - 0.19 * dot(uv * vec2(0.68, 0.88), uv * vec2(0.68, 0.88));
   gl_FragColor = optFinish(col);
 }
 `,
@@ -630,122 +586,57 @@ void main() {
 
     // 9. Moire Lattice · Dual-Plane Matrix (Counter-rotating 3D optical dot-matrix planes creating hypnotic moire blooms)
     optMoireLattice3d: H + `
-void main() {
-  vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
-  vec2 p = uv + uCam * vec2(0.18, 0.14);
-  float t = uFlow * 0.72;
-  float trans = uFastTransient;
-  float groove = uPunchGroove;
-
-  // Two slightly angled, depth-separated square optical lattices producing crisp physical moire waves
-  float a1 = (0.055 + groove * 0.018) * sin(t * 0.36) + uCam.x * 0.08;
-  float a2 = -(0.075 + trans * 0.022) * cos(t * 0.30) - uCam.x * 0.06;
+vec3 evalMoireLattice(vec2 fragCoord, float t, float trans, float groove) {
+  vec2 p = (fragCoord - 0.5 * uRes) / min(uRes.x, uRes.y);
+  // Concentric stationary counter-rotating optical lattices (zero lateral panning or uCam drift)
+  float a1 = (0.062 + groove * 0.020) * sin(t * 0.36);
+  float a2 = -(0.082 + trans * 0.024) * cos(t * 0.30);
   vec2 p1 = rot2(a1) * p;
-  vec2 p2 = rot2(a2) * (p * (0.945 - groove * 0.012) + vec2(sin(t * 0.24), cos(t * 0.21)) * 0.04);
+  vec2 p2 = rot2(a2) * (p * (0.942 - groove * 0.012));
 
   vec2 id1, id2;
-  vec4 sq1 = optSquareMatrix(p1 * 38.0, 0.17, id1);
-  vec4 sq2 = optSquareMatrix(p2 * 38.0, 0.17, id2);
+  vec4 sq1 = optSquareMatrix(p1 * 38.0, 0.175, id1);
+  vec4 sq2 = optSquareMatrix(p2 * 38.0, 0.175, id2);
 
   float aligned = sq1.z * sq2.z;
   float rMoire = length(p);
   float sp = fft(clamp(rMoire * 0.65, 0.03, 0.94));
   float angM = rMoire > 0.001 ? atan(p.y, p.x) : 0.0;
-  float wave = 0.50 + 0.50 * sin(rMoire * 6.8 - t * 1.65 + angM * 2.0);
-  float waveBand = pow(max(1e-5, wave), 1.65);
+  float wave = 0.50 + 0.50 * sin(rMoire * 7.2 - t * 1.65 + angM * 2.0 + sin(rMoire * 14.0 + t * 0.9) * 0.35);
+  float waveBand = pow(max(1e-5, wave), 1.80);
   float rippleR = fract(uTime * 0.55) * 1.15;
-  float ripWave = exp(-pow((rMoire - rippleR) * 10.0, 2.0)) * (1.0 - smoothstep(0.10, 1.15, rippleR));
-  float burst = ripWave * (trans * 1.45 + groove * 0.65);
-  float radial = exp(-dot(p, p) * 1.18);
+  float ripWave = exp(-pow((rMoire - rippleR) * 11.0, 2.0)) * (1.0 - smoothstep(0.10, 1.15, rippleR));
+  float burst = ripWave * (trans * 1.65 + groove * 0.78);
+  float radial = exp(-dot(p, p) * 1.24);
 
-  vec3 cobalt = vec3(0.05, 0.24, 0.90);
-  vec3 periwinkle = vec3(0.56, 0.44, 1.0);
-  vec3 pearlCyan = vec3(0.42, 0.94, 1.0);
+  vec3 cobalt = vec3(0.04, 0.22, 0.92);
+  vec3 periwinkle = vec3(0.56, 0.42, 1.0);
+  vec3 pearlCyan = vec3(0.42, 0.96, 1.0);
   vec3 tint = mix(cobalt, periwinkle, 0.5 + 0.5 * sin(p.x * 2.5 - p.y * 2.1 + t * 0.65));
-  tint = mix(tint, pearlCyan, smoothstep(0.38, 0.96, waveBand + burst * 0.45));
+  tint = mix(tint, pearlCyan, smoothstep(0.36, 0.95, waveBand + burst * 0.48));
 
-  float lum = (0.08 + radial * 0.82) * (0.12 + waveBand * 0.96 + burst * 0.90)
-            * (0.14 + aligned * (1.28 + groove * 0.82 + trans * 1.28 + sp * 0.55));
-  vec3 frostedBase = vec3(0.004, 0.006, 0.018) + tint * (0.018 + radial * 0.055) * sq2.z * waveBand;
-  vec3 cellGlow = optIncandescent(tint * (0.16 + lum * 1.48), lum * 0.84);
+  float lum = (0.06 + radial * 0.86) * (0.10 + waveBand * 1.02 + burst * 0.96)
+            * (0.12 + aligned * (1.38 + groove * 0.92 + trans * 1.45 + sp * 0.60));
+  vec3 frostedBase = vec3(0.0015, 0.0025, 0.0075) + tint * (0.012 + radial * 0.042) * sq2.z * waveBand;
+  vec3 cellGlow = optIncandescent(tint * (0.12 + lum * 1.56), lum * 0.88);
   vec3 col = mix(frostedBase, cellGlow, sq1.z * (0.28 + 0.72 * sq2.z));
-  col += tint * (sq1.w * (0.10 + trans * 0.36 + groove * 0.18) + sq2.w * (0.06 + trans * 0.18))
-       * (0.15 + radial * 0.65) * (0.18 + 0.82 * waveBand + burst * 0.70);
-  col *= optGlassFrameFade();
-
-  col = optEqOverlay(uv, col, vec3(0.56, 0.74, 1.0));
-  col *= 1.0 - 0.18 * dot(uv * vec2(0.7, 0.88), uv * vec2(0.7, 0.88));
-  gl_FragColor = optFinish(col);
+  col += tint * (sq1.w * (0.10 + trans * 0.42 + groove * 0.22) + sq2.w * (0.06 + trans * 0.22))
+       * (0.14 + radial * 0.68) * (0.18 + 0.82 * waveBand + burst * 0.78);
+  return col * optGlassFrameFade();
 }
-`,
-
-    // 10. Polar Aperture · Concentric Dot-Matrix — Seam-free polar lattice with smooth iris cap & transient ripples
-    optPolarRadialMatrix3d: H + `
 void main() {
   vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
-  vec2 p = uv + uCam * vec2(0.16, 0.14);
-  float t = uFlow * 0.86;
+  float t = uFlow * 0.72;
   float trans = uFastTransient;
   float groove = uPunchGroove;
-
-  float r = length(p);
-  float safeR = max(0.001, r);
-  vec2 dir = p / safeR;
-  float ang = atan(dir.y, dir.x); // safe non-singular unit vector
-
-  // Concentric radial rings with integer sector counts & seamless periodic phase (zero atan seam!)
-  float ringFreq = 26.0;
-  float rScaled = r * ringFreq;
-  float ringIdx = floor(rScaled);
-  float rf = fract(rScaled) - 0.5;
-  float sectors = max(8.0, floor(6.2831853 * (ringIdx + 1.5) * 0.82 + 0.5));
-  float spin = t * 0.12 + sin(t * 0.30 + ringIdx * 0.22) * (0.04 + groove * 0.015);
-  float uAng = fract((ang + 3.14159265) / 6.2831853 + spin);
-  float aNorm = uAng * sectors;
-  float af = fract(aNorm) - 0.5;
-
-  // Derivative-softened chamfered polar optical cell aperture (zero seam, zero pinch aliasing!)
-  float px = 2.0 / max(240.0, min(uRes.x, uRes.y));
-  float dR = optAaDeriv(rScaled, ringFreq * px);
-  vec2 ap = abs(vec2(af, rf));
-  float sd = max(ap.x, ap.y) - 0.31;
-  float aa = max(0.045, dR * 1.15);
-  float cavity = 1.0 - smoothstep(-aa, aa, sd);
-  float bevel = exp(-abs(sd) * 30.0);
-
-  // Smooth non-singular central iris dome hides ringIdx == 0 polar pinch cleanly
-  float centerMask = smoothstep(0.032, 0.088, r);
-  float irisCap = 1.0 - smoothstep(0.025, 0.068, r);
-
-  float sp = fft(clamp(r * 0.92, 0.02, 0.95));
-  float ripple = pow(max(1e-5, 0.5 + 0.5 * sin(r * 14.5 - t * 2.8 + sin(ang * 3.0 + t * 0.75) * 0.8)), 2.2);
-  float spiral = pow(max(1e-5, 0.5 + 0.5 * cos(ang * 4.0 - r * 7.2 + t * 1.25)), 2.0);
-  float shockR = fract(uTime * 0.65) * 0.92;
-  float shockWave = exp(-abs(r - shockR) * 24.0) * (1.0 - smoothstep(0.08, 0.92, shockR)) * (trans * 1.55 + groove * 0.60);
-  float outerFade = 1.0 - smoothstep(0.42, 0.98, r);
-  float coreBloom = exp(-r * r * 5.2);
-
-  float lum = (0.02 + coreBloom * 0.72 + ripple * 0.68 * (0.28 + 0.72 * outerFade) + spiral * 0.34 * outerFade + shockWave * 1.25)
-            * (0.48 + sp * 0.88 + groove * 0.56 + trans * 0.58);
-  vec3 cCyan = vec3(0.06, 0.88, 1.0);
-  vec3 cViolet = vec3(0.56, 0.24, 1.0);
-  vec3 cRose = vec3(1.0, 0.24, 0.68);
-  vec3 tint = mix(cViolet, cCyan, 0.5 + 0.5 * sin(r * 4.2 - t * 0.95));
-  tint = mix(tint, cRose, smoothstep(0.45, 0.95, spiral) * 0.65);
-
-  float spot = 0.28 + (0.86 + trans * 0.36) * exp(-(af * af + rf * rf) * 14.0);
-  vec3 wall = vec3(0.004, 0.005, 0.014) + tint * lum * 0.04;
-  vec3 cellCol = mix(wall, optIncandescent(tint * (0.04 + lum * 1.18), lum * 0.82) * spot, cavity);
-  cellCol += tint * bevel * (0.08 + lum * 0.16);
-
-  // Clean luminous center optical jewel replacing pinched center triangles
-  vec3 irisCol = optIncandescent(mix(cCyan, vec3(0.92, 0.86, 1.0), 0.55) * (0.68 + groove * 0.55 + trans * 0.85), 0.72 + trans * 0.42);
-  vec3 col = mix(irisCol * (0.42 + 0.48 * exp(-r * 28.0)), cellCol, centerMask);
-  col = mix(col, irisCol, irisCap * 0.52);
-  col *= optGlassFrameFade();
-
-  col = optEqOverlay(uv, col, vec3(0.48, 0.85, 1.0));
-  col *= 1.0 - 0.18 * dot(uv * vec2(0.7, 0.88), uv * vec2(0.7, 0.88));
+  vec3 col = 0.25 * (
+    evalMoireLattice(gl_FragCoord.xy + vec2(-0.125, -0.375), t, trans, groove) +
+    evalMoireLattice(gl_FragCoord.xy + vec2( 0.375, -0.125), t, trans, groove) +
+    evalMoireLattice(gl_FragCoord.xy + vec2(-0.375,  0.125), t, trans, groove) +
+    evalMoireLattice(gl_FragCoord.xy + vec2( 0.125,  0.375), t, trans, groove)
+  );
+  col = optEqOverlay(uv, col, vec3(0.56, 0.74, 1.0));
+  col *= 1.0 - 0.22 * dot(uv * vec2(0.7, 0.88), uv * vec2(0.7, 0.88));
   gl_FragColor = optFinish(col);
 }
 `,
@@ -1026,31 +917,37 @@ vec3 cascadeField(vec2 p, float t, float trans, float groove) {
   vec3 sum = col1 * (tail1 * (0.95 + sp * 0.92 + groove * 0.45) + head1 * (1.38 + groove * 0.55 + trans * 1.15))
            + col2 * (tail2 * (0.85 + uHigh * 0.55 + trans * 0.75));
   float lum = dot(sum, vec3(0.3, 0.5, 0.2));
-  return vec3(0.012, 0.008, 0.032) + optIncandescent(sum, lum * 0.86);
+  return vec3(0.002, 0.001, 0.006) + optIncandescent(sum * 1.08, lum * 0.88);
 }
-void main() {
-  vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
-  vec2 p = uv + uCam * vec2(0.16, 0.12);
-  float t = uFlow * 0.82;
-  float trans = uFastTransient;
-  float groove = uPunchGroove;
-
+vec3 evalPhosphorCascade(vec2 fragCoord, float t, float trans, float groove) {
+  vec2 p = (fragCoord - 0.5 * uRes) / min(uRes.x, uRes.y);
   float dens = 44.0;
   vec2 cid;
-  vec4 sq = optSquareMatrix(p * dens, 0.135, cid);
+  vec4 sq = optSquareMatrix(p * dens, 0.145, cid);
   vec2 cc = (cid + 0.5) / dens;
 
   vec3 cellCol = cascadeField(cc, t, trans, groove);
-  vec3 bloom = 0.5 * (cascadeField(p + vec2(0.035, 0.0), t, trans, groove) + cascadeField(p - vec2(0.035, 0.0), t, trans, groove));
+  vec3 bloom = 0.5 * (cascadeField(p + vec2(0.032, 0.0), t, trans, groove) + cascadeField(p - vec2(0.032, 0.0), t, trans, groove));
 
-  float spot = 0.70 + (0.54 + trans * 0.32) * exp(-dot(sq.xy, sq.xy) * 10.5);
-  vec3 wall = vec3(0.018, 0.010, 0.044) + bloom * 0.40;
-  vec3 col = mix(wall, (cellCol * 0.82 + bloom * 0.24) * spot, sq.z);
-  col += (bloom + 0.02) * sq.w * 0.30;
-  col *= optGlassFrameFade();
-
+  float spot = 0.64 + (0.64 + trans * 0.44 + groove * 0.22) * exp(-dot(sq.xy, sq.xy) * 11.0);
+  vec3 wall = vec3(0.004, 0.002, 0.010) + bloom * 0.26;
+  vec3 col = mix(wall, (cellCol * 0.90 + bloom * 0.22) * spot, sq.z);
+  col += (bloom + 0.006) * sq.w * (0.30 + trans * 0.16);
+  return col * optGlassFrameFade();
+}
+void main() {
+  vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
+  float t = uFlow * 0.82;
+  float trans = uFastTransient;
+  float groove = uPunchGroove;
+  vec3 col = 0.25 * (
+    evalPhosphorCascade(gl_FragCoord.xy + vec2(-0.125, -0.375), t, trans, groove) +
+    evalPhosphorCascade(gl_FragCoord.xy + vec2( 0.375, -0.125), t, trans, groove) +
+    evalPhosphorCascade(gl_FragCoord.xy + vec2(-0.375,  0.125), t, trans, groove) +
+    evalPhosphorCascade(gl_FragCoord.xy + vec2( 0.125,  0.375), t, trans, groove)
+  );
   col = optEqOverlay(uv, col, vec3(0.85, 0.36, 1.0));
-  col *= 1.0 - 0.16 * dot(uv * vec2(0.7, 0.88), uv * vec2(0.7, 0.88));
+  col *= 1.0 - 0.20 * dot(uv * vec2(0.7, 0.88), uv * vec2(0.7, 0.88));
   gl_FragColor = optFinish(col);
 }
 `,
@@ -1059,9 +956,9 @@ void main() {
     optDichroicDiamond3d: H + `
 vec3 sunsetWave(vec2 p, float t, float trans, float groove) {
   float sp = fft(clamp(p.x * 0.5 + 0.5, 0.02, 0.94));
-  float w1 = sin(p.x * 3.8 + p.y * 2.6 - t * 1.02);
-  float w2 = cos(p.x * 2.4 - p.y * 3.9 + t * 0.84);
-  float field = 0.5 + 0.5 * sin((w1 + w2) * 1.9 + t * 0.72);
+  float w1 = sin(p.x * 3.8 + p.y * 2.6 - t * 1.02) + 0.32 * sin(p.x * 7.4 - p.y * 5.2 + t * 1.48);
+  float w2 = cos(p.x * 2.4 - p.y * 3.9 + t * 0.84) + 0.28 * cos(p.x * 6.2 + p.y * 7.1 - t * 1.24);
+  float field = 0.5 + 0.5 * sin((w1 + w2) * 1.95 + t * 0.72);
   float rDia = length(p);
   float ripR = fract(uTime * 0.62) * 1.10;
   float rip = exp(-abs(rDia - ripR) * 12.0) * (1.0 - smoothstep(0.08, 1.10, ripR)) * (trans * 1.45 + groove * 0.60);
@@ -1074,13 +971,8 @@ vec3 sunsetWave(vec2 p, float t, float trans, float groove) {
   c = mix(c, moltenGold, smoothstep(0.54, 1.08, ridge));
   return optIncandescent(c * (0.12 + ridge * 1.24), ridge * 0.76);
 }
-void main() {
-  vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
-  vec2 p = uv + uCam * vec2(0.18, 0.14);
-  float t = uFlow * 0.80;
-  float trans = uFastTransient;
-  float groove = uPunchGroove;
-
+vec3 evalDichroicDiamond(vec2 fragCoord, float t, float trans, float groove) {
+  vec2 p = (fragCoord - 0.5 * uRes) / min(uRes.x, uRes.y);
   const float invSqrt2 = 0.70710678;
   mat2 r45 = mat2(invSqrt2, -invSqrt2, invSqrt2, invSqrt2);
   mat2 rNeg45 = mat2(invSqrt2, invSqrt2, -invSqrt2, invSqrt2);
@@ -1091,31 +983,42 @@ void main() {
   vec2 df = fract(dp) - 0.5;
   vec2 cellP = rNeg45 * ((did + 0.5) / dens);
 
-  // Smooth pre-fold Euclidean derivative-AA 4-facet beveled pyramid normal (zero step!, zero fwidth!)
+  // Uniform-control-flow pre-fold Euclidean derivative-AA 4-facet beveled pyramid normal (zero step!, zero fwidth!)
   float px = 2.0 / max(240.0, min(uRes.x, uRes.y));
   float diagDiff = abs(df.x) - abs(df.y);
   float dDiag = optAaDeriv(abs(dp.x) - abs(dp.y), dens * px * 1.4);
-  float aaEdge = max(0.025, min(0.16, dDiag * 1.35));
+  float aaEdge = max(0.024, min(0.15, dDiag * 1.32));
   float xDom = smoothstep(-aaEdge, aaEdge, diagDiff);
   float yDom = 1.0 - xDom;
   vec2 facetN = vec2(sign(df.x) * xDom, sign(df.y) * yDom);
-  vec3 nDia = normalize(vec3(rNeg45 * (facetN * 0.55 + df * 0.65), 1.0));
-  float spec = pow(max(1e-5, dot(nDia, normalize(vec3(-0.42, 0.58, 0.69)))), 14.0);
+  vec3 nDia = normalize(vec3(rNeg45 * (facetN * 0.58 + df * 0.65), 1.0));
+  float spec = pow(max(1e-5, dot(nDia, normalize(vec3(-0.42, 0.58, 0.69)))), 16.0);
   float seam = smoothstep(0.42 - aaEdge * 0.2, 0.50, max(abs(df.x), abs(df.y)));
 
-  vec2 refr = nDia.xy * (0.055 + trans * 0.018);
-  vec3 cR = sunsetWave(cellP + refr * 1.25, t, trans, groove);
+  vec2 refr = nDia.xy * (0.056 + trans * 0.022);
+  vec3 cR = sunsetWave(cellP + refr * 1.28, t, trans, groove);
   vec3 cG = sunsetWave(cellP + refr * 1.00, t, trans, groove);
-  vec3 cB = sunsetWave(cellP + refr * 0.75, t, trans, groove);
+  vec3 cB = sunsetWave(cellP + refr * 0.72, t, trans, groove);
   vec3 lens = vec3(cR.r, cG.g, cB.b);
   vec3 sub = sunsetWave(p, t, trans, groove);
 
-  vec3 col = (vec3(0.012, 0.006, 0.022) + lens * 0.86 + sub * 0.22) * (1.0 - seam * 0.42);
-  col += (vec3(1.0, 0.82, 0.58) * (0.20 + sub * 0.72)) * (spec * (0.55 + trans * 0.95 + groove * 0.35) + seam * (0.14 + trans * 0.28));
-  col *= optGlassFrameFade();
-
+  vec3 col = (vec3(0.003, 0.0015, 0.006) + lens * 0.90 + sub * 0.20) * (1.0 - seam * 0.48);
+  col += (vec3(1.0, 0.84, 0.60) * (0.18 + sub * 0.78)) * (spec * (0.58 + trans * 1.15 + groove * 0.45) + seam * (0.14 + trans * 0.34));
+  return col * optGlassFrameFade();
+}
+void main() {
+  vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
+  float t = uFlow * 0.80;
+  float trans = uFastTransient;
+  float groove = uPunchGroove;
+  vec3 col = 0.25 * (
+    evalDichroicDiamond(gl_FragCoord.xy + vec2(-0.125, -0.375), t, trans, groove) +
+    evalDichroicDiamond(gl_FragCoord.xy + vec2( 0.375, -0.125), t, trans, groove) +
+    evalDichroicDiamond(gl_FragCoord.xy + vec2(-0.375,  0.125), t, trans, groove) +
+    evalDichroicDiamond(gl_FragCoord.xy + vec2( 0.125,  0.375), t, trans, groove)
+  );
   col = optEqOverlay(uv, col, vec3(1.0, 0.52, 0.42));
-  col *= 1.0 - 0.16 * dot(uv * vec2(0.7, 0.88), uv * vec2(0.7, 0.88));
+  col *= 1.0 - 0.20 * dot(uv * vec2(0.7, 0.88), uv * vec2(0.7, 0.88));
   gl_FragColor = optFinish(col);
 }
 `,

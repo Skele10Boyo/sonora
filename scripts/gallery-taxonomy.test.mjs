@@ -28,12 +28,12 @@ test('all preset IDs are globally unique and every preset belongs to a listed ca
   }
 });
 
-test('Topographical Atlas suite registers 20 unique 3D presets wired to 20 distinct WebGL shaders', () => {
+test('Topographical Atlas suite registers 18 unique 3D presets wired to 18 distinct WebGL shaders', () => {
   const topoPresets = WORLD_3D_PRESETS.filter((p) => p.category === 'Topographical Atlas');
-  assert.equal(topoPresets.length, 20, 'Topographical Atlas must contain exactly 20 presets');
+  assert.equal(topoPresets.length, 18, 'Topographical Atlas must contain exactly 18 presets');
 
   const shaders = buildTopoShaders('');
-  assert.equal(Object.keys(shaders).length, 20, 'topo-shaders.js must export exactly 20 shaders');
+  assert.equal(Object.keys(shaders).length, 18, 'topo-shaders.js must export exactly 18 shaders');
 
   const usedShaderModes = new Set();
   for (const p of topoPresets) {
@@ -44,12 +44,12 @@ test('Topographical Atlas suite registers 20 unique 3D presets wired to 20 disti
   }
 });
 
-test('Optical Matrix & Diffuser Light suite registers 20 unique 3D presets wired to 20 distinct WebGL shaders', () => {
+test('Optical Matrix & Diffuser Light suite registers 18 unique 3D presets wired to 18 distinct WebGL shaders', () => {
   const optPresets = WORLD_3D_PRESETS.filter((p) => p.category === 'Optical Matrix & Diffuser Light');
-  assert.equal(optPresets.length, 20, 'Optical Matrix & Diffuser Light must contain exactly 20 presets');
+  assert.equal(optPresets.length, 18, 'Optical Matrix & Diffuser Light must contain exactly 18 presets');
 
   const shaders = buildOpticalMatrixShaders('');
-  assert.equal(Object.keys(shaders).length, 20, 'optical-matrix-shaders.js must export exactly 20 shaders');
+  assert.equal(Object.keys(shaders).length, 18, 'optical-matrix-shaders.js must export exactly 18 shaders');
 
   const usedShaderModes = new Set();
   for (const p of optPresets) {
@@ -61,9 +61,9 @@ test('Optical Matrix & Diffuser Light suite registers 20 unique 3D presets wired
   }
 });
 
-test('Spectrometers & Lab Instruments suite registers 30 unique lab instruments wired to LabSpectrometerSuite', () => {
+test('Spectrometers & Lab Instruments suite registers 26 unique lab instruments wired to LabSpectrometerSuite', () => {
   const labPresets = PRESETS.filter((p) => p.category === 'Spectrometers & Lab Instruments');
-  assert.equal(labPresets.length, 30, 'Spectrometers & Lab Instruments must contain exactly 30 presets');
+  assert.equal(labPresets.length, 26, 'Spectrometers & Lab Instruments must contain exactly 26 presets');
 
   const labSrc = fs.readFileSync(path.join(rootDir, 'app', 'renderer', 'lab-spectrometer-suite.js'), 'utf8');
   const usedModes = new Set();
@@ -81,14 +81,14 @@ test('GALLERY_REALMS covers 100% of PRESET_CATEGORIES with zero orphaned suites'
   assert.deepEqual(orphans, [], `orphaned categories not assigned to any Realm: ${orphans.join(', ')}`);
   assert.ok(GALLERY_REALMS.length >= 6 && GALLERY_REALMS.length <= 8);
 
-  const counts = computeSuiteCounts(ALL_PRESETS, ['topo-swiss-alpine', 'spec-vna-smith'], ['spec-tek-crt'], { includeArchive: true });
+  const counts = computeSuiteCounts(ALL_PRESETS, ['topo-swiss-alpine', 'spec-vna-smith'], ['spec-rtsa-dpx'], { includeArchive: true });
   assert.equal(counts.All, ALL_PRESETS.length);
   assert.equal(counts.Favorites, 2);
   assert.equal(counts.Recent, 1);
-  assert.equal(counts['Cinema 3D Showcase'], 50);
-  assert.equal(counts['Optical Matrix & Diffuser Light'], 20);
-  assert.equal(counts['Topographical Atlas'], 20);
-  assert.equal(counts['Spectrometers & Lab Instruments'], 30);
+  assert.equal(counts['Cinema 3D Showcase'], 39);
+  assert.equal(counts['Optical Matrix & Diffuser Light'], 18);
+  assert.equal(counts['Topographical Atlas'], 18);
+  assert.equal(counts['Spectrometers & Lab Instruments'], 26);
   assert.equal(counts['3D Worlds'], WORLD_3D_PRESETS.length);
 });
 
@@ -119,17 +119,14 @@ test('filterAndSortPresets supports multi-token search, tier & archive filtering
   assert.equal(only3dWithArchive.length, WORLD_3D_PRESETS.length);
 
   const onlyCinema = filterAndSortPresets(ALL_PRESETS, { category: 'All', engineFilter: 'cinema3d' });
-  assert.equal(onlyCinema.length, 22);
+  assert.equal(onlyCinema.length, 11);
   assert.ok(onlyCinema.every((p) => p.engine === 'cinema3d'));
 
-  // Active surviving Cinema 3D + Track D + Wave 3 sound-art flagship rankings
+  // Active surviving Cinema 3D + Wave 3 sound-art flagship rankings
   assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'turntable' })[0]?.id, 'cin3d-sony-turntable');
-  assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'CERN LHC' })[0]?.id, 'cin3d-cern-lhc');
+  assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Supernova' })[0]?.id, 'cin3d-supernova-pulsar');
+  assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Ferrofluid Crown' })[0]?.id, 'cin3d-ferrofluid-crown');
   assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Ferrofluid' })[0]?.id, 'cin3d-cymatic-ferrofluid-plate');
-  assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Tesla Plasma' })[0]?.id, 'cin3d-tesla-plasma');
-  assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Infinity Mirror' })[0]?.id, 'cin3d-infinity-mirror');
-  assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Kinetic LED Chandelier' })[0]?.id, 'cin3d-kinetic-chandelier');
-  assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Bloch Sphere' })[0]?.id, 'cin3d-quantum-bloch');
   assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Curl Accelerator' })[0]?.id, 'cin3d-kinetic-curl-accelerator');
   assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Cymatic Plate' })[0]?.id, 'cin3d-cymatic-ferrofluid-plate');
   assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Deep Web Laser' })[0]?.id, 'cin3d-deepweb-laser-matrix');
@@ -137,7 +134,6 @@ test('filterAndSortPresets supports multi-token search, tier & archive filtering
   assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Vector Horizon Highway' })[0]?.id, 'cin3d-vector-highway');
   assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Wellenwanne' })[0]?.id, 'cin3d-wellenwanne-caustics');
   assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'XY Vector Lissajous' })[0]?.id, 'cin3d-xy-vector-oscilloscope');
-  assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Protrude Flow' })[0]?.id, 'cin3d-protrude-flow-ferro');
   assert.equal(filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Synchromy' })[0]?.id, 'cin3d-synchromy-light-organ');
 
   // Culled Cinema 3D searches remain accessible strictly with includeArchive: true
@@ -169,12 +165,12 @@ test('filterAndSortPresets supports multi-token search, tier & archive filtering
   assert.equal(only2dFull.length, PRESETS.length);
   assert.ok(only2dFull.every((p) => p.engine !== 'webgl' && p.engine !== 'cinema3d'));
 
-  const recents = ['spec-vna-smith', 'topo-wireframe-valley', 'spec-tek-crt'];
+  const recents = ['spec-vna-smith', 'topo-wireframe-valley', 'spec-rtsa-dpx'];
   const recentList = filterAndSortPresets(ALL_PRESETS, { category: 'Recent', recents });
   assert.deepEqual(recentList.map((p) => p.id), recents);
 
   const az = filterAndSortPresets(ALL_PRESETS, { category: 'Topographical Atlas', sort: 'az' });
-  assert.equal(az.length, 3);
+  assert.equal(az.length, 1);
   for (let i = 1; i < az.length; i++) {
     assert.ok(az[i - 1].name.localeCompare(az[i].name) <= 0);
   }

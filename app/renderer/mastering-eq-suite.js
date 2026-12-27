@@ -1,6 +1,6 @@
 // Sonora — Mastering Studio Outboards & Hardware Equalizers Suite
 // Properly scaled studio hardware faceplates with authentic Davies-1900 Bakelite skirts,
-// Neve RAF-blue Marconi pointers, SSL color-coded rotary caps, Manley fluted brass knobs,
+// precision milled rotary caps, CNC fluted brass knobs,
 // radial 0–10 silkscreen calibration scales, ruby jewel pilot lamps, and full-scale analog VU meters.
 
 import { ambientBackdrop } from './ambient-backdrop.js';
@@ -18,38 +18,15 @@ import { deckPlateCache, resolveCanvasDpr, ambientVariantKey } from './deck-plat
 const DEF_EQ_FREQS = [60, 230, 910, 3600, 12000];
 const MONO_FONT = '"JetBrains Mono", "SF Mono", ui-monospace, monospace';
 const MEQ_CONFIGS = {
-  'meq-pultec':    { finish: 'pultec',    brand: 'PULTEC EQP-1A', sub: 'VACUUM TUBE PROGRAM EQUALIZER · 19 IN RACK', accent: '#ff9f43' },
-  'meq-ssl4k':     { finish: 'silver',    brand: 'SSL 4000 G+',   sub: 'MASTER BUS COMP & 4-BAND PARAMETRIC', accent: '#38bdf8' },
-  'meq-neve1073':  { finish: 'neve',      brand: 'NEVE 1073',     sub: 'CLASS-A MARINAIR TRANSFORMER EQ', accent: '#ef4444' },
-  'meq-api5500':   { finish: 'obsidian',  brand: 'API 5500',      sub: 'DUAL MASTERING PROPORTIONAL-Q', accent: '#f59e0b' },
-  'meq-manley':    { finish: 'champagne', brand: 'MANLEY',        sub: 'MASSIVE PASSIVE STEREO TUBE EQ', accent: '#d97706' },
   'meq-klark31':   { finish: 'silver',    brand: 'KLARK TEKNIK',  sub: 'DN360 DUAL 31-BAND GRAPHIC EQ', accent: '#10b981' },
   'meq-weiss':     { finish: 'silver',    brand: 'WEISS EQ1-MK2', sub: 'SWISS LINEAR-PHASE MASTERING DSP', accent: '#0284c7' },
   'meq-baxandall': { finish: 'champagne', brand: 'DANGEROUS BAX', sub: 'AUDIOPHILE BAXANDALL SHELF MATRIX', accent: '#ea580c' },
   'meq-midside':   { finish: 'obsidian',  brand: 'SONORA M/S',    sub: 'DYNAMIC MID-SIDE STEREO SCULPTOR', accent: '#a855f7' },
   'meq-atmos':     { finish: 'obsidian',  brand: 'ATMOS 7.1.4',   sub: 'SPATIAL OBJECT BED & HEIGHT METER', accent: '#06b6d4' },
 };
-const MEQ_CACHED_RACK_MODES = new Set([
-  'meq-pultec',
-  'meq-ssl4k',
-  'meq-neve1073',
-  'meq-api5500',
-  'meq-manley',
-]);
-
 const MEQ_EQ_STEPS = 72;
 const MEQ_EQ_HZ = Float32Array.from({ length: MEQ_EQ_STEPS + 1 }, (_, i) => 24 * Math.pow(20000 / 24, i / MEQ_EQ_STEPS));
 const MEQ_EQ_T = Float32Array.from({ length: MEQ_EQ_STEPS + 1 }, (_, i) => i / MEQ_EQ_STEPS);
-const MEQ_PULTEC_W = Float32Array.from(MEQ_EQ_HZ, (hz) => {
-  const l1 = Math.log2(hz / 62);
-  const l2 = Math.log2(hz / 175);
-  return 4.8 * Math.exp(-(l1 * l1)) - 2.4 * Math.exp(-(l2 * l2));
-});
-const MEQ_NEVE_W = Float32Array.from(MEQ_EQ_HZ, (hz) => {
-  const l = Math.log2(hz / 110);
-  return 3.2 * Math.exp(-(l * l));
-});
-const MEQ_MANLEY_W = Float32Array.from(MEQ_EQ_HZ, (hz) => 3.5 * Math.sin(Math.log2(hz / 250)));
 const MEQ_BAR_FILL = Object.fromEntries(Object.entries(MEQ_CONFIGS).map(([k, v]) => [k, v.accent + '5a']));
 
 const MS_FFT_BINS = 112;
@@ -1109,211 +1086,6 @@ export class MasteringEqSuite {
     }
   }
 
-  _renderCachedRackDeck(ctx, w, h, mode, cfg, eqGains, eqFreqs, eqQs, dt) {
-    this._plateIds.add(mode);
-    const ambOn = !!ambientBackdrop.enabled;
-    if (ambOn) {
-      ambientBackdrop.render(ctx, w, h, this.energy, dt);
-    } else if (typeof ambientBackdrop._advanceState === 'function') {
-      ambientBackdrop._advanceState(this.energy, dt);
-    }
-    const dpr = resolveCanvasDpr(ctx);
-    const variantKey = ambientVariantKey(ambientBackdrop);
-    const isLight = cfg.finish === 'silver' || cfg.finish === 'champagne';
-
-    const drawStaticPlate = (pctx) => {
-      if (!ambOn) {
-        ambientBackdrop.render(pctx, w, h, this.energy, 0);
-      }
-      const { rx, ry, rw, rh } = computeAdaptiveDeckRect(w, h, { maxAspect: 2.35, maxHeightRatio: 0.80 });
-      drawChassisShadow(pctx, rx, ry, rw, rh, 10);
-      drawMachinedChassis(pctx, rx, ry, rw, rh, { finish: cfg.finish, screws: true, radius: 10 });
-      drawHardwareEmblem(pctx, cfg.brand, rx + 28, ry + 34, 16, {
-        finish: cfg.finish === 'champagne' ? 'gold' : isLight ? 'obsidian' : 'chrome',
-      });
-      pctx.font = `700 9.5px ${MONO_FONT}`;
-      pctx.fillStyle = isLight ? '#1e293b' : 'rgba(226,232,240,0.82)';
-      pctx.textAlign = 'right';
-      pctx.fillText(cfg.sub, rx + rw - 28, ry + 33);
-
-      const wx = rx + 28;
-      const wy = ry + 50;
-      const ww = rw - 56;
-      const wh = rh * 0.45;
-      const lowY = wy + wh + 18;
-      const lowH = rh - (lowY - ry) - 14;
-      const knobY = lowY + lowH * 0.44;
-      pctx.strokeStyle = isLight ? 'rgba(15, 23, 42, 0.16)' : 'rgba(255, 255, 255, 0.10)';
-      pctx.lineWidth = 1;
-      pctx.beginPath(); pctx.moveTo(wx, wy + wh + 9); pctx.lineTo(wx + ww, wy + wh + 9); pctx.stroke();
-
-      const calcKr = (count, reserveRight = 0) => {
-        const availW = ww - reserveRight;
-        return Math.min(44, Math.max(24, Math.min(lowH * 0.31, (availW / count) * 0.29)));
-      };
-
-      if (mode === 'meq-pultec') {
-        const scopeW = ww * 0.70;
-        this._drawGlassSpectrumStatic(pctx, wx, wy, scopeW, wh);
-        this._drawTubeStatic(pctx, wx + scopeW - 38, wy + 30, 18);
-        this._drawTubeStatic(pctx, wx + scopeW - 80, wy + 30, 18);
-        this._drawAnalogVUStatic(pctx, wx + scopeW + 16, wy, ww - scopeW - 16, wh, 'TUBE OUT dB', true);
-        const labs = ['LOW BOOST', 'LOW ATTEN', 'CPS SEL', 'BANDWIDTH', 'HI BOOST', 'HI ATTEN', 'OUT LEVEL'];
-        const jewelReserve = Math.min(118, ww * 0.13);
-        const kr = calcKr(7, jewelReserve);
-        const kSpan = ww - jewelReserve;
-        for (let i = 0; i < 7; i++) {
-          this._drawKnobStatic(pctx, wx + (kSpan / 7) * (i + 0.5), knobY, kr, cfg.accent, labs[i], 'bakelite', false);
-        }
-        this._drawJewelLampAndToggle(pctx, wx + ww - 22, knobY, Math.min(14, lowH * 0.095), false, true);
-        return { wx, wy, ww, wh, knobY, scopeW, kr, kSpan };
-      }
-      if (mode === 'meq-ssl4k') {
-        const scopeW = ww * 0.70;
-        this._drawGlassSpectrumStatic(pctx, wx, wy, scopeW, wh);
-        this._drawAnalogVUStatic(pctx, wx + scopeW + 16, wy, ww - scopeW - 16, wh, 'G-BUS COMP GR', true);
-        const sslCols = ['#22c55e', '#22c55e', '#38bdf8', '#38bdf8', '#ef4444', '#ef4444', '#a855f7', '#f59e0b'];
-        const labs = ['LF GAIN', 'LF FREQ', 'LMF GAIN', 'LMF Q', 'HMF GAIN', 'HMF FREQ', 'HF GAIN', 'BUS COMP'];
-        const kr = calcKr(8);
-        for (let i = 0; i < 8; i++) {
-          this._drawKnobStatic(pctx, wx + (ww / 8) * (i + 0.5), knobY, kr, sslCols[i], labs[i], 'ssl', true);
-        }
-        return { wx, wy, ww, wh, knobY, scopeW, kr, sslCols };
-      }
-      if (mode === 'meq-neve1073') {
-        const scopeW = ww * 0.75;
-        this._drawGlassSpectrumStatic(pctx, wx, wy, scopeW, wh);
-        const gx = wx + scopeW + 16, gw = ww - scopeW - 16;
-        pctx.fillStyle = '#070b12'; pctx.beginPath(); pctx.roundRect(gx, wy, gw, wh, 6); pctx.fill();
-        pctx.strokeStyle = 'rgba(255,255,255,0.16)'; pctx.stroke();
-        pctx.font = `700 8.5px ${MONO_FONT}`; pctx.fillStyle = '#fca5a5'; pctx.textAlign = 'center';
-        pctx.fillText('MARINAIR IRON SAT', gx + gw * 0.5, wy + 18);
-        const segStep = (wh - 42) / 12;
-        pctx.fillStyle = 'rgba(255,255,255,0.08)';
-        for (let s = 0; s < 12; s++) {
-          pctx.fillRect(gx + 18, wy + wh - 16 - (s + 1) * segStep, gw - 36, Math.max(3, segStep - 3));
-        }
-        const labs = ['INPUT dB', 'LOW SHELF', 'LOW FREQ', 'MID GAIN', 'MID FREQ', 'HI 12K', 'HPF HZ'];
-        const kr = calcKr(7);
-        for (let i = 0; i < 7; i++) {
-          this._drawKnobStatic(pctx, wx + (ww / 7) * (i + 0.5), knobY, kr, '#ef4444', labs[i], 'neve', false);
-        }
-        return { wx, wy, ww, wh, knobY, scopeW, kr, gx, gw, segStep };
-      }
-      if (mode === 'meq-api5500') {
-        const scopeW = ww * 0.66;
-        this._drawGlassSpectrumStatic(pctx, wx, wy, scopeW, wh);
-        const vuW = (ww - scopeW - 24) * 0.5;
-        this._drawAnalogVUStatic(pctx, wx + scopeW + 14, wy, vuW, wh, 'CH-L', false);
-        this._drawAnalogVUStatic(pctx, wx + scopeW + 24 + vuW, wy, vuW, wh, 'CH-R', false);
-        const labs = ['LF dB', 'LMF dB', 'HMF dB', 'HF dB', 'RANGE 2x', '2520 OUT'];
-        const kr = calcKr(6);
-        for (let i = 0; i < 6; i++) {
-          this._drawKnobStatic(pctx, wx + (ww / 6) * (i + 0.5), knobY, kr, '#f59e0b', labs[i], 'bakelite', false);
-        }
-        return { wx, wy, ww, wh, knobY, scopeW, kr, vuW };
-      }
-      // meq-manley
-      const scopeW = ww * 0.72;
-      this._drawGlassSpectrumStatic(pctx, wx, wy, scopeW, wh);
-      for (let t = 0; t < 4; t++) {
-        this._drawTubeStatic(pctx, wx + scopeW - 34 - t * 42, wy + 28, 15);
-      }
-      this._drawAnalogVUStatic(pctx, wx + scopeW + 16, wy, ww - scopeW - 16, wh, 'PASSIVE VU', true);
-      const labs = ['L-LV', 'L-BOOST', 'L-MID', 'M-BOOST', 'H-MID', 'H-AIR', 'TRIM L', 'TRIM R'];
-      const kr = calcKr(8);
-      for (let i = 0; i < 8; i++) {
-        this._drawKnobStatic(pctx, wx + (ww / 8) * (i + 0.5), knobY, kr, '#d97706', labs[i], 'gold', true);
-      }
-      return { wx, wy, ww, wh, knobY, scopeW, kr };
-    };
-
-    const entry = deckPlateCache.getOrRender({ presetId: mode, w, h, dpr, variantKey }, drawStaticPlate);
-    let L;
-    if (entry) {
-      deckPlateCache.blit(ctx, entry, { clear: !ambOn });
-      L = entry.meta;
-    } else {
-      L = drawStaticPlate(ctx);
-    }
-
-    // Stage 2: Dynamic spectrum bars, cached EQ curve, tube sprites, analytical-clip VU needles & batched knob pointers
-    const { wx, wy, ww, wh, knobY, scopeW, kr } = L;
-    if (mode === 'meq-pultec') {
-      this._drawGlassSpectrumDynamic(ctx, wx, wy, scopeW, wh, cfg.accent, eqGains, eqFreqs, eqQs,
-        MEQ_PULTEC_W, this.bass, MEQ_BAR_FILL[mode]);
-      this._drawTubeDynamic(ctx, wx + scopeW - 38, wy + 30, 18, '#ff7b1c', this.energy, dpr);
-      this._drawTubeDynamic(ctx, wx + scopeW - 80, wy + 30, 18, '#ff9f43', this.bass, dpr);
-      this._drawAnalogVUDynamic(ctx, wx + scopeW + 16, wy, ww - scopeW - 16, wh, Math.min(1, this.energy * 1.45));
-      const vals = [0.52 + this.bass * 0.4, 0.35 + this.bass * 0.25, 0.42, 0.55, 0.5 + this.high * 0.4, 0.3, 0.72];
-      this._drawKnobRowDynamic(ctx, wx, L.kSpan, 7, knobY, kr, vals, cfg.accent, 'bakelite');
-    } else if (mode === 'meq-ssl4k') {
-      this._drawGlassSpectrumDynamic(ctx, wx, wy, scopeW, wh, cfg.accent, eqGains, eqFreqs, eqQs, null, 0, MEQ_BAR_FILL[mode]);
-      this._drawAnalogVUDynamic(ctx, wx + scopeW + 16, wy, ww - scopeW - 16, wh, this.compGr);
-      const vals = [0.5 + (eqGains?.[0] || 0) / 24, 0.35 + this.bass * 0.4, 0.5 + (eqGains?.[1] || 0) / 24, 0.48, 0.5 + (eqGains?.[3] || 0) / 24, 0.62, 0.5 + this.high * 0.4, this.compGr];
-      this._drawKnobRowDynamic(ctx, wx, ww, 8, knobY, kr, vals, cfg.accent, 'ssl', L.sslCols);
-    } else if (mode === 'meq-neve1073') {
-      this._drawGlassSpectrumDynamic(ctx, wx, wy, scopeW, wh, '#60a5fa', eqGains, eqFreqs, eqQs,
-        MEQ_NEVE_W, this.bass, '#60a5fa5a');
-      const satSegs = Math.round(Math.min(1, this.energy * 1.45 + this.bass * 0.4) * 12);
-      const segH = Math.max(3, L.segStep - 3);
-      const sx0 = L.gx + 18, sw0 = L.gw - 36, baseSatY = wy + wh - 16;
-      if (satSegs > 0) {
-        ctx.fillStyle = '#22c55e';
-        for (let s = 0, lim = Math.min(6, satSegs); s < lim; s++) ctx.fillRect(sx0, baseSatY - (s + 1) * L.segStep, sw0, segH);
-      }
-      if (satSegs > 6) {
-        ctx.fillStyle = '#f59e0b';
-        for (let s = 6, lim = Math.min(9, satSegs); s < lim; s++) ctx.fillRect(sx0, baseSatY - (s + 1) * L.segStep, sw0, segH);
-      }
-      if (satSegs > 9) {
-        ctx.fillStyle = '#ef4444';
-        for (let s = 9; s < satSegs; s++) ctx.fillRect(sx0, baseSatY - (s + 1) * L.segStep, sw0, segH);
-      }
-      const vals = [0.6 + this.energy * 0.35, 0.55 + this.bass * 0.3, 0.38, 0.5 + this.mid * 0.3, 0.52, 0.62 + this.high * 0.3, 0.25];
-      this._drawKnobRowDynamic(ctx, wx, ww, 7, knobY, kr, vals, '#ef4444', 'neve');
-    } else if (mode === 'meq-api5500') {
-      this._drawGlassSpectrumDynamic(ctx, wx, wy, scopeW, wh, cfg.accent, eqGains, eqFreqs, eqQs, null, 0, MEQ_BAR_FILL[mode]);
-      this._drawAnalogVUDynamic(ctx, wx + scopeW + 14, wy, L.vuW, wh, Math.min(1, this.bass * 1.4 + this.energy * 0.4));
-      this._drawAnalogVUDynamic(ctx, wx + scopeW + 24 + L.vuW, wy, L.vuW, wh, Math.min(1, this.high * 1.2 + this.energy * 0.5));
-      const vals = [0.5 + this.bass * 0.35, 0.5 + this.mid * 0.3, 0.5 + this.mid * 0.25, 0.5 + this.high * 0.35, 0.65, 0.80];
-      this._drawKnobRowDynamic(ctx, wx, ww, 6, knobY, kr, vals, '#f59e0b', 'bakelite');
-    } else {
-      this._drawGlassSpectrumDynamic(ctx, wx, wy, scopeW, wh, '#fbbf24', eqGains, eqFreqs, eqQs,
-        MEQ_MANLEY_W, this.energy, '#fbbf245a');
-      const sp = this._getTubeSprite(15, '#fbbf24', dpr);
-      const aEven = 0.55 + Math.min(1, Math.max(0, this.energy)) * 0.45;
-      const aOdd = 0.55 + Math.min(1, Math.max(0, this.bass)) * 0.45;
-      const ty = wy + 28;
-      if (sp) {
-        ctx.globalAlpha = aEven;
-        ctx.drawImage(sp.canvas, wx + scopeW - 34 - sp.half, ty - sp.half, sp.size, sp.size);
-        ctx.drawImage(sp.canvas, wx + scopeW - 34 - 84 - sp.half, ty - sp.half, sp.size, sp.size);
-        ctx.globalAlpha = aOdd;
-        ctx.drawImage(sp.canvas, wx + scopeW - 34 - 42 - sp.half, ty - sp.half, sp.size, sp.size);
-        ctx.drawImage(sp.canvas, wx + scopeW - 34 - 126 - sp.half, ty - sp.half, sp.size, sp.size);
-        ctx.globalAlpha = 0.92;
-        ctx.fillStyle = 'rgba(255,255,255,0.92)';
-        for (let t = 0; t < 4; t++) ctx.fillRect(wx + scopeW - 34 - t * 42 - 2.1, ty - 5.4, 4.2, 10.8);
-        ctx.strokeStyle = 'rgba(255,200,120,0.45)'; ctx.lineWidth = 1;
-        for (let t = 0; t < 4; t++) ctx.strokeRect(wx + scopeW - 34 - t * 42 - 6.3, ty - 6.6, 12.6, 13.2);
-        ctx.globalAlpha = 1;
-      } else {
-        for (let t = 0; t < 4; t++) {
-          this._drawTubeDynamic(ctx, wx + scopeW - 34 - t * 42, ty, 15, '#fbbf24', t % 2 === 0 ? this.energy : this.bass, dpr);
-        }
-      }
-      this._drawAnalogVUDynamic(ctx, wx + scopeW + 16, wy, ww - scopeW - 16, wh, Math.min(1, this.energy * 1.35));
-      const vals = [
-        0.35 + this.bands[0] * 0.6, 0.35 + this.bands[4] * 0.6,
-        0.35 + this.bands[8] * 0.6, 0.35 + this.bands[12] * 0.6,
-        0.35 + this.bands[16] * 0.6, 0.35 + this.bands[20] * 0.6,
-        0.35 + this.bands[24] * 0.6, 0.35 + this.bands[28] * 0.6,
-      ];
-      this._drawKnobRowDynamic(ctx, wx, ww, 8, knobY, kr, vals, '#d97706', 'gold');
-    }
-  }
-
   _renderSonoraDynamicMS(ctx, w, h, data, eqGains, eqFreqs, eqQs) {
     const presetId = 'meq-midside';
     this._plateIds.add(presetId);
@@ -1331,18 +1103,36 @@ export class MasteringEqSuite {
       const { rx, ry, rw, rh } = computeAdaptiveDeckRect(w, h, { maxAspect: 1.68, maxHeightRatio: 0.86, padX: 0.05, padY: 0.06 });
       drawChassisShadow(pctx, rx, ry, rw, rh, 12);
 
-      const frameG = pctx.createLinearGradient(rx, ry, rx, ry + rh);
-      frameG.addColorStop(0.00, '#22252c');
-      frameG.addColorStop(0.06, '#15171c');
-      frameG.addColorStop(1.00, '#0e1014');
-      pctx.fillStyle = frameG;
-      pctx.beginPath(); pctx.roundRect(rx, ry, rw, rh, 11); pctx.fill();
-      pctx.strokeStyle = 'rgba(255, 255, 255, 0.13)'; pctx.lineWidth = 1.2; pctx.stroke();
+      // Machined anodized dark aluminum chassis + brushed hairline grain
+      drawMachinedChassis(pctx, rx, ry, rw, rh, { finish: 'obsidian', screws: true, radius: 11 });
+      const brushed = getSurfacePattern(pctx, 'brushed-dark') || getSurfacePattern(pctx, 'brushed-aluminum');
+      if (brushed) {
+        pctx.save();
+        pctx.beginPath(); pctx.roundRect(rx, ry, rw, rh, 11); pctx.clip();
+        pctx.globalAlpha = 0.24;
+        pctx.fillStyle = brushed;
+        pctx.fillRect(rx, ry, rw, rh);
+        pctx.restore();
+      }
+      // 45° machined chamfer specular top/left rim & dark bottom/right undercut
+      pctx.save();
+      pctx.strokeStyle = 'rgba(255, 255, 255, 0.26)';
+      pctx.lineWidth = 1.25;
+      pctx.beginPath();
+      pctx.moveTo(rx + 12, ry + 0.75); pctx.lineTo(rx + rw - 12, ry + 0.75);
+      pctx.moveTo(rx + 0.75, ry + 12); pctx.lineTo(rx + 0.75, ry + rh - 12);
+      pctx.stroke();
+      pctx.strokeStyle = 'rgba(0, 0, 0, 0.72)';
+      pctx.beginPath();
+      pctx.moveTo(rx + 12, ry + rh - 0.75); pctx.lineTo(rx + rw - 12, ry + rh - 0.75);
+      pctx.moveTo(rx + rw - 0.75, ry + 12); pctx.lineTo(rx + rw - 0.75, ry + rh - 12);
+      pctx.stroke();
+      pctx.restore();
 
       const tbH = Math.max(24, rh * 0.072);
-      pctx.fillStyle = 'rgba(255, 255, 255, 0.025)';
+      pctx.fillStyle = 'rgba(255, 255, 255, 0.032)';
       pctx.beginPath(); pctx.roundRect(rx + 1, ry + 1, rw - 2, tbH, [10, 10, 0, 0]); pctx.fill();
-      pctx.strokeStyle = 'rgba(255, 255, 255, 0.07)'; pctx.lineWidth = 1;
+      pctx.strokeStyle = 'rgba(255, 255, 255, 0.08)'; pctx.lineWidth = 1;
       pctx.beginPath(); pctx.moveTo(rx, ry + tbH); pctx.lineTo(rx + rw, ry + tbH); pctx.stroke();
 
       pctx.font = `600 ${Math.max(10, Math.round(tbH * 0.44))}px ${SANS}`;
@@ -1366,9 +1156,15 @@ export class MasteringEqSuite {
       const freqToX = (hz) => gx + ((Math.log10(Math.max(20, hz)) - logMin) / logSpan) * gw;
       const dbToY = (db) => zeroY - (db / 12) * (gh * 0.44);
 
-      pctx.fillStyle = '#0a0c10';
+      // Recessed smoked-acrylic display window bezel + inner bevel shadows
+      pctx.fillStyle = '#04060a';
+      pctx.beginPath(); pctx.roundRect(gx - 3, gy - 3, gw + 6, gh + 6, 8); pctx.fill();
+      pctx.strokeStyle = 'rgba(255, 255, 255, 0.16)'; pctx.lineWidth = 1;
+      pctx.beginPath(); pctx.roundRect(gx - 2.5, gy - 2.5, gw + 5, gh + 5, 7.5); pctx.stroke();
+
+      pctx.fillStyle = '#070a0f';
       pctx.beginPath(); pctx.roundRect(gx, gy, gw, gh, 6); pctx.fill();
-      pctx.strokeStyle = 'rgba(255, 255, 255, 0.10)'; pctx.lineWidth = 1; pctx.stroke();
+      pctx.strokeStyle = 'rgba(56, 226, 255, 0.12)'; pctx.lineWidth = 1; pctx.stroke();
 
       pctx.save();
       pctx.beginPath(); pctx.roundRect(gx, gy, gw, gh, 6); pctx.clip();
@@ -1387,7 +1183,17 @@ export class MasteringEqSuite {
         pctx.strokeStyle = d === 0 ? 'rgba(255, 255, 255, 0.16)' : 'rgba(255, 255, 255, 0.06)';
         pctx.beginPath(); pctx.moveTo(gx, fy); pctx.lineTo(gx + gw, fy); pctx.stroke();
       }
+      const bevTop = pctx.createLinearGradient(0, gy, 0, gy + 16);
+      bevTop.addColorStop(0, 'rgba(0, 0, 0, 0.68)'); bevTop.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      pctx.fillStyle = bevTop; pctx.fillRect(gx, gy, gw, 16);
+      const bevLeft = pctx.createLinearGradient(gx, 0, gx + 12, 0);
+      bevLeft.addColorStop(0, 'rgba(0, 0, 0, 0.45)'); bevLeft.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      pctx.fillStyle = bevLeft; pctx.fillRect(gx, gy, 12, gh);
+      const bevRight = pctx.createLinearGradient(gx + gw, 0, gx + gw - 12, 0);
+      bevRight.addColorStop(0, 'rgba(0, 0, 0, 0.45)'); bevRight.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      pctx.fillStyle = bevRight; pctx.fillRect(gx + gw - 12, gy, 12, gh);
       pctx.restore();
+      drawOpticalGlassOverlay(pctx, gx, gy, gw, gh, 6, 0.065);
 
       pctx.font = `500 8.5px ${MONO_FONT}`;
       pctx.fillStyle = 'rgba(205, 212, 224, 0.56)';
@@ -1405,9 +1211,11 @@ export class MasteringEqSuite {
       for (let i = 0; i < rightLabels.length; i++) {
         pctx.fillText(rightLabels[i], rScaleX, gy + (i / (rightLabels.length - 1)) * gh + 3);
       }
+      pctx.fillStyle = '#04060a';
+      pctx.beginPath(); pctx.roundRect(meterX - 2, gy - 2, meterW + 4, gh + 4, 5); pctx.fill();
       pctx.fillStyle = '#07090d';
       pctx.beginPath(); pctx.roundRect(meterX, gy, meterW, gh, 4); pctx.fill();
-      pctx.strokeStyle = 'rgba(255, 255, 255, 0.09)'; pctx.stroke();
+      pctx.strokeStyle = 'rgba(255, 255, 255, 0.11)'; pctx.stroke();
 
       const footTop = gy + gh + 22;
       const footMidY = footTop + footH * 0.52;
@@ -1456,13 +1264,44 @@ export class MasteringEqSuite {
 
         pctx.strokeStyle = 'rgba(255,255,255,0.12)';
         pctx.lineWidth = 2.4;
-        pctx.beginPath(); pctx.arc(ecx, ecy, kr + 3.5, 0.75 * Math.PI, 2.25 * Math.PI); pctx.stroke();
+        pctx.beginPath(); pctx.arc(ecx, ecy, kr + 4.5, 0.75 * Math.PI, 2.25 * Math.PI); pctx.stroke();
 
-        const kg = pctx.createRadialGradient(ecx - kr * 0.26, ecy - kr * 0.26, 1, ecx, ecy, kr);
-        kg.addColorStop(0, '#464d59'); kg.addColorStop(0.62, '#1d2027'); kg.addColorStop(1, '#0b0c10');
+        // Cast drop shadow & recessed encoder well
+        pctx.fillStyle = 'rgba(0, 0, 0, 0.52)';
+        pctx.beginPath(); pctx.arc(ecx + 1.5, ecy + 2.5, kr + 1.2, 0, Math.PI * 2); pctx.fill();
+
+        const kg = pctx.createRadialGradient(ecx - kr * 0.28, ecy - kr * 0.28, 1, ecx, ecy, kr);
+        kg.addColorStop(0, '#505868'); kg.addColorStop(0.58, '#1e222b'); kg.addColorStop(1, '#090b10');
         pctx.fillStyle = kg;
         pctx.beginPath(); pctx.arc(ecx, ecy, kr, 0, Math.PI * 2); pctx.fill();
-        pctx.strokeStyle = 'rgba(255,255,255,0.18)'; pctx.lineWidth = 1; pctx.stroke();
+
+        // Knurled rotary encoder serrations
+        const teeth = Math.max(24, Math.round(kr * 1.4));
+        const rIn = kr * 0.84, rOut = kr - 0.25;
+        pctx.lineWidth = 0.85;
+        pctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+        pctx.beginPath();
+        for (let t = 0; t < teeth; t++) {
+          const ta = (t / teeth) * Math.PI * 2;
+          if (Math.cos(ta + 0.8) >= 0) {
+            pctx.moveTo(ecx + Math.cos(ta) * rIn, ecy + Math.sin(ta) * rIn);
+            pctx.lineTo(ecx + Math.cos(ta) * rOut, ecy + Math.sin(ta) * rOut);
+          }
+        }
+        pctx.stroke();
+        pctx.strokeStyle = 'rgba(0, 0, 0, 0.48)';
+        pctx.beginPath();
+        for (let t = 0; t < teeth; t++) {
+          const ta = (t / teeth) * Math.PI * 2;
+          if (Math.cos(ta + 0.8) < 0) {
+            pctx.moveTo(ecx + Math.cos(ta) * rIn, ecy + Math.sin(ta) * rIn);
+            pctx.lineTo(ecx + Math.cos(ta) * rOut, ecy + Math.sin(ta) * rOut);
+          }
+        }
+        pctx.stroke();
+        pctx.strokeStyle = 'rgba(226, 232, 240, 0.28)';
+        pctx.lineWidth = 1.1;
+        pctx.beginPath(); pctx.arc(ecx, ecy, kr * 0.82, 0, Math.PI * 2); pctx.stroke();
 
         pctx.font = `500 8px ${MONO_FONT}`;
         pctx.fillStyle = 'rgba(182, 192, 206, 0.62)';
@@ -1619,12 +1458,20 @@ export class MasteringEqSuite {
         ctx.strokeStyle = glowRgba; ctx.lineWidth = 6.5; ctx.stroke();
         ctx.strokeStyle = strokeHex; ctx.lineWidth = 2.2; ctx.stroke();
 
+        const glowSp = deckPlateCache.getGlowSprite(strokeHex, 20, dpr);
         ctx.fillStyle = '#0b1018';
         ctx.strokeStyle = strokeHex;
         ctx.lineWidth = 2.4;
         for (let k = 0; k < nodePairs.length; k++) {
-          const nx = nodePairs[k][0];
-          const ny = nodePairs[k][1];
+          const nx = Number.isFinite(nodePairs[k][0]) ? nodePairs[k][0] : gx;
+          const ny = Number.isFinite(nodePairs[k][1]) ? nodePairs[k][1] : zeroY;
+          if (glowSp) {
+            ctx.save();
+            ctx.globalCompositeOperation = 'lighter';
+            ctx.globalAlpha = 0.65;
+            ctx.drawImage(glowSp.canvas, nx - glowSp.half, ny - glowSp.half, glowSp.size, glowSp.size);
+            ctx.restore();
+          }
           ctx.beginPath(); ctx.arc(nx, ny, 5.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
         }
       };
@@ -1694,11 +1541,8 @@ export class MasteringEqSuite {
       this._renderSonoraDynamicMS(ctx, w, h, data, eqGains, eqFreqs, eqQs);
       return;
     }
-    const cfg = MEQ_CONFIGS[mode] || MEQ_CONFIGS['meq-pultec'];
-    if (MEQ_CACHED_RACK_MODES.has(mode)) {
-      this._renderCachedRackDeck(ctx, w, h, mode, cfg, eqGains, eqFreqs, eqQs, dt);
-      return;
-    }
+    const cfg = MEQ_CONFIGS[mode];
+    if (!cfg) return;
     ambientBackdrop.render(ctx, w, h, this.energy, dt);
     const { rx, ry, rw, rh } = computeAdaptiveDeckRect(w, h, { maxAspect: 2.35, maxHeightRatio: 0.80 });
     drawChassisShadow(ctx, rx, ry, rw, rh, 10);
@@ -1713,7 +1557,6 @@ export class MasteringEqSuite {
     ctx.textAlign = 'right';
     ctx.fillText(cfg.sub, rx + rw - 28, ry + 33);
 
-    // Subtle silkscreen divider rule separating metering bay & control deck
     const wx = rx + 28;
     const wy = ry + 50;
     const ww = rw - 56;
@@ -1731,88 +1574,7 @@ export class MasteringEqSuite {
       return Math.min(44, Math.max(24, Math.min(lowH * 0.31, (availW / count) * 0.29)));
     };
 
-    if (mode === 'meq-pultec') {
-      const scopeW = ww * 0.70;
-      this._drawGlassSpectrumAndCurve(ctx, wx, wy, scopeW, wh, cfg.accent, mode, eqGains, eqFreqs, eqQs,
-        (hz) => (this.bass * 4.8) * Math.exp(-Math.pow(Math.log2(hz / 62), 2)) - (this.bass * 2.4) * Math.exp(-Math.pow(Math.log2(hz / 175), 2)));
-      this._drawTube(ctx, wx + scopeW - 38, wy + 30, 18, '#ff7b1c', this.energy);
-      this._drawTube(ctx, wx + scopeW - 80, wy + 30, 18, '#ff9f43', this.bass);
-      this._drawAnalogVU(ctx, wx + scopeW + 16, wy, ww - scopeW - 16, wh, Math.min(1, this.energy * 1.45), cfg.accent, 'TUBE OUT dB', true);
-      drawOpticalGlassOverlay(ctx, wx, wy, scopeW, wh, 6, 0.08);
-
-      const labs = ['LOW BOOST', 'LOW ATTEN', 'CPS SEL', 'BANDWIDTH', 'HI BOOST', 'HI ATTEN', 'OUT LEVEL'];
-      const vals = [0.52 + this.bass * 0.4, 0.35 + this.bass * 0.25, 0.42, 0.55, 0.5 + this.high * 0.4, 0.3, 0.72];
-      const jewelReserve = Math.min(118, ww * 0.13);
-      const kr = calcKr(7, jewelReserve);
-      const kSpan = ww - jewelReserve;
-      for (let i = 0; i < 7; i++) {
-        this._drawKnob(ctx, wx + (kSpan / 7) * (i + 0.5), knobY, kr, vals[i], cfg.accent, labs[i], 'bakelite', false);
-      }
-      this._drawJewelLampAndToggle(ctx, wx + ww - 22, knobY, Math.min(14, lowH * 0.095), false, true);
-    } else if (mode === 'meq-ssl4k') {
-      const scopeW = ww * 0.70;
-      this._drawGlassSpectrumAndCurve(ctx, wx, wy, scopeW, wh, cfg.accent, mode, eqGains, eqFreqs, eqQs);
-      this._drawAnalogVU(ctx, wx + scopeW + 16, wy, ww - scopeW - 16, wh, this.compGr, '#ef4444', 'G-BUS COMP GR', true);
-      drawOpticalGlassOverlay(ctx, wx, wy, scopeW, wh, 6, 0.08);
-
-      const sslCols = ['#22c55e', '#22c55e', '#38bdf8', '#38bdf8', '#ef4444', '#ef4444', '#a855f7', '#f59e0b'];
-      const labs = ['LF GAIN', 'LF FREQ', 'LMF GAIN', 'LMF Q', 'HMF GAIN', 'HMF FREQ', 'HF GAIN', 'BUS COMP'];
-      const vals = [0.5 + (eqGains?.[0] || 0) / 24, 0.35 + this.bass * 0.4, 0.5 + (eqGains?.[1] || 0) / 24, 0.48, 0.5 + (eqGains?.[3] || 0) / 24, 0.62, 0.5 + this.high * 0.4, this.compGr];
-      const kr = calcKr(8);
-      for (let i = 0; i < 8; i++) {
-        this._drawKnob(ctx, wx + (ww / 8) * (i + 0.5), knobY, kr, vals[i], sslCols[i], labs[i], 'ssl', true);
-      }
-    } else if (mode === 'meq-neve1073') {
-      const scopeW = ww * 0.75;
-      this._drawGlassSpectrumAndCurve(ctx, wx, wy, scopeW, wh, '#60a5fa', mode, eqGains, eqFreqs, eqQs,
-        (hz) => (this.bass * 3.2) * Math.exp(-Math.pow(Math.log2(hz / 110), 2)));
-      drawOpticalGlassOverlay(ctx, wx, wy, scopeW, wh, 6, 0.08);
-
-      const gx = wx + scopeW + 16, gw = ww - scopeW - 16;
-      ctx.fillStyle = '#070b12'; ctx.beginPath(); ctx.roundRect(gx, wy, gw, wh, 6); ctx.fill();
-      ctx.strokeStyle = 'rgba(255,255,255,0.16)'; ctx.stroke();
-      ctx.font = `700 8.5px ${MONO_FONT}`; ctx.fillStyle = '#fca5a5'; ctx.textAlign = 'center';
-      ctx.fillText('MARINAIR IRON SAT', gx + gw * 0.5, wy + 18);
-      const satSegs = Math.round(Math.min(1, this.energy * 1.45 + this.bass * 0.4) * 12);
-      const segStep = (wh - 42) / 12;
-      for (let s = 0; s < 12; s++) {
-        ctx.fillStyle = s < satSegs ? (s >= 9 ? '#ef4444' : s >= 6 ? '#f59e0b' : '#22c55e') : 'rgba(255,255,255,0.08)';
-        ctx.fillRect(gx + 18, wy + wh - 16 - (s + 1) * segStep, gw - 36, Math.max(3, segStep - 3));
-      }
-      const labs = ['INPUT dB', 'LOW SHELF', 'LOW FREQ', 'MID GAIN', 'MID FREQ', 'HI 12K', 'HPF HZ'];
-      const vals = [0.6 + this.energy * 0.35, 0.55 + this.bass * 0.3, 0.38, 0.5 + this.mid * 0.3, 0.52, 0.62 + this.high * 0.3, 0.25];
-      const kr = calcKr(7);
-      for (let i = 0; i < 7; i++) {
-        this._drawKnob(ctx, wx + (ww / 7) * (i + 0.5), knobY, kr, vals[i], '#ef4444', labs[i], 'neve', false);
-      }
-    } else if (mode === 'meq-api5500') {
-      const scopeW = ww * 0.66;
-      this._drawGlassSpectrumAndCurve(ctx, wx, wy, scopeW, wh, cfg.accent, mode, eqGains, eqFreqs, eqQs);
-      drawOpticalGlassOverlay(ctx, wx, wy, scopeW, wh, 6, 0.08);
-      const vuW = (ww - scopeW - 24) * 0.5;
-      this._drawAnalogVU(ctx, wx + scopeW + 14, wy, vuW, wh, Math.min(1, this.bass * 1.4 + this.energy * 0.4), '#f59e0b', 'CH-L', false);
-      this._drawAnalogVU(ctx, wx + scopeW + 24 + vuW, wy, vuW, wh, Math.min(1, this.high * 1.2 + this.energy * 0.5), '#f59e0b', 'CH-R', false);
-      const labs = ['LF dB', 'LMF dB', 'HMF dB', 'HF dB', 'RANGE 2x', '2520 OUT'];
-      const vals = [0.5 + this.bass * 0.35, 0.5 + this.mid * 0.3, 0.5 + this.mid * 0.25, 0.5 + this.high * 0.35, 0.65, 0.80];
-      const kr = calcKr(6);
-      for (let i = 0; i < 6; i++) {
-        this._drawKnob(ctx, wx + (ww / 6) * (i + 0.5), knobY, kr, vals[i], '#f59e0b', labs[i], 'bakelite', false);
-      }
-    } else if (mode === 'meq-manley') {
-      const scopeW = ww * 0.72;
-      this._drawGlassSpectrumAndCurve(ctx, wx, wy, scopeW, wh, '#fbbf24', mode, eqGains, eqFreqs, eqQs,
-        (hz) => Math.sin(Math.log2(hz / 250)) * this.energy * 3.5);
-      for (let t = 0; t < 4; t++) {
-        this._drawTube(ctx, wx + scopeW - 34 - t * 42, wy + 28, 15, '#fbbf24', t % 2 === 0 ? this.energy : this.bass);
-      }
-      drawOpticalGlassOverlay(ctx, wx, wy, scopeW, wh, 6, 0.08);
-      this._drawAnalogVU(ctx, wx + scopeW + 16, wy, ww - scopeW - 16, wh, Math.min(1, this.energy * 1.35), '#d97706', 'PASSIVE VU', true);
-      const labs = ['L-LV', 'L-BOOST', 'L-MID', 'M-BOOST', 'H-MID', 'H-AIR', 'TRIM L', 'TRIM R'];
-      const kr = calcKr(8);
-      for (let i = 0; i < 8; i++) {
-        this._drawKnob(ctx, wx + (ww / 8) * (i + 0.5), knobY, kr, 0.35 + this.bands[i * 4] * 0.6, '#d97706', labs[i], 'gold', true);
-      }
-    } else if (mode === 'meq-klark31') {
+    if (mode === 'meq-klark31') {
       this._drawGlassSpectrumAndCurve(ctx, wx, wy, ww, wh, '#10b981', mode, eqGains, eqFreqs, eqQs);
       drawOpticalGlassOverlay(ctx, wx, wy, ww, wh, 6, 0.08);
       const fW = ww / 31;
@@ -1862,268 +1624,6 @@ export class MasteringEqSuite {
       const kr = calcKr(7);
       for (let i = 0; i < 7; i++) {
         this._drawKnob(ctx, wx + (ww / 7) * (i + 0.5), knobY, kr, 0.4 + this.bands[i * 4] * 0.55, '#ea580c', labs[i], 'gold', true);
-      }
-    } else if (mode === 'meq-midside') {
-      // Recessed OLED Dual Mid/Side Mastering Analyzer + Right-Side Width & Phase Correlation Meter
-      const meterW = Math.min(182, ww * 0.22);
-      const specW = ww - meterW - 14;
-      const midY = wy + wh * 0.50;
-      const halfH = wh * 0.44;
-
-      // 1. Main Mid/Side Dual-Mirrored Optical Spectrum Bay
-      ctx.save();
-      ctx.fillStyle = '#04070d';
-      ctx.beginPath(); ctx.roundRect(wx, wy, specW, wh, 6); ctx.fill();
-      ctx.clip();
-
-      // Subtle dB horizontal gridlines + log frequency vertical gridlines
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.08)';
-      ctx.lineWidth = 1;
-      for (const fFrac of [0.25, 0.50, 0.75]) {
-        const gyTop = midY - halfH * fFrac;
-        const gyBot = midY + halfH * fFrac;
-        ctx.beginPath(); ctx.moveTo(wx, gyTop); ctx.lineTo(wx + specW, gyTop); ctx.stroke();
-        ctx.beginPath(); ctx.moveTo(wx, gyBot); ctx.lineTo(wx + specW, gyBot); ctx.stroke();
-      }
-      const freqTicks = [
-        { hz: 40, lbl: '40' }, { hz: 100, lbl: '100' }, { hz: 300, lbl: '300' },
-        { hz: 1000, lbl: '1k' }, { hz: 3000, lbl: '3k' }, { hz: 10000, lbl: '10k' }, { hz: 18000, lbl: '18k' },
-      ];
-      ctx.font = `600 8px ${MONO_FONT}`;
-      ctx.textAlign = 'center';
-      for (const ft of freqTicks) {
-        const u = Math.log(ft.hz / 24) / Math.log(19500 / 24);
-        const gx = wx + u * specW;
-        ctx.strokeStyle = 'rgba(148, 163, 184, 0.09)';
-        ctx.beginPath(); ctx.moveTo(gx, wy + 22); ctx.lineTo(gx, wy + wh - 20); ctx.stroke();
-        ctx.fillStyle = 'rgba(148, 163, 184, 0.52)';
-        ctx.fillText(ft.lbl, gx, midY + 3);
-      }
-
-      // 32-band subtle translucent precision bar backing (Mid up, Side down)
-      const bw = specW / 32;
-      for (let i = 0; i < 32; i++) {
-        const bx = wx + i * bw + 1.5;
-        const barW = Math.max(2, bw - 3);
-        const mh = this.midBands[i] * halfH;
-        const sh = this.sideBands[i] * halfH;
-        if (mh > 0.5) {
-          ctx.fillStyle = 'rgba(56, 189, 248, 0.16)';
-          ctx.fillRect(bx, midY - mh, barW, mh);
-        }
-        if (sh > 0.5) {
-          ctx.fillStyle = 'rgba(236, 72, 153, 0.16)';
-          ctx.fillRect(bx, midY, barW, sh);
-        }
-      }
-
-      // Smooth quadratic spline path helper
-      const traceSmoothRibbon = (arr, dir) => {
-        const pts = [];
-        for (let i = 0; i < 32; i++) {
-          pts.push([wx + (i / 31) * specW, midY + dir * arr[i] * halfH]);
-        }
-        ctx.beginPath();
-        ctx.moveTo(pts[0][0], pts[0][1]);
-        for (let i = 0; i < pts.length - 1; i++) {
-          const mx = (pts[i][0] + pts[i + 1][0]) * 0.5;
-          const my = (pts[i][1] + pts[i + 1][1]) * 0.5;
-          ctx.quadraticCurveTo(pts[i][0], pts[i][1], mx, my);
-        }
-        ctx.lineTo(pts[pts.length - 1][0], pts[pts.length - 1][1]);
-        return pts;
-      };
-
-      // MID CHANNEL (Upper Half — Electric Cyan Fill + Phosphor Spine + Peak Hold)
-      traceSmoothRibbon(this.midBands, -1);
-      ctx.lineTo(wx + specW, midY);
-      ctx.lineTo(wx, midY);
-      ctx.closePath();
-      const midGrad = ctx.createLinearGradient(0, wy + 8, 0, midY);
-      midGrad.addColorStop(0, 'rgba(125, 211, 252, 0.52)');
-      midGrad.addColorStop(0.55, 'rgba(56, 189, 248, 0.24)');
-      midGrad.addColorStop(1, 'rgba(14, 165, 233, 0.03)');
-      ctx.fillStyle = midGrad;
-      ctx.fill();
-
-      // Glowing Mid spline trace
-      traceSmoothRibbon(this.midBands, -1);
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.34)';
-      ctx.lineWidth = 5.5;
-      ctx.stroke();
-      ctx.strokeStyle = '#7dd3fc';
-      ctx.lineWidth = 2.0;
-      ctx.stroke();
-
-      // Mid peak-hold filament
-      traceSmoothRibbon(this.midPeaks, -1);
-      ctx.strokeStyle = 'rgba(224, 242, 254, 0.52)';
-      ctx.lineWidth = 1.0;
-      ctx.stroke();
-
-      // SIDE CHANNEL (Lower Half — Magenta/Violet Fill + Phosphor Spine + Peak Hold)
-      traceSmoothRibbon(this.sideBands, 1);
-      ctx.lineTo(wx + specW, midY);
-      ctx.lineTo(wx, midY);
-      ctx.closePath();
-      const sideGrad = ctx.createLinearGradient(0, midY, 0, wy + wh - 8);
-      sideGrad.addColorStop(0, 'rgba(168, 85, 247, 0.04)');
-      sideGrad.addColorStop(0.45, 'rgba(236, 72, 153, 0.28)');
-      sideGrad.addColorStop(1, 'rgba(244, 114, 182, 0.56)');
-      ctx.fillStyle = sideGrad;
-      ctx.fill();
-
-      // Glowing Side spline trace
-      traceSmoothRibbon(this.sideBands, 1);
-      ctx.strokeStyle = 'rgba(236, 72, 153, 0.34)';
-      ctx.lineWidth = 5.5;
-      ctx.stroke();
-      ctx.strokeStyle = '#f472b6';
-      ctx.lineWidth = 2.0;
-      ctx.stroke();
-
-      // Side peak-hold filament
-      traceSmoothRibbon(this.sidePeaks, 1);
-      ctx.strokeStyle = 'rgba(252, 231, 243, 0.48)';
-      ctx.lineWidth = 1.0;
-      ctx.stroke();
-
-      // Optional Dynamic M/S Sculpting EQ Transfer Curve (including Elliptic Low-Cut on Side)
-      if (this.showEqLine !== false) {
-        ctx.save();
-        ctx.setLineDash([4, 4]);
-        ctx.beginPath();
-        for (let i = 0; i <= 48; i++) {
-          const u = i / 48;
-          const hz = 24 * Math.pow(19500 / 24, u);
-          const eqDb = this._evalEqDb(eqGains, eqFreqs, eqQs, hz);
-          const y = midY - halfH * 0.55 - (eqDb / 18) * halfH * 0.36;
-          if (i === 0) ctx.moveTo(wx + u * specW, y); else ctx.lineTo(wx + u * specW, y);
-        }
-        ctx.strokeStyle = 'rgba(125, 211, 252, 0.48)';
-        ctx.lineWidth = 1.25;
-        ctx.stroke();
-
-        ctx.beginPath();
-        for (let i = 0; i <= 48; i++) {
-          const u = i / 48;
-          const hz = 24 * Math.pow(19500 / 24, u);
-          const eqDb = this._evalEqDb(eqGains, eqFreqs, eqQs, hz);
-          const ellipticAtten = hz < 140 ? -Math.pow((140 - hz) / 116, 1.8) * 12 : 0;
-          const y = midY + halfH * 0.55 + ((eqDb + ellipticAtten) / 18) * halfH * 0.36;
-          if (i === 0) ctx.moveTo(wx + u * specW, y); else ctx.lineTo(wx + u * specW, y);
-        }
-        ctx.strokeStyle = 'rgba(244, 114, 182, 0.48)';
-        ctx.lineWidth = 1.25;
-        ctx.stroke();
-        ctx.restore();
-      }
-
-      // Crisp Center Zero-Axis Hairline
-      ctx.strokeStyle = 'rgba(226, 232, 240, 0.22)';
-      ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.moveTo(wx, midY); ctx.lineTo(wx + specW, midY); ctx.stroke();
-
-      // Clean Top/Bottom Channel Labels (with non-overlapping dB telemetry on right)
-      const midDb = this.midRms > 0.002 ? (20 * Math.log10(this.midRms)).toFixed(1) : '-∞';
-      const sideDb = this.sideRms > 0.002 ? (20 * Math.log10(this.sideRms)).toFixed(1) : '-∞';
-      ctx.font = `700 9px ${MONO_FONT}`;
-      ctx.fillStyle = '#38bdf8';
-      ctx.textAlign = 'left';
-      ctx.fillText('▲ MID CHANNEL (L+R MONO SUM)', wx + 12, wy + 17);
-      ctx.textAlign = 'right';
-      ctx.fillStyle = '#bae6fd';
-      ctx.fillText(`MID ${midDb} dB`, wx + specW - 12, wy + 17);
-
-      ctx.fillStyle = '#f472b6';
-      ctx.textAlign = 'left';
-      ctx.fillText('▼ SIDE CHANNEL (L−R STEREO WIDTH)', wx + 12, wy + wh - 9);
-      ctx.textAlign = 'right';
-      ctx.fillStyle = '#fbcfe8';
-      ctx.fillText(`SIDE ${sideDb} dB`, wx + specW - 12, wy + wh - 9);
-      ctx.restore();
-      drawOpticalGlassOverlay(ctx, wx, wy, specW, wh, 6, 0.08);
-
-      // 2. Right-Side Stereo Width & Phase Correlation Telemetry Bay
-      const mx = wx + specW + 14;
-      ctx.fillStyle = '#05080f';
-      ctx.beginPath(); ctx.roundRect(mx, wy, meterW, wh, 6); ctx.fill();
-      ctx.strokeStyle = 'rgba(168, 85, 247, 0.26)';
-      ctx.lineWidth = 1;
-      ctx.stroke();
-
-      const widthPct = Math.round(Math.min(200, Math.max(0, (this.sideRms / (this.midRms + 0.08)) * 145)));
-      ctx.font = `700 8.5px ${MONO_FONT}`;
-      ctx.fillStyle = '#c084fc';
-      ctx.textAlign = 'center';
-      ctx.fillText('M/S STEREO FIELD', mx + meterW * 0.5, wy + 18);
-
-      // Large crisp Width % numeric readout
-      ctx.font = `800 22px ${MONO_FONT}`;
-      ctx.fillStyle = '#f8fafc';
-      ctx.fillText(`${widthPct}%`, mx + meterW * 0.5, wy + 46);
-      ctx.font = `700 8px ${MONO_FONT}`;
-      ctx.fillStyle = '#94a3b8';
-      ctx.fillText('STEREO WIDTH', mx + meterW * 0.5, wy + 59);
-
-      // Dual Vertical M vs S RMS Bar Meters
-      const barTop = wy + 72;
-      const barH = Math.max(36, wh - 128);
-      const barW2 = 18;
-      const mBarX = mx + meterW * 0.34 - barW2 * 0.5;
-      const sBarX = mx + meterW * 0.66 - barW2 * 0.5;
-      for (const [bx, val, col, lbl] of [
-        [mBarX, Math.min(1, this.midRms * 1.45), '#38bdf8', 'M'],
-        [sBarX, Math.min(1, this.sideRms * 1.75), '#ec4899', 'S'],
-      ]) {
-        ctx.fillStyle = 'rgba(148, 163, 184, 0.10)';
-        ctx.beginPath(); ctx.roundRect(bx, barTop, barW2, barH, 3); ctx.fill();
-        const segs = 12;
-        const lit = Math.round(val * segs);
-        const segStep = (barH - 4) / segs;
-        for (let s = 0; s < segs; s++) {
-          const sy = barTop + barH - 2 - (s + 1) * segStep;
-          ctx.fillStyle = s < lit ? (s >= 10 ? '#fde047' : col) : 'rgba(255,255,255,0.06)';
-          ctx.fillRect(bx + 2, sy + 1, barW2 - 4, Math.max(2, segStep - 2));
-        }
-        ctx.font = `700 8.5px ${MONO_FONT}`;
-        ctx.fillStyle = col;
-        ctx.fillText(lbl, bx + barW2 * 0.5, barTop + barH + 12);
-      }
-
-      // Bottom Calibrated Stereo Phase Correlation Meter (-1 .. 0 .. +1)
-      const cX = mx + 14, cW = meterW - 28, cY = wy + wh - 24;
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
-      ctx.beginPath(); ctx.roundRect(cX, cY, cW, 8, 4); ctx.fill();
-      const corrU = (this.stereoCorr + 1) * 0.5;
-      const corrCol = this.stereoCorr > 0.25 ? '#22c55e' : this.stereoCorr > -0.1 ? '#f59e0b' : '#ef4444';
-      const midCX = cX + cW * 0.5;
-      const indX = cX + corrU * cW;
-      ctx.fillStyle = `${corrCol}66`;
-      ctx.fillRect(Math.min(midCX, indX), cY + 1, Math.abs(indX - midCX), 6);
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath(); ctx.arc(indX, cY + 4, 4, 0, Math.PI * 2); ctx.fill();
-      ctx.font = `700 7.5px ${MONO_FONT}`;
-      ctx.fillStyle = '#94a3b8';
-      ctx.textAlign = 'left'; ctx.fillText('-1', cX, cY - 4);
-      ctx.textAlign = 'center'; ctx.fillStyle = corrCol;
-      ctx.fillText(`Φ ${this.stereoCorr >= 0 ? '+' : ''}${this.stereoCorr.toFixed(2)}`, midCX, cY - 4);
-      ctx.textAlign = 'right'; ctx.fillStyle = '#94a3b8'; ctx.fillText('+1', cX + cW, cY - 4);
-      drawOpticalGlassOverlay(ctx, mx, wy, meterW, wh, 6, 0.08);
-
-      // 6 Machined Obsidian Rotary Encoders driven by live Mid/Side levels
-      const labs = ['MID LO', 'MID HI', 'SIDE LO', 'SIDE AIR', 'ELLIPTIC', 'WIDTH %'];
-      const kVals = [
-        0.42 + this.bass * 0.45,
-        0.44 + this.midRms * 0.48,
-        0.38 + this.sideRms * 0.50,
-        0.46 + this.high * 0.44,
-        0.34 + this.bass * 0.25,
-        Math.min(0.95, 0.28 + (widthPct / 200) * 0.65),
-      ];
-      const kr = calcKr(6);
-      for (let i = 0; i < 6; i++) {
-        this._drawKnob(ctx, wx + (ww / 6) * (i + 0.5), knobY, kr, kVals[i], i < 2 ? '#38bdf8' : '#ec4899', labs[i], 'dark', false);
       }
     } else {
       // ATMOS 7.1.4 SPATIAL OBJECT BED & HEIGHT METER

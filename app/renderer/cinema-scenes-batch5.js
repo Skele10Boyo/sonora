@@ -1485,15 +1485,6 @@ export function buildHolographicStageScene(scene, library, options = {}) {
 }
 
 // ============================================================================
-// 3. INFINITY MIRROR ROOM & 4. KINETIC LED CHANDELIER
-// (Active builders hosted in cinema-scenes-active-legacy.js)
-// ============================================================================
-export {
-  buildInfinityMirrorScene,
-  buildKineticChandelierScene,
-} from './cinema-scenes-active-legacy.js';
-
-// ============================================================================
 // 5. NEON TUBING GALLERY (`cin3d-neon-gallery`, Tier 2 Light Installation)
 // ============================================================================
 export function buildNeonGalleryScene(scene, library, options = {}) {

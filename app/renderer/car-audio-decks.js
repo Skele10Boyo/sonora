@@ -215,9 +215,6 @@ export class CarAudioDeckRenderer {
     this.alp3331SubGain = 4.5;
     this.alp3331Fader = 0.50;
 
-    this.alp7930Loud = true;
-    this.alp7930Source = 0; // 0 = TUNER, 1 = CD, 2 = AI-NET
-    this.alp7930Preset = 2;
 
     this.bpDso = true;
     this.bpEq = true;
@@ -541,13 +538,6 @@ export class CarAudioDeckRenderer {
       case 'alpSub':
         this.alp3331Sub = !this.alp3331Sub;
         this.onAction?.('dbfb');
-        return true;
-      case 'alpLoud':
-        this.alp7930Loud = !this.alp7930Loud;
-        this.onAction?.('dbfb');
-        return true;
-      case 'alpSrc':
-        this.alp7930Source = (this.alp7930Source + 1) % 3;
         return true;
       case 'bpDso':
         this.bpDso = !this.bpDso;
@@ -1179,6 +1169,32 @@ export class CarAudioDeckRenderer {
     ctx.stroke();
   }
 
+  _getHexMeshPattern(ctx) {
+    if (this._hexMeshPattern && this._hexMeshCtx === ctx) return this._hexMeshPattern;
+    this._hexMeshCtx = ctx;
+    try {
+      if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+        const c = document.createElement('canvas');
+        c.width = 12; c.height = 10;
+        const g = c.getContext('2d');
+        if (g) {
+          g.strokeStyle = 'rgba(205, 225, 240, 0.085)';
+          g.lineWidth = 0.7;
+          g.beginPath();
+          // Repeating hexagonal VFD anode micro-grid cell
+          g.moveTo(0, 5); g.lineTo(2, 1.5); g.lineTo(6, 1.5); g.lineTo(8, 5);
+          g.lineTo(6, 8.5); g.lineTo(2, 8.5); g.lineTo(0, 5);
+          g.moveTo(8, 5); g.lineTo(12, 5);
+          g.stroke();
+          this._hexMeshPattern = ctx.createPattern(c, 'repeat');
+          return this._hexMeshPattern;
+        }
+      }
+    } catch { /* headless fallback */ }
+    this._hexMeshPattern = null;
+    return null;
+  }
+
   _beginCarLens(ctx, vx, vy, vw, vh, bgCol = '#040608', rad = 6) {
     const x = Math.round(vx), y = Math.round(vy), w = Math.round(vw), h = Math.round(vh);
     // Deep molded bevel lip around the smoked acrylic display lens
@@ -1186,7 +1202,7 @@ export class CarAudioDeckRenderer {
     ctx.beginPath();
     ctx.roundRect(x - 4, y - 4, w + 8, h + 8, rad + 2);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+    ctx.strokeStyle = 'rgba(255,255,255,0.16)';
     ctx.lineWidth = 1;
     ctx.stroke();
 
@@ -1198,11 +1214,35 @@ export class CarAudioDeckRenderer {
     ctx.fillStyle = bgCol;
     ctx.fillRect(x, y, w, h);
 
-    // Inner depth cast shadow from top bezel overhang
-    ctx.fillStyle = this._lgrad(ctx, `clensshd:${y}`, x, y, x, y + 14, [
-      0, 'rgba(0,0,0,0.75)', 1, 'rgba(0,0,0,0)',
+    // 4-sided recessed smoked-acrylic inner bevel shadows
+    ctx.fillStyle = this._lgrad(ctx, `clensshd:${y}`, x, y, x, y + 16, [
+      0, 'rgba(0,0,0,0.82)', 1, 'rgba(0,0,0,0)',
     ]);
-    ctx.fillRect(x, y, w, 14);
+    ctx.fillRect(x, y, w, 16);
+    ctx.fillStyle = this._lgrad(ctx, `clensshdL:${x}`, x, y, x + 10, y, [
+      0, 'rgba(0,0,0,0.52)', 1, 'rgba(0,0,0,0)',
+    ]);
+    ctx.fillRect(x, y, 10, h);
+    ctx.fillStyle = this._lgrad(ctx, `clensshdR:${x}:${w}`, x + w, y, x + w - 10, y, [
+      0, 'rgba(0,0,0,0.52)', 1, 'rgba(0,0,0,0)',
+    ]);
+    ctx.fillRect(x + w - 10, y, 10, h);
+
+    // Cached Sony VFD hexagonal anode micro-mesh overlay across recessed glass cavity
+    const hexPat = this._getHexMeshPattern(ctx);
+    if (hexPat) {
+      ctx.fillStyle = hexPat;
+      ctx.fillRect(x, y, w, h);
+    }
+
+    // Faint glowing horizontal warm-orange tungsten cathode filament strands & anode end-posts
+    for (let fy = y + 13; fy < y + h - 8; fy += 16) {
+      ctx.fillStyle = 'rgba(255, 118, 56, 0.068)';
+      ctx.fillRect(x + 4, fy, w - 8, 0.9);
+      ctx.fillStyle = 'rgba(255, 148, 72, 0.22)';
+      ctx.fillRect(x + 3, fy - 0.6, 5, 2.0);
+      ctx.fillRect(x + w - 8, fy - 0.6, 5, 2.0);
+    }
   }
 
   _finishCarLens(ctx, vx, vy, vw, vh, rad = 6, glareAlpha = 0.065) {
@@ -1428,7 +1468,7 @@ export class CarAudioDeckRenderer {
     const hitIdx = opts.action ? this._addHit(ix - ir - 6, iy - ir - 6, (ir + 6) * 2, (ir + 6) * 2, opts.action, opts.param, iy - ir * 2, iy + ir * 2) : -1;
     const hovered = hitIdx >= 0 && (this.hoverIdx === hitIdx || this.dragHitIdx === hitIdx);
 
-    // Optional glowing halo ring (Alpine CDA-7930 signature mint-emerald ring!)
+    // Optional glowing halo ring
     if (opts.haloCol) {
       ctx.fillStyle = opts.haloGlow || 'rgba(72, 240, 148, 0.25)';
       ctx.beginPath(); ctx.arc(ix, iy, ir + 7.5, 0, Math.PI * 2); ctx.fill();
@@ -1445,22 +1485,47 @@ export class CarAudioDeckRenderer {
     ctx.fillStyle = '#050608';
     ctx.beginPath(); ctx.arc(ix, iy, ir + 1.5, 0, Math.PI * 2); ctx.fill();
 
-    // Knurled rubberized outer rim
+    // Knurled rubberized/machined outer rim with directional serrations
     ctx.fillStyle = '#14171e';
     ctx.beginPath(); ctx.arc(ix, iy, ir, 0, Math.PI * 2); ctx.fill();
+    const teeth = Math.max(20, Math.round(ir * 1.15));
+    const knIn = ir - 3.0, knOut = ir - 0.3;
+    ctx.lineWidth = 1.0;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+    ctx.beginPath();
+    for (let f = 0; f < teeth; f++) {
+      const fa = (f / teeth) * Math.PI * 2;
+      if (Math.cos(fa + 0.8) >= 0) {
+        ctx.moveTo(ix + Math.cos(fa) * knIn, iy + Math.sin(fa) * knIn);
+        ctx.lineTo(ix + Math.cos(fa) * knOut, iy + Math.sin(fa) * knOut);
+      }
+    }
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.48)';
+    ctx.beginPath();
+    for (let f = 0; f < teeth; f++) {
+      const fa = (f / teeth) * Math.PI * 2;
+      if (Math.cos(fa + 0.8) < 0) {
+        ctx.moveTo(ix + Math.cos(fa) * knIn, iy + Math.sin(fa) * knIn);
+        ctx.lineTo(ix + Math.cos(fa) * knOut, iy + Math.sin(fa) * knOut);
+      }
+    }
+    ctx.stroke();
 
     const conic = this._cgrad(ctx, `cknob:${ix}:${iy}`, ix, iy, -0.7, [
       0, '#2a2f3a', 0.2, '#434a59', 0.4, '#151820', 0.6, '#272c36', 0.8, '#3d4352', 1, '#2a2f3a',
     ]);
     ctx.fillStyle = conic || '#252933';
-    ctx.beginPath(); ctx.arc(ix, iy, ir - 2.5, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(ix, iy, Math.max(4, ir - 3.0), 0, Math.PI * 2); ctx.fill();
 
-    ctx.strokeStyle = hovered ? '#4cf2ff' : 'rgba(255,255,255,0.22)';
-    ctx.lineWidth = 1.2;
-    ctx.beginPath(); ctx.arc(ix, iy, ir - 2.5, 0, Math.PI * 2); ctx.stroke();
+    // 45° chamfered specular ring
+    ctx.strokeStyle = hovered ? '#4cf2ff' : 'rgba(255,255,255,0.28)';
+    ctx.lineWidth = 1.25;
+    ctx.beginPath(); ctx.arc(ix, iy, Math.max(4, ir - 3.0), 0, Math.PI * 2); ctx.stroke();
 
     // Pointer index notch
-    const ang = Math.PI * 0.75 + Math.max(0, Math.min(1, normVal)) * Math.PI * 1.5;
+    const safeNorm = Number.isFinite(normVal) ? Math.max(0, Math.min(1, normVal)) : 0.5;
+    const ang = Math.PI * 0.75 + safeNorm * Math.PI * 1.5;
     ctx.strokeStyle = opts.notchCol || '#f8fafc';
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -1533,7 +1598,6 @@ export class CarAudioDeckRenderer {
       case 'car-sony-xe8mk2':    this._drawSonyXE8Mk2(ctx, w, h, d); break;
       case 'car-sony-xe90mk2':   this._drawSonyXE90Mk2(ctx, w, h, d); break;
       case 'car-alpine-3331':    this._drawAlpine3331(ctx, w, h, d); break;
-      case 'car-alpine-cda7930': this._drawAlpine7930(ctx, w, h, d); break;
       case 'car-sony-blackpanel':this._drawSonyBlackPanel(ctx, w, h, d); break;
       case 'car-sony-xplod-m630':this._drawSonyXplodM630(ctx, w, h, d); break;
       case 'car-sony-mobile-es': this._drawSonyMobileES(ctx, w, h, d, eqGains); break;
@@ -1559,7 +1623,6 @@ export class CarAudioDeckRenderer {
           this._drawSonyXE744(ctx, w, h, d);
         }
         break;
-      case 'car-mcintosh-mx406':
       case 'car-alpine-7909':
       case 'car-pioneer-carrozzeria':
       case 'car-cyber-kitt':
@@ -1615,17 +1678,25 @@ export class CarAudioDeckRenderer {
 
       // DSP soundfield hit-pills along top header strip
       const sfPills = [
-        ['HALL', 'hall'], ['JAZZ', 'jazz'], ['STADIUM', 'stadium'], ['LIVE', 'live'],
+        ['HALL', 'hall'], ['OPERA', 'opera'], ['CHURCH', 'church'],
+        ['JAZZ', 'jazz'], ['STADIUM', 'stadium'], ['STUDIO', 'studio'],
       ];
       const xeSfBtns = [];
+      const pillX0 = rx + 132;
+      const pillGap = 5;
+      const pillW = 60;
       for (let i = 0; i < sfPills.length; i++) {
         const [lbl, modeId] = sfPills[i];
-        const px = rx + 260 + i * 74;
-        this._drawCarBtn(pctx, px, ry + 14, 68, 20, lbl, {
-          textCol: btnGlowTxt, fontSize: 7.4, action: 'soundfield', param: modeId, rad: 4,
+        const px = pillX0 + i * (pillW + pillGap);
+        this._drawCarBtn(pctx, px, ry + 14, pillW, 20, lbl, {
+          textCol: btnGlowTxt, fontSize: 7.1, action: 'soundfield', param: modeId, rad: 4,
         });
-        xeSfBtns.push({ x: px, y: ry + 14, w: 68, h: 20, modeId });
+        xeSfBtns.push({ x: px, y: ry + 14, w: pillW, h: 20, modeId });
       }
+      // Compact BYPASS toggle right next to Soundfield bank
+      this._drawCarBtn(pctx, pillX0 + sfPills.length * (pillW + pillGap), ry + 14, 58, 20, 'BYPASS', {
+        textCol: '#ff7a66', fontSize: 6.9, action: 'toggleMasterBypass', param: 0, rad: 4,
+      });
 
       this._drawCarBtn(pctx, rx + 18, ry + 54, 72, 26, 'SUBW', { textCol: btnGlowTxt, action: 'dbfb', rad: 5 });
       this._drawCarBtn(pctx, rx + 18, ry + 96, 72, 26, 'FAD', { textCol: btnGlowTxt, action: 'xe744SubHz', rad: 5 });
@@ -1751,6 +1822,11 @@ export class CarAudioDeckRenderer {
             dctx.fillRect(b.x + 6, b.y + b.h - 3.5, b.w - 12, 2);
           }
         }
+        if (this._curMasterBypass) {
+          const byX = rx + 132 + 6 * 65;
+          dctx.fillStyle = '#ef4444';
+          dctx.fillRect(byX + 6, ry + 14 + 20 - 3.5, 46, 2);
+        }
       }
       if (this._curDbfb) {
         dctx.fillStyle = '#fbbf24';
@@ -1766,6 +1842,22 @@ export class CarAudioDeckRenderer {
           if ((row / 4) < subLvl) dctx.rect(vx + 16, vy + 162 - row * 12, 46, 8);
         }
         dctx.fill();
+      }
+      const effDpr = this._hintDpr || resolveCanvasDpr(dctx);
+      const glowSp = deckPlateCache.getGlowSprite(upperCol, 22, effDpr);
+      if (glowSp) {
+        dctx.save();
+        dctx.globalCompositeOperation = 'lighter';
+        for (let c = 0; c < 20; c++) {
+          const pkV = this._peak20[c];
+          if (pkV > 0.14 && Number.isFinite(pkV)) {
+            const px = specX + c * colW + colW * 0.5;
+            const py = specY + specH - Math.min(rows - 1, Math.round(pkV * rows)) * rowStep - segH * 0.5;
+            dctx.globalAlpha = Math.min(0.45, pkV * 0.42);
+            dctx.drawImage(glowSp.canvas, px - glowSp.half, py - glowSp.half, glowSp.size, glowSp.size);
+          }
+        }
+        dctx.restore();
       }
       const botY = specY + specH;
       const sensLit = Math.min(sensSegs, Math.round(this._energy * sensSegs));
@@ -1971,7 +2063,8 @@ export class CarAudioDeckRenderer {
       dctx.fillStyle = lowerCol;
       dctx.beginPath();
       for (let b = 0; b < 7; b++) {
-        const top = Math.min(zeroIdx, Math.round(this._spec7[b] * segRows));
+        const sVal = Number.isFinite(this._spec7[b]) ? Math.max(0, Math.min(1, this._spec7[b])) : 0;
+        const top = Math.min(zeroIdx, Math.round(sVal * segRows));
         if (top > 0) dctx.rect(specX + b * colW + xStepOff, botY - top * stepY, barW, top * stepY);
       }
       dctx.fill();
@@ -1980,7 +2073,8 @@ export class CarAudioDeckRenderer {
       dctx.beginPath();
       const zy = botY - (zeroIdx + 1) * stepY;
       for (let b = 0; b < 7; b++) {
-        if (Math.round(this._spec7[b] * segRows) > zeroIdx) {
+        const sVal = Number.isFinite(this._spec7[b]) ? Math.max(0, Math.min(1, this._spec7[b])) : 0;
+        if (Math.round(sVal * segRows) > zeroIdx) {
           dctx.rect(specX + b * colW + xStepOff, zy, barW, segH);
         }
       }
@@ -1990,7 +2084,8 @@ export class CarAudioDeckRenderer {
       dctx.beginPath();
       const upperBot = botY - (zeroIdx + 1) * stepY;
       for (let b = 0; b < 7; b++) {
-        const lit = Math.min(segRows, Math.round(this._spec7[b] * segRows));
+        const sVal = Number.isFinite(this._spec7[b]) ? Math.max(0, Math.min(1, this._spec7[b])) : 0;
+        const lit = Math.min(segRows, Math.round(sVal * segRows));
         if (lit > zeroIdx + 1) {
           const uh = (lit - (zeroIdx + 1)) * stepY;
           dctx.rect(specX + b * colW + xStepOff, upperBot - uh, barW, uh);
@@ -1998,12 +2093,34 @@ export class CarAudioDeckRenderer {
       }
       dctx.fill();
 
+      const effDpr = this._curEffDpr || 2;
+      const glowHi = deckPlateCache.getGlowSprite(upperCol, 22, effDpr);
+      const glowLo = deckPlateCache.getGlowSprite(lowerCol, 20, effDpr);
+      if (glowHi || glowLo) {
+        dctx.save();
+        dctx.globalCompositeOperation = 'lighter';
+        for (let b = 0; b < 7; b++) {
+          const pVal = Number.isFinite(this._peak7[b]) ? Math.max(0, Math.min(1, this._peak7[b])) : 0;
+          if (pVal <= 0.14) continue;
+          const pk = Math.min(segRows - 1, Math.round(pVal * segRows));
+          const spr = pk > zeroIdx ? glowHi : glowLo;
+          if (!spr) continue;
+          const gx = specX + b * colW + colW * 0.5;
+          const gy = botY - (pk + 0.5) * stepY;
+          dctx.globalAlpha = Math.min(0.42, 0.14 + pVal * 0.30);
+          dctx.drawImage(spr.canvas, gx - spr.half, gy - spr.half, spr.size, spr.size);
+        }
+        dctx.restore();
+      }
+
       if (this.xe8DispMode === 0) {
         let prevCol = '';
         for (let b = 0; b < 7; b++) {
-          if (this._peak7[b] <= 0.025) continue;
-          const lit = Math.round(this._spec7[b] * segRows);
-          const pk = Math.min(segRows - 1, Math.round(this._peak7[b] * segRows));
+          const pVal = Number.isFinite(this._peak7[b]) ? Math.max(0, Math.min(1, this._peak7[b])) : 0;
+          const sVal = Number.isFinite(this._spec7[b]) ? Math.max(0, Math.min(1, this._spec7[b])) : 0;
+          if (pVal <= 0.025) continue;
+          const lit = Math.round(sVal * segRows);
+          const pk = Math.min(segRows - 1, Math.round(pVal * segRows));
           if (pk >= lit) {
             const col = pk < zeroIdx ? lowerCol : (pk === zeroIdx ? midCol : '#ff9838');
             if (col !== prevCol) { dctx.fillStyle = col; prevCol = col; }
@@ -2212,133 +2329,6 @@ export class CarAudioDeckRenderer {
     });
 
     this._endCarStage(ctx);
-  }
-
-  /* ========================================================================
-     5. ALPINE CDA-7930 EMERALD-GLOW CD RECEIVER (Ref: image.png bottom)
-     ======================================================================== */
-  _drawAlpine7930(ctx, w, h, data) {
-    this._updateSpectrumBands(data, CAR_ALP7930_FREQS, this._spec12, this._peak12, 12);
-    const ac = this.accentColor;
-    const emGlow = ac ? ac.hex : '#66f59e';
-    const volQ = Math.round(this.volume * 100);
-    const variantKey = `play:${this._isPlaying ? 1 : 0}|vol:${volQ}|pre:${this.alp7930Preset}|src:${this.alp7930Source}|loud:${this.alp7930Loud ? 1 : 0}`;
-
-    this._renderWithCarPlate(ctx, w, h, 'car-alpine-cda7930', 1100, 358, 'dash', variantKey, (pctx, rx, ry, rw, rh) => {
-      this._drawDinBezel(pctx, rx, ry, rw, rh, 'gunmetal', 8);
-
-      pctx.fillStyle = '#040507';
-      pctx.beginPath(); pctx.roundRect(rx + 250, ry + 26, rw - 324, 24, 4); pctx.fill();
-      pctx.fillStyle = 'rgba(255,255,255,0.16)';
-      pctx.fillRect(rx + 252, ry + 26, rw - 328, 1.5);
-      this._drawCarBtn(pctx, rx + rw - 68, ry + 22, 42, 34, '▲', { greenBtn: true, fontSize: 12, action: 'playPause', rad: 4 });
-
-      const kcX = rx + 128, kcY = ry + 158;
-      pctx.fillStyle = '#181b22';
-      pctx.beginPath(); pctx.arc(kcX, kcY, 108, 0, Math.PI * 2); pctx.fill();
-      pctx.strokeStyle = 'rgba(255,255,255,0.22)'; pctx.lineWidth = 1.6; pctx.stroke();
-
-      pctx.font = `700 8.5px ${CAR_FONT_UI}`; pctx.fillStyle = '#e2e8f0'; pctx.textAlign = 'center';
-      pctx.fillText('SOURCE', kcX, kcY - 82);
-      pctx.fillText('A.S.M', kcX, kcY - 70);
-      pctx.fillText('TUNE', kcX, kcY + 76);
-      pctx.fillText('A.MEMO', kcX, kcY + 88);
-
-      pctx.fillStyle = 'rgba(239,68,68,0.34)';
-      pctx.beginPath(); pctx.arc(rx + 42, ry + 106, 7, 0, Math.PI * 2); pctx.fill();
-      pctx.fillStyle = '#ef4444';
-      pctx.beginPath(); pctx.arc(rx + 42, ry + 106, 3.2, 0, Math.PI * 2); pctx.fill();
-
-      this._drawCarBtn(pctx, rx + 26, ry + 126, 48, 34, 'BAND', { greenBtn: true, action: 'alpSrc', fontSize: 8.5 });
-      this._drawCarBtn(pctx, rx + 26, ry + 254, 48, 22, 'D.A.P.', { textCol: '#e2e8f0', action: 'dbfb', fontSize: 8 });
-      this._drawCarBtn(pctx, rx + 200, ry + 126, 54, 34, this._isPlaying ? 'PAUSE' : 'PLAY', { greenBtn: true, action: 'playPause', fontSize: 8 });
-      this._drawCarBtn(pctx, rx + 264, ry + 126, 48, 34, 'T.RCL', { greenBtn: true, action: 'dsee', fontSize: 8.5 });
-
-      this._drawCarKnob(pctx, kcX, kcY, 36, this.volume, {
-        haloCol: emGlow, haloGlow: 'rgba(102,245,158,0.28)', haloStart: -Math.PI * 0.9, haloEnd: Math.PI * 0.65, action: 'volKnob',
-      });
-
-      const pButtons = [
-        ['MONO', 'dbfb'], ['M.I.X.', 'prev'], ['1', 'eqPreset'], ['2', 'eqPreset'],
-        ['3', 'eqPreset'], ['4', 'next'], ['5', 'pink'], ['SCAN', 'eqPreset'],
-      ];
-      for (let i = 0; i < pButtons.length; i++) {
-        const col = i % 4, row = (i / 4) | 0;
-        this._drawCarBtn(pctx, rx + 260 + col * 48, ry + 206 + row * 38, 42, 26, pButtons[i][0], {
-          textCol: '#cbd5e1', litBar: i === this.alp7930Preset ? emGlow : null,
-          fontSize: 8, action: pButtons[i][1], param: 'sonyClear',
-        });
-      }
-
-      const plX = rx + 472, plY = ry + 96, plW = rw - 504, plH = 228;
-      const mats = this._ensureMaterials(pctx);
-      pctx.fillStyle = mats.silver;
-      pctx.beginPath(); pctx.roundRect(plX, plY, plW, plH, 6); pctx.fill();
-      pctx.strokeStyle = 'rgba(255,255,255,0.5)'; pctx.lineWidth = 1.2; pctx.stroke();
-
-      pctx.fillStyle = '#0e7490';
-      pctx.beginPath(); pctx.roundRect(plX + 12, plY + plH - 22, 62, 14, 2); pctx.fill();
-      pctx.fillStyle = '#ecfeff'; pctx.font = `800 8px ${CAR_FONT_UI}`; pctx.textAlign = 'center';
-      pctx.fillText('Ai-NET', plX + 43, plY + plH - 12);
-      pctx.fillStyle = '#1e293b'; pctx.font = `700 8.5px ${CAR_FONT_UI}`;
-      pctx.fillText('TUNER/CD PLAYER  CDA-7930', plX + plW * 0.5, plY + plH - 12);
-      drawHardwareEmblem(pctx, 'ALPINE', plX + plW - 14, plY + plH - 11, 11.5, { align: 'right', finish: 'obsidian' });
-
-      const lx = plX + 26, ly = plY + 26, lw = plW - 52, lh = plH - 64;
-      this._beginCarLens(pctx, lx, ly, lw, lh, '#07140d', 5);
-
-      const tCx = lx + 64, tCy = ly + 102, tRad = 72;
-      pctx.strokeStyle = 'rgba(102,245,158,0.22)'; pctx.lineWidth = 6;
-      pctx.beginPath(); pctx.arc(tCx, tCy, tRad, -Math.PI * 0.85, -Math.PI * 0.25); pctx.stroke();
-
-      pctx.font = `700 8.5px ${CAR_FONT_MONO}`;
-      pctx.fillStyle = this.alp7930Loud ? emGlow : 'rgba(102,245,158,0.22)';
-      pctx.textAlign = 'left';
-      pctx.fillText('LOUD', lx + 14, ly + lh - 12);
-      pctx.fillStyle = emGlow;
-      pctx.fillText('DX   SEEK   RPT   ALL   M.I.X.', lx + 146, ly + 22);
-
-      const srcTxt = ['1027', 'TR03', 'CD06'][this.alp7930Source];
-      for (let i = 0; i < 4; i++) {
-        this._draw7Seg(pctx, srcTxt[i], lx + 148 + i * 32, ly + 42, 22, 42, emGlow, 'rgba(102,245,158,0.08)', 'rgba(102,245,158,0.16)');
-      }
-      const mins = '0342';
-      for (let i = 0; i < 4; i++) {
-        this._draw7Seg(pctx, mins[i], lx + 296 + i * 32, ly + 42, 22, 42, emGlow, 'rgba(102,245,158,0.08)');
-      }
-
-      // Unlit 12x6 LCD segment matrix
-      const eqX = lx + 148, eqY = ly + 98, eqW2 = lw - 166, eqH2 = lh - 110;
-      const bw = eqW2 / 12, segStep = eqH2 / 6, segH = segStep - 1.5;
-      pctx.fillStyle = 'rgba(102,245,158,0.10)';
-      for (let b = 0; b < 12; b++) {
-        for (let s = 0; s < 6; s++) pctx.fillRect(eqX + b * bw + 2, eqY + eqH2 - (s + 1) * segStep, bw - 5, segH);
-      }
-      this._finishCarLens(pctx, lx, ly, lw, lh, 5, 0.08);
-      return { tCx, tCy, tRad, eqX, eqY, eqH2, bw, segStep, segH };
-    }, (dctx, _rx, _ry, _rw, _rh, L) => {
-      if (this._energy > 0.01) {
-        dctx.strokeStyle = emGlow; dctx.lineWidth = 6.5;
-        dctx.beginPath();
-        dctx.arc(L.tCx, L.tCy, L.tRad, -Math.PI * 0.85, -Math.PI * 0.85 + this._energy * (Math.PI * 0.60));
-        dctx.stroke();
-      }
-      const barW = L.bw - 5;
-      const botY = L.eqY + L.eqH2;
-      const gap = Math.max(0.5, L.segStep - L.segH);
-      dctx.fillStyle = emGlow;
-      dctx.beginPath();
-      for (let b = 0; b < 12; b++) {
-        const lit = Math.min(6, Math.round(this._spec12[b] * 6));
-        if (lit > 0) dctx.rect(L.eqX + b * L.bw + 2, botY - lit * L.segStep, barW, lit * L.segStep);
-      }
-      dctx.fill();
-      dctx.fillStyle = '#07140d';
-      dctx.beginPath();
-      const eqW2 = L.bw * 12;
-      for (let s = 0; s < 6; s++) dctx.rect(L.eqX, botY - s * L.segStep - gap, eqW2, gap);
-      dctx.fill();
-    });
   }
 
   /* ========================================================================
@@ -2702,9 +2692,10 @@ export class CarAudioDeckRenderer {
       // DSP touch pills along top header between title & RTA/Save
       const esSpecs = [
         ['HALL', 'soundfield', 'hall'],
+        ['OPERA', 'soundfield', 'opera'],
+        ['CHURCH', 'soundfield', 'church'],
         ['JAZZ', 'soundfield', 'jazz'],
         ['STADIUM', 'soundfield', 'stadium'],
-        ['LIVE', 'soundfield', 'live'],
         ['STUDIO', 'soundfield', 'studio'],
         ['DBFB', 'dbfb', 0],
         ['BYPASS', 'toggleMasterBypass', 0],
@@ -2804,6 +2795,7 @@ export class CarAudioDeckRenderer {
       return { eqX, eqY, eqW, eqH, colW, esBtns };
     }, (dctx, _rx, _ry, _rw, _rh, L) => {
       if (L.esBtns) {
+        const effDpr = this._curEffDpr || 2;
         for (let i = 0; i < L.esBtns.length; i++) {
           const b = L.esBtns[i];
           const isLit = (b.act === 'soundfield' && !this._curMasterBypass && this._curSoundfield === b.prm)
@@ -2811,6 +2803,14 @@ export class CarAudioDeckRenderer {
             || (b.act === 'toggleMasterBypass' && this._curMasterBypass);
           if (isLit) {
             const col = b.act === 'toggleMasterBypass' ? '#ef4444' : (b.act === 'dbfb' ? '#38bdf8' : pillGold);
+            const gSpr = deckPlateCache.getGlowSprite(col, 16, effDpr);
+            if (gSpr) {
+              dctx.save();
+              dctx.globalCompositeOperation = 'lighter';
+              dctx.globalAlpha = 0.28;
+              dctx.drawImage(gSpr.canvas, b.x + b.w * 0.5 - gSpr.half, b.y + b.h * 0.5 - gSpr.half, gSpr.size, gSpr.size);
+              dctx.restore();
+            }
             dctx.strokeStyle = col;
             dctx.lineWidth = 1.6;
             dctx.beginPath();
@@ -2819,12 +2819,13 @@ export class CarAudioDeckRenderer {
           }
         }
       }
-      if (!this.esShowRta || this._energy <= 0.002) return;
+      if (!this.esShowRta || !Number.isFinite(this._energy) || this._energy <= 0.002) return;
       const { eqX, eqY, eqW, eqH, colW } = L;
       dctx.beginPath();
       dctx.moveTo(eqX, eqY + eqH);
       for (let i = 0; i < 14; i++) {
-        dctx.lineTo(eqX + (i + 0.5) * colW, eqY + eqH - this._spec14[i] * eqH);
+        const sv = Number.isFinite(this._spec14[i]) ? Math.max(0, Math.min(1, this._spec14[i])) : 0;
+        dctx.lineTo(eqX + (i + 0.5) * colW, eqY + eqH - sv * eqH);
       }
       dctx.lineTo(eqX + eqW, eqY + eqH);
       dctx.closePath();
@@ -2833,6 +2834,20 @@ export class CarAudioDeckRenderer {
       dctx.strokeStyle = 'rgba(244, 202, 70, 0.55)';
       dctx.lineWidth = 1.6;
       dctx.stroke();
+      const rtaGlow = deckPlateCache.getGlowSprite(pillGold, 18, this._curEffDpr || 2);
+      if (rtaGlow) {
+        dctx.save();
+        dctx.globalCompositeOperation = 'lighter';
+        for (let i = 0; i < 14; i++) {
+          const sv = Number.isFinite(this._spec14[i]) ? Math.max(0, Math.min(1, this._spec14[i])) : 0;
+          if (sv <= 0.25) continue;
+          const gx = eqX + (i + 0.5) * colW;
+          const gy = eqY + eqH - sv * eqH;
+          dctx.globalAlpha = Math.min(0.32, sv * 0.30);
+          dctx.drawImage(rtaGlow.canvas, gx - rtaGlow.half, gy - rtaGlow.half, rtaGlow.size, rtaGlow.size);
+        }
+        dctx.restore();
+      }
     });
   }
 
@@ -3318,6 +3333,22 @@ export class CarAudioDeckRenderer {
       }
       this._finishCarLens(pctx, nx, ny, nw, nh, 8, 0.055);
 
+      // Flanking compact Soundfield & DSP control pills
+      const nakDspBtns = [
+        { x: rx + 26, y: ry + rh - 48, w: 56, h: 28, lbl: 'DBFB', act: 'dbfb', prm: 0 },
+        { x: rx + 87, y: ry + rh - 48, w: 56, h: 28, lbl: 'HALL', act: 'soundfield', prm: 'hall' },
+        { x: rx + 148, y: ry + rh - 48, w: 56, h: 28, lbl: 'OPERA', act: 'soundfield', prm: 'opera' },
+        { x: rx + rw - 206, y: ry + rh - 48, w: 56, h: 28, lbl: 'JAZZ', act: 'soundfield', prm: 'jazz' },
+        { x: rx + rw - 145, y: ry + rh - 48, w: 58, h: 28, lbl: 'STUDIO', act: 'soundfield', prm: 'studio' },
+        { x: rx + rw - 82, y: ry + rh - 48, w: 56, h: 28, lbl: 'BYPASS', act: 'toggleMasterBypass', prm: 0 },
+      ];
+      for (let i = 0; i < nakDspBtns.length; i++) {
+        const b = nakDspBtns[i];
+        this._drawCarBtn(pctx, b.x, b.y, b.w, b.h, b.lbl, {
+          fontSize: 7.4, textCol: nakCol, action: b.act, param: b.prm,
+        });
+      }
+
       const nBtns = [
         ['ILLUM', 'nakIlm', 0], ['DIRECT', 'nakDirect', 0], ['DISPLAY', 'nakMode', 0],
         [this._isPlaying ? 'PAUSE' : 'PLAY', 'playPause', 0], ['TRACK +', 'nextPreset', 0],
@@ -3328,16 +3359,33 @@ export class CarAudioDeckRenderer {
           action: nBtns[i][1], param: nBtns[i][2],
         });
       }
-      return { nx, ny, nw, nh };
+      return { nx, ny, nw, nh, nakDspBtns };
     }, (dctx, _rx, _ry, _rw, _rh, L) => {
-      const { nx, ny, nw, nh } = L;
+      const { nx, ny, nw, nh, nakDspBtns } = L;
+      const effDpr = this._curEffDpr || 2;
+      if (nakDspBtns) {
+        for (let i = 0; i < nakDspBtns.length; i++) {
+          const b = nakDspBtns[i];
+          const lit = (b.act === 'dbfb' && this._curDbfb)
+            || (b.act === 'soundfield' && !this._curMasterBypass && this._curSoundfield === b.prm)
+            || (b.act === 'toggleMasterBypass' && this._curMasterBypass);
+          if (lit) {
+            dctx.fillStyle = b.act === 'toggleMasterBypass' ? '#ef4444' : (b.act === 'dbfb' ? '#fde047' : nakCol);
+            dctx.fillRect(b.x + 6, b.y + b.h - 4.5, b.w - 12, 2.2);
+          }
+        }
+      }
       if (this.nakMode === 0) {
         const barW = nw - 96, step = barW / 32, segW = step - 2.5;
+        const vuL = Number.isFinite(this._vuL) ? Math.max(0, Math.min(1, this._vuL)) : 0;
+        const vuR = Number.isFinite(this._vuR) ? Math.max(0, Math.min(1, this._vuR)) : 0;
+        const pkL = Number.isFinite(this._vuPkL) ? Math.max(0, Math.min(1, this._vuPkL)) : 0;
+        const pkR = Number.isFinite(this._vuPkR) ? Math.max(0, Math.min(1, this._vuPkR)) : 0;
         dctx.fillStyle = nakCol;
         dctx.beginPath();
         for (let ch = 0; ch < 2; ch++) {
-          const val = ch === 0 ? this._vuL : this._vuR;
-          const pk = ch === 0 ? this._vuPkL : this._vuPkR;
+          const val = ch === 0 ? vuL : vuR;
+          const pk = ch === 0 ? pkL : pkR;
           const by2 = ny + 54 + ch * 26 + 3;
           const lit = Math.min(32, Math.round(val * 32)), pkSeg = Math.round(pk * 32);
           for (let s = 0, end = Math.min(lit, 26); s < end; s++) dctx.rect(nx + 42 + s * step, by2, segW, 12);
@@ -3347,8 +3395,8 @@ export class CarAudioDeckRenderer {
         dctx.fillStyle = '#f43f5e';
         dctx.beginPath();
         for (let ch = 0; ch < 2; ch++) {
-          const val = ch === 0 ? this._vuL : this._vuR;
-          const pk = ch === 0 ? this._vuPkL : this._vuPkR;
+          const val = ch === 0 ? vuL : vuR;
+          const pk = ch === 0 ? pkL : pkR;
           const by2 = ny + 54 + ch * 26 + 3;
           const lit = Math.min(32, Math.round(val * 32)), pkSeg = Math.round(pk * 32);
           for (let s = 26; s < lit; s++) dctx.rect(nx + 42 + s * step, by2, segW, 12);
@@ -3359,14 +3407,30 @@ export class CarAudioDeckRenderer {
         dctx.fillStyle = nakCol;
         dctx.beginPath();
         for (let b = 0; b < 13; b++) {
-          const bh = this._spec13[b] * 92;
+          const sv = Number.isFinite(this._spec13[b]) ? Math.max(0, Math.min(1, this._spec13[b])) : 0;
+          const bh = sv * 92;
           if (bh > 0.5) dctx.rect(nx + 26 + b * sw + 2, ny + nh - 24 - bh, sw - 5, bh);
         }
         dctx.fill();
+        const nakGlowSp = deckPlateCache.getGlowSprite(nakCol, 20, effDpr);
+        if (nakGlowSp) {
+          dctx.save();
+          dctx.globalCompositeOperation = 'lighter';
+          for (let b = 0; b < 13; b++) {
+            const sv = Number.isFinite(this._spec13[b]) ? Math.max(0, Math.min(1, this._spec13[b])) : 0;
+            if (sv <= 0.16) continue;
+            const gx = nx + 26 + (b + 0.5) * sw;
+            const gy = ny + nh - 24 - sv * 92;
+            dctx.globalAlpha = Math.min(0.40, 0.12 + sv * 0.28);
+            dctx.drawImage(nakGlowSp.canvas, gx - nakGlowSp.half, gy - nakGlowSp.half, nakGlowSp.size, nakGlowSp.size);
+          }
+          dctx.restore();
+        }
         dctx.fillStyle = '#ffffff';
         dctx.beginPath();
         for (let b = 0; b < 13; b++) {
-          const bh = this._spec13[b] * 92;
+          const sv = Number.isFinite(this._spec13[b]) ? Math.max(0, Math.min(1, this._spec13[b])) : 0;
+          const bh = sv * 92;
           dctx.rect(nx + 26 + b * sw + 2, ny + nh - 27 - bh, sw - 5, 2.5);
         }
         dctx.fill();
@@ -3375,19 +3439,20 @@ export class CarAudioDeckRenderer {
         this._drawAnalogVuPodDynamic(dctx, nx + nw * 0.72, ny + nh * 0.58, 76, this._vuR, this._vuPkR, { needleCol: '#b91c1c' });
       } else {
         const wPts = data?.timeL;
-        const hasWave = wPts && wPts.length > 0 && this._energy > 0.001;
+        const energy = Number.isFinite(this._energy) ? this._energy : 0;
+        const hasWave = wPts && wPts.length > 0 && energy > 0.001;
         dctx.strokeStyle = nakCol; dctx.lineWidth = 2.4;
         dctx.beginPath();
         for (let i = 0; i < 64; i++) {
           const u = i / 63;
           const raw = hasWave ? wPts[(u * (wPts.length - 1)) | 0] : 0;
           const s = Number.isFinite(raw) ? Math.max(-1.5, Math.min(1.5, raw)) : 0;
-          const wx = nx + 24 + u * (nw - 48), wy = ny + 124 + s * 46 * this._energy;
+          const wx = nx + 24 + u * (nw - 48), wy = ny + 124 + s * 46 * energy;
           if (i === 0) dctx.moveTo(wx, wy); else dctx.lineTo(wx, wy);
         }
         dctx.stroke();
         const rawCorr = Number.isFinite(data?.corr) ? data.corr : 0.85;
-        const corr = this._energy > 0.001 ? Math.max(-1, Math.min(1, rawCorr)) : 0;
+        const corr = energy > 0.001 ? Math.max(-1, Math.min(1, rawCorr)) : 0;
         dctx.fillStyle = nakCol;
         dctx.fillRect(nx + nw * 0.5 + corr * (nw * 0.5 - 70) - 8, ny + nh - 36, 16, 16);
       }
@@ -3481,17 +3546,19 @@ export class CarAudioDeckRenderer {
       }
       this._finishCarLens(pctx, ox, oy, ow, oh, 8, 0.06);
 
-      // Left & right flanking DSP pills (DBFB, HALL | BYPASS, STUDIO)
+      // Left & right flanking DSP pills (DBFB, HALL, OPERA | JAZZ, STUDIO, BYPASS)
       const p99DspBtns = [
-        { x: rx + 26, y: ry + rh - 44, w: 72, h: 26, lbl: 'DBFB', act: 'dbfb', prm: 0 },
-        { x: rx + 106, y: ry + rh - 44, w: 72, h: 26, lbl: 'HALL', act: 'soundfield', prm: 'hall' },
-        { x: rx + rw - 178, y: ry + rh - 44, w: 74, h: 26, lbl: 'STUDIO', act: 'soundfield', prm: 'studio' },
-        { x: rx + rw - 98, y: ry + rh - 44, w: 72, h: 26, lbl: 'BYPASS', act: 'toggleMasterBypass', prm: 0 },
+        { x: rx + 26, y: ry + rh - 44, w: 56, h: 26, lbl: 'DBFB', act: 'dbfb', prm: 0 },
+        { x: rx + 86, y: ry + rh - 44, w: 56, h: 26, lbl: 'HALL', act: 'soundfield', prm: 'hall' },
+        { x: rx + 146, y: ry + rh - 44, w: 56, h: 26, lbl: 'OPERA', act: 'soundfield', prm: 'opera' },
+        { x: rx + rw - 206, y: ry + rh - 44, w: 56, h: 26, lbl: 'JAZZ', act: 'soundfield', prm: 'jazz' },
+        { x: rx + rw - 146, y: ry + rh - 44, w: 58, h: 26, lbl: 'STUDIO', act: 'soundfield', prm: 'studio' },
+        { x: rx + rw - 84, y: ry + rh - 44, w: 58, h: 26, lbl: 'BYPASS', act: 'toggleMasterBypass', prm: 0 },
       ];
       for (let i = 0; i < p99DspBtns.length; i++) {
         const b = p99DspBtns[i];
         this._drawCarBtn(pctx, b.x, b.y, b.w, b.h, b.lbl, {
-          fontSize: 8, textCol: oelCol, action: b.act, param: b.prm,
+          fontSize: 7.4, textCol: oelCol, action: b.act, param: b.prm,
         });
       }
 
@@ -3506,6 +3573,7 @@ export class CarAudioDeckRenderer {
       return { ox, oy, ow, oh, p99DspBtns };
     }, (dctx, rx, ry, rw, _rh, L) => {
       const { ox, oy, ow, oh, p99DspBtns } = L;
+      const effDpr = this._curEffDpr || 2;
       // Dynamic active bars on P99RS DSP pills & EQ Bypass/4-Way X-Over button
       if (p99DspBtns) {
         for (let i = 0; i < p99DspBtns.length; i++) {
@@ -3530,16 +3598,33 @@ export class CarAudioDeckRenderer {
         dctx.fillStyle = oelCol;
         dctx.beginPath();
         for (let b = 0; b < 31; b++) {
-          const lit = Math.min(14, Math.round(this._spec31[b] * 14));
+          const sv = Number.isFinite(this._spec31[b]) ? Math.max(0, Math.min(1, this._spec31[b])) : 0;
+          const lit = Math.min(14, Math.round(sv * 14));
           if (lit > 0) dctx.rect(sx + b * bw + 1.5, botY - lit * step, cellW, lit * step);
         }
         dctx.fill();
+        const oelGlow = deckPlateCache.getGlowSprite(oelCol, 16, effDpr);
+        if (oelGlow) {
+          dctx.save();
+          dctx.globalCompositeOperation = 'lighter';
+          for (let b = 0; b < 31; b++) {
+            const pv = Number.isFinite(this._peak31[b]) ? Math.max(0, Math.min(1, this._peak31[b])) : 0;
+            if (pv <= 0.22) continue;
+            const pk = Math.min(13, Math.round(pv * 14));
+            const gx = sx + (b + 0.5) * bw;
+            const gy = botY - (pk + 0.5) * step;
+            dctx.globalAlpha = Math.min(0.28, pv * 0.26);
+            dctx.drawImage(oelGlow.canvas, gx - oelGlow.half, gy - oelGlow.half, oelGlow.size, oelGlow.size);
+          }
+          dctx.restore();
+        }
         // 1 path for all 31 peak caps
         dctx.fillStyle = '#ffffff';
         dctx.beginPath();
         for (let b = 0; b < 31; b++) {
-          if (this._peak31[b] > 0.02) {
-            const pk = Math.min(13, Math.round(this._peak31[b] * 14));
+          const pv = Number.isFinite(this._peak31[b]) ? Math.max(0, Math.min(1, this._peak31[b])) : 0;
+          if (pv > 0.02) {
+            const pk = Math.min(13, Math.round(pv * 14));
             dctx.rect(sx + b * bw + 1.5, botY - (pk + 1) * step, cellW, cellH);
           }
         }
@@ -3552,25 +3637,30 @@ export class CarAudioDeckRenderer {
         }
         dctx.fill();
         const wPts = data?.timeL;
-        if (wPts && wPts.length > 0 && this._energy > 0.002) {
+        const energy = Number.isFinite(this._energy) ? this._energy : 0;
+        if (wPts && wPts.length > 0 && energy > 0.002) {
           dctx.strokeStyle = 'rgba(96, 165, 250, 0.85)'; dctx.lineWidth = 1.6;
           dctx.beginPath();
           for (let i = 0; i < 64; i++) {
             const u = i / 63;
             const raw = wPts[(u * (wPts.length - 1)) | 0];
             const s = Number.isFinite(raw) ? Math.max(-1.5, Math.min(1.5, raw)) : 0;
-            const wx2 = sx + u * sw, wy2 = oy + 46 + s * 16 * this._energy;
+            const wx2 = sx + u * sw, wy2 = oy + 46 + s * 16 * energy;
             if (i === 0) dctx.moveTo(wx2, wy2); else dctx.lineTo(wx2, wy2);
           }
           dctx.stroke();
         }
       } else if (this.p99Mode === 1) {
         const barW = ow - 124, step = barW / 36, segW = step - 2.8;
+        const lVuL = Number.isFinite(this._lVuL) ? Math.max(0, Math.min(1, this._lVuL)) : 0;
+        const lVuR = Number.isFinite(this._lVuR) ? Math.max(0, Math.min(1, this._lVuR)) : 0;
+        const lPkL = Number.isFinite(this._lVuPkL) ? Math.max(0, Math.min(1, this._lVuPkL)) : 0;
+        const lPkR = Number.isFinite(this._lVuPkR) ? Math.max(0, Math.min(1, this._lVuPkR)) : 0;
         dctx.fillStyle = oelCol;
         dctx.beginPath();
         for (let ch = 0; ch < 2; ch++) {
-          const val = ch === 0 ? this._lVuL : this._lVuR;
-          const pk = ch === 0 ? this._lVuPkL : this._lVuPkR;
+          const val = ch === 0 ? lVuL : lVuR;
+          const pk = ch === 0 ? lPkL : lPkR;
           const by2 = oy + 78 + ch * 54;
           const lit = Math.min(36, Math.round(val * 36)), pkSeg = Math.round(pk * 36);
           for (let s = 0, end = Math.min(lit, 30); s < end; s++) dctx.rect(ox + 78 + s * step, by2, segW, 22);
@@ -3580,8 +3670,8 @@ export class CarAudioDeckRenderer {
         dctx.fillStyle = '#f43f5e';
         dctx.beginPath();
         for (let ch = 0; ch < 2; ch++) {
-          const val = ch === 0 ? this._lVuL : this._lVuR;
-          const pk = ch === 0 ? this._lVuPkL : this._lVuPkR;
+          const val = ch === 0 ? lVuL : lVuR;
+          const pk = ch === 0 ? lPkL : lPkR;
           const by2 = oy + 78 + ch * 54;
           const lit = Math.min(36, Math.round(val * 36)), pkSeg = Math.round(pk * 36);
           for (let s = 30; s < lit; s++) dctx.rect(ox + 78 + s * step, by2, segW, 22);
@@ -3590,14 +3680,15 @@ export class CarAudioDeckRenderer {
         dctx.fill();
       } else if (this.p99Mode === 3) {
         const wPts = data?.timeL;
-        const hasWave = wPts && wPts.length > 0 && this._energy > 0.001;
+        const energy = Number.isFinite(this._energy) ? this._energy : 0;
+        const hasWave = wPts && wPts.length > 0 && energy > 0.001;
         dctx.strokeStyle = oelCol; dctx.lineWidth = 2.4;
         dctx.beginPath();
         for (let i = 0; i < 64; i++) {
           const u = i / 63;
           const raw = hasWave ? wPts[(u * (wPts.length - 1)) | 0] : 0;
           const s = Number.isFinite(raw) ? Math.max(-1.5, Math.min(1.5, raw)) : 0;
-          const wx = ox + 24 + u * (ow - 48), wy = oy + 128 + s * 58 * this._energy;
+          const wx = ox + 24 + u * (ow - 48), wy = oy + 128 + s * 58 * energy;
           if (i === 0) dctx.moveTo(wx, wy); else dctx.lineTo(wx, wy);
         }
         dctx.stroke();

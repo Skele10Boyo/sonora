@@ -24,8 +24,6 @@ import {
   computeInverseDwellIntensity,
   synthesizeXyVectorTrajectory,
   buildXyVectorOscilloscopeScene,
-  evaluateFerroPhyllotaxisSpire,
-  buildProtrudeFlowFerroScene,
   evaluateSynchromyOpticalColumn,
   buildSynchromyLightOrganScene,
 } from '../app/renderer/cinema-scenes-kinetic.js';
@@ -216,99 +214,128 @@ test('all 4 kinetic scene controllers satisfy SonoraCinemaEngine interface and d
   const peaks64 = new Float32Array(64).fill(0.75);
   const transients64 = new Float32Array(64).fill(0.60);
 
-  for (const [expectedId, buildFn] of builders) {
-    const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(44, 16 / 9, 0.1, 200);
-    const ctrl = buildFn(scene, mockLibrary, { isSoftwareGl: false, hdrFloatSupported: true, aspect: 16 / 9 });
+  const prevDocument = globalThis.document;
+  const noop = () => {};
+  const grad = { addColorStop: noop };
+  globalThis.document = {
+    createElement(tag) {
+      assert.equal(tag, 'canvas');
+      return {
+        width: 0,
+        height: 0,
+        getContext() {
+          return {
+            fillStyle: '', strokeStyle: '', lineWidth: 1, font: '',
+            fillRect: noop, clearRect: noop, beginPath: noop, closePath: noop,
+            moveTo: noop, lineTo: noop, arc: noop, fill: noop, stroke: noop,
+            save: noop, restore: noop, createLinearGradient: () => grad,
+            createRadialGradient: () => grad,
+          };
+        },
+      };
+    },
+  };
 
-    assert.equal(ctrl.id, expectedId);
-    assert.ok(ctrl.scaleTier && ctrl.scaleTier.id);
-    assert.ok(ctrl.bloom && typeof ctrl.bloom.strength === 'number');
-    assert.ok(typeof ctrl.exposure === 'number');
-    assert.ok(typeof ctrl.vFovDeg === 'number');
-    assert.ok(ctrl.cameraConfig && typeof ctrl.cameraConfig.baseDist === 'number');
-    assert.equal(typeof ctrl.update, 'function');
-    assert.equal(typeof ctrl.warmup, 'function');
-    assert.equal(typeof ctrl.preRender, 'function');
-    assert.equal(typeof ctrl.dispose, 'function');
-    assert.equal(typeof ctrl.getSceneMetrics, 'function');
-    assert.equal(typeof ctrl.getFluidDebugTexture, 'function');
+  try {
+    for (const [expectedId, buildFn] of builders) {
+      const scene = new THREE.Scene();
+      const camera = new THREE.PerspectiveCamera(44, 16 / 9, 0.1, 200);
+      const ctrl = buildFn(scene, mockLibrary, { isSoftwareGl: false, hdrFloatSupported: true, aspect: 16 / 9 });
 
-    const metrics = ctrl.getSceneMetrics();
-    assert.ok(metrics.drawCalls <= 12, `${expectedId} drawCalls ${metrics.drawCalls} must be <= 12`);
-    assert.equal(metrics.cornerCrtProp, false, `${expectedId} must not include corner CRT prop`);
+      assert.equal(ctrl.id, expectedId);
+      assert.ok(ctrl.scaleTier && ctrl.scaleTier.id);
+      assert.ok(ctrl.bloom && typeof ctrl.bloom.strength === 'number');
+      assert.ok(typeof ctrl.exposure === 'number');
+      assert.ok(typeof ctrl.vFovDeg === 'number');
+      assert.ok(ctrl.cameraConfig && typeof ctrl.cameraConfig.baseDist === 'number');
+      assert.equal(typeof ctrl.update, 'function');
+      assert.equal(typeof ctrl.warmup, 'function');
+      assert.equal(typeof ctrl.preRender, 'function');
+      assert.equal(typeof ctrl.dispose, 'function');
+      assert.equal(typeof ctrl.getSceneMetrics, 'function');
+      assert.equal(typeof ctrl.getFluidDebugTexture, 'function');
 
-    if (expectedId === 'kinetic-curl-accelerator') {
-      assert.equal(metrics.simWidth, 512);
-      assert.equal(metrics.simHeight, 256);
-      assert.equal(metrics.simParticleCapacity, 131072);
-    } else if (expectedId === 'cymatic-ferrofluid-plate') {
-      assert.equal(metrics.particleCount, 24000);
-    } else if (expectedId === 'deepweb-laser-matrix') {
-      assert.equal(metrics.sphereCount, 64);
-      assert.equal(metrics.beamCount, 48);
-      assert.equal(metrics.fanSheetCount, 12);
-      assert.equal(metrics.usesPlanarReflection, true);
-    } else if (expectedId === 'ikeda-acoustic-pyro') {
-      assert.equal(metrics.gridCols, 64);
-      assert.equal(metrics.gridRows, 24);
-      assert.equal(metrics.totalJets, 1536);
-      assert.equal(metrics.usesPreFoldAA, true);
-    }
+      const metrics = ctrl.getSceneMetrics();
+      assert.ok(metrics.drawCalls <= 12, `${expectedId} drawCalls ${metrics.drawCalls} must be <= 12`);
+      assert.equal(metrics.cornerCrtProp, false, `${expectedId} must not include corner CRT prop`);
 
-    // Update across all 4 stage rigs + 4:3, 16:9, 32:9 + fallback ballistics
-    for (const aspect of [4 / 3, 16 / 9, 5120 / 1440]) {
-      for (const stageRig of [0, 1, 2, 3]) {
-        ctrl.update({
-          ballistics: {
-            time: 2.5 + stageRig * 0.2,
-            simTime: 2.5 + stageRig * 0.2,
-            energy: 0.65,
-            bass: 0.72,
-            mid: 0.48,
-            high: 0.35,
-            spectralFlux: 0.42,
-            spectralCentroid: 0.58,
-            fastTransient: 0.64,
-            punchGroove: 0.70,
-            macroEnvelope: 0.52,
-            bands64,
-            peaks64,
-            transients64,
-          },
-          camera,
-          yaw: 0,
-          pitch: 0,
-          aspect,
-          pixelRatio: 1,
-          dt: 1 / 60,
-          audioData: { specSmooth: bands64, freqMain: new Uint8Array(256).fill(120) },
-          stageRig,
-          resolutionWidth: Math.round(1440 * aspect),
-          resolutionHeight: 1440,
-        });
-        assert.ok(Number.isFinite(camera.position.x) && Number.isFinite(camera.position.y) && Number.isFinite(camera.position.z));
+      if (expectedId === 'kinetic-curl-accelerator') {
+        assert.equal(metrics.simWidth, 1024);
+        assert.equal(metrics.simHeight, 512);
+        assert.equal(metrics.simParticleCapacity, 524288);
+      } else if (expectedId === 'cymatic-ferrofluid-plate') {
+        assert.equal(metrics.plateSegments, 384);
+        assert.equal(metrics.particleCount, 96000);
+      } else if (expectedId === 'deepweb-laser-matrix') {
+        assert.equal(metrics.sphereCount, 64);
+        assert.equal(metrics.beamCount, 48);
+        assert.equal(metrics.fanSheetCount, 24);
+        assert.equal(metrics.usesPlanarReflection, true);
+        assert.equal(metrics.stationaryCamera, true);
+      } else if (expectedId === 'ikeda-acoustic-pyro') {
+        assert.equal(metrics.gridCols, 64);
+        assert.equal(metrics.gridRows, 24);
+        assert.equal(metrics.totalJets, 1536);
+        assert.equal(metrics.usesPreFoldAA, true);
+        assert.equal(metrics.stationaryCamera, true);
       }
+
+      // Update across all 4 stage rigs + 4:3, 16:9, 32:9 + fallback ballistics
+      for (const aspect of [4 / 3, 16 / 9, 5120 / 1440]) {
+        for (const stageRig of [0, 1, 2, 3]) {
+          ctrl.update({
+            ballistics: {
+              time: 2.5 + stageRig * 0.2,
+              simTime: 2.5 + stageRig * 0.2,
+              energy: 0.65,
+              bass: 0.72,
+              mid: 0.48,
+              high: 0.35,
+              spectralFlux: 0.42,
+              spectralCentroid: 0.58,
+              fastTransient: 0.64,
+              punchGroove: 0.70,
+              macroEnvelope: 0.52,
+              bands64,
+              peaks64,
+              transients64,
+            },
+            camera,
+            yaw: 0,
+            pitch: 0,
+            aspect,
+            pixelRatio: 1,
+            dt: 1 / 60,
+            audioData: { specSmooth: bands64, freqMain: new Uint8Array(256).fill(120) },
+            stageRig,
+            resolutionWidth: Math.round(1440 * aspect),
+            resolutionHeight: 1440,
+          });
+          assert.ok(Number.isFinite(camera.position.x) && Number.isFinite(camera.position.y) && Number.isFinite(camera.position.z));
+        }
+      }
+
+      // Verify fallback update when new multi-scale fields are omitted
+      ctrl.update({
+        ballistics: { simTime: 3.1, energy: 0.4, subBass: 0.5, spectralFlux: 0.3, idleBlend: 1.0 },
+        camera,
+        aspect: 16 / 9,
+        dt: 1 / 60,
+        audioData: {},
+        stageRig: 0,
+      });
+
+      // Ensure preRender & warmup without renderer are graceful no-ops
+      ctrl.warmup(null, 24, {}, {});
+      ctrl.preRender(null, camera, {});
+      assert.doesNotThrow(() => ctrl.getFluidDebugTexture());
+
+      // Dispose completeness & idempotency
+      ctrl.dispose();
+      assert.doesNotThrow(() => ctrl.dispose());
     }
-
-    // Verify fallback update when new multi-scale fields are omitted
-    ctrl.update({
-      ballistics: { simTime: 3.1, energy: 0.4, subBass: 0.5, spectralFlux: 0.3, idleBlend: 1.0 },
-      camera,
-      aspect: 16 / 9,
-      dt: 1 / 60,
-      audioData: {},
-      stageRig: 0,
-    });
-
-    // Ensure preRender & warmup without renderer are graceful no-ops
-    ctrl.warmup(null, 24, {}, {});
-    ctrl.preRender(null, camera, {});
-    assert.doesNotThrow(() => ctrl.getFluidDebugTexture());
-
-    // Dispose completeness & idempotency
-    ctrl.dispose();
-    assert.doesNotThrow(() => ctrl.dispose());
+  } finally {
+    globalThis.document = prevDocument;
   }
 
   mockEnvTex.dispose();
@@ -912,44 +939,6 @@ test('synthesizeXyVectorTrajectory outputs bounded closed phase-space traces and
   }
 });
 
-test('evaluateFerroPhyllotaxisSpire enforces punchGroove height lift, local stratum transient isolation, and NaN safety', () => {
-  const bands = new Float32Array(64).fill(0.25);
-  const zeroTr = new Float32Array(64);
-  const localTr = new Float32Array(64);
-  localTr[16] = 1.0; // maps to v ~ 16 / 63 = 0.254
-
-  const baseLow = evaluateFerroPhyllotaxisSpire({
-    u: 0.12, v: 16 / 63, poleSign: 1, simTime: 1.0, punchGroove: 0.0, bands64: bands, transients64: zeroTr,
-  });
-  const lifted = evaluateFerroPhyllotaxisSpire({
-    u: 0.12, v: 16 / 63, poleSign: 1, simTime: 1.0, punchGroove: 0.9, bands64: bands, transients64: zeroTr,
-  });
-  const burstLocal = evaluateFerroPhyllotaxisSpire({
-    u: 0.12, v: 16 / 63, poleSign: 1, simTime: 1.0, punchGroove: 0.0, bands64: bands, transients64: localTr,
-  });
-  const farBase = evaluateFerroPhyllotaxisSpire({
-    u: 0.12, v: 54 / 63, poleSign: 1, simTime: 1.0, punchGroove: 0.0, bands64: bands, transients64: zeroTr,
-  });
-  const farWithLocalTr = evaluateFerroPhyllotaxisSpire({
-    u: 0.12, v: 54 / 63, poleSign: 1, simTime: 1.0, punchGroove: 0.0, bands64: bands, transients64: localTr,
-  });
-
-  assert.equal(baseLow.strataBand, 16);
-  assert.ok(lifted.y > baseLow.y + 0.4, 'punchGroove must lift tower height y');
-  assert.ok(burstLocal.thornEruption > baseLow.thornEruption + 0.1, 'local stratum transient must erupt thornEruption');
-  assert.ok(burstLocal.radius > baseLow.radius + 0.05, 'local stratum transient must expand radius');
-  assert.equal(farWithLocalTr.thornEruption, farBase.thornEruption, 'distant stratum must see zero bleed from strataBand 16');
-  assert.equal(farWithLocalTr.radius, farBase.radius, 'distant stratum radius must remain unchanged');
-
-  const nanSpire = evaluateFerroPhyllotaxisSpire({
-    u: NaN, v: Infinity, poleSign: NaN, simTime: -Infinity, punchGroove: NaN, fastTransient: Infinity,
-    bands64: [NaN], transients64: [Infinity],
-  });
-  for (const v of Object.values(nanSpire)) {
-    assert.ok(Number.isFinite(v), `expected finite Ferro spire output, got ${v}`);
-  }
-});
-
 test('evaluateSynchromyOpticalColumn scales pitch monotonically, enforces Nyquist AA pre-fold, and responds to transients', () => {
   const lowCol = evaluateSynchromyOpticalColumn({ colIndex: 0, vCoord: 0.25, pixelDerivV: 0.002, bandVal: 0.5, transientVal: 0.0 });
   const midCol = evaluateSynchromyOpticalColumn({ colIndex: 32, vCoord: 0.25, pixelDerivV: 0.002, bandVal: 0.5, transientVal: 0.0 });
@@ -1002,11 +991,10 @@ test('soundart-a and soundart-b GLSL3 shaders pass NaN/Inf, smoothstep, and safe
   }
 });
 
-test('all 4 sound-art kinetic flagship builders keep <= 6 draw calls, update uAudioSpectrumTex .b, stay finite 4:3..32:9, and dispose cleanly', () => {
+test('all 3 sound-art kinetic flagship builders update uAudioSpectrumTex .b, stay finite 4:3..32:9, and dispose cleanly', () => {
   const builders = [
     ['wellenwanne-caustics', buildWellenwanneCausticsScene],
     ['xy-vector-oscilloscope', buildXyVectorOscilloscopeScene],
-    ['protrude-flow-ferro', buildProtrudeFlowFerroScene],
     ['synchromy-light-organ', buildSynchromyLightOrganScene],
   ];
 
