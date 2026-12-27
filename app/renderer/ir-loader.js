@@ -422,7 +422,7 @@ function synthesizeCrossChannel(src, sampleRate) {
 
 /**
  * DC-remove, resample, clamp duration, apply safety ramps, map to 4-channel True-Stereo
- * (LL, LR, RL, RR), and peak/RMS-energy normalize an impulse response.
+ * (LL, LR, RL, RR), and peak / Parseval L2-energy normalize an impulse response.
  */
 export function normalizeTrueStereoImpulse(
   parsed,
@@ -430,7 +430,8 @@ export function normalizeTrueStereoImpulse(
     targetSampleRate = 48000,
     maxDurationSec = 8.0,
     targetPeak = 0.85,
-    targetRmsEnergy = 0.22,
+    targetGain = undefined,
+    targetRmsEnergy = undefined,
     synthesizeCrossTerms = false,
   } = {},
 ) {
@@ -441,6 +442,9 @@ export function normalizeTrueStereoImpulse(
   const dstRate = Math.max(MIN_SUPPORTED_SAMPLE_RATE, Math.min(MAX_SUPPORTED_SAMPLE_RATE, Math.round(Number(targetSampleRate) || 48000)));
   const maxFrames = Math.max(1, Math.floor(Math.max(0.01, Number(maxDurationSec) || 8.0) * dstRate));
   const rawChCount = parsed.channels.length;
+  const effTargetGain = Number.isFinite(Number(targetGain))
+    ? Math.max(0, Number(targetGain))
+    : (Number.isFinite(Number(targetRmsEnergy)) ? Math.max(0, Number(targetRmsEnergy)) : 0.5);
 
   const processed = new Array(rawChCount);
   let minLen = maxFrames;
@@ -511,9 +515,10 @@ export function normalizeTrueStereoImpulse(
     sumSqTotal += a * a + b * b + c * c + d * d;
   }
 
-  const rmsEnergy = Math.sqrt(sumSqTotal * 0.5);
+  const sumSq = 0.5 * sumSqTotal;
+  const parsevalGain = effTargetGain / Math.sqrt(Math.max(1e-12, sumSq));
   const gain = maxPeak > 1e-12
-    ? Math.min(targetPeak / maxPeak, targetRmsEnergy / Math.max(1e-4, rmsEnergy))
+    ? Math.min(targetPeak / maxPeak, parsevalGain)
     : 1.0;
 
   let peakLinear = 0;
@@ -539,6 +544,7 @@ export function normalizeTrueStereoImpulse(
   const rt60Sec = estimateIrRt60Sec([ll, lr, rl, rr], dstRate);
   const peakDb = peakLinear > 1e-12 ? 20 * Math.log10(peakLinear) : -120;
   const normGainDb = gain > 1e-12 ? 20 * Math.log10(gain) : -120;
+  const parsevalL2Norm = Math.sqrt(sumSq) * gain;
 
   return {
     ll,
@@ -555,6 +561,7 @@ export function normalizeTrueStereoImpulse(
     peakLinear,
     peakDb,
     normGainDb,
+    parsevalL2Norm,
   };
 }
 
@@ -568,7 +575,8 @@ export function loadCustomIrFromArrayBuffer(
     name = 'Custom IR',
     maxDurationSec = 8.0,
     targetPeak = 0.85,
-    targetRmsEnergy = 0.22,
+    targetGain = undefined,
+    targetRmsEnergy = undefined,
     synthesizeCrossTerms = false,
   } = {},
 ) {
@@ -577,6 +585,7 @@ export function loadCustomIrFromArrayBuffer(
     targetSampleRate,
     maxDurationSec,
     targetPeak,
+    targetGain,
     targetRmsEnergy,
     synthesizeCrossTerms,
   });

@@ -1,6 +1,6 @@
 # Sonora Architecture & Features Reference
 
-Sonora (`v9.0.0`) is a **5K kinetic audiovisual instrument, real-time 32-bit WebAudio mastering/DSP workstation, and photorealistic hardware deck simulator** packaged as both an Electron desktop studio (`app/`) and a clean, uncompressed native inline standalone build (`sonora-standalone.html`, zero archive chunks, zero byte-size caps, zero FOUC).
+Sonora (`v9.1.0`) is a **5K kinetic audiovisual instrument, real-time 32-bit WebAudio mastering/DSP workstation, and photorealistic hardware deck simulator** packaged as both an Electron desktop studio (`app/`) and a clean, uncompressed native inline standalone build (`sonora-standalone.html`, zero archive chunks, zero byte-size caps, zero FOUC).
 
 - **Catalog Baseline:** `52` active studio presets (`21 cinema3d`, `9 webgl2`, `22 hardware`, `0` archive), synced dynamically with `docs/UPGRADE_QUEUE.json` via `buildTierAuditReport()`.
 - **Default Boot Hero:** `cin3d-kinetic-curl-accelerator` (*Kinetic Curl Particle Accelerator*, `524,288` GPU ping-pong curl-turbulence particles in `reference-unleashed`).
@@ -9,7 +9,7 @@ Sonora (`v9.0.0`) is a **5K kinetic audiovisual instrument, real-time 32-bit Web
   1. **`cinema3d`** — Three.js `0.188.0` WebGL2 HDR (`RGBA16F`, `4x MSAA`) post-processing pipeline with `UnrealBloomPass` (`5`-mip), `CINEMA_OPTICAL_FINISH_SHADER` (`NaN`/`Inf` sanitizer clamped to `[0.0, 64.0]` + C1 ACES highlight rolloff + filmic dithering + Color Tray tint), native `32:9` (`5120×1440`) ultrawide collimation (`computeUltrawideCameraFraming`), and non-blocking async **`KHR_parallel_shader_compile`** scene prewarm (`prewarmScenePrograms`). Stationary Studio Camera Lock enforced across all `21` active scenes, including Phase 10 sound-art masterworks **`cin3d-ikeda-test-pattern`** (*Ikeda · Binary Barcode Monolith*), **`cin3d-henke-equation-manifold`** (*Henke · Equation Phase Manifold*), and **`cin3d-vogel-sonic-sculpture`** (*Vogel · 64-String Sonic Sculpture*), Phase 9 flagships **`cin3d-skunkworks-mach-plume`** and OLED-retuned **`cin3d-lozano-voice-array`**, plus nocturnal *Bero-Ai* Prussian-blue default (`printEdition = 0.15`) on **`cin3d-hokusai-woodblock-crest`**.
   2. **`webgl2`** — Custom GLSL fragment shader engine (`SonoraWebGLEngine`) with `OES_standard_derivatives` Euclidean AA (`aaLineDeriv()`), zero bare `fwidth()`, 4x rotated-grid supersampling (`RGSS`), and `9` active 5K shaders.
   3. **`hardware`** — `22` cached photorealistic 2D Canvas hardware decks, analyzers & lab instruments (`DeckPlateCache`, LRU `maxEntries = 48`, full physical DPR up to `4.0`, pre-baked glow sprites, Sony VFD hexagonal anode micro-mesh & glowing tungsten cathode filaments) including Phase 10 **`hw-sony-909es-stack`** (*Sony 909ES / SEQ-333ES Bi-Component VFD Stack* with 14-band stereo VFD, interactive 5-band EQ bay, motorized volume dial, and `HALL`/`OPERA`/`CHURCH`/`JAZZ`/`STADIUM`/`DBFB`/`CROSSFEED`/`SOURCE DIRECT / BYPASS` actuators), **`hw-sony-str-d2020`**, **`car-alpine-7909-jubilee`**, **`spec-mastering-rta64`**, **`TEKTRONIX RSA5126B` (`spec-rtsa-dpx`)**, `HeritageDspDecks`, and `LabR128Suite`.
-- **Phase 10 Studio Subsystems:** Dual-Stage 32:9 Split Cockpit (`app/renderer/ultrawide-cockpit.js`, `Shift+D`), In-App System & Audio Diagnostics (`app/renderer/system-diagnostics.js`, `Shift+I` native `<dialog>`), Zero-Allocation Float64 Binaural Headphone Crossfeed (`off` / `monitors-60` / `nearfield-45`), Built-In Acoustic Calibration Signal Generator (`app/renderer/calibration-generator.js`, strict `<= -12 dBFS` clamp), Multi-Track Gapless Reference Queue & Sample-Accurate `A–B` Loop (`app/renderer/reference-track-player.js`), 14-Scene Per-Preset Macro Engine (`app/renderer/preset-macros.js`), 240 Hz 96-Dot Ultrawide Ambient Backdrop (`app/renderer/ambient-backdrop.js` with `darkRoomMode` & tray pause), and Wet-Audio 60 FPS Video Loop Recorder (`app/renderer/wet-capture-recorder.js`).
+- **Phase 10–12 Studio Subsystems:** Phase 12 Audiophile Acoustic Reverb Worklet (`app/renderer/acoustic-reverb-worklet.js`, Moorer 18-tap ER + 4-stage allpass + `8×8` Hadamard FDN + Jot 3-band `T60(f)` damping), Cold-Boot `SOURCE DIRECT (DRY)` sanitizer (`sonora.restoreDspOnLaunch`), Anti-Double-Monitoring `VISUAL-ONLY` Speaker Interlock (`400 ms` fade-in ramp), `Shift+B` Panic Bypass / Source Direct (`#dspSafetyBadge`), Dual-Stage 32:9 Split Cockpit (`app/renderer/ultrawide-cockpit.js`, `Shift+D`), In-App System & Audio Diagnostics (`app/renderer/system-diagnostics.js`, `Shift+I` native `<dialog>`), Zero-Allocation Float64 Binaural Headphone Crossfeed (`off` / `monitors-60` / `nearfield-45`), Built-In Acoustic Calibration Signal Generator (`app/renderer/calibration-generator.js`, strict `<= -12 dBFS` clamp), Multi-Track Gapless Reference Queue & Sample-Accurate `A–B` Loop (`app/renderer/reference-track-player.js`), 14-Scene Per-Preset Macro Engine (`app/renderer/preset-macros.js`), 240 Hz 96-Dot Ultrawide Ambient Backdrop (`app/renderer/ambient-backdrop.js` with `darkRoomMode` & tray pause), and Wet-Audio 60 FPS Video Loop Recorder (`app/renderer/wet-capture-recorder.js`).
 
 ---
 
@@ -49,15 +49,16 @@ Chrome / Windows Audio
         └──► Analyser & TransientWorklet Tap (Pre-DSP or Post-DSP) -> Visualizers
 ```
 
-### Hard Feedback-Loop Output-Sink Interlock
+### Hard Feedback-Loop Output-Sink & Anti-Double-Monitoring Interlock
 
-Routing `CABLE Output` back into `CABLE Input` (or an empty default sink while Windows default output is pointed at `CABLE Input`) causes an instant runaway acoustic howl. Sonora enforces a hard interlock via `validateOutputSinkForCapture` and `selectSafePhysicalOutputSink` (`app/renderer/inline-dsp-engine.js`):
+Routing `CABLE Output` back into `CABLE Input` (or an empty default sink while Windows default output is pointed at `CABLE Input`) causes an instant runaway acoustic howl. Sonora enforces a hard interlock via `validateOutputSinkForCapture` and `selectSafePhysicalOutputSink` (`app/renderer/inline-dsp-engine.js`) plus `isSpeakerOutputPermitted()` (`app/renderer/audio-engine.js`):
 
 - **Blocked when `bridgeActive: true` (or capturing `CABLE Output`):**
   - `CABLE Input (VB-Audio Virtual Cable)`
   - `VB-Audio Virtual Cable`
   - Empty default sink ID/label (`''`)
 - **Accepted:** Physical hardware render endpoints only (e.g., `Speakers (Realtek(R) Audio)`, `Headphones (USB DAC)`).
+- **Anti-Double-Monitoring `VISUAL-ONLY` Mode:** All non-suppressed live inputs (Mic, Stereo Mix, What U Hear, Desktop/WASAPI System Loopback) automatically lock speaker monitor output to muted (`VISUAL-ONLY (SPEAKER MONITOR MUTED)` in `#dspSafetyBadge` and `#inlineDspStatusPill`), refusing `setInputMonitor(true)` and disconnecting `speakerGain`. Direct speaker output is permitted strictly for local `file` playback, unmuted `synth`/calibration signals, tab-suppressed captures (`suppressLocalAudioPlayback === true`), or verified VB-Cable inline inserts pointing to a validated physical DAC/speaker sink — with a click-free **`400 ms` linear fade-in ramp** on speaker connect.
 - **Automatic Fallback:** `selectSafePhysicalOutputSink` enumerates outputs, skips every virtual bridge endpoint, and returns `{ safe: false }` (muting monitor output rather than howling) if only virtual cable outputs exist.
 
 ### Crash, Quit & Stale-Lock Speaker Auto-Restore
@@ -73,39 +74,39 @@ Routing `CABLE Output` back into `CABLE Input` (or an empty default sink while W
 
 ---
 
-## 2. Procedural 32-Bit Mastering `AudioWorklet`, Binaural Crossfeed & Calibration DSP Engine
+## 2. Acoustic Reverb Worklet, Bit-Transparent Mastering DSP, Crossfeed & Calibration Engine
 
-`app/renderer/inline-dsp-engine.js` paired with `app/renderer/mastering-dsp-worklet.js` (`'sonora-mastering-dsp'`) provides a **zero-asset, native-rate (`48 kHz` / `96 kHz`) true-stereo 4-channel (`LL, LR, RL, RR`) real-time WebAudio DSP & mastering engine**, plus offline radix-2 FFT overlap-add and self-contained `Float64` `MasteringDspKernel` processing.
+`app/renderer/acoustic-reverb-worklet.js` (`'sonora-acoustic-reverb'`), `app/renderer/mastering-dsp-worklet.js` (`'sonora-mastering-dsp'`), and `app/renderer/inline-dsp-engine.js` deliver a **zero-noise, native-rate (`44.1 / 48 / 96 kHz`), zero-allocation `Float64` real-time WebAudio DSP engine** with cold-boot **`SOURCE DIRECT (DRY)`** safety (`sonora.restoreDspOnLaunch = false` by default). User-loaded custom `.wav` IRs (`soundfield === 'custom'`) are Parseval L2-normalized (`app/renderer/ir-loader.js`) and routed exclusively through `ConvolverNode` (`normalize = false`) / radix-2 `fftConvolveTrueStereo`.
 
 ### Signal Chain Stages
 
 | Stage | Node / Algorithm | Specification |
 | :--- | :--- | :--- |
-| **Input Gain** | `GainNode` | Feeds both the processed DSP bus and the delay-matched unity `A/B Dry` bypass tap |
-| **10-Band ISO Graphic EQ** | `MasteringDspKernel` (`Float64Array` DF2T) | `[31.25, 62.5, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]` Hz, `±12 dB`, `Q 1.414` (backward-compatible 5-band `setEqGains5`) |
+| **Input Gain & Cold-Boot Sanitizer** | `GainNode` + `app.js` boot guard | Always boots **`SOURCE DIRECT (DRY)`** (`soundfield = 'bypass'`, flat EQ, DSP off, stale `'hall'` purged) unless `sonora.restoreDspOnLaunch` is explicitly enabled |
+| **10-Band ISO Graphic EQ** | `MasteringDspKernel` (`Float64Array` DF2T) | `[31.25, 62.5, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]` Hz, `±12 dB`, `Q 1.414` (bypassed cleanly at `0 dB` for bit-exact unity) |
 | **4-Band Parametric Mastering EQ** | `MasteringDspKernel` (`Float64Array` DF2T) | Low Shelf (`80 Hz`), Low-Mid Peak (`320 Hz`), High-Mid Peak (`2.8 kHz`), High Shelf (`10 kHz`) |
-| **DBFB (Dynamic Bass Feedback)** | RMS-compensated low-shelf + harmonic punch | Configurable `58/70/120 Hz`, soft asymmetric `tanh` sub-bass saturation + 1-pole DC blocker |
+| **DBFB (Clean Linear Dynamic Bass)** | RMS-detector-controlled pole-anchored `Float64` 2nd-order resonant low-shelf | Zero `Math.tanh` distortion (`THD < 0.002%` / `-94 dB`); `fc = 56 Hz` default, `Q = 0.76`, 3-stage cascaded `220 ms` mean-square smoother, up to `+6.0 dB` below `-15 dBFS` tapering smoothly to `0 dB` at `-6 dBFS` |
 | **DSEE Air** | High-shelf harmonic lift | `10.5 kHz` highshelf (`+3.8 dB`) restoring compressed digital air |
-| **Tape Drive & Delay** | Soft waveshaper + stereo feedback delay | Optional harmonic saturation (`sonora.tapeDrive`) and tempo/ms echo (`sonora.delayMix`, `sonora.delayTime`) |
-| **True-Stereo Soundfield** | 4-channel (`LL, LR, RL, RR`) image-source + velvet-noise IRs + LFO chorus | Up to `4.2s` at native sample rate (`48/96 kHz`) with `0.35 Hz`/`0.52 Hz` quadrature stereo chorus modulation |
-| **M/S Width Matrix** | Mid/Side encoder-decoder | Variable stereo image width (`sonora.stereoWidth`, `0.0` mono to `1.8` wide) |
+| **Tape Drive & Delay** | Optional waveshaper + stereo feedback delay | Default `0` (strictly bypassed when inactive; `sonora.tapeDrive`, `sonora.delayMix`, `sonora.delayTime`) |
+| **Acoustic Reverb Worklet (`sonora-acoustic-reverb`)** | `app/renderer/acoustic-reverb-worklet.js` (`AcousticReverbKernel`) | Wet-send `115 Hz` Butterworth HPF + `65 Hz` sub-cut (`>= 6 dB` attenuation `< 90 Hz`) + preset LP -> power-of-two pre-delay -> **Moorer 18-tap 3D discrete ER** (9L + 9R asymmetric offsets + decorrelated lateral cross-feed + per-tap wall absorption) -> **4-stage cascaded allpass diffusers** (`g = [0.70, 0.70, 0.625, 0.625]`) -> **`8×8` Sylvester-Hadamard FDN** with cubic Hermite quadrature LFO modulation (`0.21–0.47 Hz`, `<= 0.0142%` pitch drift) & closed-form **Jot 3-band `T60(f)` damping** + Parseval loudness-matched wet/dry scaling (`±0.4 dB`) + `350 ms` activation ramp |
+| **M/S Width Matrix** | Mid/Side encoder-decoder | Variable stereo image width (`sonora.stereoWidth`, bypassed at `1.0`) |
 | **Binaural Headphone Crossfeed** | Zero-alloc `Float64` Bauer/Meier fractional delay + `700 Hz` head-shadow LP + `180 Hz` bass-conservation shelf | `CROSSFEED_MODES`: `'off'` (bit-exact unity), `'monitors-60'` (`300 µs`, `gCross=0.30`), `'nearfield-45'` (`260 µs`, `gCross=0.22`); synced with MIDI `CC 69`, `#tcCrossfeedPills`, Pop-Out Console, and `hw-sony-909es-stack` |
-| **True-Peak Lookahead Limiter** | `MasteringDspKernel` (`1.5ms` ring buffer) | Configurable ceiling (`sonora.limiterCeiling`) backed by **`-0.2 dBFS` (`0.977237`)** 4-point inter-sample peak detection |
-| **A/B Dry Unity Bypass** | Delay-matched click-free crossfade (`setAbDry`) | Aligned `1.5ms` dry ring buffer bypassing EQ, Soundfield, Crossfeed, and Limiter cleanly |
+| **2× Oversampled Soft-Knee True-Peak Limiter** | `MasteringDspKernel` (`1.5ms` ring buffer) | Default ceiling **`-0.2 dBFS` (`0.977237`)** (`sonora.limiterCeiling`); strict linear unity passthrough (`y = x`, `THD+N < -100 dB`) inside `-0.50 dBFS` knee, engaging 2× polyphase soft-knee clamp only above knee |
+| **A/B Dry & `Shift+B` Panic Bypass** | Delay-matched dry ring buffer + `#dspSafetyBadge` | `A` toggles click-free unity A/B compare; **`Shift+B`** (or clicking `#dspSafetyBadge`) resets Soundfield, EQ, DBFB, DSEE, Dynamics, Crossfeed & FX straight to `SOURCE DIRECT (DRY)` |
 | **Acoustic Calibration Generator** | `app/renderer/calibration-generator.js` | 4 loop-ready lab signals (`pink-20dbfs`, `sweep-20-20k`, `tone-1k-14lufs`, `phase-polarity-pulse`), hard-clamped `<= -12.0 dBFS` (`0.251189`) |
 | **Analyser Tap** | Selectable `pre` / `post` bus (`sonora.analyserTapPos`) | Feeds `audioMotion`, custom FFT analysers, `AudioBallisticsDriver`, and `128`-sample `TransientWorklet` |
 
-### Sony Soundfield Modes (`INLINE_SOUNDFIELD_MODES` & `SOUNDFIELD_MODES`)
+### Sony Soundfield Modes (`ACOUSTIC_REVERB_PRESETS` & `SOUNDFIELD_PRESETS`)
 
-| Mode ID | Display Name | Decay / Pre-Delay | Acoustic Character | Legacy Alias |
+| Mode ID | Display Name | `T60` / Pre-Delay / Default Wet | Acoustic Character | Legacy Alias |
 | :--- | :--- | :--- | :--- | :--- |
-| `off` | **Direct (Bypass)** | `0.00s` / `0ms` | Uncolored linear studio path (`0.0` tail RMS, `-Infinity dBFS`) | `bypass`, `direct`, `none` |
-| `hall` | **Concert Hall** | `2.10s` / `26ms` | Wide symphony hall with lateral early reflections & `6.8 kHz` air absorption | — |
-| `opera` | **Opera House** | `1.55s` / `18ms` | Tiered horseshoe balcony reflection cluster & vocal intimacy | — |
-| `church` | **Cathedral / Church** | `3.90s` / `36ms` | Vaulted stone acoustic with deep modal bass bloom (`church > hall`) | `cathedral` |
-| `jazz` | **Jazz Club** | `0.78s` / `10ms` | Intimate wood-and-velvet room with crisp early reflections | `club` |
-| `stadium` | **Stadium / Arena** | `2.80s` / `44ms` | Open-air arena slapback cluster & expansive width | `arena` |
-| `studio` | **Live Studio** | `0.48s` / `7ms` | Treated recording room bounce & tight stereo punch | `live`, `stage`, `plate`, `room` |
+| `off` | **Direct (Bypass)** | `0.00s` / `0ms` / `0%` | Bit-exact uncolored linear studio path (tank sleeps `< 1e-12`) | `bypass`, `direct`, `none` |
+| `hall` | **Concert Hall** | `1.85s` / `24ms` / `16%` | Wide lateral reflections, `7.8 kHz` air absorption & modulated FDN tail | — |
+| `opera` | **Opera House** | `1.32s` / `18ms` / `14%` | Tiered horseshoe balcony reflection cluster & vocal intimacy | — |
+| `church` | **Cathedral / Church** | `3.15s` / `36ms` / `20%` | Vaulted stone acoustic with warm controlled modal bloom (`church > hall`) | `cathedral` |
+| `jazz` | **Jazz Club** | `0.68s` / `11ms` / `13%` | Intimate wood-and-velvet room with crisp early reflections | `club` |
+| `stadium` | **Stadium / Arena** | `2.05s` / `42ms` / `15%` | Open-air arena slapback cluster & expansive width | `arena` |
+| `studio` | **Live Studio** | `0.42s` / `8ms` / `11%` | Treated recording room bounce & tight stereo punch | `live`, `stage`, `plate`, `room` |
 
 ### Interactive On-Deck Hardware Controls
 
@@ -183,7 +184,8 @@ All keyboard bindings are centralized in `app/renderer/shortcut-registry.js` (`K
 | `Shift+E` | Toggle 32-Bit Mastering & EQ Console (`#tuningConsole`) | Global |
 | `E` | Cycle Unified 8-Mode EQ Line Mode | Global |
 | `A` | Toggle Master `A/B Dry` unity bypass vs processed DSP compare | Global |
-| `B` | Toggle DBFB sub-bass contour (`+5.5 dB`) | Global |
+| `Shift+B` | Panic Bypass / Source Direct — instant reset of Soundfield, EQ, DBFB, DSEE, Dynamics & FX to dry Source Direct | Global |
+| `B` | Toggle DBFB clean linear dynamic low-shelf contour (`+6.0 dB` max) | Global |
 | `Q` | Open / close Audio Input, Capture & Virtual DSP Bridge Hub | Global |
 | `H` | Show / hide Hardware Deck Faceplate controls | Global |
 | `Space` | Play / pause audio file, live capture, or built-in test signal | Global |
@@ -213,16 +215,16 @@ Every persisted browser storage key is centralized in `app/renderer/storage-keys
 | `sonora.adaptiveGovernor` | `app.js` | `false` | Opt-in adaptive `FrameTimeGovernor` toggle (off in `reference-unleashed`) |
 | `sonora.analyserTapPos` | `app.js` / `audio-engine.js` | `'post'` | Pre-DSP vs Post-DSP analyser & `TransientWorklet` tap selector |
 | `sonora.ballistics` | `app.js` | `'precision'` | Visual meter/FFT ballistics profile |
-| `sonora.calEqBypass` | `app.js` / `audio-engine.js` | `false` | Independent AutoEQ calibration bank bypass (preserves user EQ & loaded profile) |
+| `sonora.calEqBypass` | `app.js` / `audio-engine.js` | `true` | Independent AutoEQ calibration bank bypass (preserves user EQ & loaded profile) |
 | `sonora.calEqProfile` | `app.js` / `audio-engine.js` | `null` | Persisted AutoEQ headphone/room calibration profile (`{ id, name, text }`) |
 | `sonora.captureLoopSec` | `app.js` | `0` | WebM capture duration (`0` = continuous, `4` = 4s loop, `8` = 8s loop) |
 | `sonora.chainSnapshots` | `app.js` | `DEFAULT_SNAPSHOTS` | Saved DSP mastering chain A/B/C/D snapshots |
 | `sonora.colorTintHex` | `app.js` | `''` / `null` | Active Stage Color Tint hex color |
 | `sonora.colorTintStrength` | `app.js` | `0.42` | Active Stage Color Tint blend strength (`0..0.85`) |
 | `sonora.crossfeedMode` | `app.js` / `audio-engine.js` | `'off'` | Binaural headphone crossfeed profile (`'off'`, `'monitors-60'`, `'nearfield-45'`) |
-| `sonora.dbfb` | `app.js` | `false` | Sony DBFB sub-bass contour enabled state |
-| `sonora.dbfbAmount` | `app.js` / `mastering-dsp-worklet.js` | `1.0` | Sony DBFB dynamic sub-bass harmonic punch intensity |
-| `sonora.dbfbFreq` | `app.js` / `inline-dsp-engine.js` | `58` | Sony DBFB sub-bass center frequency (`58`, `70`, or `120` Hz) |
+| `sonora.dbfb` | `app.js` | `false` | Sony DBFB clean linear dynamic low-shelf enabled state |
+| `sonora.dbfbAmount` | `app.js` / `mastering-dsp-worklet.js` | `1.0` | Sony DBFB linear dynamic bass contour intensity (`0..1`, max `+6.0 dB`) |
+| `sonora.dbfbFreq` | `app.js` / `inline-dsp-engine.js` | `56` | Sony DBFB center frequency (`56 Hz` default) |
 | `sonora.deckControls` | `app.js` | `true` | Show/hide interactive hardware faceplate overlay controls |
 | `sonora.delayMix` | `app.js` | `0` | Stereo feedback delay wet mix |
 | `sonora.delayTime` | `app.js` | `0.34` | Stereo delay time in seconds |
@@ -249,7 +251,7 @@ Every persisted browser storage key is centralized in `app/renderer/storage-keys
 | `sonora.keyHarmonicAutoTint` | `app.js` | `false` | Smoothly slew Stage Color Tint hue from live detected musical key & mode |
 | `sonora.last2DPreset` | `app.js` | `'hw-ta-e2000'` | Last active 2D/hardware preset ID |
 | `sonora.lightRig` | `app.js` | `'studio'` | Active stage lighting rig (`studio`, `cinema`, `neon`, `blackout`) |
-| `sonora.limiterCeiling` | `app.js` | `-1.5` | Mastering limiter ceiling in dBFS (`-36..-0.2`) |
+| `sonora.limiterCeiling` | `app.js` | `-0.2` | Mastering limiter ceiling in dBFS (`-36..-0.2`) |
 | `sonora.limiterMakeup` | `app.js` | `false` | Limiter automatic loudness makeup toggle |
 | `sonora.liveProcessTab` | `app.js` | `true` | Live DSP tab routing preference |
 | `sonora.loupe` | `app.js` | `true` | Interactive hover frequency/dB loupe crosshair |
@@ -270,18 +272,19 @@ Every persisted browser storage key is centralized in `app/renderer/storage-keys
 | `sonora.refQueueShuffle` | `app.js` / `reference-track-player.js` | `false` | Reference Track queue shuffle toggle |
 | `sonora.refTarget` | `app.js` | `'off'` | Reference tonal target overlay curve |
 | `sonora.renderProfile` | `app.js` / `cinema-engine.js` | `'reference-unleashed'` | Active render profile (`reference-unleashed` vs `ci-software`) |
+| `sonora.restoreDspOnLaunch` | `app.js` / `audio-engine.js` | `false` | Opt-in toggle to restore persisted DSP/Soundfield settings on launch (`false` enforces cold-boot `SOURCE DIRECT (DRY)`) |
 | `sonora.roomSize` | `app.js` | `0.5` | Sony Soundfield virtual chamber size (`0..1`) |
-| `sonora.sfDecayScale` | `app.js` / `inline-dsp-engine.js` | `1.0` | Acoustic IR decay time multiplier |
-| `sonora.sfEarlyLate` | `app.js` / `inline-dsp-engine.js` | `0.5` | Acoustic early-reflection vs late-tail balance |
-| `sonora.sfHfDamping` | `app.js` / `inline-dsp-engine.js` | `0.5` | Acoustic wall air-absorption HF damping |
+| `sonora.sfDecayScale` | `app.js` / `inline-dsp-engine.js` | `1.0` | Acoustic FDN decay time multiplier |
+| `sonora.sfEarlyLate` | `app.js` / `inline-dsp-engine.js` | `0.46` | Acoustic early-reflection vs late-tail balance |
+| `sonora.sfHfDamping` | `app.js` / `inline-dsp-engine.js` | `0.48` | Acoustic wall air-absorption HF damping |
 | `sonora.sfPreDelayMs` | `app.js` / `inline-dsp-engine.js` | `null` | Custom acoustic stage pre-delay override (ms) |
 | `sonora.showEqLine` | `app.js` | `true` | Legacy built-in EQ visibility flag |
 | `sonora.showFreqZones` | `app.js` | `true` | Frequency band region labels (Sub/Bass/Mid/High) |
 | `sonora.smtcAutoTint` | `app.js` | `false` | Auto-match Stage Color Tint to Windows 11 SMTC album art dominant hex |
 | `sonora.sonyControls` | `app.js` | `true` | Legacy alias for `sonora.deckControls` |
 | `sonora.sootheDepth` | `app.js` | `0` | Dynamic resonance suppressor depth |
-| `sonora.soundfield` | `app.js` | `'off'` | Active Sony Soundfield mode (`off`, `hall`, `opera`, `church`, `jazz`, `stadium`, `studio`, `custom`) |
-| `sonora.soundfieldMix` | `app.js` | `0.32` | Sony Soundfield wet/dry reverb blend |
+| `sonora.soundfield` | `app.js` | `'bypass'` | Active Sony Soundfield mode (`bypass`/`off`, `hall`, `opera`, `church`, `jazz`, `stadium`, `studio`, `custom`) |
+| `sonora.soundfieldMix` | `app.js` | `0.16` | Sony Soundfield wet/dry reverb blend |
 | `sonora.spectrumTilt` | `app.js` | `3.0` | Analyzer display slope tilt (dB/oct) |
 | `sonora.splitCockpitCompanion` | `app.js` / `ultrawide-cockpit.js` | `'hw-sony-909es-stack'` | Docked companion hardware deck or analyzer preset ID |
 | `sonora.splitCockpitEnabled` | `app.js` / `ultrawide-cockpit.js` | `false` | Dual-Stage Split Cockpit (`Shift+D`) open state |
@@ -290,7 +293,7 @@ Every persisted browser storage key is centralized in `app/renderer/storage-keys
 | `sonora.stageExp` | `app.js` | `1.0` | Stage HDR exposure multiplier (`0.4..2.0`) |
 | `sonora.setlistDirectorBars` | `app.js` | `off` | Bar-Quantized Setlist Director interval (`off`, `8`, `16`, `32` bars) |
 | `sonora.stereoWidth` | `app.js` | `1.0` | M/S stereo width multiplier (`0.0..1.8`) |
-| `sonora.studioScenesBank` | `app.js` | `STUDIO_FACTORY_SCENES` | Persisted 8-slot Studio Showcase Scenes bank (`Alt+1–8`, incl. `presetMacros`, `crossfeedMode`, optional `splitCockpit`) |
+| `sonora.studioScenesBank` | `app.js` | `STUDIO_FACTORY_SCENES` | Persisted 8-slot Studio Showcase Scenes bank (`Alt+1–8`, retuned `±2.5 dB`, `0.12–0.20` wet, `-0.2 dBFS`) |
 | `sonora.studioState.v2` | `app.js` | `STUDIO_STATE_DEFAULTS` | Versioned v2 studio state blob (`presetId`, `colorTintHex`, `colorTintStrength`, `eqMode`, `exposure`, `bloom`) |
 | `sonora.surfPitch` | `app.js` | `false` | Pitch-tracking dynamic EQ band surfing toggle |
 | `sonora.tapeDrive` | `app.js` | `0` | Analog tape saturation drive |
@@ -319,6 +322,7 @@ Every persisted browser storage key is centralized in `app/renderer/storage-keys
 
 - **Build & Lint:** `npm run build` (clean, uncompressed native inline HTML/CSS/JS `sonora-standalone.html` — zero Base64 gzip wrappers, zero GLSL stripping, zero byte-size caps), `npm run lint` (`scripts/syntax-check.mjs`).
 - **Verification Suites:**
+  - `scripts/phase12-acoustic-quality.test.mjs` — Cold-boot `SOURCE DIRECT (DRY)` Chromium test with legacy v9.0.0 pre-seeded `localStorage` + `Shift+B` panic bypass, `MasteringDspKernel` THD+N (`< -100 dB` flat / `< -94 dB` DBFB), `AcousticReverbKernel` Moorer/Hadamard echo density (`> 2000/s`), Jot `T60(f)` HF damping & `< 90 Hz` sub-cut, and wet/dry loudness parity (`±0.4 dB`).
   - `scripts/phase11-foundation.test.mjs` — Harmonic CQT 84-semitone resonator accuracy (`C2`, `E2`, `A4`), 16-band stereo azimuth, HPSS, Dynamic EQ, REW Nyquist-decramped Room EQ, 2× polyphase clipper, GLSL stdlib & PBR kit, Planar Reflection mirror clamping, VFD Optics Kit, public `Shift+A` Preset Studio & SDK, profile migration/healing, hotkey conflict protection, 4 new SDK flagships (56-preset catalog), Smart Dropzone, and headless Chromium visual/soak verification.
   - `scripts/phase10-rc.test.mjs` — Binaural Crossfeed acoustics & bit-exact bypass, Calibration Signal `-12 dBFS` clamp & pink slope, `ReferenceTrackPlayer` multi-track queue & `A–B` loop wrap, macro engine, stationary lock & non-NaN renders on `cin3d-ikeda-test-pattern` / `cin3d-henke-equation-manifold` / `cin3d-vogel-sonic-sculpture` / `hw-sony-909es-stack`, plus headless Chromium `5120×1440` Split Cockpit live click dispatch, System Health (`Shift+I`), queue/A-B UI, and `390px–5120px` overflow checks.
   - `scripts/windows-installer.test.mjs`, `scripts/desktop-packaging.test.mjs`, `scripts/inline-dsp-audio.test.mjs`, `scripts/phase9-masterplan.test.mjs`, `scripts/phase8-showcase.test.mjs`, and `scripts/feature-registry.test.mjs`.
@@ -326,13 +330,14 @@ Every persisted browser storage key is centralized in `app/renderer/storage-keys
 
 ---
 
-## 7. Native Windows 11 Desktop Suite & Installer (Phase 6–11)
+## 7. Native Windows 11 Desktop Suite & Installer (Phase 6–12)
 
 Sonora ships as a native Windows 11 Electron x64 desktop suite (`app/desktop/main.cjs`, `app/desktop/preload.cjs`, `app/desktop/session-resilience.cjs`, `app/desktop/windows-audio-endpoints.cjs`) with zero browser launchers and zero legacy `.bat` scripts:
 
-- **Distributables (`electron-builder.yml`):**
-  - **`Sonora-Setup-9.0.0-x64.exe`** — Per-user NSIS installer (`oneClick: false`, configurable install directory, Desktop & Start Menu shortcuts, 7-resolution `build/icon.ico`, `asarUnpack: ["app/audio-router/**/*"]`).
-  - **`Sonora-Portable-9.0.0-x64.exe`** — Self-contained x64 portable executable sharing the same unpacked virtual-cable router resources and app icon.
+- **Distributables (`electron-builder.yml` — `compression: normal`, `electronLanguages: ["en-US"]`, strict runtime `files:` whitelist):**
+  - **`Sonora-Setup-9.1.0-x64.exe`** — Single-pass per-user NSIS installer (`oneClick: false`, configurable install directory, Desktop & Start Menu shortcuts, 7-resolution `build/icon.ico`, `asarUnpack: ["app/audio-router/**/*"]`).
+  - **`dist/win-unpacked/Sonora.exe`** — Fast unpacked x64 desktop executable (`npm run dist:win:fast` / `Build-Sonora-Installer.cmd --fast`).
+  - **`Sonora-Portable-9.1.0-x64.exe`** — Optional self-contained x64 portable executable (`npm run dist:win:portable`).
 - **Custom 7-Resolution Icon (`scripts/generate-desktop-assets.mjs` -> `build/icon.ico`):** Pure Node.js `4×4` supersampled rasterizer emitting `256×256` 32-bit RGBA PNG + `128, 64, 48, 32, 24, 16` 32-bit BGRA DIB payloads.
 - **System Diagnostics IPC (`sonora:get-system-diagnostics`):** Read-only Electron handler exposed via `window.sonoraDesktop.getSystemDiagnostics()` powering the native `<dialog id="systemHealthModal">` (`Shift+I`).
 - **Session Resilience (`app/desktop/session-resilience.cjs`):** `powerMonitor` suspend/resume/lock/unlock and GPU crash/reset IPC recovery (`sonora:power-state`, `sonora:gpu-process-reset`), safe USB-DAC hot-plug monitoring, and renderer WebGL recovery.
@@ -340,17 +345,21 @@ Sonora ships as a native Windows 11 Electron x64 desktop suite (`app/desktop/mai
 - **System Tray Background Speaker-DSP Mode:** `closeToTray` pauses visuals (`ambientBackdrop.setSystemTrayPaused(true)`) while keeping WebAudio DSP and `setSinkId` live.
 - **Crash-Safe Endpoint Sentinel & `--restore-audio` Uninstall Hook:** Atomic `%APPDATA%\Sonora\audio-endpoint-sentinel.json` + `build/installer.nsh` invoking `"$INSTDIR\Sonora.exe" --restore-audio`.
 - **Pure-CRLF `.cmd` Launchers & Automated CI Builds:**
-  - **`Build-Sonora-Installer.cmd`** — Builds standalone assets, generates `build/icon.ico`, and packages `Sonora-Setup-9.0.0-x64.exe` & `Sonora-Portable-9.0.0-x64.exe`.
+  - **`Build-Sonora-Installer.cmd`** — Fast single-pass builder (`Sonora v9.1.0 - Windows 11 Desktop Suite Builder`) with smart dependency skip (skips `npm install` when `electron.exe` and `electron-builder.cmd` are already installed), `--fast` (unpacked `dist\win-unpacked\Sonora.exe`), `--reinstall` (forces clean `npm install`), and `--no-pause` flags; builds `Sonora-Setup-9.1.0-x64.exe` with `compression: normal` and `electronLanguages: ["en-US"]`.
   - **`Install-Audio-Driver.cmd`** — Locates `install-virtual-driver.ps1` across dev and unpacked ASAR layouts and runs signed VB-Cable setup.
-  - **`.github/workflows/windows-desktop.yml`** — Builds, lints, tests, runs `verify-visuals.mjs`, packages both x64 `.exe` targets on `windows-latest`, and publishes GitHub Releases on `v*` tags.
+  - **`.github/workflows/windows-desktop.yml`** — Builds, lints, tests, runs `verify-visuals.mjs`, packages x64 targets on `windows-latest`, and publishes GitHub Releases on `v*` tags.
 
 ---
 
-## 8. Phase 11 — Flagship Platform, Harmonic CQT, Room EQ & Public Preset Studio
+## 8. Phase 11–12 — Flagship Platform, Acoustic Worklet, Room EQ & Public Preset Studio
 
 - **Public Preset Studio (`Shift+A` / topbar `Studio` button):** Open to every user with zero hidden flags (`app/renderer/preset-studio.js` + `app/renderer/preset-sdk.js`). Three tabs: Customize & Variant, Shader Workshop (`#include <sonora/...>` live compiler with line-mapped diagnostics), and Share & Optics (`.sonora-preset.json` export/import + Optical Balance Meter).
 - **84-Semitone Harmonic CQT & 16-Band Azimuth (`app/renderer/harmonic-cqt-worklet.js`):** Stereo 2-stage cascaded complex damped resonator bank (`C1`..`B7`), HPSS harmonic vs percussive energy separation, M/S width & azimuth `[-1, +1]`, and custom ballistics scaling (`attackSpeed`, `releaseDecay`, `peakHoldHangMs`, `transientSnapGain`).
 - **3-Band Dynamic EQ, 12-Biquad Nyquist-Decramped Room EQ & 2× Polyphase Soft-Knee Clipper (`app/renderer/mastering-dsp-worklet.js`, `app/renderer/room-eq-loader.js`):** Orthogonal speaker/room correction coexisting simultaneously with headphone AutoEQ, REW `.txt`/APO/JSON parsing, and per-output-sink calibration recall (`sonora.sinkCalibrations`).
+- **Phase 12 Audiophile Acoustic & Safety Architecture (`app/renderer/acoustic-reverb-worklet.js`, `app/renderer/app.js`):**
+  - Zero-noise Moorer 18-tap ER + 4-stage cascaded allpass diffusers + `8×8` Hadamard FDN with closed-form Jot 3-band `T60(f)` damping and Parseval energy normalization.
+  - Clean linear RMS-servo Sony `DBFB` (`< 0.002%` THD) + true bit-transparent flat path (`< -100 dB` THD+N).
+  - Cold-boot `SOURCE DIRECT (DRY)` sanitizer (`sonora.restoreDspOnLaunch`), topbar `#dspSafetyBadge`, `Shift+B` Panic Bypass / Source Direct, and anti-double-monitoring `VISUAL-ONLY` interlock with `400 ms` fade-in ramp.
 - **4 SDK Proof-of-Architecture Flagships (56-Preset Catalog):**
   - `hw-sony-str-d1011s` — Sony STR-D1011S Dolby Pro-Logic AV Receiver (`vfd-optics-kit.js` + `DeckPlateCache`).
   - `hw-sony-mhc-99es` — Sony 99ES Reference Mini-Component CQT Waterfall Deck (`notes84` + `azimuth16`).

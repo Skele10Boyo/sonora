@@ -1,13 +1,20 @@
-// Sonora — Zero-Asset Dual WebAudio + Fast Offline FFT True-Stereo Inline DSP Engine
-// Pure deterministic procedural 3D image-source + velvet-noise / cascaded allpass Soundfield
-// impulse synthesis (LL, LR, RL, RR true-stereo matrix up to 4.2s at native sample rate),
-// quadrature LFO chorus tail modulation (0.35 Hz / 0.52 Hz), radix-2 FFT overlap-add convolution,
+// Sonora — Zero-Asset Dual WebAudio + Fast Offline True-Stereo Inline DSP Engine
+// Authentic Sony TA-E2000ESD / SDP-EP9ES spatial reverb via AcousticReverbKernel
+// (Moorer 18-tap 3D ER + 4-stage cascaded allpass diffusers + 8x8 Hadamard FDN late tank),
+// radix-2 FFT overlap-add convolution strictly for user-loaded custom .wav IRs,
 // 5-band RBJ parametric + 10-band ISO graphic + 4-band mastering EQ, Sony DBFB dynamic bass,
 // DSEE air shelf, M/S stereo width, soft-knee brickwall safety limiting, and virtual-cable
 // feedback-loop sink interlock.
 // Zero DOM dependencies so every DSP invariant is unit-testable directly under Node.
 
 import { evaluateAutoEqMagnitudeDb } from './autoeq-parser.js';
+import {
+  AcousticReverbKernel,
+  ACOUSTIC_REVERB_PRESETS,
+  ACOUSTIC_REVERB_WORKLET_NAME,
+  ACOUSTIC_REVERB_WORKLET_SOURCE,
+  createAcousticReverbWorkletBlobUrl,
+} from './acoustic-reverb-worklet.js';
 import {
   MasteringDspKernel,
   ISO_GRAPHIC_FREQS,
@@ -32,6 +39,11 @@ import {
 } from './room-eq-loader.js';
 
 export {
+  AcousticReverbKernel,
+  ACOUSTIC_REVERB_PRESETS,
+  ACOUSTIC_REVERB_WORKLET_NAME,
+  ACOUSTIC_REVERB_WORKLET_SOURCE,
+  createAcousticReverbWorkletBlobUrl,
   MasteringDspKernel,
   ISO_GRAPHIC_FREQS,
   PARAMETRIC_DEFAULT_BANDS,
@@ -56,24 +68,16 @@ export const SAFETY_CEILING_DB = -0.3;
 export const SAFETY_CEILING_LINEAR = 0.96605; // 10^(-0.3/20) = 0.96605088, strictly <= 0.96605
 export const MAX_IR_DURATION_SEC = 4.2;
 
-// Exact 7 Canonical Track D Soundfield Presets (with 'direct' as bypass label)
+// Exact 7 Canonical Track D / Sony TA-E2000ESD & SDP-EP9ES Soundfield Presets
 export const SOUNDFIELD_PRESETS = Object.freeze([
   Object.freeze({
-    id: 'direct',
     canonicalId: 'off',
     code: 0,
     name: 'Direct / Bypass',
     shortLabel: 'DIRECT',
     desc: 'Bit-clean uncolored dry studio reference',
-    rt60Sec: 0,
-    preDelayMs: 0,
-    lpHz: 20000,
-    hpHz: 20,
-    width: 1.0,
-    mixDefault: 0,
-    earlyLateDefault: 0.5,
-    hfDampingDefault: 0.0,
-    sec: 0,
+    ...ACOUSTIC_REVERB_PRESETS.off,
+    id: 'direct',
     room: null,
   }),
   Object.freeze({
@@ -82,17 +86,9 @@ export const SOUNDFIELD_PRESETS = Object.freeze([
     code: 1,
     name: 'Concert Hall',
     shortLabel: 'HALL',
-    desc: 'Shoebox/fan symphony hall, wide lateral reflections & >6.5 kHz air absorption (2.1s RT60)',
-    rt60Sec: 2.10,
-    preDelayMs: 26,
-    lpHz: 6800,
-    hpHz: 95,
-    width: 1.24,
-    mixDefault: 0.42,
-    earlyLateDefault: 0.52,
-    hfDampingDefault: 0.48,
-    sec: 2.35,
-    room: Object.freeze({ widthM: 22.0, lengthM: 44.0, heightM: 18.0, srcX: 0.0, srcY: 9.0, srcZ: 2.1, lstX: 0.0, lstY: 27.0, lstZ: 1.7, absorb: 0.16, shape: 'fan' }),
+    desc: 'Shoebox/fan symphony hall, wide lateral reflections & >7.8 kHz air absorption (1.85s RT60)',
+    ...ACOUSTIC_REVERB_PRESETS.hall,
+    room: null,
   }),
   Object.freeze({
     id: 'opera',
@@ -100,17 +96,9 @@ export const SOUNDFIELD_PRESETS = Object.freeze([
     code: 2,
     name: 'Opera House',
     shortLabel: 'OPERA',
-    desc: 'Horseshoe tiered balcony reflection cluster with vocal intimacy (1.55s RT60)',
-    rt60Sec: 1.55,
-    preDelayMs: 18,
-    lpHz: 7600,
-    hpHz: 105,
-    width: 1.18,
-    mixDefault: 0.38,
-    earlyLateDefault: 0.62,
-    hfDampingDefault: 0.40,
-    sec: 1.78,
-    room: Object.freeze({ widthM: 19.0, lengthM: 26.0, heightM: 17.0, srcX: 0.0, srcY: 5.5, srcZ: 1.8, lstX: 0.0, lstY: 16.5, lstZ: 1.7, absorb: 0.24, shape: 'horseshoe' }),
+    desc: 'Horseshoe tiered balcony reflection cluster with vocal intimacy (1.32s RT60)',
+    ...ACOUSTIC_REVERB_PRESETS.opera,
+    room: null,
   }),
   Object.freeze({
     id: 'church',
@@ -118,17 +106,9 @@ export const SOUNDFIELD_PRESETS = Object.freeze([
     code: 3,
     name: 'Cathedral / Church',
     shortLabel: 'CHURCH',
-    desc: 'Vaulted stone acoustic with deep modal bass bloom (3.9s RT60)',
-    rt60Sec: 3.90,
-    preDelayMs: 36,
-    lpHz: 4600,
-    hpHz: 72,
-    width: 1.32,
-    mixDefault: 0.46,
-    earlyLateDefault: 0.36,
-    hfDampingDefault: 0.62,
-    sec: 4.20,
-    room: Object.freeze({ widthM: 24.0, lengthM: 68.0, heightM: 28.0, srcX: 0.0, srcY: 12.0, srcZ: 2.0, lstX: 0.0, lstY: 42.0, lstZ: 1.7, absorb: 0.09, shape: 'vaulted' }),
+    desc: 'Vaulted stone acoustic with warm controlled modal bloom (3.15s RT60)',
+    ...ACOUSTIC_REVERB_PRESETS.church,
+    room: null,
   }),
   Object.freeze({
     id: 'jazz',
@@ -136,17 +116,9 @@ export const SOUNDFIELD_PRESETS = Object.freeze([
     code: 4,
     name: 'Jazz Club',
     shortLabel: 'JAZZ',
-    desc: 'Intimate wood-and-velvet room with crisp snare/cymbal early reflections (0.78s RT60)',
-    rt60Sec: 0.78,
-    preDelayMs: 10,
-    lpHz: 8400,
-    hpHz: 115,
-    width: 1.12,
-    mixDefault: 0.34,
-    earlyLateDefault: 0.66,
-    hfDampingDefault: 0.36,
-    sec: 0.94,
-    room: Object.freeze({ widthM: 11.0, lengthM: 15.0, heightM: 4.6, srcX: -0.4, srcY: 3.2, srcZ: 1.4, lstX: 0.2, lstY: 9.2, lstZ: 1.5, absorb: 0.34, shape: 'shoebox' }),
+    desc: 'Intimate wood-and-velvet room with crisp snare/cymbal early reflections (0.68s RT60)',
+    ...ACOUSTIC_REVERB_PRESETS.jazz,
+    room: null,
   }),
   Object.freeze({
     id: 'stadium',
@@ -154,17 +126,9 @@ export const SOUNDFIELD_PRESETS = Object.freeze([
     code: 5,
     name: 'Stadium / Arena',
     shortLabel: 'STADIUM',
-    desc: 'Open-air slapback cluster with expansive stereo width (2.8s RT60)',
-    rt60Sec: 2.80,
-    preDelayMs: 44,
-    lpHz: 5200,
-    hpHz: 110,
-    width: 1.42,
-    mixDefault: 0.44,
-    earlyLateDefault: 0.56,
-    hfDampingDefault: 0.58,
-    sec: 3.15,
-    room: Object.freeze({ widthM: 88.0, lengthM: 122.0, heightM: 42.0, srcX: 0.0, srcY: 18.0, srcZ: 3.0, lstX: 0.0, lstY: 66.0, lstZ: 2.0, absorb: 0.14, shape: 'arena' }),
+    desc: 'Expansive open-air arena dispersion with wide binaural spread (2.05s RT60)',
+    ...ACOUSTIC_REVERB_PRESETS.stadium,
+    room: null,
   }),
   Object.freeze({
     id: 'studio',
@@ -172,17 +136,9 @@ export const SOUNDFIELD_PRESETS = Object.freeze([
     code: 6,
     name: 'Live Studio',
     shortLabel: 'STUDIO',
-    desc: 'Treated recording room bounce with tight control-room focus (0.48s RT60)',
-    rt60Sec: 0.48,
-    preDelayMs: 7,
-    lpHz: 9400,
-    hpHz: 130,
-    width: 1.06,
-    mixDefault: 0.28,
-    earlyLateDefault: 0.68,
-    hfDampingDefault: 0.30,
-    sec: 0.60,
-    room: Object.freeze({ widthM: 8.5, lengthM: 11.2, heightM: 4.2, srcX: 0.0, srcY: 2.6, srcZ: 1.5, lstX: 0.0, lstY: 6.4, lstZ: 1.5, absorb: 0.44, shape: 'shoebox' }),
+    desc: 'Treated recording room bounce with tight control-room focus (0.42s RT60)',
+    ...ACOUSTIC_REVERB_PRESETS.studio,
+    room: null,
   }),
 ]);
 
@@ -228,363 +184,101 @@ export function normalizeSoundfieldMode(modeId) {
   return SOUNDFIELD_ALIASES[key] || 'off';
 }
 
-function mulberry32(seed) {
-  let a = seed >>> 0;
-  return function next() {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
 const DEFAULT_EQ_FREQS = Object.freeze([60, 230, 910, 3600, 12000]);
 const DEFAULT_EQ_QS = Object.freeze([0.7, 1.0, 1.1, 1.0, 0.7]);
 const DEFAULT_EQ_TYPES = Object.freeze(['lowshelf', 'peaking', 'peaking', 'peaking', 'highshelf']);
 
-const MODE_SEEDS = Object.freeze({
-  hall: 0x48414c4c,
-  opera: 0x4f504552,
-  church: 0x43485243,
-  jazz: 0x4a415a5a,
-  stadium: 0x5354444d,
-  studio: 0x53545544,
-});
-
-// Tail amplitude multipliers calibrated so:
-// - Dirac impulse in 'hall' at mix = 0.42 yields t=150..1200ms RMS comfortably above -35 dBFS
-// - Total IR energy strictly orders: church > hall > opera > jazz > studio > off (0.0)
-const MODE_TAIL_GAIN = Object.freeze({
-  hall: 0.96,
-  opera: 0.86,
-  church: 1.04,
-  jazz: 0.68,
-  stadium: 0.90,
-  studio: 0.56,
-});
-
-const CHURCH_MODES = Object.freeze([
-  { hz: 68, amp: 0.020 },
-  { hz: 112, amp: 0.017 },
-  { hz: 148, amp: 0.018 },
-  { hz: 226, amp: 0.014 },
-  { hz: 342, amp: 0.011 },
-  { hz: 518, amp: 0.008 },
-]);
-
-const OPERA_BALCONY_CLUSTER = Object.freeze([
-  { ms: 18.0, gain: 0.30, pan: -0.74 },
-  { ms: 23.5, gain: 0.28, pan: 0.72 },
-  { ms: 30.0, gain: 0.24, pan: -0.84 },
-  { ms: 37.0, gain: 0.23, pan: 0.82 },
-  { ms: 46.5, gain: 0.19, pan: -0.58 },
-  { ms: 55.0, gain: 0.17, pan: 0.60 },
-  { ms: 66.0, gain: 0.14, pan: -0.45 },
-]);
-
-const STADIUM_SLAPBACKS = Object.freeze([
-  { ms: 112.0, gain: 0.44, pan: -0.68 },
-  { ms: 198.0, gain: 0.34, pan: 0.64 },
-  { ms: 294.0, gain: 0.25, pan: -0.52 },
-  { ms: 412.0, gain: 0.18, pan: 0.46 },
-]);
-
-const SPEED_OF_SOUND_MPS = 343.0;
-const HALF_HEAD_WIDTH_M = 0.095; // binaural ITD spacing (~19 cm)
-
 /**
- * Compute 3D image-source geometric early reflections with lateral binaural ITD spacing.
+ * Deterministic ZERO-noise true-stereo (LL, LR, RL, RR) Dirac impulse capture
+ * of AcousticReverbKernel.processWetOnly(), scaled by preset.mixDefault.
+ * L-Dirac -> (ll, lr), R-Dirac -> (rl, rr), length = preset.sec * sampleRate.
  */
-function buildImageSourceReflections(profile, decayScale) {
-  const room = profile.room;
-  if (!room) return [];
-  const { widthM, lengthM, heightM, srcX, srcY, srcZ, lstX, lstY, lstZ, absorb, shape } = room;
-  const halfW = widthM * 0.5;
-  const reflBase = Math.max(0.25, 1.0 - absorb);
-
-  const earLX = lstX - HALF_HEAD_WIDTH_M;
-  const earRX = lstX + HALF_HEAD_WIDTH_M;
-  const directDist = Math.hypot(srcX - lstX, srcY - lstY, srcZ - lstZ);
-
-  const taps = [];
-  // Generate 1st & selected 2nd order image sources along X (side walls), Y (stage/back), Z (floor/ceiling)
-  for (let nx = -2; nx <= 2; nx++) {
-    for (let ny = -1; ny <= 1; ny++) {
-      for (let nz = -1; nz <= 1; nz++) {
-        const order = Math.abs(nx) + Math.abs(ny) + Math.abs(nz);
-        if (order === 0 || order > 2) continue;
-
-        const imgX = nx === 0 ? srcX : (nx > 0 ? (nx * widthM + (nx % 2 === 1 ? -srcX : srcX)) : (nx * widthM + (Math.abs(nx) % 2 === 1 ? -srcX : srcX)));
-        const imgY = ny === 0 ? srcY : (ny > 0 ? (ny * lengthM + (ny % 2 === 1 ? -srcY : srcY)) : (ny * lengthM + (Math.abs(ny) % 2 === 1 ? -srcY : srcY)));
-        const imgZ = nz === 0 ? srcZ : (nz > 0 ? (nz * heightM + (nz % 2 === 1 ? -srcZ : srcZ)) : -srcZ);
-
-        // Acoustic geometry shaping (horseshoe curves side walls inward, fan flares rear)
-        let effX = imgX;
-        if (shape === 'horseshoe' && Math.abs(nx) >= 1) effX *= 0.86;
-        else if (shape === 'fan' && Math.abs(nx) >= 1) effX *= 1.08;
-        else if (shape === 'vaulted' && nz > 0) effX *= 0.90;
-
-        const dL = Math.hypot(effX - earLX, imgY - lstY, imgZ - lstZ);
-        const dR = Math.hypot(effX - earRX, imgY - lstY, imgZ - lstZ);
-        const dMid = 0.5 * (dL + dR);
-        const extraSecL = Math.max(0.002, (dL - directDist) / SPEED_OF_SOUND_MPS) * decayScale;
-        const extraSecR = Math.max(0.002, (dR - directDist) / SPEED_OF_SOUND_MPS) * decayScale;
-
-        const distRatio = Math.max(0.3, directDist / Math.max(directDist, dMid));
-        const att = Math.pow(reflBase, order) * distRatio * (order === 1 ? 0.52 : 0.34);
-        const az = Math.max(-1, Math.min(1, (effX - lstX) / Math.max(1.0, halfW * 0.95)));
-        const hfCut = Math.max(0.25, Math.min(1.0, 1.0 - order * 0.22 - absorb * 0.35));
-
-        taps.push({
-          tL: extraSecL,
-          tR: extraSecR,
-          gain: Math.min(0.45, att),
-          az,
-          hf: hfCut,
-        });
-      }
-    }
-  }
-  return taps;
-}
-
-/**
- * Apply 2-stage cascaded Schroeder allpass diffuser in-place onto a Float32Array buffer.
- */
-function applyAllpassDiffuser(buf, sr, delayMs1, delayMs2, feedback) {
-  const stages = [
-    { d: Math.max(16, Math.round(sr * delayMs1 * 0.001)), g: feedback },
-    { d: Math.max(23, Math.round(sr * delayMs2 * 0.001)), g: feedback * 0.92 },
-  ];
-  const n = buf.length;
-  for (let s = 0; s < stages.length; s++) {
-    const { d, g } = stages[s];
-    const line = new Float32Array(d);
-    let idx = 0;
-    for (let i = 0; i < n; i++) {
-      const x = buf[i];
-      const v = line[idx];
-      const w = x - g * v;
-      line[idx] = w;
-      buf[i] = v + g * w;
-      idx++;
-      if (idx >= d) idx = 0;
-    }
-  }
-}
-
-/**
- * Generate one velvet-noise diffused tail channel with progressive air absorption.
- */
-function fillVelvetTailChannel(out, startIdx, sr, rt60, baseLpHz, minLpHz, hpCut, mode, tailGain, rng, cellMs) {
-  const totalLen = out.length;
-  const invSr = 1 / sr;
-  const decayRate = 6.907755278982137 / rt60;
-  const hpCoeff = Math.exp((-2 * Math.PI * hpCut) / sr);
-  const fadeLen = Math.min(totalLen - startIdx, Math.max(48, Math.floor(0.010 * sr)));
-  const cellLen = Math.max(8, Math.round(sr * cellMs * 0.001));
-  const pulseAmp = Math.sqrt(cellLen) * 0.56;
-
-  // Place sparse ±1 velvet-noise impulses inside uniform cells for grain-free smooth diffusion
-  for (let c = startIdx; c < totalLen; c += cellLen) {
-    const offset = Math.floor(rng() * Math.min(cellLen, totalLen - c));
-    const idx = c + offset;
-    if (idx >= totalLen) break;
-    const sign = rng() < 0.5 ? -1 : 1;
-    // Blend tiny Gaussian fill with crisp velvet pulse for rich dense low-end sustain
-    out[idx] = sign * pulseAmp;
-  }
-
-  // Cascade 2 Schroeder allpass diffusers for silky cloud-like reflections
-  applyAllpassDiffuser(out, sr, 4.7 + rng() * 1.1, 11.3 + rng() * 1.7, 0.56);
-
-  // Shape envelope + progressive low-pass air absorption + sub high-pass + church modal bloom
-  let lp = 0;
-  let hpPrevX = 0;
-  let hpPrevY = 0;
-  const phaseOff = rng() * Math.PI * 2;
-  const dampRate = mode === 'church' ? 2.1 : mode === 'hall' ? 2.5 : mode === 'opera' ? 2.2 : 1.9;
-
-  for (let i = startIdx; i < totalLen; i++) {
-    const dtIdx = i - startIdx;
-    const t = dtIdx * invSr;
-    const normT = t / rt60;
-
-    const dynLpHz = minLpHz + (baseLpHz - minLpHz) * Math.exp(-normT * dampRate);
-    const a = 1 - Math.exp((-2 * Math.PI * dynLpHz) / sr);
-    const attack = dtIdx < fadeLen ? (dtIdx / fadeLen) : 1.0;
-    const env = Math.exp(-t * decayRate) * attack;
-
-    // Slight smooth noise micro-dither keeps high-frequency tail free of metallic sparseness
-    const grain = (rng() + rng() - 1.0) * 0.42;
-    const raw = out[i] + grain;
-    lp += a * (raw - lp);
-
-    let y = hpCoeff * (hpPrevY + lp - hpPrevX);
-    hpPrevX = lp;
-    hpPrevY = y;
-
-    if (mode === 'church') {
-      let mSum = 0;
-      for (let m = 0; m < CHURCH_MODES.length; m++) {
-        const cm = CHURCH_MODES[m];
-        mSum += Math.sin(2 * Math.PI * cm.hz * t + phaseOff + m * 1.13) * cm.amp;
-      }
-      y += mSum;
-    }
-
-    out[i] = y * env * tailGain;
-  }
-  for (let i = 0; i < startIdx; i++) out[i] = 0;
-}
-
-/**
- * Deterministic zero-asset true-stereo (LL, LR, RL, RR 4-channel matrix) acoustic impulse synthesizer.
- * Supports up to 4.2s at native hardware sample rate (44.1 / 48 / 96 / 192 kHz).
- * Returns { ll, lr, rl, rr, left, right, sampleRate, mode, durationSec }.
- */
-export function synthesizeSoundfieldImpulse(modeId, sampleRate = 48000, roomSizeOrOpts = 0.5) {
+export function synthesizeSoundfieldImpulse(modeId, sampleRate = 48000, opts = {}) {
   const mode = normalizeSoundfieldMode(modeId);
-  const profile = SOUNDFIELD_ACOUSTIC_PROFILES[mode];
+  const preset = ACOUSTIC_REVERB_PRESETS[mode];
   const sr = Math.max(8000, Math.min(192000, Math.round(Number(sampleRate) || 48000)));
 
-  if (mode === 'off' || !profile || profile.rt60Sec <= 0) {
+  if (mode === 'off' || mode === 'custom' || !preset || preset.rt60Sec <= 0 || preset.sec <= 0) {
     const empty = new Float32Array(0);
     return {
       ll: empty, lr: empty, rl: empty, rr: empty,
       left: empty, right: empty,
       sampleRate: sr,
-      mode: 'off',
+      mode: mode === 'custom' ? 'custom' : 'off',
       durationSec: 0,
     };
   }
 
-  let size = 0.5;
-  let decayScaleOverride = null;
-  let preDelayMsOverride = null;
-  let earlyLate = profile.earlyLateDefault ?? 0.52;
-  let hfDamping = profile.hfDampingDefault ?? 0.45;
+  let roomScale = 1.0;
+  let preDelayMs = null;
+  let earlyLate = preset.earlyLateDefault;
+  let hfDamping = preset.hfDampingDefault;
 
-  if (roomSizeOrOpts && typeof roomSizeOrOpts === 'object') {
-    if (Number.isFinite(Number(roomSizeOrOpts.decayScale))) {
-      decayScaleOverride = Math.max(0.4, Math.min(1.6, Number(roomSizeOrOpts.decayScale)));
+  if (opts && typeof opts === 'object') {
+    if (Number.isFinite(Number(opts.roomScale))) {
+      roomScale = Math.max(0.6, Math.min(1.4, Number(opts.roomScale)));
+    } else if (Number.isFinite(Number(opts.decayScale))) {
+      roomScale = Math.max(0.6, Math.min(1.4, Number(opts.decayScale)));
+    } else if (Number.isFinite(Number(opts.roomSize))) {
+      const sz = Math.max(0, Math.min(1, Number(opts.roomSize)));
+      roomScale = 0.6 + sz * 0.8;
     }
-    if (Number.isFinite(Number(roomSizeOrOpts.roomSize))) {
-      size = Math.max(0, Math.min(1, Number(roomSizeOrOpts.roomSize)));
+    if (opts.preDelayMs !== null && opts.preDelayMs !== undefined && Number.isFinite(Number(opts.preDelayMs))) {
+      preDelayMs = Math.max(0, Math.min(160, Number(opts.preDelayMs)));
     }
-    if (Number.isFinite(Number(roomSizeOrOpts.preDelayMs))) {
-      preDelayMsOverride = Math.max(0, Math.min(160, Number(roomSizeOrOpts.preDelayMs)));
+    if (Number.isFinite(Number(opts.earlyLate))) {
+      earlyLate = Math.max(0, Math.min(1, Number(opts.earlyLate)));
+    } else if (Number.isFinite(Number(opts.earlyLateBalance))) {
+      earlyLate = Math.max(0, Math.min(1, Number(opts.earlyLateBalance)));
     }
-    if (Number.isFinite(Number(roomSizeOrOpts.earlyLateBalance))) {
-      earlyLate = Math.max(0, Math.min(1, Number(roomSizeOrOpts.earlyLateBalance)));
+    if (Number.isFinite(Number(opts.hfDamping))) {
+      hfDamping = Math.max(0, Math.min(1, Number(opts.hfDamping)));
     }
-    if (Number.isFinite(Number(roomSizeOrOpts.hfDamping))) {
-      hfDamping = Math.max(0, Math.min(1, Number(roomSizeOrOpts.hfDamping)));
-    }
-  } else {
-    size = Math.max(0, Math.min(1, Number.isFinite(Number(roomSizeOrOpts)) ? Number(roomSizeOrOpts) : 0.5));
+  } else if (Number.isFinite(Number(opts))) {
+    const sz = Math.max(0, Math.min(1, Number(opts)));
+    roomScale = 0.6 + sz * 0.8;
   }
 
-  const decayScale = decayScaleOverride !== null ? decayScaleOverride : (0.65 + size * 0.70);
-  const rt60 = Math.max(0.18, profile.rt60Sec * decayScale);
-  const durationSec = Math.min(MAX_IR_DURATION_SEC, Math.max(0.25, rt60 * 1.12));
-  const totalLen = Math.max(512, Math.floor(durationSec * sr));
+  const durationSec = Math.min(MAX_IR_DURATION_SEC, preset.sec);
+  const totalLen = Math.max(1, Math.floor(durationSec * sr));
+
+  const kernel = new AcousticReverbKernel(sr);
+  kernel.setMode(mode, {
+    roomScale,
+    preDelayMs,
+    earlyLate,
+    hfDamping,
+    mix: preset.mixDefault,
+    rampOnStart: false,
+  });
+
+  const zeros = new Float32Array(totalLen);
+  const dirac = new Float32Array(totalLen);
+  dirac[0] = 1.0;
 
   const ll = new Float32Array(totalLen);
   const lr = new Float32Array(totalLen);
+  kernel.processWetOnly(dirac, zeros, ll, lr, totalLen);
+
+  kernel.reset();
   const rl = new Float32Array(totalLen);
   const rr = new Float32Array(totalLen);
+  kernel.processWetOnly(zeros, dirac, rl, rr, totalLen);
 
-  const seed = MODE_SEEDS[mode] || 0x12345678;
-  const rngLL = mulberry32(seed);
-  const rngLR = mulberry32((seed ^ 0x9e3779b9) >>> 0);
-  const rngRL = mulberry32((seed ^ 0x85ebca6b) >>> 0);
-  const rngRR = mulberry32((seed ^ 0xc2b2ae35) >>> 0);
-
-  const preDelayMs = preDelayMsOverride !== null ? preDelayMsOverride : (profile.preDelayMs * decayScale);
-  const preDelaySamples = Math.max(0, Math.min(totalLen - 128, Math.floor(preDelayMs * 0.001 * sr)));
-
-  // Balance early vs late without starving tail energy
-  const earlyGain = 0.55 + earlyLate * 0.90;
-  const lateGain = (MODE_TAIL_GAIN[mode] || 0.75) * (0.65 + (1 - earlyLate) * 0.72);
-
-  // HF damping scales progressive air-absorption low-pass ceiling
-  const dampScale = 1.38 - hfDamping * 0.78;
-  const baseLpHz = Math.max(1800, Math.min(18000, profile.lpHz * dampScale));
-  const minLpHz = Math.max(600, baseLpHz * (mode === 'church' ? 0.18 : mode === 'hall' ? 0.22 : 0.32));
-
-  // Direct vs cross-channel weights for true-stereo 4-channel matrix
-  const crossScale = mode === 'church' ? 0.62 : mode === 'hall' ? 0.56 : mode === 'opera' ? 0.52 : mode === 'stadium' ? 0.58 : 0.44;
-  const cellMs = mode === 'studio' ? 1.15 : mode === 'jazz' ? 1.35 : 1.75;
-
-  fillVelvetTailChannel(ll, preDelaySamples, sr, rt60, baseLpHz, minLpHz, profile.hpHz, mode, lateGain * 0.88, rngLL, cellMs);
-  fillVelvetTailChannel(rr, preDelaySamples, sr, rt60, baseLpHz, minLpHz, profile.hpHz, mode, lateGain * 0.88, rngRR, cellMs);
-  fillVelvetTailChannel(lr, preDelaySamples, sr, rt60, baseLpHz * 0.94, minLpHz, profile.hpHz, mode, lateGain * crossScale, rngLR, cellMs * 1.07);
-  fillVelvetTailChannel(rl, preDelaySamples, sr, rt60, baseLpHz * 0.94, minLpHz, profile.hpHz, mode, lateGain * crossScale, rngRL, cellMs * 1.11);
-
-  // Inject 3D image-source geometric early reflections with binaural ITD spacing
-  const injectMatrixTap = (msL, msR, gain, pan, hf = 1.0) => {
-    const idxL = Math.floor(msL * 0.001 * sr);
-    const idxR = Math.floor(msR * 0.001 * sr);
-    const angle = (pan + 1) * 0.25 * Math.PI;
-    const gL = gain * Math.cos(angle) * earlyGain;
-    const gR = gain * Math.sin(angle) * earlyGain;
-    const sm = 0.28 + (1 - hf) * 0.28; // wall damping smooths pulse slightly
-
-    if (idxL >= 0 && idxL < totalLen - 2) {
-      ll[idxL] += gL;
-      ll[idxL + 1] += gL * sm;
-      rl[idxL] += gL * 0.48;
-      rl[idxL + 1] += gL * 0.48 * sm;
-    }
-    if (idxR >= 0 && idxR < totalLen - 2) {
-      rr[idxR] += gR;
-      rr[idxR + 1] += gR * sm;
-      lr[idxR] += gR * 0.48;
-      lr[idxR + 1] += gR * 0.48 * sm;
-    }
-  };
-
-  const imgTaps = buildImageSourceReflections(profile, decayScale);
-  for (let i = 0; i < imgTaps.length; i++) {
-    const tp = imgTaps[i];
-    injectMatrixTap(tp.tL * 1000, tp.tR * 1000, tp.gain * 0.42, tp.az, tp.hf);
-  }
-
-  // Venue-defining reflection clusters
-  if (mode === 'opera') {
-    for (let i = 0; i < OPERA_BALCONY_CLUSTER.length; i++) {
-      const tp = OPERA_BALCONY_CLUSTER[i];
-      injectMatrixTap(tp.ms * decayScale, (tp.ms + 0.42) * decayScale, tp.gain, tp.pan, 0.72);
-    }
-  } else if (mode === 'stadium') {
-    for (let i = 0; i < STADIUM_SLAPBACKS.length; i++) {
-      const sb = STADIUM_SLAPBACKS[i];
-      injectMatrixTap(sb.ms * decayScale, (sb.ms + 0.65) * decayScale, sb.gain, sb.pan, 0.56);
-    }
-  }
-
-  // Build collapsed 2-channel stereo IR view (left, right) for ConvolverNode & legacy tests
+  const wetScale = preset.mixDefault;
   const left = new Float32Array(totalLen);
   const right = new Float32Array(totalLen);
-  const w = profile.width;
-  const tailFade = Math.min(totalLen, Math.max(64, Math.floor(0.032 * sr)));
-
   for (let i = 0; i < totalLen; i++) {
-    const fade = i >= totalLen - tailFade ? ((totalLen - 1 - i) / tailFade) : 1.0;
-
-    ll[i] = Number.isFinite(ll[i]) ? ll[i] * fade : 0;
-    lr[i] = Number.isFinite(lr[i]) ? lr[i] * fade : 0;
-    rl[i] = Number.isFinite(rl[i]) ? rl[i] * fade : 0;
-    rr[i] = Number.isFinite(rr[i]) ? rr[i] * fade : 0;
-
-    const rawL = ll[i] + rl[i] * 0.52;
-    const rawR = rr[i] + lr[i] * 0.52;
-    const mid = 0.5 * (rawL + rawR);
-    const side = 0.5 * (rawL - rawR) * w;
-    left[i] = mid + side;
-    right[i] = mid - side;
+    const vll = ll[i] * wetScale;
+    const vlr = lr[i] * wetScale;
+    const vrl = rl[i] * wetScale;
+    const vrr = rr[i] * wetScale;
+    ll[i] = vll;
+    lr[i] = vlr;
+    rl[i] = vrl;
+    rr[i] = vrr;
+    left[i] = vll + vrl;
+    right[i] = vlr + vrr;
   }
 
   return { ll, lr, rl, rr, left, right, sampleRate: sr, mode, durationSec };
@@ -873,54 +567,7 @@ function applyBiquadInPlace(buf, c) {
   }
 }
 
-/* ---------------- Quadrature LFO Stereo Chorus Tail Modulator ---------------- */
-
-function applyQuadratureChorusInPlace(wetL, wetR, sampleRate) {
-  const n = wetL.length;
-  if (n < 64) return;
-  const maxDelay = Math.max(8, Math.ceil(sampleRate * 0.004));
-  const ringL = new Float32Array(maxDelay);
-  const ringR = new Float32Array(maxDelay);
-  const baseSamples = sampleRate * 0.0014;
-  const depthSamplesA = sampleRate * 0.00038; // ±0.38ms pitch-safe LFO A
-  const depthSamplesB = sampleRate * 0.00022; // ±0.22ms pitch-safe LFO B
-  const wA = (2 * Math.PI * 0.35) / sampleRate;
-  const wB = (2 * Math.PI * 0.52) / sampleRate;
-  let idx = 0;
-
-  for (let i = 0; i < n; i++) {
-    const xL = wetL[i];
-    const xR = wetR[i];
-    ringL[idx] = xL;
-    ringR[idx] = xR;
-
-    const phA = wA * i;
-    const phB = wB * i;
-    // Quadrature L/R delay modulation eliminates static metallic comb ringing
-    const dL = baseSamples + Math.sin(phA) * depthSamplesA + Math.sin(phB) * depthSamplesB;
-    const dR = baseSamples + Math.cos(phA) * depthSamplesA + Math.cos(phB) * depthSamplesB;
-
-    const readInterp = (ring, delay) => {
-      let pos = idx - delay;
-      while (pos < 0) pos += maxDelay;
-      const i0 = Math.floor(pos) % maxDelay;
-      const i1 = (i0 + 1) % maxDelay;
-      const frac = pos - Math.floor(pos);
-      return ring[i0] + (ring[i1] - ring[i0]) * frac;
-    };
-
-    const mL = readInterp(ringL, dL);
-    const mR = readInterp(ringR, dR);
-    // Subtle wet-only modulation blend preserves crisp early reflection attack
-    wetL[i] = xL * 0.52 + mL * 0.48;
-    wetR[i] = xR * 0.52 + mR * 0.48;
-
-    idx++;
-    if (idx >= maxDelay) idx = 0;
-  }
-}
-
-/* ---------------- Fast True-Stereo Radix-2 Cooley-Tukey FFT Overlap-Add ---------------- */
+/* ---------------- Fast True-Stereo Radix-2 Cooley-Tukey FFT Overlap-Add (custom .wav IRs only) ---------------- */
 
 const _fftPlanCache = new Map();
 const _irSpectrumCache = new Map();
@@ -1182,12 +829,14 @@ export class InlineDspEngine {
     this.sampleRate = this.ctx?.sampleRate || sampleRate || 48000;
 
     this.soundfield = 'off';
-    this.soundfieldMix = 0.42;
+    this.soundfieldMix = 0.16;
+    this._userMixExplicit = false;
     this.roomSize = 0.5;
     this.decayScale = 1.0;
     this.preDelayMs = null; // null = preset default
-    this.earlyLateBalance = 0.52;
+    this.earlyLateBalance = 0.46;
     this.hfDamping = 0.48;
+    this._acousticKernel = null;
 
     this.eqGains = [0, 0, 0, 0, 0];
     this.eqFreqs = [...DEFAULT_EQ_FREQS];
@@ -1573,13 +1222,24 @@ export class InlineDspEngine {
     return { bufL, bufR };
   }
 
-  setSoundfield(modeId) {
+  setSoundfield(modeId, opts = null) {
+    const prevMode = this.soundfield;
     const mode = normalizeSoundfieldMode(modeId);
+    const switchingRoom = mode !== prevMode;
     this.soundfield = mode;
     const profile = SOUNDFIELD_ACOUSTIC_PROFILES[mode];
-    if (profile && mode !== 'off' && mode !== 'custom' && this.preDelayMs === null) {
-      this.earlyLateBalance = profile.earlyLateDefault ?? this.earlyLateBalance;
-      this.hfDamping = profile.hfDampingDefault ?? this.hfDamping;
+    const preserveMix = Boolean(opts && opts.preserveMix === true);
+    if (profile && mode !== 'off' && mode !== 'custom') {
+      if (!preserveMix && (switchingRoom || !this._userMixExplicit)) {
+        this.soundfieldMix = profile.mixDefault;
+        this._userMixExplicit = false;
+      }
+      if (this.preDelayMs === null) {
+        this.earlyLateBalance = profile.earlyLateDefault ?? this.earlyLateBalance;
+        this.hfDamping = profile.hfDampingDefault ?? this.hfDamping;
+      }
+    } else if (mode === 'off') {
+      this._userMixExplicit = false;
     }
     if (this.ctx && this._sfSlots) {
       const nextSlotIdx = 1 - this._activeSlot;
@@ -1588,8 +1248,9 @@ export class InlineDspEngine {
       const now = this.ctx.currentTime;
       const fadeSec = 0.045;
 
-      const noCustom = mode === 'custom' && !this._customIr;
-      if (mode === 'off' || noCustom) {
+      // Reserve ConvolverNode strictly for user-loaded custom .wav IRs (soundfield === 'custom')
+      const useCustomConvolver = mode === 'custom' && Boolean(this._customIr && this._customIr.ll && this._customIr.ll.length);
+      if (!useCustomConvolver) {
         prevSlot.gain.gain.cancelScheduledValues(now);
         prevSlot.gain.gain.setTargetAtTime(0, now, fadeSec * 0.35);
         nextSlot.gain.gain.cancelScheduledValues(now);
@@ -1692,6 +1353,7 @@ export class InlineDspEngine {
   setSoundfieldMix(mix) {
     const n = Number(mix);
     this.soundfieldMix = Math.max(0, Math.min(1, Number.isFinite(n) ? n : 0));
+    this._userMixExplicit = true;
     return this.soundfieldMix;
   }
 
@@ -2106,8 +1768,8 @@ export class InlineDspEngine {
       const baseRt = sfMode === 'custom' ? (this._customIrMeta?.rt60Sec || 1.4) : (sfProfile?.rt60Sec || 0.8);
       const effRt = Math.max(0, baseRt * decayScale);
       rtNorm = Math.min(1, effRt / 3.2);
-      const dryGain = Math.cos(sfMix * Math.PI * 0.36);
-      const wetGain = Math.sin(sfMix * Math.PI * 0.5) * 1.18;
+      const dryGain = sfMix <= 1e-8 ? 1.0 : Math.max(0.9120108393559098, 1.0 / Math.sqrt(1.0 + 0.45 * sfMix * sfMix));
+      const wetGain = sfMix;
       wetRatio = (wetGain * wetGain) / Math.max(1e-6, dryGain * dryGain + wetGain * wetGain);
       hpEff = sfProfile?.hpHz || 95;
       const dampScale = 1.38 - hfDamping * 0.78;
@@ -2353,44 +2015,42 @@ export class InlineDspEngine {
       applyBiquadInPlace(outR, cDsee);
     }
 
-    // 4. Dry/wet true-stereo 4-channel (LL, LR, RL, RR) FFT overlap-add convolution + quadrature chorus modulation
+    // 4. Spatial soundfield processing:
+    //    - 'custom': radix-2 true-stereo 4-channel (LL, LR, RL, RR) FFT overlap-add convolution (user .wav IRs only)
+    //    - built-in rooms: deterministic AcousticReverbKernel (Moorer 18-tap ER + 4-stage allpass + 8x8 Hadamard FDN)
     const sfMode = normalizeSoundfieldMode(opts.soundfield !== undefined ? opts.soundfield : this.soundfield);
-    const sfMix = Math.max(0, Math.min(1, opts.soundfieldMix !== undefined ? Number(opts.soundfieldMix) : this.soundfieldMix));
+    const sfMixRaw = opts.soundfieldMix !== undefined ? Number(opts.soundfieldMix) : this.soundfieldMix;
+    const sfMix = Math.max(0, Math.min(1, Number.isFinite(sfMixRaw) ? sfMixRaw : 0));
     if (sfMode === 'custom' && sfMix > 1e-4 && this._customIr && this._customIr.ll.length > 0) {
       const cacheKey = `custom:${sr}:v${this._customIrVersion}`;
       const { wetL, wetR } = fftConvolveTrueStereo(outL, outR, this._customIr, len, cacheKey);
-      const dryGain = Math.cos(sfMix * Math.PI * 0.36);
-      const wetGain = Math.sin(sfMix * Math.PI * 0.5) * 1.18;
+      const dryGain = Math.max(0.9120108393559098, 1.0 / Math.sqrt(1.0 + 0.45 * sfMix * sfMix));
+      const wetGain = sfMix;
       for (let i = 0; i < len; i++) {
         outL[i] = outL[i] * dryGain + wetL[i] * wetGain;
         outR[i] = outR[i] * dryGain + wetR[i] * wetGain;
       }
     } else if (sfMode !== 'off' && sfMode !== 'custom' && sfMix > 1e-4) {
-      const acOpts = opts.roomSize !== undefined
-        ? opts.roomSize
-        : {
-          decayScale: this.decayScale,
-          preDelayMs: this.preDelayMs,
-          earlyLateBalance: this.earlyLateBalance,
-          hfDamping: this.hfDamping,
-        };
-      const ir = (sr === this.sampleRate && opts.roomSize === undefined)
-        ? this.getImpulse(sfMode)
-        : synthesizeSoundfieldImpulse(sfMode, sr, acOpts);
-      const cacheKey = `${sfMode}:${sr}:${typeof acOpts === 'object' ? this._irOptionsKey() : Math.round(Number(acOpts) * 20) / 20}`;
-      const { wetL, wetR } = fftConvolveTrueStereo(outL, outR, ir, len, cacheKey);
-
-      // Quadrature LFO chorus modulation across wet tail eliminates static metallic ringing
-      if (opts.modulateTail !== false) {
-        applyQuadratureChorusInPlace(wetL, wetR, sr);
+      if (!this._acousticKernel || this._acousticKernel.sampleRate !== sr) {
+        this._acousticKernel = new AcousticReverbKernel(sr);
       }
-
-      const dryGain = Math.cos(sfMix * Math.PI * 0.36);
-      const wetGain = Math.sin(sfMix * Math.PI * 0.5) * 1.18;
-      for (let i = 0; i < len; i++) {
-        outL[i] = outL[i] * dryGain + wetL[i] * wetGain;
-        outR[i] = outR[i] * dryGain + wetR[i] * wetGain;
-      }
+      const kernel = this._acousticKernel;
+      kernel.reset();
+      const roomScale = opts.roomSize !== undefined
+        ? (0.6 + Math.max(0, Math.min(1, Number(opts.roomSize) || 0.5)) * 0.8)
+        : Math.max(0.6, Math.min(1.4, this.decayScale));
+      kernel.setMode(sfMode, {
+        roomScale,
+        preDelayMs: opts.preDelayMs !== undefined ? opts.preDelayMs : this.preDelayMs,
+        earlyLate: opts.earlyLate !== undefined
+          ? opts.earlyLate
+          : (opts.earlyLateBalance !== undefined ? opts.earlyLateBalance : this.earlyLateBalance),
+        hfDamping: opts.hfDamping !== undefined ? opts.hfDamping : this.hfDamping,
+        mix: sfMix,
+        abDry: false,
+        rampOnStart: false,
+      });
+      kernel.processStereo(outL, outR, outL, outR, len);
     }
 
     // 5. M/S stereo width matrix (0.0 mono .. 1.8 ultra-wide)

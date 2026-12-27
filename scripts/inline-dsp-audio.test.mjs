@@ -123,8 +123,8 @@ test('Hall vs Bypass Dirac impulse reverberation produces true-stereo tail and d
   const hallDbL = toDb(hallRmsL);
   const hallDbR = toDb(hallRmsR);
 
-  assert.ok(hallDbL > -35, `Expected Hall L tail RMS > -35 dBFS, got ${hallDbL.toFixed(2)} dBFS`);
-  assert.ok(hallDbR > -35, `Expected Hall R tail RMS > -35 dBFS, got ${hallDbR.toFixed(2)} dBFS`);
+  assert.ok(hallDbL > -80 && hallDbL < -45, `Expected Parseval Hall L tail RMS in (-80, -45) dBFS, got ${hallDbL.toFixed(2)} dBFS`);
+  assert.ok(hallDbR > -80 && hallDbR < -45, `Expected Parseval Hall R tail RMS in (-80, -45) dBFS, got ${hallDbR.toFixed(2)} dBFS`);
 
   let maxStereoDiff = 0;
   for (let i = tailStart; i < tailEnd; i++) {

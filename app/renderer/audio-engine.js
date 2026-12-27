@@ -15,6 +15,10 @@ import {
   CQT_AZIMUTH_BANDS,
 } from './harmonic-cqt-worklet.js';
 import {
+  ACOUSTIC_REVERB_WORKLET_NAME,
+  createAcousticReverbWorkletBlobUrl,
+} from './acoustic-reverb-worklet.js';
+import {
   InlineDspEngine,
   ISO_GRAPHIC_FREQS,
   PARAMETRIC_DEFAULT_BANDS,
@@ -29,7 +33,6 @@ import {
   SAFETY_CEILING_LINEAR,
   SOUNDFIELD_ACOUSTIC_PROFILES,
   normalizeSoundfieldMode,
-  synthesizeSoundfieldImpulse,
   isVirtualCableCaptureDevice,
   validateOutputSinkForCapture,
   selectSafePhysicalOutputSink,
@@ -50,6 +53,15 @@ import {
 } from './calibration-generator.js';
 
 export { CROSSFEED_MODES, normalizeCrossfeedMode };
+
+const ACOUSTIC_ROOM_MIX_DEFAULTS = Object.freeze({
+  hall: 0.16,
+  opera: 0.14,
+  church: 0.20,
+  jazz: 0.13,
+  stadium: 0.15,
+  studio: 0.11,
+});
 
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 
@@ -332,13 +344,13 @@ export class SonoraAudioEngine {
       return f;
     });
 
-    // Sony DBFB (Dynamic Bass Feedback — 58 / 70 / 120 Hz warm resonant punch + sub contour)
+    // Sony DBFB (Dynamic Bass Feedback — 56 / 70 / 120 Hz clean linear low-shelf)
     this.dbfbEnabled = false;
-    this.dbfbFreq = 58;
+    this.dbfbFreq = 56;
     this.dbfbFilter = this.ctx.createBiquadFilter();
-    this.dbfbFilter.type = 'peaking';
-    this.dbfbFilter.frequency.value = 58;
-    this.dbfbFilter.Q.value = 1.15;
+    this.dbfbFilter.type = 'lowshelf';
+    this.dbfbFilter.frequency.value = 56;
+    this.dbfbFilter.Q.value = 0.76;
     this.dbfbFilter.gain.value = 0;
 
     // Sony DSEE HX (Harmonic High-Frequency Air & Presence Restorer)
@@ -388,10 +400,11 @@ export class SonoraAudioEngine {
     this.delayNodeR.connect(this.delayMerger, 0, 1);
     this.delayMerger.connect(this.delayWet);
 
-    // Vintage Sony DSP-1 / TA-E1000ESD True-Stereo (LL, LR, RL, RR) Dual-Convolver Digital Soundfield
-    // + Quadrature LFO Stereo Chorus Modulation (0.35 Hz / 0.52 Hz sub-ms pitch-safe late-tail shimmer)
-    this.soundfieldMode = 'off';
-    this.soundfieldMix = 0.42;
+    // Cold-boot SOURCE DIRECT / BYPASS; acoustic room presets run via 'sonora-acoustic-reverb' AudioWorklet.
+    // Dual-ConvolverNode slots (_sfSlotA / _sfSlotB, normalize = false) are reserved strictly for custom .wav IRs.
+    this.soundfieldMode = 'bypass';
+    this.soundfieldMix = 0.16;
+    this.restoreDspOnLaunch = false;
     this.roomSize = 0.5;
     this.decayScale = 1.0;
     this.preDelayMs = null; // null = preset default
@@ -399,10 +412,13 @@ export class SonoraAudioEngine {
     this.hfDamping = 0.48;
     this.graphicEq10 = new Array(10).fill(0);
     this.parametricEq4 = PARAMETRIC_DEFAULT_BANDS.map((b) => ({ ...b }));
-    this.dbfbAmount = 0.75;
+    this.dbfbAmount = 1.0;
     this.masteringWorkletNode = null;
     this.masteringWorkletActive = false;
     this._masteringWorkletGrDb = 0;
+    this.acousticReverbNode = null;
+    this.acousticReverbActive = false;
+    this._acousticReverbConnected = false;
 
     this._irCache = new Map();
     this.sfPreDelay = this.ctx.createDelay(0.20);
@@ -454,11 +470,11 @@ export class SonoraAudioEngine {
     this.sfToneLP.frequency.value = 6800;
     this.sfToneLP.Q.value = 0.65;
 
-    // Live quadrature LFO chorus modulation across wet tail (eliminates static metallic comb ringing)
+    // Unmodulated direct wet path for user-loaded custom .wav IRs (zero chorus coloration)
     this.sfDirectWet = this.ctx.createGain();
-    this.sfDirectWet.gain.value = 0.52;
+    this.sfDirectWet.gain.value = 1.0;
     this.sfModWet = this.ctx.createGain();
-    this.sfModWet.gain.value = 0.48;
+    this.sfModWet.gain.value = 0.0;
     this._sfModStarted = false;
     this._sfModLfos = [];
     if (typeof this.ctx.createChannelSplitter === 'function' && typeof this.ctx.createChannelMerger === 'function') {
@@ -504,10 +520,10 @@ export class SonoraAudioEngine {
     }
 
     // Mastering brickwall peak limiter (-36..0 dB ceiling + optional loudness makeup)
-    this.limiterCeiling = -1.5;
+    this.limiterCeiling = -0.2;
     this.limiterAutoMakeup = false;
     this.limiter = this.ctx.createDynamicsCompressor();
-    this.limiter.threshold.value = -1.5;
+    this.limiter.threshold.value = -0.2;
     this.limiter.knee.value = 1.5;
     this.limiter.ratio.value = 20;
     this.limiter.attack.value = 0.0015;
@@ -661,10 +677,14 @@ export class SonoraAudioEngine {
     this.tapPreGain.gain.value = 0.0;
     this.analyserTapNode = this.ctx.createGain();
 
+    this._userVolume = 0.85;
     this.speakerGain = this.ctx.createGain();
     this.speakerGain.gain.value = 0.85;
     this.speakerConnected = false;
     this.inputMonitor = false;
+    this.visualOnlyMonitorMuted = false;
+    this.calibrationMuted = false;
+    this._tabSuppressed = false;
     this.liveProcessTab = true;
     this.outputSinkId = '';
 
@@ -1073,6 +1093,7 @@ export class SonoraAudioEngine {
       }
     }
     this._initMasteringWorklet().catch(() => {});
+    this._initAcousticReverbWorklet().catch(() => {});
     if (!wasmDsp.active || !this.ctx.audioWorklet || typeof AudioWorkletNode === 'undefined') {
       return;
     }
@@ -1128,7 +1149,7 @@ export class SonoraAudioEngine {
     for (let i = 0; i < this.eqNodes.length; i++) {
       this._setParam(this.eqNodes[i].gain, eqOff ? 0 : this.eqGains[i], 0.02);
     }
-    this._setParam(this.dbfbFilter.gain, (useFallback && this.dbfbEnabled && !this.masterBypass) ? 5.5 : 0, 0.02);
+    this._setParam(this.dbfbFilter.gain, (useFallback && this.dbfbEnabled && !this.masterBypass) ? (6.0 * this.dbfbAmount) : 0, 0.02);
     this._setParam(this.dseeFilter.gain, (useFallback && this.dseeEnabled && !this.masterBypass) ? 3.8 : 0, 0.02);
     this._applyLimiterParams();
     this._applyMonitorGains();
@@ -1214,6 +1235,184 @@ export class SonoraAudioEngine {
     }
   }
 
+  _postAcousticReverb(msg) {
+    if (this.acousticReverbActive && this.acousticReverbNode) {
+      try { this.acousticReverbNode.port.postMessage(msg); } catch {}
+    }
+  }
+
+  _setGainImmediate(param, val) {
+    if (!param) return;
+    try { param.cancelScheduledValues(this.ctx.currentTime || 0); } catch {}
+    if (this.ctx.state === 'running' && typeof param.setValueAtTime === 'function') {
+      param.setValueAtTime(val, this.ctx.currentTime);
+    } else {
+      param.value = val;
+    }
+  }
+
+  _detachAcousticReverbBus() {
+    if (this._acousticReverbConnected && this.acousticReverbNode) {
+      try { this.tapeOut.disconnect(this.acousticReverbNode); } catch {}
+      try { this.acousticReverbNode.disconnect(this.sfSum); } catch {}
+      this._acousticReverbConnected = false;
+    }
+  }
+
+  _detachCustomConvolverBus() {
+    if (this.sfConnected) {
+      try { this.tapeOut.disconnect(this.sfPreDelay); } catch {}
+      this.sfConnected = false;
+    }
+    this._setParam(this.sfGainA.gain, 0, 0.02);
+    this._setParam(this.sfGainB.gain, 0, 0.02);
+  }
+
+  _buildAcousticWorkletPayload(override = {}) {
+    const norm = normalizeSoundfieldMode(this.soundfieldMode);
+    const isRoom = norm !== 'off' && norm !== 'custom';
+    return {
+      mode: (isRoom && !this.masterBypass) ? norm : 'off',
+      mix: this.soundfieldMix,
+      abDry: Boolean(this.masterBypass),
+      roomSize: this.roomSize,
+      decayScale: this.decayScale,
+      preDelayMs: this.preDelayMs,
+      earlyLateBalance: this.earlyLateBalance,
+      hfDamping: this.hfDamping,
+      wetOnly: false,
+      ...override,
+    };
+  }
+
+  _syncSoundfieldBusRouting() {
+    const norm = normalizeSoundfieldMode(this.soundfieldMode);
+    const isCustom = norm === 'custom' && Boolean(this.inlineDsp?.getCustomImpulseMeta());
+    const isRoom = norm !== 'off' && norm !== 'custom';
+
+    // Bypass / Off / missing custom IR: pure unity dry path
+    if (this.masterBypass || norm === 'off' || (norm === 'custom' && !isCustom)) {
+      this._detachCustomConvolverBus();
+      this._detachAcousticReverbBus();
+      this._setGainImmediate(this.sfWetGain.gain, 0.0);
+      this._setGainImmediate(this.sfDryGain.gain, 1.0);
+      this._postAcousticReverb(this._buildAcousticWorkletPayload({ mode: 'off', mix: 0 }));
+      return;
+    }
+
+    // Room preset: owned exclusively by sonora-acoustic-reverb AudioWorklet (zero dry doubling)
+    if (isRoom) {
+      this._detachCustomConvolverBus();
+      if (this.acousticReverbActive && this.acousticReverbNode) {
+        this._setGainImmediate(this.sfDryGain.gain, 0.0);
+        this._setGainImmediate(this.sfWetGain.gain, 0.0);
+        if (!this._acousticReverbConnected) {
+          this.tapeOut.connect(this.acousticReverbNode);
+          this.acousticReverbNode.connect(this.sfSum);
+          this._acousticReverbConnected = true;
+        }
+        this._postAcousticReverb(this._buildAcousticWorkletPayload());
+      } else {
+        // Clean unity dry fallback before worklet loads (never load procedural noise into ConvolverNode)
+        this._setGainImmediate(this.sfWetGain.gain, 0.0);
+        this._setGainImmediate(this.sfDryGain.gain, 1.0);
+      }
+      return;
+    }
+
+    // Custom user-loaded .wav IR: owned exclusively by dual-ConvolverNode (normalize = false)
+    this._detachAcousticReverbBus();
+    this._postAcousticReverb(this._buildAcousticWorkletPayload({ mode: 'off', mix: 0 }));
+    if (this.sfDirectWet) this._setGainImmediate(this.sfDirectWet.gain, 1.0);
+    if (this.sfModWet) this._setGainImmediate(this.sfModWet.gain, 0.0);
+
+    const bundle = this._buildImpulseBuffer('custom');
+    const prevIdx = this._sfActiveSlot;
+    const nextIdx = 1 - prevIdx;
+    const prevGain = prevIdx === 0 ? this.sfGainA.gain : this.sfGainB.gain;
+    const nextGain = nextIdx === 0 ? this.sfGainA.gain : this.sfGainB.gain;
+    const nextSlot = nextIdx === 0 ? this._sfSlotA : this._sfSlotB;
+    if (bundle && nextSlot) {
+      this._assignSlotBuffers(nextSlot, bundle);
+      this.convolver = nextSlot.cLL;
+    }
+
+    this._applySoundfieldVoicing('custom');
+    if (!this.sfConnected) {
+      this.tapeOut.connect(this.sfPreDelay);
+      this.sfConnected = true;
+    }
+
+    // 45ms equal-power click-free dual-ConvolverNode crossfade
+    const fadeSec = 0.045;
+    if (this.ctx.state === 'running' && typeof prevGain.setValueCurveAtTime === 'function') {
+      const now = this.ctx.currentTime;
+      const steps = 8;
+      const curveIn = new Float32Array(steps);
+      const curveOut = new Float32Array(steps);
+      for (let i = 0; i < steps; i++) {
+        const t = i / (steps - 1);
+        curveIn[i] = Math.sin(t * Math.PI * 0.5);
+        curveOut[i] = Math.cos(t * Math.PI * 0.5);
+      }
+      try {
+        prevGain.cancelScheduledValues(now);
+        nextGain.cancelScheduledValues(now);
+        prevGain.setValueCurveAtTime(curveOut, now, fadeSec);
+        nextGain.setValueCurveAtTime(curveIn, now, fadeSec);
+      } catch {
+        this._setParam(prevGain, 0, 0.015);
+        this._setParam(nextGain, 1, 0.015);
+      }
+    } else {
+      prevGain.cancelScheduledValues(0);
+      nextGain.cancelScheduledValues(0);
+      prevGain.value = 0;
+      nextGain.value = 1;
+    }
+    this._sfActiveSlot = nextIdx;
+    this._applySoundfieldMix();
+  }
+
+  async _initAcousticReverbWorklet() {
+    if (!this.ctx?.audioWorklet || typeof AudioWorkletNode === 'undefined') {
+      this.acousticReverbActive = false;
+      return false;
+    }
+    let blobUrl = '';
+    try {
+      blobUrl = createAcousticReverbWorkletBlobUrl();
+      if (!blobUrl) {
+        this.acousticReverbActive = false;
+        return false;
+      }
+      await this.ctx.audioWorklet.addModule(blobUrl);
+      const initialState = this._buildAcousticWorkletPayload();
+      const node = new AudioWorkletNode(this.ctx, ACOUSTIC_REVERB_WORKLET_NAME, {
+        numberOfInputs: 1,
+        numberOfOutputs: 1,
+        outputChannelCount: [2],
+        channelCount: 2,
+        channelCountMode: 'explicit',
+        processorOptions: { initialState },
+      });
+      this.acousticReverbNode = node;
+      this.acousticReverbActive = true;
+      this._postAcousticReverb(initialState);
+      this._syncSoundfieldBusRouting();
+      return true;
+    } catch {
+      this.acousticReverbActive = false;
+      this.acousticReverbNode = null;
+      this._acousticReverbConnected = false;
+      return false;
+    } finally {
+      if (blobUrl && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+        URL.revokeObjectURL(blobUrl);
+      }
+    }
+  }
+
   _rebuildTiltLut() {
     const sr = this.ctx.sampleRate || 48000;
     const nBins = this._tiltLut.length;
@@ -1274,7 +1473,7 @@ export class SonoraAudioEngine {
       || this.dseeEnabled
       || this.tapeDrive > 0.01
       || this.delayMix > 0.01
-      || this.soundfieldMode !== 'off'
+      || normalizeSoundfieldMode(this.soundfieldMode) !== 'off'
       || this.crossfeedMode !== 'off'
       || (this._autoEqProfile && !this._autoEqBypass)
     ) {
@@ -1297,6 +1496,22 @@ export class SonoraAudioEngine {
     this.referencePlayer?.setDestination?.(this.ctx, this.inputGain);
     if (this.ctx.state !== 'running') {
       await this.ctx.resume();
+    }
+    if (
+      this.ctx.state === 'running'
+      && this.speakerConnected
+      && this.isSpeakerOutputPermitted()
+      && this.speakerGain.gain.value === 0
+      && this._userVolume > 0
+    ) {
+      const now = this.ctx.currentTime;
+      try {
+        this.speakerGain.gain.cancelScheduledValues(now);
+        this.speakerGain.gain.setValueAtTime(0.0, now);
+        this.speakerGain.gain.linearRampToValueAtTime(this._userVolume, now + 0.40);
+      } catch {
+        this.speakerGain.gain.value = this._userVolume;
+      }
     }
   }
 
@@ -1355,9 +1570,14 @@ export class SonoraAudioEngine {
   }
 
   setVolume(v) {
-    const clamped = Math.min(1, Math.max(0, Number(v)));
-    this._setParam(this.speakerGain.gain, clamped, 0.015);
-    this.analyzer.volume = clamped;
+    const n = Number(v);
+    const clamped = Math.min(1, Math.max(0, Number.isFinite(n) ? n : this._userVolume));
+    this._userVolume = clamped;
+    if (this.speakerConnected && this.isSpeakerOutputPermitted()) {
+      this._setParam(this.speakerGain.gain, clamped, 0.015);
+    }
+    if (this.analyzer) this.analyzer.volume = clamped;
+    return clamped;
   }
 
   _applyEffectiveQ(index) {
@@ -1528,23 +1748,24 @@ export class SonoraAudioEngine {
     this.dbfbEnabled = !!on;
     this.inlineDsp?.setDbfb(this.dbfbEnabled, this.dbfbAmount);
     this._postMastering({ dbfb: { enabled: this.dbfbEnabled, freq: this.dbfbFreq, amount: this.dbfbAmount } });
-    this._setParam(this.dbfbFilter.gain, (!this.masteringWorkletActive && this.dbfbEnabled && !this.masterBypass) ? 5.5 : 0, 0.025);
+    this._setParam(this.dbfbFilter.gain, (!this.masteringWorkletActive && this.dbfbEnabled && !this.masterBypass) ? (6.0 * this.dbfbAmount) : 0, 0.025);
     return this.dbfbEnabled;
   }
 
   setDbfbAmount(amount) {
     const n = Number(amount);
-    this.dbfbAmount = Math.max(0, Math.min(1, Number.isFinite(n) ? n : 0.75));
+    this.dbfbAmount = Math.max(0, Math.min(1, Number.isFinite(n) ? n : 1.0));
     this.inlineDsp?.setDbfb(this.dbfbEnabled, this.dbfbAmount);
     this._postMastering({ dbfb: { enabled: this.dbfbEnabled, freq: this.dbfbFreq, amount: this.dbfbAmount } });
+    this._setParam(this.dbfbFilter.gain, (!this.masteringWorkletActive && this.dbfbEnabled && !this.masterBypass) ? (6.0 * this.dbfbAmount) : 0, 0.025);
     return this.dbfbAmount;
   }
 
   setDbfbFrequency(hz) {
     const n = Number(hz);
-    const freq = (n === 70 || n === 120 || n === 58 || n === 62)
+    const freq = (n === 56 || n === 58 || n === 62 || n === 70 || n === 120)
       ? n
-      : (Number.isFinite(n) ? Math.max(35, Math.min(180, n)) : 58);
+      : (Number.isFinite(n) ? Math.max(35, Math.min(180, n)) : 56);
     this.dbfbFreq = freq;
     this.inlineDsp?.setDbfbFrequency(freq);
     this._postMastering({ dbfb: { enabled: this.dbfbEnabled, freq: this.dbfbFreq, amount: this.dbfbAmount } });
@@ -1652,7 +1873,7 @@ export class SonoraAudioEngine {
 
   setLimiterCeiling(db) {
     const n = Number(db);
-    this.limiterCeiling = Math.max(-36, Math.min(0, Number.isFinite(n) ? n : -1.5));
+    this.limiterCeiling = Math.max(-36, Math.min(0, Number.isFinite(n) ? n : -0.2));
     this._applyLimiterParams();
     return this.limiterCeiling;
   }
@@ -1679,9 +1900,9 @@ export class SonoraAudioEngine {
       this._setParam(this.limiter.threshold, this.limiterCeiling, 0.015);
       this._setParam(this.limiter.ratio, 20, 0.015);
     }
-    // When Auto-Makeup is ON, compensate ~55% of threshold reduction so dragging down drives dense loudness;
+    // When Auto-Makeup is ON, compensate ~58% of threshold reduction so dragging down drives dense loudness;
     // when OFF, pure brickwall ceiling audibly clamps output level down to exact threshold ceiling.
-    const makeupDb = this.limiterAutoMakeup ? Math.min(18, Math.max(0, (-this.limiterCeiling - 1.5) * 0.58)) : 0;
+    const makeupDb = this.limiterAutoMakeup ? Math.min(18, Math.max(0, (-this.limiterCeiling - 0.2) * 0.58)) : 0;
     this._setParam(this.limiterMakeup.gain, Math.pow(10, makeupDb / 20), 0.02);
   }
 
@@ -1705,7 +1926,7 @@ export class SonoraAudioEngine {
     this.setDSEE(this.dseeEnabled);
     this.setTapeDrive(this.tapeDrive);
     this.setDelayMix(this.delayMix);
-    this.setSoundfield(this.soundfieldMode);
+    this.setSoundfield(this.soundfieldMode, { preserveMix: true });
     this._applyLimiterParams();
     this._applyMonitorGains();
     this._applyCrossfeedNodes();
@@ -1771,21 +1992,14 @@ export class SonoraAudioEngine {
 
   _buildImpulseBuffer(metaOrId) {
     const modeId = normalizeSoundfieldMode(typeof metaOrId === 'string' ? metaOrId : metaOrId?.id);
-    if (modeId === 'off') return null;
+    // ConvolverNode is reserved strictly for user-loaded custom .wav IRs.
+    if (modeId !== 'custom') return null;
     const sr = this.ctx.sampleRate || 48000;
-    const isCustom = modeId === 'custom';
-    const cacheKey = isCustom ? `custom:${sr}:v${this._customIrVersion}` : this._irAcousticCacheKey(modeId);
+    const cacheKey = `custom:${sr}:v${this._customIrVersion}`;
     const cached = this._irCache.get(cacheKey);
     if (cached) return cached;
 
-    const ir = isCustom
-      ? this.inlineDsp?.getImpulse('custom')
-      : synthesizeSoundfieldImpulse(modeId, sr, {
-        decayScale: this.decayScale,
-        preDelayMs: this.preDelayMs,
-        earlyLateBalance: this.earlyLateBalance,
-        hfDamping: this.hfDamping,
-      });
+    const ir = this.inlineDsp?.getImpulse('custom');
     if (!ir || !ir.ll || ir.ll.length === 0) return null;
 
     if (this._irCache.size > 16) this._irCache.clear();
@@ -1936,7 +2150,7 @@ export class SonoraAudioEngine {
       dbfb: ds?.dbfb !== undefined ? Boolean(ds.dbfb) : this.dbfbEnabled,
       dbfbFreq: Number.isFinite(Number(ds?.dbfbFreq)) ? Number(ds.dbfbFreq) : this.dbfbFreq,
       dsee: ds?.dsee !== undefined ? Boolean(ds.dsee) : this.dseeEnabled,
-      soundfield: ds?.soundfield !== undefined ? ds.soundfield : this.soundfieldMode,
+      soundfield: ds?.soundfield !== undefined ? ds.soundfield : normalizeSoundfieldMode(this.soundfieldMode),
       soundfieldMix: Number.isFinite(Number(ds?.sfMix ?? ds?.soundfieldMix)) ? Number(ds?.sfMix ?? ds?.soundfieldMix) : this.soundfieldMix,
       decayScale: Number.isFinite(Number(ds?.decayScale)) ? Number(ds.decayScale) : this.decayScale,
       hfDamping: Number.isFinite(Number(ds?.hfDamping)) ? Number(ds.hfDamping) : this.hfDamping,
@@ -2308,13 +2522,9 @@ export class SonoraAudioEngine {
       stereoWidth: this.stereoWidth,
     });
 
-    if (prevMode !== 'off' && prevMode !== 'custom' && !this.masterBypass) {
-      this._applySoundfieldVoicing(prevMode);
-      const activeSlot = this._sfActiveSlot === 0 ? this._sfSlotA : this._sfSlotB;
-      const bundle = this._buildImpulseBuffer(prevMode);
-      if (activeSlot && bundle) {
-        try { this._assignSlotBuffers(activeSlot, bundle); } catch {}
-      }
+    const normPrev = normalizeSoundfieldMode(prevMode);
+    if (normPrev !== 'off' && normPrev !== 'custom' && !this.masterBypass) {
+      this._postAcousticReverb(this._buildAcousticWorkletPayload());
     }
     return {
       decayScale: this.decayScale,
@@ -2331,88 +2541,43 @@ export class SonoraAudioEngine {
     this.roomSize = Math.max(0, Math.min(1, Number.isFinite(n) ? n : 0.5));
     this.decayScale = 0.65 + this.roomSize * 0.70;
     this.inlineDsp?.setRoomSize(this.roomSize);
-    if (this.soundfieldMode !== 'off' && this.soundfieldMode !== 'custom') {
-      this._applySoundfieldVoicing(this.soundfieldMode);
-      const activeSlot = this._sfActiveSlot === 0 ? this._sfSlotA : this._sfSlotB;
-      const bundle = this._buildImpulseBuffer(this.soundfieldMode);
-      if (activeSlot && bundle) {
-        try { this._assignSlotBuffers(activeSlot, bundle); } catch {}
-      }
+    const normMode = normalizeSoundfieldMode(this.soundfieldMode);
+    if (normMode !== 'off' && normMode !== 'custom' && !this.masterBypass) {
+      this._postAcousticReverb({ roomSize: this.roomSize, decayScale: this.decayScale });
     }
     return this.roomSize;
   }
 
-  setSoundfield(modeId) {
-    const mode = normalizeSoundfieldMode(modeId);
-    const meta = SOUNDFIELD_MODES.find((m) => m.id === mode) || SOUNDFIELD_MODES[0];
-    this.soundfieldMode = mode;
-    const p = SOUNDFIELD_ACOUSTIC_PROFILES[mode];
-    if (p && mode !== 'off' && mode !== 'custom' && this.preDelayMs === null) {
-      this.earlyLateBalance = p.earlyLateDefault ?? this.earlyLateBalance;
-      this.hfDamping = p.hfDampingDefault ?? this.hfDamping;
-    }
-    this.inlineDsp?.setSoundfield(mode);
+  setSoundfield(modeId, opts = {}) {
+    const norm = normalizeSoundfieldMode(modeId);
+    const meta = SOUNDFIELD_MODES.find((m) => m.id === norm) || SOUNDFIELD_MODES[0];
+    this.soundfieldMode = norm === 'off' ? 'bypass' : norm;
 
-    const missingCustom = mode === 'custom' && !this.inlineDsp?.getCustomImpulseMeta();
-    if (mode === 'off' || missingCustom || (mode !== 'custom' && meta.code === 0) || this.masterBypass) {
-      this._setParam(this.sfWetGain.gain, 0, 0.02);
-      this._setParam(this.sfDryGain.gain, 1.0, 0.02);
-      this._setParam(this.sfGainA.gain, 0, 0.02);
-      this._setParam(this.sfGainB.gain, 0, 0.02);
-      if (this.sfConnected) {
-        try { this.tapeOut.disconnect(this.sfPreDelay); } catch {}
-        this.sfConnected = false;
+    const isRoom = norm !== 'off' && norm !== 'custom';
+    const p = SOUNDFIELD_ACOUSTIC_PROFILES[norm];
+    if (isRoom) {
+      if (p && this.preDelayMs === null) {
+        this.earlyLateBalance = p.earlyLateDefault ?? this.earlyLateBalance;
+        this.hfDamping = p.hfDampingDefault ?? this.hfDamping;
       }
+      if (opts?.preserveMix !== true && ACOUSTIC_ROOM_MIX_DEFAULTS[norm] !== undefined) {
+        this.soundfieldMix = ACOUSTIC_ROOM_MIX_DEFAULTS[norm];
+        this.inlineDsp?.setSoundfieldMix(this.soundfieldMix);
+      }
+    }
+    this.inlineDsp?.setSoundfield(norm);
+
+    const missingCustom = norm === 'custom' && !this.inlineDsp?.getCustomImpulseMeta();
+    if (norm === 'off' || missingCustom || (norm !== 'custom' && meta.code === 0) || this.masterBypass) {
+      this._detachCustomConvolverBus();
+      this._detachAcousticReverbBus();
+      this._setGainImmediate(this.sfWetGain.gain, 0.0);
+      this._setGainImmediate(this.sfDryGain.gain, 1.0);
+      this._postAcousticReverb(this._buildAcousticWorkletPayload({ mode: 'off', mix: 0 }));
       return this.soundfieldMode;
     }
 
-    this._ensureSoundfieldLfos();
-    const bundle = this._buildImpulseBuffer(mode);
-    const prevIdx = this._sfActiveSlot;
-    const nextIdx = 1 - prevIdx;
-    const prevGain = prevIdx === 0 ? this.sfGainA.gain : this.sfGainB.gain;
-    const nextGain = nextIdx === 0 ? this.sfGainA.gain : this.sfGainB.gain;
-    const nextSlot = nextIdx === 0 ? this._sfSlotA : this._sfSlotB;
-    if (bundle && nextSlot) {
-      this._assignSlotBuffers(nextSlot, bundle);
-      this.convolver = nextSlot.cLL;
-    }
-
-    this._applySoundfieldVoicing(mode);
-    if (!this.sfConnected) {
-      this.tapeOut.connect(this.sfPreDelay);
-      this.sfConnected = true;
-    }
-
-    // 45ms equal-power click-free dual-ConvolverNode crossfade
-    const fadeSec = 0.045;
-    if (this.ctx.state === 'running' && typeof prevGain.setValueCurveAtTime === 'function') {
-      const now = this.ctx.currentTime;
-      const steps = 8;
-      const curveIn = new Float32Array(steps);
-      const curveOut = new Float32Array(steps);
-      for (let i = 0; i < steps; i++) {
-        const t = i / (steps - 1);
-        curveIn[i] = Math.sin(t * Math.PI * 0.5);
-        curveOut[i] = Math.cos(t * Math.PI * 0.5);
-      }
-      try {
-        prevGain.cancelScheduledValues(now);
-        nextGain.cancelScheduledValues(now);
-        prevGain.setValueCurveAtTime(curveOut, now, fadeSec);
-        nextGain.setValueCurveAtTime(curveIn, now, fadeSec);
-      } catch {
-        this._setParam(prevGain, 0, 0.015);
-        this._setParam(nextGain, 1, 0.015);
-      }
-    } else {
-      prevGain.cancelScheduledValues(0);
-      nextGain.cancelScheduledValues(0);
-      prevGain.value = 0;
-      nextGain.value = 1;
-    }
-    this._sfActiveSlot = nextIdx;
-    this._applySoundfieldMix();
+    this._syncSoundfieldBusRouting();
     return this.soundfieldMode;
   }
 
@@ -2420,8 +2585,11 @@ export class SonoraAudioEngine {
     const n = Number(mix);
     this.soundfieldMix = Math.max(0, Math.min(1, Number.isFinite(n) ? n : 0));
     this.inlineDsp?.setSoundfieldMix(this.soundfieldMix);
-    if (this.soundfieldMode !== 'off' && !this.masterBypass) {
+    const norm = normalizeSoundfieldMode(this.soundfieldMode);
+    if (norm === 'custom' && !this.masterBypass) {
       this._applySoundfieldMix();
+    } else if (norm !== 'off' && norm !== 'custom' && !this.masterBypass) {
+      this._postAcousticReverb({ mix: this.soundfieldMix });
     }
     return this.soundfieldMix;
   }
@@ -2559,12 +2727,85 @@ export class SonoraAudioEngine {
     return this.frozenActive;
   }
 
+  isSpeakerOutputPermitted() {
+    if (this.kind === 'file') return true;
+    if (this.kind === 'synth') return !this.calibrationMuted;
+    if (this.kind === 'system' && this._tabSuppressed === true) return true;
+    if (
+      this.kind === 'mic'
+      && (this.dspBridgeActive || isVirtualCableCaptureDevice(this.activeCaptureLabel))
+      && Boolean(this.outputSinkId)
+      && validateOutputSinkForCapture({
+        captureLabel: this.activeCaptureLabel || 'CABLE Output',
+        sinkId: this.outputSinkId,
+        sinkLabel: this.outputSinkLabel || '',
+        bridgeActive: this.dspBridgeActive,
+      }).allowed === true
+      && this.inputMonitor === true
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  setCalibrationMuted(muted) {
+    this.calibrationMuted = Boolean(muted);
+    if (this.kind === 'synth') {
+      this._setSpeakerOutput(!this.calibrationMuted);
+    }
+    this.onChange?.();
+    return this.calibrationMuted;
+  }
+
+  getDspSafetyStatus() {
+    const sfNorm = normalizeSoundfieldMode(this.soundfieldMode);
+    const activeDsp = this.hasActiveDsp();
+    const visualOnlyMuted = Boolean(this.visualOnlyMonitorMuted);
+    const wetMix = (sfNorm !== 'off' && !this.masterBypass) ? this.soundfieldMix : 0;
+    const wetDb = wetMix > 1e-4 ? (20 * Math.log10(wetMix)) : -Infinity;
+    let status = 'source-direct';
+    let label = 'SOURCE DIRECT';
+    if (visualOnlyMuted) {
+      status = 'visual-only';
+      label = 'VISUAL-ONLY';
+    } else if (activeDsp) {
+      status = 'dsp-active';
+      label = 'DSP ACTIVE';
+    }
+    return {
+      status,
+      label,
+      visualOnlyMuted,
+      speakerConnected: Boolean(this.speakerConnected),
+      soundfieldMode: this.soundfieldMode,
+      wetMix,
+      wetDb,
+      hasActiveDsp: activeDsp,
+    };
+  }
+
   _setSpeakerOutput(enabled) {
-    if (enabled && !this.speakerConnected) {
+    const allow = Boolean(enabled) && this.isSpeakerOutputPermitted();
+    if (allow && !this.speakerConnected) {
+      const g = this.speakerGain.gain;
+      const target = this._userVolume;
+      if (this.ctx.state === 'running') {
+        const now = this.ctx.currentTime;
+        try {
+          g.cancelScheduledValues(now);
+          g.setValueAtTime(0.0, now);
+          g.linearRampToValueAtTime(target, now + 0.40);
+        } catch {
+          g.value = target;
+        }
+      } else {
+        try { g.cancelScheduledValues(0); } catch {}
+        g.value = 0.0;
+      }
       this.tapBus.connect(this.speakerGain);
       this.speakerGain.connect(this.ctx.destination);
       this.speakerConnected = true;
-    } else if (!enabled && this.speakerConnected) {
+    } else if (!allow && this.speakerConnected) {
       try { this.tapBus.disconnect(this.speakerGain); } catch {}
       try { this.speakerGain.disconnect(this.ctx.destination); } catch {}
       this.speakerConnected = false;
@@ -2572,11 +2813,62 @@ export class SonoraAudioEngine {
   }
 
   setInputMonitor(on) {
-    this.inputMonitor = !!on;
-    if (this.kind === 'system' || this.kind === 'mic') {
-      this._setSpeakerOutput(this.inputMonitor || !!this._tabSuppressed);
+    const want = Boolean(on);
+    if (!want) {
+      this.inputMonitor = false;
+      if (this.kind === 'system' && this._tabSuppressed === true) {
+        this.visualOnlyMonitorMuted = false;
+        this._setSpeakerOutput(true);
+      } else if (this.kind === 'system' || this.kind === 'mic') {
+        this.visualOnlyMonitorMuted = true;
+        this._setSpeakerOutput(false);
+      }
+      return false;
     }
-    return this.inputMonitor;
+
+    if (this.kind === 'system') {
+      if (this._tabSuppressed === true) {
+        this.inputMonitor = true;
+        this.visualOnlyMonitorMuted = false;
+        this.safeMonitorBlockedReason = '';
+        this._setSpeakerOutput(true);
+        return true;
+      }
+      this.inputMonitor = false;
+      this.visualOnlyMonitorMuted = true;
+      this.safeMonitorBlockedReason = 'Visual-Only Analyzer Mode: Speaker monitor is muted to prevent double-monitoring / feedback.';
+      this._setSpeakerOutput(false);
+      this.onToast?.(this.safeMonitorBlockedReason);
+      this.onChange?.();
+      return false;
+    }
+
+    if (this.kind === 'mic') {
+      const isVirtualInsert = this.dspBridgeActive || isVirtualCableCaptureDevice(this.activeCaptureLabel);
+      const sinkAllowed = Boolean(this.outputSinkId) && validateOutputSinkForCapture({
+        captureLabel: this.activeCaptureLabel || 'CABLE Output',
+        sinkId: this.outputSinkId,
+        sinkLabel: this.outputSinkLabel || '',
+        bridgeActive: this.dspBridgeActive,
+      }).allowed === true;
+      if (isVirtualInsert && sinkAllowed) {
+        this.inputMonitor = true;
+        this.visualOnlyMonitorMuted = false;
+        this.safeMonitorBlockedReason = '';
+        this._setSpeakerOutput(true);
+        return true;
+      }
+      this.inputMonitor = false;
+      this.visualOnlyMonitorMuted = true;
+      this.safeMonitorBlockedReason = 'Visual-Only Analyzer Mode: Speaker monitor is muted to prevent double-monitoring / feedback.';
+      this._setSpeakerOutput(false);
+      this.onToast?.(this.safeMonitorBlockedReason);
+      this.onChange?.();
+      return false;
+    }
+
+    this.inputMonitor = false;
+    return false;
   }
 
   setLiveProcessTab(on) {
@@ -2706,9 +2998,25 @@ export class SonoraAudioEngine {
     const src = this.ctx.createMediaStreamSource(audioOnlyStream);
     src.connect(this.inputGain);
     this.activeNode = src;
-    this._setSpeakerOutput(this.inputMonitor || this._tabSuppressed);
     this.kind = kind;
     this.subLabel = labelText;
+
+    if (kind === 'system' && this._tabSuppressed === true) {
+      this.visualOnlyMonitorMuted = false;
+      this.safeMonitorBlockedReason = '';
+      this._setSpeakerOutput(true);
+    } else if (kind === 'mic' && (this.dspBridgeActive || isVirtualCableCaptureDevice(this.activeCaptureLabel))) {
+      // Verified VB-Cable insert is gated on outputSinkId verification via setInputMonitor(true).
+      const permitted = this.isSpeakerOutputPermitted();
+      this.visualOnlyMonitorMuted = !permitted;
+      this._setSpeakerOutput(permitted);
+    } else {
+      // All other live inputs (Mic, Stereo Mix, What U Hear, non-suppressed Desktop/WASAPI loopback)
+      this.inputMonitor = false;
+      this.visualOnlyMonitorMuted = true;
+      this.safeMonitorBlockedReason = 'Visual-Only Analyzer Mode: Speaker monitor is muted to prevent double-monitoring / feedback.';
+      this._setSpeakerOutput(false);
+    }
 
     const primaryTrack = audioTracks[0];
     if (primaryTrack) {
@@ -2743,6 +3051,8 @@ export class SonoraAudioEngine {
       window.desktop?.stopDspBridge?.().catch(() => {});
     }
     this.streamPaused = false;
+    this.inputMonitor = false;
+    this.visualOnlyMonitorMuted = false;
     this.activeCaptureLabel = '';
     this.safeMonitorBlockedReason = '';
     if (this.inputGain) this._setParam(this.inputGain.gain, 1.0, 0.01);
@@ -2952,12 +3262,14 @@ export class SonoraAudioEngine {
             this.onToast(`Inline DSP monitoring ON → ${safe.label}`);
           } else {
             this.inputMonitor = false;
+            this.visualOnlyMonitorMuted = true;
             this._setSpeakerOutput(false);
             this.safeMonitorBlockedReason = 'Could not lock safe physical speaker output — wet monitoring muted.';
             this.onToast(this.safeMonitorBlockedReason);
           }
         } else {
           this.inputMonitor = false;
+          this.visualOnlyMonitorMuted = true;
           this._setSpeakerOutput(false);
           this.safeMonitorBlockedReason = safe.reason || 'Feedback Guard: Select physical speakers before monitoring virtual cable.';
           this.onToast(this.safeMonitorBlockedReason);
@@ -3169,7 +3481,6 @@ export class SonoraAudioEngine {
     }
 
     this.referencePlayer.setDestination(this.ctx, this.inputGain);
-    this._setSpeakerOutput(true);
     const autoPlay = opts.autoPlay !== false;
     if (opts.loop !== undefined) this.referencePlayer.setLoop(opts.loop);
     if (opts.playbackRate !== undefined) this.referencePlayer.setPlaybackRate(opts.playbackRate);
@@ -3193,6 +3504,9 @@ export class SonoraAudioEngine {
 
     this._refModeActive = true;
     this.kind = 'file';
+    this.visualOnlyMonitorMuted = false;
+    this.safeMonitorBlockedReason = '';
+    this._setSpeakerOutput(true);
     this._syncReferenceTrackMeta();
     if (!this.subLabel && opts.fileName) {
       const fb = parseAudioFileMetadata(null, opts.fileName);
@@ -3293,11 +3607,13 @@ export class SonoraAudioEngine {
       this.activeNode = null;
     }
     this.referencePlayer.setDestination(this.ctx, this.inputGain);
-    this._setSpeakerOutput(true);
     const snap = await this.referencePlayer.enqueueFiles(filesOrItems, opts);
     if (this.referencePlayer.loaded) {
       this._refModeActive = true;
       this.kind = 'file';
+      this.visualOnlyMonitorMuted = false;
+      this.safeMonitorBlockedReason = '';
+      this._setSpeakerOutput(true);
       this._syncReferenceTrackMeta();
     }
     this.onChange?.();
@@ -3308,11 +3624,13 @@ export class SonoraAudioEngine {
     if (!this.referencePlayer) return null;
     await this.ensureContext();
     this.referencePlayer.setDestination(this.ctx, this.inputGain);
-    this._setSpeakerOutput(true);
     const st = await this.referencePlayer.next(opts);
     if (this.referencePlayer.loaded) {
       this._refModeActive = true;
       this.kind = 'file';
+      this.visualOnlyMonitorMuted = false;
+      this.safeMonitorBlockedReason = '';
+      this._setSpeakerOutput(true);
       this._syncReferenceTrackMeta();
     }
     this.onChange?.();
@@ -3323,11 +3641,13 @@ export class SonoraAudioEngine {
     if (!this.referencePlayer) return null;
     await this.ensureContext();
     this.referencePlayer.setDestination(this.ctx, this.inputGain);
-    this._setSpeakerOutput(true);
     const st = await this.referencePlayer.prev(opts);
     if (this.referencePlayer.loaded) {
       this._refModeActive = true;
       this.kind = 'file';
+      this.visualOnlyMonitorMuted = false;
+      this.safeMonitorBlockedReason = '';
+      this._setSpeakerOutput(true);
       this._syncReferenceTrackMeta();
     }
     this.onChange?.();
@@ -3338,11 +3658,13 @@ export class SonoraAudioEngine {
     if (!this.referencePlayer) return null;
     await this.ensureContext();
     this.referencePlayer.setDestination(this.ctx, this.inputGain);
-    this._setSpeakerOutput(true);
     const st = await this.referencePlayer.jumpTo(index, opts);
     if (this.referencePlayer.loaded) {
       this._refModeActive = true;
       this.kind = 'file';
+      this.visualOnlyMonitorMuted = false;
+      this.safeMonitorBlockedReason = '';
+      this._setSpeakerOutput(true);
       this._syncReferenceTrackMeta();
     }
     this.onChange?.();
@@ -3494,13 +3816,14 @@ export class SonoraAudioEngine {
     try { this.audioElNode.disconnect(); } catch {}
     this.audioElNode.connect(this.inputGain);
     this.activeNode = this.audioElNode;
+    this.kind = 'file';
+    this.visualOnlyMonitorMuted = false;
+    this.safeMonitorBlockedReason = '';
     this._setSpeakerOutput(true);
 
     this.audioEl.src = item.url;
     this.audioEl.playbackRate = this.playbackRate;
     await this.audioEl.play().catch(() => {});
-
-    this.kind = 'file';
     this.trackMeta = {
       title: item.title || '',
       artist: item.artist || '',
@@ -3631,10 +3954,12 @@ export class SonoraAudioEngine {
     this.activeCalibrationSignal = mode;
     this._lastCalibrationSignal = mode;
     this.kind = 'synth';
+    this.visualOnlyMonitorMuted = false;
+    this.safeMonitorBlockedReason = '';
     this.subLabel = `Calibration · ${meta.label}`;
     this.activeNode = calGain;
     this.synthNodes.push(src, calGain);
-    this._setSpeakerOutput(true);
+    this._setSpeakerOutput(!this.calibrationMuted);
     this.onChange();
     this.onToast(this.subLabel);
     return mode;
@@ -3665,13 +3990,15 @@ export class SonoraAudioEngine {
     this.synthPlaying = true;
     this.activeCalibrationSignal = null;
     this.kind = 'synth';
+    this.visualOnlyMonitorMuted = false;
+    this.safeMonitorBlockedReason = '';
 
     const master = this.ctx.createGain();
     master.gain.setValueAtTime(0.001, this.ctx.currentTime);
     master.gain.linearRampToValueAtTime(0.45, this.ctx.currentTime + 0.35);
     master.connect(this.inputGain);
     this.activeNode = master;
-    this._setSpeakerOutput(true);
+    this._setSpeakerOutput(!this.calibrationMuted);
     this.synthNodes.push(master);
 
     if (mode === 'nocturne') {
@@ -4084,7 +4411,9 @@ export class SonoraAudioEngine {
       out.eqBypass = this.eqBypass;
       out.masterBypass = Boolean(this.masterBypass);
       out.crossfeedMode = this.masterBypass ? 'off' : this.crossfeedMode;
-      out.soundfield = this.soundfieldMode;
+      out.soundfield = this.masterBypass ? 'off' : normalizeSoundfieldMode(this.soundfieldMode);
+      out.visualOnlyMonitorMuted = this.visualOnlyMonitorMuted;
+      out.calibrationMuted = this.calibrationMuted;
       out.sfMix = this.soundfieldMix;
       out.roomSize = this.roomSize;
       out.tapeDrive = this.tapeDrive;
@@ -4632,7 +4961,9 @@ export class SonoraAudioEngine {
     out.transferLookaheadSamples = this.masteringWorkletActive
       ? Math.round((this.ctx.sampleRate || 48000) * 0.0015)
       : 0;
-    out.soundfield = this.masterBypass ? 'off' : this.soundfieldMode;
+    out.soundfield = this.masterBypass ? 'off' : normalizeSoundfieldMode(this.soundfieldMode);
+    out.visualOnlyMonitorMuted = this.visualOnlyMonitorMuted;
+    out.calibrationMuted = this.calibrationMuted;
     out.crossfeedMode = this.masterBypass ? 'off' : this.crossfeedMode;
     out.sfMix = this.soundfieldMix;
     out.roomSize = this.roomSize;

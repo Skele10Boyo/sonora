@@ -39,6 +39,7 @@ export const SONORA_STORAGE_KEYS = Object.freeze({
   DSEE: 'sonora.dsee',
   SOUNDFIELD: 'sonora.soundfield',
   SOUNDFIELD_MIX: 'sonora.soundfieldMix',
+  RESTORE_DSP_ON_LAUNCH: 'sonora.restoreDspOnLaunch',
   ROOM_SIZE: 'sonora.roomSize',
   SF_DECAY_SCALE: 'sonora.sfDecayScale',
   SF_PREDELAY_MS: 'sonora.sfPreDelayMs',

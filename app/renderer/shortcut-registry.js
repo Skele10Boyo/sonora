@@ -281,6 +281,18 @@ export const KEYBOARD_SHORTCUT_REGISTRY = Object.freeze([
     desc: 'Instant click-free unity dry vs processed DSP compare',
   }),
   Object.freeze({
+    id: 'dsp-panic-bypass',
+    combo: 'Shift+B',
+    keys: Object.freeze(['b']),
+    shift: true,
+    ctrlOrMeta: false,
+    alt: false,
+    context: 'global',
+    category: 'DSP, Soundfield & EQ',
+    label: 'Panic Bypass / Source Direct',
+    desc: 'Instant reset of Soundfield, EQ, DBFB, DSEE, Dynamics & FX to dry Source Direct',
+  }),
+  Object.freeze({
     id: 'dsp-dbfb',
     combo: 'B',
     keys: Object.freeze(['b']),
@@ -290,7 +302,7 @@ export const KEYBOARD_SHORTCUT_REGISTRY = Object.freeze([
     context: 'global',
     category: 'DSP, Soundfield & EQ',
     label: 'DBFB Bass Boost',
-    desc: 'Toggle resonant sub-bass contour (+5.5 dB)',
+    desc: 'Toggle clean linear dynamic low-shelf contour (+6.0 dB max)',
   }),
   Object.freeze({
     id: 'dsp-source-hub',

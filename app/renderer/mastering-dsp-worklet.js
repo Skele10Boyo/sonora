@@ -8,7 +8,7 @@
 //   -> 3-Band Dynamic Mastering EQ (Float64 DF2T sidechain + ballistic envelope)
 //   -> 10-Band Headphone AutoEQ Calibration Bank (orthogonal to eqBypass)
 //   -> 12-Band Room / Speaker Correction Bank (Nyquist-decramped Float64 DF2T, orthogonal to AutoEQ & eqBypass)
-//   -> Sony DBFB Dynamic Bass Synthesis (RMS-compensated ~62 Hz low-shelf + even-harmonic tanh saturation)
+//   -> Sony DBFB Dynamic Bass Servo (clean linear 3-stage RMS-controlled 56 Hz low-shelf, Q=0.76, max +6.0 dB)
 //   -> DSEE Harmonic Air High-Shelf (+3.8 dB @ 10.5 kHz)
 //   -> Mid/Side (M/S) Stereo Soundstage Expander (0.0 mono .. 1.8 ultra-wide)
 //   -> Zero-Allocation Float64 Binaural Headphone Crossfeed (off / monitors-60 / nearfield-45)
@@ -171,19 +171,21 @@ export class MasteringDspKernel {
     this.roomEqProfileActive = false;
     this.roomEqBypass = false;
 
-    // Sony DBFB Dynamic Bass Synthesis
+    // Sony DBFB Dynamic Bass Servo (clean linear pole-anchored 2nd-order low-shelf)
     this.dbfbEnabled = false;
-    this.dbfbFreq = 62;
-    this.dbfbAmount = 0.75; // 0..1
+    this.dbfbFreq = 56;
+    this.dbfbAmount = 1.0; // 0..1 (max +6.0 dB at low levels)
     this.dbfbShelfCoeffs = new Float64Array(5);
     this.dbfbShelfState = new Float64Array(4);
     this.dbfbLpCoeffs = new Float64Array(5);
-    this.dbfbLpState = new Float64Array(4);
+    this.dbfbLpState = new Float64Array(2); // mono 130 Hz detector LP DF2T state
+    this.dbfbMs1 = 0;
+    this.dbfbMs2 = 0;
+    this.dbfbMs3 = 0;
+    this.dbfbDetSeeded = false;
     this.dbfbRmsEnv = 0;
-    this.dbfbDcXL = 0;
-    this.dbfbDcYL = 0;
-    this.dbfbDcXR = 0;
-    this.dbfbDcYR = 0;
+    this.dbfbGainDb = 0;
+    this.dbfbShelfActive = 0;
     this.dbfbCtrlCount = 0;
 
     // DSEE Harmonic Air High-Shelf (+3.8 dB @ 10.5 kHz)
@@ -272,7 +274,7 @@ export class MasteringDspKernel {
     // Time constants calibrated at native sample rate
     this.widthCoeff = 1 - Math.exp(-1 / (sr * 0.008));
     this.abStep = 1 / Math.max(16, Math.round(sr * 0.010)); // 10 ms click-free linear crossfade
-    this.dbfbRmsCoeff = 1 - Math.exp(-1 / (sr * 0.080));
+    this.dbfbMsCoeff = 1 - Math.exp(-1 / (sr * 0.220));
     this.xfLpCoeff = 1 - Math.exp((-2 * Math.PI * 700) / sr);
     this.limAttCoeff = 1 - Math.exp(-5.0 / this.lookaheadSamples);
     this.limFastRelCoeff = 1 - Math.exp(-1 / (sr * 0.045));
@@ -328,10 +330,15 @@ export class MasteringDspKernel {
     this.hR0 = 0; this.hR1 = 0; this.hR2 = 0; this.hR3 = 0;
     this.osL0 = 0; this.osL1 = 0; this.osL2 = 0; this.osL3 = 0; this.osL4 = 0; this.osL5 = 0;
     this.osR0 = 0; this.osR1 = 0; this.osR2 = 0; this.osR3 = 0; this.osR4 = 0; this.osR5 = 0;
+    this.dbfbMs1 = 0;
+    this.dbfbMs2 = 0;
+    this.dbfbMs3 = 0;
+    this.dbfbDetSeeded = false;
     this.dbfbRmsEnv = 0;
-    this.dbfbDcXL = 0; this.dbfbDcYL = 0;
-    this.dbfbDcXR = 0; this.dbfbDcYR = 0;
+    this.dbfbGainDb = 0;
+    this.dbfbShelfActive = 0;
     this.dbfbCtrlCount = 0;
+    this._updateDbfbCoeffs(true);
     this.limGain = 1.0;
     this.limSlowGain = 1.0;
     this.lastGainReductionDb = 0.0;
@@ -543,8 +550,8 @@ export class MasteringDspKernel {
     for (let i = 0; i < 12; i++) {
       this._recomputeRoomEqBand(i);
     }
-    this._updateDbfbCoeffs();
-    this._writeRbjCoeffs(this.dbfbLpCoeffs, 0, 'lowpass', 110, 0.707, 0);
+    this._updateDbfbCoeffs(true);
+    this._writeRbjCoeffs(this.dbfbLpCoeffs, 0, 'lowpass', 130, 0.707, 0);
     this._writeRbjCoeffs(this.dseeCoeffs, 0, 'highshelf', 10500, 0.707, 3.8);
     this._recomputeCrossfeedCoeffs();
   }
@@ -613,11 +620,66 @@ export class MasteringDspKernel {
     this._writeRbjCoeffs(this.calCoeffs, idx * 5, this.calTypes[idx], this.calFreqs[idx], this.calQs[idx], g);
   }
 
-  _updateDbfbCoeffs() {
-    // RMS-compensated low-shelf boost: richer at quiet listening levels, disciplined on heavy sub peaks
-    const comp = Math.max(0.45, Math.min(1.0, 1.0 - Math.max(0, this.dbfbRmsEnv - 0.14) * 1.15));
-    const gainDb = this.dbfbEnabled ? (6.4 * this.dbfbAmount * comp) : 0;
-    this._writeRbjCoeffs(this.dbfbShelfCoeffs, 0, 'lowshelf', this.dbfbFreq, 0.78, gainDb);
+  _computeDbfbTargetGainDb() {
+    if (!this.dbfbEnabled || this.dbfbAmount <= 1e-4) return 0.0;
+    const rms = this.dbfbRmsEnv;
+    const lo = 0.1778279410038923; // -15 dBFS
+    const hi = 0.5011872336272722; // -6 dBFS
+    let comp = 1.0;
+    if (rms >= hi) {
+      comp = 0.0;
+    } else if (rms > lo) {
+      const u = (rms - lo) / (hi - lo);
+      comp = 0.5 * (1.0 + Math.cos(Math.PI * u));
+    }
+    return 6.0 * this.dbfbAmount * comp;
+  }
+
+  _writePoleAnchoredLowShelf(out, offset, freqHz, qVal, gainDb) {
+    const sr = this.sampleRate;
+    const fc = Math.max(10, Math.min(sr * 0.45, Number(freqHz) || 56));
+    const Q = Math.max(0.15, Math.min(18.0, Number(qVal) || 0.76));
+    const db = Number.isFinite(gainDb) ? gainDb : 0;
+    if (Math.abs(db) < 1e-4) {
+      out[offset] = 1;
+      out[offset + 1] = 0;
+      out[offset + 2] = 0;
+      out[offset + 3] = 0;
+      out[offset + 4] = 0;
+      return;
+    }
+    // Pole-anchored bilinear 2nd-order resonant low-shelf (fixed poles across gain modulation)
+    const K = Math.tan((Math.PI * fc) / sr);
+    const K2 = K * K;
+    const G = Math.pow(10, db / 20);
+    const invQ = 1 / Q;
+    const sqrtGOverQ = Math.sqrt(G) * invQ;
+    const b0 = 1 + sqrtGOverQ * K + G * K2;
+    const b1 = 2 * (G * K2 - 1);
+    const b2 = 1 - sqrtGOverQ * K + G * K2;
+    const a0 = 1 + invQ * K + K2;
+    const a1 = 2 * (K2 - 1);
+    const a2 = 1 - invQ * K + K2;
+    const invA0 = 1 / a0;
+    out[offset] = b0 * invA0;
+    out[offset + 1] = b1 * invA0;
+    out[offset + 2] = b2 * invA0;
+    out[offset + 3] = a1 * invA0;
+    out[offset + 4] = a2 * invA0;
+  }
+
+  _updateDbfbCoeffs(force = false) {
+    const targetDb = this._computeDbfbTargetGainDb();
+    if (force || Math.abs(targetDb - this.dbfbGainDb) > 0.0005 || (targetDb === 0 && this.dbfbGainDb !== 0)) {
+      this.dbfbGainDb = targetDb;
+      const wasActive = this.dbfbShelfActive;
+      const isActive = Math.abs(targetDb) > 1e-4 ? 1 : 0;
+      this.dbfbShelfActive = isActive;
+      if (!isActive && wasActive) {
+        this.dbfbShelfState.fill(0);
+      }
+      this._writePoleAnchoredLowShelf(this.dbfbShelfCoeffs, 0, this.dbfbFreq, 0.76, targetDb);
+    }
   }
 
   setGraphicEqBand(idx, db) {
@@ -976,7 +1038,7 @@ export class MasteringDspKernel {
         this.dbfbAmount = Math.max(0, Math.min(1, v));
       }
     }
-    this._updateDbfbCoeffs();
+    this._updateDbfbCoeffs(true);
     return this.dbfbEnabled;
   }
 
@@ -988,7 +1050,7 @@ export class MasteringDspKernel {
     if (amount !== undefined && Number.isFinite(Number(amount))) {
       this.dbfbAmount = Math.max(0, Math.min(1, Number(amount)));
     }
-    this._updateDbfbCoeffs();
+    this._updateDbfbCoeffs(true);
     return { enabled: this.dbfbEnabled, freq: this.dbfbFreq, amount: this.dbfbAmount };
   }
 
@@ -1188,7 +1250,7 @@ export class MasteringDspKernel {
     const limSlowTrack = this.limSlowTrackCoeff;
 
     const ceil = this.userCeilingLinear;
-    const knee = ceil * 0.92;
+    const knee = ceil >= 0.97 ? 0.9441 : ceil * 0.955; // strict unity up to -0.50 dBFS at default -0.2 dBFS ceiling
     const span = ceil - knee;
 
     const widthCoeff = this.widthCoeff;
@@ -1205,11 +1267,12 @@ export class MasteringDspKernel {
     const doRoomEq = this.roomEqProfileActive && !this.roomEqBypass;
     const doDbfb = this.dbfbEnabled && this.dbfbAmount > 1e-4;
     const doDsee = this.dseeEnabled;
-    const dbfbAmt = this.dbfbAmount;
-    const dbfbRmsCoeff = this.dbfbRmsCoeff;
+    const dbfbMsCoeff = this.dbfbMsCoeff;
+    let dbfbMs1 = this.dbfbMs1;
+    let dbfbMs2 = this.dbfbMs2;
+    let dbfbMs3 = this.dbfbMs3;
+    let dbfbDetSeeded = this.dbfbDetSeeded;
     let dbfbRmsEnv = this.dbfbRmsEnv;
-    let dbfbDcXL = this.dbfbDcXL, dbfbDcYL = this.dbfbDcYL;
-    let dbfbDcXR = this.dbfbDcXR, dbfbDcYR = this.dbfbDcYR;
     let dbfbCtrlCount = this.dbfbCtrlCount;
 
     const doCrossfeed = this.crossfeedMode !== 'off' && this.xfGainCross > 1e-6;
@@ -1412,16 +1475,37 @@ export class MasteringDspKernel {
         }
       }
 
-      // 3. Sony DBFB Dynamic Bass Synthesis (RMS-compensated low-shelf + musical even-harmonic sub tanh)
+      // 3. Clean Linear Sony DBFB Dynamic Bass Servo (130 Hz mono LP -> 3-stage 220 ms RMS -> pole-anchored low-shelf)
       if (doDbfb) {
-        const monoAbs = 0.5 * (Math.abs(l) + Math.abs(r));
-        dbfbRmsEnv += (monoAbs - dbfbRmsEnv) * dbfbRmsCoeff;
-        if ((++dbfbCtrlCount & 31) === 0) {
-          this.dbfbRmsEnv = dbfbRmsEnv;
-          this._updateDbfbCoeffs();
+        const mono = 0.5 * (l + r);
+        const lb0 = dbfbLC[0], lb1 = dbfbLC[1], lb2 = dbfbLC[2], la1 = dbfbLC[3], la2 = dbfbLC[4];
+        let lz1 = dbfbLS[0], lz2 = dbfbLS[1];
+        const bDet = lb0 * mono + lz1;
+        lz1 = lb1 * mono - la1 * bDet + lz2;
+        lz2 = lb2 * mono - la2 * bDet;
+        dbfbLS[0] = lz1;
+        dbfbLS[1] = lz2;
+
+        const sq = bDet * bDet;
+        if (!dbfbDetSeeded && sq > 1e-12) {
+          const seed = 2.0 * sq;
+          dbfbMs1 = seed;
+          dbfbMs2 = seed;
+          dbfbMs3 = seed;
+          dbfbDetSeeded = true;
+        } else {
+          dbfbMs1 += (sq - dbfbMs1) * dbfbMsCoeff;
+          dbfbMs2 += (dbfbMs1 - dbfbMs2) * dbfbMsCoeff;
+          dbfbMs3 += (dbfbMs2 - dbfbMs3) * dbfbMsCoeff;
         }
-        // RMS-compensated low-shelf (~62 Hz)
-        {
+
+        if ((++dbfbCtrlCount & 31) === 0) {
+          dbfbRmsEnv = dbfbMs3 > 0 ? Math.sqrt(dbfbMs3) : 0;
+          this.dbfbRmsEnv = dbfbRmsEnv;
+          this._updateDbfbCoeffs(false);
+        }
+
+        if (this.dbfbShelfActive) {
           const b0 = dbfbSC[0], b1 = dbfbSC[1], b2 = dbfbSC[2], a1 = dbfbSC[3], a2 = dbfbSC[4];
           let z1L = dbfbSS[0], z2L = dbfbSS[1];
           const yL = b0 * l + z1L;
@@ -1436,37 +1520,6 @@ export class MasteringDspKernel {
           dbfbSS[2] = z1R; dbfbSS[3] = z2R;
           l = yL;
           r = yR;
-        }
-        // Sub-bass even-harmonic saturation branch (lowpassed @ 110 Hz, zero DC on silence)
-        {
-          const b0 = dbfbLC[0], b1 = dbfbLC[1], b2 = dbfbLC[2], a1 = dbfbLC[3], a2 = dbfbLC[4];
-          let z1L = dbfbLS[0], z2L = dbfbLS[1];
-          const subL = b0 * l + z1L;
-          z1L = b1 * l - a1 * subL + z2L;
-          z2L = b2 * l - a2 * subL;
-          dbfbLS[0] = z1L; dbfbLS[1] = z2L;
-
-          let z1R = dbfbLS[2], z2R = dbfbLS[3];
-          const subR = b0 * r + z1R;
-          z1R = b1 * r - a1 * subR + z2R;
-          z2R = b2 * r - a2 * subR;
-          dbfbLS[2] = z1R; dbfbLS[3] = z2R;
-
-          const drive = 1.0 + dbfbAmt * 1.5;
-          const levelScale = Math.min(1.0, dbfbRmsEnv * 2.5);
-          const bias = 0.14 * dbfbAmt * levelScale;
-          const biasOffset = Math.tanh(bias * drive);
-          const satL = (Math.tanh((subL + bias) * drive) - biasOffset) * (0.24 * dbfbAmt);
-          const satR = (Math.tanh((subR + bias) * drive) - biasOffset) * (0.24 * dbfbAmt);
-
-          // Tiny 1-pole DC blocker on asymmetric harmonic injection
-          const dL = satL - dbfbDcXL + 0.996 * dbfbDcYL;
-          dbfbDcXL = satL; dbfbDcYL = dL;
-          const dR = satR - dbfbDcXR + 0.996 * dbfbDcYR;
-          dbfbDcXR = satR; dbfbDcYR = dR;
-
-          l += dL;
-          r += dR;
         }
       }
 
@@ -1595,61 +1648,57 @@ export class MasteringDspKernel {
 
       // 6b. Zero-latency 2x polyphase half-band oversampled soft-knee true-peak clipper
       // Symmetric half-band FIR h = [0.5859375, -0.09765625, 0.01171875] (sum=0.5 per side => DC gain 1.0).
-      // Bit-exact passthrough when both current sample and 2x midpoint stay <= knee.
+      // Strict bit-exact Float64 unity passthrough whenever max(|L|, |R|) <= knee (-0.50 dBFS default).
       osL0 = osL1; osL1 = osL2; osL2 = osL3; osL3 = osL4; osL4 = osL5; osL5 = outWL;
       osR0 = osR1; osR1 = osR2; osR2 = osR3; osR3 = osR4; osR4 = osR5; osR5 = outWR;
 
-      const midOsL = 0.5859375 * (osL2 + osL3) - 0.09765625 * (osL1 + osL4) + 0.01171875 * (osL0 + osL5);
       const axL = Math.abs(outWL);
-      const amL = Math.abs(midOsL);
-      if (axL > knee || amL > knee) {
-        let clipCur = outWL;
-        if (axL > knee) {
-          const y = knee + span * Math.tanh((axL - knee) / span);
-          clipCur = outWL >= 0 ? (y > ceil ? ceil : y) : (y > ceil ? -ceil : -y);
-        }
-        let clipMid = midOsL;
-        if (amL > knee) {
-          const y = knee + span * Math.tanh((amL - knee) / span);
-          clipMid = midOsL >= 0 ? (y > ceil ? ceil : y) : (y > ceil ? -ceil : -y);
-        }
-        const resCur = outWL - clipCur;
-        const resMid = midOsL - clipMid;
-        // Cancel excess midpoint aliasing residual without double-clipping or flipping sample polarity
-        if (midOsL * outWL > 0 && Math.abs(resMid) > Math.abs(resCur)) {
-          const cand = clipCur - 0.5 * (resMid - resCur);
-          outWL = cand * clipCur >= 0 ? cand : 0;
-        } else {
-          outWL = clipCur;
-        }
-        if (outWL > ceil) outWL = ceil;
-        else if (outWL < -ceil) outWL = -ceil;
-      }
-
-      const midOsR = 0.5859375 * (osR2 + osR3) - 0.09765625 * (osR1 + osR4) + 0.01171875 * (osR0 + osR5);
       const axR = Math.abs(outWR);
-      const amR = Math.abs(midOsR);
-      if (axR > knee || amR > knee) {
-        let clipCur = outWR;
+      if (axL > knee || axR > knee) {
+        if (axL > knee) {
+          const midOsL = 0.5859375 * (osL2 + osL3) - 0.09765625 * (osL1 + osL4) + 0.01171875 * (osL0 + osL5);
+          const amL = Math.abs(midOsL);
+          const y = knee + span * Math.tanh((axL - knee) / span);
+          const clipCur = outWL >= 0 ? (y > ceil ? ceil : y) : (y > ceil ? -ceil : -y);
+          let clipMid = midOsL;
+          if (amL > knee) {
+            const ym = knee + span * Math.tanh((amL - knee) / span);
+            clipMid = midOsL >= 0 ? (ym > ceil ? ceil : ym) : (ym > ceil ? -ceil : -ym);
+          }
+          const resCur = outWL - clipCur;
+          const resMid = midOsL - clipMid;
+          // Cancel excess midpoint aliasing residual without double-clipping or flipping sample polarity
+          if (midOsL * outWL > 0 && Math.abs(resMid) > Math.abs(resCur)) {
+            const cand = clipCur - 0.5 * (resMid - resCur);
+            outWL = cand * clipCur >= 0 ? cand : 0;
+          } else {
+            outWL = clipCur;
+          }
+          if (outWL > ceil) outWL = ceil;
+          else if (outWL < -ceil) outWL = -ceil;
+        }
+
         if (axR > knee) {
+          const midOsR = 0.5859375 * (osR2 + osR3) - 0.09765625 * (osR1 + osR4) + 0.01171875 * (osR0 + osR5);
+          const amR = Math.abs(midOsR);
           const y = knee + span * Math.tanh((axR - knee) / span);
-          clipCur = outWR >= 0 ? (y > ceil ? ceil : y) : (y > ceil ? -ceil : -y);
+          const clipCur = outWR >= 0 ? (y > ceil ? ceil : y) : (y > ceil ? -ceil : -y);
+          let clipMid = midOsR;
+          if (amR > knee) {
+            const ym = knee + span * Math.tanh((amR - knee) / span);
+            clipMid = midOsR >= 0 ? (ym > ceil ? ceil : ym) : (ym > ceil ? -ceil : -ym);
+          }
+          const resCur = outWR - clipCur;
+          const resMid = midOsR - clipMid;
+          if (midOsR * outWR > 0 && Math.abs(resMid) > Math.abs(resCur)) {
+            const cand = clipCur - 0.5 * (resMid - resCur);
+            outWR = cand * clipCur >= 0 ? cand : 0;
+          } else {
+            outWR = clipCur;
+          }
+          if (outWR > ceil) outWR = ceil;
+          else if (outWR < -ceil) outWR = -ceil;
         }
-        let clipMid = midOsR;
-        if (amR > knee) {
-          const y = knee + span * Math.tanh((amR - knee) / span);
-          clipMid = midOsR >= 0 ? (y > ceil ? ceil : y) : (y > ceil ? -ceil : -y);
-        }
-        const resCur = outWR - clipCur;
-        const resMid = midOsR - clipMid;
-        if (midOsR * outWR > 0 && Math.abs(resMid) > Math.abs(resCur)) {
-          const cand = clipCur - 0.5 * (resMid - resCur);
-          outWR = cand * clipCur >= 0 ? cand : 0;
-        } else {
-          outWR = clipCur;
-        }
-        if (outWR > ceil) outWR = ceil;
-        else if (outWR < -ceil) outWR = -ceil;
       }
 
       if (!Number.isFinite(outWL)) outWL = 0;
@@ -1698,12 +1747,14 @@ export class MasteringDspKernel {
     for (let i = 0; i < 48; i++) if (Math.abs(roomS[i]) < 1e-24) roomS[i] = 0;
     for (let i = 0; i < 4; i++) {
       if (Math.abs(dbfbSS[i]) < 1e-24) dbfbSS[i] = 0;
-      if (Math.abs(dbfbLS[i]) < 1e-24) dbfbLS[i] = 0;
       if (Math.abs(dseeS[i]) < 1e-24) dseeS[i] = 0;
       if (Math.abs(xfShelfS[i]) < 1e-24) xfShelfS[i] = 0;
     }
-    if (Math.abs(dbfbDcYL) < 1e-24) dbfbDcYL = 0;
-    if (Math.abs(dbfbDcYR) < 1e-24) dbfbDcYR = 0;
+    if (Math.abs(dbfbLS[0]) < 1e-24) dbfbLS[0] = 0;
+    if (Math.abs(dbfbLS[1]) < 1e-24) dbfbLS[1] = 0;
+    if (dbfbMs1 < 1e-30) dbfbMs1 = 0;
+    if (dbfbMs2 < 1e-30) dbfbMs2 = 0;
+    if (dbfbMs3 < 1e-30) dbfbMs3 = 0;
     if (dbfbRmsEnv < 1e-24) dbfbRmsEnv = 0;
     if (Math.abs(xfLpDirectL) < 1e-24) xfLpDirectL = 0;
     if (Math.abs(xfLpDirectR) < 1e-24) xfLpDirectR = 0;
@@ -1723,9 +1774,11 @@ export class MasteringDspKernel {
     this.limSlowGain = limSlowGain;
     this.curWidth = curWidth;
     this.abMix = abMix;
+    this.dbfbMs1 = dbfbMs1;
+    this.dbfbMs2 = dbfbMs2;
+    this.dbfbMs3 = dbfbMs3;
+    this.dbfbDetSeeded = dbfbDetSeeded;
     this.dbfbRmsEnv = dbfbRmsEnv;
-    this.dbfbDcXL = dbfbDcXL; this.dbfbDcYL = dbfbDcYL;
-    this.dbfbDcXR = dbfbDcXR; this.dbfbDcYR = dbfbDcYR;
     this.dbfbCtrlCount = dbfbCtrlCount;
     this.xfIdx = xfIdx;
     this.xfLpDirectL = xfLpDirectL;

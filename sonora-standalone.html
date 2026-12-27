@@ -6134,6 +6134,71 @@ color: #fca5a5;
 background: rgba(239, 68, 68, 0.14);
 border-color: rgba(239, 68, 68, 0.45);
 }
+.dsp-safety-badge {
+display: inline-flex;
+align-items: center;
+gap: 6px;
+min-width: 0;
+max-width: 230px;
+flex: 0 1 auto !important;
+font-size: 10px !important;
+font-weight: 700;
+letter-spacing: 0.03em;
+text-transform: uppercase;
+overflow: hidden;
+transition: color 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+}
+.dsp-safety-dot {
+width: 6px;
+height: 6px;
+border-radius: 999px;
+flex-shrink: 0;
+background: #10b981;
+box-shadow: 0 0 6px rgba(16, 185, 129, 0.7);
+}
+.dsp-safety-text {
+overflow: hidden;
+text-overflow: ellipsis;
+white-space: nowrap;
+}
+.dsp-safety-badge[data-safety-state="source-direct"] {
+color: #6ee7b7;
+background: rgba(16, 185, 129, 0.11);
+border-color: rgba(16, 185, 129, 0.34);
+}
+.dsp-safety-badge[data-safety-state="dsp-active"] {
+color: #fcd34d;
+background: rgba(245, 158, 11, 0.14);
+border-color: rgba(245, 158, 11, 0.42);
+}
+.dsp-safety-badge[data-safety-state="dsp-active"] .dsp-safety-dot {
+background: #f59e0b;
+box-shadow: 0 0 6px rgba(245, 158, 11, 0.8);
+}
+.dsp-safety-badge[data-safety-state="visual-only"] {
+color: #7dd3fc;
+background: rgba(56, 189, 248, 0.12);
+border-color: rgba(56, 189, 248, 0.38);
+}
+.dsp-safety-badge[data-safety-state="visual-only"] .dsp-safety-dot {
+background: #38bdf8;
+box-shadow: 0 0 6px rgba(56, 189, 248, 0.75);
+}
+@media (max-width: 1120px) {
+.dsp-safety-badge {
+max-width: 148px;
+}
+}
+@media (max-width: 860px) {
+.dsp-safety-badge {
+padding: 0 7px !important;
+gap: 0;
+flex: 0 0 auto !important;
+}
+.dsp-safety-text {
+display: none;
+}
+}
 .src-routing-strip {
 display: flex;
 flex-wrap: wrap;
@@ -7437,6 +7502,11 @@ grid-template-columns: minmax(0, 1fr);
           <span class="pill-label">Visuals</span>
         </button>
 
+        <button type="button" class="action-pill dsp-safety-badge" id="dspSafetyBadge" data-safety-state="source-direct" aria-live="polite" title="DSP Signal Path Status — Click or press Shift+B for instant Source Direct (Dry) bypass">
+          <span class="dsp-safety-dot" aria-hidden="true"></span>
+          <span class="dsp-safety-text" id="dspSafetyBadgeText">SOURCE DIRECT (DRY)</span>
+        </button>
+
         <button class="action-pill" id="btnStudioConsole" title="Mastering EQ &amp; DSP Rack (Shift+E)">
           <span>EQ</span>
         </button>
@@ -8579,6 +8649,7 @@ DBFB_AMOUNT: 'sonora.dbfbAmount',
 DSEE: 'sonora.dsee',
 SOUNDFIELD: 'sonora.soundfield',
 SOUNDFIELD_MIX: 'sonora.soundfieldMix',
+RESTORE_DSP_ON_LAUNCH: 'sonora.restoreDspOnLaunch',
 ROOM_SIZE: 'sonora.roomSize',
 SF_DECAY_SCALE: 'sonora.sfDecayScale',
 SF_PREDELAY_MS: 'sonora.sfPreDelayMs',
@@ -59131,7 +59202,8 @@ parsed,
 targetSampleRate = 48000,
 maxDurationSec = 8.0,
 targetPeak = 0.85,
-targetRmsEnergy = 0.22,
+targetGain = undefined,
+targetRmsEnergy = undefined,
 synthesizeCrossTerms = false,
 } = {},
 ) {
@@ -59142,6 +59214,9 @@ const srcRate = Number(parsed.sampleRate) || targetSampleRate;
 const dstRate = Math.max(MIN_SUPPORTED_SAMPLE_RATE, Math.min(MAX_SUPPORTED_SAMPLE_RATE, Math.round(Number(targetSampleRate) || 48000)));
 const maxFrames = Math.max(1, Math.floor(Math.max(0.01, Number(maxDurationSec) || 8.0) * dstRate));
 const rawChCount = parsed.channels.length;
+const effTargetGain = Number.isFinite(Number(targetGain))
+? Math.max(0, Number(targetGain))
+: (Number.isFinite(Number(targetRmsEnergy)) ? Math.max(0, Number(targetRmsEnergy)) : 0.5);
 const processed = new Array(rawChCount);
 let minLen = maxFrames;
 for (let c = 0; c < rawChCount; c++) {
@@ -59206,9 +59281,10 @@ if (ac > maxPeak) maxPeak = ac;
 if (ad > maxPeak) maxPeak = ad;
 sumSqTotal += a * a + b * b + c * c + d * d;
 }
-const rmsEnergy = Math.sqrt(sumSqTotal * 0.5);
+const sumSq = 0.5 * sumSqTotal;
+const parsevalGain = effTargetGain / Math.sqrt(Math.max(1e-12, sumSq));
 const gain = maxPeak > 1e-12
-? Math.min(targetPeak / maxPeak, targetRmsEnergy / Math.max(1e-4, rmsEnergy))
+? Math.min(targetPeak / maxPeak, parsevalGain)
 : 1.0;
 let peakLinear = 0;
 const left = new Float32Array(len);
@@ -59232,6 +59308,7 @@ right[i] = rr[i] + 0.5 * lr[i];
 const rt60Sec = estimateIrRt60Sec([ll, lr, rl, rr], dstRate);
 const peakDb = peakLinear > 1e-12 ? 20 * Math.log10(peakLinear) : -120;
 const normGainDb = gain > 1e-12 ? 20 * Math.log10(gain) : -120;
+const parsevalL2Norm = Math.sqrt(sumSq) * gain;
 return {
 ll,
 lr,
@@ -59247,6 +59324,7 @@ rt60Sec,
 peakLinear,
 peakDb,
 normGainDb,
+parsevalL2Norm,
 };
 }
 function loadCustomIrFromArrayBuffer(
@@ -59256,7 +59334,8 @@ targetSampleRate = 48000,
 name = 'Custom IR',
 maxDurationSec = 8.0,
 targetPeak = 0.85,
-targetRmsEnergy = 0.22,
+targetGain = undefined,
+targetRmsEnergy = undefined,
 synthesizeCrossTerms = false,
 } = {},
 ) {
@@ -59265,6 +59344,7 @@ const normalized = normalizeTrueStereoImpulse(parsed, {
 targetSampleRate,
 maxDurationSec,
 targetPeak,
+targetGain,
 targetRmsEnergy,
 synthesizeCrossTerms,
 });
@@ -61605,6 +61685,1082 @@ return null;
 
 return { CQT_NOTE_COUNT, CQT_MIN_MIDI, CQT_AZIMUTH_BANDS, HARMONIC_CQT_PACKET_LEN, HARMONIC_CQT_WORKLET_SRC, HarmonicCqtKernel, HarmonicCqtLatch, midiToCqtBin, freqToCqtBin, cqtBinToFreq, cqtBinToNoteName, computeHarmonicCqtFrame, createHarmonicCqtWorkletUrl, attachHarmonicCqtWorklet };
 })();
+__mods["acoustic-reverb-worklet.js"]=(function(){
+const ACOUSTIC_REVERB_WORKLET_NAME = 'sonora-acoustic-reverb';
+const _BYPASS_PRESET_BASE = Object.freeze({
+id: 'off',
+preDelayMs: 0,
+rt60Sec: 0,
+hfRt60Sec: 0,
+lfRt60Sec: 0,
+lpHz: 20000,
+hpHz: 20,
+hfDampingHz: 6000,
+wallDamping: 0.0,
+width: 1.0,
+mixDefault: 0.0,
+earlyLateDefault: 0.5,
+hfDampingDefault: 0.0,
+sec: 0,
+crossFeed: 0.0,
+wetTrim: 0.0,
+});
+const ACOUSTIC_REVERB_PRESETS = Object.freeze({
+bypass: Object.freeze({ ..._BYPASS_PRESET_BASE, id: 'bypass' }),
+off: _BYPASS_PRESET_BASE,
+direct: Object.freeze({ ..._BYPASS_PRESET_BASE, id: 'direct' }),
+hall: Object.freeze({
+id: 'hall',
+preDelayMs: 24,
+rt60Sec: 1.85,
+hfRt60Sec: 0.62,
+lfRt60Sec: 1.65,
+lpHz: 7800,
+hpHz: 115,
+hfDampingHz: 4200,
+wallDamping: 0.28,
+width: 1.18,
+mixDefault: 0.16,
+earlyLateDefault: 0.46,
+hfDampingDefault: 0.48,
+sec: 2.15,
+crossFeed: 0.30,
+wetTrim: 1.0,
+}),
+opera: Object.freeze({
+id: 'opera',
+preDelayMs: 18,
+rt60Sec: 1.32,
+hfRt60Sec: 0.48,
+lfRt60Sec: 1.16,
+lpHz: 8400,
+hpHz: 115,
+hfDampingHz: 4500,
+wallDamping: 0.36,
+width: 1.14,
+mixDefault: 0.14,
+earlyLateDefault: 0.54,
+hfDampingDefault: 0.42,
+sec: 1.55,
+crossFeed: 0.28,
+wetTrim: 1.0,
+}),
+church: Object.freeze({
+id: 'church',
+preDelayMs: 36,
+rt60Sec: 3.15,
+hfRt60Sec: 0.95,
+lfRt60Sec: 2.85,
+lpHz: 6600,
+hpHz: 115,
+hfDampingHz: 3400,
+wallDamping: 0.16,
+width: 1.26,
+mixDefault: 0.20,
+earlyLateDefault: 0.34,
+hfDampingDefault: 0.58,
+sec: 3.45,
+crossFeed: 0.34,
+wetTrim: 1.0,
+}),
+jazz: Object.freeze({
+id: 'jazz',
+preDelayMs: 11,
+rt60Sec: 0.68,
+hfRt60Sec: 0.28,
+lfRt60Sec: 0.58,
+lpHz: 8800,
+hpHz: 115,
+hfDampingHz: 4800,
+wallDamping: 0.44,
+width: 1.10,
+mixDefault: 0.13,
+earlyLateDefault: 0.60,
+hfDampingDefault: 0.38,
+sec: 0.88,
+crossFeed: 0.27,
+wetTrim: 1.0,
+}),
+stadium: Object.freeze({
+id: 'stadium',
+preDelayMs: 42,
+rt60Sec: 2.05,
+hfRt60Sec: 0.55,
+lfRt60Sec: 1.75,
+lpHz: 6500,
+hpHz: 115,
+hfDampingHz: 3500,
+wallDamping: 0.22,
+width: 1.32,
+mixDefault: 0.15,
+earlyLateDefault: 0.50,
+hfDampingDefault: 0.55,
+sec: 2.38,
+crossFeed: 0.32,
+wetTrim: 1.0,
+}),
+studio: Object.freeze({
+id: 'studio',
+preDelayMs: 8,
+rt60Sec: 0.42,
+hfRt60Sec: 0.18,
+lfRt60Sec: 0.36,
+lpHz: 9800,
+hpHz: 115,
+hfDampingHz: 5600,
+wallDamping: 0.50,
+width: 1.06,
+mixDefault: 0.11,
+earlyLateDefault: 0.64,
+hfDampingDefault: 0.32,
+sec: 0.58,
+crossFeed: 0.26,
+wetTrim: 1.0,
+}),
+});
+class AcousticReverbKernel {
+constructor(sampleRate = 48000, opts = null) {
+this._presets = {
+off: {
+id: 'off', preDelayMs: 0, rt60Sec: 0, hfRt60Sec: 0, lfRt60Sec: 0,
+lpHz: 20000, hpHz: 20, hfDampingHz: 6000, wallDamping: 0.0, width: 1.0,
+mixDefault: 0.0, earlyLateDefault: 0.5, hfDampingDefault: 0.0, sec: 0,
+crossFeed: 0.0, wetTrim: 0.0, erTrim: 1.0, lateTrim: 1.0,
+},
+hall: {
+id: 'hall', preDelayMs: 24, rt60Sec: 1.85, hfRt60Sec: 0.62, lfRt60Sec: 1.65,
+lpHz: 7800, hpHz: 115, hfDampingHz: 4200, wallDamping: 0.28, width: 1.18,
+mixDefault: 0.16, earlyLateDefault: 0.46, hfDampingDefault: 0.48, sec: 2.15,
+crossFeed: 0.30, wetTrim: 1.0, erTrim: 1.0, lateTrim: 1.0,
+},
+opera: {
+id: 'opera', preDelayMs: 18, rt60Sec: 1.32, hfRt60Sec: 0.48, lfRt60Sec: 1.16,
+lpHz: 8400, hpHz: 115, hfDampingHz: 4500, wallDamping: 0.36, width: 1.14,
+mixDefault: 0.14, earlyLateDefault: 0.54, hfDampingDefault: 0.42, sec: 1.55,
+crossFeed: 0.28, wetTrim: 1.0, erTrim: 1.0, lateTrim: 1.0,
+},
+church: {
+id: 'church', preDelayMs: 36, rt60Sec: 3.15, hfRt60Sec: 0.95, lfRt60Sec: 2.85,
+lpHz: 6600, hpHz: 115, hfDampingHz: 3400, wallDamping: 0.16, width: 1.26,
+mixDefault: 0.20, earlyLateDefault: 0.34, hfDampingDefault: 0.58, sec: 3.45,
+crossFeed: 0.34, wetTrim: 1.0, erTrim: 1.0, lateTrim: 1.0,
+},
+jazz: {
+id: 'jazz', preDelayMs: 11, rt60Sec: 0.68, hfRt60Sec: 0.28, lfRt60Sec: 0.58,
+lpHz: 8800, hpHz: 115, hfDampingHz: 4800, wallDamping: 0.44, width: 1.10,
+mixDefault: 0.13, earlyLateDefault: 0.60, hfDampingDefault: 0.38, sec: 0.88,
+crossFeed: 0.27, wetTrim: 1.0, erTrim: 1.0, lateTrim: 1.0,
+},
+stadium: {
+id: 'stadium', preDelayMs: 42, rt60Sec: 2.05, hfRt60Sec: 0.55, lfRt60Sec: 1.75,
+lpHz: 6500, hpHz: 115, hfDampingHz: 3500, wallDamping: 0.22, width: 1.32,
+mixDefault: 0.15, earlyLateDefault: 0.50, hfDampingDefault: 0.55, sec: 2.38,
+crossFeed: 0.32, wetTrim: 1.0, erTrim: 1.0, lateTrim: 1.0,
+},
+studio: {
+id: 'studio', preDelayMs: 8, rt60Sec: 0.42, hfRt60Sec: 0.18, lfRt60Sec: 0.36,
+lpHz: 9800, hpHz: 115, hfDampingHz: 5600, wallDamping: 0.50, width: 1.06,
+mixDefault: 0.11, earlyLateDefault: 0.64, hfDampingDefault: 0.32, sec: 0.58,
+crossFeed: 0.26, wetTrim: 1.0, erTrim: 1.0, lateTrim: 1.0,
+},
+};
+this._erTables = {
+hall: {
+msL: [0.35, 3.10, 6.25, 11.90, 18.40, 26.85, 34.10, 42.95, 51.40],
+msR: [1.75, 4.95, 8.85, 14.70, 21.95, 30.25, 38.45, 46.80, 53.60],
+gainL: [0.54, -0.44, 0.42, -0.34, 0.31, -0.25, 0.24, -0.19, 0.17],
+gainR: [-0.52, 0.43, -0.40, 0.33, -0.29, 0.26, -0.21, 0.18, -0.15],
+},
+opera: {
+msL: [0.40, 2.30, 5.15, 9.75, 14.90, 21.45, 28.60, 35.80, 44.30],
+msR: [1.35, 3.65, 7.20, 12.15, 17.85, 24.75, 32.10, 39.95, 48.10],
+gainL: [0.58, -0.47, 0.44, -0.36, 0.32, -0.27, 0.23, -0.19, 0.15],
+gainR: [-0.56, 0.46, -0.41, 0.35, -0.30, 0.26, -0.22, 0.17, -0.14],
+},
+church: {
+msL: [0.65, 3.70, 7.95, 14.80, 22.15, 31.30, 38.90, 46.45, 52.85],
+msR: [2.20, 5.85, 11.10, 18.25, 26.70, 34.80, 42.65, 49.60, 53.90],
+gainL: [0.50, -0.43, 0.41, -0.36, 0.33, -0.29, 0.26, -0.22, 0.19],
+gainR: [-0.49, 0.42, -0.39, 0.35, -0.32, 0.28, -0.25, 0.21, -0.18],
+},
+jazz: {
+msL: [0.30, 1.95, 4.30, 8.20, 12.75, 18.90, 25.15, 31.85, 39.65],
+msR: [1.10, 3.15, 6.05, 10.35, 15.65, 21.80, 28.45, 35.60, 43.10],
+gainL: [0.60, -0.48, 0.43, -0.34, 0.29, -0.24, 0.21, -0.16, 0.13],
+gainR: [-0.58, 0.47, -0.40, 0.33, -0.28, 0.23, -0.19, 0.16, -0.12],
+},
+stadium: {
+msL: [0.80, 4.25, 9.10, 16.40, 24.30, 32.85, 40.25, 47.65, 53.15],
+msR: [2.50, 6.55, 12.60, 20.15, 28.40, 36.45, 43.90, 50.30, 53.95],
+gainL: [0.55, -0.45, 0.42, -0.36, 0.32, -0.27, 0.24, -0.19, 0.16],
+gainR: [-0.54, 0.44, -0.40, 0.35, -0.31, 0.26, -0.22, 0.18, -0.15],
+},
+studio: {
+msL: [0.25, 1.60, 3.65, 6.85, 10.95, 16.30, 21.75, 27.95, 34.95],
+msR: [0.90, 2.55, 5.15, 8.70, 13.45, 19.05, 24.85, 31.15, 37.90],
+gainL: [0.62, -0.48, 0.42, -0.32, 0.27, -0.21, 0.18, -0.14, 0.11],
+gainR: [-0.60, 0.47, -0.39, 0.31, -0.25, 0.20, -0.17, 0.13, -0.10],
+},
+};
+this._apBaseMsL = new Float64Array([4.7, 6.8, 9.7, 13.4]);
+this._apBaseMsR = new Float64Array([5.1, 7.3, 10.3, 14.1]);
+this._apGain = new Float64Array([0.70, 0.70, 0.625, 0.625]);
+this._fdnBaseMs = new Float64Array([29.3, 34.7, 41.1, 46.3, 52.1, 58.7, 64.3, 71.9]);
+this._fdnLfoHz = new Float64Array([0.21, 0.24, 0.28, 0.31, 0.35, 0.39, 0.43, 0.47]);
+this._mode = 'off';
+this._roomScale = 1.0;
+this._preDelayOverrideMs = null;
+this._targetWetMix = 0.0;
+this._targetEarlyLate = 0.5;
+this._hfDamping = 0.0;
+this._widthOverride = null;
+this._abDry = false;
+this._wetOnly = false;
+this._rampOnStart = Boolean(opts && opts.rampOnStart);
+this._curWetMix = 0.0;
+this._curEarlyLate = 0.5;
+this._curAbDry = 0.0;
+this._curDryGain = 1.0;
+this._hasProcessed = false;
+this._rampActive = false;
+this._rampPos = 0;
+this._rampLen = 16800;
+this._rampGain = 1.0;
+this._tankEnergy = 0.0;
+this._sleeping = true;
+this._hp2B0 = 1.0;
+this._hp2B1 = 0.0;
+this._hp2B2 = 0.0;
+this._hp2A1 = 0.0;
+this._hp2A2 = 0.0;
+this._hp1B0 = 1.0;
+this._hp1B1 = 0.0;
+this._hp1A1 = 0.0;
+this._sendLpCoeff = 0.5;
+this._hp2Z1L = 0.0; this._hp2Z2L = 0.0;
+this._hp2Z1R = 0.0; this._hp2Z2R = 0.0;
+this._hp1Z1L = 0.0; this._hp1Z1R = 0.0;
+this._sendLpL = 0.0; this._sendLpR = 0.0;
+this._erTapOffL = new Int32Array(9);
+this._erTapOffR = new Int32Array(9);
+this._erTapGainL = new Float64Array(9);
+this._erTapGainR = new Float64Array(9);
+this._erTapLpCoeff = new Float64Array(18);
+this._erTapLpState = new Float64Array(18);
+this._erCrossFeed = 0.0;
+this._apLenL = new Int32Array(4);
+this._apLenR = new Int32Array(4);
+this._apIdxL = new Int32Array(4);
+this._apIdxR = new Int32Array(4);
+this._apBufL = [null, null, null, null];
+this._apBufR = [null, null, null, null];
+this._fdnLen = new Int32Array(8);
+this._fdnIdx = 0;
+this._fdnBufs = [null, null, null, null, null, null, null, null];
+this._fdnMidGain = new Float64Array(8);
+this._fdnHfPole = new Float64Array(8);
+this._fdnHfState = new Float64Array(8);
+this._fdnLfCoeff = new Float64Array(8);
+this._fdnLfRatio = new Float64Array(8);
+this._fdnLfState = new Float64Array(8);
+this._fdnLfoPhase = new Float64Array(8);
+this._fdnLfoInc = new Float64Array(8);
+this._fdnLfoAmp = new Float64Array(8);
+this._fdnInjScale = 0.5;
+this._wetTrim = 0.0;
+this._erTrim = 1.0;
+this._lateTrim = 1.0;
+this._width = 1.0;
+this._preDelaySamples = 0;
+this._allocateForSampleRate(sampleRate);
+if (opts && opts.mode) {
+this.setMode(opts.mode, opts);
+} else {
+this._recomputeParams(true);
+}
+}
+_normalizeMode(modeId) {
+const k = String(modeId === undefined || modeId === null ? '' : modeId).trim().toLowerCase();
+if (k === 'hall' || k === 'concert') return 'hall';
+if (k === 'opera' || k === 'opera house') return 'opera';
+if (k === 'church' || k === 'cathedral') return 'church';
+if (k === 'jazz' || k === 'club') return 'jazz';
+if (k === 'stadium' || k === 'arena') return 'stadium';
+if (k === 'studio' || k === 'live' || k === 'stage' || k === 'plate' || k === 'room') return 'studio';
+return 'off';
+}
+_isPrime(n) {
+if (n < 2) return false;
+if (n === 2 || n === 3) return true;
+if ((n & 1) === 0 || n % 3 === 0) return false;
+for (let i = 5; i * i <= n; i += 6) {
+if (n % i === 0 || n % (i + 2) === 0) return false;
+}
+return true;
+}
+_nextDistinctPrime(target, used, maxVal) {
+let n = Math.max(17, Math.round(target));
+if ((n & 1) === 0) n++;
+const limit = Math.max(n + 2, maxVal);
+while (n <= limit) {
+if (!used.has(n) && this._isPrime(n)) {
+used.add(n);
+return n;
+}
+n += 2;
+}
+let d = Math.max(17, Math.round(target));
+if ((d & 1) === 0) d--;
+while (d >= 17) {
+if (!used.has(d) && this._isPrime(d)) {
+used.add(d);
+return d;
+}
+d -= 2;
+}
+return 17;
+}
+_nextPow2(n) {
+let p = 64;
+while (p < n) p <<= 1;
+return p;
+}
+_allocateForSampleRate(sampleRate) {
+const sr = Math.max(8000, Math.min(192000, Math.round(Number(sampleRate) || 48000)));
+this.sampleRate = sr;
+this._smoothAlpha = 1.0 - Math.exp(-1.0 / (0.015 * sr));
+this._rampLen = Math.max(1, Math.round(0.350 * sr));
+const pdSize = this._nextPow2(Math.ceil(0.35 * sr) + 16);
+this._pdSize = pdSize;
+this._pdMask = pdSize - 1;
+this._pdBufL = new Float64Array(pdSize);
+this._pdBufR = new Float64Array(pdSize);
+this._pdIdx = 0;
+const fHp2 = Math.min(sr * 0.4, 115.0);
+const wHp2 = (2.0 * Math.PI * fHp2) / sr;
+const cosW = Math.cos(wHp2);
+const sinW = Math.sin(wHp2);
+const alphaHp2 = sinW / (2.0 * 0.7071067811865475);
+const a0 = 1.0 + alphaHp2;
+this._hp2B0 = ((1.0 + cosW) * 0.5) / a0;
+this._hp2B1 = (-(1.0 + cosW)) / a0;
+this._hp2B2 = ((1.0 + cosW) * 0.5) / a0;
+this._hp2A1 = (-2.0 * cosW) / a0;
+this._hp2A2 = (1.0 - alphaHp2) / a0;
+const kHp1 = Math.tan((Math.PI * Math.min(sr * 0.4, 65.0)) / sr);
+const dHp1 = 1.0 / (1.0 + kHp1);
+this._hp1B0 = dHp1;
+this._hp1B1 = -dHp1;
+this._hp1A1 = (kHp1 - 1.0) * dHp1;
+const usedAp = new Set();
+for (let s = 0; s < 4; s++) {
+const lenL = this._nextDistinctPrime(this._apBaseMsL[s] * 0.001 * sr, usedAp, Math.ceil(0.03 * sr));
+const lenR = this._nextDistinctPrime(this._apBaseMsR[s] * 0.001 * sr, usedAp, Math.ceil(0.03 * sr));
+this._apLenL[s] = lenL;
+this._apLenR[s] = lenR;
+this._apBufL[s] = new Float64Array(lenL);
+this._apBufR[s] = new Float64Array(lenR);
+this._apIdxL[s] = 0;
+this._apIdxR[s] = 0;
+}
+const maxFdnSamples = Math.ceil((71.9 * 1.4 * 0.001 + 0.002) * sr) + 16;
+const fdnBufSize = this._nextPow2(maxFdnSamples);
+this._fdnSize = fdnBufSize;
+this._fdnMask = fdnBufSize - 1;
+for (let i = 0; i < 8; i++) {
+this._fdnBufs[i] = new Float64Array(fdnBufSize);
+const f = this._fdnLfoHz[i];
+this._fdnLfoInc[i] = (2.0 * Math.PI * f) / sr;
+this._fdnLfoPhase[i] = i * (Math.PI * 0.25);
+const ampSec = Math.min(0.00028, 0.000142 / (2.0 * Math.PI * f));
+this._fdnLfoAmp[i] = ampSec * sr;
+}
+this._fdnIdx = 0;
+}
+_recomputeParams(snap = false) {
+const preset = this._presets[this._mode] || this._presets.off;
+const sr = this.sampleRate;
+const rs = this._roomScale;
+if (this._mode === 'off' || preset.rt60Sec <= 0) {
+this._targetWetMix = 0.0;
+this._preDelaySamples = 0;
+this._erCrossFeed = 0.0;
+this._wetTrim = 0.0;
+this._width = 1.0;
+if (snap) {
+this._curWetMix = 0.0;
+this._curAbDry = this._abDry ? 1.0 : 0.0;
+this._curDryGain = 1.0;
+this._rampActive = false;
+this._rampGain = 1.0;
+if (this._tankEnergy < 1e-12) this._sleeping = true;
+}
+return;
+}
+this._sleeping = false;
+const dampDelta = this._hfDamping - preset.hfDampingDefault;
+const effLpHz = Math.max(1800.0, Math.min(sr * 0.45, Math.min(18000.0, preset.lpHz * Math.pow(0.55, dampDelta * 1.4))));
+this._sendLpCoeff = 1.0 - Math.exp((-2.0 * Math.PI * effLpHz) / sr);
+const pdMs = this._preDelayOverrideMs !== null ? this._preDelayOverrideMs : preset.preDelayMs;
+const maxPdMs = Math.max(0.0, (this._pdSize / sr) * 1000.0 - 54.0 * 1.4 - 4.0);
+const clampedPdMs = Math.max(0.0, Math.min(maxPdMs, pdMs));
+this._preDelaySamples = Math.max(0, Math.round(clampedPdMs * 0.001 * sr));
+const tbl = this._erTables[this._mode] || this._erTables.hall;
+this._erCrossFeed = preset.crossFeed;
+let sumSqEr = 0.0;
+for (let t = 0; t < 9; t++) {
+const gl = tbl.gainL[t];
+const gr = tbl.gainR[t];
+sumSqEr += gl * gl + gr * gr;
+}
+const erEnergyNorm = 1.0 / Math.sqrt(Math.max(1e-6, 0.5 * sumSqEr * (1.0 + preset.crossFeed * preset.crossFeed)));
+const maxErOff = this._pdSize - 4 - this._preDelaySamples;
+for (let t = 0; t < 9; t++) {
+const offL = Math.max(0, Math.min(maxErOff, Math.round(tbl.msL[t] * rs * 0.001 * sr)));
+const offR = Math.max(0, Math.min(maxErOff, Math.round(tbl.msR[t] * rs * 0.001 * sr)));
+this._erTapOffL[t] = this._preDelaySamples + offL;
+this._erTapOffR[t] = this._preDelaySamples + offR;
+this._erTapGainL[t] = tbl.gainL[t] * erEnergyNorm;
+this._erTapGainR[t] = tbl.gainR[t] * erEnergyNorm;
+const fcL = Math.max(1500.0, Math.min(sr * 0.44, effLpHz * (1.0 - preset.wallDamping * (0.20 + 0.055 * t))));
+const fcR = Math.max(1500.0, Math.min(sr * 0.44, effLpHz * (1.0 - preset.wallDamping * (0.22 + 0.055 * t))));
+this._erTapLpCoeff[t] = 1.0 - Math.exp((-2.0 * Math.PI * fcL) / sr);
+this._erTapLpCoeff[9 + t] = 1.0 - Math.exp((-2.0 * Math.PI * fcR) / sr);
+}
+const usedFdn = new Set();
+const maxFdnLen = this._fdnSize - Math.ceil(0.002 * sr) - 8;
+const t60Mid = Math.max(0.08, preset.rt60Sec * rs);
+const hfScale = Math.pow(0.55, dampDelta * 1.5);
+const t60Hf = Math.max(0.04, Math.min(t60Mid * 0.92, preset.hfRt60Sec * rs * hfScale));
+const t60Lf = Math.max(0.05, Math.min(t60Mid * 0.99, preset.lfRt60Sec * rs));
+const wMid = (2.0 * Math.PI * 1000.0) / sr;
+const wHf = (2.0 * Math.PI * Math.min(sr * 0.45, 6000.0)) / sr;
+const cosMid = Math.cos(wMid);
+const cosHf = Math.cos(wHf);
+const aLf = 1.0 - Math.exp((-2.0 * Math.PI * 160.0) / sr);
+let gMidSum = 0.0;
+for (let i = 0; i < 8; i++) {
+const targetLen = this._fdnBaseMs[i] * rs * 0.001 * sr;
+const L = this._nextDistinctPrime(targetLen, usedFdn, maxFdnLen);
+this._fdnLen[i] = L;
+const gMid = Math.pow(10.0, (-3.0 * L) / (t60Mid * sr));
+const gHf = Math.pow(10.0, (-3.0 * L) / (t60Hf * sr));
+const gLf = Math.pow(10.0, (-3.0 * L) / (t60Lf * sr));
+let r = Math.min(0.995, Math.max(0.05, gHf / Math.max(1e-6, gMid)));
+let B = (1.0 - r * r * cosHf) / Math.max(1e-9, 1.0 - r * r);
+let p = Math.max(0.0, Math.min(0.98, B - Math.sqrt(Math.max(0.0, B * B - 1.0))));
+let magMid = (1.0 - p) / Math.sqrt(Math.max(1e-12, 1.0 + p * p - 2.0 * p * cosMid));
+r = Math.min(0.995, Math.max(0.05, (gHf / Math.max(1e-6, gMid)) * magMid));
+B = (1.0 - r * r * cosHf) / Math.max(1e-9, 1.0 - r * r);
+p = Math.max(0.0, Math.min(0.98, B - Math.sqrt(Math.max(0.0, B * B - 1.0))));
+magMid = (1.0 - p) / Math.sqrt(Math.max(1e-12, 1.0 + p * p - 2.0 * p * cosMid));
+const kMid = Math.min(0.9992, gMid / Math.max(1e-6, magMid));
+this._fdnMidGain[i] = kMid;
+this._fdnHfPole[i] = p;
+this._fdnLfCoeff[i] = aLf;
+this._fdnLfRatio[i] = Math.max(0.1, Math.min(1.0, gLf / Math.max(1e-6, gMid)));
+gMidSum += gMid;
+}
+const meanGMid = gMidSum * 0.125;
+this._fdnInjScale = Math.sqrt(Math.max(1e-6, 1.0 - meanGMid * meanGMid));
+this._wetTrim = preset.wetTrim;
+this._erTrim = preset.erTrim;
+this._lateTrim = preset.lateTrim;
+this._width = this._widthOverride !== null ? this._widthOverride : preset.width;
+if (snap) {
+this._curWetMix = this._targetWetMix;
+this._curEarlyLate = this._targetEarlyLate;
+this._curAbDry = this._abDry ? 1.0 : 0.0;
+const effMix = this._curWetMix * (1.0 - this._curAbDry) * this._rampGain;
+this._curDryGain = Math.max(0.9120108393559098, 1.0 / Math.sqrt(1.0 + 0.45 * effMix * effMix));
+}
+}
+setMode(modeId, opts = null) {
+const prevMode = this._mode;
+const nextMode = this._normalizeMode(modeId);
+const o = opts && typeof opts === 'object' ? opts : null;
+this._mode = nextMode;
+const preset = this._presets[nextMode] || this._presets.off;
+if (nextMode === 'off') {
+this._targetWetMix = 0.0;
+} else {
+if (o && Number.isFinite(Number(o.mix))) {
+this._targetWetMix = Math.max(0.0, Math.min(1.0, Number(o.mix)));
+} else if (o && Number.isFinite(Number(o.wetMix))) {
+this._targetWetMix = Math.max(0.0, Math.min(1.0, Number(o.wetMix)));
+} else if (!(o && o.preserveMix === true)) {
+this._targetWetMix = preset.mixDefault;
+}
+if (o && (o.earlyLate !== undefined || o.earlyLateBalance !== undefined)) {
+const el = Number(o.earlyLate !== undefined ? o.earlyLate : o.earlyLateBalance);
+if (Number.isFinite(el)) this._targetEarlyLate = Math.max(0.0, Math.min(1.0, el));
+} else if (!(o && o.preserveParams === true)) {
+this._targetEarlyLate = preset.earlyLateDefault;
+}
+if (o && o.hfDamping !== undefined && Number.isFinite(Number(o.hfDamping))) {
+this._hfDamping = Math.max(0.0, Math.min(1.0, Number(o.hfDamping)));
+} else if (!(o && o.preserveParams === true)) {
+this._hfDamping = preset.hfDampingDefault;
+}
+if (o && o.preDelayMs !== undefined) {
+this._preDelayOverrideMs = o.preDelayMs === null ? null : Math.max(0.0, Math.min(160.0, Number(o.preDelayMs) || 0.0));
+} else if (!(o && o.preserveParams === true)) {
+this._preDelayOverrideMs = null;
+}
+if (o && (o.roomScale !== undefined || o.decayScale !== undefined)) {
+const rs = Number(o.roomScale !== undefined ? o.roomScale : o.decayScale);
+if (Number.isFinite(rs)) this._roomScale = Math.max(0.6, Math.min(1.4, rs));
+} else if (o && o.roomSize !== undefined && Number.isFinite(Number(o.roomSize))) {
+const norm = Math.max(0.0, Math.min(1.0, Number(o.roomSize)));
+this._roomScale = 0.6 + norm * 0.8;
+}
+if (o && (o.width !== undefined || o.stereoWidth !== undefined)) {
+const w = o.width !== undefined ? o.width : o.stereoWidth;
+this._widthOverride = w === null ? null : Math.max(0.0, Math.min(1.8, Number(w) || 1.0));
+}
+}
+const rampReq = Boolean(o && o.rampOnStart);
+if (prevMode === 'off' && nextMode !== 'off') {
+if (this._hasProcessed || rampReq || this._rampOnStart) {
+this.triggerActivationRamp();
+} else {
+this._rampActive = false;
+this._rampPos = this._rampLen;
+this._rampGain = 1.0;
+}
+}
+const shouldSnap = !this._hasProcessed && !rampReq && !this._rampOnStart;
+this._recomputeParams(shouldSnap);
+return this._mode;
+}
+setParams(params = null) {
+if (!params || typeof params !== 'object') return;
+if (params.mode !== undefined) {
+this.setMode(params.mode, params);
+return;
+}
+if (params.roomScale !== undefined && Number.isFinite(Number(params.roomScale))) {
+this._roomScale = Math.max(0.6, Math.min(1.4, Number(params.roomScale)));
+} else if (params.decayScale !== undefined && Number.isFinite(Number(params.decayScale))) {
+this._roomScale = Math.max(0.6, Math.min(1.4, Number(params.decayScale)));
+} else if (params.roomSize !== undefined && Number.isFinite(Number(params.roomSize))) {
+const norm = Math.max(0.0, Math.min(1.0, Number(params.roomSize)));
+this._roomScale = 0.6 + norm * 0.8;
+}
+if (params.preDelayMs !== undefined) {
+this._preDelayOverrideMs = (params.preDelayMs === null || params.preDelayMs === '')
+? null
+: Math.max(0.0, Math.min(160.0, Number(params.preDelayMs) || 0.0));
+}
+if (params.earlyLate !== undefined && Number.isFinite(Number(params.earlyLate))) {
+this._targetEarlyLate = Math.max(0.0, Math.min(1.0, Number(params.earlyLate)));
+} else if (params.earlyLateBalance !== undefined && Number.isFinite(Number(params.earlyLateBalance))) {
+this._targetEarlyLate = Math.max(0.0, Math.min(1.0, Number(params.earlyLateBalance)));
+}
+if (params.hfDamping !== undefined && Number.isFinite(Number(params.hfDamping))) {
+this._hfDamping = Math.max(0.0, Math.min(1.0, Number(params.hfDamping)));
+}
+if (params.mix !== undefined && Number.isFinite(Number(params.mix))) {
+this.setMix(params.mix);
+} else if (params.wetMix !== undefined && Number.isFinite(Number(params.wetMix))) {
+this.setMix(params.wetMix);
+}
+if (params.width !== undefined || params.stereoWidth !== undefined) {
+const w = params.width !== undefined ? params.width : params.stereoWidth;
+this._widthOverride = w === null ? null : Math.max(0.0, Math.min(1.8, Number(w) || 1.0));
+}
+if (params.abDry !== undefined) {
+this.setAbDry(params.abDry);
+}
+if (params.wetOnly !== undefined) {
+this.setWetOnly(params.wetOnly);
+}
+this._recomputeParams(!this._hasProcessed);
+}
+setMix(mix) {
+const n = Number(mix);
+const clamped = Math.max(0.0, Math.min(1.0, Number.isFinite(n) ? n : 0.0));
+this._targetWetMix = this._mode === 'off' ? 0.0 : clamped;
+if (!this._hasProcessed) {
+this._curWetMix = this._targetWetMix;
+const effMix = this._curWetMix * (1.0 - this._curAbDry) * this._rampGain;
+this._curDryGain = Math.max(0.9120108393559098, 1.0 / Math.sqrt(1.0 + 0.45 * effMix * effMix));
+}
+if (this._targetWetMix > 1e-7) this._sleeping = false;
+return this._targetWetMix;
+}
+setAbDry(flag, opts = null) {
+this._abDry = Boolean(flag);
+const snap = Boolean((opts && opts.snap) || !this._hasProcessed);
+if (snap) {
+this._curAbDry = this._abDry ? 1.0 : 0.0;
+}
+return this._abDry;
+}
+setWetOnly(flag) {
+this._wetOnly = Boolean(flag);
+return this._wetOnly;
+}
+setRoomSize(norm) {
+const n = Number(norm);
+const clamped = Math.max(0.0, Math.min(1.0, Number.isFinite(n) ? n : 0.5));
+this._roomScale = 0.6 + clamped * 0.8;
+this._recomputeParams(!this._hasProcessed);
+return this._roomScale;
+}
+triggerActivationRamp() {
+this._rampActive = true;
+this._rampPos = 0;
+this._rampGain = 0.0;
+this._sleeping = false;
+}
+_clearTankState() {
+this._hp2Z1L = 0.0; this._hp2Z2L = 0.0;
+this._hp2Z1R = 0.0; this._hp2Z2R = 0.0;
+this._hp1Z1L = 0.0; this._hp1Z1R = 0.0;
+this._sendLpL = 0.0; this._sendLpR = 0.0;
+this._pdBufL.fill(0);
+this._pdBufR.fill(0);
+this._pdIdx = 0;
+this._erTapLpState.fill(0);
+for (let s = 0; s < 4; s++) {
+this._apBufL[s].fill(0);
+this._apBufR[s].fill(0);
+this._apIdxL[s] = 0;
+this._apIdxR[s] = 0;
+}
+for (let i = 0; i < 8; i++) {
+this._fdnBufs[i].fill(0);
+this._fdnHfState[i] = 0.0;
+this._fdnLfState[i] = 0.0;
+this._fdnLfoPhase[i] = i * (Math.PI * 0.25);
+}
+this._fdnIdx = 0;
+this._tankEnergy = 0.0;
+}
+reset() {
+this._clearTankState();
+this._hasProcessed = false;
+this._rampActive = false;
+this._rampPos = this._rampLen;
+this._rampGain = 1.0;
+this._curWetMix = this._targetWetMix;
+this._curEarlyLate = this._targetEarlyLate;
+this._curAbDry = this._abDry ? 1.0 : 0.0;
+const effMix = this._curWetMix * (1.0 - this._curAbDry);
+this._curDryGain = Math.max(0.9120108393559098, 1.0 / Math.sqrt(1.0 + 0.45 * effMix * effMix));
+this._sleeping = this._mode === 'off' || this._targetWetMix < 1e-7;
+}
+_processBlockInternal(inL, inR, outL, outR, numFrames, forceWetOnly) {
+const n = numFrames === undefined ? (inL ? inL.length : 0) : (numFrames | 0);
+if (n <= 0) return;
+const wetOnly = forceWetOnly || this._wetOnly;
+const modeOff = this._mode === 'off';
+if (
+(modeOff || this._targetWetMix < 1e-7) &&
+!this._rampActive &&
+this._curWetMix < 1e-7 &&
+this._tankEnergy < 1e-12 &&
+(!wetOnly || modeOff)
+) {
+if (!this._sleeping) {
+this._clearTankState();
+this._sleeping = true;
+}
+if (wetOnly) {
+for (let i = 0; i < n; i++) {
+outL[i] = 0.0;
+outR[i] = 0.0;
+}
+} else {
+for (let i = 0; i < n; i++) {
+const dl = inL[i];
+const dr = inR[i];
+outL[i] = dl === dl ? dl : 0.0;
+outR[i] = dr === dr ? dr : 0.0;
+}
+}
+this._hasProcessed = true;
+return;
+}
+if (forceWetOnly && modeOff) {
+for (let i = 0; i < n; i++) {
+outL[i] = 0.0;
+outR[i] = 0.0;
+}
+this._hasProcessed = true;
+return;
+}
+this._sleeping = false;
+const smoothAlpha = this._smoothAlpha;
+const targetWetMix = this._targetWetMix;
+const targetEarlyLate = this._targetEarlyLate;
+const targetAbDry = this._abDry ? 1.0 : 0.0;
+let curWetMix = this._curWetMix;
+let curEarlyLate = this._curEarlyLate;
+let curAbDry = this._curAbDry;
+let rampActive = this._rampActive;
+let rampPos = this._rampPos;
+const rampLen = this._rampLen;
+let rampGain = this._rampGain;
+const hp2B0 = this._hp2B0, hp2B1 = this._hp2B1, hp2B2 = this._hp2B2;
+const hp2A1 = this._hp2A1, hp2A2 = this._hp2A2;
+const hp1B0 = this._hp1B0, hp1B1 = this._hp1B1, hp1A1 = this._hp1A1;
+const sendLpC = this._sendLpCoeff;
+let hp2Z1L = this._hp2Z1L, hp2Z2L = this._hp2Z2L;
+let hp2Z1R = this._hp2Z1R, hp2Z2R = this._hp2Z2R;
+let hp1Z1L = this._hp1Z1L, hp1Z1R = this._hp1Z1R;
+let sendLpL = this._sendLpL, sendLpR = this._sendLpR;
+const pdBufL = this._pdBufL;
+const pdBufR = this._pdBufR;
+const pdMask = this._pdMask;
+let pdIdx = this._pdIdx;
+const pdOff = this._preDelaySamples;
+const erOffL = this._erTapOffL;
+const erOffR = this._erTapOffR;
+const erGL = this._erTapGainL;
+const erGR = this._erTapGainR;
+const erLpC = this._erTapLpCoeff;
+const erLpS = this._erTapLpState;
+const crossFeed = this._erCrossFeed;
+const apL0 = this._apBufL[0], apL1 = this._apBufL[1], apL2 = this._apBufL[2], apL3 = this._apBufL[3];
+const apR0 = this._apBufR[0], apR1 = this._apBufR[1], apR2 = this._apBufR[2], apR3 = this._apBufR[3];
+const apLenL0 = this._apLenL[0], apLenL1 = this._apLenL[1], apLenL2 = this._apLenL[2], apLenL3 = this._apLenL[3];
+const apLenR0 = this._apLenR[0], apLenR1 = this._apLenR[1], apLenR2 = this._apLenR[2], apLenR3 = this._apLenR[3];
+let apIL0 = this._apIdxL[0], apIL1 = this._apIdxL[1], apIL2 = this._apIdxL[2], apIL3 = this._apIdxL[3];
+let apIR0 = this._apIdxR[0], apIR1 = this._apIdxR[1], apIR2 = this._apIdxR[2], apIR3 = this._apIdxR[3];
+const apG0 = 0.70, apG1 = 0.70, apG2 = 0.625, apG3 = 0.625;
+const fb0 = this._fdnBufs[0], fb1 = this._fdnBufs[1], fb2 = this._fdnBufs[2], fb3 = this._fdnBufs[3];
+const fb4 = this._fdnBufs[4], fb5 = this._fdnBufs[5], fb6 = this._fdnBufs[6], fb7 = this._fdnBufs[7];
+const fdnMask = this._fdnMask;
+let fdnIdx = this._fdnIdx;
+const fl0 = this._fdnLen[0], fl1 = this._fdnLen[1], fl2 = this._fdnLen[2], fl3 = this._fdnLen[3];
+const fl4 = this._fdnLen[4], fl5 = this._fdnLen[5], fl6 = this._fdnLen[6], fl7 = this._fdnLen[7];
+const gm0 = this._fdnMidGain[0], gm1 = this._fdnMidGain[1], gm2 = this._fdnMidGain[2], gm3 = this._fdnMidGain[3];
+const gm4 = this._fdnMidGain[4], gm5 = this._fdnMidGain[5], gm6 = this._fdnMidGain[6], gm7 = this._fdnMidGain[7];
+const hp0 = this._fdnHfPole[0], hp1 = this._fdnHfPole[1], hp2 = this._fdnHfPole[2], hp3 = this._fdnHfPole[3];
+const hp4 = this._fdnHfPole[4], hp5 = this._fdnHfPole[5], hp6 = this._fdnHfPole[6], hp7 = this._fdnHfPole[7];
+const hs = this._fdnHfState;
+let hs0 = hs[0], hs1 = hs[1], hs2 = hs[2], hs3 = hs[3], hs4 = hs[4], hs5 = hs[5], hs6 = hs[6], hs7 = hs[7];
+const lfc = this._fdnLfCoeff;
+const lfr = this._fdnLfRatio;
+const ls = this._fdnLfState;
+let ls0 = ls[0], ls1 = ls[1], ls2 = ls[2], ls3 = ls[3], ls4 = ls[4], ls5 = ls[5], ls6 = ls[6], ls7 = ls[7];
+const lc0 = lfc[0], lc1 = lfc[1], lc2 = lfc[2], lc3 = lfc[3], lc4 = lfc[4], lc5 = lfc[5], lc6 = lfc[6], lc7 = lfc[7];
+const lr0 = lfr[0], lr1 = lfr[1], lr2 = lfr[2], lr3 = lfr[3], lr4 = lfr[4], lr5 = lfr[5], lr6 = lfr[6], lr7 = lfr[7];
+const lp = this._fdnLfoPhase;
+let lp0 = lp[0], lp1 = lp[1], lp2 = lp[2], lp3 = lp[3], lp4 = lp[4], lp5 = lp[5], lp6 = lp[6], lp7 = lp[7];
+const li0 = this._fdnLfoInc[0], li1 = this._fdnLfoInc[1], li2 = this._fdnLfoInc[2], li3 = this._fdnLfoInc[3];
+const li4 = this._fdnLfoInc[4], li5 = this._fdnLfoInc[5], li6 = this._fdnLfoInc[6], li7 = this._fdnLfoInc[7];
+const la0 = this._fdnLfoAmp[0], la1 = this._fdnLfoAmp[1], la2 = this._fdnLfoAmp[2], la3 = this._fdnLfoAmp[3];
+const la4 = this._fdnLfoAmp[4], la5 = this._fdnLfoAmp[5], la6 = this._fdnLfoAmp[6], la7 = this._fdnLfoAmp[7];
+const injScale = this._fdnInjScale;
+const wetTrim = this._wetTrim;
+const erTrim = this._erTrim;
+const lateTrim = this._lateTrim;
+const width = this._width;
+const dryFloor = 0.9120108393559098;
+const invSqrt8 = 0.35355339059327373;
+const twoPi = 6.283185307179586;
+let blockEnergy = 0.0;
+for (let i = 0; i < n; i++) {
+const rawL = inL[i];
+const rawR = inR[i];
+const dryL = rawL === rawL && rawL !== Infinity && rawL !== -Infinity ? rawL : 0.0;
+const dryR = rawR === rawR && rawR !== Infinity && rawR !== -Infinity ? rawR : 0.0;
+curWetMix += smoothAlpha * (targetWetMix - curWetMix);
+curEarlyLate += smoothAlpha * (targetEarlyLate - curEarlyLate);
+curAbDry += smoothAlpha * (targetAbDry - curAbDry);
+if (rampActive) {
+rampPos++;
+if (rampPos >= rampLen) {
+rampPos = rampLen;
+rampActive = false;
+rampGain = 1.0;
+} else {
+rampGain = 0.5 * (1.0 - Math.cos(3.141592653589793 * (rampPos / rampLen)));
+}
+}
+const hL = hp2B0 * dryL + hp2Z1L;
+hp2Z1L = hp2B1 * dryL - hp2A1 * hL + hp2Z2L;
+hp2Z2L = hp2B2 * dryL - hp2A2 * hL;
+const sL = hp1B0 * hL + hp1Z1L;
+hp1Z1L = hp1B1 * hL - hp1A1 * sL;
+sendLpL += sendLpC * (sL - sendLpL);
+const hR = hp2B0 * dryR + hp2Z1R;
+hp2Z1R = hp2B1 * dryR - hp2A1 * hR + hp2Z2R;
+hp2Z2R = hp2B2 * dryR - hp2A2 * hR;
+const sR = hp1B0 * hR + hp1Z1R;
+hp1Z1R = hp1B1 * hR - hp1A1 * sR;
+sendLpR += sendLpC * (sR - sendLpR);
+pdBufL[pdIdx] = sendLpL;
+pdBufR[pdIdx] = sendLpR;
+const pdRead = (pdIdx - pdOff) & pdMask;
+const preL = pdBufL[pdRead];
+const preR = pdBufR[pdRead];
+let erL = 0.0;
+let erR = 0.0;
+for (let t = 0; t < 9; t++) {
+const xl = pdBufL[(pdIdx - erOffL[t]) & pdMask];
+const sl = erLpS[t] + erLpC[t] * (xl - erLpS[t]);
+erLpS[t] = sl;
+const vl = sl * erGL[t];
+erL += vl;
+erR -= vl * crossFeed;
+const xr = pdBufR[(pdIdx - erOffR[t]) & pdMask];
+const sr = erLpS[9 + t] + erLpC[9 + t] * (xr - erLpS[9 + t]);
+erLpS[9 + t] = sr;
+const vr = sr * erGR[t];
+erR += vr;
+erL += vr * crossFeed;
+}
+pdIdx = (pdIdx + 1) & pdMask;
+let dL = preL;
+let apD = apL0[apIL0]; let apV = dL - apG0 * apD; apL0[apIL0] = apV; dL = apD + apG0 * apV;
+if (++apIL0 >= apLenL0) apIL0 = 0;
+apD = apL1[apIL1]; apV = dL - apG1 * apD; apL1[apIL1] = apV; dL = apD + apG1 * apV;
+if (++apIL1 >= apLenL1) apIL1 = 0;
+apD = apL2[apIL2]; apV = dL - apG2 * apD; apL2[apIL2] = apV; dL = apD + apG2 * apV;
+if (++apIL2 >= apLenL2) apIL2 = 0;
+apD = apL3[apIL3]; apV = dL - apG3 * apD; apL3[apIL3] = apV; dL = apD + apG3 * apV;
+if (++apIL3 >= apLenL3) apIL3 = 0;
+let dR = preR;
+apD = apR0[apIR0]; apV = dR - apG0 * apD; apR0[apIR0] = apV; dR = apD + apG0 * apV;
+if (++apIR0 >= apLenR0) apIR0 = 0;
+apD = apR1[apIR1]; apV = dR - apG1 * apD; apR1[apIR1] = apV; dR = apD + apG1 * apV;
+if (++apIR1 >= apLenR1) apIR1 = 0;
+apD = apR2[apIR2]; apV = dR - apG2 * apD; apR2[apIR2] = apV; dR = apD + apG2 * apV;
+if (++apIR2 >= apLenR2) apIR2 = 0;
+apD = apR3[apIR3]; apV = dR - apG3 * apD; apR3[apIR3] = apV; dR = apD + apG3 * apV;
+if (++apIR3 >= apLenR3) apIR3 = 0;
+let rpos, ri, rf, xm1, x0, x1, x2, c1, c2, c3;
+rpos = fdnIdx - (fl0 + la0 * Math.sin(lp0)); ri = Math.floor(rpos); rf = rpos - ri;
+xm1 = fb0[(ri - 1) & fdnMask]; x0 = fb0[ri & fdnMask]; x1 = fb0[(ri + 1) & fdnMask]; x2 = fb0[(ri + 2) & fdnMask];
+c1 = 0.5 * (x1 - xm1); c2 = xm1 - 2.5 * x0 + 2.0 * x1 - 0.5 * x2; c3 = 0.5 * (x2 - xm1) + 1.5 * (x0 - x1);
+let y0 = ((c3 * rf + c2) * rf + c1) * rf + x0;
+lp0 += li0; if (lp0 >= twoPi) lp0 -= twoPi;
+rpos = fdnIdx - (fl1 + la1 * Math.sin(lp1)); ri = Math.floor(rpos); rf = rpos - ri;
+xm1 = fb1[(ri - 1) & fdnMask]; x0 = fb1[ri & fdnMask]; x1 = fb1[(ri + 1) & fdnMask]; x2 = fb1[(ri + 2) & fdnMask];
+c1 = 0.5 * (x1 - xm1); c2 = xm1 - 2.5 * x0 + 2.0 * x1 - 0.5 * x2; c3 = 0.5 * (x2 - xm1) + 1.5 * (x0 - x1);
+let y1 = ((c3 * rf + c2) * rf + c1) * rf + x0;
+lp1 += li1; if (lp1 >= twoPi) lp1 -= twoPi;
+rpos = fdnIdx - (fl2 + la2 * Math.sin(lp2)); ri = Math.floor(rpos); rf = rpos - ri;
+xm1 = fb2[(ri - 1) & fdnMask]; x0 = fb2[ri & fdnMask]; x1 = fb2[(ri + 1) & fdnMask]; x2 = fb2[(ri + 2) & fdnMask];
+c1 = 0.5 * (x1 - xm1); c2 = xm1 - 2.5 * x0 + 2.0 * x1 - 0.5 * x2; c3 = 0.5 * (x2 - xm1) + 1.5 * (x0 - x1);
+let y2 = ((c3 * rf + c2) * rf + c1) * rf + x0;
+lp2 += li2; if (lp2 >= twoPi) lp2 -= twoPi;
+rpos = fdnIdx - (fl3 + la3 * Math.sin(lp3)); ri = Math.floor(rpos); rf = rpos - ri;
+xm1 = fb3[(ri - 1) & fdnMask]; x0 = fb3[ri & fdnMask]; x1 = fb3[(ri + 1) & fdnMask]; x2 = fb3[(ri + 2) & fdnMask];
+c1 = 0.5 * (x1 - xm1); c2 = xm1 - 2.5 * x0 + 2.0 * x1 - 0.5 * x2; c3 = 0.5 * (x2 - xm1) + 1.5 * (x0 - x1);
+let y3 = ((c3 * rf + c2) * rf + c1) * rf + x0;
+lp3 += li3; if (lp3 >= twoPi) lp3 -= twoPi;
+rpos = fdnIdx - (fl4 + la4 * Math.sin(lp4)); ri = Math.floor(rpos); rf = rpos - ri;
+xm1 = fb4[(ri - 1) & fdnMask]; x0 = fb4[ri & fdnMask]; x1 = fb4[(ri + 1) & fdnMask]; x2 = fb4[(ri + 2) & fdnMask];
+c1 = 0.5 * (x1 - xm1); c2 = xm1 - 2.5 * x0 + 2.0 * x1 - 0.5 * x2; c3 = 0.5 * (x2 - xm1) + 1.5 * (x0 - x1);
+let y4 = ((c3 * rf + c2) * rf + c1) * rf + x0;
+lp4 += li4; if (lp4 >= twoPi) lp4 -= twoPi;
+rpos = fdnIdx - (fl5 + la5 * Math.sin(lp5)); ri = Math.floor(rpos); rf = rpos - ri;
+xm1 = fb5[(ri - 1) & fdnMask]; x0 = fb5[ri & fdnMask]; x1 = fb5[(ri + 1) & fdnMask]; x2 = fb5[(ri + 2) & fdnMask];
+c1 = 0.5 * (x1 - xm1); c2 = xm1 - 2.5 * x0 + 2.0 * x1 - 0.5 * x2; c3 = 0.5 * (x2 - xm1) + 1.5 * (x0 - x1);
+let y5 = ((c3 * rf + c2) * rf + c1) * rf + x0;
+lp5 += li5; if (lp5 >= twoPi) lp5 -= twoPi;
+rpos = fdnIdx - (fl6 + la6 * Math.sin(lp6)); ri = Math.floor(rpos); rf = rpos - ri;
+xm1 = fb6[(ri - 1) & fdnMask]; x0 = fb6[ri & fdnMask]; x1 = fb6[(ri + 1) & fdnMask]; x2 = fb6[(ri + 2) & fdnMask];
+c1 = 0.5 * (x1 - xm1); c2 = xm1 - 2.5 * x0 + 2.0 * x1 - 0.5 * x2; c3 = 0.5 * (x2 - xm1) + 1.5 * (x0 - x1);
+let y6 = ((c3 * rf + c2) * rf + c1) * rf + x0;
+lp6 += li6; if (lp6 >= twoPi) lp6 -= twoPi;
+rpos = fdnIdx - (fl7 + la7 * Math.sin(lp7)); ri = Math.floor(rpos); rf = rpos - ri;
+xm1 = fb7[(ri - 1) & fdnMask]; x0 = fb7[ri & fdnMask]; x1 = fb7[(ri + 1) & fdnMask]; x2 = fb7[(ri + 2) & fdnMask];
+c1 = 0.5 * (x1 - xm1); c2 = xm1 - 2.5 * x0 + 2.0 * x1 - 0.5 * x2; c3 = 0.5 * (x2 - xm1) + 1.5 * (x0 - x1);
+let y7 = ((c3 * rf + c2) * rf + c1) * rf + x0;
+lp7 += li7; if (lp7 >= twoPi) lp7 -= twoPi;
+const lateL = (y0 + y1 - y2 - y3 + y4 - y5 - y6 + y7) * invSqrt8;
+const lateR = (y0 - y1 + y2 - y3 - y4 + y5 - y6 + y7) * invSqrt8;
+const t0 = y0 + y1, t1 = y0 - y1, t2 = y2 + y3, t3 = y2 - y3;
+const t4 = y4 + y5, t5 = y4 - y5, t6 = y6 + y7, t7 = y6 - y7;
+const u0 = t0 + t2, u2 = t0 - t2, u1 = t1 + t3, u3 = t1 - t3;
+const u4 = t4 + t6, u6 = t4 - t6, u5 = t5 + t7, u7 = t5 - t7;
+const h0 = (u0 + u4) * invSqrt8, h4 = (u0 - u4) * invSqrt8;
+const h1 = (u1 + u5) * invSqrt8, h5 = (u1 - u5) * invSqrt8;
+const h2 = (u2 + u6) * invSqrt8, h6 = (u2 - u6) * invSqrt8;
+const h3 = (u3 + u7) * invSqrt8, h7 = (u3 - u7) * invSqrt8;
+const inLInj = dL * injScale;
+const inRInj = dR * injScale;
+hs0 = (1.0 - hp0) * h0 + hp0 * hs0;
+let f0 = gm0 * hs0; ls0 += lc0 * (f0 - ls0); f0 -= (1.0 - lr0) * ls0;
+fb0[fdnIdx] = f0 + inLInj;
+hs1 = (1.0 - hp1) * h1 + hp1 * hs1;
+let f1 = gm1 * hs1; ls1 += lc1 * (f1 - ls1); f1 -= (1.0 - lr1) * ls1;
+fb1[fdnIdx] = f1 + inRInj;
+hs2 = (1.0 - hp2) * h2 + hp2 * hs2;
+let f2 = gm2 * hs2; ls2 += lc2 * (f2 - ls2); f2 -= (1.0 - lr2) * ls2;
+fb2[fdnIdx] = f2 - inLInj;
+hs3 = (1.0 - hp3) * h3 + hp3 * hs3;
+let f3 = gm3 * hs3; ls3 += lc3 * (f3 - ls3); f3 -= (1.0 - lr3) * ls3;
+fb3[fdnIdx] = f3 - inRInj;
+hs4 = (1.0 - hp4) * h4 + hp4 * hs4;
+let f4 = gm4 * hs4; ls4 += lc4 * (f4 - ls4); f4 -= (1.0 - lr4) * ls4;
+fb4[fdnIdx] = f4 + inLInj;
+hs5 = (1.0 - hp5) * h5 + hp5 * hs5;
+let f5 = gm5 * hs5; ls5 += lc5 * (f5 - ls5); f5 -= (1.0 - lr5) * ls5;
+fb5[fdnIdx] = f5 + inRInj;
+hs6 = (1.0 - hp6) * h6 + hp6 * hs6;
+let f6 = gm6 * hs6; ls6 += lc6 * (f6 - ls6); f6 -= (1.0 - lr6) * ls6;
+fb6[fdnIdx] = f6 - inLInj;
+hs7 = (1.0 - hp7) * h7 + hp7 * hs7;
+let f7 = gm7 * hs7; ls7 += lc7 * (f7 - ls7); f7 -= (1.0 - lr7) * ls7;
+fb7[fdnIdx] = f7 - inRInj;
+fdnIdx = (fdnIdx + 1) & fdnMask;
+const gEr = Math.sqrt(curEarlyLate) * erTrim;
+const gLt = Math.sqrt(1.0 - curEarlyLate) * lateTrim;
+let wL = (erL * gEr + lateL * gLt) * wetTrim;
+let wR = (erR * gEr + lateR * gLt) * wetTrim;
+const mid = 0.5 * (wL + wR);
+const side = 0.5 * (wL - wR) * width;
+wL = mid + side;
+wR = mid - side;
+const e = wL * wL + wR * wR + y0 * y0 + y1 * y1;
+if (e > blockEnergy) blockEnergy = e;
+if (forceWetOnly) {
+outL[i] = wL;
+outR[i] = wR;
+} else if (wetOnly) {
+const effWet = curWetMix * (1.0 - curAbDry) * rampGain;
+outL[i] = wL * effWet;
+outR[i] = wR * effWet;
+} else {
+const effWet = curWetMix * (1.0 - curAbDry) * rampGain;
+const gDry = effWet <= 1e-8 ? 1.0 : Math.max(dryFloor, 1.0 / Math.sqrt(1.0 + 0.45 * effWet * effWet));
+outL[i] = dryL * gDry + wL * effWet;
+outR[i] = dryR * gDry + wR * effWet;
+}
+}
+if (Math.abs(hp2Z1L) < 1e-24) hp2Z1L = 0.0;
+if (Math.abs(hp2Z2L) < 1e-24) hp2Z2L = 0.0;
+if (Math.abs(hp2Z1R) < 1e-24) hp2Z1R = 0.0;
+if (Math.abs(hp2Z2R) < 1e-24) hp2Z2R = 0.0;
+if (Math.abs(hp1Z1L) < 1e-24) hp1Z1L = 0.0;
+if (Math.abs(hp1Z1R) < 1e-24) hp1Z1R = 0.0;
+if (Math.abs(sendLpL) < 1e-24) sendLpL = 0.0;
+if (Math.abs(sendLpR) < 1e-24) sendLpR = 0.0;
+for (let t = 0; t < 18; t++) {
+if (Math.abs(erLpS[t]) < 1e-24) erLpS[t] = 0.0;
+}
+if (Math.abs(hs0) < 1e-24) hs0 = 0.0; if (Math.abs(hs1) < 1e-24) hs1 = 0.0;
+if (Math.abs(hs2) < 1e-24) hs2 = 0.0; if (Math.abs(hs3) < 1e-24) hs3 = 0.0;
+if (Math.abs(hs4) < 1e-24) hs4 = 0.0; if (Math.abs(hs5) < 1e-24) hs5 = 0.0;
+if (Math.abs(hs6) < 1e-24) hs6 = 0.0; if (Math.abs(hs7) < 1e-24) hs7 = 0.0;
+if (Math.abs(ls0) < 1e-24) ls0 = 0.0; if (Math.abs(ls1) < 1e-24) ls1 = 0.0;
+if (Math.abs(ls2) < 1e-24) ls2 = 0.0; if (Math.abs(ls3) < 1e-24) ls3 = 0.0;
+if (Math.abs(ls4) < 1e-24) ls4 = 0.0; if (Math.abs(ls5) < 1e-24) ls5 = 0.0;
+if (Math.abs(ls6) < 1e-24) ls6 = 0.0; if (Math.abs(ls7) < 1e-24) ls7 = 0.0;
+this._hp2Z1L = hp2Z1L; this._hp2Z2L = hp2Z2L;
+this._hp2Z1R = hp2Z1R; this._hp2Z2R = hp2Z2R;
+this._hp1Z1L = hp1Z1L; this._hp1Z1R = hp1Z1R;
+this._sendLpL = sendLpL; this._sendLpR = sendLpR;
+this._pdIdx = pdIdx;
+this._apIdxL[0] = apIL0; this._apIdxL[1] = apIL1; this._apIdxL[2] = apIL2; this._apIdxL[3] = apIL3;
+this._apIdxR[0] = apIR0; this._apIdxR[1] = apIR1; this._apIdxR[2] = apIR2; this._apIdxR[3] = apIR3;
+this._fdnIdx = fdnIdx;
+hs[0] = hs0; hs[1] = hs1; hs[2] = hs2; hs[3] = hs3; hs[4] = hs4; hs[5] = hs5; hs[6] = hs6; hs[7] = hs7;
+ls[0] = ls0; ls[1] = ls1; ls[2] = ls2; ls[3] = ls3; ls[4] = ls4; ls[5] = ls5; ls[6] = ls6; ls[7] = ls7;
+lp[0] = lp0; lp[1] = lp1; lp[2] = lp2; lp[3] = lp3; lp[4] = lp4; lp[5] = lp5; lp[6] = lp6; lp[7] = lp7;
+this._curWetMix = curWetMix;
+this._curEarlyLate = curEarlyLate;
+this._curAbDry = curAbDry;
+this._rampActive = rampActive;
+this._rampPos = rampPos;
+this._rampGain = rampGain;
+this._tankEnergy = blockEnergy;
+this._hasProcessed = true;
+}
+processStereo(inL, inR, outL, outR, numFrames) {
+this._processBlockInternal(inL, inR, outL, outR, numFrames, false);
+}
+processWetOnly(inL, inR, outL, outR, numFrames) {
+this._processBlockInternal(inL, inR, outL, outR, numFrames, true);
+}
+}
+const ACOUSTIC_REVERB_WORKLET_SOURCE = `
+${AcousticReverbKernel.toString()}
+
+class AcousticReverbWorkletProcessor extends AudioWorkletProcessor {
+  constructor(options) {
+    super();
+    const opts = (options && options.processorOptions) || {};
+    const sr = typeof sampleRate === 'number' ? sampleRate : 48000;
+    this.kernel = new AcousticReverbKernel(sr, opts.initialState || null);
+    this._zeroBuf = new Float32Array(128);
+    if (opts.initialState) {
+      this._applyMessage(opts.initialState);
+    }
+    this.port.onmessage = (e) => {
+      if (e && e.data) this._applyMessage(e.data);
+    };
+  }
+
+  _applyMessage(msg) {
+    const k = this.kernel;
+    if (msg.type === 'reset') {
+      k.reset();
+      return;
+    }
+    if (msg.type === 'triggerActivationRamp') {
+      k.triggerActivationRamp();
+      return;
+    }
+    if (msg.mode !== undefined) {
+      k.setMode(msg.mode, msg);
+    } else if (
+      msg.roomScale !== undefined ||
+      msg.decayScale !== undefined ||
+      msg.roomSize !== undefined ||
+      msg.preDelayMs !== undefined ||
+      msg.earlyLate !== undefined ||
+      msg.earlyLateBalance !== undefined ||
+      msg.hfDamping !== undefined ||
+      msg.width !== undefined ||
+      msg.stereoWidth !== undefined
+    ) {
+      k.setParams(msg);
+    }
+    if (msg.mix !== undefined) k.setMix(msg.mix);
+    else if (msg.wetMix !== undefined) k.setMix(msg.wetMix);
+    if (typeof msg.abDry === 'boolean') k.setAbDry(msg.abDry);
+    if (typeof msg.wetOnly === 'boolean') k.setWetOnly(msg.wetOnly);
+  }
+
+  process(inputs, outputs) {
+    const output = outputs[0];
+    if (!output || output.length === 0) return true;
+    const outL = output[0];
+    const outR = output.length > 1 ? output[1] : outL;
+    const n = outL.length;
+    const input = inputs[0];
+    if (!input || input.length === 0 || !input[0]) {
+      const z = n === 128 ? this._zeroBuf : (this._zeroBuf = new Float32Array(n));
+      this.kernel.processStereo(z, z, outL, outR, n);
+      return true;
+    }
+    const inL = input[0];
+    const inR = input.length > 1 ? input[1] : inL;
+    this.kernel.processStereo(inL, inR, outL, outR, n);
+    return true;
+  }
+}
+
+registerProcessor('${ACOUSTIC_REVERB_WORKLET_NAME}', AcousticReverbWorkletProcessor);
+`;
+function createAcousticReverbWorkletBlobUrl() {
+if (typeof Blob === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+return '';
+}
+const blob = new Blob([ACOUSTIC_REVERB_WORKLET_SOURCE], { type: 'application/javascript' });
+return URL.createObjectURL(blob);
+}
+
+return { ACOUSTIC_REVERB_WORKLET_NAME, ACOUSTIC_REVERB_PRESETS, ACOUSTIC_REVERB_WORKLET_SOURCE, AcousticReverbKernel, createAcousticReverbWorkletBlobUrl };
+})();
 __mods["mastering-dsp-worklet.js"]=(function(){
 const ISO_GRAPHIC_FREQS = Object.freeze([
 31.25, 62.5, 125, 250, 500, 1000, 2000, 4000, 8000, 16000,
@@ -61740,17 +62896,19 @@ this.roomEqPreampLin = 1.0;
 this.roomEqProfileActive = false;
 this.roomEqBypass = false;
 this.dbfbEnabled = false;
-this.dbfbFreq = 62;
-this.dbfbAmount = 0.75;
+this.dbfbFreq = 56;
+this.dbfbAmount = 1.0;
 this.dbfbShelfCoeffs = new Float64Array(5);
 this.dbfbShelfState = new Float64Array(4);
 this.dbfbLpCoeffs = new Float64Array(5);
-this.dbfbLpState = new Float64Array(4);
+this.dbfbLpState = new Float64Array(2);
+this.dbfbMs1 = 0;
+this.dbfbMs2 = 0;
+this.dbfbMs3 = 0;
+this.dbfbDetSeeded = false;
 this.dbfbRmsEnv = 0;
-this.dbfbDcXL = 0;
-this.dbfbDcYL = 0;
-this.dbfbDcXR = 0;
-this.dbfbDcYR = 0;
+this.dbfbGainDb = 0;
+this.dbfbShelfActive = 0;
 this.dbfbCtrlCount = 0;
 this.dseeEnabled = false;
 this.dseeCoeffs = new Float64Array(5);
@@ -61817,7 +62975,7 @@ this.dqVal = new Float64Array(cap);
 }
 this.widthCoeff = 1 - Math.exp(-1 / (sr * 0.008));
 this.abStep = 1 / Math.max(16, Math.round(sr * 0.010));
-this.dbfbRmsCoeff = 1 - Math.exp(-1 / (sr * 0.080));
+this.dbfbMsCoeff = 1 - Math.exp(-1 / (sr * 0.220));
 this.xfLpCoeff = 1 - Math.exp((-2 * Math.PI * 700) / sr);
 this.limAttCoeff = 1 - Math.exp(-5.0 / this.lookaheadSamples);
 this.limFastRelCoeff = 1 - Math.exp(-1 / (sr * 0.045));
@@ -61871,10 +63029,15 @@ this.hL0 = 0; this.hL1 = 0; this.hL2 = 0; this.hL3 = 0;
 this.hR0 = 0; this.hR1 = 0; this.hR2 = 0; this.hR3 = 0;
 this.osL0 = 0; this.osL1 = 0; this.osL2 = 0; this.osL3 = 0; this.osL4 = 0; this.osL5 = 0;
 this.osR0 = 0; this.osR1 = 0; this.osR2 = 0; this.osR3 = 0; this.osR4 = 0; this.osR5 = 0;
+this.dbfbMs1 = 0;
+this.dbfbMs2 = 0;
+this.dbfbMs3 = 0;
+this.dbfbDetSeeded = false;
 this.dbfbRmsEnv = 0;
-this.dbfbDcXL = 0; this.dbfbDcYL = 0;
-this.dbfbDcXR = 0; this.dbfbDcYR = 0;
+this.dbfbGainDb = 0;
+this.dbfbShelfActive = 0;
 this.dbfbCtrlCount = 0;
+this._updateDbfbCoeffs(true);
 this.limGain = 1.0;
 this.limSlowGain = 1.0;
 this.lastGainReductionDb = 0.0;
@@ -62070,8 +63233,8 @@ this._recomputeCalBand(i);
 for (let i = 0; i < 12; i++) {
 this._recomputeRoomEqBand(i);
 }
-this._updateDbfbCoeffs();
-this._writeRbjCoeffs(this.dbfbLpCoeffs, 0, 'lowpass', 110, 0.707, 0);
+this._updateDbfbCoeffs(true);
+this._writeRbjCoeffs(this.dbfbLpCoeffs, 0, 'lowpass', 130, 0.707, 0);
 this._writeRbjCoeffs(this.dseeCoeffs, 0, 'highshelf', 10500, 0.707, 3.8);
 this._recomputeCrossfeedCoeffs();
 }
@@ -62131,10 +63294,63 @@ const g = this.calGains[idx];
 this.calActive[idx] = (idx < this.calBandCount && Math.abs(g) > 1e-4) ? 1 : 0;
 this._writeRbjCoeffs(this.calCoeffs, idx * 5, this.calTypes[idx], this.calFreqs[idx], this.calQs[idx], g);
 }
-_updateDbfbCoeffs() {
-const comp = Math.max(0.45, Math.min(1.0, 1.0 - Math.max(0, this.dbfbRmsEnv - 0.14) * 1.15));
-const gainDb = this.dbfbEnabled ? (6.4 * this.dbfbAmount * comp) : 0;
-this._writeRbjCoeffs(this.dbfbShelfCoeffs, 0, 'lowshelf', this.dbfbFreq, 0.78, gainDb);
+_computeDbfbTargetGainDb() {
+if (!this.dbfbEnabled || this.dbfbAmount <= 1e-4) return 0.0;
+const rms = this.dbfbRmsEnv;
+const lo = 0.1778279410038923;
+const hi = 0.5011872336272722;
+let comp = 1.0;
+if (rms >= hi) {
+comp = 0.0;
+} else if (rms > lo) {
+const u = (rms - lo) / (hi - lo);
+comp = 0.5 * (1.0 + Math.cos(Math.PI * u));
+}
+return 6.0 * this.dbfbAmount * comp;
+}
+_writePoleAnchoredLowShelf(out, offset, freqHz, qVal, gainDb) {
+const sr = this.sampleRate;
+const fc = Math.max(10, Math.min(sr * 0.45, Number(freqHz) || 56));
+const Q = Math.max(0.15, Math.min(18.0, Number(qVal) || 0.76));
+const db = Number.isFinite(gainDb) ? gainDb : 0;
+if (Math.abs(db) < 1e-4) {
+out[offset] = 1;
+out[offset + 1] = 0;
+out[offset + 2] = 0;
+out[offset + 3] = 0;
+out[offset + 4] = 0;
+return;
+}
+const K = Math.tan((Math.PI * fc) / sr);
+const K2 = K * K;
+const G = Math.pow(10, db / 20);
+const invQ = 1 / Q;
+const sqrtGOverQ = Math.sqrt(G) * invQ;
+const b0 = 1 + sqrtGOverQ * K + G * K2;
+const b1 = 2 * (G * K2 - 1);
+const b2 = 1 - sqrtGOverQ * K + G * K2;
+const a0 = 1 + invQ * K + K2;
+const a1 = 2 * (K2 - 1);
+const a2 = 1 - invQ * K + K2;
+const invA0 = 1 / a0;
+out[offset] = b0 * invA0;
+out[offset + 1] = b1 * invA0;
+out[offset + 2] = b2 * invA0;
+out[offset + 3] = a1 * invA0;
+out[offset + 4] = a2 * invA0;
+}
+_updateDbfbCoeffs(force = false) {
+const targetDb = this._computeDbfbTargetGainDb();
+if (force || Math.abs(targetDb - this.dbfbGainDb) > 0.0005 || (targetDb === 0 && this.dbfbGainDb !== 0)) {
+this.dbfbGainDb = targetDb;
+const wasActive = this.dbfbShelfActive;
+const isActive = Math.abs(targetDb) > 1e-4 ? 1 : 0;
+this.dbfbShelfActive = isActive;
+if (!isActive && wasActive) {
+this.dbfbShelfState.fill(0);
+}
+this._writePoleAnchoredLowShelf(this.dbfbShelfCoeffs, 0, this.dbfbFreq, 0.76, targetDb);
+}
 }
 setGraphicEqBand(idx, db) {
 if (idx < 0 || idx >= 10) return 0;
@@ -62466,7 +63682,7 @@ this.dbfbFreq = Math.max(35, Math.min(160, v));
 this.dbfbAmount = Math.max(0, Math.min(1, v));
 }
 }
-this._updateDbfbCoeffs();
+this._updateDbfbCoeffs(true);
 return this.dbfbEnabled;
 }
 setDbfbParams({ enabled, freq, amount } = {}) {
@@ -62477,7 +63693,7 @@ this.dbfbFreq = Math.max(35, Math.min(160, Number(freq)));
 if (amount !== undefined && Number.isFinite(Number(amount))) {
 this.dbfbAmount = Math.max(0, Math.min(1, Number(amount)));
 }
-this._updateDbfbCoeffs();
+this._updateDbfbCoeffs(true);
 return { enabled: this.dbfbEnabled, freq: this.dbfbFreq, amount: this.dbfbAmount };
 }
 setDsee(enabled) {
@@ -62651,7 +63867,7 @@ const limFastRel = this.limFastRelCoeff;
 const limSlowRel = this.limSlowRelCoeff;
 const limSlowTrack = this.limSlowTrackCoeff;
 const ceil = this.userCeilingLinear;
-const knee = ceil * 0.92;
+const knee = ceil >= 0.97 ? 0.9441 : ceil * 0.955;
 const span = ceil - knee;
 const widthCoeff = this.widthCoeff;
 const targetWidth = this.targetWidth;
@@ -62665,11 +63881,12 @@ const doCal = this.calProfileActive && !this.calBypass;
 const doRoomEq = this.roomEqProfileActive && !this.roomEqBypass;
 const doDbfb = this.dbfbEnabled && this.dbfbAmount > 1e-4;
 const doDsee = this.dseeEnabled;
-const dbfbAmt = this.dbfbAmount;
-const dbfbRmsCoeff = this.dbfbRmsCoeff;
+const dbfbMsCoeff = this.dbfbMsCoeff;
+let dbfbMs1 = this.dbfbMs1;
+let dbfbMs2 = this.dbfbMs2;
+let dbfbMs3 = this.dbfbMs3;
+let dbfbDetSeeded = this.dbfbDetSeeded;
 let dbfbRmsEnv = this.dbfbRmsEnv;
-let dbfbDcXL = this.dbfbDcXL, dbfbDcYL = this.dbfbDcYL;
-let dbfbDcXR = this.dbfbDcXR, dbfbDcYR = this.dbfbDcYR;
 let dbfbCtrlCount = this.dbfbCtrlCount;
 const doCrossfeed = this.crossfeedMode !== 'off' && this.xfGainCross > 1e-6;
 const xfBufL = this.xfBufL;
@@ -62846,13 +64063,32 @@ r = yR;
 }
 }
 if (doDbfb) {
-const monoAbs = 0.5 * (Math.abs(l) + Math.abs(r));
-dbfbRmsEnv += (monoAbs - dbfbRmsEnv) * dbfbRmsCoeff;
-if ((++dbfbCtrlCount & 31) === 0) {
-this.dbfbRmsEnv = dbfbRmsEnv;
-this._updateDbfbCoeffs();
+const mono = 0.5 * (l + r);
+const lb0 = dbfbLC[0], lb1 = dbfbLC[1], lb2 = dbfbLC[2], la1 = dbfbLC[3], la2 = dbfbLC[4];
+let lz1 = dbfbLS[0], lz2 = dbfbLS[1];
+const bDet = lb0 * mono + lz1;
+lz1 = lb1 * mono - la1 * bDet + lz2;
+lz2 = lb2 * mono - la2 * bDet;
+dbfbLS[0] = lz1;
+dbfbLS[1] = lz2;
+const sq = bDet * bDet;
+if (!dbfbDetSeeded && sq > 1e-12) {
+const seed = 2.0 * sq;
+dbfbMs1 = seed;
+dbfbMs2 = seed;
+dbfbMs3 = seed;
+dbfbDetSeeded = true;
+} else {
+dbfbMs1 += (sq - dbfbMs1) * dbfbMsCoeff;
+dbfbMs2 += (dbfbMs1 - dbfbMs2) * dbfbMsCoeff;
+dbfbMs3 += (dbfbMs2 - dbfbMs3) * dbfbMsCoeff;
 }
-{
+if ((++dbfbCtrlCount & 31) === 0) {
+dbfbRmsEnv = dbfbMs3 > 0 ? Math.sqrt(dbfbMs3) : 0;
+this.dbfbRmsEnv = dbfbRmsEnv;
+this._updateDbfbCoeffs(false);
+}
+if (this.dbfbShelfActive) {
 const b0 = dbfbSC[0], b1 = dbfbSC[1], b2 = dbfbSC[2], a1 = dbfbSC[3], a2 = dbfbSC[4];
 let z1L = dbfbSS[0], z2L = dbfbSS[1];
 const yL = b0 * l + z1L;
@@ -62866,31 +64102,6 @@ z2R = b2 * r - a2 * yR;
 dbfbSS[2] = z1R; dbfbSS[3] = z2R;
 l = yL;
 r = yR;
-}
-{
-const b0 = dbfbLC[0], b1 = dbfbLC[1], b2 = dbfbLC[2], a1 = dbfbLC[3], a2 = dbfbLC[4];
-let z1L = dbfbLS[0], z2L = dbfbLS[1];
-const subL = b0 * l + z1L;
-z1L = b1 * l - a1 * subL + z2L;
-z2L = b2 * l - a2 * subL;
-dbfbLS[0] = z1L; dbfbLS[1] = z2L;
-let z1R = dbfbLS[2], z2R = dbfbLS[3];
-const subR = b0 * r + z1R;
-z1R = b1 * r - a1 * subR + z2R;
-z2R = b2 * r - a2 * subR;
-dbfbLS[2] = z1R; dbfbLS[3] = z2R;
-const drive = 1.0 + dbfbAmt * 1.5;
-const levelScale = Math.min(1.0, dbfbRmsEnv * 2.5);
-const bias = 0.14 * dbfbAmt * levelScale;
-const biasOffset = Math.tanh(bias * drive);
-const satL = (Math.tanh((subL + bias) * drive) - biasOffset) * (0.24 * dbfbAmt);
-const satR = (Math.tanh((subR + bias) * drive) - biasOffset) * (0.24 * dbfbAmt);
-const dL = satL - dbfbDcXL + 0.996 * dbfbDcYL;
-dbfbDcXL = satL; dbfbDcYL = dL;
-const dR = satR - dbfbDcXR + 0.996 * dbfbDcYR;
-dbfbDcXR = satR; dbfbDcYR = dR;
-l += dL;
-r += dR;
 }
 }
 if (doDsee) {
@@ -62992,19 +64203,18 @@ let outWL = delL * limGain;
 let outWR = delR * limGain;
 osL0 = osL1; osL1 = osL2; osL2 = osL3; osL3 = osL4; osL4 = osL5; osL5 = outWL;
 osR0 = osR1; osR1 = osR2; osR2 = osR3; osR3 = osR4; osR4 = osR5; osR5 = outWR;
-const midOsL = 0.5859375 * (osL2 + osL3) - 0.09765625 * (osL1 + osL4) + 0.01171875 * (osL0 + osL5);
 const axL = Math.abs(outWL);
-const amL = Math.abs(midOsL);
-if (axL > knee || amL > knee) {
-let clipCur = outWL;
+const axR = Math.abs(outWR);
+if (axL > knee || axR > knee) {
 if (axL > knee) {
+const midOsL = 0.5859375 * (osL2 + osL3) - 0.09765625 * (osL1 + osL4) + 0.01171875 * (osL0 + osL5);
+const amL = Math.abs(midOsL);
 const y = knee + span * Math.tanh((axL - knee) / span);
-clipCur = outWL >= 0 ? (y > ceil ? ceil : y) : (y > ceil ? -ceil : -y);
-}
+const clipCur = outWL >= 0 ? (y > ceil ? ceil : y) : (y > ceil ? -ceil : -y);
 let clipMid = midOsL;
 if (amL > knee) {
-const y = knee + span * Math.tanh((amL - knee) / span);
-clipMid = midOsL >= 0 ? (y > ceil ? ceil : y) : (y > ceil ? -ceil : -y);
+const ym = knee + span * Math.tanh((amL - knee) / span);
+clipMid = midOsL >= 0 ? (ym > ceil ? ceil : ym) : (ym > ceil ? -ceil : -ym);
 }
 const resCur = outWL - clipCur;
 const resMid = midOsL - clipMid;
@@ -63017,19 +64227,15 @@ outWL = clipCur;
 if (outWL > ceil) outWL = ceil;
 else if (outWL < -ceil) outWL = -ceil;
 }
-const midOsR = 0.5859375 * (osR2 + osR3) - 0.09765625 * (osR1 + osR4) + 0.01171875 * (osR0 + osR5);
-const axR = Math.abs(outWR);
-const amR = Math.abs(midOsR);
-if (axR > knee || amR > knee) {
-let clipCur = outWR;
 if (axR > knee) {
+const midOsR = 0.5859375 * (osR2 + osR3) - 0.09765625 * (osR1 + osR4) + 0.01171875 * (osR0 + osR5);
+const amR = Math.abs(midOsR);
 const y = knee + span * Math.tanh((axR - knee) / span);
-clipCur = outWR >= 0 ? (y > ceil ? ceil : y) : (y > ceil ? -ceil : -y);
-}
+const clipCur = outWR >= 0 ? (y > ceil ? ceil : y) : (y > ceil ? -ceil : -y);
 let clipMid = midOsR;
 if (amR > knee) {
-const y = knee + span * Math.tanh((amR - knee) / span);
-clipMid = midOsR >= 0 ? (y > ceil ? ceil : y) : (y > ceil ? -ceil : -y);
+const ym = knee + span * Math.tanh((amR - knee) / span);
+clipMid = midOsR >= 0 ? (ym > ceil ? ceil : ym) : (ym > ceil ? -ceil : -ym);
 }
 const resCur = outWR - clipCur;
 const resMid = midOsR - clipMid;
@@ -63041,6 +64247,7 @@ outWR = clipCur;
 }
 if (outWR > ceil) outWR = ceil;
 else if (outWR < -ceil) outWR = -ceil;
+}
 }
 if (!Number.isFinite(outWL)) outWL = 0;
 if (!Number.isFinite(outWR)) outWR = 0;
@@ -63081,12 +64288,14 @@ for (let i = 0; i < 40; i++) if (Math.abs(calS[i]) < 1e-24) calS[i] = 0;
 for (let i = 0; i < 48; i++) if (Math.abs(roomS[i]) < 1e-24) roomS[i] = 0;
 for (let i = 0; i < 4; i++) {
 if (Math.abs(dbfbSS[i]) < 1e-24) dbfbSS[i] = 0;
-if (Math.abs(dbfbLS[i]) < 1e-24) dbfbLS[i] = 0;
 if (Math.abs(dseeS[i]) < 1e-24) dseeS[i] = 0;
 if (Math.abs(xfShelfS[i]) < 1e-24) xfShelfS[i] = 0;
 }
-if (Math.abs(dbfbDcYL) < 1e-24) dbfbDcYL = 0;
-if (Math.abs(dbfbDcYR) < 1e-24) dbfbDcYR = 0;
+if (Math.abs(dbfbLS[0]) < 1e-24) dbfbLS[0] = 0;
+if (Math.abs(dbfbLS[1]) < 1e-24) dbfbLS[1] = 0;
+if (dbfbMs1 < 1e-30) dbfbMs1 = 0;
+if (dbfbMs2 < 1e-30) dbfbMs2 = 0;
+if (dbfbMs3 < 1e-30) dbfbMs3 = 0;
 if (dbfbRmsEnv < 1e-24) dbfbRmsEnv = 0;
 if (Math.abs(xfLpDirectL) < 1e-24) xfLpDirectL = 0;
 if (Math.abs(xfLpDirectR) < 1e-24) xfLpDirectR = 0;
@@ -63105,9 +64314,11 @@ this.limGain = limGain;
 this.limSlowGain = limSlowGain;
 this.curWidth = curWidth;
 this.abMix = abMix;
+this.dbfbMs1 = dbfbMs1;
+this.dbfbMs2 = dbfbMs2;
+this.dbfbMs3 = dbfbMs3;
+this.dbfbDetSeeded = dbfbDetSeeded;
 this.dbfbRmsEnv = dbfbRmsEnv;
-this.dbfbDcXL = dbfbDcXL; this.dbfbDcYL = dbfbDcYL;
-this.dbfbDcXR = dbfbDcXR; this.dbfbDcYR = dbfbDcYR;
 this.dbfbCtrlCount = dbfbCtrlCount;
 this.xfIdx = xfIdx;
 this.xfLpDirectL = xfLpDirectL;
@@ -64019,6 +65230,13 @@ return { MAX_ROOM_EQ_BANDS, SinkCalibrationMapper, computeDecrampedBiquadCoeffs,
 __mods["inline-dsp-engine.js"]=(function(){
 const { evaluateAutoEqMagnitudeDb } = __mods["autoeq-parser.js"];
 const {
+AcousticReverbKernel,
+ACOUSTIC_REVERB_PRESETS,
+ACOUSTIC_REVERB_WORKLET_NAME,
+ACOUSTIC_REVERB_WORKLET_SOURCE,
+createAcousticReverbWorkletBlobUrl,
+} = __mods["acoustic-reverb-worklet.js"];
+const {
 MasteringDspKernel,
 ISO_GRAPHIC_FREQS,
 PARAMETRIC_DEFAULT_BANDS,
@@ -64045,21 +65263,13 @@ const SAFETY_CEILING_LINEAR = 0.96605;
 const MAX_IR_DURATION_SEC = 4.2;
 const SOUNDFIELD_PRESETS = Object.freeze([
 Object.freeze({
-id: 'direct',
 canonicalId: 'off',
 code: 0,
 name: 'Direct / Bypass',
 shortLabel: 'DIRECT',
 desc: 'Bit-clean uncolored dry studio reference',
-rt60Sec: 0,
-preDelayMs: 0,
-lpHz: 20000,
-hpHz: 20,
-width: 1.0,
-mixDefault: 0,
-earlyLateDefault: 0.5,
-hfDampingDefault: 0.0,
-sec: 0,
+...ACOUSTIC_REVERB_PRESETS.off,
+id: 'direct',
 room: null,
 }),
 Object.freeze({
@@ -64068,17 +65278,9 @@ canonicalId: 'hall',
 code: 1,
 name: 'Concert Hall',
 shortLabel: 'HALL',
-desc: 'Shoebox/fan symphony hall, wide lateral reflections & >6.5 kHz air absorption (2.1s RT60)',
-rt60Sec: 2.10,
-preDelayMs: 26,
-lpHz: 6800,
-hpHz: 95,
-width: 1.24,
-mixDefault: 0.42,
-earlyLateDefault: 0.52,
-hfDampingDefault: 0.48,
-sec: 2.35,
-room: Object.freeze({ widthM: 22.0, lengthM: 44.0, heightM: 18.0, srcX: 0.0, srcY: 9.0, srcZ: 2.1, lstX: 0.0, lstY: 27.0, lstZ: 1.7, absorb: 0.16, shape: 'fan' }),
+desc: 'Shoebox/fan symphony hall, wide lateral reflections & >7.8 kHz air absorption (1.85s RT60)',
+...ACOUSTIC_REVERB_PRESETS.hall,
+room: null,
 }),
 Object.freeze({
 id: 'opera',
@@ -64086,17 +65288,9 @@ canonicalId: 'opera',
 code: 2,
 name: 'Opera House',
 shortLabel: 'OPERA',
-desc: 'Horseshoe tiered balcony reflection cluster with vocal intimacy (1.55s RT60)',
-rt60Sec: 1.55,
-preDelayMs: 18,
-lpHz: 7600,
-hpHz: 105,
-width: 1.18,
-mixDefault: 0.38,
-earlyLateDefault: 0.62,
-hfDampingDefault: 0.40,
-sec: 1.78,
-room: Object.freeze({ widthM: 19.0, lengthM: 26.0, heightM: 17.0, srcX: 0.0, srcY: 5.5, srcZ: 1.8, lstX: 0.0, lstY: 16.5, lstZ: 1.7, absorb: 0.24, shape: 'horseshoe' }),
+desc: 'Horseshoe tiered balcony reflection cluster with vocal intimacy (1.32s RT60)',
+...ACOUSTIC_REVERB_PRESETS.opera,
+room: null,
 }),
 Object.freeze({
 id: 'church',
@@ -64104,17 +65298,9 @@ canonicalId: 'church',
 code: 3,
 name: 'Cathedral / Church',
 shortLabel: 'CHURCH',
-desc: 'Vaulted stone acoustic with deep modal bass bloom (3.9s RT60)',
-rt60Sec: 3.90,
-preDelayMs: 36,
-lpHz: 4600,
-hpHz: 72,
-width: 1.32,
-mixDefault: 0.46,
-earlyLateDefault: 0.36,
-hfDampingDefault: 0.62,
-sec: 4.20,
-room: Object.freeze({ widthM: 24.0, lengthM: 68.0, heightM: 28.0, srcX: 0.0, srcY: 12.0, srcZ: 2.0, lstX: 0.0, lstY: 42.0, lstZ: 1.7, absorb: 0.09, shape: 'vaulted' }),
+desc: 'Vaulted stone acoustic with warm controlled modal bloom (3.15s RT60)',
+...ACOUSTIC_REVERB_PRESETS.church,
+room: null,
 }),
 Object.freeze({
 id: 'jazz',
@@ -64122,17 +65308,9 @@ canonicalId: 'jazz',
 code: 4,
 name: 'Jazz Club',
 shortLabel: 'JAZZ',
-desc: 'Intimate wood-and-velvet room with crisp snare/cymbal early reflections (0.78s RT60)',
-rt60Sec: 0.78,
-preDelayMs: 10,
-lpHz: 8400,
-hpHz: 115,
-width: 1.12,
-mixDefault: 0.34,
-earlyLateDefault: 0.66,
-hfDampingDefault: 0.36,
-sec: 0.94,
-room: Object.freeze({ widthM: 11.0, lengthM: 15.0, heightM: 4.6, srcX: -0.4, srcY: 3.2, srcZ: 1.4, lstX: 0.2, lstY: 9.2, lstZ: 1.5, absorb: 0.34, shape: 'shoebox' }),
+desc: 'Intimate wood-and-velvet room with crisp snare/cymbal early reflections (0.68s RT60)',
+...ACOUSTIC_REVERB_PRESETS.jazz,
+room: null,
 }),
 Object.freeze({
 id: 'stadium',
@@ -64140,17 +65318,9 @@ canonicalId: 'stadium',
 code: 5,
 name: 'Stadium / Arena',
 shortLabel: 'STADIUM',
-desc: 'Open-air slapback cluster with expansive stereo width (2.8s RT60)',
-rt60Sec: 2.80,
-preDelayMs: 44,
-lpHz: 5200,
-hpHz: 110,
-width: 1.42,
-mixDefault: 0.44,
-earlyLateDefault: 0.56,
-hfDampingDefault: 0.58,
-sec: 3.15,
-room: Object.freeze({ widthM: 88.0, lengthM: 122.0, heightM: 42.0, srcX: 0.0, srcY: 18.0, srcZ: 3.0, lstX: 0.0, lstY: 66.0, lstZ: 2.0, absorb: 0.14, shape: 'arena' }),
+desc: 'Expansive open-air arena dispersion with wide binaural spread (2.05s RT60)',
+...ACOUSTIC_REVERB_PRESETS.stadium,
+room: null,
 }),
 Object.freeze({
 id: 'studio',
@@ -64158,17 +65328,9 @@ canonicalId: 'studio',
 code: 6,
 name: 'Live Studio',
 shortLabel: 'STUDIO',
-desc: 'Treated recording room bounce with tight control-room focus (0.48s RT60)',
-rt60Sec: 0.48,
-preDelayMs: 7,
-lpHz: 9400,
-hpHz: 130,
-width: 1.06,
-mixDefault: 0.28,
-earlyLateDefault: 0.68,
-hfDampingDefault: 0.30,
-sec: 0.60,
-room: Object.freeze({ widthM: 8.5, lengthM: 11.2, heightM: 4.2, srcX: 0.0, srcY: 2.6, srcZ: 1.5, lstX: 0.0, lstY: 6.4, lstZ: 1.5, absorb: 0.44, shape: 'shoebox' }),
+desc: 'Treated recording room bounce with tight control-room focus (0.42s RT60)',
+...ACOUSTIC_REVERB_PRESETS.studio,
+room: null,
 }),
 ]);
 const DSP_SOUNDFIELD_MODES = SOUNDFIELD_PRESETS;
@@ -64207,287 +65369,86 @@ function normalizeSoundfieldMode(modeId) {
 const key = String(modeId ?? '').trim().toLowerCase();
 return SOUNDFIELD_ALIASES[key] || 'off';
 }
-function mulberry32(seed) {
-let a = seed >>> 0;
-return function next() {
-a |= 0;
-a = (a + 0x6d2b79f5) | 0;
-let t = Math.imul(a ^ (a >>> 15), 1 | a);
-t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-};
-}
 const DEFAULT_EQ_FREQS = Object.freeze([60, 230, 910, 3600, 12000]);
 const DEFAULT_EQ_QS = Object.freeze([0.7, 1.0, 1.1, 1.0, 0.7]);
 const DEFAULT_EQ_TYPES = Object.freeze(['lowshelf', 'peaking', 'peaking', 'peaking', 'highshelf']);
-const MODE_SEEDS = Object.freeze({
-hall: 0x48414c4c,
-opera: 0x4f504552,
-church: 0x43485243,
-jazz: 0x4a415a5a,
-stadium: 0x5354444d,
-studio: 0x53545544,
-});
-const MODE_TAIL_GAIN = Object.freeze({
-hall: 0.96,
-opera: 0.86,
-church: 1.04,
-jazz: 0.68,
-stadium: 0.90,
-studio: 0.56,
-});
-const CHURCH_MODES = Object.freeze([
-{ hz: 68, amp: 0.020 },
-{ hz: 112, amp: 0.017 },
-{ hz: 148, amp: 0.018 },
-{ hz: 226, amp: 0.014 },
-{ hz: 342, amp: 0.011 },
-{ hz: 518, amp: 0.008 },
-]);
-const OPERA_BALCONY_CLUSTER = Object.freeze([
-{ ms: 18.0, gain: 0.30, pan: -0.74 },
-{ ms: 23.5, gain: 0.28, pan: 0.72 },
-{ ms: 30.0, gain: 0.24, pan: -0.84 },
-{ ms: 37.0, gain: 0.23, pan: 0.82 },
-{ ms: 46.5, gain: 0.19, pan: -0.58 },
-{ ms: 55.0, gain: 0.17, pan: 0.60 },
-{ ms: 66.0, gain: 0.14, pan: -0.45 },
-]);
-const STADIUM_SLAPBACKS = Object.freeze([
-{ ms: 112.0, gain: 0.44, pan: -0.68 },
-{ ms: 198.0, gain: 0.34, pan: 0.64 },
-{ ms: 294.0, gain: 0.25, pan: -0.52 },
-{ ms: 412.0, gain: 0.18, pan: 0.46 },
-]);
-const SPEED_OF_SOUND_MPS = 343.0;
-const HALF_HEAD_WIDTH_M = 0.095;
-function buildImageSourceReflections(profile, decayScale) {
-const room = profile.room;
-if (!room) return [];
-const { widthM, lengthM, heightM, srcX, srcY, srcZ, lstX, lstY, lstZ, absorb, shape } = room;
-const halfW = widthM * 0.5;
-const reflBase = Math.max(0.25, 1.0 - absorb);
-const earLX = lstX - HALF_HEAD_WIDTH_M;
-const earRX = lstX + HALF_HEAD_WIDTH_M;
-const directDist = Math.hypot(srcX - lstX, srcY - lstY, srcZ - lstZ);
-const taps = [];
-for (let nx = -2; nx <= 2; nx++) {
-for (let ny = -1; ny <= 1; ny++) {
-for (let nz = -1; nz <= 1; nz++) {
-const order = Math.abs(nx) + Math.abs(ny) + Math.abs(nz);
-if (order === 0 || order > 2) continue;
-const imgX = nx === 0 ? srcX : (nx > 0 ? (nx * widthM + (nx % 2 === 1 ? -srcX : srcX)) : (nx * widthM + (Math.abs(nx) % 2 === 1 ? -srcX : srcX)));
-const imgY = ny === 0 ? srcY : (ny > 0 ? (ny * lengthM + (ny % 2 === 1 ? -srcY : srcY)) : (ny * lengthM + (Math.abs(ny) % 2 === 1 ? -srcY : srcY)));
-const imgZ = nz === 0 ? srcZ : (nz > 0 ? (nz * heightM + (nz % 2 === 1 ? -srcZ : srcZ)) : -srcZ);
-let effX = imgX;
-if (shape === 'horseshoe' && Math.abs(nx) >= 1) effX *= 0.86;
-else if (shape === 'fan' && Math.abs(nx) >= 1) effX *= 1.08;
-else if (shape === 'vaulted' && nz > 0) effX *= 0.90;
-const dL = Math.hypot(effX - earLX, imgY - lstY, imgZ - lstZ);
-const dR = Math.hypot(effX - earRX, imgY - lstY, imgZ - lstZ);
-const dMid = 0.5 * (dL + dR);
-const extraSecL = Math.max(0.002, (dL - directDist) / SPEED_OF_SOUND_MPS) * decayScale;
-const extraSecR = Math.max(0.002, (dR - directDist) / SPEED_OF_SOUND_MPS) * decayScale;
-const distRatio = Math.max(0.3, directDist / Math.max(directDist, dMid));
-const att = Math.pow(reflBase, order) * distRatio * (order === 1 ? 0.52 : 0.34);
-const az = Math.max(-1, Math.min(1, (effX - lstX) / Math.max(1.0, halfW * 0.95)));
-const hfCut = Math.max(0.25, Math.min(1.0, 1.0 - order * 0.22 - absorb * 0.35));
-taps.push({
-tL: extraSecL,
-tR: extraSecR,
-gain: Math.min(0.45, att),
-az,
-hf: hfCut,
-});
-}
-}
-}
-return taps;
-}
-function applyAllpassDiffuser(buf, sr, delayMs1, delayMs2, feedback) {
-const stages = [
-{ d: Math.max(16, Math.round(sr * delayMs1 * 0.001)), g: feedback },
-{ d: Math.max(23, Math.round(sr * delayMs2 * 0.001)), g: feedback * 0.92 },
-];
-const n = buf.length;
-for (let s = 0; s < stages.length; s++) {
-const { d, g } = stages[s];
-const line = new Float32Array(d);
-let idx = 0;
-for (let i = 0; i < n; i++) {
-const x = buf[i];
-const v = line[idx];
-const w = x - g * v;
-line[idx] = w;
-buf[i] = v + g * w;
-idx++;
-if (idx >= d) idx = 0;
-}
-}
-}
-function fillVelvetTailChannel(out, startIdx, sr, rt60, baseLpHz, minLpHz, hpCut, mode, tailGain, rng, cellMs) {
-const totalLen = out.length;
-const invSr = 1 / sr;
-const decayRate = 6.907755278982137 / rt60;
-const hpCoeff = Math.exp((-2 * Math.PI * hpCut) / sr);
-const fadeLen = Math.min(totalLen - startIdx, Math.max(48, Math.floor(0.010 * sr)));
-const cellLen = Math.max(8, Math.round(sr * cellMs * 0.001));
-const pulseAmp = Math.sqrt(cellLen) * 0.56;
-for (let c = startIdx; c < totalLen; c += cellLen) {
-const offset = Math.floor(rng() * Math.min(cellLen, totalLen - c));
-const idx = c + offset;
-if (idx >= totalLen) break;
-const sign = rng() < 0.5 ? -1 : 1;
-out[idx] = sign * pulseAmp;
-}
-applyAllpassDiffuser(out, sr, 4.7 + rng() * 1.1, 11.3 + rng() * 1.7, 0.56);
-let lp = 0;
-let hpPrevX = 0;
-let hpPrevY = 0;
-const phaseOff = rng() * Math.PI * 2;
-const dampRate = mode === 'church' ? 2.1 : mode === 'hall' ? 2.5 : mode === 'opera' ? 2.2 : 1.9;
-for (let i = startIdx; i < totalLen; i++) {
-const dtIdx = i - startIdx;
-const t = dtIdx * invSr;
-const normT = t / rt60;
-const dynLpHz = minLpHz + (baseLpHz - minLpHz) * Math.exp(-normT * dampRate);
-const a = 1 - Math.exp((-2 * Math.PI * dynLpHz) / sr);
-const attack = dtIdx < fadeLen ? (dtIdx / fadeLen) : 1.0;
-const env = Math.exp(-t * decayRate) * attack;
-const grain = (rng() + rng() - 1.0) * 0.42;
-const raw = out[i] + grain;
-lp += a * (raw - lp);
-let y = hpCoeff * (hpPrevY + lp - hpPrevX);
-hpPrevX = lp;
-hpPrevY = y;
-if (mode === 'church') {
-let mSum = 0;
-for (let m = 0; m < CHURCH_MODES.length; m++) {
-const cm = CHURCH_MODES[m];
-mSum += Math.sin(2 * Math.PI * cm.hz * t + phaseOff + m * 1.13) * cm.amp;
-}
-y += mSum;
-}
-out[i] = y * env * tailGain;
-}
-for (let i = 0; i < startIdx; i++) out[i] = 0;
-}
-function synthesizeSoundfieldImpulse(modeId, sampleRate = 48000, roomSizeOrOpts = 0.5) {
+function synthesizeSoundfieldImpulse(modeId, sampleRate = 48000, opts = {}) {
 const mode = normalizeSoundfieldMode(modeId);
-const profile = SOUNDFIELD_ACOUSTIC_PROFILES[mode];
+const preset = ACOUSTIC_REVERB_PRESETS[mode];
 const sr = Math.max(8000, Math.min(192000, Math.round(Number(sampleRate) || 48000)));
-if (mode === 'off' || !profile || profile.rt60Sec <= 0) {
+if (mode === 'off' || mode === 'custom' || !preset || preset.rt60Sec <= 0 || preset.sec <= 0) {
 const empty = new Float32Array(0);
 return {
 ll: empty, lr: empty, rl: empty, rr: empty,
 left: empty, right: empty,
 sampleRate: sr,
-mode: 'off',
+mode: mode === 'custom' ? 'custom' : 'off',
 durationSec: 0,
 };
 }
-let size = 0.5;
-let decayScaleOverride = null;
-let preDelayMsOverride = null;
-let earlyLate = profile.earlyLateDefault ?? 0.52;
-let hfDamping = profile.hfDampingDefault ?? 0.45;
-if (roomSizeOrOpts && typeof roomSizeOrOpts === 'object') {
-if (Number.isFinite(Number(roomSizeOrOpts.decayScale))) {
-decayScaleOverride = Math.max(0.4, Math.min(1.6, Number(roomSizeOrOpts.decayScale)));
+let roomScale = 1.0;
+let preDelayMs = null;
+let earlyLate = preset.earlyLateDefault;
+let hfDamping = preset.hfDampingDefault;
+if (opts && typeof opts === 'object') {
+if (Number.isFinite(Number(opts.roomScale))) {
+roomScale = Math.max(0.6, Math.min(1.4, Number(opts.roomScale)));
+} else if (Number.isFinite(Number(opts.decayScale))) {
+roomScale = Math.max(0.6, Math.min(1.4, Number(opts.decayScale)));
+} else if (Number.isFinite(Number(opts.roomSize))) {
+const sz = Math.max(0, Math.min(1, Number(opts.roomSize)));
+roomScale = 0.6 + sz * 0.8;
 }
-if (Number.isFinite(Number(roomSizeOrOpts.roomSize))) {
-size = Math.max(0, Math.min(1, Number(roomSizeOrOpts.roomSize)));
+if (opts.preDelayMs !== null && opts.preDelayMs !== undefined && Number.isFinite(Number(opts.preDelayMs))) {
+preDelayMs = Math.max(0, Math.min(160, Number(opts.preDelayMs)));
 }
-if (Number.isFinite(Number(roomSizeOrOpts.preDelayMs))) {
-preDelayMsOverride = Math.max(0, Math.min(160, Number(roomSizeOrOpts.preDelayMs)));
+if (Number.isFinite(Number(opts.earlyLate))) {
+earlyLate = Math.max(0, Math.min(1, Number(opts.earlyLate)));
+} else if (Number.isFinite(Number(opts.earlyLateBalance))) {
+earlyLate = Math.max(0, Math.min(1, Number(opts.earlyLateBalance)));
 }
-if (Number.isFinite(Number(roomSizeOrOpts.earlyLateBalance))) {
-earlyLate = Math.max(0, Math.min(1, Number(roomSizeOrOpts.earlyLateBalance)));
+if (Number.isFinite(Number(opts.hfDamping))) {
+hfDamping = Math.max(0, Math.min(1, Number(opts.hfDamping)));
 }
-if (Number.isFinite(Number(roomSizeOrOpts.hfDamping))) {
-hfDamping = Math.max(0, Math.min(1, Number(roomSizeOrOpts.hfDamping)));
+} else if (Number.isFinite(Number(opts))) {
+const sz = Math.max(0, Math.min(1, Number(opts)));
+roomScale = 0.6 + sz * 0.8;
 }
-} else {
-size = Math.max(0, Math.min(1, Number.isFinite(Number(roomSizeOrOpts)) ? Number(roomSizeOrOpts) : 0.5));
-}
-const decayScale = decayScaleOverride !== null ? decayScaleOverride : (0.65 + size * 0.70);
-const rt60 = Math.max(0.18, profile.rt60Sec * decayScale);
-const durationSec = Math.min(MAX_IR_DURATION_SEC, Math.max(0.25, rt60 * 1.12));
-const totalLen = Math.max(512, Math.floor(durationSec * sr));
+const durationSec = Math.min(MAX_IR_DURATION_SEC, preset.sec);
+const totalLen = Math.max(1, Math.floor(durationSec * sr));
+const kernel = new AcousticReverbKernel(sr);
+kernel.setMode(mode, {
+roomScale,
+preDelayMs,
+earlyLate,
+hfDamping,
+mix: preset.mixDefault,
+rampOnStart: false,
+});
+const zeros = new Float32Array(totalLen);
+const dirac = new Float32Array(totalLen);
+dirac[0] = 1.0;
 const ll = new Float32Array(totalLen);
 const lr = new Float32Array(totalLen);
+kernel.processWetOnly(dirac, zeros, ll, lr, totalLen);
+kernel.reset();
 const rl = new Float32Array(totalLen);
 const rr = new Float32Array(totalLen);
-const seed = MODE_SEEDS[mode] || 0x12345678;
-const rngLL = mulberry32(seed);
-const rngLR = mulberry32((seed ^ 0x9e3779b9) >>> 0);
-const rngRL = mulberry32((seed ^ 0x85ebca6b) >>> 0);
-const rngRR = mulberry32((seed ^ 0xc2b2ae35) >>> 0);
-const preDelayMs = preDelayMsOverride !== null ? preDelayMsOverride : (profile.preDelayMs * decayScale);
-const preDelaySamples = Math.max(0, Math.min(totalLen - 128, Math.floor(preDelayMs * 0.001 * sr)));
-const earlyGain = 0.55 + earlyLate * 0.90;
-const lateGain = (MODE_TAIL_GAIN[mode] || 0.75) * (0.65 + (1 - earlyLate) * 0.72);
-const dampScale = 1.38 - hfDamping * 0.78;
-const baseLpHz = Math.max(1800, Math.min(18000, profile.lpHz * dampScale));
-const minLpHz = Math.max(600, baseLpHz * (mode === 'church' ? 0.18 : mode === 'hall' ? 0.22 : 0.32));
-const crossScale = mode === 'church' ? 0.62 : mode === 'hall' ? 0.56 : mode === 'opera' ? 0.52 : mode === 'stadium' ? 0.58 : 0.44;
-const cellMs = mode === 'studio' ? 1.15 : mode === 'jazz' ? 1.35 : 1.75;
-fillVelvetTailChannel(ll, preDelaySamples, sr, rt60, baseLpHz, minLpHz, profile.hpHz, mode, lateGain * 0.88, rngLL, cellMs);
-fillVelvetTailChannel(rr, preDelaySamples, sr, rt60, baseLpHz, minLpHz, profile.hpHz, mode, lateGain * 0.88, rngRR, cellMs);
-fillVelvetTailChannel(lr, preDelaySamples, sr, rt60, baseLpHz * 0.94, minLpHz, profile.hpHz, mode, lateGain * crossScale, rngLR, cellMs * 1.07);
-fillVelvetTailChannel(rl, preDelaySamples, sr, rt60, baseLpHz * 0.94, minLpHz, profile.hpHz, mode, lateGain * crossScale, rngRL, cellMs * 1.11);
-const injectMatrixTap = (msL, msR, gain, pan, hf = 1.0) => {
-const idxL = Math.floor(msL * 0.001 * sr);
-const idxR = Math.floor(msR * 0.001 * sr);
-const angle = (pan + 1) * 0.25 * Math.PI;
-const gL = gain * Math.cos(angle) * earlyGain;
-const gR = gain * Math.sin(angle) * earlyGain;
-const sm = 0.28 + (1 - hf) * 0.28;
-if (idxL >= 0 && idxL < totalLen - 2) {
-ll[idxL] += gL;
-ll[idxL + 1] += gL * sm;
-rl[idxL] += gL * 0.48;
-rl[idxL + 1] += gL * 0.48 * sm;
-}
-if (idxR >= 0 && idxR < totalLen - 2) {
-rr[idxR] += gR;
-rr[idxR + 1] += gR * sm;
-lr[idxR] += gR * 0.48;
-lr[idxR + 1] += gR * 0.48 * sm;
-}
-};
-const imgTaps = buildImageSourceReflections(profile, decayScale);
-for (let i = 0; i < imgTaps.length; i++) {
-const tp = imgTaps[i];
-injectMatrixTap(tp.tL * 1000, tp.tR * 1000, tp.gain * 0.42, tp.az, tp.hf);
-}
-if (mode === 'opera') {
-for (let i = 0; i < OPERA_BALCONY_CLUSTER.length; i++) {
-const tp = OPERA_BALCONY_CLUSTER[i];
-injectMatrixTap(tp.ms * decayScale, (tp.ms + 0.42) * decayScale, tp.gain, tp.pan, 0.72);
-}
-} else if (mode === 'stadium') {
-for (let i = 0; i < STADIUM_SLAPBACKS.length; i++) {
-const sb = STADIUM_SLAPBACKS[i];
-injectMatrixTap(sb.ms * decayScale, (sb.ms + 0.65) * decayScale, sb.gain, sb.pan, 0.56);
-}
-}
+kernel.processWetOnly(zeros, dirac, rl, rr, totalLen);
+const wetScale = preset.mixDefault;
 const left = new Float32Array(totalLen);
 const right = new Float32Array(totalLen);
-const w = profile.width;
-const tailFade = Math.min(totalLen, Math.max(64, Math.floor(0.032 * sr)));
 for (let i = 0; i < totalLen; i++) {
-const fade = i >= totalLen - tailFade ? ((totalLen - 1 - i) / tailFade) : 1.0;
-ll[i] = Number.isFinite(ll[i]) ? ll[i] * fade : 0;
-lr[i] = Number.isFinite(lr[i]) ? lr[i] * fade : 0;
-rl[i] = Number.isFinite(rl[i]) ? rl[i] * fade : 0;
-rr[i] = Number.isFinite(rr[i]) ? rr[i] * fade : 0;
-const rawL = ll[i] + rl[i] * 0.52;
-const rawR = rr[i] + lr[i] * 0.52;
-const mid = 0.5 * (rawL + rawR);
-const side = 0.5 * (rawL - rawR) * w;
-left[i] = mid + side;
-right[i] = mid - side;
+const vll = ll[i] * wetScale;
+const vlr = lr[i] * wetScale;
+const vrl = rl[i] * wetScale;
+const vrr = rr[i] * wetScale;
+ll[i] = vll;
+lr[i] = vlr;
+rl[i] = vrl;
+rr[i] = vrr;
+left[i] = vll + vrl;
+right[i] = vlr + vrr;
 }
 return { ll, lr, rl, rr, left, right, sampleRate: sr, mode, durationSec };
 }
@@ -64745,43 +65706,6 @@ z2 = b2 * x - a2 * y;
 buf[i] = Number.isFinite(y) ? y : 0;
 }
 }
-function applyQuadratureChorusInPlace(wetL, wetR, sampleRate) {
-const n = wetL.length;
-if (n < 64) return;
-const maxDelay = Math.max(8, Math.ceil(sampleRate * 0.004));
-const ringL = new Float32Array(maxDelay);
-const ringR = new Float32Array(maxDelay);
-const baseSamples = sampleRate * 0.0014;
-const depthSamplesA = sampleRate * 0.00038;
-const depthSamplesB = sampleRate * 0.00022;
-const wA = (2 * Math.PI * 0.35) / sampleRate;
-const wB = (2 * Math.PI * 0.52) / sampleRate;
-let idx = 0;
-for (let i = 0; i < n; i++) {
-const xL = wetL[i];
-const xR = wetR[i];
-ringL[idx] = xL;
-ringR[idx] = xR;
-const phA = wA * i;
-const phB = wB * i;
-const dL = baseSamples + Math.sin(phA) * depthSamplesA + Math.sin(phB) * depthSamplesB;
-const dR = baseSamples + Math.cos(phA) * depthSamplesA + Math.cos(phB) * depthSamplesB;
-const readInterp = (ring, delay) => {
-let pos = idx - delay;
-while (pos < 0) pos += maxDelay;
-const i0 = Math.floor(pos) % maxDelay;
-const i1 = (i0 + 1) % maxDelay;
-const frac = pos - Math.floor(pos);
-return ring[i0] + (ring[i1] - ring[i0]) * frac;
-};
-const mL = readInterp(ringL, dL);
-const mR = readInterp(ringR, dR);
-wetL[i] = xL * 0.52 + mL * 0.48;
-wetR[i] = xR * 0.52 + mR * 0.48;
-idx++;
-if (idx >= maxDelay) idx = 0;
-}
-}
 const _fftPlanCache = new Map();
 const _irSpectrumCache = new Map();
 function getFftPlan(N) {
@@ -65021,12 +65945,14 @@ constructor({ audioCtx = null, sampleRate = 48000 } = {}) {
 this.ctx = audioCtx || null;
 this.sampleRate = this.ctx?.sampleRate || sampleRate || 48000;
 this.soundfield = 'off';
-this.soundfieldMix = 0.42;
+this.soundfieldMix = 0.16;
+this._userMixExplicit = false;
 this.roomSize = 0.5;
 this.decayScale = 1.0;
 this.preDelayMs = null;
-this.earlyLateBalance = 0.52;
+this.earlyLateBalance = 0.46;
 this.hfDamping = 0.48;
+this._acousticKernel = null;
 this.eqGains = [0, 0, 0, 0, 0];
 this.eqFreqs = [...DEFAULT_EQ_FREQS];
 this.eqQs = [...DEFAULT_EQ_QS];
@@ -65374,13 +66300,24 @@ bufR.getChannelData(0).set(ir.rl);
 bufR.getChannelData(1).set(ir.rr);
 return { bufL, bufR };
 }
-setSoundfield(modeId) {
+setSoundfield(modeId, opts = null) {
+const prevMode = this.soundfield;
 const mode = normalizeSoundfieldMode(modeId);
+const switchingRoom = mode !== prevMode;
 this.soundfield = mode;
 const profile = SOUNDFIELD_ACOUSTIC_PROFILES[mode];
-if (profile && mode !== 'off' && mode !== 'custom' && this.preDelayMs === null) {
+const preserveMix = Boolean(opts && opts.preserveMix === true);
+if (profile && mode !== 'off' && mode !== 'custom') {
+if (!preserveMix && (switchingRoom || !this._userMixExplicit)) {
+this.soundfieldMix = profile.mixDefault;
+this._userMixExplicit = false;
+}
+if (this.preDelayMs === null) {
 this.earlyLateBalance = profile.earlyLateDefault ?? this.earlyLateBalance;
 this.hfDamping = profile.hfDampingDefault ?? this.hfDamping;
+}
+} else if (mode === 'off') {
+this._userMixExplicit = false;
 }
 if (this.ctx && this._sfSlots) {
 const nextSlotIdx = 1 - this._activeSlot;
@@ -65388,8 +66325,8 @@ const prevSlot = this._sfSlots[this._activeSlot];
 const nextSlot = this._sfSlots[nextSlotIdx];
 const now = this.ctx.currentTime;
 const fadeSec = 0.045;
-const noCustom = mode === 'custom' && !this._customIr;
-if (mode === 'off' || noCustom) {
+const useCustomConvolver = mode === 'custom' && Boolean(this._customIr && this._customIr.ll && this._customIr.ll.length);
+if (!useCustomConvolver) {
 prevSlot.gain.gain.cancelScheduledValues(now);
 prevSlot.gain.gain.setTargetAtTime(0, now, fadeSec * 0.35);
 nextSlot.gain.gain.cancelScheduledValues(now);
@@ -65489,6 +66426,7 @@ stereoWidth: this.stereoWidth,
 setSoundfieldMix(mix) {
 const n = Number(mix);
 this.soundfieldMix = Math.max(0, Math.min(1, Number.isFinite(n) ? n : 0));
+this._userMixExplicit = true;
 return this.soundfieldMix;
 }
 setRoomSize(size) {
@@ -65852,8 +66790,8 @@ if (sfActive) {
 const baseRt = sfMode === 'custom' ? (this._customIrMeta?.rt60Sec || 1.4) : (sfProfile?.rt60Sec || 0.8);
 const effRt = Math.max(0, baseRt * decayScale);
 rtNorm = Math.min(1, effRt / 3.2);
-const dryGain = Math.cos(sfMix * Math.PI * 0.36);
-const wetGain = Math.sin(sfMix * Math.PI * 0.5) * 1.18;
+const dryGain = sfMix <= 1e-8 ? 1.0 : Math.max(0.9120108393559098, 1.0 / Math.sqrt(1.0 + 0.45 * sfMix * sfMix));
+const wetGain = sfMix;
 wetRatio = (wetGain * wetGain) / Math.max(1e-6, dryGain * dryGain + wetGain * wetGain);
 hpEff = sfProfile?.hpHz || 95;
 const dampScale = 1.38 - hfDamping * 0.78;
@@ -66062,39 +67000,38 @@ applyBiquadInPlace(outL, cDsee);
 applyBiquadInPlace(outR, cDsee);
 }
 const sfMode = normalizeSoundfieldMode(opts.soundfield !== undefined ? opts.soundfield : this.soundfield);
-const sfMix = Math.max(0, Math.min(1, opts.soundfieldMix !== undefined ? Number(opts.soundfieldMix) : this.soundfieldMix));
+const sfMixRaw = opts.soundfieldMix !== undefined ? Number(opts.soundfieldMix) : this.soundfieldMix;
+const sfMix = Math.max(0, Math.min(1, Number.isFinite(sfMixRaw) ? sfMixRaw : 0));
 if (sfMode === 'custom' && sfMix > 1e-4 && this._customIr && this._customIr.ll.length > 0) {
 const cacheKey = `custom:${sr}:v${this._customIrVersion}`;
 const { wetL, wetR } = fftConvolveTrueStereo(outL, outR, this._customIr, len, cacheKey);
-const dryGain = Math.cos(sfMix * Math.PI * 0.36);
-const wetGain = Math.sin(sfMix * Math.PI * 0.5) * 1.18;
+const dryGain = Math.max(0.9120108393559098, 1.0 / Math.sqrt(1.0 + 0.45 * sfMix * sfMix));
+const wetGain = sfMix;
 for (let i = 0; i < len; i++) {
 outL[i] = outL[i] * dryGain + wetL[i] * wetGain;
 outR[i] = outR[i] * dryGain + wetR[i] * wetGain;
 }
 } else if (sfMode !== 'off' && sfMode !== 'custom' && sfMix > 1e-4) {
-const acOpts = opts.roomSize !== undefined
-? opts.roomSize
-: {
-decayScale: this.decayScale,
-preDelayMs: this.preDelayMs,
-earlyLateBalance: this.earlyLateBalance,
-hfDamping: this.hfDamping,
-};
-const ir = (sr === this.sampleRate && opts.roomSize === undefined)
-? this.getImpulse(sfMode)
-: synthesizeSoundfieldImpulse(sfMode, sr, acOpts);
-const cacheKey = `${sfMode}:${sr}:${typeof acOpts === 'object' ? this._irOptionsKey() : Math.round(Number(acOpts) * 20) / 20}`;
-const { wetL, wetR } = fftConvolveTrueStereo(outL, outR, ir, len, cacheKey);
-if (opts.modulateTail !== false) {
-applyQuadratureChorusInPlace(wetL, wetR, sr);
+if (!this._acousticKernel || this._acousticKernel.sampleRate !== sr) {
+this._acousticKernel = new AcousticReverbKernel(sr);
 }
-const dryGain = Math.cos(sfMix * Math.PI * 0.36);
-const wetGain = Math.sin(sfMix * Math.PI * 0.5) * 1.18;
-for (let i = 0; i < len; i++) {
-outL[i] = outL[i] * dryGain + wetL[i] * wetGain;
-outR[i] = outR[i] * dryGain + wetR[i] * wetGain;
-}
+const kernel = this._acousticKernel;
+kernel.reset();
+const roomScale = opts.roomSize !== undefined
+? (0.6 + Math.max(0, Math.min(1, Number(opts.roomSize) || 0.5)) * 0.8)
+: Math.max(0.6, Math.min(1.4, this.decayScale));
+kernel.setMode(sfMode, {
+roomScale,
+preDelayMs: opts.preDelayMs !== undefined ? opts.preDelayMs : this.preDelayMs,
+earlyLate: opts.earlyLate !== undefined
+? opts.earlyLate
+: (opts.earlyLateBalance !== undefined ? opts.earlyLateBalance : this.earlyLateBalance),
+hfDamping: opts.hfDamping !== undefined ? opts.hfDamping : this.hfDamping,
+mix: sfMix,
+abDry: false,
+rampOnStart: false,
+});
+kernel.processStereo(outL, outR, outL, outR, len);
 }
 const w = this.stereoWidth;
 const applyWidth = Math.abs(w - 1.0) > 1e-4;
@@ -66176,7 +67113,7 @@ return includePre
 }
 }
 
-return { SAFETY_CEILING_DB, SAFETY_CEILING_LINEAR, MAX_IR_DURATION_SEC, SOUNDFIELD_PRESETS, DSP_SOUNDFIELD_MODES, INLINE_SOUNDFIELD_MODES, SOUNDFIELD_ACOUSTIC_PROFILES, InlineDspEngine, normalizeSoundfieldMode, synthesizeSoundfieldImpulse, isVirtualCableCaptureDevice, isVirtualCableOutputDevice, validateOutputSinkForCapture, selectSafePhysicalOutputSink, makeSoftKneeLimiterCurve, MasteringDspKernel, ISO_GRAPHIC_FREQS, PARAMETRIC_DEFAULT_BANDS, DYNAMIC_EQ_DEFAULT_BANDS, MASTERING_CEILING_DB, MASTERING_CEILING_LINEAR, LOOKAHEAD_MS, CROSSFEED_MODES, normalizeCrossfeedMode, MASTERING_WORKLET_SOURCE, createMasteringWorkletBlobUrl, parseRoomEqProfile, bindCalibrationToSink, getCalibrationForSink, unbindCalibrationFromSink, listSinkCalibrations, exportSinkCalibrations, importSinkCalibrations };
+return { SAFETY_CEILING_DB, SAFETY_CEILING_LINEAR, MAX_IR_DURATION_SEC, SOUNDFIELD_PRESETS, DSP_SOUNDFIELD_MODES, INLINE_SOUNDFIELD_MODES, SOUNDFIELD_ACOUSTIC_PROFILES, InlineDspEngine, normalizeSoundfieldMode, synthesizeSoundfieldImpulse, isVirtualCableCaptureDevice, isVirtualCableOutputDevice, validateOutputSinkForCapture, selectSafePhysicalOutputSink, makeSoftKneeLimiterCurve, AcousticReverbKernel, ACOUSTIC_REVERB_PRESETS, ACOUSTIC_REVERB_WORKLET_NAME, ACOUSTIC_REVERB_WORKLET_SOURCE, createAcousticReverbWorkletBlobUrl, MasteringDspKernel, ISO_GRAPHIC_FREQS, PARAMETRIC_DEFAULT_BANDS, DYNAMIC_EQ_DEFAULT_BANDS, MASTERING_CEILING_DB, MASTERING_CEILING_LINEAR, LOOKAHEAD_MS, CROSSFEED_MODES, normalizeCrossfeedMode, MASTERING_WORKLET_SOURCE, createMasteringWorkletBlobUrl, parseRoomEqProfile, bindCalibrationToSink, getCalibrationForSink, unbindCalibrationFromSink, listSinkCalibrations, exportSinkCalibrations, importSinkCalibrations };
 })();
 __mods["reference-track-player.js"]=(function(){
 const SUPPORTED_AUDIO_EXTENSIONS = Object.freeze(['.flac', '.wav', '.mp3', '.ogg', '.m4a', '.aac']);
@@ -68011,6 +68948,10 @@ CQT_NOTE_COUNT,
 CQT_AZIMUTH_BANDS,
 } = __mods["harmonic-cqt-worklet.js"];
 const {
+ACOUSTIC_REVERB_WORKLET_NAME,
+createAcousticReverbWorkletBlobUrl,
+} = __mods["acoustic-reverb-worklet.js"];
+const {
 InlineDspEngine,
 ISO_GRAPHIC_FREQS,
 PARAMETRIC_DEFAULT_BANDS,
@@ -68025,7 +68966,6 @@ importSinkCalibrations,
 SAFETY_CEILING_LINEAR,
 SOUNDFIELD_ACOUSTIC_PROFILES,
 normalizeSoundfieldMode,
-synthesizeSoundfieldImpulse,
 isVirtualCableCaptureDevice,
 validateOutputSinkForCapture,
 selectSafePhysicalOutputSink,
@@ -68044,6 +68984,14 @@ CALIBRATION_SIGNALS,
 normalizeCalibrationSignal,
 createCalibrationLoopAudioBuffer,
 } = __mods["calibration-generator.js"];
+const ACOUSTIC_ROOM_MIX_DEFAULTS = Object.freeze({
+hall: 0.16,
+opera: 0.14,
+church: 0.20,
+jazz: 0.13,
+stadium: 0.15,
+studio: 0.11,
+});
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 const SONORA_WORKLET_SRC = `
 const LU_BINS = 1000;      // histogram: -70 .. +30 LUFS @ 0.1 LU resolution
@@ -68317,11 +69265,11 @@ f.gain.value = 0;
 return f;
 });
 this.dbfbEnabled = false;
-this.dbfbFreq = 58;
+this.dbfbFreq = 56;
 this.dbfbFilter = this.ctx.createBiquadFilter();
-this.dbfbFilter.type = 'peaking';
-this.dbfbFilter.frequency.value = 58;
-this.dbfbFilter.Q.value = 1.15;
+this.dbfbFilter.type = 'lowshelf';
+this.dbfbFilter.frequency.value = 56;
+this.dbfbFilter.Q.value = 0.76;
 this.dbfbFilter.gain.value = 0;
 this.dseeEnabled = false;
 this.dseeFilter = this.ctx.createBiquadFilter();
@@ -68363,8 +69311,9 @@ this.delayFbR.connect(this.delayNodeL);
 this.delayNodeL.connect(this.delayMerger, 0, 0);
 this.delayNodeR.connect(this.delayMerger, 0, 1);
 this.delayMerger.connect(this.delayWet);
-this.soundfieldMode = 'off';
-this.soundfieldMix = 0.42;
+this.soundfieldMode = 'bypass';
+this.soundfieldMix = 0.16;
+this.restoreDspOnLaunch = false;
 this.roomSize = 0.5;
 this.decayScale = 1.0;
 this.preDelayMs = null;
@@ -68372,10 +69321,13 @@ this.earlyLateBalance = 0.52;
 this.hfDamping = 0.48;
 this.graphicEq10 = new Array(10).fill(0);
 this.parametricEq4 = PARAMETRIC_DEFAULT_BANDS.map((b) => ({ ...b }));
-this.dbfbAmount = 0.75;
+this.dbfbAmount = 1.0;
 this.masteringWorkletNode = null;
 this.masteringWorkletActive = false;
 this._masteringWorkletGrDb = 0;
+this.acousticReverbNode = null;
+this.acousticReverbActive = false;
+this._acousticReverbConnected = false;
 this._irCache = new Map();
 this.sfPreDelay = this.ctx.createDelay(0.20);
 this.sfPreDelay.delayTime.value = 0.026;
@@ -68423,9 +69375,9 @@ this.sfToneLP.type = 'lowpass';
 this.sfToneLP.frequency.value = 6800;
 this.sfToneLP.Q.value = 0.65;
 this.sfDirectWet = this.ctx.createGain();
-this.sfDirectWet.gain.value = 0.52;
+this.sfDirectWet.gain.value = 1.0;
 this.sfModWet = this.ctx.createGain();
-this.sfModWet.gain.value = 0.48;
+this.sfModWet.gain.value = 0.0;
 this._sfModStarted = false;
 this._sfModLfos = [];
 if (typeof this.ctx.createChannelSplitter === 'function' && typeof this.ctx.createChannelMerger === 'function') {
@@ -68467,10 +69419,10 @@ if (this.sfModSplit) {
 this.sfToneLP.connect(this.sfModSplit);
 this.sfModWet.connect(this.sfWetGain);
 }
-this.limiterCeiling = -1.5;
+this.limiterCeiling = -0.2;
 this.limiterAutoMakeup = false;
 this.limiter = this.ctx.createDynamicsCompressor();
-this.limiter.threshold.value = -1.5;
+this.limiter.threshold.value = -0.2;
 this.limiter.knee.value = 1.5;
 this.limiter.ratio.value = 20;
 this.limiter.attack.value = 0.0015;
@@ -68602,10 +69554,14 @@ this.tapPreGain = this.ctx.createGain();
 this.tapPostGain.gain.value = 1.0;
 this.tapPreGain.gain.value = 0.0;
 this.analyserTapNode = this.ctx.createGain();
+this._userVolume = 0.85;
 this.speakerGain = this.ctx.createGain();
 this.speakerGain.gain.value = 0.85;
 this.speakerConnected = false;
 this.inputMonitor = false;
+this.visualOnlyMonitorMuted = false;
+this.calibrationMuted = false;
+this._tabSuppressed = false;
 this.liveProcessTab = true;
 this.outputSinkId = '';
 this.silentPull = this.ctx.createGain();
@@ -68969,6 +69925,7 @@ this._cqtHandle = null;
 }
 }
 this._initMasteringWorklet().catch(() => {});
+this._initAcousticReverbWorklet().catch(() => {});
 if (!wasmDsp.active || !this.ctx.audioWorklet || typeof AudioWorkletNode === 'undefined') {
 return;
 }
@@ -69019,7 +69976,7 @@ const eqOff = !useFallback || this.eqBypass || this.masterBypass;
 for (let i = 0; i < this.eqNodes.length; i++) {
 this._setParam(this.eqNodes[i].gain, eqOff ? 0 : this.eqGains[i], 0.02);
 }
-this._setParam(this.dbfbFilter.gain, (useFallback && this.dbfbEnabled && !this.masterBypass) ? 5.5 : 0, 0.02);
+this._setParam(this.dbfbFilter.gain, (useFallback && this.dbfbEnabled && !this.masterBypass) ? (6.0 * this.dbfbAmount) : 0, 0.02);
 this._setParam(this.dseeFilter.gain, (useFallback && this.dseeEnabled && !this.masterBypass) ? 3.8 : 0, 0.02);
 this._applyLimiterParams();
 this._applyMonitorGains();
@@ -69097,6 +70054,166 @@ URL.revokeObjectURL(blobUrl);
 }
 }
 }
+_postAcousticReverb(msg) {
+if (this.acousticReverbActive && this.acousticReverbNode) {
+try { this.acousticReverbNode.port.postMessage(msg); } catch {}
+}
+}
+_setGainImmediate(param, val) {
+if (!param) return;
+try { param.cancelScheduledValues(this.ctx.currentTime || 0); } catch {}
+if (this.ctx.state === 'running' && typeof param.setValueAtTime === 'function') {
+param.setValueAtTime(val, this.ctx.currentTime);
+} else {
+param.value = val;
+}
+}
+_detachAcousticReverbBus() {
+if (this._acousticReverbConnected && this.acousticReverbNode) {
+try { this.tapeOut.disconnect(this.acousticReverbNode); } catch {}
+try { this.acousticReverbNode.disconnect(this.sfSum); } catch {}
+this._acousticReverbConnected = false;
+}
+}
+_detachCustomConvolverBus() {
+if (this.sfConnected) {
+try { this.tapeOut.disconnect(this.sfPreDelay); } catch {}
+this.sfConnected = false;
+}
+this._setParam(this.sfGainA.gain, 0, 0.02);
+this._setParam(this.sfGainB.gain, 0, 0.02);
+}
+_buildAcousticWorkletPayload(override = {}) {
+const norm = normalizeSoundfieldMode(this.soundfieldMode);
+const isRoom = norm !== 'off' && norm !== 'custom';
+return {
+mode: (isRoom && !this.masterBypass) ? norm : 'off',
+mix: this.soundfieldMix,
+abDry: Boolean(this.masterBypass),
+roomSize: this.roomSize,
+decayScale: this.decayScale,
+preDelayMs: this.preDelayMs,
+earlyLateBalance: this.earlyLateBalance,
+hfDamping: this.hfDamping,
+wetOnly: false,
+...override,
+};
+}
+_syncSoundfieldBusRouting() {
+const norm = normalizeSoundfieldMode(this.soundfieldMode);
+const isCustom = norm === 'custom' && Boolean(this.inlineDsp?.getCustomImpulseMeta());
+const isRoom = norm !== 'off' && norm !== 'custom';
+if (this.masterBypass || norm === 'off' || (norm === 'custom' && !isCustom)) {
+this._detachCustomConvolverBus();
+this._detachAcousticReverbBus();
+this._setGainImmediate(this.sfWetGain.gain, 0.0);
+this._setGainImmediate(this.sfDryGain.gain, 1.0);
+this._postAcousticReverb(this._buildAcousticWorkletPayload({ mode: 'off', mix: 0 }));
+return;
+}
+if (isRoom) {
+this._detachCustomConvolverBus();
+if (this.acousticReverbActive && this.acousticReverbNode) {
+this._setGainImmediate(this.sfDryGain.gain, 0.0);
+this._setGainImmediate(this.sfWetGain.gain, 0.0);
+if (!this._acousticReverbConnected) {
+this.tapeOut.connect(this.acousticReverbNode);
+this.acousticReverbNode.connect(this.sfSum);
+this._acousticReverbConnected = true;
+}
+this._postAcousticReverb(this._buildAcousticWorkletPayload());
+} else {
+this._setGainImmediate(this.sfWetGain.gain, 0.0);
+this._setGainImmediate(this.sfDryGain.gain, 1.0);
+}
+return;
+}
+this._detachAcousticReverbBus();
+this._postAcousticReverb(this._buildAcousticWorkletPayload({ mode: 'off', mix: 0 }));
+if (this.sfDirectWet) this._setGainImmediate(this.sfDirectWet.gain, 1.0);
+if (this.sfModWet) this._setGainImmediate(this.sfModWet.gain, 0.0);
+const bundle = this._buildImpulseBuffer('custom');
+const prevIdx = this._sfActiveSlot;
+const nextIdx = 1 - prevIdx;
+const prevGain = prevIdx === 0 ? this.sfGainA.gain : this.sfGainB.gain;
+const nextGain = nextIdx === 0 ? this.sfGainA.gain : this.sfGainB.gain;
+const nextSlot = nextIdx === 0 ? this._sfSlotA : this._sfSlotB;
+if (bundle && nextSlot) {
+this._assignSlotBuffers(nextSlot, bundle);
+this.convolver = nextSlot.cLL;
+}
+this._applySoundfieldVoicing('custom');
+if (!this.sfConnected) {
+this.tapeOut.connect(this.sfPreDelay);
+this.sfConnected = true;
+}
+const fadeSec = 0.045;
+if (this.ctx.state === 'running' && typeof prevGain.setValueCurveAtTime === 'function') {
+const now = this.ctx.currentTime;
+const steps = 8;
+const curveIn = new Float32Array(steps);
+const curveOut = new Float32Array(steps);
+for (let i = 0; i < steps; i++) {
+const t = i / (steps - 1);
+curveIn[i] = Math.sin(t * Math.PI * 0.5);
+curveOut[i] = Math.cos(t * Math.PI * 0.5);
+}
+try {
+prevGain.cancelScheduledValues(now);
+nextGain.cancelScheduledValues(now);
+prevGain.setValueCurveAtTime(curveOut, now, fadeSec);
+nextGain.setValueCurveAtTime(curveIn, now, fadeSec);
+} catch {
+this._setParam(prevGain, 0, 0.015);
+this._setParam(nextGain, 1, 0.015);
+}
+} else {
+prevGain.cancelScheduledValues(0);
+nextGain.cancelScheduledValues(0);
+prevGain.value = 0;
+nextGain.value = 1;
+}
+this._sfActiveSlot = nextIdx;
+this._applySoundfieldMix();
+}
+async _initAcousticReverbWorklet() {
+if (!this.ctx?.audioWorklet || typeof AudioWorkletNode === 'undefined') {
+this.acousticReverbActive = false;
+return false;
+}
+let blobUrl = '';
+try {
+blobUrl = createAcousticReverbWorkletBlobUrl();
+if (!blobUrl) {
+this.acousticReverbActive = false;
+return false;
+}
+await this.ctx.audioWorklet.addModule(blobUrl);
+const initialState = this._buildAcousticWorkletPayload();
+const node = new AudioWorkletNode(this.ctx, ACOUSTIC_REVERB_WORKLET_NAME, {
+numberOfInputs: 1,
+numberOfOutputs: 1,
+outputChannelCount: [2],
+channelCount: 2,
+channelCountMode: 'explicit',
+processorOptions: { initialState },
+});
+this.acousticReverbNode = node;
+this.acousticReverbActive = true;
+this._postAcousticReverb(initialState);
+this._syncSoundfieldBusRouting();
+return true;
+} catch {
+this.acousticReverbActive = false;
+this.acousticReverbNode = null;
+this._acousticReverbConnected = false;
+return false;
+} finally {
+if (blobUrl && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+URL.revokeObjectURL(blobUrl);
+}
+}
+}
 _rebuildTiltLut() {
 const sr = this.ctx.sampleRate || 48000;
 const nBins = this._tiltLut.length;
@@ -69153,7 +70270,7 @@ this.dbfbEnabled
 || this.dseeEnabled
 || this.tapeDrive > 0.01
 || this.delayMix > 0.01
-|| this.soundfieldMode !== 'off'
+|| normalizeSoundfieldMode(this.soundfieldMode) !== 'off'
 || this.crossfeedMode !== 'off'
 || (this._autoEqProfile && !this._autoEqBypass)
 ) {
@@ -69175,6 +70292,22 @@ this.inlineDsp?.attachPostLimiterTapSource?.(this.tapBus);
 this.referencePlayer?.setDestination?.(this.ctx, this.inputGain);
 if (this.ctx.state !== 'running') {
 await this.ctx.resume();
+}
+if (
+this.ctx.state === 'running'
+&& this.speakerConnected
+&& this.isSpeakerOutputPermitted()
+&& this.speakerGain.gain.value === 0
+&& this._userVolume > 0
+) {
+const now = this.ctx.currentTime;
+try {
+this.speakerGain.gain.cancelScheduledValues(now);
+this.speakerGain.gain.setValueAtTime(0.0, now);
+this.speakerGain.gain.linearRampToValueAtTime(this._userVolume, now + 0.40);
+} catch {
+this.speakerGain.gain.value = this._userVolume;
+}
 }
 }
 _setParam(param, val, tc = 0.02) {
@@ -69223,9 +70356,14 @@ this.ctx.resume().catch(() => {});
 }
 }
 setVolume(v) {
-const clamped = Math.min(1, Math.max(0, Number(v)));
+const n = Number(v);
+const clamped = Math.min(1, Math.max(0, Number.isFinite(n) ? n : this._userVolume));
+this._userVolume = clamped;
+if (this.speakerConnected && this.isSpeakerOutputPermitted()) {
 this._setParam(this.speakerGain.gain, clamped, 0.015);
-this.analyzer.volume = clamped;
+}
+if (this.analyzer) this.analyzer.volume = clamped;
+return clamped;
 }
 _applyEffectiveQ(index) {
 if (!this.eqNodes[index]) return;
@@ -69378,21 +70516,22 @@ setDBFB(on) {
 this.dbfbEnabled = !!on;
 this.inlineDsp?.setDbfb(this.dbfbEnabled, this.dbfbAmount);
 this._postMastering({ dbfb: { enabled: this.dbfbEnabled, freq: this.dbfbFreq, amount: this.dbfbAmount } });
-this._setParam(this.dbfbFilter.gain, (!this.masteringWorkletActive && this.dbfbEnabled && !this.masterBypass) ? 5.5 : 0, 0.025);
+this._setParam(this.dbfbFilter.gain, (!this.masteringWorkletActive && this.dbfbEnabled && !this.masterBypass) ? (6.0 * this.dbfbAmount) : 0, 0.025);
 return this.dbfbEnabled;
 }
 setDbfbAmount(amount) {
 const n = Number(amount);
-this.dbfbAmount = Math.max(0, Math.min(1, Number.isFinite(n) ? n : 0.75));
+this.dbfbAmount = Math.max(0, Math.min(1, Number.isFinite(n) ? n : 1.0));
 this.inlineDsp?.setDbfb(this.dbfbEnabled, this.dbfbAmount);
 this._postMastering({ dbfb: { enabled: this.dbfbEnabled, freq: this.dbfbFreq, amount: this.dbfbAmount } });
+this._setParam(this.dbfbFilter.gain, (!this.masteringWorkletActive && this.dbfbEnabled && !this.masterBypass) ? (6.0 * this.dbfbAmount) : 0, 0.025);
 return this.dbfbAmount;
 }
 setDbfbFrequency(hz) {
 const n = Number(hz);
-const freq = (n === 70 || n === 120 || n === 58 || n === 62)
+const freq = (n === 56 || n === 58 || n === 62 || n === 70 || n === 120)
 ? n
-: (Number.isFinite(n) ? Math.max(35, Math.min(180, n)) : 58);
+: (Number.isFinite(n) ? Math.max(35, Math.min(180, n)) : 56);
 this.dbfbFreq = freq;
 this.inlineDsp?.setDbfbFrequency(freq);
 this._postMastering({ dbfb: { enabled: this.dbfbEnabled, freq: this.dbfbFreq, amount: this.dbfbAmount } });
@@ -69487,7 +70626,7 @@ return this.delayFeedback;
 }
 setLimiterCeiling(db) {
 const n = Number(db);
-this.limiterCeiling = Math.max(-36, Math.min(0, Number.isFinite(n) ? n : -1.5));
+this.limiterCeiling = Math.max(-36, Math.min(0, Number.isFinite(n) ? n : -0.2));
 this._applyLimiterParams();
 return this.limiterCeiling;
 }
@@ -69511,7 +70650,7 @@ this._postMastering({ ceilingDb: Math.min(-0.2, this.limiterCeiling) });
 this._setParam(this.limiter.threshold, this.limiterCeiling, 0.015);
 this._setParam(this.limiter.ratio, 20, 0.015);
 }
-const makeupDb = this.limiterAutoMakeup ? Math.min(18, Math.max(0, (-this.limiterCeiling - 1.5) * 0.58)) : 0;
+const makeupDb = this.limiterAutoMakeup ? Math.min(18, Math.max(0, (-this.limiterCeiling - 0.2) * 0.58)) : 0;
 this._setParam(this.limiterMakeup.gain, Math.pow(10, makeupDb / 20), 0.02);
 }
 setMasterBypass(bypass) {
@@ -69532,7 +70671,7 @@ this.setDBFB(this.dbfbEnabled);
 this.setDSEE(this.dseeEnabled);
 this.setTapeDrive(this.tapeDrive);
 this.setDelayMix(this.delayMix);
-this.setSoundfield(this.soundfieldMode);
+this.setSoundfield(this.soundfieldMode, { preserveMix: true });
 this._applyLimiterParams();
 this._applyMonitorGains();
 this._applyCrossfeedNodes();
@@ -69590,20 +70729,12 @@ return `${modeId}:${sr}:${dKey}:${pdKey}:${elKey}:${hfKey}`;
 }
 _buildImpulseBuffer(metaOrId) {
 const modeId = normalizeSoundfieldMode(typeof metaOrId === 'string' ? metaOrId : metaOrId?.id);
-if (modeId === 'off') return null;
+if (modeId !== 'custom') return null;
 const sr = this.ctx.sampleRate || 48000;
-const isCustom = modeId === 'custom';
-const cacheKey = isCustom ? `custom:${sr}:v${this._customIrVersion}` : this._irAcousticCacheKey(modeId);
+const cacheKey = `custom:${sr}:v${this._customIrVersion}`;
 const cached = this._irCache.get(cacheKey);
 if (cached) return cached;
-const ir = isCustom
-? this.inlineDsp?.getImpulse('custom')
-: synthesizeSoundfieldImpulse(modeId, sr, {
-decayScale: this.decayScale,
-preDelayMs: this.preDelayMs,
-earlyLateBalance: this.earlyLateBalance,
-hfDamping: this.hfDamping,
-});
+const ir = this.inlineDsp?.getImpulse('custom');
 if (!ir || !ir.ll || ir.ll.length === 0) return null;
 if (this._irCache.size > 16) this._irCache.clear();
 const len = Math.max(2, ir.ll.length);
@@ -69740,7 +70871,7 @@ calProfile: ds?.calProfile !== undefined ? ds.calProfile : (ds?.calEqProfile !==
 dbfb: ds?.dbfb !== undefined ? Boolean(ds.dbfb) : this.dbfbEnabled,
 dbfbFreq: Number.isFinite(Number(ds?.dbfbFreq)) ? Number(ds.dbfbFreq) : this.dbfbFreq,
 dsee: ds?.dsee !== undefined ? Boolean(ds.dsee) : this.dseeEnabled,
-soundfield: ds?.soundfield !== undefined ? ds.soundfield : this.soundfieldMode,
+soundfield: ds?.soundfield !== undefined ? ds.soundfield : normalizeSoundfieldMode(this.soundfieldMode),
 soundfieldMix: Number.isFinite(Number(ds?.sfMix ?? ds?.soundfieldMix)) ? Number(ds?.sfMix ?? ds?.soundfieldMix) : this.soundfieldMix,
 decayScale: Number.isFinite(Number(ds?.decayScale)) ? Number(ds.decayScale) : this.decayScale,
 hfDamping: Number.isFinite(Number(ds?.hfDamping)) ? Number(ds.hfDamping) : this.hfDamping,
@@ -70078,13 +71209,9 @@ hfDamping: this.hfDamping,
 wetMix: this.soundfieldMix,
 stereoWidth: this.stereoWidth,
 });
-if (prevMode !== 'off' && prevMode !== 'custom' && !this.masterBypass) {
-this._applySoundfieldVoicing(prevMode);
-const activeSlot = this._sfActiveSlot === 0 ? this._sfSlotA : this._sfSlotB;
-const bundle = this._buildImpulseBuffer(prevMode);
-if (activeSlot && bundle) {
-try { this._assignSlotBuffers(activeSlot, bundle); } catch {}
-}
+const normPrev = normalizeSoundfieldMode(prevMode);
+if (normPrev !== 'off' && normPrev !== 'custom' && !this.masterBypass) {
+this._postAcousticReverb(this._buildAcousticWorkletPayload());
 }
 return {
 decayScale: this.decayScale,
@@ -70100,90 +71227,50 @@ const n = Number(norm);
 this.roomSize = Math.max(0, Math.min(1, Number.isFinite(n) ? n : 0.5));
 this.decayScale = 0.65 + this.roomSize * 0.70;
 this.inlineDsp?.setRoomSize(this.roomSize);
-if (this.soundfieldMode !== 'off' && this.soundfieldMode !== 'custom') {
-this._applySoundfieldVoicing(this.soundfieldMode);
-const activeSlot = this._sfActiveSlot === 0 ? this._sfSlotA : this._sfSlotB;
-const bundle = this._buildImpulseBuffer(this.soundfieldMode);
-if (activeSlot && bundle) {
-try { this._assignSlotBuffers(activeSlot, bundle); } catch {}
-}
+const normMode = normalizeSoundfieldMode(this.soundfieldMode);
+if (normMode !== 'off' && normMode !== 'custom' && !this.masterBypass) {
+this._postAcousticReverb({ roomSize: this.roomSize, decayScale: this.decayScale });
 }
 return this.roomSize;
 }
-setSoundfield(modeId) {
-const mode = normalizeSoundfieldMode(modeId);
-const meta = SOUNDFIELD_MODES.find((m) => m.id === mode) || SOUNDFIELD_MODES[0];
-this.soundfieldMode = mode;
-const p = SOUNDFIELD_ACOUSTIC_PROFILES[mode];
-if (p && mode !== 'off' && mode !== 'custom' && this.preDelayMs === null) {
+setSoundfield(modeId, opts = {}) {
+const norm = normalizeSoundfieldMode(modeId);
+const meta = SOUNDFIELD_MODES.find((m) => m.id === norm) || SOUNDFIELD_MODES[0];
+this.soundfieldMode = norm === 'off' ? 'bypass' : norm;
+const isRoom = norm !== 'off' && norm !== 'custom';
+const p = SOUNDFIELD_ACOUSTIC_PROFILES[norm];
+if (isRoom) {
+if (p && this.preDelayMs === null) {
 this.earlyLateBalance = p.earlyLateDefault ?? this.earlyLateBalance;
 this.hfDamping = p.hfDampingDefault ?? this.hfDamping;
 }
-this.inlineDsp?.setSoundfield(mode);
-const missingCustom = mode === 'custom' && !this.inlineDsp?.getCustomImpulseMeta();
-if (mode === 'off' || missingCustom || (mode !== 'custom' && meta.code === 0) || this.masterBypass) {
-this._setParam(this.sfWetGain.gain, 0, 0.02);
-this._setParam(this.sfDryGain.gain, 1.0, 0.02);
-this._setParam(this.sfGainA.gain, 0, 0.02);
-this._setParam(this.sfGainB.gain, 0, 0.02);
-if (this.sfConnected) {
-try { this.tapeOut.disconnect(this.sfPreDelay); } catch {}
-this.sfConnected = false;
+if (opts?.preserveMix !== true && ACOUSTIC_ROOM_MIX_DEFAULTS[norm] !== undefined) {
+this.soundfieldMix = ACOUSTIC_ROOM_MIX_DEFAULTS[norm];
+this.inlineDsp?.setSoundfieldMix(this.soundfieldMix);
 }
+}
+this.inlineDsp?.setSoundfield(norm);
+const missingCustom = norm === 'custom' && !this.inlineDsp?.getCustomImpulseMeta();
+if (norm === 'off' || missingCustom || (norm !== 'custom' && meta.code === 0) || this.masterBypass) {
+this._detachCustomConvolverBus();
+this._detachAcousticReverbBus();
+this._setGainImmediate(this.sfWetGain.gain, 0.0);
+this._setGainImmediate(this.sfDryGain.gain, 1.0);
+this._postAcousticReverb(this._buildAcousticWorkletPayload({ mode: 'off', mix: 0 }));
 return this.soundfieldMode;
 }
-this._ensureSoundfieldLfos();
-const bundle = this._buildImpulseBuffer(mode);
-const prevIdx = this._sfActiveSlot;
-const nextIdx = 1 - prevIdx;
-const prevGain = prevIdx === 0 ? this.sfGainA.gain : this.sfGainB.gain;
-const nextGain = nextIdx === 0 ? this.sfGainA.gain : this.sfGainB.gain;
-const nextSlot = nextIdx === 0 ? this._sfSlotA : this._sfSlotB;
-if (bundle && nextSlot) {
-this._assignSlotBuffers(nextSlot, bundle);
-this.convolver = nextSlot.cLL;
-}
-this._applySoundfieldVoicing(mode);
-if (!this.sfConnected) {
-this.tapeOut.connect(this.sfPreDelay);
-this.sfConnected = true;
-}
-const fadeSec = 0.045;
-if (this.ctx.state === 'running' && typeof prevGain.setValueCurveAtTime === 'function') {
-const now = this.ctx.currentTime;
-const steps = 8;
-const curveIn = new Float32Array(steps);
-const curveOut = new Float32Array(steps);
-for (let i = 0; i < steps; i++) {
-const t = i / (steps - 1);
-curveIn[i] = Math.sin(t * Math.PI * 0.5);
-curveOut[i] = Math.cos(t * Math.PI * 0.5);
-}
-try {
-prevGain.cancelScheduledValues(now);
-nextGain.cancelScheduledValues(now);
-prevGain.setValueCurveAtTime(curveOut, now, fadeSec);
-nextGain.setValueCurveAtTime(curveIn, now, fadeSec);
-} catch {
-this._setParam(prevGain, 0, 0.015);
-this._setParam(nextGain, 1, 0.015);
-}
-} else {
-prevGain.cancelScheduledValues(0);
-nextGain.cancelScheduledValues(0);
-prevGain.value = 0;
-nextGain.value = 1;
-}
-this._sfActiveSlot = nextIdx;
-this._applySoundfieldMix();
+this._syncSoundfieldBusRouting();
 return this.soundfieldMode;
 }
 setSoundfieldMix(mix) {
 const n = Number(mix);
 this.soundfieldMix = Math.max(0, Math.min(1, Number.isFinite(n) ? n : 0));
 this.inlineDsp?.setSoundfieldMix(this.soundfieldMix);
-if (this.soundfieldMode !== 'off' && !this.masterBypass) {
+const norm = normalizeSoundfieldMode(this.soundfieldMode);
+if (norm === 'custom' && !this.masterBypass) {
 this._applySoundfieldMix();
+} else if (norm !== 'off' && norm !== 'custom' && !this.masterBypass) {
+this._postAcousticReverb({ mix: this.soundfieldMix });
 }
 return this.soundfieldMix;
 }
@@ -70307,23 +71394,141 @@ this.frozenActive = false;
 }
 return this.frozenActive;
 }
+isSpeakerOutputPermitted() {
+if (this.kind === 'file') return true;
+if (this.kind === 'synth') return !this.calibrationMuted;
+if (this.kind === 'system' && this._tabSuppressed === true) return true;
+if (
+this.kind === 'mic'
+&& (this.dspBridgeActive || isVirtualCableCaptureDevice(this.activeCaptureLabel))
+&& Boolean(this.outputSinkId)
+&& validateOutputSinkForCapture({
+captureLabel: this.activeCaptureLabel || 'CABLE Output',
+sinkId: this.outputSinkId,
+sinkLabel: this.outputSinkLabel || '',
+bridgeActive: this.dspBridgeActive,
+}).allowed === true
+&& this.inputMonitor === true
+) {
+return true;
+}
+return false;
+}
+setCalibrationMuted(muted) {
+this.calibrationMuted = Boolean(muted);
+if (this.kind === 'synth') {
+this._setSpeakerOutput(!this.calibrationMuted);
+}
+this.onChange?.();
+return this.calibrationMuted;
+}
+getDspSafetyStatus() {
+const sfNorm = normalizeSoundfieldMode(this.soundfieldMode);
+const activeDsp = this.hasActiveDsp();
+const visualOnlyMuted = Boolean(this.visualOnlyMonitorMuted);
+const wetMix = (sfNorm !== 'off' && !this.masterBypass) ? this.soundfieldMix : 0;
+const wetDb = wetMix > 1e-4 ? (20 * Math.log10(wetMix)) : -Infinity;
+let status = 'source-direct';
+let label = 'SOURCE DIRECT';
+if (visualOnlyMuted) {
+status = 'visual-only';
+label = 'VISUAL-ONLY';
+} else if (activeDsp) {
+status = 'dsp-active';
+label = 'DSP ACTIVE';
+}
+return {
+status,
+label,
+visualOnlyMuted,
+speakerConnected: Boolean(this.speakerConnected),
+soundfieldMode: this.soundfieldMode,
+wetMix,
+wetDb,
+hasActiveDsp: activeDsp,
+};
+}
 _setSpeakerOutput(enabled) {
-if (enabled && !this.speakerConnected) {
+const allow = Boolean(enabled) && this.isSpeakerOutputPermitted();
+if (allow && !this.speakerConnected) {
+const g = this.speakerGain.gain;
+const target = this._userVolume;
+if (this.ctx.state === 'running') {
+const now = this.ctx.currentTime;
+try {
+g.cancelScheduledValues(now);
+g.setValueAtTime(0.0, now);
+g.linearRampToValueAtTime(target, now + 0.40);
+} catch {
+g.value = target;
+}
+} else {
+try { g.cancelScheduledValues(0); } catch {}
+g.value = 0.0;
+}
 this.tapBus.connect(this.speakerGain);
 this.speakerGain.connect(this.ctx.destination);
 this.speakerConnected = true;
-} else if (!enabled && this.speakerConnected) {
+} else if (!allow && this.speakerConnected) {
 try { this.tapBus.disconnect(this.speakerGain); } catch {}
 try { this.speakerGain.disconnect(this.ctx.destination); } catch {}
 this.speakerConnected = false;
 }
 }
 setInputMonitor(on) {
-this.inputMonitor = !!on;
-if (this.kind === 'system' || this.kind === 'mic') {
-this._setSpeakerOutput(this.inputMonitor || !!this._tabSuppressed);
+const want = Boolean(on);
+if (!want) {
+this.inputMonitor = false;
+if (this.kind === 'system' && this._tabSuppressed === true) {
+this.visualOnlyMonitorMuted = false;
+this._setSpeakerOutput(true);
+} else if (this.kind === 'system' || this.kind === 'mic') {
+this.visualOnlyMonitorMuted = true;
+this._setSpeakerOutput(false);
 }
-return this.inputMonitor;
+return false;
+}
+if (this.kind === 'system') {
+if (this._tabSuppressed === true) {
+this.inputMonitor = true;
+this.visualOnlyMonitorMuted = false;
+this.safeMonitorBlockedReason = '';
+this._setSpeakerOutput(true);
+return true;
+}
+this.inputMonitor = false;
+this.visualOnlyMonitorMuted = true;
+this.safeMonitorBlockedReason = 'Visual-Only Analyzer Mode: Speaker monitor is muted to prevent double-monitoring / feedback.';
+this._setSpeakerOutput(false);
+this.onToast?.(this.safeMonitorBlockedReason);
+this.onChange?.();
+return false;
+}
+if (this.kind === 'mic') {
+const isVirtualInsert = this.dspBridgeActive || isVirtualCableCaptureDevice(this.activeCaptureLabel);
+const sinkAllowed = Boolean(this.outputSinkId) && validateOutputSinkForCapture({
+captureLabel: this.activeCaptureLabel || 'CABLE Output',
+sinkId: this.outputSinkId,
+sinkLabel: this.outputSinkLabel || '',
+bridgeActive: this.dspBridgeActive,
+}).allowed === true;
+if (isVirtualInsert && sinkAllowed) {
+this.inputMonitor = true;
+this.visualOnlyMonitorMuted = false;
+this.safeMonitorBlockedReason = '';
+this._setSpeakerOutput(true);
+return true;
+}
+this.inputMonitor = false;
+this.visualOnlyMonitorMuted = true;
+this.safeMonitorBlockedReason = 'Visual-Only Analyzer Mode: Speaker monitor is muted to prevent double-monitoring / feedback.';
+this._setSpeakerOutput(false);
+this.onToast?.(this.safeMonitorBlockedReason);
+this.onChange?.();
+return false;
+}
+this.inputMonitor = false;
+return false;
 }
 setLiveProcessTab(on) {
 this.liveProcessTab = !!on;
@@ -70439,9 +71644,22 @@ if (this.inputGain) this._setParam(this.inputGain.gain, 1.0, 0.01);
 const src = this.ctx.createMediaStreamSource(audioOnlyStream);
 src.connect(this.inputGain);
 this.activeNode = src;
-this._setSpeakerOutput(this.inputMonitor || this._tabSuppressed);
 this.kind = kind;
 this.subLabel = labelText;
+if (kind === 'system' && this._tabSuppressed === true) {
+this.visualOnlyMonitorMuted = false;
+this.safeMonitorBlockedReason = '';
+this._setSpeakerOutput(true);
+} else if (kind === 'mic' && (this.dspBridgeActive || isVirtualCableCaptureDevice(this.activeCaptureLabel))) {
+const permitted = this.isSpeakerOutputPermitted();
+this.visualOnlyMonitorMuted = !permitted;
+this._setSpeakerOutput(permitted);
+} else {
+this.inputMonitor = false;
+this.visualOnlyMonitorMuted = true;
+this.safeMonitorBlockedReason = 'Visual-Only Analyzer Mode: Speaker monitor is muted to prevent double-monitoring / feedback.';
+this._setSpeakerOutput(false);
+}
 const primaryTrack = audioTracks[0];
 if (primaryTrack) {
 primaryTrack.addEventListener('ended', () => {
@@ -70474,6 +71692,8 @@ this.dspBridgeActive = false;
 window.desktop?.stopDspBridge?.().catch(() => {});
 }
 this.streamPaused = false;
+this.inputMonitor = false;
+this.visualOnlyMonitorMuted = false;
 this.activeCaptureLabel = '';
 this.safeMonitorBlockedReason = '';
 if (this.inputGain) this._setParam(this.inputGain.gain, 1.0, 0.01);
@@ -70663,12 +71883,14 @@ this.setInputMonitor(true);
 this.onToast(`Inline DSP monitoring ON → ${safe.label}`);
 } else {
 this.inputMonitor = false;
+this.visualOnlyMonitorMuted = true;
 this._setSpeakerOutput(false);
 this.safeMonitorBlockedReason = 'Could not lock safe physical speaker output — wet monitoring muted.';
 this.onToast(this.safeMonitorBlockedReason);
 }
 } else {
 this.inputMonitor = false;
+this.visualOnlyMonitorMuted = true;
 this._setSpeakerOutput(false);
 this.safeMonitorBlockedReason = safe.reason || 'Feedback Guard: Select physical speakers before monitoring virtual cable.';
 this.onToast(this.safeMonitorBlockedReason);
@@ -70863,7 +72085,6 @@ try { this.activeNode.disconnect(); } catch {}
 this.activeNode = null;
 }
 this.referencePlayer.setDestination(this.ctx, this.inputGain);
-this._setSpeakerOutput(true);
 const autoPlay = opts.autoPlay !== false;
 if (opts.loop !== undefined) this.referencePlayer.setLoop(opts.loop);
 if (opts.playbackRate !== undefined) this.referencePlayer.setPlaybackRate(opts.playbackRate);
@@ -70885,6 +72106,9 @@ throw new Error('loadReferenceTrack expects a File, Blob, ArrayBuffer, or TypedA
 }
 this._refModeActive = true;
 this.kind = 'file';
+this.visualOnlyMonitorMuted = false;
+this.safeMonitorBlockedReason = '';
+this._setSpeakerOutput(true);
 this._syncReferenceTrackMeta();
 if (!this.subLabel && opts.fileName) {
 const fb = parseAudioFileMetadata(null, opts.fileName);
@@ -70982,11 +72206,13 @@ try { this.activeNode.disconnect(); } catch {}
 this.activeNode = null;
 }
 this.referencePlayer.setDestination(this.ctx, this.inputGain);
-this._setSpeakerOutput(true);
 const snap = await this.referencePlayer.enqueueFiles(filesOrItems, opts);
 if (this.referencePlayer.loaded) {
 this._refModeActive = true;
 this.kind = 'file';
+this.visualOnlyMonitorMuted = false;
+this.safeMonitorBlockedReason = '';
+this._setSpeakerOutput(true);
 this._syncReferenceTrackMeta();
 }
 this.onChange?.();
@@ -70996,11 +72222,13 @@ async nextReferenceTrack(opts = {}) {
 if (!this.referencePlayer) return null;
 await this.ensureContext();
 this.referencePlayer.setDestination(this.ctx, this.inputGain);
-this._setSpeakerOutput(true);
 const st = await this.referencePlayer.next(opts);
 if (this.referencePlayer.loaded) {
 this._refModeActive = true;
 this.kind = 'file';
+this.visualOnlyMonitorMuted = false;
+this.safeMonitorBlockedReason = '';
+this._setSpeakerOutput(true);
 this._syncReferenceTrackMeta();
 }
 this.onChange?.();
@@ -71010,11 +72238,13 @@ async prevReferenceTrack(opts = {}) {
 if (!this.referencePlayer) return null;
 await this.ensureContext();
 this.referencePlayer.setDestination(this.ctx, this.inputGain);
-this._setSpeakerOutput(true);
 const st = await this.referencePlayer.prev(opts);
 if (this.referencePlayer.loaded) {
 this._refModeActive = true;
 this.kind = 'file';
+this.visualOnlyMonitorMuted = false;
+this.safeMonitorBlockedReason = '';
+this._setSpeakerOutput(true);
 this._syncReferenceTrackMeta();
 }
 this.onChange?.();
@@ -71024,11 +72254,13 @@ async jumpToReferenceTrack(index, opts = {}) {
 if (!this.referencePlayer) return null;
 await this.ensureContext();
 this.referencePlayer.setDestination(this.ctx, this.inputGain);
-this._setSpeakerOutput(true);
 const st = await this.referencePlayer.jumpTo(index, opts);
 if (this.referencePlayer.loaded) {
 this._refModeActive = true;
 this.kind = 'file';
+this.visualOnlyMonitorMuted = false;
+this.safeMonitorBlockedReason = '';
+this._setSpeakerOutput(true);
 this._syncReferenceTrackMeta();
 }
 this.onChange?.();
@@ -71167,11 +72399,13 @@ this.onChange();
 try { this.audioElNode.disconnect(); } catch {}
 this.audioElNode.connect(this.inputGain);
 this.activeNode = this.audioElNode;
+this.kind = 'file';
+this.visualOnlyMonitorMuted = false;
+this.safeMonitorBlockedReason = '';
 this._setSpeakerOutput(true);
 this.audioEl.src = item.url;
 this.audioEl.playbackRate = this.playbackRate;
 await this.audioEl.play().catch(() => {});
-this.kind = 'file';
 this.trackMeta = {
 title: item.title || '',
 artist: item.artist || '',
@@ -71292,10 +72526,12 @@ this.synthPlaying = true;
 this.activeCalibrationSignal = mode;
 this._lastCalibrationSignal = mode;
 this.kind = 'synth';
+this.visualOnlyMonitorMuted = false;
+this.safeMonitorBlockedReason = '';
 this.subLabel = `Calibration · ${meta.label}`;
 this.activeNode = calGain;
 this.synthNodes.push(src, calGain);
-this._setSpeakerOutput(true);
+this._setSpeakerOutput(!this.calibrationMuted);
 this.onChange();
 this.onToast(this.subLabel);
 return mode;
@@ -71322,12 +72558,14 @@ this.synthMode = mode;
 this.synthPlaying = true;
 this.activeCalibrationSignal = null;
 this.kind = 'synth';
+this.visualOnlyMonitorMuted = false;
+this.safeMonitorBlockedReason = '';
 const master = this.ctx.createGain();
 master.gain.setValueAtTime(0.001, this.ctx.currentTime);
 master.gain.linearRampToValueAtTime(0.45, this.ctx.currentTime + 0.35);
 master.connect(this.inputGain);
 this.activeNode = master;
-this._setSpeakerOutput(true);
+this._setSpeakerOutput(!this.calibrationMuted);
 this.synthNodes.push(master);
 if (mode === 'nocturne') {
 this.subLabel = 'Nocturne · Ambient Synth';
@@ -71700,7 +72938,9 @@ out.dbfbAmount = this.dbfbAmount;
 out.eqBypass = this.eqBypass;
 out.masterBypass = Boolean(this.masterBypass);
 out.crossfeedMode = this.masterBypass ? 'off' : this.crossfeedMode;
-out.soundfield = this.soundfieldMode;
+out.soundfield = this.masterBypass ? 'off' : normalizeSoundfieldMode(this.soundfieldMode);
+out.visualOnlyMonitorMuted = this.visualOnlyMonitorMuted;
+out.calibrationMuted = this.calibrationMuted;
 out.sfMix = this.soundfieldMix;
 out.roomSize = this.roomSize;
 out.tapeDrive = this.tapeDrive;
@@ -72192,7 +73432,9 @@ out.transferSampleRate = this.ctx.sampleRate;
 out.transferLookaheadSamples = this.masteringWorkletActive
 ? Math.round((this.ctx.sampleRate || 48000) * 0.0015)
 : 0;
-out.soundfield = this.masterBypass ? 'off' : this.soundfieldMode;
+out.soundfield = this.masterBypass ? 'off' : normalizeSoundfieldMode(this.soundfieldMode);
+out.visualOnlyMonitorMuted = this.visualOnlyMonitorMuted;
+out.calibrationMuted = this.calibrationMuted;
 out.crossfeedMode = this.masterBypass ? 'off' : this.crossfeedMode;
 out.sfMix = this.soundfieldMix;
 out.roomSize = this.roomSize;
@@ -72519,6 +73761,18 @@ label: 'A/B Dry Bypass',
 desc: 'Instant click-free unity dry vs processed DSP compare',
 }),
 Object.freeze({
+id: 'dsp-panic-bypass',
+combo: 'Shift+B',
+keys: Object.freeze(['b']),
+shift: true,
+ctrlOrMeta: false,
+alt: false,
+context: 'global',
+category: 'DSP, Soundfield & EQ',
+label: 'Panic Bypass / Source Direct',
+desc: 'Instant reset of Soundfield, EQ, DBFB, DSEE, Dynamics & FX to dry Source Direct',
+}),
+Object.freeze({
 id: 'dsp-dbfb',
 combo: 'B',
 keys: Object.freeze(['b']),
@@ -72528,7 +73782,7 @@ alt: false,
 context: 'global',
 category: 'DSP, Soundfield & EQ',
 label: 'DBFB Bass Boost',
-desc: 'Toggle resonant sub-bass contour (+5.5 dB)',
+desc: 'Toggle clean linear dynamic low-shelf contour (+6.0 dB max)',
 }),
 Object.freeze({
 id: 'dsp-source-hub',
@@ -123137,22 +124391,24 @@ colorTintHex: '#38bdf8',
 colorTintStrength: 0.18,
 eqMode: 'horizon',
 soundfield: 'hall',
-soundfieldMix: 0.34,
+soundfieldMix: 0.16,
 eqPreset: 'sonyClear',
-eqGains: [2.5, -0.5, 1.0, 2.5, 3.5],
+eqGains: [1.5, -0.5, 0.5, 1.5, 2.0],
 eqFreqs: [60, 230, 910, 3600, 12000],
 eqQs: [0.7, 1.0, 1.1, 1.0, 0.7],
 parametricEq4: [
-{ id: 'lowShelf', type: 'lowshelf', freq: 85, gainDb: 1.5, q: 0.707 },
+{ id: 'lowShelf', type: 'lowshelf', freq: 85, gainDb: 1.0, q: 0.707 },
 { id: 'lowMid', type: 'peaking', freq: 280, gainDb: -0.5, q: 1.1 },
-{ id: 'highMid', type: 'peaking', freq: 3200, gainDb: 1.0, q: 1.0 },
-{ id: 'highShelf', type: 'highshelf', freq: 10000, gainDb: 2.0, q: 0.707 },
+{ id: 'highMid', type: 'peaking', freq: 3200, gainDb: 0.5, q: 1.0 },
+{ id: 'highShelf', type: 'highshelf', freq: 10000, gainDb: 1.5, q: 0.707 },
 ],
 calEqProfileId: 'harman-hd600',
 dbfb: false,
 dbfbAmount: 0.55,
 dsee: false,
-limiterCeiling: -1.5,
+tapeDrive: 0,
+delayMix: 0,
+limiterCeiling: -0.2,
 }),
 freezeScene({
 slot: 1,
@@ -123165,22 +124421,24 @@ colorTintHex: '#38bdf8',
 colorTintStrength: 0.24,
 eqMode: 'silk',
 soundfield: 'opera',
-soundfieldMix: 0.40,
+soundfieldMix: 0.14,
 eqPreset: 'harmanTarget',
-eqGains: [4.0, 0.5, 0.0, 1.5, -1.0],
+eqGains: [2.0, 0.5, 0.0, 1.0, -0.5],
 eqFreqs: [55, 220, 910, 3400, 11500],
 eqQs: [0.7, 1.0, 1.1, 1.2, 0.7],
 parametricEq4: [
-{ id: 'lowShelf', type: 'lowshelf', freq: 95, gainDb: 2.5, q: 0.707 },
+{ id: 'lowShelf', type: 'lowshelf', freq: 95, gainDb: 1.5, q: 0.707 },
 { id: 'lowMid', type: 'peaking', freq: 240, gainDb: 0.0, q: 1.0 },
 { id: 'highMid', type: 'peaking', freq: 2800, gainDb: 0.5, q: 1.2 },
-{ id: 'highShelf', type: 'highshelf', freq: 9500, gainDb: -1.0, q: 0.707 },
+{ id: 'highShelf', type: 'highshelf', freq: 9500, gainDb: -0.5, q: 0.707 },
 ],
 calEqProfileId: 'harman-hd800s',
 dbfb: false,
 dbfbAmount: 0.60,
 dsee: false,
-limiterCeiling: -1.5,
+tapeDrive: 0,
+delayMix: 0,
+limiterCeiling: -0.2,
 }),
 freezeScene({
 slot: 2,
@@ -123193,22 +124451,24 @@ colorTintHex: '#8b5cf6',
 colorTintStrength: 0.22,
 eqMode: 'trace',
 soundfield: 'stadium',
-soundfieldMix: 0.36,
+soundfieldMix: 0.15,
 eqPreset: 'atmosCinema',
-eqGains: [5.5, 0.0, 1.5, 2.0, 2.5],
+eqGains: [2.0, -0.5, 0.5, 1.0, 1.5],
 eqFreqs: [50, 210, 960, 3800, 12500],
 eqQs: [0.68, 1.0, 1.0, 1.1, 0.7],
 parametricEq4: [
-{ id: 'lowShelf', type: 'lowshelf', freq: 72, gainDb: 3.0, q: 0.707 },
-{ id: 'lowMid', type: 'peaking', freq: 300, gainDb: -1.0, q: 1.15 },
-{ id: 'highMid', type: 'peaking', freq: 3100, gainDb: 1.5, q: 0.95 },
-{ id: 'highShelf', type: 'highshelf', freq: 11000, gainDb: 1.5, q: 0.707 },
+{ id: 'lowShelf', type: 'lowshelf', freq: 72, gainDb: 1.5, q: 0.707 },
+{ id: 'lowMid', type: 'peaking', freq: 300, gainDb: -0.5, q: 1.15 },
+{ id: 'highMid', type: 'peaking', freq: 3100, gainDb: 1.0, q: 0.95 },
+{ id: 'highShelf', type: 'highshelf', freq: 11000, gainDb: 1.0, q: 0.707 },
 ],
 calEqProfileId: 'harman-arya-stealth',
 dbfb: true,
 dbfbAmount: 0.68,
 dsee: false,
-limiterCeiling: -1.5,
+tapeDrive: 0.04,
+delayMix: 0,
+limiterCeiling: -0.2,
 }),
 freezeScene({
 slot: 3,
@@ -123221,35 +124481,37 @@ colorTintHex: '#10b981',
 colorTintStrength: 0.18,
 eqMode: 'multiband',
 soundfield: 'church',
-soundfieldMix: 0.38,
+soundfieldMix: 0.20,
 eqPreset: 'clarityTilt',
-eqGains: [-1.5, -0.5, 0.5, 2.0, 3.5],
+eqGains: [-1.0, -0.5, 0.5, 1.5, 2.0],
 eqFreqs: [65, 240, 1000, 3900, 12000],
 eqQs: [0.75, 1.0, 1.1, 1.0, 0.72],
 parametricEq4: [
 { id: 'lowShelf', type: 'lowshelf', freq: 80, gainDb: -1.0, q: 0.707 },
 { id: 'lowMid', type: 'peaking', freq: 360, gainDb: -0.5, q: 1.0 },
-{ id: 'highMid', type: 'peaking', freq: 3400, gainDb: 1.5, q: 1.1 },
-{ id: 'highShelf', type: 'highshelf', freq: 10500, gainDb: 2.0, q: 0.707 },
+{ id: 'highMid', type: 'peaking', freq: 3400, gainDb: 1.0, q: 1.1 },
+{ id: 'highShelf', type: 'highshelf', freq: 10500, gainDb: 1.5, q: 0.707 },
 ],
 calEqProfileId: 'harman-meze-109-pro',
 dbfb: false,
 dbfbAmount: 0.50,
 dsee: true,
-limiterCeiling: -1.5,
+tapeDrive: 0,
+delayMix: 0,
+limiterCeiling: -0.2,
 }),
 freezeScene({
 slot: 4,
 id: 'scene-factory-5-ferrofluid',
 name: 'Ferrofluid Studio',
 shortLabel: 'Ferro',
-desc: 'Neutral platinum obsidian crown · Studio Dry · Original Palette · Flat Diffuse',
+desc: 'Neutral platinum obsidian crown · Studio Room · Original Palette · Flat Diffuse',
 presetId: 'cin3d-ferrofluid-crown',
 colorTintHex: '',
 colorTintStrength: 0.0,
 eqMode: 'off',
 soundfield: 'studio',
-soundfieldMix: 0.22,
+soundfieldMix: 0.12,
 eqPreset: 'flat',
 eqGains: [0, 0, 0, 0, 0],
 eqFreqs: [60, 230, 910, 3600, 12000],
@@ -123264,7 +124526,9 @@ calEqProfileId: 'studio-flat-diffuse',
 dbfb: false,
 dbfbAmount: 0.60,
 dsee: false,
-limiterCeiling: -1.5,
+tapeDrive: 0,
+delayMix: 0,
+limiterCeiling: -0.2,
 }),
 freezeScene({
 slot: 5,
@@ -123277,22 +124541,24 @@ colorTintHex: '#f59e0b',
 colorTintStrength: 0.22,
 eqMode: 'mirror',
 soundfield: 'jazz',
-soundfieldMix: 0.30,
+soundfieldMix: 0.13,
 eqPreset: 'clubSub',
-eqGains: [6.5, 1.5, -1.0, 2.0, 3.0],
+eqGains: [2.5, 0.5, -0.5, 1.0, 1.5],
 eqFreqs: [52, 195, 840, 3500, 12000],
 eqQs: [0.72, 1.05, 1.2, 1.0, 0.7],
 parametricEq4: [
-{ id: 'lowShelf', type: 'lowshelf', freq: 65, gainDb: 3.5, q: 0.707 },
-{ id: 'lowMid', type: 'peaking', freq: 260, gainDb: -1.5, q: 1.25 },
-{ id: 'highMid', type: 'peaking', freq: 2900, gainDb: 1.5, q: 1.0 },
-{ id: 'highShelf', type: 'highshelf', freq: 10000, gainDb: 1.5, q: 0.707 },
+{ id: 'lowShelf', type: 'lowshelf', freq: 65, gainDb: 2.0, q: 0.707 },
+{ id: 'lowMid', type: 'peaking', freq: 260, gainDb: -1.0, q: 1.25 },
+{ id: 'highMid', type: 'peaking', freq: 2900, gainDb: 1.0, q: 1.0 },
+{ id: 'highShelf', type: 'highshelf', freq: 10000, gainDb: 1.0, q: 0.707 },
 ],
 calEqProfileId: 'harman-sony-mdr-z1r',
 dbfb: true,
-dbfbAmount: 0.80,
+dbfbAmount: 0.75,
 dsee: false,
-limiterCeiling: -1.5,
+tapeDrive: 0.06,
+delayMix: 0,
+limiterCeiling: -0.2,
 }),
 freezeScene({
 slot: 6,
@@ -123305,22 +124571,24 @@ colorTintHex: '#e6c48a',
 colorTintStrength: 0.20,
 eqMode: 'preset',
 soundfield: 'hall',
-soundfieldMix: 0.28,
+soundfieldMix: 0.16,
 eqPreset: 'jdmContour',
-eqGains: [4.0, -1.0, 0.5, 3.0, 4.0],
+eqGains: [1.5, -0.5, 0.5, 1.5, 2.0],
 eqFreqs: [60, 240, 910, 3600, 12000],
 eqQs: [0.7, 1.0, 1.1, 1.05, 0.7],
 parametricEq4: [
-{ id: 'lowShelf', type: 'lowshelf', freq: 80, gainDb: 2.0, q: 0.707 },
-{ id: 'lowMid', type: 'peaking', freq: 290, gainDb: -1.0, q: 1.2 },
-{ id: 'highMid', type: 'peaking', freq: 3200, gainDb: 1.5, q: 1.0 },
-{ id: 'highShelf', type: 'highshelf', freq: 11500, gainDb: 2.0, q: 0.707 },
+{ id: 'lowShelf', type: 'lowshelf', freq: 80, gainDb: 1.5, q: 0.707 },
+{ id: 'lowMid', type: 'peaking', freq: 290, gainDb: -0.5, q: 1.2 },
+{ id: 'highMid', type: 'peaking', freq: 3200, gainDb: 1.0, q: 1.0 },
+{ id: 'highShelf', type: 'highshelf', freq: 11500, gainDb: 1.5, q: 0.707 },
 ],
 calEqProfileId: 'harman-dt1990',
 dbfb: false,
 dbfbAmount: 0.65,
 dsee: true,
-limiterCeiling: -1.5,
+tapeDrive: 0.04,
+delayMix: 0,
+limiterCeiling: -0.2,
 }),
 freezeScene({
 slot: 7,
@@ -123348,7 +124616,9 @@ calEqProfileId: 'harman-hd650',
 dbfb: false,
 dbfbAmount: 0.50,
 dsee: false,
-limiterCeiling: -1.5,
+tapeDrive: 0,
+delayMix: 0,
+limiterCeiling: -0.2,
 }),
 ]);
 function clamp(v, lo, hi) {
@@ -123408,10 +124678,12 @@ q: clamp(src?.q ?? def.q, 0.25, 12),
 }),
 calEqProfileId: scene.calEqProfileId ? String(scene.calEqProfileId) : null,
 dbfb: Boolean(scene.dbfb),
-dbfbAmount: clamp(scene.dbfbAmount ?? 0.75, 0, 1),
+dbfbAmount: clamp(scene.dbfbAmount ?? 1.0, 0, 1),
 dsee: Boolean(scene.dsee),
+tapeDrive: clamp(scene.tapeDrive ?? 0, 0, 1),
+delayMix: clamp(scene.delayMix ?? 0, 0, 1),
 crossfeedMode: (scene.crossfeedMode === 'monitors-60' || scene.crossfeedMode === 'nearfield-45') ? scene.crossfeedMode : 'off',
-limiterCeiling: clamp(scene.limiterCeiling ?? -1.5, -36, 0),
+limiterCeiling: clamp(scene.limiterCeiling ?? -0.2, -36, 0),
 presetMacros: clonePresetMacrosMap(scene.presetMacros),
 ...(scene.splitCockpit && typeof scene.splitCockpit === 'object' ? {
 splitCockpit: {
@@ -123469,7 +124741,7 @@ colorTintHex: typeof s.colorTintHex === 'string' ? s.colorTintHex : '',
 colorTintStrength: clamp(s.colorTintStrength ?? 0, 0, 0.85),
 eqMode: String(s.eqMode || s.eqLineStyle || 'preset'),
 soundfield: String(s.soundfield || 'off'),
-soundfieldMix: clamp(s.soundfieldMix ?? 0.42, 0, 1),
+soundfieldMix: clamp(s.soundfieldMix ?? 0.16, 0, 1),
 eqPreset: String(s.eqPreset || 'flat'),
 eqGains: Array.from({ length: 5 }, (_, i) => clamp(s.eqGains?.[i] ?? 0, -12, 12)),
 eqFreqs: Array.from({ length: 5 }, (_, i) => clamp(s.eqFreqs?.[i] ?? DEFAULT_EQ_FREQS[i], 20, 20000)),
@@ -123487,10 +124759,12 @@ q: clamp(src?.q ?? def.q, 0.25, 12),
 }),
 calEqProfileId: calProfileId,
 dbfb: Boolean(s.dbfb),
-dbfbAmount: clamp(s.dbfbAmount ?? 0.75, 0, 1),
+dbfbAmount: clamp(s.dbfbAmount ?? 1.0, 0, 1),
 dsee: Boolean(s.dsee),
+tapeDrive: clamp(s.tapeDrive ?? 0, 0, 1),
+delayMix: clamp(s.delayMix ?? 0, 0, 1),
 crossfeedMode: (s.crossfeedMode === 'monitors-60' || s.crossfeedMode === 'nearfield-45') ? s.crossfeedMode : 'off',
-limiterCeiling: clamp(s.limiterCeiling ?? -1.5, -36, 0),
+limiterCeiling: clamp(s.limiterCeiling ?? -0.2, -36, 0),
 presetMacros: clonePresetMacrosMap(s.presetMacros),
 ...(s.splitCockpit && typeof s.splitCockpit === 'object' ? {
 splitCockpit: {
@@ -127896,6 +129170,10 @@ const studioStateV2 = loadStudioStateV2();
 const initialPresetId = hashInitPreset
 ? normalizePresetId(hashInitPreset)
 : studioStateV2.presetId;
+const restoreDspOnLaunch = Boolean(store.get(SONORA_STORAGE_KEYS.RESTORE_DSP_ON_LAUNCH, false));
+if (!restoreDspOnLaunch) {
+store.set(SONORA_STORAGE_KEYS.SOUNDFIELD, 'bypass');
+}
 const state = {
 presetId: initialPresetId,
 last2DPresetId: normalizePresetId(store.get(SONORA_STORAGE_KEYS.LAST_2D_PRESET, 'hw-ta-e2000')),
@@ -127905,30 +129183,33 @@ overrides: store.get(SONORA_STORAGE_KEYS.OVERRIDES, {}),
 userPresets: store.get(SONORA_STORAGE_KEYS.USER_PRESETS, []),
 favorites: migratedFavs,
 volume: store.get(SONORA_STORAGE_KEYS.VOLUME, 0.85),
-eqPreset: store.get(SONORA_STORAGE_KEYS.EQ_PRESET, 'flat'),
-eqGains: store.get(SONORA_STORAGE_KEYS.EQ_GAINS, [0, 0, 0, 0, 0]),
+restoreDspOnLaunch,
+eqPreset: restoreDspOnLaunch ? store.get(SONORA_STORAGE_KEYS.EQ_PRESET, 'flat') : 'flat',
+eqGains: restoreDspOnLaunch ? store.get(SONORA_STORAGE_KEYS.EQ_GAINS, [0, 0, 0, 0, 0]) : [0, 0, 0, 0, 0],
 eqFreqs: store.get(SONORA_STORAGE_KEYS.EQ_FREQS, EQ_BANDS.map((b) => b.freq)),
 eqQs: store.get(SONORA_STORAGE_KEYS.EQ_QS, EQ_BANDS.map((b) => b.q)),
 eqBypass: store.get(SONORA_STORAGE_KEYS.EQ_BYPASS, false),
-dbfb: store.get(SONORA_STORAGE_KEYS.DBFB, false),
-dbfbFreq: store.get(SONORA_STORAGE_KEYS.DBFB_FREQ, 58),
-dbfbAmount: store.get(SONORA_STORAGE_KEYS.DBFB_AMOUNT, 0.75),
-dsee: store.get(SONORA_STORAGE_KEYS.DSEE, false),
-soundfield: store.get(SONORA_STORAGE_KEYS.SOUNDFIELD, 'off'),
-soundfieldMix: store.get(SONORA_STORAGE_KEYS.SOUNDFIELD_MIX, 0.42),
+dbfb: restoreDspOnLaunch ? Boolean(store.get(SONORA_STORAGE_KEYS.DBFB, false)) : false,
+dbfbFreq: restoreDspOnLaunch ? store.get(SONORA_STORAGE_KEYS.DBFB_FREQ, 56) : 56,
+dbfbAmount: restoreDspOnLaunch ? store.get(SONORA_STORAGE_KEYS.DBFB_AMOUNT, 1.0) : 1.0,
+dsee: restoreDspOnLaunch ? Boolean(store.get(SONORA_STORAGE_KEYS.DSEE, false)) : false,
+soundfield: restoreDspOnLaunch ? store.get(SONORA_STORAGE_KEYS.SOUNDFIELD, 'bypass') : 'bypass',
+soundfieldMix: restoreDspOnLaunch ? store.get(SONORA_STORAGE_KEYS.SOUNDFIELD_MIX, 0.16) : 0.16,
 roomSize: store.get(SONORA_STORAGE_KEYS.ROOM_SIZE, 0.5),
 sfDecayScale: store.get(SONORA_STORAGE_KEYS.SF_DECAY_SCALE, 1.0),
 sfPreDelayMs: store.get(SONORA_STORAGE_KEYS.SF_PREDELAY_MS, null),
-sfEarlyLate: store.get(SONORA_STORAGE_KEYS.SF_EARLY_LATE, 0.52),
+sfEarlyLate: store.get(SONORA_STORAGE_KEYS.SF_EARLY_LATE, 0.46),
 sfHfDamping: store.get(SONORA_STORAGE_KEYS.SF_HF_DAMPING, 0.48),
-graphicEq10: store.get(SONORA_STORAGE_KEYS.GRAPHIC_EQ_10, new Array(10).fill(0)),
-parametricEq4: store.get(SONORA_STORAGE_KEYS.PARAMETRIC_EQ_4, PARAMETRIC_DEFAULT_BANDS.map((b) => ({ ...b }))),
-tapeDrive: store.get(SONORA_STORAGE_KEYS.TAPE_DRIVE, 0),
-delayMix: store.get(SONORA_STORAGE_KEYS.DELAY_MIX, 0),
+graphicEq10: restoreDspOnLaunch ? store.get(SONORA_STORAGE_KEYS.GRAPHIC_EQ_10, new Array(10).fill(0)) : new Array(10).fill(0),
+parametricEq4: restoreDspOnLaunch
+? store.get(SONORA_STORAGE_KEYS.PARAMETRIC_EQ_4, PARAMETRIC_DEFAULT_BANDS.map((b) => ({ ...b })))
+: PARAMETRIC_DEFAULT_BANDS.map((b) => ({ ...b })),
+tapeDrive: restoreDspOnLaunch ? store.get(SONORA_STORAGE_KEYS.TAPE_DRIVE, 0) : 0,
+delayMix: restoreDspOnLaunch ? store.get(SONORA_STORAGE_KEYS.DELAY_MIX, 0) : 0,
 delayTime: store.get(SONORA_STORAGE_KEYS.DELAY_TIME, 0.34),
-stereoWidth: store.get(SONORA_STORAGE_KEYS.STEREO_WIDTH, 1.0),
-limiterCeiling: store.get(SONORA_STORAGE_KEYS.LIMITER_CEILING, -1.5),
-limiterMakeup: store.get(SONORA_STORAGE_KEYS.LIMITER_MAKEUP, false),
+stereoWidth: restoreDspOnLaunch ? store.get(SONORA_STORAGE_KEYS.STEREO_WIDTH, 1.0) : 1.0,
+limiterCeiling: restoreDspOnLaunch ? store.get(SONORA_STORAGE_KEYS.LIMITER_CEILING, -0.2) : -0.2,
+limiterMakeup: restoreDspOnLaunch ? Boolean(store.get(SONORA_STORAGE_KEYS.LIMITER_MAKEUP, false)) : false,
 liveProcessTab: store.get(SONORA_STORAGE_KEYS.LIVE_PROCESS_TAB, true),
 outputSinkId: store.get(SONORA_STORAGE_KEYS.OUTPUT_SINK_ID, ''),
 analyserTapPos: store.get(SONORA_STORAGE_KEYS.ANALYSER_TAP_POS, 'post'),
@@ -127945,12 +129226,12 @@ proqNormalize: store.get(SONORA_STORAGE_KEYS.PROQ_NORM, false),
 eqAutoGain: store.get(SONORA_STORAGE_KEYS.EQ_AUTO_GAIN, false),
 eqAdaptiveQ: store.get(SONORA_STORAGE_KEYS.EQ_ADAPTIVE_Q, true),
 calEqProfile: store.get(SONORA_STORAGE_KEYS.CAL_EQ_PROFILE, null),
-calEqBypass: store.get(SONORA_STORAGE_KEYS.CAL_EQ_BYPASS, false),
+calEqBypass: restoreDspOnLaunch ? store.get(SONORA_STORAGE_KEYS.CAL_EQ_BYPASS, true) : true,
 surfPitch: store.get(SONORA_STORAGE_KEYS.SURF_PITCH, false),
-sootheDepth: store.get(SONORA_STORAGE_KEYS.SOOTHE_DEPTH, 0),
+sootheDepth: restoreDspOnLaunch ? store.get(SONORA_STORAGE_KEYS.SOOTHE_DEPTH, 0) : 0,
 lufsMode: store.get(SONORA_STORAGE_KEYS.LUFS_MODE, 'S'),
 masterBypass: false,
-crossfeedMode: normalizeCrossfeedMode(store.get(SONORA_STORAGE_KEYS.CROSSFEED_MODE, 'off')),
+crossfeedMode: restoreDspOnLaunch ? normalizeCrossfeedMode(store.get(SONORA_STORAGE_KEYS.CROSSFEED_MODE, 'off')) : 'off',
 splitCockpitEnabled: Boolean(store.get(SONORA_STORAGE_KEYS.SPLIT_COCKPIT_ENABLED, false)),
 splitCockpitRatio: Number(store.get(SONORA_STORAGE_KEYS.SPLIT_COCKPIT_RATIO, 0.64)) || 0.64,
 splitCockpitCompanion: String(store.get(SONORA_STORAGE_KEYS.SPLIT_COCKPIT_COMPANION, 'hw-sony-909es-stack')),
@@ -128009,12 +129290,12 @@ backdropOpacity: Number.isFinite(Number(store.get(SONORA_STORAGE_KEYS.BACKDROP_O
 : DEFAULT_WORKSPACE_PREFS.backdropOpacity,
 ballisticsCustom: normalizeCustomBallistics(store.get(SONORA_STORAGE_KEYS.BALLISTICS_CUSTOM, DEFAULT_CUSTOM_BALLISTICS)),
 shortcutOverrides: loadShortcutOverrides(null, SONORA_STORAGE_KEYS.SHORTCUT_OVERRIDES),
-dynEqEnabled: Boolean(store.get(SONORA_STORAGE_KEYS.DYNAMIC_EQ, null)?.enabled),
+dynEqEnabled: restoreDspOnLaunch ? Boolean(store.get(SONORA_STORAGE_KEYS.DYNAMIC_EQ, null)?.enabled) : false,
 dynEqBands: Array.isArray(store.get(SONORA_STORAGE_KEYS.DYNAMIC_EQ, null)?.bands)
 ? store.get(SONORA_STORAGE_KEYS.DYNAMIC_EQ, null).bands.slice(0, 3)
 : DYNAMIC_EQ_DEFAULT_BANDS.map((b) => ({ ...b })),
 roomEqProfile: store.get(SONORA_STORAGE_KEYS.ROOM_EQ_PROFILE, null),
-roomEqBypass: Boolean(store.get(SONORA_STORAGE_KEYS.ROOM_EQ_PROFILE, null)?.bypass),
+roomEqBypass: restoreDspOnLaunch ? Boolean(store.get(SONORA_STORAGE_KEYS.ROOM_EQ_PROFILE, null)?.bypass) : true,
 suiteFilter: '',
 collapsedRealms: {},
 search: '',
@@ -128204,6 +129485,7 @@ audio.setEqQ(band, state.eqQs[band]);
 state.eqPreset = 'custom';
 store.set(SONORA_STORAGE_KEYS.EQ_PRESET, 'custom');
 syncEqPresetPills();
+syncDspSafetyBadge();
 if (state.tuningOpen && (isPopoutConsole || state.deterministicFrozen)) {
 renderTuningConsoleGraph(null, { skipTelemetry: true });
 }
@@ -128792,6 +130074,8 @@ if (Number.isFinite(Number(scene.soundfieldMix))) setSoundfieldMix(Number(scene.
 if (typeof scene.dbfb === 'boolean') setDBFB(scene.dbfb, { silent: true });
 if (Number.isFinite(Number(scene.dbfbAmount))) setDbfbAmount(Number(scene.dbfbAmount), { silent: true });
 if (typeof scene.dsee === 'boolean') setDSEE(scene.dsee, { silent: true });
+if (Number.isFinite(Number(scene.tapeDrive))) setTapeDrive(Number(scene.tapeDrive), { silent: true });
+if (Number.isFinite(Number(scene.delayMix))) setDelayMix(Number(scene.delayMix), { silent: true });
 if (typeof scene.crossfeedMode === 'string') setCrossfeedMode(scene.crossfeedMode, { silent: true });
 if (Number.isFinite(Number(scene.limiterCeiling))) setLimiterCeiling(Number(scene.limiterCeiling), { silent: true });
 if (scene.eqMode && VALID_EQ_MODES?.has?.(scene.eqMode)) setEqMode(scene.eqMode, { silent: true });
@@ -128814,6 +130098,7 @@ setColorTint(scene.colorTintHex || '', scene.colorTintStrength ?? 0, { silent: t
 renderStudioScenesBar();
 renderPresetMacrosUI();
 syncTuningConsoleUI();
+syncDspSafetyBadge();
 if (!_applyingRemoteSync) broadcastConsoleState('studio-scene');
 if (!silent) toast(`Scene ${slotIdx + 1}: ${scene.name}`);
 return scene;
@@ -129525,6 +130810,19 @@ function cycleTheme() {
 const idx = VALID_THEMES.indexOf(state.theme);
 setTheme(VALID_THEMES[(idx + 1) % VALID_THEMES.length]);
 }
+function setRestoreDspOnLaunch(on, { silent = false } = {}) {
+state.restoreDspOnLaunch = Boolean(on);
+store.set(SONORA_STORAGE_KEYS.RESTORE_DSP_ON_LAUNCH, state.restoreDspOnLaunch);
+audio.restoreDspOnLaunch = state.restoreDspOnLaunch;
+const chk = $('chkRestoreDspOnLaunch');
+if (chk) chk.checked = state.restoreDspOnLaunch;
+if (!silent) {
+toast(state.restoreDspOnLaunch
+? 'DSP Restore on Launch: Enabled'
+: 'DSP Restore on Launch: Off (boots Source Direct Dry)');
+}
+return state.restoreDspOnLaunch;
+}
 function setDBFB(on, { silent = false } = {}) {
 state.dbfb = audio.setDBFB(on);
 store.set(SONORA_STORAGE_KEYS.DBFB, state.dbfb);
@@ -129533,7 +130831,8 @@ const chk = $('chkDBFB');
 if (chk) chk.checked = state.dbfb;
 syncDeckDspState();
 pushDesktopDspState();
-if (!silent) toast(state.dbfb ? `Bass Contour Active (+5.5 dB @ ${state.dbfbFreq || 58} Hz)` : 'Bass Contour Off');
+syncDspSafetyBadge();
+if (!silent) toast(state.dbfb ? `Bass Contour Active (+6.0 dB max @ ${state.dbfbFreq || 56} Hz)` : 'Bass Contour Off');
 }
 function setDbfbFrequency(hz, { silent = false } = {}) {
 state.dbfbFreq = audio.setDbfbFrequency(hz);
@@ -129547,6 +130846,7 @@ store.set(SONORA_STORAGE_KEYS.EQ_BYPASS, state.eqBypass);
 audio.setEqBypass(state.eqBypass);
 const chk = $('eqBypassChk');
 if (chk) chk.checked = state.eqBypass;
+syncDspSafetyBadge();
 if (!silent) toast(state.eqBypass ? 'EQ bypassed' : 'EQ active');
 return state.eqBypass;
 }
@@ -129566,6 +130866,7 @@ const chk = $('chkDSEE');
 if (chk) chk.checked = state.dsee;
 syncDeckDspState();
 pushDesktopDspState();
+syncDspSafetyBadge();
 if (!silent) toast(state.dsee ? 'Harmonic Air Shelf Active (+3.8 dB @ 10.5 kHz)' : 'Harmonic Air Off');
 }
 function setRenderProfile(profile, { silent = false, persist = true } = {}) {
@@ -129606,7 +130907,7 @@ return state.adaptiveGovernor;
 }
 function setDbfbAmount(amount, { silent = true } = {}) {
 const n = Number(amount);
-state.dbfbAmount = Math.max(0, Math.min(1, Number.isFinite(n) ? n : 0.75));
+state.dbfbAmount = Math.max(0, Math.min(1, Number.isFinite(n) ? n : 1.0));
 store.set(SONORA_STORAGE_KEYS.DBFB_AMOUNT, state.dbfbAmount);
 audio.setDbfbAmount?.(state.dbfbAmount);
 const sl = $('tcDbfbAmount');
@@ -129624,6 +130925,7 @@ const clamped = Math.max(-12, Math.min(12, Math.round(Number(db) * 2) / 2));
 state.graphicEq10[idx] = clamped;
 store.set(SONORA_STORAGE_KEYS.GRAPHIC_EQ_10, state.graphicEq10);
 audio.setGraphicEqBand?.(idx, clamped);
+syncDspSafetyBadge();
 return clamped;
 }
 function setGraphicEq10(gains) {
@@ -129632,6 +130934,7 @@ state.graphicEq10 = Array.from({ length: 10 }, (_, i) => Math.max(-12, Math.min(
 store.set(SONORA_STORAGE_KEYS.GRAPHIC_EQ_10, state.graphicEq10);
 audio.setGraphicEq10?.(state.graphicEq10);
 buildTcGeq10();
+syncDspSafetyBadge();
 return state.graphicEq10;
 }
 function setParametricBand(idx, cfg = {}) {
@@ -129643,6 +130946,7 @@ const next = { ...state.parametricEq4[idx], ...cfg };
 state.parametricEq4[idx] = next;
 store.set(SONORA_STORAGE_KEYS.PARAMETRIC_EQ_4, state.parametricEq4);
 audio.setParametricBand?.(idx, next);
+syncDspSafetyBadge();
 return next;
 }
 function setParametricEq4(bands) {
@@ -129651,6 +130955,7 @@ state.parametricEq4 = PARAMETRIC_DEFAULT_BANDS.map((def, i) => ({ ...def, ...(ba
 store.set(SONORA_STORAGE_KEYS.PARAMETRIC_EQ_4, state.parametricEq4);
 audio.setParametricEq4?.(state.parametricEq4);
 buildTcPeq4();
+syncDspSafetyBadge();
 return state.parametricEq4;
 }
 function setTcEqTab(tab) {
@@ -129820,8 +131125,17 @@ if (drRoom) { drRoom.value = state.roomSize; paintRange(drRoom); setText($('sfRo
 broadcastConsoleState?.('acoustic');
 if (!silent) toast('Acoustic parameters updated');
 }
-function setSoundfield(modeId, { silent = false } = {}) {
-state.soundfield = audio.setSoundfield(modeId);
+function setSoundfield(modeId, { silent = false, preserveMix = false } = {}) {
+state.soundfield = audio.setSoundfield(modeId, { preserveMix });
+if (Number.isFinite(Number(audio.soundfieldMix))) {
+state.soundfieldMix = audio.soundfieldMix;
+if (!preserveMix) store.set(SONORA_STORAGE_KEYS.SOUNDFIELD_MIX, state.soundfieldMix);
+const sl = $('sfMixSlider');
+if (sl) { sl.value = state.soundfieldMix; paintRange(sl); }
+setText($('sfMixVal'), `${Math.round(state.soundfieldMix * 100)}%`);
+const tcSl = $('tcSfMix');
+if (tcSl) { tcSl.value = state.soundfieldMix; paintRange(tcSl); setText($('tcSfMixVal'), `${Math.round(state.soundfieldMix * 100)}%`); }
+}
 store.set(SONORA_STORAGE_KEYS.SOUNDFIELD, state.soundfield);
 const curNorm = normalizeSoundfieldMode(state.soundfield);
 const meta = curNorm === 'custom'
@@ -129837,9 +131151,10 @@ syncSoundfieldConsoleUI();
 updateInlineDspStatusPill();
 syncDeckDspState();
 pushDesktopDspState();
+syncDspSafetyBadge();
 broadcastConsoleState?.('soundfield');
 if (!silent) {
-toast(state.soundfield === 'off' ? 'Acoustic Space: Direct / Bypass' : `Acoustic Space: ${meta.name}`);
+toast(curNorm === 'off' ? 'Acoustic Space: Direct / Bypass' : `Acoustic Space: ${meta.name}`);
 }
 }
 function cycleSoundfield() {
@@ -129859,6 +131174,7 @@ const tcSl = $('tcSfMix');
 if (tcSl) { tcSl.value = state.soundfieldMix; paintRange(tcSl); setText($('tcSfMixVal'), `${Math.round(state.soundfieldMix * 100)}%`); }
 const sfcSl = $('sfcWetMix');
 if (sfcSl) { sfcSl.value = state.soundfieldMix; paintRange(sfcSl); setText($('sfcWetMixVal'), `${Math.round(state.soundfieldMix * 100)}%`); }
+syncDspSafetyBadge();
 broadcastConsoleState?.('sfMix');
 if (!silent) toast(`Space Mix: ${Math.round(state.soundfieldMix * 100)}%`);
 }
@@ -129888,6 +131204,7 @@ store.set(SONORA_STORAGE_KEYS.CROSSFEED_MODE, next);
 audio.setCrossfeedMode?.(next);
 syncCrossfeedUI();
 syncDeckDspState();
+syncDspSafetyBadge();
 splitCockpit?.setDspState?.(_deckDspState);
 if (!_applyingRemoteSync) broadcastConsoleState?.('crossfeed');
 if (!silent) toast(`Binaural Crossfeed: ${CROSSFEED_LABELS[next] || next}`);
@@ -130037,7 +131354,7 @@ const cards = [
 `<div class="sys-health-card"><h3>Cockpit &amp; Runtime</h3>`
 + kv('Split Cockpit', sc.enabled ? `ON (${Math.round((sc.splitRatio ?? 0.64) * 100)}%)` : 'OFF')
 + kv('Companion Deck', sc.companionPresetId || state.splitCockpitCompanion)
-+ kv('App Version', desk?.appVersion || '9.0.0')
++ kv('App Version', desk?.appVersion || '9.1.0')
 + kv('Runtime', desk ? `Electron ${desk.electronVersion} · Chrome ${desk.chromeVersion}` : 'Browser Standalone')
 + kv('Platform', desk ? `${desk.platform} / ${desk.arch}` : 'Web')
 + `</div>`,
@@ -130107,6 +131424,7 @@ syncSoundfieldConsoleUI();
 syncCustomIrUI();
 syncDeckDspState();
 pushDesktopDspState();
+syncDspSafetyBadge();
 broadcastConsoleState('customIr');
 toast(`Loaded IR: ${meta?.name || file.name} (${meta?.isTrueStereo4Ch ? '4-ch True-Stereo' : `${meta?.numChannels || 2}-ch`})`);
 return meta;
@@ -130118,13 +131436,14 @@ return null;
 function clearCustomIrUI() {
 audio.clearCustomIr?.();
 if (state.soundfield === 'custom') {
-state.soundfield = 'off';
-store.set(SONORA_STORAGE_KEYS.SOUNDFIELD, 'off');
+state.soundfield = 'bypass';
+store.set(SONORA_STORAGE_KEYS.SOUNDFIELD, 'bypass');
 }
 syncSoundfieldConsoleUI();
 syncCustomIrUI();
 syncDeckDspState();
 pushDesktopDspState();
+syncDspSafetyBadge();
 broadcastConsoleState('clearIr');
 toast('Custom IR cleared');
 }
@@ -130201,6 +131520,7 @@ state.calEqBypass = Boolean(audio.setCalibrationBypass ? audio.setCalibrationByp
 store.set(SONORA_STORAGE_KEYS.CAL_EQ_BYPASS, state.calEqBypass);
 syncAutoEqUI();
 syncDeckDspState();
+syncDspSafetyBadge();
 broadcastConsoleState('calBypass');
 if (!silent) toast(state.calEqBypass ? 'AutoEQ Calibration Bypassed' : 'AutoEQ Calibration Active');
 return state.calEqBypass;
@@ -130243,6 +131563,7 @@ function setDynamicEqEnabled(on, { silent = false } = {}) {
 state.dynEqEnabled = Boolean(audio.setDynamicEqEnabled ? audio.setDynamicEqEnabled(on) : on);
 persistDynamicEq();
 syncDynamicEqUI();
+syncDspSafetyBadge();
 broadcastConsoleState('dynEq');
 if (!silent) toast(state.dynEqEnabled ? 'Dynamic EQ (3-Band) Enabled' : 'Dynamic EQ Off');
 return state.dynEqEnabled;
@@ -130317,6 +131638,7 @@ function setRoomEqBypass(on, { silent = false } = {}) {
 state.roomEqBypass = Boolean(audio.setRoomEqBypass ? audio.setRoomEqBypass(on) : on);
 persistRoomEq();
 syncRoomEqUI();
+syncDspSafetyBadge();
 broadcastConsoleState('roomEq');
 if (!silent) toast(state.roomEqBypass ? 'Room EQ Bypassed' : 'Room EQ Active');
 return state.roomEqBypass;
@@ -130383,7 +131705,7 @@ toast(`Recalled calibration for ${cal.label || sinkLabel || sinkId}`);
 return true;
 }
 function downloadStudioProfileBackup() {
-const json = exportStudioProfileJson({ appVersion: '9.0.0' });
+const json = exportStudioProfileJson({ appVersion: '9.1.0' });
 const blob = new Blob([json], { type: 'application/json' });
 const url = URL.createObjectURL(blob);
 const a = document.createElement('a');
@@ -130958,6 +132280,7 @@ const sl = $('sootheSlider');
 if (sl) { sl.value = state.sootheDepth; paintRange(sl); }
 const lbl = $('sootheVal');
 if (lbl) lbl.textContent = `${Math.round(state.sootheDepth * 100)}%`;
+syncDspSafetyBadge();
 if (!silent) toast(`Dynamic Resonance Suppressor: ${Math.round(state.sootheDepth * 100)}%`);
 }
 function setRefTarget(mode, { silent = false } = {}) {
@@ -131128,11 +132451,102 @@ frag.appendChild(btn);
 });
 host.appendChild(frag);
 }
+function syncDspSafetyBadge() {
+const badge = $('dspSafetyBadge');
+if (!badge) return;
+const textEl = $('dspSafetyBadgeText');
+const safety = audio.getDspSafetyStatus?.() || {
+status: 'source-direct',
+hasActiveDsp: Boolean(audio.hasActiveDsp?.()),
+visualOnlyMuted: Boolean(audio.visualOnlyMonitorMuted),
+};
+const curNorm = normalizeSoundfieldMode(state.soundfield);
+let stateAttr = 'source-direct';
+let label = 'SOURCE DIRECT (DRY)';
+let title = 'DSP Signal Path Status — Click or press Shift+B for instant Source Direct (Dry) bypass';
+if (safety.status === 'visual-only' || safety.visualOnlyMuted) {
+stateAttr = 'visual-only';
+label = 'VISUAL-ONLY (SPEAKER MONITOR MUTED)';
+title = audio.safeMonitorBlockedReason || 'Visual-Only Analyzer Mode: Speaker monitor muted to prevent double-monitoring / feedback';
+} else if (state.masterBypass || !safety.hasActiveDsp) {
+stateAttr = 'source-direct';
+label = 'SOURCE DIRECT (DRY)';
+title = state.masterBypass
+? 'Master A/B Dry bypass engaged — Click or press Shift+B to reset all DSP to Source Direct'
+: 'Linear unity path — Click or press Shift+B for instant Source Direct (Dry) bypass';
+} else if (curNorm !== 'off') {
+const meta = curNorm === 'custom'
+? { shortLabel: 'CUSTOM IR' }
+: (SOUNDFIELD_PRESETS.find((m) => normalizeSoundfieldMode(m.id) === curNorm) || SOUNDFIELD_PRESETS[0]);
+const roomLbl = (meta?.shortLabel || curNorm).toUpperCase();
+const wetDb = Math.round(20 * Math.log10(Math.max(1e-3, Number(state.soundfieldMix) || 0)));
+stateAttr = 'dsp-active';
+label = `DSP ACTIVE: ${roomLbl} (${wetDb} dB Wet)`;
+title = `Soundfield ${roomLbl} active (${Math.round((Number(state.soundfieldMix) || 0) * 100)}% / ${wetDb} dB wet) — Click or press Shift+B for Source Direct bypass`;
+} else {
+stateAttr = 'dsp-active';
+label = 'DSP ACTIVE: MASTERING EQ';
+title = 'Mastering EQ / DSP processing active — Click or press Shift+B for instant Source Direct (Dry) bypass';
+}
+badge.dataset.safetyState = stateAttr;
+badge.title = title;
+badge.setAttribute('aria-label', label);
+if (textEl) textEl.textContent = label;
+else badge.textContent = label;
+}
+function triggerPanicSourceDirectBypass({ silent = false } = {}) {
+state.masterBypass = false;
+audio.setMasterBypass(false);
+$('btnMasterAB')?.classList.remove('active');
+$('btnTcBypass')?.classList.remove('active');
+setSoundfield('bypass', { silent: true });
+setSoundfieldMix(0.16, { silent: true });
+EQ_BANDS.forEach((b, i) => {
+state.eqGains[i] = 0;
+audio.setEqGain(i, 0);
+const sl = document.querySelector(`#eqBank input[data-eq="${i}"]`);
+if (sl) { sl.value = 0; paintRange(sl); }
+const lbl = $(`eqDb${i}`);
+if (lbl) lbl.textContent = '0.0';
+});
+store.set(SONORA_STORAGE_KEYS.EQ_GAINS, state.eqGains);
+state.eqPreset = 'flat';
+store.set(SONORA_STORAGE_KEYS.EQ_PRESET, 'flat');
+syncEqPresetPills();
+setGraphicEq10(new Array(10).fill(0));
+setParametricEq4(PARAMETRIC_DEFAULT_BANDS.map((b) => ({ ...b })));
+setDBFB(false, { silent: true });
+setDSEE(false, { silent: true });
+setDynamicEqEnabled(false, { silent: true });
+setSootheDepth(0, { silent: true });
+setTapeDrive(0, { silent: true });
+setDelayMix(0, { silent: true });
+setCrossfeedMode('off', { silent: true });
+setStereoWidth(1.0, { silent: true });
+setCalibrationBypass(true, { silent: true });
+setRoomEqBypass(true, { silent: true });
+state.activeStudioSceneSlot = -1;
+renderStudioScenesBar?.();
+if (state.tuningOpen) syncTuningConsoleUI();
+syncSoundfieldConsoleUI();
+syncDeckDspState();
+pushDesktopDspState();
+updateInlineDspStatusPill();
+broadcastConsoleState?.('panic-bypass');
+if (!silent) {
+toast('SOURCE DIRECT (DRY) — All Soundfield & EQ processing bypassed');
+}
+}
 function updateInlineDspStatusPill() {
+syncDspSafetyBadge();
 const pill = $('inlineDspStatusPill');
 if (!pill) return;
 pill.classList.remove('active', 'blocked');
-if (audio.safeMonitorBlockedReason) {
+if (audio.visualOnlyMonitorMuted) {
+pill.classList.add('blocked');
+pill.textContent = 'VISUAL-ONLY (MONITOR MUTED)';
+pill.title = audio.safeMonitorBlockedReason || 'Speaker monitor muted to prevent double-monitoring / feedback';
+} else if (audio.safeMonitorBlockedReason) {
 pill.classList.add('blocked');
 pill.textContent = 'Muted: Feedback Guard';
 pill.title = audio.safeMonitorBlockedReason;
@@ -132151,7 +133565,7 @@ host.innerHTML = `
       <div class="ctrl-row">
         <div>
           <label>Sub-Bass Contour (B)</label>
-          <div class="choice-sub">+5.5 dB warm resonance @ 58 Hz</div>
+          <div class="choice-sub">Clean linear dynamic low-shelf (+6.0 dB max @ 56 Hz)</div>
         </div>
         <label class="switch"><input type="checkbox" id="chkDBFB" ${state.dbfb ? 'checked' : ''}><span></span></label>
       </div>
@@ -132161,6 +133575,13 @@ host.innerHTML = `
           <div class="choice-sub">+3.8 dB high-shelf @ 10.5 kHz</div>
         </div>
         <label class="switch"><input type="checkbox" id="chkDSEE" ${state.dsee ? 'checked' : ''}><span></span></label>
+      </div>
+      <div class="ctrl-row" style="margin-top:4px">
+        <div>
+          <label for="chkRestoreDspOnLaunch">Restore DSP &amp; Soundfield on Launch</label>
+          <div class="choice-sub">Off by default — cold boots always start Source Direct (Dry)</div>
+        </div>
+        <label class="switch"><input type="checkbox" id="chkRestoreDspOnLaunch" ${state.restoreDspOnLaunch ? 'checked' : ''}><span></span></label>
       </div>
     </div>
 
@@ -132259,6 +133680,8 @@ host.innerHTML = `
 $('btnDrawerOpenHub').onclick = () => openSourceModal();
 $('chkDBFB').onchange = (e) => setDBFB(e.target.checked);
 $('chkDSEE').onchange = (e) => setDSEE(e.target.checked);
+const restoreChk = $('chkRestoreDspOnLaunch');
+if (restoreChk) restoreChk.onchange = (e) => setRestoreDspOnLaunch(e.target.checked);
 $('btnAudioOpenSfConsole')?.addEventListener('click', () => { closeDrawer(); toggleSoundfieldConsole(true); });
 $('soundfieldPills').querySelectorAll('button').forEach((b) => {
 b.onclick = () => setSoundfield(b.dataset.sf);
@@ -132863,6 +134286,7 @@ store.set(SONORA_STORAGE_KEYS.TAPE_DRIVE, state.tapeDrive);
 const sl = $('tcTapeDrive');
 if (sl) { sl.value = state.tapeDrive; paintRange(sl); }
 setText($('tcTapeVal'), `${Math.round(state.tapeDrive * 100)}%`);
+syncDspSafetyBadge();
 if (!silent) toast(`Analog Tape Drive: ${Math.round(state.tapeDrive * 100)}%`);
 }
 function setDelayMix(val, { silent = true } = {}) {
@@ -132871,6 +134295,7 @@ store.set(SONORA_STORAGE_KEYS.DELAY_MIX, state.delayMix);
 const sl = $('tcDelayMix');
 if (sl) { sl.value = state.delayMix; paintRange(sl); }
 setText($('tcDelayMixVal'), `${Math.round(state.delayMix * 100)}%`);
+syncDspSafetyBadge();
 if (!silent) toast(`Stereo Echo Mix: ${Math.round(state.delayMix * 100)}%`);
 }
 function setDelayTime(val, { silent = true } = {}) {
@@ -132887,6 +134312,7 @@ store.set(SONORA_STORAGE_KEYS.STEREO_WIDTH, state.stereoWidth);
 const sl = $('tcStereoWidth');
 if (sl) { sl.value = state.stereoWidth; paintRange(sl); }
 setText($('tcWidthVal'), `${Math.round(state.stereoWidth * 100)}%`);
+syncDspSafetyBadge();
 if (!silent) toast(`M/S Stereo Width: ${Math.round(state.stereoWidth * 100)}%`);
 }
 function setLimiterCeiling(db, { silent = true } = {}) {
@@ -134027,6 +135453,7 @@ const SHORTCUT_ACTION_DISPATCH = {
 'dsp-eq-rack': () => toggleTuningConsole(),
 'dsp-eq-overlay': () => cycleEqMode(),
 'dsp-ab-dry': () => setMasterBypass(!state.masterBypass),
+'dsp-panic-bypass': () => triggerPanicSourceDirectBypass(),
 'dsp-dbfb': () => setDBFB(!state.dbfb),
 'dsp-source-hub': () => (DOM.sourceModal.classList.contains('open') ? closeSourceModal() : openSourceModal()),
 'dsp-deck-controls': () => setDeckPanel(!state.deckControls),
@@ -134274,7 +135701,13 @@ $('drawer').classList.contains('open') ? closeDrawer() : openDrawer('visual');
 break;
 case ',': if (!isOverridden('view-settings')) ($('drawer').classList.contains('open') ? closeDrawer() : openDrawer('visual')); break;
 case 'q': case 'Q': if (!isOverridden('dsp-source-hub')) (DOM.sourceModal.classList.contains('open') ? closeSourceModal() : openSourceModal()); break;
-case 'b': case 'B': if (!isOverridden('dsp-dbfb')) setDBFB(!state.dbfb); break;
+case 'b': case 'B':
+if (e.shiftKey) {
+if (!isOverridden('dsp-panic-bypass')) triggerPanicSourceDirectBypass();
+} else if (!isOverridden('dsp-dbfb')) {
+setDBFB(!state.dbfb);
+}
+break;
 case 'x': case 'X': if (!isOverridden('dsp-freeze')) toggleFreeze(); break;
 case 'p': case 'P':
 if (e.shiftKey) {
@@ -134334,6 +135767,7 @@ buildVisualTab();
 buildAudioTab();
 buildWindowTab();
 buildShortcutsSheet();
+$('dspSafetyBadge')?.addEventListener('click', () => triggerPanicSourceDirectBypass());
 $('cueSystem').onclick = () => triggerQuickSystemCapture();
 $('cueSourceHub').onclick = () => openSourceModal();
 $('cueFile').onclick = () => $('fileInput').click();
@@ -135878,15 +137312,16 @@ let _lastSeekSec = -1;
 const _deckDspState = {
 soundfield: 'off',
 dbfb: false,
-dbfbFreq: 58,
+dbfbFreq: 56,
 dsee: false,
 masterBypass: false,
 eqBypass: false,
-soundfieldMix: 0.42,
+soundfieldMix: 0.16,
 roomSize: 0.5,
 };
 function syncDeckDspState(frameData = null) {
-_deckDspState.soundfield = state.soundfield;
+const normSf = normalizeSoundfieldMode(state.soundfield);
+_deckDspState.soundfield = normSf;
 _deckDspState.dbfb = state.dbfb;
 _deckDspState.dbfbFreq = state.dbfbFreq;
 _deckDspState.dsee = state.dsee;
@@ -135911,7 +137346,7 @@ if (canvasEngine.sony) canvasEngine.sony.dspState = _deckDspState;
 if (canvasEngine.car) canvasEngine.car.dspState = _deckDspState;
 if (canvasEngine.hifi8) canvasEngine.hifi8.dspState = _deckDspState;
 if (frameData && typeof frameData === 'object') {
-frameData.soundfield = state.masterBypass ? 'off' : state.soundfield;
+frameData.soundfield = state.masterBypass ? 'off' : normSf;
 frameData.dbfb = state.dbfb && !state.masterBypass;
 frameData.dbfbFreq = state.dbfbFreq;
 frameData.dsee = state.dsee && !state.masterBypass;
@@ -135923,7 +137358,7 @@ frameData.calBypass = Boolean(state.calEqBypass);
 }
 function pushDesktopDspState() {
 desktopBridge?.notifyDspState?.({
-soundfield: state.soundfield,
+soundfield: normalizeSoundfieldMode(state.soundfield),
 abDry: Boolean(state.masterBypass),
 masterBypass: Boolean(state.masterBypass),
 dbfb: Boolean(state.dbfb),
@@ -136891,12 +138326,19 @@ getInlineDspState: () => ({
 masterBypass: state.masterBypass,
 eqBypass: state.eqBypass,
 soundfield: state.soundfield,
+soundfieldMode: audio.soundfieldMode,
+hasActiveDsp: Boolean(audio.hasActiveDsp?.()),
+restoreDspOnLaunch: Boolean(state.restoreDspOnLaunch),
 crossfeedMode: normalizeCrossfeedMode(state.crossfeedMode),
 speakerConnected: audio.speakerConnected,
 outputSinkId: audio.outputSinkId,
 safeMonitorBlockedReason: audio.safeMonitorBlockedReason,
 analyserTapPos: state.analyserTapPos,
 }),
+getDspSafetyStatus: () => audio.getDspSafetyStatus?.() || null,
+hasActiveDsp: () => Boolean(audio.hasActiveDsp?.()),
+triggerPanicSourceDirectBypass: (opts) => triggerPanicSourceDirectBypass(opts),
+setRestoreDspOnLaunch: (on, opts) => setRestoreDspOnLaunch(on, { silent: true, ...opts }),
 setCrossfeedMode: (mode, opts) => setCrossfeedMode(mode, { silent: true, ...opts }),
 getCrossfeedMode: () => getCrossfeedMode(),
 cycleCrossfeedMode: (opts) => cycleCrossfeedMode({ silent: true, ...opts }),
@@ -137037,7 +138479,7 @@ applyRoomEqProfile: (text, name = 'Room EQ') => applyRoomEqProfileText(text, nam
 clearRoomEqProfile: () => clearRoomEqProfileUI({ silent: true }),
 setRoomEqBypass,
 getRoomEqState: () => audio.getRoomEqState?.() || { active: Boolean(state.roomEqProfile), bypass: state.roomEqBypass },
-exportStudioProfile: () => exportStudioProfileJson({ appVersion: '9.0.0' }),
+exportStudioProfile: () => exportStudioProfileJson({ appVersion: '9.1.0' }),
 importStudioProfile: (raw) => applyImportedProfilePayload(raw),
 getMemoryTelemetry: () => ({
 cinemaInfo: cinemaEngine.renderer?.info?.memory
@@ -137202,7 +138644,8 @@ setDbfbFrequency(state.dbfbFreq, { silent: true });
 setDbfbAmount(state.dbfbAmount, { silent: true });
 setDBFB(state.dbfb, { silent: true });
 setDSEE(state.dsee, { silent: true });
-setSoundfield(state.soundfield, { silent: true });
+audio.restoreDspOnLaunch = Boolean(state.restoreDspOnLaunch);
+setSoundfield(state.soundfield, { silent: true, preserveMix: true });
 setSoundfieldMix(state.soundfieldMix, { silent: true });
 setRoomSize(state.roomSize, { silent: true });
 setAcousticParams({
@@ -137257,6 +138700,7 @@ if (state.splitCockpitEnabled) {
 toggleSplitCockpit(true, { silent: true });
 }
 pushDesktopDspState();
+syncDspSafetyBadge();
 initSmtcListener();
 initPopoutConsoleSync();
 desktopBridge?.keepAwake?.(state.keepAwake);

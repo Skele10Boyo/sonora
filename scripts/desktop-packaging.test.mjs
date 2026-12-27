@@ -373,7 +373,7 @@ test('electron-builder.yml, build/installer.nsh, .gitignore, and Windows CI work
   assert.match(builderYml, /\bportable\b/);
   assert.ok(builderYml.includes('Sonora-Portable-${version}-x64.${ext}'));
   assert.match(builderYml, /\basarUnpack\b/);
-  assert.ok(builderYml.includes('app/audio-router/**/*'));
+  assert.ok(builderYml.includes('audio-router/**/*'));
   assert.equal(/sonora-archive-/.test(builderYml), false, 'electron-builder.yml must not reference deleted sonora-archive-* chunks');
 
   assert.match(nsh, /!macro\s+customUnInstall\b/);
@@ -388,4 +388,128 @@ test('electron-builder.yml, build/installer.nsh, .gitignore, and Windows CI work
   assert.ok(workflow.includes('latest.yml'));
   assert.match(workflow, /actions\/upload-artifact@v4/);
   assert.match(workflow, /softprops\/action-gh-release@v2/);
+});
+
+test('Phase 12 fast Windows packaging metadata, electron-builder.yml whitelist, and Build-Sonora-Installer.cmd contract', () => {
+  const rootPkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
+  const appPkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'app', 'package.json'), 'utf8'));
+  const builderYml = fs.readFileSync(path.join(rootDir, 'electron-builder.yml'), 'utf8');
+  const buildCmdBuf = fs.readFileSync(path.join(rootDir, 'Build-Sonora-Installer.cmd'));
+  const buildCmd = buildCmdBuf.toString('utf8');
+
+  // Version & metadata parity
+  assert.equal(rootPkg.version, '9.1.0', 'root package.json version must be 9.1.0');
+  assert.equal(appPkg.version, '9.1.0', 'app/package.json version must be 9.1.0');
+  assert.ok(typeof rootPkg.description === 'string' && rootPkg.description.trim().length > 0, 'root package.json must have non-empty description');
+  assert.ok(typeof appPkg.description === 'string' && appPkg.description.trim().length > 0, 'app/package.json must have non-empty description');
+  assert.ok(typeof rootPkg.author === 'string' && rootPkg.author.trim().length > 0, 'root package.json must have non-empty author');
+  assert.ok(typeof appPkg.author === 'string' && appPkg.author.trim().length > 0, 'app/package.json must have non-empty author');
+  assert.equal(rootPkg.description, appPkg.description);
+  assert.equal(rootPkg.author, appPkg.author);
+
+  // Single-pass Windows npm scripts
+  assert.equal(
+    rootPkg.scripts['dist:win'],
+    'node scripts/generate-desktop-assets.mjs && npm run build && electron-builder --win nsis --x64 --publish never'
+  );
+  assert.equal(
+    rootPkg.scripts['dist:win:portable'],
+    'node scripts/generate-desktop-assets.mjs && npm run build && electron-builder --win portable --x64 --publish never'
+  );
+  assert.equal(
+    rootPkg.scripts['dist:win:fast'],
+    'node scripts/generate-desktop-assets.mjs && npm run build && electron-builder --win dir --x64 --publish never'
+  );
+
+  // electron-builder.yml speed & size settings
+  assert.match(builderYml, /^compression:\s*normal\s*$/m, 'electron-builder.yml must set compression: normal');
+  assert.match(
+    builderYml,
+    /^electronLanguages:\s*(?:\[[^\]]*["']en-US["'][^\]]*\]|\r?\n\s+-\s*["']?en-US["']?)/m,
+    'electron-builder.yml must include electronLanguages containing en-US'
+  );
+  assert.equal(/^\s+app:\s*\.\s*$/m.test(builderYml), false, 'electron-builder.yml must not specify superfluous directories.app: .');
+  assert.match(builderYml, /^directories:\r?\n(?:  [^\r\n]+\r?\n)*  output:\s*dist\s*$/m);
+  assert.match(builderYml, /^directories:\r?\n(?:  [^\r\n]+\r?\n)*  buildResources:\s*build\s*$/m);
+
+  // Strict runtime files whitelist and exclusions (appDir auto-resolved to app/)
+  assert.match(builderYml, /^npmRebuild:\s*false\s*$/m, 'electron-builder.yml must set npmRebuild: false');
+  const requiredTopEntries = [
+    '- package.json',
+    '- desktop/**/*',
+    '- renderer/**/*',
+    '- audio-router/**/*',
+    '- assets/**/*',
+    '- "!**/*.map"',
+    '- "!**/*.d.ts"',
+    '- "!**/docs/**"',
+    '- "!**/scripts/**"',
+    '- "!**/node_modules/**"',
+    '- "!package-lock.json"',
+    '- "!sonora-standalone.html"',
+  ];
+  for (const entry of requiredTopEntries) {
+    assert.ok(builderYml.includes(entry), `electron-builder.yml files whitelist must include '${entry}'`);
+  }
+
+  assert.match(
+    builderYml,
+    /-\s+from:\s+\.\.\/build\r?\n\s+to:\s+assets\r?\n\s+filter:\r?\n\s+-\s+icon\.ico/,
+    'electron-builder.yml must copy ../build/icon.ico to assets'
+  );
+  const nmBlockMatch = /-\s+from:\s+\.\.\/node_modules\r?\n\s+to:\s+node_modules\r?\n\s+filter:\r?\n((?:\s+-[^\r\n]*(?:\r?\n|$))+)/.exec(builderYml);
+  assert.ok(nmBlockMatch, 'electron-builder.yml must define explicit ../node_modules FileSet');
+  const nmEntries = nmBlockMatch[1]
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith('-'))
+    .map((line) => line.slice(1).trim().replace(/^["']|["']$/g, ''));
+
+  const requiredNmEntries = [
+    'audiomotion-analyzer/package.json',
+    'audiomotion-analyzer/src/**/*',
+    'three/package.json',
+    'three/build/three.module.js',
+    'three/build/three.core.js',
+    'three/examples/jsm/lines/**/*',
+    'three/examples/jsm/postprocessing/**/*',
+    'three/examples/jsm/shaders/**/*',
+    'three/examples/jsm/utils/**/*',
+    '!**/*.map',
+    '!**/*.d.ts',
+  ];
+  for (const entry of requiredNmEntries) {
+    assert.ok(nmEntries.includes(entry), `../node_modules filter must include '${entry}'`);
+  }
+  assert.equal(nmEntries.includes('audiomotion-analyzer/**/*'), false, 'must not bundle full audiomotion-analyzer directory');
+  assert.equal(nmEntries.includes('audiomotion-analyzer/dist/**/*'), false, 'must not bundle audiomotion-analyzer/dist');
+  assert.equal(nmEntries.includes('three/examples/jsm/**/*'), false, 'must not bundle entire three/examples/jsm directory');
+  assert.equal(nmEntries.includes('three/src/**/*'), false, 'must not bundle three/src');
+
+  // Build-Sonora-Installer.cmd encoding & hygiene
+  const hasBom = buildCmdBuf.length >= 3 && buildCmdBuf[0] === 0xef && buildCmdBuf[1] === 0xbb && buildCmdBuf[2] === 0xbf;
+  assert.equal(hasBom, false, 'Build-Sonora-Installer.cmd must not contain a UTF-8 BOM');
+  assert.ok((buildCmd.match(/\r\n/g) || []).length > 0, 'Build-Sonora-Installer.cmd must use CRLF line endings');
+  assert.equal((buildCmd.match(/(?<!\r)\n/g) || []).length, 0, 'Build-Sonora-Installer.cmd must have zero bare LF endings');
+  assert.equal((buildCmd.match(/\r(?!\n)/g) || []).length, 0, 'Build-Sonora-Installer.cmd must have zero bare CR endings');
+
+  // Banner, flags, smart skip, and build steps
+  assert.ok(
+    buildCmd.includes('Sonora v9.1.0 - Windows 11 Desktop Suite Builder'),
+    'Build-Sonora-Installer.cmd must display v9.1.0 banner'
+  );
+  assert.match(buildCmd, /if\s+\/i\s+"%~1"=="--fast"/i, 'Build-Sonora-Installer.cmd must parse --fast case-insensitively');
+  assert.match(buildCmd, /if\s+\/i\s+"%~1"=="--reinstall"/i, 'Build-Sonora-Installer.cmd must parse --reinstall case-insensitively');
+  assert.match(buildCmd, /if\s+\/i\s+"%~1"=="--no-pause"/i, 'Build-Sonora-Installer.cmd must parse --no-pause case-insensitively');
+  assert.ok(buildCmd.includes('node_modules\\electron\\dist\\electron.exe'), 'must check electron.exe before skipping npm install');
+  assert.ok(buildCmd.includes('node_modules\\.bin\\electron-builder.cmd'), 'must check electron-builder.cmd before skipping npm install');
+  assert.ok(buildCmd.includes('call npm.cmd install --no-audit --no-fund --no-package-lock'));
+  assert.ok(buildCmd.includes('node scripts/generate-desktop-assets.mjs'));
+  assert.ok(buildCmd.includes('call npm.cmd run build'));
+  assert.ok(buildCmd.includes('call npx.cmd electron-builder --win dir --x64 --publish never'));
+  assert.ok(buildCmd.includes('call npx.cmd electron-builder --win nsis --x64 --publish never'));
+  assert.ok(buildCmd.includes('Compressing Sonora-Setup-9.1.0-x64.exe'));
+  assert.ok(buildCmd.includes('dist\\Sonora-Setup-9.1.0-x64.exe'));
+  assert.ok(buildCmd.includes('dist\\win-unpacked\\Sonora.exe'));
+  assert.doesNotMatch(buildCmd, /\b(?:chrome|msedge|firefox)(?:\.exe)?\b|https?:|localhost:\d+|\.html\b/i);
 });

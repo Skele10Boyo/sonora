@@ -1,6 +1,8 @@
 {
   "name": "sonora-studio-web",
-  "version": "9.0.0",
+  "version": "9.1.0",
+  "description": "Sonora 5K Audiovisual & Mastering DSP Studio",
+  "author": "Sonora Audio Studio",
   "private": true,
   "type": "module",
   "main": "app/desktop/main.cjs",
@@ -13,7 +15,9 @@
     "desktop": "electron .",
     "desktop:assets": "node scripts/generate-desktop-assets.mjs",
     "dist:win:dir": "npm run build && node scripts/generate-desktop-assets.mjs && electron-builder --win dir --x64 --publish never",
-    "dist:win": "npm run build && node scripts/generate-desktop-assets.mjs && electron-builder --win nsis portable --x64 --publish never"
+    "dist:win:fast": "node scripts/generate-desktop-assets.mjs && npm run build && electron-builder --win dir --x64 --publish never",
+    "dist:win:portable": "node scripts/generate-desktop-assets.mjs && npm run build && electron-builder --win portable --x64 --publish never",
+    "dist:win": "node scripts/generate-desktop-assets.mjs && npm run build && electron-builder --win nsis --x64 --publish never"
   },
   "dependencies": {
     "audiomotion-analyzer": "^4.5.4",

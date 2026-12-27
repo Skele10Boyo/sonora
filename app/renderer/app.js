@@ -592,6 +592,11 @@ const initialPresetId = hashInitPreset
   ? normalizePresetId(hashInitPreset)
   : studioStateV2.presetId;
 
+const restoreDspOnLaunch = Boolean(store.get(SONORA_STORAGE_KEYS.RESTORE_DSP_ON_LAUNCH, false));
+if (!restoreDspOnLaunch) {
+  store.set(SONORA_STORAGE_KEYS.SOUNDFIELD, 'bypass');
+}
+
 const state = {
   presetId: initialPresetId,
   last2DPresetId: normalizePresetId(store.get(SONORA_STORAGE_KEYS.LAST_2D_PRESET, 'hw-ta-e2000')),
@@ -601,30 +606,33 @@ const state = {
   userPresets: store.get(SONORA_STORAGE_KEYS.USER_PRESETS, []),
   favorites: migratedFavs,
   volume: store.get(SONORA_STORAGE_KEYS.VOLUME, 0.85),
-  eqPreset: store.get(SONORA_STORAGE_KEYS.EQ_PRESET, 'flat'),
-  eqGains: store.get(SONORA_STORAGE_KEYS.EQ_GAINS, [0, 0, 0, 0, 0]),
+  restoreDspOnLaunch,
+  eqPreset: restoreDspOnLaunch ? store.get(SONORA_STORAGE_KEYS.EQ_PRESET, 'flat') : 'flat',
+  eqGains: restoreDspOnLaunch ? store.get(SONORA_STORAGE_KEYS.EQ_GAINS, [0, 0, 0, 0, 0]) : [0, 0, 0, 0, 0],
   eqFreqs: store.get(SONORA_STORAGE_KEYS.EQ_FREQS, EQ_BANDS.map((b) => b.freq)),
   eqQs: store.get(SONORA_STORAGE_KEYS.EQ_QS, EQ_BANDS.map((b) => b.q)),
   eqBypass: store.get(SONORA_STORAGE_KEYS.EQ_BYPASS, false),
-  dbfb: store.get(SONORA_STORAGE_KEYS.DBFB, false),
-  dbfbFreq: store.get(SONORA_STORAGE_KEYS.DBFB_FREQ, 58),
-  dbfbAmount: store.get(SONORA_STORAGE_KEYS.DBFB_AMOUNT, 0.75),
-  dsee: store.get(SONORA_STORAGE_KEYS.DSEE, false),
-  soundfield: store.get(SONORA_STORAGE_KEYS.SOUNDFIELD, 'off'),
-  soundfieldMix: store.get(SONORA_STORAGE_KEYS.SOUNDFIELD_MIX, 0.42),
+  dbfb: restoreDspOnLaunch ? Boolean(store.get(SONORA_STORAGE_KEYS.DBFB, false)) : false,
+  dbfbFreq: restoreDspOnLaunch ? store.get(SONORA_STORAGE_KEYS.DBFB_FREQ, 56) : 56,
+  dbfbAmount: restoreDspOnLaunch ? store.get(SONORA_STORAGE_KEYS.DBFB_AMOUNT, 1.0) : 1.0,
+  dsee: restoreDspOnLaunch ? Boolean(store.get(SONORA_STORAGE_KEYS.DSEE, false)) : false,
+  soundfield: restoreDspOnLaunch ? store.get(SONORA_STORAGE_KEYS.SOUNDFIELD, 'bypass') : 'bypass',
+  soundfieldMix: restoreDspOnLaunch ? store.get(SONORA_STORAGE_KEYS.SOUNDFIELD_MIX, 0.16) : 0.16,
   roomSize: store.get(SONORA_STORAGE_KEYS.ROOM_SIZE, 0.5),
   sfDecayScale: store.get(SONORA_STORAGE_KEYS.SF_DECAY_SCALE, 1.0),
   sfPreDelayMs: store.get(SONORA_STORAGE_KEYS.SF_PREDELAY_MS, null),
-  sfEarlyLate: store.get(SONORA_STORAGE_KEYS.SF_EARLY_LATE, 0.52),
+  sfEarlyLate: store.get(SONORA_STORAGE_KEYS.SF_EARLY_LATE, 0.46),
   sfHfDamping: store.get(SONORA_STORAGE_KEYS.SF_HF_DAMPING, 0.48),
-  graphicEq10: store.get(SONORA_STORAGE_KEYS.GRAPHIC_EQ_10, new Array(10).fill(0)),
-  parametricEq4: store.get(SONORA_STORAGE_KEYS.PARAMETRIC_EQ_4, PARAMETRIC_DEFAULT_BANDS.map((b) => ({ ...b }))),
-  tapeDrive: store.get(SONORA_STORAGE_KEYS.TAPE_DRIVE, 0),
-  delayMix: store.get(SONORA_STORAGE_KEYS.DELAY_MIX, 0),
+  graphicEq10: restoreDspOnLaunch ? store.get(SONORA_STORAGE_KEYS.GRAPHIC_EQ_10, new Array(10).fill(0)) : new Array(10).fill(0),
+  parametricEq4: restoreDspOnLaunch
+    ? store.get(SONORA_STORAGE_KEYS.PARAMETRIC_EQ_4, PARAMETRIC_DEFAULT_BANDS.map((b) => ({ ...b })))
+    : PARAMETRIC_DEFAULT_BANDS.map((b) => ({ ...b })),
+  tapeDrive: restoreDspOnLaunch ? store.get(SONORA_STORAGE_KEYS.TAPE_DRIVE, 0) : 0,
+  delayMix: restoreDspOnLaunch ? store.get(SONORA_STORAGE_KEYS.DELAY_MIX, 0) : 0,
   delayTime: store.get(SONORA_STORAGE_KEYS.DELAY_TIME, 0.34),
-  stereoWidth: store.get(SONORA_STORAGE_KEYS.STEREO_WIDTH, 1.0),
-  limiterCeiling: store.get(SONORA_STORAGE_KEYS.LIMITER_CEILING, -1.5),
-  limiterMakeup: store.get(SONORA_STORAGE_KEYS.LIMITER_MAKEUP, false),
+  stereoWidth: restoreDspOnLaunch ? store.get(SONORA_STORAGE_KEYS.STEREO_WIDTH, 1.0) : 1.0,
+  limiterCeiling: restoreDspOnLaunch ? store.get(SONORA_STORAGE_KEYS.LIMITER_CEILING, -0.2) : -0.2,
+  limiterMakeup: restoreDspOnLaunch ? Boolean(store.get(SONORA_STORAGE_KEYS.LIMITER_MAKEUP, false)) : false,
   liveProcessTab: store.get(SONORA_STORAGE_KEYS.LIVE_PROCESS_TAB, true),
   outputSinkId: store.get(SONORA_STORAGE_KEYS.OUTPUT_SINK_ID, ''),
   analyserTapPos: store.get(SONORA_STORAGE_KEYS.ANALYSER_TAP_POS, 'post'),
@@ -641,12 +649,12 @@ const state = {
   eqAutoGain: store.get(SONORA_STORAGE_KEYS.EQ_AUTO_GAIN, false),
   eqAdaptiveQ: store.get(SONORA_STORAGE_KEYS.EQ_ADAPTIVE_Q, true),
   calEqProfile: store.get(SONORA_STORAGE_KEYS.CAL_EQ_PROFILE, null),
-  calEqBypass: store.get(SONORA_STORAGE_KEYS.CAL_EQ_BYPASS, false),
+  calEqBypass: restoreDspOnLaunch ? store.get(SONORA_STORAGE_KEYS.CAL_EQ_BYPASS, true) : true,
   surfPitch: store.get(SONORA_STORAGE_KEYS.SURF_PITCH, false),
-  sootheDepth: store.get(SONORA_STORAGE_KEYS.SOOTHE_DEPTH, 0),
+  sootheDepth: restoreDspOnLaunch ? store.get(SONORA_STORAGE_KEYS.SOOTHE_DEPTH, 0) : 0,
   lufsMode: store.get(SONORA_STORAGE_KEYS.LUFS_MODE, 'S'),
   masterBypass: false,
-  crossfeedMode: normalizeCrossfeedMode(store.get(SONORA_STORAGE_KEYS.CROSSFEED_MODE, 'off')),
+  crossfeedMode: restoreDspOnLaunch ? normalizeCrossfeedMode(store.get(SONORA_STORAGE_KEYS.CROSSFEED_MODE, 'off')) : 'off',
   splitCockpitEnabled: Boolean(store.get(SONORA_STORAGE_KEYS.SPLIT_COCKPIT_ENABLED, false)),
   splitCockpitRatio: Number(store.get(SONORA_STORAGE_KEYS.SPLIT_COCKPIT_RATIO, 0.64)) || 0.64,
   splitCockpitCompanion: String(store.get(SONORA_STORAGE_KEYS.SPLIT_COCKPIT_COMPANION, 'hw-sony-909es-stack')),
@@ -706,12 +714,12 @@ const state = {
     : DEFAULT_WORKSPACE_PREFS.backdropOpacity,
   ballisticsCustom: normalizeCustomBallistics(store.get(SONORA_STORAGE_KEYS.BALLISTICS_CUSTOM, DEFAULT_CUSTOM_BALLISTICS)),
   shortcutOverrides: loadShortcutOverrides(null, SONORA_STORAGE_KEYS.SHORTCUT_OVERRIDES),
-  dynEqEnabled: Boolean(store.get(SONORA_STORAGE_KEYS.DYNAMIC_EQ, null)?.enabled),
+  dynEqEnabled: restoreDspOnLaunch ? Boolean(store.get(SONORA_STORAGE_KEYS.DYNAMIC_EQ, null)?.enabled) : false,
   dynEqBands: Array.isArray(store.get(SONORA_STORAGE_KEYS.DYNAMIC_EQ, null)?.bands)
     ? store.get(SONORA_STORAGE_KEYS.DYNAMIC_EQ, null).bands.slice(0, 3)
     : DYNAMIC_EQ_DEFAULT_BANDS.map((b) => ({ ...b })),
   roomEqProfile: store.get(SONORA_STORAGE_KEYS.ROOM_EQ_PROFILE, null),
-  roomEqBypass: Boolean(store.get(SONORA_STORAGE_KEYS.ROOM_EQ_PROFILE, null)?.bypass),
+  roomEqBypass: restoreDspOnLaunch ? Boolean(store.get(SONORA_STORAGE_KEYS.ROOM_EQ_PROFILE, null)?.bypass) : true,
   suiteFilter: '',
   collapsedRealms: {},
   search: '',
@@ -930,6 +938,7 @@ function setEqBandValue(band, db = null, hz = null, q = null) {
   state.eqPreset = 'custom';
   store.set(SONORA_STORAGE_KEYS.EQ_PRESET, 'custom');
   syncEqPresetPills();
+  syncDspSafetyBadge();
   if (state.tuningOpen && (isPopoutConsole || state.deterministicFrozen)) {
     renderTuningConsoleGraph(null, { skipTelemetry: true });
   }
@@ -1543,6 +1552,8 @@ function recallStudioScene(slotIdx, { silent = false } = {}) {
   if (typeof scene.dbfb === 'boolean') setDBFB(scene.dbfb, { silent: true });
   if (Number.isFinite(Number(scene.dbfbAmount))) setDbfbAmount(Number(scene.dbfbAmount), { silent: true });
   if (typeof scene.dsee === 'boolean') setDSEE(scene.dsee, { silent: true });
+  if (Number.isFinite(Number(scene.tapeDrive))) setTapeDrive(Number(scene.tapeDrive), { silent: true });
+  if (Number.isFinite(Number(scene.delayMix))) setDelayMix(Number(scene.delayMix), { silent: true });
   if (typeof scene.crossfeedMode === 'string') setCrossfeedMode(scene.crossfeedMode, { silent: true });
   if (Number.isFinite(Number(scene.limiterCeiling))) setLimiterCeiling(Number(scene.limiterCeiling), { silent: true });
   if (scene.eqMode && VALID_EQ_MODES?.has?.(scene.eqMode)) setEqMode(scene.eqMode, { silent: true });
@@ -1565,6 +1576,7 @@ function recallStudioScene(slotIdx, { silent = false } = {}) {
   renderStudioScenesBar();
   renderPresetMacrosUI();
   syncTuningConsoleUI();
+  syncDspSafetyBadge();
   if (!_applyingRemoteSync) broadcastConsoleState('studio-scene');
   if (!silent) toast(`Scene ${slotIdx + 1}: ${scene.name}`);
   return scene;
@@ -2356,6 +2368,20 @@ function cycleTheme() {
 }
 
 /* ---------------- Precision DSP & Mastering Controls ---------------- */
+function setRestoreDspOnLaunch(on, { silent = false } = {}) {
+  state.restoreDspOnLaunch = Boolean(on);
+  store.set(SONORA_STORAGE_KEYS.RESTORE_DSP_ON_LAUNCH, state.restoreDspOnLaunch);
+  audio.restoreDspOnLaunch = state.restoreDspOnLaunch;
+  const chk = $('chkRestoreDspOnLaunch');
+  if (chk) chk.checked = state.restoreDspOnLaunch;
+  if (!silent) {
+    toast(state.restoreDspOnLaunch
+      ? 'DSP Restore on Launch: Enabled'
+      : 'DSP Restore on Launch: Off (boots Source Direct Dry)');
+  }
+  return state.restoreDspOnLaunch;
+}
+
 function setDBFB(on, { silent = false } = {}) {
   state.dbfb = audio.setDBFB(on);
   store.set(SONORA_STORAGE_KEYS.DBFB, state.dbfb);
@@ -2364,7 +2390,8 @@ function setDBFB(on, { silent = false } = {}) {
   if (chk) chk.checked = state.dbfb;
   syncDeckDspState();
   pushDesktopDspState();
-  if (!silent) toast(state.dbfb ? `Bass Contour Active (+5.5 dB @ ${state.dbfbFreq || 58} Hz)` : 'Bass Contour Off');
+  syncDspSafetyBadge();
+  if (!silent) toast(state.dbfb ? `Bass Contour Active (+6.0 dB max @ ${state.dbfbFreq || 56} Hz)` : 'Bass Contour Off');
 }
 
 function setDbfbFrequency(hz, { silent = false } = {}) {
@@ -2380,6 +2407,7 @@ function setEqBypass(bypass, { silent = false } = {}) {
   audio.setEqBypass(state.eqBypass);
   const chk = $('eqBypassChk');
   if (chk) chk.checked = state.eqBypass;
+  syncDspSafetyBadge();
   if (!silent) toast(state.eqBypass ? 'EQ bypassed' : 'EQ active');
   return state.eqBypass;
 }
@@ -2401,6 +2429,7 @@ function setDSEE(on, { silent = false } = {}) {
   if (chk) chk.checked = state.dsee;
   syncDeckDspState();
   pushDesktopDspState();
+  syncDspSafetyBadge();
   if (!silent) toast(state.dsee ? 'Harmonic Air Shelf Active (+3.8 dB @ 10.5 kHz)' : 'Harmonic Air Off');
 }
 
@@ -2444,7 +2473,7 @@ function setAdaptiveGovernor(on, { silent = false } = {}) {
 
 function setDbfbAmount(amount, { silent = true } = {}) {
   const n = Number(amount);
-  state.dbfbAmount = Math.max(0, Math.min(1, Number.isFinite(n) ? n : 0.75));
+  state.dbfbAmount = Math.max(0, Math.min(1, Number.isFinite(n) ? n : 1.0));
   store.set(SONORA_STORAGE_KEYS.DBFB_AMOUNT, state.dbfbAmount);
   audio.setDbfbAmount?.(state.dbfbAmount);
   const sl = $('tcDbfbAmount');
@@ -2463,6 +2492,7 @@ function setGraphicEqBand(idx, db) {
   state.graphicEq10[idx] = clamped;
   store.set(SONORA_STORAGE_KEYS.GRAPHIC_EQ_10, state.graphicEq10);
   audio.setGraphicEqBand?.(idx, clamped);
+  syncDspSafetyBadge();
   return clamped;
 }
 
@@ -2472,6 +2502,7 @@ function setGraphicEq10(gains) {
   store.set(SONORA_STORAGE_KEYS.GRAPHIC_EQ_10, state.graphicEq10);
   audio.setGraphicEq10?.(state.graphicEq10);
   buildTcGeq10();
+  syncDspSafetyBadge();
   return state.graphicEq10;
 }
 
@@ -2484,6 +2515,7 @@ function setParametricBand(idx, cfg = {}) {
   state.parametricEq4[idx] = next;
   store.set(SONORA_STORAGE_KEYS.PARAMETRIC_EQ_4, state.parametricEq4);
   audio.setParametricBand?.(idx, next);
+  syncDspSafetyBadge();
   return next;
 }
 
@@ -2493,6 +2525,7 @@ function setParametricEq4(bands) {
   store.set(SONORA_STORAGE_KEYS.PARAMETRIC_EQ_4, state.parametricEq4);
   audio.setParametricEq4?.(state.parametricEq4);
   buildTcPeq4();
+  syncDspSafetyBadge();
   return state.parametricEq4;
 }
 
@@ -2669,8 +2702,17 @@ function setAcousticParams(params = {}, { silent = true } = {}) {
   if (!silent) toast('Acoustic parameters updated');
 }
 
-function setSoundfield(modeId, { silent = false } = {}) {
-  state.soundfield = audio.setSoundfield(modeId);
+function setSoundfield(modeId, { silent = false, preserveMix = false } = {}) {
+  state.soundfield = audio.setSoundfield(modeId, { preserveMix });
+  if (Number.isFinite(Number(audio.soundfieldMix))) {
+    state.soundfieldMix = audio.soundfieldMix;
+    if (!preserveMix) store.set(SONORA_STORAGE_KEYS.SOUNDFIELD_MIX, state.soundfieldMix);
+    const sl = $('sfMixSlider');
+    if (sl) { sl.value = state.soundfieldMix; paintRange(sl); }
+    setText($('sfMixVal'), `${Math.round(state.soundfieldMix * 100)}%`);
+    const tcSl = $('tcSfMix');
+    if (tcSl) { tcSl.value = state.soundfieldMix; paintRange(tcSl); setText($('tcSfMixVal'), `${Math.round(state.soundfieldMix * 100)}%`); }
+  }
   store.set(SONORA_STORAGE_KEYS.SOUNDFIELD, state.soundfield);
   const curNorm = normalizeSoundfieldMode(state.soundfield);
   const meta = curNorm === 'custom'
@@ -2686,9 +2728,10 @@ function setSoundfield(modeId, { silent = false } = {}) {
   updateInlineDspStatusPill();
   syncDeckDspState();
   pushDesktopDspState();
+  syncDspSafetyBadge();
   broadcastConsoleState?.('soundfield');
   if (!silent) {
-    toast(state.soundfield === 'off' ? 'Acoustic Space: Direct / Bypass' : `Acoustic Space: ${meta.name}`);
+    toast(curNorm === 'off' ? 'Acoustic Space: Direct / Bypass' : `Acoustic Space: ${meta.name}`);
   }
 }
 
@@ -2710,6 +2753,7 @@ function setSoundfieldMix(val, { silent = false } = {}) {
   if (tcSl) { tcSl.value = state.soundfieldMix; paintRange(tcSl); setText($('tcSfMixVal'), `${Math.round(state.soundfieldMix * 100)}%`); }
   const sfcSl = $('sfcWetMix');
   if (sfcSl) { sfcSl.value = state.soundfieldMix; paintRange(sfcSl); setText($('sfcWetMixVal'), `${Math.round(state.soundfieldMix * 100)}%`); }
+  syncDspSafetyBadge();
   broadcastConsoleState?.('sfMix');
   if (!silent) toast(`Space Mix: ${Math.round(state.soundfieldMix * 100)}%`);
 }
@@ -2744,6 +2788,7 @@ function setCrossfeedMode(mode, { silent = false } = {}) {
   audio.setCrossfeedMode?.(next);
   syncCrossfeedUI();
   syncDeckDspState();
+  syncDspSafetyBadge();
   splitCockpit?.setDspState?.(_deckDspState);
   if (!_applyingRemoteSync) broadcastConsoleState?.('crossfeed');
   if (!silent) toast(`Binaural Crossfeed: ${CROSSFEED_LABELS[next] || next}`);
@@ -2904,7 +2949,7 @@ function renderSystemHealthCards(snap) {
     `<div class="sys-health-card"><h3>Cockpit &amp; Runtime</h3>`
       + kv('Split Cockpit', sc.enabled ? `ON (${Math.round((sc.splitRatio ?? 0.64) * 100)}%)` : 'OFF')
       + kv('Companion Deck', sc.companionPresetId || state.splitCockpitCompanion)
-      + kv('App Version', desk?.appVersion || '9.0.0')
+      + kv('App Version', desk?.appVersion || '9.1.0')
       + kv('Runtime', desk ? `Electron ${desk.electronVersion} · Chrome ${desk.chromeVersion}` : 'Browser Standalone')
       + kv('Platform', desk ? `${desk.platform} / ${desk.arch}` : 'Web')
       + `</div>`,
@@ -2981,6 +3026,7 @@ async function loadCustomIrFile(file) {
     syncCustomIrUI();
     syncDeckDspState();
     pushDesktopDspState();
+    syncDspSafetyBadge();
     broadcastConsoleState('customIr');
     toast(`Loaded IR: ${meta?.name || file.name} (${meta?.isTrueStereo4Ch ? '4-ch True-Stereo' : `${meta?.numChannels || 2}-ch`})`);
     return meta;
@@ -2993,13 +3039,14 @@ async function loadCustomIrFile(file) {
 function clearCustomIrUI() {
   audio.clearCustomIr?.();
   if (state.soundfield === 'custom') {
-    state.soundfield = 'off';
-    store.set(SONORA_STORAGE_KEYS.SOUNDFIELD, 'off');
+    state.soundfield = 'bypass';
+    store.set(SONORA_STORAGE_KEYS.SOUNDFIELD, 'bypass');
   }
   syncSoundfieldConsoleUI();
   syncCustomIrUI();
   syncDeckDspState();
   pushDesktopDspState();
+  syncDspSafetyBadge();
   broadcastConsoleState('clearIr');
   toast('Custom IR cleared');
 }
@@ -3080,6 +3127,7 @@ function setCalibrationBypass(on, { silent = false } = {}) {
   store.set(SONORA_STORAGE_KEYS.CAL_EQ_BYPASS, state.calEqBypass);
   syncAutoEqUI();
   syncDeckDspState();
+  syncDspSafetyBadge();
   broadcastConsoleState('calBypass');
   if (!silent) toast(state.calEqBypass ? 'AutoEQ Calibration Bypassed' : 'AutoEQ Calibration Active');
   return state.calEqBypass;
@@ -3127,6 +3175,7 @@ function setDynamicEqEnabled(on, { silent = false } = {}) {
   state.dynEqEnabled = Boolean(audio.setDynamicEqEnabled ? audio.setDynamicEqEnabled(on) : on);
   persistDynamicEq();
   syncDynamicEqUI();
+  syncDspSafetyBadge();
   broadcastConsoleState('dynEq');
   if (!silent) toast(state.dynEqEnabled ? 'Dynamic EQ (3-Band) Enabled' : 'Dynamic EQ Off');
   return state.dynEqEnabled;
@@ -3207,6 +3256,7 @@ function setRoomEqBypass(on, { silent = false } = {}) {
   state.roomEqBypass = Boolean(audio.setRoomEqBypass ? audio.setRoomEqBypass(on) : on);
   persistRoomEq();
   syncRoomEqUI();
+  syncDspSafetyBadge();
   broadcastConsoleState('roomEq');
   if (!silent) toast(state.roomEqBypass ? 'Room EQ Bypassed' : 'Room EQ Active');
   return state.roomEqBypass;
@@ -3280,7 +3330,7 @@ function applySinkCalibrationIfPresent(sinkId, sinkLabel = '') {
 }
 
 function downloadStudioProfileBackup() {
-  const json = exportStudioProfileJson({ appVersion: '9.0.0' });
+  const json = exportStudioProfileJson({ appVersion: '9.1.0' });
   const blob = new Blob([json], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -3894,6 +3944,7 @@ function setSootheDepth(val, { silent = true } = {}) {
   if (sl) { sl.value = state.sootheDepth; paintRange(sl); }
   const lbl = $('sootheVal');
   if (lbl) lbl.textContent = `${Math.round(state.sootheDepth * 100)}%`;
+  syncDspSafetyBadge();
   if (!silent) toast(`Dynamic Resonance Suppressor: ${Math.round(state.sootheDepth * 100)}%`);
 }
 
@@ -4084,11 +4135,110 @@ async function refreshAudioInputDevices(requestPermission = false) {
   host.appendChild(frag);
 }
 
+function syncDspSafetyBadge() {
+  const badge = $('dspSafetyBadge');
+  if (!badge) return;
+  const textEl = $('dspSafetyBadgeText');
+  const safety = audio.getDspSafetyStatus?.() || {
+    status: 'source-direct',
+    hasActiveDsp: Boolean(audio.hasActiveDsp?.()),
+    visualOnlyMuted: Boolean(audio.visualOnlyMonitorMuted),
+  };
+  const curNorm = normalizeSoundfieldMode(state.soundfield);
+  let stateAttr = 'source-direct';
+  let label = 'SOURCE DIRECT (DRY)';
+  let title = 'DSP Signal Path Status — Click or press Shift+B for instant Source Direct (Dry) bypass';
+
+  if (safety.status === 'visual-only' || safety.visualOnlyMuted) {
+    stateAttr = 'visual-only';
+    label = 'VISUAL-ONLY (SPEAKER MONITOR MUTED)';
+    title = audio.safeMonitorBlockedReason || 'Visual-Only Analyzer Mode: Speaker monitor muted to prevent double-monitoring / feedback';
+  } else if (state.masterBypass || !safety.hasActiveDsp) {
+    stateAttr = 'source-direct';
+    label = 'SOURCE DIRECT (DRY)';
+    title = state.masterBypass
+      ? 'Master A/B Dry bypass engaged — Click or press Shift+B to reset all DSP to Source Direct'
+      : 'Linear unity path — Click or press Shift+B for instant Source Direct (Dry) bypass';
+  } else if (curNorm !== 'off') {
+    const meta = curNorm === 'custom'
+      ? { shortLabel: 'CUSTOM IR' }
+      : (SOUNDFIELD_PRESETS.find((m) => normalizeSoundfieldMode(m.id) === curNorm) || SOUNDFIELD_PRESETS[0]);
+    const roomLbl = (meta?.shortLabel || curNorm).toUpperCase();
+    const wetDb = Math.round(20 * Math.log10(Math.max(1e-3, Number(state.soundfieldMix) || 0)));
+    stateAttr = 'dsp-active';
+    label = `DSP ACTIVE: ${roomLbl} (${wetDb} dB Wet)`;
+    title = `Soundfield ${roomLbl} active (${Math.round((Number(state.soundfieldMix) || 0) * 100)}% / ${wetDb} dB wet) — Click or press Shift+B for Source Direct bypass`;
+  } else {
+    stateAttr = 'dsp-active';
+    label = 'DSP ACTIVE: MASTERING EQ';
+    title = 'Mastering EQ / DSP processing active — Click or press Shift+B for instant Source Direct (Dry) bypass';
+  }
+
+  badge.dataset.safetyState = stateAttr;
+  badge.title = title;
+  badge.setAttribute('aria-label', label);
+  if (textEl) textEl.textContent = label;
+  else badge.textContent = label;
+}
+
+function triggerPanicSourceDirectBypass({ silent = false } = {}) {
+  state.masterBypass = false;
+  audio.setMasterBypass(false);
+  $('btnMasterAB')?.classList.remove('active');
+  $('btnTcBypass')?.classList.remove('active');
+
+  setSoundfield('bypass', { silent: true });
+  setSoundfieldMix(0.16, { silent: true });
+
+  EQ_BANDS.forEach((b, i) => {
+    state.eqGains[i] = 0;
+    audio.setEqGain(i, 0);
+    const sl = document.querySelector(`#eqBank input[data-eq="${i}"]`);
+    if (sl) { sl.value = 0; paintRange(sl); }
+    const lbl = $(`eqDb${i}`);
+    if (lbl) lbl.textContent = '0.0';
+  });
+  store.set(SONORA_STORAGE_KEYS.EQ_GAINS, state.eqGains);
+  state.eqPreset = 'flat';
+  store.set(SONORA_STORAGE_KEYS.EQ_PRESET, 'flat');
+  syncEqPresetPills();
+
+  setGraphicEq10(new Array(10).fill(0));
+  setParametricEq4(PARAMETRIC_DEFAULT_BANDS.map((b) => ({ ...b })));
+  setDBFB(false, { silent: true });
+  setDSEE(false, { silent: true });
+  setDynamicEqEnabled(false, { silent: true });
+  setSootheDepth(0, { silent: true });
+  setTapeDrive(0, { silent: true });
+  setDelayMix(0, { silent: true });
+  setCrossfeedMode('off', { silent: true });
+  setStereoWidth(1.0, { silent: true });
+  setCalibrationBypass(true, { silent: true });
+  setRoomEqBypass(true, { silent: true });
+  state.activeStudioSceneSlot = -1;
+
+  renderStudioScenesBar?.();
+  if (state.tuningOpen) syncTuningConsoleUI();
+  syncSoundfieldConsoleUI();
+  syncDeckDspState();
+  pushDesktopDspState();
+  updateInlineDspStatusPill();
+  broadcastConsoleState?.('panic-bypass');
+  if (!silent) {
+    toast('SOURCE DIRECT (DRY) — All Soundfield & EQ processing bypassed');
+  }
+}
+
 function updateInlineDspStatusPill() {
+  syncDspSafetyBadge();
   const pill = $('inlineDspStatusPill');
   if (!pill) return;
   pill.classList.remove('active', 'blocked');
-  if (audio.safeMonitorBlockedReason) {
+  if (audio.visualOnlyMonitorMuted) {
+    pill.classList.add('blocked');
+    pill.textContent = 'VISUAL-ONLY (MONITOR MUTED)';
+    pill.title = audio.safeMonitorBlockedReason || 'Speaker monitor muted to prevent double-monitoring / feedback';
+  } else if (audio.safeMonitorBlockedReason) {
     pill.classList.add('blocked');
     pill.textContent = 'Muted: Feedback Guard';
     pill.title = audio.safeMonitorBlockedReason;
@@ -5200,7 +5350,7 @@ function buildAudioTab() {
       <div class="ctrl-row">
         <div>
           <label>Sub-Bass Contour (B)</label>
-          <div class="choice-sub">+5.5 dB warm resonance @ 58 Hz</div>
+          <div class="choice-sub">Clean linear dynamic low-shelf (+6.0 dB max @ 56 Hz)</div>
         </div>
         <label class="switch"><input type="checkbox" id="chkDBFB" ${state.dbfb ? 'checked' : ''}><span></span></label>
       </div>
@@ -5210,6 +5360,13 @@ function buildAudioTab() {
           <div class="choice-sub">+3.8 dB high-shelf @ 10.5 kHz</div>
         </div>
         <label class="switch"><input type="checkbox" id="chkDSEE" ${state.dsee ? 'checked' : ''}><span></span></label>
+      </div>
+      <div class="ctrl-row" style="margin-top:4px">
+        <div>
+          <label for="chkRestoreDspOnLaunch">Restore DSP &amp; Soundfield on Launch</label>
+          <div class="choice-sub">Off by default — cold boots always start Source Direct (Dry)</div>
+        </div>
+        <label class="switch"><input type="checkbox" id="chkRestoreDspOnLaunch" ${state.restoreDspOnLaunch ? 'checked' : ''}><span></span></label>
       </div>
     </div>
 
@@ -5309,6 +5466,8 @@ function buildAudioTab() {
   $('btnDrawerOpenHub').onclick = () => openSourceModal();
   $('chkDBFB').onchange = (e) => setDBFB(e.target.checked);
   $('chkDSEE').onchange = (e) => setDSEE(e.target.checked);
+  const restoreChk = $('chkRestoreDspOnLaunch');
+  if (restoreChk) restoreChk.onchange = (e) => setRestoreDspOnLaunch(e.target.checked);
 
   $('btnAudioOpenSfConsole')?.addEventListener('click', () => { closeDrawer(); toggleSoundfieldConsole(true); });
   $('soundfieldPills').querySelectorAll('button').forEach((b) => {
@@ -5959,6 +6118,7 @@ function setTapeDrive(val, { silent = true } = {}) {
   const sl = $('tcTapeDrive');
   if (sl) { sl.value = state.tapeDrive; paintRange(sl); }
   setText($('tcTapeVal'), `${Math.round(state.tapeDrive * 100)}%`);
+  syncDspSafetyBadge();
   if (!silent) toast(`Analog Tape Drive: ${Math.round(state.tapeDrive * 100)}%`);
 }
 
@@ -5968,6 +6128,7 @@ function setDelayMix(val, { silent = true } = {}) {
   const sl = $('tcDelayMix');
   if (sl) { sl.value = state.delayMix; paintRange(sl); }
   setText($('tcDelayMixVal'), `${Math.round(state.delayMix * 100)}%`);
+  syncDspSafetyBadge();
   if (!silent) toast(`Stereo Echo Mix: ${Math.round(state.delayMix * 100)}%`);
 }
 
@@ -5986,6 +6147,7 @@ function setStereoWidth(val, { silent = true } = {}) {
   const sl = $('tcStereoWidth');
   if (sl) { sl.value = state.stereoWidth; paintRange(sl); }
   setText($('tcWidthVal'), `${Math.round(state.stereoWidth * 100)}%`);
+  syncDspSafetyBadge();
   if (!silent) toast(`M/S Stereo Width: ${Math.round(state.stereoWidth * 100)}%`);
 }
 
@@ -7212,6 +7374,7 @@ const SHORTCUT_ACTION_DISPATCH = {
   'dsp-eq-rack': () => toggleTuningConsole(),
   'dsp-eq-overlay': () => cycleEqMode(),
   'dsp-ab-dry': () => setMasterBypass(!state.masterBypass),
+  'dsp-panic-bypass': () => triggerPanicSourceDirectBypass(),
   'dsp-dbfb': () => setDBFB(!state.dbfb),
   'dsp-source-hub': () => (DOM.sourceModal.classList.contains('open') ? closeSourceModal() : openSourceModal()),
   'dsp-deck-controls': () => setDeckPanel(!state.deckControls),
@@ -7474,7 +7637,13 @@ window.addEventListener('keydown', (e) => {
       break;
     case ',': if (!isOverridden('view-settings')) ($('drawer').classList.contains('open') ? closeDrawer() : openDrawer('visual')); break;
     case 'q': case 'Q': if (!isOverridden('dsp-source-hub')) (DOM.sourceModal.classList.contains('open') ? closeSourceModal() : openSourceModal()); break;
-    case 'b': case 'B': if (!isOverridden('dsp-dbfb')) setDBFB(!state.dbfb); break;
+    case 'b': case 'B':
+      if (e.shiftKey) {
+        if (!isOverridden('dsp-panic-bypass')) triggerPanicSourceDirectBypass();
+      } else if (!isOverridden('dsp-dbfb')) {
+        setDBFB(!state.dbfb);
+      }
+      break;
     case 'x': case 'X': if (!isOverridden('dsp-freeze')) toggleFreeze(); break;
     case 'p': case 'P':
       if (e.shiftKey) {
@@ -7538,6 +7707,8 @@ function wireUI() {
   buildAudioTab();
   buildWindowTab();
   buildShortcutsSheet();
+
+  $('dspSafetyBadge')?.addEventListener('click', () => triggerPanicSourceDirectBypass());
 
   // Launchpad Quick-Start Actions
   $('cueSystem').onclick = () => triggerQuickSystemCapture();
@@ -9184,16 +9355,17 @@ let _lastSeekSec = -1;
 const _deckDspState = {
   soundfield: 'off',
   dbfb: false,
-  dbfbFreq: 58,
+  dbfbFreq: 56,
   dsee: false,
   masterBypass: false,
   eqBypass: false,
-  soundfieldMix: 0.42,
+  soundfieldMix: 0.16,
   roomSize: 0.5,
 };
 
 function syncDeckDspState(frameData = null) {
-  _deckDspState.soundfield = state.soundfield;
+  const normSf = normalizeSoundfieldMode(state.soundfield);
+  _deckDspState.soundfield = normSf;
   _deckDspState.dbfb = state.dbfb;
   _deckDspState.dbfbFreq = state.dbfbFreq;
   _deckDspState.dsee = state.dsee;
@@ -9218,7 +9390,7 @@ function syncDeckDspState(frameData = null) {
   if (canvasEngine.car) canvasEngine.car.dspState = _deckDspState;
   if (canvasEngine.hifi8) canvasEngine.hifi8.dspState = _deckDspState;
   if (frameData && typeof frameData === 'object') {
-    frameData.soundfield = state.masterBypass ? 'off' : state.soundfield;
+    frameData.soundfield = state.masterBypass ? 'off' : normSf;
     frameData.dbfb = state.dbfb && !state.masterBypass;
     frameData.dbfbFreq = state.dbfbFreq;
     frameData.dsee = state.dsee && !state.masterBypass;
@@ -9231,7 +9403,7 @@ function syncDeckDspState(frameData = null) {
 
 function pushDesktopDspState() {
   desktopBridge?.notifyDspState?.({
-    soundfield: state.soundfield,
+    soundfield: normalizeSoundfieldMode(state.soundfield),
     abDry: Boolean(state.masterBypass),
     masterBypass: Boolean(state.masterBypass),
     dbfb: Boolean(state.dbfb),
@@ -10271,12 +10443,19 @@ window.sonora = {
     masterBypass: state.masterBypass,
     eqBypass: state.eqBypass,
     soundfield: state.soundfield,
+    soundfieldMode: audio.soundfieldMode,
+    hasActiveDsp: Boolean(audio.hasActiveDsp?.()),
+    restoreDspOnLaunch: Boolean(state.restoreDspOnLaunch),
     crossfeedMode: normalizeCrossfeedMode(state.crossfeedMode),
     speakerConnected: audio.speakerConnected,
     outputSinkId: audio.outputSinkId,
     safeMonitorBlockedReason: audio.safeMonitorBlockedReason,
     analyserTapPos: state.analyserTapPos,
   }),
+  getDspSafetyStatus: () => audio.getDspSafetyStatus?.() || null,
+  hasActiveDsp: () => Boolean(audio.hasActiveDsp?.()),
+  triggerPanicSourceDirectBypass: (opts) => triggerPanicSourceDirectBypass(opts),
+  setRestoreDspOnLaunch: (on, opts) => setRestoreDspOnLaunch(on, { silent: true, ...opts }),
   setCrossfeedMode: (mode, opts) => setCrossfeedMode(mode, { silent: true, ...opts }),
   getCrossfeedMode: () => getCrossfeedMode(),
   cycleCrossfeedMode: (opts) => cycleCrossfeedMode({ silent: true, ...opts }),
@@ -10417,7 +10596,7 @@ window.sonora = {
   clearRoomEqProfile: () => clearRoomEqProfileUI({ silent: true }),
   setRoomEqBypass,
   getRoomEqState: () => audio.getRoomEqState?.() || { active: Boolean(state.roomEqProfile), bypass: state.roomEqBypass },
-  exportStudioProfile: () => exportStudioProfileJson({ appVersion: '9.0.0' }),
+  exportStudioProfile: () => exportStudioProfileJson({ appVersion: '9.1.0' }),
   importStudioProfile: (raw) => applyImportedProfilePayload(raw),
   getMemoryTelemetry: () => ({
     cinemaInfo: cinemaEngine.renderer?.info?.memory
@@ -10588,7 +10767,8 @@ if (isPopoutConsole) {
   setDbfbAmount(state.dbfbAmount, { silent: true });
   setDBFB(state.dbfb, { silent: true });
   setDSEE(state.dsee, { silent: true });
-  setSoundfield(state.soundfield, { silent: true });
+  audio.restoreDspOnLaunch = Boolean(state.restoreDspOnLaunch);
+  setSoundfield(state.soundfield, { silent: true, preserveMix: true });
   setSoundfieldMix(state.soundfieldMix, { silent: true });
   setRoomSize(state.roomSize, { silent: true });
   setAcousticParams({
@@ -10643,6 +10823,7 @@ if (isPopoutConsole) {
     toggleSplitCockpit(true, { silent: true });
   }
   pushDesktopDspState();
+  syncDspSafetyBadge();
   initSmtcListener();
   initPopoutConsoleSync();
   desktopBridge?.keepAwake?.(state.keepAwake);

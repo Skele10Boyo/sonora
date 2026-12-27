@@ -1,4 +1,4 @@
-# Sonora 9.0.0 — Showcase Tour & Windows Release Checklist
+# Sonora 9.1.0 — Showcase Tour & Windows Release Checklist
 
 Concise operator tour and release-gate checklist for the **52-preset all-active flagship catalog** (`21 cinema3d` + `9 webgl2` + `22 hardware`, `0` archive) shipped from `kinetic-baseline` as a clean, native inline standalone build and Windows x64 Desktop Suite.
 
@@ -102,17 +102,20 @@ Walk through each feature live (audio playing or synthetic showcase signal activ
 
 ## 4. Windows x64 Packaging & Uninstall (`--restore-audio`) Release Gate
 
-Target artifacts (`version` `9.0.0` in `package.json` and `app/package.json`, built by `electron-builder.yml` on `windows-latest`):
+Target artifacts (`version` `9.1.0` in `package.json` and `app/package.json`, built by `electron-builder.yml` with `compression: normal` and `electronLanguages: ["en-US"]`):
 
-- **`dist/Sonora-Setup-9.0.0-x64.exe`** (NSIS installer)
-- **`dist/Sonora-Portable-9.0.0-x64.exe`** (Portable standalone executable)
+- **`dist/Sonora-Setup-9.1.0-x64.exe`** (single-pass NSIS installer; default `npm run dist:win` / `Build-Sonora-Installer.cmd`)
+- **`dist/win-unpacked/Sonora.exe`** (fast unpacked desktop build; `npm run dist:win:fast` / `Build-Sonora-Installer.cmd --fast`)
+- **`dist/Sonora-Portable-9.1.0-x64.exe`** (optional portable standalone executable; `npm run dist:win:portable`)
 - **`dist/latest.yml`**
 
-Verify before tagging `v9.0.0`:
+Verify before tagging `v9.1.0`:
 
-- [ ] `electron-builder.yml` keeps `directories.app: .`, `asarUnpack: ["app/audio-router/**/*"]`, `nsis.artifactName: "Sonora-Setup-${version}-x64.${ext}"`, `portable.artifactName: "Sonora-Portable-${version}-x64.${ext}"`, and `extraResources` contains **only** `sonora-standalone.html` and `Install-Audio-Driver.cmd` (zero legacy archive JS chunks).
+- [ ] `electron-builder.yml` sets `compression: normal`, `electronLanguages: ["en-US"]`, omits `directories.app: .`, keeps `asarUnpack: ["app/audio-router/**/*"]`, `nsis.artifactName: "Sonora-Setup-${version}-x64.${ext}"`, `portable.artifactName: "Sonora-Portable-${version}-x64.${ext}"`, restricts `files:` to runtime essentials, and `extraResources` contains **only** `sonora-standalone.html` and `Install-Audio-Driver.cmd` (zero legacy archive JS chunks).
+- [ ] `Build-Sonora-Installer.cmd` runs smart dependency skip (reinstalling only with `--reinstall` or missing Electron binaries), supports `--fast` and `--no-pause`, and uses pure `CRLF` without UTF-8 BOM.
 - [ ] `app://` protocol handler resolves external fallback strictly for `sonora-standalone.html`.
-- [ ] Both `Sonora-Setup-9.0.0-x64.exe` and `Sonora-Portable-9.0.0-x64.exe` exist, are non-empty, launch cleanly on Windows 11 x64, and `dist/win-unpacked/resources` contains zero loose `.js` chunk files.
+- [ ] `Sonora-Setup-9.1.0-x64.exe` and `dist/win-unpacked/Sonora.exe` exist, are non-empty, launch cleanly on Windows 11 x64, and `dist/win-unpacked/resources` contains zero loose `.js` chunk files.
+- [ ] **Cold-Boot `SOURCE DIRECT (DRY)` & Anti-Double-Monitoring**: verify fresh launch starts bypassed (`sonora.restoreDspOnLaunch = false`), `#dspSafetyBadge` reports `SOURCE DIRECT (DRY)`, `Shift+B` resets all active DSP, and non-suppressed live inputs lock speaker monitor output muted (`VISUAL-ONLY`).
 - [ ] **NSIS Uninstall Audio Recovery (`--restore-audio`)**: verify `build/installer.nsh` invokes `"$INSTDIR\Sonora.exe" --restore-audio` and restores the physical speaker endpoint cleanly.
 
 ---

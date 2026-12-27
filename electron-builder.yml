@@ -1,22 +1,45 @@
 appId: com.sonora.audiostudio
 productName: Sonora
+compression: normal
+electronLanguages: ["en-US"]
 directories:
-  app: .
   output: dist
   buildResources: build
+npmRebuild: false
 asar: true
 asarUnpack:
-  - app/audio-router/**/*
+  - audio-router/**/*
 files:
-  - app/desktop/**/*
-  - app/renderer/**/*
-  - app/audio-router/**/*
-  - app/assets/**/*
-  - build/icon.ico
-  - node_modules/audiomotion-analyzer/**/*
-  - node_modules/three/build/three.module.js
-  - node_modules/three/build/three.core.js
-  - node_modules/three/examples/jsm/**/*
+  - package.json
+  - desktop/**/*
+  - renderer/**/*
+  - audio-router/**/*
+  - assets/**/*
+  - "!**/*.map"
+  - "!**/*.d.ts"
+  - "!**/docs/**"
+  - "!**/scripts/**"
+  - "!**/node_modules/**"
+  - "!package-lock.json"
+  - "!sonora-standalone.html"
+  - from: ../build
+    to: assets
+    filter:
+      - icon.ico
+  - from: ../node_modules
+    to: node_modules
+    filter:
+      - audiomotion-analyzer/package.json
+      - audiomotion-analyzer/src/**/*
+      - three/package.json
+      - three/build/three.module.js
+      - three/build/three.core.js
+      - three/examples/jsm/lines/**/*
+      - three/examples/jsm/postprocessing/**/*
+      - three/examples/jsm/shaders/**/*
+      - three/examples/jsm/utils/**/*
+      - "!**/*.map"
+      - "!**/*.d.ts"
 extraResources:
   - from: sonora-standalone.html
     to: sonora-standalone.html
