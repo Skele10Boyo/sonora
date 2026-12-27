@@ -698,6 +698,7 @@ export class SonoraCanvasEngine {
         this._haloRingKey = '';
         this._silkGradHex = '';
         this.car.setAccentColor(null);
+        this.labSpec?.setAccentColor?.(null);
 
       }
       return;
@@ -728,6 +729,7 @@ export class SonoraCanvasEngine {
     this._haloRingKey = '';
     this._silkGradHex = '';
     this.car.setAccentColor(this.accentColor);
+    this.labSpec?.setAccentColor?.(this.accentColor);
 
   }
 
@@ -906,7 +908,7 @@ export class SonoraCanvasEngine {
       this._isLegacyArchiveMode = /^(cine-|qcos-|bio8-|arc8-|kin8-|lit8-|ukiyo-|wyland-|phen-|jet-|art-|astro-|geo-|horo-|auto8-|cls-|aero-|win-)/.test(key);
       this._isFullBleedOpaqueSuite = /^(art-|ukiyo-|wyland-|phen-|jet-|tele-|bio-|astro-|net-|geo-|mod-|phys-|cine-|qcos-|bio8-|kin8-|lit8-|ndsp-|pcb-|spec-|lab-|ecu-)/.test(key)
         || (key.startsWith('arc8-') && key !== 'arc8-pinball');
-      this._isHardwareDeckMode = /^(hw-|hw-sdp-ep9es|hw-sony-sdp-ep9es|hw-cdp-r10|hw-sony-cdp-r10|sony-|car-|hifi8-|alien-|fallout-|meq-|auto8-|vfd$|teenage$)/.test(key);
+      this._isHardwareDeckMode = /^(hw-|hw-sdp-ep9es|hw-sony-sdp-ep9es|hw-cdp-r10|hw-sony-cdp-r10|hw-str-d2020|hw-sony-str-d2020|sony-str-d2020|sony-|car-|hifi8-|alien-|fallout-|meq-|auto8-|vfd$|teenage$)/.test(key);
     }
     return this;
   }
@@ -1205,13 +1207,19 @@ export class SonoraCanvasEngine {
 
   isHeritageDeckMode(mode = this.mode) {
     const m = String(mode || '');
+    if (typeof this.heritageDecks?.supportsMode === 'function') {
+      return this.heritageDecks.supportsMode(m);
+    }
     return (
       m === 'hw-sdp-ep9es' ||
       m === 'hw-sony-sdp-ep9es' ||
       m === 'sony-sdp-ep9es' ||
       m === 'hw-cdp-r10' ||
       m === 'hw-sony-cdp-r10' ||
-      m === 'sony-cdp-r10'
+      m === 'sony-cdp-r10' ||
+      m === 'hw-str-d2020' ||
+      m === 'hw-sony-str-d2020' ||
+      m === 'sony-str-d2020'
     );
   }
 

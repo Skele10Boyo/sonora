@@ -25,6 +25,7 @@ import * as THREE from 'three';
 import { SCALE_TIERS } from './audio-ballistics.js';
 import { detectFloatFluidSupport } from './fluid-solver.js';
 import { createPlanarReflection } from './planar-reflection.js';
+import { getMacroValues } from './preset-macros.js';
 
 // ============================================================================
 // SHARED ZERO-GC SCRATCH STATE & HELPERS
@@ -591,42 +592,93 @@ export function buildHokusaiWoodblockCrestScene(scene, library, options = {}) {
 
   const dsp = track(createSignatureDspPack());
   const shared = createSharedSignatureUniforms(dsp, isSoft);
+  shared.uPrintEdition = { value: 0.15 };
+  shared.uWaveCrestRelief = { value: 1.0 };
+  shared.uSeaFoamSpray = { value: 1.0 };
   const WAVE_SEG_X = isSoft ? 160 : 384;
   const WAVE_SEG_Z = isSoft ? 80 : 192;
   const SPRAY_COUNT = isSoft ? 12288 : 65536;
 
   const GLSL_HOKUSAI_PALETTE = `
-  void hokusaiPalette(float rig, float keyHue, vec3 tintCol, float tintStr,
-    out vec3 deepInk, out vec3 beroAi, out vec3 midIndigo, out vec3 washi, out vec3 skyTop) {
+  void hokusaiPalette(float rig, float keyHue, vec3 tintCol, float tintStr, float printEdition,
+    out vec3 deepInk, out vec3 beroAi, out vec3 midIndigo, out vec3 washi, out vec3 skyTop, out vec3 skyHor) {
+    float ed = clamp(safeFloat(printEdition, 0.15), 0.0, 1.0);
+    // Cubic perceptual transition preserves true nocturnal bero-ai dark-studio contrast near 0.15
+    // (ACES+sRGB meanLuma ~34-44) while blooming smoothly to warm daylight washi ivory at 1.0 (~128-138).
+    float dayMix = ed * ed * ed;
+
+    vec3 nDeep, nBero, nMid, nWashi, nSkyTop, nSkyHor;
+    vec3 dDeep, dBero, dMid, dWashi, dSkyTop, dSkyHor;
+
     if (rig > 0.5 && rig < 1.5) {
       // Rig 1: Aged Parchment & Indigo Woodblock
-      deepInk = vec3(0.016, 0.032, 0.068);
-      beroAi = vec3(0.048, 0.135, 0.285);
-      midIndigo = vec3(0.165, 0.305, 0.455);
-      washi = vec3(0.90, 0.84, 0.72);
-      skyTop = vec3(0.13, 0.20, 0.31);
+      nDeep = vec3(0.0038, 0.0076, 0.019);
+      nBero = vec3(0.0135, 0.042, 0.112);
+      nMid = vec3(0.035, 0.082, 0.162);
+      nWashi = vec3(0.49, 0.45, 0.38);
+      nSkyTop = vec3(0.0068, 0.013, 0.034);
+      nSkyHor = vec3(0.025, 0.042, 0.082);
+
+      dDeep = vec3(0.018, 0.036, 0.072);
+      dBero = vec3(0.056, 0.148, 0.305);
+      dMid = vec3(0.185, 0.335, 0.485);
+      dWashi = vec3(0.95, 0.89, 0.76);
+      dSkyTop = vec3(0.16, 0.24, 0.37);
+      dSkyHor = vec3(0.86, 0.79, 0.67);
     } else if (rig > 1.5 && rig < 2.5) {
       // Rig 2: Nocturne Sumi Moonprint
-      deepInk = vec3(0.008, 0.016, 0.040);
-      beroAi = vec3(0.025, 0.088, 0.215);
-      midIndigo = vec3(0.11, 0.23, 0.39);
-      washi = vec3(0.76, 0.80, 0.86);
-      skyTop = vec3(0.032, 0.068, 0.145);
+      nDeep = vec3(0.0026, 0.0056, 0.016);
+      nBero = vec3(0.0096, 0.032, 0.102);
+      nMid = vec3(0.026, 0.068, 0.158);
+      nWashi = vec3(0.44, 0.46, 0.50);
+      nSkyTop = vec3(0.0044, 0.010, 0.032);
+      nSkyHor = vec3(0.016, 0.035, 0.078);
+
+      dDeep = vec3(0.010, 0.020, 0.048);
+      dBero = vec3(0.032, 0.105, 0.255);
+      dMid = vec3(0.13, 0.26, 0.44);
+      dWashi = vec3(0.86, 0.89, 0.94);
+      dSkyTop = vec3(0.055, 0.105, 0.225);
+      dSkyHor = vec3(0.68, 0.73, 0.80);
     } else if (rig > 2.5) {
       // Rig 3: Winter Slate & Bone Washi
-      deepInk = vec3(0.014, 0.026, 0.052);
-      beroAi = vec3(0.042, 0.115, 0.225);
-      midIndigo = vec3(0.16, 0.27, 0.38);
-      washi = vec3(0.86, 0.87, 0.84);
-      skyTop = vec3(0.095, 0.145, 0.225);
+      nDeep = vec3(0.0032, 0.0068, 0.018);
+      nBero = vec3(0.012, 0.036, 0.094);
+      nMid = vec3(0.031, 0.074, 0.145);
+      nWashi = vec3(0.47, 0.47, 0.45);
+      nSkyTop = vec3(0.0058, 0.011, 0.030);
+      nSkyHor = vec3(0.020, 0.038, 0.072);
+
+      dDeep = vec3(0.016, 0.030, 0.058);
+      dBero = vec3(0.048, 0.128, 0.248);
+      dMid = vec3(0.18, 0.30, 0.42);
+      dWashi = vec3(0.92, 0.93, 0.89);
+      dSkyTop = vec3(0.12, 0.18, 0.28);
+      dSkyHor = vec3(0.80, 0.82, 0.79);
     } else {
-      // Rig 0: Classic Bero-Ai Prussian Blue & Bone-Ivory Washi
-      deepInk = vec3(0.011, 0.026, 0.062);
-      beroAi = vec3(0.030, 0.118, 0.295);
-      midIndigo = vec3(0.135, 0.290, 0.495);
-      washi = vec3(0.87, 0.84, 0.76);
-      skyTop = vec3(0.062, 0.135, 0.265);
+      // Rig 0: Classic Bero-Ai Prussian Blue & Bone-Ivory Washi (Nocturnal default -> Daylight edition)
+      nDeep = vec3(0.0032, 0.0072, 0.021);
+      nBero = vec3(0.0115, 0.038, 0.118);
+      nMid = vec3(0.028, 0.074, 0.168);
+      nWashi = vec3(0.46, 0.45, 0.41);
+      nSkyTop = vec3(0.0052, 0.0125, 0.038);
+      nSkyHor = vec3(0.019, 0.040, 0.088);
+
+      dDeep = vec3(0.012, 0.028, 0.066);
+      dBero = vec3(0.034, 0.128, 0.315);
+      dMid = vec3(0.155, 0.315, 0.525);
+      dWashi = vec3(0.94, 0.90, 0.81);
+      dSkyTop = vec3(0.088, 0.175, 0.335);
+      dSkyHor = vec3(0.84, 0.80, 0.71);
     }
+
+    deepInk = mix(nDeep, dDeep, dayMix);
+    beroAi = mix(nBero, dBero, dayMix);
+    midIndigo = mix(nMid, dMid, dayMix);
+    washi = mix(nWashi, dWashi, dayMix);
+    skyTop = mix(nSkyTop, dSkyTop, dayMix);
+    skyHor = mix(nSkyHor, dSkyHor, dayMix);
+
     beroAi = rotateHue(beroAi, keyHue * 0.15, 0.20);
     midIndigo = rotateHue(midIndigo, keyHue * 0.15, 0.16);
     if (tintStr > 0.004) {
@@ -635,12 +687,13 @@ export function buildHokusaiWoodblockCrestScene(scene, library, options = {}) {
       midIndigo = applyLuminanceTint(midIndigo, tintCol, tintStr);
       washi = applyLuminanceTint(washi, tintCol, tintStr);
       skyTop = applyLuminanceTint(skyTop, tintCol, tintStr);
+      skyHor = applyLuminanceTint(skyHor, tintCol, tintStr);
     }
   }
   `;
 
   // --- Draw 1: Washi Paper Bokashi Sky & Kasumi Mist Backdrop ---
-  const skyGeo = track(new THREE.PlaneGeometry(118, 56));
+  const skyGeo = track(new THREE.PlaneGeometry(180, 72));
   const skyMat = track(new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3,
     depthWrite: false,
@@ -666,6 +719,7 @@ export function buildHokusaiWoodblockCrestScene(scene, library, options = {}) {
       uniform float uKeyHue;
       uniform float uMacroEnvelope;
       uniform float uStageRig;
+      uniform float uPrintEdition;
       uniform vec3 uTintColor;
       uniform float uTintStrength;
       uniform float uTime;
@@ -675,34 +729,38 @@ export function buildHokusaiWoodblockCrestScene(scene, library, options = {}) {
       ${GLSL_HOKUSAI_PALETTE}
 
       void main() {
-        vec3 deepInk, beroAi, midIndigo, washi, skyTop;
-        hokusaiPalette(uStageRig, uKeyHue, uTintColor, uTintStrength, deepInk, beroAi, midIndigo, washi, skyTop);
+        vec3 deepInk, beroAi, midIndigo, washi, skyTop, skyHor;
+        hokusaiPalette(uStageRig, uKeyHue, uTintColor, uTintStrength, uPrintEdition, deepInk, beroAi, midIndigo, washi, skyTop, skyHor);
+        float ed = clamp(safeFloat(uPrintEdition, 0.15), 0.0, 1.0);
+        float dayMix = ed * ed * ed;
 
-        // Hand-wiped bokashi vertical gradient from bone-ivory washi to Prussian sky
-        float bokashi = smoothstep(0.28, 0.94, vUv.y);
+        // Hand-wiped bokashi vertical gradient: nocturnal twilight Prussian -> midnight sumi (or warm washi at 1.0)
+        float bokashi = smoothstep(0.24, 0.92, vUv.y);
         float fiber = sigFbm3(vec2(vWorldPos.x * 0.42, vWorldPos.y * 2.8));
         float crossFiber = sigValueNoise(vec2(vWorldPos.x * 4.5, vWorldPos.y * 0.9));
-        float paperGrain = (fiber - 0.5) * 0.08 + (crossFiber - 0.5) * 0.035;
+        float paperGrain = (fiber - 0.5) * mix(0.012, 0.072, dayMix) + (crossFiber - 0.5) * mix(0.006, 0.032, dayMix);
 
         // Subtle ukiyo-e kasumi horizontal cloud bands drifting smoothly
         float cloudLineA = vUv.y - (0.48 + sin(vWorldPos.x * 0.08 + uTime * 0.04) * 0.035 + fiber * 0.04);
         float cloudA = (1.0 - smoothstep(0.012, 0.068, abs(cloudLineA))) * smoothstep(0.18, 0.85, sigFbm3(vec2(vWorldPos.x * 0.14 - uTime * 0.02, vUv.y * 4.0)));
         float cloudLineB = vUv.y - (0.68 + cos(vWorldPos.x * 0.065 - uTime * 0.03) * 0.028);
-        float cloudB = (1.0 - smoothstep(0.010, 0.045, abs(cloudLineB))) * 0.65;
+        float cloudB = (1.0 - smoothstep(0.010, 0.045, abs(cloudLineB))) * 0.55;
 
         float specHorizon = texture(uAudioSpectrumTex, vec2(clamp(abs(vWorldPos.x) / 48.0, 0.0, 1.0), 0.5)).r;
         float chromaGlow = sampleChroma(int(clamp(vUv.x * 11.0, 0.0, 11.0)));
 
-        vec3 col = mix(washi * (0.76 + uMacroEnvelope * 0.08 + specHorizon * 0.06), skyTop * (0.95 + uDownbeatPulse * 0.18), bokashi);
-        col = mix(col, mix(washi, midIndigo, 0.35), clamp((cloudA * 0.42 + cloudB * 0.25) * (0.8 + chromaGlow * 0.25), 0.0, 0.65));
+        vec3 col = mix(skyHor * (0.94 + uMacroEnvelope * 0.10 + specHorizon * 0.08), skyTop * (0.95 + uDownbeatPulse * 0.20), bokashi);
+        vec3 cloudCol = mix(midIndigo * 0.65, mix(washi, midIndigo, 0.32), dayMix);
+        col = mix(col, cloudCol, clamp((cloudA * 0.38 + cloudB * 0.22) * (0.78 + chromaGlow * 0.22), 0.0, 0.58));
+
         // Carved woodblock horizontal mokume sheen in upper bokashi strip
-        float topWash = smoothstep(0.76, 0.99, vUv.y);
-        col = mix(col, deepInk * 1.35, topWash * 0.68);
+        float topWash = smoothstep(0.74, 0.99, vUv.y);
+        col = mix(col, deepInk * 1.15, topWash * 0.72);
         col += vec3(paperGrain) * mix(0.65, 0.30, bokashi);
 
         // Soft corner framing vignette echoing printed deckled border
-        float edgeV = smoothstep(0.42, 0.98, abs(vUv.x - 0.5) * 1.85);
-        col = mix(col, deepInk * 0.72, edgeV * 0.36);
+        float edgeV = smoothstep(0.40, 0.98, abs(vUv.x - 0.5) * 1.85);
+        col = mix(col, deepInk * 0.68, edgeV * 0.42);
         fragColor = vec4(clampHdr(col), 1.0);
       }
     `,
@@ -737,6 +795,7 @@ export function buildHokusaiWoodblockCrestScene(scene, library, options = {}) {
       uniform float uDownbeatPulse;
       uniform float uKeyHue;
       uniform float uStageRig;
+      uniform float uPrintEdition;
       uniform vec3 uTintColor;
       uniform float uTintStrength;
       uniform float uTime;
@@ -745,15 +804,15 @@ export function buildHokusaiWoodblockCrestScene(scene, library, options = {}) {
       ${GLSL_HOKUSAI_PALETTE}
 
       void main() {
-        vec3 deepInk, beroAi, midIndigo, washi, skyTop;
-        hokusaiPalette(uStageRig, uKeyHue, uTintColor, uTintStrength, deepInk, beroAi, midIndigo, washi, skyTop);
+        vec3 deepInk, beroAi, midIndigo, washi, skyTop, skyHor;
+        hokusaiPalette(uStageRig, uKeyHue, uTintColor, uTintStrength, uPrintEdition, deepInk, beroAi, midIndigo, washi, skyTop, skyHor);
 
         // Concave iconic Mt. Fuji silhouette centered in wave trough at local x = 2.0
         float lx = vWorldPos.x - 2.0;
         float ax = abs(lx);
         float slopeCurve = 7.45 * exp(-ax * 0.145) - 1.35;
-        float summitFlat = min(slopeCurve, 5.25 - sqr(ax * 0.16));
-        float craterDip = -0.18 * exp(-sqr(ax * 0.85));
+        float summitFlat = min(slopeCurve, 5.82 - sqr(ax * 0.48));
+        float craterDip = -0.10 * exp(-sqr(ax * 1.65));
         float ridgeY = summitFlat + craterDip;
 
         float distEdge = vWorldPos.y - ridgeY;
@@ -776,9 +835,9 @@ export function buildHokusaiWoodblockCrestScene(scene, library, options = {}) {
 
         // Subtle left-sunlit flank vs shadowed right flank
         float litSide = smoothstep(-2.5, 2.5, -lx);
-        vec3 snowCol = mix(washi * 0.72, washi * (0.98 + uDownbeatPulse * 0.10), litSide);
+        vec3 snowCol = mix(washi * 0.68, washi * (0.94 + uDownbeatPulse * 0.10), litSide);
         vec3 col = mix(slopeCol, snowCol, snowMask);
-        col = mix(col, mix(washi, skyTop, 0.45) * 0.74, baseMist * 0.78);
+        col = mix(col, mix(skyHor, skyTop, 0.38) * 0.86, baseMist * 0.78);
         col = mix(col, deepInk * 0.55, inkLine * 0.72);
 
         // Soft woodblock carved contour rib lines along snow flank
@@ -809,6 +868,7 @@ export function buildHokusaiWoodblockCrestScene(scene, library, options = {}) {
       uniform float uPunchGroove;
       uniform float uDownbeatPulse;
       uniform float uFastTransient;
+      uniform float uWaveCrestRelief;
 
       out vec3 vWorldPos;
       out vec3 vNormalW;
@@ -822,6 +882,7 @@ export function buildHokusaiWoodblockCrestScene(scene, library, options = {}) {
       vec3 evalWavePos(vec2 uv01, out float outCrest, out float outClaw, out float outSpec) {
         float u = uv01.x;
         float v = uv01.y;
+        float relief = clamp(safeFloat(uWaveCrestRelief, 1.0), 0.4, 1.8);
         float baseX = mix(-19.5, 19.5, u);
         float baseZ = mix(2.2, -11.8, v);
 
@@ -831,21 +892,21 @@ export function buildHokusaiWoodblockCrestScene(scene, library, options = {}) {
         float sweep = exp(-sqr((u - 0.30) / 0.36));
         float arch = smoothstep(0.18, 0.90, v);
         float ridge = sin(u * 9.0 - uTime * 0.55) * 0.5 + cos(u * 15.0 + uTime * 0.38) * 0.5;
-        float amp = 5.15 + uPunchGroove * 1.15 + uDownbeatPulse * 0.85 + sp.r * 0.92;
-        float baseY = -3.85 + (sqr(v) * 2.15 + sweep * arch * amp) + ridge * 0.34 * v;
+        float amp = (5.15 + uPunchGroove * 1.15 + uDownbeatPulse * 0.85 + sp.r * 0.92) * relief;
+        float baseY = -3.85 + (sqr(v) * 2.15 * mix(0.65, 1.15, clamp((relief - 0.4) / 1.4, 0.0, 1.0)) + sweep * arch * amp) + ridge * 0.34 * v * relief;
 
         // Overhanging breaking curl toward +X and serrated claws along crest edge
         float curlMask = sweep * smoothstep(0.60, 1.0, v);
         float clawFreq = 0.5 + 0.5 * sin(u * 38.0 - uTime * 0.72 + sp.b * 0.8);
         float clawEnv = smoothstep(0.75, 1.0, v) * smoothstep(0.10, 0.32, u) * (1.0 - smoothstep(0.56, 0.84, u));
-        float clawPeak = safePow(max(0.0, clawFreq), 3.2) * clawEnv * (1.0 + sp.b * 0.55 + uFastTransient * 0.38);
+        float clawPeak = safePow(max(0.0, clawFreq), 3.2) * clawEnv * (1.0 + sp.b * 0.55 + uFastTransient * 0.38) * relief;
 
-        float overhangX = curlMask * (2.15 + uDownbeatPulse * 0.52 + uFastTransient * 0.25) + clawPeak * 0.82;
-        float overhangY = baseY - curlMask * (1.35 + clawPeak * 0.36) + clawPeak * 0.65;
-        float curlZ = curlMask * (2.4 + 0.55 * clawPeak);
+        float overhangX = curlMask * (2.15 + uDownbeatPulse * 0.52 + uFastTransient * 0.25) * relief + clawPeak * 0.82;
+        float overhangY = baseY - curlMask * (1.35 * relief + clawPeak * 0.32) + clawPeak * 0.68;
+        float curlZ = curlMask * (2.4 + 0.55 * clawPeak) * mix(0.7, 1.2, clamp((relief - 0.4) / 1.4, 0.0, 1.0));
 
         // Secondary shoulder swell on right side for balanced asymmetric composition
-        float rightSwell = exp(-sqr((u - 0.80) / 0.24)) * smoothstep(0.28, 0.88, v) * (2.35 + uPunchGroove * 0.45);
+        float rightSwell = exp(-sqr((u - 0.80) / 0.24)) * smoothstep(0.28, 0.88, v) * (2.35 + uPunchGroove * 0.45) * relief;
         overhangY += rightSwell;
 
         outCrest = clamp(smoothstep(0.66, 0.96, v) * (0.45 + 0.55 * sweep) + clawPeak * 0.65, 0.0, 1.0);
@@ -887,6 +948,8 @@ export function buildHokusaiWoodblockCrestScene(scene, library, options = {}) {
       uniform float uKeyHue;
       uniform float uFastTransient;
       uniform float uStageRig;
+      uniform float uPrintEdition;
+      uniform float uSeaFoamSpray;
       uniform vec3 uTintColor;
       uniform float uTintStrength;
       uniform float uTime;
@@ -897,8 +960,11 @@ export function buildHokusaiWoodblockCrestScene(scene, library, options = {}) {
       ${GLSL_HOKUSAI_PALETTE}
 
       void main() {
-        vec3 deepInk, beroAi, midIndigo, washi, skyTop;
-        hokusaiPalette(uStageRig, uKeyHue, uTintColor, uTintStrength, deepInk, beroAi, midIndigo, washi, skyTop);
+        vec3 deepInk, beroAi, midIndigo, washi, skyTop, skyHor;
+        hokusaiPalette(uStageRig, uKeyHue, uTintColor, uTintStrength, uPrintEdition, deepInk, beroAi, midIndigo, washi, skyTop, skyHor);
+        float foamMul = clamp(safeFloat(uSeaFoamSpray, 1.0), 0.2, 2.0);
+        float ed = clamp(safeFloat(uPrintEdition, 0.15), 0.0, 1.0);
+        float dayMix = ed * ed * ed;
 
         // Carved cherry-wood mokume fiber normal modulation
         float woodWarp = sigFbm3(vec2(vUv.x * 14.0, vUv.y * 5.0 - uTime * 0.06));
@@ -906,7 +972,7 @@ export function buildHokusaiWoodblockCrestScene(scene, library, options = {}) {
         float fwM = max(1e-4, length(vec2(dFdx(vUv.y * 62.0), dFdy(vUv.y * 62.0))));
         float mokumeAA = mix(0.0, mokume, 1.0 - smoothstep(0.6, 2.2, fwM));
 
-        vec3 N = safeNormalize(vNormalW + vec3(mokumeAA * 0.055, woodWarp * 0.08 - 0.04, 0.0), vec3(0.0, 0.7, 0.7));
+        vec3 N = safeNormalize(vNormalW + vec3(mokumeAA * 0.065, woodWarp * 0.09 - 0.045, 0.0), vec3(0.0, 0.7, 0.7));
         vec3 V = safeNormalize(cameraPosition - vWorldPos, vec3(0.0, 0.2, 1.0));
         float ndv = clamp(abs(dot(N, V)), 0.02, 1.0);
         float fresnel = 0.06 + 0.94 * safePow(1.0 - ndv, 3.8);
@@ -925,23 +991,25 @@ export function buildHokusaiWoodblockCrestScene(scene, library, options = {}) {
         float chromaMix = sampleChroma(int(clamp(vUv.x * 11.0, 0.0, 11.0)));
         vec3 waveBody = mix(deepInk * 1.05, beroAi * 1.15, smoothstep(0.08, 0.52, vUv.y));
         waveBody = mix(waveBody, midIndigo * (1.05 + chromaMix * 0.14), smoothstep(0.36, 0.82, vUv.y));
-        waveBody = mix(waveBody, washi * 0.92, flowRib * (0.28 + 0.24 * vCrest));
-        waveBody = mix(waveBody, deepInk * 0.35, sumiRib * 0.65);
+        float ribAlpha = flowRib * (0.18 + 0.24 * vCrest) * mix(0.65, 1.05, dayMix);
+        waveBody = mix(waveBody, washi * 0.82, clamp(ribAlpha, 0.0, 0.82));
+        waveBody = mix(waveBody, deepInk * 0.35, sumiRib * 0.68);
 
-        // Crisp bone-ivory woodblock crest foam & claw highlight
-        float foamEdge = smoothstep(0.28, 0.76, vCrest + vClaw * 0.45 + (woodWarp - 0.5) * 0.25);
-        vec3 foamCol = washi * (0.94 + uDownbeatPulse * 0.16 + uFastTransient * 0.14 + vSpec * 0.12);
+        // Crisp bone-ivory woodblock crest foam & claw highlight scaled by seaFoamSpray macro
+        float foamDrive = (vCrest + vClaw * 0.45 + (woodWarp - 0.5) * 0.25) * mix(0.62, 1.38, clamp((foamMul - 0.2) / 1.8, 0.0, 1.0));
+        float foamEdge = smoothstep(0.30, 0.78, foamDrive) * clamp(0.28 + foamMul * 0.58, 0.15, 0.94);
+        vec3 foamCol = washi * (0.92 + uDownbeatPulse * 0.15 + uFastTransient * 0.13 + vSpec * 0.10);
         vec3 col = mix(waveBody, foamCol, foamEdge * 0.90);
 
         // Subtle cool moonlight wood-carving sheen (zero neon glow)
         vec3 L = safeNormalize(vec3(-0.35, 0.78, 0.52), vec3(0.0, 1.0, 0.0));
-        float diff = 0.58 + 0.42 * max(0.0, dot(N, L));
+        float diff = 0.56 + 0.44 * max(0.0, dot(N, L));
         col *= diff;
-        col += midIndigo * fresnel * (0.22 + 0.12 * uDownbeatPulse) + washi * mokumeAA * 0.018;
+        col += midIndigo * fresnel * (0.24 + 0.14 * uDownbeatPulse) + washi * mokumeAA * mix(0.010, 0.020, dayMix);
 
         // Crisp sumi keyblock rim along uppermost breaking claw edge
         float keyLip = smoothstep(0.91, 0.99, vUv.y) * smoothstep(0.18, 0.48, vClaw + vCrest * 0.4);
-        col = mix(col, deepInk * 0.28, keyLip * 0.42);
+        col = mix(col, deepInk * 0.28, keyLip * 0.45);
 
         fragColor = vec4(clampHdr(col), 1.0);
       }
@@ -962,17 +1030,19 @@ export function buildHokusaiWoodblockCrestScene(scene, library, options = {}) {
       uniform float uTime;
       uniform float uPunchGroove;
       uniform float uDownbeatPulse;
+      uniform float uWaveCrestRelief;
       out vec2 vUv;
       out vec3 vWorldPos;
       out float vCrest;
       ${GLSL3_SIG_SAFETY}
       void main() {
         vUv = uv;
+        float relief = clamp(safeFloat(uWaveCrestRelief, 1.0), 0.4, 1.8);
         float x = mix(-22.0, 22.0, uv.x);
         float z = mix(4.6, -1.8, uv.y);
-        float swellA = exp(-sqr((uv.x - 0.74) / 0.25)) * smoothstep(0.22, 0.98, uv.y) * (2.65 + uPunchGroove * 0.65 + uDownbeatPulse * 0.45);
-        float swellB = exp(-sqr((uv.x - 0.18) / 0.20)) * smoothstep(0.32, 0.96, uv.y) * 1.45;
-        float ripple = sin(uv.x * 20.0 + uTime * 0.62) * 0.18 * uv.y;
+        float swellA = exp(-sqr((uv.x - 0.74) / 0.25)) * smoothstep(0.22, 0.98, uv.y) * (2.65 + uPunchGroove * 0.65 + uDownbeatPulse * 0.45) * relief;
+        float swellB = exp(-sqr((uv.x - 0.18) / 0.20)) * smoothstep(0.32, 0.96, uv.y) * 1.45 * relief;
+        float ripple = sin(uv.x * 20.0 + uTime * 0.62) * 0.18 * uv.y * relief;
         float y = -4.95 + uv.y * 1.45 + swellA + swellB + ripple;
         vCrest = clamp(smoothstep(0.68, 0.98, uv.y) * (0.38 + 0.62 * exp(-sqr((uv.x - 0.74) / 0.24))), 0.0, 1.0);
         vec4 wp = modelMatrix * vec4(x, y, z, 1.0);
@@ -988,21 +1058,25 @@ export function buildHokusaiWoodblockCrestScene(scene, library, options = {}) {
       out vec4 fragColor;
       uniform float uKeyHue;
       uniform float uStageRig;
+      uniform float uPrintEdition;
+      uniform float uSeaFoamSpray;
       uniform vec3 uTintColor;
       uniform float uTintStrength;
       ${GLSL3_SIG_SAFETY}
       ${GLSL3_SIG_NOISE2D}
       ${GLSL_HOKUSAI_PALETTE}
       void main() {
-        vec3 deepInk, beroAi, midIndigo, washi, skyTop;
-        hokusaiPalette(uStageRig, uKeyHue, uTintColor, uTintStrength, deepInk, beroAi, midIndigo, washi, skyTop);
+        vec3 deepInk, beroAi, midIndigo, washi, skyTop, skyHor;
+        hokusaiPalette(uStageRig, uKeyHue, uTintColor, uTintStrength, uPrintEdition, deepInk, beroAi, midIndigo, washi, skyTop, skyHor);
+        float foamMul = clamp(safeFloat(uSeaFoamSpray, 1.0), 0.2, 2.0);
         float grain = sigFbm3(vec2(vUv.x * 16.0, vUv.y * 6.0));
         float ribCoord = vUv.y * 5.4 + grain * 0.45;
         float fwR = max(1e-4, length(vec2(dFdx(ribCoord), dFdy(ribCoord))));
         float rib = (1.0 - smoothstep(0.03, 0.03 + fwR * 1.4, abs(fract(ribCoord) - 0.5))) * (1.0 - smoothstep(0.3, 0.7, fwR));
         vec3 col = mix(deepInk * 0.78, beroAi * 0.98, smoothstep(0.15, 0.85, vUv.y));
-        col = mix(col, deepInk * 0.25, rib * 0.6);
-        col = mix(col, washi * 0.86, smoothstep(0.38, 0.88, vCrest + (grain - 0.5) * 0.22));
+        col = mix(col, deepInk * 0.25, rib * 0.62);
+        float foamMix = smoothstep(0.40, 0.90, vCrest * mix(0.65, 1.35, clamp((foamMul - 0.2) / 1.8, 0.0, 1.0)) + (grain - 0.5) * 0.22) * clamp(0.24 + foamMul * 0.52, 0.14, 0.88);
+        col = mix(col, washi * 0.84, foamMix);
         fragColor = vec4(clampHdr(col), 1.0);
       }
     `,
@@ -1042,6 +1116,8 @@ export function buildHokusaiWoodblockCrestScene(scene, library, options = {}) {
       uniform float uDownbeatPulse;
       uniform float uFastTransient;
       uniform float uPixelRatio;
+      uniform float uWaveCrestRelief;
+      uniform float uSeaFoamSpray;
 
       out float vAlpha;
       out float vShade;
@@ -1049,23 +1125,25 @@ export function buildHokusaiWoodblockCrestScene(scene, library, options = {}) {
 
       void main() {
         float u = aSeed.x;
+        float relief = clamp(safeFloat(uWaveCrestRelief, 1.0), 0.4, 1.8);
+        float foamMul = clamp(safeFloat(uSeaFoamSpray, 1.0), 0.2, 2.0);
         vec3 sp = texture(uAudioSpectrumTex, vec2(clamp(u, 0.0, 1.0), 0.5)).rgb;
         float sweep = exp(-sqr((u - 0.30) / 0.36));
-        float baseX = mix(-19.5, 19.5, u) + sweep * 2.15;
-        float baseY = -3.85 + 2.15 + sweep * (5.15 + uPunchGroove * 1.15 + uDownbeatPulse * 0.85 + sp.r * 0.92) - sweep * 1.25;
+        float baseX = mix(-19.5, 19.5, u) + sweep * 2.15 * relief;
+        float baseY = -3.85 + 2.15 + sweep * (5.15 + uPunchGroove * 1.15 + uDownbeatPulse * 0.85 + sp.r * 0.92) * relief - sweep * 1.25 * relief;
         float baseZ = -11.6 + sweep * 2.4;
 
         float life = fract(aSeed.y + uTime * (0.20 + aSeed.w * 0.16 + sp.b * 0.06));
-        float spread = (aSeed.z - 0.5) * 4.8;
-        float launchSpeed = 2.6 + sp.b * 4.2 + uDownbeatPulse * 2.8 + uFastTransient * 2.2;
+        float spread = (aSeed.z - 0.5) * 4.8 * mix(0.6, 1.25, clamp((foamMul - 0.2) / 1.8, 0.0, 1.0));
+        float launchSpeed = (2.6 + sp.b * 4.2 + uDownbeatPulse * 2.8 + uFastTransient * 2.2) * (0.55 + foamMul * 0.45);
         float px = baseX + (life * launchSpeed * 1.25) + sin(uTime * 0.8 + aSeed.w * 12.0) * 0.25;
         float py = baseY + life * (launchSpeed * 0.72) - sqr(life) * 3.8 + spread * 0.35;
         float pz = baseZ + (aSeed.z - 0.5) * 3.2 + life * 1.6;
 
         vec4 mv = modelViewMatrix * vec4(px, py, pz, 1.0);
         float zDist = max(2.0, -mv.z);
-        gl_PointSize = clamp((10.0 + aSeed.w * 14.0 + sp.b * 8.0) * uPixelRatio / zDist, 0.9, 3.8);
-        vAlpha = sin(life * 3.14159265) * sweep * (0.36 + 0.42 * sp.b + 0.26 * uDownbeatPulse + 0.22 * uFastTransient);
+        gl_PointSize = clamp((10.0 + aSeed.w * 14.0 + sp.b * 8.0) * (0.65 + foamMul * 0.35) * uPixelRatio / zDist, 0.9, 4.2);
+        vAlpha = sin(life * 3.14159265) * sweep * (0.34 + 0.40 * sp.b + 0.24 * uDownbeatPulse + 0.20 * uFastTransient) * clamp(foamMul * 0.85, 0.15, 1.35);
         vShade = aSeed.w;
         gl_Position = projectionMatrix * mv;
       }
@@ -1076,6 +1154,7 @@ export function buildHokusaiWoodblockCrestScene(scene, library, options = {}) {
       in float vShade;
       uniform float uKeyHue;
       uniform float uStageRig;
+      uniform float uPrintEdition;
       uniform vec3 uTintColor;
       uniform float uTintStrength;
       uniform float uIsSoft;
@@ -1083,15 +1162,15 @@ export function buildHokusaiWoodblockCrestScene(scene, library, options = {}) {
       ${GLSL3_SIG_SAFETY}
       ${GLSL_HOKUSAI_PALETTE}
       void main() {
-        vec3 deepInk, beroAi, midIndigo, washi, skyTop;
-        hokusaiPalette(uStageRig, uKeyHue, uTintColor, uTintStrength, deepInk, beroAi, midIndigo, washi, skyTop);
+        vec3 deepInk, beroAi, midIndigo, washi, skyTop, skyHor;
+        hokusaiPalette(uStageRig, uKeyHue, uTintColor, uTintStrength, uPrintEdition, deepInk, beroAi, midIndigo, washi, skyTop, skyHor);
         vec2 c = gl_PointCoord - 0.5;
         float r2 = sqr(c.x) + sqr(c.y);
         float dotMask = 1.0 - smoothstep(0.04, 0.25, r2);
         if (dotMask < 0.02) discard;
-        vec3 col = mix(midIndigo * 1.25, washi * 1.08, smoothstep(0.18, 0.85, vShade));
-        float gain = uIsSoft > 0.5 ? 0.78 : 0.48;
-        fragColor = vec4(clampHdr(col), clamp(vAlpha * dotMask * gain, 0.0, 0.92));
+        vec3 col = mix(midIndigo * 1.25, washi * 1.04, smoothstep(0.18, 0.85, vShade));
+        float gain = uIsSoft > 0.5 ? 0.68 : 0.42;
+        fragColor = vec4(clampHdr(col), clamp(vAlpha * dotMask * gain, 0.0, 0.88));
       }
     `,
   }));
@@ -1112,7 +1191,7 @@ export function buildHokusaiWoodblockCrestScene(scene, library, options = {}) {
     grain: 0.012,
     anamorphic: 0.05,
     anamorphicTint: 0x9bb8d8,
-    bloom: { strength: 0.14, radius: 0.20, threshold: 1.55 },
+    bloom: { strength: 0.12, radius: 0.18, threshold: 1.65 },
     initialTime: 1.8,
     cameraConfig: { baseDist: 18.2, heroHalfWidth: 12.6, margin: 1.08, minFactor: 0.85, maxFactor: 1.48 },
     getFluidDebugTexture: () => null,
@@ -1122,6 +1201,9 @@ export function buildHokusaiWoodblockCrestScene(scene, library, options = {}) {
       waveSegmentsX: WAVE_SEG_X,
       waveSegmentsZ: WAVE_SEG_Z,
       sprayCount: SPRAY_COUNT,
+      printEdition: shared.uPrintEdition.value,
+      waveCrestRelief: shared.uWaveCrestRelief.value,
+      seaFoamSpray: shared.uSeaFoamSpray.value,
       usesRaymarching: false,
       usesPreFoldAA: true,
       stationaryCamera: true,
@@ -1132,6 +1214,10 @@ export function buildHokusaiWoodblockCrestScene(scene, library, options = {}) {
     update(opts = {}) {
       const s = dsp.update(opts.ballistics, opts.audioData, opts.dt);
       const tintStr = resolveTint(opts);
+      const mv = opts?.macros || getMacroValues('cin3d-hokusai-woodblock-crest');
+      shared.uPrintEdition.value = clamp(Number.isFinite(mv.printEdition) ? mv.printEdition : 0.15, 0.0, 1.0);
+      shared.uWaveCrestRelief.value = clamp(Number.isFinite(mv.waveCrestRelief) ? mv.waveCrestRelief : 1.0, 0.4, 1.8);
+      shared.uSeaFoamSpray.value = clamp(Number.isFinite(mv.seaFoamSpray) ? mv.seaFoamSpray : 1.0, 0.2, 2.0);
       syncSharedSignatureUniforms(shared, s, opts.stageRig ?? 0, _tintColor, tintStr, opts.pixelRatio ?? 1);
 
       if (opts.camera) {
@@ -1318,6 +1404,18 @@ export function buildWylandAbyssalCausticsScene(scene, library, options = {}) {
 
   const dsp = track(createSignatureDspPack());
   const shared = createSharedSignatureUniforms(dsp, isSoft);
+  shared.uSensitivity = { value: 1.0 };
+  shared.uPeakLift = { value: 1.0 };
+  shared.uRangeOfMotion = { value: 1.0 };
+  shared.uPulseSpeed = { value: 1.0 };
+  shared.uMotionTime = { value: 2.0 };
+  shared.uMedusaPhase = { value: 0.0 };
+  let macroSensitivity = 1.0;
+  let macroPeakLift = 1.0;
+  let macroRangeOfMotion = 1.0;
+  let macroPulseSpeed = 1.0;
+  let motionTime = 2.0;
+  let medusaPhase = 0.0;
   const fallbackZeroTex = track(createFallbackZeroTex());
 
   // --- Ping-Pong GPU FBO Simulation (512x512 HalfFloat = 262,144 particles; 128x128 soft) ---
@@ -1416,6 +1514,10 @@ export function buildWylandAbyssalCausticsScene(scene, library, options = {}) {
         uDt: { value: 1 / 60 },
         uDownbeatPulse: { value: 0 },
         uPunchGroove: { value: 0 },
+        uSensitivity: { value: 1.0 },
+        uPeakLift: { value: 1.0 },
+        uRangeOfMotion: { value: 1.0 },
+        uMotionTime: { value: 2.0 },
       },
       vertexShader: SIM_VERT,
       fragmentShader: `
@@ -1429,6 +1531,10 @@ export function buildWylandAbyssalCausticsScene(scene, library, options = {}) {
         uniform float uDt;
         uniform float uDownbeatPulse;
         uniform float uPunchGroove;
+        uniform float uSensitivity;
+        uniform float uPeakLift;
+        uniform float uRangeOfMotion;
+        uniform float uMotionTime;
         ${GLSL3_SIG_SAFETY}
         ${GLSL3_SIG_CURL}
         void main() {
@@ -1438,12 +1544,19 @@ export function buildWylandAbyssalCausticsScene(scene, library, options = {}) {
           float bandU = (mod(float(tc.x) + float(tc.y), 64.0) + 0.5) / 64.0;
           vec3 sp = texture(uAudioSpectrumTex, vec2(bandU, 0.5)).rgb;
 
-          vec3 curl = sigCurl3D(p * 0.65, uTime * 0.42) * (1.2 + uPunchGroove * 1.4 + sp.b * 1.6);
-          vec3 sway = vec3(sin(uTime * 0.35 + p.y * 0.25) * 0.32, 0.22 + uDownbeatPulse * 0.65, -0.18);
+          float sens = clamp(safeFloat(uSensitivity, 1.0), 0.25, 2.5);
+          float lift = clamp(safeFloat(uPeakLift, 1.0), 0.0, 2.0);
+          float rom = clamp(safeFloat(uRangeOfMotion, 1.0), 0.2, 2.0);
+          vec3 curl = sigCurl3D(p * 0.65, uMotionTime * 0.42) * (1.2 + (uPunchGroove * 1.4 + sp.b * 1.6) * sens) * rom;
+          vec3 sway = vec3(
+            sin(uMotionTime * 0.35 + p.y * 0.25) * 0.32 * rom,
+            (0.22 + uDownbeatPulse * 0.65 * sens) * (0.25 + 0.75 * lift),
+            -0.18
+          );
           vec3 nextV = mix(v, curl + sway, clamp(uDt * 2.2, 0.01, 0.2));
           float speed = length(nextV);
-          if (speed > 6.5) nextV *= 6.5 / speed;
-          fragColor = vec4(safeVec3(nextV), clamp(speed / 6.5, 0.0, 1.0));
+          if (speed > 7.5) nextV *= 7.5 / speed;
+          fragColor = vec4(safeVec3(nextV), clamp(speed / 7.5, 0.0, 1.0));
         }
       `,
     }));
@@ -1512,6 +1625,10 @@ export function buildWylandAbyssalCausticsScene(scene, library, options = {}) {
     updateVelMat.uniforms.uDt.value = dtSec;
     updateVelMat.uniforms.uDownbeatPulse.value = dsp.scalars.downbeatPulse;
     updateVelMat.uniforms.uPunchGroove.value = dsp.scalars.punchGroove;
+    updateVelMat.uniforms.uSensitivity.value = macroSensitivity;
+    updateVelMat.uniforms.uPeakLift.value = macroPeakLift;
+    updateVelMat.uniforms.uRangeOfMotion.value = macroRangeOfMotion;
+    updateVelMat.uniforms.uMotionTime.value = motionTime;
     simQuad.material = updateVelMat;
     r.setRenderTarget(velRT.write);
     r.render(simScene, simCam);
@@ -1593,17 +1710,20 @@ export function buildWylandAbyssalCausticsScene(scene, library, options = {}) {
       uniform vec3 uTintColor;
       uniform float uTintStrength;
       uniform float uTime;
+      uniform float uMotionTime;
+      uniform float uSensitivity;
       ${GLSL3_SIG_SAFETY}
       ${GLSL3_SIG_NOISE2D}
       ${GLSL_ABYSSAL_PALETTE}
       void main() {
         vec3 abyssDeep, cobaltMid, causticCyan, bioAccent;
         abyssalPalette(uStageRig, uKeyHue, uTintColor, uTintStrength, abyssDeep, cobaltMid, causticCyan, bioAccent);
+        float sens = clamp(safeFloat(uSensitivity, 1.0), 0.25, 2.5);
         float yNorm = smoothstep(0.08, 0.96, vUv.y);
         float snell = exp(-sqr(vWorldPos.x / 36.0)) * smoothstep(0.55, 1.0, vUv.y);
-        float ripple = sigFbm3(vec2(vWorldPos.x * 0.14 + uTime * 0.08, vWorldPos.y * 0.22));
+        float ripple = sigFbm3(vec2(vWorldPos.x * 0.14 + uMotionTime * 0.08, vWorldPos.y * 0.22));
         vec3 col = mix(abyssDeep, cobaltMid * 1.12, yNorm);
-        col += causticCyan * snell * (0.28 + 0.14 * ripple + 0.10 * uDownbeatPulse);
+        col += causticCyan * snell * (0.28 + 0.14 * ripple + 0.10 * uDownbeatPulse * sens);
 
         // Distant submarine ridge silhouette disappearing in Beer-Lambert blue attenuation
         float ridge = 0.28 + 0.14 * sigFbm3(vec2(vWorldPos.x * 0.085 + 2.4, 1.1)) + sqr(abs(vWorldPos.x) * 0.015);
@@ -1669,6 +1789,8 @@ export function buildWylandAbyssalCausticsScene(scene, library, options = {}) {
       out vec4 fragColor;
       uniform sampler2D uAudioSpectrumTex;
       uniform float uTime;
+      uniform float uMotionTime;
+      uniform float uSensitivity;
       uniform float uDownbeatPulse;
       uniform float uFastTransient;
       uniform float uPunchGroove;
@@ -1681,10 +1803,11 @@ export function buildWylandAbyssalCausticsScene(scene, library, options = {}) {
       ${GLSL_ABYSSAL_PALETTE}
 
       float seaSurf(vec2 p, float ph) {
-        float w1 = sin(p.x * 0.42 + p.y * 0.29 + uTime * 0.95 + ph);
-        float w2 = cos(p.x * 0.68 - p.y * 0.54 - uTime * 0.78 + ph * 1.12);
-        float w3 = sin(p.x * 1.15 + p.y * 0.92 + uTime * 1.35 + ph * 0.85) * 0.45;
-        return (w1 + w2 + w3) * (0.28 + uPunchGroove * 0.14 + uDownbeatPulse * 0.12 + uFastTransient * 0.08);
+        float sens = clamp(safeFloat(uSensitivity, 1.0), 0.25, 2.5);
+        float w1 = sin(p.x * 0.42 + p.y * 0.29 + uMotionTime * 0.95 + ph);
+        float w2 = cos(p.x * 0.68 - p.y * 0.54 - uMotionTime * 0.78 + ph * 1.12);
+        float w3 = sin(p.x * 1.15 + p.y * 0.92 + uMotionTime * 1.35 + ph * 0.85) * 0.45;
+        return (w1 + w2 + w3) * (0.28 + (uPunchGroove * 0.14 + uDownbeatPulse * 0.12 + uFastTransient * 0.08) * sens);
       }
       float jacobianFocus(vec2 p, float ph) {
         float e = 0.22;
@@ -1703,6 +1826,7 @@ export function buildWylandAbyssalCausticsScene(scene, library, options = {}) {
       void main() {
         vec3 abyssDeep, cobaltMid, causticCyan, bioAccent;
         abyssalPalette(uStageRig, uKeyHue, uTintColor, uTintStrength, abyssDeep, cobaltMid, causticCyan, bioAccent);
+        float sens = clamp(safeFloat(uSensitivity, 1.0), 0.25, 2.5);
 
         vec3 N = safeNormalize(vNormalW, vec3(0.0, 1.0, 0.0));
         vec2 xz = vWorldPos.xz;
@@ -1713,7 +1837,7 @@ export function buildWylandAbyssalCausticsScene(scene, library, options = {}) {
         float cR = jacobianFocus(xz, 0.0);
         float cG = jacobianFocus(xz, 0.32);
         float cB = jacobianFocus(xz, 0.68);
-        vec3 causticRGB = vec3(cR * 0.42, cG * 0.88, cB * 1.24) * max(0.25, N.y) * (0.45 + uDownbeatPulse * 0.25);
+        vec3 causticRGB = vec3(cR * 0.42, cG * 0.88, cB * 1.24) * max(0.25, N.y) * (0.45 + uDownbeatPulse * 0.25 * sens);
 
         vec3 sandBase = mix(vec3(0.012, 0.036, 0.072), vec3(0.028, 0.088, 0.148), micro);
         vec3 rockBase = mix(vec3(0.008, 0.020, 0.044), cobaltMid * 0.42, micro * 0.8 + smoothstep(-2.0, 6.0, vWorldPos.y) * 0.35);
@@ -1745,13 +1869,14 @@ export function buildWylandAbyssalCausticsScene(scene, library, options = {}) {
     side: THREE.DoubleSide,
     uniforms: shared,
     vertexShader: `
-      uniform float uTime;
+      uniform float uMotionTime;
+      uniform float uRangeOfMotion;
       out vec2 vUv;
       flat out int vIdx;
       void main() {
         vIdx = gl_InstanceID;
         vUv = uv;
-        float sway = sin(uTime * 0.28 + float(gl_InstanceID) * 1.1) * 0.65 * (1.0 - uv.y);
+        float sway = sin(uMotionTime * 0.28 + float(gl_InstanceID) * 1.1) * 0.65 * uRangeOfMotion * (1.0 - uv.y);
         vec4 wp = modelMatrix * instanceMatrix * vec4(position.x + sway, position.y, position.z, 1.0);
         gl_Position = projectionMatrix * viewMatrix * wp;
       }
@@ -1762,20 +1887,22 @@ export function buildWylandAbyssalCausticsScene(scene, library, options = {}) {
       flat in int vIdx;
       out vec4 fragColor;
       uniform float uDownbeatPulse;
+      uniform float uSensitivity;
       uniform float uKeyHue;
       uniform float uStageRig;
       uniform vec3 uTintColor;
       uniform float uTintStrength;
-      uniform float uTime;
+      uniform float uMotionTime;
       ${GLSL3_SIG_SAFETY}
       ${GLSL_ABYSSAL_PALETTE}
       void main() {
         vec3 abyssDeep, cobaltMid, causticCyan, bioAccent;
         abyssalPalette(uStageRig, uKeyHue, uTintColor, uTintStrength, abyssDeep, cobaltMid, causticCyan, bioAccent);
+        float sens = clamp(safeFloat(uSensitivity, 1.0), 0.25, 2.5);
         float xProf = exp(-sqr((vUv.x - 0.5) * 3.6));
         float yProf = smoothstep(0.0, 0.28, vUv.y) * (1.0 - smoothstep(0.55, 0.98, vUv.y));
-        float curtain = 0.65 + 0.35 * sin(vUv.x * 16.0 + uTime * 0.45 + float(vIdx) * 1.7);
-        vec3 col = causticCyan * xProf * yProf * curtain * (0.075 + 0.045 * uDownbeatPulse);
+        float curtain = 0.65 + 0.35 * sin(vUv.x * 16.0 + uMotionTime * 0.45 + float(vIdx) * 1.7);
+        vec3 col = causticCyan * xProf * yProf * curtain * (0.075 + 0.045 * uDownbeatPulse * sens);
         fragColor = vec4(clampHdr(col), 1.0);
       }
     `,
@@ -1819,7 +1946,12 @@ export function buildWylandAbyssalCausticsScene(scene, library, options = {}) {
       in vec4 aMedSeed;
       uniform float uTime;
       uniform float uBeatPhase;
+      uniform float uMedusaPhase;
       uniform float uDownbeatPulse;
+      uniform float uPunchGroove;
+      uniform float uSensitivity;
+      uniform float uPeakLift;
+      uniform float uRangeOfMotion;
 
       out vec3 vWorldPos;
       out vec3 vNormalW;
@@ -1831,19 +1963,25 @@ export function buildWylandAbyssalCausticsScene(scene, library, options = {}) {
       ${GLSL3_SIG_SAFETY}
 
       void main() {
-        float phase = uBeatPhase * 6.2831853 + aMedSeed.x * 6.2831853;
-        float jetPulse = sin(phase) * (0.20 + uDownbeatPulse * 0.14);
+        float sens = clamp(safeFloat(uSensitivity, 1.0), 0.25, 2.5);
+        float lift = clamp(safeFloat(uPeakLift, 1.0), 0.0, 2.0);
+        float rom = clamp(safeFloat(uRangeOfMotion, 1.0), 0.2, 2.0);
+        float phase = uMedusaPhase + aMedSeed.x * 6.2831853;
+        float jetPulse = sin(phase) * (0.20 + uDownbeatPulse * 0.14 * sens) * rom;
         vec3 lp = position;
         if (aPart < 0.5) {
           float rim = 1.0 - smoothstep(-0.05, 0.45, lp.y);
-          lp.xz *= 1.0 - rim * jetPulse * 0.65;
+          lp.xz *= max(0.38, 1.0 - rim * jetPulse * 0.65);
           lp.y += rim * jetPulse * 0.18;
         } else {
           float hang = clamp(-lp.y / 1.9, 0.0, 1.0);
-          lp.x += sin(phase - hang * 3.8 + aTentMeta.x * 6.28) * hang * 0.24;
-          lp.z += cos(phase - hang * 3.4 + aTentMeta.x * 6.28) * hang * 0.18;
+          lp.x += sin(phase - hang * 3.8 + aTentMeta.x * 6.28) * hang * 0.24 * rom;
+          lp.z += cos(phase - hang * 3.4 + aTentMeta.x * 6.28) * hang * 0.18 * rom;
         }
-        lp.y += sin(phase - 0.8) * 0.35;
+        // Lateral drift range & upward propulsion peak lift driven directly by live macros
+        float liftBias = (lift - 1.0) * 1.15 + (uDownbeatPulse * 0.85 + uPunchGroove * 0.45) * sens * lift * 0.95;
+        lp.x += cos(phase * 0.42 + aMedSeed.y * 6.2831853) * 0.42 * rom;
+        lp.y += sin(phase - 0.8) * 0.35 * rom + liftBias;
 
         vec4 wp = modelMatrix * instanceMatrix * vec4(lp, 1.0);
         vWorldPos = wp.xyz;
@@ -1867,6 +2005,7 @@ export function buildWylandAbyssalCausticsScene(scene, library, options = {}) {
 
       uniform float uChroma[12];
       uniform float uDownbeatPulse;
+      uniform float uSensitivity;
       uniform float uKeyHue;
       uniform float uStageRig;
       uniform vec3 uTintColor;
@@ -1878,6 +2017,7 @@ export function buildWylandAbyssalCausticsScene(scene, library, options = {}) {
       void main() {
         vec3 abyssDeep, cobaltMid, causticCyan, bioAccent;
         abyssalPalette(uStageRig, uKeyHue, uTintColor, uTintStrength, abyssDeep, cobaltMid, causticCyan, bioAccent);
+        float sens = clamp(safeFloat(uSensitivity, 1.0), 0.25, 2.5);
         vec3 N = safeNormalize(vNormalW, vec3(0.0, 1.0, 0.0));
         vec3 V = safeNormalize(cameraPosition - vWorldPos, vec3(0.0, 0.0, 1.0));
         float ndv = clamp(abs(dot(N, V)), 0.0, 1.0);
@@ -1885,7 +2025,7 @@ export function buildWylandAbyssalCausticsScene(scene, library, options = {}) {
         float ch = sampleChroma(int(clamp(vChromaIdx + 0.5, 0.0, 11.0)));
 
         vec3 tint = mix(bioAccent, hsvToRgb(fract(vChromaIdx / 12.0 + uKeyHue * 0.25 + 0.45), 0.72, 1.15), 0.45);
-        float excite = 0.32 + ch * 0.65 + uDownbeatPulse * 0.48 + vPulse * 0.28;
+        float excite = 0.32 + (ch * 0.65 + uDownbeatPulse * 0.48) * sens + vPulse * 0.28;
         if (vPart < 0.5) {
           vec3 col = mix(causticCyan, tint, 0.55) * (fresnel * 0.92 + 0.14) * excite;
           fragColor = vec4(clampHdr(col), clamp(fresnel * 0.68, 0.08, 0.85));
@@ -1957,6 +2097,10 @@ export function buildWylandAbyssalCausticsScene(scene, library, options = {}) {
       uniform float uHasFbo;
       uniform float uChroma[12];
       uniform float uDownbeatPulse;
+      uniform float uSensitivity;
+      uniform float uPeakLift;
+      uniform float uRangeOfMotion;
+      uniform float uMotionTime;
       uniform float uKeyHue;
       uniform float uTime;
       uniform float uPixelRatio;
@@ -1968,6 +2112,9 @@ export function buildWylandAbyssalCausticsScene(scene, library, options = {}) {
       ${GLSL3_SIG_CURL}
 
       void main() {
+        float sens = clamp(safeFloat(uSensitivity, 1.0), 0.25, 2.5);
+        float lift = clamp(safeFloat(uPeakLift, 1.0), 0.0, 2.0);
+        float rom = clamp(safeFloat(uRangeOfMotion, 1.0), 0.2, 2.0);
         vec3 wp;
         float speedNorm = 0.25;
         if (uHasFbo > 0.5) {
@@ -1975,20 +2122,20 @@ export function buildWylandAbyssalCausticsScene(scene, library, options = {}) {
           wp = safeVec3(texelFetch(uPosTex, tc, 0).xyz);
           speedNorm = clamp(texelFetch(uVelTex, tc, 0).w, 0.0, 1.0);
         } else {
-          vec3 drift = sigCurl3D(position * 0.55, uTime * 0.35) * 1.45;
+          vec3 drift = sigCurl3D(position * 0.55, uMotionTime * 0.35) * 1.45 * rom;
           wp = position + drift;
-          wp.y = mod(wp.y + 4.0 + uTime * 0.18, 12.8) - 4.0;
+          wp.y = mod(wp.y + 4.0 + uMotionTime * 0.18 + uDownbeatPulse * sens * lift * 1.35, 12.8) - 4.0;
         }
         int cIdx = clamp(int(aPlankSeed.x + 0.5), 0, 11);
         float ch = sampleChroma(cIdx);
         vec3 col = hsvToRgb(fract(0.52 + (float(cIdx) / 12.0) * 0.24 + uKeyHue * 0.18), 0.72, 1.15);
-        float twinkle = 0.45 + 0.55 * sin(uTime * 2.4 + aPlankSeed.y * 42.0);
+        float twinkle = 0.45 + 0.55 * sin(uMotionTime * 2.4 + aPlankSeed.y * 42.0);
 
         vec4 mv = modelViewMatrix * vec4(wp, 1.0);
         float dist = max(2.2, -mv.z);
         gl_PointSize = clamp((4.8 + aPlankSeed.y * 7.0 + speedNorm * 4.0) * uPixelRatio / dist, 0.75, 2.4);
         vColor = col;
-        vAlpha = twinkle * (0.20 + ch * 0.58 + uDownbeatPulse * 0.26);
+        vAlpha = twinkle * (0.20 + (ch * 0.58 + uDownbeatPulse * 0.26) * sens);
         gl_Position = projectionMatrix * mv;
       }
     `,
@@ -2040,6 +2187,10 @@ export function buildWylandAbyssalCausticsScene(scene, library, options = {}) {
       medusaCount: MEDUSA_COUNT,
       usesPingPongFbo: true,
       fboActive: Boolean(posRT),
+      sensitivity: macroSensitivity,
+      peakLift: macroPeakLift,
+      rangeOfMotion: macroRangeOfMotion,
+      pulseSpeed: macroPulseSpeed,
       usesRaymarching: false,
       stationaryCamera: true,
       cornerCrtProp: false,
@@ -2060,8 +2211,28 @@ export function buildWylandAbyssalCausticsScene(scene, library, options = {}) {
     update(opts = {}) {
       const s = dsp.update(opts.ballistics, opts.audioData, opts.dt);
       const tintStr = resolveTint(opts);
+      const safeDt = clamp(Number.isFinite(opts.dt) ? opts.dt : 1 / 60, 0.001, 0.05);
+      const mv = opts?.macros || getMacroValues('cin3d-wyland-abyssal-caustics');
+      macroSensitivity = clamp(Number.isFinite(mv.sensitivity) ? mv.sensitivity : 1.0, 0.25, 2.5);
+      macroPeakLift = clamp(Number.isFinite(mv.peakLift) ? mv.peakLift : 1.0, 0.0, 2.0);
+      macroRangeOfMotion = clamp(Number.isFinite(mv.rangeOfMotion) ? mv.rangeOfMotion : 1.0, 0.2, 2.0);
+      macroPulseSpeed = clamp(Number.isFinite(mv.pulseSpeed) ? mv.pulseSpeed : 1.0, 0.25, 2.5);
+      motionTime += safeDt * macroPulseSpeed;
+      medusaPhase += safeDt * macroPulseSpeed * (2.6 + s.punchGroove * 1.15 * macroSensitivity);
+
+      shared.uSensitivity.value = macroSensitivity;
+      shared.uPeakLift.value = macroPeakLift;
+      shared.uRangeOfMotion.value = macroRangeOfMotion;
+      shared.uPulseSpeed.value = macroPulseSpeed;
+      shared.uMotionTime.value = motionTime;
+      shared.uMedusaPhase.value = medusaPhase;
+
       syncSharedSignatureUniforms(shared, s, opts.stageRig ?? 0, _tintColor, tintStr, opts.pixelRatio ?? 1);
       planktonUniforms.uTime.value = s.time;
+      planktonUniforms.uMotionTime.value = motionTime;
+      planktonUniforms.uSensitivity.value = macroSensitivity;
+      planktonUniforms.uPeakLift.value = macroPeakLift;
+      planktonUniforms.uRangeOfMotion.value = macroRangeOfMotion;
       planktonUniforms.uDownbeatPulse.value = s.downbeatPulse;
       planktonUniforms.uKeyHue.value = s.keyHue;
       planktonUniforms.uPixelRatio.value = shared.uPixelRatio.value;
@@ -2084,7 +2255,7 @@ export function buildWylandAbyssalCausticsScene(scene, library, options = {}) {
         _lookTarget.set(0.0, 0.35, -14.0);
         opts.camera.lookAt(_lookTarget);
       }
-      return { anamorphic: 0.06 + s.downbeatPulse * 0.08 + s.fastTransient * 0.05 };
+      return { anamorphic: 0.06 + (s.downbeatPulse * 0.08 + s.fastTransient * 0.05) * macroSensitivity };
     },
     dispose() {
       disposables.forEach((d) => d.dispose?.());
@@ -3133,6 +3304,1585 @@ export function buildBiophonySpectralTapestryScene(scene, library, options = {})
         opts.camera.lookAt(_lookTarget);
       }
       return { anamorphic: 0.06 + s.downbeatPulse * 0.08 + s.fastTransient * 0.05 };
+    },
+    dispose() {
+      disposables.forEach((d) => d.dispose?.());
+      disposables.length = 0;
+    },
+  };
+}
+
+// ============================================================================
+// SHARED NON-INDEXED MULTI-PART GEOMETRY MERGER (aPart, aMeta)
+// ============================================================================
+function mergeTaggedParts(items) {
+  const converted = [];
+  let totalVerts = 0;
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    const g = it.geometry;
+    if (!g.attributes.normal) g.computeVertexNormals();
+    const src = g.index ? g.toNonIndexed() : g;
+    const count = src.attributes.position.count;
+    converted.push({
+      pos: new Float32Array(src.attributes.position.array),
+      nrm: src.attributes.normal ? new Float32Array(src.attributes.normal.array) : new Float32Array(count * 3),
+      uv: src.attributes.uv ? new Float32Array(src.attributes.uv.array) : new Float32Array(count * 2),
+      part: it.part ?? 0.0,
+      metaX: it.metaX ?? 0.0,
+      metaY: it.metaY ?? 0.0,
+      count,
+    });
+    totalVerts += count;
+    if (src !== g) src.dispose();
+    g.dispose();
+  }
+
+  const pos = new Float32Array(totalVerts * 3);
+  const nrm = new Float32Array(totalVerts * 3);
+  const uv = new Float32Array(totalVerts * 2);
+  const aPart = new Float32Array(totalVerts);
+  const aMeta = new Float32Array(totalVerts * 2);
+  let off = 0;
+  for (let i = 0; i < converted.length; i++) {
+    const c = converted[i];
+    pos.set(c.pos, off * 3);
+    nrm.set(c.nrm, off * 3);
+    uv.set(c.uv, off * 2);
+    for (let v = 0; v < c.count; v++) {
+      aPart[off + v] = c.part;
+      aMeta[(off + v) * 2] = c.metaX;
+      aMeta[(off + v) * 2 + 1] = c.metaY;
+    }
+    off += c.count;
+  }
+
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  merged.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+  merged.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  merged.setAttribute('aPart', new THREE.BufferAttribute(aPart, 1));
+  merged.setAttribute('aMeta', new THREE.BufferAttribute(aMeta, 2));
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+// ============================================================================
+// PURE-JS EVALUATOR 5: SKUNKWORKS MACH PLUME (PRANDTL-MEYER SHOCK TRAIN)
+// ============================================================================
+/**
+ * Deterministic pure-JS compressible-flow twin of the `skunkworks-mach-plume`
+ * standing Prandtl-Meyer Mach shock-diamond train and variable-geometry nozzle.
+ */
+export function evaluateSkunkworksMachPlume({
+  axialDist = 4.0,
+  radialDist = 0.0,
+  nozzlePressureRatio = 1.0,
+  afterburnerThrust = 1.0,
+  subBass = 0.3,
+  punchGroove = 0.3,
+  transient = 0.0,
+  time = 0.0,
+} = {}) {
+  const x = Math.max(0.0, Number.isFinite(axialDist) ? axialDist : 0.0);
+  const r = Math.max(0.0, Number.isFinite(radialDist) ? radialDist : 0.0);
+  const npr = clamp(Number.isFinite(nozzlePressureRatio) ? nozzlePressureRatio : 1.0, 0.5, 1.8);
+  const thrust = clamp(Number.isFinite(afterburnerThrust) ? afterburnerThrust : 1.0, 0.2, 2.0);
+  const sb = clamp01(subBass);
+  const pg = clamp01(punchGroove);
+  const tr = clamp01(transient);
+  const pt = Number.isFinite(time) ? time : 0.0;
+
+  const nozzleDilation = clamp(0.14 + (thrust * 0.42 + npr * 0.24 + sb * 0.14 + pg * 0.16) * 0.65, 0.08, 1.0);
+  const exitRadius = 0.92 + nozzleDilation * 0.34;
+  // Prandtl-Meyer shock cell spacing grows monotonically with Nozzle Pressure Ratio (NPR)
+  const shockSpacing = clamp(1.38 + npr * 1.18 + pg * 0.26 + sb * 0.14, 1.25, 4.4);
+  const plumeLength = clamp(8.2 + thrust * 5.6 + pg * 1.45 + tr * 0.85, 6.0, 19.2);
+
+  const axialFade = x >= plumeLength ? 0.0 : Math.exp(-Math.pow(x / Math.max(0.5, plumeLength * 0.68), 1.45));
+  const barrelPhase = (x / shockSpacing) * TAU - 0.8;
+  const shearRadius = exitRadius * (1.0 + 0.12 * (x / plumeLength) * (0.65 + thrust * 0.45) + 0.13 * Math.sin(barrelPhase) * Math.exp(-x * 0.11));
+
+  const cellPhase = (x / shockSpacing) - Math.floor(x / shockSpacing);
+  const coneR = Math.abs(cellPhase - 0.5) * 2.0 * shearRadius * 0.80;
+  const obliqueMask = Math.exp(-((r - coneR) * (r - coneR)) / Math.max(0.012, 0.022 + x * 0.004));
+  const stemPinch = Math.sin(PI * (x / shockSpacing));
+  const machStem = Math.exp(-(stemPinch * stemPinch) * 16.0) * Math.exp(-(r * r) / Math.max(0.04, shearRadius * shearRadius * 0.14));
+
+  const diamondPeakEnergy = clamp((0.48 + thrust * 0.52 + pg * 0.25 + tr * 0.30) * (1.0 + 0.04 * Math.sin(pt * 28.0)), 0.1, 2.4);
+  const shockIntensity = clamp((obliqueMask * 0.72 + machStem * 1.15) * axialFade * diamondPeakEnergy, 0.0, 3.0);
+  const radialFade = Math.exp(-(r * r) / Math.max(0.08, shearRadius * shearRadius * 0.92));
+  const temperatureNorm = clamp(axialFade * radialFade * (0.55 + 0.45 * shockIntensity / Math.max(0.2, diamondPeakEnergy)), 0.0, 1.0);
+
+  return {
+    shockSpacing: Number.isFinite(shockSpacing) ? shockSpacing : 2.5,
+    plumeLength: Number.isFinite(plumeLength) ? plumeLength : 13.8,
+    diamondPeakEnergy: Number.isFinite(diamondPeakEnergy) ? diamondPeakEnergy : 1.0,
+    shockIntensity: Number.isFinite(shockIntensity) ? shockIntensity : 0.0,
+    nozzleDilation: Number.isFinite(nozzleDilation) ? nozzleDilation : 0.5,
+    exitRadius: Number.isFinite(exitRadius) ? exitRadius : 1.05,
+    shearRadius: Number.isFinite(shearRadius) ? shearRadius : 1.1,
+    temperatureNorm: Number.isFinite(temperatureNorm) ? temperatureNorm : 0.0,
+  };
+}
+
+// ============================================================================
+// SCENE 5: SKUNKWORKS MACH PLUME (`cin3d-skunkworks-mach-plume`) — 6 Draws
+// ============================================================================
+export function buildSkunkworksMachPlumeScene(scene, library, options = {}) {
+  const disposables = [];
+  const track = (obj) => { disposables.push(obj); return obj; };
+  const isSoft = Boolean(options.isSoftwareGl);
+
+  const NOZZLE_EXIT_X = 5.8; // Mounted firmly on the right third (x > +3.5)
+  const NOZZLE_Y = 0.28;
+  const NOZZLE_Z = 0.0;
+  const FLOOR_Y = -2.42;
+  const PETAL_COUNT = 20;
+  const EMBER_COUNT = isSoft ? 12288 : 65536;
+  const RAY_STEPS = isSoft ? 20 : 38;
+
+  scene.background = new THREE.Color(0x03050a);
+  scene.fog = null;
+  if (library?.envRT?.texture) scene.environment = library.envRT.texture;
+
+  const dsp = track(createSignatureDspPack());
+  const shared = createSharedSignatureUniforms(dsp, isSoft);
+  shared.uAfterburnerThrust = { value: 1.0 };
+  shared.uNozzlePressureRatio = { value: 1.0 };
+  shared.uSchlierenShimmer = { value: 1.0 };
+  shared.uNozzleDilation = { value: 0.52 };
+  shared.uPlumeLength = { value: 14.2 };
+  shared.uShockSpacing = { value: 2.55 };
+  shared.uExitRadius = { value: 1.12 };
+  shared.uSubBass = { value: 0.25 };
+
+  let macroThrust = 1.0;
+  let macroNpr = 1.0;
+  let macroSchlieren = 1.0;
+
+  // --- Draw 1: Dark Aerodynamic Test Bay & Schlieren Refractive Telemetry Wall ---
+  const wallGeo = track(new THREE.PlaneGeometry(98, 42));
+  const wallMat = track(new THREE.ShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    depthWrite: false,
+    uniforms: shared,
+    vertexShader: `
+      out vec2 vUv;
+      out vec3 vWorldPos;
+      void main() {
+        vUv = uv;
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      precision highp float;
+      in vec2 vUv;
+      in vec3 vWorldPos;
+      out vec4 fragColor;
+      uniform sampler2D uAudioSpectrumTex;
+      uniform float uTime;
+      uniform float uAfterburnerThrust;
+      uniform float uNozzlePressureRatio;
+      uniform float uSchlierenShimmer;
+      uniform float uPlumeLength;
+      uniform float uShockSpacing;
+      uniform float uDownbeatPulse;
+      uniform float uStageRig;
+      uniform float uKeyHue;
+      uniform vec3 uTintColor;
+      uniform float uTintStrength;
+      ${GLSL3_SIG_SAFETY}
+      ${GLSL3_SIG_NOISE2D}
+
+      void main() {
+        float thrust = clamp(safeFloat(uAfterburnerThrust, 1.0), 0.2, 2.0);
+        float shimmer = clamp(safeFloat(uSchlierenShimmer, 1.0), 0.0, 2.0);
+        float xAlong = ${NOZZLE_EXIT_X.toFixed(2)} - vWorldPos.x;
+        float dy = vWorldPos.y - ${NOZZLE_Y.toFixed(2)};
+
+        // Background Schlieren refractive heat-haze distortion radiating leftward from nozzle exit
+        float downstream = smoothstep(-0.4, 1.2, xAlong) * (1.0 - smoothstep(uPlumeLength * 0.85, uPlumeLength * 1.45, xAlong));
+        float jetEnv = exp(-sqr(dy / (1.85 + max(0.0, xAlong) * 0.14))) * downstream;
+        float machWave = sin(xAlong * (14.0 / max(0.8, uShockSpacing * 0.5)) - abs(dy) * 10.5 - uTime * 22.0) * 0.58
+                       + cos(xAlong * 27.0 + dy * 13.0 - uTime * 31.0) * 0.42;
+        float turb = (sigFbm3(vec2(xAlong * 0.55 - uTime * 4.2, dy * 1.15)) - 0.5) * 2.0;
+        vec2 refractOff = vec2(turb * 0.14, (machWave * 0.22 + turb * 0.18)) * jetEnv * shimmer * (0.45 + 0.55 * thrust);
+        vec2 wpDist = vWorldPos.xy + refractOff;
+
+        // Pre-fold AA dark wind-tunnel acoustic baffles & recessed titanium wall panels
+        float louverCoord = wpDist.x * 1.45;
+        float fwL = max(1e-4, length(vec2(dFdx(louverCoord), dFdy(louverCoord))));
+        float louver = (0.5 + 0.5 * sin(louverCoord * 6.2831853)) * (1.0 - smoothstep(0.28, 0.72, fwL));
+
+        float panelX = abs(fract(wpDist.x * 0.125) - 0.5);
+        float panelY = abs(fract(wpDist.y * 0.18) - 0.5);
+        float fwPX = max(1e-4, length(vec2(dFdx(wpDist.x * 0.125), dFdy(wpDist.x * 0.125))));
+        float fwPY = max(1e-4, length(vec2(dFdx(wpDist.y * 0.18), dFdy(wpDist.y * 0.18))));
+        float seam = max(1.0 - smoothstep(0.0, fwPX * 1.5, panelX), 1.0 - smoothstep(0.0, fwPY * 1.5, panelY))
+                   * (1.0 - smoothstep(0.30, 0.72, max(fwPX, fwPY)));
+
+        // Subtle aerospace calibration stadia rulers along top/bottom of plume corridor
+        float staLineY = 1.0 - smoothstep(0.015, 0.065, abs(abs(wpDist.y - ${NOZZLE_Y.toFixed(2)}) - 3.65));
+        float staTick = (1.0 - smoothstep(0.02, 0.06, abs(fract(wpDist.x * 0.5) - 0.5)))
+                      * (1.0 - smoothstep(0.02, 0.24, abs(abs(wpDist.y - ${NOZZLE_Y.toFixed(2)}) - 3.65)));
+        float majorTick = (1.0 - smoothstep(0.02, 0.05, abs(fract(wpDist.x * 0.1667) - 0.5)))
+                        * (1.0 - smoothstep(0.02, 0.44, abs(abs(wpDist.y - ${NOZZLE_Y.toFixed(2)}) - 3.65)));
+        float staFade = smoothstep(-14.5, -10.5, wpDist.x) * (1.0 - smoothstep(6.2, 10.5, wpDist.x));
+        float stadia = clamp(staLineY * 0.26 + staTick * 0.35 + majorTick * 0.58, 0.0, 1.0) * staFade;
+
+        vec3 bayDark = vec3(0.004, 0.006, 0.011);
+        vec3 baffleCol = vec3(0.007, 0.010, 0.016);
+        vec3 col = mix(bayDark, baffleCol, louver * 0.75) * (1.0 - seam * 0.45);
+
+        // Overhead muted cold-sodium test-bay spill
+        float ceilGlow = smoothstep(0.45, 0.98, vUv.y) * exp(-sqr(vWorldPos.x / 32.0));
+        col += vec3(0.018, 0.024, 0.036) * ceilGlow;
+
+        // Plume bounce illumination painting nearby wind-tunnel baffles behind the jet
+        float bounceX = exp(-sqr((xAlong - uPlumeLength * 0.35) / (uPlumeLength * 0.55)));
+        float bounceY = exp(-sqr(dy / 4.8));
+        vec3 bounceTint = uStageRig > 0.5 && uStageRig < 1.5
+          ? vec3(0.24, 0.14, 0.07)
+          : vec3(0.07, 0.16, 0.32);
+        bounceTint = rotateHue(bounceTint, uKeyHue * 0.18, 0.20);
+        col += bounceTint * bounceX * bounceY * (0.28 + thrust * 0.26 + uDownbeatPulse * 0.14);
+
+        // Faint grayscale knife-edge Schlieren density gradient fringes (∂ρ/∂y)
+        float schlierenFringe = (machWave * 0.55 + turb * 0.45) * jetEnv * shimmer * (0.14 + thrust * 0.08);
+        col += vec3(0.18, 0.24, 0.34) * max(0.0, schlierenFringe);
+        col += vec3(0.22, 0.30, 0.40) * stadia * 0.22;
+
+        // Subtle aerodynamic Mach expansion fan lines from nozzle lip
+        float angleLip = atan(abs(dy) - 0.95, max(0.05, xAlong));
+        float fanLine = exp(-sqr((angleLip - (0.30 / max(0.55, uNozzlePressureRatio * 0.85))) * 18.0)) * downstream * shimmer;
+        col += vec3(0.12, 0.20, 0.32) * fanLine * 0.14;
+
+        col = applyLuminanceTint(col, uTintColor, uTintStrength);
+        fragColor = vec4(clampHdr(col), 1.0);
+      }
+    `,
+  }));
+  const wallMesh = new THREE.Mesh(wallGeo, wallMat);
+  wallMesh.position.set(0.0, 2.0, -11.8);
+  wallMesh.renderOrder = 0;
+  scene.add(wallMesh);
+
+  // --- Draw 2: SR-71 Black-Iron-Ball & Brushed-Titanium Aft Fuselage Nacelle + Test Pylon ---
+  const nacPts = [
+    new THREE.Vector2(1.06, 0.0),
+    new THREE.Vector2(1.18, 0.35),
+    new THREE.Vector2(1.30, 1.10),
+    new THREE.Vector2(1.42, 2.25),
+    new THREE.Vector2(1.54, 4.00),
+    new THREE.Vector2(1.60, 6.50),
+    new THREE.Vector2(1.62, 11.20),
+  ];
+  const nacelleGeo = new THREE.LatheGeometry(nacPts, 48);
+  nacelleGeo.rotateZ(-PI * 0.5); // +Y -> +X extending rightward from exit plane
+  nacelleGeo.translate(NOZZLE_EXIT_X + 0.85, NOZZLE_Y, NOZZLE_Z);
+
+  const collarGeo = new THREE.TorusGeometry(1.18, 0.11, 14, 48);
+  collarGeo.rotateY(PI * 0.5);
+  collarGeo.translate(NOZZLE_EXIT_X + 1.02, NOZZLE_Y, NOZZLE_Z);
+
+  const actuatorRingGeo = new THREE.TorusGeometry(1.34, 0.065, 10, 48);
+  actuatorRingGeo.rotateY(PI * 0.5);
+  actuatorRingGeo.translate(NOZZLE_EXIT_X + 2.15, NOZZLE_Y, NOZZLE_Z);
+
+  const flameholderGeo = new THREE.CircleGeometry(1.05, 36);
+  flameholderGeo.rotateY(-PI * 0.5);
+  flameholderGeo.translate(NOZZLE_EXIT_X + 0.96, NOZZLE_Y, NOZZLE_Z);
+
+  const cradleBaseGeo = new THREE.BoxGeometry(5.6, 0.42, 1.35);
+  cradleBaseGeo.translate(NOZZLE_EXIT_X + 5.6, FLOOR_Y + 0.21, NOZZLE_Z);
+
+  const strutFrontGeo = new THREE.BoxGeometry(0.46, 1.68, 0.44);
+  strutFrontGeo.rotateZ(-0.24);
+  strutFrontGeo.translate(NOZZLE_EXIT_X + 3.85, FLOOR_Y + 1.04, NOZZLE_Z);
+
+  const strutRearGeo = new THREE.BoxGeometry(0.56, 1.72, 0.50);
+  strutRearGeo.rotateZ(0.18);
+  strutRearGeo.translate(NOZZLE_EXIT_X + 7.2, FLOOR_Y + 1.02, NOZZLE_Z);
+
+  const railBeamGeo = new THREE.BoxGeometry(4.4, 0.28, 0.72);
+  railBeamGeo.translate(NOZZLE_EXIT_X + 5.55, NOZZLE_Y - 1.36, NOZZLE_Z);
+
+  const nacelleMergedGeo = track(mergeTaggedParts([
+    { geometry: nacelleGeo, part: 0.0, metaX: 0.0, metaY: 0.0 },
+    { geometry: collarGeo, part: 1.0, metaX: 0.5, metaY: 0.0 },
+    { geometry: actuatorRingGeo, part: 1.0, metaX: 0.8, metaY: 0.0 },
+    { geometry: flameholderGeo, part: 2.0, metaX: 1.0, metaY: 0.0 },
+    { geometry: cradleBaseGeo, part: 3.0, metaX: 0.0, metaY: 0.0 },
+    { geometry: strutFrontGeo, part: 3.0, metaX: 0.0, metaY: 0.0 },
+    { geometry: strutRearGeo, part: 3.0, metaX: 0.0, metaY: 0.0 },
+    { geometry: railBeamGeo, part: 3.0, metaX: 0.0, metaY: 0.0 },
+  ]));
+
+  const nacelleMat = track(new THREE.ShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    uniforms: shared,
+    vertexShader: `
+      in float aPart;
+      in vec2 aMeta;
+      out vec3 vWorldPos;
+      out vec3 vNormalW;
+      out float vPart;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        vNormalW = normalize(mat3(modelMatrix) * normal);
+        vPart = aPart;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      precision highp float;
+      in vec3 vWorldPos;
+      in vec3 vNormalW;
+      in float vPart;
+      out vec4 fragColor;
+      uniform float uAfterburnerThrust;
+      uniform float uDownbeatPulse;
+      uniform float uStageRig;
+      uniform float uKeyHue;
+      uniform vec3 uTintColor;
+      uniform float uTintStrength;
+      uniform float uTime;
+      ${GLSL3_SIG_SAFETY}
+      ${GLSL3_SIG_NOISE2D}
+
+      void main() {
+        float thrust = clamp(safeFloat(uAfterburnerThrust, 1.0), 0.2, 2.0);
+        vec3 N = safeNormalize(vNormalW, vec3(0.0, 1.0, 0.0));
+        vec3 V = safeNormalize(cameraPosition - vWorldPos, vec3(0.0, 0.0, 1.0));
+        float ndv = clamp(dot(N, V), 0.02, 1.0);
+        float fresnel = 0.05 + 0.95 * safePow(1.0 - ndv, 4.2);
+
+        // Compute screen-space derivatives in uniform control flow prior to part branch (ANGLE/D3D11 safe)
+        float xSeam = abs(fract((vWorldPos.x - ${NOZZLE_EXIT_X.toFixed(2)}) * 0.65) - 0.5);
+        float fwX = max(1e-4, length(vec2(dFdx(vWorldPos.x * 0.65), dFdy(vWorldPos.x * 0.65))));
+
+        if (vPart > 1.5 && vPart < 2.5) {
+          // Recessed inner afterburner flameholder cavern glowing intensely
+          float r = length(vWorldPos.yz - vec2(${NOZZLE_Y.toFixed(2)}, ${NOZZLE_Z.toFixed(2)}));
+          float rings = 0.55 + 0.45 * sin(r * 16.0);
+          float core = exp(-sqr(r * 1.45));
+          vec3 innerCol = mix(vec3(0.18, 0.52, 1.55), vec3(1.50, 0.96, 0.42), rings * 0.35 + core * 0.65);
+          innerCol *= (0.45 + thrust * 0.85 + uDownbeatPulse * 0.35);
+          fragColor = vec4(clampHdr(applyLuminanceTint(innerCol, uTintColor, uTintStrength)), 1.0);
+          return;
+        }
+
+        // Matte SR-71 iron-ball obsidian titanium panel seams & circumferential rivets
+        float seam = (1.0 - smoothstep(0.015, 0.015 + fwX * 1.5, xSeam)) * (1.0 - smoothstep(0.32, 0.72, fwX));
+        float brush = sigFbm3(vec2(vWorldPos.x * 4.2, atan(vWorldPos.y - ${NOZZLE_Y.toFixed(2)}, vWorldPos.z) * 5.0));
+
+        vec3 baseMetal = vPart > 0.5 && vPart < 1.5
+          ? vec3(0.032, 0.038, 0.050)
+          : (vPart > 2.5 ? vec3(0.010, 0.013, 0.020) : mix(vec3(0.012, 0.015, 0.022), vec3(0.026, 0.032, 0.044), brush));
+        baseMetal *= (1.0 - seam * 0.48);
+
+        // Cool overhead bay strip light + electric cyan-blue plume grazing bounce from -X!
+        vec3 Lkey = safeNormalize(vec3(-0.2, 0.92, 0.38), vec3(0.0, 1.0, 0.0));
+        vec3 Hkey = safeNormalize(Lkey + V, N);
+        float diffKey = max(0.0, dot(N, Lkey));
+        float specKey = safePow(max(0.0, dot(N, Hkey)), mix(48.0, 20.0, brush)) * 0.48;
+
+        vec3 Lplume = safeNormalize(vec3(-1.0, -0.05, 0.12), vec3(-1.0, 0.0, 0.0));
+        vec3 Hplume = safeNormalize(Lplume + V, N);
+        float prox = exp(-max(0.0, vWorldPos.x - ${NOZZLE_EXIT_X.toFixed(2)}) * 0.52);
+        float diffPlume = max(0.0, dot(N, Lplume)) * prox;
+        float specPlume = safePow(max(0.0, dot(N, Hplume)), 32.0) * prox;
+
+        vec3 plumeTint = mix(vec3(0.18, 0.58, 1.48), vec3(0.45, 0.36, 1.15), smoothstep(0.0, 0.72, 1.0 - prox));
+        plumeTint = rotateHue(plumeTint, uKeyHue * 0.16, 0.18);
+
+        vec3 col = baseMetal * (0.36 + diffKey * 0.88)
+                 + vec3(0.20, 0.28, 0.42) * (specKey + fresnel * 0.24)
+                 + plumeTint * (diffPlume * 0.26 + specPlume * 0.46) * (0.45 + thrust * 0.62 + uDownbeatPulse * 0.22);
+
+        // Tightly localized heat-blued titanium rim near the aft collar (within ~1.2 units)
+        float collarDist = max(0.0, vWorldPos.x - (${NOZZLE_EXIT_X.toFixed(2)} + 0.85));
+        float heatTint = exp(-sqr(collarDist / 0.72)) * (vPart < 2.5 ? 1.0 : 0.0);
+        col += vec3(0.48, 0.24, 0.08) * heatTint * thrust * 0.14 * (1.0 - seam * 0.5);
+
+        col = applyLuminanceTint(col, uTintColor, uTintStrength);
+        fragColor = vec4(clampHdr(col), 1.0);
+      }
+    `,
+  }));
+  const nacelleMesh = new THREE.Mesh(nacelleMergedGeo, nacelleMat);
+  nacelleMesh.renderOrder = 2;
+  scene.add(nacelleMesh);
+
+  // --- Draw 3: 20 Articulated Variable-Geometry Turkey-Feather Exhaust Petals ---
+  const petalShape = new THREE.Shape();
+  petalShape.moveTo(0.0, -0.22);
+  petalShape.lineTo(-1.68, -0.145);
+  petalShape.lineTo(-1.74, 0.0);
+  petalShape.lineTo(-1.68, 0.145);
+  petalShape.lineTo(0.0, 0.22);
+  petalShape.closePath();
+  const petalGeo = track(new THREE.ExtrudeGeometry(petalShape, {
+    depth: 0.068,
+    bevelEnabled: true,
+    bevelThickness: 0.016,
+    bevelSize: 0.014,
+    bevelSegments: 2,
+    curveSegments: 1,
+  }));
+  petalGeo.rotateX(PI * 0.5);
+  petalGeo.computeBoundingBox();
+  if (petalGeo.boundingBox) {
+    petalGeo.translate(0.0, -petalGeo.boundingBox.min.y, 0.0);
+  }
+  petalGeo.computeVertexNormals();
+
+  const petalAngleArr = new Float32Array(PETAL_COUNT);
+  const petalKindArr = new Float32Array(PETAL_COUNT);
+  for (let i = 0; i < PETAL_COUNT; i++) {
+    petalAngleArr[i] = (i / PETAL_COUNT) * TAU;
+    petalKindArr[i] = (i & 1) === 0 ? 1.0 : 0.0; // primary outer vs inner seal feathers
+  }
+  petalGeo.setAttribute('aPetalAngle', new THREE.InstancedBufferAttribute(petalAngleArr, 1));
+  petalGeo.setAttribute('aPetalKind', new THREE.InstancedBufferAttribute(petalKindArr, 1));
+
+  const petalMat = track(new THREE.ShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    uniforms: shared,
+    vertexShader: `
+      in float aPetalAngle;
+      in float aPetalKind;
+      uniform float uNozzleDilation;
+      uniform float uFastTransient;
+      out vec3 vWorldPos;
+      out vec3 vNormalW;
+      out float vTip;
+      out float vKind;
+      void main() {
+        float dil = clamp(uNozzleDilation, 0.05, 1.0);
+        // Convergent-divergent variable-geometry hinge opening radially outward with thrust & NPR
+        float pivot = (aPetalKind > 0.5 ? -0.14 : -0.18) + dil * (0.28 + uFastTransient * 0.04);
+        float cp = cos(-pivot);
+        float sp = sin(-pivot);
+        vec3 lp = position;
+        float rx = lp.x * cp - lp.y * sp;
+        float ry = lp.x * sp + lp.y * cp;
+        float nrx = normal.x * cp - normal.y * sp;
+        float nry = normal.x * sp + normal.y * cp;
+
+        float hingeR = aPetalKind > 0.5 ? 1.06 : 0.99;
+        vec3 ringP = vec3(rx, ry + hingeR, lp.z);
+        vec3 ringN = vec3(nrx, nry, normal.z);
+
+        float ca = cos(aPetalAngle);
+        float sa = sin(aPetalAngle);
+        vec3 wp = vec3(
+          ringP.x + ${(NOZZLE_EXIT_X + 0.98).toFixed(2)},
+          ringP.y * ca - ringP.z * sa + ${NOZZLE_Y.toFixed(2)},
+          ringP.y * sa + ringP.z * ca + ${NOZZLE_Z.toFixed(2)}
+        );
+        vec3 wn = vec3(
+          ringN.x,
+          ringN.y * ca - ringN.z * sa,
+          ringN.y * sa + ringN.z * ca
+        );
+
+        vWorldPos = wp;
+        vNormalW = normalize(wn);
+        vTip = clamp(-position.x / 1.74, 0.0, 1.0);
+        vKind = aPetalKind;
+        gl_Position = projectionMatrix * viewMatrix * modelMatrix * vec4(wp, 1.0);
+      }
+    `,
+    fragmentShader: `
+      precision highp float;
+      in vec3 vWorldPos;
+      in vec3 vNormalW;
+      in float vTip;
+      in float vKind;
+      out vec4 fragColor;
+      uniform float uAfterburnerThrust;
+      uniform float uDownbeatPulse;
+      uniform vec3 uTintColor;
+      uniform float uTintStrength;
+      ${GLSL3_SIG_SAFETY}
+
+      void main() {
+        float thrust = clamp(safeFloat(uAfterburnerThrust, 1.0), 0.2, 2.0);
+        vec3 N = safeNormalize(vNormalW, vec3(0.0, 1.0, 0.0));
+        vec3 V = safeNormalize(cameraPosition - vWorldPos, vec3(0.0, 0.0, 1.0));
+        float fresnel = 0.06 + 0.94 * safePow(1.0 - clamp(dot(N, V), 0.02, 1.0), 3.8);
+
+        vec3 base = vKind > 0.5 ? vec3(0.040, 0.046, 0.056) : vec3(0.022, 0.024, 0.030);
+        vec3 L = safeNormalize(vec3(-0.35, 0.85, 0.42), vec3(0.0, 1.0, 0.0));
+        float diff = 0.30 + 0.70 * max(0.0, dot(N, L));
+        vec3 col = base * diff + vec3(0.28, 0.36, 0.48) * fresnel * 0.28;
+
+        // Incandescent trailing-lip thermal glow driven by afterburner reheat thrust
+        float tipGlow = smoothstep(0.55, 0.99, vTip);
+        vec3 cherry = mix(vec3(0.75, 0.16, 0.04), vec3(1.55, 0.78, 0.22), tipGlow * 0.72);
+        col += cherry * tipGlow * (0.14 + thrust * 0.42 + uDownbeatPulse * 0.16) * (vKind > 0.5 ? 0.65 : 1.05);
+
+        col = applyLuminanceTint(col, uTintColor, uTintStrength);
+        fragColor = vec4(clampHdr(col), 1.0);
+      }
+    `,
+  }));
+  const petalMesh = new THREE.InstancedMesh(petalGeo, petalMat, PETAL_COUNT);
+  _mat4.identity();
+  for (let i = 0; i < PETAL_COUNT; i++) petalMesh.setMatrixAt(i, _mat4);
+  petalMesh.instanceMatrix.needsUpdate = true;
+  petalMesh.frustumCulled = false;
+  petalMesh.renderOrder = 3;
+  track(petalMesh);
+  scene.add(petalMesh);
+
+  // --- Draw 4: Volumetric Ray-Integrated Supersonic Plume & Prandtl-Meyer Mach Diamonds ---
+  const plumeBoxW = 20.6;
+  const plumeBoxH = 6.4;
+  const plumeBoxD = 6.4;
+  const plumeCenterX = NOZZLE_EXIT_X - 10.1;
+  const plumeGeo = track(new THREE.BoxGeometry(plumeBoxW, plumeBoxH, plumeBoxD));
+  const plumeMat = track(new THREE.ShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    transparent: true,
+    depthWrite: false,
+    depthTest: true,
+    side: THREE.BackSide,
+    blending: THREE.AdditiveBlending,
+    uniforms: shared,
+    vertexShader: `
+      out vec3 vWorldPos;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      precision highp float;
+      in vec3 vWorldPos;
+      out vec4 fragColor;
+      uniform sampler2D uAudioSpectrumTex;
+      uniform float uTime;
+      uniform float uAfterburnerThrust;
+      uniform float uNozzlePressureRatio;
+      uniform float uPlumeLength;
+      uniform float uShockSpacing;
+      uniform float uExitRadius;
+      uniform float uPunchGroove;
+      uniform float uDownbeatPulse;
+      uniform float uFastTransient;
+      uniform float uStageRig;
+      uniform float uKeyHue;
+      uniform vec3 uTintColor;
+      uniform float uTintStrength;
+      ${GLSL3_SIG_SAFETY}
+      ${GLSL3_SIG_NOISE2D}
+
+      vec2 intersectBox(vec3 ro, vec3 rd, vec3 bMin, vec3 bMax) {
+        vec3 invD = 1.0 / (rd + vec3(
+          abs(rd.x) < 1e-5 ? 1e-5 : 0.0,
+          abs(rd.y) < 1e-5 ? 1e-5 : 0.0,
+          abs(rd.z) < 1e-5 ? 1e-5 : 0.0
+        ));
+        vec3 t0s = (bMin - ro) * invD;
+        vec3 t1s = (bMax - ro) * invD;
+        vec3 tSmaller = min(t0s, t1s);
+        vec3 tBigger = max(t0s, t1s);
+        float tNear = max(max(tSmaller.x, tSmaller.y), tSmaller.z);
+        float tFar = min(min(tBigger.x, tBigger.y), tBigger.z);
+        return vec2(max(0.0, tNear), tFar);
+      }
+
+      void main() {
+        vec3 ro = cameraPosition;
+        vec3 rd = safeNormalize(vWorldPos - cameraPosition, vec3(0.0, 0.0, -1.0));
+        vec3 bMin = vec3(${(plumeCenterX - plumeBoxW * 0.5).toFixed(2)}, ${(NOZZLE_Y - plumeBoxH * 0.5).toFixed(2)}, ${(NOZZLE_Z - plumeBoxD * 0.5).toFixed(2)});
+        vec3 bMax = vec3(${(plumeCenterX + plumeBoxW * 0.5).toFixed(2)}, ${(NOZZLE_Y + plumeBoxH * 0.5).toFixed(2)}, ${(NOZZLE_Z + plumeBoxD * 0.5).toFixed(2)});
+        vec2 hit = intersectBox(ro, rd, bMin, bMax);
+        if (hit.y <= hit.x) discard;
+
+        float thrust = clamp(safeFloat(uAfterburnerThrust, 1.0), 0.2, 2.0);
+        float pLen = clamp(safeFloat(uPlumeLength, 14.2), 5.5, 19.6);
+        float sPeriod = clamp(safeFloat(uShockSpacing, 2.55), 1.2, 4.4);
+        float rExit = clamp(safeFloat(uExitRadius, 1.12), 0.72, 1.48);
+
+        float tSpan = hit.y - hit.x;
+        float dt = tSpan / ${RAY_STEPS.toFixed(1)};
+        // Subtle pixel hash dither removes slicing bands without static flicker
+        float jitter = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) * dt;
+
+        vec3 coreIonCol = vec3(0.82, 1.28, 2.05);
+        vec3 chRadicalCol = vec3(0.16, 0.36, 1.52);
+        vec3 violetIonCol = vec3(0.38, 0.20, 1.30);
+        vec3 shearAmberCol = vec3(1.58, 0.62, 0.14);
+        if (uStageRig > 0.5 && uStageRig < 1.5) {
+          coreIonCol = vec3(1.58, 1.22, 0.72);
+          chRadicalCol = vec3(0.85, 0.32, 0.14);
+          violetIonCol = vec3(0.72, 0.24, 0.18);
+          shearAmberCol = vec3(1.65, 0.62, 0.10);
+        } else if (uStageRig > 1.5 && uStageRig < 2.5) {
+          coreIonCol = vec3(0.72, 1.52, 1.72);
+          chRadicalCol = vec3(0.14, 0.65, 1.22);
+          violetIonCol = vec3(0.24, 0.42, 1.18);
+          shearAmberCol = vec3(0.95, 0.62, 0.22);
+        }
+        chRadicalCol = rotateHue(chRadicalCol, uKeyHue * 0.22, 0.24);
+        violetIonCol = rotateHue(violetIonCol, uKeyHue * 0.22, 0.20);
+
+        vec3 accum = vec3(0.0);
+        for (int i = 0; i < ${RAY_STEPS}; i++) {
+          float t = hit.x + jitter + float(i) * dt;
+          vec3 p = ro + rd * t;
+          float xAlong = ${NOZZLE_EXIT_X.toFixed(2)} - p.x;
+          if (xAlong < -0.25 || xAlong > pLen) continue;
+          float xn = clamp(xAlong / pLen, 0.0, 1.0);
+          vec2 yz = vec2(p.y - ${NOZZLE_Y.toFixed(2)}, p.z - ${NOZZLE_Z.toFixed(2)});
+          float r = length(yz);
+
+          float specTr = textureLod(uAudioSpectrumTex, vec2(xn, 0.5), 0.0).b;
+          float specAmp = textureLod(uAudioSpectrumTex, vec2(xn, 0.5), 0.0).r;
+
+          // Underexpanded/overexpanded barrel oscillation envelope tapering cleanly to a point
+          float cellRaw = xAlong / sPeriod;
+          float barrel = 1.0 + 0.07 * sin(cellRaw * 6.2831853 - 0.85) * exp(-xAlong * 0.14);
+          float rShear = rExit * barrel * (1.0 - 0.36 * sqr(xn));
+          if (r > rShear * 1.95) continue;
+
+          float axialEnv = smoothstep(-0.2, 0.32, xAlong) * exp(-safePow(xn * 1.22, 1.55)) * (1.0 - smoothstep(0.66, 0.99, xn));
+          float shearNoise = sigValueNoise(vec2(xAlong * 1.95 - uTime * 22.0, atan(yz.y, yz.x) * 2.5)) * 0.65
+                           + sigValueNoise(vec2(xAlong * 4.1 - uTime * 34.0, r * 3.2)) * 0.35;
+
+          // Standing Prandtl-Meyer oblique X-shock crossings + incandescent Mach stem compression discs
+          float cPhase = fract(cellRaw);
+          float coneR = abs(cPhase - 0.5) * 2.0 * rShear * 0.80;
+          float obliqueCone = exp(-sqr((r - coneR) / (0.068 + xn * 0.065)));
+          float machPinch = sin(3.14159265 * cellRaw);
+          float machStem = exp(-sqr(machPinch * 6.8)) * exp(-sqr(r / max(0.11, rShear * 0.24)));
+          float diamondDecay = exp(-xAlong * (0.12 / max(0.45, thrust * 0.78)));
+
+          // Translucent electric blue-violet CH/C2 ionization cone + restrained outer amber shear highlight
+          float coreMask = exp(-sqr(r / max(0.14, rShear * 0.62))) * (0.58 + 0.42 * shearNoise);
+          float outerIon = exp(-sqr((r - rShear * 0.68) / (0.24 + xn * 0.14))) * (0.45 + 0.55 * shearNoise);
+          float shearShell = exp(-sqr((r - rShear * (0.86 + (shearNoise - 0.5) * 0.18)) / (0.12 + xn * 0.10)))
+                           * (0.40 + 0.60 * shearNoise);
+
+          // Traveling transients64 reheat shockwave expansion rings moving leftward (-X)
+          float pulseRing = smoothstep(0.22, 0.88, specTr + uFastTransient * 0.24)
+                          * exp(-sqr((r - rShear * (0.94 + 0.28 * specTr)) / 0.14))
+                          * (0.35 + 0.65 * specAmp);
+
+          vec3 stepCol = chRadicalCol * (coreMask * 0.38 + obliqueCone * diamondDecay * 0.72)
+                       + violetIonCol * (outerIon * 0.34)
+                       + coreIonCol * (machStem * diamondDecay * (2.25 + uPunchGroove * 0.75 + uDownbeatPulse * 0.50) + obliqueCone * diamondDecay * 0.58)
+                       + shearAmberCol * (machStem * diamondDecay * 0.28 + shearShell * (0.10 + 0.14 * xn) + pulseRing * 0.32);
+
+          accum += stepCol * axialEnv * (0.24 + thrust * 0.58) * dt;
+        }
+
+        // Smooth asymptotic HDR compression prevents additive core whiteout (0% whiteoutPct)
+        vec3 plume = accum / (vec3(1.0) + accum * 0.46);
+        plume = applyLuminanceTint(plume * 1.42, uTintColor, uTintStrength);
+        fragColor = vec4(clampHdr(plume), 1.0);
+      }
+    `,
+  }));
+  const plumeMesh = new THREE.Mesh(plumeGeo, plumeMat);
+  plumeMesh.position.set(plumeCenterX, NOZZLE_Y, NOZZLE_Z);
+  plumeMesh.frustumCulled = false;
+  plumeMesh.renderOrder = 4;
+  scene.add(plumeMesh);
+
+  // --- Draw 5: 65,536 (12,288 soft) GPU Supersonic Ember Micro-Sparks ---
+  const ePos = new Float32Array(EMBER_COUNT * 3);
+  const eSeed = new Float32Array(EMBER_COUNT * 4);
+  const eRng = mulberry32(0x41a7e29d);
+  for (let i = 0; i < EMBER_COUNT; i++) {
+    ePos[i * 3] = 0;
+    ePos[i * 3 + 1] = 0;
+    ePos[i * 3 + 2] = 0;
+    eSeed[i * 4] = eRng();       // life phase
+    eSeed[i * 4 + 1] = eRng();   // azimuth angle
+    eSeed[i * 4 + 2] = eRng();   // radial shear weight
+    eSeed[i * 4 + 3] = eRng();   // speed / size / temp
+  }
+  const emberGeo = track(new THREE.BufferGeometry());
+  emberGeo.setAttribute('position', new THREE.BufferAttribute(ePos, 3));
+  emberGeo.setAttribute('aEmberSeed', new THREE.BufferAttribute(eSeed, 4));
+  const emberMat = track(new THREE.ShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    uniforms: shared,
+    vertexShader: `
+      in vec4 aEmberSeed;
+      uniform float uTime;
+      uniform float uAfterburnerThrust;
+      uniform float uPlumeLength;
+      uniform float uExitRadius;
+      uniform float uFastTransient;
+      uniform float uPixelRatio;
+      out float vLife;
+      out float vTemp;
+      ${GLSL3_SIG_SAFETY}
+      void main() {
+        float thrust = clamp(safeFloat(uAfterburnerThrust, 1.0), 0.2, 2.0);
+        float pLen = clamp(safeFloat(uPlumeLength, 14.2), 5.5, 19.6);
+        float life = fract(aEmberSeed.x + uTime * (1.25 + aEmberSeed.w * 1.45) * (0.55 + thrust * 0.45));
+        float xAlong = life * (pLen * (0.95 + aEmberSeed.w * 0.35));
+        float ang = aEmberSeed.y * 6.2831853 + life * (aEmberSeed.z - 0.5) * 4.5;
+        float r = uExitRadius * (0.45 + 0.55 * aEmberSeed.z) * (1.0 + life * 0.85) + sin(uTime * 16.0 + aEmberSeed.x * 40.0) * 0.14 * life;
+        vec3 wp = vec3(
+          ${NOZZLE_EXIT_X.toFixed(2)} - xAlong,
+          ${NOZZLE_Y.toFixed(2)} + sin(ang) * r,
+          ${NOZZLE_Z.toFixed(2)} + cos(ang) * r
+        );
+        vec4 mv = modelViewMatrix * vec4(wp, 1.0);
+        float dist = max(2.0, -mv.z);
+        gl_PointSize = clamp((5.2 + aEmberSeed.w * 8.5 + uFastTransient * 3.5) * uPixelRatio / dist, 0.78, 2.9);
+        vLife = life;
+        vTemp = (1.0 - life) * (0.55 + 0.45 * aEmberSeed.w) * (0.65 + thrust * 0.35);
+        gl_Position = projectionMatrix * mv;
+      }
+    `,
+    fragmentShader: `
+      precision highp float;
+      in float vLife;
+      in float vTemp;
+      uniform float uIsSoft;
+      uniform vec3 uTintColor;
+      uniform float uTintStrength;
+      out vec4 fragColor;
+      ${GLSL3_SIG_SAFETY}
+      void main() {
+        vec2 c = gl_PointCoord - 0.5;
+        float core = exp(-(sqr(c.x) + sqr(c.y)) * 22.0);
+        float fade = smoothstep(0.0, 0.08, vLife) * (1.0 - smoothstep(0.45, 1.0, vLife));
+        vec3 col = mix(vec3(0.95, 0.24, 0.04), vec3(1.55, 1.12, 0.62), smoothstep(0.25, 0.90, vTemp));
+        float gain = uIsSoft > 0.5 ? 0.56 : 0.22;
+        col = applyLuminanceTint(col * core * fade * gain, uTintColor, uTintStrength);
+        fragColor = vec4(clampHdr(col), 1.0);
+      }
+    `,
+  }));
+  const emberPoints = new THREE.Points(emberGeo, emberMat);
+  emberPoints.frustumCulled = false;
+  emberPoints.renderOrder = 5;
+  scene.add(emberPoints);
+
+  // --- Draw 6: Test-Bay Steel-Concrete Deck w/ Analytical Plume Specular Reflection ---
+  const deckGeo = track(new THREE.PlaneGeometry(98, 24));
+  deckGeo.rotateX(-PI * 0.5);
+  const deckMat = track(new THREE.ShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    uniforms: shared,
+    vertexShader: `
+      out vec3 vWorldPos;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      precision highp float;
+      in vec3 vWorldPos;
+      out vec4 fragColor;
+      uniform float uAfterburnerThrust;
+      uniform float uPlumeLength;
+      uniform float uShockSpacing;
+      uniform float uDownbeatPulse;
+      uniform float uStageRig;
+      uniform float uKeyHue;
+      uniform vec3 uTintColor;
+      uniform float uTintStrength;
+      ${GLSL3_SIG_SAFETY}
+      ${GLSL3_SIG_NOISE2D}
+      void main() {
+        float thrust = clamp(safeFloat(uAfterburnerThrust, 1.0), 0.2, 2.0);
+        vec2 p = vWorldPos.xz;
+        float dist = length(cameraPosition - vWorldPos);
+
+        // Pre-fold AA drainage grating / concrete expansion joints
+        vec2 tc = p * 0.42;
+        vec2 tile = abs(fract(tc - 0.5) - 0.5);
+        vec2 fw = max(vec2(0.004), vec2(length(vec2(dFdx(tc.x), dFdy(tc.x))), length(vec2(dFdx(tc.y), dFdy(tc.y)))));
+        float seam = max(1.0 - smoothstep(0.0, fw.x * 1.45, tile.x), 1.0 - smoothstep(0.0, fw.y * 1.45, tile.y))
+                   * (1.0 - smoothstep(0.28, 0.72, max(fw.x, fw.y)));
+
+        float grain = sigFbm3(p * 0.9);
+        vec3 base = vec3(0.005, 0.007, 0.011) + vec3(0.005, 0.007, 0.012) * grain - vec3(0.003) * seam;
+
+        // Analytical horizontal Mach-diamond specular streak directly below the supersonic plume
+        float xAlong = ${NOZZLE_EXIT_X.toFixed(2)} - p.x;
+        float xn = clamp(xAlong / max(1.0, uPlumeLength), 0.0, 1.0);
+        float inSpan = smoothstep(-0.6, 0.4, xAlong) * (1.0 - smoothstep(0.80, 1.08, xn));
+        float diamondWave = 0.45 + 0.55 * sqr(cos(3.14159265 * (xAlong / max(0.8, uShockSpacing))));
+        float streakZ = exp(-sqr((p.y + 0.2) / 3.8));
+        vec3 reflCol = mix(vec3(0.24, 0.56, 1.38), vec3(0.55, 0.34, 1.18), xn * 0.85);
+        if (uStageRig > 0.5 && uStageRig < 1.5) reflCol = mix(vec3(1.15, 0.76, 0.30), vec3(1.25, 0.48, 0.10), xn);
+        reflCol = rotateHue(reflCol, uKeyHue * 0.18, 0.20);
+
+        vec3 col = base + reflCol * inSpan * streakZ * diamondWave * (0.20 + thrust * 0.24 + uDownbeatPulse * 0.08) * (1.0 - seam * 0.4);
+        float wallFade = 1.0 - smoothstep(-11.5, -7.0, vWorldPos.z);
+        float haze = 1.0 - exp(-sqr(dist * 0.018));
+        col = mix(col, vec3(0.003, 0.005, 0.010), clamp(max(haze * 0.82, wallFade * 0.96), 0.0, 1.0));
+        col = applyLuminanceTint(col, uTintColor, uTintStrength);
+        fragColor = vec4(clampHdr(col), 1.0);
+      }
+    `,
+  }));
+  const deckMesh = new THREE.Mesh(deckGeo, deckMat);
+  deckMesh.position.set(0.0, FLOOR_Y, -3.5);
+  deckMesh.renderOrder = 1;
+  scene.add(deckMesh);
+
+  return {
+    id: 'skunkworks-mach-plume',
+    tier: SCALE_TIERS.TIER_3_OPTICAL,
+    scaleTier: SCALE_TIERS.TIER_3_OPTICAL,
+    fov: 40,
+    vFovDeg: 40,
+    exposure: 0.94,
+    chromatic: 0.0009,
+    vignette: 0.26,
+    grain: 0.009,
+    anamorphic: 0.18,
+    anamorphicTint: 0x7dd3fc,
+    bloom: { strength: 0.26, radius: 0.24, threshold: 1.38 },
+    initialTime: 1.6,
+    cameraConfig: { baseDist: 17.5, heroHalfWidth: 14.5, margin: 1.06, minFactor: 0.85, maxFactor: 1.48 },
+    getFluidDebugTexture: () => null,
+    getSceneMetrics: () => ({
+      heroType: 'skunkworks-mach-plume',
+      drawCalls: 6,
+      nozzleExitX: NOZZLE_EXIT_X,
+      petalCount: PETAL_COUNT,
+      emberCount: EMBER_COUNT,
+      raySteps: RAY_STEPS,
+      afterburnerThrust: macroThrust,
+      nozzlePressureRatio: macroNpr,
+      schlierenShimmer: macroSchlieren,
+      shockSpacing: shared.uShockSpacing.value,
+      plumeLength: shared.uPlumeLength.value,
+      nozzleDilation: shared.uNozzleDilation.value,
+      usesRaymarching: true,
+      usesPreFoldAA: true,
+      stationaryCamera: true,
+      cornerCrtProp: false,
+    }),
+    warmup() {},
+    preRender() {},
+    update(opts = {}) {
+      const s = dsp.update(opts.ballistics, opts.audioData, opts.dt);
+      const tintStr = resolveTint(opts);
+      const mv = opts?.macros || getMacroValues('cin3d-skunkworks-mach-plume');
+      macroThrust = clamp(Number.isFinite(mv.afterburnerThrust) ? mv.afterburnerThrust : 1.0, 0.2, 2.0);
+      macroNpr = clamp(Number.isFinite(mv.nozzlePressureRatio) ? mv.nozzlePressureRatio : 1.0, 0.5, 1.8);
+      macroSchlieren = clamp(Number.isFinite(mv.schlierenShimmer) ? mv.schlierenShimmer : 1.0, 0.0, 2.0);
+
+      const subBass = clamp01(opts.ballistics?.subBass ?? s.bass);
+      const ev = evaluateSkunkworksMachPlume({
+        axialDist: 2.0,
+        radialDist: 0.0,
+        nozzlePressureRatio: macroNpr,
+        afterburnerThrust: macroThrust,
+        subBass,
+        punchGroove: s.punchGroove,
+        transient: s.fastTransient,
+        time: s.time,
+      });
+
+      shared.uAfterburnerThrust.value = macroThrust;
+      shared.uNozzlePressureRatio.value = macroNpr;
+      shared.uSchlierenShimmer.value = macroSchlieren;
+      shared.uNozzleDilation.value = ev.nozzleDilation;
+      shared.uPlumeLength.value = ev.plumeLength;
+      shared.uShockSpacing.value = ev.shockSpacing;
+      shared.uExitRadius.value = ev.exitRadius;
+      shared.uSubBass.value = subBass;
+
+      syncSharedSignatureUniforms(shared, s, opts.stageRig ?? 0, _tintColor, tintStr, opts.pixelRatio ?? 1);
+
+      if (opts.camera) {
+        const framing = computeSignatureCameraFraming(opts.aspect ?? 16 / 9, {
+          heroHalfWidth: 14.5,
+          heroHalfHeight: 4.8,
+          vFovDeg: 40,
+          margin: 1.06,
+          minDist: 16.0,
+          maxDist: 26.5,
+        });
+        // Stationary Studio Camera Lock (strictly a function of aspect only)
+        opts.camera.position.set(0.0, 0.65, framing.distance);
+        _lookTarget.set(0.0, 0.25, -2.0);
+        opts.camera.lookAt(_lookTarget);
+      }
+      return {
+        anamorphic: 0.14 + (s.downbeatPulse * 0.10 + s.fastTransient * 0.08) * macroThrust,
+        schlierenStrength: 0.0022 * macroSchlieren * (0.55 + 0.45 * macroThrust),
+        schlierenAxisY: 0.50,
+        shockStrength: s.fastTransient * 0.03 * macroThrust,
+      };
+    },
+    dispose() {
+      disposables.forEach((d) => d.dispose?.());
+      disposables.length = 0;
+    },
+  };
+}
+
+// ============================================================================
+// PURE-JS EVALUATOR 6: LOZANO VOICE ARRAY (64-BEACON MIE SEARCHLIGHT AMPHITHEATER)
+// ============================================================================
+/**
+ * Deterministic pure-JS analytical twin of Rafael Lozano-Hemmer inspired
+ * `lozano-voice-array` projector pitch, Mie haze scattering, beam divergence,
+ * and vocal-formant (300 Hz - 3.4 kHz, bins 24..48) weighting.
+ */
+export function evaluateLozanoSearchlightBeam({
+  beamIndex = 0,
+  bandValue = 0.4,
+  transient = 0.0,
+  formantEnergy = 0.4,
+  atriumHazeDensity = 1.0,
+  beamApertureFocus = 1.0,
+  formantElevationSpan = 1.0,
+  axialDist = 0.5,
+} = {}) {
+  const idx = clamp(Math.floor(Number.isFinite(beamIndex) ? beamIndex : 0), 0, 63);
+  const b = clamp01(bandValue);
+  const tr = clamp01(transient);
+  const fm = clamp01(formantEnergy);
+  const haze = clamp(Number.isFinite(atriumHazeDensity) ? atriumHazeDensity : 1.0, 0.2, 2.0);
+  const focus = clamp(Number.isFinite(beamApertureFocus) ? beamApertureFocus : 1.0, 0.4, 1.8);
+  const elevSpan = clamp(Number.isFinite(formantElevationSpan) ? formantElevationSpan : 1.0, 0.3, 1.8);
+  const distNorm = clamp01(axialDist);
+
+  // Vocal formant emphasis peaks across 300 Hz – 3.4 kHz (~bins 24..48 of 64 log bands)
+  const formantWeight = Math.exp(-((idx - 35.5) * (idx - 35.5)) / 185.0);
+  const drive = clamp(b * 0.65 + tr * 0.48 + fm * (0.35 + 0.55 * formantWeight), 0.0, 1.6);
+
+  // Tilt inward from straight vertical (+Y): quiet beams poise upright, resonant/formant beams fan across atrium
+  const elevationRad = clamp((0.10 + (0.28 * drive + 0.16 * formantWeight * fm) * elevSpan), 0.06, 0.92);
+  // Higher focus narrows divergence into a tight collimated blade
+  const halfAngleRad = clamp(0.068 / Math.pow(focus, 0.85) * (1.0 + 0.20 * (1.0 - Math.min(1.0, drive))), 0.025, 0.16);
+  const beamWidth = Math.max(0.08, 0.14 + distNorm * 26.0 * Math.tan(halfAngleRad));
+  const attenuation = Math.exp(-distNorm * (0.95 + haze * 0.55));
+  const hazeScatter = clamp(haze * (0.28 + 0.72 * attenuation), 0.0, 2.5);
+  const intensity = clamp((0.10 + drive * 0.85) * (0.38 + 0.62 * hazeScatter) * (0.65 + 0.35 * focus), 0.0, 2.8);
+  const dispersionOffset = clamp((0.004 + (1.0 - Math.min(1.0, (focus - 0.4) / 1.4)) * 0.012) * (0.5 + 0.5 * distNorm), 0.002, 0.028);
+
+  return {
+    elevationRad: Number.isFinite(elevationRad) ? elevationRad : 0.2,
+    halfAngleRad: Number.isFinite(halfAngleRad) ? halfAngleRad : 0.06,
+    beamWidth: Number.isFinite(beamWidth) ? beamWidth : 0.8,
+    intensity: Number.isFinite(intensity) ? intensity : 0.2,
+    hazeScatter: Number.isFinite(hazeScatter) ? hazeScatter : 0.5,
+    dispersionOffset: Number.isFinite(dispersionOffset) ? dispersionOffset : 0.008,
+    formantWeight: Number.isFinite(formantWeight) ? formantWeight : 0.5,
+  };
+}
+
+// ============================================================================
+// SCENE 6: LOZANO VOICE ARRAY (`cin3d-lozano-voice-array`) — 5 Draws + Mirror
+// ============================================================================
+export function buildLozanoVoiceArrayScene(scene, library, options = {}) {
+  const disposables = [];
+  const track = (obj) => { disposables.push(obj); return obj; };
+  const isSoft = Boolean(options.isSoftwareGl);
+  const hdrFloatSupported = options.hdrFloatSupported !== false;
+
+  const BEACON_COUNT = 64;
+  const FLOOR_Y = -2.2;
+  const ARC_CENTER_Z = -1.2;
+  const ARC_RADIUS = 13.2;
+
+  scene.background = new THREE.Color(0x020409);
+  scene.fog = null;
+  if (library?.envRT?.texture) scene.environment = library.envRT.texture;
+
+  const dsp = track(createSignatureDspPack());
+  const shared = createSharedSignatureUniforms(dsp, isSoft);
+  shared.uAtriumHazeDensity = { value: 1.0 };
+  shared.uBeamApertureFocus = { value: 1.0 };
+  shared.uFormantElevationSpan = { value: 1.0 };
+  shared.uFormantEnergy = { value: 0.25 };
+
+  let macroHaze = 1.0;
+  let macroFocus = 1.0;
+  let macroElevSpan = 1.0;
+
+  // Shared GLSL3 pitch equation so housings, emitter lenses, and light blades stay 100% locked
+  const GLSL_LOZANO_PITCH = `
+  float lozanoFormantWeight(float idx) {
+    return exp(-sqr((idx - 35.5) / 13.6));
+  }
+  float lozanoPitchRad(float idx, float bandVal, float trVal, float formantEnergy, float elevSpan) {
+    float fw = lozanoFormantWeight(idx);
+    float drive = clamp(bandVal * 0.65 + trVal * 0.48 + formantEnergy * (0.35 + 0.55 * fw), 0.0, 1.6);
+    float span = clamp(safeFloat(elevSpan, 1.0), 0.3, 1.8);
+    return clamp(0.10 + (0.28 * drive + 0.16 * fw * formantEnergy) * span, 0.06, 0.92);
+  }
+  `;
+
+  // --- Planar Mirror Reflection (up to 2560x1440 on 5K 16:9 / 640x360 soft) ---
+  const planarRefl = track(createPlanarReflection({
+    yLevel: FLOOR_Y,
+    hdrFloatSupported,
+    clipBias: 0.008,
+  }));
+
+  // --- Draw 1: Dark-Anodized Semicircular Amphitheater Rotunda Curtain Wall ---
+  const rotundaGeo = track(new THREE.CylinderGeometry(19.5, 19.5, 28.0, 72, 1, true, PI * 0.52, PI * 0.96));
+  rotundaGeo.scale(-1, 1, 1); // Render inside surface cleanly without BackSide overhead
+  const rotundaMat = track(new THREE.ShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    depthWrite: false,
+    side: THREE.FrontSide,
+    uniforms: shared,
+    vertexShader: `
+      out vec2 vUv;
+      out vec3 vWorldPos;
+      void main() {
+        vUv = uv;
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      precision highp float;
+      in vec2 vUv;
+      in vec3 vWorldPos;
+      out vec4 fragColor;
+      uniform float uAtriumHazeDensity;
+      uniform float uFormantEnergy;
+      uniform float uDownbeatPulse;
+      uniform float uStageRig;
+      uniform float uKeyHue;
+      uniform vec3 uTintColor;
+      uniform float uTintStrength;
+      ${GLSL3_SIG_SAFETY}
+      void main() {
+        float haze = clamp(safeFloat(uAtriumHazeDensity, 1.0), 0.2, 2.0);
+        // Vertical fluted dark anodized concrete fins (pre-fold derivative AA)
+        float finCoord = atan(vWorldPos.x, -vWorldPos.z) * 44.0;
+        float fw = max(1e-4, length(vec2(dFdx(finCoord), dFdy(finCoord))));
+        float fin = (0.5 + 0.5 * sin(finCoord * 6.2831853)) * (1.0 - smoothstep(0.28, 0.72, fw));
+
+        float bandY = exp(-sqr((vUv.y - 0.14) / 0.28));
+        vec3 base = vec3(0.003, 0.005, 0.009) + vec3(0.005, 0.007, 0.012) * fin;
+        vec3 bounceTint = uStageRig > 0.5 && uStageRig < 1.5
+          ? vec3(0.18, 0.11, 0.05)
+          : vec3(0.04, 0.11, 0.20);
+        bounceTint = rotateHue(bounceTint, uKeyHue * 0.22, 0.25);
+        vec3 col = base + bounceTint * bandY * haze * (0.12 + uFormantEnergy * 0.16 + uDownbeatPulse * 0.10);
+        col = applyLuminanceTint(col, uTintColor, uTintStrength);
+        fragColor = vec4(clampHdr(col), 1.0);
+      }
+    `,
+  }));
+  const rotundaMesh = new THREE.Mesh(rotundaGeo, rotundaMat);
+  rotundaMesh.position.set(0.0, FLOOR_Y + 13.8, ARC_CENTER_Z);
+  rotundaMesh.renderOrder = 0;
+  scene.add(rotundaMesh);
+
+  // Precompute semicircular 64-beacon transforms facing inward toward focal axis (0, FLOOR_Y, 4.0)
+  const beaconPosX = new Float32Array(BEACON_COUNT);
+  const beaconPosZ = new Float32Array(BEACON_COUNT);
+  const beaconYaw = new Float32Array(BEACON_COUNT);
+  const beaconIdxAttr = new Float32Array(BEACON_COUNT);
+  for (let i = 0; i < BEACON_COUNT; i++) {
+    const t = i / (BEACON_COUNT - 1);
+    const arcAng = (t * 2.0 - 1.0) * 1.18; // -67.6° .. +67.6°
+    const rad = ARC_RADIUS + (i & 1) * 0.52;
+    const bx = Math.sin(arcAng) * rad;
+    const bz = ARC_CENTER_Z - Math.cos(arcAng) * rad;
+    beaconPosX[i] = bx;
+    beaconPosZ[i] = bz;
+    // Rotate +Z local face inward toward (0, FLOOR_Y, 4.2)
+    beaconYaw[i] = Math.atan2(-bx, 4.2 - bz);
+    beaconIdxAttr[i] = i;
+  }
+
+  // --- Draw 2: 64 Instanced Precision Xenon/LED Optical Projector Housings ---
+  const basePed = new THREE.CylinderGeometry(0.24, 0.30, 0.24, 14);
+  basePed.translate(0, 0.12, 0);
+  const yokeL = new THREE.BoxGeometry(0.06, 0.58, 0.12);
+  yokeL.translate(-0.22, 0.44, 0);
+  const yokeR = new THREE.BoxGeometry(0.06, 0.58, 0.12);
+  yokeR.translate(0.22, 0.44, 0);
+  const barrel = new THREE.CylinderGeometry(0.18, 0.20, 0.56, 16);
+  barrel.translate(0, 0.08, 0);
+  const shroud = new THREE.TorusGeometry(0.19, 0.03, 8, 16);
+  shroud.rotateX(PI * 0.5);
+  shroud.translate(0, 0.36, 0);
+
+  // part = 0: stationary yoke/pedestal, part = 1: pitching barrel/shroud (pivots around y = 0.62)
+  const housingGeo = track(mergeTaggedParts([
+    { geometry: basePed, part: 0.0 },
+    { geometry: yokeL, part: 0.0 },
+    { geometry: yokeR, part: 0.0 },
+    { geometry: barrel, part: 1.0 },
+    { geometry: shroud, part: 1.0 },
+  ]));
+  housingGeo.setAttribute('aBeaconIdx', new THREE.InstancedBufferAttribute(beaconIdxAttr, 1));
+
+  const housingMat = track(new THREE.ShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    uniforms: shared,
+    vertexShader: `
+      in float aPart;
+      in float aBeaconIdx;
+      uniform sampler2D uAudioSpectrumTex;
+      uniform float uFormantEnergy;
+      uniform float uFormantElevationSpan;
+      out vec3 vWorldPos;
+      out vec3 vNormalW;
+      out float vPart;
+      out float vIdx;
+      ${GLSL3_SIG_SAFETY}
+      ${GLSL_LOZANO_PITCH}
+      void main() {
+        float uBand = (aBeaconIdx + 0.5) / 64.0;
+        vec3 sp = texture(uAudioSpectrumTex, vec2(uBand, 0.5)).rgb;
+        float pitch = lozanoPitchRad(aBeaconIdx, sp.r, sp.b, uFormantEnergy, uFormantElevationSpan);
+
+        vec3 lp = position;
+        vec3 ln = normal;
+        if (aPart > 0.5) {
+          // Pitch barrel around yoke trunnion (local +Z inward tilt)
+          float cp = cos(pitch);
+          float spn = sin(pitch);
+          lp = vec3(lp.x, lp.y * cp - lp.z * spn + 0.62, lp.y * spn + lp.z * cp);
+          ln = vec3(ln.x, ln.y * cp - ln.z * spn, ln.y * spn + ln.z * cp);
+        }
+        vec4 wp = modelMatrix * instanceMatrix * vec4(lp, 1.0);
+        vWorldPos = wp.xyz;
+        vNormalW = safeNormalize(mat3(modelMatrix) * (mat3(instanceMatrix) * ln), vec3(0.0, 1.0, 0.0));
+        vPart = aPart;
+        vIdx = aBeaconIdx;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      precision highp float;
+      in vec3 vWorldPos;
+      in vec3 vNormalW;
+      in float vPart;
+      in float vIdx;
+      out vec4 fragColor;
+      uniform sampler2D uAudioSpectrumTex;
+      uniform float uStageRig;
+      uniform float uKeyHue;
+      uniform vec3 uTintColor;
+      uniform float uTintStrength;
+      ${GLSL3_SIG_SAFETY}
+      void main() {
+        vec3 N = safeNormalize(vNormalW, vec3(0.0, 1.0, 0.0));
+        vec3 V = safeNormalize(cameraPosition - vWorldPos, vec3(0.0, 0.0, 1.0));
+        float fresnel = 0.06 + 0.94 * safePow(1.0 - clamp(dot(N, V), 0.02, 1.0), 3.6);
+        vec3 sp = texture(uAudioSpectrumTex, vec2((vIdx + 0.5) / 64.0, 0.5)).rgb;
+
+        vec3 base = vPart > 0.5 ? vec3(0.024, 0.028, 0.036) : vec3(0.015, 0.018, 0.024);
+        vec3 L = safeNormalize(vec3(0.0, 0.88, 0.45), vec3(0.0, 1.0, 0.0));
+        float diff = 0.28 + 0.72 * max(0.0, dot(N, L));
+        vec3 col = base * diff + vec3(0.28, 0.36, 0.48) * fresnel * 0.26;
+        // Subtle anodized collar glint proportional to beacon audio drive
+        vec3 accent = uStageRig > 0.5 && uStageRig < 1.5 ? vec3(1.15, 0.74, 0.32) : vec3(0.32, 0.76, 1.15);
+        accent = rotateHue(accent, uKeyHue * 0.25, 0.25);
+        col += accent * fresnel * (0.04 + sp.r * 0.14 + sp.b * 0.12) * vPart;
+        col = applyLuminanceTint(col, uTintColor, uTintStrength);
+        fragColor = vec4(clampHdr(col), 1.0);
+      }
+    `,
+  }));
+  const housingMesh = new THREE.InstancedMesh(housingGeo, housingMat, BEACON_COUNT);
+  for (let i = 0; i < BEACON_COUNT; i++) {
+    _vecA.set(beaconPosX[i], FLOOR_Y, beaconPosZ[i]);
+    _eulerA.set(0, beaconYaw[i], 0);
+    _quatA.setFromEuler(_eulerA);
+    _scaleV.set(1, 1, 1);
+    _mat4.compose(_vecA, _quatA, _scaleV);
+    housingMesh.setMatrixAt(i, _mat4);
+  }
+  housingMesh.instanceMatrix.needsUpdate = true;
+  housingMesh.frustumCulled = false;
+  housingMesh.renderOrder = 2;
+  track(housingMesh);
+  scene.add(housingMesh);
+
+  // --- Draw 3: 64 Instanced Emitter Optical Lenses ---
+  const lensGeo = track(new THREE.CircleGeometry(0.165, 16));
+  lensGeo.rotateX(-PI * 0.5);
+  lensGeo.translate(0, 0.365, 0);
+  lensGeo.setAttribute('aBeaconIdx', new THREE.InstancedBufferAttribute(beaconIdxAttr, 1));
+  const lensMat = track(new THREE.ShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    uniforms: shared,
+    vertexShader: `
+      in float aBeaconIdx;
+      uniform sampler2D uAudioSpectrumTex;
+      uniform float uFormantEnergy;
+      uniform float uFormantElevationSpan;
+      out float vBand;
+      out float vTr;
+      out float vIdx;
+      out vec2 vUv;
+      ${GLSL3_SIG_SAFETY}
+      ${GLSL_LOZANO_PITCH}
+      void main() {
+        vUv = uv;
+        vIdx = aBeaconIdx;
+        vec3 sp = texture(uAudioSpectrumTex, vec2((aBeaconIdx + 0.5) / 64.0, 0.5)).rgb;
+        vBand = sp.r;
+        vTr = sp.b;
+        float pitch = lozanoPitchRad(aBeaconIdx, sp.r, sp.b, uFormantEnergy, uFormantElevationSpan);
+        float cp = cos(pitch);
+        float spn = sin(pitch);
+        vec3 lp = vec3(position.x, position.y * cp - position.z * spn + 0.62, position.y * spn + position.z * cp);
+        gl_Position = projectionMatrix * viewMatrix * modelMatrix * instanceMatrix * vec4(lp, 1.0);
+      }
+    `,
+    fragmentShader: `
+      precision highp float;
+      in float vBand;
+      in float vTr;
+      in float vIdx;
+      in vec2 vUv;
+      out vec4 fragColor;
+      uniform float uFormantEnergy;
+      uniform float uStageRig;
+      uniform float uKeyHue;
+      uniform vec3 uTintColor;
+      uniform float uTintStrength;
+      ${GLSL3_SIG_SAFETY}
+      ${GLSL_LOZANO_PITCH}
+      void main() {
+        float fw = lozanoFormantWeight(vIdx);
+        float r = length(vUv - 0.5) * 2.0;
+        float dome = exp(-sqr(r * 1.45));
+        vec3 xenon = uStageRig > 0.5 && uStageRig < 1.5
+          ? mix(vec3(1.15, 0.72, 0.28), vec3(1.45, 1.32, 1.08), dome)
+          : mix(vec3(0.45, 0.84, 1.25), vec3(1.25, 1.38, 1.55), dome);
+        xenon = rotateHue(xenon, uKeyHue * 0.22 + (vIdx / 64.0 - 0.5) * 0.08, 0.22);
+        float gain = 0.24 + vBand * 1.05 + vTr * 0.85 + uFormantEnergy * fw * 0.55;
+        vec3 col = applyLuminanceTint(xenon * dome * gain, uTintColor, uTintStrength);
+        fragColor = vec4(clampHdr(col), 1.0);
+      }
+    `,
+  }));
+  const lensMesh = new THREE.InstancedMesh(lensGeo, lensMat, BEACON_COUNT);
+  for (let i = 0; i < BEACON_COUNT; i++) {
+    _vecA.set(beaconPosX[i], FLOOR_Y, beaconPosZ[i]);
+    _eulerA.set(0, beaconYaw[i], 0);
+    _quatA.setFromEuler(_eulerA);
+    _scaleV.set(1, 1, 1);
+    _mat4.compose(_vecA, _quatA, _scaleV);
+    lensMesh.setMatrixAt(i, _mat4);
+  }
+  lensMesh.instanceMatrix.needsUpdate = true;
+  lensMesh.frustumCulled = false;
+  lensMesh.renderOrder = 3;
+  track(lensMesh);
+  scene.add(lensMesh);
+
+  // --- Draw 4: 64 Instanced Intersecting Volumetric Mie-Scattering Light Blades/Cones ---
+  const BEAM_LEN = 26.0;
+  const outerCone = new THREE.CylinderGeometry(1.0, 0.16, BEAM_LEN, 18, 1, true);
+  outerCone.translate(0, BEAM_LEN * 0.5 + 0.36, 0);
+  const innerCore = new THREE.CylinderGeometry(0.36, 0.09, BEAM_LEN, 12, 1, true);
+  innerCore.translate(0, BEAM_LEN * 0.5 + 0.36, 0);
+  // part = 0: outer Mie halo cone, part = 1: tight inner collimated xenon blade
+  const beamGeo = track(mergeTaggedParts([
+    { geometry: outerCone, part: 0.0 },
+    { geometry: innerCore, part: 1.0 },
+  ]));
+  beamGeo.setAttribute('aBeaconIdx', new THREE.InstancedBufferAttribute(beaconIdxAttr, 1));
+
+  const beamMat = track(new THREE.ShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: shared,
+    vertexShader: `
+      in float aPart;
+      in float aBeaconIdx;
+      uniform sampler2D uAudioSpectrumTex;
+      uniform float uFormantEnergy;
+      uniform float uBeamApertureFocus;
+      uniform float uFormantElevationSpan;
+      out vec3 vWorldPos;
+      out vec3 vNormalW;
+      out float vAlong;
+      out float vPart;
+      out float vBand;
+      out float vTr;
+      out float vIdx;
+      ${GLSL3_SIG_SAFETY}
+      ${GLSL_LOZANO_PITCH}
+      void main() {
+        vec3 sp = texture(uAudioSpectrumTex, vec2((aBeaconIdx + 0.5) / 64.0, 0.5)).rgb;
+        float pitch = lozanoPitchRad(aBeaconIdx, sp.r, sp.b, uFormantEnergy, uFormantElevationSpan);
+        float focus = clamp(safeFloat(uBeamApertureFocus, 1.0), 0.4, 1.8);
+        float along = clamp((position.y - 0.36) / ${BEAM_LEN.toFixed(1)}, 0.0, 1.0);
+
+        // Beam divergence scales inversely with beamApertureFocus (collimated razor blade vs broad flood cone)
+        float spreadMul = 1.0 / safePow(focus, 0.85);
+        vec3 lp = position;
+        lp.xz *= mix(1.0, spreadMul, along);
+
+        float cp = cos(pitch);
+        float spn = sin(pitch);
+        lp = vec3(lp.x, lp.y * cp - lp.z * spn + 0.62, lp.y * spn + lp.z * cp);
+        vec3 ln = vec3(normal.x, normal.y * cp - normal.z * spn, normal.y * spn + normal.z * cp);
+
+        vec4 wp = modelMatrix * instanceMatrix * vec4(lp, 1.0);
+        vWorldPos = wp.xyz;
+        vNormalW = safeNormalize(mat3(modelMatrix) * (mat3(instanceMatrix) * ln), vec3(0.0, 0.0, 1.0));
+        vAlong = along;
+        vPart = aPart;
+        vBand = sp.r;
+        vTr = sp.b;
+        vIdx = aBeaconIdx;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      precision highp float;
+      in vec3 vWorldPos;
+      in vec3 vNormalW;
+      in float vAlong;
+      in float vPart;
+      in float vBand;
+      in float vTr;
+      in float vIdx;
+      out vec4 fragColor;
+
+      uniform float uChroma[12];
+      uniform float uTime;
+      uniform float uAtriumHazeDensity;
+      uniform float uBeamApertureFocus;
+      uniform float uFormantEnergy;
+      uniform float uDownbeatPulse;
+      uniform float uStageRig;
+      uniform float uKeyHue;
+      uniform float uIsSoft;
+      uniform vec3 uTintColor;
+      uniform float uTintStrength;
+      ${GLSL3_SIG_SAFETY}
+      ${GLSL3_SIG_NOISE2D}
+      ${GLSL3_SIG_CHROMA}
+      ${GLSL_LOZANO_PITCH}
+
+      void main() {
+        float haze = clamp(safeFloat(uAtriumHazeDensity, 1.0), 0.2, 2.0);
+        float focus = clamp(safeFloat(uBeamApertureFocus, 1.0), 0.4, 1.8);
+        float fw = lozanoFormantWeight(vIdx);
+        vec3 N = safeNormalize(vNormalW, vec3(0.0, 0.0, 1.0));
+        vec3 V = safeNormalize(cameraPosition - vWorldPos, vec3(0.0, 0.0, 1.0));
+        float ndv = clamp(abs(dot(N, V)), 0.0, 1.0);
+        // Smooth radial volumetric beam falloff (zero hard cylinder card edges!)
+        float radial = safePow(ndv, vPart > 0.5 ? 2.2 : 1.55);
+
+        // Drifting theater haze turbulence pockets floating through beams
+        float smoke = 0.62 + 0.38 * sigFbm3(vec2(vWorldPos.x * 0.20 + uTime * 0.14, vWorldPos.y * 0.16 - uTime * 0.09));
+        float axialFade = smoothstep(0.0, 0.05, vAlong) * exp(-vAlong * (1.15 + haze * 0.35));
+
+        // Chromatic edge dispersion driven by pitch-class chroma12 + stageRig
+        float ch = sampleChroma(int(mod(vIdx, 12.0)));
+        vec3 coreCol = vec3(0.84, 0.94, 1.12);
+        vec3 edgeTint = hsvToRgb(fract(0.54 + (vIdx / 64.0) * 0.18 + uKeyHue * 0.25), 0.58, 1.05);
+        if (uStageRig > 0.5 && uStageRig < 1.5) {
+          coreCol = vec3(1.18, 0.98, 0.72);
+          edgeTint = vec3(1.12, 0.62, 0.22);
+        } else if (uStageRig > 1.5 && uStageRig < 2.5) {
+          coreCol = vec3(0.82, 1.08, 1.18);
+          edgeTint = vec3(0.24, 0.88, 0.92);
+        }
+        float fringe = 1.0 - smoothstep(0.15, 0.72, ndv);
+        vec3 beamCol = mix(coreCol, edgeTint, clamp(fringe * (0.48 + ch * 0.35) + (1.0 - vPart) * 0.28, 0.0, 0.85));
+
+        float energy = 0.16 + vBand * 0.88 + vTr * 0.72 + uFormantEnergy * fw * 0.45 + uDownbeatPulse * 0.14;
+        // Tight anti-whiteout gain calibration across 64 crossing beams
+        float layerGain = vPart > 0.5 ? 0.165 : 0.058;
+        float softScale = uIsSoft > 0.5 ? 1.15 : 1.0;
+        float intensity = radial * axialFade * smoke * energy * haze * (0.70 + 0.30 * focus) * layerGain * softScale;
+        vec3 col = applyLuminanceTint(beamCol * intensity, uTintColor, uTintStrength);
+        fragColor = vec4(clampHdr(col), 1.0);
+      }
+    `,
+  }));
+  const beamMesh = new THREE.InstancedMesh(beamGeo, beamMat, BEACON_COUNT);
+  for (let i = 0; i < BEACON_COUNT; i++) {
+    _vecA.set(beaconPosX[i], FLOOR_Y, beaconPosZ[i]);
+    _eulerA.set(0, beaconYaw[i], 0);
+    _quatA.setFromEuler(_eulerA);
+    _scaleV.set(1, 1, 1);
+    _mat4.compose(_vecA, _quatA, _scaleV);
+    beamMesh.setMatrixAt(i, _mat4);
+  }
+  beamMesh.instanceMatrix.needsUpdate = true;
+  beamMesh.frustumCulled = false;
+  beamMesh.renderOrder = 4;
+  track(beamMesh);
+  scene.add(beamMesh);
+
+  // --- Draw 5: 2560x1440 Wet-Obsidian Planar Mirror Floor (createPlanarReflection) ---
+  const floorGeo = track(new THREE.PlaneGeometry(88, 60));
+  floorGeo.rotateX(-PI * 0.5);
+  const floorUniforms = {
+    ...shared,
+    tReflection: { value: planarRefl.texture },
+    uTextureMatrix: { value: planarRefl.textureMatrix },
+  };
+  const floorMat = track(new THREE.ShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    uniforms: floorUniforms,
+    vertexShader: `
+      uniform mat4 uTextureMatrix;
+      out vec4 vReflectCoord;
+      out vec3 vWorldPos;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        vReflectCoord = uTextureMatrix * wp;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      precision highp float;
+      in vec4 vReflectCoord;
+      in vec3 vWorldPos;
+      out vec4 fragColor;
+      uniform sampler2D tReflection;
+      uniform float uAtriumHazeDensity;
+      uniform vec3 uTintColor;
+      uniform float uTintStrength;
+      ${GLSL3_SIG_SAFETY}
+      ${GLSL3_SIG_NOISE2D}
+      void main() {
+        vec2 p = vWorldPos.xz;
+        vec3 V = safeNormalize(cameraPosition - vWorldPos, vec3(0.0, 1.0, 0.0));
+        float dist = length(cameraPosition - vWorldPos);
+
+        // Pre-fold AA honed wet-obsidian slab seams
+        vec2 tc = p * 0.32;
+        vec2 tile = abs(fract(tc - 0.5) - 0.5);
+        vec2 fw = max(vec2(0.004), vec2(length(vec2(dFdx(tc.x), dFdy(tc.x))), length(vec2(dFdx(tc.y), dFdy(tc.y)))));
+        float joint = max(1.0 - smoothstep(0.0, fw.x * 1.45, tile.x), 1.0 - smoothstep(0.0, fw.y * 1.45, tile.y))
+                    * (1.0 - smoothstep(0.28, 0.68, max(fw.x, fw.y)));
+
+        float nX = sigValueNoise(p * 0.78) - 0.5;
+        float nZ = sigValueNoise(p * 0.78 + vec2(3.9, 8.7)) - 0.5;
+        vec3 N = safeNormalize(vec3(nX * 0.020, 1.0, nZ * 0.020), vec3(0.0, 1.0, 0.0));
+
+        vec2 projUv = vReflectCoord.xy / max(0.0001, vReflectCoord.w);
+        vec2 reflUv = clamp(projUv + N.xz * 0.022, vec2(0.002), vec2(0.998));
+        vec3 refl = safeVec3(texture(tReflection, reflUv).rgb);
+        vec3 reflB = 0.5 * (
+          safeVec3(texture(tReflection, clamp(reflUv + vec2(0.0, 0.0032), vec2(0.002), vec2(0.998))).rgb) +
+          safeVec3(texture(tReflection, clamp(reflUv - vec2(0.0, 0.0032), vec2(0.002), vec2(0.998))).rgb)
+        );
+        refl = mix(refl, reflB, 0.30);
+
+        float ndv = clamp(dot(N, V), 0.02, 1.0);
+        float fresnel = 0.05 + 0.95 * safePow(1.0 - ndv, 4.0);
+        vec3 obsidianBase = vec3(0.003, 0.005, 0.010) + vec3(0.006, 0.009, 0.015) * joint;
+        vec3 col = obsidianBase + refl * (0.34 + 0.62 * fresnel) * (1.0 - joint * 0.32);
+
+        float fogFactor = 1.0 - exp(-sqr(dist * (0.015 + uAtriumHazeDensity * 0.003)));
+        col = mix(col, vec3(0.002, 0.004, 0.009), clamp(fogFactor * 0.85, 0.0, 0.92));
+        col = applyLuminanceTint(col, uTintColor, uTintStrength);
+        fragColor = vec4(clampHdr(col), 1.0);
+      }
+    `,
+  }));
+  const floorMesh = new THREE.Mesh(floorGeo, floorMat);
+  floorMesh.position.y = FLOOR_Y;
+  floorMesh.renderOrder = 1;
+  scene.add(floorMesh);
+
+  return {
+    id: 'lozano-voice-array',
+    tier: SCALE_TIERS.TIER_3_OPTICAL,
+    scaleTier: SCALE_TIERS.TIER_3_OPTICAL,
+    fov: 44,
+    vFovDeg: 44,
+    exposure: 0.94,
+    chromatic: 0.0008,
+    vignette: 0.24,
+    grain: 0.008,
+    anamorphic: 0.14,
+    anamorphicTint: 0x93c5fd,
+    bloom: { strength: 0.22, radius: 0.24, threshold: 1.42 },
+    initialTime: 1.6,
+    cameraConfig: { baseDist: 16.5, heroHalfWidth: 14.5, margin: 1.06, minFactor: 0.85, maxFactor: 1.48 },
+    getFluidDebugTexture: () => null,
+    getSceneMetrics: () => ({
+      heroType: 'lozano-voice-array',
+      drawCalls: 5,
+      beaconCount: BEACON_COUNT,
+      atriumHazeDensity: macroHaze,
+      beamApertureFocus: macroFocus,
+      formantElevationSpan: macroElevSpan,
+      formantEnergy: shared.uFormantEnergy.value,
+      usesPlanarReflection: true,
+      usesRaymarching: false,
+      usesPreFoldAA: true,
+      stationaryCamera: true,
+      cornerCrtProp: false,
+    }),
+    warmup() {},
+    preRender(r, cam, { qualityTier = 0, isSoftwareGl = false } = {}) {
+      planarRefl.render(r, scene, cam, floorMesh, { qualityTier, isSoftwareGl });
+    },
+    update(opts = {}) {
+      const s = dsp.update(opts.ballistics, opts.audioData, opts.dt);
+      const tintStr = resolveTint(opts);
+      const mv = opts?.macros || getMacroValues('cin3d-lozano-voice-array');
+      macroHaze = clamp(Number.isFinite(mv.atriumHazeDensity) ? mv.atriumHazeDensity : 1.0, 0.2, 2.0);
+      macroFocus = clamp(Number.isFinite(mv.beamApertureFocus) ? mv.beamApertureFocus : 1.0, 0.4, 1.8);
+      macroElevSpan = clamp(Number.isFinite(mv.formantElevationSpan) ? mv.formantElevationSpan : 1.0, 0.3, 1.8);
+
+      // Compute vocal-formant mid-band energy (300 Hz – 3.4 kHz, ~bins 24..48) zero-GC
+      let formantSum = 0.0;
+      for (let i = 24; i <= 48; i++) formantSum += dsp.bands64[i];
+      const formantEnergy = clamp01(formantSum / 25.0);
+
+      shared.uAtriumHazeDensity.value = macroHaze;
+      shared.uBeamApertureFocus.value = macroFocus;
+      shared.uFormantElevationSpan.value = macroElevSpan;
+      shared.uFormantEnergy.value = formantEnergy;
+
+      syncSharedSignatureUniforms(shared, s, opts.stageRig ?? 0, _tintColor, tintStr, opts.pixelRatio ?? 1);
+
+      if (opts.camera) {
+        const framing = computeSignatureCameraFraming(opts.aspect ?? 16 / 9, {
+          heroHalfWidth: 14.2,
+          heroHalfHeight: 6.0,
+          vFovDeg: 44,
+          margin: 1.06,
+          minDist: 14.5,
+          maxDist: 23.5,
+        });
+        // Stationary Studio Camera Lock (strictly a function of aspect only)
+        opts.camera.position.set(0.0, 2.05, framing.distance - 2.6);
+        _lookTarget.set(0.0, 2.6, -6.5);
+        opts.camera.lookAt(_lookTarget);
+      }
+      return {
+        anamorphic: 0.10 + (s.downbeatPulse * 0.09 + formantEnergy * 0.06) * (0.65 + 0.35 * macroHaze),
+      };
     },
     dispose() {
       disposables.forEach((d) => d.dispose?.());

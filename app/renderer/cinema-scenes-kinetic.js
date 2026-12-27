@@ -16,6 +16,7 @@ import * as THREE from 'three';
 import { SCALE_TIERS } from './audio-ballistics.js';
 import { NavierStokesSolver, detectFloatFluidSupport } from './fluid-solver.js';
 import { createPlanarReflection } from './planar-reflection.js';
+import { getMacroValues } from './preset-macros.js';
 
 // ============================================================================
 // SHARED ZERO-GC SCRATCH STATE & CONSTANTS
@@ -872,6 +873,8 @@ export function buildKineticCurlAcceleratorScene(scene, library, options = {}) {
         uPunchGroove: { value: 0 },
         uMacroEnvelope: { value: 0.35 },
         uShockPhase: { value: 0 },
+        uCurlTurbulence: { value: 1.0 },
+        uShockwaveImpulse: { value: 1.0 },
       },
       vertexShader: SIM_VERT,
       fragmentShader: `
@@ -887,6 +890,8 @@ export function buildKineticCurlAcceleratorScene(scene, library, options = {}) {
         uniform float uPunchGroove;
         uniform float uMacroEnvelope;
         uniform float uShockPhase;
+        uniform float uCurlTurbulence;
+        uniform float uShockwaveImpulse;
         ${GLSL3_SAFETY_HELPERS}
         ${GLSL3_CURL_FIELD}
         ${SEED_HASH_GLSL}
@@ -911,10 +916,12 @@ export function buildKineticCurlAcceleratorScene(scene, library, options = {}) {
           float bandTr = bSample.b;
 
           // 1. Divergence-free 3D curl turbulence (3-octave cascade for razor wispy filaments!)
+          float curlMul = clamp(safeFloat(uCurlTurbulence, 1.0), 0.25, 2.5);
+          float shockMul = clamp(safeFloat(uShockwaveImpulse, 1.0), 0.0, 2.2);
           vec3 c1 = curlTurbulence(p * (0.95 + uMacroEnvelope * 0.28), uTime * 0.72);
           vec3 c2 = curlTurbulence(p * 2.15 + vec3(4.3, -2.7, 1.9), uTime * 1.18) * 0.36;
           vec3 c3 = curlTurbulence(p * 4.35 + vec3(-2.1, 3.7, -4.4), uTime * 1.72) * 0.16;
-          vec3 curlForce = (c1 + c2 + c3) * (7.2 + uMacroEnvelope * 8.0 + bandAmp * 7.5 + bandTr * 14.0);
+          vec3 curlForce = (c1 + c2 + c3) * (7.2 + uMacroEnvelope * 8.0 + bandAmp * 7.5 + bandTr * 14.0) * curlMul;
 
           // 2. Dual toroidal magnetic confinement keeps particles swirling around empty dark core
           vec3 rVec = vec3(p.x * 0.58, p.y * 1.18, p.z * 0.95);
@@ -938,12 +945,12 @@ export function buildKineticCurlAcceleratorScene(scene, library, options = {}) {
           float shellRadius = fract(uShockPhase + bandU * 0.35) * 14.5;
           float waveBand = exp(-sqr((rLen - shellRadius) * 0.92));
           float globalShell = exp(-sqr((rLen - fract(uShockPhase) * 14.0) * 0.85));
-          vec3 shockForce = radDir * (globalShell * uPunchGroove * 16.0 + waveBand * (uFastTransient * 14.0 + bandTr * 20.0));
+          vec3 shockForce = radDir * (globalShell * uPunchGroove * 16.0 + waveBand * (uFastTransient * 14.0 + bandTr * 20.0)) * shockMul;
 
           // 4. Instantaneous per-band transients64 & fastTransient tangential spark bursts
           float sparkMask = smoothstep(0.18, 0.90, max(uFastTransient * 0.75, bandTr * 1.15));
           vec3 sparkDir = safeNormalize(cross(radDir, vec3(sin(float(tc.x)), 1.0, cos(float(tc.y)))), tangent);
-          vec3 sparkBurst = sparkDir * sparkMask * (11.0 + bandTr * 16.0);
+          vec3 sparkBurst = sparkDir * sparkMask * (11.0 + bandTr * 16.0) * shockMul;
 
           vec3 force = curlForce + confine + accelDrive + coreRepel + shockForce + sparkBurst;
           float drag = exp(-clamp(uDt, 0.002, 0.04) * (1.85 - uMacroEnvelope * 0.35));
@@ -1033,6 +1040,10 @@ export function buildKineticCurlAcceleratorScene(scene, library, options = {}) {
     isSeeded = true;
   }
 
+  let macroCurlTurbulence = 1.0;
+  let macroShockwaveImpulse = 1.0;
+  let macroRibbonTrailLength = 1.0;
+
   function stepSimulation(ren, dt, timeSec, s) {
     if (!useFloatFbo || !ren || !posRT || !velRT) return;
     if (!isSeeded) seedSimulation(ren);
@@ -1051,6 +1062,8 @@ export function buildKineticCurlAcceleratorScene(scene, library, options = {}) {
     vu.uPunchGroove.value = s.punchGroove;
     vu.uMacroEnvelope.value = s.macroEnvelope;
     vu.uShockPhase.value = shockPhase;
+    vu.uCurlTurbulence.value = macroCurlTurbulence;
+    vu.uShockwaveImpulse.value = macroShockwaveImpulse;
     runSimPass(ren, updateVelMat, velRT.write);
     velRT.swap();
 
@@ -1091,6 +1104,9 @@ export function buildKineticCurlAcceleratorScene(scene, library, options = {}) {
     uPunchGroove: { value: 0 },
     uMacroEnvelope: { value: 0.35 },
     uStageRig: { value: 0 },
+    uCurlTurbulence: { value: 1.0 },
+    uShockwaveImpulse: { value: 1.0 },
+    uRibbonTrailLength: { value: 1.0 },
   };
 
   const ribbonMat = track(new THREE.ShaderMaterial({
@@ -1113,6 +1129,9 @@ export function buildKineticCurlAcceleratorScene(scene, library, options = {}) {
       uniform float uFastTransient;
       uniform float uPunchGroove;
       uniform float uMacroEnvelope;
+      uniform float uCurlTurbulence;
+      uniform float uShockwaveImpulse;
+      uniform float uRibbonTrailLength;
 
       out vec2 vUv;
       out float vSpeedNorm;
@@ -1144,6 +1163,9 @@ export function buildKineticCurlAcceleratorScene(scene, library, options = {}) {
         vec3 worldPos;
         vec3 vel;
         float age;
+        float curlMul = clamp(safeFloat(uCurlTurbulence, 1.0), 0.25, 2.5);
+        float shockMul = clamp(safeFloat(uShockwaveImpulse, 1.0), 0.0, 2.2);
+        float trailMul = clamp(safeFloat(uRibbonTrailLength, 1.0), 0.3, 2.0);
 
         if (uUseFbo > 0.5) {
           vec4 pd = texelFetch(uPosTex, ivec2(ix, iy), 0);
@@ -1156,26 +1178,26 @@ export function buildKineticCurlAcceleratorScene(scene, library, options = {}) {
           float theta = h1 * 6.2831853 + uTime * (0.45 + 0.55 * h2) * (1.0 + uMacroEnvelope * 0.35);
           float phi = h2 * 6.2831853 + uTime * 0.32;
           float ring = (rawIdx & 1) == 0 ? 1.0 : -1.0;
-          float majR = 6.8 + uPunchGroove * 1.4 + 1.6 * cos(theta * 2.0);
+          float majR = 6.8 + uPunchGroove * 1.4 * shockMul + 1.6 * cos(theta * 2.0);
           float minR = 1.0 + 1.7 * fract(h1 * 13.7);
           vec3 p0 = vec3(
             cos(theta) * (majR + cos(phi) * minR),
             sin(theta * 2.0) * 1.7 * ring + sin(phi) * minR * 0.85,
             sin(theta) * (3.5 + cos(phi) * minR * 0.9) * ring
           );
-          vec3 c = curlTurbulence(p0 * 0.95, uTime * 0.72);
-          worldPos = p0 + c * (0.8 + uPunchGroove * 1.15 + bandTr * 0.75);
-          vel = c * (8.5 + uFastTransient * 16.0 + bandTr * 18.0) + vec3(-p0.z, 0.0, p0.x) * 1.4;
+          vec3 c = curlTurbulence(p0 * 0.95, uTime * 0.72) * curlMul;
+          worldPos = p0 + c * (0.8 + uPunchGroove * 1.15 * shockMul + bandTr * 0.75 * shockMul);
+          vel = c * (8.5 + (uFastTransient * 16.0 + bandTr * 18.0) * shockMul) + vec3(-p0.z, 0.0, p0.x) * 1.4;
           age = fract(h1 + uTime * 0.14);
         }
 
         float speed = length(vel);
         vSpeedNorm = clamp((speed - 6.0) / 36.0, 0.0, 1.0);
         vLife = sin(age * 3.14159265);
-        vSpark = clamp(max(uFastTransient * 0.75, bandTr * 1.05), 0.0, 1.0);
+        vSpark = clamp(max(uFastTransient * 0.75, bandTr * 1.05) * (0.4 + 0.6 * shockMul), 0.0, 1.0);
 
         vec3 velDir = safeNormalize(vel, vec3(1.0, 0.0, 0.0));
-        float streakLen = clamp(0.10 + speed * (0.018 + uFastTransient * 0.014 + bandTr * 0.020 + bandVal * 0.008), 0.08, 0.92);
+        float streakLen = clamp((0.10 + speed * (0.018 + uFastTransient * 0.014 + bandTr * 0.020 + bandVal * 0.008)) * trailMul, 0.04, 1.85);
         // Stretch from tail (uv.y = 0) to head (uv.y = 1)
         vec3 head = worldPos;
         vec3 tail = worldPos - velDir * streakLen;
@@ -1294,6 +1316,7 @@ export function buildKineticCurlAcceleratorScene(scene, library, options = {}) {
     uPunchGroove: { value: 0 },
     uFastTransient: { value: 0 },
     uStageRig: { value: 0 },
+    uShockwaveImpulse: { value: 1.0 },
   };
   const haloMat = track(new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3,
@@ -1318,14 +1341,16 @@ export function buildKineticCurlAcceleratorScene(scene, library, options = {}) {
       uniform float uPunchGroove;
       uniform float uFastTransient;
       uniform float uStageRig;
+      uniform float uShockwaveImpulse;
       ${GLSL3_SAFETY_HELPERS}
       void main() {
+        float shockMul = clamp(safeFloat(uShockwaveImpulse, 1.0), 0.0, 2.2);
         vec2 p = (vUv - 0.5) * 2.0;
         float r = length(p);
         float ang = atan(p.y, p.x);
         float fw = max(0.002, length(vec2(dFdx(r), dFdy(r))));
 
-        float rCore = 0.42 + uPunchGroove * 0.08;
+        float rCore = 0.42 + uPunchGroove * 0.08 * shockMul;
         float ring1 = (1.0 - smoothstep(0.0, fw * 1.4, abs(r - rCore))) * 0.65;
         float ring2 = (1.0 - smoothstep(0.0, fw * 1.2, abs(r - (rCore + 0.12)))) * 0.35;
 
@@ -1335,10 +1360,10 @@ export function buildKineticCurlAcceleratorScene(scene, library, options = {}) {
         float tickLine = 1.0 - smoothstep(0.0, 0.075, abs(tickPhase - 0.5));
         float band = texture(uBandsTex, vec2(normAng, 0.5)).r;
         float tr = texture(uBandsTex, vec2(normAng, 0.5)).b;
-        float tickMask = smoothstep(rCore + 0.02, rCore + 0.035, r) * (1.0 - smoothstep(rCore + 0.05 + band * 0.22 + tr * 0.10, rCore + 0.075 + band * 0.22 + tr * 0.10, r));
+        float tickMask = smoothstep(rCore + 0.02, rCore + 0.035, r) * (1.0 - smoothstep(rCore + 0.05 + band * 0.22 + tr * 0.10 * shockMul, rCore + 0.075 + band * 0.22 + tr * 0.10 * shockMul, r));
 
         // Subtle dark gravitational lensing rim glow (never hides center void!)
-        float innerHalo = exp(-sqr((r - rCore) * 18.0)) * (0.14 + uPunchGroove * 0.22);
+        float innerHalo = exp(-sqr((r - rCore) * 18.0)) * (0.14 + uPunchGroove * 0.22 * shockMul);
         vec3 accent = uStageRig > 0.5 && uStageRig < 1.5
           ? vec3(1.15, 0.72, 0.25)
           : (uStageRig > 1.5 && uStageRig < 2.5 ? vec3(0.28, 0.95, 1.25) : vec3(0.14, 0.78, 1.45));
@@ -1362,6 +1387,7 @@ export function buildKineticCurlAcceleratorScene(scene, library, options = {}) {
     uTime: { value: 0 },
     uPunchGroove: { value: 0 },
     uFastTransient: { value: 0 },
+    uShockwaveImpulse: { value: 1.0 },
   };
   const guideMat = track(new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3,
@@ -1384,8 +1410,10 @@ export function buildKineticCurlAcceleratorScene(scene, library, options = {}) {
       uniform float uTime;
       uniform float uPunchGroove;
       uniform float uFastTransient;
+      uniform float uShockwaveImpulse;
       ${GLSL3_SAFETY_HELPERS}
       void main() {
+        float shockMul = clamp(safeFloat(uShockwaveImpulse, 1.0), 0.0, 2.2);
         vec2 gc = vWorldXZ * 0.5;
         vec2 g = abs(fract(gc - 0.5) - 0.5);
         vec2 fw = max(vec2(0.004), vec2(length(vec2(dFdx(gc.x), dFdy(gc.x))), length(vec2(dFdx(gc.y), dFdy(gc.y)))));
@@ -1394,8 +1422,8 @@ export function buildKineticCurlAcceleratorScene(scene, library, options = {}) {
         float fade = exp(-dist * dist * 1.55);
         // Traveling radial harmonic pulse ring along floor reference deck
         float ring = exp(-sqr((length(vWorldXZ * vec2(0.6, 1.0)) - fract(uTime * 0.45) * 14.0) * 1.35));
-        vec3 col = vec3(0.05, 0.22, 0.48) * lines * fade * (0.28 + uPunchGroove * 0.22)
-                 + vec3(0.18, 0.72, 1.15) * ring * lines * fade * (0.25 + uFastTransient * 0.85);
+        vec3 col = vec3(0.05, 0.22, 0.48) * lines * fade * (0.28 + uPunchGroove * 0.22 * shockMul)
+                 + vec3(0.18, 0.72, 1.15) * ring * lines * fade * (0.25 + uFastTransient * 0.85) * shockMul;
         fragColor = vec4(clampHdr(col), clamp(lines * fade * 0.35, 0.0, 1.0));
       }
     `,
@@ -1431,6 +1459,9 @@ export function buildKineticCurlAcceleratorScene(scene, library, options = {}) {
       drawCalls: 3,
       usesPingPongFbo: useFloatFbo,
       simStepCount,
+      curlTurbulence: macroCurlTurbulence,
+      shockwaveImpulse: macroShockwaveImpulse,
+      ribbonTrailLength: macroRibbonTrailLength,
       cornerCrtProp: false,
     }),
     warmup(ren, steps = 36, audioData, ctx = {}) {
@@ -1453,9 +1484,13 @@ export function buildKineticCurlAcceleratorScene(scene, library, options = {}) {
         ribbonUniforms.uVelTex.value = velRT.read.texture;
       }
     },
-    update({ ballistics: b, camera, yaw = 0, pitch = 0, aspect = 16 / 9, pixelRatio = 1, dt = 1 / 60, audioData, stageRig = 0, resolutionWidth = 1920, resolutionHeight = 1080 }) {
+    update({ ballistics: b, camera, yaw = 0, pitch = 0, aspect = 16 / 9, pixelRatio = 1, dt = 1 / 60, audioData, stageRig = 0, resolutionWidth = 1920, resolutionHeight = 1080, macros }) {
       const s = dsp.update(b, audioData, dt);
-      shockPhase += clamp(dt, 0.002, 0.04) * (0.42 + s.punchGroove * 0.72 + s.fastTransient * 0.45);
+      const mv = macros || getMacroValues('cin3d-kinetic-curl-accelerator');
+      macroCurlTurbulence = clamp(Number.isFinite(mv.curlTurbulence) ? mv.curlTurbulence : 1.0, 0.25, 2.5);
+      macroShockwaveImpulse = clamp(Number.isFinite(mv.shockwaveImpulse) ? mv.shockwaveImpulse : 1.0, 0.0, 2.2);
+      macroRibbonTrailLength = clamp(Number.isFinite(mv.ribbonTrailLength) ? mv.ribbonTrailLength : 1.0, 0.3, 2.0);
+      shockPhase += clamp(dt, 0.002, 0.04) * (0.42 + s.punchGroove * 0.72 + s.fastTransient * 0.45) * (0.45 + 0.55 * macroShockwaveImpulse);
 
       const framing = computeKineticCameraFraming(aspect, {
         heroHalfWidth: 10.6,
@@ -1473,15 +1508,20 @@ export function buildKineticCurlAcceleratorScene(scene, library, options = {}) {
       ribbonUniforms.uPunchGroove.value = s.punchGroove;
       ribbonUniforms.uMacroEnvelope.value = s.macroEnvelope;
       ribbonUniforms.uStageRig.value = stageRig;
+      ribbonUniforms.uCurlTurbulence.value = macroCurlTurbulence;
+      ribbonUniforms.uShockwaveImpulse.value = macroShockwaveImpulse;
+      ribbonUniforms.uRibbonTrailLength.value = macroRibbonTrailLength;
 
       haloUniforms.uTime.value = s.time;
       haloUniforms.uPunchGroove.value = s.punchGroove;
       haloUniforms.uFastTransient.value = s.fastTransient;
       haloUniforms.uStageRig.value = stageRig;
+      haloUniforms.uShockwaveImpulse.value = macroShockwaveImpulse;
 
       guideUniforms.uTime.value = s.time;
       guideUniforms.uPunchGroove.value = s.punchGroove;
       guideUniforms.uFastTransient.value = s.fastTransient;
+      guideUniforms.uShockwaveImpulse.value = macroShockwaveImpulse;
 
       haloMesh.rotation.z = s.time * 0.22;
 
@@ -1493,7 +1533,7 @@ export function buildKineticCurlAcceleratorScene(scene, library, options = {}) {
 
       return {
         anamorphic: 0.14 + s.fastTransient * 0.14,
-        shockStrength: s.fastTransient * 0.06,
+        shockStrength: s.fastTransient * 0.06 * macroShockwaveImpulse,
       };
     },
     dispose() {
@@ -3426,6 +3466,7 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
     uStageRig: { value: 0 },
     uColorTint: { value: sharedTint },
     uColorTintStrength: { value: 0 },
+    uDuskHorizonGlow: { value: 1.0 },
   };
   const skyMat = track(new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3,
@@ -3455,6 +3496,7 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
       uniform float uStageRig;
       uniform vec3 uColorTint;
       uniform float uColorTintStrength;
+      uniform float uDuskHorizonGlow;
       ${GLSL3_SAFETY_HELPERS}
       ${HIGHWAY_NOISE_GLSL}
       ${HIGHWAY_PALETTE_GLSL}
@@ -3462,15 +3504,16 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
       void main() {
         vec3 zenithCol, horizonWarm, horizonCool, hazeCol, roadReflectTint;
         highwayPalette(uStageRig, uColorTint, uColorTintStrength, zenithCol, horizonWarm, horizonCool, hazeCol, roadReflectTint);
+        float glowMul = clamp(safeFloat(uDuskHorizonGlow, 1.0), 0.2, 2.0);
 
         vec2 p = vWorldPos.xy;
         float elev = clamp((p.y + 4.0) / 140.0, 0.0, 1.0);
 
         // Smooth natural twilight Rayleigh sky gradient (no sun slices, no synthwave disc)
-        vec3 sky = mix(horizonCool * 0.85, zenithCol, smoothstep(0.0, 0.68, elev));
+        vec3 sky = mix(horizonCool * (0.85 * mix(0.65, 1.15, clamp((glowMul - 0.2) / 1.8, 0.0, 1.0))), zenithCol, smoothstep(0.0, 0.68, elev));
 
         // Continuous Mie horizon scatter warming subtly over the canyon pass
-        float warmLift = 1.0 + uDownbeatPulse * 0.24 + uMacroEnvelope * 0.18 + uFastTransient * 0.12;
+        float warmLift = (1.0 + uDownbeatPulse * 0.24 + uMacroEnvelope * 0.18 + uFastTransient * 0.12) * glowMul;
         float mieY = exp(-sqr(max(0.0, p.y - 2.0) / (26.0 + uMacroEnvelope * 8.0)));
         float mieX = exp(-sqr(p.x / (155.0 + uPunchGroove * 24.0)));
         vec3 specSample = texture(uAudioSpectrumTex, vec2(clamp(abs(p.x) / 160.0, 0.0, 1.0), 0.5)).rgb;
@@ -3481,7 +3524,7 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
         vec2 cUv = vec2(p.x * 0.011 - uTime * 0.004, p.y * 0.045);
         float cloudNoise = hwFbm3(cUv + vec2(0.0, hwFbm3(cUv * 0.6) * 0.45));
         float cloudLayer = smoothstep(0.46, 0.78, cloudNoise) * smoothstep(0.04, 0.22, elev) * (1.0 - smoothstep(0.48, 0.85, elev));
-        vec3 cloudLit = mix(horizonCool * 0.52, horizonWarm * (0.68 + specSample.b * 0.16), exp(-sqr((p.y - 12.0) / 28.0)) * (0.45 + 0.55 * mieX));
+        vec3 cloudLit = mix(horizonCool * 0.52, horizonWarm * (0.68 + specSample.b * 0.16) * glowMul, exp(-sqr((p.y - 12.0) / 28.0)) * (0.45 + 0.55 * mieX));
         sky = mix(sky, cloudLit, cloudLayer * 0.52);
 
         // Pinpoint upper-zenith stars with pre-fold derivative anti-aliasing (zero loops)
@@ -3522,6 +3565,8 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
     uStageRig: { value: 0 },
     uColorTint: { value: sharedTint },
     uColorTintStrength: { value: 0 },
+    uWetAsphaltSpecular: { value: 1.0 },
+    uDuskHorizonGlow: { value: 1.0 },
   };
   const terrainMat = track(new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3,
@@ -3632,6 +3677,8 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
       uniform float uStageRig;
       uniform vec3 uColorTint;
       uniform float uColorTintStrength;
+      uniform float uWetAsphaltSpecular;
+      uniform float uDuskHorizonGlow;
       ${GLSL3_SAFETY_HELPERS}
       ${HIGHWAY_NOISE_GLSL}
       ${HIGHWAY_PALETTE_GLSL}
@@ -3639,6 +3686,8 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
       void main() {
         vec3 zenithCol, horizonWarm, horizonCool, hazeCol, roadReflectTint;
         highwayPalette(uStageRig, uColorTint, uColorTintStrength, zenithCol, horizonWarm, horizonCool, hazeCol, roadReflectTint);
+        float wetMul = clamp(safeFloat(uWetAsphaltSpecular, 1.0), 0.1, 2.0);
+        float glowMul = clamp(safeFloat(uDuskHorizonGlow, 1.0), 0.2, 2.0);
 
         vec3 N = safeNormalize(vNormalW, vec3(0.0, 1.0, 0.0));
         vec3 V = safeNormalize(cameraPosition - vWorldPos, vec3(0.0, 1.0, 0.0));
@@ -3676,8 +3725,8 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
         vec3 basaltTalus = vec3(0.026, 0.027, 0.032);
         vec3 rockAlbedo = mix(basaltTalus, basaltDark, smoothstep(0.18, 0.72, slope + strata * 0.25));
         float breath = 1.0 + midTr * 0.36 + uPunchGroove * 0.14 + vSpecAmp * 0.16;
-        vec3 canyonCol = rockAlbedo * ao * (horizonCool * skyFill * 0.65 + horizonWarm * diff * 0.34 * breath)
-                       + horizonWarm * rockSpec * (0.14 + uDownbeatPulse * 0.14);
+        vec3 canyonCol = rockAlbedo * ao * (horizonCool * skyFill * 0.65 + horizonWarm * diff * 0.34 * breath * glowMul)
+                       + horizonWarm * rockSpec * (0.14 + uDownbeatPulse * 0.14) * glowMul;
 
         // --- Physically Shaded Dark Micro-Aggregate Wet Asphalt Roadway ---
         vec2 roadUv = vec2(vWorldPos.x * 1.85, scrollZ * 0.92);
@@ -3697,12 +3746,12 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
         float specPow = mix(115.0, 14.0, rough);
         float skySpec = safePow(max(0.0, dot(asphaltN, Hsun)), specPow);
         float streakMod = 0.68 + 0.32 * hwValueNoise(vec2(vWorldPos.x * 0.9, scrollZ * 0.42));
-        float streakDrive = 0.36 + uDownbeatPulse * 0.45 + lowTr * 0.55 + uFastTransient * 0.32;
+        float streakDrive = (0.36 + uDownbeatPulse * 0.45 + lowTr * 0.55 + uFastTransient * 0.32) * wetMul * (0.45 + 0.55 * glowMul);
 
         vec3 asphaltBase = mix(vec3(0.012, 0.014, 0.019), vec3(0.024, 0.026, 0.033), grain) * mix(1.0, 0.62, wheelTrack * 0.55 + dampPatch * 0.25);
         vec3 roadCol = asphaltBase * (0.42 + horizonCool * 0.45)
                      + roadReflectTint * skySpec * wetFresnel * streakMod * (0.38 + wheelTrack * 0.85) * streakDrive
-                     + horizonCool * wetFresnel * (0.08 + wheelTrack * 0.14);
+                     + horizonCool * wetFresnel * (0.08 + wheelTrack * 0.14) * wetMul;
 
         // Pre-fold derivative AA painted retroreflective white edge lines & dashed center lane stripe
         float dX = max(1e-4, length(vec2(dFdx(vWorldPos.x), dFdy(vWorldPos.x))));
@@ -3714,8 +3763,8 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
         float centerStripe = (1.0 - smoothstep(0.055, 0.055 + dX * 1.45, absX)) * dashMask * aaFade;
 
         vec3 paintAlbedo = vec3(0.76, 0.78, 0.82) * (0.82 + 0.18 * grain);
-        float paintRetro = 0.24 + wetFresnel * 0.42 + uDownbeatPulse * 0.14 + lowTr * 0.18;
-        roadCol = mix(roadCol, paintAlbedo * (paintRetro + horizonWarm * 0.26), clamp(edgeStripe * 0.72 + centerStripe * 0.68, 0.0, 0.82));
+        float paintRetro = 0.24 + wetFresnel * 0.42 * wetMul + uDownbeatPulse * 0.14 + lowTr * 0.18;
+        roadCol = mix(roadCol, paintAlbedo * (paintRetro + horizonWarm * 0.26 * glowMul), clamp(edgeStripe * 0.72 + centerStripe * 0.68, 0.0, 0.82));
 
         // --- Dark Galvanized-Steel / Concrete Highway Shoulder Guardrails (|x| ~ 5.15..5.48) ---
         float postCoord = scrollZ * 0.28;
@@ -3723,11 +3772,11 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
         float postMask = (1.0 - smoothstep(0.06, 0.08 + dPost * 1.4, abs(fract(postCoord) - 0.5))) * (1.0 - smoothstep(0.28, 0.68, dPost));
         float beamSpec = safePow(max(0.0, dot(N, Hsun)), 32.0);
         vec3 railBase = mix(vec3(0.032, 0.037, 0.046), vec3(0.055, 0.062, 0.074), postMask * 0.55);
-        vec3 railCol = railBase * (0.45 + horizonCool * 0.52) + mix(horizonWarm, vec3(0.76, 0.84, 0.94), 0.45) * beamSpec * 0.48;
+        vec3 railCol = railBase * (0.45 + horizonCool * 0.52) + mix(horizonWarm * glowMul, vec3(0.76, 0.84, 0.94), 0.45) * beamSpec * 0.48 * wetMul;
 
         // Subtle reflector button glints spaced along guardrail posts (tiny realistic amber/silver, zero neon)
         float reflector = postMask * smoothstep(0.45, 0.78, vElevation) * (1.0 - smoothstep(0.45, 1.25, dX));
-        railCol += roadReflectTint * reflector * (0.14 + lowTr * 0.30 + uDownbeatPulse * 0.18);
+        railCol += roadReflectTint * reflector * (0.14 + lowTr * 0.30 + uDownbeatPulse * 0.18) * (0.45 + 0.55 * wetMul);
 
         float roadMask = 1.0 - smoothstep(5.04, 5.18, absX);
         vec3 surfaceCol = mix(canyonCol, railCol, clamp(vRailMask, 0.0, 1.0));
@@ -3735,7 +3784,7 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
 
         // Rayleigh / Mie distance aerial haze smoothly blending mountains into twilight pass
         float hazeFactor = 1.0 - exp(-sqr(dist * 0.0058));
-        vec3 horizHaze = mix(hazeCol, mix(horizonCool, horizonWarm, 0.45) * 0.34, exp(-sqr(vWorldPos.x / 120.0)));
+        vec3 horizHaze = mix(hazeCol, mix(horizonCool, horizonWarm * glowMul, 0.45) * 0.34, exp(-sqr(vWorldPos.x / 120.0)));
         vec3 finalCol = mix(surfaceCol, horizHaze, clamp(hazeFactor, 0.0, 0.92));
         fragColor = vec4(clampHdr(finalCol), 1.0);
       }
@@ -3757,6 +3806,7 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
     uStageRig: { value: 0 },
     uColorTint: { value: sharedTint },
     uColorTintStrength: { value: 0 },
+    uDuskHorizonGlow: { value: 1.0 },
   };
   const veilMat = track(new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3,
@@ -3784,12 +3834,14 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
       uniform float uStageRig;
       uniform vec3 uColorTint;
       uniform float uColorTintStrength;
+      uniform float uDuskHorizonGlow;
       ${GLSL3_SAFETY_HELPERS}
       ${HIGHWAY_NOISE_GLSL}
       ${HIGHWAY_PALETTE_GLSL}
       void main() {
         vec3 zenithCol, horizonWarm, horizonCool, hazeCol, roadReflectTint;
         highwayPalette(uStageRig, uColorTint, uColorTintStrength, zenithCol, horizonWarm, horizonCool, hazeCol, roadReflectTint);
+        float glowMul = clamp(safeFloat(uDuskHorizonGlow, 1.0), 0.2, 2.0);
 
         float cx = (vUv.x - 0.5) * 2.0;
         float cy = vUv.y - 0.24;
@@ -3800,7 +3852,7 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
         float passEnv = exp(-sqr(cx * 1.45)) * exp(-sqr(cy * 2.85));
         float wideVeil = exp(-sqr(cy * 4.2)) * exp(-sqr(cx * 0.95));
         float glow = (passEnv * 0.16 + wideVeil * 0.065) * (0.65 + 0.35 * mistNoise)
-                   * (0.75 + uMacroEnvelope * 0.35 + uDownbeatPulse * 0.32 + sp.r * 0.22 + uFastTransient * 0.18);
+                   * (0.75 + uMacroEnvelope * 0.35 + uDownbeatPulse * 0.32 + sp.r * 0.22 + uFastTransient * 0.18) * glowMul;
         vec3 col = mix(horizonWarm, horizonCool, smoothstep(0.08, 0.72, vUv.y)) * glow;
         fragColor = vec4(clampHdr(col), clamp(glow, 0.0, 0.45));
       }
@@ -3906,6 +3958,9 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
   scene.add(aerosolPoints);
 
   let scrollZ = 0;
+  let macroCruiseVelocity = 1.0;
+  let macroWetAsphaltSpecular = 1.0;
+  let macroDuskHorizonGlow = 1.0;
 
   return {
     id: 'vector-highway',
@@ -3927,6 +3982,9 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
       meshSegmentsX: MESH_SEG_X,
       meshSegmentsZ: MESH_SEG_Z,
       particleCount: PARTICLE_COUNT,
+      cruiseVelocity: macroCruiseVelocity,
+      wetAsphaltSpecular: macroWetAsphaltSpecular,
+      duskHorizonGlow: macroDuskHorizonGlow,
       usesRaymarching: false,
       usesPreFoldAA: true,
       stationaryCamera: true,
@@ -3946,10 +4004,15 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
       tintHex,
       colorTintStrength,
       tintStrength,
+      macros,
     } = {}) {
       const s = dsp.update(b, audioData, dt);
       const safeDt = clamp(dt, 0.001, 0.05);
-      scrollZ += safeDt * (18.0 + s.punchGroove * 14.0 + s.fastTransient * 10.0);
+      const mv = macros || getMacroValues('cin3d-vector-highway');
+      macroCruiseVelocity = clamp(Number.isFinite(mv.cruiseVelocity) ? mv.cruiseVelocity : 1.0, 0.25, 2.5);
+      macroWetAsphaltSpecular = clamp(Number.isFinite(mv.wetAsphaltSpecular) ? mv.wetAsphaltSpecular : 1.0, 0.1, 2.0);
+      macroDuskHorizonGlow = clamp(Number.isFinite(mv.duskHorizonGlow) ? mv.duskHorizonGlow : 1.0, 0.2, 2.0);
+      scrollZ += safeDt * macroCruiseVelocity * (18.0 + s.punchGroove * 14.0 + s.fastTransient * 10.0);
 
       const downbeatPulse = clamp01(
         Number.isFinite(b?.downbeatPulse)
@@ -3970,6 +4033,7 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
       skyUniforms.uDownbeatPulse.value = downbeatPulse;
       skyUniforms.uStageRig.value = stageRig;
       skyUniforms.uColorTintStrength.value = effTintStr;
+      skyUniforms.uDuskHorizonGlow.value = macroDuskHorizonGlow;
 
       terrainUniforms.uTime.value = s.time;
       terrainUniforms.uScrollZ.value = scrollZ;
@@ -3979,6 +4043,8 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
       terrainUniforms.uDownbeatPulse.value = downbeatPulse;
       terrainUniforms.uStageRig.value = stageRig;
       terrainUniforms.uColorTintStrength.value = effTintStr;
+      terrainUniforms.uWetAsphaltSpecular.value = macroWetAsphaltSpecular;
+      terrainUniforms.uDuskHorizonGlow.value = macroDuskHorizonGlow;
 
       veilUniforms.uTime.value = s.time;
       veilUniforms.uFastTransient.value = s.fastTransient;
@@ -3987,6 +4053,7 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
       veilUniforms.uDownbeatPulse.value = downbeatPulse;
       veilUniforms.uStageRig.value = stageRig;
       veilUniforms.uColorTintStrength.value = effTintStr;
+      veilUniforms.uDuskHorizonGlow.value = macroDuskHorizonGlow;
 
       aerosolUniforms.uScrollZ.value = scrollZ;
       aerosolUniforms.uTime.value = s.time;
@@ -4007,7 +4074,7 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
       }
 
       return {
-        anamorphic: 0.06 + s.fastTransient * 0.10 + downbeatPulse * 0.06,
+        anamorphic: (0.06 + s.fastTransient * 0.10 + downbeatPulse * 0.06) * (0.65 + 0.35 * macroDuskHorizonGlow),
       };
     },
     dispose() {

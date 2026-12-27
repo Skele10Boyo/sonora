@@ -29,6 +29,10 @@ export {
   buildKurokawaUnfoldNebulaScene,
   evaluateBiophonyNicheStratum,
   buildBiophonySpectralTapestryScene,
+  evaluateSkunkworksMachPlume,
+  buildSkunkworksMachPlumeScene,
+  evaluateLozanoSearchlightBeam,
+  buildLozanoVoiceArrayScene,
 } from './cinema-scenes-signature.js';
 
 // ============================================================================

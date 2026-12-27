@@ -54,6 +54,27 @@ const CDP_BUTTONS = [
   { label: 'CAL EQ',    action: 'toggleCalBypass',    param: 0, key: 'cal',   ledCol: '#ffb84d' },
 ];
 
+const STR_RTA_BANDS = 16;
+const STR_RTA_ROWS = 18;
+const STR_RTA_FREQS = [32, 50, 80, 125, 200, 315, 500, 800, 1250, 2000, 3150, 5000, 8000, 10000, 12500, 16000];
+const STR_RTA_LABELS = ['32', '50', '80', '125', '200', '315', '500', '800', '1.2k', '2k', '3.1k', '5k', '8k', '10k', '12.5k', '16k'];
+const STR_INPUT_SOURCES = ['CD', 'DAT', 'TUNER', 'PHONO', 'VIDEO 1', 'TAPE'];
+
+const STR_BUTTONS = [
+  { label: 'HALL',     action: 'setSoundfield', param: 'hall',    kind: 'sf',  ledCol: '#5ce1ff' },
+  { label: 'JAZZ',     action: 'setSoundfield', param: 'jazz',    kind: 'sf',  ledCol: '#5ce1ff' },
+  { label: 'STADIUM',  action: 'setSoundfield', param: 'stadium', kind: 'sf',  ledCol: '#5ce1ff' },
+  { label: 'SURROUND', action: 'setSoundfield', param: 'opera',   kind: 'sf',  ledCol: '#5ce1ff' },
+  { label: 'DBFB',     action: 'dbfb',          param: 0,         kind: 'dsp', ledCol: '#ffb84d' },
+  { label: 'BYPASS',   action: 'setSoundfield', param: 'off',     kind: 'sf',  ledCol: '#38f298' },
+];
+
+const STR_UTIL_BUTTONS = [
+  { label: 'AIR HX',  action: 'dsee',               param: 0, ledCol: '#5ce1ff' },
+  { label: 'CAL EQ',  action: 'toggleCalBypass',    param: 0, ledCol: '#ffb84d' },
+  { label: 'A/B DRY', action: 'toggleMasterBypass', param: 0, ledCol: '#ff453a' },
+];
+
 const SPK_TAGS = ['L', 'C', 'R', 'SL', 'SR', 'LFE'];
 
 const IS_LITTLE_ENDIAN = new Uint8Array(new Uint32Array([0x01020304]).buffer)[0] === 4;
@@ -227,6 +248,13 @@ export class HeritageDspDecks {
     this._rtaLit = new Int16Array(RTA_BANDS);
     this._rtaPk = new Int16Array(RTA_BANDS);
 
+    // STR-D2020 16-band ice-blue VFD spectrum state
+    this._strBars = new Float32Array(STR_RTA_BANDS);
+    this._strPeaks = new Float32Array(STR_RTA_BANDS);
+    this._strHold = new Float32Array(STR_RTA_BANDS);
+    this._strLit = new Int16Array(STR_RTA_BANDS);
+    this._strPk = new Int16Array(STR_RTA_BANDS);
+
     // CDP-R10 Dual-Mono 40-segment bargraph state
     this._cdpLevelL = 0;
     this._cdpLevelR = 0;
@@ -262,6 +290,20 @@ export class HeritageDspDecks {
     this._curVfdBorder = 'rgba(76,242,220,0.28)';
   }
 
+  supportsMode(mode) {
+    const m = String(mode || '');
+    return (
+      m === 'hw-sdp-ep9es' ||
+      m === 'hw-sony-sdp-ep9es' ||
+      m === 'hw-cdp-r10' ||
+      m === 'hw-sony-cdp-r10' ||
+      m === 'sony-cdp-r10' ||
+      m === 'hw-str-d2020' ||
+      m === 'hw-sony-str-d2020' ||
+      m === 'sony-str-d2020'
+    );
+  }
+
   setDspState(state) {
     this.dspState = state || null;
   }
@@ -288,6 +330,9 @@ export class HeritageDspDecks {
     this._rtaBars.fill(0);
     this._rtaPeaks.fill(0);
     this._rtaHold.fill(0);
+    this._strBars.fill(0);
+    this._strPeaks.fill(0);
+    this._strHold.fill(0);
     this._cdpLevelL = 0;
     this._cdpLevelR = 0;
     this._cdpPeakL = 0;
@@ -1960,6 +2005,565 @@ export class HeritageDspDecks {
     );
   }
 
+  /* ==========================================================================
+     DECK 3: Sony STR-D2020 Digital Audio/Video Control Center
+     ========================================================================== */
+  _sampleStrRta(data) {
+    const b64 = data?.bands64 && data.bands64.length >= 64 ? data.bands64 : null;
+    const spec = data?.specSmooth && data.specSmooth.length >= 64 ? data.specSmooth : null;
+    const freq = data?.freqMain && data.freqMain.length >= 64 ? data.freqMain : null;
+    const sr = clamp(fin(data?.sampleRate, 48000), 8000, 384000);
+    const useFloat = !!spec;
+    const src = spec || freq;
+    const dt = this._dt;
+    const atk = 1 - Math.exp(-dt * 34);
+    const rel = 1 - Math.exp(-dt * 10.5);
+    const silent = fin(data?.rmsLin, 0) <= 0.00012 && !b64 && !src;
+    for (let b = 0; b < STR_RTA_BANDS; b++) {
+      let target = 0;
+      if (!silent) {
+        if (src) {
+          const len = src.length;
+          const nyq = sr * 0.5;
+          const lo = clamp(Math.floor((STR_RTA_FREQS[b] * 0.78 / nyq) * len), 1, len - 1);
+          const hi = clamp(Math.ceil((STR_RTA_FREQS[b] * 1.28 / nyq) * len), lo, len - 1);
+          let maxV = 0;
+          for (let i = lo; i <= hi; i++) {
+            const raw = fin(src[i], 0);
+            const v = useFloat ? raw : raw * (1 / 255);
+            if (v > maxV) maxV = v;
+          }
+          target = maxV;
+        }
+        if (b64) {
+          const bi0 = b * 4;
+          let maxB = 0;
+          for (let k = 0; k < 4; k++) {
+            const bv = fin(b64[bi0 + k], 0);
+            if (bv > maxB) maxB = bv;
+          }
+          target = src ? (target * 0.55 + clamp(maxB, 0, 1) * 0.45) : maxB;
+        }
+      }
+      target = clamp(target, 0, 1);
+      const cur = fin(this._strBars[b], 0);
+      const next = target > cur ? cur + (target - cur) * atk : cur + (target - cur) * rel;
+      this._strBars[b] = next < 0.0012 ? 0 : clamp(next, 0, 1);
+
+      const pkCur = fin(this._strPeaks[b], 0);
+      if (this._strBars[b] >= pkCur) {
+        this._strPeaks[b] = this._strBars[b];
+        this._strHold[b] = 0.58;
+      } else {
+        this._strHold[b] = Math.max(0, fin(this._strHold[b], 0) - dt);
+        if (this._strHold[b] <= 0) {
+          const decayed = Math.max(this._strBars[b], pkCur - dt * 0.46);
+          this._strPeaks[b] = decayed < 0.0012 ? 0 : clamp(decayed, 0, 1);
+        }
+      }
+    }
+  }
+
+  _drawMotorizedKnobStatic(ctx, cx, cy, r) {
+    const ix = Math.round(cx);
+    const iy = Math.round(cy);
+    const ir = Math.round(r);
+    this._addHit(ix - ir - 12, iy - ir - 12, (ir + 12) * 2, (ir + 12) * 2, 'volKnob', 0, 'MASTER VOLUME');
+
+    // Outer recessed circular housing bay
+    ctx.save();
+    ctx.fillStyle = '#07090d';
+    ctx.beginPath(); ctx.arc(ix, iy, ir + 18, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.10)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(0,0,0,0.85)';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath(); ctx.arc(ix, iy, ir + 15, Math.PI * 0.9, Math.PI * 2.1); ctx.stroke();
+
+    // Radial dB attenuation scale ticks & silkscreen legends
+    const startA = -1.25 * Math.PI;
+    const spanA = 1.5 * Math.PI;
+    const scaleLabels = [
+      [0.00, '∞'], [0.18, '-30'], [0.36, '-20'], [0.54, '-12'],
+      [0.72, '-6'], [0.86, '-3'], [1.00, '0dB'],
+    ];
+    ctx.strokeStyle = 'rgba(216, 226, 242, 0.46)';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    for (let t = 0; t <= 20; t++) {
+      const a = startA + (t / 20) * spanA;
+      const major = (t % 5) === 0;
+      const r0 = ir + 7;
+      const r1 = ir + (major ? 13 : 10);
+      ctx.moveTo(ix + Math.cos(a) * r0, iy + Math.sin(a) * r0);
+      ctx.lineTo(ix + Math.cos(a) * r1, iy + Math.sin(a) * r1);
+    }
+    ctx.stroke();
+
+    ctx.font = `700 7.2px ${FONT_MONO}`;
+    ctx.fillStyle = '#9aa6b8';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (let i = 0; i < scaleLabels.length; i++) {
+      const [u, txt] = scaleLabels[i];
+      const a = startA + u * spanA;
+      ctx.fillText(txt, ix + Math.cos(a) * (ir + 27), iy + Math.sin(a) * (ir + 27));
+    }
+    ctx.textBaseline = 'alphabetic';
+
+    // Cast shadow & chamfered aluminum bezel collar
+    ctx.fillStyle = 'rgba(0,0,0,0.72)';
+    ctx.beginPath(); ctx.arc(ix + 3, iy + 6, ir + 2, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#101319';
+    ctx.beginPath(); ctx.arc(ix, iy, ir + 2.5, 0, Math.PI * 2); ctx.fill();
+
+    // Knurled brushed charcoal outer barrel
+    const flutes = 48;
+    ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let f = 0; f < flutes; f++) {
+      const fa = (f / flutes) * Math.PI * 2;
+      if (Math.cos(fa + 0.75) >= 0) {
+        ctx.moveTo(ix + Math.cos(fa) * (ir - 3.5), iy + Math.sin(fa) * (ir - 3.5));
+        ctx.lineTo(ix + Math.cos(fa) * (ir + 0.5), iy + Math.sin(fa) * (ir + 0.5));
+      }
+    }
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(0,0,0,0.52)';
+    ctx.beginPath();
+    for (let f = 0; f < flutes; f++) {
+      const fa = (f / flutes) * Math.PI * 2;
+      if (Math.cos(fa + 0.75) < 0) {
+        ctx.moveTo(ix + Math.cos(fa) * (ir - 3.5), iy + Math.sin(fa) * (ir - 3.5));
+        ctx.lineTo(ix + Math.cos(fa) * (ir + 0.5), iy + Math.sin(fa) * (ir + 0.5));
+      }
+    }
+    ctx.stroke();
+
+    // Spun charcoal-anodized lathe face
+    const faceR = ir - 5;
+    const conic = this._cgrad(ctx, `hstrvol:${ix}:${iy}`, ix, iy, -0.7, [
+      0.00, '#272c36', 0.16, '#485061', 0.34, '#14171e', 0.50, '#242933',
+      0.68, '#414858', 0.84, '#12151b', 1.00, '#272c36',
+    ]);
+    ctx.fillStyle = conic || this._lgrad(ctx, `hstrvoll:${ix}:${iy}:${ir}`, ix - faceR, iy - faceR, ix + faceR, iy + faceR, [
+      0, '#464e5f', 0.5, '#20242d', 1, '#0e1116',
+    ]);
+    ctx.beginPath(); ctx.arc(ix, iy, faceR, 0, Math.PI * 2); ctx.fill();
+
+    // Micro concentric diamond-turned grooves
+    ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+    ctx.lineWidth = 0.7;
+    for (const frac of [0.28, 0.48, 0.68, 0.84]) {
+      ctx.beginPath(); ctx.arc(ix, iy, faceR * frac, 0, Math.PI * 2); ctx.stroke();
+    }
+    // Diamond-cut silver-champagne edge chamfer
+    ctx.strokeStyle = 'rgba(218, 224, 236, 0.34)';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath(); ctx.arc(ix, iy, faceR + 0.4, 0, Math.PI * 2); ctx.stroke();
+
+    ctx.font = `700 8.5px ${FONT_UI}`;
+    ctx.fillStyle = '#c4ccda';
+    ctx.textAlign = 'center';
+    ctx.fillText('MASTER VOLUME', ix, iy + ir + 42);
+    ctx.font = `600 6.8px ${FONT_MONO}`;
+    ctx.fillStyle = 'rgba(176, 188, 206, 0.56)';
+    ctx.fillText('MOTORIZED CONTROL', ix, iy + ir + 53);
+    ctx.restore();
+  }
+
+  _renderStrD2020(ctx, w, h, data, eqGains, trackTitle) {
+    const refW = 1120;
+    const refH = this.showControls ? 468 : 412;
+    const variantKey = `str1|ctrl:${this.showControls ? 1 : 0}`;
+    this._sampleStrRta(data);
+
+    const vx = this.showControls ? 152 : 36;
+    const vy = 58;
+    const vw = this.showControls ? 694 : refW - 72;
+    const vh = this.showControls ? 236 : 316;
+
+    const rtaX = vx + 22;
+    const rtaY = vy + 66;
+    const rtaW = vw - 178;
+    const rtaH = vh - 102;
+    const infoX = rtaX + rtaW + 20;
+    const infoW = vx + vw - infoX - 18;
+    const knobCx = 986;
+    const knobCy = 178;
+    const knobR = 68;
+
+    this._renderWithPlate(
+      ctx, w, h, 'hw-sony-str-d2020', refW, refH, false, variantKey,
+      (pctx, rx, ry, rw, rh) => {
+        // Early-1990s Sony charcoal-anodized brushed aluminum Hi-Fi receiver faceplate
+        this._drawChassisWithCheeks(pctx, rx, ry, rw, rh, 'titanium', false);
+        const mats = this._ensureMaterials(pctx);
+        pctx.save();
+        drawRoundedRect(pctx, rx + 2, ry + 2, rw - 4, rh - 4, 2);
+        pctx.clip();
+        if (mats.obsidian) {
+          pctx.globalAlpha = 0.28;
+          pctx.fillStyle = mats.obsidian;
+          pctx.fillRect(rx, ry, rw, rh);
+          pctx.globalAlpha = 1;
+        }
+        // Horizontal extruded step seam separating upper VFD bay & lower control console
+        if (this.showControls) {
+          pctx.fillStyle = 'rgba(0,0,0,0.68)';
+          pctx.fillRect(rx + 18, 314, rw - 36, 2);
+          pctx.fillStyle = 'rgba(255,255,255,0.10)';
+          pctx.fillRect(rx + 18, 316, rw - 36, 1);
+          // Lower satin-charcoal recessed button console
+          pctx.fillStyle = 'rgba(8,10,14,0.34)';
+          pctx.fillRect(rx + 22, 326, rw - 44, 96);
+          pctx.strokeStyle = 'rgba(255,255,255,0.08)';
+          pctx.lineWidth = 1;
+          pctx.strokeRect(rx + 22.5, 326.5, rw - 45, 95);
+        }
+        pctx.restore();
+
+        // Corner dark anodized rack fascia accent pins
+        for (const [px, py] of [[rx + 10, ry + 14], [rx + rw - 10, ry + 14], [rx + 10, ry + rh - 14], [rx + rw - 10, ry + rh - 14]]) {
+          pctx.fillStyle = '#090b0f';
+          pctx.beginPath(); pctx.arc(px, py, 3.2, 0, Math.PI * 2); pctx.fill();
+          pctx.strokeStyle = 'rgba(255,255,255,0.16)';
+          pctx.lineWidth = 0.7;
+          pctx.stroke();
+        }
+
+        this._drawHeader(pctx, rx, ry, rw, 'S.F.C. · PRO-LOGIC · DBFB', 'DIGITAL AUDIO/VIDEO CONTROL CENTER', 'STR-D2020');
+
+        // Left power & source indicator rail
+        if (this.showControls) {
+          pctx.fillStyle = 'rgba(8,10,14,0.52)';
+          drawRoundedRect(pctx, 28, vy, 108, vh, 3);
+          pctx.fill();
+          pctx.strokeStyle = 'rgba(255,255,255,0.09)';
+          pctx.lineWidth = 1;
+          pctx.strokeRect(28.5, vy + 0.5, 107, vh - 1);
+
+          // Power rocker pill & standby dot
+          pctx.fillStyle = '#14171f';
+          drawRoundedRect(pctx, 42, vy + 14, 80, 26, 2);
+          pctx.fill();
+          pctx.fillStyle = 'rgba(255,255,255,0.14)';
+          pctx.fillRect(43, vy + 14, 78, 1);
+          pctx.fillStyle = '#38f298';
+          pctx.fillRect(50, vy + 25, 6, 4);
+          pctx.font = `700 8px ${FONT_UI}`;
+          pctx.fillStyle = '#c8d2e2';
+          pctx.textAlign = 'left';
+          pctx.fillText('POWER ON', 62, vy + 30);
+
+          pctx.font = `700 7px ${FONT_MONO}`;
+          pctx.fillStyle = 'rgba(182, 194, 214, 0.58)';
+          pctx.fillText('FUNCTION', 42, vy + 62);
+          pctx.fillStyle = 'rgba(255,255,255,0.10)';
+          pctx.fillRect(42, vy + 67, 80, 1);
+
+          for (let i = 0; i < STR_INPUT_SOURCES.length; i++) {
+            const sy = vy + 78 + i * 24;
+            const active = i === 0;
+            pctx.fillStyle = active ? 'rgba(92, 225, 255, 0.16)' : 'rgba(14,17,22,0.72)';
+            drawRoundedRect(pctx, 42, sy, 80, 18, 1.5);
+            pctx.fill();
+            pctx.fillStyle = active ? '#5ce1ff' : '#242a36';
+            pctx.fillRect(47, sy + 7, 5, 4);
+            pctx.font = `700 7.5px ${FONT_MONO}`;
+            pctx.fillStyle = active ? '#e4f8ff' : '#8591a4';
+            pctx.fillText(STR_INPUT_SOURCES[i], 58, sy + 11.5);
+          }
+        }
+
+        // Recessed central smoked-acrylic VFD cavity (hexagonal anode micro-mesh + warm-orange tungsten filaments)
+        this._drawVFDWindowStatic(pctx, vx, vy, vw, vh, 'rgba(92,225,255,0.32)', '#03080d');
+
+        // Internal VFD phosphor divider rules
+        pctx.fillStyle = 'rgba(92, 225, 255, 0.16)';
+        pctx.fillRect(vx + 16, vy + 46, vw - 32, 1);
+        pctx.fillRect(infoX - 10, vy + 54, 1, vh - 82);
+
+        // Unlit 16-band x 18-row ice-blue VFD spectrum matrix backdrop (single batched path)
+        const colW = rtaW / STR_RTA_BANDS;
+        const barW = Math.max(8, Math.floor(colW - 6));
+        const stepY = rtaH / STR_RTA_ROWS;
+        const segH = Math.max(2, stepY - 2.2);
+        pctx.fillStyle = 'rgba(92, 225, 255, 0.055)';
+        pctx.beginPath();
+        for (let b = 0; b < STR_RTA_BANDS; b++) {
+          const bx = Math.round(rtaX + b * colW + (colW - barW) * 0.5);
+          for (let r = 0; r < STR_RTA_ROWS; r++) {
+            const sy = rtaY + rtaH - (r + 1) * stepY;
+            pctx.rect(bx, sy, barW, segH);
+          }
+        }
+        pctx.fill();
+
+        // Frequency axis labels
+        pctx.font = `600 7px ${FONT_MONO}`;
+        pctx.fillStyle = 'rgba(176, 228, 246, 0.62)';
+        pctx.textAlign = 'center';
+        for (let b = 0; b < STR_RTA_BANDS; b++) {
+          pctx.fillText(STR_RTA_LABELS[b], rtaX + b * colW + colW * 0.5, rtaY + rtaH + 12);
+        }
+
+        // Static right-side VFD attenuation & soundfield box frame
+        pctx.strokeStyle = 'rgba(92, 225, 255, 0.18)';
+        pctx.lineWidth = 1;
+        pctx.strokeRect(infoX + 0.5, vy + 62.5, infoW - 1, 66);
+        pctx.font = `700 7px ${FONT_MONO}`;
+        pctx.fillStyle = 'rgba(92, 225, 255, 0.56)';
+        pctx.textAlign = 'left';
+        pctx.fillText('MASTER ATTN', infoX + 8, vy + 74);
+        pctx.fillText('SOUND FIELD', infoX + 8, vy + 146);
+
+        this._finishVFDGlass(pctx, vx, vy, vw, vh);
+
+        // Large right-hand motorized master volume knob housing
+        if (this.showControls) {
+          this._drawMotorizedKnobStatic(pctx, knobCx, knobCy, knobR);
+
+          // Lower sculpted DSP pushbuttons + utility keys
+          pctx.font = `700 7.2px ${FONT_MONO}`;
+          pctx.fillStyle = 'rgba(196, 206, 222, 0.56)';
+          pctx.textAlign = 'left';
+          pctx.fillText('SOUND FIELD / DIGITAL PROCESSING', 36, 342);
+          pctx.textAlign = 'right';
+          pctx.fillText('MONITOR / BYPASS', rw - 36, 342);
+
+          const btnY = 352;
+          const btnH = 44;
+          const dspStart = 36;
+          const dspTotalW = 736;
+          const dspGap = 10;
+          const dspW = (dspTotalW - dspGap * (STR_BUTTONS.length - 1)) / STR_BUTTONS.length;
+          for (let i = 0; i < STR_BUTTONS.length; i++) {
+            const btn = STR_BUTTONS[i];
+            const bx = dspStart + i * (dspW + dspGap);
+            this._drawButtonStatic(pctx, bx, btnY, dspW, btnH, btn.label, btn.action, btn.param, 8.2);
+          }
+
+          const utilStart = 804;
+          const utilTotalW = rw - 36 - utilStart;
+          const utilGap = 8;
+          const utilW = (utilTotalW - utilGap * (STR_UTIL_BUTTONS.length - 1)) / STR_UTIL_BUTTONS.length;
+          for (let i = 0; i < STR_UTIL_BUTTONS.length; i++) {
+            const btn = STR_UTIL_BUTTONS[i];
+            const bx = utilStart + i * (utilW + utilGap);
+            this._drawButtonStatic(pctx, bx, btnY, utilW, btnH, btn.label, btn.action, btn.param, 7.6);
+          }
+
+          // Bottom silkscreen technical legend
+          pctx.font = `600 7.2px ${FONT_MONO}`;
+          pctx.fillStyle = 'rgba(182, 194, 212, 0.44)';
+          pctx.textAlign = 'left';
+          pctx.fillText('DOLBY PRO-LOGIC SURROUND · 110W + 110W · DIGITAL DELAY', 28, rh - 18);
+          pctx.textAlign = 'right';
+          pctx.fillText('SONY AUDIO/VIDEO CONTROL CENTER · STR-D2020', rw - 28, rh - 18);
+        }
+
+        return { colW, barW, stepY, segH, infoX, infoW };
+      },
+      (dctx, rx, ry, rw, _rh, extra, effDpr) => {
+        const { colW, barW, stepY, segH, infoX, infoW } = extra;
+        const sfKey = this._curMasterBypass ? 'off' : (SF_PROFILES[this._curSoundfield] ? this._curSoundfield : 'off');
+        const sfLabel = this._curMasterBypass
+          ? 'BYPASS'
+          : sfKey === 'off'
+            ? 'DIRECT'
+            : sfKey === 'opera'
+              ? 'SURROUND'
+              : (SF_PROFILES[sfKey]?.name || 'DIRECT');
+        const safeVol = clamp(fin(this.volume, 0.85), 0, 1);
+        const attnDb = safeVol <= 0.001 ? null : (20 * Math.log10(Math.max(0.001, safeVol)));
+        const attnStr = attnDb === null ? '-∞ dB' : `${Math.abs(attnDb) < 0.05 ? '0.0' : attnDb.toFixed(1)} dB`;
+
+        dctx.save();
+        dctx.beginPath();
+        dctx.rect(vx + 2, vy + 2, vw - 4, vh - 4);
+        dctx.clip();
+
+        // Top VFD dot-matrix alphanumeric SMTC/Track title + status pills
+        const titleStr = this._getDisplayTitle(data, trackTitle);
+        dctx.font = `700 16px ${FONT_MONO}`;
+        dctx.textAlign = 'left';
+        dctx.fillStyle = '#d8f6ff';
+        dctx.fillText(truncateText(dctx, titleStr, vw - 196), vx + 18, vy + 30);
+
+        const sr = clamp(fin(data?.sampleRate, 48000), 8000, 384000);
+        const srStr = sr >= 95000 ? '96 kHz' : sr >= 88000 ? '88.2 kHz' : sr >= 47000 ? '48 kHz' : '44.1 kHz';
+        dctx.font = `700 9.5px ${FONT_MONO}`;
+        dctx.textAlign = 'right';
+        dctx.fillStyle = '#5ce1ff';
+        dctx.fillText(`CD · ${srStr}`, vx + vw - 18, vy + 22);
+        dctx.fillStyle = this._curMasterBypass ? '#ff453a' : (sfKey === 'off' ? '#38f298' : '#ffb84d');
+        dctx.fillText(sfLabel, vx + vw - 18, vy + 38);
+
+        // Soft ice-blue phosphor ambient glow inside VFD when playing
+        if (this._energy > 0.04) {
+          const vfdGlow = deckPlateCache.getGlowSprite('#5ce1ff', 36, effDpr);
+          if (vfdGlow) {
+            dctx.save();
+            dctx.globalCompositeOperation = 'lighter';
+            dctx.globalAlpha = clamp(0.10 + this._energy * 0.22, 0, 0.34);
+            dctx.drawImage(vfdGlow.canvas, rtaX + rtaW * 0.5 - vfdGlow.half, rtaY + rtaH * 0.6 - vfdGlow.half, vfdGlow.size * 2.2, vfdGlow.size);
+            dctx.restore();
+          }
+        }
+
+        // 16-Band ice-blue VFD spectrum bars + crimson floating peak-hold segments (batched paths!)
+        const hotTipRow = Math.floor(STR_RTA_ROWS * 0.78);
+        for (let b = 0; b < STR_RTA_BANDS; b++) {
+          this._strLit[b] = clamp(Math.round(fin(this._strBars[b], 0) * STR_RTA_ROWS), 0, STR_RTA_ROWS);
+          this._strPk[b] = clamp(Math.round(fin(this._strPeaks[b], 0) * STR_RTA_ROWS) - 1, -1, STR_RTA_ROWS - 1);
+        }
+
+        // Ice-blue main spectrum body
+        dctx.fillStyle = '#5ce1ff';
+        dctx.beginPath();
+        for (let b = 0; b < STR_RTA_BANDS; b++) {
+          const lit = Math.min(this._strLit[b], hotTipRow);
+          if (lit > 0) {
+            const bx = Math.round(rtaX + b * colW + (colW - barW) * 0.5);
+            dctx.rect(bx, rtaY + rtaH - lit * stepY, barW, lit * stepY - 1.2);
+          }
+        }
+        dctx.fill();
+
+        // Luminous pale-ice upper peak rows
+        dctx.fillStyle = '#c4f7ff';
+        dctx.beginPath();
+        for (let b = 0; b < STR_RTA_BANDS; b++) {
+          const lit = this._strLit[b];
+          if (lit > hotTipRow) {
+            const bx = Math.round(rtaX + b * colW + (colW - barW) * 0.5);
+            const hTop = (lit - hotTipRow) * stepY;
+            dctx.rect(bx, rtaY + rtaH - lit * stepY, barW, Math.max(1, hTop - 1.2));
+          }
+        }
+        dctx.fill();
+
+        // Crimson floating peak-hold segments
+        dctx.fillStyle = '#ff385c';
+        dctx.beginPath();
+        for (let b = 0; b < STR_RTA_BANDS; b++) {
+          const pk = this._strPk[b];
+          if (pk >= 0) {
+            const bx = Math.round(rtaX + b * colW + (colW - barW) * 0.5);
+            dctx.rect(bx, rtaY + rtaH - (pk + 1) * stepY, barW, segH);
+          }
+        }
+        dctx.fill();
+
+        // Crisp dark horizontal VFD anode segment cuts in 1 batched path
+        dctx.fillStyle = '#03080d';
+        dctx.beginPath();
+        for (let r = 0; r < STR_RTA_ROWS; r++) {
+          const gapY = rtaY + rtaH - (r + 1) * stepY + segH;
+          dctx.rect(rtaX, gapY, rtaW, Math.max(1.1, stepY - segH));
+        }
+        dctx.fill();
+
+        // Optional compact EQ response line (suppressed when showEqLine === false)
+        if (this.showEqLine) {
+          const eqMid = rtaY + rtaH - 26;
+          dctx.strokeStyle = 'rgba(255, 198, 92, 0.82)';
+          dctx.lineWidth = 1.4;
+          dctx.beginPath();
+          const minL = Math.log10(28);
+          const spanL = Math.log10(18000) - minL;
+          for (let i = 0; i <= 48; i++) {
+            const u = i / 48;
+            const db = this._eqGainAtHz(eqGains, Math.pow(10, minL + u * spanL));
+            const px = rtaX + u * rtaW;
+            const py = eqMid - (db / 14) * 18;
+            if (i === 0) dctx.moveTo(px, py); else dctx.lineTo(px, py);
+          }
+          dctx.stroke();
+        }
+
+        // Right-side VFD attenuation readout & active soundfield panel
+        dctx.font = `700 22px ${FONT_MONO}`;
+        dctx.textAlign = 'right';
+        dctx.fillStyle = safeVol >= 0.94 ? '#ff556c' : '#d8f6ff';
+        dctx.fillText(attnStr, infoX + infoW - 8, vy + 106);
+
+        dctx.font = `700 10.5px ${FONT_MONO}`;
+        dctx.textAlign = 'left';
+        dctx.fillStyle = this._curMasterBypass ? '#ff453a' : '#5ce1ff';
+        dctx.fillText(sfLabel, infoX + 8, vy + 166);
+
+        dctx.font = `700 7.8px ${FONT_MONO}`;
+        dctx.fillStyle = this._curDbfb ? '#ffb84d' : 'rgba(130, 158, 174, 0.30)';
+        dctx.fillText('DBFB', infoX + 8, vy + 190);
+        dctx.fillStyle = this._curDsee ? '#5ce1ff' : 'rgba(130, 158, 174, 0.30)';
+        dctx.fillText('AIR HX', infoX + 48, vy + 190);
+        dctx.fillStyle = this._curCalBypass ? '#ff556c' : '#38f298';
+        dctx.fillText(this._curCalBypass ? 'CAL BYP' : 'CAL ON', infoX + 8, vy + 206);
+
+        // Dimmer overlay inside glass
+        if (this.dimmerIdx > 0) {
+          dctx.fillStyle = this.dimmerIdx === 1 ? 'rgba(0,0,0,0.24)' : 'rgba(0,0,0,0.48)';
+          dctx.fillRect(vx, vy, vw, vh);
+        }
+        dctx.restore();
+
+        // Motorized master volume red-LED indicator dot + illuminated pushbutton LEDs
+        if (this.showControls) {
+          const ang = -1.25 * Math.PI + safeVol * 1.5 * Math.PI;
+          const dotR = (knobR - 5) * 0.72;
+          const dx = knobCx + Math.cos(ang) * dotR;
+          const dy = knobCy + Math.sin(ang) * dotR;
+          const ledGlow = deckPlateCache.getGlowSprite('#ff3b30', 12, effDpr);
+          if (ledGlow) {
+            dctx.save();
+            dctx.globalCompositeOperation = 'lighter';
+            dctx.globalAlpha = 0.78;
+            dctx.drawImage(ledGlow.canvas, dx - ledGlow.half, dy - ledGlow.half, ledGlow.size, ledGlow.size);
+            dctx.restore();
+          }
+          dctx.fillStyle = '#ff2e2e';
+          dctx.beginPath(); dctx.arc(dx, dy, 3.6, 0, Math.PI * 2); dctx.fill();
+          dctx.fillStyle = '#ffd6d6';
+          dctx.beginPath(); dctx.arc(dx - 0.8, dy - 0.8, 1.2, 0, Math.PI * 2); dctx.fill();
+
+          const btnY = 352;
+          const btnH = 44;
+          const dspStart = 36;
+          const dspTotalW = 736;
+          const dspGap = 10;
+          const dspW = (dspTotalW - dspGap * (STR_BUTTONS.length - 1)) / STR_BUTTONS.length;
+          for (let i = 0; i < STR_BUTTONS.length; i++) {
+            const btn = STR_BUTTONS[i];
+            const bx = dspStart + i * (dspW + dspGap);
+            let lit = false;
+            if (btn.param === 'off') lit = this._curMasterBypass || this._curSoundfield === 'off';
+            else if (btn.kind === 'sf') lit = !this._curMasterBypass && this._curSoundfield === btn.param;
+            else if (btn.action === 'dbfb') lit = this._curDbfb;
+            this._drawButtonLed(dctx, bx, btnY, dspW, btnH, lit, btn.ledCol, btn.label, 8.2);
+          }
+
+          const utilStart = 804;
+          const utilTotalW = rw - 36 - utilStart;
+          const utilGap = 8;
+          const utilW = (utilTotalW - utilGap * (STR_UTIL_BUTTONS.length - 1)) / STR_UTIL_BUTTONS.length;
+          for (let i = 0; i < STR_UTIL_BUTTONS.length; i++) {
+            const btn = STR_UTIL_BUTTONS[i];
+            const bx = utilStart + i * (utilW + utilGap);
+            let lit = false;
+            if (btn.action === 'dsee') lit = this._curDsee;
+            else if (btn.action === 'toggleCalBypass') lit = this._curCalBypass;
+            else if (btn.action === 'toggleMasterBypass') lit = this._curMasterBypass;
+            this._drawButtonLed(dctx, bx, btnY, utilW, btnH, lit, btn.ledCol, btn.label, 7.6);
+          }
+        }
+      }
+    );
+  }
+
   /* ---------------- Public Master Render Entry ---------------- */
   render(ctx, w, h, mode, data, eqGains, trackTitle, volume = 0.85, dt = 0.01667, eqFreqs = null, eqQs = null) {
     if (!ctx) return;
@@ -1999,6 +2603,8 @@ export class HeritageDspDecks {
     const m = String(mode || '');
     if (m === 'hw-cdp-r10' || m === 'hw-sony-cdp-r10' || m === 'sony-cdp-r10') {
       this._renderCdpR10(ctx, safeW, safeH, d, eqGains, trackTitle);
+    } else if (m === 'hw-str-d2020' || m === 'hw-sony-str-d2020' || m === 'sony-str-d2020') {
+      this._renderStrD2020(ctx, safeW, safeH, d, eqGains, trackTitle);
     } else {
       this._renderSdpEp9es(ctx, safeW, safeH, d, eqGains, trackTitle);
     }

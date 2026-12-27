@@ -87,6 +87,7 @@ export const SONORA_STORAGE_KEYS = Object.freeze({
   DRIFT_SEC: 'sonora.driftSec',
   STUDIO_SCENES_BANK: 'sonora.studioScenesBank',
   SETLIST_DIRECTOR_BARS: 'sonora.setlistDirectorBars',
+  PRESET_MACROS: 'sonora.presetMacros',
   DIRECTORY_MODE: 'sonora.directoryMode',
   GALLERY_VIEW: 'sonora.galleryView',
   GALLERY_SORT: 'sonora.gallerySort',

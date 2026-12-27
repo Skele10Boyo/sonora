@@ -6,7 +6,55 @@ import { deckPlateCache, resolveCanvasDpr } from './deck-plate-cache.js';
 
 const MONO = "'JetBrains Mono', 'IBM Plex Mono', ui-monospace, monospace";
 const SANS = "'Plus Jakarta Sans', 'Manrope', system-ui, sans-serif";
-const LAB_CACHED_MODES = new Set(['spec-vna-smith', 'spec-rtsa-dpx', 'spec-eye-diagram']);
+const LAB_CACHED_MODES = new Set(['spec-vna-smith', 'spec-rtsa-dpx', 'spec-eye-diagram', 'spec-mastering-rta64']);
+
+const RTA64_BANDS = 64;
+const RTA64_DB_MARKS = [-6, -12, -24, -36, -48, -60];
+const RTA64_ISO_FREQS = [
+  [20, '20'], [31.5, '31.5'], [63, '63'], [125, '125'], [250, '250'], [500, '500'],
+  [1000, '1k'], [2000, '2k'], [4000, '4k'], [8000, '8k'], [16000, '16k'], [20000, '20k'],
+];
+const RTA64_LOG_MIN = Math.log10(20);
+const RTA64_LOG_SPAN = Math.log10(20000) - RTA64_LOG_MIN;
+const RTA64_BAND_HZ = Float32Array.from({ length: RTA64_BANDS }, (_, i) => 20 * Math.pow(1000, i / (RTA64_BANDS - 1)));
+const DEFAULT_ACCENT = { r: 56, g: 189, b: 248, hex: '#38bdf8', qKey: '38bdf8' };
+
+function _parseAccentColor(input) {
+  let rawHex = '';
+  if (typeof input === 'string') {
+    rawHex = input.trim();
+  } else if (input && typeof input === 'object') {
+    if (typeof input.hex === 'string') rawHex = input.hex.trim();
+    else if (Number.isFinite(input.r) && Number.isFinite(input.g) && Number.isFinite(input.b)) {
+      const r = Math.max(0, Math.min(255, Math.round(input.r)));
+      const g = Math.max(0, Math.min(255, Math.round(input.g)));
+      const b = Math.max(0, Math.min(255, Math.round(input.b)));
+      const hex = `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
+      const qKey = `${(r >> 2).toString(16)}${(g >> 2).toString(16)}${(b >> 2).toString(16)}`;
+      return { r, g, b, hex, qKey };
+    }
+  }
+  const m6 = rawHex.match(/^#?([0-9a-fA-F]{6})$/);
+  if (m6) {
+    const h = m6[1].toLowerCase();
+    const r = parseInt(h.slice(0, 2), 16);
+    const g = parseInt(h.slice(2, 4), 16);
+    const b = parseInt(h.slice(4, 6), 16);
+    const qKey = `${(r >> 2).toString(16)}${(g >> 2).toString(16)}${(b >> 2).toString(16)}`;
+    return { r, g, b, hex: `#${h}`, qKey };
+  }
+  const m3 = rawHex.match(/^#?([0-9a-fA-F]{3})$/);
+  if (m3) {
+    const s = m3[1].toLowerCase();
+    const r = parseInt(s[0] + s[0], 16);
+    const g = parseInt(s[1] + s[1], 16);
+    const b = parseInt(s[2] + s[2], 16);
+    const hex = `#${s[0]}${s[0]}${s[1]}${s[1]}${s[2]}${s[2]}`;
+    const qKey = `${(r >> 2).toString(16)}${(g >> 2).toString(16)}${(b >> 2).toString(16)}`;
+    return { r, g, b, hex, qKey };
+  }
+  return { ...DEFAULT_ACCENT };
+}
 
 const DPX_W = 512;
 const DPX_H = 256;
@@ -162,6 +210,7 @@ const LAB_SPECS = {
   'spec-interferometer':   { brand: 'ZYGO VERIFIRE HDX',     model: '632.8nm FIZEAU INTERFEROMETER', bezel: '#1b1d26', trim: '#0c0e14', accent: '#f43f5e', darkBezel: true,  units: 'λ/100 PV' },
   'spec-cryo-qubit':       { brand: 'ZURICH INSTRUMENTS SHFQC',model: '15 mK QUBIT READOUT CONSOLE', bezel: '#141b26', trim: '#090d14', accent: '#818cf8', darkBezel: true,  units: 'BLOCH · RABI' },
   'spec-chromatograph-gc': { brand: 'AGILENT 8890 GC-FID',   model: 'GAS CHROMATOGRAPH INTEGRATOR',  bezel: '#d2d7de', trim: '#1e2631', accent: '#10b981', darkBezel: false, units: 'pA · MIN' },
+  'spec-mastering-rta64':  { brand: 'SONORA RTA-64',         model: 'FRAMELESS 64-BAND ISO ANALYZER', bezel: '#06080d', trim: '#06080d', accent: '#38bdf8', darkBezel: true,  units: 'dBFS · 1/6 OCT' },
 };
 
 function _plotPersistenceLine(hist, w, h, x0, y0, x1, y1, val) {
@@ -196,6 +245,9 @@ export class LabSpectrometerSuite {
   constructor() {
     this.time = 0;
     this.showEqLine = true;
+    this.isLight = false;
+    this.themeId = 'dark';
+    this._accent = { ...DEFAULT_ACCENT };
     this.bands = new Float32Array(64);
     this.peaks = new Float32Array(64);
     this.wave = new Float32Array(128);
@@ -223,7 +275,25 @@ export class LabSpectrometerSuite {
     // 512x256 PAM4 Eye Diagram persistence buffer
     this._eyeHist = null;
     this._eyeSurf = null;
+    // Frameless 64-band ISO Mastering RTA zero-GC state & pre-baked sprite strips
+    this._rta64Levels = new Float32Array(RTA64_BANDS);
+    this._rta64Peaks = new Float32Array(RTA64_BANDS);
+    this._rta64PeakVel = new Float32Array(RTA64_BANDS);
+    this._rta64PeakHold = new Float32Array(RTA64_BANDS);
+    this._rta64Trans = new Float32Array(RTA64_BANDS);
+    this._rta64BarSprite = null;
+    this._rta64ReflSprite = null;
+    this._rta64SpriteKey = '';
     this._lastData = null;
+  }
+
+  setAccentColor(hex) {
+    this._accent = _parseAccentColor(hex);
+  }
+
+  setTheme(isLight, themeId = '') {
+    this.isLight = !!isLight;
+    this.themeId = String(themeId || (this.isLight ? 'light' : 'dark'));
   }
 
   releaseCaches() {
@@ -241,6 +311,9 @@ export class LabSpectrometerSuite {
     this._smithSurf = null;
     this._eyeHist = null;
     this._eyeSurf = null;
+    this._rta64BarSprite = null;
+    this._rta64ReflSprite = null;
+    this._rta64SpriteKey = '';
     this._lastData = null;
   }
 
@@ -986,7 +1059,412 @@ export class LabSpectrometerSuite {
     }
   }
 
+  _updateRta64Audio(data, dt) {
+    const rawDt = Number.isFinite(dt) ? dt : 0.0167;
+    const safeDt = Math.min(0.05, Math.max(0.001, rawDt));
+    this.time += safeDt;
+    const d = data || {};
+
+    const b64 = d.bands64 && d.bands64.length >= 64 ? d.bands64 : null;
+    const tr64 = d.transients64 && d.transients64.length >= 64 ? d.transients64 : null;
+    const freqRaw = (d.freq && d.freq.length >= 32) ? d.freq
+      : (d.freqMain && d.freqMain.length >= 32) ? d.freqMain : null;
+    const specRaw = (d.specSmooth && d.specSmooth.length >= 32) ? d.specSmooth : null;
+    const rawSr = d.sampleRate;
+    const sr = Number.isFinite(rawSr) && rawSr >= 8000 && rawSr <= 384000 ? rawSr : 48000;
+    const nyq = sr * 0.5;
+    const isByteFreq = freqRaw instanceof Uint8Array;
+    const atk = 1 - Math.exp(-safeDt * 42);
+    const rel = 1 - Math.exp(-safeDt * 12);
+    const trDec = Math.exp(-safeDt * 14);
+    const gravity = 2.65;
+    const holdDur = 0.42;
+
+    const rawRms = d.rmsLin;
+    const safeRms = Number.isFinite(rawRms) && rawRms > 0 ? rawRms : 0;
+    const explicitSilent = rawRms !== undefined && Number.isFinite(rawRms) && safeRms <= 0.00012 && !b64 && !tr64 && !freqRaw && !specRaw;
+
+    for (let i = 0; i < RTA64_BANDS; i++) {
+      let target = 0;
+      if (!explicitSilent) {
+        if (b64) {
+          const v = b64[i];
+          target = Number.isFinite(v) ? (v < 0 ? 0 : v > 1 ? 1 : v) : 0;
+        }
+        if (freqRaw || specRaw) {
+          const hz = RTA64_BAND_HZ[i];
+          const src = specRaw || freqRaw;
+          const len = src.length;
+          const loHz = hz * 0.90;
+          const hiHz = hz * 1.11;
+          const i0 = Math.max(0, Math.min(len - 1, Math.floor((loHz / nyq) * len)));
+          const i1 = Math.max(i0, Math.min(len - 1, Math.ceil((hiHz / nyq) * len)));
+          let maxV = 0;
+          for (let k = i0; k <= i1; k++) {
+            const rv = src[k];
+            if (!Number.isFinite(rv)) continue;
+            let nv;
+            if (specRaw) {
+              nv = rv;
+            } else if (isByteFreq) {
+              nv = rv * (1 / 255);
+            } else if (rv < 0) {
+              nv = (rv + 66) * (1 / 66);
+            } else if (rv > 1.05) {
+              nv = rv * (1 / 255);
+            } else {
+              nv = rv;
+            }
+            if (nv > maxV) maxV = nv;
+          }
+          const fNorm = maxV < 0 ? 0 : maxV > 1 ? 1 : maxV;
+          target = b64 ? (target * 0.6 + fNorm * 0.4) : fNorm;
+        }
+      }
+      if (!Number.isFinite(target)) target = 0;
+      else if (target < 0) target = 0;
+      else if (target > 1) target = 1;
+
+      const curRaw = this._rta64Levels[i];
+      const cur = Number.isFinite(curRaw) ? curRaw : 0;
+      let next = target > cur ? cur + (target - cur) * atk : cur + (target - cur) * rel;
+      if (!Number.isFinite(next) || next < 0.0008) next = 0;
+      else if (next > 1) next = 1;
+      this._rta64Levels[i] = next;
+
+      // Gravity-ballistic peak-hold caps (hold timer + downward acceleration)
+      let pk = Number.isFinite(this._rta64Peaks[i]) ? this._rta64Peaks[i] : 0;
+      let vel = Number.isFinite(this._rta64PeakVel[i]) ? this._rta64PeakVel[i] : 0;
+      let hold = Number.isFinite(this._rta64PeakHold[i]) ? this._rta64PeakHold[i] : 0;
+      if (next >= pk) {
+        pk = next;
+        vel = 0;
+        hold = holdDur;
+      } else if (hold > 0) {
+        hold = Math.max(0, hold - safeDt);
+      } else {
+        vel = Math.min(2.4, vel + gravity * safeDt);
+        pk -= vel * safeDt;
+        if (pk <= next) {
+          pk = next;
+          vel = 0;
+        }
+      }
+      this._rta64Peaks[i] = pk < 0.0008 ? 0 : (pk > 1 ? 1 : pk);
+      this._rta64PeakVel[i] = vel;
+      this._rta64PeakHold[i] = hold;
+
+      // Sub-frame transient crest ticks
+      const tIn = tr64 ? tr64[i] : 0;
+      const tSafe = Number.isFinite(tIn) ? (tIn < 0 ? 0 : tIn > 1 ? 1 : tIn) : 0;
+      const tPrev = Number.isFinite(this._rta64Trans[i]) ? this._rta64Trans[i] : 0;
+      const tNext = tSafe > tPrev ? tSafe : tPrev * trDec;
+      this._rta64Trans[i] = tNext < 0.015 ? 0 : tNext;
+    }
+  }
+
+  _ensureRta64Sprites(colW, plotH, reflH, dpr) {
+    const safeDpr = Math.max(1, Math.min(4, dpr));
+    const pw = Math.max(2, Math.round(colW * safeDpr));
+    const ph = Math.max(8, Math.round(plotH * safeDpr));
+    const rph = Math.max(4, Math.round(reflH * safeDpr));
+    const key = `${this._accent.qKey}|${this.isLight ? 1 : 0}|${pw}|${ph}|${rph}`;
+    if (this._rta64SpriteKey === key && this._rta64BarSprite && this._rta64ReflSprite) {
+      return true;
+    }
+    const barSurf = createPixelSurface(pw, ph);
+    const reflSurf = createPixelSurface(pw, rph);
+    if (!barSurf || !barSurf.ctx || !reflSurf || !reflSurf.ctx) {
+      this._rta64BarSprite = null;
+      this._rta64ReflSprite = null;
+      this._rta64SpriteKey = '';
+      return false;
+    }
+    const { r, g, b } = this._accent;
+    const isLight = this.isLight;
+    const bctx = barSurf.ctx;
+    bctx.clearRect(0, 0, pw, ph);
+
+    const lr = Math.min(255, Math.round(r + (255 - r) * 0.58));
+    const lg = Math.min(255, Math.round(g + (255 - g) * 0.58));
+    const lb = Math.min(255, Math.round(b + (255 - b) * 0.58));
+    const dr = Math.round(r * (isLight ? 0.65 : 0.28));
+    const dg = Math.round(g * (isLight ? 0.65 : 0.28));
+    const db = Math.round(b * (isLight ? 0.65 : 0.28));
+
+    if (typeof bctx.createLinearGradient === 'function') {
+      const grad = bctx.createLinearGradient(0, ph, 0, 0);
+      grad.addColorStop(0.00, `rgba(${dr},${dg},${db},${isLight ? 0.72 : 0.62})`);
+      grad.addColorStop(0.50, `rgba(${r},${g},${b},${isLight ? 0.88 : 0.92})`);
+      grad.addColorStop(0.84, `rgba(${lr},${lg},${lb},0.96)`);
+      grad.addColorStop(0.92, isLight ? '#d97706' : '#fbbf24');
+      grad.addColorStop(1.00, isLight ? '#dc2626' : '#fb7185');
+      bctx.fillStyle = grad;
+    } else {
+      bctx.fillStyle = this._accent.hex;
+    }
+    bctx.fillRect(0, 0, pw, ph);
+
+    // Subtle multi-segment LED micro-slits (cut dark 1px physical gaps every 4px)
+    const pitch = Math.max(3, Math.round(3.5 * safeDpr));
+    const gap = Math.max(1, Math.round(0.85 * safeDpr));
+    bctx.globalCompositeOperation = 'destination-out';
+    bctx.fillStyle = '#000';
+    for (let y = ph - pitch; y > 0; y -= pitch) {
+      bctx.fillRect(0, y, pw, gap);
+    }
+    bctx.globalCompositeOperation = 'source-over';
+
+    // Wet-obsidian mirrored bottom reflection sprite
+    const rctx = reflSurf.ctx;
+    rctx.clearRect(0, 0, pw, rph);
+    if (typeof rctx.createLinearGradient === 'function') {
+      const rgrad = rctx.createLinearGradient(0, 0, 0, rph);
+      rgrad.addColorStop(0.00, `rgba(${r},${g},${b},${isLight ? 0.24 : 0.34})`);
+      rgrad.addColorStop(0.38, `rgba(${r},${g},${b},${isLight ? 0.08 : 0.12})`);
+      rgrad.addColorStop(1.00, `rgba(${r},${g},${b},0)`);
+      rctx.fillStyle = rgrad;
+    } else {
+      rctx.fillStyle = `rgba(${r},${g},${b},0.16)`;
+    }
+    rctx.fillRect(0, 0, pw, rph);
+    rctx.globalCompositeOperation = 'destination-out';
+    rctx.fillStyle = '#000';
+    for (let y = 0; y < rph; y += pitch) {
+      rctx.fillRect(0, y, pw, gap);
+    }
+    rctx.globalCompositeOperation = 'source-over';
+
+    this._rta64BarSprite = barSurf.canvas;
+    this._rta64ReflSprite = reflSurf.canvas;
+    this._rta64SpriteKey = key;
+    return true;
+  }
+
+  _renderMasteringRta64(ctx, w, h, data, dt) {
+    this._updateRta64Audio(data, dt);
+    const safeW = Math.max(64, Number.isFinite(w) ? w : 1280);
+    const safeH = Math.max(64, Number.isFinite(h) ? h : 720);
+    const dpr = resolveCanvasDpr(ctx);
+    const ac = this._accent || DEFAULT_ACCENT;
+    const isLight = this.isLight;
+    const presetId = 'spec-mastering-rta64';
+    this._plateIds.add(presetId);
+
+    const padL = Math.max(12, Math.round(safeW * 0.016));
+    const padR = 48;
+    const padT = Math.max(18, Math.round(safeH * 0.032));
+    const plotW = Math.max(64, safeW - padL - padR);
+    const baselineY = Math.round(safeH * 0.785);
+    const plotH = Math.max(32, baselineY - padT);
+    const reflH = Math.max(16, safeH - baselineY - 12);
+    const colStep = plotW / RTA64_BANDS;
+    const colGap = Math.max(1, Math.min(3, colStep * 0.18));
+    const colW = Math.max(1.5, colStep - colGap);
+
+    const variantKey = `rta64|t:${isLight ? 'L' : 'D'}|${this.themeId}|a:${ac.qKey}`;
+
+    const drawStatic = (pctx) => {
+      // Pure borderless full-viewport studio obsidian field (or clean studio light field)
+      if (typeof pctx.createLinearGradient === 'function') {
+        const bg = pctx.createLinearGradient(0, 0, 0, safeH);
+        if (isLight) {
+          bg.addColorStop(0, '#f4f6fa');
+          bg.addColorStop(0.76, '#eef2f7');
+          bg.addColorStop(0.79, '#e5eaf2');
+          bg.addColorStop(1, '#dce3ee');
+        } else {
+          bg.addColorStop(0, '#05070b');
+          bg.addColorStop(0.75, '#06080d');
+          bg.addColorStop(0.79, '#04060a');
+          bg.addColorStop(1, '#020306');
+        }
+        pctx.fillStyle = bg;
+      } else {
+        pctx.fillStyle = isLight ? '#f4f6fa' : '#06080d';
+      }
+      pctx.fillRect(0, 0, safeW, safeH);
+
+      // Subtle accent atmospheric glow along the wet-obsidian mirror horizon
+      if (typeof pctx.createRadialGradient === 'function') {
+        const hor = pctx.createRadialGradient(
+          safeW * 0.5, baselineY, 10,
+          safeW * 0.5, baselineY, Math.max(safeW * 0.55, 220),
+        );
+        hor.addColorStop(0, `rgba(${ac.r},${ac.g},${ac.b},${isLight ? 0.08 : 0.085})`);
+        hor.addColorStop(0.5, `rgba(${ac.r},${ac.g},${ac.b},${isLight ? 0.025 : 0.028})`);
+        hor.addColorStop(1, 'rgba(0,0,0,0)');
+        pctx.fillStyle = hor;
+        pctx.fillRect(0, Math.max(0, baselineY - plotH * 0.45), safeW, safeH - Math.max(0, baselineY - plotH * 0.45));
+      }
+
+      const px1 = 1 / Math.max(1, dpr);
+      const snap = (v) => (Math.round(v * dpr) + 0.5) / dpr;
+
+      // Crisp 1px physical-pixel horizontal dBFS reference hairlines + right-edge micro-labels
+      pctx.lineWidth = px1;
+      pctx.font = `500 9.5px ${MONO}`;
+      pctx.textAlign = 'left';
+      pctx.textBaseline = 'middle';
+      pctx.strokeStyle = isLight ? 'rgba(15,23,42,0.11)' : 'rgba(148,163,184,0.11)';
+      pctx.beginPath();
+      for (let i = 0; i < RTA64_DB_MARKS.length; i++) {
+        const db = RTA64_DB_MARKS[i];
+        const y = snap(padT + (Math.abs(db) / 66) * plotH);
+        pctx.moveTo(padL, y);
+        pctx.lineTo(padL + plotW, y);
+      }
+      pctx.stroke();
+
+      pctx.fillStyle = isLight ? 'rgba(30,41,59,0.62)' : 'rgba(148,163,184,0.58)';
+      for (let i = 0; i < RTA64_DB_MARKS.length; i++) {
+        const db = RTA64_DB_MARKS[i];
+        const y = padT + (Math.abs(db) / 66) * plotH;
+        pctx.fillText(`${db} dB`, padL + plotW + 6, y);
+      }
+
+      // Logarithmic ISO frequency hairlines (20 Hz .. 20 kHz)
+      pctx.strokeStyle = isLight ? 'rgba(15,23,42,0.08)' : 'rgba(148,163,184,0.085)';
+      pctx.beginPath();
+      for (let i = 0; i < RTA64_ISO_FREQS.length; i++) {
+        const f = RTA64_ISO_FREQS[i][0];
+        const u = (Math.log10(f) - RTA64_LOG_MIN) / RTA64_LOG_SPAN;
+        const x = snap(padL + u * plotW);
+        pctx.moveTo(x, padT);
+        pctx.lineTo(x, baselineY);
+      }
+      pctx.stroke();
+
+      // Razor-crisp wet-obsidian horizon baseline tinted by active accent color
+      const baseSnap = snap(baselineY);
+      pctx.strokeStyle = `rgba(${ac.r},${ac.g},${ac.b},${isLight ? 0.42 : 0.36})`;
+      pctx.lineWidth = px1;
+      pctx.beginPath();
+      pctx.moveTo(padL, baseSnap);
+      pctx.lineTo(padL + plotW, baseSnap);
+      pctx.stroke();
+
+      // ISO frequency micro-labels tucked cleanly beneath baseline
+      pctx.font = `500 9px ${MONO}`;
+      pctx.textAlign = 'center';
+      pctx.textBaseline = 'top';
+      pctx.fillStyle = isLight ? 'rgba(30,41,59,0.56)' : 'rgba(148,163,184,0.54)';
+      for (let i = 0; i < RTA64_ISO_FREQS.length; i++) {
+        const [f, lbl] = RTA64_ISO_FREQS[i];
+        const u = (Math.log10(f) - RTA64_LOG_MIN) / RTA64_LOG_SPAN;
+        const x = padL + u * plotW;
+        pctx.fillText(lbl, Math.max(padL + 10, Math.min(padL + plotW - 10, x)), baselineY + 4);
+      }
+
+      // Subtle borderless top-left mode watermark (no chassis, no pill box)
+      pctx.textAlign = 'left';
+      pctx.textBaseline = 'alphabetic';
+      pctx.font = `600 9px ${MONO}`;
+      pctx.fillStyle = isLight ? 'rgba(15,23,42,0.40)' : `rgba(${ac.r},${ac.g},${ac.b},0.48)`;
+      pctx.fillText('RTA-64  ·  ISO 1/6 OCT  ·  20 Hz – 20 kHz  ·  dBFS', padL, Math.max(12, padT - 6));
+
+      return { padL, padT, plotW, plotH, baselineY, reflH, colStep, colW };
+    };
+
+    const entry = deckPlateCache.getOrRender({ presetId, w: safeW, h: safeH, dpr, variantKey }, drawStatic);
+    let L;
+    if (entry) {
+      deckPlateCache.blit(ctx, entry, { clear: false });
+      L = entry.meta;
+    } else {
+      L = drawStatic(ctx);
+    }
+
+    const useSprites = this._ensureRta64Sprites(L.colW, L.plotH, L.reflH, dpr);
+    const barSprite = this._rta64BarSprite;
+    const reflSprite = this._rta64ReflSprite;
+    const levels = this._rta64Levels;
+    const peaks = this._rta64Peaks;
+    const trans = this._rta64Trans;
+    const spW = barSprite ? barSprite.width : 0;
+    const spH = barSprite ? barSprite.height : 0;
+    const rspH = reflSprite ? reflSprite.height : 0;
+    const reflScale = Math.min(0.62, L.reflH / Math.max(1, L.plotH));
+
+    // Fast 64-column blit loop (pre-baked multi-segment LED sprite + mirrored wet-obsidian reflection)
+    if (useSprites && spW > 0 && spH > 0) {
+      for (let i = 0; i < RTA64_BANDS; i++) {
+        const lv = levels[i];
+        if (lv <= 0.002) continue;
+        const barH = lv * L.plotH;
+        const x = L.padL + i * L.colStep;
+        const y = L.baselineY - barH;
+        const shSrc = Math.max(1, Math.round(lv * spH));
+        const sySrc = spH - shSrc;
+        ctx.drawImage(barSprite, 0, sySrc, spW, shSrc, x, y, L.colW, barH);
+
+        const rBarH = Math.min(L.reflH, barH * reflScale);
+        if (rBarH > 0.8 && rspH > 0) {
+          const rshSrc = Math.max(1, Math.round((rBarH / L.reflH) * rspH));
+          ctx.drawImage(reflSprite, 0, 0, spW, rshSrc, x, L.baselineY + 1, L.colW, rBarH);
+        }
+      }
+    } else {
+      ctx.fillStyle = ac.hex;
+      ctx.beginPath();
+      for (let i = 0; i < RTA64_BANDS; i++) {
+        const lv = levels[i];
+        if (lv <= 0.002) continue;
+        const barH = lv * L.plotH;
+        ctx.rect(L.padL + i * L.colStep, L.baselineY - barH, L.colW, barH);
+      }
+      ctx.fill();
+
+      ctx.fillStyle = `rgba(${ac.r},${ac.g},${ac.b},${isLight ? 0.16 : 0.22})`;
+      ctx.beginPath();
+      for (let i = 0; i < RTA64_BANDS; i++) {
+        const lv = levels[i];
+        if (lv <= 0.002) continue;
+        const rBarH = Math.min(L.reflH, lv * L.plotH * reflScale);
+        ctx.rect(L.padL + i * L.colStep, L.baselineY + 1, L.colW, rBarH);
+      }
+      ctx.fill();
+    }
+
+    // Batched gravity-ballistic floating peak-hold caps (normal + >-6dBFS clip highlight)
+    ctx.fillStyle = isLight ? '#0f172a' : '#f1f5f9';
+    ctx.beginPath();
+    for (let i = 0; i < RTA64_BANDS; i++) {
+      const pk = peaks[i];
+      if (pk <= 0.006 || pk >= 0.909) continue;
+      const py = L.baselineY - pk * L.plotH - 2;
+      ctx.rect(L.padL + i * L.colStep, py, L.colW, 2);
+    }
+    ctx.fill();
+
+    ctx.fillStyle = isLight ? '#dc2626' : '#fb7185';
+    ctx.beginPath();
+    for (let i = 0; i < RTA64_BANDS; i++) {
+      const pk = peaks[i];
+      if (pk < 0.909) continue;
+      const py = L.baselineY - pk * L.plotH - 2.5;
+      ctx.rect(L.padL + i * L.colStep, py, L.colW, 2.5);
+    }
+    ctx.fill();
+
+    // Crisp sub-frame transients64 crest ticks floating above transient spikes
+    ctx.fillStyle = `rgba(${ac.r},${ac.g},${ac.b},0.92)`;
+    ctx.beginPath();
+    for (let i = 0; i < RTA64_BANDS; i++) {
+      const tr = trans[i];
+      if (tr <= 0.04) continue;
+      const base = Math.max(levels[i], peaks[i]);
+      const ty = Math.max(L.padT, L.baselineY - base * L.plotH - 4 - tr * 10);
+      ctx.rect(L.padL + i * L.colStep, ty, L.colW, 1.5);
+    }
+    ctx.fill();
+  }
+
   render(ctx, w, h, mode, data, trackTitle = '', dt = 0.0167) {
+    if (mode === 'spec-mastering-rta64') {
+      this._renderMasteringRta64(ctx, w, h, data, dt);
+      return;
+    }
     this._updateAudio(data, dt);
     const spec = LAB_SPECS[mode] || LAB_SPECS['spec-ftir'];
     if (LAB_CACHED_MODES.has(mode)) {

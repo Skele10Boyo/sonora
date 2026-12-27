@@ -38,6 +38,7 @@ const CAR_ALP3331_FREQS = [32, 63, 125, 190, 250, 500, 1000, 2200, 4500, 9000, 1
 const CAR_ALP3331_LABELS = ['32', '63', '125', '190', '250', '500', '1k', '2.2k', '4.5k', '9k', '18k'];
 
 const CAR_ALP7930_FREQS = [40, 80, 160, 315, 630, 1250, 2500, 5000, 8000, 10000, 12500, 16000];
+const CAR_ALP7909_FREQS = [32, 45, 63, 90, 125, 180, 250, 355, 500, 710, 1000, 1400, 2000, 2800, 4000, 5600, 8000, 11200, 14000, 18000];
 
 const CAR_ES14_FREQS = [50, 80, 125, 200, 315, 500, 800, 1250, 2000, 3150, 5000, 8000, 12500, 17300];
 const CAR_ES14_LABELS = ['50', '80', '125', '200', '315', '500', '800', '1.25k', '2k', '3.15k', '5k', '8k', '12.5k', '17.3k'];
@@ -253,6 +254,9 @@ export class CarAudioDeckRenderer {
     this.p99Mode = 0;
     this.p99Xover = true;
     this.p99SelBand = 2;
+    this.alp7909Preset = 0;
+    this._alp7909Spec = new Float32Array(20);
+    this._alp7909Peak = new Float32Array(20);
     this._plateIds = new Set();
   }
 
@@ -276,6 +280,7 @@ export class CarAudioDeckRenderer {
     this._spec7.fill(0);  this._peak7.fill(0);
     this._spec13.fill(0); this._peak13.fill(0);
     this._spec31.fill(0); this._peak31.fill(0);
+    this._alp7909Spec.fill(0); this._alp7909Peak.fill(0);
     this._vuL = 0; this._vuR = 0; this._vuPkL = 0; this._vuPkR = 0;
     this._lVuL = 0; this._lVuR = 0; this._lVuPkL = 0; this._lVuPkR = 0;
     this._energy = 0;
@@ -343,6 +348,7 @@ export class CarAudioDeckRenderer {
   }
 
   handlePointerMove(px, py) {
+    if (!Number.isFinite(px) || !Number.isFinite(py)) return false;
     const dx = this._toDeckX(px);
     const dy = this._toDeckY(py);
     if (this.dragHitIdx >= 0 && this.dragHitIdx < this.hitCount) {
@@ -391,6 +397,7 @@ export class CarAudioDeckRenderer {
       }
       if (h.action === 'volKnob') {
         const kv = Math.max(0, Math.min(1, 1 - (dy - h.y) / Math.max(1, h.h)));
+        this.volume = kv;
         this.onAction?.('setVolume', kv);
         return true;
       }
@@ -400,6 +407,7 @@ export class CarAudioDeckRenderer {
   }
 
   handlePointerDown(px, py) {
+    if (!Number.isFinite(px) || !Number.isFinite(py)) return false;
     const dx = this._toDeckX(px);
     const dy = this._toDeckY(py);
     const idx = this._findHit(dx, dy);
@@ -564,6 +572,13 @@ export class CarAudioDeckRenderer {
       case 'volDown':
         this.onAction?.('volStep', -0.08);
         return true;
+      case 'recallStudioScene': {
+        const raw = Number(h.param);
+        const slot = Number.isFinite(raw) ? Math.max(0, Math.min(5, Math.round(raw))) : 0;
+        this.alp7909Preset = slot;
+        this.onAction?.('recallStudioScene', slot);
+        return true;
+      }
       default:
         this.onAction?.(h.action, h.param);
         return true;
@@ -785,12 +800,15 @@ export class CarAudioDeckRenderer {
   }
 
   _updateSpectrumBands(data, freqs, barBuf, pkBuf, outCount = freqs.length) {
-    const silent = !data || (data.rmsLin || 0) <= 0.00012;
+    const rawRms = data?.rmsLin;
+    const safeRms = Number.isFinite(rawRms) && rawRms > 0 ? rawRms : 0;
+    const silent = !data || safeRms <= 0.00012;
     const spec = data?.specSmooth;
     const fArr = data?.freqMain;
     const nBins = spec ? spec.length : (fArr ? fArr.length : 1024);
-    const sr = data?.sampleRate || 48000;
-    const lut = this._getBinLut(freqs, nBins, sr);
+    const rawSr = data?.sampleRate;
+    const sr = Number.isFinite(rawSr) && rawSr > 0 ? rawSr : 48000;
+    const lut = this._getBinLut(freqs, Math.max(2, nBins), sr);
 
     const attA = 1 - Math.exp(-this._dt * 70);
     const relA = 1 - Math.exp(-this._dt * 34);
@@ -805,27 +823,36 @@ export class CarAudioDeckRenderer {
         let peak = 0;
         const lo = Math.max(1, b - 1), hi = Math.min(nBins - 1, b + 1);
         for (let k = lo; k <= hi; k++) {
-          const v = spec ? spec[k] : (fArr ? fArr[k] * inv255 : 0);
+          const raw = spec ? spec[k] : (fArr ? fArr[k] * inv255 : 0);
+          const v = Number.isFinite(raw) ? (raw < 0 ? 0 : raw > 1 ? 1 : raw) : 0;
           if (v > peak) peak = v;
         }
         // Subtle stereo L/R offset for dual-column displays when outCount == 2 * freqs.length
         const ch = (freqs.length !== outCount) ? ((i & 1) === 0 ? data.freqL : data.freqR) : null;
         if (ch && ch.length > b) {
-          peak = peak * 0.45 + (ch[b] * inv255) * 0.55;
+          const rawCh = ch[b] * inv255;
+          const vCh = Number.isFinite(rawCh) ? (rawCh < 0 ? 0 : rawCh > 1 ? 1 : rawCh) : 0;
+          peak = peak * 0.45 + vCh * 0.55;
         }
-        target = Math.pow(Math.min(1, peak * (1.24 + (fi / Math.max(1, freqs.length - 1)) * 0.72)), 0.70);
+        const scaled = Math.max(0, Math.min(1, peak * (1.24 + (fi / Math.max(1, freqs.length - 1)) * 0.72)));
+        target = Math.pow(scaled, 0.70);
       }
-      const prev = barBuf[i];
+      const prevRaw = barBuf[i];
+      const prev = Number.isFinite(prevRaw) ? (prevRaw < 0 ? 0 : prevRaw > 1 ? 1 : prevRaw) : 0;
       let val = silent
         ? prev * Math.exp(-this._dt * 28)
         : prev + (target - prev) * (target > prev ? attA : relA);
-      if (val < 0.0015) val = 0;
+      if (!Number.isFinite(val) || val < 0.0015) val = 0;
+      else if (val > 1) val = 1;
       barBuf[i] = val;
 
+      const pkRaw = pkBuf[i];
+      const pkPrev = Number.isFinite(pkRaw) ? (pkRaw < 0 ? 0 : pkRaw > 1 ? 1 : pkRaw) : 0;
       let pk = silent
-        ? Math.max(val, pkBuf[i] * Math.exp(-this._dt * 26))
-        : Math.max(val, pkBuf[i] - pkFall);
-      if (pk < 0.0015) pk = 0;
+        ? Math.max(val, pkPrev * Math.exp(-this._dt * 26))
+        : Math.max(val, pkPrev - pkFall);
+      if (!Number.isFinite(pk) || pk < 0.0015) pk = 0;
+      else if (pk > 1) pk = 1;
       pkBuf[i] = pk;
     }
   }
@@ -1488,8 +1515,8 @@ export class CarAudioDeckRenderer {
     const d = data || {};
     const ds = this.dspState;
     this.hitCount = 0;
-    this.volume = volume;
-    this._dt = dt > 0.0005 && dt < 0.1 ? dt : 0.01667;
+    this.volume = Number.isFinite(volume) ? Math.max(0, Math.min(1, volume)) : (Number.isFinite(this.volume) ? this.volume : 0.85);
+    this._dt = Number.isFinite(dt) && dt > 0.0005 && dt < 0.1 ? dt : 0.01667;
     this._time += this._dt;
     this._isPlaying = !!isPlaying;
     if (this._rawTrackTitle !== trackTitle) {
@@ -1523,23 +1550,28 @@ export class CarAudioDeckRenderer {
       this._grads.clear();
     }
 
-    const silent = (d.rmsLin || 0) <= 0.00012;
+    const safeRms = Number.isFinite(d.rmsLin) && d.rmsLin > 0 ? Math.min(4, d.rmsLin) : 0;
+    const safeBass = Number.isFinite(d.bass) ? Math.max(0, Math.min(1, d.bass)) : 0;
+    const safeMid = Number.isFinite(d.mid) ? Math.max(0, Math.min(1, d.mid)) : 0;
+    const safeHigh = Number.isFinite(d.high) ? Math.max(0, Math.min(1, d.high)) : 0;
+    const silent = safeRms <= 0.00012;
     if (silent) {
-      this._energy *= Math.exp(-this._dt * 32);
-      this._bass *= Math.exp(-this._dt * 32);
-      this._mid *= Math.exp(-this._dt * 32);
-      this._high *= Math.exp(-this._dt * 32);
+      const dec = Math.exp(-this._dt * 32);
+      this._energy = (Number.isFinite(this._energy) ? this._energy : 0) * dec;
+      this._bass = (Number.isFinite(this._bass) ? this._bass : 0) * dec;
+      this._mid = (Number.isFinite(this._mid) ? this._mid : 0) * dec;
+      this._high = (Number.isFinite(this._high) ? this._high : 0) * dec;
       if (this._energy < 0.0015) this._energy = 0;
       if (this._bass < 0.0015) this._bass = 0;
       if (this._mid < 0.0015) this._mid = 0;
       if (this._high < 0.0015) this._high = 0;
     } else {
-      const eTgt = Math.min(1, (d.rmsLin || 0) * 4.4);
+      const eTgt = Math.min(1, safeRms * 4.4);
       const a = 1 - Math.exp(-this._dt * 58);
-      this._energy += (eTgt - this._energy) * a;
-      this._bass += ((d.bass || 0) - this._bass) * a;
-      this._mid += ((d.mid || 0) - this._mid) * a;
-      this._high += ((d.high || 0) - this._high) * a;
+      this._energy = Math.max(0, Math.min(1, (Number.isFinite(this._energy) ? this._energy : 0) + (eTgt - (Number.isFinite(this._energy) ? this._energy : 0)) * a));
+      this._bass = Math.max(0, Math.min(1, (Number.isFinite(this._bass) ? this._bass : 0) + (safeBass - (Number.isFinite(this._bass) ? this._bass : 0)) * a));
+      this._mid = Math.max(0, Math.min(1, (Number.isFinite(this._mid) ? this._mid : 0) + (safeMid - (Number.isFinite(this._mid) ? this._mid : 0)) * a));
+      this._high = Math.max(0, Math.min(1, (Number.isFinite(this._high) ? this._high : 0) + (safeHigh - (Number.isFinite(this._high) ? this._high : 0)) * a));
     }
 
     switch (mode) {
@@ -1547,6 +1579,10 @@ export class CarAudioDeckRenderer {
       case 'car-sony-xe8mk2':    this._drawSonyXE8Mk2(ctx, w, h, d); break;
       case 'car-sony-xe90mk2':   this._drawSonyXE90Mk2(ctx, w, h, d); break;
       case 'car-alpine-3331':    this._drawAlpine3331(ctx, w, h, d); break;
+      case 'car-alpine-7909':
+      case 'car-alpine-7909-jubilee':
+        this._drawAlpine7909Jubilee(ctx, w, h, d);
+        break;
       case 'car-sony-blackpanel':this._drawSonyBlackPanel(ctx, w, h, d); break;
       case 'car-sony-xplod-m630':this._drawSonyXplodM630(ctx, w, h, d); break;
       case 'car-sony-mobile-es': this._drawSonyMobileES(ctx, w, h, d, eqGains); break;
@@ -2968,27 +3004,37 @@ export class CarAudioDeckRenderer {
   }
 
   _updateDampedVU(data) {
-    const silent = !data || (data.rmsLin || 0) <= 0.00012;
+    const rawRms = data?.rmsLin;
+    const safeRms = Number.isFinite(rawRms) && rawRms > 0 ? Math.min(4, rawRms) : 0;
+    const silent = !data || safeRms <= 0.00012;
     if (silent) {
       const decay = Math.exp(-this._dt * 28);
-      this._vuL *= decay;
-      this._vuR *= decay;
-      this._vuPkL *= decay;
-      this._vuPkR *= decay;
+      this._vuL = (Number.isFinite(this._vuL) ? this._vuL : 0) * decay;
+      this._vuR = (Number.isFinite(this._vuR) ? this._vuR : 0) * decay;
+      this._vuPkL = (Number.isFinite(this._vuPkL) ? this._vuPkL : 0) * decay;
+      this._vuPkR = (Number.isFinite(this._vuPkR) ? this._vuPkR : 0) * decay;
       if (this._vuL < 0.0015) this._vuL = 0;
       if (this._vuR < 0.0015) this._vuR = 0;
       if (this._vuPkL < 0.0015) this._vuPkL = 0;
       if (this._vuPkR < 0.0015) this._vuPkR = 0;
       return;
     }
-    const lTgt = Math.min(1, Math.pow(data.rmsL ?? data.rmsLin ?? 0, 0.50) * 1.62);
-    const rTgt = Math.min(1, Math.pow(data.rmsR ?? data.rmsLin ?? 0, 0.50) * 1.62);
+    const rawL = data.rmsL ?? safeRms;
+    const rawR = data.rmsR ?? safeRms;
+    const safeL = Number.isFinite(rawL) && rawL > 0 ? Math.min(4, rawL) : 0;
+    const safeR = Number.isFinite(rawR) && rawR > 0 ? Math.min(4, rawR) : 0;
+    const lTgt = Math.min(1, Math.pow(safeL, 0.50) * 1.62);
+    const rTgt = Math.min(1, Math.pow(safeR, 0.50) * 1.62);
     const att = 1 - Math.exp(-this._dt * 32);
     const rel = 1 - Math.exp(-this._dt * 14);
-    this._vuL += (lTgt - this._vuL) * (lTgt > this._vuL ? att : rel);
-    this._vuR += (rTgt - this._vuR) * (rTgt > this._vuR ? att : rel);
-    this._vuPkL = Math.max(this._vuL, this._vuPkL - this._dt * 0.42);
-    this._vuPkR = Math.max(this._vuR, this._vuPkR - this._dt * 0.42);
+    const curL = Number.isFinite(this._vuL) ? this._vuL : 0;
+    const curR = Number.isFinite(this._vuR) ? this._vuR : 0;
+    this._vuL = Math.max(0, Math.min(1, curL + (lTgt - curL) * (lTgt > curL ? att : rel)));
+    this._vuR = Math.max(0, Math.min(1, curR + (rTgt - curR) * (rTgt > curR ? att : rel)));
+    const pkl = Number.isFinite(this._vuPkL) ? this._vuPkL : 0;
+    const pkr = Number.isFinite(this._vuPkR) ? this._vuPkR : 0;
+    this._vuPkL = Math.max(this._vuL, Math.min(1, pkl - this._dt * 0.42));
+    this._vuPkR = Math.max(this._vuR, Math.min(1, pkr - this._dt * 0.42));
   }
 
   _updateLegendVU(data) {
@@ -3599,6 +3645,474 @@ export class CarAudioDeckRenderer {
         }
         dctx.stroke();
       }
+    });
+  }
+
+  _drawAlpine7909Chicklet(ctx, x, y, w, h, idx, active, effDpr = 2) {
+    const ix = Math.round(x), iy = Math.round(y), iw = Math.round(w), ih = Math.round(h);
+    const label = String(idx + 1);
+    const corner = 4;
+
+    if (active) {
+      const glowSp = deckPlateCache.getGlowSprite('#2ef2d6', 24, effDpr);
+      if (glowSp) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = 0.48;
+        ctx.drawImage(glowSp.canvas, ix + iw * 0.5 - glowSp.half, iy + ih * 0.5 - glowSp.half, glowSp.size, glowSp.size);
+        ctx.restore();
+      }
+      ctx.fillStyle = this._lgrad(ctx, `a7909ckon:${iy}:${ih}`, ix, iy, ix, iy + ih, [
+        0.00, '#5efce4', 0.24, '#24cfb9', 0.68, '#109c8d', 1.00, '#0a6f67',
+      ]);
+      ctx.beginPath();
+      if (typeof ctx.roundRect === 'function') ctx.roundRect(ix + 1, iy + 1, iw - 2, ih - 2, corner - 1);
+      else ctx.rect(ix + 1, iy + 1, iw - 2, ih - 2);
+      ctx.fill();
+
+      // Luminous internal jewel prism bevels
+      ctx.strokeStyle = 'rgba(230, 255, 252, 0.92)';
+      ctx.lineWidth = 1.25;
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.34)';
+      ctx.fillRect(ix + 5, iy + 3, iw - 10, 4);
+      ctx.fillStyle = 'rgba(6, 56, 52, 0.28)';
+      ctx.fillRect(ix + 5, iy + ih - 5, iw - 10, 2.5);
+
+      ctx.font = `800 18px ${CAR_FONT_MONO}`;
+      ctx.fillStyle = '#03201d';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, ix + iw * 0.5, iy + ih * 0.45);
+      ctx.font = `700 6.8px ${CAR_FONT_MONO}`;
+      ctx.fillStyle = '#073530';
+      ctx.fillText(`SCENE ${label}`, ix + iw * 0.5, iy + ih * 0.78);
+      ctx.textBaseline = 'alphabetic';
+      return;
+    }
+
+    // Static un-highlighted translucent turquoise-emerald Chicklet jewel cap
+    ctx.fillStyle = '#030507';
+    ctx.beginPath();
+    if (typeof ctx.roundRect === 'function') ctx.roundRect(ix - 2, iy - 2, iw + 4, ih + 4, corner + 1);
+    else ctx.rect(ix - 2, iy - 2, iw + 4, ih + 4);
+    ctx.fill();
+
+    ctx.fillStyle = this._lgrad(ctx, `a7909ckoff:${iy}:${ih}`, ix, iy, ix, iy + ih, [
+      0.00, '#1c6d66', 0.20, '#12534d', 0.65, '#0b3835', 1.00, '#072422',
+    ]);
+    ctx.beginPath();
+    if (typeof ctx.roundRect === 'function') ctx.roundRect(ix, iy, iw, ih, corner);
+    else ctx.rect(ix, iy, iw, ih);
+    ctx.fill();
+
+    // Internal optical jewel facets & chamfered frosted edge
+    ctx.fillStyle = 'rgba(94, 245, 224, 0.22)';
+    ctx.fillRect(ix + 4, iy + 2, iw - 8, 2.6);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+    ctx.beginPath();
+    ctx.moveTo(ix + 3, iy + ih - 3);
+    ctx.lineTo(ix + iw * 0.42, iy + 3);
+    ctx.lineTo(ix + iw * 0.54, iy + 3);
+    ctx.lineTo(ix + iw * 0.16, iy + ih - 3);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(72, 232, 210, 0.44)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    if (typeof ctx.roundRect === 'function') ctx.roundRect(ix + 0.5, iy + 0.5, iw - 1, ih - 1, corner);
+    else ctx.rect(ix + 0.5, iy + 0.5, iw - 1, ih - 1);
+    ctx.stroke();
+
+    ctx.font = `700 17px ${CAR_FONT_MONO}`;
+    ctx.fillStyle = '#c8fff7';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, ix + iw * 0.5, iy + ih * 0.45);
+    ctx.font = `600 6.5px ${CAR_FONT_MONO}`;
+    ctx.fillStyle = 'rgba(138, 242, 228, 0.72)';
+    ctx.fillText(`SCENE ${label}`, ix + iw * 0.5, iy + ih * 0.78);
+    ctx.textBaseline = 'alphabetic';
+  }
+
+  _drawAlpine7909Jubilee(ctx, w, h, data) {
+    this._updateSpectrumBands(data, CAR_ALP7909_FREQS, this._alp7909Spec, this._alp7909Peak, 20);
+    this._updateDampedVU(data);
+
+    const safeVol = Number.isFinite(this.volume) ? Math.max(0, Math.min(1, this.volume)) : 0.85;
+    const rawSr = data?.sampleRate;
+    const srKhz = (Number.isFinite(rawSr) && rawSr >= 8000 && rawSr <= 384000 ? rawSr : 48000) / 1000;
+    const srLabel = `${srKhz.toFixed(1)} kHz`;
+    const activeSlot = Math.max(0, Math.min(5, this.alp7909Preset | 0));
+    const emCol = '#34f5da';
+    const emSoft = '#c6fff6';
+    const variantKey = `a7909v1|play:${this._isPlaying ? 1 : 0}`;
+
+    this._renderWithCarPlate(ctx, w, h, 'car-alpine-7909-jubilee', 1100, 342, 'dash', variantKey, (pctx, rx, ry, rw, rh) => {
+      // Single-DIN dark brushed gunmetal chassis & chamfered machined bezel
+      this._drawDinBezel(pctx, rx, ry, rw, rh, 'gunmetal', 6);
+      pctx.strokeStyle = 'rgba(186, 204, 218, 0.24)';
+      pctx.lineWidth = 1.2;
+      pctx.beginPath();
+      if (typeof pctx.roundRect === 'function') pctx.roundRect(rx + 6, ry + 6, rw - 12, rh - 12, 4);
+      else pctx.rect(rx + 6, ry + 6, rw - 12, rh - 12);
+      pctx.stroke();
+
+      // Subtle machined corner hex release sockets on outer DIN frame
+      for (const [fx, fy] of [[rx + 18, ry + 20], [rx + rw - 18, ry + 20], [rx + 18, ry + rh - 20], [rx + rw - 18, ry + rh - 20]]) {
+        pctx.fillStyle = '#07090d';
+        pctx.beginPath(); pctx.arc(fx, fy, 3.6, 0, Math.PI * 2); pctx.fill();
+        pctx.strokeStyle = 'rgba(255,255,255,0.18)';
+        pctx.lineWidth = 0.8;
+        pctx.stroke();
+      }
+
+      // Recessed Pull-Out Theft-Deterrent Handle (iconic left-hand Alpine 7909 bail)
+      const hx = rx + 26, hy = ry + 38, hw = 44, hh = rh - 76;
+      pctx.fillStyle = '#06080b';
+      pctx.beginPath();
+      if (typeof pctx.roundRect === 'function') pctx.roundRect(hx, hy, hw, hh, 4);
+      else pctx.rect(hx, hy, hw, hh);
+      pctx.fill();
+      pctx.strokeStyle = 'rgba(255,255,255,0.12)';
+      pctx.lineWidth = 1;
+      pctx.stroke();
+      // Upper & lower pivot lugs
+      for (const ly of [hy + 10, hy + hh - 34]) {
+        pctx.fillStyle = '#20252f';
+        pctx.fillRect(hx + 6, ly, hw - 12, 24);
+        pctx.fillStyle = 'rgba(255,255,255,0.16)';
+        pctx.fillRect(hx + 6, ly, hw - 12, 1);
+      }
+      // Anodized pull-out grip bar with textured ridges
+      pctx.fillStyle = this._lgrad(pctx, 'a7909hnd', hx + 11, hy + 20, hx + 33, hy + 20, [
+        0, '#12161c', 0.28, '#4a5363', 0.52, '#2d333e', 0.82, '#101319', 1, '#080a0e',
+      ]);
+      pctx.beginPath();
+      if (typeof pctx.roundRect === 'function') pctx.roundRect(hx + 11, hy + 18, 22, hh - 36, 3);
+      else pctx.rect(hx + 11, hy + 18, 22, hh - 36);
+      pctx.fill();
+      pctx.fillStyle = 'rgba(255,255,255,0.16)';
+      for (let ryTick = hy + 68; ryTick < hy + hh - 68; ryTick += 10) {
+        pctx.fillRect(hx + 15, ryTick, 14, 1.8);
+      }
+      pctx.font = `700 6.5px ${CAR_FONT_MONO}`;
+      pctx.fillStyle = 'rgba(196, 212, 226, 0.55)';
+      pctx.textAlign = 'center';
+      pctx.fillText('PULL', hx + hw * 0.5, hy + hh + 12);
+
+      // Authentic /////ALPINE wordmark + 30th Anniversary 7909 Jubilee gold plaque
+      drawHardwareEmblem(pctx, 'ALPINE', rx + 88, ry + 36, 13.5, { align: 'left', finish: 'chrome' });
+      pctx.fillStyle = 'rgba(26, 20, 10, 0.72)';
+      pctx.fillRect(rx + rw - 246, ry + 18, 212, 20);
+      pctx.strokeStyle = 'rgba(230, 194, 118, 0.58)';
+      pctx.lineWidth = 1;
+      pctx.strokeRect(rx + rw - 245.5, ry + 18.5, 211, 19);
+      pctx.font = `700 8px ${CAR_FONT_MONO}`;
+      pctx.fillStyle = '#ebd08c';
+      pctx.textAlign = 'center';
+      pctx.fillText('7909 · 30TH ANNIVERSARY JUBILEE', rx + rw - 140, ry + 31);
+
+      // Precision optical CD slot with soft edge bevel
+      const cdX = rx + 258, cdY = ry + 24, cdW = 550, cdH = 12;
+      pctx.fillStyle = '#1b2029';
+      pctx.beginPath();
+      if (typeof pctx.roundRect === 'function') pctx.roundRect(cdX - 6, cdY - 5, cdW + 12, cdH + 10, 4);
+      else pctx.rect(cdX - 6, cdY - 5, cdW + 12, cdH + 10);
+      pctx.fill();
+      pctx.fillStyle = '#030406';
+      pctx.fillRect(cdX, cdY, cdW, cdH);
+      pctx.fillStyle = 'rgba(255,255,255,0.18)';
+      pctx.fillRect(cdX, cdY + cdH, cdW, 1.2);
+      pctx.fillStyle = 'rgba(0,0,0,0.85)';
+      pctx.fillRect(cdX, cdY - 1, cdW, 1.5);
+      pctx.font = `600 6.8px ${CAR_FONT_MONO}`;
+      pctx.fillStyle = 'rgba(182, 204, 218, 0.62)';
+      pctx.textAlign = 'center';
+      pctx.fillText('COMPACT DISC DIGITAL AUDIO  ·  REFERENCE 1-BIT D/A  ·  ANTI-SHOCK PULL-OUT CHASSIS', cdX + cdW * 0.5, cdY + cdH + 13);
+
+      // Left-hand rotary knurled volume/balance shaft with concentric anodized rings
+      const kx = rx + 158, ky = ry + 162, kr = 46;
+      this._addHit(kx - kr - 14, ky - kr - 14, (kr + 14) * 2, (kr + 14) * 2, 'volKnob', 0, ky - kr * 2, ky + kr * 2, 'VOLUME');
+
+      // Concentric outer anodized balance ring
+      pctx.fillStyle = '#05070a';
+      pctx.beginPath(); pctx.arc(kx, ky, kr + 18, 0, Math.PI * 2); pctx.fill();
+      pctx.strokeStyle = 'rgba(46, 242, 214, 0.34)';
+      pctx.lineWidth = 1.6;
+      pctx.beginPath(); pctx.arc(kx, ky, kr + 14, Math.PI * 0.75, Math.PI * 2.25); pctx.stroke();
+
+      pctx.fillStyle = this._lgrad(pctx, 'a7909ring', kx - kr - 10, ky - kr - 10, kx + kr + 10, ky + kr + 10, [
+        0, '#465060', 0.5, '#202630', 1, '#0d1016',
+      ]);
+      pctx.beginPath(); pctx.arc(kx, ky, kr + 9, 0, Math.PI * 2); pctx.fill();
+      pctx.strokeStyle = 'rgba(255,255,255,0.22)';
+      pctx.lineWidth = 1;
+      pctx.stroke();
+
+      // Inner knurled volume drum (static chassis rings + cap; dynamic notch drawn in Stage 2)
+      this._drawCarKnob(pctx, kx, ky, kr - 3, safeVol, { notchCol: 'rgba(0,0,0,0)' });
+      pctx.strokeStyle = 'rgba(72, 232, 210, 0.24)';
+      pctx.lineWidth = 0.9;
+      pctx.beginPath(); pctx.arc(kx, ky, kr - 12, 0, Math.PI * 2); pctx.stroke();
+      pctx.beginPath(); pctx.arc(kx, ky, kr - 22, 0, Math.PI * 2); pctx.stroke();
+
+      pctx.font = `700 8px ${CAR_FONT_MONO}`;
+      pctx.fillStyle = '#c8fff7';
+      pctx.textAlign = 'center';
+      pctx.fillText('VOLUME', kx, ky + kr + 36);
+      pctx.font = `600 6.5px ${CAR_FONT_MONO}`;
+      pctx.fillStyle = 'rgba(148, 224, 214, 0.62)';
+      pctx.fillText('PUSH · BAL / FAD', kx, ky + kr + 47);
+
+      // Central recessed backlit turquoise-emerald smoked-acrylic LCD/VFD cavity
+      const vx = rx + 256, vy = ry + 62, vw = 554, vh = 152;
+      this._beginCarLens(pctx, vx, vy, vw, vh, '#041614', 6);
+      pctx.strokeStyle = 'rgba(52, 245, 218, 0.14)';
+      pctx.lineWidth = 1;
+      pctx.fillStyle = 'rgba(52, 245, 218, 0.14)';
+      pctx.fillRect(vx + 14, vy + 46, vw - 28, 1);
+
+      // Unlit 20-band spectrum cavities
+      const spX = vx + 18, spY = vy + 62, spW = 336, spH = 74;
+      const bw = spW / 20;
+      const rows = 12;
+      const stepY = spH / rows;
+      pctx.fillStyle = 'rgba(52, 245, 218, 0.06)';
+      pctx.beginPath();
+      for (let b = 0; b < 20; b++) {
+        const bx = Math.round(spX + b * bw + 1.5);
+        for (let r = 0; r < rows; r++) {
+          pctx.rect(bx, spY + spH - (r + 1) * stepY, Math.max(4, bw - 4), Math.max(2, stepY - 1.8));
+        }
+      }
+      pctx.fill();
+
+      // Right-side dual-channel L/R peak bar cavities
+      const vuX = spX + spW + 20, vuW = vx + vw - vuX - 18;
+      for (let ch = 0; ch < 2; ch++) {
+        const by2 = spY + 14 + ch * 32;
+        pctx.font = `700 8.5px ${CAR_FONT_MONO}`;
+        pctx.fillStyle = 'rgba(138, 242, 228, 0.78)';
+        pctx.textAlign = 'left';
+        pctx.fillText(ch === 0 ? 'L' : 'R', vuX, by2 + 12);
+        const segStep = (vuW - 18) / 20;
+        pctx.fillStyle = 'rgba(52, 245, 218, 0.07)';
+        for (let s = 0; s < 20; s++) {
+          pctx.fillRect(vuX + 14 + s * segStep, by2 + 2, Math.max(2, segStep - 1.8), 14);
+        }
+      }
+      pctx.font = `600 6.8px ${CAR_FONT_MONO}`;
+      pctx.fillStyle = 'rgba(138, 242, 228, 0.56)';
+      pctx.textAlign = 'left';
+      pctx.fillText('PEAK SPECTRUM', spX, spY - 5);
+      pctx.fillText('DUAL-CH PEAK dBFS', vuX, spY - 5);
+      this._finishCarLens(pctx, vx, vy, vw, vh, 6, 0.075);
+
+      // 6 translucent turquoise-emerald backlit Chicklet preset buttons (1–6) -> recallStudioScene 0..5
+      const ckY = ry + 232, ckH = 52, ckGap = 10;
+      const ckW = (vw - ckGap * 5) / 6;
+      for (let i = 0; i < 6; i++) {
+        const cx = vx + i * (ckW + ckGap);
+        this._addHit(cx - 2, ckY - 2, ckW + 4, ckH + 4, 'recallStudioScene', i, 0, 0, String(i + 1));
+        this._drawAlpine7909Chicklet(pctx, cx, ckY, ckW, ckH, i, false, 2);
+      }
+
+      // Micro legend underneath Chicklet preset bay
+      pctx.font = `600 6.8px ${CAR_FONT_MONO}`;
+      pctx.fillStyle = 'rgba(154, 224, 216, 0.58)';
+      pctx.textAlign = 'center';
+      pctx.fillText('PRESET MEMORY · STUDIO SCENES 1–6', vx + vw * 0.5, ckY + ckH + 17);
+
+      // Right-hand precision control cluster: HALL, JAZZ, PLAY, DIM + B.BOOST + BYPASS/DIRECT
+      const rColX = rx + 834, rColW = 106, rGap = 10;
+      const rBtnH = 34;
+      this._drawCarBtn(pctx, rColX, ry + 66, rColW, rBtnH, 'HALL', {
+        fontSize: 8.5, textCol: emSoft, action: 'setSoundfield', param: 'hall', label: 'HALL', rad: 4,
+      });
+      this._drawCarBtn(pctx, rColX + rColW + rGap, ry + 66, rColW, rBtnH, 'JAZZ', {
+        fontSize: 8.5, textCol: emSoft, action: 'setSoundfield', param: 'jazz', label: 'JAZZ', rad: 4,
+      });
+      this._drawCarBtn(pctx, rColX, ry + 112, rColW, rBtnH, this._isPlaying ? 'PAUSE' : 'PLAY', {
+        fontSize: 8.5, textCol: '#e2fffb', action: 'playPause', param: 0, label: 'PLAY', rad: 4,
+      });
+      this._drawCarBtn(pctx, rColX + rColW + rGap, ry + 112, rColW, rBtnH, 'DIM', {
+        fontSize: 8.5, textCol: '#99f6e4', action: 'dimmer', param: 0, label: 'DIM', rad: 4,
+      });
+      this._drawCarBtn(pctx, rColX, ry + 168, rColW * 2 + rGap, 44, 'B.BOOST', {
+        fontSize: 9.5, textCol: '#fef08a', action: 'dbfb', param: 0, label: 'B.BOOST', rad: 4,
+      });
+      this._drawCarBtn(pctx, rColX, ry + 232, rColW * 2 + rGap, 52, 'BYPASS / DIRECT', {
+        fontSize: 9.2, textCol: '#6ee7b7', action: 'setSoundfield', param: 'off', label: 'BYPASS/DIRECT', rad: 4,
+      });
+
+      return { kx, ky, kr, vx, vy, vw, vh, spX, spY, spW, spH, vuX, vuW, ckY, ckH, ckW, ckGap, rColX, rColW, rGap };
+    }, (dctx, _rx, _ry, _rw, _rh, L) => {
+      const { kx, ky, kr, vx, vy, vw, vh, spX, spY, spW, spH, vuX, vuW, ckY, ckH, ckW, ckGap, rColX, rColW, rGap } = L;
+      const effDpr = this._curEffDpr || 2;
+
+      // Active Chicklet translucent emerald jewel glow (slot 0..5)
+      this._drawAlpine7909Chicklet(dctx, vx + activeSlot * (ckW + ckGap), ckY, ckW, ckH, activeSlot, true, effDpr);
+
+      // Right-hand tactile button status LED bars
+      const sfBypass = this._curMasterBypass || this._curSoundfield === 'off';
+      if (!this._curMasterBypass && this._curSoundfield === 'hall') {
+        dctx.fillStyle = emCol;
+        dctx.fillRect(rColX + 8, 94, rColW - 16, 2.5);
+      }
+      if (!this._curMasterBypass && this._curSoundfield === 'jazz') {
+        dctx.fillStyle = emCol;
+        dctx.fillRect(rColX + rColW + rGap + 8, 94, rColW - 16, 2.5);
+      }
+      if (this._curDbfb) {
+        dctx.fillStyle = '#fde047';
+        dctx.fillRect(rColX + 12, 205, rColW * 2 + rGap - 24, 3);
+      }
+      if (sfBypass) {
+        dctx.fillStyle = '#34d399';
+        dctx.fillRect(rColX + 12, 276, rColW * 2 + rGap - 24, 3);
+      }
+
+      // Dynamic rotary volume knob turquoise arc & luminous index dot
+      const ang0 = Math.PI * 0.75;
+      const ang = ang0 + safeVol * Math.PI * 1.5;
+      dctx.strokeStyle = emCol;
+      dctx.lineWidth = 2.6;
+      dctx.beginPath();
+      dctx.arc(kx, ky, kr + 14, ang0, ang);
+      dctx.stroke();
+
+      const pr = kr - 18;
+      const px = kx + Math.cos(ang) * pr;
+      const py = ky + Math.sin(ang) * pr;
+      const kGlow = deckPlateCache.getGlowSprite(emCol, 10, effDpr);
+      if (kGlow) {
+        dctx.save();
+        dctx.globalCompositeOperation = 'lighter';
+        dctx.globalAlpha = 0.72;
+        dctx.drawImage(kGlow.canvas, px - kGlow.half, py - kGlow.half, kGlow.size, kGlow.size);
+        dctx.restore();
+      }
+      dctx.strokeStyle = '#e6fffb';
+      dctx.lineWidth = 2.2;
+      dctx.beginPath();
+      dctx.moveTo(kx + Math.cos(ang) * (kr - 30), ky + Math.sin(ang) * (kr - 30));
+      dctx.lineTo(kx + Math.cos(ang) * (kr - 7), ky + Math.sin(ang) * (kr - 7));
+      dctx.stroke();
+
+      // Dynamic backlit turquoise-emerald LCD/VFD readout & meters
+      dctx.save();
+      dctx.beginPath();
+      dctx.rect(vx + 2, vy + 2, vw - 4, vh - 4);
+      dctx.clip();
+
+      // Dot-matrix status chip + frequency/format readout
+      this._drawDotText(dctx, `DISC 01`, vx + 16, vy + 12, 1.8, 0.55, emCol, 'rgba(52,245,218,0.22)');
+      dctx.font = `700 10px ${CAR_FONT_MONO}`;
+      dctx.fillStyle = emSoft;
+      dctx.textAlign = 'right';
+      const volDb = safeVol <= 0.001 ? '-∞ dB' : `${(20 * Math.log10(Math.max(0.001, safeVol))).toFixed(1)} dB`;
+      dctx.fillText(`DISC 01 · ${srLabel} · VOL ${volDb}`, vx + vw - 16, vy + 20);
+
+      // Crisp SMTC / Track title in ice-white backlit LCD monospace
+      const titleStr = String(this._trackTitle || 'ALPINE 7909 REFERENCE').trim();
+      const maxChars = 34;
+      const shownTitle = titleStr.length > maxChars ? `${titleStr.slice(0, maxChars - 1)}…` : titleStr;
+      dctx.font = `700 13.5px ${CAR_FONT_MONO}`;
+      dctx.textAlign = 'left';
+      dctx.fillStyle = '#eafffc';
+      dctx.fillText(shownTitle, vx + 16, vy + 40);
+
+      dctx.font = `700 8.5px ${CAR_FONT_MONO}`;
+      dctx.textAlign = 'right';
+      dctx.fillStyle = this._curDbfb ? '#fde047' : (sfBypass ? '#34d399' : emCol);
+      const badge = this._curDbfb ? 'B.BOOST ON' : (sfBypass ? 'DIRECT PATH' : String(this._curSoundfield || 'DIRECT').toUpperCase());
+      dctx.fillText(`P${activeSlot + 1} · ${badge}`, vx + vw - 16, vy + 40);
+
+      // 20-band turquoise-emerald peak spectrum meter (batched contiguous paths + dark segment cuts)
+      const bw = spW / 20;
+      const rows = 12;
+      const stepY = spH / rows;
+      const barW = Math.max(4, bw - 4);
+      const hotRow = 9;
+
+      dctx.fillStyle = emCol;
+      dctx.beginPath();
+      for (let b = 0; b < 20; b++) {
+        const sv = Number.isFinite(this._alp7909Spec[b]) ? Math.max(0, Math.min(1, this._alp7909Spec[b])) : 0;
+        const lit = Math.min(hotRow, Math.round(sv * rows));
+        if (lit > 0) dctx.rect(Math.round(spX + b * bw + 1.5), spY + spH - lit * stepY, barW, lit * stepY - 1);
+      }
+      dctx.fill();
+
+      dctx.fillStyle = '#e6fffb';
+      dctx.beginPath();
+      for (let b = 0; b < 20; b++) {
+        const sv = Number.isFinite(this._alp7909Spec[b]) ? Math.max(0, Math.min(1, this._alp7909Spec[b])) : 0;
+        const lit = Math.min(rows, Math.round(sv * rows));
+        if (lit > hotRow) dctx.rect(Math.round(spX + b * bw + 1.5), spY + spH - lit * stepY, barW, (lit - hotRow) * stepY - 1);
+      }
+      dctx.fill();
+
+      // Floating peak caps
+      dctx.fillStyle = '#a7fff0';
+      dctx.beginPath();
+      for (let b = 0; b < 20; b++) {
+        const pv = Number.isFinite(this._alp7909Peak[b]) ? Math.max(0, Math.min(1, this._alp7909Peak[b])) : 0;
+        if (pv > 0.02) {
+          const pk = Math.min(rows - 1, Math.max(0, Math.round(pv * rows) - 1));
+          dctx.rect(Math.round(spX + b * bw + 1.5), spY + spH - (pk + 1) * stepY, barW, Math.max(2, stepY - 1.8));
+        }
+      }
+      dctx.fill();
+
+      // Segment dividers
+      dctx.fillStyle = '#041614';
+      dctx.beginPath();
+      for (let r = 0; r < rows; r++) {
+        dctx.rect(spX, spY + spH - r * stepY - 1.8, spW, 1.8);
+      }
+      dctx.fill();
+
+      // Dual-channel L/R peak bargraphs
+      const vuL = Number.isFinite(this._vuL) ? Math.max(0, Math.min(1, this._vuL)) : 0;
+      const vuR = Number.isFinite(this._vuR) ? Math.max(0, Math.min(1, this._vuR)) : 0;
+      const pkL = Number.isFinite(this._vuPkL) ? Math.max(0, Math.min(1, this._vuPkL)) : 0;
+      const pkR = Number.isFinite(this._vuPkR) ? Math.max(0, Math.min(1, this._vuPkR)) : 0;
+      const segStep = (vuW - 18) / 20;
+      const segW = Math.max(2, segStep - 1.8);
+      for (let ch = 0; ch < 2; ch++) {
+        const val = ch === 0 ? vuL : vuR;
+        const pk = ch === 0 ? pkL : pkR;
+        const by2 = spY + 16 + ch * 32;
+        const lit = Math.min(20, Math.round(val * 20));
+        const pkSeg = Math.min(19, Math.max(0, Math.round(pk * 20) - 1));
+        dctx.fillStyle = emCol;
+        dctx.beginPath();
+        for (let s = 0, end = Math.min(lit, 16); s < end; s++) dctx.rect(vuX + 14 + s * segStep, by2, segW, 14);
+        dctx.fill();
+        if (lit > 16) {
+          dctx.fillStyle = '#fbbf24';
+          dctx.beginPath();
+          for (let s = 16; s < Math.min(lit, 19); s++) dctx.rect(vuX + 14 + s * segStep, by2, segW, 14);
+          dctx.fill();
+        }
+        if (lit >= 20) {
+          dctx.fillStyle = '#ff453a';
+          dctx.fillRect(vuX + 14 + 19 * segStep, by2, segW, 14);
+        }
+        if (pk > 0.02) {
+          dctx.fillStyle = pkSeg >= 19 ? '#ff453a' : '#e6fffb';
+          dctx.fillRect(vuX + 14 + pkSeg * segStep, by2, segW, 14);
+        }
+      }
+
+      if (this.dimmerIdx > 0) {
+        dctx.fillStyle = this.dimmerIdx === 1 ? 'rgba(0,0,0,0.22)' : 'rgba(0,0,0,0.44)';
+        dctx.fillRect(vx, vy, vw, vh);
+      }
+      dctx.restore();
     });
   }
 }

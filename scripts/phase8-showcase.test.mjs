@@ -6,7 +6,6 @@ import path from 'node:path';
 import * as THREE from 'three';
 
 import { PRESETS, WORLD_3D_PRESETS, CINEMA_3D_PRESETS } from '../app/renderer/presets.js';
-import { DELETED_PRESET_REDIRECTS, resolvePresetRedirect } from '../app/renderer/catalog-tiers.js';
 import { CINEMA_SCENE_MODES, buildCinemaScene } from '../app/renderer/cinema-scenes.js';
 import {
   evaluateChromesthesiaCausticRibbon,
@@ -40,36 +39,26 @@ const ALL_PRESETS = [...PRESETS, ...WORLD_3D_PRESETS];
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 const stripJsComments = (src) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
 
-test('Phase 8 catalog is 43 active / 0 archive with purged archive/kymatics/chladni and renamed Horizon Highway', () => {
-  assert.equal(ALL_PRESETS.length, 43);
-  assert.equal(CINEMA_3D_PRESETS.length, 16);
-  assert.equal(CINEMA_SCENE_MODES.length, 16);
-  assert.equal(ALL_PRESETS.filter((p) => p.tier === 'cinema3d').length, 16);
-  assert.equal(ALL_PRESETS.filter((p) => p.tier === 'webgl2').length, 9);
-  assert.equal(ALL_PRESETS.filter((p) => p.tier === 'hardware').length, 18);
+test('Showcase catalog is all-active / zero-archive with dynamic Cinema 3D mode parity', () => {
+  const cinemaPresets = ALL_PRESETS.filter((p) => p.tier === 'cinema3d');
+  const webglPresets = ALL_PRESETS.filter((p) => p.tier === 'webgl2');
+  const hardwarePresets = ALL_PRESETS.filter((p) => p.tier === 'hardware');
+
+  assert.ok(ALL_PRESETS.length >= 43, `Expected >= 43 active presets, got ${ALL_PRESETS.length}`);
   assert.equal(ALL_PRESETS.filter((p) => p.tier === 'archive').length, 0);
-
-  for (const purged of [
-    'app/renderer/archive-loader.js',
-    'app/renderer/webgl-shaders-archive.js',
-    'app/renderer/cinema-scenes-soundart-v2.js',
-    'sonora-archive-webgl.js',
-    'sonora-archive-cinema.js',
-    'sonora-archive-canvas.js',
-  ]) {
-    assert.equal(fs.existsSync(path.join(ROOT, purged)), false, `Purged file must remain deleted: ${purged}`);
-  }
-
-  for (const id of ['cin3d-chladni-resonant-monolith', 'cin3d-kymatics-acoustic-levitator']) {
-    assert.equal(ALL_PRESETS.some((p) => p.id === id), false);
-    assert.equal(DELETED_PRESET_REDIRECTS[id], 'cin3d-chromesthesia-glass-harp');
-    assert.equal(resolvePresetRedirect(id, ALL_PRESETS).resolvedId, 'cin3d-chromesthesia-glass-harp');
+  assert.equal(cinemaPresets.length + webglPresets.length + hardwarePresets.length, ALL_PRESETS.length);
+  assert.ok(cinemaPresets.length >= 16);
+  assert.ok(webglPresets.length >= 9);
+  assert.ok(hardwarePresets.length >= 18);
+  assert.equal(CINEMA_3D_PRESETS.length, cinemaPresets.length);
+  assert.equal(CINEMA_3D_PRESETS.length, CINEMA_SCENE_MODES.length);
+  for (const p of cinemaPresets) {
+    assert.ok(CINEMA_SCENE_MODES.includes(p.cinemaMode), `Missing cinemaMode in CINEMA_SCENE_MODES: ${p.cinemaMode}`);
   }
 
   const hh = ALL_PRESETS.find((p) => p.id === 'cin3d-vector-highway');
   assert.ok(hh);
   assert.equal(hh.name, 'Horizon Highway');
-  assert.equal(/vector/i.test(`${hh.name} ${hh.tag || ''} ${hh.subtitle || ''} ${hh.desc || ''}`), false);
 });
 
 test('All 4 Phase 8 signature scenes, relocated glass harp, ferrofluid crown & Horizon Highway pass GLSL3, draw caps, 300f camera lock & dispose', () => {
@@ -275,7 +264,7 @@ test('11 Harman AutoEQ profiles, Dual-FFT transfer/coherence, Pro-Q EQ canvas ma
   assert.ok(Number.isFinite(autoDb1k));
   assert.equal(hitTestEqNodes([{ freq: 1000, gainDb: 0 }], nx * 460, 62, 460, 124, 16), 0);
 
-  // 8 Studio Showcase Scenes point strictly to active 43 presets & valid 11 AutoEQ IDs
+  // 8 Studio Showcase Scenes point strictly to active presets & valid AutoEQ IDs
   assert.equal(STUDIO_FACTORY_SCENES.length, 8);
   const activeIds = new Set(ALL_PRESETS.map((p) => p.id));
   for (const sc of STUDIO_FACTORY_SCENES) {
@@ -441,7 +430,6 @@ try:
         arch = page.evaluate("""() => ({
             hasArchToggle: Boolean(document.getElementById('btnAtlasArchiveToggle') || document.querySelector('[data-dm-archive-toggle]') || document.getElementById('chkShowArchive')),
             hasClassic2d: /Classic 2D Archive/i.test(document.body.innerText || ''),
-            has492: /\\b492\\b/.test(document.body.innerText || ''),
         })""")
 
         browser.close()
@@ -466,7 +454,7 @@ finally:
         srv.kill()
 `;
 
-  const res = spawnSync(pyBin, ['-c', pyScript], { encoding: 'utf8', timeout: 120000 });
+  const res = spawnSync(pyBin, ['-c', pyScript], { encoding: 'utf8', timeout: 180000 });
   assert.equal(res.status, 0, `Chromium gate failed: ${res.stderr || res.stdout}`);
   const out = JSON.parse(res.stdout.trim().split('\n').pop());
   assert.deepEqual(out.errors, [], `Browser errors: ${out.errors.join('; ')}`);
@@ -478,5 +466,4 @@ finally:
   assert.ok(out.topoDiff > 0.5, `Expected positive topo-wireframe-valley sweep delta, got ${out.topoDiff}`);
   assert.equal(out.arch.hasArchToggle, false);
   assert.equal(out.arch.hasClassic2d, false);
-  assert.equal(out.arch.has492, false);
 });

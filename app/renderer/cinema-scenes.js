@@ -1,7 +1,4 @@
-// Sonora Cinema 3D — Active Showcase Scene Registry (16 Active Flagships, 0 Archive)
-// All purged builders (5 scopes + CERN LHC + Tesla Plasma + Infinity Mirror +
-// Kinetic Chandelier + Quantum Bloch + Protrude Flow Ferro + Chladni Monolith +
-// Kymatics Acoustic Levitator) have been permanently deleted.
+// Sonora Cinema 3D — Active Showcase Scene Registry (18 Active Flagships, 0 Archive)
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -25,6 +22,8 @@ import {
   buildWylandAbyssalCausticsScene,
   buildKurokawaUnfoldNebulaScene,
   buildBiophonySpectralTapestryScene,
+  buildSkunkworksMachPlumeScene,
+  buildLozanoVoiceArrayScene,
 } from './cinema-scenes-soundart.js';
 
 function mulberry32(seed) {
@@ -733,6 +732,8 @@ export const CINEMA_SCENE_MODES = Object.freeze([
   'wyland-abyssal-caustics',
   'kurokawa-unfold-nebula',
   'biophony-spectral-tapestry',
+  'skunkworks-mach-plume',
+  'lozano-voice-array',
 ]);
 
 const ACTIVE_CINEMA_BUILDERS = {
@@ -752,6 +753,8 @@ const ACTIVE_CINEMA_BUILDERS = {
   'wyland-abyssal-caustics': buildWylandAbyssalCausticsScene,
   'kurokawa-unfold-nebula': buildKurokawaUnfoldNebulaScene,
   'biophony-spectral-tapestry': buildBiophonySpectralTapestryScene,
+  'skunkworks-mach-plume': buildSkunkworksMachPlumeScene,
+  'lozano-voice-array': buildLozanoVoiceArrayScene,
 };
 
 export function buildCinemaScene(mode, scene, library, options = {}) {

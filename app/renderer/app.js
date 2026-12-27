@@ -63,6 +63,18 @@ import {
   extractLogSpectrumBins,
   renderUnifiedEqOverlay,
 } from './eq-engine.js';
+import {
+  getPresetMacros,
+  hasPresetMacros,
+  getMacroValues,
+  setMacroValue,
+  setMacroValueBySlot,
+  resetPresetMacros,
+  exportAllMacrosSnapshot,
+  importAllMacrosSnapshot,
+} from './preset-macros.js';
+import { WetCaptureRecorder } from './wet-capture-recorder.js';
+import { isSupportedAudioFile } from './reference-track-player.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -250,10 +262,11 @@ const RECOLORABLE_CANVAS_MODES = new Set([
   'car-sony-xplod-m630', 'car-sony-mobile-es', 'car-jdm-tower',
   'car-pioneer-oel', 'car-kenwood-kdc', 'car-clarion-vrx', 'car-panasonic-tube',
   'car-jvc-kameleon', 'car-clarion-eqs', 'car-eclipse-dsp', 'car-alpine-iva', 'car-nakamichi-cd700',
-  'car-pioneer-p99rs', 'car-mcintosh-mx406', 'car-alpine-7909', 'car-pioneer-carrozzeria',
+  'car-pioneer-p99rs', 'car-mcintosh-mx406', 'car-alpine-7909', 'car-alpine-7909-jubilee', 'car-pioneer-carrozzeria',
   'car-cyber-kitt', 'car-cyber-hud', 'car-blaupunkt-bremen', 'car-denon-dct',
   'car-sony-cdx-m8800', 'car-alpine-cda9887', 'car-pioneer-deh-p9400mp', 'car-kenwood-kvt819',
   'car-clarion-drz9255', 'car-sony-xr-c900', 'car-jdm-s2000-cluster', 'car-audiocontrol-eqs',
+  'spec-mastering-rta64',
   'phen-ferrofluid', 'phen-tesla-plasma', 'phen-cymatic-water', 'phen-aurora-magnetosphere',
   'phen-quantum-chamber', 'phen-blackhole-lensing', 'phen-murmuration', 'phen-schlieren-shock',
   'jet-afterburner-side', 'jet-sr71-mach3', 'jet-f117-stealth-rcs', 'jet-f22-vector-hud',
@@ -678,11 +691,14 @@ const HIDE_LOUPE_MODES = new Set([
   'car-sony-blackpanel', 'car-sony-xplod-m630', 'car-sony-mobile-es', 'car-jdm-tower',
   'car-pioneer-oel', 'car-kenwood-kdc', 'car-clarion-vrx', 'car-panasonic-tube',
   'car-jvc-kameleon', 'car-clarion-eqs', 'car-eclipse-dsp', 'car-alpine-iva', 'car-nakamichi-cd700',
-  'car-pioneer-p99rs', 'car-mcintosh-mx406', 'car-alpine-7909', 'car-pioneer-carrozzeria',
+  'car-pioneer-p99rs', 'car-mcintosh-mx406', 'car-alpine-7909', 'car-alpine-7909-jubilee', 'car-pioneer-carrozzeria',
   'car-cyber-kitt', 'car-cyber-hud', 'car-blaupunkt-bremen', 'car-denon-dct',
   'car-sony-cdx-m8800', 'car-alpine-cda9887', 'car-pioneer-deh-p9400mp', 'car-kenwood-kvt819',
   'car-clarion-drz9255', 'car-sony-xr-c900', 'car-jdm-s2000-cluster', 'car-audiocontrol-eqs',
 ]);
+
+// Hydrate persisted per-preset visual macro overrides on boot
+importAllMacrosSnapshot(store.get(SONORA_STORAGE_KEYS.PRESET_MACROS, null));
 
 let activePreset = PRESETS[0];
 let activePresetNeedsPitch = false;
@@ -850,12 +866,16 @@ canvasEngine.getEqQs = () => state.eqQs;
 canvasEngine.getLimiterCeiling = () => state.limiterCeiling;
 canvasEngine.getTrackTitle = () => {
   const smtc = state.smtcState;
-  const isLocalFile = audio.sourceKind === 'file';
+  const isLocalFile = audio.sourceKind === 'file' || audio.kind === 'file';
   if (smtc?.active && !isLocalFile) {
     const label = smtc.artist && smtc.title
       ? `${smtc.artist} — ${smtc.title}`
       : (smtc.title || smtc.artist);
     if (label) return label;
+  }
+  if (isLocalFile) {
+    const refTitle = audio.getReferenceTrackTitle?.();
+    if (refTitle) return refTitle;
   }
   return audio.subLabel || 'SONORA STUDIO';
 };
@@ -902,6 +922,18 @@ midi.onStateChange = () => {
   renderMidiSection();
 };
 midi.onAction = (targetKey, norm) => {
+  if (targetKey.startsWith('macro')) {
+    const slotIdx = Number(targetKey.slice(5)) - 1;
+    if (Number.isInteger(slotIdx) && slotIdx >= 0 && slotIdx < 4) {
+      const updated = setMacroValueBySlot(state.presetId, slotIdx, norm);
+      if (updated !== null) {
+        store.set(SONORA_STORAGE_KEYS.PRESET_MACROS, exportAllMacrosSnapshot());
+        renderPresetMacrosUI();
+        if (!_applyingRemoteSync) broadcastConsoleState('preset-macros');
+      }
+    }
+    return;
+  }
   if (targetKey.startsWith('eq')) {
     const band = Number(targetKey.slice(2));
     const db = Math.round(((norm * 24) - 12) * 2) / 2;
@@ -981,6 +1013,9 @@ function dispatchFaceplateAction(action, param) {
   switch (action) {
     case 'toast':
       toast(String(param));
+      break;
+    case 'recallStudioScene':
+      recallStudioScene(Number(param));
       break;
     case 'dbfb':
       setDBFB(!state.dbfb);
@@ -1368,12 +1403,82 @@ function recallStudioScene(slotIdx, { silent = false } = {}) {
   } else {
     clearAutoEqProfileUI({ silent: true });
   }
+  if (scene.presetMacros && typeof scene.presetMacros === 'object') {
+    importAllMacrosSnapshot(scene.presetMacros);
+    store.set(SONORA_STORAGE_KEYS.PRESET_MACROS, exportAllMacrosSnapshot());
+  }
   setColorTint(scene.colorTintHex || '', scene.colorTintStrength ?? 0, { silent: true });
   renderStudioScenesBar();
+  renderPresetMacrosUI();
   syncTuningConsoleUI();
   if (!_applyingRemoteSync) broadcastConsoleState('studio-scene');
   if (!silent) toast(`Scene ${slotIdx + 1}: ${scene.name}`);
   return scene;
+}
+
+function formatMacroReadout(val, desc) {
+  const step = Number(desc?.step) || 0.01;
+  const decimals = step >= 1 ? 0 : step >= 0.1 ? 1 : 2;
+  return `${Number(val).toFixed(decimals)}${desc?.unit || ''}`;
+}
+
+function renderPresetMacrosUI() {
+  const card = $('tcPresetMacrosCard');
+  const titleEl = $('tcPresetMacrosTitle');
+  const listEl = $('tcPresetMacrosList');
+  if (!card || !listEl) return;
+  const pid = state.presetId;
+  if (!hasPresetMacros(pid)) {
+    card.classList.add('hidden');
+    return;
+  }
+  const defs = getPresetMacros(pid);
+  const vals = getMacroValues(pid);
+  card.classList.remove('hidden');
+  if (titleEl) {
+    setText(titleEl, `Preset Macros · ${activePreset?.name || pid}`);
+  }
+  // Rebuild slider rows only when active preset changes so live MIDI/drag keeps smooth focus
+  if (listEl.dataset.presetId !== pid) {
+    listEl.dataset.presetId = pid;
+    listEl.innerHTML = defs.map((m, idx) => {
+      const slot = idx + 1;
+      const cur = Number.isFinite(vals[m.id]) ? vals[m.id] : m.default;
+      const inputId = `tcMacroSlider${slot}`;
+      return (
+        `<div class="tc-macro-row">`
+        + `<label for="${inputId}" title="${escHtml(m.label)}">${escHtml(m.label)}</label>`
+        + `<input class="studio-range" type="range" id="${inputId}" min="${m.min}" max="${m.max}" step="${m.step}" value="${cur}" data-macro-id="${escHtml(m.id)}" data-midi-target="macro${slot}">`
+        + `<em class="mono" data-macro-val="${escHtml(m.id)}">${escHtml(formatMacroReadout(cur, m))}</em>`
+        + `</div>`
+      );
+    }).join('');
+    listEl.querySelectorAll('input[data-macro-id]').forEach((inp) => {
+      const macroId = inp.dataset.macroId;
+      const def = defs.find((d) => d.id === macroId);
+      paintRange(inp);
+      inp.oninput = (e) => {
+        const clamped = setMacroValue(pid, macroId, Number(e.target.value));
+        paintRange(inp);
+        const em = listEl.querySelector(`em[data-macro-val="${macroId}"]`);
+        if (em) setText(em, formatMacroReadout(clamped, def));
+        store.set(SONORA_STORAGE_KEYS.PRESET_MACROS, exportAllMacrosSnapshot());
+        if (!_applyingRemoteSync) broadcastConsoleState('preset-macros');
+      };
+    });
+    syncMidiLearnUI();
+  } else {
+    defs.forEach((m) => {
+      const cur = Number.isFinite(vals[m.id]) ? vals[m.id] : m.default;
+      const inp = listEl.querySelector(`input[data-macro-id="${m.id}"]`);
+      if (inp && document.activeElement !== inp) {
+        inp.value = String(cur);
+        paintRange(inp);
+      }
+      const em = listEl.querySelector(`em[data-macro-val="${m.id}"]`);
+      if (em) setText(em, formatMacroReadout(cur, m));
+    });
+  }
 }
 
 function saveCurrentToStudioScene(slotIdx = null) {
@@ -1397,6 +1502,7 @@ function saveCurrentToStudioScene(slotIdx = null) {
     dbfbAmount: state.dbfbAmount,
     dsee: state.dsee,
     limiterCeiling: state.limiterCeiling,
+    presetMacros: exportAllMacrosSnapshot(),
   });
   const saved = studioScenesBank.saveScene(target, snap, activePreset?.name?.slice(0, 18) || `Scene ${target + 1}`);
   state.activeStudioSceneSlot = target;
@@ -1779,6 +1885,7 @@ function applyPreset(id, { silent = false, immediate = false } = {}) {
   syncFavButton();
   sync3DStatusUI();
   syncVisualControls();
+  renderPresetMacrosUI();
   updatePerfHudLabels();
   if (!silent) {
     toast(resolved.redirectedFrom
@@ -2662,6 +2769,8 @@ function initSmtcListener() {
 
 function collectConsoleSyncState() {
   return {
+    presetId: state.presetId,
+    presetMacros: exportAllMacrosSnapshot(),
     eqGains: state.eqGains,
     eqFreqs: state.eqFreqs,
     eqQs: state.eqQs,
@@ -2719,6 +2828,14 @@ function applyRemoteConsoleState(msg) {
   const s = msg.state;
   _applyingRemoteSync = true;
   try {
+    if (typeof s.presetId === 'string' && s.presetId && isPopoutConsole && s.presetId !== state.presetId) {
+      state.presetId = s.presetId;
+      activePreset = presetById(s.presetId);
+    }
+    if (s.presetMacros && typeof s.presetMacros === 'object') {
+      importAllMacrosSnapshot(s.presetMacros);
+      store.set(SONORA_STORAGE_KEYS.PRESET_MACROS, exportAllMacrosSnapshot());
+    }
     if (Array.isArray(s.eqGains)) s.eqGains.forEach((db, i) => setEqBandValue(i, db, s.eqFreqs?.[i] ?? null, s.eqQs?.[i] ?? null));
     if (Array.isArray(s.graphicEq10)) setGraphicEq10(s.graphicEq10);
     if (Array.isArray(s.parametricEq4)) setParametricEq4(s.parametricEq4);
@@ -2749,6 +2866,7 @@ function applyRemoteConsoleState(msg) {
       clearAutoEqProfileUI({ silent: true });
     }
     if (s.smtcState) applySmtcUpdate(s.smtcState);
+    renderPresetMacrosUI();
     syncTuningConsoleUI();
     syncSoundfieldConsoleUI();
     syncAutoEqUI();
@@ -3835,7 +3953,7 @@ function renderGalleryGrid() {
     lastFilteredGalleryItems = visiblePool;
     const suiteCount = new Set(visiblePool.map((p) => p.category)).size;
     setText(titleEl, 'Suite Directory');
-    setText(descEl, '16 Cinema 3D HDR flagships, 9 precision 5K shaders, and 18 reference hardware decks.');
+    setText(descEl, '18 Cinema 3D HDR flagships, 9 precision 5K shaders, and 21 reference hardware decks.');
     setText(badgeEl, `${visiblePool.length} visuals · ${suiteCount} suites`);
     renderDirectoryView(grid, visiblePool);
     return;
@@ -3866,7 +3984,7 @@ function renderGalleryGrid() {
     setText(descEl, `Filtering across ${scopeLabel}. Press Shift+Click on any item to audition without closing.`);
   } else if (state.category === 'All') {
     setText(titleEl, 'Studio & Hardware Decks');
-    setText(descEl, '16 Cinema 3D HDR flagships, 9 precision 5K shaders, and 18 reference hardware decks.');
+    setText(descEl, '18 Cinema 3D HDR flagships, 9 precision 5K shaders, and 21 reference hardware decks.');
   } else if (state.category === 'Favorites') {
     setText(titleEl, 'Favorites');
     setText(descEl, 'Your starred visualizers and instruments saved across sessions.');
@@ -4722,7 +4840,7 @@ function buildWindowTab() {
       <div class="section-title">Studio Tools &amp; Capture</div>
       <div class="pill-grid">
         <button class="ghost-btn sm" id="btnDrawerFreeze"><span class="ico" data-icon="freeze"></span><span>Freeze Ref (X)</span></button>
-        <button class="ghost-btn sm" id="btnDrawerRec"><span class="ico" data-icon="record"></span><span>Record WebM (Shift+V)</span></button>
+        <button class="ghost-btn sm" id="btnDrawerRec"><span class="ico" data-icon="record"></span><span>Record Wet A/V (Ctrl+Shift+V)</span></button>
         <button class="ghost-btn sm" id="btnDrawerShot"><span class="ico" data-icon="camera"></span><span>PNG Snapshot (S)</span></button>
         <button class="ghost-btn sm" id="btnDrawerDrift"><span class="ico" data-icon="drift"></span><span>Auto-Drift (D)</span></button>
         <button class="ghost-btn sm" id="btnDrawerDynamics"><span class="ico" data-icon="sliders"></span><span>Dynamics Tuner</span></button>
@@ -5173,6 +5291,7 @@ function syncTuningConsoleUI() {
       : 'WebAudio Fallback · Float32 · 4× True Peak'));
   syncAutoEqUI();
   syncMidiLearnUI();
+  renderPresetMacrosUI();
   renderTuningConsoleGraph(null, { skipTelemetry: true });
 }
 
@@ -5337,6 +5456,8 @@ function getCommandEntries() {
     { label: 'Toggle Dark / Porcelain Light Studio (L)', kind: 'System', run: () => setTheme(state.theme === 'light' ? 'dark' : 'light') },
     { label: 'Toggle Live FPS & GPU HUD (P)', kind: 'System', run: () => setPerfHud(!state.perfHudOn) },
     { label: 'Save Clean PNG Snapshot (S)', kind: 'Capture', run: takeSnapshot },
+    { label: 'Quick 5K Snapshot (Shift+V)', kind: 'Capture', run: takeSnapshot },
+    { label: 'Record Wet A/V Loop (Ctrl+Shift+V)', kind: 'Capture', run: toggleVideoRecord },
   );
   return list;
 }
@@ -5547,16 +5668,49 @@ async function takeSnapshot() {
   return { width: srcCanvas.width, height: srcCanvas.height, dataUrl };
 }
 
-let mediaRecorder = null;
-let recChunks = [];
-let recStart = 0;
-let recInterval = null;
-let recAutoStopTimer = 0;
+const wetCaptureRecorder = new WetCaptureRecorder({
+  audioEngine: audio,
+  inlineDsp: audio.inlineDsp,
+  fps: 60,
+  onTick: (elapsedSec, loopSec) => {
+    const sec = Math.floor(elapsedSec);
+    setText($('recTimer'), loopSec > 0 ? `${fmtTime(sec)} / ${loopSec}s` : fmtTime(sec));
+  },
+  onStop: async ({ blob, filename }) => {
+    $('recBadge')?.classList.add('hidden');
+    const btnWet = $('btnWetRecord');
+    if (btnWet) {
+      btnWet.classList.remove('recording');
+      setText(btnWet, 'Record Wet A/V');
+    }
+    if (!blob) return;
+    if (desktopBridge?.saveVideo) {
+      const buf = await blob.arrayBuffer();
+      const res = await desktopBridge.saveVideo(buf, filename);
+      if (res?.saved) toast('Saved wet-audio 60fps clip');
+    } else {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = filename;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+      toast('Downloaded wet-audio 60fps clip');
+    }
+  },
+  onError: (err) => {
+    $('recBadge')?.classList.add('hidden');
+    const btnWet = $('btnWetRecord');
+    if (btnWet) {
+      btnWet.classList.remove('recording');
+      setText(btnWet, 'Record Wet A/V');
+    }
+    toast(err?.message ? `Capture error: ${err.message}` : 'Could not start wet A/V recording');
+  },
+});
 
 function toggleVideoRecord() {
-  if (mediaRecorder && mediaRecorder.state === 'recording') {
-    if (recAutoStopTimer) { clearTimeout(recAutoStopTimer); recAutoStopTimer = 0; }
-    mediaRecorder.stop();
+  if (wetCaptureRecorder.isRecording()) {
+    wetCaptureRecorder.stop();
     return;
   }
 
@@ -5566,64 +5720,161 @@ function toggleVideoRecord() {
     return;
   }
 
-  try {
-    audio.setRecordTap(true);
-    const videoStream = canvas.captureStream(60);
-    const tracks = [...videoStream.getVideoTracks(), ...audio.recordDest.stream.getAudioTracks()];
-    const combined = new MediaStream(tracks);
-    const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9,opus')
-      ? 'video/webm;codecs=vp9,opus'
-      : 'video/webm';
-
-    recChunks = [];
-    mediaRecorder = new MediaRecorder(combined, { mimeType: mime, videoBitsPerSecond: 6000000 });
-    mediaRecorder.ondataavailable = (e) => { if (e.data.size > 0) recChunks.push(e.data); };
-    mediaRecorder.onstop = async () => {
-      audio.setRecordTap(false);
-      clearInterval(recInterval);
-      if (recAutoStopTimer) { clearTimeout(recAutoStopTimer); recAutoStopTimer = 0; }
-      $('recBadge')?.classList.add('hidden');
-      const blob = new Blob(recChunks, { type: mime });
-      const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-      const fname = `Sonora-${state.presetId}-${stamp}.webm`;
-
-      if (desktopBridge?.saveVideo) {
-        const buf = await blob.arrayBuffer();
-        const res = await desktopBridge.saveVideo(buf, fname);
-        if (res?.saved) toast('Saved WebM clip');
-      } else {
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = fname;
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(a.href), 1500);
-        toast('Downloaded 60fps WebM clip');
-      }
-    };
-
-    mediaRecorder.start(250);
-    recStart = Date.now();
+  const loopSec = Number(state.captureLoopSec) || 0;
+  const started = wetCaptureRecorder.start({
+    canvas,
+    loopSec,
+    fps: 60,
+    filenamePrefix: `Sonora-${state.presetId}`,
+  });
+  if (started) {
     $('recBadge')?.classList.remove('hidden');
-    setText($('recTimer'), '0:00');
-    const loopSec = Number(state.captureLoopSec) || 0;
-    if (loopSec > 0) {
-      recAutoStopTimer = window.setTimeout(() => {
-        recAutoStopTimer = 0;
-        if (mediaRecorder && mediaRecorder.state === 'recording') {
-          mediaRecorder.stop();
-        }
-      }, loopSec * 1000);
+    setText($('recTimer'), loopSec > 0 ? `0:00 / ${loopSec}s` : '0:00');
+    const btnWet = $('btnWetRecord');
+    if (btnWet) {
+      btnWet.classList.add('recording');
+      setText(btnWet, 'Stop Recording');
     }
-    recInterval = setInterval(() => {
-      const sec = Math.floor((Date.now() - recStart) / 1000);
-      setText($('recTimer'), loopSec > 0 ? `${fmtTime(sec)} / ${loopSec}s` : fmtTime(sec));
-    }, 300);
-    toast(loopSec > 0 ? `Recording ${loopSec}s 60fps WebM loop…` : 'Recording 60fps clip…');
-  } catch {
-    audio.setRecordTap(false);
-    if (recAutoStopTimer) { clearTimeout(recAutoStopTimer); recAutoStopTimer = 0; }
-    toast('Could not start video recording');
+    toast(loopSec > 0 ? `Recording ${loopSec}s 60fps wet-audio loop…` : 'Recording 60fps wet-audio clip…');
   }
+}
+
+/* ---------------- Collapsible Local Reference Track Transport Pill ---------------- */
+const _refStateScratch = {
+  loaded: false,
+  playing: false,
+  loop: false,
+  currentTime: 0,
+  duration: 0,
+  progress: 0,
+  title: '',
+  artist: '',
+  album: '',
+  displayTitle: '',
+  format: '',
+  sampleRate: 0,
+  bitDepth: 0,
+  channels: 0,
+  waveformPeaks: null,
+};
+let _refWaveCtx = null;
+let _refWaveDrag = false;
+let _refLastSec = -1;
+let _refLastDurSec = -1;
+let _refLastProgQ = -1;
+let _refLastPlaying = null;
+let _refLastLoop = null;
+let _refLastTitle = '';
+
+function formatRefMetaBadge(st) {
+  if (!st || !st.loaded) return '—';
+  const parts = [];
+  if (st.format) parts.push(st.format);
+  if (st.sampleRate > 0) parts.push(`${(st.sampleRate / 1000).toFixed(st.sampleRate % 1000 === 0 ? 0 : 1)} kHz`);
+  if (st.bitDepth > 0) parts.push(`${st.bitDepth}-bit`);
+  return parts.join(' · ') || 'AUDIO';
+}
+
+function drawRefWaveform(st) {
+  const cvs = $('refWaveCanvas');
+  if (!cvs) return;
+  if (!_refWaveCtx) _refWaveCtx = cvs.getContext('2d');
+  const ctx = _refWaveCtx;
+  if (!ctx) return;
+  const w = cvs.width;
+  const h = cvs.height;
+  ctx.clearRect(0, 0, w, h);
+  const peaks = st?.waveformPeaks;
+  const midY = h * 0.5;
+  const prog = Math.max(0, Math.min(1, st?.progress || 0));
+  const playX = prog * w;
+
+  if (!peaks || !peaks.length) {
+    ctx.fillStyle = 'rgba(255,255,255,0.22)';
+    ctx.fillRect(0, midY - 1, w, 2);
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(0, midY - 1, playX, 2);
+    return;
+  }
+
+  const count = peaks.length;
+  const step = w / count;
+  const barW = Math.max(1, step - 0.8);
+  for (let i = 0; i < count; i++) {
+    const x = i * step;
+    const amp = Math.max(0.08, Math.min(1, peaks[i] || 0));
+    const bh = amp * (h - 4);
+    ctx.fillStyle = x <= playX ? '#38bdf8' : 'rgba(226, 232, 240, 0.28)';
+    ctx.fillRect(x, midY - bh * 0.5, barW, bh);
+  }
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillRect(Math.min(w - 2, Math.max(0, playX - 0.75)), 0, 1.5, h);
+}
+
+function syncRefTrackPill(force = false) {
+  const pill = $('refTrackPill');
+  if (!pill) return;
+  const st = audio.getReferenceTrackState?.(_refStateScratch);
+  if (!st || !st.loaded) {
+    pill.classList.add('hidden');
+    _refLastTitle = '';
+    return;
+  }
+  pill.classList.remove('hidden');
+  const title = st.displayTitle || st.title || audio.getReferenceTrackTitle?.() || 'Reference Track';
+  if (force || title !== _refLastTitle) {
+    _refLastTitle = title;
+    setText($('refTrackTitle'), title);
+    setText($('refTrackMeta'), formatRefMetaBadge(st));
+  }
+  const playing = Boolean(st.playing);
+  if (force || playing !== _refLastPlaying) {
+    _refLastPlaying = playing;
+    setText($('btnRefPlay'), playing ? '❚❚' : '▶');
+  }
+  const loop = Boolean(st.loop);
+  if (force || loop !== _refLastLoop) {
+    _refLastLoop = loop;
+    const btnLoop = $('btnRefLoop');
+    if (btnLoop) {
+      btnLoop.classList.toggle('active', loop);
+      btnLoop.setAttribute('aria-pressed', loop ? 'true' : 'false');
+    }
+  }
+  const curSec = Math.max(0, st.currentTime | 0);
+  const durSec = Math.max(0, st.duration | 0);
+  if (force || curSec !== _refLastSec || durSec !== _refLastDurSec) {
+    _refLastSec = curSec;
+    _refLastDurSec = durSec;
+    setText($('refTimeReadout'), `${fmtTime(curSec)} / ${fmtTime(durSec)}`);
+  }
+  const progQ = Math.round(Math.max(0, Math.min(1, st.progress || 0)) * 240);
+  if (force || progQ !== _refLastProgQ) {
+    _refLastProgQ = progQ;
+    drawRefWaveform(st);
+  }
+}
+
+async function handleIncomingAudioFiles(fileList) {
+  const files = Array.from(fileList || []).filter(Boolean);
+  if (!files.length) return;
+  const supported = files.filter((f) => isSupportedAudioFile(f));
+  const primary = supported[0] || files[0];
+  const extras = files.filter((f) => f !== primary);
+  if (typeof audio.loadReferenceTrack === 'function' && isSupportedAudioFile(primary)) {
+    try {
+      await audio.loadReferenceTrack(primary, { autoPlay: true });
+      if (extras.length) audio.addFiles(extras, false);
+      syncRefTrackPill(true);
+      dismissEmptyCue();
+      return;
+    } catch {
+      // Fall back cleanly to streaming queue element if decodeAudioData rejects
+    }
+  }
+  audio.addFiles(files, true);
+  syncRefTrackPill(true);
+  dismissEmptyCue();
 }
 
 /* ---------------- Zero-Alloc Stage Frequency Loupe & Alt+Click Reference Pin ---------------- */
@@ -5948,6 +6199,12 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && (e.key === 'v' || e.key === 'V')) {
+    e.preventDefault();
+    toggleVideoRecord();
+    return;
+  }
+
   if ($('sovereignPalette') && !$('sovereignPalette').classList.contains('hidden')) {
     return;
   }
@@ -6073,7 +6330,7 @@ window.addEventListener('keydown', (e) => {
     case 's': case 'S': takeSnapshot(); break;
     case 'v': case 'V':
       if (e.shiftKey) {
-        toggleVideoRecord();
+        takeSnapshot();
       } else {
         $('gallery').classList.contains('open') ? closeGallery() : openGallery();
       }
@@ -6478,6 +6735,71 @@ function wireUI() {
 
   const btnCleanPng = $('btnCleanPng');
   if (btnCleanPng) btnCleanPng.onclick = () => { closeDrawer(); takeSnapshot(); };
+  const btnWetRecord = $('btnWetRecord');
+  if (btnWetRecord) btnWetRecord.onclick = () => { closeDrawer(); toggleVideoRecord(); };
+  const btnResetMacros = $('btnResetPresetMacros');
+  if (btnResetMacros) {
+    btnResetMacros.onclick = () => {
+      if (!hasPresetMacros(state.presetId)) return;
+      resetPresetMacros(state.presetId);
+      store.set(SONORA_STORAGE_KEYS.PRESET_MACROS, exportAllMacrosSnapshot());
+      const listEl = $('tcPresetMacrosList');
+      if (listEl) listEl.dataset.presetId = '';
+      renderPresetMacrosUI();
+      if (!_applyingRemoteSync) broadcastConsoleState('preset-macros');
+      toast('Preset macros reset to defaults');
+    };
+  }
+  const btnRefPlay = $('btnRefPlay');
+  if (btnRefPlay) {
+    btnRefPlay.onclick = () => {
+      if (audio.referencePlayer?.loaded) {
+        audio.referencePlayer.togglePlayPause();
+      } else {
+        audio.togglePlayPause();
+      }
+      syncRefTrackPill(true);
+    };
+  }
+  const btnRefLoop = $('btnRefLoop');
+  if (btnRefLoop) {
+    btnRefLoop.onclick = () => {
+      const rp = audio.referencePlayer;
+      if (!rp?.loaded) return;
+      const next = !rp.loop;
+      rp.setLoop(next);
+      syncRefTrackPill(true);
+      toast(next ? 'Reference Track Loop: ON' : 'Reference Track Loop: OFF');
+    };
+  }
+  const btnRefCollapse = $('btnRefCollapse');
+  if (btnRefCollapse) {
+    btnRefCollapse.onclick = () => {
+      $('refTrackPill')?.classList.toggle('collapsed');
+    };
+  }
+  const refWave = $('refWaveCanvas');
+  if (refWave) {
+    const seekWaveAt = (clientX) => {
+      const rp = audio.referencePlayer;
+      if (!rp?.loaded) return;
+      const rect = refWave.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const norm = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+      rp.seekNormalized(norm);
+      syncRefTrackPill(true);
+    };
+    refWave.addEventListener('pointerdown', (e) => {
+      _refWaveDrag = true;
+      refWave.setPointerCapture?.(e.pointerId);
+      seekWaveAt(e.clientX);
+    });
+    refWave.addEventListener('pointermove', (e) => {
+      if (_refWaveDrag) seekWaveAt(e.clientX);
+    });
+    refWave.addEventListener('pointerup', () => { _refWaveDrag = false; });
+    refWave.addEventListener('pointercancel', () => { _refWaveDrag = false; });
+  }
   const captureLoopSel = $('captureLoopSelect');
   if (captureLoopSel) {
     captureLoopSel.value = String(state.captureLoopSec || 0);
@@ -7209,9 +7531,8 @@ function wireUI() {
 
   // File Inputs
   $('fileInput').onchange = (e) => {
-    audio.addFiles(e.target.files, true);
+    handleIncomingAudioFiles(e.target.files);
     e.target.value = '';
-    dismissEmptyCue();
   };
   $('importInput').onchange = (e) => {
     importPresetsJson(e.target.files[0]);
@@ -7236,8 +7557,7 @@ function wireUI() {
     $('dropZone').classList.remove('active');
     const files = Array.from(e.dataTransfer?.files || []);
     if (!files.length) return;
-    audio.addFiles(files, true);
-    dismissEmptyCue();
+    handleIncomingAudioFiles(files);
   });
 
   // Pointer Wake + Stage-Relative Frequency Loupe
@@ -7858,20 +8178,39 @@ function tick(t) {
     setStyle(DOM.telePhase, 'background', data.corr < -0.15 ? 'var(--danger)' : data.corr < 0.2 ? 'var(--accent-warm)' : 'var(--success)');
   }
 
-  // File transport scrubber
-  if (audio.kind === 'file' && audio.audioEl && isFinite(audio.audioEl.duration) && audio.audioEl.duration > 0) {
-    const frac = audio.audioEl.currentTime / audio.audioEl.duration;
-    setStyle(DOM.seekFill, 'width', pctStr(frac));
-    const seekVal = (frac * 1000 + 0.5) | 0;
-    if (!seekDragging && seekVal !== _lastSeekVal) {
-      _lastSeekVal = seekVal;
-      DOM.seek.value = seekVal;
+  // File transport scrubber (supports both queue audioEl and ReferenceTrackPlayer)
+  if (audio.kind === 'file' && audio.referencePlayer?.loaded) {
+    const refSt = audio.getReferenceTrackState(_refStateScratch);
+    if (refSt && refSt.duration > 0) {
+      setStyle(DOM.seekFill, 'width', pctStr(refSt.progress));
+      const seekVal = (refSt.progress * 1000 + 0.5) | 0;
+      if (!seekDragging && seekVal !== _lastSeekVal) {
+        _lastSeekVal = seekVal;
+        DOM.seek.value = seekVal;
+      }
+      const curSec = refSt.currentTime | 0;
+      if (curSec !== _lastSeekSec) {
+        _lastSeekSec = curSec;
+        setText(DOM.timeReadout, fmtTime(curSec));
+      }
     }
-    const curSec = audio.audioEl.currentTime | 0;
-    if (curSec !== _lastSeekSec) {
-      _lastSeekSec = curSec;
-      setText(DOM.timeReadout, fmtTime(curSec));
+    syncRefTrackPill(false);
+  } else {
+    if (audio.kind === 'file' && audio.audioEl && isFinite(audio.audioEl.duration) && audio.audioEl.duration > 0) {
+      const frac = audio.audioEl.currentTime / audio.audioEl.duration;
+      setStyle(DOM.seekFill, 'width', pctStr(frac));
+      const seekVal = (frac * 1000 + 0.5) | 0;
+      if (!seekDragging && seekVal !== _lastSeekVal) {
+        _lastSeekVal = seekVal;
+        DOM.seek.value = seekVal;
+      }
+      const curSec = audio.audioEl.currentTime | 0;
+      if (curSec !== _lastSeekSec) {
+        _lastSeekSec = curSec;
+        setText(DOM.timeReadout, fmtTime(curSec));
+      }
     }
+    if (_refLastTitle) syncRefTrackPill(false);
   }
 
   updateLoupe(data);
@@ -7946,6 +8285,7 @@ function renderDeterministicFrame(presetId, {
   resetBallistics = true,
   warmupSteps = null,
   debugPass = null,
+  macros = null,
 } = {}) {
   state.deterministicFrozen = Boolean(freeze);
   const targetId = presetId || state.presetId;
@@ -7956,162 +8296,180 @@ function renderDeterministicFrame(presetId, {
   }
   dismissEmptyCue();
 
-  const timeSec = Math.max(0, Number(t) || 0);
-  const stepPhase = Math.floor(timeSec * 12) % 24;
-  const frame = scaleShowcaseAudioFrame(buildShowcaseAudioFrame(stepPhase, 24), energy);
-  const bpmDet = 124;
-  const beatPhaseDet = (timeSec * (bpmDet / 60)) % 1;
-  const downbeatDet = Math.exp(-beatPhaseDet * 6.5) * Math.max(0.25, energy);
-  if (!frame.chroma12) {
-    const c12 = new Float32Array(12);
-    c12[9] = 0.92 * energy; // A
-    c12[0] = 0.78 * energy; // C
-    c12[4] = 0.68 * energy; // E
-    c12[7] = 0.34 * energy; // G
-    c12[2] = 0.28 * energy; // D
-    c12[11] = 0.24 * energy; // B
-    for (let k = 0; k < 12; k++) {
-      c12[k] = Math.min(1, c12[k] + 0.08 * (0.5 + 0.5 * Math.sin(timeSec * 1.4 + k * 0.9)) * energy);
+  // Temporarily apply opts.macros without mutating persisted/live state after capture
+  const savedMacros = (macros && typeof macros === 'object' && hasPresetMacros(activePreset.id))
+    ? { ...getMacroValues(activePreset.id) }
+    : null;
+  if (savedMacros) {
+    for (const [k, v] of Object.entries(macros)) {
+      setMacroValue(activePreset.id, k, v);
     }
-    frame.chroma12 = c12;
   }
-  frame.bpm = frame.bpm || bpmDet;
-  frame.beatPhase = Number.isFinite(frame.beatPhase) ? frame.beatPhase : beatPhaseDet;
-  frame.downbeatPulse = Number.isFinite(frame.downbeatPulse) ? frame.downbeatPulse : downbeatDet;
-  frame.beatConfidence = frame.beatConfidence ?? 0.92;
-  frame.keyIndex = frame.keyIndex ?? 9;
-  frame.keyMode = frame.keyMode || 'minor';
-  frame.rootNote = frame.rootNote || 'A';
-  frame.keyName = frame.keyName || 'A min';
-  frame.keyHueDeg = frame.keyHueDeg ?? 270;
-  frame.keyConfidence = frame.keyConfidence ?? 0.88;
-  if (!frame.r128) {
-    const radarRing = new Float32Array(120);
-    for (let i = 0; i < 120; i++) {
-      radarRing[i] = -24 + 10.5 * energy * (0.5 + 0.5 * Math.sin(i * 0.19 + timeSec * 1.2));
-    }
-    frame.r128 = {
-      lufsM: -11.4,
-      lufsS: -13.2,
-      lufsI: -14.0,
-      lra: 6.4,
-      truePeakDb: -1.1,
-      maxTruePeakDb: -0.6,
-      correlation: 0.78,
-      crestDb: 9.2,
-      radarRing,
-      radarCursor: Math.floor(timeSec * 10) % 120,
-    };
-  }
-  frame.lufsM = frame.r128.lufsM;
-  frame.lufsS = frame.r128.lufsS;
-  frame.lufsI = frame.r128.lufsI;
-  frame.lra = frame.r128.lra;
-  frame.truePeak = frame.r128.truePeakDb;
-  frame.corr = frame.r128.correlation;
-  frame.crest = frame.r128.crestDb;
-  const timeMs = timeSec * 1000;
-  const dt = 1 / 60;
 
-  let ballisticsSnap = null;
-  let telemetry = null;
-
-  if (activePreset.engine === 'cinema3d' && cinemaEngine.isMounted) {
-    if (width > 0 && height > 0) {
-      cinemaEngine.renderer?.setSize(width, height, false);
-      cinemaEngine.composer?.setSize(width, height);
-      if (cinemaEngine.camera) {
-        cinemaEngine.camera.aspect = width / height;
-        cinemaEngine.camera.updateProjectionMatrix();
+  try {
+    const timeSec = Math.max(0, Number(t) || 0);
+    const stepPhase = Math.floor(timeSec * 12) % 24;
+    const frame = scaleShowcaseAudioFrame(buildShowcaseAudioFrame(stepPhase, 24), energy);
+    const bpmDet = 124;
+    const beatPhaseDet = (timeSec * (bpmDet / 60)) % 1;
+    const downbeatDet = Math.exp(-beatPhaseDet * 6.5) * Math.max(0.25, energy);
+    if (!frame.chroma12) {
+      const c12 = new Float32Array(12);
+      c12[9] = 0.92 * energy; // A
+      c12[0] = 0.78 * energy; // C
+      c12[4] = 0.68 * energy; // E
+      c12[7] = 0.34 * energy; // G
+      c12[2] = 0.28 * energy; // D
+      c12[11] = 0.24 * energy; // B
+      for (let k = 0; k < 12; k++) {
+        c12[k] = Math.min(1, c12[k] + 0.08 * (0.5 + 0.5 * Math.sin(timeSec * 1.4 + k * 0.9)) * energy);
       }
-      if (cinemaEngine.bloomPass?.setSize) {
-        const bScale = cinemaEngine.governor?.getBudget?.(1, cinemaEngine.quality, width)?.bloomScale ?? 1.0;
-        cinemaEngine.bloomPass.setSize(Math.max(128, Math.floor(width * bScale)), Math.max(128, Math.floor(height * bScale)));
-        if (cinemaEngine.finishPass?.uniforms?.tBloom && cinemaEngine.bloomPass.renderTargetsHorizontal?.[0]) {
-          cinemaEngine.finishPass.uniforms.tBloom.value = cinemaEngine.bloomPass.renderTargetsHorizontal[0].texture;
+      frame.chroma12 = c12;
+    }
+    frame.bpm = frame.bpm || bpmDet;
+    frame.beatPhase = Number.isFinite(frame.beatPhase) ? frame.beatPhase : beatPhaseDet;
+    frame.downbeatPulse = Number.isFinite(frame.downbeatPulse) ? frame.downbeatPulse : downbeatDet;
+    frame.beatConfidence = frame.beatConfidence ?? 0.92;
+    frame.keyIndex = frame.keyIndex ?? 9;
+    frame.keyMode = frame.keyMode || 'minor';
+    frame.rootNote = frame.rootNote || 'A';
+    frame.keyName = frame.keyName || 'A min';
+    frame.keyHueDeg = frame.keyHueDeg ?? 270;
+    frame.keyConfidence = frame.keyConfidence ?? 0.88;
+    if (!frame.r128) {
+      const radarRing = new Float32Array(120);
+      for (let i = 0; i < 120; i++) {
+        radarRing[i] = -24 + 10.5 * energy * (0.5 + 0.5 * Math.sin(i * 0.19 + timeSec * 1.2));
+      }
+      frame.r128 = {
+        lufsM: -11.4,
+        lufsS: -13.2,
+        lufsI: -14.0,
+        lra: 6.4,
+        truePeakDb: -1.1,
+        maxTruePeakDb: -0.6,
+        correlation: 0.78,
+        crestDb: 9.2,
+        radarRing,
+        radarCursor: Math.floor(timeSec * 10) % 120,
+      };
+    }
+    frame.lufsM = frame.r128.lufsM;
+    frame.lufsS = frame.r128.lufsS;
+    frame.lufsI = frame.r128.lufsI;
+    frame.lra = frame.r128.lra;
+    frame.truePeak = frame.r128.truePeakDb;
+    frame.corr = frame.r128.correlation;
+    frame.crest = frame.r128.crestDb;
+    const timeMs = timeSec * 1000;
+    const dt = 1 / 60;
+
+    let ballisticsSnap = null;
+    let telemetry = null;
+
+    if (activePreset.engine === 'cinema3d' && cinemaEngine.isMounted) {
+      if (width > 0 && height > 0) {
+        cinemaEngine.renderer?.setSize(width, height, false);
+        cinemaEngine.composer?.setSize(width, height);
+        if (cinemaEngine.camera) {
+          cinemaEngine.camera.aspect = width / height;
+          cinemaEngine.camera.updateProjectionMatrix();
         }
+        if (cinemaEngine.bloomPass?.setSize) {
+          const bScale = cinemaEngine.governor?.getBudget?.(1, cinemaEngine.quality, width)?.bloomScale ?? 1.0;
+          cinemaEngine.bloomPass.setSize(Math.max(128, Math.floor(width * bScale)), Math.max(128, Math.floor(height * bScale)));
+          if (cinemaEngine.finishPass?.uniforms?.tBloom && cinemaEngine.bloomPass.renderTargetsHorizontal?.[0]) {
+            cinemaEngine.finishPass.uniforms.tBloom.value = cinemaEngine.bloomPass.renderTargetsHorizontal[0].texture;
+          }
+        }
+        if (cinemaEngine.finishPass?.uniforms?.uResolution?.value) {
+          cinemaEngine.finishPass.uniforms.uResolution.value.set(width, height);
+        }
+      } else {
+        cinemaEngine.resize();
       }
-      if (cinemaEngine.finishPass?.uniforms?.uResolution?.value) {
-        cinemaEngine.finishPass.uniforms.uResolution.value.set(width, height);
+      if (resetBallistics) {
+        cinemaEngine.ballistics.reset(Math.max(0, timeSec - dt * 2));
+        const steps = warmupSteps !== null ? Number(warmupSteps) : 52;
+        if (steps > 0) {
+          cinemaEngine.warmupScene(steps, frame);
+        }
+        cinemaEngine.render(frame, Math.max(0, timeMs - 16.67), dt, { force: true, debugPass: 'beauty' });
+      } else if (warmupSteps && Number(warmupSteps) > 0) {
+        cinemaEngine.warmupScene(Number(warmupSteps), frame);
       }
+      cinemaEngine.render(frame, timeMs, dt, { force: true, debugPass });
+      ballisticsSnap = { ...cinemaEngine.ballistics.state };
+      telemetry = cinemaEngine.getTelemetry();
+    } else if (activePreset.engine === 'webgl' && webglEngine.isMounted) {
+      if (width > 0 && height > 0) {
+        const targetW = Math.max(1, Math.round(width));
+        const targetH = Math.max(1, Math.round(height));
+        if (webglEngine.canvas) {
+          webglEngine.canvas.width = targetW;
+          webglEngine.canvas.height = targetH;
+        }
+        webglEngine.gl?.viewport(0, 0, targetW, targetH);
+      } else {
+        webglEngine.resize();
+      }
+      webglEngine._lastSoftMode = null;
+      webglEngine.render(frame, timeMs, dt, { force: true });
+      telemetry = { engine: 'webgl', shaderMode: activePreset.shaderMode, isMounted: webglEngine.isMounted };
+    } else if (activePreset.engine === 'canvas') {
+      canvasEngine.resize();
+      audio._transferTapActive = activePreset?.id === 'lab-transfer-coherence';
+      if (activePreset?.id === 'lab-transfer-coherence' && typeof audio.synthesizeTransferShowcaseTelemetry === 'function') {
+        const tf = audio.synthesizeTransferShowcaseTelemetry({
+          eqGains: state.eqGains,
+          eqFreqs: state.eqFreqs,
+          eqQs: state.eqQs,
+          eqBypass: state.eqBypass,
+          graphicEq10: state.graphicEq10,
+          parametricEq4: state.parametricEq4,
+          calEqProfile: state.calEqProfile,
+          calBypass: state.calEqBypass,
+          dbfb: state.dbfb,
+          dbfbFreq: state.dbfbFreq,
+          dbfbAmount: state.dbfbAmount,
+          dsee: state.dsee,
+          soundfield: state.soundfield,
+          soundfieldMix: state.soundfieldMix,
+          masterBypass: state.masterBypass,
+        }, timeSec);
+        Object.assign(frame, tf);
+      }
+      syncDeckDspState(frame);
+      canvasEngine.render(frame, timeMs, dt);
+      telemetry = { engine: 'canvas', canvasMode: activePreset.canvasMode, active: canvasEngine.active };
     } else {
-      cinemaEngine.resize();
+      telemetry = { engine: 'am', active: true };
     }
-    if (resetBallistics) {
-      cinemaEngine.ballistics.reset(Math.max(0, timeSec - dt * 2));
-      const steps = warmupSteps !== null ? Number(warmupSteps) : 52;
-      if (steps > 0) {
-        cinemaEngine.warmupScene(steps, frame);
+
+    renderStageEqOverlay(frame, dt, { deterministic: true });
+    if (state.tuningOpen) renderTuningConsoleGraph(frame);
+
+    return {
+      presetId: activePreset.id,
+      name: activePreset.name,
+      tier: activePreset.tier,
+      engineBadge: activePreset.engineBadge,
+      engine: activePreset.engine,
+      physicalScaleTier: activePreset.physicalScaleTier,
+      t: timeSec,
+      energy,
+      debugPass: debugPass || cinemaEngine.debugPass,
+      frozen: state.deterministicFrozen,
+      ballistics: ballisticsSnap,
+      telemetry,
+    };
+  } finally {
+    if (savedMacros) {
+      for (const [k, v] of Object.entries(savedMacros)) {
+        setMacroValue(activePreset.id, k, v);
       }
-      cinemaEngine.render(frame, Math.max(0, timeMs - 16.67), dt, { force: true, debugPass: 'beauty' });
-    } else if (warmupSteps && Number(warmupSteps) > 0) {
-      cinemaEngine.warmupScene(Number(warmupSteps), frame);
     }
-    cinemaEngine.render(frame, timeMs, dt, { force: true, debugPass });
-    ballisticsSnap = { ...cinemaEngine.ballistics.state };
-    telemetry = cinemaEngine.getTelemetry();
-  } else if (activePreset.engine === 'webgl' && webglEngine.isMounted) {
-    if (width > 0 && height > 0) {
-      const targetW = Math.max(1, Math.round(width));
-      const targetH = Math.max(1, Math.round(height));
-      if (webglEngine.canvas) {
-        webglEngine.canvas.width = targetW;
-        webglEngine.canvas.height = targetH;
-      }
-      webglEngine.gl?.viewport(0, 0, targetW, targetH);
-    } else {
-      webglEngine.resize();
-    }
-    webglEngine._lastSoftMode = null;
-    webglEngine.render(frame, timeMs, dt, { force: true });
-    telemetry = { engine: 'webgl', shaderMode: activePreset.shaderMode, isMounted: webglEngine.isMounted };
-  } else if (activePreset.engine === 'canvas') {
-    canvasEngine.resize();
-    audio._transferTapActive = activePreset?.id === 'lab-transfer-coherence';
-    if (activePreset?.id === 'lab-transfer-coherence' && typeof audio.synthesizeTransferShowcaseTelemetry === 'function') {
-      const tf = audio.synthesizeTransferShowcaseTelemetry({
-        eqGains: state.eqGains,
-        eqFreqs: state.eqFreqs,
-        eqQs: state.eqQs,
-        eqBypass: state.eqBypass,
-        graphicEq10: state.graphicEq10,
-        parametricEq4: state.parametricEq4,
-        calEqProfile: state.calEqProfile,
-        calBypass: state.calEqBypass,
-        dbfb: state.dbfb,
-        dbfbFreq: state.dbfbFreq,
-        dbfbAmount: state.dbfbAmount,
-        dsee: state.dsee,
-        soundfield: state.soundfield,
-        soundfieldMix: state.soundfieldMix,
-        masterBypass: state.masterBypass,
-      }, timeSec);
-      Object.assign(frame, tf);
-    }
-    syncDeckDspState(frame);
-    canvasEngine.render(frame, timeMs, dt);
-    telemetry = { engine: 'canvas', canvasMode: activePreset.canvasMode, active: canvasEngine.active };
-  } else {
-    telemetry = { engine: 'am', active: true };
   }
-
-  renderStageEqOverlay(frame, dt, { deterministic: true });
-  if (state.tuningOpen) renderTuningConsoleGraph(frame);
-
-  return {
-    presetId: activePreset.id,
-    name: activePreset.name,
-    tier: activePreset.tier,
-    engineBadge: activePreset.engineBadge,
-    engine: activePreset.engine,
-    physicalScaleTier: activePreset.physicalScaleTier,
-    t: timeSec,
-    energy,
-    debugPass: debugPass || cinemaEngine.debugPass,
-    frozen: state.deterministicFrozen,
-    ballistics: ballisticsSnap,
-    telemetry,
-  };
 }
 
 function unfreezeDeterministicLoop() {
@@ -8608,6 +8966,33 @@ window.sonora = {
   getEqCanvasController: () => tcEqController,
   getStudioScenesBank: () => studioScenesBank,
   getSetlistDirector: () => setlistDirector,
+  getPresetMacros,
+  getMacroValues,
+  setMacroValue: (presetId, macroId, value) => {
+    const pid = presetId || state.presetId;
+    const clamped = setMacroValue(pid, macroId, value);
+    store.set(SONORA_STORAGE_KEYS.PRESET_MACROS, exportAllMacrosSnapshot());
+    renderPresetMacrosUI();
+    if (!_applyingRemoteSync) broadcastConsoleState('preset-macros');
+    return clamped;
+  },
+  resetPresetMacros: (presetId) => {
+    const pid = presetId || state.presetId;
+    const out = resetPresetMacros(pid);
+    store.set(SONORA_STORAGE_KEYS.PRESET_MACROS, exportAllMacrosSnapshot());
+    const listEl = $('tcPresetMacrosList');
+    if (listEl) listEl.dataset.presetId = '';
+    renderPresetMacrosUI();
+    if (!_applyingRemoteSync) broadcastConsoleState('preset-macros');
+    return out;
+  },
+  loadReferenceTrack: async (fileOrBuffer, opts = {}) => {
+    const res = await audio.loadReferenceTrack(fileOrBuffer, opts);
+    syncRefTrackPill(true);
+    return res;
+  },
+  getReferenceTrackState: (outObj = null) => audio.getReferenceTrackState(outObj),
+  toggleVideoRecord,
   simulateWebglContextLossForTest: () => cinemaEngine.simulateContextLossForTest?.(),
   setEqLineStyle: (style, opts) => setEqLineStyle(style, { silent: true, ...opts }),
   dragTurntableTonearm: (normTrackPos) => cinemaEngine.invokeSceneAction('dragTonearm', normTrackPos),

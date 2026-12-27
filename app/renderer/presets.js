@@ -138,7 +138,7 @@ export const PRESET_CATEGORIES = [
   "Spectrometers & Lab Instruments"
 ];
 
-// Active Hardware Decks, Mastering EQs, Lab Spectrometers & Pro Instruments (18)
+// Active Hardware Decks, Mastering EQs, Lab Spectrometers & Pro Instruments (21)
 export const PRESETS = [
   {
     "id": "hw-ta-e2000",
@@ -428,9 +428,60 @@ export const PRESETS = [
     "previewType": "lab",
     "options": {}
   },
+  {
+    "id": "hw-sony-str-d2020",
+    "name": "Sony STR-D2020 · VFD Control Center",
+    "category": "Hardware Decks",
+    "tag": "Charcoal-anodized A/V receiver · hexagonal anode micro-mesh VFD · glowing tungsten cathode filaments & motorized volume knob",
+    "engine": "canvas",
+    "canvasMode": "hw-str-d2020",
+    "accent": "#38bdf8",
+    "palette": [
+      "#bae6fd",
+      "#38bdf8",
+      "#13171e"
+    ],
+    "tags": ["sony", "str-d2020", "vfd", "receiver", "soundfield", "dbfb", "hifi"],
+    "previewType": "hardware",
+    "options": {}
+  },
+  {
+    "id": "car-alpine-7909-jubilee",
+    "name": "Alpine 7909 · 30th Anniversary Reference",
+    "category": "Car Audio & EQs",
+    "tag": "Single-DIN pull-out reference CD tuner · 6 backlit turquoise-emerald Chicklet buttons triggering Studio Scenes 1–6",
+    "engine": "canvas",
+    "canvasMode": "car-alpine-7909-jubilee",
+    "accent": "#10b981",
+    "palette": [
+      "#6ee7b7",
+      "#10b981",
+      "#0b1412"
+    ],
+    "tags": ["alpine", "7909", "jubilee", "chicklet", "pull-out", "cd", "car", "reference"],
+    "previewType": "car-pioneer-p99rs",
+    "options": {}
+  },
+  {
+    "id": "spec-mastering-rta64",
+    "name": "64-Band ISO Mastering Spectrum & RTA",
+    "category": "Spectrometers & Lab Instruments",
+    "tag": "Frameless full-viewport 64-band ISO 1/6-oct analyzer · gravity peak-hold caps · transient crests & wet-obsidian reflection",
+    "engine": "canvas",
+    "canvasMode": "spec-mastering-rta64",
+    "accent": "#38bdf8",
+    "palette": [
+      "#e0f2fe",
+      "#38bdf8",
+      "#06080d"
+    ],
+    "tags": ["rta", "64-band", "iso", "mastering", "spectrum", "peak-hold", "frameless"],
+    "previewType": "lab-spec",
+    "options": {}
+  },
 ];
 
-// Active Cinema 3D HDR Flagships & Signature Environments (16)
+// Active Cinema 3D HDR Flagships & Signature Environments (18)
 export const CINEMA_3D_PRESETS = [
   {
     "id": "cin3d-supernova-pulsar",
@@ -690,9 +741,43 @@ export const CINEMA_3D_PRESETS = [
     "previewType": "world-3d",
     "options": {}
   },
+  {
+    "id": "cin3d-skunkworks-mach-plume",
+    "name": "Skunk Works · Mach-Diamond Afterburner",
+    "category": "Cinema 3D Showcase",
+    "tag": "SR-71 black-titanium aft nacelle & 20 articulated petals · supersonic Prandtl-Meyer Mach shock diamonds · Schlieren heat shimmer & 65K embers",
+    "engine": "cinema3d",
+    "cinemaMode": "skunkworks-mach-plume",
+    "accent": "#38bdf8",
+    "palette": [
+      "#e0f2fe",
+      "#38bdf8",
+      "#0b1220"
+    ],
+    "tags": ["skunk works", "mach diamond", "afterburner", "supersonic", "prandtl-meyer", "schlieren", "sr-71", "jet"],
+    "previewType": "world-3d",
+    "options": {}
+  },
+  {
+    "id": "cin3d-lozano-voice-array",
+    "name": "Lozano · 64-Beacon Voice Searchlight Atrium",
+    "category": "Cinema 3D Showcase",
+    "tag": "Semicircular rotunda of 64 xenon/LED voice-keyed searchlights · Mie-scattering volumetric haze beams · 2560×1440 wet-obsidian planar mirror floor",
+    "engine": "cinema3d",
+    "cinemaMode": "lozano-voice-array",
+    "accent": "#e2e8f0",
+    "palette": [
+      "#f8fafc",
+      "#94a3b8",
+      "#05070c"
+    ],
+    "tags": ["lozano-hemmer", "voice array", "searchlight", "64-beacon", "volumetric", "mie", "atrium", "reflection"],
+    "previewType": "world-3d",
+    "options": {}
+  },
 ];
 
-// Dedicated On-Demand 3D Graphics & Visual Environments (16 Cinema 3D + 9 Precision 5K Shaders = 25)
+// Dedicated On-Demand 3D Graphics & Visual Environments (18 Cinema 3D + 9 Precision 5K Shaders = 27)
 export const WORLD_3D_PRESETS = [
   ...CINEMA_3D_PRESETS,
   {
@@ -848,7 +933,7 @@ export const LEGACY_PRESET_MAP = {
   "sony-ta-e1000esd": "hw-ta-e2000",
   "sony-ta-e9000es": "hw-ta-e9000",
   "sony-str-av850": "hw-str-av850",
-  "sony-str-d2020": "hw-str-av850",
+  "sony-str-d2020": "hw-sony-str-d2020",
   "sony-sdp-777es": "hw-sony-sdp-ep9es",
   "sony-seq711": "hw-ta-e2000",
   "sony-seq333es": "hw-ta-e2000",
@@ -900,6 +985,7 @@ export const LEGACY_PRESET_MAP = {
   "hw-tan77": "hw-ta-e2000",
   "hw-nagra": "hw-ta-e2000",
   "car-alpine-cda7930": "car-sony-xe744",
+  "car-alpine-7909": "car-alpine-7909-jubilee",
   "car-mcintosh-mx406": "car-sony-xe744",
   "cin3d-cern-lhc": "cin3d-kinetic-curl-accelerator",
   "cin3d-tesla-plasma": "cin3d-kinetic-curl-accelerator",

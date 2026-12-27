@@ -1,28 +1,29 @@
 # Sonora 8.4.0 — Showcase Tour & Windows Release Checklist
 
-Concise operator tour and release-gate checklist for the **43-preset all-active flagship catalog** (`16 cinema3d` + `9 webgl2` + `18 hardware`, `0` archive) shipped from `kinetic-baseline` as a clean, native inline standalone build and Windows x64 Desktop Suite.
+Concise operator tour and release-gate checklist for the **48-preset all-active flagship catalog** (`18 cinema3d` + `9 webgl2` + `21 hardware`, `0` archive) shipped from `kinetic-baseline` as a clean, native inline standalone build and Windows x64 Desktop Suite.
 
 ---
 
-## 1. Curated 43-Preset Flagship Catalog
+## 1. Curated 48-Preset Flagship Catalog
 
-- **Total Active Presets**: `43` (`0` archive presets; all legacy lazy archive JS chunks permanently purged from build, protocol handler, and packaging)
-- **Permanent Removals**: `archive` tier, `chladni-resonant-monolith`, and `kymatics-acoustic-levitator` (and legacy `archive-loader.js` / `cinema-scenes-soundart-v2.js`) are permanently purged.
+- **Total Active Presets**: `48` (`0` archive presets; single-source registry synced with `docs/UPGRADE_QUEUE.json` via `buildTierAuditReport()`)
 
-### `cinema3d` (`16` — 3D HDR Flagships)
+### `cinema3d` (`18` — 3D HDR Flagships)
 
 | Group | Preset ID | Showcase Notes |
 | --- | --- | --- |
-| **4 New Signature 5K Scenes** | `cin3d-hokusai-woodblock-crest` | Architectural *ukiyo-e* Prussian-blue & *washi* relief wave crest, carved *mokume* normals, `65,536` foam particles (`12,288` soft GL), stationary Mt. Fuji trough framing. |
-| | `cin3d-wyland-abyssal-caustics` | Deep cobalt reef canyon with 3-wavelength Jacobian caustics, `262,144` ping-pong curl-advected bioluminescent plankton (`16,384` soft GL), `24` instanced Fresnel medusa bells. |
+| **Phase 9 Masterplan 5K Flagships** | `cin3d-skunkworks-mach-plume` | SR-71 black-titanium aft nacelle + 20 articulated petals, Prandtl-Meyer supersonic Mach shock diamonds, `65,536` ember sparks (`12,288` soft GL), Schlieren heat shimmer (`afterburnerThrust`, `nozzlePressureRatio`, `schlierenShimmer`). |
+| | `cin3d-lozano-voice-array` | Semicircular rotunda of 64 xenon/LED voice-keyed searchlights, Mie-scattering volumetric haze beams, `2560×1440` wet-obsidian planar mirror floor (`atriumHazeDensity`, `beamApertureFocus`, `formantElevationSpan`). |
+| **Signature 5K Environments** | `cin3d-hokusai-woodblock-crest` | Nocturnal *Bero-Ai* Prussian-blue & twilight *bokashi* carved woodblock relief (`printEdition` default `0.15`, blends to warm *washi* ivory at `1.0`), `65,536` foam particles (`12,288` soft GL), stationary Mt. Fuji framing. |
+| | `cin3d-wyland-abyssal-caustics` | Deep cobalt reef canyon with 3-wavelength Jacobian caustics, `262,144` ping-pong curl-advected bioluminescent plankton (`16,384` soft GL), `24` instanced Fresnel medusa bells + 4 live macros. |
 | | `cin3d-kurokawa-unfold-nebula` | Molecular-cloud star-formation cradle, concentric protostellar accretion rings & polar shockwaves, `196,608` blackbody-mapped particles (`32,768` soft GL), zero whiteout. |
 | | `cin3d-biophony-spectral-tapestry` | 3D scrolling stratified spectral-niche tapestry (`65,536` / `16,384` soft GL) over a `2560x1440` GLSL3 planar-reflected wet-obsidian stage floor. |
 | **Rebuilt & Highlighted Cinema 3D** | `cin3d-ferrofluid-crown` | Zero-copper rebuild: matte-black anodized obsidian aluminum + CNC brushed gunmetal titanium, neutral platinum softbox rims (`0%` copper/brass/amber pixels at neutral tint). |
-| | `cin3d-vector-highway` | Grounded twilight **Horizon Highway**: solid micro-aggregate asphalt, retroreflective AA edge/center striping, dark basalt ridges, natural dusk Rayleigh/Mie sky (`4` draws, `0` fragment loops, zero neon wireframe). |
-| | `cin3d-chromesthesia-glass-harp` | Relocated optical glass harp prism blades & caustic ribbons (stationary camera lock, `5` draws). |
+| | `cin3d-vector-highway` | Grounded twilight **Horizon Highway**: solid micro-aggregate asphalt, retroreflective AA edge/center striping, dark basalt ridges, natural dusk Rayleigh/Mie sky (`4` draws, 3 live macros). |
+| | `cin3d-chromesthesia-glass-harp` | Optical glass harp prism blades & caustic ribbons (stationary camera lock, `5` draws). |
 | **Core Kinetic & Sound-Art** | `cin3d-supernova-pulsar` | Supernova shockwave & pulsar nebula remnant. |
 | | `cin3d-sony-turntable` | Sony PS-X75 direct-drive studio turntable. |
-| | `cin3d-kinetic-curl-accelerator` | Pure-GPU kinetic curl particle accelerator (`524K`). |
+| | `cin3d-kinetic-curl-accelerator` | Pure-GPU kinetic curl particle accelerator (`524K`, 3 live macros). |
 | | `cin3d-cymatic-ferrofluid-plate` | Ferrofluid & Chladni cymatic resonance plate. |
 | | `cin3d-deepweb-laser-matrix` | Deep Web kinetic laser optical node matrix. |
 | | `cin3d-ikeda-acoustic-pyro` | High-velocity acoustic spectrum & pyro plasma matrix. |
@@ -33,12 +34,16 @@ Concise operator tour and release-gate checklist for the **43-preset all-active 
 ### `webgl2` (`9` — GLSL 5K Shaders)
 
 - **`topo-wireframe-valley`** — **Tactical Vector · 3D Terrain Mesh** (rebuilt continuous 3D DEM & bathymetric survey: solid hidden-line occluded matte-obsidian relief, dual-scale hypsometric contour isolines with pre-fold AA, range-gated LiDAR sweep ring, stationary survey tripod).
-- **`holo-voxel-ribbon`** — **Helix Strand Ribbon · Volumetric LED** (fixed smooth `120 Hz` continuous `uTime` parallax background particles; zero `floor(t * 2.5)` discrete stepping).
+- **`holo-voxel-ribbon`** — **Helix Strand Ribbon · Volumetric LED** (smooth `120 Hz` continuous `uTime` parallax background particles).
 - `opt-monos-violet-surge`, `opt-prismatic-dichroic-ribbon`, `opt-orchid-dot-cascade`, `opt-glacial-cyan-matrix`, `opt-moire-interference-lattice`, `opt-neon-matrix-waterfall`, `opt-dichroic-diamond-quilt`.
 
-### `hardware` (`18` — Decks, EQs & Lab Instruments)
+### `hardware` (`21` — Decks, EQs & Lab Instruments)
 
-- **Protected RF / Precision Lab**: `spec-rtsa-dpx` (**TEKTRONIX RSA5126B · Real-Time DPX RF**), `spec-vna-smith`, `spec-eye-diagram`, `lab-transfer-coherence`, `lab-r128-radar`.
+- **Phase 9 Additions**:
+  - **`hw-sony-str-d2020`** — **Sony STR-D2020 · VFD Control Center** (charcoal-anodized receiver, hexagonal anode micro-mesh VFD + tungsten cathode filaments, motorized volume knob, clickable `HALL`/`JAZZ`/`STADIUM`/`SURROUND`/`DBFB`/`BYPASS`).
+  - **`car-alpine-7909-jubilee`** — **Alpine 7909 · 30th Anniversary Reference** (single-DIN pull-out CD tuner, 6 backlit turquoise-emerald Chicklet preset buttons triggering Studio Scenes `1–6`).
+  - **`spec-mastering-rta64`** — **64-Band ISO Mastering Spectrum & RTA** (frameless full-viewport 1/6-octave analyzer, gravity peak-hold caps, transient crests, wet-obsidian reflection tinted by active Color Tray accent).
+- **Precision Lab Instruments**: `spec-rtsa-dpx` (**TEKTRONIX RSA5126B · Real-Time DPX RF**), `spec-vna-smith`, `spec-eye-diagram`, `lab-transfer-coherence`, `lab-r128-radar`.
 - **Sony ES & Studio Hardware Decks**: `hw-ta-e2000`, `hw-ta-e9000`, `hw-str-av850`, `hw-tc-k950`, `hw-mds-jb940`, `hw-sony-sdp-ep9es`, `hw-sony-cdp-r10`, `meq-midside`.
 - **Automotive Audio Head Units**: `car-sony-xe744`, `car-sony-xe8mk2`, `car-sony-mobile-es`, `car-nakamichi-cd700`, `car-pioneer-p99rs`.
 
@@ -48,6 +53,19 @@ Concise operator tour and release-gate checklist for the **43-preset all-active 
 
 Walk through each feature live (audio playing or synthetic showcase signal active):
 
+- [ ] **Per-Preset Macro Knobs (`#tcPresetMacrosCard`) & MIDI `Macro 1–4` (`CC 46–49`)**:
+  - Open any macro-enabled preset (`cin3d-wyland-abyssal-caustics`, `cin3d-hokusai-woodblock-crest`, `cin3d-skunkworks-mach-plume`, `cin3d-lozano-voice-array`, `cin3d-vector-highway`, `cin3d-kinetic-curl-accelerator`).
+  - Open `Shift+E` (or `Shift+P` Pop-Out Console) and adjust macro sliders; confirm `sonora.presetMacros` persists across reload, **Reset Macros** restores defaults, and MIDI Learn binds `macro1..macro4` cleanly.
+  - On `cin3d-hokusai-woodblock-crest`, verify default `printEdition = 0.15` opens in Nocturnal *Bero-Ai* Prussian-blue twilight, and sliding toward `1.0` smoothly transitions to warm *washi* ivory paper.
+- [ ] **Alpine 7909 Chicklets `1–6` & Sony STR-D2020 Faceplate**:
+  - On `car-alpine-7909-jubilee`, click Chicklet buttons `1–6` and verify Studio Scenes `1–6` recall cleanly (including saved `presetMacros`).
+  - On `hw-sony-str-d2020`, click `HALL`, `JAZZ`, `STADIUM`, `DBFB`, `BYPASS`, and drag the motorized volume knob.
+- [ ] **Local Lossless FLAC / WAV Reference Track Player (`#refTrackPill`)**:
+  - Drop or open a `.flac`, `.wav`, `.mp3`, `.ogg`, `.m4a`, or `.aac` file; confirm the collapsible `#refTrackPill` appears with parsed `Artist — Title`, format badge (`FLAC · 48 kHz · 24-bit`), Play/Pause, Loop toggle, live waveform scrub canvas, and `elapsed / duration` readout.
+  - Confirm track title routes onto Sony/Alpine VFD displays when SMTC is inactive.
+- [ ] **Quick 5K Snapshot (`Shift+V` / `S`) & Wet-Audio 60 FPS Video Loop Capture (`Ctrl+Shift+V`)**:
+  - Press `S` or `Shift+V` to capture a clean chrome-hidden full-DPR PNG snapshot.
+  - Press `Ctrl+Shift+V` (or click **Record Wet A/V** in the Settings drawer) to record 60 FPS canvas video muxed with live post-limiter wet DSP audio (`REC · WET DSP` timer pill + auto-stop loop selector).
 - [ ] **Interactive Pro-Q `#tcEqCanvas`** (`Shift+E` inline or `Shift+P` Pop-Out Console):
   - Toggle cleanly between `5-Band Interactive` (`eq5`) and `4-Band Mastering PEQ` (`peq4`).
   - **Drag** a band node to sweep frequency (`20 Hz–20 kHz`) and gain (`dB`).
@@ -55,7 +73,7 @@ Walk through each feature live (audio playing or synthetic showcase signal activ
   - **Double-click** a node to reset to `0 dB` / default freq & `Q` (or double-click the Limiter ceiling line to reset to `-1.5 dB`).
   - Verify the clamped **Frequency · Musical Note · dB · Q** readout pill stays inside canvas bounds during edge drags.
 - [ ] **8 Studio Showcase Scenes (`Alt+1`..`Alt+8`)**:
-  - Trigger each factory showcase slot via `Alt+1` through `Alt+8` and confirm preset, color tint, EQ overlay, Soundfield, Mastering EQ, AutoEQ, and DBFB apply together.
+  - Trigger each factory showcase slot via `Alt+1` through `Alt+8` and confirm preset, `presetMacros`, color tint, EQ overlay, Soundfield, Mastering EQ, AutoEQ, and DBFB apply together.
   - Save and restore a custom slot edit, then verify reset restores the factory slot.
 - [ ] **Bar-Quantized Setlist Director (`Off | 8 | 16 | 32` bars)**:
   - Switch interval between `Off`, `8`, `16`, and `32` bars.
@@ -87,7 +105,7 @@ Walk through each feature live (audio playing or synthetic showcase signal activ
 - [ ] Press `Shift+P` with a secondary monitor attached; confirm the Pop-Out Console (`app://local/renderer/index.html?popout=console`) opens centered on the secondary display with `darkTheme: true`, `#07090d` background, and dark Windows 11 `titleBarOverlay` (`height: 42`).
 - [ ] Cycle the studio UI theme (`L`); confirm `titleBarOverlay` colors stay synced across both the main window and the Pop-Out Console with no errors.
 - [ ] Verify smooth high-refresh rendering on the Pop-Out Console (`backgroundThrottling: false`, `setFrameRate` matched to the target display refresh rate up to `240 Hz` or `bootUncappedFps`).
-- [ ] Confirm bidirectional DSP sync (EQ drag, `A/B Dry`, Soundfield, AutoEQ) and live SMTC media updates between main and pop-out windows.
+- [ ] Confirm bidirectional DSP & macro sync (EQ drag, `presetMacros`, `A/B Dry`, Soundfield, AutoEQ) and live SMTC media updates between main and pop-out windows.
 - [ ] **Hot-plug recovery**: disconnect the secondary monitor (or change display scaling/resolution) while the Pop-Out Console is open; confirm both `popoutWin` and `win` re-clamp cleanly inside live visible work areas and never strand off-screen.
 - [ ] **Teardown hygiene**: close the Pop-Out Console via `Shift+P` or `X`, then reopen cleanly; close the main window / quit Sonora (with Close-to-Tray disabled and enabled) and verify zero lingering zombie child windows or background processes.
 

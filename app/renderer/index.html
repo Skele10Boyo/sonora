@@ -182,8 +182,26 @@
         <!-- Recording Indicator Pill -->
         <div id="recBadge" class="rec-badge hidden" role="status">
           <span class="rec-dot"></span>
+          <span class="rec-label">REC · WET DSP</span>
           <span class="mono" id="recTimer">0:00</span>
           <button id="btnStopRec" class="rec-stop">Stop</button>
+        </div>
+
+        <!-- Collapsible Local Reference Track Transport Pill -->
+        <div id="refTrackPill" class="ref-track-pill hidden" role="region" aria-label="Local Reference Track Player">
+          <button type="button" class="ref-play-btn" id="btnRefPlay" title="Play / Pause Reference Track (Space)" aria-label="Play or pause reference track">▶</button>
+          <div class="ref-track-body" id="refTrackBody">
+            <div class="ref-track-head">
+              <span class="ref-track-title" id="refTrackTitle">Reference Track</span>
+              <span class="ref-track-meta mono" id="refTrackMeta">—</span>
+            </div>
+            <div class="ref-wave-row">
+              <canvas id="refWaveCanvas" class="ref-wave-canvas" width="240" height="26" title="Click or drag waveform to seek"></canvas>
+              <span class="ref-time mono" id="refTimeReadout">0:00 / 0:00</span>
+            </div>
+          </div>
+          <button type="button" class="dsp-btn sm ref-loop-btn" id="btnRefLoop" aria-pressed="false" title="Toggle seamless loop">Loop</button>
+          <button type="button" class="icon-btn xs ref-collapse-btn" id="btnRefCollapse" title="Collapse or expand reference track player" aria-label="Collapse reference track player">▾</button>
         </div>
 
         <!-- Discreet Top-Right Spectrum Color Switcher (auto-shown on Spectrum presets) -->
@@ -378,6 +396,14 @@
                 <div class="tc-bpm-key-pill"><span>BPM·KEY</span><strong id="tcBpmKey">— · —</strong></div>
                 <button type="button" class="tc-r128-rst" id="btnResetLoudness" title="Reset Integrated LUFS, LRA &amp; True Peak">RST</button>
               </div>
+            </div>
+
+            <div id="tcPresetMacrosCard" class="tc-card tc-macros-card hidden" role="region" aria-label="Per-Preset Visual Macros">
+              <div class="tc-card-head">
+                <span class="section-title" style="margin:0" id="tcPresetMacrosTitle">Preset Macros</span>
+                <button type="button" class="ghost-btn sm" id="btnResetPresetMacros" title="Reset current preset macros to default values">Reset Macros</button>
+              </div>
+              <div id="tcPresetMacrosList" class="tc-macros-list"></div>
             </div>
           </div>
         </section>
@@ -775,7 +801,7 @@
             <div class="atlas-brand-row">
               <span class="atlas-sidebar-title">Visuals Atlas</span>
               <div class="atlas-brand-actions">
-                <span class="atlas-total-num mono" id="atlasTotalCount">41</span>
+                <span class="atlas-total-num mono" id="atlasTotalCount">48</span>
                 <button type="button" class="icon-btn sm atlas-sidebar-close-btn" id="btnCloseAtlasNav" aria-label="Close suites menu" title="Close suites menu">×</button>
               </div>
             </div>
@@ -800,9 +826,9 @@
                 <div class="atlas-title-stack">
                   <div class="atlas-title-row">
                     <h2 id="atlasViewTitle">Suite Directory</h2>
-                    <span class="atlas-count-num mono" id="galleryCountBadge">43 visuals</span>
+                    <span class="atlas-count-num mono" id="galleryCountBadge">48 visuals</span>
                   </div>
-                  <p class="atlas-suite-desc" id="atlasViewDesc">16 Cinema 3D HDR flagships, 9 precision 5K shaders, and 18 reference hardware decks.</p>
+                  <p class="atlas-suite-desc" id="atlasViewDesc">18 Cinema 3D HDR flagships, 9 precision 5K shaders, and 21 reference hardware decks.</p>
                 </div>
               </div>
               <div class="atlas-head-chrome">
@@ -819,10 +845,10 @@
               </div>
 
               <div class="pill-grid" id="engineFilterPills" title="Filter by catalog tier">
-                <button type="button" class="mini-pill active" data-tier="all" data-eng="all">All (43)</button>
-                <button type="button" class="mini-pill" data-tier="cinema3d" data-eng="webgl">3D HDR (16)</button>
+                <button type="button" class="mini-pill active" data-tier="all" data-eng="all">All (48)</button>
+                <button type="button" class="mini-pill" data-tier="cinema3d" data-eng="webgl">3D HDR (18)</button>
                 <button type="button" class="mini-pill" data-tier="webgl2" data-eng="webgl">GLSL 5K (9)</button>
-                <button type="button" class="mini-pill" data-tier="hardware" data-eng="canvas">Decks (18)</button>
+                <button type="button" class="mini-pill" data-tier="hardware" data-eng="canvas">Decks (21)</button>
               </div>
 
               <select id="presetSortSelect" class="atlas-select" aria-label="Sort visuals" title="Sort order">
@@ -915,7 +941,8 @@
     </div>
 
     <div class="drawer-capture-strip" role="region" aria-label="Capture Controls">
-      <button type="button" class="ghost-btn sm" id="btnCleanPng" title="Save clean 1-frame chrome-hidden full-DPR PNG snapshot (S)">Clean PNG (S)</button>
+      <button type="button" class="ghost-btn sm" id="btnCleanPng" title="Save clean 1-frame chrome-hidden full-DPR PNG snapshot (S / Shift+V)">Clean PNG (S)</button>
+      <button type="button" class="ghost-btn sm" id="btnWetRecord" title="Start or stop 60 fps wet-audio + video loop recording (Ctrl+Shift+V)">Record Wet A/V</button>
       <label class="capture-loop-field" for="captureLoopSelect">
         <span>Loop</span>
         <select id="captureLoopSelect" aria-label="WebM capture loop duration">
@@ -977,8 +1004,8 @@
   <div id="dropZone" class="drop-zone" aria-hidden="true">
     <div class="drop-card">
       <span class="ico lg" data-icon="folder"></span>
-      <h3>Drop audio files</h3>
-      <p>WAV, FLAC, MP3, M4A, OGG — instant playback through Sonora's 32-bit mastering rack</p>
+      <h3>Drop FLAC / WAV / MP3 to Play Through Sonora Mastering DSP</h3>
+      <p>Lossless FLAC, WAV, MP3, OGG, M4A &amp; AAC — decoded with metadata &amp; waveform scrubbing</p>
     </div>
   </div>
 
@@ -1013,7 +1040,7 @@
   </aside>
 
   <!-- Hidden File Inputs -->
-  <input type="file" id="fileInput" accept="audio/*" multiple hidden>
+  <input type="file" id="fileInput" accept=".flac,.wav,.mp3,.ogg,.m4a,.aac,audio/*" multiple hidden>
   <input type="file" id="importInput" accept="application/json" hidden>
 
   <script type="importmap">

@@ -89,6 +89,7 @@ export const DELETED_PRESET_REDIRECTS = Object.freeze({
   'opt-polar-radial-matrix': 'opt-monos-violet-surge',
   'cin3d-chladni-resonant-monolith': 'cin3d-chromesthesia-glass-harp',
   'cin3d-kymatics-acoustic-levitator': 'cin3d-chromesthesia-glass-harp',
+  'car-alpine-7909': 'car-alpine-7909-jubilee',
 });
 
 // Additional legacy alias redirects (superseded legacy ID -> upgraded flagship ID)
@@ -166,6 +167,12 @@ export const PRESET_SEARCH_ALIASES = Object.freeze({
   'hw-sony-cdp-r10': 'cdp-r10 sony cdp r10 reference transport dac dual mono optical disc sapphire vfd',
   'lab-transfer-coherence': 'transfer coherence 1/12 oct apx magnitude phase group delay bode dual channel analyzer',
   'lab-r128-radar': 'r128 radar ebu r128 bs.1770 loudness radar goniometer lissajous correlation true peak crest',
+  // Phase 9 — Masterplan 5K Flagships, Heritage Receiver, Alpine Jubilee & 64-Band Mastering RTA
+  'cin3d-skunkworks-mach-plume': 'skunk works sr-71 mach diamond afterburner supersonic prandtl meyer schlieren shockwave jet nozzle plume',
+  'cin3d-lozano-voice-array': 'lozano hemmer voice array 64 beacon searchlight atrium xenon volumetric mie haze mirror reflection',
+  'hw-sony-str-d2020': 'sony str-d2020 str d2020 vfd receiver control center digital audio video tungsten anode dbfb soundfield',
+  'car-alpine-7909-jubilee': 'alpine 7909 jubilee 30th anniversary pull-out chicklet cd tuner car audio reference scene buttons',
+  'spec-mastering-rta64': '64-band iso mastering spectrum rta frameless borderless peak-hold transient wet obsidian',
 });
 
 // Phase 0 + Phase 2 ruthless cull: 28 static/landscape/heavy/fake-3D/weak Cinema 3D scenes demoted to archive
@@ -275,6 +282,7 @@ export function classifyPhysicalScaleTier(preset) {
     || preset.id === 'cin3d-xy-vector-oscilloscope'
     || preset.id === 'cin3d-synchromy-light-organ'
     || preset.id === 'cin3d-chromesthesia-glass-harp'
+    || preset.id === 'cin3d-lozano-voice-array'
   ) {
     return 3;
   }
@@ -290,6 +298,7 @@ export function classifyPhysicalScaleTier(preset) {
     || preset.id === 'cin3d-starling-murmuration'
     || preset.id === 'cin3d-wyland-abyssal-caustics'
     || preset.id === 'cin3d-biophony-spectral-tapestry'
+    || preset.id === 'cin3d-skunkworks-mach-plume'
   ) {
     return 2;
   }
@@ -353,6 +362,8 @@ export function computePresetQualityScore(preset, tier) {
     if (preset.id === 'cin3d-wyland-abyssal-caustics') return 9.95;
     if (preset.id === 'cin3d-kurokawa-unfold-nebula') return 9.95;
     if (preset.id === 'cin3d-biophony-spectral-tapestry') return 9.95;
+    if (preset.id === 'cin3d-skunkworks-mach-plume') return 9.95;
+    if (preset.id === 'cin3d-lozano-voice-array') return 9.95;
     if (preset.id === 'cin3d-chromesthesia-glass-harp') return 9.9;
     if (preset.id === 'cin3d-caldera-infrasound') return 9.8;
     if (preset.id === 'cin3d-neon-rain') return 9.8;
@@ -401,7 +412,13 @@ export function computePresetQualityScore(preset, tier) {
     return 8.5;
   }
   if (tier === TIER_HARDWARE) {
-    if (preset.id === 'hw-sony-sdp-ep9es' || preset.id === 'hw-sony-cdp-r10') return 9.3;
+    if (
+      preset.id === 'hw-sony-sdp-ep9es'
+      || preset.id === 'hw-sony-cdp-r10'
+      || preset.id === 'hw-sony-str-d2020'
+      || preset.id === 'car-alpine-7909-jubilee'
+      || preset.id === 'spec-mastering-rta64'
+    ) return 9.3;
     if (preset.id === 'lab-transfer-coherence' || preset.id === 'lab-r128-radar') return 9.2;
     const cat = preset.category || '';
     if (cat === 'Flagship Hi-Fi Decks' || cat === 'Hardware Decks') return 9.2;
@@ -627,6 +644,8 @@ export function buildTierAuditReport(allPresets = []) {
     'cin3d-vector-highway': { name: 'Horizon Highway', qualityScore: 9.9 },
   };
   const completedUpgrades = [
+    { batch: 'Phase 9 (Masterplan 5K Flagships)', queueSlot: 1, legacyId: null, cinema3dId: 'cin3d-skunkworks-mach-plume', status: 'completed' },
+    { batch: 'Phase 9 (Masterplan 5K Flagships)', queueSlot: 2, legacyId: null, cinema3dId: 'cin3d-lozano-voice-array', status: 'completed' },
     { batch: 'Phase 8 (Signature 5K Environments)', queueSlot: 1, legacyId: null, cinema3dId: 'cin3d-hokusai-woodblock-crest', status: 'completed' },
     { batch: 'Phase 8 (Signature 5K Environments)', queueSlot: 2, legacyId: null, cinema3dId: 'cin3d-wyland-abyssal-caustics', status: 'completed' },
     { batch: 'Phase 8 (Signature 5K Environments)', queueSlot: 3, legacyId: null, cinema3dId: 'cin3d-kurokawa-unfold-nebula', status: 'completed' },

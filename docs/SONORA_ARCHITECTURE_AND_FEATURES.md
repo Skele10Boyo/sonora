@@ -2,13 +2,14 @@
 
 Sonora (`v8.4.0`) is a **5K kinetic audiovisual instrument, real-time 32-bit WebAudio mastering/DSP workstation, and photorealistic hardware deck simulator** packaged as both an Electron desktop studio (`app/`) and a clean, uncompressed native inline standalone build (`sonora-standalone.html`, zero archive chunks, zero byte-size caps, zero FOUC).
 
-- **Catalog Baseline:** `43` active studio presets (`16 cinema3d`, `9 webgl2`, `18 hardware`, `0` archive). Permanently enforces the 28-rule + All-Nixie hard purge while protecting **`TEKTRONIX RSA5126B` (`spec-rtsa-dpx`)**.
+- **Catalog Baseline:** `48` active studio presets (`18 cinema3d`, `9 webgl2`, `21 hardware`, `0` archive), synced dynamically with `docs/UPGRADE_QUEUE.json` via `buildTierAuditReport()`.
 - **Default Boot Hero:** `cin3d-kinetic-curl-accelerator` (*Kinetic Curl Particle Accelerator*, `524,288` GPU ping-pong curl-turbulence particles in `reference-unleashed`).
 - **Execution Profiles:** **`reference-unleashed`** (default on all physical desktop GPUs: `FrameTimeGovernor` locked off `mode: 'unleashed'`, native DPR up to `2.5` at 5K+, `4x MSAA`, `5`-mip bloom, `64.0` HDR ceiling, `512×1024`/`2048`-dye `24`-Jacobi CFD, `2560×1440–3840×1440` planar reflections) vs **`ci-software`** (auto-selected only on `SwiftShader`/`llvmpipe`/`Software` or `?profile=ci-software`).
 - **Render Engines:**
-  1. **`cinema3d`** — Three.js `0.188.0` WebGL2 HDR (`RGBA16F`, `4x MSAA`) post-processing pipeline with `UnrealBloomPass` (`5`-mip) and `CINEMA_OPTICAL_FINISH_SHADER` (`NaN`/`Inf` sanitizer clamped to `[0.0, 64.0]` + C1 ACES highlight rolloff + filmic dithering + Color Tray tint). Stationary Studio Camera Lock enforced across all `16` active scenes.
-  2. **`webgl2`** — Custom GLSL fragment shader engine (`SonoraWebGLEngine`) with `OES_standard_derivatives` Euclidean AA (`aaLineDeriv()`), zero bare `fwidth()`, 4x rotated-grid supersampling (`RGSS`), and `9` active 5K shaders (Custom Shader Studio purged).
-  3. **`hardware`** — `18` cached photorealistic 2D Canvas hardware decks & lab instruments (`DeckPlateCache`, LRU `maxEntries = 48`, full physical DPR up to `4.0`, pre-baked glow sprites, Sony VFD hexagonal anode micro-mesh & glowing tungsten cathode filaments) including the rebuilt `512×256` DPX persistence **`TEKTRONIX RSA5126B` (`spec-rtsa-dpx`)**, `HeritageDspDecks` (`SDP-EP9ES`, `CDP-R10`), and `LabR128Suite` (`1/12-Oct Transfer & Coherence Lab`, `EBU R128 Loudness Radar & Goniometer`).
+  1. **`cinema3d`** — Three.js `0.188.0` WebGL2 HDR (`RGBA16F`, `4x MSAA`) post-processing pipeline with `UnrealBloomPass` (`5`-mip) and `CINEMA_OPTICAL_FINISH_SHADER` (`NaN`/`Inf` sanitizer clamped to `[0.0, 64.0]` + C1 ACES highlight rolloff + filmic dithering + Color Tray tint). Stationary Studio Camera Lock enforced across all `18` active scenes, including Phase 9 flagships **`cin3d-skunkworks-mach-plume`** (SR-71 aft nacelle + Prandtl-Meyer Mach shock diamonds + Schlieren heat shimmer) and **`cin3d-lozano-voice-array`** (64-beacon xenon voice searchlight atrium over a `2560×1440` wet-obsidian mirror floor), plus nocturnal *Bero-Ai* Prussian-blue default (`printEdition = 0.15`) on **`cin3d-hokusai-woodblock-crest`**.
+  2. **`webgl2`** — Custom GLSL fragment shader engine (`SonoraWebGLEngine`) with `OES_standard_derivatives` Euclidean AA (`aaLineDeriv()`), zero bare `fwidth()`, 4x rotated-grid supersampling (`RGSS`), and `9` active 5K shaders.
+  3. **`hardware`** — `21` cached photorealistic 2D Canvas hardware decks, analyzers & lab instruments (`DeckPlateCache`, LRU `maxEntries = 48`, full physical DPR up to `4.0`, pre-baked glow sprites, Sony VFD hexagonal anode micro-mesh & glowing tungsten cathode filaments) including **`hw-sony-str-d2020`** (*Sony STR-D2020 VFD Control Center*), **`car-alpine-7909-jubilee`** (*Alpine 7909 30th Anniversary Reference* with 6 turquoise-emerald Chicklet buttons triggering Studio Scenes `1–6`), **`spec-mastering-rta64`** (*Frameless 64-Band ISO Mastering Spectrum & Peak-Hold RTA* with dynamic Color Tray tinting), **`TEKTRONIX RSA5126B` (`spec-rtsa-dpx`)**, `HeritageDspDecks` (`SDP-EP9ES`, `CDP-R10`, `STR-D2020`), and `LabR128Suite` (`1/12-Oct Transfer & Coherence Lab`, `EBU R128 Loudness Radar & Goniometer`).
+- **Masterplan Studio Subsystems:** Per-Preset Macro Engine (`app/renderer/preset-macros.js` + `#tcPresetMacrosCard` + MIDI `Macro 1–4` + Studio Scenes persistence), Local Reference Track Player (`app/renderer/reference-track-player.js` + collapsible `#refTrackPill` supporting FLAC/WAV/MP3/OGG/M4A/AAC metadata & waveform scrubbing), and Wet-Audio 60 FPS Video Loop Recorder (`app/renderer/wet-capture-recorder.js` + switchable post-limiter wet tap on `InlineDspEngine`).
 
 ---
 
@@ -24,7 +25,7 @@ flowchart LR
   CI -->|"Kernel WaveRT Loopback\n(48 kHz)"| CO["CABLE Output\n(Raw Capture Endpoint)"]
   CO -->|"getUserMedia (echoCancel=false,\nnoiseSuppr=false, autoGain=false)"| DSP["Sonora InlineDspEngine\n48 kHz True-Stereo WebAudio"]
   DSP -->|"Hard Feedback-Loop Interlock\n(selectSafePhysicalOutputSink)"| SINK["ctx.setSinkId(Physical Device)\nSpeakers / USB DAC"]
-  DSP -.->|"Pre / Post Tap Bus\n(sonora.analyserTapPos)"| VIZ["68 Active Visuals\nCinema3D · WebGL2 · 2D Decks"]
+  DSP -.->|"Pre / Post Tap Bus\n(sonora.analyserTapPos)"| VIZ["48 Active Visuals\nCinema3D · WebGL2 · 2D Decks"]
   MAIN["Electron app/main.js\n(before-quit / window-all-closed /\nSIGINT / SIGTERM / recover)"] -.->|"dsp-bridge-state.json\nAuto-Restore"| SRC
 ```
 
@@ -121,7 +122,10 @@ Surviving photoreal Sony ES & Car Audio decks expose clickable, zero-GC faceplat
 | `hw-str-av850` | **Sony STR-AV850 VFD Receiver** | `app/renderer/sony-decks.js` | 3×4 Soundfield & DSP matrix (`HALL`, `OPERA`, `CHURCH`, `JAZZ`, `STADIUM`, `STUDIO`, `LIVE`, `DIRECT`, `DBFB`, `AIR HX`, `BYPASS`, `MODE`) |
 | `hw-tc-k950` / `hw-mds-jb940` | **TC-K950ES / MDS-JB940** | `app/renderer/sony-decks.js` | `DBFB`, `AIR HX`, `HALL`, `OPERA`, `JAZZ`, `STUDIO`, `BYPASS` |
 | `car-sony-xe744` / `car-sony-mobile-es` | **Sony XE-744 / XAV-9500ES** | `app/renderer/car-audio-decks.js` | `HALL`, `OPERA`, `CHURCH`, `JAZZ`, `STADIUM`, `STUDIO`, `DBFB`, `BYPASS`, live EQ & volume controls |
-| `car-nakamichi-cd700` / `car-pioneer-p99rs` | **Nakamichi CD-700II / Pioneer DEX-P99RS** | `app/renderer/car-audio-decks.js` | `DBFB`, `HALL`, `OPERA`, `JAZZ`, `STUDIO`, `BYPASS`, bi-directional EQ |
+| `car-nakamichi-cd700` / `car-pioneer-p99rs` | **Nakamichi CD-700II / Pioneer DEX-P99RS** | `app/renderer/car-audio-decks.js` | `DBFB`, `HALL`, `OPERA`, `JAZZ`, `STADIUM`, `STUDIO`, `BYPASS`, bi-directional EQ |
+| `hw-sony-str-d2020` | **Sony STR-D2020 VFD Control Center** | `app/renderer/heritage-dsp-decks.js` | `HALL`, `JAZZ`, `STADIUM`, `SURROUND`, `DBFB`, `AIR HX`, `CAL EQ`, `A/B DRY`, `BYPASS`, motorized `MASTER VOLUME` knob |
+| `car-alpine-7909-jubilee` | **Alpine 7909 30th Anniversary Reference** | `app/renderer/car-audio-decks.js` | Chicklets `1–6` (`recallStudioScene` `0–5`), `B.BOOST`, `HALL`, `JAZZ`, `BYPASS/DIRECT`, `PLAY`, `DIM`, rotary volume |
+| `spec-mastering-rta64` | **64-Band ISO Mastering Spectrum & RTA** | `app/renderer/lab-spectrometer-suite.js` | Frameless full-viewport 1/6-oct analyzer, gravity peak-hold caps, transient crests, wet-obsidian reflection tinted by Color Tray accent |
 | `spec-rtsa-dpx` | **TEKTRONIX RSA5126B (Protected)** | `app/renderer/lab-spectrometer-suite.js` | `512×256` Real-Time DPX Digital Phosphor persistence matrix + `512×180` scrolling spectrogram waterfall + Max-Hold/Avg |
 
 ---
@@ -192,7 +196,8 @@ All keyboard bindings are centralized in `app/renderer/shortcut-registry.js` (`K
 | `Shift+G` | Toggle Live FPS / GPU Monitor micro-pill (`4 Hz`, zero-GC) | Global |
 | `Shift+P` | Detach or re-dock Mastering & Soundfield Control Deck for secondary monitor | Global |
 | `S` | Save clean 1-frame chrome-hidden full-DPR PNG snapshot | Global |
-| `Shift+V` | Start / stop 60 fps WebM loop capture (continuous, 4s, or 8s) | Global |
+| `Shift+V` | Save a quick borderless full-DPR 5K PNG snapshot | Global |
+| `Ctrl+Shift+V` | Start / stop 60 fps wet-audio + video loop capture (continuous, 4s, or 8s) | Global |
 | `Alt+Click` | Pin frequency/dB reference crosshair (pointer modifier) | Stage |
 
 ---
@@ -246,7 +251,7 @@ Every persisted browser storage key is centralized in `app/renderer/storage-keys
 | `sonora.liveProcessTab` | `app.js` | `true` | Live DSP tab routing preference |
 | `sonora.loupe` | `app.js` | `true` | Interactive hover frequency/dB loupe crosshair |
 | `sonora.lufsMode` | `app.js` | `'S'` | Loudness meter window mode (`M` / `S` / `I`) |
-| `sonora.midiMap` | `app.js` | `null` | Persisted Web MIDI CC learn bindings (`30` targets) |
+| `sonora.midiMap` | `app.js` | `null` | Persisted Web MIDI CC learn bindings (`34` targets incl. `macro1..macro4` on `CC 46–49`) |
 | `sonora.monitor` | `app.js` | `'stereo'` | Stereo monitoring mode (`stereo`, `mid`, `side`, `mono`) |
 | `sonora.outputSinkId` | `app.js` | `''` | Selected physical WebAudio `setSinkId` output device ID |
 | `sonora.overrides` | `app.js` | `{}` | Per-preset user visual/gradient/color overrides |
@@ -254,6 +259,7 @@ Every persisted browser storage key is centralized in `app/renderer/storage-keys
 | `sonora.peakCallouts` | `app.js` | `true` | Peak frequency readout badges on spectrum overlay |
 | `sonora.perfHud` | `app.js` | `false` | Detailed FPS/GPU/draw-call HUD (`P`) visibility |
 | `sonora.preset` | `app.js` | `'cin3d-kinetic-curl-accelerator'` | Active preset ID (legacy key migrated to `sonora.studioState.v2`) |
+| `sonora.presetMacros` | `app.js` / `preset-macros.js` | `{}` | Persisted per-preset visual macro values across macro-enabled 3D scenes & Studio Scenes |
 | `sonora.proqMs` | `app.js` | `false` | Mid/Side dual-trace overlay toggle |
 | `sonora.proqNorm` | `app.js` | `false` | Normalized spectrum display toggle |
 | `sonora.recents` | `app.js` | `[]` | Recently launched preset IDs |
@@ -276,7 +282,7 @@ Every persisted browser storage key is centralized in `app/renderer/storage-keys
 | `sonora.stageExp` | `app.js` | `1.0` | Stage HDR exposure multiplier (`0.4..2.0`) |
 | `sonora.setlistDirectorBars` | `app.js` | `off` | Bar-Quantized Setlist Director interval (`off`, `8`, `16`, `32` bars) |
 | `sonora.stereoWidth` | `app.js` | `1.0` | M/S stereo width multiplier (`0.0..1.8`) |
-| `sonora.studioScenesBank` | `app.js` | `STUDIO_FACTORY_SCENES` | Persisted 8-slot Studio Showcase Scenes bank (`Alt+1–8`) |
+| `sonora.studioScenesBank` | `app.js` | `STUDIO_FACTORY_SCENES` | Persisted 8-slot Studio Showcase Scenes bank (`Alt+1–8`, incl. `presetMacros`) |
 | `sonora.studioState.v2` | `app.js` | `STUDIO_STATE_DEFAULTS` | Versioned v2 studio state blob (`presetId`, `colorTintHex`, `colorTintStrength`, `eqMode`, `exposure`, `bloom`) |
 | `sonora.surfPitch` | `app.js` | `false` | Pitch-tracking dynamic EQ band surfing toggle |
 | `sonora.tapeDrive` | `app.js` | `0` | Analog tape saturation drive |
@@ -297,7 +303,8 @@ Every persisted browser storage key is centralized in `app/renderer/storage-keys
   - `scripts/windows-installer.test.mjs` — `.gitattributes`, CRLF enforcement across `.bat`/`.cmd`/`.ps1`, `cmd.exe` batch parsing safety, live French EV Authenticode regex validation, `win-audio-router.ps1` x64 `PropVariant` (`Size = 24`) / `PropVariantClear` / `recover` / endpoint matching, `app/desktop/main.cjs` & `app/desktop/windows-audio-endpoints.cjs` speaker auto-restore hooks, and orphaned bloat purge assertions.
   - `scripts/desktop-packaging.test.mjs` — repo-wide `.bat` purge & strict `Build-Sonora-Installer.cmd`/`Install-Audio-Driver.cmd` CRLF/browser-free hygiene, binary 7-resolution `build/icon.ico` validation (`256px` RGBA PNG + `16..128px` 32-bit DIBs), Electron security/GPU/tray/`--restore-audio` flags, `windows-audio-endpoints.cjs` sentinel & injection-guard unit tests, `validateWindowBounds`, `electron-builder.yml`, `build/installer.nsh`, `.gitignore`, and `.github/workflows/windows-desktop.yml`.
   - `scripts/inline-dsp-audio.test.mjs` — Offline `48 kHz` / `96 kHz` `InlineDspEngine` + `MasteringDspKernel` Dirac impulse reverb (`Hall` vs `Bypass`, 6 active non-bypass IRs incl. `opera` + `live`/`plate -> studio` aliases), 10-band ISO + 4-band parametric + 5-band EQ & DBFB response, M/S width, `-0.2 dBFS` `1.5ms` true-peak lookahead brickwall limiter (`<= 0.978`), delay-matched unity `A/B Dry` bypass, and hard feedback-loop output-sink interlock.
-  - `scripts/phase8-showcase.test.mjs` (43-preset/0-archive catalog, 16-scene camera lock, 120 Hz continuity, zero-copper ferrofluid, dual-FFT transfer, EQ canvas, Studio Scenes) and `scripts/feature-registry.test.mjs` — `KEYBOARD_SHORTCUT_REGISTRY` uniqueness/collisions, 1:1 doc coverage of all shortcuts & `SONORA_STORAGE_KEYS`, zero raw `localStorage` literals, zero ghost static DOM IDs, zero orphaned `app/renderer/*.js` modules, 28-rule + All-Nixie hard purge + `DELETED_PRESET_REDIRECTS`, `TEKTRONIX RSA5126B` (`512×256` DPX) protection, `48`-slot `DeckPlateCache`, and Stationary Camera Lock.
+  - `scripts/phase9-masterplan.test.mjs` — Evergreen contract & debloat checks, Per-Preset Macro Engine bounds/MIDI/Studio Scenes round-trip, pure Mach-diamond & Lozano beam evaluator monotonicity, lossless FLAC/ID3v2/WAV/Ogg metadata + PCM decoder + `ReferenceTrackPlayer` + `InlineDspEngine` switchable wet tap + `WetCaptureRecorder`, and all 5 new Phase 9 presets (`cin3d-skunkworks-mach-plume`, `cin3d-lozano-voice-array`, `hw-sony-str-d2020`, `car-alpine-7909-jubilee`, `spec-mastering-rta64`).
+  - `scripts/phase8-showcase.test.mjs` (dynamic active catalog, camera lock, 120 Hz continuity, zero-copper ferrofluid, dual-FFT transfer, EQ canvas, Studio Scenes) and `scripts/feature-registry.test.mjs` — `KEYBOARD_SHORTCUT_REGISTRY` uniqueness/collisions, 1:1 doc coverage of all shortcuts & `SONORA_STORAGE_KEYS`, zero raw `localStorage` literals, zero ghost static DOM IDs, zero orphaned `app/renderer/*.js` modules, `DELETED_PRESET_REDIRECTS`, `TEKTRONIX RSA5126B` (`512×256` DPX), `48`-slot `DeckPlateCache`, and Stationary Camera Lock.
 - **Full Suite:** `npm test` (`node --test scripts/*.test.mjs`) and `node scripts/verify-visuals.mjs`.
 
 ---

@@ -625,7 +625,7 @@ export function buildEditorialChapters(indexedItems, lensId = 'studio', query = 
       chapters.push({
         id: 'Cinema 3D Flagships',
         title: 'Cinema 3D Flagships',
-        desc: '16 Three.js WebGL2 HDR kinetic instruments, 4 signature 5K environments, optical caustics & Sony direct-drive turntable.',
+        desc: '18 Three.js WebGL2 HDR kinetic instruments, signature 5K environments, Mach-diamond plume, 64-beacon voice atrium & Sony turntable.',
         accent: '#ff6a2b',
         tier: TIER_CINEMA3D,
         items: cinemaItems,
@@ -674,7 +674,7 @@ export function buildEditorialChapters(indexedItems, lensId = 'studio', query = 
     const topHardware = indexedItems
       .filter((m) => m.tier === TIER_HARDWARE)
       .sort((a, b) => b.qualityScore - a.qualityScore)
-      .slice(0, 18);
+      .slice(0, 24);
     if (topHardware.length > 0) {
       chapters.push({
         id: 'Reference Hardware Decks',

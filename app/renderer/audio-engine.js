@@ -23,6 +23,11 @@ import {
   MASTERING_WORKLET_SOURCE,
   createMasteringWorkletBlobUrl,
 } from './inline-dsp-engine.js';
+import {
+  ReferenceTrackPlayer,
+  parseAudioFileMetadata,
+  isSupportedAudioFile,
+} from './reference-track-player.js';
 
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 
@@ -657,6 +662,7 @@ export class SonoraAudioEngine {
     this.inlineDsp.preBypassTap = this.dryBypassGain;
     this.inlineDsp.limiterShaper = this.limiterShaper;
     this.inlineDsp.output = this.tapBus;
+    this.inlineDsp?.attachPostLimiterTapSource?.(this.tapBus);
 
     // Selectable Pre/Post analyser tap bus (speakers & recorder always tap post-DSP tapBus)
     this.tapBus.connect(this.tapPostGain);
@@ -767,6 +773,38 @@ export class SonoraAudioEngine {
     this.audioElNode = null;
     this.loopMode = 'all';
     this.playbackRate = 1.0;
+
+    // Reference track lossless decoder/player + metadata state
+    this.trackMeta = null;
+    this.label = '';
+    this._refModeActive = false;
+    this._refStateScratch = {
+      loaded: false,
+      playing: false,
+      loop: false,
+      currentTime: 0,
+      duration: 0,
+      progress: 0,
+      title: '',
+      artist: '',
+      album: '',
+      displayTitle: '',
+      format: '',
+      sampleRate: 0,
+      bitDepth: 0,
+      channels: 0,
+      waveformPeaks: null,
+    };
+    this.referencePlayer = new ReferenceTrackPlayer({
+      audioCtx: this.ctx,
+      destinationNode: this.inputGain,
+      onStateChange: () => {
+        if (this._refModeActive && this.kind === 'file') {
+          this._syncReferenceTrackMeta();
+        }
+        this.onChange?.();
+      },
+    });
 
     // Studio Synth & Live Stream Pause state
     this.synthMode = 'nocturne';
@@ -1113,6 +1151,8 @@ export class SonoraAudioEngine {
     if (this._suspendPromise) {
       await this._suspendPromise;
     }
+    this.inlineDsp?.attachPostLimiterTapSource?.(this.tapBus);
+    this.referencePlayer?.setDestination?.(this.ctx, this.inputGain);
     if (this.ctx.state !== 'running') {
       await this.ctx.resume();
     }
@@ -1134,10 +1174,17 @@ export class SonoraAudioEngine {
     this.recordTapOn = on;
     if (on) {
       this.tapBus.connect(this.recordDest);
+      this.inlineDsp?.attachPostLimiterTapSource?.(this.tapBus);
+      this.inlineDsp?.setWetCaptureTapEnabled?.(true);
       this.ensureContext().catch(() => {});
     } else {
       try { this.tapBus.disconnect(this.recordDest); } catch {}
+      this.inlineDsp?.setWetCaptureTapEnabled?.(false);
     }
+  }
+
+  getWetCaptureStream() {
+    return this.inlineDsp?.getWetCaptureStream?.() || this.recordDest?.stream || null;
   }
 
   /**
@@ -2100,8 +2147,11 @@ export class SonoraAudioEngine {
 
   /* -------- Seamless A-B Track Loop -------- */
   toggleABLoop() {
-    if (this.kind !== 'file' || !this.audioEl) return 'off';
-    const cur = this.audioEl.currentTime || 0;
+    if (this.kind !== 'file') return 'off';
+    const cur = this._refModeActive && this.referencePlayer?.loaded
+      ? this.referencePlayer.getCurrentTime()
+      : (this.audioEl ? (this.audioEl.currentTime || 0) : null);
+    if (cur === null) return 'off';
     if (this.abPointA === null) {
       this.abPointA = cur;
       this.abPointB = null;
@@ -2345,6 +2395,12 @@ export class SonoraAudioEngine {
     if (this.audioEl) {
       this.audioEl.pause();
     }
+    if (this.referencePlayer?.playing || this._refModeActive) {
+      this.referencePlayer?.stop?.();
+    }
+    this._refModeActive = false;
+    this.trackMeta = null;
+    this.label = '';
     if (this.dspBridgeActive) {
       this.dspBridgeActive = false;
       window.desktop?.stopDspBridge?.().catch(() => {});
@@ -2698,18 +2754,207 @@ export class SonoraAudioEngine {
   }
 
   /* ---------------- Local Files & Playlist Queue ---------------- */
+  _syncReferenceTrackMeta() {
+    if (!this.referencePlayer) return null;
+    const st = this.referencePlayer.getState(this._refStateScratch);
+    this.trackMeta = {
+      title: st.title,
+      artist: st.artist,
+      album: st.album,
+      displayTitle: st.displayTitle,
+      format: st.format,
+      sampleRate: st.sampleRate,
+      bitDepth: st.bitDepth,
+      channels: st.channels,
+    };
+    if (st.displayTitle) {
+      this.label = st.displayTitle;
+      this.subLabel = st.displayTitle;
+    }
+    return st;
+  }
+
+  _enrichQueueItemMetadataAsync(item, file) {
+    if (!item || !file || typeof file.slice !== 'function' || typeof isSupportedAudioFile !== 'function') return;
+    if (!isSupportedAudioFile(file)) return;
+    const headLen = Math.min(Number(file.size) || 262144, 262144);
+    const headBlob = file.slice(0, headLen);
+    if (!headBlob || typeof headBlob.arrayBuffer !== 'function') return;
+    headBlob.arrayBuffer()
+      .then(async (buf) => {
+        let meta = parseAudioFileMetadata(buf, file.name || item.fileName || '');
+        if ((!meta.title || !meta.artist) && Number(file.size) > headLen) {
+          try {
+            const tailBlob = file.slice(file.size - 128, file.size);
+            if (tailBlob && typeof tailBlob.arrayBuffer === 'function') {
+              const tailBuf = await tailBlob.arrayBuffer();
+              const tailMeta = parseAudioFileMetadata(tailBuf, file.name || item.fileName || '');
+              if (!meta.title && tailMeta.title) meta.title = tailMeta.title;
+              if (!meta.artist && tailMeta.artist) meta.artist = tailMeta.artist;
+              if (!meta.album && tailMeta.album) meta.album = tailMeta.album;
+              meta.displayTitle = (meta.artist && meta.title)
+                ? `${meta.artist} — ${meta.title}`
+                : (meta.title || meta.artist || meta.displayTitle);
+            }
+          } catch {}
+        }
+        item.title = meta.title;
+        item.artist = meta.artist;
+        item.album = meta.album;
+        item.displayTitle = meta.displayTitle;
+        item.format = meta.format;
+        item.sampleRate = meta.sampleRate;
+        item.bitDepth = meta.bitDepth;
+        item.channels = meta.channels;
+        if (meta.displayTitle) item.name = meta.displayTitle;
+        const activeIdx = this.queue.indexOf(item);
+        if (!this._refModeActive && this.kind === 'file' && activeIdx >= 0 && activeIdx === this.queueIndex) {
+          this.trackMeta = meta;
+          this.label = item.displayTitle || item.name;
+          this.subLabel = this.label;
+        }
+        this.onChange?.();
+      })
+      .catch(() => {});
+  }
+
+  async loadReferenceTrack(fileOrBuffer, opts = {}) {
+    await this.ensureContext();
+    this._stopSynth();
+    this.clearABLoop();
+    this._cleanupLiveStream();
+    if (this.audioEl) {
+      try { this.audioEl.pause(); } catch {}
+    }
+    if (this.activeNode && this.activeNode !== this.audioElNode) {
+      try { this.activeNode.disconnect(); } catch {}
+      this.activeNode = null;
+    }
+
+    this.referencePlayer.setDestination(this.ctx, this.inputGain);
+    this._setSpeakerOutput(true);
+    const autoPlay = opts.autoPlay !== false;
+    if (opts.loop !== undefined) this.referencePlayer.setLoop(opts.loop);
+    if (opts.playbackRate !== undefined) this.referencePlayer.setPlaybackRate(opts.playbackRate);
+
+    let state;
+    if (fileOrBuffer && typeof fileOrBuffer.arrayBuffer === 'function') {
+      state = await this.referencePlayer.loadFile(fileOrBuffer, {
+        fileName: opts.fileName || fileOrBuffer.name || '',
+        mimeType: opts.mimeType || fileOrBuffer.type || '',
+        autoPlay,
+      });
+    } else if (fileOrBuffer instanceof ArrayBuffer || ArrayBuffer.isView(fileOrBuffer)) {
+      state = await this.referencePlayer.loadArrayBuffer(fileOrBuffer, {
+        fileName: opts.fileName || '',
+        mimeType: opts.mimeType || '',
+        autoPlay,
+      });
+    } else {
+      throw new Error('loadReferenceTrack expects a File, Blob, ArrayBuffer, or TypedArray.');
+    }
+
+    this._refModeActive = true;
+    this.kind = 'file';
+    this._syncReferenceTrackMeta();
+    if (!this.subLabel && opts.fileName) {
+      const fb = parseAudioFileMetadata(null, opts.fileName);
+      this.label = fb.displayTitle;
+      this.subLabel = fb.displayTitle;
+    }
+    this.onChange?.();
+    this.onToast(this.subLabel || 'Reference Track Loaded');
+    return {
+      ...state,
+      metadata: this.trackMeta,
+    };
+  }
+
+  getReferenceTrackTitle() {
+    if (this._refModeActive && this.referencePlayer?.loaded) {
+      return this.referencePlayer.metadata.displayTitle || this.trackMeta?.displayTitle || this.subLabel || '';
+    }
+    if (this.trackMeta?.displayTitle) return this.trackMeta.displayTitle;
+    if (this.kind === 'file' && this.queueIndex >= 0 && this.queue[this.queueIndex]) {
+      const item = this.queue[this.queueIndex];
+      return item.displayTitle || item.name || this.subLabel || '';
+    }
+    return this.subLabel || '';
+  }
+
+  getReferenceTrackState(outObj = null) {
+    if (this._refModeActive && this.referencePlayer) {
+      return this.referencePlayer.getState(outObj);
+    }
+    const target = outObj || {
+      loaded: false,
+      playing: false,
+      loop: false,
+      currentTime: 0,
+      duration: 0,
+      progress: 0,
+      title: '',
+      artist: '',
+      album: '',
+      displayTitle: '',
+      format: '',
+      sampleRate: 0,
+      bitDepth: 0,
+      channels: 0,
+      waveformPeaks: null,
+    };
+    const item = (this.kind === 'file' && this.queueIndex >= 0) ? this.queue[this.queueIndex] : null;
+    const meta = this.trackMeta || item;
+    const dur = (this.audioEl && Number.isFinite(this.audioEl.duration) && this.audioEl.duration > 0)
+      ? this.audioEl.duration
+      : 0;
+    const cur = (this.audioEl && Number.isFinite(this.audioEl.currentTime) && this.audioEl.currentTime >= 0)
+      ? Math.min(dur > 0 ? dur : this.audioEl.currentTime, this.audioEl.currentTime)
+      : 0;
+    target.loaded = Boolean(item && this.kind === 'file');
+    target.playing = this.kind === 'file' && Boolean(this.audioEl && !this.audioEl.paused && !this.audioEl.ended);
+    target.loop = this.loopMode === 'one';
+    target.currentTime = cur;
+    target.duration = dur;
+    target.progress = dur > 0 ? Math.max(0, Math.min(1, cur / dur)) : 0;
+    target.title = meta?.title || '';
+    target.artist = meta?.artist || '';
+    target.album = meta?.album || '';
+    target.displayTitle = meta?.displayTitle || item?.name || this.subLabel || '';
+    target.format = meta?.format || '';
+    target.sampleRate = meta?.sampleRate || 0;
+    target.bitDepth = meta?.bitDepth || 0;
+    target.channels = meta?.channels || 0;
+    target.waveformPeaks = null;
+    return target;
+  }
+
   addFiles(fileList, autoPlay = true) {
     const added = [];
+    const hasObjectUrl = typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function';
     for (const file of Array.from(fileList || [])) {
       if (!file) continue;
+      const initialMeta = parseAudioFileMetadata(null, file.name || '');
+      const fallbackName = String(file.name || '').replace(/\.[^.]+$/, '');
+      const displayName = initialMeta.displayTitle || fallbackName;
       const item = {
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        name: file.name.replace(/\.[^.]+$/, ''),
-        fileName: file.name,
-        url: URL.createObjectURL(file),
+        name: displayName,
+        fileName: file.name || '',
+        url: hasObjectUrl ? URL.createObjectURL(file) : '',
+        file,
+        title: initialMeta.title,
+        artist: initialMeta.artist,
+        album: initialMeta.album,
+        displayTitle: displayName,
+        format: initialMeta.format,
+        sampleRate: initialMeta.sampleRate,
+        bitDepth: initialMeta.bitDepth,
+        channels: initialMeta.channels,
       };
       this.queue.push(item);
       added.push(item);
+      this._enrichQueueItemMetadataAsync(item, file);
     }
     if (!added.length) return;
     if (autoPlay && (this.kind !== 'file' || this.queueIndex < 0)) {
@@ -2723,7 +2968,9 @@ export class SonoraAudioEngine {
   removeQueueItem(index) {
     if (index < 0 || index >= this.queue.length) return;
     const [removed] = this.queue.splice(index, 1);
-    if (removed?.url) URL.revokeObjectURL(removed.url);
+    if (removed?.url && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+      URL.revokeObjectURL(removed.url);
+    }
     if (index === this.queueIndex) {
       if (this.queue.length) {
         this.playQueueIndex(Math.min(index, this.queue.length - 1));
@@ -2743,6 +2990,10 @@ export class SonoraAudioEngine {
     this.clearABLoop();
     const item = this.queue[index];
     this.queueIndex = index;
+    if (this._refModeActive) {
+      this.referencePlayer?.stop?.();
+      this._refModeActive = false;
+    }
 
     if (this.kind !== 'file') {
       this._stopSynth();
@@ -2780,9 +3031,20 @@ export class SonoraAudioEngine {
     await this.audioEl.play().catch(() => {});
 
     this.kind = 'file';
-    this.subLabel = item.name;
+    this.trackMeta = {
+      title: item.title || '',
+      artist: item.artist || '',
+      album: item.album || '',
+      displayTitle: item.displayTitle || item.name,
+      format: item.format || '',
+      sampleRate: item.sampleRate || 0,
+      bitDepth: item.bitDepth || 0,
+      channels: item.channels || 0,
+    };
+    this.label = item.displayTitle || item.name;
+    this.subLabel = this.label;
     this.onChange();
-    this.onToast(item.name);
+    this.onToast(this.subLabel);
   }
 
   nextTrack() {
@@ -2802,10 +3064,26 @@ export class SonoraAudioEngine {
   setPlaybackRate(rate) {
     this.playbackRate = rate;
     if (this.audioEl) this.audioEl.playbackRate = rate;
+    this.referencePlayer?.setPlaybackRate?.(rate);
     this.onChange();
   }
 
   togglePlayPause() {
+    if (this.kind === 'file' && this._refModeActive && this.referencePlayer?.loaded) {
+      const wasPlaying = this.referencePlayer.playing;
+      if (!wasPlaying) {
+        this.ensureContext()
+          .then(() => {
+            this.referencePlayer.play();
+            this.onChange();
+          })
+          .catch(() => this.onChange());
+      } else {
+        this.referencePlayer.pause();
+        this.onChange();
+      }
+      return true;
+    }
     if (this.kind === 'file' && this.audioEl) {
       if (this.audioEl.paused || this.audioEl.ended) {
         if (this.audioEl.ended) this.audioEl.currentTime = 0;
@@ -2846,6 +3124,9 @@ export class SonoraAudioEngine {
   }
 
   isPlaying() {
+    if (this.kind === 'file' && this._refModeActive && this.referencePlayer) {
+      return Boolean(this.referencePlayer.playing);
+    }
     if (this.kind === 'file' && this.audioEl) return !this.audioEl.paused && !this.audioEl.ended;
     if (this.kind === 'synth') return this.synthPlaying;
     if (this.kind === 'system' || this.kind === 'mic') return !this.streamPaused;
@@ -3191,8 +3472,12 @@ export class SonoraAudioEngine {
     const dt = dtSec > 0.0005 && dtSec < 0.1 ? dtSec : 0.01667;
 
     // Enforce seamless A-B repeat loop when playing library audio
-    if (this.kind === 'file' && this.audioEl && this.abPointA !== null && this.abPointB !== null) {
-      if (this.audioEl.currentTime >= this.abPointB) {
+    if (this.kind === 'file' && this.abPointA !== null && this.abPointB !== null) {
+      if (this._refModeActive && this.referencePlayer?.loaded) {
+        if (this.referencePlayer.getCurrentTime() >= this.abPointB) {
+          this.referencePlayer.seek(this.abPointA);
+        }
+      } else if (this.audioEl && this.audioEl.currentTime >= this.abPointB) {
         this.audioEl.currentTime = this.abPointA;
       }
     }

@@ -21,6 +21,7 @@ function freezeScene(s) {
     eqFreqs: Object.freeze([...(s.eqFreqs || DEFAULT_EQ_FREQS)]),
     eqQs: Object.freeze([...(s.eqQs || DEFAULT_EQ_QS)]),
     parametricEq4: Object.freeze((s.parametricEq4 || DEFAULT_PEQ4).map((b) => Object.freeze({ ...b }))),
+    presetMacros: Object.freeze(s.presetMacros ? { ...s.presetMacros } : {}),
     isFactory: true,
   });
 }
@@ -258,6 +259,29 @@ function clamp(v, lo, hi) {
   return n < lo ? lo : (n > hi ? hi : n);
 }
 
+function clonePresetMacrosMap(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out = {};
+  for (const [presetId, map] of Object.entries(raw)) {
+    if (!map || typeof map !== 'object' || Array.isArray(map)) continue;
+    const cleanPreset = {};
+    let hasAny = false;
+    for (const [macroId, val] of Object.entries(map)) {
+      const n = Number(val);
+      if (Number.isFinite(n)) {
+        cleanPreset[macroId] = n;
+        hasAny = true;
+      }
+    }
+    if (hasAny) out[String(presetId)] = cleanPreset;
+  }
+  return out;
+}
+
+export function normalizeStudioScene(scene) {
+  return cloneScene(scene);
+}
+
 function cloneScene(scene) {
   if (!scene || typeof scene !== 'object') return null;
   return {
@@ -292,6 +316,7 @@ function cloneScene(scene) {
     dbfbAmount: clamp(scene.dbfbAmount ?? 0.75, 0, 1),
     dsee: Boolean(scene.dsee),
     limiterCeiling: clamp(scene.limiterCeiling ?? -1.5, -36, 0),
+    presetMacros: clonePresetMacrosMap(scene.presetMacros),
     isFactory: Boolean(scene.isFactory),
     ...(scene.updatedAt ? { updatedAt: Number(scene.updatedAt) } : {}),
   };
@@ -366,6 +391,7 @@ export class StudioScenesBank {
       dbfbAmount: clamp(s.dbfbAmount ?? 0.75, 0, 1),
       dsee: Boolean(s.dsee),
       limiterCeiling: clamp(s.limiterCeiling ?? -1.5, -36, 0),
+      presetMacros: clonePresetMacrosMap(s.presetMacros),
     };
   }
 

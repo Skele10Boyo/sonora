@@ -35,7 +35,13 @@ export const DEFAULT_MIDI_MAP = Object.freeze({
   prevPres:    Object.freeze({ type: 'cc', num: 58, label: 'Previous Visual', toggle: true }),
   nextPres:    Object.freeze({ type: 'cc', num: 59, label: 'Next Visual', toggle: true }),
   playPause:   Object.freeze({ type: 'cc', num: 41, label: 'Play / Pause', toggle: true }),
+  macro1:      Object.freeze({ type: 'cc', num: 46, label: 'Preset Macro 1' }),
+  macro2:      Object.freeze({ type: 'cc', num: 47, label: 'Preset Macro 2' }),
+  macro3:      Object.freeze({ type: 'cc', num: 48, label: 'Preset Macro 3' }),
+  macro4:      Object.freeze({ type: 'cc', num: 49, label: 'Preset Macro 4' }),
 });
+
+export const MIDI_TARGETS = DEFAULT_MIDI_MAP;
 
 export const MIDI_TARGET_GROUPS = Object.freeze([
   Object.freeze({
@@ -68,6 +74,11 @@ export const MIDI_TARGET_GROUPS = Object.freeze([
     id: 'stage',
     label: 'Stage Optics & Cinema',
     keys: Object.freeze(['stageExp', 'stageBloom']),
+  }),
+  Object.freeze({
+    id: 'macros',
+    label: 'Per-Preset Macros (1–4)',
+    keys: Object.freeze(['macro1', 'macro2', 'macro3', 'macro4']),
   }),
   Object.freeze({
     id: 'transport',

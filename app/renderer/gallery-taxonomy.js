@@ -12,7 +12,7 @@ export const GALLERY_REALMS = [
     suites: [
       {
         id: 'Cinema 3D Showcase',
-        desc: '16 Three.js HDR kinetic instruments, signature 5K environments, wave caustics & Sony direct-drive turntable',
+        desc: '18 Three.js HDR kinetic instruments, signature 5K environments, supersonic Mach-diamond plume, 64-beacon voice atrium & Sony turntable',
         accent: '#ff7838',
       },
       {
@@ -27,7 +27,7 @@ export const GALLERY_REALMS = [
       },
       {
         id: 'Spectrometers & Lab Instruments',
-        desc: 'Reference RF DPX, 110 GHz eye-diagram, VNA Smith chart & dual-FFT transfer coherence lab',
+        desc: '64-band ISO mastering RTA, RF DPX, 110 GHz eye-diagram, VNA Smith chart & dual-FFT transfer coherence lab',
         accent: '#22d3ee',
       },
       {
@@ -45,7 +45,7 @@ export const GALLERY_REALMS = [
     suites: [
       {
         id: 'Hardware Decks',
-        desc: 'Machined anodized aluminum faceplates, rosewood cheeks & split-anode VFD meters',
+        desc: 'Machined anodized aluminum faceplates, STR-D2020 control center, rosewood cheeks & split-anode VFD meters',
         accent: '#dda050',
       },
       {
@@ -55,7 +55,7 @@ export const GALLERY_REALMS = [
       },
       {
         id: 'Car Audio & EQs',
-        desc: 'Classic single-DIN & double-DIN OEL, VFD & motorized mobile audio head units',
+        desc: 'Classic single-DIN & double-DIN OEL, VFD & Alpine 7909 pull-out reference head units',
         accent: '#38bdf8',
       },
     ],

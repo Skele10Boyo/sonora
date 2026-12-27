@@ -14,7 +14,8 @@ import {
   evalVolcanoTerrain,
   evalBlackbodyHDR,
 } from '../app/renderer/cinema-math.js';
-import { CINEMA_3D_PRESETS, WORLD_3D_PRESETS } from '../app/renderer/presets.js';
+import { PRESETS, CINEMA_3D_PRESETS, WORLD_3D_PRESETS } from '../app/renderer/presets.js';
+import { CINEMA_SCENE_MODES } from '../app/renderer/cinema-scenes.js';
 
 const rootDir = path.resolve(import.meta.dirname, '..');
 
@@ -133,33 +134,22 @@ test('Procedural tileable noise, Voronoi fissures, caldera terrain, and HDR blac
   assert.ok(mr > 2.0 && mg > 1.5, 'Incandescent magma core must exceed 1.0 HDR luminance');
 });
 
-test('All 16 active Cinema 3D presets (0 archive) are registered', () => {
-  assert.equal(CINEMA_3D_PRESETS.length, 16);
-  const ids = CINEMA_3D_PRESETS.map((p) => p.id);
-  assert.deepEqual(ids, [
-    'cin3d-supernova-pulsar',
-    'cin3d-sony-turntable',
-    'cin3d-ferrofluid-crown',
-    'cin3d-kinetic-curl-accelerator',
-    'cin3d-cymatic-ferrofluid-plate',
-    'cin3d-deepweb-laser-matrix',
-    'cin3d-ikeda-acoustic-pyro',
-    'cin3d-vector-highway',
-    'cin3d-wellenwanne-caustics',
-    'cin3d-xy-vector-oscilloscope',
-    'cin3d-synchromy-light-organ',
-    'cin3d-chromesthesia-glass-harp',
-    'cin3d-hokusai-woodblock-crest',
-    'cin3d-wyland-abyssal-caustics',
-    'cin3d-kurokawa-unfold-nebula',
-    'cin3d-biophony-spectral-tapestry',
-  ]);
+test('All active Cinema 3D presets (0 archive) are registered and match CINEMA_SCENE_MODES', () => {
+  const all = [...PRESETS, ...WORLD_3D_PRESETS];
+  const cinemaPresets = all.filter((p) => p.tier === 'cinema3d');
+  assert.ok(cinemaPresets.length >= 16, `Expected >= 16 cinema3d presets, got ${cinemaPresets.length}`);
+  assert.equal(CINEMA_3D_PRESETS.length, cinemaPresets.length);
+  assert.equal(CINEMA_SCENE_MODES.length, cinemaPresets.length);
 
+  const seenIds = new Set();
   const scenesSrc = fs.readFileSync(path.join(rootDir, 'app', 'renderer', 'cinema-scenes.js'), 'utf8');
   for (const p of CINEMA_3D_PRESETS) {
+    assert.ok(p.id && !seenIds.has(p.id), `Unique cinema3d preset id required: ${p.id}`);
+    seenIds.add(p.id);
     assert.equal(p.engine, 'cinema3d');
     assert.equal(p.tier, 'cinema3d', `${p.id} must remain active cinema3d`);
     assert.equal(p.engineBadge, '3D HDR');
+    assert.ok(CINEMA_SCENE_MODES.includes(p.cinemaMode), `CINEMA_SCENE_MODES missing '${p.cinemaMode}' for ${p.id}`);
     assert.ok(scenesSrc.includes(`'${p.cinemaMode}'`), `cinema-scenes.js must register active mode '${p.cinemaMode}'`);
     assert.equal(p.category, 'Cinema 3D Showcase');
     assert.ok(WORLD_3D_PRESETS.some((w) => w.id === p.id), `${p.id} must be included in WORLD_3D_PRESETS`);
@@ -329,20 +319,33 @@ test('4-Tier Catalog Schema, acyclic replacesId redirects, playback pool, and UP
 
   // Audit report + UPGRADE_QUEUE.json parity + active WebGL2 pool quality >= 8.5
   const report = buildTierAuditReport(all);
-  assert.equal(report.totalPresets, 43);
-  assert.equal(report.activeNonArchiveCount, 43);
-  assert.equal(report.tiers.cinema3d.count, 16);
-  assert.equal(report.tiers.webgl2.count, 9);
-  assert.equal(report.tiers.hardware.count, 18);
-  assert.equal(report.tiers.archive.count, 0);
+  const activePresets = all.filter((p) => p.tier !== 'archive');
+  const cinemaCount = all.filter((p) => p.tier === 'cinema3d').length;
+  const webglCount = all.filter((p) => p.tier === 'webgl2').length;
+  const hwCount = all.filter((p) => p.tier === 'hardware').length;
+  const archiveCount = all.filter((p) => p.tier === 'archive').length;
+  assert.ok(all.length >= 30, `Expected >= 30 active presets, got ${all.length}`);
+  assert.equal(archiveCount, 0, 'Catalog must contain zero archive presets');
+  assert.equal(cinemaCount + webglCount + hwCount + archiveCount, all.length);
+  assert.ok(cinemaCount >= 16);
+  assert.ok(webglCount >= 9);
+  assert.ok(hwCount >= 18);
+  assert.equal(report.totalPresets, all.length);
+  assert.equal(report.activeNonArchiveCount, activePresets.length);
+  assert.equal(report.tiers.cinema3d.count, cinemaCount);
+  assert.equal(report.tiers.webgl2.count, webglCount);
+  assert.equal(report.tiers.hardware.count, hwCount);
+  assert.equal(report.tiers.archive.count, archiveCount);
   assert.ok(report.tiers.webgl2.avgQualityScore >= 8.5, `Active WebGL2 avg quality (${report.tiers.webgl2.avgQualityScore}) must stay >= 8.5`);
   const queueJson = JSON.parse(fs.readFileSync(path.join(rootDir, 'docs', 'UPGRADE_QUEUE.json'), 'utf8'));
   assert.equal(queueJson.top25UpgradeQueue.length, 0);
-  assert.equal(queueJson.totalPresets, 43);
-  assert.equal(queueJson.activeNonArchiveCount, 43);
+  assert.equal(queueJson.totalPresets, all.length);
+  assert.equal(queueJson.activeNonArchiveCount, activePresets.length);
+  assert.equal(queueJson.tiers.cinema3d.count, cinemaCount);
+  assert.equal(queueJson.tiers.webgl2.count, webglCount);
+  assert.equal(queueJson.tiers.hardware.count, hwCount);
   assert.equal(queueJson.tiers.archive.count, 0);
-  assert.ok(queueJson.completedUpgrades.filter((u) => u.batch === 'Phase 8 (Signature 5K Environments)').length === 4,
-    'UPGRADE_QUEUE.json must mark all 4 Phase 8 Signature 5K environments as completed');
+  assert.ok(Array.isArray(queueJson.completedUpgrades), 'UPGRADE_QUEUE.json completedUpgrades must be an array');
 });
 
 test('Audio DSP Intelligence: Spectral Flux, Centroid, Macro-Phrase Breakdown/Drop, Living Idle, Trigger & Hilbert Quadrature', async () => {

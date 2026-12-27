@@ -1205,6 +1205,13 @@ export class InlineDspEngine {
     this._sfSplitter = null;
     this._sfSlots = null;
     this._activeSlot = 0;
+
+    // Switchable post-limiter wet capture tap (created lazily only when enabled on a live AudioContext)
+    this.wetCaptureDest = null;
+    this._wetTapSource = null;
+    this._wetConnectedSource = null;
+    this._wetCaptureConnected = false;
+    this._wetCaptureEnabled = false;
   }
 
   _irOptionsKey() {
@@ -1448,6 +1455,79 @@ export class InlineDspEngine {
 
     this._sfSlots = [makeSlot(), makeSlot()];
     return this;
+  }
+
+  get wetCaptureEnabled() {
+    return this._wetCaptureEnabled;
+  }
+
+  /**
+   * Registers the post-limiter/post-A/B-Dry output node (e.g. audioEngine.tapBus)
+   * supplying live processed stereo audio for the wet capture stream.
+   */
+  attachPostLimiterTapSource(audioNode) {
+    const next = audioNode || null;
+    if (next === this._wetTapSource) return this._wetTapSource;
+    const prevConnected = this._wetConnectedSource;
+    this._wetTapSource = next;
+    if (this._wetCaptureEnabled && this.wetCaptureDest) {
+      if (prevConnected && prevConnected !== next) {
+        try { prevConnected.disconnect(this.wetCaptureDest); } catch {}
+        this._wetConnectedSource = null;
+        this._wetCaptureConnected = false;
+      }
+      if (next && typeof next.connect === 'function') {
+        next.connect(this.wetCaptureDest);
+        this._wetConnectedSource = next;
+        this._wetCaptureConnected = true;
+      }
+    }
+    return this._wetTapSource;
+  }
+
+  ensureWetCaptureTap() {
+    if (this.wetCaptureDest) return this.wetCaptureDest;
+    if (!this.ctx || typeof this.ctx.createMediaStreamDestination !== 'function') {
+      return null;
+    }
+    this.wetCaptureDest = this.ctx.createMediaStreamDestination();
+    return this.wetCaptureDest;
+  }
+
+  setWetCaptureTapEnabled(enabled) {
+    const on = Boolean(enabled);
+    if (!on) {
+      if (this._wetConnectedSource && this.wetCaptureDest) {
+        try { this._wetConnectedSource.disconnect(this.wetCaptureDest); } catch {}
+      }
+      this._wetConnectedSource = null;
+      this._wetCaptureConnected = false;
+      this._wetCaptureEnabled = false;
+      return false;
+    }
+
+    const dest = this.ensureWetCaptureTap();
+    const src = this._wetTapSource || this.output;
+    if (!dest || !src || typeof src.connect !== 'function') {
+      this._wetCaptureEnabled = false;
+      return false;
+    }
+    if (this._wetCaptureConnected && this._wetConnectedSource === src) {
+      this._wetCaptureEnabled = true;
+      return true;
+    }
+    if (this._wetConnectedSource && this._wetConnectedSource !== src) {
+      try { this._wetConnectedSource.disconnect(dest); } catch {}
+    }
+    src.connect(dest);
+    this._wetConnectedSource = src;
+    this._wetCaptureConnected = true;
+    this._wetCaptureEnabled = true;
+    return true;
+  }
+
+  getWetCaptureStream() {
+    return this.wetCaptureDest?.stream || null;
   }
 
   _buildTrueStereoSlotBuffers(ctx, ir) {

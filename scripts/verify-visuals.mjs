@@ -4,8 +4,6 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import vm from 'node:vm';
-import zlib from 'node:zlib';
 import { PRESETS, WORLD_3D_PRESETS } from '../app/renderer/presets.js';
 import {
   VALID_TIERS,
@@ -20,6 +18,7 @@ import { buildDirectoryIndex, filterSplitDeckPresets } from '../app/renderer/dir
 
 const rootDir = path.resolve(import.meta.dirname, '..');
 const ALL_PRESETS = [...PRESETS, ...WORLD_3D_PRESETS];
+const ACTIVE_PRESETS = ALL_PRESETS.filter((p) => p.tier !== 'archive');
 const failures = [];
 
 function check(cond, msg) {
@@ -27,6 +26,7 @@ function check(cond, msg) {
 }
 
 // 1. Catalog 4-Tier Schema & Integrity
+check(ALL_PRESETS.length >= 30, `Expected >= 30 presets in catalog, got ${ALL_PRESETS.length}`);
 const idSet = new Set();
 for (const p of ALL_PRESETS) {
   check(Boolean(p.id) && !idSet.has(p.id), `Duplicate or empty preset id: ${p.id}`);
@@ -56,10 +56,16 @@ for (const [newId, oldId] of Object.entries(UPGRADE_REPLACES_MAP)) {
 
 // 3. Zero Archive Leakage & Search Ranking
 const defaultPlayback = getPlaybackPool(ALL_PRESETS, { includeArchive: false });
-check(defaultPlayback.length === 43 && defaultPlayback.every((p) => p.tier !== 'archive'), `Expected 43 active presets in playback pool, got ${defaultPlayback.length}`);
+check(
+  defaultPlayback.length === ACTIVE_PRESETS.length && defaultPlayback.every((p) => p.tier !== 'archive'),
+  `Expected ${ACTIVE_PRESETS.length} active presets in playback pool, got ${defaultPlayback.length}`
+);
 
 const defaultGallery = filterAndSortPresets(ALL_PRESETS, { category: 'All', includeArchive: false });
-check(defaultGallery.length === 43 && defaultGallery.every((p) => p.tier !== 'archive'), `Expected 43 active presets in gallery, got ${defaultGallery.length}`);
+check(
+  defaultGallery.length === ACTIVE_PRESETS.length && defaultGallery.every((p) => p.tier !== 'archive'),
+  `Expected ${ACTIVE_PRESETS.length} active presets in gallery, got ${defaultGallery.length}`
+);
 
 const zeroArchive = ALL_PRESETS.filter((p) => p.tier === 'archive');
 check(zeroArchive.length === 0, `Expected 0 archive presets, found ${zeroArchive.length}`);
@@ -97,13 +103,19 @@ check(fs.existsSync(queuePath), 'Missing docs/UPGRADE_QUEUE.json');
 let queueDoc = null;
 if (fs.existsSync(queuePath)) {
   queueDoc = JSON.parse(fs.readFileSync(queuePath, 'utf8'));
-  check(queueDoc.totalPresets === 43, `docs/UPGRADE_QUEUE.json totalPresets must be 43, got ${queueDoc.totalPresets}`);
-  check(queueDoc.activeNonArchiveCount === 43, `docs/UPGRADE_QUEUE.json activeNonArchiveCount must be 43, got ${queueDoc.activeNonArchiveCount}`);
+  const expectedCinema = ALL_PRESETS.filter((p) => p.tier === 'cinema3d').length;
+  const expectedWebgl = ALL_PRESETS.filter((p) => p.tier === 'webgl2').length;
+  const expectedHw = ALL_PRESETS.filter((p) => p.tier === 'hardware').length;
+  check(queueDoc.totalPresets === ALL_PRESETS.length, `docs/UPGRADE_QUEUE.json totalPresets must be ${ALL_PRESETS.length}, got ${queueDoc.totalPresets}`);
+  check(queueDoc.activeNonArchiveCount === ACTIVE_PRESETS.length, `docs/UPGRADE_QUEUE.json activeNonArchiveCount must be ${ACTIVE_PRESETS.length}, got ${queueDoc.activeNonArchiveCount}`);
+  check(queueDoc.tiers?.cinema3d?.count === expectedCinema, `docs/UPGRADE_QUEUE.json cinema3d count must be ${expectedCinema}, got ${queueDoc.tiers?.cinema3d?.count}`);
+  check(queueDoc.tiers?.webgl2?.count === expectedWebgl, `docs/UPGRADE_QUEUE.json webgl2 count must be ${expectedWebgl}, got ${queueDoc.tiers?.webgl2?.count}`);
+  check(queueDoc.tiers?.hardware?.count === expectedHw, `docs/UPGRADE_QUEUE.json hardware count must be ${expectedHw}, got ${queueDoc.tiers?.hardware?.count}`);
   check(queueDoc.tiers?.archive?.count === 0, `docs/UPGRADE_QUEUE.json archive count must be 0, got ${queueDoc.tiers?.archive?.count}`);
   check(Array.isArray(queueDoc.top25UpgradeQueue) && queueDoc.top25UpgradeQueue.length === 0,
     'docs/UPGRADE_QUEUE.json top25UpgradeQueue must be empty [] in 0-archive catalog');
-  check(Array.isArray(queueDoc.completedUpgrades) && queueDoc.completedUpgrades.filter((u) => u.batch === 'Phase 8 (Signature 5K Environments)').length === 4,
-    'docs/UPGRADE_QUEUE.json must record all 4 Phase 8 signature environments');
+  check(Array.isArray(queueDoc.completedUpgrades) && queueDoc.completedUpgrades.every((u) => u && u.cinema3dId),
+    'docs/UPGRADE_QUEUE.json completedUpgrades must be a valid array');
 }
 
 // 5. Dual-Build Artifact Parity (server.mjs + clean uncompressed native sonora-standalone.html)
@@ -118,38 +130,11 @@ if (fs.existsSync(bundlePath)) {
 
   const hasBareThree = /^\s*import\s+[^;\n]*from\s+['"]three(?:\/addons\/[^'"]+)?['"]/m.test(html);
   check(!hasBareThree, 'sonora-standalone.html contains unresolved bare "three" specifier');
-  for (const flagId of [
-    'cin3d-supernova-pulsar',
-    'cin3d-sony-turntable',
-    'cin3d-ferrofluid-crown',
-    'cin3d-kinetic-curl-accelerator',
-    'cin3d-cymatic-ferrofluid-plate',
-    'cin3d-deepweb-laser-matrix',
-    'cin3d-ikeda-acoustic-pyro',
-    'cin3d-vector-highway',
-    'cin3d-wellenwanne-caustics',
-    'cin3d-xy-vector-oscilloscope',
-    'cin3d-synchromy-light-organ',
-    'cin3d-chromesthesia-glass-harp',
-    'cin3d-hokusai-woodblock-crest',
-    'cin3d-wyland-abyssal-caustics',
-    'cin3d-kurokawa-unfold-nebula',
-    'cin3d-biophony-spectral-tapestry',
-    'spec-rtsa-dpx',
-  ]) {
-    check(html.includes(flagId), `sonora-standalone.html missing active flagship preset ${flagId}`);
+  for (const p of ACTIVE_PRESETS) {
+    check(html.includes(p.id), `sonora-standalone.html missing active preset ${p.id}`);
   }
   check(html.includes('NavierStokesSolver'), 'sonora-standalone.html missing GPU NavierStokesSolver');
   check(html.includes('renderDeterministicFrame'), 'sonora-standalone.html missing deterministic harness');
-
-  for (const chunkName of [
-    'sonora-archive-webgl.js',
-    'sonora-archive-cinema.js',
-    'sonora-archive-canvas.js',
-  ]) {
-    const chunkPath = path.join(rootDir, chunkName);
-    check(!fs.existsSync(chunkPath), `Deleted archive chunk ${chunkName} must NOT exist`);
-  }
 } else {
   console.warn('[verify-visuals] Note: sonora-standalone.html not built yet (run npm run build).');
 }

@@ -1,9 +1,9 @@
 {
   "generatedAt": "2026-12-27",
-  "totalPresets": 43,
+  "totalPresets": 48,
   "tiers": {
     "cinema3d": {
-      "count": 16,
+      "count": 18,
       "badge": "3D HDR",
       "avgQualityScore": 9.89,
       "suiteCount": 1
@@ -15,9 +15,9 @@
       "suiteCount": 3
     },
     "hardware": {
-      "count": 18,
+      "count": 21,
       "badge": "DECK",
-      "avgQualityScore": 9.12,
+      "avgQualityScore": 9.14,
       "suiteCount": 6
     },
     "archive": {
@@ -27,17 +27,21 @@
       "suiteCount": 0
     }
   },
-  "studioDefaultCount": 25,
-  "activeNonArchiveCount": 43,
+  "studioDefaultCount": 27,
+  "activeNonArchiveCount": 48,
   "demotedCinemaCount": 0,
   "demotedWebglCount": 0,
   "demotedHardwareCount": 0,
   "physicalScaleTiers": {
     "1": 4,
-    "2": 7,
-    "3": 32
+    "2": 8,
+    "3": 36
   },
   "supersededRedirects": {
+    "bench-neon-highway": "cin3d-vector-highway",
+    "phen-ferrofluid": "cin3d-ferrofluid-crown",
+    "bench-vinyl-platter": "cin3d-sony-turntable",
+    "qcos-crab": "cin3d-supernova-pulsar",
     "geo-volcano-tremor": "cin3d-kurokawa-unfold-nebula",
     "3d-volcanic-caldera": "cin3d-kurokawa-unfold-nebula",
     "astro-pulsar-timing": "cin3d-supernova-pulsar",
@@ -45,6 +49,24 @@
     "3d-solar-aurora-station": "cin3d-supernova-pulsar"
   },
   "completedUpgrades": [
+    {
+      "batch": "Phase 9 (Masterplan 5K Flagships)",
+      "queueSlot": 1,
+      "legacyId": null,
+      "cinema3dId": "cin3d-skunkworks-mach-plume",
+      "status": "completed",
+      "name": "Skunk Works · Mach-Diamond Afterburner",
+      "qualityScore": 9.95
+    },
+    {
+      "batch": "Phase 9 (Masterplan 5K Flagships)",
+      "queueSlot": 2,
+      "legacyId": null,
+      "cinema3dId": "cin3d-lozano-voice-array",
+      "status": "completed",
+      "name": "Lozano · 64-Beacon Voice Searchlight Atrium",
+      "qualityScore": 9.95
+    },
     {
       "batch": "Phase 8 (Signature 5K Environments)",
       "queueSlot": 1,
