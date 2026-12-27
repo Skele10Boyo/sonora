@@ -173,6 +173,11 @@ export const PRESET_SEARCH_ALIASES = Object.freeze({
   'hw-sony-str-d2020': 'sony str-d2020 str d2020 vfd receiver control center digital audio video tungsten anode dbfb soundfield',
   'car-alpine-7909-jubilee': 'alpine 7909 jubilee 30th anniversary pull-out chicklet cd tuner car audio reference scene buttons',
   'spec-mastering-rta64': '64-band iso mastering spectrum rta frameless borderless peak-hold transient wet obsidian',
+  // Phase 10 — Sound-Art Masterworks & Sony 909ES / SEQ-333ES Bi-Component VFD Stack
+  'cin3d-ikeda-test-pattern': 'ikeda ryoji test pattern binary barcode monolith monochrome strobe timecode reflection',
+  'cin3d-henke-equation-manifold': 'henke robert monodeck equation phase manifold clifford lissajous laser capsule haze',
+  'cin3d-vogel-sonic-sculpture': 'vogel peter sonic sculpture 64-string solenoid titanium overtone kinetic tension frame',
+  'hw-sony-909es-stack': 'sony 909es seq-333es seq333es ta-f sdp bi-component dual chassis vfd stack crossfeed eq dbfb',
 });
 
 // Phase 0 + Phase 2 ruthless cull: 28 static/landscape/heavy/fake-3D/weak Cinema 3D scenes demoted to archive
@@ -283,6 +288,9 @@ export function classifyPhysicalScaleTier(preset) {
     || preset.id === 'cin3d-synchromy-light-organ'
     || preset.id === 'cin3d-chromesthesia-glass-harp'
     || preset.id === 'cin3d-lozano-voice-array'
+    || preset.id === 'cin3d-ikeda-test-pattern'
+    || preset.id === 'cin3d-henke-equation-manifold'
+    || preset.id === 'cin3d-vogel-sonic-sculpture'
   ) {
     return 3;
   }
@@ -364,6 +372,9 @@ export function computePresetQualityScore(preset, tier) {
     if (preset.id === 'cin3d-biophony-spectral-tapestry') return 9.95;
     if (preset.id === 'cin3d-skunkworks-mach-plume') return 9.95;
     if (preset.id === 'cin3d-lozano-voice-array') return 9.95;
+    if (preset.id === 'cin3d-ikeda-test-pattern') return 9.95;
+    if (preset.id === 'cin3d-henke-equation-manifold') return 9.95;
+    if (preset.id === 'cin3d-vogel-sonic-sculpture') return 9.95;
     if (preset.id === 'cin3d-chromesthesia-glass-harp') return 9.9;
     if (preset.id === 'cin3d-caldera-infrasound') return 9.8;
     if (preset.id === 'cin3d-neon-rain') return 9.8;
@@ -412,6 +423,7 @@ export function computePresetQualityScore(preset, tier) {
     return 8.5;
   }
   if (tier === TIER_HARDWARE) {
+    if (preset.id === 'hw-sony-909es-stack') return 9.35;
     if (
       preset.id === 'hw-sony-sdp-ep9es'
       || preset.id === 'hw-sony-cdp-r10'
@@ -644,6 +656,9 @@ export function buildTierAuditReport(allPresets = []) {
     'cin3d-vector-highway': { name: 'Horizon Highway', qualityScore: 9.9 },
   };
   const completedUpgrades = [
+    { batch: 'Phase 10 (Sound-Art Masterworks)', queueSlot: 1, legacyId: null, cinema3dId: 'cin3d-ikeda-test-pattern', status: 'completed' },
+    { batch: 'Phase 10 (Sound-Art Masterworks)', queueSlot: 2, legacyId: null, cinema3dId: 'cin3d-henke-equation-manifold', status: 'completed' },
+    { batch: 'Phase 10 (Sound-Art Masterworks)', queueSlot: 3, legacyId: null, cinema3dId: 'cin3d-vogel-sonic-sculpture', status: 'completed' },
     { batch: 'Phase 9 (Masterplan 5K Flagships)', queueSlot: 1, legacyId: null, cinema3dId: 'cin3d-skunkworks-mach-plume', status: 'completed' },
     { batch: 'Phase 9 (Masterplan 5K Flagships)', queueSlot: 2, legacyId: null, cinema3dId: 'cin3d-lozano-voice-array', status: 'completed' },
     { batch: 'Phase 8 (Signature 5K Environments)', queueSlot: 1, legacyId: null, cinema3dId: 'cin3d-hokusai-woodblock-crest', status: 'completed' },

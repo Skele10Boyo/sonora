@@ -18,6 +18,7 @@
 
 import * as THREE from 'three';
 import { SCALE_TIERS } from './audio-ballistics.js';
+import { getMacroValues } from './preset-macros.js';
 
 // ============================================================================
 // SHARED ZERO-GC SCRATCH STATE & CONSTANTS
@@ -824,9 +825,14 @@ export function buildWellenwanneCausticsScene(scene, _library, options = {}) {
     uStageRig: { value: 0 },
     uColorTint: { value: sharedTint },
     uColorTintStrength: { value: 0 },
+    uWaveAmplitude: { value: 1.0 },
+    uCausticDispersion: { value: 1.0 },
     uBandMeans: { value: bandMeansVec },
     uTransducerData: { value: transducerUniformArr },
   };
+  let macroWaveAmp = 1.0;
+  let macroCausticDisp = 1.0;
+  let macroTransducerDrive = 1.0;
 
   // --- Draw 1: Darkroom Studio Reflection Cyclorama Backdrop ---
   const skyGeo = track(new THREE.SphereGeometry(46, 32, 24));
@@ -934,6 +940,8 @@ export function buildWellenwanneCausticsScene(scene, _library, options = {}) {
       uniform float uColorTintStrength;
       uniform vec3 uBandMeans;
       uniform vec4 uTransducerData[8];
+      uniform float uWaveAmplitude;
+      uniform float uCausticDispersion;
 
       ${GLSL3_SAFETY_HELPERS}
       ${WELLENWANNE_GLSL_WAVE_CORE}
@@ -958,17 +966,23 @@ export function buildWellenwanneCausticsScene(scene, _library, options = {}) {
           float specU = clamp(fract((angle + 3.14159265) / 6.2831853), 0.0, 1.0);
           vec3 specTex = texture(uAudioSpectrumTex, vec2(specU, 0.5)).rgb;
 
+          float ampScale = clamp(safeFloat(uWaveAmplitude, 1.0), 0.3, 2.0);
+          float dispScale = clamp(safeFloat(uCausticDispersion, 1.0), 0.2, 2.0);
           vec4 base = evalWellenwanneBase(p, uTime, uPunchGroove, uBandMeans, uTransducerData);
-          vec2 gradH = base.yz;
+          vec2 gradH = base.yz * ampScale;
           float depth = 0.72;
+          float dispSpread = dispScale - 1.0;
+          float dR = max(0.18, 0.48 - 0.12 * dispScale);
+          float dG = 0.48;
+          float dB = min(0.88, 0.48 + 0.14 * dispScale);
 
-          float lapR = evalWellenwanneLapOnly(p - depth * gradH * 0.36, uTime, uPunchGroove, uBandMeans, uTransducerData);
-          float lapG = evalWellenwanneLapOnly(p - depth * gradH * 0.48, uTime, uPunchGroove, uBandMeans, uTransducerData);
-          float lapB = evalWellenwanneLapOnly(p - depth * gradH * 0.62, uTime, uPunchGroove, uBandMeans, uTransducerData);
+          float lapR = evalWellenwanneLapOnly(p - depth * gradH * dR, uTime, uPunchGroove, uBandMeans, uTransducerData) * ampScale;
+          float lapG = evalWellenwanneLapOnly(p - depth * gradH * dG, uTime, uPunchGroove, uBandMeans, uTransducerData) * ampScale;
+          float lapB = evalWellenwanneLapOnly(p - depth * gradH * dB, uTime, uPunchGroove, uBandMeans, uTransducerData) * ampScale;
 
-          float fR = 1.0 / max(0.18, abs(1.0 + depth * 0.36 * lapR));
-          float fG = 1.0 / max(0.18, abs(1.0 + depth * 0.48 * lapG));
-          float fB = 1.0 / max(0.18, abs(1.0 + depth * 0.62 * lapB));
+          float fR = 1.0 / max(0.18, abs(1.0 + depth * dR * lapR));
+          float fG = 1.0 / max(0.18, abs(1.0 + depth * dG * lapG));
+          float fB = 1.0 / max(0.18, abs(1.0 + depth * dB * lapB));
 
           // Luminous 3-wavelength RGB refractive caustic webs
           float cR = clamp(safePow(max(0.0, fR - 0.72), 1.62), 0.0, 5.4);
@@ -980,7 +994,7 @@ export function buildWellenwanneCausticsScene(scene, _library, options = {}) {
 
           float webCore = min(cR, min(cG, cB));
           float rimAtten = 1.0 - smoothstep(4.95, 5.56, r);
-          float focusBoost = 0.12 + uPunchGroove * 0.58 + uFastTransient * 0.78 + specTex.b * 0.44 + specTex.r * 0.28;
+          float focusBoost = (0.12 + uPunchGroove * 0.58 + uFastTransient * 0.78 + specTex.b * 0.44 + specTex.r * 0.28) * (0.85 + 0.15 * clamp(1.0 + dispSpread * 0.4, 0.5, 1.5));
 
           vec3 slateBase = vec3(0.0020, 0.0044, 0.0098) * (0.65 + 0.35 * rimAtten)
                          + primaryCol * (groove * 0.036 + (uPunchGroove * 0.012 + specTex.r * 0.009) * (0.35 + 0.65 * rimAtten));
@@ -1156,6 +1170,7 @@ export function buildWellenwanneCausticsScene(scene, _library, options = {}) {
     vertexShader: `
       uniform float uTime;
       uniform float uPunchGroove;
+      uniform float uWaveAmplitude;
       uniform vec3 uBandMeans;
       uniform vec4 uTransducerData[8];
 
@@ -1168,11 +1183,12 @@ export function buildWellenwanneCausticsScene(scene, _library, options = {}) {
 
       void main() {
         vec2 p = position.xz;
+        float ampScale = clamp(safeFloat(uWaveAmplitude, 1.0), 0.3, 2.0);
         vec4 w = evalWellenwanneBase(p, uTime, uPunchGroove, uBandMeans, uTransducerData);
-        vec3 displaced = vec3(position.x, clamp(w.x, -0.34, 0.34), position.z);
+        vec3 displaced = vec3(position.x, clamp(w.x * ampScale, -0.45, 0.45), position.z);
         vXZ = p;
         vHeight = displaced.y;
-        vLap = w.w;
+        vLap = w.w * ampScale;
         gl_Position = projectionMatrix * modelViewMatrix * vec4(displaced, 1.0);
       }
     `,
@@ -1187,6 +1203,7 @@ export function buildWellenwanneCausticsScene(scene, _library, options = {}) {
       uniform float uTime;
       uniform float uFastTransient;
       uniform float uPunchGroove;
+      uniform float uWaveAmplitude;
       uniform float uStageRig;
       uniform vec3 uColorTint;
       uniform float uColorTintStrength;
@@ -1204,9 +1221,10 @@ export function buildWellenwanneCausticsScene(scene, _library, options = {}) {
         wellenwannePalette(uStageRig, uColorTint, uColorTintStrength, primaryCol, warmFringe, iceCore);
 
         // Razor-sharp per-pixel analytical partial-derivative normals
+        float ampScale = clamp(safeFloat(uWaveAmplitude, 1.0), 0.3, 2.0);
         vec4 w = evalWellenwanneBase(vXZ, uTime, uPunchGroove, uBandMeans, uTransducerData);
-        vec3 N = safeNormalize(vec3(-w.y * 1.15, 1.0, -w.z * 1.15), vec3(0.0, 1.0, 0.0));
-        vec3 wp = vec3(vXZ.x, w.x, vXZ.y);
+        vec3 N = safeNormalize(vec3(-w.y * 1.15 * ampScale, 1.0, -w.z * 1.15 * ampScale), vec3(0.0, 1.0, 0.0));
+        vec3 wp = vec3(vXZ.x, w.x * ampScale, vXZ.y);
         vec3 V = safeNormalize(cameraPosition - wp, vec3(0.0, 1.0, 0.0));
         vec3 R = reflect(-V, N);
 
@@ -1227,7 +1245,7 @@ export function buildWellenwanneCausticsScene(scene, _library, options = {}) {
 
         // Meniscus hairline + luminous capillary crest sparkle over transparent troughs
         float meniscus = smoothstep(5.36, 5.54, r);
-        float crest = clamp(safePow(max(0.0, -w.w * 0.14 - 0.14), 1.85), 0.0, 1.15);
+        float crest = clamp(safePow(max(0.0, -w.w * ampScale * 0.14 - 0.14), 1.85), 0.0, 1.15);
         vec3 deepTrough = vec3(0.0014, 0.0036, 0.0080);
         vec3 crestGlint = mix(primaryCol, iceCore, 0.58) * crest * (0.18 + uPunchGroove * 0.26 + uFastTransient * 0.58 + rimTr * 0.36);
         vec3 rimGlow = mix(primaryCol, warmFringe, 0.22) * meniscus * (0.08 + uFastTransient * 0.24 + rimTr * 0.24);
@@ -1268,6 +1286,9 @@ export function buildWellenwanneCausticsScene(scene, _library, options = {}) {
       drawCalls: 4,
       surfaceSegments: surfaceSegs,
       transducerCount: WW_TRANSDUCER_COUNT,
+      waveAmplitude: macroWaveAmp,
+      causticDispersion: macroCausticDisp,
+      transducerDrive: macroTransducerDrive,
       usesRaymarching: false,
       usesAnalyticalCaustics: true,
       stationaryCamera: true,
@@ -1284,14 +1305,25 @@ export function buildWellenwanneCausticsScene(scene, _library, options = {}) {
       stageRig = 0,
       colorTintHex = null,
       colorTintStrength = 0,
+      macros = null,
     }) {
       const s = dsp.update(b, audioData, dt);
+      const mv = macros || getMacroValues('cin3d-wellenwanne-caustics');
+      macroWaveAmp = clamp(Number.isFinite(mv.waveAmplitude) ? mv.waveAmplitude : 1.0, 0.3, 2.0);
+      macroCausticDisp = clamp(Number.isFinite(mv.causticDispersion) ? mv.causticDispersion : 1.0, 0.2, 2.0);
+      macroTransducerDrive = clamp(Number.isFinite(mv.transducerDrive) ? mv.transducerDrive : 1.0, 0.3, 2.2);
+
       const summary = computeWellenwanneClusters(
         dsp.bands64, dsp.transients64, _wwBandClusters, _wwTrClusters
       );
 
       for (let k = 0; k < WW_TRANSDUCER_COUNT; k++) {
-        transducerUniformArr[k].set(_wwBandClusters[k], _wwTrClusters[k], summary.transducerKick, 0);
+        transducerUniformArr[k].set(
+          _wwBandClusters[k],
+          clamp(_wwTrClusters[k] * macroTransducerDrive, 0.0, 2.2),
+          clamp(summary.transducerKick * macroTransducerDrive, 0.0, 2.2),
+          0
+        );
       }
       bandMeansVec.set(summary.lowMean, summary.midMean, summary.highMean);
       syncPistons();
@@ -1307,6 +1339,8 @@ export function buildWellenwanneCausticsScene(scene, _library, options = {}) {
       sharedUniforms.uMacroEnvelope.value = s.macroEnvelope;
       sharedUniforms.uStageRig.value = stageRig;
       sharedUniforms.uColorTintStrength.value = tintStr;
+      sharedUniforms.uWaveAmplitude.value = macroWaveAmp;
+      sharedUniforms.uCausticDispersion.value = macroCausticDisp;
 
       const framing = computeKineticCameraFraming(aspect, {
         heroHalfWidth: 6.85,

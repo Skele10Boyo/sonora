@@ -1625,7 +1625,7 @@ export function buildCymaticFerrofluidPlateScene(scene, library, options = {}) {
            - cos(m * pi * pNorm.x) * cos(n * pi * pNorm.y);
     }
 
-    float ferroHeightAt(vec2 xz, float time, float n1, float m1, float n2, float m2, float morph, float punch, float fastTr, float wPhase, sampler2D bandsTex, out float outChladni) {
+    float ferroHeightAt(vec2 xz, float time, float n1, float m1, float n2, float m2, float morph, float punch, float fastTr, float wPhase, float spikeExc, sampler2D bandsTex, out float outChladni) {
       float r = length(xz);
       float plateR = 8.1;
       float rn = r / plateR;
@@ -1656,7 +1656,7 @@ export function buildCymaticFerrofluidPlateScene(scene, library, options = {}) {
       float hexLat = abs(sin(hexP.x) * sin(hexP.x * 0.5 + hexP.y * 0.866) * sin(-hexP.x * 0.5 + hexP.y * 0.866));
       float spikeShape = safePow(hexLat * 2.10, 2.65);
       float magEnvelope = exp(-rn * rn * 1.85) * (0.22 + 0.88 * smoothstep(0.10, 0.88, absC));
-      float spikes = spikeShape * magEnvelope * (0.26 + punch * 0.94 + bandVal * 0.28 + bandTr * 0.62);
+      float spikes = spikeShape * magEnvelope * (0.26 + punch * 0.94 + bandVal * 0.28 + bandTr * 0.62) * clamp(safeFloat(spikeExc, 1.0), 0.3, 2.0);
 
       // 3. Concentric radial transients64 & fastTransient capillary shockwaves
       float capWave = sin(r * 4.6 - wPhase * 15.0) * exp(-r * 0.21) * (0.04 + fastTr * 0.28 + radTr * 0.34);
@@ -1684,6 +1684,8 @@ export function buildCymaticFerrofluidPlateScene(scene, library, options = {}) {
     uPunchGroove: { value: 0.2 },
     uFastTransient: { value: 0.0 },
     uWavePhase: { value: 0.0 },
+    uSpikeExcursion: { value: 1.0 },
+    uRimGrazing: { value: 1.0 },
     uStageRig: { value: 0 },
   };
 
@@ -1701,6 +1703,7 @@ export function buildCymaticFerrofluidPlateScene(scene, library, options = {}) {
       uniform float uPunchGroove;
       uniform float uFastTransient;
       uniform float uWavePhase;
+      uniform float uSpikeExcursion;
 
       out vec3 vWorldPos;
       out vec2 vXZ;
@@ -1713,7 +1716,7 @@ export function buildCymaticFerrofluidPlateScene(scene, library, options = {}) {
       void main() {
         vec3 p = position;
         float ch;
-        float h = ferroHeightAt(p.xz, uTime, uN1, uM1, uN2, uM2, uMorph, uPunchGroove, uFastTransient, uWavePhase, uBandsTex, ch);
+        float h = ferroHeightAt(p.xz, uTime, uN1, uM1, uN2, uM2, uMorph, uPunchGroove, uFastTransient, uWavePhase, uSpikeExcursion, uBandsTex, ch);
         p.y += h;
         vec4 wp = modelMatrix * vec4(p, 1.0);
         vWorldPos = wp.xyz;
@@ -1742,6 +1745,8 @@ export function buildCymaticFerrofluidPlateScene(scene, library, options = {}) {
       uniform float uPunchGroove;
       uniform float uFastTransient;
       uniform float uWavePhase;
+      uniform float uSpikeExcursion;
+      uniform float uRimGrazing;
       uniform float uStageRig;
 
       ${GLSL3_SAFETY_HELPERS}
@@ -1782,9 +1787,9 @@ export function buildCymaticFerrofluidPlateScene(scene, library, options = {}) {
         // Analytical per-fragment gradient normal (razor sharp on every Rosensweig spike!)
         float eps = 0.045;
         float chC, chX, chZ;
-        float hC = ferroHeightAt(vXZ, uTime, uN1, uM1, uN2, uM2, uMorph, uPunchGroove, uFastTransient, uWavePhase, uBandsTex, chC);
-        float hX = ferroHeightAt(vXZ + vec2(eps, 0.0), uTime, uN1, uM1, uN2, uM2, uMorph, uPunchGroove, uFastTransient, uWavePhase, uBandsTex, chX);
-        float hZ = ferroHeightAt(vXZ + vec2(0.0, eps), uTime, uN1, uM1, uN2, uM2, uMorph, uPunchGroove, uFastTransient, uWavePhase, uBandsTex, chZ);
+        float hC = ferroHeightAt(vXZ, uTime, uN1, uM1, uN2, uM2, uMorph, uPunchGroove, uFastTransient, uWavePhase, uSpikeExcursion, uBandsTex, chC);
+        float hX = ferroHeightAt(vXZ + vec2(eps, 0.0), uTime, uN1, uM1, uN2, uM2, uMorph, uPunchGroove, uFastTransient, uWavePhase, uSpikeExcursion, uBandsTex, chX);
+        float hZ = ferroHeightAt(vXZ + vec2(0.0, eps), uTime, uN1, uM1, uN2, uM2, uMorph, uPunchGroove, uFastTransient, uWavePhase, uSpikeExcursion, uBandsTex, chZ);
 
         vec3 Ngeo = safeNormalize(vec3(-(hX - hC) / eps, 1.0, -(hZ - hC) / eps), vec3(0.0, 1.0, 0.0));
         vec3 Nscr = safeNormalize(cross(dFdy(vWorldPos), dFdx(vWorldPos)), Ngeo);
@@ -1827,9 +1832,10 @@ export function buildCymaticFerrofluidPlateScene(scene, library, options = {}) {
         float tipMask = smoothstep(0.55, 1.45, max(0.0, hC));
         vec3 tipGlint = vec3(0.28, 0.52, 0.85) * tipMask * (0.14 + uPunchGroove * 0.24 + uFastTransient * 0.26 + localTr * 0.38);
 
-        vec3 col = baseObsidian + envCol * fresnel * 0.82 + vec3(specTight + specBroad)
+        float rimMul = clamp(safeFloat(uRimGrazing, 1.0), 0.3, 2.0);
+        vec3 col = baseObsidian + envCol * fresnel * (0.82 * rimMul) + vec3(specTight + specBroad)
                  + nodalTint * (nodalLine * 1.05 + nodalGlow * 0.30)
-                 + tipGlint;
+                 + tipGlint * rimMul;
 
         // Dark anodized perimeter chamfer seam
         float rimFade = 1.0 - smoothstep(7.92, 8.12, r);
@@ -1898,6 +1904,7 @@ export function buildCymaticFerrofluidPlateScene(scene, library, options = {}) {
     uPunchGroove: { value: 0.2 },
     uFastTransient: { value: 0.0 },
     uWavePhase: { value: 0.0 },
+    uSpikeExcursion: { value: 1.0 },
     uResolution: { value: new THREE.Vector2(1920, 1080) },
     uPixelRatio: { value: 1 },
     uStageRig: { value: 0 },
@@ -1921,6 +1928,7 @@ export function buildCymaticFerrofluidPlateScene(scene, library, options = {}) {
       uniform float uPunchGroove;
       uniform float uFastTransient;
       uniform float uWavePhase;
+      uniform float uSpikeExcursion;
       uniform vec2 uResolution;
       uniform float uPixelRatio;
 
@@ -1959,7 +1967,7 @@ export function buildCymaticFerrofluidPlateScene(scene, library, options = {}) {
         if (pr > 7.85) p *= 7.85 / pr;
 
         float ch;
-        float plateY = ferroHeightAt(p, uTime, uN1, uM1, uN2, uM2, uMorph, uPunchGroove, uFastTransient, uWavePhase, uBandsTex, ch);
+        float plateY = ferroHeightAt(p, uTime, uN1, uM1, uN2, uM2, uMorph, uPunchGroove, uFastTransient, uWavePhase, uSpikeExcursion, uBandsTex, ch);
         float radTr = texture(uBandsTex, vec2(clamp(pr / 8.1, 0.0, 1.0), 0.5)).b;
         float angTr = texture(uBandsTex, vec2(fract((atan(p.y, p.x) + 3.14159265) / 6.2831853), 0.5)).b;
         float grainTr = max(radTr, angTr);
@@ -2074,9 +2082,14 @@ export function buildCymaticFerrofluidPlateScene(scene, library, options = {}) {
     }),
     warmup() {},
     preRender() {},
-    update({ ballistics: b, camera, yaw = 0, pitch = 0, aspect = 16 / 9, pixelRatio = 1, dt = 1 / 60, audioData, stageRig = 0, resolutionWidth = 1920, resolutionHeight = 1080 }) {
+    update({ ballistics: b, camera, yaw = 0, pitch = 0, aspect = 16 / 9, pixelRatio = 1, dt = 1 / 60, audioData, stageRig = 0, resolutionWidth = 1920, resolutionHeight = 1080, macros = null }) {
       const s = dsp.update(b, audioData, dt);
       wavePhase += clamp(dt, 0.002, 0.04) * (0.85 + s.fastTransient * 1.4 + s.punchGroove * 0.5);
+
+      const mv = macros || getMacroValues('cin3d-cymatic-ferrofluid-plate');
+      const macroModalOrder = clamp(Number.isFinite(mv.modalFrequencyOrder) ? mv.modalFrequencyOrder : 1.0, 0.5, 2.0);
+      const macroSpikeExc = clamp(Number.isFinite(mv.spikeExcursion) ? mv.spikeExcursion : 1.0, 0.3, 2.0);
+      const macroRimGrazing = clamp(Number.isFinite(mv.rimGrazing) ? mv.rimGrazing : 1.0, 0.3, 2.0);
 
       const mode = selectChladniMode(s.centroid, s.punchGroove);
       const framing = computeKineticCameraFraming(aspect, {
@@ -2090,18 +2103,20 @@ export function buildCymaticFerrofluidPlateScene(scene, library, options = {}) {
 
       const applyUniforms = (u) => {
         u.uTime.value = s.time;
-        u.uN1.value = mode.n;
-        u.uM1.value = mode.m;
-        u.uN2.value = mode.nNext;
-        u.uM2.value = mode.mNext;
+        u.uN1.value = mode.n * macroModalOrder;
+        u.uM1.value = mode.m * macroModalOrder;
+        u.uN2.value = mode.nNext * macroModalOrder;
+        u.uM2.value = mode.mNext * macroModalOrder;
         u.uMorph.value = mode.morph;
         u.uPunchGroove.value = s.punchGroove;
         u.uFastTransient.value = s.fastTransient;
         u.uWavePhase.value = wavePhase;
+        u.uSpikeExcursion.value = macroSpikeExc;
         u.uStageRig.value = stageRig;
       };
       applyUniforms(plateUniforms);
       applyUniforms(grainUniforms);
+      plateUniforms.uRimGrazing.value = macroRimGrazing;
       grainUniforms.uResolution.value.set(Math.max(320, resolutionWidth), Math.max(200, resolutionHeight));
       grainUniforms.uPixelRatio.value = Math.max(1, pixelRatio || 1);
       floorUniforms.uPunchGroove.value = s.punchGroove;
@@ -2119,6 +2134,7 @@ export function buildCymaticFerrofluidPlateScene(scene, library, options = {}) {
         keyLight.color.setHex(0xdcebff);
         rimLight.color.setHex(0x4cb8ff);
       }
+      rimLight.intensity = 1.45 * macroRimGrazing;
 
       // Stationary Studio Camera Lock (strictly a function of aspect only)
       const safeElev = 0.56;

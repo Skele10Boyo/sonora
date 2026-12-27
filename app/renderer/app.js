@@ -32,6 +32,8 @@ import {
   ISO_GRAPHIC_FREQS,
   PARAMETRIC_DEFAULT_BANDS,
   normalizeSoundfieldMode,
+  CROSSFEED_MODES,
+  normalizeCrossfeedMode,
 } from './inline-dsp-engine.js';
 import { SonoraCanvasEngine, hex12 } from './canvas-engine.js';
 import {
@@ -75,6 +77,8 @@ import {
 } from './preset-macros.js';
 import { WetCaptureRecorder } from './wet-capture-recorder.js';
 import { isSupportedAudioFile } from './reference-track-player.js';
+import { SplitCockpitController, COMPANION_DECK_OPTIONS } from './ultrawide-cockpit.js';
+import { collectSystemDiagnostics, formatSystemDiagnosticsText } from './system-diagnostics.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -603,6 +607,12 @@ const state = {
   sootheDepth: store.get(SONORA_STORAGE_KEYS.SOOTHE_DEPTH, 0),
   lufsMode: store.get(SONORA_STORAGE_KEYS.LUFS_MODE, 'S'),
   masterBypass: false,
+  crossfeedMode: normalizeCrossfeedMode(store.get(SONORA_STORAGE_KEYS.CROSSFEED_MODE, 'off')),
+  splitCockpitEnabled: Boolean(store.get(SONORA_STORAGE_KEYS.SPLIT_COCKPIT_ENABLED, false)),
+  splitCockpitRatio: Number(store.get(SONORA_STORAGE_KEYS.SPLIT_COCKPIT_RATIO, 0.64)) || 0.64,
+  splitCockpitCompanion: String(store.get(SONORA_STORAGE_KEYS.SPLIT_COCKPIT_COMPANION, 'hw-sony-909es-stack')),
+  refQueueRepeat: String(store.get(SONORA_STORAGE_KEYS.REF_QUEUE_REPEAT, 'off')),
+  refQueueShuffle: Boolean(store.get(SONORA_STORAGE_KEYS.REF_QUEUE_SHUFFLE, false)),
   tuningOpen: false,
   soundfieldConsoleOpen: false,
   popoutOpen: false,
@@ -810,13 +820,24 @@ function syncMetersBarCanvasSizes() {
   }
 }
 
+let splitCockpit = null;
+let _splitResizeGuard = false;
+let _shaderPrewarmScheduled = false;
+
 function handleStageLayoutResize() {
-  stageRect = null;
-  canvasEngine.resize();
-  webglEngine.resize();
-  cinemaEngine.resize();
-  syncMetersBarCanvasSizes();
-  wakeAmEngine(4);
+  if (_splitResizeGuard) return;
+  _splitResizeGuard = true;
+  try {
+    stageRect = null;
+    canvasEngine.resize();
+    webglEngine.resize();
+    cinemaEngine.resize();
+    splitCockpit?.resize?.();
+    syncMetersBarCanvasSizes();
+    wakeAmEngine(4);
+  } finally {
+    _splitResizeGuard = false;
+  }
 }
 
 if (typeof ResizeObserver !== 'undefined') {
@@ -994,6 +1015,9 @@ midi.onAction = (targetKey, norm) => {
     case 'calBypass':
       setCalibrationBypass(!state.calEqBypass);
       break;
+    case 'crossfeed':
+      cycleCrossfeedMode();
+      break;
     case 'masterAB':
       setMasterBypass(!state.masterBypass);
       break;
@@ -1032,6 +1056,9 @@ function dispatchFaceplateAction(action, param) {
     case 'toggleMasterBypass':
       setMasterBypass(!state.masterBypass);
       break;
+    case 'toggleCrossfeed':
+      cycleCrossfeedMode();
+      break;
     case 'dsee':
       setDSEE(!state.dsee);
       break;
@@ -1063,6 +1090,9 @@ function dispatchFaceplateAction(action, param) {
       applyEqPresetByKey(param || 'flat');
       break;
     case 'eqBand':
+      setEqBandValue(param.band, param.db);
+      break;
+    case 'setEqBand':
       setEqBandValue(param.band, param.db);
       break;
     case 'eqBandFull':
@@ -1395,8 +1425,14 @@ function recallStudioScene(slotIdx, { silent = false } = {}) {
   if (typeof scene.dbfb === 'boolean') setDBFB(scene.dbfb, { silent: true });
   if (Number.isFinite(Number(scene.dbfbAmount))) setDbfbAmount(Number(scene.dbfbAmount), { silent: true });
   if (typeof scene.dsee === 'boolean') setDSEE(scene.dsee, { silent: true });
+  if (typeof scene.crossfeedMode === 'string') setCrossfeedMode(scene.crossfeedMode, { silent: true });
   if (Number.isFinite(Number(scene.limiterCeiling))) setLimiterCeiling(Number(scene.limiterCeiling), { silent: true });
   if (scene.eqMode && VALID_EQ_MODES?.has?.(scene.eqMode)) setEqMode(scene.eqMode, { silent: true });
+  if (scene.splitCockpit && typeof scene.splitCockpit === 'object') {
+    if (scene.splitCockpit.companionId) setSplitCompanionPreset(scene.splitCockpit.companionId, { silent: true });
+    if (Number.isFinite(Number(scene.splitCockpit.ratio))) setSplitCockpitRatio(Number(scene.splitCockpit.ratio), { silent: true });
+    if (typeof scene.splitCockpit.enabled === 'boolean') toggleSplitCockpit(scene.splitCockpit.enabled, { silent: true });
+  }
   if (scene.calEqProfileId) {
     const prof = BUILTIN_AUTOEQ_PROFILES.find((p) => p.id === scene.calEqProfileId);
     if (prof) applyAutoEqProfileText(prof.text, prof.name, prof.id, { silent: true });
@@ -1501,8 +1537,14 @@ function saveCurrentToStudioScene(slotIdx = null) {
     dbfb: state.dbfb,
     dbfbAmount: state.dbfbAmount,
     dsee: state.dsee,
+    crossfeedMode: state.crossfeedMode,
     limiterCeiling: state.limiterCeiling,
     presetMacros: exportAllMacrosSnapshot(),
+    splitCockpit: state.splitCockpitEnabled ? {
+      enabled: true,
+      ratio: state.splitCockpitRatio,
+      companionId: state.splitCockpitCompanion,
+    } : undefined,
   });
   const saved = studioScenesBank.saveScene(target, snap, activePreset?.name?.slice(0, 18) || `Scene ${target + 1}`);
   state.activeStudioSceneSlot = target;
@@ -1844,6 +1886,20 @@ function applyPreset(id, { silent = false, immediate = false } = {}) {
   }
 
   refreshActivePresetFlags(p);
+  ambientBackdrop.setDarkRoomMode?.(p.engine === 'cinema3d' || p.engine === 'webgl');
+  if (p.engine === 'cinema3d' && !_shaderPrewarmScheduled && cinemaEngine.isMounted && !state.deterministicFrozen) {
+    _shaderPrewarmScheduled = true;
+    const scheduleWarm = () => {
+      if (cinemaEngine.isMounted && !state.deterministicFrozen && !state.desktopVisualsPaused) {
+        cinemaEngine.prewarmScenePrograms?.();
+      }
+    };
+    if (typeof requestIdleCallback === 'function') {
+      requestIdleCallback(scheduleWarm, { timeout: 2200 });
+    } else {
+      window.setTimeout(scheduleWarm, 1200);
+    }
+  }
   syncStageBrandMark(p);
   if (typeof sovereignUX !== 'undefined') { sovereignUX?.syncAmbientPalette?.(p.id); }
 
@@ -2539,6 +2595,240 @@ function setSoundfieldMix(val, { silent = false } = {}) {
   if (!silent) toast(`Space Mix: ${Math.round(state.soundfieldMix * 100)}%`);
 }
 
+/* ---------------- Phase 10: Binaural Crossfeed, Split Cockpit & System Diagnostics ---------------- */
+const CROSSFEED_LABELS = Object.freeze({
+  off: 'Off',
+  'monitors-60': '60° Monitors',
+  'nearfield-45': '45° Nearfield',
+});
+
+function syncCrossfeedUI() {
+  const cur = normalizeCrossfeedMode(state.crossfeedMode);
+  const host = $('tcCrossfeedPills');
+  if (host) {
+    host.querySelectorAll('[data-xf]').forEach((btn) => {
+      const active = btn.dataset.xf === cur;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+  }
+}
+
+function getCrossfeedMode() {
+  return normalizeCrossfeedMode(state.crossfeedMode);
+}
+
+function setCrossfeedMode(mode, { silent = false } = {}) {
+  const next = normalizeCrossfeedMode(mode);
+  state.crossfeedMode = next;
+  store.set(SONORA_STORAGE_KEYS.CROSSFEED_MODE, next);
+  audio.setCrossfeedMode?.(next);
+  syncCrossfeedUI();
+  syncDeckDspState();
+  splitCockpit?.setDspState?.(_deckDspState);
+  if (!_applyingRemoteSync) broadcastConsoleState?.('crossfeed');
+  if (!silent) toast(`Binaural Crossfeed: ${CROSSFEED_LABELS[next] || next}`);
+  return next;
+}
+
+function cycleCrossfeedMode({ silent = false } = {}) {
+  const idx = CROSSFEED_MODES.indexOf(getCrossfeedMode());
+  const next = CROSSFEED_MODES[(idx + 1) % CROSSFEED_MODES.length];
+  return setCrossfeedMode(next, { silent });
+}
+
+function ensureSplitCockpit() {
+  if (splitCockpit) return splitCockpit;
+  const stageRowEl = $('stageRow');
+  const primaryStageEl = $('stageWrap');
+  const dividerEl = $('splitCockpitDivider');
+  const companionPaneEl = $('splitCompanionPane');
+  const companionCanvasEl = $('splitCompanionCanvas');
+  const companionSelectEl = $('splitCompanionSelect');
+  if (!stageRowEl || !primaryStageEl || !companionPaneEl || !companionCanvasEl) return null;
+
+  splitCockpit = new SplitCockpitController({
+    stageRowEl,
+    primaryStageEl,
+    dividerEl,
+    companionPaneEl,
+    companionCanvasEl,
+    companionSelectEl,
+    createCanvasEngine: (cvs) => {
+      const eng = new SonoraCanvasEngine(cvs);
+      eng.getEqGains = () => state.eqGains;
+      eng.getEqFreqs = () => state.eqFreqs;
+      eng.getEqQs = () => state.eqQs;
+      eng.getTrackTitle = () => canvasEngine.getTrackTitle();
+      eng.getVolume = () => state.volume;
+      eng.getLimiterCeiling = () => state.limiterCeiling;
+      eng.getIsPlaying = () => audio.isPlaying();
+      eng.onEqDrag = (band, db, hz, q) => setEqBandValue(band, db, hz, q);
+      eng.onLimiterDrag = (db) => setLimiterCeiling(db, { silent: true });
+      eng.onAction = dispatchFaceplateAction;
+      return eng;
+    },
+    resolvePresetById: (id) => presetById(id),
+    onAction: dispatchFaceplateAction,
+    onPrimaryResize: () => {
+      handleStageLayoutResize();
+    },
+    onStateChange: (scState) => {
+      if (!scState) return;
+      state.splitCockpitEnabled = Boolean(scState.enabled);
+      state.splitCockpitRatio = Number(scState.splitRatio) || 0.64;
+      state.splitCockpitCompanion = String(scState.companionPresetId || 'hw-sony-909es-stack');
+      store.set(SONORA_STORAGE_KEYS.SPLIT_COCKPIT_ENABLED, state.splitCockpitEnabled);
+      store.set(SONORA_STORAGE_KEYS.SPLIT_COCKPIT_RATIO, state.splitCockpitRatio);
+      store.set(SONORA_STORAGE_KEYS.SPLIT_COCKPIT_COMPANION, state.splitCockpitCompanion);
+      $('btnSplitCockpit')?.classList.toggle('active', state.splitCockpitEnabled);
+    },
+  });
+
+  splitCockpit.setCompanionPreset(state.splitCockpitCompanion);
+  splitCockpit.setSplitRatio(state.splitCockpitRatio);
+  splitCockpit.setTheme(isLightTheme(), state.theme);
+  splitCockpit.setShowControls(Boolean(state.deckControls));
+  splitCockpit.setDspState(_deckDspState);
+  splitCockpit.setSmtcMeta(state.smtcState);
+  return splitCockpit;
+}
+
+function toggleSplitCockpit(force, { silent = false } = {}) {
+  const sc = ensureSplitCockpit();
+  if (!sc) return null;
+  const target = typeof force === 'boolean' ? force : !sc.getState().enabled;
+  sc.setEnabled(target);
+  if (target) {
+    syncDeckDspState();
+    sc.setDspState(_deckDspState);
+    sc.setSmtcMeta(state.smtcState);
+    sc.setTheme(isLightTheme(), state.theme);
+    sc.setShowControls(Boolean(state.deckControls));
+  }
+  handleStageLayoutResize();
+  $('btnSplitCockpit')?.classList.toggle('active', Boolean(target));
+  if (!silent) toast(target ? 'Split Cockpit: ON' : 'Split Cockpit: OFF');
+  return sc.getState();
+}
+
+function setSplitCockpitRatio(ratio, { silent = true } = {}) {
+  const sc = ensureSplitCockpit();
+  if (!sc) return state.splitCockpitRatio;
+  sc.setSplitRatio(ratio);
+  handleStageLayoutResize();
+  if (!silent) toast(`Split Ratio: ${Math.round(sc.getState().splitRatio * 100)}%`);
+  return sc.getState().splitRatio;
+}
+
+function setSplitCompanionPreset(presetId, { silent = false } = {}) {
+  const sc = ensureSplitCockpit();
+  if (!sc) return state.splitCockpitCompanion;
+  sc.setCompanionPreset(presetId);
+  if (!silent) {
+    const opt = COMPANION_DECK_OPTIONS.find((o) => o.id === presetId);
+    toast(`Companion Deck: ${opt?.label || presetId}`);
+  }
+  return sc.getState().companionPresetId;
+}
+
+function getSplitCockpitState() {
+  const sc = splitCockpit;
+  if (sc) return sc.getState();
+  return {
+    enabled: Boolean(state.splitCockpitEnabled),
+    splitRatio: Number(state.splitCockpitRatio) || 0.64,
+    companionPresetId: String(state.splitCockpitCompanion || 'hw-sony-909es-stack'),
+  };
+}
+
+function getCompanionHitRegions() {
+  return splitCockpit?.getCompanionHitRegions?.() || [];
+}
+
+let _lastSystemDiagSnapshot = null;
+
+function renderSystemHealthCards(snap) {
+  const host = $('sysHealthGrid');
+  if (!host || !snap) return;
+  const g = snap.gpu || {};
+  const disp = snap.display || {};
+  const sp = snap.shaderPrewarm || {};
+  const ft = snap.frameTimes || {};
+  const au = snap.audio || {};
+  const sc = snap.splitCockpit || {};
+  const desk = snap.desktop || null;
+  const kv = (k, v) => `<div class="sys-health-kv"><span>${escHtml(k)}</span><strong class="mono">${escHtml(String(v ?? '—'))}</strong></div>`;
+  const cards = [
+    `<div class="sys-health-card"><h3>GPU &amp; Viewport</h3>`
+      + kv('Renderer', g.renderer || snap.gpuRenderer || '—')
+      + kv('Profile', snap.renderProfile || '—')
+      + kv('Viewport', `${disp.cssWidth ?? snap.cssWidth ?? '—'}×${disp.cssHeight ?? snap.cssHeight ?? '—'} (${disp.aspectLabel ?? snap.aspectLabel ?? '—'})`)
+      + kv('Physical', `${disp.physicalWidth ?? snap.physicalWidth ?? '—'}×${disp.physicalHeight ?? snap.physicalHeight ?? '—'} @ ${disp.dpr ?? snap.dpr ?? 1}×`)
+      + kv('MSAA / HDR', `${snap.msaaSamples ?? 0}× / ${snap.hdrHalfFloat ? 'RGBA16F' : 'RGBA8'}`)
+      + `</div>`,
+    `<div class="sys-health-card"><h3>Shaders &amp; Performance</h3>`
+      + kv('Parallel Compile', snap.khrParallelShaderCompile ? 'Supported' : 'Fallback')
+      + kv('Prewarm', `Q:${sp.queued ?? 0} · InFlight:${sp.inflight ?? 0} · Done:${sp.finalized ?? 0}`)
+      + kv('FPS / Mean', `${ft.fps ?? 0} FPS · ${ft.meanMs ?? 0} ms`)
+      + kv('p50 / p95', `${ft.p50Ms ?? 0} / ${ft.p95Ms ?? 0} ms`)
+      + kv('Draws / Geo / Tex', `${ft.drawCalls ?? 0} / ${ft.geometries ?? 0} / ${ft.textures ?? 0}`)
+      + `</div>`,
+    `<div class="sys-health-card"><h3>Audio DSP Pipeline</h3>`
+      + kv('State / Rate', `${au.state || 'suspended'} · ${au.sampleRate || 48000} Hz`)
+      + kv('Latency (base/out)', `${au.baseLatencyMs ?? 0} / ${au.outputLatencyMs ?? 0} ms`)
+      + kv('Limiter Lookahead', `${au.limiterLookaheadMs ?? 1.5} ms`)
+      + kv('Source / Sink', `${au.activeInputSource || 'idle'} · ${au.outputSinkLabel || 'default'}`)
+      + kv('Crossfeed / SF', `${au.crossfeedMode || state.crossfeedMode} · ${au.soundfieldMode || state.soundfield}`)
+      + kv('A/B Dry / Bridge', `${au.abDry ? 'DRY' : 'WET'} · ${au.vbCableBridgeStatus || 'n/a'}`)
+      + `</div>`,
+    `<div class="sys-health-card"><h3>Cockpit &amp; Runtime</h3>`
+      + kv('Split Cockpit', sc.enabled ? `ON (${Math.round((sc.splitRatio ?? 0.64) * 100)}%)` : 'OFF')
+      + kv('Companion Deck', sc.companionPresetId || state.splitCockpitCompanion)
+      + kv('App Version', desk?.appVersion || '9.0.0')
+      + kv('Runtime', desk ? `Electron ${desk.electronVersion} · Chrome ${desk.chromeVersion}` : 'Browser Standalone')
+      + kv('Platform', desk ? `${desk.platform} / ${desk.arch}` : 'Web')
+      + `</div>`,
+  ];
+  host.innerHTML = cards.join('');
+}
+
+async function refreshSystemHealthModal() {
+  const snap = await collectSystemDiagnostics({
+    cinemaEngine,
+    webglEngine,
+    canvasEngine,
+    audio,
+    desktopBridge,
+    perfTelemetry: getPerfTelemetry(),
+    splitCockpit,
+  });
+  _lastSystemDiagSnapshot = snap;
+  renderSystemHealthCards(snap);
+  return snap;
+}
+
+async function openSystemHealthModal() {
+  const dlg = $('systemHealthModal');
+  if (!dlg) return null;
+  if (typeof dlg.showModal === 'function' && !dlg.open) {
+    dlg.showModal();
+  } else if (!dlg.hasAttribute('open')) {
+    dlg.setAttribute('open', '');
+  }
+  return refreshSystemHealthModal();
+}
+
+function closeSystemHealthModal() {
+  const dlg = $('systemHealthModal');
+  if (!dlg) return;
+  if (typeof dlg.close === 'function' && dlg.open) {
+    dlg.close();
+  } else {
+    dlg.removeAttribute('open');
+  }
+}
+
 /* ---------------- Phase 7: Custom WAV IR, AutoEQ, MIDI Learn, SMTC & Pop-Out Sync ---------------- */
 const POPOUT_CHANNEL_NAME = 'sonora-control-deck-v1';
 let _popoutChannel = null;
@@ -2792,6 +3082,7 @@ function collectConsoleSyncState() {
     delayMix: state.delayMix,
     delayTime: state.delayTime,
     stereoWidth: state.stereoWidth,
+    crossfeedMode: state.crossfeedMode,
     limiterCeiling: state.limiterCeiling,
     limiterMakeup: Boolean(state.limiterMakeup),
     masterBypass: Boolean(state.masterBypass),
@@ -2856,6 +3147,7 @@ function applyRemoteConsoleState(msg) {
     if (Number.isFinite(Number(s.delayMix))) setDelayMix(Number(s.delayMix), { silent: true });
     if (Number.isFinite(Number(s.delayTime))) setDelayTime(Number(s.delayTime), { silent: true });
     if (Number.isFinite(Number(s.stereoWidth))) setStereoWidth(Number(s.stereoWidth), { silent: true });
+    if (typeof s.crossfeedMode === 'string') setCrossfeedMode(s.crossfeedMode, { silent: true });
     if (Number.isFinite(Number(s.limiterCeiling))) setLimiterCeiling(Number(s.limiterCeiling), { silent: true });
     if (typeof s.limiterMakeup === 'boolean') setLimiterAutoMakeup(s.limiterMakeup, { silent: true });
     if (typeof s.masterBypass === 'boolean') setMasterBypass(s.masterBypass, { silent: true });
@@ -4792,6 +5084,10 @@ function refreshSourcesUI() {
   document.querySelectorAll('#synthList [data-synth]').forEach((b) => {
     b.classList.toggle('active', audio.kind === 'synth' && audio.synthMode === b.dataset.synth && audio.synthPlaying);
   });
+  const activeCal = audio.getActiveCalibrationSignal?.() || null;
+  document.querySelectorAll('#synthList [data-cal]').forEach((b) => {
+    b.classList.toggle('active', activeCal === b.dataset.cal && audio.isPlaying?.());
+  });
 
   const stopBtn = $('btnStopSource');
   if (stopBtn) stopBtn.classList.toggle('hidden', !audio.kind);
@@ -4843,7 +5139,8 @@ function buildWindowTab() {
         <button class="ghost-btn sm" id="btnDrawerRec"><span class="ico" data-icon="record"></span><span>Record Wet A/V (Ctrl+Shift+V)</span></button>
         <button class="ghost-btn sm" id="btnDrawerShot"><span class="ico" data-icon="camera"></span><span>PNG Snapshot (S)</span></button>
         <button class="ghost-btn sm" id="btnDrawerDrift"><span class="ico" data-icon="drift"></span><span>Auto-Drift (D)</span></button>
-        <button class="ghost-btn sm" id="btnDrawerDynamics"><span class="ico" data-icon="sliders"></span><span>Dynamics Tuner</span></button>
+        <button class="ghost-btn sm" id="btnDrawerDynamics"><span class="ico" data-icon="sliders"></span><span>Dynamics Tuner (Shift+L)</span></button>
+        <button class="ghost-btn sm" id="btnDrawerSystemHealth"><span class="ico" data-icon="sliders"></span><span>System Health (Shift+I)</span></button>
         <button class="ghost-btn sm" id="btnDrawerCmd"><span class="ico" data-icon="search"></span><span>Search (Ctrl+K)</span></button>
         <button class="ghost-btn sm" id="btnDrawerKeys"><span class="ico" data-icon="help"></span><span>Shortcuts (?)</span></button>
       </div>
@@ -4917,6 +5214,7 @@ function buildWindowTab() {
   $('btnDrawerShot').onclick = () => { closeDrawer(); takeSnapshot(); };
   $('btnDrawerDrift').onclick = () => { setDrift(!state.driftOn); };
   $('btnDrawerDynamics').onclick = () => { closeDrawer(); sovereignUX?.toggleDynamics?.(); };
+  $('btnDrawerSystemHealth').onclick = () => { closeDrawer(); openSystemHealthModal(); };
   $('btnDrawerCmd').onclick = () => { closeDrawer(); openCmdPalette(); };
   $('btnDrawerKeys').onclick = () => { closeDrawer(); openHelp(); };
 
@@ -5290,6 +5588,7 @@ function syncTuningConsoleUI() {
       ? 'WebAudio Fallback + SIMD128 · 4× True Peak'
       : 'WebAudio Fallback · Float32 · 4× True Peak'));
   syncAutoEqUI();
+  syncCrossfeedUI();
   syncMidiLearnUI();
   renderPresetMacrosUI();
   renderTuningConsoleGraph(null, { skipTelemetry: true });
@@ -5756,6 +6055,13 @@ const _refStateScratch = {
   bitDepth: 0,
   channels: 0,
   waveformPeaks: null,
+  queueLength: 0,
+  queueIndex: -1,
+  shuffle: false,
+  repeatMode: 'off',
+  loopA: null,
+  loopB: null,
+  abLoopActive: false,
 };
 let _refWaveCtx = null;
 let _refWaveDrag = false;
@@ -5765,6 +6071,10 @@ let _refLastProgQ = -1;
 let _refLastPlaying = null;
 let _refLastLoop = null;
 let _refLastTitle = '';
+let _refLastQueueSig = '';
+let _refLastLoopSig = '';
+let _refLastShuf = null;
+let _refLastRepeat = '';
 
 function formatRefMetaBadge(st) {
   if (!st || !st.loaded) return '—';
@@ -5788,27 +6098,87 @@ function drawRefWaveform(st) {
   const midY = h * 0.5;
   const prog = Math.max(0, Math.min(1, st?.progress || 0));
   const playX = prog * w;
+  const dur = Number(st?.duration) || 0;
+  const hasA = dur > 0 && st?.loopA !== null && Number.isFinite(Number(st.loopA));
+  const hasB = dur > 0 && st?.loopB !== null && Number.isFinite(Number(st.loopB));
+  const ax = hasA ? Math.max(0, Math.min(w, (Number(st.loopA) / dur) * w)) : -1;
+  const bx = hasB ? Math.max(0, Math.min(w, (Number(st.loopB) / dur) * w)) : -1;
+
+  if (hasA && hasB && bx > ax) {
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.22)';
+    ctx.fillRect(ax, 0, bx - ax, h);
+  }
 
   if (!peaks || !peaks.length) {
     ctx.fillStyle = 'rgba(255,255,255,0.22)';
     ctx.fillRect(0, midY - 1, w, 2);
     ctx.fillStyle = '#38bdf8';
     ctx.fillRect(0, midY - 1, playX, 2);
-    return;
+  } else {
+    const count = peaks.length;
+    const step = w / count;
+    const barW = Math.max(1, step - 0.8);
+    for (let i = 0; i < count; i++) {
+      const x = i * step;
+      const amp = Math.max(0.08, Math.min(1, peaks[i] || 0));
+      const bh = amp * (h - 4);
+      ctx.fillStyle = x <= playX ? '#38bdf8' : 'rgba(226, 232, 240, 0.28)';
+      ctx.fillRect(x, midY - bh * 0.5, barW, bh);
+    }
   }
 
-  const count = peaks.length;
-  const step = w / count;
-  const barW = Math.max(1, step - 0.8);
-  for (let i = 0; i < count; i++) {
-    const x = i * step;
-    const amp = Math.max(0.08, Math.min(1, peaks[i] || 0));
-    const bh = amp * (h - 4);
-    ctx.fillStyle = x <= playX ? '#38bdf8' : 'rgba(226, 232, 240, 0.28)';
-    ctx.fillRect(x, midY - bh * 0.5, barW, bh);
+  if (hasA) {
+    ctx.fillStyle = '#34d399';
+    ctx.fillRect(Math.min(w - 2, ax), 0, 2, h);
+    ctx.font = 'bold 8px ui-monospace, monospace';
+    ctx.fillText('A', Math.min(w - 8, ax + 3), 9);
   }
+  if (hasB) {
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(Math.max(0, bx - 2), 0, 2, h);
+    ctx.font = 'bold 8px ui-monospace, monospace';
+    ctx.fillText('B', Math.max(2, bx - 9), 9);
+  }
+
   ctx.fillStyle = '#f8fafc';
   ctx.fillRect(Math.min(w - 2, Math.max(0, playX - 0.75)), 0, 1.5, h);
+}
+
+function renderRefQueueList() {
+  const host = $('refQueueList');
+  if (!host) return;
+  const q = audio.getReferenceQueue?.() || { items: [], queueIndex: -1 };
+  const items = Array.isArray(q.items) ? q.items : [];
+  if (!items.length) {
+    host.innerHTML = '<div class="choice-sub" style="padding:6px 4px">Queue empty — drop audio files or click + Add.</div>';
+    return;
+  }
+  host.innerHTML = items.map((item, idx) => {
+    const label = item.displayTitle || item.title || item.fileName || `Track ${idx + 1}`;
+    const active = idx === q.queueIndex;
+    return (
+      `<div class="ref-queue-item${active ? ' active' : ''}" data-rq-idx="${idx}">`
+      + `<span class="mono muted">${idx + 1}</span>`
+      + `<span class="ref-queue-item-name" title="${escHtml(label)}">${escHtml(label)}</span>`
+      + `<button type="button" class="ref-queue-item-rm" data-rq-rm="${idx}" title="Remove track" aria-label="Remove ${escHtml(label)}">×</button>`
+      + `</div>`
+    );
+  }).join('');
+  host.querySelectorAll('[data-rq-idx]').forEach((row) => {
+    row.onclick = async () => {
+      const idx = Number(row.dataset.rqIdx);
+      await audio.jumpToReferenceTrack?.(idx, { autoPlay: true });
+      syncRefTrackPill(true);
+    };
+  });
+  host.querySelectorAll('[data-rq-rm]').forEach((btn) => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      const idx = Number(btn.dataset.rqRm);
+      audio.removeReferenceTrack?.(idx);
+      syncRefTrackPill(true);
+    };
+  });
 }
 
 function syncRefTrackPill(force = false) {
@@ -5817,7 +6187,10 @@ function syncRefTrackPill(force = false) {
   const st = audio.getReferenceTrackState?.(_refStateScratch);
   if (!st || !st.loaded) {
     pill.classList.add('hidden');
+    $('refQueuePopover')?.classList.add('hidden');
+    $('btnRefQueueToggle')?.setAttribute('aria-expanded', 'false');
     _refLastTitle = '';
+    _refLastQueueSig = '';
     return;
   }
   pill.classList.remove('hidden');
@@ -5841,6 +6214,52 @@ function syncRefTrackPill(force = false) {
       btnLoop.setAttribute('aria-pressed', loop ? 'true' : 'false');
     }
   }
+  const shuf = Boolean(st.shuffle);
+  if (force || shuf !== _refLastShuf) {
+    _refLastShuf = shuf;
+    const btnShuf = $('btnRefShuffle');
+    if (btnShuf) {
+      btnShuf.classList.toggle('active', shuf);
+      btnShuf.setAttribute('aria-pressed', shuf ? 'true' : 'false');
+    }
+  }
+  const rep = String(st.repeatMode || 'off');
+  if (force || rep !== _refLastRepeat) {
+    _refLastRepeat = rep;
+    const btnRep = $('btnRefRepeatMode');
+    if (btnRep) {
+      const label = rep === 'one' ? 'Rep: 1' : rep === 'all' ? 'Rep: All' : 'Rep: Off';
+      setText(btnRep, label);
+      btnRep.classList.toggle('active', rep !== 'off');
+    }
+  }
+  const loopSig = `${st.loopA ?? ''}:${st.loopB ?? ''}:${st.abLoopActive ? 1 : 0}`;
+  const loopChanged = loopSig !== _refLastLoopSig;
+  if (force || loopChanged) {
+    _refLastLoopSig = loopSig;
+    const hasA = st.loopA !== null && Number.isFinite(Number(st.loopA));
+    const hasB = st.loopB !== null && Number.isFinite(Number(st.loopB));
+    const btnA = $('btnRefLoopA');
+    const btnB = $('btnRefLoopB');
+    const btnClr = $('btnRefLoopClear');
+    if (btnA) {
+      btnA.classList.toggle('active', hasA);
+      btnA.setAttribute('aria-pressed', hasA ? 'true' : 'false');
+    }
+    if (btnB) {
+      btnB.classList.toggle('active', hasB);
+      btnB.setAttribute('aria-pressed', hasB ? 'true' : 'false');
+    }
+    btnClr?.classList.toggle('hidden', !hasA && !hasB);
+  }
+  const qLen = Math.max(1, Number(st.queueLength) || 1);
+  const qIdx = Math.max(0, Number(st.queueIndex) || 0);
+  const qSig = `${qIdx}/${qLen}`;
+  if (force || qSig !== _refLastQueueSig) {
+    _refLastQueueSig = qSig;
+    setText($('btnRefQueueToggle'), `${qIdx + 1}/${qLen}`);
+    renderRefQueueList();
+  }
   const curSec = Math.max(0, st.currentTime | 0);
   const durSec = Math.max(0, st.duration | 0);
   if (force || curSec !== _refLastSec || durSec !== _refLastDurSec) {
@@ -5849,7 +6268,7 @@ function syncRefTrackPill(force = false) {
     setText($('refTimeReadout'), `${fmtTime(curSec)} / ${fmtTime(durSec)}`);
   }
   const progQ = Math.round(Math.max(0, Math.min(1, st.progress || 0)) * 240);
-  if (force || progQ !== _refLastProgQ) {
+  if (force || progQ !== _refLastProgQ || loopChanged) {
     _refLastProgQ = progQ;
     drawRefWaveform(st);
   }
@@ -5859,6 +6278,16 @@ async function handleIncomingAudioFiles(fileList) {
   const files = Array.from(fileList || []).filter(Boolean);
   if (!files.length) return;
   const supported = files.filter((f) => isSupportedAudioFile(f));
+  if (supported.length > 0 && typeof audio.enqueueReferenceTracks === 'function') {
+    try {
+      await audio.enqueueReferenceTracks(supported, { autoPlay: true, replace: false });
+      syncRefTrackPill(true);
+      dismissEmptyCue();
+      return;
+    } catch {
+      // Fall back cleanly to single-track loader or streaming queue element
+    }
+  }
   const primary = supported[0] || files[0];
   const extras = files.filter((f) => f !== primary);
   if (typeof audio.loadReferenceTrack === 'function' && isSupportedAudioFile(primary)) {
@@ -6085,6 +6514,9 @@ function closeAllOverlays() {
   toggleTuningConsole(false);
   toggleSoundfieldConsole(false);
   setColorTrayOpen(false);
+  closeSystemHealthModal();
+  $('refQueuePopover')?.classList.add('hidden');
+  $('btnRefQueueToggle')?.setAttribute('aria-expanded', 'false');
 }
 
 let idleTimer = null;
@@ -6310,7 +6742,16 @@ window.addEventListener('keydown', (e) => {
       }
       break;
     case 'h': case 'H': setDeckPanel(!state.deckControls); break;
-    case 'i': case 'I': case ',': $('drawer').classList.contains('open') ? closeDrawer() : openDrawer('visual'); break;
+    case 'i': case 'I':
+      if (e.shiftKey) {
+        const dlg = $('systemHealthModal');
+        if (dlg?.open) closeSystemHealthModal();
+        else openSystemHealthModal();
+      } else {
+        $('drawer').classList.contains('open') ? closeDrawer() : openDrawer('visual');
+      }
+      break;
+    case ',': $('drawer').classList.contains('open') ? closeDrawer() : openDrawer('visual'); break;
     case 'q': case 'Q': DOM.sourceModal.classList.contains('open') ? closeSourceModal() : openSourceModal(); break;
     case 'b': case 'B': setDBFB(!state.dbfb); break;
     case 'x': case 'X': toggleFreeze(); break;
@@ -6321,10 +6762,16 @@ window.addEventListener('keydown', (e) => {
         setPerfHud(!state.perfHudOn);
       }
       break;
-    case 'l': case 'L': cycleTheme(); break;
+    case 'l': case 'L':
+      if (!e.shiftKey) cycleTheme();
+      break;
     case 'r': case 'R': shufflePreset(); break;
     case 'd': case 'D':
-      if (!e.shiftKey) setDrift(!state.driftOn);
+      if (e.shiftKey) {
+        toggleSplitCockpit();
+      } else {
+        setDrift(!state.driftOn);
+      }
       break;
     case ' ': e.preventDefault(); if (!audio.togglePlayPause()) { audio.startSynth('nocturne'); dismissEmptyCue(); } break;
     case 's': case 'S': takeSnapshot(); break;
@@ -6644,6 +7091,13 @@ function wireUI() {
       refreshSourcesUI();
     };
   });
+  $('synthList').querySelectorAll('[data-cal]').forEach((btn) => {
+    btn.onclick = async () => {
+      await audio.startCalibrationSignal?.(btn.dataset.cal);
+      dismissEmptyCue();
+      refreshSourcesUI();
+    };
+  });
 
   // Console Telemetry Interactive Cells
   $('btnTapBpm').onclick = () => {
@@ -6777,6 +7231,92 @@ function wireUI() {
     btnRefCollapse.onclick = () => {
       $('refTrackPill')?.classList.toggle('collapsed');
     };
+  }
+  $('btnRefPrev')?.addEventListener('click', async () => {
+    await audio.prevReferenceTrack?.({ autoPlay: true });
+    syncRefTrackPill(true);
+  });
+  $('btnRefNext')?.addEventListener('click', async () => {
+    await audio.nextReferenceTrack?.({ autoPlay: true });
+    syncRefTrackPill(true);
+  });
+  $('btnRefLoopA')?.addEventListener('click', () => {
+    const res = audio.setReferenceLoopA?.();
+    syncRefTrackPill(true);
+    if (res !== undefined) toast(`A-B Loop Start (A) set`);
+  });
+  $('btnRefLoopB')?.addEventListener('click', () => {
+    const res = audio.setReferenceLoopB?.();
+    syncRefTrackPill(true);
+    if (res !== undefined) toast(`A-B Loop End (B) set`);
+  });
+  $('btnRefLoopClear')?.addEventListener('click', () => {
+    audio.clearReferenceABLoop?.();
+    syncRefTrackPill(true);
+    toast('A-B Loop Cleared');
+  });
+  $('btnRefShuffle')?.addEventListener('click', () => {
+    const next = !state.refQueueShuffle;
+    state.refQueueShuffle = next;
+    store.set(SONORA_STORAGE_KEYS.REF_QUEUE_SHUFFLE, next);
+    audio.setReferenceShuffle?.(next);
+    syncRefTrackPill(true);
+    toast(next ? 'Reference Queue Shuffle: ON' : 'Reference Queue Shuffle: OFF');
+  });
+  $('btnRefRepeatMode')?.addEventListener('click', () => {
+    const order = ['off', 'all', 'one'];
+    const idx = order.indexOf(state.refQueueRepeat);
+    const next = order[(idx + 1) % order.length];
+    state.refQueueRepeat = next;
+    store.set(SONORA_STORAGE_KEYS.REF_QUEUE_REPEAT, next);
+    audio.setReferenceRepeatMode?.(next);
+    syncRefTrackPill(true);
+  });
+  $('btnRefQueueToggle')?.addEventListener('click', () => {
+    const pop = $('refQueuePopover');
+    const btn = $('btnRefQueueToggle');
+    if (!pop) return;
+    const willOpen = pop.classList.contains('hidden');
+    pop.classList.toggle('hidden', !willOpen);
+    btn?.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+    if (willOpen) renderRefQueueList();
+  });
+  $('btnRefQueueAdd')?.addEventListener('click', () => $('fileInput')?.click());
+
+  $('tcCrossfeedPills')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-xf]');
+    if (!btn) return;
+    setCrossfeedMode(btn.dataset.xf);
+  });
+
+  $('btnSplitCockpit')?.addEventListener('click', () => {
+    toggleSplitCockpit();
+  });
+  $('btnSplitCompanionClose')?.addEventListener('click', () => {
+    toggleSplitCockpit(false);
+  });
+
+  $('btnCloseSystemHealth')?.addEventListener('click', () => closeSystemHealthModal());
+  $('btnRefreshSystemHealth')?.addEventListener('click', () => refreshSystemHealthModal());
+  $('btnCopySystemHealth')?.addEventListener('click', async () => {
+    const snap = _lastSystemDiagSnapshot || await refreshSystemHealthModal();
+    const text = formatSystemDiagnosticsText(snap);
+    try {
+      await navigator.clipboard.writeText(text);
+      toast('Diagnostics copied to clipboard');
+    } catch {
+      toast('Clipboard unavailable — open DevTools to copy');
+    }
+  });
+  const sysDlg = $('systemHealthModal');
+  if (sysDlg && !('closedBy' in HTMLDialogElement.prototype)) {
+    const isOutside = (e) => {
+      const r = sysDlg.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    };
+    let pressedOutside = false;
+    sysDlg.addEventListener('pointerdown', (e) => { pressedOutside = isOutside(e); });
+    sysDlg.addEventListener('pointerup', (e) => { if (pressedOutside && isOutside(e)) sysDlg.close(); });
   }
   const refWave = $('refWaveCanvas');
   if (refWave) {
@@ -7894,11 +8434,14 @@ function syncDeckDspState(frameData = null) {
   _deckDspState.roomSize = state.roomSize;
   _deckDspState.sfDecayScale = state.sfDecayScale;
   _deckDspState.sfPreDelayMs = state.sfPreDelayMs;
+  _deckDspState.crossfeedMode = normalizeCrossfeedMode(state.crossfeedMode);
   _deckDspState.customIrMeta = audio.getCustomIrMeta?.() || null;
   _deckDspState.smtcMeta = state.smtcState;
   canvasEngine.dspState = _deckDspState;
   canvasEngine.setDeckDspState?.(_deckDspState);
   canvasEngine.setDeckSmtcMeta?.(state.smtcState);
+  splitCockpit?.setDspState?.(_deckDspState);
+  splitCockpit?.setSmtcMeta?.(state.smtcState);
   if (canvasEngine.sony) canvasEngine.sony.dspState = _deckDspState;
   if (canvasEngine.car) canvasEngine.car.dspState = _deckDspState;
   if (canvasEngine.hifi8) canvasEngine.hifi8.dspState = _deckDspState;
@@ -7907,6 +8450,7 @@ function syncDeckDspState(frameData = null) {
     frameData.dbfb = state.dbfb && !state.masterBypass;
     frameData.dbfbFreq = state.dbfbFreq;
     frameData.dsee = state.dsee && !state.masterBypass;
+    frameData.crossfeedMode = state.masterBypass ? 'off' : normalizeCrossfeedMode(state.crossfeedMode);
     frameData.masterBypass = state.masterBypass;
     frameData.eqBypass = state.eqBypass;
     frameData.calBypass = Boolean(state.calEqBypass);
@@ -7920,6 +8464,7 @@ function pushDesktopDspState() {
     masterBypass: Boolean(state.masterBypass),
     dbfb: Boolean(state.dbfb),
     dsee: Boolean(state.dsee),
+    crossfeedMode: normalizeCrossfeedMode(state.crossfeedMode),
     presetId: state.presetId,
   });
 }
@@ -7965,6 +8510,7 @@ function handleDesktopVisibilityState(vis) {
   const nextPaused = Boolean(vis?.pauseVisuals);
   const wasPaused = Boolean(state.desktopVisualsPaused);
   state.desktopVisualsPaused = nextPaused;
+  ambientBackdrop.setSystemTrayPaused?.(nextPaused);
   if (nextPaused) {
     if (rafId) {
       cancelAnimationFrame(rafId);
@@ -8092,6 +8638,11 @@ function tick(t) {
     if (dynamicsTuner.liveEnergy < 0.001) dynamicsTuner.liveEnergy = 0;
   }
 
+  ambientBackdrop.setSubBass?.(data.bass ?? 0);
+  if (splitCockpit?.getState?.().enabled) {
+    syncDeckDspState(tuned ? tuned.data : data);
+    splitCockpit.render(tuned ? tuned.data : data, t, tuned ? tuned.dt : dtSec);
+  }
   renderStageEqOverlay(tuned ? tuned.data : data, dtSec);
 
   if (state.ui === 'meters') {
@@ -8446,6 +8997,11 @@ function renderDeterministicFrame(presetId, {
       telemetry = { engine: 'am', active: true };
     }
 
+    if (splitCockpit?.getState?.().enabled) {
+      syncDeckDspState(frame);
+      splitCockpit.resize();
+      splitCockpit.render(frame, timeMs, dt);
+    }
     renderStageEqOverlay(frame, dt, { deterministic: true });
     if (state.tuningOpen) renderTuningConsoleGraph(frame);
 
@@ -8943,11 +9499,61 @@ window.sonora = {
     masterBypass: state.masterBypass,
     eqBypass: state.eqBypass,
     soundfield: state.soundfield,
+    crossfeedMode: normalizeCrossfeedMode(state.crossfeedMode),
     speakerConnected: audio.speakerConnected,
     outputSinkId: audio.outputSinkId,
     safeMonitorBlockedReason: audio.safeMonitorBlockedReason,
     analyserTapPos: state.analyserTapPos,
   }),
+  setCrossfeedMode: (mode, opts) => setCrossfeedMode(mode, { silent: true, ...opts }),
+  getCrossfeedMode: () => getCrossfeedMode(),
+  cycleCrossfeedMode: (opts) => cycleCrossfeedMode({ silent: true, ...opts }),
+  startCalibrationSignal: async (signalId) => {
+    const res = await audio.startCalibrationSignal?.(signalId);
+    dismissEmptyCue();
+    refreshSourcesUI();
+    return res;
+  },
+  stopCalibrationSignal: () => {
+    audio.stopCalibrationSignal?.();
+    refreshSourcesUI();
+  },
+  toggleSplitCockpit: (force, opts) => toggleSplitCockpit(force, { silent: true, ...opts }),
+  setSplitCockpitRatio: (ratio, opts) => setSplitCockpitRatio(ratio, { silent: true, ...opts }),
+  setSplitCompanionPreset: (presetId, opts) => setSplitCompanionPreset(presetId, { silent: true, ...opts }),
+  getSplitCockpitState: () => getSplitCockpitState(),
+  getCompanionHitRegions: () => getCompanionHitRegions(),
+  openSystemHealthModal: () => openSystemHealthModal(),
+  closeSystemHealthModal: () => closeSystemHealthModal(),
+  collectSystemDiagnostics: (overrides = {}) => collectSystemDiagnostics({
+    cinemaEngine,
+    webglEngine,
+    canvasEngine,
+    audio,
+    desktopBridge,
+    perfTelemetry: getPerfTelemetry(),
+    splitCockpit,
+    ...overrides,
+  }),
+  enqueueReferenceTracks: async (filesOrItems, opts = {}) => {
+    const res = await audio.enqueueReferenceTracks?.(filesOrItems, opts);
+    syncRefTrackPill(true);
+    return res;
+  },
+  setReferenceLoopA: (timeSec) => {
+    const res = audio.setReferenceLoopA?.(timeSec);
+    syncRefTrackPill(true);
+    return res;
+  },
+  setReferenceLoopB: (timeSec) => {
+    const res = audio.setReferenceLoopB?.(timeSec);
+    syncRefTrackPill(true);
+    return res;
+  },
+  clearReferenceABLoop: () => {
+    audio.clearReferenceABLoop?.();
+    syncRefTrackPill(true);
+  },
   getDeckHitRegions: () => {
     const cm = String(activePreset?.canvasMode || '');
     if (canvasEngine.isHeritageDeckMode?.(cm)) return canvasEngine.getActiveDeckHitRegionsCss?.() || [];
@@ -9095,6 +9701,9 @@ if (isPopoutConsole) {
   setDelayMix(state.delayMix, { silent: true });
   setDelayTime(state.delayTime, { silent: true });
   setStereoWidth(state.stereoWidth, { silent: true });
+  setCrossfeedMode(state.crossfeedMode, { silent: true });
+  audio.setReferenceShuffle?.(Boolean(state.refQueueShuffle));
+  audio.setReferenceRepeatMode?.(String(state.refQueueRepeat || 'off'));
   setLimiterCeiling(state.limiterCeiling, { silent: true });
   setLimiterAutoMakeup(state.limiterMakeup, { silent: true });
   const bootUrlProfile = typeof window !== 'undefined'
@@ -9130,6 +9739,9 @@ if (isPopoutConsole) {
   sovereignUX?.syncTheme?.(isLightTheme(), state.theme);
   setStageLighting({ rig: state.lightRig, exposure: state.stageExp, bloom: state.stageBloom }, { silent: true });
   applyPreset(state.presetId, { silent: true, immediate: true });
+  if (state.splitCockpitEnabled) {
+    toggleSplitCockpit(true, { silent: true });
+  }
   pushDesktopDspState();
   initSmtcListener();
   initPopoutConsoleSync();

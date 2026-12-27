@@ -138,7 +138,7 @@ export const PRESET_CATEGORIES = [
   "Spectrometers & Lab Instruments"
 ];
 
-// Active Hardware Decks, Mastering EQs, Lab Spectrometers & Pro Instruments (21)
+// Active Hardware Decks, Mastering EQs, Lab Spectrometers & Pro Instruments (22)
 export const PRESETS = [
   {
     "id": "hw-ta-e2000",
@@ -479,9 +479,26 @@ export const PRESETS = [
     "previewType": "lab-spec",
     "options": {}
   },
+  {
+    "id": "hw-sony-909es-stack",
+    "name": "Sony 909ES / SEQ-333ES Bi-Component VFD Stack",
+    "category": "Hardware Decks",
+    "tag": "Twin-chassis ES reference stack · SEQ-333ES 14-band stereo VFD + interactive 5-band EQ · 909ES amp with Soundfield, DBFB & Crossfeed",
+    "engine": "canvas",
+    "canvasMode": "hw-sony-909es-stack",
+    "accent": "#38bdf8",
+    "palette": [
+      "#bae6fd",
+      "#38bdf8",
+      "#12161d"
+    ],
+    "tags": ["sony", "909es", "seq-333es", "dual-chassis", "vfd", "stack", "crossfeed", "dbfb", "soundfield", "es"],
+    "previewType": "hardware",
+    "options": {}
+  },
 ];
 
-// Active Cinema 3D HDR Flagships & Signature Environments (18)
+// Active Cinema 3D HDR Flagships & Signature Environments (21)
 export const CINEMA_3D_PRESETS = [
   {
     "id": "cin3d-supernova-pulsar",
@@ -775,9 +792,60 @@ export const CINEMA_3D_PRESETS = [
     "previewType": "world-3d",
     "options": {}
   },
+  {
+    "id": "cin3d-ikeda-test-pattern",
+    "name": "Ikeda · Binary Barcode Monolith",
+    "category": "Cinema 3D Showcase",
+    "tag": "Quantized 64-column monochrome binary barcode light monolith · pre-fold derivative AA · downbeat register strobes & 2560×1440 wet-obsidian mirror",
+    "engine": "cinema3d",
+    "cinemaMode": "ikeda-test-pattern",
+    "accent": "#e2e8f0",
+    "palette": [
+      "#f8fafc",
+      "#94a3b8",
+      "#010204"
+    ],
+    "tags": ["ikeda", "test pattern", "barcode", "binary", "monolith", "monochrome", "timecode", "strobe"],
+    "previewType": "world-3d",
+    "options": {}
+  },
+  {
+    "id": "cin3d-henke-equation-manifold",
+    "name": "Henke · Equation Phase Manifold",
+    "category": "Cinema 3D Showcase",
+    "tag": "16K volumetric laser capsule micro-segments · coupled Clifford-Lissajous differential manifolds · Mie chamber haze & planar mirror bounce",
+    "engine": "cinema3d",
+    "cinemaMode": "henke-equation-manifold",
+    "accent": "#34d399",
+    "palette": [
+      "#a7f3d0",
+      "#22d3ee",
+      "#02060a"
+    ],
+    "tags": ["henke", "equation", "manifold", "clifford", "lissajous", "laser", "haze", "vector"],
+    "previewType": "world-3d",
+    "options": {}
+  },
+  {
+    "id": "cin3d-vogel-sonic-sculpture",
+    "name": "Vogel · 64-String Sonic Sculpture",
+    "category": "Cinema 3D Showcase",
+    "tag": "Matte-black anodized tension frame · 64 electromagnetic micro-solenoid strikers · damped 4-overtone titanium strings & planar obsidian mirror",
+    "engine": "cinema3d",
+    "cinemaMode": "vogel-sonic-sculpture",
+    "accent": "#cbd5e1",
+    "palette": [
+      "#f1f5f9",
+      "#64748b",
+      "#04060a"
+    ],
+    "tags": ["vogel", "sonic sculpture", "64-string", "solenoid", "titanium", "overtone", "kinetic"],
+    "previewType": "world-3d",
+    "options": {}
+  },
 ];
 
-// Dedicated On-Demand 3D Graphics & Visual Environments (18 Cinema 3D + 9 Precision 5K Shaders = 27)
+// Dedicated On-Demand 3D Graphics & Visual Environments (21 Cinema 3D + 9 Precision 5K Shaders = 30)
 export const WORLD_3D_PRESETS = [
   ...CINEMA_3D_PRESETS,
   {

@@ -39,6 +39,46 @@ export const PRESET_MACRO_REGISTRY = Object.freeze({
     { id: 'shockwaveImpulse', label: 'Shockwave Impulse', min: 0.0, max: 2.2, default: 1.0, step: 0.05, unit: 'x' },
     { id: 'ribbonTrailLength', label: 'Ribbon Trail Length', min: 0.3, max: 2.0, default: 1.0, step: 0.05, unit: 'x' },
   ]),
+  'cin3d-ikeda-test-pattern': freezeMacroList([
+    { id: 'barcodeBitDensity', label: 'Barcode Bit Density', min: 0.4, max: 2.0, default: 1.0, step: 0.05, unit: 'x' },
+    { id: 'pulseVelocity', label: 'Pulse Velocity', min: 0.25, max: 2.5, default: 1.0, step: 0.05, unit: 'x' },
+    { id: 'contrastClamp', label: 'Contrast Clamp', min: 0.4, max: 1.6, default: 1.0, step: 0.05, unit: 'x' },
+  ]),
+  'cin3d-henke-equation-manifold': freezeMacroList([
+    { id: 'harmonicRatioMorph', label: 'Harmonic Ratio Morph', min: 0.2, max: 2.0, default: 1.0, step: 0.05, unit: 'x' },
+    { id: 'laserPersistence', label: 'Laser Persistence', min: 0.3, max: 2.0, default: 1.0, step: 0.05, unit: 'x' },
+    { id: 'chamberHaze', label: 'Chamber Haze', min: 0.2, max: 1.8, default: 1.0, step: 0.05, unit: 'x' },
+  ]),
+  'cin3d-vogel-sonic-sculpture': freezeMacroList([
+    { id: 'stringExcursion', label: 'String Excursion', min: 0.3, max: 2.2, default: 1.0, step: 0.05, unit: 'x' },
+    { id: 'overtoneModeOrder', label: 'Overtone Mode Order', min: 1.0, max: 4.0, default: 2.0, step: 0.1, unit: '' },
+    { id: 'dampingDecay', label: 'Damping Decay', min: 0.3, max: 2.0, default: 1.0, step: 0.05, unit: 'x' },
+  ]),
+  'cin3d-wellenwanne-caustics': freezeMacroList([
+    { id: 'waveAmplitude', label: 'Wave Amplitude', min: 0.3, max: 2.0, default: 1.0, step: 0.05, unit: 'x' },
+    { id: 'causticDispersion', label: 'Caustic Dispersion', min: 0.2, max: 2.0, default: 1.0, step: 0.05, unit: 'x' },
+    { id: 'transducerDrive', label: 'Transducer Drive', min: 0.3, max: 2.2, default: 1.0, step: 0.05, unit: 'x' },
+  ]),
+  'cin3d-cymatic-ferrofluid-plate': freezeMacroList([
+    { id: 'modalFrequencyOrder', label: 'Modal Frequency Order', min: 0.5, max: 2.0, default: 1.0, step: 0.05, unit: 'x' },
+    { id: 'spikeExcursion', label: 'Spike Excursion', min: 0.3, max: 2.0, default: 1.0, step: 0.05, unit: 'x' },
+    { id: 'rimGrazing', label: 'Rim Grazing', min: 0.3, max: 2.0, default: 1.0, step: 0.05, unit: 'x' },
+  ]),
+  'cin3d-sony-turntable': freezeMacroList([
+    { id: 'platterRpmMode', label: 'Platter RPM Mode', min: 33.33, max: 45.0, default: 33.33, step: 11.67, unit: ' RPM' },
+    { id: 'quartzStrobeGlow', label: 'Quartz Strobe Glow', min: 0.2, max: 2.0, default: 1.0, step: 0.05, unit: 'x' },
+    { id: 'plinthRimLight', label: 'Plinth Rim Light', min: 0.2, max: 2.0, default: 1.0, step: 0.05, unit: 'x' },
+  ]),
+  'cin3d-biophony-spectral-tapestry': freezeMacroList([
+    { id: 'canopyStrataLift', label: 'Canopy Strata Lift', min: 0.4, max: 2.0, default: 1.0, step: 0.05, unit: 'x' },
+    { id: 'ribbonLuminance', label: 'Ribbon Luminance', min: 0.3, max: 1.8, default: 1.0, step: 0.05, unit: 'x' },
+    { id: 'mirrorReflectivity', label: 'Mirror Reflectivity', min: 0.2, max: 1.8, default: 1.0, step: 0.05, unit: 'x' },
+  ]),
+  'cin3d-kurokawa-unfold-nebula': freezeMacroList([
+    { id: 'filamentDensity', label: 'Filament Density', min: 0.4, max: 2.0, default: 1.0, step: 0.05, unit: 'x' },
+    { id: 'accretionShockGain', label: 'Accretion Shock Gain', min: 0.3, max: 2.0, default: 1.0, step: 0.05, unit: 'x' },
+    { id: 'starfieldIncandescence', label: 'Starfield Incandescence', min: 0.3, max: 2.0, default: 1.0, step: 0.05, unit: 'x' },
+  ]),
 });
 
 const EMPTY_MACROS = Object.freeze([]);

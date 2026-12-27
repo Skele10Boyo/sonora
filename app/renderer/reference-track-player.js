@@ -719,6 +719,13 @@ function buildAudioBufferFromDecoded(audioCtx, decoded) {
   };
 }
 
+const REPEAT_MODES = Object.freeze(['off', 'all', 'one']);
+
+function normalizeRepeatMode(mode) {
+  const key = String(mode ?? '').trim().toLowerCase();
+  return REPEAT_MODES.includes(key) ? key : 'off';
+}
+
 export class ReferenceTrackPlayer {
   constructor({ audioCtx = null, destinationNode = null, onStateChange = null } = {}) {
     this.audioCtx = audioCtx || null;
@@ -729,6 +736,19 @@ export class ReferenceTrackPlayer {
     this.playing = false;
     this.loop = false;
     this.playbackRate = 1.0;
+
+    // Multi-track gapless playlist queue
+    this.queue = [];
+    this.queueIndex = -1;
+    this.shuffle = false;
+    this.repeatMode = 'off'; // 'off' | 'all' | 'one'
+    this._shuffleOrder = [];
+    this._nextTrackSeq = 1;
+
+    // Sample-accurate A-B loop audition markers
+    this.loopA = null;
+    this.loopB = null;
+    this.abLoopActive = false;
 
     this.buffer = null;
     this.sourceNode = null;
@@ -769,6 +789,22 @@ export class ReferenceTrackPlayer {
     this.onStateChange(this.getState());
   }
 
+  _syncSourceLoop() {
+    const src = this.sourceNode;
+    if (!src) return;
+    if (this.abLoopActive && this.loopA !== null && this.loopB !== null && this.loopB > this.loopA) {
+      src.loop = true;
+      src.loopStart = this.loopA;
+      src.loopEnd = this.loopB;
+    } else {
+      src.loop = this.loop;
+      try {
+        if ('loopStart' in src || src.loopStart !== undefined) src.loopStart = 0;
+        if ('loopEnd' in src || src.loopEnd !== undefined) src.loopEnd = this.duration > 0 ? this.duration : 0;
+      } catch {}
+    }
+  }
+
   _teardownSourceNode() {
     const src = this.sourceNode;
     this.sourceNode = null;
@@ -792,6 +828,497 @@ export class ReferenceTrackPlayer {
     }
     this._objectUrl = '';
     this._useElement = false;
+  }
+
+  _rebuildShuffleOrder(anchorIndex = this.queueIndex) {
+    const len = this.queue.length;
+    if (len === 0) {
+      this._shuffleOrder = [];
+      return;
+    }
+    const order = new Array(len);
+    for (let i = 0; i < len; i++) order[i] = i;
+    // Fisher-Yates shuffle
+    for (let i = len - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = order[i];
+      order[i] = order[j];
+      order[j] = tmp;
+    }
+    if (anchorIndex >= 0 && anchorIndex < len) {
+      const pos = order.indexOf(anchorIndex);
+      if (pos > 0) {
+        const tmp = order[0];
+        order[0] = order[pos];
+        order[pos] = tmp;
+      }
+    }
+    this._shuffleOrder = order;
+  }
+
+  _getAdjacentQueueIndex(dir, { wrap = false } = {}) {
+    const len = this.queue.length;
+    if (len === 0) return -1;
+    if (this.shuffle && this._shuffleOrder.length === len && this.queueIndex >= 0) {
+      const pos = this._shuffleOrder.indexOf(this.queueIndex);
+      if (pos >= 0) {
+        const nextPos = pos + dir;
+        if (nextPos >= 0 && nextPos < len) return this._shuffleOrder[nextPos];
+        if (wrap) return this._shuffleOrder[((nextPos % len) + len) % len];
+        return -1;
+      }
+    }
+    const cur = this.queueIndex >= 0 ? this.queueIndex : (dir >= 0 ? -1 : 0);
+    const nextIdx = cur + dir;
+    if (nextIdx >= 0 && nextIdx < len) return nextIdx;
+    if (wrap) return ((nextIdx % len) + len) % len;
+    return -1;
+  }
+
+  async _decodeQueueItem(item) {
+    if (!item) return null;
+    if (item.buffer) return item;
+    if (item.decodePromise) return item.decodePromise;
+
+    item.decodePromise = (async () => {
+      let rawBuf = null;
+      if (item.arrayBuffer) {
+        const view = toUint8View(item.arrayBuffer);
+        if (view && view.byteLength > 0) {
+          rawBuf = item.arrayBuffer instanceof ArrayBuffer
+            ? item.arrayBuffer
+            : view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength);
+        }
+      } else if (item.file && typeof item.file.arrayBuffer === 'function') {
+        rawBuf = await item.file.arrayBuffer();
+        item.arrayBuffer = rawBuf;
+      }
+      if (!rawBuf || rawBuf.byteLength === 0) {
+        item.decodePromise = null;
+        return item;
+      }
+
+      const bytes = toUint8View(rawBuf);
+      const parsedMeta = parseAudioFileMetadata(bytes, item.fileName);
+      item.metadata = {
+        ...parsedMeta,
+        title: parsedMeta.title || item.metadata.title,
+        artist: parsedMeta.artist || item.metadata.artist,
+        album: parsedMeta.album || item.metadata.album,
+        displayTitle: parsedMeta.displayTitle || item.metadata.displayTitle,
+        format: parsedMeta.format || item.metadata.format,
+        sampleRate: parsedMeta.sampleRate || item.metadata.sampleRate,
+        bitDepth: parsedMeta.bitDepth || item.metadata.bitDepth,
+        channels: parsedMeta.channels || item.metadata.channels,
+      };
+
+      let audioBuffer = null;
+      let channelArrays = null;
+      if (this.audioCtx && typeof this.audioCtx.decodeAudioData === 'function') {
+        try {
+          audioBuffer = await this.audioCtx.decodeAudioData(rawBuf.slice(0));
+        } catch {
+          audioBuffer = null;
+        }
+      }
+      if (!audioBuffer) {
+        try {
+          const decoded = decodeWavBuffer(rawBuf);
+          audioBuffer = buildAudioBufferFromDecoded(this.audioCtx, decoded);
+          channelArrays = decoded.channels;
+        } catch {
+          audioBuffer = null;
+        }
+      }
+      if (audioBuffer && !channelArrays) {
+        const chCount = Math.max(0, audioBuffer.numberOfChannels || 0);
+        channelArrays = [];
+        for (let c = 0; c < chCount; c++) {
+          if (typeof audioBuffer.getChannelData === 'function') {
+            channelArrays.push(audioBuffer.getChannelData(c));
+          }
+        }
+      }
+      if (audioBuffer) {
+        if (!item.metadata.sampleRate && audioBuffer.sampleRate) item.metadata.sampleRate = audioBuffer.sampleRate;
+        if (!item.metadata.channels && audioBuffer.numberOfChannels) item.metadata.channels = audioBuffer.numberOfChannels;
+        item.buffer = audioBuffer;
+        item.channelArrays = channelArrays;
+        item.duration = Number.isFinite(audioBuffer.duration)
+          ? audioBuffer.duration
+          : (audioBuffer.sampleRate > 0 ? audioBuffer.length / audioBuffer.sampleRate : 0);
+        item.waveformPeaks = computeWaveformPeaks(channelArrays, DEFAULT_PEAK_BUCKETS);
+        item.decoded = true;
+      }
+      item.decodePromise = null;
+      return item;
+    })();
+
+    return item.decodePromise;
+  }
+
+  _predecodeNext() {
+    if (this._disposed || this.queue.length < 2) return;
+    const nextIdx = this._getAdjacentQueueIndex(1, { wrap: this.repeatMode === 'all' });
+    if (nextIdx >= 0 && nextIdx !== this.queueIndex) {
+      const nextItem = this.queue[nextIdx];
+      if (nextItem && !nextItem.buffer && !nextItem.decodePromise) {
+        this._decodeQueueItem(nextItem).catch(() => {});
+      }
+    }
+  }
+
+  async enqueueFiles(filesOrItems, { autoPlay = false, replace = false } = {}) {
+    if (this._disposed) throw new Error('ReferenceTrackPlayer has been disposed.');
+    const list = Array.from(filesOrItems || []).filter(Boolean);
+    if (replace) {
+      this._loadToken++;
+      this.stop();
+      this._teardownElement();
+      this.clearABLoop();
+      this.queue = [];
+      this.queueIndex = -1;
+      this._shuffleOrder = [];
+      this.buffer = null;
+      this.loaded = false;
+      this.duration = 0;
+      this.metadata = createEmptyMetadata();
+      this.waveformPeaks.fill(0);
+    }
+
+    const firstAddedIdx = this.queue.length;
+    const added = [];
+    for (const entry of list) {
+      let file = null;
+      let arrayBuffer = null;
+      let fileName = '';
+      let mimeType = '';
+      let metaBytes = null;
+
+      if (typeof entry.arrayBuffer === 'function') {
+        file = entry;
+        fileName = entry.name || '';
+        mimeType = entry.type || '';
+        if (typeof entry.slice === 'function') {
+          try {
+            const headLen = Math.min(Number(entry.size) || 262144, 262144);
+            metaBytes = toUint8View(await entry.slice(0, headLen).arrayBuffer());
+          } catch {
+            metaBytes = null;
+          }
+        }
+        if (!metaBytes) {
+          try {
+            arrayBuffer = await entry.arrayBuffer();
+            metaBytes = toUint8View(arrayBuffer);
+          } catch {
+            metaBytes = null;
+          }
+        }
+      } else if (entry && (entry.arrayBuffer || entry.file)) {
+        file = entry.file || null;
+        arrayBuffer = entry.arrayBuffer || null;
+        fileName = entry.fileName || entry.name || file?.name || '';
+        mimeType = entry.mimeType || entry.type || file?.type || '';
+        if (arrayBuffer) {
+          metaBytes = toUint8View(arrayBuffer);
+        } else if (file && typeof file.slice === 'function') {
+          try {
+            const headLen = Math.min(Number(file.size) || 262144, 262144);
+            metaBytes = toUint8View(await file.slice(0, headLen).arrayBuffer());
+          } catch {
+            metaBytes = null;
+          }
+        }
+      } else {
+        continue;
+      }
+
+      const metadata = parseAudioFileMetadata(metaBytes, fileName);
+      const item = {
+        id: `ref-${this._nextTrackSeq++}`,
+        fileName,
+        mimeType,
+        file,
+        arrayBuffer,
+        metadata,
+        buffer: null,
+        channelArrays: null,
+        duration: 0,
+        waveformPeaks: new Float32Array(DEFAULT_PEAK_BUCKETS),
+        decoded: false,
+        decodePromise: null,
+      };
+      this.queue.push(item);
+      added.push(item);
+    }
+
+    if (added.length > 0) {
+      this._rebuildShuffleOrder(this.queueIndex >= 0 ? this.queueIndex : firstAddedIdx);
+      if (replace || !this.loaded) {
+        await this.jumpTo(firstAddedIdx, { autoPlay });
+      } else {
+        this._predecodeNext();
+        this._emitState();
+      }
+    } else if (replace) {
+      this._emitState();
+    }
+    return this.getQueueSnapshot();
+  }
+
+  removeTrack(indexOrId) {
+    if (this.queue.length === 0) return this.getQueueSnapshot();
+    let idx = -1;
+    if (typeof indexOrId === 'number' && Number.isInteger(indexOrId)) {
+      if (indexOrId >= 0 && indexOrId < this.queue.length) idx = indexOrId;
+    } else {
+      idx = this.queue.findIndex((it) => it.id === indexOrId);
+    }
+    if (idx < 0) return this.getQueueSnapshot();
+
+    const wasActive = idx === this.queueIndex;
+    const wasPlaying = this.playing;
+    const [removed] = this.queue.splice(idx, 1);
+    if (removed) {
+      removed.buffer = null;
+      removed.channelArrays = null;
+      removed.decodePromise = null;
+    }
+
+    if (this.queue.length === 0) {
+      this.queueIndex = -1;
+      this._shuffleOrder = [];
+      if (wasActive) {
+        this.stop();
+        this._teardownElement();
+        this.clearABLoop();
+        this.buffer = null;
+        this.loaded = false;
+        this.duration = 0;
+        this.metadata = createEmptyMetadata();
+        this.waveformPeaks.fill(0);
+      }
+    } else if (wasActive) {
+      const nextIdx = Math.min(idx, this.queue.length - 1);
+      this.queueIndex = nextIdx;
+      this._rebuildShuffleOrder(nextIdx);
+      this.jumpTo(nextIdx, { autoPlay: wasPlaying }).catch(() => {});
+    } else {
+      if (idx < this.queueIndex) this.queueIndex -= 1;
+      this._rebuildShuffleOrder(this.queueIndex);
+      this._predecodeNext();
+    }
+    this._emitState();
+    return this.getQueueSnapshot();
+  }
+
+  async jumpTo(index, { autoPlay = this.playing } = {}) {
+    if (this._disposed || !Number.isInteger(index) || index < 0 || index >= this.queue.length) {
+      return this.getState();
+    }
+    const item = this.queue[index];
+    const token = ++this._loadToken;
+    this.stop();
+    this._teardownElement();
+    this.clearABLoop();
+
+    await this._decodeQueueItem(item);
+    if (token !== this._loadToken || this._disposed) return this.getState();
+
+    let usedElement = false;
+    if (!item.buffer) {
+      const canUseElement = typeof Audio !== 'undefined'
+        && typeof URL !== 'undefined'
+        && typeof URL.createObjectURL === 'function'
+        && (item.file || item.arrayBuffer || typeof Blob !== 'undefined')
+        && this.audioCtx
+        && typeof this.audioCtx.createMediaElementSource === 'function';
+      if (!canUseElement) {
+        throw new Error(`Unable to decode audio track "${item.fileName || item.metadata.format}".`);
+      }
+      const blob = item.file || new Blob([item.arrayBuffer], { type: item.mimeType || 'audio/flac' });
+      this._attachMediaElement(blob);
+      usedElement = true;
+    }
+
+    if (token !== this._loadToken || this._disposed) return this.getState();
+
+    this.queueIndex = index;
+    this._useElement = usedElement;
+    this.buffer = item.buffer;
+    this.metadata = item.metadata;
+    if (item.buffer) {
+      this.duration = item.duration;
+      this.waveformPeaks = item.waveformPeaks;
+    } else {
+      this.duration = Number.isFinite(this._audioEl?.duration) ? this._audioEl.duration : 0;
+      this.waveformPeaks.fill(0);
+    }
+    this.loaded = true;
+    this.playing = false;
+    this._offsetSec = 0;
+    this._startCtxTime = 0;
+    this._rebuildShuffleOrder(index);
+    this._predecodeNext();
+    this._emitState();
+
+    if (autoPlay) {
+      this.play();
+    }
+    return this.getState();
+  }
+
+  async next({ autoPlay = true, naturalEnd = false } = {}) {
+    if (this._disposed || this.queue.length === 0) return this.getState();
+    const wrap = naturalEnd ? (this.repeatMode === 'all') : true;
+    const nextIdx = this._getAdjacentQueueIndex(1, { wrap });
+    if (nextIdx < 0) {
+      this.playing = false;
+      this._offsetSec = 0;
+      this._emitState();
+      return this.getState();
+    }
+    return this.jumpTo(nextIdx, { autoPlay });
+  }
+
+  async prev({ autoPlay = true } = {}) {
+    if (this._disposed || this.queue.length === 0) return this.getState();
+    const prevIdx = this._getAdjacentQueueIndex(-1, { wrap: true });
+    if (prevIdx < 0) return this.getState();
+    return this.jumpTo(prevIdx, { autoPlay });
+  }
+
+  setShuffle(enabled) {
+    this.shuffle = Boolean(enabled);
+    this._rebuildShuffleOrder(this.queueIndex);
+    this._predecodeNext();
+    this._emitState();
+    return this.shuffle;
+  }
+
+  setRepeatMode(mode) {
+    this.repeatMode = normalizeRepeatMode(mode);
+    this.loop = this.repeatMode === 'one';
+    if (this._useElement && this._audioEl) {
+      this._audioEl.loop = this.loop;
+    }
+    this._syncSourceLoop();
+    this._predecodeNext();
+    this._emitState();
+    return this.repeatMode;
+  }
+
+  getQueueSnapshot() {
+    return {
+      items: this.queue.map((it, idx) => ({
+        id: it.id,
+        index: idx,
+        fileName: it.fileName,
+        title: it.metadata.title,
+        artist: it.metadata.artist,
+        album: it.metadata.album,
+        displayTitle: it.metadata.displayTitle,
+        format: it.metadata.format,
+        sampleRate: it.metadata.sampleRate,
+        bitDepth: it.metadata.bitDepth,
+        channels: it.metadata.channels,
+        duration: it.duration,
+        decoded: Boolean(it.buffer),
+        active: idx === this.queueIndex,
+      })),
+      queueIndex: this.queueIndex,
+      queueLength: this.queue.length,
+      shuffle: this.shuffle,
+      repeatMode: this.repeatMode,
+    };
+  }
+
+  setLoopA(timeSec = this.getCurrentTime()) {
+    const raw = Number(timeSec);
+    if (!Number.isFinite(raw)) {
+      return { loopA: this.loopA, loopB: this.loopB, abLoopActive: this.abLoopActive };
+    }
+    const clamped = Math.max(0, this.duration > 0 ? Math.min(this.duration, raw) : raw);
+    this.loopA = clamped;
+    if (this.loopB !== null) {
+      if (this.loopB < this.loopA) {
+        const tmp = this.loopA;
+        this.loopA = this.loopB;
+        this.loopB = tmp;
+      }
+      this.abLoopActive = (this.loopB - this.loopA) >= 0.02;
+    } else {
+      this.abLoopActive = false;
+    }
+    this._syncSourceLoop();
+    this._emitState();
+    return { loopA: this.loopA, loopB: this.loopB, abLoopActive: this.abLoopActive };
+  }
+
+  setLoopB(timeSec = this.getCurrentTime()) {
+    const raw = Number(timeSec);
+    if (!Number.isFinite(raw)) {
+      return { loopA: this.loopA, loopB: this.loopB, abLoopActive: this.abLoopActive };
+    }
+    const clamped = Math.max(0, this.duration > 0 ? Math.min(this.duration, raw) : raw);
+    if (this.loopA !== null) {
+      if (clamped < this.loopA) {
+        this.loopB = this.loopA;
+        this.loopA = clamped;
+      } else {
+        this.loopB = clamped;
+      }
+      this.abLoopActive = (this.loopB - this.loopA) >= 0.02;
+    } else {
+      this.loopB = clamped;
+      this.abLoopActive = false;
+    }
+    this._syncSourceLoop();
+    this._emitState();
+    return { loopA: this.loopA, loopB: this.loopB, abLoopActive: this.abLoopActive };
+  }
+
+  clearABLoop() {
+    this.loopA = null;
+    this.loopB = null;
+    this.abLoopActive = false;
+    this._syncSourceLoop();
+    this._emitState();
+    return { loopA: null, loopB: null, abLoopActive: false };
+  }
+
+  _attachMediaElement(blob) {
+    this._objectUrl = URL.createObjectURL(blob);
+    if (!this._audioEl) {
+      this._audioEl = new Audio();
+      this._audioEl.crossOrigin = 'anonymous';
+      this._audioElNode = this.audioCtx.createMediaElementSource(this._audioEl);
+      this._audioEl.addEventListener('ended', () => {
+        if (!this._useElement || this.abLoopActive || this.loop || this.repeatMode === 'one') return;
+        if (this.queue.length > 0 && this.queueIndex >= 0) {
+          this.next({ autoPlay: true, naturalEnd: true }).catch(() => {});
+          return;
+        }
+        this.playing = false;
+        this._offsetSec = 0;
+        this._emitState();
+      });
+      this._audioEl.addEventListener('loadedmetadata', () => {
+        if (!this._useElement) return;
+        if (Number.isFinite(this._audioEl.duration) && this._audioEl.duration > 0) {
+          this.duration = this._audioEl.duration;
+          this._emitState();
+        }
+      });
+    }
+    this._audioEl.src = this._objectUrl;
+    this._audioEl.loop = this.loop;
+    this._audioEl.playbackRate = this.playbackRate;
+    if (this.destinationNode && this._audioElNode) {
+      try { this._audioElNode.disconnect(); } catch {}
+      this._audioElNode.connect(this.destinationNode);
+    }
   }
 
   async loadFile(file, opts = {}) {
@@ -821,6 +1348,7 @@ export class ReferenceTrackPlayer {
 
     this.stop();
     this._teardownElement();
+    this.clearABLoop();
 
     const meta = parseAudioFileMetadata(bytes, fileName);
     let audioBuffer = null;
@@ -867,32 +1395,7 @@ export class ReferenceTrackPlayer {
         throw new Error(`Unable to decode audio track "${fileName || meta.format}".`);
       }
       const blob = file || new Blob([rawBuf], { type: mimeType || 'audio/flac' });
-      this._objectUrl = URL.createObjectURL(blob);
-      if (!this._audioEl) {
-        this._audioEl = new Audio();
-        this._audioEl.crossOrigin = 'anonymous';
-        this._audioElNode = this.audioCtx.createMediaElementSource(this._audioEl);
-        this._audioEl.addEventListener('ended', () => {
-          if (!this._useElement || this.loop) return;
-          this.playing = false;
-          this._offsetSec = 0;
-          this._emitState();
-        });
-        this._audioEl.addEventListener('loadedmetadata', () => {
-          if (!this._useElement) return;
-          if (Number.isFinite(this._audioEl.duration) && this._audioEl.duration > 0) {
-            this.duration = this._audioEl.duration;
-            this._emitState();
-          }
-        });
-      }
-      this._audioEl.src = this._objectUrl;
-      this._audioEl.loop = this.loop;
-      this._audioEl.playbackRate = this.playbackRate;
-      if (this.destinationNode && this._audioElNode) {
-        try { this._audioElNode.disconnect(); } catch {}
-        this._audioElNode.connect(this.destinationNode);
-      }
+      this._attachMediaElement(blob);
       usedElement = true;
     }
 
@@ -937,6 +1440,13 @@ export class ReferenceTrackPlayer {
     }
     const elapsed = Math.max(0, this._now() - this._startCtxTime) * this.playbackRate;
     const raw = this._offsetSec + elapsed;
+    if (this.abLoopActive && this.loopA !== null && this.loopB !== null && this.loopB > this.loopA) {
+      if (raw >= this.loopA) {
+        const span = this.loopB - this.loopA;
+        return this.loopA + ((raw - this.loopA) % span);
+      }
+      return raw;
+    }
     if (this.duration > 0) {
       return this.loop ? (raw % this.duration) : Math.min(this.duration, raw);
     }
@@ -977,7 +1487,6 @@ export class ReferenceTrackPlayer {
     this._teardownSourceNode();
     const src = this.audioCtx.createBufferSource();
     src.buffer = this.buffer;
-    src.loop = this.loop;
     if (src.playbackRate && typeof src.playbackRate === 'object') {
       src.playbackRate.value = this.playbackRate;
     } else {
@@ -993,12 +1502,17 @@ export class ReferenceTrackPlayer {
     this._offsetSec = offset;
     this._startCtxTime = this._now();
     this.sourceNode = src;
+    this._syncSourceLoop();
     this.playing = true;
 
     src.onended = () => {
       if (this.sourceNode !== src) return;
       this.sourceNode = null;
-      if (this.loop) return;
+      if (this.abLoopActive || this.loop || this.repeatMode === 'one') return;
+      if (this.queue.length > 0 && this.queueIndex >= 0) {
+        this.next({ autoPlay: true, naturalEnd: true }).catch(() => {});
+        return;
+      }
       this.playing = false;
       this._offsetSec = 0;
       this._emitState();
@@ -1066,12 +1580,15 @@ export class ReferenceTrackPlayer {
 
   setLoop(enabled) {
     this.loop = Boolean(enabled);
+    if (this.loop) {
+      this.repeatMode = 'one';
+    } else if (this.repeatMode === 'one') {
+      this.repeatMode = 'off';
+    }
     if (this._useElement && this._audioEl) {
       this._audioEl.loop = this.loop;
     }
-    if (this.sourceNode) {
-      this.sourceNode.loop = this.loop;
-    }
+    this._syncSourceLoop();
     this._emitState();
     return this.loop;
   }
@@ -1118,6 +1635,12 @@ export class ReferenceTrackPlayer {
     this.playing = false;
     this.loaded = false;
     this.buffer = null;
+    this.queue = [];
+    this.queueIndex = -1;
+    this._shuffleOrder = [];
+    this.loopA = null;
+    this.loopB = null;
+    this.abLoopActive = false;
     this.duration = 0;
     this._offsetSec = 0;
     this.onStateChange = null;
@@ -1142,6 +1665,13 @@ export class ReferenceTrackPlayer {
       bitDepth: 0,
       channels: 0,
       waveformPeaks: this.waveformPeaks,
+      queueLength: 0,
+      queueIndex: -1,
+      shuffle: false,
+      repeatMode: 'off',
+      loopA: null,
+      loopB: null,
+      abLoopActive: false,
     };
     const cur = this.getCurrentTime();
     const dur = this.duration > 0 ? this.duration : 0;
@@ -1161,6 +1691,13 @@ export class ReferenceTrackPlayer {
     target.bitDepth = m.bitDepth;
     target.channels = m.channels;
     target.waveformPeaks = this.waveformPeaks;
+    target.queueLength = this.queue.length;
+    target.queueIndex = this.queueIndex;
+    target.shuffle = this.shuffle;
+    target.repeatMode = this.repeatMode;
+    target.loopA = this.loopA;
+    target.loopB = this.loopB;
+    target.abLoopActive = this.abLoopActive;
     return target;
   }
 }

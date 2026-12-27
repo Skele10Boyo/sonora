@@ -18,13 +18,44 @@ import {
   resolveRenderProfile,
 } from './cinema-math.js';
 import { createProceduralLibrary } from './procedural-pbr.js';
-import { buildCinemaScene } from './cinema-scenes.js';
+import { buildCinemaScene, CINEMA_SCENE_MODES } from './cinema-scenes.js';
 import { acquireSafeWebGL2Context } from './webgl-context-guard.js';
 import { REFLECTION_EXCLUDE_LAYER } from './planar-reflection.js';
 
 export { isSoftwareRasterizer, resolveRenderProfile };
 
 export const VALID_DEBUG_PASSES = Object.freeze(['beauty', 'normals', 'bloom', 'depth', 'fluid', 'beam']);
+
+const COMPLETION_STATUS_KHR = 0x91B1;
+
+/**
+ * Computes gentle vertical FOV collimation and matched pullback distance for ultrawide aspects (> 2.2),
+ * preserving 16:9 and narrower viewports verbatim (zero framing drift).
+ */
+export function computeUltrawideCameraFraming({
+  aspect = 16 / 9,
+  baseVFovDeg = 42,
+  adaptiveDist = 18,
+} = {}) {
+  const safeAspect = Number.isFinite(Number(aspect)) && Number(aspect) > 0 ? Number(aspect) : 16 / 9;
+  const safeBaseFov = Number.isFinite(Number(baseVFovDeg)) && Number(baseVFovDeg) > 0 ? Number(baseVFovDeg) : 42;
+  const safeDist = Number.isFinite(Number(adaptiveDist)) && Number(adaptiveDist) > 0 ? Number(adaptiveDist) : 18;
+  if (safeAspect <= 2.2) {
+    return { vFovDeg: safeBaseFov, adaptiveDist: safeDist, isUltrawide: false, headroomFactor: 1.0 };
+  }
+  const t = Math.min(1, (safeAspect - 2.2) / (32 / 9 - 2.2));
+  const s = t * t * (3 - 2 * t);
+  const vFovDeg = safeBaseFov * (1 - 0.075 * s);
+  const headroomFactor = (
+    Math.tan((safeBaseFov * Math.PI) / 360) / Math.tan((vFovDeg * Math.PI) / 360)
+  ) * (1 + 0.065 * s);
+  return {
+    vFovDeg,
+    adaptiveDist: safeDist * headroomFactor,
+    isUltrawide: true,
+    headroomFactor,
+  };
+}
 
 function readInitialDebugPass() {
   try {
@@ -760,6 +791,20 @@ export class SonoraCinemaEngine {
     this._onContextLost = null;
     this._onContextRestored = null;
 
+    // Ultrawide framing cache (projection matrix updates ONLY when aspect or baseVFovDeg changes)
+    this._lastFramingAspect = -1;
+    this._lastFramingBaseFov = -1;
+    this._lastFraming = { vFovDeg: 42, adaptiveDist: 18, isUltrawide: false, headroomFactor: 1.0 };
+
+    // Non-blocking KHR_parallel_shader_compile background program warm-up state
+    this._khrParallelCompile = null;
+    this._shaderPrewarmQueue = [];
+    this._shaderPrewarmDone = new Set();
+    this._shaderPrewarmInflight = null;
+    this._shaderPrewarmFinalized = 0;
+    this._shaderPrewarmActive = false;
+    this._shaderPrewarmScratchCam = null;
+
     // AOV diagnostic pass state (?debugPass=beauty|normals|bloom|depth|fluid|beam)
     this.debugPass = readInitialDebugPass();
     this._normalAovMat = null;
@@ -984,6 +1029,12 @@ export class SonoraCinemaEngine {
     this.hdrFloatSupported = hasColorFloat;
     this.timerRing.attach(activeGl, { disabled: this.isSoftwareGl });
     this._detectGpuInfo(activeGl);
+    this._khrParallelCompile = null;
+    if (activeGl && typeof activeGl.getExtension === 'function') {
+      try {
+        this._khrParallelCompile = activeGl.getExtension('KHR_parallel_shader_compile') || null;
+      } catch {}
+    }
 
     // Build shared procedural PBR & volumetric texture library + HDR PMREM environment once
     this.library = createProceduralLibrary(renderer);
@@ -1172,6 +1223,7 @@ export class SonoraCinemaEngine {
       e?.preventDefault?.();
       this._wasActiveBeforeContextLoss = Boolean(this.active);
       this.timerRing.reset();
+      this._resetShaderPrewarm({ clearDone: true });
       this._contextLost = true;
       this.contextLossCount += 1;
       this.active = false;
@@ -1188,6 +1240,12 @@ export class SonoraCinemaEngine {
         this.governor?.setMode(this.effectiveSoftwareGl ? 'ci-software' : 'unleashed');
         this.timerRing.attach(restoredGl, { disabled: this.isSoftwareGl });
         this._detectGpuInfo(restoredGl);
+        this._khrParallelCompile = null;
+        if (restoredGl && typeof restoredGl.getExtension === 'function') {
+          try {
+            this._khrParallelCompile = restoredGl.getExtension('KHR_parallel_shader_compile') || null;
+          } catch {}
+        }
         this.library?.dispose?.();
         this.library = createProceduralLibrary(this.renderer);
         if (this.audioSpectrumTex) this.audioSpectrumTex.needsUpdate = true;
@@ -1525,9 +1583,8 @@ export class SonoraCinemaEngine {
     this.pointerDv = 0;
     this.pointerActive = 0;
 
-    // Sync locked vertical FOV
-    this.camera.fov = this.sceneController.vFovDeg || 42;
-    this.camera.updateProjectionMatrix();
+    // Sync locked vertical FOV (with smooth collimation for ultrawide aspects > 2.2)
+    this._syncCameraFraming(this.camera.aspect || 16 / 9, this.sceneController.vFovDeg || 42, { forceMatrix: true });
     this.renderPass.scene = this.scene;
     this.renderPass.camera = this.camera;
 
@@ -1683,7 +1740,258 @@ export class SonoraCinemaEngine {
     this.resize();
     this.active = true;
     this._softBusy = false;
+    if (!this.offscreen && !this.effectiveSoftwareGl && this._khrParallelCompile) {
+      this.prewarmScenePrograms();
+    }
     return true;
+  }
+
+  _syncCameraFraming(aspect = null, baseVFovDeg = null, { forceMatrix = false } = {}) {
+    if (!this.camera) return this._lastFraming;
+    const rawAspect = aspect ?? this.camera.aspect ?? 16 / 9;
+    const safeAspect = Number.isFinite(Number(rawAspect)) && Number(rawAspect) > 0 ? Number(rawAspect) : 16 / 9;
+    const rawBaseFov = baseVFovDeg ?? this.sceneController?.vFovDeg ?? 42;
+    const safeBaseFov = Number.isFinite(Number(rawBaseFov)) && Number(rawBaseFov) > 0 ? Number(rawBaseFov) : 42;
+
+    const aspectChanged = Math.abs(safeAspect - this._lastFramingAspect) >= 1e-6;
+    const baseFovChanged = Math.abs(safeBaseFov - this._lastFramingBaseFov) >= 1e-6;
+    const camOutOfSync = Math.abs((this.camera.aspect || 0) - safeAspect) >= 1e-6
+      || Math.abs((this.camera.fov || 0) - this._lastFraming.vFovDeg) >= 1e-6;
+
+    if (!forceMatrix && !aspectChanged && !baseFovChanged && !camOutOfSync) {
+      return this._lastFraming;
+    }
+
+    const framing = computeUltrawideCameraFraming({
+      aspect: safeAspect,
+      baseVFovDeg: safeBaseFov,
+      adaptiveDist: 1,
+    });
+    this._lastFramingAspect = safeAspect;
+    this._lastFramingBaseFov = safeBaseFov;
+    this._lastFraming = framing;
+
+    this.camera.aspect = safeAspect;
+    this.camera.fov = framing.vFovDeg;
+    this.camera.updateProjectionMatrix();
+    return framing;
+  }
+
+  hasParallelShaderCompile() {
+    return Boolean(this._khrParallelCompile);
+  }
+
+  getShaderPrewarmStatus() {
+    return {
+      supported: Boolean(this._khrParallelCompile),
+      queued: this._shaderPrewarmQueue.length,
+      inflight: this._shaderPrewarmInflight ? 1 : 0,
+      finalized: this._shaderPrewarmFinalized,
+      active: Boolean(this._shaderPrewarmActive),
+    };
+  }
+
+  prewarmScenePrograms(modes = null, { force = false } = {}) {
+    if (!this.isMounted || !this.renderer || this._contextLost) {
+      return this.getShaderPrewarmStatus();
+    }
+    if (this.effectiveSoftwareGl && !force) {
+      return this.getShaderPrewarmStatus();
+    }
+    const candidates = Array.isArray(modes) && modes.length > 0 ? modes : CINEMA_SCENE_MODES;
+    for (let i = 0; i < candidates.length; i++) {
+      const mode = String(candidates[i] || '').trim();
+      if (!mode) continue;
+      if (!force && mode === this.mode) continue;
+      if (this._shaderPrewarmDone.has(mode)) continue;
+      if (this._shaderPrewarmInflight && this._shaderPrewarmInflight.mode === mode) continue;
+      if (this._shaderPrewarmQueue.includes(mode)) continue;
+      this._shaderPrewarmQueue.push(mode);
+    }
+    this._shaderPrewarmActive = this._shaderPrewarmQueue.length > 0 || Boolean(this._shaderPrewarmInflight);
+    return this.getShaderPrewarmStatus();
+  }
+
+  _disposeScratchPrewarm(entry) {
+    if (!entry) return;
+    entry.disposed = true;
+    try {
+      entry.controller?.dispose?.();
+    } catch {}
+    entry.controller = null;
+    if (entry.scene) {
+      try {
+        entry.scene.traverse((obj) => {
+          if (obj.isInstancedMesh) {
+            try { obj.dispose?.(); } catch {}
+          }
+        });
+        while (entry.scene.children.length > 0) {
+          entry.scene.remove(entry.scene.children[0]);
+        }
+        entry.scene.environment = null;
+        entry.scene.fog = null;
+      } catch {}
+      entry.scene = null;
+    }
+    entry.programs = null;
+  }
+
+  _resetShaderPrewarm({ clearDone = false } = {}) {
+    this._shaderPrewarmQueue.length = 0;
+    if (this._shaderPrewarmInflight) {
+      this._disposeScratchPrewarm(this._shaderPrewarmInflight);
+      this._shaderPrewarmInflight = null;
+    }
+    if (clearDone) {
+      this._shaderPrewarmDone.clear();
+      this._shaderPrewarmFinalized = 0;
+    }
+    this._shaderPrewarmActive = false;
+  }
+
+  _stepShaderPrewarm({ allowOffscreen = false } = {}) {
+    if (!this.isMounted || !this.renderer || this._contextLost) return false;
+    if (this.offscreen && !allowOffscreen) return false;
+
+    const gl = typeof this.renderer.getContext === 'function' ? this.renderer.getContext() : null;
+    const khr = this._khrParallelCompile;
+
+    if (this._shaderPrewarmInflight) {
+      const entry = this._shaderPrewarmInflight;
+      if (entry.disposed) {
+        this._shaderPrewarmInflight = null;
+        this._shaderPrewarmActive = this._shaderPrewarmQueue.length > 0;
+        return false;
+      }
+      if (entry.promisePending) {
+        return false;
+      }
+
+      let ready = Boolean(entry.compileDone);
+      if (!ready && khr && gl && typeof gl.getProgramParameter === 'function' && Array.isArray(entry.programs) && entry.programs.length > 0) {
+        const completionEnum = khr.COMPLETION_STATUS_KHR || COMPLETION_STATUS_KHR;
+        ready = true;
+        for (let i = 0; i < entry.programs.length; i++) {
+          const prog = entry.programs[i];
+          if (!prog) continue;
+          try {
+            if (!gl.getProgramParameter(prog, completionEnum)) {
+              ready = false;
+              break;
+            }
+          } catch {
+            // Treat unsupported/deleted program handle as completed so queue never stalls
+          }
+        }
+      } else if (!ready) {
+        ready = true;
+      }
+
+      if (ready) {
+        const doneMode = entry.mode;
+        this._disposeScratchPrewarm(entry);
+        this._shaderPrewarmInflight = null;
+        this._shaderPrewarmDone.add(doneMode);
+        this._shaderPrewarmFinalized += 1;
+        this._shaderPrewarmActive = this._shaderPrewarmQueue.length > 0;
+        return true;
+      }
+      return false;
+    }
+
+    if (this._shaderPrewarmQueue.length === 0) {
+      this._shaderPrewarmActive = false;
+      return false;
+    }
+
+    let nextMode = '';
+    while (this._shaderPrewarmQueue.length > 0) {
+      const candidate = this._shaderPrewarmQueue.shift();
+      if (candidate && !this._shaderPrewarmDone.has(candidate)) {
+        nextMode = candidate;
+        break;
+      }
+    }
+    if (!nextMode) {
+      this._shaderPrewarmActive = false;
+      return false;
+    }
+
+    const scratchScene = new THREE.Scene();
+    if (!this._shaderPrewarmScratchCam) {
+      this._shaderPrewarmScratchCam = new THREE.PerspectiveCamera(42, this.camera?.aspect || 16 / 9, 0.25, 600);
+      this._shaderPrewarmScratchCam.layers.enable(REFLECTION_EXCLUDE_LAYER);
+    } else {
+      this._shaderPrewarmScratchCam.aspect = this.camera?.aspect || 16 / 9;
+      this._shaderPrewarmScratchCam.updateProjectionMatrix();
+    }
+
+    const entry = {
+      mode: nextMode,
+      scene: scratchScene,
+      controller: null,
+      programs: [],
+      compileDone: false,
+      promisePending: false,
+      disposed: false,
+    };
+    this._shaderPrewarmInflight = entry;
+    this._shaderPrewarmActive = true;
+
+    try {
+      entry.controller = buildCinemaScene(nextMode, scratchScene, this.library, {
+        renderer: this.renderer,
+        aspect: this._shaderPrewarmScratchCam.aspect,
+        qualityTier: this.governor?.tier ?? 0,
+        hdrFloatSupported: this.hdrFloatSupported,
+        isSoftwareGl: this.effectiveSoftwareGl,
+        renderProfile: this.renderProfile,
+        audioTextures: this._audioTexBundle,
+      });
+
+      if (typeof this.renderer.compileAsync === 'function') {
+        entry.promisePending = true;
+        Promise.resolve(this.renderer.compileAsync(scratchScene, this._shaderPrewarmScratchCam))
+          .then(() => {
+            if (entry.disposed) return;
+            entry.promisePending = false;
+            entry.compileDone = true;
+          })
+          .catch(() => {
+            if (entry.disposed) return;
+            entry.promisePending = false;
+            entry.compileDone = true;
+          });
+      } else {
+        const beforePrograms = new Set(Array.isArray(this.renderer.info?.programs) ? this.renderer.info.programs : []);
+        if (typeof this.renderer.compile === 'function') {
+          this.renderer.compile(scratchScene, this._shaderPrewarmScratchCam);
+        }
+        const afterPrograms = Array.isArray(this.renderer.info?.programs) ? this.renderer.info.programs : [];
+        const newHandles = [];
+        for (let i = 0; i < afterPrograms.length; i++) {
+          const item = afterPrograms[i];
+          if (!beforePrograms.has(item) && item?.program) {
+            newHandles.push(item.program);
+          }
+        }
+        entry.programs = newHandles;
+        if (!khr || newHandles.length === 0) {
+          entry.compileDone = true;
+        }
+      }
+    } catch {
+      entry.promisePending = false;
+      entry.compileDone = true;
+    }
+
+    return true;
+  }
+
+  stepShaderPrewarmForTest() {
+    this._stepShaderPrewarm({ allowOffscreen: true });
+    return this.getShaderPrewarmStatus();
   }
 
   resize() {
@@ -1717,8 +2025,7 @@ export class SonoraCinemaEngine {
     this._activeBloomScale = bloomScale;
     this._syncGpuCalibratorContext();
 
-    this.camera.aspect = cssW / Math.max(1, cssH);
-    this.camera.updateProjectionMatrix();
+    this._syncCameraFraming(cssW / Math.max(1, cssH), this.sceneController?.vFovDeg || 42);
 
     this._syncHdrTargetSamples(budget.msaaSamples);
     this.renderer.setPixelRatio(dpr);
@@ -1791,7 +2098,7 @@ export class SonoraCinemaEngine {
     this.camYaw += (goalYaw - this.camYaw) * damp;
     this.camPitch += (goalPitch - this.camPitch) * damp;
 
-    // 3. Aspect-adaptive 4:3-to-32:9 camera distance with locked vertical FOV (zero-alloc opts)
+    // 3. Aspect-adaptive 4:3-to-32:9 camera distance with smooth ultrawide FOV collimation (zero-alloc opts)
     const camCfg = this.sceneController.cameraConfig;
     const aspect = this.camera.aspect || 16 / 9;
     const camOpts = this._camDistOpts;
@@ -1802,7 +2109,8 @@ export class SonoraCinemaEngine {
     camOpts.margin = camCfg.margin ?? 1.14;
     camOpts.minFactor = camCfg.minFactor ?? 0.94;
     camOpts.maxFactor = camCfg.maxFactor ?? 1.46;
-    const adaptiveDist = computeAdaptiveCameraDistance(camOpts);
+    const framing = this._syncCameraFraming(aspect, camOpts.vFovDeg);
+    const adaptiveDist = computeAdaptiveCameraDistance(camOpts) * framing.headroomFactor;
 
     // 4. Advance active 3D scene simulation & update camera/lights/shaders (with Stage Rig & pointer wake)
     this._pointerState.u = this.pointerU;
@@ -1961,6 +2269,7 @@ export class SonoraCinemaEngine {
         ultraChanged = this.governor.ultra120Active !== prevUltra;
       }
       if (tierChanged || ultraChanged) this.resize();
+      if (this._shaderPrewarmActive) this._stepShaderPrewarm();
       if (this.effectiveSoftwareGl) this._scheduleSoftwareCooldown();
     }
   }
@@ -2177,6 +2486,8 @@ export class SonoraCinemaEngine {
         msaaSamples: 0,
         bloomMips: 0,
         hdrFloatSupported: this.hdrFloatSupported,
+        khrParallelShaderCompile: this.hasParallelShaderCompile(),
+        shaderPrewarm: this.getShaderPrewarmStatus(),
         contextLossCount: this.contextLossCount,
         geometries: 0,
         textures: 0,
@@ -2208,6 +2519,8 @@ export class SonoraCinemaEngine {
       msaaSamples: this.hdrTarget?.samples ?? 0,
       bloomMips: this.bloomPass?.nMips ?? 0,
       hdrFloatSupported: this.hdrFloatSupported,
+      khrParallelShaderCompile: this.hasParallelShaderCompile(),
+      shaderPrewarm: this.getShaderPrewarmStatus(),
       contextLossCount: this.contextLossCount,
       stageExposure: this.stageExposure,
       stageBloom: this.stageBloom,
@@ -2265,6 +2578,7 @@ export class SonoraCinemaEngine {
       this._softSyncTimer = 0;
     }
     if (this.isMounted) {
+      this._resetShaderPrewarm({ clearDone: false });
       this._disposeCurrentScene();
     }
   }
@@ -2295,6 +2609,9 @@ export class SonoraCinemaEngine {
       this._softSyncTimer = 0;
     }
     this._detachInteractions();
+    this._resetShaderPrewarm({ clearDone: true });
+    this._shaderPrewarmScratchCam = null;
+    this._khrParallelCompile = null;
     if (!this.isMounted) return;
 
     this._disposeCurrentScene();

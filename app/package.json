@@ -1,7 +1,7 @@
 {
   "name": "sonora-audiomotion",
   "productName": "Sonora — Audio Spectrum Studio",
-  "version": "8.4.0",
+  "version": "9.0.0",
   "type": "module",
   "description": "Precision desktop & web audio spectrum analyzer, ITU-R BS.1770-4 mastering meter suite, photorealistic machined Hi-Fi hardware decks, scientific lab instruments, and on-demand 3D visual environments.",
   "main": "desktop/main.cjs",

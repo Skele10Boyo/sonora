@@ -1,11 +1,11 @@
 {
   "generatedAt": "2026-12-27",
-  "totalPresets": 48,
+  "totalPresets": 52,
   "tiers": {
     "cinema3d": {
-      "count": 18,
+      "count": 21,
       "badge": "3D HDR",
-      "avgQualityScore": 9.89,
+      "avgQualityScore": 9.9,
       "suiteCount": 1
     },
     "webgl2": {
@@ -15,9 +15,9 @@
       "suiteCount": 3
     },
     "hardware": {
-      "count": 21,
+      "count": 22,
       "badge": "DECK",
-      "avgQualityScore": 9.14,
+      "avgQualityScore": 9.15,
       "suiteCount": 6
     },
     "archive": {
@@ -27,15 +27,15 @@
       "suiteCount": 0
     }
   },
-  "studioDefaultCount": 27,
-  "activeNonArchiveCount": 48,
+  "studioDefaultCount": 30,
+  "activeNonArchiveCount": 52,
   "demotedCinemaCount": 0,
   "demotedWebglCount": 0,
   "demotedHardwareCount": 0,
   "physicalScaleTiers": {
     "1": 4,
     "2": 8,
-    "3": 36
+    "3": 40
   },
   "supersededRedirects": {
     "bench-neon-highway": "cin3d-vector-highway",
@@ -49,6 +49,33 @@
     "3d-solar-aurora-station": "cin3d-supernova-pulsar"
   },
   "completedUpgrades": [
+    {
+      "batch": "Phase 10 (Sound-Art Masterworks)",
+      "queueSlot": 1,
+      "legacyId": null,
+      "cinema3dId": "cin3d-ikeda-test-pattern",
+      "status": "completed",
+      "name": "Ikeda · Binary Barcode Monolith",
+      "qualityScore": 9.95
+    },
+    {
+      "batch": "Phase 10 (Sound-Art Masterworks)",
+      "queueSlot": 2,
+      "legacyId": null,
+      "cinema3dId": "cin3d-henke-equation-manifold",
+      "status": "completed",
+      "name": "Henke · Equation Phase Manifold",
+      "qualityScore": 9.95
+    },
+    {
+      "batch": "Phase 10 (Sound-Art Masterworks)",
+      "queueSlot": 3,
+      "legacyId": null,
+      "cinema3dId": "cin3d-vogel-sonic-sculpture",
+      "status": "completed",
+      "name": "Vogel · 64-String Sonic Sculpture",
+      "qualityScore": 9.95
+    },
     {
       "batch": "Phase 9 (Masterplan 5K Flagships)",
       "queueSlot": 1,

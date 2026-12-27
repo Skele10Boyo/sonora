@@ -79,6 +79,7 @@ const api = Object.freeze({
   setLogin: (on) => ipcRenderer.invoke('set-login', on),
   getLogin: () => ipcRenderer.invoke('get-login'),
   getDisplayInfo: () => ipcRenderer.invoke('get-display-info'),
+  getSystemDiagnostics: () => ipcRenderer.invoke('sonora:get-system-diagnostics'),
   setFrameRate: (fps) => ipcRenderer.invoke('set-frame-rate', fps),
   setUncappedFps: (on, relaunch = false) => ipcRenderer.invoke('set-uncapped-fps', on, relaunch),
   screenshot: (dataUrl) => ipcRenderer.invoke('screenshot', dataUrl),

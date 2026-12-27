@@ -35,6 +35,15 @@ export {
   buildLozanoVoiceArrayScene,
 } from './cinema-scenes-signature.js';
 
+export {
+  evaluateIkedaBarcodeStratum,
+  buildIkedaTestPatternScene,
+  evaluateHenkePhaseManifold,
+  buildHenkeEquationManifoldScene,
+  evaluateVogelSonicSculpture,
+  buildVogelSonicSculptureScene,
+} from './cinema-scenes-masterworks.js';
+
 // ============================================================================
 // SHARED ZERO-GC SCRATCH STATE & CONSTANTS (Chromesthesia Glass Harp)
 // ============================================================================

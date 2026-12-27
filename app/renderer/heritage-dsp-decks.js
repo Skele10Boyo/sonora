@@ -75,6 +75,19 @@ const STR_UTIL_BUTTONS = [
   { label: 'A/B DRY', action: 'toggleMasterBypass', param: 0, ledCol: '#ff453a' },
 ];
 
+const S909_EQ_LABELS = ['60', '230', '910', '3.6k', '12k'];
+
+const S909_BUTTONS = [
+  { label: 'HALL',                   action: 'setSoundfield',   param: 'hall',    kind: 'sf',  w: 102, ledCol: '#5ce1ff' },
+  { label: 'OPERA',                  action: 'setSoundfield',   param: 'opera',   kind: 'sf',  w: 102, ledCol: '#5ce1ff' },
+  { label: 'CHURCH',                 action: 'setSoundfield',   param: 'church',  kind: 'sf',  w: 106, ledCol: '#5ce1ff' },
+  { label: 'JAZZ',                   action: 'setSoundfield',   param: 'jazz',    kind: 'sf',  w: 98,  ledCol: '#5ce1ff' },
+  { label: 'STADIUM',                action: 'setSoundfield',   param: 'stadium', kind: 'sf',  w: 112, ledCol: '#5ce1ff' },
+  { label: 'DBFB',                   action: 'dbfb',            param: 0,         kind: 'dsp', w: 98,  ledCol: '#ffb84d' },
+  { label: 'CROSSFEED',              action: 'toggleCrossfeed', param: 0,         kind: 'xf',  w: 126, ledCol: '#4cf2dc' },
+  { label: 'SOURCE DIRECT / BYPASS', action: 'setSoundfield',   param: 'off',     kind: 'sf',  w: 200, ledCol: '#38f298' },
+];
+
 const SPK_TAGS = ['L', 'C', 'R', 'SL', 'SR', 'LFE'];
 
 const IS_LITTLE_ENDIAN = new Uint8Array(new Uint32Array([0x01020304]).buffer)[0] === 4;
@@ -229,6 +242,9 @@ export class HeritageDspDecks {
     this._curCalBypass = false;
     this._curDbfb = false;
     this._curDsee = false;
+    this._curCrossfeedMode = 'off';
+    this._curEqGains = [0, 0, 0, 0, 0];
+    this._eqDragBay = { x: 0, y: 0, w: 0, h: 0 };
     this._curSfMix = 0.36;
     this._curRoomSize = 0.5;
     this._curEqFreqs = EQ_CENTER_FREQS;
@@ -254,6 +270,22 @@ export class HeritageDspDecks {
     this._strHold = new Float32Array(STR_RTA_BANDS);
     this._strLit = new Int16Array(STR_RTA_BANDS);
     this._strPk = new Int16Array(STR_RTA_BANDS);
+
+    // Sony 909ES / SEQ-333ES dual-channel 14-band spectrum state (zero GC per frame)
+    this._s909BarsL = new Float32Array(RTA_BANDS);
+    this._s909BarsR = new Float32Array(RTA_BANDS);
+    this._s909PeaksL = new Float32Array(RTA_BANDS);
+    this._s909PeaksR = new Float32Array(RTA_BANDS);
+    this._s909HoldL = new Float32Array(RTA_BANDS);
+    this._s909HoldR = new Float32Array(RTA_BANDS);
+    this._s909LitL = new Int16Array(RTA_BANDS);
+    this._s909LitR = new Int16Array(RTA_BANDS);
+    this._s909PkL = new Int16Array(RTA_BANDS);
+    this._s909PkR = new Int16Array(RTA_BANDS);
+    this._s909LvL = 0;
+    this._s909LvR = 0;
+    this._s909PeakDbL = 0;
+    this._s909PeakDbR = 0;
 
     // CDP-R10 Dual-Mono 40-segment bargraph state
     this._cdpLevelL = 0;
@@ -300,7 +332,10 @@ export class HeritageDspDecks {
       m === 'sony-cdp-r10' ||
       m === 'hw-str-d2020' ||
       m === 'hw-sony-str-d2020' ||
-      m === 'sony-str-d2020'
+      m === 'sony-str-d2020' ||
+      m === 'hw-sony-909es-stack' ||
+      m === 'hw-909es-stack' ||
+      m === 'sony-909es-stack'
     );
   }
 
@@ -333,6 +368,22 @@ export class HeritageDspDecks {
     this._strBars.fill(0);
     this._strPeaks.fill(0);
     this._strHold.fill(0);
+    this._s909BarsL.fill(0);
+    this._s909BarsR.fill(0);
+    this._s909PeaksL.fill(0);
+    this._s909PeaksR.fill(0);
+    this._s909HoldL.fill(0);
+    this._s909HoldR.fill(0);
+    this._s909LitL.fill(0);
+    this._s909LitR.fill(0);
+    this._s909PkL.fill(0);
+    this._s909PkR.fill(0);
+    this._s909LvL = 0;
+    this._s909LvR = 0;
+    this._s909PeakDbL = 0;
+    this._s909PeakDbR = 0;
+    this._curCrossfeedMode = 'off';
+    this._curEqGains.fill(0);
     this._cdpLevelL = 0;
     this._cdpLevelR = 0;
     this._cdpPeakL = 0;
@@ -417,6 +468,17 @@ export class HeritageDspDecks {
     const dy = this._toDeckY(py);
     if (this.dragHitIdx >= 0 && this.dragHitIdx < this.hitCount) {
       const h = this.hits[this.dragHitIdx];
+      if (h.action === 'eqBandDrag') {
+        const bay = this._eqDragBay;
+        const bayY = bay && bay.h > 4 ? bay.y : h.y;
+        const bayH = bay && bay.h > 4 ? bay.h : Math.max(1, h.h);
+        const norm = clamp(1 - (dy - bayY) / bayH, 0, 1);
+        const db = clamp(Math.round((norm * 24 - 12) * 10) / 10, -12, 12);
+        const bandIdx = clamp(Math.round(fin(h.param, 0)), 0, 4);
+        this._curEqGains[bandIdx] = db;
+        this.onAction?.('setEqBand', { band: bandIdx, db });
+        return true;
+      }
       const u = clamp(1 - (dy - h.y) / Math.max(1, h.h), 0, 1);
       if (h.action === 'volKnob') {
         this.volume = u;
@@ -440,7 +502,7 @@ export class HeritageDspDecks {
     const idx = this._findHit(dx, dy);
     if (idx < 0) return false;
     const h = this.hits[idx];
-    if (h.action === 'volKnob' || h.action === 'sfMixKnob') {
+    if (h.action === 'volKnob' || h.action === 'sfMixKnob' || h.action === 'eqBandDrag') {
       this.dragHitIdx = idx;
       this.handlePointerMove(px, py);
       return true;
@@ -455,6 +517,12 @@ export class HeritageDspDecks {
       this._curCalBypass = !this._curCalBypass;
     } else if (h.action === 'toggleMasterBypass') {
       this._curMasterBypass = !this._curMasterBypass;
+    } else if (h.action === 'toggleCrossfeed') {
+      this._curCrossfeedMode = this._curCrossfeedMode === 'off'
+        ? 'monitors-60'
+        : this._curCrossfeedMode === 'monitors-60'
+          ? 'nearfield-45'
+          : 'off';
     }
     this.onAction?.(h.action, h.param);
     return true;
@@ -2564,6 +2632,829 @@ export class HeritageDspDecks {
     );
   }
 
+  /* ==========================================================================
+     DECK 4: Sony 909ES / SEQ-333ES Dual-Chassis Bi-Component VFD Stack
+     ========================================================================== */
+  _sampleS909Rta(data) {
+    const b64 = data?.bands64 && data.bands64.length >= 64 ? data.bands64 : null;
+    const spec = data?.specSmooth && data.specSmooth.length >= 64 ? data.specSmooth : null;
+    const freqL = data?.freqL && data.freqL.length >= 64 ? data.freqL : null;
+    const freqR = data?.freqR && data.freqR.length >= 64 ? data.freqR : null;
+    const freq = data?.freqMain && data.freqMain.length >= 64 ? data.freqMain : null;
+    const sr = clamp(fin(data?.sampleRate, 48000), 8000, 384000);
+    const dt = this._dt;
+    const atk = 1 - Math.exp(-dt * 34);
+    const rel = 1 - Math.exp(-dt * 10.5);
+    const silent = fin(data?.rmsLin, 0) <= 0.00012 && !b64 && !spec && !freq && !freqL && !freqR;
+
+    // Gentle stereo balance skew derived strictly from live L/R dB meters when per-channel FFT is absent
+    const dbL = clamp(fin(data?.dbL, -60), -96, 6);
+    const dbR = clamp(fin(data?.dbR, -60), -96, 6);
+    const balDelta = clamp((dbR - dbL) * 0.03, -0.22, 0.22);
+    const gainL = clamp(1 - balDelta, 0.65, 1.25);
+    const gainR = clamp(1 + balDelta, 0.65, 1.25);
+
+    const sampleSrc = (src, isFloat, b) => {
+      const len = src.length;
+      const nyq = sr * 0.5;
+      const lo = clamp(Math.floor((RTA_FREQS[b] * 0.78 / nyq) * len), 1, len - 1);
+      const hi = clamp(Math.ceil((RTA_FREQS[b] * 1.26 / nyq) * len), lo, len - 1);
+      let maxV = 0;
+      for (let i = lo; i <= hi; i++) {
+        const raw = fin(src[i], 0);
+        const v = isFloat ? raw : raw * (1 / 255);
+        if (v > maxV) maxV = v;
+      }
+      return maxV;
+    };
+
+    for (let b = 0; b < RTA_BANDS; b++) {
+      let tgtL = 0;
+      let tgtR = 0;
+      if (!silent) {
+        if (freqL && freqR) {
+          tgtL = sampleSrc(freqL, false, b);
+          tgtR = sampleSrc(freqR, false, b);
+        } else {
+          let base = 0;
+          if (spec) base = sampleSrc(spec, true, b);
+          else if (freq) base = sampleSrc(freq, false, b);
+          if (b64) {
+            const b0 = Math.min(63, Math.floor((b / RTA_BANDS) * 64));
+            const b1 = Math.min(63, Math.max(b0, Math.floor(((b + 1) / RTA_BANDS) * 64) - 1));
+            let maxB = 0;
+            for (let k = b0; k <= b1; k++) {
+              const bv = fin(b64[k], 0);
+              if (bv > maxB) maxB = bv;
+            }
+            base = (spec || freq) ? (base * 0.58 + clamp(maxB, 0, 1) * 0.42) : maxB;
+          }
+          const tilt = ((b & 1) === 0 ? -0.025 : 0.025) * clamp(this._energy * 1.4, 0, 1);
+          tgtL = base * clamp(gainL - tilt, 0.5, 1.3);
+          tgtR = base * clamp(gainR + tilt, 0.5, 1.3);
+        }
+      }
+      tgtL = clamp(tgtL, 0, 1);
+      tgtR = clamp(tgtR, 0, 1);
+
+      const curL = fin(this._s909BarsL[b], 0);
+      const curR = fin(this._s909BarsR[b], 0);
+      const nextL = tgtL > curL ? curL + (tgtL - curL) * atk : curL + (tgtL - curL) * rel;
+      const nextR = tgtR > curR ? curR + (tgtR - curR) * atk : curR + (tgtR - curR) * rel;
+      this._s909BarsL[b] = nextL < 0.0012 ? 0 : clamp(nextL, 0, 1);
+      this._s909BarsR[b] = nextR < 0.0012 ? 0 : clamp(nextR, 0, 1);
+
+      const pkCurL = fin(this._s909PeaksL[b], 0);
+      if (this._s909BarsL[b] >= pkCurL) {
+        this._s909PeaksL[b] = this._s909BarsL[b];
+        this._s909HoldL[b] = 0.56;
+      } else {
+        this._s909HoldL[b] = Math.max(0, fin(this._s909HoldL[b], 0) - dt);
+        if (this._s909HoldL[b] <= 0) {
+          const decL = Math.max(this._s909BarsL[b], pkCurL - dt * 0.44);
+          this._s909PeaksL[b] = decL < 0.0012 ? 0 : clamp(decL, 0, 1);
+        }
+      }
+
+      const pkCurR = fin(this._s909PeaksR[b], 0);
+      if (this._s909BarsR[b] >= pkCurR) {
+        this._s909PeaksR[b] = this._s909BarsR[b];
+        this._s909HoldR[b] = 0.56;
+      } else {
+        this._s909HoldR[b] = Math.max(0, fin(this._s909HoldR[b], 0) - dt);
+        if (this._s909HoldR[b] <= 0) {
+          const decR = Math.max(this._s909BarsR[b], pkCurR - dt * 0.44);
+          this._s909PeaksR[b] = decR < 0.0012 ? 0 : clamp(decR, 0, 1);
+        }
+      }
+    }
+
+    // Lower chassis L/R dB peak bargraph ballistics
+    const rawLvL = clamp((dbL + 60) / 60, 0, 1);
+    const rawLvR = clamp((dbR + 60) / 60, 0, 1);
+    const pkRawL = clamp((clamp(fin(data?.peakHoldL ?? data?.dbPeakL, dbL), -96, 6) + 60) / 60, 0, 1);
+    const pkRawR = clamp((clamp(fin(data?.peakHoldR ?? data?.dbPeakR, dbR), -96, 6) + 60) / 60, 0, 1);
+    this._s909LvL = clamp(this._s909LvL + (rawLvL - this._s909LvL) * (rawLvL > this._s909LvL ? atk : rel), 0, 1);
+    this._s909LvR = clamp(this._s909LvR + (rawLvR - this._s909LvR) * (rawLvR > this._s909LvR ? atk : rel), 0, 1);
+    this._s909PeakDbL = clamp(Math.max(pkRawL, fin(this._s909PeakDbL, 0) - dt * 0.28), 0, 1);
+    this._s909PeakDbR = clamp(Math.max(pkRawR, fin(this._s909PeakDbR, 0) - dt * 0.28), 0, 1);
+  }
+
+  _drawBrassFoot(ctx, x, y, w, h) {
+    const ix = Math.round(x);
+    const iy = Math.round(y);
+    const iw = Math.round(w);
+    const ih = Math.round(h);
+    ctx.fillStyle = 'rgba(0,0,0,0.68)';
+    ctx.fillRect(ix - 2, iy + ih - 2, iw + 4, 4);
+    ctx.fillStyle = this._lgrad(ctx, `hbrass:${ix}:${iy}:${iw}`, ix, iy, ix + iw, iy, [
+      0.00, '#4f3b1a',
+      0.18, '#a68242',
+      0.34, '#e5c678',
+      0.55, '#b68d43',
+      0.82, '#6d5121',
+      1.00, '#3d2c11',
+    ]);
+    drawRoundedRect(ctx, ix, iy, iw, ih, 1.5);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255, 240, 198, 0.34)';
+    ctx.fillRect(ix + 2, iy + 1, Math.max(2, iw - 4), 1);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.52)';
+    ctx.fillRect(ix, iy + ih - 2, iw, 2);
+  }
+
+  _drawS909ChassisPlate(ctx, rx, ry, rw, rh, mats, obsPat, keyTag) {
+    // Outer gunmetal trim frame + mahogany ES side cheeks contained strictly inside [rx, rx + rw]
+    const cheekW = this.showControls ? 22 : 12;
+    const bodyX = rx + cheekW;
+    const bodyW = rw - cheekW * 2;
+
+    ctx.fillStyle = '#050608';
+    drawRoundedRect(ctx, rx, ry, rw, rh, 3);
+    ctx.fill();
+
+    for (let side = 0; side < 2; side++) {
+      const sx = side === 0 ? rx : rx + rw - cheekW;
+      ctx.save();
+      drawRoundedRect(ctx, sx, ry + 1, cheekW, rh - 2, 2);
+      ctx.clip();
+      ctx.fillStyle = mats.rosewood || '#3a1a0f';
+      ctx.fillRect(sx, ry + 1, cheekW, rh - 2);
+      ctx.fillStyle = this._lgrad(ctx, `hs909wood:${keyTag}:${side}:${sx}`, sx, ry, sx + cheekW, ry, side === 0
+        ? [0, 'rgba(0,0,0,0.52)', 0.22, 'rgba(255,222,188,0.18)', 0.62, 'rgba(72,28,12,0.08)', 1, 'rgba(0,0,0,0.74)']
+        : [0, 'rgba(0,0,0,0.74)', 0.38, 'rgba(72,28,12,0.08)', 0.78, 'rgba(255,222,188,0.18)', 1, 'rgba(0,0,0,0.52)']);
+      ctx.fillRect(sx, ry + 1, cheekW, rh - 2);
+      // Gunmetal outer edge trim pinstripe
+      ctx.fillStyle = 'rgba(130, 140, 158, 0.28)';
+      ctx.fillRect(side === 0 ? sx : sx + cheekW - 2, ry + 1, 2, rh - 2);
+      ctx.fillStyle = 'rgba(255, 224, 186, 0.22)';
+      ctx.fillRect(sx, ry + 1, cheekW, 1.2);
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.68)';
+      ctx.fillRect(sx, ry + rh - 2.5, cheekW, 1.5);
+      ctx.restore();
+
+      const seamX = side === 0 ? bodyX - 2 : bodyX + bodyW;
+      ctx.fillStyle = '#030406';
+      ctx.fillRect(seamX, ry, 2, rh);
+    }
+
+    // Brushed obsidian-aluminum extruded main faceplate
+    ctx.save();
+    drawRoundedRect(ctx, bodyX, ry, bodyW, rh, 2.5);
+    ctx.clip();
+    ctx.fillStyle = mats.obsidian || '#151820';
+    ctx.fillRect(bodyX, ry, bodyW, rh);
+    if (obsPat) {
+      ctx.globalAlpha = 0.24;
+      ctx.fillStyle = obsPat;
+      ctx.fillRect(bodyX, ry, bodyW, rh);
+      ctx.globalAlpha = 1;
+    }
+    ctx.fillStyle = this._lgrad(ctx, `hs909face:${keyTag}:${ry}:${rh}`, bodyX, ry, bodyX, ry + rh, [
+      0, 'rgba(255,255,255,0.08)', 0.14, 'rgba(255,255,255,0.015)', 0.72, 'rgba(0,0,0,0.22)', 1, 'rgba(0,0,0,0.48)',
+    ]);
+    ctx.fillRect(bodyX, ry, bodyW, rh);
+
+    // Champagne-gold chamfered top highlight & dark lower bevel
+    ctx.fillStyle = 'rgba(232, 202, 138, 0.34)';
+    ctx.fillRect(bodyX, ry, bodyW, 1.4);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.76)';
+    ctx.fillRect(bodyX, ry + rh - 2, bodyW, 2);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+    ctx.fillRect(bodyX, ry, 1, rh);
+    ctx.fillRect(bodyX + bodyW - 1, ry, 1, rh);
+    ctx.restore();
+
+    // Recessed corner anodized rack fascia pins
+    for (const [px, py] of [
+      [bodyX + 10, ry + 13], [bodyX + bodyW - 10, ry + 13],
+      [bodyX + 10, ry + rh - 13], [bodyX + bodyW - 10, ry + rh - 13],
+    ]) {
+      ctx.fillStyle = '#07090d';
+      ctx.beginPath(); ctx.arc(px, py, 2.8, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = 'rgba(230, 200, 132, 0.24)';
+      ctx.lineWidth = 0.7;
+      ctx.stroke();
+    }
+    return { bodyX, bodyW };
+  }
+
+  _drawS909KnobStatic(ctx, cx, cy, r) {
+    const ix = Math.round(cx);
+    const iy = Math.round(cy);
+    const ir = Math.round(r);
+    this._addHit(ix - ir - 12, iy - ir - 12, (ir + 12) * 2, (ir + 12) * 2, 'volKnob', 0, 'MASTER VOLUME');
+
+    ctx.save();
+    ctx.fillStyle = '#06080c';
+    ctx.beginPath(); ctx.arc(ix, iy, ir + 15, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.09)';
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+
+    const startA = -1.25 * Math.PI;
+    const spanA = 1.5 * Math.PI;
+    const ticks = [[0, '∞'], [0.35, '-20'], [0.62, '-10'], [0.85, '-3'], [1, '0dB']];
+    ctx.strokeStyle = 'rgba(216, 226, 242, 0.44)';
+    ctx.lineWidth = 1.0;
+    ctx.beginPath();
+    for (let t = 0; t <= 16; t++) {
+      const a = startA + (t / 16) * spanA;
+      const major = (t & 3) === 0;
+      const r0 = ir + 5.5;
+      const r1 = ir + (major ? 11.5 : 8.5);
+      ctx.moveTo(ix + Math.cos(a) * r0, iy + Math.sin(a) * r0);
+      ctx.lineTo(ix + Math.cos(a) * r1, iy + Math.sin(a) * r1);
+    }
+    ctx.stroke();
+
+    ctx.font = `700 6.8px ${FONT_MONO}`;
+    ctx.fillStyle = '#9aa6b8';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (let i = 0; i < ticks.length; i++) {
+      const [u, txt] = ticks[i];
+      const a = startA + u * spanA;
+      ctx.fillText(txt, ix + Math.cos(a) * (ir + 21.5), iy + Math.sin(a) * (ir + 21.5));
+    }
+    ctx.textBaseline = 'alphabetic';
+
+    // Cast shadow + knurled anodized barrel
+    ctx.fillStyle = 'rgba(0,0,0,0.72)';
+    ctx.beginPath(); ctx.arc(ix + 2.5, iy + 5, ir + 2, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#10131a';
+    ctx.beginPath(); ctx.arc(ix, iy, ir + 2, 0, Math.PI * 2); ctx.fill();
+
+    const flutes = 40;
+    ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    for (let f = 0; f < flutes; f++) {
+      const fa = (f / flutes) * Math.PI * 2;
+      if (Math.cos(fa + 0.75) >= 0) {
+        ctx.moveTo(ix + Math.cos(fa) * (ir - 3.2), iy + Math.sin(fa) * (ir - 3.2));
+        ctx.lineTo(ix + Math.cos(fa) * (ir + 0.5), iy + Math.sin(fa) * (ir + 0.5));
+      }
+    }
+    ctx.stroke();
+
+    const faceR = Math.max(8, ir - 4.2);
+    const conic = this._cgrad(ctx, `hs909vol:${ix}:${iy}`, ix, iy, -0.7, [
+      0.00, '#272c36', 0.16, '#485061', 0.34, '#14171e', 0.50, '#242933',
+      0.68, '#414858', 0.84, '#12151b', 1.00, '#272c36',
+    ]);
+    ctx.fillStyle = conic || this._lgrad(ctx, `hs909voll:${ix}:${iy}:${ir}`, ix - faceR, iy - faceR, ix + faceR, iy + faceR, [
+      0, '#464e5f', 0.5, '#20242d', 1, '#0e1116',
+    ]);
+    ctx.beginPath(); ctx.arc(ix, iy, faceR, 0, Math.PI * 2); ctx.fill();
+
+    ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+    ctx.lineWidth = 0.65;
+    for (const frac of [0.34, 0.58, 0.80]) {
+      ctx.beginPath(); ctx.arc(ix, iy, faceR * frac, 0, Math.PI * 2); ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(226, 194, 122, 0.42)';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath(); ctx.arc(ix, iy, faceR + 0.4, 0, Math.PI * 2); ctx.stroke();
+
+    ctx.font = `700 7.4px ${FONT_UI}`;
+    ctx.fillStyle = '#c4ccda';
+    ctx.textAlign = 'center';
+    ctx.fillText('MASTER VOLUME', ix, iy + ir + 30);
+    ctx.restore();
+  }
+
+  _renderSony909EsStack(ctx, w, h, data, eqGains, trackTitle) {
+    const refW = 1120;
+    const refH = this.showControls ? 584 : 504;
+    const variantKey = `s909v1|ctrl:${this.showControls ? 1 : 0}`;
+    this._sampleS909Rta(data);
+
+    const cheekW = this.showControls ? 22 : 12;
+    const bodyX = cheekW;
+    const bodyW = refW - cheekW * 2;
+
+    // Upper Chassis: SEQ-333ES Digital Spectrum Equalizer
+    const uY = 0;
+    const uH = this.showControls ? 256 : 244;
+    const uvx = bodyX + 26;
+    const uvy = uY + 50;
+    const uvw = bodyW - 52;
+    const uvh = uH - 68;
+
+    const specX = uvx + 20;
+    const specY = uvy + 34;
+    const specW = Math.round(uvw * 0.58);
+    const specH = uvh - 56;
+
+    const eqSepX = specX + specW + 18;
+    const eqX = eqSepX + 18;
+    const eqW = uvx + uvw - eqX - 20;
+    const eqY = uvy + 38;
+    const eqH = uvh - 66;
+
+    // Keep drag bay exact across warm deckPlateCache hits
+    this._eqDragBay.x = eqX;
+    this._eqDragBay.y = eqY;
+    this._eqDragBay.w = eqW;
+    this._eqDragBay.h = eqH;
+
+    // Inter-chassis shadow recess
+    const gapY = uY + uH;
+    const gapH = 14;
+
+    // Lower Chassis: TA-F / SDP 909ES Integrated DSP Amplifier
+    const lY = gapY + gapH;
+    const lH = refH - lY - 12;
+    const lvx = bodyX + 26;
+    const lvy = lY + 50;
+    const lvw = this.showControls ? bodyW - 252 : bodyW - 52;
+    const lvh = this.showControls ? 140 : lH - 68;
+    const knobCx = bodyX + bodyW - 114;
+    const knobCy = lvy + 62;
+    const knobR = 44;
+
+    const sRows = 18;
+
+    this._renderWithPlate(
+      ctx, w, h, 'hw-sony-909es-stack', refW, refH, false, variantKey,
+      (pctx, rx, ry, rw, rh) => {
+        const mats = this._ensureMaterials(pctx);
+        const obsPat = getSurfacePattern(pctx, 'brushed-obsidian');
+
+        // Inter-chassis recessed shadow bridge + machined brass isolation feet between components
+        pctx.fillStyle = '#030406';
+        pctx.fillRect(bodyX + 10, gapY, bodyW - 20, gapH);
+        this._drawBrassFoot(pctx, bodyX + 54, gapY + 1, 66, gapH - 2);
+        this._drawBrassFoot(pctx, bodyX + 220, gapY + 1, 52, gapH - 2);
+        this._drawBrassFoot(pctx, bodyX + bodyW - 272, gapY + 1, 52, gapH - 2);
+        this._drawBrassFoot(pctx, bodyX + bodyW - 120, gapY + 1, 66, gapH - 2);
+
+        // Lower chassis reference machined brass isolation feet
+        const footY = lY + lH;
+        this._drawBrassFoot(pctx, bodyX + 52, footY, 82, 10);
+        this._drawBrassFoot(pctx, bodyX + 230, footY, 64, 10);
+        this._drawBrassFoot(pctx, bodyX + bodyW - 294, footY, 64, 10);
+        this._drawBrassFoot(pctx, bodyX + bodyW - 134, footY, 82, 10);
+
+        // ---- Upper Chassis Plate: SEQ-333ES ----
+        this._drawS909ChassisPlate(pctx, rx, uY, rw, uH, mats, obsPat, 'up');
+        this._drawHeader(pctx, bodyX, uY, bodyW, 'DIGITAL SPECTRUM · GRAPHIC EQ', 'DUAL-CHANNEL 14-BAND VFD ANALYZER', 'SEQ-333ES');
+
+        // Recessed smoked-acrylic dual-display VFD cavity (hex anode mesh + tungsten filaments)
+        this._drawVFDWindowStatic(pctx, uvx, uvy, uvw, uvh, 'rgba(92,225,255,0.32)', '#03070b');
+
+        pctx.fillStyle = 'rgba(92, 225, 255, 0.16)';
+        pctx.fillRect(uvx + 14, uvy + 24, uvw - 28, 1);
+        pctx.fillRect(eqSepX, uvy + 28, 1, uvh - 38);
+
+        // Left bay: unlit 14-band dual-channel (L/R) VFD segment matrices in 1 batched path
+        const colW = specW / RTA_BANDS;
+        const barW = Math.max(5, Math.floor((colW - 8) * 0.5));
+        const pairGap = 2;
+        const stepY = specH / sRows;
+        const segH = Math.max(2, stepY - 2.0);
+        pctx.fillStyle = 'rgba(92, 225, 255, 0.055)';
+        pctx.beginPath();
+        for (let b = 0; b < RTA_BANDS; b++) {
+          const lx = Math.round(specX + b * colW + (colW - (barW * 2 + pairGap)) * 0.5);
+          const rxBar = lx + barW + pairGap;
+          for (let r = 0; r < sRows; r++) {
+            const sy = specY + specH - (r + 1) * stepY;
+            pctx.rect(lx, sy, barW, segH);
+            pctx.rect(rxBar, sy, barW, segH);
+          }
+        }
+        pctx.fill();
+
+        // Frequency axis labels under dual-channel spectrum
+        pctx.font = `600 7px ${FONT_MONO}`;
+        pctx.fillStyle = 'rgba(176, 228, 246, 0.62)';
+        pctx.textAlign = 'center';
+        for (let b = 0; b < RTA_BANDS; b++) {
+          pctx.fillText(RTA_LABELS[b], specX + b * colW + colW * 0.5, specY + specH + 12);
+        }
+
+        // Right bay: baked 5-band interactive Graphic EQ graticule (+12 / 0 / -12 dB)
+        const dbTicks = [12, 6, 0, -6, -12];
+        for (let i = 0; i < dbTicks.length; i++) {
+          const dbv = dbTicks[i];
+          const gy = eqY + ((12 - dbv) / 24) * eqH;
+          pctx.fillStyle = dbv === 0 ? 'rgba(255, 200, 92, 0.34)' : 'rgba(92, 225, 255, 0.12)';
+          pctx.fillRect(eqX, Math.round(gy), eqW, dbv === 0 ? 1 : 0.8);
+          pctx.font = `600 6.5px ${FONT_MONO}`;
+          pctx.fillStyle = dbv === 0 ? 'rgba(255, 212, 128, 0.72)' : 'rgba(148, 202, 218, 0.50)';
+          pctx.textAlign = 'right';
+          pctx.fillText(dbv > 0 ? `+${dbv}` : String(dbv), eqX - 3, gy + 2.5);
+        }
+
+        const eqColW = eqW / 5;
+        for (let b = 0; b < 5; b++) {
+          const bx = eqX + (b + 0.5) * eqColW;
+          pctx.fillStyle = 'rgba(92, 225, 255, 0.10)';
+          pctx.fillRect(Math.round(bx), eqY, 1, eqH);
+          pctx.font = `700 7.2px ${FONT_MONO}`;
+          pctx.fillStyle = 'rgba(182, 230, 246, 0.72)';
+          pctx.textAlign = 'center';
+          pctx.fillText(S909_EQ_LABELS[b], bx, eqY + eqH + 14);
+          // Register interactive vertical drag lane hit region per EQ band
+          this._addHit(eqX + b * eqColW, eqY - 8, eqColW, eqH + 16, 'eqBandDrag', b, `EQ ${S909_EQ_LABELS[b]} Hz`);
+        }
+
+        pctx.font = `700 7.2px ${FONT_MONO}`;
+        pctx.fillStyle = 'rgba(92, 225, 255, 0.66)';
+        pctx.textAlign = 'left';
+        pctx.fillText('DUAL-CHANNEL RTA · L (CYAN) / R (TEAL) · PEAK HOLD', specX, uvy + 16);
+        pctx.fillStyle = 'rgba(255, 200, 92, 0.78)';
+        pctx.fillText('5-BAND GRAPHIC EQ · DRAG NODES (±12 dB)', eqX, uvy + 16);
+
+        this._finishVFDGlass(pctx, uvx, uvy, uvw, uvh);
+
+        // ---- Lower Chassis Plate: TA-F / SDP 909ES ----
+        this._drawS909ChassisPlate(pctx, rx, lY, rw, lH, mats, obsPat, 'lo');
+        this._drawHeader(pctx, bodyX, lY, bodyW, 'INTEGRATED DSP AMPLIFIER · ES', 'BI-COMPONENT REFERENCE STACK', 'TA-F / SDP 909ES');
+
+        // Lower VFD cavity
+        this._drawVFDWindowStatic(pctx, lvx, lvy, lvw, lvh, 'rgba(92,225,255,0.32)', '#03080d');
+        pctx.fillStyle = 'rgba(92, 225, 255, 0.16)';
+        pctx.fillRect(lvx + 16, lvy + 34, lvw - 32, 1);
+        pctx.fillRect(lvx + 16, lvy + 74, lvw - 32, 1);
+
+        // Unlit 36-segment L/R peak bargraph backdrop inside lower VFD
+        const mBarX = lvx + 46;
+        const mBarW = lvw - 178;
+        const mSegs = 36;
+        const mSegStep = mBarW / mSegs;
+        const mSegW = Math.max(2, mSegStep - 1.6);
+        const mBarYL = lvy + 88;
+        const mBarYR = lvy + 111;
+        const mBarH = 14;
+        pctx.fillStyle = 'rgba(92, 225, 255, 0.06)';
+        pctx.beginPath();
+        for (let s = 0; s < mSegs; s++) {
+          const sx = mBarX + s * mSegStep;
+          pctx.rect(sx, mBarYL, mSegW, mBarH);
+          pctx.rect(sx, mBarYR, mSegW, mBarH);
+        }
+        pctx.fill();
+
+        pctx.font = `700 9.5px ${FONT_MONO}`;
+        pctx.fillStyle = '#5ce1ff';
+        pctx.textAlign = 'left';
+        pctx.fillText('L', lvx + 20, mBarYL + 11);
+        pctx.fillText('R', lvx + 20, mBarYR + 11);
+
+        this._finishVFDGlass(pctx, lvx, lvy, lvw, lvh);
+
+        // Lower chassis controls: motorized master volume dial + 8 tactile actuators
+        if (this.showControls) {
+          this._drawS909KnobStatic(pctx, knobCx, knobCy, knobR);
+
+          const bayX = bodyX + 26;
+          const bayY = lY + 206;
+          const bayW = bodyW - 52;
+          const bayH = 74;
+          pctx.fillStyle = 'rgba(8, 10, 14, 0.42)';
+          pctx.fillRect(bayX, bayY, bayW, bayH);
+          pctx.strokeStyle = 'rgba(255,255,255,0.08)';
+          pctx.lineWidth = 1;
+          pctx.strokeRect(bayX + 0.5, bayY + 0.5, bayW - 1, bayH - 1);
+
+          pctx.font = `700 7px ${FONT_MONO}`;
+          pctx.fillStyle = 'rgba(196, 206, 222, 0.56)';
+          pctx.textAlign = 'left';
+          pctx.fillText('ACOUSTIC SOUND FIELD / DIGITAL PROCESSING', bayX + 12, bayY + 13);
+          pctx.textAlign = 'right';
+          pctx.fillText('BINAURAL CROSSFEED & DIRECT MONITOR', bayX + bayW - 12, bayY + 13);
+
+          const btnY = bayY + 21;
+          const btnH = 44;
+          let bx = bayX + 12;
+          const btnGap = 8;
+          for (let i = 0; i < S909_BUTTONS.length; i++) {
+            const btn = S909_BUTTONS[i];
+            const fsz = btn.label.length > 12 ? 7.3 : 8.0;
+            this._drawButtonStatic(pctx, bx, btnY, btn.w, btnH, btn.label, btn.action, btn.param, fsz);
+            bx += btn.w + btnGap;
+          }
+
+          pctx.font = `600 7px ${FONT_MONO}`;
+          pctx.fillStyle = 'rgba(182, 194, 212, 0.44)';
+          pctx.textAlign = 'left';
+          pctx.fillText('BI-COMPONENT ES REFERENCE · SEQ-333ES + TA-F / SDP 909ES · 24-BIT / 48 kHz', bodyX + 28, lY + lH - 10);
+          pctx.textAlign = 'right';
+          pctx.fillText('MACHINED BRASS ISOLATION · MAHOGANY SIDE CHEEKS', bodyX + bodyW - 28, lY + lH - 10);
+        }
+
+        return { colW, barW, pairGap, stepY, segH, eqColW, mBarX, mBarW, mSegs, mSegStep, mSegW, mBarYL, mBarYR, mBarH };
+      },
+      (dctx, _rx, _ry, _rw, _rh, extra, effDpr) => {
+        const { colW, barW, pairGap, stepY, segH, eqColW, mBarX, mBarW, mSegs, mSegStep, mSegW, mBarYL, mBarYR, mBarH } = extra;
+        const sfKey = this._curMasterBypass ? 'off' : (SF_PROFILES[this._curSoundfield] ? this._curSoundfield : 'off');
+        const sfLabel = this._curMasterBypass ? 'A/B DRY BYPASS' : (SF_PROFILES[sfKey]?.name || 'DIRECT');
+        const cfMode = this._curCrossfeedMode === 'monitors-60'
+          ? 'monitors-60'
+          : this._curCrossfeedMode === 'nearfield-45'
+            ? 'nearfield-45'
+            : 'off';
+        const cfBadge = cfMode === 'monitors-60' ? 'X-FEED 60°' : cfMode === 'nearfield-45' ? 'X-FEED 45°' : 'X-FEED OFF';
+        const safeVol = clamp(fin(this.volume, 0.85), 0, 1);
+        const attnDb = safeVol <= 0.001 ? null : (20 * Math.log10(Math.max(0.001, safeVol)));
+        const attnStr = attnDb === null ? '-∞ dB' : `${Math.abs(attnDb) < 0.05 ? '0.0' : attnDb.toFixed(1)} dB`;
+        const dbL = clamp(fin(data?.dbL, -96), -96, 6);
+        const dbR = clamp(fin(data?.dbR, -96), -96, 6);
+        const sr = clamp(fin(data?.sampleRate, 48000), 8000, 384000);
+        const srStr = sr >= 95000 ? '96 kHz' : sr >= 88000 ? '88.2 kHz' : sr >= 47000 ? '48 kHz' : '44.1 kHz';
+
+        // ---- Upper VFD Stage 2 Dynamic Draw (SEQ-333ES) ----
+        dctx.save();
+        dctx.beginPath();
+        dctx.rect(uvx + 2, uvy + 2, uvw - 4, uvh - 4);
+        dctx.clip();
+
+        if (this._energy > 0.04) {
+          const glow = deckPlateCache.getGlowSprite('#5ce1ff', 32, effDpr);
+          if (glow) {
+            dctx.save();
+            dctx.globalCompositeOperation = 'lighter';
+            dctx.globalAlpha = clamp(0.10 + this._energy * 0.20, 0, 0.30);
+            dctx.drawImage(glow.canvas, specX + specW * 0.5 - glow.half, specY + specH * 0.62 - glow.half, glow.size * 2.1, glow.size);
+            dctx.restore();
+          }
+        }
+
+        const hotRow = Math.floor(sRows * 0.78);
+        for (let b = 0; b < RTA_BANDS; b++) {
+          this._s909LitL[b] = clamp(Math.round(fin(this._s909BarsL[b], 0) * sRows), 0, sRows);
+          this._s909LitR[b] = clamp(Math.round(fin(this._s909BarsR[b], 0) * sRows), 0, sRows);
+          this._s909PkL[b] = clamp(Math.round(fin(this._s909PeaksL[b], 0) * sRows) - 1, -1, sRows - 1);
+          this._s909PkR[b] = clamp(Math.round(fin(this._s909PeaksR[b], 0) * sRows) - 1, -1, sRows - 1);
+        }
+
+        // Left channel ice-cyan bars
+        dctx.fillStyle = '#5ce1ff';
+        dctx.beginPath();
+        for (let b = 0; b < RTA_BANDS; b++) {
+          const lit = Math.min(this._s909LitL[b], hotRow);
+          if (lit > 0) {
+            const lx = Math.round(specX + b * colW + (colW - (barW * 2 + pairGap)) * 0.5);
+            dctx.rect(lx, specY + specH - lit * stepY, barW, lit * stepY - 1.0);
+          }
+        }
+        dctx.fill();
+
+        // Right channel aqua-teal bars
+        dctx.fillStyle = '#38f2b8';
+        dctx.beginPath();
+        for (let b = 0; b < RTA_BANDS; b++) {
+          const lit = Math.min(this._s909LitR[b], hotRow);
+          if (lit > 0) {
+            const rxBar = Math.round(specX + b * colW + (colW - (barW * 2 + pairGap)) * 0.5) + barW + pairGap;
+            dctx.rect(rxBar, specY + specH - lit * stepY, barW, lit * stepY - 1.0);
+          }
+        }
+        dctx.fill();
+
+        // Warm amber upper phosphor rows (both channels batched)
+        dctx.fillStyle = '#ffb84d';
+        dctx.beginPath();
+        for (let b = 0; b < RTA_BANDS; b++) {
+          const baseX = Math.round(specX + b * colW + (colW - (barW * 2 + pairGap)) * 0.5);
+          if (this._s909LitL[b] > hotRow) {
+            const hTop = (this._s909LitL[b] - hotRow) * stepY;
+            dctx.rect(baseX, specY + specH - this._s909LitL[b] * stepY, barW, Math.max(1, hTop - 1.0));
+          }
+          if (this._s909LitR[b] > hotRow) {
+            const hTop = (this._s909LitR[b] - hotRow) * stepY;
+            dctx.rect(baseX + barW + pairGap, specY + specH - this._s909LitR[b] * stepY, barW, Math.max(1, hTop - 1.0));
+          }
+        }
+        dctx.fill();
+
+        // Crimson floating peak-hold ticks
+        dctx.fillStyle = '#ff385c';
+        dctx.beginPath();
+        for (let b = 0; b < RTA_BANDS; b++) {
+          const baseX = Math.round(specX + b * colW + (colW - (barW * 2 + pairGap)) * 0.5);
+          if (this._s909PkL[b] >= 0) dctx.rect(baseX, specY + specH - (this._s909PkL[b] + 1) * stepY, barW, segH);
+          if (this._s909PkR[b] >= 0) dctx.rect(baseX + barW + pairGap, specY + specH - (this._s909PkR[b] + 1) * stepY, barW, segH);
+        }
+        dctx.fill();
+
+        // Horizontal anode gap cut mask
+        dctx.fillStyle = '#03070b';
+        dctx.beginPath();
+        for (let r = 0; r < sRows; r++) {
+          const gapR = specY + specH - (r + 1) * stepY + segH;
+          dctx.rect(specX, gapR, specW, Math.max(1.0, stepY - segH));
+        }
+        dctx.fill();
+
+        // Interactive 5-Band Graphic EQ curve & draggable nodes
+        const eqMidY = eqY + eqH * 0.5;
+        const eqMinL = Math.log10(28);
+        const eqSpanL = Math.log10(18000) - eqMinL;
+        dctx.beginPath();
+        dctx.moveTo(eqX, eqMidY);
+        for (let i = 0; i <= 48; i++) {
+          const u = i / 48;
+          const hz = Math.pow(10, eqMinL + u * eqSpanL);
+          const db = clamp(this._eqGainAtHz(this._curEqGains, hz), -12, 12);
+          dctx.lineTo(eqX + u * eqW, eqMidY - (db / 12) * (eqH * 0.5));
+        }
+        dctx.lineTo(eqX + eqW, eqMidY);
+        dctx.closePath();
+        dctx.fillStyle = 'rgba(255, 200, 92, 0.14)';
+        dctx.fill();
+
+        dctx.strokeStyle = '#ffc85c';
+        dctx.lineWidth = 2.0;
+        dctx.beginPath();
+        for (let i = 0; i <= 48; i++) {
+          const u = i / 48;
+          const hz = Math.pow(10, eqMinL + u * eqSpanL);
+          const db = clamp(this._eqGainAtHz(this._curEqGains, hz), -12, 12);
+          const px = eqX + u * eqW;
+          const py = eqMidY - (db / 12) * (eqH * 0.5);
+          if (i === 0) dctx.moveTo(px, py); else dctx.lineTo(px, py);
+        }
+        dctx.stroke();
+
+        // 5 Draggable EQ Nodes
+        for (let b = 0; b < 5; b++) {
+          const db = clamp(fin(this._curEqGains[b], 0), -12, 12);
+          const nx = eqX + (b + 0.5) * eqColW;
+          const ny = eqMidY - (db / 12) * (eqH * 0.5);
+          const activeDrag = this.dragHitIdx >= 0 && this.hits[this.dragHitIdx]?.action === 'eqBandDrag' && this.hits[this.dragHitIdx]?.param === b;
+          const activeHover = this.hoverIdx >= 0 && this.hits[this.hoverIdx]?.action === 'eqBandDrag' && this.hits[this.hoverIdx]?.param === b;
+
+          dctx.fillStyle = activeDrag || activeHover ? 'rgba(255, 210, 110, 0.36)' : 'rgba(92, 225, 255, 0.20)';
+          dctx.beginPath(); dctx.arc(nx, ny, activeDrag ? 9.5 : 7.5, 0, Math.PI * 2); dctx.fill();
+          dctx.fillStyle = '#07111a';
+          dctx.beginPath(); dctx.arc(nx, ny, 4.8, 0, Math.PI * 2); dctx.fill();
+          dctx.strokeStyle = activeDrag || activeHover ? '#fff1c2' : '#ffc85c';
+          dctx.lineWidth = 1.6;
+          dctx.beginPath(); dctx.arc(nx, ny, 4.8, 0, Math.PI * 2); dctx.stroke();
+          dctx.fillStyle = activeDrag ? '#ffffff' : '#ffe3a0';
+          dctx.beginPath(); dctx.arc(nx, ny, 1.8, 0, Math.PI * 2); dctx.fill();
+
+          if (Math.abs(db) >= 0.1 || activeDrag || activeHover) {
+            dctx.font = `700 6.8px ${FONT_MONO}`;
+            dctx.fillStyle = '#ffe9b8';
+            dctx.textAlign = 'center';
+            const ty = db >= 0 ? Math.max(eqY + 9, ny - 10) : Math.min(eqY + eqH - 4, ny + 15);
+            dctx.fillText(`${db >= 0 ? '+' : ''}${db.toFixed(1)}`, nx, ty);
+          }
+        }
+
+        if (this.dimmerIdx > 0) {
+          dctx.fillStyle = this.dimmerIdx === 1 ? 'rgba(0,0,0,0.24)' : 'rgba(0,0,0,0.48)';
+          dctx.fillRect(uvx, uvy, uvw, uvh);
+        }
+        dctx.restore();
+
+        // ---- Lower VFD Stage 2 Dynamic Draw (TA-F / SDP 909ES) ----
+        dctx.save();
+        dctx.beginPath();
+        dctx.rect(lvx + 2, lvy + 2, lvw - 4, lvh - 4);
+        dctx.clip();
+
+        const titleStr = this._getDisplayTitle(data, trackTitle);
+        dctx.font = `700 14.5px ${FONT_MONO}`;
+        dctx.textAlign = 'left';
+        dctx.fillStyle = '#d8f6ff';
+        dctx.fillText(truncateText(dctx, titleStr, lvw - 154), lvx + 18, lvy + 23);
+
+        dctx.font = `700 9px ${FONT_MONO}`;
+        dctx.textAlign = 'right';
+        dctx.fillStyle = this._curMasterBypass ? '#ff5738' : '#5ce1ff';
+        dctx.fillText(this._curMasterBypass ? 'A/B DRY' : `PCM · ${srStr}`, lvx + lvw - 18, lvy + 22);
+
+        // Middle status bar: Soundfield profile, Crossfeed badge, DBFB, AIR HX, CAL, Master Vol dB
+        dctx.textAlign = 'left';
+        dctx.font = `700 11px ${FONT_MONO}`;
+        dctx.fillStyle = this._curMasterBypass ? '#ff5738' : (sfKey === 'off' ? '#38f298' : '#5ce1ff');
+        dctx.fillText(sfLabel, lvx + 18, lvy + 58);
+
+        // Binaural Crossfeed VFD pill badge
+        const cfX = lvx + 186;
+        const cfCol = cfMode === 'monitors-60' ? '#4cf2dc' : cfMode === 'nearfield-45' ? '#ffb84d' : 'rgba(130, 158, 174, 0.36)';
+        dctx.fillStyle = cfMode === 'off' ? 'rgba(14, 24, 30, 0.45)' : (cfMode === 'monitors-60' ? 'rgba(76, 242, 220, 0.14)' : 'rgba(255, 184, 77, 0.16)');
+        drawRoundedRect(dctx, cfX, lvy + 45, 92, 19, 2);
+        dctx.fill();
+        dctx.strokeStyle = cfCol;
+        dctx.lineWidth = 1;
+        dctx.strokeRect(cfX + 0.5, lvy + 45.5, 91, 18);
+        dctx.font = `700 8.5px ${FONT_MONO}`;
+        dctx.textAlign = 'center';
+        dctx.fillStyle = cfCol;
+        dctx.fillText(cfBadge, cfX + 46, lvy + 57.5);
+
+        dctx.textAlign = 'left';
+        dctx.font = `700 8.8px ${FONT_MONO}`;
+        dctx.fillStyle = this._curDbfb ? '#ffb84d' : 'rgba(130, 158, 174, 0.32)';
+        dctx.fillText('DBFB', cfX + 108, lvy + 58);
+        dctx.fillStyle = this._curDsee ? '#5ce1ff' : 'rgba(130, 158, 174, 0.32)';
+        dctx.fillText('AIR HX', cfX + 152, lvy + 58);
+        dctx.fillStyle = this._curCalBypass ? '#ff5738' : '#38f298';
+        dctx.fillText(this._curCalBypass ? 'CAL BYP' : 'CAL ON', cfX + 206, lvy + 58);
+
+        dctx.textAlign = 'right';
+        dctx.font = `700 18.5px ${FONT_MONO}`;
+        dctx.fillStyle = safeVol >= 0.94 ? '#ff556c' : '#d8f6ff';
+        dctx.fillText(attnStr, lvx + lvw - 18, lvy + 60);
+
+        // Live segmented L/R dB peak bargraphs
+        const drawLowerBar = (y0, lv, pk) => {
+          const lit = clamp(Math.round(fin(lv, 0) * mSegs), 0, mSegs);
+          const pkIdx = clamp(Math.round(fin(pk, 0) * mSegs) - 1, -1, mSegs - 1);
+          const cyanEnd = Math.min(lit, 27);
+          const ambEnd = Math.min(lit, 33);
+          if (cyanEnd > 0) {
+            dctx.fillStyle = '#5ce1ff';
+            dctx.fillRect(mBarX, y0, Math.max(1, cyanEnd * mSegStep - 1.4), mBarH);
+          }
+          if (lit > 27) {
+            dctx.fillStyle = '#ffb84d';
+            dctx.fillRect(mBarX + 27 * mSegStep, y0, Math.max(1, (ambEnd - 27) * mSegStep - 1.4), mBarH);
+          }
+          if (lit > 33) {
+            dctx.fillStyle = '#ff385c';
+            dctx.fillRect(mBarX + 33 * mSegStep, y0, Math.max(1, (lit - 33) * mSegStep - 1.4), mBarH);
+          }
+          if (pkIdx >= 0) {
+            dctx.fillStyle = pkIdx >= 33 ? '#ff385c' : pkIdx >= 27 ? '#ffe082' : '#d6fff9';
+            dctx.fillRect(mBarX + pkIdx * mSegStep, y0, mSegW, mBarH);
+          }
+          dctx.fillStyle = '#03080d';
+          dctx.beginPath();
+          for (let s = 1; s < mSegs; s++) {
+            dctx.rect(mBarX + s * mSegStep - 1.6, y0, 1.6, mBarH);
+          }
+          dctx.fill();
+        };
+
+        drawLowerBar(mBarYL, this._s909LvL, this._s909PeakDbL);
+        drawLowerBar(mBarYR, this._s909LvR, this._s909PeakDbR);
+
+        dctx.font = `700 8.8px ${FONT_MONO}`;
+        dctx.textAlign = 'right';
+        dctx.fillStyle = '#a8f0ff';
+        dctx.fillText(`L ${dbL <= -90 ? '-∞' : dbL.toFixed(1)} dB`, lvx + lvw - 18, mBarYL + 11);
+        dctx.fillText(`R ${dbR <= -90 ? '-∞' : dbR.toFixed(1)} dB`, lvx + lvw - 18, mBarYR + 11);
+
+        if (this.dimmerIdx > 0) {
+          dctx.fillStyle = this.dimmerIdx === 1 ? 'rgba(0,0,0,0.24)' : 'rgba(0,0,0,0.48)';
+          dctx.fillRect(lvx, lvy, lvw, lvh);
+        }
+        dctx.restore();
+
+        // Motorized master volume LED pointer & illuminated tactile actuator LEDs
+        if (this.showControls) {
+          const ang = -1.25 * Math.PI + safeVol * 1.5 * Math.PI;
+          const dotR = (knobR - 4.2) * 0.70;
+          const kx = knobCx + Math.cos(ang) * dotR;
+          const ky = knobCy + Math.sin(ang) * dotR;
+          const ledGlow = deckPlateCache.getGlowSprite('#ff3b30', 11, effDpr);
+          if (ledGlow) {
+            dctx.save();
+            dctx.globalCompositeOperation = 'lighter';
+            dctx.globalAlpha = 0.78;
+            dctx.drawImage(ledGlow.canvas, kx - ledGlow.half, ky - ledGlow.half, ledGlow.size, ledGlow.size);
+            dctx.restore();
+          }
+          dctx.fillStyle = '#ff2e2e';
+          dctx.beginPath(); dctx.arc(kx, ky, 3.2, 0, Math.PI * 2); dctx.fill();
+          dctx.fillStyle = '#ffd8d8';
+          dctx.beginPath(); dctx.arc(kx - 0.7, ky - 0.7, 1.1, 0, Math.PI * 2); dctx.fill();
+
+          const bayX = bodyX + 26;
+          const btnY = lY + 227;
+          const btnH = 44;
+          let bx = bayX + 12;
+          const btnGap = 8;
+          for (let i = 0; i < S909_BUTTONS.length; i++) {
+            const btn = S909_BUTTONS[i];
+            let lit = false;
+            let ledCol = btn.ledCol;
+            if (btn.kind === 'sf') {
+              if (btn.param === 'off') lit = this._curMasterBypass || this._curSoundfield === 'off';
+              else lit = !this._curMasterBypass && this._curSoundfield === btn.param;
+            } else if (btn.action === 'dbfb') {
+              lit = this._curDbfb;
+            } else if (btn.action === 'toggleCrossfeed') {
+              lit = cfMode !== 'off';
+              ledCol = cfMode === 'nearfield-45' ? '#ffb84d' : '#4cf2dc';
+            }
+            const fsz = btn.label.length > 12 ? 7.3 : 8.0;
+            this._drawButtonLed(dctx, bx, btnY, btn.w, btnH, lit, ledCol, btn.label, fsz);
+            bx += btn.w + btnGap;
+          }
+        }
+      }
+    );
+  }
+
   /* ---------------- Public Master Render Entry ---------------- */
   render(ctx, w, h, mode, data, eqGains, trackTitle, volume = 0.85, dt = 0.01667, eqFreqs = null, eqQs = null) {
     if (!ctx) return;
@@ -2589,6 +3480,13 @@ export class HeritageDspDecks {
     this._curCalBypass = !!(d.calBypass ?? ds?.calBypass ?? d.eqBypass ?? ds?.eqBypass);
     this._curDbfb = !!(d.dbfb ?? ds?.dbfb);
     this._curDsee = !!(d.dsee ?? ds?.dsee);
+    const rawCf = String(d.crossfeedMode ?? ds?.crossfeedMode ?? 'off');
+    this._curCrossfeedMode = (rawCf === 'monitors-60' || rawCf === 'nearfield-45') ? rawCf : 'off';
+    if (eqGains && (Array.isArray(eqGains) || ArrayBuffer.isView(eqGains))) {
+      for (let i = 0; i < 5; i++) {
+        this._curEqGains[i] = clamp(fin(eqGains[i], 0), -12, 12);
+      }
+    }
     this._curSfMix = clamp(fin(d.sfMix ?? ds?.sfMix, 0.36), 0, 1);
     this._curRoomSize = clamp(fin(d.roomSize ?? ds?.roomSize, 0.5), 0.1, 1);
     this._curEqFreqs = eqFreqs || EQ_CENTER_FREQS;
@@ -2605,6 +3503,8 @@ export class HeritageDspDecks {
       this._renderCdpR10(ctx, safeW, safeH, d, eqGains, trackTitle);
     } else if (m === 'hw-str-d2020' || m === 'hw-sony-str-d2020' || m === 'sony-str-d2020') {
       this._renderStrD2020(ctx, safeW, safeH, d, eqGains, trackTitle);
+    } else if (m === 'hw-sony-909es-stack' || m === 'hw-909es-stack' || m === 'sony-909es-stack') {
+      this._renderSony909EsStack(ctx, safeW, safeH, d, eqGains, trackTitle);
     } else {
       this._renderSdpEp9es(ctx, safeW, safeH, d, eqGains, trackTitle);
     }

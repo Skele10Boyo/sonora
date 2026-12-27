@@ -1,4 +1,4 @@
-// Sonora Cinema 3D — Active Showcase Scene Registry (18 Active Flagships, 0 Archive)
+// Sonora Cinema 3D — Active Showcase Scene Registry (21 Active Flagships, 0 Archive)
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -24,6 +24,9 @@ import {
   buildBiophonySpectralTapestryScene,
   buildSkunkworksMachPlumeScene,
   buildLozanoVoiceArrayScene,
+  buildIkedaTestPatternScene,
+  buildHenkeEquationManifoldScene,
+  buildVogelSonicSculptureScene,
 } from './cinema-scenes-soundart.js';
 
 function mulberry32(seed) {
@@ -734,6 +737,9 @@ export const CINEMA_SCENE_MODES = Object.freeze([
   'biophony-spectral-tapestry',
   'skunkworks-mach-plume',
   'lozano-voice-array',
+  'ikeda-test-pattern',
+  'henke-equation-manifold',
+  'vogel-sonic-sculpture',
 ]);
 
 const ACTIVE_CINEMA_BUILDERS = {
@@ -755,6 +761,9 @@ const ACTIVE_CINEMA_BUILDERS = {
   'biophony-spectral-tapestry': buildBiophonySpectralTapestryScene,
   'skunkworks-mach-plume': buildSkunkworksMachPlumeScene,
   'lozano-voice-array': buildLozanoVoiceArrayScene,
+  'ikeda-test-pattern': buildIkedaTestPatternScene,
+  'henke-equation-manifold': buildHenkeEquationManifoldScene,
+  'vogel-sonic-sculpture': buildVogelSonicSculptureScene,
 };
 
 export function buildCinemaScene(mode, scene, library, options = {}) {

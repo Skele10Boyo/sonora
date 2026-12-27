@@ -8,6 +8,7 @@
 //   -> Sony DBFB Dynamic Bass Synthesis (RMS-compensated ~62 Hz low-shelf + even-harmonic tanh saturation)
 //   -> DSEE Harmonic Air High-Shelf (+3.8 dB @ 10.5 kHz)
 //   -> Mid/Side (M/S) Stereo Soundstage Expander (0.0 mono .. 1.8 ultra-wide)
+//   -> Zero-Allocation Float64 Binaural Headphone Crossfeed (off / monitors-60 / nearfield-45)
 //   -> 1.5 ms True-Peak Lookahead Soft-Knee Brickwall Safety Limiter (-0.2 dBFS ceiling, 2x cubic/linear ISP)
 //   -> Delay-Matched Click-Free A/B Dry Bypass Crossfader
 
@@ -25,6 +26,19 @@ export const PARAMETRIC_DEFAULT_BANDS = Object.freeze([
 export const MASTERING_CEILING_DB = -0.2;
 export const MASTERING_CEILING_LINEAR = 0.9772372209558107; // 10^(-0.2 / 20), strictly <= 0.978
 export const LOOKAHEAD_MS = 1.5;
+
+export const CROSSFEED_MODES = Object.freeze(['off', 'monitors-60', 'nearfield-45']);
+
+export function normalizeCrossfeedMode(mode) {
+  const key = String(mode ?? '').trim().toLowerCase();
+  if (key === 'monitors-60' || key === 'monitors60' || key === '60' || key === 'monitors' || key === 'studio') {
+    return 'monitors-60';
+  }
+  if (key === 'nearfield-45' || key === 'nearfield45' || key === '45' || key === 'nearfield' || key === 'subtle') {
+    return 'nearfield-45';
+  }
+  return 'off';
+}
 
 /**
  * Pure zero-allocation mastering DSP processor using Float64Array biquad coefficients
@@ -94,6 +108,21 @@ export class MasteringDspKernel {
     this.targetWidth = 1.0;
     this.curWidth = 1.0;
 
+    // Zero-Allocation Float64 Binaural Headphone Crossfeed ('off' | 'monitors-60' | 'nearfield-45')
+    this.crossfeedMode = 'off';
+    this.xfBufL = new Float64Array(256);
+    this.xfBufR = new Float64Array(256);
+    this.xfIdx = 0;
+    this.xfLpDirectL = 0;
+    this.xfLpDirectR = 0;
+    this.xfLpDelL = 0;
+    this.xfLpDelR = 0;
+    this.xfLpCoeff = 1 - Math.exp((-2 * Math.PI * 700) / 48000);
+    this.xfDelaySamples = 0.000300 * 48000;
+    this.xfGainCross = 0.0;
+    this.xfShelfCoeffs = new Float64Array(5);
+    this.xfShelfState = new Float64Array(4);
+
     // Delay-matched A/B Dry Bypass Crossfader
     this.abDry = false;
     this.abMix = 0.0; // 0 = wet processed, 1 = aligned dry
@@ -153,6 +182,7 @@ export class MasteringDspKernel {
     this.widthCoeff = 1 - Math.exp(-1 / (sr * 0.008));
     this.abStep = 1 / Math.max(16, Math.round(sr * 0.010)); // 10 ms click-free linear crossfade
     this.dbfbRmsCoeff = 1 - Math.exp(-1 / (sr * 0.080));
+    this.xfLpCoeff = 1 - Math.exp((-2 * Math.PI * 700) / sr);
     this.limAttCoeff = 1 - Math.exp(-5.0 / this.lookaheadSamples);
     this.limFastRelCoeff = 1 - Math.exp(-1 / (sr * 0.045));
     this.limSlowRelCoeff = 1 - Math.exp(-1 / (sr * 0.180));
@@ -170,6 +200,14 @@ export class MasteringDspKernel {
     this.dbfbShelfState.fill(0);
     this.dbfbLpState.fill(0);
     this.dseeState.fill(0);
+    this.xfBufL.fill(0);
+    this.xfBufR.fill(0);
+    this.xfIdx = 0;
+    this.xfLpDirectL = 0;
+    this.xfLpDirectR = 0;
+    this.xfLpDelL = 0;
+    this.xfLpDelR = 0;
+    this.xfShelfState.fill(0);
     this.limBufL.fill(0);
     this.limBufR.fill(0);
     this.dryBufL.fill(0);
@@ -271,6 +309,27 @@ export class MasteringDspKernel {
     this._updateDbfbCoeffs();
     this._writeRbjCoeffs(this.dbfbLpCoeffs, 0, 'lowpass', 110, 0.707, 0);
     this._writeRbjCoeffs(this.dseeCoeffs, 0, 'highshelf', 10500, 0.707, 3.8);
+    this._recomputeCrossfeedCoeffs();
+  }
+
+  _recomputeCrossfeedCoeffs() {
+    const sr = this.sampleRate;
+    const mode = this.crossfeedMode;
+    this.xfLpCoeff = 1 - Math.exp((-2 * Math.PI * 700) / sr);
+    if (mode === 'monitors-60') {
+      this.xfDelaySamples = Math.max(1, Math.min(254, 0.000300 * sr));
+      this.xfGainCross = 0.30;
+      // Subtle low-shelf center-bass compensation (180 Hz) keeping correlated 20-120 Hz mono strictly within +-0.08 dB
+      this._writeRbjCoeffs(this.xfShelfCoeffs, 0, 'lowshelf', 180, 0.707, 0.08);
+    } else if (mode === 'nearfield-45') {
+      this.xfDelaySamples = Math.max(1, Math.min(254, 0.000260 * sr));
+      this.xfGainCross = 0.22;
+      this._writeRbjCoeffs(this.xfShelfCoeffs, 0, 'lowshelf', 180, 0.707, 0.05);
+    } else {
+      this.xfDelaySamples = Math.max(1, Math.min(254, 0.000300 * sr));
+      this.xfGainCross = 0.0;
+      this._writeRbjCoeffs(this.xfShelfCoeffs, 0, 'lowshelf', 140, 0.707, 0);
+    }
   }
 
   _recomputeGeqBand(idx) {
@@ -492,6 +551,34 @@ export class MasteringDspKernel {
     return this.targetWidth;
   }
 
+  setCrossfeedMode(mode) {
+    const key = String(mode ?? '').trim().toLowerCase();
+    let next = 'off';
+    if (key === 'monitors-60' || key === 'monitors60' || key === '60' || key === 'monitors' || key === 'studio') {
+      next = 'monitors-60';
+    } else if (key === 'nearfield-45' || key === 'nearfield45' || key === '45' || key === 'nearfield' || key === 'subtle') {
+      next = 'nearfield-45';
+    }
+    const prev = this.crossfeedMode;
+    this.crossfeedMode = next;
+    this._recomputeCrossfeedCoeffs();
+    if (next !== prev && (next === 'off' || prev === 'off')) {
+      this.xfBufL.fill(0);
+      this.xfBufR.fill(0);
+      this.xfIdx = 0;
+      this.xfLpDirectL = 0;
+      this.xfLpDirectR = 0;
+      this.xfLpDelL = 0;
+      this.xfLpDelR = 0;
+      this.xfShelfState.fill(0);
+    }
+    return this.crossfeedMode;
+  }
+
+  getCrossfeedMode() {
+    return this.crossfeedMode;
+  }
+
   setLimiterCeilingDb(db) {
     const n = Number(db);
     const clamped = Math.max(-36, Math.min(-0.2, Number.isFinite(n) ? n : -0.2));
@@ -540,6 +627,7 @@ export class MasteringDspKernel {
       dbfbAmount: this.dbfbAmount,
       dseeEnabled: this.dseeEnabled,
       stereoWidth: this.targetWidth,
+      crossfeedMode: this.crossfeedMode,
       abDry: this.abDry,
       gainReductionDb: this.lastGainReductionDb,
     };
@@ -622,6 +710,22 @@ export class MasteringDspKernel {
     let dbfbDcXL = this.dbfbDcXL, dbfbDcYL = this.dbfbDcYL;
     let dbfbDcXR = this.dbfbDcXR, dbfbDcYR = this.dbfbDcYR;
     let dbfbCtrlCount = this.dbfbCtrlCount;
+
+    const doCrossfeed = this.crossfeedMode !== 'off' && this.xfGainCross > 1e-6;
+    const xfBufL = this.xfBufL;
+    const xfBufR = this.xfBufR;
+    const xfLpCoeff = this.xfLpCoeff;
+    const xfGainCross = this.xfGainCross;
+    const xfShelfC = this.xfShelfCoeffs;
+    const xfShelfS = this.xfShelfState;
+    const xfDelaySamples = this.xfDelaySamples;
+    const xfDelayInt = Math.floor(xfDelaySamples);
+    const xfDelayFrac = xfDelaySamples - xfDelayInt;
+    let xfIdx = this.xfIdx;
+    let xfLpDirectL = this.xfLpDirectL;
+    let xfLpDirectR = this.xfLpDirectR;
+    let xfLpDelL = this.xfLpDelL;
+    let xfLpDelR = this.xfLpDelR;
 
     let blockMinGain = 1.0;
     let blockPeakOut = 0.0;
@@ -797,6 +901,42 @@ export class MasteringDspKernel {
         r = mid - side;
       }
 
+      // 5b. Zero-Allocation Float64 Binaural Headphone Crossfeed (differential Bauer/Meier + 700 Hz head-shadow LP + subtle 140 Hz shelf)
+      if (doCrossfeed) {
+        xfBufL[xfIdx] = l;
+        xfBufR[xfIdx] = r;
+        const i0 = (xfIdx - xfDelayInt) & 255;
+        const i1 = (i0 - 1) & 255;
+        const delXfL = xfBufL[i0] + (xfBufL[i1] - xfBufL[i0]) * xfDelayFrac;
+        const delXfR = xfBufR[i0] + (xfBufR[i1] - xfBufR[i0]) * xfDelayFrac;
+        xfIdx = (xfIdx + 1) & 255;
+
+        xfLpDirectL += (l - xfLpDirectL) * xfLpCoeff;
+        xfLpDirectR += (r - xfLpDirectR) * xfLpCoeff;
+        xfLpDelL += (delXfL - xfLpDelL) * xfLpCoeff;
+        xfLpDelR += (delXfR - xfLpDelR) * xfLpCoeff;
+
+        const outXfL = l + xfGainCross * (xfLpDelR - xfLpDirectL);
+        const outXfR = r + xfGainCross * (xfLpDelL - xfLpDirectR);
+
+        // Subtle low-shelf center-bass compensation (~140 Hz)
+        const sb0 = xfShelfC[0], sb1 = xfShelfC[1], sb2 = xfShelfC[2], sa1 = xfShelfC[3], sa2 = xfShelfC[4];
+        let sz1L = xfShelfS[0], sz2L = xfShelfS[1];
+        const ySL = sb0 * outXfL + sz1L;
+        sz1L = sb1 * outXfL - sa1 * ySL + sz2L;
+        sz2L = sb2 * outXfL - sa2 * ySL;
+        xfShelfS[0] = sz1L; xfShelfS[1] = sz2L;
+
+        let sz1R = xfShelfS[2], sz2R = xfShelfS[3];
+        const ySR = sb0 * outXfR + sz1R;
+        sz1R = sb1 * outXfR - sa1 * ySR + sz2R;
+        sz2R = sb2 * outXfR - sa2 * ySR;
+        xfShelfS[2] = sz1R; xfShelfS[3] = sz2R;
+
+        l = ySL;
+        r = ySR;
+      }
+
       if (!Number.isFinite(l)) l = 0;
       if (!Number.isFinite(r)) r = 0;
 
@@ -911,10 +1051,15 @@ export class MasteringDspKernel {
       if (Math.abs(dbfbSS[i]) < 1e-24) dbfbSS[i] = 0;
       if (Math.abs(dbfbLS[i]) < 1e-24) dbfbLS[i] = 0;
       if (Math.abs(dseeS[i]) < 1e-24) dseeS[i] = 0;
+      if (Math.abs(xfShelfS[i]) < 1e-24) xfShelfS[i] = 0;
     }
     if (Math.abs(dbfbDcYL) < 1e-24) dbfbDcYL = 0;
     if (Math.abs(dbfbDcYR) < 1e-24) dbfbDcYR = 0;
     if (dbfbRmsEnv < 1e-24) dbfbRmsEnv = 0;
+    if (Math.abs(xfLpDirectL) < 1e-24) xfLpDirectL = 0;
+    if (Math.abs(xfLpDirectR) < 1e-24) xfLpDirectR = 0;
+    if (Math.abs(xfLpDelL) < 1e-24) xfLpDelL = 0;
+    if (Math.abs(xfLpDelR) < 1e-24) xfLpDelR = 0;
 
     this.ringIdx = ringIdx;
     this.dqHead = dqHead;
@@ -930,6 +1075,11 @@ export class MasteringDspKernel {
     this.dbfbDcXL = dbfbDcXL; this.dbfbDcYL = dbfbDcYL;
     this.dbfbDcXR = dbfbDcXR; this.dbfbDcYR = dbfbDcYR;
     this.dbfbCtrlCount = dbfbCtrlCount;
+    this.xfIdx = xfIdx;
+    this.xfLpDirectL = xfLpDirectL;
+    this.xfLpDirectR = xfLpDirectR;
+    this.xfLpDelL = xfLpDelL;
+    this.xfLpDelR = xfLpDelR;
     this.lastGainReductionDb = blockMinGain < 0.9999 ? (20 * Math.log10(Math.max(1e-6, blockMinGain))) : 0.0;
     this.lastPeakOut = blockPeakOut;
     this._hasProcessed = true;
@@ -986,6 +1136,7 @@ class SonoraMasteringDspProcessor extends AudioWorkletProcessor {
     }
     if (typeof msg.dsee === 'boolean') k.setDsee(msg.dsee);
     if (typeof msg.stereoWidth === 'number') k.setStereoWidth(msg.stereoWidth);
+    if (typeof msg.crossfeedMode === 'string') k.setCrossfeedMode(msg.crossfeedMode);
     if (typeof msg.ceilingDb === 'number') k.setLimiterCeilingDb(msg.ceilingDb);
     if (typeof msg.abDry === 'boolean') k.setAbDry(msg.abDry);
   }

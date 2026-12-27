@@ -2320,6 +2320,12 @@ export function buildKurokawaUnfoldNebulaScene(scene, library, options = {}) {
 
   const dsp = track(createSignatureDspPack());
   const shared = createSharedSignatureUniforms(dsp, isSoft);
+  shared.uFilamentDensity = { value: 1.0 };
+  shared.uAccretionShockGain = { value: 1.0 };
+  shared.uStarfieldIncandescence = { value: 1.0 };
+  let macroFilament = 1.0;
+  let macroShock = 1.0;
+  let macroStar = 1.0;
 
   // --- Draw 1: Austere Astrophysical Deep-Field Void ---
   const voidGeo = track(new THREE.PlaneGeometry(144, 78));
@@ -2442,6 +2448,7 @@ export function buildKurokawaUnfoldNebulaScene(scene, library, options = {}) {
       uniform vec3 uTintColor;
       uniform float uTintStrength;
       uniform float uTime;
+      uniform float uFilamentDensity;
 
       ${GLSL3_SIG_SAFETY}
       ${GLSL3_SIG_NOISE2D}
@@ -2450,6 +2457,7 @@ export function buildKurokawaUnfoldNebulaScene(scene, library, options = {}) {
 
       void main() {
         float ch = sampleChroma(int(clamp(vUv.x * 11.0, 0.0, 11.0)));
+        float filDens = clamp(safeFloat(uFilamentDensity, 1.0), 0.4, 2.0);
         // Evaluate density & radius per fragment so contour lines stay C2-smooth at 5K 1:1 zoom
         float fu = vUv.x * 2.0 - 1.0;
         float fv = vUv.y * 2.0 - 1.0;
@@ -2460,7 +2468,7 @@ export function buildKurokawaUnfoldNebulaScene(scene, library, options = {}) {
         float fragDensity = clamp(exp(-sqr((fr - 0.55) / 0.48)) * (0.35 + 0.65 * fArm * fFil) + vSpec * 0.25, 0.0, 1.0);
 
         // Crisp Kurokawa sculptural contour striations (pre-fold AA)
-        float contour = fragDensity * 18.0 + fr * 4.5 - uTime * 0.14;
+        float contour = fragDensity * (18.0 * (0.65 + 0.35 * filDens)) + fr * 4.5 - uTime * 0.14;
         float fw = max(1e-4, length(vec2(dFdx(contour), dFdy(contour))));
         float line = (1.0 - smoothstep(0.05, 0.05 + fw * 1.4, abs(fract(contour) - 0.5))) * (1.0 - smoothstep(0.32, 0.78, fw));
 
@@ -2474,8 +2482,8 @@ export function buildKurokawaUnfoldNebulaScene(scene, library, options = {}) {
         // Edge & core anti-whiteout attenuation so protostellar center stays crisp obsidian-rimmed
         float outerMask = 1.0 - smoothstep(0.76, 1.08, fr);
         float innerHollow = smoothstep(0.08, 0.34, fr);
-        float dustBody = fragDensity * outerMask * innerHollow * (0.14 + 0.10 * vSpec + 0.08 * ch);
-        float ridgeGlow = line * outerMask * innerHollow * (0.28 + 0.24 * uDownbeatPulse + 0.22 * uFastTransient + 0.18 * vSpec);
+        float dustBody = fragDensity * outerMask * innerHollow * (0.14 + 0.10 * vSpec + 0.08 * ch) * (0.55 + 0.45 * filDens);
+        float ridgeGlow = line * outerMask * innerHollow * (0.28 + 0.24 * uDownbeatPulse + 0.22 * uFastTransient + 0.18 * vSpec) * filDens;
         vec3 col = bb * (dustBody + ridgeGlow);
         col = applyLuminanceTint(col, uTintColor, uTintStrength);
         fragColor = vec4(clampHdr(col), clamp(dustBody + ridgeGlow, 0.0, 0.85));
@@ -2528,15 +2536,17 @@ export function buildKurokawaUnfoldNebulaScene(scene, library, options = {}) {
       uniform vec3 uTintColor;
       uniform float uTintStrength;
       uniform float uTime;
+      uniform float uAccretionShockGain;
       ${GLSL3_SIG_SAFETY}
       ${GLSL3_BLACKBODY}
       void main() {
         float rn = float(vRingIdx) / 13.0;
+        float shockGain = clamp(safeFloat(uAccretionShockGain, 1.0), 0.3, 2.0);
         float kepler = 0.55 + 0.45 * sin(vAngle * (2.0 + float(vRingIdx % 3)) - uTime * (1.4 - rn * 0.9));
         vec3 bb = blackbodyLinear(mix(14200.0, 3200.0, rn));
         if (uStageRig > 1.5) bb = rotateHue(bb, 0.52, 0.35);
         bb = rotateHue(bb, uKeyHue * 0.25, 0.20);
-        float gain = (0.14 + 0.26 * vBand + 0.16 * uDownbeatPulse) * kepler * (0.45 + 0.55 * (1.0 - rn));
+        float gain = (0.14 + 0.26 * vBand + 0.16 * uDownbeatPulse) * kepler * (0.45 + 0.55 * (1.0 - rn)) * shockGain;
         vec3 col = applyLuminanceTint(bb * gain, uTintColor, uTintStrength);
         fragColor = vec4(clampHdr(col), clamp(gain, 0.0, 0.72));
       }
@@ -2599,11 +2609,13 @@ export function buildKurokawaUnfoldNebulaScene(scene, library, options = {}) {
       uniform vec3 uTintColor;
       uniform float uTintStrength;
       uniform float uTime;
+      uniform float uAccretionShockGain;
       ${GLSL3_SIG_SAFETY}
       ${GLSL3_BLACKBODY}
       void main() {
         vec3 N = safeNormalize(vNormalW, vec3(1.0, 0.0, 0.0));
         vec3 V = safeNormalize(cameraPosition - vWorldPos, vec3(0.0, 0.0, 1.0));
+        float shockGain = clamp(safeFloat(uAccretionShockGain, 1.0), 0.3, 2.0);
         float fresnel = safePow(1.0 - clamp(abs(dot(N, V)), 0.0, 1.0), 3.4);
         float polarPulse = fract(abs(vH) * 2.5 - uTime * 0.45);
         float ring = exp(-sqr((polarPulse - 0.5) * 8.0));
@@ -2611,7 +2623,7 @@ export function buildKurokawaUnfoldNebulaScene(scene, library, options = {}) {
         vec3 col = blackbodyLinear(mix(13200.0, 4800.0, abs(vH)));
         if (uStageRig > 1.5) col = rotateHue(col, 0.45, 0.35);
         col = rotateHue(col, uKeyHue * 0.25, 0.22);
-        float gain = fresnel * fade * (0.08 + ring * (0.28 + uDownbeatPulse * 0.42 + uFastTransient * 0.32));
+        float gain = fresnel * fade * (0.08 + ring * (0.28 + uDownbeatPulse * 0.42 + uFastTransient * 0.32)) * shockGain;
         col = applyLuminanceTint(col * gain, uTintColor, uTintStrength);
         fragColor = vec4(clampHdr(col), clamp(gain, 0.0, 0.65));
       }
@@ -2704,6 +2716,7 @@ export function buildKurokawaUnfoldNebulaScene(scene, library, options = {}) {
       in vec3 vColor;
       in float vAlpha;
       uniform float uIsSoft;
+      uniform float uStarfieldIncandescence;
       uniform vec3 uTintColor;
       uniform float uTintStrength;
       out vec4 fragColor;
@@ -2712,7 +2725,8 @@ export function buildKurokawaUnfoldNebulaScene(scene, library, options = {}) {
         vec2 c = gl_PointCoord - 0.5;
         float core = exp(-(sqr(c.x) + sqr(c.y)) * 24.0);
         // Tight anti-whiteout per-particle gain so 196K stars never clip core to white
-        float gain = uIsSoft > 0.5 ? 0.26 : 0.082;
+        float starInc = clamp(safeFloat(uStarfieldIncandescence, 1.0), 0.3, 2.0);
+        float gain = (uIsSoft > 0.5 ? 0.26 : 0.082) * starInc;
         vec3 col = applyLuminanceTint(vColor * core * vAlpha * gain, uTintColor, uTintStrength);
         fragColor = vec4(clampHdr(col), 1.0);
       }
@@ -2746,6 +2760,9 @@ export function buildKurokawaUnfoldNebulaScene(scene, library, options = {}) {
       manifoldSegmentsZ: MAN_SEG_Z,
       starCount: STAR_COUNT,
       ringCount: RING_COUNT,
+      filamentDensity: macroFilament,
+      accretionShockGain: macroShock,
+      starfieldIncandescence: macroStar,
       usesRaymarching: false,
       usesPreFoldAA: true,
       stationaryCamera: true,
@@ -2756,6 +2773,13 @@ export function buildKurokawaUnfoldNebulaScene(scene, library, options = {}) {
     update(opts = {}) {
       const s = dsp.update(opts.ballistics, opts.audioData, opts.dt);
       const tintStr = resolveTint(opts);
+      const mv = opts?.macros || getMacroValues('cin3d-kurokawa-unfold-nebula');
+      macroFilament = clamp(Number.isFinite(mv.filamentDensity) ? mv.filamentDensity : 1.0, 0.4, 2.0);
+      macroShock = clamp(Number.isFinite(mv.accretionShockGain) ? mv.accretionShockGain : 1.0, 0.3, 2.0);
+      macroStar = clamp(Number.isFinite(mv.starfieldIncandescence) ? mv.starfieldIncandescence : 1.0, 0.3, 2.0);
+      shared.uFilamentDensity.value = macroFilament;
+      shared.uAccretionShockGain.value = macroShock;
+      shared.uStarfieldIncandescence.value = macroStar;
       syncSharedSignatureUniforms(shared, s, opts.stageRig ?? 0, _tintColor, tintStr, opts.pixelRatio ?? 1);
 
       if (opts.camera) {
@@ -2858,6 +2882,12 @@ export function buildBiophonySpectralTapestryScene(scene, library, options = {})
 
   const dsp = track(createSignatureDspPack());
   const shared = createSharedSignatureUniforms(dsp, isSoft);
+  shared.uCanopyStrataLift = { value: 1.0 };
+  shared.uRibbonLuminance = { value: 1.0 };
+  shared.uMirrorReflectivity = { value: 1.0 };
+  let macroLift = 1.0;
+  let macroLum = 1.0;
+  let macroRefl = 1.0;
 
   // Scrolling 64-band x HIST_ROWS spectrogram history DataTexture (zero-GC copyWithin shift)
   const histData = new Uint8Array(HIST_COLS * HIST_ROWS * 4);
@@ -2976,6 +3006,7 @@ export function buildBiophonySpectralTapestryScene(scene, library, options = {})
     vertexShader: `
       uniform sampler2D uHistoryTex;
       uniform float uDownbeatPulse;
+      uniform float uCanopyStrataLift;
       out vec2 vUv;
       out float vAmp;
       out float vTr;
@@ -2984,11 +3015,12 @@ export function buildBiophonySpectralTapestryScene(scene, library, options = {})
       void main() {
         vUv = uv;
         float fNorm = float(gl_InstanceID) / 63.0;
+        float strataLift = clamp(safeFloat(uCanopyStrataLift, 1.0), 0.4, 2.0);
         vec3 h = texture(uHistoryTex, vec2(fNorm, uv.x)).rgb;
-        float stratumGap = fNorm < 0.25 ? 0.0 : (fNorm < 0.65 ? 0.36 : 0.72);
-        float baseY = -1.65 + fNorm * 5.2 + stratumGap;
+        float stratumGap = (fNorm < 0.25 ? 0.0 : (fNorm < 0.65 ? 0.36 : 0.72)) * strataLift;
+        float baseY = -1.65 + fNorm * (5.2 * (0.72 + 0.28 * strataLift)) + stratumGap;
         float arcZ = -9.5 - sqr(uv.x - 0.5) * 6.5 - fNorm * 2.2;
-        float lift = (h.r * 0.92 + h.b * 0.45) * (1.0 + uDownbeatPulse * 0.22);
+        float lift = (h.r * 0.92 + h.b * 0.45) * (1.0 + uDownbeatPulse * 0.22) * (0.78 + 0.22 * strataLift);
         vec3 wp = vec3(position.x, baseY + position.y + lift, arcZ);
         vAmp = h.r;
         vTr = h.b;
@@ -3005,14 +3037,16 @@ export function buildBiophonySpectralTapestryScene(scene, library, options = {})
       out vec4 fragColor;
       uniform float uKeyHue;
       uniform float uStageRig;
+      uniform float uRibbonLuminance;
       uniform vec3 uTintColor;
       uniform float uTintStrength;
       ${GLSL3_SIG_SAFETY}
       ${GLSL_BIOPHONY_PALETTE}
       void main() {
+        float ribLum = clamp(safeFloat(uRibbonLuminance, 1.0), 0.3, 1.8);
         float edge = exp(-sqr((vUv.y - 0.5) * 3.8));
         float endFade = smoothstep(0.0, 0.08, vUv.x) * (1.0 - smoothstep(0.92, 1.0, vUv.x));
-        float gain = edge * endFade * (0.045 + vAmp * 0.26 + vTr * 0.32);
+        float gain = edge * endFade * (0.045 + vAmp * 0.26 + vTr * 0.32) * ribLum;
         vec3 col = applyLuminanceTint(biophonyColor(vFNorm, uKeyHue, uStageRig) * gain, uTintColor, uTintStrength);
         fragColor = vec4(clampHdr(col), clamp(gain, 0.0, 0.78));
       }
@@ -3058,6 +3092,7 @@ export function buildBiophonySpectralTapestryScene(scene, library, options = {})
       uniform sampler2D uHistoryTex;
       uniform float uChroma[12];
       uniform float uDownbeatPulse;
+      uniform float uCanopyStrataLift;
       uniform float uKeyHue;
       uniform float uStageRig;
       uniform float uPixelRatio;
@@ -3072,12 +3107,13 @@ export function buildBiophonySpectralTapestryScene(scene, library, options = {})
         float tNorm = aGrid.x;
         float fNorm = aGrid.y;
         float jitter = aGrid.z;
+        float strataLift = clamp(safeFloat(uCanopyStrataLift, 1.0), 0.4, 2.0);
         vec3 h = texture(uHistoryTex, vec2(fNorm, tNorm)).rgb;
         float ch = sampleChroma(int(clamp(fNorm * 11.0, 0.0, 11.0)));
 
-        float stratumGap = fNorm < 0.25 ? 0.0 : (fNorm < 0.65 ? 0.36 : 0.72);
+        float stratumGap = (fNorm < 0.25 ? 0.0 : (fNorm < 0.65 ? 0.36 : 0.72)) * strataLift;
         float px = (tNorm - 0.5) * 28.0;
-        float py = -1.65 + fNorm * 5.2 + stratumGap + (h.r * 0.92 + h.b * 0.55) * (1.0 + uDownbeatPulse * 0.22) + (jitter - 0.5) * 0.14;
+        float py = -1.65 + fNorm * (5.2 * (0.72 + 0.28 * strataLift)) + stratumGap + (h.r * 0.92 + h.b * 0.55) * (1.0 + uDownbeatPulse * 0.22) * (0.78 + 0.22 * strataLift) + (jitter - 0.5) * 0.14;
         float pz = -9.5 - sqr(tNorm - 0.5) * 6.5 - fNorm * 2.2 - h.r * 0.65;
 
         vec4 mv = modelViewMatrix * vec4(px, py, pz, 1.0);
@@ -3095,14 +3131,16 @@ export function buildBiophonySpectralTapestryScene(scene, library, options = {})
       in vec3 vColor;
       in float vAlpha;
       uniform float uIsSoft;
+      uniform float uRibbonLuminance;
       uniform vec3 uTintColor;
       uniform float uTintStrength;
       out vec4 fragColor;
       ${GLSL3_SIG_SAFETY}
       void main() {
+        float ribLum = clamp(safeFloat(uRibbonLuminance, 1.0), 0.3, 1.8);
         vec2 c = gl_PointCoord - 0.5;
         float core = exp(-(sqr(c.x) + sqr(c.y)) * 20.0);
-        float gain = uIsSoft > 0.5 ? 0.42 : 0.19;
+        float gain = (uIsSoft > 0.5 ? 0.42 : 0.19) * (0.65 + 0.35 * ribLum);
         vec3 col = applyLuminanceTint(vColor * core * vAlpha * gain, uTintColor, uTintStrength);
         fragColor = vec4(clampHdr(col), 1.0);
       }
@@ -3145,6 +3183,7 @@ export function buildBiophonySpectralTapestryScene(scene, library, options = {})
       uniform float uTime;
       uniform float uDownbeatPulse;
       uniform float uStageRig;
+      uniform float uMirrorReflectivity;
       uniform vec3 uTintColor;
       uniform float uTintStrength;
       ${GLSL3_SIG_SAFETY}
@@ -3179,8 +3218,9 @@ export function buildBiophonySpectralTapestryScene(scene, library, options = {})
 
         float ndv = clamp(dot(N, V), 0.02, 1.0);
         float fresnel = 0.04 + 0.96 * safePow(1.0 - ndv, 4.0);
+        float mirrorRefl = clamp(safeFloat(uMirrorReflectivity, 1.0), 0.2, 1.8);
         vec3 obsidianBase = vec3(0.003, 0.005, 0.010) + vec3(0.006, 0.009, 0.015) * joint;
-        vec3 col = obsidianBase + refl * (0.28 + 0.62 * fresnel) * (1.0 - joint * 0.35);
+        vec3 col = obsidianBase + refl * (0.28 + 0.62 * fresnel) * mirrorRefl * (1.0 - joint * 0.35);
 
         float haze = 1.0 - exp(-sqr(dist * 0.018));
         col = mix(col, vec3(0.003, 0.005, 0.010), haze * 0.85);
@@ -3262,6 +3302,9 @@ export function buildBiophonySpectralTapestryScene(scene, library, options = {})
       historyCols: HIST_COLS,
       historyRows: HIST_ROWS,
       ribbonCount: 64,
+      canopyStrataLift: macroLift,
+      ribbonLuminance: macroLum,
+      mirrorReflectivity: macroRefl,
       usesPlanarReflection: true,
       usesRaymarching: false,
       usesPreFoldAA: true,
@@ -3275,6 +3318,13 @@ export function buildBiophonySpectralTapestryScene(scene, library, options = {})
     update(opts = {}) {
       const s = dsp.update(opts.ballistics, opts.audioData, opts.dt);
       const tintStr = resolveTint(opts);
+      const mv = opts?.macros || getMacroValues('cin3d-biophony-spectral-tapestry');
+      macroLift = clamp(Number.isFinite(mv.canopyStrataLift) ? mv.canopyStrataLift : 1.0, 0.4, 2.0);
+      macroLum = clamp(Number.isFinite(mv.ribbonLuminance) ? mv.ribbonLuminance : 1.0, 0.3, 1.8);
+      macroRefl = clamp(Number.isFinite(mv.mirrorReflectivity) ? mv.mirrorReflectivity : 1.0, 0.2, 1.8);
+      shared.uCanopyStrataLift.value = macroLift;
+      shared.uRibbonLuminance.value = macroLum;
+      shared.uMirrorReflectivity.value = macroRefl;
       syncSharedSignatureUniforms(shared, s, opts.stageRig ?? 0, _tintColor, tintStr, opts.pixelRatio ?? 1);
 
       // Zero-allocation scrolling history shift (row 0 = newest spectrum frame)
@@ -4304,7 +4354,7 @@ export function buildLozanoVoiceArrayScene(scene, library, options = {}) {
   const ARC_CENTER_Z = -1.2;
   const ARC_RADIUS = 13.2;
 
-  scene.background = new THREE.Color(0x020409);
+  scene.background = new THREE.Color(0x000103);
   scene.fog = null;
   if (library?.envRT?.texture) scene.environment = library.envRT.texture;
 
@@ -4378,12 +4428,12 @@ export function buildLozanoVoiceArrayScene(scene, library, options = {}) {
         float fin = (0.5 + 0.5 * sin(finCoord * 6.2831853)) * (1.0 - smoothstep(0.28, 0.72, fw));
 
         float bandY = exp(-sqr((vUv.y - 0.14) / 0.28));
-        vec3 base = vec3(0.003, 0.005, 0.009) + vec3(0.005, 0.007, 0.012) * fin;
+        vec3 base = vec3(0.0007, 0.0012, 0.0024) + vec3(0.0016, 0.0024, 0.0042) * fin;
         vec3 bounceTint = uStageRig > 0.5 && uStageRig < 1.5
           ? vec3(0.18, 0.11, 0.05)
           : vec3(0.04, 0.11, 0.20);
         bounceTint = rotateHue(bounceTint, uKeyHue * 0.22, 0.25);
-        vec3 col = base + bounceTint * bandY * haze * (0.12 + uFormantEnergy * 0.16 + uDownbeatPulse * 0.10);
+        vec3 col = base + bounceTint * bandY * haze * (0.032 + uFormantEnergy * 0.055 + uDownbeatPulse * 0.040);
         col = applyLuminanceTint(col, uTintColor, uTintStrength);
         fragColor = vec4(clampHdr(col), 1.0);
       }
@@ -4596,7 +4646,7 @@ export function buildLozanoVoiceArrayScene(scene, library, options = {}) {
 
   // --- Draw 4: 64 Instanced Intersecting Volumetric Mie-Scattering Light Blades/Cones ---
   const BEAM_LEN = 26.0;
-  const outerCone = new THREE.CylinderGeometry(1.0, 0.16, BEAM_LEN, 18, 1, true);
+  const outerCone = new THREE.CylinderGeometry(0.72, 0.16, BEAM_LEN, 18, 1, true);
   outerCone.translate(0, BEAM_LEN * 0.5 + 0.36, 0);
   const innerCore = new THREE.CylinderGeometry(0.36, 0.09, BEAM_LEN, 12, 1, true);
   innerCore.translate(0, BEAM_LEN * 0.5 + 0.36, 0);
@@ -4692,7 +4742,7 @@ export function buildLozanoVoiceArrayScene(scene, library, options = {}) {
         vec3 V = safeNormalize(cameraPosition - vWorldPos, vec3(0.0, 0.0, 1.0));
         float ndv = clamp(abs(dot(N, V)), 0.0, 1.0);
         // Smooth radial volumetric beam falloff (zero hard cylinder card edges!)
-        float radial = safePow(ndv, vPart > 0.5 ? 2.2 : 1.55);
+        float radial = safePow(ndv, vPart > 0.5 ? 2.65 : 2.25);
 
         // Drifting theater haze turbulence pockets floating through beams
         float smoke = 0.62 + 0.38 * sigFbm3(vec2(vWorldPos.x * 0.20 + uTime * 0.14, vWorldPos.y * 0.16 - uTime * 0.09));
@@ -4714,7 +4764,7 @@ export function buildLozanoVoiceArrayScene(scene, library, options = {}) {
 
         float energy = 0.16 + vBand * 0.88 + vTr * 0.72 + uFormantEnergy * fw * 0.45 + uDownbeatPulse * 0.14;
         // Tight anti-whiteout gain calibration across 64 crossing beams
-        float layerGain = vPart > 0.5 ? 0.165 : 0.058;
+        float layerGain = vPart > 0.5 ? 0.118 : 0.024;
         float softScale = uIsSoft > 0.5 ? 1.15 : 1.0;
         float intensity = radial * axialFade * smoke * energy * haze * (0.70 + 0.30 * focus) * layerGain * softScale;
         vec3 col = applyLuminanceTint(beamCol * intensity, uTintColor, uTintStrength);
@@ -4797,11 +4847,11 @@ export function buildLozanoVoiceArrayScene(scene, library, options = {}) {
 
         float ndv = clamp(dot(N, V), 0.02, 1.0);
         float fresnel = 0.05 + 0.95 * safePow(1.0 - ndv, 4.0);
-        vec3 obsidianBase = vec3(0.003, 0.005, 0.010) + vec3(0.006, 0.009, 0.015) * joint;
-        vec3 col = obsidianBase + refl * (0.34 + 0.62 * fresnel) * (1.0 - joint * 0.32);
+        vec3 obsidianBase = vec3(0.0008, 0.0014, 0.0030) + vec3(0.0020, 0.0030, 0.0052) * joint;
+        vec3 col = obsidianBase + refl * (0.28 + 0.56 * fresnel) * (1.0 - joint * 0.32);
 
         float fogFactor = 1.0 - exp(-sqr(dist * (0.015 + uAtriumHazeDensity * 0.003)));
-        col = mix(col, vec3(0.002, 0.004, 0.009), clamp(fogFactor * 0.85, 0.0, 0.92));
+        col = mix(col, vec3(0.0005, 0.0010, 0.0025), clamp(fogFactor * 0.85, 0.0, 0.92));
         col = applyLuminanceTint(col, uTintColor, uTintStrength);
         fragColor = vec4(clampHdr(col), 1.0);
       }
@@ -4818,7 +4868,7 @@ export function buildLozanoVoiceArrayScene(scene, library, options = {}) {
     scaleTier: SCALE_TIERS.TIER_3_OPTICAL,
     fov: 44,
     vFovDeg: 44,
-    exposure: 0.94,
+    exposure: 0.88,
     chromatic: 0.0008,
     vignette: 0.24,
     grain: 0.008,

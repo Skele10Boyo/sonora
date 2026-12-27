@@ -20,6 +20,8 @@ import {
   isVirtualCableCaptureDevice,
   validateOutputSinkForCapture,
   selectSafePhysicalOutputSink,
+  CROSSFEED_MODES,
+  normalizeCrossfeedMode,
   MASTERING_WORKLET_SOURCE,
   createMasteringWorkletBlobUrl,
 } from './inline-dsp-engine.js';
@@ -28,6 +30,13 @@ import {
   parseAudioFileMetadata,
   isSupportedAudioFile,
 } from './reference-track-player.js';
+import {
+  CALIBRATION_SIGNALS,
+  normalizeCalibrationSignal,
+  createCalibrationLoopAudioBuffer,
+} from './calibration-generator.js';
+
+export { CROSSFEED_MODES, normalizeCrossfeedMode };
 
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 
@@ -555,6 +564,83 @@ export class SonoraAudioEngine {
     this.gRR.connect(this.matrixMerge, 0, 1);
     this._applyMonitorGains();
 
+    // Binaural Headphone Crossfeed sub-graph (inserted between matrixMerge and limiter)
+    // Unity passthrough when 'off' or when MasteringDspWorklet owns DSP.
+    this.crossfeedMode = 'off';
+    this.xfInput = this.ctx.createGain();
+    this.xfDryBypass = this.ctx.createGain();
+    this.xfWetOut = this.ctx.createGain();
+    this.xfOutput = this.ctx.createGain();
+    this.xfDryBypass.gain.value = 1.0;
+    this.xfWetOut.gain.value = 0.0;
+    this.xfSplit = null;
+    this.xfMerge = null;
+    this.xfDelayL = null;
+    this.xfDelayR = null;
+    this.xfLpDirL = null;
+    this.xfLpDirR = null;
+    this.xfLpDelL = null;
+    this.xfLpDelR = null;
+    this.xfNegGainL = null;
+    this.xfNegGainR = null;
+    this.xfCrossGainL = null;
+    this.xfCrossGainR = null;
+    this.xfInput.connect(this.xfDryBypass);
+    this.xfDryBypass.connect(this.xfOutput);
+    if (
+      typeof this.ctx.createChannelSplitter === 'function'
+      && typeof this.ctx.createChannelMerger === 'function'
+      && typeof this.ctx.createDelay === 'function'
+    ) {
+      this.xfSplit = this.ctx.createChannelSplitter(2);
+      this.xfMerge = this.ctx.createChannelMerger(2);
+      this.xfDelayL = this.ctx.createDelay(0.01);
+      this.xfDelayR = this.ctx.createDelay(0.01);
+      this.xfDelayL.delayTime.value = 0.000300;
+      this.xfDelayR.delayTime.value = 0.000300;
+      this.xfLpDirL = this.ctx.createBiquadFilter();
+      this.xfLpDirR = this.ctx.createBiquadFilter();
+      this.xfLpDelL = this.ctx.createBiquadFilter();
+      this.xfLpDelR = this.ctx.createBiquadFilter();
+      for (const flt of [this.xfLpDirL, this.xfLpDirR, this.xfLpDelL, this.xfLpDelR]) {
+        flt.type = 'lowpass';
+        flt.frequency.value = 700;
+        flt.Q.value = 0.5;
+      }
+      this.xfNegGainL = this.ctx.createGain();
+      this.xfNegGainR = this.ctx.createGain();
+      this.xfCrossGainL = this.ctx.createGain();
+      this.xfCrossGainR = this.ctx.createGain();
+      this.xfNegGainL.gain.value = 0;
+      this.xfNegGainR.gain.value = 0;
+      this.xfCrossGainL.gain.value = 0;
+      this.xfCrossGainR.gain.value = 0;
+
+      this.xfInput.connect(this.xfSplit);
+      // Direct unity path
+      this.xfSplit.connect(this.xfMerge, 0, 0);
+      this.xfSplit.connect(this.xfMerge, 1, 1);
+      // Differential head-shadow LP subtraction on own channel
+      this.xfSplit.connect(this.xfLpDirL, 0);
+      this.xfLpDirL.connect(this.xfNegGainL);
+      this.xfNegGainL.connect(this.xfMerge, 0, 0);
+      this.xfSplit.connect(this.xfLpDirR, 1);
+      this.xfLpDirR.connect(this.xfNegGainR);
+      this.xfNegGainR.connect(this.xfMerge, 0, 1);
+      // Interaural delayed + head-shadow LP cross-feed into opposite ear
+      this.xfSplit.connect(this.xfDelayL, 0);
+      this.xfDelayL.connect(this.xfLpDelL);
+      this.xfLpDelL.connect(this.xfCrossGainL);
+      this.xfCrossGainL.connect(this.xfMerge, 0, 1);
+      this.xfSplit.connect(this.xfDelayR, 1);
+      this.xfDelayR.connect(this.xfLpDelR);
+      this.xfLpDelR.connect(this.xfCrossGainR);
+      this.xfCrossGainR.connect(this.xfMerge, 0, 0);
+
+      this.xfMerge.connect(this.xfWetOut);
+      this.xfWetOut.connect(this.xfOutput);
+    }
+
     this.tapBus = this.ctx.createGain();
     this.tapPostGain = this.ctx.createGain();
     this.tapPreGain = this.ctx.createGain();
@@ -621,7 +707,7 @@ export class SonoraAudioEngine {
     this.msSideSum.gain.value = 0.5;
 
     // Wire DSP chain:
-    //   Wet: inputGain -> EQ -> AutoGain -> Soothe(3) -> DBFB -> DSEE -> Tape -> Soundfield(dual) + Delay -> Matrix -> Limiter -> Makeup -> SafetyWaveShaper(-0.3dBFS) -> wetMasterGain -> soloDryGain -> tapBus
+    //   Wet: inputGain -> EQ -> AutoGain -> Soothe(3) -> DBFB -> DSEE -> Tape -> Soundfield(dual) + Delay -> Matrix -> Crossfeed -> Limiter -> Makeup -> SafetyWaveShaper(-0.3dBFS) -> wetMasterGain -> soloDryGain -> tapBus
     //   Dry: inputGain -> dryBypassGain -> tapBus (click-free A/B Dry unity bypass)
     this.inputGain.connect(this.analyserPre);
     let prev = this.inputGain;
@@ -645,7 +731,8 @@ export class SonoraAudioEngine {
     this.sfWetGain.connect(this.sfSum);
     this.delayWet.connect(this.sfSum);
     this.sfSum.connect(this.matrixSplit);
-    this.matrixMerge.connect(this.limiter);
+    this.matrixMerge.connect(this.xfInput);
+    this.xfOutput.connect(this.limiter);
     this.limiter.connect(this.limiterMakeup);
     this.limiterMakeup.connect(this.limiterShaper);
     this.limiterShaper.connect(this.soloDryGain);
@@ -794,6 +881,13 @@ export class SonoraAudioEngine {
       bitDepth: 0,
       channels: 0,
       waveformPeaks: null,
+      queueLength: 0,
+      queueIndex: -1,
+      shuffle: false,
+      repeatMode: 'off',
+      loopA: null,
+      loopB: null,
+      abLoopActive: false,
     };
     this.referencePlayer = new ReferenceTrackPlayer({
       audioCtx: this.ctx,
@@ -806,9 +900,11 @@ export class SonoraAudioEngine {
       },
     });
 
-    // Studio Synth & Live Stream Pause state
+    // Studio Synth, Calibration Generator & Live Stream Pause state
     this.synthMode = 'nocturne';
     this.synthPlaying = false;
+    this.activeCalibrationSignal = null;
+    this._lastCalibrationSignal = 'pink-20dbfs';
     this.streamPaused = false;
     this.synthTimers = [];
     this.synthNodes = [];
@@ -911,6 +1007,7 @@ export class SonoraAudioEngine {
       lufsHistHead: 0,
       lufsHistLen: 0,
       dbfb: false, dsee: false,
+      crossfeedMode: 'off',
       soundfield: 'off',
       gainReduction: 0,
       workletActive: false,
@@ -997,6 +1094,7 @@ export class SonoraAudioEngine {
     this._setParam(this.dseeFilter.gain, (useFallback && this.dseeEnabled && !this.masterBypass) ? 3.8 : 0, 0.02);
     this._applyLimiterParams();
     this._applyMonitorGains();
+    this._applyCrossfeedNodes();
   }
 
   async _initMasteringWorklet() {
@@ -1029,6 +1127,7 @@ export class SonoraAudioEngine {
         dbfb: { enabled: this.dbfbEnabled, freq: this.dbfbFreq, amount: this.dbfbAmount },
         dsee: this.dseeEnabled,
         stereoWidth: this.stereoWidth,
+        crossfeedMode: this.crossfeedMode,
         ceilingDb: Math.min(-0.2, this.limiterCeiling),
         abDry: this.masterBypass,
       };
@@ -1134,6 +1233,7 @@ export class SonoraAudioEngine {
       || this.tapeDrive > 0.01
       || this.delayMix > 0.01
       || this.soundfieldMode !== 'off'
+      || this.crossfeedMode !== 'off'
       || (this._autoEqProfile && !this._autoEqBypass)
     ) {
       return true;
@@ -1566,6 +1666,7 @@ export class SonoraAudioEngine {
     this.setSoundfield(this.soundfieldMode);
     this._applyLimiterParams();
     this._applyMonitorGains();
+    this._applyCrossfeedNodes();
     return this.masterBypass;
   }
 
@@ -2210,6 +2311,53 @@ export class SonoraAudioEngine {
     this._setParam(this.gRR.gain, rr, 0.015);
   }
 
+  setCrossfeedMode(mode) {
+    const next = normalizeCrossfeedMode(mode);
+    this.crossfeedMode = next;
+    this.inlineDsp?.setCrossfeedMode(next);
+    this._postMastering({ crossfeedMode: next });
+    this._applyCrossfeedNodes();
+    this.onChange?.();
+    return next;
+  }
+
+  getCrossfeedMode() {
+    return this.crossfeedMode;
+  }
+
+  cycleCrossfeedMode() {
+    const idx = CROSSFEED_MODES.indexOf(this.crossfeedMode);
+    const next = CROSSFEED_MODES[(idx + 1) % CROSSFEED_MODES.length];
+    return this.setCrossfeedMode(next);
+  }
+
+  _applyCrossfeedNodes() {
+    if (!this.xfDryBypass || !this.xfWetOut) return;
+    const useWebAudio = !this.masteringWorkletActive && !this.masterBypass && this.crossfeedMode !== 'off' && Boolean(this.xfSplit);
+    if (!useWebAudio) {
+      this._setParam(this.xfDryBypass.gain, 1.0, 0.015);
+      this._setParam(this.xfWetOut.gain, 0.0, 0.015);
+      if (this.xfNegGainL && this.xfNegGainR && this.xfCrossGainL && this.xfCrossGainR) {
+        this._setParam(this.xfNegGainL.gain, 0.0, 0.015);
+        this._setParam(this.xfNegGainR.gain, 0.0, 0.015);
+        this._setParam(this.xfCrossGainL.gain, 0.0, 0.015);
+        this._setParam(this.xfCrossGainR.gain, 0.0, 0.015);
+      }
+      return;
+    }
+    const is60 = this.crossfeedMode === 'monitors-60';
+    const tau = is60 ? 0.000300 : 0.000260;
+    const gCross = is60 ? 0.30 : 0.22;
+    this._setParam(this.xfDelayL.delayTime, tau, 0.015);
+    this._setParam(this.xfDelayR.delayTime, tau, 0.015);
+    this._setParam(this.xfNegGainL.gain, -gCross, 0.015);
+    this._setParam(this.xfNegGainR.gain, -gCross, 0.015);
+    this._setParam(this.xfCrossGainL.gain, gCross, 0.015);
+    this._setParam(this.xfCrossGainR.gain, gCross, 0.015);
+    this._setParam(this.xfDryBypass.gain, 0.0, 0.015);
+    this._setParam(this.xfWetOut.gain, 1.0, 0.015);
+  }
+
   toggleFreeze() {
     if (!this.frozenActive) {
       this.frozenFloat.set(this.specSmooth);
@@ -2277,6 +2425,7 @@ export class SonoraAudioEngine {
       dbfbAmount: this.dbfbAmount,
       dseeEnabled: this.dseeEnabled,
       stereoWidth: this.stereoWidth,
+      crossfeedMode: this.crossfeedMode,
       limiterCeiling: this.limiterCeiling,
       masteringWorkletActive: this.masteringWorkletActive,
       gainReductionDb: this.masteringWorkletActive ? this._masteringWorkletGrDb : (this.limiter.reduction || 0),
@@ -2902,6 +3051,13 @@ export class SonoraAudioEngine {
       bitDepth: 0,
       channels: 0,
       waveformPeaks: null,
+      queueLength: 0,
+      queueIndex: -1,
+      shuffle: false,
+      repeatMode: 'off',
+      loopA: null,
+      loopB: null,
+      abLoopActive: false,
     };
     const item = (this.kind === 'file' && this.queueIndex >= 0) ? this.queue[this.queueIndex] : null;
     const meta = this.trackMeta || item;
@@ -2926,7 +3082,133 @@ export class SonoraAudioEngine {
     target.bitDepth = meta?.bitDepth || 0;
     target.channels = meta?.channels || 0;
     target.waveformPeaks = null;
+    target.queueLength = this.queue.length;
+    target.queueIndex = this.queueIndex;
+    target.shuffle = false;
+    target.repeatMode = this.loopMode === 'one' ? 'one' : (this.loopMode === 'all' ? 'all' : 'off');
+    target.loopA = this.abPointA;
+    target.loopB = this.abPointB;
+    target.abLoopActive = this.abPointA !== null && this.abPointB !== null && this.abPointB > this.abPointA;
     return target;
+  }
+
+  async enqueueReferenceTracks(filesOrItems, opts = {}) {
+    await this.ensureContext();
+    this._stopSynth();
+    this.clearABLoop();
+    this._cleanupLiveStream();
+    if (this.audioEl) {
+      try { this.audioEl.pause(); } catch {}
+    }
+    if (this.activeNode && this.activeNode !== this.audioElNode) {
+      try { this.activeNode.disconnect(); } catch {}
+      this.activeNode = null;
+    }
+    this.referencePlayer.setDestination(this.ctx, this.inputGain);
+    this._setSpeakerOutput(true);
+    const snap = await this.referencePlayer.enqueueFiles(filesOrItems, opts);
+    if (this.referencePlayer.loaded) {
+      this._refModeActive = true;
+      this.kind = 'file';
+      this._syncReferenceTrackMeta();
+    }
+    this.onChange?.();
+    return snap;
+  }
+
+  async nextReferenceTrack(opts = {}) {
+    if (!this.referencePlayer) return null;
+    await this.ensureContext();
+    this.referencePlayer.setDestination(this.ctx, this.inputGain);
+    this._setSpeakerOutput(true);
+    const st = await this.referencePlayer.next(opts);
+    if (this.referencePlayer.loaded) {
+      this._refModeActive = true;
+      this.kind = 'file';
+      this._syncReferenceTrackMeta();
+    }
+    this.onChange?.();
+    return st;
+  }
+
+  async prevReferenceTrack(opts = {}) {
+    if (!this.referencePlayer) return null;
+    await this.ensureContext();
+    this.referencePlayer.setDestination(this.ctx, this.inputGain);
+    this._setSpeakerOutput(true);
+    const st = await this.referencePlayer.prev(opts);
+    if (this.referencePlayer.loaded) {
+      this._refModeActive = true;
+      this.kind = 'file';
+      this._syncReferenceTrackMeta();
+    }
+    this.onChange?.();
+    return st;
+  }
+
+  async jumpToReferenceTrack(index, opts = {}) {
+    if (!this.referencePlayer) return null;
+    await this.ensureContext();
+    this.referencePlayer.setDestination(this.ctx, this.inputGain);
+    this._setSpeakerOutput(true);
+    const st = await this.referencePlayer.jumpTo(index, opts);
+    if (this.referencePlayer.loaded) {
+      this._refModeActive = true;
+      this.kind = 'file';
+      this._syncReferenceTrackMeta();
+    }
+    this.onChange?.();
+    return st;
+  }
+
+  removeReferenceTrack(indexOrId) {
+    if (!this.referencePlayer) return null;
+    const snap = this.referencePlayer.removeTrack(indexOrId);
+    if (this._refModeActive && !this.referencePlayer.loaded) {
+      this._refModeActive = false;
+      this.trackMeta = null;
+      this.label = '';
+      if (this.kind === 'file') {
+        this.kind = null;
+        this.subLabel = '';
+      }
+    } else if (this._refModeActive) {
+      this._syncReferenceTrackMeta();
+    }
+    this.onChange?.();
+    return snap;
+  }
+
+  setReferenceShuffle(enabled) {
+    return this.referencePlayer?.setShuffle(enabled) ?? false;
+  }
+
+  setReferenceRepeatMode(mode) {
+    return this.referencePlayer?.setRepeatMode(mode) ?? 'off';
+  }
+
+  setReferenceLoopA(timeSec) {
+    return this.referencePlayer?.setLoopA(timeSec) ?? { loopA: null, loopB: null, abLoopActive: false };
+  }
+
+  setReferenceLoopB(timeSec) {
+    return this.referencePlayer?.setLoopB(timeSec) ?? { loopA: null, loopB: null, abLoopActive: false };
+  }
+
+  clearReferenceABLoop() {
+    this.abPointA = null;
+    this.abPointB = null;
+    return this.referencePlayer?.clearABLoop() ?? { loopA: null, loopB: null, abLoopActive: false };
+  }
+
+  getReferenceQueue() {
+    return this.referencePlayer?.getQueueSnapshot() ?? {
+      items: [],
+      queueIndex: -1,
+      queueLength: 0,
+      shuffle: false,
+      repeatMode: 'off',
+    };
   }
 
   addFiles(fileList, autoPlay = true) {
@@ -3099,9 +3381,14 @@ export class SonoraAudioEngine {
     }
     if (this.kind === 'synth') {
       if (this.synthPlaying) {
+        if (this.activeCalibrationSignal) {
+          this._lastCalibrationSignal = this.activeCalibrationSignal;
+        }
         this._stopSynth();
         this.onChange();
         this.onToast('Test signal paused');
+      } else if (this.synthMode === 'calibration') {
+        this.startCalibrationSignal(this._lastCalibrationSignal).catch(() => this.onChange());
       } else {
         this.startSynth(this.synthMode).catch(() => this.onChange());
       }
@@ -3133,12 +3420,62 @@ export class SonoraAudioEngine {
     return false;
   }
 
+  /* ---------------- Built-in Acoustic Calibration Signal Generator ---------------- */
+  async startCalibrationSignal(signalId = 'pink-20dbfs') {
+    const mode = normalizeCalibrationSignal(signalId);
+    const meta = CALIBRATION_SIGNALS.find((s) => s.id === mode) || CALIBRATION_SIGNALS[0];
+    await this.ensureContext();
+    this.stopCurrent({ silent: true });
+
+    const buf = createCalibrationLoopAudioBuffer(this.ctx, mode, 6.0);
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+
+    const calGain = this.ctx.createGain();
+    calGain.gain.setValueAtTime(1.0, this.ctx.currentTime);
+    src.connect(calGain);
+    calGain.connect(this.inputGain);
+    src.start(0);
+
+    this.synthMode = 'calibration';
+    this.synthPlaying = true;
+    this.activeCalibrationSignal = mode;
+    this._lastCalibrationSignal = mode;
+    this.kind = 'synth';
+    this.subLabel = `Calibration · ${meta.label}`;
+    this.activeNode = calGain;
+    this.synthNodes.push(src, calGain);
+    this._setSpeakerOutput(true);
+    this.onChange();
+    this.onToast(this.subLabel);
+    return mode;
+  }
+
+  stopCalibrationSignal() {
+    if (!this.activeCalibrationSignal) return false;
+    this._stopSynth();
+    if (this.kind === 'synth') {
+      this.activeNode = null;
+      this.kind = null;
+      this.subLabel = '';
+      this._setSpeakerOutput(false);
+    }
+    this.onChange();
+    return true;
+  }
+
+  getActiveCalibrationSignal() {
+    return this.activeCalibrationSignal;
+  }
+
   /* ---------------- Built-in Studio Soundscape & Reference Generator ---------------- */
   async startSynth(mode = this.synthMode) {
     await this.ensureContext();
     this.stopCurrent({ silent: true });
     this.synthMode = mode;
     this.synthPlaying = true;
+    this.activeCalibrationSignal = null;
     this.kind = 'synth';
 
     const master = this.ctx.createGain();
@@ -3178,6 +3515,7 @@ export class SonoraAudioEngine {
 
   _stopSynth() {
     this.synthPlaying = false;
+    this.activeCalibrationSignal = null;
     this.synthTimers.forEach((id) => clearInterval(id));
     this.synthTimers = [];
     this.synthNodes.forEach((n) => {
@@ -3474,7 +3812,7 @@ export class SonoraAudioEngine {
     // Enforce seamless A-B repeat loop when playing library audio
     if (this.kind === 'file' && this.abPointA !== null && this.abPointB !== null) {
       if (this._refModeActive && this.referencePlayer?.loaded) {
-        if (this.referencePlayer.getCurrentTime() >= this.abPointB) {
+        if (!this.referencePlayer.abLoopActive && this.referencePlayer.getCurrentTime() >= this.abPointB) {
           this.referencePlayer.seek(this.abPointA);
         }
       } else if (this.audioEl && this.audioEl.currentTime >= this.abPointB) {
@@ -3557,6 +3895,7 @@ export class SonoraAudioEngine {
       out.dbfbAmount = this.dbfbAmount;
       out.eqBypass = this.eqBypass;
       out.masterBypass = Boolean(this.masterBypass);
+      out.crossfeedMode = this.masterBypass ? 'off' : this.crossfeedMode;
       out.soundfield = this.soundfieldMode;
       out.sfMix = this.soundfieldMix;
       out.roomSize = this.roomSize;
@@ -4075,6 +4414,7 @@ export class SonoraAudioEngine {
       ? Math.round((this.ctx.sampleRate || 48000) * 0.0015)
       : 0;
     out.soundfield = this.masterBypass ? 'off' : this.soundfieldMode;
+    out.crossfeedMode = this.masterBypass ? 'off' : this.crossfeedMode;
     out.sfMix = this.soundfieldMix;
     out.roomSize = this.roomSize;
     out.tapeDrive = this.tapeDrive;

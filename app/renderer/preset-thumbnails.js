@@ -430,8 +430,14 @@ function renderPresetToTargetCanvas(targetCanvas, preset, isLight) {
                                 : preset.id === 'cin3d-skunkworks-mach-plume'
                                   ? 2.8
                                   : preset.id === 'cin3d-lozano-voice-array'
-                                    ? 2.6
-                                    : 3.6;
+                                    ? 2.7
+                                    : preset.id === 'cin3d-ikeda-test-pattern'
+                                      ? 2.5
+                                      : preset.id === 'cin3d-henke-equation-manifold'
+                                        ? 3.1
+                                        : preset.id === 'cin3d-vogel-sonic-sculpture'
+                                          ? 2.9
+                                          : 3.6;
     const captured = cEng.renderThumbnail(preset.cinemaMode || 'kinetic-curl-accelerator', audio, thumbTime);
     tctx.fillStyle = '#070606';
     tctx.fillRect(0, 0, tw, th);
@@ -468,7 +474,7 @@ function drawCachedUrl(targetCanvas, url) {
 }
 
 function cacheKeyFor(preset, isLight) {
-  const ver = 'v29';
+  const ver = 'v30';
   return `${ver}:${isLight ? 'L' : 'D'}:${preset.id}:${preset.engine}:${preset.canvasMode || preset.shaderMode || preset.cinemaMode || ''}:${preset.accent || preset.color || ''}:${preset.options?.gradient || ''}`;
 }
 

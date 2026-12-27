@@ -15,6 +15,8 @@ import {
   MASTERING_CEILING_DB,
   MASTERING_CEILING_LINEAR,
   LOOKAHEAD_MS,
+  CROSSFEED_MODES,
+  normalizeCrossfeedMode,
   MASTERING_WORKLET_SOURCE,
   createMasteringWorkletBlobUrl,
 } from './mastering-dsp-worklet.js';
@@ -26,6 +28,8 @@ export {
   MASTERING_CEILING_DB,
   MASTERING_CEILING_LINEAR,
   LOOKAHEAD_MS,
+  CROSSFEED_MODES,
+  normalizeCrossfeedMode,
   MASTERING_WORKLET_SOURCE,
   createMasteringWorkletBlobUrl,
 };
@@ -1179,6 +1183,7 @@ export class InlineDspEngine {
     this.dbfbAmount = 0.75;
     this.dsee = false;
     this.stereoWidth = 1.0;
+    this.crossfeedMode = 'off';
     this.abDry = false;
     this.outputSinkId = '';
     this.safetyCeilingDb = SAFETY_CEILING_DB;
@@ -1796,6 +1801,23 @@ export class InlineDspEngine {
     return this.stereoWidth;
   }
 
+  setCrossfeedMode(mode) {
+    const next = normalizeCrossfeedMode(mode);
+    this.crossfeedMode = next;
+    this.masteringKernel.setCrossfeedMode(next);
+    return next;
+  }
+
+  getCrossfeedMode() {
+    return this.crossfeedMode;
+  }
+
+  cycleCrossfeedMode() {
+    const idx = CROSSFEED_MODES.indexOf(this.crossfeedMode);
+    const next = CROSSFEED_MODES[(idx + 1) % CROSSFEED_MODES.length];
+    return this.setCrossfeedMode(next);
+  }
+
   setAbDry(on) {
     this.abDry = Boolean(on);
     this.masteringKernel.setAbDry(this.abDry);
@@ -1843,6 +1865,7 @@ export class InlineDspEngine {
       dbfbAmount: this.dbfbAmount,
       dsee: this.dsee,
       stereoWidth: this.stereoWidth,
+      crossfeedMode: this.crossfeedMode,
       abDry: this.abDry,
       outputSinkId: this.outputSinkId,
       safetyCeilingDb: this.safetyCeilingDb,
@@ -2270,6 +2293,35 @@ export class InlineDspEngine {
     const lr = 0.5 * (1 - w);
     const rr = 0.5 * (1 + w);
 
+    // 5b. Binaural Headphone Crossfeed setup (matches MasteringDspKernel identically)
+    const xfMode = normalizeCrossfeedMode(opts.crossfeedMode !== undefined ? opts.crossfeedMode : this.crossfeedMode);
+    const doCrossfeed = xfMode !== 'off';
+    let xfBufL = null;
+    let xfBufR = null;
+    let xfIdx = 0;
+    let xfLpCoeff = 0;
+    let xfGainCross = 0;
+    let xfDelayInt = 0;
+    let xfDelayFrac = 0;
+    let xfLpDirL = 0;
+    let xfLpDirR = 0;
+    let xfLpDelL = 0;
+    let xfLpDelR = 0;
+    let xfShelfC = null;
+    let sz1L = 0, sz2L = 0, sz1R = 0, sz2R = 0;
+    if (doCrossfeed) {
+      xfBufL = new Float64Array(256);
+      xfBufR = new Float64Array(256);
+      xfLpCoeff = 1 - Math.exp((-2 * Math.PI * 700) / sr);
+      const tau = xfMode === 'monitors-60' ? 0.000300 : 0.000260;
+      const delaySamples = Math.max(1, Math.min(254, tau * sr));
+      xfDelayInt = Math.floor(delaySamples);
+      xfDelayFrac = delaySamples - xfDelayInt;
+      xfGainCross = xfMode === 'monitors-60' ? 0.30 : 0.22;
+      const shelfGainDb = xfMode === 'monitors-60' ? 0.08 : 0.05;
+      xfShelfC = computeRbjCoeffs('lowshelf', 180, 0.707, shelfGainDb, sr);
+    }
+
     // 6. Soft-knee brickwall safety limiter strictly clamping <= SAFETY_CEILING_LINEAR
     let peakLinear = 0;
     for (let i = 0; i < len; i++) {
@@ -2280,6 +2332,35 @@ export class InlineDspEngine {
         const nr = lr * l + rr * r;
         l = nl;
         r = nr;
+      }
+      if (doCrossfeed) {
+        xfBufL[xfIdx] = l;
+        xfBufR[xfIdx] = r;
+        const i0 = (xfIdx - xfDelayInt) & 255;
+        const i1 = (i0 - 1) & 255;
+        const delXfL = xfBufL[i0] + (xfBufL[i1] - xfBufL[i0]) * xfDelayFrac;
+        const delXfR = xfBufR[i0] + (xfBufR[i1] - xfBufR[i0]) * xfDelayFrac;
+        xfIdx = (xfIdx + 1) & 255;
+
+        xfLpDirL += (l - xfLpDirL) * xfLpCoeff;
+        xfLpDirR += (r - xfLpDirR) * xfLpCoeff;
+        xfLpDelL += (delXfL - xfLpDelL) * xfLpCoeff;
+        xfLpDelR += (delXfR - xfLpDelR) * xfLpCoeff;
+
+        const outXfL = l + xfGainCross * (xfLpDelR - xfLpDirL);
+        const outXfR = r + xfGainCross * (xfLpDelL - xfLpDirR);
+
+        const sb0 = xfShelfC[0], sb1 = xfShelfC[1], sb2 = xfShelfC[2], sa1 = xfShelfC[3], sa2 = xfShelfC[4];
+        const ySL = sb0 * outXfL + sz1L;
+        sz1L = sb1 * outXfL - sa1 * ySL + sz2L;
+        sz2L = sb2 * outXfL - sa2 * ySL;
+
+        const ySR = sb0 * outXfR + sz1R;
+        sz1R = sb1 * outXfR - sa1 * ySR + sz2R;
+        sz2R = sb2 * outXfR - sa2 * ySR;
+
+        l = ySL;
+        r = ySR;
       }
       l = softKneeSample(l, SAFETY_CEILING_LINEAR);
       r = softKneeSample(r, SAFETY_CEILING_LINEAR);

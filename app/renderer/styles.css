@@ -7768,4 +7768,377 @@ body.capture-clean-frame .stage-wrap {
   }
 }
 
+/* ============================================================================
+   Phase 10 — Dual-Stage Split Cockpit, System Health <dialog>, Crossfeed & Queue
+   ============================================================================ */
+
+/* Dual-Stage 32:9 Split Cockpit */
+.stage-row.split-cockpit-active .stage-wrap {
+  flex: 0 0 var(--split-primary-pct, 64%);
+  min-width: 240px;
+}
+
+.split-cockpit-divider {
+  flex: 0 0 8px;
+  position: relative;
+  z-index: 28;
+  cursor: col-resize;
+  background: color-mix(in srgb, var(--surface) 72%, #05070c 28%);
+  border-inline: 1px solid var(--border);
+  touch-action: none;
+  user-select: none;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.split-cockpit-divider::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 2px;
+  height: 44px;
+  transform: translate(-50%, -50%);
+  border-radius: 999px;
+  background: rgba(226, 232, 240, 0.34);
+}
+
+.split-cockpit-divider:hover,
+.split-cockpit-divider:focus-visible {
+  background: color-mix(in srgb, var(--accent, #38bdf8) 24%, #060910 76%);
+  border-color: color-mix(in srgb, var(--accent, #38bdf8) 55%, transparent);
+  outline: none;
+}
+
+.split-cockpit-divider:hover::after,
+.split-cockpit-divider:focus-visible::after {
+  background: var(--accent, #38bdf8);
+}
+
+.split-companion-pane {
+  flex: 1 1 0;
+  min-width: 220px;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #06080d;
+  border-left: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.split-companion-head {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  right: 10px;
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.split-companion-head > * {
+  pointer-events: auto;
+}
+
+.split-companion-select {
+  max-width: min(320px, calc(100% - 42px));
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: rgba(8, 11, 18, 0.84);
+  backdrop-filter: blur(12px);
+  color: var(--fg);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.split-companion-head .icon-btn {
+  background: rgba(8, 11, 18, 0.84);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--border-strong);
+}
+
+.split-companion-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  flex: 1 1 auto;
+  min-height: 0;
+  touch-action: none;
+}
+
+/* Native <dialog> — System & Audio Pipeline Diagnostics */
+dialog.sys-health-dialog {
+  width: min(820px, calc(100vw - 28px));
+  max-height: min(84vh, 760px);
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--surface) 94%, #05070c 6%);
+  color: var(--fg);
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.62);
+}
+
+dialog.sys-health-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+dialog.sys-health-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.sys-health-dialog::backdrop {
+  background: rgba(2, 4, 8, 0.72);
+  backdrop-filter: blur(8px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.sys-health-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 20px 20px;
+  min-height: 0;
+  overflow: auto;
+}
+
+.sys-health-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.sys-health-card {
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.03);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sys-health-card h3 {
+  margin: 0 0 2px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent, #38bdf8);
+}
+
+.sys-health-kv {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 11.5px;
+}
+
+.sys-health-kv span {
+  color: var(--fg-secondary);
+}
+
+.sys-health-kv strong {
+  color: var(--fg);
+  font-weight: 600;
+  text-align: right;
+  word-break: break-word;
+}
+
+/* Binaural Crossfeed selector row inside #tuningConsole */
+.tc-crossfeed-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.tc-crossfeed-row > span {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--fg-secondary);
+  white-space: nowrap;
+}
+
+.tc-crossfeed-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.tc-crossfeed-pills .mini-pill.active {
+  border-color: var(--accent, #38bdf8);
+  color: var(--accent, #38bdf8);
+  background: color-mix(in srgb, var(--accent, #38bdf8) 14%, transparent);
+}
+
+/* Extended #refTrackPill queue, A-B loop controls & popover */
+.ref-track-pill {
+  max-width: min(680px, calc(100% - 28px));
+  flex-wrap: nowrap;
+}
+
+.ref-transport-cluster,
+.ref-ab-cluster {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.ref-ab-btn.active,
+.ref-ab-btn[aria-pressed="true"],
+.ref-shuffle-btn.active,
+.ref-shuffle-btn[aria-pressed="true"],
+.ref-queue-btn[aria-expanded="true"] {
+  border-color: var(--accent, #38bdf8);
+  color: var(--accent, #38bdf8);
+  background: color-mix(in srgb, var(--accent, #38bdf8) 14%, transparent);
+}
+
+.ref-track-pill.collapsed .ref-ab-cluster,
+.ref-track-pill.collapsed .ref-nav-btn,
+.ref-track-pill.collapsed .ref-queue-popover {
+  display: none !important;
+}
+
+.ref-queue-popover {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 8px);
+  width: min(360px, calc(100vw - 24px));
+  max-height: 260px;
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid var(--border-strong);
+  background: color-mix(in srgb, var(--surface) 94%, #06080d 6%);
+  backdrop-filter: blur(18px);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 32;
+}
+
+.ref-queue-popover.hidden {
+  display: none !important;
+}
+
+.ref-queue-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  color: var(--fg-secondary);
+}
+
+.ref-queue-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ref-queue-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-y: auto;
+  max-height: 190px;
+}
+
+.ref-queue-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--fg);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.ref-queue-item:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.ref-queue-item.active {
+  border-color: color-mix(in srgb, var(--accent, #38bdf8) 50%, transparent);
+  background: color-mix(in srgb, var(--accent, #38bdf8) 12%, transparent);
+}
+
+.ref-queue-item-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ref-queue-item-rm {
+  flex: 0 0 auto;
+  border: 0;
+  background: transparent;
+  color: var(--fg-secondary);
+  cursor: pointer;
+  padding: 0 4px;
+}
+
+.ref-queue-item-rm:hover {
+  color: var(--danger, #f43f5e);
+}
+
+/* Calibration signal cards distinguish themselves delicately inside #synthList */
+#synthList [data-cal] {
+  border-color: color-mix(in srgb, var(--accent, #38bdf8) 28%, var(--border) 72%);
+}
+
+#synthList [data-cal].active {
+  border-color: var(--accent, #38bdf8);
+  background: color-mix(in srgb, var(--accent, #38bdf8) 16%, transparent);
+}
+
+#btnSplitCockpit.active {
+  border-color: var(--accent, #38bdf8);
+  color: var(--accent, #38bdf8);
+  background: color-mix(in srgb, var(--accent, #38bdf8) 14%, transparent);
+}
+
+@media (max-width: 720px) {
+  .ref-track-pill {
+    flex-wrap: wrap;
+    max-width: calc(100% - 16px);
+  }
+  .stage-row.split-cockpit-active .stage-wrap {
+    flex: 0 0 54%;
+    min-width: 140px;
+  }
+  .split-companion-pane {
+    min-width: 140px;
+  }
+}
+
+@media (max-width: 480px) {
+  .ref-ab-cluster {
+    gap: 2px;
+  }
+  .ref-ab-cluster .dsp-btn.sm {
+    padding: 2px 5px;
+    font-size: 9.5px;
+  }
+}
 

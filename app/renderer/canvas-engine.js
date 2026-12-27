@@ -1203,6 +1203,10 @@ export class SonoraCanvasEngine {
   set onAction(fn) {
     this._onAction = typeof fn === 'function' ? fn : null;
     if (this.heritageDecks) this.heritageDecks.onAction = this._onAction;
+    if (this.sony) this.sony.onAction = this._onAction;
+    if (this.car) this.car.onAction = this._onAction;
+    if (this.labR128) this.labR128.onAction = this._onAction;
+    if (this.labSpec) this.labSpec.onAction = this._onAction;
   }
 
   isHeritageDeckMode(mode = this.mode) {
@@ -1219,7 +1223,10 @@ export class SonoraCanvasEngine {
       m === 'sony-cdp-r10' ||
       m === 'hw-str-d2020' ||
       m === 'hw-sony-str-d2020' ||
-      m === 'sony-str-d2020'
+      m === 'sony-str-d2020' ||
+      m === 'hw-sony-909es-stack' ||
+      m === 'hw-909es-stack' ||
+      m === 'sony-909es-stack'
     );
   }
 
@@ -1240,40 +1247,75 @@ export class SonoraCanvasEngine {
   }
 
   handleDeckPointerDown(px, py) {
-    if (this.isHeritageDeckMode()) {
-      return !!this.heritageDecks?.handlePointerDown(px, py);
+    const m = String(this.mode || '');
+    if (this.isHeritageDeckMode(m)) {
+      return !!this.heritageDecks?.handlePointerDown?.(px, py);
     }
-    return !!this.sony?.handlePointerDown(px, py);
+    if (m.startsWith('car-')) {
+      return !!this.car?.handlePointerDown?.(px, py);
+    }
+    if (m.startsWith('lab-')) {
+      return !!this.labR128?.handlePointerDown?.(px, py);
+    }
+    if (m.startsWith('hw-') || m.startsWith('sony-')) {
+      return !!this.sony?.handlePointerDown?.(px, py);
+    }
+    return false;
   }
 
   handleDeckPointerMove(px, py) {
-    if (this.isHeritageDeckMode()) {
-      return !!this.heritageDecks?.handlePointerMove(px, py);
+    const m = String(this.mode || '');
+    if (this.isHeritageDeckMode(m)) {
+      return !!this.heritageDecks?.handlePointerMove?.(px, py);
     }
-    return !!this.sony?.handlePointerMove(px, py);
+    if (m.startsWith('car-')) {
+      return !!this.car?.handlePointerMove?.(px, py);
+    }
+    if (m.startsWith('lab-')) {
+      return !!this.labR128?.handlePointerMove?.(px, py);
+    }
+    if (m.startsWith('hw-') || m.startsWith('sony-')) {
+      return !!this.sony?.handlePointerMove?.(px, py);
+    }
+    return false;
   }
 
   handleDeckPointerUp() {
     this.heritageDecks?.handlePointerUp?.();
     this.sony?.handlePointerUp?.();
+    this.car?.handlePointerUp?.();
+    this.labR128?.handlePointerUp?.();
   }
 
   getActiveDeckHitRegionsCss() {
-    if (this.isHeritageDeckMode()) {
+    const m = String(this.mode || '');
+    if (this.isHeritageDeckMode(m)) {
       return this.heritageDecks?.getHitRegionsCss?.() || [];
     }
-    return this.sony?.getHitRegionsCss?.() || [];
+    if (m.startsWith('car-')) {
+      return this.car?.getHitRegionsCss?.() || [];
+    }
+    if (m.startsWith('lab-')) {
+      return this.labR128?.getHitRegionsCss?.() || [];
+    }
+    if (m.startsWith('hw-') || m.startsWith('sony-')) {
+      return this.sony?.getHitRegionsCss?.() || [];
+    }
+    return [];
   }
 
   setDeckDspState(st) {
     this.sony?.setDspState?.(st);
     this.heritageDecks?.setDspState?.(st);
+    this.car?.setDspState?.(st);
     this.labR128?.setDspState?.(st);
   }
 
   setDeckSmtcMeta(meta) {
     this.smtcMeta = meta || null;
     this.heritageDecks?.setSmtcMeta?.(this.smtcMeta);
+    this.sony?.setSmtcMeta?.(this.smtcMeta);
+    this.car?.setSmtcMeta?.(this.smtcMeta);
   }
 }
 

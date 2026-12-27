@@ -442,7 +442,7 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId, opts = {}) 
   window.addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey || !e.shiftKey || isTextEditing() || isModalBlocking()) return;
     if (!paletteEl.classList.contains('hidden')) return;
-    if (e.key.toLowerCase() === 'd') {
+    if (e.key.toLowerCase() === 'l') {
       toggleDynamics();
     }
   });

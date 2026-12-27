@@ -315,8 +315,16 @@ function cloneScene(scene) {
     dbfb: Boolean(scene.dbfb),
     dbfbAmount: clamp(scene.dbfbAmount ?? 0.75, 0, 1),
     dsee: Boolean(scene.dsee),
+    crossfeedMode: (scene.crossfeedMode === 'monitors-60' || scene.crossfeedMode === 'nearfield-45') ? scene.crossfeedMode : 'off',
     limiterCeiling: clamp(scene.limiterCeiling ?? -1.5, -36, 0),
     presetMacros: clonePresetMacrosMap(scene.presetMacros),
+    ...(scene.splitCockpit && typeof scene.splitCockpit === 'object' ? {
+      splitCockpit: {
+        enabled: Boolean(scene.splitCockpit.enabled),
+        ratio: clamp(scene.splitCockpit.ratio ?? 0.64, 0.50, 0.75),
+        companionId: String(scene.splitCockpit.companionId || 'hw-sony-909es-stack'),
+      },
+    } : {}),
     isFactory: Boolean(scene.isFactory),
     ...(scene.updatedAt ? { updatedAt: Number(scene.updatedAt) } : {}),
   };
@@ -390,8 +398,16 @@ export class StudioScenesBank {
       dbfb: Boolean(s.dbfb),
       dbfbAmount: clamp(s.dbfbAmount ?? 0.75, 0, 1),
       dsee: Boolean(s.dsee),
+      crossfeedMode: (s.crossfeedMode === 'monitors-60' || s.crossfeedMode === 'nearfield-45') ? s.crossfeedMode : 'off',
       limiterCeiling: clamp(s.limiterCeiling ?? -1.5, -36, 0),
       presetMacros: clonePresetMacrosMap(s.presetMacros),
+      ...(s.splitCockpit && typeof s.splitCockpit === 'object' ? {
+        splitCockpit: {
+          enabled: Boolean(s.splitCockpit.enabled),
+          ratio: clamp(s.splitCockpit.ratio ?? 0.64, 0.50, 0.75),
+          companionId: String(s.splitCockpit.companionId || 'hw-sony-909es-stack'),
+        },
+      } : {}),
     };
   }
 

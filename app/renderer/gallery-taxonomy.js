@@ -12,7 +12,7 @@ export const GALLERY_REALMS = [
     suites: [
       {
         id: 'Cinema 3D Showcase',
-        desc: '18 Three.js HDR kinetic instruments, signature 5K environments, supersonic Mach-diamond plume, 64-beacon voice atrium & Sony turntable',
+        desc: '21 Three.js HDR kinetic instruments, sound-art masterworks (Ikeda, Henke, Vogel), Mach-diamond plume, 64-beacon voice atrium & Sony turntable',
         accent: '#ff7838',
       },
       {
@@ -45,7 +45,7 @@ export const GALLERY_REALMS = [
     suites: [
       {
         id: 'Hardware Decks',
-        desc: 'Machined anodized aluminum faceplates, STR-D2020 control center, rosewood cheeks & split-anode VFD meters',
+        desc: 'Machined anodized aluminum faceplates, 909ES / SEQ-333ES dual-chassis stack, STR-D2020 control center, rosewood cheeks & split-anode VFD meters',
         accent: '#dda050',
       },
       {

@@ -189,7 +189,11 @@
 
         <!-- Collapsible Local Reference Track Transport Pill -->
         <div id="refTrackPill" class="ref-track-pill hidden" role="region" aria-label="Local Reference Track Player">
-          <button type="button" class="ref-play-btn" id="btnRefPlay" title="Play / Pause Reference Track (Space)" aria-label="Play or pause reference track">▶</button>
+          <div class="ref-transport-cluster">
+            <button type="button" class="icon-btn xs ref-nav-btn" id="btnRefPrev" title="Previous queued track" aria-label="Previous queued track">⏮</button>
+            <button type="button" class="ref-play-btn" id="btnRefPlay" title="Play / Pause Reference Track (Space)" aria-label="Play or pause reference track">▶</button>
+            <button type="button" class="icon-btn xs ref-nav-btn" id="btnRefNext" title="Next queued track" aria-label="Next queued track">⏭</button>
+          </div>
           <div class="ref-track-body" id="refTrackBody">
             <div class="ref-track-head">
               <span class="ref-track-title" id="refTrackTitle">Reference Track</span>
@@ -200,8 +204,25 @@
               <span class="ref-time mono" id="refTimeReadout">0:00 / 0:00</span>
             </div>
           </div>
-          <button type="button" class="dsp-btn sm ref-loop-btn" id="btnRefLoop" aria-pressed="false" title="Toggle seamless loop">Loop</button>
+          <div class="ref-ab-cluster" role="group" aria-label="A-B loop and queue controls">
+            <button type="button" class="dsp-btn sm ref-ab-btn" id="btnRefLoopA" aria-pressed="false" title="Set A loop marker at current playhead">A</button>
+            <button type="button" class="dsp-btn sm ref-ab-btn" id="btnRefLoopB" aria-pressed="false" title="Set B loop marker at current playhead">B</button>
+            <button type="button" class="dsp-btn sm ref-ab-clear hidden" id="btnRefLoopClear" title="Clear A-B loop markers" aria-label="Clear A-B loop markers">×</button>
+            <button type="button" class="dsp-btn sm ref-loop-btn" id="btnRefLoop" aria-pressed="false" title="Toggle seamless loop">Loop</button>
+            <button type="button" class="dsp-btn sm ref-shuffle-btn" id="btnRefShuffle" aria-pressed="false" title="Toggle queue shuffle">Shuf</button>
+            <button type="button" class="dsp-btn sm ref-queue-btn mono" id="btnRefQueueToggle" aria-expanded="false" aria-controls="refQueuePopover" title="Open Reference Track Queue">1/1</button>
+          </div>
           <button type="button" class="icon-btn xs ref-collapse-btn" id="btnRefCollapse" title="Collapse or expand reference track player" aria-label="Collapse reference track player">▾</button>
+          <div id="refQueuePopover" class="ref-queue-popover hidden" role="region" aria-label="Reference Track Queue">
+            <div class="ref-queue-head">
+              <span class="mono">QUEUE</span>
+              <div class="ref-queue-actions">
+                <button type="button" class="dsp-btn sm" id="btnRefRepeatMode" title="Cycle repeat mode (Off / All / One)">Rep: Off</button>
+                <button type="button" class="ghost-btn sm" id="btnRefQueueAdd" title="Add audio files to queue">+ Add</button>
+              </div>
+            </div>
+            <div id="refQueueList" class="ref-queue-list"></div>
+          </div>
         </div>
 
         <!-- Discreet Top-Right Spectrum Color Switcher (auto-shown on Spectrum presets) -->
@@ -375,6 +396,14 @@
                 <input class="studio-range" type="range" id="tcStereoWidth" min="0" max="1.8" step="0.02" value="1" data-midi-target="stereoWidth">
                 <em class="mono" id="tcWidthVal">100%</em>
               </div>
+              <div class="tc-crossfeed-row" role="group" aria-label="Binaural Headphone Crossfeed">
+                <span>Crossfeed</span>
+                <div class="tc-crossfeed-pills" id="tcCrossfeedPills">
+                  <button type="button" class="mini-pill active" data-xf="off" aria-pressed="true" title="Bypass binaural headphone crossfeed (unity)">Off</button>
+                  <button type="button" class="mini-pill" data-xf="monitors-60" aria-pressed="false" title="60° stereo monitors (300 µs delay, 700 Hz head-shadow)">60° Monitors</button>
+                  <button type="button" class="mini-pill" data-xf="nearfield-45" aria-pressed="false" title="45° nearfield monitors (260 µs delay, 700 Hz head-shadow)">45° Nearfield</button>
+                </div>
+              </div>
               <div class="tc-mini-slider">
                 <label for="tcCeiling">Ceiling</label>
                 <input class="studio-range" type="range" id="tcCeiling" min="-36" max="-0.2" step="0.2" value="-1.5">
@@ -460,6 +489,16 @@
           </div>
         </section>
       </main>
+
+      <!-- Dual-Stage 32:9 Split Cockpit Divider & Companion Instrument Pane (Shift+D) -->
+      <div id="splitCockpitDivider" class="split-cockpit-divider hidden" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize split cockpit divider"></div>
+      <aside id="splitCompanionPane" class="split-companion-pane hidden" aria-label="Split Cockpit companion instrument">
+        <div class="split-companion-head">
+          <select id="splitCompanionSelect" class="split-companion-select" aria-label="Companion deck or analyzer"></select>
+          <button type="button" id="btnSplitCompanionClose" class="icon-btn xs" data-icon="close" title="Close Split Cockpit (Shift+D)" aria-label="Close Split Cockpit"></button>
+        </div>
+        <canvas id="splitCompanionCanvas" class="split-companion-canvas"></canvas>
+      </aside>
 
       <!-- Docked Right Stereo VU Bridge (Visible in Console Layout) -->
       <aside id="vuBridge" class="vu-bridge" aria-label="Stereo VU meter">
@@ -784,6 +823,22 @@
                 <div><div class="choice-title">Nocturne Synth</div><div class="choice-sub">Generative stereo chords &amp; sub</div></div>
                 <span class="mono muted">104 BPM</span>
               </button>
+              <button class="choice-card" data-cal="pink-20dbfs">
+                <div><div class="choice-title">Cal · Pink Noise (-20 dBFS)</div><div class="choice-sub">7-pole Voss-McCartney · -12 dBFS clamp</div></div>
+                <span class="mono muted">CAL</span>
+              </button>
+              <button class="choice-card" data-cal="sweep-20-20k">
+                <div><div class="choice-title">Cal · Log Sweep (20–20 kHz)</div><div class="choice-sub">6.0 s cosine-edged sweep · -14 dBFS</div></div>
+                <span class="mono muted">CAL</span>
+              </button>
+              <button class="choice-card" data-cal="tone-1k-14lufs">
+                <div><div class="choice-title">Cal · 1 kHz (-14 LUFS)</div><div class="choice-sub">BS.1770-4 stereo loudness reference</div></div>
+                <span class="mono muted">CAL</span>
+              </button>
+              <button class="choice-card" data-cal="phase-polarity-pulse">
+                <div><div class="choice-title">Cal · Phase / Polarity Pulse</div><div class="choice-sub">L+ / R+ / L+R / L=-R sequence · -12.5 dBFS</div></div>
+                <span class="mono muted">CAL</span>
+              </button>
             </div>
           </div>
         </div>
@@ -801,7 +856,7 @@
             <div class="atlas-brand-row">
               <span class="atlas-sidebar-title">Visuals Atlas</span>
               <div class="atlas-brand-actions">
-                <span class="atlas-total-num mono" id="atlasTotalCount">48</span>
+                <span class="atlas-total-num mono" id="atlasTotalCount">52</span>
                 <button type="button" class="icon-btn sm atlas-sidebar-close-btn" id="btnCloseAtlasNav" aria-label="Close suites menu" title="Close suites menu">×</button>
               </div>
             </div>
@@ -826,9 +881,9 @@
                 <div class="atlas-title-stack">
                   <div class="atlas-title-row">
                     <h2 id="atlasViewTitle">Suite Directory</h2>
-                    <span class="atlas-count-num mono" id="galleryCountBadge">48 visuals</span>
+                    <span class="atlas-count-num mono" id="galleryCountBadge">52 visuals</span>
                   </div>
-                  <p class="atlas-suite-desc" id="atlasViewDesc">18 Cinema 3D HDR flagships, 9 precision 5K shaders, and 21 reference hardware decks.</p>
+                  <p class="atlas-suite-desc" id="atlasViewDesc">21 Cinema 3D HDR flagships, 9 precision 5K shaders, and 22 reference hardware decks.</p>
                 </div>
               </div>
               <div class="atlas-head-chrome">
@@ -845,10 +900,10 @@
               </div>
 
               <div class="pill-grid" id="engineFilterPills" title="Filter by catalog tier">
-                <button type="button" class="mini-pill active" data-tier="all" data-eng="all">All (48)</button>
-                <button type="button" class="mini-pill" data-tier="cinema3d" data-eng="webgl">3D HDR (18)</button>
+                <button type="button" class="mini-pill active" data-tier="all" data-eng="all">All (52)</button>
+                <button type="button" class="mini-pill" data-tier="cinema3d" data-eng="webgl">3D HDR (21)</button>
                 <button type="button" class="mini-pill" data-tier="webgl2" data-eng="webgl">GLSL 5K (9)</button>
-                <button type="button" class="mini-pill" data-tier="hardware" data-eng="canvas">Decks (21)</button>
+                <button type="button" class="mini-pill" data-tier="hardware" data-eng="canvas">Decks (22)</button>
               </div>
 
               <select id="presetSortSelect" class="atlas-select" aria-label="Sort visuals" title="Sort order">
@@ -941,6 +996,7 @@
     </div>
 
     <div class="drawer-capture-strip" role="region" aria-label="Capture Controls">
+      <button type="button" class="ghost-btn sm" id="btnSplitCockpit" title="Toggle Dual-Stage 32:9 Split Cockpit (Shift+D)">Split Cockpit</button>
       <button type="button" class="ghost-btn sm" id="btnCleanPng" title="Save clean 1-frame chrome-hidden full-DPR PNG snapshot (S / Shift+V)">Clean PNG (S)</button>
       <button type="button" class="ghost-btn sm" id="btnWetRecord" title="Start or stop 60 fps wet-audio + video loop recording (Ctrl+Shift+V)">Record Wet A/V</button>
       <label class="capture-loop-field" for="captureLoopSelect">
@@ -1038,6 +1094,24 @@
     <div class="gpu-bench-bar" aria-hidden="true"><div id="gpuSweepBarFill" class="gpu-bench-bar-fill"></div></div>
     <div id="gpuSweepSummary" class="gpu-bench-summary">p50: — · p95: — · max draws: —</div>
   </aside>
+
+  <!-- Native <dialog> — Read-Only System & Audio Pipeline Diagnostics (Shift+I) -->
+  <dialog id="systemHealthModal" class="sys-health-dialog" closedby="any" aria-labelledby="sysHealthTitle">
+    <div class="sys-health-shell">
+      <div class="sheet-head">
+        <div>
+          <div class="eyebrow">SYSTEM &amp; AUDIO PIPELINE</div>
+          <h2 id="sysHealthTitle">System Health &amp; Diagnostics</h2>
+        </div>
+        <div class="sheet-tools">
+          <button type="button" class="ghost-btn sm" id="btnRefreshSystemHealth">Refresh</button>
+          <button type="button" class="ghost-btn sm" id="btnCopySystemHealth">Copy</button>
+          <button type="button" class="icon-btn" id="btnCloseSystemHealth" data-icon="close" aria-label="Close System Diagnostics"></button>
+        </div>
+      </div>
+      <div id="sysHealthGrid" class="sys-health-grid"></div>
+    </div>
+  </dialog>
 
   <!-- Hidden File Inputs -->
   <input type="file" id="fileInput" accept=".flac,.wav,.mp3,.ogg,.m4a,.aac,audio/*" multiple hidden>

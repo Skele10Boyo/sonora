@@ -1040,6 +1040,31 @@ if (isRestoreAudioCli) {
     ipcMain.handle('sonora:get-smtc', () => smtcBridge.getState());
     ipcMain.handle('sonora:set-smtc-mock', (_e, payload) => smtcBridge.setMockMedia(payload));
 
+    ipcMain.handle('sonora:get-system-diagnostics', async () => {
+      let bridgeStatus = null;
+      try {
+        bridgeStatus = await audioManager.getStatus();
+      } catch {
+        bridgeStatus = null;
+      }
+      let smtcState = null;
+      try {
+        smtcState = smtcBridge.getState();
+      } catch {
+        smtcState = null;
+      }
+      return {
+        appVersion: typeof app.getVersion === 'function' ? app.getVersion() : '0.0.0',
+        electronVersion: process.versions.electron || '',
+        chromeVersion: process.versions.chrome || '',
+        nodeVersion: process.versions.node || '',
+        platform: process.platform,
+        arch: process.arch,
+        bridgeStatus,
+        smtcState,
+      };
+    });
+
     ipcMain.handle('sonora:open-popout-deck', (_e, opts = {}) => openPopoutDeckWindow(opts));
     ipcMain.handle('sonora:close-popout-deck', () => closePopoutDeckWindow());
     ipcMain.handle('sonora:get-popout-state', () => getPopoutState());

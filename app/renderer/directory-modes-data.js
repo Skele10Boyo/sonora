@@ -625,7 +625,7 @@ export function buildEditorialChapters(indexedItems, lensId = 'studio', query = 
       chapters.push({
         id: 'Cinema 3D Flagships',
         title: 'Cinema 3D Flagships',
-        desc: '18 Three.js WebGL2 HDR kinetic instruments, signature 5K environments, Mach-diamond plume, 64-beacon voice atrium & Sony turntable.',
+        desc: '21 Three.js WebGL2 HDR kinetic instruments, sound-art masterworks, Mach-diamond plume, 64-beacon voice atrium & Sony turntable.',
         accent: '#ff6a2b',
         tier: TIER_CINEMA3D,
         items: cinemaItems,
@@ -679,7 +679,7 @@ export function buildEditorialChapters(indexedItems, lensId = 'studio', query = 
       chapters.push({
         id: 'Reference Hardware Decks',
         title: 'Reference Hardware Decks',
-        desc: 'Flagship vintage Sony & Alpine decks, mastering EQs, VFD analyzers, and precision lab spectrometers.',
+        desc: 'Flagship vintage Sony 909ES / SEQ-333ES dual-chassis stack, STR-D2020 & Alpine decks, mastering EQs, VFD analyzers, and precision lab spectrometers.',
         accent: '#dda050',
         tier: TIER_HARDWARE,
         items: topHardware,

@@ -12,6 +12,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { SCALE_TIERS } from './audio-ballistics.js';
 import { drawSonyLogo } from './brand-emblems.js';
+import { getMacroValues } from './preset-macros.js';
 
 function normalizePartGeometry(src, matrix, { color = null, customFloatAttrs = null, uvTransform = null } = {}) {
   if (!src?.attributes?.position || src.attributes.position.count === 0) return null;
@@ -3187,6 +3188,7 @@ varying float vUseMaps;`,
   // ============================================================================
   let isPlaying = true;
   let speedRpm = 33.3333;
+  let lastMacroRpmMode = null;
   let quartzLock = true;
   let repeatEnabled = false;
   let cueRaised = false;
@@ -3407,9 +3409,23 @@ varying float vUseMaps;`,
         rpm: effectiveRpm,
       };
     },
-    update({ ballistics: b, audioData, camera, yaw, pitch, aspect, dt, stageRig, colorTintHex, colorTintStrength }) {
+    update({ ballistics: b, audioData, camera, yaw, pitch, aspect, dt, stageRig, colorTintHex, colorTintStrength, macros = null }) {
       const safeDt = Math.max(0.001, Math.min(0.06, dt || 1 / 60));
       const isDraggingArm = activeDragKind === 'tonearm';
+
+      // Zero-GC live macro reads (platterRpmMode, quartzStrobeGlow, plinthRimLight)
+      const mv = macros || getMacroValues('cin3d-sony-turntable');
+      const rawRpmMode = Number.isFinite(mv.platterRpmMode) ? mv.platterRpmMode : 33.33;
+      const macroRpmMode = Math.max(33.33, Math.min(45.0, rawRpmMode));
+      if (lastMacroRpmMode === null) {
+        lastMacroRpmMode = macroRpmMode;
+        if (macroRpmMode >= 40.0) speedRpm = 45.0;
+      } else if (Math.abs(macroRpmMode - lastMacroRpmMode) > 0.5) {
+        lastMacroRpmMode = macroRpmMode;
+        speedRpm = macroRpmMode >= 40.0 ? 45.0 : 33.3333;
+      }
+      const macroStrobeGlow = Math.max(0.2, Math.min(2.0, Number.isFinite(mv.quartzStrobeGlow) ? mv.quartzStrobeGlow : 1.0));
+      const macroPlinthRim = Math.max(0.2, Math.min(2.0, Number.isFinite(mv.plinthRimLight) ? mv.plinthRimLight : 1.0));
 
       // Smooth direct-drive BSL motor torque inertia for platter spin-up & electromagnetic braking
       const targetOmega = computePlatterTargetOmega({ isPlaying, speedRpm, quartzLock, pitchPercent });
@@ -3488,8 +3504,8 @@ varying float vUseMaps;`,
       // Neon stroboscope 60Hz optical lock vs pitch-drift modulation
       const driftFreq = quartzLock ? 36.0 : (36.0 + pitchPercent * 1.85);
       const strobeFlicker = 0.90 + 0.14 * Math.sin(b.time * driftFreq) + b.bass * 0.14;
-      deckHardwareUniforms.uEmGain9.value = (isPlaying ? 1.85 : 0.75) * strobeFlicker * (stageRig === 3 ? 0.72 : 1.0);
-      strobeLight.intensity = (isPlaying ? 2.2 : 0.75) * strobeFlicker;
+      deckHardwareUniforms.uEmGain9.value = (isPlaying ? 1.85 : 0.75) * strobeFlicker * macroStrobeGlow * (stageRig === 3 ? 0.72 : 1.0);
+      strobeLight.intensity = (isPlaying ? 2.2 : 0.75) * strobeFlicker * macroStrobeGlow;
 
       // Top-Bar Color Tray tinting (tints studio accents, LEDs, rim & label trim while keeping aluminum & vinyl pure!)
       const tintStr = Math.max(0, Math.min(1, Number(colorTintStrength) || 0));
@@ -3506,7 +3522,7 @@ varying float vUseMaps;`,
       armHardwareUniforms.uGain1.value = 1.35 * cueLampPower;
       deckHardwareUniforms.uBioColor.value.copy(_baseBioCol).lerp(_tintCol, tintStr * 0.75);
       deckHardwareUniforms.uEmGain8.value = trackingActive ? (1.15 + b.mid * 0.55) : 0.35;
-      deckHardwareUniforms.uEmGain7.value = quartzLock ? (1.65 + b.mid * 0.35) : 0.12;
+      deckHardwareUniforms.uEmGain7.value = quartzLock ? (1.65 + b.mid * 0.35) * (0.65 + 0.35 * macroStrobeGlow) : 0.12;
 
       // Update custom GLSL radial anisotropic micro-groove vinyl shader uniforms
       const vu = vinylTopMat.uniforms;
@@ -3518,8 +3534,8 @@ varying float vUseMaps;`,
       vu.uStylusRadiusNorm.value = arm.stylusRadius / SONY_DECK_LAYOUT.vinylRadius;
       vu.uDragActive.value = isDraggingArm ? 1.0 : (cueRaised ? 0.35 : 0.0);
       vu.uCueLampIntensity.value = cueLampPower;
-      vu.uStrobeIntensity.value = (isPlaying ? 0.78 : 0.28) * strobeFlicker;
-      vu.uKeyIntensity.value = stageRig === 3 ? 0.55 : stageRig === 1 ? 1.15 : 1.0;
+      vu.uStrobeIntensity.value = (isPlaying ? 0.78 : 0.28) * strobeFlicker * macroStrobeGlow;
+      vu.uKeyIntensity.value = (stageRig === 3 ? 0.55 : stageRig === 1 ? 1.15 : 1.0) * (0.72 + 0.28 * macroPlinthRim);
       vu.uTintColor.value.copy(_tintCol);
       vu.uTintStrength.value = tintStr;
 
@@ -3545,8 +3561,9 @@ varying float vUseMaps;`,
       keyLight.intensity = stageRig === 3 ? 1.45 : stageRig === 1 ? 3.15 : 2.85;
       _baseRimCol.setHex(stageRig === 2 ? 0x38e2ff : 0x8ec4ff);
       rimLight.color.copy(_baseRimCol).lerp(_tintCol, tintStr * 0.65);
+      rimLight.intensity = 1.85 * macroPlinthRim;
       warmFill.color.setHex(stageRig === 2 ? 0xff469c : 0xffb874);
-      warmFill.intensity = 2.0 + b.bass * 0.35;
+      warmFill.intensity = (2.0 + b.bass * 0.35) * (0.65 + 0.35 * macroPlinthRim);
 
       // Aspect-adaptive framing across 400px narrow, 900x700, 4:3, 16:9, 21:9, and 32:9 @ 5K
       const framing = computeSonyDeckCameraFraming(aspect, {
