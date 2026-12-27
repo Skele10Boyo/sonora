@@ -55,7 +55,7 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId, opts = {}) 
   const featuredCats = [
     'All', 'Cinema 3D Showcase', '3D Worlds', 'Hardware Decks',
     'Optical Matrix & Diffuser Light', 'Spectrometers & Lab Instruments',
-    'Mastering Equalizers', '4K Fluid Horizons', 'Quantum & Cosmos', 'Hypercar Cockpits',
+    'Mastering Equalizers', 'Car Audio & EQs', 'Quantum & Cosmos',
   ];
 
   let activeCat = 'All';
@@ -157,10 +157,22 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId, opts = {}) 
     }
   });
 
+  const isTextEditing = () => {
+    const ae = document.activeElement;
+    const tag = ae?.tagName;
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT'
+      || Boolean(ae?.isContentEditable || ae?.getAttribute?.('contenteditable') === '' || ae?.getAttribute?.('contenteditable') === 'true');
+  };
+  const isModalBlocking = () => Boolean(
+    document.getElementById('nameOverlay')?.classList.contains('open')
+    || document.getElementById('cmdOverlay')?.classList.contains('open')
+    || document.getElementById('sourceModal')?.classList.contains('open')
+    || document.getElementById('help')?.classList.contains('open'),
+  );
+
   window.addEventListener('keydown', (e) => {
-    const tag = document.activeElement?.tagName;
-    const editing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
-    if (e.key === '/' && !editing) {
+    if (e.ctrlKey || e.metaKey || e.altKey || isTextEditing() || isModalBlocking()) return;
+    if (e.key === '/') {
       const gal = document.getElementById('gallery');
       if (!gal || !gal.classList.contains('open')) {
         e.preventDefault();
@@ -177,7 +189,7 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId, opts = {}) 
   ambCanvas.setAttribute('aria-hidden', 'true');
   stageWrap.insertBefore(ambCanvas, stageWrap.firstChild);
   const ambCtx = ambCanvas.getContext('2d');
-  const stage3DEl = document.getElementById('stageGLWrap') || document.getElementById('stage3D');
+  const stage3DEl = document.getElementById('stageGLWrap');
   const stageCinemaEl = document.getElementById('stageCinemaWrap');
   let ambW = 1, ambH = 1, ambLast = performance.now(), ambRaf = 0;
   let onLightingChangeCb = null;
@@ -331,8 +343,9 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId, opts = {}) 
   ensureAmbLoop();
 
   window.addEventListener('keydown', (e) => {
-    const tag = document.activeElement?.tagName;
-    if (e.key.toLowerCase() === 'o' && !e.ctrlKey && !e.metaKey && tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || isTextEditing() || isModalBlocking()) return;
+    if (!paletteEl.classList.contains('hidden')) return;
+    if (e.key.toLowerCase() === 'o') {
       setAmbientOrbs(!areOrbsActiveNow());
     }
   });
@@ -429,8 +442,9 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId, opts = {}) 
   });
 
   window.addEventListener('keydown', (e) => {
-    const tag = document.activeElement?.tagName;
-    if (e.shiftKey && e.key.toLowerCase() === 'd' && !e.ctrlKey && !e.metaKey && tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') {
+    if (e.ctrlKey || e.metaKey || e.altKey || !e.shiftKey || isTextEditing() || isModalBlocking()) return;
+    if (!paletteEl.classList.contains('hidden')) return;
+    if (e.key.toLowerCase() === 'd') {
       toggleDynamics();
     }
   });

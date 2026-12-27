@@ -67,17 +67,18 @@
                 </label>
               </div>
               <div class="ct-slider-row">
-                <span>Tint Mix</span>
+                <span>Tint Mix <small class="ctx-badge">Cinema 3D · WebGL2</small></span>
                 <input class="studio-range" type="range" id="colorTintStrength" min="0" max="0.80" step="0.02" value="0.42">
                 <em class="mono" id="colorTintStrengthVal">42%</em>
               </div>
+              <p class="ct-note hidden" id="colorTrayFinishNote">Fixed Hardware Finish — palette tint applies to recolorable displays and 3D scenes.</p>
             </div>
           </div>
         </div>
 
         <button class="action-pill" id="btnOpenVisuals" title="Browse All Analyzers, Hardware Decks &amp; 3D Worlds (G / V)">
           <span class="worlds-dot" id="worldsDot"></span>
-          <span>Visuals</span>
+          <span class="pill-label">Visuals</span>
         </button>
 
         <button class="action-pill" id="btnStudioConsole" title="5-Band Parametric EQ &amp; Mastering Rack (Shift+E)">
@@ -85,6 +86,7 @@
         </button>
 
         <div class="top-icons">
+          <button class="icon-btn" id="btnHelp" data-icon="help" title="Studio Controls &amp; Shortcuts (?)" aria-label="Studio Controls and Shortcuts"></button>
           <button class="icon-btn" id="btnInspector" data-icon="sliders" title="Studio Settings, Layouts &amp; Tools (I)" aria-label="Settings"></button>
           <button class="icon-btn" id="btnFull" data-icon="expand" title="Fullscreen (F)" aria-label="Fullscreen"></button>
         </div>
@@ -475,12 +477,29 @@
           </div>
         </div>
         <div class="src-live-meters">
+          <span class="inline-dsp-pill mono" id="inlineDspStatusPill" role="status">Direct / Bypass</span>
           <div class="src-meter-stack">
             <div class="src-meter-row"><span class="mono">L</span><div class="src-meter-track"><div class="src-meter-fill" id="srcMeterL"></div></div></div>
             <div class="src-meter-row"><span class="mono">R</span><div class="src-meter-track"><div class="src-meter-fill" id="srcMeterR"></div></div></div>
           </div>
           <strong class="src-db-readout mono" id="srcDbReadout">-∞ dB</strong>
         </div>
+      </div>
+
+      <div class="src-routing-strip">
+        <label class="src-route-field" for="sourceOutputSelect">
+          <span>Physical Speaker Output</span>
+          <select id="sourceOutputSelect" aria-label="Physical Speaker Output (setSinkId)">
+            <option value="">System Default Speaker</option>
+          </select>
+        </label>
+        <label class="src-route-field" for="selAnalyserTap">
+          <span>Analyser Tap</span>
+          <select id="selAnalyserTap" aria-label="Analyser Tap Position">
+            <option value="post">Post-DSP (Processed)</option>
+            <option value="pre">Pre-DSP (Raw Input)</option>
+          </select>
+        </label>
       </div>
 
       <!-- Diagnostic Recovery Banner (Shown Only When Audio Share Was Unchecked or Blocked) -->
@@ -645,7 +664,7 @@
             <div class="atlas-brand-row">
               <span class="atlas-sidebar-title">Visuals Atlas</span>
               <div class="atlas-brand-actions">
-                <span class="atlas-total-num mono" id="atlasTotalCount">329</span>
+                <span class="atlas-total-num mono" id="atlasTotalCount">68</span>
                 <button type="button" class="icon-btn sm atlas-sidebar-close-btn" id="btnCloseAtlasNav" aria-label="Close suites menu" title="Close suites menu">×</button>
               </div>
             </div>
@@ -670,7 +689,7 @@
                 <div class="atlas-title-stack">
                   <div class="atlas-title-row">
                     <h2 id="atlasViewTitle">Suite Directory</h2>
-                    <span class="atlas-count-num mono" id="galleryCountBadge">329 visuals</span>
+                    <span class="atlas-count-num mono" id="galleryCountBadge">68 visuals</span>
                   </div>
                   <p class="atlas-suite-desc" id="atlasViewDesc">Browse Cinema 3D HDR flagships, precision 5K shaders, and reference hardware decks.</p>
                 </div>
@@ -695,7 +714,7 @@
                 <button type="button" class="mini-pill" data-tier="hardware" data-eng="canvas">Decks</button>
               </div>
 
-              <button type="button" class="ghost-btn sm dm-archive-toggle" id="btnAtlasArchiveToggle" aria-pressed="false" title="Show or hide legacy Classic 2D Archive presets">Classic 2D Archive (199)</button>
+              <button type="button" class="ghost-btn sm dm-archive-toggle" id="btnAtlasArchiveToggle" aria-pressed="false" title="Show or hide legacy Classic 2D Archive presets">Classic 2D Archive (507)</button>
 
               <select id="presetSortSelect" class="atlas-select" aria-label="Sort visuals" title="Sort order">
                 <option value="curated">Curated</option>
@@ -739,7 +758,8 @@
               <p id="worldsStatusSub">3D environments mount WebGL on demand and release 100% of GPU memory the instant you switch back to any 2D meter or hardware deck. Drag on stage to orbit camera; double-click to reset.</p>
             </div>
             <div class="worlds-banner-actions">
-              <div class="pill-grid" id="glQualityPills" title="3D Render Scale">
+              <div class="pill-grid" id="glQualityPills" title="3D Render Scale (Cinema 3D · WebGL2)">
+                <span class="ctx-badge" aria-hidden="true">Cinema 3D · WebGL2</span>
                 <button type="button" class="mini-pill" data-q="1">1×</button>
                 <button type="button" class="mini-pill active" data-q="1.5">1.5× HQ</button>
                 <button type="button" class="mini-pill" data-q="2">2× 4K</button>
@@ -816,12 +836,12 @@
   </div>
 
   <!-- Keyboard Shortcuts Overlay -->
-  <div id="help" class="overlay" role="dialog" aria-modal="true" aria-label="Keyboard Shortcuts">
+  <div id="help" class="overlay" role="dialog" aria-modal="true" aria-label="Studio Controls and Shortcuts">
     <div class="sheet narrow">
       <div class="sheet-head">
         <div>
           <div class="eyebrow">CONTROL REFERENCE</div>
-          <h2>Keyboard &amp; Mouse Shortcuts</h2>
+          <h2>Studio Controls &amp; Shortcuts</h2>
         </div>
         <button class="icon-btn" id="btnCloseHelp" data-icon="close" aria-label="Close shortcuts"></button>
       </div>
@@ -854,17 +874,17 @@
   <!-- Toast -->
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <!-- Zero-GC Live Telemetry Micro-Pill (Toggle with Shift+G) -->
-  <div id="liveTelemetryPill" class="live-telemetry-pill mono hidden" role="status" aria-live="off" aria-label="Live GPU Telemetry">60 FPS · 0.0ms · 0 draws · native-sharp</div>
+  <!-- Zero-GC Live FPS / GPU Monitor Micro-Pill (Toggle with Shift+G) -->
+  <div id="liveTelemetryPill" class="live-telemetry-pill mono hidden" role="status" aria-live="off" aria-label="Live FPS / GPU Monitor">60 FPS · 0.0ms · 0 draws · native-sharp</div>
 
-  <!-- Hardware GPU Sweep HUD (Shown when ?bench=gpu) -->
-  <aside id="gpuBenchHud" class="gpu-bench-hud mono hidden" role="region" aria-label="Hardware GPU Sweep HUD">
+  <!-- Local 5K GPU Benchmark HUD (Shown when ?bench=gpu) -->
+  <aside id="gpuBenchHud" class="gpu-bench-hud mono hidden" role="region" aria-label="Local 5K GPU Benchmark HUD">
     <div class="gpu-bench-head">
       <div>
-        <div class="gpu-bench-eyebrow">SONORA TELEMETRY · ?bench=gpu</div>
-        <div class="gpu-bench-title">Hardware GPU Sweep</div>
+        <div class="gpu-bench-eyebrow">SONORA BENCHMARK · ?bench=gpu</div>
+        <div class="gpu-bench-title">Local 5K GPU Benchmark</div>
       </div>
-      <button type="button" class="gpu-bench-close" id="btnGpuSweepClose" aria-label="Close GPU Sweep HUD">×</button>
+      <button type="button" class="gpu-bench-close" id="btnGpuSweepClose" aria-label="Close Local 5K GPU Benchmark HUD">×</button>
     </div>
     <div class="gpu-bench-meta">
       <div class="gpu-bench-row"><span>Renderer</span><strong id="gpuHudRenderer">Detecting…</strong></div>

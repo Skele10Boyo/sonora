@@ -1021,10 +1021,12 @@ export function buildCernLhcScene(scene, library, options = {}) {
       varying vec2 vUv;
       varying vec3 vCol;
       varying float vIsHelix;
+      varying vec3 vLocalPos;
       void main() {
         vUv = uv;
         vCol = aTrackCol;
         vIsHelix = aIsHelix;
+        vLocalPos = position;
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }
     `,
@@ -1038,22 +1040,24 @@ export function buildCernLhcScene(scene, library, options = {}) {
       varying vec2 vUv;
       varying vec3 vCol;
       varying float vIsHelix;
+      varying vec3 vLocalPos;
 
       void main() {
+        float cavity = smoothstep(0.35, 1.35, length(vLocalPos));
         if (vIsHelix < 0.5) {
           float pulseA = pow(max(1e-5, sin((vUv.y * 10.0 - uTime * 7.5) * 3.14159)), 8.0);
           float pulseB = pow(max(1e-5, sin((vUv.y * 10.0 + uTime * 7.5) * 3.14159)), 8.0);
           vec3 col = vec3(0.36, 0.82, 1.25) * pulseA + vec3(1.35, 0.78, 0.30) * pulseB;
-          float a = clamp((pulseA + pulseB) * (0.62 + uBeamEnergy * 0.72), 0.0, 1.0);
-          gl_FragColor = vec4(col, a);
+          float a = clamp((pulseA + pulseB) * (0.52 + uBeamEnergy * 0.52), 0.0, 1.0) * (0.28 + 0.72 * cavity);
+          gl_FragColor = vec4(clamp(col * a, vec3(0.0), vec3(2.8)), a);
           return;
         }
         float head = fract(uTime * 0.72 + vUv.y * 3.7);
         float d = vUv.x - head;
         float trail = smoothstep(-0.48, 0.0, d) * (1.0 - smoothstep(0.0, 0.04, d));
-        float baseTrack = (1.0 - vUv.x) * (0.26 + uHelixEnergy * 0.42);
-        float a = clamp((baseTrack + trail * (1.15 + uFlux * 1.25)) * uRigGain, 0.0, 1.45);
-        gl_FragColor = vec4(vCol * a, min(1.0, a));
+        float baseTrack = (1.0 - vUv.x) * (0.22 + uHelixEnergy * 0.34);
+        float a = clamp((baseTrack + trail * (0.85 + uFlux * 0.72)) * uRigGain, 0.0, 1.15) * cavity;
+        gl_FragColor = vec4(clamp(vCol * a, vec3(0.0), vec3(2.8)), min(1.0, a));
       }
     `,
   }));
@@ -1093,11 +1097,11 @@ export function buildCernLhcScene(scene, library, options = {}) {
       void main() {
         float ndv = max(1e-5, abs(dot(normalize(vNormal), normalize(cameraPosition - vWorldPos))));
         float core = pow(ndv, 5.5);
-        float halo = pow(ndv, 1.8) * 0.55;
-        float burst = 0.85 + uSub * 0.85 + uFlux * 0.95;
-        vec3 col = mix(vec3(0.28, 0.82, 1.22), vec3(1.85, 1.35, 0.65), pow(ndv, 2.2));
-        float a = (core * 1.45 + halo) * burst * uRigGain;
-        gl_FragColor = vec4(col * a, min(1.0, a));
+        float halo = pow(ndv, 1.8) * 0.42;
+        float burst = 0.65 + uSub * 0.45 + uFlux * 0.40;
+        vec3 col = mix(vec3(0.24, 0.72, 1.12), vec3(1.52, 1.08, 0.48), pow(ndv, 2.2));
+        float a = clamp((core * 1.15 + halo) * burst * uRigGain, 0.0, 1.65);
+        gl_FragColor = vec4(clamp(col * a, vec3(0.0), vec3(2.8)), min(1.0, a));
       }
     `,
   }));
@@ -1140,6 +1144,7 @@ export function buildCernLhcScene(scene, library, options = {}) {
       uniform float uEnergy;
       varying float vLife;
       varying float vSpecies;
+      varying vec3 vLocalPos;
 
       void main() {
         float life = fract(aSeed.w + uTime * (0.42 + uEnergy * 0.35 + aType.y * 0.25));
@@ -1155,10 +1160,11 @@ export function buildCernLhcScene(scene, library, options = {}) {
           r * (sin(q * s + phi0) - sin(phi0)),
           aSeed.z * life
         );
+        vLocalPos = p;
 
         vec4 mvPos = modelViewMatrix * vec4(p, 1.0);
         float dist = max(1.5, -mvPos.z);
-        gl_PointSize = clamp(((1.1 + uFlux * 0.9) * 16.0 * uPixelRatio) / dist, 1.1, 5.5);
+        gl_PointSize = clamp(((1.05 + uFlux * 0.65) * 14.0 * uPixelRatio) / dist, 1.05, 4.5);
         gl_Position = projectionMatrix * mvPos;
       }
     `,
@@ -1167,16 +1173,18 @@ export function buildCernLhcScene(scene, library, options = {}) {
       uniform float uRigGain;
       varying float vLife;
       varying float vSpecies;
+      varying vec3 vLocalPos;
 
       void main() {
         vec2 c = gl_PointCoord - 0.5;
         float r2 = dot(c, c);
         if (r2 > 0.25) discard;
-        float glow = exp(-r2 * 22.0);
+        float glow = exp(-r2 * 24.0);
+        float cavity = smoothstep(0.35, 1.35, length(vLocalPos));
         float fade = smoothstep(0.0, 0.08, vLife) * pow(max(1e-5, 1.0 - vLife), 1.35);
-        vec3 col = mix(vec3(0.32, 0.88, 1.35), vec3(1.45, 0.86, 0.30), step(0.55, vSpecies));
-        float a = glow * fade * 0.68 * uRigGain;
-        gl_FragColor = vec4(col * a, min(1.0, a));
+        vec3 col = mix(vec3(0.28, 0.80, 1.25), vec3(1.32, 0.78, 0.28), step(0.55, vSpecies));
+        float a = glow * fade * 0.44 * cavity * uRigGain;
+        gl_FragColor = vec4(clamp(col * a, vec3(0.0), vec3(2.8)), min(1.0, a));
       }
     `,
   }));
@@ -1244,8 +1252,11 @@ export function buildCernLhcScene(scene, library, options = {}) {
   return {
     id: 'cern-lhc',
     scaleTier: SCALE_TIERS.TIER_1_MACRO,
+    vFovDeg: 46,
+    exposure: 0.90,
     cameraConfig: { fov: 46, near: 0.2, far: 420, minDist: 12.0, maxDist: 22.0, baseDist: 16.5 },
-    bloomConfig: { strength: 0.40, radius: 0.32, threshold: 1.12 },
+    bloom: { strength: 0.24, radius: 0.24, threshold: 1.42 },
+    bloomConfig: { strength: 0.24, radius: 0.24, threshold: 1.42 },
     getSceneMetrics: () => ({
       heroType: 'cern-lhc-superconducting-collider',
       calorimeterSectors: SECTOR_COUNT,
@@ -1281,7 +1292,7 @@ export function buildCernLhcScene(scene, library, options = {}) {
       calMat.uniforms.uTime.value = b.simTime;
       calMat.uniforms.uEnergy.value = energy + trans * 0.72 + sub * 0.28;
       calMat.uniforms.uCentroid.value = centroid;
-      calMat.uniforms.uRigGain.value = rigGain * (1.0 + trans * 0.34);
+      calMat.uniforms.uRigGain.value = rigGain * (1.0 + trans * 0.22);
 
       beamHelixMat.uniforms.uTime.value = b.simTime;
       beamHelixMat.uniforms.uBeamEnergy.value = energy + trans * 0.95;
@@ -1296,15 +1307,15 @@ export function buildCernLhcScene(scene, library, options = {}) {
 
       sparkMat.uniforms.uTime.value = b.simTime;
       sparkMat.uniforms.uPixelRatio.value = pixelRatio;
-      sparkMat.uniforms.uFlux.value = showerSnap * 1.25;
+      sparkMat.uniforms.uFlux.value = showerSnap * 1.05;
       sparkMat.uniforms.uEnergy.value = energy + trans * 0.55;
       sparkMat.uniforms.uRigGain.value = rigGain;
 
-      vertexLight.intensity = (18.0 + sub * 24.0 + Math.min(28.0, trans * 32.0)) * rigGain;
-      cherenkovLight.intensity = (12.0 + energy * 14.0 + trans * 10.0) * rigGain;
+      vertexLight.intensity = (14.0 + sub * 16.0 + Math.min(18.0, trans * 20.0)) * rigGain;
+      cherenkovLight.intensity = (10.0 + energy * 11.0 + trans * 7.0) * rigGain;
 
       floorMatPack.uniforms.uTime.value = b.time;
-      floorMatPack.uniforms.uAudioEnergy.value = (0.45 + sub * 0.85 + trans * 0.65) * rigGain;
+      floorMatPack.uniforms.uAudioEnergy.value = (0.42 + sub * 0.72 + trans * 0.52) * rigGain;
 
       cryoMist.uniforms.uTime.value = b.simTime;
       cryoMist.uniforms.uAudioEnergy.value = 0.38 + energy * 0.72;
@@ -1323,7 +1334,7 @@ export function buildCernLhcScene(scene, library, options = {}) {
       return {
         godRayX: 0.50,
         godRayY: 0.54,
-        godRayStrength: (0.14 + Math.min(0.22, trans * 0.20) + sub * 0.10) * rigGain,
+        godRayStrength: (0.05 + sub * 0.05 + showerSnap * 0.025) * rigGain,
         godRayColor: 0x75d9ff,
         godRayDecay: 0.945,
         heatShimmer: 0.0,

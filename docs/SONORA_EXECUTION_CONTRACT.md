@@ -215,4 +215,27 @@
 - [x] Generate & personally inspect all 4 overview contact sheets (`68/68` active presets) + 7 representative `512x512` 1:1 crops (caught & fixed `hw-ta-e9000` `"SONORA STUDIO · UNDEFINED"` VFD label bug in `sony-decks.js` and visually re-verified clean `"SONORA STUDIO"`).
 - [x] Clean final `npm run build && npm run lint && npm test && node scripts/verify-visuals.mjs`, confirm `main` + `bun.lock` untouched and clean `git status`, commit Wave 5, `git push origin kinetic-baseline`, and deliver full Handoff Report.
 
+---
 
+# Phase 5 Execution Contract — Windows VB-Cable Bridge, Inline Real-Time Sony Soundfield DSP, Dead-Code Purge, `16:9` CRT Framing & Wave 3 Luminance
+
+**Baseline:** `origin/kinetic-baseline` @ `51136257566e743c10a64ad520fec99a3f9c3ce4` (`575` total = `68` active / `507` archived, `155/155` tests, `sonora-standalone.html` = `1,211,242` B).
+
+## Phase 0 — Full-Repository Forensic Discovery
+- [x] Sync `kinetic-baseline` @ `51136257566e743c10a64ad520fec99a3f9c3ce4`, bootstrap `node_modules/` via `npm install --no-package-lock`, confirm baseline `npm run build && npm run lint && npm test && node scripts/verify-visuals.mjs` exit `0` (`155/155`, zero warnings).
+- [x] Complete 4 parallel read-only forensic scanners (`0A` Windows/Desktop/Assets, `0B` WebAudio/Soundfield/Deck DSP, `0C` Import Graph & DOM/JS/CSS Cross-Reference, `0D` Shortcuts/Storage/3-Engine Parity/Visuals).
+- [x] Measure baseline headless Chromium `cin3d-cern-lhc` burst `whiteoutPct`, `cin3d-wellenwanne-caustics` & `cin3d-protrude-flow-ferro` `Mean Luma` / `meanAbsDiff`, and publish `docs/FORENSIC_FEATURE_AND_DEAD_CODE_AUDIT.md`.
+
+## Phase 1 — Four Strictly File-Disjoint Parallel Tracks
+- [x] **Track A:** Harden `.bat`/`.ps1` installers (`CRLF`, `.gitattributes`, zero unescaped metacharacters, `goto` labels, French EV `CN=BUREL VINCENT` / `SERIALNUMBER=423 734 177` Authenticode verification, safe TLS 1.2/1.3, quiet `winget` fallback), fix `win-audio-router.ps1` x64 `PropVariant` & `-Action recover`, add Electron crash/quit/stale-lock speaker auto-restore & `three`/`asarUnpack`/`extraResources` packaging, and purge `~77.6 MB` dead assets (`public/`, `src/`, `metadata.json`, fake `SonoraVirtualAudio.inf`, `/concepts` route, stale `sonora-archive-chunk.js`).
+- [x] **Track B:** Build `app/renderer/inline-dsp-engine.js` (zero-asset `48 kHz` true-stereo procedural Sony Soundfield `Hall`/`Church`/`Jazz Club`/`Stadium`/`Live`/`Studio`/`Direct`, dual-convolver click-free crossfader, `-0.3 dBFS` soft-knee brickwall safety limiter, click-free `A/B Dry`, offline radix-2 FFT overlap-add path, hard `CABLE Input`/`CABLE Output` feedback interlock), integrate into `audio-engine.js`/`app.js`/`presets.js`, centralize `SONORA_STORAGE_KEYS` & `KEYBOARD_SHORTCUT_REGISTRY` + `?` top-bar modal, rename `"Telemetry"` UI copy, add honest 3-engine control badges, and purge ghost DOM/dead JS/dead CSS/unused exports.
+- [x] **Track C:** Wire interactive on-deck clickable Soundfield/DBFB/EQ/Bypass buttons on `hw-ta-e2000`, `hw-ta-e9000`, `hw-str-av850`, `hifi8-sony-es`, `car-sony-xe744`, `car-sony-mobile-es`, and `car-pioneer-p99rs` (`<= 0.08ms` warm `DeckPlateCache` renders preserved), add `webglEngine.setBallisticsMode()`, pull back `16:9`/`21:9` framing on all 5 CRT oscilloscopes, trim `cin3d-cern-lhc` burst `whiteoutPct <= 0.12%`, and lift `cin3d-wellenwanne-caustics` & `cin3d-protrude-flow-ferro` (`Mean Luma 18–30`, `meanAbsDiff >= 15.0`, `0%` whiteout) + bump thumbnail cache `:v25`.
+- [x] **Track D:** Add `scripts/windows-installer.test.mjs`, `scripts/inline-dsp-audio.test.mjs`, `scripts/feature-registry.test.mjs`, and comprehensive `docs/SONORA_ARCHITECTURE_AND_FEATURES.md`.
+
+## Phase 2 — Carbon Integration & Adversarial Verification Gate
+- [ ] Run `npm run build && npm run lint && npm test && node scripts/verify-visuals.mjs` (exit `0`, zero module warnings, all 3 new suites passing) and verify `sonora-standalone.html <= 1,220,000` B + `0` HTTP/console errors in `server.mjs` and `file://` modes.
+- [ ] Run Playwright interactive gate: click on-deck **`HALL`** on `hw-ta-e2000` (assert `InlineDspEngine` `'hall'`, VFD readout, `<= 0.08ms` warm draw), test `Shift+C`/`Shift+E`/`A/B Dry`, dispatch all shortcuts (`?`, `Shift+G`, `Shift+D`, `Shift+V`, `[` / `]`), and verify top-bar zero-overlap across `390px–3840px`.
+- [ ] Visually inspect all 5 CRT oscilloscopes at `1280x720` (`16:9`) & `3840x1440` (`<= 18/6` draws), verify `cin3d-cern-lhc` `whiteoutPct <= 0.12%`, inspect `512x512` crops of `cin3d-wellenwanne-caustics` & `cin3d-protrude-flow-ferro` (`Mean Luma 18–30`, `meanAbsDiff >= 15.0`, `0%` whiteout), and confirm `30x` switch leak check (`deltaGeometries: 0, deltaTextures: 0, contextLossCount: 0`).
+
+## Phase 3 — Push & Merge-Readiness Report
+- [ ] Confirm all `[x]` checkboxes, clean `git status` (`main` & `bun.lock` untouched), commit on `kinetic-baseline`, `git push origin kinetic-baseline`, and deliver concise Phase 5 Handoff & Merge-Readiness Report.

@@ -13,13 +13,34 @@ const {
 } = require('electron');
 
 const ROOT = path.resolve(__dirname);
-const WIN_AUDIO_ROUTER_SCRIPT = path.join(ROOT, 'audio-router', 'win-audio-router.ps1');
-const WIN_DRIVER_INSTALL_SCRIPT = path.join(ROOT, 'audio-router', 'install-virtual-driver.ps1');
+const UNPACKED_ROOT = ROOT.replace(/app\.asar([/\\]|$)/, 'app.asar.unpacked$1');
+const WIN_AUDIO_ROUTER_SCRIPT = path.join(UNPACKED_ROOT, 'audio-router', 'win-audio-router.ps1');
+const WIN_DRIVER_INSTALL_SCRIPT = path.join(UNPACKED_ROOT, 'audio-router', 'install-virtual-driver.ps1');
 const SAFE_ENDPOINT_ID_RE = /^[\w{}.\-:\\() ]{1,160}$/;
 let dspBridgeActive = false;
 
+function getBridgeStateFilePath() {
+  try {
+    return path.join(app.getPath('appData'), 'Sonora', 'dsp-bridge-state.json');
+  } catch {
+    return '';
+  }
+}
+
+function hasStaleBridgeStateFile() {
+  const file = getBridgeStateFilePath();
+  if (!file || !fs.existsSync(file)) return false;
+  try {
+    const raw = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
+    const parsed = JSON.parse(raw);
+    return parsed?.active === true;
+  } catch {
+    return true;
+  }
+}
+
 function runWinAudioRouter(action, targetId = '') {
-  const allowed = new Set(['list', 'status', 'start', 'stop']);
+  const allowed = new Set(['list', 'status', 'start', 'stop', 'recover']);
   if (!allowed.has(action)) return Promise.resolve({ ok: false, error: 'Invalid router action' });
   if (process.platform !== 'win32') {
     return Promise.resolve({
@@ -36,13 +57,14 @@ function runWinAudioRouter(action, targetId = '') {
     args.push('-TargetId', targetId);
   }
   return new Promise((resolve) => {
-    execFile('powershell.exe', args, { timeout: 10000, windowsHide: true }, (err, stdout) => {
+    execFile('powershell.exe', args, { timeout: 12000, windowsHide: true }, (err, stdout) => {
       if (err && !stdout) {
         resolve({ ok: false, error: err.message || 'Audio router failed' });
         return;
       }
       try {
-        const parsed = JSON.parse(String(stdout || '').trim() || '{}');
+        const clean = String(stdout || '').replace(/^\uFEFF/, '').trim() || '{}';
+        const parsed = JSON.parse(clean);
         if (typeof parsed.bridgeActive === 'boolean') dspBridgeActive = parsed.bridgeActive;
         resolve(parsed);
       } catch {
@@ -53,12 +75,12 @@ function runWinAudioRouter(action, targetId = '') {
 }
 
 function restoreWinAudioSync() {
-  if (process.platform !== 'win32' || !dspBridgeActive) return;
+  if (process.platform !== 'win32' || (!dspBridgeActive && !hasStaleBridgeStateFile())) return;
   try {
     execFileSync(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', WIN_AUDIO_ROUTER_SCRIPT, '-Action', 'stop'],
-      { timeout: 4500, windowsHide: true }
+      { timeout: 12000, windowsHide: true }
     );
     dspBridgeActive = false;
   } catch {}
@@ -317,15 +339,26 @@ function createWindow() {
   });
 
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('render-process-gone', () => {
+    restoreWinAudioSync();
+  });
 }
 
 app.whenReady().then(() => {
+  if (process.platform === 'win32' && hasStaleBridgeStateFile()) {
+    runWinAudioRouter('recover').catch(() => {});
+  }
   const rootPrefix = (ROOT + path.sep).toLowerCase();
   const parentNodeModules = path.resolve(ROOT, '..', 'node_modules');
   const parentNmPrefix = (parentNodeModules + path.sep).toLowerCase();
   protocol.handle('app', async (request) => {
     const url = new URL(request.url);
-    let rel = decodeURIComponent(url.pathname).replace(/^[/\\]+/, '');
+    let rel;
+    try {
+      rel = decodeURIComponent(url.pathname).replace(/^[/\\]+/, '');
+    } catch {
+      return new Response('bad request', { status: 400 });
+    }
     if (!rel) rel = 'renderer/index.html';
     let file = path.resolve(ROOT, rel);
     if (!file.toLowerCase().startsWith(rootPrefix)) {
@@ -373,11 +406,27 @@ app.whenReady().then(() => {
   });
 });
 
-app.on('window-all-closed', () => app.quit());
+app.on('window-all-closed', () => {
+  restoreWinAudioSync();
+  app.quit();
+});
 app.on('before-quit', () => {
   restoreWinAudioSync();
   globalShortcut.unregisterAll();
   if (awakeId !== null && powerSaveBlocker.isStarted(awakeId)) powerSaveBlocker.stop(awakeId);
+});
+process.on('SIGINT', () => {
+  restoreWinAudioSync();
+  process.exit(0);
+});
+process.on('SIGTERM', () => {
+  restoreWinAudioSync();
+  process.exit(0);
+});
+process.on('uncaughtException', (err) => {
+  console.error('Sonora uncaught exception:', err);
+  restoreWinAudioSync();
+  process.exit(1);
 });
 
 /* ---------------- IPC Handlers ---------------- */
@@ -392,14 +441,20 @@ ipcMain.handle('list-capture-sources', async () => {
     });
     return sources
       .filter((s) => s.id !== ownMediaId && !/^Sonora\b/i.test(s.name || ''))
-      .map((s) => ({
-        id: s.id,
-        name: s.name || (s.id.startsWith('screen:') ? 'Display' : 'Application Window'),
-        kind: s.id.startsWith('screen:') ? 'screen' : 'window',
-        displayId: s.display_id || '',
-        thumb: s.thumbnail && !s.thumbnail.isEmpty() ? s.thumbnail.toDataURL() : '',
-        icon: s.appIcon && !s.appIcon.isEmpty() ? s.appIcon.toDataURL() : '',
-      }));
+      .map((s) => {
+        const thumbUrl = s.thumbnail && !s.thumbnail.isEmpty() ? s.thumbnail.toDataURL() : '';
+        const iconUrl = s.appIcon && !s.appIcon.isEmpty() ? s.appIcon.toDataURL() : '';
+        return {
+          id: s.id,
+          name: s.name || (s.id.startsWith('screen:') ? 'Display' : 'Application Window'),
+          kind: s.id.startsWith('screen:') ? 'screen' : 'window',
+          displayId: s.display_id || '',
+          thumb: thumbUrl,
+          thumbnail: thumbUrl,
+          icon: iconUrl,
+          appIcon: iconUrl,
+        };
+      });
   } catch {
     return [];
   }
@@ -418,15 +473,14 @@ ipcMain.handle('list-audio-outputs', async () => runWinAudioRouter('list'));
 
 ipcMain.handle('get-dsp-bridge-status', async () => runWinAudioRouter('status'));
 
-ipcMain.handle('start-dsp-bridge', async (_e, opts = {}) => {
-  const targetId = typeof opts?.targetId === 'string' ? opts.targetId : '';
-  return runWinAudioRouter('start', targetId);
-});
+ipcMain.handle('start-dsp-bridge', async () => runWinAudioRouter('start'));
 
 ipcMain.handle('stop-dsp-bridge', async (_e, opts = {}) => {
   const restoreId = typeof opts?.restoreId === 'string' ? opts.restoreId : '';
   return runWinAudioRouter('stop', restoreId);
 });
+
+ipcMain.handle('recover-dsp-bridge', async () => runWinAudioRouter('recover'));
 
 ipcMain.handle('install-dsp-driver', async () => runWinDriverInstaller());
 
@@ -563,6 +617,7 @@ ipcMain.handle('set-uncapped-fps', (_e, on, relaunch = false) => {
   prefs.uncappedFps = !!on;
   writeEnginePrefs(prefs);
   if (relaunch) {
+    restoreWinAudioSync();
     app.relaunch();
     app.exit(0);
   }

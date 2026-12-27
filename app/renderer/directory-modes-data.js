@@ -1,7 +1,7 @@
 // Sonora — Pure Directory Mode Metadata, Tiering, Ranking & Layout Math
 // Zero DOM dependencies so all 6 directory experiences are deterministic and unit-tested.
 
-import { GALLERY_REALMS, getRealmForCategory, getSuiteMeta } from './gallery-taxonomy.js';
+import { getRealmForCategory, getSuiteMeta } from './gallery-taxonomy.js';
 import {
   TIER_CINEMA3D,
   TIER_WEBGL2,
@@ -10,7 +10,6 @@ import {
   TIER_BADGES,
   TIER_SORT_RANK,
   PRESET_SEARCH_ALIASES,
-  isArchivedPreset,
 } from './catalog-tiers.js';
 
 export const DIRECTORY_MODES = [

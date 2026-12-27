@@ -49,7 +49,9 @@ export const CALIBRATED_GOVERNOR_THRESHOLDS = Object.freeze({
 });
 // END_GPU_CALIBRATION
 
-export const GPU_CALIBRATION_STORAGE_KEY = 'sonora.gpuCalibration.v1';
+import { SONORA_STORAGE_KEYS } from './storage-keys.js';
+
+export const GPU_CALIBRATION_STORAGE_KEY = SONORA_STORAGE_KEYS.GPU_CALIBRATION_V1;
 
 const ALLOWED_RESOLUTION_TIERS = new Set(['5k-ultrawide', 'qhd-4k', 'hd']);
 const QUALITY_TIER_LABELS = ['native-sharp', 'high', 'balanced', 'perf-guarded'];

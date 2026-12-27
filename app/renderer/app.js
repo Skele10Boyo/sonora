@@ -7,12 +7,12 @@ import { ambientBackdrop } from './ambient-backdrop.js';
 
 import AudioMotionAnalyzer from '../node_modules/audiomotion-analyzer/src/audioMotion-analyzer.js';
 import {
-  PRESETS, WORLD_3D_PRESETS, PRESET_CATEGORIES, BASE, GRADIENTS, UI_SHELLS,
+  PRESETS, WORLD_3D_PRESETS, BASE, GRADIENTS, UI_SHELLS,
   LEGACY_PRESET_MAP, LEGACY_SHELL_MAP,
   EQ_BANDS, EQ_PRESETS, SOUNDFIELD_MODES, DEFAULT_CUSTOM_GLSL,
 } from './presets.js';
 import {
-  GALLERY_REALMS, ATLAS_TIER_GROUPS, getSuiteMeta, computeSuiteCounts, filterAndSortPresets,
+  ATLAS_TIER_GROUPS, getSuiteMeta, computeSuiteCounts, filterAndSortPresets,
 } from './gallery-taxonomy.js';
 import {
   resolvePresetRedirect, getPlaybackPool, isArchivedPreset, buildTierAuditReport,
@@ -24,11 +24,13 @@ import {
 import { createDirectoryModesController } from './directory-modes.js';
 import { wasmDsp } from './wasm-dsp.js';
 import { SonoraAudioEngine, freqToNote } from './audio-engine.js';
+import { SONORA_STORAGE_KEYS } from './storage-keys.js';
+import { KEYBOARD_SHORTCUT_REGISTRY, SHORTCUT_CATEGORIES } from './shortcut-registry.js';
+import { isVirtualCableOutputDevice } from './inline-dsp-engine.js';
 import { SonoraCanvasEngine, hex12 } from './canvas-engine.js';
 import {
   enqueuePresetThumbnail,
   prioritizeVisibleThumbnails,
-  clearThumbnailCache,
   resetGalleryThumbnails,
   pauseGalleryThumbnails,
 } from './preset-thumbnails.js';
@@ -121,7 +123,6 @@ function setStyle(el, prop, val) {
 
 /* ---------------- Crisp Studio Vector Icons ---------------- */
 const ICONS = {
-  pin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.8V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5v5.3l2 3.2H7l2-3.2Z"/></svg>',
   camera: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.2a2 2 0 0 0 1.7-.95l.4-.65A1.5 1.5 0 0 1 11 3.7h2a1.5 1.5 0 0 1 1.2.7l.4.65A2 2 0 0 0 16.3 6h1.2A2.5 2.5 0 0 1 20 8.5v8A2.5 2.5 0 0 1 17.5 19h-11A2.5 2.5 0 0 1 4 16.5Z"/><circle cx="12" cy="12.3" r="3.2"/></svg>',
   record: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.5" fill="currentColor" stroke="none"/></svg>',
   freeze: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20M4.9 6l14.2 12M19.1 6L4.9 18"/><path d="M9.5 4L12 6.5 14.5 4M9.5 20L12 17.5 14.5 20"/></svg>',
@@ -129,7 +130,6 @@ const ICONS = {
   sliders: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"><path d="M5 7h14M5 12h14M5 17h14"/><circle cx="9" cy="7" r="2.2" fill="var(--bg)"/><circle cx="15" cy="12" r="2.2" fill="var(--bg)"/><circle cx="8" cy="17" r="2.2" fill="var(--bg)"/></svg>',
   expand: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 15v5h-5M20 9V4h-5M4 15v5h5"/></svg>',
   close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
-  shuffle: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M17 4l3 3-3 3M17 14l3 3-3 3"/><path d="M4 7h3.5c1.4 0 2.6.8 3.3 2l3.4 6c.7 1.2 1.9 2 3.3 2H20"/><path d="M4 17h3.5c1.4 0 2.6-.8 3.3-2M20 7h-2.5c-1.4 0-2.6.8-3.3 2"/></svg>',
   drift: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 9 9"/><path d="M12 7v5l3 2"/><path d="M18 3v4h4"/></svg>',
   play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5z"/></svg>',
   pause: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="7" y="5" width="3.6" height="14" rx="1.2"/><rect x="13.4" y="5" width="3.6" height="14" rx="1.2"/></svg>',
@@ -137,8 +137,6 @@ const ICONS = {
   next: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 6h2v12h-2zM6 6l8.5 6L6 18z"/></svg>',
   chevLeft: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg>',
   chevRight: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>',
-  sun: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M3 12h2M19 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
-  moon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A7.5 7.5 0 1 1 9.5 4a6 6 0 0 0 10.5 10.5Z"/></svg>',
   search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>',
   sparkles: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8Z"/><path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8Z"/></svg>',
   desktop: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>',
@@ -201,7 +199,14 @@ function askStudioName(title, defaultValue = '') {
 }
 
 /* ---------------- Initialize Visual & Audio Engines ---------------- */
+let audioCtx;
+try {
+  audioCtx = new AudioContext({ latencyHint: 'interactive', sampleRate: 48000 });
+} catch {
+  audioCtx = new AudioContext();
+}
 const analyzer = new AudioMotionAnalyzer($('stageAM'), {
+  audioCtx,
   ...BASE,
   gradient: 'classic',
   connectSpeakers: false,
@@ -219,7 +224,7 @@ const audio = new SonoraAudioEngine(analyzer);
 const canvasEngine = new SonoraCanvasEngine($('stageCanvas'));
 const webglEngine = new SonoraWebGLEngine($('stageGLWrap'));
 const cinemaEngine = new SonoraCinemaEngine($('stageCinemaWrap'));
-const midi = new SonoraMidiController(store.get('sonora.midiMap', null));
+const midi = new SonoraMidiController(store.get(SONORA_STORAGE_KEYS.MIDI_MAP, null));
 const RECOLORABLE_CANVAS_MODES = new Set([
   'proq', 'vfd', 'crt', 'vectorscope', 'scope', 'ridge', 'halo', 'polar', 'silk',
   'art-jellyfish', 'art-astrolabe', 'art-kintsugi', 'art-cathedral',
@@ -320,8 +325,10 @@ const mbStereoCtx = DOM.mbStereo.getContext('2d');
 const stageEqCtx = DOM.stageEqOverlay ? DOM.stageEqOverlay.getContext('2d') : null;
 
 /* ---------------- Migrate Legacy Saved State Cleanly ---------------- */
+const DEFAULT_HERO_PRESET_ID = 'cin3d-kinetic-curl-accelerator';
+
 function normalizePresetId(id) {
-  if (!id) return 'glacier';
+  if (!id) return DEFAULT_HERO_PRESET_ID;
   return LEGACY_PRESET_MAP[id] || id;
 }
 
@@ -331,8 +338,8 @@ function normalizeShellId(id) {
 }
 
 const DEFAULT_FAVORITES = [
-  'glacier', 'hw-ta-e2000', 'hw-ta-n77', 'hw-seq-711',
-  'pro-q', 'minimeters-quad', 'mcintosh-vu', '3d-orbital-earth',
+  'cin3d-kinetic-curl-accelerator', 'cin3d-wellenwanne-caustics', 'cin3d-sony-turntable', 'scope-tek-2465b',
+  'hw-ta-e2000', 'hifi8-sony-es', 'meq-midside', 'holo-voxon-polyrhythm',
 ];
 
 const DEFAULT_SNAPSHOTS = [
@@ -370,18 +377,17 @@ const DEFAULT_SNAPSHOTS = [
   },
 ];
 
-const rawFavs = store.get('sonora.favorites', DEFAULT_FAVORITES);
+const rawFavs = store.get(SONORA_STORAGE_KEYS.FAVORITES, DEFAULT_FAVORITES);
 const migratedFavs = Array.from(new Set((Array.isArray(rawFavs) ? rawFavs : DEFAULT_FAVORITES).map(normalizePresetId)));
 
-const rawSnaps = store.get('sonora.chainSnapshots', DEFAULT_SNAPSHOTS);
+const rawSnaps = store.get(SONORA_STORAGE_KEYS.CHAIN_SNAPSHOTS, DEFAULT_SNAPSHOTS);
 const migratedSnaps = (Array.isArray(rawSnaps) && rawSnaps.length ? rawSnaps : DEFAULT_SNAPSHOTS).map((s) => ({
   ...s,
   name: String(s.name || 'Chain').replace(/\bSony\s*ES\b/gi, 'Reference').replace(/\bSony\b/gi, 'Studio').trim(),
 }));
 
 const VALID_THEMES = ['dark', 'light', 'aero-dark', 'aero-light', 'vista-glass', 'win8-metro', 'sevastopol-amber', 'pipboy-phos'];
-const rawInitTheme = store.get('sonora.theme', 'dark');
-const DEFAULT_HERO_PRESET_ID = 'cin3d-kinetic-curl-accelerator';
+const rawInitTheme = store.get(SONORA_STORAGE_KEYS.THEME, 'dark');
 
 function readPresetFromHash() {
   try {
@@ -394,7 +400,7 @@ function readPresetFromHash() {
   }
 }
 
-const STUDIO_STATE_STORAGE_KEY = 'sonora.studioState.v2';
+const STUDIO_STATE_STORAGE_KEY = SONORA_STORAGE_KEYS.STUDIO_STATE_V2;
 const STUDIO_STATE_DEFAULTS = Object.freeze({
   schemaVersion: 2,
   presetId: DEFAULT_HERO_PRESET_ID,
@@ -458,13 +464,13 @@ function loadStudioStateV2() {
     }
 
     // Migrate smoothly from legacy sonora.* keys when sonora.studioState.v2 is absent
-    const legacyPreset = store.get('sonora.preset', null);
+    const legacyPreset = store.get(SONORA_STORAGE_KEYS.PRESET, null);
     const legacyPresetStr = typeof legacyPreset === 'string' && legacyPreset.trim().length > 0
       ? legacyPreset.trim()
       : null;
-    const legacyMode = store.get('sonora.eqMode', null);
-    const legacyStyle = store.get('sonora.eqLineStyle', 'off');
-    const legacyShowRaw = store.get('sonora.showEqLine', true);
+    const legacyMode = store.get(SONORA_STORAGE_KEYS.EQ_MODE, null);
+    const legacyStyle = store.get(SONORA_STORAGE_KEYS.EQ_LINE_STYLE, 'off');
+    const legacyShowRaw = store.get(SONORA_STORAGE_KEYS.SHOW_EQ_LINE, true);
     const legacyShow = typeof legacyShowRaw === 'boolean' ? legacyShowRaw : null;
     const migratedEqMode = (typeof legacyMode === 'string' && legacyMode.trim().length > 0)
       ? normalizeStudioEqModeStrict(legacyMode)
@@ -473,11 +479,11 @@ function loadStudioStateV2() {
     return {
       schemaVersion: 2,
       presetId: legacyPresetStr ? normalizePresetId(legacyPresetStr) : STUDIO_STATE_DEFAULTS.presetId,
-      colorTintHex: sanitizeStudioColorHex(store.get('sonora.colorTintHex', null)),
-      colorTintStrength: validateStudioNumber(store.get('sonora.colorTintStrength', STUDIO_STATE_DEFAULTS.colorTintStrength), 0, 0.85, STUDIO_STATE_DEFAULTS.colorTintStrength),
+      colorTintHex: sanitizeStudioColorHex(store.get(SONORA_STORAGE_KEYS.COLOR_TINT_HEX, null)),
+      colorTintStrength: validateStudioNumber(store.get(SONORA_STORAGE_KEYS.COLOR_TINT_STRENGTH, STUDIO_STATE_DEFAULTS.colorTintStrength), 0, 0.85, STUDIO_STATE_DEFAULTS.colorTintStrength),
       eqMode: migratedEqMode,
-      exposure: validateStudioNumber(store.get('sonora.stageExp', STUDIO_STATE_DEFAULTS.exposure), 0.4, 2.0, STUDIO_STATE_DEFAULTS.exposure),
-      bloom: validateStudioNumber(store.get('sonora.stageBloom', STUDIO_STATE_DEFAULTS.bloom), 0, 2.0, STUDIO_STATE_DEFAULTS.bloom),
+      exposure: validateStudioNumber(store.get(SONORA_STORAGE_KEYS.STAGE_EXP, STUDIO_STATE_DEFAULTS.exposure), 0.4, 2.0, STUDIO_STATE_DEFAULTS.exposure),
+      bloom: validateStudioNumber(store.get(SONORA_STORAGE_KEYS.STAGE_BLOOM, STUDIO_STATE_DEFAULTS.bloom), 0, 2.0, STUDIO_STATE_DEFAULTS.bloom),
     };
   } catch {
     return { ...STUDIO_STATE_DEFAULTS };
@@ -513,75 +519,77 @@ const initialPresetId = hashInitPreset
 
 const state = {
   presetId: initialPresetId,
-  last2DPresetId: normalizePresetId(store.get('sonora.last2DPreset', 'hw-ta-e2000')),
-  ui: normalizeShellId(store.get('sonora.ui', 'studio')),
+  last2DPresetId: normalizePresetId(store.get(SONORA_STORAGE_KEYS.LAST_2D_PRESET, 'hw-ta-e2000')),
+  ui: normalizeShellId(store.get(SONORA_STORAGE_KEYS.UI_SHELL, 'studio')),
   theme: VALID_THEMES.includes(rawInitTheme) ? rawInitTheme : 'dark',
-  overrides: store.get('sonora.overrides', {}),
-  userPresets: store.get('sonora.userPresets', []),
+  overrides: store.get(SONORA_STORAGE_KEYS.OVERRIDES, {}),
+  userPresets: store.get(SONORA_STORAGE_KEYS.USER_PRESETS, []),
   favorites: migratedFavs,
-  volume: store.get('sonora.volume', 0.85),
-  eqPreset: store.get('sonora.eqPreset', 'flat'),
-  eqGains: store.get('sonora.eqGains', [0, 0, 0, 0, 0]),
-  eqFreqs: store.get('sonora.eqFreqs', EQ_BANDS.map((b) => b.freq)),
-  eqQs: store.get('sonora.eqQs', EQ_BANDS.map((b) => b.q)),
-  eqBypass: store.get('sonora.eqBypass', false),
-  dbfb: store.get('sonora.dbfb', false),
-  dsee: store.get('sonora.dsee', false),
-  soundfield: store.get('sonora.soundfield', 'off'),
-  soundfieldMix: store.get('sonora.soundfieldMix', 0.32),
-  roomSize: store.get('sonora.roomSize', 0.5),
-  tapeDrive: store.get('sonora.tapeDrive', 0),
-  delayMix: store.get('sonora.delayMix', 0),
-  delayTime: store.get('sonora.delayTime', 0.34),
-  stereoWidth: store.get('sonora.stereoWidth', 1.0),
-  limiterCeiling: store.get('sonora.limiterCeiling', -1.5),
-  limiterMakeup: store.get('sonora.limiterMakeup', false),
-  liveProcessTab: store.get('sonora.liveProcessTab', true),
-  outputSinkId: store.get('sonora.outputSinkId', ''),
-  targetFps: store.get('sonora.targetFps', 0),
-  uncappedFps: store.get('sonora.uncappedFps', false),
-  ballistics: store.get('sonora.ballistics', 'precision'),
-  spectrumTilt: store.get('sonora.spectrumTilt', 3.0),
-  peakCallouts: store.get('sonora.peakCallouts', true),
-  showFreqZones: store.get('sonora.showFreqZones', true),
-  proqMsOverlay: store.get('sonora.proqMs', false),
-  proqNormalize: store.get('sonora.proqNorm', false),
-  eqAutoGain: store.get('sonora.eqAutoGain', false),
-  eqAdaptiveQ: store.get('sonora.eqAdaptiveQ', true),
-  surfPitch: store.get('sonora.surfPitch', false),
-  sootheDepth: store.get('sonora.sootheDepth', 0),
-  lufsMode: store.get('sonora.lufsMode', 'S'),
+  volume: store.get(SONORA_STORAGE_KEYS.VOLUME, 0.85),
+  eqPreset: store.get(SONORA_STORAGE_KEYS.EQ_PRESET, 'flat'),
+  eqGains: store.get(SONORA_STORAGE_KEYS.EQ_GAINS, [0, 0, 0, 0, 0]),
+  eqFreqs: store.get(SONORA_STORAGE_KEYS.EQ_FREQS, EQ_BANDS.map((b) => b.freq)),
+  eqQs: store.get(SONORA_STORAGE_KEYS.EQ_QS, EQ_BANDS.map((b) => b.q)),
+  eqBypass: store.get(SONORA_STORAGE_KEYS.EQ_BYPASS, false),
+  dbfb: store.get(SONORA_STORAGE_KEYS.DBFB, false),
+  dbfbFreq: store.get(SONORA_STORAGE_KEYS.DBFB_FREQ, 58),
+  dsee: store.get(SONORA_STORAGE_KEYS.DSEE, false),
+  soundfield: store.get(SONORA_STORAGE_KEYS.SOUNDFIELD, 'off'),
+  soundfieldMix: store.get(SONORA_STORAGE_KEYS.SOUNDFIELD_MIX, 0.42),
+  roomSize: store.get(SONORA_STORAGE_KEYS.ROOM_SIZE, 0.5),
+  tapeDrive: store.get(SONORA_STORAGE_KEYS.TAPE_DRIVE, 0),
+  delayMix: store.get(SONORA_STORAGE_KEYS.DELAY_MIX, 0),
+  delayTime: store.get(SONORA_STORAGE_KEYS.DELAY_TIME, 0.34),
+  stereoWidth: store.get(SONORA_STORAGE_KEYS.STEREO_WIDTH, 1.0),
+  limiterCeiling: store.get(SONORA_STORAGE_KEYS.LIMITER_CEILING, -1.5),
+  limiterMakeup: store.get(SONORA_STORAGE_KEYS.LIMITER_MAKEUP, false),
+  liveProcessTab: store.get(SONORA_STORAGE_KEYS.LIVE_PROCESS_TAB, true),
+  outputSinkId: store.get(SONORA_STORAGE_KEYS.OUTPUT_SINK_ID, ''),
+  analyserTapPos: store.get(SONORA_STORAGE_KEYS.ANALYSER_TAP_POS, 'post'),
+  targetFps: store.get(SONORA_STORAGE_KEYS.TARGET_FPS, 0),
+  uncappedFps: store.get(SONORA_STORAGE_KEYS.UNCAPPED_FPS, false),
+  ballistics: store.get(SONORA_STORAGE_KEYS.BALLISTICS, 'precision'),
+  spectrumTilt: store.get(SONORA_STORAGE_KEYS.SPECTRUM_TILT, 3.0),
+  peakCallouts: store.get(SONORA_STORAGE_KEYS.PEAK_CALLOUTS, true),
+  showFreqZones: store.get(SONORA_STORAGE_KEYS.SHOW_FREQ_ZONES, true),
+  proqMsOverlay: store.get(SONORA_STORAGE_KEYS.PROQ_MS, false),
+  proqNormalize: store.get(SONORA_STORAGE_KEYS.PROQ_NORM, false),
+  eqAutoGain: store.get(SONORA_STORAGE_KEYS.EQ_AUTO_GAIN, false),
+  eqAdaptiveQ: store.get(SONORA_STORAGE_KEYS.EQ_ADAPTIVE_Q, true),
+  surfPitch: store.get(SONORA_STORAGE_KEYS.SURF_PITCH, false),
+  sootheDepth: store.get(SONORA_STORAGE_KEYS.SOOTHE_DEPTH, 0),
+  lufsMode: store.get(SONORA_STORAGE_KEYS.LUFS_MODE, 'S'),
   masterBypass: false,
   tuningOpen: false,
   chainSnapshots: migratedSnaps,
-  refTarget: store.get('sonora.refTarget', 'off'),
-  customGlsl: store.get('sonora.customGlsl', DEFAULT_CUSTOM_GLSL),
-  deckControls: store.get('sonora.deckControls', store.get('sonora.sonyControls', true)),
-  monitorMode: store.get('sonora.monitor', 'stereo'),
-  glQuality: store.get('sonora.glQuality', 1.5),
-  lightRig: store.get('sonora.lightRig', 'studio'),
+  refTarget: store.get(SONORA_STORAGE_KEYS.REF_TARGET, 'off'),
+  customGlsl: store.get(SONORA_STORAGE_KEYS.CUSTOM_GLSL, DEFAULT_CUSTOM_GLSL),
+  deckControls: store.get(SONORA_STORAGE_KEYS.DECK_CONTROLS, store.get(SONORA_STORAGE_KEYS.LEGACY_SONY_CONTROLS, true)),
+  monitorMode: store.get(SONORA_STORAGE_KEYS.MONITOR, 'stereo'),
+  glQuality: store.get(SONORA_STORAGE_KEYS.GL_QUALITY, 1.5),
+  lightRig: store.get(SONORA_STORAGE_KEYS.LIGHT_RIG, 'studio'),
   stageExp: studioStateV2.exposure,
   stageBloom: studioStateV2.bloom,
   colorTintHex: studioStateV2.colorTintHex || '',
   colorTintStrength: studioStateV2.colorTintStrength,
   eqMode: studioStateV2.eqMode,
   eqLineStyle: 'preset',
-  loupeEnabled: store.get('sonora.loupe', true),
+  loupeEnabled: store.get(SONORA_STORAGE_KEYS.LOUPE, true),
   showEqLine: true,
-  perfHudOn: store.get('sonora.perfHud', false),
+  perfHudOn: store.get(SONORA_STORAGE_KEYS.PERF_HUD, false),
   liveTelemetryPillOn: false,
-  keepAwake: store.get('sonora.keepAwake', true),
+  keepAwake: store.get(SONORA_STORAGE_KEYS.KEEP_AWAKE, true),
   driftOn: false,
-  driftSeconds: store.get('sonora.driftSec', 30),
+  driftSeconds: store.get(SONORA_STORAGE_KEYS.DRIFT_SEC, 30),
   category: 'Directory',
   engineFilter: 'all',
   tierFilter: 'all',
-  showArchive: isArchiveAvailable() ? store.get('sonora.showArchive', false) : false,
-  includeArchiveInPlayback: isArchiveAvailable() ? store.get('sonora.includeArchiveInPlayback', false) : false,
-  directoryMode: normalizeDirectoryMode(store.get('sonora.directoryMode', DEFAULT_DIRECTORY_MODE)),
-  galleryView: store.get('sonora.galleryView', 'grid'),
-  gallerySort: store.get('sonora.gallerySort', 'curated'),
-  recents: store.get('sonora.recents', []),
+  showArchive: isArchiveAvailable() ? store.get(SONORA_STORAGE_KEYS.SHOW_ARCHIVE, false) : false,
+  includeArchiveInPlayback: isArchiveAvailable() ? store.get(SONORA_STORAGE_KEYS.INCLUDE_ARCHIVE_IN_PLAYBACK, false) : false,
+  directoryMode: normalizeDirectoryMode(store.get(SONORA_STORAGE_KEYS.DIRECTORY_MODE, DEFAULT_DIRECTORY_MODE)),
+  galleryView: store.get(SONORA_STORAGE_KEYS.GALLERY_VIEW, 'grid'),
+  gallerySort: store.get(SONORA_STORAGE_KEYS.GALLERY_SORT, 'curated'),
+  recents: store.get(SONORA_STORAGE_KEYS.RECENTS, []),
   suiteFilter: '',
   collapsedRealms: {},
   search: '',
@@ -762,7 +770,7 @@ function setEqBandValue(band, db = null, hz = null, q = null) {
   if (db !== null && db !== undefined) {
     const clamped = Math.max(-12, Math.min(12, Math.round(Number(db) * 2) / 2));
     state.eqGains[band] = clamped;
-    store.set('sonora.eqGains', state.eqGains);
+    store.set(SONORA_STORAGE_KEYS.EQ_GAINS, state.eqGains);
     audio.setEqGain(band, clamped);
     const sl = document.querySelector(`#eqBank input[data-eq="${band}"]`);
     if (sl) { sl.value = clamped; paintRange(sl); }
@@ -771,7 +779,7 @@ function setEqBandValue(band, db = null, hz = null, q = null) {
   }
   if (hz !== null && hz !== undefined) {
     state.eqFreqs[band] = Math.round(Number(hz));
-    store.set('sonora.eqFreqs', state.eqFreqs);
+    store.set(SONORA_STORAGE_KEYS.EQ_FREQS, state.eqFreqs);
     audio.setEqFreq(band, state.eqFreqs[band]);
     const flbl = document.querySelectorAll('#eqBank .eq-freq')[band];
     if (flbl) {
@@ -781,11 +789,11 @@ function setEqBandValue(band, db = null, hz = null, q = null) {
   }
   if (q !== null && q !== undefined) {
     state.eqQs[band] = Math.round(Number(q) * 100) / 100;
-    store.set('sonora.eqQs', state.eqQs);
+    store.set(SONORA_STORAGE_KEYS.EQ_QS, state.eqQs);
     audio.setEqQ(band, state.eqQs[band]);
   }
   state.eqPreset = 'custom';
-  store.set('sonora.eqPreset', 'custom');
+  store.set(SONORA_STORAGE_KEYS.EQ_PRESET, 'custom');
   syncEqPresetPills();
 }
 
@@ -828,7 +836,7 @@ canvasEngine.onProqAction = (ev) => {
 
 // Wire Web MIDI Hardware Controller actions
 midi.onLearnComplete = (_key, binding) => {
-  store.set('sonora.midiMap', midi.exportBindings());
+  store.set(SONORA_STORAGE_KEYS.MIDI_MAP, midi.exportBindings());
   toast(`MIDI Bound: ${binding.label} → ${binding.type.toUpperCase()} ${binding.num}`);
 };
 midi.onStateChange = () => renderMidiSection();
@@ -842,7 +850,7 @@ midi.onAction = (targetKey, norm) => {
   switch (targetKey) {
     case 'volume': {
       state.volume = Math.round(norm * 100) / 100;
-      store.set('sonora.volume', state.volume);
+      store.set(SONORA_STORAGE_KEYS.VOLUME, state.volume);
       audio.setVolume(state.volume);
       const vs = $('volSlider');
       if (vs) { vs.value = state.volume; paintRange(vs); }
@@ -890,6 +898,15 @@ function dispatchFaceplateAction(action, param) {
       break;
     case 'dbfb':
       setDBFB(!state.dbfb);
+      break;
+    case 'setDbfbFreq':
+      setDbfbFrequency(Number(param));
+      break;
+    case 'toggleEqBypass':
+      setEqBypass(!state.eqBypass);
+      break;
+    case 'toggleMasterBypass':
+      setMasterBypass(!state.masterBypass);
       break;
     case 'dsee':
       setDSEE(!state.dsee);
@@ -961,7 +978,7 @@ function dispatchFaceplateAction(action, param) {
     case 'volStep': {
       const nv = Math.max(0, Math.min(1, state.volume + Number(param)));
       state.volume = nv;
-      store.set('sonora.volume', nv);
+      store.set(SONORA_STORAGE_KEYS.VOLUME, nv);
       audio.setVolume(nv);
       const vs = $('volSlider');
       if (vs) { vs.value = nv; paintRange(vs); }
@@ -976,7 +993,7 @@ function dispatchFaceplateAction(action, param) {
     case 'setVolume': {
       const nv = Math.max(0, Math.min(1, Number(param)));
       state.volume = nv;
-      store.set('sonora.volume', nv);
+      store.set(SONORA_STORAGE_KEYS.VOLUME, nv);
       audio.setVolume(nv);
       const vs = $('volSlider');
       if (vs) { vs.value = nv; paintRange(vs); }
@@ -990,6 +1007,7 @@ function dispatchFaceplateAction(action, param) {
 canvasEngine.onAction = dispatchFaceplateAction;
 canvasEngine.sony.onAction = dispatchFaceplateAction;
 canvasEngine.car.onAction = dispatchFaceplateAction;
+if (canvasEngine.hifi8) canvasEngine.hifi8.onAction = dispatchFaceplateAction;
 if (canvasEngine.aero) canvasEngine.aero.onAction = dispatchFaceplateAction;
 if (canvasEngine.win) {
   canvasEngine.win.onAction = dispatchFaceplateAction;
@@ -1105,8 +1123,8 @@ function setColorTint(hex = '', strength = null, { silent = false } = {}) {
     : state.colorTintStrength;
   state.colorTintHex = cleanHex;
   state.colorTintStrength = str;
-  store.set('sonora.colorTintHex', state.colorTintHex);
-  store.set('sonora.colorTintStrength', state.colorTintStrength);
+  store.set(SONORA_STORAGE_KEYS.COLOR_TINT_HEX, state.colorTintHex);
+  store.set(SONORA_STORAGE_KEYS.COLOR_TINT_STRENGTH, state.colorTintStrength);
   saveStudioStateV2();
 
   const effStrength = state.colorTintHex ? state.colorTintStrength : 0;
@@ -1170,9 +1188,9 @@ function setEqMode(mode = 'preset', { silent = false } = {}) {
   state.eqLineStyle = clean;
   state.showEqLine = routing.allowPresetBuiltInEq;
 
-  store.set('sonora.eqMode', clean);
-  store.set('sonora.eqLineStyle', clean);
-  store.set('sonora.showEqLine', routing.allowPresetBuiltInEq);
+  store.set(SONORA_STORAGE_KEYS.EQ_MODE, clean);
+  store.set(SONORA_STORAGE_KEYS.EQ_LINE_STYLE, clean);
+  store.set(SONORA_STORAGE_KEYS.SHOW_EQ_LINE, routing.allowPresetBuiltInEq);
   saveStudioStateV2();
 
   // Single-source-of-truth engine routing:
@@ -1273,10 +1291,6 @@ function renderStageEqOverlay(data, dtSec = 0.01667, opts = null) {
   renderUnifiedEqOverlay(stageEqCtx, targetW, targetH, dpr, mode, eqOverlaySmooth, eqOverlayOpts);
 }
 
-function setShowEqLine(on, { silent = false } = {}) {
-  return setEqMode(on ? (state.eqMode === 'off' ? 'preset' : state.eqMode) : 'off', { silent });
-}
-
 function getEqDiagnostics() {
   const routing = resolveEqRouting(state.eqMode);
   const overlay = $('stageEqOverlay');
@@ -1338,7 +1352,7 @@ function setShowArchive(on, { silent = false } = {}) {
   const archiveOk = isArchiveAvailable();
   if (!archiveOk) {
     state.showArchive = false;
-    store.set('sonora.showArchive', false);
+    store.set(SONORA_STORAGE_KEYS.SHOW_ARCHIVE, false);
     const chk = $('chkShowArchive');
     if (chk) {
       chk.checked = false;
@@ -1348,7 +1362,7 @@ function setShowArchive(on, { silent = false } = {}) {
     return;
   }
   state.showArchive = Boolean(on);
-  store.set('sonora.showArchive', state.showArchive);
+  store.set(SONORA_STORAGE_KEYS.SHOW_ARCHIVE, state.showArchive);
   const chk = $('chkShowArchive');
   if (chk) chk.checked = state.showArchive;
   const rerenderOpenGallery = () => {
@@ -1373,8 +1387,8 @@ function setShowArchive(on, { silent = false } = {}) {
 window.addEventListener('sonora:archive-unavailable', () => {
   state.showArchive = false;
   state.includeArchiveInPlayback = false;
-  store.set('sonora.showArchive', false);
-  store.set('sonora.includeArchiveInPlayback', false);
+  store.set(SONORA_STORAGE_KEYS.SHOW_ARCHIVE, false);
+  store.set(SONORA_STORAGE_KEYS.INCLUDE_ARCHIVE_IN_PLAYBACK, false);
   const chkShow = $('chkShowArchive');
   if (chkShow) {
     chkShow.checked = false;
@@ -1408,7 +1422,7 @@ function setIncludeArchiveInPlayback(on, { silent = false } = {}) {
   const archiveOk = isArchiveAvailable();
   if (!archiveOk) {
     state.includeArchiveInPlayback = false;
-    store.set('sonora.includeArchiveInPlayback', false);
+    store.set(SONORA_STORAGE_KEYS.INCLUDE_ARCHIVE_IN_PLAYBACK, false);
     const chk = $('chkArchiveInPlayback');
     if (chk) {
       chk.checked = false;
@@ -1417,7 +1431,7 @@ function setIncludeArchiveInPlayback(on, { silent = false } = {}) {
     return;
   }
   state.includeArchiveInPlayback = Boolean(on);
-  store.set('sonora.includeArchiveInPlayback', state.includeArchiveInPlayback);
+  store.set(SONORA_STORAGE_KEYS.INCLUDE_ARCHIVE_IN_PLAYBACK, state.includeArchiveInPlayback);
   const chk = $('chkArchiveInPlayback');
   if (chk) chk.checked = state.includeArchiveInPlayback;
   if (!silent) {
@@ -1455,18 +1469,18 @@ function applyPreset(id, { silent = false, allowArchived = false, includeArchive
 
   const mountSeq = ++applyMountSeq;
   state.presetId = p.id;
-  store.set('sonora.preset', p.id);
+  store.set(SONORA_STORAGE_KEYS.PRESET, p.id);
   saveStudioStateV2();
 
   // Track up to 24 most recently launched visuals for Quick Access in Visuals Atlas
   if (!Array.isArray(state.recents)) state.recents = [];
   const nextRecents = [p.id, ...state.recents.filter((rid) => rid !== p.id)].slice(0, 24);
   state.recents = nextRecents;
-  store.set('sonora.recents', nextRecents);
+  store.set(SONORA_STORAGE_KEYS.RECENTS, nextRecents);
 
   if (p.engine !== 'webgl' && p.engine !== 'cinema3d') {
     state.last2DPresetId = p.id;
-    store.set('sonora.last2DPreset', p.id);
+    store.set(SONORA_STORAGE_KEYS.LAST_2D_PRESET, p.id);
   }
 
   const accent = p.accent || '#38bdf8';
@@ -1516,6 +1530,7 @@ function applyPreset(id, { silent = false, allowArchived = false, includeArchive
     webglEngine.setQuality(state.glQuality);
     webglEngine.setTheme(light);
     webglEngine.setShowEqLine?.(eqRouting.allowPresetBuiltInEq);
+    webglEngine.setBallisticsMode?.(state.ballistics);
     webglEngine.setStageLighting(state.stageExp, state.stageBloom, ambientBackdrop.getRigIndex());
     const mounted = webglEngine.mount(p.shaderMode || 'holoVoxonDome3d');
     if (mounted) {
@@ -1579,7 +1594,8 @@ function applyPreset(id, { silent = false, allowArchived = false, includeArchive
 
   // Show discreet top-right Spectrum Color Switcher on audioMotion spectrums & recolorable 2D canvas instruments
   const canRecolorCanvas = p.engine === 'canvas' && RECOLORABLE_CANVAS_MODES.has(p.canvasMode);
-  canvasEngine.setAccentColor(canRecolorCanvas ? (state.overrides[p.id]?.canvasColor || null) : null);
+  canvasEngine.setAccentColor(state.colorTintHex || (canRecolorCanvas ? (state.overrides[p.id]?.canvasColor || null) : null));
+  $('colorTrayFinishNote')?.classList.toggle('hidden', !(p.engine === 'canvas' && !canRecolorCanvas));
   const colorPill = $('spectrumColorPill');
   if (colorPill) {
     colorPill.classList.toggle('hidden', p.engine !== 'am' && !canRecolorCanvas);
@@ -1760,7 +1776,6 @@ let driftTimer = null;
 function setDrift(on) {
   state.driftOn = !!on;
   clearInterval(driftTimer);
-  $('btnDrift')?.classList.toggle('active', state.driftOn);
   if (state.driftOn) {
     driftTimer = setInterval(() => {
       if (document.hidden || state.deterministicFrozen) return;
@@ -1782,12 +1797,9 @@ function setDrift(on) {
 async function setUIShell(shellId, { silent = false } = {}) {
   const valid = normalizeShellId(shellId);
   state.ui = valid;
-  store.set('sonora.ui', valid);
+  store.set(SONORA_STORAGE_KEYS.UI_SHELL, valid);
   document.body.dataset.ui = valid;
 
-  document.querySelectorAll('#uiSwitcher button').forEach((b) => {
-    b.classList.toggle('active', b.dataset.ui === valid);
-  });
   document.querySelectorAll('.shell-card').forEach((c) => {
     c.classList.toggle('active', c.dataset.shell === valid);
   });
@@ -1821,7 +1833,7 @@ const THEME_LABELS = {
 
 function setTheme(theme, { silent = false } = {}) {
   state.theme = VALID_THEMES.includes(theme) ? theme : 'dark';
-  store.set('sonora.theme', state.theme);
+  store.set(SONORA_STORAGE_KEYS.THEME, state.theme);
   document.body.dataset.theme = state.theme;
   document.querySelectorAll('#themePills button').forEach((b) => {
     b.classList.toggle('active', b.dataset.theme === state.theme);
@@ -1849,17 +1861,17 @@ const LIGHT_RIG_LABELS = {
 function setStageLighting(opts = {}, { silent = false } = {}) {
   if (opts.rig && LIGHT_RIG_LABELS[opts.rig]) {
     state.lightRig = opts.rig;
-    store.set('sonora.lightRig', state.lightRig);
+    store.set(SONORA_STORAGE_KEYS.LIGHT_RIG, state.lightRig);
   }
   let syncStudioState = false;
   if (typeof opts.exposure === 'number' && !Number.isNaN(opts.exposure)) {
     state.stageExp = Math.max(0.5, Math.min(1.65, opts.exposure));
-    store.set('sonora.stageExp', state.stageExp);
+    store.set(SONORA_STORAGE_KEYS.STAGE_EXP, state.stageExp);
     syncStudioState = true;
   }
   if (typeof opts.bloom === 'number' && !Number.isNaN(opts.bloom)) {
     state.stageBloom = Math.max(0, Math.min(1.6, opts.bloom));
-    store.set('sonora.stageBloom', state.stageBloom);
+    store.set(SONORA_STORAGE_KEYS.STAGE_BLOOM, state.stageBloom);
     syncStudioState = true;
   }
   if (syncStudioState) saveStudioStateV2();
@@ -1900,16 +1912,42 @@ function cycleTheme() {
 /* ---------------- Precision DSP & Mastering Controls ---------------- */
 function setDBFB(on, { silent = false } = {}) {
   state.dbfb = audio.setDBFB(on);
-  store.set('sonora.dbfb', state.dbfb);
+  store.set(SONORA_STORAGE_KEYS.DBFB, state.dbfb);
   $('btnDBFB')?.classList.toggle('active', state.dbfb);
   const chk = $('chkDBFB');
   if (chk) chk.checked = state.dbfb;
-  if (!silent) toast(state.dbfb ? 'Bass Contour Active (+5.5 dB @ 58 Hz)' : 'Bass Contour Off');
+  if (!silent) toast(state.dbfb ? `Bass Contour Active (+5.5 dB @ ${state.dbfbFreq || 58} Hz)` : 'Bass Contour Off');
+}
+
+function setDbfbFrequency(hz, { silent = false } = {}) {
+  state.dbfbFreq = audio.setDbfbFrequency(hz);
+  store.set(SONORA_STORAGE_KEYS.DBFB_FREQ, state.dbfbFreq);
+  if (!silent) toast(`Bass Contour Frequency: ${state.dbfbFreq} Hz`);
+  return state.dbfbFreq;
+}
+
+function setEqBypass(bypass, { silent = false } = {}) {
+  state.eqBypass = Boolean(bypass);
+  store.set(SONORA_STORAGE_KEYS.EQ_BYPASS, state.eqBypass);
+  audio.setEqBypass(state.eqBypass);
+  const chk = $('eqBypassChk');
+  if (chk) chk.checked = state.eqBypass;
+  if (!silent) toast(state.eqBypass ? 'EQ bypassed' : 'EQ active');
+  return state.eqBypass;
+}
+
+function setAnalyserTapPosition(pos, { silent = false } = {}) {
+  state.analyserTapPos = audio.setAnalyserTapPosition(pos);
+  store.set(SONORA_STORAGE_KEYS.ANALYSER_TAP_POS, state.analyserTapPos);
+  const sel = $('selAnalyserTap');
+  if (sel) sel.value = state.analyserTapPos;
+  if (!silent) toast(state.analyserTapPos === 'pre' ? 'Analyser Tap: Pre-DSP (Raw Input)' : 'Analyser Tap: Post-DSP (Processed)');
+  return state.analyserTapPos;
 }
 
 function setDSEE(on, { silent = false } = {}) {
   state.dsee = audio.setDSEE(on);
-  store.set('sonora.dsee', state.dsee);
+  store.set(SONORA_STORAGE_KEYS.DSEE, state.dsee);
   $('btnDSEE')?.classList.toggle('active', state.dsee);
   const chk = $('chkDSEE');
   if (chk) chk.checked = state.dsee;
@@ -1918,7 +1956,7 @@ function setDSEE(on, { silent = false } = {}) {
 
 function setSoundfield(modeId, { silent = false } = {}) {
   state.soundfield = audio.setSoundfield(modeId);
-  store.set('sonora.soundfield', state.soundfield);
+  store.set(SONORA_STORAGE_KEYS.SOUNDFIELD, state.soundfield);
   const meta = SOUNDFIELD_MODES.find((m) => m.id === state.soundfield) || SOUNDFIELD_MODES[0];
   document.querySelectorAll('#soundfieldPills button').forEach((b) => {
     b.classList.toggle('active', b.dataset.sf === state.soundfield);
@@ -1939,7 +1977,7 @@ function cycleSoundfield() {
 
 function setSoundfieldMix(val, { silent = false } = {}) {
   state.soundfieldMix = audio.setSoundfieldMix(val);
-  store.set('sonora.soundfieldMix', state.soundfieldMix);
+  store.set(SONORA_STORAGE_KEYS.SOUNDFIELD_MIX, state.soundfieldMix);
   const sl = $('sfMixSlider');
   if (sl) { sl.value = state.soundfieldMix; paintRange(sl); }
   const lbl = $('sfMixVal');
@@ -1951,7 +1989,7 @@ function setSoundfieldMix(val, { silent = false } = {}) {
 
 function setRoomSize(val, { silent = true } = {}) {
   state.roomSize = audio.setRoomSize(val);
-  store.set('sonora.roomSize', state.roomSize);
+  store.set(SONORA_STORAGE_KEYS.ROOM_SIZE, state.roomSize);
   const sl = $('sfRoomSlider');
   if (sl) { sl.value = state.roomSize; paintRange(sl); }
   const lbl = $('sfRoomVal');
@@ -1963,7 +2001,7 @@ function setRoomSize(val, { silent = true } = {}) {
 
 function setLimiterAutoMakeup(on, { silent = false } = {}) {
   state.limiterMakeup = audio.setLimiterAutoMakeup(on);
-  store.set('sonora.limiterMakeup', state.limiterMakeup);
+  store.set(SONORA_STORAGE_KEYS.LIMITER_MAKEUP, state.limiterMakeup);
   $('btnAutoMakeup')?.classList.toggle('active', state.limiterMakeup);
   const chk = $('chkDrawerMakeup');
   if (chk) chk.checked = state.limiterMakeup;
@@ -1977,7 +2015,7 @@ function setLimiterAutoMakeup(on, { silent = false } = {}) {
 function setTargetFps(fps, { silent = false } = {}) {
   const n = Number(fps);
   state.targetFps = Number.isFinite(n) ? Math.max(0, Math.min(240, Math.round(n))) : 0;
-  store.set('sonora.targetFps', state.targetFps);
+  store.set(SONORA_STORAGE_KEYS.TARGET_FPS, state.targetFps);
 
   // Sync audioMotion maxFPS (0 = unthrottled native VSync up to 240Hz+)
   const amMax = state.targetFps >= 240 ? 0 : state.targetFps;
@@ -2005,8 +2043,9 @@ function setTargetFps(fps, { silent = false } = {}) {
 
 function setBallistics(mode, { silent = false } = {}) {
   state.ballistics = audio.setBallistics(mode);
-  store.set('sonora.ballistics', state.ballistics);
+  store.set(SONORA_STORAGE_KEYS.BALLISTICS, state.ballistics);
   cinemaEngine.setBallisticsMode?.(state.ballistics);
+  webglEngine.setBallisticsMode?.(state.ballistics);
   const smoothingMap = { fast: 0.34, precision: 0.54, smooth: 0.74, analog: 0.62 };
   if (activePreset.engine === 'am' && !(state.overrides[state.presetId] && 'smoothing' in state.overrides[state.presetId])) {
     analyzer.smoothing = smoothingMap[state.ballistics] ?? 0.54;
@@ -2027,7 +2066,7 @@ function setBallistics(mode, { silent = false } = {}) {
 
 function setSpectrumTilt(tiltDb, { silent = false } = {}) {
   state.spectrumTilt = audio.setSpectrumTilt(tiltDb);
-  store.set('sonora.spectrumTilt', state.spectrumTilt);
+  store.set(SONORA_STORAGE_KEYS.SPECTRUM_TILT, state.spectrumTilt);
   document.querySelectorAll('#tiltPills button').forEach((b) => {
     b.classList.toggle('active', Math.abs(Number(b.dataset.tilt) - state.spectrumTilt) < 0.05);
   });
@@ -2038,7 +2077,7 @@ function setSpectrumTilt(tiltDb, { silent = false } = {}) {
 
 function setPeakCallouts(on, { silent = false } = {}) {
   state.peakCallouts = !!on;
-  store.set('sonora.peakCallouts', state.peakCallouts);
+  store.set(SONORA_STORAGE_KEYS.PEAK_CALLOUTS, state.peakCallouts);
   canvasEngine.showPeakCallouts = state.peakCallouts;
   const chk = $('chkPeakCallouts');
   if (chk) chk.checked = state.peakCallouts;
@@ -2047,7 +2086,7 @@ function setPeakCallouts(on, { silent = false } = {}) {
 
 function setShowFreqZones(on, { silent = false } = {}) {
   state.showFreqZones = !!on;
-  store.set('sonora.showFreqZones', state.showFreqZones);
+  store.set(SONORA_STORAGE_KEYS.SHOW_FREQ_ZONES, state.showFreqZones);
   canvasEngine.showFreqZones = state.showFreqZones;
   const chk = $('chkFreqZones');
   if (chk) chk.checked = state.showFreqZones;
@@ -2056,7 +2095,7 @@ function setShowFreqZones(on, { silent = false } = {}) {
 
 function setProqMsOverlay(on, { silent = false } = {}) {
   state.proqMsOverlay = !!on;
-  store.set('sonora.proqMs', state.proqMsOverlay);
+  store.set(SONORA_STORAGE_KEYS.PROQ_MS, state.proqMsOverlay);
   canvasEngine.proqMsOverlay = state.proqMsOverlay;
   const chk = $('chkProqMs');
   if (chk) chk.checked = state.proqMsOverlay;
@@ -2065,7 +2104,7 @@ function setProqMsOverlay(on, { silent = false } = {}) {
 
 function setProqNormalize(on, { silent = false } = {}) {
   state.proqNormalize = !!on;
-  store.set('sonora.proqNorm', state.proqNormalize);
+  store.set(SONORA_STORAGE_KEYS.PROQ_NORM, state.proqNormalize);
   canvasEngine.proqNormalize = state.proqNormalize;
   const chk = $('chkProqNorm');
   if (chk) chk.checked = state.proqNormalize;
@@ -2074,7 +2113,7 @@ function setProqNormalize(on, { silent = false } = {}) {
 
 function setEqAutoGain(on, { silent = false } = {}) {
   state.eqAutoGain = audio.setEqAutoGain(on);
-  store.set('sonora.eqAutoGain', state.eqAutoGain);
+  store.set(SONORA_STORAGE_KEYS.EQ_AUTO_GAIN, state.eqAutoGain);
   const chk = $('chkEqAutoGain');
   if (chk) chk.checked = state.eqAutoGain;
   if (!silent) toast(state.eqAutoGain ? 'EQ Auto-Gain ON — Loudness-matched sculpting' : 'EQ Auto-Gain OFF');
@@ -2082,7 +2121,7 @@ function setEqAutoGain(on, { silent = false } = {}) {
 
 function setEqAdaptiveQ(on, { silent = false } = {}) {
   state.eqAdaptiveQ = audio.setEqAdaptiveQ(on);
-  store.set('sonora.eqAdaptiveQ', state.eqAdaptiveQ);
+  store.set(SONORA_STORAGE_KEYS.EQ_ADAPTIVE_Q, state.eqAdaptiveQ);
   const chk = $('chkEqAdaptiveQ');
   if (chk) chk.checked = state.eqAdaptiveQ;
   if (!silent) toast(state.eqAdaptiveQ ? 'Adaptive Proportional Q ON (Analog Console Curve)' : 'Constant Q Mode');
@@ -2090,7 +2129,7 @@ function setEqAdaptiveQ(on, { silent = false } = {}) {
 
 function setSurfPitch(on, { silent = false } = {}) {
   state.surfPitch = audio.setSurfPitch(on);
-  store.set('sonora.surfPitch', state.surfPitch);
+  store.set(SONORA_STORAGE_KEYS.SURF_PITCH, state.surfPitch);
   const chk = $('chkSurfPitch');
   if (chk) chk.checked = state.surfPitch;
   if (!silent) toast(state.surfPitch ? 'Surf Pitch ON — Band 3 tracks live musical pitch' : 'Surf Pitch OFF');
@@ -2098,7 +2137,7 @@ function setSurfPitch(on, { silent = false } = {}) {
 
 function setSootheDepth(val, { silent = true } = {}) {
   state.sootheDepth = audio.setSootheDepth(val);
-  store.set('sonora.sootheDepth', state.sootheDepth);
+  store.set(SONORA_STORAGE_KEYS.SOOTHE_DEPTH, state.sootheDepth);
   const sl = $('sootheSlider');
   if (sl) { sl.value = state.sootheDepth; paintRange(sl); }
   const lbl = $('sootheVal');
@@ -2108,7 +2147,7 @@ function setSootheDepth(val, { silent = true } = {}) {
 
 function setRefTarget(mode, { silent = false } = {}) {
   state.refTarget = mode;
-  store.set('sonora.refTarget', mode);
+  store.set(SONORA_STORAGE_KEYS.REF_TARGET, mode);
   canvasEngine.refTargetMode = mode;
   document.querySelectorAll('#refTargetPills button').forEach((b) => {
     b.classList.toggle('active', b.dataset.ref === mode);
@@ -2121,7 +2160,7 @@ function setRefTarget(mode, { silent = false } = {}) {
 
 function setDeckPanel(on, { silent = false } = {}) {
   state.deckControls = !!on;
-  store.set('sonora.deckControls', state.deckControls);
+  store.set(SONORA_STORAGE_KEYS.DECK_CONTROLS, state.deckControls);
   canvasEngine.sony.setShowControls(state.deckControls);
   $('btnDeckPanel')?.classList.toggle('active', state.deckControls);
   const chk = $('chkDeckPanel');
@@ -2137,7 +2176,7 @@ function setDeckPanel(on, { silent = false } = {}) {
 function setMonitorMode(mode, { silent = false } = {}) {
   state.monitorMode = audio.setMonitorMode(mode);
   canvasEngine.monitorMode = state.monitorMode;
-  store.set('sonora.monitor', state.monitorMode);
+  store.set(SONORA_STORAGE_KEYS.MONITOR, state.monitorMode);
   document.querySelectorAll('#monitorPills button').forEach((b) => {
     b.classList.toggle('active', b.dataset.mon === state.monitorMode);
   });
@@ -2146,7 +2185,6 @@ function setMonitorMode(mode, { silent = false } = {}) {
 
 function toggleFreeze() {
   const on = audio.toggleFreeze();
-  $('btnFreeze')?.classList.toggle('active', on);
   toast(on ? 'Spectrum Reference Frozen (press X to clear)' : 'Spectrum Reference Cleared');
 }
 
@@ -2294,16 +2332,57 @@ async function refreshAudioInputDevices(requestPermission = false) {
   host.appendChild(frag);
 }
 
+function updateInlineDspStatusPill() {
+  const pill = $('inlineDspStatusPill');
+  if (!pill) return;
+  pill.classList.remove('active', 'blocked');
+  if (audio.safeMonitorBlockedReason) {
+    pill.classList.add('blocked');
+    pill.textContent = 'Muted: Feedback Guard';
+    pill.title = audio.safeMonitorBlockedReason;
+  } else if (state.masterBypass) {
+    pill.textContent = 'Direct / Bypass';
+    pill.title = 'Master A/B Dry bypass is engaged';
+  } else if (audio.hasActiveDsp()) {
+    pill.classList.add('active');
+    const srKhz = Math.round((audio.ctx?.sampleRate || 48000) / 1000);
+    pill.textContent = `Inline DSP Active · ${srKhz}kHz`;
+    pill.title = `Soundfield: ${state.soundfield} · Tap: ${state.analyserTapPos}`;
+  } else {
+    pill.textContent = 'Direct / Bypass';
+    pill.title = 'Linear unity path (enable EQ, Soundfield, DBFB, or DSEE to activate DSP)';
+  }
+}
+
 async function refreshDspBridgeUI() {
   const sel = $('dspPhysicalOutputSelect');
+  const srcOutSel = $('sourceOutputSelect');
+  const tapSel = $('selAnalyserTap');
   const btn = $('btnToggleDspBridge');
   const installBtn = $('btnInstallDspDriver');
   const txt = $('dspBridgeStatusText');
-  if (!sel || !btn || !txt) return;
+  updateInlineDspStatusPill();
+  if (tapSel) tapSel.value = state.analyserTapPos || 'post';
 
   const outputs = await audio.listAudioOutputs();
-  const virtualRe = /(sonora dsp|sonora virtual|cable input|vb-audio|voicemeeter)/i;
-  const physical = outputs.filter((d) => d.deviceId !== 'default' && d.deviceId !== 'communications' && !virtualRe.test(d.label));
+  const physical = outputs.filter((d) =>
+    d.deviceId !== 'default'
+    && d.deviceId !== 'communications'
+    && !isVirtualCableOutputDevice(d.label)
+  );
+  if (srcOutSel) {
+    const prevSrc = srcOutSel.value || state.outputSinkId || '';
+    srcOutSel.innerHTML = '<option value="">System Default Speaker</option>';
+    physical.forEach((d) => {
+      const opt = document.createElement('option');
+      opt.value = d.deviceId;
+      opt.textContent = d.label;
+      srcOutSel.appendChild(opt);
+    });
+    if (prevSrc && physical.some((d) => d.deviceId === prevSrc)) srcOutSel.value = prevSrc;
+  }
+  if (!sel || !btn || !txt) return;
+
   const prevVal = sel.value || state.dspPhysicalSinkId || '';
   sel.innerHTML = '<option value="">Auto Physical Speakers / Headphones</option>';
   physical.forEach((d) => {
@@ -2435,7 +2514,7 @@ function syncGalleryModeVisibility() {
 function setDirectoryMode(modeId, { openGalleryNow = false, silent = false } = {}) {
   const next = normalizeDirectoryMode(modeId);
   state.directoryMode = next;
-  store.set('sonora.directoryMode', next);
+  store.set(SONORA_STORAGE_KEYS.DIRECTORY_MODE, next);
   syncDirectoryModeSelectors();
   syncGalleryModeVisibility();
 
@@ -2663,10 +2742,6 @@ function renderAtlasSidebar() {
   if (!treeEl.children.length) {
     treeEl.innerHTML = '<div class="atlas-sidebar-empty">No matching suites</div>';
   }
-}
-
-function buildCategoryStrip() {
-  renderAtlasSidebar();
 }
 
 function handlePresetPick(picked, evt, opts = {}) {
@@ -2956,7 +3031,7 @@ function toggleFavorite(id) {
   const i = state.favorites.indexOf(id);
   if (i >= 0) state.favorites.splice(i, 1);
   else state.favorites.push(id);
-  store.set('sonora.favorites', state.favorites);
+  store.set(SONORA_STORAGE_KEYS.FAVORITES, state.favorites);
   if (id === state.presetId) syncFavButton();
 }
 
@@ -3090,7 +3165,7 @@ function buildVisualTab() {
     if (chkUncap) {
       chkUncap.onchange = async (e) => {
         state.uncappedFps = !!e.target.checked;
-        store.set('sonora.uncappedFps', state.uncappedFps);
+        store.set(SONORA_STORAGE_KEYS.UNCAPPED_FPS, state.uncappedFps);
         await window.desktop.setUncappedFps?.(state.uncappedFps, false);
         toast(state.uncappedFps
           ? 'Uncapped 240+ GPU flag saved — relaunch Sonora to bypass VSync'
@@ -3124,7 +3199,7 @@ function buildVisualTab() {
       <input class="studio-range" type="range" id="stageExpSlider" min="0.50" max="1.65" step="0.05" value="${state.stageExp}">
     </div>
     <div class="slider-row" style="margin-top:6px">
-      <div class="slider-head"><span>Optical Highlight Bloom</span><span class="val" id="stageBloomVal">${Math.round(state.stageBloom * 100)}%</span></div>
+      <div class="slider-head"><span>Optical Highlight Bloom <small class="ctx-badge">Cinema 3D · WebGL2</small></span><span class="val" id="stageBloomVal">${Math.round(state.stageBloom * 100)}%</span></div>
       <input class="studio-range" type="range" id="stageBloomSlider" min="0" max="1.60" step="0.05" value="${state.stageBloom}">
     </div>
     <div class="ctrl-row" style="margin-top:6px">
@@ -3166,16 +3241,12 @@ function buildVisualTab() {
   proqSec.id = 'proqVisualControls';
   proqSec.className = 'section hidden';
   proqSec.innerHTML = `
-    <div class="section-title">Pro-Q Mastering Curve, Dynamic Soothe &amp; Limiter</div>
+    <div class="section-title">Pro-Q Display Overlays &amp; Target Curve</div>
     <div class="pill-grid" id="refTargetPills">
       <button class="mini-pill" data-ref="off">Off</button>
       <button class="mini-pill" data-ref="pink">-3 dB/oct Pink</button>
       <button class="mini-pill" data-ref="harman">Harman Curve</button>
       <button class="mini-pill" data-ref="flat">Studio Flat</button>
-    </div>
-    <div class="slider-row" style="margin-top:8px">
-      <div class="slider-head"><span>Dynamic De-Harsh (Soothe)</span><span class="val" id="sootheVal">${Math.round(state.sootheDepth * 100)}%</span></div>
-      <input class="studio-range" type="range" id="sootheSlider" min="0" max="1" step="0.01" value="${state.sootheDepth}">
     </div>
     <div class="ctrl-row" style="margin-top:6px">
       <div><label>Mid / Side Dual Spectrum (M/S)</label><div class="choice-sub">Overlay Cyan Mid &amp; Rose Side channels (SPAN mode)</div></div>
@@ -3193,35 +3264,17 @@ function buildVisualTab() {
       <div><label>Top-3 Peak Resonance Callouts</label><div class="choice-sub">Auto-label dominant spectral peaks (Hz + Note)</div></div>
       <label class="switch"><input type="checkbox" id="chkPeakCallouts" ${state.peakCallouts ? 'checked' : ''}><span></span></label>
     </div>
-    <div class="ctrl-row">
-      <div><label>Adaptive Console Q</label><div class="choice-sub">Proportional Q tightens as boost/cut deepens</div></div>
-      <label class="switch"><input type="checkbox" id="chkEqAdaptiveQ" ${state.eqAdaptiveQ ? 'checked' : ''}><span></span></label>
-    </div>
-    <div class="ctrl-row">
-      <div><label>EQ Auto-Gain Match</label><div class="choice-sub">Maintain matched loudness while sculpting</div></div>
-      <label class="switch"><input type="checkbox" id="chkEqAutoGain" ${state.eqAutoGain ? 'checked' : ''}><span></span></label>
-    </div>
-    <div class="ctrl-row">
-      <div><label>Surf Pitch (Band 3 Tracks Note)</label><div class="choice-sub">Mid EQ band dynamically follows live melody pitch</div></div>
-      <label class="switch"><input type="checkbox" id="chkSurfPitch" ${state.surfPitch ? 'checked' : ''}><span></span></label>
-    </div>
-    <div class="choice-sub" style="margin-top:8px">Drag 5 EQ nodes · <strong>Right-Click</strong> node to Solo Audition · <strong>Shift+Drag</strong> for Spectrum Grab · Drag red <strong>LIMITER</strong> line to clamp output.</div>
+    <div class="choice-sub" style="margin-top:8px">Drag 5 EQ nodes · <strong>Right-Click</strong> node to Solo Audition · <strong>Shift+Drag</strong> for Spectrum Grab · Drag red <strong>LIMITER</strong> line to clamp output. Global Soothe / Smart EQ controls live in <strong>Audio &amp; MIDI</strong>.</div>
   `;
   host.appendChild(proqSec);
   proqSec.querySelectorAll('#refTargetPills button').forEach((b) => {
     b.classList.toggle('active', b.dataset.ref === state.refTarget);
     b.onclick = () => setRefTarget(b.dataset.ref);
   });
-  const sootheSl = proqSec.querySelector('#sootheSlider');
-  paintRange(sootheSl);
-  sootheSl.oninput = () => setSootheDepth(Number(sootheSl.value), { silent: true });
   proqSec.querySelector('#chkProqMs').onchange = (e) => setProqMsOverlay(e.target.checked);
   proqSec.querySelector('#chkProqNorm').onchange = (e) => setProqNormalize(e.target.checked);
   proqSec.querySelector('#chkFreqZones').onchange = (e) => setShowFreqZones(e.target.checked);
   proqSec.querySelector('#chkPeakCallouts').onchange = (e) => setPeakCallouts(e.target.checked);
-  proqSec.querySelector('#chkEqAdaptiveQ').onchange = (e) => setEqAdaptiveQ(e.target.checked);
-  proqSec.querySelector('#chkEqAutoGain').onchange = (e) => setEqAutoGain(e.target.checked);
-  proqSec.querySelector('#chkSurfPitch').onchange = (e) => setSurfPitch(e.target.checked);
 
   const deckSec = document.createElement('div');
   deckSec.id = 'deckVisualControls';
@@ -3306,7 +3359,7 @@ function setVisualOpt(key, val) {
   analyzer[key] = (key === 'maxFPS' && Number(val) >= 240) ? 0 : val;
   if (!state.overrides[state.presetId]) state.overrides[state.presetId] = {};
   state.overrides[state.presetId][key] = val;
-  store.set('sonora.overrides', state.overrides);
+  store.set(SONORA_STORAGE_KEYS.OVERRIDES, state.overrides);
   refreshActivePresetFlags(activePreset);
   wakeAmEngine(6);
   updateChipDirty();
@@ -3327,6 +3380,7 @@ function syncVisualControls() {
   $('deckVisualControls')?.classList.toggle('hidden', !isDeck);
   $('proqVisualControls')?.classList.toggle('hidden', !isProQ);
   $('amControlsWrap')?.classList.toggle('hidden', isCustom);
+  $('btnSaveCustom')?.classList.toggle('hidden', isCustom);
 
   if (isCustom) {
     const titleEl = $('customNoteTitle');
@@ -3424,7 +3478,7 @@ function buildAudioTab() {
     </div>
 
     <div class="section">
-      <div class="section-title">Acoustic Space Convolver (C)</div>
+      <div class="section-title">Acoustic Space Convolver (Shift+C)</div>
       <div class="pill-grid" id="soundfieldPills">
         ${SOUNDFIELD_MODES.map((m) => `<button class="mini-pill ${m.id === state.soundfield ? 'active' : ''}" data-sf="${m.id}">${m.name}</button>`).join('')}
       </div>
@@ -3448,6 +3502,26 @@ function buildAudioTab() {
       </div>
       <div class="eq-bank" id="eqBank"></div>
       <div class="pill-grid" id="eqPresetPills"></div>
+    </div>
+
+    <div class="section">
+      <div class="section-title">Dynamic De-Harsh &amp; Smart EQ</div>
+      <div class="slider-row">
+        <div class="slider-head"><span>Dynamic De-Harsh (Soothe)</span><span class="val" id="sootheVal">${Math.round(state.sootheDepth * 100)}%</span></div>
+        <input class="studio-range" type="range" id="sootheSlider" min="0" max="1" step="0.01" value="${state.sootheDepth}">
+      </div>
+      <div class="ctrl-row" style="margin-top:6px">
+        <div><label>Adaptive Console Q</label><div class="choice-sub">Proportional Q tightens as boost/cut deepens</div></div>
+        <label class="switch"><input type="checkbox" id="chkEqAdaptiveQ" ${state.eqAdaptiveQ ? 'checked' : ''}><span></span></label>
+      </div>
+      <div class="ctrl-row">
+        <div><label>EQ Auto-Gain Match</label><div class="choice-sub">Maintain matched loudness while sculpting</div></div>
+        <label class="switch"><input type="checkbox" id="chkEqAutoGain" ${state.eqAutoGain ? 'checked' : ''}><span></span></label>
+      </div>
+      <div class="ctrl-row">
+        <div><label>Surf Pitch (Band 3 Tracks Note)</label><div class="choice-sub">Mid EQ band dynamically follows live melody pitch</div></div>
+        <label class="switch"><input type="checkbox" id="chkSurfPitch" ${state.surfPitch ? 'checked' : ''}><span></span></label>
+      </div>
     </div>
 
     <div class="section">
@@ -3508,6 +3582,18 @@ function buildAudioTab() {
   paintRange(sfRoom);
   sfRoom.oninput = () => setRoomSize(Number(sfRoom.value), { silent: true });
 
+  const sootheAudioSl = $('sootheSlider');
+  if (sootheAudioSl) {
+    paintRange(sootheAudioSl);
+    sootheAudioSl.oninput = () => setSootheDepth(Number(sootheAudioSl.value), { silent: true });
+  }
+  const adqChk = $('chkEqAdaptiveQ');
+  if (adqChk) adqChk.onchange = (e) => setEqAdaptiveQ(e.target.checked);
+  const agChk = $('chkEqAutoGain');
+  if (agChk) agChk.onchange = (e) => setEqAutoGain(e.target.checked);
+  const spChk = $('chkSurfPitch');
+  if (spChk) spChk.onchange = (e) => setSurfPitch(e.target.checked);
+
   $('chkDrawerMakeup').onchange = (e) => setLimiterAutoMakeup(e.target.checked);
 
   $('btnToggleMidi').onclick = async () => {
@@ -3561,7 +3647,7 @@ function buildAudioTab() {
   bypass.checked = state.eqBypass;
   bypass.onchange = () => {
     state.eqBypass = bypass.checked;
-    store.set('sonora.eqBypass', state.eqBypass);
+    store.set(SONORA_STORAGE_KEYS.EQ_BYPASS, state.eqBypass);
     audio.setEqBypass(state.eqBypass);
     toast(state.eqBypass ? 'EQ bypassed' : 'EQ active');
   };
@@ -3571,7 +3657,7 @@ function buildAudioTab() {
   $('volVal').textContent = `${Math.round(state.volume * 100)}%`;
   vol.oninput = () => {
     state.volume = Number(vol.value);
-    store.set('sonora.volume', state.volume);
+    store.set(SONORA_STORAGE_KEYS.VOLUME, state.volume);
     audio.setVolume(state.volume);
     $('volVal').textContent = `${Math.round(state.volume * 100)}%`;
     paintRange(vol);
@@ -3586,7 +3672,7 @@ function buildAudioTab() {
         const ok = await audio.setOutputDevice(id);
         if (ok) {
           state.outputSinkId = id;
-          store.set('sonora.outputSinkId', id);
+          store.set(SONORA_STORAGE_KEYS.OUTPUT_SINK_ID, id);
           toast(id ? 'Routed audio output to selected device' : 'Audio output: System Default');
         } else {
           toast('Could not switch audio output device');
@@ -3638,7 +3724,7 @@ function renderMidiSection() {
   resetBtn.textContent = 'Reset Default MIDI CC Map';
   resetBtn.onclick = () => {
     midi.resetDefaults();
-    store.set('sonora.midiMap', midi.exportBindings());
+    store.set(SONORA_STORAGE_KEYS.MIDI_MAP, midi.exportBindings());
     toast('MIDI CC map reset to defaults');
   };
   wrap.appendChild(resetBtn);
@@ -3702,7 +3788,7 @@ function buildWindowTab() {
       <div class="section-title">Studio Tools &amp; Capture</div>
       <div class="pill-grid">
         <button class="ghost-btn sm" id="btnDrawerFreeze"><span class="ico" data-icon="freeze"></span><span>Freeze Ref (X)</span></button>
-        <button class="ghost-btn sm" id="btnDrawerRec"><span class="ico" data-icon="record"></span><span>Record WebM (V)</span></button>
+        <button class="ghost-btn sm" id="btnDrawerRec"><span class="ico" data-icon="record"></span><span>Record WebM (Shift+V)</span></button>
         <button class="ghost-btn sm" id="btnDrawerShot"><span class="ico" data-icon="camera"></span><span>PNG Snapshot (S)</span></button>
         <button class="ghost-btn sm" id="btnDrawerDrift"><span class="ico" data-icon="drift"></span><span>Auto-Drift (D)</span></button>
         <button class="ghost-btn sm" id="btnDrawerDynamics"><span class="ico" data-icon="sliders"></span><span>Dynamics Tuner</span></button>
@@ -3731,7 +3817,7 @@ function buildWindowTab() {
         <label class="switch"><input type="checkbox" id="chkAmbientOrbs"><span></span></label>
       </div>
       <div class="ctrl-row">
-        <label>Hover Frequency Crosshair</label>
+        <label>Hover Frequency Crosshair <small class="ctx-badge">2D Spectrum &amp; RTA</small></label>
         <label class="switch"><input type="checkbox" id="chkLoupe" ${state.loupeEnabled ? 'checked' : ''}><span></span></label>
       </div>
       <div class="ctrl-row">
@@ -3804,7 +3890,7 @@ function buildWindowTab() {
   };
   $('chkLoupe').onchange = (e) => {
     state.loupeEnabled = e.target.checked;
-    store.set('sonora.loupe', state.loupeEnabled);
+    store.set(SONORA_STORAGE_KEYS.LOUPE, state.loupeEnabled);
     if (!state.loupeEnabled) DOM.loupe.classList.add('hidden');
   };
   $('chkPerfHud').onchange = (e) => setPerfHud(e.target.checked);
@@ -3815,7 +3901,7 @@ function buildWindowTab() {
   driftSel.value = String(state.driftSeconds);
   driftSel.onchange = () => {
     state.driftSeconds = Number(driftSel.value);
-    store.set('sonora.driftSec', state.driftSeconds);
+    store.set(SONORA_STORAGE_KEYS.DRIFT_SEC, state.driftSeconds);
     if (state.driftOn) setDrift(true);
   };
 
@@ -3833,7 +3919,7 @@ function buildWindowTab() {
     };
     $('chkAwake').onchange = (e) => {
       state.keepAwake = e.target.checked;
-      store.set('sonora.keepAwake', state.keepAwake);
+      store.set(SONORA_STORAGE_KEYS.KEEP_AWAKE, state.keepAwake);
       window.desktop.keepAwake(state.keepAwake);
     };
     $('chkLogin').onchange = async (e) => {
@@ -3855,7 +3941,7 @@ function buildWindowTab() {
 /* ---------------- Performance & VRAM Telemetry HUD ---------------- */
 function setPerfHud(on, { silent = false } = {}) {
   state.perfHudOn = !!on;
-  store.set('sonora.perfHud', state.perfHudOn);
+  store.set(SONORA_STORAGE_KEYS.PERF_HUD, state.perfHudOn);
   DOM.perfHud.classList.toggle('hidden', !state.perfHudOn);
   const chk = $('chkPerfHud');
   if (chk) chk.checked = state.perfHudOn;
@@ -3953,7 +4039,7 @@ function toggleTuningConsole(force) {
 
 function setTapeDrive(val, { silent = true } = {}) {
   state.tapeDrive = audio.setTapeDrive(val);
-  store.set('sonora.tapeDrive', state.tapeDrive);
+  store.set(SONORA_STORAGE_KEYS.TAPE_DRIVE, state.tapeDrive);
   const sl = $('tcTapeDrive');
   if (sl) { sl.value = state.tapeDrive; paintRange(sl); }
   setText($('tcTapeVal'), `${Math.round(state.tapeDrive * 100)}%`);
@@ -3962,7 +4048,7 @@ function setTapeDrive(val, { silent = true } = {}) {
 
 function setDelayMix(val, { silent = true } = {}) {
   state.delayMix = audio.setDelayMix(val);
-  store.set('sonora.delayMix', state.delayMix);
+  store.set(SONORA_STORAGE_KEYS.DELAY_MIX, state.delayMix);
   const sl = $('tcDelayMix');
   if (sl) { sl.value = state.delayMix; paintRange(sl); }
   setText($('tcDelayMixVal'), `${Math.round(state.delayMix * 100)}%`);
@@ -3971,7 +4057,7 @@ function setDelayMix(val, { silent = true } = {}) {
 
 function setDelayTime(val, { silent = true } = {}) {
   state.delayTime = audio.setDelayTime(val);
-  store.set('sonora.delayTime', state.delayTime);
+  store.set(SONORA_STORAGE_KEYS.DELAY_TIME, state.delayTime);
   const sl = $('tcDelayTime');
   if (sl) { sl.value = state.delayTime; paintRange(sl); }
   setText($('tcDelayTimeVal'), `${Math.round(state.delayTime * 1000)}ms`);
@@ -3980,7 +4066,7 @@ function setDelayTime(val, { silent = true } = {}) {
 
 function setStereoWidth(val, { silent = true } = {}) {
   state.stereoWidth = audio.setStereoWidth(val);
-  store.set('sonora.stereoWidth', state.stereoWidth);
+  store.set(SONORA_STORAGE_KEYS.STEREO_WIDTH, state.stereoWidth);
   const sl = $('tcStereoWidth');
   if (sl) { sl.value = state.stereoWidth; paintRange(sl); }
   setText($('tcWidthVal'), `${Math.round(state.stereoWidth * 100)}%`);
@@ -3989,7 +4075,7 @@ function setStereoWidth(val, { silent = true } = {}) {
 
 function setLimiterCeiling(db, { silent = true } = {}) {
   state.limiterCeiling = audio.setLimiterCeiling(db);
-  store.set('sonora.limiterCeiling', state.limiterCeiling);
+  store.set(SONORA_STORAGE_KEYS.LIMITER_CEILING, state.limiterCeiling);
   const sl = $('tcCeiling');
   if (sl) { sl.value = state.limiterCeiling; paintRange(sl); }
   setText($('tcCeilingVal'), `${state.limiterCeiling.toFixed(1)}dB`);
@@ -4037,7 +4123,7 @@ async function saveChainSnapshot() {
     makeup: state.limiterMakeup,
   };
   state.chainSnapshots.push(snap);
-  store.set('sonora.chainSnapshots', state.chainSnapshots);
+  store.set(SONORA_STORAGE_KEYS.CHAIN_SNAPSHOTS, state.chainSnapshots);
   syncTuningConsoleUI();
   toast(`Saved Chain "${snap.name}"`);
 }
@@ -4063,7 +4149,7 @@ function syncTuningConsoleUI() {
       b.onclick = (e) => {
         if (e.shiftKey && idx >= 4) {
           const removed = state.chainSnapshots.splice(idx, 1)[0];
-          store.set('sonora.chainSnapshots', state.chainSnapshots);
+          store.set(SONORA_STORAGE_KEYS.CHAIN_SNAPSHOTS, state.chainSnapshots);
           syncTuningConsoleUI();
           if (removed) toast(`Deleted Chain "${removed.name}"`);
           return;
@@ -4265,9 +4351,7 @@ function getCommandEntries() {
   const list = [
     { label: 'Capture System / Desktop Audio', kind: 'Audio Input', run: () => triggerQuickSystemCapture() },
     { label: 'Open Audio Input & Capture Hub (Choose App, Tab, Loopback, Mic)', kind: 'Audio Input', run: () => openSourceModal() },
-    { label: 'Browse Acoustic Phenomena & Real-Time Physics Visualizers', kind: 'Acoustic Phenomena', run: () => openGallery('Acoustic Phenomena') },
     { label: 'Browse Car Audio Receivers, OEL Video Decks & EQs', kind: 'Car Audio & EQs', run: () => openGallery('Car Audio & EQs') },
-    { label: 'Browse Frutiger Aero Skins, Players & 3D Utopia', kind: 'Frutiger Aero', run: () => openGallery('Frutiger Aero') },
     { label: 'Theme: Obsidian Dark Studio', kind: 'Appearance', run: () => setTheme('dark') },
     { label: 'Theme: Porcelain Light Studio', kind: 'Appearance', run: () => setTheme('light') },
     { label: 'Theme: Aero Night Glass (Dark Frutiger Aero)', kind: 'Appearance', run: () => setTheme('aero-dark') },
@@ -4319,7 +4403,7 @@ function getCommandEntries() {
     });
   });
   list.push(
-    { label: 'Toggle Parametric EQ & Mastering Rack (E)', kind: 'DSP', run: () => toggleTuningConsole() },
+    { label: 'Toggle Parametric EQ & Mastering Rack (Shift+E)', kind: 'DSP', run: () => toggleTuningConsole() },
     { label: 'Master A/B Compare: Dry vs Processed (A)', kind: 'Mastering', run: () => setMasterBypass(!state.masterBypass) },
     { label: 'Reset EBU R128 Loudness, LRA & 4× True Peak', kind: 'Metering', run: () => { audio.resetPeakHold(); audio.resetLoudness(); toast('Reset EBU R128 Loudness & 4× True Peak'); } },
     { label: 'Open Live GLSL Fragment Shader Studio', kind: '3D Studio', run: () => { openGallery('3D Worlds'); $('shaderStudioWrap')?.classList.remove('hidden'); } },
@@ -4340,10 +4424,10 @@ function applyEqPresetByKey(key) {
   state.eqGains = [...preset.gains];
   state.eqFreqs = EQ_BANDS.map((b) => b.freq);
   state.eqQs = EQ_BANDS.map((b) => b.q);
-  store.set('sonora.eqPreset', key);
-  store.set('sonora.eqGains', state.eqGains);
-  store.set('sonora.eqFreqs', state.eqFreqs);
-  store.set('sonora.eqQs', state.eqQs);
+  store.set(SONORA_STORAGE_KEYS.EQ_PRESET, key);
+  store.set(SONORA_STORAGE_KEYS.EQ_GAINS, state.eqGains);
+  store.set(SONORA_STORAGE_KEYS.EQ_FREQS, state.eqFreqs);
+  store.set(SONORA_STORAGE_KEYS.EQ_QS, state.eqQs);
   state.eqGains.forEach((db, i) => {
     audio.setEqGain(i, db);
     audio.setEqFreq(i, state.eqFreqs[i]);
@@ -4424,7 +4508,7 @@ async function saveCustomPreset() {
     options: optionsFor(cur),
   };
   state.userPresets.push(custom);
-  store.set('sonora.userPresets', state.userPresets);
+  store.set(SONORA_STORAGE_KEYS.USER_PRESETS, state.userPresets);
   renderGalleryGrid();
   applyPreset(custom.id, { silent: true });
   toast(`Saved "${custom.name}"`);
@@ -4457,15 +4541,15 @@ function importPresetsJson(file) {
       const data = JSON.parse(String(reader.result));
       if (Array.isArray(data.userPresets)) {
         state.userPresets = [...state.userPresets, ...data.userPresets];
-        store.set('sonora.userPresets', state.userPresets);
+        store.set(SONORA_STORAGE_KEYS.USER_PRESETS, state.userPresets);
       }
       if (data.overrides && typeof data.overrides === 'object') {
         state.overrides = { ...state.overrides, ...data.overrides };
-        store.set('sonora.overrides', state.overrides);
+        store.set(SONORA_STORAGE_KEYS.OVERRIDES, state.overrides);
       }
       if (Array.isArray(data.favorites)) {
         state.favorites = Array.from(new Set([...state.favorites, ...data.favorites.map(normalizePresetId)]));
-        store.set('sonora.favorites', state.favorites);
+        store.set(SONORA_STORAGE_KEYS.FAVORITES, state.favorites);
       }
       if (Array.isArray(data.chainSnapshots) && data.chainSnapshots.length) {
         const existingIds = new Set(state.chainSnapshots.map((s) => s.id));
@@ -4474,12 +4558,12 @@ function importPresetsJson(file) {
             state.chainSnapshots.push(s);
           }
         }
-        store.set('sonora.chainSnapshots', state.chainSnapshots);
+        store.set(SONORA_STORAGE_KEYS.CHAIN_SNAPSHOTS, state.chainSnapshots);
         syncTuningConsoleUI();
       }
       if (typeof data.customGlsl === 'string' && data.customGlsl.trim()) {
         state.customGlsl = data.customGlsl;
-        store.set('sonora.customGlsl', state.customGlsl);
+        store.set(SONORA_STORAGE_KEYS.CUSTOM_GLSL, state.customGlsl);
         const ed = $('glslEditor');
         if (ed) ed.value = state.customGlsl;
       }
@@ -4571,7 +4655,6 @@ function toggleVideoRecord() {
       audio.setRecordTap(false);
       clearInterval(recInterval);
       $('recBadge')?.classList.add('hidden');
-      $('btnRecord')?.classList.remove('recording');
       const blob = new Blob(recChunks, { type: mime });
       const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
       const fname = `Sonora-${state.presetId}-${stamp}.webm`;
@@ -4593,7 +4676,6 @@ function toggleVideoRecord() {
     mediaRecorder.start(250);
     recStart = Date.now();
     $('recBadge')?.classList.remove('hidden');
-    $('btnRecord')?.classList.add('recording');
     setText($('recTimer'), '0:00');
     recInterval = setInterval(() => {
       const sec = Math.floor((Date.now() - recStart) / 1000);
@@ -4842,12 +4924,6 @@ function syncABLoopButton() {
 
 /* ---------------- Sync Source & Transport UI ---------------- */
 function syncSourceUI() {
-  document.querySelectorAll('#segSource button').forEach((b) => {
-    const s = b.dataset.src;
-    const isAct = (s === 'hub' && audio.kind === 'mic') || (s !== 'hub' && audio.kind === s);
-    b.classList.toggle('active', isAct);
-  });
-
   const live = !!audio.kind && audio.isPlaying();
   if (live && !sourceConnectedMs) {
     sourceConnectedMs = performance.now();
@@ -4863,12 +4939,7 @@ function syncSourceUI() {
   const label = audio.subLabel || 'Select Audio Input…';
   setText($('sourceStatusText'), label);
   setText($('mbSourceLabel'), audio.subLabel || 'Audio Input…');
-
-  const sysBtn = $('btnQuickSystem');
-  if (sysBtn) {
-    sysBtn.classList.toggle('capturing', audio.kind === 'system');
-    setText($('quickSystemLabel'), audio.kind === 'system' ? 'Capturing System' : 'System Audio');
-  }
+  updateInlineDspStatusPill?.();
 
   const isFile = audio.kind === 'file';
   $('transport')?.classList.remove('hidden');
@@ -4908,40 +4979,19 @@ function fmtTime(sec) {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
-/* ---------------- Keyboard Shortcuts ---------------- */
-const SHORTCUTS = [
-  ['Q', 'Open Audio Input & Capture Hub'],
-  ['Ctrl + K', 'Instant Command Palette'],
-  ['G / V', 'Browse Visuals, Hardware Decks & 3D Worlds'],
-  ['W', 'Jump to 3D Worlds & GLSL Studio'],
-  ['U', 'Cycle Workspace (Studio / Console / Meters / Minimal)'],
-  ['E', 'Cycle Unified EQ Line Mode'],
-  ['Shift + E', 'Toggle Parametric EQ & Mastering Rack'],
-  ['A', 'Master A/B Dry vs Processed Compare'],
-  ['C', 'Toggle Stage Color Tint Tray'],
-  ['Shift + C', 'Cycle Acoustic Space Convolver'],
-  ['H', 'Show / hide Hardware Deck Faceplate controls'],
-  ['1 – 9', 'Select presets 1–9'],
-  ['[ / ] or ← / →', 'Previous / next visual'],
-  ['I', 'Toggle Studio Settings & MIDI Drawer'],
-  ['B', 'Toggle 58 Hz Sub-Bass Contour'],
-  ['X', 'Freeze / unfreeze spectrum reference'],
-  ['Alt + Click', 'Pin frequency/dB reference crosshair'],
-  ['P', 'Toggle Live FPS & GPU HUD'],
-  ['Shift + G', 'Toggle Live Telemetry Micro-Pill'],
-  ['L', 'Cycle Theme (Dark / Light / Aero / Vista / Win 8 / Metro / Amber / Pip-Boy)'],
-  ['R / D', 'Randomize visual / Auto-Drift slideshow'],
-  ['Space', 'Play / pause Audio File or Test Signal'],
-  ['S / Shift + V', 'Save PNG snapshot / Record 60fps WebM'],
-  ['F', 'Toggle Fullscreen'],
-];
-
+/* ---------------- Keyboard Shortcuts (Driven by KEYBOARD_SHORTCUT_REGISTRY) ---------------- */
 function buildShortcutsSheet() {
   const grid = $('keysGrid');
   if (!grid) return;
-  grid.innerHTML = SHORTCUTS.map(([k, desc]) =>
-    `<div class="key-row"><span>${desc}</span><kbd>${k}</kbd></div>`
-  ).join('');
+  const groupsHtml = SHORTCUT_CATEGORIES.map((category) => {
+    const entries = KEYBOARD_SHORTCUT_REGISTRY.filter((item) => item.category === category);
+    if (!entries.length) return '';
+    const rows = entries.map((item) =>
+      `<div class="key-row" title="${escHtml(item.desc)}"><span>${escHtml(item.label)}</span><kbd>${escHtml(item.combo)}</kbd></div>`,
+    ).join('');
+    return `<div class="key-group"><div class="key-group-title">${escHtml(category)}</div>${rows}</div>`;
+  }).join('');
+  grid.innerHTML = groupsHtml;
 }
 
 function compileAndRunCustomGlsl(launch = true) {
@@ -4956,7 +5006,7 @@ function compileAndRunCustomGlsl(launch = true) {
   const res = webglEngine.setCustomShader(src);
   if (res.ok) {
     state.customGlsl = src;
-    store.set('sonora.customGlsl', src);
+    store.set(SONORA_STORAGE_KEYS.CUSTOM_GLSL, src);
   }
   if (statusEl) {
     if (res.ok) {
@@ -5109,7 +5159,9 @@ window.addEventListener('keydown', (e) => {
     case 'p': case 'P': setPerfHud(!state.perfHudOn); break;
     case 'l': case 'L': cycleTheme(); break;
     case 'r': case 'R': shufflePreset(); break;
-    case 'd': case 'D': setDrift(!state.driftOn); break;
+    case 'd': case 'D':
+      if (!e.shiftKey) setDrift(!state.driftOn);
+      break;
     case ' ': e.preventDefault(); if (!audio.togglePlayPause()) { audio.startSynth('nocturne'); dismissEmptyCue(); } break;
     case 's': case 'S': takeSnapshot(); break;
     case 'v': case 'V':
@@ -5150,7 +5202,6 @@ let seekDragging = false;
 
 function wireUI() {
   paintIcons();
-  buildCategoryStrip();
   buildVisualTab();
   buildAudioTab();
   buildWindowTab();
@@ -5188,14 +5239,14 @@ function wireUI() {
       if (activePreset.engine === 'am') {
         if (!state.overrides[state.presetId]) state.overrides[state.presetId] = {};
         state.overrides[state.presetId].gradient = gradName;
-        store.set('sonora.overrides', state.overrides);
+        store.set(SONORA_STORAGE_KEYS.OVERRIDES, state.overrides);
         analyzer.gradient = gradName;
       } else if (isCanvasColorable()) {
         const hex = customHex || SWATCH_HEX[gradName] || '#38bdf8';
         if (!state.overrides[state.presetId]) state.overrides[state.presetId] = {};
         state.overrides[state.presetId].canvasColor = hex;
         state.overrides[state.presetId].canvasGrad = gradName;
-        store.set('sonora.overrides', state.overrides);
+        store.set(SONORA_STORAGE_KEYS.OVERRIDES, state.overrides);
         canvasEngine.setAccentColor(hex);
       } else {
         return;
@@ -5250,7 +5301,7 @@ function wireUI() {
           delete ov.canvasGrad;
           if (Object.keys(ov).length === 0) delete state.overrides[pid];
         }
-        store.set('sonora.overrides', state.overrides);
+        store.set(SONORA_STORAGE_KEYS.OVERRIDES, state.overrides);
         if (isCanvasColorable()) {
           canvasEngine.setAccentColor(null);
           specColorPill.querySelectorAll('.spec-swatch').forEach((b) => b.classList.remove('active'));
@@ -5271,19 +5322,12 @@ function wireUI() {
   // Top Studio Bar
   $('btnBrand').onclick = () => openGallery();
   $('sourceStatusPill').onclick = () => openSourceModal();
-  if ($('btnQuickSystem')) $('btnQuickSystem').onclick = () => triggerQuickSystemCapture();
   $('btnOpenVisuals').onclick = () => openGallery();
   $('btnStudioConsole').onclick = () => toggleTuningConsole();
-  if ($('btnFreeze')) $('btnFreeze').onclick = toggleFreeze;
-  if ($('btnRecord')) $('btnRecord').onclick = toggleVideoRecord;
   $('btnStopRec').onclick = toggleVideoRecord;
+  if ($('btnHelp')) $('btnHelp').onclick = () => ($('help').classList.contains('open') ? closeHelp() : openHelp());
   $('btnInspector').onclick = () => ($('drawer').classList.contains('open') ? closeDrawer() : openDrawer());
   $('btnFull').onclick = toggleFullscreen;
-
-  // Optional 4-Workspace Switcher (when present in chrome)
-  $('uiSwitcher')?.querySelectorAll('button').forEach((b) => {
-    b.onclick = () => setUIShell(b.dataset.ui);
-  });
 
   // Dedicated Audio Input & Capture Hub Modal
   $('btnCloseSourceModal').onclick = closeSourceModal;
@@ -5301,7 +5345,7 @@ function wireUI() {
     chkLiveTab.checked = !!state.liveProcessTab;
     chkLiveTab.onchange = (e) => {
       state.liveProcessTab = audio.setLiveProcessTab(e.target.checked);
-      store.set('sonora.liveProcessTab', state.liveProcessTab);
+      store.set(SONORA_STORAGE_KEYS.LIVE_PROCESS_TAB, state.liveProcessTab);
       toast(state.liveProcessTab
         ? 'Live Tab DSP ON — Captured browser tabs mute original & route through Sonora EQ, Space & Limiter'
         : 'Live Tab DSP OFF — Measure-only mode on next tab capture');
@@ -5374,12 +5418,13 @@ function wireUI() {
   const btnBridge = $('btnToggleDspBridge');
   if (btnBridge) {
     btnBridge.onclick = async () => {
-      if (audio.dspBridgeActive) {
+      const status = await window.desktop?.getDspBridgeStatus?.().catch(() => null);
+      if (audio.dspBridgeActive || status?.bridgeActive) {
         await audio.stopDspBridge();
         refreshDspBridgeUI();
         return;
       }
-      const sinkId = $('dspPhysicalOutputSelect')?.value || '';
+      const sinkId = $('dspPhysicalOutputSelect')?.value || $('sourceOutputSelect')?.value || '';
       state.dspPhysicalSinkId = sinkId;
       if (!window.desktop?.startDspBridge) {
         toast('In browser mode, click "Browser Tab Audio" above with "Live DSP on Tab Audio" enabled to process Chrome audio in real time');
@@ -5393,6 +5438,30 @@ function wireUI() {
       }
       refreshDspBridgeUI();
     };
+  }
+
+  const srcOutSel = $('sourceOutputSelect');
+  if (srcOutSel) {
+    srcOutSel.onchange = async () => {
+      const id = srcOutSel.value;
+      const ok = await audio.setOutputDevice(id);
+      if (ok) {
+        state.outputSinkId = id;
+        state.dspPhysicalSinkId = id;
+        store.set(SONORA_STORAGE_KEYS.OUTPUT_SINK_ID, id);
+        toast(id ? 'Routed speaker output to selected device' : 'Speaker output: System Default');
+      } else if (audio.safeMonitorBlockedReason) {
+        srcOutSel.value = audio.outputSinkId || '';
+      } else {
+        toast('Could not switch speaker output device');
+      }
+      refreshDspBridgeUI();
+    };
+  }
+  const tapSel = $('selAnalyserTap');
+  if (tapSel) {
+    tapSel.value = state.analyserTapPos || 'post';
+    tapSel.onchange = () => setAnalyserTapPosition(tapSel.value);
   }
 
   $('btnUnlockDevices').onclick = () => refreshAudioInputDevices(true);
@@ -5432,7 +5501,7 @@ function wireUI() {
     }
     const order = ['S', 'I', 'M', 'LRA'];
     state.lufsMode = order[(order.indexOf(state.lufsMode) + 1) % order.length];
-    store.set('sonora.lufsMode', state.lufsMode);
+    store.set(SONORA_STORAGE_KEYS.LUFS_MODE, state.lufsMode);
     syncLufsModeLabel();
     const names = { S: 'Short-Term (3s)', I: 'Integrated (Gated)', M: 'Momentary (400ms)', LRA: 'Loudness Range (EBU Tech 3342)' };
     toast(`Loudness Meter: ${names[state.lufsMode]}`);
@@ -5682,6 +5751,10 @@ function wireUI() {
       e.stopPropagation();
       return;
     }
+    if (String(canvasEngine.mode || '').startsWith('hifi8-') && canvasEngine.hifi8?.handlePointerDown?.(px, py)) {
+      e.stopPropagation();
+      return;
+    }
     if (isHardwareDeckMode(canvasEngine.mode) && canvasEngine.sony.handlePointerDown(px, py)) {
       e.stopPropagation();
       return;
@@ -5831,6 +5904,11 @@ function wireUI() {
       setStyle(DOM.stageCanvas, 'cursor', c);
       return;
     }
+    if (String(canvasEngine.mode || '').startsWith('hifi8-')) {
+      const over = canvasEngine.hifi8?.handlePointerMove?.(px, py);
+      setStyle(DOM.stageCanvas, 'cursor', over || (canvasEngine.hifi8?.dragHitIdx ?? -1) >= 0 ? 'pointer' : '');
+      return;
+    }
     if (!isHardwareDeckMode(canvasEngine.mode) || !state.deckControls) {
       setStyle(DOM.stageCanvas, 'cursor', '');
       return;
@@ -5841,6 +5919,7 @@ function wireUI() {
   window.addEventListener('pointerup', () => {
     canvasEngine.sony.handlePointerUp();
     canvasEngine.car.handlePointerUp();
+    canvasEngine.hifi8?.handlePointerUp?.();
     canvasEngine.aero?.handlePointerUp();
     canvasEngine.win?.handlePointerUp();
     canvasEngine.alien?.handlePointerUp();
@@ -5848,32 +5927,6 @@ function wireUI() {
     canvasEngine.handleProQPointerUp();
     if (audio.eqSoloBand >= 0) audio.setEqSoloBand(-1);
   }, { passive: true });
-
-  // Optional Bottom Dock Source Buttons
-  $('segSource')?.querySelectorAll('button').forEach((b) => {
-    b.onclick = () => {
-      const src = b.dataset.src;
-      if (src === 'hub') {
-        openSourceModal();
-        return;
-      }
-      if (src === 'system') {
-        triggerQuickSystemCapture();
-        return;
-      }
-      if (audio.kind === src && src === 'synth') {
-        audio.stopCurrent();
-        toast('Test signal stopped');
-        return;
-      }
-      if (src === 'file') {
-        if (audio.queue.length) audio.playQueueIndex(Math.max(0, audio.queueIndex));
-        else $('fileInput').click();
-      } else if (src === 'synth') {
-        audio.startSynth(audio.synthMode || 'nocturne');
-      }
-    };
-  });
 
   $('btnPrevPreset').onclick = () => stepPreset(-1);
   $('btnNextPreset').onclick = () => stepPreset(1);
@@ -5886,7 +5939,6 @@ function wireUI() {
       openGallery(activePreset?.category || 'All');
     };
   }
-  if ($('btnShuffle')) $('btnShuffle').onclick = shufflePreset;
   const favDockBtn = $('btnFavActive');
   if (favDockBtn) {
     favDockBtn.onclick = () => {
@@ -5896,7 +5948,6 @@ function wireUI() {
       if ($('gallery').classList.contains('open')) renderGalleryGrid();
     };
   }
-  if ($('btnDrift')) $('btnDrift').onclick = () => setDrift(!state.driftOn);
 
   // Audio Transport + Horizontal EQ Line Toggle + Seamless A-B Section Loop
   $('btnPlay').onclick = () => {
@@ -6001,7 +6052,7 @@ function wireUI() {
   $('btnSaveCustom').onclick = saveCustomPreset;
   $('btnResetPreset').onclick = () => {
     delete state.overrides[state.presetId];
-    store.set('sonora.overrides', state.overrides);
+    store.set(SONORA_STORAGE_KEYS.OVERRIDES, state.overrides);
     applyPreset(state.presetId, { silent: true });
     toast('Visual restored to factory calibration');
   };
@@ -6032,7 +6083,7 @@ function wireUI() {
     sortSel.value = state.gallerySort || 'curated';
     sortSel.onchange = (e) => {
       state.gallerySort = e.target.value || 'curated';
-      store.set('sonora.gallerySort', state.gallerySort);
+      store.set(SONORA_STORAGE_KEYS.GALLERY_SORT, state.gallerySort);
       if (state.category === 'Directory') state.category = 'All';
       renderAtlasSidebar();
       renderGalleryGrid();
@@ -6043,7 +6094,7 @@ function wireUI() {
     viewToggle.querySelectorAll('button').forEach((b) => {
       b.onclick = () => {
         state.galleryView = b.dataset.view || 'grid';
-        store.set('sonora.galleryView', state.galleryView);
+        store.set(SONORA_STORAGE_KEYS.GALLERY_VIEW, state.galleryView);
         viewToggle.querySelectorAll('button').forEach((el) => el.classList.toggle('active', el === b));
         if (state.category === 'Directory') state.category = 'All';
         renderAtlasSidebar();
@@ -6132,7 +6183,7 @@ function wireUI() {
   $('glQualityPills').querySelectorAll('button').forEach((b) => {
     b.onclick = () => {
       state.glQuality = Number(b.dataset.q);
-      store.set('sonora.glQuality', state.glQuality);
+      store.set(SONORA_STORAGE_KEYS.GL_QUALITY, state.glQuality);
       webglEngine.setQuality(state.glQuality);
       cinemaEngine.setQuality(state.glQuality);
       sync3DStatusUI();
@@ -6492,7 +6543,7 @@ function setLiveTelemetryPill(on, { silent = false } = {}) {
     updateLiveTelemetryPill(_telePillLastStamp);
   }
   if (!silent) {
-    toast(state.liveTelemetryPillOn ? 'Live Telemetry Pill: ON' : 'Live Telemetry Pill: OFF');
+    toast(state.liveTelemetryPillOn ? 'Live FPS / GPU Monitor: ON' : 'Live FPS / GPU Monitor: OFF');
   }
   return state.liveTelemetryPillOn;
 }
@@ -6504,6 +6555,40 @@ let _lastTelePeakTenths = -9999;
 let _lastTeleCrestTenths = -9999;
 let _lastSeekVal = -1;
 let _lastSeekSec = -1;
+
+const _deckDspState = {
+  soundfield: 'off',
+  dbfb: false,
+  dbfbFreq: 58,
+  dsee: false,
+  masterBypass: false,
+  eqBypass: false,
+  soundfieldMix: 0.42,
+  roomSize: 0.5,
+};
+
+function syncDeckDspState(frameData = null) {
+  _deckDspState.soundfield = state.soundfield;
+  _deckDspState.dbfb = state.dbfb;
+  _deckDspState.dbfbFreq = state.dbfbFreq;
+  _deckDspState.dsee = state.dsee;
+  _deckDspState.masterBypass = state.masterBypass;
+  _deckDspState.eqBypass = state.eqBypass;
+  _deckDspState.soundfieldMix = state.soundfieldMix;
+  _deckDspState.roomSize = state.roomSize;
+  canvasEngine.dspState = _deckDspState;
+  if (canvasEngine.sony) canvasEngine.sony.dspState = _deckDspState;
+  if (canvasEngine.car) canvasEngine.car.dspState = _deckDspState;
+  if (canvasEngine.hifi8) canvasEngine.hifi8.dspState = _deckDspState;
+  if (frameData && typeof frameData === 'object') {
+    frameData.soundfield = state.masterBypass ? 'off' : state.soundfield;
+    frameData.dbfb = state.dbfb && !state.masterBypass;
+    frameData.dbfbFreq = state.dbfbFreq;
+    frameData.dsee = state.dsee && !state.masterBypass;
+    frameData.masterBypass = state.masterBypass;
+    frameData.eqBypass = state.eqBypass;
+  }
+}
 
 function dbToNorm(db) {
   return Math.max(0, Math.min(1, (db + 60) / 60));
@@ -6563,6 +6648,7 @@ function tick(t) {
     ? dynamicsTuner.process(data, dtSec)
     : null;
   if (canvasEngine.active) {
+    syncDeckDspState(tuned.data);
     canvasEngine.render(tuned.data, t, tuned.dt);
   } else if (cinemaEngine.active && cinemaEngine.isMounted) {
     cinemaEngine.render(tuned.data, t, tuned.dt);
@@ -6817,6 +6903,7 @@ function renderDeterministicFrame(presetId, {
     telemetry = { engine: 'webgl', shaderMode: activePreset.shaderMode, isMounted: webglEngine.isMounted };
   } else if (activePreset.engine === 'canvas') {
     canvasEngine.resize();
+    syncDeckDspState(frame);
     canvasEngine.render(frame, timeMs, dt);
     telemetry = { engine: 'canvas', canvasMode: activePreset.canvasMode, active: canvasEngine.active };
   } else {
@@ -7279,6 +7366,8 @@ window.sonora = {
   setBallistics: (mode, opts) => setBallistics(mode, { silent: true, ...opts }),
   setSpectrumTilt: (db, opts) => setSpectrumTilt(db, { silent: true, ...opts }),
   setSoundfield: (mode, opts) => setSoundfield(mode, { silent: true, ...opts }),
+  setDbfbFrequency: (hz, opts) => setDbfbFrequency(hz, { silent: true, ...opts }),
+  setAnalyserTapPosition: (pos, opts) => setAnalyserTapPosition(pos, { silent: true, ...opts }),
   setLimiterCeiling: (db, opts) => setLimiterCeiling(db, { silent: true, ...opts }),
   setSootheDepth: (val, opts) => setSootheDepth(val, { silent: true, ...opts }),
   setSurfPitch: (on, opts) => setSurfPitch(on, { silent: true, ...opts }),
@@ -7298,6 +7387,24 @@ window.sonora = {
   setEqMode: (mode, opts) => setEqMode(mode, { silent: true, ...opts }),
   getEqMode: () => state.eqMode,
   getEqDiagnostics,
+  inlineDsp: audio.inlineDsp,
+  getInlineDspState: () => ({
+    ...audio.inlineDsp.getState(),
+    masterBypass: state.masterBypass,
+    eqBypass: state.eqBypass,
+    soundfield: state.soundfield,
+    speakerConnected: audio.speakerConnected,
+    outputSinkId: audio.outputSinkId,
+    safeMonitorBlockedReason: audio.safeMonitorBlockedReason,
+    analyserTapPos: state.analyserTapPos,
+  }),
+  getDeckHitRegions: () => {
+    const cm = String(activePreset?.canvasMode || '');
+    if (isHardwareDeckMode(cm)) return canvasEngine.sony.getHitRegionsCss?.() || [];
+    if (isCarAudioMode(cm)) return canvasEngine.car.getHitRegionsCss?.() || [];
+    if (cm.startsWith('hifi8-')) return canvasEngine.hifi8?.getHitRegionsCss?.() || [];
+    return [];
+  },
   getPerfTelemetry,
   exportCalibratedGpuProfile,
   runHardwareGpuSweep,
@@ -7337,6 +7444,7 @@ setTheme(state.theme, { silent: true });
 setUIShell(state.ui, { silent: true });
 audio.setVolume(state.volume);
 audio.setLiveProcessTab(state.liveProcessTab);
+setAnalyserTapPosition(state.analyserTapPos, { silent: true });
 if (state.outputSinkId) audio.setOutputDevice(state.outputSinkId);
 state.eqGains.forEach((db, i) => {
   audio.setEqGain(i, db);
@@ -7344,6 +7452,7 @@ state.eqGains.forEach((db, i) => {
   audio.setEqQ(i, state.eqQs[i] ?? EQ_BANDS[i].q);
 });
 audio.setEqBypass(state.eqBypass);
+setDbfbFrequency(state.dbfbFreq, { silent: true });
 setDBFB(state.dbfb, { silent: true });
 setDSEE(state.dsee, { silent: true });
 setSoundfield(state.soundfield, { silent: true });

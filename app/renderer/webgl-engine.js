@@ -1373,6 +1373,12 @@ void main() {
     return this.canvas;
   }
 
+  setBallisticsMode(mode) {
+    const next = this.ballistics.setResponseMode?.(mode);
+    this._lastSoftMode = null;
+    return next;
+  }
+
   getPerfTelemetry() {
     return {
       gpuMs: Number((this.timerRing.hasSample ? this.timerRing.gpuMs : 0).toFixed(3)),

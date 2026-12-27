@@ -23,8 +23,6 @@ import * as THREE from 'three';
 import { SCALE_TIERS } from './audio-ballistics.js';
 
 export const SUBGLACIAL_BAND_COUNT = 20; // 20 symmetrical stereo pairs = 40 rising columns down the tunnel
-export const SUBGLACIAL_COL_START_Z = -3.8;
-export const SUBGLACIAL_COL_STEP_Z = 1.62;
 
 function clampVal(v, lo, hi) {
   if (!Number.isFinite(v)) return lo;

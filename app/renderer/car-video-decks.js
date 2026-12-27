@@ -1,4 +1,4 @@
-import { drawHardwareEmblem, drawSonyLogo } from './brand-emblems.js';
+import { drawHardwareEmblem } from './brand-emblems.js';
 // Sonora — Animated Video, OEL, PICT, Flip-Out TFT & Vacuum-Tube Car Audio Suites
 // 9 photorealistic 1:1 automotive head units & double-DIN multimedia receivers:
 // Pioneer Premier OEL (5 video modes), Kenwood eXcelon G-Analyzer, Clarion VRX Flip-Out 7" TFT,

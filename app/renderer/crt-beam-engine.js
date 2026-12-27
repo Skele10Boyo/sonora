@@ -1367,32 +1367,6 @@ export function createCrtBezelGeometry({
 }
 
 /**
- * Helper to place instanced hardware components (knobs, BNCs, screws, LEDs, switches)
- * in a SINGLE draw call per component type so every scope stays well under 100 draw calls!
- */
-export function createInstancedParts(geometry, material, transforms = []) {
-  const mesh = new THREE.InstancedMesh(geometry, material, Math.max(1, transforms.length));
-  const dummy = new THREE.Object3D();
-  for (let i = 0; i < transforms.length; i++) {
-    const t = transforms[i];
-    dummy.position.set(t.x || 0, t.y || 0, t.z || 0);
-    dummy.rotation.set(t.rx || 0, t.ry || 0, t.rz || 0);
-    const sx = t.sx ?? t.s ?? 1;
-    const sy = t.sy ?? t.s ?? 1;
-    const sz = t.sz ?? t.s ?? 1;
-    dummy.scale.set(sx, sy, sz);
-    dummy.updateMatrix();
-    mesh.setMatrixAt(i, dummy.matrix);
-    if (t.color !== undefined) {
-      mesh.setColorAt(i, new THREE.Color(t.color));
-    }
-  }
-  mesh.instanceMatrix.needsUpdate = true;
-  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-  return mesh;
-}
-
-/**
  * Shared studio bench lighting rig for Reference CRT Oscilloscopes reacting cleanly to Stage Lighting Rig
  * (0 = Studio Rig, 1 = Cinema Beam, 2 = Dual Rim, 3 = Blackout).
  */

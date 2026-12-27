@@ -369,15 +369,15 @@ export function buildTek2465BScene(scene, library, options = {}) {
 
   const rig = new CinemaCameraRig({
     mode: 'bench',
-    targetX: -0.55,
+    targetX: 0,
     targetY: 0.05,
     targetZ: 0.0,
-    lookOffsetX: 0.55,
-    heroHalfHeight: 3.55,
-    heroHalfWidth: 4.15,
+    lookOffsetX: 0,
+    heroHalfHeight: 3.95,
+    heroHalfWidth: 11.25,
     vFovDeg: 32,
     verticalMargin: 1.18,
-    horizontalMargin: 1.14,
+    horizontalMargin: 1.08,
   });
 
   let frameCounter = 0;
@@ -746,15 +746,15 @@ export function buildMarantz2130Scene(scene, library, options = {}) {
 
   const rig = new CinemaCameraRig({
     mode: 'bench',
-    targetX: crtX + 0.35,
+    targetX: 0,
     targetY: 0.05,
     targetZ: 0.0,
-    lookOffsetX: 1.80,
-    heroHalfHeight: 3.74,
-    heroHalfWidth: 3.75,
+    lookOffsetX: 0,
+    heroHalfHeight: 4.10,
+    heroHalfWidth: 12.05,
     vFovDeg: 32,
-    verticalMargin: 1.20,
-    horizontalMargin: 1.14,
+    verticalMargin: 1.18,
+    horizontalMargin: 1.08,
   });
 
   return {
@@ -1121,15 +1121,15 @@ export function buildMcIntoshMpi4Scene(scene, library, options = {}) {
 
   const rig = new CinemaCameraRig({
     mode: 'bench',
-    targetX: 0.0,
+    targetX: 0,
     targetY: 0.06,
     targetZ: 0.0,
-    lookOffsetX: 0.0,
-    heroHalfHeight: 3.82,
-    heroHalfWidth: 3.70,
+    lookOffsetX: 0,
+    heroHalfHeight: 4.05,
+    heroHalfWidth: 12.18,
     vFovDeg: 32,
     verticalMargin: 1.18,
-    horizontalMargin: 1.14,
+    horizontalMargin: 1.08,
   });
 
   return {
@@ -1446,15 +1446,15 @@ export function buildTek545BScene(scene, library, options = {}) {
 
   const rig = new CinemaCameraRig({
     mode: 'bench',
-    targetX: -0.70,
+    targetX: 0,
     targetY: 0.08,
     targetZ: 0.0,
-    lookOffsetX: 0.70,
-    heroHalfHeight: 3.76,
-    heroHalfWidth: 4.25,
+    lookOffsetX: 0,
+    heroHalfHeight: 4.10,
+    heroHalfWidth: 12.15,
     vFovDeg: 32,
     verticalMargin: 1.18,
-    horizontalMargin: 1.14,
+    horizontalMargin: 1.08,
   });
 
   return {
@@ -1809,15 +1809,15 @@ export function buildTek1720Scene(scene, library, options = {}) {
 
   const rig = new CinemaCameraRig({
     mode: 'bench',
-    targetX: -0.45,
+    targetX: 0,
     targetY: crtY,
     targetZ: 0.0,
-    lookOffsetX: 0.45,
+    lookOffsetX: 0,
     heroHalfHeight: 3.98,
-    heroHalfWidth: 4.20,
+    heroHalfWidth: 12.18,
     vFovDeg: 32,
     verticalMargin: 1.18,
-    horizontalMargin: 1.14,
+    horizontalMargin: 1.08,
   });
 
   return {

@@ -12,12 +12,6 @@ import * as THREE from 'three';
 import { SCALE_TIERS } from './audio-ballistics.js';
 import { tileableFbm2D, tileableRidged2D } from './cinema-math.js';
 import { createAtmosphereSky, projectCrepuscularSource } from './atmosphere-sky.js';
-import {
-  REFLECTION_EXCLUDE_LAYER,
-  createPlanarReflection,
-  createWetSurfaceMaterial,
-} from './planar-reflection.js';
-import { createVolumetricStrataLayer } from './volumetric-strata.js';
 import { buildIcelandAuroraRaymarchScene } from './cinema-iceland-raymarch.js';
 import { buildNeonRainMegastructureScene } from './cinema-neon-rain.js';
 import { buildDolomitesRaymarchScene } from './cinema-dolomites-raymarch.js';

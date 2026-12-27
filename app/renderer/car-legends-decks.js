@@ -1,4 +1,4 @@
-import { drawHardwareEmblem, drawSonyLogo } from './brand-emblems.js';
+import { drawHardwareEmblem } from './brand-emblems.js';
 // Sonora — Legendary Competition Car Decks, Dual-DIN Stacks & Concept Cockpit Displays
 // 8 1:1 photorealistic interactive automotive visualizers:
 // Pioneer DEX-P99RS Reference OEL, McIntosh MPM4000+MX406 Dual-DIN, Alpine 7909J+3347 Pull-Out Stack,

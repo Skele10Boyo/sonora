@@ -21,13 +21,6 @@ export const TIER_BADGES = Object.freeze({
   [TIER_ARCHIVE]: 'CLASSIC 2D',
 });
 
-export const TIER_LABELS = Object.freeze({
-  [TIER_CINEMA3D]: 'Cinema 3D Flagships',
-  [TIER_WEBGL2]: 'Precision 5K Shaders',
-  [TIER_HARDWARE]: 'Reference Hardware Decks',
-  [TIER_ARCHIVE]: 'Classic 2D Archive',
-});
-
 export const TIER_SORT_RANK = Object.freeze({
   [TIER_CINEMA3D]: 0,
   [TIER_WEBGL2]: 1,
@@ -831,14 +824,6 @@ export function applyCatalogTiers(presets = []) {
 
 export function isArchivedPreset(preset) {
   return Boolean(preset && preset.tier === TIER_ARCHIVE);
-}
-
-export function isStudioPreset(preset) {
-  return Boolean(preset && (preset.tier === TIER_CINEMA3D || preset.tier === TIER_WEBGL2));
-}
-
-export function isHardwarePreset(preset) {
-  return Boolean(preset && preset.tier === TIER_HARDWARE);
 }
 
 /**

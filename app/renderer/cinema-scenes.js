@@ -745,10 +745,6 @@ export function registerArchivedCinemaBuilders(builderMap) {
   return added;
 }
 
-export function hasCinemaSceneBuilder(mode) {
-  return Boolean(ACTIVE_CINEMA_BUILDERS[mode] || _archivedCinemaBuilders[mode]);
-}
-
 export function buildCinemaScene(mode, scene, library, options = {}) {
   const activeBuilder = ACTIVE_CINEMA_BUILDERS[mode];
   if (activeBuilder) return activeBuilder(scene, library, options);

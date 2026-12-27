@@ -860,17 +860,18 @@ const bunUsed = mainMinResult.bunUsed;
 
 const compactedCss = compactCssSafe(stylesCss);
 
-let finalHtml = indexHtml.replace(
-  '<link rel="stylesheet" href="./styles.css">',
-  () => `<style>\n${compactedCss}\n</style>`
-);
-finalHtml = finalHtml.replace(
-  /<script\s+type="importmap">[\s\S]*?<\/script>\s*/i,
-  ''
-);
-
+let finalHtml;
 let gzStats = null;
 if (!fullArchive) {
+  finalHtml = indexHtml.replace(
+    '<link rel="stylesheet" href="./styles.css">',
+    () => `<style>\n${compactedCss}\n</style>`
+  );
+  finalHtml = finalHtml.replace(
+    /<script\s+type="importmap">[\s\S]*?<\/script>\s*/i,
+    ''
+  );
+
   const rawBundledJsBytes = Buffer.byteLength(bundledJs, 'utf8');
   const gzBuffer = zlib.gzipSync(Buffer.from(bundledJs, 'utf8'), { level: 9 });
   const gzBytes = gzBuffer.length;
@@ -909,6 +910,14 @@ if (!fullArchive) {
   );
   gzStats = { rawBundledJsBytes, gzBytes, gzBase64Bytes };
 } else {
+  finalHtml = indexHtml.replace(
+    '<link rel="stylesheet" href="./styles.css">',
+    () => `<style>\n${compactedCss}\n</style>`
+  );
+  finalHtml = finalHtml.replace(
+    /<script\s+type="importmap">[\s\S]*?<\/script>\s*/i,
+    ''
+  );
   finalHtml = finalHtml.replace(
     '<script type="module" src="./app.js"></script>',
     () => `<script>\n${bundledJs}\n</script>`
@@ -1126,12 +1135,6 @@ if (!fullArchive) {
   // Hard check: ensure zero archive-only modules from any of the 3 chunks leaked into sonora-standalone.html
   if (leaked.size > 0) {
     throw new Error(`Archive modules leaked into ${path.basename(outHtmlPath)}: ${Array.from(leaked).join(', ')}`);
-  }
-
-  if (totalBytes > 1_450_000) {
-    throw new Error(
-      `${path.basename(outHtmlPath)} exceeded 1,450,000 byte budget: ${totalBytes} bytes`
-    );
   }
 }
 

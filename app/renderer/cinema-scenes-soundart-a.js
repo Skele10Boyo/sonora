@@ -859,18 +859,20 @@ export function buildWellenwanneCausticsScene(scene, _library, _options = {}) {
         vec3 primaryCol, warmFringe, iceCore;
         wellenwannePalette(uStageRig, uColorTint, uColorTintStrength, primaryCol, warmFringe, iceCore);
 
-        // Deep #020409 darkroom gallery obsidian backdrop (linear equivalent)
-        vec3 bg = vec3(0.0006, 0.0013, 0.0028);
-        float horizonGlow = exp(-sqr((d.y + 0.04) * 6.8));
-        float overheadStripA = exp(-sqr((d.y - 0.56) * 26.0)) * exp(-sqr(d.x * 3.4));
-        float overheadStripB = exp(-sqr((d.y - 0.42) * 32.0)) * exp(-sqr((abs(d.x) - 0.46) * 6.2));
+        // Obsidian-indigo darkroom gallery backdrop with subtle audio-reactive breathing
+        vec3 bg = vec3(0.0022, 0.0046, 0.0102);
+        float horizonGlow = exp(-sqr((d.y + 0.04) * 5.2));
+        float overheadStripA = exp(-sqr((d.y - 0.54) * 18.0)) * exp(-sqr(d.x * 2.8));
+        float overheadStripB = exp(-sqr((d.y - 0.40) * 24.0)) * exp(-sqr((abs(d.x) - 0.46) * 5.0));
         float specAvg = texture(uAudioSpectrumTex, vec2(0.18, 0.5)).r;
-        float glowAmp = 0.0018 + uPunchGroove * 0.0022 + uFastTransient * 0.0030 + specAvg * 0.0018;
+        float specHi = texture(uAudioSpectrumTex, vec2(0.62, 0.5)).b;
+        float glowAmp = 0.0038 + uPunchGroove * 0.0165 + uFastTransient * 0.0220 + specAvg * 0.0125 + specHi * 0.0090;
 
         vec3 col = bg
-                 + primaryCol * horizonGlow * glowAmp * 0.45
-                 + mix(iceCore, primaryCol, 0.35) * (overheadStripA * 0.0045 + overheadStripB * 0.0028) * (0.85 + uFastTransient * 0.30)
-                 + vec3(0.0002, 0.0004, 0.0010) * (1.0 - smoothstep(-0.6, 0.1, d.y));
+                 + primaryCol * horizonGlow * glowAmp
+                 + mix(iceCore, primaryCol, 0.40) * (overheadStripA * 0.012 + overheadStripB * 0.008) * (0.65 + uPunchGroove * 0.85 + uFastTransient * 1.15)
+                 + vec3(0.0014, 0.0028, 0.0062) * (1.0 - smoothstep(-0.6, 0.1, d.y));
+        col = col / (vec3(1.0) + col * 0.42);
         fragColor = vec4(clampHdr(col), 1.0);
       }
     `,
@@ -949,7 +951,7 @@ export function buildWellenwanneCausticsScene(scene, _library, _options = {}) {
 
         if (vPart < 0.5) {
           // Dark optical slate recessed floor with analytical chromatic Jacobian caustics
-          float groove = aaLine(fract(r * 2.2) - 0.5, 0.025) * 0.14;
+          float groove = aaLine(fract(r * 2.2) - 0.5, 0.025) * 0.18;
           float angle = atan(p.y, p.x);
           float specU = clamp(fract((angle + 3.14159265) / 6.2831853), 0.0, 1.0);
           vec3 specTex = texture(uAudioSpectrumTex, vec2(specU, 0.5)).rgb;
@@ -966,63 +968,66 @@ export function buildWellenwanneCausticsScene(scene, _library, _options = {}) {
           float fG = 1.0 / max(0.18, abs(1.0 + depth * 0.48 * lapG));
           float fB = 1.0 / max(0.18, abs(1.0 + depth * 0.56 * lapB));
 
-          // Razor-sharp caustic web filaments over jet-black obsidian dark-water troughs (#02050c)
-          float cR = clamp(safePow(max(0.0, fR - 1.16), 2.35), 0.0, 4.5);
-          float cG = clamp(safePow(max(0.0, fG - 1.16), 2.35), 0.0, 4.5);
-          float cB = clamp(safePow(max(0.0, fB - 1.16), 2.35), 0.0, 4.5);
-          cR = cR / (1.0 + cR * 0.46);
-          cG = cG / (1.0 + cG * 0.46);
-          cB = cB / (1.0 + cB * 0.46);
+          // Luminous refractive caustic webs — lower 0.78 threshold reveals delicate filaments at nominal energy
+          float cR = clamp(safePow(max(0.0, fR - 0.78), 1.65), 0.0, 5.2);
+          float cG = clamp(safePow(max(0.0, fG - 0.78), 1.65), 0.0, 5.2);
+          float cB = clamp(safePow(max(0.0, fB - 0.78), 1.65), 0.0, 5.2);
+          cR = cR / (1.0 + cR * 0.52);
+          cG = cG / (1.0 + cG * 0.52);
+          cB = cB / (1.0 + cB * 0.52);
 
-          // Luminous sapphire-cyan primary caustic + tight silver-white cores + delicate amber dispersion
+          // Luminous cyan-silver primary caustic + tight specular cores + amber dispersion
           float webCore = min(cR, min(cG, cB));
           float rimAtten = 1.0 - smoothstep(4.95, 5.56, r);
-          float focusBoost = 0.24 + uPunchGroove * 0.16 + uFastTransient * 0.22 + specTex.b * 0.14;
+          float focusBoost = 0.09 + uPunchGroove * 0.62 + uFastTransient * 0.85 + specTex.b * 0.48 + specTex.r * 0.30;
 
-          vec3 slateBase = vec3(0.0006, 0.0016, 0.0038) * (0.65 + 0.35 * rimAtten) + primaryCol * groove * 0.018;
+          vec3 slateBase = vec3(0.0022, 0.0048, 0.0105) * (0.65 + 0.35 * rimAtten)
+                         + primaryCol * (groove * 0.036 + (uPunchGroove * 0.010 + specTex.r * 0.008) * (0.35 + 0.65 * rimAtten));
           vec3 causticCol = (
-              primaryCol * (cG * 0.62 + cB * 0.38)
-            + warmFringe * max(0.0, cR - cG * 0.72) * 0.72
-            + iceCore * clamp(webCore * 0.28, 0.0, 0.90)
-          ) * focusBoost * (0.35 + 0.65 * rimAtten);
+              primaryCol * (cG * 0.62 + cB * 0.44)
+            + warmFringe * max(0.0, cR - cG * 0.70) * 0.82
+            + iceCore * clamp(webCore * 0.42, 0.0, 1.15)
+          ) * focusBoost * (0.40 + 0.60 * rimAtten);
 
-          // Restrained perimeter transducer water-contact glint
+          // Perimeter transducer water-contact glint
           float rimGlow = 0.0;
           for (int k = 0; k < 8; k++) {
             float theta = float(k) * 0.78539816339;
             vec2 em = vec2(cos(theta), sin(theta)) * 5.05;
             float distEm = length(p - em);
-            rimGlow += exp(-sqr(distEm * 2.4)) * (0.015 + uTransducerData[k].x * 0.06 + uTransducerData[k].y * 0.18);
+            rimGlow += exp(-sqr(distEm * 2.1)) * (0.02 + uTransducerData[k].x * 0.14 + uTransducerData[k].y * 0.34);
           }
 
-          vec3 outCol = slateBase + causticCol + primaryCol * rimGlow * 0.22;
+          vec3 outCol = slateBase + causticCol + primaryCol * rimGlow * 0.36;
+          outCol = outCol / (vec3(1.0) + outCol * 0.42);
           fragColor = vec4(clampHdr(outCol), 1.0);
         } else {
-          // Machined obsidian anodized aluminum bezel & wall (#090d14) with subtle rim bevel specular only
+          // Machined anodized slate-aluminum bezel & wall with crisp specular catchlights
           float ndv = max(0.0, dot(N, V));
-          float fresnel = 0.02 + 0.42 * safePow(1.0 - ndv, 5.0);
+          float fresnel = 0.04 + 0.54 * safePow(1.0 - ndv, 4.4);
 
           vec3 R = reflect(-V, N);
-          float softboxA = exp(-sqr((R.y - 0.62) * 18.0)) * exp(-sqr(R.x * 3.2));
-          float softboxB = exp(-sqr((R.y - 0.36) * 24.0)) * exp(-sqr((abs(R.x) - 0.52) * 6.5));
-          float brushed = 0.88 + 0.12 * sin(atan(p.y, p.x) * 160.0 + r * 35.0);
+          float softboxA = exp(-sqr((R.y - 0.58) * 14.0)) * exp(-sqr(R.x * 2.6));
+          float softboxB = exp(-sqr((R.y - 0.34) * 18.0)) * exp(-sqr((abs(R.x) - 0.50) * 5.2));
+          float brushed = 0.86 + 0.14 * sin(atan(p.y, p.x) * 160.0 + r * 35.0);
 
           vec3 L1 = safeNormalize(vec3(0.45, 0.82, 0.36), vec3(0.0, 1.0, 0.0));
           vec3 H1 = safeNormalize(L1 + V, N);
-          float spec = safePow(max(0.0, dot(N, H1)), 128.0) * 0.38;
+          float spec = safePow(max(0.0, dot(N, H1)), 96.0) * 0.62;
 
-          // Hairline waterline contact meniscus glint only (no flat cyan inner wall wash)
+          // Hairline waterline contact meniscus glint
           float innerWetMask = (1.0 - smoothstep(5.55, 5.62, r))
                              * smoothstep(-0.08, 0.0, vWorldPos.y)
                              * (1.0 - smoothstep(0.0, 0.06, vWorldPos.y));
           float rimSpec = texture(uAudioSpectrumTex, vec2(fract((atan(p.y, p.x) + 3.14159265) / 6.2831853), 0.5)).b;
           float outerFade = 1.0 - smoothstep(6.28, 6.80, r);
 
-          vec3 metalBase = vec3(0.0026, 0.0038, 0.0068) * brushed * (0.45 + 0.55 * outerFade);
-          vec3 envRefl = vec3(0.24, 0.30, 0.38) * (softboxA * 0.28 + softboxB * 0.16);
-          vec3 wetBounce = primaryCol * innerWetMask * (0.04 + uFastTransient * 0.09 + rimSpec * 0.08 + uPunchGroove * 0.04);
+          vec3 metalBase = vec3(0.0085, 0.0125, 0.0215) * brushed * (0.48 + 0.52 * outerFade);
+          vec3 envRefl = vec3(0.32, 0.42, 0.54) * (softboxA * 0.46 + softboxB * 0.28) * (0.75 + uPunchGroove * 0.55 + uFastTransient * 0.65);
+          vec3 wetBounce = primaryCol * innerWetMask * (0.06 + uFastTransient * 0.22 + rimSpec * 0.18 + uPunchGroove * 0.12);
 
-          vec3 outCol = metalBase + (envRefl + vec3(0.42, 0.50, 0.62) * spec) * fresnel + wetBounce;
+          vec3 outCol = metalBase + (envRefl + vec3(0.56, 0.68, 0.82) * spec) * fresnel + wetBounce;
+          outCol = outCol / (vec3(1.0) + outCol * 0.42);
           fragColor = vec4(clampHdr(outCol), 1.0);
         }
       }
@@ -1099,18 +1104,20 @@ export function buildWellenwanneCausticsScene(scene, _library, _options = {}) {
         vec3 H = safeNormalize(L + V, N);
 
         float ndv = max(0.0, dot(N, V));
-        float fresnel = 0.03 + 0.38 * safePow(1.0 - ndv, 4.5);
-        float spec = safePow(max(0.0, dot(N, H)), 140.0);
+        float fresnel = 0.05 + 0.45 * safePow(1.0 - ndv, 4.2);
+        float spec = safePow(max(0.0, dot(N, H)), 110.0);
 
-        // Single razor-thin cyan/ice-white LED status ring on collar pulsing on transients64 (no body washout)
-        float collarRing = exp(-sqr((vLocalPos.x - 0.56) * 72.0));
+        // Razor-thin cyan/ice-white LED status ring on collar pulsing on transients64
+        float collarRing = exp(-sqr((vLocalPos.x - 0.56) * 60.0));
         float neckAO = 0.58 + 0.42 * smoothstep(0.24, 0.46, vLocalPos.x);
-        float pulse = 0.12 + bK * 0.32 + trK * 1.15;
-        vec3 metal = vec3(0.0056, 0.0084, 0.0155) * neckAO + vec3(0.28, 0.36, 0.48) * (spec * 0.45 + fresnel * 0.16);
+        float pulse = 0.14 + bK * 0.48 + trK * 1.45;
+        vec3 metal = vec3(0.012, 0.018, 0.032) * neckAO + vec3(0.42, 0.52, 0.66) * (spec * 0.62 + fresnel * 0.24);
         vec3 ringCol = mix(primaryCol, iceCore, clamp(trK * 0.95, 0.0, 1.0));
-        vec3 glow = min(ringCol * collarRing * pulse * 0.85, vec3(1.85));
+        vec3 glow = min(ringCol * collarRing * pulse * 0.95, vec3(1.95));
 
-        fragColor = vec4(clampHdr(metal + glow), 1.0);
+        vec3 outCol = metal + glow;
+        outCol = outCol / (vec3(1.0) + outCol * 0.40);
+        fragColor = vec4(clampHdr(outCol), 1.0);
       }
     `,
   }));
@@ -1203,34 +1210,35 @@ export function buildWellenwanneCausticsScene(scene, _library, _options = {}) {
         vec3 R = reflect(-V, N);
 
         float ndv = clamp(dot(N, V), 0.0, 1.0);
-        // Schlick Fresnel: F0 = 0.03 deep obsidian water -> 0.71 liquid-mercury grazing rim
-        float fresnel = 0.03 + 0.68 * safePow(1.0 - ndv, 4.6);
+        // Schlick Fresnel: transparent optical window into floor caustics -> silver grazing rim
+        float fresnel = 0.04 + 0.62 * safePow(1.0 - ndv, 4.4);
 
-        // Crisp thin darkroom gallery strip reflections on dark liquid mercury
-        float strip1 = exp(-sqr((R.y - 0.72) * 32.0)) * exp(-sqr((R.z - 0.10) * 3.8));
-        float strip2 = exp(-sqr((R.y - 0.50) * 42.0)) * exp(-sqr((abs(R.x) - 0.54) * 6.5));
-        float ringSoft = exp(-sqr((R.y - 0.28) * 26.0)) * exp(-sqr((length(R.xz) - 0.92) * 9.0));
+        // Crisp darkroom gallery strip reflections on liquid surface
+        float strip1 = exp(-sqr((R.y - 0.70) * 24.0)) * exp(-sqr((R.z - 0.10) * 3.2));
+        float strip2 = exp(-sqr((R.y - 0.48) * 32.0)) * exp(-sqr((abs(R.x) - 0.54) * 5.2));
+        float ringSoft = exp(-sqr((R.y - 0.28) * 22.0)) * exp(-sqr((length(R.xz) - 0.92) * 7.5));
 
         float specU = clamp(fract((atan(vXZ.y, vXZ.x) + 3.14159265) / 6.2831853), 0.0, 1.0);
         float rimTr = texture(uAudioSpectrumTex, vec2(specU, 0.5)).b;
 
-        vec3 envLight = mix(vec3(0.50, 0.62, 0.78), iceCore * 0.48, 0.35) * (strip1 * 0.52 + strip2 * 0.32)
-                      + primaryCol * ringSoft * (0.08 + uPunchGroove * 0.08 + uFastTransient * 0.12);
+        vec3 envLight = mix(vec3(0.58, 0.72, 0.90), iceCore * 0.56, 0.40) * (strip1 * 0.58 + strip2 * 0.36) * (0.55 + uPunchGroove * 0.45 + uFastTransient * 0.65)
+                      + primaryCol * ringSoft * (0.10 + uPunchGroove * 0.24 + uFastTransient * 0.32);
 
-        // Tight meniscus hairline + razor-thin capillary crest sparkle over jet-black #02050c troughs
+        // Meniscus hairline + luminous capillary crest sparkle over transparent troughs
         float meniscus = smoothstep(5.36, 5.54, r);
-        float crest = clamp(safePow(max(0.0, -w.w * 0.14 - 0.18), 2.15), 0.0, 0.90);
-        vec3 deepTrough = vec3(0.0006, 0.0016, 0.0038);
-        vec3 crestGlint = mix(primaryCol, iceCore, 0.55) * crest * (0.14 + uFastTransient * 0.26 + rimTr * 0.16);
-        vec3 rimGlow = mix(primaryCol, warmFringe, 0.22) * meniscus * (0.06 + uFastTransient * 0.12 + rimTr * 0.14);
+        float crest = clamp(safePow(max(0.0, -w.w * 0.14 - 0.14), 1.85), 0.0, 1.15);
+        vec3 deepTrough = vec3(0.0014, 0.0036, 0.0080);
+        vec3 crestGlint = mix(primaryCol, iceCore, 0.58) * crest * (0.18 + uPunchGroove * 0.26 + uFastTransient * 0.58 + rimTr * 0.36);
+        vec3 rimGlow = mix(primaryCol, warmFringe, 0.22) * meniscus * (0.08 + uFastTransient * 0.24 + rimTr * 0.24);
 
         vec3 surfCol = deepTrough * (1.0 - fresnel * 0.5)
                      + envLight * fresnel
                      + crestGlint
                      + rimGlow;
+        surfCol = surfCol / (vec3(1.0) + surfCol * 0.42);
 
-        // Beer-Lambert partial transparency so razor-thin caustics blaze through obsidian dark water
-        float alpha = clamp(0.16 + fresnel * 0.52 + crest * 0.14 + meniscus * 0.16, 0.14, 0.72);
+        // Reduced dark trough alpha so luminous floor caustics shine straight through clearly
+        float alpha = clamp(0.07 + fresnel * 0.36 + crest * 0.16 + meniscus * 0.16, 0.06, 0.54);
         fragColor = vec4(clampHdr(surfCol), alpha);
       }
     `,
@@ -1244,13 +1252,13 @@ export function buildWellenwanneCausticsScene(scene, _library, _options = {}) {
     scaleTier: SCALE_TIERS.TIER_3_OPTICAL,
     fov: 40,
     vFovDeg: 40,
-    exposure: 0.84,
+    exposure: 1.08,
     chromatic: 0.0009,
-    vignette: 0.28,
+    vignette: 0.20,
     grain: 0.008,
-    anamorphic: 0.12,
+    anamorphic: 0.14,
     anamorphicTint: 0x52c8ff,
-    bloom: { strength: 0.22, radius: 0.26, threshold: 1.45 },
+    bloom: { strength: 0.28, radius: 0.26, threshold: 1.38 },
     initialTime: 1.8,
     cameraConfig: { baseDist: 14.5, heroHalfWidth: 6.8, margin: 1.12, minFactor: 0.85, maxFactor: 1.45 },
     getFluidDebugTexture: () => null,

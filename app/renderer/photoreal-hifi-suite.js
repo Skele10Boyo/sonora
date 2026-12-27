@@ -75,6 +75,136 @@ export class PhotorealHifiSuite {
     this._dynGradCache = new Map();
     this._dynGradCtx = null;
     this._tubeSprites = new Map();
+
+    // Interactive faceplate state & zero-allocation hit-region pool (used by hifi8-sony-es)
+    this.showControls = true;
+    this.dspState = null;
+    this.volume = 0.85;
+    this._curSoundfield = 'off';
+    this._curMasterBypass = false;
+    this._curEqBypass = false;
+    this._curDbfb = false;
+    this._curSfMix = 0.36;
+    this._scale = 1;
+    this._offX = 0;
+    this._offY = 0;
+    this.hits = Array.from({ length: 32 }, () => ({
+      x: 0, y: 0, w: 0, h: 0, action: '', param: 0, minY: 0, maxY: 0, label: '',
+    }));
+    this.hitCount = 0;
+    this.hoverIdx = -1;
+    this.dragHitIdx = -1;
+    this.onAction = null;
+  }
+
+  setDspState(state) {
+    this.dspState = state || null;
+  }
+
+  setShowControls(on) {
+    this.showControls = !!on;
+    if (!this.showControls) {
+      this.hitCount = 0;
+      this.hoverIdx = -1;
+      this.dragHitIdx = -1;
+    }
+  }
+
+  _toDeckX(px) { return (px - this._offX) / (this._scale || 1); }
+  _toDeckY(py) { return (py - this._offY) / (this._scale || 1); }
+
+  _addHit(x, y, w, h, action, param = 0, minY = 0, maxY = 0, label = '') {
+    if (!this.showControls || this.hitCount >= this.hits.length) return -1;
+    const idx = this.hitCount++;
+    const slot = this.hits[idx];
+    slot.x = x; slot.y = y; slot.w = w; slot.h = h;
+    slot.action = action; slot.param = param;
+    slot.minY = minY; slot.maxY = maxY;
+    slot.label = label || '';
+    return idx;
+  }
+
+  _findHit(dx, dy) {
+    for (let i = this.hitCount - 1; i >= 0; i--) {
+      const h = this.hits[i];
+      if (dx >= h.x && dx <= h.x + h.w && dy >= h.y && dy <= h.y + h.h) return i;
+    }
+    return -1;
+  }
+
+  getHitRegionsCss() {
+    const out = [];
+    const s = this._scale || 1;
+    const ox = this._offX || 0;
+    const oy = this._offY || 0;
+    for (let i = 0; i < this.hitCount; i++) {
+      const h = this.hits[i];
+      if (!h.action) continue;
+      out.push({
+        action: h.action,
+        param: h.param,
+        label: h.label || '',
+        cssX: ox + h.x * s,
+        cssY: oy + h.y * s,
+        cssW: h.w * s,
+        cssH: h.h * s,
+      });
+    }
+    return out;
+  }
+
+  handlePointerMove(px, py) {
+    if (!this.showControls) return false;
+    const dx = this._toDeckX(px);
+    const dy = this._toDeckY(py);
+    if (this.dragHitIdx >= 0 && this.dragHitIdx < this.hitCount) {
+      const h = this.hits[this.dragHitIdx];
+      const u = Math.max(0, Math.min(1, 1 - (dy - h.y) / Math.max(1, h.h)));
+      if (h.action === 'volKnob') {
+        this.volume = u;
+        this.onAction?.('setVolume', u);
+        return true;
+      }
+      if (h.action === 'sfMixKnob') {
+        this._curSfMix = u * 0.85;
+        this.onAction?.('setSfMix', u * 0.85);
+        return true;
+      }
+    }
+    this.hoverIdx = this._findHit(dx, dy);
+    return this.hoverIdx >= 0;
+  }
+
+  handlePointerDown(px, py) {
+    if (!this.showControls) return false;
+    const dx = this._toDeckX(px);
+    const dy = this._toDeckY(py);
+    const idx = this._findHit(dx, dy);
+    if (idx < 0) return false;
+    const h = this.hits[idx];
+    this.hoverIdx = idx;
+
+    if (h.action === 'volKnob' || h.action === 'sfMixKnob') {
+      this.dragHitIdx = idx;
+      this.handlePointerMove(px, py);
+      return true;
+    }
+
+    if (h.action === 'soundfield' || h.action === 'setSoundfield') {
+      const target = String(h.param || 'hall');
+      const cur = this._curSoundfield === 'plate' ? 'studio' : this._curSoundfield;
+      const next = cur === target ? 'off' : target;
+      this._curSoundfield = next;
+      this.onAction?.('setSoundfield', next);
+      return true;
+    }
+
+    this.onAction?.(h.action, h.param);
+    return true;
+  }
+
+  handlePointerUp() {
+    this.dragHitIdx = -1;
   }
 
   releaseCaches() {
@@ -84,6 +214,9 @@ export class PhotorealHifiSuite {
     this._dynGradCache.clear();
     this._dynGradCtx = null;
     this._tubeSprites.clear();
+    this.hitCount = 0;
+    this.hoverIdx = -1;
+    this.dragHitIdx = -1;
   }
 
   _update(data, dt) {
@@ -828,9 +961,35 @@ export class PhotorealHifiSuite {
   }
 
   render(ctx, w, h, mode, data, trackTitle, dt = 0.016) {
-    this._update(data, dt);
+    const d = data || {};
+    const ds = this.dspState;
+    const rawSf = d.soundfield ?? ds?.soundfield ?? 'off';
+    this._curSoundfield = rawSf === 'plate' ? 'studio' : rawSf;
+    this._curMasterBypass = !!(d.masterBypass ?? ds?.masterBypass);
+    this._curEqBypass = !!(d.eqBypass ?? ds?.eqBypass);
+    this._curDbfb = !!(d.dbfb ?? ds?.dbfb);
+    this._curSfMix = Number.isFinite(d.sfMix) ? d.sfMix : (Number.isFinite(ds?.sfMix) ? ds.sfMix : this._curSfMix);
+    if (Number.isFinite(d.volume)) this.volume = Math.max(0, Math.min(1, d.volume));
+    else if (Number.isFinite(ds?.volume)) this.volume = Math.max(0, Math.min(1, ds.volume));
+
+    this.hitCount = 0;
+    this._scale = 1;
+    this._offX = 0;
+    this._offY = 0;
+
+    this._update(d, dt);
     const s = HIFI_SPECS[mode] || HIFI_SPECS['hifi8-sony-es'];
     const isLight = s.finish === 'silver' || s.finish === 'champagne';
+
+    const ES_BTNS = [
+      ['HALL', 'setSoundfield', 'hall'],
+      ['JAZZ', 'setSoundfield', 'jazz'],
+      ['STADIUM', 'setSoundfield', 'stadium'],
+      ['LIVE', 'setSoundfield', 'live'],
+      ['STUDIO', 'setSoundfield', 'studio'],
+      ['DIRECT', 'toggleMasterBypass', 0],
+      ['DBFB', 'dbfb', 0],
+    ];
 
     if (HIFI_CACHED_MODES.has(mode)) {
       this._plateIds.add(mode);
@@ -841,7 +1000,8 @@ export class PhotorealHifiSuite {
         ambientBackdrop._advanceState(this.energy, dt);
       }
       const dpr = resolveCanvasDpr(ctx);
-      const variantKey = `${ambientVariantKey(ambientBackdrop)}|vfd:${this.vfdSubMode || 0}`;
+      const variantKey = `${ambientVariantKey(ambientBackdrop)}|vfd:${this.vfdSubMode || 0}|ctrl:${this.showControls ? 1 : 0}`;
+      const startHits = this.hitCount;
 
       const drawStaticPlate = (pctx) => {
         if (!ambOn) {
@@ -867,10 +1027,59 @@ export class PhotorealHifiSuite {
           const vuW = rw * 0.42, vuH = rh * 0.43;
           this._drawAnalogVUStatic(pctx, rx + rw * 0.055, ry + 54, vuW, vuH, '#06151c', 'CH-L POWER (WATTS)');
           this._drawAnalogVUStatic(pctx, rx + rw * 0.525, ry + 54, vuW, vuH, '#06151c', 'CH-R POWER (WATTS)');
-          this._drawKnob(pctx, rx + rw * 0.08, ry + rh - 36, 18, -0.9, true);
-          this._drawKnob(pctx, rx + rw * 0.92, ry + rh - 36, 18, 0.5, true);
-          this._drawBottomBarStatic(pctx, rx + rw * 0.14, ry + 54 + vuH + 14, rw * 0.72, rh - (54 + vuH + 30));
-          return { rx, ry, rw, rh, vuW, vuH };
+
+          const volX = rx + rw * 0.08, mixX = rx + rw * 0.92, knobY = ry + rh - 36;
+          this._drawKnob(pctx, volX, knobY, 18, -2.2 + this.volume * 4.4, true);
+          this._drawKnob(pctx, mixX, knobY, 18, -2.2 + Math.max(0, Math.min(1, this._curSfMix / 0.85)) * 4.4, true);
+          pctx.font = `700 8px ${MONO_FONT}`;
+          pctx.fillStyle = '#332919';
+          pctx.textAlign = 'center';
+          pctx.fillText('VOLUME', volX, Math.min(ry + rh - 6, knobY + 28));
+          pctx.fillText('SPACE MIX', mixX, Math.min(ry + rh - 6, knobY + 28));
+
+          let btnRow = null;
+          let barY = ry + 54 + vuH + 14;
+          let barH = Math.max(24, rh - (54 + vuH + 30));
+          if (this.showControls) {
+            const btnX0 = rx + rw * 0.14;
+            const btnTotalW = rw * 0.72;
+            const btnGap = Math.max(4, Math.min(8, btnTotalW * 0.01));
+            const btnH = Math.max(14, Math.min(22, rh * 0.062));
+            const btnY = ry + 54 + vuH + 10;
+            const btnW = (btnTotalW - btnGap * (ES_BTNS.length - 1)) / ES_BTNS.length;
+            btnRow = [];
+            for (let i = 0; i < ES_BTNS.length; i++) {
+              const [lbl, act, prm] = ES_BTNS[i];
+              const bx = btnX0 + i * (btnW + btnGap);
+              const bg = pctx.createLinearGradient(bx, btnY, bx, btnY + btnH);
+              bg.addColorStop(0, '#efe3cb');
+              bg.addColorStop(0.5, '#d7c6a6');
+              bg.addColorStop(1, '#b5a27f');
+              pctx.fillStyle = '#3a2f1c';
+              pctx.beginPath(); pctx.roundRect(bx - 1, btnY - 1, btnW + 2, btnH + 2, 3); pctx.fill();
+              pctx.fillStyle = bg;
+              pctx.beginPath(); pctx.roundRect(bx, btnY, btnW, btnH, 2.2); pctx.fill();
+              pctx.fillStyle = 'rgba(255,255,255,0.68)';
+              pctx.fillRect(bx + 1, btnY, Math.max(0, btnW - 2), 1);
+              pctx.fillStyle = '#1e170e';
+              pctx.font = `700 ${Math.max(6.5, Math.min(8.2, btnW * 0.12))}px ${MONO_FONT}`;
+              pctx.textAlign = 'center';
+              pctx.textBaseline = 'middle';
+              pctx.fillText(lbl, bx + btnW * 0.5, btnY + btnH * 0.5 + 1, Math.max(8, btnW - 6));
+              pctx.textBaseline = 'alphabetic';
+              this._addHit(bx, btnY, btnW, btnH, act, prm, 0, 0, lbl);
+              btnRow.push({ x: bx, y: btnY, w: btnW, h: btnH, act, prm, lbl });
+            }
+            this._addHit(volX - 24, knobY - 24, 48, 48, 'volKnob', 0, knobY - 24, knobY + 24, 'VOLUME');
+            this._addHit(mixX - 24, knobY - 24, 48, 48, 'sfMixKnob', 0, knobY - 24, knobY + 24, 'SPACE MIX');
+            barY = btnY + btnH + 8;
+            barH = Math.max(20, rh - (barY - ry) - 14);
+          }
+
+          this._drawBottomBarStatic(pctx, rx + rw * 0.14, barY, rw * 0.72, barH);
+          const hits = [];
+          for (let i = startHits; i < this.hitCount; i++) hits.push({ ...this.hits[i] });
+          return { rx, ry, rw, rh, vuW, vuH, barY, barH, volX, mixX, knobY, btnRow, hits };
         }
         if (mode === 'hifi8-mcintosh') {
           const capW = Math.max(8, rw * 0.012);
@@ -957,8 +1166,13 @@ export class PhotorealHifiSuite {
       const entry = deckPlateCache.getOrRender({ presetId: mode, w, h, dpr, variantKey }, drawStaticPlate);
       let L;
       if (entry) {
-        deckPlateCache.blit(ctx, entry, { clear: !ambOn });
         L = entry.meta;
+        if (entry.hit && L.hits) {
+          for (let i = 0; i < L.hits.length && this.hitCount < this.hits.length; i++) {
+            Object.assign(this.hits[this.hitCount++], L.hits[i]);
+          }
+        }
+        deckPlateCache.blit(ctx, entry, { clear: !ambOn });
       } else {
         L = drawStaticPlate(ctx);
       }
@@ -967,7 +1181,71 @@ export class PhotorealHifiSuite {
       if (mode === 'hifi8-sony-es') {
         this._drawAnalogVUDynamic(ctx, L.rx + L.rw * 0.055, L.ry + 54, L.vuW, L.vuH, this.vuL, this.vuPkL, '#fbbf24');
         this._drawAnalogVUDynamic(ctx, L.rx + L.rw * 0.525, L.ry + 54, L.vuW, L.vuH, this.vuR, this.vuPkR, '#38bdf8');
-        this._drawBottomBarDynamic(ctx, L.rx + L.rw * 0.14, L.ry + 54 + L.vuH + 14, L.rw * 0.72, L.rh - (54 + L.vuH + 30), '#fbbf24', '#ef4444');
+        this._drawBottomBarDynamic(ctx, L.rx + L.rw * 0.14, L.barY ?? (L.ry + 54 + L.vuH + 14), L.rw * 0.72, L.barH ?? (L.rh - (54 + L.vuH + 30)), '#fbbf24', '#ef4444');
+
+        // Dynamic live DSP mode readout & active LEDs on champagne ES pushbuttons
+        const modeTxt = this._curMasterBypass
+          ? 'BYPASS / DRY'
+          : (this._curSoundfield === 'off' ? 'DIRECT' : this._curSoundfield.toUpperCase());
+        const dbfbTxt = this._curDbfb ? ' · DBFB' : '';
+        ctx.save();
+        ctx.fillStyle = '#0c1419';
+        const pillW = Math.min(200, L.rw * 0.24);
+        const pillX = L.rx + (L.rw - pillW) * 0.5;
+        const pillY = L.ry + 20;
+        ctx.beginPath(); ctx.roundRect(pillX, pillY, pillW, 20, 4); ctx.fill();
+        ctx.strokeStyle = this._curMasterBypass ? '#f87171' : '#f59e0b';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.font = `700 9px ${MONO_FONT}`;
+        ctx.fillStyle = this._curMasterBypass ? '#fca5a5' : '#fde68a';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`DSP: ${modeTxt}${dbfbTxt}`, pillX + pillW * 0.5, pillY + 10.5, pillW - 10);
+        ctx.textBaseline = 'alphabetic';
+
+        if (L.btnRow) {
+          for (let i = 0; i < L.btnRow.length; i++) {
+            const b = L.btnRow[i];
+            const isLit = (b.act === 'setSoundfield' && !this._curMasterBypass && this._curSoundfield === b.prm)
+              || (b.act === 'toggleMasterBypass' && this._curMasterBypass)
+              || (b.act === 'dbfb' && this._curDbfb);
+            if (isLit) {
+              const col = b.act === 'toggleMasterBypass' ? '#ef4444' : (b.act === 'dbfb' ? '#38bdf8' : '#22c55e');
+              ctx.fillStyle = col;
+              ctx.fillRect(b.x + 5, b.y + 2, Math.max(4, b.w - 10), 2.5);
+              ctx.strokeStyle = col;
+              ctx.lineWidth = 1.2;
+              ctx.strokeRect(b.x + 0.5, b.y + 0.5, Math.max(1, b.w - 1), Math.max(1, b.h - 1));
+            }
+          }
+        }
+        // Dynamic arc ticks for live VOLUME / SPACE MIX knobs
+        if (Number.isFinite(L.volX) && Number.isFinite(L.mixX) && Number.isFinite(L.knobY)) {
+          const drawArcPos = (kx, ky, norm, col) => {
+            const n = Math.max(0, Math.min(1, Number.isFinite(norm) ? norm : 0));
+            const a = -Math.PI * 1.25 + n * Math.PI * 1.5;
+            ctx.strokeStyle = col;
+            ctx.lineWidth = 2.2;
+            ctx.beginPath();
+            ctx.arc(kx, ky, 21, -Math.PI * 1.25, a);
+            ctx.stroke();
+          };
+          drawArcPos(L.volX, L.knobY, this.volume, '#d97706');
+          drawArcPos(L.mixX, L.knobY, this._curSfMix / 0.85, '#0284c7');
+        }
+        // Stage 2 hover highlight (zero plate cache rebuilds on mousemove)
+        if (this.showControls && this.hoverIdx >= 0 && this.hoverIdx < this.hitCount) {
+          const hh = this.hits[this.hoverIdx];
+          ctx.strokeStyle = 'rgba(255, 226, 150, 0.72)';
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.roundRect(hh.x, hh.y, hh.w, hh.h, 3);
+          ctx.fill();
+          ctx.stroke();
+        }
+        ctx.restore();
       } else if (mode === 'hifi8-mcintosh') {
         this._drawAnalogVUDynamic(ctx, L.rx + L.rw * 0.045, L.ry + 54, L.vuW, L.vuH, this.vuL, this.vuPkL, '#e0f2fe');
         this._drawAnalogVUDynamic(ctx, L.rx + L.rw * 0.585, L.ry + 54, L.vuW, L.vuH, this.vuR, this.vuPkR, '#e0f2fe');

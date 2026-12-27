@@ -11,14 +11,14 @@ Precision desktop & browser real-time audio spectrum analyzer, **ITU-R BS.1770-4
   - `app/renderer/canvas-engine.js` — Zero-allocation High-DPI 2D engine coordinating 35+ modular suites including `lab-spectrometer-suite.js` (30 laboratory spectrometers & instruments), `photoreal-hifi-suite.js`, `mastering-eq-suite.js`, `car-audio-decks.js`, `cinematic-worlds-suite.js`, `skunkworks-suite.js`, `luxury-automotive-suite.js`, `circuit-pcb-suite.js`, and more.
   - `app/renderer/webgl-engine.js` + `app/renderer/topo-shaders.js` — Strict on-demand 3D WebGL shader engine (0 MB VRAM when dormant) including the 20-preset **Topographical Atlas**, **Holographic & Kinetic Light**, **4K Fluid Horizons**, **Fractal Geometry**, and live **Custom GLSL Shader Studio**.
 - **Visuals Studio Atlas & Taxonomy**:
-  - `app/renderer/presets.js` — Canonical registry of all **483** presets (`347` 2D/AudioMotion + `136` 3D WebGL) across **46** curated suites.
+  - `app/renderer/presets.js` — Canonical registry of all **575** presets (`68` active / `507` archive) across **46** curated suites.
   - `app/renderer/gallery-taxonomy.js` — Pure taxonomy, 7-Realm hierarchy, multi-token instant search, engine filtering, and sorting logic.
 
 ## Commands
 
 ```bash
 npm run dev       # Start local web server on http://localhost:3000
-npm run build     # Build standalone offline bundle (sonora-standalone.html)
+npm run build     # Build standalone offline bundle (sonora-standalone.html + 3 per-engine archive chunks: sonora-archive-webgl.js, sonora-archive-cinema.js, sonora-archive-canvas.js)
 npm run lint      # Run Node syntax checks across all JS/MJS modules
 npm test          # Run unit tests (taxonomy, visual helpers, audio router)
 ```

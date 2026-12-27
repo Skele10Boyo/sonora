@@ -133,6 +133,12 @@ export class CarAudioDeckRenderer {
     this.isLight = false;
     this.accentColor = null;
     this.volume = 0.85;
+    this.dspState = null;
+    this._curSoundfield = 'off';
+    this._curMasterBypass = false;
+    this._curEqBypass = false;
+    this._curDbfb = false;
+    this._curDsee = false;
     this._isPlaying = false;
     this._trackTitle = 'NO DISC';
     this.onAction = null;
@@ -230,7 +236,7 @@ export class CarAudioDeckRenderer {
 
     // Hitbox pool
     this.hits = Array.from({ length: 128 }, () => ({
-      x: 0, y: 0, w: 0, h: 0, action: '', param: 0, minY: 0, maxY: 0,
+      x: 0, y: 0, w: 0, h: 0, action: '', param: 0, minY: 0, maxY: 0, label: '',
     }));
     this.hitCount = 0;
     this.hoverIdx = -1;
@@ -331,17 +337,43 @@ export class CarAudioDeckRenderer {
     this.isLight = !!isLight;
   }
 
+  setDspState(state) {
+    this.dspState = state || null;
+  }
+
   _toDeckX(px) { return (px - this._offX) / (this._scale || 1); }
   _toDeckY(py) { return (py - this._offY) / (this._scale || 1); }
 
-  _addHit(x, y, w, h, action, param = 0, minY = 0, maxY = 0) {
+  _addHit(x, y, w, h, action, param = 0, minY = 0, maxY = 0, label = '') {
     if (this.hitCount >= this.hits.length) return -1;
     const idx = this.hitCount++;
     const s = this.hits[idx];
     s.x = x; s.y = y; s.w = w; s.h = h;
     s.action = action; s.param = param;
     s.minY = minY; s.maxY = maxY;
+    s.label = label || '';
     return idx;
+  }
+
+  getHitRegionsCss() {
+    const out = [];
+    const sc = this._scale || 1;
+    const ox = this._offX || 0;
+    const oy = this._offY || 0;
+    for (let i = 0; i < this.hitCount; i++) {
+      const h = this.hits[i];
+      if (!h.action) continue;
+      out.push({
+        action: h.action,
+        param: h.param,
+        label: h.label || '',
+        cssX: ox + h.x * sc,
+        cssY: oy + h.y * sc,
+        cssW: h.w * sc,
+        cssH: h.h * sc,
+      });
+    }
+    return out;
   }
 
   _findHit(dx, dy) {
@@ -446,15 +478,36 @@ export class CarAudioDeckRenderer {
         this.xe744Dspl = (this.xe744Dspl + 1) % 3;
         this.onAction?.('toast', `XE-744 Display: ${['Classic Bars + Peaks', 'Contrast Split', 'Peak Hold Matrix'][this.xe744Dspl]}`);
         return true;
+      case 'soundfield':
+      case 'setSoundfield': {
+        const rawTarget = String(h.param || 'hall');
+        const target = rawTarget === 'plate' ? 'studio' : rawTarget;
+        const cur = this._curSoundfield === 'plate' ? 'studio' : this._curSoundfield;
+        const nextMode = cur === target ? 'off' : target;
+        this._curSoundfield = nextMode;
+        this.onAction?.('setSoundfield', nextMode);
+        return true;
+      }
       case 'xe744SubHz':
         this.xe744SubHz = this.xe744SubHz === 70 ? 120 : 70;
+        this.onAction?.('setDbfbFreq', this.xe744SubHz);
         this.onAction?.('toast', `XE-744 Subwoofer LPF: ${this.xe744SubHz} Hz`);
         return true;
       case 'xe744Preset': {
         this.xe744Preset = h.param;
-        const eqKeys = ['sonyClear', 'rock', 'jazz', 'classic', 'sub', 'flat', 'sonyClear', 'warm', 'vocal', 'sub'];
-        const mapped = ['sonyClear', 'sub', 'warm', 'vocal', 'sub', 'flat', 'sonyClear', 'warm', 'vocal', 'sub'][h.param] || 'sonyClear';
-        this.onAction?.('eqPreset', mapped);
+        const curveNames = ['pops', 'rock', 'jazz', 'classic', 'bgm'];
+        const curve = CAR_XE744_CURVES[curveNames[h.param]];
+        if (curve) {
+          // Apply 10-band XE-744 acoustic curve onto Sonora's 5-band parametric EQ
+          const mapIdx = [[0, 1], [2, 3], [4, 5], [6, 7], [8, 9]];
+          for (let b = 0; b < 5; b++) {
+            const db = Math.round(((curve[mapIdx[b][0]] + curve[mapIdx[b][1]]) * 0.5) * 2) / 2;
+            this.onAction?.('eqBand', { band: b, db });
+          }
+        } else {
+          const mapped = ['sonyClear', 'sub', 'warm', 'vocal', 'sub', 'flat', 'sonyClear', 'warm', 'vocal', 'sub'][h.param] || 'sonyClear';
+          this.onAction?.('eqPreset', mapped);
+        }
         this.onAction?.('toast', `XE-744 Preset ${h.param < 5 ? ['POPS', 'ROCK', 'JAZZ', 'CLASSIC', 'BGM'][h.param] : 'USER ' + (h.param - 4)}`);
         return true;
       }
@@ -468,7 +521,7 @@ export class CarAudioDeckRenderer {
         return true;
       case 'xe90Eq':
         this.xe90EqOn = !this.xe90EqOn;
-        if (!this.xe90EqOn) this.onAction?.('eqPreset', 'flat');
+        this.onAction?.('toggleEqBypass');
         this.onAction?.('toast', `XE-90MkII Equalizer: ${this.xe90EqOn ? 'ON' : 'BYPASS'}`);
         return true;
       case 'xe90SubBtn':
@@ -477,11 +530,12 @@ export class CarAudioDeckRenderer {
         return true;
       case 'xe90Freq':
         this.xe90FreqHz = this.xe90FreqHz === 80 ? 120 : 80;
+        this.onAction?.('setDbfbFreq', this.xe90FreqHz);
         this.onAction?.('toast', `XE-90MkII Sub LPF: ${this.xe90FreqHz} Hz`);
         return true;
       case 'alpDefeat':
         this.alp3331Defeat = !this.alp3331Defeat;
-        if (this.alp3331Defeat) this.onAction?.('eqPreset', 'flat');
+        this.onAction?.('toggleEqBypass');
         this.onAction?.('toast', `Alpine 3331 EQ: ${this.alp3331Defeat ? 'DEFEAT' : 'ACTIVE'}`);
         return true;
       case 'alpSub':
@@ -501,7 +555,7 @@ export class CarAudioDeckRenderer {
         return true;
       case 'bpEq':
         this.bpEq = !this.bpEq;
-        this.onAction?.('eqPreset', this.bpEq ? 'sonyClear' : 'flat');
+        this.onAction?.('toggleEqBypass');
         return true;
       case 'xplodAnim':
         this.xplodAnim = (this.xplodAnim + 1) % 4;
@@ -517,7 +571,6 @@ export class CarAudioDeckRenderer {
         return true;
       }
       case 'esSave':
-        this.onAction?.('eqPreset', 'sonyClear');
         this.onAction?.('toast', 'Mobile ES Custom EQ Curve Stored');
         return true;
       case 'esRta':
@@ -537,7 +590,7 @@ export class CarAudioDeckRenderer {
         return true;
       case 'nakDirect':
         this.nakDirect = !this.nakDirect;
-        if (this.nakDirect) this.onAction?.('eqPreset', 'flat');
+        this.onAction?.('toggleEqBypass');
         this.onAction?.('toast', `Pure Direct: ${this.nakDirect ? 'ACTIVE' : 'OFF'}`);
         return true;
       case 'p99Mode':
@@ -551,7 +604,8 @@ export class CarAudioDeckRenderer {
         return true;
       case 'p99Xover':
         this.p99Xover = !this.p99Xover;
-        this.onAction?.('toast', `4-Way Active X-Over Overlay: ${this.p99Xover ? 'ON' : 'OFF'}`);
+        this.onAction?.('toggleEqBypass');
+        this.onAction?.('toast', `4-Way Active X-Over: ${this.p99Xover ? 'ON' : 'EQ BYPASS'}`);
         return true;
       case 'dimmer':
         this.dimmerIdx = (this.dimmerIdx + 1) % 3;
@@ -1007,7 +1061,7 @@ export class CarAudioDeckRenderer {
     }
     const dpr = this._resolveDpr(ctx, w, h);
     const acHex = this.accentColor?.hex || '';
-    const fullKey = `${ambOn ? ambientVariantKey(ambientBackdrop) : 'amb0'}|dim:${this.dimmerIdx}|ac:${acHex}|h:${this.hoverIdx}|d:${this.dragHitIdx}|${variantKey}`;
+    const fullKey = `${ambOn ? ambientVariantKey(ambientBackdrop) : 'amb0'}|dim:${this.dimmerIdx}|ac:${acHex}|${variantKey}`;
     const startHits = this.hitCount;
 
     const computeStage = () => {
@@ -1068,6 +1122,16 @@ export class CarAudioDeckRenderer {
     ctx.translate(L.ox, L.oy);
     ctx.scale(L.scale, L.scale);
     drawDynamicFn(ctx, 0, 0, refW, refH, L.extra);
+    if (this.hoverIdx >= 0 && this.hoverIdx < this.hitCount) {
+      const hh = this.hits[this.hoverIdx];
+      ctx.strokeStyle = 'rgba(255, 224, 150, 0.56)';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.roundRect(hh.x, hh.y, hh.w, hh.h, 3);
+      ctx.fill();
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
@@ -1250,7 +1314,7 @@ export class CarAudioDeckRenderer {
   /* ---------------- Backlit Automotive Tactile Keys, Sliders & Rotary Encoders ---------------- */
   _drawCarBtn(ctx, x, y, w, h, label, opts = {}) {
     const ix = Math.round(x), iy = Math.round(y), iw = Math.round(w), ih = Math.round(h);
-    const hitIdx = opts.action ? this._addHit(ix - 2, iy - 2, iw + 4, ih + 4, opts.action, opts.param) : -1;
+    const hitIdx = opts.action ? this._addHit(ix - 2, iy - 2, iw + 4, ih + 4, opts.action, opts.param, 0, 0, opts.label || label || '') : -1;
     const hovered = hitIdx >= 0 && this.hoverIdx === hitIdx;
     const rad = opts.rad ?? 3;
 
@@ -1407,6 +1471,8 @@ export class CarAudioDeckRenderer {
 
   /* ---------------- Master Router ---------------- */
   render(ctx, w, h, mode, data, eqGains, eqFreqs, eqQs, trackTitle, volume = 0.85, dt = 0.01667, isPlaying = false) {
+    const d = data || {};
+    const ds = this.dspState;
     this.hitCount = 0;
     this.volume = volume;
     this._dt = dt > 0.0005 && dt < 0.1 ? dt : 0.01667;
@@ -1417,6 +1483,25 @@ export class CarAudioDeckRenderer {
       this._trackTitle = (trackTitle || 'SONORA HI-FI AUDIO').toUpperCase();
     }
 
+    const rawSf = d.soundfield ?? ds?.soundfield ?? 'off';
+    this._curSoundfield = rawSf === 'plate' ? 'studio' : rawSf;
+    this._curMasterBypass = !!(d.masterBypass ?? ds?.masterBypass);
+    this._curEqBypass = !!(d.eqBypass ?? ds?.eqBypass);
+    this._curDbfb = !!(d.dbfb ?? ds?.dbfb);
+    this._curDsee = !!(d.dsee ?? ds?.dsee);
+
+    // Bi-directionally sync 14-band Mobile ES & 10-band P99RS sliders with incoming 5-band eqGains when not dragging
+    if (this.dragHitIdx < 0 && Array.isArray(eqGains) && eqGains.length >= 5) {
+      for (let i = 0; i < 14; i++) {
+        const v = Number(eqGains[CAR_ES_TO_5[i]]);
+        if (Number.isFinite(v)) this._es14Gains[i] = Math.max(-12, Math.min(12, v));
+      }
+      for (let i = 0; i < 10; i++) {
+        const v = Number(eqGains[CAR_HOIST_P99_TO_5[i]]);
+        if (Number.isFinite(v)) this._p99Gains[i] = Math.max(-12, Math.min(12, v));
+      }
+    }
+
     if (this._gradW !== w || this._gradH !== h || this._gradMode !== mode) {
       this._gradW = w;
       this._gradH = h;
@@ -1424,7 +1509,7 @@ export class CarAudioDeckRenderer {
       this._grads.clear();
     }
 
-    const silent = !data || (data.rmsLin || 0) <= 0.00012;
+    const silent = (d.rmsLin || 0) <= 0.00012;
     if (silent) {
       this._energy *= Math.exp(-this._dt * 32);
       this._bass *= Math.exp(-this._dt * 32);
@@ -1435,29 +1520,29 @@ export class CarAudioDeckRenderer {
       if (this._mid < 0.0015) this._mid = 0;
       if (this._high < 0.0015) this._high = 0;
     } else {
-      const eTgt = Math.min(1, (data.rmsLin || 0) * 4.4);
+      const eTgt = Math.min(1, (d.rmsLin || 0) * 4.4);
       const a = 1 - Math.exp(-this._dt * 58);
       this._energy += (eTgt - this._energy) * a;
-      this._bass += ((data.bass || 0) - this._bass) * a;
-      this._mid += ((data.mid || 0) - this._mid) * a;
-      this._high += ((data.high || 0) - this._high) * a;
+      this._bass += ((d.bass || 0) - this._bass) * a;
+      this._mid += ((d.mid || 0) - this._mid) * a;
+      this._high += ((d.high || 0) - this._high) * a;
     }
 
     switch (mode) {
-      case 'car-sony-xe744':     this._drawSonyXE744(ctx, w, h, data); break;
-      case 'car-sony-xe8mk2':    this._drawSonyXE8Mk2(ctx, w, h, data); break;
-      case 'car-sony-xe90mk2':   this._drawSonyXE90Mk2(ctx, w, h, data); break;
-      case 'car-alpine-3331':    this._drawAlpine3331(ctx, w, h, data); break;
-      case 'car-alpine-cda7930': this._drawAlpine7930(ctx, w, h, data); break;
-      case 'car-sony-blackpanel':this._drawSonyBlackPanel(ctx, w, h, data); break;
-      case 'car-sony-xplod-m630':this._drawSonyXplodM630(ctx, w, h, data); break;
-      case 'car-sony-mobile-es': this._drawSonyMobileES(ctx, w, h, data, eqGains); break;
-      case 'car-jdm-tower':      this._drawJdmTower(ctx, w, h, data); break;
+      case 'car-sony-xe744':     this._drawSonyXE744(ctx, w, h, d); break;
+      case 'car-sony-xe8mk2':    this._drawSonyXE8Mk2(ctx, w, h, d); break;
+      case 'car-sony-xe90mk2':   this._drawSonyXE90Mk2(ctx, w, h, d); break;
+      case 'car-alpine-3331':    this._drawAlpine3331(ctx, w, h, d); break;
+      case 'car-alpine-cda7930': this._drawAlpine7930(ctx, w, h, d); break;
+      case 'car-sony-blackpanel':this._drawSonyBlackPanel(ctx, w, h, d); break;
+      case 'car-sony-xplod-m630':this._drawSonyXplodM630(ctx, w, h, d); break;
+      case 'car-sony-mobile-es': this._drawSonyMobileES(ctx, w, h, d, eqGains); break;
+      case 'car-jdm-tower':      this._drawJdmTower(ctx, w, h, d); break;
       case 'car-nakamichi-cd700':
-        this._drawNakamichiCD700(ctx, w, h, data);
+        this._drawNakamichiCD700(ctx, w, h, d);
         break;
       case 'car-pioneer-p99rs':
-        this._drawPioneerP99RS(ctx, w, h, data);
+        this._drawPioneerP99RS(ctx, w, h, d);
         break;
       case 'car-pioneer-oel':
       case 'car-kenwood-kdc':
@@ -1469,9 +1554,9 @@ export class CarAudioDeckRenderer {
       case 'car-alpine-iva':
         this._ensureArchivedCarState();
         if (_archivedCarVideo?.renderCarVideoDeck) {
-          _archivedCarVideo.renderCarVideoDeck(this, ctx, w, h, mode, data, eqGains);
+          _archivedCarVideo.renderCarVideoDeck(this, ctx, w, h, mode, d, eqGains);
         } else {
-          this._drawSonyXE744(ctx, w, h, data);
+          this._drawSonyXE744(ctx, w, h, d);
         }
         break;
       case 'car-mcintosh-mx406':
@@ -1483,9 +1568,9 @@ export class CarAudioDeckRenderer {
       case 'car-denon-dct':
         this._ensureArchivedCarState();
         if (_archivedCarLegends?.renderCarLegendDeck) {
-          _archivedCarLegends.renderCarLegendDeck(this, ctx, w, h, mode, data, eqGains);
+          _archivedCarLegends.renderCarLegendDeck(this, ctx, w, h, mode, d, eqGains);
         } else {
-          this._drawSonyXE744(ctx, w, h, data);
+          this._drawSonyXE744(ctx, w, h, d);
         }
         break;
       case 'car-sony-cdx-m8800':
@@ -1498,12 +1583,12 @@ export class CarAudioDeckRenderer {
       case 'car-audiocontrol-eqs':
         this._ensureArchivedCarState();
         if (_archivedCarIcons?.renderCarIconDeck) {
-          _archivedCarIcons.renderCarIconDeck(this, ctx, w, h, mode, data, eqGains);
+          _archivedCarIcons.renderCarIconDeck(this, ctx, w, h, mode, d, eqGains);
         } else {
-          this._drawSonyXE744(ctx, w, h, data);
+          this._drawSonyXE744(ctx, w, h, d);
         }
         break;
-      default:                   this._drawSonyXE744(ctx, w, h, data); break;
+      default:                   this._drawSonyXE744(ctx, w, h, d); break;
     }
   }
 
@@ -1528,13 +1613,27 @@ export class CarAudioDeckRenderer {
       pctx.textAlign = 'right';
       pctx.fillText('SYNTHESIZED GRAPHIC EQUALIZER  XE-744', rx + rw - 118, ry + 30);
 
+      // DSP soundfield hit-pills along top header strip
+      const sfPills = [
+        ['HALL', 'hall'], ['JAZZ', 'jazz'], ['STADIUM', 'stadium'], ['LIVE', 'live'],
+      ];
+      const xeSfBtns = [];
+      for (let i = 0; i < sfPills.length; i++) {
+        const [lbl, modeId] = sfPills[i];
+        const px = rx + 260 + i * 74;
+        this._drawCarBtn(pctx, px, ry + 14, 68, 20, lbl, {
+          textCol: btnGlowTxt, fontSize: 7.4, action: 'soundfield', param: modeId, rad: 4,
+        });
+        xeSfBtns.push({ x: px, y: ry + 14, w: 68, h: 20, modeId });
+      }
+
       this._drawCarBtn(pctx, rx + 18, ry + 54, 72, 26, 'SUBW', { textCol: btnGlowTxt, action: 'dbfb', rad: 5 });
       this._drawCarBtn(pctx, rx + 18, ry + 96, 72, 26, 'FAD', { textCol: btnGlowTxt, action: 'xe744SubHz', rad: 5 });
       this._drawCarBtn(pctx, rx + 18, ry + 150, 72, 66, '+', { textCol: btnGlowTxt, fontSize: 18, action: 'volUp', rad: 7 });
       this._drawCarBtn(pctx, rx + 18, ry + 220, 72, 66, '-', { textCol: btnGlowTxt, fontSize: 20, action: 'volDown', rad: 7 });
       this._drawCarBtn(pctx, rx + rw - 90, ry + 54, 72, 26, 'DIM', { textCol: btnGlowTxt, action: 'dimmer', rad: 5 });
       this._drawCarBtn(pctx, rx + rw - 90, ry + 96, 72, 26, 'ILM', { textCol: btnGlowTxt, action: 'xe744Ilm', rad: 5 });
-      this._drawCarBtn(pctx, rx + rw - 90, ry + 150, 72, 66, 'EQ', { textCol: btnGlowTxt, fontSize: 12, action: 'eqPreset', param: 'sonyClear', rad: 7 });
+      this._drawCarBtn(pctx, rx + rw - 90, ry + 150, 72, 66, 'EQ', { textCol: btnGlowTxt, fontSize: 12, action: 'toggleEqBypass', rad: 7 });
       this._drawCarBtn(pctx, rx + rw - 90, ry + 220, 72, 66, 'DSPL', { textCol: btnGlowTxt, fontSize: 11, action: 'xe744Dspl', rad: 7 });
 
       const vx = rx + 114, vy = ry + 48, vw = rw - 228, vh = 228;
@@ -1560,7 +1659,7 @@ export class CarAudioDeckRenderer {
 
       pctx.fillStyle = this.xe744Ilm === 1 ? '#a3e635' : '#fbbf24';
       pctx.beginPath(); pctx.roundRect(vx + 15, vy + 82, 48, 22, 3); pctx.fill();
-      this._addHit(vx + 15, vy + 82, 48, 22, 'xe744SubHz');
+      this._addHit(vx + 15, vy + 82, 48, 22, 'xe744SubHz', 0, 0, 0, 'SUB HZ');
       pctx.fillStyle = '#071206';
       pctx.font = `800 11px ${CAR_FONT_MONO}`;
       pctx.textAlign = 'center';
@@ -1640,9 +1739,25 @@ export class CarAudioDeckRenderer {
         });
       }
 
-      return { vx, vy, specX, specY, specW, specH, rows, rowStep, segH, colW, barW, zeroRow, sensSegs, sensStep, sensH };
-    }, (dctx, _rx, _ry, _rw, _rh, L) => {
-      const { vx, vy, specX, specY, specW, specH, rows, rowStep, segH, colW, barW, zeroRow, sensSegs, sensStep, sensH } = L;
+      return { vx, vy, specX, specY, specW, specH, rows, rowStep, segH, colW, barW, zeroRow, sensSegs, sensStep, sensH, xeSfBtns };
+    }, (dctx, rx, ry, rw, _rh, L) => {
+      const { vx, vy, specX, specY, specW, specH, rows, rowStep, segH, colW, barW, zeroRow, sensSegs, sensStep, sensH, xeSfBtns } = L;
+      // Dynamic active bars on XE-744 DSP soundfield pills & EQ bypass / DBFB buttons
+      if (xeSfBtns) {
+        for (let i = 0; i < xeSfBtns.length; i++) {
+          const b = xeSfBtns[i];
+          if (!this._curMasterBypass && this._curSoundfield === b.modeId) {
+            dctx.fillStyle = upperCol;
+            dctx.fillRect(b.x + 6, b.y + b.h - 3.5, b.w - 12, 2);
+          }
+        }
+      }
+      if (this._curDbfb) {
+        dctx.fillStyle = '#fbbf24';
+        dctx.fillRect(rx + 24, ry + 76, 60, 2.2);
+      }
+      dctx.fillStyle = this._curEqBypass ? '#ef4444' : upperCol;
+      dctx.fillRect(rx + rw - 84, ry + 210, 60, 2.5);
       const subLvl = 0.25 + this._bass * 0.75;
       if (this._bass > 0.01) {
         dctx.fillStyle = upperCol;
@@ -2554,10 +2669,11 @@ export class CarAudioDeckRenderer {
     const variantKey = `rta:${this.esShowRta ? 1 : 0}|eq:${this.showEqLine !== false ? 1 : 0}|sel:${selBand}|g:${this._esGainsKey}`;
 
     this._renderWithCarPlate(ctx, w, h, 'car-sony-mobile-es', 1080, 560, 'es', variantKey, (pctx, rx, ry, rw, rh) => {
-      this._drawCarBtn(pctx, rx + 64, ry - 4, 86, 14, '', { action: 'prev', rad: 2 });
-      this._drawCarBtn(pctx, rx + 190, ry - 4, 150, 14, '', { action: 'volUp', rad: 2 });
-      this._drawCarBtn(pctx, rx + rw - 340, ry - 4, 150, 14, '', { action: 'next', rad: 2 });
-      this._drawCarBtn(pctx, rx + rw - 150, ry - 4, 86, 14, '', { action: 'playPause', rad: 2 });
+      this._drawCarBtn(pctx, rx + 64, ry - 4, 86, 14, '', { action: 'prev', rad: 2, label: 'HOME' });
+      this._drawCarBtn(pctx, rx + 190, ry - 4, 72, 14, '', { action: 'volStep', param: -0.07, rad: 2, label: 'VOL -' });
+      this._drawCarBtn(pctx, rx + 268, ry - 4, 72, 14, '', { action: 'volStep', param: 0.07, rad: 2, label: 'VOL +' });
+      this._drawCarBtn(pctx, rx + rw - 340, ry - 4, 150, 14, '', { action: 'next', rad: 2, label: 'TRACK' });
+      this._drawCarBtn(pctx, rx + rw - 150, ry - 4, 86, 14, '', { action: 'playPause', rad: 2, label: 'PLAY' });
 
       this._drawDinBezel(pctx, rx, ry + 6, rw, rh - 10, 'piano', 18);
 
@@ -2572,7 +2688,7 @@ export class CarAudioDeckRenderer {
 
       pctx.fillStyle = 'rgba(255,255,255,0.12)';
       pctx.beginPath(); pctx.arc(sx + 48, sy + 40, 22, 0, Math.PI * 2); pctx.fill();
-      this._addHit(sx + 24, sy + 16, 48, 48, 'prevPreset');
+      this._addHit(sx + 24, sy + 16, 48, 48, 'prevPreset', 0, 0, 0, 'BACK');
       pctx.strokeStyle = '#ffffff'; pctx.lineWidth = 2.4;
       pctx.beginPath();
       pctx.arc(sx + 49, sy + 42, 7.5, -Math.PI * 0.5, Math.PI * 0.65);
@@ -2580,15 +2696,39 @@ export class CarAudioDeckRenderer {
       pctx.moveTo(sx + 42, sy + 35); pctx.lineTo(sx + 49, sy + 40);
       pctx.stroke();
 
-      pctx.font = `500 22px ${CAR_FONT_UI}`; pctx.fillStyle = '#f8fafc'; pctx.textAlign = 'left';
-      pctx.fillText('Edit Custom EQ', sx + 88, sy + 48);
+      pctx.font = `500 20px ${CAR_FONT_UI}`; pctx.fillStyle = '#f8fafc'; pctx.textAlign = 'left';
+      pctx.fillText('Custom EQ', sx + 86, sy + 47);
+
+      // DSP touch pills along top header between title & RTA/Save
+      const esSpecs = [
+        ['HALL', 'soundfield', 'hall'],
+        ['JAZZ', 'soundfield', 'jazz'],
+        ['STADIUM', 'soundfield', 'stadium'],
+        ['LIVE', 'soundfield', 'live'],
+        ['STUDIO', 'soundfield', 'studio'],
+        ['DBFB', 'dbfb', 0],
+        ['BYPASS', 'toggleMasterBypass', 0],
+      ];
+      const esBtns = [];
+      const esX0 = sx + 224;
+      const esAvail = (sx + sw - 352) - esX0;
+      const esGap = 5;
+      const esW = (esAvail - esGap * (esSpecs.length - 1)) / esSpecs.length;
+      for (let i = 0; i < esSpecs.length; i++) {
+        const [lbl, act, prm] = esSpecs[i];
+        const bx = esX0 + i * (esW + esGap);
+        this._drawCarBtn(pctx, bx, sy + 24, esW, 32, lbl, {
+          textCol: '#e2e8f0', action: act, param: prm, fontSize: 7.4, rad: 16,
+        });
+        esBtns.push({ x: bx, y: sy + 24, w: esW, h: 32, act, prm });
+      }
 
       this._drawCarBtn(pctx, sx + sw - 340, sy + 20, 118, 40, this.esShowRta ? 'RTA: LIVE' : 'RTA: OFF', {
         textCol: this.esShowRta ? '#38bdf8' : '#94a3b8', action: 'esRta', fontSize: 10.5, rad: 20,
       });
       pctx.fillStyle = 'rgba(255,255,255,0.14)';
       pctx.beginPath(); pctx.roundRect(sx + sw - 208, sy + 20, 174, 40, 20); pctx.fill();
-      this._addHit(sx + sw - 208, sy + 20, 174, 40, 'esSave');
+      this._addHit(sx + sw - 208, sy + 20, 174, 40, 'esSave', 0, 0, 0, 'SAVE');
       pctx.font = `600 15px ${CAR_FONT_UI}`; pctx.fillStyle = '#f8fafc'; pctx.textAlign = 'center';
       pctx.fillText('Save', sx + sw - 121, sy + 45);
       pctx.fillStyle = 'rgba(255,255,255,0.22)'; pctx.fillRect(sx + 20, sy + 78, sw - 40, 1);
@@ -2624,7 +2764,7 @@ export class CarAudioDeckRenderer {
         }
         const py = midY - (this._es14Gains[i] / 12) * (eqH * 0.5);
         const pw = colW * 0.68, ph = 18;
-        this._addHit(cx - colW * 0.45, eqY - 10, colW * 0.9, eqH + 20, 'esSlider', i, eqY, eqY + eqH);
+        this._addHit(cx - colW * 0.45, eqY - 10, colW * 0.9, eqH + 20, 'esSlider', i, eqY, eqY + eqH, CAR_ES14_LABELS[i]);
         pctx.fillStyle = 'rgba(0,0,0,0.45)';
         pctx.beginPath(); pctx.roundRect(cx - pw * 0.5, py - ph * 0.5 + 2, pw, ph, 3); pctx.fill();
         pctx.fillStyle = pillGold;
@@ -2639,7 +2779,7 @@ export class CarAudioDeckRenderer {
 
       const selX = eqX + (selBand + 0.5) * colW;
       const drawNudge = (ny, isUp, act) => {
-        const hitIdx = this._addHit(selX - 24, ny - 24, 48, 48, act);
+        const hitIdx = this._addHit(selX - 24, ny - 24, 48, 48, act, 0, 0, 0, isUp ? 'EQ UP' : 'EQ DOWN');
         pctx.fillStyle = hitIdx >= 0 && this.hoverIdx === hitIdx ? 'rgba(255,255,255,0.18)' : 'rgba(255,255,255,0.08)';
         pctx.beginPath(); pctx.arc(selX, ny, 22, 0, Math.PI * 2); pctx.fill();
         pctx.strokeStyle = '#f8fafc'; pctx.lineWidth = 2.4; pctx.beginPath();
@@ -2661,8 +2801,24 @@ export class CarAudioDeckRenderer {
       pctx.fillText('MOBILE', esX + 18, esY - 3);
       drawSonyEsBadge(pctx, esX, esY, 17, { finish: 'gold' });
 
-      return { eqX, eqY, eqW, eqH, colW };
+      return { eqX, eqY, eqW, eqH, colW, esBtns };
     }, (dctx, _rx, _ry, _rw, _rh, L) => {
+      if (L.esBtns) {
+        for (let i = 0; i < L.esBtns.length; i++) {
+          const b = L.esBtns[i];
+          const isLit = (b.act === 'soundfield' && !this._curMasterBypass && this._curSoundfield === b.prm)
+            || (b.act === 'dbfb' && this._curDbfb)
+            || (b.act === 'toggleMasterBypass' && this._curMasterBypass);
+          if (isLit) {
+            const col = b.act === 'toggleMasterBypass' ? '#ef4444' : (b.act === 'dbfb' ? '#38bdf8' : pillGold);
+            dctx.strokeStyle = col;
+            dctx.lineWidth = 1.6;
+            dctx.beginPath();
+            dctx.roundRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2, 15);
+            dctx.stroke();
+          }
+        }
+      }
       if (!this.esShowRta || this._energy <= 0.002) return;
       const { eqX, eqY, eqW, eqH, colW } = L;
       dctx.beginPath();
@@ -3218,17 +3374,20 @@ export class CarAudioDeckRenderer {
         this._drawAnalogVuPodDynamic(dctx, nx + nw * 0.28, ny + nh * 0.58, 76, this._vuL, this._vuPkL, { needleCol: '#b91c1c' });
         this._drawAnalogVuPodDynamic(dctx, nx + nw * 0.72, ny + nh * 0.58, 76, this._vuR, this._vuPkR, { needleCol: '#b91c1c' });
       } else {
-        const wPts = data?.waveMain;
+        const wPts = data?.timeL;
+        const hasWave = wPts && wPts.length > 0 && this._energy > 0.001;
         dctx.strokeStyle = nakCol; dctx.lineWidth = 2.4;
         dctx.beginPath();
         for (let i = 0; i < 64; i++) {
           const u = i / 63;
-          const s = (!wPts || this._energy <= 0.001) ? 0 : wPts[(u * (wPts.length - 1)) | 0];
+          const raw = hasWave ? wPts[(u * (wPts.length - 1)) | 0] : 0;
+          const s = Number.isFinite(raw) ? Math.max(-1.5, Math.min(1.5, raw)) : 0;
           const wx = nx + 24 + u * (nw - 48), wy = ny + 124 + s * 46 * this._energy;
           if (i === 0) dctx.moveTo(wx, wy); else dctx.lineTo(wx, wy);
         }
         dctx.stroke();
-        const corr = this._energy > 0.001 ? Math.max(-1, Math.min(1, data?.corr ?? 0.85)) : 0;
+        const rawCorr = Number.isFinite(data?.corr) ? data.corr : 0.85;
+        const corr = this._energy > 0.001 ? Math.max(-1, Math.min(1, rawCorr)) : 0;
         dctx.fillStyle = nakCol;
         dctx.fillRect(nx + nw * 0.5 + corr * (nw * 0.5 - 70) - 8, ny + nh - 36, 16, 16);
       }
@@ -3276,7 +3435,7 @@ export class CarAudioDeckRenderer {
       this._drawCarBtn(pctx, rx + rw - 142, ry + 232, 100, 26, this.p99Xover ? '4-WAY X-OVER' : 'FLAT', { fontSize: 8, textCol: this.p99Xover ? '#fde047' : '#94a3b8', action: 'p99Xover' });
 
       const ox = rx + 178, oy = ry + 48, ow = rw - 356, oh = 232;
-      this._addHit(ox, oy, ow, oh, 'p99ModeNext');
+      this._addHit(ox, oy, ow, oh, 'p99ModeNext', 0, 0, 0, 'DISPLAY');
       this._beginCarLens(pctx, ox, oy, ow, oh, '#030508', 8);
 
       this._drawDotText(pctx, `MASTER  ${titleShort}`, ox + 16, oy + 12, 2.2, 0.7, oelCol, 'rgba(226,241,255,0.18)');
@@ -3322,6 +3481,20 @@ export class CarAudioDeckRenderer {
       }
       this._finishCarLens(pctx, ox, oy, ow, oh, 8, 0.06);
 
+      // Left & right flanking DSP pills (DBFB, HALL | BYPASS, STUDIO)
+      const p99DspBtns = [
+        { x: rx + 26, y: ry + rh - 44, w: 72, h: 26, lbl: 'DBFB', act: 'dbfb', prm: 0 },
+        { x: rx + 106, y: ry + rh - 44, w: 72, h: 26, lbl: 'HALL', act: 'soundfield', prm: 'hall' },
+        { x: rx + rw - 178, y: ry + rh - 44, w: 74, h: 26, lbl: 'STUDIO', act: 'soundfield', prm: 'studio' },
+        { x: rx + rw - 98, y: ry + rh - 44, w: 72, h: 26, lbl: 'BYPASS', act: 'toggleMasterBypass', prm: 0 },
+      ];
+      for (let i = 0; i < p99DspBtns.length; i++) {
+        const b = p99DspBtns[i];
+        this._drawCarBtn(pctx, b.x, b.y, b.w, b.h, b.lbl, {
+          fontSize: 8, textCol: oelCol, action: b.act, param: b.prm,
+        });
+      }
+
       const bLabels = ['31-BAND RTA', 'OEL METERS', '10-BAND EQ', 'SCOPE', this._isPlaying ? 'PAUSE' : 'PLAY'];
       for (let i = 0; i < 5; i++) {
         this._drawCarBtn(pctx, rx + 216 + i * 136, ry + rh - 44, 122, 26, bLabels[i], {
@@ -3330,9 +3503,25 @@ export class CarAudioDeckRenderer {
           action: i === 4 ? 'playPause' : 'p99Mode', param: i === 4 ? 0 : i,
         });
       }
-      return { ox, oy, ow, oh };
-    }, (dctx, _rx, _ry, _rw, _rh, L) => {
-      const { ox, oy, ow, oh } = L;
+      return { ox, oy, ow, oh, p99DspBtns };
+    }, (dctx, rx, ry, rw, _rh, L) => {
+      const { ox, oy, ow, oh, p99DspBtns } = L;
+      // Dynamic active bars on P99RS DSP pills & EQ Bypass/4-Way X-Over button
+      if (p99DspBtns) {
+        for (let i = 0; i < p99DspBtns.length; i++) {
+          const b = p99DspBtns[i];
+          const lit = (b.act === 'dbfb' && this._curDbfb)
+            || (b.act === 'soundfield' && !this._curMasterBypass && this._curSoundfield === b.prm)
+            || (b.act === 'toggleMasterBypass' && this._curMasterBypass);
+          if (lit) {
+            dctx.fillStyle = b.act === 'toggleMasterBypass' ? '#ef4444' : (b.act === 'dbfb' ? '#fde047' : '#38bdf8');
+            dctx.fillRect(b.x + 6, b.y + b.h - 4.5, b.w - 12, 2.2);
+          }
+        }
+      }
+      dctx.fillStyle = this._curEqBypass ? '#ef4444' : '#fde047';
+      dctx.fillRect(rx + rw - 134, ry + 253, 84, 2);
+
       if (this.p99Mode === 0) {
         const sx = ox + 20, sw = ow - 40, spH = oh - 76, bw = sw / 31;
         const step = spH / 14, cellW = bw - 3.2, cellH = step - 2;
@@ -3362,13 +3551,14 @@ export class CarAudioDeckRenderer {
           dctx.rect(sx, botY - r * step - 2, sw, 2);
         }
         dctx.fill();
-        const wPts = data?.waveMain;
-        if (wPts && this._energy > 0.002) {
+        const wPts = data?.timeL;
+        if (wPts && wPts.length > 0 && this._energy > 0.002) {
           dctx.strokeStyle = 'rgba(96, 165, 250, 0.85)'; dctx.lineWidth = 1.6;
           dctx.beginPath();
           for (let i = 0; i < 64; i++) {
             const u = i / 63;
-            const s = wPts[(u * (wPts.length - 1)) | 0];
+            const raw = wPts[(u * (wPts.length - 1)) | 0];
+            const s = Number.isFinite(raw) ? Math.max(-1.5, Math.min(1.5, raw)) : 0;
             const wx2 = sx + u * sw, wy2 = oy + 46 + s * 16 * this._energy;
             if (i === 0) dctx.moveTo(wx2, wy2); else dctx.lineTo(wx2, wy2);
           }
@@ -3399,12 +3589,14 @@ export class CarAudioDeckRenderer {
         }
         dctx.fill();
       } else if (this.p99Mode === 3) {
-        const wPts = data?.waveMain;
+        const wPts = data?.timeL;
+        const hasWave = wPts && wPts.length > 0 && this._energy > 0.001;
         dctx.strokeStyle = oelCol; dctx.lineWidth = 2.4;
         dctx.beginPath();
         for (let i = 0; i < 64; i++) {
           const u = i / 63;
-          const s = (!wPts || this._energy <= 0.001) ? 0 : wPts[(u * (wPts.length - 1)) | 0];
+          const raw = hasWave ? wPts[(u * (wPts.length - 1)) | 0] : 0;
+          const s = Number.isFinite(raw) ? Math.max(-1.5, Math.min(1.5, raw)) : 0;
           const wx = ox + 24 + u * (ow - 48), wy = oy + 128 + s * 58 * this._energy;
           if (i === 0) dctx.moveTo(wx, wy); else dctx.lineTo(wx, wy);
         }

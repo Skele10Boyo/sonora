@@ -826,42 +826,6 @@ export function drawSonyEsBadge(ctx, x, y, height = 14, opts = {}) {
 }
 
 /**
- * Draws Sony's faceted red/silver Xplod pentagon emblem for mobile audio decks.
- */
-export function drawSonyXplodBadge(ctx, cx, cy, r = 9) {
-  ctx.save();
-  const pts = 5;
-  ctx.beginPath();
-  for (let i = 0; i < pts; i++) {
-    const a = -Math.PI * 0.5 + (i * Math.PI * 2) / pts;
-    const px = cx + Math.cos(a) * r;
-    const py = cy + Math.sin(a) * r;
-    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-  }
-  ctx.closePath();
-  const g = ctx.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
-  g.addColorStop(0, '#ef323c');
-  g.addColorStop(0.55, '#b8111c');
-  g.addColorStop(1, '#700810');
-  ctx.fillStyle = g;
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(235, 240, 248, 0.75)';
-  ctx.lineWidth = Math.max(0.8, r * 0.11);
-  ctx.stroke();
-
-  // Sharp inner metallic X slash
-  ctx.strokeStyle = '#f4f6fa';
-  ctx.lineWidth = Math.max(1.0, r * 0.16);
-  ctx.beginPath();
-  ctx.moveTo(cx - r * 0.44, cy - r * 0.34);
-  ctx.lineTo(cx + r * 0.44, cy + r * 0.38);
-  ctx.moveTo(cx + r * 0.40, cy - r * 0.36);
-  ctx.lineTo(cx - r * 0.40, cy + r * 0.36);
-  ctx.stroke();
-  ctx.restore();
-}
-
-/**
  * Draws true-to-life real-world hardware & automotive brand badges.
  */
 export function drawHardwareEmblem(ctx, brand, x, y, height = 12, opts = {}) {

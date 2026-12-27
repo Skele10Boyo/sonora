@@ -16,7 +16,8 @@
     "dist:linux": "electron-builder --linux AppImage"
   },
   "dependencies": {
-    "audiomotion-analyzer": "^4.5.4"
+    "audiomotion-analyzer": "^4.5.4",
+    "three": "^0.188.0"
   },
   "devDependencies": {
     "electron": "^35.0.0",
@@ -28,13 +29,36 @@
     "directories": {
       "output": "dist"
     },
+    "asarUnpack": [
+      "audio-router/**/*"
+    ],
     "files": [
       "main.js",
       "preload.js",
       "renderer/**/*",
       "assets/**/*",
       "audio-router/**/*",
-      "node_modules/audiomotion-analyzer/src/**/*"
+      "node_modules/audiomotion-analyzer/src/**/*",
+      "node_modules/three/build/**/*",
+      "node_modules/three/examples/jsm/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "../sonora-standalone.html",
+        "to": "sonora-standalone.html"
+      },
+      {
+        "from": "../sonora-archive-webgl.js",
+        "to": "sonora-archive-webgl.js"
+      },
+      {
+        "from": "../sonora-archive-cinema.js",
+        "to": "sonora-archive-cinema.js"
+      },
+      {
+        "from": "../sonora-archive-canvas.js",
+        "to": "sonora-archive-canvas.js"
+      }
     ],
     "win": {
       "target": [
@@ -51,7 +75,7 @@
           ]
         }
       ],
-      "icon": "assets/icon.png"
+      "icon": "assets/icon.ico"
     },
     "mac": {
       "category": "public.app-category.music",

@@ -3,10 +3,10 @@
   Sonora Windows Core Audio Virtual DSP Bridge Router
   Switches Windows / Chrome default playback cleanly to the hidden virtual audio bridge
   ("Sonora DSP Bridge" or signed VB-Audio Virtual Cable) and restores the user's selected
-  physical output device automatically on stop or app exit.
+  physical output device automatically on stop, recovery, or app exit.
 #>
 param(
-  [ValidateSet('list', 'status', 'start', 'stop')]
+  [ValidateSet('list', 'status', 'start', 'stop', 'recover')]
   [string]$Action = 'status',
   [string]$TargetId = ''
 )
@@ -51,7 +51,7 @@ namespace SonoraAudioRouter {
     public uint pid;
   }
 
-  [StructLayout(LayoutKind.Explicit)]
+  [StructLayout(LayoutKind.Explicit, Size = 24)]
   internal struct PropVariant {
     [FieldOffset(0)] public ushort vt;
     [FieldOffset(8)] public IntPtr pwszVal;
@@ -92,6 +92,9 @@ namespace SonoraAudioRouter {
   }
 
   public static class Router {
+    [DllImport("ole32.dll")]
+    private static extern int PropVariantClear(ref PropVariant pvar);
+
     private static PropertyKey PKEY_Device_FriendlyName = new PropertyKey {
       fmtid = new Guid("a45c254e-df1c-4efd-8020-67d146a850e0"),
       pid = 14
@@ -100,11 +103,15 @@ namespace SonoraAudioRouter {
     private static string GetName(IMMDevice dev) {
       IPropertyStore store;
       if (dev.OpenPropertyStore(0, out store) != 0 || store == null) return "Audio Device";
-      PropVariant pv;
-      if (store.GetValue(ref PKEY_Device_FriendlyName, out pv) == 0 && pv.vt == 31 && pv.pwszVal != IntPtr.Zero) {
-        return Marshal.PtrToStringUni(pv.pwszVal) ?? "Audio Device";
+      PropVariant pv = new PropVariant();
+      try {
+        if (store.GetValue(ref PKEY_Device_FriendlyName, out pv) == 0 && pv.vt == 31 && pv.pwszVal != IntPtr.Zero) {
+          return Marshal.PtrToStringUni(pv.pwszVal) ?? "Audio Device";
+        }
+        return "Audio Device";
+      } finally {
+        PropVariantClear(ref pv);
       }
-      return "Audio Device";
     }
 
     private static bool IsBridgeName(string name) {
@@ -115,7 +122,9 @@ namespace SonoraAudioRouter {
         || low.Contains("cable input")
         || low.Contains("cable output")
         || low.Contains("vb-audio virtual cable")
-        || low.Contains("voicemeeter input");
+        || low.Contains("voicemeeter input")
+        || low.Contains("voicemeeter out")
+        || low.Contains("voicemeeter aux");
     }
 
     public static List<AudioEndpointInfo> ListEndpoints(int dataFlow) {
@@ -179,6 +188,20 @@ $virtualCapture = $captures | Where-Object { $_.IsVirtualBridge } | Select-Objec
 $currentDefault = $renders | Where-Object { $_.IsDefault } | Select-Object -First 1
 $saved = Get-BridgeState
 
+function Restore-PhysicalOutput([string]$PreferredId) {
+  $restored = $false
+  if ($PreferredId) {
+    try { $restored = [SonoraAudioRouter.Router]::SetDefaultPlayback($PreferredId) } catch { $restored = $false }
+  }
+  if (-not $restored) {
+    $firstPhys = $renders | Where-Object { -not $_.IsVirtualBridge } | Select-Object -First 1
+    if ($firstPhys) {
+      try { $restored = [SonoraAudioRouter.Router]::SetDefaultPlayback($firstPhys.Id) } catch { $restored = $false }
+    }
+  }
+  return $restored
+}
+
 switch ($Action) {
   'list' {
     @{
@@ -207,48 +230,90 @@ switch ($Action) {
       @{
         ok = $false
         code = 'DRIVER_NOT_INSTALLED'
-        error = 'No virtual audio bridge endpoint found. Install the signed Sonora Virtual Audio Driver (or VB-Audio Virtual Cable) first.'
+        error = 'No virtual audio bridge endpoint found. Install the signed VB-Audio Virtual Cable driver first.'
       } | ConvertTo-Json -Depth 4
       exit 0
     }
-    $prevId = if ($saved -and $saved.previousDefaultId) { $saved.previousDefaultId } elseif ($currentDefault -and -not $currentDefault.IsVirtualBridge) { $currentDefault.Id } else { '' }
-    $prevName = if ($saved -and $saved.previousDefaultName) { $saved.previousDefaultName } elseif ($currentDefault -and -not $currentDefault.IsVirtualBridge) { $currentDefault.Name } else { '' }
+    $savedPrevIsVirtual = $false
+    if ($saved -and $saved.previousDefaultId) {
+      $savedMatch = $renders | Where-Object { $_.Id -eq $saved.previousDefaultId } | Select-Object -First 1
+      if ($savedMatch -and $savedMatch.IsVirtualBridge) { $savedPrevIsVirtual = $true }
+    }
+    $prevId = ''
+    $prevName = ''
+    if ($saved -and $saved.previousDefaultId -and -not $savedPrevIsVirtual) {
+      $prevId = [string]$saved.previousDefaultId
+      $prevName = if ($saved.previousDefaultName) { [string]$saved.previousDefaultName } else { '' }
+    } elseif ($currentDefault -and -not $currentDefault.IsVirtualBridge) {
+      $prevId = [string]$currentDefault.Id
+      $prevName = [string]$currentDefault.Name
+    }
 
-    if (-not (Test-Path $StateDir)) { New-Item -ItemType Directory -Path $StateDir -Force | Out-Null }
-    @{
-      active = $true
-      previousDefaultId = $prevId
-      previousDefaultName = $prevName
-      virtualRenderId = $virtualRender.Id
-      virtualRenderName = $virtualRender.Name
-      virtualCaptureName = $virtualCapture.Name
-      startedAt = (Get-Date).ToString('o')
-    } | ConvertTo-Json -Depth 4 | Set-Content -Path $StateFile -Encoding UTF8
+    $switched = $false
+    $switchError = ''
+    try {
+      $switched = [SonoraAudioRouter.Router]::SetDefaultPlayback($virtualRender.Id)
+    } catch {
+      $switched = $false
+      $switchError = $_.Exception.Message
+    }
 
-    $switched = [SonoraAudioRouter.Router]::SetDefaultPlayback($virtualRender.Id)
-    @{
+    if ($switched) {
+      if (-not (Test-Path $StateDir)) { New-Item -ItemType Directory -Path $StateDir -Force | Out-Null }
+      @{
+        active = $true
+        previousDefaultId = $prevId
+        previousDefaultName = $prevName
+        virtualRenderId = $virtualRender.Id
+        virtualRenderName = $virtualRender.Name
+        virtualCaptureName = $virtualCapture.Name
+        startedAt = (Get-Date).ToString('o')
+      } | ConvertTo-Json -Depth 4 | Set-Content -Path $StateFile -Encoding UTF8
+    } else {
+      if (Test-Path $StateFile) { Remove-Item -Force $StateFile -ErrorAction SilentlyContinue }
+    }
+
+    $result = @{
       ok = $switched
       bridgeActive = $switched
       previousDefaultId = $prevId
       previousDefaultName = $prevName
       virtualRenderName = $virtualRender.Name
       virtualCaptureName = $virtualCapture.Name
-    } | ConvertTo-Json -Depth 4
+    }
+    if (-not $switched -and $switchError) { $result.error = $switchError }
+    $result | ConvertTo-Json -Depth 4
   }
   'stop' {
-    $restoreId = if ($TargetId) { $TargetId } elseif ($saved -and $saved.previousDefaultId) { $saved.previousDefaultId } else { '' }
-    $restored = $false
-    if ($restoreId) {
-      $restored = [SonoraAudioRouter.Router]::SetDefaultPlayback($restoreId)
-    } else {
-      $firstPhys = $renders | Where-Object { -not $_.IsVirtualBridge } | Select-Object -First 1
-      if ($firstPhys) { $restored = [SonoraAudioRouter.Router]::SetDefaultPlayback($firstPhys.Id) }
-    }
+    $restoreId = if ($TargetId) { $TargetId } elseif ($saved -and $saved.previousDefaultId) { [string]$saved.previousDefaultId } else { '' }
+    $restored = Restore-PhysicalOutput -PreferredId $restoreId
     if (Test-Path $StateFile) { Remove-Item -Force $StateFile -ErrorAction SilentlyContinue }
     @{
       ok = $true
       restored = $restored
       bridgeActive = $false
     } | ConvertTo-Json -Depth 4
+  }
+  'recover' {
+    $isStale = ($null -ne $saved -and $saved.active -eq $true)
+    $onVirtual = ($null -ne $currentDefault -and $currentDefault.IsVirtualBridge -eq $true)
+    if ($isStale -or $onVirtual) {
+      $restoreId = if ($saved -and $saved.previousDefaultId) { [string]$saved.previousDefaultId } else { '' }
+      $restored = Restore-PhysicalOutput -PreferredId $restoreId
+      if (Test-Path $StateFile) { Remove-Item -Force $StateFile -ErrorAction SilentlyContinue }
+      @{
+        ok = $true
+        recovered = $true
+        restored = $restored
+        bridgeActive = $false
+      } | ConvertTo-Json -Depth 4
+    } else {
+      if (Test-Path $StateFile) { Remove-Item -Force $StateFile -ErrorAction SilentlyContinue }
+      @{
+        ok = $true
+        recovered = $false
+        bridgeActive = $false
+      } | ConvertTo-Json -Depth 4
+    }
   }
 }

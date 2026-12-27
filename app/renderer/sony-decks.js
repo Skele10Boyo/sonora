@@ -74,11 +74,13 @@ const MDS_HZ_LUT = (() => {
 
 const SF_DISPLAY_NAMES = {
   off: 'DIRECT',
-  hall: 'CONCERT HALL',
-  church: 'CATHEDRAL',
+  hall: 'HALL',
+  church: 'CHURCH',
   jazz: 'JAZZ CLUB',
-  stadium: 'ARENA / STADIUM',
-  plate: 'STUDIO PLATE',
+  stadium: 'STADIUM',
+  live: 'LIVE',
+  studio: 'STUDIO',
+  plate: 'STUDIO',
 };
 
 const FONT_UI = '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
@@ -86,6 +88,12 @@ const FONT_MONO = '"JetBrains Mono", "SF Mono", "Cascadia Mono", ui-monospace, m
 
 export class SonyDeckRenderer {
   constructor() {
+    this.dspState = null;
+    this._curSoundfield = 'off';
+    this._curMasterBypass = false;
+    this._curEqBypass = false;
+    this._curDbfb = false;
+    this._curDsee = false;
     this.barsL = new Float32Array(36);
     this.barsR = new Float32Array(36);
     this.peaksL = new Float32Array(36);
@@ -136,7 +144,7 @@ export class SonyDeckRenderer {
     this._offY = 0;
 
     this.hits = Array.from({ length: 96 }, () => ({
-      x: 0, y: 0, w: 0, h: 0, action: '', param: 0, minY: 0, maxY: 0,
+      x: 0, y: 0, w: 0, h: 0, action: '', param: 0, minY: 0, maxY: 0, label: '',
     }));
     this.hitCount = 0;
     this.hoverIdx = -1;
@@ -357,14 +365,40 @@ export class SonyDeckRenderer {
     return (py - this._offY) / (this._scale || 1);
   }
 
-  _addHit(x, y, w, h, action, param = 0, minY = 0, maxY = 0) {
+  setDspState(state) {
+    this.dspState = state || null;
+  }
+
+  _addHit(x, y, w, h, action, param = 0, minY = 0, maxY = 0, label = '') {
     if (!this.showControls || this.hitCount >= this.hits.length) return -1;
     const idx = this.hitCount++;
     const slot = this.hits[idx];
     slot.x = x; slot.y = y; slot.w = w; slot.h = h;
     slot.action = action; slot.param = param;
     slot.minY = minY; slot.maxY = maxY;
+    slot.label = label || '';
     return idx;
+  }
+
+  getHitRegionsCss() {
+    const out = [];
+    const s = this._scale || 1;
+    const ox = this._offX || 0;
+    const oy = this._offY || 0;
+    for (let i = 0; i < this.hitCount; i++) {
+      const h = this.hits[i];
+      if (!h.action) continue;
+      out.push({
+        action: h.action,
+        param: h.param,
+        label: h.label || '',
+        cssX: ox + h.x * s,
+        cssY: oy + h.y * s,
+        cssW: h.w * s,
+        cssH: h.h * s,
+      });
+    }
+    return out;
   }
 
   _findHit(dx, dy) {
@@ -472,9 +506,13 @@ export class SonyDeckRenderer {
         this.activePresetSlot = h.param;
         this.onAction?.('eqPreset', EQ_PRESET_KEYS[(h.param - 1) % EQ_PRESET_KEYS.length]);
         break;
-      case 'soundfield': {
-        const target = String(h.param || 'hall');
-        const nextMode = this._curSoundfield === target ? 'off' : target;
+      case 'soundfield':
+      case 'setSoundfield': {
+        const rawTarget = String(h.param || 'hall');
+        const target = rawTarget === 'plate' ? 'studio' : rawTarget;
+        const cur = this._curSoundfield === 'plate' ? 'studio' : this._curSoundfield;
+        const nextMode = cur === target ? 'off' : target;
+        this._curSoundfield = nextMode;
         this.onAction?.('setSoundfield', nextMode);
         break;
       }
@@ -769,7 +807,7 @@ export class SonyDeckRenderer {
       ambientBackdrop._advanceState(this._energy || 0, this._dt);
     }
     const dpr = this._resolveDpr(ctx, w, h);
-    const fullKey = `${ambOn ? ambientVariantKey(ambientBackdrop) : 'amb0'}|ctrl:${this.showControls ? 1 : 0}|dim:${this.dimmerIdx}|vfd:${this.vfdSubMode}|h:${this.hoverIdx}|d:${this.dragHitIdx}|${variantKey}`;
+    const fullKey = `${ambOn ? ambientVariantKey(ambientBackdrop) : 'amb0'}|ctrl:${this.showControls ? 1 : 0}|dim:${this.dimmerIdx}|vfd:${this.vfdSubMode}|${variantKey}`;
     const startHits = this.hitCount;
 
     const computeStage = () => {
@@ -831,7 +869,35 @@ export class SonyDeckRenderer {
     ctx.translate(L.ox, L.oy);
     ctx.scale(L.scale, L.scale);
     drawDynamicFn(ctx, 0, 0, refW, refH, L.extra);
+    if (this.showControls && this.hoverIdx >= 0 && this.hoverIdx < this.hitCount) {
+      const hh = this.hits[this.hoverIdx];
+      ctx.strokeStyle = 'rgba(255, 224, 150, 0.58)';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.roundRect(hh.x, hh.y, hh.w, hh.h, 2.5);
+      ctx.fill();
+      ctx.stroke();
+    }
     ctx.restore();
+  }
+
+  _drawLiveLed(dctx, x, y, w, h, lit, ledColor = '#ff5738', ledInside = false) {
+    const ix = Math.round(x), iy = Math.round(y), iw = Math.round(w);
+    const lw = Math.min(13, Math.max(7, iw * 0.26));
+    const lx = Math.round(ix + (iw - lw) * 0.5);
+    const ly = ledInside ? iy + 3.5 : iy - 6;
+    if (!lit) return;
+    dctx.fillStyle = ledColor === '#38f298' || ledColor === '#22a858'
+      ? 'rgba(56,242,152,0.34)'
+      : ledColor === '#4cf2ff' || ledColor === '#58f2dc'
+        ? 'rgba(88,242,220,0.34)'
+        : 'rgba(255,120,56,0.36)';
+    dctx.fillRect(lx - 2.5, ly - 2, lw + 5, 6.5);
+    dctx.fillStyle = ledColor;
+    dctx.fillRect(lx, ly, lw, 2.5);
+    dctx.fillStyle = 'rgba(255,255,255,0.78)';
+    dctx.fillRect(lx + 1.5, ly + 0.4, Math.max(2, lw - 3), 0.8);
   }
 
   _drawChassis(ctx, rx, ry, rw, rh, finish = 'black', hasWood = false) {
@@ -1109,7 +1175,7 @@ export class SonyDeckRenderer {
   /* ---------------- Sculpted Tactile Switches, Lathe-Turned Knobs & Concave Faders ---------------- */
   _drawBtn(ctx, x, y, w, h, label, opts = {}) {
     const ix = Math.round(x), iy = Math.round(y), iw = Math.round(w), ih = Math.round(h);
-    const hitIdx = opts.action ? this._addHit(ix, iy - 5, iw, ih + 10, opts.action, opts.param) : -1;
+    const hitIdx = opts.action ? this._addHit(ix, iy - 5, iw, ih + 10, opts.action, opts.param, 0, 0, opts.label || label || '') : -1;
     const hovered = hitIdx >= 0 && this.hoverIdx === hitIdx;
     const gold = !!opts.gold;
     const silver = !!opts.silver;
@@ -2097,13 +2163,24 @@ export class SonyDeckRenderer {
 
   /* ---------------- Master Render Router (16 Photorealistic Hardware Decks) ---------------- */
   render(ctx, w, h, mode, data, eqGains, trackTitle, volume = 0.85, dt = 0.01667, eqFreqs = null, eqQs = null) {
+    const d = data || {};
+    const ds = this.dspState;
     this.hitCount = 0;
     this.volume = volume;
     this._dt = dt > 0.0004 && dt < 0.1 ? dt : 0.01667;
-    const eTgt = data && (data.rmsLin || 0) > 0.00012 ? Math.min(1, data.rmsLin * 3.5) : 0;
+    const eTgt = (d.rmsLin || 0) > 0.00012 ? Math.min(1, d.rmsLin * 3.5) : 0;
     this._energy = eTgt > this._energy ? this._energy + (eTgt - this._energy) * (1 - Math.exp(-this._dt * 34)) : this._energy * Math.exp(-this._dt * 18);
-    this._curSpecSmooth = data.specSmooth || null;
-    this._curSoundfield = data.soundfield || 'off';
+    this._curSpecSmooth = d.specSmooth || null;
+
+    const rawSf = d.soundfield ?? ds?.soundfield ?? 'off';
+    this._curSoundfield = rawSf === 'plate' ? 'studio' : rawSf;
+    this._curMasterBypass = !!(d.masterBypass ?? ds?.masterBypass);
+    this._curEqBypass = !!(d.eqBypass ?? ds?.eqBypass);
+    this._curDbfb = !!(d.dbfb ?? ds?.dbfb);
+    this._curDsee = !!(d.dsee ?? ds?.dsee);
+    this._curSfMix = d.sfMix ?? ds?.sfMix ?? 0.36;
+    this._curRoomSize = d.roomSize ?? ds?.roomSize ?? 0.5;
+
     this._curEqFreqs = eqFreqs || EQ_CENTER_FREQS;
     this._curEqQs = eqQs || null;
     if (this._gradW !== w || this._gradH !== h) {
@@ -2114,23 +2191,23 @@ export class SonyDeckRenderer {
 
     const cleanMode = mode.charCodeAt(0) === 115 && mode.startsWith('sony-') ? 'hw-' + mode.slice(5) : mode;
     switch (cleanMode) {
-      case 'hw-e2000':    this._drawTAE2000(ctx, w, h, data, eqGains, trackTitle); break;
-      case 'hw-tan77':    this._drawTAN77(ctx, w, h, data, trackTitle); break;
-      case 'hw-e1000':    this._drawTAE1000(ctx, w, h, data, eqGains, trackTitle); break;
-      case 'hw-e9000':    this._drawTAE9000(ctx, w, h, data, eqGains, trackTitle); break;
-      case 'hw-av850':    this._drawSTRAV850(ctx, w, h, data, eqGains, trackTitle); break;
-      case 'hw-d2020':    this._drawSTRD2020(ctx, w, h, data, eqGains, trackTitle); break;
-      case 'hw-sdp777':   this._drawSDP777(ctx, w, h, data, eqGains, trackTitle); break;
-      case 'hw-seq711':   this._drawSEQ711(ctx, w, h, data, eqGains); break;
-      case 'hw-seq333':   this._drawSEQ333(ctx, w, h, data, eqGains); break;
-      case 'hw-seq411':   this._drawSEQ411(ctx, w, h, data, eqGains); break;
-      case 'hw-tck950':   this._drawTCK950(ctx, w, h, data, trackTitle); break;
-      case 'hw-minidisc': this._drawMDSJB940(ctx, w, h, data, trackTitle); break;
-      case 'hw-nagra':    this._drawNagraIVS(ctx, w, h, data, trackTitle); break;
-      case 'hw-dorrough': this._drawDorrough40A(ctx, w, h, data, trackTitle); break;
-      case 'hw-nixie':    this._drawNixieIN13(ctx, w, h, data, trackTitle); break;
-      case 'hw-8200':     this._drawModel8200(ctx, w, h, data, eqGains, trackTitle); break;
-      default:            this._drawTAE2000(ctx, w, h, data, eqGains, trackTitle); break;
+      case 'hw-e2000':    this._drawTAE2000(ctx, w, h, d, eqGains, trackTitle); break;
+      case 'hw-tan77':    this._drawTAN77(ctx, w, h, d, trackTitle); break;
+      case 'hw-e1000':    this._drawTAE1000(ctx, w, h, d, eqGains, trackTitle); break;
+      case 'hw-e9000':    this._drawTAE9000(ctx, w, h, d, eqGains, trackTitle); break;
+      case 'hw-av850':    this._drawSTRAV850(ctx, w, h, d, eqGains, trackTitle); break;
+      case 'hw-d2020':    this._drawSTRD2020(ctx, w, h, d, eqGains, trackTitle); break;
+      case 'hw-sdp777':   this._drawSDP777(ctx, w, h, d, eqGains, trackTitle); break;
+      case 'hw-seq711':   this._drawSEQ711(ctx, w, h, d, eqGains); break;
+      case 'hw-seq333':   this._drawSEQ333(ctx, w, h, d, eqGains); break;
+      case 'hw-seq411':   this._drawSEQ411(ctx, w, h, d, eqGains); break;
+      case 'hw-tck950':   this._drawTCK950(ctx, w, h, d, trackTitle); break;
+      case 'hw-minidisc': this._drawMDSJB940(ctx, w, h, d, trackTitle); break;
+      case 'hw-nagra':    this._drawNagraIVS(ctx, w, h, d, trackTitle); break;
+      case 'hw-dorrough': this._drawDorrough40A(ctx, w, h, d, trackTitle); break;
+      case 'hw-nixie':    this._drawNixieIN13(ctx, w, h, d, trackTitle); break;
+      case 'hw-8200':     this._drawModel8200(ctx, w, h, d, eqGains, trackTitle); break;
+      default:            this._drawTAE2000(ctx, w, h, d, eqGains, trackTitle); break;
     }
   }
 
@@ -2139,11 +2216,11 @@ export class SonyDeckRenderer {
      ========================================================================== */
   _drawTAE2000(ctx, w, h, data, eqGains, trackTitle) {
     const refH = this.showControls ? 462 : 410;
-    const curSf = data.soundfield || 'off';
-    const sfLabel = SF_DISPLAY_NAMES[curSf] || curSf.toUpperCase();
+    const curSf = this._curSoundfield || 'off';
+    const sfLabel = this._curMasterBypass ? 'BYPASS / DRY' : (SF_DISPLAY_NAMES[curSf] || curSf.toUpperCase());
     const sr = data.sampleRate || 48000;
     const titleStr = (trackTitle || 'STUDIO MONITOR').toUpperCase();
-    const variantKey = `sf:${curSf}|sr:${sr}|dbfb:${data.dbfb ? 1 : 0}|dsee:${data.dsee ? 1 : 0}|vol:${Math.round(this.volume * 100)}|mix:${Math.round((data.sfMix ?? 0.36) * 100)}|rm:${Math.round((data.roomSize ?? 0.5) * 100)}|src:${this.activeSource}|t:${titleStr}`;
+    const variantKey = `sr:${sr}|vol:${Math.round(this.volume * 100)}|mix:${Math.round((this._curSfMix ?? 0.36) * 100)}|rm:${Math.round((this._curRoomSize ?? 0.5) * 100)}|src:${this.activeSource}|t:${titleStr}`;
 
     this._renderWithSonyPlate(
       ctx, w, h, 'hw-e2000', 1120, refH, true, variantKey,
@@ -2155,14 +2232,6 @@ export class SonyDeckRenderer {
         const vw = this.showControls ? rw - 224 : rw - 56;
         const vh = this.showControls ? rh - 178 : rh - 76;
         this._drawVFDWindow(pctx, vx, vy, vw, vh, 'rgba(255,166,58,0.28)', '#060403');
-
-        pctx.font = `600 9px ${FONT_MONO}`;
-        pctx.fillStyle = '#ffa238';
-        pctx.textAlign = 'left';
-        pctx.fillText(`OPTICAL 1 · ${(sr / 1000).toFixed(1)} kHz · SPACE: ${sfLabel}`, vx + 14, vy + 19, vw * 0.58);
-        pctx.fillStyle = '#58f2dc';
-        pctx.textAlign = 'right';
-        pctx.fillText(`${data.dbfb ? 'CONTOUR ON' : 'LINEAR'} · ${data.dsee ? 'AIR HX' : '24-BIT DSP'}`, vx + vw - 14, vy + 19, vw * 0.36);
 
         const splitX = Math.round(vx + vw * 0.46);
         const plotY = vy + 32, plotH = vh - 58;
@@ -2189,6 +2258,7 @@ export class SonyDeckRenderer {
         pctx.fillText(titleStr, vx + vw - 14, vy + vh - 9, vw - (splitX - vx) - 28);
         this._finishVFDGlass(pctx, vx, vy, vw, vh);
 
+        let e2000Btns = null;
         if (this.showControls) {
           const rCx = rx + rw - 98;
           this._drawKnob(pctx, rCx, vy + vh * 0.5, 50, 'MASTER ATTENUATOR', this.volume, { action: 'volKnob' });
@@ -2199,26 +2269,62 @@ export class SonyDeckRenderer {
           pctx.strokeStyle = 'rgba(255,255,255,0.09)';
           pctx.strokeRect(bayX + 0.5, bayY + 0.5, bayW - 1, bayH - 1);
 
-          this._drawBtn(pctx, bayX + 14, bayY + 13, 52, 23, 'POWER', { led: true, lit: true, ledColor: '#38f298', action: 'dimmer' });
-          this._drawPhonesJack(pctx, bayX + 92, bayY + 25, true, true);
-          this._drawBtn(pctx, bayX + 124, bayY + 13, 54, 23, 'HALL', { led: true, lit: curSf === 'hall', ledColor: '#ffa238', action: 'soundfield', param: 'hall' });
-          this._drawBtn(pctx, bayX + 184, bayY + 13, 58, 23, 'CHURCH', { led: true, lit: curSf === 'church', ledColor: '#ffa238', action: 'soundfield', param: 'church' });
-          this._drawBtn(pctx, bayX + 248, bayY + 13, 52, 23, 'JAZZ', { led: true, lit: curSf === 'jazz', ledColor: '#ffa238', action: 'soundfield', param: 'jazz' });
-          this._drawBtn(pctx, bayX + 306, bayY + 13, 54, 23, 'PLATE', { led: true, lit: curSf === 'plate', ledColor: '#58f2dc', action: 'soundfield', param: 'plate' });
-          this._drawBtn(pctx, bayX + 366, bayY + 13, 60, 23, 'CONTOUR', { led: true, lit: data.dbfb, action: 'dbfb' });
-          this._drawBtn(pctx, bayX + 432, bayY + 13, 56, 23, 'AIR HX', { led: true, lit: data.dsee, ledColor: '#58f2dc', action: 'dsee' });
-          this._drawBtn(pctx, bayX + 494, bayY + 13, 50, 23, 'FLAT', { action: 'eqPreset', param: 'flat' });
-          this._drawBtn(pctx, bayX + 550, bayY + 13, 56, 23, 'DISPLAY', { action: 'vfdMode' });
+          this._drawBtn(pctx, bayX + 14, bayY + 13, 50, 23, 'POWER', { led: true, lit: true, ledColor: '#38f298', action: 'dimmer' });
+          this._drawPhonesJack(pctx, bayX + 86, bayY + 25, true, true);
 
-          this._drawSourceBank(pctx, bayX + 124, bayY + bayH - 33, bayW - 284, 21, SOURCES_ES, false);
-          this._drawKnob(pctx, bayX + bayW - 104, bayY + bayH * 0.46, 20, 'SPACE MIX', (data.sfMix ?? 0.36) / 0.85, { ledColor: '#ffa238', action: 'sfMixKnob' });
-          this._drawKnob(pctx, bayX + bayW - 40, bayY + bayH * 0.46, 20, 'ROOM SIZE', data.roomSize ?? 0.5, { ledColor: '#58f2dc', action: 'roomKnob' });
+          e2000Btns = [
+            { x: bayX + 114, y: bayY + 13, w: 54, h: 23, lbl: 'HALL', act: 'soundfield', prm: 'hall', col: '#ffa238' },
+            { x: bayX + 174, y: bayY + 13, w: 60, h: 23, lbl: 'CHURCH', act: 'soundfield', prm: 'church', col: '#ffa238' },
+            { x: bayX + 240, y: bayY + 13, w: 52, h: 23, lbl: 'JAZZ', act: 'soundfield', prm: 'jazz', col: '#ffa238' },
+            { x: bayX + 298, y: bayY + 13, w: 64, h: 23, lbl: 'STADIUM', act: 'soundfield', prm: 'stadium', col: '#ffa238' },
+            { x: bayX + 368, y: bayY + 13, w: 50, h: 23, lbl: 'LIVE', act: 'soundfield', prm: 'live', col: '#ffa238' },
+            { x: bayX + 424, y: bayY + 13, w: 58, h: 23, lbl: 'STUDIO', act: 'soundfield', prm: 'studio', col: '#58f2dc' },
+            { x: bayX + 488, y: bayY + 13, w: 64, h: 23, lbl: 'CONTOUR', act: 'dbfb', prm: 0, col: '#ff5738' },
+            { x: bayX + 558, y: bayY + 13, w: 58, h: 23, lbl: 'AIR HX', act: 'dsee', prm: 0, col: '#58f2dc' },
+            { x: bayX + 622, y: bayY + 13, w: 60, h: 23, lbl: 'BYPASS', act: 'toggleMasterBypass', prm: 0, col: '#ff5738' },
+            { x: bayX + 688, y: bayY + 13, w: 58, h: 23, lbl: 'DISPLAY', act: 'vfdMode', prm: 0, col: '#ffa238' },
+          ];
+          for (let i = 0; i < e2000Btns.length; i++) {
+            const b = e2000Btns[i];
+            const hasLed = b.act !== 'vfdMode';
+            this._drawBtn(pctx, b.x, b.y, b.w, b.h, b.lbl, {
+              led: hasLed, lit: false, ledColor: b.col, fontSize: 7.4, action: b.act, param: b.prm,
+            });
+          }
+
+          this._drawSourceBank(pctx, bayX + 114, bayY + bayH - 33, bayW - 274, 21, SOURCES_ES, false);
+          this._drawKnob(pctx, bayX + bayW - 104, bayY + bayH * 0.46, 20, 'SPACE MIX', (this._curSfMix ?? 0.36) / 0.85, { ledColor: '#ffa238', action: 'sfMixKnob' });
+          this._drawKnob(pctx, bayX + bayW - 40, bayY + bayH * 0.46, 20, 'ROOM SIZE', this._curRoomSize ?? 0.5, { ledColor: '#58f2dc', action: 'roomKnob' });
         }
-        return { eqX, eqW, plotY, plotH, spX, spW, spH };
+        return { vx, vy, vw, eqX, eqW, plotY, plotH, spX, spW, spH, e2000Btns };
       },
       (dctx, _rx, _ry, _rw, _rh, extra) => {
-        const { eqX, eqW, plotY, plotH, spX, spW, spH } = extra;
-        this._drawVfdParametricPlotDynamic(dctx, eqX, plotY, eqW, plotH, eqGains, data, '#ffa238');
+        const { vx, vy, vw, eqX, eqW, plotY, plotH, spX, spW, spH, e2000Btns } = extra;
+        // Stage 2 live VFD DSP header status (zero static plate rebuild on toggle)
+        dctx.fillStyle = '#070504';
+        dctx.fillRect(vx + 6, vy + 7, vw - 12, 18);
+        dctx.font = `600 9px ${FONT_MONO}`;
+        dctx.fillStyle = this._curMasterBypass ? '#ff7a66' : '#ffa238';
+        dctx.textAlign = 'left';
+        dctx.fillText(`OPTICAL 1 · ${(sr / 1000).toFixed(1)} kHz · SPACE: ${sfLabel}`, vx + 14, vy + 19, vw * 0.58);
+        dctx.fillStyle = this._curEqBypass ? '#ff7a66' : '#58f2dc';
+        dctx.textAlign = 'right';
+        dctx.fillText(`${this._curDbfb ? 'CONTOUR ON' : 'LINEAR'} · ${this._curDsee ? 'AIR HX' : '24-BIT DSP'}`, vx + vw - 14, vy + 19, vw * 0.36);
+
+        if (e2000Btns) {
+          for (let i = 0; i < e2000Btns.length; i++) {
+            const b = e2000Btns[i];
+            if (b.act === 'vfdMode') continue;
+            const lit = (b.act === 'soundfield' && !this._curMasterBypass && curSf === b.prm)
+              || (b.act === 'dbfb' && this._curDbfb)
+              || (b.act === 'dsee' && this._curDsee)
+              || (b.act === 'toggleMasterBypass' && this._curMasterBypass);
+            this._drawLiveLed(dctx, b.x, b.y, b.w, b.h, lit, b.col);
+          }
+        }
+
+        const plotData = { ...data, dbfb: this._curDbfb, dsee: this._curDsee };
+        this._drawVfdParametricPlotDynamic(dctx, eqX, plotY, eqW, plotH, eqGains, plotData, '#ffa238');
         this._drawVFDSpectrumDynamic(
           dctx, spX, plotY, spW, spH,
           BANDS_13, data.freqMain, sr, this.barsM, this.peaksM,
@@ -2565,11 +2671,10 @@ export class SonyDeckRenderer {
      ========================================================================== */
   _drawTAE9000(ctx, w, h, data, eqGains, trackTitle) {
     const refH = this.showControls ? 458 : 408;
-    const curSf = data.soundfield || 'off';
-    const sfDisplay = SF_DISPLAY_NAMES[curSf];
-    const sfSuffix = curSf !== 'off' && sfDisplay ? ` · ${sfDisplay}` : '';
-    const titleStr = ((trackTitle || 'STUDIO CINEMA · 24-BIT PCM') + sfSuffix).toUpperCase();
-    const variantKey = `sf:${curSf}|dbfb:${data.dbfb ? 1 : 0}|dsee:${data.dsee ? 1 : 0}|src:${this.activeSource}|vol:${Math.round(this.volume * 100)}|t:${titleStr}`;
+    const curSf = this._curSoundfield || 'off';
+    const sfLabel = this._curMasterBypass ? 'BYPASS / DRY' : (SF_DISPLAY_NAMES[curSf] || curSf.toUpperCase());
+    const baseTitle = (trackTitle || 'STUDIO CINEMA · 24-BIT PCM').toUpperCase();
+    const variantKey = `src:${this.activeSource}|vol:${Math.round(this.volume * 100)}|t:${baseTitle}`;
 
     this._renderWithSonyPlate(
       ctx, w, h, 'hw-e9000', 1120, refH, true, variantKey,
@@ -2583,21 +2688,6 @@ export class SonyDeckRenderer {
         const vh = this.showControls ? rh - 166 : rh - 76;
         this._drawVFDWindow(pctx, vx, vy, vw, vh, 'rgba(255,190,85,0.28)', '#060503', true);
 
-        pctx.font = `700 13.5px ${FONT_MONO}`;
-        pctx.fillStyle = '#ffbe55';
-        pctx.textAlign = 'left';
-        pctx.fillText(titleStr, vx + 16, vy + 25, vw - 200);
-
-        pctx.strokeStyle = 'rgba(255,190,85,0.75)';
-        pctx.font = `700 8px ${FONT_MONO}`;
-        pctx.textAlign = 'center';
-        for (let s = 0; s < 6; s++) {
-          const bx = vx + vw - 168 + s * 26;
-          pctx.strokeRect(bx + 0.5, vy + 11.5, 22, 15);
-          pctx.fillStyle = s === 5 && data.dbfb ? '#ff5738' : (s >= 3 && s <= 4 && curSf !== 'off') ? '#5ef7df' : '#ffe29e';
-          pctx.fillText(E9_SPK[s], bx + 11, vy + 22);
-        }
-
         const spX = vx + 16, spY = vy + 38, spW = vw - 32, spH = vh - 62;
         this._drawVFDSpectrumStatic(
           pctx, spX, spY, spW, spH,
@@ -2606,6 +2696,7 @@ export class SonyDeckRenderer {
         );
         this._finishVFDGlass(pctx, vx, vy, vw, vh);
 
+        let e9Btns = null;
         if (this.showControls) {
           this._drawKnob(pctx, rx + 88, vy + vh * 0.5, 48, 'INPUT SELECTOR', (this.activeSource % 8) / 8, {
             gold: true, ledDot: false, action: 'source', param: (this.activeSource + 1) % 8,
@@ -2619,22 +2710,71 @@ export class SonyDeckRenderer {
           pctx.strokeStyle = 'rgba(82, 66, 40, 0.42)';
           pctx.beginPath(); pctx.roundRect(doorX, doorY, doorW, doorH, 3); pctx.fill(); pctx.stroke();
 
-          const bw = (doorW - 28 - 5 * 8) / 6;
+          const specs = [
+            ['HALL', 'soundfield', 'hall', '#22a858'],
+            ['CHURCH', 'soundfield', 'church', '#22a858'],
+            ['JAZZ', 'soundfield', 'jazz', '#22a858'],
+            ['STADIUM', 'soundfield', 'stadium', '#22a858'],
+            ['LIVE', 'soundfield', 'live', '#22a858'],
+            ['STUDIO', 'soundfield', 'studio', '#22a858'],
+            ['BYPASS', 'toggleMasterBypass', 0, '#ff5738'],
+            ['CONTOUR', 'dbfb', 0, '#ff5738'],
+            ['AIR HX', 'dsee', 0, '#22a858'],
+            ['DISPLAY', 'vfdMode', 0, '#22a858'],
+            ['PLAY / ‖', 'playPause', 0, '#22a858'],
+          ];
+          const gap = 5;
+          const pad = 12;
+          const bw = (doorW - pad * 2 - (specs.length - 1) * gap) / specs.length;
           const by = doorY + Math.round((doorH - 25) * 0.5);
-          this._drawBtn(pctx, doorX + 14, by, bw, 25, 'HALL', { gold: true, led: true, lit: curSf === 'hall', ledColor: '#22a858', action: 'soundfield', param: 'hall' });
-          this._drawBtn(pctx, doorX + 14 + (bw + 8), by, bw, 25, 'PLATE', { gold: true, led: true, lit: curSf === 'plate', ledColor: '#22a858', action: 'soundfield', param: 'plate' });
-          this._drawBtn(pctx, doorX + 14 + (bw + 8) * 2, by, bw, 25, 'CONTOUR', { gold: true, led: true, lit: data.dbfb, ledColor: '#22a858', action: 'dbfb' });
-          this._drawBtn(pctx, doorX + 14 + (bw + 8) * 3, by, bw, 25, 'AIR HX', { gold: true, led: true, lit: data.dsee, ledColor: '#22a858', action: 'dsee' });
-          this._drawBtn(pctx, doorX + 14 + (bw + 8) * 4, by, bw, 25, 'DISPLAY', { gold: true, led: true, lit: false, ledColor: '#22a858', action: 'vfdMode' });
-          this._drawBtn(pctx, doorX + 14 + (bw + 8) * 5, by, bw, 25, 'PLAY / ‖', { gold: true, led: true, lit: false, ledColor: '#22a858', action: 'playPause' });
+          e9Btns = [];
+          for (let i = 0; i < specs.length; i++) {
+            const [lbl, act, prm, col] = specs[i];
+            const bx = doorX + pad + i * (bw + gap);
+            const hasLed = act !== 'vfdMode' && act !== 'playPause';
+            this._drawBtn(pctx, bx, by, bw, 25, lbl, {
+              gold: true, led: hasLed, lit: false, ledColor: col, fontSize: 6.9, action: act, param: prm,
+            });
+            e9Btns.push({ x: bx, y: by, w: bw, h: 25, act, prm, col });
+          }
 
           this._drawBtn(pctx, rx + 34, doorY + 18, 66, 24, 'STANDBY', { gold: true, led: true, lit: true, ledColor: '#22a858', action: 'dimmer' });
           this._drawPhonesJack(pctx, rx + 128, doorY + 30, true, false);
         }
-        return { spX, spY, spW, spH };
+        return { vx, vy, vw, spX, spY, spW, spH, e9Btns };
       },
       (dctx, _rx, _ry, _rw, _rh, extra) => {
-        const { spX, spY, spW, spH } = extra;
+        const { vx, vy, vw, spX, spY, spW, spH, e9Btns } = extra;
+        // Stage 2 dynamic VFD title + Soundfield + speaker indicators (zero cache rebuild)
+        dctx.fillStyle = '#070604';
+        dctx.fillRect(vx + 8, vy + 7, vw - 16, 24);
+        dctx.font = `700 12.5px ${FONT_MONO}`;
+        dctx.fillStyle = this._curMasterBypass ? '#ff7a66' : '#ffbe55';
+        dctx.textAlign = 'left';
+        dctx.fillText(`${baseTitle} · ${sfLabel}`, vx + 16, vy + 24, vw - 196);
+
+        dctx.strokeStyle = 'rgba(255,190,85,0.75)';
+        dctx.font = `700 8px ${FONT_MONO}`;
+        dctx.textAlign = 'center';
+        for (let s = 0; s < 6; s++) {
+          const bx = vx + vw - 168 + s * 26;
+          dctx.strokeRect(bx + 0.5, vy + 11.5, 22, 15);
+          dctx.fillStyle = s === 5 && this._curDbfb ? '#ff5738' : (s >= 3 && s <= 4 && !this._curMasterBypass && curSf !== 'off') ? '#5ef7df' : '#ffe29e';
+          dctx.fillText(E9_SPK[s], bx + 11, vy + 22);
+        }
+
+        if (e9Btns) {
+          for (let i = 0; i < e9Btns.length; i++) {
+            const b = e9Btns[i];
+            if (b.act === 'vfdMode' || b.act === 'playPause') continue;
+            const lit = (b.act === 'soundfield' && !this._curMasterBypass && curSf === b.prm)
+              || (b.act === 'toggleMasterBypass' && this._curMasterBypass)
+              || (b.act === 'dbfb' && this._curDbfb)
+              || (b.act === 'dsee' && this._curDsee);
+            this._drawLiveLed(dctx, b.x, b.y, b.w, b.h, lit, b.col);
+          }
+        }
+
         this._drawVFDSpectrumDynamic(
           dctx, spX, spY, spW, spH,
           BANDS_18, data.freqMain, data.sampleRate, this.barsM, this.peaksM,
@@ -2649,8 +2789,10 @@ export class SonyDeckRenderer {
      ========================================================================== */
   _drawSTRAV850(ctx, w, h, data, eqGains, trackTitle) {
     const refH = this.showControls ? 458 : 408;
+    const curSf = this._curSoundfield || 'off';
+    const sfLabel = this._curMasterBypass ? 'BYPASS / DRY' : (SF_DISPLAY_NAMES[curSf] || curSf.toUpperCase());
     const titleStr = (trackTitle || 'STUDIO MONITOR BUS').toUpperCase();
-    const variantKey = `dbfb:${data.dbfb ? 1 : 0}|dsee:${data.dsee ? 1 : 0}|t:${titleStr}`;
+    const variantKey = `t:${titleStr}`;
 
     this._renderWithSonyPlate(
       ctx, w, h, 'hw-av850', 1120, refH, false, variantKey,
@@ -2677,7 +2819,6 @@ export class SonyDeckRenderer {
         };
         pill(lx + 66, 52, 'STEREO', '#ff4f38', '#ffffff', true);
         pill(lx + 124, 62, 'QUARTZ', 'rgba(75,247,220,0.22)', '#4bf7dc', true);
-        pill(lx + 192, 56, 'CONTOUR', '#ff7a22', '#08090c', data.dbfb);
 
         pctx.font = `600 10.5px ${FONT_MONO}`;
         pctx.fillStyle = '#ff9642';
@@ -2704,6 +2845,7 @@ export class SonyDeckRenderer {
         );
         this._finishVFDGlass(pctx, vx, vy, vw, vh);
 
+        let avBtns = null;
         if (this.showControls) {
           const kx = vx + vw + 22, kw = rw - vw - 74;
           pctx.font = `600 8px ${FONT_UI}`;
@@ -2719,20 +2861,39 @@ export class SonyDeckRenderer {
             });
           }
 
-          const vpy = vy + 92;
+          const vpy = vy + 90;
           pctx.fillStyle = '#8b93a4';
           pctx.textAlign = 'left';
           pctx.fillText('MASTER VOLUME ATTENUATOR', kx, vpy - 6);
-          this._drawBtn(pctx, kx, vpy, (kw - 8) * 0.5, 34, '▼ -dB', { action: 'volStep', param: -0.07 });
-          this._drawBtn(pctx, kx + (kw + 8) * 0.5, vpy, (kw - 8) * 0.5, 34, '▲ +dB', {
+          this._drawBtn(pctx, kx, vpy, (kw - 8) * 0.5, 32, '▼ -dB', { action: 'volStep', param: -0.07 });
+          this._drawBtn(pctx, kx + (kw + 8) * 0.5, vpy, (kw - 8) * 0.5, 32, '▲ +dB', {
             led: true, lit: true, ledInside: true, ledColor: '#ff453a', action: 'volStep', param: 0.07,
           });
 
-          const dpy = vpy + 48;
+          const dpy = vpy + 46;
           const third = (kw - 10) / 3;
-          this._drawBtn(pctx, kx, dpy, third, 24, 'CONTOUR', { led: true, lit: data.dbfb, action: 'dbfb' });
-          this._drawBtn(pctx, kx + third + 5, dpy, third, 24, 'AIR HX', { led: true, lit: data.dsee, ledColor: '#38f298', action: 'dsee' });
-          this._drawBtn(pctx, kx + (third + 5) * 2, dpy, third, 24, 'MODE', { action: 'vfdMode' });
+          avBtns = [
+            { x: kx, y: dpy, w: third, h: 24, lbl: 'CONTOUR', act: 'dbfb', prm: 0, col: '#ff5738' },
+            { x: kx + third + 5, y: dpy, w: third, h: 24, lbl: 'AIR HX', act: 'dsee', prm: 0, col: '#38f298' },
+            { x: kx + (third + 5) * 2, y: dpy, w: third, h: 24, lbl: 'BYPASS', act: 'toggleMasterBypass', prm: 0, col: '#ff5738' },
+            { x: kx, y: dpy + 36, w: third, h: 24, lbl: 'HALL', act: 'soundfield', prm: 'hall', col: '#ffa238' },
+            { x: kx + third + 5, y: dpy + 36, w: third, h: 24, lbl: 'JAZZ', act: 'soundfield', prm: 'jazz', col: '#ffa238' },
+            { x: kx + (third + 5) * 2, y: dpy + 36, w: third, h: 24, lbl: 'STADIUM', act: 'soundfield', prm: 'stadium', col: '#ffa238' },
+            { x: kx, y: dpy + 68, w: third, h: 24, lbl: 'LIVE', act: 'soundfield', prm: 'live', col: '#ffa238' },
+            { x: kx + third + 5, y: dpy + 68, w: third, h: 24, lbl: 'STUDIO', act: 'soundfield', prm: 'studio', col: '#58f2dc' },
+            { x: kx + (third + 5) * 2, y: dpy + 68, w: third, h: 24, lbl: 'MODE', act: 'vfdMode', prm: 0, col: '#4bf7dc' },
+          ];
+          pctx.font = `600 7.5px ${FONT_UI}`;
+          pctx.fillStyle = '#8b93a4';
+          pctx.textAlign = 'left';
+          pctx.fillText('DSP SOUNDFIELD MATRIX', kx, dpy + 31);
+          for (let i = 0; i < avBtns.length; i++) {
+            const b = avBtns[i];
+            const hasLed = b.act !== 'vfdMode';
+            this._drawBtn(pctx, b.x, b.y, b.w, b.h, b.lbl, {
+              led: hasLed, lit: false, ledColor: b.col, fontSize: 7.3, action: b.act, param: b.prm,
+            });
+          }
 
           const by = ry + rh - 60;
           this._drawBtn(pctx, rx + 26, by, 54, 25, 'POWER', { accentCap: true, led: true, lit: true, ledColor: '#38f298', action: 'dimmer' });
@@ -2741,18 +2902,44 @@ export class SonyDeckRenderer {
           this._drawBtn(pctx, rx + 200, by, 58, 25, 'PLAY/‖', { action: 'playPause' });
           this._drawSourceBank(pctx, rx + 274, by, rw - 300, 25, SOURCES_AV, false);
         }
-        return { lx, vy, leftW, volY, segs, sw, stepW, spX, spY, spW, spH };
+        return { lx, vy, leftW, volY, segs, sw, stepW, spX, spY, spW, spH, avBtns };
       },
       (dctx, _rx, _ry, _rw, _rh, extra) => {
-        const { lx, vy, leftW, volY, segs, sw, stepW, spX, spY, spW, spH } = extra;
+        const { lx, vy, leftW, volY, segs, sw, stepW, spX, spY, spW, spH, avBtns } = extra;
         // Live WIDE AIR pill (depends on correlation)
-        const wideOn = data.dsee || Math.abs(data.corr || 0) < 0.85;
+        const wideOn = this._curDsee || Math.abs(data.corr || 0) < 0.85;
         dctx.fillStyle = wideOn ? 'rgba(75,247,220,0.22)' : 'rgba(255,255,255,0.035)';
         dctx.fillRect(Math.round(lx), vy + 14, 60, 15);
         dctx.font = `700 8px ${FONT_MONO}`;
         dctx.fillStyle = wideOn ? '#4bf7dc' : 'rgba(255,255,255,0.18)';
         dctx.textAlign = 'center';
         dctx.fillText('WIDE AIR', lx + 30, vy + 24.5);
+
+        // Live CONTOUR pill in Stage 2
+        dctx.fillStyle = this._curDbfb ? '#ff7a22' : 'rgba(255,255,255,0.035)';
+        dctx.fillRect(Math.round(lx + 192), vy + 14, 56, 15);
+        dctx.fillStyle = this._curDbfb ? '#08090c' : 'rgba(255,255,255,0.18)';
+        dctx.fillText('CONTOUR', lx + 220, vy + 24.5);
+
+        // Live Soundfield / Bypass VFD badge
+        dctx.fillStyle = '#070a0c';
+        dctx.fillRect(lx, vy + 112, leftW - 22, 18);
+        dctx.font = `700 9px ${FONT_MONO}`;
+        dctx.textAlign = 'left';
+        dctx.fillStyle = this._curMasterBypass ? '#ff6448' : (curSf !== 'off' ? '#4bf7dc' : 'rgba(255,255,255,0.45)');
+        dctx.fillText(`DSP: ${sfLabel}`, lx, vy + 124, leftW - 24);
+
+        if (avBtns) {
+          for (let i = 0; i < avBtns.length; i++) {
+            const b = avBtns[i];
+            if (b.act === 'vfdMode') continue;
+            const lit = (b.act === 'soundfield' && !this._curMasterBypass && curSf === b.prm)
+              || (b.act === 'dbfb' && this._curDbfb)
+              || (b.act === 'dsee' && this._curDsee)
+              || (b.act === 'toggleMasterBypass' && this._curMasterBypass);
+            this._drawLiveLed(dctx, b.x, b.y, b.w, b.h, lit, b.col);
+          }
+        }
 
         // Live frequency / pitch readout (cached when unchanged)
         dctx.font = `700 32px ${FONT_MONO}`;

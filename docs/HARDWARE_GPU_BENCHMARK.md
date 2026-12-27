@@ -5,7 +5,7 @@ Sonora includes a turnkey `?bench=gpu` hardware sweep HUD (`#gpuBenchHud`) that 
 ## 1. Prerequisites
 
 - Desktop Chromium browser (Chrome or Edge) with **hardware GPU acceleration enabled** (target reference: **NVIDIA GeForce RTX 5080** driving `5120×1440`).
-- Sonora served over HTTP/HTTPS (never `file://`), using either `npm run dev` or hosting `sonora-standalone.html` alongside `sonora-archive-chunk.js`.
+- Sonora served over HTTP/HTTPS (never `file://`), using either `npm run dev` or hosting `sonora-standalone.html` alongside `sonora-archive-webgl.js`, `sonora-archive-cinema.js`, and `sonora-archive-canvas.js`.
 - WebGL2 `EXT_disjoint_timer_query_webgl2` support so the HUD reports `gpu-timer` rather than `cpu-ema`.
 
 ## 2. Capture Telemetry via `?bench=gpu`
@@ -16,14 +16,14 @@ Sonora includes a turnkey `?bench=gpu` hardware sweep HUD (`#gpuBenchHud`) that 
    ```
 2. Open the benchmark URL in Chrome/Edge:
    ```text
-   http://127.0.0.1:4173/?bench=gpu
+   http://127.0.0.1:3000/?bench=gpu
    ```
    *(Optional: append `&autorun=1` to launch the sweep automatically 180 ms after boot.)*
 3. Confirm the top-right **Hardware GPU Sweep** HUD (`#gpuBenchHud`) displays:
    - **Renderer**: your unmasked GPU string via `WEBGL_debug_renderer_info` (e.g., `ANGLE (NVIDIA, NVIDIA GeForce RTX 5080 ...)`).
    - **Viewport**: active browser resolution and DPR (`width×height @ dprx`).
    - **Timing**: `gpu-timer` badge (green). If it reads `cpu-ema` (amber), check `chrome://gpu` for WebGL2 timer query support or software rendering fallback.
-4. Click **Run 64-Preset GPU Sweep**. Progress displays live (`12/64 — preset-id`), yielding to the browser between presets so the UI stays responsive.
+4. Click **Run 68-Preset GPU Sweep**. Progress displays live (`12/68 — preset-id`), yielding to the browser between presets so the UI stays responsive.
 5. Inspect the HUD summary (`p50`, `p95`, and `max total/scene draw calls`), then click **Download `sonora-gpu-telemetry.json`**.
 
 ## 3. Validate & Ingest Telemetry
@@ -73,7 +73,7 @@ No hardware `gpu-timer` capture has been ingested into this branch yet. `CALIBRA
   "height": 1440,
   "framesPerPreset": 60,
   "timingSource": "gpu-timer",
-  "summary": { "presetCount": 64, "p50Ms": 2.4, "p95Ms": 4.9, "maxDrawCalls": 180, "maxSceneDrawCalls": 120 },
+  "summary": { "presetCount": 68, "p50Ms": 2.4, "p95Ms": 4.9, "maxDrawCalls": 180, "maxSceneDrawCalls": 120 },
   "results": [
     {
       "presetId": "cin3d-kinetic-curl-accelerator",

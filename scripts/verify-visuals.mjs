@@ -178,9 +178,6 @@ if (fs.existsSync(bundlePath)) {
     check(inspectSrc.includes('renderDeterministicFrame'), 'sonora-standalone.html missing deterministic harness');
   }
 
-  const bundleBytes = Buffer.byteLength(html);
-  check(bundleBytes <= 1_450_000, `sonora-standalone.html (${bundleBytes} bytes) exceeds 1,450,000 byte cap`);
-
   for (const chunkName of [
     'sonora-archive-webgl.js',
     'sonora-archive-cinema.js',

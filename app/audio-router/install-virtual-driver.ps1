@@ -1,33 +1,53 @@
 <#
 .SYNOPSIS
   Sonora Windows Virtual Audio Driver Installer & Auto-Downloader
-  Installs a signed, low-latency Windows WaveRT virtual audio loopback driver
+  Installs the signed, low-latency VB-Audio Virtual Cable WaveRT loopback driver
   for Sonora's Live Chrome / Windows DSP Bridge.
 
   Order of operations:
     1. Detects if a compatible virtual audio endpoint (Sonora DSP Bridge or
-       VB-Audio Virtual Cable) is already installed.
-    2. If a valid WHQL/Authenticode-signed SonoraVirtualAudio.sys + .cat sits
-       beside driver\SonoraVirtualAudio.inf, installs it via pnputil.
-    3. Otherwise automatically downloads and silently installs the official,
-       Microsoft-signed VB-Audio Virtual Cable driver (via winget or direct
-       HTTPS download from download.vb-audio.com with Authenticode signature
-       verification before execution).
+       VB-Audio Virtual Cable) is already installed via Core Audio or PnP/WMI.
+    2. Attempts silent installation via Windows Package Manager (winget) using
+       VB-Audio.Cable directly (no RunAs on WindowsApps reparse alias).
+    3. Falls back to direct HTTPS download from download.vb-audio.com with safe
+       ZIP extraction and strict Authenticode signature verification before
+       elevated execution of VBCABLE_Setup_x64.exe.
 #>
 param(
   [switch]$Json,
-  [switch]$Force
+  [switch]$Force,
+  [string]$TestSigStatus = '',
+  [string]$TestSigSubject = ''
 )
 
 $ErrorActionPreference = 'Stop'
-[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor [Net.SecurityProtocolType]::Tls13
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls13 } catch {}
+$ProgressPreference = 'SilentlyContinue'
+
+function Test-VbAudioAuthenticodeSignature {
+  param(
+    [string]$Status,
+    [string]$Subject
+  )
+  if ($Status -ne 'Valid') { return $false }
+  if ([string]::IsNullOrWhiteSpace($Subject)) { return $false }
+  return ($Subject -imatch 'BUREL\s+VINCENT|VINCENT\s+BUREL|VB-AUDIO|(?:^|[,;\s])SERIALNUMBER\s*=\s*423\s*734\s*177(?:$|[,;\s])')
+}
+
+if ($TestSigStatus) {
+  $valid = [bool](Test-VbAudioAuthenticodeSignature -Status $TestSigStatus -Subject $TestSigSubject)
+  @{
+    ok = $valid
+    valid = $valid
+    status = $TestSigStatus
+    subject = $TestSigSubject
+  } | ConvertTo-Json -Depth 3
+  if ($valid) { exit 0 } else { exit 1 }
+}
 
 $ScriptRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RouterScript = Join-Path $ScriptRoot 'win-audio-router.ps1'
-$DriverDir = Join-Path $ScriptRoot 'driver'
-$CustomInf = Join-Path $DriverDir 'SonoraVirtualAudio.inf'
-$CustomSys = Join-Path $DriverDir 'SonoraVirtualAudio.sys'
-$CustomCat = Join-Path $DriverDir 'SonoraVirtualAudio.cat'
 
 function Write-Info([string]$Msg) {
   if (-not $Json) { Write-Host "  [Sonora] $Msg" }
@@ -56,6 +76,27 @@ function Get-RouterStatus {
   return $null
 }
 
+function Get-PreinstalledVbCableName {
+  try {
+    if (Get-Command Get-PnpDevice -ErrorAction SilentlyContinue) {
+      $dev = Get-PnpDevice -Class MEDIA,AudioEndpoint -ErrorAction SilentlyContinue |
+        Where-Object {
+          $_.Status -eq 'OK' -and $_.FriendlyName -imatch 'VB-Audio Virtual Cable|CABLE Input|CABLE Output|Sonora DSP|Sonora Virtual'
+        } | Select-Object -First 1
+      if ($dev -and $dev.FriendlyName) { return [string]$dev.FriendlyName }
+    }
+  } catch {}
+  try {
+    $soundDev = Get-CimInstance Win32_SoundDevice -ErrorAction SilentlyContinue |
+      Where-Object {
+        $_.Name -imatch 'VB-Audio Virtual Cable|CABLE Input|CABLE Output|Sonora DSP|Sonora Virtual' -or
+        $_.ProductName -imatch 'VB-Audio Virtual Cable|CABLE Input|CABLE Output|Sonora DSP|Sonora Virtual'
+      } | Select-Object -First 1
+    if ($soundDev -and $soundDev.Name) { return [string]$soundDev.Name }
+  } catch {}
+  return ''
+}
+
 function Test-IsAdmin {
   $id = [Security.Principal.WindowsIdentity]::GetCurrent()
   $p = New-Object Security.Principal.WindowsPrincipal($id)
@@ -76,6 +117,7 @@ function Invoke-ElevatedProcess([string]$FilePath, [string[]]$ArgumentList, [str
     $params.WindowStyle = 'Hidden'
   }
   $proc = Start-Process @params
+  if ($null -eq $proc) { return -1 }
   return $proc.ExitCode
 }
 
@@ -106,54 +148,38 @@ function Expand-ZipSafely([string]$ZipPath, [string]$DestDir) {
 try {
   # Step 1: Check whether a compatible virtual audio bridge is already present
   $stBefore = Get-RouterStatus
-  if (-not $Force -and $stBefore -and $stBefore.driverInstalled) {
+  $preInstalledName = if ($stBefore -and $stBefore.driverInstalled) {
+    [string]$stBefore.virtualRenderName
+  } else {
+    Get-PreinstalledVbCableName
+  }
+  if (-not $Force -and $preInstalledName) {
     Emit-Result @{
       ok = $true
       installed = $true
       alreadyInstalled = $true
       method = 'existing'
       rebootRecommended = $false
-      virtualRenderName = $stBefore.virtualRenderName
-      message = "Virtual audio bridge already installed ($($stBefore.virtualRenderName))."
+      virtualRenderName = $preInstalledName
+      message = "Virtual audio bridge already installed ($preInstalledName)."
     }
     exit 0
   }
 
-  # Step 2: If a WHQL/Authenticode-signed custom SonoraVirtualAudio.sys + .cat is present, install it
-  if ((Test-Path $CustomInf) -and (Test-Path $CustomSys) -and (Test-Path $CustomCat)) {
-    Write-Info "Found local SonoraVirtualAudio.sys; verifying Authenticode signature..."
-    $sig = Get-AuthenticodeSignature -FilePath $CustomSys
-    if ($sig.Status -ne 'Valid') {
-      throw "Local SonoraVirtualAudio.sys failed signature verification ($($sig.Status)). Remove unsigned files or sign with a WHQL/EV certificate."
-    }
-    Write-Info "Signature verified ($($sig.SignerCertificate.Subject)). Installing via pnputil..."
-    $code = Invoke-ElevatedProcess -FilePath 'pnputil.exe' -ArgumentList @('/add-driver', "`"$CustomInf`"", '/install') -WorkingDir $DriverDir
-    Start-Sleep -Seconds 2
-    $stAfter = Get-RouterStatus
-    Emit-Result @{
-      ok = ($code -eq 0 -or $code -eq 3010 -or ($stAfter -and $stAfter.driverInstalled))
-      installed = [bool]($stAfter -and $stAfter.driverInstalled)
-      method = 'local-sonora-inf'
-      rebootRecommended = ($code -eq 3010 -or -not ($stAfter -and $stAfter.driverInstalled))
-      virtualRenderName = if ($stAfter) { $stAfter.virtualRenderName } else { '' }
-      message = if ($stAfter -and $stAfter.driverInstalled) {
-        "Installed signed Sonora Virtual Audio Driver ($($stAfter.virtualRenderName))."
-      } else {
-        'Installed signed Sonora Virtual Audio Driver. Restart Windows if the virtual audio endpoint does not appear immediately.'
-      }
-    }
-    exit 0
-  }
-
-  # Step 3A: Try Microsoft Windows Package Manager (winget) first for official VB-Audio Virtual Cable
+  # Step 2A: Try Microsoft Windows Package Manager (winget) directly (no RunAs on WindowsApps alias)
   $wingetCmd = Get-Command winget.exe -ErrorAction SilentlyContinue
   if ($wingetCmd) {
     Write-Info "Installing signed VB-Audio Virtual Cable via Windows Package Manager (winget)..."
     try {
-      $wgCode = Invoke-ElevatedProcess -FilePath $wingetCmd.Source -ArgumentList @(
-        'install', '--id', 'VB-Audio.Cable', '--exact', '--silent',
-        '--accept-package-agreements', '--accept-source-agreements'
-      )
+      if ($Json) {
+        & $wingetCmd.Source install --id VB-Audio.Cable -e --silent --disable-interactivity --accept-package-agreements --accept-source-agreements *> $null
+      } else {
+        & $wingetCmd.Source install --id VB-Audio.Cable -e --silent --disable-interactivity --accept-package-agreements --accept-source-agreements
+      }
+      $wgCode = $LASTEXITCODE
+      if ($wgCode -ne 0 -and $wgCode -ne 3010) {
+        Write-Info "winget returned exit code $wgCode; falling back to direct official HTTPS download..."
+      }
       Start-Sleep -Seconds 3
       $stWg = Get-RouterStatus
       if ($stWg -and $stWg.driverInstalled) {
@@ -183,7 +209,7 @@ try {
     }
   }
 
-  # Step 3B: Direct HTTPS download from official VB-Audio CDN + Authenticode verification
+  # Step 2B: Direct HTTPS download from official VB-Audio CDN + Authenticode verification
   $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("SonoraDriverInstall-" + [Guid]::NewGuid().ToString('N'))
   $zipPath = Join-Path $tempRoot 'VBCABLE_Driver_Pack.zip'
   $extractDir = Join-Path $tempRoot 'extracted'
@@ -225,8 +251,8 @@ try {
     # Mandatory Authenticode digital signature check before executing downloaded setup binary
     Write-Info "Verifying digital signature on $($setupExe.Name)..."
     $sig = Get-AuthenticodeSignature -FilePath $setupExe.FullName
-    $subject = if ($sig.SignerCertificate) { $sig.SignerCertificate.Subject } else { '' }
-    if ($sig.Status -ne 'Valid' -or ($subject -notmatch 'VB-Audio|Vincent Burel')) {
+    $subject = if ($sig.SignerCertificate) { [string]$sig.SignerCertificate.Subject } else { '' }
+    if (-not (Test-VbAudioAuthenticodeSignature -Status ([string]$sig.Status) -Subject $subject)) {
       throw "Downloaded driver installer failed digital signature verification (Status: $($sig.Status), Subject: $subject)."
     }
 

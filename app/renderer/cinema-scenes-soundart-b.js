@@ -160,59 +160,59 @@ vec3 sampleStudioSoftboxEnv(vec3 R, float rough, float copperGlow, float stageRi
   float rg = clamp(safeFloat(rough, 0.08), 0.015, 0.85);
   float soft = mix(0.018, 0.26, rg);
 
-  // Pitch-black darkroom negative-fill base (~75% obsidian body!)
-  vec3 env = vec3(0.0018, 0.0026, 0.0052);
+  // Darkroom obsidian negative-fill base keeping sculptural chrome contrast
+  vec3 env = vec3(0.0042, 0.0058, 0.0110);
 
   // Stage rig accents for crisp darkroom stripbox & antique-copper rim temperature
-  vec3 keyTint = vec3(0.95, 0.98, 1.04);
-  vec3 rimTint = vec3(0.72, 0.88, 1.06);
-  vec3 copperTint = vec3(0.42, 0.14, 0.032); // linear antique copper (#a65a28)
+  vec3 keyTint = vec3(0.96, 0.99, 1.05);
+  vec3 rimTint = vec3(0.76, 0.90, 1.08);
+  vec3 copperTint = vec3(0.56, 0.21, 0.048); // linear warm copper (#b86832)
   if (stageRig > 0.5 && stageRig < 1.5) {
-    keyTint = vec3(1.04, 0.92, 0.78);
-    rimTint = vec3(0.88, 0.52, 0.22);
-    copperTint = vec3(0.52, 0.18, 0.04);
+    keyTint = vec3(1.06, 0.94, 0.80);
+    rimTint = vec3(0.94, 0.58, 0.24);
+    copperTint = vec3(0.68, 0.24, 0.055);
   } else if (stageRig > 1.5 && stageRig < 2.5) {
-    keyTint = vec3(0.88, 1.00, 1.04);
-    rimTint = vec3(0.28, 0.88, 0.86);
-    copperTint = vec3(0.14, 0.34, 0.42);
+    keyTint = vec3(0.90, 1.02, 1.06);
+    rimTint = vec3(0.32, 0.94, 0.90);
+    copperTint = vec3(0.18, 0.46, 0.56);
   } else if (stageRig > 2.5) {
-    keyTint = vec3(0.94, 0.90, 1.08);
-    rimTint = vec3(0.64, 0.44, 1.04);
-    copperTint = vec3(0.38, 0.12, 0.26);
+    keyTint = vec3(0.96, 0.92, 1.10);
+    rimTint = vec3(0.72, 0.50, 1.08);
+    copperTint = vec3(0.52, 0.18, 0.36);
   }
 
-  // 1. Overhead razor-thin architectural scrim slit (crisp crest specular filament)
-  float ovY = smoothstep(0.83 - soft * 0.28, 0.95 + soft * 0.04, r.y);
-  float ovZ = 1.0 - smoothstep(0.045, 0.125 + soft * 0.20, abs(r.z));
-  float ovX = 1.0 - smoothstep(0.26, 0.54 + soft * 0.08, abs(r.x));
-  env += keyTint * (ovY * ovZ * ovX) * (1.18 + burst * 0.32);
+  // 1. Overhead architectural scrim slit (wide crisp liquid-chrome crest highlight)
+  float ovY = smoothstep(0.72 - soft * 0.28, 0.93 + soft * 0.04, r.y);
+  float ovZ = 1.0 - smoothstep(0.08, 0.22 + soft * 0.24, abs(r.z));
+  float ovX = 1.0 - smoothstep(0.34, 0.72 + soft * 0.10, abs(r.x));
+  env += keyTint * (ovY * ovZ * ovX) * (1.28 + burst * 1.15);
 
-  // 2. Left narrow vertical cool-silver stripbox (sculptural obsidian silhouette edge)
-  float leftStrip = (1.0 - smoothstep(0.024, 0.082 + soft * 0.16, abs(r.x + 0.88)))
-                  * (1.0 - smoothstep(0.09, 0.26 + soft * 0.18, abs(r.z + 0.22)))
-                  * smoothstep(0.08, 0.28, r.y) * (1.0 - smoothstep(0.68, 0.86, r.y));
-  env += keyTint * leftStrip * (1.14 + burst * 0.26);
+  // 2. Left cool-silver vertical stripbox (sculptural silhouette edge)
+  float leftStrip = (1.0 - smoothstep(0.055, 0.165 + soft * 0.22, abs(r.x + 0.84)))
+                  * (1.0 - smoothstep(0.16, 0.42 + soft * 0.22, abs(r.z + 0.18)))
+                  * smoothstep(0.04, 0.24, r.y) * (1.0 - smoothstep(0.72, 0.90, r.y));
+  env += keyTint * leftStrip * (1.22 + burst * 1.05);
 
-  // 3. Right narrow silver-cyan rim strip (opposite-side sculptural separation)
-  float rightStrip = (1.0 - smoothstep(0.022, 0.072 + soft * 0.15, abs(r.x - 0.86)))
-                   * (1.0 - smoothstep(0.08, 0.24 + soft * 0.18, abs(r.z - 0.16)))
-                   * smoothstep(0.10, 0.30, r.y) * (1.0 - smoothstep(0.64, 0.84, r.y));
-  env += rimTint * rightStrip * (0.88 + burst * 0.34);
+  // 3. Right silver-cyan vertical rim strip (opposite-side sculptural separation)
+  float rightStrip = (1.0 - smoothstep(0.050, 0.150 + soft * 0.20, abs(r.x - 0.82)))
+                   * (1.0 - smoothstep(0.14, 0.38 + soft * 0.20, abs(r.z - 0.14)))
+                   * smoothstep(0.06, 0.26, r.y) * (1.0 - smoothstep(0.68, 0.88, r.y));
+  env += rimTint * rightStrip * (1.05 + burst * 1.18);
 
-  // 4. Knife-edge frontal micro-catcher strip for wet black-oil ridge definition
-  float frontStrip = (1.0 - smoothstep(0.015, 0.052 + soft * 0.12, abs(r.x + 0.28)))
-                   * smoothstep(0.82 - soft * 0.18, 0.96, r.z)
-                   * (1.0 - smoothstep(0.02, 0.085 + soft * 0.14, abs(r.y - 0.44)));
-  env += keyTint * frontStrip * (0.76 + burst * 0.20);
+  // 4. Frontal softbox ridge catcher for chrome spike definition
+  float frontStrip = (1.0 - smoothstep(0.045, 0.135 + soft * 0.16, abs(r.x + 0.24)))
+                   * smoothstep(0.68 - soft * 0.18, 0.92, r.z)
+                   * (1.0 - smoothstep(0.06, 0.19 + soft * 0.18, abs(r.y - 0.42)));
+  env += keyTint * frontStrip * (0.92 + burst * 0.85);
 
-  // 5. Whisper-thin architectural horizon hairline on extreme sides only
-  float horiz = 1.0 - smoothstep(0.008, 0.032 + soft * 0.10, abs(r.y - 0.06));
-  env += mix(keyTint, rimTint, 0.5) * horiz * 0.055 * smoothstep(0.45, 0.92, abs(r.x));
+  // 5. Crisp architectural horizon hairline
+  float horiz = 1.0 - smoothstep(0.015, 0.068 + soft * 0.12, abs(r.y - 0.06));
+  env += mix(keyTint, rimTint, 0.5) * horiz * (0.14 + burst * 0.22) * smoothstep(0.28, 0.88, abs(r.x));
 
-  // 6. Restrained antique-copper Helmholtz coil grazing band on lower reflections
-  float coilBand = (1.0 - smoothstep(0.035, 0.14 + soft * 0.18, abs(r.y + 0.28)))
-                 * (0.35 + 0.65 * (1.0 - smoothstep(0.12, 0.85, abs(r.z))));
-  env += copperTint * coilBand * 0.28 * (0.45 + copperGlow * 0.65);
+  // 6. Warm copper Helmholtz coil grazing reflection band
+  float coilBand = (1.0 - smoothstep(0.065, 0.24 + soft * 0.22, abs(r.y + 0.26)))
+                 * (0.42 + 0.58 * (1.0 - smoothstep(0.12, 0.88, abs(r.z))));
+  env += copperTint * coilBand * (0.36 + copperGlow * 1.15);
 
   return env;
 }
@@ -731,51 +731,51 @@ export function buildProtrudeFlowFerroScene(scene, library, options = {}) {
         vec3 R = reflect(-V, N);
 
         float thornMask = clamp(vThorn, 0.0, 1.6);
-        float rough = mix(0.05, 0.022, clamp(vLattice, 0.0, 1.0));
-        float copperGlow = clamp(0.32 + uPunchGroove * 0.58 + (1.0 - vHeightNorm) * 0.28, 0.0, 1.2);
-        float burst = clamp(uFastTransient * 0.60 + vTr * 0.78, 0.0, 1.5);
+        float rough = mix(0.055, 0.024, clamp(vLattice, 0.0, 1.0));
+        float copperGlow = clamp(0.28 + uPunchGroove * 0.95 + uFastTransient * 0.45 + (1.0 - vHeightNorm) * 0.28, 0.0, 1.8);
+        float burst = clamp(uFastTransient * 0.95 + vTr * 1.15 + uPunchGroove * 0.45, 0.0, 2.0);
 
-        // True liquid ferrofluid (magnetite in black oil): ~75% gleaming jet-black #020408 body,
-        // ~25% razor-thin silver-white studio stripbox highlights soaring at grazing thorn silhouettes
-        float F0 = 0.08;
-        float fresnel = F0 + (1.0 - F0) * safePow(1.0 - NdotV, 5.0);
-        float troughOcc = 0.14 + 0.86 * smoothstep(0.16, 0.74, vLattice * 0.78 + (1.0 - NdotV) * 0.50 + vHeightNorm * 0.14);
+        // Sculpted liquid-chrome ferrofluid: dark obsidian oil body with crisp luminous stripbox highlights
+        float F0 = 0.28;
+        float fresnel = F0 + (1.0 - F0) * safePow(1.0 - NdotV, 4.2);
+        float troughOcc = 0.20 + 0.80 * smoothstep(0.14, 0.72, vLattice * 0.78 + (1.0 - NdotV) * 0.50 + vHeightNorm * 0.14);
 
         vec3 envCol = sampleStudioSoftboxEnv(R, rough, copperGlow, uStageRig, burst);
 
-        // Razor-sharp gallery key & rim micro-specular filaments for wet oily spike crests
+        // Crisp gallery key & rim specular filaments for wet metallic spike crests
         vec3 Lkey = safeNormalize(vec3(-0.56, 0.78, 0.58), vec3(0.0, 1.0, 0.0));
         vec3 Hkey = safeNormalize(Lkey + V, N);
-        float specKey = safePow(max(0.0, dot(N, Hkey)), 360.0) * 1.65;
+        float specKey = safePow(max(0.0, dot(N, Hkey)), 180.0) * (1.25 + burst * 0.65);
 
         vec3 Lrim = safeNormalize(vec3(0.86, 0.34, 0.38), vec3(1.0, 0.0, 0.0));
         vec3 Hrim = safeNormalize(Lrim + V, N);
-        float specRim = safePow(max(0.0, dot(N, Hrim)), 220.0) * 0.92;
+        float specRim = safePow(max(0.0, dot(N, Hrim)), 140.0) * (0.95 + burst * 0.55);
 
-        // Restrained antique-copper (#a65a28) grazing rim bounce on lower undersides only
-        float underMask = (1.0 - smoothstep(0.0, 0.42, vHeightNorm)) * (1.0 - smoothstep(-0.52, -0.04, N.y)) * safePow(1.0 - NdotV, 3.2) * 0.68
-                        + (1.0 - smoothstep(0.0, 0.58, vHeightNorm)) * safePow(1.0 - NdotV, 5.2) * 0.28;
+        // Warm antique-copper grazing rim bounce on lower undersides
+        float underMask = (1.0 - smoothstep(0.0, 0.46, vHeightNorm)) * (1.0 - smoothstep(-0.52, -0.02, N.y)) * safePow(1.0 - NdotV, 2.8) * 0.88
+                        + (1.0 - smoothstep(0.0, 0.62, vHeightNorm)) * safePow(1.0 - NdotV, 4.6) * 0.40;
         vec3 copperCol = uStageRig > 1.5 && uStageRig < 2.5
-          ? vec3(0.14, 0.42, 0.52)
-          : (uStageRig > 2.5 ? vec3(0.46, 0.14, 0.32) : vec3(0.42, 0.14, 0.032));
+          ? vec3(0.18, 0.50, 0.62)
+          : (uStageRig > 2.5 ? vec3(0.56, 0.18, 0.38) : vec3(0.56, 0.21, 0.048));
 
-        // Crisp restrained silver-white / ice edge glints pulsed by per-stratum transients64
+        // Silver-white / ice edge glints pulsed by per-stratum transients64
         vec3 edgeAccent = uStageRig > 0.5 && uStageRig < 1.5
-          ? vec3(0.96, 0.68, 0.34)
-          : (uStageRig > 1.5 && uStageRig < 2.5 ? vec3(0.32, 0.92, 0.88) : (uStageRig > 2.5 ? vec3(0.72, 0.58, 1.04) : vec3(0.78, 0.88, 1.02)));
-        float spikeEdge = safePow(1.0 - NdotV, 5.2) * smoothstep(0.16, 0.74, thornMask);
-        vec3 transientRim = edgeAccent * spikeEdge * (0.12 + vTr * 0.74 + uFastTransient * 0.24);
+          ? vec3(0.98, 0.72, 0.36)
+          : (uStageRig > 1.5 && uStageRig < 2.5 ? vec3(0.36, 0.96, 0.92) : (uStageRig > 2.5 ? vec3(0.76, 0.62, 1.06) : vec3(0.82, 0.92, 1.04)));
+        float spikeEdge = safePow(1.0 - NdotV, 4.4) * smoothstep(0.12, 0.68, thornMask);
+        vec3 transientRim = edgeAccent * spikeEdge * (0.14 + vTr * 1.25 + uFastTransient * 0.72 + uPunchGroove * 0.32);
 
-        // Gleaming jet-black obsidian (#020408) body with high-contrast thin studio strips
-        vec3 oilBase = vec3(0.0014, 0.0022, 0.0044);
+        // Deep liquid obsidian body with luminous chrome reflections & copper under-bounce
+        vec3 oilBase = vec3(0.0028, 0.0042, 0.0080);
         vec3 col = oilBase
-                 + envCol * fresnel * troughOcc * 0.92
-                 + vec3(0.95, 0.97, 1.0) * specKey
-                 + edgeAccent * specRim * (0.44 + vTr * 0.46)
-                 + copperCol * underMask * (0.34 + uPunchGroove * 0.32)
+                 + envCol * fresnel * troughOcc * 1.15
+                 + vec3(0.96, 0.98, 1.0) * specKey
+                 + edgeAccent * specRim * (0.48 + vTr * 0.62)
+                 + copperCol * underMask * (0.42 + uPunchGroove * 0.95 + uFastTransient * 0.45)
                  + transientRim;
 
         col = applyStageTint(col, uColorTint, uColorTintStrength);
+        col = col / (vec3(1.0) + col * 0.42);
         fragColor = vec4(clampHdr(col), 1.0);
       }
     `,
@@ -932,43 +932,44 @@ export function buildProtrudeFlowFerroScene(scene, library, options = {}) {
         float NdotV = clamp(dot(N, V), 0.0, 1.0);
         vec3 R = reflect(-V, N);
 
-        // Glossy jet-black mirror oil Fresnel (zero flat silver flood)
-        float F0 = 0.08;
-        float fresnel = F0 + (1.0 - F0) * safePow(1.0 - NdotV, 4.4);
-        float copperGlow = clamp(0.28 + uPunchGroove * 0.52, 0.0, 1.1);
-        float burst = clamp(uFastTransient * 0.52 + vRippleTr * 0.68, 0.0, 1.3);
+        // Glossy obsidian mirror oil Fresnel with luminous studio reflection
+        float F0 = 0.22;
+        float fresnel = F0 + (1.0 - F0) * safePow(1.0 - NdotV, 4.0);
+        float copperGlow = clamp(0.24 + uPunchGroove * 0.92 + uFastTransient * 0.42, 0.0, 1.7);
+        float burst = clamp(uFastTransient * 0.88 + vRippleTr * 1.08 + uPunchGroove * 0.42, 0.0, 1.9);
 
         vec3 env = sampleStudioSoftboxEnv(R, 0.025, copperGlow, uStageRig, burst);
 
-        // Restrained antique-copper reflection hugging inner machined dish bezel
+        // Warm antique-copper reflection hugging inner machined dish bezel
         float rNorm = clamp(length(vWorldPos.xz) / 6.56, 0.0, 1.0);
-        float rimCopper = smoothstep(0.76, 0.99, rNorm) * (0.20 + uPunchGroove * 0.24);
+        float rimCopper = smoothstep(0.68, 0.99, rNorm) * (0.28 + uPunchGroove * 0.56 + uFastTransient * 0.28);
         vec3 copperCol = uStageRig > 1.5 && uStageRig < 2.5
-          ? vec3(0.14, 0.40, 0.48)
-          : (uStageRig > 2.5 ? vec3(0.42, 0.14, 0.30) : vec3(0.42, 0.14, 0.032));
+          ? vec3(0.18, 0.50, 0.62)
+          : (uStageRig > 2.5 ? vec3(0.54, 0.18, 0.36) : vec3(0.56, 0.21, 0.048));
 
-        // Thin razor specular silver-cyan crest glints only (no bright cartoon blue dots!)
+        // Crisp specular silver-cyan magnetic ripple crest glints
         vec3 waveTint = uStageRig > 0.5 && uStageRig < 1.5
-          ? vec3(0.92, 0.64, 0.30)
-          : (uStageRig > 1.5 && uStageRig < 2.5 ? vec3(0.28, 0.88, 0.84) : vec3(0.62, 0.84, 0.98));
+          ? vec3(0.96, 0.70, 0.34)
+          : (uStageRig > 1.5 && uStageRig < 2.5 ? vec3(0.32, 0.94, 0.90) : vec3(0.72, 0.90, 1.04));
         vec3 Lcrest = safeNormalize(vec3(-0.35, 0.86, 0.38), vec3(0.0, 1.0, 0.0));
-        float crestSpec = safePow(max(0.0, dot(R, Lcrest)), 48.0);
+        float crestSpec = safePow(max(0.0, dot(R, Lcrest)), 36.0);
         float slope = clamp(1.0 - N.y, 0.0, 1.0);
-        vec3 waveGlint = waveTint * smoothstep(0.045, 0.16, slope) * (0.06 + crestSpec * 0.72) * (0.35 + vRippleTr * 0.75 + uFastTransient * 0.32);
+        vec3 waveGlint = waveTint * smoothstep(0.032, 0.14, slope) * (0.10 + crestSpec * 0.95) * (0.38 + vRippleTr * 1.15 + uFastTransient * 0.68 + uPunchGroove * 0.35);
 
-        // Jet-black obsidian mirror oil pool
-        vec3 col = vec3(0.0012, 0.0018, 0.0038)
-                 + env * fresnel * (0.52 + 0.26 * vEdgeFade)
-                 + copperCol * rimCopper * 0.24
-                 + waveGlint * (0.45 + 0.55 * vEdgeFade);
+        // Obsidian mirror oil pool with high-contrast reflected studio strips
+        vec3 col = vec3(0.0026, 0.0038, 0.0074)
+                 + env * fresnel * (0.90 + 0.22 * vEdgeFade)
+                 + copperCol * rimCopper * 0.42
+                 + waveGlint * (0.48 + 0.52 * vEdgeFade);
 
         // Soft contact darkening directly under the separated twin spires
         float dL = length(vWorldPos.xz - vec2(-2.95, 0.0));
         float dR = length(vWorldPos.xz - vec2(2.95, 0.0));
         float ao = smoothstep(0.65, 2.05, min(dL, dR));
-        col *= (0.28 + 0.72 * ao);
+        col *= (0.32 + 0.68 * ao);
 
         col = applyStageTint(col, uColorTint, uColorTintStrength);
+        col = col / (vec3(1.0) + col * 0.42);
         fragColor = vec4(clampHdr(col), 1.0);
       }
     `,
@@ -1004,10 +1005,10 @@ export function buildProtrudeFlowFerroScene(scene, library, options = {}) {
   bezelRing.translate(0, 0.285, 0);
 
   const parts = [
-    { geometry: dishGeo, color: [0.032, 0.036, 0.046], metalness: 0.90, roughness: 0.36, emissive: [0, 0, 0] },
-    { geometry: coilUpper, color: [0.42, 0.175, 0.062], metalness: 0.95, roughness: 0.26, emissive: [0.065, 0.024, 0.005] },
-    { geometry: coilLower, color: [0.38, 0.155, 0.054], metalness: 0.95, roughness: 0.28, emissive: [0.048, 0.018, 0.004] },
-    { geometry: bezelRing, color: [0.32, 0.34, 0.38], metalness: 0.96, roughness: 0.20, emissive: [0, 0, 0] },
+    { geometry: dishGeo, color: [0.052, 0.058, 0.074], metalness: 0.90, roughness: 0.34, emissive: [0, 0, 0] },
+    { geometry: coilUpper, color: [0.54, 0.22, 0.078], metalness: 0.95, roughness: 0.24, emissive: [0.095, 0.036, 0.008] },
+    { geometry: coilLower, color: [0.48, 0.195, 0.068], metalness: 0.95, roughness: 0.26, emissive: [0.072, 0.028, 0.006] },
+    { geometry: bezelRing, color: [0.42, 0.45, 0.50], metalness: 0.96, roughness: 0.18, emissive: [0, 0, 0] },
   ];
 
   // 12 radial machined anodized cooling clamps around the Helmholtz coils
@@ -1018,9 +1019,9 @@ export function buildProtrudeFlowFerroScene(scene, library, options = {}) {
     clampGeo.rotateY(ang);
     parts.push({
       geometry: clampGeo,
-      color: [0.042, 0.048, 0.060],
+      color: [0.065, 0.074, 0.092],
       metalness: 0.92,
-      roughness: 0.32,
+      roughness: 0.30,
       emissive: [0, 0, 0],
     });
   }
@@ -1090,31 +1091,32 @@ export function buildProtrudeFlowFerroScene(scene, library, options = {}) {
         vec3 baseCol = vAlbedo;
         vec3 emCol = vEmissive;
         if (uStageRig > 1.5 && uStageRig < 2.5 && vEmissive.r > 0.01) {
-          baseCol = vec3(0.16, 0.42, 0.50);
-          emCol = vec3(0.012, 0.048, 0.062);
+          baseCol = vec3(0.20, 0.50, 0.60);
+          emCol = vec3(0.018, 0.068, 0.086);
         } else if (uStageRig > 2.5 && vEmissive.r > 0.01) {
-          baseCol = vec3(0.42, 0.16, 0.34);
-          emCol = vec3(0.048, 0.014, 0.042);
+          baseCol = vec3(0.52, 0.20, 0.42);
+          emCol = vec3(0.068, 0.020, 0.058);
         }
 
         vec3 F0 = mix(vec3(0.04), baseCol, metal);
-        vec3 fresnel = F0 + (vec3(1.0) - F0) * safePow(1.0 - NdotV, 5.0);
+        vec3 fresnel = F0 + (vec3(1.0) - F0) * safePow(1.0 - NdotV, 4.6);
 
-        float copperPulse = 0.28 + uPunchGroove * 0.58 + uFastTransient * 0.26;
-        vec3 env = sampleStudioSoftboxEnv(R, rough, copperPulse, uStageRig, uFastTransient * 0.35);
+        float copperPulse = 0.24 + uPunchGroove * 1.05 + uFastTransient * 0.72;
+        vec3 env = sampleStudioSoftboxEnv(R, rough, copperPulse, uStageRig, uFastTransient * 0.85 + uPunchGroove * 0.35);
 
         vec3 Lkey = safeNormalize(vec3(-0.52, 0.82, 0.55), vec3(0.0, 1.0, 0.0));
         vec3 H = safeNormalize(Lkey + V, N);
         float NdotL = max(0.0, dot(N, Lkey));
-        float spec = safePow(max(0.0, dot(N, H)), mix(110.0, 24.0, rough)) * 0.72;
+        float spec = safePow(max(0.0, dot(N, H)), mix(96.0, 22.0, rough)) * 0.88;
 
-        // Subtle warm antique-copper grazing specular wrap from darkroom key
-        vec3 col = baseCol * (0.16 + NdotL * 0.38) * (1.0 - metal * 0.58)
-                 + env * fresnel * 0.62
-                 + fresnel * spec * (0.48 + NdotL * 0.42)
-                 + emCol * copperPulse * 0.38;
+        // Warm antique-copper grazing specular wrap from darkroom key
+        vec3 col = baseCol * (0.24 + NdotL * 0.48) * (1.0 - metal * 0.52)
+                 + env * fresnel * 0.92
+                 + fresnel * spec * (0.62 + NdotL * 0.48)
+                 + emCol * copperPulse * 0.72;
 
         col = applyStageTint(col, uColorTint, uColorTintStrength);
+        col = col / (vec3(1.0) + col * 0.42);
         fragColor = vec4(clampHdr(col), 1.0);
       }
     `,
@@ -1122,7 +1124,7 @@ export function buildProtrudeFlowFerroScene(scene, library, options = {}) {
   const hardwareMesh = new THREE.Mesh(hardwareGeo, hardwareMat);
   scene.add(hardwareMesh);
 
-  // --- Draw Call 4: Dark Studio Specular Bench Floor (`#020308` matte-satin) ---
+  // --- Draw Call 4: Dark Studio Specular Bench Floor (`#070a12` satin slate) ---
   const benchGeo = track(new THREE.PlaneGeometry(68, 68));
   benchGeo.rotateX(-Math.PI * 0.5);
   const benchUniforms = {
@@ -1157,18 +1159,20 @@ export function buildProtrudeFlowFerroScene(scene, library, options = {}) {
 
       void main() {
         float r = length(vWorldPos.xz);
-        float nearDish = exp(-sqr(max(0.0, r - 7.09) * 0.42)) * smoothstep(6.2, 7.20, r);
-        float poolFalloff = exp(-sqr(r * 0.085));
+        float nearDish = exp(-sqr(max(0.0, r - 7.09) * 0.28)) * smoothstep(6.2, 7.20, r);
+        float poolFalloff = exp(-sqr(r * 0.072));
+        float pulse = uPunchGroove * 0.85 + uFastTransient * 0.65;
 
-        // Cut floor bounce ~0.15x so dish rests on a moody #020308 dark studio bench
+        // Subtle satin slate studio floor catching warm copper coil bounce on bursts
         vec3 spillCol = uStageRig > 1.5 && uStageRig < 2.5
-          ? vec3(0.014, 0.056, 0.068)
-          : (uStageRig > 2.5 ? vec3(0.048, 0.018, 0.050) : vec3(0.068, 0.024, 0.006));
+          ? vec3(0.022, 0.088, 0.110)
+          : (uStageRig > 2.5 ? vec3(0.076, 0.028, 0.080) : vec3(0.110, 0.042, 0.012));
 
-        vec3 base = vec3(0.0012, 0.0018, 0.0038) + vec3(0.0032, 0.0042, 0.0072) * poolFalloff;
-        vec3 col = base + spillCol * nearDish * (0.28 + uPunchGroove * 0.48 + uFastTransient * 0.18);
+        vec3 base = vec3(0.0032, 0.0046, 0.0086) + vec3(0.0056, 0.0074, 0.0128) * poolFalloff * (0.65 + pulse * 0.85);
+        vec3 col = base + spillCol * nearDish * (0.28 + pulse * 1.15);
 
         col = applyStageTint(col, uColorTint, uColorTintStrength);
+        col = col / (vec3(1.0) + col * 0.42);
         fragColor = vec4(clampHdr(col), 1.0);
       }
     `,
@@ -1239,8 +1243,8 @@ export function buildProtrudeFlowFerroScene(scene, library, options = {}) {
         vec4 mvPos = modelViewMatrix * vec4(x, y, z, 1.0);
         float dist = max(1.0, -mvPos.z);
         float pr = clamp(uPixelRatio, 1.0, 3.0);
-        gl_PointSize = clamp((13.0 + tr * 18.0 + uFastTransient * 9.0) * pr / dist, 1.1, 8.5);
-        vGlow = (0.12 + sp.r * 0.34 + tr * 0.82 + uFastTransient * 0.38) * smoothstep(0.0, 0.14, t) * (1.0 - smoothstep(0.86, 1.0, t));
+        gl_PointSize = clamp((13.0 + tr * 20.0 + uFastTransient * 11.0) * pr / dist, 1.2, 9.0);
+        vGlow = (0.14 + sp.r * 0.48 + tr * 1.15 + uFastTransient * 0.58) * smoothstep(0.0, 0.14, t) * (1.0 - smoothstep(0.86, 1.0, t));
         vKind = aMote.w;
         gl_Position = projectionMatrix * mvPos;
       }
@@ -1261,13 +1265,14 @@ export function buildProtrudeFlowFerroScene(scene, library, options = {}) {
         vec2 c = gl_PointCoord - 0.5;
         float d2 = dot(c, c);
         if (d2 > 0.25) discard;
-        float core = exp(-d2 * 24.0);
+        float core = exp(-d2 * 22.0);
         vec3 colA = uStageRig > 0.5 && uStageRig < 1.5
-          ? vec3(0.92, 0.56, 0.20)
-          : (uStageRig > 1.5 && uStageRig < 2.5 ? vec3(0.24, 0.88, 0.84) : vec3(0.58, 0.80, 0.96));
-        vec3 colB = vec3(0.68, 0.34, 0.13);
-        vec3 col = mix(colB, colA, smoothstep(0.25, 0.78, vKind)) * core * vGlow * 0.46;
+          ? vec3(0.96, 0.62, 0.24)
+          : (uStageRig > 1.5 && uStageRig < 2.5 ? vec3(0.28, 0.94, 0.88) : vec3(0.68, 0.86, 1.02));
+        vec3 colB = vec3(0.82, 0.40, 0.16);
+        vec3 col = mix(colB, colA, smoothstep(0.25, 0.78, vKind)) * core * vGlow * 0.68;
         col = applyStageTint(col, uColorTint, uColorTintStrength);
+        col = col / (vec3(1.0) + col * 0.44);
         fragColor = vec4(clampHdr(col), 1.0);
       }
     `,
@@ -1280,13 +1285,13 @@ export function buildProtrudeFlowFerroScene(scene, library, options = {}) {
     scaleTier: SCALE_TIERS.TIER_3_OPTICAL,
     fov: 42,
     vFovDeg: 42,
-    exposure: 0.86,
+    exposure: 1.08,
     chromatic: 0.0006,
-    vignette: 0.32,
+    vignette: 0.18,
     grain: 0.009,
-    anamorphic: 0.08,
+    anamorphic: 0.09,
     anamorphicTint: 0xa65a28,
-    bloom: { strength: 0.20, radius: 0.24, threshold: 1.48 },
+    bloom: { strength: 0.28, radius: 0.26, threshold: 1.38 },
     initialTime: 1.4,
     cameraConfig: { baseDist: 15.6, heroHalfWidth: 8.2, margin: 1.12, minFactor: 0.88, maxFactor: 1.52 },
     getFluidDebugTexture: () => null,

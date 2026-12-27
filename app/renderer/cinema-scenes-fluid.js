@@ -5,8 +5,7 @@
 
 import * as THREE from 'three';
 import { SCALE_TIERS } from './audio-ballistics.js';
-import { tileableFbm2D, tileableRidged2D } from './cinema-math.js';
-import { createAtmosphereSky, projectCrepuscularSource } from './atmosphere-sky.js';
+import { createAtmosphereSky } from './atmosphere-sky.js';
 import { createVolumetricStrataLayer } from './volumetric-strata.js';
 import { NavierStokesSolver } from './fluid-solver.js';
 import { buildSupercellVolumetricScene } from './cinema-supercell-raymarch.js';

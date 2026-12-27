@@ -6,8 +6,10 @@
 // responds with user-tunable activity, peak punch, range of motion, and speed.
 // Zero per-frame allocations; persists settings to localStorage.
 
-const STORAGE_KEY = 'sonora.dynamicsTuner';
-const LEGACY_STORAGE_KEY = 'sonora_v8_dynamics_tuner';
+import { SONORA_STORAGE_KEYS } from './storage-keys.js';
+
+const STORAGE_KEY = SONORA_STORAGE_KEYS.DYNAMICS_TUNER;
+const LEGACY_STORAGE_KEY = SONORA_STORAGE_KEYS.LEGACY_DYNAMICS_TUNER;
 
 export const DYNAMICS_PRESETS = {
   balanced: {

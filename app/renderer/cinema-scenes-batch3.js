@@ -14,7 +14,7 @@ import { createPlanarReflection, createWetSurfaceMaterial, REFLECTION_EXCLUDE_LA
 import { createVolumetricStrataLayer } from './volumetric-strata.js';
 import { NavierStokesSolver } from './fluid-solver.js';
 import { CinemaCameraRig } from './cinema-camera.js';
-import { CrtBeamEngine, TRACE_MODES } from './crt-beam-engine.js';
+import { CrtBeamEngine } from './crt-beam-engine.js';
 
 // ============================================================================
 // PURE EXPORTED PHYSICS & FRAMING HELPERS (UNIT-TESTABLE IN NODE, ZERO DOM)

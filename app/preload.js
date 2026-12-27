@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('desktop', {
   startDspBridge: (opts) => ipcRenderer.invoke('start-dsp-bridge', opts),
   stopDspBridge: (opts) => ipcRenderer.invoke('stop-dsp-bridge', opts),
   installDspDriver: () => ipcRenderer.invoke('install-dsp-driver'),
+  recoverDspBridge: () => ipcRenderer.invoke('recover-dsp-bridge'),
   toggleAlwaysOnTop: (value) => ipcRenderer.invoke('always-on-top', value),
   isAlwaysOnTop: () => ipcRenderer.invoke('is-always-on-top'),
   toggleFullscreen: () => ipcRenderer.invoke('toggle-fullscreen'),

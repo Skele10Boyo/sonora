@@ -7209,12 +7209,13 @@ export const EQ_PRESETS = {
 };
 
 export const SOUNDFIELD_MODES = [
-  { id: 'off',     code: 0, name: 'Direct (Bypass)', desc: 'Uncolored linear studio path', sec: 0 },
-  { id: 'hall',    code: 1, name: 'Concert Hall',    desc: 'Symphony hall early Haas reflections (2.15s RT60)', sec: 2.3 },
-  { id: 'church',  code: 2, name: 'Stone Vault',     desc: 'Cathedral acoustic chamber (3.60s RT60)', sec: 3.7 },
-  { id: 'jazz',    code: 3, name: 'Jazz Club',       desc: 'Intimate timber room acoustics (0.88s RT60)', sec: 1.05 },
-  { id: 'stadium', code: 4, name: 'Open Arena',      desc: 'Wide arena slapback & diffuse tail (2.75s RT60)', sec: 2.9 },
-  { id: 'plate',   code: 5, name: 'Studio Plate',    desc: 'Gold-foil vocal plate reverb (1.35s RT60)', sec: 1.5 },
+  { id: 'off',     code: 0, name: 'Direct (Bypass)',    desc: 'Uncolored linear studio path',                                                   sec: 0 },
+  { id: 'hall',    code: 1, name: 'Concert Hall',       desc: 'Symphony hall with 8 lateral early reflections & air damping (1.85s RT60)',     sec: 2.05 },
+  { id: 'church',  code: 2, name: 'Cathedral / Church', desc: 'Diffused stone cathedral modal tail (3.10s RT60)',                              sec: 3.30 },
+  { id: 'jazz',    code: 3, name: 'Jazz Club',          desc: 'Tight wood-paneled club ambience (0.65s RT60)',                                 sec: 0.80 },
+  { id: 'stadium', code: 4, name: 'Stadium',            desc: 'Open-air arena with discrete slapback echoes (2.45s RT60)',                     sec: 2.65 },
+  { id: 'live',    code: 5, name: 'Live Stage',         desc: 'Energetic live stage bounce & presence ambience (1.25s RT60)',                  sec: 1.45 },
+  { id: 'studio',  code: 6, name: 'Studio',             desc: 'Tight control-room mastering ambience (0.42s RT60)',                            sec: 0.55 },
 ];
 
 export const DEFAULT_CUSTOM_GLSL = `// Sonora — Custom Live GLSL Fragment Shader

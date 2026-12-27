@@ -903,7 +903,7 @@ function drawCachedUrl(targetCanvas, url) {
 function cacheKeyFor(preset, isLight) {
   const ver = preset.id === 'cin3d-metro-monorail'
     ? 'v26'
-    : 'v24';
+    : 'v25';
   return `${ver}:${isLight ? 'L' : 'D'}:${preset.id}:${preset.engine}:${preset.canvasMode || preset.shaderMode || preset.cinemaMode || ''}:${preset.accent || preset.color || ''}:${preset.options?.gradient || ''}`;
 }
 
@@ -1081,10 +1081,6 @@ export function enqueuePresetThumbnail(canvas, preset, isLight = false) {
     queue.push(canvas);
     schedulePump();
   }
-}
-
-export function clearThumbnailCache() {
-  THUMB_CACHE.clear();
 }
 
 export function resetGalleryThumbnails() {
