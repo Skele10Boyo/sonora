@@ -19,8 +19,18 @@ import {
 } from './cinema-math.js';
 import { createProceduralLibrary } from './procedural-pbr.js';
 import { buildCinemaScene, CINEMA_SCENE_MODES } from './cinema-scenes.js';
-import { acquireSafeWebGL2Context } from './webgl-context-guard.js';
-import { REFLECTION_EXCLUDE_LAYER } from './planar-reflection.js';
+import {
+  acquireSafeWebGL2Context,
+  isWebGLContextUsable,
+  detectSoftwareWebGLFromContext,
+  patchShaderPrecisionFormat,
+} from './webgl-context-guard.js';
+import {
+  REFLECTION_EXCLUDE_LAYER,
+  resetPlanarReflectionFrameCount,
+  getPlanarReflectionTelemetry,
+} from './planar-reflection.js';
+import { StudioCameraRig } from './studio-camera-rig.js';
 import { disposePbrKitCache } from './pbr-surface-kit.js';
 import { getPresetOpticalOverrides } from './preset-sdk.js';
 import { getMacroValues } from './preset-macros.js';
@@ -28,6 +38,20 @@ import { getMacroValues } from './preset-macros.js';
 export { isSoftwareRasterizer, resolveRenderProfile };
 
 export const VALID_DEBUG_PASSES = Object.freeze(['beauty', 'normals', 'bloom', 'depth', 'fluid', 'beam']);
+
+/**
+ * Smart Native Physical Pixel Ratio cap — prevents supersampling above physical
+ * monitor pixels on 4K/5K displays while preserving software GL safety caps.
+ */
+export function computeSmartNativeDpr(rawDpr = 1, viewportWidth = 1920, isSoftwareGl = false) {
+  const safeW = Number.isFinite(Number(viewportWidth)) && Number(viewportWidth) > 0 ? Number(viewportWidth) : 1920;
+  const safeRaw = Number.isFinite(Number(rawDpr)) && Number(rawDpr) > 0 ? Number(rawDpr) : 1.0;
+  if (isSoftwareGl) {
+    return Math.min(1.0, Math.max(0.5, safeRaw));
+  }
+  const cap = safeW >= 3840 ? 1.0 : (safeW >= 3440 ? 1.25 : 1.5);
+  return Math.min(Math.max(1.0, safeRaw), cap);
+}
 
 const COMPLETION_STATUS_KHR = 0x91B1;
 
@@ -776,6 +800,11 @@ export class SonoraCinemaEngine {
     this._onPointerMove = null;
     this._onPointerUp = null;
     this._onHoverMove = null;
+    this._onCameraOffsetChange = null;
+    this.cameraRig = new StudioCameraRig({ onOffsetChange: null });
+    this._activeReflectionPasses = 0;
+    this._lastEffectiveWidth = 0;
+    this._lastEffectiveHeight = 0;
 
     // Software WebGL non-starving pacing
     this._softBusy = false;
@@ -897,6 +926,23 @@ export class SonoraCinemaEngine {
     return null;
   }
 
+  get onCameraOffsetChange() {
+    return this._onCameraOffsetChange;
+  }
+
+  set onCameraOffsetChange(fn) {
+    this._onCameraOffsetChange = typeof fn === 'function' ? fn : null;
+    if (this.cameraRig) {
+      this.cameraRig.onOffsetChange = this._onCameraOffsetChange;
+    }
+  }
+
+  resetCameraView(animated = true) {
+    if (!this.cameraRig) return false;
+    this.cameraRig.resetView(animated);
+    return true;
+  }
+
   setBallisticsMode(mode) {
     return this.ballistics.setResponseMode(mode);
   }
@@ -956,29 +1002,56 @@ export class SonoraCinemaEngine {
   }
 
   _initRenderer() {
-    const acquired = acquireSafeWebGL2Context(
-      () => {
-        const c = document.createElement('canvas');
-        if (this.offscreen) {
-          c.width = this._fixedWidth;
-          c.height = this._fixedHeight;
-        }
-        return c;
-      },
-      {
-        alpha: false,
-        depth: true,
-        stencil: false,
-        antialias: false, // Handled by multisampled HalfFloat HDR render target
-        preserveDrawingBuffer: this.offscreen,
-      }
-    );
+    const glAttrs = {
+      powerPreference: 'high-performance',
+      antialias: false, // Handled by multisampled HalfFloat HDR render target
+      alpha: false,
+      stencil: false,
+      depth: true,
+      preserveDrawingBuffer: this.offscreen,
+    };
+    let canvas = null;
+    let gl = null;
+    let isSoftwareGl = false;
 
-    if (!acquired) {
-      return false;
+    try {
+      const directCanvas = document.createElement('canvas');
+      if (this.offscreen) {
+        directCanvas.width = this._fixedWidth;
+        directCanvas.height = this._fixedHeight;
+      }
+      const directGl = typeof directCanvas.getContext === 'function'
+        ? directCanvas.getContext('webgl2', glAttrs)
+        : null;
+      if (isWebGLContextUsable(directGl)) {
+        patchShaderPrecisionFormat(directGl);
+        canvas = directCanvas;
+        gl = directGl;
+        isSoftwareGl = detectSoftwareWebGLFromContext(directGl);
+      }
+    } catch {}
+
+    if (!gl) {
+      const acquired = acquireSafeWebGL2Context(
+        () => {
+          const c = document.createElement('canvas');
+          if (this.offscreen) {
+            c.width = this._fixedWidth;
+            c.height = this._fixedHeight;
+          }
+          return c;
+        },
+        glAttrs
+      );
+
+      if (!acquired) {
+        return false;
+      }
+      canvas = acquired.canvas;
+      gl = acquired.gl;
+      isSoftwareGl = acquired.isSoftwareGl;
     }
 
-    const { canvas, gl, isSoftwareGl } = acquired;
     this.isSoftwareGl = isSoftwareGl;
     const search = typeof window !== 'undefined' ? (window.location?.search || '') : '';
     this.renderProfile = this._requestedRenderProfile
@@ -1004,13 +1077,13 @@ export class SonoraCinemaEngine {
     this.canvas = canvas;
 
     const renderer = new THREE.WebGLRenderer({
-      canvas,
+      canvas: this.canvas,
       context: gl,
+      powerPreference: 'high-performance',
       antialias: false, // Handled by multisampled HalfFloat HDR render target
       alpha: false,
-      depth: true,
       stencil: false,
-      powerPreference: acquired.attributes.powerPreference || 'default',
+      depth: true,
       preserveDrawingBuffer: this.offscreen,
     });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -1058,7 +1131,13 @@ export class SonoraCinemaEngine {
     this._lastHeight = initHeight;
     const initDpr = this.offscreen ? 1 : (window.devicePixelRatio || 1);
     const budget = this.governor.getBudget(initDpr, this.quality, initWidth);
-    this._activeDpr = this.offscreen ? 1.0 : budget.dpr;
+    this._activeDpr = this.offscreen
+      ? 1.0
+      : computeSmartNativeDpr(budget.dpr, initWidth, this.effectiveSoftwareGl);
+    const initPhysW = Math.max(1, Math.round(initWidth * this._activeDpr));
+    const initPhysH = Math.max(1, Math.round(initHeight * this._activeDpr));
+    this._lastEffectiveWidth = initPhysW;
+    this._lastEffectiveHeight = initPhysH;
     this._syncGpuCalibratorContext();
     const targetSamples = (!this.offscreen && !this.effectiveSoftwareGl && this.hdrFloatSupported) ? 4 : 0;
     this.hdrTarget = new THREE.WebGLRenderTarget(1024, 576, {
@@ -1082,10 +1161,15 @@ export class SonoraCinemaEngine {
     this.composer.addPass(this.renderPass);
 
     // Selective HDR UnrealBloomPass with INLINE pre-bloom RGBA16F NaN/Inf & [0.0, 64.0] sanitizer
-    // injected directly into its half-res high-pass filter
+    // injected directly into its half-res high-pass filter (strictly <= 0.5x physical viewport)
+    const initMaxHalfW = Math.max(64, Math.round(initPhysW * 0.5));
+    const initMaxHalfH = Math.max(64, Math.round(initPhysH * 0.5));
+    const initBloomScale = Math.min(1.0, this.offscreen ? 0.5 : budget.bloomScale);
+    const initBloomW = Math.min(initMaxHalfW * 2, Math.max(128, Math.floor(initPhysW * initBloomScale)));
+    const initBloomH = Math.min(initMaxHalfH * 2, Math.max(128, Math.floor(initPhysH * initBloomScale)));
     const baseThresh = this.hdrFloatSupported ? 1.38 : 0.72;
     this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(512, 288),
+      new THREE.Vector2(initBloomW, initBloomH),
       0.38, // strength
       0.38, // radius (tight optical halo, zero full-screen milky bleed)
       baseThresh
@@ -1412,89 +1496,73 @@ export class SonoraCinemaEngine {
 
   _attachInteractions(canvas) {
     this._detachInteractions();
-    let dragging = false;
-    let sceneCapturing = false;
-    let lx = 0;
-    let ly = 0;
+    if (!this.cameraRig) {
+      this.cameraRig = new StudioCameraRig({ onOffsetChange: this._onCameraOffsetChange });
+    }
+    this.cameraRig.onOffsetChange = this._onCameraOffsetChange;
 
-    canvas.addEventListener('pointerdown', (e) => {
-      if (typeof this.sceneController?.onPointerDown === 'function') {
-        const captured = this.sceneController.onPointerDown(e, this.camera, canvas);
-        if (captured) {
-          sceneCapturing = true;
-          dragging = false;
-          canvas.style.cursor = 'grabbing';
-          return;
+    this.cameraRig.attach(canvas, {
+      shouldYieldPointerDown: (ndcX, ndcY, e) => {
+        if (!this.active || !this.sceneController) return false;
+        if (typeof this.sceneController.shouldYieldPointerDown === 'function') {
+          return Boolean(this.sceneController.shouldYieldPointerDown(ndcX, ndcY, e));
         }
-      }
-      sceneCapturing = false;
-      dragging = true;
-      lx = e.clientX;
-      ly = e.clientY;
-      const w = Math.max(300, window.innerWidth || 1440);
-      const h = Math.max(240, window.innerHeight || 900);
-      this.pointerU = Math.max(0.01, Math.min(0.99, e.clientX / w));
-      this.pointerV = Math.max(0.01, Math.min(0.99, 1.0 - e.clientY / h));
-    });
-
-    this._onPointerMove = (e) => {
-      if (!this.active) return;
-      if (sceneCapturing) {
+        return false;
+      },
+      onOrbitClaim: (e) => {
+        if (!this.active || typeof this.sceneController?.onPointerDown !== 'function') return false;
+        const captured = Boolean(this.sceneController.onPointerDown(e, this.camera, canvas));
+        if (captured) canvas.style.cursor = 'grabbing';
+        return captured;
+      },
+      onScenePointerMove: (e) => {
+        if (!this.active) return;
         this.sceneController?.onPointerMove?.(e, this.camera, canvas);
-        return;
-      }
-      if (typeof this.sceneController?.onPointerHover === 'function') {
-        const hoverKind = this.sceneController.onPointerHover(e, this.camera, canvas);
-        canvas.style.cursor = hoverKind ? 'grab' : '';
-      }
-      // Stationary Studio Camera Lock: zero passive hover parallax offset
-      this.hoverX = 0;
-      this.hoverY = 0;
-
-      if (!dragging) return;
-      const w = Math.max(300, window.innerWidth || 1440);
-      const h = Math.max(240, window.innerHeight || 900);
-
-      // Normalized fluid-domain UV (origin bottom-left for WebGL FBOs) + drag-only wake velocity
-      const nu = Math.max(0.01, Math.min(0.99, e.clientX / w));
-      const nv = Math.max(0.01, Math.min(0.99, 1.0 - e.clientY / h));
-      const du = nu - this.pointerU;
-      const dv = nv - this.pointerV;
-      this.pointerU = nu;
-      this.pointerV = nv;
-      const speed = Math.hypot(du, dv);
-      if (speed > 0.0004) {
-        this.pointerDu = Math.max(-0.22, Math.min(0.22, this.pointerDu * 0.45 + du * 1.55));
-        this.pointerDv = Math.max(-0.22, Math.min(0.22, this.pointerDv * 0.45 + dv * 1.55));
-        this.pointerActive = Math.min(1.0, this.pointerActive * 0.5 + Math.min(1.0, speed * 28.0));
-      }
-
-      const dx = (e.clientX - lx) / w;
-      const dy = (e.clientY - ly) / h;
-      lx = e.clientX;
-      ly = e.clientY;
-      this.targetYaw = Math.max(-1.1, Math.min(1.1, this.targetYaw + dx * 2.4));
-      this.targetPitch = Math.max(-0.55, Math.min(0.55, this.targetPitch - dy * 1.6));
-    };
-
-    this._onPointerUp = (e) => {
-      if (sceneCapturing) {
-        sceneCapturing = false;
+      },
+      onScenePointerUp: (e) => {
         this.sceneController?.onPointerUp?.(e, this.camera, canvas);
         canvas.style.cursor = '';
-      }
-      dragging = false;
-    };
-
-    window.addEventListener('pointermove', this._onPointerMove, { passive: true });
-    window.addEventListener('pointerup', this._onPointerUp, { passive: true });
-    canvas.addEventListener('dblclick', () => {
-      this.targetYaw = 0;
-      this.targetPitch = 0;
+      },
+      onHover: (e) => {
+        if (!this.active) return;
+        if (typeof this.sceneController?.onPointerHover === 'function') {
+          const hoverKind = this.sceneController.onPointerHover(e, this.camera, canvas);
+          canvas.style.cursor = hoverKind ? 'grab' : '';
+        }
+        // Stationary Studio Camera Lock: zero passive hover parallax offset
+        this.hoverX = 0;
+        this.hoverY = 0;
+      },
+      onDragStart: (e, dragMode) => {
+        if (dragMode === 'orbit') {
+          const w = Math.max(300, window.innerWidth || 1440);
+          const h = Math.max(240, window.innerHeight || 900);
+          this.pointerU = Math.max(0.01, Math.min(0.99, e.clientX / w));
+          this.pointerV = Math.max(0.01, Math.min(0.99, 1.0 - e.clientY / h));
+        }
+      },
+      onDragMove: (e, dragMode) => {
+        if (!this.active || dragMode !== 'orbit') return;
+        const w = Math.max(300, window.innerWidth || 1440);
+        const h = Math.max(240, window.innerHeight || 900);
+        const nu = Math.max(0.01, Math.min(0.99, e.clientX / w));
+        const nv = Math.max(0.01, Math.min(0.99, 1.0 - e.clientY / h));
+        const du = nu - this.pointerU;
+        const dv = nv - this.pointerV;
+        this.pointerU = nu;
+        this.pointerV = nv;
+        const speed = Math.hypot(du, dv);
+        if (speed > 0.0004) {
+          this.pointerDu = Math.max(-0.22, Math.min(0.22, this.pointerDu * 0.45 + du * 1.55));
+          this.pointerDv = Math.max(-0.22, Math.min(0.22, this.pointerDv * 0.45 + dv * 1.55));
+          this.pointerActive = Math.min(1.0, this.pointerActive * 0.5 + Math.min(1.0, speed * 28.0));
+        }
+      },
     });
   }
 
   _detachInteractions() {
+    this.cameraRig?.detach?.();
     if (this._onPointerMove) {
       window.removeEventListener('pointermove', this._onPointerMove);
       this._onPointerMove = null;
@@ -1575,7 +1643,7 @@ export class SonoraCinemaEngine {
       this.finishPass.uniforms.uTintStrength.value = 0.0;
     }
 
-    // Reset orbit & pointer wake gently
+    // Reset StudioCameraRig & pointer wake cleanly on scene mount
     this.camYaw = 0;
     this.camPitch = 0;
     this.targetYaw = 0;
@@ -1585,6 +1653,8 @@ export class SonoraCinemaEngine {
     this.pointerDu = 0;
     this.pointerDv = 0;
     this.pointerActive = 0;
+    this._activeReflectionPasses = 0;
+    this.cameraRig?.resetView(false);
 
     // Sync locked vertical FOV (with smooth collimation for ultrawide aspects > 2.2)
     this._syncCameraFraming(this.camera.aspect || 16 / 9, this.sceneController.vFovDeg || 42, { forceMatrix: true });
@@ -2013,14 +2083,19 @@ export class SonoraCinemaEngine {
       cssH = 900;
     }
 
+    const rawDpr = this.offscreen ? 1 : (window.devicePixelRatio || 1);
     const budget = this.governor.getBudget(
-      this.offscreen ? 1 : (window.devicePixelRatio || 1),
+      rawDpr,
       this.quality,
       cssW
     );
 
-    const dpr = this.offscreen ? 1.0 : budget.dpr;
-    const bloomScale = this.offscreen ? 0.5 : budget.bloomScale;
+    const dpr = this.offscreen
+      ? 1.0
+      : computeSmartNativeDpr(budget.dpr, cssW, this.effectiveSoftwareGl);
+    const bloomScale = Math.min(1.0, this.offscreen ? 0.5 : budget.bloomScale);
+    const physicalW = Math.max(1, Math.round(cssW * dpr));
+    const physicalH = Math.max(1, Math.round(cssH * dpr));
 
     this._lastWidth = cssW;
     this._lastHeight = cssH;
@@ -2035,19 +2110,23 @@ export class SonoraCinemaEngine {
     this.renderer.setSize(cssW, cssH, false);
     this.composer.setPixelRatio(dpr);
     this.composer.setSize(cssW, cssH);
+    this._lastEffectiveWidth = this.canvas?.width || physicalW;
+    this._lastEffectiveHeight = this.canvas?.height || physicalH;
 
-    // Adaptive bloom pass resolution (UnrealBloomPass.setSize halves internally for mip 0)
-    const bw = Math.max(128, Math.floor(cssW * dpr * bloomScale));
-    const bh = Math.max(128, Math.floor(cssH * dpr * bloomScale));
+    // Adaptive half-res HDR bloom pass resolution (UnrealBloomPass.setSize halves internally for mip 0)
+    const maxHalfW = Math.max(64, Math.round(physicalW * 0.5));
+    const maxHalfH = Math.max(64, Math.round(physicalH * 0.5));
+    const bw = Math.min(maxHalfW * 2, Math.max(128, Math.floor(physicalW * bloomScale)));
+    const bh = Math.min(maxHalfH * 2, Math.max(128, Math.floor(physicalH * bloomScale)));
     this.bloomPass.setSize(bw, bh);
     if (this.finishPass?.uniforms?.tBloom && this.bloomPass.renderTargetsHorizontal?.[0]) {
       this.finishPass.uniforms.tBloom.value = this.bloomPass.renderTargetsHorizontal[0].texture;
     }
     if (this._bloomAovBaseRT) {
-      this._bloomAovBaseRT.setSize(Math.max(64, Math.floor(cssW * dpr)), Math.max(64, Math.floor(cssH * dpr)));
+      this._bloomAovBaseRT.setSize(Math.max(64, physicalW), Math.max(64, physicalH));
     }
 
-    this.finishPass.uniforms.uResolution.value.set(cssW * dpr, cssH * dpr);
+    this.finishPass.uniforms.uResolution.value.set(physicalW, physicalH);
   }
 
   _scheduleSoftwareCooldown() {
@@ -2094,12 +2173,9 @@ export class SonoraCinemaEngine {
     const b = this.ballistics.update(this._lastData, safeDt);
     this._uploadAudioDataTextures(this._lastData, b);
 
-    // 2. Smooth exponential damping for explicit drag orbit only (Stationary Studio Camera Lock: zero hover parallax)
-    const damp = 1 - Math.exp(-safeDt * 6.5);
-    const goalYaw = this.targetYaw;
-    const goalPitch = this.targetPitch;
-    this.camYaw += (goalYaw - this.camYaw) * damp;
-    this.camPitch += (goalPitch - this.camPitch) * damp;
+    // 2. Stationary home pose inputs (StudioCameraRig owns interactive orbit/pan/zoom with zero idle drift)
+    this.camYaw = 0;
+    this.camPitch = 0;
 
     // 3. Aspect-adaptive 4:3-to-32:9 camera distance with smooth ultrawide FOV collimation (zero-alloc opts)
     const camCfg = this.sceneController.cameraConfig;
@@ -2126,8 +2202,8 @@ export class SonoraCinemaEngine {
     uOpts.ballistics = b;
     uOpts.camera = this.camera;
     uOpts.adaptiveDist = adaptiveDist;
-    uOpts.yaw = this.camYaw;
-    uOpts.pitch = this.camPitch;
+    uOpts.yaw = 0;
+    uOpts.pitch = 0;
     uOpts.pixelRatio = this._activeDpr;
     uOpts.aspect = aspect;
     uOpts.dt = safeDt;
@@ -2146,6 +2222,19 @@ export class SonoraCinemaEngine {
     uOpts.resolutionWidth = this.canvas?.width || Math.round(this._lastWidth * this._activeDpr);
     uOpts.resolutionHeight = this.canvas?.height || Math.round(this._lastHeight * this._activeDpr);
     const postFX = this.sceneController.update(uOpts);
+
+    // 4b. Capture stationary home pose & apply StudioCameraRig (100% no-op when idle & zero offset)
+    if (this.cameraRig) {
+      const ctrlFloorY = this.sceneController.cameraFloorMinY;
+      if (typeof ctrlFloorY === 'number' && Number.isFinite(ctrlFloorY)) {
+        this.cameraRig.floorMinY = ctrlFloorY;
+      }
+      const rigTarget = typeof this.sceneController.getCameraTarget === 'function'
+        ? this.sceneController.getCameraTarget()
+        : (this.sceneController.cameraTarget || null);
+      this.cameraRig.captureHomePose(this.camera, rigTarget);
+      this.cameraRig.apply(this.camera, safeDt);
+    }
 
     // Smooth decay of pointer wake impulses after dispatch
     const wakeDecay = Math.exp(-safeDt * 12.0);
@@ -2197,6 +2286,7 @@ export class SonoraCinemaEngine {
     // 6. Execute pre-render passes (CRT beam/phosphor solver, GPU Navier-Stokes CFD, planar reflections)
     const timerStarted = this.timerRing.begin();
     this.renderer.info.reset();
+    resetPlanarReflectionFrameCount();
     if (typeof this.sceneController.preRender === 'function') {
       const pOpts = this._preRenderOpts;
       pOpts.qualityTier = this.governor?.tier ?? 0;
@@ -2210,6 +2300,7 @@ export class SonoraCinemaEngine {
       pOpts.phosphorDecayMul = this.ballistics.getPhosphorDecayMultiplier();
       this.sceneController.preRender(this.renderer, this.camera, pOpts);
     }
+    this._activeReflectionPasses = getPlanarReflectionTelemetry().activePassCount;
 
     // 6b. Dispatch Beauty or AOV Diagnostic Pass (renderPass wrapped once in _initRenderer; zero per-frame closures)
     const activePass = debugPass && VALID_DEBUG_PASSES.includes(debugPass) ? debugPass : this.debugPass;
@@ -2424,6 +2515,7 @@ export class SonoraCinemaEngine {
     this.pointerDu = 0;
     this.pointerDv = 0;
     this.pointerActive = 0;
+    this.cameraRig?.resetView(false);
     this.ballistics.reset(timeSec);
 
     const audio = data || this._snapFallback;
@@ -2467,6 +2559,9 @@ export class SonoraCinemaEngine {
   getPerfTelemetry() {
     const renderInfo = this.renderer?.info?.render;
     const calSummary = this.gpuCalibrator.getBucketSummary(this._gpuRendererName, this._lastWidth);
+    const effW = this.canvas?.width || this._lastEffectiveWidth || 0;
+    const effH = this.canvas?.height || this._lastEffectiveHeight || 0;
+    const effDpr = Number(this._activeDpr.toFixed(2));
     return {
       gpuMs: Number((this.timerRing.hasSample ? this.timerRing.gpuMs : 0).toFixed(3)),
       cpuMs: Number(this.timerRing.cpuMs.toFixed(3)),
@@ -2481,6 +2576,10 @@ export class SonoraCinemaEngine {
       drawCalls: renderInfo?.calls || 0,
       sceneDrawCalls: this._lastSceneDrawCalls ?? 0,
       triangles: renderInfo?.triangles || 0,
+      effectiveWidth: effW,
+      effectiveHeight: effH,
+      effectiveDpr: effDpr,
+      activeReflectionPasses: this._activeReflectionPasses,
     };
   }
 
@@ -2498,6 +2597,8 @@ export class SonoraCinemaEngine {
         unthrottled: Boolean(this.governor?.unthrottled),
         msaaSamples: 0,
         bloomMips: 0,
+        bloomWidth: 0,
+        bloomHeight: 0,
         hdrFloatSupported: this.hdrFloatSupported,
         khrParallelShaderCompile: this.hasParallelShaderCompile(),
         shaderPrewarm: this.getShaderPrewarmStatus(),
@@ -2514,11 +2615,19 @@ export class SonoraCinemaEngine {
         qualityTierLabel: this.governor?.qualityTierLabel ?? 'native-sharp',
         ultra120Active: Boolean(this.governor?.ultra120Active),
         calibration: calSummary,
+        effectiveWidth: 0,
+        effectiveHeight: 0,
+        effectiveDpr: 0,
+        activeReflectionPasses: 0,
+        cameraOffset: Boolean(this.cameraRig?.isOffset),
         fluid: null,
         crt: null,
       };
     }
     const info = this.renderer.info;
+    const effW = this.canvas?.width || this._lastEffectiveWidth || 0;
+    const effH = this.canvas?.height || this._lastEffectiveHeight || 0;
+    const effDpr = Number(this._activeDpr.toFixed(2));
     return {
       mounted: true,
       active: this.active,
@@ -2531,6 +2640,8 @@ export class SonoraCinemaEngine {
       unthrottled: Boolean(this.governor?.unthrottled),
       msaaSamples: this.hdrTarget?.samples ?? 0,
       bloomMips: this.bloomPass?.nMips ?? 0,
+      bloomWidth: this.bloomPass?.renderTargetBright?.width ?? 0,
+      bloomHeight: this.bloomPass?.renderTargetBright?.height ?? 0,
       hdrFloatSupported: this.hdrFloatSupported,
       khrParallelShaderCompile: this.hasParallelShaderCompile(),
       shaderPrewarm: this.getShaderPrewarmStatus(),
@@ -2554,9 +2665,14 @@ export class SonoraCinemaEngine {
       qualityTierLabel: this.governor?.qualityTierLabel ?? 'native-sharp',
       ultra120Active: Boolean(this.governor?.ultra120Active),
       calibration: calSummary,
-      dpr: Number(this._activeDpr.toFixed(2)),
-      width: this.canvas?.width || 0,
-      height: this.canvas?.height || 0,
+      dpr: effDpr,
+      width: effW,
+      height: effH,
+      effectiveWidth: effW,
+      effectiveHeight: effH,
+      effectiveDpr: effDpr,
+      activeReflectionPasses: this._activeReflectionPasses,
+      cameraOffset: Boolean(this.cameraRig?.isOffset),
       aspect: Number((this.camera?.aspect || 0).toFixed(3)),
       fluid: typeof this.sceneController?.getFluidTelemetry === 'function'
         ? this.sceneController.getFluidTelemetry()

@@ -5,13 +5,13 @@
     "cinema3d": {
       "count": 23,
       "badge": "3D HDR",
-      "avgQualityScore": 9.91,
+      "avgQualityScore": 9.93,
       "suiteCount": 1
     },
     "webgl2": {
       "count": 9,
       "badge": "GLSL 5K",
-      "avgQualityScore": 9.16,
+      "avgQualityScore": 9.53,
       "suiteCount": 3
     },
     "hardware": {
@@ -33,9 +33,9 @@
   "demotedWebglCount": 0,
   "demotedHardwareCount": 0,
   "physicalScaleTiers": {
-    "1": 4,
-    "2": 8,
-    "3": 44
+    "1": 0,
+    "2": 0,
+    "3": 56
   },
   "supersededRedirects": {
     "bench-neon-highway": "cin3d-vector-highway",
@@ -236,7 +236,7 @@
       "cinema3dId": "cin3d-ferrofluid-crown",
       "status": "completed",
       "name": "Magnetic Ferrofluid Crown",
-      "qualityScore": 9.8
+      "qualityScore": 9.95
     },
     {
       "batch": "Live Audit Pass 2",
@@ -245,7 +245,7 @@
       "cinema3dId": "cin3d-sony-turntable",
       "status": "completed",
       "name": "Sony PS-X75 — Direct-Drive Studio Turntable",
-      "qualityScore": 9.8
+      "qualityScore": 9.95
     },
     {
       "batch": "Wave 0",
@@ -254,7 +254,7 @@
       "cinema3dId": "cin3d-supernova-pulsar",
       "status": "completed",
       "name": "Supernova Shockwave & Pulsar Nebula (Cinema 3D)",
-      "qualityScore": 9.7
+      "qualityScore": 9.85
     }
   ],
   "top25UpgradeQueue": []

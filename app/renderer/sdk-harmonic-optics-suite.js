@@ -25,6 +25,9 @@ import {
   getAnodizedBrushedMetal,
   getKnurledRotaryMetal,
   getMicroGrooveConcentricNormal,
+  getStudioSoftboxEnvMap,
+  createChamferedBoxGeometry,
+  createMachinedRingGeometry,
 } from './pbr-surface-kit.js';
 import {
   defineSonoraPreset,
@@ -535,7 +538,13 @@ export function buildCqtHarmonicOrreryScene(scene, library, options = {}) {
   if (scene) {
     scene.background = new THREE.Color(0x020408);
     scene.fog = new THREE.FogExp2(0x020408, 0.015);
-    if (library?.envRT?.texture) scene.environment = library.envRT.texture;
+    const studioEnvOrr = getStudioSoftboxEnvMap(renderer);
+    if (studioEnvOrr) {
+      scene.environment = studioEnvOrr;
+      scene.environmentIntensity = 1.25;
+    } else if (library?.envRT?.texture) {
+      scene.environment = library.envRT.texture;
+    }
   }
 
   // Shared WeakMap PBR texture sets (NEVER passed to track() / NEVER disposed here!)
@@ -641,14 +650,12 @@ export function buildCqtHarmonicOrreryScene(scene, library, options = {}) {
   rootGroup.add(armatureGroup);
 
   // Concentric stepped plinth rings anchored on y = 0.0
-  const outerRingGeo = track(new THREE.TorusGeometry(8.95, 0.14, isSoft ? 10 : 18, isSoft ? 64 : 128));
-  outerRingGeo.rotateX(PI * 0.5);
+  const outerRingGeo = track(createMachinedRingGeometry(8.78, 9.12, 0.28, 0.045, isSoft ? 64 : 128));
   const outerRing = new THREE.Mesh(outerRingGeo, plinthMat);
   outerRing.position.y = 0.14;
   armatureGroup.add(outerRing);
 
-  const innerRingGeo = track(new THREE.TorusGeometry(2.75, 0.11, isSoft ? 10 : 16, isSoft ? 48 : 96));
-  innerRingGeo.rotateX(PI * 0.5);
+  const innerRingGeo = track(createMachinedRingGeometry(2.62, 2.88, 0.24, 0.036, isSoft ? 64 : 96));
   const innerRing = new THREE.Mesh(innerRingGeo, titaniumMat);
   innerRing.position.y = 0.12;
   armatureGroup.add(innerRing);
@@ -660,11 +667,11 @@ export function buildCqtHarmonicOrreryScene(scene, library, options = {}) {
     spiralPts.push(new THREE.Vector3(n.baseX, Math.max(0.2, n.y - 0.50 * n.scaleY - 0.08), n.baseZ));
   }
   const spiralCurve = new THREE.CatmullRomCurve3(spiralPts);
-  const spiralTubeGeo = track(new THREE.TubeGeometry(spiralCurve, isSoft ? 120 : 260, 0.075, isSoft ? 6 : 12, false));
+  const spiralTubeGeo = track(new THREE.TubeGeometry(spiralCurve, isSoft ? 120 : 260, 0.075, isSoft ? 8 : 16, false));
   armatureGroup.add(new THREE.Mesh(spiralTubeGeo, titaniumMat));
 
   // 12 radial pitch-class spoke trusses (C through B) connecting inner hub to outer rim
-  const spokeGeo = track(new THREE.CylinderGeometry(0.038, 0.048, 6.2, isSoft ? 6 : 10));
+  const spokeGeo = track(new THREE.CylinderGeometry(0.038, 0.048, 6.2, isSoft ? 12 : 24));
   spokeGeo.rotateZ(PI * 0.5);
   const spokeMesh = track(new THREE.InstancedMesh(spokeGeo, titaniumMat, PITCH_CLASSES));
   for (let pc = 0; pc < PITCH_CLASSES; pc++) {
@@ -689,11 +696,11 @@ export function buildCqtHarmonicOrreryScene(scene, library, options = {}) {
     metalness: 0.86,
     roughness: 0.52,
     normalScale: new THREE.Vector2(1.15, 1.15),
-    envMapIntensity: 0.10,
+    envMapIntensity: 0.45,
   }));
-  const colletGeo = track(new THREE.CylinderGeometry(0.185, 0.215, 0.22, isSoft ? 12 : 20));
+  const colletGeo = track(new THREE.CylinderGeometry(0.185, 0.215, 0.22, isSoft ? 16 : 36));
   const colletMesh = track(new THREE.InstancedMesh(colletGeo, colletMat, CQT_NODE_COUNT));
-  const stemGeo = track(new THREE.CylinderGeometry(0.022, 0.034, 1.0, isSoft ? 6 : 8));
+  const stemGeo = track(new THREE.CylinderGeometry(0.022, 0.034, 1.0, isSoft ? 10 : 18));
   const stemMesh = track(new THREE.InstancedMesh(stemGeo, plinthMat, CQT_NODE_COUNT));
   for (let i = 0; i < CQT_NODE_COUNT; i++) {
     const n = evaluateCqtHarmonicOrreryNode(i, null, null, _nodeScratch);
@@ -1431,7 +1438,7 @@ export function buildCqtHarmonicOrreryScene(scene, library, options = {}) {
 // SCENE 2: ANISOTROPIC CAUSTIC PRISM (`cin3d-anisotropic-caustic-prism`)
 // ============================================================================
 
-function createEquilateralPrismGeometry(sideLength, height, bevelSize = 0.032) {
+function createEquilateralPrismGeometry(sideLength, height, bevelSize = 0.042) {
   const h = sideLength * Math.sqrt(3) * 0.5;
   const shape = new THREE.Shape();
   shape.moveTo(0, (2 / 3) * h);
@@ -1444,7 +1451,7 @@ function createEquilateralPrismGeometry(sideLength, height, bevelSize = 0.032) {
     bevelEnabled: true,
     bevelThickness: bevelSize,
     bevelSize,
-    bevelSegments: 2,
+    bevelSegments: 3,
     steps: 1,
   });
   // Orient equilateral cross-section in XZ horizontal optical plane, prism axis along +Y
@@ -1468,7 +1475,13 @@ export function buildAnisotropicCausticPrismScene(scene, library, options = {}) 
   if (scene) {
     scene.background = new THREE.Color(0x020306);
     scene.fog = new THREE.FogExp2(0x020306, 0.014);
-    if (library?.envRT?.texture) scene.environment = library.envRT.texture;
+    const studioEnvPrism = getStudioSoftboxEnvMap(renderer);
+    if (studioEnvPrism) {
+      scene.environment = studioEnvPrism;
+      scene.environmentIntensity = 1.3;
+    } else if (library?.envRT?.texture) {
+      scene.environment = library.envRT.texture;
+    }
   }
 
   // Shared WeakMap PBR texture sets (NEVER passed to track() / NEVER disposed here!)
@@ -1542,7 +1555,7 @@ export function buildAnisotropicCausticPrismScene(scene, library, options = {}) 
   rootGroup.add(backWall);
 
   // --- Draw 2: Machined Obsidian Optical Bench Slab & Reflective Datum Surface ---
-  const benchBodyGeo = track(new THREE.BoxGeometry(28.0, 0.9, 14.0));
+  const benchBodyGeo = track(createChamferedBoxGeometry(28.0, 0.9, 14.0, 0.08, 3));
   const benchBodyMat = track(new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(0x6e7682),
     map: obsidianSet.map,
@@ -1553,7 +1566,7 @@ export function buildAnisotropicCausticPrismScene(scene, library, options = {}) 
     metalness: 0.92,
     roughness: 0.56,
     normalScale: new THREE.Vector2(0.85, 0.85),
-    envMapIntensity: 0.10,
+    envMapIntensity: 0.45,
   }));
   const benchBody = new THREE.Mesh(benchBodyGeo, benchBodyMat);
   benchBody.position.set(0.0, -0.454, 0.0);
@@ -1669,7 +1682,7 @@ export function buildAnisotropicCausticPrismScene(scene, library, options = {}) 
   ];
 
   // Optical rail running from xenon source to prism cradle
-  const railGeo = track(new THREE.BoxGeometry(10.5, 0.18, 0.72));
+  const railGeo = track(createChamferedBoxGeometry(10.5, 0.18, 0.72, 0.028, 3));
   const railMesh = new THREE.Mesh(railGeo, gunmetalMat);
   railMesh.position.set(-4.2, 0.09, 0.15);
   rootGroup.add(railMesh);
@@ -1677,22 +1690,22 @@ export function buildAnisotropicCausticPrismScene(scene, library, options = {}) 
   // Xenon arc collimator barrel housing (left bench)
   const lampGroup = new THREE.Group();
   lampGroup.position.set(-8.1, 1.88, 0.15);
-  const housingGeo = track(new THREE.CylinderGeometry(0.68, 0.78, 2.25, isSoft ? 16 : 32));
+  const housingGeo = track(new THREE.CylinderGeometry(0.68, 0.78, 2.25, isSoft ? 24 : 64));
   housingGeo.rotateZ(PI * 0.5);
   lampGroup.add(new THREE.Mesh(housingGeo, gunmetalMat));
-  const barrelCollarGeo = track(new THREE.CylinderGeometry(0.56, 0.56, 0.52, isSoft ? 18 : 36));
+  const barrelCollarGeo = track(new THREE.CylinderGeometry(0.56, 0.56, 0.52, isSoft ? 24 : 64));
   barrelCollarGeo.rotateZ(PI * 0.5);
   const barrelCollar = new THREE.Mesh(barrelCollarGeo, knurledMat);
   barrelCollar.position.x = 1.18;
   lampGroup.add(barrelCollar);
-  const postGeo = track(new THREE.CylinderGeometry(0.22, 0.28, 1.88, isSoft ? 12 : 24));
+  const postGeo = track(new THREE.CylinderGeometry(0.22, 0.28, 1.88, isSoft ? 24 : 48));
   const postMesh = new THREE.Mesh(postGeo, gunmetalMat);
   postMesh.position.y = -0.94;
   lampGroup.add(postMesh);
   rootGroup.add(lampGroup);
 
   // Glowing xenon arc exit aperture disc
-  const arcGeo = track(new THREE.CircleGeometry(0.32, isSoft ? 16 : 32));
+  const arcGeo = track(new THREE.CircleGeometry(0.32, isSoft ? 24 : 64));
   arcGeo.rotateY(PI * 0.5);
   const arcMat = track(new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3,
@@ -1735,9 +1748,9 @@ export function buildAnisotropicCausticPrismScene(scene, library, options = {}) 
   rootGroup.add(arcMesh);
 
   // Instanced diamond-knurled goniometer rotary dials & pedestals for all 3 prisms + baffles
-  const dialGeo = track(new THREE.CylinderGeometry(0.46, 0.52, 0.28, isSoft ? 16 : 32));
+  const dialGeo = track(new THREE.CylinderGeometry(0.46, 0.52, 0.28, isSoft ? 24 : 64));
   const dialMesh = track(new THREE.InstancedMesh(dialGeo, knurledMat, prismSpecs.length + 3));
-  const cradleGeo = track(new THREE.CylinderGeometry(0.95, 1.05, 0.28, isSoft ? 16 : 32));
+  const cradleGeo = track(new THREE.CylinderGeometry(0.95, 1.05, 0.28, isSoft ? 24 : 64));
   const cradleMesh = track(new THREE.InstancedMesh(cradleGeo, gunmetalMat, prismSpecs.length));
   for (let i = 0; i < prismSpecs.length; i++) {
     const ps = prismSpecs[i];
@@ -1866,7 +1879,7 @@ export function buildAnisotropicCausticPrismScene(scene, library, options = {}) 
     plateGroup.position.set(bs.x, bs.y, bs.z);
     plateGroup.rotation.y = bs.rotY;
 
-    const plateGeo = track(new THREE.BoxGeometry(bs.w, bs.h, 0.22));
+    const plateGeo = track(createChamferedBoxGeometry(bs.w, bs.h, 0.22, 0.032, 2));
     plateGroup.add(new THREE.Mesh(plateGeo, baffleBaseMat));
 
     const overlayGeo = track(new THREE.PlaneGeometry(bs.w - 0.16, bs.h - 0.16));
@@ -2342,8 +2355,8 @@ export function buildAnisotropicCausticPrismScene(scene, library, options = {}) 
           maxDist: 38.0,
         });
         const dist = Math.max(Number.isFinite(opts.adaptiveDist) ? opts.adaptiveDist : 0, computedDist);
-        cam.position.set(0.35, 3.85, dist);
-        _lookTarget.set(0.25, 1.55, -0.15);
+        cam.position.set(0.0, 3.85, dist);
+        _lookTarget.set(0.0, 1.55, -0.15);
         cam.lookAt(_lookTarget);
       }
 

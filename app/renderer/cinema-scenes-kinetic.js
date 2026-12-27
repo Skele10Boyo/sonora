@@ -17,6 +17,11 @@ import { SCALE_TIERS } from './audio-ballistics.js';
 import { NavierStokesSolver, detectFloatFluidSupport } from './fluid-solver.js';
 import { createPlanarReflection } from './planar-reflection.js';
 import { getMacroValues } from './preset-macros.js';
+import {
+  getStudioSoftboxEnvMap,
+  createChamferedBoxGeometry,
+  createMachinedRingGeometry,
+} from './pbr-surface-kit.js';
 
 // ============================================================================
 // SHARED ZERO-GC SCRATCH STATE & CONSTANTS
@@ -1848,28 +1853,24 @@ export function buildCymaticFerrofluidPlateScene(scene, library, options = {}) {
   scene.add(plateMesh);
 
   // --- 2nd Draw Call: Machined Dark Titanium Magnetic Resonator Bezel ---
-  const lathePts = [
-    new THREE.Vector2(8.02, -0.58),
-    new THREE.Vector2(8.62, -0.58),
-    new THREE.Vector2(8.78, -0.35),
-    new THREE.Vector2(8.72, 0.14),
-    new THREE.Vector2(8.46, 0.30),
-    new THREE.Vector2(8.04, 0.24),
-    new THREE.Vector2(7.96, -0.08),
-    new THREE.Vector2(8.02, -0.58),
-  ];
-  const bezelGeo = track(new THREE.LatheGeometry(lathePts, 96));
+  const studioPmremEnvCymatic = getStudioSoftboxEnvMap(options.renderer);
+  if (studioPmremEnvCymatic) {
+    scene.environment = studioPmremEnvCymatic;
+    scene.environmentIntensity = 1.45;
+  }
+  const bezelGeo = track(createMachinedRingGeometry(7.96, 8.78, 0.88, 0.095, 128));
   const bezelMat = track(new THREE.MeshStandardMaterial({
-    color: 0xb86838,
+    color: 0x222832,
     normalMap: cuNormalMap,
     roughnessMap: cuRoughMap,
     normalScale: new THREE.Vector2(0.55, 0.55),
     metalness: 0.94,
-    roughness: 0.26,
-    envMap: library?.envRT?.texture || null,
+    roughness: 0.24,
+    envMap: studioPmremEnvCymatic || library?.envRT?.texture || null,
     envMapIntensity: 1.45,
   }));
   const bezelMesh = new THREE.Mesh(bezelGeo, bezelMat);
+  bezelMesh.position.y = -0.14;
   scene.add(bezelMesh);
 
   // --- 3rd Draw Call: 24,000 GPU-Advected Cymatic Grains Snapping to Nodal Zero-Lines ---
@@ -2422,12 +2423,18 @@ export function buildDeepWebLaserMatrixScene(scene, library, options = {}) {
   scene.add(cablesMesh);
 
   // --- 3rd Draw Call: Overhead Structural Dark Truss Rail ---
-  const trussGeo = track(new THREE.BoxGeometry(30.5, 0.34, 8.8));
+  const studioPmremEnvLaser = getStudioSoftboxEnvMap(options.renderer);
+  if (studioPmremEnvLaser) {
+    scene.environment = studioPmremEnvLaser;
+    scene.environmentIntensity = 1.35;
+  }
+  const trussGeo = track(createChamferedBoxGeometry(30.5, 0.34, 8.8, 0.08, 3));
   const trussMat = track(new THREE.MeshStandardMaterial({
     color: 0x0b0f17,
     metalness: 0.90,
-    roughness: 0.36,
-    envMap: library?.envRT?.texture || null,
+    roughness: 0.32,
+    envMap: studioPmremEnvLaser || library?.envRT?.texture || null,
+    envMapIntensity: 1.4,
   }));
   const trussMesh = new THREE.Mesh(trussGeo, trussMat);
   trussMesh.position.set(0, 10.15, -1.2);
@@ -3241,13 +3248,18 @@ export function buildIkedaAcousticPyroScene(scene, library, options = {}) {
   scene.add(jetsMesh);
 
   // --- 3rd Draw Call: Brushed Dark Steel Rack Rails & Stepped Acoustic Manifold Deck (InstancedMesh) ---
-  const railGeo = track(new THREE.BoxGeometry(1, 1, 1));
+  const studioPmremEnvIkeda = getStudioSoftboxEnvMap(options.renderer);
+  if (studioPmremEnvIkeda) {
+    scene.environment = studioPmremEnvIkeda;
+    scene.environmentIntensity = 1.4;
+  }
+  const railGeo = track(createChamferedBoxGeometry(1, 1, 1, 0.055, 2));
   const railMat = track(new THREE.MeshStandardMaterial({
     color: 0x10151e,
     metalness: 0.92,
-    roughness: 0.32,
-    envMap: library?.envRT?.texture || null,
-    envMapIntensity: 1.4,
+    roughness: 0.30,
+    envMap: studioPmremEnvIkeda || library?.envRT?.texture || null,
+    envMapIntensity: 1.45,
   }));
   const RACK_PARTS = [
     // [x, y, z, sx, sy, sz]

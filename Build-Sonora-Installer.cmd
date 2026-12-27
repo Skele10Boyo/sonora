@@ -1,6 +1,6 @@
 @echo off
 setlocal disabledelayedexpansion
-title Sonora v9.1.0 - Build Windows 11 Desktop Installer
+title Sonora v9.2.0 - Build Windows 11 Desktop Installer
 set "FAST_MODE=0"
 set "REINSTALL=0"
 set "NO_PAUSE=0"
@@ -16,7 +16,7 @@ goto :parse_args
 :args_done
 echo.
 echo  ==============================================================
-echo    Sonora v9.1.0 - Windows 11 Desktop Suite Builder
+echo    Sonora v9.2.0 - Windows 11 Desktop Suite Builder
 if "%FAST_MODE%"=="1" echo    Fast Unpacked Windows x64 Build Mode
 if not "%FAST_MODE%"=="1" echo    Single-Pass NSIS Setup Installer and Unpacked x64 Build
 echo  ==============================================================
@@ -52,17 +52,17 @@ if not "%RC%"=="0" goto :failed
 
 if "%FAST_MODE%"=="1" goto :package_fast
 
-echo  [4/4] Compressing Sonora-Setup-9.1.0-x64.exe ^(~10-20s, please wait^).
+echo  [4/4] Compressing Sonora-Setup-9.2.0-x64.exe ^(~10-20s, please wait^).
 call npx.cmd electron-builder --win nsis --x64 --publish never
 set "RC=%ERRORLEVEL%"
 if not "%RC%"=="0" goto :failed
 
-if not exist "dist\Sonora-Setup-9.1.0-x64.exe" goto :missing_setup
+if not exist "dist\Sonora-Setup-9.2.0-x64.exe" goto :missing_setup
 if not exist "dist\win-unpacked\Sonora.exe" goto :missing_unpacked
 
 echo.
 echo  Build completed successfully. Artifacts ready:
-call :print_file_size "dist\Sonora-Setup-9.1.0-x64.exe"
+call :print_file_size "dist\Sonora-Setup-9.2.0-x64.exe"
 call :print_file_size "dist\win-unpacked\Sonora.exe"
 if "%NO_PAUSE%"=="1" goto :finish_ok
 echo.
@@ -110,7 +110,7 @@ goto :done
 :missing_setup
 set "RC=1"
 echo.
-echo  ERROR: Expected installer not found: dist\Sonora-Setup-9.1.0-x64.exe
+echo  ERROR: Expected installer not found: dist\Sonora-Setup-9.2.0-x64.exe
 popd
 goto :done
 

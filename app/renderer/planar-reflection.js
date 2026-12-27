@@ -9,18 +9,58 @@ import * as THREE from 'three';
 // reflection camera automatically skips them for locked 60 FPS at 5K ultrawide.
 export const REFLECTION_EXCLUDE_LAYER = 2;
 
-const TIER_REFLECTION_SCALES = [0.75, 0.55, 0.42, 0.34];
+const TIER_REFLECTION_SCALES = [0.5, 0.42, 0.35, 0.28];
+
+let _moduleActivePassCount = 0;
+let _moduleTotalPassCount = 0;
+let _moduleSkippedPassCount = 0;
+
+/**
+ * Resets the per-frame active planar reflection pass counter (called before preRender).
+ */
+export function resetPlanarReflectionFrameCount() {
+  _moduleActivePassCount = 0;
+}
+
+/**
+ * Returns module-level planar reflection pass telemetry for engine diagnostics.
+ */
+export function getPlanarReflectionTelemetry() {
+  return {
+    activePassCount: _moduleActivePassCount,
+    totalPassCount: _moduleTotalPassCount,
+    skippedPassCount: _moduleSkippedPassCount,
+  };
+}
+
+function isSurfaceActiveInScene(scene, mesh) {
+  if (!scene || !mesh || mesh.visible === false) return false;
+  let cur = mesh;
+  while (cur) {
+    if (cur.visible === false) return false;
+    if (cur === scene) return true;
+    cur = cur.parent || null;
+  }
+  return false;
+}
 
 /**
  * Pure resolution budget calculator governed by FrameTimeGovernor tier.
- * Yields up to 2560x1440 on 4K/5K 16:9 and 3840x1080-3840x1440 on 5K ultrawide under
- * reference-unleashed; caps to 640x360 under ci-software.
+ * Uses 0.5x viewport scale capped at 1920x720 on hardware GL and 640x360 on ci-software.
+ * Preserves the legacy boolean 3rd-arg overload: computeReflectionResolution(w, h, isSoftwareGl).
  */
 export function computeReflectionResolution(canvasWidth, canvasHeight, qualityTier = 0, isSoftwareGl = false) {
-  const tierIdx = Math.max(0, Math.min(TIER_REFLECTION_SCALES.length - 1, Number(qualityTier) || 0));
-  const baseScale = isSoftwareGl ? Math.min(0.35, TIER_REFLECTION_SCALES[tierIdx]) : TIER_REFLECTION_SCALES[tierIdx];
-  const maxW = isSoftwareGl ? 640 : 3840;
-  const maxH = isSoftwareGl ? 360 : 1440;
+  let tierIdx = 0;
+  let soft = Boolean(isSoftwareGl);
+  if (typeof qualityTier === 'boolean') {
+    soft = qualityTier;
+    tierIdx = 0;
+  } else {
+    tierIdx = Math.max(0, Math.min(TIER_REFLECTION_SCALES.length - 1, Number(qualityTier) || 0));
+  }
+  const baseScale = soft ? Math.min(0.35, TIER_REFLECTION_SCALES[tierIdx]) : TIER_REFLECTION_SCALES[tierIdx];
+  const maxW = soft ? 640 : 1920;
+  const maxH = soft ? 360 : 720;
 
   const rawW = Math.max(128, Math.round(canvasWidth * baseScale));
   const rawH = Math.max(96, Math.round(canvasHeight * baseScale));
@@ -80,13 +120,53 @@ export function createPlanarReflection({
   const _viewNormal = new THREE.Vector3();
   const _viewPoint = new THREE.Vector3();
   const _savedSize = new THREE.Vector2();
+  const trackedSurfaces = new Set();
 
   let currentY = yLevel;
   let rtWidth = 512;
   let rtHeight = 288;
+  let activePassCount = 0;
+  let totalPassCount = 0;
+  let skippedPassCount = 0;
+
+  function hasActiveSurface(scene, surfaceMesh = null) {
+    if (!scene) return false;
+    if (surfaceMesh) {
+      return isSurfaceActiveInScene(scene, surfaceMesh);
+    }
+    if (trackedSurfaces.size > 0) {
+      for (const mesh of trackedSurfaces) {
+        if (isSurfaceActiveInScene(scene, mesh)) return true;
+      }
+      return false;
+    }
+    let found = false;
+    if (typeof scene.traverse === 'function') {
+      scene.traverse((obj) => {
+        if (!found && obj.userData?.isPlanarReflector && isSurfaceActiveInScene(scene, obj)) {
+          found = true;
+        }
+      });
+    }
+    return found;
+  }
 
   function render(renderer, scene, mainCamera, surfaceMesh, { qualityTier = 0, isSoftwareGl = false } = {}) {
-    if (!renderer || !scene || !mainCamera) return;
+    if (!renderer || !scene || !mainCamera) {
+      activePassCount = 0;
+      skippedPassCount += 1;
+      _moduleSkippedPassCount += 1;
+      return false;
+    }
+    if (surfaceMesh) {
+      trackedSurfaces.add(surfaceMesh);
+    }
+    if (!hasActiveSurface(scene, surfaceMesh || null)) {
+      activePassCount = 0;
+      skippedPassCount += 1;
+      _moduleSkippedPassCount += 1;
+      return false;
+    }
 
     renderer.getDrawingBufferSize(_savedSize);
     const budget = computeReflectionResolution(_savedSize.x || 1280, _savedSize.y || 720, qualityTier, isSoftwareGl);
@@ -104,7 +184,12 @@ export function createPlanarReflection({
     _camUp.set(0, 1, 0).applyQuaternion(mainCamera.quaternion);
 
     // Only render when camera is above the reflection surface
-    if (_camPos.y <= currentY + 0.02) return;
+    if (_camPos.y <= currentY + 0.02) {
+      activePassCount = 0;
+      skippedPassCount += 1;
+      _moduleSkippedPassCount += 1;
+      return false;
+    }
 
     _camPos.y = 2.0 * currentY - _camPos.y;
     _lookTarget.y = 2.0 * currentY - _lookTarget.y;
@@ -171,6 +256,12 @@ export function createPlanarReflection({
     renderer.toneMapping = prevToneMapping;
     renderer.xr.enabled = prevXr;
     renderer.setRenderTarget(prevTarget);
+
+    activePassCount = 1;
+    totalPassCount += 1;
+    _moduleActivePassCount += 1;
+    _moduleTotalPassCount += 1;
+    return true;
   }
 
   return {
@@ -178,11 +269,29 @@ export function createPlanarReflection({
     texture: renderTarget.texture,
     textureMatrix,
     reflectionCamera,
+    get activePassCount() {
+      return activePassCount;
+    },
+    get totalPassCount() {
+      return totalPassCount;
+    },
+    get skippedPassCount() {
+      return skippedPassCount;
+    },
+    registerSurface(mesh) {
+      if (mesh) trackedSurfaces.add(mesh);
+    },
+    unregisterSurface(mesh) {
+      if (mesh) trackedSurfaces.delete(mesh);
+    },
+    hasActiveSurface,
     setYLevel(y) {
       currentY = y;
     },
     render,
     dispose() {
+      trackedSurfaces.clear();
+      activePassCount = 0;
       renderTarget.dispose();
     },
   };

@@ -266,6 +266,9 @@ function resolveMetalFinish(finish) {
 
 function disposeEntry(entry) {
   if (!entry) return;
+  if (entry.renderTarget && typeof entry.renderTarget.dispose === 'function') {
+    entry.renderTarget.dispose();
+  }
   const slots = ['map', 'normalMap', 'roughnessMap', 'anisotropyMap'];
   for (let i = 0; i < slots.length; i++) {
     const tex = entry[slots[i]];
@@ -643,6 +646,215 @@ export function getPbrSurfaceKit(renderer, options = {}) {
     finish,
     dispose: () => disposePbrKitCache(renderer),
   };
+}
+
+/**
+ * WeakMap-cached HDR 3-point architectural studio softbox + darkroom rim PMREMGenerator envMap.
+ * Never throws in headless mock renderers lacking WebGL render targets (returns null gracefully).
+ * Do NOT dispose the returned texture inside individual scene `.dispose()`; call `disposePbrKitCache(renderer)`.
+ */
+export function getStudioSoftboxEnvMap(renderer) {
+  if (!renderer || typeof renderer !== 'object') return null;
+  const cache = getOrCreateRendererMap(renderer);
+  const key = 'studio-softbox-pmrem:v1';
+  const hit = cache.get(key);
+  if (hit) return hit.texture || null;
+
+  let envScene = null;
+  let pmrem = null;
+  const tempGeos = [];
+  const tempMats = [];
+  try {
+    if (typeof renderer.getContext !== 'function' || !renderer.getContext()) return null;
+    if (typeof THREE.PMREMGenerator !== 'function') return null;
+    pmrem = new THREE.PMREMGenerator(renderer);
+    if (typeof pmrem.compileEquirectangularShader === 'function') {
+      pmrem.compileEquirectangularShader();
+    }
+
+    envScene = new THREE.Scene();
+    envScene.background = new THREE.Color(0x03050a);
+
+    const addPanel = (geo, r, g, b, pos, rot = null) => {
+      tempGeos.push(geo);
+      const col = new THREE.Color();
+      col.setRGB(r, g, b);
+      const mat = new THREE.MeshBasicMaterial({
+        color: col,
+        side: THREE.DoubleSide,
+        toneMapped: false,
+      });
+      tempMats.push(mat);
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(pos[0], pos[1], pos[2]);
+      if (rot) mesh.rotation.set(rot[0], rot[1], rot[2]);
+      envScene.add(mesh);
+      return mesh;
+    };
+
+    // Darkroom shell dome (prevents pure-zero black dead spots on grazing reflections)
+    const domeGeo = new THREE.SphereGeometry(24, 24, 16);
+    tempGeos.push(domeGeo);
+    const domeMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color().setRGB(0.018, 0.024, 0.036),
+      side: THREE.BackSide,
+      toneMapped: false,
+    });
+    tempMats.push(domeMat);
+    envScene.add(new THREE.Mesh(domeGeo, domeMat));
+
+    // Overhead architectural softbox (neutral crisp white HDR ~6.5)
+    addPanel(new THREE.PlaneGeometry(14, 5.2), 6.5, 6.55, 6.75, [0, 10.5, 1.0], [Math.PI * 0.5, 0, 0]);
+
+    // Key lateral stripbox (left-front, neutral crisp white HDR ~4.8)
+    addPanel(new THREE.PlaneGeometry(2.6, 10.0), 4.8, 4.85, 5.0, [-10.5, 3.6, 3.2], [0, Math.PI * 0.36, 0]);
+
+    // Cool cyan/indigo fill/rim stripbox (right-rear, HDR ~3.6)
+    addPanel(new THREE.PlaneGeometry(2.8, 9.6), 1.35, 2.65, 3.6, [10.2, 3.4, -4.4], [0, -Math.PI * 0.68, 0]);
+
+    // Secondary opposing rear hair-rim strip (cool slate-indigo specular edge separation)
+    addPanel(new THREE.PlaneGeometry(10.0, 1.35), 1.85, 2.25, 3.05, [-2.5, 4.8, -11.5], [0.22, 0.16, 0]);
+
+    // Subtle low horizon bounce ring for lower chamfers and beveled undersides
+    addPanel(new THREE.PlaneGeometry(24, 0.9), 0.22, 0.26, 0.34, [0, -1.8, 12.0], [0, Math.PI, 0]);
+    addPanel(new THREE.PlaneGeometry(24, 0.9), 0.18, 0.22, 0.30, [0, -1.8, -12.0], [0, 0, 0]);
+
+    const rt = pmrem.fromScene(envScene, 0.035);
+    if (!rt || !rt.texture) return null;
+    rt.texture.colorSpace = THREE.LinearSRGBColorSpace;
+    const entry = Object.freeze({ renderTarget: rt, texture: rt.texture, key });
+    cache.set(key, entry);
+    return entry.texture;
+  } catch {
+    return null;
+  } finally {
+    for (let i = 0; i < tempGeos.length; i++) {
+      tempGeos[i].dispose?.();
+    }
+    for (let i = 0; i < tempMats.length; i++) {
+      tempMats[i].dispose?.();
+    }
+    if (pmrem && typeof pmrem.dispose === 'function') {
+      try { pmrem.dispose(); } catch { /* ignore */ }
+    }
+  }
+}
+
+/**
+ * CAD-grade chamfered/rounded box built via ExtrudeGeometry over a rounded THREE.Shape.
+ * Centered at (0,0,0) with exact outer dimensions (width, height, depth), clean normals & box-scaled UVs.
+ */
+export function createChamferedBoxGeometry(width = 1, height = 1, depth = 1, bevel = 0.04, segments = 3) {
+  const w = Math.max(0.004, Number.isFinite(width) ? width : 1);
+  const h = Math.max(0.004, Number.isFinite(height) ? height : 1);
+  const d = Math.max(0.004, Number.isFinite(depth) ? depth : 1);
+  const maxB = Math.min(w, h, d) * 0.42;
+  const b = Math.max(0.0005, Math.min(Number.isFinite(bevel) ? bevel : 0.04, maxB));
+  const segs = Math.max(1, Math.min(12, Math.round(Number.isFinite(segments) ? segments : 3)));
+
+  const iw = Math.max(0.001, w - b * 2);
+  const ih = Math.max(0.001, h - b * 2);
+  const id = Math.max(0.001, d - b * 2);
+  const hw = iw * 0.5;
+  const hh = ih * 0.5;
+  const r = Math.max(0.0005, Math.min(b * 1.15, hw * 0.9, hh * 0.9));
+
+  const shape = new THREE.Shape();
+  shape.moveTo(-hw + r, -hh);
+  shape.lineTo(hw - r, -hh);
+  shape.quadraticCurveTo(hw, -hh, hw, -hh + r);
+  shape.lineTo(hw, hh - r);
+  shape.quadraticCurveTo(hw, hh, hw - r, hh);
+  shape.lineTo(-hw + r, hh);
+  shape.quadraticCurveTo(-hw, hh, -hw, hh - r);
+  shape.lineTo(-hw, -hh + r);
+  shape.quadraticCurveTo(-hw, -hh, -hw + r, -hh);
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: id,
+    bevelEnabled: true,
+    bevelThickness: b,
+    bevelSize: b,
+    bevelSegments: segs,
+    curveSegments: Math.max(4, segs * 2),
+  });
+  geo.center();
+  geo.computeVertexNormals();
+
+  // Normalize UVs cleanly into [0, 1] box-projected coordinates matching dominant face normal
+  const pos = geo.attributes.position;
+  const norm = geo.attributes.normal;
+  const uv = geo.attributes.uv;
+  if (pos && norm && uv) {
+    const invW = 1 / w;
+    const invH = 1 / h;
+    const invD = 1 / d;
+    for (let i = 0; i < pos.count; i++) {
+      const ax = Math.abs(norm.getX(i));
+      const ay = Math.abs(norm.getY(i));
+      const az = Math.abs(norm.getZ(i));
+      const px = pos.getX(i);
+      const py = pos.getY(i);
+      const pz = pos.getZ(i);
+      if (ay >= ax && ay >= az) {
+        uv.setXY(i, px * invW + 0.5, pz * invD + 0.5);
+      } else if (ax >= az) {
+        uv.setXY(i, pz * invD + 0.5, py * invH + 0.5);
+      } else {
+        uv.setXY(i, px * invW + 0.5, py * invH + 0.5);
+      }
+    }
+    uv.needsUpdate = true;
+  }
+  geo.computeBoundingBox();
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+/**
+ * CAD-grade machined metallic/obsidian ring built via LatheGeometry with 45° chamfered specular lips.
+ * Enforces radialSegments >= 64 for razor-smooth silhouettes at 5K ultrawide.
+ */
+export function createMachinedRingGeometry(innerRadius = 0.6, outerRadius = 1.0, height = 0.2, bevel = 0.025, radialSegments = 96) {
+  const rOut = Math.max(0.008, Number.isFinite(outerRadius) ? outerRadius : 1.0);
+  const rIn = Math.max(0.002, Math.min(Number.isFinite(innerRadius) ? innerRadius : 0.6, rOut - 0.004));
+  const h = Math.max(0.004, Number.isFinite(height) ? height : 0.2);
+  const maxB = Math.min((rOut - rIn) * 0.42, h * 0.42);
+  const b = Math.max(0.0005, Math.min(Number.isFinite(bevel) ? bevel : 0.025, maxB));
+  const segs = Math.max(64, Math.min(256, Math.round(Number.isFinite(radialSegments) ? radialSegments : 96)));
+
+  const hh = h * 0.5;
+  const spanR = Math.max(0.001, (rOut - rIn) - b * 2);
+  const spanH = Math.max(0.001, h - b * 2);
+  const insetR = spanR * 0.08;
+  const insetH = spanH * 0.08;
+
+  // Closed CCW profile (in r,y) producing outward-facing normals around +Y in Three.js LatheGeometry
+  const pts = [
+    new THREE.Vector2(rIn + b, -hh),
+    new THREE.Vector2(rIn + b + insetR, -hh),
+    new THREE.Vector2(rOut - b - insetR, -hh),
+    new THREE.Vector2(rOut - b, -hh),
+    new THREE.Vector2(rOut, -hh + b),
+    new THREE.Vector2(rOut, -hh + b + insetH),
+    new THREE.Vector2(rOut, hh - b - insetH),
+    new THREE.Vector2(rOut, hh - b),
+    new THREE.Vector2(rOut - b, hh),
+    new THREE.Vector2(rOut - b - insetR, hh),
+    new THREE.Vector2(rIn + b + insetR, hh),
+    new THREE.Vector2(rIn + b, hh),
+    new THREE.Vector2(rIn, hh - b),
+    new THREE.Vector2(rIn, hh - b - insetH),
+    new THREE.Vector2(rIn, -hh + b + insetH),
+    new THREE.Vector2(rIn, -hh + b),
+    new THREE.Vector2(rIn + b, -hh),
+  ];
+
+  const geo = new THREE.LatheGeometry(pts, segs);
+  geo.computeVertexNormals();
+  geo.computeBoundingBox();
+  geo.computeBoundingSphere();
+  return geo;
 }
 
 export function disposePbrKitCache(renderer) {

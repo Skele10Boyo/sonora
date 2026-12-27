@@ -12,13 +12,13 @@ import {
 const ROOT = path.resolve(import.meta.dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 
-test('fluid-solver exports PRESSURE_WARM_START_DAMPING=0.94 and Unleashed 24-Jacobi / 512x1024 / 2048 budgets', () => {
+test('fluid-solver exports PRESSURE_WARM_START_DAMPING=0.94 and Smart Native 12-Jacobi / 256x912 / 1024 budgets', () => {
   assert.equal(PRESSURE_WARM_START_DAMPING, 0.94);
 
-  assert.equal(FLUID_PROFILES.magma.baseJacobiIterations, 24);
-  assert.equal(FLUID_PROFILES.ink.baseJacobiIterations, 24);
-  assert.equal(FLUID_PROFILES.ocean.baseJacobiIterations, 24);
-  assert.equal(FLUID_PROFILES.storm.baseJacobiIterations, 24);
+  assert.equal(FLUID_PROFILES.magma.baseJacobiIterations, 12);
+  assert.equal(FLUID_PROFILES.ink.baseJacobiIterations, 12);
+  assert.equal(FLUID_PROFILES.ocean.baseJacobiIterations, 12);
+  assert.equal(FLUID_PROFILES.storm.baseJacobiIterations, 12);
 
   const defT0 = computeFluidGridBudget({ aspect: 16 / 9, qualityTier: 0, isSoftwareGl: false });
   const defUW = computeFluidGridBudget({ aspect: 32 / 9, qualityTier: 0, isSoftwareGl: false });
@@ -27,9 +27,10 @@ test('fluid-solver exports PRESSURE_WARM_START_DAMPING=0.94 and Unleashed 24-Jac
   const swHigh = computeFluidGridBudget({ aspect: 16 / 9, qualityTier: 0, isSoftwareGl: true, baseJacobiIterations: 24 });
   const swLow = computeFluidGridBudget({ aspect: 16 / 9, qualityTier: 0, isSoftwareGl: true, baseJacobiIterations: 6 });
 
-  assert.equal(defT0.velHeight, 512, 'Unleashed 16:9 velHeight must be 512');
-  assert.equal(defT0.jacobiIterations, 24, 'Unleashed default baseJacobiIterations must be 24');
-  assert.equal(defUW.dyeWidth, 2048, 'Unleashed ultrawide dyeWidth must reach 2048');
+  assert.equal(defT0.velHeight, 256, 'Smart Native 16:9 velHeight must be 256');
+  assert.equal(defT0.jacobiIterations, 12, 'Smart Native default baseJacobiIterations must be 12');
+  assert.equal(defUW.velWidth, 912, 'Smart Native ultrawide velWidth must cap at 912');
+  assert.equal(defUW.dyeWidth, 1024, 'Smart Native ultrawide dyeWidth must cap at 1024');
   assert.equal(lowClamp.jacobiIterations, 6, 'Low baseJacobiIterations must clamp to floor 6');
   assert.ok(swDefault.velHeight <= 144 && swDefault.dyeWidth <= 512, 'Software GL fluid grid must stay lightweight');
   assert.ok(swDefault.jacobiIterations <= 8 && swHigh.jacobiIterations === 8, 'Software GL Jacobi must cap at <= 8');

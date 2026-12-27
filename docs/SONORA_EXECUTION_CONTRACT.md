@@ -3,13 +3,14 @@
 Active engineering invariants governing Sonora's runtime, shaders, catalog, registries, and Windows 11 packaging.
 
 ## Execution Profiles & Rendering Quality
-- **`reference-unleashed` (physical-GPU default):** Full physical DPR scaling (up to platform limits), 4× MSAA `HalfFloatType` HDR render target, 5-mip selective bloom, optical `64.0` HDR ceiling clamp, high-definition CFD Navier-Stokes solver, and full-resolution planar reflections. `FrameTimeGovernor` defaults to unlocked Tier 0 (`mode: 'unleashed'`).
-- **`ci-software` (automatic fallback):** Engaged strictly when WebGL reports a software rasterizer (`SwiftShader`, `llvmpipe`, or `Software`) or when `?profile=ci-software` is requested; clamps DPR to `1.0`, disables MSAA, and applies bounded software FBO budgets.
+- **`reference-unleashed` (physical-GPU default):** Smart native DPR caps (`>=3840 -> 1.0`, `>=3440 -> 1.25`, `<3440 -> 1.5`), 4× MSAA `HalfFloatType` HDR render target, 5-mip half-res selective bloom (`<= 2560×720` at 5K 32:9), optical `64.0` HDR ceiling clamp, `256`-height (`912` vel / `1024` dye / `12` Jacobi) warm-started CFD Navier-Stokes solver, and `<= 1920×720` planar reflections skipped when no reflector is active. `FrameTimeGovernor` defaults to unlocked Tier 0 (`mode: 'unleashed'`).
+- **`ci-software` (automatic fallback):** Engaged strictly when WebGL reports a software rasterizer (`SwiftShader`, `llvmpipe`, or `Software`) or when `?profile=ci-software` is requested; clamps DPR to `1.0`, disables MSAA, and applies bounded software FBO budgets (`<= 640×360` reflections).
+- **Compositor-fast HUD & zero ambient idle waste:** Always-on bars/pills use opaque/semi-opaque dark anodized gradients with zero `backdrop-filter: blur(...)`; `ambientBackdrop` suspends with `visibility: hidden` and zero rAF loops on `cinema3d`, `webgl2`, and full-viewport `hardware` presets.
 - **No artificial byte-size or compression hacks:** `sonora-standalone.html` is emitted as clean, uncompressed native HTML with inline `<style>` and JS.
 
-## Stationary Studio Camera Lock
-- Every `cinema3d` scene locks `camera.position` and `camera.quaternion` as a pure function of viewport aspect ratio at fixed aspect (`position` delta === `0` and `quaternion` delta === `0` across frames).
-- Zero autonomous camera panning, orbiting, shake, hover parallax, or UV sloshing. Interactive drag/actuators apply only to explicit user input.
+## Zero-Drift Studio Camera Rig (`StudioCameraRig`)
+- Every `cinema3d` scene exhibits **zero autonomous idle camera drift** (`posDelta === 0` and `quatDelta === 0` without pointer input).
+- User click-and-drag **`StudioCameraRig`** provides damped Left-Drag orbit, Right/Middle/`Shift`+Left view-plane pan, clamped wheel dolly `[0.35, 2.6] × baseDist`, and `R` / double-click reset (revealing `#btnResetCameraView`), yielding cleanly to interactive 3D hardware hit proxies (e.g., PS-X75 tonearm, switches, pitch fader).
 
 ## Shader Math & Anti-Aliasing Hygiene
 - **GLSL3 (`cinema3d`):** Use `sqr(x)` for signed squaring (never `safePow(..., 2.0)` on signed values), enforce strict `edge0 < edge1` in every `smoothstep()`, and sanitize optical output against `NaN`/`Inf` clamped to `[0.0, 64.0]` prior to bloom/tone-mapping.

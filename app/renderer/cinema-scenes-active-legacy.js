@@ -10,6 +10,11 @@ import { SCALE_TIERS } from './audio-ballistics.js';
 import { createPlanarReflection, REFLECTION_EXCLUDE_LAYER } from './planar-reflection.js';
 import { createVolumetricStrataLayer } from './volumetric-strata.js';
 import { NavierStokesSolver } from './fluid-solver.js';
+import {
+  getStudioSoftboxEnvMap,
+  createChamferedBoxGeometry,
+  createMachinedRingGeometry,
+} from './pbr-surface-kit.js';
 
 const _tintColor = new THREE.Color(0xffffff);
 
@@ -436,7 +441,13 @@ export function buildFerrofluidCrownScene(scene, library, options = {}) {
 
   scene.background = new THREE.Color(0x04060b);
   scene.fog = new THREE.FogExp2(0x050810, 0.021);
-  if (library?.envRT?.texture) scene.environment = library.envRT.texture;
+  const studioPmremEnv = getStudioSoftboxEnvMap(options.renderer);
+  if (studioPmremEnv) {
+    scene.environment = studioPmremEnv;
+    scene.environmentIntensity = 1.45;
+  } else if (library?.envRT?.texture) {
+    scene.environment = library.envRT.texture;
+  }
 
   const softboxEnvTex = track(createStudioSoftboxEnvTexture(isSoft));
   const titaniumPbr = createBrushedGunmetalTitaniumMaps(isSoft);
@@ -610,21 +621,19 @@ export function buildFerrofluidCrownScene(scene, library, options = {}) {
   const anodizedColor = 0x0b0e13; // matte-black anodized obsidian aluminum (r=0.44, m=0.86)
   const titaniumColor = 0x222832; // dark CNC brushed gunmetal titanium (r=0.23, m=0.94)
 
-  const basePlinth = new THREE.Mesh(track(new THREE.CylinderGeometry(4.55, 4.95, 0.42, 64)));
+  const basePlinth = new THREE.Mesh(track(new THREE.CylinderGeometry(4.55, 4.95, 0.42, 128)));
   basePlinth.position.y = 0.21;
   apparatusGroup.add(basePlinth);
 
-  const dishRim = new THREE.Mesh(track(new THREE.TorusGeometry(3.72, 0.24, 24, 84)));
-  dishRim.rotation.x = Math.PI * 0.5;
+  const dishRim = new THREE.Mesh(track(createMachinedRingGeometry(3.48, 3.96, 0.36, 0.055, 128)));
   dishRim.position.y = 0.56;
   apparatusGroup.add(dishRim);
 
-  const titaniumBezelRing = new THREE.Mesh(track(new THREE.TorusGeometry(4.12, 0.085, 18, 84)));
-  titaniumBezelRing.rotation.x = Math.PI * 0.5;
+  const titaniumBezelRing = new THREE.Mesh(track(createMachinedRingGeometry(4.00, 4.24, 0.16, 0.032, 128)));
   titaniumBezelRing.position.y = 0.46;
   apparatusGroup.add(titaniumBezelRing);
 
-  const basinFloor = new THREE.Mesh(track(new THREE.CylinderGeometry(3.65, 3.65, 0.20, 64)));
+  const basinFloor = new THREE.Mesh(track(new THREE.CylinderGeometry(3.65, 3.65, 0.20, 128)));
   basinFloor.position.y = 0.34;
   apparatusGroup.add(basinFloor);
 
@@ -641,19 +650,19 @@ export function buildFerrofluidCrownScene(scene, library, options = {}) {
     new THREE.Vector2(0.50, 0.52),
     new THREE.Vector2(0.001, 0.52),
   ];
-  const bobbinGeo = track(new THREE.LatheGeometry(bobbinPts, 32));
+  const bobbinGeo = track(new THREE.LatheGeometry(bobbinPts, 64));
   bobbinGeo.rotateZ(Math.PI * 0.5);
   const statorHousingMesh = new THREE.InstancedMesh(bobbinGeo, null, STATOR_COUNT);
 
   const FIN_COUNT = 9;
-  const finGeo = track(new THREE.TorusGeometry(0.44, 0.032, 12, 32));
+  const finGeo = track(new THREE.TorusGeometry(0.44, 0.032, 16, 64));
   finGeo.rotateY(Math.PI * 0.5);
   const statorFinMesh = new THREE.InstancedMesh(finGeo, null, STATOR_COUNT * FIN_COUNT);
 
-  const yokeGeo = track(new THREE.BoxGeometry(0.52, 0.68, 0.58));
+  const yokeGeo = track(createChamferedBoxGeometry(0.52, 0.68, 0.58, 0.045, 3));
   const yokeMesh = new THREE.InstancedMesh(yokeGeo, null, STATOR_COUNT);
 
-  const slitGeo = track(new THREE.BoxGeometry(0.07, 0.10, 0.22));
+  const slitGeo = track(createChamferedBoxGeometry(0.07, 0.10, 0.22, 0.012, 2));
   const slitMesh = new THREE.InstancedMesh(slitGeo, null, STATOR_COUNT);
 
   const _m = new THREE.Matrix4();
@@ -694,13 +703,13 @@ export function buildFerrofluidCrownScene(scene, library, options = {}) {
   apparatusGroup.add(statorHousingMesh, statorFinMesh, yokeMesh, slitMesh);
 
   const archFrame = new THREE.Mesh(
-    track(new THREE.TorusGeometry(6.8, 0.14, 16, 84, Math.PI))
+    track(new THREE.TorusGeometry(6.8, 0.14, 24, 128, Math.PI))
   );
   archFrame.position.set(0, 0.2, -1.6);
   apparatusGroup.add(archFrame);
 
   const archDiffuser = new THREE.Mesh(
-    track(new THREE.TorusGeometry(6.58, 0.08, 12, 84, Math.PI * 0.84))
+    track(new THREE.TorusGeometry(6.58, 0.08, 16, 128, Math.PI * 0.84))
   );
   archDiffuser.rotation.z = Math.PI * 0.08;
   archDiffuser.position.set(0, 0.2, -1.55);
@@ -1168,7 +1177,7 @@ export function buildFerrofluidCrownScene(scene, library, options = {}) {
     scaleTier: SCALE_TIERS.TIER_2_ATMOSPHERIC,
     exposure: 0.96,
     chromatic: 0.0,
-    cameraConfig: { fov: 44, near: 0.15, far: 260, minDist: 8.6, maxDist: 16.5, baseDist: 10.8 },
+    cameraConfig: { fov: 44, near: 0.15, far: 260, minDist: 11.5, maxDist: 19.5, baseDist: 13.4 },
     bloom: { strength: 0.26, radius: 0.24, threshold: 1.44 },
     getFluidDebugTexture: () => (fluid ? fluid.scalarTexture : null),
     getSceneMetrics: () => ({
@@ -1215,11 +1224,11 @@ export function buildFerrofluidCrownScene(scene, library, options = {}) {
       tintStrength,
     } = {}) {
       const framing = computeBatch4CameraFraming(aspect, {
-        heroHalfWidth: 6.4,
-        heroHalfHeight: 3.7,
+        heroHalfWidth: 7.2,
+        heroHalfHeight: 4.95,
         vFovDeg: 44,
-        minDist: 9.2,
-        maxDist: 15.6,
+        minDist: 13.4,
+        maxDist: 19.5,
       });
 
       const sub = b.punchGroove ?? b.subEnergy ?? b.subBass ?? 0;

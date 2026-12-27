@@ -92,7 +92,7 @@ import {
 import { WetCaptureRecorder } from './wet-capture-recorder.js';
 import { isSupportedAudioFile } from './reference-track-player.js';
 import { SplitCockpitController, COMPANION_DECK_OPTIONS } from './ultrawide-cockpit.js';
-import { collectSystemDiagnostics, formatSystemDiagnosticsText } from './system-diagnostics.js';
+import { collectSystemDiagnostics, collectSystemHealthSnapshot, formatSystemDiagnosticsText } from './system-diagnostics.js';
 import {
   getUserPresetVariants,
   onUserPresetsChanged,
@@ -279,6 +279,10 @@ try {
 const analyzer = new AudioMotionAnalyzer($('stageAM'), {
   audioCtx,
   ...BASE,
+  loRes: true,
+  radial: false,
+  reflexRatio: 0,
+  showScaleX: false,
   gradient: 'classic',
   connectSpeakers: false,
   showFPS: false,
@@ -296,6 +300,21 @@ const canvasEngine = new SonoraCanvasEngine($('stageCanvas'));
 const webglEngine = new SonoraWebGLEngine($('stageGLWrap'));
 const cinemaEngine = new SonoraCinemaEngine($('stageCinemaWrap'));
 const midi = new SonoraMidiController(store.get(SONORA_STORAGE_KEYS.MIDI_MAP, null));
+
+function reset3DCameraView() {
+  if (activePreset?.engine === 'cinema3d' || cinemaEngine.isMounted) {
+    cinemaEngine.resetCameraView?.(true);
+  }
+  if (webglEngine.active || webglEngine.isMounted) {
+    webglEngine.targetCamX = 0;
+    webglEngine.targetCamY = 0;
+  }
+}
+
+cinemaEngine.onCameraOffsetChange = (isOffset) => {
+  $('btnResetCameraView')?.classList.toggle('hidden', !(isOffset && activePreset?.engine === 'cinema3d'));
+};
+$('btnResetCameraView')?.addEventListener('click', () => reset3DCameraView());
 const RECOLORABLE_CANVAS_MODES = new Set([
   'proq', 'vfd', 'crt', 'vectorscope', 'scope', 'ridge', 'halo', 'polar', 'silk',
   'art-jellyfish', 'art-astrolabe', 'art-kintsugi', 'art-cathedral',
@@ -867,9 +886,44 @@ function wakeAmEngine(frames = 3) {
 }
 
 /* ---------------- Dynamic HiDPI Sizing for Non-Clipping Stage & Meters Bar ---------------- */
+function isMetersBarSuspended() {
+  if (state.ui !== 'meters') return true;
+  if (typeof document === 'undefined') return false;
+  if (document.body?.classList?.contains('idle')) return true;
+  const bar = DOM.metersBar;
+  if (!bar || bar.classList?.contains('hidden')) return true;
+  if (document.fullscreenElement && (document.body?.classList?.contains('idle') || state.ui === 'minimal')) return true;
+  if (bar.offsetParent === null) {
+    const r = bar.getBoundingClientRect?.();
+    if (!r || r.height <= 0) return true;
+  }
+  return false;
+}
+
+function syncHeavyAudioConsumers() {
+  const splitState = splitCockpit?.getState?.() || null;
+  const splitOn = Boolean(splitState?.enabled);
+  const splitId = splitOn ? String(splitState?.companionPresetId || '') : '';
+  const isIdle = Boolean(typeof document !== 'undefined' && document.body?.classList?.contains('idle'));
+  const metersVisible = state.ui === 'meters' && !isIdle;
+  const r128Active = Boolean(
+    activePreset?.id === 'lab-r128-radar'
+    || splitId === 'lab-r128-radar'
+    || state.ui === 'console'
+    || metersVisible
+    || state.tuningOpen
+    || state.popoutOpen
+  );
+  const transferCoherenceActive = Boolean(
+    activePreset?.id === 'lab-transfer-coherence'
+    || splitId === 'lab-transfer-coherence'
+  );
+  audio.setHeavyMeterConsumers?.({ r128Active, transferCoherenceActive });
+}
+
 function syncMetersBarCanvasSizes() {
-  if (state.ui !== 'meters') return;
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  if (isMetersBarSuspended()) return;
+  const dpr = 1;
   for (const c of [DOM.mbWave, DOM.mbSpec, DOM.mbStereo]) {
     if (!c || !c.parentElement) continue;
     const r = c.parentElement.getBoundingClientRect();
@@ -1966,7 +2020,8 @@ function applyPreset(id, { silent = false, immediate = false } = {}) {
     webglEngine.setShowEqLine?.(eqRouting.allowPresetBuiltInEq);
     webglEngine.setBallisticsMode?.(state.ballistics);
     webglEngine.setStageLighting(state.stageExp, state.stageBloom, ambientBackdrop.getRigIndex());
-    const mounted = webglEngine.mount(p.shaderMode || 'holoVoxonDome3d');
+    webglEngine.setPresetId?.(p.id);
+    const mounted = webglEngine.mount(p.shaderMode || 'holoVoxonDome3d', p.id);
     if (mounted) {
       DOM.stageAM.classList.add('hidden-layer');
       DOM.stageCanvas.classList.add('hidden-layer');
@@ -2003,8 +2058,6 @@ function applyPreset(id, { silent = false, immediate = false } = {}) {
     DOM.stageAM.classList.remove('hidden-layer');
   }
 
-  audio.setTransferTapActive?.(p.engine === 'canvas' && p.canvasMode === 'lab-transfer-coherence');
-
   // Suspend outgoing engine after the 220ms optical crossfade (or immediately for deterministic renders)
   if (immediate) {
     suspendInactiveEngines(mountedEngine);
@@ -2016,7 +2069,14 @@ function applyPreset(id, { silent = false, immediate = false } = {}) {
   }
 
   refreshActivePresetFlags(p);
+  syncHeavyAudioConsumers();
+  if (p.engine !== 'cinema3d') {
+    $('btnResetCameraView')?.classList.add('hidden');
+  } else {
+    $('btnResetCameraView')?.classList.toggle('hidden', !cinemaEngine.cameraRig?.isOffset);
+  }
   ambientBackdrop.setDarkRoomMode?.(p.engine === 'cinema3d' || p.engine === 'webgl');
+  ambientBackdrop.setSuspended?.(Boolean(p.engine === 'cinema3d' || p.engine === 'webgl' || (p.engine === 'canvas' && p.tier === 'hardware')));
   if (p.engine === 'cinema3d' && !_shaderPrewarmScheduled && cinemaEngine.isMounted && !state.deterministicFrozen) {
     _shaderPrewarmScheduled = true;
     const scheduleWarm = () => {
@@ -2259,6 +2319,7 @@ async function setUIShell(shellId, { silent = false } = {}) {
 
   // Trigger synchronous & next-frame layout measurement so canvases match exact new stage height
   handleStageLayoutResize();
+  syncHeavyAudioConsumers();
   requestAnimationFrame(() => handleStageLayoutResize());
 
   wake();
@@ -2871,6 +2932,7 @@ function toggleSplitCockpit(force, { silent = false } = {}) {
     sc.setShowControls(Boolean(state.deckControls));
   }
   handleStageLayoutResize();
+  syncHeavyAudioConsumers();
   $('btnSplitCockpit')?.classList.toggle('active', Boolean(target));
   if (!silent) toast(target ? 'Split Cockpit: ON' : 'Split Cockpit: OFF');
   return sc.getState();
@@ -2889,6 +2951,7 @@ function setSplitCompanionPreset(presetId, { silent = false } = {}) {
   const sc = ensureSplitCockpit();
   if (!sc) return state.splitCockpitCompanion;
   sc.setCompanionPreset(presetId);
+  syncHeavyAudioConsumers();
   if (!silent) {
     const opt = COMPANION_DECK_OPTIONS.find((o) => o.id === presetId);
     toast(`Companion Deck: ${opt?.label || presetId}`);
@@ -2923,18 +2986,26 @@ function renderSystemHealthCards(snap) {
   const sc = snap.splitCockpit || {};
   const desk = snap.desktop || null;
   const kv = (k, v) => `<div class="sys-health-kv"><span>${escHtml(k)}</span><strong class="mono">${escHtml(String(v ?? '—'))}</strong></div>`;
+  const warningHtml = g.adapterWarning
+    ? `<div class="sys-health-kv" role="alert" style="color:#fbbf24"><span>Adapter Warning</span><strong>${escHtml(g.adapterWarning)}</strong></div>`
+    : '';
+  const cpuJs = Number(ft.cpuJsMs ?? snap.cpuJsMs ?? ft.meanMs ?? 0);
+  const gpuMs = Number(ft.gpuRenderMs ?? snap.gpuRenderMs ?? 0);
   const cards = [
     `<div class="sys-health-card"><h3>GPU &amp; Viewport</h3>`
       + kv('Renderer', g.renderer || snap.gpuRenderer || '—')
+      + warningHtml
       + kv('Profile', snap.renderProfile || '—')
       + kv('Viewport', `${disp.cssWidth ?? snap.cssWidth ?? '—'}×${disp.cssHeight ?? snap.cssHeight ?? '—'} (${disp.aspectLabel ?? snap.aspectLabel ?? '—'})`)
       + kv('Physical', `${disp.physicalWidth ?? snap.physicalWidth ?? '—'}×${disp.physicalHeight ?? snap.physicalHeight ?? '—'} @ ${disp.dpr ?? snap.dpr ?? 1}×`)
+      + kv('Effective Res', disp.effectiveResolution || snap.effectiveResolution || '—')
       + kv('MSAA / HDR', `${snap.msaaSamples ?? 0}× / ${snap.hdrHalfFloat ? 'RGBA16F' : 'RGBA8'}`)
       + `</div>`,
     `<div class="sys-health-card"><h3>Shaders &amp; Performance</h3>`
       + kv('Parallel Compile', snap.khrParallelShaderCompile ? 'Supported' : 'Fallback')
       + kv('Prewarm', `Q:${sp.queued ?? 0} · InFlight:${sp.inflight ?? 0} · Done:${sp.finalized ?? 0}`)
       + kv('FPS / Mean', `${ft.fps ?? 0} FPS · ${ft.meanMs ?? 0} ms`)
+      + kv('CPU JS / GPU ms', `${cpuJs.toFixed(2)} ms / ${gpuMs.toFixed(2)} ms`)
       + kv('p50 / p95', `${ft.p50Ms ?? 0} / ${ft.p95Ms ?? 0} ms`)
       + kv('Draws / Geo / Tex', `${ft.drawCalls ?? 0} / ${ft.geometries ?? 0} / ${ft.textures ?? 0}`)
       + `</div>`,
@@ -2949,7 +3020,7 @@ function renderSystemHealthCards(snap) {
     `<div class="sys-health-card"><h3>Cockpit &amp; Runtime</h3>`
       + kv('Split Cockpit', sc.enabled ? `ON (${Math.round((sc.splitRatio ?? 0.64) * 100)}%)` : 'OFF')
       + kv('Companion Deck', sc.companionPresetId || state.splitCockpitCompanion)
-      + kv('App Version', desk?.appVersion || '9.1.0')
+      + kv('App Version', desk?.appVersion || '9.2.0')
       + kv('Runtime', desk ? `Electron ${desk.electronVersion} · Chrome ${desk.chromeVersion}` : 'Browser Standalone')
       + kv('Platform', desk ? `${desk.platform} / ${desk.arch}` : 'Web')
       + `</div>`,
@@ -2958,7 +3029,7 @@ function renderSystemHealthCards(snap) {
 }
 
 async function refreshSystemHealthModal() {
-  const snap = await collectSystemDiagnostics({
+  const snap = await collectSystemHealthSnapshot({
     cinemaEngine,
     webglEngine,
     canvasEngine,
@@ -2966,6 +3037,7 @@ async function refreshSystemHealthModal() {
     desktopBridge,
     perfTelemetry: getPerfTelemetry(),
     splitCockpit,
+    ambientBackdrop,
   });
   _lastSystemDiagSnapshot = snap;
   renderSystemHealthCards(snap);
@@ -3330,7 +3402,7 @@ function applySinkCalibrationIfPresent(sinkId, sinkLabel = '') {
 }
 
 function downloadStudioProfileBackup() {
-  const json = exportStudioProfileJson({ appVersion: '9.1.0' });
+  const json = exportStudioProfileJson({ appVersion: '9.2.0' });
   const blob = new Blob([json], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -3707,6 +3779,7 @@ function setPopoutUiStatus(open) {
   if (btn) btn.textContent = state.popoutOpen ? 'Re-Dock Deck' : 'Pop Out Deck';
   const sfcBtn = $('btnSfcPopout');
   if (sfcBtn) sfcBtn.textContent = state.popoutOpen ? 'Re-Dock' : 'Pop Out';
+  syncHeavyAudioConsumers();
 }
 
 async function togglePopoutConsole(force) {
@@ -6103,6 +6176,7 @@ function toggleTuningConsole(force) {
   }
   $('tuningConsole')?.classList.toggle('hidden', !state.tuningOpen);
   $('btnStudioConsole')?.classList.toggle('active', state.tuningOpen);
+  syncHeavyAudioConsumers();
   if (state.tuningOpen) {
     initEqCanvasController();
     tcEqController?.resize?.();
@@ -7254,15 +7328,24 @@ function closeAllOverlays() {
 
 let idleTimer = null;
 function wake() {
+  const wasIdle = document.body.classList.contains('idle');
   document.body.classList.remove('idle');
+  if (wasIdle) syncHeavyAudioConsumers();
   clearTimeout(idleTimer);
   const customSec = Number(state.hudAutoHideSec) || 0;
   if (customSec > 0 && !isOverlayOpen() && !state.tuningOpen && !presetStudio?.isOpen?.()) {
-    idleTimer = setTimeout(() => document.body.classList.add('idle'), customSec * 1000);
+    idleTimer = setTimeout(() => {
+      document.body.classList.add('idle');
+      syncHeavyAudioConsumers();
+    }, customSec * 1000);
   } else if (state.ui === 'minimal' && !isOverlayOpen() && !state.tuningOpen && audio.kind) {
-    idleTimer = setTimeout(() => document.body.classList.add('idle'), 4500);
+    idleTimer = setTimeout(() => {
+      document.body.classList.add('idle');
+      syncHeavyAudioConsumers();
+    }, 4500);
   }
 }
+document.addEventListener('fullscreenchange', () => syncHeavyAudioConsumers());
 
 function syncABLoopButton() {
   const btn = $('btnABLoop');
@@ -7384,6 +7467,7 @@ const SHORTCUT_ACTION_DISPATCH = {
   'vis-theme': () => cycleTheme(),
   'vis-orbs': () => sovereignUX?.setAmbientOrbs?.(!ambientBackdrop.enabled),
   'vis-dynamics': () => sovereignUX?.toggleDynamics?.(),
+  'vis-reset-camera': () => reset3DCameraView(),
   'vis-perf-hud': () => setPerfHud(!state.perfHudOn),
   'vis-gpu-monitor': () => setLiveTelemetryPill(!state.liveTelemetryPillOn),
   'vis-snapshot': () => takeSnapshot(),
@@ -7655,7 +7739,13 @@ window.addEventListener('keydown', (e) => {
     case 'l': case 'L':
       if (!e.shiftKey && !isOverridden('vis-theme')) cycleTheme();
       break;
-    case 'r': case 'R': if (!isOverridden('nav-random')) shufflePreset(); break;
+    case 'r': case 'R':
+      if (e.shiftKey) {
+        if (!isOverridden('nav-random')) shufflePreset();
+      } else if (!isOverridden('vis-reset-camera')) {
+        reset3DCameraView();
+      }
+      break;
     case 'd': case 'D':
       if (e.shiftKey) {
         if (!isOverridden('view-split-cockpit')) toggleSplitCockpit();
@@ -9115,6 +9205,7 @@ let mbCursor = 0;
 let mbLen = 0;
 
 function renderMetersBar(data) {
+  if (isMetersBarSuspended()) return;
   let pk = 0;
   const tL = data.timeL;
   for (let i = 0; i < tL.length; i += 8) {
@@ -9129,7 +9220,7 @@ function renderMetersBar(data) {
   if (mbLen < MB_COLS) mbLen++;
 
   const isLight = isLightTheme();
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const dpr = 1;
 
   // 1. RGB Transient Waveform
   const wW = DOM.mbWave.width, wH = DOM.mbWave.height;
@@ -9505,8 +9596,7 @@ function tick(t) {
   const dtSec = rawDt > 0 ? Math.min(0.1, Math.max(0.001, rawDt)) : (1 / 60);
   lastRenderMs = t;
 
-  audio._transferTapActive = Boolean(activePreset?.id === 'lab-transfer-coherence' || state.tuningOpen || state.popoutOpen);
-  const needPitch = activePresetNeedsPitch || state.surfPitch || state.ui === 'console' || state.ui === 'meters' || state.keyHarmonicAutoTint;
+  const needPitch = activePresetNeedsPitch || state.surfPitch || state.ui === 'console' || (state.ui === 'meters' && !isMetersBarSuspended()) || state.keyHarmonicAutoTint;
   const needWave = canvasEngine.needsWave() || webglEngine.active || cinemaEngine.active || state.ui === 'meters';
   let data = audio.sample(t, canvasEngine.needsStereoFreq(), needPitch, needWave, dtSec, canvasEngine.needsPreSpec(), canvasEngine.needsMsSpec());
   if (activePreset?.id === 'lab-transfer-coherence' && audio.ctx?.state !== 'running' && !audio.isPlaying() && typeof audio.synthesizeTransferShowcaseTelemetry === 'function') {
@@ -9561,6 +9651,8 @@ function tick(t) {
       }
       if (!amStillUp) analyzer.toggleAnalyzer(false);
     }
+  } else if (analyzer.isOn) {
+    analyzer.toggleAnalyzer(false);
   }
 
   const tuned = (canvasEngine.active || (webglEngine.active && webglEngine.isMounted) || (cinemaEngine.active && cinemaEngine.isMounted))
@@ -9589,7 +9681,7 @@ function tick(t) {
   }
   renderStageEqOverlay(tuned ? tuned.data : data, dtSec);
 
-  if (state.ui === 'meters') {
+  if (!isMetersBarSuspended()) {
     renderMetersBar(data);
   }
 
@@ -9871,8 +9963,7 @@ function renderDeterministicFrame(presetId, {
           cinemaEngine.camera.updateProjectionMatrix();
         }
         if (cinemaEngine.bloomPass?.setSize) {
-          const bScale = cinemaEngine.governor?.getBudget?.(1, cinemaEngine.quality, width)?.bloomScale ?? 1.0;
-          cinemaEngine.bloomPass.setSize(Math.max(128, Math.floor(width * bScale)), Math.max(128, Math.floor(height * bScale)));
+          cinemaEngine.bloomPass.setSize(Math.max(128, Math.floor(width)), Math.max(128, Math.floor(height)));
           if (cinemaEngine.finishPass?.uniforms?.tBloom && cinemaEngine.bloomPass.renderTargetsHorizontal?.[0]) {
             cinemaEngine.finishPass.uniforms.tBloom.value = cinemaEngine.bloomPass.renderTargetsHorizontal[0].texture;
           }
@@ -9913,7 +10004,7 @@ function renderDeterministicFrame(presetId, {
       telemetry = { engine: 'webgl', shaderMode: activePreset.shaderMode, isMounted: webglEngine.isMounted };
     } else if (activePreset.engine === 'canvas') {
       canvasEngine.resize();
-      audio._transferTapActive = activePreset?.id === 'lab-transfer-coherence';
+      syncHeavyAudioConsumers();
       if (activePreset?.id === 'lab-transfer-coherence' && typeof audio.synthesizeTransferShowcaseTelemetry === 'function') {
         const tf = audio.synthesizeTransferShowcaseTelemetry({
           eqGains: state.eqGains,
@@ -10474,6 +10565,7 @@ window.sonora = {
   setSplitCompanionPreset: (presetId, opts) => setSplitCompanionPreset(presetId, { silent: true, ...opts }),
   getSplitCockpitState: () => getSplitCockpitState(),
   getCompanionHitRegions: () => getCompanionHitRegions(),
+  reset3DCameraView: () => reset3DCameraView(),
   openSystemHealthModal: () => openSystemHealthModal(),
   closeSystemHealthModal: () => closeSystemHealthModal(),
   collectSystemDiagnostics: (overrides = {}) => collectSystemDiagnostics({
@@ -10484,6 +10576,7 @@ window.sonora = {
     desktopBridge,
     perfTelemetry: getPerfTelemetry(),
     splitCockpit,
+    ambientBackdrop,
     ...overrides,
   }),
   enqueueReferenceTracks: async (filesOrItems, opts = {}) => {
@@ -10596,7 +10689,7 @@ window.sonora = {
   clearRoomEqProfile: () => clearRoomEqProfileUI({ silent: true }),
   setRoomEqBypass,
   getRoomEqState: () => audio.getRoomEqState?.() || { active: Boolean(state.roomEqProfile), bypass: state.roomEqBypass },
-  exportStudioProfile: () => exportStudioProfileJson({ appVersion: '9.1.0' }),
+  exportStudioProfile: () => exportStudioProfileJson({ appVersion: '9.2.0' }),
   importStudioProfile: (raw) => applyImportedProfilePayload(raw),
   getMemoryTelemetry: () => ({
     cinemaInfo: cinemaEngine.renderer?.info?.memory

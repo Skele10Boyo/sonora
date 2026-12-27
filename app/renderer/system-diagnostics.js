@@ -97,6 +97,27 @@ function normalizeBridgeStatus(raw, fallbackAudio) {
   return fallbackAudio?.dspBridgeActive ? 'active' : 'inactive';
 }
 
+const INTEGRATED_GPU_WARNING = 'Integrated iGPU detected — set Sonora.exe to High Performance RTX GPU in Windows Settings -> System -> Display -> Graphics';
+const DISCRETE_GPU_RE = /\b(?:nvidia|geforce|rtx|gtx|quadro|radeon\s+rx|radeon\s+pro|arc(?:\(tm\)|\s*tm)?\s+a\d{3})\b/i;
+const INTEGRATED_GPU_RE = /amd\s+radeon\(tm\)\s+graphics|\bradeon\s+graphics\b|intel\(r\)\s+uhd|intel\(r\)\s+hd\b|intel\(r\)\s+iris|microsoft\s+basic\s+render/i;
+
+export function detectIntegratedGpuAdapter(rendererString = '', platformString = '') {
+  const renderer = String(rendererString || '').trim();
+  const rawPlatform = String(
+    platformString
+    || (typeof process !== 'undefined' && process?.platform ? process.platform : '')
+    || (typeof navigator !== 'undefined' && navigator?.platform ? navigator.platform : '')
+  ).trim();
+  const isWindows = /win/i.test(rawPlatform);
+  const isDiscrete = Boolean(renderer) && DISCRETE_GPU_RE.test(renderer);
+  const isIntegrated = Boolean(renderer) && !isDiscrete && INTEGRATED_GPU_RE.test(renderer);
+  return {
+    isIntegrated,
+    isWindows,
+    warning: isIntegrated ? INTEGRATED_GPU_WARNING : null,
+  };
+}
+
 export async function collectSystemDiagnostics({
   cinemaEngine = null,
   webglEngine = null,
@@ -105,6 +126,11 @@ export async function collectSystemDiagnostics({
   desktopBridge = null,
   perfTelemetry = null,
   splitCockpit = null,
+  ambientBackdrop = null,
+  ambientSuspended = undefined,
+  r128Active = undefined,
+  transferCoherenceActive = undefined,
+  platform = '',
 } = {}) {
   const cinemaTelem = typeof cinemaEngine?.getTelemetry === 'function'
     ? cinemaEngine.getTelemetry()
@@ -197,6 +223,33 @@ export async function collectSystemDiagnostics({
         companionLabel: '',
       };
 
+  const activeTelem = cinemaEngine?.isMounted && cinemaEngine?.active
+    ? cinemaTelem
+    : (webglEngine?.isMounted && webglEngine?.active ? webglPerf : (cinemaTelem || webglPerf));
+  const effectiveDprRaw = finiteOr(
+    activeTelem?.effectiveDpr ?? cinemaTelem?.effectiveDpr ?? webglPerf?.effectiveDpr ?? activePerf?.effectiveDpr ?? dprRaw,
+    dprRaw
+  );
+  const effectiveDpr = roundNum(effectiveDprRaw > 0 ? effectiveDprRaw : 1, 2);
+  const effectiveWidth = Math.max(0, Math.round(finiteOr(
+    activeTelem?.effectiveWidth ?? cinemaTelem?.effectiveWidth ?? webglPerf?.effectiveWidth ?? activePerf?.effectiveWidth ?? physicalWidth,
+    physicalWidth
+  )));
+  const effectiveHeight = Math.max(0, Math.round(finiteOr(
+    activeTelem?.effectiveHeight ?? cinemaTelem?.effectiveHeight ?? webglPerf?.effectiveHeight ?? activePerf?.effectiveHeight ?? physicalHeight,
+    physicalHeight
+  )));
+  const effectiveResolution = `${effectiveWidth}×${effectiveHeight} (${effectiveDpr.toFixed(2)}× DPR)`;
+
+  const cpuJsMs = roundNum(Math.max(0, finiteOr(
+    activePerf.cpuJsMs ?? activePerf.cpuMs ?? cinemaTelem?.cpuJsMs ?? cinemaTelem?.cpuMs ?? webglPerf?.cpuMs,
+    0
+  )), 2);
+  const gpuRenderMs = roundNum(Math.max(0, finiteOr(
+    activePerf.gpuRenderMs ?? activePerf.gpuMs ?? cinemaTelem?.gpuRenderMs ?? cinemaTelem?.gpuMs ?? webglPerf?.gpuMs,
+    0
+  )), 2);
+
   const meanMs = roundNum(Math.max(0, finiteOr(
     activePerf.meanMs ?? cinemaTelem?.avgFrameMs ?? activePerf.cpuMs ?? activePerf.gpuMs,
     0
@@ -215,6 +268,12 @@ export async function collectSystemDiagnostics({
     meanMs,
     p50Ms,
     p95Ms,
+    cpuJsMs,
+    gpuRenderMs,
+    effectiveWidth,
+    effectiveHeight,
+    effectiveDpr,
+    effectiveResolution,
     drawCalls: Math.max(0, Math.round(finiteOr(activePerf.drawCalls ?? cinemaTelem?.calls, 0))),
     geometries: Math.max(0, Math.round(finiteOr(cinemaTelem?.geometries ?? activePerf.geometries, 0))),
     textures: Math.max(0, Math.round(finiteOr(cinemaTelem?.textures ?? activePerf.textures, 0))),
@@ -240,6 +299,32 @@ export async function collectSystemDiagnostics({
       desktop = null;
     }
   }
+
+  const adapterCheck = detectIntegratedGpuAdapter(gpu.renderer, platform || desktop?.platform || '');
+  gpu.isIntegratedAdapter = adapterCheck.isIntegrated;
+  gpu.isWindows = adapterCheck.isWindows;
+  gpu.adapterWarning = adapterCheck.warning;
+
+  const audioConsumers = typeof audio?.getHeavyMeterConsumers === 'function'
+    ? audio.getHeavyMeterConsumers()
+    : null;
+  const resolvedAmbientSuspended = ambientSuspended !== undefined
+    ? Boolean(ambientSuspended)
+    : (typeof ambientBackdrop?.isSuspended === 'function'
+      ? Boolean(ambientBackdrop.isSuspended())
+      : (ambientBackdrop?.suspended !== undefined ? Boolean(ambientBackdrop.suspended) : undefined));
+  const resolvedR128Active = r128Active !== undefined
+    ? Boolean(r128Active)
+    : (audioConsumers?.r128Active !== undefined
+      ? Boolean(audioConsumers.r128Active)
+      : (audio?._r128ConsumerActive !== undefined ? Boolean(audio._r128ConsumerActive) : undefined));
+  const resolvedTransferActive = transferCoherenceActive !== undefined
+    ? Boolean(transferCoherenceActive)
+    : (audioConsumers?.transferCoherenceActive !== undefined
+      ? Boolean(audioConsumers.transferCoherenceActive)
+      : (audio?._transferCoherenceConsumerActive !== undefined
+        ? Boolean(audio._transferCoherenceConsumerActive)
+        : (audio?._transferTapActive !== undefined ? Boolean(audio._transferTapActive) : undefined)));
 
   const audioCtx = audio?.ctx || null;
   const inlineState = typeof audio?.inlineDsp?.getState === 'function'
@@ -276,6 +361,12 @@ export async function collectSystemDiagnostics({
     renderProfile,
     physicalWidth,
     physicalHeight,
+    effectiveWidth,
+    effectiveHeight,
+    effectiveDpr,
+    effectiveResolution,
+    cpuJsMs,
+    gpuRenderMs,
     cssWidth,
     cssHeight,
     dpr,
@@ -285,48 +376,134 @@ export async function collectSystemDiagnostics({
     khrParallelShaderCompile,
     shaderPrewarm,
     splitCockpit: splitCockpitInfo,
+    ambientSuspended: resolvedAmbientSuspended ?? null,
+    r128Active: resolvedR128Active ?? null,
+    transferCoherenceActive: resolvedTransferActive ?? null,
     frameTimes,
     audio: audioInfo,
     desktop,
   };
 }
 
-export function formatSystemDiagnosticsText(snapshot) {
+export async function collectSystemHealthSnapshot(options = {}) {
+  return collectSystemDiagnostics(options);
+}
+
+function resolveSnapshotPresentation(snapshot) {
   const s = snapshot && typeof snapshot === 'object' ? snapshot : {};
   const gpuRenderer = String(s.gpuRenderer || s.gpu?.renderer || 'unknown-gpu');
   const gpuVendor = String(s.gpuVendor || s.gpu?.vendor || 'unknown-vendor');
+  const adapterWarning = s.gpu?.adapterWarning || null;
+  const isIntegratedAdapter = Boolean(s.gpu?.isIntegratedAdapter);
   const renderProfile = String(s.renderProfile || 'unknown');
   const physW = Math.round(finiteOr(s.physicalWidth, 0));
   const physH = Math.round(finiteOr(s.physicalHeight, 0));
   const cssW = Math.round(finiteOr(s.cssWidth, 0));
   const cssH = Math.round(finiteOr(s.cssHeight, 0));
   const dpr = roundNum(finiteOr(s.dpr, 1), 2);
+  const ft = s.frameTimes && typeof s.frameTimes === 'object' ? s.frameTimes : {};
+  const effW = Math.round(finiteOr(s.effectiveWidth ?? ft.effectiveWidth ?? physW, physW));
+  const effH = Math.round(finiteOr(s.effectiveHeight ?? ft.effectiveHeight ?? physH, physH));
+  const effDpr = roundNum(finiteOr(s.effectiveDpr ?? ft.effectiveDpr ?? dpr, dpr), 2);
+  const effectiveResolution = String(
+    s.effectiveResolution || ft.effectiveResolution || `${effW}×${effH} (${effDpr.toFixed(2)}× DPR)`
+  );
+  const cpuJsMs = roundNum(Math.max(0, finiteOr(s.cpuJsMs ?? ft.cpuJsMs, 0)), 2);
+  const gpuRenderMs = roundNum(Math.max(0, finiteOr(s.gpuRenderMs ?? ft.gpuRenderMs, 0)), 2);
   const aspectLabel = String(s.aspectLabel || formatAspectLabel(physW || cssW, physH || cssH));
   const msaa = Math.round(finiteOr(s.msaaSamples, 0));
   const hdr = s.hdrHalfFloat ? 'RGBA16F HDR' : 'RGBA8 fallback';
   const khr = s.khrParallelShaderCompile ? 'supported' : 'unavailable';
-
   const pw = s.shaderPrewarm && typeof s.shaderPrewarm === 'object' ? s.shaderPrewarm : {};
   const sc = s.splitCockpit && typeof s.splitCockpit === 'object' ? s.splitCockpit : {};
-  const ft = s.frameTimes && typeof s.frameTimes === 'object' ? s.frameTimes : {};
   const au = s.audio && typeof s.audio === 'object' ? s.audio : {};
+  const hasSuspensionFlags = typeof s.ambientSuspended === 'boolean'
+    || typeof s.r128Active === 'boolean'
+    || typeof s.transferCoherenceActive === 'boolean';
+  return {
+    s,
+    gpuRenderer,
+    gpuVendor,
+    adapterWarning,
+    isIntegratedAdapter,
+    renderProfile,
+    physW,
+    physH,
+    cssW,
+    cssH,
+    dpr,
+    effectiveResolution,
+    cpuJsMs,
+    gpuRenderMs,
+    aspectLabel,
+    msaa,
+    hdr,
+    khr,
+    pw,
+    sc,
+    ft,
+    au,
+    hasSuspensionFlags,
+  };
+}
+
+export function formatSystemDiagnosticsText(snapshot) {
+  const {
+    s,
+    gpuRenderer,
+    gpuVendor,
+    adapterWarning,
+    isIntegratedAdapter,
+    renderProfile,
+    physW,
+    physH,
+    cssW,
+    cssH,
+    dpr,
+    effectiveResolution,
+    cpuJsMs,
+    gpuRenderMs,
+    aspectLabel,
+    msaa,
+    hdr,
+    khr,
+    pw,
+    sc,
+    ft,
+    au,
+    hasSuspensionFlags,
+  } = resolveSnapshotPresentation(snapshot);
 
   const lines = [
     'Sonora System & Audio Pipeline Diagnostics',
     `Timestamp: ${s.timestamp || new Date().toISOString()}`,
     '',
     '[Display & Render Pipeline]',
-    `GPU Renderer: ${gpuRenderer}`,
+    `GPU Renderer: ${gpuRenderer}${isIntegratedAdapter ? ' [iGPU]' : ''}`,
     `GPU Vendor: ${gpuVendor}`,
+  ];
+  if (adapterWarning) {
+    lines.push(`WARNING: ${adapterWarning}`);
+  }
+  lines.push(
     `Render Profile: ${renderProfile}`,
     `Resolution: ${physW}x${physH} px (CSS ${cssW}x${cssH}, DPR ${dpr}, Aspect ${aspectLabel})`,
+    `Effective Pixel Resolution: ${effectiveResolution}`,
     `MSAA / HDR: ${msaa}x MSAA | ${hdr}`,
     `KHR_parallel_shader_compile: ${khr} (queued=${Math.round(finiteOr(pw.queued, 0))}, inflight=${Math.round(finiteOr(pw.inflight, 0))}, finalized=${Math.round(finiteOr(pw.finalized, 0))}, active=${Boolean(pw.active)})`,
     `Split Cockpit: ${sc.enabled ? `enabled (${Math.round(finiteOr(sc.splitRatio, 0.64) * 100)}% primary, companion=${sc.companionPresetId || 'none'})` : 'disabled'}`,
     '',
     '[Frame Timing & GPU Memory]',
     `FPS: ${roundNum(finiteOr(ft.fps, 0), 1)} | Mean: ${roundNum(finiteOr(ft.meanMs, 0), 2)} ms | p50: ${roundNum(finiteOr(ft.p50Ms, 0), 2)} ms | p95: ${roundNum(finiteOr(ft.p95Ms, 0), 2)} ms`,
+    `CPU JS ms: ${cpuJsMs} ms | GPU Render ms: ${gpuRenderMs} ms`,
     `Draw Calls: ${Math.round(finiteOr(ft.drawCalls, 0))} | Geometries: ${Math.round(finiteOr(ft.geometries, 0))} | Textures: ${Math.round(finiteOr(ft.textures, 0))}`,
+  );
+  if (hasSuspensionFlags) {
+    lines.push(
+      `Power & DSP Gating: ambientSuspended=${String(s.ambientSuspended)} | r128Active=${String(s.r128Active)} | transferCoherenceActive=${String(s.transferCoherenceActive)}`
+    );
+  }
+  lines.push(
     '',
     '[Audio Pipeline]',
     `Context: ${Math.round(finiteOr(au.sampleRate, 0))} Hz (${au.state || 'unknown'})`,
@@ -335,7 +512,7 @@ export function formatSystemDiagnosticsText(snapshot) {
     `Output Sink: ${au.outputSinkLabel || 'default'}${au.outputSinkId ? ` (${au.outputSinkId})` : ''}`,
     `VB-Cable Bridge: ${au.vbCableBridgeStatus || 'inactive'}`,
     `DSP Modes: crossfeed=${au.crossfeedMode || 'off'} | soundfield=${au.soundfieldMode || 'off'} | abDry=${Boolean(au.abDry)}`,
-  ];
+  );
 
   if (s.desktop && typeof s.desktop === 'object') {
     const d = s.desktop;
@@ -344,6 +521,87 @@ export function formatSystemDiagnosticsText(snapshot) {
       '[Desktop Runtime]',
       `App: v${d.appVersion || '0.0.0'} | Platform: ${d.platform || 'unknown'}/${d.arch || 'unknown'}`,
       `Versions: Electron ${d.electronVersion || '?'} | Chrome ${d.chromeVersion || '?'} | Node ${d.nodeVersion || '?'}`
+    );
+  }
+
+  return lines.join('\n');
+}
+
+export function formatDiagnosticsMarkdown(snapshot) {
+  const {
+    s,
+    gpuRenderer,
+    gpuVendor,
+    adapterWarning,
+    isIntegratedAdapter,
+    renderProfile,
+    physW,
+    physH,
+    cssW,
+    cssH,
+    dpr,
+    effectiveResolution,
+    cpuJsMs,
+    gpuRenderMs,
+    aspectLabel,
+    msaa,
+    hdr,
+    khr,
+    pw,
+    sc,
+    ft,
+    au,
+    hasSuspensionFlags,
+  } = resolveSnapshotPresentation(snapshot);
+
+  const lines = [
+    '# Sonora System & Audio Pipeline Diagnostics',
+    `- **Timestamp**: ${s.timestamp || new Date().toISOString()}`,
+  ];
+  if (adapterWarning) {
+    lines.push('', `> **Warning:** ${adapterWarning}`);
+  }
+  lines.push(
+    '',
+    '## Display & Render Pipeline',
+    `- **GPU Renderer**: ${gpuRenderer}${isIntegratedAdapter ? ' *(integrated iGPU)*' : ''}`,
+    `- **GPU Vendor**: ${gpuVendor}`,
+    `- **Render Profile**: ${renderProfile}`,
+    `- **Resolution**: ${physW}×${physH} px (CSS ${cssW}×${cssH}, DPR ${dpr}, Aspect ${aspectLabel})`,
+    `- **Effective Pixel Resolution**: ${effectiveResolution}`,
+    `- **MSAA / HDR**: ${msaa}x MSAA | ${hdr}`,
+    `- **KHR_parallel_shader_compile**: ${khr} (queued=${Math.round(finiteOr(pw.queued, 0))}, inflight=${Math.round(finiteOr(pw.inflight, 0))}, finalized=${Math.round(finiteOr(pw.finalized, 0))}, active=${Boolean(pw.active)})`,
+    `- **Split Cockpit**: ${sc.enabled ? `enabled (${Math.round(finiteOr(sc.splitRatio, 0.64) * 100)}% primary, companion=${sc.companionPresetId || 'none'})` : 'disabled'}`,
+    '',
+    '## Frame Timing & GPU Memory',
+    `- **FPS**: ${roundNum(finiteOr(ft.fps, 0), 1)} | **Mean**: ${roundNum(finiteOr(ft.meanMs, 0), 2)} ms | **p50**: ${roundNum(finiteOr(ft.p50Ms, 0), 2)} ms | **p95**: ${roundNum(finiteOr(ft.p95Ms, 0), 2)} ms`,
+    `- **CPU JS ms**: ${cpuJsMs} ms`,
+    `- **GPU Render ms**: ${gpuRenderMs} ms`,
+    `- **Draw Calls**: ${Math.round(finiteOr(ft.drawCalls, 0))} | **Geometries**: ${Math.round(finiteOr(ft.geometries, 0))} | **Textures**: ${Math.round(finiteOr(ft.textures, 0))}`,
+  );
+  if (hasSuspensionFlags) {
+    lines.push(
+      `- **Power & DSP Gating**: ambientSuspended=${String(s.ambientSuspended)} | r128Active=${String(s.r128Active)} | transferCoherenceActive=${String(s.transferCoherenceActive)}`
+    );
+  }
+  lines.push(
+    '',
+    '## Audio Pipeline',
+    `- **Context**: ${Math.round(finiteOr(au.sampleRate, 0))} Hz (${au.state || 'unknown'})`,
+    `- **Latency**: base=${roundNum(finiteOr(au.baseLatencyMs, 0), 2)} ms | output=${roundNum(finiteOr(au.outputLatencyMs, 0), 2)} ms | limiter lookahead=${roundNum(finiteOr(au.limiterLookaheadMs, 1.5), 1)} ms`,
+    `- **Input Source**: ${au.activeInputSource || 'none'}`,
+    `- **Output Sink**: ${au.outputSinkLabel || 'default'}${au.outputSinkId ? ` (${au.outputSinkId})` : ''}`,
+    `- **VB-Cable Bridge**: ${au.vbCableBridgeStatus || 'inactive'}`,
+    `- **DSP Modes**: crossfeed=${au.crossfeedMode || 'off'} | soundfield=${au.soundfieldMode || 'off'} | abDry=${Boolean(au.abDry)}`,
+  );
+
+  if (s.desktop && typeof s.desktop === 'object') {
+    const d = s.desktop;
+    lines.push(
+      '',
+      '## Desktop Runtime',
+      `- **App**: v${d.appVersion || '0.0.0'} | **Platform**: ${d.platform || 'unknown'}/${d.arch || 'unknown'}`,
+      `- **Versions**: Electron ${d.electronVersion || '?'} | Chrome ${d.chromeVersion || '?'} | Node ${d.nodeVersion || '?'}`
     );
   }
 

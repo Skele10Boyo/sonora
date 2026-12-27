@@ -428,8 +428,8 @@ test('Phase 10 Gate 3: ReferenceTrackPlayer queue ops, repeat/shuffle, and A-B l
 test('Phase 10 Gate 4: 9.0.0 catalog (52), 14 macros, 3 masterworks lock, 909ES stack, ultrawide & backdrop', async () => {
   const rootPkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   const appPkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'app/package.json'), 'utf8'));
-  assert.equal(rootPkg.version, '9.1.0');
-  assert.equal(appPkg.version, '9.1.0');
+  assert.equal(rootPkg.version, '9.2.0');
+  assert.equal(appPkg.version, '9.2.0');
 
   // 52 active presets, synced with docs/UPGRADE_QUEUE.json
   const report = buildTierAuditReport(ALL_PRESETS);

@@ -30,12 +30,12 @@ export const FLUID_PROFILES = Object.freeze({
     coolingRate: 0.014,
     advectScale: 0.62,
     maxVelocity: 1.75,
-    baseJacobiIterations: 24,
+    baseJacobiIterations: 12,
     normalStrength: 2.9,
     shearGain: 1.55,
     buoyancyDir: [0, 1],
     swirlStrength: 0.0,
-    baseVelHeight: 512,
+    baseVelHeight: 256,
     dyeMultiplier: 2.0,
   }),
   ink: Object.freeze({
@@ -50,12 +50,12 @@ export const FLUID_PROFILES = Object.freeze({
     coolingRate: 0.004,
     advectScale: 0.85,
     maxVelocity: 2.15,
-    baseJacobiIterations: 24,
+    baseJacobiIterations: 12,
     normalStrength: 3.6,
     shearGain: 1.25,
     buoyancyDir: [0, 1],
     swirlStrength: 0.08,
-    baseVelHeight: 512,
+    baseVelHeight: 256,
     dyeMultiplier: 2.0,
   }),
   ocean: Object.freeze({
@@ -70,12 +70,12 @@ export const FLUID_PROFILES = Object.freeze({
     coolingRate: 0.022,
     advectScale: 0.92,
     maxVelocity: 2.55,
-    baseJacobiIterations: 24,
+    baseJacobiIterations: 12,
     normalStrength: 3.1,
     shearGain: 1.85,
     buoyancyDir: [1, 0],
     swirlStrength: 0.0,
-    baseVelHeight: 512,
+    baseVelHeight: 256,
     dyeMultiplier: 2.0,
   }),
   storm: Object.freeze({
@@ -90,12 +90,12 @@ export const FLUID_PROFILES = Object.freeze({
     coolingRate: 0.008,
     advectScale: 0.88,
     maxVelocity: 2.75,
-    baseJacobiIterations: 24,
+    baseJacobiIterations: 12,
     normalStrength: 3.8,
     shearGain: 1.45,
     buoyancyDir: [0, 1],
     swirlStrength: 0.58,
-    baseVelHeight: 512,
+    baseVelHeight: 256,
     dyeMultiplier: 2.0,
   }),
 });
@@ -103,19 +103,19 @@ export const FLUID_PROFILES = Object.freeze({
 /**
  * Pure resolution & Jacobi iteration budget calculator governed by FrameTimeGovernor.
  * Guarantees aspect-matched simulation cells (circular vortices from 4:3 up to 32:9).
- * Under reference-unleashed (!isSoftwareGl): up to 512px velocity height, 1024px velW,
- * 2048px dyeW, and 24 Jacobi iterations with 0.94 warm-start pressure damping.
+ * Under hardware GL (!isSoftwareGl): balanced 256px velocity height, 912px max velW,
+ * 1024px max dyeW, and 12 warm-started Jacobi iterations (0.94 pressure damping).
  * Under ci-software (isSoftwareGl): capped to <=144px velH, <=256px velW, <=512px dyeW, <=8 Jacobi (floor 6).
  */
 export function computeFluidGridBudget({
   aspect = 16 / 9,
   qualityTier = 0,
   isSoftwareGl = false,
-  baseVelHeight = 512,
+  baseVelHeight = 256,
   dyeMultiplier = 2.0,
-  baseJacobiIterations = 24,
-  maxVelWidth = 1024,
-  maxDyeWidth = 2048,
+  baseJacobiIterations = 12,
+  maxVelWidth = 912,
+  maxDyeWidth = 1024,
 } = {}) {
   const safeAspect = Math.max(0.75, Math.min(3.6, Number(aspect) || 16 / 9));
   const tier = Math.max(0, Math.min(3, qualityTier | 0));

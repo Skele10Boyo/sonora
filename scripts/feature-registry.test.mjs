@@ -337,6 +337,7 @@ test('Active catalog invariants, DELETED_PRESET_REDIRECTS integrity, TEKTRONIX R
   assert.ok(defaultSlotsMatch && Number(defaultSlotsMatch[1]) >= 48, 'DeckPlateCache default maxEntries must be >= 48');
   assert.ok(singletonSlotsMatch && Number(singletonSlotsMatch[1]) >= 48, 'Singleton deckPlateCache maxEntries must be >= 48');
   const engineSrc = fs.readFileSync(path.join(rendererDir, 'cinema-engine.js'), 'utf8');
-  assert.match(engineSrc, /goalYaw\s*=\s*this\.targetYaw/, 'Passive hover yaw parallax must remain locked off');
-  assert.match(engineSrc, /goalPitch\s*=\s*this\.targetPitch/, 'Passive hover pitch parallax must remain locked off');
+  assert.match(engineSrc, /uOpts\.yaw\s*=\s*0;/, 'Passive hover yaw parallax must remain locked off');
+  assert.match(engineSrc, /uOpts\.pitch\s*=\s*0;/, 'Passive hover pitch parallax must remain locked off');
+  assert.match(engineSrc, /this\.cameraRig\.apply\s*\(/, 'Interactive camera must route through zero-drift StudioCameraRig.apply()');
 });

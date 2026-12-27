@@ -281,53 +281,6 @@ const MEDIUM_PRIORITY_CATEGORIES = new Set([
  */
 export function classifyPhysicalScaleTier(preset) {
   if (!preset) return 3;
-  if (
-    preset.featuredInHardware
-    || preset.id === 'cin3d-kinetic-curl-accelerator'
-    || preset.id === 'cin3d-cymatic-ferrofluid-plate'
-    || preset.id === 'cin3d-deepweb-laser-matrix'
-    || preset.id === 'cin3d-ikeda-acoustic-pyro'
-    || preset.id === 'cin3d-vector-highway'
-    || preset.id === 'cin3d-wellenwanne-caustics'
-    || preset.id === 'cin3d-xy-vector-oscilloscope'
-    || preset.id === 'cin3d-synchromy-light-organ'
-    || preset.id === 'cin3d-chromesthesia-glass-harp'
-    || preset.id === 'cin3d-lozano-voice-array'
-    || preset.id === 'cin3d-ikeda-test-pattern'
-    || preset.id === 'cin3d-henke-equation-manifold'
-    || preset.id === 'cin3d-vogel-sonic-sculpture'
-    || preset.id === 'cin3d-cqt-harmonic-orrery'
-    || preset.id === 'cin3d-anisotropic-caustic-prism'
-  ) {
-    return 3;
-  }
-  if (
-    preset.id === 'cin3d-abyssal-ink-gold'
-    || preset.id === 'cin3d-metro-monorail'
-    || preset.id === 'cin3d-subglacial-cavern'
-    || preset.id === 'cin3d-hydrothermal-vents'
-    || preset.id === 'cin3d-kyoto-bamboo-rain'
-    || preset.id === 'cin3d-ferrofluid-crown'
-    || preset.id === 'cin3d-neon-gallery'
-    || preset.id === 'cin3d-schlieren-mach'
-    || preset.id === 'cin3d-starling-murmuration'
-    || preset.id === 'cin3d-wyland-abyssal-caustics'
-    || preset.id === 'cin3d-biophony-spectral-tapestry'
-    || preset.id === 'cin3d-skunkworks-mach-plume'
-  ) {
-    return 2;
-  }
-  if (preset.engine === 'cinema3d') return 1;
-  const cat = preset.category || '';
-  if (TIER1_CATEGORIES.has(cat)) return 1;
-  if (TIER2_CATEGORIES.has(cat)) return 2;
-  const hay = `${preset.id || ''} ${preset.name || ''} ${preset.tag || ''}`.toLowerCase();
-  if (/(volcan|caldera|magma|supernova|pulsar|blackhole|singularity|accretion|dyson|ringworld|nebula|planet|earth|glacier|tectonic|mountain|canyon|cathedral|monolith|eclipse|asteroid)/.test(hay)) {
-    return 1;
-  }
-  if (/(aurora|fluid|ocean|reef|wave|rain|forest|mist|cloud|storm|tornado|smoke|silk|water|whale|jelly|koi|mycelium|abyss|trench|biolum)/.test(hay)) {
-    return 2;
-  }
   return 3;
 }
 
@@ -390,13 +343,13 @@ export function computePresetQualityScore(preset, tier) {
     if (preset.id === 'cin3d-iceland-aurora') return 9.8;
     if (preset.id === 'cin3d-dolomites-alpenglow') return 9.8;
     if (preset.id === 'cin3d-theia-impact') return 9.7;
-    if (preset.id === 'cin3d-supernova-pulsar') return 9.7;
+    if (preset.id === 'cin3d-supernova-pulsar') return 9.85;
     if (preset.id === 'cin3d-solar-eclipse') return 9.7;
     if (preset.id === 'cin3d-sahara-dunes') return 9.7;
     if (preset.id === 'cin3d-abyssal-ink-gold') return 9.8;
     if (preset.id === 'cin3d-pelagic-swell') return 9.8;
     if (preset.id === 'cin3d-supercell-mesocyclone') return 9.8;
-    if (preset.id === 'cin3d-sony-turntable') return 9.8;
+    if (preset.id === 'cin3d-sony-turntable') return 9.95;
     if (preset.id === 'cin3d-metro-monorail') return 9.8;
     if (preset.id === 'cin3d-orbital-observatory') return 9.8;
     if (preset.id === 'cin3d-subglacial-cavern') return 9.8;
@@ -406,7 +359,7 @@ export function computePresetQualityScore(preset, tier) {
     if (preset.id === 'cin3d-cosmic-web') return 9.8;
     if (preset.id === 'cin3d-ligo-chirp') return 9.8;
     if (preset.id === 'cin3d-gargantua-accretion') return 9.8;
-    if (preset.id === 'cin3d-ferrofluid-crown') return 9.8;
+    if (preset.id === 'cin3d-ferrofluid-crown') return 9.95;
     if (preset.id === 'cin3d-anamorphic-rig') return 9.8;
     if (preset.id === 'cin3d-bose-einstein') return 9.8;
     if (preset.id === 'cin3d-cathedral-rose') return 9.8;
@@ -420,16 +373,16 @@ export function computePresetQualityScore(preset, tier) {
   }
   if (tier === TIER_WEBGL2) {
     const cat = preset.category || '';
-    if (cat === 'Optical Matrix & Diffuser Light') return 9.2;
-    if (cat === 'Topographical Atlas') return 9.1;
-    if (cat === 'Holographic & Kinetic Light') return 8.9;
-    if (cat === '4K Fluid Horizons') return 8.8;
-    if (TOP_WEBGL_CATEGORIES.has(cat)) return 8.9;
-    if (cat === 'PlayStation Visualizers' || cat === 'PlayStation Backgrounds') return 8.7;
-    if (cat === 'Fractal Geometry') return 8.7;
-    if (UPGRADE_REPLACES_MAP[preset.id]) return 9.0;
-    if (preset.id === '3d-orbital-earth' || preset.id === '3d-liquid-orb' || preset.id === '3d-monoliths') return 8.9;
-    return 8.5;
+    if (cat === 'Optical Matrix & Diffuser Light') return 9.55;
+    if (cat === 'Topographical Atlas') return 9.5;
+    if (cat === 'Holographic & Kinetic Light') return 9.45;
+    if (cat === '4K Fluid Horizons') return 9.4;
+    if (TOP_WEBGL_CATEGORIES.has(cat)) return 9.45;
+    if (cat === 'PlayStation Visualizers' || cat === 'PlayStation Backgrounds') return 9.4;
+    if (cat === 'Fractal Geometry') return 9.4;
+    if (UPGRADE_REPLACES_MAP[preset.id]) return 9.45;
+    if (preset.id === '3d-orbital-earth' || preset.id === '3d-liquid-orb' || preset.id === '3d-monoliths') return 9.45;
+    return 9.4;
   }
   if (tier === TIER_HARDWARE) {
     if (preset.id === 'hw-sony-909es-stack' || preset.id === 'hw-sony-str-d1011s' || preset.id === 'hw-sony-mhc-99es') return 9.35;

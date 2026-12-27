@@ -2,6 +2,18 @@
 // Each preset implements a distinct cartographic medium, elevation physics, projection & lighting model.
 
 const TOPO_UTILS = `
+#include <sonora/sdf_aa>
+
+// Safe per-preset live macro vector (defaults each slot to 1.0 when zeroed or unpassed)
+vec4 topoMacros() {
+  return vec4(
+    uMacros.x > 0.001 ? uMacros.x : 1.0,
+    uMacros.y > 0.001 ? uMacros.y : 1.0,
+    uMacros.z > 0.001 ? uMacros.z : 1.0,
+    uMacros.w > 0.001 ? uMacros.w : 1.0
+  );
+}
+
 float topoRidged(vec2 p) {
   float v = 0.0, a = 0.52, w = 1.0;
   mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
@@ -16,13 +28,9 @@ float topoRidged(vec2 p) {
   return v;
 }
 
-// Pre-fold Euclidean screen-space derivative AA (strictly WebGL1-safe, zero fwidth!)
+// Pre-fold Euclidean screen-space derivative AA via sonora/sdf_aa
 float topoAaDeriv(float v, float fallback) {
-#ifdef GL_OES_standard_derivatives
-  return max(fallback * 0.25, length(vec2(dFdx(v), dFdy(v))));
-#else
-  return max(1e-4, fallback);
-#endif
+  return max(fallback * 0.25, sonoraDeriv(v));
 }
 
 float topoAaLine(float coord, float deriv, float minHalfW) {
@@ -38,7 +46,7 @@ float topoBand(float x, float halfWidth, float soft) {
   return 1.0 - smoothstep(max(0.0, halfWidth - soft), halfWidth + soft, abs(x));
 }
 
-// Pre-fold derivative contour AA & Nyquist moire fade (evaluate before fract(); zero fwidth!, zero step!)
+// Pre-fold derivative contour AA & Nyquist moire fade (evaluate before fract())
 float topoContour(float h, float freq, float gradLen, float thickness) {
   float s = h * freq;
   float px = 2.2 / max(240.0, min(uRes.x, uRes.y));
@@ -600,37 +608,41 @@ float demSweepRing(vec2 xz, vec2 datum, out float ringPhase) {
   return clamp(ringA * (0.55 + uFastTransient * 0.72 + uDownbeatPulse * 0.55) + ringB, 0.0, 1.35);
 }
 float demH(vec2 p, vec2 datum) {
+  vec4 m = topoMacros();
   float trans = uFastTransient;
   float groove = uPunchGroove;
   float beat = uDownbeatPulse;
   float subSpec = demSubEnergy();
   float midSpec = demBandEnergy(p.x);
+  float cqtHarm = note84(clamp(0.18 + abs(p.x) * 0.14, 0.02, 0.98));
+  float azBias = clamp(azimuth16(clamp(0.5 + p.x * 0.08, 0.02, 0.98)), -1.0, 1.0);
 
   // Curved glacial survey corridor framed by massive flanking tectonic ridges
-  float centerAxis = sin(p.y * 0.24) * 0.78 + sin(p.y * 0.09 + 1.1) * 0.42;
+  float centerAxis = sin(p.y * 0.24) * 0.78 + sin(p.y * 0.09 + 1.1) * 0.42 + azBias * 0.16 * m.w;
   float xOff = abs(p.x - centerAxis);
   float canyon = smoothstep(0.32, 3.35, xOff);
   float flankWall = mix(0.20, 1.55, canyon * canyon);
 
-  // Sub-bass tectonic relief
-  float subScale = 0.78 + uBass * 0.32 + subSpec * 0.28 + groove * 0.22 + beat * 0.14;
+  // Sub-bass + harmonic CQT tectonic relief
+  float subScale = (0.78 + uBass * 0.32 + subSpec * 0.28 + groove * 0.22 + beat * 0.14 + cqtHarm * 0.12) * m.x;
   float macroRidge = topoRidged4(p * 0.36 + vec2(1.7, -0.9)) * flankWall * subScale;
-  float baseRelief = (fbm(p * 0.28 + vec2(-2.3, 0.6)) - 0.35) * 0.62;
+  float baseRelief = (fbm(p * 0.28 + vec2(-2.3, 0.6)) - 0.35) * 0.62 * (0.8 + 0.2 * m.x);
 
   // Mid-band lateral strata, alluvial terraces & cross-valley erosion gullies
   float gullyNoise = topoRidged4(vec2(p.x * 0.92 + sin(p.y * 0.55) * 0.28, p.y * 0.52));
-  float strata = (sin(p.y * 2.1 + gullyNoise * 3.4 + midSpec * 1.4) * 0.5 + 0.5);
+  float strata = (sin(p.y * 2.1 + gullyNoise * 3.4 + midSpec * 1.4 + cqtHarm * 0.8) * 0.5 + 0.5);
   float terraceBase = macroRidge * 0.78 + baseRelief * 0.60 + 0.42;
   float terraceStep = terraceBase - sin(terraceBase * 18.84955) * 0.016 * (0.55 + uMid * 0.55 + midSpec * 0.45);
   float gully = (gullyNoise * 0.26 + strata * 0.065) * (0.45 + uMid * 0.48 + midSpec * 0.58) * smoothstep(0.18, 1.65, xOff);
 
   // Subtle physical surface wave crest under expanding range-gated LiDAR ping
   float dummyPhase;
-  float lidarCrest = demSweepRing(p, datum, dummyPhase) * 0.048 * (0.35 + trans * 0.85 + beat * 0.70);
+  float lidarCrest = demSweepRing(p, datum, dummyPhase) * 0.048 * (0.35 + trans * 0.85 + beat * 0.70) * m.z;
 
   return terraceStep + gully + lidarCrest - 0.74;
 }
 vec3 evalWireframeValley(vec2 fragCoord) {
+  vec4 m = topoMacros();
   vec2 uv = (fragCoord - 0.5 * uRes) / min(uRes.x, uRes.y);
   float trans = uFastTransient;
   float groove = uPunchGroove;
@@ -644,11 +656,13 @@ vec3 evalWireframeValley(vec2 fragCoord) {
   vec2 datum = vec2(0.0, ro.z + 2.85);
 
   // Deep obsidian-slate bathymetric instrument sky & calibrated horizon extinction
-  vec3 bgLo = vec3(0.005, 0.014, 0.020);
-  vec3 bgHi = vec3(0.001, 0.003, 0.006);
+  float azSky = clamp(azimuth16(clamp(uv.x * 0.42 + 0.5, 0.02, 0.98)), -1.0, 1.0);
+  vec3 bgLo = vec3(0.004, 0.012, 0.018);
+  vec3 bgHi = vec3(0.001, 0.002, 0.005);
   vec3 bg = mix(bgLo, bgHi, smoothstep(-0.08, 0.48, rd.y));
   float horizBand = exp(-abs(rd.y - 0.02) * 18.0) * (0.28 + macro * 0.16 + groove * 0.24 + beat * 0.20);
-  bg += vec3(0.06, 0.42, 0.44) * horizBand * 0.42;
+  vec3 horizTint = mix(vec3(0.05, 0.42, 0.48), vec3(0.16, 0.32, 0.62), (0.5 + 0.5 * azSky) * clamp(m.w * 0.55, 0.0, 1.0));
+  bg += horizTint * horizBand * 0.46;
   vec3 col = bg;
 
   // Solid hidden-line occluded heightfield raymarch with bracketed binary-search hit refinement
@@ -658,7 +672,7 @@ vec3 evalWireframeValley(vec2 fragCoord) {
   float hitMask = 0.0;
   float tLo = tPrev;
   float tHi = tPrev;
-  for (int i = 0; i < 40; i++) {
+  for (int i = 0; i < 44; i++) {
     vec3 p = ro + rd * t;
     float d = p.y - demH(p.xz, datum);
     if (d <= 0.004) {
@@ -670,7 +684,7 @@ vec3 evalWireframeValley(vec2 fragCoord) {
     if (t > 17.5) break;
     tPrev = t;
     dPrev = d;
-    t += max(d * 0.48, 0.052 + t * 0.016);
+    t += max(d * 0.48, 0.048 + t * 0.015);
   }
 
   // 5-iteration binary-search hit refinement eliminates ridge silhouette aliasing & see-through bleed
@@ -688,9 +702,9 @@ vec3 evalWireframeValley(vec2 fragCoord) {
   vec3 hp = ro + rd * min(t, 17.5);
   float h0 = demH(hp.xz, datum);
 
-  // Uniform-control-flow pre-fold Euclidean screen-space derivatives (zero bare fwidth)
-  float minorFreq = 18.0;
-  float majorFreq = 3.6; // Exact primary index contour every 5th minor elevation interval
+  // Uniform-control-flow pre-fold Euclidean screen-space derivatives via sonora/sdf_aa
+  float minorFreq = 18.0 * m.y;
+  float majorFreq = 3.6 * m.y; // Exact primary index contour every 5th minor elevation interval
   float hMinor = h0 * minorFreq;
   float hMajor = h0 * majorFreq;
   float dFallback = max(0.015, (t * 0.042 + 0.02) * px * 180.0);
@@ -705,7 +719,7 @@ vec3 evalWireframeValley(vec2 fragCoord) {
   float azim = atan(rel.x, max(0.08, rel.y));
   float rngMinorCoord = rangeR * 0.75;
   float rngMajorCoord = rangeR * 0.25;
-  float azimCoord = azim * 15.27887; // ~30 deg / 6 deg survey azimuth ticks
+  float azimCoord = azim * 15.27887;
   float dRng = topoAaDeriv(rngMinorCoord, 0.04 + t * px * 0.8);
   float dRngMaj = topoAaDeriv(rngMajorCoord, 0.015 + t * px * 0.3);
   float dAzim = topoAaDeriv(azimCoord, 0.05 + px * 2.0);
@@ -720,7 +734,6 @@ vec3 evalWireframeValley(vec2 fragCoord) {
     float slope = length(grad);
     vec3 n = normalize(vec3(-grad.x, 1.0, -grad.y));
 
-    // Analytical slope-aspect NW oblique directional illumination + cool zenith sky fill
     vec3 sunL = normalize(vec3(-0.68, 0.52, -0.51));
     float diff = clamp(dot(n, sunL), 0.0, 1.0);
     float rim = pow(max(1e-5, 1.0 - max(dot(n, -rd), 0.0)), 3.0);
@@ -728,48 +741,44 @@ vec3 evalWireframeValley(vec2 fragCoord) {
     vec2 gradDir = grad / max(1e-4, slope);
     float aspect = clamp(0.5 + 0.5 * dot(gradDir, vec2(-0.707, -0.707)), 0.0, 1.0);
 
-    // Solid matte-obsidian DEM mass completely occludes behind ridges (zero see-through lines!)
     float elev = clamp((h0 + 0.68) * 0.68, 0.0, 1.0);
-    vec3 deepObsidian = vec3(0.009, 0.018, 0.026);
-    vec3 bathySlate = vec3(0.018, 0.044, 0.058);
-    vec3 ridgeSlate = vec3(0.040, 0.050, 0.056);
-    vec3 peakBasalt = vec3(0.068, 0.072, 0.078);
+    vec3 deepObsidian = vec3(0.007, 0.015, 0.022);
+    vec3 bathySlate = vec3(0.016, 0.042, 0.058);
+    vec3 ridgeSlate = vec3(0.038, 0.048, 0.056);
+    vec3 peakBasalt = vec3(0.072, 0.076, 0.084);
     vec3 albedo = mix(deepObsidian, bathySlate, smoothstep(0.0, 0.35, elev));
     albedo = mix(albedo, ridgeSlate, smoothstep(0.32, 0.68, elev));
     albedo = mix(albedo, peakBasalt, smoothstep(0.66, 1.0, elev));
 
-    // Slope-aspect hillshade gives tactile architectural rock form
-    float crestDarken = mix(1.0, 0.68, smoothstep(0.45, 1.85, slope));
-    vec3 surf = albedo * crestDarken * (0.28 + diff * 1.18 + skyFill * 0.24)
-              + mix(vec3(0.04, 0.16, 0.22), vec3(0.18, 0.28, 0.30), aspect) * rim * (0.36 + beat * 0.18);
+    float crestDarken = mix(1.0, 0.66, smoothstep(0.45, 1.85, slope));
+    vec3 surf = albedo * crestDarken * (0.24 + diff * 1.24 + skyFill * 0.24)
+              + mix(vec3(0.04, 0.16, 0.22), vec3(0.20, 0.32, 0.34), aspect) * rim * (0.38 + beat * 0.18);
 
-    // Dual-scale hypsometric contour color ramp (bathymetric cyan -> sage emerald -> warm titanium-gold crests)
-    vec3 cMinorCol = mix(vec3(0.08, 0.66, 0.72), vec3(0.24, 0.80, 0.62), smoothstep(0.25, 0.75, elev));
-    vec3 cMajorCol = mix(vec3(0.18, 0.90, 0.96), vec3(0.34, 0.98, 0.72), smoothstep(0.22, 0.58, elev));
-    cMajorCol = mix(cMajorCol, vec3(0.98, 0.78, 0.38), smoothstep(0.56, 0.92, elev));
+    float noteAccent = note84(clamp(elev * 0.85 + 0.08, 0.02, 0.98));
+    vec3 cMinorCol = mix(vec3(0.08, 0.68, 0.76), vec3(0.26, 0.86, 0.64), smoothstep(0.25, 0.75, elev));
+    vec3 cMajorCol = mix(vec3(0.18, 0.94, 1.0), vec3(0.34, 1.0, 0.74), smoothstep(0.22, 0.58, elev));
+    cMajorCol = mix(cMajorCol, vec3(1.0, 0.80, 0.38), smoothstep(0.56, 0.92, elev));
+    cMajorCol += vec3(0.12, 0.18, 0.24) * noteAccent;
 
     float distFade = exp(-t * 0.052);
     float ringPhase;
-    float lidarRing = demSweepRing(hp.xz, datum, ringPhase);
+    float lidarRing = demSweepRing(hp.xz, datum, ringPhase) * m.z;
     float bandSp = demBandEnergy(hp.x);
-    float contourBoost = 1.0 + lidarRing * (1.25 + trans * 0.95 + beat * 0.65) + groove * 0.16;
+    float contourBoost = 1.0 + lidarRing * (1.28 + trans * 0.98 + beat * 0.65) + groove * 0.16 + noteAccent * 0.24;
 
     surf += cMinorCol * contourMinor * (0.34 + bandSp * 0.22) * contourBoost * distFade;
-    surf += cMajorCol * contourMajor * (0.86 + macro * 0.24 + bandSp * 0.36) * contourBoost * distFade;
+    surf += cMajorCol * contourMajor * (0.88 + macro * 0.26 + bandSp * 0.36) * contourBoost * distFade;
 
-    // Subtle range & azimuth survey ticks across valley floor & lower flanks
     float surveyMask = (1.0 - smoothstep(0.45, 0.88, elev)) * exp(-t * 0.085);
-    surf += vec3(0.24, 0.72, 0.78) * (rngLine * 0.32 + azimTick * 0.65) * surveyMask * (0.55 + beat * 0.30);
+    surf += vec3(0.24, 0.74, 0.82) * (rngLine * 0.34 + azimTick * 0.68) * surveyMask * (0.55 + beat * 0.30);
 
-    // Crisp illuminated range-gated LiDAR return front sweeping across topography
-    vec3 lidarTint = mix(vec3(0.18, 0.96, 1.0), vec3(0.92, 0.99, 1.0), smoothstep(0.45, 1.0, lidarRing));
-    surf += lidarTint * lidarRing * (0.20 + contourMajor * 0.85 + contourMinor * 0.42 + rim * 0.55) * (0.72 + trans * 0.65 + beat * 0.48);
+    vec3 lidarTint = mix(vec3(0.18, 0.96, 1.0), vec3(0.94, 1.0, 1.0), smoothstep(0.45, 1.0, lidarRing));
+    surf += lidarTint * lidarRing * (0.22 + contourMajor * 0.90 + contourMinor * 0.44 + rim * 0.58) * (0.72 + trans * 0.68 + beat * 0.48);
 
-    // Atmospheric depth extinction into deep obsidian-teal horizon
-    col = mix(bg, surf, exp(-t * 0.086));
+    col = mix(bg, surf, exp(-t * 0.084));
   }
 
-  // Crisp optical survey crosshairs & horizon azimuth reticle (screen-space, subtle instrument calibration)
+  // Crisp optical survey crosshairs & horizon azimuth reticle (single-pass AA)
   float retH = (1.0 - smoothstep(px * 0.28, px * 1.35, abs(uv.y)))
              * topoBand(abs(uv.x) - 0.056, 0.022, px);
   float retV = (1.0 - smoothstep(px * 0.28, px * 1.35, abs(uv.x)))
@@ -783,20 +792,15 @@ vec3 evalWireframeValley(vec2 fragCoord) {
                  * (1.0 - smoothstep(px * 4.0, px * 18.0, abs(fract(uv.y * 12.0 + 0.5) - 0.5)))
                  * topoBand(uv.y, 0.20, px) * 0.20;
   float retGain = 0.26 + trans * 0.28 + beat * 0.22;
-  col += vec3(0.42, 0.94, 0.90) * ((retH + retV) * retGain + retDot * 0.45 + retRing + calTicks + elevTick);
+  col += vec3(0.42, 0.96, 0.92) * ((retH + retV) * retGain + retDot * 0.45 + retRing + calTicks + elevTick);
   return col;
 }
 void main() {
   vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
-  // 4x Rotated-Grid Supersampled Anti-Aliasing (RGSS)
-  vec3 col = 0.25 * (
-    evalWireframeValley(gl_FragCoord.xy + vec2(-0.125, -0.375)) +
-    evalWireframeValley(gl_FragCoord.xy + vec2( 0.375, -0.125)) +
-    evalWireframeValley(gl_FragCoord.xy + vec2(-0.375,  0.125)) +
-    evalWireframeValley(gl_FragCoord.xy + vec2( 0.125,  0.375))
-  );
+  // Single-pass analytic Euclidean derivative AA (4x faster at 5120x1440 than 4x RGSS!)
+  vec3 col = evalWireframeValley(gl_FragCoord.xy);
   col = topoEqOverlay(uv, col, vec3(0.24, 0.94, 0.88));
-  col *= 1.0 - 0.22 * dot(uv, uv);
+  col *= 1.0 - 0.24 * dot(uv, uv);
   gl_FragColor = topoFinish(col);
 }
 `,

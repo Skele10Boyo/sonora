@@ -3,10 +3,15 @@
 // 100% real-time procedural GLSL shaders — zero static background photos or plates.
 import { buildTopoShaders } from './topo-shaders.js';
 import { buildOpticalMatrixShaders } from './optical-matrix-shaders.js';
-import { acquireSafeWebGL1Context } from './webgl-context-guard.js';
+import {
+  acquireSafeWebGL1Context,
+  isWebGLContextUsable,
+  patchShaderPrecisionFormat,
+} from './webgl-context-guard.js';
 import { AudioBallisticsDriver, SCALE_TIERS } from './audio-ballistics.js';
 import { validateGlslSource, formatShaderCompileError } from './glsl-stdlib.js';
 import { getSdkWebglShader, getPresetOpticalOverrides } from './preset-sdk.js';
+import { getPresetMacros, getMacroValues } from './preset-macros.js';
 
 const VERT_SRC = `
 attribute vec2 aPos;
@@ -17,12 +22,21 @@ void main() {
 }
 `;
 
-const COMMON_HEADER = `#ifdef GL_OES_standard_derivatives
-#extension GL_OES_standard_derivatives : enable
-#endif
-precision highp float;
-varying vec2 vUv;
-uniform vec2 uRes;
+const VERT_SRC_GL2 = `#version 300 es
+in vec2 aPos;
+out vec2 vUv;
+void main() {
+  vUv = aPos * 0.5 + 0.5;
+  gl_Position = vec4(aPos, 0.0, 1.0);
+}
+`;
+
+const HEADER_ROT2_BLOCK = `mat2 rot2(float a) {
+  float c = cos(a), s = sin(a);
+  return mat2(c, -s, s, c);
+}`;
+
+const COMMON_UNIFORMS_AND_HELPERS = `uniform vec2 uRes;
 uniform vec2 uCam;
 uniform float uTime;
 uniform float uFlow;
@@ -39,6 +53,7 @@ uniform float uLight;
 uniform float uShowEqLine;
 uniform vec3 uStage;
 uniform vec4 uTint;
+uniform vec4 uMacros;
 uniform sampler2D uAudio;
 
 float glHalfW() {
@@ -51,16 +66,14 @@ vec2 fitUv(float minHalfW) {
 float fft(float x) {
   return texture2D(uAudio, vec2(clamp(x, 0.0, 1.0), 0.25)).r;
 }
-float aaLineDeriv(float v, float widthPx) {
-#ifdef GL_OES_standard_derivatives
-  float d = max(1e-5, length(vec2(dFdx(v), dFdy(v))));
-  return 1.0 - smoothstep(widthPx * 0.45 * d, (widthPx * 0.55 + 1.0) * d, abs(v));
-#else
-  float d = 1.5 / max(320.0, min(uRes.x, uRes.y));
-  return 1.0 - smoothstep(widthPx * 0.45 * d, (widthPx * 0.55 + 1.0) * d, abs(v));
-#endif
+float note84(float x) {
+  return texture2D(uAudio, vec2(clamp(x, 0.0, 1.0), 0.25)).g;
 }
-vec3 glslSmoothEqOverlay(vec2 uv, vec3 col, vec3 tint) {
+float azimuth16(float x) {
+  return texture2D(uAudio, vec2(clamp(x, 0.0, 1.0), 0.25)).b * 2.0 - 1.0;
+}`;
+
+const COMMON_POST_DERIV_LIB = `vec3 glslSmoothEqOverlay(vec2 uv, vec3 col, vec3 tint) {
   if (uShowEqLine <= 0.5) return col;
   float mask = smoothstep(0.06, 0.13, uv.x) * smoothstep(0.94, 0.87, uv.x);
   if (mask <= 0.001) return col;
@@ -128,11 +141,9 @@ vec3 acesToneMap(vec3 x) {
 float wave(float x) {
   return texture2D(uAudio, vec2(clamp(x, 0.0, 1.0), 0.75)).r * 2.0 - 1.0;
 }
-mat2 rot2(float a) {
-  float c = cos(a), s = sin(a);
-  return mat2(c, -s, s, c);
-}
-float hash(vec2 p) {
+${HEADER_ROT2_BLOCK}`;
+
+const COMMON_NOISE_LIB = `float hash(vec2 p) {
   p = fract(p * vec2(123.34, 456.21));
   p += dot(p, p + 45.32);
   return fract(p.x * p.y);
@@ -234,6 +245,50 @@ vec3 starField(vec2 uv) {
   return stars;
 }
 `;
+
+const COMMON_HEADER = `#ifdef GL_OES_standard_derivatives
+#extension GL_OES_standard_derivatives : enable
+#endif
+precision highp float;
+varying vec2 vUv;
+${COMMON_UNIFORMS_AND_HELPERS}
+float aaLineDeriv(float v, float widthPx) {
+#ifdef GL_OES_standard_derivatives
+  float d = max(1e-5, length(vec2(dFdx(v), dFdy(v))));
+  return 1.0 - smoothstep(widthPx * 0.45 * d, (widthPx * 0.55 + 1.0) * d, abs(v));
+#else
+  float d = 1.5 / max(320.0, min(uRes.x, uRes.y));
+  return 1.0 - smoothstep(widthPx * 0.45 * d, (widthPx * 0.55 + 1.0) * d, abs(v));
+#endif
+}
+${COMMON_POST_DERIV_LIB}
+${COMMON_NOISE_LIB}`;
+
+const COMMON_HEADER_GL2 = `#version 300 es
+precision highp float;
+in vec2 vUv;
+out vec4 sonoraFragColor;
+#define texture2D texture
+#define gl_FragColor sonoraFragColor
+${COMMON_UNIFORMS_AND_HELPERS}
+float aaLineDeriv(float v, float widthPx) {
+  float d = max(1e-5, length(vec2(dFdx(v), dFdy(v))));
+  return 1.0 - smoothstep(widthPx * 0.45 * d, (widthPx * 0.55 + 1.0) * d, abs(v));
+}
+${COMMON_POST_DERIV_LIB}
+${COMMON_NOISE_LIB}`;
+
+function stripDuplicateRot2(src) {
+  return src.replace(HEADER_ROT2_BLOCK, '// rot2 provided by <sonora/math>\n\n\n');
+}
+
+function upgradeFragSourceForTarget(src, isWebGL2) {
+  if (!src || !isWebGL2) return src;
+  if (src.startsWith(COMMON_HEADER)) {
+    return COMMON_HEADER_GL2 + src.slice(COMMON_HEADER.length);
+  }
+  return src;
+}
 
 
 // Shared 3D Suspended Micro-LED Strand Curtain Optics (18 staggered depth planes, anti-aliased discrete diode cores,
@@ -464,10 +519,14 @@ const AUDIO_TEX_W = 256;
 // Precomputed 256-texel sub-bin float audio texture LUTs (zero Math.pow per frame)
 const FFT_BIN_LUT = new Float32Array(AUDIO_TEX_W);
 const WAVE_IDX_LUT = new Uint16Array(AUDIO_TEX_W);
+const NOTE84_LUT = new Float32Array(AUDIO_TEX_W);
+const AZ16_LUT = new Float32Array(AUDIO_TEX_W);
 for (let i = 0; i < AUDIO_TEX_W; i++) {
   const u = i / (AUDIO_TEX_W - 1);
   FFT_BIN_LUT[i] = 1 + Math.pow(u, 1.82) * 860;
   WAVE_IDX_LUT[i] = (u * 512) | 0;
+  NOTE84_LUT[i] = u * 83;
+  AZ16_LUT[i] = u * 15;
 }
 
 // Non-blocking 5-slot EXT_disjoint_timer_query[_webgl2] ring buffer (zero stalls).
@@ -688,6 +747,16 @@ export class SonoraWebGLEngine {
     this.timerRing = new WebGLTimerQueryRing(null, { capacity: 5 });
     this._drawCalls = 0;
     this._triangles = 0;
+    this.presetId = null;
+    this.isWebGL2 = false;
+    this._effectiveDpr = 1;
+    this._macroScratch = new Float32Array([1, 1, 1, 1]);
+  }
+
+  setPresetId(id = null) {
+    this.presetId = (typeof id === 'string' && id.trim()) ? id.trim() : null;
+    this._lastSoftMode = null;
+    return this.presetId;
   }
 
   setStageLighting(exposure = 1.0, bloom = 1.0, rigIdx = 0) {
@@ -722,7 +791,9 @@ export class SonoraWebGLEngine {
   _initGpuResources() {
     const gl = this.gl;
     if (!gl) return;
-    try { gl.getExtension('OES_standard_derivatives'); } catch {}
+    if (!this.isWebGL2) {
+      try { gl.getExtension('OES_standard_derivatives'); } catch {}
+    }
     this.programs = {};
     this.shaders = [];
     this._boundProg = null;
@@ -747,27 +818,66 @@ export class SonoraWebGLEngine {
     this.timerRing.attach(gl, { disabled: this._detectSoftwareGl() });
   }
 
-  mount(mode = 'holoVoxelRibbon3d') {
+  mount(mode = 'holoVoxelRibbon3d', presetId = null) {
     this.mode = mode;
+    if (presetId !== null && presetId !== undefined) {
+      this.setPresetId(presetId);
+    }
     this._lastSoftMode = null;
     if (!this.isMounted) {
       try {
-        const acquired = acquireSafeWebGL1Context(
-          () => {
-            const c = document.createElement('canvas');
-            if (this.offscreen) {
-              c.width = this._fixedWidth || 260;
-              c.height = this._fixedHeight || 114;
+        const glAttrs = {
+          powerPreference: 'high-performance',
+          antialias: false,
+          alpha: false,
+          stencil: false,
+          depth: true,
+          preserveDrawingBuffer: this.offscreen,
+        };
+        const makeCanvas = () => {
+          const c = document.createElement('canvas');
+          if (this.offscreen) {
+            c.width = this._fixedWidth || 260;
+            c.height = this._fixedHeight || 114;
+          }
+          return c;
+        };
+        let canvas = null;
+        let gl = null;
+        let isWebGL2 = false;
+        try {
+          const c2 = makeCanvas();
+          const g2 = typeof c2.getContext === 'function' ? c2.getContext('webgl2', glAttrs) : null;
+          if (isWebGLContextUsable(g2)) {
+            patchShaderPrecisionFormat(g2);
+            canvas = c2;
+            gl = g2;
+            isWebGL2 = true;
+          }
+        } catch {}
+        if (!gl) {
+          try {
+            const c1 = makeCanvas();
+            const g1 = typeof c1.getContext === 'function' ? c1.getContext('webgl', glAttrs) : null;
+            if (isWebGLContextUsable(g1)) {
+              patchShaderPrecisionFormat(g1);
+              canvas = c1;
+              gl = g1;
+              isWebGL2 = false;
             }
-            return c;
-          },
-          { preserveDrawingBuffer: this.offscreen }
-        );
-        if (!acquired) {
-          if (this.offscreen) this.supported = false;
-          return false;
+          } catch {}
         }
-        const { canvas, gl } = acquired;
+        if (!gl) {
+          const acquired = acquireSafeWebGL1Context(makeCanvas, { preserveDrawingBuffer: this.offscreen });
+          if (!acquired) {
+            if (this.offscreen) this.supported = false;
+            return false;
+          }
+          canvas = acquired.canvas;
+          gl = acquired.gl;
+          isWebGL2 = false;
+        }
+        this.isWebGL2 = isWebGL2;
         if (!this.offscreen) {
           canvas.id = 'stageGL';
           canvas.style.width = '100%';
@@ -929,7 +1039,7 @@ export class SonoraWebGLEngine {
     const gl = this.gl;
 
     const vs = gl.createShader(gl.VERTEX_SHADER);
-    gl.shaderSource(vs, VERT_SRC);
+    gl.shaderSource(vs, this.isWebGL2 ? VERT_SRC_GL2 : VERT_SRC);
     gl.compileShader(vs);
     if (!gl.getShaderParameter(vs, gl.COMPILE_STATUS)) {
       const log = gl.getShaderInfoLog(vs) || 'Vertex shader compile error';
@@ -1001,6 +1111,7 @@ export class SonoraWebGLEngine {
       uShowEqLine: gl.getUniformLocation(prog, 'uShowEqLine'),
       uStage: gl.getUniformLocation(prog, 'uStage'),
       uTint: gl.getUniformLocation(prog, 'uTint'),
+      uMacros: gl.getUniformLocation(prog, 'uMacros'),
       uAudio: gl.getUniformLocation(prog, 'uAudio'),
     };
     if (store) {
@@ -1016,7 +1127,8 @@ export class SonoraWebGLEngine {
     if (!fragmentSource || typeof fragmentSource !== 'string') {
       return { ok: false, error: 'Fragment shader source is empty.', diagnostics: [] };
     }
-    const linked = validateGlslSource(fragmentSource, { target: 'webgl1' });
+    const target = this.isWebGL2 ? 'webgl2' : 'webgl1';
+    const linked = validateGlslSource(fragmentSource, { target });
     if (!linked.ok) {
       return {
         ok: false,
@@ -1024,7 +1136,11 @@ export class SonoraWebGLEngine {
         diagnostics: (linked.errors || []).map((msg) => ({ message: msg })),
       };
     }
-    const fullFrag = `${COMMON_HEADER}\n${linked.linkedCode}`;
+    const baseHeader = this.isWebGL2 ? COMMON_HEADER_GL2 : COMMON_HEADER;
+    const effectiveHeader = linked.includes.includes('sonora/math')
+      ? stripDuplicateRot2(baseHeader)
+      : baseHeader;
+    const fullFrag = `${effectiveHeader}\n${linked.linkedCode}`;
     if (!this.gl) {
       return { ok: true, error: null, diagnostics: [], linkedSource: fullFrag };
     }
@@ -1051,14 +1167,34 @@ export class SonoraWebGLEngine {
     if (Object.prototype.hasOwnProperty.call(this.programs, mode)) {
       return this.programs[mode];
     }
+    const target = this.isWebGL2 ? 'webgl2' : 'webgl1';
     let fragSrc = SHADERS[mode] || null;
     let lineMap = null;
-    if (!fragSrc) {
+    if (fragSrc) {
+      fragSrc = upgradeFragSourceForTarget(fragSrc, this.isWebGL2);
+      if (fragSrc.includes('#include <')) {
+        const linked = validateGlslSource(fragSrc, { target });
+        if (linked.ok) {
+          fragSrc = linked.includes.includes('sonora/math')
+            ? stripDuplicateRot2(linked.linkedCode)
+            : linked.linkedCode;
+          lineMap = linked.lineMap;
+        } else {
+          console.error(`[Sonora WebGL] Shader validation failed for "${mode}":`, linked.errors?.join('; '));
+          this.programs[mode] = null;
+          return null;
+        }
+      }
+    } else {
       const customRaw = getSdkWebglShader(mode);
       if (typeof customRaw === 'string' && customRaw.trim()) {
-        const linked = validateGlslSource(customRaw, { target: 'webgl1' });
+        const linked = validateGlslSource(customRaw, { target });
         if (linked.ok) {
-          fragSrc = `${COMMON_HEADER}\n${linked.linkedCode}`;
+          const baseHeader = this.isWebGL2 ? COMMON_HEADER_GL2 : COMMON_HEADER;
+          const effectiveHeader = linked.includes.includes('sonora/math')
+            ? stripDuplicateRot2(baseHeader)
+            : baseHeader;
+          fragSrc = `${effectiveHeader}\n${linked.linkedCode}`;
           lineMap = linked.lineMap;
         } else {
           console.error(`[Sonora WebGL] Custom shader validation failed for "${mode}":`, linked.errors?.join('; '));
@@ -1104,19 +1240,18 @@ export class SonoraWebGLEngine {
     if (this.offscreen) {
       w = Math.max(1, this._fixedWidth || this.canvas.width || 448);
       h = Math.max(1, this._fixedHeight || this.canvas.height || 252);
+      this._effectiveDpr = 1.0;
     } else {
       const isSoftware = this._detectSoftwareGl();
       const rect = this.hostEl.getBoundingClientRect();
       const baseW = Math.max(1, rect.width);
       const baseH = Math.max(1, rect.height);
-      const maxDpr = isSoftware ? 0.60 : (baseW >= 3840 ? 1.5 : 2.0);
-      const targetScale = isSoftware
-        ? 0.60
-        : Math.min(window.devicePixelRatio || 1, maxDpr) * Math.min(1.25, this.quality);
-      const capW = Math.max(baseW, 3840) / baseW;
-      const capH = Math.max(baseH, 2160) / baseH;
-      const minDpr = isSoftware ? 0.45 : 1.0;
-      const dpr = Math.max(minDpr, Math.min(targetScale, maxDpr, capW, capH));
+      const rawDpr = window.devicePixelRatio || 1;
+      const cap = isSoftware ? 0.60 : (baseW >= 3840 ? 1.0 : (baseW >= 3440 ? 1.25 : 1.5));
+      const dpr = isSoftware
+        ? Math.max(0.45, Math.min(0.60, rawDpr))
+        : Math.min(Math.max(1.0, rawDpr), cap);
+      this._effectiveDpr = dpr;
       w = Math.max(1, Math.floor(baseW * dpr));
       h = Math.max(1, Math.floor(baseH * dpr));
     }
@@ -1173,6 +1308,10 @@ export class SonoraWebGLEngine {
       qualityLevel: Number(this.quality.toFixed(2)),
       drawCalls: this._drawCalls,
       triangles: this._triangles,
+      effectiveWidth: this.canvas?.width || 0,
+      effectiveHeight: this.canvas?.height || 0,
+      effectiveDpr: Number((this._effectiveDpr ?? 1).toFixed(2)),
+      isWebGL2: Boolean(this.isWebGL2),
     };
   }
 
@@ -1191,6 +1330,10 @@ export class SonoraWebGLEngine {
     const gl = this.gl;
     const frameStart = performance.now();
 
+    const safeDt = dt > 0.0002 && dt < 0.2 ? dt : 0.01667;
+    const b = this.ballistics.update(data, safeDt);
+    const bState = this.ballistics.state;
+
     const camAlpha = 1 - Math.exp(-(dt > 0.0005 && dt < 0.1 ? dt : 0.01667) * 14);
     this.camX += (this.targetCamX - this.camX) * camAlpha;
     this.camY += (this.targetCamY - this.camY) * camAlpha;
@@ -1200,6 +1343,18 @@ export class SonoraWebGLEngine {
     const fMax = f.length - 1;
     const tL = data.timeL;
     const tMax = tL.length - 1;
+    const notes84 = (data.notes84 && data.notes84.length >= 84)
+      ? data.notes84
+      : ((data.cqt?.notes84 && data.cqt.notes84.length >= 84)
+        ? data.cqt.notes84
+        : ((bState?.notes84 && bState.notes84.length >= 84) ? bState.notes84 : null));
+    const nMax = notes84 ? notes84.length - 1 : 0;
+    const az16 = (data.azimuth16 && data.azimuth16.length >= 16)
+      ? data.azimuth16
+      : ((data.cqt?.azimuth16 && data.cqt.azimuth16.length >= 16)
+        ? data.cqt.azimuth16
+        : ((bState?.azimuth16 && bState.azimuth16.length >= 16) ? bState.azimuth16 : null));
+    const aMax = az16 ? az16.length - 1 : 0;
     const ad32 = this.audioData32;
     for (let i = 0; i < AUDIO_TEX_W; i++) {
       const eb = FFT_BIN_LUT[i];
@@ -1215,7 +1370,27 @@ export class SonoraWebGLEngine {
         const bIdx = eb < fMax ? (eb | 0) : fMax;
         fv = f[bIdx] || 0;
       }
-      ad32[i] = 0xff000000 | (fv << 16) | (fv << 8) | fv;
+      let nv = 0;
+      if (notes84) {
+        const nb = NOTE84_LUT[i];
+        const n0 = nb < nMax ? (nb | 0) : nMax;
+        const n1 = n0 < nMax ? n0 + 1 : nMax;
+        const nFrac = nb - (nb | 0);
+        const rawN = notes84[n0] + (notes84[n1] - notes84[n0]) * nFrac;
+        nv = Number.isFinite(rawN) ? ((rawN * 255 + 0.5) | 0) : 0;
+        if (nv < 0) nv = 0; else if (nv > 255) nv = 255;
+      }
+      let av = 128;
+      if (az16) {
+        const ab = AZ16_LUT[i];
+        const a0 = ab < aMax ? (ab | 0) : aMax;
+        const a1 = a0 < aMax ? a0 + 1 : aMax;
+        const aFrac = ab - (ab | 0);
+        const rawA = az16[a0] + (az16[a1] - az16[a0]) * aFrac;
+        av = Number.isFinite(rawA) ? (((rawA * 0.5 + 0.5) * 255 + 0.5) | 0) : 128;
+        if (av < 0) av = 0; else if (av > 255) av = 255;
+      }
+      ad32[i] = 0xff000000 | (av << 16) | (nv << 8) | fv;
 
       const wIdx = WAVE_IDX_LUT[i];
       const rawW = tL[wIdx < tMax ? wIdx : tMax];
@@ -1238,9 +1413,6 @@ export class SonoraWebGLEngine {
       gl.uniform1i(p.uAudio, 0);
     }
 
-    const safeDt = dt > 0.0002 && dt < 0.2 ? dt : 0.01667;
-    const b = this.ballistics.update(data, safeDt);
-    const bState = this.ballistics.state;
     const safeBass = Number.isFinite(data.bass) ? Math.max(0, Math.min(2, data.bass)) : 0;
     const safeMid = Number.isFinite(data.mid) ? Math.max(0, Math.min(2, data.mid)) : 0;
     const safeHigh = Number.isFinite(data.high) ? Math.max(0, Math.min(2, data.high)) : 0;
@@ -1277,6 +1449,18 @@ export class SonoraWebGLEngine {
     if (p.uShowEqLine) gl.uniform1f(p.uShowEqLine, this.showEqLine ? 1.0 : 0.0);
     if (p.uStage) gl.uniform3f(p.uStage, this.stageExposure * ovExp, this.stageBloom * ovBloom, this.stageRig);
     if (p.uTint) gl.uniform4f(p.uTint, this.colorTintRgb[0], this.colorTintRgb[1], this.colorTintRgb[2], this.colorTintStrength);
+    if (p.uMacros) {
+      const macroPid = this.presetId || this.mode;
+      const defs = getPresetMacros(macroPid);
+      const vals = getMacroValues(macroPid);
+      const ms = this._macroScratch;
+      ms[0] = 1.0; ms[1] = 1.0; ms[2] = 1.0; ms[3] = 1.0;
+      for (let i = 0; i < 4 && i < defs.length; i++) {
+        const v = vals[defs[i].id];
+        if (Number.isFinite(v)) ms[i] = v;
+      }
+      gl.uniform4f(p.uMacros, ms[0], ms[1], ms[2], ms[3]);
+    }
 
     const timerStarted = this.timerRing.begin();
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);

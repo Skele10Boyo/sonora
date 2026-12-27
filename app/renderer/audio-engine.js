@@ -303,6 +303,7 @@ export function freqToNote(freq, out = null) {
     target.freq = 0;
     return target;
   }
+  const prevMidi = target.midi;
   const midiFloat = 69 + 12 * Math.log2(freq / 440);
   const midi = Math.round(midiFloat);
   const cents = Math.round((midiFloat - midi) * 100);
@@ -312,7 +313,9 @@ export function freqToNote(freq, out = null) {
   target.octave = octave;
   target.cents = cents;
   target.midi = midi;
-  target.label = `${name}${octave}`;
+  if (prevMidi !== midi || !target.label || target.label === '—') {
+    target.label = `${name}${octave}`;
+  }
   target.freq = freq;
   return target;
 }
@@ -988,11 +991,53 @@ export class SonoraAudioEngine {
     this._roomEqProfile = null;
     this._roomEqBypass = false;
     this._deviceChangeCleanup = null;
+    this._r128ConsumerActive = false;
+    this._transferCoherenceConsumerActive = false;
     this._transferTapActive = false;
+    this._heavyMeterConsumersState = {
+      r128Active: false,
+      transferCoherenceActive: false,
+    };
+    this._sfNormCacheKey = undefined;
+    this._sfNormCacheVal = 'off';
+    this._transferEvalOpts = {
+      sampleRate: this.ctx.sampleRate || 48000,
+      abDry: false,
+      eqBypass: false,
+      calBypass: false,
+      eqGains: this.eqGains,
+      eqFreqs: this.eqFreqs,
+      eqQs: this.eqQs,
+      graphicEq10: this.graphicEq10,
+      parametricEq4: this.parametricEq4,
+      calProfile: null,
+      dbfb: false,
+      dbfbFreq: 56,
+      dsee: false,
+      soundfield: 'off',
+      soundfieldMix: 0.16,
+      decayScale: 1.0,
+      hfDamping: 0.48,
+    };
+    this._transferResult = {
+      floatDbPre: null,
+      floatDbPost: null,
+      timePre: null,
+      timePost: null,
+      transferSampleRate: this.ctx.sampleRate || 48000,
+      transferLookaheadSamples: 0,
+      masterBypass: false,
+      soundfield: 'off',
+      sfMix: 0,
+      gainDb: null,
+      phaseDeg: null,
+      coherence: null,
+    };
     this._autoEqProfile = null;
     this._autoEqBypass = false;
     this._customIrVersion = 0;
     this.r128Meter = new R128LoudnessMeter(this.ctx.sampleRate || 48000);
+    this._cachedR128Snapshot = this.r128Meter.getSnapshot();
     this.lastPitchCalc = 0;
     this.pitch = { freq: 0, name: '—', octave: '', cents: 0, midi: -1, label: '—' };
     this.peakFreqInfo = { freq: 0, name: '—', octave: '', cents: 0, midi: -1, label: '—', bin: 0, val: 0 };
@@ -1473,7 +1518,7 @@ export class SonoraAudioEngine {
       || this.dseeEnabled
       || this.tapeDrive > 0.01
       || this.delayMix > 0.01
-      || normalizeSoundfieldMode(this.soundfieldMode) !== 'off'
+      || this._getNormalizedSoundfieldMode() !== 'off'
       || this.crossfeedMode !== 'off'
       || (this._autoEqProfile && !this._autoEqBypass)
     ) {
@@ -2030,12 +2075,83 @@ export class SonoraAudioEngine {
     }
   }
 
+  _getNormalizedSoundfieldMode() {
+    const raw = this.soundfieldMode;
+    if (this._sfNormCacheVal && raw === this._sfNormCacheKey) return this._sfNormCacheVal;
+    this._sfNormCacheKey = raw;
+    this._sfNormCacheVal = normalizeSoundfieldMode(raw);
+    return this._sfNormCacheVal;
+  }
+
+  setHeavyMeterConsumers({ r128Active = false, transferCoherenceActive = false } = {}) {
+    const nextR128 = Boolean(r128Active);
+    const nextTransfer = Boolean(transferCoherenceActive);
+    this._r128ConsumerActive = nextR128;
+    this._transferCoherenceConsumerActive = nextTransfer;
+    this._transferTapActive = nextTransfer;
+    const state = this._heavyMeterConsumersState;
+    state.r128Active = nextR128;
+    state.transferCoherenceActive = nextTransfer;
+    return state;
+  }
+
+  getHeavyMeterConsumers() {
+    const state = this._heavyMeterConsumersState;
+    state.r128Active = this._r128ConsumerActive;
+    state.transferCoherenceActive = this._transferCoherenceConsumerActive;
+    return state;
+  }
+
+  getAnalysisData(...args) {
+    return this.sample(...args);
+  }
+
   setTransferTapActive(on) {
-    this._transferTapActive = Boolean(on);
+    const next = Boolean(on);
+    this._transferCoherenceConsumerActive = next;
+    this._transferTapActive = next;
+    this._heavyMeterConsumersState.transferCoherenceActive = next;
     return this._transferTapActive;
   }
 
   _ensureTransferSynth() {
+    if (!this._transferEvalOpts) {
+      this._transferEvalOpts = {
+        sampleRate: this.ctx?.sampleRate || 48000,
+        abDry: false,
+        eqBypass: false,
+        calBypass: false,
+        eqGains: this.eqGains,
+        eqFreqs: this.eqFreqs,
+        eqQs: this.eqQs,
+        graphicEq10: this.graphicEq10,
+        parametricEq4: this.parametricEq4,
+        calProfile: null,
+        dbfb: false,
+        dbfbFreq: 56,
+        dsee: false,
+        soundfield: 'off',
+        soundfieldMix: 0.16,
+        decayScale: 1.0,
+        hfDamping: 0.48,
+      };
+    }
+    if (!this._transferResult) {
+      this._transferResult = {
+        floatDbPre: null,
+        floatDbPost: null,
+        timePre: null,
+        timePost: null,
+        transferSampleRate: this.ctx?.sampleRate || 48000,
+        transferLookaheadSamples: 0,
+        masterBypass: false,
+        soundfield: 'off',
+        sfMix: 0,
+        gainDb: null,
+        phaseDeg: null,
+        coherence: null,
+      };
+    }
     if (this._transferSynth) return this._transferSynth;
     const N = 2048;
     const bins = N >> 1;
@@ -2136,25 +2252,24 @@ export class SonoraAudioEngine {
     }
 
     const abDry = Boolean(ds?.abDry ?? ds?.masterBypass ?? this.masterBypass);
-    const evalOpts = {
-      sampleRate: sr,
-      abDry,
-      eqBypass: ds?.eqBypass !== undefined ? Boolean(ds.eqBypass) : this.eqBypass,
-      calBypass: ds?.calBypass !== undefined ? Boolean(ds.calBypass) : this._autoEqBypass,
-      eqGains: ds?.eqGains || this.eqGains,
-      eqFreqs: ds?.eqFreqs || this.eqFreqs,
-      eqQs: ds?.eqQs || this.eqQs,
-      graphicEq10: ds?.graphicEq10 || this.graphicEq10,
-      parametricEq4: ds?.parametricEq4 || this.parametricEq4,
-      calProfile: ds?.calProfile !== undefined ? ds.calProfile : (ds?.calEqProfile !== undefined ? ds.calEqProfile : this._autoEqProfile),
-      dbfb: ds?.dbfb !== undefined ? Boolean(ds.dbfb) : this.dbfbEnabled,
-      dbfbFreq: Number.isFinite(Number(ds?.dbfbFreq)) ? Number(ds.dbfbFreq) : this.dbfbFreq,
-      dsee: ds?.dsee !== undefined ? Boolean(ds.dsee) : this.dseeEnabled,
-      soundfield: ds?.soundfield !== undefined ? ds.soundfield : normalizeSoundfieldMode(this.soundfieldMode),
-      soundfieldMix: Number.isFinite(Number(ds?.sfMix ?? ds?.soundfieldMix)) ? Number(ds?.sfMix ?? ds?.soundfieldMix) : this.soundfieldMix,
-      decayScale: Number.isFinite(Number(ds?.decayScale)) ? Number(ds.decayScale) : this.decayScale,
-      hfDamping: Number.isFinite(Number(ds?.hfDamping)) ? Number(ds.hfDamping) : this.hfDamping,
-    };
+    const evalOpts = this._transferEvalOpts;
+    evalOpts.sampleRate = sr;
+    evalOpts.abDry = abDry;
+    evalOpts.eqBypass = ds?.eqBypass !== undefined ? Boolean(ds.eqBypass) : this.eqBypass;
+    evalOpts.calBypass = ds?.calBypass !== undefined ? Boolean(ds.calBypass) : this._autoEqBypass;
+    evalOpts.eqGains = ds?.eqGains || this.eqGains;
+    evalOpts.eqFreqs = ds?.eqFreqs || this.eqFreqs;
+    evalOpts.eqQs = ds?.eqQs || this.eqQs;
+    evalOpts.graphicEq10 = ds?.graphicEq10 || this.graphicEq10;
+    evalOpts.parametricEq4 = ds?.parametricEq4 || this.parametricEq4;
+    evalOpts.calProfile = ds?.calProfile !== undefined ? ds.calProfile : (ds?.calEqProfile !== undefined ? ds.calEqProfile : this._autoEqProfile);
+    evalOpts.dbfb = ds?.dbfb !== undefined ? Boolean(ds.dbfb) : this.dbfbEnabled;
+    evalOpts.dbfbFreq = Number.isFinite(Number(ds?.dbfbFreq)) ? Number(ds.dbfbFreq) : this.dbfbFreq;
+    evalOpts.dsee = ds?.dsee !== undefined ? Boolean(ds.dsee) : this.dseeEnabled;
+    evalOpts.soundfield = ds?.soundfield !== undefined ? ds.soundfield : this._getNormalizedSoundfieldMode();
+    evalOpts.soundfieldMix = Number.isFinite(Number(ds?.sfMix ?? ds?.soundfieldMix)) ? Number(ds?.sfMix ?? ds?.soundfieldMix) : this.soundfieldMix;
+    evalOpts.decayScale = Number.isFinite(Number(ds?.decayScale)) ? Number(ds.decayScale) : this.decayScale;
+    evalOpts.hfDamping = Number.isFinite(Number(ds?.hfDamping)) ? Number(ds.hfDamping) : this.hfDamping;
 
     if (this.inlineDsp?.evaluateAnalyticalTransferSpectrum) {
       this.inlineDsp.evaluateAnalyticalTransferSpectrum(freqs, gainDb, phaseDeg, coherence, evalOpts);
@@ -2221,20 +2336,20 @@ export class SonoraAudioEngine {
     this._ifftRealInto(reX, imX, timePre, s, ifftScale);
     this._ifftRealInto(reY, imY, timePost, s, ifftScale);
 
-    return {
-      floatDbPre,
-      floatDbPost,
-      timePre,
-      timePost,
-      transferSampleRate: sr,
-      transferLookaheadSamples: 0,
-      masterBypass: abDry,
-      soundfield: abDry ? 'off' : evalOpts.soundfield,
-      sfMix: abDry ? 0 : evalOpts.soundfieldMix,
-      gainDb,
-      phaseDeg,
-      coherence,
-    };
+    const res = this._transferResult;
+    res.floatDbPre = floatDbPre;
+    res.floatDbPost = floatDbPost;
+    res.timePre = timePre;
+    res.timePost = timePost;
+    res.transferSampleRate = sr;
+    res.transferLookaheadSamples = 0;
+    res.masterBypass = abDry;
+    res.soundfield = abDry ? 'off' : evalOpts.soundfield;
+    res.sfMix = abDry ? 0 : evalOpts.soundfieldMix;
+    res.gainDb = gainDb;
+    res.phaseDeg = phaseDeg;
+    res.coherence = coherence;
+    return res;
   }
 
   loadCustomIrArrayBuffer(arrayBuffer, name = 'Custom IR') {
@@ -4301,6 +4416,7 @@ export class SonoraAudioEngine {
     this.lufsHistHead = 0;
     this.lufsHistLen = 0;
     this.r128Meter?.reset();
+    if (this.r128Meter) this._cachedR128Snapshot = this.r128Meter.getSnapshot();
     if (this.workletNode) {
       try { this.workletNode.port.postMessage({ resetLoudness: true }); } catch {}
     }
@@ -4323,6 +4439,7 @@ export class SonoraAudioEngine {
     this._idleWatchdog(nowMs);
     const out = this._telemetry;
     const dt = dtSec > 0.0005 && dtSec < 0.1 ? dtSec : 0.01667;
+    const transferActive = this._transferCoherenceConsumerActive || this._transferTapActive;
 
     // Enforce seamless A-B repeat loop when playing library audio
     if (this.kind === 'file' && this.abPointA !== null && this.abPointB !== null) {
@@ -4397,7 +4514,7 @@ export class SonoraAudioEngine {
       out.keyConfidence = 0;
       out.keyHueDeg = this.keyHueDeg;
       out.chroma12 = this._chroma12;
-      out.r128 = this.r128Meter.getSnapshot();
+      out.r128 = this._r128ConsumerActive ? this.r128Meter.getSnapshot() : this._cachedR128Snapshot;
       out.msActive = false;
       out.preActive = false;
       out.frozenActive = this.frozenActive;
@@ -4411,7 +4528,7 @@ export class SonoraAudioEngine {
       out.eqBypass = this.eqBypass;
       out.masterBypass = Boolean(this.masterBypass);
       out.crossfeedMode = this.masterBypass ? 'off' : this.crossfeedMode;
-      out.soundfield = this.masterBypass ? 'off' : normalizeSoundfieldMode(this.soundfieldMode);
+      out.soundfield = this.masterBypass ? 'off' : this._getNormalizedSoundfieldMode();
       out.visualOnlyMonitorMuted = this.visualOnlyMonitorMuted;
       out.calibrationMuted = this.calibrationMuted;
       out.sfMix = this.soundfieldMix;
@@ -4555,7 +4672,7 @@ export class SonoraAudioEngine {
           sPeaks[i] = sm;
         }
       }
-      if (needPreSpec || this._transferTapActive) {
+      if (needPreSpec || transferActive) {
         const preSm = this.specPreSmooth;
         for (let i = 0; i < preSm.length; i++) {
           const v = preSm[i] * silDecay;
@@ -4630,7 +4747,7 @@ export class SonoraAudioEngine {
       }
 
       // Optional Pre-EQ Ghost Spectrum / Live Dual-Channel Transfer-Coherence Tap
-      if (needPreSpec || this._transferTapActive) {
+      if (needPreSpec || transferActive) {
         this.analyserPre.getFloatFrequencyData(this.floatDbPre);
         this.analyserPost.getFloatFrequencyData(this.floatDbPost);
         if (typeof this.analyserPre.getFloatTimeDomainData === 'function') {
@@ -4639,7 +4756,7 @@ export class SonoraAudioEngine {
         if (typeof this.analyserPost.getFloatTimeDomainData === 'function') {
           this.analyserPost.getFloatTimeDomainData(this.timePost);
         }
-        if ((needPreSpec && this.hasActiveDsp()) || this._transferTapActive) {
+        if ((needPreSpec && this.hasActiveDsp()) || transferActive) {
           const preDb = this.floatDbPre;
           const preSm = this.specPreSmooth;
           const preTilt = this._tiltPreLut;
@@ -4689,7 +4806,7 @@ export class SonoraAudioEngine {
       }
     }
 
-    const dspActive = (needPreSpec && this.hasActiveDsp()) || this._transferTapActive;
+    const dspActive = (needPreSpec && this.hasActiveDsp()) || transferActive;
     const f = this.freqMain;
     let bass = 0, mid = 0, high = 0, maxBin = 2, maxVal = 0;
     if (gateOpen) {
@@ -4734,11 +4851,17 @@ export class SonoraAudioEngine {
     this.peakHoldR = Math.max(dbPeakR, this.peakHoldR - pkRate * dt);
     if (dbPeak > this.truePeak) this.truePeak = dbPeak;
 
-    // Feed zero-allocation JS BS.1770-4 R128 meter for correlation/crest/radarRing and non-worklet loudness fallback
-    let r128Snap = this.r128Meter.getSnapshot();
-    if (gateOpen && (!useWorklet || needWave)) {
-      const step = Math.min(n, Math.max(128, Math.round(dt * (this.ctx.sampleRate || 48000))));
-      r128Snap = this.r128Meter.process(this.timeL, this.timeR, n - step, n);
+    // Only run main-thread BS.1770-4 / 4-phase Kaiser-sinc oversampling + 120-sector radar when an R128 consumer is active
+    let r128Snap = this._cachedR128Snapshot;
+    if (this._r128ConsumerActive) {
+      if (gateOpen && (!useWorklet || needWave)) {
+        const step = Math.min(n, Math.max(128, Math.round(dt * (this.ctx.sampleRate || 48000))));
+        r128Snap = this.r128Meter.process(this.timeL, this.timeR, n - step, n);
+        this._cachedR128Snapshot = r128Snap;
+      } else {
+        r128Snap = this.r128Meter.getSnapshot();
+        this._cachedR128Snapshot = r128Snap;
+      }
     }
 
     const approxLufs = Math.max(-72, dbRms - 0.691);
@@ -4961,7 +5084,7 @@ export class SonoraAudioEngine {
     out.transferLookaheadSamples = this.masteringWorkletActive
       ? Math.round((this.ctx.sampleRate || 48000) * 0.0015)
       : 0;
-    out.soundfield = this.masterBypass ? 'off' : normalizeSoundfieldMode(this.soundfieldMode);
+    out.soundfield = this.masterBypass ? 'off' : this._getNormalizedSoundfieldMode();
     out.visualOnlyMonitorMuted = this.visualOnlyMonitorMuted;
     out.calibrationMuted = this.calibrationMuted;
     out.crossfeedMode = this.masterBypass ? 'off' : this.crossfeedMode;

@@ -187,6 +187,7 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId, opts = {}) 
   ambCanvas.setAttribute('aria-hidden', 'true');
   stageWrap.insertBefore(ambCanvas, stageWrap.firstChild);
   const ambCtx = ambCanvas.getContext('2d');
+  ambientBackdrop.attachCanvas?.(ambCanvas);
   const stage3DEl = document.getElementById('stageGLWrap');
   const stageCinemaEl = document.getElementById('stageCinemaWrap');
   let ambW = 1, ambH = 1, ambLast = performance.now(), ambRaf = 0;
@@ -206,17 +207,31 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId, opts = {}) 
   }
 
   function areOrbsActiveNow() {
-    if (!ambientBackdrop.enabled) return false;
+    if (!ambientBackdrop.enabled || ambientBackdrop.suspended) return false;
     if (isCinemaVisible() && !cinemaOrbsOptIn) return false;
     return true;
   }
 
+  function stopAmbRaf() {
+    if (ambRaf) {
+      cancelAnimationFrame(ambRaf);
+      ambRaf = 0;
+    }
+  }
+
   function paintStaticStudioRoom() {
+    if (ambientBackdrop.suspended) {
+      ambCanvas.style.visibility = 'hidden';
+      ambCanvas.style.zIndex = '';
+      return;
+    }
     const gpuVisible = isGpuVisible();
     if (!gpuVisible) {
+      ambCanvas.style.visibility = 'visible';
       ambCanvas.style.zIndex = '';
       ambientBackdrop.render(ambCtx, ambW, ambH, 0.14, 0.016);
     } else {
+      ambCanvas.style.visibility = 'hidden';
       ambCanvas.style.zIndex = '';
       ambCtx.clearRect(0, 0, ambW, ambH);
     }
@@ -230,6 +245,10 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId, opts = {}) 
     ambCanvas.width = Math.floor(ambW * dpr);
     ambCanvas.height = Math.floor(ambH * dpr);
     ambCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (ambientBackdrop.suspended) {
+      ambCanvas.style.visibility = 'hidden';
+      return;
+    }
     if (!areOrbsActiveNow()) paintStaticStudioRoom();
   }
   resizeAmb();
@@ -240,6 +259,10 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId, opts = {}) 
 
   function tickAmb(now) {
     ambRaf = 0;
+    if (ambientBackdrop.suspended) {
+      ambCanvas.style.visibility = 'hidden';
+      return;
+    }
     const gpuVisible = isGpuVisible();
     const orbsOn = areOrbsActiveNow();
     const needsLoop = orbsOn || (!gpuVisible && (ambientBackdrop.lightingRig === 'cinema' || ambientBackdrop.lightingRig === 'neon'));
@@ -253,13 +276,16 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId, opts = {}) 
       const e = Math.max(0.12, dynamicsTuner.liveEnergy);
       const scaledDt = dt * dynamicsTuner.params.motionSpeed;
       if (!gpuVisible) {
+        ambCanvas.style.visibility = 'visible';
         ambCanvas.style.zIndex = '';
         ambientBackdrop.render(ambCtx, ambW, ambH, e, scaledDt);
       } else if (orbsOn) {
+        ambCanvas.style.visibility = 'visible';
         ambCanvas.style.zIndex = '4';
         ambCtx.clearRect(0, 0, ambW, ambH);
         ambientBackdrop.renderOverlay(ambCtx, ambW, ambH, e, scaledDt, { drawRig: false, drawOrbs: true });
       } else {
+        ambCanvas.style.visibility = 'hidden';
         ambCanvas.style.zIndex = '';
         ambCtx.clearRect(0, 0, ambW, ambH);
       }
@@ -268,22 +294,34 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId, opts = {}) 
   }
 
   function ensureAmbLoop() {
+    if (ambientBackdrop.suspended) {
+      stopAmbRaf();
+      ambCanvas.style.visibility = 'hidden';
+      return;
+    }
     const gpuVisible = isGpuVisible();
     const orbsOn = areOrbsActiveNow();
     const needsLoop = orbsOn || (!gpuVisible && (ambientBackdrop.lightingRig === 'cinema' || ambientBackdrop.lightingRig === 'neon'));
     if (needsLoop) {
+      ambCanvas.style.visibility = 'visible';
       if (!ambRaf) {
         ambLast = performance.now();
         ambRaf = requestAnimationFrame(tickAmb);
       }
     } else {
-      if (ambRaf) {
-        cancelAnimationFrame(ambRaf);
-        ambRaf = 0;
-      }
+      stopAmbRaf();
       paintStaticStudioRoom();
     }
   }
+
+  ambientBackdrop.onSuspendChange?.((suspended) => {
+    if (suspended) {
+      stopAmbRaf();
+      ambCanvas.style.visibility = 'hidden';
+    } else {
+      ensureAmbLoop();
+    }
+  });
 
   function setAmbientOrbs(on) {
     const next = Boolean(on);
@@ -292,6 +330,9 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId, opts = {}) 
       cinemaOrbsOptIn = next;
     } else if (!next) {
       cinemaOrbsOptIn = false;
+    }
+    if (next && ambientBackdrop.suspended) {
+      ambientBackdrop.setSuspended?.(false);
     }
     const active = areOrbsActiveNow();
     document.getElementById('btnSovDrawerOrbs')?.classList.toggle('active', active);

@@ -103,6 +103,60 @@ export const PRESET_MACRO_REGISTRY = Object.freeze({
     { id: 'bafflecausticgrazing', label: 'Baffle Caustic Grazing', min: 0.2, max: 2.4, default: 1, step: 0.05, unit: 'x' },
     { id: 'spectralhaze', label: 'Spectral Haze', min: 0, max: 2, default: 1, step: 0.05, unit: 'x' },
   ]),
+  'holo-voxel-ribbon': freezeMacroList([
+    { id: 'voxelDensity', label: 'Voxel Density', min: 0.4, max: 1.8, default: 1.0, step: 0.05, unit: 'x' },
+    { id: 'ribbonFlow', label: 'Ribbon Flow Speed', min: 0.25, max: 2.2, default: 1.0, step: 0.05, unit: 'x' },
+    { id: 'spectralShift', label: 'Note Hue Depth', min: 0.0, max: 2.0, default: 1.0, step: 0.05, unit: 'x' },
+    { id: 'bokehBloom', label: 'Specular Glow', min: 0.3, max: 1.8, default: 1.0, step: 0.05, unit: 'x' },
+  ]),
+  'topo-wireframe-valley': freezeMacroList([
+    { id: 'ridgeRelief', label: 'Ridge Relief', min: 0.4, max: 2.0, default: 1.0, step: 0.05, unit: 'x' },
+    { id: 'contourDensity', label: 'Contour Density', min: 0.5, max: 2.0, default: 1.0, step: 0.05, unit: 'x' },
+    { id: 'lidarSweepGain', label: 'LiDAR Sweep Gain', min: 0.2, max: 2.0, default: 1.0, step: 0.05, unit: 'x' },
+    { id: 'stereoHorizon', label: 'Stereo Azimuth Warp', min: 0.0, max: 2.0, default: 1.0, step: 0.05, unit: 'x' },
+  ]),
+  'opt-monos-violet-surge': freezeMacroList([
+    { id: 'cellDensity', label: 'Matrix Cell Density', min: 0.5, max: 1.8, default: 1.0, step: 0.05, unit: 'x' },
+    { id: 'orbExcursion', label: 'Harmonic Orb Drive', min: 0.3, max: 2.0, default: 1.0, step: 0.05, unit: 'x' },
+    { id: 'dispersionSplit', label: 'Optical Dispersion', min: 0.2, max: 2.2, default: 1.0, step: 0.05, unit: 'x' },
+    { id: 'noteShimmer', label: 'CQT Note Shimmer', min: 0.0, max: 2.0, default: 1.0, step: 0.05, unit: 'x' },
+  ]),
+  'opt-prismatic-dichroic-ribbon': freezeMacroList([
+    { id: 'ribbonAmplitude', label: 'Wave Sinuosity', min: 0.3, max: 2.0, default: 1.0, step: 0.05, unit: 'x' },
+    { id: 'beadDensity', label: 'Lenticular Bead Scale', min: 0.5, max: 1.8, default: 1.0, step: 0.05, unit: 'x' },
+    { id: 'abbeDispersion', label: 'Abbe Dispersion', min: 0.2, max: 2.2, default: 1.0, step: 0.05, unit: 'x' },
+    { id: 'stereoChroma', label: 'Stereo Azimuth Tint', min: 0.0, max: 2.0, default: 1.0, step: 0.05, unit: 'x' },
+  ]),
+  'opt-orchid-dot-cascade': freezeMacroList([
+    { id: 'cascadeSpeed', label: 'Cascade Velocity', min: 0.25, max: 2.4, default: 1.0, step: 0.05, unit: 'x' },
+    { id: 'cellDensity', label: 'Honeycomb Scale', min: 0.5, max: 1.8, default: 1.0, step: 0.05, unit: 'x' },
+    { id: 'parallaxDepth', label: 'Optical Depth', min: 0.2, max: 2.0, default: 1.0, step: 0.05, unit: 'x' },
+    { id: 'noteBloom', label: 'CQT Note Accent', min: 0.0, max: 2.0, default: 1.0, step: 0.05, unit: 'x' },
+  ]),
+  'opt-glacial-cyan-matrix': freezeMacroList([
+    { id: 'matrixDensity', label: 'Cavity Density', min: 0.5, max: 1.8, default: 1.0, step: 0.05, unit: 'x' },
+    { id: 'waveFocus', label: 'Node Focus', min: 0.4, max: 2.0, default: 1.0, step: 0.05, unit: 'x' },
+    { id: 'causticDispersion', label: 'Refraction Split', min: 0.2, max: 2.2, default: 1.0, step: 0.05, unit: 'x' },
+    { id: 'iceShimmer', label: 'Harmonic Frost Glow', min: 0.0, max: 2.0, default: 1.0, step: 0.05, unit: 'x' },
+  ]),
+  'opt-moire-interference-lattice': freezeMacroList([
+    { id: 'latticeTwist', label: 'Counter-Rotation', min: 0.2, max: 2.4, default: 1.0, step: 0.05, unit: 'x' },
+    { id: 'latticeScale', label: 'Grid Frequency', min: 0.5, max: 1.8, default: 1.0, step: 0.05, unit: 'x' },
+    { id: 'rippleImpulse', label: 'Transient Ripple', min: 0.2, max: 2.2, default: 1.0, step: 0.05, unit: 'x' },
+    { id: 'azimuthShift', label: 'Stereo Field Phase', min: 0.0, max: 2.0, default: 1.0, step: 0.05, unit: 'x' },
+  ]),
+  'opt-neon-matrix-waterfall': freezeMacroList([
+    { id: 'dropVelocity', label: 'Phosphor Velocity', min: 0.25, max: 2.4, default: 1.0, step: 0.05, unit: 'x' },
+    { id: 'columnDensity', label: 'Column Resolution', min: 0.5, max: 1.8, default: 1.0, step: 0.05, unit: 'x' },
+    { id: 'trailPersistence', label: 'Phosphor Decay', min: 0.4, max: 2.0, default: 1.0, step: 0.05, unit: 'x' },
+    { id: 'notePrism', label: 'CQT Note Tint', min: 0.0, max: 2.0, default: 1.0, step: 0.05, unit: 'x' },
+  ]),
+  'opt-dichroic-diamond-quilt': freezeMacroList([
+    { id: 'facetDensity', label: 'Diamond Scale', min: 0.5, max: 1.8, default: 1.0, step: 0.05, unit: 'x' },
+    { id: 'bevelRefraction', label: 'Prism Refraction', min: 0.2, max: 2.2, default: 1.0, step: 0.05, unit: 'x' },
+    { id: 'rippleEnergy', label: 'Crest Impulse', min: 0.2, max: 2.2, default: 1.0, step: 0.05, unit: 'x' },
+    { id: 'spectralSheen', label: 'Azimuth Sheen', min: 0.0, max: 2.0, default: 1.0, step: 0.05, unit: 'x' },
+  ]),
 });
 
 const EMPTY_MACROS = Object.freeze([]);

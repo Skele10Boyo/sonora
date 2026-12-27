@@ -118,6 +118,8 @@ if (isRestoreAudioCli) {
   const bootUncappedFps = Boolean(bootEnginePrefs.uncappedFps);
 
   // Discrete GPU & pro-audio switches must be applied before app.whenReady()
+  process.env.SHIM_MCCOMPAT = '0x800000001';
+  if (process.platform === 'win32') app.commandLine.appendSwitch('use-angle', 'd3d11');
   app.commandLine.appendSwitch('force_high_performance_gpu');
   app.commandLine.appendSwitch('ignore-gpu-blocklist');
   app.commandLine.appendSwitch('enable-gpu-rasterization');

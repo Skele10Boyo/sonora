@@ -377,15 +377,15 @@ test('Phase 11.3: GLSL stdlib linking/diagnostics, PBR kit caching & planar refl
   disposePbrKitCache(mockRenderer);
   disposePbrKitCache(mockRenderer);
 
-  // Planar reflection resolution tiers
+  // Planar reflection resolution tiers (hardware capped at 1920x720)
   const uwRes = computeReflectionResolution(5120, 1440, false);
-  assert.equal(uwRes.width, 3840);
-  assert.equal(uwRes.height, 1080);
+  assert.equal(uwRes.width, 1920);
+  assert.equal(uwRes.height, 540);
   const k4Res = computeReflectionResolution(3840, 2160, false);
-  assert.equal(k4Res.width, 2560);
-  assert.equal(k4Res.height, 1440);
+  assert.equal(k4Res.width, 1280);
+  assert.equal(k4Res.height, 720);
   const softRes = computeReflectionResolution(1920, 1080, true);
-  assert.ok(softRes.width <= 1280 && softRes.height <= 720);
+  assert.ok(softRes.width <= 640 && softRes.height <= 360);
   assert.equal(typeof REFLECTION_EXCLUDE_LAYER, 'number');
 });
 

@@ -26,6 +26,11 @@ import { SCALE_TIERS } from './audio-ballistics.js';
 import { detectFloatFluidSupport } from './fluid-solver.js';
 import { createPlanarReflection } from './planar-reflection.js';
 import { getMacroValues } from './preset-macros.js';
+import {
+  getStudioSoftboxEnvMap,
+  createChamferedBoxGeometry,
+  createMachinedRingGeometry,
+} from './pbr-surface-kit.js';
 
 // ============================================================================
 // SHARED ZERO-GC SCRATCH STATE & HELPERS
@@ -1312,7 +1317,7 @@ function createAbyssalMedusaGeometry() {
     const y = Math.cos(ang) * 0.48 - 0.05;
     bellPts.push(new THREE.Vector2(Math.max(0.004, r), y));
   }
-  const bell = new THREE.LatheGeometry(bellPts, 20);
+  const bell = new THREE.LatheGeometry(bellPts, 48);
   const parts = [];
   const pushGeo = (g, partTag, tIndex) => {
     const src = g.index ? g.toNonIndexed() : g;
@@ -3630,34 +3635,39 @@ export function buildSkunkworksMachPlumeScene(scene, library, options = {}) {
     new THREE.Vector2(1.60, 6.50),
     new THREE.Vector2(1.62, 11.20),
   ];
-  const nacelleGeo = new THREE.LatheGeometry(nacPts, 48);
+  const studioPmremEnvSk = getStudioSoftboxEnvMap(options.renderer);
+  if (studioPmremEnvSk) {
+    scene.environment = studioPmremEnvSk;
+    scene.environmentIntensity = 1.4;
+  }
+  const nacelleGeo = new THREE.LatheGeometry(nacPts, 128);
   nacelleGeo.rotateZ(-PI * 0.5); // +Y -> +X extending rightward from exit plane
   nacelleGeo.translate(NOZZLE_EXIT_X + 0.85, NOZZLE_Y, NOZZLE_Z);
 
-  const collarGeo = new THREE.TorusGeometry(1.18, 0.11, 14, 48);
-  collarGeo.rotateY(PI * 0.5);
+  const collarGeo = createMachinedRingGeometry(1.06, 1.30, 0.24, 0.036, 128);
+  collarGeo.rotateZ(PI * 0.5);
   collarGeo.translate(NOZZLE_EXIT_X + 1.02, NOZZLE_Y, NOZZLE_Z);
 
-  const actuatorRingGeo = new THREE.TorusGeometry(1.34, 0.065, 10, 48);
-  actuatorRingGeo.rotateY(PI * 0.5);
+  const actuatorRingGeo = createMachinedRingGeometry(1.26, 1.42, 0.14, 0.024, 128);
+  actuatorRingGeo.rotateZ(PI * 0.5);
   actuatorRingGeo.translate(NOZZLE_EXIT_X + 2.15, NOZZLE_Y, NOZZLE_Z);
 
-  const flameholderGeo = new THREE.CircleGeometry(1.05, 36);
+  const flameholderGeo = new THREE.CircleGeometry(1.05, 96);
   flameholderGeo.rotateY(-PI * 0.5);
   flameholderGeo.translate(NOZZLE_EXIT_X + 0.96, NOZZLE_Y, NOZZLE_Z);
 
-  const cradleBaseGeo = new THREE.BoxGeometry(5.6, 0.42, 1.35);
+  const cradleBaseGeo = createChamferedBoxGeometry(5.6, 0.42, 1.35, 0.048, 3);
   cradleBaseGeo.translate(NOZZLE_EXIT_X + 5.6, FLOOR_Y + 0.21, NOZZLE_Z);
 
-  const strutFrontGeo = new THREE.BoxGeometry(0.46, 1.68, 0.44);
+  const strutFrontGeo = createChamferedBoxGeometry(0.46, 1.68, 0.44, 0.038, 2);
   strutFrontGeo.rotateZ(-0.24);
   strutFrontGeo.translate(NOZZLE_EXIT_X + 3.85, FLOOR_Y + 1.04, NOZZLE_Z);
 
-  const strutRearGeo = new THREE.BoxGeometry(0.56, 1.72, 0.50);
+  const strutRearGeo = createChamferedBoxGeometry(0.56, 1.72, 0.50, 0.042, 2);
   strutRearGeo.rotateZ(0.18);
   strutRearGeo.translate(NOZZLE_EXIT_X + 7.2, FLOOR_Y + 1.02, NOZZLE_Z);
 
-  const railBeamGeo = new THREE.BoxGeometry(4.4, 0.28, 0.72);
+  const railBeamGeo = createChamferedBoxGeometry(4.4, 0.28, 0.72, 0.032, 2);
   railBeamGeo.translate(NOZZLE_EXIT_X + 5.55, NOZZLE_Y - 1.36, NOZZLE_Z);
 
   const nacelleMergedGeo = track(mergeTaggedParts([
@@ -4390,7 +4400,7 @@ export function buildLozanoVoiceArrayScene(scene, library, options = {}) {
   }));
 
   // --- Draw 1: Dark-Anodized Semicircular Amphitheater Rotunda Curtain Wall ---
-  const rotundaGeo = track(new THREE.CylinderGeometry(19.5, 19.5, 28.0, 72, 1, true, PI * 0.52, PI * 0.96));
+  const rotundaGeo = track(new THREE.CylinderGeometry(19.5, 19.5, 28.0, 96, 1, true, PI * 0.52, PI * 0.96));
   rotundaGeo.scale(-1, 1, 1); // Render inside surface cleanly without BackSide overhead
   const rotundaMat = track(new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3,
@@ -4463,16 +4473,20 @@ export function buildLozanoVoiceArrayScene(scene, library, options = {}) {
   }
 
   // --- Draw 2: 64 Instanced Precision Xenon/LED Optical Projector Housings ---
-  const basePed = new THREE.CylinderGeometry(0.24, 0.30, 0.24, 14);
+  const studioPmremEnvLoz = getStudioSoftboxEnvMap(options.renderer);
+  if (studioPmremEnvLoz) {
+    scene.environment = studioPmremEnvLoz;
+    scene.environmentIntensity = 1.35;
+  }
+  const basePed = new THREE.CylinderGeometry(0.24, 0.30, 0.24, 48);
   basePed.translate(0, 0.12, 0);
-  const yokeL = new THREE.BoxGeometry(0.06, 0.58, 0.12);
+  const yokeL = createChamferedBoxGeometry(0.06, 0.58, 0.12, 0.012, 2);
   yokeL.translate(-0.22, 0.44, 0);
-  const yokeR = new THREE.BoxGeometry(0.06, 0.58, 0.12);
+  const yokeR = createChamferedBoxGeometry(0.06, 0.58, 0.12, 0.012, 2);
   yokeR.translate(0.22, 0.44, 0);
-  const barrel = new THREE.CylinderGeometry(0.18, 0.20, 0.56, 16);
+  const barrel = new THREE.CylinderGeometry(0.18, 0.20, 0.56, 64);
   barrel.translate(0, 0.08, 0);
-  const shroud = new THREE.TorusGeometry(0.19, 0.03, 8, 16);
-  shroud.rotateX(PI * 0.5);
+  const shroud = createMachinedRingGeometry(0.16, 0.22, 0.065, 0.012, 64);
   shroud.translate(0, 0.36, 0);
 
   // part = 0: stationary yoke/pedestal, part = 1: pitching barrel/shroud (pivots around y = 0.62)

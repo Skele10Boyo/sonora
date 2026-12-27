@@ -22,6 +22,11 @@ import * as THREE from 'three';
 import { SCALE_TIERS } from './audio-ballistics.js';
 import { createPlanarReflection } from './planar-reflection.js';
 import { getMacroValues } from './preset-macros.js';
+import {
+  getStudioSoftboxEnvMap,
+  createChamferedBoxGeometry,
+  createMachinedRingGeometry,
+} from './pbr-surface-kit.js';
 
 // ============================================================================
 // SHARED ZERO-GC SCRATCH STATE & HELPERS
@@ -564,15 +569,20 @@ export function buildIkedaTestPatternScene(scene, library, options = {}) {
   }));
 
   // --- Draw 1: Matte-Anodized Architectural Gallery Wall & Structural Framing ---
+  const studioPmremEnvIk = getStudioSoftboxEnvMap(options.renderer);
+  if (studioPmremEnvIk) {
+    scene.environment = studioPmremEnvIk;
+    scene.environmentIntensity = 1.3;
+  }
   const backWall = new THREE.PlaneGeometry(144, 48);
   backWall.translate(0, 12.0, -12.8);
-  const pilL = new THREE.BoxGeometry(1.15, 16.0, 1.35);
+  const pilL = createChamferedBoxGeometry(1.15, 16.0, 1.35, 0.06, 3);
   pilL.translate(-MONOLITH_W * 0.5 - 0.85, 5.8, MONOLITH_Z - 0.3);
-  const pilR = new THREE.BoxGeometry(1.15, 16.0, 1.35);
+  const pilR = createChamferedBoxGeometry(1.15, 16.0, 1.35, 0.06, 3);
   pilR.translate(MONOLITH_W * 0.5 + 0.85, 5.8, MONOLITH_Z - 0.3);
-  const headerBar = new THREE.BoxGeometry(MONOLITH_W + 2.85, 0.56, 1.15);
+  const headerBar = createChamferedBoxGeometry(MONOLITH_W + 2.85, 0.56, 1.15, 0.055, 3);
   headerBar.translate(0, FLOOR_Y + MONOLITH_H + 0.65, MONOLITH_Z - 0.25);
-  const plinthBase = new THREE.BoxGeometry(MONOLITH_W + 2.85, 0.34, 1.35);
+  const plinthBase = createChamferedBoxGeometry(MONOLITH_W + 2.85, 0.34, 1.35, 0.045, 3);
   plinthBase.translate(0, FLOOR_Y + 0.17, MONOLITH_Z - 0.2);
 
   const archGeo = track(mergeTaggedParts([
@@ -1157,12 +1167,19 @@ export function buildHenkeEquationManifoldScene(scene, library, options = {}) {
   scene.add(chamberMesh);
 
   // --- Draw 2: Anodized Optical Emitter Aperture Ring ---
-  const ringMain = new THREE.TorusGeometry(6.9, 0.14, 16, 96);
-  const ringInner = new THREE.TorusGeometry(6.48, 0.045, 10, 96);
+  const studioPmremEnvHenke = getStudioSoftboxEnvMap(options.renderer);
+  if (studioPmremEnvHenke) {
+    scene.environment = studioPmremEnvHenke;
+    scene.environmentIntensity = 1.3;
+  }
+  const ringMain = createMachinedRingGeometry(6.76, 7.04, 0.28, 0.042, 128);
+  ringMain.rotateX(PI * 0.5);
+  const ringInner = createMachinedRingGeometry(6.43, 6.53, 0.09, 0.016, 128);
+  ringInner.rotateX(PI * 0.5);
   const lugParts = [{ geometry: ringMain, part: 0.0 }, { geometry: ringInner, part: 1.0 }];
   for (let i = 0; i < 8; i++) {
     const ang = (i / 8) * TAU;
-    const lug = new THREE.BoxGeometry(0.28, 0.42, 0.52);
+    const lug = createChamferedBoxGeometry(0.28, 0.42, 0.52, 0.032, 2);
     lug.rotateZ(ang);
     lug.translate(Math.cos(ang) * 6.9, Math.sin(ang) * 6.9, 0);
     lugParts.push({ geometry: lug, part: 0.0 });
@@ -1688,16 +1705,21 @@ export function buildVogelSonicSculptureScene(scene, library, options = {}) {
   scene.add(wallMesh);
 
   // --- Draw 2: Architectural Tension Frame, Gussets & 128 Machined Tension Pegs (1 Merged Draw) ---
+  const studioPmremEnvVogel = getStudioSoftboxEnvMap(options.renderer);
+  if (studioPmremEnvVogel) {
+    scene.environment = studioPmremEnvVogel;
+    scene.environmentIntensity = 1.35;
+  }
   const frameParts = [];
-  const colL = new THREE.BoxGeometry(0.56, STRING_LEN + 1.35, 0.78);
+  const colL = createChamferedBoxGeometry(0.56, STRING_LEN + 1.35, 0.78, 0.048, 3);
   colL.translate(-FRAME_HALF_W, FLOOR_Y + (STRING_LEN + 1.35) * 0.5, SCULPTURE_Z);
-  const colR = new THREE.BoxGeometry(0.56, STRING_LEN + 1.35, 0.78);
+  const colR = createChamferedBoxGeometry(0.56, STRING_LEN + 1.35, 0.78, 0.048, 3);
   colR.translate(FRAME_HALF_W, FLOOR_Y + (STRING_LEN + 1.35) * 0.5, SCULPTURE_Z);
-  const beamBot = new THREE.BoxGeometry(FRAME_HALF_W * 2.0 + 0.65, 0.62, 0.92);
+  const beamBot = createChamferedBoxGeometry(FRAME_HALF_W * 2.0 + 0.65, 0.62, 0.92, 0.052, 3);
   beamBot.translate(0, FLOOR_Y + 0.42, SCULPTURE_Z);
-  const beamTop = new THREE.BoxGeometry(FRAME_HALF_W * 2.0 + 0.65, 0.58, 0.88);
+  const beamTop = createChamferedBoxGeometry(FRAME_HALF_W * 2.0 + 0.65, 0.58, 0.88, 0.048, 3);
   beamTop.translate(0, STRING_TOP_Y + 0.29, SCULPTURE_Z);
-  const strikerRail = new THREE.BoxGeometry(FRAME_HALF_W * 2.0 - 0.1, 0.26, 0.34);
+  const strikerRail = createChamferedBoxGeometry(FRAME_HALF_W * 2.0 - 0.1, 0.26, 0.34, 0.028, 2);
   strikerRail.translate(0, STRING_BOT_Y + 1.05, SCULPTURE_Z + 0.42);
   frameParts.push(
     { geometry: colL, part: 0.0 },
@@ -1715,7 +1737,7 @@ export function buildVogelSonicSculptureScene(scene, library, options = {}) {
     [FRAME_HALF_W - 0.52, STRING_BOT_Y + 0.05],
   ];
   for (let i = 0; i < 4; i++) {
-    const g = new THREE.BoxGeometry(0.68, 0.68, 0.84);
+    const g = createChamferedBoxGeometry(0.68, 0.68, 0.84, 0.042, 2);
     g.rotateZ(PI * 0.25);
     g.translate(gussetCoords[i][0], gussetCoords[i][1], SCULPTURE_Z);
     frameParts.push({ geometry: g, part: 1.0 });
@@ -1724,10 +1746,10 @@ export function buildVogelSonicSculptureScene(scene, library, options = {}) {
   // 128 Machined Titanium Tension Pegs (top & bottom bridge pins)
   for (let i = 0; i < STRING_COUNT; i++) {
     const sx = (i / (STRING_COUNT - 1) - 0.5) * STRING_SPAN_W;
-    const pegTop = new THREE.CylinderGeometry(0.055, 0.055, 0.34, 8);
+    const pegTop = new THREE.CylinderGeometry(0.055, 0.055, 0.34, 24);
     pegTop.rotateX(PI * 0.5);
     pegTop.translate(sx, STRING_TOP_Y + 0.12, SCULPTURE_Z + 0.32);
-    const pegBot = new THREE.CylinderGeometry(0.055, 0.055, 0.34, 8);
+    const pegBot = new THREE.CylinderGeometry(0.055, 0.055, 0.34, 24);
     pegBot.rotateX(PI * 0.5);
     pegBot.translate(sx, STRING_BOT_Y - 0.12, SCULPTURE_Z + 0.32);
     frameParts.push({ geometry: pegTop, part: 1.0 }, { geometry: pegBot, part: 1.0 });
@@ -1790,11 +1812,11 @@ export function buildVogelSonicSculptureScene(scene, library, options = {}) {
   scene.add(frameMesh);
 
   // --- Draw 3: 64 Instanced Micro-Solenoid Electromagnetic Strikers with Actuation LEDs ---
-  const bobBody = new THREE.BoxGeometry(0.14, 0.28, 0.24);
-  const bobPin = new THREE.CylinderGeometry(0.025, 0.025, 0.24, 8);
+  const bobBody = createChamferedBoxGeometry(0.14, 0.28, 0.24, 0.018, 2);
+  const bobPin = new THREE.CylinderGeometry(0.025, 0.025, 0.24, 48);
   bobPin.rotateX(PI * 0.5);
   bobPin.translate(0, 0, -0.18);
-  const bobLed = new THREE.BoxGeometry(0.08, 0.036, 0.02);
+  const bobLed = createChamferedBoxGeometry(0.08, 0.036, 0.02, 0.004, 2);
   bobLed.translate(0, 0.08, 0.13);
 
   const solGeo = track(mergeTaggedParts([

@@ -5,6 +5,10 @@
 
 import * as THREE from 'three';
 import { SCALE_TIERS } from './audio-ballistics.js';
+import {
+  getStudioSoftboxEnvMap,
+  createChamferedBoxGeometry,
+} from './pbr-surface-kit.js';
 
 // Re-exports: Wave 3A, Wave 3B, and Phase 8 Signature 5K Flagships
 export {
@@ -806,7 +810,13 @@ export function buildChromesthesiaGlassHarpScene(scene, library, options = {}) {
 
   scene.background = new THREE.Color(0x03050c);
   scene.fog = null;
-  if (library?.envRT?.texture) scene.environment = library.envRT.texture;
+  const studioPmremEnv = getStudioSoftboxEnvMap(options.renderer);
+  if (studioPmremEnv) {
+    scene.environment = studioPmremEnv;
+    scene.environmentIntensity = 1.35;
+  } else if (library?.envRT?.texture) {
+    scene.environment = library.envRT.texture;
+  }
 
   const dsp = track(createSoundArtV2DspPack());
   const sharedUniforms = createSharedSoundArtUniforms(dsp);
@@ -961,7 +971,7 @@ export function buildChromesthesiaGlassHarpScene(scene, library, options = {}) {
     const z = (GH_ARC_RADIUS - Math.cos(ang) * GH_ARC_RADIUS) - 1.55;
     const segLen = ((GH_HALF_SPAN_X + 0.55) * 2.0) / railSegs + 0.08;
 
-    const plinth = new THREE.BoxGeometry(segLen, 0.34, 0.94);
+    const plinth = createChamferedBoxGeometry(segLen, 0.34, 0.94, 0.036, 2);
     plinth.rotateY(-ang);
     plinth.translate(x, GH_RAIL_Y - 0.16, z);
     railParts.push({
@@ -973,7 +983,7 @@ export function buildChromesthesiaGlassHarpScene(scene, library, options = {}) {
       slot: um,
     });
 
-    const brassTrim = new THREE.BoxGeometry(segLen, 0.045, 0.06);
+    const brassTrim = createChamferedBoxGeometry(segLen, 0.048, 0.064, 0.010, 2);
     brassTrim.rotateY(-ang);
     brassTrim.translate(x, GH_RAIL_Y - 0.02, z + 0.48);
     railParts.push({
@@ -986,7 +996,7 @@ export function buildChromesthesiaGlassHarpScene(scene, library, options = {}) {
     });
 
     if (s % 7 === 0 || s === railSegs - 1) {
-      const foot = new THREE.CylinderGeometry(0.18, 0.24, 0.15, 12);
+      const foot = new THREE.CylinderGeometry(0.18, 0.24, 0.15, 64);
       foot.translate(x, GH_RAIL_Y - 0.405, z);
       railParts.push({
         geometry: foot,
@@ -1001,7 +1011,7 @@ export function buildChromesthesiaGlassHarpScene(scene, library, options = {}) {
 
   for (let i = 0; i < GH_BLADE_COUNT; i++) {
     const slot = i / 11;
-    const cradle = new THREE.BoxGeometry(0.82, 0.16, 0.56);
+    const cradle = createChamferedBoxGeometry(0.82, 0.16, 0.56, 0.022, 2);
     cradle.rotateY(bladeAng[i]);
     cradle.translate(bladeX[i], GH_RAIL_Y + 0.06, bladeZ[i]);
     railParts.push({
@@ -1013,7 +1023,7 @@ export function buildChromesthesiaGlassHarpScene(scene, library, options = {}) {
       slot,
     });
 
-    const slit = new THREE.BoxGeometry(0.58, 0.04, 0.24);
+    const slit = createChamferedBoxGeometry(0.58, 0.04, 0.24, 0.008, 2);
     slit.rotateY(bladeAng[i]);
     slit.translate(bladeX[i], GH_RAIL_Y + 0.14, bladeZ[i]);
     railParts.push({
@@ -1408,7 +1418,7 @@ export function buildChromesthesiaGlassHarpScene(scene, library, options = {}) {
           Math.sin(elevFixed) * framing.distance + 0.35,
           Math.cos(elevFixed) * framing.distance
         );
-        _lookTarget.set(0, 0.15, 0.3);
+        _lookTarget.set(0, 0.15, 0.0);
         camera.lookAt(_lookTarget);
       }
 

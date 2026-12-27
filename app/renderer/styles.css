@@ -314,7 +314,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   justify-content: space-between;
   gap: 10px;
   padding: 0 12px;
-  background: linear-gradient(180deg, color-mix(in srgb, var(--surface) 78%, var(--bg-bar)) 0%, var(--bg-bar) 100%);
+  background: linear-gradient(180deg, rgba(14, 19, 28, 0.96) 0%, rgba(9, 12, 18, 0.94) 100%);
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
   border-bottom: 1px solid var(--border);
   box-shadow: var(--bevel-top), 0 1px 10px rgba(0, 0, 0, 0.32);
   z-index: 30;
@@ -935,8 +936,10 @@ body[data-ui="console"] .vu-bridge {
   align-items: center;
   gap: 7px;
   padding: 4px 10px;
-  background: rgba(11, 14, 20, 0.86);
-  border: 1px solid var(--border);
+  background: linear-gradient(180deg, rgba(14, 19, 28, 0.96) 0%, rgba(9, 12, 18, 0.93) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 8px 20px rgba(0, 0, 0, 0.48);
+  contain: layout style paint;
   border-radius: 5px;
   font-size: 11px;
   color: #e2e8f0;
@@ -1019,7 +1022,6 @@ body[data-ui="console"] .vu-bridge {
   width: 100%;
   padding: 28px 30px;
   background: linear-gradient(180deg, color-mix(in srgb, var(--surface-elevated) 94%, transparent) 0%, color-mix(in srgb, var(--surface) 96%, transparent) 100%);
-  backdrop-filter: blur(18px);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-modal), var(--bevel-top);
@@ -1119,11 +1121,11 @@ body[data-theme="light"] .primary-pill {
   gap: 8px;
   height: 38px;
   padding: 0 10px;
-  background: color-mix(in srgb, var(--bg-bar) 90%, transparent);
-  backdrop-filter: blur(14px);
-  border: 1px solid var(--border-strong);
+  background: linear-gradient(180deg, rgba(14, 19, 28, 0.96) 0%, rgba(9, 12, 18, 0.94) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 14px 36px rgba(0, 0, 0, 0.56);
+  contain: layout style paint;
   border-radius: var(--radius-md);
-  box-shadow: var(--shadow-modal);
   z-index: 22;
   transition: opacity 0.25s ease;
 }
@@ -1437,9 +1439,7 @@ body[data-ui="minimal"] .dock {
   width: 256px;
   padding: 11px 12px;
   border-radius: 12px;
-  background: rgba(14, 17, 23, 0.96);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+  background: linear-gradient(180deg, rgba(14, 19, 28, 0.96) 0%, rgba(9, 12, 18, 0.95) 100%);
   border: 1px solid rgba(255, 255, 255, 0.12);
   box-shadow: 0 18px 42px rgba(0, 0, 0, 0.62);
   z-index: 95;
@@ -1569,8 +1569,9 @@ body[data-ui="minimal"] .dock {
   flex: 0 0 88px;
   height: 88px;
   padding: 8px 12px;
-  background: var(--bg-bar);
-  border-top: 1px solid var(--border);
+  background: linear-gradient(180deg, rgba(14, 19, 28, 0.96) 0%, rgba(9, 12, 18, 0.96) 100%);
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  contain: layout style paint;
   box-shadow: var(--bevel-top);
   grid-template-columns: 188px minmax(0, 1.25fr) minmax(0, 1.35fr) 98px 190px;
   grid-template-rows: minmax(0, 1fr);
@@ -1734,7 +1735,6 @@ body[data-ui="meters"] .meters-bar {
   margin: 0 auto;
   padding: 12px 14px;
   background: color-mix(in srgb, var(--bg-bar) 95%, transparent);
-  backdrop-filter: blur(18px);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-modal), var(--bevel-top);
@@ -1911,7 +1911,6 @@ body[data-ui="meters"] .meters-bar {
   justify-content: center;
   padding: 20px;
   background: rgba(3, 5, 9, 0.72);
-  backdrop-filter: blur(8px);
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
@@ -3159,7 +3158,6 @@ body[data-ui="meters"] .meters-bar {
   width: min(440px, calc(100% - 24px));
   padding: 12px 14px;
   background: color-mix(in srgb, var(--bg-bar) 96%, transparent);
-  backdrop-filter: blur(18px);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-modal), var(--bevel-top);
@@ -3976,7 +3974,6 @@ body[data-ui="meters"] .meters-bar {
   align-items: center;
   justify-content: center;
   background: rgba(6, 9, 14, 0.82);
-  backdrop-filter: blur(8px);
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
@@ -4054,8 +4051,6 @@ body[data-theme="aero-light"] .app-shell {
 body[data-theme^="aero-"] .topbar,
 body[data-theme^="aero-"] .compact-bar,
 body[data-theme^="aero-"] .dock {
-  backdrop-filter: blur(18px) saturate(1.45);
-  -webkit-backdrop-filter: blur(18px) saturate(1.45);
   box-shadow: var(--bevel-top), 0 6px 24px rgba(0, 32, 68, 0.16);
 }
 
@@ -4101,8 +4096,6 @@ body[data-theme="vista-glass"] .app-shell {
 body[data-theme="vista-glass"] .topbar,
 body[data-theme="vista-glass"] .compact-bar,
 body[data-theme="vista-glass"] .dock {
-  backdrop-filter: blur(20px) saturate(1.5);
-  -webkit-backdrop-filter: blur(20px) saturate(1.5);
   box-shadow: var(--bevel-top), 0 8px 26px rgba(0, 18, 44, 0.36);
 }
 
@@ -4278,10 +4271,10 @@ body[data-theme="win8-metro"] .mini-pill.active {
   gap: 6px;
   padding: 5px 8px;
   border-radius: 999px;
-  background: rgba(12, 16, 24, 0.56);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  background: linear-gradient(180deg, rgba(14, 19, 28, 0.94) 0%, rgba(9, 12, 18, 0.92) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 8px 20px rgba(0, 0, 0, 0.45);
+  contain: layout style paint;
   opacity: 0.45;
   transition: opacity 0.2s ease, background 0.2s ease, border-color 0.2s ease;
 }
@@ -4396,7 +4389,6 @@ body[data-theme="win8-metro"] .mini-pill.active {
   position: fixed;
   inset: 0;
   background: rgba(3, 6, 12, 0.72);
-  backdrop-filter: blur(10px);
 }
 .sov-modal {
   position: relative;
@@ -4543,8 +4535,7 @@ body[data-theme="win8-metro"] .mini-pill.active {
   z-index: 9990;
   padding: 16px;
   border-radius: 16px;
-  background: rgba(11, 15, 24, 0.92);
-  backdrop-filter: blur(18px);
+  background: linear-gradient(180deg, rgba(14, 19, 28, 0.96) 0%, rgba(9, 12, 18, 0.94) 100%);
   border: 1px solid rgba(56, 189, 248, 0.28);
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.08);
   color: #f1f5f9;
@@ -4860,7 +4851,6 @@ body[data-theme="win8-metro"] .mini-pill.active {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  backdrop-filter: blur(4px);
 }
 
 .dm-card-fav.fav {
@@ -4967,7 +4957,6 @@ body[data-theme="win8-metro"] .mini-pill.active {
   padding: 14px;
   z-index: 8;
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.72);
-  backdrop-filter: blur(14px);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -6066,7 +6055,6 @@ body[data-theme="win8-metro"] .mini-pill.active {
   border-radius: 12px;
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: rgba(16, 17, 23, 0.9);
-  backdrop-filter: blur(16px);
   box-shadow: 0 18px 44px rgba(0, 0, 0, 0.72);
   max-width: calc(100% - 24px);
 }
@@ -6122,7 +6110,6 @@ body[data-theme="win8-metro"] .mini-pill.active {
   border-radius: 14px;
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: rgba(14, 15, 21, 0.97);
-  backdrop-filter: blur(18px);
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.8);
   overflow: hidden;
 }
@@ -6419,8 +6406,6 @@ body[data-theme="win8-metro"] .mini-pill.active {
   text-transform: uppercase;
   pointer-events: none;
   background: rgba(9, 9, 11, 0.72);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
   border: 1px solid rgba(255, 255, 255, 0.14);
   color: rgba(244, 240, 232, 0.88);
 }
@@ -6649,9 +6634,7 @@ body[data-theme="win8-metro"] .mini-pill.active {
   width: 264px;
   padding: 12px 13px;
   border-radius: 12px;
-  background: rgba(14, 17, 23, 0.94);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+  background: linear-gradient(180deg, rgba(14, 19, 28, 0.96) 0%, rgba(9, 12, 18, 0.94) 100%);
   border: 1px solid rgba(255, 255, 255, 0.11);
   box-shadow: 0 18px 42px rgba(0, 0, 0, 0.55);
   z-index: 90;
@@ -6801,9 +6784,7 @@ body[data-theme="win8-metro"] .mini-pill.active {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  background: rgba(11, 14, 20, 0.88);
-  backdrop-filter: blur(18px) saturate(140%);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  background: linear-gradient(180deg, rgba(14, 19, 28, 0.96) 0%, rgba(9, 12, 18, 0.94) 100%);
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 10px;
   box-shadow: 0 18px 44px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.08);
@@ -6963,10 +6944,10 @@ body[data-theme="win8-metro"] .mini-pill.active {
   letter-spacing: 0.02em;
   padding: 5px 10px;
   border-radius: 999px;
-  background: rgba(7, 9, 14, 0.78);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  background: linear-gradient(180deg, rgba(14, 19, 28, 0.96) 0%, rgba(9, 12, 18, 0.93) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 8px 20px rgba(0, 0, 0, 0.48);
+  contain: layout style paint;
   color: #d8dee9;
   white-space: nowrap;
   max-width: calc(100vw - 32px);
@@ -7609,6 +7590,7 @@ body.capture-clean-frame #compactBar,
 body.capture-clean-frame #tuningConsole,
 body.capture-clean-frame #soundfieldConsole,
 body.capture-clean-frame #spectrumColorPill,
+body.capture-clean-frame #btnResetCameraView,
 body.capture-clean-frame #perfHud,
 body.capture-clean-frame #recBadge,
 body.capture-clean-frame #refTrackPill,
@@ -7700,9 +7682,8 @@ body.capture-clean-frame .stage-wrap {
   max-width: min(460px, calc(100% - 28px));
   padding: 6px 10px;
   border-radius: 12px;
-  background: color-mix(in srgb, var(--surface) 84%, #06080d 16%);
-  border: 1px solid var(--border-strong);
-  backdrop-filter: blur(16px) saturate(140%);
+  background: linear-gradient(180deg, rgba(14, 19, 28, 0.96) 0%, rgba(9, 12, 18, 0.94) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.15);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
   color: var(--fg);
 }
@@ -7924,7 +7905,6 @@ body.capture-clean-frame .stage-wrap {
   border-radius: 8px;
   border: 1px solid var(--border-strong);
   background: rgba(8, 11, 18, 0.84);
-  backdrop-filter: blur(12px);
   color: var(--fg);
   font-size: 11px;
   font-weight: 600;
@@ -7933,7 +7913,6 @@ body.capture-clean-frame .stage-wrap {
 
 .split-companion-head .icon-btn {
   background: rgba(8, 11, 18, 0.84);
-  backdrop-filter: blur(12px);
   border: 1px solid var(--border-strong);
 }
 
@@ -7970,7 +7949,6 @@ dialog.sys-health-dialog:modal {
 
 dialog.sys-health-dialog::backdrop {
   background: rgba(2, 4, 8, 0.72);
-  backdrop-filter: blur(8px);
   overflow: hidden;
   overscroll-behavior: contain;
 }
@@ -8098,7 +8076,6 @@ dialog.sys-health-dialog::backdrop {
   border-radius: 12px;
   border: 1px solid var(--border-strong);
   background: color-mix(in srgb, var(--surface) 94%, #06080d 6%);
-  backdrop-filter: blur(18px);
   box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55);
   display: flex;
   flex-direction: column;
@@ -8325,8 +8302,9 @@ dialog.ps-drawer {
   padding: 0;
   border: 0;
   border-left: 1px solid rgba(255, 255, 255, 0.12);
-  background: rgba(11, 13, 18, 0.94);
-  backdrop-filter: blur(22px) saturate(1.25);
+  background: linear-gradient(180deg, rgba(14, 19, 28, 0.96) 0%, rgba(9, 12, 18, 0.96) 100%);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   color: #eef2f7;
   box-shadow: -24px 0 60px rgba(0, 0, 0, 0.65);
   z-index: 1200;
@@ -8511,3 +8489,66 @@ dialog.ps-drawer[open] {
 }
 
 
+
+
+/* Floating 3D Camera Reset Pill (compositor-fast, zero backdrop-filter) */
+.camera-reset-pill {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(14, 19, 28, 0.96) 0%, rgba(9, 12, 18, 0.92) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 8px 22px rgba(0, 0, 0, 0.52);
+  color: #e2e8f0;
+  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  line-height: 1.25;
+  cursor: pointer;
+  contain: layout style paint;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  transition: opacity 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.camera-reset-pill:hover,
+.camera-reset-pill:focus-visible {
+  border-color: rgba(56, 189, 248, 0.55);
+  color: #ffffff;
+  outline: none;
+}
+
+.camera-reset-pill.hidden {
+  display: none !important;
+}
+
+.stage-pill {
+  background: linear-gradient(180deg, rgba(14, 19, 28, 0.96) 0%, rgba(9, 12, 18, 0.93) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 8px 20px rgba(0, 0, 0, 0.48);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  contain: layout style paint;
+}
+
+body[data-theme="light"] .topbar,
+body[data-theme="light"] .meters-bar,
+body[data-theme="light"] .compact-bar,
+body[data-theme="light"] .ref-track-pill,
+body[data-theme="aero-light"] .topbar,
+body[data-theme="aero-light"] .meters-bar,
+body[data-theme="aero-light"] .compact-bar,
+body[data-theme="aero-light"] .ref-track-pill {
+  background: linear-gradient(180deg, var(--surface-elevated) 0%, var(--bg-bar) 100%);
+  border-color: var(--border-strong);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}

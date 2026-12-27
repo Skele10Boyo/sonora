@@ -398,8 +398,8 @@ test('Phase 12 fast Windows packaging metadata, electron-builder.yml whitelist, 
   const buildCmd = buildCmdBuf.toString('utf8');
 
   // Version & metadata parity
-  assert.equal(rootPkg.version, '9.1.0', 'root package.json version must be 9.1.0');
-  assert.equal(appPkg.version, '9.1.0', 'app/package.json version must be 9.1.0');
+  assert.equal(rootPkg.version, '9.2.0', 'root package.json version must be 9.2.0');
+  assert.equal(appPkg.version, '9.2.0', 'app/package.json version must be 9.2.0');
   assert.ok(typeof rootPkg.description === 'string' && rootPkg.description.trim().length > 0, 'root package.json must have non-empty description');
   assert.ok(typeof appPkg.description === 'string' && appPkg.description.trim().length > 0, 'app/package.json must have non-empty description');
   assert.ok(typeof rootPkg.author === 'string' && rootPkg.author.trim().length > 0, 'root package.json must have non-empty author');
@@ -495,8 +495,8 @@ test('Phase 12 fast Windows packaging metadata, electron-builder.yml whitelist, 
 
   // Banner, flags, smart skip, and build steps
   assert.ok(
-    buildCmd.includes('Sonora v9.1.0 - Windows 11 Desktop Suite Builder'),
-    'Build-Sonora-Installer.cmd must display v9.1.0 banner'
+    buildCmd.includes('Sonora v9.2.0 - Windows 11 Desktop Suite Builder'),
+    'Build-Sonora-Installer.cmd must display v9.2.0 banner'
   );
   assert.match(buildCmd, /if\s+\/i\s+"%~1"=="--fast"/i, 'Build-Sonora-Installer.cmd must parse --fast case-insensitively');
   assert.match(buildCmd, /if\s+\/i\s+"%~1"=="--reinstall"/i, 'Build-Sonora-Installer.cmd must parse --reinstall case-insensitively');
@@ -508,8 +508,8 @@ test('Phase 12 fast Windows packaging metadata, electron-builder.yml whitelist, 
   assert.ok(buildCmd.includes('call npm.cmd run build'));
   assert.ok(buildCmd.includes('call npx.cmd electron-builder --win dir --x64 --publish never'));
   assert.ok(buildCmd.includes('call npx.cmd electron-builder --win nsis --x64 --publish never'));
-  assert.ok(buildCmd.includes('Compressing Sonora-Setup-9.1.0-x64.exe'));
-  assert.ok(buildCmd.includes('dist\\Sonora-Setup-9.1.0-x64.exe'));
+  assert.ok(buildCmd.includes('Compressing Sonora-Setup-9.2.0-x64.exe'));
+  assert.ok(buildCmd.includes('dist\\Sonora-Setup-9.2.0-x64.exe'));
   assert.ok(buildCmd.includes('dist\\win-unpacked\\Sonora.exe'));
   assert.doesNotMatch(buildCmd, /\b(?:chrome|msedge|firefox)(?:\.exe)?\b|https?:|localhost:\d+|\.html\b/i);
 });

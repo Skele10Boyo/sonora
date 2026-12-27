@@ -20,6 +20,10 @@
 import * as THREE from 'three';
 import { SCALE_TIERS } from './audio-ballistics.js';
 import { createPlanarReflection, REFLECTION_EXCLUDE_LAYER } from './planar-reflection.js';
+import {
+  getStudioSoftboxEnvMap,
+  createChamferedBoxGeometry,
+} from './pbr-surface-kit.js';
 
 // ============================================================================
 // SHARED ZERO-GC SCRATCH STATE & CONSTANTS
@@ -783,18 +787,18 @@ export function buildSynchromyLightOrganScene(scene, library, options = {}) {
     const cx = Math.sin(ang) * ARC_RADIUS;
     const cz = ARC_RADIUS * (1.0 - Math.cos(ang)) - 2.4;
 
-    const topRail = new THREE.BoxGeometry(segLen, 0.36, 0.42);
+    const topRail = createChamferedBoxGeometry(segLen, 0.36, 0.42, 0.036, 2);
     topRail.rotateY(-ang);
     topRail.translate(cx, COL_HEIGHT + 0.20, cz);
     gantryParts.push({ geometry: topRail, color: [0.055, 0.062, 0.078], metalness: 0.94, roughness: 0.28, emissive: [0, 0, 0] });
 
-    const plinthRail = new THREE.BoxGeometry(segLen, 0.16, 0.52);
+    const plinthRail = createChamferedBoxGeometry(segLen, 0.16, 0.52, 0.024, 2);
     plinthRail.rotateY(-ang);
     plinthRail.translate(cx, 0.06, cz);
     gantryParts.push({ geometry: plinthRail, color: [0.045, 0.052, 0.065], metalness: 0.90, roughness: 0.34, emissive: [0, 0, 0] });
 
     if (s % 4 === 0 || s === arcSegs - 1) {
-      const indicator = new THREE.BoxGeometry(segLen * 0.65, 0.045, 0.08);
+      const indicator = createChamferedBoxGeometry(segLen * 0.65, 0.045, 0.08, 0.008, 2);
       indicator.rotateY(-ang);
       indicator.translate(cx, COL_HEIGHT + 0.08, cz + 0.22);
       gantryParts.push({ geometry: indicator, color: [0.58, 0.66, 0.74], metalness: 0.5, roughness: 0.2, emissive: [0.22, 0.32, 0.42] });
@@ -809,7 +813,7 @@ export function buildSynchromyLightOrganScene(scene, library, options = {}) {
     const x = Math.sin(ang) * ARC_RADIUS;
     const z = ARC_RADIUS * (1.0 - Math.cos(ang)) - 2.4;
     const isOuter = (m === 0 || m === 8);
-    const mullion = new THREE.BoxGeometry(isOuter ? 0.28 : 0.055, COL_HEIGHT + 0.52, isOuter ? 0.50 : 0.28);
+    const mullion = createChamferedBoxGeometry(isOuter ? 0.28 : 0.055, COL_HEIGHT + 0.52, isOuter ? 0.50 : 0.28, isOuter ? 0.032 : 0.010, 2);
     mullion.rotateY(-ang);
     mullion.translate(x, (COL_HEIGHT + 0.24) * 0.5, z);
     gantryParts.push({
@@ -821,6 +825,11 @@ export function buildSynchromyLightOrganScene(scene, library, options = {}) {
     });
   }
 
+  const studioPmremEnvSynch = getStudioSoftboxEnvMap(options.renderer);
+  if (studioPmremEnvSynch) {
+    scene.environment = studioPmremEnvSynch;
+    scene.environmentIntensity = 1.35;
+  }
   const gantryGeo = track(mergeMultiFinishParts(gantryParts));
   const gantryUniforms = {
     uPunchGroove: { value: 0 },

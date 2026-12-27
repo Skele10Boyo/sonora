@@ -33,6 +33,10 @@ export class AmbientBackdropEngine {
     this.darkRoomMode = false;
     this.darkRoomMul = 1.0;
     this.trayPaused = false;
+    this.suspended = false;
+    this._attachedCanvas = null;
+    this._rafId = 0;
+    this._suspendListeners = new Set();
     this._lastStepMs = -1000;
 
     // 4-color smoothly interpolated studio accent palette (warm brass/tungsten default)
@@ -138,6 +142,55 @@ export class AmbientBackdropEngine {
     this.trayPaused = next;
   }
 
+  attachCanvas(canvas) {
+    this._attachedCanvas = canvas || null;
+    if (this._attachedCanvas && this._attachedCanvas.style) {
+      this._attachedCanvas.style.visibility = (this.suspended || !this.enabled) ? 'hidden' : 'visible';
+    }
+    return this._attachedCanvas;
+  }
+
+  onSuspendChange(fn) {
+    if (typeof fn !== 'function') return () => {};
+    this._suspendListeners.add(fn);
+    return () => {
+      this._suspendListeners.delete(fn);
+    };
+  }
+
+  isSuspended() {
+    return this.suspended;
+  }
+
+  setSuspended(isSuspended) {
+    const next = Boolean(isSuspended);
+    this.suspended = next;
+    const targetVisibility = next ? 'hidden' : (this.enabled ? 'visible' : 'hidden');
+    if (next) {
+      if (this._rafId && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(this._rafId);
+      }
+      this._rafId = 0;
+    } else {
+      this._lastStepMs = -1000;
+    }
+    if (this._attachedCanvas && this._attachedCanvas.style) {
+      this._attachedCanvas.style.visibility = targetVisibility;
+    }
+    if (typeof document !== 'undefined' && typeof document.getElementById === 'function') {
+      const fallback = document.getElementById('sovAmbientCanvas');
+      if (fallback && fallback !== this._attachedCanvas && fallback.style) {
+        fallback.style.visibility = targetVisibility;
+      }
+    }
+    for (const listener of this._suspendListeners) {
+      try {
+        listener(next);
+      } catch {}
+    }
+    return next;
+  }
+
   setStageLighting({ rig, exposure, bloom } = {}) {
     if (rig) this.lightingRig = rig;
     if (typeof exposure === 'number' && !Number.isNaN(exposure)) {
@@ -184,6 +237,7 @@ export class AmbientBackdropEngine {
       darkRoomMode: this.darkRoomMode,
       darkRoomMul: this.darkRoomMul,
       trayPaused: this.trayPaused,
+      suspended: this.suspended,
       curRgb: this.curRgb.map((c) => [c[0], c[1], c[2]]),
       tgtRgb: this.tgtRgb.map((c) => [c[0], c[1], c[2]]),
     };
@@ -218,6 +272,7 @@ export class AmbientBackdropEngine {
     if (typeof snap.darkRoomMode === 'boolean') this.darkRoomMode = snap.darkRoomMode;
     if (typeof snap.darkRoomMul === 'number' && Number.isFinite(snap.darkRoomMul)) this.darkRoomMul = snap.darkRoomMul;
     if (typeof snap.trayPaused === 'boolean') this.trayPaused = snap.trayPaused;
+    if (typeof snap.suspended === 'boolean') this.suspended = snap.suspended;
     for (let i = 0; i < 4; i++) {
       if (snap.curRgb?.[i]) {
         this.curRgb[i][0] = snap.curRgb[i][0];
@@ -427,7 +482,7 @@ export class AmbientBackdropEngine {
    * Renders the full theme-aware studio room surface + lighting rig + optional constellation orbs.
    */
   render(ctx, w, h, energy = 0, dt = 0.01667, subBassOrOpts = undefined) {
-    if (this.trayPaused) return;
+    if (this.trayPaused || !this.enabled || this.suspended || !ctx) return;
     const safeW = Number.isFinite(w) && w > 0 ? w : 1;
     const safeH = Number.isFinite(h) && h > 0 ? h : 1;
     const subArg = typeof subBassOrOpts === 'number'
@@ -497,7 +552,6 @@ export class AmbientBackdropEngine {
     }
 
     this._drawRigAtmosphere(ctx, safeW, safeH, false);
-    if (!this.enabled) return;
     this._drawConstellation(ctx, safeW, safeH);
   }
 
@@ -506,7 +560,7 @@ export class AmbientBackdropEngine {
    * over full-bleed 2D Canvas suites or 3D WebGL worlds without overwriting their scene!
    */
   renderOverlay(ctx, w, h, energy = 0, dt = 0.01667, { drawRig = true, drawOrbs = this.enabled, subBass } = {}) {
-    if (this.trayPaused) return;
+    if (this.trayPaused || this.suspended || !ctx) return;
     const safeW = Number.isFinite(w) && w > 0 ? w : 1;
     const safeH = Number.isFinite(h) && h > 0 ? h : 1;
     this._advanceState(energy, dt, subBass);

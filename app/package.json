@@ -1,7 +1,7 @@
 {
   "name": "sonora-audiomotion",
   "productName": "Sonora — Audio Spectrum Studio",
-  "version": "9.1.0",
+  "version": "9.2.0",
   "type": "module",
   "description": "Sonora 5K Audiovisual & Mastering DSP Studio",
   "main": "desktop/main.cjs",

@@ -19,6 +19,7 @@
 import * as THREE from 'three';
 import { SCALE_TIERS } from './audio-ballistics.js';
 import { getMacroValues } from './preset-macros.js';
+import { getStudioSoftboxEnvMap } from './pbr-surface-kit.js';
 
 // ============================================================================
 // SHARED ZERO-GC SCRATCH STATE & CONSTANTS
@@ -905,7 +906,12 @@ export function buildWellenwanneCausticsScene(scene, _library, options = {}) {
     new THREE.Vector2(WW_BASIN_RADIUS + 1.25, -0.78),
     new THREE.Vector2(WW_BASIN_RADIUS, -0.78),
   ];
-  const bezelLathe = new THREE.LatheGeometry(bezelProfile, 96);
+  const studioPmremEnvWw = getStudioSoftboxEnvMap(options.renderer);
+  if (studioPmremEnvWw) {
+    scene.environment = studioPmremEnvWw;
+    scene.environmentIntensity = 1.35;
+  }
+  const bezelLathe = new THREE.LatheGeometry(bezelProfile, 128);
   const basinGeo = track(mergeIndexedPartGeometries(floorDisc, bezelLathe));
 
   const basinMat = track(new THREE.ShaderMaterial({
@@ -1065,7 +1071,7 @@ export function buildWellenwanneCausticsScene(scene, _library, options = {}) {
     new THREE.Vector2(0.28, 0.78),
     new THREE.Vector2(0.004, 0.80),   // Rear endcap
   ];
-  const pistonGeo = track(new THREE.LatheGeometry(pistonProfile, 32));
+  const pistonGeo = track(new THREE.LatheGeometry(pistonProfile, 64));
   // Rotate so +Y lathe axis aligns along +X (tip at x=0 faces -X inward, rear at x=+0.80 faces +X outward)
   pistonGeo.rotateZ(-Math.PI * 0.5);
 

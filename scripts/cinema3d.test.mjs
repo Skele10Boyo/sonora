@@ -183,29 +183,30 @@ test('GPU Navier-Stokes fluid-solver profiles pass 300-frame peak-audio stabilit
     assert.ok(res.totalEnergy > 0.001, `${profileName} fluid energy must remain alive under audio excitation`);
   }
 
-  // 2. Aspect-matched circular grid budgets from 4:3 to 32:9 + Unleashed defaults (velH 512, dyeW 2048 ultrawide, Jacobi 24)
-  const b43 = computeFluidGridBudget({ aspect: 4 / 3, qualityTier: 0, isSoftwareGl: false, baseJacobiIterations: 24 });
-  const b169 = computeFluidGridBudget({ aspect: 16 / 9, qualityTier: 0, isSoftwareGl: false, baseJacobiIterations: 24 });
-  const b329 = computeFluidGridBudget({ aspect: 32 / 9, qualityTier: 0, isSoftwareGl: false, baseJacobiIterations: 24 });
+  // 2. Aspect-matched circular grid budgets from 4:3 to 32:9 + Smart Native defaults (velH 256, velW 912, dyeW 1024 ultrawide, Jacobi 12)
+  const b43 = computeFluidGridBudget({ aspect: 4 / 3, qualityTier: 0, isSoftwareGl: false, baseJacobiIterations: 12 });
+  const b169 = computeFluidGridBudget({ aspect: 16 / 9, qualityTier: 0, isSoftwareGl: false, baseJacobiIterations: 12 });
+  const b329 = computeFluidGridBudget({ aspect: 32 / 9, qualityTier: 0, isSoftwareGl: false, baseJacobiIterations: 12 });
   assert.ok(Math.abs(b43.velWidth / b43.velHeight - 4 / 3) < 0.08, '4:3 grid must preserve circular vortex aspect');
   assert.ok(Math.abs(b169.velWidth / b169.velHeight - 16 / 9) < 0.08, '16:9 grid must preserve circular vortex aspect');
   assert.ok(Math.abs(b329.velWidth / b329.velHeight - 32 / 9) < 0.14, '32:9 grid must preserve circular vortex aspect');
-  assert.equal(b169.velHeight, 512, 'Unleashed 16:9 velocity height must default to 512');
-  assert.equal(b329.dyeWidth, 2048, 'Unleashed 32:9 ultrawide dye width must reach 2048');
+  assert.equal(b169.velHeight, 256, 'Smart Native 16:9 velocity height must default to 256');
+  assert.equal(b329.velWidth, 912, 'Smart Native 32:9 velocity width must cap at 912');
+  assert.equal(b329.dyeWidth, 1024, 'Smart Native 32:9 ultrawide dye width must cap at 1024');
   assert.ok(b169.dyeWidth > b169.velWidth, 'Dye/Scalar FBO must run at higher resolution than velocity FBO');
 
   // FrameTimeGovernor stepping down Jacobi iterations smoothly under adaptive tiers; software capped <= 144 / <= 512 / <= 8
-  const bTier0 = computeFluidGridBudget({ aspect: 16 / 9, qualityTier: 0, isSoftwareGl: false, baseJacobiIterations: 24 });
-  const bTier2 = computeFluidGridBudget({ aspect: 16 / 9, qualityTier: 2, isSoftwareGl: false, baseJacobiIterations: 24 });
-  const bTier3 = computeFluidGridBudget({ aspect: 16 / 9, qualityTier: 3, isSoftwareGl: false, baseJacobiIterations: 24 });
+  const bTier0 = computeFluidGridBudget({ aspect: 16 / 9, qualityTier: 0, isSoftwareGl: false, baseJacobiIterations: 12 });
+  const bTier2 = computeFluidGridBudget({ aspect: 16 / 9, qualityTier: 2, isSoftwareGl: false, baseJacobiIterations: 12 });
+  const bTier3 = computeFluidGridBudget({ aspect: 16 / 9, qualityTier: 3, isSoftwareGl: false, baseJacobiIterations: 12 });
   const bDefaultT0 = computeFluidGridBudget({ aspect: 16 / 9, qualityTier: 0, isSoftwareGl: false });
   const bDefaultT3 = computeFluidGridBudget({ aspect: 16 / 9, qualityTier: 3, isSoftwareGl: false });
-  const bSw = computeFluidGridBudget({ aspect: 16 / 9, qualityTier: 0, isSoftwareGl: true, baseJacobiIterations: 24 });
-  assert.equal(bTier0.jacobiIterations, 24);
+  const bSw = computeFluidGridBudget({ aspect: 16 / 9, qualityTier: 0, isSoftwareGl: true, baseJacobiIterations: 12 });
+  assert.equal(bTier0.jacobiIterations, 12);
   assert.ok(bTier2.jacobiIterations < bTier0.jacobiIterations, 'Higher governor tier must lower Jacobi iterations');
   assert.ok(bTier3.jacobiIterations < bTier2.jacobiIterations && bTier3.jacobiIterations >= 6, 'Tier 3 Jacobi must step down cleanly with floor 6');
-  assert.equal(bDefaultT0.jacobiIterations, 24);
-  assert.equal(bDefaultT3.jacobiIterations, 18);
+  assert.equal(bDefaultT0.jacobiIterations, 12);
+  assert.equal(bDefaultT3.jacobiIterations, 6);
   assert.ok(bSw.velHeight <= 144, `Software velHeight ${bSw.velHeight} must be <= 144`);
   assert.ok(bSw.dyeWidth <= 512, `Software dyeWidth ${bSw.dyeWidth} must be <= 512`);
   assert.ok(bSw.jacobiIterations <= 8, `Software jacobiIterations ${bSw.jacobiIterations} must be <= 8`);
@@ -215,7 +216,7 @@ test('Cinema 3D VFX modules (planar-reflection, volumetric-strata) evaluate phys
   const { computeReflectionResolution, REFLECTION_EXCLUDE_LAYER } = await import('../app/renderer/planar-reflection.js');
   const { createVolumetricNoise3D, createBlueNoiseTexture } = await import('../app/renderer/volumetric-strata.js');
 
-  // Planar reflection resolution Unleashed budgets: 4K/5K 16:9 -> 2560x1440, 5K 32:9 -> 3840x1080, software -> 640x360
+  // Planar reflection resolution Smart Native budgets: cap 1920x720 (4K/5K 16:9 -> 1280x720, 5K 32:9 -> 1920x540), software -> 640x360
   assert.equal(REFLECTION_EXCLUDE_LAYER, 2);
   const res4k169 = computeReflectionResolution(3840, 2160, 0, false);
   const res5k169 = computeReflectionResolution(5120, 2880, 0, false);
@@ -223,9 +224,9 @@ test('Cinema 3D VFX modules (planar-reflection, volumetric-strata) evaluate phys
   const res5kT2 = computeReflectionResolution(5120, 1440, 2, false);
   const resSw169 = computeReflectionResolution(1920, 1080, 0, true);
   const resSwWide = computeReflectionResolution(2560, 1080, 0, true);
-  assert.deepEqual({ w: res4k169.width, h: res4k169.height }, { w: 2560, h: 1440 }, '4K 16:9 reflection RT must hit 2560x1440');
-  assert.deepEqual({ w: res5k169.width, h: res5k169.height }, { w: 2560, h: 1440 }, '5K 16:9 reflection RT must cap at 2560x1440');
-  assert.deepEqual({ w: res5kT0.width, h: res5kT0.height }, { w: 3840, h: 1080 }, '5K 32:9 reflection RT must hit 3840x1080');
+  assert.deepEqual({ w: res4k169.width, h: res4k169.height }, { w: 1280, h: 720 }, '4K 16:9 reflection RT must cap at 1280x720');
+  assert.deepEqual({ w: res5k169.width, h: res5k169.height }, { w: 1280, h: 720 }, '5K 16:9 reflection RT must cap at 1280x720');
+  assert.deepEqual({ w: res5kT0.width, h: res5kT0.height }, { w: 1920, h: 540 }, '5K 32:9 reflection RT must cap at 1920x540');
   assert.ok(res5kT2.scale < res5kT0.scale, 'Higher governor tier must lower reflection scale');
   assert.deepEqual({ w: resSw169.width, h: resSw169.height }, { w: 640, h: 360 }, 'Software 16:9 reflection RT must cap at 640x360');
   assert.ok(resSwWide.width <= 640 && resSwWide.height <= 360, 'Software ultrawide reflection RT must stay within 640x360');
