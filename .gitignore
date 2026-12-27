@@ -5,3 +5,7 @@ app/dist/
 Thumbs.db
 
 node_modules/
+dist/
+*.exe
+*.blockmap
+*.nsis.7z

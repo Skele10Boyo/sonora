@@ -1,0 +1,89 @@
+name: Windows x64 Desktop Suite
+
+on:
+  push:
+    branches:
+      - kinetic-baseline
+      - main
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows-x64-desktop:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        run: npm install --no-package-lock
+
+      - name: Build standalone & lazy archive chunks
+        run: npm run build
+
+      - name: Generate Windows 11 desktop icon asset
+        run: node scripts/generate-desktop-assets.mjs
+
+      - name: Lint syntax
+        run: npm run lint
+
+      - name: Run unit & packaging test suite
+        run: npm test
+
+      - name: Verify visual build integrity
+        run: node scripts/verify-visuals.mjs
+
+      - name: Package Windows x64 NSIS & Portable executables
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npx electron-builder --win nsis portable --x64 --publish never
+
+      - name: Verify Windows x64 installer and portable outputs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setupFiles = @(Get-ChildItem -Path 'dist' -Filter 'Sonora-Setup-*-x64.exe' -File -ErrorAction SilentlyContinue)
+          $portableFiles = @(Get-ChildItem -Path 'dist' -Filter 'Sonora-Portable-*-x64.exe' -File -ErrorAction SilentlyContinue)
+          if ($setupFiles.Count -eq 0) {
+            throw 'Missing dist/Sonora-Setup-*-x64.exe'
+          }
+          if ($portableFiles.Count -eq 0) {
+            throw 'Missing dist/Sonora-Portable-*-x64.exe'
+          }
+          foreach ($f in ($setupFiles + $portableFiles)) {
+            if ($f.Length -le 0) {
+              throw "Output executable is empty: $($f.FullName)"
+            }
+            Write-Host "Verified $($f.Name) ($($f.Length) bytes)"
+          }
+
+      - name: Upload Windows x64 Desktop Suite artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sonora-Windows-x64-Desktop-Suite
+          if-no-files-found: warn
+          path: |
+            dist/Sonora-Setup-*-x64.exe
+            dist/Sonora-Portable-*-x64.exe
+            dist/latest.yml
+
+      - name: Publish GitHub Release on version tags
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Sonora ${{ github.ref_name }} (Windows x64 Desktop Suite)
+          generate_release_notes: true
+          fail_on_unmatched_files: false
+          files: |
+            dist/Sonora-Setup-*-x64.exe
+            dist/Sonora-Portable-*-x64.exe
+            dist/latest.yml

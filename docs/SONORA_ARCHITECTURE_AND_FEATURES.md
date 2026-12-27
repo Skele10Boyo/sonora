@@ -287,7 +287,39 @@ Every persisted browser storage key is centralized in `app/renderer/storage-keys
 
 - **Build & Lint:** `npm run build` (clean, uncompressed native inline HTML/CSS/JS `sonora-standalone.html` + 3 per-engine HTTP archive chunks — zero Base64 gzip wrappers, zero GLSL stripping, zero byte-size caps), `npm run lint` (`scripts/syntax-check.mjs`).
 - **Verification Suites:**
-  - `scripts/windows-installer.test.mjs` — `.gitattributes`, CRLF enforcement across `.bat`/`.cmd`/`.ps1`, `cmd.exe` batch parsing safety, live French EV Authenticode regex validation, `win-audio-router.ps1` x64 `PropVariant` (`Size = 24`) / `PropVariantClear` / `recover` / endpoint matching, `app/main.js` speaker auto-restore hooks, and orphaned bloat purge assertions.
+  - `scripts/windows-installer.test.mjs` — `.gitattributes`, CRLF enforcement across `.bat`/`.cmd`/`.ps1`, `cmd.exe` batch parsing safety, live French EV Authenticode regex validation, `win-audio-router.ps1` x64 `PropVariant` (`Size = 24`) / `PropVariantClear` / `recover` / endpoint matching, `app/desktop/main.cjs` & `app/desktop/windows-audio-endpoints.cjs` speaker auto-restore hooks, and orphaned bloat purge assertions.
+  - `scripts/desktop-packaging.test.mjs` — repo-wide `.bat` purge & strict `Build-Sonora-Installer.cmd`/`Install-Audio-Driver.cmd` CRLF/browser-free hygiene, binary 7-resolution `build/icon.ico` validation (`256px` RGBA PNG + `16..128px` 32-bit DIBs), Electron security/GPU/tray/`--restore-audio` flags, `windows-audio-endpoints.cjs` sentinel & injection-guard unit tests, `validateWindowBounds`, `electron-builder.yml`, `build/installer.nsh`, `.gitignore`, and `.github/workflows/windows-desktop.yml`.
   - `scripts/inline-dsp-audio.test.mjs` — Offline `48 kHz` / `96 kHz` `InlineDspEngine` + `MasteringDspKernel` Dirac impulse reverb (`Hall` vs `Bypass`, 6 active non-bypass IRs incl. `opera` + `live`/`plate -> studio` aliases), 10-band ISO + 4-band parametric + 5-band EQ & DBFB response, M/S width, `-0.2 dBFS` `1.5ms` true-peak lookahead brickwall limiter (`<= 0.978`), delay-matched unity `A/B Dry` bypass, and hard feedback-loop output-sink interlock.
   - `scripts/feature-registry.test.mjs` — `KEYBOARD_SHORTCUT_REGISTRY` uniqueness/collisions, 1:1 doc coverage of all shortcuts & `SONORA_STORAGE_KEYS`, zero raw `localStorage` literals, zero ghost static DOM IDs, zero orphaned `app/renderer/*.js` modules, 28-rule + All-Nixie hard purge + `DELETED_PRESET_REDIRECTS`, `TEKTRONIX RSA5126B` (`512×256` DPX) protection, `48`-slot `DeckPlateCache`, and Stationary Camera Lock.
 - **Full Suite:** `npm test` (`node --test scripts/*.test.mjs`) and `node scripts/verify-visuals.mjs`.
+
+---
+
+## 7. Native Windows 11 Desktop Suite & Installer (Phase 6)
+
+Sonora ships as a native Windows 11 Electron x64 desktop suite (`app/desktop/main.cjs`, `app/desktop/preload.cjs`, `app/desktop/windows-audio-endpoints.cjs`) with zero browser launchers and zero legacy `.bat` scripts:
+
+- **Distributables (`electron-builder.yml`):**
+  - **`Sonora-Setup-8.4.0-x64.exe`** — Per-user NSIS installer (`oneClick: false`, configurable install directory, Desktop & Start Menu shortcuts, 7-resolution `build/icon.ico`, `asarUnpack: ["app/audio-router/**/*"]`).
+  - **`Sonora-Portable-8.4.0-x64.exe`** — Self-contained x64 portable executable sharing the same unpacked virtual-cable router resources and app icon.
+- **Custom 7-Resolution Icon (`scripts/generate-desktop-assets.mjs` -> `build/icon.ico`):** Pure Node.js `4×4` supersampled rasterizer emitting `256×256` 32-bit RGBA PNG + `128, 64, 48, 32, 24, 16` 32-bit BGRA DIB payloads.
+- **Frameless Windows 11 Chrome & Snap Layouts:**
+  - `titleBarStyle: 'hidden'` paired with `titleBarOverlay` (`color`/`symbolColor` dynamically synced to dark/light themes, `height: 46`) enables native Windows 11 Snap Layouts.
+  - Renderer detects `window.sonoraDesktop` / `window.desktop`, toggles `is-desktop-app`, exposes `#desktopDragStrip` in Minimal mode, and reserves `>= 142px` right-side clearance on `#topbar` via `padding-right: max(150px, calc(100vw - env(titlebar-area-width, calc(100vw - 150px)) + 12px))`.
+- **Single-Instance & Discrete GPU / Pro-Audio Runtime:**
+  - `app.setAppUserModelId('com.sonora.audiostudio')` and `requestSingleInstanceLock()` ensure taskbar grouping and single-instance focus restoration.
+  - Pre-ready Chromium flags: `force_high_performance_gpu`, `ignore-gpu-blocklist`, `enable-gpu-rasterization`, `enable-zero-copy`, `disable-renderer-backgrounding`, `disable-background-timer-throttling`, `autoplay-policy=no-user-gesture-required`.
+  - Window bounds validated against connected displays (`validateWindowBounds`), clamping and centering onto primary display `workArea` after monitor unplug.
+  - Preload exposes one frozen API on both `window.sonoraDesktop` and `window.desktop` with `contextIsolation: true`, `nodeIntegration: false`, `backgroundThrottling: false`, and zero-prompt `media` / `audioCapture` / `speaker-selection` permissions.
+- **System Tray Background Speaker-DSP Mode:**
+  - `closeToTray` (default `true` on `win32`) hides to tray on close while emitting **`sonora:visibility-state`** (`pauseVisuals: true, keepAudioDspLive: true`) so `rAF`/Canvas rendering pauses while `AudioContext`, `InlineDspEngine`, `MasteringDspWorklet`, and `setSinkId` physical speaker routing stay 100% live.
+  - Native tray menu provides bi-directional sync with `InlineDspEngine` and on-deck Sony ES / Car Audio VFDs: **`A/B Dry` Bypass** checkbox, 7-mode **`Soundfield Mode`** radio submenu (`off`, `hall`, `opera`, `church`, `jazz`, `stadium`, `studio`), `VB-Cable Driver Setup…`, `Restore Physical Speakers`, `Close Button Minimizes to Tray`, and `Quit Sonora`.
+- **Crash-Safe Endpoint Sentinel & `--restore-audio` Uninstall Hook:**
+  - **`%APPDATA%\Sonora\audio-endpoint-sentinel.json`** (atomic temp-file rename, superseding legacy `dsp-bridge-state.json`) tracks active virtual-cable redirection; corrupt JSON fails safe to recovery on startup, and endpoint IDs are strictly validated against `SAFE_ENDPOINT_ID_RE` before passing `-TargetId`.
+  - **`--restore-audio`** CLI flag triggers an early synchronous `restoreWinAudioSync({ force: true })` and `app.exit(0)` prior to `requestSingleInstanceLock()` or window creation.
+  - **`build/installer.nsh`** `!macro customUnInstall` executes `"$INSTDIR\Sonora.exe" --restore-audio` before removing installed files so uninstalling never strands Windows audio on `CABLE Input`.
+- **Pure-CRLF `.cmd` Launchers & Automated CI Builds:**
+  - **`Build-Sonora-Installer.cmd`** — Builds standalone assets, generates `build/icon.ico`, and packages `Sonora-Setup-8.4.0-x64.exe` & `Sonora-Portable-8.4.0-x64.exe`.
+  - **`Install-Audio-Driver.cmd`** — Locates `install-virtual-driver.ps1` across dev and unpacked ASAR layouts and runs signed VB-Cable setup.
+  - **`.github/workflows/windows-desktop.yml`** — Builds, lints, tests, runs `verify-visuals.mjs`, packages both x64 `.exe` targets on `windows-latest`, verifies non-empty outputs, uploads `Sonora-Windows-x64-Desktop-Suite` (incl. `latest.yml`), and publishes GitHub Releases on `v*` tags.
+

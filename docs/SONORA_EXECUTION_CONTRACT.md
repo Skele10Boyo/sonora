@@ -260,3 +260,35 @@
 
 ## Phase 3 — Commit, Push & Handoff Report
 - [x] Clean `git status` (`main` & `bun.lock` untouched), committed on `kinetic-baseline`, pushed to `origin/kinetic-baseline`, and delivered Unleashed Reference Rebuild Handoff Report.
+
+---
+
+# Phase 6 Execution Contract — Native Windows 11 Desktop Suite & Installer
+
+**Mandate:** Replace legacy browser-oriented `.bat` launchers with a native Windows 11 Electron x64 desktop suite (`Sonora-Setup-8.4.0-x64.exe` NSIS installer + `Sonora-Portable-8.4.0-x64.exe`), frameless `titleBarOverlay` Snap Layouts, System Tray background Speaker-DSP mode, crash-safe `%APPDATA%\Sonora\audio-endpoint-sentinel.json` recovery with `--restore-audio` uninstall safety, 7-resolution `build/icon.ico`, and automated `windows-latest` CI/release packaging.
+
+## Track A — Electron Desktop Runtime & Endpoint Sentinel (`app/desktop/*`)
+- [x] Create `app/desktop/windows-audio-endpoints.cjs` (atomic `audio-endpoint-sentinel.json` + legacy `dsp-bridge-state.json` recovery, `SAFE_ENDPOINT_ID_RE` injection guard, `validateWindowBounds`, mocked-testable `createWindowsAudioEndpointManager`).
+- [x] Create `app/desktop/preload.cjs` exposing one frozen API on both `window.sonoraDesktop` and `window.desktop`.
+- [x] Create `app/desktop/main.cjs` (early `--restore-audio` exit, 7 GPU/pro-audio Chromium switches, `com.sonora.audiostudio` AppUserModelId, single-instance lock, frameless `titleBarOverlay`, zero-prompt permissions, System Tray `Soundfield Mode` radio submenu + `A/B Dry` bypass + `sonora:visibility-state` pause/resume, exit/signal speaker auto-restore) and delete `app/main.js` and `app/preload.js`.
+
+## Track B — Renderer Desktop Integration & Frameless Chrome (`app/renderer/*`)
+- [x] Update `app/renderer/app.js` (`desktopBridge` / `isDesktopApp` detection, `is-desktop-app` class, `titleBarOverlay` theme sync, bidirectional `pushDesktopDspState()` / `onTrayDspCommand`, `handleDesktopVisibilityState()` pausing rAF while keeping WebAudio DSP live, `window.sonora.getDesktopState` / `setDesktopVisibilityForTest`).
+- [x] Update `app/renderer/index.html` (`#desktopDragStrip`) and `app/renderer/styles.css` (`-webkit-app-region: drag/no-drag`, `>= 142px` right-side caption button clearance across `900px`–`5120px`, Minimal mode drag strip, HUD offset).
+
+## Track C — Assets, Packaging Config & Pure-CRLF `.cmd` Launchers
+- [x] Create `scripts/generate-desktop-assets.mjs` (pure Node.js `4×4` supersampled rasterizer) and generate 7-resolution `build/icon.ico` (`256px` RGBA PNG + `16..128px` 32-bit BGRA DIBs).
+- [x] Create `build/installer.nsh` (`!macro customUnInstall` calling `"$INSTDIR\Sonora.exe" --restore-audio`) and `electron-builder.yml` (`nsis` `Sonora-Setup-${version}-x64.${ext}`, `portable` `Sonora-Portable-${version}-x64.${ext}`, `asarUnpack: ["app/audio-router/**/*"]`).
+- [x] Update root `package.json`, `app/package.json`, and `.gitignore` (`dist/`, `*.exe`, `*.blockmap`, `*.nsis.7z`).
+- [x] Delete legacy `Install-Or-Upgrade-Sonora.bat` / `Install-Sonora-Audio-Driver.bat` and create pure-CRLF, `disabledelayedexpansion`, browser-free `Build-Sonora-Installer.cmd` & `Install-Audio-Driver.cmd`.
+
+## Track D — CI Workflow, Tests & Documentation
+- [x] Create `.github/workflows/windows-desktop.yml` (`windows-latest`, build/assets/lint/test/verify-visuals, `electron-builder --win nsis portable --x64 --publish never`, PowerShell non-empty `.exe` check, `actions/upload-artifact@v4`, tag-triggered `softprops/action-gh-release@v2`).
+- [x] Create `scripts/desktop-packaging.test.mjs` and update `scripts/syntax-check.mjs`, `scripts/windows-installer.test.mjs`, and `scripts/audio-router.test.mjs`.
+- [x] Update `docs/SONORA_ARCHITECTURE_AND_FEATURES.md` (preserving 1:1 `KEYBOARD_SHORTCUT_REGISTRY` and `SONORA_STORAGE_KEYS` tables) and append this Phase 6 checklist to `docs/SONORA_EXECUTION_CONTRACT.md`.
+
+## Coordinator Integration, Verification & Push Gate
+- [x] Installed `electron` & `electron-builder` via `npm install --no-package-lock` (`bun.lock` untouched, zero root `package-lock.json`); removed deprecated `build` block from `app/package.json` and added `directories.app: .` to `electron-builder.yml` so `app/desktop/*`, `app/renderer/*`, `app/audio-router/*`, `build/icon.ico`, and root `node_modules/{audiomotion-analyzer,three}` pack cleanly.
+- [x] Verified `npx electron-builder --win dir --x64 --publish never -c.win.signAndEditExecutable=false` (Linux VM has no `wine`/`makensis`): confirmed `dist/win-unpacked/Sonora.exe`, `app.asar` (`17M` w/ `desktop`, `renderer`, `audio-router`, `icon.ico`, `three`, `audiomotion-analyzer`), `app.asar.unpacked/app/audio-router/*.ps1`, `resources/sonora-standalone.html`, 3 `sonora-archive-*.js` chunks, and `Install-Audio-Driver.cmd`; cleaned `dist/` and `app/dist/`.
+- [x] Verified headless Chromium desktop UI & DSP (`0` console/page errors): `is-desktop-app` class, `topbar` `drag` / buttons `no-drag`, Windows 11 caption clearance `150px` (`900x700`) and `162px` (`1280x720..5120x1440`) with `0` overlaps & `0` overflow, bidirectional Tray <-> `hw-ta-e2000` sync (`opera`, `A/B Dry`, canvas click `HALL`), and `sonora:visibility-state` visual pause (`rafCallsWhileHidden: 0`, `audioContextState: 'running'`, resumed cleanly).
+- [x] Ran `npm run build && npm run lint && npm test && node scripts/verify-visuals.mjs` (exit `0`, `0` warnings, `109` lint files, **`174/174` tests passing**), committed onto `kinetic-baseline`, and pushed to `origin/kinetic-baseline`.

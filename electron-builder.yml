@@ -1,0 +1,52 @@
+appId: com.sonora.audiostudio
+productName: Sonora
+directories:
+  app: .
+  output: dist
+  buildResources: build
+asar: true
+asarUnpack:
+  - app/audio-router/**/*
+files:
+  - app/desktop/**/*
+  - app/renderer/**/*
+  - app/audio-router/**/*
+  - app/assets/**/*
+  - build/icon.ico
+  - node_modules/audiomotion-analyzer/**/*
+  - node_modules/three/build/three.module.js
+  - node_modules/three/build/three.core.js
+  - node_modules/three/examples/jsm/**/*
+extraResources:
+  - from: sonora-standalone.html
+    to: sonora-standalone.html
+  - from: sonora-archive-webgl.js
+    to: sonora-archive-webgl.js
+  - from: sonora-archive-cinema.js
+    to: sonora-archive-cinema.js
+  - from: sonora-archive-canvas.js
+    to: sonora-archive-canvas.js
+  - from: Install-Audio-Driver.cmd
+    to: Install-Audio-Driver.cmd
+win:
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  installerHeaderIcon: build/icon.ico
+  include: build/installer.nsh
+  artifactName: "Sonora-Setup-${version}-x64.${ext}"
+portable:
+  artifactName: "Sonora-Portable-${version}-x64.${ext}"

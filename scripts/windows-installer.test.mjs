@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const rootDir = path.resolve(import.meta.dirname, '..');
-const SKIP_DIRS = new Set(['.git', 'node_modules']);
+const SKIP_DIRS = new Set(['.git', 'node_modules', 'dist']);
 const WIN_SCRIPT_EXTS = new Set(['.bat', '.cmd', '.ps1']);
 
 function collectWindowsScripts(dir, out = []) {
@@ -365,24 +365,31 @@ test('win-audio-router.ps1 defines 24-byte PropVariant, calls PropVariantClear, 
   assert.ok(low.includes('voicemeeter out'), 'win-audio-router.ps1 must match "voicemeeter out"');
 });
 
-test('app/main.js wires speaker auto-restore on exit/signals and startup stale-lock recovery', () => {
-  const mainPath = path.join(rootDir, 'app', 'main.js');
-  const mainJs = fs.readFileSync(mainPath, 'utf8');
+test('app/desktop/main.cjs wires speaker auto-restore on exit/signals and startup stale-lock recovery', () => {
+  const mainPath = path.join(rootDir, 'app', 'desktop', 'main.cjs');
+  const endpointsPath = path.join(rootDir, 'app', 'desktop', 'windows-audio-endpoints.cjs');
+  const mainCjs = fs.readFileSync(mainPath, 'utf8');
+  const endpointsCjs = fs.readFileSync(endpointsPath, 'utf8');
 
   for (const event of ['before-quit', 'window-all-closed']) {
-    const re = new RegExp(`app\\.on\\(['"]${event}['"][\\s\\S]{0,300}?restoreWinAudioSync\\s*\\(`, 'm');
-    assert.match(mainJs, re, `app/main.js must call restoreWinAudioSync() on app '${event}'`);
+    const re = new RegExp(`app\\.on\\(['"]${event}['"][\\s\\S]{0,450}?restoreWinAudioSync\\s*\\(`, 'm');
+    assert.match(mainCjs, re, `app/desktop/main.cjs must call restoreWinAudioSync() on app '${event}'`);
   }
 
   for (const sig of ['SIGINT', 'SIGTERM']) {
-    const re = new RegExp(`process\\.on\\(['"]${sig}['"][\\s\\S]{0,300}?restoreWinAudioSync\\s*\\(`, 'm');
-    assert.match(mainJs, re, `app/main.js must call restoreWinAudioSync() on process '${sig}'`);
+    const re = new RegExp(`process\\.on\\(['"]${sig}['"][\\s\\S]{0,450}?restoreWinAudioSync\\s*\\(`, 'm');
+    assert.match(mainCjs, re, `app/desktop/main.cjs must call restoreWinAudioSync() on process '${sig}'`);
   }
 
   assert.match(
-    mainJs,
+    mainCjs,
+    /recoverOnStartup\s*\(|['"]recover['"]/,
+    "app/desktop/main.cjs must invoke startup stale-lock recovery"
+  );
+  assert.match(
+    endpointsCjs,
     /['"]recover['"]/,
-    "app/main.js must support startup stale-lock recovery ('recover')"
+    "app/desktop/windows-audio-endpoints.cjs must invoke -Action recover on stale sentinel"
   );
 });
 

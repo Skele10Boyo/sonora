@@ -72,6 +72,16 @@ import {
 
 const $ = (id) => document.getElementById(id);
 
+const desktopBridge = window.sonoraDesktop || window.desktop || null;
+const isDesktopApp = Boolean(window.sonoraDesktop?.isDesktopApp || window.desktop?.isElectron);
+if (isDesktopApp) {
+  document.documentElement.classList.add('is-desktop-app');
+  document.body?.classList.add('is-desktop-app');
+  if (document.body) {
+    document.body.dataset.platform = desktopBridge?.platform || 'win32';
+  }
+}
+
 // Precomputed zero-allocation CSS transform & percentage LUTs for 240 FPS telemetry
 const SCALE_X_LUT = new Array(201);
 const SCALE_Y_LUT = new Array(201);
@@ -613,6 +623,7 @@ const state = {
   ghost: false,
   lastCaptureOpts: {},
   deterministicFrozen: false,
+  desktopVisualsPaused: false,
 };
 
 const APP_ZERO_EQ = Object.freeze([0, 0, 0, 0, 0]);
@@ -1862,6 +1873,11 @@ function setTheme(theme, { silent = false } = {}) {
     b.classList.toggle('active', b.dataset.theme === state.theme);
   });
   const light = isLightTheme();
+  desktopBridge?.setTitleBarOverlayColors?.(
+    light
+      ? { color: '#f1f5f9', symbolColor: '#0f172a', height: 46 }
+      : { color: '#0b0e14', symbolColor: '#e2e8f0', height: 46 },
+  );
   ambientBackdrop.setTheme(light, state.theme);
   canvasEngine.setTheme(light, state.theme);
   webglEngine.setTheme(light);
@@ -1939,6 +1955,8 @@ function setDBFB(on, { silent = false } = {}) {
   $('btnDBFB')?.classList.toggle('active', state.dbfb);
   const chk = $('chkDBFB');
   if (chk) chk.checked = state.dbfb;
+  syncDeckDspState();
+  pushDesktopDspState();
   if (!silent) toast(state.dbfb ? `Bass Contour Active (+5.5 dB @ ${state.dbfbFreq || 58} Hz)` : 'Bass Contour Off');
 }
 
@@ -1974,6 +1992,8 @@ function setDSEE(on, { silent = false } = {}) {
   $('btnDSEE')?.classList.toggle('active', state.dsee);
   const chk = $('chkDSEE');
   if (chk) chk.checked = state.dsee;
+  syncDeckDspState();
+  pushDesktopDspState();
   if (!silent) toast(state.dsee ? 'Harmonic Air Shelf Active (+3.8 dB @ 10.5 kHz)' : 'Harmonic Air Off');
 }
 
@@ -2242,7 +2262,10 @@ function setSoundfield(modeId, { silent = false } = {}) {
   const subEl = $('sfDescSub');
   if (subEl) subEl.textContent = meta.desc;
   if (state.tuningOpen) syncTuningConsoleUI();
-  if (state.soundfieldConsoleOpen) syncSoundfieldConsoleUI();
+  syncSoundfieldConsoleUI();
+  updateInlineDspStatusPill();
+  syncDeckDspState();
+  pushDesktopDspState();
   if (!silent) {
     toast(state.soundfield === 'off' ? 'Acoustic Space: Direct / Bypass' : `Acoustic Space: ${meta.name}`);
   }
@@ -2313,7 +2336,7 @@ function setTargetFps(fps, { silent = false } = {}) {
 
   // Engage 128-sample (375 Hz quantum) AudioWorklet telemetry for 120-240+ FPS motion
   audio.setHighRateTelemetry(state.targetFps === 0 || state.targetFps >= 120);
-  window.desktop?.setFrameRate?.(state.targetFps > 0 ? state.targetFps : 240);
+  desktopBridge?.setFrameRate?.(state.targetFps > 0 ? state.targetFps : 240);
 
   document.querySelectorAll('#fpsTargetPills button').forEach((b) => {
     b.classList.toggle('active', Number(b.dataset.fps) === state.targetFps);
@@ -2479,7 +2502,7 @@ async function triggerQuickSystemCapture() {
     openSourceModal();
     return;
   }
-  const isElectron = !!window.desktop?.isElectron;
+  const isElectron = isDesktopApp;
   const opts = isElectron ? {} : { surface: 'browser' };
   state.lastCaptureOpts = opts;
   const ok = await audio.startSystem(opts);
@@ -2506,7 +2529,7 @@ audio.onCaptureIssue = (reason, opts = {}) => {
 
   if (reason === 'no-audio-track') {
     titleEl.textContent = 'No Audio Track Was Shared';
-    descEl.textContent = window.desktop?.isElectron
+    descEl.textContent = isDesktopApp
       ? 'Select a screen or application with audio enabled, or click "Capture Full System Audio" to use direct WASAPI desktop loopback.'
       : 'In your browser picker, toggle ON "Also share tab audio" (for Browser Tabs) or "Share system audio" (for Entire Screen) before clicking Share.';
   } else if (reason === 'unsupported') {
@@ -2514,7 +2537,7 @@ audio.onCaptureIssue = (reason, opts = {}) => {
     descEl.textContent = 'Use a Chromium browser (Chrome, Edge, Brave) for tab/screen audio capture, or select a Loopback / Audio Interface device below.';
   } else {
     titleEl.textContent = 'System Audio Capture Needs Source Selection';
-    descEl.textContent = window.desktop?.isElectron
+    descEl.textContent = isDesktopApp
       ? 'Pick a display or open application window below, or use "OS Native Picker…" to route desktop audio.'
       : 'Choose Browser Tab Audio, Entire Screen Audio, or a Loopback / Audio Interface below.';
   }
@@ -2525,16 +2548,16 @@ audio.onCaptureIssue = (reason, opts = {}) => {
 };
 
 async function refreshCaptureSources() {
-  const isElectron = !!window.desktop?.isElectron;
+  const isElectron = isDesktopApp;
   $('electronCaptureSec')?.classList.toggle('hidden', !isElectron);
   $('browserCaptureSec')?.classList.toggle('hidden', isElectron);
-  if (!isElectron || !window.desktop?.listCaptureSources) return;
+  if (!isElectron || !desktopBridge?.listCaptureSources) return;
 
   const grid = $('captureSourceGrid');
   if (!grid) return;
   grid.innerHTML = '<div class="choice-sub" style="padding:6px 2px">Scanning open displays and application windows…</div>';
 
-  const sources = await window.desktop.listCaptureSources();
+  const sources = await desktopBridge.listCaptureSources();
   grid.innerHTML = '';
   if (!sources || !sources.length) {
     grid.innerHTML = '<div class="choice-sub" style="padding:6px 2px">No enumerable displays found — use "Capture Full System Audio" or "OS Native Picker…" above.</div>';
@@ -2678,15 +2701,15 @@ async function refreshDspBridgeUI() {
   });
   if (prevVal && physical.some((d) => d.deviceId === prevVal)) sel.value = prevVal;
 
-  const isElectronWin = !!(window.desktop?.isElectron && window.desktop?.platform === 'win32');
+  const isElectronWin = !!(isDesktopApp && desktopBridge?.platform === 'win32');
   if (!isElectronWin) {
     if (installBtn) installBtn.style.display = 'none';
     btn.textContent = audio.dspBridgeActive ? 'Stop Bridge & Restore Output' : 'Enable Live Chrome DSP Bridge';
-    txt.textContent = 'Windows Desktop feature: auto-downloads the signed virtual audio driver via Install-Sonora-Audio-Driver.bat (or 1-click in the Windows desktop app) and routes Chrome & Windows playback silently through Sonora EQ to your speakers. (In browser preview, use "Browser Tab Audio" with "Live DSP on Tab Audio" ON above.)';
+    txt.textContent = 'Windows Desktop feature: auto-downloads the signed virtual audio driver via Install-Audio-Driver.cmd (or 1-click in the Windows desktop app) and routes Chrome & Windows playback silently through Sonora EQ to your speakers. (In browser preview, use "Browser Tab Audio" with "Live DSP on Tab Audio" ON above.)';
     return;
   }
 
-  const st = await window.desktop.getDspBridgeStatus().catch(() => null);
+  const st = await desktopBridge?.getDspBridgeStatus?.().catch(() => null);
   const active = !!(audio.dspBridgeActive || st?.bridgeActive);
   const driverReady = !!(st?.driverInstalled || active);
   if (installBtn) installBtn.style.display = driverReady ? 'none' : '';
@@ -3389,7 +3412,7 @@ function buildVisualTab() {
   if (!host) return;
   host.innerHTML = '';
   visualControls.length = 0;
-  const isElectron = !!window.desktop?.isElectron;
+  const isElectron = isDesktopApp;
 
   // Directory Browser Style Selector — choose between all 5 curated concepts + Classic Atlas
   host.appendChild(createDirectoryModeSettingsSection());
@@ -3470,7 +3493,7 @@ function buildVisualTab() {
       chkUncap.onchange = async (e) => {
         state.uncappedFps = !!e.target.checked;
         store.set(SONORA_STORAGE_KEYS.UNCAPPED_FPS, state.uncappedFps);
-        await window.desktop.setUncappedFps?.(state.uncappedFps, false);
+        await desktopBridge?.setUncappedFps?.(state.uncappedFps, false);
         toast(state.uncappedFps
           ? 'Uncapped 240+ GPU flag saved — relaunch Sonora to bypass VSync'
           : 'Native VSync restored on next launch');
@@ -4079,7 +4102,7 @@ function refreshSourcesUI() {
 function buildWindowTab() {
   const host = $('tabWindow');
   if (!host) return;
-  const isElectron = !!window.desktop?.isElectron;
+  const isElectron = isDesktopApp;
 
   host.innerHTML = `
     <div class="section">
@@ -4214,25 +4237,25 @@ function buildWindowTab() {
     if (state.driftOn) setDrift(true);
   };
 
-  if (isElectron) {
-    window.desktop.isAlwaysOnTop().then((on) => { $('chkPin').checked = !!on; });
-    window.desktop.getLogin().then((on) => { $('chkLogin').checked = !!on; });
+  if (isElectron && desktopBridge) {
+    desktopBridge.isAlwaysOnTop?.().then((on) => { const el = $('chkPin'); if (el) el.checked = !!on; });
+    desktopBridge.getLogin?.().then((on) => { const el = $('chkLogin'); if (el) el.checked = !!on; });
     $('chkPin').onchange = async (e) => {
-      const on = await window.desktop.toggleAlwaysOnTop(e.target.checked);
+      const on = await desktopBridge.toggleAlwaysOnTop?.(e.target.checked);
       e.target.checked = !!on;
       toast(on ? 'Pinned Always on Top' : 'Always on Top disabled');
     };
     $('chkGhost').onchange = async (e) => {
-      state.ghost = await window.desktop.setGhostMode(e.target.checked);
+      state.ghost = await desktopBridge.setGhostMode?.(e.target.checked);
       toast(state.ghost ? 'Ghost Mode on — press Ctrl+Shift+G to exit' : 'Ghost Mode off');
     };
     $('chkAwake').onchange = (e) => {
       state.keepAwake = e.target.checked;
       store.set(SONORA_STORAGE_KEYS.KEEP_AWAKE, state.keepAwake);
-      window.desktop.keepAwake(state.keepAwake);
+      desktopBridge.keepAwake?.(state.keepAwake);
     };
     $('chkLogin').onchange = async (e) => {
-      const on = await window.desktop.setLogin(e.target.checked);
+      const on = await desktopBridge.setLogin?.(e.target.checked);
       e.target.checked = !!on;
       toast(on ? 'Sonora will launch at login' : 'Removed from login items');
     };
@@ -4242,7 +4265,7 @@ function buildWindowTab() {
       const v = Number(op.value);
       $('opacVal').textContent = `${Math.round(v * 100)}%`;
       paintRange(op);
-      window.desktop.setOpacity(v);
+      desktopBridge.setOpacity?.(v);
     };
   }
 }
@@ -4331,6 +4354,9 @@ function setMasterBypass(bypass, { silent = false } = {}) {
   state.masterBypass = audio.setMasterBypass(bypass);
   $('btnMasterAB')?.classList.toggle('active', state.masterBypass);
   $('btnTcBypass')?.classList.toggle('active', state.masterBypass);
+  updateInlineDspStatusPill();
+  syncDeckDspState();
+  pushDesktopDspState();
   if (!silent) {
     toast(state.masterBypass ? 'A/B Compare: DRY UNCOLORED SIGNAL' : 'A/B Compare: EQ & DSP ACTIVE');
   }
@@ -4924,8 +4950,8 @@ async function takeSnapshot() {
   ctx.drawImage(srcCanvas, 0, 0);
   const dataUrl = out.toDataURL('image/png');
 
-  if (window.desktop?.screenshot) {
-    const res = await window.desktop.screenshot(dataUrl);
+  if (desktopBridge?.screenshot) {
+    const res = await desktopBridge.screenshot(dataUrl);
     if (res?.saved) toast('Saved snapshot');
   } else {
     const a = document.createElement('a');
@@ -4974,9 +5000,9 @@ function toggleVideoRecord() {
       const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
       const fname = `Sonora-${state.presetId}-${stamp}.webm`;
 
-      if (window.desktop?.saveVideo) {
+      if (desktopBridge?.saveVideo) {
         const buf = await blob.arrayBuffer();
-        const res = await window.desktop.saveVideo(buf, fname);
+        const res = await desktopBridge.saveVideo(buf, fname);
         if (res?.saved) toast('Saved WebM clip');
       } else {
         const a = document.createElement('a');
@@ -5439,7 +5465,7 @@ window.addEventListener('keydown', (e) => {
         $('gallery').classList.contains('open') ? closeGallery() : openGallery();
       }
       break;
-    case 't': case 'T': window.desktop?.toggleAlwaysOnTop?.(); break;
+    case 't': case 'T': desktopBridge?.toggleAlwaysOnTop?.(); break;
     case 'm': case 'M': setUIShell(state.ui === 'minimal' ? 'studio' : 'minimal'); break;
     case 'f': case 'F':
       if (!e.shiftKey) toggleFullscreen();
@@ -5456,8 +5482,8 @@ window.addEventListener('keydown', (e) => {
 });
 
 function toggleFullscreen() {
-  if (window.desktop?.toggleFullscreen) {
-    window.desktop.toggleFullscreen();
+  if (desktopBridge?.toggleFullscreen) {
+    desktopBridge.toggleFullscreen();
   } else if (!document.fullscreenElement) {
     document.documentElement.requestFullscreen?.().catch(() => {});
   } else {
@@ -5658,15 +5684,15 @@ function wireUI() {
   const btnInstallDriver = $('btnInstallDspDriver');
   if (btnInstallDriver) {
     btnInstallDriver.onclick = async () => {
-      if (!window.desktop?.installDspDriver) {
-        toast('Run Install-Sonora-Audio-Driver.bat on Windows to download and install the signed virtual audio driver.');
+      if (!desktopBridge?.installDspDriver) {
+        toast('Run Install-Audio-Driver.cmd on Windows to download and install the signed virtual audio driver.');
         return;
       }
       const prevLabel = btnInstallDriver.textContent;
       btnInstallDriver.disabled = true;
       btnInstallDriver.textContent = 'Installing Driver…';
       try {
-        const res = await window.desktop.installDspDriver();
+        const res = await desktopBridge.installDspDriver();
         if (res && res.ok) {
           toast(res.message || 'Signed virtual audio driver installed.');
         } else {
@@ -5686,7 +5712,7 @@ function wireUI() {
   const btnBridge = $('btnToggleDspBridge');
   if (btnBridge) {
     btnBridge.onclick = async () => {
-      const status = await window.desktop?.getDspBridgeStatus?.().catch(() => null);
+      const status = await desktopBridge?.getDspBridgeStatus?.().catch(() => null);
       if (audio.dspBridgeActive || status?.bridgeActive) {
         await audio.stopDspBridge();
         refreshDspBridgeUI();
@@ -5694,7 +5720,7 @@ function wireUI() {
       }
       const sinkId = $('dspPhysicalOutputSelect')?.value || $('sourceOutputSelect')?.value || '';
       state.dspPhysicalSinkId = sinkId;
-      if (!window.desktop?.startDspBridge) {
+      if (!desktopBridge?.startDspBridge) {
         toast('In browser mode, click "Browser Tab Audio" above with "Live DSP on Tab Audio" enabled to process Chrome audio in real time');
         return;
       }
@@ -6568,20 +6594,38 @@ function wireUI() {
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       analyzer.toggleAnalyzer(false);
-    } else {
+    } else if (!state.desktopVisualsPaused) {
+      lastRenderMs = performance.now();
       if (activePreset.engine === 'am') wakeAmEngine(3);
       scheduleNextTick();
     }
   });
 
+  // Desktop Visibility State (pause visual rAF while keeping audio DSP output live)
+  desktopBridge?.onVisibilityState?.((vis) => handleDesktopVisibilityState(vis));
+  desktopBridge?.getVisibilityState?.()?.then?.((vis) => {
+    if (vis) handleDesktopVisibilityState(vis);
+  })?.catch?.(() => {});
+
+  // Electron System Tray DSP Commands (bidirectional sync)
+  desktopBridge?.onTrayDspCommand?.((cmd) => {
+    handleTrayDspCommand(cmd, { fromLegacy: false });
+  });
+
   // Electron System Tray Commands
-  window.desktop?.onTrayCommand?.((cmd) => {
+  desktopBridge?.onTrayCommand?.((cmd) => {
     if (cmd === 'capture-system') triggerQuickSystemCapture();
     else if (cmd === 'open-sources') openSourceModal();
     else if (cmd === 'next-preset') stepPreset(1);
     else if (cmd === 'shuffle-preset') shufflePreset();
     else if (cmd === 'cycle-ui') cycleUIShell();
     else if (cmd === 'toggle-mini') setUIShell(state.ui === 'minimal' ? 'studio' : 'minimal');
+    else if (cmd === 'toggle-ab-dry') handleTrayDspCommand({ type: 'toggle-ab-dry' }, { fromLegacy: true });
+    else if (cmd === 'setup-vbcable') handleTrayDspCommand({ type: 'setup-vbcable' }, { fromLegacy: true });
+    else if (cmd === 'restore-speakers') handleTrayDspCommand({ type: 'restore-speakers' }, { fromLegacy: true });
+    else if (typeof cmd === 'string' && cmd.startsWith('soundfield:')) {
+      handleTrayDspCommand({ type: 'set-soundfield', value: cmd.slice('soundfield:'.length) }, { fromLegacy: true });
+    }
   });
 }
 
@@ -6777,6 +6821,8 @@ function renderSourceHubMeters(data, t) {
 /* ---------------- Master Zero-Allocation Up-to-240fps Render Loop ---------------- */
 const BRAND_WEIGHTS = [0.55, 1.0, 0.78, 0.45];
 let rafPending = false;
+let rafId = 0;
+let _lastTrayDspAbAt = 0;
 let lastRenderMs = performance.now();
 let fpsFrames = 0;
 let fpsLastStamp = performance.now();
@@ -6868,20 +6914,93 @@ function syncDeckDspState(frameData = null) {
   }
 }
 
+function pushDesktopDspState() {
+  desktopBridge?.notifyDspState?.({
+    soundfield: state.soundfield,
+    abDry: Boolean(state.masterBypass),
+    masterBypass: Boolean(state.masterBypass),
+    dbfb: Boolean(state.dbfb),
+    dsee: Boolean(state.dsee),
+    presetId: state.presetId,
+  });
+}
+
+async function restoreSpeakersFromTray() {
+  try {
+    if (typeof audio.stopWindowsDspBridge === 'function') {
+      await audio.stopWindowsDspBridge();
+    } else if (typeof audio.stopDspBridge === 'function') {
+      await audio.stopDspBridge();
+    } else if (desktopBridge?.restoreSpeakersNow) {
+      await desktopBridge.restoreSpeakersNow();
+    }
+    await refreshDspBridgeUI();
+    toast('Physical Windows speakers restored');
+  } catch (err) {
+    toast(err?.message || 'Could not restore speakers automatically');
+  }
+}
+
+function handleTrayDspCommand(cmd, { fromLegacy = false } = {}) {
+  if (!cmd || typeof cmd !== 'object') return;
+  const { type, value } = cmd;
+  if (type === 'toggle-ab-dry') {
+    if (fromLegacy && performance.now() - _lastTrayDspAbAt < 50) return;
+    if (!fromLegacy) _lastTrayDspAbAt = performance.now();
+    setMasterBypass(!state.masterBypass);
+  } else if (type === 'set-ab-dry') {
+    if (!fromLegacy) _lastTrayDspAbAt = performance.now();
+    setMasterBypass(Boolean(value));
+  } else if (type === 'set-soundfield') {
+    setSoundfield(typeof value === 'string' && value ? value : 'off');
+  } else if (type === 'setup-vbcable') {
+    openSourceModal();
+    $('dspBridgeSec')?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+    toast('Use Install Virtual Audio Driver or run Install-Audio-Driver.cmd to set up VB-Cable.');
+  } else if (type === 'restore-speakers') {
+    restoreSpeakersFromTray();
+  }
+}
+
+function handleDesktopVisibilityState(vis) {
+  const nextPaused = Boolean(vis?.pauseVisuals);
+  const wasPaused = Boolean(state.desktopVisualsPaused);
+  state.desktopVisualsPaused = nextPaused;
+  if (nextPaused) {
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+    rafPending = false;
+    if (activePreset.engine === 'am') {
+      analyzer.toggleAnalyzer(false);
+    }
+    return;
+  }
+  if (wasPaused || !rafPending) {
+    lastRenderMs = performance.now();
+    if (activePreset.engine === 'am') {
+      wakeAmEngine(4);
+    }
+    scheduleNextTick();
+  }
+}
+
 function dbToNorm(db) {
   return Math.max(0, Math.min(1, (db + 60) / 60));
 }
 
 function scheduleNextTick() {
-  if (!rafPending && !document.hidden && !state.deterministicFrozen) {
+  if (!rafPending && !document.hidden && !state.deterministicFrozen && !state.desktopVisualsPaused) {
     rafPending = true;
-    requestAnimationFrame(tick);
+    rafId = requestAnimationFrame(tick);
   }
 }
 
 function tick(t) {
   rafPending = false;
-  if (document.hidden || state.deterministicFrozen) return;
+  rafId = 0;
+  if (document.hidden || state.deterministicFrozen || state.desktopVisualsPaused) return;
 
   // Drift-compensated frame pacing when user selects a specific cap < 240 FPS;
   // when targetFps === 0 (Auto VSync) or 240, render every single rAF natively up to 240Hz+
@@ -7717,6 +7836,15 @@ window.sonora = {
   renderDeterministicFrame,
   unfreeze: unfreezeDeterministicLoop,
   getCatalogSummary: () => buildTierAuditReport(allPresets()),
+  getDesktopState: () => ({
+    isDesktopApp,
+    desktopVisualsPaused: Boolean(state.desktopVisualsPaused),
+    rafPending,
+    soundfield: state.soundfield,
+    masterBypass: Boolean(state.masterBypass),
+    audioContextState: audio?.ctx?.state || 'suspended',
+  }),
+  setDesktopVisibilityForTest: (vis) => handleDesktopVisibilityState(vis),
 };
 window.audioMotion = analyzer;
 
@@ -7801,7 +7929,8 @@ sovereignUX?.syncTheme?.(isLightTheme(), state.theme);
 setStageLighting({ rig: state.lightRig, exposure: state.stageExp, bloom: state.stageBloom }, { silent: true });
 syncAtlasArchiveToggle();
 applyPreset(state.presetId, { silent: true, immediate: true });
-window.desktop?.keepAwake?.(state.keepAwake);
+pushDesktopDspState();
+desktopBridge?.keepAwake?.(state.keepAwake);
 scheduleNextTick();
 wake();
 initGpuBenchHud();

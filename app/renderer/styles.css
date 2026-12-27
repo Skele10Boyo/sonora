@@ -7052,3 +7052,136 @@ body[data-ui="meters"] .live-telemetry-pill {
   color: var(--accent-cyan);
   margin: 4px 0 2px;
 }
+
+/* ---------------- Native Windows 11 Desktop Titlebar & Caption Clearance ---------------- */
+.desktop-drag-strip {
+  display: none;
+}
+
+body.is-desktop-app[data-ui="minimal"] .desktop-drag-strip {
+  display: block;
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 150px;
+  height: 32px;
+  -webkit-app-region: drag;
+  pointer-events: auto;
+  z-index: 24;
+}
+
+body.is-desktop-app #topbar {
+  -webkit-app-region: drag;
+  user-select: none;
+  padding-right: max(150px, calc(100vw - env(titlebar-area-width, calc(100vw - 150px)) + 12px));
+  box-sizing: border-box;
+}
+
+body.is-desktop-app #topbar button,
+body.is-desktop-app #topbar a,
+body.is-desktop-app #topbar input,
+body.is-desktop-app #topbar select,
+body.is-desktop-app #topbar label,
+body.is-desktop-app #topbar .brand-btn,
+body.is-desktop-app #topbar .source-pill,
+body.is-desktop-app #topbar .preset-nav,
+body.is-desktop-app #topbar .action-pill,
+body.is-desktop-app #topbar .top-icons,
+body.is-desktop-app #topbar .icon-btn,
+body.is-desktop-app #topbar .color-tray-wrap,
+body.is-desktop-app #topbar .color-tray-popover {
+  -webkit-app-region: no-drag;
+}
+
+body.is-desktop-app .live-telemetry-pill {
+  top: auto;
+  right: auto;
+  max-width: calc(100vw - 166px);
+}
+
+body.is-desktop-app .gpu-bench-hud {
+  top: max(58px, calc(env(titlebar-area-height, 46px) + 12px));
+}
+
+body.is-desktop-app[data-ui="minimal"] .spec-color-pill,
+body.is-desktop-app[data-ui="minimal"] .rec-badge {
+  top: max(54px, calc(env(titlebar-area-height, 46px) + 8px));
+}
+
+@media (max-width: 1180px) {
+  body.is-desktop-app #topbar {
+    gap: 8px;
+    padding-left: 10px;
+    padding-right: 150px;
+  }
+
+  body.is-desktop-app #topbar .chip-cat,
+  body.is-desktop-app #topbar .source-mini-meter {
+    display: none;
+  }
+
+  body.is-desktop-app #topbar .source-pill {
+    max-width: 168px;
+  }
+}
+
+@media (max-width: 980px) {
+  body.is-desktop-app #topbar {
+    gap: 6px;
+    padding-left: 8px;
+    padding-right: 150px;
+  }
+
+  body.is-desktop-app #topbar .brand-word,
+  body.is-desktop-app #topbar .chip-cat,
+  body.is-desktop-app #topbar .source-mini-meter {
+    display: none;
+  }
+
+  body.is-desktop-app #topbar .top-left,
+  body.is-desktop-app #topbar .top-right {
+    gap: 4px;
+  }
+
+  body.is-desktop-app #topbar .brand-btn {
+    padding: 0 7px;
+    gap: 0;
+  }
+
+  body.is-desktop-app #topbar .source-pill {
+    max-width: 132px;
+    padding: 0 7px;
+    gap: 5px;
+  }
+
+  body.is-desktop-app #topbar .preset-nav {
+    gap: 2px;
+  }
+
+  body.is-desktop-app #topbar .preset-chip {
+    padding: 0 8px;
+    gap: 5px;
+    font-size: 11.5px;
+  }
+
+  body.is-desktop-app #topbar .top-right .action-pill {
+    padding: 0 7px;
+    font-size: 11px;
+    gap: 4px;
+  }
+
+  body.is-desktop-app #topbar .top-icons {
+    gap: 2px;
+  }
+
+  body.is-desktop-app #topbar .icon-btn {
+    width: 26px;
+    height: 26px;
+  }
+
+  body.is-desktop-app #topbar .icon-btn.sm {
+    width: 24px;
+    height: 24px;
+  }
+}
+

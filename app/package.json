@@ -4,7 +4,7 @@
   "version": "8.4.0",
   "type": "module",
   "description": "Precision desktop & web audio spectrum analyzer, ITU-R BS.1770-4 mastering meter suite, photorealistic machined Hi-Fi hardware decks, scientific lab instruments, and on-demand 3D visual environments.",
-  "main": "main.js",
+  "main": "desktop/main.cjs",
   "author": "Sonora Studio",
   "license": "MIT",
   "scripts": {
@@ -22,68 +22,5 @@
   "devDependencies": {
     "electron": "^35.0.0",
     "electron-builder": "^25.1.8"
-  },
-  "build": {
-    "appId": "com.sonora.audiomotion",
-    "productName": "Sonora",
-    "directories": {
-      "output": "dist"
-    },
-    "asarUnpack": [
-      "audio-router/**/*"
-    ],
-    "files": [
-      "main.js",
-      "preload.js",
-      "renderer/**/*",
-      "assets/**/*",
-      "audio-router/**/*",
-      "node_modules/audiomotion-analyzer/src/**/*",
-      "node_modules/three/build/**/*",
-      "node_modules/three/examples/jsm/**/*"
-    ],
-    "extraResources": [
-      {
-        "from": "../sonora-standalone.html",
-        "to": "sonora-standalone.html"
-      },
-      {
-        "from": "../sonora-archive-webgl.js",
-        "to": "sonora-archive-webgl.js"
-      },
-      {
-        "from": "../sonora-archive-cinema.js",
-        "to": "sonora-archive-cinema.js"
-      },
-      {
-        "from": "../sonora-archive-canvas.js",
-        "to": "sonora-archive-canvas.js"
-      }
-    ],
-    "win": {
-      "target": [
-        {
-          "target": "portable",
-          "arch": [
-            "x64"
-          ]
-        },
-        {
-          "target": "nsis",
-          "arch": [
-            "x64"
-          ]
-        }
-      ],
-      "icon": "assets/icon.ico"
-    },
-    "mac": {
-      "category": "public.app-category.music",
-      "icon": "assets/icon.png"
-    },
-    "linux": {
-      "category": "AudioVideo",
-      "icon": "assets/icon.png"
-    }
   }
 }

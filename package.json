@@ -3,15 +3,24 @@
   "version": "8.4.0",
   "private": true,
   "type": "module",
+  "main": "app/desktop/main.cjs",
   "scripts": {
     "dev": "node server.mjs",
     "start": "node server.mjs",
     "build": "node app/build-preview.mjs",
     "lint": "node scripts/syntax-check.mjs",
-    "test": "node --test scripts/*.test.mjs"
+    "test": "node --test scripts/*.test.mjs",
+    "desktop": "electron .",
+    "desktop:assets": "node scripts/generate-desktop-assets.mjs",
+    "dist:win:dir": "npm run build && node scripts/generate-desktop-assets.mjs && electron-builder --win dir --x64 --publish never",
+    "dist:win": "npm run build && node scripts/generate-desktop-assets.mjs && electron-builder --win nsis portable --x64 --publish never"
   },
   "dependencies": {
     "audiomotion-analyzer": "^4.5.4",
     "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^26.18.0"
   }
 }

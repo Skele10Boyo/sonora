@@ -28,8 +28,8 @@ test('Windows virtual audio driver auto-installer enforces TLS, signature verifi
 
 test('Windows batch and PowerShell scripts use pure CRLF without UTF-8 BOM', () => {
   const winScripts = [
-    'Install-Sonora-Audio-Driver.bat',
-    'Install-Or-Upgrade-Sonora.bat',
+    'Install-Audio-Driver.cmd',
+    'Build-Sonora-Installer.cmd',
     path.join('app', 'audio-router', 'install-virtual-driver.ps1'),
     path.join('app', 'audio-router', 'win-audio-router.ps1'),
   ];
@@ -45,23 +45,26 @@ test('Windows batch and PowerShell scripts use pure CRLF without UTF-8 BOM', () 
   }
 });
 
-test('Windows batch launchers and Electron IPC wire the automated virtual audio driver installer end-to-end', () => {
-  const standaloneBat = fs.readFileSync(path.join(rootDir, 'Install-Sonora-Audio-Driver.bat'), 'utf8');
-  const upgradeBat = fs.readFileSync(path.join(rootDir, 'Install-Or-Upgrade-Sonora.bat'), 'utf8');
-  const mainJs = fs.readFileSync(path.join(rootDir, 'app', 'main.js'), 'utf8');
-  const preloadJs = fs.readFileSync(path.join(rootDir, 'app', 'preload.js'), 'utf8');
+test('Windows .cmd launchers and Electron IPC wire the automated virtual audio driver installer end-to-end', () => {
+  const driverCmd = fs.readFileSync(path.join(rootDir, 'Install-Audio-Driver.cmd'), 'utf8');
+  const buildCmd = fs.readFileSync(path.join(rootDir, 'Build-Sonora-Installer.cmd'), 'utf8');
+  const mainCjs = fs.readFileSync(path.join(rootDir, 'app', 'desktop', 'main.cjs'), 'utf8');
+  const preloadCjs = fs.readFileSync(path.join(rootDir, 'app', 'desktop', 'preload.cjs'), 'utf8');
+  const endpointsCjs = fs.readFileSync(path.join(rootDir, 'app', 'desktop', 'windows-audio-endpoints.cjs'), 'utf8');
   const indexHtml = fs.readFileSync(path.join(rootDir, 'app', 'renderer', 'index.html'), 'utf8');
   const appJs = fs.readFileSync(path.join(rootDir, 'app', 'renderer', 'app.js'), 'utf8');
 
-  assert.match(standaloneBat, /install-virtual-driver\.ps1/);
-  assert.match(standaloneBat, /disabledelayedexpansion/i);
-  assert.match(upgradeBat, /install-virtual-driver\.ps1/);
-  assert.match(upgradeBat, /disabledelayedexpansion/i);
-  assert.match(mainJs, /ipcMain\.handle\('install-dsp-driver'/);
-  assert.match(mainJs, /ipcMain\.handle\('recover-dsp-bridge'/);
-  assert.match(mainJs, /runWinAudioRouter\('recover'\)/);
-  assert.match(preloadJs, /installDspDriver:\s*\(\)\s*=>\s*ipcRenderer\.invoke\('install-dsp-driver'\)/);
-  assert.match(preloadJs, /recoverDspBridge:\s*\(\)\s*=>\s*ipcRenderer\.invoke\('recover-dsp-bridge'\)/);
+  assert.match(driverCmd, /install-virtual-driver\.ps1/);
+  assert.match(driverCmd, /disabledelayedexpansion/i);
+  assert.match(buildCmd, /electron-builder/);
+  assert.match(buildCmd, /generate-desktop-assets\.mjs/);
+  assert.match(buildCmd, /disabledelayedexpansion/i);
+  assert.match(mainCjs, /ipcMain\.handle\('install-dsp-driver'/);
+  assert.match(mainCjs, /ipcMain\.handle\('recover-dsp-bridge'/);
+  assert.match(mainCjs, /recoverOnStartup\s*\(/);
+  assert.match(endpointsCjs, /['"]recover['"]/);
+  assert.match(preloadCjs, /installDspDriver:\s*\(\)\s*=>\s*ipcRenderer\.invoke\('install-dsp-driver'\)/);
+  assert.match(preloadCjs, /recoverDspBridge:\s*\(\)\s*=>\s*ipcRenderer\.invoke\('recover-dsp-bridge'\)/);
   assert.match(indexHtml, /id="btnInstallDspDriver"/);
-  assert.match(appJs, /window\.desktop\?\.installDspDriver/);
+  assert.match(appJs, /(?:desktopBridge|window\.sonoraDesktop|window\.desktop)\?\.installDspDriver/);
 });
