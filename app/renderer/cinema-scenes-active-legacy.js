@@ -1,14 +1,68 @@
 // Sonora Cinema 3D — Active Legacy Showcase Builder (Ferrofluid Crown Only)
-// All 5 banned builders (CERN LHC, Tesla Plasma, Infinity Mirror, Kinetic Chandelier,
-// Quantum Bloch) have been hard-purged.
+// Zero-copper rebuild: matte-black anodized obsidian aluminum (0x0b0e13, r=0.44, m=0.86)
+// and dark CNC brushed gunmetal titanium (0x222832, r=0.23, m=0.94), cool ice-platinum
+// studio lighting & reflections, custom GLSL3 wet-obsidian planar mirror bench.
 // Zero circular imports: depends ONLY on leaf renderer modules.
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { SCALE_TIERS } from './audio-ballistics.js';
-import { createPlanarReflection, createWetSurfaceMaterial } from './planar-reflection.js';
+import { createPlanarReflection, REFLECTION_EXCLUDE_LAYER } from './planar-reflection.js';
 import { createVolumetricStrataLayer } from './volumetric-strata.js';
 import { NavierStokesSolver } from './fluid-solver.js';
+
+const _tintColor = new THREE.Color(0xffffff);
+
+const GLSL3_FERRO_SAFETY = `
+bool isBadFloat(float x) {
+  return !(x == x) || abs(x) > 65000.0;
+}
+float safeFloat(float x, float fallback) {
+  return isBadFloat(x) ? fallback : x;
+}
+vec3 safeVec3(vec3 v) {
+  return vec3(
+    isBadFloat(v.x) ? 0.0 : v.x,
+    isBadFloat(v.y) ? 0.0 : v.y,
+    isBadFloat(v.z) ? 0.0 : v.z
+  );
+}
+vec3 safeNormalize(vec3 v, vec3 fallback) {
+  vec3 s = safeVec3(v);
+  float lenSq = dot(s, s);
+  if (lenSq < 1e-8 || isBadFloat(lenSq)) return fallback;
+  return s * inversesqrt(lenSq);
+}
+float sqr(float x) {
+  float s = safeFloat(x, 0.0);
+  return s * s;
+}
+float safePow(float x, float y) {
+  return pow(max(1e-5, safeFloat(x, 1e-5)), y);
+}
+vec3 clampHdr(vec3 c) {
+  return clamp(safeVec3(c), vec3(0.0), vec3(22.0));
+}
+vec3 applyLuminanceTint(vec3 base, vec3 tintCol, float tintStr) {
+  float t = clamp(safeFloat(tintStr, 0.0), 0.0, 1.0);
+  if (t <= 0.004) return base;
+  vec3 sBase = safeVec3(base);
+  float lum = dot(sBase, vec3(0.2126, 0.7152, 0.0722));
+  float blackMask = smoothstep(0.005, 0.075, lum);
+  vec3 sTint = max(vec3(0.04), safeVec3(tintCol));
+  float tintLum = max(0.16, dot(sTint, vec3(0.2126, 0.7152, 0.0722)));
+  vec3 normTint = clamp(sTint / tintLum, vec3(0.12), vec3(2.8));
+  vec3 shifted = mix(vec3(lum), sBase, 0.28) * mix(vec3(1.0), normTint, 0.90);
+  float shiftLum = max(1e-4, dot(shifted, vec3(0.2126, 0.7152, 0.0722)));
+  shifted *= lum / shiftLum;
+  return mix(sBase, shifted, t * blackMask);
+}
+`;
+
+function clamp01(v) {
+  if (!Number.isFinite(v)) return 0;
+  return v < 0 ? 0 : (v > 1 ? 1 : v);
+}
 
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -222,56 +276,78 @@ function createRadialDiskObstacleTexture(innerRadiusNorm = 0.18, outerWallNorm =
 }
 
 /**
- * Procedural 2048px (512px when software GL) studio softbox equirectangular reflection texture
- * so liquid chrome ferrofluid spikes catch crisp architectural diffuser bars & warm coil rims.
+ * Procedural 2048px (512px when software GL) neutral cool-white & soft ice-platinum
+ * studio softbox equirectangular reflection texture for liquid black-chrome ferrofluid spikes.
  */
 function createStudioSoftboxEnvTexture(isSoft = false) {
   const w = isSoft ? 512 : 2048;
   const h = isSoft ? 256 : 1024;
+  if (typeof document === 'undefined' || !document.createElement) {
+    const data = new Uint8Array(64 * 32 * 4);
+    for (let y = 0; y < 32; y++) {
+      const topStrip = y >= 4 && y <= 6 ? 210 : 12;
+      for (let x = 0; x < 64; x++) {
+        const i = (y * 64 + x) * 4;
+        data[i] = Math.round(topStrip * 0.88);
+        data[i + 1] = Math.round(topStrip * 0.94);
+        data[i + 2] = Math.min(255, Math.round(topStrip * 1.02));
+        data[i + 3] = 255;
+      }
+    }
+    const fallback = new THREE.DataTexture(data, 64, 32, THREE.RGBAFormat);
+    fallback.minFilter = THREE.LinearFilter;
+    fallback.magFilter = THREE.LinearFilter;
+    fallback.wrapS = THREE.RepeatWrapping;
+    fallback.wrapT = THREE.ClampToEdgeWrapping;
+    fallback.colorSpace = THREE.LinearSRGBColorSpace;
+    fallback.needsUpdate = true;
+    return fallback;
+  }
+
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext('2d');
   if (ctx) {
     const bg = ctx.createLinearGradient(0, 0, 0, h);
-    bg.addColorStop(0.0, '#101828');
-    bg.addColorStop(0.45, '#070b14');
-    bg.addColorStop(0.55, '#04060c');
+    bg.addColorStop(0.0, '#0f1624');
+    bg.addColorStop(0.45, '#070b13');
+    bg.addColorStop(0.55, '#04060b');
     bg.addColorStop(1.0, '#020307');
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, w, h);
 
-    // Overhead key softbox arch strip
-    ctx.fillStyle = 'rgba(220, 238, 255, 0.92)';
+    // Overhead cool-white softbox arch strip
+    ctx.fillStyle = 'rgba(224, 236, 250, 0.94)';
     ctx.fillRect(w * 0.14, h * 0.14, w * 0.72, h * 0.045);
 
-    // Twin vertical rim diffusers (ice blue left, crisp white right)
+    // Twin vertical cool-platinum studio diffusers (symmetric crisp white & ice-platinum)
     const rimL = ctx.createLinearGradient(w * 0.04, 0, w * 0.12, 0);
-    rimL.addColorStop(0, 'rgba(90,190,255,0)');
-    rimL.addColorStop(0.5, 'rgba(150,220,255,0.88)');
-    rimL.addColorStop(1, 'rgba(90,190,255,0)');
+    rimL.addColorStop(0, 'rgba(165,198,236,0)');
+    rimL.addColorStop(0.5, 'rgba(210,228,248,0.88)');
+    rimL.addColorStop(1, 'rgba(165,198,236,0)');
     ctx.fillStyle = rimL;
     ctx.fillRect(w * 0.04, h * 0.22, w * 0.08, h * 0.36);
 
     const rimR = ctx.createLinearGradient(w * 0.88, 0, w * 0.96, 0);
-    rimR.addColorStop(0, 'rgba(255,168,82,0)');
-    rimR.addColorStop(0.5, 'rgba(255,188,108,0.86)');
-    rimR.addColorStop(1, 'rgba(255,168,82,0)');
+    rimR.addColorStop(0, 'rgba(155,190,232,0)');
+    rimR.addColorStop(0.5, 'rgba(200,220,245,0.86)');
+    rimR.addColorStop(1, 'rgba(155,190,232,0)');
     ctx.fillStyle = rimR;
     ctx.fillRect(w * 0.88, h * 0.24, w * 0.08, h * 0.34);
 
-    // Warm copper coil bounce horizon spots
+    // Cool ice-platinum studio bounce horizon strips
     for (let i = 0; i < 8; i++) {
       const gx = ((i + 0.5) / 8) * w;
       const g = ctx.createRadialGradient(gx, h * 0.58, 0, gx, h * 0.58, w * 0.055);
-      g.addColorStop(0, 'rgba(255,152,58,0.75)');
-      g.addColorStop(1, 'rgba(255,112,28,0)');
+      g.addColorStop(0, 'rgba(188,214,242,0.58)');
+      g.addColorStop(1, 'rgba(130,165,208,0)');
       ctx.fillStyle = g;
       ctx.fillRect(gx - w * 0.06, h * 0.48, w * 0.12, h * 0.2);
     }
 
     // Precision grid hairline ceiling accents
-    ctx.fillStyle = 'rgba(180,225,255,0.42)';
+    ctx.fillStyle = 'rgba(204,224,246,0.44)';
     for (let s = 0; s < 6; s++) {
       ctx.fillRect(w * (0.20 + s * 0.115), h * 0.26, w * 0.025, h * 0.015);
     }
@@ -287,36 +363,36 @@ function createStudioSoftboxEnvTexture(isSoft = false) {
 }
 
 /**
- * Procedural brushed-copper electromagnetic coil PBR normal & roughness maps.
+ * Procedural CNC brushed gunmetal titanium PBR normal & roughness DataTextures.
  */
-function createBrushedCopperCoilMaps(isSoft = false) {
-  const size = isSoft ? 256 : 1024;
+function createBrushedGunmetalTitaniumMaps(isSoft = false) {
+  const size = isSoft ? 256 : 512;
   const nData = new Uint8Array(size * size * 4);
   const rData = new Uint8Array(size * size * 4);
   const rand = mulberry32(99173);
 
   const rowJitter = new Float32Array(size);
   for (let y = 0; y < size; y++) {
-    rowJitter[y] = (rand() - 0.5) * 0.35;
+    rowJitter[y] = (rand() - 0.5) * 0.28;
   }
 
   for (let y = 0; y < size; y++) {
     const v = y / size;
-    const wirePhase = v * 28.0 * Math.PI * 2.0;
-    const dy = Math.cos(wirePhase) * 0.62 + rowJitter[y] * 0.18;
-    const roughWire = 0.20 + 0.14 * Math.abs(Math.sin(wirePhase * 0.5)) + Math.abs(rowJitter[y]) * 0.16;
+    const latheGroove = v * 46.0 * Math.PI * 2.0;
+    const dy = Math.cos(latheGroove) * 0.28 + rowJitter[y] * 0.18;
+    const roughBase = 0.21 + 0.06 * Math.abs(Math.sin(latheGroove * 0.5)) + Math.abs(rowJitter[y]) * 0.10;
     for (let x = 0; x < size; x++) {
-      const fineBrush = Math.sin((x * 0.08 + y * 2.1)) * 0.05;
+      const fineBrush = Math.sin(x * 0.14 + y * 3.4) * 0.04;
       const nx = Math.max(-1, Math.min(1, fineBrush));
       const ny = Math.max(-1, Math.min(1, dy));
-      const nz = Math.sqrt(Math.max(0.05, 1.0 - nx * nx - ny * ny));
+      const nz = Math.sqrt(Math.max(0.08, 1.0 - nx * nx - ny * ny));
       const idx = (y * size + x) * 4;
       nData[idx] = Math.round((nx * 0.5 + 0.5) * 255);
       nData[idx + 1] = Math.round((ny * 0.5 + 0.5) * 255);
       nData[idx + 2] = Math.round((nz * 0.5 + 0.5) * 255);
       nData[idx + 3] = 255;
 
-      const rv = Math.round(Math.max(0.14, Math.min(0.46, roughWire + Math.abs(fineBrush) * 0.4)) * 255);
+      const rv = Math.round(Math.max(0.16, Math.min(0.42, roughBase + Math.abs(fineBrush) * 0.3)) * 255);
       rData[idx] = rv;
       rData[idx + 1] = rv;
       rData[idx + 2] = rv;
@@ -344,9 +420,10 @@ function createBrushedCopperCoilMaps(isSoft = false) {
 }
 
 // ============================================================================
-// MAGNETIC FERROFLUID CROWN (`cin3d-ferrofluid-crown`, Tier 2 Physical Fluid)
-// Unleashed 384x384 Polar Spike Mesh + 96,000 Harmonic Nodal Spray Micro-Droplets
-// + 2048px Studio Softbox Env Reflections + High-Res Brushed Copper Coil PBR
+// MAGNETIC FERROFLUID CROWN (`cin3d-ferrofluid-crown`, Tier 2 Atmospheric)
+// Unleashed 384x384 Polar Spike Mesh + 96,000 Cool Ice-Platinum Micro-Droplets
+// + Sleek Matte-Black Anodized Obsidian Aluminum & Dark CNC Brushed Gunmetal Titanium
+// + Custom GLSL3 Wet-Obsidian Planar Mirror Bench (6 Total Draw Calls)
 // ============================================================================
 export function buildFerrofluidCrownScene(scene, library, options = {}) {
   const disposables = [];
@@ -362,27 +439,30 @@ export function buildFerrofluidCrownScene(scene, library, options = {}) {
   if (library?.envRT?.texture) scene.environment = library.envRT.texture;
 
   const softboxEnvTex = track(createStudioSoftboxEnvTexture(isSoft));
-  const copperPbr = createBrushedCopperCoilMaps(isSoft);
-  track(copperPbr.normalMap);
-  track(copperPbr.roughnessMap);
+  const titaniumPbr = createBrushedGunmetalTitaniumMaps(isSoft);
+  track(titaniumPbr.normalMap);
+  track(titaniumPbr.roughnessMap);
 
-  // --- Studio Lighting Rig (7800K ice-blue overhead studio strip + 2700K warm copper coil rim) ---
-  const hemiLight = new THREE.HemisphereLight(0x7cc8ff, 0x161210, 1.25);
+  const basaltNormal = library?.basalt?.normalMap || titaniumPbr.normalMap;
+  const basaltRough = library?.basalt?.roughnessMap || titaniumPbr.roughnessMap;
+
+  // --- Studio Lighting Rig (neutral cool-platinum overhead + twin platinum softbox rims) ---
+  const hemiLight = new THREE.HemisphereLight(0xb8d4f4, 0x080b10, 1.15);
   scene.add(hemiLight);
 
-  const keyStripLight = new THREE.DirectionalLight(0xc2e6ff, 2.45);
+  const keyStripLight = new THREE.DirectionalLight(0xd8e8fa, 2.35);
   keyStripLight.position.set(-4.5, 11.5, 5.5);
   scene.add(keyStripLight);
 
-  const copperRimL = new THREE.PointLight(0xff9e3d, 26.0, 22.0, 1.5);
-  copperRimL.position.set(-5.8, 2.8, -2.5);
-  scene.add(copperRimL);
+  const platRimL = new THREE.PointLight(0xdce8f8, 22.0, 22.0, 1.5);
+  platRimL.position.set(-5.8, 2.8, -2.5);
+  scene.add(platRimL);
 
-  const copperRimR = new THREE.PointLight(0xffa64d, 22.0, 22.0, 1.5);
-  copperRimR.position.set(5.8, 2.5, -2.2);
-  scene.add(copperRimR);
+  const platRimR = new THREE.PointLight(0xc8daf2, 20.0, 22.0, 1.5);
+  platRimR.position.set(5.8, 2.5, -2.2);
+  scene.add(platRimR);
 
-  const coolFillFront = new THREE.PointLight(0x52b6ff, 14.0, 20.0, 1.6);
+  const coolFillFront = new THREE.PointLight(0xa8c8ec, 12.0, 20.0, 1.6);
   coolFillFront.position.set(0.0, 5.4, 7.0);
   scene.add(coolFillFront);
 
@@ -408,105 +488,143 @@ export function buildFerrofluidCrownScene(scene, library, options = {}) {
     });
   }
 
-  // --- Shared Module 2: Planar Mirror Optical Bench (`planar-reflection.js`) ---
+  // --- Shared Module 2: Planar Mirror Optical Bench (Custom GLSL3 Wet-Obsidian) ---
   const planarRefl = track(createPlanarReflection({
     yLevel: 0.0,
     hdrFloatSupported,
     clipBias: 0.008,
   }));
 
-  const benchMatPack = createWetSurfaceMaterial({
-    reflectionTexture: planarRefl.texture,
-    textureMatrix: planarRefl.textureMatrix,
-    normalMap: library.basalt.normalMap,
-    roughnessMap: library.basalt.roughnessMap,
-    mode: 'wet-stone',
-    rippleIntensity: 0.14,
-    reflectStrength: 0.88,
-    roughnessScale: 0.14,
-    distortion: 0.005,
-    baseColor: new THREE.Color(0x090c12),
-    fogColor: new THREE.Color(0x050810),
-    fogDensity: 0.021,
-    accentLightPos: new THREE.Vector3(-4.5, 3.2, -2.0),
-    accentLightColor: new THREE.Color(0xff9e3d),
-    secondLightColor: new THREE.Color(0x66c2ff),
-  });
-  track(benchMatPack.material);
+  const benchUniforms = {
+    tReflection: { value: planarRefl.texture },
+    uTextureMatrix: { value: planarRefl.textureMatrix },
+    tNormalMap: { value: basaltNormal },
+    tRoughnessMap: { value: basaltRough },
+    uTime: { value: 0.0 },
+    uAudioEnergy: { value: 0.0 },
+    uAccentLightPos: { value: new THREE.Vector3(-4.5, 3.2, -2.0) },
+    uAccentLightColor: { value: new THREE.Color(0xc8dcf4) },
+    uSecondLightColor: { value: new THREE.Color(0x9ab8dc) },
+    uTintColor: { value: new THREE.Color(0xffffff) },
+    uTintStrength: { value: 0.0 },
+  };
+  const benchMat = track(new THREE.ShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    uniforms: benchUniforms,
+    vertexShader: `
+      uniform mat4 uTextureMatrix;
+      out vec4 vReflectCoord;
+      out vec3 vWorldPos;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        vReflectCoord = uTextureMatrix * wp;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      precision highp float;
+      in vec4 vReflectCoord;
+      in vec3 vWorldPos;
+      out vec4 fragColor;
+
+      uniform sampler2D tReflection;
+      uniform sampler2D tNormalMap;
+      uniform sampler2D tRoughnessMap;
+      uniform float uTime;
+      uniform float uAudioEnergy;
+      uniform vec3 uAccentLightPos;
+      uniform vec3 uAccentLightColor;
+      uniform vec3 uSecondLightColor;
+      uniform vec3 uTintColor;
+      uniform float uTintStrength;
+
+      ${GLSL3_FERRO_SAFETY}
+
+      void main() {
+        vec3 V = safeNormalize(cameraPosition - vWorldPos, vec3(0.0, 1.0, 0.0));
+        float dist = length(cameraPosition - vWorldPos);
+        vec2 texUv = vWorldPos.xz * 0.095;
+        vec3 mapN = texture(tNormalMap, texUv).xyz * 2.0 - 1.0;
+        float mapRough = texture(tRoughnessMap, texUv).r;
+        float rough = clamp(0.06 + mapRough * 0.14, 0.05, 0.28);
+
+        vec3 N = safeNormalize(vec3(mapN.x * 0.05, 1.0, mapN.y * 0.05), vec3(0.0, 1.0, 0.0));
+        vec2 projUv = vReflectCoord.xy / max(0.0001, vReflectCoord.w);
+        vec2 reflUv = clamp(projUv + N.xz * 0.012, vec2(0.002), vec2(0.998));
+        vec3 refl = safeVec3(texture(tReflection, reflUv).rgb);
+
+        float ndv = clamp(dot(N, V), 0.02, 1.0);
+        float fresnel = 0.04 + 0.96 * safePow(1.0 - ndv, 4.2);
+        vec3 baseCol = vec3(0.006, 0.009, 0.014);
+
+        vec3 L1 = safeNormalize(uAccentLightPos - vWorldPos, vec3(0.0, 1.0, 0.0));
+        vec3 H1 = safeNormalize(L1 + V, N);
+        float spec1 = safePow(max(0.0, dot(N, H1)), mix(180.0, 28.0, rough));
+
+        vec3 L2 = safeNormalize(vec3(-uAccentLightPos.x, uAccentLightPos.y * 0.85, uAccentLightPos.z) - vWorldPos, vec3(0.0, 1.0, 0.0));
+        vec3 H2 = safeNormalize(L2 + V, N);
+        float spec2 = safePow(max(0.0, dot(N, H2)), mix(140.0, 24.0, rough));
+
+        vec3 col = baseCol * (1.0 - fresnel * 0.5)
+                 + refl * (1.0 - rough) * (0.30 + 0.62 * fresnel) * 0.88
+                 + (uAccentLightColor * spec1 * 0.42 + uSecondLightColor * spec2 * 0.30) * (0.35 + uAudioEnergy * 0.45);
+
+        float fogFactor = 1.0 - exp(-safePow(max(0.0001, dist * 0.021), 1.55));
+        col = mix(col, vec3(0.005, 0.008, 0.014), clamp(fogFactor, 0.0, 0.96));
+        col = applyLuminanceTint(col, uTintColor, uTintStrength);
+        fragColor = vec4(clampHdr(col), 1.0);
+      }
+    `,
+  }));
+  const benchMatPack = { material: benchMat, uniforms: benchUniforms };
 
   const benchGeo = track(new THREE.PlaneGeometry(58, 58, 1, 1));
   benchGeo.rotateX(-Math.PI * 0.5);
   const benchMesh = new THREE.Mesh(benchGeo, benchMatPack.material);
   scene.add(benchMesh);
 
-  // --- Shared Module 3: Backlit Studio Vapor Haze ---
+  // --- Shared Module 3: Backlit Cool Slate / Ice-Platinum Studio Vapor Haze ---
   const studioMist = track(createVolumetricStrataLayer({
     type: 'street-fog',
-    noise3D: library.noise3D,
-    blueNoise: library.blueNoise,
+    noise3D: library?.noise3D || null,
+    blueNoise: library?.blueNoise || null,
     center: [0, 3.4, -14.5],
     size: [36, 7.5, 10],
     density: 0.24,
     steps: isSoft ? 12 : 24,
     sunDir: [0.0, 0.38, -0.92],
-    primaryColor: 0x163858,
-    secondaryColor: 0xff9e3d,
-    accentColor: 0x70c4ff,
-    opacity: 0.34,
+    primaryColor: 0x162436,
+    secondaryColor: 0x9ab8dc,
+    accentColor: 0xbcd4ee,
+    opacity: 0.32,
     additive: false,
   }));
   scene.add(studioMist.mesh);
 
-  // --- Composite Hero Base: Precision Machined Electromagnet Dish & Brushed Copper Helmholtz Stator ---
+  // --- Composite Hero Base: Matte-Black Anodized Obsidian Aluminum & Brushed Gunmetal Titanium ---
   const apparatusGroup = new THREE.Group();
   apparatusGroup.position.set(0, 0.02, 0);
   scene.add(apparatusGroup);
 
-  const anodizedMat = track(new THREE.MeshStandardMaterial({
-    color: 0x1a202c,
-    normalMap: library.basalt.normalMap,
-    normalScale: new THREE.Vector2(0.24, 0.24),
-    roughness: 0.28,
-    metalness: 0.88,
-  }));
-  const brassMat = track(new THREE.MeshStandardMaterial({
-    color: 0xd9a24e,
-    normalMap: copperPbr.normalMap,
-    roughnessMap: copperPbr.roughnessMap,
-    normalScale: new THREE.Vector2(0.28, 0.28),
-    roughness: 0.26,
-    metalness: 0.94,
-  }));
-  const copperCoilMat = track(new THREE.MeshStandardMaterial({
-    color: 0xcf6834,
-    normalMap: copperPbr.normalMap,
-    roughnessMap: copperPbr.roughnessMap,
-    normalScale: new THREE.Vector2(0.65, 0.65),
-    roughness: 0.28,
-    metalness: 0.93,
-  }));
-  const studioStripMat = track(new THREE.MeshBasicMaterial({
-    color: new THREE.Color(0.88, 1.18, 1.52),
-  }));
-  const indicatorGlowMat = track(new THREE.MeshBasicMaterial({
-    color: new THREE.Color(2.1, 1.18, 0.36),
-  }));
+  const anodizedColor = 0x0b0e13; // matte-black anodized obsidian aluminum (r=0.44, m=0.86)
+  const titaniumColor = 0x222832; // dark CNC brushed gunmetal titanium (r=0.23, m=0.94)
 
-  const basePlinth = new THREE.Mesh(track(new THREE.CylinderGeometry(4.55, 4.95, 0.42, 64)), anodizedMat);
+  const basePlinth = new THREE.Mesh(track(new THREE.CylinderGeometry(4.55, 4.95, 0.42, 64)));
   basePlinth.position.y = 0.21;
   apparatusGroup.add(basePlinth);
 
-  const dishRim = new THREE.Mesh(track(new THREE.TorusGeometry(3.72, 0.24, 24, 84)), anodizedMat);
+  const dishRim = new THREE.Mesh(track(new THREE.TorusGeometry(3.72, 0.24, 24, 84)));
   dishRim.rotation.x = Math.PI * 0.5;
   dishRim.position.y = 0.56;
   apparatusGroup.add(dishRim);
 
-  const brassRing = new THREE.Mesh(track(new THREE.TorusGeometry(4.12, 0.085, 18, 84)), brassMat);
-  brassRing.rotation.x = Math.PI * 0.5;
-  brassRing.position.y = 0.46;
-  apparatusGroup.add(brassRing);
+  const titaniumBezelRing = new THREE.Mesh(track(new THREE.TorusGeometry(4.12, 0.085, 18, 84)));
+  titaniumBezelRing.rotation.x = Math.PI * 0.5;
+  titaniumBezelRing.position.y = 0.46;
+  apparatusGroup.add(titaniumBezelRing);
 
-  const basinFloor = new THREE.Mesh(track(new THREE.CylinderGeometry(3.65, 3.65, 0.20, 64)), anodizedMat);
+  const basinFloor = new THREE.Mesh(track(new THREE.CylinderGeometry(3.65, 3.65, 0.20, 64)));
   basinFloor.position.y = 0.34;
   apparatusGroup.add(basinFloor);
 
@@ -525,25 +643,18 @@ export function buildFerrofluidCrownScene(scene, library, options = {}) {
   ];
   const bobbinGeo = track(new THREE.LatheGeometry(bobbinPts, 32));
   bobbinGeo.rotateZ(Math.PI * 0.5);
-  const statorSteelMat = track(new THREE.MeshStandardMaterial({
-    color: 0x161b24,
-    normalMap: copperPbr.normalMap,
-    normalScale: new THREE.Vector2(0.18, 0.18),
-    roughness: 0.24,
-    metalness: 0.94,
-  }));
-  const statorBobbinMesh = new THREE.InstancedMesh(bobbinGeo, statorSteelMat, STATOR_COUNT);
+  const statorHousingMesh = new THREE.InstancedMesh(bobbinGeo, null, STATOR_COUNT);
 
-  const WINDING_TURNS = 9;
-  const windingGeo = track(new THREE.TorusGeometry(0.44, 0.036, 12, 32));
-  windingGeo.rotateY(Math.PI * 0.5);
-  const windingMesh = new THREE.InstancedMesh(windingGeo, copperCoilMat, STATOR_COUNT * WINDING_TURNS);
+  const FIN_COUNT = 9;
+  const finGeo = track(new THREE.TorusGeometry(0.44, 0.032, 12, 32));
+  finGeo.rotateY(Math.PI * 0.5);
+  const statorFinMesh = new THREE.InstancedMesh(finGeo, null, STATOR_COUNT * FIN_COUNT);
 
   const yokeGeo = track(new THREE.BoxGeometry(0.52, 0.68, 0.58));
-  const yokeMesh = new THREE.InstancedMesh(yokeGeo, anodizedMat, STATOR_COUNT);
+  const yokeMesh = new THREE.InstancedMesh(yokeGeo, null, STATOR_COUNT);
 
-  const ledGeo = track(new THREE.BoxGeometry(0.09, 0.12, 0.24));
-  const ledMesh = new THREE.InstancedMesh(ledGeo, indicatorGlowMat, STATOR_COUNT);
+  const slitGeo = track(new THREE.BoxGeometry(0.07, 0.10, 0.22));
+  const slitMesh = new THREE.InstancedMesh(slitGeo, null, STATOR_COUNT);
 
   const _m = new THREE.Matrix4();
   const _q = new THREE.Quaternion();
@@ -558,14 +669,14 @@ export function buildFerrofluidCrownScene(scene, library, options = {}) {
 
     _v.set(Math.cos(a) * 4.48, 0.72, Math.sin(a) * 4.48);
     _m.compose(_v, _q, _s);
-    statorBobbinMesh.setMatrixAt(i, _m);
+    statorHousingMesh.setMatrixAt(i, _m);
 
-    for (let w = 0; w < WINDING_TURNS; w++) {
-      const off = ((w / (WINDING_TURNS - 1)) - 0.5) * 0.62;
-      const radW = 4.48 + off;
-      _v.set(Math.cos(a) * radW, 0.72, Math.sin(a) * radW);
+    for (let f = 0; f < FIN_COUNT; f++) {
+      const off = ((f / (FIN_COUNT - 1)) - 0.5) * 0.62;
+      const radF = 4.48 + off;
+      _v.set(Math.cos(a) * radF, 0.72, Math.sin(a) * radF);
       _m.compose(_v, _q, _s);
-      windingMesh.setMatrixAt(i * WINDING_TURNS + w, _m);
+      statorFinMesh.setMatrixAt(i * FIN_COUNT + f, _m);
     }
 
     _v.set(Math.cos(a) * 5.06, 0.56, Math.sin(a) * 5.06);
@@ -574,42 +685,113 @@ export function buildFerrofluidCrownScene(scene, library, options = {}) {
 
     _v.set(Math.cos(a) * 4.02, 0.78, Math.sin(a) * 4.02);
     _m.compose(_v, _q, _s);
-    ledMesh.setMatrixAt(i, _m);
+    slitMesh.setMatrixAt(i, _m);
   }
-  statorBobbinMesh.instanceMatrix.needsUpdate = true;
-  windingMesh.instanceMatrix.needsUpdate = true;
+  statorHousingMesh.instanceMatrix.needsUpdate = true;
+  statorFinMesh.instanceMatrix.needsUpdate = true;
   yokeMesh.instanceMatrix.needsUpdate = true;
-  ledMesh.instanceMatrix.needsUpdate = true;
-  apparatusGroup.add(statorBobbinMesh, windingMesh, yokeMesh, ledMesh);
+  slitMesh.instanceMatrix.needsUpdate = true;
+  apparatusGroup.add(statorHousingMesh, statorFinMesh, yokeMesh, slitMesh);
 
   const archFrame = new THREE.Mesh(
-    track(new THREE.TorusGeometry(6.8, 0.14, 16, 84, Math.PI)),
-    anodizedMat
+    track(new THREE.TorusGeometry(6.8, 0.14, 16, 84, Math.PI))
   );
   archFrame.position.set(0, 0.2, -1.6);
   apparatusGroup.add(archFrame);
 
   const archDiffuser = new THREE.Mesh(
-    track(new THREE.TorusGeometry(6.58, 0.08, 12, 84, Math.PI * 0.84)),
-    studioStripMat
+    track(new THREE.TorusGeometry(6.58, 0.08, 12, 84, Math.PI * 0.84))
   );
   archDiffuser.rotation.z = Math.PI * 0.08;
   archDiffuser.position.set(0, 0.2, -1.55);
   apparatusGroup.add(archDiffuser);
 
-  const apparatusMetalMat = track(new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    vertexColors: true,
-    normalMap: library.basalt.normalMap,
-    normalScale: new THREE.Vector2(0.22, 0.22),
-    roughness: 0.24,
-    metalness: 0.92,
+  // Per-part PBR metalness/roughness GLSL3 shader for matte-black anodized aluminum + CNC titanium
+  const apparatusMetalMat = track(new THREE.ShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    uniforms: {
+      uSoftboxEnv: { value: softboxEnvTex },
+      uTiNormal: { value: titaniumPbr.normalMap },
+      uTiRough: { value: titaniumPbr.roughnessMap },
+      uRigGain: { value: 1.0 },
+      uTintColor: { value: new THREE.Color(0xffffff) },
+      uTintStrength: { value: 0.0 },
+    },
+    vertexShader: `
+      in vec3 color;
+      in vec2 aMetalRough;
+      out vec3 vWorldPos;
+      out vec3 vWorldNormal;
+      out vec2 vUv;
+      out vec3 vAlbedo;
+      out vec2 vMetalRough;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        vWorldNormal = normalize(mat3(modelMatrix) * normal);
+        vUv = uv;
+        vAlbedo = color;
+        vMetalRough = aMetalRough;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      precision highp float;
+      in vec3 vWorldPos;
+      in vec3 vWorldNormal;
+      in vec2 vUv;
+      in vec3 vAlbedo;
+      in vec2 vMetalRough;
+      out vec4 fragColor;
+
+      uniform sampler2D uSoftboxEnv;
+      uniform sampler2D uTiNormal;
+      uniform sampler2D uTiRough;
+      uniform float uRigGain;
+      uniform vec3 uTintColor;
+      uniform float uTintStrength;
+
+      ${GLSL3_FERRO_SAFETY}
+
+      void main() {
+        vec3 baseN = safeNormalize(vWorldNormal, vec3(0.0, 1.0, 0.0));
+        vec3 tiN = texture(uTiNormal, vUv * 2.5).xyz * 2.0 - 1.0;
+        float mapR = texture(uTiRough, vUv * 2.5).r;
+
+        float metal = clamp(vMetalRough.x, 0.0, 1.0);
+        float rough = clamp(vMetalRough.y * (0.85 + mapR * 0.35), 0.14, 0.62);
+        vec3 N = safeNormalize(baseN + vec3(tiN.x, tiN.z * 0.3, tiN.y) * mix(0.06, 0.14, metal), baseN);
+        vec3 V = safeNormalize(cameraPosition - vWorldPos, vec3(0.0, 0.0, 1.0));
+        vec3 R = reflect(-V, N);
+        float ndv = clamp(dot(N, V), 0.02, 1.0);
+
+        vec2 envUv = vec2(atan(R.z, R.x) * 0.15915494 + 0.5, asin(clamp(R.y, -0.999, 0.999)) * 0.31830989 + 0.5);
+        vec3 env = safeVec3(texture(uSoftboxEnv, envUv).rgb);
+
+        vec3 F0 = mix(vec3(0.04), vAlbedo, metal);
+        vec3 fresnel = F0 + (vec3(1.0) - F0) * safePow(1.0 - ndv, 4.5);
+        vec3 keyDir = safeNormalize(vec3(-0.32, 0.85, 0.42), vec3(0.0, 1.0, 0.0));
+        vec3 H = safeNormalize(keyDir + V, N);
+        float spec = safePow(max(0.0, dot(N, H)), mix(92.0, 18.0, rough));
+        float rim = safePow(1.0 - ndv, 3.0);
+
+        vec3 col = vAlbedo * (0.28 + 0.55 * max(0.0, dot(N, keyDir)))
+                 + env * fresnel * (1.15 - rough * 0.65)
+                 + vec3(0.84, 0.92, 1.04) * (spec * (0.45 + metal * 0.35) + rim * 0.08);
+        col *= uRigGain;
+        col = applyLuminanceTint(col, uTintColor, uTintStrength);
+        fragColor = vec4(clampHdr(col), 1.0);
+      }
+    `,
   }));
+
   const apparatusEmissivesMat = track(new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3,
     uniforms: {
-      uColor0: { value: new THREE.Color(2.1, 1.18, 0.36) },
-      uColor1: { value: new THREE.Color(0.88, 1.18, 1.52) },
+      uColor0: { value: new THREE.Color(0.72, 0.88, 1.12) },
+      uColor1: { value: new THREE.Color(0.84, 0.96, 1.16) },
+      uTintColor: { value: new THREE.Color(0xffffff) },
+      uTintStrength: { value: 0.0 },
     },
     vertexShader: `
       in float aEmIdx;
@@ -623,31 +805,36 @@ export function buildFerrofluidCrownScene(scene, library, options = {}) {
       precision highp float;
       uniform vec3 uColor0;
       uniform vec3 uColor1;
+      uniform vec3 uTintColor;
+      uniform float uTintStrength;
       in float vEmIdx;
       out vec4 fragColor;
+      ${GLSL3_FERRO_SAFETY}
       void main() {
         vec3 col = vEmIdx < 0.5 ? uColor0 : uColor1;
-        fragColor = vec4(col, 1.0);
+        col = applyLuminanceTint(col, uTintColor, uTintStrength);
+        fragColor = vec4(clampHdr(col), 1.0);
       }
     `,
   }));
 
   mergeStaticLegacyObjects(apparatusGroup, [
-    { mesh: basePlinth, useMaterialColor: true },
-    { mesh: dishRim, useMaterialColor: true },
-    { mesh: brassRing, useMaterialColor: true },
-    { mesh: basinFloor, useMaterialColor: true },
-    { mesh: statorBobbinMesh, useMaterialColor: true },
-    { mesh: yokeMesh, useMaterialColor: true },
-    { mesh: archFrame, useMaterialColor: true },
+    { mesh: basePlinth, color: anodizedColor, attrs: { aMetalRough: [0.86, 0.44] } },
+    { mesh: basinFloor, color: anodizedColor, attrs: { aMetalRough: [0.86, 0.44] } },
+    { mesh: yokeMesh, color: anodizedColor, attrs: { aMetalRough: [0.86, 0.44] } },
+    { mesh: archFrame, color: anodizedColor, attrs: { aMetalRough: [0.86, 0.44] } },
+    { mesh: dishRim, color: titaniumColor, attrs: { aMetalRough: [0.94, 0.23] } },
+    { mesh: titaniumBezelRing, color: titaniumColor, attrs: { aMetalRough: [0.94, 0.23] } },
+    { mesh: statorHousingMesh, color: titaniumColor, attrs: { aMetalRough: [0.94, 0.23] } },
+    { mesh: statorFinMesh, color: titaniumColor, attrs: { aMetalRough: [0.94, 0.23] } },
   ], apparatusMetalMat, track);
 
   mergeStaticLegacyObjects(apparatusGroup, [
-    { mesh: ledMesh, attrs: { aEmIdx: [0.0] } },
+    { mesh: slitMesh, attrs: { aEmIdx: [0.0] } },
     { mesh: archDiffuser, attrs: { aEmIdx: [1.0] } },
   ], apparatusEmissivesMat, track);
 
-  // --- Unleashed 384x384 (128x128 soft) Liquid-Chrome Rosensweig Ferrofluid Crown ---
+  // --- Unleashed 384x384 (128x128 soft) Liquid Black-Chrome Rosensweig Ferrofluid Crown ---
   const RINGS = isSoft ? 128 : 384;
   const SPOKES = isSoft ? 128 : 384;
   const vCount = (RINGS + 1) * (SPOKES + 1);
@@ -700,9 +887,11 @@ export function buildFerrofluidCrownScene(scene, library, options = {}) {
       uCentroid: { value: 0.45 },
       uRigGain: { value: 1.0 },
       uSoftboxEnv: { value: softboxEnvTex },
-      uFluidNormalTex: { value: fluid ? fluid.normalTexture : library.basalt.normalMap },
-      uFluidScalarTex: { value: fluid ? fluid.scalarTexture : library.cloudSpriteA },
+      uFluidNormalTex: { value: fluid ? fluid.normalTexture : basaltNormal },
+      uFluidScalarTex: { value: fluid ? fluid.scalarTexture : (library?.cloudSpriteA || titaniumPbr.roughnessMap) },
       uHasFluid: { value: fluid ? 1.0 : 0.0 },
+      uTintColor: { value: new THREE.Color(0xffffff) },
+      uTintStrength: { value: 0.0 },
     },
     vertexShader: `
       uniform float uTime;
@@ -718,8 +907,7 @@ export function buildFerrofluidCrownScene(scene, library, options = {}) {
       out vec2 vUv;
       out float vSpikeHeight;
 
-      float sqr(float x) { return x * x; }
-      float safePow(float x, float y) { return pow(max(1e-5, x), y); }
+      ${GLSL3_FERRO_SAFETY}
 
       float evalCrownHeight(vec2 xz) {
         float r = length(xz);
@@ -735,7 +923,7 @@ export function buildFerrofluidCrownScene(scene, library, options = {}) {
         float hexPeak = safePow(max(0.0, (w1 + w2 + w3 + 1.5) / 4.5), sharpness);
 
         float crownRing = safePow(0.5 + 0.5 * cos(r * 5.4 - uTime * 1.35), 1.85)
-                        * (0.42 + 0.58 * safePow(0.5 + 0.5 * cos(theta * 9.0 + uTime * 0.36), 2.0));
+                        * (0.42 + 0.58 * sqr(0.5 + 0.5 * cos(theta * 9.0 + uTime * 0.36)));
         float outerCusps = safePow(max(0.0, cos(theta * 16.0 - uTime * 0.58)), 5.0)
                          * exp(-sqr((r - 2.15) * 1.9)) * (0.55 + uFlux * 0.72 + uTransient * 1.15);
 
@@ -757,12 +945,12 @@ export function buildFerrofluidCrownScene(scene, library, options = {}) {
         float eps = 0.018;
         float hx = evalCrownHeight(xz + vec2(eps, 0.0));
         float hz = evalCrownHeight(xz + vec2(0.0, eps));
-        vec3 nLocal = normalize(vec3(h - hx, eps, h - hz));
+        vec3 nLocal = safeNormalize(vec3(h - hx, eps, h - hz), vec3(0.0, 1.0, 0.0));
 
         vec3 displaced = vec3(xz.x, h, xz.y);
         vec4 wp = modelMatrix * vec4(displaced, 1.0);
         vWorldPos = wp.xyz;
-        vNormal = normalize(mat3(modelMatrix) * nLocal);
+        vNormal = safeNormalize(mat3(modelMatrix) * nLocal, vec3(0.0, 1.0, 0.0));
         vSpikeHeight = h;
         gl_Position = projectionMatrix * viewMatrix * wp;
       }
@@ -778,6 +966,8 @@ export function buildFerrofluidCrownScene(scene, library, options = {}) {
       uniform sampler2D uSoftboxEnv;
       uniform sampler2D uFluidNormalTex;
       uniform float uHasFluid;
+      uniform vec3 uTintColor;
+      uniform float uTintStrength;
 
       in vec3 vWorldPos;
       in vec3 vNormal;
@@ -785,14 +975,13 @@ export function buildFerrofluidCrownScene(scene, library, options = {}) {
       in float vSpikeHeight;
       out vec4 fragColor;
 
-      float sqr(float x) { return x * x; }
-      float safePow(float x, float y) { return pow(max(1e-5, x), y); }
+      ${GLSL3_FERRO_SAFETY}
 
       vec3 sampleStudioEnv(vec3 R, float centroidShift) {
         vec2 envUv = vec2(atan(R.z, R.x) * 0.15915494 + 0.5, asin(clamp(R.y, -0.999, 0.999)) * 0.31830989 + 0.5);
-        vec3 texEnv = texture(uSoftboxEnv, envUv).rgb;
+        vec3 texEnv = safeVec3(texture(uSoftboxEnv, envUv).rgb);
         float y = clamp(R.y, -1.0, 1.0);
-        vec3 stripColor = mix(vec3(0.86, 0.94, 1.08), vec3(1.08, 1.02, 0.92), centroidShift * 0.5);
+        vec3 stripColor = mix(vec3(0.84, 0.90, 1.00), vec3(0.96, 0.98, 1.04), centroidShift * 0.5);
         float archStrip = exp(-sqr((R.z + 0.16) * 14.5)) * smoothstep(0.18, 0.62, y);
         float sideBar = exp(-sqr((abs(R.x) - 0.62) * 11.0)) * smoothstep(0.05, 0.45, y);
 
@@ -801,14 +990,14 @@ export function buildFerrofluidCrownScene(scene, library, options = {}) {
         float keySpot = safePow(max(0.0, dot(R, normalize(vec3(-0.26, 0.86, 0.42)))), 96.0);
         float keySpot2 = safePow(max(0.0, dot(R, normalize(vec3(0.38, 0.80, 0.46)))), 72.0);
 
-        return texEnv * 0.85
-          + stripColor * (archStrip * 1.10 + sideBar * 0.45)
-          + vec3(1.55, 0.78, 0.24) * (rimL * 1.15 + rimR * 0.95)
-          + vec3(1.65, 1.78, 2.05) * (keySpot * (1.25 + uTransient * 0.75) + keySpot2 * 0.68);
+        return texEnv * 0.88
+          + stripColor * (archStrip * 1.10 + sideBar * 0.46)
+          + vec3(0.82, 0.94, 1.12) * (rimL * 1.05 + rimR * 0.92)
+          + vec3(1.38, 1.48, 1.66) * (keySpot * (1.20 + uTransient * 0.70) + keySpot2 * 0.64);
       }
 
       void main() {
-        vec3 N = normalize(vNormal);
+        vec3 N = safeNormalize(vNormal, vec3(0.0, 1.0, 0.0));
         if (uHasFluid > 0.5) {
           vec2 flowUv = clamp(
             vUv + vec2(sin(uTime * 0.28 + vUv.y * 6.0), cos(uTime * 0.24 + vUv.x * 6.0)) * 0.015,
@@ -816,7 +1005,7 @@ export function buildFerrofluidCrownScene(scene, library, options = {}) {
             vec2(0.97)
           );
           vec2 fn = texture(uFluidNormalTex, flowUv).rg * 2.0 - 1.0;
-          N = normalize(N + vec3(fn.x * 0.26, 0.0, fn.y * 0.26));
+          N = safeNormalize(N + vec3(fn.x * 0.26, 0.0, fn.y * 0.26), N);
         }
         vec2 pXZ = vWorldPos.xz;
         float rXZ = length(pXZ);
@@ -828,28 +1017,30 @@ export function buildFerrofluidCrownScene(scene, library, options = {}) {
           cos(ripplePhase) * (pXZ.x / max(0.08, rXZ)) * 0.55 + swirlA * 0.45,
           cos(ripplePhase) * (pXZ.y / max(0.08, rXZ)) * 0.55 + swirlB * 0.45
         ) * rippleAmp;
-        N = normalize(N + vec3(rippleSlope.x, 0.0, rippleSlope.y));
+        N = safeNormalize(N + vec3(rippleSlope.x, 0.0, rippleSlope.y), N);
 
-        vec3 V = normalize(cameraPosition - vWorldPos);
+        vec3 V = safeNormalize(cameraPosition - vWorldPos, vec3(0.0, 0.0, 1.0));
         vec3 R = reflect(-V, N);
         float ndv = clamp(dot(N, V), 0.02, 1.0);
 
         float fresnel = 0.08 + 0.92 * safePow(1.0 - ndv, 4.2);
         vec3 envRefl = sampleStudioEnv(R, uCentroid);
 
-        float oilPhase = (1.0 - ndv) * 4.5 + vSpikeHeight * 1.25;
-        vec3 oilTint = mix(vec3(0.82, 0.86, 0.94), vec3(1.06, 0.92, 0.74), 0.5 + 0.5 * cos(oilPhase));
+        // Cool neutral liquid black-chrome / platinum sheen (zero warm shift)
+        float sheenPhase = (1.0 - ndv) * 4.5 + vSpikeHeight * 1.25;
+        vec3 sheenTint = mix(vec3(0.76, 0.82, 0.92), vec3(0.96, 0.99, 1.06), 0.5 + 0.5 * cos(sheenPhase));
 
         vec3 obsidianBase = vec3(0.004, 0.006, 0.011);
-        vec3 col = mix(obsidianBase, envRefl * oilTint, fresnel) * uRigGain;
+        vec3 col = mix(obsidianBase, envRefl * sheenTint, fresnel) * uRigGain;
 
         float troughAO = 0.16 + 0.84 * smoothstep(0.08, 1.15, vSpikeHeight);
         col *= troughAO;
 
         float apexMask = smoothstep(1.30, 2.35, vSpikeHeight) * safePow(1.0 - ndv, 2.4);
-        col += mix(vec3(0.62, 0.78, 1.0), vec3(1.45, 0.82, 0.30), 0.45) * apexMask * (0.42 + uTransient * 0.65);
+        col += vec3(0.72, 0.86, 1.06) * apexMask * (0.40 + uTransient * 0.62);
 
-        fragColor = vec4(clamp(col, vec3(0.0), vec3(4.5)), 1.0);
+        col = applyLuminanceTint(col, uTintColor, uTintStrength);
+        fragColor = vec4(min(clampHdr(col), vec3(4.5)), 1.0);
       }
     `,
   }));
@@ -858,7 +1049,7 @@ export function buildFerrofluidCrownScene(scene, library, options = {}) {
   ferroCrownMesh.position.y = 0.44;
   apparatusGroup.add(ferroCrownMesh);
 
-  // --- Unleashed 96,000 (8,192 soft) Harmonic Nodal Spray Micro-Droplets ---
+  // --- Unleashed 96,000 (8,192 soft) Cool Ice-Platinum Harmonic Nodal Spray Micro-Droplets ---
   const DROPLET_COUNT = isSoft ? 8192 : 96000;
   const dropPos = new Float32Array(DROPLET_COUNT * 3);
   const dropSeed = new Float32Array(DROPLET_COUNT * 4);
@@ -890,6 +1081,8 @@ export function buildFerrofluidCrownScene(scene, library, options = {}) {
       uPixelRatio: { value: 1 },
       uRigGain: { value: 1 },
       uIsSoft: { value: isSoft ? 1.0 : 0.0 },
+      uTintColor: { value: new THREE.Color(0xffffff) },
+      uTintStrength: { value: 0.0 },
     },
     vertexShader: `
       in vec4 aSeed;
@@ -899,7 +1092,7 @@ export function buildFerrofluidCrownScene(scene, library, options = {}) {
       uniform float uPixelRatio;
       out float vGlow;
       out float vTint;
-      float sqr(float x) { return x * x; }
+      ${GLSL3_FERRO_SAFETY}
       void main() {
         float r0 = aSeed.x;
         float ang = aSeed.y + uTime * (0.28 + aSeed.z * 0.45) * (aSeed.w > 0.5 ? 1.0 : -1.0);
@@ -922,20 +1115,24 @@ export function buildFerrofluidCrownScene(scene, library, options = {}) {
       in float vTint;
       uniform float uRigGain;
       uniform float uIsSoft;
+      uniform vec3 uTintColor;
+      uniform float uTintStrength;
       out vec4 fragColor;
-      float sqr(float x) { return x * x; }
+      ${GLSL3_FERRO_SAFETY}
       void main() {
         vec2 c = gl_PointCoord - 0.5;
         float d2 = sqr(c.x) + sqr(c.y);
         float core = exp(-d2 * 26.0);
-        vec3 col = mix(vec3(0.45, 0.78, 1.25), vec3(1.45, 0.86, 0.36), vTint);
+        vec3 col = mix(vec3(0.70, 0.84, 1.05), vec3(0.88, 0.94, 1.04), vTint);
         float densityNorm = uIsSoft > 0.5 ? 0.52 : 0.16;
-        fragColor = vec4(clamp(col * core * vGlow * densityNorm * uRigGain, vec3(0.0), vec3(3.0)), 1.0);
+        vec3 outCol = applyLuminanceTint(col * core * vGlow * densityNorm * uRigGain, uTintColor, uTintStrength);
+        fragColor = vec4(min(clampHdr(outCol), vec3(3.0)), 1.0);
       }
     `,
   }));
   const dropletPoints = new THREE.Points(dropGeo, dropMat);
   dropletPoints.frustumCulled = false;
+  dropletPoints.layers.set(REFLECTION_EXCLUDE_LAYER);
   apparatusGroup.add(dropletPoints);
 
   function driveFerroFluid(t, energy, flux) {
@@ -948,7 +1145,6 @@ export function buildFerrofluidCrownScene(scene, library, options = {}) {
       const v = 0.5 + Math.sin(a) * 0.24;
       const tx = -Math.sin(a) * 0.8 + Math.cos(a) * 0.6;
       const ty = Math.cos(a) * 0.8 + Math.sin(a) * 0.6;
-      const warm = k % 2 === 0;
       fluid.setEmitter(k, {
         x: u,
         y: v,
@@ -956,9 +1152,9 @@ export function buildFerrofluidCrownScene(scene, library, options = {}) {
         fx: tx * 1.65 * s,
         fy: ty * 1.65 * s,
         temp: 0.26,
-        dyeR: (warm ? 0.22 : 0.05) * s,
-        dyeG: (warm ? 0.12 : 0.16) * s,
-        dyeB: (warm ? 0.04 : 0.26) * s,
+        dyeR: 0.08 * s,
+        dyeG: 0.13 * s,
+        dyeB: 0.20 * s,
         dyeA: 1.0,
         active: 1.0,
       });
@@ -969,13 +1165,15 @@ export function buildFerrofluidCrownScene(scene, library, options = {}) {
 
   return {
     id: 'ferrofluid-crown',
-    scaleTier: SCALE_TIERS.TIER_2_MEDIUM,
+    scaleTier: SCALE_TIERS.TIER_2_ATMOSPHERIC,
     exposure: 0.96,
+    chromatic: 0.0,
     cameraConfig: { fov: 44, near: 0.15, far: 260, minDist: 8.6, maxDist: 16.5, baseDist: 10.8 },
     bloom: { strength: 0.26, radius: 0.24, threshold: 1.44 },
     getFluidDebugTexture: () => (fluid ? fluid.scalarTexture : null),
     getSceneMetrics: () => ({
       heroType: 'ferrofluid-rosensweig-crown',
+      drawCalls: 6,
       crownSubdivisions: `${SPOKES}x${RINGS}`,
       dropletCount: DROPLET_COUNT,
       softboxEnvSize: isSoft ? 512 : 2048,
@@ -998,14 +1196,24 @@ export function buildFerrofluidCrownScene(scene, library, options = {}) {
       ferroMat.uniforms.uFluidNormalTex.value = fluid.normalTexture;
       ferroMat.uniforms.uFluidScalarTex.value = fluid.scalarTexture;
     },
-    preRender(renderer, cam, { qualityTier, isSoftwareGl }) {
+    preRender(renderer, cam, { qualityTier = 0, isSoftwareGl = false } = {}) {
       if (fluid) {
         ferroMat.uniforms.uFluidNormalTex.value = fluid.normalTexture;
         ferroMat.uniforms.uFluidScalarTex.value = fluid.scalarTexture;
       }
       planarRefl.render(renderer, scene, cam, benchMesh, { qualityTier, isSoftwareGl });
     },
-    update({ ballistics: b, camera, aspect, pixelRatio = 1, stageRig = 0 }) {
+    update({
+      ballistics: b = {},
+      camera,
+      aspect = 16 / 9,
+      pixelRatio = 1,
+      stageRig = 0,
+      colorTintHex,
+      tintHex,
+      colorTintStrength,
+      tintStrength,
+    } = {}) {
       const framing = computeBatch4CameraFraming(aspect, {
         heroHalfWidth: 6.4,
         heroHalfHeight: 3.7,
@@ -1019,63 +1227,87 @@ export function buildFerrofluidCrownScene(scene, library, options = {}) {
       const trans = b.fastTransient ?? flux;
       const energy = b.macroEnvelope ?? b.energy ?? 0;
       const centroid = b.spectralCentroid ?? 0.45;
+      const simT = Number.isFinite(b.simTime) ? b.simTime : (Number.isFinite(b.time) ? b.time : 0);
       const rigGain = stageRig === 1 ? 1.24 : stageRig === 2 ? 1.15 : stageRig === 3 ? 0.85 : 1.0;
 
-      ferroMat.uniforms.uTime.value = b.simTime;
-      ferroMat.uniforms.uFieldStrength.value = 0.62 + energy * 0.72 + Math.sin(b.simTime * 0.85) * 0.10;
+      const effTintHex = colorTintHex ?? tintHex ?? null;
+      const effTintStr = clamp01(Number(colorTintStrength ?? tintStrength ?? 0) || 0);
+      if (effTintHex && effTintStr > 0.004) _tintColor.set(effTintHex);
+      else _tintColor.setHex(0xffffff);
+
+      ferroMat.uniforms.uTime.value = simT;
+      ferroMat.uniforms.uFieldStrength.value = 0.62 + energy * 0.72 + Math.sin(simT * 0.85) * 0.10;
       ferroMat.uniforms.uSub.value = sub;
       ferroMat.uniforms.uFlux.value = flux;
       ferroMat.uniforms.uTransient.value = trans;
       ferroMat.uniforms.uCentroid.value = centroid;
       ferroMat.uniforms.uRigGain.value = rigGain;
+      ferroMat.uniforms.uTintColor.value.copy(_tintColor);
+      ferroMat.uniforms.uTintStrength.value = effTintStr;
 
-      dropMat.uniforms.uTime.value = b.simTime;
+      dropMat.uniforms.uTime.value = simT;
       dropMat.uniforms.uSub.value = sub;
       dropMat.uniforms.uTransient.value = trans;
       dropMat.uniforms.uPixelRatio.value = Math.max(1, pixelRatio || 1);
       dropMat.uniforms.uRigGain.value = rigGain;
+      dropMat.uniforms.uTintColor.value.copy(_tintColor);
+      dropMat.uniforms.uTintStrength.value = effTintStr;
 
+      apparatusMetalMat.uniforms.uRigGain.value = rigGain;
+      apparatusMetalMat.uniforms.uTintColor.value.copy(_tintColor);
+      apparatusMetalMat.uniforms.uTintStrength.value = effTintStr;
+
+      const slitPulse = (0.85 + sub * 0.65 + trans * 0.55) * rigGain;
       apparatusEmissivesMat.uniforms.uColor0.value.setRGB(
-        (1.6 + sub * 1.1 + trans * 0.8) * rigGain,
-        (0.85 + sub * 0.55) * rigGain,
-        (0.24 + trans * 0.45) * rigGain
+        0.72 * slitPulse,
+        0.88 * slitPulse,
+        1.12 * slitPulse
       );
       apparatusEmissivesMat.uniforms.uColor1.value.setRGB(
-        (0.68 + centroid * 0.25) * rigGain,
-        (0.88 + centroid * 0.22) * rigGain,
-        (1.12 + energy * 0.22) * rigGain
+        (0.76 + centroid * 0.16) * rigGain,
+        (0.88 + centroid * 0.12) * rigGain,
+        (1.06 + energy * 0.16) * rigGain
       );
-      copperRimL.intensity = (24.0 + sub * 16.0 + trans * 10.0) * rigGain;
-      copperRimR.intensity = (20.0 + trans * 14.0) * rigGain;
+      apparatusEmissivesMat.uniforms.uTintColor.value.copy(_tintColor);
+      apparatusEmissivesMat.uniforms.uTintStrength.value = effTintStr;
 
-      benchMatPack.uniforms.uTime.value = b.simTime;
+      platRimL.intensity = (20.0 + sub * 14.0 + trans * 8.0) * rigGain;
+      platRimR.intensity = (18.0 + trans * 12.0) * rigGain;
+
+      benchMatPack.uniforms.uTime.value = simT;
       benchMatPack.uniforms.uAudioEnergy.value = 0.35 + energy * 0.75;
+      benchMatPack.uniforms.uTintColor.value.copy(_tintColor);
+      benchMatPack.uniforms.uTintStrength.value = effTintStr;
 
-      studioMist.uniforms.uTime.value = b.simTime;
+      studioMist.uniforms.uTime.value = simT;
       studioMist.uniforms.uAudioEnergy.value = 0.32 + energy * 0.65;
       studioMist.uniforms.uHighShimmer.value = trans;
 
       // Stationary Studio Camera Lock (strictly a function of aspect only)
-      const camElev = 0.38;
-      const dist = framing.distance;
-      camera.position.set(
-        0.0,
-        1.15 + Math.sin(camElev) * dist,
-        Math.cos(camElev) * dist
-      );
-      camera.lookAt(lookTarget);
+      if (camera) {
+        if (camera.layers) camera.layers.enable(REFLECTION_EXCLUDE_LAYER);
+        const camElev = 0.38;
+        const dist = framing.distance;
+        camera.position.set(
+          0.0,
+          1.15 + Math.sin(camElev) * dist,
+          Math.cos(camElev) * dist
+        );
+        camera.lookAt(lookTarget);
+      }
 
       return {
         godRayX: 0.5,
         godRayY: 0.62,
         godRayStrength: (0.08 + trans * 0.12) * rigGain,
-        godRayColor: 0x7cc8ff,
+        godRayColor: 0xaad0f5,
         godRayDecay: 0.94,
         heatShimmer: 0.0,
       };
     },
     dispose() {
       disposables.forEach((d) => d.dispose?.());
+      disposables.length = 0;
     },
   };
 }

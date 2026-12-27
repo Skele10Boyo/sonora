@@ -84,7 +84,6 @@ export function createDirectoryModesController(ctx) {
     editorialQuery: '',
     editorialJumpOpen: false,
     editorialFocusSuite: null,
-    editorialArchiveCollapsed: true,
   };
 
   function getIndex() {
@@ -96,32 +95,16 @@ export function createDirectoryModesController(ctx) {
     return indexCache;
   }
 
-  function isArchiveOn() {
-    return Boolean(ctx.getShowArchive?.());
-  }
-
   function isFav(id) {
     return ctx.getFavorites().includes(id);
   }
 
-  function buildTopChromeControls(activeMode, { hideArchiveBtn = false } = {}) {
-    const { archiveCount } = getIndex();
-    const archOn = isArchiveOn();
+  function buildTopChromeControls(activeMode) {
     const opts = DIRECTORY_MODES.map((m) => (
       `<option value="${m.id}" ${m.id === activeMode ? 'selected' : ''}>${esc(m.shortName)}</option>`
     )).join('');
-    const archiveToggleHtml = hideArchiveBtn ? '' : `
-      <button type="button"
-        class="dm-archive-toggle ${archOn ? 'active' : ''}"
-        data-dm-archive-toggle
-        aria-pressed="${archOn ? 'true' : 'false'}"
-        title="${archOn ? 'Hide Classic 2D Archive from browsing and search' : 'Opt in to browse legacy Classic 2D Archive visuals'}">
-        Classic 2D Archive (${archiveCount})
-      </button>
-    `;
     return `
       <div class="dm-chrome-actions">
-        ${archiveToggleHtml}
         <select class="dm-mode-select" data-dm-mode-select aria-label="Switch directory style" title="Switch directory layout">
           ${opts}
         </select>
@@ -131,18 +114,6 @@ export function createDirectoryModesController(ctx) {
   }
 
   function bindChromeControls(root) {
-    root.querySelectorAll('[data-dm-archive-toggle]').forEach((btn) => {
-      btn.onclick = () => {
-        const next = !isArchiveOn();
-        ctx.setShowArchive?.(next);
-        if (!next) {
-          if (ui.cinemaShelf === 'archive') ui.cinemaShelf = 'studio';
-          if (ui.splitTier === 'archive') ui.splitTier = 'studio';
-          if (ui.editorialLens === 'archive') ui.editorialLens = 'studio';
-        }
-        render();
-      };
-    });
     root.querySelectorAll('[data-dm-mode-select]').forEach((sel) => {
       sel.onchange = () => {
         ctx.setDirectoryMode(sel.value);
@@ -215,7 +186,7 @@ export function createDirectoryModesController(ctx) {
      ============================================================================ */
   function renderConstellation(host) {
     const { items, byId } = getIndex();
-    const includeArchive = isArchiveOn();
+    const includeArchive = false;
     const layout = computeConstellationNodes(items, {
       moodFilter: ui.constellationMood,
       query: ui.constellationQuery,
@@ -343,7 +314,7 @@ export function createDirectoryModesController(ctx) {
                 ${!focusedNeb ? `<button type="button" class="dm-ghost-btn" id="dmConstZoom">Explore ${esc(CONSTELLATION_NEBULAE.find((n) => n.id === selectedMeta.nebulaId)?.name || 'Realm')}</button>` : ''}
               </div>
             </aside>
-          ` : `<div class="dm-empty-state">No visuals match that filter. Try clearing search or toggling Classic 2D Archive.</div>`}
+          ` : `<div class="dm-empty-state">No visuals match that filter. Try clearing your search or switching realms.</div>`}
         </div>
 
         <footer class="dm-const-footer">
@@ -428,8 +399,8 @@ export function createDirectoryModesController(ctx) {
      CONCEPT 2: CINEMA SPOTLIGHT & COVER-FLOW VAULT
      ============================================================================ */
   function renderCinema(host) {
-    const { items, archiveCount } = getIndex();
-    const includeArchive = isArchiveOn();
+    const { items } = getIndex();
+    const includeArchive = false;
     if (!includeArchive && ui.cinemaShelf === 'archive') {
       ui.cinemaShelf = 'studio';
       ui.cinemaIndex = 0;
@@ -454,10 +425,10 @@ export function createDirectoryModesController(ctx) {
       }
     }
 
-    const visibleShelves = CINEMA_SHELVES.filter((s) => !s.optIn || includeArchive);
+    const visibleShelves = CINEMA_SHELVES;
     const tabsHtml = visibleShelves.map((s) => `
       <button type="button" class="dm-cinema-tab ${ui.cinemaShelf === s.id && !ui.cinemaQuery ? 'active' : ''}" data-shelf="${s.id}">
-        ${esc(s.id === 'archive' ? `Classic 2D Archive (${archiveCount})` : s.name)}
+        ${esc(s.name)}
       </button>
     `).join('');
 
@@ -616,9 +587,9 @@ export function createDirectoryModesController(ctx) {
      CONCEPT 3: COMMAND PALETTE & LIVE SPLIT-DECK
      ============================================================================ */
   function renderSplitDeck(host) {
-    const { items, byId, archiveCount } = getIndex();
-    const includeArchive = isArchiveOn();
-    const effectiveArchive = includeArchive || ui.splitTier === 'archive';
+    const { items, byId } = getIndex();
+    const includeArchive = false;
+    const effectiveArchive = false;
 
     const filtered = filterSplitDeckPresets(items, {
       query: ui.splitQuery,
@@ -638,7 +609,7 @@ export function createDirectoryModesController(ctx) {
     const similar = selected ? findSimilarVibes(selected, items, 4, { includeArchive: effectiveArchive }) : [];
 
     const tierChipsHtml = SPLIT_DECK_TIER_CHIPS.map((chip) => {
-      const label = chip.id === 'archive' ? `+ Classic Archive (${archiveCount})` : chip.label;
+      const label = chip.label;
       return `<button type="button" class="dm-seg-btn ${ui.splitTier === chip.id ? 'active' : ''}" data-tier="${chip.id}">${esc(label)}</button>`;
     }).join('');
 
@@ -685,7 +656,7 @@ export function createDirectoryModesController(ctx) {
             <div class="dm-split-search-wrap">
               <input type="search" id="dmSplitSearch" class="dm-split-search" placeholder="Search Studio, 3D HDR, Volcano, Supernova, Decks…" value="${esc(ui.splitQuery)}" autocomplete="off" aria-label="Search visuals by vibe, hardware, or color">
             </div>
-            ${buildTopChromeControls('splitdeck', { hideArchiveBtn: true })}
+            ${buildTopChromeControls('splitdeck')}
           </div>
           <div class="dm-split-facets">
             <div class="dm-seg" role="group" aria-label="Tier filter">${tierChipsHtml}</div>
@@ -788,9 +759,6 @@ export function createDirectoryModesController(ctx) {
     host.querySelectorAll('[data-tier]').forEach((btn) => {
       btn.onclick = () => {
         ui.splitTier = btn.dataset.tier || 'studio';
-        if (ui.splitTier === 'archive' && !isArchiveOn()) {
-          ctx.setShowArchive?.(true);
-        }
         renderSplitDeck(host);
       };
     });
@@ -859,7 +827,7 @@ export function createDirectoryModesController(ctx) {
      ============================================================================ */
   function renderMoodDial(host) {
     const { items } = getIndex();
-    const includeArchive = isArchiveOn();
+    const includeArchive = false;
     const visibleStops = includeArchive
       ? MOOD_DIAL_STOPS
       : MOOD_DIAL_STOPS.filter((s) => s.id !== 'retro' && s.id !== 'organic');
@@ -1058,18 +1026,15 @@ export function createDirectoryModesController(ctx) {
      CONCEPT 5: EDITORIAL CONTACT SHEET & FLOATING JUMP BAR
      ============================================================================ */
   function renderEditorial(host) {
-    const { items, archiveCount } = getIndex();
-    const includeArchive = isArchiveOn();
-    if (!includeArchive && ui.editorialLens === 'archive') {
-      ui.editorialLens = 'studio';
-    }
+    const { items } = getIndex();
+    const includeArchive = false;
 
     const chapters = buildEditorialChapters(items, ui.editorialLens, ui.editorialQuery, { includeArchive });
     const activePoolCount = includeArchive ? items.length : items.filter((m) => !m.isArchived).length;
 
-    const visibleLenses = EDITORIAL_LENSES.filter((l) => !l.optIn || includeArchive);
+    const visibleLenses = EDITORIAL_LENSES;
     const lensTabsHtml = visibleLenses.map((l) => {
-      const lbl = l.id === 'archive' ? `Classic Archive (${archiveCount})` : l.name;
+      const lbl = l.name;
       return `
         <button type="button" class="dm-ed-tab ${ui.editorialLens === l.id && !ui.editorialQuery ? 'active' : ''}" data-ed-lens="${l.id}">
           ${esc(lbl)}
@@ -1078,7 +1043,7 @@ export function createDirectoryModesController(ctx) {
     }).join('');
 
     const chaptersHtml = chapters.map((ch) => {
-      const isCollapsed = Boolean(ch.collapsible && ui.editorialArchiveCollapsed);
+      const isCollapsed = false;
       const cards = isCollapsed ? '' : ch.items.map((m) => `
         <div class="dm-ed-card ${m.id === ctx.getActivePresetId() ? 'active' : ''}" role="button" tabindex="0" data-ed-pick="${esc(m.id)}" style="--card-accent:${m.accent}" aria-label="${esc(m.preset.name)} — ${esc(ch.title)}">
           <div class="dm-ed-thumb">
@@ -1097,7 +1062,6 @@ export function createDirectoryModesController(ctx) {
             <div class="dm-ed-chapter-titles">
               <h3 class="dm-ed-chapter-name">${esc(ch.title)}</h3>
               <span class="dm-ed-chapter-count mono">· ${ch.items.length} Visuals</span>
-              ${ch.collapsible ? `<button type="button" class="dm-link-btn" id="dmToggleEdArchiveStrip">${isCollapsed ? 'Expand Archive' : 'Collapse Archive'}</button>` : ''}
             </div>
             ${isCollapsed ? '' : `
               <div class="dm-ed-strip-arrows">
@@ -1174,10 +1138,6 @@ export function createDirectoryModesController(ctx) {
     });
     requestAnimationFrame(() => ctx.prioritizeThumbnails(host));
 
-    host.querySelector('#dmToggleEdArchiveStrip')?.addEventListener('click', () => {
-      ui.editorialArchiveCollapsed = !ui.editorialArchiveCollapsed;
-      renderEditorial(host);
-    });
 
     const searchInput = host.querySelector('#dmEdSearch');
     if (searchInput) {

@@ -312,7 +312,7 @@ export function parseAutoEqText(text, { name = 'AutoEQ Profile' } = {}) {
 export const BUILTIN_AUTOEQ_PROFILES = Object.freeze([
   Object.freeze({
     id: 'harman-hd650',
-    name: 'HD 650 (Harman Over-Ear)',
+    name: 'Sennheiser HD 650 (Harman Over-Ear)',
     text: [
       'Preamp: -6.4 dB',
       'Filter 1: ON LSC Fc 105 Hz Gain 6.0 dB Q 0.70',
@@ -327,7 +327,7 @@ export const BUILTIN_AUTOEQ_PROFILES = Object.freeze([
   }),
   Object.freeze({
     id: 'harman-dt1990',
-    name: 'DT 1990 Pro (Harman Over-Ear)',
+    name: 'Beyerdynamic DT 1990 Pro (Harman Over-Ear)',
     text: [
       'Preamp: -5.8 dB',
       'Filter 1: ON LSC Fc 105 Hz Gain 5.4 dB Q 0.70',
@@ -337,12 +337,12 @@ export const BUILTIN_AUTOEQ_PROFILES = Object.freeze([
       'Filter 5: ON PK Fc 4200 Hz Gain -2.8 dB Q 3.20',
       'Filter 6: ON PK Fc 6100 Hz Gain 1.8 dB Q 2.40',
       'Filter 7: ON PK Fc 8300 Hz Gain -6.1 dB Q 4.50',
-      'Filter 8: ON HSC Fc 10500 Hz Gain -2.0 dB Q 0.70',
+      'Filter 8: ON HSC Fc 10000 Hz Gain -2.0 dB Q 0.70',
     ].join('\n'),
   }),
   Object.freeze({
     id: 'harman-lcdx',
-    name: 'LCD-X (Harman Over-Ear)',
+    name: 'Audeze LCD-X (Harman Over-Ear)',
     text: [
       'Preamp: -7.2 dB',
       'Filter 1: ON LSC Fc 105 Hz Gain 5.8 dB Q 0.70',
@@ -353,6 +353,109 @@ export const BUILTIN_AUTOEQ_PROFILES = Object.freeze([
       'Filter 6: ON PK Fc 5850 Hz Gain -2.9 dB Q 3.10',
       'Filter 7: ON PK Fc 8800 Hz Gain -1.8 dB Q 3.80',
       'Filter 8: ON HSC Fc 10000 Hz Gain 1.5 dB Q 0.70',
+    ].join('\n'),
+  }),
+  Object.freeze({
+    id: 'harman-hd600',
+    name: 'Sennheiser HD 600 (Harman Over-Ear)',
+    text: [
+      'Preamp: -6.8 dB',
+      'Filter 1: ON LSC Fc 105 Hz Gain 6.5 dB Q 0.70',
+      'Filter 2: ON PK Fc 210 Hz Gain -1.3 dB Q 1.20',
+      'Filter 3: ON PK Fc 1150 Hz Gain -0.9 dB Q 1.80',
+      'Filter 4: ON PK Fc 3200 Hz Gain -1.6 dB Q 2.20',
+      'Filter 5: ON PK Fc 5450 Hz Gain 2.1 dB Q 2.60',
+      'Filter 6: ON PK Fc 7200 Hz Gain -1.4 dB Q 3.40',
+      'Filter 7: ON HSC Fc 10000 Hz Gain 2.2 dB Q 0.70',
+    ].join('\n'),
+  }),
+  Object.freeze({
+    id: 'harman-hd800s',
+    name: 'Sennheiser HD 800 S (Harman Over-Ear)',
+    text: [
+      'Preamp: -6.2 dB',
+      'Filter 1: ON LSC Fc 105 Hz Gain 5.8 dB Q 0.70',
+      'Filter 2: ON PK Fc 195 Hz Gain -1.6 dB Q 1.40',
+      'Filter 3: ON PK Fc 1250 Hz Gain -1.2 dB Q 1.80',
+      'Filter 4: ON PK Fc 2150 Hz Gain 3.1 dB Q 1.60',
+      'Filter 5: ON PK Fc 4100 Hz Gain 1.8 dB Q 2.40',
+      'Filter 6: ON PK Fc 6050 Hz Gain -4.6 dB Q 3.50',
+      'Filter 7: ON PK Fc 8600 Hz Gain -1.5 dB Q 4.00',
+      'Filter 8: ON HSC Fc 10000 Hz Gain -1.4 dB Q 0.70',
+    ].join('\n'),
+  }),
+  Object.freeze({
+    id: 'harman-meze-109-pro',
+    name: 'Meze 109 Pro (Harman Over-Ear)',
+    text: [
+      'Preamp: -4.8 dB',
+      'Filter 1: ON LSC Fc 105 Hz Gain 1.6 dB Q 0.70',
+      'Filter 2: ON PK Fc 135 Hz Gain -2.9 dB Q 1.15',
+      'Filter 3: ON PK Fc 520 Hz Gain 1.2 dB Q 1.80',
+      'Filter 4: ON PK Fc 1650 Hz Gain 2.6 dB Q 1.50',
+      'Filter 5: ON PK Fc 3800 Hz Gain 2.4 dB Q 2.10',
+      'Filter 6: ON PK Fc 7200 Hz Gain -4.2 dB Q 3.20',
+      'Filter 7: ON PK Fc 10500 Hz Gain -2.0 dB Q 2.80',
+      'Filter 8: ON HSC Fc 10000 Hz Gain -2.1 dB Q 0.70',
+    ].join('\n'),
+  }),
+  Object.freeze({
+    id: 'harman-meze-empyrean',
+    name: 'Meze Empyrean (Harman Over-Ear)',
+    text: [
+      'Preamp: -5.5 dB',
+      'Filter 1: ON LSC Fc 105 Hz Gain 3.8 dB Q 0.70',
+      'Filter 2: ON PK Fc 215 Hz Gain -3.4 dB Q 1.10',
+      'Filter 3: ON PK Fc 1080 Hz Gain -1.6 dB Q 1.70',
+      'Filter 4: ON PK Fc 2950 Hz Gain 3.7 dB Q 1.45',
+      'Filter 5: ON PK Fc 4400 Hz Gain 2.5 dB Q 2.20',
+      'Filter 6: ON PK Fc 6850 Hz Gain -2.6 dB Q 3.10',
+      'Filter 7: ON PK Fc 8400 Hz Gain -1.2 dB Q 3.80',
+      'Filter 8: ON HSC Fc 10000 Hz Gain 2.3 dB Q 0.70',
+    ].join('\n'),
+  }),
+  Object.freeze({
+    id: 'harman-sony-mdr-z1r',
+    name: 'Sony MDR-Z1R (Harman Over-Ear)',
+    text: [
+      'Preamp: -6.0 dB',
+      'Filter 1: ON LSC Fc 105 Hz Gain 2.2 dB Q 0.70',
+      'Filter 2: ON PK Fc 175 Hz Gain -4.8 dB Q 1.05',
+      'Filter 3: ON PK Fc 320 Hz Gain -1.6 dB Q 1.80',
+      'Filter 4: ON PK Fc 1150 Hz Gain -1.1 dB Q 1.70',
+      'Filter 5: ON PK Fc 3050 Hz Gain 4.9 dB Q 1.40',
+      'Filter 6: ON PK Fc 6000 Hz Gain -3.6 dB Q 3.00',
+      'Filter 7: ON PK Fc 9200 Hz Gain -3.2 dB Q 4.00',
+      'Filter 8: ON HSC Fc 10000 Hz Gain -1.2 dB Q 0.70',
+    ].join('\n'),
+  }),
+  Object.freeze({
+    id: 'harman-sony-mdr-7506',
+    name: 'Sony MDR-7506 (Harman Over-Ear)',
+    text: [
+      'Preamp: -5.2 dB',
+      'Filter 1: ON LSC Fc 105 Hz Gain 4.6 dB Q 0.70',
+      'Filter 2: ON PK Fc 220 Hz Gain -2.2 dB Q 1.30',
+      'Filter 3: ON PK Fc 1180 Hz Gain -2.0 dB Q 1.90',
+      'Filter 4: ON PK Fc 3300 Hz Gain -3.6 dB Q 2.40',
+      'Filter 5: ON PK Fc 5150 Hz Gain -2.4 dB Q 2.80',
+      'Filter 6: ON PK Fc 8800 Hz Gain -4.5 dB Q 3.50',
+      'Filter 7: ON HSC Fc 10000 Hz Gain -1.5 dB Q 0.70',
+    ].join('\n'),
+  }),
+  Object.freeze({
+    id: 'harman-arya-stealth',
+    name: 'Hifiman Arya Stealth (Harman Over-Ear)',
+    text: [
+      'Preamp: -5.8 dB',
+      'Filter 1: ON LSC Fc 105 Hz Gain 5.3 dB Q 0.70',
+      'Filter 2: ON PK Fc 240 Hz Gain -0.8 dB Q 1.40',
+      'Filter 3: ON PK Fc 1750 Hz Gain 3.6 dB Q 1.60',
+      'Filter 4: ON PK Fc 3150 Hz Gain -1.4 dB Q 2.60',
+      'Filter 5: ON PK Fc 4850 Hz Gain -2.2 dB Q 3.00',
+      'Filter 6: ON PK Fc 6600 Hz Gain -2.1 dB Q 3.40',
+      'Filter 7: ON PK Fc 8900 Hz Gain -1.2 dB Q 4.20',
+      'Filter 8: ON HSC Fc 10000 Hz Gain -2.2 dB Q 0.70',
     ].join('\n'),
   }),
   Object.freeze({
@@ -369,3 +472,4 @@ export const BUILTIN_AUTOEQ_PROFILES = Object.freeze([
     ].join('\n'),
   }),
 ]);
+

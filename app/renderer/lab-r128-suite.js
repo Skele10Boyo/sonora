@@ -3,14 +3,22 @@
 // Stage 2 renders crisp Uint32Array ImageData LUT rasters and zero-NaN vector traces.
 
 import { deckPlateCache, resolveCanvasDpr } from './deck-plate-cache.js';
+import { evaluateAutoEqMagnitudeDb } from './autoeq-parser.js';
 
 const MONO = "'JetBrains Mono', 'IBM Plex Mono', ui-monospace, monospace";
 const SANS = "'Plus Jakarta Sans', 'Manrope', system-ui, sans-serif";
 
 const TF_BANDS = 120;
+const TF_FFT_N = 2048;
+const TF_FFT_BINS = 1024;
+const TF_TWELFTH_LO = Math.pow(2, -1 / 24);
+const TF_TWELFTH_HI = Math.pow(2, 1 / 24);
 const TF_TICKS = [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000];
 const TF_TICK_LBLS = ['20', '50', '100', '200', '500', '1k', '2k', '5k', '10k', '20k'];
 const EQ_CENTER_FREQS = [60, 230, 910, 3600, 12000];
+const EQ_DEFAULT_QS = [0.7, 1.0, 1.1, 1.0, 0.7];
+const EQ_DEFAULT_TYPES = ['lowshelf', 'peaking', 'peaking', 'peaking', 'highshelf'];
+const ISO_FREQS_10 = [31.25, 62.5, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 
 const RADAR_RES = 384;
 const RADAR_SECTORS = 120;
@@ -144,6 +152,59 @@ function plotPersistenceLine(buf, w, h, x0, y0, x1, y1, val) {
   }
 }
 
+function writeRbjCoeffs(out, offset, type, freqHz, qVal, gainDb, sampleRate) {
+  const sr = Math.max(8000, sampleRate || 48000);
+  const f0 = clamp(Number(freqHz) || 1000, 10, sr * 0.485);
+  const Q = clamp(Number(qVal) || 0.7071, 0.15, 18.0);
+  const db = Number.isFinite(Number(gainDb)) ? Number(gainDb) : 0;
+  if (Math.abs(db) <= 1e-4) {
+    out[offset] = 1;
+    out[offset + 1] = 0;
+    out[offset + 2] = 0;
+    out[offset + 3] = 0;
+    out[offset + 4] = 0;
+    return false;
+  }
+  const A = Math.pow(10, db / 40);
+  const w0 = (2 * Math.PI * f0) / sr;
+  const cosw = Math.cos(w0);
+  const sinw = Math.sin(w0);
+  const alpha = sinw / (2 * Q);
+
+  let b0 = 1, b1 = 0, b2 = 0, a0 = 1, a1 = 0, a2 = 0;
+  if (type === 'lowshelf') {
+    const t = 2 * Math.sqrt(A) * alpha;
+    b0 = A * ((A + 1) - (A - 1) * cosw + t);
+    b1 = 2 * A * ((A - 1) - (A + 1) * cosw);
+    b2 = A * ((A + 1) - (A - 1) * cosw - t);
+    a0 = (A + 1) + (A - 1) * cosw + t;
+    a1 = -2 * ((A - 1) + (A + 1) * cosw);
+    a2 = (A + 1) + (A - 1) * cosw - t;
+  } else if (type === 'highshelf') {
+    const t = 2 * Math.sqrt(A) * alpha;
+    b0 = A * ((A + 1) + (A - 1) * cosw + t);
+    b1 = -2 * A * ((A - 1) + (A + 1) * cosw);
+    b2 = A * ((A + 1) + (A - 1) * cosw - t);
+    a0 = (A + 1) - (A - 1) * cosw + t;
+    a1 = 2 * ((A - 1) - (A + 1) * cosw);
+    a2 = (A + 1) - (A - 1) * cosw - t;
+  } else {
+    b0 = 1 + alpha * A;
+    b1 = -2 * cosw;
+    b2 = 1 - alpha * A;
+    a0 = 1 + alpha / A;
+    a1 = -2 * cosw;
+    a2 = 1 - alpha / A;
+  }
+  const invA0 = 1 / a0;
+  out[offset] = b0 * invA0;
+  out[offset + 1] = b1 * invA0;
+  out[offset + 2] = b2 * invA0;
+  out[offset + 3] = a1 * invA0;
+  out[offset + 4] = a2 * invA0;
+  return true;
+}
+
 export class LabR128Suite {
   constructor() {
     this.dspState = null;
@@ -172,6 +233,39 @@ export class LabR128Suite {
     this._tfCoh = new Float32Array(TF_BANDS);
     this._tfVar = new Float32Array(TF_BANDS);
     this._tfCoh.fill(0.96);
+
+    // Pre-allocated zero-GC 2048-point Hann-windowed radix-2 FFT + Welch cross-spectrum buffers
+    this._fftRev = new Uint32Array(TF_FFT_N);
+    for (let i = 0; i < TF_FFT_N; i++) {
+      let x = i;
+      let r = 0;
+      for (let b = 0; b < 11; b++) {
+        r = (r << 1) | (x & 1);
+        x >>>= 1;
+      }
+      this._fftRev[i] = r;
+    }
+    this._fftCos = new Float64Array(TF_FFT_BINS);
+    this._fftSin = new Float64Array(TF_FFT_BINS);
+    for (let i = 0; i < TF_FFT_BINS; i++) {
+      const ang = (-2 * Math.PI * i) / TF_FFT_N;
+      this._fftCos[i] = Math.cos(ang);
+      this._fftSin[i] = Math.sin(ang);
+    }
+    this._hannWin = new Float32Array(TF_FFT_N);
+    this._hannLen = 0;
+    this._fftReX = new Float64Array(TF_FFT_N);
+    this._fftImX = new Float64Array(TF_FFT_N);
+    this._fftReY = new Float64Array(TF_FFT_N);
+    this._fftImY = new Float64Array(TF_FFT_N);
+    this._welchGxx = new Float64Array(TF_FFT_BINS);
+    this._welchGyy = new Float64Array(TF_FFT_BINS);
+    this._welchGxyRe = new Float64Array(TF_FFT_BINS);
+    this._welchGxyIm = new Float64Array(TF_FFT_BINS);
+    this._welchFrames = 0;
+    this._lastMasterBypass = false;
+    this._lastLookahead = -1;
+    this._anaCoeffs = new Float64Array(32 * 5);
 
     // R128 Radar (384x384 Uint32Array ImageData + precomputed polar lookup tables)
     this._radarRing = new Float32Array(RADAR_SECTORS);
@@ -218,6 +312,13 @@ export class LabR128Suite {
     this._tfPhaseDeg.fill(0);
     this._tfCoh.fill(0.96);
     this._tfVar.fill(0);
+    this._welchGxx.fill(0);
+    this._welchGyy.fill(0);
+    this._welchGxyRe.fill(0);
+    this._welchGxyIm.fill(0);
+    this._welchFrames = 0;
+    this._lastMasterBypass = false;
+    this._lastLookahead = -1;
     this._radarRing.fill(-60);
     this._radarCursor = 0;
     this._radarAcc = 0;
@@ -373,30 +474,204 @@ export class LabR128Suite {
     ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
   }
 
-  _computeAnalyticalDb(hz, eqGains, eqFreqs, eqQs, ds) {
-    const f = clamp(hz, 20, 20000);
-    const dbfb = !!(ds?.dbfb);
-    const dsee = !!(ds?.dsee);
-    const calOff = !!(ds?.calBypass ?? ds?.eqBypass);
-    const masterOff = !!(ds?.masterBypass);
-    if (masterOff) return 0;
+  _ensureHannWindow(len) {
+    const n = clamp(Math.round(len), 2, TF_FFT_N);
+    if (this._hannLen === n) return this._hannWin;
+    const win = this._hannWin;
+    const scale = (2 * Math.PI) / (n - 1);
+    for (let i = 0; i < n; i++) {
+      win[i] = 0.5 * (1 - Math.cos(scale * i));
+    }
+    this._hannLen = n;
+    return win;
+  }
 
-    let db = dbfb && f < 130 ? 5.2 * Math.exp(-Math.pow(Math.log2(f / 58), 2)) : 0;
-    if (dsee && f > 5200) db += 3.6 * Math.min(1, (f - 5200) / 10800);
-    if (!calOff && (Array.isArray(eqGains) || ArrayBuffer.isView(eqGains))) {
-      const freqs = eqFreqs || EQ_CENTER_FREQS;
-      for (let k = 0; k < 5; k++) {
-        const g = fin(eqGains[k], 0);
-        if (g === 0) continue;
-        const cf = clamp(fin(freqs[k], EQ_CENTER_FREQS[k]), 20, 20000);
-        const oct = Math.log2(f / cf);
-        const qMul = eqQs ? clamp(fin(eqQs[k], 1.1), 0.35, 6) * 1.32 : 1.45;
-        if (k === 0) db += g / (1 + Math.exp(oct * 2.1));
-        else if (k === 4) db += g / (1 + Math.exp(-oct * 2.1));
-        else db += g * Math.exp(-(oct * oct) * qMul);
+  _fftForward2048(re, im) {
+    const rev = this._fftRev;
+    const cos = this._fftCos;
+    const sin = this._fftSin;
+    for (let i = 0; i < TF_FFT_N; i++) {
+      const j = rev[i];
+      if (j > i) {
+        let tmp = re[i]; re[i] = re[j]; re[j] = tmp;
+        tmp = im[i]; im[i] = im[j]; im[j] = tmp;
       }
     }
+    for (let size = 2; size <= TF_FFT_N; size <<= 1) {
+      const half = size >> 1;
+      const step = TF_FFT_N / size;
+      for (let start = 0; start < TF_FFT_N; start += size) {
+        for (let i = 0, k = 0; i < half; i++, k += step) {
+          const wr = cos[k];
+          const wi = sin[k];
+          const even = start + i;
+          const odd = even + half;
+          const ro = re[odd];
+          const io = im[odd];
+          const tr = wr * ro - wi * io;
+          const ti = wr * io + wi * ro;
+          re[odd] = re[even] - tr;
+          im[odd] = im[even] - ti;
+          re[even] += tr;
+          im[even] += ti;
+        }
+      }
+    }
+  }
+
+  _integrateLinearPower(dbArr, len, hz, nyq) {
+    const fLo = hz * TF_TWELFTH_LO;
+    const fHi = hz * TF_TWELFTH_HI;
+    const binLo = (fLo / nyq) * len;
+    const binHi = (fHi / nyq) * len;
+    const loInt = Math.max(1, Math.ceil(binLo));
+    const hiInt = Math.min(len - 1, Math.floor(binHi));
+    if (hz >= 400 && hiInt > loInt) {
+      let sumPow = 0;
+      let cnt = 0;
+      for (let k = loInt; k <= hiInt; k++) {
+        const db = dbArr[k];
+        if (Number.isFinite(db)) {
+          sumPow += Math.pow(10, clamp(db, -140, 24) * 0.1);
+          cnt++;
+        }
+      }
+      return cnt > 0 ? sumPow / cnt : 0;
+    }
+    const fBin = clamp((hz / nyq) * len, 1, len - 1.0001);
+    const b0 = Math.max(1, Math.min(len - 2, Math.floor(fBin)));
+    const b1 = b0 + 1;
+    const f0 = Math.max(1, (b0 * nyq) / len);
+    const f1 = Math.max(f0 + 1e-6, (b1 * nyq) / len);
+    const t = clamp((Math.log(Math.max(1, hz)) - Math.log(f0)) / (Math.log(f1) - Math.log(f0)), 0, 1);
+    const d0 = Number.isFinite(dbArr[b0]) ? clamp(dbArr[b0], -140, 24) : -140;
+    const d1 = Number.isFinite(dbArr[b1]) ? clamp(dbArr[b1], -140, 24) : d0;
+    const p0 = Math.pow(10, d0 * 0.1);
+    const p1 = Math.pow(10, d1 * 0.1);
+    return p0 + (p1 - p0) * t;
+  }
+
+  _integrateLinearSpec(linArr, len, hz, nyq) {
+    const fLo = hz * TF_TWELFTH_LO;
+    const fHi = hz * TF_TWELFTH_HI;
+    const binLo = (fLo / nyq) * len;
+    const binHi = (fHi / nyq) * len;
+    const loInt = Math.max(1, Math.ceil(binLo));
+    const hiInt = Math.min(len - 1, Math.floor(binHi));
+    if (hz >= 400 && hiInt > loInt) {
+      let sum = 0;
+      let cnt = 0;
+      for (let k = loInt; k <= hiInt; k++) {
+        const v = Math.max(1e-5, fin(linArr[k], 0));
+        sum += v * v;
+        cnt++;
+      }
+      return cnt > 0 ? sum / cnt : 0;
+    }
+    const fBin = clamp((hz / nyq) * len, 1, len - 1.0001);
+    const b0 = Math.max(1, Math.min(len - 2, Math.floor(fBin)));
+    const b1 = b0 + 1;
+    const f0 = Math.max(1, (b0 * nyq) / len);
+    const f1 = Math.max(f0 + 1e-6, (b1 * nyq) / len);
+    const t = clamp((Math.log(Math.max(1, hz)) - Math.log(f0)) / (Math.log(f1) - Math.log(f0)), 0, 1);
+    const v0 = Math.max(1e-5, fin(linArr[b0], 0));
+    const v1 = Math.max(1e-5, fin(linArr[b1], 0));
+    return v0 * v0 + (v1 * v1 - v0 * v0) * t;
+  }
+
+  _compileAnalyticalCoeffs(eqGains, eqFreqs, eqQs, ds, sr) {
+    const eqOff = !!(ds?.eqBypass);
+    const dbfb = !!(ds?.dbfb);
+    const dsee = !!(ds?.dsee);
+    const coeffs = this._anaCoeffs;
+    let count = 0;
+
+    if (!eqOff) {
+      if (Array.isArray(eqGains) || ArrayBuffer.isView(eqGains)) {
+        const freqs = eqFreqs || EQ_CENTER_FREQS;
+        const qs = eqQs || EQ_DEFAULT_QS;
+        for (let k = 0; k < Math.min(5, eqGains.length); k++) {
+          const g = fin(eqGains[k], 0);
+          if (Math.abs(g) <= 1e-4) continue;
+          if (writeRbjCoeffs(coeffs, count * 5, EQ_DEFAULT_TYPES[k], fin(freqs[k], EQ_CENTER_FREQS[k]), fin(qs[k], EQ_DEFAULT_QS[k]), g, sr)) {
+            count++;
+          }
+        }
+      }
+      const geq10 = ds?.graphicEq10;
+      if (Array.isArray(geq10) || ArrayBuffer.isView(geq10)) {
+        for (let k = 0; k < Math.min(10, geq10.length); k++) {
+          const g = fin(geq10[k], 0);
+          if (Math.abs(g) <= 1e-4) continue;
+          if (writeRbjCoeffs(coeffs, count * 5, 'peaking', ISO_FREQS_10[k], 1.41421356, g, sr)) {
+            count++;
+          }
+        }
+      }
+      const peq4 = ds?.parametricEq4;
+      if (Array.isArray(peq4)) {
+        for (let k = 0; k < Math.min(4, peq4.length); k++) {
+          const bd = peq4[k];
+          if (!bd) continue;
+          const g = fin(bd.gainDb !== undefined ? bd.gainDb : bd.gain, 0);
+          if (Math.abs(g) <= 1e-4) continue;
+          if (writeRbjCoeffs(coeffs, count * 5, bd.type || 'peaking', fin(bd.freq, 1000), fin(bd.q, 1.0), g, sr)) {
+            count++;
+          }
+        }
+      }
+    }
+
+    if (dbfb) {
+      const dbfbFreq = clamp(fin(ds?.dbfbFreq, 58), 35, 180);
+      if (writeRbjCoeffs(coeffs, count * 5, 'peaking', dbfbFreq, 1.15, 5.5, sr)) {
+        count++;
+      }
+    }
+    if (dsee) {
+      if (writeRbjCoeffs(coeffs, count * 5, 'highshelf', 10500, 0.707, 3.8, sr)) {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  _evalAnalyticalDbFromCompiled(hz, coeffCount, calProfile, calOff, sr) {
+    const f = clamp(hz, 20, Math.min(20000, sr * 0.49));
+    const w = (2 * Math.PI * f) / sr;
+    const cos1 = Math.cos(w);
+    const sin1 = Math.sin(w);
+    const cos2 = Math.cos(2 * w);
+    const sin2 = Math.sin(2 * w);
+    const coeffs = this._anaCoeffs;
+    let db = 0;
+    for (let c = 0; c < coeffCount; c++) {
+      const off = c * 5;
+      const b0 = coeffs[off];
+      const b1 = coeffs[off + 1];
+      const b2 = coeffs[off + 2];
+      const a1 = coeffs[off + 3];
+      const a2 = coeffs[off + 4];
+      const numR = b0 + b1 * cos1 + b2 * cos2;
+      const numI = -(b1 * sin1 + b2 * sin2);
+      const denR = 1 + a1 * cos1 + a2 * cos2;
+      const denI = -(a1 * sin1 + a2 * sin2);
+      const magSq = (numR * numR + numI * numI) / Math.max(1e-24, denR * denR + denI * denI);
+      db += 10 * Math.log10(Math.max(1e-24, magSq));
+    }
+    if (!calOff && calProfile && calProfile.ok !== false && Array.isArray(calProfile.filters) && calProfile.filters.length > 0) {
+      db += evaluateAutoEqMagnitudeDb(calProfile, f, sr);
+    }
     return clamp(db, -18, 18);
+  }
+
+  _computeAnalyticalDb(hz, eqGains, eqFreqs, eqQs, ds) {
+    if (ds?.masterBypass || ds?.abDry) return 0;
+    const sr = clamp(fin(ds?.transferSampleRate ?? ds?.sampleRate, 48000), 8000, 384000);
+    const coeffCount = this._compileAnalyticalCoeffs(eqGains, eqFreqs, eqQs, ds, sr);
+    const calProfile = ds?.calEqProfile ?? ds?.calProfile ?? ds?.calibrationProfile ?? null;
+    const calOff = !!(ds?.calBypass);
+    return this._evalAnalyticalDbFromCompiled(hz, coeffCount, calProfile, calOff, sr);
   }
 
   /* ==========================================================================
@@ -404,108 +679,287 @@ export class LabR128Suite {
      ========================================================================== */
   _updateTransferData(data, eqGains, eqFreqs, eqQs) {
     const ds = this.dspState || data;
-    const sf = String(data?.soundfield ?? ds?.soundfield ?? 'off');
-    const sfWet = sf === 'off' || data?.masterBypass || ds?.masterBypass
+    const mergedDs = ds === data ? ds : {
+      ...ds,
+      sampleRate: data?.transferSampleRate ?? data?.sampleRate ?? ds?.sampleRate,
+      transferSampleRate: data?.transferSampleRate ?? ds?.transferSampleRate,
+      masterBypass: data?.masterBypass !== undefined ? data.masterBypass : ds?.masterBypass,
+      eqBypass: data?.eqBypass !== undefined ? data.eqBypass : ds?.eqBypass,
+      calBypass: data?.calBypass !== undefined ? data.calBypass : ds?.calBypass,
+      dbfb: data?.dbfb !== undefined ? data.dbfb : ds?.dbfb,
+      dbfbFreq: data?.dbfbFreq !== undefined ? data.dbfbFreq : ds?.dbfbFreq,
+      dsee: data?.dsee !== undefined ? data.dsee : ds?.dsee,
+      graphicEq10: data?.graphicEq10 || ds?.graphicEq10,
+      parametricEq4: data?.parametricEq4 || ds?.parametricEq4,
+      calEqProfile: data?.calEqProfile ?? data?.calProfile ?? data?.calibrationProfile ?? ds?.calEqProfile ?? ds?.calProfile ?? ds?.calibrationProfile,
+    };
+    const masterBypass = Boolean(data?.masterBypass ?? ds?.masterBypass ?? ds?.abDry);
+    const sf = masterBypass ? 'off' : String(data?.soundfield ?? ds?.soundfield ?? 'off');
+    const sfWet = sf === 'off' || masterBypass
       ? 0
       : clamp(fin(data?.sfMix ?? ds?.sfMix ?? ds?.soundfieldMix, 0.35), 0, 1);
-    const sr = clamp(fin(data?.sampleRate, 48000), 8000, 384000);
+    const sr = clamp(fin(data?.transferSampleRate ?? data?.sampleRate ?? ds?.sampleRate, 48000), 8000, 384000);
     const nyq = sr * 0.5;
+    const rawLookahead = data?.transferLookaheadSamples !== undefined
+      ? data.transferLookaheadSamples
+      : ((data?.masteringWorkletActive ?? ds?.masteringWorkletActive) ? Math.round(sr * 0.0015) : 0);
+    const lookaheadSamples = Math.max(0, Math.round(fin(rawLookahead, 0)));
 
     const preDb = data?.floatDbPre;
-    const postDb = data?.floatDbMain;
+    const postDb = data?.floatDbPost ?? data?.floatDbMain;
     const preLin = data?.specPre;
     const postLin = data?.specSmooth;
+    const timePre = data?.timePre;
+    const timePost = data?.timePost;
 
     let useLive = false;
+    let useDbPairs = false;
     if (preDb && postDb && preDb.length >= 64 && postDb.length >= 64) {
-      let diffSum = 0;
+      const checkLen = Math.min(preDb.length, postDb.length);
+      const stride = Math.max(1, Math.floor((checkLen - 1) / 64));
       let validCnt = 0;
-      for (let i = 4; i < 64; i += 4) {
+      for (let i = 1; i < checkLen; i += stride) {
         const a = preDb[i];
         const b = postDb[i];
-        if (Number.isFinite(a) && Number.isFinite(b) && a > -100 && b > -100) {
-          diffSum += Math.abs(b - a);
+        if (Number.isFinite(a) && Number.isFinite(b) && a > -85 && b > -85) {
           validCnt++;
+          if (validCnt >= 8) break;
         }
       }
-      if (validCnt >= 8 && diffSum / validCnt > 0.08) useLive = true;
+      if (validCnt >= 8) {
+        useLive = true;
+        useDbPairs = true;
+      }
     } else if (preLin && postLin && preLin.length >= 64 && postLin.length >= 64) {
-      let diffSum = 0;
+      const checkLen = Math.min(preLin.length, postLin.length);
+      const stride = Math.max(1, Math.floor((checkLen - 1) / 64));
       let activeCnt = 0;
-      for (let i = 4; i < 64; i += 4) {
+      for (let i = 1; i < checkLen; i += stride) {
         const a = preLin[i];
         const b = postLin[i];
-        if (Number.isFinite(a) && Number.isFinite(b) && a > 0.002) {
-          diffSum += Math.abs(b - a);
+        if (Number.isFinite(a) && Number.isFinite(b) && a > 0.002 && b > 0.002) {
           activeCnt++;
+          if (activeCnt >= 8) break;
         }
       }
-      if (activeCnt >= 6 && diffSum / activeCnt > 0.003) useLive = true;
+      if (activeCnt >= 8) useLive = true;
     }
 
-    const alpha = 1 - Math.exp(-this._dt * 12);
+    // Time-aligned 2048-point Hann-windowed Welch cross-spectrum when pre/post waveforms are present
+    let useWelch = false;
+    let effectiveShift = 0;
+    if (timePre && timePost && timePre.length >= 256 && timePost.length >= 256) {
+      const minLen = Math.min(timePre.length, timePost.length);
+      effectiveShift = clamp(lookaheadSamples, 0, Math.min(512, minLen - 256));
+      const validLen = Math.min(TF_FFT_N, minLen - effectiveShift);
+      if (validLen >= 256) {
+        let sumX = 0;
+        let sumY = 0;
+        for (let i = 0; i < validLen; i += 4) {
+          const vx = timePre[i];
+          const vy = timePost[i + effectiveShift];
+          if (Number.isFinite(vx)) sumX += vx * vx;
+          if (Number.isFinite(vy)) sumY += vy * vy;
+        }
+        const checkN = Math.max(1, Math.ceil(validLen / 4));
+        if (Math.sqrt(sumX / checkN) > 1e-5 && Math.sqrt(sumY / checkN) > 1e-5) {
+          useWelch = true;
+          useLive = true;
+          if (masterBypass !== this._lastMasterBypass || effectiveShift !== this._lastLookahead) {
+            this._welchFrames = 0;
+          }
+          const win = this._ensureHannWindow(validLen);
+          const reX = this._fftReX;
+          const imX = this._fftImX;
+          const reY = this._fftReY;
+          const imY = this._fftImY;
+          for (let i = 0; i < validLen; i++) {
+            const wv = win[i];
+            const xv = Number.isFinite(timePre[i]) ? timePre[i] : 0;
+            const yv = Number.isFinite(timePost[i + effectiveShift]) ? timePost[i + effectiveShift] : 0;
+            reX[i] = xv * wv;
+            imX[i] = 0;
+            reY[i] = yv * wv;
+            imY[i] = 0;
+          }
+          for (let i = validLen; i < TF_FFT_N; i++) {
+            reX[i] = 0; imX[i] = 0;
+            reY[i] = 0; imY[i] = 0;
+          }
+          this._fftForward2048(reX, imX);
+          this._fftForward2048(reY, imY);
+
+          const wNew = this._welchFrames === 0 ? 1.0 : clamp(1 - Math.exp(-this._dt * 6), 0.12, 0.55);
+          const wOld = 1 - wNew;
+          const gxx = this._welchGxx;
+          const gyy = this._welchGyy;
+          const gxyR = this._welchGxyRe;
+          const gxyI = this._welchGxyIm;
+          for (let k = 1; k < TF_FFT_BINS; k++) {
+            const xr = reX[k];
+            const xi = imX[k];
+            const yr = reY[k];
+            const yi = imY[k];
+            const pxx = xr * xr + xi * xi;
+            const pyy = yr * yr + yi * yi;
+            // Cross-spectrum G_xy = conj(X) * Y
+            const cxyR = xr * yr + xi * yi;
+            const cxyI = xr * yi - xi * yr;
+            gxx[k] = wOld * gxx[k] + wNew * pxx;
+            gyy[k] = wOld * gyy[k] + wNew * pyy;
+            gxyR[k] = wOld * gxyR[k] + wNew * cxyR;
+            gxyI[k] = wOld * gxyI[k] + wNew * cxyI;
+          }
+          this._welchFrames++;
+        }
+      }
+    }
+
+    const bypassChanged = masterBypass !== this._lastMasterBypass;
+    this._lastMasterBypass = masterBypass;
+    this._lastLookahead = effectiveShift;
+
+    const snap = this._time < 0.25 || bypassChanged;
+    const alpha = snap ? 1.0 : (1 - Math.exp(-this._dt * 12));
+    const anaCoeffCount = masterBypass ? 0 : this._compileAnalyticalCoeffs(eqGains, eqFreqs, eqQs, mergedDs, sr);
+    const calProfile = mergedDs?.calEqProfile ?? null;
+    const calOff = !!(mergedDs?.calBypass);
+    const powFloor = 1e-9; // ~ -90 dBFS
+    const radToDeg = 180 / Math.PI;
+
     let maxAbsDb = 0;
     let sumCoh = 0;
+    const gxx = this._welchGxx;
+    const gyy = this._welchGyy;
+    const gxyR = this._welchGxyRe;
+    const gxyI = this._welchGxyIm;
 
     for (let i = 0; i < TF_BANDS; i++) {
       const hz = this._tfFreqs[i];
-      const ana = this._computeAnalyticalDb(hz, eqGains, eqFreqs, eqQs, ds);
+      const ana = masterBypass ? 0 : this._evalAnalyticalDbFromCompiled(hz, anaCoeffCount, calProfile, calOff, sr);
       this._tfAnaDb[i] = ana;
 
       let targetDb = ana;
-      if (useLive) {
-        if (preDb && postDb && preDb.length >= 64 && postDb.length >= 64) {
-          const bPre = clamp(Math.round((hz / nyq) * (preDb.length - 1)), 1, preDb.length - 1);
-          const bPost = clamp(Math.round((hz / nyq) * (postDb.length - 1)), 1, postDb.length - 1);
-          const a = fin(preDb[bPre], -96);
-          const b = fin(postDb[bPost], -96);
-          if (a > -90 && b > -90) targetDb = clamp(b - a, -18, 18);
-        } else if (preLin && postLin && preLin.length >= 64 && postLin.length >= 64) {
-          const bPre = clamp(Math.round((hz / nyq) * (preLin.length - 1)), 1, preLin.length - 1);
-          const bPost = clamp(Math.round((hz / nyq) * (postLin.length - 1)), 1, postLin.length - 1);
-          const a = Math.max(1e-4, fin(preLin[bPre], 0));
-          const b = Math.max(1e-4, fin(postLin[bPost], 0));
-          targetDb = clamp(20 * Math.log10(b / a), -18, 18);
+      if (useDbPairs) {
+        const prePow = this._integrateLinearPower(preDb, preDb.length, hz, nyq);
+        const postPow = this._integrateLinearPower(postDb, postDb.length, hz, nyq);
+        if (prePow > powFloor && postPow > powFloor) {
+          targetDb = clamp(10 * Math.log10(postPow / prePow), -18, 18);
+        } else if (masterBypass) {
+          targetDb = 0;
+        }
+      } else if (useLive && preLin && postLin && preLin.length >= 64 && postLin.length >= 64) {
+        const prePow = this._integrateLinearSpec(preLin, preLin.length, hz, nyq);
+        const postPow = this._integrateLinearSpec(postLin, postLin.length, hz, nyq);
+        if (prePow > 1e-6 && postPow > 1e-6) {
+          targetDb = clamp(10 * Math.log10(postPow / prePow), -18, 18);
         }
       }
 
       const prev = this._tfMagDb[i];
-      const next = this._time < 0.25 ? targetDb : prev + (targetDb - prev) * alpha;
-      this._tfMagDb[i] = clamp(next, -18, 18);
-      if (Math.abs(this._tfMagDb[i]) > maxAbsDb) maxAbsDb = Math.abs(this._tfMagDb[i]);
+      const next = snap ? targetDb : prev + (targetDb - prev) * alpha;
+      this._tfMagDb[i] = clamp(fin(next, 0), -18, 18);
+      const absM = Math.abs(this._tfMagDb[i]);
+      if (absM > maxAbsDb) maxAbsDb = absM;
 
-      // Variance-based magnitude-squared coherence + Soundfield decorrelation notch
-      const delta = Math.abs(targetDb - prev);
-      this._tfVar[i] = this._tfVar[i] * 0.88 + delta * 0.12;
-      const comb = sfWet * (0.28 + 0.18 * Math.sin(hz * 0.011 + this._time * 1.4));
-      const cTarget = useLive
-        ? clamp(1 - this._tfVar[i] * 0.045 - comb * 0.55, 0.12, 1.0)
-        : clamp(0.99 - comb * 0.58 - (Math.abs(ana) > 0.2 ? 0.02 : 0), 0.25, 1.0);
-      this._tfCoh[i] = clamp(this._time < 0.25 ? cTarget : this._tfCoh[i] + (cTarget - this._tfCoh[i]) * alpha, 0, 1);
+      let cTarget = 1.0;
+      if (useWelch) {
+        const fLo = hz * TF_TWELFTH_LO;
+        const fHi = hz * TF_TWELFTH_HI;
+        const binLo = (fLo / nyq) * TF_FFT_BINS;
+        const binHi = (fHi / nyq) * TF_FFT_BINS;
+        const loInt = Math.max(1, Math.ceil(binLo));
+        const hiInt = Math.min(TF_FFT_BINS - 1, Math.floor(binHi));
+        let sxx = 0;
+        let syy = 0;
+        let srxy = 0;
+        let sixy = 0;
+        if (hz >= 400 && hiInt > loInt) {
+          for (let k = loInt; k <= hiInt; k++) {
+            sxx += gxx[k];
+            syy += gyy[k];
+            srxy += gxyR[k];
+            sixy += gxyI[k];
+          }
+        } else {
+          const fBin = clamp((hz / nyq) * TF_FFT_BINS, 1, TF_FFT_BINS - 1.0001);
+          const b0 = Math.max(1, Math.min(TF_FFT_BINS - 2, Math.floor(fBin)));
+          const b1 = b0 + 1;
+          const f0 = Math.max(1, (b0 * nyq) / TF_FFT_BINS);
+          const f1 = Math.max(f0 + 1e-6, (b1 * nyq) / TF_FFT_BINS);
+          const t = clamp((Math.log(Math.max(1, hz)) - Math.log(f0)) / (Math.log(f1) - Math.log(f0)), 0, 1);
+          sxx = gxx[b0] + (gxx[b1] - gxx[b0]) * t;
+          syy = gyy[b0] + (gyy[b1] - gyy[b0]) * t;
+          srxy = gxyR[b0] + (gxyR[b1] - gxyR[b0]) * t;
+          sixy = gxyI[b0] + (gxyI[b1] - gxyI[b0]) * t;
+        }
+        const denom = sxx * syy;
+        if (denom > 1e-20) {
+          cTarget = clamp((srxy * srxy + sixy * sixy) / denom, 0, 1);
+          let ph = Math.atan2(sixy, srxy) * radToDeg;
+          ph = ((ph + 180) % 360 + 360) % 360 - 180;
+          this._tfPhaseDeg[i] = clamp(fin(ph, 0), -180, 180);
+        } else {
+          cTarget = masterBypass ? 1.0 : 0.99;
+          this._tfPhaseDeg[i] = 0;
+        }
+      } else if (masterBypass) {
+        cTarget = 1.0;
+        this._tfPhaseDeg[i] = 0;
+      } else if (useLive) {
+        const delta = Math.abs(targetDb - prev);
+        this._tfVar[i] = this._tfVar[i] * 0.88 + delta * 0.12;
+        cTarget = clamp(1 - this._tfVar[i] * 0.045, 0.12, 1.0);
+      } else {
+        const comb = sfWet * (0.28 + 0.18 * Math.sin(hz * 0.011 + this._time * 1.4));
+        cTarget = clamp(0.99 - comb * 0.58 - (Math.abs(ana) > 0.2 ? 0.02 : 0), 0.25, 1.0);
+      }
+
+      const nextCoh = snap ? cTarget : (this._tfCoh[i] + (cTarget - this._tfCoh[i]) * alpha);
+      this._tfCoh[i] = clamp(fin(nextCoh, 1), 0, 1);
       sumCoh += this._tfCoh[i];
     }
 
-    // Minimum-phase estimate from local d|H|/d(log f) slope + Soundfield group-delay dispersion
+    // Group delay & fallback minimum-phase estimate when not using live Welch cross-spectrum
     let maxSlope = 0;
+    let maxGdMs = 0;
     for (let i = 0; i < TF_BANDS; i++) {
-      const m0 = this._tfMagDb[Math.max(0, i - 1)];
-      const m1 = this._tfMagDb[Math.min(TF_BANDS - 1, i + 1)];
-      const slope = (m1 - m0) * 14.5;
-      if (Math.abs(slope) > maxSlope) maxSlope = Math.abs(slope);
-      const sfDisp = sfWet * 52 * Math.sin(this._tfU[i] * Math.PI * 5 + this._time * 0.8);
-      const ph = slope + sfDisp;
-      // Wrap strictly into [-180, +180]
-      let wrapped = ((ph + 180) % 360 + 360) % 360 - 180;
-      this._tfPhaseDeg[i] = clamp(wrapped, -180, 180);
+      if (!useWelch) {
+        if (masterBypass) {
+          this._tfPhaseDeg[i] = 0;
+        } else {
+          const m0 = this._tfMagDb[Math.max(0, i - 1)];
+          const m1 = this._tfMagDb[Math.min(TF_BANDS - 1, i + 1)];
+          const slope = (m1 - m0) * 14.5;
+          if (Math.abs(slope) > maxSlope) maxSlope = Math.abs(slope);
+          const sfDisp = sfWet * 52 * Math.sin(this._tfU[i] * Math.PI * 5 + this._time * 0.8);
+          const ph = slope + sfDisp;
+          const wrapped = ((ph + 180) % 360 + 360) % 360 - 180;
+          this._tfPhaseDeg[i] = clamp(fin(wrapped, 0), -180, 180);
+        }
+      } else if (i > 0) {
+        let dpDeg = this._tfPhaseDeg[i] - this._tfPhaseDeg[i - 1];
+        dpDeg = ((dpDeg + 180) % 360 + 360) % 360 - 180;
+        const dw = 2 * Math.PI * Math.max(1, this._tfFreqs[i] - this._tfFreqs[i - 1]);
+        const gd = Math.abs(((-dpDeg * Math.PI) / 180) / dw) * 1000;
+        if (Number.isFinite(gd) && gd > maxGdMs) maxGdMs = gd;
+      }
     }
+
+    const groupDelayMs = useWelch
+      ? clamp(maxGdMs, 0, 80)
+      : (masterBypass ? 0 : clamp(0.18 + maxSlope * 0.095 + sfWet * 14.5, 0, 80));
 
     return {
       useLive,
+      useWelch,
+      masterBypass,
+      lookaheadSamples: effectiveShift,
       sf,
       sfWet,
-      maxAbsDb: clamp(maxAbsDb, 0, 18),
-      meanCoh: clamp(sumCoh / TF_BANDS, 0, 1),
-      groupDelayMs: clamp(0.18 + maxSlope * 0.095 + sfWet * 14.5, 0, 80),
+      maxAbsDb: clamp(fin(maxAbsDb, 0), 0, 18),
+      meanCoh: clamp(fin(sumCoh / TF_BANDS, 1), 0, 1),
+      groupDelayMs: fin(groupDelayMs, 0),
       calBypass: !!(data?.calBypass ?? ds?.calBypass ?? data?.eqBypass ?? ds?.eqBypass),
     };
   }
@@ -648,13 +1102,19 @@ export class LabR128Suite {
     // Source status strip
     ctx.font = `600 ${statusPx}px ${MONO}`;
     ctx.textAlign = 'left';
-    ctx.fillStyle = stats.useLive ? '#34d399' : '#f59e0b';
-    ctx.fillText(
-      stats.useLive
-        ? 'SOURCE: LIVE CABLE PRE-DSP vs. POST-DSP DIFFERENTIAL'
-        : 'SOURCE: MODEL DSP RESPONSE (EQ · DBFB · AIR HX · SOUNDFIELD)',
-      gx, p1Y - clamp(statusPx * 0.58, 8, 16)
-    );
+    ctx.fillStyle = stats.masterBypass ? '#94a3b8' : (stats.useLive ? '#34d399' : '#f59e0b');
+    const sourceLabel = stats.useLive
+      ? (stats.useWelch
+        ? (stats.masterBypass
+          ? `SOURCE: LIVE DUAL-FFT A/B DRY (${stats.lookaheadSamples} smp ALIGNED)`
+          : `SOURCE: LIVE DUAL-FFT WELCH γ² (${stats.lookaheadSamples} smp ALIGNED)`)
+        : (stats.masterBypass
+          ? 'SOURCE: LIVE PRE/POST A/B DRY (UNITY)'
+          : 'SOURCE: LIVE CABLE PRE-DSP vs. POST-DSP DIFFERENTIAL'))
+      : (stats.masterBypass
+        ? 'SOURCE: A/B DRY BYPASS (UNITY 0.0 dB · γ² 1.00)'
+        : 'SOURCE: MODEL DSP RESPONSE (EQ · GEQ10 · PEQ4 · AUTOEQ · DBFB · AIR HX)');
+    ctx.fillText(sourceLabel, gx, p1Y - clamp(statusPx * 0.58, 8, 16));
 
     // 1. Coherence trace γ²(f)
     ctx.beginPath();

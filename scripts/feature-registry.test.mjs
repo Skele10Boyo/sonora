@@ -134,10 +134,11 @@ test('KEYBOARD_SHORTCUT_REGISTRY has zero duplicate IDs and zero binding collisi
 
     const shift = Boolean(entry.shift);
     const ctrlOrMeta = Boolean(entry.ctrlOrMeta ?? entry.ctrl ?? entry.meta);
+    const alt = Boolean(entry.alt);
     const context = String(entry.context || 'global');
 
     for (const k of keys) {
-      const tuple = `${normalizeShortcutKey(k)}|shift=${shift}|ctrl=${ctrlOrMeta}|ctx=${context}`;
+      const tuple = `${normalizeShortcutKey(k)}|shift=${shift}|ctrl=${ctrlOrMeta}|alt=${alt}|ctx=${context}`;
       assert.ok(
         !seenBindings.has(tuple),
         `Shortcut collision on (${tuple}) between '${seenBindings.get(tuple)}' and '${entry.id}'`
@@ -232,11 +233,11 @@ test('zero ghost static getElementById() / $() DOM IDs across app/renderer/*.js'
   );
 });
 
-test('zero orphaned .js modules in app/renderer/ (all reachable from app.js or archive-loader.js)', () => {
+test('zero orphaned .js modules in app/renderer/ (all reachable from app.js)', () => {
   const files = new Set(listRendererJsFiles());
   const visited = new Set();
-  const queue = ['app.js', 'archive-loader.js'].filter((f) => files.has(f));
-  assert.ok(queue.length === 2, 'Expected both app.js and archive-loader.js in app/renderer/');
+  const queue = ['app.js'].filter((f) => files.has(f));
+  assert.ok(queue.length === 1, 'Expected app.js in app/renderer/');
 
   const importPatterns = [
     /(?:import|export)\s+(?:[\s\S]*?\s+from\s+)?['"](\.\/[^'"]+\.js)['"]/g,
@@ -265,7 +266,7 @@ test('zero orphaned .js modules in app/renderer/ (all reachable from app.js or a
   assert.deepEqual(
     orphans,
     [],
-    `Found orphaned .js modules in app/renderer/ unreachable from app.js or archive-loader.js:\n${orphans.join('\n')}`
+    `Found orphaned .js modules in app/renderer/ unreachable from app.js:\n${orphans.join('\n')}`
   );
 });
 
@@ -293,16 +294,16 @@ test('Live FPS / GPU Monitor (Shift+G) and Local 5K GPU Benchmark (?bench=gpu) c
   );
 });
 
-test('28-rule + All-Nixie hard purge is locked, DELETED_PRESET_REDIRECTS works, and TEKTRONIX RSA5126B is protected', async () => {
+test('28-rule + All-Nixie + Phase 8 archive/kymatics/chladni hard purge is locked, DELETED_PRESET_REDIRECTS works, and TEKTRONIX RSA5126B is protected', async () => {
   const { PRESETS, WORLD_3D_PRESETS } = await import('../app/renderer/presets.js');
   const { DELETED_PRESET_REDIRECTS, resolvePresetRedirect } = await import('../app/renderer/catalog-tiers.js');
   const all = [...PRESETS, ...WORLD_3D_PRESETS];
 
-  assert.equal(all.length, 533, `Expected 533 total presets, got ${all.length}`);
-  assert.equal(all.filter((p) => p.tier === 'cinema3d').length, 14);
+  assert.equal(all.length, 43, `Expected 43 active presets, got ${all.length}`);
+  assert.equal(all.filter((p) => p.tier === 'cinema3d').length, 16);
   assert.equal(all.filter((p) => p.tier === 'webgl2').length, 9);
   assert.equal(all.filter((p) => p.tier === 'hardware').length, 18);
-  assert.equal(all.filter((p) => p.tier === 'archive').length, 492);
+  assert.equal(all.filter((p) => p.tier === 'archive').length, 0);
 
   // Protected TEKTRONIX RSA5126B (spec-rtsa-dpx) with 512x256 DPX matrix
   const rsa = all.find((p) => p.id === 'spec-rtsa-dpx');
@@ -312,7 +313,7 @@ test('28-rule + All-Nixie hard purge is locked, DELETED_PRESET_REDIRECTS works, 
   assert.match(labSrc, /const\s+WF_W\s*=\s*512;\s*const\s+WF_H\s*=\s*180;/, 'spec-rtsa-dpx must run a 512x180 scrolling spectrogram waterfall');
   assert.match(labSrc, /new\s+Float32Array\(DPX_W\s*\*\s*DPX_H\)/, 'spec-rtsa-dpx must allocate Float32Array(DPX_W * DPX_H)');
 
-  // Zero banned IDs survive in active or archive catalog
+  // Zero banned IDs survive in active catalog
   const idSet = new Set(all.map((p) => p.id));
   const bannedIds = [
     'scope-tek-2465b', 'scope-marantz-2130', 'scope-mcintosh-mpi4', 'scope-tek-545b', 'scope-tek-1720',
@@ -325,6 +326,7 @@ test('28-rule + All-Nixie hard purge is locked, DELETED_PRESET_REDIRECTS works, 
     'mod-tektronix-xy', 'spec-tdr-cable', 'spec-curve-tracer', 'car-mcintosh-mx406', 'mcintosh-vu',
     'qcos-cern', 'spec-cern-calorimeter', 'phen-tesla-plasma', 'lit8-infinity', 'lit8-chandelier',
     'qcos-bloch', 'holo-voxon-helix', 'holo-voxon-orrery', 'holo-voxon-megacity', 'horo-nixie-chronometer',
+    'cin3d-kymatics-acoustic-levitator', 'cin3d-chladni-resonant-monolith',
   ];
   for (const bid of bannedIds) {
     assert.equal(idSet.has(bid), false, `Banned preset leaked into catalog: ${bid}`);
@@ -354,12 +356,14 @@ test('28-rule + All-Nixie hard purge is locked, DELETED_PRESET_REDIRECTS works, 
     }
   }
   assert.deepEqual(nixieCodeHits, [], `Nixie references remain in app/renderer/*.js:\n${nixieCodeHits.join('\n')}`);
-  for (const chunkName of ['sonora-archive-webgl.js', 'sonora-archive-cinema.js', 'sonora-archive-canvas.js']) {
-    const chunkPath = path.join(rootDir, chunkName);
-    if (fs.existsSync(chunkPath)) {
-      const chunkSrc = fs.readFileSync(chunkPath, 'utf8');
-      assert.equal(nixieRe.test(chunkSrc), false, `Nixie leaked into ${chunkName}`);
-    }
+  for (const deletedRel of [
+    'app/renderer/cinema-scenes-soundart-v2.js',
+    'app/renderer/archive-loader.js',
+    'sonora-archive-webgl.js',
+    'sonora-archive-cinema.js',
+    'sonora-archive-canvas.js',
+  ]) {
+    assert.equal(fs.existsSync(path.join(rootDir, deletedRel)), false, `Deleted Phase 8 file must not exist: ${deletedRel}`);
   }
 
   // Emptied modules stay deleted

@@ -6443,30 +6443,78 @@ body[data-theme="win8-metro"] .mini-pill.active {
   background: rgba(18, 15, 10, 0.76);
 }
 
-.tier-corner-tag.tier-archive {
-  border-color: rgba(161, 161, 170, 0.24);
-  color: rgba(212, 212, 216, 0.72);
-  background: rgba(14, 14, 16, 0.72);
+.tc-scenes-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 10px;
+  margin-bottom: 8px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(255, 255, 255, 0.08);
 }
 
-.dm-archive-toggle {
-  white-space: nowrap;
-  flex-shrink: 0;
+.tc-scenes-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--fg-muted, #a1a1aa);
+  margin-right: 2px;
+}
+
+.tc-scenes-pads {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.tc-scene-pad {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 5px;
   border: 1px solid rgba(255, 255, 255, 0.12);
   background: rgba(255, 255, 255, 0.03);
-  color: var(--fg-muted, #a1a1aa);
-  transition: border-color 0.16s ease, color 0.16s ease, background 0.16s ease;
+  color: var(--fg-muted, #cbd5e1);
+  font-size: 10.5px;
+  font-family: var(--font-mono, "JetBrains Mono", ui-monospace, monospace);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
 }
 
-.dm-archive-toggle:hover {
-  border-color: rgba(255, 255, 255, 0.24);
-  color: var(--fg, #f4f4f5);
+.tc-scene-pad:hover {
+  border-color: rgba(124, 200, 255, 0.45);
+  color: #f4f4f5;
+  background: rgba(56, 189, 248, 0.10);
 }
 
-.dm-archive-toggle.active {
-  border-color: rgba(229, 185, 110, 0.55);
-  background: rgba(229, 185, 110, 0.12);
-  color: #f3d299;
+.tc-scene-pad.active {
+  border-color: rgba(56, 189, 248, 0.72);
+  background: rgba(56, 189, 248, 0.18);
+  color: #e0f2fe;
+}
+
+.tc-scenes-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+#tcEqCanvas {
+  cursor: crosshair;
+  touch-action: none;
+  display: block;
+  width: 100%;
+  height: 128px;
 }
 
 .atlas-tier-head {

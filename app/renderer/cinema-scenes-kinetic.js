@@ -3311,63 +3311,89 @@ export function buildIkedaAcousticPyroScene(scene, library, options = {}) {
 }
 
 // ============================================================================
-// SCENE 5: VECTOR HORIZON HIGHWAY (PURE-GPU VERTEX-DISPLACED replacement for raymarched highway)
-// (`cin3d-vector-highway`) — 4 Draw Calls, Zero Raymarching, Pre-Fold AA @ 5K
+// SCENE 5: HORIZON HIGHWAY (Grounded Nocturnal / Twilight Open Highway)
+// (`cin3d-vector-highway`) — 4 Draw Calls, Zero Raymarching, Zero Fragment Loops, Pre-Fold AA @ 5K
 // ============================================================================
+const HIGHWAY_NOISE_GLSL = `
+float hwHash21(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+float hwValueNoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  float a = hwHash21(i);
+  float b = hwHash21(i + vec2(1.0, 0.0));
+  float c = hwHash21(i + vec2(0.0, 1.0));
+  float d = hwHash21(i + vec2(1.0, 1.0));
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+float hwFbm3(vec2 p) {
+  float v = 0.56 * hwValueNoise(p);
+  vec2 p2 = vec2(p.x * 1.96 - p.y * 0.44, p.x * 0.44 + p.y * 1.96) + vec2(11.7, 5.3);
+  v += 0.30 * hwValueNoise(p2);
+  vec2 p3 = vec2(p2.x * 1.98 + p2.y * 0.48, -p2.x * 0.48 + p2.y * 1.98) + vec2(-7.1, 13.9);
+  v += 0.14 * hwValueNoise(p3);
+  return v;
+}
+`;
+
 const HIGHWAY_PALETTE_GLSL = `
 vec3 applyHighwayTint(vec3 base, vec3 tintCol, float tintStr) {
   float t = clamp(tintStr * 0.72, 0.0, 0.85);
   if (t <= 0.004) return base;
-  float mag = max(0.05, length(base));
+  float mag = max(0.04, length(base));
   vec3 tintNorm = tintCol / max(0.15, length(tintCol));
-  return mix(base, tintNorm * mag * 0.85, t);
+  return mix(base, tintNorm * mag * 0.88, t);
 }
 
 void highwayPalette(
   float rig,
   vec3 tintCol,
   float tintStr,
-  out vec3 wireCol,
-  out vec3 pulseCol,
-  out vec3 sunTop,
-  out vec3 sunBot,
-  out vec3 curbCol
+  out vec3 zenithCol,
+  out vec3 horizonWarm,
+  out vec3 horizonCool,
+  out vec3 hazeCol,
+  out vec3 roadReflectTint
 ) {
   if (rig > 0.5 && rig < 1.5) {
-    // Stage Rig 1: Amber / Cobalt Cinema
-    wireCol = vec3(1.08, 0.52, 0.10);
-    pulseCol = vec3(0.20, 0.68, 2.10);
-    sunTop = vec3(1.45, 1.04, 0.34);
-    sunBot = vec3(1.26, 0.26, 0.06);
-    curbCol = vec3(1.72, 0.92, 0.18);
+    // Stage Rig 1: Golden-Hour Desert Pass
+    zenithCol = vec3(0.009, 0.015, 0.032);
+    horizonWarm = vec3(0.84, 0.42, 0.18);
+    horizonCool = vec3(0.14, 0.22, 0.34);
+    hazeCol = vec3(0.068, 0.058, 0.072);
+    roadReflectTint = vec3(0.92, 0.54, 0.28);
   } else if (rig > 1.5 && rig < 2.5) {
-    // Stage Rig 2: Emerald / Obsidian
-    wireCol = vec3(0.06, 1.12, 0.72);
-    pulseCol = vec3(0.38, 1.95, 1.78);
-    sunTop = vec3(0.88, 1.42, 1.18);
-    sunBot = vec3(0.04, 0.76, 0.64);
-    curbCol = vec3(0.14, 1.68, 1.12);
+    // Stage Rig 2: Nordic Blue-Hour Coast
+    zenithCol = vec3(0.005, 0.012, 0.024);
+    horizonWarm = vec3(0.28, 0.52, 0.62);
+    horizonCool = vec3(0.08, 0.18, 0.28);
+    hazeCol = vec3(0.032, 0.054, 0.084);
+    roadReflectTint = vec3(0.46, 0.68, 0.82);
   } else if (rig > 2.5) {
-    // Stage Rig 3: Ultra-Violet / Ice
-    wireCol = vec3(0.48, 0.24, 1.22);
-    pulseCol = vec3(1.28, 1.62, 2.25);
-    sunTop = vec3(1.18, 1.32, 1.65);
-    sunBot = vec3(0.38, 0.14, 1.18);
-    curbCol = vec3(0.92, 0.66, 1.95);
+    // Stage Rig 3: Alpine Dusk Violet
+    zenithCol = vec3(0.009, 0.009, 0.026);
+    horizonWarm = vec3(0.56, 0.36, 0.54);
+    horizonCool = vec3(0.11, 0.14, 0.28);
+    hazeCol = vec3(0.048, 0.044, 0.078);
+    roadReflectTint = vec3(0.68, 0.52, 0.72);
   } else {
-    // Stage Rig 0: Sunset Magenta / Cyan (signature obsidian horizon)
-    wireCol = vec3(0.06, 0.88, 1.24);
-    pulseCol = vec3(2.15, 0.16, 1.08);
-    sunTop = vec3(1.42, 0.92, 0.22);
-    sunBot = vec3(1.28, 0.08, 0.52);
-    curbCol = vec3(0.14, 1.48, 2.05);
+    // Stage Rig 0: Pacific Twilight Highway (grounded dusk sky, zero neon)
+    zenithCol = vec3(0.007, 0.013, 0.028);
+    horizonWarm = vec3(0.76, 0.38, 0.20);
+    horizonCool = vec3(0.11, 0.20, 0.34);
+    hazeCol = vec3(0.045, 0.054, 0.082);
+    roadReflectTint = vec3(0.86, 0.56, 0.34);
   }
   if (tintStr > 0.005) {
-    wireCol = applyHighwayTint(wireCol, tintCol, tintStr);
-    pulseCol = applyHighwayTint(pulseCol, tintCol, tintStr);
-    sunTop = applyHighwayTint(sunTop, tintCol, tintStr);
-    sunBot = applyHighwayTint(sunBot, tintCol, tintStr);
-    curbCol = applyHighwayTint(curbCol, tintCol, tintStr);
+    zenithCol = applyHighwayTint(zenithCol, tintCol, tintStr);
+    horizonWarm = applyHighwayTint(horizonWarm, tintCol, tintStr);
+    horizonCool = applyHighwayTint(horizonCool, tintCol, tintStr);
+    hazeCol = applyHighwayTint(hazeCol, tintCol, tintStr);
+    roadReflectTint = applyHighwayTint(roadReflectTint, tintCol, tintStr);
   }
 }
 `;
@@ -3376,19 +3402,19 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
   const disposables = [];
   const track = (obj) => { disposables.push(obj); return obj; };
 
-  scene.background = new THREE.Color(0x020308);
+  scene.background = new THREE.Color(0x04070f);
   scene.fog = null;
   if (library?.envRT?.texture) scene.environment = library.envRT.texture;
 
   const dsp = track(createKineticDspPack());
   const isSoft = Boolean(options.isSoftwareGl);
-  const MESH_SEG_X = isSoft ? 128 : 320;
-  const MESH_SEG_Z = isSoft ? 64 : 160;
+  const MESH_SEG_X = isSoft ? 160 : 320;
+  const MESH_SEG_Z = isSoft ? 80 : 160;
   const PARTICLE_COUNT = isSoft ? 1600 : 4800;
 
-  const sharedTint = new THREE.Color(0xff4ea8);
+  const sharedTint = new THREE.Color(0xe8b08a);
 
-  // --- 1st Draw Call: Analytical Stratified Optical Sunset Disc & Atmospheric Sky Backdrop ---
+  // --- 1st Draw Call: Natural Twilight Sky Gradient, Rayleigh/Mie Horizon Glow & Zenith Stars ---
   const skyGeo = track(new THREE.PlaneGeometry(780, 320));
   const skyUniforms = {
     uAudioSpectrumTex: { value: dsp.texture },
@@ -3396,6 +3422,7 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
     uFastTransient: { value: 0 },
     uPunchGroove: { value: 0 },
     uMacroEnvelope: { value: 0.3 },
+    uDownbeatPulse: { value: 0 },
     uStageRig: { value: 0 },
     uColorTint: { value: sharedTint },
     uColorTintStrength: { value: 0 },
@@ -3406,7 +3433,9 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
     uniforms: skyUniforms,
     vertexShader: `
       out vec3 vWorldPos;
+      out vec2 vUv;
       void main() {
+        vUv = uv;
         vec4 wp = modelMatrix * vec4(position, 1.0);
         vWorldPos = wp.xyz;
         gl_Position = projectionMatrix * viewMatrix * wp;
@@ -3415,100 +3444,72 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
     fragmentShader: `
       precision highp float;
       in vec3 vWorldPos;
+      in vec2 vUv;
       out vec4 fragColor;
       uniform sampler2D uAudioSpectrumTex;
       uniform float uTime;
       uniform float uFastTransient;
       uniform float uPunchGroove;
       uniform float uMacroEnvelope;
+      uniform float uDownbeatPulse;
       uniform float uStageRig;
       uniform vec3 uColorTint;
       uniform float uColorTintStrength;
       ${GLSL3_SAFETY_HELPERS}
+      ${HIGHWAY_NOISE_GLSL}
       ${HIGHWAY_PALETTE_GLSL}
 
       void main() {
-        vec3 wireCol, pulseCol, sunTop, sunBot, curbCol;
-        highwayPalette(uStageRig, uColorTint, uColorTintStrength, wireCol, pulseCol, sunTop, sunBot, curbCol);
+        vec3 zenithCol, horizonWarm, horizonCool, hazeCol, roadReflectTint;
+        highwayPalette(uStageRig, uColorTint, uColorTintStrength, zenithCol, horizonWarm, horizonCool, hazeCol, roadReflectTint);
 
         vec2 p = vWorldPos.xy;
-        vec2 sunCenter = vec2(0.0, 17.5);
-        float sunRadius = 25.0 + uPunchGroove * 2.2;
+        float elev = clamp((p.y + 4.0) / 140.0, 0.0, 1.0);
 
-        // Deep #020308 zenith void with controlled elliptical twilight mist hugging the horizon
-        vec3 voidBg = vec3(0.002, 0.0028, 0.0075);
-        float horizY = exp(-sqr((p.y - 1.5) / (14.5 + uPunchGroove * 4.0 + uFastTransient * 3.0)));
-        float horizX = exp(-sqr(p.x / (145.0 + uMacroEnvelope * 30.0)));
-        float upperWash = exp(-sqr((p.y - 18.0) / 52.0)) * exp(-sqr(p.x / 190.0));
-        vec3 skyMist = mix(sunBot * 0.24, wireCol * 0.14, smoothstep(-10.0, 58.0, p.y))
-                     * (horizY * (0.055 + horizX * 0.085) + upperWash * 0.020);
+        // Smooth natural twilight Rayleigh sky gradient (no sun slices, no synthwave disc)
+        vec3 sky = mix(horizonCool * 0.85, zenithCol, smoothstep(0.0, 0.68, elev));
 
-        // Stratified optical sunset disc with pre-fold Euclidean derivative AA dark scanline cutouts
-        vec2 dSun = p - sunCenter;
-        float dist = length(dSun);
-        float fwDist = max(0.05, length(vec2(dFdx(dist), dFdy(dist))));
-        float discMask = 1.0 - smoothstep(sunRadius - fwDist * 1.15, sunRadius + fwDist * 1.15, dist);
+        // Continuous Mie horizon scatter warming subtly over the canyon pass
+        float warmLift = 1.0 + uDownbeatPulse * 0.24 + uMacroEnvelope * 0.18 + uFastTransient * 0.12;
+        float mieY = exp(-sqr(max(0.0, p.y - 2.0) / (26.0 + uMacroEnvelope * 8.0)));
+        float mieX = exp(-sqr(p.x / (155.0 + uPunchGroove * 24.0)));
+        vec3 specSample = texture(uAudioSpectrumTex, vec2(clamp(abs(p.x) / 160.0, 0.0, 1.0), 0.5)).rgb;
+        float horizonBand = exp(-sqr((p.y - 1.0) / 14.5)) * (0.38 + 0.62 * mieX);
+        sky += horizonWarm * (mieY * mieX * 0.34 + horizonBand * 0.24) * warmLift;
 
-        // 11 bold optical strata across the 50m sun diameter
-        float strataCoord = (p.y - (sunCenter.y - sunRadius)) * 0.22;
-        float fwStrata = max(1e-4, length(vec2(dFdx(strataCoord), dFdy(strataCoord))));
-        float strataPhase = fract(strataCoord - uTime * 0.14);
-        float belowFrac = clamp((sunCenter.y + sunRadius * 0.36 - p.y) / max(1.0, sunRadius * 1.36), 0.0, 1.0);
+        // Soft unrolled twilight stratus clouds backlit by the low horizon glow
+        vec2 cUv = vec2(p.x * 0.011 - uTime * 0.004, p.y * 0.045);
+        float cloudNoise = hwFbm3(cUv + vec2(0.0, hwFbm3(cUv * 0.6) * 0.45));
+        float cloudLayer = smoothstep(0.46, 0.78, cloudNoise) * smoothstep(0.04, 0.22, elev) * (1.0 - smoothstep(0.48, 0.85, elev));
+        vec3 cloudLit = mix(horizonCool * 0.52, horizonWarm * (0.68 + specSample.b * 0.16), exp(-sqr((p.y - 12.0) / 28.0)) * (0.45 + 0.55 * mieX));
+        sky = mix(sky, cloudLit, cloudLayer * 0.52);
 
-        // High-band transients64 (bins 40..63): solar disc vertical strata + 3-tap peak
-        float sunBandCoord = clamp((p.y - (sunCenter.y - sunRadius)) / max(1.0, sunRadius * 2.0), 0.0, 1.0);
-        float highU = mix(40.5 / 64.0, 63.5 / 64.0, sunBandCoord);
-        float highTr = texture(uAudioSpectrumTex, vec2(highU, 0.5)).b;
-        float highPeak = max(
-          max(texture(uAudioSpectrumTex, vec2(43.5 / 64.0, 0.5)).b,
-              texture(uAudioSpectrumTex, vec2(51.5 / 64.0, 0.5)).b),
-          texture(uAudioSpectrumTex, vec2(59.5 / 64.0, 0.5)).b
-        );
-        float highStrobe = 0.5 + 0.5 * sin(strataCoord * 12.56637 + uTime * 18.0);
-        float sunScanlineMod = clamp(1.0 + highTr * (0.24 + 0.16 * highStrobe) + highPeak * 0.10, 0.85, 1.35);
+        // Pinpoint upper-zenith stars with pre-fold derivative anti-aliasing (zero loops)
+        vec2 starGrid = p * 0.38;
+        vec2 sCell = floor(starGrid);
+        vec2 sFrac = fract(starGrid) - 0.5;
+        float sSeed = hwHash21(sCell);
+        vec2 sJitter = (vec2(hwHash21(sCell + 7.1), hwHash21(sCell + 19.3)) - 0.5) * 0.62;
+        float sDist = length(sFrac - sJitter);
+        float fwS = max(0.015, length(vec2(dFdx(starGrid.x), dFdy(starGrid.x))));
+        float starMask = step(0.968, sSeed) * (1.0 - smoothstep(0.03, 0.08 + fwS, sDist));
+        float twinkle = 0.70 + 0.30 * sin(uTime * (1.2 + sSeed * 2.0) + sSeed * 50.0);
+        float starVis = smoothstep(0.24, 0.62, elev) * (1.0 - cloudLayer * 0.85);
+        vec3 starCol = mix(vec3(0.84, 0.90, 1.0), vec3(1.0, 0.93, 0.82), hwHash21(sCell + 31.7));
+        sky += starCol * starMask * twinkle * starVis * (0.42 + specSample.b * 0.15);
 
-        float slitHalf = mix(0.04, 0.38, sqr(belowFrac)) * (0.88 + 0.14 * uFastTransient + 0.12 * highTr);
-        float slitMask = smoothstep(slitHalf - fwStrata, slitHalf + fwStrata, abs(strataPhase - 0.5));
-        float cutZone = smoothstep(0.02, 0.16, belowFrac);
-        float discBands = mix(1.0, slitMask, cutZone);
-
-        // Harmonic spectrum edge ripple subtly sculpting the solar aura
-        float specU = clamp(abs(p.x) / 150.0, 0.0, 1.0);
-        vec3 specSample = texture(uAudioSpectrumTex, vec2(specU, 0.5)).rgb;
-        float discGrad = clamp((p.y - (sunCenter.y - sunRadius)) / max(1.0, sunRadius * 2.0), 0.0, 1.0);
-        vec3 discCol = mix(sunBot, sunTop, smoothstep(0.05, 0.92, discGrad));
-        discCol *= (0.78 + uMacroEnvelope * 0.14 + uFastTransient * 0.16 + specSample.b * 0.10) * sunScanlineMod;
-
-        // Tamed solar halo wrapping the disc rim (never whiteouts scanline cutouts)
-        float sunHalo = exp(-sqr((dist - sunRadius * 0.85) / (15.0 + uPunchGroove * 4.5)))
-                      * (0.042 + uPunchGroove * 0.04 + uFastTransient * 0.065 + highPeak * 0.055);
-
-        // Vertical 64-bin spectral aurora pillars above the canyon
-        float ridgeY = 24.0 + specSample.r * 28.0 + sin(p.x * 0.032 + uTime * 0.35) * 6.5;
-        float aurora = exp(-sqr((p.y - ridgeY) / 12.5)) * exp(-sqr(p.x / 205.0))
-                     * (0.018 + specSample.r * 0.14 + specSample.b * 0.16 + highTr * 0.14);
-
-        // Occlude atmospheric mist/halo inside dark scanline slits so cutouts stay razor-sharp obsidian
-        float slitOcclude = mix(1.0, discBands, discMask * 0.92);
-        vec3 bgGlow = (skyMist + mix(sunBot, pulseCol, 0.35) * sunHalo) * slitOcclude;
-
-        vec3 col = voidBg
-                 + bgGlow
-                 + mix(wireCol, pulseCol, specSample.b) * aurora * (1.0 - discMask * 0.85)
-                 + discCol * discMask * discBands;
-
-        // Smooth fade below ground plane to eliminate any hard horizon seam
-        float groundFade = smoothstep(-24.0, 1.2, p.y);
-        col = mix(voidBg, col, groundFade);
-        fragColor = vec4(clampHdr(col), 1.0);
+        // Smooth fade below horizon line to eliminate any seam
+        float groundFade = smoothstep(-22.0, 1.5, p.y);
+        sky = mix(hazeCol * 0.55, sky, groundFade);
+        fragColor = vec4(clampHdr(sky), 1.0);
       }
     `,
   }));
   const skyMesh = new THREE.Mesh(skyGeo, skyMat);
-  skyMesh.position.set(0, 74, -172);
+  skyMesh.position.set(0, 72, -172);
   scene.add(skyMesh);
 
-  // --- 2nd Draw Call: 160x80 Pure-GPU Vertex-Displaced Canyon & Wet-Obsidian Roadway ---
+  // --- 2nd Draw Call: 320x160 (160x80 soft) Wet Micro-Aggregate Asphalt, Guardrails & Basalt Canyon ---
   const terrainGeo = track(new THREE.PlaneGeometry(1, 1, MESH_SEG_X, MESH_SEG_Z));
   const terrainUniforms = {
     uAudioSpectrumTex: { value: dsp.texture },
@@ -3517,6 +3518,7 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
     uFastTransient: { value: 0 },
     uPunchGroove: { value: 0 },
     uMacroEnvelope: { value: 0.3 },
+    uDownbeatPulse: { value: 0 },
     uStageRig: { value: 0 },
     uColorTint: { value: sharedTint },
     uColorTintStrength: { value: 0 },
@@ -3532,38 +3534,43 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
 
       out vec3 vWorldPos;
       out vec3 vNormalW;
-      out vec2 vGridCoord;
       out float vCanyonMask;
       out float vElevation;
+      out float vRailMask;
       out float vSpecAmp;
-      out float vSpecTr;
 
       ${GLSL3_SAFETY_HELPERS}
+      ${HIGHWAY_NOISE_GLSL}
 
-      float evalHighwayHeight(float wx, float wz, float specAmp, float midTr, out float canyonMaskOut) {
+      float evalHighwayHeight(float wx, float wz, float specAmp, float midTr, out float canyonMaskOut, out float railMaskOut) {
         float absX = abs(wx);
         float roadHalf = 5.2;
-        float canyonMask = smoothstep(roadHalf, 16.0, absX);
-        canyonMaskOut = canyonMask;
-        if (canyonMask <= 0.0001) return 0.0;
+        // Raised galvanized-steel / concrete shoulder barrier profile at |x| ~ 5.15..5.48
+        float railInner = smoothstep(5.06, 5.18, absX);
+        float railOuter = 1.0 - smoothstep(5.46, 5.62, absX);
+        float railMask = railInner * railOuter;
+        railMaskOut = railMask;
 
+        float canyonMask = smoothstep(5.5, 16.5, absX);
+        canyonMaskOut = canyonMask;
         float scrollZ = wz - uScrollZ;
+        if (canyonMask <= 0.0001) {
+          return railMask * 0.78;
+        }
+
         float flankNorm = clamp((absX - roadHalf) / 36.0, 0.0, 1.0);
-        float flankBase = sqr(flankNorm) * 11.5;
-        float wave1 = 0.5 + 0.5 * sin(scrollZ * 0.115 + absX * 0.17);
-        float wave2 = 0.5 + 0.5 * cos(scrollZ * 0.24 - absX * 0.31 + 1.2);
-        float ridgeDetail = (wave1 * 0.65 + wave2 * 0.35) * (3.2 + uPunchGroove * 5.8 + specAmp * 4.4);
-        float outerBoost = 0.72 + 0.58 * smoothstep(14.0, 42.0, absX);
-        // Mid-band transients64 (bins 12..39) sculpt per-distance-band elevation ripples
-        float midRipple = midTr * (4.6 + 2.8 * (0.5 + 0.5 * sin(scrollZ * 0.28 - absX * 0.16))) * outerBoost;
-        // Subtle outer horizon taper keeps extreme 32:9 flanks soaring majestically without clipping top
-        float sideLift = sqr(clamp((absX - 28.0) / 260.0, 0.0, 1.0)) * (8.5 + uPunchGroove * 4.0);
-        return canyonMask * (flankBase + ridgeDetail * outerBoost + midRipple + sideLift);
+        float flankBase = sqr(flankNorm) * 12.2;
+        float wave1 = 0.5 + 0.5 * sin(scrollZ * 0.088 + absX * 0.145);
+        float wave2 = 0.5 + 0.5 * cos(scrollZ * 0.19 - absX * 0.25 + 1.1);
+        float rockMacro = hwFbm3(vec2(absX * 0.075, scrollZ * 0.048));
+        float ridgeDetail = (wave1 * 0.42 + wave2 * 0.23 + rockMacro * 0.35) * (4.2 + uPunchGroove * 4.8 + specAmp * 3.8);
+        float outerBoost = 0.75 + 0.58 * smoothstep(14.0, 44.0, absX);
+        float midRipple = midTr * (3.6 + 2.2 * (0.5 + 0.5 * sin(scrollZ * 0.24 - absX * 0.14))) * outerBoost;
+        float sideLift = sqr(clamp((absX - 28.0) / 260.0, 0.0, 1.0)) * (9.5 + uPunchGroove * 3.5);
+        return railMask * 0.78 + canyonMask * (flankBase + ridgeDetail * outerBoost + midRipple + sideLift);
       }
 
       void main() {
-        // Non-uniform lateral & depth packing: ultra-fine vertex density near roadway curbs,
-        // sweeping seamlessly out to +/-322m so 32:9 @ 5K flanks have zero floating side edges.
         float nx = position.x * 2.0;
         float ax = abs(nx);
         float signX = nx < 0.0 ? -1.0 : 1.0;
@@ -3573,38 +3580,35 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
         float wz = 14.0 - (nz * 0.42 + sqr(nz) * 0.58) * 184.0;
 
         float specU = clamp((abs(wx) - 5.2) / 96.0, 0.0, 1.0);
-        vec3 sData = texture(uAudioSpectrumTex, vec2(specU, 0.5)).rgb;
-        float specAmp = sData.r;
-        float specTr = sData.b;
+        float specAmp = texture(uAudioSpectrumTex, vec2(specU, 0.5)).r;
 
         float zBand = clamp((14.0 - wz) / 184.0, 0.0, 1.0);
         float midU = mix(12.5 / 64.0, 39.5 / 64.0, zBand);
         float midTr = texture(uAudioSpectrumTex, vec2(midU, 0.5)).b;
 
         float canyonMask = 0.0;
-        float h = evalHighwayHeight(wx, wz, specAmp, midTr, canyonMask);
+        float railMask = 0.0;
+        float h = evalHighwayHeight(wx, wz, specAmp, midTr, canyonMask, railMask);
 
-        // Smooth analytical finite-difference normal using per-offset midTr & specAmp samples
-        float eps = 0.48;
-        float dummy = 0.0;
+        float eps = 0.36;
+        float d1 = 0.0;
+        float d2 = 0.0;
         float specUx = clamp((abs(wx + eps) - 5.2) / 96.0, 0.0, 1.0);
         float specAmpX = texture(uAudioSpectrumTex, vec2(specUx, 0.5)).r;
         float zBandZ = clamp((14.0 - (wz + eps)) / 184.0, 0.0, 1.0);
         float midUZ = mix(12.5 / 64.0, 39.5 / 64.0, zBandZ);
         float midTrZ = texture(uAudioSpectrumTex, vec2(midUZ, 0.5)).b;
-        float hx = evalHighwayHeight(wx + eps, wz, specAmpX, midTr, dummy);
-        float hz = evalHighwayHeight(wx, wz + eps, specAmp, midTrZ, dummy);
+        float hx = evalHighwayHeight(wx + eps, wz, specAmpX, midTr, d1, d2);
+        float hz = evalHighwayHeight(wx, wz + eps, specAmp, midTrZ, d1, d2);
         vec3 nW = safeNormalize(vec3(h - hx, eps, h - hz), vec3(0.0, 1.0, 0.0));
 
         vec3 wp = vec3(wx, h, wz);
         vWorldPos = wp;
         vNormalW = nW;
-        vGridCoord = vec2(wx * 0.28, (wz - uScrollZ) * 0.28);
         vCanyonMask = canyonMask;
         vElevation = h;
+        vRailMask = railMask;
         vSpecAmp = specAmp;
-        vSpecTr = specTr;
-
         gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
       }
     `,
@@ -3612,11 +3616,10 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
       precision highp float;
       in vec3 vWorldPos;
       in vec3 vNormalW;
-      in vec2 vGridCoord;
       in float vCanyonMask;
       in float vElevation;
+      in float vRailMask;
       in float vSpecAmp;
-      in float vSpecTr;
       out vec4 fragColor;
 
       uniform sampler2D uAudioSpectrumTex;
@@ -3625,145 +3628,115 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
       uniform float uFastTransient;
       uniform float uPunchGroove;
       uniform float uMacroEnvelope;
+      uniform float uDownbeatPulse;
       uniform float uStageRig;
       uniform vec3 uColorTint;
       uniform float uColorTintStrength;
       ${GLSL3_SAFETY_HELPERS}
+      ${HIGHWAY_NOISE_GLSL}
       ${HIGHWAY_PALETTE_GLSL}
 
-      // Pre-fold Euclidean derivative anti-aliased grid line with grazing/distance fade
-      float aaGridLine(float unfoldedCoord, float halfWidth, out float derivOut) {
-        float fw = max(1e-4, length(vec2(dFdx(unfoldedCoord), dFdy(unfoldedCoord))));
-        derivOut = fw;
-        float cellDist = abs(fract(unfoldedCoord - 0.5) - 0.5);
-        float line = 1.0 - smoothstep(halfWidth, halfWidth + fw * 1.45, cellDist);
-        // Smooth width-fade attenuation before Nyquist eliminates horizon/grazing stipple & moire
-        float nyquistFade = 1.0 - smoothstep(0.16, 0.52, fw);
-        return line * nyquistFade;
-      }
-
       void main() {
-        vec3 wireCol, pulseCol, sunTop, sunBot, curbCol;
-        highwayPalette(uStageRig, uColorTint, uColorTintStrength, wireCol, pulseCol, sunTop, sunBot, curbCol);
+        vec3 zenithCol, horizonWarm, horizonCool, hazeCol, roadReflectTint;
+        highwayPalette(uStageRig, uColorTint, uColorTintStrength, zenithCol, horizonWarm, horizonCool, hazeCol, roadReflectTint);
 
         vec3 N = safeNormalize(vNormalW, vec3(0.0, 1.0, 0.0));
         vec3 V = safeNormalize(cameraPosition - vWorldPos, vec3(0.0, 1.0, 0.0));
         float dist = length(cameraPosition - vWorldPos);
         float absX = abs(vWorldPos.x);
         float scrollZ = vWorldPos.z - uScrollZ;
-        float roadHalf = 5.2;
 
-        // Low-band transients64 (bins 0..11): 4-tap average at bins 1, 4, 7, 10 (ungated)
+        // Per-band transient reads from 64x1 RGBA8 texture (ungated)
         float lowTr = 0.25 * (
           texture(uAudioSpectrumTex, vec2(1.5 / 64.0, 0.5)).b +
           texture(uAudioSpectrumTex, vec2(4.5 / 64.0, 0.5)).b +
           texture(uAudioSpectrumTex, vec2(7.5 / 64.0, 0.5)).b +
           texture(uAudioSpectrumTex, vec2(10.5 / 64.0, 0.5)).b
         );
-        // Mid-band transients64 (bins 12..39): per-Z-slice ridge incandescence (ungated)
         float zBand = clamp((14.0 - vWorldPos.z) / 184.0, 0.0, 1.0);
         float midU = mix(12.5 / 64.0, 39.5 / 64.0, zBand);
         float midTr = texture(uAudioSpectrumTex, vec2(midU, 0.5)).b;
 
-        // Distance obsidian-violet atmospheric fog kept deep dark so ridges pop crisply
-        float mistFactor = 1.0 - exp(-sqr(dist * 0.0052));
-        vec3 mistCol = mix(vec3(0.0025, 0.0035, 0.009), mix(sunBot * 0.12, wireCol * 0.08, 0.4), exp(-sqr(vWorldPos.x / 110.0)));
-
-        // --- Canyon Wireframe & Deep Obsidian Basalt ---
-        float dGx = 0.0;
-        float dGz = 0.0;
-        float gxLine = aaGridLine(vGridCoord.x, 0.015, dGx);
-        float gzLine = aaGridLine(vGridCoord.y, 0.015, dGz);
-        float gridBase = max(gxLine, gzLine);
-
-        // Harmonic elevation contour isolines along tall peaks
-        float contourDeriv = 0.0;
-        float contourLine = aaGridLine(vElevation * 0.42, 0.012, contourDeriv) * smoothstep(1.2, 4.5, vElevation);
-
-        // Grazing-angle attenuation softens extreme side/horizon stipple
-        float NdotV = clamp(dot(N, V), 0.0, 1.0);
-        float grazingFade = smoothstep(0.03, 0.24, NdotV + 0.06);
-
-        // Traveling high-velocity shockwave pulses ripping forward down the canyon ridges
-        float shockZ = fract(uTime * 0.52) * -170.0 + 10.0;
-        float pulseRing = exp(-sqr((vWorldPos.z - shockZ) / (8.5 + max(uFastTransient, lowTr) * 8.0)));
-        float lateralRipple = 0.5 + 0.5 * sin(absX * 0.22 + scrollZ * 0.09 - uTime * 3.0);
-        float peakGlow = smoothstep(2.0, 18.0, vElevation);
-
-        // Subtle specular rim reflection off true obsidian canyon facets from the horizon sun
-        vec3 Lsun = safeNormalize(vec3(0.0, 18.0, -172.0) - vWorldPos, vec3(0.0, 0.15, -1.0));
+        vec3 Lsun = safeNormalize(vec3(0.0, 14.0, -172.0) - vWorldPos, vec3(0.0, 0.08, -1.0));
         vec3 Hsun = safeNormalize(Lsun + V, N);
-        float ridgeSpec = exp(-sqr((1.0 - clamp(dot(N, Hsun), 0.0, 1.0)) * 7.5)) * (0.14 + uPunchGroove * 0.18 + uFastTransient * 0.34 + midTr * 0.30);
-        vec3 basaltBase = vec3(0.0025, 0.0035, 0.009) + mix(sunBot, wireCol, 0.4) * ridgeSpec * peakGlow * 0.14;
 
-        // Strong quiet-vs-transient HDR contrast (deep obsidian quiet -> blazing shockwave hit!)
-        float quietWire = 0.28 + 0.18 * peakGlow;
-        float transientSurge = clamp(
-          uFastTransient * (0.95 + pulseRing * 1.35 + vSpecTr * 0.55)
-          + midTr * (1.05 + pulseRing * 0.75 + peakGlow * 0.55)
-          + uPunchGroove * (0.36 + peakGlow * 0.45)
-          + vSpecAmp * 0.34,
-          0.0,
-          2.35
-        );
-        vec3 canyonWireColor = mix(wireCol, pulseCol, clamp(pulseRing * 0.85 + peakGlow * 0.32 * lateralRipple + uFastTransient * 0.35 + midTr * 0.55, 0.0, 1.0));
-        vec3 canyonCol = basaltBase
-                       + canyonWireColor * (gridBase * grazingFade * (quietWire + transientSurge) + contourLine * (0.16 + uPunchGroove * 0.44 + uFastTransient * 0.68 + midTr * 0.92));
+        // --- Natural Dark Basalt Mountain & Canyon Relief (ZERO wireframe grids or neon lines) ---
+        vec2 rockUv = vec2(vWorldPos.x * 0.24, scrollZ * 0.16);
+        float strata = hwFbm3(vec2(vElevation * 0.55, scrollZ * 0.08 + absX * 0.11));
+        float crevice = hwFbm3(rockUv * 1.45);
+        vec3 rockN = safeNormalize(N + vec3((strata - 0.5) * 0.28, 0.0, (crevice - 0.5) * 0.28), N);
 
-        // --- Wet-Obsidian Center Roadway Specular Strip & Slim Kinetic Chevrons ---
-        vec3 roadBase = vec3(0.002, 0.003, 0.008);
-        // Tight mirror-obsidian sunset reflection streaks
-        float rippleDistort = sin(scrollZ * 0.65 + uTime * 2.4) * 0.22 * (0.25 + uPunchGroove * 0.85);
-        float reflX = abs(vWorldPos.x + rippleDistort);
-        float sunReflBand = exp(-sqr(reflX / (1.35 + uPunchGroove * 0.55)));
-        float strataRefl = smoothstep(0.15, 0.85, 0.5 + 0.5 * sin(scrollZ * 0.95 - absX * 0.35));
-        float wetFresnel = 0.25 + 0.75 * sqr(1.0 - NdotV);
-        vec3 sunReflCol = mix(sunBot, sunTop, clamp(0.28 + 0.55 * (1.0 - mistFactor), 0.0, 1.0));
-        vec3 roadRefl = sunReflCol * sunReflBand * strataRefl * wetFresnel * (0.11 + uPunchGroove * 0.15 + uFastTransient * 0.28 + lowTr * 0.22);
+        float slope = 1.0 - clamp(rockN.y, 0.0, 1.0);
+        float diff = 0.18 + 0.82 * max(0.0, dot(rockN, Lsun));
+        float skyFill = 0.35 + 0.65 * clamp(rockN.y, 0.0, 1.0);
+        float rockSpec = safePow(max(0.0, dot(rockN, Hsun)), 18.0) * (0.14 + slope * 0.22);
+        float ao = mix(0.45, 1.0, smoothstep(0.0, 9.0, vElevation)) * (0.65 + 0.35 * crevice);
 
-        // Pre-fold AA outer shoulder curb rails (unfolded vWorldPos.x avoids 1px apex derivative crease)
-        float dCurb = max(1e-4, length(vec2(dFdx(vWorldPos.x), dFdy(vWorldPos.x))));
-        float curbOuter = 1.0 - smoothstep(0.09, 0.09 + dCurb * 1.4, abs(absX - 4.92));
-        float curbInner = 1.0 - smoothstep(0.045, 0.045 + dCurb * 1.4, abs(absX - 4.46));
-        float curbFade = 1.0 - smoothstep(0.65, 1.85, dCurb);
-        float curbRails = (curbOuter * 1.15 + curbInner * 0.50) * curbFade;
+        vec3 basaltDark = vec3(0.011, 0.013, 0.019);
+        vec3 basaltTalus = vec3(0.026, 0.027, 0.032);
+        vec3 rockAlbedo = mix(basaltTalus, basaltDark, smoothstep(0.18, 0.72, slope + strata * 0.25));
+        float breath = 1.0 + midTr * 0.36 + uPunchGroove * 0.14 + vSpecAmp * 0.16;
+        vec3 canyonCol = rockAlbedo * ao * (horizonCool * skyFill * 0.65 + horizonWarm * diff * 0.34 * breath)
+                       + horizonWarm * rockSpec * (0.14 + uDownbeatPulse * 0.14);
 
-        // Crisp dashed center median & lane markers
-        float dashDeriv = max(1e-4, length(vec2(dFdx(scrollZ * 0.16), dFdy(scrollZ * 0.16))));
-        float dashMask = (1.0 - smoothstep(0.18, 0.22 + dashDeriv, abs(fract(scrollZ * 0.16) - 0.5)))
-                       * (1.0 - smoothstep(0.20, 0.55, dashDeriv));
-        float centerLine = (1.0 - smoothstep(0.048, 0.048 + dCurb * 1.4, absX)) * dashMask * curbFade;
+        // --- Physically Shaded Dark Micro-Aggregate Wet Asphalt Roadway ---
+        vec2 roadUv = vec2(vWorldPos.x * 1.85, scrollZ * 0.92);
+        float grain = hwFbm3(roadUv * 2.2);
+        float coarse = hwFbm3(vec2(vWorldPos.x * 0.45, scrollZ * 0.20));
+        vec3 asphaltN = safeNormalize(vec3((grain - 0.5) * 0.09, 1.0, (coarse - 0.5) * 0.06), vec3(0.0, 1.0, 0.0));
 
-        // Slimmer high-contrast racing kinetic chevrons down the wet-obsidian highway
-        float chevCoord = scrollZ * 0.085 + absX * 0.095;
-        float dChev = max(1e-4, length(vec2(dFdx(scrollZ * 0.085), dFdy(scrollZ * 0.085))) + 0.095 * dCurb);
-        float chevCell = abs(fract(chevCoord) - 0.5);
-        float chevWidth = 0.036 + uPunchGroove * 0.016 + lowTr * 0.014;
-        float chevShape = (1.0 - smoothstep(chevWidth, chevWidth + dChev * 1.5, chevCell))
-                        * (1.0 - smoothstep(0.16, 0.48, dChev))
-                        * (1.0 - smoothstep(3.6, 4.35, absX));
-        // Travelling shockwave driven directly by low-band transients64 (.b) independent of uFastTransient
-        float lowWave = exp(-sqr((vWorldPos.z - shockZ) / (16.0 + max(uFastTransient, lowTr) * 14.0)));
-        float chevTravel = 0.28 + 0.72 * lowWave;
-        float chevWave = 0.5 + 0.5 * sin(scrollZ * 0.24 + vWorldPos.z * 0.08 + uTime * 2.2);
-        float lowChevBoost = lowTr * (1.85 + chevTravel * 1.65 + chevWave * 0.65);
-        float chevDrive = chevShape * (0.18 + uPunchGroove * 0.58 + uFastTransient * (1.45 + chevTravel * 1.35) + lowChevBoost);
+        // Dual polished tire wheel-track specular lanes reflecting warm dusk horizon sky
+        float trackL = exp(-sqr((vWorldPos.x + 1.92) / 0.62));
+        float trackR = exp(-sqr((vWorldPos.x - 1.92) / 0.62));
+        float wheelTrack = clamp(trackL + trackR, 0.0, 1.0);
+        float dampPatch = smoothstep(0.32, 0.74, coarse);
+        float rough = mix(0.54, 0.14, clamp(wheelTrack * 0.72 + dampPatch * 0.38, 0.0, 1.0));
 
-        float curbPulse = 0.55 + 0.45 * sin(scrollZ * 0.19 + uTime * 3.0);
-        float curbLowDrive = lowTr * (1.45 + curbPulse * 0.85);
+        float NdotV = clamp(dot(asphaltN, V), 0.02, 1.0);
+        float wetFresnel = 0.04 + 0.96 * safePow(1.0 - NdotV, 4.4);
+        float specPow = mix(115.0, 14.0, rough);
+        float skySpec = safePow(max(0.0, dot(asphaltN, Hsun)), specPow);
+        float streakMod = 0.68 + 0.32 * hwValueNoise(vec2(vWorldPos.x * 0.9, scrollZ * 0.42));
+        float streakDrive = 0.36 + uDownbeatPulse * 0.45 + lowTr * 0.55 + uFastTransient * 0.32;
 
-        vec3 roadCol = roadBase
-                     + roadRefl
-                     + curbCol * curbRails * (0.58 + uPunchGroove * 0.55 + uFastTransient * 1.15 + curbLowDrive)
-                     + mix(sunTop, curbCol, 0.45) * centerLine * (0.48 + uFastTransient * 0.85 + lowTr * 0.95)
-                     + mix(pulseCol, sunTop, 0.25) * chevDrive;
+        vec3 asphaltBase = mix(vec3(0.012, 0.014, 0.019), vec3(0.024, 0.026, 0.033), grain) * mix(1.0, 0.62, wheelTrack * 0.55 + dampPatch * 0.25);
+        vec3 roadCol = asphaltBase * (0.42 + horizonCool * 0.45)
+                     + roadReflectTint * skySpec * wetFresnel * streakMod * (0.38 + wheelTrack * 0.85) * streakDrive
+                     + horizonCool * wetFresnel * (0.08 + wheelTrack * 0.14);
 
-        // Seamless shoulder blend between wet-obsidian highway & displaced wireframe canyon
-        float roadMask = 1.0 - smoothstep(roadHalf - 0.12, roadHalf + 0.25, absX);
-        vec3 surfaceCol = mix(canyonCol, roadCol, roadMask);
+        // Pre-fold derivative AA painted retroreflective white edge lines & dashed center lane stripe
+        float dX = max(1e-4, length(vec2(dFdx(vWorldPos.x), dFdy(vWorldPos.x))));
+        float aaFade = 1.0 - smoothstep(0.45, 1.35, dX);
+        float edgeStripe = (1.0 - smoothstep(0.075, 0.075 + dX * 1.45, abs(absX - 4.55))) * aaFade;
+        float dashCoord = scrollZ * 0.145;
+        float dDash = max(1e-4, length(vec2(dFdx(dashCoord), dFdy(dashCoord))));
+        float dashMask = (1.0 - smoothstep(0.16, 0.20 + dDash, abs(fract(dashCoord) - 0.5))) * (1.0 - smoothstep(0.22, 0.58, dDash));
+        float centerStripe = (1.0 - smoothstep(0.055, 0.055 + dX * 1.45, absX)) * dashMask * aaFade;
 
-        // Smooth distance blend into deep obsidian horizon mist
-        vec3 finalCol = mix(surfaceCol, mistCol, mistFactor * 0.90);
+        vec3 paintAlbedo = vec3(0.76, 0.78, 0.82) * (0.82 + 0.18 * grain);
+        float paintRetro = 0.24 + wetFresnel * 0.42 + uDownbeatPulse * 0.14 + lowTr * 0.18;
+        roadCol = mix(roadCol, paintAlbedo * (paintRetro + horizonWarm * 0.26), clamp(edgeStripe * 0.72 + centerStripe * 0.68, 0.0, 0.82));
+
+        // --- Dark Galvanized-Steel / Concrete Highway Shoulder Guardrails (|x| ~ 5.15..5.48) ---
+        float postCoord = scrollZ * 0.28;
+        float dPost = max(1e-4, length(vec2(dFdx(postCoord), dFdy(postCoord))));
+        float postMask = (1.0 - smoothstep(0.06, 0.08 + dPost * 1.4, abs(fract(postCoord) - 0.5))) * (1.0 - smoothstep(0.28, 0.68, dPost));
+        float beamSpec = safePow(max(0.0, dot(N, Hsun)), 32.0);
+        vec3 railBase = mix(vec3(0.032, 0.037, 0.046), vec3(0.055, 0.062, 0.074), postMask * 0.55);
+        vec3 railCol = railBase * (0.45 + horizonCool * 0.52) + mix(horizonWarm, vec3(0.76, 0.84, 0.94), 0.45) * beamSpec * 0.48;
+
+        // Subtle reflector button glints spaced along guardrail posts (tiny realistic amber/silver, zero neon)
+        float reflector = postMask * smoothstep(0.45, 0.78, vElevation) * (1.0 - smoothstep(0.45, 1.25, dX));
+        railCol += roadReflectTint * reflector * (0.14 + lowTr * 0.30 + uDownbeatPulse * 0.18);
+
+        float roadMask = 1.0 - smoothstep(5.04, 5.18, absX);
+        vec3 surfaceCol = mix(canyonCol, railCol, clamp(vRailMask, 0.0, 1.0));
+        surfaceCol = mix(surfaceCol, roadCol, roadMask);
+
+        // Rayleigh / Mie distance aerial haze smoothly blending mountains into twilight pass
+        float hazeFactor = 1.0 - exp(-sqr(dist * 0.0058));
+        vec3 horizHaze = mix(hazeCol, mix(horizonCool, horizonWarm, 0.45) * 0.34, exp(-sqr(vWorldPos.x / 120.0)));
+        vec3 finalCol = mix(surfaceCol, horizHaze, clamp(hazeFactor, 0.0, 0.92));
         fragColor = vec4(clampHdr(finalCol), 1.0);
       }
     `,
@@ -3772,116 +3745,25 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
   terrainMesh.frustumCulled = false;
   scene.add(terrainMesh);
 
-  // --- 3rd Draw Call: 2,400 Parallax Horizon Speed-Line Dust Embers (GPU-driven, zero CPU loop) ---
-  const rng = mulberry32(0x50a1b7c3);
-  const particleSeeds = new Float32Array(PARTICLE_COUNT * 4);
-  const particleDummyPos = new Float32Array(PARTICLE_COUNT * 3);
-  for (let i = 0; i < PARTICLE_COUNT; i++) {
-    const o4 = i * 4;
-    particleSeeds[o4] = (rng() - 0.5) * 2.0; // spread X (-1..1)
-    particleSeeds[o4 + 1] = rng();           // elevation factor (0..1)
-    particleSeeds[o4 + 2] = rng();           // Z scroll seed (0..1)
-    particleSeeds[o4 + 3] = rng();           // size/speed/hue seed
-    particleDummyPos[i * 3] = 0;
-    particleDummyPos[i * 3 + 1] = 0;
-    particleDummyPos[i * 3 + 2] = 0;
-  }
-  const dustGeo = track(new THREE.BufferGeometry());
-  dustGeo.setAttribute('position', new THREE.BufferAttribute(particleDummyPos, 3));
-  dustGeo.setAttribute('aSeed', new THREE.BufferAttribute(particleSeeds, 4));
-  const dustUniforms = {
-    uAudioSpectrumTex: { value: dsp.texture },
-    uScrollZ: { value: 0 },
-    uTime: { value: 0 },
-    uFastTransient: { value: 0 },
-    uPunchGroove: { value: 0 },
-    uPixelRatio: { value: 1 },
-    uStageRig: { value: 0 },
-    uColorTint: { value: sharedTint },
-    uColorTintStrength: { value: 0 },
-  };
-  const dustMat = track(new THREE.ShaderMaterial({
-    glslVersion: THREE.GLSL3,
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    uniforms: dustUniforms,
-    vertexShader: `
-      in vec4 aSeed;
-      uniform sampler2D uAudioSpectrumTex;
-      uniform float uScrollZ;
-      uniform float uTime;
-      uniform float uFastTransient;
-      uniform float uPunchGroove;
-      uniform float uPixelRatio;
-      out float vAlpha;
-      out float vHue;
-      ${GLSL3_SAFETY_HELPERS}
-      void main() {
-        float lowTr = 0.25 * (
-          texture(uAudioSpectrumTex, vec2(1.5 / 64.0, 0.5)).b +
-          texture(uAudioSpectrumTex, vec2(4.5 / 64.0, 0.5)).b +
-          texture(uAudioSpectrumTex, vec2(7.5 / 64.0, 0.5)).b +
-          texture(uAudioSpectrumTex, vec2(10.5 / 64.0, 0.5)).b
-        );
-        float speed = 0.65 + aSeed.w * 1.15;
-        float z = 14.0 - fract(aSeed.z + (uScrollZ + lowTr * 2.5) * 0.0085 * speed) * 184.0;
-        // Fan wider into 32:9 horizon flanks while keeping center sightline clear
-        float sideSign = aSeed.x < 0.0 ? -1.0 : 1.0;
-        float spread = 8.0 + abs(aSeed.x) * 145.0;
-        float x = sideSign * spread + sin(uTime * 0.35 + aSeed.z * 25.0) * 1.5;
-        float y = 2.0 + sqr(aSeed.y) * 52.0;
-
-        vec4 mvPos = modelViewMatrix * vec4(x, y, z, 1.0);
-        float dist = max(6.0, -mvPos.z);
-        gl_PointSize = clamp((18.0 + aSeed.w * 26.0 + uFastTransient * 16.0 + lowTr * 18.0) * uPixelRatio / dist, 1.2, 6.5);
-        vAlpha = (1.0 - smoothstep(4.0, 14.0, z)) * smoothstep(-172.0, -152.0, z) * (0.24 + uPunchGroove * 0.22 + uFastTransient * 0.65 + lowTr * 0.65);
-        vHue = aSeed.w;
-        gl_Position = projectionMatrix * mvPos;
-      }
-    `,
-    fragmentShader: `
-      precision highp float;
-      in float vAlpha;
-      in float vHue;
-      out vec4 fragColor;
-      uniform float uStageRig;
-      uniform vec3 uColorTint;
-      uniform float uColorTintStrength;
-      ${GLSL3_SAFETY_HELPERS}
-      ${HIGHWAY_PALETTE_GLSL}
-      void main() {
-        vec3 wireCol, pulseCol, sunTop, sunBot, curbCol;
-        highwayPalette(uStageRig, uColorTint, uColorTintStrength, wireCol, pulseCol, sunTop, sunBot, curbCol);
-        vec2 c = gl_PointCoord - 0.5;
-        float dSq = sqr(c.x) + sqr(c.y);
-        float core = exp(-dSq * 18.0);
-        vec3 col = mix(wireCol, pulseCol, vHue) * core * vAlpha;
-        fragColor = vec4(clampHdr(col), 1.0);
-      }
-    `,
-  }));
-  const dustPoints = new THREE.Points(dustGeo, dustMat);
-  dustPoints.frustumCulled = false;
-  scene.add(dustPoints);
-
-  // --- 4th Draw Call: Sleek Optical Anamorphic Horizon Flare Bar (spectrum-modulated) ---
-  const flareGeo = track(new THREE.PlaneGeometry(320, 7));
-  const flareUniforms = {
+  // --- 3rd Draw Call: Soft Atmospheric Valley Mist & Twilight Horizon Glow Veil ---
+  const veilGeo = track(new THREE.PlaneGeometry(460, 56));
+  const veilUniforms = {
     uAudioSpectrumTex: { value: dsp.texture },
     uTime: { value: 0 },
     uFastTransient: { value: 0 },
     uPunchGroove: { value: 0 },
+    uMacroEnvelope: { value: 0.3 },
+    uDownbeatPulse: { value: 0 },
     uStageRig: { value: 0 },
     uColorTint: { value: sharedTint },
     uColorTintStrength: { value: 0 },
   };
-  const flareMat = track(new THREE.ShaderMaterial({
+  const veilMat = track(new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3,
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
-    uniforms: flareUniforms,
+    uniforms: veilUniforms,
     vertexShader: `
       out vec2 vUv;
       void main() {
@@ -3897,45 +3779,131 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
       uniform float uTime;
       uniform float uFastTransient;
       uniform float uPunchGroove;
+      uniform float uMacroEnvelope;
+      uniform float uDownbeatPulse;
+      uniform float uStageRig;
+      uniform vec3 uColorTint;
+      uniform float uColorTintStrength;
+      ${GLSL3_SAFETY_HELPERS}
+      ${HIGHWAY_NOISE_GLSL}
+      ${HIGHWAY_PALETTE_GLSL}
+      void main() {
+        vec3 zenithCol, horizonWarm, horizonCool, hazeCol, roadReflectTint;
+        highwayPalette(uStageRig, uColorTint, uColorTintStrength, zenithCol, horizonWarm, horizonCool, hazeCol, roadReflectTint);
+
+        float cx = (vUv.x - 0.5) * 2.0;
+        float cy = vUv.y - 0.24;
+        float specU = clamp(abs(cx), 0.0, 1.0);
+        vec3 sp = texture(uAudioSpectrumTex, vec2(specU, 0.5)).rgb;
+
+        float mistNoise = hwFbm3(vec2(cx * 3.8 + uTime * 0.015, vUv.y * 4.5));
+        float passEnv = exp(-sqr(cx * 1.45)) * exp(-sqr(cy * 2.85));
+        float wideVeil = exp(-sqr(cy * 4.2)) * exp(-sqr(cx * 0.95));
+        float glow = (passEnv * 0.16 + wideVeil * 0.065) * (0.65 + 0.35 * mistNoise)
+                   * (0.75 + uMacroEnvelope * 0.35 + uDownbeatPulse * 0.32 + sp.r * 0.22 + uFastTransient * 0.18);
+        vec3 col = mix(horizonWarm, horizonCool, smoothstep(0.08, 0.72, vUv.y)) * glow;
+        fragColor = vec4(clampHdr(col), clamp(glow, 0.0, 0.45));
+      }
+    `,
+  }));
+  const horizonVeilMesh = new THREE.Mesh(veilGeo, veilMat);
+  horizonVeilMesh.position.set(0, 10.5, -162);
+  scene.add(horizonVeilMesh);
+
+  // --- 4th Draw Call: Subtle Twilight Mist & Wet-Road Light-Streak Motes (0 lateral sway) ---
+  const rng = mulberry32(0x50a1b7c3);
+  const particleSeeds = new Float32Array(PARTICLE_COUNT * 4);
+  const particleDummyPos = new Float32Array(PARTICLE_COUNT * 3);
+  for (let i = 0; i < PARTICLE_COUNT; i++) {
+    const o4 = i * 4;
+    particleSeeds[o4] = (rng() - 0.5) * 2.0; // spread X (-1..1)
+    particleSeeds[o4 + 1] = rng();           // elevation factor (0..1)
+    particleSeeds[o4 + 2] = rng();           // Z scroll seed (0..1)
+    particleSeeds[o4 + 3] = rng();           // size/speed/tint seed
+    particleDummyPos[i * 3] = 0;
+    particleDummyPos[i * 3 + 1] = 0;
+    particleDummyPos[i * 3 + 2] = 0;
+  }
+  const aerosolGeo = track(new THREE.BufferGeometry());
+  aerosolGeo.setAttribute('position', new THREE.BufferAttribute(particleDummyPos, 3));
+  aerosolGeo.setAttribute('aSeed', new THREE.BufferAttribute(particleSeeds, 4));
+  const aerosolUniforms = {
+    uAudioSpectrumTex: { value: dsp.texture },
+    uScrollZ: { value: 0 },
+    uTime: { value: 0 },
+    uFastTransient: { value: 0 },
+    uPunchGroove: { value: 0 },
+    uDownbeatPulse: { value: 0 },
+    uPixelRatio: { value: 1 },
+    uStageRig: { value: 0 },
+    uColorTint: { value: sharedTint },
+    uColorTintStrength: { value: 0 },
+  };
+  const aerosolMat = track(new THREE.ShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    uniforms: aerosolUniforms,
+    vertexShader: `
+      in vec4 aSeed;
+      uniform sampler2D uAudioSpectrumTex;
+      uniform float uScrollZ;
+      uniform float uTime;
+      uniform float uFastTransient;
+      uniform float uPunchGroove;
+      uniform float uDownbeatPulse;
+      uniform float uPixelRatio;
+      out float vAlpha;
+      out float vWarm;
+      ${GLSL3_SAFETY_HELPERS}
+      void main() {
+        float lowTr = 0.25 * (
+          texture(uAudioSpectrumTex, vec2(1.5 / 64.0, 0.5)).b +
+          texture(uAudioSpectrumTex, vec2(4.5 / 64.0, 0.5)).b +
+          texture(uAudioSpectrumTex, vec2(7.5 / 64.0, 0.5)).b +
+          texture(uAudioSpectrumTex, vec2(10.5 / 64.0, 0.5)).b
+        );
+        float specBin = texture(uAudioSpectrumTex, vec2(clamp(abs(aSeed.x), 0.0, 1.0), 0.5)).r;
+        float speed = 0.65 + aSeed.w * 1.15;
+        float z = 14.0 - fract(aSeed.z + (uScrollZ + lowTr * 2.2) * 0.0085 * speed) * 184.0;
+        // Strictly straight longitudinal travel toward dead-center tripod camera (0 lateral sway)
+        float x = aSeed.x * 92.0;
+        float y = 0.65 + sqr(aSeed.y) * 28.0;
+
+        vec4 mvPos = modelViewMatrix * vec4(x, y, z, 1.0);
+        float dist = max(6.0, -mvPos.z);
+        gl_PointSize = clamp((14.0 + aSeed.w * 18.0 + lowTr * 10.0 + uFastTransient * 8.0) * uPixelRatio / dist, 1.0, 4.6);
+        vAlpha = (1.0 - smoothstep(4.0, 14.0, z)) * smoothstep(-172.0, -148.0, z)
+               * (0.14 + specBin * 0.14 + uPunchGroove * 0.14 + uDownbeatPulse * 0.22 + lowTr * 0.28);
+        vWarm = aSeed.w * (1.0 - smoothstep(4.0, 26.0, y));
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: `
+      precision highp float;
+      in float vAlpha;
+      in float vWarm;
+      out vec4 fragColor;
       uniform float uStageRig;
       uniform vec3 uColorTint;
       uniform float uColorTintStrength;
       ${GLSL3_SAFETY_HELPERS}
       ${HIGHWAY_PALETTE_GLSL}
       void main() {
-        vec3 wireCol, pulseCol, sunTop, sunBot, curbCol;
-        highwayPalette(uStageRig, uColorTint, uColorTintStrength, wireCol, pulseCol, sunTop, sunBot, curbCol);
-
-        float cx = (vUv.x - 0.5) * 2.0;
-        float cy = (vUv.y - 0.5) * 2.0;
-        float specU = clamp(abs(cx), 0.0, 1.0);
-        vec3 sData = texture(uAudioSpectrumTex, vec2(specU, 0.5)).rgb;
-
-        // High-band transients64 (bins 40..63): horizontal rim micro-strobe + 3-tap peak
-        float highU = mix(40.5 / 64.0, 63.5 / 64.0, specU);
-        float highTr = texture(uAudioSpectrumTex, vec2(highU, 0.5)).b;
-        float highPeak = max(
-          max(texture(uAudioSpectrumTex, vec2(43.5 / 64.0, 0.5)).b,
-              texture(uAudioSpectrumTex, vec2(51.5 / 64.0, 0.5)).b),
-          texture(uAudioSpectrumTex, vec2(59.5 / 64.0, 0.5)).b
-        );
-        float rimStrobe = 0.65 + 0.35 * sin(specU * 28.0 - uTime * 22.0);
-
-        // Sleek Gaussian optical horizon streak (zero washout over sun base)
-        float lineCore = exp(-sqr(cy * 14.0));
-        float wideGlow = exp(-sqr(cy * 3.8)) * 0.16;
-        float horizEnv = exp(-sqr(cx * 1.45));
-        float eqShimmer = 0.55 + 0.45 * sData.r + sData.b * 0.55 + highTr * (0.68 * rimStrobe) + highPeak * 0.22;
-        float intensity = (lineCore + wideGlow) * horizEnv * eqShimmer
-                        * (0.08 + uPunchGroove * 0.14 + uFastTransient * 0.36 + highPeak * 0.18);
-        vec3 col = mix(sunTop, pulseCol, smoothstep(0.12, 0.85, abs(cx))) * intensity;
+        vec3 zenithCol, horizonWarm, horizonCool, hazeCol, roadReflectTint;
+        highwayPalette(uStageRig, uColorTint, uColorTintStrength, zenithCol, horizonWarm, horizonCool, hazeCol, roadReflectTint);
+        vec2 c = gl_PointCoord - 0.5;
+        float dSq = sqr(c.x) + sqr(c.y);
+        float core = exp(-dSq * 20.0);
+        vec3 col = mix(horizonCool * 1.45, roadReflectTint * 1.15, vWarm) * core * vAlpha;
         fragColor = vec4(clampHdr(col), 1.0);
       }
     `,
   }));
-  const flareMesh = new THREE.Mesh(flareGeo, flareMat);
-  flareMesh.position.set(0, 0.65, -169);
-  scene.add(flareMesh);
+  const aerosolPoints = new THREE.Points(aerosolGeo, aerosolMat);
+  aerosolPoints.frustumCulled = false;
+  scene.add(aerosolPoints);
 
   let scrollZ = 0;
 
@@ -3943,13 +3911,13 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
     id: 'vector-highway',
     scaleTier: SCALE_TIERS.TIER_3_OPTICAL,
     vFovDeg: 48,
-    exposure: 0.88,
-    chromatic: 0.0010,
-    vignette: 0.28,
+    exposure: 0.90,
+    chromatic: 0.0008,
+    vignette: 0.24,
     grain: 0.009,
-    anamorphic: 0.07,
-    anamorphicTint: 0xff4ea8,
-    bloom: { strength: 0.18, radius: 0.18, threshold: 1.50 },
+    anamorphic: 0.06,
+    anamorphicTint: 0xe8b08a,
+    bloom: { strength: 0.16, radius: 0.20, threshold: 1.52 },
     initialTime: 2.0,
     cameraConfig: { baseDist: 12.0, heroHalfWidth: 26.0, margin: 1.08, minFactor: 0.85, maxFactor: 1.42 },
     getFluidDebugTexture: () => null,
@@ -3961,59 +3929,85 @@ export function buildVectorHorizonHighwayScene(scene, library, options = {}) {
       particleCount: PARTICLE_COUNT,
       usesRaymarching: false,
       usesPreFoldAA: true,
+      stationaryCamera: true,
       cornerCrtProp: false,
     }),
     warmup() {},
     preRender() {},
-    update({ ballistics: b, camera, yaw = 0, pitch = 0, aspect = 16 / 9, pixelRatio = 1, dt = 1 / 60, audioData, stageRig = 0, colorTintHex = null, colorTintStrength = 0 }) {
+    update({
+      ballistics: b = {},
+      camera,
+      aspect = 16 / 9,
+      pixelRatio = 1,
+      dt = 1 / 60,
+      audioData,
+      stageRig = 0,
+      colorTintHex,
+      tintHex,
+      colorTintStrength,
+      tintStrength,
+    } = {}) {
       const s = dsp.update(b, audioData, dt);
       const safeDt = clamp(dt, 0.001, 0.05);
-      // Forward travel accelerates smoothly with punchGroove and snaps crisply on fastTransient
-      scrollZ += safeDt * (18.0 + s.punchGroove * 16.0 + s.fastTransient * 12.0);
+      scrollZ += safeDt * (18.0 + s.punchGroove * 14.0 + s.fastTransient * 10.0);
 
-      const tintStr = Math.max(0, Math.min(1, Number(colorTintStrength) || 0));
-      if (colorTintHex && tintStr > 0.005) {
-        sharedTint.set(colorTintHex);
+      const downbeatPulse = clamp01(
+        Number.isFinite(b?.downbeatPulse)
+          ? b.downbeatPulse
+          : (s.fastTransient * 0.78 + Math.max(0.0, s.punchGroove - 0.50) * 0.52)
+      );
+
+      const effTintHex = colorTintHex ?? tintHex ?? null;
+      const effTintStr = clamp01(Number(colorTintStrength ?? tintStrength ?? 0) || 0);
+      if (effTintHex && effTintStr > 0.005) {
+        sharedTint.set(effTintHex);
       }
 
       skyUniforms.uTime.value = s.time;
       skyUniforms.uFastTransient.value = s.fastTransient;
       skyUniforms.uPunchGroove.value = s.punchGroove;
       skyUniforms.uMacroEnvelope.value = s.macroEnvelope;
+      skyUniforms.uDownbeatPulse.value = downbeatPulse;
       skyUniforms.uStageRig.value = stageRig;
-      skyUniforms.uColorTintStrength.value = tintStr;
+      skyUniforms.uColorTintStrength.value = effTintStr;
 
       terrainUniforms.uTime.value = s.time;
       terrainUniforms.uScrollZ.value = scrollZ;
       terrainUniforms.uFastTransient.value = s.fastTransient;
       terrainUniforms.uPunchGroove.value = s.punchGroove;
       terrainUniforms.uMacroEnvelope.value = s.macroEnvelope;
+      terrainUniforms.uDownbeatPulse.value = downbeatPulse;
       terrainUniforms.uStageRig.value = stageRig;
-      terrainUniforms.uColorTintStrength.value = tintStr;
+      terrainUniforms.uColorTintStrength.value = effTintStr;
 
-      dustUniforms.uScrollZ.value = scrollZ;
-      dustUniforms.uTime.value = s.time;
-      dustUniforms.uFastTransient.value = s.fastTransient;
-      dustUniforms.uPunchGroove.value = s.punchGroove;
-      dustUniforms.uPixelRatio.value = Math.max(1, pixelRatio || 1);
-      dustUniforms.uStageRig.value = stageRig;
-      dustUniforms.uColorTintStrength.value = tintStr;
+      veilUniforms.uTime.value = s.time;
+      veilUniforms.uFastTransient.value = s.fastTransient;
+      veilUniforms.uPunchGroove.value = s.punchGroove;
+      veilUniforms.uMacroEnvelope.value = s.macroEnvelope;
+      veilUniforms.uDownbeatPulse.value = downbeatPulse;
+      veilUniforms.uStageRig.value = stageRig;
+      veilUniforms.uColorTintStrength.value = effTintStr;
 
-      flareUniforms.uTime.value = s.time;
-      flareUniforms.uFastTransient.value = s.fastTransient;
-      flareUniforms.uPunchGroove.value = s.punchGroove;
-      flareUniforms.uStageRig.value = stageRig;
-      flareUniforms.uColorTintStrength.value = tintStr;
+      aerosolUniforms.uScrollZ.value = scrollZ;
+      aerosolUniforms.uTime.value = s.time;
+      aerosolUniforms.uFastTransient.value = s.fastTransient;
+      aerosolUniforms.uPunchGroove.value = s.punchGroove;
+      aerosolUniforms.uDownbeatPulse.value = downbeatPulse;
+      aerosolUniforms.uPixelRatio.value = Math.max(1, pixelRatio || 1);
+      aerosolUniforms.uStageRig.value = stageRig;
+      aerosolUniforms.uColorTintStrength.value = effTintStr;
 
       // Dead-center Stationary Studio Camera Lock (strictly a function of aspect only)
-      const safeAspect = clamp(Number.isFinite(aspect) ? aspect : 16 / 9, 0.75, 4.5);
-      const aspectPull = clamp((1.77 - safeAspect) * 2.2, 0.0, 2.0);
-      camera.position.set(0.0, 3.25, 10.6 + aspectPull);
-      _lookTarget.set(0.0, 2.35, -58.0);
-      camera.lookAt(_lookTarget);
+      if (camera) {
+        const safeAspect = clamp(Number.isFinite(aspect) ? aspect : 16 / 9, 0.75, 4.5);
+        const aspectPull = clamp((1.77 - safeAspect) * 2.2, 0.0, 2.0);
+        camera.position.set(0.0, 3.25, 10.6 + aspectPull);
+        _lookTarget.set(0.0, 2.35, -58.0);
+        camera.lookAt(_lookTarget);
+      }
 
       return {
-        anamorphic: 0.08 + s.fastTransient * 0.14,
+        anamorphic: 0.06 + s.fastTransient * 0.10 + downbeatPulse * 0.06,
       };
     },
     dispose() {

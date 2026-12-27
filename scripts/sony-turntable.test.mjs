@@ -12,10 +12,6 @@ import {
   computeSonyDeckCameraFraming,
 } from '../app/renderer/cinema-sony-turntable.js';
 
-import {
-  computeTurntableTonearmAngle as reexportedTonearmAngle,
-} from '../app/renderer/cinema-scenes-rebuilds.js';
-
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 
@@ -50,9 +46,6 @@ test('Sony PS-X75 tonearm kinematics: exact geometric stylus arc stays locked on
   assert.equal(overClamped.normTrackPos, 1.0);
   assert.equal(underClamped.normTrackPos, -0.22);
   assert.ok(Number.isFinite(nanSafe.angleRad) && Number.isFinite(nanSafe.stylusRadius));
-
-  // Verify re-export contract from cinema-scenes-rebuilds.js
-  assert.equal(reexportedTonearmAngle, computeTurntableTonearmAngle);
 });
 
 test('Sony PS-X75 inverse tonearm drag solver accurately recovers track position from world XZ stylus points', () => {

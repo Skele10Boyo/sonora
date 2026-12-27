@@ -70,6 +70,18 @@ export const KEYBOARD_SHORTCUT_REGISTRY = Object.freeze([
     label: 'Quick Preset Slots 1–9',
     desc: 'Jump directly to presets 1 through 9',
   }),
+  Object.freeze({
+    id: 'nav-studio-scenes',
+    combo: 'Alt+1–8',
+    keys: Object.freeze(['1', '2', '3', '4', '5', '6', '7', '8']),
+    shift: false,
+    ctrlOrMeta: false,
+    alt: true,
+    context: 'global',
+    category: 'Navigation',
+    label: 'Studio Showcase Scenes 1–8',
+    desc: 'Recall saved studio scenes (preset, EQ, Soundfield, AutoEQ, rig & tint)',
+  }),
 
   // Views & Overlays
   Object.freeze({

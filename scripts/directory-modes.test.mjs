@@ -30,8 +30,9 @@ test('DIRECTORY_MODES exposes all 5 new concepts plus Classic Atlas and validate
   assert.equal(normalizeDirectoryMode('nonexistent'), DEFAULT_DIRECTORY_MODE);
 });
 
-test('buildDirectoryIndex classifies 100% of 533 presets into valid nebulae, color families, and bounded XY axes', () => {
-  assert.equal(INDEX.items.length, ALL_PRESETS.length);
+test('buildDirectoryIndex classifies 100% of 43 active presets into valid nebulae, color families, and bounded XY axes', () => {
+  assert.equal(INDEX.items.length, 43);
+  assert.equal(INDEX.archiveCount, 0);
   const nebulaIds = new Set(CONSTELLATION_NEBULAE.map((n) => n.id));
   const validColors = new Set(['amber', 'cyan', 'emerald', 'crimson', 'mono']);
 
@@ -49,18 +50,14 @@ test('buildDirectoryIndex classifies 100% of 533 presets into valid nebulae, col
   assert.equal(classifyColorFamily('#d1d5db'), 'mono');
 });
 
-test('Constellation layout excludes archive by default and includes all presets when opted in', () => {
+test('Constellation layout plots all 43 active presets across 4 populated nebulae', () => {
   const activeOnly = computeConstellationNodes(INDEX.items, { includeArchive: false });
   assert.equal(activeOnly.nebulae.length, 4);
+  assert.equal(activeOnly.totalMatched, 43);
   assert.ok(activeOnly.nodes.length > 0);
-  assert.ok(activeOnly.nodes.every((n) => n.tier !== 'archive'), 'Constellation default must exclude archive presets');
+  assert.ok(activeOnly.nodes.every((n) => n.meta.tier !== 'archive'));
 
-  const withArchive = computeConstellationNodes(INDEX.items, { includeArchive: true });
-  assert.equal(withArchive.totalMatched, ALL_PRESETS.length);
-  for (const n of withArchive.nebulae) {
-    assert.ok(n.count > 0, `Nebula ${n.id} should contain presets`);
-  }
-  for (const node of withArchive.nodes) {
+  for (const node of activeOnly.nodes) {
     assert.ok(node.x >= 0 && node.x <= 1 && node.y >= 0 && node.y <= 1);
   }
 
@@ -68,41 +65,31 @@ test('Constellation layout excludes archive by default and includes all presets 
   assert.equal(zoomed.nebulae.length, 1);
   assert.equal(zoomed.nebulae[0].id, 'hifi');
   assert.ok(zoomed.nodes.length > 0);
-  assert.ok(zoomed.nodes.every((n) => n.nebulaId === 'hifi' && n.tier !== 'archive'));
+  assert.ok(zoomed.nodes.every((n) => n.nebulaId === 'hifi' && n.meta.tier !== 'archive'));
 });
 
-test('Cinema Vault shelves anchor on Cinema 3D & Studio first with zero archive leakage by default', () => {
+test('Cinema Vault shelves anchor on Cinema 3D & Studio first with zero archive shelves', () => {
+  assert.equal(CINEMA_SHELVES.some((s) => s.id === 'archive'), false);
   for (const shelf of CINEMA_SHELVES) {
-    if (shelf.id === 'archive') continue;
     const items = getCinemaShelfPresets(INDEX.items, shelf.id, '', { includeArchive: false });
-    if (shelf.id === 'worlds3d') {
-      // All surviving active cinema3d & webgl2 presets belong to the 'featured' realm; worlds3d realm presets are archived
-      assert.equal(items.length, 0, 'Cinema shelf worlds3d should be empty while all worlds3d realm presets are archived');
-    } else {
-      assert.ok(items.length > 0, `Cinema shelf ${shelf.id} should not be empty`);
-    }
+    assert.ok(items.length > 0, `Cinema shelf ${shelf.id} should not be empty`);
     assert.ok(items.every((m) => m.tier !== 'archive'), `Cinema shelf ${shelf.id} leaked archive preset`);
   }
   const studioShelf = getCinemaShelfPresets(INDEX.items, 'studio', '', { includeArchive: false });
   assert.equal(studioShelf[0].tier, 'cinema3d', 'Cinema Vault Studio shelf must anchor on Cinema 3D first');
-
-  const searchHit = getCinemaShelfPresets(INDEX.items, 'hardware', 'metro', { includeArchive: true });
-  assert.ok(searchHit.some((m) => m.preset.category === 'Windows 8 Metro'));
 });
 
-test('Split-Deck excludes archive by default, ranks active Cinema 3D #1, and filters Similar Vibes cleanly', () => {
+test('Split-Deck ranks active Cinema 3D #1 and filters Similar Vibes cleanly', () => {
   const defaultStudio = filterSplitDeckPresets(INDEX.items, { tier: 'all', includeArchive: false });
-  assert.ok(defaultStudio.length > 0 && defaultStudio.every((m) => m.tier !== 'archive'));
+  assert.equal(defaultStudio.length, 43);
+  assert.ok(defaultStudio.every((m) => m.tier !== 'archive'));
 
-  const volcanoHidden = filterSplitDeckPresets(INDEX.items, { search: 'Volcano', includeArchive: false });
-  assert.equal(volcanoHidden.length, 0, 'Archived Volcano preset must stay hidden when includeArchive is false');
-  const volcanoArchived = filterSplitDeckPresets(INDEX.items, { search: 'Volcano', includeArchive: true });
-  assert.equal(volcanoArchived[0]?.id, 'cin3d-caldera-infrasound', 'Archive Split-Deck Volcano search must still rank Caldera #1');
   const supernova = filterSplitDeckPresets(INDEX.items, { search: 'Supernova', includeArchive: false });
   assert.equal(supernova[0]?.id, 'cin3d-supernova-pulsar', 'Active Split-Deck Supernova search must rank Cinema 3D #1');
 
   const only3d = filterSplitDeckPresets(INDEX.items, { engine: '3d', includeArchive: false });
-  assert.ok(only3d.length > 0 && only3d.every((m) => m.preset.engine === 'webgl' || m.preset.engine === 'cinema3d'));
+  assert.equal(only3d.length, 25);
+  assert.ok(only3d.every((m) => m.preset.engine === 'webgl' || m.preset.engine === 'cinema3d'));
 
   const warmHardware = filterSplitDeckPresets(INDEX.items, { vibe: 'hardware', colorFamily: 'amber', includeArchive: false });
   assert.ok(warmHardware.length > 0);
@@ -124,10 +111,12 @@ test('Mood Dial & XY Vibe Pad curates 9 non-archived matches by default and rota
   assert.notEqual(page0.items[0].id, page1.items[0].id, 'Reshuffle 9 should surface a fresh batch');
 });
 
-test('Editorial Contact Sheet leads with Studio & Hardware Decks and keeps Classic Archive opt-in', () => {
+test('Editorial Contact Sheet leads with Studio & Hardware Decks with zero archive lenses', () => {
+  assert.equal(EDITORIAL_LENSES.some((l) => l.id === 'archive'), false);
   const studioChapters = buildEditorialChapters(INDEX.items, 'studio', '', { includeArchive: false });
   assert.ok(studioChapters.length > 0);
   assert.equal(studioChapters[0].title, 'Cinema 3D Flagships');
+  assert.equal(studioChapters[0].items.length, 16);
   for (const ch of studioChapters) {
     assert.ok(ch.items.every((m) => m.tier !== 'archive'), `Studio chapter ${ch.title} leaked archive presets`);
   }
@@ -141,12 +130,12 @@ test('Editorial Contact Sheet leads with Studio & Hardware Decks and keeps Class
 
   const coveredSuites = new Set();
   for (const lens of EDITORIAL_LENSES) {
-    const chapters = buildEditorialChapters(INDEX.items, lens.id, '', { includeArchive: true });
+    const chapters = buildEditorialChapters(INDEX.items, lens.id, '', { includeArchive: false });
     assert.ok(chapters.length > 0, `Editorial lens ${lens.id} should have chapters`);
     for (const ch of chapters) {
       assert.ok(ch.items.length > 0);
       coveredSuites.add(ch.id);
     }
   }
-  assert.ok(coveredSuites.size >= 10, `Expected rich chapter coverage across lenses, got ${coveredSuites.size}`);
+  assert.ok(coveredSuites.size >= 8, `Expected rich chapter coverage across lenses, got ${coveredSuites.size}`);
 });

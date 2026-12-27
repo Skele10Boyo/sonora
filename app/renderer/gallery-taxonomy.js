@@ -12,13 +12,8 @@ export const GALLERY_REALMS = [
     suites: [
       {
         id: 'Cinema 3D Showcase',
-        desc: 'High-speed Three.js HDR kinetic instruments, volumetric laser rigs, wave caustics & Sony direct-drive turntable',
+        desc: '16 Three.js HDR kinetic instruments, signature 5K environments, wave caustics & Sony direct-drive turntable',
         accent: '#ff7838',
-      },
-      {
-        id: 'Studio Benchmark Suite',
-        desc: 'Photorealistic 1:1 studio reference decks & vector horizon highway visualizer',
-        accent: '#f5b041',
       },
       {
         id: 'Optical Matrix & Diffuser Light',
@@ -27,67 +22,24 @@ export const GALLERY_REALMS = [
       },
       {
         id: 'Topographical Atlas',
-        desc: 'High-velocity tactical vector relief & contour horizon shaders',
+        desc: 'Hidden-line occluded 3D DEM hypsometric contours & range-gated LiDAR terrain relief',
         accent: '#d9b982',
       },
       {
         id: 'Spectrometers & Lab Instruments',
-        desc: 'Reference RF DPX, 110 GHz eye-diagram & VNA Smith chart lab instruments',
+        desc: 'Reference RF DPX, 110 GHz eye-diagram, VNA Smith chart & dual-FFT transfer coherence lab',
         accent: '#22d3ee',
       },
       {
         id: 'Holographic & Kinetic Light',
-        desc: 'Volumetric holo-sculptures, laser phosphor installations & kinetic studio light rigs',
+        desc: 'Continuous 60–240 Hz volumetric helix strand ribbon & kinetic studio light sculpture',
         accent: '#60a5fa',
-      },
-      {
-        id: '4K Fluid Horizons',
-        desc: 'Silk-smooth liquid caustics, aurora currents & atmospheric flow fields',
-        accent: '#34d399',
-      },
-      {
-        id: 'Cinematic Realms',
-        desc: 'Multi-plane twilight panoramas, rainlit cities & alpine atmospheric landscapes',
-        accent: '#f59e0b',
-      },
-    ],
-  },
-  {
-    id: 'worlds3d',
-    name: '3D Worlds & Shaders',
-    shortName: '3D & Shaders',
-    accent: '#818cf8',
-    suites: [
-      {
-        id: '3D Worlds',
-        desc: 'On-demand WebGL sanctuaries, orbital observatories & procedural physics shaders',
-        accent: '#818cf8',
-      },
-      {
-        id: 'Fractal Geometry',
-        desc: 'Raymarched Mandelbulbs, Julia sets, Apollonian gaskets & recursive manifolds',
-        accent: '#c084fc',
-      },
-      {
-        id: 'Quantum & Cosmos',
-        desc: 'JWST deep-field nebulae, Dyson megastructures, pulsars & tokamak plasma rings',
-        accent: '#6366f1',
-      },
-      {
-        id: 'Kinetic Sculptures',
-        desc: 'Pendulum matrices, ferrofluid spires, origami geometry & polyrhythmic automata',
-        accent: '#f472b6',
-      },
-      {
-        id: 'Stage & Architecture',
-        desc: 'Concert light trusses, brutalist acoustic halls & anamorphic laser arrays',
-        accent: '#fb923c',
       },
     ],
   },
   {
     id: 'hifi',
-    name: 'Hi-Fi, Car Audio & Cockpits',
+    name: 'Hi-Fi & Car Audio Decks',
     shortName: 'Hi-Fi & Auto',
     accent: '#dda050',
     suites: [
@@ -98,23 +50,13 @@ export const GALLERY_REALMS = [
       },
       {
         id: 'Flagship Hi-Fi Decks',
-        desc: 'Reference audiophile amplifiers, analog VU bridges & studio tape transports',
+        desc: 'Reference audiophile transports, DACs & studio control decks',
         accent: '#eab308',
       },
       {
         id: 'Car Audio & EQs',
         desc: 'Classic single-DIN & double-DIN OEL, VFD & motorized mobile audio head units',
         accent: '#38bdf8',
-      },
-      {
-        id: 'Hypercar Cockpits',
-        desc: 'Digital supercar telemetry clusters, carbon binnacles & live ECU tuning maps',
-        accent: '#f43f5e',
-      },
-      {
-        id: 'Modular Synth & Eurorack',
-        desc: 'Patchable analog synth skiffs, wavetable scopes & step-sequencer matrices',
-        accent: '#fbbf24',
       },
     ],
   },
@@ -126,193 +68,20 @@ export const GALLERY_REALMS = [
     suites: [
       {
         id: 'Mastering Equalizers',
-        desc: 'Photorealistic outboard tube, optical & parametric mastering EQ racks',
+        desc: 'Interactive Dynamic M/S mastering equalizer & analyzer console',
         accent: '#10b981',
       },
       {
         id: 'Mastering',
-        desc: 'Pro-Q reference analyzer, ITU-R BS.1770 loudness radar & multi-band correlometer',
+        desc: 'ITU-R BS.1770 loudness radar, true-peak ballistics & goniometer',
         accent: '#2dd4bf',
-      },
-      {
-        id: 'Spectrum',
-        desc: 'High-precision audioMotion real-time octave, linear & continuous RTA analyzers',
-        accent: '#38bdf8',
-      },
-      {
-        id: 'Stereo & Scope',
-        desc: 'Analog CRT Lissajous vectorscopes, polar phase fields & RGB waveforms',
-        accent: '#34d399',
-      },
-      {
-        id: 'Next-Gen DSP',
-        desc: 'Modern spatial analyzers, chord wheels, harmonic spirals & adaptive metering',
-        accent: '#60a5fa',
-      },
-      {
-        id: 'Acoustic Physics & Psychoacoustics',
-        desc: 'Chladni plates, Bark critical-band models, cochlea maps & standing wave fields',
-        accent: '#22d3ee',
-      },
-      {
-        id: 'Sonic Architecture',
-        desc: 'Radial waterfalls, binaural stages, vocal formants & precision patchbays',
-        accent: '#a78bfa',
-      },
-      {
-        id: 'Spectrum Circuitry',
-        desc: 'Animated multi-layer PCB traces, SMD LED matrices & signal-bus schematics',
-        accent: '#f43f5e',
-      },
-    ],
-  },
-  {
-    id: 'science',
-    name: 'Science, Aerospace & Telemetry',
-    shortName: 'Science & Aero',
-    accent: '#06b6d4',
-    suites: [
-      {
-        id: 'Skunk Works Aerospace',
-        desc: 'Mach-3 stealth telemetry HUDs, wind-tunnel schlieren & supersonic flight decks',
-        accent: '#94a3b8',
-      },
-      {
-        id: 'Astrophysics & Space',
-        desc: 'Radio interferometers, gravitational-wave chirps & deep-space mission telemetry',
-        accent: '#60a5fa',
-      },
-      {
-        id: 'Broadcast & Telemetry',
-        desc: 'Master control room scopes, vectorscopes, satellite uplinks & studio timing',
-        accent: '#38bdf8',
-      },
-      {
-        id: 'Biomedical & Lab',
-        desc: 'Multi-lead ECG/EEG clinical monitors, acoustic Doppler & bio-signal scopes',
-        accent: '#34d399',
-      },
-      {
-        id: 'Geophysics & Weather',
-        desc: 'Doppler storm radars, drum seismographs, atmospheric pressure & geomagnetic fields',
-        accent: '#f59e0b',
-      },
-      {
-        id: 'Cybersecurity & NetOps',
-        desc: 'Real-time packet inspection waterfalls, threat topology & SOC telemetry walls',
-        accent: '#10b981',
-      },
-      {
-        id: 'Precision Horology & Automata',
-        desc: 'Tourbillon escapements, astronomical complication dials & mechanical chronometers',
-        accent: '#eab308',
-      },
-    ],
-  },
-  {
-    id: 'retro-os',
-    name: 'Consoles, Classic OS & Terminals',
-    shortName: 'Retro & OS',
-    accent: '#a855f7',
-    suites: [
-      {
-        id: 'PlayStation Visualizers',
-        desc: 'Classic console wave ribbons, harmonic orbs & iconic media player visualizers',
-        accent: '#60a5fa',
-      },
-      {
-        id: 'PlayStation Backgrounds',
-        desc: 'Flowing XMB silk ribbons, stardust currents & atmospheric console backdrops',
-        accent: '#818cf8',
-      },
-      {
-        id: 'Frutiger Aero',
-        desc: 'Luminous aqua glass, hydro biospheres, koi waterlenses & glossy 2000s skins',
-        accent: '#22d3ee',
-      },
-      {
-        id: 'Windows Vista',
-        desc: 'Translucent Aero Glass media players, DreamScene & classic desktop gadgets',
-        accent: '#38bdf8',
-      },
-      {
-        id: 'Windows 8 Metro',
-        desc: 'Bold geometric live tiles, Zune kinetic typography & neon lightsynth planes',
-        accent: '#a855f7',
-      },
-      {
-        id: 'Iconic GUIs',
-        desc: 'Beloved desktop music players, MiniMeters quads & minimalist field recorders',
-        accent: '#f59e0b',
-      },
-      {
-        id: 'Retro Computing',
-        desc: 'Amiga Boing, C64 SID, Atari vector CRT, IBM CGA, Game Boy & SGI IRIX workstations',
-        accent: '#4ade80',
-      },
-      {
-        id: 'Synthwave & Arcade',
-        desc: 'Outrun horizon grids, CRT arcade cabinets & neon vector racing telemetry',
-        accent: '#ec4899',
-      },
-      {
-        id: 'Alien Terminals',
-        desc: 'Cassette-futurist Sevastopol CRT terminals, motion trackers & bio-med monitors',
-        accent: '#34d399',
-      },
-      {
-        id: 'Fallout Terminals',
-        desc: 'Atompunk phosphor termlinks, vacuum-tube decks & retro-futuristic wrist consoles',
-        accent: '#4ade80',
-      },
-    ],
-  },
-  {
-    id: 'fine-art',
-    name: 'Fine Art, Nature & Generative',
-    shortName: 'Art & Nature',
-    accent: '#f472b6',
-    suites: [
-      {
-        id: 'Abstract & Classic',
-        desc: 'Detachable grille visualizers, strange attractors, epicycles & curl-noise flow fields',
-        accent: '#f97316',
-      },
-      {
-        id: 'Living Art',
-        desc: 'Gold kintsugi fractures, stained-glass cathedrals, astrolabes & kinetic origami',
-        accent: '#eab308',
-      },
-      {
-        id: 'Living Bioluminescence',
-        desc: 'Abyssal jellyfish, coral polyps, glowing mycelium networks & nautilus spirals',
-        accent: '#2dd4bf',
-      },
-      {
-        id: 'Acoustic Phenomena',
-        desc: 'Tesla plasma arcs, ferrofluid spikes, cymatic water ripples & schlieren shockwaves',
-        accent: '#38bdf8',
-      },
-      {
-        id: 'Hokusai Ukiyo-e',
-        desc: 'Animated woodblock prints inspired by The Great Wave, Red Fuji & Edo ink washes',
-        accent: '#60a5fa',
-      },
-      {
-        id: 'Wyland Ocean',
-        desc: 'Luminous marine sanctuaries with humpback whales, sea turtles, dolphins & coral reefs',
-        accent: '#0ea5e9',
       },
     ],
   },
 ];
 
 // Explicit cross-engine companion presets so browsing a thematic suite also surfaces its active 3D/reference counterpart
-const CROSS_CATEGORY_IDS = {
-  'Synthwave & Arcade': new Set(['bench-neon-highway']),
-  'Quantum & Cosmos': new Set(['cin3d-supernova-pulsar']),
-  'Astrophysics & Space': new Set(['cin3d-supernova-pulsar']),
-};
+const CROSS_CATEGORY_IDS = {};
 
 const SUITE_META_MAP = new Map();
 const SUITE_TO_REALM_MAP = new Map();
@@ -346,7 +115,6 @@ export const ATLAS_TIER_GROUPS = Object.freeze([
   { id: 'cinema3d', label: 'Cinema 3D Flagships', badge: '3D HDR', accent: '#ff6a2b', optIn: false },
   { id: 'webgl2', label: 'Precision 5K Shaders', badge: 'GLSL 5K', accent: '#38bdf8', optIn: false },
   { id: 'hardware', label: 'Reference Hardware Decks', badge: 'DECK', accent: '#dda050', optIn: false },
-  { id: 'archive', label: 'Classic 2D Archive', badge: 'CLASSIC 2D', accent: '#94a3b8', optIn: true },
 ]);
 
 export function matchesPresetCategory(preset, category, favorites = [], recents = []) {
@@ -396,7 +164,7 @@ export function filterAndSortPresets(allPresets, {
 } = {}) {
   const tokens = (search || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
   const is3D = (p) => p.engine === 'webgl' || p.engine === 'cinema3d';
-  const showArchive = includeArchive || tierFilter === 'archive';
+  const showArchive = false; void includeArchive;
 
   // Build superseded legacy set so upgraded presets cleanly deduplicate when archive is off
   const supersededIds = new Set();

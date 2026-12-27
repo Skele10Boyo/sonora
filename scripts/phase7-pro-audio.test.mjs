@@ -38,10 +38,6 @@ import {
 import { DELETED_PRESET_REDIRECTS } from '../app/renderer/catalog-tiers.js';
 import { CINEMA_SCENE_MODES } from '../app/renderer/cinema-scenes.js';
 import {
-  evaluateChladniMonolithNodeField,
-  buildChladniResonantMonolithScene,
-  evaluateAcousticLevitatorPotential,
-  buildKymaticsAcousticLevitatorScene,
   evaluateChromesthesiaCausticRibbon,
   buildChromesthesiaGlassHarpScene,
 } from '../app/renderer/cinema-scenes-soundart.js';
@@ -250,11 +246,20 @@ test('WAV IR loader parses 1ch/2ch/4ch True-Stereo, skips odd chunks, resamples,
 });
 
 test('AutoEQ parser supports Parametric (Q & BW Oct), GraphicEQ, RBJ cascade accuracy, MasteringDspKernel isolation, and bit-exact calBypass', () => {
-  assert.equal(BUILTIN_AUTOEQ_PROFILES.length, 4);
+  assert.equal(BUILTIN_AUTOEQ_PROFILES.length, 11);
+  const expectedIds = [
+    'harman-hd650', 'harman-dt1990', 'harman-lcdx', 'studio-flat-diffuse',
+    'harman-hd600', 'harman-hd800s', 'harman-meze-109-pro', 'harman-meze-empyrean',
+    'harman-sony-mdr-z1r', 'harman-sony-mdr-7506', 'harman-arya-stealth',
+  ];
+  for (const id of expectedIds) {
+    assert.ok(BUILTIN_AUTOEQ_PROFILES.some((bp) => bp.id === id), `Missing AutoEQ profile ${id}`);
+  }
   for (const bp of BUILTIN_AUTOEQ_PROFILES) {
     const parsed = parseAutoEqText(bp.text, { name: bp.name });
     assert.equal(parsed.ok, true, `Built-in AutoEQ profile ${bp.id} failed to parse`);
-    assert.ok(parsed.filters.length > 0);
+    assert.ok(parsed.filters.length > 0 && parsed.filters.length <= 10, `${bp.id} band count must be 1..10`);
+    assert.ok(parsed.preampDb <= 0, `${bp.id} preampDb must be <= 0`);
   }
 
   // Parametric with Q, BW Oct, and OFF filter
@@ -537,43 +542,39 @@ test('smtc-bridge.cjs parses JSON & extracts dominant RGBA tint, and SonoraMidiC
 });
 
 test('All 7 new Phase 7 presets satisfy catalog, 300-frame stationary camera lock, draw caps, GLSL3 safety, hit regions, and purge invariants', () => {
-  assert.equal(ALL_PRESETS.length, 533);
-  assert.equal(ALL_PRESETS.filter((p) => p.tier !== 'archive').length, 41);
-  assert.equal(ALL_PRESETS.filter((p) => p.tier === 'cinema3d').length, 14);
+  assert.equal(ALL_PRESETS.length, 43);
+  assert.equal(ALL_PRESETS.filter((p) => p.tier !== 'archive').length, 43);
+  assert.equal(ALL_PRESETS.filter((p) => p.tier === 'cinema3d').length, 16);
   assert.equal(ALL_PRESETS.filter((p) => p.tier === 'webgl2').length, 9);
   assert.equal(ALL_PRESETS.filter((p) => p.tier === 'hardware').length, 18);
-  assert.equal(ALL_PRESETS.filter((p) => p.tier === 'archive').length, 492);
-  assert.equal(CINEMA_SCENE_MODES.length, 14);
+  assert.equal(ALL_PRESETS.filter((p) => p.tier === 'archive').length, 0);
+  assert.equal(CINEMA_SCENE_MODES.length, 16);
 
-  const required7 = [
-    'cin3d-chladni-resonant-monolith',
-    'cin3d-kymatics-acoustic-levitator',
+  const required5 = [
     'cin3d-chromesthesia-glass-harp',
     'hw-sony-sdp-ep9es',
     'hw-sony-cdp-r10',
     'lab-transfer-coherence',
     'lab-r128-radar',
   ];
-  for (const id of required7) {
+  for (const id of required5) {
     assert.ok(ALL_PRESETS.some((p) => p.id === id && p.tier !== 'archive'), `Missing active Phase 7 preset: ${id}`);
   }
+  assert.equal(ALL_PRESETS.some((p) => p.id === 'cin3d-chladni-resonant-monolith'), false);
+  assert.equal(ALL_PRESETS.some((p) => p.id === 'cin3d-kymatics-acoustic-levitator'), false);
 
-  // Analytical JS evaluators never return NaN/Inf
-  assert.ok(Number.isFinite(evaluateChladniMonolithNodeField({ x: 0.2, z: -0.3, plateIdx: 4, nMode: 3, mMode: 5, transient: 0.7, downbeat: 0.5 }).psi));
-  assert.ok(Number.isFinite(evaluateAcousticLevitatorPotential({ r: 0.5, y: 0.2, waveK: 3.1, pressureAmp: 1.0, transient: 0.6 }).potential));
+  // Analytical JS evaluator never returns NaN/Inf
   const harpEval = evaluateChromesthesiaCausticRibbon({ bladeIdx: 3, u: 0.4, v: 0.6, chromaVal: 0.8, transient: 0.5, keyIndex: 9 });
   assert.ok(Number.isFinite(harpEval.intensityR) && Number.isFinite(harpEval.intensityG) && Number.isFinite(harpEval.intensityB));
 
-  // GLSL3 safety check on cinema-scenes-soundart-v2.js (strip JS comments first)
-  const v2Raw = fs.readFileSync(path.join(RENDERER_DIR, 'cinema-scenes-soundart-v2.js'), 'utf8');
-  const v2Src = v2Raw.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
-  assert.match(v2Src, /float\s+sqr\s*\(\s*float\s+x\s*\)/, 'GLSL3 must define sqr(x)');
-  assert.doesNotMatch(v2Src, /safePow\s*\([^)]*,\s*2(?:\.0+)?\s*\)/, 'Zero safePow(..., 2.0) allowed in cinema-scenes-soundart-v2.js');
+  // GLSL3 safety check on cinema-scenes-soundart.js (strip JS comments first)
+  const saRaw = fs.readFileSync(path.join(RENDERER_DIR, 'cinema-scenes-soundart.js'), 'utf8');
+  const saSrc = saRaw.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+  assert.match(saSrc, /float\s+sqr\s*\(\s*float\s+x\s*\)/, 'GLSL3 must define sqr(x)');
+  assert.doesNotMatch(saSrc, /safePow\s*\([^)]*,\s*2(?:\.0+)?\s*\)/, 'Zero safePow(..., 2.0) allowed in cinema-scenes-soundart.js');
 
   // 300-frame Stationary Studio Camera Lock, <= 6 draws, beat/key reactivity, clean .dispose()
   const cinemaBuilders = [
-    ['chladni-resonant-monolith', buildChladniResonantMonolithScene, 4],
-    ['kymatics-acoustic-levitator', buildKymaticsAcousticLevitatorScene, 5],
     ['chromesthesia-glass-harp', buildChromesthesiaGlassHarpScene, 5],
   ];
   for (const [mode, builder, expectedDraws] of cinemaBuilders) {
@@ -716,7 +717,7 @@ test('All 7 new Phase 7 presets satisfy catalog, 300-frame stationary camera loc
   assert.ok(ALL_PRESETS.some((p) => p.id === 'spec-rtsa-dpx' && p.tier === 'hardware'));
   assert.equal(DELETED_PRESET_REDIRECTS['hw-nixie-in13'], 'hw-ta-e2000');
   const bannedRe = /nixie|\bin-13\b|\bin-14\b|\bin-18\b|mcintosh|accuphase|nagra|technics|marantz|alpine|pultec|\bssl\b|\bneve\b|api 5500|manley/i;
-  for (const id of required7) {
+  for (const id of required5) {
     const p = ALL_PRESETS.find((x) => x.id === id);
     const blob = `${p.id} ${p.name} ${p.tag}`;
     assert.equal(bannedRe.test(blob), false, `Banned brand or purged term found in Phase 7 preset ${id}`);

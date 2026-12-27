@@ -25,10 +25,6 @@ const MIME = {
 
 const ROOT_STANDALONE_FILES = new Set([
   '/sonora-standalone.html',
-  '/sonora-standalone-full.html',
-  '/sonora-archive-webgl.js',
-  '/sonora-archive-cinema.js',
-  '/sonora-archive-canvas.js',
 ]);
 
 function safeResolve(baseDir, relPath) {

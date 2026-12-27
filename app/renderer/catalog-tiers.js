@@ -30,51 +30,7 @@ export const TIER_SORT_RANK = Object.freeze({
 
 // Explicit upgrade replacement relationships (flagship preset ID -> superseded legacy preset ID).
 // Guaranteed acyclic and pointing strictly to valid legacy preset IDs.
-export const UPGRADE_REPLACES_MAP = Object.freeze({
-  'cin3d-caldera-infrasound': 'cine-caldera',
-  'cin3d-theia-impact': 'astro-magnetosphere',
-  'cin3d-supernova-pulsar': 'qcos-crab',
-  'cin3d-neon-rain': 'cine-bladerunner',
-  'cin3d-iceland-aurora': 'cine-aurora',
-  'cin3d-solar-eclipse': 'cine-eclipse',
-  'cin3d-dolomites-alpenglow': 'cine-dolomites',
-  'cin3d-sahara-dunes': 'cine-sahara',
-  'cin3d-abyssal-ink-gold': 'art-kintsugi',
-  'cin3d-pelagic-swell': 'viz-ocean-mist',
-  'cin3d-supercell-mesocyclone': 'geo-lightning-strike',
-  'cin3d-sony-turntable': 'bench-vinyl-platter',
-  'cin3d-metro-monorail': '3d-cyberpunk-monorail',
-  'cin3d-orbital-observatory': '3d-spacestation',
-  'cin3d-subglacial-cavern': '3d-crystal-cavern',
-  'cin3d-hydrothermal-vents': '3d-bioluminescent-abyss',
-  'cin3d-kyoto-bamboo-rain': 'cine-kyoto',
-  'cin3d-venice-canal': 'cine-venice',
-  'cin3d-cosmic-web': 'qcos-cosmicweb',
-  'cin3d-ligo-chirp': 'qcos-ligo',
-  'cin3d-gargantua-accretion': 'phen-blackhole-lensing',
-  'cin3d-ferrofluid-crown': 'phen-ferrofluid',
-  'cin3d-anamorphic-rig': 'lit8-anamorphic',
-  'cin3d-bose-einstein': 'qcos-bec',
-  'cin3d-cathedral-rose': 'lit8-rosewindow',
-  'cin3d-holographic-stage': 'lit8-holostage',
-  'cin3d-neon-gallery': 'lit8-neontubes',
-  'cin3d-fog-matrix': 'lit8-fogmatrix',
-  'cin3d-schlieren-mach': 'phen-schlieren-shock',
-  'cin3d-starling-murmuration': 'phen-murmuration',
-  'cin3d-brutalist-sanctuary': 'lit8-brutalist',
-  'cin3d-vector-highway': 'bench-neon-highway',
-  '3d-blackhole-gargantua': 'qcos-gargantua',
-  '3d-dyson-megastructure': 'qcos-dyson',
-  '3d-plasma-tokamak': 'qcos-tokamak',
-  '3d-pulsar-magnetosphere': 'qcos-pulsar',
-  '3d-hokusai-wave': 'ukiyo-great-wave',
-  '3d-wyland-reef': 'wyland-honu-reef',
-  '3d-skunkworks-mach': 'jet-sr71-mach3',
-  '3d-bioluminescent-trench': 'cine-abyss',
-  '3d-symphony-pipe-organ': 'lit8-organpipes',
-  '3d-mycelium': 'bio8-mycelium',
-  '3d-cyber-tokyo-rain': 'cine-shibuya',
-});
+export const UPGRADE_REPLACES_MAP = Object.freeze({});
 
 // Hard-purged preset redirects (all 49 deleted IDs + 3 canvasMode aliases -> surviving active presets).
 // Evaluated FIRST inside resolvePresetRedirect() BEFORE `allowArchived`.
@@ -131,16 +87,22 @@ export const DELETED_PRESET_REDIRECTS = Object.freeze({
   'topo-seismic-faultline': 'topo-wireframe-valley',
   'opt-emerald-honeycomb-caustic': 'opt-monos-violet-surge',
   'opt-polar-radial-matrix': 'opt-monos-violet-surge',
+  'cin3d-chladni-resonant-monolith': 'cin3d-chromesthesia-glass-harp',
+  'cin3d-kymatics-acoustic-levitator': 'cin3d-chromesthesia-glass-harp',
 });
 
 // Additional legacy alias redirects (superseded legacy ID -> upgraded flagship ID)
 // Built automatically from UPGRADE_REPLACES_MAP plus closely related legacy volcanic/supernova/aurora duplicates.
 const EXTRA_LEGACY_REDIRECTS = Object.freeze({
-  'geo-volcano-tremor': 'cin3d-caldera-infrasound',
-  '3d-volcanic-caldera': 'cin3d-caldera-infrasound',
+  'bench-neon-highway': 'cin3d-vector-highway',
+  'phen-ferrofluid': 'cin3d-ferrofluid-crown',
+  'bench-vinyl-platter': 'cin3d-sony-turntable',
+  'qcos-crab': 'cin3d-supernova-pulsar',
+  'geo-volcano-tremor': 'cin3d-kurokawa-unfold-nebula',
+  '3d-volcanic-caldera': 'cin3d-kurokawa-unfold-nebula',
   'astro-pulsar-timing': 'cin3d-supernova-pulsar',
-  '3d-fluid-aurora': 'cin3d-iceland-aurora',
-  '3d-solar-aurora-station': 'cin3d-orbital-observatory',
+  '3d-fluid-aurora': 'cin3d-wyland-abyssal-caustics',
+  '3d-solar-aurora-station': 'cin3d-supernova-pulsar',
 });
 
 export const LEGACY_TO_UPGRADE_MAP = Object.freeze((() => {
@@ -174,7 +136,7 @@ export const PRESET_SEARCH_ALIASES = Object.freeze({
   'cin3d-cosmic-web': 'dark matter cosmic web filaments supercluster galaxies laniakea cosmos universe void',
   'cin3d-ligo-chirp': 'ligo gravity chirp gravitational wave binary black hole inspiral spacetime relativity metric',
   'cin3d-gargantua-accretion': 'gargantua black hole accretion disk gravitational lensing einstein photon ring doppler kerr event horizon',
-  'cin3d-ferrofluid-crown': 'ferrofluid magnetic crown rosensweig spikes liquid chrome electromagnet helmholtz studio mercury',
+  'cin3d-ferrofluid-crown': 'ferrofluid magnetic crown rosensweig spikes liquid chrome obsidian gunmetal titanium helmholtz studio mercury',
   'cin3d-anamorphic-rig': 'anamorphic lens flare cinema optical stage gantry fresnel cobalt streak panavision dimmer',
   'cin3d-bose-einstein': 'bose einstein condensate bec optical lattice rubidium quantum laser cryogenic superfluid uhv chamber',
   'cin3d-cathedral-rose': 'cathedral rose window gothic stained glass chartres notre dame nave lancet tracery sunbeams architecture',
@@ -189,15 +151,17 @@ export const PRESET_SEARCH_ALIASES = Object.freeze({
   'cin3d-cymatic-ferrofluid-plate': 'ferrofluid chladni cymatic resonance plate standing wave liquid chrome nodal',
   'cin3d-deepweb-laser-matrix': 'deep web kinetic laser optical node matrix beams concert bauder strobe',
   'cin3d-ikeda-acoustic-pyro': 'ikeda high velocity acoustic spectrum pyro plasma matrix barcode jet',
-  'cin3d-vector-highway': 'vector horizon highway neon outrun synthwave canyon grid sunset wireframe',
+  'cin3d-vector-highway': 'horizon highway twilight asphalt dusk canyon mountain rayleigh mie road',
   // Phase 4 Wave 3 Sound-Art Kinetic Flagships
   'cin3d-wellenwanne-caustics': 'wellenwanne nicolai carsten wave basin caustics mercury transducer ripple lfo',
   'cin3d-xy-vector-oscilloscope': 'lissajous xy vector oscilloscope fenderson jerobeam phosphor crt beam phase dwell',
   'cin3d-synchromy-light-organ': 'synchromy mclaren norman optical soundtrack light organ barcode matrix 64-band',
-  // Phase 7 — Sound-Art v2 Flagships, Heritage Sony ES Decks & Lab Instruments
-  'cin3d-chladni-resonant-monolith': 'chladni monolith resonant glass monolith smoked glass eigenmode nodal photonic laser',
-  'cin3d-kymatics-acoustic-levitator': 'kymatics levitator ultrasonic acoustic levitator gorkov droplet transducer standing wave',
+  // Phase 7 & 8 — Sound-Art, Signature 5K Flagships, Heritage Sony ES Decks & Lab Instruments
   'cin3d-chromesthesia-glass-harp': 'chromesthesia harp optical glass harp prism blade caustic ribbon pitch class chroma dispersion',
+  'cin3d-hokusai-woodblock-crest': 'hokusai great wave kanagawa woodblock ukiyo-e prussian blue mokume washi fuji bokashi',
+  'cin3d-wyland-abyssal-caustics': 'wyland reef abyssal ocean caustics pelagic jellyfish medusa bioluminescent plankton',
+  'cin3d-kurokawa-unfold-nebula': 'kurokawa unfold molecular cloud nebula star formation accretion shockwave blackbody',
+  'cin3d-biophony-spectral-tapestry': 'biophony bernie krause spectral tapestry spectrogram ecology wet obsidian mirror',
   'hw-sony-sdp-ep9es': 'sdp-ep9es sony sdp ep9es surround processor digital cinema sound vectorscope rosewood es',
   'hw-sony-cdp-r10': 'cdp-r10 sony cdp r10 reference transport dac dual mono optical disc sapphire vfd',
   'lab-transfer-coherence': 'transfer coherence 1/12 oct apx magnitude phase group delay bode dual channel analyzer',
@@ -206,319 +170,11 @@ export const PRESET_SEARCH_ALIASES = Object.freeze({
 
 // Phase 0 + Phase 2 ruthless cull: 28 static/landscape/heavy/fake-3D/weak Cinema 3D scenes demoted to archive
 // so only the 11 surviving kinetic/turntable flagships stay active.
-export const DEMOTED_CINEMA_IDS = new Set([
-  'cin3d-abyssal-ink-gold',
-  'cin3d-anamorphic-rig',
-  'cin3d-bose-einstein',
-  'cin3d-brutalist-sanctuary',
-  'cin3d-caldera-infrasound',
-  'cin3d-cathedral-rose',
-  'cin3d-cosmic-web',
-  'cin3d-dolomites-alpenglow',
-  'cin3d-fog-matrix',
-  'cin3d-gargantua-accretion',
-  'cin3d-holographic-stage',
-  'cin3d-hydrothermal-vents',
-  'cin3d-iceland-aurora',
-  'cin3d-kyoto-bamboo-rain',
-  'cin3d-ligo-chirp',
-  'cin3d-metro-monorail',
-  'cin3d-neon-gallery',
-  'cin3d-neon-rain',
-  'cin3d-orbital-observatory',
-  'cin3d-pelagic-swell',
-  'cin3d-sahara-dunes',
-  'cin3d-schlieren-mach',
-  'cin3d-solar-eclipse',
-  'cin3d-starling-murmuration',
-  'cin3d-subglacial-cavern',
-  'cin3d-supercell-mesocyclone',
-  'cin3d-theia-impact',
-  'cin3d-venice-canal',
-]);
+export const DEMOTED_CINEMA_IDS = new Set([]);
 
-// Audited bottom-tier / simplistic / superseded / Phase-0 + Phase-2-culled WebGL shaders cleanly
-// demoted to Classic Archive so only the 9 surviving high-velocity shaders stay in active webgl2.
-export const DEMOTED_WEBGL_IDS = new Set([
-  'bench-neon-highway',        // Phase 2 sunk-cost gate: 9.14ms est 3840x1440 (>9.0ms) & grazing wireframe stipple
-  // Existing 24 demoted legacy WebGL shaders
-  '3d-volcanic-caldera',       // Superseded by Cinema 3D cin3d-caldera-infrasound
-  '3d-fluid-aurora',           // Superseded by Cinema 3D cin3d-iceland-aurora
-  '3d-cyberpunk-monorail',     // Superseded by Cinema 3D cin3d-metro-monorail (Pass 2 rebuild)
-  '3d-spacestation',           // Superseded by Cinema 3D cin3d-orbital-observatory (Pass 2 rebuild)
-  '3d-solar-aurora-station',   // Superseded by Cinema 3D cin3d-orbital-observatory (Pass 2 rebuild)
-  '3d-crystal-cavern',         // Superseded by Cinema 3D cin3d-subglacial-cavern (Pass 2 rebuild)
-  '3d-bioluminescent-abyss',   // Superseded by Cinema 3D cin3d-hydrothermal-vents (Pass 2 rebuild)
-  '3d-cyber-hypercar',         // Dated low-detail WebGL1 cockpit frame (Studio sweep)
-  '3d-rainy-midnight-cockpit', // Dated low-detail WebGL1 cockpit frame (Studio sweep)
-  '3d-outrun-arcade-cockpit',  // Dated low-detail WebGL1 cockpit frame (Studio sweep)
-  '3d-synth-grid-canyon',      // Dated aliased grid canyon (Studio sweep)
-  '3d-kaleidoscope',           // Flat 2D polar mirror shader (sub-7.5)
-  '3d-wormhole-tunnel',        // Dated arcade tunnel ring shader (sub-7.5)
-  '3d-cyber-mainframe',        // Simplistic wireframe tunnel (sub-7.5)
-  '3d-win8-metro',             // Flat 2D metro tile gradient (sub-7.5)
-  '3d-vista-dreamscene',       // Simplistic 2D ribbon gradient (sub-7.5)
-  '3d-aero-frutiger',          // Flat glossy 2D wave vignette (sub-7.5)
-  '3d-aero-solarpunk',         // Simplistic 2D dome vignette (sub-7.5)
-  '3d-cymatics',               // Flat 2D nodal pattern (sub-7.5)
-  '3d-xmb-wave',               // Minimalist sine wave ribbon (sub-7.5)
-  '3d-kinetic-wave',           // Minimalist ribbon waves (sub-7.5)
-  '3d-car-cockpit',            // Dated low-detail cockpit frame (sub-7.5)
-  '3d-tokyo-drift-dash',       // Dated low-detail dashboard frame (sub-7.5)
-  '3d-synthwave-convertible',  // Dated low-detail outrun dashboard (sub-7.5)
-  // Phase 0 ruthless cull (120 additional WebGL shaders)
-  '3d-abyssal-sanctuary',
-  '3d-accretion-torus',
-  '3d-bioluminescent-forest',
-  '3d-bioluminescent-reef',
-  '3d-bioluminescent-trench',
-  '3d-blackhole-gargantua',
-  '3d-clockwork-cathedral',
-  '3d-crystalline-geode',
-  '3d-cyber-penthouse',
-  '3d-cyber-tokyo-rain',
-  '3d-dispersion-prism',
-  '3d-dyson-megastructure',
-  '3d-event-horizon',
-  '3d-hokusai-wave',
-  '3d-julia-fractal',
-  '3d-liquid-orb',
-  '3d-lodge',
-  '3d-mandelbulb-cathedral',
-  '3d-mansion',
-  '3d-monoliths',
-  '3d-mycelium',
-  '3d-neural-synapse',
-  '3d-orbital-earth',
-  '3d-orbital-ringworld',
-  '3d-orbital-satellite',
-  '3d-origami',
-  '3d-plasma-tokamak',
-  '3d-pulsar-magnetosphere',
-  '3d-quantum-lattice',
-  '3d-ryokan',
-  '3d-skunkworks-mach',
-  '3d-solar-sail-voyager',
-  '3d-stealth-hangar',
-  '3d-supercell-tornado',
-  '3d-symphony-pipe-organ',
-  '3d-treehouse',
-  '3d-vault-atrium',
-  '3d-wyland-reef',
-  'fluid4k-amber-solar',
-  'fluid4k-borealis-rift',
-  'fluid4k-kyoto-sakura',
-  'fluid4k-liquid-mercury',
-  'fluid4k-mirror-rift',
-  'fluid4k-obsidian-oled',
-  'fractal-apollonian',
-  'fractal-julia-electric',
-  'fractal-kali-nebula',
-  'fractal-mandelbrot-deep',
-  'fractal-mandelbulb',
-  'fractal-menger-cathedral',
-  'gt3rs-liquid-livery',
-  'holo-cymatic-faraday',
-  'holo-cymatic-macro',
-  'holo-glass-plates',
-  'holo-laser-matrix',
-  'holo-laser-pyramid',
-  'holo-laurids-gallery',
-  'holo-liquid-bloom',
-  'holo-liquid-laser-el',
-  'holo-liquid-tiles',
-  'holo-resin-vein',
-  'holo-voxel-aurora',
-  'holo-voxel-pulse',
-  'holo-voxel-tide',
-  'lumas-opart-sculpture',
-  'marine-specimen-trio',
-  'nasa-t38-freedom250',
-  'neon-string-polyhedron',
-  'opt-amber-honeycomb-hive',
-  'opt-biolum-jelly-ribs',
-  'opt-champagne-fluted-reed',
-  'opt-crimson-ember-diffuser',
-  'opt-emerald-lattice-pulse',
-  'opt-ice-fresnel-rings',
-  'opt-monos-dual-optics',
-  'opt-obsidian-prism-halo',
-  'opt-opalescent-gyroid-beads',
-  'opt-prism-refraction-curtain',
-  'opt-ultraviolet-lissajous-grid',
-  'ps1-soundscope',
-  'ps2-bios-clock',
-  'ps2-towers-orbs',
-  'ps3-canyon-waves',
-  'ps3-gaia-earth',
-  'ps3-horizon-amber',
-  'ps3-xmb-autumn',
-  'ps3-xmb-classic',
-  'ps3-xmb-obsidian',
-  'ps4-20th-anniversary',
-  'ps4-flow-curtain',
-  'ps5-30th-anniversary',
-  'ps5-30th-ps1',
-  'ps5-30th-ps2',
-  'ps5-30th-ps3',
-  'ps5-30th-ps4',
-  'ps5-cosmic-nebula',
-  'ps5-dualsense-symbols',
-  'ps5-golden-stardust',
-  'ps5-midnight-edge',
-  'psp-liquid-silk',
-  'psvita-aqua-wave',
-  'topo-blueprint-survey',
-  'topo-copper-engraving',
-  'topo-coral-atoll',
-  'topo-emerald-terraces',
-  'topo-glacier-icesheet',
-  'topo-gold-leaf-relief',
-  'topo-hologram-table',
-  'topo-japanese-sumi',
-  'topo-karst-canyon',
-  'topo-kinetic-sandtable',
-  'topo-lidar-pointcloud',
-  'topo-lunar-crater',
-  'topo-martian-canyon',
-  'topo-solar-photosphere',
-  'topo-stepped-wood-model',
-  'topo-swiss-alpine',
-  'topo-volcanic-caldera',
-]);
+export const DEMOTED_WEBGL_IDS = new Set([]);
 
-// Phase 0 ruthless cull: 133 sluggish/filler/redundant hardware, AudioMotion & chart presets
-// demoted to archive so only the 14 iconic reference decks remain in active hardware.
-export const DEMOTED_HARDWARE_IDS = new Set([
-  'bench-analog-warmth',
-  'bench-aura-eq',
-  'bench-core-comp',
-  'bench-dual-curve-eq',
-  'bench-equinox-phaser',
-  'bench-flux-widener',
-  'bench-harmonic-eq',
-  'bench-precision-comp',
-  'bench-reflect-reverb',
-  'bench-stereo-pro',
-  'bench-velvet-tube',
-  'bifrost',
-  'blueprint',
-  'car-alpine-3331',
-  'car-alpine-7909',
-  'car-alpine-cda9887',
-  'car-alpine-iva',
-  'car-audiocontrol-eqs',
-  'car-blaupunkt-bremen',
-  'car-clarion-drz9255',
-  'car-clarion-eqs',
-  'car-clarion-vrx',
-  'car-cyber-hud',
-  'car-cyber-kitt',
-  'car-denon-dct',
-  'car-eclipse-dsp',
-  'car-jdm-s2000-cluster',
-  'car-jdm-tower',
-  'car-jvc-kameleon',
-  'car-kenwood-kdc',
-  'car-kenwood-kvt819',
-  'car-panasonic-tube',
-  'car-pioneer-carrozzeria',
-  'car-pioneer-deh-p9400mp',
-  'car-pioneer-oel',
-  'car-sony-blackpanel',
-  'car-sony-cdx-m8800',
-  'car-sony-xe90mk2',
-  'car-sony-xplod-m630',
-  'car-sony-xr-c900',
-  'chladni-plate',
-  'chromatic-wheel',
-  'classic-hifi',
-  'deep-current',
-  'dieter',
-  'ember-glow',
-  'emerald-lab',
-  'glacier',
-  'harmonic-spiral',
-  'hifi8-beosound',
-  'hifi8-braun',
-  'hifi8-luxman',
-  'hifi8-revox',
-  'hifi8-studer',
-  'horizon-line',
-  'hw-dorrough-40a',
-  'hw-model-8200',
-  'hw-sdp-777',
-  'hw-seq-333',
-  'hw-seq-411',
-  'hw-seq-711',
-  'hw-str-d2020',
-  'hw-ta-e1000',
-  'liquid-silk',
-  'loudness-radar',
-  'melodic-bloom',
-  'meq-atmos',
-  'meq-baxandall',
-  'meq-klark31',
-  'meq-weiss',
-  'mod-buchla-200e',
-  'mod-eurorack-clouds',
-  'mod-fairlight-cmi',
-  'mod-moog-system55',
-  'mod-tb303-acid',
-  'multiband-correlometer',
-  'ndsp-cepstrum',
-  'ndsp-chordwheel',
-  'ndsp-dynhist',
-  'ndsp-iso226',
-  'ndsp-overtones',
-  'ndsp-polarfield',
-  'ndsp-stems',
-  'ndsp-transient',
-  'ndsp-waterfall',
-  'ndsp-wavelet',
-  'obsidian',
-  'orbital-halo',
-  'pcb-10band-lm3915',
-  'pcb-3band-analog',
-  'pcb-kicad-xray',
-  'pcb-msgeq7-smd',
-  'pcb-tube-opamp-hybrid',
-  'phosphor-scope',
-  'polar-stereo',
-  'prism-silk',
-  'ridge-horizon',
-  'solaris',
-  'spec-afm-topo',
-  'spec-bode-fra',
-  'spec-chromatograph-gc',
-  'spec-cryo-qubit',
-  'spec-echelle-astro',
-  'spec-emi-receiver',
-  'spec-fluorescence',
-  'spec-ftir',
-  'spec-gamma-mca',
-  'spec-icp-oes',
-  'spec-impedance-lcr',
-  'spec-interferometer',
-  'spec-lockin-amp',
-  'spec-logic-state',
-  'spec-mass-tof',
-  'spec-mso-mixed',
-  'spec-nmr',
-  'spec-phase-noise',
-  'spec-raman',
-  'spec-rf-constellation',
-  'spec-sem-microscope',
-  'spec-uvvis',
-  'spec-xrd',
-  'spectrogram',
-  'stereo-cascade',
-  'tonal-balance',
-  'tonnetz-harmony',
-  'tungsten',
-  'vectorscope',
-  'velvet-pulse',
-]);
+export const DEMOTED_HARDWARE_IDS = new Set([]);
 
 // First-class hardware, mastering deck, VFD, EQ, oscilloscope & lab instrumentation categories
 const HARDWARE_CATEGORIES = new Set([
@@ -581,35 +237,7 @@ const TIER2_CATEGORIES = new Set([
 ]);
 
 // High-impact visual concepts in the Classic 2D Archive ranked for future SonoraCinemaEngine 3D rebuilds
-const HIGH_PRIORITY_ARCHIVE_SCORES = Object.freeze({
-  'cine-bladerunner': { score: 9.8, rationale: 'Flagship rain-soaked cyberpunk megastructure; ideal for volumetric fog, wet PBR reflections & raymarched holographic signage in Cinema 3D.' },
-  'cine-aurora': { score: 9.7, rationale: 'Icelandic glacial fjord & magnetospheric aurora curtains; ideal for Three.js ice PBR refraction + volumetric curtain shaders.' },
-  'cine-eclipse': { score: 9.6, rationale: 'Total solar eclipse & magnetic corona streamers; natural Tier 1 cosmic HDR showcase with ACES selective bloom.' },
-  'cine-dolomites': { score: 9.5, rationale: 'Alpine alpenglow limestone spires & drifting valley cloud sea; strong terrain-displacement Cinema 3D candidate.' },
-  'cine-sahara': { score: 9.4, rationale: 'Sculpted erg sand dunes & golden-hour atmospheric scattering + GPU wind-blown sand particles.' },
-  'cine-kyoto': { score: 9.3, rationale: 'Moonlit Kyoto bamboo grove in rain with volumetric mist & wet stone lantern reflections.' },
-  'cine-venice': { score: 9.2, rationale: 'Venetian midnight canal with physically based water reflections & warm tungsten architectural lighting.' },
-  'qcos-cosmicweb': { score: 9.1, rationale: 'Large-scale dark matter filamentary cosmic web with 60k GPU galactic nodes and deep parallax.' },
-  'qcos-ligo': { score: 9.0, rationale: 'Binary black hole inspiral & spacetime metric ripple distortion mesh in HDR 3D.' },
-  'phen-blackhole-lensing': { score: 8.8, rationale: 'Gravitational lensing accretion disk with true Doppler beaming & HDR photon ring.' },
-  'phen-ferrofluid': { score: 8.7, rationale: 'High-resolution magnetic Rosensweig spikes with PMREM chrome reflections and acoustic field modulation.' },
-  'phen-schlieren-shock': { score: 8.5, rationale: 'Supersonic Mach diamond shockwave cones with optical density-gradient refraction.' },
-  'phen-murmuration': { score: 8.4, rationale: 'GPU boids murmuration of 20k twilight starlings silhouetted over dusk horizon.' },
-  'lit8-brutalist': { score: 8.3, rationale: 'Monumental brutalist concrete sanctuary with volumetric god-ray light shafts & dust motes.' },
-  'lit8-cathedral': { score: 8.2, rationale: 'Gothic stained-glass rose window casting colored volumetric caustic beams.' },
-  'lit8-arena': { score: 8.1, rationale: 'Concert arena volumetric laser truss rig with realistic haze scattering.' },
-  'bio8-combjelly': { score: 8.0, rationale: 'Translucent deep-sea ctenophore with iridescent comb-row bioluminescence & subsurface scattering.' },
-  'bio8-coral': { score: 7.9, rationale: 'Sunlit reef cathedral with animated underwater caustics & volumetric light shafts.' },
-  'kin8-orrery': { score: 7.8, rationale: 'Machined brass celestial orrery with PBR metallic bevels, gear trains & warm rim light.' },
-  'kin8-prism': { score: 7.7, rationale: 'Optical crown-glass dispersion prism splitting coherent beams into spectral caustics.' },
-  'wyland-humpbacks': { score: 7.6, rationale: 'Deep Pacific humpback sanctuary with volumetric sunbeams & fluid marine particulates.' },
-  'ukiyo-red-fuji': { score: 7.5, rationale: 'Sculpted volcanic Mt. Fuji massif in stylized dawn atmospheric lighting.' },
-  'auto8-valkyrie': { score: 7.4, rationale: 'Carbon-monocoque hypercar cockpit HUD with real-time 3D telemetry reflection.' },
-  'horo-tourbillon': { score: 7.3, rationale: 'Macro Swiss flying tourbillon escapement with brushed steel, ruby jewels & optical depth of field.' },
-  'art-cathedral': { score: 7.2, rationale: 'Architectural stained glass rose dome with backlit HDR radiance.' },
-  'geo-lightning-strike': { score: 7.1, rationale: 'Orbital supercell thunderhead anvil with internal volumetric sheet lightning.' },
-  'cine-caldera': { score: 7.0, rationale: 'Superseded by cin3d-caldera-infrasound (completed Cinema 3D flagship).' },
-});
+const HIGH_PRIORITY_ARCHIVE_SCORES = Object.freeze({});
 
 const HIGH_PRIORITY_CATEGORIES = new Set([
   'Cinematic Realms',
@@ -646,8 +274,6 @@ export function classifyPhysicalScaleTier(preset) {
     || preset.id === 'cin3d-wellenwanne-caustics'
     || preset.id === 'cin3d-xy-vector-oscilloscope'
     || preset.id === 'cin3d-synchromy-light-organ'
-    || preset.id === 'cin3d-chladni-resonant-monolith'
-    || preset.id === 'cin3d-kymatics-acoustic-levitator'
     || preset.id === 'cin3d-chromesthesia-glass-harp'
   ) {
     return 3;
@@ -662,6 +288,8 @@ export function classifyPhysicalScaleTier(preset) {
     || preset.id === 'cin3d-neon-gallery'
     || preset.id === 'cin3d-schlieren-mach'
     || preset.id === 'cin3d-starling-murmuration'
+    || preset.id === 'cin3d-wyland-abyssal-caustics'
+    || preset.id === 'cin3d-biophony-spectral-tapestry'
   ) {
     return 2;
   }
@@ -721,8 +349,10 @@ export function computePresetQualityScore(preset, tier) {
     if (preset.id === 'cin3d-wellenwanne-caustics') return 9.9;
     if (preset.id === 'cin3d-xy-vector-oscilloscope') return 9.9;
     if (preset.id === 'cin3d-synchromy-light-organ') return 9.9;
-    if (preset.id === 'cin3d-chladni-resonant-monolith') return 9.9;
-    if (preset.id === 'cin3d-kymatics-acoustic-levitator') return 9.9;
+    if (preset.id === 'cin3d-hokusai-woodblock-crest') return 9.95;
+    if (preset.id === 'cin3d-wyland-abyssal-caustics') return 9.95;
+    if (preset.id === 'cin3d-kurokawa-unfold-nebula') return 9.95;
+    if (preset.id === 'cin3d-biophony-spectral-tapestry') return 9.95;
     if (preset.id === 'cin3d-chromesthesia-glass-harp') return 9.9;
     if (preset.id === 'cin3d-caldera-infrasound') return 9.8;
     if (preset.id === 'cin3d-neon-rain') return 9.8;
@@ -994,51 +624,25 @@ export function buildTierAuditReport(allPresets = []) {
     'cin3d-cymatic-ferrofluid-plate': { name: 'Ferrofluid & Chladni Cymatic Resonance Plate', qualityScore: 9.9 },
     'cin3d-deepweb-laser-matrix': { name: 'Deep Web Kinetic Laser & Optical Node Matrix', qualityScore: 9.9 },
     'cin3d-ikeda-acoustic-pyro': { name: 'High-Velocity Acoustic Spectrum & Pyro/Plasma Matrix', qualityScore: 9.9 },
-    'cin3d-vector-highway': { name: 'Vector Horizon Highway', qualityScore: 9.9 },
+    'cin3d-vector-highway': { name: 'Horizon Highway', qualityScore: 9.9 },
   };
   const completedUpgrades = [
-    { batch: 'Kinetic Transformation (Phase 2)', queueSlot: 1, legacyId: 'bench-neon-highway', cinema3dId: 'cin3d-vector-highway', status: 'completed' },
+    { batch: 'Phase 8 (Signature 5K Environments)', queueSlot: 1, legacyId: null, cinema3dId: 'cin3d-hokusai-woodblock-crest', status: 'completed' },
+    { batch: 'Phase 8 (Signature 5K Environments)', queueSlot: 2, legacyId: null, cinema3dId: 'cin3d-wyland-abyssal-caustics', status: 'completed' },
+    { batch: 'Phase 8 (Signature 5K Environments)', queueSlot: 3, legacyId: null, cinema3dId: 'cin3d-kurokawa-unfold-nebula', status: 'completed' },
+    { batch: 'Phase 8 (Signature 5K Environments)', queueSlot: 4, legacyId: null, cinema3dId: 'cin3d-biophony-spectral-tapestry', status: 'completed' },
+    { batch: 'Phase 7 (Sound-Art Flagships)', queueSlot: 1, legacyId: null, cinema3dId: 'cin3d-chromesthesia-glass-harp', status: 'completed' },
+    { batch: 'Phase 4 Wave 3 (Sound-Art Kinetic Flagships)', queueSlot: 1, legacyId: null, cinema3dId: 'cin3d-wellenwanne-caustics', status: 'completed' },
+    { batch: 'Phase 4 Wave 3 (Sound-Art Kinetic Flagships)', queueSlot: 2, legacyId: null, cinema3dId: 'cin3d-xy-vector-oscilloscope', status: 'completed' },
+    { batch: 'Phase 4 Wave 3 (Sound-Art Kinetic Flagships)', queueSlot: 4, legacyId: null, cinema3dId: 'cin3d-synchromy-light-organ', status: 'completed' },
+    { batch: 'Kinetic Transformation (Phase 2 & 8)', queueSlot: 1, legacyId: 'bench-neon-highway', cinema3dId: 'cin3d-vector-highway', status: 'completed' },
     { batch: 'Kinetic Transformation (Track D)', queueSlot: 1, legacyId: null, cinema3dId: 'cin3d-kinetic-curl-accelerator', status: 'completed' },
     { batch: 'Kinetic Transformation (Track D)', queueSlot: 2, legacyId: null, cinema3dId: 'cin3d-cymatic-ferrofluid-plate', status: 'completed' },
     { batch: 'Kinetic Transformation (Track D)', queueSlot: 3, legacyId: null, cinema3dId: 'cin3d-deepweb-laser-matrix', status: 'completed' },
     { batch: 'Kinetic Transformation (Track D)', queueSlot: 4, legacyId: null, cinema3dId: 'cin3d-ikeda-acoustic-pyro', status: 'completed' },
-    { batch: 'Batch 6 (Upgrade Queue #1–#5)', queueSlot: 2, legacyId: 'lit8-fogmatrix', cinema3dId: 'cin3d-fog-matrix', status: 'completed' },
-    { batch: 'Batch 6 (Upgrade Queue #1–#5)', queueSlot: 3, legacyId: 'phen-schlieren-shock', cinema3dId: 'cin3d-schlieren-mach', status: 'completed' },
-    { batch: 'Batch 6 (Upgrade Queue #1–#5)', queueSlot: 4, legacyId: 'phen-murmuration', cinema3dId: 'cin3d-starling-murmuration', status: 'completed' },
-    { batch: 'Batch 6 (Upgrade Queue #1–#5)', queueSlot: 5, legacyId: 'lit8-brutalist', cinema3dId: 'cin3d-brutalist-sanctuary', status: 'completed' },
-    { batch: 'Batch 5 (Upgrade Queue #1–#5)', queueSlot: 1, legacyId: 'lit8-rosewindow', cinema3dId: 'cin3d-cathedral-rose', status: 'completed' },
-    { batch: 'Batch 5 (Upgrade Queue #1–#5)', queueSlot: 2, legacyId: 'lit8-holostage', cinema3dId: 'cin3d-holographic-stage', status: 'completed' },
-    { batch: 'Batch 5 (Upgrade Queue #1–#5)', queueSlot: 5, legacyId: 'lit8-neontubes', cinema3dId: 'cin3d-neon-gallery', status: 'completed' },
-    { batch: 'Batch 4 (Upgrade Queue #1–#5)', queueSlot: 1, legacyId: 'phen-blackhole-lensing', cinema3dId: 'cin3d-gargantua-accretion', status: 'completed' },
-    { batch: 'Batch 4 (Upgrade Queue #1–#5)', queueSlot: 2, legacyId: 'phen-ferrofluid', cinema3dId: 'cin3d-ferrofluid-crown', status: 'completed' },
-    { batch: 'Batch 4 (Upgrade Queue #1–#5)', queueSlot: 4, legacyId: 'lit8-anamorphic', cinema3dId: 'cin3d-anamorphic-rig', status: 'completed' },
-    { batch: 'Batch 4 (Upgrade Queue #1–#5)', queueSlot: 5, legacyId: 'qcos-bec', cinema3dId: 'cin3d-bose-einstein', status: 'completed' },
-    { batch: 'Batch 3 (Upgrade Queue #1–#5)', queueSlot: 1, legacyId: 'cine-kyoto', cinema3dId: 'cin3d-kyoto-bamboo-rain', status: 'completed' },
-    { batch: 'Batch 3 (Upgrade Queue #1–#5)', queueSlot: 2, legacyId: 'cine-venice', cinema3dId: 'cin3d-venice-canal', status: 'completed' },
-    { batch: 'Batch 3 (Upgrade Queue #1–#5)', queueSlot: 3, legacyId: 'qcos-cosmicweb', cinema3dId: 'cin3d-cosmic-web', status: 'completed' },
-    { batch: 'Batch 3 (Upgrade Queue #1–#5)', queueSlot: 4, legacyId: 'qcos-ligo', cinema3dId: 'cin3d-ligo-chirp', status: 'completed' },
+    { batch: 'Batch 4 (Zero-Copper Phase 8 Rebuild)', queueSlot: 2, legacyId: 'phen-ferrofluid', cinema3dId: 'cin3d-ferrofluid-crown', status: 'completed' },
     { batch: 'Live Audit Pass 2', queueSlot: 1, legacyId: 'bench-vinyl-platter', cinema3dId: 'cin3d-sony-turntable', status: 'completed' },
-    { batch: 'Live Audit Pass 2', queueSlot: 2, legacyId: '3d-cyberpunk-monorail', cinema3dId: 'cin3d-metro-monorail', status: 'completed' },
-    { batch: 'Live Audit Pass 2', queueSlot: 3, legacyId: '3d-spacestation', cinema3dId: 'cin3d-orbital-observatory', status: 'completed' },
-    { batch: 'Live Audit Pass 2', queueSlot: 4, legacyId: '3d-crystal-cavern', cinema3dId: 'cin3d-subglacial-cavern', status: 'completed' },
-    { batch: 'Live Audit Pass 2', queueSlot: 5, legacyId: '3d-bioluminescent-abyss', cinema3dId: 'cin3d-hydrothermal-vents', status: 'completed' },
-    { batch: 'Batch 2 (Fluid CFD)', queueSlot: 1, legacyId: 'art-kintsugi', cinema3dId: 'cin3d-abyssal-ink-gold', status: 'completed' },
-    { batch: 'Batch 2 (Fluid CFD)', queueSlot: 2, legacyId: 'viz-ocean-mist', cinema3dId: 'cin3d-pelagic-swell', status: 'completed' },
-    { batch: 'Batch 2 (Fluid CFD)', queueSlot: 3, legacyId: 'geo-lightning-strike', cinema3dId: 'cin3d-supercell-mesocyclone', status: 'completed' },
-    { batch: 'Batch 1', queueSlot: 1, legacyId: 'cine-bladerunner', cinema3dId: 'cin3d-neon-rain', status: 'completed' },
-    { batch: 'Batch 1', queueSlot: 2, legacyId: 'cine-aurora', cinema3dId: 'cin3d-iceland-aurora', status: 'completed' },
-    { batch: 'Batch 1', queueSlot: 3, legacyId: 'cine-eclipse', cinema3dId: 'cin3d-solar-eclipse', status: 'completed' },
-    { batch: 'Batch 1', queueSlot: 4, legacyId: 'cine-dolomites', cinema3dId: 'cin3d-dolomites-alpenglow', status: 'completed' },
-    { batch: 'Batch 1', queueSlot: 5, legacyId: 'cine-sahara', cinema3dId: 'cin3d-sahara-dunes', status: 'completed' },
-    { batch: 'Wave 0', queueSlot: 0, legacyId: 'cine-caldera', cinema3dId: 'cin3d-caldera-infrasound', status: 'completed' },
-    { batch: 'Wave 0', queueSlot: 0, legacyId: 'astro-magnetosphere', cinema3dId: 'cin3d-theia-impact', status: 'completed' },
     { batch: 'Wave 0', queueSlot: 0, legacyId: 'qcos-crab', cinema3dId: 'cin3d-supernova-pulsar', status: 'completed' },
-    { batch: 'Phase 4 Wave 3 (Sound-Art Kinetic Flagships)', queueSlot: 1, legacyId: null, cinema3dId: 'cin3d-wellenwanne-caustics', status: 'completed' },
-    { batch: 'Phase 4 Wave 3 (Sound-Art Kinetic Flagships)', queueSlot: 2, legacyId: null, cinema3dId: 'cin3d-xy-vector-oscilloscope', status: 'completed' },
-    { batch: 'Phase 4 Wave 3 (Sound-Art Kinetic Flagships)', queueSlot: 4, legacyId: null, cinema3dId: 'cin3d-synchromy-light-organ', status: 'completed' },
-    { batch: 'Phase 7 (Sound-Art v2 Flagships)', queueSlot: 1, legacyId: null, cinema3dId: 'cin3d-chladni-resonant-monolith', status: 'completed' },
-    { batch: 'Phase 7 (Sound-Art v2 Flagships)', queueSlot: 2, legacyId: null, cinema3dId: 'cin3d-kymatics-acoustic-levitator', status: 'completed' },
-    { batch: 'Phase 7 (Sound-Art v2 Flagships)', queueSlot: 3, legacyId: null, cinema3dId: 'cin3d-chromesthesia-glass-harp', status: 'completed' },
   ].map((entry) => ({
     ...entry,
     name: byId.get(entry.cinema3dId)?.name || trackDFallbackMeta[entry.cinema3dId]?.name || entry.cinema3dId,

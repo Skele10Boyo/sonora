@@ -20,7 +20,6 @@ function escHtml(v) {
 
 export function initSovereignUX(applyPresetById, getCurrentPresetId, opts = {}) {
   const ALL_PRESETS = [...WORLD_3D_PRESETS, ...PRESETS];
-  const getShowArchive = typeof opts.getShowArchive === 'function' ? opts.getShowArchive : () => false;
 
   // 1. Inject Spotlight Command Palette into DOM
   const paletteEl = document.createElement('div');
@@ -55,7 +54,7 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId, opts = {}) 
   const featuredCats = [
     'All', 'Cinema 3D Showcase', '3D Worlds', 'Hardware Decks',
     'Optical Matrix & Diffuser Light', 'Spectrometers & Lab Instruments',
-    'Mastering Equalizers', 'Car Audio & EQs', 'Quantum & Cosmos',
+    'Mastering Equalizers', 'Car Audio & EQs', 'Mastering',
   ];
 
   let activeCat = 'All';
@@ -70,8 +69,7 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId, opts = {}) 
   }
 
   function renderResults() {
-    const showArchive = Boolean(getShowArchive());
-    const pool = showArchive ? ALL_PRESETS : ALL_PRESETS.filter((p) => p.tier !== 'archive');
+    const pool = ALL_PRESETS;
     const rawQuery = (input.value || '').trim();
     const tokens = rawQuery.toLowerCase().split(/\s+/).filter(Boolean);
     const matched = pool.filter((p) => {
@@ -81,9 +79,9 @@ export function initSovereignUX(applyPresetById, getCurrentPresetId, opts = {}) 
       const hay = `${p.name} ${p.category} ${p.tag || ''} ${p.id} ${p.engineBadge || ''} ${alias}`.toLowerCase();
       return tokens.every((tk) => hay.includes(tk));
     });
-    filtered = dedupeAndRankUpgrades(matched, { includeArchive: showArchive, query: rawQuery });
+    filtered = dedupeAndRankUpgrades(matched, { includeArchive: false, query: rawQuery });
     if (selIdx >= filtered.length) selIdx = Math.max(0, filtered.length - 1);
-    countEl.textContent = `${filtered.length} / ${pool.length} ${showArchive ? 'Visuals' : 'Studio Visuals'}`;
+    countEl.textContent = `${filtered.length} / ${pool.length} Studio Visuals`;
 
     const slice = filtered.slice(0, 80);
     resultsEl.innerHTML = slice.map((p, i) => `

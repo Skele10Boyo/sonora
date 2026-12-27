@@ -1,6 +1,7 @@
-// Sonora Cinema 3D — Active Showcase Scene Registry (14 Active + Lazy Archive Hook)
+// Sonora Cinema 3D — Active Showcase Scene Registry (16 Active Flagships, 0 Archive)
 // All purged builders (5 scopes + CERN LHC + Tesla Plasma + Infinity Mirror +
-// Kinetic Chandelier + Quantum Bloch + Protrude Flow Ferro) have been permanently deleted.
+// Kinetic Chandelier + Quantum Bloch + Protrude Flow Ferro + Chladni Monolith +
+// Kymatics Acoustic Levitator) have been permanently deleted.
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -19,9 +20,11 @@ import {
   buildWellenwanneCausticsScene,
   buildXyVectorOscilloscopeScene,
   buildSynchromyLightOrganScene,
-  buildChladniResonantMonolithScene,
-  buildKymaticsAcousticLevitatorScene,
   buildChromesthesiaGlassHarpScene,
+  buildHokusaiWoodblockCrestScene,
+  buildWylandAbyssalCausticsScene,
+  buildKurokawaUnfoldNebulaScene,
+  buildBiophonySpectralTapestryScene,
 } from './cinema-scenes-soundart.js';
 
 function mulberry32(seed) {
@@ -725,9 +728,11 @@ export const CINEMA_SCENE_MODES = Object.freeze([
   'wellenwanne-caustics',
   'xy-vector-oscilloscope',
   'synchromy-light-organ',
-  'chladni-resonant-monolith',
-  'kymatics-acoustic-levitator',
   'chromesthesia-glass-harp',
+  'hokusai-woodblock-crest',
+  'wyland-abyssal-caustics',
+  'kurokawa-unfold-nebula',
+  'biophony-spectral-tapestry',
 ]);
 
 const ACTIVE_CINEMA_BUILDERS = {
@@ -742,29 +747,15 @@ const ACTIVE_CINEMA_BUILDERS = {
   'wellenwanne-caustics': buildWellenwanneCausticsScene,
   'xy-vector-oscilloscope': buildXyVectorOscilloscopeScene,
   'synchromy-light-organ': buildSynchromyLightOrganScene,
-  'chladni-resonant-monolith': buildChladniResonantMonolithScene,
-  'kymatics-acoustic-levitator': buildKymaticsAcousticLevitatorScene,
   'chromesthesia-glass-harp': buildChromesthesiaGlassHarpScene,
+  'hokusai-woodblock-crest': buildHokusaiWoodblockCrestScene,
+  'wyland-abyssal-caustics': buildWylandAbyssalCausticsScene,
+  'kurokawa-unfold-nebula': buildKurokawaUnfoldNebulaScene,
+  'biophony-spectral-tapestry': buildBiophonySpectralTapestryScene,
 };
-
-const _archivedCinemaBuilders = Object.create(null);
-
-export function registerArchivedCinemaBuilders(builderMap) {
-  if (!builderMap || typeof builderMap !== 'object') return 0;
-  let added = 0;
-  for (const [mode, fn] of Object.entries(builderMap)) {
-    if (typeof fn === 'function') {
-      _archivedCinemaBuilders[mode] = fn;
-      added++;
-    }
-  }
-  return added;
-}
 
 export function buildCinemaScene(mode, scene, library, options = {}) {
   const activeBuilder = ACTIVE_CINEMA_BUILDERS[mode];
   if (activeBuilder) return activeBuilder(scene, library, options);
-  const archivedBuilder = _archivedCinemaBuilders[mode];
-  if (archivedBuilder) return archivedBuilder(scene, library, options);
   return buildKineticCurlAcceleratorScene(scene, library, options);
 }

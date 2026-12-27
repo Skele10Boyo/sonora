@@ -56,28 +56,31 @@ for (const [newId, oldId] of Object.entries(UPGRADE_REPLACES_MAP)) {
 
 // 3. Zero Archive Leakage & Search Ranking
 const defaultPlayback = getPlaybackPool(ALL_PRESETS, { includeArchive: false });
-check(defaultPlayback.length > 0 && defaultPlayback.every((p) => p.tier !== 'archive'), 'Default playback pool leaked archive presets');
+check(defaultPlayback.length === 43 && defaultPlayback.every((p) => p.tier !== 'archive'), `Expected 43 active presets in playback pool, got ${defaultPlayback.length}`);
 
 const defaultGallery = filterAndSortPresets(ALL_PRESETS, { category: 'All', includeArchive: false });
-check(defaultGallery.every((p) => p.tier !== 'archive'), 'Default gallery leaked archive presets');
+check(defaultGallery.length === 43 && defaultGallery.every((p) => p.tier !== 'archive'), `Expected 43 active presets in gallery, got ${defaultGallery.length}`);
 
-const volcanoHidden = filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Volcano', includeArchive: false });
-check(volcanoHidden.length === 0, 'Culled Volcano preset leaked into active Atlas search');
-const volcanoArchive = filterAndSortPresets(ALL_PRESETS, { category: 'All', search: 'Volcano', includeArchive: true });
-check(volcanoArchive[0]?.id === 'cin3d-caldera-infrasound', `Archive Atlas search "Volcano" ranked ${volcanoArchive[0]?.id} instead of cin3d-caldera-infrasound`);
+const zeroArchive = ALL_PRESETS.filter((p) => p.tier === 'archive');
+check(zeroArchive.length === 0, `Expected 0 archive presets, found ${zeroArchive.length}`);
 
 for (const [query, expectedId] of [
   ['Supernova', 'cin3d-supernova-pulsar'],
   ['turntable', 'cin3d-sony-turntable'],
-  ['Ferrofluid', 'cin3d-cymatic-ferrofluid-plate'],
+  ['Ferrofluid Crown', 'cin3d-ferrofluid-crown'],
   ['Curl Accelerator', 'cin3d-kinetic-curl-accelerator'],
   ['Cymatic Plate', 'cin3d-cymatic-ferrofluid-plate'],
   ['Deep Web Laser', 'cin3d-deepweb-laser-matrix'],
   ['Ikeda Pyro', 'cin3d-ikeda-acoustic-pyro'],
-  ['Vector Horizon Highway', 'cin3d-vector-highway'],
+  ['Horizon Highway', 'cin3d-vector-highway'],
   ['Wellenwanne', 'cin3d-wellenwanne-caustics'],
   ['XY Vector Lissajous', 'cin3d-xy-vector-oscilloscope'],
   ['Synchromy', 'cin3d-synchromy-light-organ'],
+  ['Chromesthesia Harp', 'cin3d-chromesthesia-glass-harp'],
+  ['Hokusai', 'cin3d-hokusai-woodblock-crest'],
+  ['Wyland', 'cin3d-wyland-abyssal-caustics'],
+  ['Kurokawa', 'cin3d-kurokawa-unfold-nebula'],
+  ['Biophony', 'cin3d-biophony-spectral-tapestry'],
   ['RSA5126B', 'spec-rtsa-dpx'],
 ]) {
   const hits = filterAndSortPresets(ALL_PRESETS, { category: 'All', search: query, includeArchive: false });
@@ -94,16 +97,13 @@ check(fs.existsSync(queuePath), 'Missing docs/UPGRADE_QUEUE.json');
 let queueDoc = null;
 if (fs.existsSync(queuePath)) {
   queueDoc = JSON.parse(fs.readFileSync(queuePath, 'utf8'));
-  check(Array.isArray(queueDoc.top25UpgradeQueue) && queueDoc.top25UpgradeQueue.length === 25,
-    'docs/UPGRADE_QUEUE.json must contain exactly 25 ranked archive entries');
-  check(Array.isArray(queueDoc.completedUpgrades) && queueDoc.completedUpgrades.filter((u) => u.batch === 'Batch 1').length === 5,
-    'docs/UPGRADE_QUEUE.json must record all 5 Batch 1 upgrades as completed');
-  check(queueDoc.completedUpgrades.filter((u) => u.batch === 'Kinetic Transformation (Track D)').length >= 4,
-    'docs/UPGRADE_QUEUE.json must record Track D kinetic flagships as completed');
-  for (const entry of queueDoc.top25UpgradeQueue || []) {
-    const p = ALL_PRESETS.find((x) => x.id === entry.id);
-    check(Boolean(p && p.tier === 'archive'), `Upgrade queue entry ${entry.id} is not a valid archive preset`);
-  }
+  check(queueDoc.totalPresets === 43, `docs/UPGRADE_QUEUE.json totalPresets must be 43, got ${queueDoc.totalPresets}`);
+  check(queueDoc.activeNonArchiveCount === 43, `docs/UPGRADE_QUEUE.json activeNonArchiveCount must be 43, got ${queueDoc.activeNonArchiveCount}`);
+  check(queueDoc.tiers?.archive?.count === 0, `docs/UPGRADE_QUEUE.json archive count must be 0, got ${queueDoc.tiers?.archive?.count}`);
+  check(Array.isArray(queueDoc.top25UpgradeQueue) && queueDoc.top25UpgradeQueue.length === 0,
+    'docs/UPGRADE_QUEUE.json top25UpgradeQueue must be empty [] in 0-archive catalog');
+  check(Array.isArray(queueDoc.completedUpgrades) && queueDoc.completedUpgrades.filter((u) => u.batch === 'Phase 8 (Signature 5K Environments)').length === 4,
+    'docs/UPGRADE_QUEUE.json must record all 4 Phase 8 signature environments');
 }
 
 // 5. Dual-Build Artifact Parity (server.mjs + clean uncompressed native sonora-standalone.html)
@@ -130,6 +130,11 @@ if (fs.existsSync(bundlePath)) {
     'cin3d-wellenwanne-caustics',
     'cin3d-xy-vector-oscilloscope',
     'cin3d-synchromy-light-organ',
+    'cin3d-chromesthesia-glass-harp',
+    'cin3d-hokusai-woodblock-crest',
+    'cin3d-wyland-abyssal-caustics',
+    'cin3d-kurokawa-unfold-nebula',
+    'cin3d-biophony-spectral-tapestry',
     'spec-rtsa-dpx',
   ]) {
     check(html.includes(flagId), `sonora-standalone.html missing active flagship preset ${flagId}`);
@@ -143,15 +148,7 @@ if (fs.existsSync(bundlePath)) {
     'sonora-archive-canvas.js',
   ]) {
     const chunkPath = path.join(rootDir, chunkName);
-    check(fs.existsSync(chunkPath), `Missing ${chunkName} alongside sonora-standalone.html`);
-    if (fs.existsSync(chunkPath)) {
-      const chunkSrc = fs.readFileSync(chunkPath, 'utf8');
-      try {
-        new vm.Script(chunkSrc, { filename: chunkName });
-      } catch (err) {
-        check(false, `${chunkName} failed syntax validation: ${err.message}`);
-      }
-    }
+    check(!fs.existsSync(chunkPath), `Deleted archive chunk ${chunkName} must NOT exist`);
   }
 } else {
   console.warn('[verify-visuals] Note: sonora-standalone.html not built yet (run npm run build).');
@@ -167,12 +164,6 @@ for (const tier of VALID_TIERS) {
 console.log(`  - Curated Studio Default (cinema3d + webgl2): ${report.studioDefaultCount}`);
 console.log(`  - Active Non-Archive Pool:                    ${report.activeNonArchiveCount}`);
 console.log(`  - Physical Scale Tiers: T1=${report.physicalScaleTiers[1]}, T2=${report.physicalScaleTiers[2]}, T3=${report.physicalScaleTiers[3]}`);
-if (queueDoc?.top25UpgradeQueue) {
-  console.log('\nTop 5 Archive-to-Cinema3D Upgrade Queue:');
-  for (const item of queueDoc.top25UpgradeQueue.slice(0, 5)) {
-    console.log(`  ${item.rank}. ${item.id} (${item.name}) — score ${item.conceptImpactScore} [${item.category}]`);
-  }
-}
 
 if (failures.length) {
   console.error('\n[verify-visuals] FAILED checks:');
@@ -180,4 +171,4 @@ if (failures.length) {
   process.exit(1);
 }
 
-console.log('\n[verify-visuals] All catalog, tiering, redirect, queue, and dual-build checks PASSED.\n');
+console.log('\n[verify-visuals] All catalog, tiering, redirect, queue, and standalone build checks PASSED.\n');

@@ -374,6 +374,7 @@ test('electron-builder.yml, build/installer.nsh, .gitignore, and Windows CI work
   assert.ok(builderYml.includes('Sonora-Portable-${version}-x64.${ext}'));
   assert.match(builderYml, /\basarUnpack\b/);
   assert.ok(builderYml.includes('app/audio-router/**/*'));
+  assert.equal(/sonora-archive-/.test(builderYml), false, 'electron-builder.yml must not reference deleted sonora-archive-* chunks');
 
   assert.match(nsh, /!macro\s+customUnInstall\b/);
   assert.match(nsh, /--restore-audio/);

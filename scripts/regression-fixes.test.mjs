@@ -35,10 +35,6 @@ test('Global HDR NaN/Inf Sanitizer is inline inside UnrealBloomPass high-pass fi
 });
 
 test('Shared shaders harden pow() against WebGL2 Apple-Metal zero/negative NaNs', () => {
-  const crt = read('app/renderer/crt-beam-engine.js');
-  assert.match(crt, /pow\(max\(1e-5,\s*mag\)/, 'crt-beam-engine must clamp pow base for mag');
-  assert.match(crt, /pow\(max\(1e-5,\s*1\.0 - NdotV\)/, 'crt-beam-engine must clamp pow base for Fresnel');
-
   const particles = read('app/renderer/cinema-particles.js');
   assert.match(particles, /float safeLife = max\(1e-5,\s*life\)/, 'cinema-particles must clamp pow base for life');
 });

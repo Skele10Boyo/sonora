@@ -81,6 +81,10 @@
                 <input type="checkbox" id="chkMatchAlbumArtTint">
                 <span>Match Album Art Tint (SMTC)</span>
               </label>
+              <label class="ct-tint-match-row" for="chkKeyHarmonicAutoTint">
+                <input type="checkbox" id="chkKeyHarmonicAutoTint">
+                <span>Key-Harmonic Auto-Tint (Pitch/Mode)</span>
+              </label>
               <p class="ct-note hidden" id="colorTrayFinishNote">Fixed Hardware Finish — palette tint applies to recolorable displays and 3D scenes.</p>
             </div>
           </div>
@@ -276,6 +280,21 @@
             <input type="file" id="tcAutoEqFileInput" accept=".txt,text/plain" hidden>
             <button type="button" class="dsp-btn sm" id="btnCalBypass" aria-pressed="false" title="Bypass AutoEQ calibration bank (preserves user EQ)">Bypass Cal</button>
             <span class="tc-autoeq-badge mono" id="tcAutoEqBadge">No profile</span>
+          </div>
+
+          <div id="tcScenesBar" class="tc-scenes-bar" role="region" aria-label="Studio Showcase Scenes and Setlist Director">
+            <span class="tc-scenes-label">Scenes</span>
+            <div id="tcScenePads" class="tc-scenes-pads" role="group" aria-label="Showcase scene slots 1 to 8"></div>
+            <div class="tc-scenes-actions">
+              <button type="button" class="ghost-btn sm" id="btnSaveStudioScene" title="Save current preset, EQ, Soundfield, AutoEQ, rig &amp; tint to active scene slot">Save</button>
+              <button type="button" class="ghost-btn sm" id="btnResetStudioScenes" title="Reset all 8 scene slots to factory showcase defaults">Reset</button>
+              <select id="tcSetlistDirectorSelect" class="tc-select" aria-label="Bar-quantized Setlist Director interval" title="Auto-advance showcase scenes on bar boundaries">
+                <option value="off">Director: Off</option>
+                <option value="8">8 Bars</option>
+                <option value="16">16 Bars</option>
+                <option value="32">32 Bars</option>
+              </select>
+            </div>
           </div>
 
           <div class="tc-grid">
@@ -781,9 +800,9 @@
                 <div class="atlas-title-stack">
                   <div class="atlas-title-row">
                     <h2 id="atlasViewTitle">Suite Directory</h2>
-                    <span class="atlas-count-num mono" id="galleryCountBadge">41 visuals</span>
+                    <span class="atlas-count-num mono" id="galleryCountBadge">43 visuals</span>
                   </div>
-                  <p class="atlas-suite-desc" id="atlasViewDesc">Browse 14 Cinema 3D HDR flagships, 9 precision 5K shaders, and 18 reference hardware decks (533 total with archive).</p>
+                  <p class="atlas-suite-desc" id="atlasViewDesc">16 Cinema 3D HDR flagships, 9 precision 5K shaders, and 18 reference hardware decks.</p>
                 </div>
               </div>
               <div class="atlas-head-chrome">
@@ -800,13 +819,11 @@
               </div>
 
               <div class="pill-grid" id="engineFilterPills" title="Filter by catalog tier">
-                <button type="button" class="mini-pill active" data-tier="all" data-eng="all">All (41)</button>
-                <button type="button" class="mini-pill" data-tier="cinema3d" data-eng="webgl">3D HDR (14)</button>
+                <button type="button" class="mini-pill active" data-tier="all" data-eng="all">All (43)</button>
+                <button type="button" class="mini-pill" data-tier="cinema3d" data-eng="webgl">3D HDR (16)</button>
                 <button type="button" class="mini-pill" data-tier="webgl2" data-eng="webgl">GLSL 5K (9)</button>
                 <button type="button" class="mini-pill" data-tier="hardware" data-eng="canvas">Decks (18)</button>
               </div>
-
-              <button type="button" class="ghost-btn sm dm-archive-toggle" id="btnAtlasArchiveToggle" aria-pressed="false" title="Show or hide legacy Classic 2D Archive presets">Classic 2D Archive (492)</button>
 
               <select id="presetSortSelect" class="atlas-select" aria-label="Sort visuals" title="Sort order">
                 <option value="curated">Curated</option>

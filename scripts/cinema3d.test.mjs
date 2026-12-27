@@ -133,41 +133,13 @@ test('Procedural tileable noise, Voronoi fissures, caldera terrain, and HDR blac
   assert.ok(mr > 2.0 && mg > 1.5, 'Incandescent magma core must exceed 1.0 HDR luminance');
 });
 
-test('All 42 Cinema 3D presets (14 active kinetic/optical/hardware + 28 archived legacy scenes) are registered', () => {
-  assert.equal(CINEMA_3D_PRESETS.length, 42);
+test('All 16 active Cinema 3D presets (0 archive) are registered', () => {
+  assert.equal(CINEMA_3D_PRESETS.length, 16);
   const ids = CINEMA_3D_PRESETS.map((p) => p.id);
   assert.deepEqual(ids, [
-    'cin3d-caldera-infrasound',
-    'cin3d-theia-impact',
     'cin3d-supernova-pulsar',
-    'cin3d-neon-rain',
-    'cin3d-iceland-aurora',
-    'cin3d-solar-eclipse',
-    'cin3d-dolomites-alpenglow',
-    'cin3d-sahara-dunes',
-    'cin3d-abyssal-ink-gold',
-    'cin3d-pelagic-swell',
-    'cin3d-supercell-mesocyclone',
     'cin3d-sony-turntable',
-    'cin3d-metro-monorail',
-    'cin3d-orbital-observatory',
-    'cin3d-subglacial-cavern',
-    'cin3d-hydrothermal-vents',
-    'cin3d-kyoto-bamboo-rain',
-    'cin3d-venice-canal',
-    'cin3d-cosmic-web',
-    'cin3d-ligo-chirp',
-    'cin3d-gargantua-accretion',
     'cin3d-ferrofluid-crown',
-    'cin3d-anamorphic-rig',
-    'cin3d-bose-einstein',
-    'cin3d-cathedral-rose',
-    'cin3d-holographic-stage',
-    'cin3d-neon-gallery',
-    'cin3d-fog-matrix',
-    'cin3d-schlieren-mach',
-    'cin3d-starling-murmuration',
-    'cin3d-brutalist-sanctuary',
     'cin3d-kinetic-curl-accelerator',
     'cin3d-cymatic-ferrofluid-plate',
     'cin3d-deepweb-laser-matrix',
@@ -176,47 +148,22 @@ test('All 42 Cinema 3D presets (14 active kinetic/optical/hardware + 28 archived
     'cin3d-wellenwanne-caustics',
     'cin3d-xy-vector-oscilloscope',
     'cin3d-synchromy-light-organ',
-    'cin3d-chladni-resonant-monolith',
-    'cin3d-kymatics-acoustic-levitator',
     'cin3d-chromesthesia-glass-harp',
+    'cin3d-hokusai-woodblock-crest',
+    'cin3d-wyland-abyssal-caustics',
+    'cin3d-kurokawa-unfold-nebula',
+    'cin3d-biophony-spectral-tapestry',
   ]);
 
-  const activeIds = new Set([
-    'cin3d-supernova-pulsar',
-    'cin3d-sony-turntable',
-    'cin3d-ferrofluid-crown',
-    'cin3d-kinetic-curl-accelerator',
-    'cin3d-cymatic-ferrofluid-plate',
-    'cin3d-deepweb-laser-matrix',
-    'cin3d-ikeda-acoustic-pyro',
-    'cin3d-vector-highway',
-    'cin3d-wellenwanne-caustics',
-    'cin3d-xy-vector-oscilloscope',
-    'cin3d-synchromy-light-organ',
-    'cin3d-chladni-resonant-monolith',
-    'cin3d-kymatics-acoustic-levitator',
-    'cin3d-chromesthesia-glass-harp',
-  ]);
   const scenesSrc = fs.readFileSync(path.join(rootDir, 'app', 'renderer', 'cinema-scenes.js'), 'utf8');
-  const archiveLoaderSrc = fs.readFileSync(path.join(rootDir, 'app', 'renderer', 'archive-loader.js'), 'utf8');
-  let archivedCount = 0;
   for (const p of CINEMA_3D_PRESETS) {
     assert.equal(p.engine, 'cinema3d');
-    if (activeIds.has(p.id)) {
-      assert.equal(p.tier, 'cinema3d', `${p.id} must remain active cinema3d`);
-      assert.equal(p.engineBadge, '3D HDR');
-      assert.ok(scenesSrc.includes(`'${p.cinemaMode}'`), `cinema-scenes.js must register active mode '${p.cinemaMode}'`);
-    } else {
-      archivedCount += 1;
-      assert.equal(p.tier, 'archive', `${p.id} must be demoted to archive`);
-      assert.equal(p.engineBadge, 'CLASSIC 2D');
-      assert.ok(archiveLoaderSrc.includes(`'${p.cinemaMode}'`), `archive-loader.js must register archived mode '${p.cinemaMode}'`);
-    }
+    assert.equal(p.tier, 'cinema3d', `${p.id} must remain active cinema3d`);
+    assert.equal(p.engineBadge, '3D HDR');
+    assert.ok(scenesSrc.includes(`'${p.cinemaMode}'`), `cinema-scenes.js must register active mode '${p.cinemaMode}'`);
     assert.equal(p.category, 'Cinema 3D Showcase');
     assert.ok(WORLD_3D_PRESETS.some((w) => w.id === p.id), `${p.id} must be included in WORLD_3D_PRESETS`);
   }
-  assert.equal(activeIds.size, 14);
-  assert.equal(archivedCount, 28);
 });
 
 test('GPU Navier-Stokes fluid-solver profiles pass 300-frame peak-audio stability, divergence reduction & 4:3-to-32:9 adaptive budgets', async () => {
@@ -274,18 +221,9 @@ test('GPU Navier-Stokes fluid-solver profiles pass 300-frame peak-audio stabilit
   assert.ok(bSw.jacobiIterations <= 8, `Software jacobiIterations ${bSw.jacobiIterations} must be <= 8`);
 });
 
-test('Cinema 3D VFX modules (atmosphere-sky, planar-reflection, volumetric-strata) evaluate physically valid math & budgets', async () => {
-  const { computeRayleighMieSample } = await import('../app/renderer/atmosphere-sky.js');
+test('Cinema 3D VFX modules (planar-reflection, volumetric-strata) evaluate physically valid math & budgets', async () => {
   const { computeReflectionResolution, REFLECTION_EXCLUDE_LAYER } = await import('../app/renderer/planar-reflection.js');
   const { createVolumetricNoise3D, createBlueNoiseTexture } = await import('../app/renderer/volumetric-strata.js');
-
-  // Rayleigh + Mie optical depth increases smoothly near horizon & forward-scatters near sun
-  const zenith = computeRayleighMieSample(0.95, 0.2, 2.4);
-  const horizon = computeRayleighMieSample(0.08, 0.2, 2.4);
-  const forwardMie = computeRayleighMieSample(0.35, 0.96, 3.2);
-  const backMie = computeRayleighMieSample(0.35, -0.6, 3.2);
-  assert.ok(horizon.opticalDepth > zenith.opticalDepth * 3, 'Horizon airmass must exceed zenith airmass');
-  assert.ok(forwardMie.mie > backMie.mie * 5, 'Mie phase must strongly forward-scatter toward sun');
 
   // Planar reflection resolution Unleashed budgets: 4K/5K 16:9 -> 2560x1440, 5K 32:9 -> 3840x1080, software -> 640x360
   assert.equal(REFLECTION_EXCLUDE_LAYER, 2);
@@ -391,28 +329,20 @@ test('4-Tier Catalog Schema, acyclic replacesId redirects, playback pool, and UP
 
   // Audit report + UPGRADE_QUEUE.json parity + active WebGL2 pool quality >= 8.5
   const report = buildTierAuditReport(all);
-  assert.equal(report.totalPresets, all.length);
-  assert.equal(report.tiers.cinema3d.count, 14);
+  assert.equal(report.totalPresets, 43);
+  assert.equal(report.activeNonArchiveCount, 43);
+  assert.equal(report.tiers.cinema3d.count, 16);
+  assert.equal(report.tiers.webgl2.count, 9);
+  assert.equal(report.tiers.hardware.count, 18);
+  assert.equal(report.tiers.archive.count, 0);
   assert.ok(report.tiers.webgl2.avgQualityScore >= 8.5, `Active WebGL2 avg quality (${report.tiers.webgl2.avgQualityScore}) must stay >= 8.5`);
   const queueJson = JSON.parse(fs.readFileSync(path.join(rootDir, 'docs', 'UPGRADE_QUEUE.json'), 'utf8'));
-  assert.equal(queueJson.top25UpgradeQueue.length, 25);
-  assert.equal(queueJson.totalPresets, report.totalPresets);
-  assert.ok(Array.isArray(queueJson.completedUpgrades) && queueJson.completedUpgrades.filter((u) => u.batch === 'Batch 1').length === 5,
-    'UPGRADE_QUEUE.json must mark all 5 Batch 1 upgrades as completed');
-  assert.ok(queueJson.completedUpgrades.filter((u) => u.batch === 'Batch 2 (Fluid CFD)').length === 3,
-    'UPGRADE_QUEUE.json must mark all 3 Batch 2 Fluid CFD upgrades as completed');
-  assert.ok(queueJson.completedUpgrades.filter((u) => u.batch === 'Live Audit Pass 2').length === 5,
-    'UPGRADE_QUEUE.json must mark all 5 Live Audit Pass 2 rebuilds as completed');
-  assert.ok(queueJson.completedUpgrades.filter((u) => u.batch === 'Batch 3 (Upgrade Queue #1–#5)').length === 4,
-    'UPGRADE_QUEUE.json must mark all 4 surviving Batch 3 upgrades as completed');
-  assert.ok(queueJson.completedUpgrades.filter((u) => u.batch === 'Batch 4 (Upgrade Queue #1–#5)').length === 4,
-    'UPGRADE_QUEUE.json must mark all 4 surviving Batch 4 upgrades as completed');
-  assert.ok(queueJson.completedUpgrades.filter((u) => u.batch === 'Batch 5 (Upgrade Queue #1–#5)').length === 3,
-    'UPGRADE_QUEUE.json must mark all 3 surviving Batch 5 upgrades as completed');
-  assert.ok(queueJson.completedUpgrades.filter((u) => u.batch === 'Batch 6 (Upgrade Queue #1–#5)').length === 4,
-    'UPGRADE_QUEUE.json must mark all 4 surviving Batch 6 upgrades as completed');
-  assert.ok(queueJson.completedUpgrades.filter((u) => u.batch === 'Phase 7 (Sound-Art v2 Flagships)').length === 3,
-    'UPGRADE_QUEUE.json must mark all 3 Phase 7 Sound-Art v2 flagships as completed');
+  assert.equal(queueJson.top25UpgradeQueue.length, 0);
+  assert.equal(queueJson.totalPresets, 43);
+  assert.equal(queueJson.activeNonArchiveCount, 43);
+  assert.equal(queueJson.tiers.archive.count, 0);
+  assert.ok(queueJson.completedUpgrades.filter((u) => u.batch === 'Phase 8 (Signature 5K Environments)').length === 4,
+    'UPGRADE_QUEUE.json must mark all 4 Phase 8 Signature 5K environments as completed');
 });
 
 test('Audio DSP Intelligence: Spectral Flux, Centroid, Macro-Phrase Breakdown/Drop, Living Idle, Trigger & Hilbert Quadrature', async () => {
@@ -494,415 +424,3 @@ test('Audio DSP Intelligence: Spectral Flux, Centroid, Macro-Phrase Breakdown/Dr
   assert.ok(idlePeak > 0.15 && idlePeak < 0.75, `Living Idle must synthesize graceful breathing baseline, got peak=${idlePeak}`);
 });
 
-test('CRT P7 Dual-Layer Phosphor Cascade and Bench Camera 4:3..32:9 Framing', async () => {
-  const { PHOSPHOR_PROFILES, stepPhosphorDecayCpu } = await import('../app/renderer/crt-beam-engine.js');
-  const { computeBenchCameraFraming } = await import('../app/renderer/cinema-camera.js');
-
-  // 1. P7 dual-layer cascade: fast 440nm blue-white flash decays into long-persistence 560nm amber-gold afterglow
-  assert.ok(PHOSPHOR_PROFILES.P31 && PHOSPHOR_PROFILES.P1 && PHOSPHOR_PROFILES.P7 && PHOSPHOR_PROFILES.P11);
-  let state = { fast: 0, slow: 0, r: 0, g: 0, b: 0 };
-  // Excite pixel for 2 frames
-  state = stepPhosphorDecayCpu(state, 1.0, 1 / 60, 'P7', 1.0);
-  state = stepPhosphorDecayCpu(state, 1.0, 1 / 60, 'P7', 1.0);
-  const flashBlueRatio = state.b / Math.max(0.001, state.r);
-  assert.ok(flashBlueRatio > 0.85, `Fresh P7 impact must be blue-white (B/R=${flashBlueRatio})`);
-
-  // Let it decay with zero input for 0.35s (~21 frames) -> fast blue dies, slow amber-gold dominates (R > G > B)
-  for (let i = 0; i < 21; i++) {
-    state = stepPhosphorDecayCpu(state, 0.0, 1 / 60, 'P7', 1.0);
-  }
-  assert.ok(state.slow > state.fast * 3.0, `P7 slow amber layer (${state.slow}) must outlive fast blue layer (${state.fast})`);
-  assert.ok(state.r > state.g && state.g > state.b * 2.5, `Decayed P7 phosphor must read warm amber-gold (R=${state.r}, G=${state.g}, B=${state.b})`);
-
-  // 2. Bench camera framing guarantees CRT hero fits inside 4:3..32:9 without clipping
-  const f43 = computeBenchCameraFraming({ aspect: 4 / 3, heroHalfWidth: 3.1, heroHalfHeight: 2.0, vFovDeg: 28 });
-  const f169 = computeBenchCameraFraming({ aspect: 16 / 9, heroHalfWidth: 3.1, heroHalfHeight: 2.0, vFovDeg: 28 });
-  const f329 = computeBenchCameraFraming({ aspect: 32 / 9, heroHalfWidth: 3.1, heroHalfHeight: 2.0, vFovDeg: 28 });
-  assert.ok(f43.distance > f169.distance, `4:3 bench distance (${f43.distance}) must pull back vs 16:9 (${f169.distance})`);
-  assert.ok(f329.distance >= f169.distance * 0.95 && Number.isFinite(f329.distance));
-});
-
-test('Pass 2 Rebuilds: Turntable tonearm kinematics, Subglacial vault anchoring, Abyssal zero-clipping clearance & ultrawide camera', async () => {
-  const {
-    computeTurntableTonearmAngle,
-    computeSubglacialCeilingHeight,
-    getAbyssTerrainHeight,
-    enforceJellyfishClearance,
-    computeUltrawideAbyssCamera,
-  } = await import('../app/renderer/cinema-scenes-rebuilds.js');
-  const { PRESETS } = await import('../app/renderer/presets.js');
-  const { resolvePresetRedirect } = await import('../app/renderer/catalog-tiers.js');
-  const { buildDirectoryIndex, buildEditorialChapters } = await import('../app/renderer/directory-modes-data.js');
-
-  // 1. Sony PS-X75 tonearm kinematics: monotonic sweep across rest -> outer -> mid -> inner groove + clamping
-  const rest = computeTurntableTonearmAngle(-0.22);
-  const outer = computeTurntableTonearmAngle(0.0);
-  const mid = computeTurntableTonearmAngle(0.5);
-  const inner = computeTurntableTonearmAngle(1.0);
-  const overClamped = computeTurntableTonearmAngle(4.5);
-  assert.equal(rest.isOnRecord, false);
-  assert.equal(outer.isOnRecord, true);
-  assert.equal(inner.isOnRecord, true);
-  assert.ok(rest.angleRad < outer.angleRad && outer.angleRad < mid.angleRad && mid.angleRad < inner.angleRad,
-    'Tonearm sweep angle must increase monotonically from rest to inner groove');
-  assert.equal(overClamped.normTrackPos, 1.0);
-  assert.ok(inner.trackIndex > outer.trackIndex, 'Inner groove track index must exceed outer groove');
-
-  // 2. Subglacial vault ceiling profile: smooth finite arch, center apex higher than flanking walls
-  const apex = computeSubglacialCeilingHeight(0, -10);
-  const flank = computeSubglacialCeilingHeight(13, -10);
-  assert.ok(Number.isFinite(apex) && Number.isFinite(flank));
-  assert.ok(apex > flank + 1.5, `Subglacial vault apex (${apex}) must arch above flanking walls (${flank})`);
-  assert.ok(apex + 0.42 > apex, 'Ceiling-embedded stalactite root must stay strictly embedded into roof');
-
-  // 3. Hydrothermal vents terrain & jellyfish clearance: zero rock/chimney clipping across 200 samples
-  const chimneys = [
-    { x: -11.5, z: -9.5, height: 8.6, radius: 1.55 },
-    { x: -5.2, z: -6.8, height: 7.4, radius: 1.35 },
-    { x: 0.4, z: -8.2, height: 10.2, radius: 1.85 },
-    { x: 6.1, z: -7.1, height: 7.9, radius: 1.45 },
-    { x: 12.2, z: -10.4, height: 9.1, radius: 1.65 },
-    { x: 2.8, z: -14.8, height: 11.4, radius: 2.0 },
-  ];
-  for (let i = 0; i < 200; i++) {
-    const x = -16 + (i % 20) * 1.68;
-    const z = -17 + Math.floor(i / 20) * 1.3;
-    const rawY = getAbyssTerrainHeight(x, z) - 2.0; // deliberately attempt underground clipping
-    const res = enforceJellyfishClearance(x, rawY, z, chimneys, 1.85);
-    assert.ok(Number.isFinite(res.y) && Number.isFinite(res.clearance));
-    assert.ok(res.y >= getAbyssTerrainHeight(x, z) + 1.84, `Jellyfish y=${res.y} must clear seafloor at (${x},${z})`);
-    assert.ok(res.clearance >= 1.84, `Jellyfish clearance ${res.clearance} must stay >= 1.85`);
-  }
-
-  // 4. Ultrawide abyssal camera recalibration: tightens vFov & draws closer at 32:9 vs 4:3
-  const cam43 = computeUltrawideAbyssCamera(4 / 3);
-  const cam169 = computeUltrawideAbyssCamera(16 / 9);
-  const cam219 = computeUltrawideAbyssCamera(21 / 9);
-  const cam329 = computeUltrawideAbyssCamera(32 / 9);
-  assert.ok(cam329.vFovDeg < cam169.vFovDeg && cam169.vFovDeg <= cam43.vFovDeg,
-    `Ultrawide vFov (${cam329.vFovDeg}) must tighten vs 16:9 (${cam169.vFovDeg}) and 4:3 (${cam43.vFovDeg})`);
-  assert.ok(cam329.posZ < cam219.posZ && cam219.posZ < cam169.posZ,
-    `Ultrawide camera Z (${cam329.posZ}) must draw closer than 21:9 (${cam219.posZ}) and 16:9 (${cam169.posZ})`);
-
-  // 5. All Pass 2 legacy redirects resolve acyclically and Sony Turntable pins in Hardware Decks
-  const all = [...PRESETS, ...WORLD_3D_PRESETS];
-  const expectedRedirects = [
-    ['bench-vinyl-platter', 'cin3d-sony-turntable'],
-    ['3d-cyberpunk-monorail', 'cin3d-metro-monorail'],
-    ['3d-spacestation', 'cin3d-orbital-observatory'],
-    ['3d-solar-aurora-station', 'cin3d-orbital-observatory'],
-    ['3d-crystal-cavern', 'cin3d-subglacial-cavern'],
-    ['3d-bioluminescent-abyss', 'cin3d-hydrothermal-vents'],
-  ];
-  for (const [legacyId, targetId] of expectedRedirects) {
-    const target = all.find((x) => x.id === targetId);
-    const r = resolvePresetRedirect(legacyId, all);
-    assert.equal(r.resolvedId, target?.tier !== 'archive' ? targetId : legacyId, `${legacyId} redirect guard mismatch`);
-  }
-  const idx = buildDirectoryIndex(all);
-  const hwChapters = buildEditorialChapters(idx.items, 'hardware', '', { includeArchive: false });
-  const studioDecksChapter = hwChapters.find((c) => c.title === 'Reference Studio Decks · 3D HDR');
-  assert.ok(studioDecksChapter, 'Hardware Decks must feature Reference Studio Decks · 3D HDR chapter');
-  assert.ok(studioDecksChapter.items.some((p) => p.id === 'cin3d-sony-turntable'), 'Sony Turntable must be pinned in Hardware Decks');
-});
-
-test('Batch 3 Cinema 3D Upgrades: Pure Physics, Framing, Redirects & Semantic Search Ranking', async () => {
-  const {
-    computeKyotoTerrainHeight,
-    computeBambooSwayOffset,
-    computeVeniceCanalWave,
-    computeNfwHaloDensity,
-    computeLigoQuadrupoleStrain,
-    computeLorentzHelixPoint,
-    computeBatch3CameraFraming,
-  } = await import('../app/renderer/cinema-scenes-batch3.js');
-  const { PRESETS } = await import('../app/renderer/presets.js');
-  const { resolvePresetRedirect } = await import('../app/renderer/catalog-tiers.js');
-
-  // 1. Kyoto terrain & Euler-Bernoulli bamboo sway: flat center path, raised banks, zero root slip
-  const pathY = computeKyotoTerrainHeight(0, -5);
-  const bankY = computeKyotoTerrainHeight(8.5, -5);
-  assert.equal(pathY, 0, 'Central Kyoto flagstone path must remain level at y=0');
-  assert.ok(bankY > 1.0, `Flanking Kyoto bamboo embankment (${bankY}) must rise above walkway`);
-  const rootSway = computeBambooSwayOffset(0, 2.5, 0.5, 0.3);
-  const topSway = computeBambooSwayOffset(1.0, 2.5, 0.5, 0.3);
-  assert.equal(rootSway.dx, 0);
-  assert.equal(rootSway.dz, 0);
-  assert.ok(Math.hypot(topSway.dx, topSway.dz) > 0.05, 'Bamboo canopy must sway smoothly above root');
-
-  // 2. Venice canal Gerstner wave finite & time-varying
-  const w0 = computeVeniceCanalWave(2.65, 4.2, 0.0, 0.085);
-  const w1 = computeVeniceCanalWave(2.65, 4.2, 1.2, 0.085);
-  assert.ok(Number.isFinite(w0.y) && Number.isFinite(w0.pitch) && Number.isFinite(w0.roll));
-  assert.ok(Math.abs(w1.y - w0.y) > 0.01, 'Venice canal swell must animate smoothly over time');
-
-  // 3. Cosmic Web NFW halo density strictly monotonic decreasing outward
-  const rhoCore = computeNfwHaloDensity(0.25, 1.25);
-  const rhoMid = computeNfwHaloDensity(1.5, 1.25);
-  const rhoFar = computeNfwHaloDensity(6.0, 1.25);
-  assert.ok(rhoCore > rhoMid && rhoMid > rhoFar && rhoFar > 0, 'NFW dark-matter density must decay monotonically');
-
-  // 4. LIGO binary Flamm paraboloid wells + quadrupole wave strain
-  const atCenter = computeLigoQuadrupoleStrain(2.6, 0, 0, { sep: 2.6, wellDepth: 2.85, strainAmp: 0.58 });
-  const farFieldA = computeLigoQuadrupoleStrain(10.0, 0, 0, { sep: 2.6, wellDepth: 2.85, strainAmp: 0.58 });
-  const farFieldB = computeLigoQuadrupoleStrain(10.0, 0, 1.8, { sep: 2.6, wellDepth: 2.85, strainAmp: 0.58 });
-  assert.ok(atCenter.well < -2.0, `Flamm paraboloid well near BH1 (${atCenter.well}) must dip deeply`);
-  assert.ok(Math.abs(farFieldA.strain - farFieldB.strain) > 0.02, 'Quadrupole GW strain must propagate over time');
-
-  // 5. CERN LHC Lorentz helices start strictly at collision vertex (0,0,0) and curl oppositely for q = +1 / -1
-  const p0 = computeLorentzHelixPoint(0, { radius: 2.0, charge: 1, phi0: 0, vz: 3.0 });
-  assert.equal(p0.x, 0);
-  assert.equal(p0.y, 0);
-  assert.equal(p0.z, 0);
-  const posQ = computeLorentzHelixPoint(1.0, { radius: 2.0, charge: 1, phi0: 0, vz: 3.0 });
-  const negQ = computeLorentzHelixPoint(1.0, { radius: 2.0, charge: -1, phi0: 0, vz: 3.0 });
-  assert.ok(posQ.y > 0 && negQ.y < 0, 'Opposite-charge Lorentz helices must curve in opposite directions');
-
-  // 6. Responsive 4:3..32:9 camera framing pulls back on 4:3 and holds clean bounds on 32:9
-  const f43 = computeBatch3CameraFraming(4 / 3, { heroHalfWidth: 7.8, heroHalfHeight: 4.2, vFovDeg: 46, minDist: 8, maxDist: 28 });
-  const f169 = computeBatch3CameraFraming(16 / 9, { heroHalfWidth: 7.8, heroHalfHeight: 4.2, vFovDeg: 46, minDist: 8, maxDist: 28 });
-  const f329 = computeBatch3CameraFraming(32 / 9, { heroHalfWidth: 7.8, heroHalfHeight: 4.2, vFovDeg: 46, minDist: 8, maxDist: 28 });
-  assert.ok(f43.distance > f169.distance, `4:3 framing (${f43.distance}) must pull back vs 16:9 (${f169.distance})`);
-  assert.ok(f329.wideFactor > 0.9 && f329.distance >= 8 && f329.distance <= 28);
-
-  // 7. All 5 Batch 3 legacy redirects resolve cleanly
-  const all = [...PRESETS, ...WORLD_3D_PRESETS];
-  const expectedBatch3Redirects = [
-    ['cine-kyoto', 'cin3d-kyoto-bamboo-rain'],
-    ['cine-venice', 'cin3d-venice-canal'],
-    ['qcos-cosmicweb', 'cin3d-cosmic-web'],
-    ['qcos-ligo', 'cin3d-ligo-chirp'],
-  ];
-  for (const [oldId, newId] of expectedBatch3Redirects) {
-    const target = all.find((x) => x.id === newId);
-    const res = resolvePresetRedirect(oldId, all);
-    assert.equal(res.resolvedId, target?.tier !== 'archive' ? newId : oldId, `${oldId} redirect guard mismatch`);
-  }
-  assert.equal(resolvePresetRedirect('qcos-cern', all).resolvedId, 'cin3d-kinetic-curl-accelerator');
-  assert.equal(resolvePresetRedirect('qcos-cern', all, { allowArchived: true }).resolvedId, 'cin3d-kinetic-curl-accelerator');
-});
-
-test('Batch 4 Cinema 3D Upgrades: Pure Physics, Framing, Redirects & Scale Tiers', async () => {
-  const {
-    computeRelativisticDopplerFactor,
-    computeRosensweigHeight,
-    computeTeslaArcPoint,
-    computeAnamorphicStreakProfile,
-    computeOpticalLatticePotential,
-    computeBatch4CameraFraming,
-  } = await import('../app/renderer/cinema-scenes-batch4.js');
-  const { PRESETS } = await import('../app/renderer/presets.js');
-  const { resolvePresetRedirect } = await import('../app/renderer/catalog-tiers.js');
-
-  // 1. Relativistic Doppler beaming: approaching limb strongly brighter than receding limb
-  const approach = computeRelativisticDopplerFactor(0.45, 0.92);
-  const transverse = computeRelativisticDopplerFactor(0.45, 0.0);
-  const recede = computeRelativisticDopplerFactor(0.45, -0.92);
-  assert.ok(approach.gamma > 1.0 && approach.doppler > transverse.doppler && transverse.doppler > recede.doppler);
-  assert.ok(approach.intensityGain > recede.intensityGain * 5.0, 'Approaching Doppler intensity must strongly dominate receding limb');
-
-  // 2. Rosensweig magnetic ferrofluid spikes rise above critical field and decay smoothly toward rim
-  const lowField = computeRosensweigHeight(0.0, 0.0, 0.0, 0.10, 7);
-  const highField = computeRosensweigHeight(0.0, 0.0, 0.0, 1.35, 7);
-  const rimField = computeRosensweigHeight(4.2, 0.0, 0.0, 1.35, 7);
-  assert.ok(highField > lowField + 0.3, 'High magnetic field must raise Rosensweig instability crown');
-  assert.ok(highField > rimField * 4.0, 'Ferrofluid spikes must decay cleanly toward dish rim');
-
-  // 3. Tesla plasma arc endpoints strictly pinned at s=0 and s=1, with non-zero dielectric displacement at midpoint
-  const arcStart = computeTeslaArcPoint(0, 1.5, 2.0, 0.34);
-  const arcEnd = computeTeslaArcPoint(1, 1.5, 2.0, 0.34);
-  const arcMid = computeTeslaArcPoint(0.5, 1.5, 2.0, 0.34);
-  assert.equal(arcStart.dx, 0);
-  assert.equal(arcStart.dy, 0);
-  assert.equal(arcStart.dz, 0);
-  assert.ok(Math.abs(arcEnd.dx) < 1e-6 && Math.abs(arcEnd.dy) < 1e-6 && Math.abs(arcEnd.dz) < 1e-6);
-  assert.ok(Math.hypot(arcMid.dx, arcMid.dy, arcMid.dz) > 0.01, 'Tesla dielectric arc must displace organically along interior');
-
-  // 4. Anamorphic streak profile peaks on axis (y=0) and exhibits longer blue dispersion tail than red
-  const onAxis = computeAnamorphicStreakProfile(1.8, 0.0, 3.2, 0.08);
-  const offAxis = computeAnamorphicStreakProfile(1.8, 0.35, 3.2, 0.08);
-  assert.ok(onAxis.b > onAxis.g && onAxis.g > onAxis.r, 'Cauchy dispersion must extend cobalt-blue streak farther than red');
-  assert.ok(onAxis.b > offAxis.b * 20.0, 'Horizontal anamorphic streak must remain razor-sharp vertically');
-
-  // 5. Optical lattice standing-wave potential has minima (V=0) at integer nodes and maxima at half-integer antinodes
-  const node = computeOpticalLatticePotential(0, 0, 0, Math.PI, 1.0);
-  const antinode = computeOpticalLatticePotential(0.5, 0.5, 0.5, Math.PI, 1.0);
-  assert.ok(node.potential < 1e-6 && antinode.potential > 2.95, '3D standing-wave optical lattice must vanish at nodes and peak at 3*V0');
-  assert.ok(node.condensateDensity > antinode.condensateDensity * 5.0, 'Gross-Pitaevskii condensate must concentrate in potential minima');
-
-  // 6. Responsive 4:3..32:9 camera framing pulls back on 4:3 and stays bounded on 32:9
-  const f43 = computeBatch4CameraFraming(4 / 3, { heroHalfWidth: 7.4, heroHalfHeight: 3.9, vFovDeg: 45, minDist: 8, maxDist: 28 });
-  const f169 = computeBatch4CameraFraming(16 / 9, { heroHalfWidth: 7.4, heroHalfHeight: 3.9, vFovDeg: 45, minDist: 8, maxDist: 28 });
-  const f329 = computeBatch4CameraFraming(32 / 9, { heroHalfWidth: 7.4, heroHalfHeight: 3.9, vFovDeg: 45, minDist: 8, maxDist: 28 });
-  assert.ok(f43.distance > f169.distance, `4:3 framing (${f43.distance}) must pull back vs 16:9 (${f169.distance})`);
-  assert.ok(f329.distance >= 8 && f329.distance <= 28);
-
-  // 7. All 5 Batch 4 legacy redirects resolve cleanly & scale tiers match blueprint (T1/T2/T3/T1/T1)
-  const all = [...PRESETS, ...WORLD_3D_PRESETS];
-  const expectedBatch4Redirects = [
-    ['phen-blackhole-lensing', 'cin3d-gargantua-accretion', 1],
-    ['phen-ferrofluid', 'cin3d-ferrofluid-crown', 2],
-    ['lit8-anamorphic', 'cin3d-anamorphic-rig', 1],
-    ['qcos-bec', 'cin3d-bose-einstein', 1],
-  ];
-  for (const [oldId, newId, expectedTier] of expectedBatch4Redirects) {
-    const target = all.find((x) => x.id === newId);
-    const res = resolvePresetRedirect(oldId, all);
-    assert.equal(res.resolvedId, target?.tier !== 'archive' ? newId : oldId, `${oldId} redirect guard mismatch`);
-    const p = all.find((x) => x.id === newId);
-    assert.equal(p?.physicalScaleTier, expectedTier, `${newId} must declare physicalScaleTier ${expectedTier}`);
-  }
-  assert.equal(resolvePresetRedirect('phen-tesla-plasma', all).resolvedId, 'cin3d-kinetic-curl-accelerator');
-  assert.equal(resolvePresetRedirect('phen-tesla-plasma', all, { allowArchived: true }).resolvedId, 'cin3d-kinetic-curl-accelerator');
-});
-
-test('Batch 5 Cinema 3D Upgrades: Pure Physics, Framing, Redirects & Scale Tiers', async () => {
-  const {
-    computeStainedGlassTransmittance,
-    computeHologramInterferenceField,
-    computeInfinityBounceAttenuation,
-    computeKineticChandelierHeight,
-    computeNeonDischargeRadiance,
-    computeBatch5CameraFraming,
-  } = await import('../app/renderer/cinema-scenes-batch5.js');
-  const { PRESETS } = await import('../app/renderer/presets.js');
-  const { resolvePresetRedirect } = await import('../app/renderer/catalog-tiers.js');
-
-  // 1. Cathedral Rose Window Beer-Lambert stained-glass transmittance & stone mullions
-  const stoneRing = computeStainedGlassTransmittance(0.54, 0.2, 12, 0.6);
-  const rubyGlass = computeStainedGlassTransmittance(0.72, 0.08, 12, 0.6);
-  const sapphireGlass = computeStainedGlassTransmittance(0.72, (Math.PI * 2) / 12 + 0.08, 12, 0.6);
-  assert.equal(stoneRing.stoneMask, 1.0, 'Stone tracery ring must occlude transmittance');
-  assert.equal(stoneRing.transmittance, 0, 'Stone mullion must transmit zero stained-glass light');
-  assert.ok(rubyGlass.color.r > rubyGlass.color.b * 2.5, 'Ruby stained glass must strongly transmit red over blue');
-  assert.ok(sapphireGlass.color.b > sapphireGlass.color.r * 2.5, 'Chartres sapphire stained glass must transmit blue over red');
-
-  // 2. Holographic Stage spherical-harmonic interference & grazing Fresnel edge lift
-  const holoCenter = computeHologramInterferenceField(0.5, 0.05, 1.2, 0.8);
-  const holoRim = computeHologramInterferenceField(0.5, Math.PI * 0.48, 1.2, 0.8);
-  const holoT2 = computeHologramInterferenceField(0.5, Math.PI * 0.48, 2.4, 0.8);
-  assert.ok(holoRim.fresnelGain > holoCenter.fresnelGain * 5.0, 'Hologram Fresnel gain must strongly highlight grazing silhouette');
-  assert.ok(Math.abs(holoT2.amplitude - holoRim.amplitude) > 0.01, 'Hologram interference must evolve smoothly over time');
-
-  // 3. Infinity Mirror Room multi-bounce Beer-Lambert green-cyan attenuation
-  const b0 = computeInfinityBounceAttenuation(0, 0.86, 0.045);
-  const b4 = computeInfinityBounceAttenuation(4, 0.86, 0.045);
-  const b12 = computeInfinityBounceAttenuation(12, 0.86, 0.045);
-  assert.ok(b0.luminance > b4.luminance && b4.luminance > b12.luminance && b12.luminance > 0, 'Bounce attenuation must decay monotonically');
-  assert.ok(b12.bGain > b12.gGain && b12.gGain > b12.rGain, 'Deep mirror bounces must shift toward cyan-emerald glass absorption');
-
-  // 4. Kinetic LED Chandelier coupled cylindrical wave kinematics
-  const chInner = computeKineticChandelierHeight(0.1, 0.4, 1.0, 0.9, 0.5);
-  const chOuter = computeKineticChandelierHeight(0.9, 0.4, 1.0, 0.9, 0.5);
-  const chLater = computeKineticChandelierHeight(0.1, 0.4, 2.1, 0.9, 0.5);
-  assert.ok(Number.isFinite(chInner.yOffset) && Number.isFinite(chOuter.yOffset));
-  assert.ok(Math.abs(chLater.yOffset - chInner.yOffset) > 0.05, 'Chandelier wave height must animate smoothly over time');
-  assert.ok(chInner.filamentGlow >= 0.18 && chInner.filamentGlow <= 2.4, 'Filament glow must remain within HDR bounds');
-
-  // 5. Neon Tubing Gallery noble-gas cathode dark-space falloff
-  const cathodeEnd = computeNeonDischargeRadiance(0.0, 2, 1.0, 0.8);
-  const positiveCol = computeNeonDischargeRadiance(0.5, 2, 1.0, 0.8);
-  const anodeEnd = computeNeonDischargeRadiance(1.0, 2, 1.0, 0.8);
-  assert.equal(cathodeEnd.cathodeMask, 0, 'Cathode end must exhibit dark-space falloff');
-  assert.equal(anodeEnd.cathodeMask, 0, 'Anode end must exhibit dark-space falloff');
-  assert.ok(positiveCol.radiance > 0.8, 'Mid-tube positive column must emit vivid HDR radiance');
-
-  // 6. Responsive 4:3..32:9 architectural camera framing pulls back on 4:3 and stays bounded on 32:9
-  const f43 = computeBatch5CameraFraming(4 / 3, { heroHalfWidth: 7.2, heroHalfHeight: 4.4, vFovDeg: 46, minDist: 9, maxDist: 26 });
-  const f169 = computeBatch5CameraFraming(16 / 9, { heroHalfWidth: 7.2, heroHalfHeight: 4.4, vFovDeg: 46, minDist: 9, maxDist: 26 });
-  const f329 = computeBatch5CameraFraming(32 / 9, { heroHalfWidth: 7.2, heroHalfHeight: 4.4, vFovDeg: 46, minDist: 9, maxDist: 26 });
-  assert.ok(f43.distance > f169.distance, `4:3 framing (${f43.distance}) must pull back vs 16:9 (${f169.distance})`);
-  assert.ok(f329.distance >= 9 && f329.distance <= 26);
-
-  // 7. All 5 Batch 5 legacy redirects resolve cleanly & scale tiers match blueprint (T1/T1/T1/T2/T2)
-  const all = [...PRESETS, ...WORLD_3D_PRESETS];
-  const expectedBatch5Redirects = [
-    ['lit8-rosewindow', 'cin3d-cathedral-rose', 1],
-    ['lit8-holostage', 'cin3d-holographic-stage', 1],
-    ['lit8-neontubes', 'cin3d-neon-gallery', 2],
-  ];
-  for (const [oldId, newId, expectedTier] of expectedBatch5Redirects) {
-    const target = all.find((x) => x.id === newId);
-    const res = resolvePresetRedirect(oldId, all);
-    assert.equal(res.resolvedId, target?.tier !== 'archive' ? newId : oldId, `${oldId} redirect guard mismatch`);
-    const p = all.find((x) => x.id === newId);
-    assert.equal(p?.physicalScaleTier, expectedTier, `${newId} must declare physicalScaleTier ${expectedTier}`);
-  }
-  for (const purgedId of ['lit8-infinity', 'lit8-chandelier']) {
-    assert.equal(resolvePresetRedirect(purgedId, all).resolvedId, 'cin3d-kinetic-curl-accelerator');
-    assert.equal(resolvePresetRedirect(purgedId, all, { allowArchived: true }).resolvedId, 'cin3d-kinetic-curl-accelerator');
-  }
-});
-
-test('Batch 6 Cinema 3D physics helpers (Bloch spinor, Fog Matrix HG, Schlieren Mach, Murmuration boids, Brutalist shafts) & redirects', async () => {
-  const {
-    computeBlochSpinorState,
-    computeFogMatrixScatter,
-    computeMachDiamondField,
-    computeMurmurationFlockState,
-    computeBrutalistShaftIntensity,
-    computeBatch6CameraFraming,
-  } = await import('../app/renderer/cinema-scenes-batch6.js');
-  const { resolvePresetRedirect } = await import('../app/renderer/catalog-tiers.js');
-  const { PRESETS } = await import('../app/renderer/presets.js');
-
-  // 1. Quantum Bloch Sphere unit probability conservation |alpha|^2 + |beta|^2 === 1 & unit vector norm
-  const bloch = computeBlochSpinorState(Math.PI * 0.42, 0.8, 1.5, 0.7);
-  assert.ok(Math.abs((bloch.prob0 + bloch.prob1) - 1.0) < 1e-9, 'Bloch probabilities must strictly sum to 1');
-  const vNorm = Math.hypot(bloch.blochVector.x, bloch.blochVector.y, bloch.blochVector.z);
-  assert.ok(Math.abs(vNorm - 1.0) < 1e-6, `Bloch vector must have unit length, got ${vNorm}`);
-  assert.ok(bloch.coherence >= 0 && bloch.coherence <= 1.0);
-
-  // 2. Volumetric Fog Matrix Henyey-Greenstein forward scattering vs backscattering + Beer-Lambert decay
-  const fgFwd = computeFogMatrixScatter(0.95, 0.5, 0.8, 0.72);
-  const fgBack = computeFogMatrixScatter(-0.85, 0.5, 0.8, 0.72);
-  const fgDeep = computeFogMatrixScatter(0.95, 2.5, 0.8, 0.72);
-  assert.ok(fgFwd.hgPhase > fgBack.hgPhase * 10.0, 'Forward Mie/HG scattering must strongly dominate backscatter');
-  assert.ok(fgFwd.transmittance > fgDeep.transmittance, 'Beer-Lambert transmittance must decay with optical depth');
-
-  // 3. Supersonic Schlieren Mach Diamonds Prandtl-Pack Mach angle & shock-cell stretching
-  const m2 = computeMachDiamondField(0.25, 0.0, 2.0, 0.0);
-  const m4 = computeMachDiamondField(0.25, 0.0, 4.0, 0.0);
-  assert.ok(m2.machAngleRad > m4.machAngleRad, 'Higher Mach number must tighten Mach cone angle asin(1/M)');
-  assert.ok(m4.shockWavelength > m2.shockWavelength, 'Higher Mach number must stretch Prandtl-Pack shock-cell spacing');
-  assert.ok(m4.refractiveIndex > 1.0, 'Gladstone-Dale refractive index must exceed 1.0');
-
-  // 4. Starling Murmuration 3D curl-attractor velocity normalization & smooth temporal motion
-  const b0 = computeMurmurationFlockState(42, 1.0, 0.6, 0.0);
-  const b1 = computeMurmurationFlockState(42, 1.5, 0.6, 0.0);
-  const speed = Math.hypot(b0.vx, b0.vy, b0.vz);
-  assert.ok(Math.abs(speed - 1.0) < 1e-5, 'Murmuration heading vector must be normalized');
-  assert.ok(Math.hypot(b1.x - b0.x, b1.y - b0.y, b1.z - b0.z) > 0.2, 'Murmuration bird must advance smoothly along flock ribbon');
-
-  // 5. Brutalist Light Shafts slanted slab core falloff & height dust distribution
-  const inShaft = computeBrutalistShaftIntensity(0.0, 6.0, 0.0, 0.56, 0.8);
-  const outShaft = computeBrutalistShaftIntensity(6.0, 6.0, 0.0, 0.56, 0.8);
-  const lowShaft = computeBrutalistShaftIntensity((2.0 - 6.0) * Math.tan(0.56), 2.0, 0.0, 0.56, 0.8);
-  assert.ok(inShaft.beamCore > outShaft.beamCore * 10.0, 'Light shaft core must peak inside slanted aperture slab');
-  assert.ok(lowShaft.heightDust > inShaft.heightDust, 'Airborne dust density must settle higher near sanctuary floor');
-
-  // 6. Responsive 4:3..32:9 framing
-  const f43 = computeBatch6CameraFraming(4 / 3, { heroHalfWidth: 8.6, heroHalfHeight: 4.8, vFovDeg: 44, minDist: 12, maxDist: 24 });
-  const f169 = computeBatch6CameraFraming(16 / 9, { heroHalfWidth: 8.6, heroHalfHeight: 4.8, vFovDeg: 44, minDist: 12, maxDist: 24 });
-  const f329 = computeBatch6CameraFraming(32 / 9, { heroHalfWidth: 8.6, heroHalfHeight: 4.8, vFovDeg: 44, minDist: 12, maxDist: 24 });
-  assert.ok(f43.distance > f169.distance, `4:3 framing (${f43.distance}) must pull back vs 16:9 (${f169.distance})`);
-  assert.ok(f329.distance >= 12 && f329.distance <= 24);
-
-  // 7. All 5 Batch 6 legacy redirects resolve cleanly & scale tiers match blueprint (T1/T1/T2/T2/T1)
-  const all = [...PRESETS, ...WORLD_3D_PRESETS];
-  const expectedBatch6Redirects = [
-    ['lit8-fogmatrix', 'cin3d-fog-matrix', 1],
-    ['phen-schlieren-shock', 'cin3d-schlieren-mach', 2],
-    ['phen-murmuration', 'cin3d-starling-murmuration', 2],
-    ['lit8-brutalist', 'cin3d-brutalist-sanctuary', 1],
-  ];
-  for (const [oldId, newId, expectedTier] of expectedBatch6Redirects) {
-    const target = all.find((x) => x.id === newId);
-    const res = resolvePresetRedirect(oldId, all);
-    assert.equal(res.resolvedId, target?.tier !== 'archive' ? newId : oldId, `${oldId} redirect guard mismatch`);
-    const p = all.find((x) => x.id === newId);
-    assert.equal(p?.physicalScaleTier, expectedTier, `${newId} must declare physicalScaleTier ${expectedTier}`);
-  }
-  assert.equal(resolvePresetRedirect('qcos-bloch', all).resolvedId, 'cin3d-kinetic-curl-accelerator');
-  assert.equal(resolvePresetRedirect('qcos-bloch', all, { allowArchived: true }).resolvedId, 'cin3d-kinetic-curl-accelerator');
-});

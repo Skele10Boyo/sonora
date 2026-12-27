@@ -31,6 +31,8 @@ uniform float uEnergy;
 uniform float uFastTransient;
 uniform float uPunchGroove;
 uniform float uMacroEnvelope;
+uniform float uDownbeatPulse;
+uniform float uBeatPhase;
 uniform float uLight;
 uniform float uShowEqLine;
 uniform vec3 uStage;
@@ -282,6 +284,9 @@ vec3 vxShadeBead(vec3 hp, vec3 node, float tHit, float focusDist, float val, vec
 
   float core = exp(-pow(dBead / coreR, 2.2));
   float halo = exp(-pow(dBead / haloR, 1.75));
+  float cellEdge = max(abs(hp.x - node.x) / 0.041, abs(hp.y - node.y) / 0.0255);
+  float cellWin = 1.0 - smoothstep(0.54, 0.98, cellEdge);
+  halo *= cellWin;
 
   // Crisp incandescent white-tinted LED pinpoint transitioning smoothly into saturated chroma halo
   float vClamped = clamp(val, 0.0, 1.25);
@@ -296,10 +301,51 @@ vec3 vxShadeBead(vec3 hp, vec3 node, float tHit, float focusDist, float val, vec
 }
 `;
 
-// Active inline WebGL1 shaders kept eagerly; 118 archived inline shaders live in webgl-shaders-archive.js.
+// Active inline WebGL1 shaders kept eagerly.
 const SHADERS = {
   // 43. HELIX STRAND RIBBON · VOLUMETRIC LED — 4x RGSS Stationary Double-Helix Silk Matrix
   holoVoxelRibbon3d: COMMON_HEADER + VOXEL_STRAND_GLSL + `
+// Silky-smooth continuous 60-240 Hz analytical advection bokeh & dust field
+// Zero grid quantization (no colIdx/rowIdx snapping) and zero time-quantized stepping.
+vec3 vxContinuousBokeh(vec2 uv, float spanX, float t, float flow, float beat, float beatPhase, float trans, float groove) {
+  vec3 dustCol = vec3(0.0);
+  float phaseSin = 0.5 + 0.5 * sin(beatPhase * 6.2831853);
+  float px = 1.4 / max(320.0, uRes.y);
+  for (int layer = 0; layer < 3; layer++) {
+    float fl = float(layer);
+    float depthScale = mix(0.55, 1.0, fl * 0.5);
+    float baseSpeed = mix(0.042, 0.115, fl * 0.5);
+    float baseRadius = mix(0.030, 0.009, fl * 0.5);
+    float intensity = mix(0.11, 0.34, fl * 0.5);
+    vec3 tint = mix(vec3(0.05, 0.36, 0.88), vec3(0.24, 0.88, 1.00), fl * 0.5);
+    for (int k = 0; k < 10; k++) {
+      float fk = float(k);
+      vec2 sd = hash22(vec2(fk * 13.7 + fl * 41.3 + 2.1, fl * 19.9 + fk * 7.3 + 5.7));
+      float speed = baseSpeed * (0.72 + sd.y * 0.68);
+      // Pure C1-continuous floating-point advection (never quantized or floor-snapped)
+      float life = fract(sd.x + flow * speed * 0.48 + t * speed * 0.52);
+      float env = sin(3.14159265 * life);
+      env = env * env;
+      float travelX = (life - 0.5) * (spanX * 2.15) * (sd.y > 0.5 ? 1.0 : -1.0);
+      float baseY = (sd.y - 0.5) * 0.96;
+      float driftY = sin(t * (0.48 + sd.x * 0.52) + fk * 2.39996 + fl * 1.4) * (0.048 + 0.025 * depthScale);
+      float driftX = cos(t * (0.34 + sd.y * 0.42) + fk * 1.61803) * 0.022;
+      vec2 pos = vec2(travelX + driftX, baseY + driftY);
+
+      vec2 diff = uv - pos;
+      float d2 = dot(diff, diff);
+      float rad = max(px * 1.6, baseRadius * (0.74 + 0.52 * sd.x + 0.14 * groove + 0.12 * beat));
+      float rad2 = rad * rad;
+      float bokeh = exp(-d2 / max(1e-6, rad2));
+      float core = exp(-d2 / max(1e-6, rad2 * 0.18));
+      float twinkle = 0.62 + 0.38 * sin(t * (2.1 + sd.y * 2.6 + fl * 0.7) + sd.x * 43.21 + fk * 3.17);
+      float energy = (0.58 + uHigh * 0.55 + trans * 0.65 + beat * 0.38 + phaseSin * 0.10) * twinkle;
+      vec3 moteCol = mix(tint, vec3(0.86, 0.97, 1.00), core * 0.65);
+      dustCol += moteCol * (bokeh * 0.48 + core * 0.72) * env * intensity * energy;
+    }
+  }
+  return dustCol;
+}
 vec3 evalVoxelRibbon(vec2 fragCoord) {
   vec2 uv = (fragCoord - 0.5 * uRes) / max(1.0, uRes.y);
   float t = uTime;
@@ -308,7 +354,13 @@ vec3 evalVoxelRibbon(vec2 fragCoord) {
   vxSetupCameraAt(fragCoord, ro, rd, spanX, 2.78);
 
   // Deeper true-black HDR void for crisp Color Tray tint separation
-  vec3 col = vxBackdrop(uv, vec3(0.001, 0.005, 0.012), vec3(0.008, 0.048, 0.105));
+  float beat = uDownbeatPulse;
+  float beatPhase = uBeatPhase;
+  float snapTrans = uFastTransient;
+  float snapGroove = uPunchGroove;
+  float flow = t * 0.88 + uFlow * 0.44;
+  vec3 col = vxBackdrop(uv, vec3(0.001, 0.005, 0.012), vec3(0.008, 0.048, 0.105) * (1.0 + beat * 0.28 + 0.08 * sin(beatPhase * 6.2831853)));
+  col += vxContinuousBokeh(uv, spanX, t, flow, beat, beatPhase, snapTrans, snapGroove);
   float pitchX = 0.084;
   float pitchY = 0.052;
   float spanY = 0.90;
@@ -317,9 +369,6 @@ vec3 evalVoxelRibbon(vec2 fragCoord) {
   vec3 accum = vec3(0.0);
   float trans = 1.0;
   float invRdZ = 1.0 / (abs(rd.z) < 0.001 ? -0.001 : rd.z);
-  float flow = t * 0.88 + uFlow * 0.44;
-  float snapTrans = uFastTransient;
-  float snapGroove = uPunchGroove;
 
   for (int i = 0; i < 18; i++) {
     float fi = float(i) / 17.0;
@@ -348,7 +397,7 @@ vec3 evalVoxelRibbon(vec2 fragCoord) {
     // Primary & secondary octave twisting 3D double-helix silk ribbons
     float phase = nx * 1.68 - flow * 1.05;
     float harm = sin(nx * 3.85 + flow * 0.62) * (0.045 + uMid * 0.035);
-    float radAmp = 0.34 + spec * 0.24 + snapGroove * 0.16 + snapTrans * 0.10;
+    float radAmp = 0.34 + spec * 0.24 + snapGroove * 0.16 + snapTrans * 0.10 + beat * 0.055;
     float y1 = sin(phase) * radAmp + harm + wv * 0.065;
     float z1 = cos(phase) * (0.64 + uMid * 0.16);
     float y2 = sin(phase + 3.14159) * radAmp - harm - wv * 0.065;
@@ -361,25 +410,22 @@ vec3 evalVoxelRibbon(vec2 fragCoord) {
 
     float dR1 = length(vec2((ny - y1) * 1.18, (zk - z1) * 0.85));
     float dR2 = length(vec2((ny - y2) * 1.18, (zk - z2) * 0.85));
-    float thick = 0.118 + spec * 0.056 + snapGroove * 0.018;
+    float thick = 0.118 + spec * 0.056 + snapGroove * 0.018 + beat * 0.012;
     float rib1 = exp(-pow(dR1 / thick, 2.0));
     float rib2 = exp(-pow(dR2 / thick, 2.0));
 
-    // Crisp harmonic phase-rungs snapping cleanly on fast transients
+    // Crisp harmonic phase-rungs snapping cleanly on fast transients & downbeats
     float rungMask = smoothstep(0.75, 0.97, abs(sin(nx * 4.85 - flow * 1.05)));
     float dLine = abs(ny - mix(y1, y2, clamp((zk - z1) / (z2 - z1 + 0.001), 0.0, 1.0)));
     float zSpan = smoothstep(min(z1, z2) - 0.05, min(z1, z2) + 0.04, zk) * smoothstep(max(z1, z2) + 0.05, max(z1, z2) - 0.04, zk);
-    float rung = exp(-dLine * 22.0) * rungMask * zSpan * (0.36 + uMid * 0.60 + snapTrans * 0.65);
+    float rung = exp(-dLine * 22.0) * rungMask * zSpan * (0.36 + uMid * 0.60 + snapTrans * 0.65 + beat * 0.28);
 
-    // Multi-octave gyroid shimmer & jewel-like micro-stardust
-    float colIdx = floor((nx - stagX) / pitchX + 0.5);
-    float rowIdx = floor((ny - stagY) / pitchY + 0.5);
-    float dust = smoothstep(0.966 - uHigh * 0.032, 0.998, hash(vec2(colIdx * 2.1 + float(i) * 11.7, rowIdx * 1.9 + floor(t * 2.5)))) * (0.58 + snapTrans * 0.58);
-
+    // Continuous smooth traveling micro-gleam along strands (zero discrete popping!)
     float gMod = vxGyroid(vec3(nx * 2.0 - flow * 0.5, ny * 2.2, zk * 1.8));
     float gFine = vxGyroid(vec3(nx * 4.2 + flow * 0.35, ny * 4.4, zk * 3.6));
-    float rawVal = max(max(rib1, rib2), max(silk, rung)) * (0.68 + 0.26 * gMod + 0.14 * gFine) * (0.80 + spec * 0.52 + snapGroove * 0.30 + snapTrans * 0.36);
-    float val = clamp(pow(max(1e-5, smoothstep(0.16, 1.04, rawVal)), 1.42) * 1.24 + dust, 0.0, 1.38);
+    float microGleam = pow(max(1e-5, 0.5 + 0.5 * sin(nx * 6.4 - flow * 2.35 + zk * 3.1 + ny * 4.2)), 6.0) * (0.14 + uHigh * 0.22 + beat * 0.14);
+    float rawVal = max(max(rib1, rib2), max(silk, rung)) * (0.68 + 0.26 * gMod + 0.14 * gFine) * (0.80 + spec * 0.52 + snapGroove * 0.30 + snapTrans * 0.36 + beat * 0.18 + 0.05 * sin(beatPhase * 6.2831853));
+    float val = clamp(pow(max(1e-5, smoothstep(0.16, 1.04, rawVal)), 1.42) * 1.24 + microGleam * max(rib1, rib2), 0.0, 1.38);
 
     // Glacial cyan-aqua on strand 1, royal sapphire-indigo on strand 2, diamond-white incandescent cores
     float mixStrand = rib2 / max(0.001, rib1 + rib2);
@@ -421,9 +467,6 @@ for (let i = 0; i < AUDIO_TEX_W; i++) {
   FFT_BIN_LUT[i] = 1 + Math.pow(u, 1.82) * 860;
   WAVE_IDX_LUT[i] = (u * 512) | 0;
 }
-
-// Module-level lazy registry shared by main & offscreen thumbnail WebGL engines.
-const _archivedWebGLShaders = Object.create(null);
 
 // Non-blocking 5-slot EXT_disjoint_timer_query[_webgl2] ring buffer (zero stalls).
 class WebGLTimerQueryRing {
@@ -581,24 +624,12 @@ class WebGLTimerQueryRing {
 }
 
 export class SonoraWebGLEngine {
-  static registerArchivedShaders(shaderMap) {
-    if (!shaderMap || typeof shaderMap !== 'object') return 0;
-    let added = 0;
-    for (const [k, v] of Object.entries(shaderMap)) {
-      if (typeof v === 'string' && v.length > 0) {
-        _archivedWebGLShaders[k] = v;
-        added++;
-      }
-    }
-    return added;
-  }
-
   static getCommonShaderDeps() {
     return { COMMON_HEADER, VOXEL_STRAND_GLSL };
   }
 
   static hasShader(mode) {
-    return Boolean(SHADERS[mode] || _archivedWebGLShaders[mode]);
+    return Boolean(SHADERS[mode]);
   }
 
   constructor(hostEl, opts = {}) {
@@ -629,6 +660,11 @@ export class SonoraWebGLEngine {
     this._boundProg = null;
     this._onWinMove = null;
     this._onWinUp = null;
+    this._onContextLost = null;
+    this._onContextRestored = null;
+    this.contextLossCount = 0;
+    this._contextLost = false;
+    this._wasActiveBeforeContextLoss = false;
     this._lastData = null;
     this._snapFallback = {
       specSmooth: new Float32Array(1024),
@@ -745,18 +781,35 @@ export class SonoraWebGLEngine {
         this._isSoftwareGl = undefined;
         this._initGpuResources();
 
-        canvas.addEventListener('webglcontextlost', (e) => {
-          e.preventDefault();
+        this._onContextLost = (e) => {
+          if (e && typeof e.preventDefault === 'function') e.preventDefault();
+          this.contextLossCount += 1;
+          this._contextLost = true;
+          this._wasActiveBeforeContextLoss = Boolean(this.active);
           this.timerRing.reset();
+          this._boundProg = null;
+          this._lastSoftMode = null;
           this.active = false;
-        }, false);
+        };
 
-        canvas.addEventListener('webglcontextrestored', () => {
+        this._onContextRestored = () => {
+          this._contextLost = false;
           this._initGpuResources();
           this._ensureShader(this.mode);
           this.resize();
-          this.active = true;
-        }, false);
+          this._lastSoftMode = null;
+          this.active = this._wasActiveBeforeContextLoss;
+          if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+            try {
+              window.dispatchEvent(new CustomEvent('sonora:webgl-context-restored', {
+                detail: { engine: 'webgl', mode: this.mode, lossCount: this.contextLossCount },
+              }));
+            } catch {}
+          }
+        };
+
+        canvas.addEventListener('webglcontextlost', this._onContextLost, false);
+        canvas.addEventListener('webglcontextrestored', this._onContextRestored, false);
 
         this.startTime = performance.now();
         this.isMounted = true;
@@ -771,6 +824,20 @@ export class SonoraWebGLEngine {
     this._ensureShader(this.mode);
     this.resize();
     this.active = true;
+    return true;
+  }
+
+  simulateContextLossForTest() {
+    if (!this.isMounted) return false;
+    let ext = null;
+    try {
+      ext = this.gl?.getExtension?.('WEBGL_lose_context') || null;
+    } catch {}
+    if (ext && typeof ext.loseContext === 'function') {
+      ext.loseContext();
+      return true;
+    }
+    this._onContextLost?.({ preventDefault() {} });
     return true;
   }
 
@@ -805,10 +872,20 @@ export class SonoraWebGLEngine {
       }
     } catch {}
     if (this.canvas) {
+      if (this._onContextLost) {
+        this.canvas.removeEventListener?.('webglcontextlost', this._onContextLost, false);
+        this._onContextLost = null;
+      }
+      if (this._onContextRestored) {
+        this.canvas.removeEventListener?.('webglcontextrestored', this._onContextRestored, false);
+        this._onContextRestored = null;
+      }
       this.canvas.width = 1;
       this.canvas.height = 1;
       this.canvas.remove();
     }
+    this._contextLost = false;
+    this._wasActiveBeforeContextLoss = false;
     this.canvas = null;
     this.gl = null;
     this.programs = {};
@@ -848,9 +925,8 @@ export class SonoraWebGLEngine {
     if (Object.prototype.hasOwnProperty.call(this.programs, mode)) {
       return this.programs[mode];
     }
-    const fragSrc = SHADERS[mode] || _archivedWebGLShaders[mode] || null;
+    const fragSrc = SHADERS[mode] || null;
     if (!fragSrc) {
-      // Do not cache null for unbundled/unloaded archive shaders so later registration compiles cleanly.
       return null;
     }
     const gl = this.gl;
@@ -903,6 +979,8 @@ export class SonoraWebGLEngine {
       uFastTransient: gl.getUniformLocation(prog, 'uFastTransient'),
       uPunchGroove: gl.getUniformLocation(prog, 'uPunchGroove'),
       uMacroEnvelope: gl.getUniformLocation(prog, 'uMacroEnvelope'),
+      uDownbeatPulse: gl.getUniformLocation(prog, 'uDownbeatPulse'),
+      uBeatPhase: gl.getUniformLocation(prog, 'uBeatPhase'),
       uLight: gl.getUniformLocation(prog, 'uLight'),
       uShowEqLine: gl.getUniformLocation(prog, 'uShowEqLine'),
       uStage: gl.getUniformLocation(prog, 'uStage'),
@@ -1016,7 +1094,7 @@ export class SonoraWebGLEngine {
   }
 
   render(data, nowMs, dt = 0.01667, opts = null) {
-    if (!this.active || !this.isMounted || !this.gl) return;
+    if (!this.active || !this.isMounted || !this.gl || this._contextLost) return;
     if (!this.offscreen && this._detectSoftwareGl()) {
       if (!(opts && opts.force) && this._lastSoftMode === this.mode && (nowMs - (this._lastSoftRenderMs || 0)) < 360) {
         return;
@@ -1079,10 +1157,19 @@ export class SonoraWebGLEngine {
 
     const safeDt = dt > 0.0002 && dt < 0.2 ? dt : 0.01667;
     const b = this.ballistics.update(data, safeDt);
+    const bState = this.ballistics.state;
     const safeBass = Number.isFinite(data.bass) ? Math.max(0, Math.min(2, data.bass)) : 0;
     const safeMid = Number.isFinite(data.mid) ? Math.max(0, Math.min(2, data.mid)) : 0;
     const safeHigh = Number.isFinite(data.high) ? Math.max(0, Math.min(2, data.high)) : 0;
     const safeRms = Number.isFinite(data.rmsLin) ? Math.max(0, data.rmsLin) : 0;
+    const rawDownbeat = Number.isFinite(data.downbeatPulse)
+      ? data.downbeatPulse
+      : (Number.isFinite(b?.downbeatPulse) ? b.downbeatPulse : (Number.isFinite(bState?.downbeatPulse) ? bState.downbeatPulse : 0));
+    const rawBeatPhase = Number.isFinite(data.beatPhase)
+      ? data.beatPhase
+      : (Number.isFinite(b?.beatPhase) ? b.beatPhase : (Number.isFinite(bState?.beatPhase) ? bState.beatPhase : 0));
+    const safeDownbeat = Number.isFinite(rawDownbeat) ? Math.max(0, Math.min(1, rawDownbeat)) : 0;
+    const safeBeatPhase = Number.isFinite(rawBeatPhase) ? Math.max(0, Math.min(1, rawBeatPhase)) : 0;
     const energy = Math.min(1, safeRms * 4.0);
     this._accumTime += safeDt;
     this._accumFlow += safeDt * (1.0 + b.punchGroove * 0.55 + b.fastTransient * 0.40);
@@ -1094,9 +1181,11 @@ export class SonoraWebGLEngine {
     gl.uniform1f(p.uMid, safeMid);
     gl.uniform1f(p.uHigh, safeHigh);
     gl.uniform1f(p.uEnergy, energy);
-    if (p.uFastTransient) gl.uniform1f(p.uFastTransient, b.fastTransient);
-    if (p.uPunchGroove) gl.uniform1f(p.uPunchGroove, b.punchGroove);
-    if (p.uMacroEnvelope) gl.uniform1f(p.uMacroEnvelope, b.macroEnvelope);
+    if (p.uFastTransient) gl.uniform1f(p.uFastTransient, Number.isFinite(b.fastTransient) ? b.fastTransient : 0);
+    if (p.uPunchGroove) gl.uniform1f(p.uPunchGroove, Number.isFinite(b.punchGroove) ? b.punchGroove : 0);
+    if (p.uMacroEnvelope) gl.uniform1f(p.uMacroEnvelope, Number.isFinite(b.macroEnvelope) ? b.macroEnvelope : 0);
+    if (p.uDownbeatPulse) gl.uniform1f(p.uDownbeatPulse, safeDownbeat);
+    if (p.uBeatPhase) gl.uniform1f(p.uBeatPhase, safeBeatPhase);
     gl.uniform1f(p.uLight, this.isLight ? 1.0 : 0.0);
     if (p.uShowEqLine) gl.uniform1f(p.uShowEqLine, this.showEqLine ? 1.0 : 0.0);
     if (p.uStage) gl.uniform3f(p.uStage, this.stageExposure, this.stageBloom, this.stageRig);

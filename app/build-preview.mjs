@@ -1,7 +1,6 @@
 // Sonora — Zero-Dependency Standalone HTML Bundler
-// Modes:
-//   node app/build-preview.mjs                 -> Studio Standalone (sonora-standalone.html, excludes archive)
-//   node app/build-preview.mjs --full-archive  -> Full Archive Standalone (sonora-standalone-full.html)
+// Usage:
+//   node app/build-preview.mjs [--minify] [--stats]  -> sonora-standalone.html
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -13,11 +12,7 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rendererDir = path.join(__dirname, 'renderer');
 const projectRoot = path.resolve(__dirname, '..');
-const fullArchive = process.argv.includes('--full-archive');
-const outHtmlPath = path.resolve(
-  projectRoot,
-  fullArchive ? 'sonora-standalone-full.html' : 'sonora-standalone.html'
-);
+const outHtmlPath = path.resolve(projectRoot, 'sonora-standalone.html');
 
 const threeBuildDir = path.resolve(projectRoot, 'node_modules/three/build');
 const threeModulePath = fs.existsSync(path.join(threeBuildDir, 'three.module.min.js'))
@@ -32,7 +27,6 @@ const stylesCss = fs.readFileSync(path.join(rendererDir, 'styles.css'), 'utf8');
 
 const visited = new Set();
 const orderedFiles = [];
-const archiveLoaderAbs = path.resolve(rendererDir, 'archive-loader.js');
 
 const REGEX_PREV_KEYWORDS = new Set([
   'return', 'throw', 'case', 'delete', 'void', 'typeof', 'yield',
@@ -365,156 +359,9 @@ function resolveImport(fromFile, spec) {
   return direct;
 }
 
-const ARCHIVE_LOADER_HTTP_CHUNK = `const _loading = { webgl: false, cinema: false, canvas: false };
-const _promises = { webgl: null, cinema: null, canvas: null };
-const _unavailable = { webgl: false, cinema: false, canvas: false };
-
-export function resolveArchiveEngineKind(presetOrEngine) {
-  const raw = typeof presetOrEngine === 'string'
-    ? presetOrEngine
-    : (presetOrEngine && typeof presetOrEngine === 'object' ? presetOrEngine.engine : '');
-  const eng = String(raw || '').trim().toLowerCase();
-  if (eng === 'webgl' || eng === 'webgl2') return 'webgl';
-  if (eng === 'cinema3d' || eng === 'cinema') return 'cinema';
-  return 'canvas';
-}
-
-function normalizeKind(kind) {
-  return resolveArchiveEngineKind(kind);
-}
-
-function markArchiveUnavailable(kind) {
-  if (typeof window === 'undefined') return;
-  if (kind) {
-    _unavailable[kind] = true;
-    window.__SONORA_ARCHIVE_UNAVAILABLE_ENGINES__ = window.__SONORA_ARCHIVE_UNAVAILABLE_ENGINES__ || {};
-    window.__SONORA_ARCHIVE_UNAVAILABLE_ENGINES__[kind] = true;
-    if (_unavailable.webgl && _unavailable.cinema && _unavailable.canvas) {
-      window.__SONORA_ARCHIVE_CHUNK_UNAVAILABLE__ = true;
-    }
-  } else {
-    window.__SONORA_ARCHIVE_CHUNK_UNAVAILABLE__ = true;
-  }
-  try {
-    if (typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
-      window.dispatchEvent(new CustomEvent('sonora:archive-unavailable', { detail: { engine: kind || null } }));
-    }
-  } catch {}
-}
-
-export function isArchiveAvailable(kind) {
-  if (typeof window === 'undefined') return true;
-  if (window.__SONORA_ARCHIVE_CHUNK_UNAVAILABLE__ === true) return false;
-  if (kind !== undefined) {
-    const k = normalizeKind(kind);
-    if (_unavailable[k] || (window.__SONORA_ARCHIVE_UNAVAILABLE_ENGINES__ && window.__SONORA_ARCHIVE_UNAVAILABLE_ENGINES__[k] === true)) {
-      return false;
-    }
-  }
-  const proto = window.location && window.location.protocol;
-  return proto === 'http:' || proto === 'https:';
-}
-
-export function isArchiveEngineLoaded(kind) {
-  const k = normalizeKind(kind);
-  return Boolean(
-    typeof window !== 'undefined'
-    && window.__SONORA_ARCHIVE_LOADED_ENGINES__
-    && window.__SONORA_ARCHIVE_LOADED_ENGINES__[k] === true
-  );
-}
-
-export function isArchiveLoadedForPreset(presetOrEngine) {
-  return isArchiveEngineLoaded(resolveArchiveEngineKind(presetOrEngine));
-}
-
-export function isArchiveEngineLoading(kind) {
-  return Boolean(_loading[normalizeKind(kind)]);
-}
-
-export function loadArchiveEngine(kind) {
-  const k = normalizeKind(kind);
-  if (isArchiveEngineLoaded(k)) return Promise.resolve(true);
-  if (!isArchiveAvailable(k)) return Promise.resolve(false);
-  if (_promises[k]) return _promises[k];
-  if (typeof document === 'undefined' || !document.head) return Promise.resolve(false);
-
-  _loading[k] = true;
-  _promises[k] = new Promise((resolve) => {
-    const script = document.createElement('script');
-    script.src = './sonora-archive-' + k + '.js';
-    script.async = true;
-
-    const finalize = () => {
-      const ok = isArchiveEngineLoaded(k);
-      _loading[k] = false;
-      if (!ok) _promises[k] = null;
-      resolve(ok);
-    };
-
-    script.onload = () => {
-      const ready = window.__SONORA_ARCHIVE_READY_BY_ENGINE__
-        && window.__SONORA_ARCHIVE_READY_BY_ENGINE__[k];
-      if (ready && typeof ready.then === 'function') {
-        ready.then(finalize, () => {
-          _loading[k] = false;
-          _promises[k] = null;
-          resolve(false);
-        });
-      } else {
-        finalize();
-      }
-    };
-
-    script.onerror = () => {
-      _loading[k] = false;
-      _promises[k] = null;
-      try { script.remove(); } catch {}
-      markArchiveUnavailable(k);
-      resolve(false);
-    };
-
-    try {
-      document.head.appendChild(script);
-    } catch {
-      _loading[k] = false;
-      _promises[k] = null;
-      try { script.remove(); } catch {}
-      markArchiveUnavailable(k);
-      resolve(false);
-    }
-  });
-
-  return _promises[k];
-}
-
-export function ensureArchiveForPreset(presetOrEngine) {
-  return loadArchiveEngine(resolveArchiveEngineKind(presetOrEngine));
-}
-
-export function isArchiveLoaded() {
-  return isArchiveEngineLoaded('webgl') && isArchiveEngineLoaded('cinema') && isArchiveEngineLoaded('canvas');
-}
-
-export function isArchiveLoading() {
-  return _loading.webgl || _loading.cinema || _loading.canvas;
-}
-
-export function ensureArchiveLoaded() {
-  if (isArchiveLoaded()) return Promise.resolve(true);
-  if (!isArchiveAvailable()) return Promise.resolve(false);
-  return Promise.all([
-    loadArchiveEngine('webgl'),
-    loadArchiveEngine('cinema'),
-    loadArchiveEngine('canvas'),
-  ]).then((results) => results.every(Boolean));
-}
-`;
-
-function parseModuleDeps(code, absPath, { includeDynamic = false } = {}) {
+function parseModuleDeps(code) {
   const imports = [];
   const reexports = [];
-  const dynamicImports = [];
 
   // Match standard line-anchored imports + minified Three.js imports (after */ or ;)
   const importRe = /(?:^|(?<=\*\/)|(?<=;))\s*import\s+([\s\S]*?)\s+from\s+['"]([^'"]+)['"]\s*;?/gm;
@@ -529,44 +376,21 @@ function parseModuleDeps(code, absPath, { includeDynamic = false } = {}) {
     reexports.push({ full: m[0], list: m[1].trim(), spec: m[2].trim() });
   }
 
-  if (includeDynamic && absPath === archiveLoaderAbs) {
-    const dynRe = /import\(\s*['"](\.\/[^'"]+\.js)['"]\s*\)/g;
-    while ((m = dynRe.exec(code)) !== null) {
-      dynamicImports.push({ full: m[0], spec: m[1].trim() });
-    }
-  }
-
-  return { imports, reexports, dynamicImports };
-}
-
-function readSourceForBundling(absPath) {
-  if (absPath === archiveLoaderAbs) {
-    if (!fullArchive) {
-      return ARCHIVE_LOADER_HTTP_CHUNK;
-    }
-    const raw = fs.readFileSync(absPath, 'utf8');
-    return `if (typeof window !== 'undefined') window.__SONORA_ARCHIVE_BUNDLED__ = true;\n${raw}`;
-  }
-  return fs.readFileSync(absPath, 'utf8');
+  return { imports, reexports };
 }
 
 function visit(absPath) {
   if (visited.has(absPath)) return;
   visited.add(absPath);
-  const code = readSourceForBundling(absPath);
-  const { imports, reexports, dynamicImports } = parseModuleDeps(code, absPath, {
-    includeDynamic: fullArchive && absPath === archiveLoaderAbs,
-  });
+  const code = fs.readFileSync(absPath, 'utf8');
+  const { imports, reexports } = parseModuleDeps(code);
   for (const imp of imports) {
     visit(resolveImport(absPath, imp.spec));
   }
   for (const re of reexports) {
     visit(resolveImport(absPath, re.spec));
   }
-  for (const dyn of dynamicImports) {
-    visit(resolveImport(absPath, dyn.spec));
-  }
-  orderedFiles.push({ absPath, code, imports, reexports, dynamicImports });
+  orderedFiles.push({ absPath, code, imports, reexports });
 }
 
 function parseExportList(listStr) {
@@ -589,9 +413,7 @@ function compileBundledModule({
   code,
   imports,
   reexports,
-  dynamicImports,
   isEntry = false,
-  assignPrefix = null,
 }) {
   const relId = path.relative(rendererDir, absPath).replace(/\\/g, '/');
   let body = code;
@@ -616,12 +438,6 @@ function compileBundledModule({
       replacement = `const ${imp.clause} = __mods[${JSON.stringify(targetRel)}].default;`;
     }
     body = body.replace(imp.full, () => `\n${replacement}\n`);
-  }
-
-  // Rewrite dynamic imports to Promise.resolve(__mods[target])
-  for (const dyn of dynamicImports) {
-    const targetRel = path.relative(rendererDir, resolveImport(absPath, dyn.spec)).replace(/\\/g, '/');
-    body = body.replace(dyn.full, () => `Promise.resolve(__mods[${JSON.stringify(targetRel)}])`);
   }
 
   // Rewrite re-exports: export { a, b as c } from '...'
@@ -684,7 +500,7 @@ function compileBundledModule({
 
   const compiledCode = isEntry
     ? `(function(){\n${body}\n})();\n`
-    : `${assignPrefix ?? `__mods[${JSON.stringify(relId)}]=`}(function(){\n${body}${exportBlock}\n})();\n`;
+    : `__mods[${JSON.stringify(relId)}]=(function(){\n${body}${exportBlock}\n})();\n`;
 
   return { relId, rawBytes, compactedBytes, compiledCode };
 }
@@ -761,231 +577,11 @@ finalHtml = finalHtml.replace(
 );
 
 const totalBytes = Buffer.byteLength(finalHtml);
-
-const WEBGL_ARCHIVE_SPECS = new Set(['./webgl-shaders-archive.js']);
-const CINEMA_ARCHIVE_SPECS = new Set([
-  './cinema-scenes-archive-core.js',
-  './cinema-scenes-batch1.js',
-  './cinema-scenes-fluid.js',
-  './cinema-scenes-rebuilds.js',
-  './cinema-scenes-batch3.js',
-  './cinema-scenes-batch4.js',
-  './cinema-scenes-batch5.js',
-  './cinema-scenes-batch6.js',
-]);
-
-function buildEngineRegistrationJs(kind) {
-  if (kind === 'webgl') {
-    return `
-const { SonoraWebGLEngine } = __mods['webgl-engine.js'];
-const { COMMON_HEADER, VOXEL_STRAND_GLSL } = SonoraWebGLEngine.getCommonShaderDeps();
-SonoraWebGLEngine.registerArchivedShaders(
-  __mods['webgl-shaders-archive.js'].buildArchivedWebGLShaders(COMMON_HEADER, VOXEL_STRAND_GLSL)
-);
-`;
-  }
-  if (kind === 'cinema') {
-    return `
-const { registerArchivedCinemaBuilders } = __mods['cinema-scenes.js'];
-const cinCore = __mods['cinema-scenes-archive-core.js'];
-const cinBatch1 = __mods['cinema-scenes-batch1.js'];
-const cinFluid = __mods['cinema-scenes-fluid.js'];
-const cinRebuilds = __mods['cinema-scenes-rebuilds.js'];
-const cinBatch3 = __mods['cinema-scenes-batch3.js'];
-const cinBatch4 = __mods['cinema-scenes-batch4.js'];
-const cinBatch5 = __mods['cinema-scenes-batch5.js'];
-const cinBatch6 = __mods['cinema-scenes-batch6.js'];
-registerArchivedCinemaBuilders({
-  'caldera-infrasound': cinCore.buildCalderaInfrasoundScene,
-  'theia-impact': cinCore.buildTheiaImpactScene,
-  'neon-rain': cinBatch1.buildNeonRainScene,
-  'iceland-aurora': cinBatch1.buildIcelandAuroraScene,
-  'solar-eclipse': cinBatch1.buildSolarEclipseScene,
-  'dolomites-alpenglow': cinBatch1.buildDolomitesAlpenglowScene,
-  'sahara-dunes': cinBatch1.buildSaharaDunesScene,
-  'abyssal-ink-gold': cinFluid.buildAbyssalInkGoldScene,
-  'pelagic-swell': cinFluid.buildPelagicSwellScene,
-  'supercell-mesocyclone': cinFluid.buildSupercellMesocycloneScene,
-  'metro-monorail': cinRebuilds.buildMetroMonorailScene,
-  'orbital-observatory': cinRebuilds.buildOrbitalObservatoryScene,
-  'subglacial-cavern': cinRebuilds.buildSubglacialCavernScene,
-  'hydrothermal-vents': cinRebuilds.buildHydrothermalVentsScene,
-  'kyoto-bamboo-rain': cinBatch3.buildKyotoBambooRainScene,
-  'venice-canal': cinBatch3.buildVeniceCanalScene,
-  'cosmic-web': cinBatch3.buildCosmicWebScene,
-  'ligo-chirp': cinBatch3.buildLigoChirpScene,
-  'gargantua-accretion': cinBatch4.buildGargantuaAccretionScene,
-  'anamorphic-rig': cinBatch4.buildAnamorphicRigScene,
-  'bose-einstein': cinBatch4.buildBoseEinsteinScene,
-  'cathedral-rose': cinBatch5.buildCathedralRoseScene,
-  'holographic-stage': cinBatch5.buildHolographicStageScene,
-  'neon-gallery': cinBatch5.buildNeonGalleryScene,
-  'fog-matrix': cinBatch6.buildFogMatrixScene,
-  'schlieren-mach': cinBatch6.buildSchlierenMachScene,
-  'starling-murmuration': cinBatch6.buildStarlingMurmurationScene,
-  'brutalist-sanctuary': cinBatch6.buildBrutalistSanctuaryScene,
-});
-`;
-  }
-  return `
-const { SonoraCanvasEngine } = __mods['canvas-engine.js'];
-const { CarAudioDeckRenderer } = __mods['car-audio-decks.js'];
-CarAudioDeckRenderer.registerArchivedCarModules({
-  video: __mods['car-video-decks.js'],
-  legends: __mods['car-legends-decks.js'],
-  icons: __mods['car-icons-decks.js'],
-});
-__mods['canvas-classic-archive.js'].installClassicCanvasArchive(SonoraCanvasEngine);
-SonoraCanvasEngine.registerArchivedSuites({
-  aero: __mods['aero-suite.js'].AeroSuiteEngine,
-  win: __mods['windows-suites.js'].WindowsSuitesEngine,
-  cls: __mods['classic-abstract-viz.js'].ClassicAbstractVizEngine,
-  alien: __mods['alien-decks.js'].AlienDeckRenderer,
-  fallout: __mods['fallout-decks.js'].FalloutDeckRenderer,
-  art: __mods['creative-viz.js'].CreativeVizEngine,
-  hokusai: __mods['hokusai-suite.js'].HokusaiSuiteEngine,
-  wyland: __mods['wyland-suite.js'].WylandSuiteEngine,
-  phenomena: __mods['phenomena-suite.js'].PhenomenaSuiteEngine,
-  skunk: __mods['skunkworks-suite.js'].SkunkWorksSuiteEngine,
-  arch: __mods['sonic-architect-suite.js'].SonicArchitectSuiteEngine,
-  retro: __mods['retro-computing-suite.js'].RetroComputingSuiteEngine,
-  tele: __mods['broadcast-telemetry-suite.js'].BroadcastTelemetrySuite,
-  bio: __mods['biomedical-lab-suite.js'].BiomedicalLabSuite,
-  astro: __mods['astrophysics-space-suite.js'].AstrophysicsSpaceSuite,
-  net: __mods['cyber-netops-suite.js'].CyberNetopsSuite,
-  geo: __mods['geophysics-weather-suite.js'].GeophysicsWeatherSuite,
-  horo: __mods['horology-automata-suite.js'].HorologyAutomataSuite,
-  mod: __mods['modular-eurorack-suite.js'].ModularEurorackSuite,
-  phys: __mods['psychoacoustic-suite.js'].PsychoacousticSuite,
-  cine: __mods['cinematic-worlds-suite.js'].CinematicWorldsSuite,
-  qcos: __mods['quantum-cosmos-suite.js'].QuantumCosmosSuite,
-  bio8: __mods['organic-bio-suite.js'].OrganicBioSuite,
-  arc8: __mods['cyber-arcade-suite.js'].CyberArcadeSuite,
-  kin8: __mods['kinetic-sculpture-suite.js'].KineticSculptureSuite,
-  auto8: __mods['luxury-automotive-suite.js'].LuxuryAutomotiveSuite,
-  lit8: __mods['architectural-light-suite.js'].ArchitecturalLightSuite,
-  ndsp: __mods['nextgen-dsp-suite.js'].NextGenDspSuite,
-  pcb: __mods['circuit-pcb-suite.js'].CircuitPcbSuite,
-  bench: __mods['studio-benchmark-suite.js'].StudioBenchmarkSuite,
-});
-`;
-}
-
-const archiveChunkInfos = [];
-if (!fullArchive) {
-  const archiveLoaderRaw = fs.readFileSync(archiveLoaderAbs, 'utf8');
-  const archDeps = parseModuleDeps(archiveLoaderRaw, archiveLoaderAbs, { includeDynamic: true });
-  const engineSpecs = { webgl: [], cinema: [], canvas: [] };
-  for (const dyn of archDeps.dynamicImports) {
-    if (WEBGL_ARCHIVE_SPECS.has(dyn.spec)) {
-      engineSpecs.webgl.push(dyn.spec);
-    } else if (CINEMA_ARCHIVE_SPECS.has(dyn.spec)) {
-      engineSpecs.cinema.push(dyn.spec);
-    } else {
-      engineSpecs.canvas.push(dyn.spec);
-    }
-  }
-
-  const leaked = new Set();
-  for (const kind of ['webgl', 'cinema', 'canvas']) {
-    const engineVisited = new Set();
-    const engineOrderedFiles = [];
-    let sharedExcludedCount = 0;
-
-    const visitEngine = (absPath) => {
-      if (visited.has(absPath)) {
-        sharedExcludedCount++;
-        return;
-      }
-      if (engineVisited.has(absPath)) return;
-      engineVisited.add(absPath);
-      const code = fs.readFileSync(absPath, 'utf8');
-      const deps = parseModuleDeps(code, absPath, { includeDynamic: false });
-      for (const imp of deps.imports) {
-        visitEngine(resolveImport(absPath, imp.spec));
-      }
-      for (const re of deps.reexports) {
-        visitEngine(resolveImport(absPath, re.spec));
-      }
-      engineOrderedFiles.push({ absPath, code, ...deps });
-    };
-
-    for (const spec of engineSpecs[kind]) {
-      visitEngine(resolveImport(archiveLoaderAbs, spec));
-    }
-
-    for (const mod of engineOrderedFiles) {
-      const relId = path.relative(rendererDir, mod.absPath).replace(/\\/g, '/');
-      if (preMinMainJs.includes(`__mods[${JSON.stringify(relId)}]=`)) {
-        leaked.add(relId);
-      }
-    }
-
-    const chunkName = `sonora-archive-${kind}.js`;
-    const outChunkPath = path.resolve(projectRoot, chunkName);
-    const kindLit = JSON.stringify(kind);
-    const archChunks = [];
-    archChunks.push('(function(){\n"use strict";\n');
-    archChunks.push(`function __install(){\nconst __mods=window.__SONORA_MODS__;\nif(!__mods)return false;\n`);
-    archChunks.push(`if(window.__SONORA_ARCHIVE_LOADED_ENGINES__&&window.__SONORA_ARCHIVE_LOADED_ENGINES__[${kindLit}])return true;\n`);
-    for (const mod of engineOrderedFiles) {
-      const relId = path.relative(rendererDir, mod.absPath).replace(/\\/g, '/');
-      const idKey = JSON.stringify(relId);
-      const compiled = compileBundledModule({
-        ...mod,
-        isEntry: false,
-        assignPrefix: `if(!__mods[${idKey}])__mods[${idKey}]=`,
-      });
-      archChunks.push(compiled.compiledCode);
-    }
-    archChunks.push(buildEngineRegistrationJs(kind));
-    archChunks.push(`window.__SONORA_ARCHIVE_LOADED_ENGINES__=window.__SONORA_ARCHIVE_LOADED_ENGINES__||{};\n`);
-    archChunks.push(`window.__SONORA_ARCHIVE_LOADED_ENGINES__[${kindLit}]=true;\n`);
-    archChunks.push(
-      'if(window.__SONORA_ARCHIVE_LOADED_ENGINES__.webgl&&window.__SONORA_ARCHIVE_LOADED_ENGINES__.cinema&&window.__SONORA_ARCHIVE_LOADED_ENGINES__.canvas){window.__SONORA_ARCHIVE_CHUNK_LOADED__=true;}\n'
-    );
-    archChunks.push('return true;\n}\n');
-    archChunks.push('window.__SONORA_ARCHIVE_READY_BY_ENGINE__=window.__SONORA_ARCHIVE_READY_BY_ENGINE__||{};\n');
-    archChunks.push(
-      `if(window.__SONORA_MODS__){window.__SONORA_ARCHIVE_READY_BY_ENGINE__[${kindLit}]=Promise.resolve(__install());}` +
-      `else if(window.__SONORA_BOOT_READY__&&typeof window.__SONORA_BOOT_READY__.then==='function'){window.__SONORA_ARCHIVE_READY_BY_ENGINE__[${kindLit}]=window.__SONORA_BOOT_READY__.then(function(){return __install();},function(){return false;});}` +
-      `else{window.__SONORA_ARCHIVE_READY_BY_ENGINE__[${kindLit}]=Promise.resolve(false);}\n`
-    );
-    archChunks.push('})();\n');
-
-    const preMinChunkJs = archChunks.join('');
-    new vm.Script(preMinChunkJs, { filename: chunkName });
-    const chunkMinResult = minifyWithBun(preMinChunkJs, chunkName);
-    new vm.Script(chunkMinResult.code, { filename: chunkName });
-    fs.writeFileSync(outChunkPath, chunkMinResult.code);
-
-    archiveChunkInfos.push({
-      kind,
-      path: outChunkPath,
-      bytes: Buffer.byteLength(chunkMinResult.code),
-      moduleCount: engineOrderedFiles.length,
-      sharedExcludedCount,
-      bunUsed: chunkMinResult.bunUsed,
-    });
-  }
-
-  // Hard check: ensure zero archive-only modules from any of the 3 chunks leaked into sonora-standalone.html
-  if (leaked.size > 0) {
-    throw new Error(`Archive modules leaked into ${path.basename(outHtmlPath)}: ${Array.from(leaked).join(', ')}`);
-  }
-}
-
 fs.writeFileSync(outHtmlPath, finalHtml);
 
-const modeLabel = fullArchive ? 'FULL ARCHIVE' : 'STUDIO STANDALONE';
 console.log(
-  `Built ${path.basename(outHtmlPath)} [${modeLabel}] — ${totalBytes} bytes (${(totalBytes / (1024 * 1024)).toFixed(2)} MB, ${orderedFiles.length} modules, three=${path.basename(threeModulePath)}, minify=${bunUsed ? 'bun' : 'lexer'})`
+  `Built ${path.basename(outHtmlPath)} [STANDALONE] — ${totalBytes} bytes (${(totalBytes / (1024 * 1024)).toFixed(2)} MB, ${orderedFiles.length} modules, three=${path.basename(threeModulePath)}, minify=${bunUsed ? 'bun' : 'lexer'})`
 );
-for (const info of archiveChunkInfos) {
-  console.log(
-    `Built ${path.basename(info.path)} [ARCHIVE:${info.kind.toUpperCase()}] — ${info.bytes} bytes (${(info.bytes / (1024 * 1024)).toFixed(2)} MB, ${info.moduleCount} modules, sharedExcludedRefs=${info.sharedExcludedCount}, minify=${info.bunUsed ? 'bun' : 'lexer'})`
-  );
-}
 
 if (process.argv.includes('--stats')) {
   stats.sort((a, b) => b.compactedBytes - a.compactedBytes);

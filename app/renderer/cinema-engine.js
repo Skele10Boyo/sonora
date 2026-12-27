@@ -1167,8 +1167,10 @@ export class SonoraCinemaEngine {
     });
 
     // Explicit WebGL2 context loss & seamless restoration handlers
+    this._wasActiveBeforeContextLoss = false;
     this._onContextLost = (e) => {
-      e.preventDefault();
+      e?.preventDefault?.();
+      this._wasActiveBeforeContextLoss = Boolean(this.active);
       this.timerRing.reset();
       this._contextLost = true;
       this.contextLossCount += 1;
@@ -1188,13 +1190,19 @@ export class SonoraCinemaEngine {
         this._detectGpuInfo(restoredGl);
         this.library?.dispose?.();
         this.library = createProceduralLibrary(this.renderer);
+        if (this.audioSpectrumTex) this.audioSpectrumTex.needsUpdate = true;
+        if (this.scopeWaveTex) this.scopeWaveTex.needsUpdate = true;
         const restoredSamples = (!this.offscreen && !this.effectiveSoftwareGl && this.hdrFloatSupported) ? 4 : 0;
         this._syncHdrTargetSamples(restoredSamples);
-        this._configureBloomPyramid(5);
+        this._configureBloomPyramid(5, { forceRebuild: true });
         this._switchScene(this.mode);
         this.resize();
         this._syncGpuCalibratorContext();
-        this.active = true;
+        this.active = this._wasActiveBeforeContextLoss !== false;
+        this._wasActiveBeforeContextLoss = false;
+        if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+          window.dispatchEvent(new CustomEvent('sonora:webgl-context-restored', { detail: { engine: 'cinema3d' } }));
+        }
       } catch (err) {
         console.error('[Sonora Cinema3D] WebGL2 context restore failed:', err);
       }
@@ -2259,6 +2267,20 @@ export class SonoraCinemaEngine {
     if (this.isMounted) {
       this._disposeCurrentScene();
     }
+  }
+
+  simulateContextLossForTest() {
+    if (this._onContextLost) {
+      this._onContextLost({ preventDefault() {} });
+    }
+    if (this._onContextRestored) {
+      this._onContextRestored();
+    }
+    return {
+      contextLossCount: this.contextLossCount,
+      contextLost: this._contextLost,
+      active: this.active,
+    };
   }
 
   dispose() {

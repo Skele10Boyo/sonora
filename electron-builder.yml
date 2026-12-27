@@ -20,12 +20,6 @@ files:
 extraResources:
   - from: sonora-standalone.html
     to: sonora-standalone.html
-  - from: sonora-archive-webgl.js
-    to: sonora-archive-webgl.js
-  - from: sonora-archive-cinema.js
-    to: sonora-archive-cinema.js
-  - from: sonora-archive-canvas.js
-    to: sonora-archive-canvas.js
   - from: Install-Audio-Driver.cmd
     to: Install-Audio-Driver.cmd
 win:

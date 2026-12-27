@@ -580,6 +580,7 @@ export class SonoraAudioEngine {
     this.analyserMain = this.ctx.createAnalyser();
     this.analyserFast = this.ctx.createAnalyser();
     this.analyserPre = this.ctx.createAnalyser();
+    this.analyserPost = this.ctx.createAnalyser();
     this.analyserMid = this.ctx.createAnalyser();
     this.analyserSide = this.ctx.createAnalyser();
     this.analyserL.fftSize = 1024;
@@ -587,6 +588,7 @@ export class SonoraAudioEngine {
     this.analyserMain.fftSize = 4096;
     this.analyserFast.fftSize = 1024;
     this.analyserPre.fftSize = 2048;
+    this.analyserPost.fftSize = 2048;
     this.analyserMid.fftSize = 1024;
     this.analyserSide.fftSize = 1024;
     this.analyserL.smoothingTimeConstant = 0;
@@ -594,6 +596,7 @@ export class SonoraAudioEngine {
     this.analyserMain.smoothingTimeConstant = 0;
     this.analyserFast.smoothingTimeConstant = 0;
     this.analyserPre.smoothingTimeConstant = 0;
+    this.analyserPost.smoothingTimeConstant = 0;
     this.analyserMid.smoothingTimeConstant = 0;
     this.analyserSide.smoothingTimeConstant = 0;
 
@@ -680,6 +683,8 @@ export class SonoraAudioEngine {
     this.msSideSum.connect(this.analyserSide);
     this.analyserSide.connect(this.silentPull);
     this.analyserTapNode.connect(this.silentPull);
+    this.tapBus.connect(this.analyserPost);
+    this.analyserPost.connect(this.silentPull);
     this.tapBus.connect(this.silentPull);
     this.silentPull.connect(this.ctx.destination);
     this.recordTapOn = false;
@@ -713,6 +718,12 @@ export class SonoraAudioEngine {
     this.floatDbMain = new Float32Array(nBins);
     this.floatDbFast = new Float32Array(this.analyserFast.frequencyBinCount); // 512
     this.floatDbPre = new Float32Array(this.analyserPre.frequencyBinCount);   // 1024
+    this.floatDbPost = new Float32Array(this.analyserPost.frequencyBinCount); // 1024
+    this.timePre = new Float32Array(this.analyserPre.fftSize);                // 2048
+    this.timePost = new Float32Array(this.analyserPost.fftSize);              // 2048
+    this.floatDbPre.fill(-140);
+    this.floatDbPost.fill(-140);
+    this._transferSynth = null;
     this.floatDbMid = new Float32Array(msBins);
     this.floatDbSide = new Float32Array(msBins);
     this.specFloat = new Float32Array(nBins);
@@ -839,6 +850,20 @@ export class SonoraAudioEngine {
       specSide: this.specSide,
       floatDbMid: this.floatDbMid,
       floatDbSide: this.floatDbSide,
+      floatDbMain: this.floatDbMain,
+      floatDbPre: this.floatDbPre,
+      floatDbPost: this.floatDbPost,
+      timePre: this.timePre,
+      timePost: this.timePost,
+      transferSampleRate: this.ctx.sampleRate,
+      transferLookaheadSamples: 0,
+      masterBypass: false,
+      graphicEq10: this.graphicEq10,
+      parametricEq4: this.parametricEq4,
+      calEqProfile: this._autoEqProfile,
+      calBypass: this._autoEqBypass,
+      dbfbFreq: this.dbfbFreq,
+      dbfbAmount: this.dbfbAmount,
       msActive: false,
       preActive: false,
       frozenActive: false,
@@ -1604,6 +1629,208 @@ export class SonoraAudioEngine {
   setTransferTapActive(on) {
     this._transferTapActive = Boolean(on);
     return this._transferTapActive;
+  }
+
+  _ensureTransferSynth() {
+    if (this._transferSynth) return this._transferSynth;
+    const N = 2048;
+    const bins = N >> 1;
+    const bits = 11;
+    const rev = new Uint32Array(N);
+    for (let i = 0; i < N; i++) {
+      let x = i;
+      let r = 0;
+      for (let b = 0; b < bits; b++) {
+        r = (r << 1) | (x & 1);
+        x >>>= 1;
+      }
+      rev[i] = r;
+    }
+    const cos = new Float64Array(bins);
+    const sin = new Float64Array(bins);
+    for (let i = 0; i < bins; i++) {
+      const a = (2 * Math.PI * i) / N;
+      cos[i] = Math.cos(a);
+      sin[i] = Math.sin(a);
+    }
+    this._transferSynth = {
+      N,
+      bins,
+      rev,
+      cos,
+      sin,
+      freqs: new Float32Array(bins),
+      gainDb: new Float32Array(bins),
+      phaseDeg: new Float32Array(bins),
+      coherence: new Float32Array(bins),
+      floatDbPre: new Float32Array(bins),
+      floatDbPost: new Float32Array(bins),
+      timePre: new Float32Array(N),
+      timePost: new Float32Array(N),
+      reX: new Float64Array(N),
+      imX: new Float64Array(N),
+      reY: new Float64Array(N),
+      imY: new Float64Array(N),
+      basePhi: new Float64Array(bins),
+    };
+    // Deterministic pseudo-random excitation phase table (zero Math.random allocations)
+    let seed = 0x51a7f3c9;
+    for (let k = 0; k < bins; k++) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      this._transferSynth.basePhi[k] = (seed / 4294967296) * Math.PI * 2;
+    }
+    return this._transferSynth;
+  }
+
+  _ifftRealInto(re, im, out, synth, scale) {
+    const { N, rev, cos, sin } = synth;
+    for (let i = 0; i < N; i++) {
+      const j = rev[i];
+      if (j > i) {
+        let t = re[i]; re[i] = re[j]; re[j] = t;
+        t = im[i]; im[i] = im[j]; im[j] = t;
+      }
+    }
+    for (let size = 2; size <= N; size <<= 1) {
+      const half = size >> 1;
+      const step = N / size;
+      for (let start = 0; start < N; start += size) {
+        for (let i = 0, k = 0; i < half; i++, k += step) {
+          const wr = cos[k];
+          const wi = sin[k]; // positive sign for inverse FFT
+          const even = start + i;
+          const odd = even + half;
+          const ro = re[odd];
+          const io = im[odd];
+          const tr = wr * ro - wi * io;
+          const ti = wr * io + wi * ro;
+          re[odd] = re[even] - tr;
+          im[odd] = im[even] - ti;
+          re[even] += tr;
+          im[even] += ti;
+        }
+      }
+    }
+    for (let i = 0; i < N; i++) {
+      out[i] = re[i] * scale;
+    }
+  }
+
+  /**
+   * Zero-GC synthetic pre/post dual-FFT showcase telemetry reflecting live EQ, GEQ10,
+   * PEQ4, AutoEQ, DBFB, DSEE, Soundfield decorrelation, and exact A/B Dry bypass flatness.
+   */
+  synthesizeTransferShowcaseTelemetry(dspState = null, timeSec = 0) {
+    const s = this._ensureTransferSynth();
+    const { N, bins, freqs, gainDb, phaseDeg, coherence, floatDbPre, floatDbPost, timePre, timePost, reX, imX, reY, imY, basePhi } = s;
+    const ds = dspState && typeof dspState === 'object' ? dspState : null;
+    const sr = Math.max(8000, Number(ds?.sampleRate) || this.ctx.sampleRate || 48000);
+    const t = Number.isFinite(Number(timeSec)) ? Number(timeSec) : 0;
+
+    for (let k = 0; k < bins; k++) {
+      freqs[k] = k === 0 ? 1 : (k * sr) / N;
+    }
+
+    const abDry = Boolean(ds?.abDry ?? ds?.masterBypass ?? this.masterBypass);
+    const evalOpts = {
+      sampleRate: sr,
+      abDry,
+      eqBypass: ds?.eqBypass !== undefined ? Boolean(ds.eqBypass) : this.eqBypass,
+      calBypass: ds?.calBypass !== undefined ? Boolean(ds.calBypass) : this._autoEqBypass,
+      eqGains: ds?.eqGains || this.eqGains,
+      eqFreqs: ds?.eqFreqs || this.eqFreqs,
+      eqQs: ds?.eqQs || this.eqQs,
+      graphicEq10: ds?.graphicEq10 || this.graphicEq10,
+      parametricEq4: ds?.parametricEq4 || this.parametricEq4,
+      calProfile: ds?.calProfile !== undefined ? ds.calProfile : (ds?.calEqProfile !== undefined ? ds.calEqProfile : this._autoEqProfile),
+      dbfb: ds?.dbfb !== undefined ? Boolean(ds.dbfb) : this.dbfbEnabled,
+      dbfbFreq: Number.isFinite(Number(ds?.dbfbFreq)) ? Number(ds.dbfbFreq) : this.dbfbFreq,
+      dsee: ds?.dsee !== undefined ? Boolean(ds.dsee) : this.dseeEnabled,
+      soundfield: ds?.soundfield !== undefined ? ds.soundfield : this.soundfieldMode,
+      soundfieldMix: Number.isFinite(Number(ds?.sfMix ?? ds?.soundfieldMix)) ? Number(ds?.sfMix ?? ds?.soundfieldMix) : this.soundfieldMix,
+      decayScale: Number.isFinite(Number(ds?.decayScale)) ? Number(ds.decayScale) : this.decayScale,
+      hfDamping: Number.isFinite(Number(ds?.hfDamping)) ? Number(ds.hfDamping) : this.hfDamping,
+    };
+
+    if (this.inlineDsp?.evaluateAnalyticalTransferSpectrum) {
+      this.inlineDsp.evaluateAnalyticalTransferSpectrum(freqs, gainDb, phaseDeg, coherence, evalOpts);
+    } else {
+      gainDb.fill(0);
+      phaseDeg.fill(0);
+      coherence.fill(1);
+    }
+
+    reX[0] = 0; imX[0] = 0;
+    reY[0] = 0; imY[0] = 0;
+    reX[bins] = 0; imX[bins] = 0;
+    reY[bins] = 0; imY[bins] = 0;
+    floatDbPre[0] = -96;
+    floatDbPost[0] = -96;
+
+    const degToRad = Math.PI / 180;
+    const invLogBase = 20 / Math.LN10;
+    for (let k = 1; k < bins; k++) {
+      const f = freqs[k];
+      // Broadband pink (-3 dB/oct) excitation anchored ~-22 dBFS @ 100 Hz with gentle temporal breathing
+      const pulse = 1 + 0.08 * Math.sin(t * 2.1 + k * 0.07) + 0.04 * Math.cos(t * 0.85 - k * 0.025);
+      const mag = 0.085 * Math.sqrt(100 / Math.max(20, f)) * pulse;
+      const phi = basePhi[k] + t * (0.6 + (k % 7) * 0.13);
+      const xr = mag * Math.cos(phi);
+      const xi = mag * Math.sin(phi);
+      const mk = N - k;
+
+      reX[k] = xr;
+      imX[k] = xi;
+      reX[mk] = xr;
+      imX[mk] = -xi;
+      floatDbPre[k] = Math.max(-96, Math.log(Math.max(1e-7, mag)) * invLogBase);
+
+      if (abDry) {
+        reY[k] = xr;
+        imY[k] = xi;
+        reY[mk] = xr;
+        imY[mk] = -xi;
+        floatDbPost[k] = floatDbPre[k];
+      } else {
+        const gLin = Math.pow(10, gainDb[k] / 20);
+        const ph = phaseDeg[k] * degToRad;
+        const c = coherence[k] < 0 ? 0 : (coherence[k] > 1 ? 1 : coherence[k]);
+        const sc = Math.sqrt(c);
+        const sd = Math.sqrt(1 - c);
+        const hr = gLin * Math.cos(ph) * sc;
+        const hi = gLin * Math.sin(ph) * sc;
+        const phiOrth = phi + Math.PI * 0.5 + 2.399963229728653 * k + t * 1.9;
+        const dMag = gLin * sd * mag;
+        const yr = (xr * hr - xi * hi) + dMag * Math.cos(phiOrth);
+        const yi = (xr * hi + xi * hr) + dMag * Math.sin(phiOrth);
+        reY[k] = yr;
+        imY[k] = yi;
+        reY[mk] = yr;
+        imY[mk] = -yi;
+        const postMag = Math.hypot(yr, yi);
+        floatDbPost[k] = Math.max(-96, Math.log(Math.max(1e-7, postMag)) * invLogBase);
+      }
+    }
+
+    // Scale inverse FFT so time-domain waveforms sit cleanly inside [-0.9, +0.9]
+    const ifftScale = 0.085;
+    this._ifftRealInto(reX, imX, timePre, s, ifftScale);
+    this._ifftRealInto(reY, imY, timePost, s, ifftScale);
+
+    return {
+      floatDbPre,
+      floatDbPost,
+      timePre,
+      timePost,
+      transferSampleRate: sr,
+      transferLookaheadSamples: 0,
+      masterBypass: abDry,
+      soundfield: abDry ? 'off' : evalOpts.soundfield,
+      sfMix: abDry ? 0 : evalOpts.soundfieldMix,
+      gainDb,
+      phaseDeg,
+      coherence,
+    };
   }
 
   loadCustomIrArrayBuffer(arrayBuffer, name = 'Custom IR') {
@@ -2983,6 +3210,10 @@ export class SonoraAudioEngine {
         this.freqR.fill(0);
         this.specFloat.fill(0);
         this.specPreSmooth.fill(0);
+        this.floatDbPre.fill(-140);
+        this.floatDbPost.fill(-140);
+        this.timePre.fill(0);
+        this.timePost.fill(0);
         this.specMid.fill(0);
         this.specSide.fill(0);
         freqToNote(0, this.pitch);
@@ -3037,14 +3268,32 @@ export class SonoraAudioEngine {
       out.lufsHistLen = this.lufsHistLen;
       out.subFrameTransients = null;
       out.dbfb = this.dbfbEnabled; out.dsee = this.dseeEnabled;
+      out.dbfbFreq = this.dbfbFreq;
+      out.dbfbAmount = this.dbfbAmount;
+      out.eqBypass = this.eqBypass;
+      out.masterBypass = Boolean(this.masterBypass);
       out.soundfield = this.soundfieldMode;
-      out.sfMix = this.sfMix;
+      out.sfMix = this.soundfieldMix;
       out.roomSize = this.roomSize;
       out.tapeDrive = this.tapeDrive;
       out.delayMix = this.delayMix;
       out.limiterCeiling = this.limiterCeiling;
       out.gainReduction = 0;
+      out.graphicEq10 = this.graphicEq10;
+      out.parametricEq4 = this.parametricEq4;
+      out.calEqProfile = this._autoEqProfile;
+      out.calBypass = this._autoEqBypass;
+      out.floatDbMain = this.floatDbMain;
+      out.floatDbPre = this.floatDbPre;
+      out.floatDbPost = this.floatDbPost;
+      out.timePre = this.timePre;
+      out.timePost = this.timePost;
+      out.transferSampleRate = this.ctx.sampleRate;
+      out.transferLookaheadSamples = this.masteringWorkletActive
+        ? Math.round((this.ctx.sampleRate || 48000) * 0.0015)
+        : 0;
       out.workletActive = this.workletActive;
+      out.masteringWorkletActive = this.masteringWorkletActive;
       out.sampleRate = this.ctx.sampleRate;
       return out;
     }
@@ -3162,6 +3411,10 @@ export class SonoraAudioEngine {
           const v = preSm[i] * silDecay;
           preSm[i] = v < 0.002 ? 0 : v;
         }
+        this.floatDbPre.fill(-140);
+        this.floatDbPost.fill(-140);
+        this.timePre.fill(0);
+        this.timePost.fill(0);
       }
       if (needMsSpec) {
         const mOut = this.specMid, sOut = this.specSide;
@@ -3226,22 +3479,31 @@ export class SonoraAudioEngine {
         }
       }
 
-      // Optional Pre-EQ Ghost Spectrum / Transfer-Coherence Pre-Tap
-      if ((needPreSpec && this.hasActiveDsp()) || this._transferTapActive) {
+      // Optional Pre-EQ Ghost Spectrum / Live Dual-Channel Transfer-Coherence Tap
+      if (needPreSpec || this._transferTapActive) {
         this.analyserPre.getFloatFrequencyData(this.floatDbPre);
-        const preDb = this.floatDbPre;
-        const preSm = this.specPreSmooth;
-        const preTilt = this._tiltPreLut;
-        for (let i = 0; i < preDb.length; i++) {
-          const d = preDb[i] > -140 ? preDb[i] : -140;
-          let norm = 0;
-          if (d > -84.0) {
-            norm = (d + preTilt[i] - minDb) * invSpan;
-            if (norm < 0) norm = 0;
-            else if (norm > 1) norm = 1;
+        this.analyserPost.getFloatFrequencyData(this.floatDbPost);
+        if (typeof this.analyserPre.getFloatTimeDomainData === 'function') {
+          this.analyserPre.getFloatTimeDomainData(this.timePre);
+        }
+        if (typeof this.analyserPost.getFloatTimeDomainData === 'function') {
+          this.analyserPost.getFloatTimeDomainData(this.timePost);
+        }
+        if ((needPreSpec && this.hasActiveDsp()) || this._transferTapActive) {
+          const preDb = this.floatDbPre;
+          const preSm = this.specPreSmooth;
+          const preTilt = this._tiltPreLut;
+          for (let i = 0; i < preDb.length; i++) {
+            const d = preDb[i] > -140 ? preDb[i] : -140;
+            let norm = 0;
+            if (d > -84.0) {
+              norm = (d + preTilt[i] - minDb) * invSpan;
+              if (norm < 0) norm = 0;
+              else if (norm > 1) norm = 1;
+            }
+            const prev = preSm[i];
+            preSm[i] = prev + (norm - prev) * (norm > prev ? aAtt : aRel);
           }
-          const prev = preSm[i];
-          preSm[i] = prev + (norm - prev) * (norm > prev ? aAtt : aRel);
         }
       }
 
@@ -3510,9 +3772,23 @@ export class SonoraAudioEngine {
     out.lufsHistLen = this.lufsHistLen;
     out.dbfb = this.dbfbEnabled && !this.masterBypass;
     out.dbfbFreq = this.dbfbFreq;
+    out.dbfbAmount = this.dbfbAmount;
     out.dsee = this.dseeEnabled && !this.masterBypass;
     out.eqBypass = this.eqBypass;
-    out.masterBypass = this.masterBypass;
+    out.masterBypass = Boolean(this.masterBypass);
+    out.graphicEq10 = this.graphicEq10;
+    out.parametricEq4 = this.parametricEq4;
+    out.calEqProfile = this._autoEqProfile;
+    out.calBypass = this._autoEqBypass;
+    out.floatDbMain = this.floatDbMain;
+    out.floatDbPre = this.floatDbPre;
+    out.floatDbPost = this.floatDbPost;
+    out.timePre = this.timePre;
+    out.timePost = this.timePost;
+    out.transferSampleRate = this.ctx.sampleRate;
+    out.transferLookaheadSamples = this.masteringWorkletActive
+      ? Math.round((this.ctx.sampleRate || 48000) * 0.0015)
+      : 0;
     out.soundfield = this.masterBypass ? 'off' : this.soundfieldMode;
     out.sfMix = this.soundfieldMix;
     out.roomSize = this.roomSize;

@@ -27,7 +27,7 @@ jobs:
       - name: Install dependencies
         run: npm install --no-package-lock
 
-      - name: Build standalone & lazy archive chunks
+      - name: Build native inline standalone
         run: npm run build
 
       - name: Generate Windows 11 desktop icon asset
@@ -51,6 +51,16 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          if (-not (Test-Path 'sonora-standalone.html') -or (Get-Item 'sonora-standalone.html').Length -le 0) {
+            throw 'Missing or empty sonora-standalone.html'
+          }
+          $resourcesDir = 'dist/win-unpacked/resources'
+          if (Test-Path $resourcesDir) {
+            $strayJs = @(Get-ChildItem -Path $resourcesDir -Filter '*.js' -File -ErrorAction SilentlyContinue)
+            if ($strayJs.Count -gt 0) {
+              throw "Unexpected loose JS resource files in ${resourcesDir}: $(($strayJs | ForEach-Object { $_.Name }) -join ', ')"
+            }
+          }
           $setupFiles = @(Get-ChildItem -Path 'dist' -Filter 'Sonora-Setup-*-x64.exe' -File -ErrorAction SilentlyContinue)
           $portableFiles = @(Get-ChildItem -Path 'dist' -Filter 'Sonora-Portable-*-x64.exe' -File -ErrorAction SilentlyContinue)
           if ($setupFiles.Count -eq 0) {

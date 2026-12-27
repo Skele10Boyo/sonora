@@ -7,6 +7,7 @@
 // feedback-loop sink interlock.
 // Zero DOM dependencies so every DSP invariant is unit-testable directly under Node.
 
+import { evaluateAutoEqMagnitudeDb } from './autoeq-parser.js';
 import {
   MasteringDspKernel,
   ISO_GRAPHIC_FREQS,
@@ -785,6 +786,59 @@ function computeRbjCoeffs(type, freqHz, qVal, gainDb, sampleRate) {
   return new Float64Array([b0 * invA0, b1 * invA0, b2 * invA0, a1 * invA0, a2 * invA0]);
 }
 
+function writeRbjCoeffsInto(out, offset, type, freqHz, qVal, gainDb, sampleRate) {
+  const sr = Math.max(8000, sampleRate || 48000);
+  const f0 = Math.max(10, Math.min(sr * 0.49, Number(freqHz) || 1000));
+  const Q = Math.max(0.1, Math.min(20, Number(qVal) || 0.707));
+  const db = Number.isFinite(Number(gainDb)) ? Number(gainDb) : 0;
+  if (Math.abs(db) <= 1e-4) {
+    out[offset] = 1;
+    out[offset + 1] = 0;
+    out[offset + 2] = 0;
+    out[offset + 3] = 0;
+    out[offset + 4] = 0;
+    return false;
+  }
+  const A = Math.pow(10, db / 40);
+  const w0 = (2 * Math.PI * f0) / sr;
+  const cosw = Math.cos(w0);
+  const sinw = Math.sin(w0);
+  const alpha = sinw / (2 * Q);
+
+  let b0 = 1, b1 = 0, b2 = 0, a0 = 1, a1 = 0, a2 = 0;
+  if (type === 'lowshelf') {
+    const twoSqrtAAlpha = 2 * Math.sqrt(A) * alpha;
+    b0 = A * ((A + 1) - (A - 1) * cosw + twoSqrtAAlpha);
+    b1 = 2 * A * ((A - 1) - (A + 1) * cosw);
+    b2 = A * ((A + 1) - (A - 1) * cosw - twoSqrtAAlpha);
+    a0 = (A + 1) + (A - 1) * cosw + twoSqrtAAlpha;
+    a1 = -2 * ((A - 1) + (A + 1) * cosw);
+    a2 = (A + 1) + (A - 1) * cosw - twoSqrtAAlpha;
+  } else if (type === 'highshelf') {
+    const twoSqrtAAlpha = 2 * Math.sqrt(A) * alpha;
+    b0 = A * ((A + 1) + (A - 1) * cosw + twoSqrtAAlpha);
+    b1 = -2 * A * ((A - 1) + (A + 1) * cosw);
+    b2 = A * ((A + 1) + (A - 1) * cosw - twoSqrtAAlpha);
+    a0 = (A + 1) - (A - 1) * cosw + twoSqrtAAlpha;
+    a1 = 2 * ((A - 1) - (A + 1) * cosw);
+    a2 = (A + 1) - (A - 1) * cosw - twoSqrtAAlpha;
+  } else {
+    b0 = 1 + alpha * A;
+    b1 = -2 * cosw;
+    b2 = 1 - alpha * A;
+    a0 = 1 + alpha / A;
+    a1 = -2 * cosw;
+    a2 = 1 - alpha / A;
+  }
+  const invA0 = 1 / a0;
+  out[offset] = b0 * invA0;
+  out[offset + 1] = b1 * invA0;
+  out[offset + 2] = b2 * invA0;
+  out[offset + 3] = a1 * invA0;
+  out[offset + 4] = a2 * invA0;
+  return true;
+}
+
 function applyBiquadInPlace(buf, c) {
   let z1 = 0, z2 = 0;
   const b0 = c[0], b1 = c[1], b2 = c[2], a1 = c[3], a2 = c[4];
@@ -1140,6 +1194,8 @@ export class InlineDspEngine {
     this._irCache = new Map();
     this._bufferCache = new Map();
     this._limiterCurve = makeSoftKneeLimiterCurve(4097, SAFETY_CEILING_LINEAR);
+    this._tfCoeffs = new Float64Array(32 * 5);
+    this._tfCalCoeffs = new Float64Array(10 * 5);
 
     // Optional live WebAudio node handles (wired by SonoraAudioEngine or attachWebAudio)
     this.input = null;
@@ -1714,6 +1770,252 @@ export class InlineDspEngine {
   }
 
   /**
+   * Zero-GC analytical transfer response evaluator across arbitrary frequency grids.
+   * Covers 5-band EQ, 10-band ISO GEQ, 4-band Mastering PEQ, active AutoEQ profile
+   * (via evaluateAutoEqMagnitudeDb), Sony DBFB, DSEE, True-Stereo Soundfield decorrelation,
+   * and strict 0.0 dB / 0.0 deg / 1.00 coherence flattening when abDry (masterBypass) is active.
+   */
+  evaluateAnalyticalTransferSpectrum(freqsHz, outGainDb = null, outPhaseDeg = null, outCoherence = null, opts = null) {
+    const n = freqsHz ? freqsHz.length : 0;
+    if (n === 0) {
+      return { count: 0, abDry: false, soundfield: 'off', soundfieldMix: 0, maxAbsDb: 0, meanCoherence: 1 };
+    }
+
+    const o = opts && typeof opts === 'object' ? opts : null;
+    const sr = Math.max(8000, Number(o?.sampleRate) || this.sampleRate || 48000);
+    const abDry = o?.abDry !== undefined
+      ? Boolean(o.abDry)
+      : (o?.masterBypass !== undefined ? Boolean(o.masterBypass) : this.abDry);
+
+    if (abDry) {
+      for (let i = 0; i < n; i++) {
+        if (outGainDb) outGainDb[i] = 0;
+        if (outPhaseDeg) outPhaseDeg[i] = 0;
+        if (outCoherence) outCoherence[i] = 1;
+      }
+      return { count: n, abDry: true, soundfield: 'off', soundfieldMix: 0, maxAbsDb: 0, meanCoherence: 1 };
+    }
+
+    const eqBypass = o?.eqBypass !== undefined ? Boolean(o.eqBypass) : this.eqBypass;
+    const calBypass = o?.calBypass !== undefined ? Boolean(o.calBypass) : this.calBypass;
+    const eqGains = o?.eqGains || this.eqGains;
+    const eqFreqs = o?.eqFreqs || this.eqFreqs;
+    const eqQs = o?.eqQs || this.eqQs;
+    const geq10 = o?.graphicEq10 || this.graphicEq10;
+    const peq4 = o?.parametricEq4 || this.parametricEq4;
+    const calProfile = o?.calProfile !== undefined ? o.calProfile : (o?.calibrationProfile !== undefined ? o.calibrationProfile : this._calProfile);
+    const dbfb = o?.dbfb !== undefined ? Boolean(o.dbfb) : this.dbfb;
+    const dbfbFreq = Number.isFinite(Number(o?.dbfbFreq)) ? Number(o.dbfbFreq) : this.dbfbFreq;
+    const dsee = o?.dsee !== undefined ? Boolean(o.dsee) : this.dsee;
+    const sfMode = normalizeSoundfieldMode(o?.soundfield !== undefined ? o.soundfield : this.soundfield);
+    const sfMixRaw = o?.soundfieldMix !== undefined ? Number(o.soundfieldMix) : this.soundfieldMix;
+    const sfMix = sfMode === 'off' ? 0 : Math.max(0, Math.min(1, Number.isFinite(sfMixRaw) ? sfMixRaw : 0));
+    const decayScale = Number.isFinite(Number(o?.decayScale)) ? Number(o.decayScale) : this.decayScale;
+    const hfDamping = Number.isFinite(Number(o?.hfDamping)) ? Number(o.hfDamping) : this.hfDamping;
+
+    const coeffs = this._tfCoeffs;
+    let coeffCount = 0;
+
+    if (!eqBypass) {
+      if (eqGains && eqGains.length >= 5) {
+        for (let b = 0; b < 5; b++) {
+          const g = Number(eqGains[b]);
+          if (!Number.isFinite(g) || Math.abs(g) <= 1e-4) continue;
+          const off = coeffCount * 5;
+          if (writeRbjCoeffsInto(coeffs, off, DEFAULT_EQ_TYPES[b], eqFreqs[b] ?? DEFAULT_EQ_FREQS[b], eqQs[b] ?? DEFAULT_EQ_QS[b], g, sr)) {
+            coeffCount++;
+          }
+        }
+      }
+      if (geq10 && geq10.length >= 10) {
+        for (let b = 0; b < 10; b++) {
+          const g = Number(geq10[b]);
+          if (!Number.isFinite(g) || Math.abs(g) <= 1e-4) continue;
+          const off = coeffCount * 5;
+          if (writeRbjCoeffsInto(coeffs, off, 'peaking', ISO_GRAPHIC_FREQS[b], 1.4142135623730951, g, sr)) {
+            coeffCount++;
+          }
+        }
+      }
+      if (Array.isArray(peq4)) {
+        for (let b = 0; b < Math.min(4, peq4.length); b++) {
+          const bd = peq4[b];
+          if (!bd) continue;
+          const g = Number(bd.gainDb !== undefined ? bd.gainDb : bd.gain);
+          if (!Number.isFinite(g) || Math.abs(g) <= 1e-4) continue;
+          const off = coeffCount * 5;
+          if (writeRbjCoeffsInto(coeffs, off, bd.type || 'peaking', bd.freq, bd.q, g, sr)) {
+            coeffCount++;
+          }
+        }
+      }
+    }
+
+    if (dbfb) {
+      const off = coeffCount * 5;
+      if (writeRbjCoeffsInto(coeffs, off, 'peaking', dbfbFreq, 1.15, 5.5, sr)) {
+        coeffCount++;
+      }
+    }
+
+    if (dsee) {
+      const off = coeffCount * 5;
+      if (writeRbjCoeffsInto(coeffs, off, 'highshelf', 10500, 0.707, 3.8, sr)) {
+        coeffCount++;
+      }
+    }
+
+    // Compile active AutoEQ calibration filters (up to 10) for zero-GC phase evaluation
+    // while using evaluateAutoEqMagnitudeDb for the exact AutoEQ magnitude response.
+    const calCoeffs = this._tfCalCoeffs;
+    let calCoeffCount = 0;
+    const useCal = Boolean(calProfile && !calBypass && calProfile.ok !== false && Array.isArray(calProfile.filters) && calProfile.filters.length > 0);
+    if (useCal) {
+      let seen = 0;
+      for (let b = 0; b < calProfile.filters.length && seen < 10; b++) {
+        const bd = calProfile.filters[b];
+        if (!bd || bd.enabled === false) continue;
+        seen++;
+        const g = Number(bd.gainDb !== undefined ? bd.gainDb : bd.gain);
+        if (!Number.isFinite(g) || Math.abs(g) <= 1e-4) continue;
+        const off = calCoeffCount * 5;
+        if (writeRbjCoeffsInto(calCoeffs, off, bd.type || 'peaking', bd.freq, bd.q, g, sr)) {
+          calCoeffCount++;
+        }
+      }
+    }
+
+    const sfProfile = sfMode !== 'off' ? (SOUNDFIELD_ACOUSTIC_PROFILES[sfMode] || null) : null;
+    const sfActive = sfMode !== 'off' && sfMix > 1e-4;
+    let rtNorm = 0;
+    let wetRatio = 0;
+    let hpEff = 95;
+    let lpEff = 7200;
+    if (sfActive) {
+      const baseRt = sfMode === 'custom' ? (this._customIrMeta?.rt60Sec || 1.4) : (sfProfile?.rt60Sec || 0.8);
+      const effRt = Math.max(0, baseRt * decayScale);
+      rtNorm = Math.min(1, effRt / 3.2);
+      const dryGain = Math.cos(sfMix * Math.PI * 0.36);
+      const wetGain = Math.sin(sfMix * Math.PI * 0.5) * 1.18;
+      wetRatio = (wetGain * wetGain) / Math.max(1e-6, dryGain * dryGain + wetGain * wetGain);
+      hpEff = sfProfile?.hpHz || 95;
+      const dampScale = 1.38 - hfDamping * 0.78;
+      lpEff = Math.max(1800, Math.min(18000, (sfProfile?.lpHz || 7200) * dampScale));
+    }
+
+    const twoPiOverSr = (2 * Math.PI) / sr;
+    const radToDeg = 180 / Math.PI;
+    let maxAbsDb = 0;
+    let cohSum = 0;
+
+    for (let i = 0; i < n; i++) {
+      const rawF = Number(freqsHz[i]);
+      const f = Number.isFinite(rawF) && rawF > 0 ? Math.min(sr * 0.495, Math.max(1, rawF)) : 20;
+      const w = twoPiOverSr * f;
+      const cos1 = Math.cos(w);
+      const sin1 = Math.sin(w);
+      const cos2 = Math.cos(2 * w);
+      const sin2 = Math.sin(2 * w);
+
+      let totalDb = 0;
+      let totalRad = 0;
+
+      for (let c = 0; c < coeffCount; c++) {
+        const off = c * 5;
+        const b0 = coeffs[off];
+        const b1 = coeffs[off + 1];
+        const b2 = coeffs[off + 2];
+        const a1 = coeffs[off + 3];
+        const a2 = coeffs[off + 4];
+        const numR = b0 + b1 * cos1 + b2 * cos2;
+        const numI = -(b1 * sin1 + b2 * sin2);
+        const denR = 1 + a1 * cos1 + a2 * cos2;
+        const denI = -(a1 * sin1 + a2 * sin2);
+        const numSq = numR * numR + numI * numI;
+        const denSq = Math.max(1e-24, denR * denR + denI * denI);
+        totalDb += 10 * Math.log10(Math.max(1e-24, numSq / denSq));
+        totalRad += Math.atan2(numI, numR) - Math.atan2(denI, denR);
+      }
+
+      if (useCal) {
+        totalDb += evaluateAutoEqMagnitudeDb(calProfile, f, sr);
+        for (let c = 0; c < calCoeffCount; c++) {
+          const off = c * 5;
+          const b0 = calCoeffs[off];
+          const b1 = calCoeffs[off + 1];
+          const b2 = calCoeffs[off + 2];
+          const a1 = calCoeffs[off + 3];
+          const a2 = calCoeffs[off + 4];
+          const numR = b0 + b1 * cos1 + b2 * cos2;
+          const numI = -(b1 * sin1 + b2 * sin2);
+          const denR = 1 + a1 * cos1 + a2 * cos2;
+          const denI = -(a1 * sin1 + a2 * sin2);
+          totalRad += Math.atan2(numI, numR) - Math.atan2(denI, denR);
+        }
+      }
+
+      let coh = 1.0;
+      if (sfActive) {
+        const fSq = f * f;
+        const hpFactor = fSq / (fSq + hpEff * hpEff);
+        const lpSq = lpEff * lpEff;
+        const lpFactor = lpSq / (fSq + lpSq);
+        const diffMask = hpFactor * lpFactor;
+        const decorr = Math.min(0.92, wetRatio * (0.28 + 0.56 * rtNorm) * (0.35 + 0.65 * diffMask));
+        coh = Math.max(0.08, Math.min(1.0, 1.0 - decorr));
+      }
+
+      if (!Number.isFinite(totalDb)) totalDb = 0;
+      if (!Number.isFinite(totalRad)) totalRad = 0;
+      let phaseDeg = totalRad * radToDeg;
+      phaseDeg = ((phaseDeg + 180) % 360 + 360) % 360 - 180;
+
+      if (outGainDb) outGainDb[i] = totalDb;
+      if (outPhaseDeg) outPhaseDeg[i] = phaseDeg;
+      if (outCoherence) outCoherence[i] = coh;
+
+      const absDb = totalDb < 0 ? -totalDb : totalDb;
+      if (absDb > maxAbsDb) maxAbsDb = absDb;
+      cohSum += coh;
+    }
+
+    return {
+      count: n,
+      abDry: false,
+      soundfield: sfMode,
+      soundfieldMix: sfMix,
+      maxAbsDb,
+      meanCoherence: cohSum / n,
+    };
+  }
+
+  /**
+   * Run processOffline and return matched sanitized pre-DSP and processed post-DSP stereo buffers.
+   */
+  processOfflinePrePost(inputL, inputR, opts = {}) {
+    const sr = Number(opts.sampleRate) || this.sampleRate || 48000;
+    const len = inputL ? inputL.length : 0;
+    const srcR = inputR && inputR.length === len ? inputR : inputL;
+    const preLeft = new Float32Array(len);
+    const preRight = new Float32Array(len);
+    for (let i = 0; i < len; i++) {
+      preLeft[i] = Number.isFinite(inputL[i]) ? inputL[i] : 0;
+      preRight[i] = Number.isFinite(srcR[i]) ? srcR[i] : 0;
+    }
+    const post = this.processOffline(preLeft, preRight, opts);
+    return {
+      preLeft,
+      preRight,
+      postLeft: post.left,
+      postRight: post.right,
+      left: post.left,
+      right: post.right,
+      peakLinear: post.peakLinear,
+      sampleRate: sr,
+    };
+  }
+
+  /**
    * Alias matching Track D specification (`processOfflineBuffer`).
    */
   processOfflineBuffer(inputL, inputR, opts = {}) {
@@ -1731,11 +2033,16 @@ export class InlineDspEngine {
     const len = inputL ? inputL.length : 0;
     const srcR = inputR && inputR.length === len ? inputR : inputL;
     const abDry = opts.abDry !== undefined ? Boolean(opts.abDry) : this.abDry;
+    const includePre = Boolean(opts.includePre);
 
     const outL = new Float32Array(len);
     const outR = new Float32Array(len);
+    const preLeft = includePre ? new Float32Array(len) : null;
+    const preRight = includePre ? new Float32Array(len) : null;
     if (len === 0) {
-      return { left: outL, right: outR, peakLinear: 0, sampleRate: sr };
+      return includePre
+        ? { left: outL, right: outR, preLeft, preRight, peakLinear: 0, sampleRate: sr }
+        : { left: outL, right: outR, peakLinear: 0, sampleRate: sr };
     }
 
     // Unity A/B Dry bypass — exact unmodified passthrough
@@ -1746,15 +2053,27 @@ export class InlineDspEngine {
         const r = Number.isFinite(srcR[i]) ? srcR[i] : 0;
         outL[i] = l;
         outR[i] = r;
+        if (includePre) {
+          preLeft[i] = l;
+          preRight[i] = r;
+        }
         const m = Math.max(Math.abs(l), Math.abs(r));
         if (m > peakLinear) peakLinear = m;
       }
-      return { left: outL, right: outR, peakLinear, sampleRate: sr };
+      return includePre
+        ? { left: outL, right: outR, preLeft, preRight, peakLinear, sampleRate: sr }
+        : { left: outL, right: outR, peakLinear, sampleRate: sr };
     }
 
     for (let i = 0; i < len; i++) {
-      outL[i] = Number.isFinite(inputL[i]) ? inputL[i] : 0;
-      outR[i] = Number.isFinite(srcR[i]) ? srcR[i] : 0;
+      const l = Number.isFinite(inputL[i]) ? inputL[i] : 0;
+      const r = Number.isFinite(srcR[i]) ? srcR[i] : 0;
+      outL[i] = l;
+      outR[i] = r;
+      if (includePre) {
+        preLeft[i] = l;
+        preRight[i] = r;
+      }
     }
 
     // 1. 5-band parametric + 10-band ISO graphic + 4-band mastering EQ (Float64 DF2T)
@@ -1890,6 +2209,8 @@ export class InlineDspEngine {
       if (m > peakLinear) peakLinear = m;
     }
 
-    return { left: outL, right: outR, peakLinear, sampleRate: sr };
+    return includePre
+      ? { left: outL, right: outR, preLeft, preRight, peakLinear, sampleRate: sr }
+      : { left: outL, right: outR, peakLinear, sampleRate: sr };
   }
 }

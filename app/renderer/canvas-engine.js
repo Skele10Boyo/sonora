@@ -10,9 +10,6 @@ import { HeritageDspDecks } from './heritage-dsp-decks.js';
 import { LabR128Suite } from './lab-r128-suite.js';
 import { ambientBackdrop } from './ambient-backdrop.js';
 
-// Module-level lazy registry for archived 2D suite constructors (including hifi8 & bench).
-const _archivedSuiteCtors = Object.create(null);
-
 // Precomputed 4096-entry 12-bit #rgb hex LUT: eliminates per-frame rgb(...) string allocations
 export const HEX12_LUT = (() => {
   const arr = new Array(4096);
@@ -40,44 +37,6 @@ const CHLADNI_COUNT = 3200;
 const SPEC_MAP_NAMES = ['THERMAL', 'VIRIDIS', 'MAGMA', 'OKLAB OCEAN', 'MONO'];
 
 export class SonoraCanvasEngine {
-  static hasClassicArchive() {
-    return !!SonoraCanvasEngine._classicArchiveInstalled;
-  }
-
-  static registerArchivedSuites(suiteConstructors) {
-    if (!suiteConstructors || typeof suiteConstructors !== 'object') return 0;
-    let added = 0;
-    for (const [key, Ctor] of Object.entries(suiteConstructors)) {
-      if (typeof Ctor === 'function') {
-        _archivedSuiteCtors[key] = Ctor;
-        added++;
-      }
-    }
-    return added;
-  }
-
-  _ensureArchivedSuite(key) {
-    if (this[key]) return this[key];
-    const Ctor = _archivedSuiteCtors[key];
-    if (typeof Ctor !== 'function') return null;
-    const inst = new Ctor();
-    if (this.showEqLine !== undefined) inst.showEqLine = !!this.showEqLine;
-    if (this.isLight !== undefined && typeof inst.setTheme === 'function') {
-      inst.setTheme(this.isLight, this.themeId || (this.isLight ? 'light' : 'dark'));
-    }
-    if (this.accentColor && typeof inst.setAccentColor === 'function') {
-      inst.setAccentColor(this.accentColor);
-    }
-    if (this.vfdSubMode !== undefined && 'vfdSubMode' in inst) {
-      inst.vfdSubMode = this.vfdSubMode;
-    }
-    if (this.onAction && 'onAction' in inst) inst.onAction = this.onAction;
-    if (this.onEqDrag && 'onEqDrag' in inst) inst.onEqDrag = this.onEqDrag;
-    if (this.onLimiterDrag && 'onLimiterDrag' in inst) inst.onLimiterDrag = this.onLimiterDrag;
-    this[key] = inst;
-    return inst;
-  }
-
   constructor(canvas) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d', { alpha: true });
@@ -105,39 +64,7 @@ export class SonoraCanvasEngine {
     this.labSpec = new LabSpectrometerSuite();
     this.heritageDecks = new HeritageDspDecks();
     this.labR128 = new LabR128Suite();
-    this.hifi8 = null;
-    this.bench = null;
 
-    // Archived 2D suites are registered via registerArchivedSuites() and instantiated on demand.
-    this.aero = null;
-    this.win = null;
-    this.cls = null;
-    this.alien = null;
-    this.fallout = null;
-    this.art = null;
-    this.hokusai = null;
-    this.wyland = null;
-    this.phenomena = null;
-    this.skunk = null;
-    this.arch = null;
-    this.retro = null;
-    this.tele = null;
-    this.bio = null;
-    this.astro = null;
-    this.net = null;
-    this.geo = null;
-    this.horo = null;
-    this.mod = null;
-    this.phys = null;
-    this.cine = null;
-    this.qcos = null;
-    this.bio8 = null;
-    this.arc8 = null;
-    this.kin8 = null;
-    this.auto8 = null;
-    this.lit8 = null;
-    this.ndsp = null;
-    this.pcb = null;
 
     // Lazy scratch canvases (strictly 1x1 when dormant to save VRAM)
     this.specCanvas = document.createElement('canvas');
@@ -756,13 +683,7 @@ export class SonoraCanvasEngine {
   setShowEqLine(on) {
     const v = !!on;
     this.showEqLine = v;
-    const suites = [
-      this.sony, this.car, this.heritageDecks, this.labR128, this.aero, this.win, this.cls, this.alien, this.fallout,
-      this.art, this.hokusai, this.wyland, this.phenomena, this.skunk, this.arch,
-      this.retro, this.tele, this.bio, this.astro, this.net, this.geo, this.horo,
-      this.mod, this.phys, this.meq, this.hifi8, this.bench, this.cine, this.qcos, this.bio8,
-      this.arc8, this.kin8, this.auto8, this.lit8, this.ndsp, this.pcb, this.labSpec,
-    ];
+    const suites = [this.sony, this.car, this.heritageDecks, this.labR128, this.meq, this.labSpec];
     for (let i = 0; i < suites.length; i++) {
       if (suites[i]) suites[i].showEqLine = v;
     }
@@ -777,13 +698,7 @@ export class SonoraCanvasEngine {
         this._haloRingKey = '';
         this._silkGradHex = '';
         this.car.setAccentColor(null);
-        this.art?.setAccentColor?.(null);
-        this.hokusai?.setAccentColor?.(null);
-        this.wyland?.setAccentColor?.(null);
-        this.phenomena?.setAccentColor?.(null);
-        this.skunk?.setAccentColor?.(null);
-        this.arch?.setAccentColor?.(null);
-        this.retro?.setAccentColor?.(null);
+
       }
       return;
     }
@@ -813,13 +728,7 @@ export class SonoraCanvasEngine {
     this._haloRingKey = '';
     this._silkGradHex = '';
     this.car.setAccentColor(this.accentColor);
-    this.art?.setAccentColor?.(this.accentColor);
-    this.hokusai?.setAccentColor?.(this.accentColor);
-    this.wyland?.setAccentColor?.(this.accentColor);
-    this.phenomena?.setAccentColor?.(this.accentColor);
-    this.skunk?.setAccentColor?.(this.accentColor);
-    this.arch?.setAccentColor?.(this.accentColor);
-    this.retro?.setAccentColor?.(this.accentColor);
+
   }
 
   setTheme(isLight, themeId = '') {
@@ -827,13 +736,7 @@ export class SonoraCanvasEngine {
     this.themeId = themeId || (this.isLight ? 'light' : 'dark');
     this._staticKey = '';
     ambientBackdrop.setTheme(this.isLight, this.themeId);
-    const suites = [
-      this.sony, this.car, this.heritageDecks, this.labR128, this.aero, this.win, this.cls, this.alien, this.fallout,
-      this.art, this.hokusai, this.wyland, this.phenomena, this.skunk, this.arch,
-      this.retro, this.tele, this.bio, this.astro, this.net, this.geo, this.horo,
-      this.mod, this.phys, this.meq, this.hifi8, this.bench, this.cine, this.qcos, this.bio8,
-      this.arc8, this.kin8, this.auto8, this.lit8, this.ndsp, this.pcb, this.labSpec,
-    ];
+    const suites = [this.sony, this.car, this.heritageDecks, this.labR128, this.meq, this.labSpec];
     for (let i = 0; i < suites.length; i++) {
       suites[i]?.setTheme?.(this.isLight, this.themeId);
     }
@@ -851,11 +754,7 @@ export class SonoraCanvasEngine {
     this.car.xe744Dspl = m;
     this.car.xe744Ilm = m;
     this.car.vfdSubMode = m;
-    if (this.hifi8) this.hifi8.vfdSubMode = m;
     this.meq.vfdSubMode = m;
-    if (this.auto8) this.auto8.vfdSubMode = m;
-    if (this.alien) this.alien.vfdSubMode = m;
-    if (this.fallout) this.fallout.vfdSubMode = m;
     this._staticKey = '';
     return ['Reference Peak Hold', 'Warm Tube / Trail Contour', 'High-Contrast Studio'][m];
   }
@@ -938,18 +837,6 @@ export class SonoraCanvasEngine {
     this.car.reset();
     this.heritageDecks.reset();
     this.labR128.reset();
-    this.aero?.reset?.();
-    this.win?.reset?.();
-    this.cls?.reset?.();
-    this.art?.reset?.();
-    this.hokusai?.reset?.();
-    this.wyland?.reset?.();
-    this.phenomena?.reset?.();
-    this.skunk?.reset?.();
-    this.arch?.reset?.();
-    this.retro?.reset?.();
-    this.alien?.reset?.();
-    this.fallout?.reset?.();
     if (this.specCanvas.width > 1) {
       this.specCtx.clearRect(0, 0, this.specCanvas.width, this.specCanvas.height);
     }
@@ -1201,170 +1088,10 @@ export class SonoraCanvasEngine {
       return;
     }
 
-    if (this.mode.startsWith('aero-')) {
-      if (this.staticCanvas.width > 1) {
-        this.staticCanvas.width = 1;
-        this.staticCanvas.height = 1;
-        this._staticKey = '';
-      }
-      this._ensureArchivedSuite('aero')?.render(
-        this.ctx, this.w, this.h, this.mode, data,
-        this.getEqGains(), this.getEqFreqs(), this.getEqQs(),
-        this.getTrackTitle(), this.getVolume(), this._dt, this.getIsPlaying()
-      );
-      return;
-    }
-
-    if (this.mode.startsWith('vista-') || this.mode.startsWith('win8-')) {
-      if (this.staticCanvas.width > 1) {
-        this.staticCanvas.width = 1;
-        this.staticCanvas.height = 1;
-        this._staticKey = '';
-      }
-      this._ensureArchivedSuite('win')?.render(
-        this.ctx, this.w, this.h, this.mode, data,
-        this.getEqGains(), this.getEqFreqs(), this.getEqQs(),
-        this.getTrackTitle(), this.getVolume(), this._dt, this.getIsPlaying()
-      );
-      return;
-    }
-
-    if (this.mode.startsWith('viz-') || this.mode.startsWith('abs-')) {
-      if (this.staticCanvas.width > 1) {
-        this.staticCanvas.width = 1;
-        this.staticCanvas.height = 1;
-        this._staticKey = '';
-      }
-      this._ensureArchivedSuite('cls')?.render(this.ctx, this.w, this.h, this.mode, data, this.getTrackTitle(), this._dt);
-      return;
-    }
-
-    if (this.mode.startsWith('art-')) {
-      if (this.staticCanvas.width > 1) {
-        this.staticCanvas.width = 1;
-        this.staticCanvas.height = 1;
-        this._staticKey = '';
-      }
-      this._ensureArchivedSuite('art')?.render(this.ctx, this.w, this.h, this.mode, data, this.getTrackTitle(), this._dt);
-      return;
-    }
-
-    if (this.mode.startsWith('ukiyo-')) {
-      if (this.staticCanvas.width > 1) {
-        this.staticCanvas.width = 1;
-        this.staticCanvas.height = 1;
-        this._staticKey = '';
-      }
-      this._ensureArchivedSuite('hokusai')?.render(this.ctx, this.w, this.h, this.mode, data, this.getTrackTitle(), this._dt);
-      return;
-    }
-
-    if (this.mode.startsWith('wyland-')) {
-      if (this.staticCanvas.width > 1) {
-        this.staticCanvas.width = 1;
-        this.staticCanvas.height = 1;
-        this._staticKey = '';
-      }
-      this._ensureArchivedSuite('wyland')?.render(this.ctx, this.w, this.h, this.mode, data, this.getTrackTitle(), this._dt);
-      return;
-    }
-
-    if (this.mode.startsWith('phen-')) {
-      if (this.staticCanvas.width > 1) {
-        this.staticCanvas.width = 1;
-        this.staticCanvas.height = 1;
-        this._staticKey = '';
-      }
-      this._ensureArchivedSuite('phenomena')?.render(this.ctx, this.w, this.h, this.mode, data, this.getTrackTitle(), this._dt);
-      return;
-    }
-
-    if (this.mode.startsWith('jet-')) {
-      if (this.staticCanvas.width > 1) {
-        this.staticCanvas.width = 1;
-        this.staticCanvas.height = 1;
-        this._staticKey = '';
-      }
-      this._ensureArchivedSuite('skunk')?.render(this.ctx, this.w, this.h, this.mode, data, this.getTrackTitle(), this._dt);
-      return;
-    }
-
-    if (this.mode.startsWith('arch-')) {
-      if (this.staticCanvas.width > 1) {
-        this.staticCanvas.width = 1;
-        this.staticCanvas.height = 1;
-        this._staticKey = '';
-      }
-      this._ensureArchivedSuite('arch')?.render(this.ctx, this.w, this.h, this.mode, data, this.getTrackTitle(), this._dt);
-      return;
-    }
-
-    if (this.mode.startsWith('retro-')) {
-      if (this.staticCanvas.width > 1) {
-        this.staticCanvas.width = 1;
-        this.staticCanvas.height = 1;
-        this._staticKey = '';
-      }
-      this._ensureArchivedSuite('retro')?.render(this.ctx, this.w, this.h, this.mode, data, this.getTrackTitle(), this._dt);
-      return;
-    }
-
-    if (this.mode.startsWith('tele-')) {
-      this._ensureArchivedSuite('tele')?.render(this.ctx, this.w, this.h, this.mode, data, this._dt);
-      return;
-    }
-
-    if (this.mode.startsWith('bio-')) {
-      this._ensureArchivedSuite('bio')?.render(this.ctx, this.w, this.h, this.mode, data, this._dt);
-      return;
-    }
-
-    if (this.mode.startsWith('astro-')) {
-      this._ensureArchivedSuite('astro')?.render(this.ctx, this.w, this.h, this.mode, data, this._dt);
-      return;
-    }
-
-    if (this.mode.startsWith('net-')) {
-      this._ensureArchivedSuite('net')?.render(this.ctx, this.w, this.h, this.mode, data, this._dt);
-      return;
-    }
-
-    if (this.mode.startsWith('geo-')) {
-      this._ensureArchivedSuite('geo')?.render(this.ctx, this.w, this.h, this.mode, data, this._dt);
-      return;
-    }
-
-    if (this.mode.startsWith('horo-')) {
-      this._ensureArchivedSuite('horo')?.render(this.ctx, this.w, this.h, this.mode, data, this._dt);
-      return;
-    }
-
-    if (this.mode.startsWith('mod-')) {
-      this._ensureArchivedSuite('mod')?.render(this.ctx, this.w, this.h, this.mode, data, this._dt);
-      return;
-    }
-
-    if (this.mode.startsWith('phys-')) {
-      this._ensureArchivedSuite('phys')?.render(this.ctx, this.w, this.h, this.mode, data, this._dt);
-      return;
-    }
     if (this.mode.startsWith('meq-')) {
       this.meq.render(this.ctx, this.w, this.h, this.mode, data, this.getTrackTitle(), this._dt, this.getEqGains(), this.getEqFreqs(), this.getEqQs());
       return;
     }
-    if (this.mode.startsWith('hifi8-')) {
-      this._ensureArchivedSuite('hifi8')?.render(this.ctx, this.w, this.h, this.mode, data, this.getTrackTitle(), this._dt);
-      return;
-    }
-    if (this.mode.startsWith('cine-')) { this._ensureArchivedSuite('cine')?.render(this.ctx, this.w, this.h, this.mode, data, this.getTrackTitle(), this._dt); return; }
-    if (this.mode.startsWith('qcos-')) { this._ensureArchivedSuite('qcos')?.render(this.ctx, this.w, this.h, this.mode, data, this.getTrackTitle(), this._dt); return; }
-    if (this.mode.startsWith('bio8-')) { this._ensureArchivedSuite('bio8')?.render(this.ctx, this.w, this.h, this.mode, data, this.getTrackTitle(), this._dt); return; }
-    if (this.mode.startsWith('arc8-')) { this._ensureArchivedSuite('arc8')?.render(this.ctx, this.w, this.h, this.mode, data, this.getTrackTitle(), this._dt); return; }
-    if (this.mode.startsWith('kin8-')) { this._ensureArchivedSuite('kin8')?.render(this.ctx, this.w, this.h, this.mode, data, this.getTrackTitle(), this._dt); return; }
-    if (this.mode.startsWith('auto8-')) { this._ensureArchivedSuite('auto8')?.render(this.ctx, this.w, this.h, this.mode, data, this.getTrackTitle(), this._dt); return; }
-    if (this.mode.startsWith('lit8-')) { this._ensureArchivedSuite('lit8')?.render(this.ctx, this.w, this.h, this.mode, data, this.getTrackTitle(), this._dt); return; }
-    if (this.mode.startsWith('ndsp-')) { this._ensureArchivedSuite('ndsp')?.render(this.ctx, this.w, this.h, this.mode, data, this.getTrackTitle(), this._dt); return; }
-    if (this.mode.startsWith('pcb-')) { const s = this._ensureArchivedSuite('pcb'); if (s) { s.showEqLine = this.showEqLine; s.render(this.ctx, this.w, this.h, this.mode, data, this.getTrackTitle(), this._dt); } return; }
     if (this.mode.startsWith('spec-')) { this.labSpec.showEqLine = this.showEqLine; this.labSpec.render(this.ctx, this.w, this.h, this.mode, data, this.getTrackTitle(), this._dt); return; }
     if (this.mode.startsWith('lab-')) {
       if (this.staticCanvas.width > 1) {
@@ -1381,72 +1108,7 @@ export class SonoraCanvasEngine {
       );
       return;
     }
-    if (this.mode.startsWith('bench-')) {
-      this._ensureArchivedSuite('bench')?.render(this.ctx, this.w, this.h, this.mode, data, this.getTrackTitle(), this._dt);
-      return;
-    }
-    if (this.mode === 'ecu-tunebench') { if (typeof this._drawTuneBenchEcu === 'function') this._drawTuneBenchEcu(this.ctx, this.w, this.h, data); else this.ctx.clearRect(0, 0, this.w, this.h); return; }
-
-    if (this.mode.startsWith('alien-')) {
-      if (this.staticCanvas.width > 1) {
-        this.staticCanvas.width = 1;
-        this.staticCanvas.height = 1;
-        this._staticKey = '';
-      }
-      this._ensureArchivedSuite('alien')?.render(
-        this.ctx, this.w, this.h, this.mode, data,
-        this.getEqGains(), this.getEqFreqs(), this.getEqQs(),
-        this.getTrackTitle(), this.getVolume(), this._dt, this.getIsPlaying()
-      );
-      return;
-    }
-
-    if (this.mode.startsWith('fallout-')) {
-      if (this.staticCanvas.width > 1) {
-        this.staticCanvas.width = 1;
-        this.staticCanvas.height = 1;
-        this._staticKey = '';
-      }
-      this._ensureArchivedSuite('fallout')?.render(
-        this.ctx, this.w, this.h, this.mode, data,
-        this.getEqGains(), this.getEqFreqs(), this.getEqQs(),
-        this.getTrackTitle(), this.getVolume(), this._dt, this.getIsPlaying()
-      );
-      return;
-    }
-
-    if (!SonoraCanvasEngine.hasClassicArchive()) {
-      this.ctx.clearRect(0, 0, this.w, this.h);
-      return;
-    }
-
-    if (this.mode === 'minimeters' || this.mode === 'rgbwave') {
-      this._pushWaveSample(data);
-    }
-
-    switch (this.mode) {
-      case 'silk':        this._drawSilk(data, t); break;
-      case 'spectrogram': this._ensureSpecBuffer(); this._drawSpectrogram(data); break;
-      case 'vectorscope': this._drawVectorscope(data); break;
-      case 'scope':       this._drawScope(data); break;
-      case 'chromatic':   this._drawChromatic(data); break;
-      case 'ridge':       this._drawRidge(data); break;
-      case 'halo':        this._drawHalo(data); break;
-      case 'proq':        this._drawProQ(data); break;
-      case 'minimeters':  this._drawMiniMetersQuad(data); break;
-      case 'teenage':     this._drawTeenageField(data); break;
-      case 'vfd':         this._drawTechnicsVFD(data); break;
-      case 'rgbwave':     this._drawRgbWaveform(); break;
-      case 'spiral':      this._drawSpiral(data, t); break;
-      case 'polar':       this._drawPolar(data); break;
-      case 'tonal':       this._drawTonal(data); break;
-      case 'radar':       this._drawRadar(data); break;
-      case 'chladni':     this._drawChladni(data); break;
-      case 'crt':         this._drawCrt(data); break;
-      case 'correlometer':this._drawCorrelometer(data); break;
-      case 'tonnetz':     this._drawTonnetz(data); break;
-      default:            this._drawSilk(data, t); break;
-    }
+    this.ctx.clearRect(0, 0, this.w, this.h);
   }
 
   /* Classic mode pointer handlers (kept on prototype for app.js delegation) */
@@ -1607,4 +1269,3 @@ export class SonoraCanvasEngine {
   }
 }
 
-SonoraCanvasEngine._classicArchiveInstalled = false;

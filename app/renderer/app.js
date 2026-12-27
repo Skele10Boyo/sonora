@@ -15,7 +15,7 @@ import {
   ATLAS_TIER_GROUPS, getSuiteMeta, computeSuiteCounts, filterAndSortPresets,
 } from './gallery-taxonomy.js';
 import {
-  resolvePresetRedirect, getPlaybackPool, isArchivedPreset, buildTierAuditReport,
+  resolvePresetRedirect, getPlaybackPool, buildTierAuditReport,
   dedupeAndRankUpgrades, PRESET_SEARCH_ALIASES,
 } from './catalog-tiers.js';
 import {
@@ -43,16 +43,8 @@ import {
 import { buildShowcaseAudioFrame } from './thumb-policy.js';
 import { SonoraWebGLEngine } from './webgl-engine.js';
 import { SonoraCinemaEngine } from './cinema-engine.js';
-import {
-  isArchiveAvailable,
-  isArchiveLoaded,
-  isArchiveLoading,
-  isArchiveEngineLoaded,
-  isArchiveLoadedForPreset,
-  loadArchiveEngine,
-  ensureArchiveForPreset,
-  ensureArchiveLoaded,
-} from './archive-loader.js';
+import { createEqCanvasController } from './eq-canvas-interaction.js';
+import { createStudioScenesBank, BarQuantizedSetlistDirector } from './studio-scenes-bank.js';
 import { SonoraMidiController, MIDI_TARGET_GROUPS } from './midi-controller.js';
 import { DEFAULT_MIDI_MAP } from './midi-engine.js';
 import { BUILTIN_AUTOEQ_PROFILES } from './autoeq-parser.js';
@@ -366,7 +358,7 @@ function normalizeShellId(id) {
 
 const DEFAULT_FAVORITES = [
   'cin3d-kinetic-curl-accelerator', 'cin3d-wellenwanne-caustics', 'cin3d-sony-turntable', 'spec-rtsa-dpx',
-  'hw-ta-e2000', 'meq-midside', 'holo-voxon-polyrhythm',
+  'hw-ta-e2000', 'meq-midside', 'holo-voxel-ribbon',
 ];
 
 const DEFAULT_SNAPSHOTS = [
@@ -613,6 +605,9 @@ const state = {
   colorTintHex: studioStateV2.colorTintHex || '',
   colorTintStrength: studioStateV2.colorTintStrength,
   smtcAutoTint: store.get(SONORA_STORAGE_KEYS.SMTC_AUTO_TINT, false),
+  keyHarmonicAutoTint: store.get(SONORA_STORAGE_KEYS.KEY_HARMONIC_AUTO_TINT, false),
+  setlistDirectorBars: store.get(SONORA_STORAGE_KEYS.SETLIST_DIRECTOR_BARS, 'off'),
+  activeStudioSceneSlot: -1,
   captureLoopSec: Number(store.get(SONORA_STORAGE_KEYS.CAPTURE_LOOP_SEC, 0)) || 0,
   smtcState: {
     active: false,
@@ -635,8 +630,7 @@ const state = {
   category: 'Directory',
   engineFilter: 'all',
   tierFilter: 'all',
-  showArchive: isArchiveAvailable() ? store.get(SONORA_STORAGE_KEYS.SHOW_ARCHIVE, false) : false,
-  includeArchiveInPlayback: isArchiveAvailable() ? store.get(SONORA_STORAGE_KEYS.INCLUDE_ARCHIVE_IN_PLAYBACK, false) : false,
+
   directoryMode: normalizeDirectoryMode(store.get(SONORA_STORAGE_KEYS.DIRECTORY_MODE, DEFAULT_DIRECTORY_MODE)),
   galleryView: store.get(SONORA_STORAGE_KEYS.GALLERY_VIEW, 'grid'),
   gallerySort: store.get(SONORA_STORAGE_KEYS.GALLERY_SORT, 'curated'),
@@ -1060,7 +1054,7 @@ function dispatchFaceplateAction(action, param) {
       break;
     case 'randViz': {
       const pool = getPlaybackPool(allPresets(), {
-        includeArchive: state.includeArchiveInPlayback,
+        includeArchive: false,
         currentPreset: activePreset,
       });
       const pick = pool[(Math.random() * pool.length) | 0];
@@ -1261,6 +1255,177 @@ function setColorTint(hex = '', strength = null, { silent = false } = {}) {
   return { hex: state.colorTintHex || null, strength: effStrength };
 }
 
+const studioScenesBank = createStudioScenesBank({
+  loadJson: () => store.get(SONORA_STORAGE_KEYS.STUDIO_SCENES_BANK, null),
+  saveJson: (payload) => store.set(SONORA_STORAGE_KEYS.STUDIO_SCENES_BANK, payload),
+});
+const setlistDirector = new BarQuantizedSetlistDirector({
+  intervalBars: state.setlistDirectorBars,
+  slotCount: 8,
+});
+
+let _khHueDeg = null;
+let _khLastApplyMs = 0;
+
+function hslToHex(hDeg, sPct, lPct) {
+  const h = ((Number(hDeg) % 360) + 360) % 360;
+  const s = Math.max(0, Math.min(1, sPct));
+  const l = Math.max(0, Math.min(1, lPct));
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const m = l - c * 0.5;
+  let r = 0, g = 0, b = 0;
+  if (h < 60) { r = c; g = x; }
+  else if (h < 120) { r = x; g = c; }
+  else if (h < 180) { g = c; b = x; }
+  else if (h < 240) { g = x; b = c; }
+  else if (h < 300) { r = x; b = c; }
+  else { r = c; b = x; }
+  const toH = (v) => Math.round(Math.max(0, Math.min(255, (v + m) * 255))).toString(16).padStart(2, '0');
+  return `#${toH(r)}${toH(g)}${toH(b)}`;
+}
+
+function updateKeyHarmonicAutoTint(data, nowMs) {
+  if (!state.keyHarmonicAutoTint || state.smtcAutoTint) return;
+  const conf = Number(data?.keyConfidence) || 0;
+  const targetHue = Number(data?.keyHueDeg);
+  if (conf < 0.25 || !Number.isFinite(targetHue)) return;
+  if (_khHueDeg === null) {
+    _khHueDeg = targetHue;
+  } else {
+    let diff = ((targetHue - _khHueDeg + 540) % 360) - 180;
+    _khHueDeg = ((_khHueDeg + diff * 0.08) % 360 + 360) % 360;
+  }
+  if (nowMs - _khLastApplyMs < 120) return;
+  _khLastApplyMs = nowMs;
+  const isMinor = String(data?.keyMode || '').toLowerCase() === 'minor';
+  const hex = hslToHex(_khHueDeg, isMinor ? 0.68 : 0.78, isMinor ? 0.56 : 0.62);
+  const strength = Math.max(0.18, Math.min(0.42, (state.colorTintStrength || 0.28) * Math.min(1, conf * 1.15)));
+  cinemaEngine.setColorTint?.(hex, strength);
+  webglEngine.setColorTint?.(hex, strength);
+  if (activePreset && activePreset.engine === 'canvas') {
+    canvasEngine.setAccentColor(hex);
+  }
+  const dot = $('colorTrayDot');
+  if (dot) dot.style.background = hex;
+}
+
+function setKeyHarmonicAutoTint(on, { silent = false } = {}) {
+  state.keyHarmonicAutoTint = Boolean(on);
+  store.set(SONORA_STORAGE_KEYS.KEY_HARMONIC_AUTO_TINT, state.keyHarmonicAutoTint);
+  const chk = $('chkKeyHarmonicAutoTint');
+  if (chk) chk.checked = state.keyHarmonicAutoTint;
+  if (!state.keyHarmonicAutoTint) {
+    _khHueDeg = null;
+    setColorTint(state.colorTintHex, state.colorTintStrength, { silent: true });
+  }
+  if (!silent) {
+    toast(state.keyHarmonicAutoTint ? 'Key-Harmonic Auto-Tint enabled' : 'Key-Harmonic Auto-Tint disabled');
+  }
+}
+
+function renderStudioScenesBar() {
+  const host = $('tcScenePads');
+  if (host) {
+    const scenes = studioScenesBank.getAllScenes();
+    host.innerHTML = scenes.map((sc, idx) => (
+      `<button type="button" class="tc-scene-pad${state.activeStudioSceneSlot === idx ? ' active' : ''}" data-scene-slot="${idx}" title="Alt+${idx + 1}: ${escHtml(sc.name)} — ${escHtml(sc.desc || sc.presetId)}">${idx + 1} · ${escHtml(sc.shortLabel || sc.name)}</button>`
+    )).join('');
+    host.querySelectorAll('[data-scene-slot]').forEach((btn) => {
+      btn.onclick = () => recallStudioScene(Number(btn.dataset.sceneSlot));
+    });
+  }
+  const dirSel = $('tcSetlistDirectorSelect');
+  if (dirSel) dirSel.value = String(setlistDirector.intervalBars);
+}
+
+function recallStudioScene(slotIdx, { silent = false } = {}) {
+  const scene = studioScenesBank.getScene(slotIdx);
+  if (!scene) return null;
+  state.activeStudioSceneSlot = slotIdx;
+  setlistDirector.nextSlotIdx = slotIdx;
+  if (scene.presetId && presetById(scene.presetId)) {
+    applyPreset(scene.presetId, { silent: true });
+  }
+  if (Array.isArray(scene.eqGains)) {
+    scene.eqGains.forEach((db, i) => {
+      setEqBandValue(i, db, scene.eqFreqs?.[i] ?? EQ_BANDS[i].freq, scene.eqQs?.[i] ?? EQ_BANDS[i].q);
+    });
+  }
+  if (Array.isArray(scene.parametricEq4)) {
+    setParametricEq4(scene.parametricEq4);
+  }
+  if (typeof scene.soundfield === 'string') setSoundfield(scene.soundfield, { silent: true });
+  if (Number.isFinite(Number(scene.soundfieldMix))) setSoundfieldMix(Number(scene.soundfieldMix), { silent: true });
+  if (typeof scene.dbfb === 'boolean') setDBFB(scene.dbfb, { silent: true });
+  if (Number.isFinite(Number(scene.dbfbAmount))) setDbfbAmount(Number(scene.dbfbAmount), { silent: true });
+  if (typeof scene.dsee === 'boolean') setDSEE(scene.dsee, { silent: true });
+  if (Number.isFinite(Number(scene.limiterCeiling))) setLimiterCeiling(Number(scene.limiterCeiling), { silent: true });
+  if (scene.eqMode && VALID_EQ_MODES?.has?.(scene.eqMode)) setEqMode(scene.eqMode, { silent: true });
+  if (scene.calEqProfileId) {
+    const prof = BUILTIN_AUTOEQ_PROFILES.find((p) => p.id === scene.calEqProfileId);
+    if (prof) applyAutoEqProfileText(prof.text, prof.name, prof.id, { silent: true });
+  } else {
+    clearAutoEqProfileUI({ silent: true });
+  }
+  setColorTint(scene.colorTintHex || '', scene.colorTintStrength ?? 0, { silent: true });
+  renderStudioScenesBar();
+  syncTuningConsoleUI();
+  if (!_applyingRemoteSync) broadcastConsoleState('studio-scene');
+  if (!silent) toast(`Scene ${slotIdx + 1}: ${scene.name}`);
+  return scene;
+}
+
+function saveCurrentToStudioScene(slotIdx = null) {
+  const target = (Number.isInteger(slotIdx) && slotIdx >= 0 && slotIdx < 8)
+    ? slotIdx
+    : (state.activeStudioSceneSlot >= 0 ? state.activeStudioSceneSlot : 0);
+  const snap = studioScenesBank.captureSnapshot({
+    presetId: state.presetId,
+    colorTintHex: state.colorTintHex,
+    colorTintStrength: state.colorTintStrength,
+    eqMode: state.eqMode,
+    soundfield: state.soundfield,
+    soundfieldMix: state.soundfieldMix,
+    eqPreset: state.eqPreset,
+    eqGains: state.eqGains,
+    eqFreqs: state.eqFreqs,
+    eqQs: state.eqQs,
+    parametricEq4: state.parametricEq4,
+    calEqProfile: state.calEqProfile,
+    dbfb: state.dbfb,
+    dbfbAmount: state.dbfbAmount,
+    dsee: state.dsee,
+    limiterCeiling: state.limiterCeiling,
+  });
+  const saved = studioScenesBank.saveScene(target, snap, activePreset?.name?.slice(0, 18) || `Scene ${target + 1}`);
+  state.activeStudioSceneSlot = target;
+  renderStudioScenesBar();
+  toast(`Saved Scene ${target + 1}: ${saved?.name || 'Updated'}`);
+  return saved;
+}
+
+function setSetlistDirectorBars(val, { silent = false } = {}) {
+  const next = setlistDirector.setIntervalBars(val);
+  state.setlistDirectorBars = next;
+  store.set(SONORA_STORAGE_KEYS.SETLIST_DIRECTOR_BARS, next);
+  setlistDirector.reset(state.activeStudioSceneSlot >= 0 ? state.activeStudioSceneSlot : 0);
+  renderStudioScenesBar();
+  if (!silent) toast(next === 'off' ? 'Setlist Director: Off' : `Setlist Director: Advance every ${next} bars`);
+  return next;
+}
+
+window.addEventListener('sonora:webgl-context-restored', () => {
+  const effStr = state.colorTintHex ? state.colorTintStrength : 0;
+  cinemaEngine.setColorTint?.(state.colorTintHex || null, effStr);
+  webglEngine.setColorTint?.(state.colorTintHex || null, effStr);
+  cinemaEngine.setStageLighting?.(state.stageExp, state.stageBloom, state.lightRig);
+  webglEngine.setStageLighting?.(state.stageExp, state.stageBloom, state.lightRig);
+  webglEngine.setShowEqLine?.(Boolean(state.showEqLine));
+  cinemaEngine.setQuality?.(state.glQuality);
+  webglEngine.setQuality?.(state.glQuality);
+});
+
 function setColorTrayOpen(open) {
   const btnColorTray = $('btnColorTray');
   const colorPopover = $('colorTrayPopover');
@@ -1444,124 +1609,11 @@ function suspendInactiveEngines(keepEngine) {
 
 let applyMountSeq = 0;
 
-function setShowArchive(on, { silent = false } = {}) {
-  const archiveOk = isArchiveAvailable();
-  if (!archiveOk) {
-    state.showArchive = false;
-    store.set(SONORA_STORAGE_KEYS.SHOW_ARCHIVE, false);
-    const chk = $('chkShowArchive');
-    if (chk) {
-      chk.checked = false;
-      chk.disabled = true;
-    }
-    syncAtlasArchiveToggle();
-    return;
-  }
-  state.showArchive = Boolean(on);
-  store.set(SONORA_STORAGE_KEYS.SHOW_ARCHIVE, state.showArchive);
-  const chk = $('chkShowArchive');
-  if (chk) chk.checked = state.showArchive;
-  const rerenderOpenGallery = () => {
-    if ($('gallery')?.classList.contains('open')) {
-      if (state.directoryMode === 'atlas') {
-        renderAtlasSidebar();
-        renderGalleryGrid();
-      } else {
-        getDirectoryModesController().render();
-      }
-    }
-  };
-  syncAtlasArchiveToggle();
-  rerenderOpenGallery();
-  if (!silent) {
-    toast(state.showArchive
-      ? 'Classic 2D Archive unlocked in Visuals Browser'
-      : 'Classic 2D Archive hidden — Curated Studio view active');
-  }
-}
-
-window.addEventListener('sonora:archive-unavailable', () => {
-  state.showArchive = false;
-  state.includeArchiveInPlayback = false;
-  store.set(SONORA_STORAGE_KEYS.SHOW_ARCHIVE, false);
-  store.set(SONORA_STORAGE_KEYS.INCLUDE_ARCHIVE_IN_PLAYBACK, false);
-  const chkShow = $('chkShowArchive');
-  if (chkShow) {
-    chkShow.checked = false;
-    chkShow.disabled = true;
-  }
-  const chkPlay = $('chkArchiveInPlayback');
-  if (chkPlay) {
-    chkPlay.checked = false;
-    chkPlay.disabled = true;
-  }
-  syncAtlasArchiveToggle();
-  if ($('gallery')?.classList.contains('open')) {
-    if (state.directoryMode === 'atlas') {
-      renderAtlasSidebar();
-      renderGalleryGrid();
-    } else {
-      getDirectoryModesController().render();
-    }
-  }
-  if (activePreset && isArchivedPreset(activePreset)) {
-    const redir = resolvePresetRedirect(activePreset.id, allPresets(), { allowArchived: false });
-    const redirPreset = redir.resolvedId ? presetById(redir.resolvedId) : null;
-    const fallbackId = (redirPreset && !isArchivedPreset(redirPreset))
-      ? redirPreset.id
-      : 'cin3d-kinetic-curl-accelerator';
-    applyPreset(fallbackId, { silent: true, allowArchived: false, immediate: true });
-  }
-});
-
-function setIncludeArchiveInPlayback(on, { silent = false } = {}) {
-  const archiveOk = isArchiveAvailable();
-  if (!archiveOk) {
-    state.includeArchiveInPlayback = false;
-    store.set(SONORA_STORAGE_KEYS.INCLUDE_ARCHIVE_IN_PLAYBACK, false);
-    const chk = $('chkArchiveInPlayback');
-    if (chk) {
-      chk.checked = false;
-      chk.disabled = true;
-    }
-    return;
-  }
-  state.includeArchiveInPlayback = Boolean(on);
-  store.set(SONORA_STORAGE_KEYS.INCLUDE_ARCHIVE_IN_PLAYBACK, state.includeArchiveInPlayback);
-  const chk = $('chkArchiveInPlayback');
-  if (chk) chk.checked = state.includeArchiveInPlayback;
-  if (!silent) {
-    toast(state.includeArchiveInPlayback
-      ? 'Shuffle & Stepping now include Classic 2D Archive'
-      : 'Shuffle & Stepping restricted to Studio & Hardware Decks');
-  }
-}
-
-function applyPreset(id, { silent = false, allowArchived = false, includeArchive = false, immediate = false } = {}) {
-  const allowArch = Boolean(allowArchived || includeArchive);
-  const archiveOk = isArchiveAvailable();
+function applyPreset(id, { silent = false, immediate = false } = {}) {
   const all = allPresets();
   const normalizedId = normalizePresetId(id);
-  const resolved = resolvePresetRedirect(normalizedId, all, { allowArchived: Boolean(allowArch && archiveOk) });
-  let p = presetById(resolved.resolvedId);
-
-  if (isArchivedPreset(p)) {
-    if (!archiveOk) {
-      p = presetById('cin3d-kinetic-curl-accelerator');
-    } else if (!isArchiveLoadedForPreset(p)) {
-      const seq = ++applyMountSeq;
-      ensureArchiveForPreset(p).then((loaded) => {
-        if (seq !== applyMountSeq) return;
-        if (loaded) {
-          applyPreset(p.id, { silent, allowArchived: true, includeArchive: allowArch, immediate });
-        } else {
-          applyPreset('cin3d-kinetic-curl-accelerator', { silent: true, allowArchived: false, immediate });
-        }
-      });
-      syncAtlasArchiveToggle();
-      return;
-    }
-  }
+  const resolved = resolvePresetRedirect(normalizedId, all, { allowArchived: false });
+  const p = presetById(resolved.resolvedId) || presetById('cin3d-kinetic-curl-accelerator');
 
   const mountSeq = ++applyMountSeq;
   state.presetId = p.id;
@@ -1857,7 +1909,7 @@ function updateChipDirty() {
 
 function getActivePlaybackList() {
   return getPlaybackPool(allPresets(), {
-    includeArchive: state.includeArchiveInPlayback,
+    includeArchive: false,
     currentPreset: activePreset,
   });
 }
@@ -1867,7 +1919,7 @@ function stepPreset(delta) {
   if (!list.length) return;
   const idx = list.findIndex((p) => p.id === state.presetId);
   const nextIdx = ((idx >= 0 ? idx : 0) + delta + list.length) % list.length;
-  applyPreset(list[nextIdx].id, { allowArchived: state.includeArchiveInPlayback });
+  applyPreset(list[nextIdx].id);
 }
 
 function shufflePreset() {
@@ -1875,7 +1927,7 @@ function shufflePreset() {
   if (!list.length) return;
   let idx = Math.floor(Math.random() * list.length);
   if (list.length > 1 && list[idx].id === state.presetId) idx = (idx + 1) % list.length;
-  applyPreset(list[idx].id, { allowArchived: state.includeArchiveInPlayback });
+  applyPreset(list[idx].id);
 }
 
 /* ---------------- Auto-Drift Slideshow ---------------- */
@@ -1892,7 +1944,7 @@ function setDrift(on) {
       const pool = favPool.length >= 2 ? favPool : list;
       const idx = pool.findIndex((p) => p.id === state.presetId);
       const next = pool[(idx + 1) % pool.length] || list[0];
-      applyPreset(next.id, { silent: true, allowArchived: state.includeArchiveInPlayback });
+      applyPreset(next.id, { silent: true });
     }, state.driftSeconds * 1000);
     toast(`Auto-Drift enabled (every ${state.driftSeconds}s)`);
   } else {
@@ -2171,12 +2223,16 @@ function setTcEqTab(tab) {
   $('btnTcTabGeq10')?.setAttribute('aria-selected', String(mode === 'geq10'));
   $('btnTcTabPeq4')?.classList.toggle('active', mode === 'peq4');
   $('btnTcTabPeq4')?.setAttribute('aria-selected', String(mode === 'peq4'));
-  $('tcEqCanvas')?.classList.toggle('hidden', mode !== 'eq5');
+  $('tcEqCanvas')?.classList.toggle('hidden', mode === 'geq10');
   $('tcGeq10Grid')?.classList.toggle('hidden', mode !== 'geq10');
   $('tcPeq4Grid')?.classList.toggle('hidden', mode !== 'peq4');
-  if (mode === 'eq5') setText($('tcActiveBandReadout'), 'Drag nodes: Freq × Gain · Red line: Limiter · Wheel: Q');
+  if (tcEqController && (mode === 'eq5' || mode === 'peq4')) {
+    tcEqController.setMode(mode);
+    tcEqController.resize();
+  }
+  if (mode === 'eq5') setText($('tcActiveBandReadout'), 'Drag nodes: Freq × Gain · Red line: Limiter · Shift+Drag/Wheel: Q');
   else if (mode === 'geq10') setText($('tcActiveBandReadout'), '10-Band ISO Graphic EQ (31.25 Hz–16 kHz, ±12 dB)');
-  else setText($('tcActiveBandReadout'), '4-Band Parametric Mastering EQ (Shelf / Peak / Shelf)');
+  else setText($('tcActiveBandReadout'), '4-Band Master PEQ Canvas + Fine Controls · Shift+Drag/Wheel: Q');
 }
 
 function buildTcGeq10() {
@@ -2717,6 +2773,17 @@ function applyRemoteTelemetry(msg) {
   const bpmLbl = t.bpm > 30 ? Math.round(t.bpm) : '—';
   const keyLbl = t.keyName || '—';
   setText(DOM.tcBpmKey, `${bpmLbl} · ${keyLbl}`);
+  if (Array.isArray(t.rta89) && t.rta89.length > 0) {
+    if (!_popoutRtaBuf || _popoutRtaBuf.length !== t.rta89.length) {
+      _popoutRtaBuf = new Float32Array(t.rta89.length);
+    }
+    for (let i = 0; i < t.rta89.length; i++) {
+      _popoutRtaBuf[i] = Math.max(0, Math.min(1, (Number(t.rta89[i]) || 0) / 255));
+    }
+    if (state.tuningOpen && state.tcEqTab !== 'geq10') {
+      renderTuningConsoleGraph({ specSmooth: _popoutRtaBuf, sampleRate: Number(t.sampleRate) || 48000 }, { skipTelemetry: true });
+    }
+  }
 }
 
 function setPopoutUiStatus(open) {
@@ -2746,6 +2813,18 @@ function setPopoutUiStatus(open) {
               crest: r?.crestDb ?? audio._telemetry?.r128?.crestDb ?? 0,
               bpm: audio._telemetry?.bpm || 0,
               keyName: audio._telemetry?.keyName || '',
+              sampleRate: audio._telemetry?.sampleRate || 48000,
+              rta89: (() => {
+                const src = audio._telemetry?.specSmooth;
+                const out = new Array(89);
+                if (!src || !src.length) { out.fill(0); return out; }
+                const last = src.length - 1;
+                for (let i = 0; i < 89; i++) {
+                  const idx = Math.min(last, Math.round((i / 88) * last));
+                  out[i] = Math.max(0, Math.min(255, Math.round((src[idx] || 0) * 255)));
+                }
+                return out;
+              })(),
             },
           });
         }, 125);
@@ -3313,8 +3392,8 @@ function getDirectoryModesController() {
       getActivePresetId: () => state.presetId,
       getFavorites: () => state.favorites,
       isLightTheme: () => isLightTheme(),
-      getShowArchive: () => state.showArchive,
-      setShowArchive: (on) => setShowArchive(on),
+      getShowArchive: () => false,
+      setShowArchive: () => {},
       getDirectoryMode: () => state.directoryMode,
       setDirectoryMode: (modeId) => setDirectoryMode(modeId),
       onPickPreset: (preset, evt, opts) => handlePresetPick(preset, evt, opts),
@@ -3322,7 +3401,7 @@ function getDirectoryModesController() {
       onClose: () => closeGallery(),
       onShuffle: () => {
         const pool = getPlaybackPool(allPresets(), {
-          includeArchive: state.includeArchiveInPlayback,
+          includeArchive: false,
           currentPreset: activePreset,
         });
         if (!pool.length) return;
@@ -3330,7 +3409,7 @@ function getDirectoryModesController() {
         if (pool.length > 1 && pick.id === state.presetId) {
           pick = pool[(pool.indexOf(pick) + 1) % pool.length];
         }
-        applyPreset(pick.id, { allowArchived: state.includeArchiveInPlayback });
+        applyPreset(pick.id);
         closeGallery();
       },
       enqueueThumbnail: (canvas, preset, light) => enqueuePresetThumbnail(canvas, preset, light),
@@ -3393,7 +3472,7 @@ function setDirectoryMode(modeId, { openGalleryNow = false, silent = false } = {
 function createDirectoryModeSettingsSection() {
   const sec = document.createElement('div');
   sec.className = 'section dir-mode-settings-section';
-  const activeCount = allPresets().filter((p) => !isArchivedPreset(p)).length;
+  const activeCount = allPresets().length;
   sec.innerHTML = `
     <div class="dir-mode-section-head">
       <div>
@@ -3463,49 +3542,20 @@ function syncAtlasNowPlaying() {
   }
 }
 
-function syncAtlasArchiveToggle() {
-  const btn = $('btnAtlasArchiveToggle');
-  if (!btn) return;
-  if (!isArchiveAvailable()) {
-    btn.hidden = true;
-    btn.style.display = 'none';
-    btn.disabled = true;
-    btn.removeAttribute('aria-busy');
-    return;
-  }
-  btn.hidden = false;
-  btn.style.display = '';
-  const loading = isArchiveLoading();
-  btn.disabled = loading;
-  const archiveCount = allPresets().filter((p) => isArchivedPreset(p)).length;
-  if (loading) {
-    btn.textContent = 'Loading Archive…';
-    btn.setAttribute('aria-busy', 'true');
-  } else {
-    btn.removeAttribute('aria-busy');
-    btn.textContent = state.showArchive
-      ? `Archive On (${archiveCount})`
-      : `Classic 2D Archive (${archiveCount})`;
-  }
-  btn.classList.toggle('active', state.showArchive);
-  btn.setAttribute('aria-pressed', state.showArchive ? 'true' : 'false');
-}
-
 function renderAtlasSidebar() {
   const quickEl = $('atlasQuickNav');
   const treeEl = $('atlasRealmTree');
   if (!quickEl || !treeEl) return;
 
   const all = allPresets();
-  const visiblePool = state.showArchive ? all : all.filter((p) => !isArchivedPreset(p));
-  const counts = computeSuiteCounts(visiblePool, state.favorites, state.recents, { includeArchive: state.showArchive });
+  const visiblePool = all;
+  const counts = computeSuiteCounts(visiblePool, state.favorites, state.recents, { includeArchive: false });
   setText($('atlasTotalCount'), String(visiblePool.length));
-  syncAtlasArchiveToggle();
 
   const visibleSuiteIds = new Set(visiblePool.map((p) => p.category));
   const quickViews = [
     { id: 'Directory', label: 'Suite Directory', count: `${visibleSuiteIds.size} suites` },
-    { id: 'All', label: state.showArchive ? 'All Visuals' : 'All Studio & Decks', count: String(counts.All) },
+    { id: 'All', label: 'All Studio & Decks', count: String(counts.All) },
     { id: 'Favorites', label: 'Favorites', count: String(counts.Favorites) },
     { id: 'Recent', label: 'Recently Used', count: String(counts.Recent) },
   ];
@@ -3525,7 +3575,6 @@ function renderAtlasSidebar() {
   treeEl.innerHTML = '';
 
   ATLAS_TIER_GROUPS.forEach((tierGroup) => {
-    if (tierGroup.id === 'archive' && !state.showArchive) return;
 
     const tierPresets = visiblePool.filter((p) => p.tier === tierGroup.id);
     if (!tierPresets.length) return;
@@ -3600,7 +3649,7 @@ function renderAtlasSidebar() {
 }
 
 function handlePresetPick(picked, evt, opts = {}) {
-  applyPreset(picked.id, { allowArchived: Boolean(opts.allowArchived || state.showArchive) });
+  applyPreset(picked.id);
   if (!(evt && evt.shiftKey)) {
     closeGallery();
   }
@@ -3705,7 +3754,6 @@ function renderDirectoryView(grid, visiblePool) {
   const frag = document.createDocumentFragment();
 
   ATLAS_TIER_GROUPS.forEach((tierGroup) => {
-    if (tierGroup.id === 'archive' && !state.showArchive) return;
     const tierPresets = visiblePool.filter((p) => p.tier === tierGroup.id);
     if (!tierPresets.length) return;
 
@@ -3773,12 +3821,11 @@ function renderGalleryGrid() {
   grid.innerHTML = '';
 
   const all = allPresets();
-  const visiblePool = state.showArchive ? all : all.filter((p) => !isArchivedPreset(p));
+  const visiblePool = all;
   const q = state.search.trim();
   const showDirectory = state.category === 'Directory' && !q && state.tierFilter === 'all' && state.engineFilter === 'all';
 
   $('btnClearPresetSearch')?.classList.toggle('hidden', !q);
-  syncAtlasArchiveToggle();
 
   const titleEl = $('atlasViewTitle');
   const descEl = $('atlasViewDesc');
@@ -3788,9 +3835,7 @@ function renderGalleryGrid() {
     lastFilteredGalleryItems = visiblePool;
     const suiteCount = new Set(visiblePool.map((p) => p.category)).size;
     setText(titleEl, 'Suite Directory');
-    setText(descEl, state.showArchive
-      ? 'Browsing Cinema 3D HDR flagships, precision 5K shaders, hardware decks, and Classic 2D Archive.'
-      : 'Browse Cinema 3D HDR flagships, precision 5K shaders, and reference hardware decks.');
+    setText(descEl, '16 Cinema 3D HDR flagships, 9 precision 5K shaders, and 18 reference hardware decks.');
     setText(badgeEl, `${visiblePool.length} visuals · ${suiteCount} suites`);
     renderDirectoryView(grid, visiblePool);
     return;
@@ -3804,7 +3849,7 @@ function renderGalleryGrid() {
     category: state.category,
     engineFilter: state.tierFilter === 'all' ? state.engineFilter : 'all',
     tierFilter: state.tierFilter,
-    includeArchive: state.showArchive,
+    includeArchive: false,
     search: q,
     sort: state.gallerySort,
     favorites: state.favorites,
@@ -3815,15 +3860,13 @@ function renderGalleryGrid() {
 
   if (q) {
     const scopeLabel = state.category === 'Directory' || state.category === 'All'
-      ? (state.showArchive ? 'All Visuals + Archive' : 'Studio & Hardware Catalog')
+      ? 'Studio & Hardware Catalog'
       : state.category;
     setText(titleEl, `Search: "${q}"`);
     setText(descEl, `Filtering across ${scopeLabel}. Press Shift+Click on any item to audition without closing.`);
   } else if (state.category === 'All') {
-    setText(titleEl, state.showArchive ? 'All Visuals (Including Archive)' : 'Studio & Hardware Decks');
-    setText(descEl, state.showArchive
-      ? 'Full Sonora catalog including opt-in Classic 2D Archive visuals.'
-      : 'Curated Cinema 3D HDR flagships, precision 5K shaders, and reference hardware decks.');
+    setText(titleEl, 'Studio & Hardware Decks');
+    setText(descEl, '16 Cinema 3D HDR flagships, 9 precision 5K shaders, and 18 reference hardware decks.');
   } else if (state.category === 'Favorites') {
     setText(titleEl, 'Favorites');
     setText(descEl, 'Your starred visualizers and instruments saved across sessions.');
@@ -4715,20 +4758,6 @@ function buildWindowTab() {
         <label>Live FPS &amp; GPU HUD (P)</label>
         <label class="switch"><input type="checkbox" id="chkPerfHud" ${state.perfHudOn ? 'checked' : ''}><span></span></label>
       </div>
-      <div class="ctrl-row" ${isArchiveAvailable() ? '' : 'hidden style="display:none"'}>
-        <div>
-          <label>Show Classic 2D Archive in Browser</label>
-          <div class="choice-sub">Opt-in legacy 2D vault across all 6 directory modes</div>
-        </div>
-        <label class="switch"><input type="checkbox" id="chkShowArchive" ${state.showArchive ? 'checked' : ''} ${isArchiveAvailable() ? '' : 'disabled'}><span></span></label>
-      </div>
-      <div class="ctrl-row" ${isArchiveAvailable() ? '' : 'hidden style="display:none"'}>
-        <div>
-          <label>Include Classic Archive in Shuffle/Stepping</label>
-          <div class="choice-sub">Allow Prev/Next, Shuffle &amp; Auto-Drift to visit archived 2D presets</div>
-        </div>
-        <label class="switch"><input type="checkbox" id="chkArchiveInPlayback" ${state.includeArchiveInPlayback ? 'checked' : ''} ${isArchiveAvailable() ? '' : 'disabled'}><span></span></label>
-      </div>
       <div class="ctrl-row">
         <label>Auto-Drift Interval</label>
         <div class="select-wrap">
@@ -4785,8 +4814,6 @@ function buildWindowTab() {
     if (!state.loupeEnabled) DOM.loupe.classList.add('hidden');
   };
   $('chkPerfHud').onchange = (e) => setPerfHud(e.target.checked);
-  $('chkShowArchive').onchange = (e) => setShowArchive(e.target.checked);
-  $('chkArchiveInPlayback').onchange = (e) => setIncludeArchiveInPlayback(e.target.checked);
 
   const driftSel = $('selDriftSec');
   driftSel.value = String(state.driftSeconds);
@@ -4878,6 +4905,58 @@ function updatePerfHudLabels() {
 /* ---------------- Parametric EQ & Mastering Rack (#tuningConsole) ---------------- */
 const tcEqCanvas = $('tcEqCanvas');
 const tcEqCtx = tcEqCanvas ? tcEqCanvas.getContext('2d') : null;
+let _popoutRtaBuf = null;
+let tcEqController = null;
+function initEqCanvasController() {
+  if (tcEqController || !tcEqCanvas) return tcEqController;
+  tcEqController = createEqCanvasController(tcEqCanvas, {
+    mode: state.tcEqTab === 'peq4' ? 'peq4' : 'eq5',
+    getState: () => ({
+      eqFreqs: state.eqFreqs,
+      eqGains: state.eqGains,
+      eqQs: state.eqQs,
+      parametricEq4: state.parametricEq4,
+      eqBypass: state.eqBypass,
+      masterBypass: state.masterBypass,
+      calEqProfile: state.calEqProfile,
+      calEqBypass: state.calEqBypass,
+      dbfb: state.dbfb,
+      dsee: state.dsee,
+      limiterCeiling: state.limiterCeiling,
+    }),
+    onMidiLearnCheck: (idx) => {
+      if (!midi.learnModeActive) return false;
+      midi.armTarget?.(`eq${idx}`);
+      syncMidiLearnUI();
+      toast(`MIDI Learn: Move a hardware knob for ${midi.bindings[`eq${idx}`]?.label || `EQ Band ${idx + 1}`}`);
+      return true;
+    },
+    onBandChange: ({ mode, index, freq, gainDb, q }) => {
+      if (mode === 'peq4') {
+        setParametricBand(index, { freq, gainDb, q });
+        buildTcPeq4();
+      } else {
+        setEqBandValue(index, gainDb, freq, q);
+      }
+      if (!_applyingRemoteSync) broadcastConsoleState('eq-canvas');
+    },
+    onBandReset: ({ mode, index, freq, gainDb, q }) => {
+      if (mode === 'peq4') {
+        setParametricBand(index, { freq, gainDb, q });
+        buildTcPeq4();
+      } else {
+        setEqBandValue(index, gainDb, freq, q);
+      }
+      if (!_applyingRemoteSync) broadcastConsoleState('eq-canvas');
+    },
+    onLimiterChange: (ceilDb) => {
+      setLimiterCeiling(ceilDb, { silent: true });
+      if (!_applyingRemoteSync) broadcastConsoleState('eq-canvas');
+    },
+    onReadout: (text) => setText($('tcActiveBandReadout'), text),
+  });
+  return tcEqController;
+}
 const TC_MIN_LOG = Math.log10(24);
 const TC_SPAN_LOG = Math.log10(20000) - TC_MIN_LOG;
 const TC_BAND_COLORS = ['#fb7185', '#f59e0b', '#fbbf24', '#2dd4bf', '#38bdf8'];
@@ -4929,6 +5008,9 @@ function toggleTuningConsole(force) {
   $('tuningConsole')?.classList.toggle('hidden', !state.tuningOpen);
   $('btnStudioConsole')?.classList.toggle('active', state.tuningOpen);
   if (state.tuningOpen) {
+    initEqCanvasController();
+    tcEqController?.resize?.();
+    renderStudioScenesBar();
     syncTuningConsoleUI();
     wake();
   }
@@ -5116,113 +5198,9 @@ function renderTuningConsoleGraph(data, { skipTelemetry = false } = {}) {
   const isLight = isLightTheme();
   ctx.clearRect(0, 0, w, h);
 
-  const midY = h * 0.5;
-  const dbScale = (h * 0.42) / 12;
-
-  ctx.strokeStyle = isLight ? 'rgba(15,23,42,0.09)' : 'rgba(255,255,255,0.08)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(0, midY); ctx.lineTo(w, midY);
-  for (let i = 0; i < TC_GRID_HZ.length; i++) {
-    const x = ((Math.log10(TC_GRID_HZ[i]) - TC_MIN_LOG) / TC_SPAN_LOG) * w;
-    ctx.moveTo(x, 0); ctx.lineTo(x, h);
-  }
-  ctx.stroke();
-
-  const spec = d.specSmooth;
-  const freqArr = d.freqMain;
-  const sr = Number(d.sampleRate) || 48000;
-  if ((spec && spec.length > 0) || (freqArr && freqArr.length > 0)) {
-    const binHz = (sr * 0.5) / (spec && spec.length > 0 ? spec.length : freqArr.length);
-    ctx.beginPath();
-    ctx.moveTo(0, h);
-    if (spec && spec.length > 0) {
-      for (let i = 0; i <= 88; i++) {
-        const u = i / 88;
-        const bin = Math.min(spec.length - 1, Math.max(1, (TC_GRAPH_HZ_88[i] / binHz) | 0));
-        const amp = spec[bin] || 0;
-        ctx.lineTo(u * w, h - amp * (h - 10));
-      }
-    } else {
-      for (let i = 0; i <= 88; i++) {
-        const u = i / 88;
-        const bin = Math.min(freqArr.length - 1, Math.max(1, (TC_GRAPH_HZ_88[i] / binHz) | 0));
-        const amp = (freqArr[bin] || 0) / 255;
-        ctx.lineTo(u * w, h - amp * (h - 10));
-      }
-    }
-    ctx.lineTo(w, h);
-    ctx.closePath();
-    ctx.fillStyle = isLight ? 'rgba(2,132,199,0.14)' : 'rgba(56,189,248,0.14)';
-    ctx.fill();
-  }
-
-  const gains = (state.eqBypass || state.masterBypass) ? APP_ZERO_EQ : state.eqGains;
-  for (let b = 0; b < 5; b++) tcBandLog2[b] = Math.log2(state.eqFreqs[b]);
-
-  ctx.beginPath();
-  for (let i = 0; i <= 96; i++) {
-    const u = i / 96;
-    const hz = TC_GRAPH_HZ_96[i];
-    const log2Hz = TC_GRAPH_LOG2_96[i];
-    let totalDb = 0;
-    if (d.dbfb ?? state.dbfb) {
-      const dOff = log2Hz - TC_LOG2_58;
-      totalDb += 5.5 * Math.exp(-(dOff * dOff) * 1.3);
-    }
-    if ((d.dsee ?? state.dsee) && hz > 5000) {
-      totalDb += 3.8 / (1 + Math.exp(-(log2Hz - TC_LOG2_10500) * 2.4));
-    }
-    for (let b = 0; b < 5; b++) {
-      const g = gains[b] || 0;
-      if (Math.abs(g) < 0.05) continue;
-      const qv = state.eqQs[b];
-      const oct = log2Hz - tcBandLog2[b];
-      if (b === 0) totalDb += g / (1 + Math.exp(oct * (1.8 + qv * 0.6)));
-      else if (b === 4) totalDb += g / (1 + Math.exp(-oct * (1.8 + qv * 0.6)));
-      else totalDb += g * Math.exp(-(oct * oct) * (1.25 * qv * qv));
-    }
-    const y = Math.max(6, Math.min(h - 6, midY - totalDb * dbScale));
-    if (i === 0) ctx.moveTo(u * w, y); else ctx.lineTo(u * w, y);
-  }
-  ctx.strokeStyle = state.masterBypass ? 'rgba(148,163,184,0.6)' : '#f59e0b';
-  ctx.lineWidth = 2.1;
-  ctx.stroke();
-
-  // Interactive Draggable Brickwall Limiter Ceiling Line
-  const limY = tcCeilToY(state.limiterCeiling, h);
-  const limHot = tcDragLimiter || tcHoverLimiter;
-  ctx.save();
-  ctx.setLineDash([5, 4]);
-  ctx.strokeStyle = limHot ? '#fb7185' : 'rgba(244,63,94,0.68)';
-  ctx.lineWidth = limHot ? 1.8 : 1.25;
-  ctx.beginPath();
-  ctx.moveTo(0, limY);
-  ctx.lineTo(w, limY);
-  ctx.stroke();
-  ctx.setLineDash([]);
-  ctx.fillStyle = limHot ? '#f43f5e' : 'rgba(15,23,42,0.82)';
-  ctx.fillRect(w - 76, Math.max(2, limY - 8), 72, 15);
-  ctx.fillStyle = limHot ? '#ffffff' : '#fda4af';
-  ctx.font = '600 9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
-  ctx.textAlign = 'right';
-  ctx.fillText(`LIM ${state.limiterCeiling.toFixed(1)}dB`, w - 7, Math.max(12, limY + 2.5));
-  ctx.restore();
-
-  const hot = tcDragBand >= 0 ? tcDragBand : tcHoverBand;
-  for (let b = 0; b < 5; b++) {
-    const f0 = state.eqFreqs[b];
-    const g = state.eqGains[b];
-    const nx = ((Math.log10(f0) - TC_MIN_LOG) / TC_SPAN_LOG) * w;
-    const ny = Math.max(8, Math.min(h - 8, midY - g * dbScale));
-    const isHot = b === hot;
-    if (isHot) {
-      ctx.beginPath(); ctx.arc(nx, ny, 11, 0, Math.PI * 2);
-      ctx.fillStyle = TC_BAND_GLOW_COLORS[b]; ctx.fill();
-    }
-    ctx.beginPath(); ctx.arc(nx, ny, isHot ? 6.5 : 5, 0, Math.PI * 2);
-    ctx.fillStyle = TC_BAND_COLORS[b]; ctx.fill();
-    ctx.strokeStyle = isLight ? '#fff' : '#080a0f'; ctx.lineWidth = 1.4; ctx.stroke();
+  if (state.tcEqTab !== 'geq10') {
+    const ctrl = initEqCanvasController();
+    ctrl?.render(state, d, { isLight: isLightTheme(), dtSec: 1 / 60 });
   }
 
   if (!skipTelemetry) {
@@ -5315,17 +5293,14 @@ function getCommandEntries() {
     { label: 'Play 1.00 kHz Reference Sine Tone', kind: 'Test Signal', run: () => { audio.startSynth('tone1k'); dismissEmptyCue(); } },
     { label: 'Play Nocturne Ambient Synth', kind: 'Test Signal', run: () => { audio.startSynth('nocturne'); dismissEmptyCue(); } },
   ];
-  const cmdPool = dedupeAndRankUpgrades(
-    allPresets().filter((p) => state.showArchive || !isArchivedPreset(p)),
-    { includeArchive: state.showArchive, query: '' },
-  );
+  const cmdPool = dedupeAndRankUpgrades(allPresets(), { includeArchive: false, query: '' });
   cmdPool.forEach((p) => {
     const alias = PRESET_SEARCH_ALIASES[p.id] ? ` ${PRESET_SEARCH_ALIASES[p.id]}` : '';
     list.push({
       label: `${p.name} — ${p.tag}`,
       searchText: `${p.name} ${p.tag || ''} ${p.category || ''} ${p.engineBadge || ''} ${p.id}${alias}`.toLowerCase(),
       kind: p.engineBadge || p.category,
-      run: () => applyPreset(p.id, { allowArchived: p.tier === 'archive' }),
+      run: () => applyPreset(p.id),
     });
   });
   UI_SHELLS.forEach((s) => {
@@ -6004,6 +5979,16 @@ window.addEventListener('keydown', (e) => {
     }
   }
 
+  if (e.altKey && !e.ctrlKey && !e.metaKey && /^Digit[1-8]$/.test(e.code)) {
+    const aeAlt = document.activeElement;
+    const altTag = aeAlt?.tagName;
+    const altEditable = Boolean(aeAlt?.isContentEditable || aeAlt?.getAttribute?.('contenteditable') === '' || aeAlt?.getAttribute?.('contenteditable') === 'true');
+    if (altTag !== 'INPUT' && altTag !== 'TEXTAREA' && altTag !== 'SELECT' && !altEditable) {
+      e.preventDefault();
+      recallStudioScene(Number(e.code.slice(5)) - 1);
+      return;
+    }
+  }
   if (e.metaKey || e.ctrlKey || e.altKey) return;
 
   let ae = document.activeElement;
@@ -6612,101 +6597,19 @@ function wireUI() {
   syncCustomIrUI();
   syncMidiLearnUI();
 
-  if (tcEqCanvas) {
-    const tcCoords = (e) => {
-      const r = tcEqCanvas.getBoundingClientRect();
-      return {
-        x: ((e.clientX - r.left) / Math.max(1, r.width)) * tcEqCanvas.width,
-        y: ((e.clientY - r.top) / Math.max(1, r.height)) * tcEqCanvas.height,
-      };
-    };
-    const findTcNode = (x, y) => {
-      const w = tcEqCanvas.width, h = tcEqCanvas.height;
-      const midY = h * 0.5, dbScale = (h * 0.42) / 12;
-      let best = -1, bestD = 16;
-      for (let b = 0; b < 5; b++) {
-        const nx = ((Math.log10(state.eqFreqs[b]) - TC_MIN_LOG) / TC_SPAN_LOG) * w;
-        const ny = Math.max(8, Math.min(h - 8, midY - state.eqGains[b] * dbScale));
-        const d = Math.hypot(x - nx, y - ny);
-        if (d < bestD) { bestD = d; best = b; }
-      }
-      return best;
-    };
-    const isNearTcLimiter = (y) => Math.abs(y - tcCeilToY(state.limiterCeiling, tcEqCanvas.height)) <= 7;
-    const applyTcDrag = (x, y) => {
-      if (tcDragBand < 0) return;
-      const w = tcEqCanvas.width, h = tcEqCanvas.height;
-      const midY = h * 0.5, dbScale = (h * 0.42) / 12;
-      const db = Math.max(-12, Math.min(12, Math.round(((midY - y) / dbScale) * 2) / 2));
-      const normX = Math.max(0.01, Math.min(0.99, x / w));
-      const rawHz = Math.pow(10, TC_MIN_LOG + normX * TC_SPAN_LOG);
-      const bounds = [[25, 180], [90, 650], [320, 2800], [1200, 9500], [4500, 18500]][tcDragBand];
-      const hz = Math.round(Math.max(bounds[0], Math.min(bounds[1], rawHz)));
-      setEqBandValue(tcDragBand, db, hz, null);
-      setText($('tcActiveBandReadout'), `Band ${tcDragBand + 1}: ${hz >= 1000 ? (hz / 1000).toFixed(2) + ' kHz' : hz + ' Hz'} · ${db > 0 ? '+' : ''}${db.toFixed(1)} dB · Q ${state.eqQs[tcDragBand].toFixed(2)}`);
-    };
-    tcEqCanvas.addEventListener('pointerdown', (e) => {
-      const p = tcCoords(e);
-      const hit = findTcNode(p.x, p.y);
-      if (hit >= 0 && midi.learnModeActive) {
-        midi.armTarget?.(`eq${hit}`);
-        syncMidiLearnUI();
-        toast(`MIDI Learn: Move a hardware knob for ${midi.bindings[`eq${hit}`]?.label || `EQ Band ${hit + 1}`}`);
-        return;
-      }
-      if (hit >= 0) {
-        tcDragBand = hit;
-        tcDragLimiter = false;
-        tcEqCanvas.setPointerCapture?.(e.pointerId);
-        applyTcDrag(p.x, p.y);
-      } else if (isNearTcLimiter(p.y)) {
-        tcDragLimiter = true;
-        tcDragBand = -1;
-        tcEqCanvas.setPointerCapture?.(e.pointerId);
-        const ceilDb = tcYToCeil(p.y, tcEqCanvas.height);
-        setLimiterCeiling(ceilDb, { silent: true });
-        setText($('tcActiveBandReadout'), `Brickwall Limiter Ceiling: ${ceilDb.toFixed(1)} dB`);
-      }
-    });
-    tcEqCanvas.addEventListener('pointermove', (e) => {
-      const p = tcCoords(e);
-      if (tcDragLimiter) {
-        const ceilDb = tcYToCeil(p.y, tcEqCanvas.height);
-        setLimiterCeiling(ceilDb, { silent: true });
-        setText($('tcActiveBandReadout'), `Brickwall Limiter Ceiling: ${ceilDb.toFixed(1)} dB`);
-        setStyle(tcEqCanvas, 'cursor', 'ns-resize');
-      } else if (tcDragBand >= 0) {
-        applyTcDrag(p.x, p.y);
-        setStyle(tcEqCanvas, 'cursor', 'grabbing');
-      } else {
-        tcHoverBand = findTcNode(p.x, p.y);
-        tcHoverLimiter = tcHoverBand < 0 && isNearTcLimiter(p.y);
-        setStyle(tcEqCanvas, 'cursor', tcHoverBand >= 0 ? 'grab' : tcHoverLimiter ? 'ns-resize' : '');
-        if (tcHoverBand >= 0) {
-          const hz = state.eqFreqs[tcHoverBand], g = state.eqGains[tcHoverBand], q = state.eqQs[tcHoverBand];
-          setText($('tcActiveBandReadout'), `Band ${tcHoverBand + 1}: ${hz >= 1000 ? (hz / 1000).toFixed(2) + ' kHz' : hz + ' Hz'} · ${g > 0 ? '+' : ''}${g.toFixed(1)} dB · Q ${q.toFixed(2)}`);
-        } else if (tcHoverLimiter) {
-          setText($('tcActiveBandReadout'), `Drag Limiter Ceiling (${state.limiterCeiling.toFixed(1)} dB) · Double-click to reset -1.5 dB`);
-        }
-      }
-    });
-    tcEqCanvas.addEventListener('pointerup', () => { tcDragBand = -1; tcDragLimiter = false; });
-    tcEqCanvas.addEventListener('pointerleave', () => { if (tcDragBand < 0 && !tcDragLimiter) { tcHoverBand = -1; tcHoverLimiter = false; setStyle(tcEqCanvas, 'cursor', ''); } });
-    tcEqCanvas.addEventListener('dblclick', (e) => {
-      const p = tcCoords(e);
-      const hit = findTcNode(p.x, p.y);
-      if (hit >= 0) setEqBandValue(hit, 0, EQ_BANDS[hit].freq, EQ_BANDS[hit].q);
-      else if (isNearTcLimiter(p.y)) setLimiterCeiling(-1.5, { silent: false });
-    });
-    tcEqCanvas.addEventListener('wheel', (e) => {
-      const p = tcCoords(e);
-      const b = tcDragBand >= 0 ? tcDragBand : findTcNode(p.x, p.y);
-      if (b < 0) return;
-      e.preventDefault();
-      const nextQ = Math.max(0.3, Math.min(10.0, Math.round((state.eqQs[b] * (e.deltaY < 0 ? 1.14 : 0.88)) * 100) / 100));
-      setEqBandValue(b, null, null, nextQ);
-      setText($('tcActiveBandReadout'), `Band ${b + 1}: Q ${nextQ.toFixed(2)}`);
-    }, { passive: false });
+  initEqCanvasController();
+  renderStudioScenesBar();
+  $('btnSaveStudioScene')?.addEventListener('click', () => saveCurrentToStudioScene());
+  $('btnResetStudioScenes')?.addEventListener('click', () => {
+    studioScenesBank.resetAll();
+    state.activeStudioSceneSlot = -1;
+    renderStudioScenesBar();
+    toast('Studio Scenes reset to 8 factory defaults');
+  });
+  const dirSel = $('tcSetlistDirectorSelect');
+  if (dirSel) {
+    dirSel.value = String(setlistDirector.intervalBars);
+    dirSel.onchange = () => setSetlistDirectorBars(dirSel.value);
   }
 
   // Interactive Hardware Decks, Frutiger Aero Skins, Pro-Q 2D Sculpting, & Loudness Radar Target Selector
@@ -7112,6 +7015,11 @@ function wireUI() {
         }
       };
     }
+    const chkKh = $('chkKeyHarmonicAutoTint');
+    if (chkKh) {
+      chkKh.checked = Boolean(state.keyHarmonicAutoTint);
+      chkKh.onchange = () => setKeyHarmonicAutoTint(chkKh.checked);
+    }
     setColorTint(state.colorTintHex, state.colorTintStrength, { silent: true });
   }
   $('btnPrevTrack').onclick = () => audio.prevTrack();
@@ -7231,16 +7139,14 @@ function wireUI() {
   const btnSurprise = $('btnGallerySurprise');
   if (btnSurprise) {
     btnSurprise.onclick = () => {
-      const candidatePool = lastFilteredGalleryItems.length
-        ? lastFilteredGalleryItems.filter((p) => state.includeArchiveInPlayback || !isArchivedPreset(p))
-        : [];
+      const candidatePool = lastFilteredGalleryItems.length ? lastFilteredGalleryItems : [];
       const pool = candidatePool.length ? candidatePool : getActivePlaybackList();
       if (!pool.length) return;
       let pick = pool[Math.floor(Math.random() * pool.length)];
       if (pool.length > 1 && pick.id === state.presetId) {
         pick = pool[(pool.indexOf(pick) + 1) % pool.length];
       }
-      applyPreset(pick.id, { allowArchived: state.includeArchiveInPlayback });
+      applyPreset(pick.id);
       closeGallery();
     };
   }
@@ -7258,12 +7164,6 @@ function wireUI() {
         renderGalleryGrid();
       };
     });
-  }
-  const btnAtlasArchive = $('btnAtlasArchiveToggle');
-  if (btnAtlasArchive) {
-    btnAtlasArchive.onclick = () => {
-      setShowArchive(!state.showArchive);
-    };
   }
   $('btnExportPresets').onclick = exportPresetsJson;
   $('btnImportPresets').onclick = () => $('importInput').click();
@@ -7795,9 +7695,42 @@ function tick(t) {
   const dtSec = rawDt > 0 ? Math.min(0.1, Math.max(0.001, rawDt)) : (1 / 60);
   lastRenderMs = t;
 
-  const needPitch = activePresetNeedsPitch || state.surfPitch || state.ui === 'console' || state.ui === 'meters';
+  audio._transferTapActive = Boolean(activePreset?.id === 'lab-transfer-coherence' || state.tuningOpen || state.popoutOpen);
+  const needPitch = activePresetNeedsPitch || state.surfPitch || state.ui === 'console' || state.ui === 'meters' || state.keyHarmonicAutoTint;
   const needWave = canvasEngine.needsWave() || webglEngine.active || cinemaEngine.active || state.ui === 'meters';
-  const data = audio.sample(t, canvasEngine.needsStereoFreq(), needPitch, needWave, dtSec, canvasEngine.needsPreSpec(), canvasEngine.needsMsSpec());
+  let data = audio.sample(t, canvasEngine.needsStereoFreq(), needPitch, needWave, dtSec, canvasEngine.needsPreSpec(), canvasEngine.needsMsSpec());
+  if (activePreset?.id === 'lab-transfer-coherence' && audio.ctx?.state !== 'running' && !audio.isPlaying() && typeof audio.synthesizeTransferShowcaseTelemetry === 'function') {
+    const tf = audio.synthesizeTransferShowcaseTelemetry({
+      eqGains: state.eqGains,
+      eqFreqs: state.eqFreqs,
+      eqQs: state.eqQs,
+      eqBypass: state.eqBypass,
+      graphicEq10: state.graphicEq10,
+      parametricEq4: state.parametricEq4,
+      calEqProfile: state.calEqProfile,
+      calBypass: state.calEqBypass,
+      dbfb: state.dbfb,
+      dbfbFreq: state.dbfbFreq,
+      dbfbAmount: state.dbfbAmount,
+      dsee: state.dsee,
+      soundfield: state.soundfield,
+      soundfieldMix: state.soundfieldMix,
+      masterBypass: state.masterBypass,
+    }, t * 0.001);
+    data = { ...data, ...tf };
+  }
+  updateKeyHarmonicAutoTint(data, t);
+  if (setlistDirector.intervalBars !== 'off') {
+    const stepRes = setlistDirector.step({
+      beatPhase: data.beatPhase,
+      downbeatPulse: data.downbeatPulse,
+      nowMs: t,
+      currentSlotIdx: state.activeStudioSceneSlot >= 0 ? state.activeStudioSceneSlot : 0,
+    });
+    if (stepRes.triggeredSlotIdx !== null) {
+      recallStudioScene(stepRes.triggeredSlotIdx, { silent: true });
+    }
+  }
 
   if (activePreset.engine === 'am') {
     if (audio.ctx.state === 'running' || audio.isPlaying() || analyzer.spinSpeed) {
@@ -8134,6 +8067,27 @@ function renderDeterministicFrame(presetId, {
     telemetry = { engine: 'webgl', shaderMode: activePreset.shaderMode, isMounted: webglEngine.isMounted };
   } else if (activePreset.engine === 'canvas') {
     canvasEngine.resize();
+    audio._transferTapActive = activePreset?.id === 'lab-transfer-coherence';
+    if (activePreset?.id === 'lab-transfer-coherence' && typeof audio.synthesizeTransferShowcaseTelemetry === 'function') {
+      const tf = audio.synthesizeTransferShowcaseTelemetry({
+        eqGains: state.eqGains,
+        eqFreqs: state.eqFreqs,
+        eqQs: state.eqQs,
+        eqBypass: state.eqBypass,
+        graphicEq10: state.graphicEq10,
+        parametricEq4: state.parametricEq4,
+        calEqProfile: state.calEqProfile,
+        calBypass: state.calEqBypass,
+        dbfb: state.dbfb,
+        dbfbFreq: state.dbfbFreq,
+        dbfbAmount: state.dbfbAmount,
+        dsee: state.dsee,
+        soundfield: state.soundfield,
+        soundfieldMix: state.soundfieldMix,
+        masterBypass: state.masterBypass,
+      }, timeSec);
+      Object.assign(frame, tf);
+    }
     syncDeckDspState(frame);
     canvasEngine.render(frame, timeMs, dt);
     telemetry = { engine: 'canvas', canvasMode: activePreset.canvasMode, active: canvasEngine.active };
@@ -8619,8 +8573,6 @@ window.sonora = {
   setTheme: (id, opts) => setTheme(id, { silent: true, ...opts }),
   setPerfHud: (on, opts) => setPerfHud(on, { silent: true, ...opts }),
   setLiveTelemetryPill: (on, opts) => setLiveTelemetryPill(on, { silent: true, ...opts }),
-  setShowArchive: (on, opts) => setShowArchive(on, { silent: true, ...opts }),
-  setIncludeArchiveInPlayback: (on, opts) => setIncludeArchiveInPlayback(on, { silent: true, ...opts }),
   setDirectoryMode: (modeId, opts) => setDirectoryMode(modeId, { silent: true, ...opts }),
   setDebugPass: (pass) => cinemaEngine.setDebugPass(pass),
   setColorTint: (hex, strength, opts) => setColorTint(hex, strength, { silent: true, ...opts }),
@@ -8643,20 +8595,20 @@ window.sonora = {
     if (canvasEngine.isHeritageDeckMode?.(cm)) return canvasEngine.getActiveDeckHitRegionsCss?.() || [];
     if (isHardwareDeckMode(cm)) return canvasEngine.sony.getHitRegionsCss?.() || [];
     if (isCarAudioMode(cm)) return canvasEngine.car.getHitRegionsCss?.() || [];
-    if (cm.startsWith('hifi8-')) return canvasEngine.hifi8?.getHitRegionsCss?.() || [];
     return [];
   },
   getPerfTelemetry,
   exportCalibratedGpuProfile,
   runHardwareGpuSweep,
   getLastGpuSweepReport: () => lastGpuSweepReport,
-  isArchiveAvailable,
-  isArchiveLoaded,
-  isArchiveEngineLoaded,
-  isArchiveLoadedForPreset,
-  loadArchiveEngine,
-  ensureArchiveForPreset,
-  ensureArchiveLoaded,
+  recallStudioScene,
+  saveCurrentToStudioScene,
+  setSetlistDirectorBars,
+  setKeyHarmonicAutoTint,
+  getEqCanvasController: () => tcEqController,
+  getStudioScenesBank: () => studioScenesBank,
+  getSetlistDirector: () => setlistDirector,
+  simulateWebglContextLossForTest: () => cinemaEngine.simulateContextLossForTest?.(),
   setEqLineStyle: (style, opts) => setEqLineStyle(style, { silent: true, ...opts }),
   dragTurntableTonearm: (normTrackPos) => cinemaEngine.invokeSceneAction('dragTonearm', normTrackPos),
   invokeSceneAction: (action, payload) => cinemaEngine.invokeSceneAction(action, payload),
@@ -8788,12 +8740,10 @@ if (isPopoutConsole) {
   sovereignUX = initSovereignUX(
     (id) => applyPreset(id),
     () => state.presetId,
-    { getShowArchive: () => state.showArchive },
   );
   sovereignUX?.setOnLightingChange?.((opts) => setStageLighting(opts));
   sovereignUX?.syncTheme?.(isLightTheme(), state.theme);
   setStageLighting({ rig: state.lightRig, exposure: state.stageExp, bloom: state.stageBloom }, { silent: true });
-  syncAtlasArchiveToggle();
   applyPreset(state.presetId, { silent: true, immediate: true });
   pushDesktopDspState();
   initSmtcListener();

@@ -110,7 +110,7 @@ vec3 optEqOverlay(vec2 uv, vec3 col, vec3 tint) {
     float dDeriv = optAaDeriv(uv.y - yEq, px * sqrt(1.0 + slope * slope * 0.25));
     float aaW = max(px * 0.95, min(dDeriv * 0.95, px * 2.6));
     float core = 1.0 - smoothstep(aaW * 0.25, aaW * 1.55, perpD);
-    float glow = exp(-perpD / max(0.004, px * 5.6)) * (0.46 + uFastTransient * 0.20);
+    float glow = exp(-perpD / max(0.004, px * 5.6)) * (0.46 + uFastTransient * 0.20 + uDownbeatPulse * 0.14);
     float fill = (1.0 - smoothstep(yEq - 0.025, yEq + aaW, uv.y)) * smoothstep(-0.44, yEq + 0.001, uv.y) * 0.12;
     vec3 coreCol = mix(tint, vec3(1.0), 0.45);
     col += (coreCol * core * 0.95 + tint * (glow + fill)) * edgeMask * (0.58 + sp * 0.65);
@@ -146,19 +146,20 @@ vec3 surgeField(vec2 p, float t, float bass, float mid, float energy, float tran
                 * (0.24 + 0.76 * vEnv);
 
   // Dual symmetric pulsing harmonic orbs locked vertically with internal shimmer
-  vec2 orbTop = vec2(0.0, 0.19 + sin(t * 0.95) * 0.042);
-  vec2 orbBot = vec2(0.0, -0.22 - cos(t * 0.85) * 0.038);
+  float beatSin = 0.5 + 0.5 * sin(uBeatPhase * 6.2831853);
+  vec2 orbTop = vec2(0.0, 0.19 + sin(t * 0.95) * 0.042 + uDownbeatPulse * 0.012);
+  vec2 orbBot = vec2(0.0, -0.22 - cos(t * 0.85) * 0.038 - uDownbeatPulse * 0.012);
   float dTop = length((p - orbTop) * vec2(1.18, 1.38));
   float dBot = length((p - orbBot) * vec2(1.08, 1.28));
-  float orbs = (exp(-dTop * dTop * (9.5 - mid * 2.2 - trans * 2.2))
-              + exp(-dBot * dBot * (8.5 - groove * 2.4 - trans * 1.8))) * (0.50 + split * 0.85 + trans * 0.72);
+  float orbs = (exp(-dTop * dTop * (9.5 - mid * 2.2 - trans * 2.2 - uDownbeatPulse * 1.1))
+              + exp(-dBot * dBot * (8.5 - groove * 2.4 - trans * 1.8 - uDownbeatPulse * 0.9))) * (0.50 + split * 0.85 + trans * 0.72 + uDownbeatPulse * 0.28 + beatSin * 0.08);
 
   // Internal 3D LED node column array snapping sharply with uFastTransient
   vec2 ledGrid = vec2(p.x * 16.0, p.y * 16.0 - t * 0.65);
   vec2 lf = fract(ledGrid) - 0.5;
   float ledNode = exp(-dot(lf, lf) * (16.5 - trans * 4.2));
   float microRipple = 0.86 + 0.14 * sin(p.y * 28.0 - t * 2.4 + abs(p.x) * 14.0);
-  float lum = (colGlow * (0.94 + sp * 0.72 + groove * 0.50) + orbs * (0.90 + energy * 0.48 + trans * 0.85)) * (0.62 + 0.78 * ledNode) * microRipple;
+  float lum = (colGlow * (0.94 + sp * 0.72 + groove * 0.50 + uDownbeatPulse * 0.20) + orbs * (0.90 + energy * 0.48 + trans * 0.85)) * (0.62 + 0.78 * ledNode) * microRipple;
 
   vec3 deepViolet = vec3(0.14, 0.03, 0.44);
   vec3 elecLavender = vec3(0.56, 0.30, 1.0);
@@ -241,9 +242,9 @@ vec3 dichroicRibbon(vec2 p, float t, float trans, float groove) {
   vec3 seafoamMint = vec3(0.30, 0.96, 0.78);
   vec3 iceCyan = vec3(0.36, 0.84, 1.0);
 
-  vec3 c1 = mix(violetGlow, orchidPink, fold1) * lobe1 * (1.12 + groove * 0.52 + trans * 0.55);
-  vec3 c2 = mix(iceCyan, seafoamMint, fold2) * lobe2 * (1.02 + uHigh * 0.42 + trans * 0.62);
-  vec3 c3 = mix(orchidPink, seafoamMint, 0.5 + 0.5 * sin(p.y * 3.0 + t)) * crest * (0.48 + trans * 0.35);
+  vec3 c1 = mix(violetGlow, orchidPink, fold1) * lobe1 * (1.12 + groove * 0.52 + trans * 0.55 + uDownbeatPulse * 0.24);
+  vec3 c2 = mix(iceCyan, seafoamMint, fold2) * lobe2 * (1.02 + uHigh * 0.42 + trans * 0.62 + uDownbeatPulse * 0.20);
+  vec3 c3 = mix(orchidPink, seafoamMint, 0.5 + 0.5 * sin(p.y * 3.0 + t + uBeatPhase * 6.2831853 * 0.25)) * crest * (0.48 + trans * 0.35 + uDownbeatPulse * 0.16);
 
   vec3 sum = (c1 + c2 + c3) * (0.14 + 0.86 * vEnv);
   float lum = dot(sum, vec3(0.3, 0.5, 0.2));
@@ -302,9 +303,9 @@ vec3 orchidInternal(vec2 p, float t, float trans, float groove) {
 
   float waveEnv = pow(max(1e-5, 0.50 + 0.50 * sin(p.x * 5.2 - t * 1.25 + sin(p.y * 3.4 + t * 0.78))), 1.15);
   float centerWeight = exp(-p.x * p.x * 1.45) * (0.68 + 0.32 * cos(p.y * 2.1));
-  float pulse = 0.48 + 0.52 * sin(p.y * 6.0 - t * 1.75 + colHash * 6.28);
+  float pulse = 0.48 + 0.52 * sin(p.y * 6.0 - t * 1.75 + colHash * 6.28 + uBeatPhase * 0.65);
 
-  float intensity = (0.10 + centerWeight * 1.05) * (0.24 + waveEnv * 0.86) * (0.20 + dotCore * (1.58 + sp * 0.82 + groove * 0.62 + trans * 0.82)) * (0.58 + 0.42 * pulse);
+  float intensity = (0.10 + centerWeight * 1.05) * (0.24 + waveEnv * 0.86) * (0.20 + dotCore * (1.58 + sp * 0.82 + groove * 0.62 + trans * 0.82 + uDownbeatPulse * 0.36)) * (0.58 + 0.42 * pulse);
 
   vec3 deepFuchsia = vec3(0.28, 0.022, 0.26);
   vec3 hotOrchid = vec3(1.0, 0.16, 0.82);
@@ -367,10 +368,10 @@ vec3 cyanCore(vec2 p, float t, float trans, float groove) {
   float waveB = cos(p.x * 3.2 + t * 0.88 - p.y * 1.9);
   float waveEnv = pow(max(1e-5, 0.50 + 0.50 * waveA * waveB), 1.25);
   float radial = exp(-dot(p * vec2(0.85, 0.78), p * vec2(0.85, 0.78)) * 1.25);
-  float shimmer = 0.65 + 0.35 * sin(t * (2.6 + trans * 1.2) + h * 6.2831);
+  float shimmer = 0.65 + 0.35 * sin(t * (2.6 + trans * 1.2) + h * 6.2831 + uBeatPhase * 1.25);
 
-  float node = exp(-dot(gf, gf) * max(4.2, 9.5 - groove * 2.8 - trans * 2.2));
-  float lum = (0.08 + radial * 0.96) * (0.20 + 0.85 * waveEnv) * (0.16 + node * (1.42 + sp * 0.72 + groove * 0.58 + trans * 0.82)) * shimmer;
+  float node = exp(-dot(gf, gf) * max(4.2, 9.5 - groove * 2.8 - trans * 2.2 - uDownbeatPulse * 1.2));
+  float lum = (0.08 + radial * 0.96) * (0.20 + 0.85 * waveEnv) * (0.16 + node * (1.42 + sp * 0.72 + groove * 0.58 + trans * 0.82 + uDownbeatPulse * 0.34)) * shimmer;
 
   vec3 deepTeal = vec3(0.004, 0.10, 0.18);
   vec3 electricCyan = vec3(0.04, 0.86, 1.0);
@@ -602,11 +603,11 @@ vec3 evalMoireLattice(vec2 fragCoord, float t, float trans, float groove) {
   float rMoire = length(p);
   float sp = fft(clamp(rMoire * 0.65, 0.03, 0.94));
   float angM = rMoire > 0.001 ? atan(p.y, p.x) : 0.0;
-  float wave = 0.50 + 0.50 * sin(rMoire * 7.2 - t * 1.65 + angM * 2.0 + sin(rMoire * 14.0 + t * 0.9) * 0.35);
+  float wave = 0.50 + 0.50 * sin(rMoire * 7.2 - t * 1.65 + angM * 2.0 + sin(rMoire * 14.0 + t * 0.9) * 0.35 + uBeatPhase * 0.85);
   float waveBand = pow(max(1e-5, wave), 1.80);
   float rippleR = fract(uTime * 0.55) * 1.15;
   float ripWave = exp(-pow((rMoire - rippleR) * 11.0, 2.0)) * (1.0 - smoothstep(0.10, 1.15, rippleR));
-  float burst = ripWave * (trans * 1.65 + groove * 0.78);
+  float burst = ripWave * (trans * 1.65 + groove * 0.78 + uDownbeatPulse * 0.92);
   float radial = exp(-dot(p, p) * 1.24);
 
   vec3 cobalt = vec3(0.04, 0.22, 0.92);
@@ -616,7 +617,7 @@ vec3 evalMoireLattice(vec2 fragCoord, float t, float trans, float groove) {
   tint = mix(tint, pearlCyan, smoothstep(0.36, 0.95, waveBand + burst * 0.48));
 
   float lum = (0.06 + radial * 0.86) * (0.10 + waveBand * 1.02 + burst * 0.96)
-            * (0.12 + aligned * (1.38 + groove * 0.92 + trans * 1.45 + sp * 0.60));
+            * (0.12 + aligned * (1.38 + groove * 0.92 + trans * 1.45 + sp * 0.60 + uDownbeatPulse * 0.42));
   vec3 frostedBase = vec3(0.0015, 0.0025, 0.0075) + tint * (0.012 + radial * 0.042) * sq2.z * waveBand;
   vec3 cellGlow = optIncandescent(tint * (0.12 + lum * 1.56), lum * 0.88);
   vec3 col = mix(frostedBase, cellGlow, sq1.z * (0.28 + 0.72 * sq2.z));
@@ -905,8 +906,9 @@ vec3 cascadeField(vec2 p, float t, float trans, float groove) {
   float y2 = fract(p.y * 1.85 + t * speed2 + h2 * 5.1);
 
   float tail1 = pow(max(1e-5, clamp(1.0 - y1, 0.0, 1.0)), 3.2) * exp(-fx * fx * 6.8);
-  float head1 = exp(-y1 * y1 * (165.0 - trans * 55.0) - fx * fx * 10.0);
+  float head1 = exp(-y1 * y1 * (165.0 - trans * 55.0 - uDownbeatPulse * 28.0) - fx * fx * 10.0);
   float tail2 = pow(max(1e-5, clamp(1.0 - y2, 0.0, 1.0)), 4.0) * exp(-fx * fx * 7.8);
+  float beatGlow = 0.92 + 0.08 * sin(uBeatPhase * 6.2831853);
 
   vec3 cViolet = vec3(0.50, 0.18, 1.0);
   vec3 cFuchsia = vec3(1.0, 0.18, 0.72);
@@ -914,8 +916,8 @@ vec3 cascadeField(vec2 p, float t, float trans, float groove) {
   vec3 col1 = mix(cViolet, cFuchsia, h1);
   vec3 col2 = mix(cCyan, cViolet, h2);
 
-  vec3 sum = col1 * (tail1 * (0.95 + sp * 0.92 + groove * 0.45) + head1 * (1.38 + groove * 0.55 + trans * 1.15))
-           + col2 * (tail2 * (0.85 + uHigh * 0.55 + trans * 0.75));
+  vec3 sum = col1 * (tail1 * (0.95 + sp * 0.92 + groove * 0.45 + uDownbeatPulse * 0.22) + head1 * (1.38 + groove * 0.55 + trans * 1.15 + uDownbeatPulse * 0.52)) * beatGlow
+           + col2 * (tail2 * (0.85 + uHigh * 0.55 + trans * 0.75 + uDownbeatPulse * 0.18));
   float lum = dot(sum, vec3(0.3, 0.5, 0.2));
   return vec3(0.002, 0.001, 0.006) + optIncandescent(sum * 1.08, lum * 0.88);
 }
@@ -958,11 +960,11 @@ vec3 sunsetWave(vec2 p, float t, float trans, float groove) {
   float sp = fft(clamp(p.x * 0.5 + 0.5, 0.02, 0.94));
   float w1 = sin(p.x * 3.8 + p.y * 2.6 - t * 1.02) + 0.32 * sin(p.x * 7.4 - p.y * 5.2 + t * 1.48);
   float w2 = cos(p.x * 2.4 - p.y * 3.9 + t * 0.84) + 0.28 * cos(p.x * 6.2 + p.y * 7.1 - t * 1.24);
-  float field = 0.5 + 0.5 * sin((w1 + w2) * 1.95 + t * 0.72);
+  float field = 0.5 + 0.5 * sin((w1 + w2) * 1.95 + t * 0.72 + uBeatPhase * 0.65);
   float rDia = length(p);
   float ripR = fract(uTime * 0.62) * 1.10;
-  float rip = exp(-abs(rDia - ripR) * 12.0) * (1.0 - smoothstep(0.08, 1.10, ripR)) * (trans * 1.45 + groove * 0.60);
-  float ridge = pow(max(1e-5, field), 1.85) * (0.62 + groove * 0.72 + trans * 1.18 + sp * 0.46) + rip * 0.90;
+  float rip = exp(-abs(rDia - ripR) * 12.0) * (1.0 - smoothstep(0.08, 1.10, ripR)) * (trans * 1.45 + groove * 0.60 + uDownbeatPulse * 0.85);
+  float ridge = pow(max(1e-5, field), 1.85) * (0.62 + groove * 0.72 + trans * 1.18 + sp * 0.46 + uDownbeatPulse * 0.28) + rip * 0.90;
 
   vec3 deepPlum = vec3(0.045, 0.008, 0.085);
   vec3 coralRose = vec3(1.0, 0.22, 0.52);

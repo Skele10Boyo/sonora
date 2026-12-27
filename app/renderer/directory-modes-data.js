@@ -41,13 +41,13 @@ export const DIRECTORY_MODES = [
     id: 'editorial',
     name: 'Editorial Contact Sheet & Floating Jump Bar',
     shortName: 'Editorial Sheet',
-    desc: 'Curated Studio, Hardware Decks & opt-in Archive chapter strips with top lens tabs and quick-jump dock.',
+    desc: 'Curated Studio & Hardware Decks chapter strips with top lens tabs and quick-jump dock.',
   },
   {
     id: 'atlas',
     name: 'Classic Two-Pane Atlas',
     shortName: 'Classic Atlas',
-    desc: 'Tier-organized suite tree sidebar (Cinema 3D, 5K Shaders, Hardware Decks & opt-in Archive) with grid/list views.',
+    desc: 'Tier-organized suite tree sidebar (Cinema 3D, 5K Shaders & Hardware Decks) with grid/list views.',
   },
 ];
 
@@ -123,8 +123,6 @@ export const CINEMA_SHELVES = [
   { id: 'studio', name: 'Studio 3D & 5K', tiers: [TIER_CINEMA3D, TIER_WEBGL2] },
   { id: 'hardware', name: 'Hardware Decks', tiers: [TIER_HARDWARE] },
   { id: 'featured5k', name: 'Optical & Topo 5K', realmIds: ['featured'], tiers: [TIER_CINEMA3D, TIER_WEBGL2] },
-  { id: 'worlds3d', name: '3D Worlds', realmIds: ['worlds3d'], tiers: [TIER_CINEMA3D, TIER_WEBGL2] },
-  { id: 'archive', name: 'Classic 2D Archive', tiers: [TIER_ARCHIVE], optIn: true },
 ];
 
 // Top-level curated lenses for Concept 5 (Editorial Contact Sheet) and unified browsing
@@ -145,14 +143,6 @@ export const EDITORIAL_LENSES = [
     realmIds: ['hifi', 'audio-eng', 'science'],
     optIn: false,
   },
-  {
-    id: 'archive',
-    name: 'Classic Archive',
-    desc: 'Legacy 2D Canvas scenes & archival visuals (opt-in)',
-    tiers: [TIER_ARCHIVE],
-    realmIds: ['retro-os', 'fine-art', 'science'],
-    optIn: true,
-  },
 ];
 
 // Tier filter chips for Concept 3 (Command Palette & Live Split-Deck)
@@ -161,7 +151,6 @@ export const SPLIT_DECK_TIER_CHIPS = [
   { id: 'cinema3d', label: '3D HDR' },
   { id: 'webgl2', label: 'GLSL 5K' },
   { id: 'hardware', label: 'Hardware' },
-  { id: 'archive', label: '+ Classic Archive' },
 ];
 
 // 5 color mood swatches for Concept 3 (Command Palette & Live Split-Deck)
@@ -181,7 +170,6 @@ export const MOOD_DIAL_STOPS = [
   { id: 'aerospace', label: 'Lab & Specs', angle: 0 },
   { id: 'hifi', label: 'Hi-Fi Decks', angle: 45 },
   { id: 'organic', label: 'Organic', angle: 90 },
-  { id: 'retro', label: 'Archive OS', angle: 135 },
 ];
 
 function hashString(str) {
@@ -396,7 +384,7 @@ export function computeConstellationNodes(indexedItems, {
   for (const neb of CONSTELLATION_NEBULAE) {
     const nebItems = filtered.filter((m) => m.nebulaId === neb.id);
     countsByNebula[neb.id] = nebItems.length;
-    if (nebItems.length === 0 && !includeArchive) continue;
+    if (nebItems.length === 0) continue; void includeArchive;
     activeNebulae.push(neb);
   }
 
@@ -448,7 +436,7 @@ export function computeConstellationNodes(indexedItems, {
 // Concept 2: Cinema Spotlight & Cover-Flow Vault — anchors on cinema3d & webgl2 hero cards first, zero archive leakage
 export function getCinemaShelfPresets(indexedItems, shelfId = 'studio', query = '', { includeArchive = false } = {}) {
   const shelf = CINEMA_SHELVES.find((s) => s.id === shelfId) || CINEMA_SHELVES[0];
-  const allowArchive = includeArchive || shelf.id === 'archive';
+  const allowArchive = false; void includeArchive;
   const tierSet = shelf.tiers ? new Set(shelf.tiers) : null;
   const realmSet = shelf.realmIds ? new Set(shelf.realmIds) : null;
   const qTokens = (query || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -483,7 +471,7 @@ export function filterSplitDeckPresets(indexedItems, {
   includeArchive = false,
 } = {}) {
   const qTokens = (query || search || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const showArchive = includeArchive || tier === 'archive';
+  const showArchive = false; void includeArchive;
 
   // Build superseded legacy set from upgrades present in catalog
   const supersededIds = new Set();
@@ -545,7 +533,7 @@ export function scoreVibePadMatches(indexedItems, {
   const clampedX = Math.max(0, Math.min(1, Number(x) || 0));
   const clampedY = Math.max(0, Math.min(1, Number(y) || 0));
 
-  const nonArchived = includeArchive ? indexedItems : indexedItems.filter((m) => !m.isArchived);
+  const nonArchived = indexedItems.filter((m) => !m.isArchived); void includeArchive;
   let pool = dialRealmId && dialRealmId !== 'all'
     ? nonArchived.filter((m) => m.nebulaId === dialRealmId)
     : nonArchived;
@@ -592,7 +580,7 @@ export function scoreVibePadMatches(indexedItems, {
 // plus dedicated "Hardware Decks" lens ("Reference Hardware Decks") and opt-in "Classic 2D Archive".
 export function buildEditorialChapters(indexedItems, lensId = 'studio', query = '', { includeArchive = false } = {}) {
   const qTokens = (query || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const showArchive = includeArchive || lensId === 'archive';
+  const showArchive = false; void includeArchive;
 
   const supersededIds = new Set();
   for (let i = 0; i < indexedItems.length; i++) {
@@ -637,7 +625,7 @@ export function buildEditorialChapters(indexedItems, lensId = 'studio', query = 
       chapters.push({
         id: 'Cinema 3D Flagships',
         title: 'Cinema 3D Flagships',
-        desc: 'High-speed Three.js WebGL2 HDR kinetic instruments, volumetric laser rigs, analytical Chladni plates & Sony direct-drive turntable.',
+        desc: '16 Three.js WebGL2 HDR kinetic instruments, 4 signature 5K environments, optical caustics & Sony direct-drive turntable.',
         accent: '#ff6a2b',
         tier: TIER_CINEMA3D,
         items: cinemaItems,
@@ -686,7 +674,7 @@ export function buildEditorialChapters(indexedItems, lensId = 'studio', query = 
     const topHardware = indexedItems
       .filter((m) => m.tier === TIER_HARDWARE)
       .sort((a, b) => b.qualityScore - a.qualityScore)
-      .slice(0, 14);
+      .slice(0, 18);
     if (topHardware.length > 0) {
       chapters.push({
         id: 'Reference Hardware Decks',
@@ -698,21 +686,6 @@ export function buildEditorialChapters(indexedItems, lensId = 'studio', query = 
       });
     }
 
-    // Opt-in collapsed Classic 2D Archive section only when Archive is toggled on
-    if (includeArchive) {
-      const archItems = indexedItems.filter((m) => m.tier === TIER_ARCHIVE);
-      if (archItems.length > 0) {
-        chapters.push({
-          id: 'Classic 2D Archive',
-          title: `Classic 2D Archive (${archItems.length})`,
-          desc: 'Legacy Canvas 2D environments and classic visualizers preserved for archival playback and future Cinema 3D rebuilds.',
-          accent: '#94a3b8',
-          tier: TIER_ARCHIVE,
-          collapsible: true,
-          items: archItems,
-        });
-      }
-    }
     return chapters;
   }
 
@@ -755,28 +728,6 @@ export function buildEditorialChapters(indexedItems, lensId = 'studio', query = 
         desc: meta.desc,
         accent: meta.accent,
         tier: TIER_HARDWARE,
-        items,
-      });
-    }
-    return chapters;
-  }
-
-  // Archive Vault lens (explicit opt-in)
-  if (lensId === 'archive') {
-    const byCat = new Map();
-    for (const m of indexedItems) {
-      if (m.tier !== TIER_ARCHIVE) continue;
-      if (!byCat.has(m.preset.category)) byCat.set(m.preset.category, []);
-      byCat.get(m.preset.category).push(m);
-    }
-    for (const [cat, items] of byCat.entries()) {
-      const meta = getSuiteMeta(cat);
-      chapters.push({
-        id: cat,
-        title: cat,
-        desc: meta.desc,
-        accent: meta.accent,
-        tier: TIER_ARCHIVE,
         items,
       });
     }

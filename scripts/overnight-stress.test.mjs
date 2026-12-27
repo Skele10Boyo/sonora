@@ -39,14 +39,6 @@ import {
   evalVolcanoTerrain,
   evalBlackbodyHDR,
 } from '../app/renderer/cinema-math.js';
-import {
-  MONORAIL_SPEC,
-  computeMonorailTrainKinematics,
-} from '../app/renderer/cinema-metro-monorail.js';
-import {
-  ORBITAL_CUPOLA_SPEC,
-  computeOrbitalAudioDrive,
-} from '../app/renderer/cinema-orbital-observatory.js';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
@@ -454,11 +446,11 @@ test('Chaos Fuzzer: TransientQuantumDetector, AudioBallisticsDriver, and Unified
   assert.equal(badDrawArgs.length, 0, `Unified EQ emitted non-finite draw args: ${badDrawArgs.slice(0, 6).join(', ')}`);
 });
 
-test('Chaos Fuzzer: all 14 active cinema3d scene builders survive hostile audio & dispose cleanly', () => {
+test('Chaos Fuzzer: all 16 active cinema3d scene builders survive hostile audio & dispose cleanly', () => {
   const vectors = buildHostileAudioVectors();
   const activeCinema = ALL_PRESETS.filter((p) => p.tier === 'cinema3d');
-  assert.equal(activeCinema.length, 14, `Expected 14 active cinema3d presets, got ${activeCinema.length}`);
-  const purgedModes = new Set(['cern-lhc', 'quantum-bloch', 'tesla-plasma', 'infinity-mirror', 'kinetic-chandelier', 'protrude-flow-ferro']);
+  assert.equal(activeCinema.length, 16, `Expected 16 active cinema3d presets, got ${activeCinema.length}`);
+  const purgedModes = new Set(['cern-lhc', 'quantum-bloch', 'tesla-plasma', 'infinity-mirror', 'kinetic-chandelier', 'protrude-flow-ferro', 'chladni-resonant-monolith', 'kymatics-acoustic-levitator']);
   for (const p of activeCinema) {
     assert.ok(!purgedModes.has(p.cinemaMode) && !String(p.cinemaMode).startsWith('scope-'),
       `Purged cinemaMode survived in active catalog: ${p.cinemaMode}`);
@@ -694,13 +686,14 @@ test('Chaos Fuzzer: all 18 active 2D hardware decks & labs survive hostile audio
     `2D hardware decks emitted non-finite draw args: ${badDrawArgs.slice(0, 10).join(', ')}`);
 });
 
-test('Seven Locked Codebase Invariants & Standalone/Chunk Bundle Gate', () => {
+test('Seven Locked Codebase Invariants & Standalone Bundle Gate', () => {
   // Invariant #1: GLSL3 signed squaring & smoothstep edge ordering
   for (const rel of [
     'app/renderer/cinema-scenes-kinetic.js',
+    'app/renderer/cinema-scenes-soundart.js',
     'app/renderer/cinema-scenes-soundart-a.js',
     'app/renderer/cinema-scenes-soundart-b.js',
-    'app/renderer/cinema-scenes-soundart-v2.js',
+    'app/renderer/cinema-scenes-signature.js',
   ]) {
     const code = stripJsComments(read(rel));
     assert.doesNotMatch(code, /safePow\s*\([^,]+,\s*2(?:\.0+)?\s*\)/,
@@ -716,7 +709,6 @@ test('Seven Locked Codebase Invariants & Standalone/Chunk Bundle Gate', () => {
   // Invariant #2: WebGL1 derivative guard (zero bare fwidth())
   for (const rel of [
     'app/renderer/webgl-engine.js',
-    'app/renderer/webgl-shaders-archive.js',
     'app/renderer/optical-matrix-shaders.js',
     'app/renderer/topo-shaders.js',
   ]) {
@@ -726,27 +718,25 @@ test('Seven Locked Codebase Invariants & Standalone/Chunk Bundle Gate', () => {
   }
 
   // Invariant #3: Exact catalog assembly & CINEMA_SCENE_MODES parity
-  assert.equal(ALL_PRESETS.length, 533, `Expected 533 total presets, got ${ALL_PRESETS.length}`);
-  assert.equal(ALL_PRESETS.filter((p) => p.tier !== 'archive').length, 41);
-  assert.equal(ALL_PRESETS.filter((p) => p.tier === 'cinema3d').length, 14);
+  assert.equal(ALL_PRESETS.length, 43, `Expected 43 active presets, got ${ALL_PRESETS.length}`);
+  assert.equal(ALL_PRESETS.filter((p) => p.tier !== 'archive').length, 43);
+  assert.equal(ALL_PRESETS.filter((p) => p.tier === 'cinema3d').length, 16);
   assert.equal(ALL_PRESETS.filter((p) => p.tier === 'webgl2').length, 9);
   assert.equal(ALL_PRESETS.filter((p) => p.tier === 'hardware').length, 18);
-  assert.equal(ALL_PRESETS.filter((p) => p.tier === 'archive').length, 492);
-  assert.equal(CINEMA_SCENE_MODES.length, 14, `Expected 14 CINEMA_SCENE_MODES, got ${CINEMA_SCENE_MODES.length}`);
-  for (const purged of ['cern-lhc', 'quantum-bloch', 'tesla-plasma', 'infinity-mirror', 'kinetic-chandelier', 'protrude-flow-ferro']) {
+  assert.equal(ALL_PRESETS.filter((p) => p.tier === 'archive').length, 0);
+  assert.equal(CINEMA_SCENE_MODES.length, 16, `Expected 16 CINEMA_SCENE_MODES, got ${CINEMA_SCENE_MODES.length}`);
+  for (const purged of ['cern-lhc', 'quantum-bloch', 'tesla-plasma', 'infinity-mirror', 'kinetic-chandelier', 'protrude-flow-ferro', 'chladni-resonant-monolith', 'kymatics-acoustic-levitator']) {
     assert.ok(!CINEMA_SCENE_MODES.includes(purged), `Purged mode ${purged} must not remain in CINEMA_SCENE_MODES`);
   }
   assert.ok(CINEMA_SCENE_MODES.every((m) => !m.startsWith('scope-')), 'No scope-* modes may remain in CINEMA_SCENE_MODES');
 
-  // Invariant #4: Archived module exports stay intact
+  // Invariant #4: Active math helpers stay intact
   assert.equal(typeof tileableFbm2D, 'function');
   assert.equal(typeof tileableVoronoi2D, 'function');
   assert.equal(typeof evalVolcanoTerrain, 'function');
   assert.equal(typeof evalBlackbodyHDR, 'function');
-  assert.ok(MONORAIL_SPEC && typeof computeMonorailTrainKinematics === 'function');
-  assert.ok(ORBITAL_CUPOLA_SPEC && typeof computeOrbitalAudioDrive === 'function');
 
-  // Bundle gate: uncompressed native HTML + 3 syntax-valid archive chunks (zero byte-size caps)
+  // Bundle gate: uncompressed native HTML with zero deleted archive chunks
   const standalonePath = path.join(ROOT, 'sonora-standalone.html');
   assert.ok(fs.existsSync(standalonePath), 'sonora-standalone.html missing');
   const html = fs.readFileSync(standalonePath, 'utf8');
@@ -759,9 +749,6 @@ test('Seven Locked Codebase Invariants & Standalone/Chunk Bundle Gate', () => {
     'sonora-archive-cinema.js',
     'sonora-archive-canvas.js',
   ]) {
-    const chunkPath = path.join(ROOT, chunkName);
-    assert.ok(fs.existsSync(chunkPath), `Missing HTTP archive chunk: ${chunkName}`);
-    const chunkSrc = fs.readFileSync(chunkPath, 'utf8');
-    new vm.Script(chunkSrc, { filename: chunkName });
+    assert.equal(fs.existsSync(path.join(ROOT, chunkName)), false, `Deleted archive chunk must not exist: ${chunkName}`);
   }
 });

@@ -5,14 +5,8 @@ import { deckPlateCache, resolveCanvasDpr, ambientVariantKey } from './deck-plat
 const BLIT_NO_CLEAR = { clear: false };
 
 // Sonora — Photorealistic Automotive Car Audio & Head-Unit EQ Suite
-// 18 interactive 1:1 vehicle graphic EQs, OEL/PICT video decks & vacuum tube head units.
+// Interactive 1:1 vehicle graphic EQs, OEL/VFD decks & reference head units.
 // Strictly zero per-frame typed-array/gradient allocations, zero ctx.shadowBlur, monotonic silence decay.
-
-// Archived car audio suites (car-video-decks.js, car-legends-decks.js, car-icons-decks.js)
-// are loaded lazily via archive-loader.js and registered via CarAudioDeckRenderer.registerArchivedCarModules().
-let _archivedCarVideo = null;
-let _archivedCarLegends = null;
-let _archivedCarIcons = null;
 
 const CAR_FONT_UI = '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
 const CAR_FONT_MONO = '"JetBrains Mono", "SF Mono", "Cascadia Mono", ui-monospace, monospace';
@@ -259,36 +253,7 @@ export class CarAudioDeckRenderer {
     this.p99Mode = 0;
     this.p99Xover = true;
     this.p99SelBand = 2;
-    this._archiveVideoInit = false;
-    this._archiveLegendsInit = false;
-    this._archiveIconsInit = false;
     this._plateIds = new Set();
-    this._ensureArchivedCarState();
-  }
-
-  static registerArchivedCarModules({ video, legends, icons } = {}) {
-    if (video) _archivedCarVideo = video;
-    if (legends) _archivedCarLegends = legends;
-    if (icons) _archivedCarIcons = icons;
-  }
-
-  _ensureArchivedCarState() {
-    if (_archivedCarVideo && !this._archiveVideoInit) {
-      const savedNak = { t: this._nakTone, m: this.nakMode, i: this.nakIlm, d: this.nakDirect };
-      _archivedCarVideo.initCarVideoState?.(this);
-      this._nakTone = savedNak.t; this.nakMode = savedNak.m; this.nakIlm = savedNak.i; this.nakDirect = savedNak.d;
-      this._archiveVideoInit = true;
-    }
-    if (_archivedCarLegends && !this._archiveLegendsInit) {
-      const savedP99 = { g: this._p99Gains, m: this.p99Mode, x: this.p99Xover, s: this.p99SelBand };
-      _archivedCarLegends.initCarLegendState?.(this);
-      this._p99Gains = savedP99.g; this.p99Mode = savedP99.m; this.p99Xover = savedP99.x; this.p99SelBand = savedP99.s;
-      this._archiveLegendsInit = true;
-    }
-    if (_archivedCarIcons && !this._archiveIconsInit) {
-      _archivedCarIcons.initCarIconState?.(this);
-      this._archiveIconsInit = true;
-    }
   }
 
   releaseCaches() {
@@ -313,10 +278,6 @@ export class CarAudioDeckRenderer {
     this._spec31.fill(0); this._peak31.fill(0);
     this._vuL = 0; this._vuR = 0; this._vuPkL = 0; this._vuPkR = 0;
     this._lVuL = 0; this._lVuR = 0; this._lVuPkL = 0; this._lVuPkR = 0;
-    this._ensureArchivedCarState();
-    _archivedCarVideo?.resetCarVideoState?.(this);
-    _archivedCarLegends?.resetCarLegendState?.(this);
-    _archivedCarIcons?.resetCarIconState?.(this);
     this._energy = 0;
     this._bass = 0;
     this._mid = 0;
@@ -428,9 +389,6 @@ export class CarAudioDeckRenderer {
         this.onAction?.('eqBand', { band: CAR_HOIST_P99_TO_5[h.param], db });
         return true;
       }
-      if (_archivedCarVideo?.handleCarVideoDrag?.(this, h, dy, u, db)) return true;
-      if (_archivedCarLegends?.handleCarLegendDrag?.(this, h, dy, u, db)) return true;
-      if (_archivedCarIcons?.handleCarIconDrag?.(this, h, dy, u, db)) return true;
       if (h.action === 'volKnob') {
         const kv = Math.max(0, Math.min(1, 1 - (dy - h.y) / Math.max(1, h.h)));
         this.onAction?.('setVolume', kv);
@@ -607,9 +565,6 @@ export class CarAudioDeckRenderer {
         this.onAction?.('volStep', -0.08);
         return true;
       default:
-        if (_archivedCarVideo?.handleCarVideoAction?.(this, h)) return true;
-        if (_archivedCarLegends?.handleCarLegendAction?.(this, h)) return true;
-        if (_archivedCarIcons?.handleCarIconAction?.(this, h)) return true;
         this.onAction?.(h.action, h.param);
         return true;
     }
@@ -645,9 +600,6 @@ export class CarAudioDeckRenderer {
       this.onAction?.('eqBand', { band: CAR_HOIST_P99_TO_5[h.param], db: 0 });
       return true;
     }
-    if (_archivedCarVideo?.handleCarVideoDoubleClick?.(this, h)) return true;
-    if (_archivedCarLegends?.handleCarLegendDoubleClick?.(this, h)) return true;
-    if (_archivedCarIcons?.handleCarIconDoubleClick?.(this, h)) return true;
     return false;
   }
 
@@ -683,9 +635,6 @@ export class CarAudioDeckRenderer {
       this.onAction?.('eqBand', { band: CAR_HOIST_P99_TO_5[h.param], db: nv });
       return true;
     }
-    if (_archivedCarVideo?.handleCarVideoWheel?.(this, h, step)) return true;
-    if (_archivedCarLegends?.handleCarLegendWheel?.(this, h, step)) return true;
-    if (_archivedCarIcons?.handleCarIconWheel?.(this, h, step)) return true;
     return false;
   }
 
@@ -1607,49 +1556,6 @@ export class CarAudioDeckRenderer {
         break;
       case 'car-pioneer-p99rs':
         this._drawPioneerP99RS(ctx, w, h, d);
-        break;
-      case 'car-pioneer-oel':
-      case 'car-kenwood-kdc':
-      case 'car-clarion-vrx':
-      case 'car-panasonic-tube':
-      case 'car-jvc-kameleon':
-      case 'car-clarion-eqs':
-      case 'car-eclipse-dsp':
-      case 'car-alpine-iva':
-        this._ensureArchivedCarState();
-        if (_archivedCarVideo?.renderCarVideoDeck) {
-          _archivedCarVideo.renderCarVideoDeck(this, ctx, w, h, mode, d, eqGains);
-        } else {
-          this._drawSonyXE744(ctx, w, h, d);
-        }
-        break;
-      case 'car-alpine-7909':
-      case 'car-pioneer-carrozzeria':
-      case 'car-cyber-kitt':
-      case 'car-cyber-hud':
-      case 'car-blaupunkt-bremen':
-      case 'car-denon-dct':
-        this._ensureArchivedCarState();
-        if (_archivedCarLegends?.renderCarLegendDeck) {
-          _archivedCarLegends.renderCarLegendDeck(this, ctx, w, h, mode, d, eqGains);
-        } else {
-          this._drawSonyXE744(ctx, w, h, d);
-        }
-        break;
-      case 'car-sony-cdx-m8800':
-      case 'car-alpine-cda9887':
-      case 'car-pioneer-deh-p9400mp':
-      case 'car-kenwood-kvt819':
-      case 'car-clarion-drz9255':
-      case 'car-sony-xr-c900':
-      case 'car-jdm-s2000-cluster':
-      case 'car-audiocontrol-eqs':
-        this._ensureArchivedCarState();
-        if (_archivedCarIcons?.renderCarIconDeck) {
-          _archivedCarIcons.renderCarIconDeck(this, ctx, w, h, mode, d, eqGains);
-        } else {
-          this._drawSonyXE744(ctx, w, h, d);
-        }
         break;
       default:                   this._drawSonyXE744(ctx, w, h, d); break;
     }
