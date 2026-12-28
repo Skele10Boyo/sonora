@@ -122,6 +122,14 @@ pub const WAVE04_CAR_IDS: [&str; 4] = [
     "car-sony-xr-c900",
 ];
 
+/// Wave 05 Alpine 7909J+3347 stack, Biolite CDA-9887 & Sony Motion Blade / Mobile ES XAV-9500ES.
+pub const WAVE05_CAR_IDS: [&str; 4] = [
+    "car-alpine-7909",
+    "car-alpine-cda9887",
+    "car-sony-cdx-m8800",
+    "car-sony-mobile-es",
+];
+
 /// Diagnostic showcase kept available strictly for Stage F3's verification test harness.
 /// Intentionally excluded from the user-facing `PRESET_CATALOG`.
 pub const F3_DIAGNOSTIC_PRESET: PresetMetadata = PresetMetadata {
@@ -614,6 +622,90 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         bounds: DECK_BOUNDS,
         params: DECK_PARAMS,
     },
+    PresetMetadata {
+        id: "car-alpine-7909",
+        title: "Alpine 7909J + 3347 Stack",
+        subtitle: "Twin-DIN Pull-Out Handle · 6 Emerald Chiclets · 11-Band SFC VFD",
+        realm: VisualRealm::CarAudioOel,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::VfdCarAlpine7909Stack,
+        glb_path: Some("assets/models/car-alpine-7909.glb"),
+        material_set: "satin_black_hairline_aluminum",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.004, -0.004),
+            yaw_rad: 0.16,
+            pitch_rad: -0.12,
+            distance: 0.38,
+            fov_y_rad: 0.628_318_55,
+            near: 0.01,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: DECK_PARAMS,
+    },
+    PresetMetadata {
+        id: "car-alpine-cda9887",
+        title: "Alpine CDA-9887 Biolite",
+        subtitle: "1-DIN Gunmetal Pop-Out Rotary · 15-Band Ice-White/Cyan OLED · IMPRINT",
+        realm: VisualRealm::CarAudioOel,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::OelCarAlpineCda9887,
+        glb_path: Some("assets/models/car-alpine-cda9887.glb"),
+        material_set: "satin_black_hairline_aluminum",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.003, -0.004),
+            yaw_rad: 0.15,
+            pitch_rad: -0.12,
+            distance: 0.33,
+            fov_y_rad: 0.628_318_55,
+            near: 0.01,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: DECK_PARAMS,
+    },
+    PresetMetadata {
+        id: "car-sony-cdx-m8800",
+        title: "Sony Xplod CDX-M8800 Motion Blade",
+        subtitle: "1-DIN Metallic Blade Ridge · Crimson Rotary · 14-Band Blue/Crimson FL",
+        realm: VisualRealm::CarAudioOel,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::VfdCarSonyCdxM8800,
+        glb_path: Some("assets/models/car-sony-cdx-m8800.glb"),
+        material_set: "satin_black_hairline_aluminum",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.003, -0.004),
+            yaw_rad: 0.16,
+            pitch_rad: -0.13,
+            distance: 0.34,
+            fov_y_rad: 0.628_318_55,
+            near: 0.01,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: DECK_PARAMS,
+    },
+    PresetMetadata {
+        id: "car-sony-mobile-es",
+        title: "Sony Mobile ES XAV-9500ES",
+        subtitle: "Floating 10.1\" CNC Glass · 32-Band Hi-Res RTA · 14-Band PEQ OLED",
+        realm: VisualRealm::CarAudioOel,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::OledCarSonyXav9500Es,
+        glb_path: Some("assets/models/car-sony-mobile-es.glb"),
+        material_set: "satin_black_hairline_aluminum",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.002, 0.008),
+            yaw_rad: 0.15,
+            pitch_rad: -0.10,
+            distance: 0.44,
+            fov_y_rad: 0.628_318_55,
+            near: 0.01,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: DECK_PARAMS,
+    },
 ];
 
 pub fn presets_in_realm(realm: VisualRealm) -> Vec<&'static PresetMetadata> {
@@ -630,8 +722,8 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn catalog_exposes_twenty_bespoke_presets_without_diagnostic_placeholders() {
-        assert_eq!(PRESET_CATALOG.len(), 20, "expected 20 active bespoke presets");
+    fn catalog_exposes_twenty_four_bespoke_presets_without_diagnostic_placeholders() {
+        assert_eq!(PRESET_CATALOG.len(), 24, "expected 24 active bespoke presets");
         for id in F4_GOLDEN_IDS {
             assert!(
                 find_preset_by_id(id).is_some(),
@@ -660,6 +752,12 @@ mod tests {
             assert!(
                 find_preset_by_id(id).is_some(),
                 "missing Wave 04 car audio OEL preset {id}"
+            );
+        }
+        for id in WAVE05_CAR_IDS {
+            assert!(
+                find_preset_by_id(id).is_some(),
+                "missing Wave 05 car audio preset {id}"
             );
         }
         for diag_id in ["f3-diagnostic-pbr", "sony-es-ta-e9000", "car-pioneer-oel-p99"] {

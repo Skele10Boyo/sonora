@@ -1,10 +1,12 @@
 pub mod car_oel_wave04;
 pub mod car_vfd_wave03;
+pub mod car_vfd_wave05;
 pub mod sony_vfd_wave01;
 pub mod sony_vfd_wave02;
 
 pub use car_oel_wave04::{CarOelWave04Pipelines, CarOelWave04Runtime, CarWave04OelUniform};
 pub use car_vfd_wave03::{CarVfdWave03Pipelines, CarVfdWave03Runtime, CarWave03VfdUniform};
+pub use car_vfd_wave05::{CarVfdWave05Pipelines, CarVfdWave05Runtime, CarWave05VfdUniform};
 pub use sony_vfd_wave01::{
     SonyVfdWave01Pipelines, SonyVfdWave01Runtime, SonyWave01VfdUniform,
 };
@@ -323,7 +325,11 @@ impl HardwareDisplayCompute {
             | HardwareDisplayKind::OelCarPioneerDehP8600
             | HardwareDisplayKind::OelCarPioneerP99Rs
             | HardwareDisplayKind::VfdCarSonyBlackPanel
-            | HardwareDisplayKind::VfdCarSonyXrC900 => return,
+            | HardwareDisplayKind::VfdCarSonyXrC900
+            | HardwareDisplayKind::VfdCarAlpine7909Stack
+            | HardwareDisplayKind::OelCarAlpineCda9887
+            | HardwareDisplayKind::VfdCarSonyCdxM8800
+            | HardwareDisplayKind::OledCarSonyXav9500Es => return,
             HardwareDisplayKind::VfdCyanCoral => {
                 (&self.vfd_pipeline, &self.bg_vfd, DISP_W_VFD, DISP_H_VFD)
             }

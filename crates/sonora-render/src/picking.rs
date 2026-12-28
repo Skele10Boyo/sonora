@@ -163,6 +163,27 @@ pub fn classify_control_name(name: &str) -> Option<ControlAction> {
         Some(ControlAction::SelectVenue(SoundfieldVenue::Stadium))
     } else if name.starts_with("Button_Studio") {
         Some(ControlAction::SelectVenue(SoundfieldVenue::Studio))
+    } else if let Some(rest) = name.strip_prefix("Touch_Eq_") {
+        rest.parse::<usize>()
+            .ok()
+            .filter(|&b| b < 10)
+            .map(ControlAction::GraphicEqBand)
+    } else if name.starts_with("Button_Bbe") {
+        Some(ControlAction::ToggleDbfb)
+    } else if name.starts_with("Button_Sfc")
+        || name.starts_with("Button_Dso")
+        || name.starts_with("Button_Imprint")
+        || name.starts_with("Button_Voice")
+    {
+        Some(ControlAction::ToggleSurround)
+    } else if name.starts_with("Button_Source") {
+        Some(ControlAction::ToggleBypass)
+    } else if name.starts_with("Button_Home") {
+        Some(ControlAction::EqFlat)
+    } else if name.starts_with("Button_TrackPrev") {
+        Some(ControlAction::CursorFreqPrev)
+    } else if name.starts_with("Button_TrackNext") {
+        Some(ControlAction::CursorFreqNext)
     } else if name.starts_with("Button_Dbfb") {
         Some(ControlAction::ToggleDbfb)
     } else if name.starts_with("Button_Surround") {

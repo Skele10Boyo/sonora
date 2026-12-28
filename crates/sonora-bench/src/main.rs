@@ -46,6 +46,10 @@ struct Cli {
     /// Render and validate 1920x1080 Tripod + Askew PNGs for all 4 Wave 04 Pioneer OEL & Sony Black-Panel/Mobile ES units.
     #[arg(long)]
     wave04_renders: bool,
+
+    /// Render and validate 1920x1080 Tripod + Askew PNGs for all 4 Wave 05 Alpine & Sony car spectrum decks.
+    #[arg(long)]
+    wave05_renders: bool,
 }
 
 fn main() {
@@ -108,7 +112,15 @@ fn main() {
         }
     }
 
+    if cli.wave05_renders {
+        ran_any = true;
+        if let Err(err) = sonora_bench::render_wave05_audit_pngs() {
+            eprintln!("[FAIL] {err}");
+            std::process::exit(1);
+        }
+    }
+
     if !ran_any {
-        println!("Run with --fuzz-audio, --verify-f3, --verify-f4 [--soak] [--snapshots], --wave01-renders, --wave02-renders, --wave03-renders, and/or --wave04-renders.");
+        println!("Run with --fuzz-audio, --verify-f3, --verify-f4 [--soak] [--snapshots], --wave01-renders, --wave02-renders, --wave03-renders, --wave04-renders, and/or --wave05-renders.");
     }
 }
