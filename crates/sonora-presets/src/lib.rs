@@ -97,6 +97,15 @@ pub const WAVE01_SONY_IDS: [&str; 4] = [
     "hw-str-av850",
 ];
 
+/// Wave 02 bespoke multi-band VFD graphic equalizers and spectrum stacks.
+pub const WAVE02_SPECTRUM_IDS: [&str; 5] = [
+    "hw-seq-333",
+    "hw-seq-711",
+    "hw-seq-411",
+    "hw-sony-mhc-99es",
+    "technics-vfd",
+];
+
 /// Diagnostic showcase kept available strictly for Stage F3's verification test harness.
 /// Intentionally excluded from the user-facing `PRESET_CATALOG`.
 pub const F3_DIAGNOSTIC_PRESET: PresetMetadata = PresetMetadata {
@@ -167,7 +176,7 @@ pub const F3_DIAGNOSTIC_CAR_PRESET: PresetMetadata = PresetMetadata {
     params: DECK_PARAMS,
 };
 
-/// User-facing preset catalog containing exclusively bespoke scenes and real hardware decks (7 active).
+/// User-facing preset catalog containing exclusively bespoke scenes and real hardware decks (12 active).
 pub const PRESET_CATALOG: &[PresetMetadata] = &[
     PresetMetadata {
         id: "hw-str-d2020",
@@ -316,6 +325,111 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         bounds: DECK_BOUNDS,
         params: DECK_PARAMS,
     },
+    PresetMetadata {
+        id: "hw-seq-333",
+        title: "Sony SEQ-333ES Dual RTA/EQ",
+        subtitle: "1989 Satin-Black ES + Rosewood · Dual 10+10 True-Stereo VFD",
+        realm: VisualRealm::SonyEsHeritage,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::VfdSeq333Es,
+        glb_path: Some("assets/models/hw-seq-333.glb"),
+        material_set: "satin_black_hairline_aluminum",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.004, -0.010),
+            yaw_rad: 0.16,
+            pitch_rad: -0.12,
+            distance: 0.68,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 40.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: DECK_PARAMS,
+    },
+    PresetMetadata {
+        id: "hw-seq-711",
+        title: "Sony SEQ-711 Graphic EQ",
+        subtitle: "1991 Slim 2U · 7-Band Curve-on-Spectrum VFD · Rocker Matrix",
+        realm: VisualRealm::SonyEsHeritage,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::VfdSeq711,
+        glb_path: Some("assets/models/hw-seq-711.glb"),
+        material_set: "satin_black_hairline_aluminum",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.004, -0.008),
+            yaw_rad: 0.14,
+            pitch_rad: -0.11,
+            distance: 0.62,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 40.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: DECK_PARAMS,
+    },
+    PresetMetadata {
+        id: "hw-seq-411",
+        title: "Sony SEQ-411 14-Fader EQ",
+        subtitle: "14 Mechanical Red-LED 3D Sliders · Central 7-Band Split RTA VFD",
+        realm: VisualRealm::SonyEsHeritage,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::VfdSeq411,
+        glb_path: Some("assets/models/hw-seq-411.glb"),
+        material_set: "satin_black_hairline_aluminum",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.002, -0.008),
+            yaw_rad: 0.12,
+            pitch_rad: -0.10,
+            distance: 0.62,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 40.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: DECK_PARAMS,
+    },
+    PresetMetadata {
+        id: "hw-sony-mhc-99es",
+        title: "Sony MHC-99ES Mini-Stack",
+        subtitle: "Twin-Chassis Titanium ES · 15-Band 3D-Stepped Waterfall VFD",
+        realm: VisualRealm::SonyEsHeritage,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::VfdMhc99Es,
+        glb_path: Some("assets/models/hw-sony-mhc-99es.glb"),
+        material_set: "champagne_es_aluminum",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.004, -0.015),
+            yaw_rad: 0.22,
+            pitch_rad: -0.11,
+            distance: 0.72,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 40.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: DECK_PARAMS,
+    },
+    PresetMetadata {
+        id: "technics-vfd",
+        title: "Technics SH-GE90 DSP/EQ",
+        subtitle: "1992 Curved-Top Charcoal-Umber · 24-Band Cyan/Coral VFD · Jog",
+        realm: VisualRealm::LabMastering,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::VfdTechnicsGe90,
+        glb_path: Some("assets/models/technics-vfd.glb"),
+        material_set: "satin_black_hairline_aluminum",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.004, -0.008),
+            yaw_rad: 0.16,
+            pitch_rad: -0.12,
+            distance: 0.62,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 40.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: DECK_PARAMS,
+    },
 ];
 
 pub fn presets_in_realm(realm: VisualRealm) -> Vec<&'static PresetMetadata> {
@@ -332,8 +446,8 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn catalog_exposes_seven_bespoke_presets_without_diagnostic_placeholders() {
-        assert_eq!(PRESET_CATALOG.len(), 7, "expected 7 active bespoke presets");
+    fn catalog_exposes_twelve_bespoke_presets_without_diagnostic_placeholders() {
+        assert_eq!(PRESET_CATALOG.len(), 12, "expected 12 active bespoke presets");
         for id in F4_GOLDEN_IDS {
             assert!(
                 find_preset_by_id(id).is_some(),
@@ -344,6 +458,12 @@ mod tests {
             assert!(
                 find_preset_by_id(id).is_some(),
                 "missing Wave 01 Sony preset {id}"
+            );
+        }
+        for id in WAVE02_SPECTRUM_IDS {
+            assert!(
+                find_preset_by_id(id).is_some(),
+                "missing Wave 02 spectrum preset {id}"
             );
         }
         for diag_id in ["f3-diagnostic-pbr", "sony-es-ta-e9000", "car-pioneer-oel-p99"] {

@@ -7,7 +7,7 @@ use std::time::Instant;
 use sonora_app::SonoraApp;
 use sonora_audio::{SonoraAudioRuntime, SynthSignalMode};
 use sonora_core::{
-    DspChainState, KeyEvent as CoreKeyEvent, TripodOrbitCamera,
+    DspChainState, EqChannel, KeyEvent as CoreKeyEvent, TripodOrbitCamera, SEQ_7_TO_ISO_10_IDX,
 };
 use sonora_presets::PRESET_CATALOG;
 use sonora_render::{ray_intersect_controls, ControlAction, FrameCapMode, SonoraRenderer};
@@ -29,6 +29,8 @@ struct WindowedState {
     audio: SonoraAudioRuntime,
     preset_index: usize,
     master_volume_norm: f32,
+    eq_cursor_band: usize,
+    eq_cursor_channel: EqChannel,
     modifiers: ModifiersState,
     cursor_pos: (f32, f32),
     left_down: bool,
@@ -88,6 +90,124 @@ impl WindowedState {
                 band: b,
                 gain_db: (v - 0.5) * 24.0,
             }),
+            ControlAction::GraphicFader { channel, band } => {
+                let iso = if band < 7 {
+                    SEQ_7_TO_ISO_10_IDX[band]
+                } else {
+                    band.min(9)
+                };
+                cmd.apply_eq_command(sonora_audio::EqBandCommand::SetGraphicBandChannel {
+                    channel,
+                    band: iso,
+                    gain_db: (v - 0.5) * 24.0,
+                });
+            }
+            ControlAction::StepGraphicEq { band, up } => {
+                let iso = SEQ_7_TO_ISO_10_IDX[band.min(6)];
+                let delta = if up { 2.0 } else { -2.0 };
+                let next_g = (cmd.graphic_band_db(iso) + delta).clamp(-12.0, 12.0);
+                cmd.apply_eq_command(sonora_audio::EqBandCommand::SetGraphicBandChannel {
+                    channel: EqChannel::StereoLinked,
+                    band: iso,
+                    gain_db: next_g,
+                });
+            }
+            ControlAction::CursorFreqPrev => {
+                self.eq_cursor_band = self.eq_cursor_band.checked_sub(1).unwrap_or(9);
+            }
+            ControlAction::CursorFreqNext => {
+                self.eq_cursor_band = (self.eq_cursor_band + 1) % 10;
+            }
+            ControlAction::CursorLevelUp | ControlAction::CursorLevelDown => {
+                let delta = if matches!(action, ControlAction::CursorLevelUp) {
+                    2.0
+                } else {
+                    -2.0
+                };
+                let b = self.eq_cursor_band.min(9);
+                let next_g =
+                    (cmd.graphic_band_channel_db(self.eq_cursor_channel, b) + delta).clamp(-12.0, 12.0);
+                cmd.apply_eq_command(sonora_audio::EqBandCommand::SetGraphicBandChannel {
+                    channel: self.eq_cursor_channel,
+                    band: b,
+                    gain_db: next_g,
+                });
+            }
+            ControlAction::SelectEqChannel(ch) => {
+                self.eq_cursor_channel = ch;
+            }
+            ControlAction::EqFlat => {
+                for b in 0..10 {
+                    cmd.apply_eq_command(sonora_audio::EqBandCommand::SetGraphicBandChannel {
+                        channel: EqChannel::StereoLinked,
+                        band: b,
+                        gain_db: 0.0,
+                    });
+                }
+                for b in 0..5 {
+                    let ft = match b {
+                        0 => sonora_core::BiquadFilterType::LowShelf,
+                        4 => sonora_core::BiquadFilterType::HighShelf,
+                        _ => sonora_core::BiquadFilterType::Peaking,
+                    };
+                    cmd.apply_eq_command(sonora_audio::EqBandCommand::SetParametricBand {
+                        channel: EqChannel::StereoLinked,
+                        band: b,
+                        freq_hz: sonora_core::DEFAULT_PARAMETRIC_5_FREQS_HZ[b],
+                        gain_db: 0.0,
+                        q: 0.70710677,
+                        filter_type: ft,
+                    });
+                }
+                cmd.set_dsp_bypass(false);
+            }
+            ControlAction::EqReverse => {
+                for b in 0..10 {
+                    let gl = cmd.graphic_band_channel_db(EqChannel::LeftOrMid, b);
+                    let gr = cmd.graphic_band_channel_db(EqChannel::RightOrSide, b);
+                    cmd.apply_eq_command(sonora_audio::EqBandCommand::SetGraphicBandChannel {
+                        channel: EqChannel::LeftOrMid,
+                        band: b,
+                        gain_db: (-gl).clamp(-12.0, 12.0),
+                    });
+                    cmd.apply_eq_command(sonora_audio::EqBandCommand::SetGraphicBandChannel {
+                        channel: EqChannel::RightOrSide,
+                        band: b,
+                        gain_db: (-gr).clamp(-12.0, 12.0),
+                    });
+                }
+            }
+            ControlAction::RecallEqPreset(slot) => {
+                let curve: [f32; 10] = match slot {
+                    0 => [5.0, 4.0, 1.5, -1.5, -2.5, -1.0, 1.5, 3.5, 4.5, 5.0],
+                    1 => [3.5, 2.5, 1.0, 0.0, -0.5, 0.5, 1.5, 2.5, 3.0, 2.0],
+                    2 => [6.0, 4.5, 2.0, -2.0, -3.5, -2.0, 0.5, 2.5, 4.0, 4.5],
+                    3 => [-1.0, 0.5, 1.5, 2.5, 3.0, 2.5, 2.0, 1.0, 0.0, -1.0],
+                    4 => [-3.0, -2.0, -0.5, 1.5, 4.0, 4.5, 3.5, 1.5, 0.0, -1.0],
+                    5 => [-1.5, -1.0, 0.0, 1.0, 2.0, 3.5, 5.0, 5.5, 4.0, 2.5],
+                    _ => {
+                        cmd.set_dbfb(true, 9.0);
+                        [7.0, 5.5, 2.5, -1.0, -2.5, -1.5, 1.5, 3.5, 5.0, 5.5]
+                    }
+                };
+                for (b, &g) in curve.iter().enumerate() {
+                    cmd.apply_eq_command(sonora_audio::EqBandCommand::SetGraphicBandChannel {
+                        channel: EqChannel::StereoLinked,
+                        band: b,
+                        gain_db: g,
+                    });
+                }
+            }
+            ControlAction::JogShuttle => {
+                for i in 0..10 {
+                    let g = ((v - 0.5) * 16.0 * ((i as f32 / 4.5) - 1.0)).clamp(-12.0, 12.0);
+                    cmd.apply_eq_command(sonora_audio::EqBandCommand::SetGraphicBandChannel {
+                        channel: EqChannel::StereoLinked,
+                        band: i,
+                        gain_db: g,
+                    });
+                }
+            }
             ControlAction::ParametricEqBand(b) => {
                 let idx = b.min(4);
                 let ft = match idx {
@@ -289,6 +409,8 @@ impl ApplicationHandler for SonoraWinitApp {
             audio,
             preset_index: 0,
             master_volume_norm: 0.72,
+            eq_cursor_band: 4,
+            eq_cursor_channel: EqChannel::StereoLinked,
             modifiers: ModifiersState::empty(),
             cursor_pos: (0.0, 0.0),
             left_down: false,
@@ -362,7 +484,16 @@ impl ApplicationHandler for SonoraWinitApp {
                                         | ControlAction::StepBassDown
                                         | ControlAction::StepTrebleUp
                                         | ControlAction::StepTrebleDown
-                                        | ControlAction::StepParametricEq { .. } => {
+                                        | ControlAction::StepParametricEq { .. }
+                                        | ControlAction::StepGraphicEq { .. }
+                                        | ControlAction::CursorFreqPrev
+                                        | ControlAction::CursorFreqNext
+                                        | ControlAction::CursorLevelUp
+                                        | ControlAction::CursorLevelDown
+                                        | ControlAction::SelectEqChannel(_)
+                                        | ControlAction::EqFlat
+                                        | ControlAction::EqReverse
+                                        | ControlAction::RecallEqPreset(_) => {
                                             st.apply_control(hit.action, 1.0);
                                         }
                                         _ => {

@@ -201,6 +201,9 @@ impl GlbScene {
         true
     }
 
+    /// Vertical slot travel (meters) for 3D graphic EQ faders (`-12 dB .. +12 dB`).
+    pub const FADER_TRAVEL_METERS: f32 = 0.032;
+
     /// Updates a picked knob/fader/button instance transform and uploads directly to GPU via its `NodeInstanceRecord`.
     pub fn set_control_visual(&mut self, queue: &wgpu::Queue, control_idx: usize, norm_val: f32, active: bool) {
         let (node_name, v) = {
@@ -216,13 +219,18 @@ impl GlbScene {
         };
         if node_name.starts_with("Knob_") {
             self.nodes[node_idx].local_rotation = Quat::from_rotation_z((v - 0.5) * 4.5);
+            self.upload_node_record(queue, node_idx, Some(if active { 1.0 } else { 0.0 }));
         } else if node_name.starts_with("Fader_") {
-            self.nodes[node_idx].local_translation = Vec3::new(0.0, (v - 0.5) * 0.028, 0.0);
+            let offset = Vec3::new(0.0, (v - 0.5) * Self::FADER_TRAVEL_METERS, 0.0);
+            let _ = self.set_node_translation(queue, &node_name, offset);
+            self.upload_node_record(queue, node_idx, Some(if active { 1.0 } else { 0.0 }));
         } else if node_name.starts_with("Button_") {
             self.nodes[node_idx].local_translation =
                 Vec3::new(0.0, 0.0, if active { -0.0018 } else { 0.0 });
+            self.upload_node_record(queue, node_idx, Some(if active { 1.0 } else { 0.0 }));
+        } else {
+            self.upload_node_record(queue, node_idx, Some(if active { 1.0 } else { 0.0 }));
         }
-        self.upload_node_record(queue, node_idx, Some(if active { 1.0 } else { 0.0 }));
     }
 }
 

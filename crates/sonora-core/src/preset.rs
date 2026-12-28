@@ -66,6 +66,11 @@ pub enum HardwareDisplayKind {
     VfdTaE2000Esd,
     VfdStrD1011S,
     VfdStrAv850,
+    VfdSeq333Es,
+    VfdSeq711,
+    VfdSeq411,
+    VfdMhc99Es,
+    VfdTechnicsGe90,
     OelDotMatrix,
     CrtPhosphorScope,
     MiniMetersQuad,
@@ -76,6 +81,17 @@ impl HardwareDisplayKind {
         matches!(
             self,
             Self::VfdTaE1000Esd | Self::VfdTaE2000Esd | Self::VfdStrD1011S | Self::VfdStrAv850
+        )
+    }
+
+    pub const fn is_wave02_vfd(self) -> bool {
+        matches!(
+            self,
+            Self::VfdSeq333Es
+                | Self::VfdSeq711
+                | Self::VfdSeq411
+                | Self::VfdMhc99Es
+                | Self::VfdTechnicsGe90
         )
     }
 }

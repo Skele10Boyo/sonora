@@ -1,5 +1,5 @@
 use glam::Vec3;
-use sonora_core::{SoundfieldVenue, TripodOrbitCamera};
+use sonora_core::{EqChannel, SoundfieldVenue, TripodOrbitCamera};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ControlAction {
@@ -8,6 +8,7 @@ pub enum ControlAction {
     BassEq,
     TrebleEq,
     GraphicEqBand(usize),
+    GraphicFader { channel: EqChannel, band: usize },
     ParametricEqBand(usize),
     StepVolumeUp,
     StepVolumeDown,
@@ -16,6 +17,16 @@ pub enum ControlAction {
     StepTrebleUp,
     StepTrebleDown,
     StepParametricEq { band: usize, up: bool },
+    StepGraphicEq { band: usize, up: bool },
+    CursorFreqPrev,
+    CursorFreqNext,
+    CursorLevelUp,
+    CursorLevelDown,
+    SelectEqChannel(EqChannel),
+    EqFlat,
+    EqReverse,
+    RecallEqPreset(u8),
+    JogShuttle,
     ToggleBypass,
     SelectVenue(SoundfieldVenue),
     ToggleDbfb,
@@ -52,10 +63,22 @@ pub fn classify_control_name(name: &str) -> Option<ControlAction> {
         Some(ControlAction::BassEq)
     } else if name.starts_with("Knob_Treble") {
         Some(ControlAction::TrebleEq)
+    } else if name.starts_with("Knob_Jog") {
+        Some(ControlAction::JogShuttle)
     } else if let Some(rest) = name.strip_prefix("Knob_Eq_") {
         rest.parse::<usize>().ok().map(ControlAction::ParametricEqBand)
     } else if let Some(rest) = name.strip_prefix("Fader_Eq_") {
         rest.parse::<usize>().ok().map(ControlAction::GraphicEqBand)
+    } else if let Some(rest) = name.strip_prefix("Fader_L") {
+        rest.parse::<usize>().ok().map(|band| ControlAction::GraphicFader {
+            channel: EqChannel::LeftOrMid,
+            band,
+        })
+    } else if let Some(rest) = name.strip_prefix("Fader_R") {
+        rest.parse::<usize>().ok().map(|band| ControlAction::GraphicFader {
+            channel: EqChannel::RightOrSide,
+            band,
+        })
     } else if name.starts_with("Button_VolumeUp") {
         Some(ControlAction::StepVolumeUp)
     } else if name.starts_with("Button_VolumeDown") {
@@ -76,6 +99,42 @@ pub fn classify_control_name(name: &str) -> Option<ControlAction> {
         rest.parse::<usize>()
             .ok()
             .map(|band| ControlAction::StepParametricEq { band, up: false })
+    } else if let Some(rest) = name.strip_prefix("Button_GraphicUp_") {
+        rest.parse::<usize>()
+            .ok()
+            .map(|band| ControlAction::StepGraphicEq { band, up: true })
+    } else if let Some(rest) = name.strip_prefix("Button_GraphicDown_") {
+        rest.parse::<usize>()
+            .ok()
+            .map(|band| ControlAction::StepGraphicEq { band, up: false })
+    } else if name.starts_with("Button_FreqPrev") {
+        Some(ControlAction::CursorFreqPrev)
+    } else if name.starts_with("Button_FreqNext") {
+        Some(ControlAction::CursorFreqNext)
+    } else if name.starts_with("Button_LevelUp") {
+        Some(ControlAction::CursorLevelUp)
+    } else if name.starts_with("Button_LevelDown") {
+        Some(ControlAction::CursorLevelDown)
+    } else if name.starts_with("Button_ChanLR") {
+        Some(ControlAction::SelectEqChannel(EqChannel::StereoLinked))
+    } else if name.starts_with("Button_ChanL") {
+        Some(ControlAction::SelectEqChannel(EqChannel::LeftOrMid))
+    } else if name.starts_with("Button_ChanR") {
+        Some(ControlAction::SelectEqChannel(EqChannel::RightOrSide))
+    } else if name.starts_with("Button_Flat") {
+        Some(ControlAction::EqFlat)
+    } else if name.starts_with("Button_Reverse") {
+        Some(ControlAction::EqReverse)
+    } else if let Some(rest) = name.strip_prefix("Button_Memory_") {
+        rest.parse::<u8>()
+            .ok()
+            .and_then(|n| (1..=4).contains(&n).then_some(ControlAction::RecallEqPreset(n - 1)))
+    } else if name.starts_with("Button_Vocal") {
+        Some(ControlAction::RecallEqPreset(4))
+    } else if name.starts_with("Button_Presence") {
+        Some(ControlAction::RecallEqPreset(5))
+    } else if name.starts_with("Button_Groove") {
+        Some(ControlAction::RecallEqPreset(6))
     } else if name.starts_with("Button_Bypass") {
         Some(ControlAction::ToggleBypass)
     } else if name.starts_with("Button_Hall") {

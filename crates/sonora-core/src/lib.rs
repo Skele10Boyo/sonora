@@ -19,7 +19,7 @@ pub use state::{
     default_parametric_eq_5, BiquadFilterType, DspChainState, EqChannel, GlobalCommand,
     GlobalShortcutRouter, KeyCode, KeyEvent, KeyModifiers, ParametricBandConfig, SoundfieldParams,
     SoundfieldVenue, ACTIVE_DSP_LABEL, DEFAULT_PARAMETRIC_5_FREQS_HZ, ISO_GRAPHIC_10_FREQS_HZ,
-    SOURCE_DIRECT_LABEL,
+    SEQ_7_BANDS_HZ, SEQ_7_TO_ISO_10_IDX, SOURCE_DIRECT_LABEL,
 };
 pub use triple_buffer::{triple_buffer, TripleBufferReader, TripleBufferWriter};
 

@@ -34,6 +34,10 @@ struct Cli {
     /// Render and validate 1920x1080 Tripod + Askew PNGs for all 4 Wave 01 Sony VFD units.
     #[arg(long)]
     wave01_renders: bool,
+
+    /// Render and validate 1920x1080 Tripod + Askew PNGs for all 5 Wave 02 VFD EQ/spectrum units.
+    #[arg(long)]
+    wave02_renders: bool,
 }
 
 fn main() {
@@ -72,7 +76,15 @@ fn main() {
         }
     }
 
+    if cli.wave02_renders {
+        ran_any = true;
+        if let Err(err) = sonora_bench::render_wave02_audit_pngs() {
+            eprintln!("[FAIL] {err}");
+            std::process::exit(1);
+        }
+    }
+
     if !ran_any {
-        println!("Run with --fuzz-audio, --verify-f3, --verify-f4 [--soak] [--snapshots], and/or --wave01-renders.");
+        println!("Run with --fuzz-audio, --verify-f3, --verify-f4 [--soak] [--snapshots], --wave01-renders, and/or --wave02-renders.");
     }
 }

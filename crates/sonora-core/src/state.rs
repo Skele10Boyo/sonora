@@ -7,6 +7,9 @@ pub const ISO_GRAPHIC_10_FREQS_HZ: [f32; 10] = [
     31.25, 62.5, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0,
 ];
 
+pub const SEQ_7_BANDS_HZ: [f32; 7] = [63.0, 160.0, 400.0, 1000.0, 2500.0, 6300.0, 16000.0];
+pub const SEQ_7_TO_ISO_10_IDX: [usize; 7] = [1, 2, 3, 5, 6, 8, 9];
+
 pub const DEFAULT_PARAMETRIC_5_FREQS_HZ: [f32; 5] = [60.0, 230.0, 910.0, 3600.0, 12000.0];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -185,6 +188,7 @@ pub struct DspChainState {
     pub dbfb_enabled: bool,
     pub dbfb_gain_db: f32,
     pub graphic_eq_db: [f32; 10],
+    pub graphic_eq_r_db: [f32; 10],
     pub parametric_eq_l: [ParametricBandConfig; 5],
     pub parametric_eq_r: [ParametricBandConfig; 5],
     pub mid_side_eq: bool,
@@ -199,6 +203,7 @@ impl Default for DspChainState {
             dbfb_enabled: false,
             dbfb_gain_db: 0.0,
             graphic_eq_db: [0.0; 10],
+            graphic_eq_r_db: [0.0; 10],
             parametric_eq_l: default_parametric_eq_5(),
             parametric_eq_r: default_parametric_eq_5(),
             mid_side_eq: false,
@@ -231,6 +236,7 @@ impl DspChainState {
             && !self.dbfb_enabled
             && self.dbfb_gain_db == 0.0
             && self.graphic_eq_db.iter().all(|&g| g == 0.0)
+            && self.graphic_eq_r_db.iter().all(|&g| g == 0.0)
             && self.parametric_eq_l.iter().all(|b| b.gain_db == 0.0)
             && self.parametric_eq_r.iter().all(|b| b.gain_db == 0.0)
             && self.soundfield.venue == SoundfieldVenue::Bypass

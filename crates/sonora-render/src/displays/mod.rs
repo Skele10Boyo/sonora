@@ -1,7 +1,11 @@
 pub mod sony_vfd_wave01;
+pub mod sony_vfd_wave02;
 
 pub use sony_vfd_wave01::{
     SonyVfdWave01Pipelines, SonyVfdWave01Runtime, SonyWave01VfdUniform,
+};
+pub use sony_vfd_wave02::{
+    SonyVfdWave02Pipelines, SonyVfdWave02Runtime, SonyWave02VfdUniform,
 };
 
 use bytemuck::{Pod, Zeroable};
@@ -302,7 +306,12 @@ impl HardwareDisplayCompute {
             | HardwareDisplayKind::VfdTaE1000Esd
             | HardwareDisplayKind::VfdTaE2000Esd
             | HardwareDisplayKind::VfdStrD1011S
-            | HardwareDisplayKind::VfdStrAv850 => return,
+            | HardwareDisplayKind::VfdStrAv850
+            | HardwareDisplayKind::VfdSeq333Es
+            | HardwareDisplayKind::VfdSeq711
+            | HardwareDisplayKind::VfdSeq411
+            | HardwareDisplayKind::VfdMhc99Es
+            | HardwareDisplayKind::VfdTechnicsGe90 => return,
             HardwareDisplayKind::VfdCyanCoral => {
                 (&self.vfd_pipeline, &self.bg_vfd, DISP_W_VFD, DISP_H_VFD)
             }

@@ -20,6 +20,11 @@ pub enum EqBandCommand {
         band: usize,
         gain_db: f32,
     },
+    SetGraphicBandChannel {
+        channel: EqChannel,
+        band: usize,
+        gain_db: f32,
+    },
     SetParametricBand {
         channel: EqChannel,
         band: usize,
@@ -117,6 +122,7 @@ pub struct AtomicDspControl {
     dbfb_gain_db: AtomicU32,
     mid_side_eq: AtomicBool,
     graphic_eq_db: [AtomicU32; 10],
+    graphic_eq_r_db: [AtomicU32; 10],
     parametric_l: [AtomicParametricBand; 5],
     parametric_r: [AtomicParametricBand; 5],
     venue: AtomicU32,
@@ -145,6 +151,7 @@ impl AtomicDspControl {
             dbfb_gain_db: AtomicU32::new(0.0_f32.to_bits()),
             mid_side_eq: AtomicBool::new(false),
             graphic_eq_db: std::array::from_fn(|_| AtomicU32::new(0.0_f32.to_bits())),
+            graphic_eq_r_db: std::array::from_fn(|_| AtomicU32::new(0.0_f32.to_bits())),
             parametric_l: std::array::from_fn(|i| {
                 AtomicParametricBand::new(DEFAULT_PARAMETRIC_5_FREQS_HZ[i], p_types[i])
             }),
@@ -216,8 +223,30 @@ impl DspCommandHandle {
         match cmd {
             EqBandCommand::SetGraphicBand { band, gain_db } => {
                 if band < 10 {
-                    store_f32(&self.ctrl.graphic_eq_db[band], fin0(gain_db).clamp(-15.0, 15.0));
-                    if gain_db.abs() > 1.0e-5 {
+                    let g = fin0(gain_db).clamp(-15.0, 15.0);
+                    store_f32(&self.ctrl.graphic_eq_db[band], g);
+                    store_f32(&self.ctrl.graphic_eq_r_db[band], g);
+                    if g.abs() > 1.0e-5 {
+                        self.ctrl.dsp_bypass.store(false, Ordering::Release);
+                    }
+                }
+            }
+            EqBandCommand::SetGraphicBandChannel {
+                channel,
+                band,
+                gain_db,
+            } => {
+                if band < 10 {
+                    let g = fin0(gain_db).clamp(-15.0, 15.0);
+                    match channel {
+                        EqChannel::LeftOrMid => store_f32(&self.ctrl.graphic_eq_db[band], g),
+                        EqChannel::RightOrSide => store_f32(&self.ctrl.graphic_eq_r_db[band], g),
+                        EqChannel::StereoLinked => {
+                            store_f32(&self.ctrl.graphic_eq_db[band], g);
+                            store_f32(&self.ctrl.graphic_eq_r_db[band], g);
+                        }
+                    }
+                    if g.abs() > 1.0e-5 {
                         self.ctrl.dsp_bypass.store(false, Ordering::Release);
                     }
                 }
@@ -272,6 +301,9 @@ impl DspCommandHandle {
         for g in &self.ctrl.graphic_eq_db {
             store_f32(g, 0.0);
         }
+        for g in &self.ctrl.graphic_eq_r_db {
+            store_f32(g, 0.0);
+        }
         for b in &self.ctrl.parametric_l {
             b.reset_flat();
         }
@@ -312,6 +344,18 @@ impl DspCommandHandle {
         }
     }
 
+    pub fn graphic_band_channel_db(&self, channel: EqChannel, band: usize) -> f32 {
+        if band >= 10 {
+            return 0.0;
+        }
+        match channel {
+            EqChannel::RightOrSide => load_f32(&self.ctrl.graphic_eq_r_db[band]),
+            EqChannel::LeftOrMid | EqChannel::StereoLinked => {
+                load_f32(&self.ctrl.graphic_eq_db[band])
+            }
+        }
+    }
+
     pub fn parametric_band_l(&self, band: usize) -> sonora_core::ParametricBandConfig {
         let idx = band.min(4);
         let bl = &self.ctrl.parametric_l[idx];
@@ -333,6 +377,7 @@ impl DspCommandHandle {
         s.mid_side_eq = self.ctrl.mid_side_eq.load(Ordering::Acquire);
         for i in 0..10 {
             s.graphic_eq_db[i] = load_f32(&self.ctrl.graphic_eq_db[i]);
+            s.graphic_eq_r_db[i] = load_f32(&self.ctrl.graphic_eq_r_db[i]);
         }
         for i in 0..5 {
             let bl = &self.ctrl.parametric_l[i];
@@ -741,10 +786,11 @@ impl DspChain {
 
         if !self.panic_ramp_active {
             for i in 0..10 {
-                let g = (load_f32(&self.ctrl.graphic_eq_db[i]) as f64).clamp(-15.0, 15.0);
+                let gl = (load_f32(&self.ctrl.graphic_eq_db[i]) as f64).clamp(-15.0, 15.0);
+                let gr = (load_f32(&self.ctrl.graphic_eq_r_db[i]) as f64).clamp(-15.0, 15.0);
                 let f = ISO_GRAPHIC_10_FREQS_HZ[i] as f64;
-                self.geq_l[i].set_target(BiquadFilterType::Peaking, f, g, SQRT_2, self.sr);
-                self.geq_r[i].set_target(BiquadFilterType::Peaking, f, g, SQRT_2, self.sr);
+                self.geq_l[i].set_target(BiquadFilterType::Peaking, f, gl, SQRT_2, self.sr);
+                self.geq_r[i].set_target(BiquadFilterType::Peaking, f, gr, SQRT_2, self.sr);
             }
             for i in 0..5 {
                 let bl = &self.ctrl.parametric_l[i];
