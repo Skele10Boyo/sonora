@@ -11,8 +11,9 @@ use crate::audio_gpu::AudioGroup0Resources;
 use crate::displays::{
     CarOelWave04Pipelines, CarOelWave04Runtime, CarVfdWave03Pipelines, CarVfdWave03Runtime,
     CarVfdWave05Pipelines, CarVfdWave05Runtime, CarVfdWave06Pipelines, CarVfdWave06Runtime,
-    CarVfdWave07Pipelines, CarVfdWave07Runtime, HardwareDisplayCompute, SonyVfdWave01Pipelines,
-    SonyVfdWave01Runtime, SonyVfdWave02Pipelines, SonyVfdWave02Runtime,
+    CarVfdWave07Pipelines, CarVfdWave07Runtime, CarVfdWave08Pipelines, CarVfdWave08Runtime,
+    HardwareDisplayCompute, SonyVfdWave01Pipelines, SonyVfdWave01Runtime, SonyVfdWave02Pipelines,
+    SonyVfdWave02Runtime,
 };
 use crate::glb_scene::{CameraUniform, GlbScene, PbrSharedPipeline};
 use crate::ibl::StudioIblResources;
@@ -20,6 +21,7 @@ use crate::minimeters::{MiniMetersPipeline, MiniMetersRuntime};
 use crate::post::{PostChain, PostTargets};
 use crate::quality::{FrameCapMode, QualityProfile, VramResidencyBudget};
 use crate::sanctuary::{SanctuaryPipeline, SanctuaryRuntime};
+use crate::wangan::{WanganPipeline, WanganRuntime};
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FrameTelemetry {
@@ -48,8 +50,10 @@ pub struct SonoraRenderer {
     pub wave05_car_pipes: CarVfdWave05Pipelines,
     pub wave06_car_pipes: CarVfdWave06Pipelines,
     pub wave07_car_pipes: CarVfdWave07Pipelines,
+    pub wave08_car_pipes: CarVfdWave08Pipelines,
     pub pbr: PbrSharedPipeline,
     pub sanctuary_pipe: SanctuaryPipeline,
+    pub wangan_pipe: WanganPipeline,
     pub minimeters_pipe: MiniMetersPipeline,
     pub post: PostChain,
     pub quality: QualityProfile,
@@ -57,6 +61,7 @@ pub struct SonoraRenderer {
     targets: Option<PostTargets>,
     pub active_scene: Option<GlbScene>,
     pub sanctuary_rt: Option<SanctuaryRuntime>,
+    pub wangan_rt: Option<WanganRuntime>,
     pub minimeters_rt: Option<MiniMetersRuntime>,
     pub wave01_vfd_rt: Option<SonyVfdWave01Runtime>,
     pub wave02_vfd_rt: Option<SonyVfdWave02Runtime>,
@@ -65,6 +70,7 @@ pub struct SonoraRenderer {
     pub wave05_car_rt: Option<CarVfdWave05Runtime>,
     pub wave06_car_rt: Option<CarVfdWave06Runtime>,
     pub wave07_car_rt: Option<CarVfdWave07Runtime>,
+    pub wave08_car_rt: Option<CarVfdWave08Runtime>,
     pub active_engine: SceneEngineKind,
     pub active_display: HardwareDisplayKind,
     pub vram: VramResidencyBudget,
@@ -119,8 +125,10 @@ impl SonoraRenderer {
         let wave05_car_pipes = CarVfdWave05Pipelines::new(&device, &audio_group0);
         let wave06_car_pipes = CarVfdWave06Pipelines::new(&device, &audio_group0);
         let wave07_car_pipes = CarVfdWave07Pipelines::new(&device, &audio_group0);
+        let wave08_car_pipes = CarVfdWave08Pipelines::new(&device, &audio_group0);
         let pbr = PbrSharedPipeline::new(&device, &audio_group0, &ibl);
         let sanctuary_pipe = SanctuaryPipeline::new(&device, &audio_group0, &pbr);
+        let wangan_pipe = WanganPipeline::new(&device, &audio_group0, &pbr);
         let minimeters_pipe = MiniMetersPipeline::new(&device, &audio_group0);
         let post = PostChain::new(&device, output_format);
         let shared_bytes = ibl.vram_bytes + displays.vram_bytes + (512 * 4 * 8);
@@ -140,8 +148,10 @@ impl SonoraRenderer {
             wave05_car_pipes,
             wave06_car_pipes,
             wave07_car_pipes,
+            wave08_car_pipes,
             pbr,
             sanctuary_pipe,
+            wangan_pipe,
             minimeters_pipe,
             post,
             quality: QualityProfile::default(),
@@ -149,6 +159,7 @@ impl SonoraRenderer {
             targets: None,
             active_scene: None,
             sanctuary_rt: None,
+            wangan_rt: None,
             minimeters_rt: None,
             wave01_vfd_rt: None,
             wave02_vfd_rt: None,
@@ -157,6 +168,7 @@ impl SonoraRenderer {
             wave05_car_rt: None,
             wave06_car_rt: None,
             wave07_car_rt: None,
+            wave08_car_rt: None,
             active_engine: SceneEngineKind::GlbHardwareDeck,
             active_display: HardwareDisplayKind::VfdCyanCoral,
             vram: VramResidencyBudget {
@@ -188,6 +200,10 @@ impl SonoraRenderer {
             let rt = self.sanctuary_pipe.create_runtime(&self.device);
             preset_bytes = preset_bytes.saturating_add(rt.vram_bytes);
             self.sanctuary_rt = Some(rt);
+        } else if preset.engine == SceneEngineKind::WanganTunnel3d {
+            let rt = self.wangan_pipe.create_runtime(&self.device);
+            preset_bytes = preset_bytes.saturating_add(rt.vram_bytes);
+            self.wangan_rt = Some(rt);
         }
         if preset.display_kind == HardwareDisplayKind::MiniMetersQuad {
             let mm = self.minimeters_pipe.create_runtime(&self.device);
@@ -249,6 +265,14 @@ impl SonoraRenderer {
             rt.sync_dsp_state(&self.last_dsp_state);
             preset_bytes = preset_bytes.saturating_add(rt.vram_bytes);
             self.wave07_car_rt = Some(rt);
+        } else if preset.display_kind.is_wave08_car_display() {
+            let mut rt = self
+                .wave08_car_pipes
+                .create_runtime(&self.device, preset.display_kind);
+            rt.master_volume_norm = self.master_volume_norm;
+            rt.sync_dsp_state(&self.last_dsp_state);
+            preset_bytes = preset_bytes.saturating_add(rt.vram_bytes);
+            self.wave08_car_rt = Some(rt);
         }
 
         if let Some(glb_path) = preset.glb_path {
@@ -268,6 +292,8 @@ impl SonoraRenderer {
                 &wv6.view
             } else if let Some(ref wv7) = self.wave07_car_rt {
                 &wv7.view
+            } else if let Some(ref wv8) = self.wave08_car_rt {
+                &wv8.view
             } else {
                 self.displays.active_view(preset.display_kind)
             };
@@ -336,6 +362,12 @@ impl SonoraRenderer {
             rt.sync_dsp_state(&self.last_dsp_state);
             preset_bytes = preset_bytes.saturating_add(rt.vram_bytes);
             self.wave07_car_rt = Some(rt);
+        } else if display.is_wave08_car_display() {
+            let mut rt = self.wave08_car_pipes.create_runtime(&self.device, display);
+            rt.master_volume_norm = self.master_volume_norm;
+            rt.sync_dsp_state(&self.last_dsp_state);
+            preset_bytes = preset_bytes.saturating_add(rt.vram_bytes);
+            self.wave08_car_rt = Some(rt);
         }
 
         let disp_view = if let Some(ref mm) = self.minimeters_rt {
@@ -354,6 +386,8 @@ impl SonoraRenderer {
             &wv6.view
         } else if let Some(ref wv7) = self.wave07_car_rt {
             &wv7.view
+        } else if let Some(ref wv8) = self.wave08_car_rt {
+            &wv8.view
         } else {
             self.displays.active_view(display)
         };
@@ -369,6 +403,7 @@ impl SonoraRenderer {
     pub fn unload_preset(&mut self) {
         self.active_scene = None;
         self.sanctuary_rt = None;
+        self.wangan_rt = None;
         self.minimeters_rt = None;
         self.wave01_vfd_rt = None;
         self.wave02_vfd_rt = None;
@@ -377,6 +412,7 @@ impl SonoraRenderer {
         self.wave05_car_rt = None;
         self.wave06_car_rt = None;
         self.wave07_car_rt = None;
+        self.wave08_car_rt = None;
         self.vram.active_preset_bytes = 0;
     }
 
@@ -403,6 +439,9 @@ impl SonoraRenderer {
         }
         if let Some(ref mut rt7) = self.wave07_car_rt {
             rt7.sync_dsp_state(state);
+        }
+        if let Some(ref mut rt8) = self.wave08_car_rt {
+            rt8.sync_dsp_state(state);
         }
     }
 
@@ -431,6 +470,9 @@ impl SonoraRenderer {
         if let Some(ref mut rt7) = self.wave07_car_rt {
             rt7.master_volume_norm = clamped;
         }
+        if let Some(ref mut rt8) = self.wave08_car_rt {
+            rt8.master_volume_norm = clamped;
+        }
     }
 
     pub fn set_quality(&mut self, quality: QualityProfile) {
@@ -439,6 +481,7 @@ impl SonoraRenderer {
             if quality.msaa_samples() > 1 {
                 self.pbr.ensure_4x_pipelines(&self.device, &self.audio_group0);
                 self.sanctuary_pipe.ensure_4x_pipelines(&self.device);
+                self.wangan_pipe.ensure_4x_pipelines(&self.device);
             }
             self.targets = None;
             self.vram.post_target_bytes = 0;
@@ -456,6 +499,7 @@ impl SonoraRenderer {
             if msaa > 1 {
                 self.pbr.ensure_4x_pipelines(&self.device, &self.audio_group0);
                 self.sanctuary_pipe.ensure_4x_pipelines(&self.device);
+                self.wangan_pipe.ensure_4x_pipelines(&self.device);
             }
             let targets =
                 self.post
@@ -494,12 +538,22 @@ impl SonoraRenderer {
         let eye = camera.eye_position();
         let vp = camera.view_proj_matrix(output_w.max(1) as f32 / output_h.max(1) as f32);
         let is_sanctuary = self.sanctuary_rt.is_some();
+        let is_wangan = self.wangan_rt.is_some();
         let quality_y = if let Some(ref rt) = self.sanctuary_rt {
             2.0 + rt.warmth_01.clamp(0.0, 1.0)
+        } else if let Some(ref mut w_rt) = self.wangan_rt {
+            self.wangan_pipe.update_uniform(&self.queue, w_rt, dt);
+            4.0 + w_rt.sodium_phase_01()
         } else {
             1.0
         };
-        let exposure = if is_sanctuary { 1.18 } else { 1.08 };
+        let exposure = if is_sanctuary {
+            1.18
+        } else if is_wangan {
+            1.06
+        } else {
+            1.08
+        };
         let cam_u = CameraUniform {
             view_proj: vp.to_cols_array_2d(),
             eye_pos: [eye.x, eye.y, eye.z, 1.0],
@@ -632,6 +686,20 @@ impl SonoraRenderer {
                     );
                 }
             }
+            HardwareDisplayKind::VfdCarJdmTower
+            | HardwareDisplayKind::TftAuto8R34Mfd
+            | HardwareDisplayKind::VfdWanganCockpit2Din => {
+                if let Some(ref mut wv8_rt) = self.wave08_car_rt {
+                    self.wave08_car_pipes.update_and_dispatch(
+                        &self.queue,
+                        &mut enc,
+                        &self.audio_group0,
+                        wv8_rt,
+                        snap,
+                        dt,
+                    );
+                }
+            }
             HardwareDisplayKind::MiniMetersQuad => {
                 if let Some(ref mut mm_rt) = self.minimeters_rt {
                     self.minimeters_pipe.update_and_dispatch(
@@ -664,7 +732,7 @@ impl SonoraRenderer {
         let mut draw_calls = 0u32;
         let mut triangles = 0u32;
 
-        // 2. Main HDR `.glb` instanced PBR render pass (+ Sanctuary FX draws when active)
+        // 2. Main HDR `.glb` instanced PBR render pass (+ Sanctuary/Wangan FX draws when active)
         {
             let (color_view, resolve_target) = match &targets.hdr_msaa_view {
                 Some(msaa_v) => (msaa_v, Some(&targets.hdr_raw_view)),
@@ -675,6 +743,13 @@ impl SonoraRenderer {
                     r: 0.018,
                     g: 0.022,
                     b: 0.030,
+                    a: 1.0,
+                }
+            } else if is_wangan {
+                wgpu::Color {
+                    r: 0.010,
+                    g: 0.009,
+                    b: 0.011,
                     a: 1.0,
                 }
             } else {
@@ -752,6 +827,17 @@ impl SonoraRenderer {
                 );
                 draw_calls += s_dc;
                 triangles = triangles.saturating_add(s_tris);
+            }
+            if let Some(ref w_rt) = self.wangan_rt {
+                let (w_dc, w_tris) = self.wangan_pipe.draw_into_pass(
+                    &mut pass,
+                    &self.audio_group0,
+                    &self.pbr,
+                    w_rt,
+                    targets.msaa_samples,
+                );
+                draw_calls += w_dc;
+                triangles = triangles.saturating_add(w_tris);
             }
         }
 

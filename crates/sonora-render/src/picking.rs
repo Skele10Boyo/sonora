@@ -221,6 +221,22 @@ pub fn classify_control_name(name: &str) -> Option<ControlAction> {
         Some(ControlAction::ToggleDbfb)
     } else if name.starts_with("Button_Surround") {
         Some(ControlAction::ToggleSurround)
+    } else if name.starts_with("Knob_Joystick") || name.starts_with("Button_Joystick") {
+        Some(ControlAction::JogShuttle)
+    } else if name.starts_with("Button_Live") {
+        Some(ControlAction::SelectVenue(SoundfieldVenue::JazzClub))
+    } else if name.starts_with("Button_BassDrive") {
+        Some(ControlAction::ToggleDbfb)
+    } else if name.starts_with("Button_Disp") {
+        Some(ControlAction::ToggleSurround)
+    } else if name.starts_with("Button_Mode") {
+        Some(ControlAction::SelectVenue(SoundfieldVenue::Studio))
+    } else if name.starts_with("Button_Peak") {
+        Some(ControlAction::ToggleDbfb)
+    } else if name.starts_with("Button_Scale") {
+        Some(ControlAction::RecallEqPreset(1))
+    } else if name.starts_with("Button_Eq") {
+        Some(ControlAction::EqFlat)
     } else {
         None
     }
@@ -275,4 +291,36 @@ pub fn ray_intersect_controls(
         }
     }
     best
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wave08_control_names_classify_without_shadowing_eq_steps() {
+        assert_eq!(classify_control_name("Knob_Joystick"), Some(ControlAction::JogShuttle));
+        assert_eq!(classify_control_name("Button_Joystick"), Some(ControlAction::JogShuttle));
+        assert_eq!(
+            classify_control_name("Button_Live"),
+            Some(ControlAction::SelectVenue(SoundfieldVenue::JazzClub))
+        );
+        assert_eq!(classify_control_name("Button_BassDrive"), Some(ControlAction::ToggleDbfb));
+        assert_eq!(classify_control_name("Button_Disp"), Some(ControlAction::ToggleSurround));
+        assert_eq!(
+            classify_control_name("Button_Mode"),
+            Some(ControlAction::SelectVenue(SoundfieldVenue::Studio))
+        );
+        assert_eq!(classify_control_name("Button_Peak"), Some(ControlAction::ToggleDbfb));
+        assert_eq!(classify_control_name("Button_Scale"), Some(ControlAction::RecallEqPreset(1)));
+        assert_eq!(classify_control_name("Button_Eq"), Some(ControlAction::EqFlat));
+        assert_eq!(
+            classify_control_name("Button_EqUp_0"),
+            Some(ControlAction::StepParametricEq { band: 0, up: true })
+        );
+        assert_eq!(
+            classify_control_name("Button_EqDown_0"),
+            Some(ControlAction::StepParametricEq { band: 0, up: false })
+        );
+    }
 }

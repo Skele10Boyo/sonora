@@ -52,6 +52,7 @@ impl VisualRealm {
 pub enum SceneEngineKind {
     GlbHardwareDeck,
     BrutalistSanctuary3d,
+    WanganTunnel3d,
     Procedural3d,
     OpticalShader,
 }
@@ -91,6 +92,9 @@ pub enum HardwareDisplayKind {
     FlCarKenwoodKdcX969,
     VfdCarEclipseCd8455,
     LedCarAudioControlEqs,
+    VfdCarJdmTower,
+    TftAuto8R34Mfd,
+    VfdWanganCockpit2Din,
     OelDotMatrix,
     CrtPhosphorScope,
     MiniMetersQuad,
@@ -162,6 +166,13 @@ impl HardwareDisplayKind {
                 | Self::FlCarKenwoodKdcX969
                 | Self::VfdCarEclipseCd8455
                 | Self::LedCarAudioControlEqs
+        )
+    }
+
+    pub const fn is_wave08_car_display(self) -> bool {
+        matches!(
+            self,
+            Self::VfdCarJdmTower | Self::TftAuto8R34Mfd | Self::VfdWanganCockpit2Din
         )
     }
 }

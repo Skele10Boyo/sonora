@@ -8,6 +8,7 @@ pub mod post;
 pub mod quality;
 pub mod renderer;
 pub mod sanctuary;
+pub mod wangan;
 
 pub use audio_gpu::{
     AudioGroup0Resources, AudioTexturePacker, AudioUniformBlock, HeadlessRenderContext,
@@ -16,9 +17,10 @@ pub use audio_gpu::{
 pub use displays::{
     CarVfdWave03Pipelines, CarVfdWave03Runtime, CarVfdWave05Pipelines, CarVfdWave05Runtime,
     CarVfdWave06Pipelines, CarVfdWave06Runtime, CarVfdWave07Pipelines, CarVfdWave07Runtime,
-    CarWave03VfdUniform, CarWave05VfdUniform, CarWave06VfdUniform, CarWave07VfdUniform,
-    HardwareDisplayCompute, SonyVfdWave01Pipelines, SonyVfdWave01Runtime, SonyVfdWave02Pipelines,
-    SonyVfdWave02Runtime, SonyWave01VfdUniform, SonyWave02VfdUniform, VfdOverlayUniform,
+    CarVfdWave08Pipelines, CarVfdWave08Runtime, CarWave03VfdUniform, CarWave05VfdUniform,
+    CarWave06VfdUniform, CarWave07VfdUniform, CarWave08VfdUniform, HardwareDisplayCompute,
+    SonyVfdWave01Pipelines, SonyVfdWave01Runtime, SonyVfdWave02Pipelines, SonyVfdWave02Runtime,
+    SonyWave01VfdUniform, SonyWave02VfdUniform, VfdOverlayUniform,
 };
 pub use glb_scene::{
     CameraUniform, GlbScene, InstanceData, NodeInstanceRecord, PbrSharedPipeline, VertexPbr,
@@ -36,6 +38,7 @@ pub use quality::{
 };
 pub use renderer::{FrameTelemetry, SonoraRenderer};
 pub use sanctuary::{SanctuaryPipeline, SanctuaryRuntime, DUST_MOTE_COUNT};
+pub use wangan::{WanganPipeline, WanganRuntime, WANGAN_CRUISE_KMH};
 
 #[cfg(test)]
 mod tests {

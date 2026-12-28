@@ -58,6 +58,10 @@ struct Cli {
     /// Render and validate 1920x1080 Tripod + Askew PNGs for all 4 Wave 07 competition car audio decks.
     #[arg(long)]
     wave07_renders: bool,
+
+    /// Render and validate 1920x1080 Tripod + Askew PNGs for all 3 Wave 08 JDM tower, R34 MFD & Wangan cockpit flagships.
+    #[arg(long)]
+    wave08_renders: bool,
 }
 
 fn main() {
@@ -144,7 +148,15 @@ fn main() {
         }
     }
 
+    if cli.wave08_renders {
+        ran_any = true;
+        if let Err(err) = sonora_bench::render_wave08_audit_pngs() {
+            eprintln!("[FAIL] {err}");
+            std::process::exit(1);
+        }
+    }
+
     if !ran_any {
-        println!("Run with --fuzz-audio, --verify-f3, --verify-f4 [--soak] [--snapshots], --wave01-renders .. --wave07-renders.");
+        println!("Run with --fuzz-audio, --verify-f3, --verify-f4 [--soak] [--snapshots], --wave01-renders .. --wave08-renders.");
     }
 }

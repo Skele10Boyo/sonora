@@ -146,6 +146,41 @@ pub const WAVE07_CAR_IDS: [&str; 4] = [
     "car-audiocontrol-eqs",
 ];
 
+const WANGAN_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "exposure",
+        label: "Exposure",
+        kind: PresetParamKind::FloatSlider {
+            min: 0.6,
+            max: 1.8,
+            default: 1.06,
+            step: 0.05,
+            unit: "EV",
+        },
+    },
+    PresetParamDescriptor {
+        id: "bloom",
+        label: "Bloom",
+        kind: PresetParamKind::FloatSlider {
+            min: 0.0,
+            max: 1.5,
+            default: 0.48,
+            step: 0.02,
+            unit: "",
+        },
+    },
+];
+
+const WANGAN_COCKPIT_BOUNDS: SceneAabb =
+    SceneAabb::new(Vec3::new(-0.38, -0.16, -0.32), Vec3::new(0.38, 0.30, 0.38));
+
+/// Wave 08 1992 JDM Center Tower, 1999 Skyline GT-R R34 Polyphony MFD (DSP RTA), and Wangan Tunnel Cockpit.
+pub const WAVE08_AUTOMOTIVE_IDS: [&str; 3] = [
+    "car-jdm-tower",
+    "auto8-r34mfd",
+    "cin3d-wangan-cockpit",
+];
+
 /// Diagnostic showcase kept available strictly for Stage F3's verification test harness.
 /// Intentionally excluded from the user-facing `PRESET_CATALOG`.
 pub const F3_DIAGNOSTIC_PRESET: PresetMetadata = PresetMetadata {
@@ -890,6 +925,69 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         bounds: DECK_BOUNDS,
         params: DECK_PARAMS,
     },
+    PresetMetadata {
+        id: "car-jdm-tower",
+        title: "1992 JDM Triple-DIN Center Tower",
+        subtitle: "Bubble-Era Stitched Vinyl Stack · 13-Band Dual-Rail VFD + Waterfall · MD/Cassette Slave",
+        realm: VisualRealm::CarAudioOel,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::VfdCarJdmTower,
+        glb_path: Some("assets/models/car-jdm-tower.glb"),
+        material_set: "satin_black_hairline_aluminum",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.002, -0.004),
+            yaw_rad: 0.16,
+            pitch_rad: -0.12,
+            distance: 0.46,
+            fov_y_rad: 0.628_318_55,
+            near: 0.01,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: DECK_PARAMS,
+    },
+    PresetMetadata {
+        id: "auto8-r34mfd",
+        title: "Skyline GT-R R34 Polyphony MFD",
+        subtitle: "BNR34 Hooded 5.8\" TFT · DSP Audio RTA Mode · 20-Band Amber-Gold + SUB/Crest/Phase",
+        realm: VisualRealm::CarAudioOel,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::TftAuto8R34Mfd,
+        glb_path: Some("assets/models/auto8-r34mfd.glb"),
+        material_set: "satin_black_hairline_aluminum",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.002, -0.004),
+            yaw_rad: 0.15,
+            pitch_rad: -0.11,
+            distance: 0.39,
+            fov_y_rad: 0.628_318_55,
+            near: 0.01,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: DECK_PARAMS,
+    },
+    PresetMetadata {
+        id: "cin3d-wangan-cockpit",
+        title: "Wangan Tunnel Cockpit & 2-DIN VFD",
+        subtitle: "Steady 112 km/h Shuto Expressway Cruise · Rain Windshield · 16-Band Cyan/Coral VFD",
+        realm: VisualRealm::CarAudioOel,
+        engine: SceneEngineKind::WanganTunnel3d,
+        display_kind: HardwareDisplayKind::VfdWanganCockpit2Din,
+        glb_path: Some("assets/models/cin3d-wangan-cockpit.glb"),
+        material_set: "satin_black_hairline_aluminum",
+        tripod: TripodPose {
+            target: Vec3::new(-0.015, 0.045, 0.0),
+            yaw_rad: 0.08,
+            pitch_rad: -0.14,
+            distance: 0.72,
+            fov_y_rad: 0.820_304_75,
+            near: 0.02,
+            far: 60.0,
+        },
+        bounds: WANGAN_COCKPIT_BOUNDS,
+        params: WANGAN_PARAMS,
+    },
 ];
 
 pub fn presets_in_realm(realm: VisualRealm) -> Vec<&'static PresetMetadata> {
@@ -906,8 +1004,8 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn catalog_exposes_thirty_two_bespoke_presets_without_diagnostic_placeholders() {
-        assert_eq!(PRESET_CATALOG.len(), 32, "expected 32 active bespoke presets");
+    fn catalog_exposes_thirty_five_bespoke_presets_without_diagnostic_placeholders() {
+        assert_eq!(PRESET_CATALOG.len(), 35, "expected 35 active bespoke presets");
         for id in F4_GOLDEN_IDS {
             assert!(
                 find_preset_by_id(id).is_some(),
@@ -954,6 +1052,12 @@ mod tests {
             assert!(
                 find_preset_by_id(id).is_some(),
                 "missing Wave 07 car audio preset {id}"
+            );
+        }
+        for id in WAVE08_AUTOMOTIVE_IDS {
+            assert!(
+                find_preset_by_id(id).is_some(),
+                "missing Wave 08 automotive preset {id}"
             );
         }
         for diag_id in ["f3-diagnostic-pbr", "sony-es-ta-e9000", "car-pioneer-oel-p99"] {

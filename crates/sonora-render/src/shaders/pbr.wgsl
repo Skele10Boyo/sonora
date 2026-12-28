@@ -115,13 +115,21 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let B = cross(N, T);
     let ndv = max(dot(N, V), 0.001);
 
-    // Live hardware display emissive path (VFD / OEL / CRT)
-    if (u_mat.emissive_factor.w > 0.5) {
+    // Live hardware display emissive path (VFD / OEL / CRT / TFT)
+    if (u_mat.emissive_factor.w > 0.5 && u_mat.emissive_factor.w < 1.5) {
         let disp = textureSample(t_display, s_mat, in.uv).rgb;
         let pulse = 1.0 + 0.06 * u_audio.ballistics.x;
         let glass_f = pow(1.0 - ndv, 4.0) * 0.18;
         let refl_col = textureSampleLevel(t_ibl_env, s_ibl, dir_to_equirect(reflect(-V, N)), 1.0).rgb;
         return vec4<f32>(disp * pulse * 1.15 + refl_col * glass_f, 1.0);
+    }
+
+    // Calm, rock-steady backlit analog instrument dials (zero audio modulation!)
+    if (u_mat.emissive_factor.w > 1.5) {
+        let glass_f = pow(1.0 - ndv, 4.0) * 0.14;
+        let refl_col = textureSampleLevel(t_ibl_env, s_ibl, dir_to_equirect(reflect(-V, N)), 1.4).rgb;
+        let dial = base_color * (0.28 + u_mat.emissive_factor.rgb * 1.45);
+        return vec4<f32>(dial + refl_col * glass_f, 1.0);
     }
 
     // Smoked / anti-reflective glass over display windows
@@ -140,7 +148,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let ibl_scale = u_mat.glass_flags.w;
 
     // Studio key & cool rim analytic lights
-    let sanctuary_mode = u_cam.quality.y > 1.5;
+    let sanctuary_mode = u_cam.quality.y > 1.5 && u_cam.quality.y < 3.5;
+    let wangan_mode = u_cam.quality.y > 3.5;
     let l_key = normalize(vec3<f32>(0.68, 0.54, 0.50));
     let l_rim = normalize(vec3<f32>(-0.78, 0.32, -0.45));
     let l_fill = normalize(vec3<f32>(0.0, 0.18, 0.98));
@@ -156,6 +165,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         light_cols[0] = vec3<f32>(0.42, 0.48, 0.62);
         light_cols[1] = vec3<f32>(0.24, 0.34, 0.48);
         light_cols[2] = vec3<f32>(0.22, 0.25, 0.30);
+    } else if (wangan_mode) {
+        light_cols[0] = vec3<f32>(0.22, 0.26, 0.36);
+        light_cols[1] = vec3<f32>(0.16, 0.22, 0.32);
+        light_cols[2] = vec3<f32>(0.20, 0.22, 0.30);
     }
 
     for (var i = 0; i < 3; i = i + 1) {
@@ -217,6 +230,45 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         }
     }
 
+    // Wangan Tunnel Cockpit: steady 112 km/h overhead 2100K sodium light sweep (zero audio modulation!)
+    // + subtle diegetic 2-DIN VFD cyan-coral bounce light onto shift bezel & steering rim
+    if (wangan_mode) {
+        let sodium_phase = fract(u_cam.quality.y - 4.0);
+        let sweep = 0.55 + 0.45 * pow(0.5 + 0.5 * cos(sodium_phase * 6.2831853), 2.0);
+        let sodium_col = vec3<f32>(1.18, 0.56, 0.13);
+        let l_sod = normalize(vec3<f32>(0.08, 0.78, -0.62));
+        let ndl_sod = max(dot(N, l_sod), 0.0);
+        let H_sod = normalize(V + l_sod);
+        let D_sod = distribution_ggx(max(dot(N, H_sod), 0.0), roughness);
+        let F_sod = fresnel_schlick(max(dot(H_sod, V), 0.0), f0);
+        let kd_sod = (vec3<f32>(1.0) - F_sod) * (1.0 - metallic);
+        let sod_rad = sodium_col * (0.72 + 1.05 * sweep);
+        Lo += (kd_sod * base_color * (1.0 / 3.14159265) + D_sod * F_sod * (0.25 / max(ndv * ndl_sod + 0.18, 0.18))) * sod_rad * ndl_sod;
+
+        // Diegetic audio-reactive bounce from the center-console Double-DIN VFD deck
+        let deck_pos = vec3<f32>(-0.075, -0.046, 0.055);
+        let to_deck = deck_pos - in.world_pos;
+        let dist2 = dot(to_deck, to_deck) + 0.008;
+        let dist = sqrt(dist2);
+        let l_vfd = to_deck / max(dist, 0.001);
+        let ndl_vfd = max(dot(N, l_vfd), 0.0);
+        let bass_e = clamp(u_audio.spectral_energy.x, 0.0, 1.0);
+        let mid_e = clamp(u_audio.spectral_energy.y, 0.0, 1.0);
+        let tr_e = clamp(u_audio.ballistics.x, 0.0, 1.0);
+        let vfd_tint = mix(
+            vec3<f32>(0.212, 0.973, 0.784),
+            vec3<f32>(1.000, 0.360, 0.165),
+            clamp(bass_e * 0.48 + tr_e * 0.30, 0.0, 0.65),
+        );
+        let vfd_power = 0.022 * (0.65 + 0.65 * mid_e + 0.45 * tr_e);
+        let atten = vfd_power / (dist2 * 1.45 + 0.02);
+        let H_v = normalize(V + l_vfd);
+        let D_v = distribution_ggx(max(dot(N, H_v), 0.0), max(roughness, 0.18));
+        let F_v = fresnel_schlick(max(dot(H_v, V), 0.0), f0);
+        let kd_v = (vec3<f32>(1.0) - F_v) * (1.0 - metallic);
+        Lo += (kd_v * base_color * (1.0 / 3.14159265) + D_v * F_v * 0.35) * vfd_tint * atten * ndl_vfd;
+    }
+
     // Split-sum Studio Softbox IBL
     let R = reflect(-V, N);
     let ibl_mip = roughness * 4.0;
@@ -225,7 +277,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let brdf = textureSample(t_brdf_lut, s_ibl, vec2<f32>(ndv, roughness)).rg;
     let F_ibl = fresnel_schlick(ndv, f0);
     let kd_ibl = (1.0 - F_ibl) * (1.0 - metallic);
-    let ibl_mult = select(ibl_scale, ibl_scale * 0.36, sanctuary_mode);
+    let ibl_mult = select(select(ibl_scale, ibl_scale * 0.36, sanctuary_mode), ibl_scale * 0.22, wangan_mode);
     var ambient = (kd_ibl * irr * base_color + pref * (F_ibl * brdf.x + brdf.y)) * ao * ibl_mult;
 
     // Analytical floor bounce approximation (replaces expensive dual-render planar reflections in NominalDesktop)

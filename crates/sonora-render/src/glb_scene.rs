@@ -673,6 +673,7 @@ impl PbrSharedPipeline {
                 || mat_name.contains("vfd")
                 || mat_name.contains("oel")
                 || mat_name.contains("minimeters");
+            let is_backlit = mat_name.contains("backlit");
             let is_glass = mat_name.contains("glass") || mat.alpha_mode() == gltf::material::AlphaMode::Blend;
             let is_wood = mat_name.contains("wood") || mat_name.contains("rosewood");
             let is_lacquer = mat_name.contains("obsidian")
@@ -697,7 +698,13 @@ impl PbrSharedPipeline {
                     mat.emissive_factor()[0],
                     mat.emissive_factor()[1],
                     mat.emissive_factor()[2],
-                    if is_display { 1.0 } else { 0.0 },
+                    if is_display {
+                        1.0
+                    } else if is_backlit {
+                        2.0
+                    } else {
+                        0.0
+                    },
                 ],
                 pbr_flags: [
                     pbr.metallic_factor(),
