@@ -83,6 +83,10 @@ pub enum HardwareDisplayKind {
     OelCarAlpineCda9887,
     VfdCarSonyCdxM8800,
     OledCarSonyXav9500Es,
+    VfdCarSonyXe8Mk2,
+    VfdCarSonyXplodM630,
+    VfdCarAlpineCda7930,
+    OelCarPioneerDehP9400Mp,
     OelDotMatrix,
     CrtPhosphorScope,
     MiniMetersQuad,
@@ -134,6 +138,16 @@ impl HardwareDisplayKind {
                 | Self::OelCarAlpineCda9887
                 | Self::VfdCarSonyCdxM8800
                 | Self::OledCarSonyXav9500Es
+        )
+    }
+
+    pub const fn is_wave06_car_vfd(self) -> bool {
+        matches!(
+            self,
+            Self::VfdCarSonyXe8Mk2
+                | Self::VfdCarSonyXplodM630
+                | Self::VfdCarAlpineCda7930
+                | Self::OelCarPioneerDehP9400Mp
         )
     }
 }

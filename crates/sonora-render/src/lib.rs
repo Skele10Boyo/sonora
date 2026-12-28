@@ -14,9 +14,11 @@ pub use audio_gpu::{
     AUDIO_TEX_HEIGHT, AUDIO_TEX_TEXELS, AUDIO_TEX_WIDTH, GROUP0_WGSL_HEADER,
 };
 pub use displays::{
-    CarVfdWave03Pipelines, CarVfdWave03Runtime, CarWave03VfdUniform, HardwareDisplayCompute,
-    SonyVfdWave01Pipelines, SonyVfdWave01Runtime, SonyVfdWave02Pipelines, SonyVfdWave02Runtime,
-    SonyWave01VfdUniform, SonyWave02VfdUniform, VfdOverlayUniform,
+    CarVfdWave03Pipelines, CarVfdWave03Runtime, CarVfdWave05Pipelines, CarVfdWave05Runtime,
+    CarVfdWave06Pipelines, CarVfdWave06Runtime, CarWave03VfdUniform, CarWave05VfdUniform,
+    CarWave06VfdUniform, HardwareDisplayCompute, SonyVfdWave01Pipelines, SonyVfdWave01Runtime,
+    SonyVfdWave02Pipelines, SonyVfdWave02Runtime, SonyWave01VfdUniform, SonyWave02VfdUniform,
+    VfdOverlayUniform,
 };
 pub use glb_scene::{
     CameraUniform, GlbScene, InstanceData, NodeInstanceRecord, PbrSharedPipeline, VertexPbr,

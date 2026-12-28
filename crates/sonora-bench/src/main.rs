@@ -50,6 +50,10 @@ struct Cli {
     /// Render and validate 1920x1080 Tripod + Askew PNGs for all 4 Wave 05 Alpine & Sony car spectrum decks.
     #[arg(long)]
     wave05_renders: bool,
+
+    /// Render and validate 1920x1080 Tripod + Askew PNGs for all 4 Wave 06 JDM car spectrum decks.
+    #[arg(long)]
+    wave06_renders: bool,
 }
 
 fn main() {
@@ -120,7 +124,15 @@ fn main() {
         }
     }
 
+    if cli.wave06_renders {
+        ran_any = true;
+        if let Err(err) = sonora_bench::render_wave06_audit_pngs() {
+            eprintln!("[FAIL] {err}");
+            std::process::exit(1);
+        }
+    }
+
     if !ran_any {
-        println!("Run with --fuzz-audio, --verify-f3, --verify-f4 [--soak] [--snapshots], --wave01-renders, --wave02-renders, --wave03-renders, --wave04-renders, and/or --wave05-renders.");
+        println!("Run with --fuzz-audio, --verify-f3, --verify-f4 [--soak] [--snapshots], --wave01-renders .. --wave06-renders.");
     }
 }

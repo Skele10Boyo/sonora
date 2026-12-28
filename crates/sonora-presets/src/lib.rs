@@ -130,6 +130,14 @@ pub const WAVE05_CAR_IDS: [&str; 4] = [
     "car-sony-mobile-es",
 ];
 
+/// Wave 06 Sony XE-8MkII/Xplod CDX-M630, Alpine CDA-7930 & Pioneer DEH-P9400MP car spectrum decks.
+pub const WAVE06_CAR_IDS: [&str; 4] = [
+    "car-sony-xe8mk2",
+    "car-sony-xplod-m630",
+    "car-alpine-cda7930",
+    "car-pioneer-deh-p9400mp",
+];
+
 /// Diagnostic showcase kept available strictly for Stage F3's verification test harness.
 /// Intentionally excluded from the user-facing `PRESET_CATALOG`.
 pub const F3_DIAGNOSTIC_PRESET: PresetMetadata = PresetMetadata {
@@ -706,6 +714,90 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         bounds: DECK_BOUNDS,
         params: DECK_PARAMS,
     },
+    PresetMetadata {
+        id: "car-sony-xe8mk2",
+        title: "Sony XE-8MkII VFD Equalizer",
+        subtitle: "1-DIN Carbon Pod · 8-Band Cyan + Coral SUB VFD · Band/Level Rockers",
+        realm: VisualRealm::CarAudioOel,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::VfdCarSonyXe8Mk2,
+        glb_path: Some("assets/models/car-sony-xe8mk2.glb"),
+        material_set: "satin_black_hairline_aluminum",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.003, -0.004),
+            yaw_rad: 0.16,
+            pitch_rad: -0.13,
+            distance: 0.34,
+            fov_y_rad: 0.628_318_55,
+            near: 0.01,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: DECK_PARAMS,
+    },
+    PresetMetadata {
+        id: "car-sony-xplod-m630",
+        title: "Sony Xplod CDX-M630",
+        subtitle: "1-DIN Crimson Wing Stealth · 14-Band Blue/Crimson FL · EQ7 & DSO/MBP",
+        realm: VisualRealm::CarAudioOel,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::VfdCarSonyXplodM630,
+        glb_path: Some("assets/models/car-sony-xplod-m630.glb"),
+        material_set: "satin_black_hairline_aluminum",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.003, -0.004),
+            yaw_rad: 0.16,
+            pitch_rad: -0.13,
+            distance: 0.34,
+            fov_y_rad: 0.628_318_55,
+            near: 0.01,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: DECK_PARAMS,
+    },
+    PresetMetadata {
+        id: "car-alpine-cda7930",
+        title: "Alpine CDA-7930 1-Bit DAC",
+        subtitle: "1-DIN Matte Slate · 6 Emerald Chiclets · 9-Band Emerald/Amber VFD",
+        realm: VisualRealm::CarAudioOel,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::VfdCarAlpineCda7930,
+        glb_path: Some("assets/models/car-alpine-cda7930.glb"),
+        material_set: "satin_black_hairline_aluminum",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.003, -0.004),
+            yaw_rad: 0.15,
+            pitch_rad: -0.12,
+            distance: 0.34,
+            fov_y_rad: 0.628_318_55,
+            near: 0.01,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: DECK_PARAMS,
+    },
+    PresetMetadata {
+        id: "car-pioneer-deh-p9400mp",
+        title: "Pioneer DEH-P9400MP OEL",
+        subtitle: "1-DIN Champagne-Pewter Dual-Knob · 256×64 19-Band Cyan/Gold OEL",
+        realm: VisualRealm::CarAudioOel,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::OelCarPioneerDehP9400Mp,
+        glb_path: Some("assets/models/car-pioneer-deh-p9400mp.glb"),
+        material_set: "champagne_es_aluminum",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.003, -0.004),
+            yaw_rad: 0.15,
+            pitch_rad: -0.12,
+            distance: 0.34,
+            fov_y_rad: 0.628_318_55,
+            near: 0.01,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: DECK_PARAMS,
+    },
 ];
 
 pub fn presets_in_realm(realm: VisualRealm) -> Vec<&'static PresetMetadata> {
@@ -722,8 +814,8 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn catalog_exposes_twenty_four_bespoke_presets_without_diagnostic_placeholders() {
-        assert_eq!(PRESET_CATALOG.len(), 24, "expected 24 active bespoke presets");
+    fn catalog_exposes_twenty_eight_bespoke_presets_without_diagnostic_placeholders() {
+        assert_eq!(PRESET_CATALOG.len(), 28, "expected 28 active bespoke presets");
         for id in F4_GOLDEN_IDS {
             assert!(
                 find_preset_by_id(id).is_some(),
@@ -758,6 +850,12 @@ mod tests {
             assert!(
                 find_preset_by_id(id).is_some(),
                 "missing Wave 05 car audio preset {id}"
+            );
+        }
+        for id in WAVE06_CAR_IDS {
+            assert!(
+                find_preset_by_id(id).is_some(),
+                "missing Wave 06 car audio preset {id}"
             );
         }
         for diag_id in ["f3-diagnostic-pbr", "sony-es-ta-e9000", "car-pioneer-oel-p99"] {
