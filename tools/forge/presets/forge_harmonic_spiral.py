@@ -80,15 +80,15 @@ def _uv_brass(m: MeshData) -> MeshData:
 
 
 def _uv_cyan_idx(m: MeshData) -> MeshData:
-    return _uv_patch(m, 0.08, 0.04, 0.145, 0.905)
+    return _uv_patch(m, 0.08, 0.04, 0.330, 0.905)
 
 
 def _uv_gold_tick(m: MeshData) -> MeshData:
-    return _uv_patch(m, 0.08, 0.04, 0.265, 0.905)
+    return _uv_patch(m, 0.08, 0.04, 0.205, 0.905)
 
 
 def _uv_dark_cap(m: MeshData) -> MeshData:
-    return _uv_patch(m, 0.08, 0.04, 0.385, 0.905)
+    return _uv_patch(m, 0.08, 0.04, 0.745, 0.905)
 
 
 def _uv_recess(m: MeshData) -> MeshData:
@@ -190,11 +190,11 @@ def _bake_optical_atlas(size: int = 512) -> tuple[bytes, bytes]:
     in_sw = (vv >= 0.89) & (vv <= 0.96)
     swatches = [
         (0.015, 0.115, (0.78, 0.62, 0.28), 0.96, 0.20),  # machined brass
-        (0.135, 0.235, (0.18, 0.90, 0.82), 0.15, 0.20),  # cyan-emerald indicator
-        (0.255, 0.355, (0.94, 0.78, 0.34), 0.94, 0.18),  # gold clock tick
-        (0.375, 0.475, (0.11, 0.12, 0.14), 0.68, 0.32),  # dark knurled cap
+        (0.195, 0.295, (0.94, 0.78, 0.34), 0.94, 0.18),  # gold clock tick (< 0.30)
+        (0.315, 0.425, (0.18, 0.90, 0.82), 0.15, 0.20),  # cyan-emerald indicator (emissive UV zone)
         (0.495, 0.595, (0.03, 0.04, 0.06), 0.22, 0.56),  # inner optical recess
         (0.615, 0.715, (0.045, 0.048, 0.055), 0.04, 0.90),  # elastomer feet
+        (0.735, 0.835, (0.11, 0.12, 0.14), 0.68, 0.32),  # dark knurled cap (non-emissive)
     ]
     for u0, u1, (cr, cg, cb), cm, cro in swatches:
         m = in_sw & (uu >= u0) & (uu <= u1)
@@ -289,8 +289,8 @@ def forge_harmonic_spiral() -> tuple[int, int]:
     ticks = []
     for k in range(12):
         ang = (k / 12.0) * 2.0 * math.pi
-        tx = 0.0955 * math.cos(ang)
-        ty = 0.0955 * math.sin(ang)
+        tx = 0.0955 * math.sin(ang)
+        ty = 0.0955 * math.cos(ang)
         t = _slim_box(0.0024, 0.0024, 0.0020, 0.0002)
         if k == 0:
             t = _uv_cyan_idx(translate_mesh(t, tx, ty, 0.0276))

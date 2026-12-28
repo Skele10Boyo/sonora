@@ -19,6 +19,7 @@ pub use displays::{
     CarVfdWave06Pipelines, CarVfdWave06Runtime, CarVfdWave07Pipelines, CarVfdWave07Runtime,
     CarVfdWave08Pipelines, CarVfdWave08Runtime, CarWave03VfdUniform, CarWave05VfdUniform,
     CarWave06VfdUniform, CarWave07VfdUniform, CarWave08VfdUniform, HardwareDisplayCompute,
+    MasteringWave10Pipelines, MasteringWave10Runtime, MasteringWave10Uniform,
     SonyVfdWave01Pipelines, SonyVfdWave01Runtime, SonyVfdWave02Pipelines, SonyVfdWave02Runtime,
     SonyWave01VfdUniform, SonyWave02VfdUniform, VfdOverlayUniform,
 };

@@ -275,6 +275,42 @@ pub fn classify_control_name(name: &str) -> Option<ControlAction> {
         Some(ControlAction::SelectVenue(SoundfieldVenue::Stadium))
     } else if name.starts_with("Knob_MasterTrim") {
         Some(ControlAction::Volume)
+    } else if name.starts_with("Knob_RadarScale") {
+        Some(ControlAction::Volume)
+    } else if name.starts_with("Button_RadarMode") {
+        Some(ControlAction::ToggleDbfb)
+    } else if name.starts_with("Button_RadarRta") {
+        Some(ControlAction::ToggleSurround)
+    } else if name.starts_with("Button_RadarReset") {
+        Some(ControlAction::EqFlat)
+    } else if name.starts_with("Knob_FreqZoom") {
+        Some(ControlAction::ParametricEqBand(2))
+    } else if name.starts_with("Knob_FloorThresh") {
+        Some(ControlAction::Volume)
+    } else if name.starts_with("Button_SpecPalette") {
+        Some(ControlAction::ToggleDbfb)
+    } else if name.starts_with("Button_SpecHold") {
+        Some(ControlAction::ToggleSurround)
+    } else if name.starts_with("Knob_ScopeGain") {
+        Some(ControlAction::Volume)
+    } else if name.starts_with("Knob_ScopePersist") {
+        Some(ControlAction::ParametricEqBand(3))
+    } else if name.starts_with("Button_ScopeMode") {
+        Some(ControlAction::ToggleDbfb)
+    } else if name.starts_with("Button_ScopeHold") {
+        Some(ControlAction::ToggleSurround)
+    } else if name.starts_with("Button_MonoCheck") {
+        Some(ControlAction::ToggleDbfb)
+    } else if name.starts_with("Button_PhaseHold") {
+        Some(ControlAction::ToggleSurround)
+    } else if name.starts_with("Knob_HarmonicDecay") {
+        Some(ControlAction::ParametricEqBand(1))
+    } else if name.starts_with("Knob_TonnetzSens") {
+        Some(ControlAction::Volume)
+    } else if name.starts_with("Button_TriadLock") {
+        Some(ControlAction::ToggleDbfb)
+    } else if name.starts_with("Button_FifthsGrid") {
+        Some(ControlAction::ToggleSurround)
     } else if name.starts_with("Button_Mode") {
         Some(ControlAction::SelectVenue(SoundfieldVenue::Studio))
     } else if name.starts_with("Button_Peak") {
@@ -407,5 +443,29 @@ mod tests {
             Some(ControlAction::SelectVenue(SoundfieldVenue::Stadium))
         );
         assert_eq!(classify_control_name("Knob_MasterTrim"), Some(ControlAction::Volume));
+    }
+
+    #[test]
+    fn wave10_control_names_classify_cleanly() {
+        assert_eq!(classify_control_name("Knob_RadarScale"), Some(ControlAction::Volume));
+        assert_eq!(classify_control_name("Button_RadarMode"), Some(ControlAction::ToggleDbfb));
+        assert_eq!(classify_control_name("Button_RadarRta"), Some(ControlAction::ToggleSurround));
+        assert_eq!(classify_control_name("Button_RadarReset"), Some(ControlAction::EqFlat));
+        assert_eq!(classify_control_name("Knob_FreqZoom"), Some(ControlAction::ParametricEqBand(2)));
+        assert_eq!(classify_control_name("Knob_FloorThresh"), Some(ControlAction::Volume));
+        assert_eq!(classify_control_name("Button_SpecPalette"), Some(ControlAction::ToggleDbfb));
+        assert_eq!(classify_control_name("Button_SpecHold"), Some(ControlAction::ToggleSurround));
+        assert_eq!(classify_control_name("Knob_ScopeGain"), Some(ControlAction::Volume));
+        assert_eq!(classify_control_name("Knob_ScopePersist"), Some(ControlAction::ParametricEqBand(3)));
+        assert_eq!(classify_control_name("Button_ScopeMode"), Some(ControlAction::ToggleDbfb));
+        assert_eq!(classify_control_name("Button_ScopeHold"), Some(ControlAction::ToggleSurround));
+        assert_eq!(classify_control_name("Touch_Eq_0"), Some(ControlAction::GraphicEqBand(0)));
+        assert_eq!(classify_control_name("Touch_Eq_7"), Some(ControlAction::GraphicEqBand(7)));
+        assert_eq!(classify_control_name("Button_MonoCheck"), Some(ControlAction::ToggleDbfb));
+        assert_eq!(classify_control_name("Button_PhaseHold"), Some(ControlAction::ToggleSurround));
+        assert_eq!(classify_control_name("Knob_HarmonicDecay"), Some(ControlAction::ParametricEqBand(1)));
+        assert_eq!(classify_control_name("Knob_TonnetzSens"), Some(ControlAction::Volume));
+        assert_eq!(classify_control_name("Button_TriadLock"), Some(ControlAction::ToggleDbfb));
+        assert_eq!(classify_control_name("Button_FifthsGrid"), Some(ControlAction::ToggleSurround));
     }
 }

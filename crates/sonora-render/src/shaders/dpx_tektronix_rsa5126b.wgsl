@@ -367,7 +367,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let idx = i32(round(div_f));
         let off = py - (p_y0 + f32(idx) * (p_h / 5.0));
         if (idx >= 0 && idx <= 5 && abs(off) < 10.0) {
-            let oy = clamp(p_y0 + f32(idx) * (p_h / 5.0) - 6.0, p_y0 + 4.0, p_y1 - 18.0);
+            let oy = clamp(p_y0 + f32(idx) * (p_h / 5.0) - 6.0, p_y0 + 10.0, p_y1 - 24.0);
             var ch0 = 48u;
             var ch1 = 32u;
             var ch2 = 32u;
@@ -379,7 +379,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 case 4: { ch0 = 45u; ch1 = 56u; ch2 = 48u; }   // -80
                 default: { ch0 = 45u; ch1 = 57u; ch2 = 57u; }  // -99
             }
-            let d_lbl = draw_text_4(px, py, 14.0, oy, 2.0, ch0, ch1, ch2, 32u);
+            let d_lbl = draw_text_4(px, py, 20.0, oy, 2.0, ch0, ch1, ch2, 32u);
             col = mix(col, ink * 0.85, d_lbl);
         }
     }

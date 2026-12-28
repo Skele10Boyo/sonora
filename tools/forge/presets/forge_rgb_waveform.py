@@ -89,7 +89,7 @@ def _uv_rubber(m: MeshData) -> MeshData:
 
 # Utility swatch strips inside vv in [0.90..0.95]
 def _uv_cue_amber(m: MeshData) -> MeshData:
-    return _uv_patch(m, 0.08, 0.04, 0.025, 0.905)
+    return _uv_patch(m, 0.08, 0.04, 0.330, 0.905)
 
 
 def _uv_play_emerald(m: MeshData) -> MeshData:
@@ -97,11 +97,11 @@ def _uv_play_emerald(m: MeshData) -> MeshData:
 
 
 def _uv_spun_silver(m: MeshData) -> MeshData:
-    return _uv_patch(m, 0.08, 0.04, 0.265, 0.905)
+    return _uv_patch(m, 0.08, 0.04, 0.205, 0.905)
 
 
 def _uv_dark_cap(m: MeshData) -> MeshData:
-    return _uv_patch(m, 0.08, 0.04, 0.385, 0.905)
+    return _uv_patch(m, 0.08, 0.04, 0.865, 0.905)
 
 
 def _uv_sync_cyan(m: MeshData) -> MeshData:
@@ -239,13 +239,13 @@ def _bake_cdj_atlas(size: int = 1024) -> tuple[bytes, bytes]:
 
     in_sw = (vv >= 0.89) & (vv <= 0.96)
     swatches = [
-        (0.015, 0.115, (1.00, 0.62, 0.10), 0.15, 0.22),  # CUE amber halo
-        (0.135, 0.235, (0.12, 0.94, 0.48), 0.15, 0.22),  # PLAY emerald halo
-        (0.255, 0.355, (0.76, 0.79, 0.84), 0.96, 0.18),  # spun silver cap
-        (0.375, 0.475, (0.11, 0.12, 0.15), 0.45, 0.36),  # dark anodized cap
+        (0.135, 0.200, (0.12, 0.94, 0.48), 0.15, 0.22),  # PLAY emerald halo
+        (0.200, 0.295, (0.76, 0.79, 0.84), 0.96, 0.18),  # spun silver cap (< 0.30)
+        (0.315, 0.425, (1.00, 0.62, 0.10), 0.15, 0.22),  # CUE amber halo (emissive UV zone)
         (0.495, 0.595, (0.18, 0.76, 1.00), 0.18, 0.22),  # BEAT SYNC cyan
         (0.615, 0.715, (0.03, 0.04, 0.06), 0.20, 0.55),  # dark recess
         (0.735, 0.835, (0.68, 0.71, 0.76), 0.96, 0.18),  # chrome rear RJ45/RCA
+        (0.855, 0.955, (0.11, 0.12, 0.15), 0.45, 0.36),  # dark anodized cap (non-emissive)
     ]
     for u0, u1, (cr, cg, cb), cm, cro in swatches:
         m = in_sw & (uu >= u0) & (uu <= u1)
@@ -326,12 +326,12 @@ def forge_rgb_waveform() -> tuple[int, int]:
     # Twin cast side stanchions & deep club console rear deck housing (330 x 115 x 240 mm)
     st_l = _uv_club_body(translate_mesh(make_chamfered_box(0.032, 0.064, 0.188, 0.012, 0.0025, segments=2), -0.146, -0.025, -0.105))
     st_r = _uv_club_body(translate_mesh(make_chamfered_box(0.032, 0.064, 0.188, 0.012, 0.0025, segments=2), 0.146, -0.025, -0.105))
-    base_deck = _uv_club_body(translate_mesh(make_beveled_box(0.326, 0.026, 0.232, 0.0025, segments=2), 0.0, -0.041, -0.086))
+    base_deck = _uv_club_body(translate_mesh(make_beveled_box(0.326, 0.026, 0.180, 0.0025, segments=2), 0.0, -0.041, -0.108))
     rear_hump = _uv_club_body(translate_mesh(make_beveled_box(0.270, 0.064, 0.106, 0.003, segments=2), 0.0, -0.002, -0.128))
     feet = [
         _uv_rubber(translate_mesh(make_chamfered_box(0.036, 0.010, 0.036, 0.001, 0.001, segments=1), sx * 0.132, -0.053, fz))
         for sx in (-1.0, 1.0)
-        for fz in (-0.004, -0.168)
+        for fz in (-0.036, -0.168)
     ]
     # Rear Pro-DJ Link RJ45 + coaxial RCA jack hardware visible on askew orbit
     rj45 = _uv_chrome(translate_mesh(_slim_box(0.018, 0.014, 0.010, 0.0005), -0.060, -0.018, -0.184))
@@ -392,10 +392,22 @@ def forge_rgb_waveform() -> tuple[int, int]:
     ])
 
     mesh_screen = translate_mesh(
-        rotate_mesh_x(offset_scale_uv(make_display_quad(SCR_W, SCR_H, 0.0080), 0.984, 0.968, 0.008, 0.016), TILT_RAD),
+        rotate_mesh_x(
+            translate_mesh(
+                offset_scale_uv(make_display_quad(SCR_W, SCR_H, 0.0080), 0.984, 0.968, 0.008, 0.016),
+                SCR_CX, SCR_CY, 0.0,
+            ),
+            TILT_RAD,
+        ),
         0.0, PIVOT_Y, 0.0,
     )
-    mesh_glass = translate_mesh(rotate_mesh_x(make_display_quad(SCR_W + 0.002, SCR_H + 0.002, 0.0112), TILT_RAD), 0.0, PIVOT_Y, 0.0)
+    mesh_glass = translate_mesh(
+        rotate_mesh_x(
+            translate_mesh(make_display_quad(SCR_W + 0.002, SCR_H + 0.002, 0.0112), SCR_CX, SCR_CY, 0.0),
+            TILT_RAD,
+        ),
+        0.0, PIVOT_Y, 0.0,
+    )
 
     for nm, m in [("plinth", plinth), ("btn_cue", btn_cue), ("btn_play", btn_play), ("btn_sync", btn_sync), ("knob_zoom", knob_zoom), ("screen", mesh_screen), ("glass", mesh_glass)]:
         assert_ccw_outward(m, f"rgb-waveform/{nm}")

@@ -5,6 +5,7 @@ pub mod car_vfd_wave06;
 pub mod car_vfd_wave07;
 pub mod car_vfd_wave08;
 pub mod mastering_wave09;
+pub mod mastering_wave10;
 pub mod sony_vfd_wave01;
 pub mod sony_vfd_wave02;
 
@@ -16,6 +17,9 @@ pub use car_vfd_wave07::{CarVfdWave07Pipelines, CarVfdWave07Runtime, CarWave07Vf
 pub use car_vfd_wave08::{CarVfdWave08Pipelines, CarVfdWave08Runtime, CarWave08VfdUniform};
 pub use mastering_wave09::{
     MasteringWave09Pipelines, MasteringWave09Runtime, MasteringWave09Uniform,
+};
+pub use mastering_wave10::{
+    MasteringWave10Pipelines, MasteringWave10Runtime, MasteringWave10Uniform,
 };
 pub use sony_vfd_wave01::{
     SonyVfdWave01Pipelines, SonyVfdWave01Runtime, SonyWave01VfdUniform,
@@ -355,7 +359,12 @@ impl HardwareDisplayCompute {
             | HardwareDisplayKind::RgbPioneerClubDeck
             | HardwareDisplayKind::SdrPanadapterWaterfall
             | HardwareDisplayKind::OpticHarmonicSpiral
-            | HardwareDisplayKind::MasteringTonalBalance => return,
+            | HardwareDisplayKind::MasteringTonalBalance
+            | HardwareDisplayKind::MasteringLoudnessRadar
+            | HardwareDisplayKind::MasteringLogSpectrogram
+            | HardwareDisplayKind::MasteringMsVectorscope
+            | HardwareDisplayKind::MasteringMultibandCorrelometer
+            | HardwareDisplayKind::HarmonicEulerTonnetz => return,
             HardwareDisplayKind::VfdCyanCoral => {
                 (&self.vfd_pipeline, &self.bg_vfd, DISP_W_VFD, DISP_H_VFD)
             }

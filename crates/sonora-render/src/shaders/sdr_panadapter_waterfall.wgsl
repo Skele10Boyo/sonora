@@ -258,7 +258,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         // Left vertical dBm labels (-10 .. -130)
         if (px < p_x0 && py >= p_top && py < p_bot) {
             let slot = i32(clamp(round((py - p_top) / ((p_bot - p_top) / 4.0)), 0.0, 4.0));
-            let oy = p_top + f32(slot) * ((p_bot - p_top) / 4.0) - 5.0;
+            let oy = clamp(p_top + f32(slot) * ((p_bot - p_top) / 4.0) - 5.0, p_top + 6.0, p_bot - 18.0);
             if (abs(py - (oy + 5.0)) < 9.0) {
                 var c0 = 45u;
                 var c1 = 49u;
@@ -271,7 +271,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                     case 3: { c0 = 45u; c1 = 49u; c2 = 48u; c3 = 48u; }  // -100
                     default: { c0 = 45u; c1 = 49u; c2 = 51u; c3 = 48u; } // -130
                 }
-                col = mix(col, ink * 0.80, draw_label4(px, py, 10.0, oy, 1.8, c0, c1, c2, c3));
+                col = mix(col, ink * 0.80, draw_label4(px, py, 16.0, oy, 1.8, c0, c1, c2, c3));
             }
         }
     } else {
@@ -298,7 +298,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 col = mix(col, white_c, 0.45);
             }
         } else {
-            let lbl_w = draw_label4(px, py, 10.0, 270.0, 1.8, 87u, 70u, 32u, 32u);
+            let lbl_w = draw_label4(px, py, 18.0, 270.0, 1.8, 87u, 70u, 32u, 32u);
             col = mix(col, cyan * 0.85, lbl_w);
         }
     }

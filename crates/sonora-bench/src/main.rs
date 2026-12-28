@@ -66,6 +66,10 @@ struct Cli {
     /// Render and validate 1920x1080 Tripod + Askew PNGs for all 5 Wave 09 mastering/DJ/SDR/DPX units.
     #[arg(long)]
     wave09_renders: bool,
+
+    /// Render and validate 1920x1080 Tripod + Askew PNGs for all 5 Wave 10 mastering & harmonic consoles.
+    #[arg(long)]
+    wave10_renders: bool,
 }
 
 fn main() {
@@ -168,7 +172,15 @@ fn main() {
         }
     }
 
+    if cli.wave10_renders {
+        ran_any = true;
+        if let Err(err) = sonora_bench::render_wave10_audit_pngs() {
+            eprintln!("[FAIL] {err}");
+            std::process::exit(1);
+        }
+    }
+
     if !ran_any {
-        println!("Run with --fuzz-audio, --verify-f3, --verify-f4 [--soak] [--snapshots], --wave01-renders .. --wave09-renders.");
+        println!("Run with --fuzz-audio, --verify-f3, --verify-f4 [--soak] [--snapshots], --wave01-renders .. --wave10-renders.");
     }
 }

@@ -103,15 +103,15 @@ def _uv_silver_blue(m: MeshData) -> MeshData:
 
 
 def _uv_tek_cyan(m: MeshData) -> MeshData:
-    return _uv_patch(m, 0.08, 0.04, 0.145, 0.905)
+    return _uv_patch(m, 0.08, 0.04, 0.330, 0.905)
 
 
 def _uv_gold_rf(m: MeshData) -> MeshData:
-    return _uv_patch(m, 0.08, 0.04, 0.265, 0.905)
+    return _uv_patch(m, 0.05, 0.04, 0.240, 0.905)
 
 
 def _uv_ptfe(m: MeshData) -> MeshData:
-    return _uv_patch(m, 0.08, 0.04, 0.385, 0.905)
+    return _uv_patch(m, 0.07, 0.04, 0.145, 0.905)
 
 
 def _uv_machined_alum(m: MeshData) -> MeshData:
@@ -285,9 +285,9 @@ def _bake_rsa5126b_atlas(size: int = 1024) -> tuple[bytes, bytes]:
     in_sw = (vv >= 0.89) & (vv <= 0.96)
     swatches = [
         (0.015, 0.115, (0.34, 0.43, 0.53), 0.72, 0.28),  # silver-blue anodized
-        (0.135, 0.235, (0.11, 0.72, 0.88), 0.18, 0.24),  # tek cyan accent
-        (0.255, 0.355, (0.88, 0.69, 0.24), 0.96, 0.19),  # gold RF connector
-        (0.375, 0.475, (0.88, 0.90, 0.92), 0.02, 0.36),  # PTFE dielectric
+        (0.135, 0.225, (0.88, 0.90, 0.92), 0.02, 0.36),  # PTFE dielectric (non-emissive)
+        (0.235, 0.295, (0.88, 0.69, 0.24), 0.96, 0.19),  # gold RF connector (< 0.30)
+        (0.315, 0.425, (0.11, 0.72, 0.88), 0.18, 0.24),  # tek cyan accent (emissive UV zone)
         (0.495, 0.595, (0.64, 0.67, 0.72), 0.95, 0.22),  # machined aluminum
         (0.615, 0.715, (0.18, 0.21, 0.25), 0.12, 0.48),  # softkey/keypad cap
         (0.735, 0.835, (0.04, 0.05, 0.07), 0.20, 0.62),  # dark inner recess
@@ -328,7 +328,7 @@ def _bake_rsa5126b_atlas(size: int = 1024) -> tuple[bytes, bytes]:
 
     _draw_silkscreen_checked(draw, size, "FREQ", 0.122, 0.028, f_sm, white, SCR_CUTOUT)
     _draw_silkscreen_checked(draw, size, "SPAN", 0.174, 0.028, f_sm, white, SCR_CUTOUT)
-    _draw_silkscreen_checked(draw, size, "AMPL", 0.148, -0.017, f_sm, white, SCR_CUTOUT)
+    _draw_silkscreen_checked(draw, size, "AMPL", 0.184, 0.004, f_sm, white, SCR_CUTOUT)
     _draw_silkscreen_checked(draw, size, "RF INPUT 50 OHM", 0.112, -0.081, f_sm, gold, SCR_CUTOUT)
     _draw_silkscreen_checked(draw, size, "26.5 GHz", 0.112, -0.091, f_sm, muted, SCR_CUTOUT)
 
@@ -421,7 +421,7 @@ def forge_spec_rtsa_dpx() -> tuple[int, int]:
     for row in range(4):
         for col in range(3):
             kx = 0.124 + col * 0.024
-            ky = -0.026 - row * 0.014
+            ky = -0.030 - row * 0.013
             keypad.append(_uv_keycap(translate_mesh(_slim_box(0.016, 0.009, 0.005, 0.0005), kx, ky, 0.0195)))
 
     # Gold-plated precision N-type / planar-crown RF input connector (50 OHM · 26.5 GHz)

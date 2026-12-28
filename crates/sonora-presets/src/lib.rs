@@ -190,6 +190,15 @@ pub const WAVE09_MASTERING_IDS: [&str; 5] = [
     "tonal-balance",
 ];
 
+/// Wave 10 bespoke 3D loudness radar, logarithmic spectrogram, M/S vectorscope, 8-band correlometer, and Euler Tonnetz.
+pub const WAVE10_MASTERING_IDS: [&str; 5] = [
+    "loudness-radar",
+    "spectrogram",
+    "vectorscope",
+    "multiband-correlometer",
+    "tonnetz-harmony",
+];
+
 /// Diagnostic showcase kept available strictly for Stage F3's verification test harness.
 /// Intentionally excluded from the user-facing `PRESET_CATALOG`.
 pub const F3_DIAGNOSTIC_PRESET: PresetMetadata = PresetMetadata {
@@ -1102,6 +1111,111 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         bounds: DECK_BOUNDS,
         params: METER_PARAMS,
     },
+    PresetMetadata {
+        id: "loudness-radar",
+        title: "TC Clarity-M BS.1770 Loudness Radar",
+        subtitle: "Tilted Broadcast Meter Pod · 120-Segment Polar Radar · 32-Band K-Weighted RTA",
+        realm: VisualRealm::LabMastering,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::MasteringLoudnessRadar,
+        glb_path: Some("assets/models/loudness-radar.glb"),
+        material_set: "satin_black_hairline_aluminum",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.004, 0.002),
+            yaw_rad: 0.08,
+            pitch_rad: -0.26,
+            distance: 0.45,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: METER_PARAMS,
+    },
+    PresetMetadata {
+        id: "spectrogram",
+        title: "Logarithmic Mastering Spectrogram",
+        subtitle: "Panoramic Titanium Bridge · 20 Hz–20 kHz 90 dB Magma Waterfall · 64-Band RTA Slice",
+        realm: VisualRealm::LabMastering,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::MasteringLogSpectrogram,
+        glb_path: Some("assets/models/spectrogram.glb"),
+        material_set: "satin_black_hairline_aluminum",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.002, 0.004),
+            yaw_rad: 0.07,
+            pitch_rad: -0.30,
+            distance: 0.52,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: METER_PARAMS,
+    },
+    PresetMetadata {
+        id: "vectorscope",
+        title: "Hooded M/S Lissajous Vectorscope",
+        subtitle: "Dark-Nextel Glare-Hood Goniometer · 512x512 P31 Phosphor Cloud · 24-Band M/S RTA",
+        realm: VisualRealm::LabMastering,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::MasteringMsVectorscope,
+        glb_path: Some("assets/models/vectorscope.glb"),
+        material_set: "dark_nextel_enamel",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.006, 0.004),
+            yaw_rad: 0.07,
+            pitch_rad: -0.10,
+            distance: 0.54,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: METER_PARAMS,
+    },
+    PresetMetadata {
+        id: "multiband-correlometer",
+        title: "8-Band Crossover Phase Correlometer",
+        subtitle: "Brushed Gunmetal Phase Bridge · Bipolar r_k + dBFS Columns · Coherence History",
+        realm: VisualRealm::LabMastering,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::MasteringMultibandCorrelometer,
+        glb_path: Some("assets/models/multiband-correlometer.glb"),
+        material_set: "satin_black_hairline_aluminum",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.002, 0.004),
+            yaw_rad: 0.08,
+            pitch_rad: -0.28,
+            distance: 0.51,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: METER_PARAMS,
+    },
+    PresetMetadata {
+        id: "tonnetz-harmony",
+        title: "Euler Tonnetz Harmonic Lattice",
+        subtitle: "Smoked-Crystal & Brass Tablet · Isometric 12-Tone Network · 84-Bin CQT Ribbon",
+        realm: VisualRealm::HarmonicOptics,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::HarmonicEulerTonnetz,
+        glb_path: Some("assets/models/tonnetz-harmony.glb"),
+        material_set: "champagne_es_aluminum",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.004, 0.004),
+            yaw_rad: 0.07,
+            pitch_rad: -0.32,
+            distance: 0.50,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: METER_PARAMS,
+    },
 ];
 
 pub fn presets_in_realm(realm: VisualRealm) -> Vec<&'static PresetMetadata> {
@@ -1118,8 +1232,8 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn catalog_exposes_forty_bespoke_presets_without_diagnostic_placeholders() {
-        assert_eq!(PRESET_CATALOG.len(), 40, "expected 40 active bespoke presets");
+    fn catalog_exposes_forty_five_bespoke_presets_without_diagnostic_placeholders() {
+        assert_eq!(PRESET_CATALOG.len(), 45, "expected 45 active bespoke presets");
         for id in F4_GOLDEN_IDS {
             assert!(
                 find_preset_by_id(id).is_some(),
@@ -1178,6 +1292,12 @@ mod tests {
             assert!(
                 find_preset_by_id(id).is_some(),
                 "missing Wave 09 mastering preset {id}"
+            );
+        }
+        for id in WAVE10_MASTERING_IDS {
+            assert!(
+                find_preset_by_id(id).is_some(),
+                "missing Wave 10 mastering preset {id}"
             );
         }
         for diag_id in ["f3-diagnostic-pbr", "sony-es-ta-e9000", "car-pioneer-oel-p99"] {

@@ -103,6 +103,11 @@ pub enum HardwareDisplayKind {
     SdrPanadapterWaterfall,
     OpticHarmonicSpiral,
     MasteringTonalBalance,
+    MasteringLoudnessRadar,
+    MasteringLogSpectrogram,
+    MasteringMsVectorscope,
+    MasteringMultibandCorrelometer,
+    HarmonicEulerTonnetz,
 }
 
 impl HardwareDisplayKind {
@@ -189,6 +194,17 @@ impl HardwareDisplayKind {
                 | Self::SdrPanadapterWaterfall
                 | Self::OpticHarmonicSpiral
                 | Self::MasteringTonalBalance
+        )
+    }
+
+    pub const fn is_wave10_mastering_display(self) -> bool {
+        matches!(
+            self,
+            Self::MasteringLoudnessRadar
+                | Self::MasteringLogSpectrogram
+                | Self::MasteringMsVectorscope
+                | Self::MasteringMultibandCorrelometer
+                | Self::HarmonicEulerTonnetz
         )
     }
 }
