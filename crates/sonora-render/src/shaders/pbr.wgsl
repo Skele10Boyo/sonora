@@ -235,10 +235,13 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     }
 
     // Tactile active LED jewel glow (confined to the 1.5mm jewel UV patch when present)
-    let is_jewel_uv = in.uv.x < 0.12 && in.uv.y > 0.88;
+    let is_jewel_uv = in.uv.x < 0.12 && in.uv.y > 0.88 && in.uv.y < 0.97;
     let jewel_mult = select(0.0, 2.25, is_jewel_uv);
+    let is_amber_led_uv = in.uv.x >= 0.30 && in.uv.x < 0.44 && in.uv.y > 0.88 && in.uv.y < 0.97;
+    let amber_led_col = select(vec3<f32>(0.0), base_color * 2.15, is_amber_led_uv);
     let em_col = u_mat.emissive_factor.rgb * in.i_params.x
-        + vec3<f32>(0.212, 0.961, 0.784) * in.i_params.y * jewel_mult;
+        + vec3<f32>(0.212, 0.961, 0.784) * in.i_params.y * jewel_mult
+        + amber_led_col;
 
     let hdr = (ambient + Lo + em_col) * u_cam.quality.x;
     return vec4<f32>(max(hdr, vec3<f32>(0.0)), u_mat.base_color_factor.a);

@@ -1,0 +1,307 @@
+// Bespoke Panoramic 15-Band 3D-Beveled Dot-Matrix VFD + Floor-Reflection Theater Shader
+// Target: 1024x384 Rgba16Float — Pioneer Carrozzeria FH-P999MDR (JDM 2-DIN Deck)
+
+struct SonoraAudioUniform {
+    tempo_and_pulse: vec4<f32>,
+    ballistics: vec4<f32>,
+    spectral_energy: vec4<f32>,
+    loudness_a: vec4<f32>,
+    loudness_key: vec4<f32>,
+    phase_corr_8: array<vec4<f32>, 2>,
+    chroma_12: array<vec4<f32>, 3>,
+};
+
+struct CarWave03VfdUniform {
+    levels_16: array<vec4<f32>, 4>,
+    peaks_16: array<vec4<f32>, 4>,
+    eq_markers_16: array<vec4<f32>, 4>,
+    eq_curve_32: array<vec4<f32>, 8>,
+    status_a: vec4<f32>, // [dbfb_on, dbfb_gain_norm, surround_on, venue_code]
+    status_b: vec4<f32>, // [master_volume_norm, dsp_bypass, l_meter, r_meter]
+};
+
+@group(0) @binding(0) var<uniform> u_audio: SonoraAudioUniform;
+@group(0) @binding(1) var t_audio_data: texture_2d<f32>;
+@group(0) @binding(2) var s_audio_sampler: sampler;
+
+@group(1) @binding(0) var t_out: texture_storage_2d<rgba16float, write>;
+@group(1) @binding(1) var<uniform> u_vfd: CarWave03VfdUniform;
+
+fn read16(arr: array<vec4<f32>, 4>, i: i32) -> f32 {
+    let idx = clamp(i, 0, 15);
+    let v = arr[idx / 4];
+    switch (idx % 4) {
+        case 0: { return v.x; }
+        case 1: { return v.y; }
+        case 2: { return v.z; }
+        default: { return v.w; }
+    }
+}
+
+fn read32(arr: array<vec4<f32>, 8>, i: i32) -> f32 {
+    let idx = clamp(i, 0, 31);
+    let v = arr[idx / 4];
+    switch (idx % 4) {
+        case 0: { return v.x; }
+        case 1: { return v.y; }
+        case 2: { return v.z; }
+        default: { return v.w; }
+    }
+}
+
+fn sample_eq_curve(u: f32) -> f32 {
+    let f = clamp(u, 0.0, 1.0) * 31.0;
+    let i0 = i32(floor(f));
+    let i1 = min(i0 + 1, 31);
+    return mix(read32(u_vfd.eq_curve_32, i0), read32(u_vfd.eq_curve_32, i1), fract(f));
+}
+
+fn glyph_bits(code: u32) -> vec2<u32> {
+    switch (code) {
+        case 183u: { return vec2<u32>(0x0C0C0000u, 0x000000u); } // ·
+        case 65u: { return vec2<u32>(0x1F11110Eu, 0x111111u); } // A
+        case 67u: { return vec2<u32>(0x1010110Eu, 0x0E1110u); } // C
+        case 68u: { return vec2<u32>(0x1111121Cu, 0x1C1211u); } // D
+        case 69u: { return vec2<u32>(0x1E10101Fu, 0x1F1010u); } // E
+        case 70u: { return vec2<u32>(0x1E10101Fu, 0x101010u); } // F
+        case 73u: { return vec2<u32>(0x0404040Eu, 0x0E0404u); } // I
+        case 77u: { return vec2<u32>(0x15151B11u, 0x111111u); } // M
+        case 79u: { return vec2<u32>(0x1111110Eu, 0x0E1111u); } // O
+        case 80u: { return vec2<u32>(0x1E11111Eu, 0x101010u); } // P
+        case 82u: { return vec2<u32>(0x1E11111Eu, 0x111214u); } // R
+        case 83u: { return vec2<u32>(0x0E10100Fu, 0x1E0101u); } // S
+        case 84u: { return vec2<u32>(0x0404041Fu, 0x040404u); } // T
+        case 85u: { return vec2<u32>(0x11111111u, 0x0E1111u); } // U
+        case 90u: { return vec2<u32>(0x0402011Fu, 0x1F1008u); } // Z
+        default: { return vec2<u32>(0u, 0u); }
+    }
+}
+
+fn sample_dot(code: u32, col_i: i32, row_i: i32) -> f32 {
+    if (col_i < 0 || col_i > 4 || row_i < 0 || row_i > 6) { return 0.0; }
+    let bits = glyph_bits(code);
+    let b = select((bits.y >> (u32(row_i - 4) * 8u)) & 0xFFu, (bits.x >> (u32(row_i) * 8u)) & 0xFFu, row_i < 4);
+    return select(0.0, 1.0, ((b >> u32(4 - col_i)) & 1u) == 1u);
+}
+
+fn draw_header(px: f32, py: f32, ox: f32, oy: f32, cell: f32, gap: f32, count: i32, kind: i32) -> vec2<f32> {
+    let pitch = cell * 5.0 + gap;
+    let lx = px - ox;
+    let ly = py - oy;
+    if (lx < 0.0 || ly < 0.0 || ly >= cell * 7.0) { return vec2<f32>(0.0); }
+    let ci = i32(floor(lx / pitch));
+    if (ci < 0 || ci >= count) { return vec2<f32>(0.0); }
+    let cx = lx - f32(ci) * pitch;
+    if (cx >= cell * 5.0) { return vec2<f32>(0.0); }
+    let fx = fract(cx / cell);
+    let fy = fract(ly / cell);
+    let in_dot = select(0.0, 1.0, fx > 0.14 && fx < 0.86 && fy > 0.14 && fy < 0.86);
+    var ch = 32u;
+    if (kind == 0) {
+        // "CARROZZERIA · DSP STUDIO" (24)
+        switch (ci) {
+            case 0: { ch = 67u; } case 1: { ch = 65u; } case 2: { ch = 82u; } case 3: { ch = 82u; }
+            case 4: { ch = 79u; } case 5: { ch = 90u; } case 6: { ch = 90u; } case 7: { ch = 69u; }
+            case 8: { ch = 82u; } case 9: { ch = 73u; } case 10: { ch = 65u; } case 11: { ch = 32u; }
+            case 12: { ch = 183u; } case 13: { ch = 32u; } case 14: { ch = 68u; } case 15: { ch = 83u; }
+            case 16: { ch = 80u; } case 17: { ch = 32u; } case 18: { ch = 83u; } case 19: { ch = 84u; }
+            case 20: { ch = 85u; } case 21: { ch = 68u; } case 22: { ch = 73u; } case 23: { ch = 79u; }
+            default: {}
+        }
+    } else if (kind == 1) {
+        // "MD" (2)
+        switch (ci) { case 0: { ch = 77u; } case 1: { ch = 68u; } default: {} }
+    } else {
+        // "SFC" (3)
+        switch (ci) { case 0: { ch = 83u; } case 1: { ch = 70u; } case 2: { ch = 67u; } default: {} }
+    }
+    return vec2<f32>(in_dot, sample_dot(ch, i32(floor(cx / cell)), i32(floor(ly / cell))) * in_dot);
+}
+
+@compute @workgroup_size(16, 16)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let dims = textureDimensions(t_out);
+    if (gid.x >= dims.x || gid.y >= dims.y) { return; }
+
+    let px = f32(gid.x);
+    let py = f32(gid.y);
+    let uv = (vec2<f32>(gid.xy) + 0.5) / vec2<f32>(dims);
+
+    // Rich deep-blue/black JDM dot-matrix vacuum glass
+    let bg = vec3<f32>(0.0020, 0.0058, 0.0110);
+    let cyan_white = vec3<f32>(0.640, 0.980, 1.000);
+    let ice_bevel = vec3<f32>(0.180, 0.720, 1.000);
+    let amber = vec3<f32>(1.000, 0.660, 0.160);
+    let crown_amber = vec3<f32>(1.000, 0.500, 0.140);
+    let fil_col = vec3<f32>(0.90, 0.42, 0.14);
+
+    let gx = (gid.x + (gid.y & 2u)) & 3u;
+    let gy = gid.y & 3u;
+    let mesh_mask = select(1.0, 0.90, gx == 0u || gy == 0u);
+    let fil = fil_col * (
+        exp(-pow((uv.y - 0.19) * 165.0, 2.0))
+        + exp(-pow((uv.y - 0.48) * 165.0, 2.0))
+        + exp(-pow((uv.y - 0.79) * 165.0, 2.0))
+    ) * 0.22;
+
+    var col = bg;
+
+    // Header telemetry bar: "CARROZZERIA · DSP STUDIO"
+    let hdr = draw_header(px, py, 32.0, 16.0, 3.0, 4.2, 24, 0);
+    if (hdr.x > 0.5) {
+        col = mix(bg + cyan_white * 0.04, cyan_white * 2.15, hdr.y) * mesh_mask;
+    }
+
+    // Status pills (MD & SFC)
+    let md_on = u_vfd.status_b.y < 0.5;
+    if (px >= 756.0 && px <= 848.0 && py >= 12.0 && py <= 44.0) {
+        let on_bdr = px < 759.0 || px > 845.0 || py < 15.0 || py > 41.0;
+        if (on_bdr) {
+            col += select(cyan_white * 0.22, cyan_white * 2.15, md_on);
+        }
+        let mv = draw_header(px, py, 782.0, 17.0, 2.6, 4.0, 2, 1);
+        if (mv.x > 0.5) {
+            col = mix(bg + cyan_white * 0.04, select(cyan_white * 0.75, cyan_white * 2.35, md_on), mv.y) * mesh_mask;
+        }
+    }
+    let sfc_on = u_vfd.status_a.z > 0.5;
+    if (px >= 868.0 && px <= 992.0 && py >= 12.0 && py <= 44.0) {
+        let on_bdr = px < 871.0 || px > 989.0 || py < 15.0 || py > 41.0;
+        if (on_bdr) {
+            col += select(amber * 0.24, amber * 2.35, sfc_on);
+        }
+        let sv = draw_header(px, py, 898.0, 17.0, 2.6, 4.0, 3, 2);
+        if (sv.x > 0.5) {
+            col = mix(bg + amber * 0.05, select(amber * 0.70, amber * 2.55, sfc_on), sv.y) * mesh_mask;
+        }
+    }
+
+    // Header separator line + subtle stereo L/R edge bars
+    if (py >= 54.0 && py < 56.0 && px >= 24.0 && px <= 1000.0) {
+        col += cyan_white * 0.34;
+    }
+    if (py >= 66.0 && py <= 240.0) {
+        let v_s = (240.0 - py) / 174.0;
+        let seg_f = fract(v_s * 18.0);
+        let seg_thr = (floor(v_s * 18.0) + 0.5) / 18.0;
+        if (seg_f > 0.20 && seg_f < 0.82) {
+            if (px >= 14.0 && px <= 26.0) {
+                let c = select(cyan_white * 0.06, select(cyan_white * 1.9, amber * 2.6, seg_thr > 0.75), seg_thr <= u_vfd.status_b.z);
+                col = bg + c * mesh_mask;
+            } else if (px >= 998.0 && px <= 1010.0) {
+                let c = select(cyan_white * 0.06, select(cyan_white * 1.9, amber * 2.6, seg_thr > 0.75), seg_thr <= u_vfd.status_b.w);
+                col = bg + c * mesh_mask;
+            }
+        }
+    }
+
+    // Panoramic 15-Band 3D-Beveled Theater + Mirrored Perspective Floor-Reflection Bars
+    let rx0 = 40.0;
+    let rw = 944.0;
+    let top_y = 66.0;
+    let horizon = 244.0;
+    let bot_y = 364.0;
+
+    // Perspective stage floor grid behind the lower reflection bars
+    if (py > horizon && py <= bot_y) {
+        let ry = (py - horizon) / (bot_y - horizon);
+        let grid_y = abs(fract(sqrt(ry + 0.02) * 5.0) - 0.5);
+        if (grid_y < 0.025) {
+            col += ice_bevel * (0.28 * (1.0 - ry * 0.45));
+        }
+        let fan_u = (uv.x - 0.5) / (0.65 + ry * 1.15);
+        let grid_x = abs(fract(fan_u * 10.0 + 0.5) - 0.5);
+        if (grid_x < 0.018) {
+            col += ice_bevel * (0.24 * (1.0 - ry * 0.40));
+        }
+    }
+
+    if (px >= rx0 && px < rx0 + rw && py >= top_y && py <= bot_y) {
+        let lx = (px - rx0) / rw;
+        if (py <= horizon) {
+            let bi_f = floor(lx * 15.0);
+            let bi = i32(clamp(bi_f, 0.0, 14.0));
+            let bx = fract(lx * 15.0);
+            let fft_bin = i32(clamp((bi_f + 0.5) / 15.0 * 485.0, 0.0, 511.0));
+            let raw_fft = textureLoad(t_audio_data, vec2<i32>(fft_bin, 0), 0).b;
+            let level = clamp(max(read16(u_vfd.levels_16, bi) * 0.94, raw_fft * 0.72), 0.07, 0.93);
+            let peak = clamp(max(read16(u_vfd.peaks_16, bi), level + 0.05), level, 0.98);
+
+            let ny = (horizon - py) / (horizon - top_y);
+            let segs = 20.0;
+            let seg_y = fract(ny * segs);
+            let seg_thr = (floor(ny * segs) + 0.5) / segs;
+
+            if (seg_y > 0.16 && seg_y < 0.86) {
+                let in_front = bx > 0.10 && bx < 0.77;
+                let in_bevel = bx >= 0.77 && bx < 0.90;
+                if (in_front) {
+                    let lit = seg_thr <= level;
+                    let is_crown = abs(seg_thr - peak) < (0.55 / segs);
+                    let bar_tint = mix(cyan_white, amber, smoothstep(0.45, 0.82, seg_thr));
+                    var c = bar_tint * 0.055;
+                    if (lit) {
+                        c = bar_tint * (1.85 + 0.65 * seg_thr);
+                        if (seg_y > 0.74) {
+                            c += cyan_white * 0.65; // crisp 3D stepped top bevel
+                        }
+                    }
+                    if (is_crown) {
+                        c = crown_amber * 3.10;
+                    }
+                    col = bg + c * mesh_mask;
+                } else if (in_bevel && seg_thr <= level) {
+                    // 3D right extrusion side bevel
+                    col = bg + mix(ice_bevel, amber, smoothstep(0.60, 0.92, seg_thr)) * (0.95 + 0.35 * seg_thr) * mesh_mask;
+                }
+            }
+        } else {
+            // Mirrored perspective floor-reflection bars (>= 1.25 HDR floor luminance factor)
+            let ry = (py - horizon) / (bot_y - horizon);
+            let spread = 1.0 + ry * 0.24;
+            let px_persp = ((lx - 0.5) / spread) + 0.5;
+            if (px_persp >= 0.0 && px_persp < 1.0) {
+                let bi_f = floor(px_persp * 15.0);
+                let bi = i32(clamp(bi_f, 0.0, 14.0));
+                let bx = fract(px_persp * 15.0);
+                let fft_bin = i32(clamp((bi_f + 0.5) / 15.0 * 485.0, 0.0, 511.0));
+                let raw_fft = textureLoad(t_audio_data, vec2<i32>(fft_bin, 0), 0).b;
+                let level = clamp(max(read16(u_vfd.levels_16, bi) * 0.94, raw_fft * 0.72), 0.07, 0.93);
+
+                let refl_h = level * 0.94;
+                let segs_r = 12.0;
+                let seg_y = fract(ry * segs_r);
+                let seg_thr = (floor(ry * segs_r) + 0.5) / segs_r;
+                if (bx > 0.11 && bx < 0.85 && seg_y > 0.18 && seg_y < 0.84 && seg_thr <= refl_h) {
+                    let fade = 1.0 - ry * 0.48;
+                    let refl_tint = mix(ice_bevel, amber, smoothstep(0.45, 0.88, seg_thr));
+                    // High-contrast floor luminance factor (>= 1.25 HDR across upper/mid reflection)
+                    let hdr_gain = 1.48 * fade + 0.16;
+                    col = bg + refl_tint * hdr_gain * mesh_mask;
+                }
+            }
+        }
+    }
+
+    // Crisp luminous horizon bar separating live bars from mirrored floor reflection
+    if (abs(py - horizon) < 1.8 && px >= 28.0 && px <= 996.0) {
+        col += cyan_white * 1.15;
+    }
+
+    // Subtle overlaid EQ response trace across lower reflection horizon
+    if (px >= rx0 && px < rx0 + rw && py >= 268.0 && py <= 356.0) {
+        let cu = (px - rx0) / rw;
+        let cv = (356.0 - py) / 88.0;
+        let ey = 0.5 + sample_eq_curve(cu) * 0.36;
+        let glow = exp(-pow((cv - ey) * 32.0, 2.0));
+        col += amber * glow * 1.20;
+    }
+
+    let bdr = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+    if (bdr < 0.012) {
+        col += cyan_white * 0.20;
+    }
+
+    col += fil;
+    textureStore(t_out, vec2<i32>(gid.xy), vec4<f32>(clamp(col, vec3<f32>(0.0), vec3<f32>(16.0)), 1.0));
+}

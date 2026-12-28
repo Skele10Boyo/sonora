@@ -71,6 +71,10 @@ pub enum HardwareDisplayKind {
     VfdSeq411,
     VfdMhc99Es,
     VfdTechnicsGe90,
+    VfdCarSonyXe744,
+    VfdCarSonyXe90Mk2,
+    VfdCarAlpine3331,
+    VfdCarPioneerCarrozzeria,
     OelDotMatrix,
     CrtPhosphorScope,
     MiniMetersQuad,
@@ -92,6 +96,16 @@ impl HardwareDisplayKind {
                 | Self::VfdSeq411
                 | Self::VfdMhc99Es
                 | Self::VfdTechnicsGe90
+        )
+    }
+
+    pub const fn is_wave03_car_vfd(self) -> bool {
+        matches!(
+            self,
+            Self::VfdCarSonyXe744
+                | Self::VfdCarSonyXe90Mk2
+                | Self::VfdCarAlpine3331
+                | Self::VfdCarPioneerCarrozzeria
         )
     }
 }

@@ -135,18 +135,21 @@ impl SonoraApp {
                     band: 1,
                     gain_db: (v - 0.5) * 24.0,
                 });
+                self.state.dsp_bypass = cmd.is_dsp_bypassed();
             }
             ControlAction::TrebleEq => {
                 cmd.apply_eq_command(EqBandCommand::SetGraphicBand {
                     band: 8,
                     gain_db: (v - 0.5) * 24.0,
                 });
+                self.state.dsp_bypass = cmd.is_dsp_bypassed();
             }
             ControlAction::GraphicEqBand(band) => {
                 cmd.apply_eq_command(EqBandCommand::SetGraphicBand {
                     band,
                     gain_db: (v - 0.5) * 24.0,
                 });
+                self.state.dsp_bypass = cmd.is_dsp_bypassed();
             }
             ControlAction::GraphicFader { channel, band } => {
                 let iso = if band < 7 {

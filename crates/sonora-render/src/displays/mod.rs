@@ -1,6 +1,8 @@
+pub mod car_vfd_wave03;
 pub mod sony_vfd_wave01;
 pub mod sony_vfd_wave02;
 
+pub use car_vfd_wave03::{CarVfdWave03Pipelines, CarVfdWave03Runtime, CarWave03VfdUniform};
 pub use sony_vfd_wave01::{
     SonyVfdWave01Pipelines, SonyVfdWave01Runtime, SonyWave01VfdUniform,
 };
@@ -311,7 +313,11 @@ impl HardwareDisplayCompute {
             | HardwareDisplayKind::VfdSeq711
             | HardwareDisplayKind::VfdSeq411
             | HardwareDisplayKind::VfdMhc99Es
-            | HardwareDisplayKind::VfdTechnicsGe90 => return,
+            | HardwareDisplayKind::VfdTechnicsGe90
+            | HardwareDisplayKind::VfdCarSonyXe744
+            | HardwareDisplayKind::VfdCarSonyXe90Mk2
+            | HardwareDisplayKind::VfdCarAlpine3331
+            | HardwareDisplayKind::VfdCarPioneerCarrozzeria => return,
             HardwareDisplayKind::VfdCyanCoral => {
                 (&self.vfd_pipeline, &self.bg_vfd, DISP_W_VFD, DISP_H_VFD)
             }

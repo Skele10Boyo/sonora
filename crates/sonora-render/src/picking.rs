@@ -63,6 +63,10 @@ pub fn classify_control_name(name: &str) -> Option<ControlAction> {
         Some(ControlAction::BassEq)
     } else if name.starts_with("Knob_Treble") {
         Some(ControlAction::TrebleEq)
+    } else if name.starts_with("Knob_Sub") {
+        Some(ControlAction::GraphicEqBand(0))
+    } else if name.starts_with("Knob_Fader") {
+        Some(ControlAction::Balance)
     } else if name.starts_with("Knob_Jog") {
         Some(ControlAction::JogShuttle)
     } else if let Some(rest) = name.strip_prefix("Knob_Eq_") {
@@ -79,6 +83,11 @@ pub fn classify_control_name(name: &str) -> Option<ControlAction> {
             channel: EqChannel::RightOrSide,
             band,
         })
+    } else if let Some(rest) = name.strip_prefix("Fader_") {
+        rest.parse::<usize>()
+            .ok()
+            .filter(|&b| b < 9)
+            .map(|b| ControlAction::GraphicEqBand(b + 1))
     } else if name.starts_with("Button_VolumeUp") {
         Some(ControlAction::StepVolumeUp)
     } else if name.starts_with("Button_VolumeDown") {
@@ -125,16 +134,21 @@ pub fn classify_control_name(name: &str) -> Option<ControlAction> {
         Some(ControlAction::EqFlat)
     } else if name.starts_with("Button_Reverse") {
         Some(ControlAction::EqReverse)
-    } else if let Some(rest) = name.strip_prefix("Button_Memory_") {
+    } else if let Some(rest) = name
+        .strip_prefix("Button_Memory_")
+        .or_else(|| name.strip_prefix("Button_Chiclet_"))
+    {
         rest.parse::<u8>()
             .ok()
-            .and_then(|n| (1..=4).contains(&n).then_some(ControlAction::RecallEqPreset(n - 1)))
+            .and_then(|n| (1..=6).contains(&n).then_some(ControlAction::RecallEqPreset(n - 1)))
     } else if name.starts_with("Button_Vocal") {
         Some(ControlAction::RecallEqPreset(4))
     } else if name.starts_with("Button_Presence") {
         Some(ControlAction::RecallEqPreset(5))
     } else if name.starts_with("Button_Groove") {
         Some(ControlAction::RecallEqPreset(6))
+    } else if name.starts_with("Button_Subwoofer") {
+        Some(ControlAction::ToggleDbfb)
     } else if name.starts_with("Button_Bypass") {
         Some(ControlAction::ToggleBypass)
     } else if name.starts_with("Button_Hall") {

@@ -106,6 +106,14 @@ pub const WAVE02_SPECTRUM_IDS: [&str; 5] = [
     "technics-vfd",
 ];
 
+/// Wave 03 golden-era car audio multi-band spectrum equalizers (Group A).
+pub const WAVE03_CAR_IDS: [&str; 4] = [
+    "car-sony-xe744",
+    "car-sony-xe90mk2",
+    "car-alpine-3331",
+    "car-pioneer-carrozzeria",
+];
+
 /// Diagnostic showcase kept available strictly for Stage F3's verification test harness.
 /// Intentionally excluded from the user-facing `PRESET_CATALOG`.
 pub const F3_DIAGNOSTIC_PRESET: PresetMetadata = PresetMetadata {
@@ -176,7 +184,7 @@ pub const F3_DIAGNOSTIC_CAR_PRESET: PresetMetadata = PresetMetadata {
     params: DECK_PARAMS,
 };
 
-/// User-facing preset catalog containing exclusively bespoke scenes and real hardware decks (12 active).
+/// User-facing preset catalog containing exclusively bespoke scenes and real hardware decks (16 active).
 pub const PRESET_CATALOG: &[PresetMetadata] = &[
     PresetMetadata {
         id: "hw-str-d2020",
@@ -430,6 +438,90 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         bounds: DECK_BOUNDS,
         params: DECK_PARAMS,
     },
+    PresetMetadata {
+        id: "car-sony-xe744",
+        title: "Sony XE-744 Synthesized EQ",
+        subtitle: "1-DIN Console Pod · 9-Band Cyan/Coral VFD · Amber Micro-Keys",
+        realm: VisualRealm::CarAudioOel,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::VfdCarSonyXe744,
+        glb_path: Some("assets/models/car-sony-xe744.glb"),
+        material_set: "satin_black_hairline_aluminum",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.004, -0.004),
+            yaw_rad: 0.16,
+            pitch_rad: -0.13,
+            distance: 0.35,
+            fov_y_rad: 0.628_318_55,
+            near: 0.01,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: DECK_PARAMS,
+    },
+    PresetMetadata {
+        id: "car-sony-xe90mk2",
+        title: "Sony XE-90MkII 9-Fader EQ",
+        subtitle: "1-DIN Console Pod · 9 Amber-LED Sliders · Live RTA Matrix",
+        realm: VisualRealm::CarAudioOel,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::VfdCarSonyXe90Mk2,
+        glb_path: Some("assets/models/car-sony-xe90mk2.glb"),
+        material_set: "satin_black_hairline_aluminum",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.004, -0.004),
+            yaw_rad: 0.15,
+            pitch_rad: -0.13,
+            distance: 0.35,
+            fov_y_rad: 0.628_318_55,
+            near: 0.01,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: DECK_PARAMS,
+    },
+    PresetMetadata {
+        id: "car-alpine-3331",
+        title: "Alpine 3331 11-Band RTA/EQ",
+        subtitle: "1-DIN Matte-Black Extruded · 6 Emerald Chiclets · 11-Band Matrix",
+        realm: VisualRealm::CarAudioOel,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::VfdCarAlpine3331,
+        glb_path: Some("assets/models/car-alpine-3331.glb"),
+        material_set: "satin_black_hairline_aluminum",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.004, -0.004),
+            yaw_rad: 0.16,
+            pitch_rad: -0.14,
+            distance: 0.35,
+            fov_y_rad: 0.628_318_55,
+            near: 0.01,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: DECK_PARAMS,
+    },
+    PresetMetadata {
+        id: "car-pioneer-carrozzeria",
+        title: "Carrozzeria FH-P999MDR",
+        subtitle: "2-DIN Champagne-Silver JDM · Curved Smoked Glass · 15-Band VFD",
+        realm: VisualRealm::CarAudioOel,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::VfdCarPioneerCarrozzeria,
+        glb_path: Some("assets/models/car-pioneer-carrozzeria.glb"),
+        material_set: "champagne_es_aluminum",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.006, -0.004),
+            yaw_rad: 0.18,
+            pitch_rad: -0.13,
+            distance: 0.38,
+            fov_y_rad: 0.628_318_55,
+            near: 0.01,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: DECK_PARAMS,
+    },
 ];
 
 pub fn presets_in_realm(realm: VisualRealm) -> Vec<&'static PresetMetadata> {
@@ -446,8 +538,8 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn catalog_exposes_twelve_bespoke_presets_without_diagnostic_placeholders() {
-        assert_eq!(PRESET_CATALOG.len(), 12, "expected 12 active bespoke presets");
+    fn catalog_exposes_sixteen_bespoke_presets_without_diagnostic_placeholders() {
+        assert_eq!(PRESET_CATALOG.len(), 16, "expected 16 active bespoke presets");
         for id in F4_GOLDEN_IDS {
             assert!(
                 find_preset_by_id(id).is_some(),
@@ -464,6 +556,12 @@ mod tests {
             assert!(
                 find_preset_by_id(id).is_some(),
                 "missing Wave 02 spectrum preset {id}"
+            );
+        }
+        for id in WAVE03_CAR_IDS {
+            assert!(
+                find_preset_by_id(id).is_some(),
+                "missing Wave 03 car audio preset {id}"
             );
         }
         for diag_id in ["f3-diagnostic-pbr", "sony-es-ta-e9000", "car-pioneer-oel-p99"] {
@@ -494,6 +592,7 @@ mod tests {
             );
         }
         assert!(!presets_in_realm(VisualRealm::SonyEsHeritage).is_empty());
+        assert!(!presets_in_realm(VisualRealm::CarAudioOel).is_empty());
         assert!(!presets_in_realm(VisualRealm::SoundArt).is_empty());
         assert!(!presets_in_realm(VisualRealm::LabMastering).is_empty());
     }

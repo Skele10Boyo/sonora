@@ -9,8 +9,8 @@ use sonora_core::{
 
 use crate::audio_gpu::AudioGroup0Resources;
 use crate::displays::{
-    HardwareDisplayCompute, SonyVfdWave01Pipelines, SonyVfdWave01Runtime, SonyVfdWave02Pipelines,
-    SonyVfdWave02Runtime,
+    CarVfdWave03Pipelines, CarVfdWave03Runtime, HardwareDisplayCompute, SonyVfdWave01Pipelines,
+    SonyVfdWave01Runtime, SonyVfdWave02Pipelines, SonyVfdWave02Runtime,
 };
 use crate::glb_scene::{CameraUniform, GlbScene, PbrSharedPipeline};
 use crate::ibl::StudioIblResources;
@@ -41,6 +41,7 @@ pub struct SonoraRenderer {
     pub displays: HardwareDisplayCompute,
     pub wave01_vfd_pipes: SonyVfdWave01Pipelines,
     pub wave02_vfd_pipes: SonyVfdWave02Pipelines,
+    pub wave03_car_pipes: CarVfdWave03Pipelines,
     pub pbr: PbrSharedPipeline,
     pub sanctuary_pipe: SanctuaryPipeline,
     pub minimeters_pipe: MiniMetersPipeline,
@@ -53,6 +54,7 @@ pub struct SonoraRenderer {
     pub minimeters_rt: Option<MiniMetersRuntime>,
     pub wave01_vfd_rt: Option<SonyVfdWave01Runtime>,
     pub wave02_vfd_rt: Option<SonyVfdWave02Runtime>,
+    pub wave03_car_rt: Option<CarVfdWave03Runtime>,
     pub active_engine: SceneEngineKind,
     pub active_display: HardwareDisplayKind,
     pub vram: VramResidencyBudget,
@@ -102,6 +104,7 @@ impl SonoraRenderer {
         let displays = HardwareDisplayCompute::new(&device, &audio_group0);
         let wave01_vfd_pipes = SonyVfdWave01Pipelines::new(&device, &audio_group0);
         let wave02_vfd_pipes = SonyVfdWave02Pipelines::new(&device, &audio_group0);
+        let wave03_car_pipes = CarVfdWave03Pipelines::new(&device, &audio_group0);
         let pbr = PbrSharedPipeline::new(&device, &audio_group0, &ibl);
         let sanctuary_pipe = SanctuaryPipeline::new(&device, &audio_group0, &pbr);
         let minimeters_pipe = MiniMetersPipeline::new(&device, &audio_group0);
@@ -118,6 +121,7 @@ impl SonoraRenderer {
             displays,
             wave01_vfd_pipes,
             wave02_vfd_pipes,
+            wave03_car_pipes,
             pbr,
             sanctuary_pipe,
             minimeters_pipe,
@@ -130,6 +134,7 @@ impl SonoraRenderer {
             minimeters_rt: None,
             wave01_vfd_rt: None,
             wave02_vfd_rt: None,
+            wave03_car_rt: None,
             active_engine: SceneEngineKind::GlbHardwareDeck,
             active_display: HardwareDisplayKind::VfdCyanCoral,
             vram: VramResidencyBudget {
@@ -182,6 +187,14 @@ impl SonoraRenderer {
             rt.sync_dsp_state(&self.last_dsp_state);
             preset_bytes = preset_bytes.saturating_add(rt.vram_bytes);
             self.wave02_vfd_rt = Some(rt);
+        } else if preset.display_kind.is_wave03_car_vfd() {
+            let mut rt = self
+                .wave03_car_pipes
+                .create_runtime(&self.device, preset.display_kind);
+            rt.master_volume_norm = self.master_volume_norm;
+            rt.sync_dsp_state(&self.last_dsp_state);
+            preset_bytes = preset_bytes.saturating_add(rt.vram_bytes);
+            self.wave03_car_rt = Some(rt);
         }
 
         if let Some(glb_path) = preset.glb_path {
@@ -191,6 +204,8 @@ impl SonoraRenderer {
                 &wv.view
             } else if let Some(ref wv2) = self.wave02_vfd_rt {
                 &wv2.view
+            } else if let Some(ref wv3) = self.wave03_car_rt {
+                &wv3.view
             } else {
                 self.displays.active_view(preset.display_kind)
             };
@@ -229,6 +244,12 @@ impl SonoraRenderer {
             rt.sync_dsp_state(&self.last_dsp_state);
             preset_bytes = preset_bytes.saturating_add(rt.vram_bytes);
             self.wave02_vfd_rt = Some(rt);
+        } else if display.is_wave03_car_vfd() {
+            let mut rt = self.wave03_car_pipes.create_runtime(&self.device, display);
+            rt.master_volume_norm = self.master_volume_norm;
+            rt.sync_dsp_state(&self.last_dsp_state);
+            preset_bytes = preset_bytes.saturating_add(rt.vram_bytes);
+            self.wave03_car_rt = Some(rt);
         }
 
         let disp_view = if let Some(ref mm) = self.minimeters_rt {
@@ -237,6 +258,8 @@ impl SonoraRenderer {
             &wv.view
         } else if let Some(ref wv2) = self.wave02_vfd_rt {
             &wv2.view
+        } else if let Some(ref wv3) = self.wave03_car_rt {
+            &wv3.view
         } else {
             self.displays.active_view(display)
         };
@@ -255,6 +278,7 @@ impl SonoraRenderer {
         self.minimeters_rt = None;
         self.wave01_vfd_rt = None;
         self.wave02_vfd_rt = None;
+        self.wave03_car_rt = None;
         self.vram.active_preset_bytes = 0;
     }
 
@@ -267,6 +291,9 @@ impl SonoraRenderer {
         if let Some(ref mut rt2) = self.wave02_vfd_rt {
             rt2.sync_dsp_state(state);
         }
+        if let Some(ref mut rt3) = self.wave03_car_rt {
+            rt3.sync_dsp_state(state);
+        }
     }
 
     pub fn set_master_volume_norm(&mut self, norm: f32) {
@@ -278,6 +305,9 @@ impl SonoraRenderer {
         }
         if let Some(ref mut rt2) = self.wave02_vfd_rt {
             rt2.master_volume_norm = clamped;
+        }
+        if let Some(ref mut rt3) = self.wave03_car_rt {
+            rt3.master_volume_norm = clamped;
         }
     }
 
@@ -400,6 +430,21 @@ impl SonoraRenderer {
                         &mut enc,
                         &self.audio_group0,
                         wv2_rt,
+                        snap,
+                        dt,
+                    );
+                }
+            }
+            HardwareDisplayKind::VfdCarSonyXe744
+            | HardwareDisplayKind::VfdCarSonyXe90Mk2
+            | HardwareDisplayKind::VfdCarAlpine3331
+            | HardwareDisplayKind::VfdCarPioneerCarrozzeria => {
+                if let Some(ref mut wv3_rt) = self.wave03_car_rt {
+                    self.wave03_car_pipes.update_and_dispatch(
+                        &self.queue,
+                        &mut enc,
+                        &self.audio_group0,
+                        wv3_rt,
                         snap,
                         dt,
                     );

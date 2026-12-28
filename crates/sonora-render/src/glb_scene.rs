@@ -204,6 +204,9 @@ impl GlbScene {
     /// Vertical slot travel (meters) for 3D graphic EQ faders (`-12 dB .. +12 dB`).
     pub const FADER_TRAVEL_METERS: f32 = 0.032;
 
+    /// Vertical slot travel (meters) for 1-DIN car micro-faders (`Fader_0..8`, `±6 mm`).
+    pub const MICRO_FADER_TRAVEL_METERS: f32 = 0.012;
+
     /// Updates a picked knob/fader/button instance transform and uploads directly to GPU via its `NodeInstanceRecord`.
     pub fn set_control_visual(&mut self, queue: &wgpu::Queue, control_idx: usize, norm_val: f32, active: bool) {
         let (node_name, v) = {
@@ -221,7 +224,15 @@ impl GlbScene {
             self.nodes[node_idx].local_rotation = Quat::from_rotation_z((v - 0.5) * 4.5);
             self.upload_node_record(queue, node_idx, Some(if active { 1.0 } else { 0.0 }));
         } else if node_name.starts_with("Fader_") {
-            let offset = Vec3::new(0.0, (v - 0.5) * Self::FADER_TRAVEL_METERS, 0.0);
+            let is_micro = node_name
+                .strip_prefix("Fader_")
+                .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()));
+            let travel = if is_micro {
+                Self::MICRO_FADER_TRAVEL_METERS
+            } else {
+                Self::FADER_TRAVEL_METERS
+            };
+            let offset = Vec3::new(0.0, (v - 0.5) * travel, 0.0);
             let _ = self.set_node_translation(queue, &node_name, offset);
             self.upload_node_record(queue, node_idx, Some(if active { 1.0 } else { 0.0 }));
         } else if node_name.starts_with("Button_") {
