@@ -675,6 +675,9 @@ impl PbrSharedPipeline {
                 || mat_name.contains("minimeters");
             let is_glass = mat_name.contains("glass") || mat.alpha_mode() == gltf::material::AlphaMode::Blend;
             let is_wood = mat_name.contains("wood") || mat_name.contains("rosewood");
+            let is_lacquer = mat_name.contains("obsidian")
+                || mat_name.contains("acrylic")
+                || mat_name.contains("piano");
             let is_metal = pbr.metallic_factor() > 0.5;
 
             let ar_idx = pbr
@@ -700,12 +703,18 @@ impl PbrSharedPipeline {
                     pbr.metallic_factor(),
                     pbr.roughness_factor(),
                     if is_metal { 0.78 } else { 0.0 },
-                    if is_wood { 0.85 } else { 0.0 },
+                    if is_lacquer {
+                        0.94
+                    } else if is_wood {
+                        0.85
+                    } else {
+                        0.0
+                    },
                 ],
                 glass_flags: [
                     if is_glass { 1.0 } else { 0.0 },
                     1.52,
-                    0.09,
+                    if is_lacquer { 0.045 } else { 0.09 },
                     1.12,
                 ],
             };

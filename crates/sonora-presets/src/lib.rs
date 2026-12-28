@@ -114,6 +114,14 @@ pub const WAVE03_CAR_IDS: [&str; 4] = [
     "car-pioneer-carrozzeria",
 ];
 
+/// Wave 04 Pioneer OEL dot-matrix & Sony Black-Panel / Mobile ES car spectrum decks (Group B).
+pub const WAVE04_CAR_IDS: [&str; 4] = [
+    "car-pioneer-oel",
+    "car-pioneer-p99rs",
+    "car-sony-blackpanel",
+    "car-sony-xr-c900",
+];
+
 /// Diagnostic showcase kept available strictly for Stage F3's verification test harness.
 /// Intentionally excluded from the user-facing `PRESET_CATALOG`.
 pub const F3_DIAGNOSTIC_PRESET: PresetMetadata = PresetMetadata {
@@ -184,7 +192,7 @@ pub const F3_DIAGNOSTIC_CAR_PRESET: PresetMetadata = PresetMetadata {
     params: DECK_PARAMS,
 };
 
-/// User-facing preset catalog containing exclusively bespoke scenes and real hardware decks (16 active).
+/// User-facing preset catalog containing exclusively bespoke scenes and real hardware decks (20 active).
 pub const PRESET_CATALOG: &[PresetMetadata] = &[
     PresetMetadata {
         id: "hw-str-d2020",
@@ -522,6 +530,90 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         bounds: DECK_BOUNDS,
         params: DECK_PARAMS,
     },
+    PresetMetadata {
+        id: "car-pioneer-oel",
+        title: "Pioneer Premier DEH-P8600MP",
+        subtitle: "1-DIN Motorized Gunmetal · 256x64 Dual-Color Cyan/Amber OEL",
+        realm: VisualRealm::CarAudioOel,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::OelCarPioneerDehP8600,
+        glb_path: Some("assets/models/car-pioneer-oel.glb"),
+        material_set: "champagne_es_aluminum",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.003, -0.004),
+            yaw_rad: 0.15,
+            pitch_rad: -0.12,
+            distance: 0.33,
+            fov_y_rad: 0.628_318_55,
+            near: 0.01,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: DECK_PARAMS,
+    },
+    PresetMetadata {
+        id: "car-pioneer-p99rs",
+        title: "Pioneer DEX-P99RS Reference",
+        subtitle: "Copper-Shielded 1-DIN Master · 31-Band White OEL RTA · 4-Way DSP",
+        realm: VisualRealm::CarAudioOel,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::OelCarPioneerP99Rs,
+        glb_path: Some("assets/models/car-pioneer-p99rs.glb"),
+        material_set: "satin_black_hairline_aluminum",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.003, -0.006),
+            yaw_rad: 0.16,
+            pitch_rad: -0.12,
+            distance: 0.33,
+            fov_y_rad: 0.628_318_55,
+            near: 0.01,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: DECK_PARAMS,
+    },
+    PresetMetadata {
+        id: "car-sony-blackpanel",
+        title: "Sony CDX-M600 Black Panel",
+        subtitle: "Stealth Obsidian Glass 1-DIN · 7-Color 13-Band FL · DSO & D-BASS",
+        realm: VisualRealm::CarAudioOel,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::VfdCarSonyBlackPanel,
+        glb_path: Some("assets/models/car-sony-blackpanel.glb"),
+        material_set: "satin_black_hairline_aluminum",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.003, -0.004),
+            yaw_rad: 0.17,
+            pitch_rad: -0.13,
+            distance: 0.34,
+            fov_y_rad: 0.628_318_55,
+            near: 0.01,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: DECK_PARAMS,
+    },
+    PresetMetadata {
+        id: "car-sony-xr-c900",
+        title: "Sony Mobile ES XR-C900 + XDP-4000X",
+        subtitle: "Twin-DIN Satin-Black & Gold Stack · 20-Band RTA + 10-Band PEQ VFD",
+        realm: VisualRealm::CarAudioOel,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::VfdCarSonyXrC900,
+        glb_path: Some("assets/models/car-sony-xr-c900.glb"),
+        material_set: "satin_black_hairline_aluminum",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.004, -0.004),
+            yaw_rad: 0.17,
+            pitch_rad: -0.12,
+            distance: 0.38,
+            fov_y_rad: 0.628_318_55,
+            near: 0.01,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: DECK_PARAMS,
+    },
 ];
 
 pub fn presets_in_realm(realm: VisualRealm) -> Vec<&'static PresetMetadata> {
@@ -538,8 +630,8 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn catalog_exposes_sixteen_bespoke_presets_without_diagnostic_placeholders() {
-        assert_eq!(PRESET_CATALOG.len(), 16, "expected 16 active bespoke presets");
+    fn catalog_exposes_twenty_bespoke_presets_without_diagnostic_placeholders() {
+        assert_eq!(PRESET_CATALOG.len(), 20, "expected 20 active bespoke presets");
         for id in F4_GOLDEN_IDS {
             assert!(
                 find_preset_by_id(id).is_some(),
@@ -562,6 +654,12 @@ mod tests {
             assert!(
                 find_preset_by_id(id).is_some(),
                 "missing Wave 03 car audio preset {id}"
+            );
+        }
+        for id in WAVE04_CAR_IDS {
+            assert!(
+                find_preset_by_id(id).is_some(),
+                "missing Wave 04 car audio OEL preset {id}"
             );
         }
         for diag_id in ["f3-diagnostic-pbr", "sony-es-ta-e9000", "car-pioneer-oel-p99"] {

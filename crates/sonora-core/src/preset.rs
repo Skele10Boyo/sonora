@@ -75,6 +75,10 @@ pub enum HardwareDisplayKind {
     VfdCarSonyXe90Mk2,
     VfdCarAlpine3331,
     VfdCarPioneerCarrozzeria,
+    OelCarPioneerDehP8600,
+    OelCarPioneerP99Rs,
+    VfdCarSonyBlackPanel,
+    VfdCarSonyXrC900,
     OelDotMatrix,
     CrtPhosphorScope,
     MiniMetersQuad,
@@ -106,6 +110,16 @@ impl HardwareDisplayKind {
                 | Self::VfdCarSonyXe90Mk2
                 | Self::VfdCarAlpine3331
                 | Self::VfdCarPioneerCarrozzeria
+        )
+    }
+
+    pub const fn is_wave04_car_oel(self) -> bool {
+        matches!(
+            self,
+            Self::OelCarPioneerDehP8600
+                | Self::OelCarPioneerP99Rs
+                | Self::VfdCarSonyBlackPanel
+                | Self::VfdCarSonyXrC900
         )
     }
 }
