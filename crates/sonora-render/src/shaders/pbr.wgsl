@@ -104,7 +104,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let nm = textureSample(t_normal_metal_ao, s_mat, in.uv);
 
     let base_color = ar.rgb * u_mat.base_color_factor.rgb;
-    let roughness = clamp(ar.a * u_mat.pbr_flags.y, 0.05, 0.98);
+    let roughness = clamp(ar.a * u_mat.pbr_flags.y, 0.035, 0.98);
     let metallic = clamp(nm.b * u_mat.pbr_flags.x, 0.0, 1.0);
     let ao = clamp(nm.a, 0.15, 1.0);
 
@@ -132,6 +132,58 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let refl_col = textureSampleLevel(t_ibl_env, s_ibl, dir_to_equirect(reflect(-V, N)), 1.4).rgb;
         let dial = base_color * (0.28 + u_mat.emissive_factor.rgb * 1.45);
         return vec4<f32>(dial + refl_col * glass_f, 1.0);
+    }
+
+    // 3D articulated specular liquid-mercury metallic meniscus ribs (metallic=1.0, roughness=0.04)
+    if (u_mat.emissive_factor.w > 3.5) {
+        let u_band = clamp(in.i_params.x, 0.01, 0.99);
+        let level_v = clamp(in.i_params.y, 0.0, 1.0);
+        let crest_v = clamp(in.i_params.z, 0.0, 1.0);
+        let wave_slope = clamp(in.i_params.w, -2.5, 2.5);
+        let n_m = normalize(vec3<f32>(N.x - wave_slope * 0.75, max(N.y, 0.06), N.z));
+        let ndv_m = max(dot(n_m, V), 0.001);
+        let r_m = reflect(-V, n_m);
+
+        // Pure silver-chrome liquid mercury Fresnel (zero rainbow pastel)
+        let f0_m = vec3<f32>(0.80, 0.82, 0.85);
+        let f_m = fresnel_schlick(ndv_m, f0_m);
+        let pref_m = textureSampleLevel(t_ibl_env, s_ibl, dir_to_equirect(r_m), 0.16).rgb;
+
+        // Dual overhead studio softbox strip reflections across curved chrome meniscus
+        let strip_a = smoothstep(0.35, 0.52, r_m.y)
+            * (1.0 - smoothstep(0.14, 0.34, abs(r_m.z - 0.18)))
+            * (1.0 - smoothstep(0.75, 0.98, abs(r_m.x)));
+        let strip_b = smoothstep(0.42, 0.62, r_m.y)
+            * (1.0 - smoothstep(0.12, 0.28, abs(r_m.z + 0.36)))
+            * (1.0 - smoothstep(0.72, 0.95, abs(r_m.x)));
+        let softbox = vec3<f32>(1.00, 1.01, 1.03) * (strip_a * 2.10 + strip_b * 1.45);
+
+        // Tight GGX specular highlights (roughness = 0.04)
+        let lk_m = normalize(vec3<f32>(0.68, 0.54, 0.50));
+        let lr_m = normalize(vec3<f32>(-0.78, 0.32, -0.45));
+        let lf_m = normalize(vec3<f32>(0.0, 0.18, 0.98));
+        let hk_m = normalize(V + lk_m);
+        let hr_m = normalize(V + lr_m);
+        let hf_m = normalize(V + lf_m);
+        let spec_m =
+            vec3<f32>(1.00, 0.98, 0.95) * distribution_ggx(max(dot(n_m, hk_m), 0.0), 0.04) * 0.14
+            + vec3<f32>(0.78, 0.90, 1.04) * distribution_ggx(max(dot(n_m, hr_m), 0.0), 0.045) * 0.10
+            + vec3<f32>(0.90, 0.94, 0.98) * distribution_ggx(max(dot(n_m, hf_m), 0.0), 0.055) * 0.06;
+
+        // Inter-wave dark chrome trough self-occlusion
+        let trough_ao = 0.38 + 0.62 * smoothstep(0.0, 0.75, level_v + 0.35 * max(n_m.y, 0.0));
+        let rim_lut = textureSampleLevel(
+            t_display,
+            s_mat,
+            vec2<f32>(u_band, clamp(1.0 - in.uv.y, 0.04, 0.96)),
+            0.0,
+        ).rgb;
+        let fres_rim = pow(1.0 - ndv_m, 3.6);
+        let mercury_hdr =
+            ((pref_m * 1.18 + softbox) * f_m + spec_m * f_m) * trough_ao
+            + vec3<f32>(0.88, 0.91, 0.96) * crest_v * 0.22 * smoothstep(0.55, 0.96, n_m.y)
+            + rim_lut * fres_rim * 0.58;
+        return vec4<f32>(max(mercury_hdr * u_cam.quality.x, vec3<f32>(0.0)), 1.0);
     }
 
     // 3D articulated RTA sculpture emitters (sapphire prisms, diamond peak caps, Planckian tungsten filaments)

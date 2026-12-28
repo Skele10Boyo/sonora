@@ -22,6 +22,7 @@ pub enum ControlAction {
     CursorFreqNext,
     CursorLevelUp,
     CursorLevelDown,
+    CursorRule,
     SelectEqChannel(EqChannel),
     EqFlat,
     EqReverse,
@@ -34,7 +35,7 @@ pub enum ControlAction {
 }
 
 /// Interactive hardware control bounding box extracted from named `.glb` nodes
-/// (`Knob_*`, `Fader_*`, `Button_*`).
+/// (`Knob_*`, `Fader_*`, `Button_*`, `Cursor_Rule`).
 #[derive(Clone, Debug)]
 pub struct InteractiveControl {
     pub name: String,
@@ -45,6 +46,7 @@ pub struct InteractiveControl {
     pub instance_index: usize,
     pub base_translation: Vec3,
     pub normalized_value: f32,
+    pub manual_engaged: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -365,6 +367,48 @@ pub fn classify_control_name(name: &str) -> Option<ControlAction> {
         Some(ControlAction::ToggleSurround)
     } else if name.starts_with("Button_HifiCal") {
         Some(ControlAction::EqFlat)
+    } else if name.starts_with("Knob_RippleDamping") {
+        Some(ControlAction::ParametricEqBand(1))
+    } else if name.starts_with("Knob_TwilightShift") {
+        Some(ControlAction::TrebleEq)
+    } else if name.starts_with("Button_HorizonHold") {
+        Some(ControlAction::ToggleDbfb)
+    } else if name.starts_with("Button_HorizonMode") {
+        Some(ControlAction::ToggleSurround)
+    } else if name.starts_with("Knob_HarmonicBody") {
+        Some(ControlAction::BassEq)
+    } else if name.starts_with("Knob_EmberBloom") {
+        Some(ControlAction::Volume)
+    } else if name.starts_with("Button_VelvetHold") {
+        Some(ControlAction::ToggleDbfb)
+    } else if name.starts_with("Button_VelvetMode") {
+        Some(ControlAction::ToggleSurround)
+    } else if name.starts_with("Cursor_Rule") {
+        Some(ControlAction::CursorRule)
+    } else if name.starts_with("Knob_CursorFreq") {
+        Some(ControlAction::ParametricEqBand(2))
+    } else if name.starts_with("Knob_GridScale") {
+        Some(ControlAction::Volume)
+    } else if name.starts_with("Button_BlueprintHold") {
+        Some(ControlAction::ToggleDbfb)
+    } else if name.starts_with("Button_BlueprintAuto") {
+        Some(ControlAction::EqFlat)
+    } else if name.starts_with("Knob_LiquidViscosity") {
+        Some(ControlAction::ParametricEqBand(1))
+    } else if name.starts_with("Knob_LiquidTension") {
+        Some(ControlAction::ParametricEqBand(3))
+    } else if name.starts_with("Button_LiquidHold") {
+        Some(ControlAction::ToggleDbfb)
+    } else if name.starts_with("Button_LiquidMode") {
+        Some(ControlAction::ToggleSurround)
+    } else if name.starts_with("Knob_SliceSpeed") {
+        Some(ControlAction::ParametricEqBand(2))
+    } else if name.starts_with("Knob_RidgeElevation") {
+        Some(ControlAction::Volume)
+    } else if name.starts_with("Button_RidgeHold") {
+        Some(ControlAction::ToggleDbfb)
+    } else if name.starts_with("Button_RidgeMode") {
+        Some(ControlAction::ToggleSurround)
     } else if name.starts_with("Button_Mode") {
         Some(ControlAction::SelectVenue(SoundfieldVenue::Studio))
     } else if name.starts_with("Button_Peak") {
@@ -552,5 +596,30 @@ mod tests {
         assert_eq!(classify_control_name("Button_HifiPeakHold"), Some(ControlAction::ToggleDbfb));
         assert_eq!(classify_control_name("Button_HifiDecay"), Some(ControlAction::ToggleSurround));
         assert_eq!(classify_control_name("Button_HifiCal"), Some(ControlAction::EqFlat));
+    }
+
+    #[test]
+    fn wave12_control_names_classify_cleanly() {
+        assert_eq!(classify_control_name("Knob_RippleDamping"), Some(ControlAction::ParametricEqBand(1)));
+        assert_eq!(classify_control_name("Knob_TwilightShift"), Some(ControlAction::TrebleEq));
+        assert_eq!(classify_control_name("Button_HorizonHold"), Some(ControlAction::ToggleDbfb));
+        assert_eq!(classify_control_name("Button_HorizonMode"), Some(ControlAction::ToggleSurround));
+        assert_eq!(classify_control_name("Knob_HarmonicBody"), Some(ControlAction::BassEq));
+        assert_eq!(classify_control_name("Knob_EmberBloom"), Some(ControlAction::Volume));
+        assert_eq!(classify_control_name("Button_VelvetHold"), Some(ControlAction::ToggleDbfb));
+        assert_eq!(classify_control_name("Button_VelvetMode"), Some(ControlAction::ToggleSurround));
+        assert_eq!(classify_control_name("Cursor_Rule"), Some(ControlAction::CursorRule));
+        assert_eq!(classify_control_name("Knob_CursorFreq"), Some(ControlAction::ParametricEqBand(2)));
+        assert_eq!(classify_control_name("Knob_GridScale"), Some(ControlAction::Volume));
+        assert_eq!(classify_control_name("Button_BlueprintHold"), Some(ControlAction::ToggleDbfb));
+        assert_eq!(classify_control_name("Button_BlueprintAuto"), Some(ControlAction::EqFlat));
+        assert_eq!(classify_control_name("Knob_LiquidViscosity"), Some(ControlAction::ParametricEqBand(1)));
+        assert_eq!(classify_control_name("Knob_LiquidTension"), Some(ControlAction::ParametricEqBand(3)));
+        assert_eq!(classify_control_name("Button_LiquidHold"), Some(ControlAction::ToggleDbfb));
+        assert_eq!(classify_control_name("Button_LiquidMode"), Some(ControlAction::ToggleSurround));
+        assert_eq!(classify_control_name("Knob_SliceSpeed"), Some(ControlAction::ParametricEqBand(2)));
+        assert_eq!(classify_control_name("Knob_RidgeElevation"), Some(ControlAction::Volume));
+        assert_eq!(classify_control_name("Button_RidgeHold"), Some(ControlAction::ToggleDbfb));
+        assert_eq!(classify_control_name("Button_RidgeMode"), Some(ControlAction::ToggleSurround));
     }
 }

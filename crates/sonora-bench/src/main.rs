@@ -74,6 +74,10 @@ struct Cli {
     /// Render and validate 1920x1080 Tripod + Askew PNGs for all 6 Wave 11 3D RTA sculptures A.
     #[arg(long)]
     wave11_renders: bool,
+
+    /// Render and validate 1920x1080 Tripod + Askew PNGs for all 5 Wave 12 3D RTA sculptures B.
+    #[arg(long)]
+    wave12_renders: bool,
 }
 
 fn main() {
@@ -192,7 +196,15 @@ fn main() {
         }
     }
 
+    if cli.wave12_renders {
+        ran_any = true;
+        if let Err(err) = sonora_bench::render_wave12_audit_pngs() {
+            eprintln!("[FAIL] {err}");
+            std::process::exit(1);
+        }
+    }
+
     if !ran_any {
-        println!("Run with --fuzz-audio, --verify-f3, --verify-f4 [--soak] [--snapshots], --wave01-renders .. --wave11-renders.");
+        println!("Run with --fuzz-audio, --verify-f3, --verify-f4 [--soak] [--snapshots], --wave01-renders .. --wave12-renders.");
     }
 }

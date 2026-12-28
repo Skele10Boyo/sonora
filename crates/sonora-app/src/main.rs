@@ -179,6 +179,17 @@ impl WindowedState {
                     gain_db: next_g,
                 });
             }
+            ControlAction::CursorRule => {
+                let freq_hz = 20.0 * 1000.0_f32.powf(v);
+                cmd.apply_eq_command(sonora_audio::EqBandCommand::SetParametricBand {
+                    channel: EqChannel::StereoLinked,
+                    band: 2,
+                    freq_hz,
+                    gain_db: 3.0,
+                    q: 2.2,
+                    filter_type: sonora_core::BiquadFilterType::Peaking,
+                });
+            }
             ControlAction::SelectEqChannel(ch) => {
                 self.eq_cursor_channel = ch;
             }
@@ -206,6 +217,9 @@ impl WindowedState {
                     });
                 }
                 cmd.set_dsp_bypass(false);
+                if let Some(sc) = self.renderer.active_scene.as_mut() {
+                    sc.clear_control_manual("Cursor_Rule");
+                }
             }
             ControlAction::EqReverse => {
                 for b in 0..10 {
@@ -493,7 +507,11 @@ impl ApplicationHandler for SonoraWinitApp {
                 if let Some(s_idx) = st.active_param_slider {
                     st.update_slider_at(s_idx, nx);
                 } else if let Some((idx, action, base_val)) = st.active_control {
-                    let next_v = (base_val - dy * 0.008).clamp(0.0, 1.0);
+                    let next_v = if action == ControlAction::CursorRule {
+                        (base_val + dx * 0.0045 - dy * 0.002).clamp(0.0, 1.0)
+                    } else {
+                        (base_val - dy * 0.008).clamp(0.0, 1.0)
+                    };
                     st.active_control = Some((idx, action, next_v));
                     if let Some(scene) = st.renderer.active_scene.as_mut() {
                         scene.set_control_visual(&st.renderer.queue, idx, next_v, true);

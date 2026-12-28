@@ -114,6 +114,11 @@ pub enum HardwareDisplayKind {
     RtaPrismSilk,
     RtaDieterBraun31,
     RtaClassicHifiVfd24,
+    RtaHorizonLine,
+    RtaVelvetPulse,
+    RtaBlueprint,
+    RtaLiquidSilk,
+    RtaRidgeHorizon,
 }
 
 impl HardwareDisplayKind {
@@ -223,6 +228,17 @@ impl HardwareDisplayKind {
                 | Self::RtaPrismSilk
                 | Self::RtaDieterBraun31
                 | Self::RtaClassicHifiVfd24
+        )
+    }
+
+    pub const fn is_wave12_rta_sculpture(self) -> bool {
+        matches!(
+            self,
+            Self::RtaHorizonLine
+                | Self::RtaVelvetPulse
+                | Self::RtaBlueprint
+                | Self::RtaLiquidSilk
+                | Self::RtaRidgeHorizon
         )
     }
 }

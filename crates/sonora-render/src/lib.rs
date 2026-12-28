@@ -21,8 +21,9 @@ pub use displays::{
     CarWave06VfdUniform, CarWave07VfdUniform, CarWave08VfdUniform, DiegeticBounceLight,
     DisplayController, DisplayControllerRegistry, DisplayProvider, HardwareDisplayCompute,
     MasteringWave10Pipelines, MasteringWave10Runtime, MasteringWave10Uniform, RtaWave11Provider,
-    SonyVfdWave01Pipelines, SonyVfdWave01Runtime, SonyVfdWave02Pipelines, SonyVfdWave02Runtime,
-    SonyWave01VfdUniform, SonyWave02VfdUniform, VfdOverlayUniform, BEZEL_SAFE_INSET_PX,
+    RtaWave12Provider, SonyVfdWave01Pipelines, SonyVfdWave01Runtime, SonyVfdWave02Pipelines,
+    SonyVfdWave02Runtime, SonyWave01VfdUniform, SonyWave02VfdUniform, VfdOverlayUniform,
+    BEZEL_SAFE_INSET_PX,
 };
 pub use glb_scene::{
     CameraUniform, GlbScene, InstanceData, NodeInstanceRecord, PbrSharedPipeline, VertexPbr,

@@ -317,6 +317,105 @@ pub const WAVE11_RTA_IDS: [&str; 6] = [
     "classic-hifi",
 ];
 
+const HORIZON_LINE_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "ripple_damping",
+        label: "Ripple Damping",
+        kind: PresetParamKind::FloatSlider { min: 0.15, max: 1.0, default: 0.55, step: 0.05, unit: "" },
+    },
+    PresetParamDescriptor {
+        id: "twilight_shift",
+        label: "Twilight Shift",
+        kind: PresetParamKind::FloatSlider { min: 0.0, max: 1.0, default: 0.35, step: 0.05, unit: "" },
+    },
+    PresetParamDescriptor {
+        id: "horizon_glow",
+        label: "Horizon Glow",
+        kind: PresetParamKind::FloatSlider { min: 0.25, max: 2.0, default: 1.0, step: 0.05, unit: "x" },
+    },
+];
+
+const VELVET_PULSE_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "harmonic_body",
+        label: "Harmonic Body",
+        kind: PresetParamKind::FloatSlider { min: 0.35, max: 1.6, default: 1.0, step: 0.05, unit: "x" },
+    },
+    PresetParamDescriptor {
+        id: "ember_bloom",
+        label: "Ember Bloom",
+        kind: PresetParamKind::FloatSlider { min: 0.25, max: 2.0, default: 1.05, step: 0.05, unit: "x" },
+    },
+    PresetParamDescriptor {
+        id: "needle_decay_ms",
+        label: "Needle Decay",
+        kind: PresetParamKind::FloatSlider { min: 60.0, max: 600.0, default: 210.0, step: 15.0, unit: "ms" },
+    },
+];
+
+const BLUEPRINT_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "db_per_div",
+        label: "Grid Scale",
+        kind: PresetParamKind::FloatSlider { min: 6.0, max: 20.0, default: 10.0, step: 2.0, unit: "dB" },
+    },
+    PresetParamDescriptor {
+        id: "cursor_slew_ms",
+        label: "Cursor Slew",
+        kind: PresetParamKind::FloatSlider { min: 40.0, max: 500.0, default: 140.0, step: 20.0, unit: "ms" },
+    },
+    PresetParamDescriptor {
+        id: "cyan_exposure",
+        label: "Cyan Exposure",
+        kind: PresetParamKind::FloatSlider { min: 0.45, max: 1.8, default: 1.05, step: 0.05, unit: "EV" },
+    },
+];
+
+const LIQUID_SILK_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "mercury_viscosity",
+        label: "Viscosity",
+        kind: PresetParamKind::FloatSlider { min: 0.15, max: 0.95, default: 0.52, step: 0.05, unit: "" },
+    },
+    PresetParamDescriptor {
+        id: "surface_tension",
+        label: "Surface Tension",
+        kind: PresetParamKind::FloatSlider { min: 0.10, max: 1.20, default: 0.65, step: 0.05, unit: "" },
+    },
+    PresetParamDescriptor {
+        id: "rim_accent",
+        label: "Rim Accent",
+        kind: PresetParamKind::FloatSlider { min: 0.0, max: 1.5, default: 0.65, step: 0.05, unit: "x" },
+    },
+];
+
+const RIDGE_HORIZON_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "slice_speed",
+        label: "Slice Speed",
+        kind: PresetParamKind::FloatSlider { min: 0.25, max: 3.0, default: 1.25, step: 0.05, unit: "x" },
+    },
+    PresetParamDescriptor {
+        id: "elevation_gain",
+        label: "Elevation Gain",
+        kind: PresetParamKind::FloatSlider { min: 0.35, max: 1.8, default: 1.05, step: 0.05, unit: "x" },
+    },
+    PresetParamDescriptor {
+        id: "depth_perspective",
+        label: "Perspective",
+        kind: PresetParamKind::FloatSlider { min: 0.35, max: 1.4, default: 0.88, step: 0.05, unit: "" },
+    },
+];
+
+/// Wave 12 bespoke 3D optical, liquid-mercury & isometric RTA sculptures B.
+pub const WAVE12_RTA_IDS: [&str; 5] = [
+    "horizon-line",
+    "velvet-pulse",
+    "blueprint",
+    "liquid-silk",
+    "ridge-horizon",
+];
+
 /// Diagnostic showcase kept available strictly for Stage F3's verification test harness.
 /// Intentionally excluded from the user-facing `PRESET_CATALOG`.
 pub const F3_DIAGNOSTIC_PRESET: PresetMetadata = PresetMetadata {
@@ -1460,6 +1559,111 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         bounds: DECK_BOUNDS,
         params: CLASSIC_HIFI_PARAMS,
     },
+    PresetMetadata {
+        id: "horizon-line",
+        title: "Horizon Line Quartz Monolith",
+        subtitle: "Smoked-Quartz Optical Plate · Solar-Gold Horizon · Capillary Water Reflection",
+        realm: VisualRealm::OpticalShaders,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::RtaHorizonLine,
+        glb_path: Some("assets/models/horizon-line.glb"),
+        material_set: "smoked_quartz_brushed_titanium",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.072, 0.004),
+            yaw_rad: 0.06,
+            pitch_rad: -0.14,
+            distance: 0.56,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: HORIZON_LINE_PARAMS,
+    },
+    PresetMetadata {
+        id: "velvet-pulse",
+        title: "Velvet Pulse Lounge RTA",
+        subtitle: "Honduras Rosewood & Smoked-Bronze · HPSS Harmonic Cushion · Pearl Needles",
+        realm: VisualRealm::SoundArt,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::RtaVelvetPulse,
+        glb_path: Some("assets/models/velvet-pulse.glb"),
+        material_set: "honduras_rosewood_champagne_brass",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.002, 0.018),
+            yaw_rad: 0.12,
+            pitch_rad: -0.14,
+            distance: 0.53,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: VELVET_PULSE_PARAMS,
+    },
+    PresetMetadata {
+        id: "blueprint",
+        title: "Blueprint Cyanotype Light-Table",
+        subtitle: "Tilted Architectural Drafting Table · Articulated 3D Cursor Rule · ISO Hatch",
+        realm: VisualRealm::LabMastering,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::RtaBlueprint,
+        glb_path: Some("assets/models/blueprint.glb"),
+        material_set: "clear_anodized_cyanotype",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.014, 0.008),
+            yaw_rad: 0.06,
+            pitch_rad: -0.26,
+            distance: 0.56,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: BLUEPRINT_PARAMS,
+    },
+    PresetMetadata {
+        id: "liquid-silk",
+        title: "Liquid Silk Mercury Trough",
+        subtitle: "CNC Stainless Basin · 64 Seamless Specular Liquid-Chrome Meniscus Ribs",
+        realm: VisualRealm::KineticPhysics,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::RtaLiquidSilk,
+        glb_path: Some("assets/models/liquid-silk.glb"),
+        material_set: "cnc_stainless_liquid_mercury",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.024, 0.004),
+            yaw_rad: 0.14,
+            pitch_rad: -0.34,
+            distance: 0.56,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: LIQUID_SILK_PARAMS,
+    },
+    PresetMetadata {
+        id: "ridge-horizon",
+        title: "Ridge Horizon Shadowbox",
+        subtitle: "Copper-Obsidian Gallery Bezel · 28-Slice Hidden-Line Isometric Relief",
+        realm: VisualRealm::SoundArt,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::RtaRidgeHorizon,
+        glb_path: Some("assets/models/ridge-horizon.glb"),
+        material_set: "matte_obsidian_brushed_copper",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.002, 0.016),
+            yaw_rad: 0.09,
+            pitch_rad: -0.14,
+            distance: 0.55,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: RIDGE_HORIZON_PARAMS,
+    },
 ];
 
 pub fn presets_in_realm(realm: VisualRealm) -> Vec<&'static PresetMetadata> {
@@ -1476,8 +1680,8 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn catalog_exposes_fifty_one_bespoke_presets_without_diagnostic_placeholders() {
-        assert_eq!(PRESET_CATALOG.len(), 51, "expected 51 active bespoke presets");
+    fn catalog_exposes_fifty_six_bespoke_presets_without_diagnostic_placeholders() {
+        assert_eq!(PRESET_CATALOG.len(), 56, "expected 56 active bespoke presets");
         for id in F4_GOLDEN_IDS {
             assert!(
                 find_preset_by_id(id).is_some(),
@@ -1553,6 +1757,15 @@ mod tests {
                 "Wave 11 preset {id} must declare exactly 3 functional Shift+A params"
             );
         }
+        for id in WAVE12_RTA_IDS {
+            let p = find_preset_by_id(id)
+                .unwrap_or_else(|| panic!("missing Wave 12 RTA sculpture preset {id}"));
+            assert_eq!(
+                p.params.len(),
+                3,
+                "Wave 12 preset {id} must declare exactly 3 functional Shift+A params"
+            );
+        }
         for diag_id in ["f3-diagnostic-pbr", "sony-es-ta-e9000", "car-pioneer-oel-p99"] {
             assert!(
                 find_preset_by_id(diag_id).is_none(),
@@ -1585,5 +1798,7 @@ mod tests {
         assert!(!presets_in_realm(VisualRealm::SoundArt).is_empty());
         assert!(!presets_in_realm(VisualRealm::LabMastering).is_empty());
         assert!(!presets_in_realm(VisualRealm::HarmonicOptics).is_empty());
+        assert!(!presets_in_realm(VisualRealm::KineticPhysics).is_empty());
+        assert!(!presets_in_realm(VisualRealm::OpticalShaders).is_empty());
     }
 }

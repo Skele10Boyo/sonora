@@ -268,6 +268,18 @@ impl SonoraApp {
                 });
                 self.state.dsp_bypass = cmd.is_dsp_bypassed();
             }
+            ControlAction::CursorRule => {
+                let freq_hz = 20.0 * 1000.0_f32.powf(v);
+                cmd.apply_eq_command(EqBandCommand::SetParametricBand {
+                    channel: EqChannel::StereoLinked,
+                    band: 2,
+                    freq_hz,
+                    gain_db: 3.0,
+                    q: 2.2,
+                    filter_type: sonora_core::BiquadFilterType::Peaking,
+                });
+                self.state.dsp_bypass = cmd.is_dsp_bypassed();
+            }
             ControlAction::SelectEqChannel(ch) => {
                 self.eq_cursor_channel = ch;
             }

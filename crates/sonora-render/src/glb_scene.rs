@@ -232,6 +232,14 @@ impl GlbScene {
         let model = rec.effective_matrix();
         let batch_index = rec.batch_index;
         let instance_index = rec.instance_index;
+        let control_index = rec.control_index;
+        let new_aabb = control_index.map(|_| rec.world_aabb(model));
+        if let (Some(ci), Some((min, max))) = (control_index, new_aabb) {
+            if let Some(ctrl) = self.controls.get_mut(ci) {
+                ctrl.min = min;
+                ctrl.max = max;
+            }
+        }
         if let Some(batch) = self.batches.get_mut(batch_index) {
             if let Some(inst) = batch.instances.get_mut(instance_index) {
                 inst.model = model.to_cols_array_2d();
@@ -240,6 +248,28 @@ impl GlbScene {
             }
         }
         true
+    }
+
+    /// Returns the manually dragged normalized value for a control if the user has engaged it.
+    pub fn control_manual_value(&self, name: &str) -> Option<f32> {
+        self.controls
+            .iter()
+            .find(|c| c.name == name)
+            .and_then(|c| c.manual_engaged.then_some(c.normalized_value))
+    }
+
+    /// Updates a control's normalized value during automated tracking without setting `manual_engaged`.
+    pub fn sync_control_normalized(&mut self, name: &str, norm_01: f32) {
+        if let Some(ctrl) = self.controls.iter_mut().find(|c| c.name == name) {
+            ctrl.normalized_value = norm_01.clamp(0.0, 1.0);
+        }
+    }
+
+    /// Releases a manual drag override on a control so automated tracking can resume.
+    pub fn clear_control_manual(&mut self, name: &str) {
+        if let Some(ctrl) = self.controls.iter_mut().find(|c| c.name == name) {
+            ctrl.manual_engaged = false;
+        }
     }
 
     /// Uploads every dirty instanced batch with a single `queue.write_buffer` per batch.
@@ -258,7 +288,10 @@ impl GlbScene {
     /// Vertical slot travel (meters) for 1-DIN car micro-faders (`Fader_0..8`, `±6 mm`).
     pub const MICRO_FADER_TRAVEL_METERS: f32 = 0.012;
 
-    /// Updates a picked knob/fader/button instance transform and uploads directly to GPU via its `NodeInstanceRecord`.
+    /// Horizontal travel (meters) for `blueprint` articulated 3D cursor straightedge (`Cursor_Rule`).
+    pub const CURSOR_RULE_TRAVEL_METERS: f32 = 0.336;
+
+    /// Updates a picked knob/fader/button/cursor instance transform and uploads directly to GPU via its `NodeInstanceRecord`.
     pub fn set_control_visual(&mut self, queue: &wgpu::Queue, control_idx: usize, norm_val: f32, active: bool) {
         let (node_name, v) = {
             let Some(ctrl) = self.controls.get_mut(control_idx) else {
@@ -266,6 +299,9 @@ impl GlbScene {
             };
             let v = norm_val.clamp(0.0, 1.0);
             ctrl.normalized_value = v;
+            if ctrl.name.starts_with("Cursor_Rule") {
+                ctrl.manual_engaged = true;
+            }
             (ctrl.name.clone(), v)
         };
         let Some(&node_idx) = self.node_lookup.get(&node_name) else {
@@ -285,6 +321,10 @@ impl GlbScene {
             };
             let offset = Vec3::new(0.0, (v - 0.5) * travel, 0.0);
             let _ = self.set_node_translation(queue, &node_name, offset);
+            self.upload_node_record(queue, node_idx, Some(if active { 1.0 } else { 0.0 }));
+        } else if node_name.starts_with("Cursor_Rule") {
+            self.nodes[node_idx].local_translation =
+                Vec3::new((v - 0.5) * Self::CURSOR_RULE_TRAVEL_METERS, 0.0, 0.0);
             self.upload_node_record(queue, node_idx, Some(if active { 1.0 } else { 0.0 }));
         } else if node_name.starts_with("Button_") {
             self.nodes[node_idx].local_translation =
@@ -698,6 +738,7 @@ impl PbrSharedPipeline {
                         instance_index: inst_idx,
                         base_translation: raw.base_t,
                         normalized_value: 0.5,
+                        manual_engaged: false,
                     });
                     Some(ci)
                 } else {
@@ -724,6 +765,7 @@ impl PbrSharedPipeline {
                 || mat_name.contains("vfd")
                 || mat_name.contains("oel")
                 || mat_name.contains("minimeters");
+            let is_liquid_mercury = mat_name.contains("liquid_mercury");
             let is_sculpture_emitter = mat_name.contains("sculpture_emitter");
             let is_backlit = mat_name.contains("backlit");
             let is_glass = mat_name.contains("glass") || mat.alpha_mode() == gltf::material::AlphaMode::Blend;
@@ -751,7 +793,9 @@ impl PbrSharedPipeline {
                     mat.emissive_factor()[0],
                     mat.emissive_factor()[1],
                     mat.emissive_factor()[2],
-                    if is_sculpture_emitter {
+                    if is_liquid_mercury {
+                        4.0
+                    } else if is_sculpture_emitter {
                         3.0
                     } else if is_display {
                         1.0
@@ -761,24 +805,32 @@ impl PbrSharedPipeline {
                         0.0
                     },
                 ],
-                pbr_flags: [
-                    pbr.metallic_factor(),
-                    pbr.roughness_factor(),
-                    if is_metal { 0.78 } else { 0.0 },
-                    if is_lacquer {
-                        0.94
-                    } else if is_wood {
-                        0.85
-                    } else {
-                        0.0
-                    },
-                ],
-                glass_flags: [
-                    if is_glass { 1.0 } else { 0.0 },
-                    1.52,
-                    if is_lacquer { 0.045 } else { 0.09 },
-                    1.12,
-                ],
+                pbr_flags: if is_liquid_mercury {
+                    [1.0, 0.04, 0.0, 1.0]
+                } else {
+                    [
+                        pbr.metallic_factor(),
+                        pbr.roughness_factor(),
+                        if is_metal { 0.78 } else { 0.0 },
+                        if is_lacquer {
+                            0.94
+                        } else if is_wood {
+                            0.85
+                        } else {
+                            0.0
+                        },
+                    ]
+                },
+                glass_flags: if is_liquid_mercury {
+                    [0.0, 1.52, 0.04, 1.30]
+                } else {
+                    [
+                        if is_glass { 1.0 } else { 0.0 },
+                        1.52,
+                        if is_lacquer { 0.045 } else { 0.09 },
+                        1.12,
+                    ]
+                },
             };
             let mat_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("sonora_glb_mat_uniform"),

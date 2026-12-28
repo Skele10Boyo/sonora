@@ -177,7 +177,8 @@ pub fn verify_catalog_uv_and_tilt_hygiene() -> Result<(), String> {
         let glb_path = Path::new(preset.glb_path.ok_or_else(|| format!("{id}: missing glb_path"))?);
         let (doc, buffers, _) =
             gltf::import(glb_path).map_err(|e| format!("{id}: gltf::import failed: {e}"))?;
-        let is_w11 = preset.display_kind.is_wave11_rta_sculpture();
+        let is_w11 = preset.display_kind.is_wave11_rta_sculpture()
+            || preset.display_kind.is_wave12_rta_sculpture();
 
         for mesh in doc.meshes() {
             let mesh_name = mesh.name().unwrap_or("");
@@ -299,7 +300,7 @@ pub fn verify_catalog_uv_and_tilt_hygiene() -> Result<(), String> {
     }
 
     println!(
-        "[PASS] UV & Tilt Hygiene Gate: {wave11_checked} Wave 11 strict (0 UV intrusions, >=8px mip-gutter, Display/Glass aligned) + {legacy_checked} legacy standalone checks clean"
+        "[PASS] UV & Tilt Hygiene Gate: {wave11_checked} Wave 11+12 strict (0 UV intrusions, >=8px mip-gutter, Display/Glass aligned) + {legacy_checked} legacy standalone checks clean"
     );
     Ok(())
 }

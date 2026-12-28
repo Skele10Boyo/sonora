@@ -14,8 +14,8 @@ use crate::displays::{
     CarVfdWave07Pipelines, CarVfdWave07Runtime, CarVfdWave08Pipelines, CarVfdWave08Runtime,
     DiegeticBounceLight, DisplayController, DisplayControllerRegistry, HardwareDisplayCompute,
     MasteringWave09Pipelines, MasteringWave09Runtime, MasteringWave10Pipelines,
-    MasteringWave10Runtime, RtaWave11Provider, SonyVfdWave01Pipelines, SonyVfdWave01Runtime,
-    SonyVfdWave02Pipelines, SonyVfdWave02Runtime,
+    MasteringWave10Runtime, RtaWave11Provider, RtaWave12Provider, SonyVfdWave01Pipelines,
+    SonyVfdWave01Runtime, SonyVfdWave02Pipelines, SonyVfdWave02Runtime,
 };
 use crate::glb_scene::{CameraUniform, GlbScene, PbrSharedPipeline};
 use crate::ibl::StudioIblResources;
@@ -138,6 +138,7 @@ impl SonoraRenderer {
         let wave10_mastering_pipes = MasteringWave10Pipelines::new(&device, &audio_group0);
         let mut controller_registry = DisplayControllerRegistry::new();
         controller_registry.register(RtaWave11Provider::new(&device, &audio_group0));
+        controller_registry.register(RtaWave12Provider::new(&device, &audio_group0));
         let pbr = PbrSharedPipeline::new(&device, &audio_group0, &ibl);
         let sanctuary_pipe = SanctuaryPipeline::new(&device, &audio_group0, &pbr);
         let wangan_pipe = WanganPipeline::new(&device, &audio_group0, &pbr);
