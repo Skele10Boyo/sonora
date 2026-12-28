@@ -13,8 +13,13 @@ pub use audio_gpu::{
     AudioGroup0Resources, AudioTexturePacker, AudioUniformBlock, HeadlessRenderContext,
     AUDIO_TEX_HEIGHT, AUDIO_TEX_TEXELS, AUDIO_TEX_WIDTH, GROUP0_WGSL_HEADER,
 };
-pub use displays::{HardwareDisplayCompute, VfdOverlayUniform};
-pub use glb_scene::{CameraUniform, GlbScene, InstanceData, PbrSharedPipeline, VertexPbr};
+pub use displays::{
+    HardwareDisplayCompute, SonyVfdWave01Pipelines, SonyVfdWave01Runtime, SonyWave01VfdUniform,
+    VfdOverlayUniform,
+};
+pub use glb_scene::{
+    CameraUniform, GlbScene, InstanceData, NodeInstanceRecord, PbrSharedPipeline, VertexPbr,
+};
 pub use ibl::StudioIblResources;
 pub use minimeters::{MiniMetersPipeline, MiniMetersRuntime, MM_TEX_H, MM_TEX_W};
 pub use picking::{
@@ -124,5 +129,47 @@ mod tests {
             .expect("expected headless Vulkan/Lavapipe wgpu adapter");
         verify_ieee754_hdr_sanitize_gpu(&ctx.device, &ctx.queue)
             .expect("IEEE-754 hdr_sanitize.wgsl must scrub hostile bit patterns");
+    }
+
+    #[test]
+    fn glb_named_node_articulation_updates_instance_matrix_o1() {
+        use glam::{Quat, Vec3};
+        let mut renderer = SonoraRenderer::new_headless(
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            None,
+        )
+        .expect("headless renderer");
+        renderer
+            .load_preset_glb(
+                std::path::Path::new("../../assets/models/hw-str-d2020.glb"),
+                sonora_core::HardwareDisplayKind::VfdStrD2020,
+            )
+            .expect("load hw-str-d2020.glb");
+        let scene = renderer.active_scene.as_mut().unwrap();
+        assert!(scene.has_node("Knob_Volume"));
+        let base_mat = scene.node_model_matrix("Knob_Volume").unwrap();
+
+        assert!(scene.set_node_rotation(
+            &renderer.queue,
+            "Knob_Volume",
+            Quat::from_rotation_z(0.75)
+        ));
+        assert!(scene.set_node_translation(
+            &renderer.queue,
+            "Knob_Volume",
+            Vec3::new(0.0, 0.012, -0.004)
+        ));
+        assert!(scene.set_node_scale(
+            &renderer.queue,
+            "Knob_Volume",
+            Vec3::new(1.1, 1.1, 1.0)
+        ));
+        assert!(!scene.set_node_rotation(&renderer.queue, "DoesNotExist", Quat::IDENTITY));
+
+        let updated = scene.node_model_matrix("Knob_Volume").unwrap();
+        assert_ne!(base_mat, updated);
+        let base_p = base_mat.w_axis.truncate();
+        let upd_p = updated.w_axis.truncate();
+        assert!((upd_p - (base_p + Vec3::new(0.0, 0.012, -0.004))).length() < 1.0e-5);
     }
 }

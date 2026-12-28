@@ -62,9 +62,22 @@ pub enum HardwareDisplayKind {
     None,
     VfdCyanCoral,
     VfdStrD2020,
+    VfdTaE1000Esd,
+    VfdTaE2000Esd,
+    VfdStrD1011S,
+    VfdStrAv850,
     OelDotMatrix,
     CrtPhosphorScope,
     MiniMetersQuad,
+}
+
+impl HardwareDisplayKind {
+    pub const fn is_sony_wave01(self) -> bool {
+        matches!(
+            self,
+            Self::VfdTaE1000Esd | Self::VfdTaE2000Esd | Self::VfdStrD1011S | Self::VfdStrAv850
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

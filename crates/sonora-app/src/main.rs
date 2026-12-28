@@ -28,6 +28,7 @@ struct WindowedState {
     camera: TripodOrbitCamera,
     audio: SonoraAudioRuntime,
     preset_index: usize,
+    master_volume_norm: f32,
     modifiers: ModifiersState,
     cursor_pos: (f32, f32),
     left_down: bool,
@@ -52,8 +53,28 @@ impl WindowedState {
         let v = norm.clamp(0.0, 1.0);
         match action {
             ControlAction::Volume => {
+                self.master_volume_norm = v;
                 cmd.set_reverb_wet(v * 0.65);
                 self.renderer.set_master_volume_norm(v);
+            }
+            ControlAction::Balance => {
+                let tilt_db = (v - 0.5) * 9.0;
+                cmd.apply_eq_command(sonora_audio::EqBandCommand::SetParametricBand {
+                    channel: sonora_core::EqChannel::LeftOrMid,
+                    band: 3,
+                    freq_hz: sonora_core::DEFAULT_PARAMETRIC_5_FREQS_HZ[3],
+                    gain_db: -tilt_db,
+                    q: 0.85,
+                    filter_type: sonora_core::BiquadFilterType::Peaking,
+                });
+                cmd.apply_eq_command(sonora_audio::EqBandCommand::SetParametricBand {
+                    channel: sonora_core::EqChannel::RightOrSide,
+                    band: 3,
+                    freq_hz: sonora_core::DEFAULT_PARAMETRIC_5_FREQS_HZ[3],
+                    gain_db: tilt_db,
+                    q: 0.85,
+                    filter_type: sonora_core::BiquadFilterType::Peaking,
+                });
             }
             ControlAction::BassEq => cmd.apply_eq_command(sonora_audio::EqBandCommand::SetGraphicBand {
                 band: 1,
@@ -83,6 +104,76 @@ impl WindowedState {
                     filter_type: ft,
                 });
             }
+            ControlAction::StepVolumeUp | ControlAction::StepVolumeDown => {
+                let delta = if matches!(action, ControlAction::StepVolumeUp) {
+                    0.08
+                } else {
+                    -0.08
+                };
+                self.master_volume_norm = (self.master_volume_norm + delta).clamp(0.0, 1.0);
+                cmd.set_reverb_wet(self.master_volume_norm * 0.55);
+                self.renderer.set_master_volume_norm(self.master_volume_norm);
+            }
+            ControlAction::StepBassUp | ControlAction::StepBassDown => {
+                let delta = if matches!(action, ControlAction::StepBassUp) {
+                    2.5
+                } else {
+                    -2.5
+                };
+                let next_g = (cmd.graphic_band_db(1) + delta).clamp(-12.0, 12.0);
+                cmd.apply_eq_command(sonora_audio::EqBandCommand::SetGraphicBand {
+                    band: 1,
+                    gain_db: next_g,
+                });
+                let next_p = (cmd.parametric_band_l(0).gain_db + delta).clamp(-12.0, 12.0);
+                cmd.apply_eq_command(sonora_audio::EqBandCommand::SetParametricBand {
+                    channel: sonora_core::EqChannel::StereoLinked,
+                    band: 0,
+                    freq_hz: sonora_core::DEFAULT_PARAMETRIC_5_FREQS_HZ[0],
+                    gain_db: next_p,
+                    q: 0.85,
+                    filter_type: sonora_core::BiquadFilterType::LowShelf,
+                });
+            }
+            ControlAction::StepTrebleUp | ControlAction::StepTrebleDown => {
+                let delta = if matches!(action, ControlAction::StepTrebleUp) {
+                    2.5
+                } else {
+                    -2.5
+                };
+                let next_g = (cmd.graphic_band_db(8) + delta).clamp(-12.0, 12.0);
+                cmd.apply_eq_command(sonora_audio::EqBandCommand::SetGraphicBand {
+                    band: 8,
+                    gain_db: next_g,
+                });
+                let next_p = (cmd.parametric_band_l(4).gain_db + delta).clamp(-12.0, 12.0);
+                cmd.apply_eq_command(sonora_audio::EqBandCommand::SetParametricBand {
+                    channel: sonora_core::EqChannel::StereoLinked,
+                    band: 4,
+                    freq_hz: sonora_core::DEFAULT_PARAMETRIC_5_FREQS_HZ[4],
+                    gain_db: next_p,
+                    q: 0.85,
+                    filter_type: sonora_core::BiquadFilterType::HighShelf,
+                });
+            }
+            ControlAction::StepParametricEq { band, up } => {
+                let idx = band.min(4);
+                let delta = if up { 2.5 } else { -2.5 };
+                let ft = match idx {
+                    0 => sonora_core::BiquadFilterType::LowShelf,
+                    4 => sonora_core::BiquadFilterType::HighShelf,
+                    _ => sonora_core::BiquadFilterType::Peaking,
+                };
+                let next_p = (cmd.parametric_band_l(idx).gain_db + delta).clamp(-12.0, 12.0);
+                cmd.apply_eq_command(sonora_audio::EqBandCommand::SetParametricBand {
+                    channel: sonora_core::EqChannel::StereoLinked,
+                    band: idx,
+                    freq_hz: sonora_core::DEFAULT_PARAMETRIC_5_FREQS_HZ[idx],
+                    gain_db: next_p,
+                    q: 0.85,
+                    filter_type: ft,
+                });
+            }
             ControlAction::ToggleBypass => {
                 if cmd.is_dsp_bypassed() {
                     cmd.set_dsp_bypass(false);
@@ -95,7 +186,7 @@ impl WindowedState {
                 cmd.set_reverb_wet(0.28);
             }
             ControlAction::ToggleDbfb => {
-                let next = v > 0.5;
+                let next = !cmd.is_dbfb_enabled();
                 cmd.set_dbfb(next, if next { 6.5 } else { 0.0 });
             }
             ControlAction::ToggleSurround => {
@@ -197,6 +288,7 @@ impl ApplicationHandler for SonoraWinitApp {
             camera: TripodOrbitCamera::new(p0.tripod, p0.bounds),
             audio,
             preset_index: 0,
+            master_volume_norm: 0.72,
             modifiers: ModifiersState::empty(),
             cursor_pos: (0.0, 0.0),
             left_down: false,
@@ -262,7 +354,15 @@ impl ApplicationHandler for SonoraWinitApp {
                                     match hit.action {
                                         ControlAction::ToggleBypass
                                         | ControlAction::SelectVenue(_)
-                                        | ControlAction::ToggleDbfb => {
+                                        | ControlAction::ToggleDbfb
+                                        | ControlAction::ToggleSurround
+                                        | ControlAction::StepVolumeUp
+                                        | ControlAction::StepVolumeDown
+                                        | ControlAction::StepBassUp
+                                        | ControlAction::StepBassDown
+                                        | ControlAction::StepTrebleUp
+                                        | ControlAction::StepTrebleDown
+                                        | ControlAction::StepParametricEq { .. } => {
                                             st.apply_control(hit.action, 1.0);
                                         }
                                         _ => {

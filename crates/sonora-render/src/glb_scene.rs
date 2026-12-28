@@ -80,10 +80,55 @@ pub struct InstancedBatch {
     pub triangle_count: u32,
 }
 
+/// Runtime transform record for a named glTF node instance allowing O(1) local articulation
+/// without re-uploading vertex buffers.
+#[derive(Clone, Debug)]
+pub struct NodeInstanceRecord {
+    pub batch_index: usize,
+    pub instance_index: usize,
+    pub parent_world: Mat4,
+    pub base_translation: Vec3,
+    pub base_rotation: Quat,
+    pub base_scale: Vec3,
+    pub local_translation: Vec3,
+    pub local_rotation: Quat,
+    pub local_scale: Vec3,
+    pub local_aabb: (Vec3, Vec3),
+    pub control_index: Option<usize>,
+}
+
+impl NodeInstanceRecord {
+    pub fn effective_matrix(&self) -> Mat4 {
+        let t = self.base_translation + self.base_rotation * self.local_translation;
+        let r = self.base_rotation * self.local_rotation;
+        let s = self.base_scale * self.local_scale;
+        self.parent_world * Mat4::from_scale_rotation_translation(s, r, t)
+    }
+
+    fn world_aabb(&self, model: Mat4) -> (Vec3, Vec3) {
+        let (lmin, lmax) = self.local_aabb;
+        let mut w_min = Vec3::splat(f32::MAX);
+        let mut w_max = Vec3::splat(f32::MIN);
+        for mask in 0..8 {
+            let corner = Vec3::new(
+                if mask & 1 == 0 { lmin.x } else { lmax.x },
+                if mask & 2 == 0 { lmin.y } else { lmax.y },
+                if mask & 4 == 0 { lmin.z } else { lmax.z },
+            );
+            let wp = model.transform_point3(corner);
+            w_min = w_min.min(wp);
+            w_max = w_max.max(wp);
+        }
+        (w_min - Vec3::splat(0.004), w_max + Vec3::splat(0.004))
+    }
+}
+
 /// Active-only glTF 2.0 `.glb` scene resources dropped immediately on preset switch.
 pub struct GlbScene {
     pub batches: Vec<InstancedBatch>,
     pub controls: Vec<InteractiveControl>,
+    pub nodes: Vec<NodeInstanceRecord>,
+    pub node_lookup: HashMap<String, usize>,
     pub total_triangles: u32,
     pub vram_bytes: u64,
     _textures: Vec<wgpu::Texture>,
@@ -95,33 +140,89 @@ impl GlbScene {
         self.batches.len() as u32
     }
 
-    /// Updates a picked knob/fader/button instance transform and uploads directly to GPU.
-    pub fn set_control_visual(&mut self, queue: &wgpu::Queue, control_idx: usize, norm_val: f32, active: bool) {
-        let Some(ctrl) = self.controls.get_mut(control_idx) else {
-            return;
-        };
-        let v = norm_val.clamp(0.0, 1.0);
-        ctrl.normalized_value = v;
-        let rot = if ctrl.name.starts_with("Knob_") {
-            Quat::from_rotation_z((v - 0.5) * 4.5)
-        } else {
-            Quat::IDENTITY
-        };
-        let mut t = ctrl.base_translation;
-        if ctrl.name.starts_with("Fader_") {
-            t.y += (v - 0.5) * 0.028;
-        } else if ctrl.name.starts_with("Button_") && active {
-            t.z -= 0.002;
+    pub fn has_node(&self, name: &str) -> bool {
+        self.node_lookup.contains_key(name)
+    }
+
+    pub fn node_model_matrix(&self, name: &str) -> Option<Mat4> {
+        let &idx = self.node_lookup.get(name)?;
+        self.nodes.get(idx).map(NodeInstanceRecord::effective_matrix)
+    }
+
+    fn upload_node_record(&mut self, queue: &wgpu::Queue, node_idx: usize, active_glow: Option<f32>) {
+        let rec = &self.nodes[node_idx];
+        let model = rec.effective_matrix();
+        if let Some(ci) = rec.control_index {
+            let (min, max) = rec.world_aabb(model);
+            if let Some(ctrl) = self.controls.get_mut(ci) {
+                ctrl.min = min;
+                ctrl.max = max;
+            }
         }
-        let model = Mat4::from_translation(t) * Mat4::from_quat(rot);
-        if let Some(batch) = self.batches.get_mut(ctrl.batch_index) {
-            if let Some(inst) = batch.instances.get_mut(ctrl.instance_index) {
+        if let Some(batch) = self.batches.get_mut(rec.batch_index) {
+            if let Some(inst) = batch.instances.get_mut(rec.instance_index) {
                 inst.model = model.to_cols_array_2d();
-                inst.params[1] = if active { 1.0 } else { 0.0 };
-                let offset = (ctrl.instance_index * std::mem::size_of::<InstanceData>()) as u64;
+                if let Some(glow) = active_glow {
+                    inst.params[1] = glow;
+                }
+                let offset = (rec.instance_index * std::mem::size_of::<InstanceData>()) as u64;
                 queue.write_buffer(&batch.instance_buf, offset, bytemuck::bytes_of(inst));
             }
         }
+    }
+
+    /// O(1) runtime local rotation override on a named glTF node without vertex buffer re-uploads.
+    pub fn set_node_rotation(&mut self, queue: &wgpu::Queue, name: &str, local_rot: Quat) -> bool {
+        let Some(&idx) = self.node_lookup.get(name) else {
+            return false;
+        };
+        self.nodes[idx].local_rotation = local_rot;
+        self.upload_node_record(queue, idx, None);
+        true
+    }
+
+    /// O(1) runtime local translation offset override on a named glTF node without vertex buffer re-uploads.
+    pub fn set_node_translation(&mut self, queue: &wgpu::Queue, name: &str, local_offset: Vec3) -> bool {
+        let Some(&idx) = self.node_lookup.get(name) else {
+            return false;
+        };
+        self.nodes[idx].local_translation = local_offset;
+        self.upload_node_record(queue, idx, None);
+        true
+    }
+
+    /// O(1) runtime local scale override on a named glTF node without vertex buffer re-uploads.
+    pub fn set_node_scale(&mut self, queue: &wgpu::Queue, name: &str, local_scale: Vec3) -> bool {
+        let Some(&idx) = self.node_lookup.get(name) else {
+            return false;
+        };
+        self.nodes[idx].local_scale = local_scale;
+        self.upload_node_record(queue, idx, None);
+        true
+    }
+
+    /// Updates a picked knob/fader/button instance transform and uploads directly to GPU via its `NodeInstanceRecord`.
+    pub fn set_control_visual(&mut self, queue: &wgpu::Queue, control_idx: usize, norm_val: f32, active: bool) {
+        let (node_name, v) = {
+            let Some(ctrl) = self.controls.get_mut(control_idx) else {
+                return;
+            };
+            let v = norm_val.clamp(0.0, 1.0);
+            ctrl.normalized_value = v;
+            (ctrl.name.clone(), v)
+        };
+        let Some(&node_idx) = self.node_lookup.get(&node_name) else {
+            return;
+        };
+        if node_name.starts_with("Knob_") {
+            self.nodes[node_idx].local_rotation = Quat::from_rotation_z((v - 0.5) * 4.5);
+        } else if node_name.starts_with("Fader_") {
+            self.nodes[node_idx].local_translation = Vec3::new(0.0, (v - 0.5) * 0.028, 0.0);
+        } else if node_name.starts_with("Button_") {
+            self.nodes[node_idx].local_translation =
+                Vec3::new(0.0, 0.0, if active { -0.0018 } else { 0.0 });
+        }
+        self.upload_node_record(queue, node_idx, Some(if active { 1.0 } else { 0.0 }));
     }
 }
 
@@ -371,22 +472,66 @@ impl PbrSharedPipeline {
             tex_views.push(view);
         }
 
-        // Group node instances by mesh_index for hardware instancing (<= 15 draw calls)
-        let mut groups: HashMap<usize, Vec<(String, Mat4, Vec3)>> = HashMap::new();
-        for node in doc.nodes() {
+        // Walk glTF scene hierarchy recursively preserving parent_world, base TRS, and node order
+        struct RawNodeInstance {
+            name: String,
+            parent_world: Mat4,
+            base_t: Vec3,
+            base_r: Quat,
+            base_s: Vec3,
+            world_mat: Mat4,
+        }
+
+        fn visit_node(
+            node: gltf::Node<'_>,
+            parent_world: Mat4,
+            visited: &mut std::collections::HashSet<usize>,
+            groups: &mut HashMap<usize, Vec<RawNodeInstance>>,
+        ) {
+            if !visited.insert(node.index()) {
+                return;
+            }
+            let (t, r, s) = node.transform().decomposed();
+            let base_t = Vec3::from(t);
+            let base_r = Quat::from_xyzw(r[0], r[1], r[2], r[3]);
+            let base_s = Vec3::from(s);
+            let local_mat = Mat4::from_scale_rotation_translation(base_s, base_r, base_t);
+            let world_mat = parent_world * local_mat;
             if let Some(mesh) = node.mesh() {
-                let (t, r, s) = node.transform().decomposed();
-                let tv = Vec3::from(t);
-                let rq = Quat::from_xyzw(r[0], r[1], r[2], r[3]);
-                let sv = Vec3::from(s);
-                let mat = Mat4::from_scale_rotation_translation(sv, rq, tv);
                 let name = node.name().unwrap_or("Node").to_string();
-                groups.entry(mesh.index()).or_default().push((name, mat, tv));
+                groups.entry(mesh.index()).or_default().push(RawNodeInstance {
+                    name,
+                    parent_world,
+                    base_t,
+                    base_r,
+                    base_s,
+                    world_mat,
+                });
+            }
+            for child in node.children() {
+                visit_node(child, world_mat, visited, groups);
+            }
+        }
+
+        // Group node instances by mesh_index for hardware instancing (<= 15 draw calls)
+        let mut groups: HashMap<usize, Vec<RawNodeInstance>> = HashMap::new();
+        let mut visited_nodes = std::collections::HashSet::new();
+        for scene in doc.scenes() {
+            for root in scene.nodes() {
+                visit_node(root, Mat4::IDENTITY, &mut visited_nodes, &mut groups);
+            }
+        }
+        // Include any unreferenced nodes at identity parent_world
+        for node in doc.nodes() {
+            if !visited_nodes.contains(&node.index()) {
+                visit_node(node, Mat4::IDENTITY, &mut visited_nodes, &mut groups);
             }
         }
 
         let mut batches = Vec::new();
         let mut controls = Vec::new();
+        let mut nodes = Vec::new();
+        let mut node_lookup = HashMap::new();
         let mut total_triangles = 0u32;
 
         let mut mesh_indices: Vec<usize> = groups.keys().copied().collect();
@@ -453,25 +598,46 @@ impl PbrSharedPipeline {
             let entries = groups.remove(&mesh_idx).unwrap();
             let batch_idx = batches.len();
             let mut instances = Vec::with_capacity(entries.len());
-            for (inst_idx, (node_name, model, base_t)) in entries.into_iter().enumerate() {
+            for (inst_idx, raw) in entries.into_iter().enumerate() {
                 instances.push(InstanceData {
-                    model: model.to_cols_array_2d(),
+                    model: raw.world_mat.to_cols_array_2d(),
                     params: [1.0, 0.0, 0.0, 0.0],
                 });
-                if let Some(action) = classify_control_name(&node_name) {
-                    let w_min = model.transform_point3(local_min);
-                    let w_max = model.transform_point3(local_max);
+                let rec_base = NodeInstanceRecord {
+                    batch_index: batch_idx,
+                    instance_index: inst_idx,
+                    parent_world: raw.parent_world,
+                    base_translation: raw.base_t,
+                    base_rotation: raw.base_r,
+                    base_scale: raw.base_s,
+                    local_translation: Vec3::ZERO,
+                    local_rotation: Quat::IDENTITY,
+                    local_scale: Vec3::ONE,
+                    local_aabb: (local_min, local_max),
+                    control_index: None,
+                };
+                let control_index = if let Some(action) = classify_control_name(&raw.name) {
+                    let (w_min, w_max) = rec_base.world_aabb(raw.world_mat);
+                    let ci = controls.len();
                     controls.push(InteractiveControl {
-                        name: node_name,
+                        name: raw.name.clone(),
                         action,
-                        min: w_min.min(w_max) - Vec3::splat(0.004),
-                        max: w_min.max(w_max) + Vec3::splat(0.004),
+                        min: w_min,
+                        max: w_max,
                         batch_index: batch_idx,
                         instance_index: inst_idx,
-                        base_translation: base_t,
+                        base_translation: raw.base_t,
                         normalized_value: 0.5,
                     });
-                }
+                    Some(ci)
+                } else {
+                    None
+                };
+                let node_idx = nodes.len();
+                let mut rec = rec_base;
+                rec.control_index = control_index;
+                nodes.push(rec);
+                node_lookup.insert(raw.name, node_idx);
             }
 
             let instance_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -576,6 +742,8 @@ impl PbrSharedPipeline {
         Ok(GlbScene {
             batches,
             controls,
+            nodes,
+            node_lookup,
             total_triangles,
             vram_bytes,
             _textures: uploaded_textures,

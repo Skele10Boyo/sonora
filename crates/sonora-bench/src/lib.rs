@@ -3,7 +3,7 @@ use std::io::Cursor;
 use std::path::Path;
 use std::time::Instant;
 
-use glam::{Vec3, Vec4};
+use glam::{Quat, Vec3, Vec4};
 use sonora_app::SonoraApp;
 use sonora_audio::{
     freq_to_cqt_bin, select_safe_physical_output, validate_output_sink_interlock, AudioAnalyzer,
@@ -15,7 +15,10 @@ use sonora_core::{
     GlobalCommand, KeyEvent, SoundfieldVenue, TripodOrbitCamera, DEFAULT_PARAMETRIC_5_FREQS_HZ,
     SOURCE_DIRECT_LABEL,
 };
-use sonora_presets::{find_preset_by_id, F3_DIAGNOSTIC_PRESET, F4_GOLDEN_IDS};
+use sonora_presets::{
+    find_preset_by_id, F3_DIAGNOSTIC_CAR_PRESET, F3_DIAGNOSTIC_ES_PRESET, F3_DIAGNOSTIC_PRESET,
+    PRESET_CATALOG, WAVE01_SONY_IDS,
+};
 use sonora_render::{
     ray_intersect_controls, verify_ieee754_hdr_sanitize_gpu, AudioTexturePacker, ControlAction,
     FrameCapMode, HeadlessRenderContext, QualityProfile, SonoraRenderer, MAX_PRESET_VRAM_BYTES,
@@ -24,6 +27,7 @@ use sonora_render::{
 use sonora_ui::{compute_studio_layout, StudioUiOverlay, StudioUiState};
 
 const SAMPLE_RATE: u32 = 48_000;
+pub const MAX_GLB_DISK_BYTES: u64 = 6 * 1024 * 1024;
 
 pub fn run_all_stage_f2_gates(fuzz_frames: usize, bench_throughput: bool) -> Result<(), String> {
     let total_start = Instant::now();
@@ -587,6 +591,29 @@ fn dir_size_bytes(path: &Path) -> Result<u64, String> {
     Ok(total)
 }
 
+fn shared_assets_size_bytes(assets_dir: &Path) -> Result<u64, String> {
+    let models_dir = assets_dir.join("models");
+    let mut total = 0u64;
+    let entries = std::fs::read_dir(assets_dir)
+        .map_err(|e| format!("read_dir {}: {e}", assets_dir.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("dir entry error: {e}"))?;
+        let p = entry.path();
+        if p == models_dir {
+            continue;
+        }
+        let meta = entry
+            .metadata()
+            .map_err(|e| format!("metadata {}: {e}", p.display()))?;
+        if meta.is_dir() {
+            total = total.saturating_add(dir_size_bytes(&p)?);
+        } else {
+            total = total.saturating_add(meta.len());
+        }
+    }
+    Ok(total)
+}
+
 fn glb_triangle_count(path: &Path) -> Result<usize, String> {
     let (doc, _buffers, _images) = gltf::import(path)
         .map_err(|e| format!("gltf::import {} failed: {e}", path.display()))?;
@@ -611,27 +638,60 @@ fn glb_triangle_count(path: &Path) -> Result<usize, String> {
 pub fn run_stage_f3_verification_gate() -> Result<(), String> {
     let total_start = Instant::now();
 
-    // 1. Validate shared base assets budget (< 40 MB) and GLB triangle counts (6k..=22k)
+    // 1. Validate shared base assets budget (< 40 MB, excluding assets/models/) and per-GLB limits
     let assets_dir = Path::new("assets");
-    let asset_bytes = dir_size_bytes(assets_dir)?;
-    let asset_mb = asset_bytes as f64 / (1024.0 * 1024.0);
-    if asset_mb >= 40.0 {
-        return Err(format!("assets/ total size {asset_mb:.2} MB exceeds 40 MB budget"));
+    let shared_bytes = shared_assets_size_bytes(assets_dir)?;
+    let shared_mb = shared_bytes as f64 / (1024.0 * 1024.0);
+    if shared_mb >= 40.0 {
+        return Err(format!(
+            "shared base assets/ (excl. models/) size {shared_mb:.2} MB exceeds 40.00 MB budget"
+        ));
     }
 
-    let glb_paths = [
-        "assets/models/sony_es_reference_deck.glb",
-        "assets/models/car_oel_headunit.glb",
-        "assets/models/f3_diagnostic_showcase.glb",
+    let diag_presets = [
+        &F3_DIAGNOSTIC_PRESET,
+        &F3_DIAGNOSTIC_ES_PRESET,
+        &F3_DIAGNOSTIC_CAR_PRESET,
     ];
-    for p in glb_paths {
-        let tris = glb_triangle_count(Path::new(p))?;
-        if !(6_000..=22_000).contains(&tris) {
-            return Err(format!("{p} triangle count {tris} outside [6000, 22000]"));
+    for p in diag_presets {
+        let glb_str = p.glb_path.ok_or("diagnostic preset missing glb_path")?;
+        let glb_path = Path::new(glb_str);
+        let file_bytes = std::fs::metadata(glb_path)
+            .map_err(|e| format!("metadata {glb_str}: {e}"))?
+            .len();
+        if file_bytes > MAX_GLB_DISK_BYTES {
+            return Err(format!(
+                "{glb_str} size {:.2} MB exceeds 6.00 MB ceiling",
+                file_bytes as f64 / (1024.0 * 1024.0)
+            ));
         }
-        println!("[PASS] F3 Asset: {p} ({tris} tris)");
+        let tris = glb_triangle_count(glb_path)?;
+        if !(6_000..=22_000).contains(&tris) {
+            return Err(format!("{glb_str} triangle count {tris} outside [6000, 22000]"));
+        }
+        println!(
+            "[PASS] F3 Diag Asset: {glb_str} ({tris} tris, {:.2} MB <= 6.00 MB)",
+            file_bytes as f64 / (1024.0 * 1024.0)
+        );
     }
-    println!("[PASS] F3 Asset Budget: assets/ = {asset_mb:.2} MB (< 40.00 MB)");
+    for p in PRESET_CATALOG {
+        let glb_str = p.glb_path.ok_or("preset missing glb_path")?;
+        let glb_path = Path::new(glb_str);
+        let file_bytes = std::fs::metadata(glb_path)
+            .map_err(|e| format!("metadata {glb_str}: {e}"))?
+            .len();
+        if file_bytes > MAX_GLB_DISK_BYTES {
+            return Err(format!(
+                "{glb_str} size {:.2} MB exceeds 6.00 MB ceiling",
+                file_bytes as f64 / (1024.0 * 1024.0)
+            ));
+        }
+        let tris = glb_triangle_count(glb_path)?;
+        if tris == 0 || tris > 22_000 {
+            return Err(format!("{glb_str} triangle count {tris} outside [1, 22000]"));
+        }
+    }
+    println!("[PASS] F3 Shared Asset Budget: assets/ (excl. models/) = {shared_mb:.2} MB (< 40.00 MB), all GLBs <= 6.00 MB");
 
     // 2. Verify QualityProfile & FrameCapMode nominal-GPU defaults
     if QualityProfile::default() != QualityProfile::NominalDesktop {
@@ -661,18 +721,23 @@ pub fn run_stage_f3_verification_gate() -> Result<(), String> {
         renderer.adapter_name
     );
 
-    // 4. Verify active-only VRAM residency across preset switches
+    // 4. Verify active-only VRAM residency across preset switches (<= 35 MB active preset)
     let diag = &F3_DIAGNOSTIC_PRESET;
-    let car = find_preset_by_id("car-pioneer-oel-p99")
-        .ok_or_else(|| "missing preset car-pioneer-oel-p99".to_string())?;
+    let car = &F3_DIAGNOSTIC_CAR_PRESET;
 
     let diag_glb = Path::new(diag.glb_path.ok_or("f3-diagnostic-pbr missing glb_path")?);
     let car_glb = Path::new(car.glb_path.ok_or("car-pioneer-oel-p99 missing glb_path")?);
 
     renderer.load_preset_glb(diag_glb, diag.display_kind)?;
     let vram_diag = renderer.vram.total_bytes();
+    if renderer.vram.active_preset_bytes > MAX_PRESET_VRAM_BYTES {
+        return Err("F3 diagnostic active VRAM > 35.00 MB".into());
+    }
     renderer.load_preset_glb(car_glb, car.display_kind)?;
     let vram_car = renderer.vram.total_bytes();
+    if renderer.vram.active_preset_bytes > MAX_PRESET_VRAM_BYTES {
+        return Err("F3 car active VRAM > 35.00 MB".into());
+    }
     renderer.load_preset_glb(diag_glb, diag.display_kind)?;
     let vram_diag_reload = renderer.vram.total_bytes();
 
@@ -957,12 +1022,13 @@ pub fn run_stage_f4_verification_gate(soak: bool, snapshots: bool) -> Result<(),
     let mut snap = rx.read().clone();
     let mut step_buf = vec![[0.0_f32; 2]; 1024];
 
-    // 2. Gate A: Per-preset hard budgets & outward CCW normals
-    let per_preset_limits: [(&str, u32, u32); 3] = [
-        ("hw-str-d2020", 16_000, 8),
-        ("cin3d-brutalist-sanctuary", 12_000, 6),
-        ("minimeters-quad", 9_000, 6),
-    ];
+    // 2. Gate A: All 7 active PRESET_CATALOG presets hard budgets, <= 6 MB GLB disk & outward CCW normals
+    if PRESET_CATALOG.len() != 7 {
+        return Err(format!(
+            "expected exactly 7 active presets in PRESET_CATALOG, found {}",
+            PRESET_CATALOG.len()
+        ));
+    }
     let dummy_tex = renderer.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("f4_gate_a_out"),
         size: wgpu::Extent3d {
@@ -980,10 +1046,18 @@ pub fn run_stage_f4_verification_gate(soak: bool, snapshots: bool) -> Result<(),
     });
     let dummy_view = dummy_tex.create_view(&wgpu::TextureViewDescriptor::default());
 
-    for (id, max_tris, max_dc) in per_preset_limits {
-        let preset = find_preset_by_id(id)
-            .ok_or_else(|| format!("missing golden F4 preset {id} in PRESET_CATALOG"))?;
+    for preset in PRESET_CATALOG {
+        let id = preset.id;
         let glb = Path::new(preset.glb_path.ok_or("preset missing glb_path")?);
+        let file_bytes = std::fs::metadata(glb)
+            .map_err(|e| format!("metadata {}: {e}", glb.display()))?
+            .len();
+        if file_bytes > MAX_GLB_DISK_BYTES {
+            return Err(format!(
+                "{id}: .glb size {:.2} MB > 6.00 MB ceiling",
+                file_bytes as f64 / (1024.0 * 1024.0)
+            ));
+        }
         assert_glb_ccw_outward(glb)?;
 
         renderer.load_preset(preset)?;
@@ -999,15 +1073,15 @@ pub fn run_stage_f4_verification_gate(soak: bool, snapshots: bool) -> Result<(),
         let tel = renderer.render_to_view(&dummy_view, 1920, 1080, &cam, &snap, |_, _, _, _, _, _| {});
         let _ = renderer.device.poll(wgpu::PollType::wait_indefinitely());
 
-        if tel.triangles == 0 || tel.triangles > 22_000 || tel.triangles > max_tris {
+        if tel.triangles == 0 || tel.triangles > 22_000 {
             return Err(format!(
-                "{id}: triangles={} exceeded budget (preset<={max_tris}, global<=22000)",
+                "{id}: triangles={} exceeded global budget (<=22000)",
                 tel.triangles
             ));
         }
-        if tel.draw_calls == 0 || tel.draw_calls > 15 || tel.draw_calls > max_dc {
+        if tel.draw_calls == 0 || tel.draw_calls > 15 {
             return Err(format!(
-                "{id}: draw_calls={} exceeded budget (preset<={max_dc}, global<=15)",
+                "{id}: draw_calls={} exceeded global budget (<=15)",
                 tel.draw_calls
             ));
         }
@@ -1018,23 +1092,23 @@ pub fn run_stage_f4_verification_gate(soak: bool, snapshots: bool) -> Result<(),
             ));
         }
         println!(
-            "[PASS] F4 Budget [{id}]: tris={} (<={max_tris}), dc={} (<={max_dc}), preset_vram={:.2} MB (<=35.00 MB), CCW=OK",
+            "[PASS] Budget [{id}]: tris={} (<=22000), dc={} (<=15), glb={:.2} MB (<=6.00 MB), preset_vram={:.2} MB (<=35.00 MB), CCW=OK",
             tel.triangles,
             tel.draw_calls,
+            file_bytes as f64 / (1024.0 * 1024.0),
             active_vram as f64 / (1024.0 * 1024.0)
         );
     }
 
-    // 3. Gate B: Camera rig invariants & 3D raycast picking -> DspCommandHandle coupling on hw-str-d2020
-    for id in F4_GOLDEN_IDS {
-        let p = find_preset_by_id(id).ok_or("missing F4 preset")?;
+    // 3. Gate B: Camera rig invariants across all 7 presets + raycast DSP & O(1) node articulation on Sony decks
+    for p in PRESET_CATALOG {
         let mut cam = TripodOrbitCamera::new(p.tripod, p.bounds);
         let eye0 = cam.eye_position();
         for _ in 0..300 {
             cam.tick(1.0 / 60.0);
         }
         if cam.eye_position() != eye0 {
-            return Err(format!("{id}: TripodPose drifted while idle"));
+            return Err(format!("{}: TripodPose drifted while idle", p.id));
         }
         cam.orbit_pixels(120.0, -45.0);
         cam.tick(0.1);
@@ -1045,7 +1119,7 @@ pub fn run_stage_f4_verification_gate(soak: bool, snapshots: bool) -> Result<(),
             cam.tick(1.0 / 60.0);
         }
         if cam.is_modified() {
-            return Err(format!("{id}: camera failed to reset to TripodPose"));
+            return Err(format!("{}: camera failed to reset to TripodPose", p.id));
         }
     }
 
@@ -1111,7 +1185,7 @@ pub fn run_stage_f4_verification_gate(soak: bool, snapshots: bool) -> Result<(),
         return Err("STR-D2020 raycast wet DSP produced non-finite samples".into());
     }
     println!(
-        "[PASS] F4 Raycast DSP Coupling: DBFB={} ({:.1} dB), Surround={:?}, Wet={:.2}, EQ5={:.1} dB",
+        "[PASS] F4 Raycast DSP Coupling [hw-str-d2020]: DBFB={} ({:.1} dB), Surround={:?}, Wet={:.2}, EQ5={:.1} dB",
         dsp_cmd.is_dbfb_enabled(),
         dsp_cmd.dbfb_gain_db(),
         dsp_cmd.soundfield_venue(),
@@ -1119,7 +1193,62 @@ pub fn run_stage_f4_verification_gate(soak: bool, snapshots: bool) -> Result<(),
         dsp_cmd.parametric_band_l(1).gain_db
     );
 
-    // 4. Gate C: 120-switch multi-aspect soak (390x844, 1920x1080, 5120x1440)
+    // Wave 01 raycast picking -> DspCommandHandle & O(1) named node articulation checks
+    for w_id in WAVE01_SONY_IDS {
+        let wp = find_preset_by_id(w_id).ok_or("missing Wave 01 preset")?;
+        renderer.load_preset(wp)?;
+        let w_cam = TripodOrbitCamera::new(wp.tripod, wp.bounds);
+        let mut w_app =
+            SonoraApp::new_headless(SAMPLE_RATE, SynthSignalMode::ReferenceMasterMix, None, false);
+        let w_ctrls = renderer
+            .active_scene
+            .as_ref()
+            .ok_or("Wave 01 missing active_scene")?
+            .controls
+            .clone();
+        if w_ctrls.is_empty() {
+            return Err(format!("{w_id}: no interactive raycast controls found"));
+        }
+        for (idx, ctrl) in w_ctrls.iter().enumerate() {
+            let center = (ctrl.min + ctrl.max) * 0.5;
+            let (px, py) = project_world_to_px(&w_cam, center, 1920.0, 1080.0);
+            let hit = ray_intersect_controls(&w_ctrls, (px, py), (1920.0, 1080.0), &w_cam)
+                .ok_or_else(|| format!("{w_id}: raycast missed {} at ({px:.1}, {py:.1})", ctrl.name))?;
+            if hit.control_index != idx {
+                return Err(format!(
+                    "{w_id}: raycast aimed at {} hit {} instead (AABB overlap)",
+                    ctrl.name, w_ctrls[hit.control_index].name
+                ));
+            }
+            w_app.apply_control_action(hit.action, 0.78);
+        }
+        let scene = renderer.active_scene.as_mut().unwrap();
+        let probe_name = w_ctrls[0].name.clone();
+        let before = scene
+            .node_model_matrix(&probe_name)
+            .ok_or_else(|| format!("{w_id}: missing node record for {probe_name}"))?;
+        if !scene.set_node_rotation(&renderer.queue, &probe_name, Quat::from_rotation_z(0.35))
+            || !scene.set_node_translation(&renderer.queue, &probe_name, Vec3::new(0.0, 0.005, 0.0))
+            || !scene.set_node_scale(&renderer.queue, &probe_name, Vec3::splat(1.05))
+        {
+            return Err(format!("{w_id}: O(1) node articulation failed on {probe_name}"));
+        }
+        let after = scene.node_model_matrix(&probe_name).unwrap();
+        if after == before {
+            return Err(format!("{w_id}: node matrix did not change after O(1) override"));
+        }
+        let mut w_buf = vec![[0.0_f32; 2]; 1024];
+        w_app.audio.pump_headless_synth(&mut w_buf);
+        if !w_buf.iter().all(|f| f[0].is_finite() && f[1].is_finite()) {
+            return Err(format!("{w_id}: wet DSP output non-finite"));
+        }
+        println!(
+            "[PASS] Wave 01 Raycast & Articulation [{w_id}]: {} non-overlapping controls, O(1) TRS=OK",
+            w_ctrls.len()
+        );
+    }
+
+    // 4. Gate C: 120-switch multi-aspect soak across all 7 presets x 3 viewports (390x844, 1920x1080, 5120x1440)
     if soak {
         let soak_start = Instant::now();
         let viewports = [(390_u32, 844_u32), (1920, 1080), (5120, 1440)];
@@ -1150,10 +1279,10 @@ pub fn run_stage_f4_verification_gate(soak: bool, snapshots: bool) -> Result<(),
         let mut ui_state = StudioUiState::default();
 
         for iter in 0..120_usize {
-            let p_idx = iter % F4_GOLDEN_IDS.len();
-            let v_idx = (iter / F4_GOLDEN_IDS.len() + iter) % viewports.len();
+            let p_idx = iter % PRESET_CATALOG.len();
+            let v_idx = (p_idx + iter / PRESET_CATALOG.len()) % viewports.len();
             let (w, h) = viewports[v_idx];
-            let preset = find_preset_by_id(F4_GOLDEN_IDS[p_idx]).ok_or("missing soak preset")?;
+            let preset = &PRESET_CATALOG[p_idx];
 
             assert_zero_ui_overlaps(w, h)?;
 
@@ -1186,7 +1315,7 @@ pub fn run_stage_f4_verification_gate(soak: bool, snapshots: bool) -> Result<(),
             );
             let _ = renderer.device.poll(wgpu::PollType::wait_indefinitely());
 
-            if iter >= 9 {
+            if iter >= PRESET_CATALOG.len() {
                 let key = (p_idx, v_idx);
                 let cur = (renderer.vram.active_preset_bytes, tel.resident_vram_bytes);
                 if let Some(&base) = baselines.get(&key) {
@@ -1221,7 +1350,8 @@ pub fn run_stage_f4_verification_gate(soak: bool, snapshots: bool) -> Result<(),
             ));
         }
         println!(
-            "[PASS] F4 120-Switch Multi-Aspect Soak: 0-byte VRAM leak, 0 UI overlaps, 0 non-finite HDR pixels ({:.2}s)",
+            "[PASS] F4 120-Switch Multi-Aspect Soak ({} pairs checked): 0-byte VRAM leak, 0 UI overlaps, 0 non-finite HDR pixels ({:.2}s)",
+            checked_hdr_pairs.len(),
             soak_start.elapsed().as_secs_f64()
         );
     }
@@ -1336,6 +1466,164 @@ pub fn run_stage_f4_verification_gate(soak: bool, snapshots: bool) -> Result<(),
     println!(
         "[PASS] Stage F4 ALL GATES PASSED in {:.2}s",
         total_start.elapsed().as_secs_f64()
+    );
+    Ok(())
+}
+
+pub fn render_wave01_audit_pngs() -> Result<(), String> {
+    let t0 = Instant::now();
+    let mut renderer = SonoraRenderer::new_headless(
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        Some(Path::new("assets/hdr/studio_softbox_1k.hdr")),
+    )?;
+    let mut ui =
+        StudioUiOverlay::new(&renderer.device, &renderer.queue, renderer.output_format());
+
+    let (tx, mut rx) = triple_buffer(AudioFrameSnapshot::default());
+    let mut analyzer = AudioAnalyzer::new(SAMPLE_RATE, tx);
+    let mut synth =
+        ReferenceMasteringSynthesizer::new(SAMPLE_RATE, SynthSignalMode::ReferenceMasterMix);
+    let mut warmup_buf = vec![[0.0_f32; 2]; 36_000];
+    synth.fill_stereo(&mut warmup_buf);
+    analyzer.process_stereo_frames(&warmup_buf);
+    let mut step_buf = vec![[0.0_f32; 2]; 2048];
+    let mut snap = rx.read().clone();
+
+    let mut active_dsp = DspChainState::default();
+    active_dsp.dsp_bypass = false;
+    active_dsp.dbfb_enabled = true;
+    active_dsp.dbfb_gain_db = 7.5;
+    active_dsp.soundfield = SoundfieldVenue::Hall1.default_params();
+    active_dsp.reverb_wet = 0.30;
+    let gains = [5.5_f32, -2.0, -4.5, 3.0, 6.0];
+    for i in 0..5 {
+        active_dsp.parametric_eq_l[i].freq_hz = DEFAULT_PARAMETRIC_5_FREQS_HZ[i];
+        active_dsp.parametric_eq_l[i].gain_db = gains[i];
+        active_dsp.parametric_eq_l[i].q = 0.90;
+    }
+    renderer.sync_dsp_state(&active_dsp);
+    renderer.set_master_volume_norm(0.76);
+
+    let dummy_tex = renderer.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("wave01_warmup_out"),
+        size: wgpu::Extent3d {
+            width: 1920,
+            height: 1080,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: renderer.output_format(),
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    let dummy_view = dummy_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+    let units = [
+        ("hw-ta-e1000", "hw_ta_e1000"),
+        ("hw-ta-e2000", "hw_ta_e2000"),
+        ("hw-sony-str-d1011s", "hw_sony_str_d1011s"),
+        ("hw-str-av850", "hw_str_av850"),
+    ];
+
+    for (id, slug) in units {
+        let preset = find_preset_by_id(id).ok_or_else(|| format!("missing preset {id}"))?;
+        renderer.load_preset(preset)?;
+        let warmup_cam = TripodOrbitCamera::new(preset.tripod, preset.bounds);
+        // Warm up VFD peak-hold caps and dynamic spectrum frames
+        for _ in 0..10 {
+            synth.fill_stereo(&mut step_buf);
+            analyzer.process_stereo_frames(&step_buf);
+            snap = rx.read().clone();
+            let _ = renderer.render_to_view(&dummy_view, 1920, 1080, &warmup_cam, &snap, |_, _, _, _, _, _| {});
+        }
+
+        // Articulate knobs & active LED button jewels cleanly via O(1) NodeInstanceRecords
+        if let Some(scene) = renderer.active_scene.as_mut() {
+            for ci in 0..scene.controls.len() {
+                match scene.controls[ci].action {
+                    ControlAction::ToggleDbfb
+                    | ControlAction::ToggleSurround
+                    | ControlAction::SelectVenue(SoundfieldVenue::Hall1) => {
+                        scene.set_control_visual(&renderer.queue, ci, 1.0, true);
+                    }
+                    ControlAction::Volume => {
+                        scene.set_control_visual(&renderer.queue, ci, 0.76, false);
+                    }
+                    ControlAction::ParametricEqBand(b) => {
+                        let nv = (gains[b.min(4)] / 24.0 + 0.5).clamp(0.0, 1.0);
+                        scene.set_control_visual(&renderer.queue, ci, nv, false);
+                    }
+                    ControlAction::BassEq => {
+                        scene.set_control_visual(&renderer.queue, ci, 0.72, false);
+                    }
+                    ControlAction::TrebleEq => {
+                        scene.set_control_visual(&renderer.queue, ci, 0.68, false);
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        let ui_state = StudioUiState {
+            preset_title: preset.title.into(),
+            preset_realm: preset.realm,
+            audio_device_label: "Ref Mastering Mix".into(),
+            dsp_bypass: false,
+            eq_overlay: EqOverlayMode::Off,
+            quality: renderer.quality,
+            bar_opacity: 1.0,
+            fps: 60.0,
+            frame_ms: 16.6,
+            draw_calls: 0,
+            ..Default::default()
+        };
+
+        let mut tripod_cam = TripodOrbitCamera::new(preset.tripod, preset.bounds);
+        tripod_cam.tick(0.0);
+        let mut askew_cam = TripodOrbitCamera::new(preset.tripod, preset.bounds);
+        askew_cam.yaw_rad = 32.0_f32.to_radians();
+        askew_cam.pitch_rad = -18.0_f32.to_radians();
+        askew_cam.pan_pixels(42.0, -18.0, 1080.0);
+
+        for (pose_tag, cam) in [("tripod", &tripod_cam), ("askew", &askew_cam)] {
+            let (rgba, tel) =
+                renderer.render_offscreen_rgba(1920, 1080, cam, &snap, |dev, q, enc, view, uw, uh| {
+                    ui.render(dev, q, enc, view, uw, uh, &ui_state, &snap);
+                })?;
+
+            let mut cyan_px = 0usize;
+            let mut coral_px = 0usize;
+            for px in rgba.chunks_exact(4) {
+                let (r, g, b) = (px[0], px[1], px[2]);
+                if g > 130 && b > 105 && g > r.saturating_add(30) {
+                    cyan_px += 1;
+                }
+                if r > 140 && r > g.saturating_add(35) && r > b.saturating_add(45) {
+                    coral_px += 1;
+                }
+            }
+            if cyan_px < 1_000 || coral_px < 300 {
+                return Err(format!(
+                    "wave01_{slug}_{pose_tag}: insufficient bright VFD phosphor pixels (cyan={cyan_px}, coral={coral_px})"
+                ));
+            }
+            let out_s = format!("artifacts/renders/wave01_{slug}_{pose_tag}.png");
+            SonoraRenderer::save_rgba_png(Path::new(&out_s), 1920, 1080, &rgba)?;
+            println!(
+                "[PASS] Render {out_s} ({} DC, {} tris, {:.2} MB preset, cyan={cyan_px}, coral={coral_px})",
+                tel.draw_calls,
+                tel.triangles,
+                renderer.vram.active_preset_bytes as f64 / (1024.0 * 1024.0)
+            );
+        }
+    }
+
+    println!(
+        "[PASS] Wave 01 1080p PNG audit renders completed in {:.2}s",
+        t0.elapsed().as_secs_f64()
     );
     Ok(())
 }

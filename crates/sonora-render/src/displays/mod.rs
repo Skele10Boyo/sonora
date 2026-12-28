@@ -1,3 +1,9 @@
+pub mod sony_vfd_wave01;
+
+pub use sony_vfd_wave01::{
+    SonyVfdWave01Pipelines, SonyVfdWave01Runtime, SonyWave01VfdUniform,
+};
+
 use bytemuck::{Pod, Zeroable};
 use sonora_core::{fin0, AudioFrameSnapshot, DspChainState, HardwareDisplayKind, SoundfieldVenue};
 
@@ -106,14 +112,14 @@ impl HardwareDisplayCompute {
             })
         };
 
-        let vfd_pipeline = make_pipe("vfd_compute", &layout, include_str!("shaders/vfd_compute.wgsl"));
+        let vfd_pipeline = make_pipe("vfd_compute", &layout, include_str!("../shaders/vfd_compute.wgsl"));
         let vfd_str_pipeline = make_pipe(
             "vfd_str_d2020",
             &layout_str,
-            include_str!("shaders/vfd_str_d2020.wgsl"),
+            include_str!("../shaders/vfd_str_d2020.wgsl"),
         );
-        let oel_pipeline = make_pipe("oel_compute", &layout, include_str!("shaders/oel_compute.wgsl"));
-        let crt_pipeline = make_pipe("crt_compute", &layout, include_str!("shaders/crt_compute.wgsl"));
+        let oel_pipeline = make_pipe("oel_compute", &layout, include_str!("../shaders/oel_compute.wgsl"));
+        let crt_pipeline = make_pipe("crt_compute", &layout, include_str!("../shaders/crt_compute.wgsl"));
 
         let make_tex = |label: &str, w: u32, h: u32| {
             let tex = device.create_texture(&wgpu::TextureDescriptor {
@@ -291,7 +297,12 @@ impl HardwareDisplayCompute {
         kind: HardwareDisplayKind,
     ) {
         let (pipeline, bg, w, h) = match kind {
-            HardwareDisplayKind::None | HardwareDisplayKind::MiniMetersQuad => return,
+            HardwareDisplayKind::None
+            | HardwareDisplayKind::MiniMetersQuad
+            | HardwareDisplayKind::VfdTaE1000Esd
+            | HardwareDisplayKind::VfdTaE2000Esd
+            | HardwareDisplayKind::VfdStrD1011S
+            | HardwareDisplayKind::VfdStrAv850 => return,
             HardwareDisplayKind::VfdCyanCoral => {
                 (&self.vfd_pipeline, &self.bg_vfd, DISP_W_VFD, DISP_H_VFD)
             }

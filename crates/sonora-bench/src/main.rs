@@ -30,6 +30,10 @@ struct Cli {
     /// Export 1080p and 5K Tripod + Askew PNG snapshots for all 3 F4 golden archetypes.
     #[arg(long)]
     snapshots: bool,
+
+    /// Render and validate 1920x1080 Tripod + Askew PNGs for all 4 Wave 01 Sony VFD units.
+    #[arg(long)]
+    wave01_renders: bool,
 }
 
 fn main() {
@@ -60,7 +64,15 @@ fn main() {
         }
     }
 
+    if cli.wave01_renders {
+        ran_any = true;
+        if let Err(err) = sonora_bench::render_wave01_audit_pngs() {
+            eprintln!("[FAIL] {err}");
+            std::process::exit(1);
+        }
+    }
+
     if !ran_any {
-        println!("Run with --fuzz-audio, --verify-f3, and/or --verify-f4 [--soak] [--snapshots].");
+        println!("Run with --fuzz-audio, --verify-f3, --verify-f4 [--soak] [--snapshots], and/or --wave01-renders.");
     }
 }

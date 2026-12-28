@@ -20,6 +20,7 @@ pub struct SonoraApp {
     pub camera: TripodOrbitCamera,
     pub ui_state: StudioUiState,
     pub preset_index: usize,
+    pub master_volume_norm: f32,
     last_snapshot: AudioFrameSnapshot,
     dbfb_toggle: bool,
 }
@@ -55,6 +56,7 @@ impl SonoraApp {
             camera,
             ui_state,
             preset_index: 0,
+            master_volume_norm: 0.72,
             last_snapshot: AudioFrameSnapshot::default(),
             dbfb_toggle: false,
         }
@@ -101,7 +103,28 @@ impl SonoraApp {
         let v = norm_val.clamp(0.0, 1.0);
         match action {
             ControlAction::Volume => {
+                self.master_volume_norm = v;
                 cmd.set_reverb_wet(v * 0.65);
+            }
+            ControlAction::Balance => {
+                let tilt_db = (v - 0.5) * 9.0; // +/- 4.5 dB differential trim
+                cmd.apply_eq_command(EqBandCommand::SetParametricBand {
+                    channel: sonora_core::EqChannel::LeftOrMid,
+                    band: 3,
+                    freq_hz: sonora_core::DEFAULT_PARAMETRIC_5_FREQS_HZ[3],
+                    gain_db: -tilt_db,
+                    q: 0.85,
+                    filter_type: sonora_core::BiquadFilterType::Peaking,
+                });
+                cmd.apply_eq_command(EqBandCommand::SetParametricBand {
+                    channel: sonora_core::EqChannel::RightOrSide,
+                    band: 3,
+                    freq_hz: sonora_core::DEFAULT_PARAMETRIC_5_FREQS_HZ[3],
+                    gain_db: tilt_db,
+                    q: 0.85,
+                    filter_type: sonora_core::BiquadFilterType::Peaking,
+                });
+                self.state.dsp_bypass = cmd.is_dsp_bypassed();
             }
             ControlAction::BassEq => {
                 cmd.apply_eq_command(EqBandCommand::SetGraphicBand {
@@ -133,6 +156,79 @@ impl SonoraApp {
                     band: idx,
                     freq_hz: sonora_core::DEFAULT_PARAMETRIC_5_FREQS_HZ[idx],
                     gain_db: (v - 0.5) * 24.0,
+                    q: 0.85,
+                    filter_type: ft,
+                });
+                self.state.dsp_bypass = cmd.is_dsp_bypassed();
+            }
+            ControlAction::StepVolumeUp | ControlAction::StepVolumeDown => {
+                let delta = if matches!(action, ControlAction::StepVolumeUp) {
+                    0.08
+                } else {
+                    -0.08
+                };
+                self.master_volume_norm = (self.master_volume_norm + delta).clamp(0.0, 1.0);
+                cmd.set_reverb_wet(self.master_volume_norm * 0.55);
+                self.state.dsp_bypass = cmd.is_dsp_bypassed();
+            }
+            ControlAction::StepBassUp | ControlAction::StepBassDown => {
+                let delta = if matches!(action, ControlAction::StepBassUp) {
+                    2.5
+                } else {
+                    -2.5
+                };
+                let next_g = (cmd.graphic_band_db(1) + delta).clamp(-12.0, 12.0);
+                cmd.apply_eq_command(EqBandCommand::SetGraphicBand {
+                    band: 1,
+                    gain_db: next_g,
+                });
+                let next_p = (cmd.parametric_band_l(0).gain_db + delta).clamp(-12.0, 12.0);
+                cmd.apply_eq_command(EqBandCommand::SetParametricBand {
+                    channel: sonora_core::EqChannel::StereoLinked,
+                    band: 0,
+                    freq_hz: sonora_core::DEFAULT_PARAMETRIC_5_FREQS_HZ[0],
+                    gain_db: next_p,
+                    q: 0.85,
+                    filter_type: sonora_core::BiquadFilterType::LowShelf,
+                });
+                self.state.dsp_bypass = cmd.is_dsp_bypassed();
+            }
+            ControlAction::StepTrebleUp | ControlAction::StepTrebleDown => {
+                let delta = if matches!(action, ControlAction::StepTrebleUp) {
+                    2.5
+                } else {
+                    -2.5
+                };
+                let next_g = (cmd.graphic_band_db(8) + delta).clamp(-12.0, 12.0);
+                cmd.apply_eq_command(EqBandCommand::SetGraphicBand {
+                    band: 8,
+                    gain_db: next_g,
+                });
+                let next_p = (cmd.parametric_band_l(4).gain_db + delta).clamp(-12.0, 12.0);
+                cmd.apply_eq_command(EqBandCommand::SetParametricBand {
+                    channel: sonora_core::EqChannel::StereoLinked,
+                    band: 4,
+                    freq_hz: sonora_core::DEFAULT_PARAMETRIC_5_FREQS_HZ[4],
+                    gain_db: next_p,
+                    q: 0.85,
+                    filter_type: sonora_core::BiquadFilterType::HighShelf,
+                });
+                self.state.dsp_bypass = cmd.is_dsp_bypassed();
+            }
+            ControlAction::StepParametricEq { band, up } => {
+                let idx = band.min(4);
+                let delta = if up { 2.5 } else { -2.5 };
+                let ft = match idx {
+                    0 => sonora_core::BiquadFilterType::LowShelf,
+                    4 => sonora_core::BiquadFilterType::HighShelf,
+                    _ => sonora_core::BiquadFilterType::Peaking,
+                };
+                let next_p = (cmd.parametric_band_l(idx).gain_db + delta).clamp(-12.0, 12.0);
+                cmd.apply_eq_command(EqBandCommand::SetParametricBand {
+                    channel: sonora_core::EqChannel::StereoLinked,
+                    band: idx,
+                    freq_hz: sonora_core::DEFAULT_PARAMETRIC_5_FREQS_HZ[idx],
+                    gain_db: next_p,
                     q: 0.85,
                     filter_type: ft,
                 });

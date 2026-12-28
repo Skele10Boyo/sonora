@@ -8,7 +8,7 @@ use sonora_core::{
 };
 
 use crate::audio_gpu::AudioGroup0Resources;
-use crate::displays::HardwareDisplayCompute;
+use crate::displays::{HardwareDisplayCompute, SonyVfdWave01Pipelines, SonyVfdWave01Runtime};
 use crate::glb_scene::{CameraUniform, GlbScene, PbrSharedPipeline};
 use crate::ibl::StudioIblResources;
 use crate::minimeters::{MiniMetersPipeline, MiniMetersRuntime};
@@ -36,6 +36,7 @@ pub struct SonoraRenderer {
     pub audio_group0: AudioGroup0Resources,
     pub ibl: StudioIblResources,
     pub displays: HardwareDisplayCompute,
+    pub wave01_vfd_pipes: SonyVfdWave01Pipelines,
     pub pbr: PbrSharedPipeline,
     pub sanctuary_pipe: SanctuaryPipeline,
     pub minimeters_pipe: MiniMetersPipeline,
@@ -46,10 +47,13 @@ pub struct SonoraRenderer {
     pub active_scene: Option<GlbScene>,
     pub sanctuary_rt: Option<SanctuaryRuntime>,
     pub minimeters_rt: Option<MiniMetersRuntime>,
+    pub wave01_vfd_rt: Option<SonyVfdWave01Runtime>,
     pub active_engine: SceneEngineKind,
     pub active_display: HardwareDisplayKind,
     pub vram: VramResidencyBudget,
     pub last_telemetry: FrameTelemetry,
+    last_dsp_state: DspChainState,
+    master_volume_norm: f32,
     start_instant: Instant,
     last_frame_instant: Instant,
 }
@@ -91,6 +95,7 @@ impl SonoraRenderer {
         let audio_group0 = AudioGroup0Resources::new(&device);
         let ibl = StudioIblResources::load_or_fallback(&device, &queue, hdr_path);
         let displays = HardwareDisplayCompute::new(&device, &audio_group0);
+        let wave01_vfd_pipes = SonyVfdWave01Pipelines::new(&device, &audio_group0);
         let pbr = PbrSharedPipeline::new(&device, &audio_group0, &ibl);
         let sanctuary_pipe = SanctuaryPipeline::new(&device, &audio_group0, &pbr);
         let minimeters_pipe = MiniMetersPipeline::new(&device, &audio_group0);
@@ -105,6 +110,7 @@ impl SonoraRenderer {
             audio_group0,
             ibl,
             displays,
+            wave01_vfd_pipes,
             pbr,
             sanctuary_pipe,
             minimeters_pipe,
@@ -115,6 +121,7 @@ impl SonoraRenderer {
             active_scene: None,
             sanctuary_rt: None,
             minimeters_rt: None,
+            wave01_vfd_rt: None,
             active_engine: SceneEngineKind::GlbHardwareDeck,
             active_display: HardwareDisplayKind::VfdCyanCoral,
             vram: VramResidencyBudget {
@@ -123,6 +130,8 @@ impl SonoraRenderer {
                 post_target_bytes: 0,
             },
             last_telemetry: FrameTelemetry::default(),
+            last_dsp_state: DspChainState::default(),
+            master_volume_norm: 0.72,
             start_instant: now,
             last_frame_instant: now,
         })
@@ -149,11 +158,21 @@ impl SonoraRenderer {
             let mm = self.minimeters_pipe.create_runtime(&self.device);
             preset_bytes = preset_bytes.saturating_add(mm.vram_bytes);
             self.minimeters_rt = Some(mm);
+        } else if preset.display_kind.is_sony_wave01() {
+            let mut rt = self
+                .wave01_vfd_pipes
+                .create_runtime(&self.device, preset.display_kind);
+            rt.master_volume_norm = self.master_volume_norm;
+            rt.sync_dsp_state(&self.last_dsp_state);
+            preset_bytes = preset_bytes.saturating_add(rt.vram_bytes);
+            self.wave01_vfd_rt = Some(rt);
         }
 
         if let Some(glb_path) = preset.glb_path {
             let disp_view = if let Some(ref mm) = self.minimeters_rt {
                 &mm.view
+            } else if let Some(ref wv) = self.wave01_vfd_rt {
+                &wv.view
             } else {
                 self.displays.active_view(preset.display_kind)
             };
@@ -180,10 +199,18 @@ impl SonoraRenderer {
             let mm = self.minimeters_pipe.create_runtime(&self.device);
             preset_bytes = preset_bytes.saturating_add(mm.vram_bytes);
             self.minimeters_rt = Some(mm);
+        } else if display.is_sony_wave01() {
+            let mut rt = self.wave01_vfd_pipes.create_runtime(&self.device, display);
+            rt.master_volume_norm = self.master_volume_norm;
+            rt.sync_dsp_state(&self.last_dsp_state);
+            preset_bytes = preset_bytes.saturating_add(rt.vram_bytes);
+            self.wave01_vfd_rt = Some(rt);
         }
 
         let disp_view = if let Some(ref mm) = self.minimeters_rt {
             &mm.view
+        } else if let Some(ref wv) = self.wave01_vfd_rt {
+            &wv.view
         } else {
             self.displays.active_view(display)
         };
@@ -200,15 +227,25 @@ impl SonoraRenderer {
         self.active_scene = None;
         self.sanctuary_rt = None;
         self.minimeters_rt = None;
+        self.wave01_vfd_rt = None;
         self.vram.active_preset_bytes = 0;
     }
 
     pub fn sync_dsp_state(&mut self, state: &DspChainState) {
+        self.last_dsp_state = state.clone();
         self.displays.sync_dsp_state(state);
+        if let Some(ref mut rt) = self.wave01_vfd_rt {
+            rt.sync_dsp_state(state);
+        }
     }
 
     pub fn set_master_volume_norm(&mut self, norm: f32) {
-        self.displays.master_volume_norm = norm.clamp(0.0, 1.0);
+        let clamped = norm.clamp(0.0, 1.0);
+        self.master_volume_norm = clamped;
+        self.displays.master_volume_norm = clamped;
+        if let Some(ref mut rt) = self.wave01_vfd_rt {
+            rt.master_volume_norm = clamped;
+        }
     }
 
     pub fn set_quality(&mut self, quality: QualityProfile) {
@@ -303,6 +340,21 @@ impl SonoraRenderer {
                 self.displays.update_vfd_str_uniform(&self.queue, snap, dt);
                 self.displays
                     .dispatch(&mut enc, &self.audio_group0, self.active_display);
+            }
+            HardwareDisplayKind::VfdTaE1000Esd
+            | HardwareDisplayKind::VfdTaE2000Esd
+            | HardwareDisplayKind::VfdStrD1011S
+            | HardwareDisplayKind::VfdStrAv850 => {
+                if let Some(ref mut wv_rt) = self.wave01_vfd_rt {
+                    self.wave01_vfd_pipes.update_and_dispatch(
+                        &self.queue,
+                        &mut enc,
+                        &self.audio_group0,
+                        wv_rt,
+                        snap,
+                        dt,
+                    );
+                }
             }
             HardwareDisplayKind::MiniMetersQuad => {
                 if let Some(ref mut mm_rt) = self.minimeters_rt {

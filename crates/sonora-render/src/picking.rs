@@ -4,10 +4,18 @@ use sonora_core::{SoundfieldVenue, TripodOrbitCamera};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ControlAction {
     Volume,
+    Balance,
     BassEq,
     TrebleEq,
     GraphicEqBand(usize),
     ParametricEqBand(usize),
+    StepVolumeUp,
+    StepVolumeDown,
+    StepBassUp,
+    StepBassDown,
+    StepTrebleUp,
+    StepTrebleDown,
+    StepParametricEq { band: usize, up: bool },
     ToggleBypass,
     SelectVenue(SoundfieldVenue),
     ToggleDbfb,
@@ -38,6 +46,8 @@ pub struct HitControl {
 pub fn classify_control_name(name: &str) -> Option<ControlAction> {
     if name.starts_with("Knob_Volume") {
         Some(ControlAction::Volume)
+    } else if name.starts_with("Knob_Balance") {
+        Some(ControlAction::Balance)
     } else if name.starts_with("Knob_Bass") {
         Some(ControlAction::BassEq)
     } else if name.starts_with("Knob_Treble") {
@@ -46,6 +56,26 @@ pub fn classify_control_name(name: &str) -> Option<ControlAction> {
         rest.parse::<usize>().ok().map(ControlAction::ParametricEqBand)
     } else if let Some(rest) = name.strip_prefix("Fader_Eq_") {
         rest.parse::<usize>().ok().map(ControlAction::GraphicEqBand)
+    } else if name.starts_with("Button_VolumeUp") {
+        Some(ControlAction::StepVolumeUp)
+    } else if name.starts_with("Button_VolumeDown") {
+        Some(ControlAction::StepVolumeDown)
+    } else if name.starts_with("Button_BassUp") {
+        Some(ControlAction::StepBassUp)
+    } else if name.starts_with("Button_BassDown") {
+        Some(ControlAction::StepBassDown)
+    } else if name.starts_with("Button_TrebleUp") {
+        Some(ControlAction::StepTrebleUp)
+    } else if name.starts_with("Button_TrebleDown") {
+        Some(ControlAction::StepTrebleDown)
+    } else if let Some(rest) = name.strip_prefix("Button_EqUp_") {
+        rest.parse::<usize>()
+            .ok()
+            .map(|band| ControlAction::StepParametricEq { band, up: true })
+    } else if let Some(rest) = name.strip_prefix("Button_EqDown_") {
+        rest.parse::<usize>()
+            .ok()
+            .map(|band| ControlAction::StepParametricEq { band, up: false })
     } else if name.starts_with("Button_Bypass") {
         Some(ControlAction::ToggleBypass)
     } else if name.starts_with("Button_Hall") {
@@ -56,6 +86,10 @@ pub fn classify_control_name(name: &str) -> Option<ControlAction> {
         Some(ControlAction::SelectVenue(SoundfieldVenue::JazzClub))
     } else if name.starts_with("Button_Church") {
         Some(ControlAction::SelectVenue(SoundfieldVenue::Church))
+    } else if name.starts_with("Button_Stadium") {
+        Some(ControlAction::SelectVenue(SoundfieldVenue::Stadium))
+    } else if name.starts_with("Button_Studio") {
+        Some(ControlAction::SelectVenue(SoundfieldVenue::Studio))
     } else if name.starts_with("Button_Dbfb") {
         Some(ControlAction::ToggleDbfb)
     } else if name.starts_with("Button_Surround") {

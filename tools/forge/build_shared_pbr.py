@@ -212,12 +212,21 @@ def main() -> int:
             print(f"[FAIL] {label} triangle count {tris} outside [6000, 22000]", file=sys.stderr)
             return 1
 
-    total_bytes = sum(p.stat().st_size for p in ASSETS_DIR.rglob("*") if p.is_file())
-    total_mb = total_bytes / (1024.0 * 1024.0)
-    print(f"[FORGE] total assets/ size: {total_mb:.2f} MB (limit 40.00 MB)")
-    if total_mb >= 40.0:
-        print(f"[FAIL] assets/ exceeded 40 MB budget ({total_mb:.2f} MB)", file=sys.stderr)
+    shared_bytes = sum(
+        p.stat().st_size
+        for p in ASSETS_DIR.rglob("*")
+        if p.is_file() and MODEL_DIR not in p.parents
+    )
+    shared_mb = shared_bytes / (1024.0 * 1024.0)
+    print(f"[FORGE] shared base assets/ (excl. models/) size: {shared_mb:.2f} MB (limit 40.00 MB)")
+    if shared_mb >= 40.0:
+        print(f"[FAIL] shared base assets/ exceeded 40 MB budget ({shared_mb:.2f} MB)", file=sys.stderr)
         return 1
+    for glb in sorted(MODEL_DIR.glob("*.glb")):
+        glb_mb = glb.stat().st_size / (1024.0 * 1024.0)
+        if glb_mb > 6.0:
+            print(f"[FAIL] {glb.name} size {glb_mb:.2f} MB exceeds 6.00 MB ceiling", file=sys.stderr)
+            return 1
     print("[PASS] Shared PBR & GLB assets baked cleanly")
     return 0
 

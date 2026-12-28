@@ -89,6 +89,14 @@ pub const F4_GOLDEN_IDS: [&str; 3] = [
     "minimeters-quad",
 ];
 
+/// Wave 01 Sony multi-band VFD spectrum preamps and receivers.
+pub const WAVE01_SONY_IDS: [&str; 4] = [
+    "hw-ta-e1000",
+    "hw-ta-e2000",
+    "hw-sony-str-d1011s",
+    "hw-str-av850",
+];
+
 /// Diagnostic showcase kept available strictly for Stage F3's verification test harness.
 /// Intentionally excluded from the user-facing `PRESET_CATALOG`.
 pub const F3_DIAGNOSTIC_PRESET: PresetMetadata = PresetMetadata {
@@ -113,7 +121,53 @@ pub const F3_DIAGNOSTIC_PRESET: PresetMetadata = PresetMetadata {
     params: DECK_PARAMS,
 };
 
-/// User-facing preset catalog containing exclusively bespoke scenes and real hardware decks.
+/// Diagnostic placeholder ES deck kept strictly for Stage F3 verification tests.
+pub const F3_DIAGNOSTIC_ES_PRESET: PresetMetadata = PresetMetadata {
+    id: "sony-es-ta-e9000",
+    title: "Sony ES Reference Deck (Diagnostic)",
+    subtitle: "TA-E9000 / SEQ-333ES Champagne VFD Mastering Console",
+    realm: VisualRealm::SonyEsHeritage,
+    engine: SceneEngineKind::GlbHardwareDeck,
+    display_kind: HardwareDisplayKind::VfdCyanCoral,
+    glb_path: Some("assets/models/sony_es_reference_deck.glb"),
+    material_set: "champagne_es_aluminum",
+    tripod: TripodPose {
+        target: Vec3::new(0.0, 0.0, 0.0),
+        yaw_rad: 0.24,
+        pitch_rad: -0.18,
+        distance: 0.74,
+        fov_y_rad: 0.628_318_55,
+        near: 0.02,
+        far: 40.0,
+    },
+    bounds: DECK_BOUNDS,
+    params: DECK_PARAMS,
+};
+
+/// Diagnostic placeholder OEL headunit kept strictly for Stage F3 verification tests.
+pub const F3_DIAGNOSTIC_CAR_PRESET: PresetMetadata = PresetMetadata {
+    id: "car-pioneer-oel-p99",
+    title: "Pioneer OEL Headunit (Diagnostic)",
+    subtitle: "256x64 Integer Dot-Matrix OEL + Brushed Satin Fascia",
+    realm: VisualRealm::CarAudioOel,
+    engine: SceneEngineKind::GlbHardwareDeck,
+    display_kind: HardwareDisplayKind::OelDotMatrix,
+    glb_path: Some("assets/models/car_oel_headunit.glb"),
+    material_set: "satin_black_hairline_aluminum",
+    tripod: TripodPose {
+        target: Vec3::new(0.0, 0.0, 0.0),
+        yaw_rad: -0.26,
+        pitch_rad: -0.14,
+        distance: 0.34,
+        fov_y_rad: 0.628_318_55,
+        near: 0.01,
+        far: 20.0,
+    },
+    bounds: DECK_BOUNDS,
+    params: DECK_PARAMS,
+};
+
+/// User-facing preset catalog containing exclusively bespoke scenes and real hardware decks (7 active).
 pub const PRESET_CATALOG: &[PresetMetadata] = &[
     PresetMetadata {
         id: "hw-str-d2020",
@@ -179,18 +233,18 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         params: METER_PARAMS,
     },
     PresetMetadata {
-        id: "sony-es-ta-e9000",
-        title: "Sony ES Reference Deck",
-        subtitle: "TA-E9000 / SEQ-333ES Champagne VFD Mastering Console",
+        id: "hw-ta-e1000",
+        title: "Sony TA-E1000ESD Preamp",
+        subtitle: "1989 Satin-Black ES + Rosewood · 10-Band RTA & D.R.C. Curve VFD",
         realm: VisualRealm::SonyEsHeritage,
         engine: SceneEngineKind::GlbHardwareDeck,
-        display_kind: HardwareDisplayKind::VfdCyanCoral,
-        glb_path: Some("assets/models/sony_es_reference_deck.glb"),
-        material_set: "champagne_es_aluminum",
+        display_kind: HardwareDisplayKind::VfdTaE1000Esd,
+        glb_path: Some("assets/models/hw-ta-e1000.glb"),
+        material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
-            target: Vec3::new(0.0, 0.0, 0.0),
-            yaw_rad: 0.24,
-            pitch_rad: -0.18,
+            target: Vec3::new(0.0, -0.006, -0.015),
+            yaw_rad: 0.22,
+            pitch_rad: -0.14,
             distance: 0.74,
             fov_y_rad: 0.628_318_55,
             near: 0.02,
@@ -200,22 +254,64 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         params: DECK_PARAMS,
     },
     PresetMetadata {
-        id: "car-pioneer-oel-p99",
-        title: "Pioneer OEL Headunit",
-        subtitle: "256x64 Integer Dot-Matrix OEL + Brushed Satin Fascia",
-        realm: VisualRealm::CarAudioOel,
+        id: "hw-ta-e2000",
+        title: "Sony TA-E2000ESD Preamp",
+        subtitle: "1992 Champagne ES + Rosewood · 10-Band RTA + 3-Band EQ Spline VFD",
+        realm: VisualRealm::SonyEsHeritage,
         engine: SceneEngineKind::GlbHardwareDeck,
-        display_kind: HardwareDisplayKind::OelDotMatrix,
-        glb_path: Some("assets/models/car_oel_headunit.glb"),
+        display_kind: HardwareDisplayKind::VfdTaE2000Esd,
+        glb_path: Some("assets/models/hw-ta-e2000.glb"),
+        material_set: "champagne_es_aluminum",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.006, -0.012),
+            yaw_rad: 0.20,
+            pitch_rad: -0.13,
+            distance: 0.74,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 40.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: DECK_PARAMS,
+    },
+    PresetMetadata {
+        id: "hw-sony-str-d1011s",
+        title: "Sony STR-D1011S Receiver",
+        subtitle: "1993 Charcoal Hi-Fi · 9-Band VFD · DBFB & Pro Logic Readout",
+        realm: VisualRealm::SonyEsHeritage,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::VfdStrD1011S,
+        glb_path: Some("assets/models/hw-sony-str-d1011s.glb"),
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
-            target: Vec3::new(0.0, 0.0, 0.0),
-            yaw_rad: -0.26,
+            target: Vec3::new(0.0, -0.008, -0.014),
+            yaw_rad: 0.20,
             pitch_rad: -0.14,
-            distance: 0.34,
+            distance: 0.68,
             fov_y_rad: 0.628_318_55,
-            near: 0.01,
-            far: 20.0,
+            near: 0.02,
+            far: 40.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: DECK_PARAMS,
+    },
+    PresetMetadata {
+        id: "hw-str-av850",
+        title: "Sony STR-AV850 Receiver",
+        subtitle: "1987 Architectural Grid · 7-Band VFD · Legato Linear Ladder",
+        realm: VisualRealm::SonyEsHeritage,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::VfdStrAv850,
+        glb_path: Some("assets/models/hw-str-av850.glb"),
+        material_set: "satin_black_hairline_aluminum",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.008, -0.012),
+            yaw_rad: 0.18,
+            pitch_rad: -0.13,
+            distance: 0.66,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 40.0,
         },
         bounds: DECK_BOUNDS,
         params: DECK_PARAMS,
@@ -236,20 +332,37 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn catalog_exposes_golden_trio_without_diagnostic_placeholders() {
+    fn catalog_exposes_seven_bespoke_presets_without_diagnostic_placeholders() {
+        assert_eq!(PRESET_CATALOG.len(), 7, "expected 7 active bespoke presets");
         for id in F4_GOLDEN_IDS {
             assert!(
                 find_preset_by_id(id).is_some(),
                 "missing golden F4 preset {id}"
             );
         }
-        assert!(
-            find_preset_by_id("f3-diagnostic-pbr").is_none(),
-            "diagnostic placeholder must not appear in user-facing PRESET_CATALOG"
-        );
+        for id in WAVE01_SONY_IDS {
+            assert!(
+                find_preset_by_id(id).is_some(),
+                "missing Wave 01 Sony preset {id}"
+            );
+        }
+        for diag_id in ["f3-diagnostic-pbr", "sony-es-ta-e9000", "car-pioneer-oel-p99"] {
+            assert!(
+                find_preset_by_id(diag_id).is_none(),
+                "diagnostic placeholder {diag_id} must not appear in user-facing PRESET_CATALOG"
+            );
+        }
         assert_eq!(
             F3_DIAGNOSTIC_PRESET.glb_path,
             Some("assets/models/f3_diagnostic_showcase.glb")
+        );
+        assert_eq!(
+            F3_DIAGNOSTIC_ES_PRESET.glb_path,
+            Some("assets/models/sony_es_reference_deck.glb")
+        );
+        assert_eq!(
+            F3_DIAGNOSTIC_CAR_PRESET.glb_path,
+            Some("assets/models/car_oel_headunit.glb")
         );
 
         let mut unique_glbs = HashSet::new();
@@ -263,6 +376,5 @@ mod tests {
         assert!(!presets_in_realm(VisualRealm::SonyEsHeritage).is_empty());
         assert!(!presets_in_realm(VisualRealm::SoundArt).is_empty());
         assert!(!presets_in_realm(VisualRealm::LabMastering).is_empty());
-        assert!(!presets_in_realm(VisualRealm::CarAudioOel).is_empty());
     }
 }
