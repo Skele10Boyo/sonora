@@ -1,11 +1,41 @@
 use sonora_audio::{DspCommandHandle, EqBandCommand, SonoraAudioRuntime, SynthSignalMode};
 use sonora_core::{
     AudioFrameSnapshot, DspChainState, EqChannel, GlobalCommand, GlobalShortcutRouter, KeyEvent,
-    PresetMetadata, SoundfieldVenue, TripodOrbitCamera, SEQ_7_TO_ISO_10_IDX,
+    PresetMetadata, PresetParamValue, SoundfieldVenue, TripodOrbitCamera, SEQ_7_TO_ISO_10_IDX,
 };
 use sonora_presets::PRESET_CATALOG;
-use sonora_render::{ControlAction, HeadlessRenderContext};
+use sonora_render::{ControlAction, HeadlessRenderContext, SonoraRenderer};
 use sonora_ui::StudioUiState;
+
+fn default_param_values(preset: &PresetMetadata) -> Vec<(&'static str, PresetParamValue)> {
+    preset
+        .params
+        .iter()
+        .map(|d| (d.id, d.kind.default_value()))
+        .collect()
+}
+
+fn format_ui_params(
+    preset: &PresetMetadata,
+    vals: &[(&'static str, PresetParamValue)],
+) -> Vec<(String, String, f32)> {
+    preset
+        .params
+        .iter()
+        .map(|d| {
+            let v = vals
+                .iter()
+                .find(|(id, _)| *id == d.id)
+                .map(|(_, v)| *v)
+                .unwrap_or_else(|| d.kind.default_value());
+            (
+                d.label.to_string(),
+                d.kind.format_value(v),
+                d.kind.to_normalized(v),
+            )
+        })
+        .collect()
+}
 
 /// Top-level Sonora Native application controller wiring:
 /// - Cold-boot `SOURCE DIRECT (DRY)` invariant
@@ -23,6 +53,7 @@ pub struct SonoraApp {
     pub master_volume_norm: f32,
     pub eq_cursor_band: usize,
     pub eq_cursor_channel: EqChannel,
+    pub active_param_values: Vec<(&'static str, PresetParamValue)>,
     last_snapshot: AudioFrameSnapshot,
     dbfb_toggle: bool,
 }
@@ -44,10 +75,12 @@ impl SonoraApp {
         };
         let preset = &PRESET_CATALOG[0];
         let camera = TripodOrbitCamera::new(preset.tripod, preset.bounds);
+        let active_param_values = default_param_values(preset);
         let ui_state = StudioUiState {
             preset_title: preset.title.into(),
             preset_realm: preset.realm,
             dsp_bypass: state.dsp_bypass,
+            tuning_params: format_ui_params(preset, &active_param_values),
             ..StudioUiState::default()
         };
 
@@ -61,6 +94,7 @@ impl SonoraApp {
             master_volume_norm: 0.72,
             eq_cursor_band: 4,
             eq_cursor_channel: EqChannel::StereoLinked,
+            active_param_values,
             last_snapshot: AudioFrameSnapshot::default(),
             dbfb_toggle: false,
         }
@@ -74,9 +108,46 @@ impl SonoraApp {
         self.preset_index = idx % PRESET_CATALOG.len();
         let p = &PRESET_CATALOG[self.preset_index];
         self.camera.set_home(p.tripod, p.bounds, true);
+        self.active_param_values = default_param_values(p);
         self.ui_state.preset_title = p.title.into();
         self.ui_state.preset_realm = p.realm;
+        self.ui_state.tuning_params = format_ui_params(p, &self.active_param_values);
         p
+    }
+
+    pub fn set_preset_param(&mut self, id: &str, value: PresetParamValue) -> bool {
+        let p = self.active_preset();
+        let Some(desc) = p.params.iter().find(|d| d.id == id) else {
+            return false;
+        };
+        let clean = desc.kind.sanitize_value(value);
+        if let Some(slot) = self.active_param_values.iter_mut().find(|(k, _)| *k == id) {
+            slot.1 = clean;
+        } else {
+            self.active_param_values.push((desc.id, clean));
+        }
+        self.ui_state.tuning_params = format_ui_params(p, &self.active_param_values);
+        true
+    }
+
+    pub fn set_preset_param_normalized(&mut self, index: usize, norm_01: f32) -> bool {
+        let p = self.active_preset();
+        let Some(desc) = p.params.get(index) else {
+            return false;
+        };
+        let val = desc.kind.from_normalized(norm_01);
+        self.set_preset_param(desc.id, val)
+    }
+
+    pub fn preset_param_value(&self, id: &str) -> Option<PresetParamValue> {
+        self.active_param_values
+            .iter()
+            .find(|(k, _)| *k == id)
+            .map(|(_, v)| *v)
+    }
+
+    pub fn sync_renderer_params(&self, renderer: &mut SonoraRenderer) {
+        renderer.apply_preset_params(&self.active_param_values);
     }
 
     pub fn dsp_command(&self) -> DspCommandHandle {

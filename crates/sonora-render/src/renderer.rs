@@ -3,18 +3,19 @@ use std::time::Instant;
 
 use half::f16;
 use sonora_core::{
-    AudioFrameSnapshot, DspChainState, HardwareDisplayKind, PresetMetadata, SceneEngineKind,
-    TripodOrbitCamera,
+    AudioFrameSnapshot, DspChainState, HardwareDisplayKind, PresetMetadata, PresetParamValue,
+    SceneEngineKind, TripodOrbitCamera,
 };
 
-use crate::audio_gpu::AudioGroup0Resources;
+use crate::audio_gpu::{AudioGroup0Resources, AUDIO_TEX_TEXELS};
 use crate::displays::{
     CarOelWave04Pipelines, CarOelWave04Runtime, CarVfdWave03Pipelines, CarVfdWave03Runtime,
     CarVfdWave05Pipelines, CarVfdWave05Runtime, CarVfdWave06Pipelines, CarVfdWave06Runtime,
     CarVfdWave07Pipelines, CarVfdWave07Runtime, CarVfdWave08Pipelines, CarVfdWave08Runtime,
-    HardwareDisplayCompute, MasteringWave09Pipelines, MasteringWave09Runtime,
-    MasteringWave10Pipelines, MasteringWave10Runtime,
-    SonyVfdWave01Pipelines, SonyVfdWave01Runtime, SonyVfdWave02Pipelines, SonyVfdWave02Runtime,
+    DiegeticBounceLight, DisplayController, DisplayControllerRegistry, HardwareDisplayCompute,
+    MasteringWave09Pipelines, MasteringWave09Runtime, MasteringWave10Pipelines,
+    MasteringWave10Runtime, RtaWave11Provider, SonyVfdWave01Pipelines, SonyVfdWave01Runtime,
+    SonyVfdWave02Pipelines, SonyVfdWave02Runtime,
 };
 use crate::glb_scene::{CameraUniform, GlbScene, PbrSharedPipeline};
 use crate::ibl::StudioIblResources;
@@ -54,6 +55,8 @@ pub struct SonoraRenderer {
     pub wave08_car_pipes: CarVfdWave08Pipelines,
     pub wave09_mastering_pipes: MasteringWave09Pipelines,
     pub wave10_mastering_pipes: MasteringWave10Pipelines,
+    pub controller_registry: DisplayControllerRegistry,
+    pub active_controller: Option<Box<dyn DisplayController>>,
     pub pbr: PbrSharedPipeline,
     pub sanctuary_pipe: SanctuaryPipeline,
     pub wangan_pipe: WanganPipeline,
@@ -133,12 +136,14 @@ impl SonoraRenderer {
         let wave08_car_pipes = CarVfdWave08Pipelines::new(&device, &audio_group0);
         let wave09_mastering_pipes = MasteringWave09Pipelines::new(&device, &audio_group0);
         let wave10_mastering_pipes = MasteringWave10Pipelines::new(&device, &audio_group0);
+        let mut controller_registry = DisplayControllerRegistry::new();
+        controller_registry.register(RtaWave11Provider::new(&device, &audio_group0));
         let pbr = PbrSharedPipeline::new(&device, &audio_group0, &ibl);
         let sanctuary_pipe = SanctuaryPipeline::new(&device, &audio_group0, &pbr);
         let wangan_pipe = WanganPipeline::new(&device, &audio_group0, &pbr);
         let minimeters_pipe = MiniMetersPipeline::new(&device, &audio_group0);
         let post = PostChain::new(&device, output_format);
-        let shared_bytes = ibl.vram_bytes + displays.vram_bytes + (512 * 4 * 8);
+        let shared_bytes = ibl.vram_bytes + displays.vram_bytes + (AUDIO_TEX_TEXELS as u64 * 8);
         let now = Instant::now();
 
         Ok(Self {
@@ -158,6 +163,8 @@ impl SonoraRenderer {
             wave08_car_pipes,
             wave09_mastering_pipes,
             wave10_mastering_pipes,
+            controller_registry,
+            active_controller: None,
             pbr,
             sanctuary_pipe,
             wangan_pipe,
@@ -302,10 +309,22 @@ impl SonoraRenderer {
             rt.sync_dsp_state(&self.last_dsp_state);
             preset_bytes = preset_bytes.saturating_add(rt.vram_bytes);
             self.wave10_mastering_rt = Some(rt);
+        } else if let Some(mut ctrl) = self.controller_registry.create(
+            &self.device,
+            &self.queue,
+            &self.audio_group0,
+            preset.display_kind,
+        ) {
+            ctrl.set_master_volume_norm(self.master_volume_norm);
+            ctrl.sync_dsp_state(&self.last_dsp_state);
+            preset_bytes = preset_bytes.saturating_add(ctrl.active_vram_bytes());
+            self.active_controller = Some(ctrl);
         }
 
         if let Some(glb_path) = preset.glb_path {
-            let disp_view = if let Some(ref mm) = self.minimeters_rt {
+            let disp_view = if let Some(ref ctrl) = self.active_controller {
+                ctrl.display_view()
+            } else if let Some(ref mm) = self.minimeters_rt {
                 &mm.view
             } else if let Some(ref wv) = self.wave01_vfd_rt {
                 &wv.view
@@ -330,11 +349,16 @@ impl SonoraRenderer {
             } else {
                 self.displays.active_view(preset.display_kind)
             };
-            let scene =
+            let mut scene =
                 self.pbr
                     .load_glb_scene(&self.device, &self.queue, Path::new(glb_path), disp_view)?;
+            if let Some(ref mut ctrl) = self.active_controller {
+                ctrl.mount(&self.device, &self.queue, Some(&mut scene));
+            }
             preset_bytes = preset_bytes.saturating_add(scene.vram_bytes);
             self.active_scene = Some(scene);
+        } else if let Some(ref mut ctrl) = self.active_controller {
+            ctrl.mount(&self.device, &self.queue, None);
         }
 
         self.vram.active_preset_bytes = preset_bytes;
@@ -415,9 +439,19 @@ impl SonoraRenderer {
             rt.sync_dsp_state(&self.last_dsp_state);
             preset_bytes = preset_bytes.saturating_add(rt.vram_bytes);
             self.wave10_mastering_rt = Some(rt);
+        } else if let Some(mut ctrl) =
+            self.controller_registry
+                .create(&self.device, &self.queue, &self.audio_group0, display)
+        {
+            ctrl.set_master_volume_norm(self.master_volume_norm);
+            ctrl.sync_dsp_state(&self.last_dsp_state);
+            preset_bytes = preset_bytes.saturating_add(ctrl.active_vram_bytes());
+            self.active_controller = Some(ctrl);
         }
 
-        let disp_view = if let Some(ref mm) = self.minimeters_rt {
+        let disp_view = if let Some(ref ctrl) = self.active_controller {
+            ctrl.display_view()
+        } else if let Some(ref mm) = self.minimeters_rt {
             &mm.view
         } else if let Some(ref wv) = self.wave01_vfd_rt {
             &wv.view
@@ -442,9 +476,12 @@ impl SonoraRenderer {
         } else {
             self.displays.active_view(display)
         };
-        let scene = self
+        let mut scene = self
             .pbr
             .load_glb_scene(&self.device, &self.queue, glb_path, disp_view)?;
+        if let Some(ref mut ctrl) = self.active_controller {
+            ctrl.mount(&self.device, &self.queue, Some(&mut scene));
+        }
         preset_bytes = preset_bytes.saturating_add(scene.vram_bytes);
         self.vram.active_preset_bytes = preset_bytes;
         self.active_scene = Some(scene);
@@ -452,6 +489,9 @@ impl SonoraRenderer {
     }
 
     pub fn unload_preset(&mut self) {
+        if let Some(mut ctrl) = self.active_controller.take() {
+            ctrl.unmount();
+        }
         self.active_scene = None;
         self.sanctuary_rt = None;
         self.wangan_rt = None;
@@ -467,6 +507,26 @@ impl SonoraRenderer {
         self.wave09_mastering_rt = None;
         self.wave10_mastering_rt = None;
         self.vram.active_preset_bytes = 0;
+    }
+
+    pub fn apply_preset_params(&mut self, params: &[(&str, PresetParamValue)]) {
+        if let Some(ref mut ctrl) = self.active_controller {
+            ctrl.apply_preset_params(params);
+        }
+    }
+
+    pub fn active_diegetic_bounce(&self) -> DiegeticBounceLight {
+        self.active_controller
+            .as_ref()
+            .map(|c| c.diegetic_bounce())
+            .unwrap_or_default()
+    }
+
+    pub fn active_controller_params(&self) -> Vec<(String, f32)> {
+        self.active_controller
+            .as_ref()
+            .map(|c| c.debug_param_summary())
+            .unwrap_or_default()
     }
 
     pub fn sync_dsp_state(&mut self, state: &DspChainState) {
@@ -501,6 +561,9 @@ impl SonoraRenderer {
         }
         if let Some(ref mut rt10) = self.wave10_mastering_rt {
             rt10.sync_dsp_state(state);
+        }
+        if let Some(ref mut ctrl) = self.active_controller {
+            ctrl.sync_dsp_state(state);
         }
     }
 
@@ -537,6 +600,9 @@ impl SonoraRenderer {
         }
         if let Some(ref mut rt10) = self.wave10_mastering_rt {
             rt10.set_master_volume_norm(clamped);
+        }
+        if let Some(ref mut ctrl) = self.active_controller {
+            ctrl.set_master_volume_norm(clamped);
         }
     }
 
@@ -600,6 +666,24 @@ impl SonoraRenderer {
         let (iw, ih) = self.ensure_targets(output_w, output_h);
 
         self.audio_group0.upload(&self.queue, snap);
+        let mut enc = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("sonora_frame_encoder"),
+            });
+
+        // 1a. Modular Wave 11+ DisplayController dispatch (stages 3D articulation + bounce spill)
+        if let Some(ref mut ctrl) = self.active_controller {
+            ctrl.dispatch_compute(
+                &self.queue,
+                &mut enc,
+                &self.audio_group0,
+                self.active_scene.as_mut(),
+                snap,
+                dt,
+            );
+        }
+
         let eye = camera.eye_position();
         let vp = camera.view_proj_matrix(output_w.max(1) as f32 / output_h.max(1) as f32);
         let is_sanctuary = self.sanctuary_rt.is_some();
@@ -619,6 +703,7 @@ impl SonoraRenderer {
         } else {
             1.08
         };
+        let bounce = self.active_diegetic_bounce();
         let cam_u = CameraUniform {
             view_proj: vp.to_cols_array_2d(),
             eye_pos: [eye.x, eye.y, eye.z, 1.0],
@@ -628,190 +713,188 @@ impl SonoraRenderer {
                 self.start_instant.elapsed().as_secs_f32(),
                 self.quality.msaa_samples() as f32,
             ],
+            bounce_pos: bounce.pos_radius,
+            bounce_color: bounce.color_power,
         };
         self.pbr.update_camera(&self.queue, &cam_u);
 
-        let mut enc = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("sonora_frame_encoder"),
-            });
-
-        // 1. Compact hardware display & sanctuary compute kernels
-        match self.active_display {
-            HardwareDisplayKind::None => {}
-            HardwareDisplayKind::VfdStrD2020 => {
-                self.displays.update_vfd_str_uniform(&self.queue, snap, dt);
-                self.displays
-                    .dispatch(&mut enc, &self.audio_group0, self.active_display);
-            }
-            HardwareDisplayKind::VfdTaE1000Esd
-            | HardwareDisplayKind::VfdTaE2000Esd
-            | HardwareDisplayKind::VfdStrD1011S
-            | HardwareDisplayKind::VfdStrAv850 => {
-                if let Some(ref mut wv_rt) = self.wave01_vfd_rt {
-                    self.wave01_vfd_pipes.update_and_dispatch(
-                        &self.queue,
-                        &mut enc,
-                        &self.audio_group0,
-                        wv_rt,
-                        snap,
-                        dt,
-                    );
+        // 1b. Legacy Waves 01-10 hardware display & sanctuary compute kernels
+        if self.active_controller.is_none() {
+            match self.active_display {
+                HardwareDisplayKind::None => {}
+                HardwareDisplayKind::VfdStrD2020 => {
+                    self.displays.update_vfd_str_uniform(&self.queue, snap, dt);
+                    self.displays
+                        .dispatch(&mut enc, &self.audio_group0, self.active_display);
                 }
-            }
-            HardwareDisplayKind::VfdSeq333Es
-            | HardwareDisplayKind::VfdSeq711
-            | HardwareDisplayKind::VfdSeq411
-            | HardwareDisplayKind::VfdMhc99Es
-            | HardwareDisplayKind::VfdTechnicsGe90 => {
-                if let Some(ref mut wv2_rt) = self.wave02_vfd_rt {
-                    self.wave02_vfd_pipes.update_and_dispatch(
-                        &self.queue,
-                        &mut enc,
-                        &self.audio_group0,
-                        wv2_rt,
-                        snap,
-                        dt,
-                    );
+                HardwareDisplayKind::VfdTaE1000Esd
+                | HardwareDisplayKind::VfdTaE2000Esd
+                | HardwareDisplayKind::VfdStrD1011S
+                | HardwareDisplayKind::VfdStrAv850 => {
+                    if let Some(ref mut wv_rt) = self.wave01_vfd_rt {
+                        self.wave01_vfd_pipes.update_and_dispatch(
+                            &self.queue,
+                            &mut enc,
+                            &self.audio_group0,
+                            wv_rt,
+                            snap,
+                            dt,
+                        );
+                    }
                 }
-            }
-            HardwareDisplayKind::VfdCarSonyXe744
-            | HardwareDisplayKind::VfdCarSonyXe90Mk2
-            | HardwareDisplayKind::VfdCarAlpine3331
-            | HardwareDisplayKind::VfdCarPioneerCarrozzeria => {
-                if let Some(ref mut wv3_rt) = self.wave03_car_rt {
-                    self.wave03_car_pipes.update_and_dispatch(
-                        &self.queue,
-                        &mut enc,
-                        &self.audio_group0,
-                        wv3_rt,
-                        snap,
-                        dt,
-                    );
+                HardwareDisplayKind::VfdSeq333Es
+                | HardwareDisplayKind::VfdSeq711
+                | HardwareDisplayKind::VfdSeq411
+                | HardwareDisplayKind::VfdMhc99Es
+                | HardwareDisplayKind::VfdTechnicsGe90 => {
+                    if let Some(ref mut wv2_rt) = self.wave02_vfd_rt {
+                        self.wave02_vfd_pipes.update_and_dispatch(
+                            &self.queue,
+                            &mut enc,
+                            &self.audio_group0,
+                            wv2_rt,
+                            snap,
+                            dt,
+                        );
+                    }
                 }
-            }
-            HardwareDisplayKind::OelCarPioneerDehP8600
-            | HardwareDisplayKind::OelCarPioneerP99Rs
-            | HardwareDisplayKind::VfdCarSonyBlackPanel
-            | HardwareDisplayKind::VfdCarSonyXrC900 => {
-                if let Some(ref mut wv4_rt) = self.wave04_car_rt {
-                    self.wave04_car_pipes.update_and_dispatch(
-                        &self.queue,
-                        &mut enc,
-                        &self.audio_group0,
-                        wv4_rt,
-                        snap,
-                        dt,
-                    );
+                HardwareDisplayKind::VfdCarSonyXe744
+                | HardwareDisplayKind::VfdCarSonyXe90Mk2
+                | HardwareDisplayKind::VfdCarAlpine3331
+                | HardwareDisplayKind::VfdCarPioneerCarrozzeria => {
+                    if let Some(ref mut wv3_rt) = self.wave03_car_rt {
+                        self.wave03_car_pipes.update_and_dispatch(
+                            &self.queue,
+                            &mut enc,
+                            &self.audio_group0,
+                            wv3_rt,
+                            snap,
+                            dt,
+                        );
+                    }
                 }
-            }
-            HardwareDisplayKind::VfdCarAlpine7909Stack
-            | HardwareDisplayKind::OelCarAlpineCda9887
-            | HardwareDisplayKind::VfdCarSonyCdxM8800
-            | HardwareDisplayKind::OledCarSonyXav9500Es => {
-                if let Some(ref mut wv5_rt) = self.wave05_car_rt {
-                    self.wave05_car_pipes.update_and_dispatch(
-                        &self.queue,
-                        &mut enc,
-                        &self.audio_group0,
-                        wv5_rt,
-                        snap,
-                        dt,
-                    );
+                HardwareDisplayKind::OelCarPioneerDehP8600
+                | HardwareDisplayKind::OelCarPioneerP99Rs
+                | HardwareDisplayKind::VfdCarSonyBlackPanel
+                | HardwareDisplayKind::VfdCarSonyXrC900 => {
+                    if let Some(ref mut wv4_rt) = self.wave04_car_rt {
+                        self.wave04_car_pipes.update_and_dispatch(
+                            &self.queue,
+                            &mut enc,
+                            &self.audio_group0,
+                            wv4_rt,
+                            snap,
+                            dt,
+                        );
+                    }
                 }
-            }
-            HardwareDisplayKind::VfdCarSonyXe8Mk2
-            | HardwareDisplayKind::VfdCarSonyXplodM630
-            | HardwareDisplayKind::VfdCarAlpineCda7930
-            | HardwareDisplayKind::OelCarPioneerDehP9400Mp => {
-                if let Some(ref mut wv6_rt) = self.wave06_car_rt {
-                    self.wave06_car_pipes.update_and_dispatch(
-                        &self.queue,
-                        &mut enc,
-                        &self.audio_group0,
-                        wv6_rt,
-                        snap,
-                        dt,
-                    );
+                HardwareDisplayKind::VfdCarAlpine7909Stack
+                | HardwareDisplayKind::OelCarAlpineCda9887
+                | HardwareDisplayKind::VfdCarSonyCdxM8800
+                | HardwareDisplayKind::OledCarSonyXav9500Es => {
+                    if let Some(ref mut wv5_rt) = self.wave05_car_rt {
+                        self.wave05_car_pipes.update_and_dispatch(
+                            &self.queue,
+                            &mut enc,
+                            &self.audio_group0,
+                            wv5_rt,
+                            snap,
+                            dt,
+                        );
+                    }
                 }
-            }
-            HardwareDisplayKind::PictCarJvcKameleon
-            | HardwareDisplayKind::FlCarKenwoodKdcX969
-            | HardwareDisplayKind::VfdCarEclipseCd8455
-            | HardwareDisplayKind::LedCarAudioControlEqs => {
-                if let Some(ref mut wv7_rt) = self.wave07_car_rt {
-                    self.wave07_car_pipes.update_and_dispatch(
-                        &self.queue,
-                        &mut enc,
-                        &self.audio_group0,
-                        wv7_rt,
-                        snap,
-                        dt,
-                    );
+                HardwareDisplayKind::VfdCarSonyXe8Mk2
+                | HardwareDisplayKind::VfdCarSonyXplodM630
+                | HardwareDisplayKind::VfdCarAlpineCda7930
+                | HardwareDisplayKind::OelCarPioneerDehP9400Mp => {
+                    if let Some(ref mut wv6_rt) = self.wave06_car_rt {
+                        self.wave06_car_pipes.update_and_dispatch(
+                            &self.queue,
+                            &mut enc,
+                            &self.audio_group0,
+                            wv6_rt,
+                            snap,
+                            dt,
+                        );
+                    }
                 }
-            }
-            HardwareDisplayKind::VfdCarJdmTower
-            | HardwareDisplayKind::TftAuto8R34Mfd
-            | HardwareDisplayKind::VfdWanganCockpit2Din => {
-                if let Some(ref mut wv8_rt) = self.wave08_car_rt {
-                    self.wave08_car_pipes.update_and_dispatch(
-                        &self.queue,
-                        &mut enc,
-                        &self.audio_group0,
-                        wv8_rt,
-                        snap,
-                        dt,
-                    );
+                HardwareDisplayKind::PictCarJvcKameleon
+                | HardwareDisplayKind::FlCarKenwoodKdcX969
+                | HardwareDisplayKind::VfdCarEclipseCd8455
+                | HardwareDisplayKind::LedCarAudioControlEqs => {
+                    if let Some(ref mut wv7_rt) = self.wave07_car_rt {
+                        self.wave07_car_pipes.update_and_dispatch(
+                            &self.queue,
+                            &mut enc,
+                            &self.audio_group0,
+                            wv7_rt,
+                            snap,
+                            dt,
+                        );
+                    }
                 }
-            }
-            HardwareDisplayKind::DpxTektronixRsa5126B
-            | HardwareDisplayKind::RgbPioneerClubDeck
-            | HardwareDisplayKind::SdrPanadapterWaterfall
-            | HardwareDisplayKind::OpticHarmonicSpiral
-            | HardwareDisplayKind::MasteringTonalBalance => {
-                if let Some(ref mut wv9_rt) = self.wave09_mastering_rt {
-                    self.wave09_mastering_pipes.update_and_dispatch(
-                        &self.queue,
-                        &mut enc,
-                        &self.audio_group0,
-                        wv9_rt,
-                        snap,
-                        dt,
-                    );
+                HardwareDisplayKind::VfdCarJdmTower
+                | HardwareDisplayKind::TftAuto8R34Mfd
+                | HardwareDisplayKind::VfdWanganCockpit2Din => {
+                    if let Some(ref mut wv8_rt) = self.wave08_car_rt {
+                        self.wave08_car_pipes.update_and_dispatch(
+                            &self.queue,
+                            &mut enc,
+                            &self.audio_group0,
+                            wv8_rt,
+                            snap,
+                            dt,
+                        );
+                    }
                 }
-            }
-            HardwareDisplayKind::MasteringLoudnessRadar
-            | HardwareDisplayKind::MasteringLogSpectrogram
-            | HardwareDisplayKind::MasteringMsVectorscope
-            | HardwareDisplayKind::MasteringMultibandCorrelometer
-            | HardwareDisplayKind::HarmonicEulerTonnetz => {
-                if let Some(ref mut wv10_rt) = self.wave10_mastering_rt {
-                    self.wave10_mastering_pipes.update_and_dispatch(
-                        &self.queue,
-                        &mut enc,
-                        &self.audio_group0,
-                        wv10_rt,
-                        snap,
-                        dt,
-                    );
+                HardwareDisplayKind::DpxTektronixRsa5126B
+                | HardwareDisplayKind::RgbPioneerClubDeck
+                | HardwareDisplayKind::SdrPanadapterWaterfall
+                | HardwareDisplayKind::OpticHarmonicSpiral
+                | HardwareDisplayKind::MasteringTonalBalance => {
+                    if let Some(ref mut wv9_rt) = self.wave09_mastering_rt {
+                        self.wave09_mastering_pipes.update_and_dispatch(
+                            &self.queue,
+                            &mut enc,
+                            &self.audio_group0,
+                            wv9_rt,
+                            snap,
+                            dt,
+                        );
+                    }
                 }
-            }
-            HardwareDisplayKind::MiniMetersQuad => {
-                if let Some(ref mut mm_rt) = self.minimeters_rt {
-                    self.minimeters_pipe.update_and_dispatch(
-                        &self.queue,
-                        &mut enc,
-                        &self.audio_group0,
-                        mm_rt,
-                        snap,
-                        dt,
-                    );
+                HardwareDisplayKind::MasteringLoudnessRadar
+                | HardwareDisplayKind::MasteringLogSpectrogram
+                | HardwareDisplayKind::MasteringMsVectorscope
+                | HardwareDisplayKind::MasteringMultibandCorrelometer
+                | HardwareDisplayKind::HarmonicEulerTonnetz => {
+                    if let Some(ref mut wv10_rt) = self.wave10_mastering_rt {
+                        self.wave10_mastering_pipes.update_and_dispatch(
+                            &self.queue,
+                            &mut enc,
+                            &self.audio_group0,
+                            wv10_rt,
+                            snap,
+                            dt,
+                        );
+                    }
                 }
-            }
-            _ => {
-                self.displays
-                    .dispatch(&mut enc, &self.audio_group0, self.active_display);
+                HardwareDisplayKind::MiniMetersQuad => {
+                    if let Some(ref mut mm_rt) = self.minimeters_rt {
+                        self.minimeters_pipe.update_and_dispatch(
+                            &self.queue,
+                            &mut enc,
+                            &self.audio_group0,
+                            mm_rt,
+                            snap,
+                            dt,
+                        );
+                    }
+                }
+                _ => {
+                    self.displays
+                        .dispatch(&mut enc, &self.audio_group0, self.active_display);
+                }
             }
         }
         if let Some(ref mut s_rt) = self.sanctuary_rt {

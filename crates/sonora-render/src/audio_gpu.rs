@@ -6,7 +6,7 @@ use sonora_core::{
 };
 
 pub const AUDIO_TEX_WIDTH: u32 = 512;
-pub const AUDIO_TEX_HEIGHT: u32 = 4;
+pub const AUDIO_TEX_HEIGHT: u32 = 5;
 pub const AUDIO_TEX_TEXELS: usize = (AUDIO_TEX_WIDTH * AUDIO_TEX_HEIGHT) as usize;
 
 /// 16-byte-aligned global `@group(0) @binding(0)` uniform block automatically bound
@@ -216,6 +216,32 @@ impl AudioTexturePacker {
 
             self.texels[r3 + x] = [pack_f16(cqt_i), pack_f16(h_i), pack_f16(p_i), pack_f16(ch_i)];
         }
+
+        // Row 4: sample-accurate unwindowed 512-frame stereo PCM ring [L, R, Mid, Side]
+        let r4 = w * 4;
+        let mut sum_sq_l = 0.0_f32;
+        let mut sum_sq_r = 0.0_f32;
+        for x in 0..512 {
+            let l = fin0(snap.pcm_lr[x][0]).clamp(-4.0, 4.0);
+            let r = fin0(snap.pcm_lr[x][1]).clamp(-4.0, 4.0);
+            sum_sq_l += l * l;
+            sum_sq_r += r * r;
+            self.texels[r4 + x] = [
+                pack_f16(l),
+                pack_f16(r),
+                pack_f16(0.5 * (l + r)),
+                pack_f16(0.5 * (l - r)),
+            ];
+        }
+        let rms_l = (sum_sq_l / 512.0).sqrt();
+        let rms_r = (sum_sq_r / 512.0).sqrt();
+        // Row 1 metadata texel x=292: [trigger_offset, pcm_len, rms_l, rms_r]
+        self.texels[r1 + 292] = [
+            pack_f16(snap.trigger_offset.min(511) as f32),
+            pack_f16(512.0),
+            pack_f16(rms_l),
+            pack_f16(rms_r),
+        ];
     }
 
     pub fn all_texels_finite(&self) -> bool {
@@ -401,6 +427,14 @@ struct SonoraAudioUniform {
 @group(0) @binding(0) var<uniform> u_audio: SonoraAudioUniform;
 @group(0) @binding(1) var t_audio_data: texture_2d<f32>;
 @group(0) @binding(2) var s_audio_sampler: sampler;
+
+fn sonora_pcm_lr(idx: i32) -> vec2<f32> {
+    return textureLoad(t_audio_data, vec2<i32>(clamp(idx, 0, 511), 4), 0).rg;
+}
+
+fn sonora_pcm_trigger_offset() -> u32 {
+    return min(u32(max(round(textureLoad(t_audio_data, vec2<i32>(292, 1), 0).r), 0.0)), 511u);
+}
 "#;
 
 /// Headless `wgpu` rendering context executing on Vulkan (Lavapipe) or any available adapter
@@ -480,6 +514,43 @@ fn main() {{
 "#
         );
 
+        self.run_group0_readback(&wgsl)
+    }
+
+    /// Verifies Row 4 unwindowed stereo PCM ring (`sonora_pcm_lr`) and Row 1 texel 292
+    /// rising-edge trigger offset (`sonora_pcm_trigger_offset`) on the GPU.
+    /// Returns `[trig_offset, pcm_l_at_trig, pcm_r_at_trig, pcm_l_0, pcm_r_511, meta_len, rms_l, rms_r]`.
+    pub fn verify_group0_pcm_ring_sampling(
+        &mut self,
+        snap: &AudioFrameSnapshot,
+    ) -> Result<[f32; 8], String> {
+        self.upload_snapshot(snap);
+        let wgsl = format!(
+            r#"{GROUP0_WGSL_HEADER}
+@group(1) @binding(0) var<storage, read_write> out_vals: array<f32, 8>;
+
+@compute @workgroup_size(1)
+fn main() {{
+    let trig = sonora_pcm_trigger_offset();
+    let lr_trig = sonora_pcm_lr(i32(trig));
+    let lr_0 = sonora_pcm_lr(0);
+    let lr_511 = sonora_pcm_lr(511);
+    let pcm_meta = textureLoad(t_audio_data, vec2<i32>(292, 1), 0);
+    out_vals[0] = f32(trig);
+    out_vals[1] = lr_trig.x;
+    out_vals[2] = lr_trig.y;
+    out_vals[3] = lr_0.x;
+    out_vals[4] = lr_511.y;
+    out_vals[5] = pcm_meta.y;
+    out_vals[6] = pcm_meta.z;
+    out_vals[7] = pcm_meta.w;
+}}
+"#
+        );
+        self.run_group0_readback(&wgsl)
+    }
+
+    fn run_group0_readback(&self, wgsl: &str) -> Result<[f32; 8], String> {
         let shader = self
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {

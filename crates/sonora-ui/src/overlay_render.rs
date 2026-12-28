@@ -416,8 +416,35 @@ impl StudioUiOverlay {
         if let Some(tr) = layout.tuning_drawer_rect {
             self.push_bordered_rect(tr, [0.045, 0.052, 0.064, 0.94], [0.22, 0.27, 0.34, 0.90]);
             self.push_text(UiRect::new(tr.x, tr.y + 4.0, tr.w, 26.0), "DSP & PRESET TUNING CONSOLE (Shift+A)", [0.92, 0.95, 0.98, 1.0], false);
-            self.push_text(UiRect::new(tr.x, tr.y + 40.0, tr.w, 24.0), "Soundfield: BYPASS / HALL / OPERA / JAZZ / CHURCH", [0.75, 0.84, 0.90, 1.0], false);
-            self.push_text(UiRect::new(tr.x, tr.y + 68.0, tr.w, 24.0), "DBFB Dynamic Bass + 10-Band ISO / 5-Band Parametric EQ", [0.75, 0.84, 0.90, 1.0], false);
+            self.push_text(UiRect::new(tr.x, tr.y + 34.0, tr.w, 22.0), "Soundfield: BYPASS / HALL / OPERA / JAZZ / CHURCH", [0.70, 0.79, 0.86, 1.0], false);
+            self.push_text(UiRect::new(tr.x, tr.y + 58.0, tr.w, 22.0), "DBFB Dynamic Bass + 10-Band ISO / 5-Band Parametric EQ", [0.70, 0.79, 0.86, 1.0], false);
+            if !state.tuning_params.is_empty() {
+                self.push_rect(UiRect::new(tr.x + 10.0, tr.y + 84.0, (tr.w - 20.0).max(0.0), 1.0), [0.24, 0.31, 0.40, 0.75]);
+                self.push_text(UiRect::new(tr.x, tr.y + 86.0, tr.w, 18.0), "PRESET PARAMETERS", [0.36, 0.92, 0.82, 1.0], false);
+                for (i, (label, val_txt, norm)) in state.tuning_params.iter().enumerate() {
+                    let track = crate::layout::tuning_param_slider_rect(tr, i);
+                    if track.bottom() > tr.bottom() - 8.0 {
+                        break;
+                    }
+                    let lbl_rect = UiRect::new(tr.x, track.y - 20.0, tr.w * 0.60, 18.0);
+                    let val_rect = UiRect::new(tr.x + tr.w * 0.60, track.y - 20.0, tr.w * 0.38, 18.0);
+                    self.push_text(lbl_rect, label, [0.90, 0.94, 0.98, 1.0], false);
+                    self.push_text(val_rect, val_txt, [0.46, 0.96, 0.84, 1.0], true);
+                    self.push_bordered_rect(track, [0.08, 0.10, 0.13, 0.96], [0.28, 0.35, 0.44, 0.90]);
+                    let fill_w = ((track.w - 4.0).max(0.0)) * norm.clamp(0.0, 1.0);
+                    if fill_w > 1.0 {
+                        self.push_rect(
+                            UiRect::new(track.x + 2.0, track.y + 2.0, fill_w, (track.h - 4.0).max(0.0)),
+                            [0.18, 0.82, 0.72, 0.95],
+                        );
+                    }
+                    let knob_x = track.x + 2.0 + fill_w - 3.0;
+                    self.push_rect(
+                        UiRect::new(knob_x.clamp(track.x, track.right() - 6.0), track.y - 2.0, 6.0, track.h + 4.0),
+                        [0.92, 0.98, 1.0, 1.0],
+                    );
+                }
+            }
         }
 
         if self.indices.is_empty() {

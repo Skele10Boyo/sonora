@@ -15,7 +15,9 @@ struct SonoraAudioUniform {
 struct CameraUniform {
     view_proj: mat4x4<f32>,
     eye_pos: vec4<f32>,
-    quality: vec4<f32>, // [exposure, bloom_threshold, time_sec, msaa_samples]
+    quality: vec4<f32>,      // [exposure, bloom_threshold, time_sec, msaa_samples]
+    bounce_pos: vec4<f32>,   // [emitter_x, emitter_y, emitter_z, falloff_radius_m]
+    bounce_color: vec4<f32>, // [linear_r, linear_g, linear_b, bounce_power]
 };
 
 @group(1) @binding(0) var<uniform> u_cam: CameraUniform;
@@ -125,11 +127,51 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     }
 
     // Calm, rock-steady backlit analog instrument dials (zero audio modulation!)
-    if (u_mat.emissive_factor.w > 1.5) {
+    if (u_mat.emissive_factor.w > 1.5 && u_mat.emissive_factor.w < 2.5) {
         let glass_f = pow(1.0 - ndv, 4.0) * 0.14;
         let refl_col = textureSampleLevel(t_ibl_env, s_ibl, dir_to_equirect(reflect(-V, N)), 1.4).rgb;
         let dial = base_color * (0.28 + u_mat.emissive_factor.rgb * 1.45);
         return vec4<f32>(dial + refl_col * glass_f, 1.0);
+    }
+
+    // 3D articulated RTA sculpture emitters (sapphire prisms, diamond peak caps, Planckian tungsten filaments)
+    if (u_mat.emissive_factor.w > 2.5) {
+        let u_band = clamp(in.i_params.x, 0.01, 0.99);
+        let level_v = clamp(in.i_params.y, 0.0, 1.0);
+        let emitter_mode = in.i_params.z; // 0 = glacier prism, 1 = glacier diamond cap, 2 = tungsten filament
+        let disp_rad = textureSampleLevel(
+            t_display,
+            s_mat,
+            vec2<f32>(u_band, clamp(1.0 - in.uv.y, 0.03, 0.97)),
+            0.0,
+        ).rgb;
+        let l_key_e = normalize(vec3<f32>(0.68, 0.54, 0.50));
+        let l_rim_e = normalize(vec3<f32>(-0.78, 0.32, -0.45));
+        let hk = normalize(V + l_key_e);
+        let hr = normalize(V + l_rim_e);
+        let spec_k = distribution_ggx(max(dot(N, hk), 0.0), select(0.11, 0.22, emitter_mode > 1.5)) * 0.22;
+        let spec_r = distribution_ggx(max(dot(N, hr), 0.0), select(0.14, 0.26, emitter_mode > 1.5)) * 0.14;
+        let refl_col = textureSampleLevel(t_ibl_env, s_ibl, dir_to_equirect(reflect(-V, N)), 0.6).rgb;
+        let fres_e = pow(1.0 - ndv, 3.0);
+        let core_w = 0.55 + 0.45 * ndv;
+        var sc_hdr = disp_rad * core_w;
+        if (emitter_mode > 1.5) {
+            // Tungsten coil filament: hot central core tapering toward end pins
+            let axial = sin(clamp(in.uv.y, 0.0, 1.0) * 3.14159265);
+            let coil = 0.72 + 0.28 * pow(max(axial, 0.0), 0.65);
+            let temp_glow = 0.45 + 1.55 * level_v;
+            sc_hdr = disp_rad * coil * temp_glow + refl_col * fres_e * 0.08;
+        } else if (emitter_mode > 0.5) {
+            // Glacier diamond peak-hold crystal cap: crisp icy facets + refracted rim
+            let ice_rim = vec3<f32>(0.62, 0.94, 1.00) * (0.35 + 1.25 * fres_e);
+            sc_hdr = disp_rad * (1.25 + 0.75 * level_v) + ice_rim + refl_col * (0.18 + 0.45 * fres_e) + vec3<f32>(spec_k + spec_r);
+        } else {
+            // Glacier frosted hexagonal sapphire-ice prism: bevel highlights + subsurface gradient
+            let facet = 0.72 + 0.28 * max(dot(N, l_key_e), 0.0) + 0.16 * max(dot(N, l_rim_e), 0.0);
+            let sss_rim = vec3<f32>(0.14, 0.68, 1.00) * fres_e * (0.45 + 0.85 * level_v);
+            sc_hdr = disp_rad * facet * (0.95 + 0.55 * level_v) + sss_rim + refl_col * (0.08 + 0.28 * fres_e) + vec3<f32>(spec_k + spec_r) * 0.65;
+        }
+        return vec4<f32>(max(sc_hdr * u_cam.quality.x, vec3<f32>(0.0)), 1.0);
     }
 
     // Smoked / anti-reflective glass over display windows
@@ -267,6 +309,32 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let F_v = fresnel_schlick(max(dot(H_v, V), 0.0), f0);
         let kd_v = (vec3<f32>(1.0) - F_v) * (1.0 - metallic);
         Lo += (kd_v * base_color * (1.0 / 3.14159265) + D_v * F_v * 0.35) * vfd_tint * atten * ndl_vfd;
+    }
+
+    // Diegetic line-emitter bounce spill from active Wave 11+ displays / 3D prisms / vacuum filaments
+    if (u_cam.bounce_color.w > 0.001 && !sanctuary_mode && !wangan_mode) {
+        let em_pt = vec3<f32>(
+            mix(u_cam.bounce_pos.x, clamp(in.world_pos.x, -0.18, 0.18), 0.78),
+            u_cam.bounce_pos.y,
+            u_cam.bounce_pos.z,
+        );
+        let to_em = em_pt - in.world_pos;
+        let rad = max(u_cam.bounce_pos.w, 0.08);
+        let dist2_b = dot(to_em, to_em) + rad * rad * 0.18;
+        let dist_b = sqrt(dist2_b);
+        let l_b = to_em / max(dist_b, 0.001);
+        let ndl_b = max(dot(N, l_b), 0.0);
+        let falloff = u_cam.bounce_color.w / (dist2_b * 18.0 + 0.18);
+        let h_b = normalize(V + l_b);
+        let d_b = distribution_ggx(max(dot(N, h_b), 0.0), max(roughness, 0.14));
+        let f_b = fresnel_schlick(max(dot(h_b, V), 0.0), f0);
+        let kd_b = (vec3<f32>(1.0) - f_b) * (1.0 - metallic);
+        let cc_b = distribution_ggx(max(dot(N, h_b), 0.0), cc_rough)
+            * fresnel_schlick(max(dot(h_b, V), 0.0), vec3<f32>(0.04))
+            * clearcoat
+            * 0.35;
+        let spec_b = d_b * f_b * (0.28 / max(ndv * ndl_b + 0.16, 0.16));
+        Lo += (kd_b * base_color * (1.0 / 3.14159265) + spec_b + cc_b) * u_cam.bounce_color.rgb * falloff * (0.22 + 0.78 * ndl_b);
     }
 
     // Split-sum Studio Softbox IBL

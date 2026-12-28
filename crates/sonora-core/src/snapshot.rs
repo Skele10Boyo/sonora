@@ -4,6 +4,7 @@ pub const CQT_BINS: usize = 84;
 pub const CHROMA_BINS: usize = 12;
 pub const PHASE_CORR_BANDS: usize = 8;
 pub const AZIMUTH_BANDS: usize = 16;
+pub const PCM_RING_FRAMES: usize = 512;
 pub const SILENCE_FLOOR_DB: f32 = -120.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -43,6 +44,10 @@ pub struct AudioFrameSnapshot {
     // Latest stereo time-domain waveform
     pub waveform_512_l: [f32; 512],
     pub waveform_512_r: [f32; 512],
+
+    // Sample-accurate unwindowed stereo PCM ring & rising-edge zero-crossing trigger index
+    pub pcm_lr: [[f32; 2]; PCM_RING_FRAMES],
+    pub trigger_offset: u32,
 
     // 84-bin Constant-Q Transform (C1 32.70 Hz .. B7 3951.07 Hz, 12 bins/oct)
     pub cqt_84: [f32; CQT_BINS],
@@ -109,6 +114,9 @@ impl Default for AudioFrameSnapshot {
             waveform_512_l: [0.0; 512],
             waveform_512_r: [0.0; 512],
 
+            pcm_lr: [[0.0; 2]; PCM_RING_FRAMES],
+            trigger_offset: 0,
+
             cqt_84: [0.0; CQT_BINS],
             cqt_harmonic_84: [0.0; CQT_BINS],
             cqt_percussive_84: [0.0; CQT_BINS],
@@ -174,6 +182,11 @@ impl AudioFrameSnapshot {
 
         sanitize_slice(&mut self.waveform_512_l, -4.0, 4.0);
         sanitize_slice(&mut self.waveform_512_r, -4.0, 4.0);
+        for pair in &mut self.pcm_lr {
+            pair[0] = fin0(pair[0]).clamp(-4.0, 4.0);
+            pair[1] = fin0(pair[1]).clamp(-4.0, 4.0);
+        }
+        self.trigger_offset = self.trigger_offset.min((PCM_RING_FRAMES - 1) as u32);
 
         sanitize_slice(&mut self.cqt_84, 0.0, 1.0);
         sanitize_slice(&mut self.cqt_harmonic_84, 0.0, 1.0);
@@ -252,6 +265,9 @@ impl AudioFrameSnapshot {
             &self.phase_corr_8,
         ];
         if !slices.iter().all(|s| s.iter().all(|v| v.is_finite())) {
+            return false;
+        }
+        if !self.pcm_lr.iter().all(|p| p[0].is_finite() && p[1].is_finite()) {
             return false;
         }
         let scalars = [

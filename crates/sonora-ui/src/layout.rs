@@ -46,6 +46,7 @@ pub struct StudioUiState {
     pub atlas_open: bool,
     pub atlas_filter: Option<VisualRealm>,
     pub tuning_open: bool,
+    pub tuning_params: Vec<(String, String, f32)>,
     pub pointer_idle_sec: f32,
     pub bar_opacity: f32,
     pub fps: f32,
@@ -65,6 +66,7 @@ impl Default for StudioUiState {
             atlas_open: false,
             atlas_filter: None,
             tuning_open: false,
+            tuning_params: Vec::new(),
             pointer_idle_sec: 0.0,
             bar_opacity: 1.0,
             fps: 60.0,
@@ -280,6 +282,13 @@ pub fn compute_studio_layout(width: u32, height: u32, state: &StudioUiState) -> 
         tuning_drawer_rect,
         realm_tabs,
     }
+}
+
+/// Computes the non-overlapping track rectangle for `Shift+A` preset parameter slider `index`.
+pub fn tuning_param_slider_rect(drawer: UiRect, index: usize) -> UiRect {
+    let pad_x = 12.0_f32;
+    let y = drawer.y + 128.0 + index as f32 * 44.0;
+    UiRect::new(drawer.x + pad_x, y, (drawer.w - pad_x * 2.0).max(40.0), 14.0)
 }
 
 #[cfg(test)]

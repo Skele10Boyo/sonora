@@ -15,6 +15,8 @@ struct CameraUniform {
     view_proj: mat4x4<f32>,
     eye_pos: vec4<f32>,
     quality: vec4<f32>,
+    bounce_pos: vec4<f32>,
+    bounce_color: vec4<f32>,
 };
 
 struct WanganUniform {

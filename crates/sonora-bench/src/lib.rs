@@ -1,3 +1,6 @@
+pub mod suites;
+pub use suites::wave11::render_wave11_audit_pngs;
+
 use std::collections::HashMap;
 use std::io::Cursor;
 use std::path::Path;
@@ -1024,10 +1027,10 @@ pub fn run_stage_f4_verification_gate(soak: bool, snapshots: bool) -> Result<(),
     let mut snap = rx.read().clone();
     let mut step_buf = vec![[0.0_f32; 2]; 1024];
 
-    // 2. Gate A: All 45 active PRESET_CATALOG presets hard budgets, <= 6 MB GLB disk & outward CCW normals
-    if PRESET_CATALOG.len() != 45 {
+    // 2. Gate A: All 51 active PRESET_CATALOG presets hard budgets, <= 6 MB GLB disk & outward CCW normals
+    if PRESET_CATALOG.len() != 51 {
         return Err(format!(
-            "expected exactly 45 active presets in PRESET_CATALOG, found {}",
+            "expected exactly 51 active presets in PRESET_CATALOG, found {}",
             PRESET_CATALOG.len()
         ));
     }
@@ -1106,6 +1109,7 @@ pub fn run_stage_f4_verification_gate(soak: bool, snapshots: bool) -> Result<(),
             active_vram as f64 / (1024.0 * 1024.0)
         );
     }
+    suites::wave11::verify_catalog_uv_and_tilt_hygiene()?;
 
     // 3. Gate B: Camera rig invariants across all 7 presets + raycast DSP & O(1) node articulation on Sony decks
     for p in PRESET_CATALOG {
@@ -2555,7 +2559,9 @@ pub fn run_stage_f4_verification_gate(soak: bool, snapshots: bool) -> Result<(),
         );
     }
 
-    // 4. Gate C: 120-switch multi-aspect soak across all 45 presets x 3 viewports (390x844, 1920x1080, 5120x1440)
+    suites::wave11::run_wave11_suite_gates(&mut renderer, &snap)?;
+
+    // 4. Gate C: 120-switch multi-aspect soak across all 51 presets x 3 viewports (390x844, 1920x1080, 5120x1440)
     if soak {
         let soak_start = Instant::now();
         let viewports = [(390_u32, 844_u32), (1920, 1080), (5120, 1440)];

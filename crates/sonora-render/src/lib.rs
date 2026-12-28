@@ -18,10 +18,11 @@ pub use displays::{
     CarVfdWave03Pipelines, CarVfdWave03Runtime, CarVfdWave05Pipelines, CarVfdWave05Runtime,
     CarVfdWave06Pipelines, CarVfdWave06Runtime, CarVfdWave07Pipelines, CarVfdWave07Runtime,
     CarVfdWave08Pipelines, CarVfdWave08Runtime, CarWave03VfdUniform, CarWave05VfdUniform,
-    CarWave06VfdUniform, CarWave07VfdUniform, CarWave08VfdUniform, HardwareDisplayCompute,
-    MasteringWave10Pipelines, MasteringWave10Runtime, MasteringWave10Uniform,
+    CarWave06VfdUniform, CarWave07VfdUniform, CarWave08VfdUniform, DiegeticBounceLight,
+    DisplayController, DisplayControllerRegistry, DisplayProvider, HardwareDisplayCompute,
+    MasteringWave10Pipelines, MasteringWave10Runtime, MasteringWave10Uniform, RtaWave11Provider,
     SonyVfdWave01Pipelines, SonyVfdWave01Runtime, SonyVfdWave02Pipelines, SonyVfdWave02Runtime,
-    SonyWave01VfdUniform, SonyWave02VfdUniform, VfdOverlayUniform,
+    SonyWave01VfdUniform, SonyWave02VfdUniform, VfdOverlayUniform, BEZEL_SAFE_INSET_PX,
 };
 pub use glb_scene::{
     CameraUniform, GlbScene, InstanceData, NodeInstanceRecord, PbrSharedPipeline, VertexPbr,
@@ -178,5 +179,28 @@ mod tests {
         let base_p = base_mat.w_axis.truncate();
         let upd_p = updated.w_axis.truncate();
         assert!((upd_p - (base_p + Vec3::new(0.0, 0.012, -0.004))).length() < 1.0e-5);
+    }
+
+    #[test]
+    fn headless_wgpu_group0_pcm_ring_and_rising_trigger_readback() {
+        let mut ctx = HeadlessRenderContext::new_headless()
+            .expect("expected headless Vulkan/Lavapipe wgpu adapter");
+        let mut snap = AudioFrameSnapshot::default();
+        snap.pcm_lr[0] = [f32::NAN, -0.2];
+        snap.pcm_lr[42] = [0.375, -0.125];
+        snap.pcm_lr[511] = [0.1, 0.625];
+        snap.trigger_offset = 42;
+
+        let out = ctx
+            .verify_group0_pcm_ring_sampling(&snap)
+            .expect("WGSL Group 0 PCM ring readback should succeed");
+        assert!(out.iter().all(|v| v.is_finite()), "non-finite PCM GPU readback: {out:?}");
+        assert_eq!(out[0] as u32, 42);
+        assert!((out[1] - 0.375).abs() < 0.002);
+        assert!((out[2] - (-0.125)).abs() < 0.002);
+        assert_eq!(out[3], 0.0);
+        assert!((out[4] - 0.625).abs() < 0.002);
+        assert_eq!(out[5] as u32, 512);
+        assert!(out[6] > 0.0 && out[7] > 0.0);
     }
 }

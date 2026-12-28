@@ -4,8 +4,10 @@ pub mod car_vfd_wave05;
 pub mod car_vfd_wave06;
 pub mod car_vfd_wave07;
 pub mod car_vfd_wave08;
+pub mod controller;
 pub mod mastering_wave09;
 pub mod mastering_wave10;
+pub mod rta_wave11;
 pub mod sony_vfd_wave01;
 pub mod sony_vfd_wave02;
 
@@ -15,12 +17,17 @@ pub use car_vfd_wave05::{CarVfdWave05Pipelines, CarVfdWave05Runtime, CarWave05Vf
 pub use car_vfd_wave06::{CarVfdWave06Pipelines, CarVfdWave06Runtime, CarWave06VfdUniform};
 pub use car_vfd_wave07::{CarVfdWave07Pipelines, CarVfdWave07Runtime, CarWave07VfdUniform};
 pub use car_vfd_wave08::{CarVfdWave08Pipelines, CarVfdWave08Runtime, CarWave08VfdUniform};
+pub use controller::{
+    DiegeticBounceLight, DisplayController, DisplayControllerRegistry, DisplayProvider,
+    BEZEL_SAFE_INSET_PX,
+};
 pub use mastering_wave09::{
     MasteringWave09Pipelines, MasteringWave09Runtime, MasteringWave09Uniform,
 };
 pub use mastering_wave10::{
     MasteringWave10Pipelines, MasteringWave10Runtime, MasteringWave10Uniform,
 };
+pub use rta_wave11::{RtaWave11Controller, RtaWave11Provider, RtaWave11Uniform};
 pub use sony_vfd_wave01::{
     SonyVfdWave01Pipelines, SonyVfdWave01Runtime, SonyWave01VfdUniform,
 };
@@ -364,7 +371,13 @@ impl HardwareDisplayCompute {
             | HardwareDisplayKind::MasteringLogSpectrogram
             | HardwareDisplayKind::MasteringMsVectorscope
             | HardwareDisplayKind::MasteringMultibandCorrelometer
-            | HardwareDisplayKind::HarmonicEulerTonnetz => return,
+            | HardwareDisplayKind::HarmonicEulerTonnetz
+            | HardwareDisplayKind::RtaGlacier64Prism
+            | HardwareDisplayKind::RtaTungsten48Tube
+            | HardwareDisplayKind::RtaObsidianSpline
+            | HardwareDisplayKind::RtaPrismSilk
+            | HardwareDisplayKind::RtaDieterBraun31
+            | HardwareDisplayKind::RtaClassicHifiVfd24 => return,
             HardwareDisplayKind::VfdCyanCoral => {
                 (&self.vfd_pipeline, &self.bg_vfd, DISP_W_VFD, DISP_H_VFD)
             }

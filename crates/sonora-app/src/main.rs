@@ -7,16 +7,39 @@ use std::time::Instant;
 use sonora_app::SonoraApp;
 use sonora_audio::{SonoraAudioRuntime, SynthSignalMode};
 use sonora_core::{
-    DspChainState, EqChannel, KeyEvent as CoreKeyEvent, TripodOrbitCamera, SEQ_7_TO_ISO_10_IDX,
+    DspChainState, EqChannel, KeyEvent as CoreKeyEvent, PresetMetadata, PresetParamValue,
+    TripodOrbitCamera, SEQ_7_TO_ISO_10_IDX,
 };
 use sonora_presets::PRESET_CATALOG;
 use sonora_render::{ray_intersect_controls, ControlAction, FrameCapMode, SonoraRenderer};
-use sonora_ui::{StudioUiOverlay, StudioUiState};
+use sonora_ui::{compute_studio_layout, tuning_param_slider_rect, StudioUiOverlay, StudioUiState};
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
 use winit::window::{Window, WindowAttributes, WindowId};
+
+fn default_window_params(preset: &PresetMetadata) -> Vec<(&'static str, PresetParamValue)> {
+    preset.params.iter().map(|d| (d.id, d.kind.default_value())).collect()
+}
+
+fn format_window_params(
+    preset: &PresetMetadata,
+    vals: &[(&'static str, PresetParamValue)],
+) -> Vec<(String, String, f32)> {
+    preset
+        .params
+        .iter()
+        .map(|d| {
+            let v = vals
+                .iter()
+                .find(|(k, _)| *k == d.id)
+                .map(|(_, v)| *v)
+                .unwrap_or_else(|| d.kind.default_value());
+            (d.label.to_string(), d.kind.format_value(v), d.kind.to_normalized(v))
+        })
+        .collect()
+}
 
 struct WindowedState {
     window: Arc<Window>,
@@ -28,6 +51,8 @@ struct WindowedState {
     camera: TripodOrbitCamera,
     audio: SonoraAudioRuntime,
     preset_index: usize,
+    active_param_values: Vec<(&'static str, PresetParamValue)>,
+    active_param_slider: Option<usize>,
     master_volume_norm: f32,
     eq_cursor_band: usize,
     eq_cursor_channel: EqChannel,
@@ -45,9 +70,30 @@ impl WindowedState {
         self.preset_index = next_idx % PRESET_CATALOG.len();
         let p = &PRESET_CATALOG[self.preset_index];
         self.camera.set_home(p.tripod, p.bounds, true);
+        self.active_param_values = default_window_params(p);
+        self.active_param_slider = None;
         self.ui_state.preset_title = p.title.into();
         self.ui_state.preset_realm = p.realm;
+        self.ui_state.tuning_params = format_window_params(p, &self.active_param_values);
         let _ = self.renderer.load_preset(p);
+        self.renderer.apply_preset_params(&self.active_param_values);
+    }
+
+    fn update_slider_at(&mut self, slider_idx: usize, cursor_x: f32) {
+        let p = &PRESET_CATALOG[self.preset_index % PRESET_CATALOG.len()];
+        let layout = compute_studio_layout(self.surface_cfg.width, self.surface_cfg.height, &self.ui_state);
+        if let Some(tr) = layout.tuning_drawer_rect {
+            let track = tuning_param_slider_rect(tr, slider_idx);
+            let norm = ((cursor_x - track.x) / track.w.max(1.0)).clamp(0.0, 1.0);
+            if let Some(desc) = p.params.get(slider_idx) {
+                let val = desc.kind.from_normalized(norm);
+                if let Some(slot) = self.active_param_values.iter_mut().find(|(k, _)| *k == desc.id) {
+                    slot.1 = val;
+                }
+                self.ui_state.tuning_params = format_window_params(p, &self.active_param_values);
+                self.renderer.apply_preset_params(&self.active_param_values);
+            }
+        }
     }
 
     fn apply_control(&mut self, action: ControlAction, norm: f32) {
@@ -391,10 +437,12 @@ impl ApplicationHandler for SonoraWinitApp {
         let ui = StudioUiOverlay::new(&renderer.device, &renderer.queue, fmt);
         let dry = DspChainState::cold_boot_from_session(None);
         let audio = SonoraAudioRuntime::start_synthetic_background(48_000, SynthSignalMode::ReferenceMasterMix);
+        let active_param_values = default_window_params(p0);
         let ui_state = StudioUiState {
             preset_title: p0.title.into(),
             preset_realm: p0.realm,
             dsp_bypass: dry.dsp_bypass,
+            tuning_params: format_window_params(p0, &active_param_values),
             ..StudioUiState::default()
         };
 
@@ -408,6 +456,8 @@ impl ApplicationHandler for SonoraWinitApp {
             camera: TripodOrbitCamera::new(p0.tripod, p0.bounds),
             audio,
             preset_index: 0,
+            active_param_values,
+            active_param_slider: None,
             master_volume_norm: 0.72,
             eq_cursor_band: 4,
             eq_cursor_channel: EqChannel::StereoLinked,
@@ -440,7 +490,9 @@ impl ApplicationHandler for SonoraWinitApp {
                 st.cursor_pos = (nx, ny);
                 st.ui_state.notify_pointer_activity();
 
-                if let Some((idx, action, base_val)) = st.active_control {
+                if let Some(s_idx) = st.active_param_slider {
+                    st.update_slider_at(s_idx, nx);
+                } else if let Some((idx, action, base_val)) = st.active_control {
                     let next_v = (base_val - dy * 0.008).clamp(0.0, 1.0);
                     st.active_control = Some((idx, action, next_v));
                     if let Some(scene) = st.renderer.active_scene.as_mut() {
@@ -460,49 +512,77 @@ impl ApplicationHandler for SonoraWinitApp {
                     MouseButton::Left => {
                         st.left_down = pressed;
                         if pressed {
-                            let now = Instant::now();
-                            if st.last_click.is_some_and(|prev| now.duration_since(prev).as_millis() < 280) {
-                                st.camera.reset_to_tripod();
-                            }
-                            st.last_click = Some(now);
-                            if let Some(scene) = &st.renderer.active_scene {
-                                if let Some(hit) = ray_intersect_controls(
-                                    &scene.controls,
-                                    st.cursor_pos,
-                                    (st.surface_cfg.width as f32, st.surface_cfg.height as f32),
-                                    &st.camera,
-                                ) {
-                                    let val = scene.controls[hit.control_index].normalized_value;
-                                    match hit.action {
-                                        ControlAction::ToggleBypass
-                                        | ControlAction::SelectVenue(_)
-                                        | ControlAction::ToggleDbfb
-                                        | ControlAction::ToggleSurround
-                                        | ControlAction::StepVolumeUp
-                                        | ControlAction::StepVolumeDown
-                                        | ControlAction::StepBassUp
-                                        | ControlAction::StepBassDown
-                                        | ControlAction::StepTrebleUp
-                                        | ControlAction::StepTrebleDown
-                                        | ControlAction::StepParametricEq { .. }
-                                        | ControlAction::StepGraphicEq { .. }
-                                        | ControlAction::CursorFreqPrev
-                                        | ControlAction::CursorFreqNext
-                                        | ControlAction::CursorLevelUp
-                                        | ControlAction::CursorLevelDown
-                                        | ControlAction::SelectEqChannel(_)
-                                        | ControlAction::EqFlat
-                                        | ControlAction::EqReverse
-                                        | ControlAction::RecallEqPreset(_) => {
-                                            st.apply_control(hit.action, 1.0);
+                            let mut hit_slider = false;
+                            if st.ui_state.tuning_open {
+                                let layout = compute_studio_layout(
+                                    st.surface_cfg.width,
+                                    st.surface_cfg.height,
+                                    &st.ui_state,
+                                );
+                                if let Some(tr) = layout.tuning_drawer_rect {
+                                    for s_idx in 0..st.ui_state.tuning_params.len() {
+                                        let track = tuning_param_slider_rect(tr, s_idx);
+                                        let hit_pad = sonora_ui::UiRect::new(
+                                            track.x,
+                                            track.y - 6.0,
+                                            track.w,
+                                            track.h + 12.0,
+                                        );
+                                        if hit_pad.contains(st.cursor_pos.0, st.cursor_pos.1) {
+                                            st.active_param_slider = Some(s_idx);
+                                            st.update_slider_at(s_idx, st.cursor_pos.0);
+                                            hit_slider = true;
+                                            break;
                                         }
-                                        _ => {
-                                            st.active_control = Some((hit.control_index, hit.action, val));
+                                    }
+                                }
+                            }
+                            if !hit_slider {
+                                let now = Instant::now();
+                                if st.last_click.is_some_and(|prev| now.duration_since(prev).as_millis() < 280) {
+                                    st.camera.reset_to_tripod();
+                                }
+                                st.last_click = Some(now);
+                                if let Some(scene) = &st.renderer.active_scene {
+                                    if let Some(hit) = ray_intersect_controls(
+                                        &scene.controls,
+                                        st.cursor_pos,
+                                        (st.surface_cfg.width as f32, st.surface_cfg.height as f32),
+                                        &st.camera,
+                                    ) {
+                                        let val = scene.controls[hit.control_index].normalized_value;
+                                        match hit.action {
+                                            ControlAction::ToggleBypass
+                                            | ControlAction::SelectVenue(_)
+                                            | ControlAction::ToggleDbfb
+                                            | ControlAction::ToggleSurround
+                                            | ControlAction::StepVolumeUp
+                                            | ControlAction::StepVolumeDown
+                                            | ControlAction::StepBassUp
+                                            | ControlAction::StepBassDown
+                                            | ControlAction::StepTrebleUp
+                                            | ControlAction::StepTrebleDown
+                                            | ControlAction::StepParametricEq { .. }
+                                            | ControlAction::StepGraphicEq { .. }
+                                            | ControlAction::CursorFreqPrev
+                                            | ControlAction::CursorFreqNext
+                                            | ControlAction::CursorLevelUp
+                                            | ControlAction::CursorLevelDown
+                                            | ControlAction::SelectEqChannel(_)
+                                            | ControlAction::EqFlat
+                                            | ControlAction::EqReverse
+                                            | ControlAction::RecallEqPreset(_) => {
+                                                st.apply_control(hit.action, 1.0);
+                                            }
+                                            _ => {
+                                                st.active_control = Some((hit.control_index, hit.action, val));
+                                            }
                                         }
                                     }
                                 }
                             }
                         } else {
+                            st.active_param_slider = None;
                             st.active_control = None;
                         }
                     }

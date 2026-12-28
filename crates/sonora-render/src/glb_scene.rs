@@ -57,14 +57,16 @@ impl InstanceData {
 pub struct CameraUniform {
     pub view_proj: [[f32; 4]; 4],
     pub eye_pos: [f32; 4],
-    pub quality: [f32; 4], // [exposure, bloom_threshold, time_sec, msaa_samples]
+    pub quality: [f32; 4],      // [exposure, bloom_threshold, time_sec, msaa_samples]
+    pub bounce_pos: [f32; 4],   // [emitter_x, emitter_y, emitter_z, falloff_radius_m]
+    pub bounce_color: [f32; 4], // [linear_r, linear_g, linear_b, bounce_power]
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 struct MaterialUniform {
     base_color_factor: [f32; 4],
-    emissive_factor: [f32; 4], // .w = use_display_tex
+    emissive_factor: [f32; 4], // .w = use_display_tex (0=pbr, 1=display, 2=backlit, 3=sculpture_emitter)
     pbr_flags: [f32; 4],       // [metallic, roughness, anisotropy, clearcoat]
     glass_flags: [f32; 4],     // [is_glass, ior, clearcoat_rough, ibl_intensity]
 }
@@ -75,6 +77,7 @@ pub struct InstancedBatch {
     pub index_count: u32,
     pub instance_buf: wgpu::Buffer,
     pub instances: Vec<InstanceData>,
+    pub dirty: bool,
     pub material_bind_group: wgpu::BindGroup,
     pub is_transparent: bool,
     pub triangle_count: u32,
@@ -149,6 +152,16 @@ impl GlbScene {
         self.nodes.get(idx).map(NodeInstanceRecord::effective_matrix)
     }
 
+    pub fn node_base_translation(&self, name: &str) -> Option<Vec3> {
+        let &idx = self.node_lookup.get(name)?;
+        self.nodes.get(idx).map(|n| n.base_translation)
+    }
+
+    pub fn node_base_scale(&self, name: &str) -> Option<Vec3> {
+        let &idx = self.node_lookup.get(name)?;
+        self.nodes.get(idx).map(|n| n.base_scale)
+    }
+
     fn upload_node_record(&mut self, queue: &wgpu::Queue, node_idx: usize, active_glow: Option<f32>) {
         let rec = &self.nodes[node_idx];
         let model = rec.effective_matrix();
@@ -199,6 +212,44 @@ impl GlbScene {
         self.nodes[idx].local_scale = local_scale;
         self.upload_node_record(queue, idx, None);
         true
+    }
+
+    /// Stages local translation, scale, and per-instance shader parameters into the CPU instance
+    /// buffer and marks its batch dirty without issuing a per-node GPU write_buffer call.
+    pub fn stage_node_articulation(
+        &mut self,
+        name: &str,
+        local_offset: Vec3,
+        local_scale: Vec3,
+        params: [f32; 4],
+    ) -> bool {
+        let Some(&node_idx) = self.node_lookup.get(name) else {
+            return false;
+        };
+        let rec = &mut self.nodes[node_idx];
+        rec.local_translation = local_offset;
+        rec.local_scale = local_scale;
+        let model = rec.effective_matrix();
+        let batch_index = rec.batch_index;
+        let instance_index = rec.instance_index;
+        if let Some(batch) = self.batches.get_mut(batch_index) {
+            if let Some(inst) = batch.instances.get_mut(instance_index) {
+                inst.model = model.to_cols_array_2d();
+                inst.params = params;
+                batch.dirty = true;
+            }
+        }
+        true
+    }
+
+    /// Uploads every dirty instanced batch with a single `queue.write_buffer` per batch.
+    pub fn flush_articulated_batches(&mut self, queue: &wgpu::Queue) {
+        for batch in &mut self.batches {
+            if batch.dirty {
+                queue.write_buffer(&batch.instance_buf, 0, bytemuck::cast_slice(&batch.instances));
+                batch.dirty = false;
+            }
+        }
     }
 
     /// Vertical slot travel (meters) for 3D graphic EQ faders (`-12 dB .. +12 dB`).
@@ -673,12 +724,14 @@ impl PbrSharedPipeline {
                 || mat_name.contains("vfd")
                 || mat_name.contains("oel")
                 || mat_name.contains("minimeters");
+            let is_sculpture_emitter = mat_name.contains("sculpture_emitter");
             let is_backlit = mat_name.contains("backlit");
             let is_glass = mat_name.contains("glass") || mat.alpha_mode() == gltf::material::AlphaMode::Blend;
             let is_wood = mat_name.contains("wood") || mat_name.contains("rosewood");
             let is_lacquer = mat_name.contains("obsidian")
                 || mat_name.contains("acrylic")
-                || mat_name.contains("piano");
+                || mat_name.contains("piano")
+                || mat_name.contains("wet_slate");
             let is_metal = pbr.metallic_factor() > 0.5;
 
             let ar_idx = pbr
@@ -698,7 +751,9 @@ impl PbrSharedPipeline {
                     mat.emissive_factor()[0],
                     mat.emissive_factor()[1],
                     mat.emissive_factor()[2],
-                    if is_display {
+                    if is_sculpture_emitter {
+                        3.0
+                    } else if is_display {
                         1.0
                     } else if is_backlit {
                         2.0
@@ -768,6 +823,7 @@ impl PbrSharedPipeline {
                 index_count: indices.len() as u32,
                 instance_buf,
                 instances,
+                dirty: false,
                 material_bind_group,
                 is_transparent: is_glass,
                 triangle_count: tri_per_inst,

@@ -12,6 +12,8 @@ struct CameraUniform {
     view_proj: mat4x4<f32>,
     eye_pos: vec4<f32>,
     quality: vec4<f32>, // [exposure, sanctuary_mode_and_warmth, time_sec, msaa_samples]
+    bounce_pos: vec4<f32>,
+    bounce_color: vec4<f32>,
 };
 
 struct DustMote {

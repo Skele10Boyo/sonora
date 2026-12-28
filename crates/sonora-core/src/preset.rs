@@ -108,6 +108,12 @@ pub enum HardwareDisplayKind {
     MasteringMsVectorscope,
     MasteringMultibandCorrelometer,
     HarmonicEulerTonnetz,
+    RtaGlacier64Prism,
+    RtaTungsten48Tube,
+    RtaObsidianSpline,
+    RtaPrismSilk,
+    RtaDieterBraun31,
+    RtaClassicHifiVfd24,
 }
 
 impl HardwareDisplayKind {
@@ -207,6 +213,18 @@ impl HardwareDisplayKind {
                 | Self::HarmonicEulerTonnetz
         )
     }
+
+    pub const fn is_wave11_rta_sculpture(self) -> bool {
+        matches!(
+            self,
+            Self::RtaGlacier64Prism
+                | Self::RtaTungsten48Tube
+                | Self::RtaObsidianSpline
+                | Self::RtaPrismSilk
+                | Self::RtaDieterBraun31
+                | Self::RtaClassicHifiVfd24
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -225,6 +243,103 @@ pub enum PresetParamKind {
         options: &'static [&'static str],
         default_index: usize,
     },
+}
+
+impl PresetParamKind {
+    pub fn default_value(self) -> PresetParamValue {
+        match self {
+            Self::FloatSlider { default, min, max, .. } => {
+                PresetParamValue::Float(crate::math::fin0(default).clamp(min, max))
+            }
+            Self::Toggle { default } => PresetParamValue::Bool(default),
+            Self::ChoiceEnum {
+                options,
+                default_index,
+            } => {
+                let max_idx = options.len().saturating_sub(1);
+                PresetParamValue::Choice(default_index.min(max_idx))
+            }
+        }
+    }
+
+    pub fn sanitize_value(self, val: PresetParamValue) -> PresetParamValue {
+        match (self, val) {
+            (Self::FloatSlider { min, max, .. }, PresetParamValue::Float(v)) => {
+                PresetParamValue::Float(crate::math::fin0(v).clamp(min, max))
+            }
+            (Self::Toggle { .. }, PresetParamValue::Bool(b)) => PresetParamValue::Bool(b),
+            (Self::ChoiceEnum { options, .. }, PresetParamValue::Choice(idx)) => {
+                PresetParamValue::Choice(idx.min(options.len().saturating_sub(1)))
+            }
+            _ => self.default_value(),
+        }
+    }
+
+    pub fn to_normalized(self, val: PresetParamValue) -> f32 {
+        match (self, self.sanitize_value(val)) {
+            (Self::FloatSlider { min, max, .. }, PresetParamValue::Float(v)) => {
+                let span = (max - min).max(1.0e-6);
+                ((v - min) / span).clamp(0.0, 1.0)
+            }
+            (Self::Toggle { .. }, PresetParamValue::Bool(b)) => {
+                if b { 1.0 } else { 0.0 }
+            }
+            (Self::ChoiceEnum { options, .. }, PresetParamValue::Choice(idx)) => {
+                let denom = options.len().saturating_sub(1).max(1) as f32;
+                (idx as f32 / denom).clamp(0.0, 1.0)
+            }
+            _ => 0.0,
+        }
+    }
+
+    pub fn from_normalized(self, norm_01: f32) -> PresetParamValue {
+        let t = crate::math::fin0(norm_01).clamp(0.0, 1.0);
+        match self {
+            Self::FloatSlider { min, max, step, .. } => {
+                let raw = min + (max - min) * t;
+                let snapped = if step > 0.0 && step.is_finite() {
+                    min + ((raw - min) / step).round() * step
+                } else {
+                    raw
+                };
+                PresetParamValue::Float(crate::math::fin0(snapped).clamp(min, max))
+            }
+            Self::Toggle { .. } => PresetParamValue::Bool(t >= 0.5),
+            Self::ChoiceEnum { options, .. } => {
+                let max_idx = options.len().saturating_sub(1);
+                let idx = (t * max_idx as f32).round() as usize;
+                PresetParamValue::Choice(idx.min(max_idx))
+            }
+        }
+    }
+
+    pub fn format_value(self, val: PresetParamValue) -> String {
+        match (self, self.sanitize_value(val)) {
+            (Self::FloatSlider { step, unit, .. }, PresetParamValue::Float(v)) => {
+                let num = if step >= 1.0 {
+                    format!("{v:.0}")
+                } else if step >= 0.1 {
+                    format!("{v:.1}")
+                } else {
+                    format!("{v:.2}")
+                };
+                if unit.is_empty() {
+                    num
+                } else {
+                    format!("{num} {unit}")
+                }
+            }
+            (Self::Toggle { .. }, PresetParamValue::Bool(b)) => {
+                if b { "ON".into() } else { "OFF".into() }
+            }
+            (Self::ChoiceEnum { options, .. }, PresetParamValue::Choice(idx)) => options
+                .get(idx)
+                .copied()
+                .unwrap_or("")
+                .to_string(),
+            _ => String::new(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

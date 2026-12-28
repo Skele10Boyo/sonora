@@ -199,6 +199,124 @@ pub const WAVE10_MASTERING_IDS: [&str; 5] = [
     "tonnetz-harmony",
 ];
 
+const GLACIER_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "pink_tilt_db",
+        label: "Pink Tilt",
+        kind: PresetParamKind::FloatSlider { min: -6.0, max: 9.0, default: 3.5, step: 0.5, unit: "dB/oct" },
+    },
+    PresetParamDescriptor {
+        id: "prism_decay_ms",
+        label: "Ballistic Decay",
+        kind: PresetParamKind::FloatSlider { min: 60.0, max: 900.0, default: 240.0, step: 20.0, unit: "ms" },
+    },
+    PresetParamDescriptor {
+        id: "peak_hold_ms",
+        label: "Peak Hold",
+        kind: PresetParamKind::FloatSlider { min: 150.0, max: 2000.0, default: 750.0, step: 50.0, unit: "ms" },
+    },
+];
+
+const TUNGSTEN_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "filament_bias",
+        label: "Filament Bias",
+        kind: PresetParamKind::FloatSlider { min: 0.5, max: 1.8, default: 1.05, step: 0.05, unit: "x" },
+    },
+    PresetParamDescriptor {
+        id: "cooling_tau_ms",
+        label: "Thermal Inertia",
+        kind: PresetParamKind::FloatSlider { min: 80.0, max: 900.0, default: 240.0, step: 20.0, unit: "ms" },
+    },
+    PresetParamDescriptor {
+        id: "pink_tilt_db",
+        label: "Pink Tilt",
+        kind: PresetParamKind::FloatSlider { min: -6.0, max: 9.0, default: 3.0, step: 0.5, unit: "dB/oct" },
+    },
+];
+
+const OBSIDIAN_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "pink_tilt_db",
+        label: "Pink Tilt",
+        kind: PresetParamKind::FloatSlider { min: -6.0, max: 9.0, default: 3.5, step: 0.5, unit: "dB/oct" },
+    },
+    PresetParamDescriptor {
+        id: "leq_window_sec",
+        label: "Leq Window",
+        kind: PresetParamKind::FloatSlider { min: 0.5, max: 8.0, default: 3.0, step: 0.5, unit: "s" },
+    },
+    PresetParamDescriptor {
+        id: "peak_hold_ms",
+        label: "Peak Hold",
+        kind: PresetParamKind::FloatSlider { min: 150.0, max: 2500.0, default: 900.0, step: 50.0, unit: "ms" },
+    },
+];
+
+const PRISM_SILK_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "cauchy_dispersion",
+        label: "Dispersion",
+        kind: PresetParamKind::FloatSlider { min: 0.15, max: 2.0, default: 1.0, step: 0.05, unit: "x" },
+    },
+    PresetParamDescriptor {
+        id: "silk_damping",
+        label: "Silk Damping",
+        kind: PresetParamKind::FloatSlider { min: 0.2, max: 0.96, default: 0.76, step: 0.02, unit: "" },
+    },
+    PresetParamDescriptor {
+        id: "vitrine_bloom",
+        label: "Vitrine Bloom",
+        kind: PresetParamKind::FloatSlider { min: 0.25, max: 1.8, default: 0.85, step: 0.05, unit: "x" },
+    },
+];
+
+const DIETER_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "db_range",
+        label: "Scale Range",
+        kind: PresetParamKind::FloatSlider { min: 24.0, max: 72.0, default: 48.0, step: 6.0, unit: "dB" },
+    },
+    PresetParamDescriptor {
+        id: "led_decay_ms",
+        label: "Ballistic Decay",
+        kind: PresetParamKind::FloatSlider { min: 60.0, max: 900.0, default: 280.0, step: 20.0, unit: "ms" },
+    },
+    PresetParamDescriptor {
+        id: "peak_hold_ms",
+        label: "Peak Hold",
+        kind: PresetParamKind::FloatSlider { min: 150.0, max: 2000.0, default: 700.0, step: 50.0, unit: "ms" },
+    },
+];
+
+const CLASSIC_HIFI_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "vfd_decay_ms",
+        label: "Ballistic Decay",
+        kind: PresetParamKind::FloatSlider { min: 60.0, max: 900.0, default: 260.0, step: 20.0, unit: "ms" },
+    },
+    PresetParamDescriptor {
+        id: "peak_hold_ms",
+        label: "Peak Hold",
+        kind: PresetParamKind::FloatSlider { min: 150.0, max: 2000.0, default: 650.0, step: 50.0, unit: "ms" },
+    },
+    PresetParamDescriptor {
+        id: "filament_glow",
+        label: "Filament Glow",
+        kind: PresetParamKind::FloatSlider { min: 0.0, max: 1.6, default: 0.75, step: 0.05, unit: "x" },
+    },
+];
+
+/// Wave 11 bespoke 3D RTA sculptures A (glacier, tungsten, obsidian, prism-silk, dieter, classic-hifi).
+pub const WAVE11_RTA_IDS: [&str; 6] = [
+    "glacier",
+    "tungsten",
+    "obsidian",
+    "prism-silk",
+    "dieter",
+    "classic-hifi",
+];
+
 /// Diagnostic showcase kept available strictly for Stage F3's verification test harness.
 /// Intentionally excluded from the user-facing `PRESET_CATALOG`.
 pub const F3_DIAGNOSTIC_PRESET: PresetMetadata = PresetMetadata {
@@ -1216,6 +1334,132 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         bounds: DECK_BOUNDS,
         params: METER_PARAMS,
     },
+    PresetMetadata {
+        id: "glacier",
+        title: "Glacier 64 Prism RTA",
+        subtitle: "64 Articulated Sapphire-Ice Hex Prisms · Diamond Peak Caps · Wet-Slate Trough",
+        realm: VisualRealm::SoundArt,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::RtaGlacier64Prism,
+        glb_path: Some("assets/models/glacier.glb"),
+        material_set: "silver_anodized_basalt_slate",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.042, 0.002),
+            yaw_rad: 0.14,
+            pitch_rad: -0.24,
+            distance: 0.56,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: GLACIER_PARAMS,
+    },
+    PresetMetadata {
+        id: "tungsten",
+        title: "Tungsten 48 Vacuum RTA",
+        subtitle: "48 Two-Tier Borosilicate Vacuum Tubes · Planckian 1100–3200 K Tungsten Cores",
+        realm: VisualRealm::SoundArt,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::RtaTungsten48Tube,
+        glb_path: Some("assets/models/tungsten.glb"),
+        material_set: "brushed_bronze_gunmetal_brass",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.068, 0.002),
+            yaw_rad: 0.14,
+            pitch_rad: -0.22,
+            distance: 0.58,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: TUNGSTEN_PARAMS,
+    },
+    PresetMetadata {
+        id: "obsidian",
+        title: "Obsidian Mastering Spline",
+        subtitle: "Stealth Billet Monolith · 3s Leq Platinum Fill · 1.5px Catmull-Rom Peak Crosshair",
+        realm: VisualRealm::LabMastering,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::RtaObsidianSpline,
+        glb_path: Some("assets/models/obsidian.glb"),
+        material_set: "matte_black_billet_titanium",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.065, 0.006),
+            yaw_rad: 0.06,
+            pitch_rad: -0.18,
+            distance: 0.54,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: OBSIDIAN_PARAMS,
+    },
+    PresetMetadata {
+        id: "prism-silk",
+        title: "Prism Silk Vitrine",
+        subtitle: "Museum Optical Glass Chamber · 4-Envelope Cauchy Dispersive Silk + Caustics",
+        realm: VisualRealm::HarmonicOptics,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::RtaPrismSilk,
+        glb_path: Some("assets/models/prism-silk.glb"),
+        material_set: "clear_borosilicate_anodized",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.056, 0.010),
+            yaw_rad: 0.08,
+            pitch_rad: -0.20,
+            distance: 0.56,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: PRISM_SILK_PARAMS,
+    },
+    PresetMetadata {
+        id: "dieter",
+        title: "Dieter LED 31-Band RTA",
+        subtitle: "Braun Frankfurt Basalt Console · 31×24 Recessed Flat-Top Solid-State LED Dies",
+        realm: VisualRealm::LabMastering,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::RtaDieterBraun31,
+        glb_path: Some("assets/models/dieter.glb"),
+        material_set: "braun_basalt_enamel",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.050, 0.008),
+            yaw_rad: 0.07,
+            pitch_rad: -0.28,
+            distance: 0.55,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: DIETER_PARAMS,
+    },
+    PresetMetadata {
+        id: "classic-hifi",
+        title: "VFD 24-Band Reference Deck",
+        subtitle: "1990s Full-Width Hi-Fi Component · Dual-Rail Split-Anode Cyan VFD + L/R Peak",
+        realm: VisualRealm::SonyEsHeritage,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::RtaClassicHifiVfd24,
+        glb_path: Some("assets/models/classic-hifi.glb"),
+        material_set: "satin_black_hairline_aluminum",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.044, 0.012),
+            yaw_rad: 0.07,
+            pitch_rad: -0.14,
+            distance: 0.56,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: CLASSIC_HIFI_PARAMS,
+    },
 ];
 
 pub fn presets_in_realm(realm: VisualRealm) -> Vec<&'static PresetMetadata> {
@@ -1232,8 +1476,8 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn catalog_exposes_forty_five_bespoke_presets_without_diagnostic_placeholders() {
-        assert_eq!(PRESET_CATALOG.len(), 45, "expected 45 active bespoke presets");
+    fn catalog_exposes_fifty_one_bespoke_presets_without_diagnostic_placeholders() {
+        assert_eq!(PRESET_CATALOG.len(), 51, "expected 51 active bespoke presets");
         for id in F4_GOLDEN_IDS {
             assert!(
                 find_preset_by_id(id).is_some(),
@@ -1298,6 +1542,15 @@ mod tests {
             assert!(
                 find_preset_by_id(id).is_some(),
                 "missing Wave 10 mastering preset {id}"
+            );
+        }
+        for id in WAVE11_RTA_IDS {
+            let p = find_preset_by_id(id)
+                .unwrap_or_else(|| panic!("missing Wave 11 RTA sculpture preset {id}"));
+            assert_eq!(
+                p.params.len(),
+                3,
+                "Wave 11 preset {id} must declare exactly 3 functional Shift+A params"
             );
         }
         for diag_id in ["f3-diagnostic-pbr", "sony-es-ta-e9000", "car-pioneer-oel-p99"] {

@@ -1025,9 +1025,28 @@ impl AudioAnalyzer {
 
         for i in 0..512 {
             let idx = (start_wave + i) & HIST_MASK;
-            snap.waveform_512_l[i] = self.hist_l[idx];
-            snap.waveform_512_r[i] = self.hist_r[idx];
+            let l = self.hist_l[idx];
+            let r = self.hist_r[idx];
+            snap.waveform_512_l[i] = l;
+            snap.waveform_512_r[i] = r;
+            snap.pcm_lr[i] = [l, r];
         }
+        // Rising-edge zero-crossing trigger over first half of the 512-frame unwindowed stereo ring.
+        let mut best_trig: u32 = 0;
+        let mut best_slope: f32 = 0.0;
+        for i in 1..256usize {
+            let prev = 0.5 * (snap.pcm_lr[i - 1][0] + snap.pcm_lr[i - 1][1]);
+            let cur = 0.5 * (snap.pcm_lr[i][0] + snap.pcm_lr[i][1]);
+            let ahead = 0.5 * (snap.pcm_lr[(i + 4).min(511)][0] + snap.pcm_lr[(i + 4).min(511)][1]);
+            if prev <= 0.0 && cur > 0.0 && ahead > 0.0015 {
+                let slope = ahead - prev;
+                if slope > best_slope {
+                    best_slope = slope;
+                    best_trig = i as u32;
+                }
+            }
+        }
+        snap.trigger_offset = best_trig;
 
         snap.cqt_84 = self.cqt_raw;
         snap.cqt_harmonic_84 = cqt_harm;

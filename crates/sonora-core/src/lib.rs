@@ -12,8 +12,8 @@ pub use preset::{
     PresetParamValue, SceneEngineKind, VisualRealm,
 };
 pub use snapshot::{
-    AudioFrameSnapshot, ChordQuality, AZIMUTH_BANDS, CHROMA_BINS, CQT_BINS, PHASE_CORR_BANDS,
-    SILENCE_FLOOR_DB,
+    AudioFrameSnapshot, ChordQuality, AZIMUTH_BANDS, CHROMA_BINS, CQT_BINS, PCM_RING_FRAMES,
+    PHASE_CORR_BANDS, SILENCE_FLOOR_DB,
 };
 pub use state::{
     default_parametric_eq_5, BiquadFilterType, DspChainState, EqChannel, GlobalCommand,
@@ -130,5 +130,40 @@ mod tests {
             mode = mode.cycle_next();
         }
         assert_eq!(mode, EqOverlayMode::Off);
+    }
+
+    #[test]
+    fn pcm_ring_and_param_kind_helpers_sanitize_cleanly() {
+        let mut snap = AudioFrameSnapshot::default();
+        snap.pcm_lr[12] = [f32::NAN, 99.0];
+        snap.pcm_lr[40] = [-99.0, f32::NEG_INFINITY];
+        snap.trigger_offset = 9999;
+        assert!(!snap.all_floats_finite());
+        snap.sanitize_in_place();
+        assert!(snap.all_floats_finite());
+        assert_eq!(snap.pcm_lr[12], [0.0, 4.0]);
+        assert_eq!(snap.pcm_lr[40], [-4.0, 0.0]);
+        assert_eq!(snap.trigger_offset, (PCM_RING_FRAMES - 1) as u32);
+
+        let kind = PresetParamKind::FloatSlider {
+            min: 0.0,
+            max: 6.0,
+            default: 3.5,
+            step: 0.25,
+            unit: "dB/oct",
+        };
+        assert_eq!(kind.default_value(), PresetParamValue::Float(3.5));
+        assert_eq!(
+            kind.sanitize_value(PresetParamValue::Float(f32::NAN)),
+            PresetParamValue::Float(0.0)
+        );
+        assert_eq!(
+            kind.sanitize_value(PresetParamValue::Bool(true)),
+            PresetParamValue::Float(3.5)
+        );
+        let n = kind.to_normalized(PresetParamValue::Float(3.0));
+        assert!((n - 0.5).abs() < 1e-6);
+        assert_eq!(kind.from_normalized(0.51), PresetParamValue::Float(3.0));
+        assert_eq!(kind.format_value(PresetParamValue::Float(3.5)), "3.5 dB/oct");
     }
 }

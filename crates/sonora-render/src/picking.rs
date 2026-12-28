@@ -311,6 +311,60 @@ pub fn classify_control_name(name: &str) -> Option<ControlAction> {
         Some(ControlAction::ToggleDbfb)
     } else if name.starts_with("Button_FifthsGrid") {
         Some(ControlAction::ToggleSurround)
+    } else if name.starts_with("Knob_GlacierTilt") {
+        Some(ControlAction::BassEq)
+    } else if name.starts_with("Knob_GlacierDecay") {
+        Some(ControlAction::ParametricEqBand(1))
+    } else if name.starts_with("Knob_GlacierDispersion") {
+        Some(ControlAction::ParametricEqBand(3))
+    } else if name.starts_with("Button_GlacierHold") {
+        Some(ControlAction::ToggleDbfb)
+    } else if name.starts_with("Button_GlacierMode") {
+        Some(ControlAction::ToggleSurround)
+    } else if name.starts_with("Knob_FilamentBias") {
+        Some(ControlAction::Volume)
+    } else if name.starts_with("Knob_CoolingTau") {
+        Some(ControlAction::ParametricEqBand(2))
+    } else if name.starts_with("Button_TungstenHold") {
+        Some(ControlAction::ToggleDbfb)
+    } else if name.starts_with("Button_TungstenRange") {
+        Some(ControlAction::ToggleSurround)
+    } else if name.starts_with("Knob_ObsidianTilt") {
+        Some(ControlAction::TrebleEq)
+    } else if name.starts_with("Knob_ObsidianLeq") {
+        Some(ControlAction::ParametricEqBand(1))
+    } else if name.starts_with("Button_ObsidianHold") {
+        Some(ControlAction::ToggleDbfb)
+    } else if name.starts_with("Button_ObsidianMode") {
+        Some(ControlAction::ToggleSurround)
+    } else if name.starts_with("Knob_SilkDispersion") {
+        Some(ControlAction::ParametricEqBand(2))
+    } else if name.starts_with("Knob_SilkDamping") {
+        Some(ControlAction::ParametricEqBand(1))
+    } else if name.starts_with("Knob_SilkBloom") {
+        Some(ControlAction::Volume)
+    } else if name.starts_with("Button_SilkHold") {
+        Some(ControlAction::ToggleDbfb)
+    } else if name.starts_with("Button_SilkMode") {
+        Some(ControlAction::ToggleSurround)
+    } else if name.starts_with("Knob_DieterRange") {
+        Some(ControlAction::Volume)
+    } else if name.starts_with("Knob_DieterHold") {
+        Some(ControlAction::ParametricEqBand(1))
+    } else if name.starts_with("Button_DieterFlat") {
+        Some(ControlAction::EqFlat)
+    } else if name.starts_with("Button_DieterHold") {
+        Some(ControlAction::ToggleDbfb)
+    } else if name.starts_with("Button_DieterPower") {
+        Some(ControlAction::ToggleBypass)
+    } else if name.starts_with("Knob_HifiAttenuator") {
+        Some(ControlAction::Volume)
+    } else if name.starts_with("Button_HifiPeakHold") {
+        Some(ControlAction::ToggleDbfb)
+    } else if name.starts_with("Button_HifiDecay") {
+        Some(ControlAction::ToggleSurround)
+    } else if name.starts_with("Button_HifiCal") {
+        Some(ControlAction::EqFlat)
     } else if name.starts_with("Button_Mode") {
         Some(ControlAction::SelectVenue(SoundfieldVenue::Studio))
     } else if name.starts_with("Button_Peak") {
@@ -467,5 +521,36 @@ mod tests {
         assert_eq!(classify_control_name("Knob_TonnetzSens"), Some(ControlAction::Volume));
         assert_eq!(classify_control_name("Button_TriadLock"), Some(ControlAction::ToggleDbfb));
         assert_eq!(classify_control_name("Button_FifthsGrid"), Some(ControlAction::ToggleSurround));
+    }
+
+    #[test]
+    fn wave11_control_names_classify_cleanly() {
+        assert_eq!(classify_control_name("Knob_GlacierTilt"), Some(ControlAction::BassEq));
+        assert_eq!(classify_control_name("Knob_GlacierDecay"), Some(ControlAction::ParametricEqBand(1)));
+        assert_eq!(classify_control_name("Knob_GlacierDispersion"), Some(ControlAction::ParametricEqBand(3)));
+        assert_eq!(classify_control_name("Button_GlacierHold"), Some(ControlAction::ToggleDbfb));
+        assert_eq!(classify_control_name("Button_GlacierMode"), Some(ControlAction::ToggleSurround));
+        assert_eq!(classify_control_name("Knob_FilamentBias"), Some(ControlAction::Volume));
+        assert_eq!(classify_control_name("Knob_CoolingTau"), Some(ControlAction::ParametricEqBand(2)));
+        assert_eq!(classify_control_name("Button_TungstenHold"), Some(ControlAction::ToggleDbfb));
+        assert_eq!(classify_control_name("Button_TungstenRange"), Some(ControlAction::ToggleSurround));
+        assert_eq!(classify_control_name("Knob_ObsidianTilt"), Some(ControlAction::TrebleEq));
+        assert_eq!(classify_control_name("Knob_ObsidianLeq"), Some(ControlAction::ParametricEqBand(1)));
+        assert_eq!(classify_control_name("Button_ObsidianHold"), Some(ControlAction::ToggleDbfb));
+        assert_eq!(classify_control_name("Button_ObsidianMode"), Some(ControlAction::ToggleSurround));
+        assert_eq!(classify_control_name("Knob_SilkDispersion"), Some(ControlAction::ParametricEqBand(2)));
+        assert_eq!(classify_control_name("Knob_SilkDamping"), Some(ControlAction::ParametricEqBand(1)));
+        assert_eq!(classify_control_name("Knob_SilkBloom"), Some(ControlAction::Volume));
+        assert_eq!(classify_control_name("Button_SilkHold"), Some(ControlAction::ToggleDbfb));
+        assert_eq!(classify_control_name("Button_SilkMode"), Some(ControlAction::ToggleSurround));
+        assert_eq!(classify_control_name("Knob_DieterRange"), Some(ControlAction::Volume));
+        assert_eq!(classify_control_name("Knob_DieterHold"), Some(ControlAction::ParametricEqBand(1)));
+        assert_eq!(classify_control_name("Button_DieterFlat"), Some(ControlAction::EqFlat));
+        assert_eq!(classify_control_name("Button_DieterHold"), Some(ControlAction::ToggleDbfb));
+        assert_eq!(classify_control_name("Button_DieterPower"), Some(ControlAction::ToggleBypass));
+        assert_eq!(classify_control_name("Knob_HifiAttenuator"), Some(ControlAction::Volume));
+        assert_eq!(classify_control_name("Button_HifiPeakHold"), Some(ControlAction::ToggleDbfb));
+        assert_eq!(classify_control_name("Button_HifiDecay"), Some(ControlAction::ToggleSurround));
+        assert_eq!(classify_control_name("Button_HifiCal"), Some(ControlAction::EqFlat));
     }
 }
