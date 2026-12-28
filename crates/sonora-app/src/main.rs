@@ -44,30 +44,45 @@ impl WindowedState {
         self.camera.set_home(p.tripod, p.bounds, true);
         self.ui_state.preset_title = p.title.into();
         self.ui_state.preset_realm = p.realm;
-        if let Some(glb) = p.glb_path {
-            let path = Path::new(glb);
-            if path.exists() {
-                let _ = self.renderer.load_preset_glb(path, p.display_kind);
-            }
-        }
+        let _ = self.renderer.load_preset(p);
     }
 
     fn apply_control(&mut self, action: ControlAction, norm: f32) {
         let cmd = self.audio.dsp_command();
+        let v = norm.clamp(0.0, 1.0);
         match action {
-            ControlAction::Volume => cmd.set_reverb_wet(norm * 0.65),
+            ControlAction::Volume => {
+                cmd.set_reverb_wet(v * 0.65);
+                self.renderer.set_master_volume_norm(v);
+            }
             ControlAction::BassEq => cmd.apply_eq_command(sonora_audio::EqBandCommand::SetGraphicBand {
                 band: 1,
-                gain_db: (norm - 0.5) * 24.0,
+                gain_db: (v - 0.5) * 24.0,
             }),
             ControlAction::TrebleEq => cmd.apply_eq_command(sonora_audio::EqBandCommand::SetGraphicBand {
                 band: 8,
-                gain_db: (norm - 0.5) * 24.0,
+                gain_db: (v - 0.5) * 24.0,
             }),
             ControlAction::GraphicEqBand(b) => cmd.apply_eq_command(sonora_audio::EqBandCommand::SetGraphicBand {
                 band: b,
-                gain_db: (norm - 0.5) * 24.0,
+                gain_db: (v - 0.5) * 24.0,
             }),
+            ControlAction::ParametricEqBand(b) => {
+                let idx = b.min(4);
+                let ft = match idx {
+                    0 => sonora_core::BiquadFilterType::LowShelf,
+                    4 => sonora_core::BiquadFilterType::HighShelf,
+                    _ => sonora_core::BiquadFilterType::Peaking,
+                };
+                cmd.apply_eq_command(sonora_audio::EqBandCommand::SetParametricBand {
+                    channel: sonora_core::EqChannel::StereoLinked,
+                    band: idx,
+                    freq_hz: sonora_core::DEFAULT_PARAMETRIC_5_FREQS_HZ[idx],
+                    gain_db: (v - 0.5) * 24.0,
+                    q: 0.85,
+                    filter_type: ft,
+                });
+            }
             ControlAction::ToggleBypass => {
                 if cmd.is_dsp_bypassed() {
                     cmd.set_dsp_bypass(false);
@@ -75,13 +90,23 @@ impl WindowedState {
                     self.audio.trigger_panic_bypass();
                 }
             }
-            ControlAction::SelectVenue(v) => {
-                cmd.set_soundfield(v.default_params());
+            ControlAction::SelectVenue(v_kind) => {
+                cmd.set_soundfield(v_kind.default_params());
                 cmd.set_reverb_wet(0.28);
             }
             ControlAction::ToggleDbfb => {
-                let next = norm > 0.5;
-                cmd.set_dbfb(next, if next { 6.0 } else { 0.0 });
+                let next = v > 0.5;
+                cmd.set_dbfb(next, if next { 6.5 } else { 0.0 });
+            }
+            ControlAction::ToggleSurround => {
+                let next_on = cmd.soundfield_venue() == sonora_core::SoundfieldVenue::Bypass;
+                let venue = if next_on {
+                    sonora_core::SoundfieldVenue::Hall1
+                } else {
+                    sonora_core::SoundfieldVenue::Bypass
+                };
+                cmd.set_soundfield(venue.default_params());
+                cmd.set_reverb_wet(if next_on { 0.30 } else { 0.0 });
             }
         }
         self.ui_state.dsp_bypass = cmd.is_dsp_bypassed();
@@ -151,12 +176,7 @@ impl ApplicationHandler for SonoraWinitApp {
         surface.configure(&renderer.device, &surface_cfg);
 
         let p0 = &PRESET_CATALOG[0];
-        if let Some(glb) = p0.glb_path {
-            let gp = Path::new(glb);
-            if gp.exists() {
-                let _ = renderer.load_preset_glb(gp, p0.display_kind);
-            }
-        }
+        let _ = renderer.load_preset(p0);
         let ui = StudioUiOverlay::new(&renderer.device, &renderer.queue, fmt);
         let dry = DspChainState::cold_boot_from_session(None);
         let audio = SonoraAudioRuntime::start_synthetic_background(48_000, SynthSignalMode::ReferenceMasterMix);
@@ -299,7 +319,9 @@ impl ApplicationHandler for SonoraWinitApp {
                 st.camera.tick(dt);
                 st.ui_state.tick_auto_hide(dt);
                 let snap = st.audio.read_snapshot().clone();
-                st.ui_state.dsp_bypass = st.audio.dsp_command().is_dsp_bypassed();
+                let dsp_state = st.audio.dsp_command().snapshot_state();
+                st.renderer.sync_dsp_state(&dsp_state);
+                st.ui_state.dsp_bypass = dsp_state.dsp_bypass;
 
                 let frame = match st.surface.get_current_texture() {
                     wgpu::CurrentSurfaceTexture::Success(t)

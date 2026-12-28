@@ -1,4 +1,5 @@
-use sonora_core::HardwareDisplayKind;
+use bytemuck::{Pod, Zeroable};
+use sonora_core::{fin0, AudioFrameSnapshot, DspChainState, HardwareDisplayKind, SoundfieldVenue};
 
 use crate::audio_gpu::AudioGroup0Resources;
 
@@ -6,19 +7,42 @@ pub const DISP_W_VFD: u32 = 1024;
 pub const DISP_H_VFD: u32 = 256;
 pub const DISP_H_CRT: u32 = 512;
 
-/// Dispatches compact hardware display `@compute` shaders (`vfd_compute`, `oel_compute`, `crt_compute`)
-/// into an `Rgba16Float` texture bound onto `Display_*` `.glb` meshes.
+/// 16-byte-aligned overlay uniform fed to `vfd_str_d2020.wgsl`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct VfdOverlayUniform {
+    pub eq_target_norm_7: [[f32; 4]; 2], // 7 ISO band EQ targets [-1..+1] for +/-12 dB
+    pub peak_hold_7: [[f32; 4]; 2],      // 650 ms peak-hold values [0..1]
+    pub status_flags: [f32; 4],          // [dbfb_active, surround_active, vol_norm, dsp_bypass]
+}
+
+const VFD_CENTERS_HZ: [f32; 7] = [63.0, 160.0, 400.0, 1000.0, 2500.0, 6300.0, 16000.0];
+const PEAK_HOLD_DURATION_SEC: f32 = 0.650;
+const PEAK_DECAY_PER_SEC: f32 = 0.55;
+
+/// Dispatches compact hardware display `@compute` shaders (`vfd_compute`, `vfd_str_d2020`,
+/// `oel_compute`, `crt_compute`) into an `Rgba16Float` texture bound onto `Display_*` `.glb` meshes.
 pub struct HardwareDisplayCompute {
     bgl_out: wgpu::BindGroupLayout,
     vfd_pipeline: wgpu::ComputePipeline,
+    vfd_str_pipeline: wgpu::ComputePipeline,
     oel_pipeline: wgpu::ComputePipeline,
     crt_pipeline: wgpu::ComputePipeline,
     tex_vfd: wgpu::Texture,
     pub view_vfd: wgpu::TextureView,
     bg_vfd: wgpu::BindGroup,
+    bg_vfd_str: wgpu::BindGroup,
+    vfd_overlay_buf: wgpu::Buffer,
     tex_crt: wgpu::Texture,
     pub view_crt: wgpu::TextureView,
     bg_crt: wgpu::BindGroup,
+    pub peak_levels: [f32; 7],
+    pub peak_hold_timers: [f32; 7],
+    pub eq_targets_norm: [f32; 7],
+    pub dbfb_active: bool,
+    pub surround_active: bool,
+    pub master_volume_norm: f32,
+    pub dsp_bypass: bool,
     pub vram_bytes: u64,
 }
 
@@ -38,16 +62,43 @@ impl HardwareDisplayCompute {
             }],
         });
 
-        let layout = audio_group0.create_preset_pipeline_layout(device, &[&bgl_out]);
+        let bgl_vfd_str = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("sonora_vfd_str_out_bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::StorageTexture {
+                        access: wgpu::StorageTextureAccess::WriteOnly,
+                        format: wgpu::TextureFormat::Rgba16Float,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
 
-        let make_pipe = |label: &str, src: &str| {
+        let layout = audio_group0.create_preset_pipeline_layout(device, &[&bgl_out]);
+        let layout_str = audio_group0.create_preset_pipeline_layout(device, &[&bgl_vfd_str]);
+
+        let make_pipe = |label: &str, pl: &wgpu::PipelineLayout, src: &str| {
             let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some(label),
                 source: wgpu::ShaderSource::Wgsl(src.into()),
             });
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some(label),
-                layout: Some(&layout),
+                layout: Some(pl),
                 module: &shader,
                 entry_point: Some("main"),
                 compilation_options: Default::default(),
@@ -55,9 +106,14 @@ impl HardwareDisplayCompute {
             })
         };
 
-        let vfd_pipeline = make_pipe("vfd_compute", include_str!("shaders/vfd_compute.wgsl"));
-        let oel_pipeline = make_pipe("oel_compute", include_str!("shaders/oel_compute.wgsl"));
-        let crt_pipeline = make_pipe("crt_compute", include_str!("shaders/crt_compute.wgsl"));
+        let vfd_pipeline = make_pipe("vfd_compute", &layout, include_str!("shaders/vfd_compute.wgsl"));
+        let vfd_str_pipeline = make_pipe(
+            "vfd_str_d2020",
+            &layout_str,
+            include_str!("shaders/vfd_str_d2020.wgsl"),
+        );
+        let oel_pipeline = make_pipe("oel_compute", &layout, include_str!("shaders/oel_compute.wgsl"));
+        let crt_pipeline = make_pipe("crt_compute", &layout, include_str!("shaders/crt_compute.wgsl"));
 
         let make_tex = |label: &str, w: u32, h: u32| {
             let tex = device.create_texture(&wgpu::TextureDescriptor {
@@ -89,21 +145,136 @@ impl HardwareDisplayCompute {
 
         let (tex_vfd, view_vfd, bg_vfd) = make_tex("sonora_display_1024x256", DISP_W_VFD, DISP_H_VFD);
         let (tex_crt, view_crt, bg_crt) = make_tex("sonora_display_1024x512", DISP_W_VFD, DISP_H_CRT);
-        let vram_bytes = ((DISP_W_VFD * DISP_H_VFD) + (DISP_W_VFD * DISP_H_CRT)) as u64 * 8;
+
+        let vfd_overlay_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("sonora_vfd_str_overlay_uniform"),
+            size: std::mem::size_of::<VfdOverlayUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bg_vfd_str = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("sonora_vfd_str_bg"),
+            layout: &bgl_vfd_str,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view_vfd),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: vfd_overlay_buf.as_entire_binding(),
+                },
+            ],
+        });
+
+        let vram_bytes = ((DISP_W_VFD * DISP_H_VFD) + (DISP_W_VFD * DISP_H_CRT)) as u64 * 8
+            + std::mem::size_of::<VfdOverlayUniform>() as u64;
 
         Self {
             bgl_out,
             vfd_pipeline,
+            vfd_str_pipeline,
             oel_pipeline,
             crt_pipeline,
             tex_vfd,
             view_vfd,
             bg_vfd,
+            bg_vfd_str,
+            vfd_overlay_buf,
             tex_crt,
             view_crt,
             bg_crt,
+            peak_levels: [0.0; 7],
+            peak_hold_timers: [0.0; 7],
+            eq_targets_norm: [0.0; 7],
+            dbfb_active: false,
+            surround_active: false,
+            master_volume_norm: 0.72,
+            dsp_bypass: true,
             vram_bytes,
         }
+    }
+
+    pub fn sync_dsp_state(&mut self, state: &DspChainState) {
+        self.dbfb_active = state.dbfb_enabled;
+        self.surround_active = state.soundfield.venue != SoundfieldVenue::Bypass;
+        self.dsp_bypass = state.dsp_bypass;
+        // Evaluate smooth 7-band EQ target pips from live 5-band parametric + 10-band graphic EQ
+        for (i, &hz) in VFD_CENTERS_HZ.iter().enumerate() {
+            let mut db = 0.0_f32;
+            let log_f = hz.log2();
+            for b in &state.parametric_eq_l {
+                if b.gain_db.abs() > 1.0e-3 {
+                    let dist_oct = (log_f - b.freq_hz.max(20.0).log2()).abs();
+                    let w = (-dist_oct * dist_oct * (b.q.max(0.35) * 1.4)).exp();
+                    db += b.gain_db * w;
+                }
+            }
+            let g_idx = ((i as f32 / 6.0) * 9.0).round() as usize;
+            db += state.graphic_eq_db[g_idx.min(9)] * 0.6;
+            self.eq_targets_norm[i] = (fin0(db) / 12.0).clamp(-1.0, 1.0);
+        }
+    }
+
+    pub fn update_vfd_str_uniform(&mut self, queue: &wgpu::Queue, snap: &AudioFrameSnapshot, dt_sec: f32) {
+        let dt = dt_sec.clamp(0.0, 0.25);
+        for b in 0..7 {
+            let cqt_start = b * 12;
+            let mut band_e = 0.0_f32;
+            for j in 0..12 {
+                band_e = band_e.max(fin0(snap.cqt_84[(cqt_start + j).min(83)]));
+            }
+            let s128_i = (((b as f32 + 0.5) / 7.0) * 108.0).clamp(0.0, 127.0) as usize;
+            let spec_v = fin0(snap.bands_128_mid[s128_i]);
+            let level = (band_e * 0.96).max(spec_v * 0.88).clamp(0.03, 1.0);
+
+            if level >= self.peak_levels[b] {
+                self.peak_levels[b] = level;
+                self.peak_hold_timers[b] = PEAK_HOLD_DURATION_SEC;
+            } else if self.peak_hold_timers[b] > 0.0 {
+                self.peak_hold_timers[b] = (self.peak_hold_timers[b] - dt).max(0.0);
+            } else {
+                self.peak_levels[b] = (self.peak_levels[b] - PEAK_DECAY_PER_SEC * dt).max(level);
+            }
+        }
+
+        let u = VfdOverlayUniform {
+            eq_target_norm_7: [
+                [
+                    self.eq_targets_norm[0],
+                    self.eq_targets_norm[1],
+                    self.eq_targets_norm[2],
+                    self.eq_targets_norm[3],
+                ],
+                [
+                    self.eq_targets_norm[4],
+                    self.eq_targets_norm[5],
+                    self.eq_targets_norm[6],
+                    0.0,
+                ],
+            ],
+            peak_hold_7: [
+                [
+                    self.peak_levels[0],
+                    self.peak_levels[1],
+                    self.peak_levels[2],
+                    self.peak_levels[3],
+                ],
+                [
+                    self.peak_levels[4],
+                    self.peak_levels[5],
+                    self.peak_levels[6],
+                    0.0,
+                ],
+            ],
+            status_flags: [
+                if self.dbfb_active { 1.0 } else { 0.0 },
+                if self.surround_active { 1.0 } else { 0.0 },
+                self.master_volume_norm.clamp(0.0, 1.0),
+                if self.dsp_bypass { 1.0 } else { 0.0 },
+            ],
+        };
+        queue.write_buffer(&self.vfd_overlay_buf, 0, bytemuck::bytes_of(&u));
     }
 
     pub fn active_view(&self, kind: HardwareDisplayKind) -> &wgpu::TextureView {
@@ -120,9 +291,12 @@ impl HardwareDisplayCompute {
         kind: HardwareDisplayKind,
     ) {
         let (pipeline, bg, w, h) = match kind {
-            HardwareDisplayKind::None => return,
+            HardwareDisplayKind::None | HardwareDisplayKind::MiniMetersQuad => return,
             HardwareDisplayKind::VfdCyanCoral => {
                 (&self.vfd_pipeline, &self.bg_vfd, DISP_W_VFD, DISP_H_VFD)
+            }
+            HardwareDisplayKind::VfdStrD2020 => {
+                (&self.vfd_str_pipeline, &self.bg_vfd_str, DISP_W_VFD, DISP_H_VFD)
             }
             HardwareDisplayKind::OelDotMatrix => {
                 (&self.oel_pipeline, &self.bg_vfd, DISP_W_VFD, DISP_H_VFD)

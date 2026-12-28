@@ -338,11 +338,33 @@ impl PbrSharedPipeline {
         let mut mat_buffers = Vec::new();
         let mut vram_bytes = 0u64;
 
+        // Determine sRGB vs linear accurately from material base_color_texture usage
+        // (supports deduplicated PNG textures inside glTF 2.0 `.glb` files).
+        let mut srgb_indices = std::collections::HashSet::new();
+        let mut linear_indices = std::collections::HashSet::new();
+        for mat in doc.materials() {
+            if let Some(bc) = mat.pbr_metallic_roughness().base_color_texture() {
+                srgb_indices.insert(bc.texture().source().index());
+            }
+            if let Some(nt) = mat.normal_texture() {
+                linear_indices.insert(nt.texture().source().index());
+            }
+            if let Some(ot) = mat.occlusion_texture() {
+                linear_indices.insert(ot.texture().source().index());
+            }
+        }
+
         // Upload each glTF image once with CPU-generated mipmap pyramid
         let mut tex_views = Vec::with_capacity(images.len());
         for (idx, img) in images.iter().enumerate() {
             let (rgba, w, h) = image_to_rgba8(img);
-            let is_srgb = idx % 2 == 0; // Even = albedo_rough, odd = normal_metal_ao
+            let is_srgb = if srgb_indices.contains(&idx) {
+                true
+            } else if linear_indices.contains(&idx) {
+                false
+            } else {
+                idx % 2 == 0
+            };
             let (tex, view, bytes) = upload_mipmapped_rgba8(device, queue, &rgba, w, h, is_srgb);
             vram_bytes += bytes;
             uploaded_textures.push(tex);
@@ -462,7 +484,10 @@ impl PbrSharedPipeline {
             let mat = prim.material();
             let mat_name = mat.name().unwrap_or("").to_ascii_lowercase();
             let pbr = mat.pbr_metallic_roughness();
-            let is_display = mat_name.contains("display") || mat_name.contains("vfd") || mat_name.contains("oel");
+            let is_display = mat_name.contains("display")
+                || mat_name.contains("vfd")
+                || mat_name.contains("oel")
+                || mat_name.contains("minimeters");
             let is_glass = mat_name.contains("glass") || mat.alpha_mode() == gltf::material::AlphaMode::Blend;
             let is_wood = mat_name.contains("wood") || mat_name.contains("rosewood");
             let is_metal = pbr.metallic_factor() > 0.5;

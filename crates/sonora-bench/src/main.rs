@@ -1,7 +1,7 @@
 use clap::Parser;
 
 #[derive(Parser, Debug)]
-#[command(name = "sonora-bench", about = "Sonora Native Stage F2/F4 Verification & DSP Benchmark Gate")]
+#[command(name = "sonora-bench", about = "Sonora Native Stage F2/F3/F4 Verification & DSP Benchmark Gate")]
 struct Cli {
     /// Run the complete Stage F2 verification suite including the pathological audio fuzzer.
     #[arg(long)]
@@ -18,6 +18,18 @@ struct Cli {
     /// Run the complete Stage F3 verification gate (assets, PBR, VFD, IEEE-754 HDR sanitize, 1080p + 5K renders).
     #[arg(long)]
     verify_f3: bool,
+
+    /// Run the complete Stage F4 golden trio verification gate (budgets, CCW normals, raycast DSP).
+    #[arg(long)]
+    verify_f4: bool,
+
+    /// Run the 120-switch multi-aspect soak (390x844, 1920x1080, 5120x1440) with zero-leak & NaN checks.
+    #[arg(long)]
+    soak: bool,
+
+    /// Export 1080p and 5K Tripod + Askew PNG snapshots for all 3 F4 golden archetypes.
+    #[arg(long)]
+    snapshots: bool,
 }
 
 fn main() {
@@ -40,7 +52,15 @@ fn main() {
         }
     }
 
+    if cli.verify_f4 || cli.soak || cli.snapshots {
+        ran_any = true;
+        if let Err(err) = sonora_bench::run_stage_f4_verification_gate(cli.soak, cli.snapshots) {
+            eprintln!("[FAIL] {err}");
+            std::process::exit(1);
+        }
+    }
+
     if !ran_any {
-        println!("Run with --fuzz-audio and/or --verify-f3 to execute verification gates.");
+        println!("Run with --fuzz-audio, --verify-f3, and/or --verify-f4 [--soak] [--snapshots].");
     }
 }

@@ -1,14 +1,20 @@
 use std::path::Path;
 use std::time::Instant;
 
-use sonora_core::{AudioFrameSnapshot, HardwareDisplayKind, TripodOrbitCamera};
+use half::f16;
+use sonora_core::{
+    AudioFrameSnapshot, DspChainState, HardwareDisplayKind, PresetMetadata, SceneEngineKind,
+    TripodOrbitCamera,
+};
 
 use crate::audio_gpu::AudioGroup0Resources;
 use crate::displays::HardwareDisplayCompute;
 use crate::glb_scene::{CameraUniform, GlbScene, PbrSharedPipeline};
 use crate::ibl::StudioIblResources;
+use crate::minimeters::{MiniMetersPipeline, MiniMetersRuntime};
 use crate::post::{PostChain, PostTargets};
 use crate::quality::{FrameCapMode, QualityProfile, VramResidencyBudget};
+use crate::sanctuary::{SanctuaryPipeline, SanctuaryRuntime};
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FrameTelemetry {
@@ -31,15 +37,21 @@ pub struct SonoraRenderer {
     pub ibl: StudioIblResources,
     pub displays: HardwareDisplayCompute,
     pub pbr: PbrSharedPipeline,
+    pub sanctuary_pipe: SanctuaryPipeline,
+    pub minimeters_pipe: MiniMetersPipeline,
     pub post: PostChain,
     pub quality: QualityProfile,
     pub frame_cap: FrameCapMode,
     targets: Option<PostTargets>,
     pub active_scene: Option<GlbScene>,
+    pub sanctuary_rt: Option<SanctuaryRuntime>,
+    pub minimeters_rt: Option<MiniMetersRuntime>,
+    pub active_engine: SceneEngineKind,
     pub active_display: HardwareDisplayKind,
     pub vram: VramResidencyBudget,
     pub last_telemetry: FrameTelemetry,
     start_instant: Instant,
+    last_frame_instant: Instant,
 }
 
 impl SonoraRenderer {
@@ -80,8 +92,11 @@ impl SonoraRenderer {
         let ibl = StudioIblResources::load_or_fallback(&device, &queue, hdr_path);
         let displays = HardwareDisplayCompute::new(&device, &audio_group0);
         let pbr = PbrSharedPipeline::new(&device, &audio_group0, &ibl);
+        let sanctuary_pipe = SanctuaryPipeline::new(&device, &audio_group0, &pbr);
+        let minimeters_pipe = MiniMetersPipeline::new(&device, &audio_group0);
         let post = PostChain::new(&device, output_format);
         let shared_bytes = ibl.vram_bytes + displays.vram_bytes + (512 * 4 * 8);
+        let now = Instant::now();
 
         Ok(Self {
             device,
@@ -91,11 +106,16 @@ impl SonoraRenderer {
             ibl,
             displays,
             pbr,
+            sanctuary_pipe,
+            minimeters_pipe,
             post,
             quality: QualityProfile::default(),
             frame_cap: FrameCapMode::default(),
             targets: None,
             active_scene: None,
+            sanctuary_rt: None,
+            minimeters_rt: None,
+            active_engine: SceneEngineKind::GlbHardwareDeck,
             active_display: HardwareDisplayKind::VfdCyanCoral,
             vram: VramResidencyBudget {
                 shared_bytes,
@@ -103,7 +123,8 @@ impl SonoraRenderer {
                 post_target_bytes: 0,
             },
             last_telemetry: FrameTelemetry::default(),
-            start_instant: Instant::now(),
+            start_instant: now,
+            last_frame_instant: now,
         })
     }
 
@@ -111,26 +132,83 @@ impl SonoraRenderer {
         self.post.output_format()
     }
 
+    /// Loads any `PresetMetadata`, releasing the outgoing preset's GPU buffers & textures first
+    /// to enforce strict active-only VRAM residency (`<= 35 MB` per preset, `0` byte leak).
+    pub fn load_preset(&mut self, preset: &PresetMetadata) -> Result<(), String> {
+        self.unload_preset();
+        self.active_engine = preset.engine;
+        self.active_display = preset.display_kind;
+
+        let mut preset_bytes = 0u64;
+        if preset.engine == SceneEngineKind::BrutalistSanctuary3d {
+            let rt = self.sanctuary_pipe.create_runtime(&self.device);
+            preset_bytes = preset_bytes.saturating_add(rt.vram_bytes);
+            self.sanctuary_rt = Some(rt);
+        }
+        if preset.display_kind == HardwareDisplayKind::MiniMetersQuad {
+            let mm = self.minimeters_pipe.create_runtime(&self.device);
+            preset_bytes = preset_bytes.saturating_add(mm.vram_bytes);
+            self.minimeters_rt = Some(mm);
+        }
+
+        if let Some(glb_path) = preset.glb_path {
+            let disp_view = if let Some(ref mm) = self.minimeters_rt {
+                &mm.view
+            } else {
+                self.displays.active_view(preset.display_kind)
+            };
+            let scene =
+                self.pbr
+                    .load_glb_scene(&self.device, &self.queue, Path::new(glb_path), disp_view)?;
+            preset_bytes = preset_bytes.saturating_add(scene.vram_bytes);
+            self.active_scene = Some(scene);
+        }
+
+        self.vram.active_preset_bytes = preset_bytes;
+        Ok(())
+    }
+
     /// Loads a preset `.glb`, immediately dropping any outgoing preset's GPU buffers & textures
     /// to enforce active-only VRAM residency (`< 250 MB`).
     pub fn load_preset_glb(&mut self, glb_path: &Path, display: HardwareDisplayKind) -> Result<(), String> {
-        // Explicitly release outgoing preset residency before allocating incoming assets.
-        self.active_scene = None;
-        self.vram.active_preset_bytes = 0;
+        self.unload_preset();
+        self.active_engine = SceneEngineKind::GlbHardwareDeck;
         self.active_display = display;
 
-        let disp_view = self.displays.active_view(display);
+        let mut preset_bytes = 0u64;
+        if display == HardwareDisplayKind::MiniMetersQuad {
+            let mm = self.minimeters_pipe.create_runtime(&self.device);
+            preset_bytes = preset_bytes.saturating_add(mm.vram_bytes);
+            self.minimeters_rt = Some(mm);
+        }
+
+        let disp_view = if let Some(ref mm) = self.minimeters_rt {
+            &mm.view
+        } else {
+            self.displays.active_view(display)
+        };
         let scene = self
             .pbr
             .load_glb_scene(&self.device, &self.queue, glb_path, disp_view)?;
-        self.vram.active_preset_bytes = scene.vram_bytes;
+        preset_bytes = preset_bytes.saturating_add(scene.vram_bytes);
+        self.vram.active_preset_bytes = preset_bytes;
         self.active_scene = Some(scene);
         Ok(())
     }
 
     pub fn unload_preset(&mut self) {
         self.active_scene = None;
+        self.sanctuary_rt = None;
+        self.minimeters_rt = None;
         self.vram.active_preset_bytes = 0;
+    }
+
+    pub fn sync_dsp_state(&mut self, state: &DspChainState) {
+        self.displays.sync_dsp_state(state);
+    }
+
+    pub fn set_master_volume_norm(&mut self, norm: f32) {
+        self.displays.master_volume_norm = norm.clamp(0.0, 1.0);
     }
 
     pub fn set_quality(&mut self, quality: QualityProfile) {
@@ -138,6 +216,7 @@ impl SonoraRenderer {
             self.quality = quality;
             if quality.msaa_samples() > 1 {
                 self.pbr.ensure_4x_pipelines(&self.device, &self.audio_group0);
+                self.sanctuary_pipe.ensure_4x_pipelines(&self.device);
             }
             self.targets = None;
             self.vram.post_target_bytes = 0;
@@ -154,6 +233,7 @@ impl SonoraRenderer {
         if needs_new {
             if msaa > 1 {
                 self.pbr.ensure_4x_pipelines(&self.device, &self.audio_group0);
+                self.sanctuary_pipe.ensure_4x_pipelines(&self.device);
             }
             let targets =
                 self.post
@@ -164,8 +244,9 @@ impl SonoraRenderer {
         (iw, ih)
     }
 
-    /// Encodes one full frame (audio upload -> display `@compute` -> `.glb` PBR -> HDR sanitize ->
-    /// bloom -> ACES tone-map -> optional UI overlay) into `output_view`.
+    /// Encodes one full frame (audio upload -> display/sanctuary `@compute` -> `.glb` PBR ->
+    /// sanctuary water/beams/dust -> HDR sanitize -> bloom -> ACES tone-map -> optional UI overlay)
+    /// into `output_view`.
     pub fn render_to_view<F>(
         &mut self,
         output_view: &wgpu::TextureView,
@@ -179,17 +260,30 @@ impl SonoraRenderer {
         F: FnOnce(&wgpu::Device, &wgpu::Queue, &mut wgpu::CommandEncoder, &wgpu::TextureView, u32, u32),
     {
         let t0 = Instant::now();
+        let dt = self
+            .last_frame_instant
+            .elapsed()
+            .as_secs_f32()
+            .clamp(0.001, 0.05);
+        self.last_frame_instant = t0;
         let (iw, ih) = self.ensure_targets(output_w, output_h);
 
         self.audio_group0.upload(&self.queue, snap);
         let eye = camera.eye_position();
         let vp = camera.view_proj_matrix(output_w.max(1) as f32 / output_h.max(1) as f32);
+        let is_sanctuary = self.sanctuary_rt.is_some();
+        let quality_y = if let Some(ref rt) = self.sanctuary_rt {
+            2.0 + rt.warmth_01.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        let exposure = if is_sanctuary { 1.18 } else { 1.08 };
         let cam_u = CameraUniform {
             view_proj: vp.to_cols_array_2d(),
             eye_pos: [eye.x, eye.y, eye.z, 1.0],
             quality: [
-                1.05,
-                1.0,
+                exposure,
+                quality_y,
                 self.start_instant.elapsed().as_secs_f32(),
                 self.quality.msaa_samples() as f32,
             ],
@@ -202,21 +296,66 @@ impl SonoraRenderer {
                 label: Some("sonora_frame_encoder"),
             });
 
-        // 1. Compact hardware display compute kernel (VFD / OEL / CRT)
-        if self.active_display != HardwareDisplayKind::None {
-            self.displays
-                .dispatch(&mut enc, &self.audio_group0, self.active_display);
+        // 1. Compact hardware display & sanctuary compute kernels
+        match self.active_display {
+            HardwareDisplayKind::None => {}
+            HardwareDisplayKind::VfdStrD2020 => {
+                self.displays.update_vfd_str_uniform(&self.queue, snap, dt);
+                self.displays
+                    .dispatch(&mut enc, &self.audio_group0, self.active_display);
+            }
+            HardwareDisplayKind::MiniMetersQuad => {
+                if let Some(ref mut mm_rt) = self.minimeters_rt {
+                    self.minimeters_pipe.update_and_dispatch(
+                        &self.queue,
+                        &mut enc,
+                        &self.audio_group0,
+                        mm_rt,
+                        snap,
+                        dt,
+                    );
+                }
+            }
+            _ => {
+                self.displays
+                    .dispatch(&mut enc, &self.audio_group0, self.active_display);
+            }
+        }
+        if let Some(ref mut s_rt) = self.sanctuary_rt {
+            self.sanctuary_pipe.update_and_dispatch_compute(
+                &self.queue,
+                &mut enc,
+                &self.audio_group0,
+                s_rt,
+                snap,
+                dt,
+            );
         }
 
         let targets = self.targets.as_ref().unwrap();
         let mut draw_calls = 0u32;
         let mut triangles = 0u32;
 
-        // 2. Main HDR `.glb` instanced PBR render pass
+        // 2. Main HDR `.glb` instanced PBR render pass (+ Sanctuary FX draws when active)
         {
             let (color_view, resolve_target) = match &targets.hdr_msaa_view {
                 Some(msaa_v) => (msaa_v, Some(&targets.hdr_raw_view)),
                 None => (&targets.hdr_raw_view, None),
+            };
+            let clear_col = if is_sanctuary {
+                wgpu::Color {
+                    r: 0.018,
+                    g: 0.022,
+                    b: 0.030,
+                    a: 1.0,
+                }
+            } else {
+                wgpu::Color {
+                    r: 0.015,
+                    g: 0.018,
+                    b: 0.024,
+                    a: 1.0,
+                }
             };
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("sonora_hdr_pbr_pass"),
@@ -225,12 +364,7 @@ impl SonoraRenderer {
                     depth_slice: None,
                     resolve_target,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: 0.015,
-                            g: 0.018,
-                            b: 0.024,
-                            a: 1.0,
-                        }),
+                        load: wgpu::LoadOp::Clear(clear_col),
                         store: wgpu::StoreOp::Store,
                     },
                 })],
@@ -279,6 +413,18 @@ impl SonoraRenderer {
                     }
                 }
             }
+
+            if let Some(ref s_rt) = self.sanctuary_rt {
+                let (s_dc, s_tris) = self.sanctuary_pipe.draw_into_pass(
+                    &mut pass,
+                    &self.audio_group0,
+                    &self.pbr,
+                    s_rt,
+                    targets.msaa_samples,
+                );
+                draw_calls += s_dc;
+                triangles = triangles.saturating_add(s_tris);
+            }
         }
 
         // 3. HDR Sanitize -> Selective Bloom -> ACES Filmic Tonemap + Dither
@@ -306,6 +452,89 @@ impl SonoraRenderer {
         };
         self.last_telemetry = tel;
         tel
+    }
+
+    /// Reads back the sanitized `Rgba16Float` HDR scene buffer (`hdr_clean_tex`) and counts
+    /// pixels containing any non-finite (`NaN`/`Inf`) `f16` channel.
+    pub fn count_non_finite_hdr_clean_pixels(&mut self) -> Result<usize, String> {
+        let Some(targets) = self.targets.as_ref() else {
+            return Ok(0);
+        };
+        let w = targets.width;
+        let h = targets.height;
+        let unpadded_row = w * 8; // Rgba16Float = 8 bytes/pixel
+        let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let padded_row = unpadded_row.div_ceil(align) * align;
+        let read_size = (padded_row * h) as u64;
+        let read_buf = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("sonora_hdr_clean_readback"),
+            size: read_size,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let mut enc = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("sonora_hdr_clean_readback_enc"),
+            });
+        enc.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &targets.hdr_clean_tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &read_buf,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded_row),
+                    rows_per_image: Some(h),
+                },
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.queue.submit(Some(enc.finish()));
+
+        let slice = read_buf.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+        rx.recv()
+            .map_err(|e| format!("hdr readback recv failed: {e}"))?
+            .map_err(|e| format!("hdr readback map failed: {e:?}"))?;
+
+        let mapped = slice
+            .get_mapped_range()
+            .map_err(|e| format!("hdr get_mapped_range failed: {e:?}"))?;
+        let mut bad = 0usize;
+        for y in 0..h {
+            let start = (y * padded_row) as usize;
+            let row = &mapped[start..start + unpadded_row as usize];
+            for px in row.chunks_exact(8) {
+                let mut ok = true;
+                for c in 0..4 {
+                    let bits = u16::from_le_bytes([px[c * 2], px[c * 2 + 1]]);
+                    if !f16::from_bits(bits).is_finite() {
+                        ok = false;
+                        break;
+                    }
+                }
+                if !ok {
+                    bad += 1;
+                }
+            }
+        }
+        drop(mapped);
+        read_buf.unmap();
+        Ok(bad)
     }
 
     /// Renders headlessly to an offscreen `Rgba8UnormSrgb` texture, reads back RGBA bytes,

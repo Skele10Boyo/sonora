@@ -121,6 +121,23 @@ impl SonoraApp {
                     gain_db: (v - 0.5) * 24.0,
                 });
             }
+            ControlAction::ParametricEqBand(band) => {
+                let idx = band.min(4);
+                let ft = match idx {
+                    0 => sonora_core::BiquadFilterType::LowShelf,
+                    4 => sonora_core::BiquadFilterType::HighShelf,
+                    _ => sonora_core::BiquadFilterType::Peaking,
+                };
+                cmd.apply_eq_command(EqBandCommand::SetParametricBand {
+                    channel: sonora_core::EqChannel::StereoLinked,
+                    band: idx,
+                    freq_hz: sonora_core::DEFAULT_PARAMETRIC_5_FREQS_HZ[idx],
+                    gain_db: (v - 0.5) * 24.0,
+                    q: 0.85,
+                    filter_type: ft,
+                });
+                self.state.dsp_bypass = cmd.is_dsp_bypassed();
+            }
             ControlAction::ToggleBypass => {
                 if !self.state.dsp_bypass {
                     self.state.latch_panic_bypass();
@@ -141,10 +158,23 @@ impl SonoraApp {
             }
             ControlAction::ToggleDbfb => {
                 self.dbfb_toggle = !self.dbfb_toggle;
-                cmd.set_dbfb(self.dbfb_toggle, if self.dbfb_toggle { 6.0 } else { 0.0 });
+                cmd.set_dbfb(self.dbfb_toggle, if self.dbfb_toggle { 6.5 } else { 0.0 });
                 if self.dbfb_toggle {
                     self.state.dsp_bypass = false;
                 }
+            }
+            ControlAction::ToggleSurround => {
+                let next_on = cmd.soundfield_venue() == SoundfieldVenue::Bypass;
+                let venue = if next_on {
+                    SoundfieldVenue::Hall1
+                } else {
+                    SoundfieldVenue::Bypass
+                };
+                let params = venue.default_params();
+                self.state.soundfield = params;
+                cmd.set_soundfield(params);
+                cmd.set_reverb_wet(if next_on { 0.30 } else { 0.0 });
+                self.state.dsp_bypass = cmd.is_dsp_bypassed();
             }
         }
         self.ui_state.dsp_bypass = cmd.is_dsp_bypassed();

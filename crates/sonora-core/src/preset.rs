@@ -51,6 +51,7 @@ impl VisualRealm {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SceneEngineKind {
     GlbHardwareDeck,
+    BrutalistSanctuary3d,
     Procedural3d,
     OpticalShader,
 }
@@ -60,8 +61,10 @@ pub enum HardwareDisplayKind {
     #[default]
     None,
     VfdCyanCoral,
+    VfdStrD2020,
     OelDotMatrix,
     CrtPhosphorScope,
+    MiniMetersQuad,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

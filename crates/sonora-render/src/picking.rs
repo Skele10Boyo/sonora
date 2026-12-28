@@ -7,9 +7,11 @@ pub enum ControlAction {
     BassEq,
     TrebleEq,
     GraphicEqBand(usize),
+    ParametricEqBand(usize),
     ToggleBypass,
     SelectVenue(SoundfieldVenue),
     ToggleDbfb,
+    ToggleSurround,
 }
 
 /// Interactive hardware control bounding box extracted from named `.glb` nodes
@@ -40,6 +42,8 @@ pub fn classify_control_name(name: &str) -> Option<ControlAction> {
         Some(ControlAction::BassEq)
     } else if name.starts_with("Knob_Treble") {
         Some(ControlAction::TrebleEq)
+    } else if let Some(rest) = name.strip_prefix("Knob_Eq_") {
+        rest.parse::<usize>().ok().map(ControlAction::ParametricEqBand)
     } else if let Some(rest) = name.strip_prefix("Fader_Eq_") {
         rest.parse::<usize>().ok().map(ControlAction::GraphicEqBand)
     } else if name.starts_with("Button_Bypass") {
@@ -54,6 +58,8 @@ pub fn classify_control_name(name: &str) -> Option<ControlAction> {
         Some(ControlAction::SelectVenue(SoundfieldVenue::Church))
     } else if name.starts_with("Button_Dbfb") {
         Some(ControlAction::ToggleDbfb)
+    } else if name.starts_with("Button_Surround") {
+        Some(ControlAction::ToggleSurround)
     } else {
         None
     }

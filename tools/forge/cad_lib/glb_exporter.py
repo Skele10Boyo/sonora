@@ -28,6 +28,7 @@ class GlbNodeSpec:
     mesh_index: int
     translation: tuple[float, float, float] = (0.0, 0.0, 0.0)
     scale: tuple[float, float, float] = (1.0, 1.0, 1.0)
+    rotation: tuple[float, float, float, float] | None = None
 
 
 @dataclass
@@ -56,6 +57,7 @@ def write_glb(
     images: list[dict] = []
     textures: list[dict] = []
     gltf_materials: list[dict] = []
+    seen_pngs: dict[bytes, int] = {}
 
     def push_view(raw: bytes, target: int | None = None) -> int:
         _pad4(bin_buf)
@@ -67,19 +69,22 @@ def write_glb(
         buffer_views.append(bv)
         return len(buffer_views) - 1
 
-    # Images, textures & materials
-    for m_idx, mat in enumerate(materials):
-        bv_ar = push_view(mat.albedo_rough_png)
-        img_ar = len(images)
-        images.append({"bufferView": bv_ar, "mimeType": "image/png", "name": f"{mat.name}_albedo_rough"})
-        tex_ar = len(textures)
-        textures.append({"source": img_ar})
+    def intern_png(png_bytes: bytes, label: str) -> int:
+        existing = seen_pngs.get(png_bytes)
+        if existing is not None:
+            return existing
+        bv = push_view(png_bytes)
+        img_idx = len(images)
+        images.append({"bufferView": bv, "mimeType": "image/png", "name": label})
+        tex_idx = len(textures)
+        textures.append({"source": img_idx})
+        seen_pngs[png_bytes] = tex_idx
+        return tex_idx
 
-        bv_nm = push_view(mat.normal_metal_ao_png)
-        img_nm = len(images)
-        images.append({"bufferView": bv_nm, "mimeType": "image/png", "name": f"{mat.name}_normal_metal_ao"})
-        tex_nm = len(textures)
-        textures.append({"source": img_nm})
+    # Images, textures & materials (deduplicated by exact PNG bytes)
+    for mat in materials:
+        tex_ar = intern_png(mat.albedo_rough_png, f"{mat.name}_albedo_rough")
+        tex_nm = intern_png(mat.normal_metal_ao_png, f"{mat.name}_normal_metal_ao")
 
         gmat: dict = {
             "name": mat.name,
@@ -167,15 +172,17 @@ def write_glb(
             }],
         })
 
-    gltf_nodes = [
-        {
+    gltf_nodes = []
+    for n in nodes:
+        nd: dict = {
             "name": n.name,
             "mesh": n.mesh_index,
             "translation": list(n.translation),
             "scale": list(n.scale),
         }
-        for n in nodes
-    ]
+        if n.rotation is not None:
+            nd["rotation"] = list(n.rotation)
+        gltf_nodes.append(nd)
 
     _pad4(bin_buf)
     doc = {

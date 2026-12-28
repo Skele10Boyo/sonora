@@ -1,7 +1,9 @@
+use std::collections::HashMap;
 use std::io::Cursor;
 use std::path::Path;
 use std::time::Instant;
 
+use glam::{Vec3, Vec4};
 use sonora_app::SonoraApp;
 use sonora_audio::{
     freq_to_cqt_bin, select_safe_physical_output, validate_output_sink_interlock, AudioAnalyzer,
@@ -10,14 +12,16 @@ use sonora_audio::{
 };
 use sonora_core::{
     triple_buffer, AudioFrameSnapshot, BiquadFilterType, DspChainState, EqChannel, EqOverlayMode,
-    GlobalCommand, KeyEvent, SoundfieldVenue, TripodOrbitCamera, SOURCE_DIRECT_LABEL,
+    GlobalCommand, KeyEvent, SoundfieldVenue, TripodOrbitCamera, DEFAULT_PARAMETRIC_5_FREQS_HZ,
+    SOURCE_DIRECT_LABEL,
 };
-use sonora_presets::find_preset_by_id;
+use sonora_presets::{find_preset_by_id, F3_DIAGNOSTIC_PRESET, F4_GOLDEN_IDS};
 use sonora_render::{
-    verify_ieee754_hdr_sanitize_gpu, AudioTexturePacker, FrameCapMode, HeadlessRenderContext,
-    QualityProfile, SonoraRenderer, MAX_RESIDENT_VRAM_BYTES,
+    ray_intersect_controls, verify_ieee754_hdr_sanitize_gpu, AudioTexturePacker, ControlAction,
+    FrameCapMode, HeadlessRenderContext, QualityProfile, SonoraRenderer, MAX_PRESET_VRAM_BYTES,
+    MAX_RESIDENT_VRAM_BYTES,
 };
-use sonora_ui::{StudioUiOverlay, StudioUiState};
+use sonora_ui::{compute_studio_layout, StudioUiOverlay, StudioUiState};
 
 const SAMPLE_RATE: u32 = 48_000;
 
@@ -641,10 +645,10 @@ pub fn run_stage_f3_verification_gate() -> Result<(), String> {
     {
         return Err("FrameCapMode default must be Vsync60 (PresentMode::Fifo)".into());
     }
-    if QualityProfile::NominalDesktop.internal_render_resolution(5120, 1440) != (2560, 720) {
+    if QualityProfile::NominalDesktop.internal_render_resolution(5120, 1440) != (3620, 1018) {
         return Err("NominalDesktop 5K internal render scale cap mismatch".into());
     }
-    println!("[PASS] F3 Quality Defaults: NominalDesktop, 1x MSAA, Fifo 60Hz, 5K -> 2560x720");
+    println!("[PASS] F3 Quality Defaults: NominalDesktop, 1x MSAA, Fifo 60Hz, 5K -> 3620x1018");
 
     // 3. Create headless renderer + verify IEEE-754 bit-level hdr_sanitize.wgsl
     let mut renderer = SonoraRenderer::new_headless(
@@ -658,8 +662,7 @@ pub fn run_stage_f3_verification_gate() -> Result<(), String> {
     );
 
     // 4. Verify active-only VRAM residency across preset switches
-    let diag = find_preset_by_id("f3-diagnostic-pbr")
-        .ok_or_else(|| "missing preset f3-diagnostic-pbr".to_string())?;
+    let diag = &F3_DIAGNOSTIC_PRESET;
     let car = find_preset_by_id("car-pioneer-oel-p99")
         .ok_or_else(|| "missing preset car-pioneer-oel-p99".to_string())?;
 
@@ -781,7 +784,7 @@ pub fn run_stage_f3_verification_gate() -> Result<(), String> {
         vfd_coral
     );
 
-    // 7. Render headless 5120x1440 (NominalDesktop caps internal scene to 2560x720)
+    // 7. Render headless 5120x1440 (NominalDesktop caps internal scene by QHD pixel area -> 3620x1018)
     ui_state.draw_calls = tel_1080.draw_calls;
     ui_state.frame_ms = tel_1080.frame_ms;
     ui_state.fps = tel_1080.fps;
@@ -789,7 +792,7 @@ pub fn run_stage_f3_verification_gate() -> Result<(), String> {
         renderer.render_offscreen_rgba(5120, 1440, &camera, &snap, |dev, q, enc, view, w, h| {
             ui.render(dev, q, enc, view, w, h, &ui_state, &snap);
         })?;
-    if tel_5k.internal_res != (2560, 720) || tel_5k.output_res != (5120, 1440) {
+    if tel_5k.internal_res != (3620, 1018) || tel_5k.output_res != (5120, 1440) {
         return Err(format!(
             "5K render scaling mismatch: internal={:?}, output={:?}",
             tel_5k.internal_res, tel_5k.output_res
@@ -816,6 +819,522 @@ pub fn run_stage_f3_verification_gate() -> Result<(), String> {
 
     println!(
         "[PASS] Stage F3 ALL GATES PASSED in {:.2}s",
+        total_start.elapsed().as_secs_f64()
+    );
+    Ok(())
+}
+
+fn assert_glb_ccw_outward(path: &Path) -> Result<(), String> {
+    let (doc, buffers, _images) =
+        gltf::import(path).map_err(|e| format!("gltf::import {} failed: {e}", path.display()))?;
+    for mesh in doc.meshes() {
+        for prim in mesh.primitives() {
+            let reader = prim.reader(|b| Some(&buffers[b.index()]));
+            let positions: Vec<[f32; 3]> = reader
+                .read_positions()
+                .ok_or_else(|| format!("{}: missing POSITION", path.display()))?
+                .collect();
+            let normals: Vec<[f32; 3]> = reader
+                .read_normals()
+                .ok_or_else(|| format!("{}: missing NORMAL", path.display()))?
+                .collect();
+            let indices: Vec<u32> = reader
+                .read_indices()
+                .ok_or_else(|| format!("{}: missing indices", path.display()))?
+                .into_u32()
+                .collect();
+
+            for p in &positions {
+                if !p.iter().all(|v| v.is_finite()) {
+                    return Err(format!("{}: non-finite vertex position", path.display()));
+                }
+            }
+            for n in &normals {
+                if !n.iter().all(|v| v.is_finite()) {
+                    return Err(format!("{}: non-finite vertex normal", path.display()));
+                }
+            }
+
+            let mut bad = 0usize;
+            for tri in indices.chunks_exact(3) {
+                let p0 = Vec3::from(positions[tri[0] as usize]);
+                let p1 = Vec3::from(positions[tri[1] as usize]);
+                let p2 = Vec3::from(positions[tri[2] as usize]);
+                let fn_v = (p1 - p0).cross(p2 - p0);
+                if fn_v.length_squared() <= 1.0e-18 {
+                    continue;
+                }
+                let n_sum = Vec3::from(normals[tri[0] as usize])
+                    + Vec3::from(normals[tri[1] as usize])
+                    + Vec3::from(normals[tri[2] as usize]);
+                if fn_v.dot(n_sum) <= 0.0 {
+                    bad += 1;
+                }
+            }
+            if bad > 0 {
+                return Err(format!(
+                    "{} mesh {:?}: {} triangles have inward/CW winding",
+                    path.display(),
+                    mesh.name(),
+                    bad
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn assert_zero_ui_overlaps(w: u32, h: u32) -> Result<(), String> {
+    for (atlas_open, tuning_open) in [(false, false), (true, false), (false, true), (true, true)] {
+        let st = StudioUiState {
+            atlas_open,
+            tuning_open,
+            ..StudioUiState::default()
+        };
+        let layout = compute_studio_layout(w, h, &st);
+        let ctrls = layout.top_bar_controls();
+        for (i, a) in ctrls.iter().enumerate() {
+            if a.x < 0.0
+                || a.y < 0.0
+                || a.right() > w as f32 + 0.01
+                || a.bottom() > h as f32 + 0.01
+            {
+                return Err(format!("UI control {i} out of bounds at {w}x{h}: {a:?}"));
+            }
+            for (j, b) in ctrls.iter().enumerate().skip(i + 1) {
+                if a.intersects(*b) {
+                    return Err(format!(
+                        "UI controls {i} & {j} overlap at {w}x{h} (atlas={atlas_open}, tuning={tuning_open})"
+                    ));
+                }
+            }
+        }
+        if let (Some(ar), Some(tr)) = (layout.atlas_drawer_rect, layout.tuning_drawer_rect) {
+            if ar.intersects(tr)
+                || ar.intersects(layout.top_bar_bounds)
+                || tr.intersects(layout.top_bar_bounds)
+            {
+                return Err(format!("UI drawer overlap at {w}x{h}"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn project_world_to_px(cam: &TripodOrbitCamera, p: Vec3, w: f32, h: f32) -> (f32, f32) {
+    let clip = cam.view_proj_matrix(w / h) * Vec4::new(p.x, p.y, p.z, 1.0);
+    let ndc = clip.truncate() / clip.w;
+    ((ndc.x * 0.5 + 0.5) * w, (0.5 - ndc.y * 0.5) * h)
+}
+
+pub fn run_stage_f4_verification_gate(soak: bool, snapshots: bool) -> Result<(), String> {
+    let total_start = Instant::now();
+
+    // 0. Check aspect-fair QHD pixel-area cap math explicitly
+    if QualityProfile::NominalDesktop.internal_render_resolution(1920, 1080) != (1920, 1080)
+        || QualityProfile::NominalDesktop.internal_render_resolution(2560, 1440) != (2560, 1440)
+        || QualityProfile::NominalDesktop.internal_render_resolution(5120, 1440) != (3620, 1018)
+    {
+        return Err("NominalDesktop aspect-fair QHD pixel-area cap failed".into());
+    }
+    println!("[PASS] F4 Pixel-Area Cap: 1080p=1:1, QHD=1:1, 5120x1440->3620x1018");
+
+    // 1. Prepare headless renderer & ReferenceMasteringSynthesizer audio stream
+    let mut renderer = SonoraRenderer::new_headless(
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        Some(Path::new("assets/hdr/studio_softbox_1k.hdr")),
+    )?;
+    let mut ui =
+        StudioUiOverlay::new(&renderer.device, &renderer.queue, renderer.output_format());
+
+    let (tx, mut rx) = triple_buffer(AudioFrameSnapshot::default());
+    let mut analyzer = AudioAnalyzer::new(SAMPLE_RATE, tx);
+    let mut synth =
+        ReferenceMasteringSynthesizer::new(SAMPLE_RATE, SynthSignalMode::ReferenceMasterMix);
+    let mut audio_buf = vec![[0.0_f32; 2]; 36_000]; // 0.75s warmup for rich BS.1770-4 ST/INT/LRA
+    synth.fill_stereo(&mut audio_buf);
+    analyzer.process_stereo_frames(&audio_buf);
+    let mut snap = rx.read().clone();
+    let mut step_buf = vec![[0.0_f32; 2]; 1024];
+
+    // 2. Gate A: Per-preset hard budgets & outward CCW normals
+    let per_preset_limits: [(&str, u32, u32); 3] = [
+        ("hw-str-d2020", 16_000, 8),
+        ("cin3d-brutalist-sanctuary", 12_000, 6),
+        ("minimeters-quad", 9_000, 6),
+    ];
+    let dummy_tex = renderer.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("f4_gate_a_out"),
+        size: wgpu::Extent3d {
+            width: 1920,
+            height: 1080,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: renderer.output_format(),
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    let dummy_view = dummy_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+    for (id, max_tris, max_dc) in per_preset_limits {
+        let preset = find_preset_by_id(id)
+            .ok_or_else(|| format!("missing golden F4 preset {id} in PRESET_CATALOG"))?;
+        let glb = Path::new(preset.glb_path.ok_or("preset missing glb_path")?);
+        assert_glb_ccw_outward(glb)?;
+
+        renderer.load_preset(preset)?;
+        let active_vram = renderer.vram.active_preset_bytes;
+        if active_vram > MAX_PRESET_VRAM_BYTES {
+            return Err(format!(
+                "{id}: active preset VRAM {:.2} MB > 35.00 MB",
+                active_vram as f64 / (1024.0 * 1024.0)
+            ));
+        }
+
+        let cam = TripodOrbitCamera::new(preset.tripod, preset.bounds);
+        let tel = renderer.render_to_view(&dummy_view, 1920, 1080, &cam, &snap, |_, _, _, _, _, _| {});
+        let _ = renderer.device.poll(wgpu::PollType::wait_indefinitely());
+
+        if tel.triangles == 0 || tel.triangles > 22_000 || tel.triangles > max_tris {
+            return Err(format!(
+                "{id}: triangles={} exceeded budget (preset<={max_tris}, global<=22000)",
+                tel.triangles
+            ));
+        }
+        if tel.draw_calls == 0 || tel.draw_calls > 15 || tel.draw_calls > max_dc {
+            return Err(format!(
+                "{id}: draw_calls={} exceeded budget (preset<={max_dc}, global<=15)",
+                tel.draw_calls
+            ));
+        }
+        if tel.resident_vram_bytes > MAX_RESIDENT_VRAM_BYTES {
+            return Err(format!(
+                "{id}: total resident VRAM {} > 250 MB",
+                tel.resident_vram_bytes
+            ));
+        }
+        println!(
+            "[PASS] F4 Budget [{id}]: tris={} (<={max_tris}), dc={} (<={max_dc}), preset_vram={:.2} MB (<=35.00 MB), CCW=OK",
+            tel.triangles,
+            tel.draw_calls,
+            active_vram as f64 / (1024.0 * 1024.0)
+        );
+    }
+
+    // 3. Gate B: Camera rig invariants & 3D raycast picking -> DspCommandHandle coupling on hw-str-d2020
+    for id in F4_GOLDEN_IDS {
+        let p = find_preset_by_id(id).ok_or("missing F4 preset")?;
+        let mut cam = TripodOrbitCamera::new(p.tripod, p.bounds);
+        let eye0 = cam.eye_position();
+        for _ in 0..300 {
+            cam.tick(1.0 / 60.0);
+        }
+        if cam.eye_position() != eye0 {
+            return Err(format!("{id}: TripodPose drifted while idle"));
+        }
+        cam.orbit_pixels(120.0, -45.0);
+        cam.tick(0.1);
+        cam.pan_pixels(48.0, -24.0, 1080.0);
+        cam.zoom_wheel(1.5);
+        cam.reset_to_tripod();
+        for _ in 0..120 {
+            cam.tick(1.0 / 60.0);
+        }
+        if cam.is_modified() {
+            return Err(format!("{id}: camera failed to reset to TripodPose"));
+        }
+    }
+
+    let str_preset = find_preset_by_id("hw-str-d2020").ok_or("missing hw-str-d2020")?;
+    renderer.load_preset(str_preset)?;
+    let str_cam = TripodOrbitCamera::new(str_preset.tripod, str_preset.bounds);
+    let mut app = SonoraApp::new_headless(SAMPLE_RATE, SynthSignalMode::ReferenceMasterMix, None, false);
+    let controls = renderer
+        .active_scene
+        .as_ref()
+        .ok_or("hw-str-d2020 missing active_scene")?
+        .controls
+        .clone();
+
+    let mut picked_dbfb = false;
+    let mut picked_surround = false;
+    let mut picked_volume = false;
+    let mut picked_eq = 0usize;
+    let eq_targets_norm = [0.33_f32, 0.73, 0.40, 0.77, 0.65]; // [-4.1, +5.5, -2.4, +6.5, +3.6] dB
+
+    for ctrl in &controls {
+        let center = (ctrl.min + ctrl.max) * 0.5;
+        let (px, py) = project_world_to_px(&str_cam, center, 1920.0, 1080.0);
+        let hit = ray_intersect_controls(&controls, (px, py), (1920.0, 1080.0), &str_cam)
+            .ok_or_else(|| format!("raycast missed {} at ({px:.1}, {py:.1})", ctrl.name))?;
+        match hit.action {
+            ControlAction::ToggleDbfb => {
+                app.apply_control_action(hit.action, 1.0);
+                picked_dbfb = true;
+            }
+            ControlAction::ToggleSurround => {
+                app.apply_control_action(hit.action, 1.0);
+                picked_surround = true;
+            }
+            ControlAction::Volume => {
+                app.apply_control_action(hit.action, 0.76);
+                renderer.set_master_volume_norm(0.76);
+                picked_volume = true;
+            }
+            ControlAction::ParametricEqBand(b) => {
+                app.apply_control_action(hit.action, eq_targets_norm[b.min(4)]);
+                picked_eq += 1;
+            }
+            _ => {}
+        }
+    }
+    if !(picked_dbfb && picked_surround && picked_volume && picked_eq == 5) {
+        return Err(format!(
+            "STR-D2020 raycast incomplete: dbfb={picked_dbfb} surround={picked_surround} vol={picked_volume} eq={picked_eq}"
+        ));
+    }
+    let dsp_cmd = app.dsp_command();
+    if !dsp_cmd.is_dbfb_enabled()
+        || dsp_cmd.soundfield_venue() != SoundfieldVenue::Hall1
+        || dsp_cmd.reverb_wet() < 0.25
+        || dsp_cmd.parametric_band_l(1).gain_db < 4.0
+    {
+        return Err("STR-D2020 DspCommandHandle state failed to reflect raycast picks".into());
+    }
+    let mut wet_check = vec![[0.0_f32; 2]; 2048];
+    app.audio.pump_headless_synth(&mut wet_check);
+    if !wet_check.iter().all(|f| f[0].is_finite() && f[1].is_finite()) {
+        return Err("STR-D2020 raycast wet DSP produced non-finite samples".into());
+    }
+    println!(
+        "[PASS] F4 Raycast DSP Coupling: DBFB={} ({:.1} dB), Surround={:?}, Wet={:.2}, EQ5={:.1} dB",
+        dsp_cmd.is_dbfb_enabled(),
+        dsp_cmd.dbfb_gain_db(),
+        dsp_cmd.soundfield_venue(),
+        dsp_cmd.reverb_wet(),
+        dsp_cmd.parametric_band_l(1).gain_db
+    );
+
+    // 4. Gate C: 120-switch multi-aspect soak (390x844, 1920x1080, 5120x1440)
+    if soak {
+        let soak_start = Instant::now();
+        let viewports = [(390_u32, 844_u32), (1920, 1080), (5120, 1440)];
+        let vp_views: Vec<wgpu::TextureView> = viewports
+            .iter()
+            .map(|&(w, h)| {
+                let t = renderer.device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("f4_soak_out"),
+                    size: wgpu::Extent3d {
+                        width: w,
+                        height: h,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: renderer.output_format(),
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                    view_formats: &[],
+                    texture_binding_view_dimension: None,
+                });
+                t.create_view(&wgpu::TextureViewDescriptor::default())
+            })
+            .collect();
+
+        let mut baselines: HashMap<(usize, usize), (u64, u64)> = HashMap::new();
+        let mut checked_hdr_pairs = HashMap::new();
+        let mut ui_state = StudioUiState::default();
+
+        for iter in 0..120_usize {
+            let p_idx = iter % F4_GOLDEN_IDS.len();
+            let v_idx = (iter / F4_GOLDEN_IDS.len() + iter) % viewports.len();
+            let (w, h) = viewports[v_idx];
+            let preset = find_preset_by_id(F4_GOLDEN_IDS[p_idx]).ok_or("missing soak preset")?;
+
+            assert_zero_ui_overlaps(w, h)?;
+
+            synth.fill_stereo(&mut step_buf);
+            analyzer.process_stereo_frames(&step_buf);
+            snap = rx.read().clone();
+            if !snap.all_floats_finite() {
+                return Err(format!("non-finite snapshot during soak iter {iter}"));
+            }
+
+            renderer.load_preset(preset)?;
+            if renderer.vram.active_preset_bytes > MAX_PRESET_VRAM_BYTES {
+                return Err(format!(
+                    "soak iter {iter}: active VRAM {} > 35 MB",
+                    renderer.vram.active_preset_bytes
+                ));
+            }
+            ui_state.preset_title = preset.title.into();
+            ui_state.preset_realm = preset.realm;
+            let cam = TripodOrbitCamera::new(preset.tripod, preset.bounds);
+            let tel = renderer.render_to_view(
+                &vp_views[v_idx],
+                w,
+                h,
+                &cam,
+                &snap,
+                |dev, q, enc, view, uw, uh| {
+                    ui.render(dev, q, enc, view, uw, uh, &ui_state, &snap);
+                },
+            );
+            let _ = renderer.device.poll(wgpu::PollType::wait_indefinitely());
+
+            if iter >= 9 {
+                let key = (p_idx, v_idx);
+                let cur = (renderer.vram.active_preset_bytes, tel.resident_vram_bytes);
+                if let Some(&base) = baselines.get(&key) {
+                    if cur != base {
+                        return Err(format!(
+                            "VRAM leak detected at soak iter {iter} ({} @ {w}x{h}): cur={cur:?} vs base={base:?}",
+                            preset.id
+                        ));
+                    }
+                } else {
+                    baselines.insert(key, cur);
+                }
+
+                if !checked_hdr_pairs.contains_key(&key) {
+                    let bad_px = renderer.count_non_finite_hdr_clean_pixels()?;
+                    if bad_px > 0 {
+                        return Err(format!(
+                            "{} @ {w}x{h}: {bad_px} non-finite Rgba16Float HDR pixels",
+                            preset.id
+                        ));
+                    }
+                    checked_hdr_pairs.insert(key, true);
+                }
+            }
+        }
+
+        renderer.unload_preset();
+        if renderer.vram.active_preset_bytes != 0 {
+            return Err(format!(
+                "unload_preset leaked {} active bytes",
+                renderer.vram.active_preset_bytes
+            ));
+        }
+        println!(
+            "[PASS] F4 120-Switch Multi-Aspect Soak: 0-byte VRAM leak, 0 UI overlaps, 0 non-finite HDR pixels ({:.2}s)",
+            soak_start.elapsed().as_secs_f64()
+        );
+    }
+
+    // 5. Gate D: 1080p & 5K Tripod + Askew (+32°, -18° orbited + view-plane panned) PNG Snapshots
+    if snapshots {
+        // Engage vivid representative active DSP on hw-str-d2020 so badges & coral EQ pips read sharply
+        let mut active_dsp = DspChainState::default();
+        active_dsp.dsp_bypass = false;
+        active_dsp.dbfb_enabled = true;
+        active_dsp.dbfb_gain_db = 6.5;
+        active_dsp.soundfield = SoundfieldVenue::Hall1.default_params();
+        active_dsp.reverb_wet = 0.30;
+        let gains = [-4.0_f32, 5.5, -2.5, 6.5, 3.5];
+        for i in 0..5 {
+            active_dsp.parametric_eq_l[i].freq_hz = DEFAULT_PARAMETRIC_5_FREQS_HZ[i];
+            active_dsp.parametric_eq_l[i].gain_db = gains[i];
+            active_dsp.parametric_eq_l[i].q = 0.85;
+        }
+        renderer.sync_dsp_state(&active_dsp);
+        renderer.set_master_volume_norm(0.76);
+
+        let presets_meta = [
+            ("hw-str-d2020", "hw_str_d2020"),
+            ("cin3d-brutalist-sanctuary", "cin3d_brutalist_sanctuary"),
+            ("minimeters-quad", "minimeters_quad"),
+        ];
+
+        for (id, slug) in presets_meta {
+            let preset = find_preset_by_id(id).ok_or("missing snapshot preset")?;
+            renderer.load_preset(preset)?;
+
+            // Warm up compute persistence/advection buffers for rich first-capture visuals
+            let warmup_cam = TripodOrbitCamera::new(preset.tripod, preset.bounds);
+            let warmup_iters = match id {
+                "minimeters-quad" => 8,
+                "cin3d-brutalist-sanctuary" => 4,
+                _ => 2,
+            };
+            for _ in 0..warmup_iters {
+                synth.fill_stereo(&mut step_buf);
+                analyzer.process_stereo_frames(&step_buf);
+                snap = rx.read().clone();
+                let _ = renderer.render_to_view(&dummy_view, 1920, 1080, &warmup_cam, &snap, |_, _, _, _, _, _| {});
+            }
+
+            // Visually rotate Knob_Volume & active LED button jewels on hw-str-d2020 snapshot
+            if id == "hw-str-d2020" {
+                if let Some(scene) = renderer.active_scene.as_mut() {
+                    for ci in 0..scene.controls.len() {
+                        match scene.controls[ci].action {
+                            ControlAction::ToggleDbfb | ControlAction::ToggleSurround => {
+                                scene.set_control_visual(&renderer.queue, ci, 1.0, true);
+                            }
+                            ControlAction::Volume => {
+                                scene.set_control_visual(&renderer.queue, ci, 0.76, false);
+                            }
+                            ControlAction::ParametricEqBand(b) => {
+                                let nv = (gains[b.min(4)] / 24.0 + 0.5).clamp(0.0, 1.0);
+                                scene.set_control_visual(&renderer.queue, ci, nv, false);
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+
+            let ui_state = StudioUiState {
+                preset_title: preset.title.into(),
+                preset_realm: preset.realm,
+                audio_device_label: "Ref Mastering Mix".into(),
+                dsp_bypass: id != "hw-str-d2020",
+                eq_overlay: EqOverlayMode::Off,
+                quality: renderer.quality,
+                bar_opacity: 1.0,
+                fps: 60.0,
+                frame_ms: 16.6,
+                draw_calls: 0,
+                ..Default::default()
+            };
+
+            for (res_tag, w, h) in [("1080p", 1920_u32, 1080_u32), ("5k", 5120_u32, 1440_u32)] {
+                let mut tripod_cam = TripodOrbitCamera::new(preset.tripod, preset.bounds);
+                let mut askew_cam = TripodOrbitCamera::new(preset.tripod, preset.bounds);
+                askew_cam.yaw_rad = 32.0_f32.to_radians();
+                askew_cam.pitch_rad = -18.0_f32.to_radians();
+                askew_cam.pan_pixels(42.0, -18.0, h as f32);
+                tripod_cam.tick(0.0);
+
+                for (pose_tag, cam) in [("tripod", &tripod_cam), ("askew", &askew_cam)] {
+                    let (rgba, tel) =
+                        renderer.render_offscreen_rgba(w, h, cam, &snap, |dev, q, enc, view, uw, uh| {
+                            ui.render(dev, q, enc, view, uw, uh, &ui_state, &snap);
+                        })?;
+                    let out_path_s = format!("artifacts/renders/f4_{slug}_{res_tag}_{pose_tag}.png");
+                    SonoraRenderer::save_rgba_png(Path::new(&out_path_s), w, h, &rgba)?;
+                    println!(
+                        "[PASS] Snapshot {out_path_s} (in={}x{}, out={}x{}, {} DC, {} tris, {:.2} MB preset)",
+                        tel.internal_res.0,
+                        tel.internal_res.1,
+                        tel.output_res.0,
+                        tel.output_res.1,
+                        tel.draw_calls,
+                        tel.triangles,
+                        renderer.vram.active_preset_bytes as f64 / (1024.0 * 1024.0)
+                    );
+                }
+            }
+        }
+    }
+
+    println!(
+        "[PASS] Stage F4 ALL GATES PASSED in {:.2}s",
         total_start.elapsed().as_secs_f64()
     );
     Ok(())

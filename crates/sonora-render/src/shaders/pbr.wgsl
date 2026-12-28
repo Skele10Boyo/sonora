@@ -124,13 +124,13 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         return vec4<f32>(disp * pulse * 1.15 + refl_col * glass_f, 1.0);
     }
 
-    // Smoked refractive glass over display windows
+    // Smoked / anti-reflective glass over display windows
     if (u_mat.glass_flags.x > 0.5) {
         let R = reflect(-V, N);
         let refl = textureSampleLevel(t_ibl_env, s_ibl, dir_to_equirect(R), 0.35).rgb;
-        let fres = 0.06 + 0.85 * pow(1.0 - ndv, 5.0);
-        let col = base_color * 0.18 + refl * fres * 1.25;
-        return vec4<f32>(col, clamp(u_mat.base_color_factor.a + fres * 0.55, 0.08, 0.88));
+        let fres = 0.03 + 0.52 * pow(1.0 - ndv, 5.0);
+        let col = base_color * 0.08 + refl * fres * 0.48;
+        return vec4<f32>(col, clamp(u_mat.base_color_factor.a * 0.24 + fres * 0.24, 0.025, 0.30));
     }
 
     let f0 = mix(vec3<f32>(0.04), base_color, metallic);
@@ -140,17 +140,23 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let ibl_scale = u_mat.glass_flags.w;
 
     // Studio key & cool rim analytic lights
+    let sanctuary_mode = u_cam.quality.y > 1.5;
     let l_key = normalize(vec3<f32>(0.68, 0.54, 0.50));
     let l_rim = normalize(vec3<f32>(-0.78, 0.32, -0.45));
     let l_fill = normalize(vec3<f32>(0.0, 0.18, 0.98));
 
     var Lo = vec3<f32>(0.0);
     let light_dirs = array<vec3<f32>, 3>(l_key, l_rim, l_fill);
-    let light_cols = array<vec3<f32>, 3>(
+    var light_cols = array<vec3<f32>, 3>(
         vec3<f32>(2.9, 2.72, 2.42),
         vec3<f32>(1.15, 1.55, 2.05),
         vec3<f32>(0.68, 0.72, 0.78),
     );
+    if (sanctuary_mode) {
+        light_cols[0] = vec3<f32>(0.42, 0.48, 0.62);
+        light_cols[1] = vec3<f32>(0.24, 0.34, 0.48);
+        light_cols[2] = vec3<f32>(0.22, 0.25, 0.30);
+    }
 
     for (var i = 0; i < 3; i = i + 1) {
         let L = light_dirs[i];
@@ -180,6 +186,37 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         Lo += (diffuse + spec + cc_spec) * light_cols[i] * ndl;
     }
 
+    // Brutalist Sanctuary: 7 parallel 34-degree ceiling light-slit sun projections (3400K-4800K)
+    if (sanctuary_mode) {
+        let warmth = clamp(u_cam.quality.y - 2.0, 0.0, 1.0);
+        let c3400 = vec3<f32>(1.00, 0.56, 0.23);
+        let c4800 = vec3<f32>(1.00, 0.85, 0.65);
+        let sun_col = mix(c3400, c4800, warmth);
+        let l_sun = normalize(vec3<f32>(0.5591929, 0.8290376, 0.0)); // 34 deg from vertical
+        let ndl_sun = max(dot(N, l_sun), 0.0);
+        let x_slit = in.world_pos.x + (4.55 - in.world_pos.y) * 0.6745085; // tan(34 deg)
+        let in_x = smoothstep(-3.55, -3.15, x_slit) * (1.0 - smoothstep(0.95, 1.35, x_slit));
+        var slit_hit = 0.0;
+        for (var k = 0; k < 7; k = k + 1) {
+            let z_k = -5.1 + f32(k) * 1.35;
+            let dz = abs(in.world_pos.z - z_k);
+            slit_hit += (1.0 - smoothstep(0.11, 0.30, dz));
+        }
+        let under_roof = smoothstep(4.65, 4.35, in.world_pos.y);
+        let harm = clamp(u_audio.spectral_energy.z, 0.0, 1.0);
+        let sun_rad = sun_col * (2.4 + 1.8 * harm) * clamp(slit_hit, 0.0, 1.0) * in_x * under_roof;
+        let H_s = normalize(V + l_sun);
+        let D_s = distribution_ggx(max(dot(N, H_s), 0.0), roughness);
+        let F_s = fresnel_schlick(max(dot(H_s, V), 0.0), f0);
+        let kd_s = (vec3<f32>(1.0) - F_s) * (1.0 - metallic);
+        Lo += (kd_s * base_color * (1.0 / 3.14159265) + D_s * F_s * (0.25 / max(ndv * ndl_sun + 0.18, 0.18))) * sun_rad * ndl_sun;
+
+        // Soft glowing sky recess behind the Tadao Ando rear cross-slit alcove
+        if (in.world_pos.z < -7.70) {
+            Lo += mix(c3400, c4800, 0.55) * (0.48 + 0.35 * harm);
+        }
+    }
+
     // Split-sum Studio Softbox IBL
     let R = reflect(-V, N);
     let ibl_mip = roughness * 4.0;
@@ -188,7 +225,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let brdf = textureSample(t_brdf_lut, s_ibl, vec2<f32>(ndv, roughness)).rg;
     let F_ibl = fresnel_schlick(ndv, f0);
     let kd_ibl = (1.0 - F_ibl) * (1.0 - metallic);
-    var ambient = (kd_ibl * irr * base_color + pref * (F_ibl * brdf.x + brdf.y)) * ao * ibl_scale;
+    let ibl_mult = select(ibl_scale, ibl_scale * 0.36, sanctuary_mode);
+    var ambient = (kd_ibl * irr * base_color + pref * (F_ibl * brdf.x + brdf.y)) * ao * ibl_mult;
 
     // Analytical floor bounce approximation (replaces expensive dual-render planar reflections in NominalDesktop)
     if (R.y < 0.0) {
@@ -196,9 +234,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         ambient *= 1.0 - 0.35 * floor_fade;
     }
 
-    // Subtle per-instance emissive status ring (active button/knob accent)
+    // Tactile active LED jewel glow (confined to the 1.5mm jewel UV patch when present)
+    let is_jewel_uv = in.uv.x < 0.12 && in.uv.y > 0.88;
+    let jewel_mult = select(0.0, 2.25, is_jewel_uv);
     let em_col = u_mat.emissive_factor.rgb * in.i_params.x
-        + vec3<f32>(0.212, 0.961, 0.784) * in.i_params.y * 0.85;
+        + vec3<f32>(0.212, 0.961, 0.784) * in.i_params.y * jewel_mult;
 
     let hdr = (ambient + Lo + em_col) * u_cam.quality.x;
     return vec4<f32>(max(hdr, vec3<f32>(0.0)), u_mat.base_color_factor.a);

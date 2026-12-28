@@ -2,25 +2,32 @@ pub mod audio_gpu;
 pub mod displays;
 pub mod glb_scene;
 pub mod ibl;
+pub mod minimeters;
 pub mod picking;
 pub mod post;
 pub mod quality;
 pub mod renderer;
+pub mod sanctuary;
 
 pub use audio_gpu::{
     AudioGroup0Resources, AudioTexturePacker, AudioUniformBlock, HeadlessRenderContext,
     AUDIO_TEX_HEIGHT, AUDIO_TEX_TEXELS, AUDIO_TEX_WIDTH, GROUP0_WGSL_HEADER,
 };
-pub use displays::HardwareDisplayCompute;
+pub use displays::{HardwareDisplayCompute, VfdOverlayUniform};
 pub use glb_scene::{CameraUniform, GlbScene, InstanceData, PbrSharedPipeline, VertexPbr};
 pub use ibl::StudioIblResources;
+pub use minimeters::{MiniMetersPipeline, MiniMetersRuntime, MM_TEX_H, MM_TEX_W};
 pub use picking::{
     classify_control_name, ray_aabb_hit, ray_intersect_controls, ControlAction, HitControl,
     InteractiveControl,
 };
 pub use post::{verify_ieee754_hdr_sanitize_gpu, PostChain, PostTargets};
-pub use quality::{FrameCapMode, QualityProfile, VramResidencyBudget, MAX_RESIDENT_VRAM_BYTES};
+pub use quality::{
+    FrameCapMode, QualityProfile, VramResidencyBudget, MAX_NOMINAL_PIXELS, MAX_PRESET_VRAM_BYTES,
+    MAX_RESIDENT_VRAM_BYTES,
+};
 pub use renderer::{FrameTelemetry, SonoraRenderer};
+pub use sanctuary::{SanctuaryPipeline, SanctuaryRuntime, DUST_MOTE_COUNT};
 
 #[cfg(test)]
 mod tests {
@@ -53,13 +60,27 @@ mod tests {
         assert_eq!(QualityProfile::NominalDesktop.msaa_samples(), 1);
         assert!(!QualityProfile::NominalDesktop.gtao_enabled());
         assert!(!QualityProfile::NominalDesktop.planar_reflections_enabled());
-        assert_eq!(
-            QualityProfile::NominalDesktop.internal_render_resolution(5120, 1440),
-            (2560, 720)
-        );
+        assert_eq!(MAX_NOMINAL_PIXELS, 2560 * 1440);
+        assert_eq!(MAX_PRESET_VRAM_BYTES, 35 * 1024 * 1024);
         assert_eq!(
             QualityProfile::NominalDesktop.internal_render_resolution(1920, 1080),
             (1920, 1080)
+        );
+        assert_eq!(
+            QualityProfile::NominalDesktop.internal_render_resolution(2560, 1440),
+            (2560, 1440)
+        );
+        assert_eq!(
+            QualityProfile::NominalDesktop.internal_render_resolution(5120, 1440),
+            (3620, 1018)
+        );
+        assert_eq!(
+            QualityProfile::NominalDesktop.internal_render_resolution(390, 844),
+            (390, 844)
+        );
+        assert_eq!(
+            QualityProfile::NominalDesktop.internal_render_resolution(1, 1),
+            (2, 2)
         );
         assert_eq!(QualityProfile::UltraStudio.msaa_samples(), 4);
         assert!(QualityProfile::UltraStudio.planar_reflections_enabled());

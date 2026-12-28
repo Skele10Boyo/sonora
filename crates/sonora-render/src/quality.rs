@@ -1,4 +1,12 @@
 pub const MAX_RESIDENT_VRAM_BYTES: u64 = 250 * 1024 * 1024; // 250 MB budget
+pub const MAX_PRESET_VRAM_BYTES: u64 = 35 * 1024 * 1024; // 35 MB per active preset
+pub const MAX_NOMINAL_PIXELS: u64 = 2560 * 1440; // 3_686_400 QHD pixel area cap
+const MAX_ECO_PIXELS: u64 = 1920 * 1080;
+
+#[inline]
+fn round_even_min2(v: f64) -> u32 {
+    (((v * 0.5).round() as u32).saturating_mul(2)).max(2)
+}
 
 /// Nominal-GPU performance governor profile.
 /// Defaults strictly to `NominalDesktop` (everyday PC balanced quality).
@@ -46,23 +54,25 @@ impl QualityProfile {
     }
 
     /// Computes internal 3D scene render resolution for a given output viewport size.
-    /// - `EcoLaptop`: `0.65x` scale capped at `1920x1080`
-    /// - `NominalDesktop`: `1.0x` capped proportionally inside `2560x1440` (`5120x1440 -> 2560x720`)
+    /// - `EcoLaptop`: `0.65x` linear scale capped by `1920x1080` pixel area (even ints >= 2)
+    /// - `NominalDesktop`: `1.0x` capped by QHD pixel area (`3_686_400`, `5120x1440 -> 3620x1018`)
     /// - `UltraStudio`: uncapped native (`1.0x`)
     pub fn internal_render_resolution(self, output_w: u32, output_h: u32) -> (u32, u32) {
-        let ow = output_w.max(1) as f64;
-        let oh = output_h.max(1) as f64;
-        let (scale, max_w, max_h) = match self {
-            Self::EcoLaptop => (0.65_f64, 1920.0_f64, 1080.0_f64),
-            Self::NominalDesktop => (1.0_f64, 2560.0_f64, 1440.0_f64),
-            Self::UltraStudio => (1.0_f64, f64::MAX, f64::MAX),
-        };
-        let mut w = ow * scale;
-        let mut h = oh * scale;
-        let cap_scale = (max_w / w).min(max_h / h).min(1.0);
-        w *= cap_scale;
-        h *= cap_scale;
-        ((w.round() as u32).max(16), (h.round() as u32).max(16))
+        let w = output_w.max(1) as f64;
+        let h = output_h.max(1) as f64;
+        match self {
+            Self::EcoLaptop => {
+                let sw = w * 0.65;
+                let sh = h * 0.65;
+                let scale = ((MAX_ECO_PIXELS as f64 / (sw * sh)).sqrt()).min(1.0);
+                (round_even_min2(sw * scale), round_even_min2(sh * scale))
+            }
+            Self::NominalDesktop => {
+                let scale = ((MAX_NOMINAL_PIXELS as f64 / (w * h)).sqrt()).min(1.0);
+                (round_even_min2(w * scale), round_even_min2(h * scale))
+            }
+            Self::UltraStudio => (output_w.max(2), output_h.max(2)),
+        }
     }
 }
 

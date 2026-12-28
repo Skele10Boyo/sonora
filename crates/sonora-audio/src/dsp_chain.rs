@@ -288,6 +288,41 @@ impl DspCommandHandle {
         self.ctrl.panic_bypass_epoch.fetch_add(1, Ordering::AcqRel);
     }
 
+    pub fn is_dbfb_enabled(&self) -> bool {
+        self.ctrl.dbfb_enabled.load(Ordering::Acquire)
+    }
+
+    pub fn dbfb_gain_db(&self) -> f32 {
+        load_f32(&self.ctrl.dbfb_gain_db)
+    }
+
+    pub fn reverb_wet(&self) -> f32 {
+        load_f32(&self.ctrl.reverb_wet)
+    }
+
+    pub fn soundfield_venue(&self) -> SoundfieldVenue {
+        decode_venue(self.ctrl.venue.load(Ordering::Acquire))
+    }
+
+    pub fn graphic_band_db(&self, band: usize) -> f32 {
+        if band < 10 {
+            load_f32(&self.ctrl.graphic_eq_db[band])
+        } else {
+            0.0
+        }
+    }
+
+    pub fn parametric_band_l(&self, band: usize) -> sonora_core::ParametricBandConfig {
+        let idx = band.min(4);
+        let bl = &self.ctrl.parametric_l[idx];
+        sonora_core::ParametricBandConfig {
+            freq_hz: load_f32(&bl.freq_hz),
+            gain_db: load_f32(&bl.gain_db),
+            q: load_f32(&bl.q),
+            filter_type: decode_filter_type(bl.filter_type.load(Ordering::Acquire)),
+        }
+    }
+
     /// Captures a snapshot of the current target DSP parameters.
     pub fn snapshot_state(&self) -> DspChainState {
         let mut s = DspChainState::default();
