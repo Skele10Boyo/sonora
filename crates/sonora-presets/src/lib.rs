@@ -138,6 +138,14 @@ pub const WAVE06_CAR_IDS: [&str; 4] = [
     "car-pioneer-deh-p9400mp",
 ];
 
+/// Wave 07 JVC El Kameleon, Kenwood eXcelon KDC-X969, Eclipse CD8455 & AudioControl SA-3055/Epicenter.
+pub const WAVE07_CAR_IDS: [&str; 4] = [
+    "car-jvc-kameleon",
+    "car-kenwood-kdc",
+    "car-eclipse-dsp",
+    "car-audiocontrol-eqs",
+];
+
 /// Diagnostic showcase kept available strictly for Stage F3's verification test harness.
 /// Intentionally excluded from the user-facing `PRESET_CATALOG`.
 pub const F3_DIAGNOSTIC_PRESET: PresetMetadata = PresetMetadata {
@@ -798,6 +806,90 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         bounds: DECK_BOUNDS,
         params: DECK_PARAMS,
     },
+    PresetMetadata {
+        id: "car-jvc-kameleon",
+        title: "JVC KD-SHX700 El Kameleon",
+        subtitle: "Zero-Protrusion Stealth Glass 1-DIN · 256-Color PICT 16-Band Spectrum · BBE & 7-Band iEQ",
+        realm: VisualRealm::CarAudioOel,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::PictCarJvcKameleon,
+        glb_path: Some("assets/models/car-jvc-kameleon.glb"),
+        material_set: "satin_black_hairline_aluminum",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.003, -0.004),
+            yaw_rad: 0.16,
+            pitch_rad: -0.12,
+            distance: 0.34,
+            fov_y_rad: 0.628_318_55,
+            near: 0.01,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: DECK_PARAMS,
+    },
+    PresetMetadata {
+        id: "car-kenwood-kdc",
+        title: "Kenwood eXcelon KDC-X969",
+        subtitle: "Motorized Gunmetal & Chrome 1-DIN · 12-Band 4-Tone FL + Stereo G-Analyzer · SRS WOW",
+        realm: VisualRealm::CarAudioOel,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::FlCarKenwoodKdcX969,
+        glb_path: Some("assets/models/car-kenwood-kdc.glb"),
+        material_set: "satin_black_hairline_aluminum",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.003, -0.004),
+            yaw_rad: 0.16,
+            pitch_rad: -0.13,
+            distance: 0.34,
+            fov_y_rad: 0.628_318_55,
+            near: 0.01,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: DECK_PARAMS,
+    },
+    PresetMetadata {
+        id: "car-eclipse-dsp",
+        title: "Eclipse CD8455 8V Competition DSP",
+        subtitle: "Twin Cobalt-Halo Rotary SQ 1-DIN · 16-Band RTA + 10-Band Narrow-Q PEQ · Time-Align",
+        realm: VisualRealm::CarAudioOel,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::VfdCarEclipseCd8455,
+        glb_path: Some("assets/models/car-eclipse-dsp.glb"),
+        material_set: "satin_black_hairline_aluminum",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.003, -0.004),
+            yaw_rad: 0.15,
+            pitch_rad: -0.12,
+            distance: 0.34,
+            fov_y_rad: 0.628_318_55,
+            near: 0.01,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: DECK_PARAMS,
+    },
+    PresetMetadata {
+        id: "car-audiocontrol-eqs",
+        title: "AudioControl SA-3055 + The Epicenter",
+        subtitle: "Dual-Chassis Billet Rack Pod · 30x10 1/3-Octave LED RTA · Sub-Bass Pulsing Epicenter",
+        realm: VisualRealm::CarAudioOel,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::LedCarAudioControlEqs,
+        glb_path: Some("assets/models/car-audiocontrol-eqs.glb"),
+        material_set: "satin_black_hairline_aluminum",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.002, -0.006),
+            yaw_rad: 0.16,
+            pitch_rad: -0.12,
+            distance: 0.43,
+            fov_y_rad: 0.628_318_55,
+            near: 0.01,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: DECK_PARAMS,
+    },
 ];
 
 pub fn presets_in_realm(realm: VisualRealm) -> Vec<&'static PresetMetadata> {
@@ -814,8 +906,8 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn catalog_exposes_twenty_eight_bespoke_presets_without_diagnostic_placeholders() {
-        assert_eq!(PRESET_CATALOG.len(), 28, "expected 28 active bespoke presets");
+    fn catalog_exposes_thirty_two_bespoke_presets_without_diagnostic_placeholders() {
+        assert_eq!(PRESET_CATALOG.len(), 32, "expected 32 active bespoke presets");
         for id in F4_GOLDEN_IDS {
             assert!(
                 find_preset_by_id(id).is_some(),
@@ -856,6 +948,12 @@ mod tests {
             assert!(
                 find_preset_by_id(id).is_some(),
                 "missing Wave 06 car audio preset {id}"
+            );
+        }
+        for id in WAVE07_CAR_IDS {
+            assert!(
+                find_preset_by_id(id).is_some(),
+                "missing Wave 07 car audio preset {id}"
             );
         }
         for diag_id in ["f3-diagnostic-pbr", "sony-es-ta-e9000", "car-pioneer-oel-p99"] {

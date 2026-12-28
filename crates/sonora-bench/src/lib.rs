@@ -18,7 +18,7 @@ use sonora_core::{
 use sonora_presets::{
     find_preset_by_id, F3_DIAGNOSTIC_CAR_PRESET, F3_DIAGNOSTIC_ES_PRESET, F3_DIAGNOSTIC_PRESET,
     PRESET_CATALOG, WAVE01_SONY_IDS, WAVE02_SPECTRUM_IDS, WAVE03_CAR_IDS, WAVE04_CAR_IDS,
-    WAVE05_CAR_IDS, WAVE06_CAR_IDS,
+    WAVE05_CAR_IDS, WAVE06_CAR_IDS, WAVE07_CAR_IDS,
 };
 use sonora_render::{
     ray_intersect_controls, verify_ieee754_hdr_sanitize_gpu, AudioTexturePacker, ControlAction,
@@ -1023,10 +1023,10 @@ pub fn run_stage_f4_verification_gate(soak: bool, snapshots: bool) -> Result<(),
     let mut snap = rx.read().clone();
     let mut step_buf = vec![[0.0_f32; 2]; 1024];
 
-    // 2. Gate A: All 28 active PRESET_CATALOG presets hard budgets, <= 6 MB GLB disk & outward CCW normals
-    if PRESET_CATALOG.len() != 28 {
+    // 2. Gate A: All 32 active PRESET_CATALOG presets hard budgets, <= 6 MB GLB disk & outward CCW normals
+    if PRESET_CATALOG.len() != 32 {
         return Err(format!(
-            "expected exactly 28 active presets in PRESET_CATALOG, found {}",
+            "expected exactly 32 active presets in PRESET_CATALOG, found {}",
             PRESET_CATALOG.len()
         ));
     }
@@ -1901,7 +1901,170 @@ pub fn run_stage_f4_verification_gate(soak: bool, snapshots: bool) -> Result<(),
         );
     }
 
-    // 4. Gate C: 120-switch multi-aspect soak across all 28 presets x 3 viewports (390x844, 1920x1080, 5120x1440)
+    // Wave 07 JVC El Kameleon, Kenwood eXcelon KDC-X969, Eclipse CD8455 & AudioControl SA-3055/Epicenter
+    for w_id in WAVE07_CAR_IDS {
+        let wp = find_preset_by_id(w_id).ok_or("missing Wave 07 preset")?;
+        renderer.load_preset(wp)?;
+        let w_cam = TripodOrbitCamera::new(wp.tripod, wp.bounds);
+        let mut w_app =
+            SonoraApp::new_headless(SAMPLE_RATE, SynthSignalMode::ReferenceMasterMix, None, false);
+        let w_ctrls = renderer
+            .active_scene
+            .as_ref()
+            .ok_or("Wave 07 missing active_scene")?
+            .controls
+            .clone();
+        if w_ctrls.is_empty() {
+            return Err(format!("{w_id}: no interactive raycast controls found"));
+        }
+        // Pairwise 3D AABB non-overlap across every interactive node collider
+        for i in 0..w_ctrls.len() {
+            for j in (i + 1)..w_ctrls.len() {
+                let a = &w_ctrls[i];
+                let b = &w_ctrls[j];
+                let overlap = a.min.x < b.max.x
+                    && a.max.x > b.min.x
+                    && a.min.y < b.max.y
+                    && a.max.y > b.min.y
+                    && a.min.z < b.max.z
+                    && a.max.z > b.min.z;
+                if overlap {
+                    return Err(format!(
+                        "{w_id}: 3D collider AABB overlap between {} and {}",
+                        a.name, b.name
+                    ));
+                }
+            }
+        }
+        // Single-fire toggle assertion: hit every control once from Tripod view
+        for (idx, ctrl) in w_ctrls.iter().enumerate() {
+            let center = (ctrl.min + ctrl.max) * 0.5;
+            let (px, py) = project_world_to_px(&w_cam, center, 1920.0, 1080.0);
+            let hit = ray_intersect_controls(&w_ctrls, (px, py), (1920.0, 1080.0), &w_cam)
+                .ok_or_else(|| format!("{w_id}: raycast missed {} at ({px:.1}, {py:.1})", ctrl.name))?;
+            if hit.control_index != idx {
+                return Err(format!(
+                    "{w_id}: raycast aimed at {} hit {} instead (AABB overlap)",
+                    ctrl.name, w_ctrls[hit.control_index].name
+                ));
+            }
+            w_app.apply_control_action(hit.action, 0.78);
+        }
+
+        if w_app.dsp_command().is_dsp_bypassed() {
+            return Err(format!(
+                "{w_id}: DSP remained bypassed after single-pass raycast controls"
+            ));
+        }
+        if !w_app.dsp_command().is_dbfb_enabled() {
+            return Err(format!(
+                "{w_id}: ToggleDbfb control did not engage BBE/Epicenter"
+            ));
+        }
+        if w_app.dsp_command().soundfield_venue() == SoundfieldVenue::Bypass {
+            return Err(format!(
+                "{w_id}: ToggleSurround control did not engage soundfield"
+            ));
+        }
+
+        match w_id {
+            "car-jvc-kameleon" => {
+                for req in [
+                    "Touch_Source",
+                    "Touch_VolDown",
+                    "Touch_VolUp",
+                    "Touch_Bbe",
+                    "Touch_Preset_1",
+                    "Touch_Preset_2",
+                    "Touch_Ieq",
+                ] {
+                    if !w_ctrls.iter().any(|c| c.name == req) {
+                        return Err(format!("{w_id}: missing control {req}"));
+                    }
+                }
+            }
+            "car-kenwood-kdc" => {
+                for req in [
+                    "Button_Source",
+                    "Knob_Volume",
+                    "Knob_Jog",
+                    "Button_Bbe",
+                    "Button_SrsWow",
+                ] {
+                    if !w_ctrls.iter().any(|c| c.name == req) {
+                        return Err(format!("{w_id}: missing control {req}"));
+                    }
+                }
+            }
+            "car-eclipse-dsp" => {
+                for req in [
+                    "Button_Source",
+                    "Knob_Volume",
+                    "Knob_Jog",
+                    "Button_Bbe",
+                    "Button_ProMode",
+                    "Button_Flat",
+                ] {
+                    if !w_ctrls.iter().any(|c| c.name == req) {
+                        return Err(format!("{w_id}: missing control {req}"));
+                    }
+                }
+            }
+            "car-audiocontrol-eqs" => {
+                for req in [
+                    "Knob_SplRange",
+                    "Button_Source",
+                    "Button_Flat",
+                    "Knob_Sweep",
+                    "Knob_Wide",
+                    "Button_Epicenter",
+                    "Button_Surround",
+                ] {
+                    if !w_ctrls.iter().any(|c| c.name == req) {
+                        return Err(format!("{w_id}: missing control {req}"));
+                    }
+                }
+            }
+            _ => {}
+        }
+
+        let scene = renderer.active_scene.as_mut().unwrap();
+        let probe_rot = ["Knob_Volume", "Knob_Jog", "Knob_SplRange", "Knob_Sweep", "Knob_Wide"];
+        let mut rotated_any = false;
+        for knob in probe_rot {
+            if scene.has_node(knob) {
+                let before = scene.node_model_matrix(knob).unwrap();
+                if !scene.set_node_rotation(&renderer.queue, knob, Quat::from_rotation_z(0.45)) {
+                    return Err(format!("{w_id}: O(1) rotation failed on {knob}"));
+                }
+                if scene.node_model_matrix(knob).unwrap() == before {
+                    return Err(format!("{w_id}: {knob} matrix did not change"));
+                }
+                rotated_any = true;
+            }
+        }
+        if !rotated_any && scene.has_node("Touch_Bbe") {
+            let before = scene.node_model_matrix("Touch_Bbe").unwrap();
+            if !scene.set_node_translation(&renderer.queue, "Touch_Bbe", Vec3::new(0.0, 0.001, 0.0)) {
+                return Err(format!("{w_id}: O(1) translation failed on Touch_Bbe"));
+            }
+            if scene.node_model_matrix("Touch_Bbe").unwrap() == before {
+                return Err(format!("{w_id}: Touch_Bbe matrix did not change"));
+            }
+        }
+
+        let mut w_buf = vec![[0.0_f32; 2]; 1024];
+        w_app.audio.pump_headless_synth(&mut w_buf);
+        if !w_buf.iter().all(|f| f[0].is_finite() && f[1].is_finite()) {
+            return Err(format!("{w_id}: wet DSP output non-finite"));
+        }
+        println!(
+            "[PASS] Wave 07 Raycast & Articulation [{w_id}]: {} non-overlapping controls, DSP active, O(1) TRS=OK",
+            w_ctrls.len()
+        );
+    }
+
+    // 4. Gate C: 120-switch multi-aspect soak across all 32 presets x 3 viewports (390x844, 1920x1080, 5120x1440)
     if soak {
         let soak_start = Instant::now();
         let viewports = [(390_u32, 844_u32), (1920, 1080), (5120, 1440)];
@@ -3238,6 +3401,208 @@ pub fn render_wave06_audit_pngs() -> Result<(), String> {
 
     println!(
         "[PASS] Wave 06 1080p PNG audit renders completed in {:.2}s",
+        t0.elapsed().as_secs_f64()
+    );
+    Ok(())
+}
+
+/// Renders and validates 1920x1080 Tripod + Askew PNGs for all 4 Wave 07 competition car audio decks.
+pub fn render_wave07_audit_pngs() -> Result<(), String> {
+    let t0 = Instant::now();
+    std::fs::create_dir_all("artifacts/renders")
+        .map_err(|e| format!("mkdir artifacts/renders: {e}"))?;
+
+    let mut renderer = SonoraRenderer::new_headless(
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        Some(Path::new("assets/hdr/studio_softbox_1k.hdr")),
+    )?;
+    renderer.set_quality(QualityProfile::NominalDesktop);
+    let mut ui =
+        StudioUiOverlay::new(&renderer.device, &renderer.queue, renderer.output_format());
+
+    let (tx, mut rx) = triple_buffer(AudioFrameSnapshot::default());
+    let mut analyzer = AudioAnalyzer::new(SAMPLE_RATE, tx);
+    let mut synth =
+        ReferenceMasteringSynthesizer::new(SAMPLE_RATE, SynthSignalMode::ReferenceMasterMix);
+    let mut warmup_buf = vec![[0.0_f32; 2]; 36_000];
+    synth.fill_stereo(&mut warmup_buf);
+    for (i, frame) in warmup_buf.iter_mut().enumerate() {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        // Heavy <80 Hz sub-bass + asymmetric L/R Haas pan for G-Analyzer & Epicenter pulse
+        let sub = 0.44 * (2.0 * std::f32::consts::PI * 52.0 * t).sin();
+        let high = 0.34 * (2.0 * std::f32::consts::PI * 2800.0 * t).sin();
+        frame[0] = (frame[0] * 0.72 + sub + 0.14 * high).clamp(-1.0, 1.0);
+        frame[1] = (frame[1] * 0.96 + sub * 0.75 + high).clamp(-1.0, 1.0);
+    }
+    analyzer.process_stereo_frames(&warmup_buf);
+    let mut step_buf = vec![[0.0_f32; 2]; 2048];
+    let mut snap = rx.read().clone();
+
+    let mut active_dsp = DspChainState::default();
+    active_dsp.dsp_bypass = false;
+    active_dsp.dbfb_enabled = true;
+    active_dsp.dbfb_gain_db = 8.5;
+    active_dsp.soundfield = SoundfieldVenue::JazzClub.default_params();
+    active_dsp.reverb_wet = 0.28;
+    active_dsp.graphic_eq_db = [6.5, 5.2, 3.0, -0.5, -2.5, -3.2, 0.4, 3.2, 5.5, 6.2];
+    active_dsp.graphic_eq_r_db = active_dsp.graphic_eq_db;
+    let p_gains = [4.5_f32, -1.8, -3.0, 3.0, 4.8];
+    for i in 0..5 {
+        active_dsp.parametric_eq_l[i].freq_hz = DEFAULT_PARAMETRIC_5_FREQS_HZ[i];
+        active_dsp.parametric_eq_l[i].gain_db = p_gains[i];
+        active_dsp.parametric_eq_l[i].q = 1.15;
+        active_dsp.parametric_eq_r[i].freq_hz = DEFAULT_PARAMETRIC_5_FREQS_HZ[i];
+        active_dsp.parametric_eq_r[i].gain_db = p_gains[i];
+        active_dsp.parametric_eq_r[i].q = 1.15;
+    }
+    renderer.sync_dsp_state(&active_dsp);
+    renderer.set_master_volume_norm(0.78);
+
+    let dummy_tex = renderer.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("wave07_warmup_out"),
+        size: wgpu::Extent3d {
+            width: 1920,
+            height: 1080,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: renderer.output_format(),
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    let dummy_view = dummy_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+    let units = [
+        ("car-jvc-kameleon", "car_jvc_kameleon"),
+        ("car-kenwood-kdc", "car_kenwood_kdc"),
+        ("car-eclipse-dsp", "car_eclipse_dsp"),
+        ("car-audiocontrol-eqs", "car_audiocontrol_eqs"),
+    ];
+
+    for (id, slug) in units {
+        let preset = find_preset_by_id(id).ok_or_else(|| format!("missing preset {id}"))?;
+        renderer.load_preset(preset)?;
+        let warmup_cam = TripodOrbitCamera::new(preset.tripod, preset.bounds);
+
+        for step in 0..12usize {
+            synth.fill_stereo(&mut step_buf);
+            let phase = step as f32 * 0.42;
+            for (i, frame) in step_buf.iter_mut().enumerate() {
+                let t = i as f32 / SAMPLE_RATE as f32;
+                let sub = 0.48 * (2.0 * std::f32::consts::PI * (52.0 + 14.0 * phase.sin()) * t).sin();
+                let high = 0.36 * (2.0 * std::f32::consts::PI * (2800.0 + 1100.0 * phase.cos()) * t).sin();
+                frame[0] = (frame[0] * 0.68 + sub + 0.12 * high).clamp(-1.0, 1.0);
+                frame[1] = (frame[1] * 0.98 + sub * 0.72 + high).clamp(-1.0, 1.0);
+            }
+            analyzer.process_stereo_frames(&step_buf);
+            snap = rx.read().clone();
+            snap.haas_azimuth_rad = 0.48;
+            let _ = renderer.render_to_view(
+                &dummy_view,
+                1920,
+                1080,
+                &warmup_cam,
+                &snap,
+                |_, _, _, _, _, _| {},
+            );
+        }
+
+        if let Some(scene) = renderer.active_scene.as_mut() {
+            for ci in 0..scene.controls.len() {
+                let action = scene.controls[ci].action;
+                match action {
+                    ControlAction::ToggleDbfb
+                    | ControlAction::ToggleSurround
+                    | ControlAction::RecallEqPreset(0) => {
+                        scene.set_control_visual(&renderer.queue, ci, 1.0, true);
+                    }
+                    ControlAction::Volume | ControlAction::JogShuttle => {
+                        scene.set_control_visual(&renderer.queue, ci, 0.76, false);
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        let ui_state = StudioUiState {
+            preset_title: preset.title.into(),
+            preset_realm: preset.realm,
+            audio_device_label: "Ref Sub/Haas Mix".into(),
+            dsp_bypass: false,
+            eq_overlay: EqOverlayMode::Off,
+            quality: renderer.quality,
+            bar_opacity: 1.0,
+            fps: 60.0,
+            frame_ms: 16.6,
+            draw_calls: 0,
+            ..Default::default()
+        };
+
+        let mut tripod_cam = TripodOrbitCamera::new(preset.tripod, preset.bounds);
+        tripod_cam.tick(0.0);
+        let mut askew_cam = TripodOrbitCamera::new(preset.tripod, preset.bounds);
+        askew_cam.yaw_rad = 32.0_f32.to_radians();
+        askew_cam.pitch_rad = -18.0_f32.to_radians();
+        askew_cam.pan_pixels(42.0, -18.0, 1080.0);
+
+        for (pose_tag, cam) in [("tripod", &tripod_cam), ("askew", &askew_cam)] {
+            let (rgba, tel) =
+                renderer.render_offscreen_rgba(1920, 1080, cam, &snap, |dev, q, enc, view, uw, uh| {
+                    ui.render(dev, q, enc, view, uw, uh, &ui_state, &snap);
+                })?;
+
+            let mut emerald_px = 0usize;
+            let mut cyan_blue_px = 0usize;
+            let mut crimson_px = 0usize;
+            let mut amber_gold_px = 0usize;
+            for px in rgba.chunks_exact(4) {
+                let (r, g, b) = (px[0], px[1], px[2]);
+                if g > 130 && g > r.saturating_add(30) && g >= b {
+                    emerald_px += 1;
+                }
+                if b > 140 && (g > 90 || b > r.saturating_add(40)) {
+                    cyan_blue_px += 1;
+                }
+                if r > 145 && r > g.saturating_add(45) && r > b.saturating_add(35) {
+                    crimson_px += 1;
+                }
+                if r > 145 && g > 100 && r > b.saturating_add(30) {
+                    amber_gold_px += 1;
+                }
+            }
+
+            match id {
+                "car-jvc-kameleon" if cyan_blue_px < 1_000 || emerald_px < 1_000 || crimson_px < 800 => {
+                    return Err(format!("wave07_{slug}_{pose_tag}: insufficient prismatic/crimson PICT pixels (cb={cyan_blue_px}, em={emerald_px}, crim={crimson_px})"));
+                }
+                "car-kenwood-kdc" if cyan_blue_px < 1_200 || amber_gold_px < 800 => {
+                    return Err(format!("wave07_{slug}_{pose_tag}: insufficient eXcelon cyan/amber pixels (cb={cyan_blue_px}, gold={amber_gold_px})"));
+                }
+                "car-eclipse-dsp" if cyan_blue_px < 1_500 || amber_gold_px < 400 => {
+                    return Err(format!("wave07_{slug}_{pose_tag}: insufficient Eclipse cobalt/amber pixels (cb={cyan_blue_px}, gold={amber_gold_px})"));
+                }
+                "car-audiocontrol-eqs" if emerald_px < 1_500 || crimson_px < 1_500 => {
+                    return Err(format!("wave07_{slug}_{pose_tag}: insufficient AudioControl emerald/crimson pixels (em={emerald_px}, crim={crimson_px})"));
+                }
+                _ => {}
+            }
+
+            let out_s = format!("artifacts/renders/wave07_{slug}_{pose_tag}.png");
+            SonoraRenderer::save_rgba_png(Path::new(&out_s), 1920, 1080, &rgba)?;
+            println!(
+                "[PASS] Render {out_s} ({} DC, {} tris, {:.2} MB preset, em={emerald_px}, cb={cyan_blue_px}, crim={crimson_px}, gold={amber_gold_px})",
+                tel.draw_calls,
+                tel.triangles,
+                renderer.vram.active_preset_bytes as f64 / (1024.0 * 1024.0)
+            );
+        }
+    }
+
+    println!(
+        "[PASS] Wave 07 1080p PNG audit renders completed in {:.2}s",
         t0.elapsed().as_secs_f64()
     );
     Ok(())

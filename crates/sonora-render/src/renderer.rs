@@ -11,8 +11,8 @@ use crate::audio_gpu::AudioGroup0Resources;
 use crate::displays::{
     CarOelWave04Pipelines, CarOelWave04Runtime, CarVfdWave03Pipelines, CarVfdWave03Runtime,
     CarVfdWave05Pipelines, CarVfdWave05Runtime, CarVfdWave06Pipelines, CarVfdWave06Runtime,
-    HardwareDisplayCompute, SonyVfdWave01Pipelines, SonyVfdWave01Runtime, SonyVfdWave02Pipelines,
-    SonyVfdWave02Runtime,
+    CarVfdWave07Pipelines, CarVfdWave07Runtime, HardwareDisplayCompute, SonyVfdWave01Pipelines,
+    SonyVfdWave01Runtime, SonyVfdWave02Pipelines, SonyVfdWave02Runtime,
 };
 use crate::glb_scene::{CameraUniform, GlbScene, PbrSharedPipeline};
 use crate::ibl::StudioIblResources;
@@ -47,6 +47,7 @@ pub struct SonoraRenderer {
     pub wave04_car_pipes: CarOelWave04Pipelines,
     pub wave05_car_pipes: CarVfdWave05Pipelines,
     pub wave06_car_pipes: CarVfdWave06Pipelines,
+    pub wave07_car_pipes: CarVfdWave07Pipelines,
     pub pbr: PbrSharedPipeline,
     pub sanctuary_pipe: SanctuaryPipeline,
     pub minimeters_pipe: MiniMetersPipeline,
@@ -63,6 +64,7 @@ pub struct SonoraRenderer {
     pub wave04_car_rt: Option<CarOelWave04Runtime>,
     pub wave05_car_rt: Option<CarVfdWave05Runtime>,
     pub wave06_car_rt: Option<CarVfdWave06Runtime>,
+    pub wave07_car_rt: Option<CarVfdWave07Runtime>,
     pub active_engine: SceneEngineKind,
     pub active_display: HardwareDisplayKind,
     pub vram: VramResidencyBudget,
@@ -116,6 +118,7 @@ impl SonoraRenderer {
         let wave04_car_pipes = CarOelWave04Pipelines::new(&device, &audio_group0);
         let wave05_car_pipes = CarVfdWave05Pipelines::new(&device, &audio_group0);
         let wave06_car_pipes = CarVfdWave06Pipelines::new(&device, &audio_group0);
+        let wave07_car_pipes = CarVfdWave07Pipelines::new(&device, &audio_group0);
         let pbr = PbrSharedPipeline::new(&device, &audio_group0, &ibl);
         let sanctuary_pipe = SanctuaryPipeline::new(&device, &audio_group0, &pbr);
         let minimeters_pipe = MiniMetersPipeline::new(&device, &audio_group0);
@@ -136,6 +139,7 @@ impl SonoraRenderer {
             wave04_car_pipes,
             wave05_car_pipes,
             wave06_car_pipes,
+            wave07_car_pipes,
             pbr,
             sanctuary_pipe,
             minimeters_pipe,
@@ -152,6 +156,7 @@ impl SonoraRenderer {
             wave04_car_rt: None,
             wave05_car_rt: None,
             wave06_car_rt: None,
+            wave07_car_rt: None,
             active_engine: SceneEngineKind::GlbHardwareDeck,
             active_display: HardwareDisplayKind::VfdCyanCoral,
             vram: VramResidencyBudget {
@@ -236,6 +241,14 @@ impl SonoraRenderer {
             rt.sync_dsp_state(&self.last_dsp_state);
             preset_bytes = preset_bytes.saturating_add(rt.vram_bytes);
             self.wave06_car_rt = Some(rt);
+        } else if preset.display_kind.is_wave07_car_vfd() {
+            let mut rt = self
+                .wave07_car_pipes
+                .create_runtime(&self.device, preset.display_kind);
+            rt.master_volume_norm = self.master_volume_norm;
+            rt.sync_dsp_state(&self.last_dsp_state);
+            preset_bytes = preset_bytes.saturating_add(rt.vram_bytes);
+            self.wave07_car_rt = Some(rt);
         }
 
         if let Some(glb_path) = preset.glb_path {
@@ -253,6 +266,8 @@ impl SonoraRenderer {
                 &wv5.view
             } else if let Some(ref wv6) = self.wave06_car_rt {
                 &wv6.view
+            } else if let Some(ref wv7) = self.wave07_car_rt {
+                &wv7.view
             } else {
                 self.displays.active_view(preset.display_kind)
             };
@@ -315,6 +330,12 @@ impl SonoraRenderer {
             rt.sync_dsp_state(&self.last_dsp_state);
             preset_bytes = preset_bytes.saturating_add(rt.vram_bytes);
             self.wave06_car_rt = Some(rt);
+        } else if display.is_wave07_car_vfd() {
+            let mut rt = self.wave07_car_pipes.create_runtime(&self.device, display);
+            rt.master_volume_norm = self.master_volume_norm;
+            rt.sync_dsp_state(&self.last_dsp_state);
+            preset_bytes = preset_bytes.saturating_add(rt.vram_bytes);
+            self.wave07_car_rt = Some(rt);
         }
 
         let disp_view = if let Some(ref mm) = self.minimeters_rt {
@@ -331,6 +352,8 @@ impl SonoraRenderer {
             &wv5.view
         } else if let Some(ref wv6) = self.wave06_car_rt {
             &wv6.view
+        } else if let Some(ref wv7) = self.wave07_car_rt {
+            &wv7.view
         } else {
             self.displays.active_view(display)
         };
@@ -353,6 +376,7 @@ impl SonoraRenderer {
         self.wave04_car_rt = None;
         self.wave05_car_rt = None;
         self.wave06_car_rt = None;
+        self.wave07_car_rt = None;
         self.vram.active_preset_bytes = 0;
     }
 
@@ -377,6 +401,9 @@ impl SonoraRenderer {
         if let Some(ref mut rt6) = self.wave06_car_rt {
             rt6.sync_dsp_state(state);
         }
+        if let Some(ref mut rt7) = self.wave07_car_rt {
+            rt7.sync_dsp_state(state);
+        }
     }
 
     pub fn set_master_volume_norm(&mut self, norm: f32) {
@@ -400,6 +427,9 @@ impl SonoraRenderer {
         }
         if let Some(ref mut rt6) = self.wave06_car_rt {
             rt6.master_volume_norm = clamped;
+        }
+        if let Some(ref mut rt7) = self.wave07_car_rt {
+            rt7.master_volume_norm = clamped;
         }
     }
 
@@ -582,6 +612,21 @@ impl SonoraRenderer {
                         &mut enc,
                         &self.audio_group0,
                         wv6_rt,
+                        snap,
+                        dt,
+                    );
+                }
+            }
+            HardwareDisplayKind::PictCarJvcKameleon
+            | HardwareDisplayKind::FlCarKenwoodKdcX969
+            | HardwareDisplayKind::VfdCarEclipseCd8455
+            | HardwareDisplayKind::LedCarAudioControlEqs => {
+                if let Some(ref mut wv7_rt) = self.wave07_car_rt {
+                    self.wave07_car_pipes.update_and_dispatch(
+                        &self.queue,
+                        &mut enc,
+                        &self.audio_group0,
+                        wv7_rt,
                         snap,
                         dt,
                     );

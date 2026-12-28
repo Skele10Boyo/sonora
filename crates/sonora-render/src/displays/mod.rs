@@ -2,6 +2,7 @@ pub mod car_oel_wave04;
 pub mod car_vfd_wave03;
 pub mod car_vfd_wave05;
 pub mod car_vfd_wave06;
+pub mod car_vfd_wave07;
 pub mod sony_vfd_wave01;
 pub mod sony_vfd_wave02;
 
@@ -9,6 +10,7 @@ pub use car_oel_wave04::{CarOelWave04Pipelines, CarOelWave04Runtime, CarWave04Oe
 pub use car_vfd_wave03::{CarVfdWave03Pipelines, CarVfdWave03Runtime, CarWave03VfdUniform};
 pub use car_vfd_wave05::{CarVfdWave05Pipelines, CarVfdWave05Runtime, CarWave05VfdUniform};
 pub use car_vfd_wave06::{CarVfdWave06Pipelines, CarVfdWave06Runtime, CarWave06VfdUniform};
+pub use car_vfd_wave07::{CarVfdWave07Pipelines, CarVfdWave07Runtime, CarWave07VfdUniform};
 pub use sony_vfd_wave01::{
     SonyVfdWave01Pipelines, SonyVfdWave01Runtime, SonyWave01VfdUniform,
 };
@@ -335,7 +337,11 @@ impl HardwareDisplayCompute {
             | HardwareDisplayKind::VfdCarSonyXe8Mk2
             | HardwareDisplayKind::VfdCarSonyXplodM630
             | HardwareDisplayKind::VfdCarAlpineCda7930
-            | HardwareDisplayKind::OelCarPioneerDehP9400Mp => return,
+            | HardwareDisplayKind::OelCarPioneerDehP9400Mp
+            | HardwareDisplayKind::PictCarJvcKameleon
+            | HardwareDisplayKind::FlCarKenwoodKdcX969
+            | HardwareDisplayKind::VfdCarEclipseCd8455
+            | HardwareDisplayKind::LedCarAudioControlEqs => return,
             HardwareDisplayKind::VfdCyanCoral => {
                 (&self.vfd_pipeline, &self.bg_vfd, DISP_W_VFD, DISP_H_VFD)
             }

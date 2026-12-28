@@ -1,0 +1,202 @@
+// AudioControl SA-3055 30x10 Solid-State LED RTA Matrix + The Epicenter Sub-Bass Logo Badge
+// Target: 1024x256 Rgba16Float
+// Upper UV Region (y in [8..164]): 30 ISO 1/3-octave columns x 10 vertical discrete epoxy LEDs
+//   mapped 1:1 to 300 individual physical 3D flat-top LED blocks in car-audiocontrol-eqs.glb.
+// Lower UV Region (y in [176..248]): Backlit glowing crimson "THE EPICENTER" logo badge pulsing
+//   directly in HDR brightness with <80 Hz sub-bass harmonic restoration energy.
+
+struct SonoraAudioUniform {
+    tempo_and_pulse: vec4<f32>,
+    ballistics: vec4<f32>,
+    spectral_energy: vec4<f32>,
+    loudness_a: vec4<f32>,
+    loudness_key: vec4<f32>,
+    phase_corr_8: array<vec4<f32>, 2>,
+    chroma_12: array<vec4<f32>, 3>,
+};
+
+struct CarWave07VfdUniform {
+    levels_32: array<vec4<f32>, 8>,
+    peaks_32: array<vec4<f32>, 8>,
+    eq_curve_32: array<vec4<f32>, 8>,
+    eq_nodes_16: array<vec4<f32>, 4>,
+    status_a: vec4<f32>, // [epicenter_on, dbfb_gain_norm, concert_on, venue_code]
+    status_b: vec4<f32>, // [master_volume_norm, dsp_bypass, l_meter, r_meter]
+    anim: vec4<f32>,     // [anim_time_sec, beat_phase, transient_env, stereo_width]
+    stage_ta: vec4<f32>, // [g_vec_x, g_vec_y, ta_focus_norm, epicenter_sub_pulse]
+};
+
+@group(0) @binding(0) var<uniform> u_audio: SonoraAudioUniform;
+@group(0) @binding(1) var t_audio_data: texture_2d<f32>;
+@group(0) @binding(2) var s_audio_sampler: sampler;
+
+@group(1) @binding(0) var t_out: texture_storage_2d<rgba16float, write>;
+@group(1) @binding(1) var<uniform> u_w7: CarWave07VfdUniform;
+
+fn read32(arr: array<vec4<f32>, 8>, idx_in: i32) -> f32 {
+    let idx = clamp(idx_in, 0, 31);
+    let v = arr[idx / 4];
+    switch (idx % 4) {
+        case 0: { return v.x; }
+        case 1: { return v.y; }
+        case 2: { return v.z; }
+        default: { return v.w; }
+    }
+}
+
+fn glyph5x7_bits(code: u32) -> u32 {
+    // Compact 3x5 uppercase glyph set scaled up inside the backlit Epicenter badge
+    switch (code) {
+        case 67u: { return 0x7927u; } // C
+        case 69u: { return 0x79A7u; } // E
+        case 72u: { return 0x5BEDu; } // H
+        case 73u: { return 0x7497u; } // I
+        case 78u: { return 0x6B6Du; } // N
+        case 80u: { return 0x6BA4u; } // P
+        case 82u: { return 0x6BADu; } // R
+        case 84u: { return 0x7492u; } // T
+        default: { return 0u; }
+    }
+}
+
+fn draw_big_glyph(px: i32, py: i32, x0: i32, y0: i32, sx: i32, sy: i32, code: u32) -> bool {
+    let rx = px - x0;
+    let ry = py - y0;
+    if (rx < 0 || ry < 0 || rx >= sx * 3 || ry >= sy * 5) { return false; }
+    let ci = rx / sx;
+    let ri = ry / sy;
+    let shift = u32((4 - ri) * 3 + (2 - ci));
+    return ((glyph5x7_bits(code) >> shift) & 1u) == 1u;
+}
+
+// Draw "THE EPICENTER" boldly centered across Lower UV Zone B (y in [196..226])
+fn in_epicenter_text(px: i32, py: i32) -> bool {
+    // "THE" small centered left-above
+    if (draw_big_glyph(px, py, 130, 193, 7, 5, 84u)) { return true; } // T
+    if (draw_big_glyph(px, py, 158, 193, 7, 5, 72u)) { return true; } // H
+    if (draw_big_glyph(px, py, 186, 193, 7, 5, 69u)) { return true; } // E
+    // "EPICENTER" spanning x in [252..806], y in [187..221]
+    let base_x = 252;
+    let step_x = 62;
+    let gw = 14;
+    let gh = 7;
+    let gy = 187;
+    if (draw_big_glyph(px, py, base_x + 0 * step_x, gy, gw, gh, 69u)) { return true; } // E
+    if (draw_big_glyph(px, py, base_x + 1 * step_x, gy, gw, gh, 80u)) { return true; } // P
+    if (draw_big_glyph(px, py, base_x + 2 * step_x, gy, gw, gh, 73u)) { return true; } // I
+    if (draw_big_glyph(px, py, base_x + 3 * step_x, gy, gw, gh, 67u)) { return true; } // C
+    if (draw_big_glyph(px, py, base_x + 4 * step_x, gy, gw, gh, 69u)) { return true; } // E
+    if (draw_big_glyph(px, py, base_x + 5 * step_x, gy, gw, gh, 78u)) { return true; } // N
+    if (draw_big_glyph(px, py, base_x + 6 * step_x, gy, gw, gh, 84u)) { return true; } // T
+    if (draw_big_glyph(px, py, base_x + 7 * step_x, gy, gw, gh, 69u)) { return true; } // E
+    if (draw_big_glyph(px, py, base_x + 8 * step_x, gy, gw, gh, 82u)) { return true; } // R
+    return false;
+}
+
+@compute @workgroup_size(16, 16, 1)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let px = i32(gid.x);
+    let py = i32(gid.y);
+    if (px >= 1024 || py >= 256) {
+        return;
+    }
+
+    var col = vec3<f32>(0.008, 0.005, 0.006);
+
+    // =========================================================================
+    // Upper UV Region (y in [8..164]): 30 x 10 Discrete Solid-State LED Matrix
+    // =========================================================================
+    if (py < 168) {
+        let x_start = 22.0;
+        let x_span = 980.0;
+        let cell_w = x_span / 30.0; // 32.6667 px per column
+        let y_top = 14.0;
+        let y_span = 144.0;
+        let cell_h = y_span / 10.0; // 14.4 px per row
+
+        let fx = (f32(px) - x_start) / cell_w;
+        let fy = (f32(py) - y_top) / cell_h;
+
+        if (fx >= 0.0 && fx < 30.0 && fy >= 0.0 && fy < 10.0) {
+            let col_i = clamp(i32(floor(fx)), 0, 29);
+            let row_top = clamp(i32(floor(fy)), 0, 9);
+            let row_i = 9 - row_top; // 0 = bottom (25 Hz .. +dB base), 9 = top crest
+            let lx = fract(fx) - 0.5;
+            let ly = fract(fy) - 0.5;
+
+            let lv = clamp(read32(u_w7.levels_32, col_i), 0.0, 1.0);
+            let pk = clamp(read32(u_w7.peaks_32, col_i), lv, 1.0);
+            let thr = (f32(row_i) + 0.55) / 10.0;
+            let pk_row = clamp(i32(floor(pk * 9.99)), 0, 9);
+            let is_peak = (row_i == pk_row) && (lv < thr) && (pk > 0.12);
+            let is_lit = (lv >= thr) || is_peak;
+
+            // Flat-top diffused solid-state epoxy LED hot-spot profile
+            let d_edge = max(abs(lx), abs(ly));
+            let epoxy_prof = 1.22 - 0.42 * smoothstep(0.10, 0.46, d_edge);
+
+            if (is_lit) {
+                var led_col = vec3<f32>(0.08, 0.96, 0.34); // rows 0..5: solid-state emerald
+                if (row_i >= 8 || is_peak) {
+                    led_col = vec3<f32>(1.14, 0.10, 0.12); // rows 8..9 & peak hold: competition crimson
+                } else if (row_i >= 6) {
+                    led_col = vec3<f32>(1.04, 0.68, 0.10); // rows 6..7: amber
+                }
+                col = led_col * epoxy_prof * select(1.08, 1.26, is_peak);
+            } else {
+                // Dark unlit tinted epoxy body with subtle physical lens reflection
+                col = vec3<f32>(0.028, 0.014, 0.016) * (0.85 + 0.30 * (1.0 - d_edge));
+            }
+        }
+    } else if (py >= 174 && py <= 250) {
+        // =====================================================================
+        // Lower UV Region (y in [176..248]): AudioControl "THE EPICENTER" Badge
+        // =====================================================================
+        let epi_on = u_w7.status_a.x;
+        let epi_gain = clamp(u_w7.status_a.y, 0.0, 1.0);
+        let sub_pulse = clamp(u_w7.stage_ta.w, 0.0, 1.0);
+        let badge_pulse = 0.40 + 2.45 * sub_pulse * (0.55 + 0.45 * epi_on) + 0.35 * epi_gain;
+
+        // Smoked-ruby recessed acrylic diffuser backing
+        let ux = (f32(px) - 512.0) / 480.0;
+        let uy = (f32(py) - 212.0) / 36.0;
+        let r_ell = length(vec2<f32>(ux * 0.85, uy));
+        let bg_bloom = exp(-r_ell * r_ell * 1.45);
+        col = vec3<f32>(0.035, 0.005, 0.007) + vec3<f32>(0.36, 0.025, 0.030) * bg_bloom * badge_pulse * 0.52;
+
+        // Crimson outer glowing bezel frame
+        if (px >= 32 && px <= 992 && py >= 178 && py <= 246) {
+            if (px <= 39 || px >= 985 || py <= 183 || py >= 241) {
+                col += vec3<f32>(0.98, 0.08, 0.10) * badge_pulse * 0.82;
+            }
+        }
+
+        // Iconic concentric seismic bass-restoration wave arcs on left & right of logo
+        let lx_arc = length(vec2<f32>(f32(px) - 86.0, f32(py) - 212.0));
+        let rx_arc = length(vec2<f32>(f32(px) - 938.0, f32(py) - 212.0));
+        if (abs(lx_arc - 12.0) < 2.2 || abs(lx_arc - 22.0) < 2.2 || abs(lx_arc - 32.0) < 2.0) {
+            col += vec3<f32>(1.04, 0.10, 0.12) * badge_pulse * 0.90;
+        }
+        if (abs(rx_arc - 12.0) < 2.2 || abs(rx_arc - 22.0) < 2.2 || abs(rx_arc - 32.0) < 2.0) {
+            col += vec3<f32>(1.04, 0.10, 0.12) * badge_pulse * 0.90;
+        }
+
+        // Glowing dual seismic mountain-peak waveform underline cleanly below "THE EPICENTER"
+        let peak_x = abs(ux);
+        let wave_h = exp(-pow((peak_x - 0.18) * 6.0, 2.0)) * 5.0
+            + exp(-pow(peak_x * 9.0, 2.0)) * 7.5 * sub_pulse;
+        let wy = 236.5 - wave_h;
+        if (px >= 120 && px <= 904 && abs(f32(py) - wy) < 2.0) {
+            col += vec3<f32>(1.10, 0.14, 0.15) * badge_pulse * 0.92;
+        }
+
+        // Backlit crimson-scarlet "THE EPICENTER" logo text
+        if (in_epicenter_text(px, py)) {
+            col = vec3<f32>(1.12, 0.12, 0.14) * max(badge_pulse * 1.15, 0.72)
+                + vec3<f32>(0.24, 0.08, 0.04) * sub_pulse;
+        }
+    }
+
+    let safe_col = clamp(max(col, vec3<f32>(0.0)), vec3<f32>(0.0), vec3<f32>(4.0));
+    textureStore(t_out, vec2<i32>(px, py), vec4<f32>(safe_col, 1.0));
+}
