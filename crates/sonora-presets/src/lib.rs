@@ -181,6 +181,15 @@ pub const WAVE08_AUTOMOTIVE_IDS: [&str; 3] = [
     "cin3d-wangan-cockpit",
 ];
 
+/// Wave 09 bespoke 3D mastering bridges, DJ tri-band deck, SDR panadapter, harmonic spiral, and Tektronix RSA5126B DPX.
+pub const WAVE09_MASTERING_IDS: [&str; 5] = [
+    "spec-rtsa-dpx",
+    "rgb-waveform",
+    "tele-sdr-waterfall",
+    "harmonic-spiral",
+    "tonal-balance",
+];
+
 /// Diagnostic showcase kept available strictly for Stage F3's verification test harness.
 /// Intentionally excluded from the user-facing `PRESET_CATALOG`.
 pub const F3_DIAGNOSTIC_PRESET: PresetMetadata = PresetMetadata {
@@ -988,6 +997,111 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         bounds: WANGAN_COCKPIT_BOUNDS,
         params: WANGAN_PARAMS,
     },
+    PresetMetadata {
+        id: "spec-rtsa-dpx",
+        title: "Tektronix RSA5126B Real-Time DPX",
+        subtitle: "Protected 26.5 GHz Benchtop RF Flagship · 512x256 DPX Rainbow Persistence · N-Type 50 Ω",
+        realm: VisualRealm::LabMastering,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::DpxTektronixRsa5126B,
+        glb_path: Some("assets/models/spec-rtsa-dpx.glb"),
+        material_set: "satin_black_hairline_aluminum",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.004, 0.0),
+            yaw_rad: 0.08,
+            pitch_rad: -0.10,
+            distance: 0.56,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: METER_PARAMS,
+    },
+    PresetMetadata {
+        id: "rgb-waveform",
+        title: "Pioneer CDJ-3000 Tri-Band RGB Deck",
+        subtitle: "Angled 9\" Club Display Bridge · Low/Mid/High Scrolling Waveform · 32-Band RTA",
+        realm: VisualRealm::LabMastering,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::RgbPioneerClubDeck,
+        glb_path: Some("assets/models/rgb-waveform.glb"),
+        material_set: "satin_black_hairline_aluminum",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.004, 0.006),
+            yaw_rad: 0.08,
+            pitch_rad: -0.26,
+            distance: 0.48,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: METER_PARAMS,
+    },
+    PresetMetadata {
+        id: "tele-sdr-waterfall",
+        title: "HF/VHF SDR Panadapter & Waterfall",
+        subtitle: "Machined VFO Flywheel Console · -130..-10 dBm Panadapter · Scrolling Plasma Waterfall",
+        realm: VisualRealm::LabMastering,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::SdrPanadapterWaterfall,
+        glb_path: Some("assets/models/tele-sdr-waterfall.glb"),
+        material_set: "satin_black_hairline_aluminum",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.002, 0.004),
+            yaw_rad: 0.08,
+            pitch_rad: -0.10,
+            distance: 0.50,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: METER_PARAMS,
+    },
+    PresetMetadata {
+        id: "harmonic-spiral",
+        title: "Optical Constant-Q Harmonic Spiral",
+        subtitle: "62° CNC Optical Turret · 7-Octave 84-Bin CQT Spiral · 12-Spoke 2f/3f Filaments",
+        realm: VisualRealm::HarmonicOptics,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::OpticHarmonicSpiral,
+        glb_path: Some("assets/models/harmonic-spiral.glb"),
+        material_set: "satin_black_hairline_aluminum",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.006, 0.002),
+            yaw_rad: 0.06,
+            pitch_rad: -0.34,
+            distance: 0.48,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: METER_PARAMS,
+    },
+    PresetMetadata {
+        id: "tonal-balance",
+        title: "Mastering Tonal Balance Console",
+        subtitle: "25° Titanium Wedge · MODERN / ACOUSTIC / CLUB Corridors · 64-Band Spline + Crest",
+        realm: VisualRealm::LabMastering,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::MasteringTonalBalance,
+        glb_path: Some("assets/models/tonal-balance.glb"),
+        material_set: "satin_black_hairline_aluminum",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.002, 0.004),
+            yaw_rad: 0.08,
+            pitch_rad: -0.32,
+            distance: 0.50,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: METER_PARAMS,
+    },
 ];
 
 pub fn presets_in_realm(realm: VisualRealm) -> Vec<&'static PresetMetadata> {
@@ -1004,8 +1118,8 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn catalog_exposes_thirty_five_bespoke_presets_without_diagnostic_placeholders() {
-        assert_eq!(PRESET_CATALOG.len(), 35, "expected 35 active bespoke presets");
+    fn catalog_exposes_forty_bespoke_presets_without_diagnostic_placeholders() {
+        assert_eq!(PRESET_CATALOG.len(), 40, "expected 40 active bespoke presets");
         for id in F4_GOLDEN_IDS {
             assert!(
                 find_preset_by_id(id).is_some(),
@@ -1060,6 +1174,12 @@ mod tests {
                 "missing Wave 08 automotive preset {id}"
             );
         }
+        for id in WAVE09_MASTERING_IDS {
+            assert!(
+                find_preset_by_id(id).is_some(),
+                "missing Wave 09 mastering preset {id}"
+            );
+        }
         for diag_id in ["f3-diagnostic-pbr", "sony-es-ta-e9000", "car-pioneer-oel-p99"] {
             assert!(
                 find_preset_by_id(diag_id).is_none(),
@@ -1091,5 +1211,6 @@ mod tests {
         assert!(!presets_in_realm(VisualRealm::CarAudioOel).is_empty());
         assert!(!presets_in_realm(VisualRealm::SoundArt).is_empty());
         assert!(!presets_in_realm(VisualRealm::LabMastering).is_empty());
+        assert!(!presets_in_realm(VisualRealm::HarmonicOptics).is_empty());
     }
 }

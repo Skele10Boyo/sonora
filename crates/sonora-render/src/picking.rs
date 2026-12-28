@@ -229,6 +229,52 @@ pub fn classify_control_name(name: &str) -> Option<ControlAction> {
         Some(ControlAction::ToggleDbfb)
     } else if name.starts_with("Button_Disp") {
         Some(ControlAction::ToggleSurround)
+    } else if name.starts_with("Knob_Freq") {
+        Some(ControlAction::ParametricEqBand(2))
+    } else if name.starts_with("Knob_Span") {
+        Some(ControlAction::ParametricEqBand(3))
+    } else if name.starts_with("Knob_Ampl") {
+        Some(ControlAction::Volume)
+    } else if name.starts_with("Button_DpxPeak") {
+        Some(ControlAction::ToggleDbfb)
+    } else if name.starts_with("Button_DpxHold") {
+        Some(ControlAction::ToggleSurround)
+    } else if name.starts_with("Button_DpxPreset") {
+        Some(ControlAction::RecallEqPreset(1))
+    } else if name.starts_with("Button_DpxFlat") {
+        Some(ControlAction::EqFlat)
+    } else if name.starts_with("Button_Cue") {
+        Some(ControlAction::ToggleDbfb)
+    } else if name.starts_with("Button_Play") {
+        Some(ControlAction::ToggleSurround)
+    } else if name.starts_with("Knob_BrowseZoom") {
+        Some(ControlAction::ParametricEqBand(2))
+    } else if name.starts_with("Button_BeatSync") {
+        Some(ControlAction::SelectVenue(SoundfieldVenue::Stadium))
+    } else if name.starts_with("Knob_Vfo") {
+        Some(ControlAction::ParametricEqBand(2))
+    } else if name.starts_with("Knob_Pbt") {
+        Some(ControlAction::ParametricEqBand(1))
+    } else if name.starts_with("Knob_Filter") {
+        Some(ControlAction::ParametricEqBand(3))
+    } else if name.starts_with("Button_Band") {
+        Some(ControlAction::ToggleDbfb)
+    } else if name.starts_with("Knob_SpiralGain") {
+        Some(ControlAction::Volume)
+    } else if name.starts_with("Knob_SpiralTilt") {
+        Some(ControlAction::ParametricEqBand(1))
+    } else if name.starts_with("Knob_SpiralLink") {
+        Some(ControlAction::ParametricEqBand(3))
+    } else if name.starts_with("Button_SpiralLock") {
+        Some(ControlAction::ToggleSurround)
+    } else if name.starts_with("Button_Modern") {
+        Some(ControlAction::SelectVenue(SoundfieldVenue::Studio))
+    } else if name.starts_with("Button_Acoustic") {
+        Some(ControlAction::SelectVenue(SoundfieldVenue::OperaHouse))
+    } else if name.starts_with("Button_Club") {
+        Some(ControlAction::SelectVenue(SoundfieldVenue::Stadium))
+    } else if name.starts_with("Knob_MasterTrim") {
+        Some(ControlAction::Volume)
     } else if name.starts_with("Button_Mode") {
         Some(ControlAction::SelectVenue(SoundfieldVenue::Studio))
     } else if name.starts_with("Button_Peak") {
@@ -322,5 +368,44 @@ mod tests {
             classify_control_name("Button_EqDown_0"),
             Some(ControlAction::StepParametricEq { band: 0, up: false })
         );
+    }
+
+    #[test]
+    fn wave09_control_names_classify_cleanly() {
+        assert_eq!(classify_control_name("Knob_Freq"), Some(ControlAction::ParametricEqBand(2)));
+        assert_eq!(classify_control_name("Knob_Span"), Some(ControlAction::ParametricEqBand(3)));
+        assert_eq!(classify_control_name("Knob_Ampl"), Some(ControlAction::Volume));
+        assert_eq!(classify_control_name("Button_DpxPeak"), Some(ControlAction::ToggleDbfb));
+        assert_eq!(classify_control_name("Button_DpxHold"), Some(ControlAction::ToggleSurround));
+        assert_eq!(classify_control_name("Button_DpxPreset"), Some(ControlAction::RecallEqPreset(1)));
+        assert_eq!(classify_control_name("Button_DpxFlat"), Some(ControlAction::EqFlat));
+        assert_eq!(classify_control_name("Button_Cue"), Some(ControlAction::ToggleDbfb));
+        assert_eq!(classify_control_name("Button_Play"), Some(ControlAction::ToggleSurround));
+        assert_eq!(classify_control_name("Knob_BrowseZoom"), Some(ControlAction::ParametricEqBand(2)));
+        assert_eq!(
+            classify_control_name("Button_BeatSync"),
+            Some(ControlAction::SelectVenue(SoundfieldVenue::Stadium))
+        );
+        assert_eq!(classify_control_name("Knob_Vfo"), Some(ControlAction::ParametricEqBand(2)));
+        assert_eq!(classify_control_name("Knob_Pbt"), Some(ControlAction::ParametricEqBand(1)));
+        assert_eq!(classify_control_name("Knob_Filter"), Some(ControlAction::ParametricEqBand(3)));
+        assert_eq!(classify_control_name("Button_Band"), Some(ControlAction::ToggleDbfb));
+        assert_eq!(classify_control_name("Knob_SpiralGain"), Some(ControlAction::Volume));
+        assert_eq!(classify_control_name("Knob_SpiralTilt"), Some(ControlAction::ParametricEqBand(1)));
+        assert_eq!(classify_control_name("Knob_SpiralLink"), Some(ControlAction::ParametricEqBand(3)));
+        assert_eq!(classify_control_name("Button_SpiralLock"), Some(ControlAction::ToggleSurround));
+        assert_eq!(
+            classify_control_name("Button_Modern"),
+            Some(ControlAction::SelectVenue(SoundfieldVenue::Studio))
+        );
+        assert_eq!(
+            classify_control_name("Button_Acoustic"),
+            Some(ControlAction::SelectVenue(SoundfieldVenue::OperaHouse))
+        );
+        assert_eq!(
+            classify_control_name("Button_Club"),
+            Some(ControlAction::SelectVenue(SoundfieldVenue::Stadium))
+        );
+        assert_eq!(classify_control_name("Knob_MasterTrim"), Some(ControlAction::Volume));
     }
 }

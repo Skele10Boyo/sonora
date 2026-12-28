@@ -18,7 +18,7 @@ use sonora_core::{
 use sonora_presets::{
     find_preset_by_id, F3_DIAGNOSTIC_CAR_PRESET, F3_DIAGNOSTIC_ES_PRESET, F3_DIAGNOSTIC_PRESET,
     PRESET_CATALOG, WAVE01_SONY_IDS, WAVE02_SPECTRUM_IDS, WAVE03_CAR_IDS, WAVE04_CAR_IDS,
-    WAVE05_CAR_IDS, WAVE06_CAR_IDS, WAVE07_CAR_IDS, WAVE08_AUTOMOTIVE_IDS,
+    WAVE05_CAR_IDS, WAVE06_CAR_IDS, WAVE07_CAR_IDS, WAVE08_AUTOMOTIVE_IDS, WAVE09_MASTERING_IDS,
 };
 use sonora_render::{
     ray_intersect_controls, verify_ieee754_hdr_sanitize_gpu, AudioTexturePacker, ControlAction,
@@ -1023,10 +1023,10 @@ pub fn run_stage_f4_verification_gate(soak: bool, snapshots: bool) -> Result<(),
     let mut snap = rx.read().clone();
     let mut step_buf = vec![[0.0_f32; 2]; 1024];
 
-    // 2. Gate A: All 35 active PRESET_CATALOG presets hard budgets, <= 6 MB GLB disk & outward CCW normals
-    if PRESET_CATALOG.len() != 35 {
+    // 2. Gate A: All 40 active PRESET_CATALOG presets hard budgets, <= 6 MB GLB disk & outward CCW normals
+    if PRESET_CATALOG.len() != 40 {
         return Err(format!(
-            "expected exactly 35 active presets in PRESET_CATALOG, found {}",
+            "expected exactly 40 active presets in PRESET_CATALOG, found {}",
             PRESET_CATALOG.len()
         ));
     }
@@ -2156,7 +2156,207 @@ pub fn run_stage_f4_verification_gate(soak: bool, snapshots: bool) -> Result<(),
         );
     }
 
-    // 4. Gate C: 120-switch multi-aspect soak across all 35 presets x 3 viewports (390x844, 1920x1080, 5120x1440)
+    // Wave 09 mastering bridges, DJ deck, SDR panadapter, harmonic spiral & RSA5126B DPX
+    // raycast picking, collider non-overlap, live display coupling & O(1) articulation.
+    for w_id in WAVE09_MASTERING_IDS {
+        let wp = find_preset_by_id(w_id).ok_or("missing Wave 09 preset")?;
+        renderer.load_preset(wp)?;
+        let w_cam = TripodOrbitCamera::new(wp.tripod, wp.bounds);
+        let mut w_app =
+            SonoraApp::new_headless(SAMPLE_RATE, SynthSignalMode::ReferenceMasterMix, None, false);
+        let w_ctrls = renderer
+            .active_scene
+            .as_ref()
+            .ok_or("Wave 09 missing active_scene")?
+            .controls
+            .clone();
+        if w_ctrls.is_empty() {
+            return Err(format!("{w_id}: no interactive raycast controls found"));
+        }
+        // Pairwise 3D AABB non-overlap across every interactive node collider
+        for i in 0..w_ctrls.len() {
+            for j in (i + 1)..w_ctrls.len() {
+                let a = &w_ctrls[i];
+                let b = &w_ctrls[j];
+                let overlap = a.min.x < b.max.x
+                    && a.max.x > b.min.x
+                    && a.min.y < b.max.y
+                    && a.max.y > b.min.y
+                    && a.min.z < b.max.z
+                    && a.max.z > b.min.z;
+                if overlap {
+                    return Err(format!(
+                        "{w_id}: 3D collider AABB overlap between {} and {}",
+                        a.name, b.name
+                    ));
+                }
+            }
+        }
+        // Single-pass raycast hit check (no duplicate stateful toggle loops!)
+        for (idx, ctrl) in w_ctrls.iter().enumerate() {
+            let center = (ctrl.min + ctrl.max) * 0.5;
+            let (px, py) = project_world_to_px(&w_cam, center, 1920.0, 1080.0);
+            let hit = ray_intersect_controls(&w_ctrls, (px, py), (1920.0, 1080.0), &w_cam)
+                .ok_or_else(|| format!("{w_id}: raycast missed {} at ({px:.1}, {py:.1})", ctrl.name))?;
+            if hit.control_index != idx {
+                return Err(format!(
+                    "{w_id}: raycast aimed at {} hit {} instead (AABB overlap)",
+                    ctrl.name, w_ctrls[hit.control_index].name
+                ));
+            }
+            w_app.apply_control_action(hit.action, 0.72);
+        }
+
+        let required: &[&str] = match w_id {
+            "spec-rtsa-dpx" => &[
+                "Knob_Freq",
+                "Knob_Span",
+                "Knob_Ampl",
+                "Button_DpxPeak",
+                "Button_DpxHold",
+                "Button_DpxPreset",
+                "Button_DpxFlat",
+            ],
+            "rgb-waveform" => &[
+                "Button_Cue",
+                "Button_Play",
+                "Knob_BrowseZoom",
+                "Button_BeatSync",
+            ],
+            "tele-sdr-waterfall" => &[
+                "Knob_Vfo",
+                "Knob_Pbt",
+                "Knob_Filter",
+                "Button_Mode",
+                "Button_Band",
+            ],
+            "harmonic-spiral" => &[
+                "Knob_SpiralGain",
+                "Knob_SpiralTilt",
+                "Knob_SpiralLink",
+                "Button_SpiralLock",
+            ],
+            "tonal-balance" => &[
+                "Button_Modern",
+                "Button_Acoustic",
+                "Button_Club",
+                "Knob_MasterTrim",
+            ],
+            _ => &[],
+        };
+        for req in required {
+            if !w_ctrls.iter().any(|c| c.name == *req) {
+                return Err(format!("{w_id}: missing required control {req}"));
+            }
+        }
+
+        // Verify live display runtime coupling via DspCommandHandle -> renderer.sync_dsp_state
+        match w_id {
+            "spec-rtsa-dpx" => {
+                let k_freq = w_ctrls.iter().find(|c| c.name == "Knob_Freq").unwrap();
+                let k_span = w_ctrls.iter().find(|c| c.name == "Knob_Span").unwrap();
+                w_app.apply_control_action(k_freq.action, 0.85);
+                w_app.apply_control_action(k_span.action, 0.90);
+                renderer.set_master_volume_norm(0.85);
+                renderer.sync_dsp_state(&w_app.dsp_command().snapshot_state());
+                let rt = renderer
+                    .wave09_mastering_rt
+                    .as_ref()
+                    .ok_or("spec-rtsa-dpx missing wave09_mastering_rt")?;
+                if rt.dpx_center_shift() <= 0.15 || rt.dpx_span_zoom() <= 2.4 || rt.dpx_ref_dbm() <= 4.0 {
+                    return Err(format!(
+                        "spec-rtsa-dpx DPX coupling failed: shift={} zoom={} ref={}",
+                        rt.dpx_center_shift(),
+                        rt.dpx_span_zoom(),
+                        rt.dpx_ref_dbm()
+                    ));
+                }
+            }
+            "tele-sdr-waterfall" => {
+                let k_vfo = w_ctrls.iter().find(|c| c.name == "Knob_Vfo").unwrap();
+                let k_flt = w_ctrls.iter().find(|c| c.name == "Knob_Filter").unwrap();
+                w_app.apply_control_action(k_vfo.action, 0.20);
+                w_app.apply_control_action(k_flt.action, 0.15);
+                renderer.sync_dsp_state(&w_app.dsp_command().snapshot_state());
+                let (vfo_lo, bw_lo) = {
+                    let rt = renderer.wave09_mastering_rt.as_ref().unwrap();
+                    (rt.vfo_center_norm(), rt.vfo_bw_khz())
+                };
+                w_app.apply_control_action(k_vfo.action, 0.80);
+                w_app.apply_control_action(k_flt.action, 0.90);
+                renderer.sync_dsp_state(&w_app.dsp_command().snapshot_state());
+                let (vfo_hi, bw_hi) = {
+                    let rt = renderer.wave09_mastering_rt.as_ref().unwrap();
+                    (rt.vfo_center_norm(), rt.vfo_bw_khz())
+                };
+                if vfo_hi <= vfo_lo + 0.35 || bw_hi <= bw_lo + 7.0 {
+                    return Err(format!(
+                        "tele-sdr-waterfall VFO/Filter coupling failed: vfo {vfo_lo:.3}->{vfo_hi:.3}, bw {bw_lo:.2}->{bw_hi:.2}"
+                    ));
+                }
+            }
+            "tonal-balance" => {
+                let b_mod = w_ctrls.iter().find(|c| c.name == "Button_Modern").unwrap();
+                let b_aco = w_ctrls.iter().find(|c| c.name == "Button_Acoustic").unwrap();
+                let b_clb = w_ctrls.iter().find(|c| c.name == "Button_Club").unwrap();
+
+                w_app.apply_control_action(b_mod.action, 1.0);
+                renderer.sync_dsp_state(&w_app.dsp_command().snapshot_state());
+                let (p0, w0) = {
+                    let rt = renderer.wave09_mastering_rt.as_ref().unwrap();
+                    (rt.tonal_profile_idx(), rt.tonal_target_windows())
+                };
+                w_app.apply_control_action(b_aco.action, 1.0);
+                renderer.sync_dsp_state(&w_app.dsp_command().snapshot_state());
+                let (p1, w1) = {
+                    let rt = renderer.wave09_mastering_rt.as_ref().unwrap();
+                    (rt.tonal_profile_idx(), rt.tonal_target_windows())
+                };
+                w_app.apply_control_action(b_clb.action, 1.0);
+                renderer.sync_dsp_state(&w_app.dsp_command().snapshot_state());
+                let (p2, w2) = {
+                    let rt = renderer.wave09_mastering_rt.as_ref().unwrap();
+                    (rt.tonal_profile_idx(), rt.tonal_target_windows())
+                };
+                if p0 != 0 || p1 != 1 || p2 != 2 || w0 == w1 || w1 == w2 {
+                    return Err(format!(
+                        "tonal-balance profile coupling failed: profiles=({p0},{p1},{p2})"
+                    ));
+                }
+            }
+            _ => {}
+        }
+
+        let scene = renderer.active_scene.as_mut().unwrap();
+        let probe_knob = match w_id {
+            "spec-rtsa-dpx" => "Knob_Freq",
+            "rgb-waveform" => "Knob_BrowseZoom",
+            "tele-sdr-waterfall" => "Knob_Vfo",
+            "harmonic-spiral" => "Knob_SpiralGain",
+            _ => "Knob_MasterTrim",
+        };
+        let before = scene
+            .node_model_matrix(probe_knob)
+            .ok_or_else(|| format!("{w_id}: missing node record for {probe_knob}"))?;
+        if !scene.set_node_rotation(&renderer.queue, probe_knob, Quat::from_rotation_z(0.45)) {
+            return Err(format!("{w_id}: O(1) rotation failed on {probe_knob}"));
+        }
+        if scene.node_model_matrix(probe_knob).unwrap() == before {
+            return Err(format!("{w_id}: {probe_knob} matrix did not change"));
+        }
+
+        let mut w_buf = vec![[0.0_f32; 2]; 1024];
+        w_app.audio.pump_headless_synth(&mut w_buf);
+        if !w_buf.iter().all(|f| f[0].is_finite() && f[1].is_finite()) {
+            return Err(format!("{w_id}: wet DSP output non-finite"));
+        }
+        println!(
+            "[PASS] Wave 09 Raycast & Coupling [{w_id}]: {} non-overlapping controls, live DSP coupling=OK, O(1) TRS=OK",
+            w_ctrls.len()
+        );
+    }
+
+    // 4. Gate C: 120-switch multi-aspect soak across all 40 presets x 3 viewports (390x844, 1920x1080, 5120x1440)
     if soak {
         let soak_start = Instant::now();
         let viewports = [(390_u32, 844_u32), (1920, 1080), (5120, 1440)];
@@ -2182,8 +2382,9 @@ pub fn run_stage_f4_verification_gate(soak: bool, snapshots: bool) -> Result<(),
             })
             .collect();
 
-        let mut baselines: HashMap<(usize, usize), (u64, u64)> = HashMap::new();
-        let mut checked_hdr_pairs = HashMap::new();
+        let mut preset_vram_base: HashMap<usize, u64> = HashMap::new();
+        let mut viewport_fixed_base: HashMap<usize, u64> = HashMap::new();
+        let mut checked_hdr_pairs = 0usize;
         let mut ui_state = StudioUiState::default();
 
         for iter in 0..120_usize {
@@ -2223,31 +2424,37 @@ pub fn run_stage_f4_verification_gate(soak: bool, snapshots: bool) -> Result<(),
             );
             let _ = renderer.device.poll(wgpu::PollType::wait_indefinitely());
 
-            if iter >= PRESET_CATALOG.len() {
-                let key = (p_idx, v_idx);
-                let cur = (renderer.vram.active_preset_bytes, tel.resident_vram_bytes);
-                if let Some(&base) = baselines.get(&key) {
-                    if cur != base {
-                        return Err(format!(
-                            "VRAM leak detected at soak iter {iter} ({} @ {w}x{h}): cur={cur:?} vs base={base:?}",
-                            preset.id
-                        ));
-                    }
-                } else {
-                    baselines.insert(key, cur);
+            let active_b = renderer.vram.active_preset_bytes;
+            let fixed_b = tel.resident_vram_bytes.saturating_sub(active_b);
+            if let Some(&base_p) = preset_vram_base.get(&p_idx) {
+                if active_b != base_p {
+                    return Err(format!(
+                        "preset VRAM leak detected at soak iter {iter} ({} @ {w}x{h}): cur={active_b} vs base={base_p}",
+                        preset.id
+                    ));
                 }
-
-                if !checked_hdr_pairs.contains_key(&key) {
-                    let bad_px = renderer.count_non_finite_hdr_clean_pixels()?;
-                    if bad_px > 0 {
-                        return Err(format!(
-                            "{} @ {w}x{h}: {bad_px} non-finite Rgba16Float HDR pixels",
-                            preset.id
-                        ));
-                    }
-                    checked_hdr_pairs.insert(key, true);
-                }
+            } else {
+                preset_vram_base.insert(p_idx, active_b);
             }
+            if let Some(&base_v) = viewport_fixed_base.get(&v_idx) {
+                if fixed_b != base_v {
+                    return Err(format!(
+                        "viewport VRAM leak detected at soak iter {iter} ({} @ {w}x{h}): cur={fixed_b} vs base={base_v}",
+                        preset.id
+                    ));
+                }
+            } else {
+                viewport_fixed_base.insert(v_idx, fixed_b);
+            }
+
+            let bad_px = renderer.count_non_finite_hdr_clean_pixels()?;
+            if bad_px > 0 {
+                return Err(format!(
+                    "{} @ {w}x{h}: {bad_px} non-finite Rgba16Float HDR pixels",
+                    preset.id
+                ));
+            }
+            checked_hdr_pairs += 1;
         }
 
         renderer.unload_preset();
@@ -2258,8 +2465,7 @@ pub fn run_stage_f4_verification_gate(soak: bool, snapshots: bool) -> Result<(),
             ));
         }
         println!(
-            "[PASS] F4 120-Switch Multi-Aspect Soak ({} pairs checked): 0-byte VRAM leak, 0 UI overlaps, 0 non-finite HDR pixels ({:.2}s)",
-            checked_hdr_pairs.len(),
+            "[PASS] F4 120-Switch Multi-Aspect Soak ({checked_hdr_pairs} preset x viewport pairs checked): 0-byte VRAM leak, 0 UI overlaps, 0 non-finite HDR pixels ({:.2}s)",
             soak_start.elapsed().as_secs_f64()
         );
     }
@@ -3890,6 +4096,210 @@ pub fn render_wave08_audit_pngs() -> Result<(), String> {
 
     println!(
         "[PASS] Wave 08 1080p PNG audit renders completed in {:.2}s",
+        t0.elapsed().as_secs_f64()
+    );
+    Ok(())
+}
+
+/// Renders and validates 1920x1080 Tripod + Askew PNG audit snapshots for all 5 Wave 09
+/// mastering bridges, DJ tri-band deck, SDR panadapter, harmonic spiral, and Tektronix RSA5126B DPX.
+pub fn render_wave09_audit_pngs() -> Result<(), String> {
+    let t0 = Instant::now();
+    let mut renderer = SonoraRenderer::new_headless(
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        Some(Path::new("assets/hdr/studio_softbox_1k.hdr")),
+    )?;
+    let mut ui =
+        StudioUiOverlay::new(&renderer.device, &renderer.queue, renderer.output_format());
+
+    let (tx, mut rx) = triple_buffer(AudioFrameSnapshot::default());
+    let mut analyzer = AudioAnalyzer::new(SAMPLE_RATE, tx);
+    let mut synth =
+        ReferenceMasteringSynthesizer::new(SAMPLE_RATE, SynthSignalMode::ReferenceMasterMix);
+    let mut warmup_buf = vec![[0.0_f32; 2]; 36_000];
+    synth.fill_stereo(&mut warmup_buf);
+    for (i, frame) in warmup_buf.iter_mut().enumerate() {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        // Rich harmonic triad (f=110, 2f=220, 3f=330, 440, 880, 1320) + club stems
+        let sub = 0.42 * (2.0 * std::f32::consts::PI * 56.0 * t).sin();
+        let h_a = 0.28 * (2.0 * std::f32::consts::PI * 220.0 * t).sin()
+            + 0.22 * (2.0 * std::f32::consts::PI * 330.0 * t).sin()
+            + 0.24 * (2.0 * std::f32::consts::PI * 440.0 * t).sin()
+            + 0.16 * (2.0 * std::f32::consts::PI * 660.0 * t).sin();
+        let h_hi = 0.24 * (2.0 * std::f32::consts::PI * 1320.0 * t).sin()
+            + 0.26 * (2.0 * std::f32::consts::PI * 4200.0 * t).sin();
+        frame[0] = (frame[0] * 0.52 + sub + h_a * 0.85 + h_hi * 0.45).clamp(-1.0, 1.0);
+        frame[1] = (frame[1] * 0.62 + sub * 0.88 + h_a * 0.65 + h_hi).clamp(-1.0, 1.0);
+    }
+    analyzer.process_stereo_frames(&warmup_buf);
+    let mut step_buf = vec![[0.0_f32; 2]; 2048];
+    let mut snap = rx.read().clone();
+
+    let mut active_dsp = DspChainState::default();
+    active_dsp.dsp_bypass = false;
+    active_dsp.dbfb_enabled = true;
+    active_dsp.dbfb_gain_db = 6.0;
+    active_dsp.soundfield = SoundfieldVenue::Studio.default_params();
+    active_dsp.reverb_wet = 0.22;
+    renderer.sync_dsp_state(&active_dsp);
+    renderer.set_master_volume_norm(0.72);
+
+    let dummy_tex = renderer.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("wave09_warmup_out"),
+        size: wgpu::Extent3d {
+            width: 1920,
+            height: 1080,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: renderer.output_format(),
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    let dummy_view = dummy_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+    let units = [
+        ("spec-rtsa-dpx", "spec_rtsa_dpx"),
+        ("rgb-waveform", "rgb_waveform"),
+        ("tele-sdr-waterfall", "tele_sdr_waterfall"),
+        ("harmonic-spiral", "harmonic_spiral"),
+        ("tonal-balance", "tonal_balance"),
+    ];
+
+    for (id, slug) in units {
+        let preset = find_preset_by_id(id).ok_or_else(|| format!("missing preset {id}"))?;
+        renderer.load_preset(preset)?;
+        let warmup_cam = TripodOrbitCamera::new(preset.tripod, preset.bounds);
+
+        // 18 warm-up frames (>= 12) so DPX histogram, scrolling RGB waveform & SDR waterfall build rich history
+        for step in 0..18usize {
+            synth.fill_stereo(&mut step_buf);
+            let phase = step as f32 * 0.45;
+            let burst = if step % 3 == 0 { 0.42 } else { 0.14 };
+            let hop_hz = 1800.0 + 1900.0 * (phase * 1.7).sin().abs();
+            for (i, frame) in step_buf.iter_mut().enumerate() {
+                let t = i as f32 / SAMPLE_RATE as f32;
+                let sub = 0.44 * (2.0 * std::f32::consts::PI * (55.0 + 8.0 * phase.sin()) * t).sin();
+                let harm = 0.28 * (2.0 * std::f32::consts::PI * 220.0 * t).sin()
+                    + 0.24 * (2.0 * std::f32::consts::PI * 330.0 * t).sin()
+                    + 0.26 * (2.0 * std::f32::consts::PI * 440.0 * t).sin()
+                    + 0.20 * (2.0 * std::f32::consts::PI * 660.0 * t).sin()
+                    + 0.18 * (2.0 * std::f32::consts::PI * 880.0 * t).sin();
+                let hi = burst * (2.0 * std::f32::consts::PI * hop_hz * t).sin()
+                    + 0.22 * (2.0 * std::f32::consts::PI * 4600.0 * t).sin();
+                frame[0] = (frame[0] * 0.45 + sub + harm * 0.85 + hi * 0.55).clamp(-1.0, 1.0);
+                frame[1] = (frame[1] * 0.55 + sub * 0.86 + harm * 0.65 + hi).clamp(-1.0, 1.0);
+            }
+            analyzer.process_stereo_frames(&step_buf);
+            snap = rx.read().clone();
+            let _ = renderer.render_to_view(
+                &dummy_view,
+                1920,
+                1080,
+                &warmup_cam,
+                &snap,
+                |_, _, _, _, _, _| {},
+            );
+        }
+
+        let ui_state = StudioUiState {
+            preset_title: preset.title.into(),
+            preset_realm: preset.realm,
+            audio_device_label: "Ref Stereo Mix".into(),
+            dsp_bypass: false,
+            eq_overlay: EqOverlayMode::Off,
+            quality: renderer.quality,
+            bar_opacity: 1.0,
+            fps: 60.0,
+            frame_ms: 16.6,
+            draw_calls: 0,
+            ..Default::default()
+        };
+
+        let mut tripod_cam = TripodOrbitCamera::new(preset.tripod, preset.bounds);
+        tripod_cam.tick(0.0);
+        let mut askew_cam = TripodOrbitCamera::new(preset.tripod, preset.bounds);
+        askew_cam.yaw_rad = 32.0_f32.to_radians();
+        askew_cam.pitch_rad = -20.0_f32.to_radians();
+        askew_cam.pan_pixels(36.0, -14.0, 1080.0);
+
+        for (pose_tag, cam) in [("tripod", &tripod_cam), ("askew", &askew_cam)] {
+            let (rgba, tel) =
+                renderer.render_offscreen_rgba(1920, 1080, cam, &snap, |dev, q, enc, view, uw, uh| {
+                    ui.render(dev, q, enc, view, uw, uh, &ui_state, &snap);
+                })?;
+
+            let mut blue_px = 0usize;
+            let mut cyan_em_px = 0usize;
+            let mut yellow_gold_px = 0usize;
+            let mut ruby_px = 0usize;
+            let mut bright_px = 0usize;
+            for px in rgba.chunks_exact(4) {
+                let (r, g, b) = (px[0], px[1], px[2]);
+                if b > 125 && b > r.saturating_add(30) {
+                    blue_px += 1;
+                }
+                if g > 115 && (b > 90 || g > r.saturating_add(25)) {
+                    cyan_em_px += 1;
+                }
+                if r > 155 && g > 120 && r > b.saturating_add(35) {
+                    yellow_gold_px += 1;
+                }
+                if r > 145 && g < 85 && b < 100 {
+                    ruby_px += 1;
+                }
+                if r > 170 && g > 170 && b > 170 {
+                    bright_px += 1;
+                }
+            }
+
+            match id {
+                "spec-rtsa-dpx"
+                    if blue_px < 1_000 || cyan_em_px < 1_500 || yellow_gold_px < 400 || ruby_px < 200 =>
+                {
+                    return Err(format!(
+                        "wave09_{slug}_{pose_tag}: insufficient DPX rainbow pixels (blue={blue_px}, cy_em={cyan_em_px}, y_g={yellow_gold_px}, ruby={ruby_px})"
+                    ));
+                }
+                "rgb-waveform" if ruby_px < 1_200 || cyan_em_px < 1_500 || blue_px < 1_000 => {
+                    return Err(format!(
+                        "wave09_{slug}_{pose_tag}: insufficient RGB waveform pixels (ruby={ruby_px}, cy_em={cyan_em_px}, blue={blue_px})"
+                    ));
+                }
+                "tele-sdr-waterfall" if blue_px < 2_500 || cyan_em_px < 2_000 || yellow_gold_px < 300 => {
+                    return Err(format!(
+                        "wave09_{slug}_{pose_tag}: insufficient SDR panadapter/waterfall pixels (blue={blue_px}, cy_em={cyan_em_px}, y_g={yellow_gold_px})"
+                    ));
+                }
+                "harmonic-spiral" if cyan_em_px < 1_200 || blue_px < 800 => {
+                    return Err(format!(
+                        "wave09_{slug}_{pose_tag}: insufficient harmonic spiral pixels (cy_em={cyan_em_px}, blue={blue_px}, y_g={yellow_gold_px})"
+                    ));
+                }
+                "tonal-balance" if cyan_em_px < 1_200 || bright_px < 500 => {
+                    return Err(format!(
+                        "wave09_{slug}_{pose_tag}: insufficient tonal balance pixels (cy_em={cyan_em_px}, bright={bright_px})"
+                    ));
+                }
+                _ => {}
+            }
+
+            let out_s = format!("artifacts/renders/wave09_{slug}_{pose_tag}.png");
+            SonoraRenderer::save_rgba_png(Path::new(&out_s), 1920, 1080, &rgba)?;
+            println!(
+                "[PASS] Render {out_s} ({} DC, {} tris, {:.2} MB preset, blue={blue_px}, cy_em={cyan_em_px}, y_g={yellow_gold_px}, ruby={ruby_px}, white={bright_px})",
+                tel.draw_calls,
+                tel.triangles,
+                renderer.vram.active_preset_bytes as f64 / (1024.0 * 1024.0)
+            );
+        }
+    }
+
+    println!(
+        "[PASS] Wave 09 1080p PNG audit renders completed in {:.2}s",
         t0.elapsed().as_secs_f64()
     );
     Ok(())

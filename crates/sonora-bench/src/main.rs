@@ -62,6 +62,10 @@ struct Cli {
     /// Render and validate 1920x1080 Tripod + Askew PNGs for all 3 Wave 08 JDM tower, R34 MFD & Wangan cockpit flagships.
     #[arg(long)]
     wave08_renders: bool,
+
+    /// Render and validate 1920x1080 Tripod + Askew PNGs for all 5 Wave 09 mastering/DJ/SDR/DPX units.
+    #[arg(long)]
+    wave09_renders: bool,
 }
 
 fn main() {
@@ -156,7 +160,15 @@ fn main() {
         }
     }
 
+    if cli.wave09_renders {
+        ran_any = true;
+        if let Err(err) = sonora_bench::render_wave09_audit_pngs() {
+            eprintln!("[FAIL] {err}");
+            std::process::exit(1);
+        }
+    }
+
     if !ran_any {
-        println!("Run with --fuzz-audio, --verify-f3, --verify-f4 [--soak] [--snapshots], --wave01-renders .. --wave08-renders.");
+        println!("Run with --fuzz-audio, --verify-f3, --verify-f4 [--soak] [--snapshots], --wave01-renders .. --wave09-renders.");
     }
 }

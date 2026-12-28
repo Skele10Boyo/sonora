@@ -98,6 +98,11 @@ pub enum HardwareDisplayKind {
     OelDotMatrix,
     CrtPhosphorScope,
     MiniMetersQuad,
+    DpxTektronixRsa5126B,
+    RgbPioneerClubDeck,
+    SdrPanadapterWaterfall,
+    OpticHarmonicSpiral,
+    MasteringTonalBalance,
 }
 
 impl HardwareDisplayKind {
@@ -173,6 +178,17 @@ impl HardwareDisplayKind {
         matches!(
             self,
             Self::VfdCarJdmTower | Self::TftAuto8R34Mfd | Self::VfdWanganCockpit2Din
+        )
+    }
+
+    pub const fn is_wave09_mastering_display(self) -> bool {
+        matches!(
+            self,
+            Self::DpxTektronixRsa5126B
+                | Self::RgbPioneerClubDeck
+                | Self::SdrPanadapterWaterfall
+                | Self::OpticHarmonicSpiral
+                | Self::MasteringTonalBalance
         )
     }
 }

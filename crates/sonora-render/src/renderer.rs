@@ -12,8 +12,8 @@ use crate::displays::{
     CarOelWave04Pipelines, CarOelWave04Runtime, CarVfdWave03Pipelines, CarVfdWave03Runtime,
     CarVfdWave05Pipelines, CarVfdWave05Runtime, CarVfdWave06Pipelines, CarVfdWave06Runtime,
     CarVfdWave07Pipelines, CarVfdWave07Runtime, CarVfdWave08Pipelines, CarVfdWave08Runtime,
-    HardwareDisplayCompute, SonyVfdWave01Pipelines, SonyVfdWave01Runtime, SonyVfdWave02Pipelines,
-    SonyVfdWave02Runtime,
+    HardwareDisplayCompute, MasteringWave09Pipelines, MasteringWave09Runtime,
+    SonyVfdWave01Pipelines, SonyVfdWave01Runtime, SonyVfdWave02Pipelines, SonyVfdWave02Runtime,
 };
 use crate::glb_scene::{CameraUniform, GlbScene, PbrSharedPipeline};
 use crate::ibl::StudioIblResources;
@@ -51,6 +51,7 @@ pub struct SonoraRenderer {
     pub wave06_car_pipes: CarVfdWave06Pipelines,
     pub wave07_car_pipes: CarVfdWave07Pipelines,
     pub wave08_car_pipes: CarVfdWave08Pipelines,
+    pub wave09_mastering_pipes: MasteringWave09Pipelines,
     pub pbr: PbrSharedPipeline,
     pub sanctuary_pipe: SanctuaryPipeline,
     pub wangan_pipe: WanganPipeline,
@@ -71,6 +72,7 @@ pub struct SonoraRenderer {
     pub wave06_car_rt: Option<CarVfdWave06Runtime>,
     pub wave07_car_rt: Option<CarVfdWave07Runtime>,
     pub wave08_car_rt: Option<CarVfdWave08Runtime>,
+    pub wave09_mastering_rt: Option<MasteringWave09Runtime>,
     pub active_engine: SceneEngineKind,
     pub active_display: HardwareDisplayKind,
     pub vram: VramResidencyBudget,
@@ -126,6 +128,7 @@ impl SonoraRenderer {
         let wave06_car_pipes = CarVfdWave06Pipelines::new(&device, &audio_group0);
         let wave07_car_pipes = CarVfdWave07Pipelines::new(&device, &audio_group0);
         let wave08_car_pipes = CarVfdWave08Pipelines::new(&device, &audio_group0);
+        let wave09_mastering_pipes = MasteringWave09Pipelines::new(&device, &audio_group0);
         let pbr = PbrSharedPipeline::new(&device, &audio_group0, &ibl);
         let sanctuary_pipe = SanctuaryPipeline::new(&device, &audio_group0, &pbr);
         let wangan_pipe = WanganPipeline::new(&device, &audio_group0, &pbr);
@@ -149,6 +152,7 @@ impl SonoraRenderer {
             wave06_car_pipes,
             wave07_car_pipes,
             wave08_car_pipes,
+            wave09_mastering_pipes,
             pbr,
             sanctuary_pipe,
             wangan_pipe,
@@ -169,6 +173,7 @@ impl SonoraRenderer {
             wave06_car_rt: None,
             wave07_car_rt: None,
             wave08_car_rt: None,
+            wave09_mastering_rt: None,
             active_engine: SceneEngineKind::GlbHardwareDeck,
             active_display: HardwareDisplayKind::VfdCyanCoral,
             vram: VramResidencyBudget {
@@ -273,6 +278,14 @@ impl SonoraRenderer {
             rt.sync_dsp_state(&self.last_dsp_state);
             preset_bytes = preset_bytes.saturating_add(rt.vram_bytes);
             self.wave08_car_rt = Some(rt);
+        } else if preset.display_kind.is_wave09_mastering_display() {
+            let mut rt = self
+                .wave09_mastering_pipes
+                .create_runtime(&self.device, preset.display_kind);
+            rt.set_master_volume_norm(self.master_volume_norm);
+            rt.sync_dsp_state(&self.last_dsp_state);
+            preset_bytes = preset_bytes.saturating_add(rt.vram_bytes);
+            self.wave09_mastering_rt = Some(rt);
         }
 
         if let Some(glb_path) = preset.glb_path {
@@ -294,6 +307,8 @@ impl SonoraRenderer {
                 &wv7.view
             } else if let Some(ref wv8) = self.wave08_car_rt {
                 &wv8.view
+            } else if let Some(ref wv9) = self.wave09_mastering_rt {
+                &wv9.view
             } else {
                 self.displays.active_view(preset.display_kind)
             };
@@ -368,6 +383,12 @@ impl SonoraRenderer {
             rt.sync_dsp_state(&self.last_dsp_state);
             preset_bytes = preset_bytes.saturating_add(rt.vram_bytes);
             self.wave08_car_rt = Some(rt);
+        } else if display.is_wave09_mastering_display() {
+            let mut rt = self.wave09_mastering_pipes.create_runtime(&self.device, display);
+            rt.set_master_volume_norm(self.master_volume_norm);
+            rt.sync_dsp_state(&self.last_dsp_state);
+            preset_bytes = preset_bytes.saturating_add(rt.vram_bytes);
+            self.wave09_mastering_rt = Some(rt);
         }
 
         let disp_view = if let Some(ref mm) = self.minimeters_rt {
@@ -388,6 +409,8 @@ impl SonoraRenderer {
             &wv7.view
         } else if let Some(ref wv8) = self.wave08_car_rt {
             &wv8.view
+        } else if let Some(ref wv9) = self.wave09_mastering_rt {
+            &wv9.view
         } else {
             self.displays.active_view(display)
         };
@@ -413,6 +436,7 @@ impl SonoraRenderer {
         self.wave06_car_rt = None;
         self.wave07_car_rt = None;
         self.wave08_car_rt = None;
+        self.wave09_mastering_rt = None;
         self.vram.active_preset_bytes = 0;
     }
 
@@ -443,6 +467,9 @@ impl SonoraRenderer {
         if let Some(ref mut rt8) = self.wave08_car_rt {
             rt8.sync_dsp_state(state);
         }
+        if let Some(ref mut rt9) = self.wave09_mastering_rt {
+            rt9.sync_dsp_state(state);
+        }
     }
 
     pub fn set_master_volume_norm(&mut self, norm: f32) {
@@ -472,6 +499,9 @@ impl SonoraRenderer {
         }
         if let Some(ref mut rt8) = self.wave08_car_rt {
             rt8.master_volume_norm = clamped;
+        }
+        if let Some(ref mut rt9) = self.wave09_mastering_rt {
+            rt9.set_master_volume_norm(clamped);
         }
     }
 
@@ -695,6 +725,22 @@ impl SonoraRenderer {
                         &mut enc,
                         &self.audio_group0,
                         wv8_rt,
+                        snap,
+                        dt,
+                    );
+                }
+            }
+            HardwareDisplayKind::DpxTektronixRsa5126B
+            | HardwareDisplayKind::RgbPioneerClubDeck
+            | HardwareDisplayKind::SdrPanadapterWaterfall
+            | HardwareDisplayKind::OpticHarmonicSpiral
+            | HardwareDisplayKind::MasteringTonalBalance => {
+                if let Some(ref mut wv9_rt) = self.wave09_mastering_rt {
+                    self.wave09_mastering_pipes.update_and_dispatch(
+                        &self.queue,
+                        &mut enc,
+                        &self.audio_group0,
+                        wv9_rt,
                         snap,
                         dt,
                     );
