@@ -2,6 +2,7 @@ pub mod suites;
 pub use suites::wave11::render_wave11_audit_pngs;
 pub use suites::wave12::render_wave12_audit_pngs;
 pub use suites::wave13::render_wave13_audit_pngs;
+pub use suites::wave14::render_wave14_audit_pngs;
 
 use std::collections::HashMap;
 use std::io::Cursor;
@@ -1029,10 +1030,10 @@ pub fn run_stage_f4_verification_gate(soak: bool, snapshots: bool) -> Result<(),
     let mut snap = rx.read().clone();
     let mut step_buf = vec![[0.0_f32; 2]; 1024];
 
-    // 2. Gate A: All 61 active PRESET_CATALOG presets hard budgets, <= 6 MB GLB disk & outward CCW normals
-    if PRESET_CATALOG.len() != 61 {
+    // 2. Gate A: All 65 active PRESET_CATALOG presets hard budgets, <= 6 MB GLB disk & outward CCW normals
+    if PRESET_CATALOG.len() != 65 {
         return Err(format!(
-            "expected exactly 61 active presets in PRESET_CATALOG, found {}",
+            "expected exactly 65 active presets in PRESET_CATALOG, found {}",
             PRESET_CATALOG.len()
         ));
     }
@@ -2564,10 +2565,12 @@ pub fn run_stage_f4_verification_gate(soak: bool, snapshots: bool) -> Result<(),
     suites::wave11::run_wave11_suite_gates(&mut renderer, &snap)?;
     suites::wave12::run_wave12_suite_gates(&mut renderer, &snap)?;
     suites::wave13::run_wave13_suite_gates(&mut renderer, &snap)?;
+    suites::wave14::run_wave14_suite_gates(&mut renderer, &snap)?;
 
-    // 4. Gate C: 120-switch multi-aspect soak across all 61 presets x 3 viewports (390x844, 1920x1080, 5120x1440)
+    // 4. Gate C: multi-aspect soak across all 65 presets x 3 viewports (390x844, 1920x1080, 5120x1440)
     if soak {
         let soak_start = Instant::now();
+        let soak_iters = (PRESET_CATALOG.len() * 2).max(120);
         let viewports = [(390_u32, 844_u32), (1920, 1080), (5120, 1440)];
         let vp_views: Vec<wgpu::TextureView> = viewports
             .iter()
@@ -2596,7 +2599,7 @@ pub fn run_stage_f4_verification_gate(soak: bool, snapshots: bool) -> Result<(),
         let mut checked_hdr_pairs = 0usize;
         let mut ui_state = StudioUiState::default();
 
-        for iter in 0..120_usize {
+        for iter in 0..soak_iters {
             let p_idx = iter % PRESET_CATALOG.len();
             let v_idx = (p_idx + iter / PRESET_CATALOG.len()) % viewports.len();
             let (w, h) = viewports[v_idx];
@@ -2674,7 +2677,7 @@ pub fn run_stage_f4_verification_gate(soak: bool, snapshots: bool) -> Result<(),
             ));
         }
         println!(
-            "[PASS] F4 120-Switch Multi-Aspect Soak ({checked_hdr_pairs} preset x viewport pairs checked): 0-byte VRAM leak, 0 UI overlaps, 0 non-finite HDR pixels ({:.2}s)",
+            "[PASS] F4 {soak_iters}-Switch Multi-Aspect Soak ({checked_hdr_pairs} preset x viewport pairs checked): 0-byte VRAM leak, 0 UI overlaps, 0 non-finite HDR pixels ({:.2}s)",
             soak_start.elapsed().as_secs_f64()
         );
     }

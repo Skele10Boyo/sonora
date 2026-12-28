@@ -453,6 +453,38 @@ pub fn classify_control_name(name: &str) -> Option<ControlAction> {
         Some(ControlAction::ToggleDbfb)
     } else if name.starts_with("Button_SolarisMode") {
         Some(ControlAction::ToggleSurround)
+    } else if name.starts_with("Knob_FlowVelocity") {
+        Some(ControlAction::ParametricEqBand(2))
+    } else if name.starts_with("Knob_DepthStrata") {
+        Some(ControlAction::Volume)
+    } else if name.starts_with("Button_CurrentHold") {
+        Some(ControlAction::ToggleDbfb)
+    } else if name.starts_with("Button_CurrentMode") {
+        Some(ControlAction::ToggleSurround)
+    } else if name.starts_with("Knob_HaloGain") {
+        Some(ControlAction::Volume)
+    } else if name.starts_with("Knob_HaloDamping") {
+        Some(ControlAction::ParametricEqBand(2))
+    } else if name.starts_with("Button_HaloHold") {
+        Some(ControlAction::ToggleDbfb)
+    } else if name.starts_with("Button_HaloMode") {
+        Some(ControlAction::ToggleSurround)
+    } else if name.starts_with("Knob_EmberDrive") {
+        Some(ControlAction::Volume)
+    } else if name.starts_with("Knob_EmberDraft") {
+        Some(ControlAction::ParametricEqBand(1))
+    } else if name.starts_with("Button_EmberHold") {
+        Some(ControlAction::ToggleDbfb)
+    } else if name.starts_with("Button_EmberMode") {
+        Some(ControlAction::ToggleSurround)
+    } else if name.starts_with("Knob_BloomGain") {
+        Some(ControlAction::Volume)
+    } else if name.starts_with("Button_BloomHold") {
+        Some(ControlAction::ToggleDbfb)
+    } else if name.starts_with("Button_BloomSymmetry") {
+        Some(ControlAction::ToggleSurround)
+    } else if name.starts_with("Button_BloomOctave") {
+        Some(ControlAction::TrebleEq)
     } else if name.starts_with("Button_Mode") {
         Some(ControlAction::SelectVenue(SoundfieldVenue::Studio))
     } else if name.starts_with("Button_Peak") {
@@ -691,5 +723,25 @@ mod tests {
         assert_eq!(classify_control_name("Knob_SolarisTemp"), Some(ControlAction::TrebleEq));
         assert_eq!(classify_control_name("Button_SolarisHold"), Some(ControlAction::ToggleDbfb));
         assert_eq!(classify_control_name("Button_SolarisMode"), Some(ControlAction::ToggleSurround));
+    }
+
+    #[test]
+    fn wave14_control_names_classify_cleanly() {
+        assert_eq!(classify_control_name("Knob_FlowVelocity"), Some(ControlAction::ParametricEqBand(2)));
+        assert_eq!(classify_control_name("Knob_DepthStrata"), Some(ControlAction::Volume));
+        assert_eq!(classify_control_name("Button_CurrentHold"), Some(ControlAction::ToggleDbfb));
+        assert_eq!(classify_control_name("Button_CurrentMode"), Some(ControlAction::ToggleSurround));
+        assert_eq!(classify_control_name("Knob_HaloGain"), Some(ControlAction::Volume));
+        assert_eq!(classify_control_name("Knob_HaloDamping"), Some(ControlAction::ParametricEqBand(2)));
+        assert_eq!(classify_control_name("Button_HaloHold"), Some(ControlAction::ToggleDbfb));
+        assert_eq!(classify_control_name("Button_HaloMode"), Some(ControlAction::ToggleSurround));
+        assert_eq!(classify_control_name("Knob_EmberDrive"), Some(ControlAction::Volume));
+        assert_eq!(classify_control_name("Knob_EmberDraft"), Some(ControlAction::ParametricEqBand(1)));
+        assert_eq!(classify_control_name("Button_EmberHold"), Some(ControlAction::ToggleDbfb));
+        assert_eq!(classify_control_name("Button_EmberMode"), Some(ControlAction::ToggleSurround));
+        assert_eq!(classify_control_name("Knob_BloomGain"), Some(ControlAction::Volume));
+        assert_eq!(classify_control_name("Button_BloomHold"), Some(ControlAction::ToggleDbfb));
+        assert_eq!(classify_control_name("Button_BloomSymmetry"), Some(ControlAction::ToggleSurround));
+        assert_eq!(classify_control_name("Button_BloomOctave"), Some(ControlAction::TrebleEq));
     }
 }

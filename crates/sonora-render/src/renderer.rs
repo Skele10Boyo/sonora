@@ -15,7 +15,8 @@ use crate::displays::{
     DiegeticBounceLight, DisplayController, DisplayControllerRegistry, HardwareDisplayCompute,
     MasteringWave09Pipelines, MasteringWave09Runtime, MasteringWave10Pipelines,
     MasteringWave10Runtime, RtaWave11Provider, RtaWave12Provider, ScopesWave13Provider,
-    SonyVfdWave01Pipelines, SonyVfdWave01Runtime, SonyVfdWave02Pipelines, SonyVfdWave02Runtime,
+    ScopesWave14Provider, SonyVfdWave01Pipelines, SonyVfdWave01Runtime, SonyVfdWave02Pipelines,
+    SonyVfdWave02Runtime,
 };
 use crate::glb_scene::{CameraUniform, GlbScene, PbrSharedPipeline};
 use crate::ibl::StudioIblResources;
@@ -140,6 +141,7 @@ impl SonoraRenderer {
         controller_registry.register(RtaWave11Provider::new(&device, &audio_group0));
         controller_registry.register(RtaWave12Provider::new(&device, &audio_group0));
         controller_registry.register(ScopesWave13Provider::new(&device, &audio_group0));
+        controller_registry.register(ScopesWave14Provider::new(&device, &audio_group0));
         let pbr = PbrSharedPipeline::new(&device, &audio_group0, &ibl);
         let sanctuary_pipe = SanctuaryPipeline::new(&device, &audio_group0, &pbr);
         let wangan_pipe = WanganPipeline::new(&device, &audio_group0, &pbr);

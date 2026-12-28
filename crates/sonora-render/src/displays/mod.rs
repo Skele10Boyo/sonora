@@ -10,6 +10,7 @@ pub mod mastering_wave10;
 pub mod rta_wave11;
 pub mod rta_wave12;
 pub mod scopes_wave13;
+pub mod scopes_wave14;
 pub mod sony_vfd_wave01;
 pub mod sony_vfd_wave02;
 
@@ -32,6 +33,7 @@ pub use mastering_wave10::{
 pub use rta_wave11::{RtaWave11Controller, RtaWave11Provider, RtaWave11Uniform};
 pub use rta_wave12::{RtaWave12Controller, RtaWave12Provider, RtaWave12Uniform};
 pub use scopes_wave13::{ScopesWave13Controller, ScopesWave13Provider, ScopesWave13Uniform};
+pub use scopes_wave14::{ScopesWave14Controller, ScopesWave14Provider, ScopesWave14Uniform};
 pub use sony_vfd_wave01::{
     SonyVfdWave01Pipelines, SonyVfdWave01Runtime, SonyWave01VfdUniform,
 };
@@ -391,7 +393,11 @@ impl HardwareDisplayCompute {
             | HardwareDisplayKind::ScopeBifrostPrism
             | HardwareDisplayKind::ScopeStereoCascade
             | HardwareDisplayKind::ScopePhosphorP31
-            | HardwareDisplayKind::ScopeSolarisCorona => return,
+            | HardwareDisplayKind::ScopeSolarisCorona
+            | HardwareDisplayKind::ScopeDeepCurrent
+            | HardwareDisplayKind::ScopeOrbitalHalo
+            | HardwareDisplayKind::ScopeEmberGlow
+            | HardwareDisplayKind::ScopeMelodicBloom => return,
             HardwareDisplayKind::VfdCyanCoral => {
                 (&self.vfd_pipeline, &self.bg_vfd, DISP_W_VFD, DISP_H_VFD)
             }

@@ -515,6 +515,86 @@ pub const WAVE13_SCOPE_IDS: [&str; 5] = [
     "solaris",
 ];
 
+const DEEP_CURRENT_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "flow_velocity",
+        label: "Flow Velocity",
+        kind: PresetParamKind::FloatSlider { min: 0.35, max: 2.20, default: 1.05, step: 0.05, unit: "x" },
+    },
+    PresetParamDescriptor {
+        id: "depth_strata",
+        label: "Depth Strata",
+        kind: PresetParamKind::FloatSlider { min: 0.35, max: 1.80, default: 1.00, step: 0.05, unit: "" },
+    },
+    PresetParamDescriptor {
+        id: "biolum_gain",
+        label: "Biolum Gain",
+        kind: PresetParamKind::FloatSlider { min: 0.45, max: 1.80, default: 1.08, step: 0.05, unit: "x" },
+    },
+];
+
+const ORBITAL_HALO_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "halo_gain",
+        label: "Halo Gain",
+        kind: PresetParamKind::FloatSlider { min: 0.45, max: 1.75, default: 1.05, step: 0.05, unit: "x" },
+    },
+    PresetParamDescriptor {
+        id: "gyro_damping",
+        label: "Gyro Damping",
+        kind: PresetParamKind::FloatSlider { min: 0.20, max: 1.60, default: 0.85, step: 0.05, unit: "" },
+    },
+    PresetParamDescriptor {
+        id: "stereo_spread",
+        label: "Stereo Spread",
+        kind: PresetParamKind::FloatSlider { min: 0.40, max: 1.80, default: 1.05, step: 0.05, unit: "x" },
+    },
+];
+
+const EMBER_GLOW_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "harmonic_drive",
+        label: "Harmonic Drive",
+        kind: PresetParamKind::FloatSlider { min: 0.45, max: 1.75, default: 1.05, step: 0.05, unit: "x" },
+    },
+    PresetParamDescriptor {
+        id: "draft_buoyancy",
+        label: "Draft Buoyancy",
+        kind: PresetParamKind::FloatSlider { min: 0.35, max: 2.00, default: 1.05, step: 0.05, unit: "x" },
+    },
+    PresetParamDescriptor {
+        id: "spark_flux",
+        label: "Spark Flux",
+        kind: PresetParamKind::FloatSlider { min: 0.40, max: 2.20, default: 1.15, step: 0.05, unit: "x" },
+    },
+];
+
+const MELODIC_BLOOM_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "bloom_gain",
+        label: "Bloom Gain",
+        kind: PresetParamKind::FloatSlider { min: 0.45, max: 1.75, default: 1.08, step: 0.05, unit: "x" },
+    },
+    PresetParamDescriptor {
+        id: "iridescence_shift",
+        label: "Iridescence",
+        kind: PresetParamKind::FloatSlider { min: 0.00, max: 1.50, default: 0.65, step: 0.05, unit: "" },
+    },
+    PresetParamDescriptor {
+        id: "shell_decay_ms",
+        label: "Shell Decay",
+        kind: PresetParamKind::FloatSlider { min: 60.0, max: 750.0, default: 220.0, step: 10.0, unit: "ms" },
+    },
+];
+
+/// Wave 14 bespoke 3D stereo soundstage & 84-bin CQT rosette scopes.
+pub const WAVE14_SCOPE_IDS: [&str; 4] = [
+    "deep-current",
+    "orbital-halo",
+    "ember-glow",
+    "melodic-bloom",
+];
+
 /// Diagnostic showcase kept available strictly for Stage F3's verification test harness.
 /// Intentionally excluded from the user-facing `PRESET_CATALOG`.
 pub const F3_DIAGNOSTIC_PRESET: PresetMetadata = PresetMetadata {
@@ -1868,6 +1948,90 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         bounds: DECK_BOUNDS,
         params: SOLARIS_PARAMS,
     },
+    PresetMetadata {
+        id: "deep-current",
+        title: "Deep Current Flow",
+        subtitle: "Pelagic Anodized Viewport · 32 Laminar Stereo Currents · 64-Band Floor RTA",
+        realm: VisualRealm::KineticPhysics,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::ScopeDeepCurrent,
+        glb_path: Some("assets/models/deep-current.glb"),
+        material_set: "marine_navy_anodized_stainless",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.008, 0.008),
+            yaw_rad: 0.06,
+            pitch_rad: -0.11,
+            distance: 0.62,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: DEEP_CURRENT_PARAMS,
+    },
+    PresetMetadata {
+        id: "orbital-halo",
+        title: "Orbital Halo Turret",
+        subtitle: "Gimbaled Titanium Ring · 128-Seg L/R Halo · Gyroscopic M/S Phase Core",
+        realm: VisualRealm::LabMastering,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::ScopeOrbitalHalo,
+        glb_path: Some("assets/models/orbital-halo.glb"),
+        material_set: "brushed_titanium_trunnion_yoke",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.112, 0.004),
+            yaw_rad: 0.08,
+            pitch_rad: -0.11,
+            distance: 0.62,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: ORBITAL_HALO_PARAMS,
+    },
+    PresetMetadata {
+        id: "ember-glow",
+        title: "Ember Glow Console",
+        subtitle: "Blackened-Brass & Walnut · 48-Band Molten Stage · Buoyant Flux Sparks",
+        realm: VisualRealm::SoundArt,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::ScopeEmberGlow,
+        glb_path: Some("assets/models/ember-glow.glb"),
+        material_set: "blackened_brass_american_walnut",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.008, 0.008),
+            yaw_rad: 0.07,
+            pitch_rad: -0.11,
+            distance: 0.59,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: EMBER_GLOW_PARAMS,
+    },
+    PresetMetadata {
+        id: "melodic-bloom",
+        title: "Melodic Bloom CQT",
+        subtitle: "Champagne-Silver Optical Dish · 12×7 84-Bin CQT Rosette · Chord Star",
+        realm: VisualRealm::HarmonicOptics,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::ScopeMelodicBloom,
+        glb_path: Some("assets/models/melodic-bloom.glb"),
+        material_set: "champagne_silver_dark_sapphire",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.124, 0.004),
+            yaw_rad: 0.07,
+            pitch_rad: -0.11,
+            distance: 0.68,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: MELODIC_BLOOM_PARAMS,
+    },
 ];
 
 pub fn presets_in_realm(realm: VisualRealm) -> Vec<&'static PresetMetadata> {
@@ -1884,8 +2048,8 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn catalog_exposes_sixty_one_bespoke_presets_without_diagnostic_placeholders() {
-        assert_eq!(PRESET_CATALOG.len(), 61, "expected 61 active bespoke presets");
+    fn catalog_exposes_sixty_five_bespoke_presets_without_diagnostic_placeholders() {
+        assert_eq!(PRESET_CATALOG.len(), 65, "expected 65 active bespoke presets");
         for id in F4_GOLDEN_IDS {
             assert!(
                 find_preset_by_id(id).is_some(),
@@ -1977,6 +2141,15 @@ mod tests {
                 p.params.len(),
                 3,
                 "Wave 13 preset {id} must declare exactly 3 functional Shift+A params"
+            );
+        }
+        for id in WAVE14_SCOPE_IDS {
+            let p = find_preset_by_id(id)
+                .unwrap_or_else(|| panic!("missing Wave 14 stereo & CQT scope preset {id}"));
+            assert_eq!(
+                p.params.len(),
+                3,
+                "Wave 14 preset {id} must declare exactly 3 functional Shift+A params"
             );
         }
         for diag_id in ["f3-diagnostic-pbr", "sony-es-ta-e9000", "car-pioneer-oel-p99"] {

@@ -124,6 +124,10 @@ pub enum HardwareDisplayKind {
     ScopeStereoCascade,
     ScopePhosphorP31,
     ScopeSolarisCorona,
+    ScopeDeepCurrent,
+    ScopeOrbitalHalo,
+    ScopeEmberGlow,
+    ScopeMelodicBloom,
 }
 
 impl HardwareDisplayKind {
@@ -255,6 +259,16 @@ impl HardwareDisplayKind {
                 | Self::ScopeStereoCascade
                 | Self::ScopePhosphorP31
                 | Self::ScopeSolarisCorona
+        )
+    }
+
+    pub const fn is_wave14_stereo_cqt_scope(self) -> bool {
+        matches!(
+            self,
+            Self::ScopeDeepCurrent
+                | Self::ScopeOrbitalHalo
+                | Self::ScopeEmberGlow
+                | Self::ScopeMelodicBloom
         )
     }
 }

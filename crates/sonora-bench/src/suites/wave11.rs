@@ -179,7 +179,8 @@ pub fn verify_catalog_uv_and_tilt_hygiene() -> Result<(), String> {
             gltf::import(glb_path).map_err(|e| format!("{id}: gltf::import failed: {e}"))?;
         let is_w11 = preset.display_kind.is_wave11_rta_sculpture()
             || preset.display_kind.is_wave12_rta_sculpture()
-            || preset.display_kind.is_wave13_stereo_scope();
+            || preset.display_kind.is_wave13_stereo_scope()
+            || preset.display_kind.is_wave14_stereo_cqt_scope();
 
         for mesh in doc.meshes() {
             let mesh_name = mesh.name().unwrap_or("");
@@ -301,7 +302,7 @@ pub fn verify_catalog_uv_and_tilt_hygiene() -> Result<(), String> {
     }
 
     println!(
-        "[PASS] UV & Tilt Hygiene Gate: {wave11_checked} Wave 11+12 strict (0 UV intrusions, >=8px mip-gutter, Display/Glass aligned) + {legacy_checked} legacy standalone checks clean"
+        "[PASS] UV & Tilt Hygiene Gate: {wave11_checked} Wave 11+ strict (0 UV intrusions, >=8px mip-gutter, Display/Glass aligned) + {legacy_checked} legacy standalone checks clean"
     );
     Ok(())
 }

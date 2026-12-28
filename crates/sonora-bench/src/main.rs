@@ -82,6 +82,10 @@ struct Cli {
     /// Render and validate 1920x1080 Tripod + Askew PNGs for all 5 Wave 13 stereo & scope units.
     #[arg(long)]
     wave13_renders: bool,
+
+    /// Render and validate 1920x1080 Tripod + Askew PNGs for all 4 Wave 14 stereo & CQT rosette scopes.
+    #[arg(long)]
+    wave14_renders: bool,
 }
 
 fn main() {
@@ -216,7 +220,15 @@ fn main() {
         }
     }
 
+    if cli.wave14_renders {
+        ran_any = true;
+        if let Err(err) = sonora_bench::render_wave14_audit_pngs() {
+            eprintln!("[FAIL] {err}");
+            std::process::exit(1);
+        }
+    }
+
     if !ran_any {
-        println!("Run with --fuzz-audio, --verify-f3, --verify-f4 [--soak] [--snapshots], --wave01-renders .. --wave13-renders.");
+        println!("Run with --fuzz-audio, --verify-f3, --verify-f4 [--soak] [--snapshots], --wave01-renders .. --wave14-renders.");
     }
 }
