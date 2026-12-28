@@ -1,6 +1,7 @@
 pub mod suites;
 pub use suites::wave11::render_wave11_audit_pngs;
 pub use suites::wave12::render_wave12_audit_pngs;
+pub use suites::wave13::render_wave13_audit_pngs;
 
 use std::collections::HashMap;
 use std::io::Cursor;
@@ -1028,10 +1029,10 @@ pub fn run_stage_f4_verification_gate(soak: bool, snapshots: bool) -> Result<(),
     let mut snap = rx.read().clone();
     let mut step_buf = vec![[0.0_f32; 2]; 1024];
 
-    // 2. Gate A: All 56 active PRESET_CATALOG presets hard budgets, <= 6 MB GLB disk & outward CCW normals
-    if PRESET_CATALOG.len() != 56 {
+    // 2. Gate A: All 61 active PRESET_CATALOG presets hard budgets, <= 6 MB GLB disk & outward CCW normals
+    if PRESET_CATALOG.len() != 61 {
         return Err(format!(
-            "expected exactly 56 active presets in PRESET_CATALOG, found {}",
+            "expected exactly 61 active presets in PRESET_CATALOG, found {}",
             PRESET_CATALOG.len()
         ));
     }
@@ -2562,8 +2563,9 @@ pub fn run_stage_f4_verification_gate(soak: bool, snapshots: bool) -> Result<(),
 
     suites::wave11::run_wave11_suite_gates(&mut renderer, &snap)?;
     suites::wave12::run_wave12_suite_gates(&mut renderer, &snap)?;
+    suites::wave13::run_wave13_suite_gates(&mut renderer, &snap)?;
 
-    // 4. Gate C: 120-switch multi-aspect soak across all 56 presets x 3 viewports (390x844, 1920x1080, 5120x1440)
+    // 4. Gate C: 120-switch multi-aspect soak across all 61 presets x 3 viewports (390x844, 1920x1080, 5120x1440)
     if soak {
         let soak_start = Instant::now();
         let viewports = [(390_u32, 844_u32), (1920, 1080), (5120, 1440)];

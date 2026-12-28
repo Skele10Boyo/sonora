@@ -409,6 +409,50 @@ pub fn classify_control_name(name: &str) -> Option<ControlAction> {
         Some(ControlAction::ToggleDbfb)
     } else if name.starts_with("Button_RidgeMode") {
         Some(ControlAction::ToggleSurround)
+    } else if name.starts_with("Knob_StageWidth") {
+        Some(ControlAction::ParametricEqBand(1))
+    } else if name.starts_with("Knob_PolarPeakHold") {
+        Some(ControlAction::Volume)
+    } else if name.starts_with("Button_PolarPanorama") {
+        Some(ControlAction::ToggleDbfb)
+    } else if name.starts_with("Button_PolarMs") {
+        Some(ControlAction::ToggleSurround)
+    } else if name.starts_with("Knob_BifrostDispersion") {
+        Some(ControlAction::ParametricEqBand(2))
+    } else if name.starts_with("Knob_BifrostSpine") {
+        Some(ControlAction::Volume)
+    } else if name.starts_with("Button_BifrostHold") {
+        Some(ControlAction::ToggleDbfb)
+    } else if name.starts_with("Button_BifrostSpread") {
+        Some(ControlAction::ToggleSurround)
+    } else if name.starts_with("Knob_CascadeDecayL") {
+        Some(ControlAction::ParametricEqBand(1))
+    } else if name.starts_with("Knob_CascadeDecayR") {
+        Some(ControlAction::ParametricEqBand(3))
+    } else if name.starts_with("Button_CascadeFreeze") {
+        Some(ControlAction::ToggleDbfb)
+    } else if name.starts_with("Button_CascadeMode") {
+        Some(ControlAction::ToggleSurround)
+    } else if name.starts_with("Knob_ScopeTimeDiv") {
+        Some(ControlAction::ParametricEqBand(2))
+    } else if name.starts_with("Knob_ScopeVoltsDiv") {
+        Some(ControlAction::Volume)
+    } else if name.starts_with("Knob_ScopeTrigLevel") {
+        Some(ControlAction::ParametricEqBand(1))
+    } else if name.starts_with("Button_ScopeXyMode") {
+        Some(ControlAction::ToggleSurround)
+    } else if name.starts_with("Button_ScopeTrigHold") {
+        Some(ControlAction::ToggleDbfb)
+    } else if name.starts_with("Knob_SolarisFlare") {
+        Some(ControlAction::Volume)
+    } else if name.starts_with("Knob_SolarisLoop") {
+        Some(ControlAction::ParametricEqBand(2))
+    } else if name.starts_with("Knob_SolarisTemp") {
+        Some(ControlAction::TrebleEq)
+    } else if name.starts_with("Button_SolarisHold") {
+        Some(ControlAction::ToggleDbfb)
+    } else if name.starts_with("Button_SolarisMode") {
+        Some(ControlAction::ToggleSurround)
     } else if name.starts_with("Button_Mode") {
         Some(ControlAction::SelectVenue(SoundfieldVenue::Studio))
     } else if name.starts_with("Button_Peak") {
@@ -621,5 +665,31 @@ mod tests {
         assert_eq!(classify_control_name("Knob_RidgeElevation"), Some(ControlAction::Volume));
         assert_eq!(classify_control_name("Button_RidgeHold"), Some(ControlAction::ToggleDbfb));
         assert_eq!(classify_control_name("Button_RidgeMode"), Some(ControlAction::ToggleSurround));
+    }
+
+    #[test]
+    fn wave13_control_names_classify_cleanly() {
+        assert_eq!(classify_control_name("Knob_StageWidth"), Some(ControlAction::ParametricEqBand(1)));
+        assert_eq!(classify_control_name("Knob_PolarPeakHold"), Some(ControlAction::Volume));
+        assert_eq!(classify_control_name("Button_PolarPanorama"), Some(ControlAction::ToggleDbfb));
+        assert_eq!(classify_control_name("Button_PolarMs"), Some(ControlAction::ToggleSurround));
+        assert_eq!(classify_control_name("Knob_BifrostDispersion"), Some(ControlAction::ParametricEqBand(2)));
+        assert_eq!(classify_control_name("Knob_BifrostSpine"), Some(ControlAction::Volume));
+        assert_eq!(classify_control_name("Button_BifrostHold"), Some(ControlAction::ToggleDbfb));
+        assert_eq!(classify_control_name("Button_BifrostSpread"), Some(ControlAction::ToggleSurround));
+        assert_eq!(classify_control_name("Knob_CascadeDecayL"), Some(ControlAction::ParametricEqBand(1)));
+        assert_eq!(classify_control_name("Knob_CascadeDecayR"), Some(ControlAction::ParametricEqBand(3)));
+        assert_eq!(classify_control_name("Button_CascadeFreeze"), Some(ControlAction::ToggleDbfb));
+        assert_eq!(classify_control_name("Button_CascadeMode"), Some(ControlAction::ToggleSurround));
+        assert_eq!(classify_control_name("Knob_ScopeTimeDiv"), Some(ControlAction::ParametricEqBand(2)));
+        assert_eq!(classify_control_name("Knob_ScopeVoltsDiv"), Some(ControlAction::Volume));
+        assert_eq!(classify_control_name("Knob_ScopeTrigLevel"), Some(ControlAction::ParametricEqBand(1)));
+        assert_eq!(classify_control_name("Button_ScopeXyMode"), Some(ControlAction::ToggleSurround));
+        assert_eq!(classify_control_name("Button_ScopeTrigHold"), Some(ControlAction::ToggleDbfb));
+        assert_eq!(classify_control_name("Knob_SolarisFlare"), Some(ControlAction::Volume));
+        assert_eq!(classify_control_name("Knob_SolarisLoop"), Some(ControlAction::ParametricEqBand(2)));
+        assert_eq!(classify_control_name("Knob_SolarisTemp"), Some(ControlAction::TrebleEq));
+        assert_eq!(classify_control_name("Button_SolarisHold"), Some(ControlAction::ToggleDbfb));
+        assert_eq!(classify_control_name("Button_SolarisMode"), Some(ControlAction::ToggleSurround));
     }
 }

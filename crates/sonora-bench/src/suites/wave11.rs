@@ -178,7 +178,8 @@ pub fn verify_catalog_uv_and_tilt_hygiene() -> Result<(), String> {
         let (doc, buffers, _) =
             gltf::import(glb_path).map_err(|e| format!("{id}: gltf::import failed: {e}"))?;
         let is_w11 = preset.display_kind.is_wave11_rta_sculpture()
-            || preset.display_kind.is_wave12_rta_sculpture();
+            || preset.display_kind.is_wave12_rta_sculpture()
+            || preset.display_kind.is_wave13_stereo_scope();
 
         for mesh in doc.meshes() {
             let mesh_name = mesh.name().unwrap_or("");

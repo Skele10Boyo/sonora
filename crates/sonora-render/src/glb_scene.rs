@@ -162,6 +162,16 @@ impl GlbScene {
         self.nodes.get(idx).map(|n| n.base_scale)
     }
 
+    pub fn node_instance_params(&self, name: &str) -> Option<[f32; 4]> {
+        let &idx = self.node_lookup.get(name)?;
+        let rec = self.nodes.get(idx)?;
+        self.batches
+            .get(rec.batch_index)?
+            .instances
+            .get(rec.instance_index)
+            .map(|inst| inst.params)
+    }
+
     fn upload_node_record(&mut self, queue: &wgpu::Queue, node_idx: usize, active_glow: Option<f32>) {
         let rec = &self.nodes[node_idx];
         let model = rec.effective_matrix();

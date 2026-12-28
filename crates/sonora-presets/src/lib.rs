@@ -416,6 +416,105 @@ pub const WAVE12_RTA_IDS: [&str; 5] = [
     "ridge-horizon",
 ];
 
+const POLAR_STEREO_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "stage_width",
+        label: "Stage Width",
+        kind: PresetParamKind::FloatSlider { min: 0.35, max: 1.80, default: 1.00, step: 0.05, unit: "x" },
+    },
+    PresetParamDescriptor {
+        id: "peak_hold_sec",
+        label: "Peak Hold",
+        kind: PresetParamKind::FloatSlider { min: 0.15, max: 2.50, default: 0.85, step: 0.05, unit: "s" },
+    },
+    PresetParamDescriptor {
+        id: "lobe_gain",
+        label: "Lobe Gain",
+        kind: PresetParamKind::FloatSlider { min: 0.40, max: 1.80, default: 1.05, step: 0.05, unit: "x" },
+    },
+];
+
+const BIFROST_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "prism_dispersion",
+        label: "Dispersion",
+        kind: PresetParamKind::FloatSlider { min: 0.45, max: 1.65, default: 1.00, step: 0.05, unit: "x" },
+    },
+    PresetParamDescriptor {
+        id: "spine_glow",
+        label: "Spine Glow",
+        kind: PresetParamKind::FloatSlider { min: 0.35, max: 2.00, default: 1.15, step: 0.05, unit: "x" },
+    },
+    PresetParamDescriptor {
+        id: "beam_gain",
+        label: "Beam Gain",
+        kind: PresetParamKind::FloatSlider { min: 0.45, max: 1.80, default: 1.02, step: 0.05, unit: "x" },
+    },
+];
+
+const STEREO_CASCADE_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "decay_left_ms",
+        label: "L Decay",
+        kind: PresetParamKind::FloatSlider { min: 50.0, max: 900.0, default: 210.0, step: 10.0, unit: "ms" },
+    },
+    PresetParamDescriptor {
+        id: "decay_right_ms",
+        label: "R Decay",
+        kind: PresetParamKind::FloatSlider { min: 50.0, max: 900.0, default: 210.0, step: 10.0, unit: "ms" },
+    },
+    PresetParamDescriptor {
+        id: "cascade_elev",
+        label: "Elevation",
+        kind: PresetParamKind::FloatSlider { min: 0.45, max: 1.80, default: 1.05, step: 0.05, unit: "x" },
+    },
+];
+
+const PHOSPHOR_SCOPE_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "time_div_ms",
+        label: "Time/Div",
+        kind: PresetParamKind::FloatSlider { min: 0.5, max: 8.0, default: 2.0, step: 0.25, unit: "ms" },
+    },
+    PresetParamDescriptor {
+        id: "volts_gain",
+        label: "Volts Gain",
+        kind: PresetParamKind::FloatSlider { min: 0.40, max: 2.40, default: 1.05, step: 0.05, unit: "x" },
+    },
+    PresetParamDescriptor {
+        id: "xy_vector_mix",
+        label: "XY Vector Mode",
+        kind: PresetParamKind::FloatSlider { min: 0.0, max: 1.0, default: 0.0, step: 0.05, unit: "" },
+    },
+];
+
+const SOLARIS_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "flare_gain",
+        label: "Flare Gain",
+        kind: PresetParamKind::FloatSlider { min: 0.45, max: 1.80, default: 1.05, step: 0.05, unit: "x" },
+    },
+    PresetParamDescriptor {
+        id: "loop_tension",
+        label: "Arc Tension",
+        kind: PresetParamKind::FloatSlider { min: 0.20, max: 1.50, default: 0.85, step: 0.05, unit: "" },
+    },
+    PresetParamDescriptor {
+        id: "blackbody_temp",
+        label: "Plasma Temp",
+        kind: PresetParamKind::FloatSlider { min: 0.55, max: 1.55, default: 1.00, step: 0.05, unit: "" },
+    },
+];
+
+/// Wave 13 bespoke 3D stereo goniometers, crystal bridge, split waterfall, P31 scope & Solaris.
+pub const WAVE13_SCOPE_IDS: [&str; 5] = [
+    "polar-stereo",
+    "bifrost",
+    "stereo-cascade",
+    "phosphor-scope",
+    "solaris",
+];
+
 /// Diagnostic showcase kept available strictly for Stage F3's verification test harness.
 /// Intentionally excluded from the user-facing `PRESET_CATALOG`.
 pub const F3_DIAGNOSTIC_PRESET: PresetMetadata = PresetMetadata {
@@ -1664,6 +1763,111 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         bounds: DECK_BOUNDS,
         params: RIDGE_HORIZON_PARAMS,
     },
+    PresetMetadata {
+        id: "polar-stereo",
+        title: "Polar Stereo Goniometer",
+        subtitle: "180° Hemispherical Azimuth Radar · Haas Energy Lobes · 32-Band L/R RTA",
+        realm: VisualRealm::LabMastering,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::ScopePolarStereo,
+        glb_path: Some("assets/models/polar-stereo.glb"),
+        material_set: "satin_dark_slate_anodized",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.022, 0.008),
+            yaw_rad: 0.08,
+            pitch_rad: -0.14,
+            distance: 0.56,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: POLAR_STEREO_PARAMS,
+    },
+    PresetMetadata {
+        id: "bifrost",
+        title: "Bifrost Prismatic Bridge",
+        subtitle: "Canted Dual-Wing Bridge · Refractive Central Crystal Spine · 64+64 Beams",
+        realm: VisualRealm::HarmonicOptics,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::ScopeBifrostPrism,
+        glb_path: Some("assets/models/bifrost.glb"),
+        material_set: "brushed_titanium_quartz_prism",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.068, 0.006),
+            yaw_rad: 0.06,
+            pitch_rad: -0.14,
+            distance: 0.62,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: BIFROST_PARAMS,
+    },
+    PresetMetadata {
+        id: "stereo-cascade",
+        title: "Stereo Cascade Butterfly",
+        subtitle: "Twin-Canted L/R Split Waterfall · 24-Slice Cyan/Amber · Coherence Tower",
+        realm: VisualRealm::SoundArt,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::ScopeStereoCascade,
+        glb_path: Some("assets/models/stereo-cascade.glb"),
+        material_set: "dark_anodized_studio_bronze",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.066, 0.006),
+            yaw_rad: 0.07,
+            pitch_rad: -0.18,
+            distance: 0.59,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: STEREO_CASCADE_PARAMS,
+    },
+    PresetMetadata {
+        id: "phosphor-scope",
+        title: "Phosphor Scope P31 CRO",
+        subtitle: "Domed Borosilicate CRT · Triggered sonora_pcm_lr · 128-Band FFT & XY",
+        realm: VisualRealm::LabMastering,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::ScopePhosphorP31,
+        glb_path: Some("assets/models/phosphor-scope.glb"),
+        material_set: "cadet_slate_borosilicate_ptfe",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.004, 0.008),
+            yaw_rad: 0.14,
+            pitch_rad: -0.12,
+            distance: 0.56,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: PHOSPHOR_SCOPE_PARAMS,
+    },
+    PresetMetadata {
+        id: "solaris",
+        title: "Solaris Corona Turret",
+        subtitle: "Billet Black-and-Gold Ring · 128 Blackbody Prominences · Eclipse Phase Core",
+        realm: VisualRealm::OpticalShaders,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::ScopeSolarisCorona,
+        glb_path: Some("assets/models/solaris.glb"),
+        material_set: "billet_black_gold_corona",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.098, 0.006),
+            yaw_rad: 0.08,
+            pitch_rad: -0.11,
+            distance: 0.58,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: SOLARIS_PARAMS,
+    },
 ];
 
 pub fn presets_in_realm(realm: VisualRealm) -> Vec<&'static PresetMetadata> {
@@ -1680,8 +1884,8 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn catalog_exposes_fifty_six_bespoke_presets_without_diagnostic_placeholders() {
-        assert_eq!(PRESET_CATALOG.len(), 56, "expected 56 active bespoke presets");
+    fn catalog_exposes_sixty_one_bespoke_presets_without_diagnostic_placeholders() {
+        assert_eq!(PRESET_CATALOG.len(), 61, "expected 61 active bespoke presets");
         for id in F4_GOLDEN_IDS {
             assert!(
                 find_preset_by_id(id).is_some(),
@@ -1764,6 +1968,15 @@ mod tests {
                 p.params.len(),
                 3,
                 "Wave 12 preset {id} must declare exactly 3 functional Shift+A params"
+            );
+        }
+        for id in WAVE13_SCOPE_IDS {
+            let p = find_preset_by_id(id)
+                .unwrap_or_else(|| panic!("missing Wave 13 stereo & scope preset {id}"));
+            assert_eq!(
+                p.params.len(),
+                3,
+                "Wave 13 preset {id} must declare exactly 3 functional Shift+A params"
             );
         }
         for diag_id in ["f3-diagnostic-pbr", "sony-es-ta-e9000", "car-pioneer-oel-p99"] {

@@ -119,6 +119,11 @@ pub enum HardwareDisplayKind {
     RtaBlueprint,
     RtaLiquidSilk,
     RtaRidgeHorizon,
+    ScopePolarStereo,
+    ScopeBifrostPrism,
+    ScopeStereoCascade,
+    ScopePhosphorP31,
+    ScopeSolarisCorona,
 }
 
 impl HardwareDisplayKind {
@@ -239,6 +244,17 @@ impl HardwareDisplayKind {
                 | Self::RtaBlueprint
                 | Self::RtaLiquidSilk
                 | Self::RtaRidgeHorizon
+        )
+    }
+
+    pub const fn is_wave13_stereo_scope(self) -> bool {
+        matches!(
+            self,
+            Self::ScopePolarStereo
+                | Self::ScopeBifrostPrism
+                | Self::ScopeStereoCascade
+                | Self::ScopePhosphorP31
+                | Self::ScopeSolarisCorona
         )
     }
 }
