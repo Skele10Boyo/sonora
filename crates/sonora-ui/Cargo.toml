@@ -1,0 +1,12 @@
+[package]
+name = "sonora-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+sonora-core.workspace = true
+sonora-render.workspace = true
+wgpu.workspace = true
+bytemuck.workspace = true
+fontdue.workspace = true

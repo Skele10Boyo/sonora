@@ -1,0 +1,111 @@
+use glam::Vec3;
+use sonora_core::{SoundfieldVenue, TripodOrbitCamera};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ControlAction {
+    Volume,
+    BassEq,
+    TrebleEq,
+    GraphicEqBand(usize),
+    ToggleBypass,
+    SelectVenue(SoundfieldVenue),
+    ToggleDbfb,
+}
+
+/// Interactive hardware control bounding box extracted from named `.glb` nodes
+/// (`Knob_*`, `Fader_*`, `Button_*`).
+#[derive(Clone, Debug)]
+pub struct InteractiveControl {
+    pub name: String,
+    pub action: ControlAction,
+    pub min: Vec3,
+    pub max: Vec3,
+    pub batch_index: usize,
+    pub instance_index: usize,
+    pub base_translation: Vec3,
+    pub normalized_value: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct HitControl {
+    pub control_index: usize,
+    pub action: ControlAction,
+    pub distance: f32,
+}
+
+pub fn classify_control_name(name: &str) -> Option<ControlAction> {
+    if name.starts_with("Knob_Volume") {
+        Some(ControlAction::Volume)
+    } else if name.starts_with("Knob_Bass") {
+        Some(ControlAction::BassEq)
+    } else if name.starts_with("Knob_Treble") {
+        Some(ControlAction::TrebleEq)
+    } else if let Some(rest) = name.strip_prefix("Fader_Eq_") {
+        rest.parse::<usize>().ok().map(ControlAction::GraphicEqBand)
+    } else if name.starts_with("Button_Bypass") {
+        Some(ControlAction::ToggleBypass)
+    } else if name.starts_with("Button_Hall") {
+        Some(ControlAction::SelectVenue(SoundfieldVenue::Hall1))
+    } else if name.starts_with("Button_Opera") {
+        Some(ControlAction::SelectVenue(SoundfieldVenue::OperaHouse))
+    } else if name.starts_with("Button_Jazz") {
+        Some(ControlAction::SelectVenue(SoundfieldVenue::JazzClub))
+    } else if name.starts_with("Button_Church") {
+        Some(ControlAction::SelectVenue(SoundfieldVenue::Church))
+    } else if name.starts_with("Button_Dbfb") {
+        Some(ControlAction::ToggleDbfb)
+    } else {
+        None
+    }
+}
+
+/// Slab ray-AABB intersection returning entry distance if `t >= 0`.
+pub fn ray_aabb_hit(origin: Vec3, dir: Vec3, min: Vec3, max: Vec3) -> Option<f32> {
+    let mut tmin = 0.0_f32;
+    let mut tmax = f32::MAX;
+    for axis in 0..3 {
+        let o = origin[axis];
+        let d = dir[axis];
+        if d.abs() < 1.0e-8 {
+            if o < min[axis] || o > max[axis] {
+                return None;
+            }
+        } else {
+            let inv = 1.0 / d;
+            let mut t1 = (min[axis] - o) * inv;
+            let mut t2 = (max[axis] - o) * inv;
+            if t1 > t2 {
+                std::mem::swap(&mut t1, &mut t2);
+            }
+            tmin = tmin.max(t1);
+            tmax = tmax.min(t2);
+            if tmin > tmax {
+                return None;
+            }
+        }
+    }
+    Some(tmin)
+}
+
+pub fn ray_intersect_controls(
+    controls: &[InteractiveControl],
+    cursor_px: (f32, f32),
+    viewport_size: (f32, f32),
+    camera: &TripodOrbitCamera,
+) -> Option<HitControl> {
+    let (origin, dir) =
+        camera.ray_from_pixel(cursor_px.0, cursor_px.1, viewport_size.0, viewport_size.1);
+    let mut best: Option<HitControl> = None;
+    for (idx, ctrl) in controls.iter().enumerate() {
+        if let Some(dist) = ray_aabb_hit(origin, dir, ctrl.min, ctrl.max) {
+            if best.map_or(true, |b| dist < b.distance) {
+                best = Some(HitControl {
+                    control_index: idx,
+                    action: ctrl.action,
+                    distance: dist,
+                });
+            }
+        }
+    }
+    best
+}

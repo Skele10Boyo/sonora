@@ -1,0 +1,205 @@
+struct SonoraAudioUniform {
+    tempo_and_pulse: vec4<f32>,
+    ballistics: vec4<f32>,
+    spectral_energy: vec4<f32>,
+    loudness_a: vec4<f32>,
+    loudness_key: vec4<f32>,
+    phase_corr_8: array<vec4<f32>, 2>,
+    chroma_12: array<vec4<f32>, 3>,
+};
+
+@group(0) @binding(0) var<uniform> u_audio: SonoraAudioUniform;
+@group(0) @binding(1) var t_audio_data: texture_2d<f32>;
+@group(0) @binding(2) var s_audio_sampler: sampler;
+
+struct CameraUniform {
+    view_proj: mat4x4<f32>,
+    eye_pos: vec4<f32>,
+    quality: vec4<f32>, // [exposure, bloom_threshold, time_sec, msaa_samples]
+};
+
+@group(1) @binding(0) var<uniform> u_cam: CameraUniform;
+@group(1) @binding(1) var t_ibl_env: texture_2d<f32>;
+@group(1) @binding(2) var t_brdf_lut: texture_2d<f32>;
+@group(1) @binding(3) var s_ibl: sampler;
+
+struct MaterialUniform {
+    base_color_factor: vec4<f32>,
+    emissive_factor: vec4<f32>, // .w = use_display_tex (0/1)
+    pbr_flags: vec4<f32>,       // [metallic_f, roughness_f, anisotropy, clearcoat]
+    glass_flags: vec4<f32>,     // [is_glass, ior, clearcoat_rough, ibl_intensity]
+};
+
+@group(2) @binding(0) var<uniform> u_mat: MaterialUniform;
+@group(2) @binding(1) var t_albedo_rough: texture_2d<f32>;
+@group(2) @binding(2) var t_normal_metal_ao: texture_2d<f32>;
+@group(2) @binding(3) var t_display: texture_2d<f32>;
+@group(2) @binding(4) var s_mat: sampler;
+
+struct VsIn {
+    @location(0) pos: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) tangent: vec4<f32>,
+    @location(3) uv: vec2<f32>,
+    // Per-instance attributes (single-draw-call instancing)
+    @location(4) i_col0: vec4<f32>,
+    @location(5) i_col1: vec4<f32>,
+    @location(6) i_col2: vec4<f32>,
+    @location(7) i_col3: vec4<f32>,
+    @location(8) i_params: vec4<f32>, // [emissive_boost, active_glow, _, _]
+};
+
+struct VsOut {
+    @builtin(position) clip_pos: vec4<f32>,
+    @location(0) world_pos: vec3<f32>,
+    @location(1) world_n: vec3<f32>,
+    @location(2) world_t: vec3<f32>,
+    @location(3) world_b: vec3<f32>,
+    @location(4) uv: vec2<f32>,
+    @location(5) i_params: vec4<f32>,
+};
+
+@vertex
+fn vs_main(in: VsIn) -> VsOut {
+    let model = mat4x4<f32>(in.i_col0, in.i_col1, in.i_col2, in.i_col3);
+    let wp = model * vec4<f32>(in.pos, 1.0);
+    let nmat = mat3x3<f32>(model[0].xyz, model[1].xyz, model[2].xyz);
+    let wn = normalize(nmat * in.normal);
+    let wt = normalize(nmat * in.tangent.xyz);
+    let wb = cross(wn, wt) * in.tangent.w;
+
+    var out: VsOut;
+    out.clip_pos = u_cam.view_proj * wp;
+    out.world_pos = wp.xyz;
+    out.world_n = wn;
+    out.world_t = wt;
+    out.world_b = wb;
+    out.uv = in.uv;
+    out.i_params = in.i_params;
+    return out;
+}
+
+fn dir_to_equirect(d: vec3<f32>) -> vec2<f32> {
+    let u = atan2(d.x, d.z) * (0.5 / 3.14159265) + 0.5;
+    let v = acos(clamp(d.y, -1.0, 1.0)) / 3.14159265;
+    return vec2<f32>(u, v);
+}
+
+fn distribution_ggx(ndh: f32, r: f32) -> f32 {
+    let a = r * r;
+    let a2 = a * a;
+    let d = ndh * ndh * (a2 - 1.0) + 1.0;
+    return a2 / max(3.14159265 * d * d, 1.0e-5);
+}
+
+fn fresnel_schlick(cos_t: f32, f0: vec3<f32>) -> vec3<f32> {
+    return f0 + (1.0 - f0) * pow(clamp(1.0 - cos_t, 0.0, 1.0), 5.0);
+}
+
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    let ar = textureSample(t_albedo_rough, s_mat, in.uv);
+    let nm = textureSample(t_normal_metal_ao, s_mat, in.uv);
+
+    let base_color = ar.rgb * u_mat.base_color_factor.rgb;
+    let roughness = clamp(ar.a * u_mat.pbr_flags.y, 0.05, 0.98);
+    let metallic = clamp(nm.b * u_mat.pbr_flags.x, 0.0, 1.0);
+    let ao = clamp(nm.a, 0.15, 1.0);
+
+    // Reconstruct tangent-space normal from RG packed normal map
+    let n_xy = nm.rg * 2.0 - 1.0;
+    let n_z = sqrt(max(1.0 - dot(n_xy, n_xy), 0.0));
+    let N = normalize(in.world_n * n_z + in.world_t * n_xy.x * 0.45 + in.world_b * n_xy.y * 0.45);
+    let V = normalize(u_cam.eye_pos.xyz - in.world_pos);
+    let T = normalize(in.world_t - N * dot(in.world_t, N));
+    let B = cross(N, T);
+    let ndv = max(dot(N, V), 0.001);
+
+    // Live hardware display emissive path (VFD / OEL / CRT)
+    if (u_mat.emissive_factor.w > 0.5) {
+        let disp = textureSample(t_display, s_mat, in.uv).rgb;
+        let pulse = 1.0 + 0.06 * u_audio.ballistics.x;
+        let glass_f = pow(1.0 - ndv, 4.0) * 0.18;
+        let refl_col = textureSampleLevel(t_ibl_env, s_ibl, dir_to_equirect(reflect(-V, N)), 1.0).rgb;
+        return vec4<f32>(disp * pulse * 1.15 + refl_col * glass_f, 1.0);
+    }
+
+    // Smoked refractive glass over display windows
+    if (u_mat.glass_flags.x > 0.5) {
+        let R = reflect(-V, N);
+        let refl = textureSampleLevel(t_ibl_env, s_ibl, dir_to_equirect(R), 0.35).rgb;
+        let fres = 0.06 + 0.85 * pow(1.0 - ndv, 5.0);
+        let col = base_color * 0.18 + refl * fres * 1.25;
+        return vec4<f32>(col, clamp(u_mat.base_color_factor.a + fres * 0.55, 0.08, 0.88));
+    }
+
+    let f0 = mix(vec3<f32>(0.04), base_color, metallic);
+    let aniso = u_mat.pbr_flags.z;
+    let clearcoat = u_mat.pbr_flags.w;
+    let cc_rough = clamp(u_mat.glass_flags.z, 0.04, 0.45);
+    let ibl_scale = u_mat.glass_flags.w;
+
+    // Studio key & cool rim analytic lights
+    let l_key = normalize(vec3<f32>(0.68, 0.54, 0.50));
+    let l_rim = normalize(vec3<f32>(-0.78, 0.32, -0.45));
+    let l_fill = normalize(vec3<f32>(0.0, 0.18, 0.98));
+
+    var Lo = vec3<f32>(0.0);
+    let light_dirs = array<vec3<f32>, 3>(l_key, l_rim, l_fill);
+    let light_cols = array<vec3<f32>, 3>(
+        vec3<f32>(2.9, 2.72, 2.42),
+        vec3<f32>(1.15, 1.55, 2.05),
+        vec3<f32>(0.68, 0.72, 0.78),
+    );
+
+    for (var i = 0; i < 3; i = i + 1) {
+        let L = light_dirs[i];
+        let H = normalize(V + L);
+        let ndl = max(dot(N, L), 0.0);
+        let ndh = max(dot(N, H), 0.0);
+
+        // Anisotropic brushed-aluminum stretched specular lobe (Kajiya-Kay blend)
+        let d_iso = distribution_ggx(ndh, roughness);
+        let tdh = dot(T, H);
+        let bdh = dot(B, H);
+        let ax = max(roughness * (1.0 - aniso * 0.72), 0.04);
+        let ay = max(roughness * (1.0 + aniso * 0.85), 0.06);
+        let d_aniso = 1.0 / max(3.14159265 * ax * ay * pow((tdh * tdh) / (ax * ax) + (bdh * bdh) / (ay * ay) + ndh * ndh, 2.0), 1.0e-5);
+        let D = mix(d_iso, d_aniso, clamp(aniso * metallic, 0.0, 1.0));
+
+        let F = fresnel_schlick(max(dot(H, V), 0.0), f0);
+        let k_d = (vec3<f32>(1.0) - F) * (1.0 - metallic);
+        let spec = D * F * (0.25 / max(ndv * ndl + 0.15, 0.15));
+        let diffuse = k_d * base_color * (1.0 / 3.14159265);
+
+        // Clear-coat specular lobe (Honduras rosewood lacquer)
+        let d_cc = distribution_ggx(ndh, cc_rough);
+        let f_cc = fresnel_schlick(max(dot(H, V), 0.0), vec3<f32>(0.04));
+        let cc_spec = d_cc * f_cc * clearcoat * 0.25;
+
+        Lo += (diffuse + spec + cc_spec) * light_cols[i] * ndl;
+    }
+
+    // Split-sum Studio Softbox IBL
+    let R = reflect(-V, N);
+    let ibl_mip = roughness * 4.0;
+    let pref = textureSampleLevel(t_ibl_env, s_ibl, dir_to_equirect(R), ibl_mip).rgb;
+    let irr = textureSampleLevel(t_ibl_env, s_ibl, dir_to_equirect(N), 4.0).rgb;
+    let brdf = textureSample(t_brdf_lut, s_ibl, vec2<f32>(ndv, roughness)).rg;
+    let F_ibl = fresnel_schlick(ndv, f0);
+    let kd_ibl = (1.0 - F_ibl) * (1.0 - metallic);
+    var ambient = (kd_ibl * irr * base_color + pref * (F_ibl * brdf.x + brdf.y)) * ao * ibl_scale;
+
+    // Analytical floor bounce approximation (replaces expensive dual-render planar reflections in NominalDesktop)
+    if (R.y < 0.0) {
+        let floor_fade = clamp(-R.y * 2.0, 0.0, 1.0);
+        ambient *= 1.0 - 0.35 * floor_fade;
+    }
+
+    // Subtle per-instance emissive status ring (active button/knob accent)
+    let em_col = u_mat.emissive_factor.rgb * in.i_params.x
+        + vec3<f32>(0.212, 0.961, 0.784) * in.i_params.y * 0.85;
+
+    let hdr = (ambient + Lo + em_col) * u_cam.quality.x;
+    return vec4<f32>(max(hdr, vec3<f32>(0.0)), u_mat.base_color_factor.a);
+}

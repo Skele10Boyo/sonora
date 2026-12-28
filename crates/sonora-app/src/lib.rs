@@ -1,0 +1,216 @@
+use sonora_audio::{DspCommandHandle, EqBandCommand, SonoraAudioRuntime, SynthSignalMode};
+use sonora_core::{
+    AudioFrameSnapshot, DspChainState, GlobalCommand, GlobalShortcutRouter, KeyEvent,
+    PresetMetadata, SoundfieldVenue, TripodOrbitCamera,
+};
+use sonora_presets::PRESET_CATALOG;
+use sonora_render::{ControlAction, HeadlessRenderContext};
+use sonora_ui::StudioUiState;
+
+/// Top-level Sonora Native application controller wiring:
+/// - Cold-boot `SOURCE DIRECT (DRY)` invariant
+/// - Global `Shift+B` 5ms hardware panic bypass routing
+/// - `TripodOrbitCamera` (stationary default, damped orbit, 1:1 askew-angle view-plane pan)
+/// - `StudioUiState` (`Shift+A` tuning console, `V` 7-Realm Atlas, `E` 7-mode EQ overlay)
+/// - Wait-free `AudioFrameSnapshot` triple-buffer consumer & Group 0 upload
+pub struct SonoraApp {
+    pub state: DspChainState,
+    pub audio: SonoraAudioRuntime,
+    pub gpu: Option<HeadlessRenderContext>,
+    pub camera: TripodOrbitCamera,
+    pub ui_state: StudioUiState,
+    pub preset_index: usize,
+    last_snapshot: AudioFrameSnapshot,
+    dbfb_toggle: bool,
+}
+
+impl SonoraApp {
+    /// Always boots in `SOURCE DIRECT (DRY)` even when `persisted_session` is wet.
+    pub fn new_headless(
+        sample_rate: u32,
+        synth_mode: SynthSignalMode,
+        persisted_session: Option<&DspChainState>,
+        enable_gpu: bool,
+    ) -> Self {
+        let state = DspChainState::cold_boot_from_session(persisted_session);
+        let audio = SonoraAudioRuntime::new_headless(sample_rate, synth_mode);
+        let gpu = if enable_gpu {
+            HeadlessRenderContext::new_headless().ok()
+        } else {
+            None
+        };
+        let preset = &PRESET_CATALOG[0];
+        let camera = TripodOrbitCamera::new(preset.tripod, preset.bounds);
+        let ui_state = StudioUiState {
+            preset_title: preset.title.into(),
+            preset_realm: preset.realm,
+            dsp_bypass: state.dsp_bypass,
+            ..StudioUiState::default()
+        };
+
+        Self {
+            state,
+            audio,
+            gpu,
+            camera,
+            ui_state,
+            preset_index: 0,
+            last_snapshot: AudioFrameSnapshot::default(),
+            dbfb_toggle: false,
+        }
+    }
+
+    pub fn active_preset(&self) -> &'static PresetMetadata {
+        &PRESET_CATALOG[self.preset_index % PRESET_CATALOG.len()]
+    }
+
+    pub fn select_preset(&mut self, idx: usize) -> &'static PresetMetadata {
+        self.preset_index = idx % PRESET_CATALOG.len();
+        let p = &PRESET_CATALOG[self.preset_index];
+        self.camera.set_home(p.tripod, p.bounds, true);
+        self.ui_state.preset_title = p.title.into();
+        self.ui_state.preset_realm = p.realm;
+        p
+    }
+
+    pub fn dsp_command(&self) -> DspCommandHandle {
+        self.audio.dsp_command()
+    }
+
+    pub fn operating_label(&self) -> &'static str {
+        self.state.operating_label()
+    }
+
+    /// Global keyboard dispatch honored anywhere in the app.
+    pub fn handle_key_event(&mut self, event: KeyEvent) -> Option<GlobalCommand> {
+        let cmd = GlobalShortcutRouter::classify(event)?;
+        match cmd {
+            GlobalCommand::PanicBypassSourceDirect => {
+                self.state.latch_panic_bypass();
+                self.ui_state.dsp_bypass = true;
+                self.dbfb_toggle = false;
+                self.audio.trigger_panic_bypass();
+            }
+        }
+        Some(cmd)
+    }
+
+    /// Applies an interactive 3D `.glb` control hit directly to `DspCommandHandle`.
+    pub fn apply_control_action(&mut self, action: ControlAction, norm_val: f32) {
+        let cmd = self.audio.dsp_command();
+        let v = norm_val.clamp(0.0, 1.0);
+        match action {
+            ControlAction::Volume => {
+                cmd.set_reverb_wet(v * 0.65);
+            }
+            ControlAction::BassEq => {
+                cmd.apply_eq_command(EqBandCommand::SetGraphicBand {
+                    band: 1,
+                    gain_db: (v - 0.5) * 24.0,
+                });
+            }
+            ControlAction::TrebleEq => {
+                cmd.apply_eq_command(EqBandCommand::SetGraphicBand {
+                    band: 8,
+                    gain_db: (v - 0.5) * 24.0,
+                });
+            }
+            ControlAction::GraphicEqBand(band) => {
+                cmd.apply_eq_command(EqBandCommand::SetGraphicBand {
+                    band,
+                    gain_db: (v - 0.5) * 24.0,
+                });
+            }
+            ControlAction::ToggleBypass => {
+                if !self.state.dsp_bypass {
+                    self.state.latch_panic_bypass();
+                    self.audio.trigger_panic_bypass();
+                } else {
+                    self.state.dsp_bypass = false;
+                    cmd.set_dsp_bypass(false);
+                }
+            }
+            ControlAction::SelectVenue(venue) => {
+                let params = venue.default_params();
+                self.state.soundfield = params;
+                self.state.dsp_bypass = venue == SoundfieldVenue::Bypass;
+                cmd.set_soundfield(params);
+                if venue != SoundfieldVenue::Bypass {
+                    cmd.set_reverb_wet(0.28);
+                }
+            }
+            ControlAction::ToggleDbfb => {
+                self.dbfb_toggle = !self.dbfb_toggle;
+                cmd.set_dbfb(self.dbfb_toggle, if self.dbfb_toggle { 6.0 } else { 0.0 });
+                if self.dbfb_toggle {
+                    self.state.dsp_bypass = false;
+                }
+            }
+        }
+        self.ui_state.dsp_bypass = cmd.is_dsp_bypassed();
+    }
+
+    /// Pulls the latest wait-free `AudioFrameSnapshot` and uploads it to GPU Group 0 every frame.
+    pub fn tick_frame(&mut self) -> &AudioFrameSnapshot {
+        self.last_snapshot = self.audio.read_snapshot().clone();
+        self.ui_state.dsp_bypass = self.dsp_command().is_dsp_bypassed();
+        if let Some(gpu) = self.gpu.as_mut() {
+            gpu.upload_snapshot(&self.last_snapshot);
+        }
+        &self.last_snapshot
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sonora_core::{SoundfieldVenue, SOURCE_DIRECT_LABEL};
+
+    #[test]
+    fn app_cold_boots_dry_even_with_wet_persisted_session() {
+        let mut wet = DspChainState::default();
+        wet.dsp_bypass = false;
+        wet.reverb_wet = 0.5;
+        wet.dbfb_enabled = true;
+        wet.dbfb_gain_db = 8.0;
+        wet.graphic_eq_db = [6.0; 10];
+        wet.soundfield = SoundfieldVenue::Hall1.default_params();
+
+        let app = SonoraApp::new_headless(48_000, SynthSignalMode::ReferenceMasterMix, Some(&wet), false);
+        assert!(app.state.is_source_direct_dry());
+        assert_eq!(app.operating_label(), SOURCE_DIRECT_LABEL);
+        assert!(app.dsp_command().is_dsp_bypassed());
+    }
+
+    #[test]
+    fn app_shift_b_latches_dry_and_uploads_group0() {
+        let mut app = SonoraApp::new_headless(48_000, SynthSignalMode::ReferenceMasterMix, None, false);
+        app.dsp_command().set_soundfield(SoundfieldVenue::Hall1.default_params());
+        app.dsp_command().set_reverb_wet(0.45);
+        app.dsp_command().set_dbfb(true, 6.0);
+        app.dsp_command().apply_eq_command(EqBandCommand::SetGraphicBand {
+            band: 0,
+            gain_db: 9.0,
+        });
+
+        let mut buf = [[0.0_f32; 2]; 2048];
+        app.audio.pump_headless_synth(&mut buf);
+        let wet_snap = app.tick_frame().clone();
+        assert!(!wet_snap.dsp_bypass);
+        assert!(wet_snap.all_floats_finite());
+
+        assert_eq!(
+            app.handle_key_event(KeyEvent::shift_b()),
+            Some(GlobalCommand::PanicBypassSourceDirect)
+        );
+        assert!(app.state.is_source_direct_dry());
+        assert!(app.dsp_command().is_dsp_bypassed());
+
+        let mut tail = [[0.0_f32; 2]; 512];
+        app.audio.pump_headless_buffer(&mut tail);
+        assert_eq!(tail[511], [0.0, 0.0]);
+        let dry_snap = app.tick_frame();
+        assert!(dry_snap.dsp_bypass);
+        assert!(dry_snap.all_floats_finite());
+    }
+}

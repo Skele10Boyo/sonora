@@ -1,0 +1,355 @@
+#![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
+
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Instant;
+
+use sonora_app::SonoraApp;
+use sonora_audio::{SonoraAudioRuntime, SynthSignalMode};
+use sonora_core::{
+    DspChainState, KeyEvent as CoreKeyEvent, TripodOrbitCamera,
+};
+use sonora_presets::PRESET_CATALOG;
+use sonora_render::{ray_intersect_controls, ControlAction, FrameCapMode, SonoraRenderer};
+use sonora_ui::{StudioUiOverlay, StudioUiState};
+use winit::application::ApplicationHandler;
+use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, EventLoop};
+use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
+use winit::window::{Window, WindowAttributes, WindowId};
+
+struct WindowedState {
+    window: Arc<Window>,
+    surface: wgpu::Surface<'static>,
+    surface_cfg: wgpu::SurfaceConfiguration,
+    renderer: SonoraRenderer,
+    ui: StudioUiOverlay,
+    ui_state: StudioUiState,
+    camera: TripodOrbitCamera,
+    audio: SonoraAudioRuntime,
+    preset_index: usize,
+    modifiers: ModifiersState,
+    cursor_pos: (f32, f32),
+    left_down: bool,
+    right_or_mid_down: bool,
+    active_control: Option<(usize, ControlAction, f32)>,
+    last_click: Option<Instant>,
+    last_frame: Instant,
+}
+
+impl WindowedState {
+    fn switch_preset(&mut self, next_idx: usize) {
+        self.preset_index = next_idx % PRESET_CATALOG.len();
+        let p = &PRESET_CATALOG[self.preset_index];
+        self.camera.set_home(p.tripod, p.bounds, true);
+        self.ui_state.preset_title = p.title.into();
+        self.ui_state.preset_realm = p.realm;
+        if let Some(glb) = p.glb_path {
+            let path = Path::new(glb);
+            if path.exists() {
+                let _ = self.renderer.load_preset_glb(path, p.display_kind);
+            }
+        }
+    }
+
+    fn apply_control(&mut self, action: ControlAction, norm: f32) {
+        let cmd = self.audio.dsp_command();
+        match action {
+            ControlAction::Volume => cmd.set_reverb_wet(norm * 0.65),
+            ControlAction::BassEq => cmd.apply_eq_command(sonora_audio::EqBandCommand::SetGraphicBand {
+                band: 1,
+                gain_db: (norm - 0.5) * 24.0,
+            }),
+            ControlAction::TrebleEq => cmd.apply_eq_command(sonora_audio::EqBandCommand::SetGraphicBand {
+                band: 8,
+                gain_db: (norm - 0.5) * 24.0,
+            }),
+            ControlAction::GraphicEqBand(b) => cmd.apply_eq_command(sonora_audio::EqBandCommand::SetGraphicBand {
+                band: b,
+                gain_db: (norm - 0.5) * 24.0,
+            }),
+            ControlAction::ToggleBypass => {
+                if cmd.is_dsp_bypassed() {
+                    cmd.set_dsp_bypass(false);
+                } else {
+                    self.audio.trigger_panic_bypass();
+                }
+            }
+            ControlAction::SelectVenue(v) => {
+                cmd.set_soundfield(v.default_params());
+                cmd.set_reverb_wet(0.28);
+            }
+            ControlAction::ToggleDbfb => {
+                let next = norm > 0.5;
+                cmd.set_dbfb(next, if next { 6.0 } else { 0.0 });
+            }
+        }
+        self.ui_state.dsp_bypass = cmd.is_dsp_bypassed();
+    }
+}
+
+struct SonoraWinitApp {
+    state: Option<WindowedState>,
+}
+
+impl ApplicationHandler for SonoraWinitApp {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.state.is_some() {
+            return;
+        }
+        let attrs = WindowAttributes::default()
+            .with_title("Sonora Native — Mastering DSP & 3D Studio")
+            .with_inner_size(winit::dpi::LogicalSize::new(1600.0, 900.0));
+        let Ok(window) = event_loop.create_window(attrs).map(Arc::new) else {
+            event_loop.exit();
+            return;
+        };
+        let size = window.inner_size();
+        let instance = wgpu::Instance::default();
+        let Ok(surface) = instance.create_surface(Arc::clone(&window)) else {
+            event_loop.exit();
+            return;
+        };
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: Some(&surface),
+            force_fallback_adapter: false,
+            apply_limit_buckets: false,
+        })) else {
+            event_loop.exit();
+            return;
+        };
+        let caps = surface.get_capabilities(&adapter);
+        let fmt = caps
+            .formats
+            .iter()
+            .copied()
+            .find(|f| {
+                matches!(
+                    f,
+                    wgpu::TextureFormat::Bgra8UnormSrgb | wgpu::TextureFormat::Rgba8UnormSrgb
+                )
+            })
+            .or_else(|| caps.formats.first().copied())
+            .unwrap_or(wgpu::TextureFormat::Bgra8UnormSrgb);
+        let surface_cfg = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format: fmt,
+            color_space: wgpu::SurfaceColorSpace::Auto,
+            width: size.width.max(1),
+            height: size.height.max(1),
+            desired_maximum_frame_latency: 2,
+            present_mode: FrameCapMode::Vsync60.present_mode(),
+            alpha_mode: caps.alpha_modes[0],
+            view_formats: vec![],
+        };
+        let hdr = Path::new("assets/hdr/studio_softbox_1k.hdr");
+        let Ok(mut renderer) = SonoraRenderer::from_adapter(&adapter, fmt, hdr.exists().then_some(hdr)) else {
+            event_loop.exit();
+            return;
+        };
+        surface.configure(&renderer.device, &surface_cfg);
+
+        let p0 = &PRESET_CATALOG[0];
+        if let Some(glb) = p0.glb_path {
+            let gp = Path::new(glb);
+            if gp.exists() {
+                let _ = renderer.load_preset_glb(gp, p0.display_kind);
+            }
+        }
+        let ui = StudioUiOverlay::new(&renderer.device, &renderer.queue, fmt);
+        let dry = DspChainState::cold_boot_from_session(None);
+        let audio = SonoraAudioRuntime::start_synthetic_background(48_000, SynthSignalMode::ReferenceMasterMix);
+        let ui_state = StudioUiState {
+            preset_title: p0.title.into(),
+            preset_realm: p0.realm,
+            dsp_bypass: dry.dsp_bypass,
+            ..StudioUiState::default()
+        };
+
+        self.state = Some(WindowedState {
+            window,
+            surface,
+            surface_cfg,
+            renderer,
+            ui,
+            ui_state,
+            camera: TripodOrbitCamera::new(p0.tripod, p0.bounds),
+            audio,
+            preset_index: 0,
+            modifiers: ModifiersState::empty(),
+            cursor_pos: (0.0, 0.0),
+            left_down: false,
+            right_or_mid_down: false,
+            active_control: None,
+            last_click: None,
+            last_frame: Instant::now(),
+        });
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        let Some(st) = self.state.as_mut() else {
+            return;
+        };
+        match event {
+            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::ModifiersChanged(m) => st.modifiers = m.state(),
+            WindowEvent::Resized(new_size) if new_size.width > 0 && new_size.height > 0 => {
+                st.surface_cfg.width = new_size.width;
+                st.surface_cfg.height = new_size.height;
+                st.surface.configure(&st.renderer.device, &st.surface_cfg);
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                let (nx, ny) = (position.x as f32, position.y as f32);
+                let dx = nx - st.cursor_pos.0;
+                let dy = ny - st.cursor_pos.1;
+                st.cursor_pos = (nx, ny);
+                st.ui_state.notify_pointer_activity();
+
+                if let Some((idx, action, base_val)) = st.active_control {
+                    let next_v = (base_val - dy * 0.008).clamp(0.0, 1.0);
+                    st.active_control = Some((idx, action, next_v));
+                    if let Some(scene) = st.renderer.active_scene.as_mut() {
+                        scene.set_control_visual(&st.renderer.queue, idx, next_v, true);
+                    }
+                    st.apply_control(action, next_v);
+                } else if st.right_or_mid_down {
+                    st.camera.pan_pixels(dx, dy, st.surface_cfg.height as f32);
+                } else if st.left_down {
+                    st.camera.orbit_pixels(dx, dy);
+                }
+            }
+            WindowEvent::MouseInput { state, button, .. } => {
+                let pressed = state == ElementState::Pressed;
+                st.ui_state.notify_pointer_activity();
+                match button {
+                    MouseButton::Left => {
+                        st.left_down = pressed;
+                        if pressed {
+                            let now = Instant::now();
+                            if st.last_click.is_some_and(|prev| now.duration_since(prev).as_millis() < 280) {
+                                st.camera.reset_to_tripod();
+                            }
+                            st.last_click = Some(now);
+                            if let Some(scene) = &st.renderer.active_scene {
+                                if let Some(hit) = ray_intersect_controls(
+                                    &scene.controls,
+                                    st.cursor_pos,
+                                    (st.surface_cfg.width as f32, st.surface_cfg.height as f32),
+                                    &st.camera,
+                                ) {
+                                    let val = scene.controls[hit.control_index].normalized_value;
+                                    match hit.action {
+                                        ControlAction::ToggleBypass
+                                        | ControlAction::SelectVenue(_)
+                                        | ControlAction::ToggleDbfb => {
+                                            st.apply_control(hit.action, 1.0);
+                                        }
+                                        _ => {
+                                            st.active_control = Some((hit.control_index, hit.action, val));
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            st.active_control = None;
+                        }
+                    }
+                    MouseButton::Right | MouseButton::Middle => st.right_or_mid_down = pressed,
+                    _ => {}
+                }
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let lines = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => y,
+                    MouseScrollDelta::PixelDelta(p) => p.y as f32 / 60.0,
+                };
+                st.camera.zoom_wheel(lines);
+                st.ui_state.notify_pointer_activity();
+            }
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                st.ui_state.notify_pointer_activity();
+                let shift = st.modifiers.shift_key();
+                if let PhysicalKey::Code(code) = event.physical_key {
+                    if shift && code == KeyCode::KeyB {
+                        let _ = sonora_core::GlobalShortcutRouter::classify(CoreKeyEvent::shift_b());
+                        st.audio.trigger_panic_bypass();
+                        st.ui_state.dsp_bypass = true;
+                    } else if shift && code == KeyCode::KeyA {
+                        st.ui_state.tuning_open = !st.ui_state.tuning_open;
+                    } else {
+                        match code {
+                            KeyCode::KeyR => st.camera.reset_to_tripod(),
+                            KeyCode::KeyV => st.ui_state.atlas_open = !st.ui_state.atlas_open,
+                            KeyCode::KeyE => st.ui_state.eq_overlay = st.ui_state.eq_overlay.cycle_next(),
+                            KeyCode::BracketRight => st.switch_preset(st.preset_index + 1),
+                            KeyCode::BracketLeft => {
+                                let next = st.preset_index.checked_sub(1).unwrap_or(PRESET_CATALOG.len() - 1);
+                                st.switch_preset(next);
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            WindowEvent::RedrawRequested => {
+                let now = Instant::now();
+                let dt = now.duration_since(st.last_frame).as_secs_f32().min(0.1);
+                st.last_frame = now;
+                st.camera.tick(dt);
+                st.ui_state.tick_auto_hide(dt);
+                let snap = st.audio.read_snapshot().clone();
+                st.ui_state.dsp_bypass = st.audio.dsp_command().is_dsp_bypassed();
+
+                let frame = match st.surface.get_current_texture() {
+                    wgpu::CurrentSurfaceTexture::Success(t)
+                    | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
+                    _ => return,
+                };
+                let view = frame.texture.create_view(&wgpu::TextureViewDescriptor::default());
+                let tel = st.renderer.render_to_view(
+                    &view,
+                    st.surface_cfg.width,
+                    st.surface_cfg.height,
+                    &st.camera,
+                    &snap,
+                    |dev, queue, enc, target, w, h| {
+                        st.ui.render(dev, queue, enc, target, w, h, &st.ui_state, &snap);
+                    },
+                );
+                st.ui_state.fps = tel.fps;
+                st.ui_state.frame_ms = tel.frame_ms;
+                st.ui_state.draw_calls = tel.draw_calls;
+                st.renderer.queue.present(frame);
+                st.window.request_redraw();
+            }
+            _ => {}
+        }
+    }
+}
+
+fn main() {
+    if std::env::args().any(|a| a == "--headless-smoke") {
+        let mut app = SonoraApp::new_headless(48_000, SynthSignalMode::ReferenceMasterMix, None, true);
+        let mut buf = [[0.0_f32; 2]; 2048];
+        app.audio.pump_headless_synth(&mut buf);
+        let (frame_seq, finite) = {
+            let snap = app.tick_frame();
+            (snap.frame_seq, snap.all_floats_finite())
+        };
+        println!(
+            "Sonora Native boot: {} | seq={} | finite={}",
+            app.operating_label(),
+            frame_seq,
+            finite
+        );
+        return;
+    }
+
+    let Ok(event_loop) = EventLoop::new() else {
+        eprintln!("Failed to initialize winit EventLoop");
+        return;
+    };
+    let mut app = SonoraWinitApp { state: None };
+    let _ = event_loop.run_app(&mut app);
+}

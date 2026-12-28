@@ -1,0 +1,162 @@
+use crate::camera::{SceneAabb, TripodPose};
+
+/// The 7 canonical Visuals Atlas realms.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum VisualRealm {
+    SonyEsHeritage,
+    CarAudioOel,
+    LabMastering,
+    HarmonicOptics,
+    KineticPhysics,
+    SoundArt,
+    OpticalShaders,
+}
+
+impl VisualRealm {
+    pub const ALL: [VisualRealm; 7] = [
+        Self::SonyEsHeritage,
+        Self::CarAudioOel,
+        Self::LabMastering,
+        Self::HarmonicOptics,
+        Self::KineticPhysics,
+        Self::SoundArt,
+        Self::OpticalShaders,
+    ];
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::SonyEsHeritage => "Sony ES Heritage",
+            Self::CarAudioOel => "Car Audio & OEL",
+            Self::LabMastering => "Lab & Mastering",
+            Self::HarmonicOptics => "Harmonic Optics",
+            Self::KineticPhysics => "Kinetic & Fluid",
+            Self::SoundArt => "Sound Art",
+            Self::OpticalShaders => "Optical Shaders",
+        }
+    }
+
+    pub fn short_code(self) -> &'static str {
+        match self {
+            Self::SonyEsHeritage => "ES",
+            Self::CarAudioOel => "OEL",
+            Self::LabMastering => "LAB",
+            Self::HarmonicOptics => "CQT",
+            Self::KineticPhysics => "KIN",
+            Self::SoundArt => "ART",
+            Self::OpticalShaders => "OPT",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SceneEngineKind {
+    GlbHardwareDeck,
+    Procedural3d,
+    OpticalShader,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum HardwareDisplayKind {
+    #[default]
+    None,
+    VfdCyanCoral,
+    OelDotMatrix,
+    CrtPhosphorScope,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PresetParamKind {
+    FloatSlider {
+        min: f32,
+        max: f32,
+        default: f32,
+        step: f32,
+        unit: &'static str,
+    },
+    Toggle {
+        default: bool,
+    },
+    ChoiceEnum {
+        options: &'static [&'static str],
+        default_index: usize,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PresetParamDescriptor {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub kind: PresetParamKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PresetParamValue {
+    Float(f32),
+    Bool(bool),
+    Choice(usize),
+}
+
+/// Engine-agnostic preset descriptor shared by `sonora-presets`, `sonora-render`, and `sonora-ui`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PresetMetadata {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub subtitle: &'static str,
+    pub realm: VisualRealm,
+    pub engine: SceneEngineKind,
+    pub display_kind: HardwareDisplayKind,
+    pub glb_path: Option<&'static str>,
+    pub material_set: &'static str,
+    pub tripod: TripodPose,
+    pub bounds: SceneAabb,
+    pub params: &'static [PresetParamDescriptor],
+}
+
+/// Unified 7-Mode `#btnEqLine` optional viewport EQ curve overlay.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum EqOverlayMode {
+    #[default]
+    Off,
+    Silk,
+    Trace,
+    Horizon,
+    Mirror,
+    Bars,
+    Multiband,
+}
+
+impl EqOverlayMode {
+    pub const ALL: [EqOverlayMode; 7] = [
+        Self::Off,
+        Self::Silk,
+        Self::Trace,
+        Self::Horizon,
+        Self::Mirror,
+        Self::Bars,
+        Self::Multiband,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "EQ: OFF",
+            Self::Silk => "EQ: SILK",
+            Self::Trace => "EQ: TRACE",
+            Self::Horizon => "EQ: HORIZON",
+            Self::Mirror => "EQ: MIRROR",
+            Self::Bars => "EQ: BARS",
+            Self::Multiband => "EQ: MBAND",
+        }
+    }
+
+    pub fn cycle_next(self) -> Self {
+        match self {
+            Self::Off => Self::Silk,
+            Self::Silk => Self::Trace,
+            Self::Trace => Self::Horizon,
+            Self::Horizon => Self::Mirror,
+            Self::Mirror => Self::Bars,
+            Self::Bars => Self::Multiband,
+            Self::Multiband => Self::Off,
+        }
+    }
+}

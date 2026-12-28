@@ -1,0 +1,15 @@
+[package]
+name = "sonora-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+sonora-core.workspace = true
+sonora-audio.workspace = true
+sonora-render.workspace = true
+sonora-presets.workspace = true
+sonora-ui.workspace = true
+wgpu.workspace = true
+winit.workspace = true
+pollster.workspace = true
