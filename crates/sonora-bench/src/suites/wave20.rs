@@ -123,9 +123,9 @@ pub fn run_wave20_suite_gates(
             "Wave 20 violated SonoraRenderer 48-field lock: found {fields}"
         ));
     }
-    if PRESET_CATALOG.len() != 79 {
+    if PRESET_CATALOG.len() < 79 {
         return Err(format!(
-            "Wave 20 expected 79 presets in PRESET_CATALOG, found {}",
+            "Wave 20 expected >= 79 presets in PRESET_CATALOG, found {}",
             PRESET_CATALOG.len()
         ));
     }

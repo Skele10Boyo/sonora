@@ -404,6 +404,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let oled_w = clamp(u_cam.stage_fx.y, 0.0, 1.0);
 
     var plinth_ao = ao;
+    var plinth_wall_shade = 1.0;
     if (is_plinth && studio_mode) {
         // Use clean geometric normals & unoccluded baked AO so split baked-bench slabs
         // never leak chassis brush lines or silkscreen watermarks onto studio plinths.
@@ -411,23 +412,25 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         ndv = max(dot(N, V), 0.001);
         plinth_ao = 1.0;
 
+        let side_wall = 1.0 - smoothstep(0.15, 0.65, abs(n_geom.y));
         let px = in.world_pos.x;
         let pz = in.world_pos.z;
+        let pz_g = pz + in.world_pos.y * side_wall * 1.35;
 
         // 0: Obsidian Reference Slate micro-mineral basalt grain
-        let slate_n = value_noise(vec2<f32>(px * 42.0, pz * 42.0)) * 0.65
-            + value_noise(vec2<f32>(px * 115.0 + 3.1, pz * 115.0 - 1.7)) * 0.35;
+        let slate_n = value_noise(vec2<f32>(px * 42.0, pz_g * 42.0)) * 0.65
+            + value_noise(vec2<f32>(px * 115.0 + 3.1, pz_g * 115.0 - 1.7)) * 0.35;
         let slate_mod = mix(0.80, 1.24, slate_n);
 
         // 1: Kissaten Walnut longitudinal heartwood & cathedral grain
-        let warp = value_noise(vec2<f32>(px * 6.5, pz * 24.0)) * 2.2
-            + value_noise(vec2<f32>(px * 18.0 + 4.0, pz * 62.0)) * 0.45;
-        let ring = 0.5 + 0.5 * sin(pz * 145.0 + warp * 4.8 + px * 5.2);
-        let pore = value_noise(vec2<f32>(px * 28.0, pz * 240.0));
+        let warp = value_noise(vec2<f32>(px * 6.5, pz_g * 24.0)) * 2.2
+            + value_noise(vec2<f32>(px * 18.0 + 4.0, pz_g * 62.0)) * 0.45;
+        let ring = 0.5 + 0.5 * sin(pz_g * 145.0 + warp * 4.8 + px * 5.2);
+        let pore = value_noise(vec2<f32>(px * 28.0, pz_g * 240.0));
         let walnut_mod = mix(0.42, 1.48, ring * 0.72 + pore * 0.28);
 
         // 2: Cleanroom Titanium bead-blasted micro-grain + subtle 60 mm metrology datum grid
-        let ti_n = value_noise(vec2<f32>(px * 180.0, pz * 95.0));
+        let ti_n = value_noise(vec2<f32>(px * 180.0, pz_g * 95.0));
         let gx = abs(fract(px / 0.060 + 0.5) - 0.5) * 0.060;
         let gz = abs(fract(pz / 0.060 + 0.5) - 0.5) * 0.060;
         let grid_line = (1.0 - smoothstep(0.00025, 0.00095, min(gx, gz))) * smoothstep(0.5, 0.9, n_geom.y);
@@ -438,8 +441,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 
         let obsidian_w = max(1.0 - walnut_w - titanium_w - oled_w, 0.0);
         let grain_mod = slate_mod * obsidian_w + walnut_mod * walnut_w + ti_mod * titanium_w + oled_mod * oled_w;
+        let eff_grain = mix(grain_mod, 0.82, side_wall * 0.68);
 
-        base_color = u_cam.plinth_albedo.rgb * grain_mod;
+        base_color = u_cam.plinth_albedo.rgb * eff_grain;
         roughness = clamp(
             u_cam.plinth_albedo.a
                 + (pore - 0.5) * 0.16 * walnut_w
@@ -448,10 +452,12 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             0.12,
             0.96,
         );
+        roughness = mix(roughness, max(roughness, 0.80), side_wall);
         metallic = clamp(u_cam.stage_rim.w, 0.0, 0.95);
-        clearcoat = clamp(u_cam.stage_key.w, 0.0, 1.0);
+        clearcoat = clamp(u_cam.stage_key.w, 0.0, 1.0) * (1.0 - side_wall * 0.92);
         cc_rough = mix(0.26, 0.14, walnut_w);
         aniso = titanium_w * 0.55;
+        plinth_wall_shade = mix(1.0, 0.28, side_wall);
 
         // Contact-hardening shadow & AO beneath the console footprint (slightly offset opposite key light)
         let f_cx = u_cam.chassis_foot.x;
@@ -758,7 +764,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     }
 
     // Apply contact-hardening shadow/AO to direct studio lights beneath the console footprint
-    Lo = Lo * plinth_contact_ao + bounce_spill;
+    Lo = Lo * plinth_contact_ao * plinth_wall_shade + bounce_spill;
 
     // Split-sum Studio Softbox IBL with subtle bent-normal anisotropy for turned metal crowns
     var R = reflect(-V, N);
@@ -778,7 +784,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         wangan_mode,
     );
     var ambient = (kd_ibl * irr * base_color + pref * (F_ibl * brdf.x + brdf.y))
-        * plinth_ao * ibl_mult * plinth_contact_ao;
+        * plinth_ao * ibl_mult * plinth_contact_ao * plinth_wall_shade;
 
     // Analytical floor bounce darkening
     if (R.y < 0.0) {

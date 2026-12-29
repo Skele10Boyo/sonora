@@ -1913,14 +1913,16 @@ impl PbrSharedPipeline {
             let z0 = chassis_min.z - pad_z_back;
             let z1 = chassis_max.z + pad_z_front;
 
-            let mut p_verts: Vec<VertexPbr> = Vec::with_capacity(24);
-            let mut p_idxs: Vec<u32> = Vec::with_capacity(36);
-            let mut push_quad = |c: [[f32; 3]; 4], n: [f32; 3], t: [f32; 4]| {
+            let c = 0.0022_f32.min(0.25 * (y1 - y0));
+            let s = std::f32::consts::FRAC_1_SQRT_2;
+            let mut p_verts: Vec<VertexPbr> = Vec::with_capacity(40);
+            let mut p_idxs: Vec<u32> = Vec::with_capacity(60);
+            let mut push_quad = |c_pts: [[f32; 3]; 4], n: [f32; 3], t: [f32; 4]| {
                 let base = p_verts.len() as u32;
                 let uvs = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
                 for i in 0..4 {
                     p_verts.push(VertexPbr {
-                        pos: c[i],
+                        pos: c_pts[i],
                         normal: n,
                         tangent: t,
                         uv: uvs[i],
@@ -1928,13 +1930,18 @@ impl PbrSharedPipeline {
                 }
                 p_idxs.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
             };
-            // Outward CCW faces
-            push_quad([[x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0]], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0, 1.0]); // +Y
-            push_quad([[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]], [0.0, -1.0, 0.0], [1.0, 0.0, 0.0, 1.0]); // -Y
-            push_quad([[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0, 1.0]); // +Z
-            push_quad([[x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0]], [0.0, 0.0, -1.0], [-1.0, 0.0, 0.0, 1.0]); // -Z
-            push_quad([[x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1]], [1.0, 0.0, 0.0], [0.0, 0.0, -1.0, 1.0]); // +X
-            push_quad([[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 1.0]); // -X
+            // Outward CCW faces with 2.2 mm 45-deg top perimeter micro-chamfer
+            push_quad([[x0 + c, y1, z1 - c], [x1 - c, y1, z1 - c], [x1 - c, y1, z0 + c], [x0 + c, y1, z0 + c]], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0, 1.0]); // +Y top inner
+            push_quad([[x0, y1 - c, z1], [x1, y1 - c, z1], [x1 - c, y1, z1 - c], [x0 + c, y1, z1 - c]], [0.0, s, s], [1.0, 0.0, 0.0, 1.0]); // +Z/+Y chamfer
+            push_quad([[x1, y1 - c, z0], [x0, y1 - c, z0], [x0 + c, y1, z0 + c], [x1 - c, y1, z0 + c]], [0.0, s, -s], [-1.0, 0.0, 0.0, 1.0]); // -Z/+Y chamfer
+            push_quad([[x1, y1 - c, z1], [x1, y1 - c, z0], [x1 - c, y1, z0 + c], [x1 - c, y1, z1 - c]], [s, s, 0.0], [0.0, 0.0, -1.0, 1.0]); // +X/+Y chamfer
+            push_quad([[x0, y1 - c, z0], [x0, y1 - c, z1], [x0 + c, y1, z1 - c], [x0 + c, y1, z0 + c]], [-s, s, 0.0], [0.0, 0.0, 1.0, 1.0]); // -X/+Y chamfer
+            push_quad([[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]], [0.0, -1.0, 0.0], [1.0, 0.0, 0.0, 1.0]); // -Y bottom
+            push_quad([[x0, y0, z1], [x1, y0, z1], [x1, y1 - c, z1], [x0, y1 - c, z1]], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0, 1.0]); // +Z wall
+            push_quad([[x1, y0, z0], [x0, y0, z0], [x0, y1 - c, z0], [x1, y1 - c, z0]], [0.0, 0.0, -1.0], [-1.0, 0.0, 0.0, 1.0]); // -Z wall
+            push_quad([[x1, y0, z1], [x1, y0, z0], [x1, y1 - c, z0], [x1, y1 - c, z1]], [1.0, 0.0, 0.0], [0.0, 0.0, -1.0, 1.0]); // +X wall
+            push_quad([[x0, y0, z0], [x0, y0, z1], [x0, y1 - c, z1], [x0, y1 - c, z0]], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 1.0]); // -X wall
+            let plinth_tris = (p_idxs.len() / 3) as u32;
 
             let vertex_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("sonora_auto_plinth_vb"),
@@ -1998,7 +2005,7 @@ impl PbrSharedPipeline {
                 ],
             });
             mat_buffers.push(mat_buf);
-            total_triangles = total_triangles.saturating_add(12);
+            total_triangles = total_triangles.saturating_add(plinth_tris);
             batches.push(InstancedBatch {
                 vertex_buf,
                 index_buf,
@@ -2008,7 +2015,7 @@ impl PbrSharedPipeline {
                 dirty: false,
                 material_bind_group,
                 is_transparent: false,
-                triangle_count: 12,
+                triangle_count: plinth_tris,
             });
         }
 

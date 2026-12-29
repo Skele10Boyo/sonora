@@ -630,6 +630,50 @@ pub fn classify_control_name(name: &str) -> Option<ControlAction> {
         Some(ControlAction::ParametricEqBand(3))
     } else if name.starts_with("Switch_Ballistics") {
         Some(ControlAction::ToggleSurround)
+    } else if name.starts_with("Knob_Pitch") {
+        Some(ControlAction::ParametricEqBand(0))
+    } else if name.starts_with("Knob_RailPulse") {
+        Some(ControlAction::ParametricEqBand(2))
+    } else if name.starts_with("Knob_Halo") {
+        Some(ControlAction::Volume)
+    } else if name.starts_with("Switch_Chroma") {
+        Some(ControlAction::ToggleSurround)
+    } else if name.starts_with("Knob_Depth") {
+        Some(ControlAction::ParametricEqBand(1))
+    } else if name.starts_with("Knob_Bracket") {
+        Some(ControlAction::ParametricEqBand(3))
+    } else if name.starts_with("Knob_Mode") {
+        Some(ControlAction::ParametricEqBand(2))
+    } else if name.starts_with("Knob_Symmetry") {
+        Some(ControlAction::ParametricEqBand(0))
+    } else if name.starts_with("Knob_Filament") {
+        Some(ControlAction::ParametricEqBand(2))
+    } else if name.starts_with("Switch_Gradient") {
+        Some(ControlAction::ToggleSurround)
+    } else if name.starts_with("Knob_Cascade") {
+        Some(ControlAction::ParametricEqBand(0))
+    } else if name.starts_with("Knob_LaserFrame") {
+        Some(ControlAction::Volume)
+    } else if name.starts_with("Knob_AmberCore") {
+        Some(ControlAction::ParametricEqBand(2))
+    } else if name.starts_with("Switch_Reticle") {
+        Some(ControlAction::ToggleDbfb)
+    } else if name.starts_with("Knob_BusGain") {
+        Some(ControlAction::Volume)
+    } else if name.starts_with("Knob_TracePulse") {
+        Some(ControlAction::ParametricEqBand(1))
+    } else if name.starts_with("Knob_SolderGlint") {
+        Some(ControlAction::ParametricEqBand(3))
+    } else if name.starts_with("Switch_Ledger") {
+        Some(ControlAction::ToggleSurround)
+    } else if name.starts_with("Knob_Translucency") {
+        Some(ControlAction::Volume)
+    } else if name.starts_with("Knob_TraceShadow") {
+        Some(ControlAction::ParametricEqBand(1))
+    } else if name.starts_with("Knob_PeakGold") {
+        Some(ControlAction::ParametricEqBand(3))
+    } else if name.starts_with("Knob_AsicClock") {
+        Some(ControlAction::ParametricEqBand(2))
     } else if name.starts_with("Button_Mode") {
         Some(ControlAction::SelectVenue(SoundfieldVenue::Studio))
     } else if name.starts_with("Button_Peak") {
@@ -1585,5 +1629,31 @@ mod tests {
 
         let a_exp = project_control_anchor_offset(&moved, &cam, 1920.0, 1080.0, tier2_off).unwrap();
         assert!(ray_intersect_controls_offset(&[moved], (a_exp.0, a_exp.1), (1920.0, 1080.0), &cam, tier2_off).is_some());
+    }
+
+    #[test]
+    fn wave21_control_names_classify_cleanly() {
+        let presets: [&[&str]; 6] = [
+            &["Knob_Pitch", "Knob_RailPulse", "Knob_Halo", "Switch_Chroma"],
+            &["Knob_Gain", "Knob_Depth", "Knob_Bracket", "Knob_Mode"],
+            &["Knob_Symmetry", "Knob_LaserGain", "Knob_Filament", "Switch_Gradient"],
+            &["Knob_Cascade", "Knob_LaserFrame", "Knob_AmberCore", "Switch_Reticle"],
+            &["Knob_BusGain", "Knob_TracePulse", "Knob_SolderGlint", "Switch_Ledger"],
+            &["Knob_Translucency", "Knob_TraceShadow", "Knob_PeakGold", "Knob_AsicClock"],
+        ];
+        for names in presets {
+            let mut seen = Vec::new();
+            for &name in names {
+                let action = classify_control_name(name)
+                    .unwrap_or_else(|| panic!("Wave 21 control `{name}` failed classify_control_name"));
+                assert!(
+                    !seen.contains(&action),
+                    "duplicate ControlAction {action:?} inside Wave 21 preset controls {names:?}"
+                );
+                seen.push(action);
+                let (lbl, _val) = format_control_callout(name, action, 0.5);
+                assert!(!lbl.is_empty(), "empty callout label for {name}");
+            }
+        }
     }
 }

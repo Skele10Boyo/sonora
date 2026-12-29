@@ -192,8 +192,14 @@ pub fn classify_preset_display_tech(preset: &PresetMetadata) -> VaultTechFilter 
         | HardwareDisplayKind::RtaClassicHifiVfd24
         | HardwareDisplayKind::RtaTungsten48Tube
         | HardwareDisplayKind::OpticsFiberMagiceye => VaultTechFilter::Vfd,
-        HardwareDisplayKind::FluidMatrixRta | HardwareDisplayKind::PhysUltrasonicLevitator => {
-            VaultTechFilter::Hdr
+        HardwareDisplayKind::FluidMatrixRta
+        | HardwareDisplayKind::PhysUltrasonicLevitator
+        | HardwareDisplayKind::VoxelPulseVoid
+        | HardwareDisplayKind::VoxelNoirShadowbox
+        | HardwareDisplayKind::VoxelHorizonMirror
+        | HardwareDisplayKind::VoxelCrystalStrata => VaultTechFilter::Hdr,
+        HardwareDisplayKind::PcbEnigBusRta | HardwareDisplayKind::PcbKaptonFlexAsic => {
+            VaultTechFilter::Led
         }
         _ => VaultTechFilter::Hdr,
     }
@@ -238,6 +244,8 @@ pub fn preset_wave_tag(index: usize) -> &'static str {
         "W16"
     } else if dk.is_wave20_physical_optics() {
         "W20"
+    } else if dk.is_wave21_voxel_pcb() {
+        "W21"
     } else {
         "REF"
     }
@@ -1502,7 +1510,7 @@ mod tests {
     #[test]
     fn vault_indexes_all_75_presets_and_fuzzy_searches() {
         let all = filter_vault_presets("", VaultTechFilter::All);
-        assert!(PRESET_CATALOG.len() >= 79);
+        assert!(PRESET_CATALOG.len() >= 85);
         assert_eq!(all.len(), PRESET_CATALOG.len());
         for f in VaultTechFilter::ALL
             .into_iter()

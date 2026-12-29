@@ -142,6 +142,12 @@ pub enum HardwareDisplayKind {
     KineticFlipdotRta,
     PhysUltrasonicLevitator,
     OpticsFiberMagiceye,
+    VoxelPulseVoid,
+    VoxelNoirShadowbox,
+    VoxelHorizonMirror,
+    VoxelCrystalStrata,
+    PcbEnigBusRta,
+    PcbKaptonFlexAsic,
 }
 
 impl HardwareDisplayKind {
@@ -315,6 +321,18 @@ impl HardwareDisplayKind {
                 | Self::KineticFlipdotRta
                 | Self::PhysUltrasonicLevitator
                 | Self::OpticsFiberMagiceye
+        )
+    }
+
+    pub const fn is_wave21_voxel_pcb(self) -> bool {
+        matches!(
+            self,
+            Self::VoxelPulseVoid
+                | Self::VoxelNoirShadowbox
+                | Self::VoxelHorizonMirror
+                | Self::VoxelCrystalStrata
+                | Self::PcbEnigBusRta
+                | Self::PcbKaptonFlexAsic
         )
     }
 }

@@ -16,6 +16,7 @@ pub mod scopes_wave13;
 pub mod scopes_wave14;
 pub mod sony_vfd_wave01;
 pub mod sony_vfd_wave02;
+pub mod wave21_voxel_pcb;
 
 pub use car_oel_wave04::{CarOelWave04Pipelines, CarOelWave04Runtime, CarWave04OelUniform};
 pub use car_vfd_wave03::{CarVfdWave03Pipelines, CarVfdWave03Runtime, CarWave03VfdUniform};
@@ -40,6 +41,9 @@ pub use ndsp_wave15::{NdspWave15Controller, NdspWave15Provider, NdspWave15Unifor
 pub use physical_optics_wave20::{
     Wave20PhysicalOpticsController, Wave20PhysicalOpticsProvider, Wave20Uniform, W20_DISP_H,
     W20_DISP_W,
+};
+pub use wave21_voxel_pcb::{
+    Wave21Uniform, Wave21VoxelPcbController, Wave21VoxelPcbProvider, W21_DISP_H, W21_DISP_W,
 };
 pub use rta_wave11::{RtaWave11Controller, RtaWave11Provider, RtaWave11Uniform};
 pub use rta_wave12::{RtaWave12Controller, RtaWave12Provider, RtaWave12Uniform};
@@ -480,7 +484,13 @@ impl HardwareDisplayCompute {
             | HardwareDisplayKind::FluidMatrixRta
             | HardwareDisplayKind::KineticFlipdotRta
             | HardwareDisplayKind::PhysUltrasonicLevitator
-            | HardwareDisplayKind::OpticsFiberMagiceye => return,
+            | HardwareDisplayKind::OpticsFiberMagiceye
+            | HardwareDisplayKind::VoxelPulseVoid
+            | HardwareDisplayKind::VoxelNoirShadowbox
+            | HardwareDisplayKind::VoxelHorizonMirror
+            | HardwareDisplayKind::VoxelCrystalStrata
+            | HardwareDisplayKind::PcbEnigBusRta
+            | HardwareDisplayKind::PcbKaptonFlexAsic => return,
             HardwareDisplayKind::VfdCyanCoral => {
                 (&self.vfd_pipeline, &self.bg_vfd, DISP_W_VFD, DISP_H_VFD)
             }
@@ -568,6 +578,15 @@ mod tests {
         ("optics_fiber_magiceye.wgsl", include_str!("../shaders/optics_fiber_magiceye.wgsl")),
     ];
 
+    const WAVE21_SHADERS: [(&str, &str); 6] = [
+        ("voxel_pulse_void.wgsl", include_str!("../shaders/voxel_pulse_void.wgsl")),
+        ("voxel_noir_shadowbox.wgsl", include_str!("../shaders/voxel_noir_shadowbox.wgsl")),
+        ("voxel_horizon_mirror.wgsl", include_str!("../shaders/voxel_horizon_mirror.wgsl")),
+        ("voxel_crystal_strata.wgsl", include_str!("../shaders/voxel_crystal_strata.wgsl")),
+        ("pcb_enig_bus_rta.wgsl", include_str!("../shaders/pcb_enig_bus_rta.wgsl")),
+        ("pcb_kapton_flex_asic.wgsl", include_str!("../shaders/pcb_kapton_flex_asic.wgsl")),
+    ];
+
     const RESERVED_WGSL_IDS: &[&str] = &[
         "sample", "target", "filter", "mod", "ref", "type", "move", "self", "super", "box",
         "final", "macro", "match", "override", "priv", "typeof", "unsized", "virtual", "yield",
@@ -607,5 +626,10 @@ mod tests {
     #[test]
     fn wave20_wgsl_has_zero_reserved_word_bindings() {
         assert_no_reserved_word_bindings(&WAVE20_SHADERS);
+    }
+
+    #[test]
+    fn wave21_wgsl_has_zero_reserved_word_bindings() {
+        assert_no_reserved_word_bindings(&WAVE21_SHADERS);
     }
 }

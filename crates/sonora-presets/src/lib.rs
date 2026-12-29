@@ -1082,6 +1082,124 @@ pub const WAVE20_PHYSICAL_OPTICS_IDS: [&str; 4] = [
     "optics-fiber-magiceye",
 ];
 
+const VOXEL_PULSE_VOID_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "voxel_density",
+        label: "Voxel Density",
+        kind: PresetParamKind::FloatSlider { min: 0.35, max: 1.65, default: 1.00, step: 0.05, unit: "x" },
+    },
+    PresetParamDescriptor {
+        id: "seam_rail_pulse",
+        label: "Seam Rail Pulse",
+        kind: PresetParamKind::FloatSlider { min: 0.15, max: 1.85, default: 1.05, step: 0.05, unit: "x" },
+    },
+    PresetParamDescriptor {
+        id: "volumetric_halo",
+        label: "Volumetric Halo",
+        kind: PresetParamKind::FloatSlider { min: 0.20, max: 1.80, default: 0.95, step: 0.05, unit: "x" },
+    },
+];
+
+const VOXEL_NOIR_SHADOWBOX_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "checker_depth",
+        label: "Checker Depth",
+        kind: PresetParamKind::FloatSlider { min: 0.35, max: 1.65, default: 1.00, step: 0.05, unit: "x" },
+    },
+    PresetParamDescriptor {
+        id: "bracket_hold",
+        label: "Bracket Hold",
+        kind: PresetParamKind::FloatSlider { min: 0.20, max: 1.80, default: 1.00, step: 0.05, unit: "x" },
+    },
+    PresetParamDescriptor {
+        id: "ice_ruby_balance",
+        label: "Ice / Ruby Balance",
+        kind: PresetParamKind::FloatSlider { min: 0.00, max: 1.00, default: 0.50, step: 0.05, unit: "" },
+    },
+];
+
+const VOXEL_HORIZON_MIRROR_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "datum_laser",
+        label: "Datum Laser",
+        kind: PresetParamKind::FloatSlider { min: 0.30, max: 1.85, default: 1.10, step: 0.05, unit: "x" },
+    },
+    PresetParamDescriptor {
+        id: "filament_glint",
+        label: "Filament Glint",
+        kind: PresetParamKind::FloatSlider { min: 0.15, max: 1.80, default: 0.95, step: 0.05, unit: "x" },
+    },
+    PresetParamDescriptor {
+        id: "spectral_span",
+        label: "Spectral Span",
+        kind: PresetParamKind::FloatSlider { min: 0.50, max: 1.40, default: 1.00, step: 0.05, unit: "x" },
+    },
+];
+
+const VOXEL_CRYSTAL_STRATA_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "strata_cascade",
+        label: "Strata Cascade",
+        kind: PresetParamKind::FloatSlider { min: 0.35, max: 1.65, default: 1.00, step: 0.05, unit: "x" },
+    },
+    PresetParamDescriptor {
+        id: "threshold_frame",
+        label: "Threshold Frame",
+        kind: PresetParamKind::FloatSlider { min: 0.15, max: 1.80, default: 1.05, step: 0.05, unit: "x" },
+    },
+    PresetParamDescriptor {
+        id: "crystal_bevel_tir",
+        label: "Crystal Bevel TIR",
+        kind: PresetParamKind::FloatSlider { min: 0.00, max: 1.50, default: 0.80, step: 0.05, unit: "x" },
+    },
+];
+
+const PCB_ENIG_BUS_RTA_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "trace_pulse",
+        label: "Trace Pulse",
+        kind: PresetParamKind::FloatSlider { min: 0.15, max: 1.85, default: 1.10, step: 0.05, unit: "x" },
+    },
+    PresetParamDescriptor {
+        id: "enig_specular",
+        label: "ENIG Specular",
+        kind: PresetParamKind::FloatSlider { min: 0.25, max: 1.80, default: 1.05, step: 0.05, unit: "x" },
+    },
+    PresetParamDescriptor {
+        id: "via_halo",
+        label: "Via Halo",
+        kind: PresetParamKind::FloatSlider { min: 0.10, max: 1.60, default: 0.85, step: 0.05, unit: "x" },
+    },
+];
+
+const PCB_KAPTON_FLEX_ASIC_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "kapton_scatter",
+        label: "Kapton Scatter",
+        kind: PresetParamKind::FloatSlider { min: 0.25, max: 1.85, default: 1.05, step: 0.05, unit: "x" },
+    },
+    PresetParamDescriptor {
+        id: "copper_contrast",
+        label: "Copper Contrast",
+        kind: PresetParamKind::FloatSlider { min: 0.25, max: 1.85, default: 1.05, step: 0.05, unit: "x" },
+    },
+    PresetParamDescriptor {
+        id: "ice_gold_split",
+        label: "Ice / Gold Split",
+        kind: PresetParamKind::FloatSlider { min: 0.25, max: 0.90, default: 0.62, step: 0.05, unit: "" },
+    },
+];
+
+/// Wave 21 Volumetric Voxel-Light Quartet + Exposed PCB & Flex-Circuit Duo (79 -> 85 strict presets).
+pub const WAVE21_VOXEL_PCB_IDS: [&str; 6] = [
+    "voxel-pulse-void",
+    "voxel-noir-shadowbox",
+    "voxel-horizon-mirror",
+    "voxel-crystal-strata",
+    "pcb-enig-bus-rta",
+    "pcb-kapton-flex-asic",
+];
+
 /// Diagnostic showcase kept available strictly for Stage F3's verification test harness.
 /// Intentionally excluded from the user-facing `PRESET_CATALOG`.
 pub const F3_DIAGNOSTIC_PRESET: PresetMetadata = PresetMetadata {
@@ -2813,6 +2931,132 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         bounds: DECK_BOUNDS,
         params: OPTICS_FIBER_MAGICEYE_PARAMS,
     },
+    PresetMetadata {
+        id: "voxel-pulse-void",
+        title: "Voxel Pulse Void",
+        subtitle: "3D Perspective Micro-LED Point Cloud · Seam Vector Rails & Obsidian Frame",
+        realm: VisualRealm::HarmonicOptics,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::VoxelPulseVoid,
+        glb_path: Some("assets/models/voxel_pulse_void.glb"),
+        material_set: "obsidian_titanium_voxel_void",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.0, 0.008),
+            yaw_rad: 0.07,
+            pitch_rad: -0.10,
+            distance: 0.66,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: VOXEL_PULSE_VOID_PARAMS,
+    },
+    PresetMetadata {
+        id: "voxel-noir-shadowbox",
+        title: "Precision Noir Shadowbox",
+        subtitle: "Staggered Ruby/Ice 3D Voxel Matrix · 22mm Cavity & Floating Staple Brackets",
+        realm: VisualRealm::HarmonicOptics,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::VoxelNoirShadowbox,
+        glb_path: Some("assets/models/voxel_noir_shadowbox.glb"),
+        material_set: "charcoal_stainless_shadowbox",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.0, 0.008),
+            yaw_rad: 0.07,
+            pitch_rad: -0.11,
+            distance: 0.68,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: VOXEL_NOIR_SHADOWBOX_PARAMS,
+    },
+    PresetMetadata {
+        id: "voxel-horizon-mirror",
+        title: "Voxel Horizon Mirror",
+        subtitle: "Bi-Symmetric 3D Point-Cloud Monoliths · Dual Red Laser Datum & Clamps",
+        realm: VisualRealm::OpticalShaders,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::VoxelHorizonMirror,
+        glb_path: Some("assets/models/voxel_horizon_mirror.glb"),
+        material_set: "obsidian_gunmetal_horizon",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.0, 0.008),
+            yaw_rad: 0.06,
+            pitch_rad: -0.09,
+            distance: 0.69,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: VOXEL_HORIZON_MIRROR_PARAMS,
+    },
+    PresetMetadata {
+        id: "voxel-crystal-strata",
+        title: "Voxel Crystal Strata",
+        subtitle: "45° Smoked-Borosilicate Monolith · 5-Tier 3D Z-Cascade & Red Reticles",
+        realm: VisualRealm::HarmonicOptics,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::VoxelCrystalStrata,
+        glb_path: Some("assets/models/voxel_crystal_strata.glb"),
+        material_set: "smoked_crystal_titanium",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.0, 0.008),
+            yaw_rad: 0.08,
+            pitch_rad: -0.11,
+            distance: 0.67,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: VOXEL_CRYSTAL_STRATA_PARAMS,
+    },
+    PresetMetadata {
+        id: "pcb-enig-bus-rta",
+        title: "ENIG-32 Gold Bus PCB RTA",
+        subtitle: "Matte-Black FR-4 · 24k Gold Serpentine Bus, 0402 SMDs & Ceramic ASIC",
+        realm: VisualRealm::LabMastering,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::PcbEnigBusRta,
+        glb_path: Some("assets/models/pcb_enig_bus_rta.glb"),
+        material_set: "obsidian_enig_gold_fr4",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.001, 0.008),
+            yaw_rad: 0.07,
+            pitch_rad: -0.11,
+            distance: 0.69,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: PCB_ENIG_BUS_RTA_PARAMS,
+    },
+    PresetMetadata {
+        id: "pcb-kapton-flex-asic",
+        title: "Kapton HN Flex & Ceramic ASIC",
+        subtitle: "Translucent Amber Polyimide · Rolled Copper Bus & Open-Cavity Gold Die",
+        realm: VisualRealm::LabMastering,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::PcbKaptonFlexAsic,
+        glb_path: Some("assets/models/pcb_kapton_flex_asic.glb"),
+        material_set: "gunmetal_kapton_alumina",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.001, 0.008),
+            yaw_rad: 0.07,
+            pitch_rad: -0.11,
+            distance: 0.70,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: PCB_KAPTON_FLEX_ASIC_PARAMS,
+    },
 ];
 
 pub fn presets_in_realm(realm: VisualRealm) -> Vec<&'static PresetMetadata> {
@@ -2830,7 +3074,7 @@ mod tests {
 
     #[test]
     fn catalog_exposes_seventy_five_bespoke_presets_without_diagnostic_placeholders() {
-        assert_eq!(PRESET_CATALOG.len(), 79, "expected 79 active bespoke presets");
+        assert_eq!(PRESET_CATALOG.len(), 85, "expected 85 active bespoke presets");
         for id in F4_GOLDEN_IDS {
             assert!(
                 find_preset_by_id(id).is_some(),
@@ -2958,6 +3202,15 @@ mod tests {
                 p.params.len(),
                 3,
                 "Wave 20 preset {id} must declare exactly 3 functional Shift+A params"
+            );
+        }
+        for id in WAVE21_VOXEL_PCB_IDS {
+            let p = find_preset_by_id(id)
+                .unwrap_or_else(|| panic!("missing Wave 21 Voxel/PCB preset {id}"));
+            assert_eq!(
+                p.params.len(),
+                3,
+                "Wave 21 preset {id} must declare exactly 3 functional Shift+A params"
             );
         }
         assert_eq!(WAVE17A_COHORT_A_IDS.len(), 23);
