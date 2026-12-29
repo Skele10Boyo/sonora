@@ -7,21 +7,23 @@ use std::time::Instant;
 use sonora_app::SonoraApp;
 use sonora_audio::{SonoraAudioRuntime, SynthSignalMode};
 use sonora_core::{
-    AcousticDvrRing, DspChainState, EqChannel, GhostReferenceMode, GhostReferenceState,
-    KeyEvent as CoreKeyEvent, PresetMetadata, PresetParamValue, TripodOrbitCamera,
-    SEQ_7_TO_ISO_10_IDX,
+    default_studio_config_path, AcousticDvrRing, DspChainState, EqChannel, GhostReferenceMode,
+    GhostReferenceState, KeyEvent as CoreKeyEvent, PresetMetadata, PresetParamValue,
+    StudioConfigStore, StudioSceneSlot, StudioVisualConfig, TripodOrbitCamera,
+    SEQ_7_TO_ISO_10_IDX, STUDIO_SCENE_SLOT_COUNT,
 };
-use sonora_presets::PRESET_CATALOG;
+use sonora_presets::{find_preset_by_id, PRESET_CATALOG};
 use sonora_render::{
     apply_magnetic_center_detent, classify_control_widget_kind, control_default_norm,
     control_is_bipolar, format_control_callout, project_control_anchor_offset,
     project_watchmaker_tier_anchors, ray_intersect_controls_offset, ControlAction,
-    ControlSpringReset, ControlWidgetKind, FrameCapMode, SonoraRenderer,
+    ControlKinematicsKind, ControlSpringReset, ControlWidgetKind, FrameCapMode, SonoraRenderer,
 };
 use sonora_ui::{
     compute_studio_layout, dsp_bypass_button_rect, dsp_eq_band_rect, dsp_ref_chip_rect,
-    dsp_venue_pill_rect, dvr_scrub_norm_at, filter_vault_presets, tuning_param_slider_rect,
-    vault_row_rect, vault_visible_row_count, DiegeticCalloutState, StudioUiOverlay, StudioUiState,
+    dsp_venue_pill_rect, dvr_scrub_norm_at, filter_vault_presets_with_favorites,
+    tuning_param_slider_rect, vault_row_rect, vault_row_star_rect, vault_scene_slot_rect,
+    vault_visible_row_count, DiegeticCalloutState, StudioUiOverlay, StudioUiState,
     VaultTechFilter, WatchmakerTierCallout, DSP_DRAWER_VENUES,
 };
 use winit::application::ApplicationHandler;
@@ -80,6 +82,9 @@ struct WindowedState {
     dvr: AcousticDvrRing,
     dvr_dragging: bool,
     ghost_ref: GhostReferenceState,
+    studio_config: StudioVisualConfig,
+    studio_store: StudioConfigStore,
+    pressed_button_idx: Option<usize>,
 }
 
 impl WindowedState {
@@ -87,7 +92,163 @@ impl WindowedState {
         self.camera.set_drawer_open(self.ui_state.has_open_drawer());
     }
 
+    fn current_window_custom_params(&self) -> [f32; 3] {
+        let p = &PRESET_CATALOG[self.preset_index % PRESET_CATALOG.len()];
+        let mut out = [0.5_f32; 3];
+        for (i, desc) in p.params.iter().take(3).enumerate() {
+            let v = self
+                .active_param_values
+                .iter()
+                .find(|(k, _)| *k == desc.id)
+                .map(|(_, v)| *v)
+                .unwrap_or_else(|| desc.kind.default_value());
+            out[i] = desc.kind.to_normalized(v).clamp(0.0, 1.0);
+        }
+        out
+    }
+
+    fn apply_window_custom_params(&mut self, arr: [f32; 3], immediate: bool) {
+        let p = &PRESET_CATALOG[self.preset_index % PRESET_CATALOG.len()];
+        for (i, &norm) in arr.iter().enumerate() {
+            if let Some(desc) = p.params.get(i) {
+                let val = desc.kind.from_normalized(norm.clamp(0.0, 1.0));
+                if let Some(slot) = self
+                    .active_param_values
+                    .iter_mut()
+                    .find(|(k, _)| *k == desc.id)
+                {
+                    slot.1 = val;
+                } else {
+                    self.active_param_values.push((desc.id, val));
+                }
+            }
+        }
+        self.ui_state.tuning_params = format_window_params(p, &self.active_param_values);
+        self.renderer.apply_preset_params(&self.active_param_values);
+        if let Some(scene) = self.renderer.active_scene.as_mut() {
+            scene.apply_custom_params_kinematics(&self.renderer.queue, arr, immediate);
+        }
+    }
+
+    fn sync_ui_from_studio_config(&mut self) {
+        self.ui_state.favorites = self.studio_config.favorites.iter().cloned().collect();
+        self.ui_state.scene_slots = self.studio_config.scenes.clone();
+    }
+
+    fn save_studio_visual_config(&mut self) {
+        let cur_id = PRESET_CATALOG[self.preset_index % PRESET_CATALOG.len()]
+            .id
+            .to_string();
+        self.studio_config.last_preset_id = cur_id.clone();
+        self.studio_config.last_plinth_kind = self.renderer.studio_plinth();
+        self.studio_config
+            .per_preset_params
+            .insert(cur_id, self.current_window_custom_params());
+        *self.studio_store.config_mut() = self.studio_config.clone();
+        let _ = self.studio_store.persist();
+    }
+
+    fn toggle_favorite_by_id(&mut self, preset_id: &str) {
+        let added = self.studio_config.toggle_favorite(preset_id);
+        self.sync_ui_from_studio_config();
+        self.ui_state.trigger_status_flash(
+            if added {
+                "FAVORITE ADDED"
+            } else {
+                "FAVORITE REMOVED"
+            },
+            1.1,
+        );
+        self.save_studio_visual_config();
+    }
+
+    fn save_window_scene_slot(&mut self, slot_idx: usize) {
+        if slot_idx >= STUDIO_SCENE_SLOT_COUNT {
+            return;
+        }
+        let cur_id = PRESET_CATALOG[self.preset_index % PRESET_CATALOG.len()]
+            .id
+            .to_string();
+        let slot = StudioSceneSlot {
+            name: format!("SCENE {:02}", slot_idx + 1),
+            preset_id: cur_id,
+            plinth_kind: self.renderer.studio_plinth(),
+            custom_params: self.current_window_custom_params(),
+            camera_yaw_rad: self.camera.yaw_rad,
+            camera_pitch_rad: self.camera.pitch_rad,
+            camera_distance: self.camera.distance,
+            ghost_ref_mode: self.ghost_ref.mode(),
+        };
+        self.studio_config.scenes[slot_idx] = Some(slot);
+        self.sync_ui_from_studio_config();
+        self.ui_state
+            .trigger_status_flash(format!("SCENE {:02} SAVED", slot_idx + 1), 1.4);
+        self.save_studio_visual_config();
+    }
+
+    fn recall_window_scene_slot(&mut self, slot_idx: usize) {
+        let Some(slot) = self
+            .studio_config
+            .scenes
+            .get(slot_idx)
+            .and_then(|s| s.clone())
+        else {
+            return;
+        };
+        let Some(preset) = find_preset_by_id(&slot.preset_id) else {
+            return;
+        };
+        let target_idx = PRESET_CATALOG
+            .iter()
+            .position(|p| p.id == preset.id)
+            .unwrap_or(self.preset_index);
+        if target_idx != self.preset_index {
+            self.switch_preset(target_idx);
+        }
+        self.renderer.set_studio_plinth(slot.plinth_kind, false);
+        self.ui_state.studio_plinth = slot.plinth_kind;
+        self.apply_window_custom_params(slot.custom_params, false);
+        self.ghost_ref
+            .set_mode(slot.ghost_ref_mode, Some(self.dvr.active_snapshot()));
+        self.ui_state.ghost_ref = self.ghost_ref.evaluate(self.dvr.active_snapshot());
+        self.renderer.sync_ghost_reference(&self.ui_state.ghost_ref);
+        self.camera
+            .glide_to_pose(slot.camera_yaw_rad, slot.camera_pitch_rad, slot.camera_distance);
+        self.ui_state
+            .trigger_status_flash(format!("SCENE {:02} RECALLED", slot_idx + 1), 1.2);
+    }
+
+    fn trigger_f12_capture(&mut self) {
+        let preset_id = PRESET_CATALOG[self.preset_index % PRESET_CATALOG.len()].id;
+        let snap = self.dvr.active_snapshot().clone();
+        match self.renderer.capture_clean_gallery_png(
+            self.surface_cfg.width,
+            self.surface_cfg.height,
+            &self.camera,
+            &snap,
+            preset_id,
+            None,
+        ) {
+            Ok((path, _pixels, _tel)) => {
+                eprintln!("[F12] Saved clean gallery frame: {}", path.display());
+                self.ui_state.trigger_status_flash("FRAME CAPTURED", 0.320);
+            }
+            Err(err) => {
+                eprintln!("[F12] Capture failed: {err}");
+                self.ui_state.trigger_status_flash("CAPTURE FAILED", 1.2);
+            }
+        }
+    }
+
     fn switch_preset(&mut self, next_idx: usize) {
+        let prev_id = PRESET_CATALOG[self.preset_index % PRESET_CATALOG.len()]
+            .id
+            .to_string();
+        let prev_params = self.current_window_custom_params();
+        self.studio_config
+            .per_preset_params
+            .insert(prev_id, prev_params);
+
         self.preset_index = next_idx % PRESET_CATALOG.len();
         let p = &PRESET_CATALOG[self.preset_index];
         self.camera.set_home(p.tripod, p.bounds, true);
@@ -96,6 +257,7 @@ impl WindowedState {
         self.active_eq_band_drag = None;
         self.active_control = None;
         self.hovered_control_idx = None;
+        self.pressed_button_idx = None;
         self.active_spring_reset = None;
         self.ui_state.preset_id = p.id.into();
         self.ui_state.preset_index = self.preset_index;
@@ -106,7 +268,12 @@ impl WindowedState {
         self.ui_state.control_hovered_or_dragged = false;
         self.ui_state.trigger_preset_dissolve();
         let _ = self.renderer.load_preset(p);
-        self.renderer.apply_preset_params(&self.active_param_values);
+        if let Some(&saved) = self.studio_config.per_preset_params.get(p.id) {
+            self.apply_window_custom_params(saved, true);
+        } else {
+            self.renderer.apply_preset_params(&self.active_param_values);
+        }
+        self.save_studio_visual_config();
     }
 
     fn update_callout_for_control(&mut self, control_idx: usize, norm_val: f32, engaged: bool) {
@@ -181,6 +348,10 @@ impl WindowedState {
                 }
                 self.ui_state.tuning_params = format_window_params(p, &self.active_param_values);
                 self.renderer.apply_preset_params(&self.active_param_values);
+                let arr = self.current_window_custom_params();
+                if let Some(scene) = self.renderer.active_scene.as_mut() {
+                    scene.apply_custom_params_kinematics(&self.renderer.queue, arr, false);
+                }
             }
         }
     }
@@ -535,20 +706,46 @@ impl ApplicationHandler for SonoraWinitApp {
         };
         surface.configure(&renderer.device, &surface_cfg);
 
-        let p0 = &PRESET_CATALOG[0];
+        let studio_store = default_studio_config_path()
+            .map(StudioConfigStore::open_path)
+            .unwrap_or_else(StudioConfigStore::new_in_memory);
+        let studio_config = studio_store.config().clone();
+        let initial_idx = PRESET_CATALOG
+            .iter()
+            .position(|p| p.id == studio_config.last_preset_id)
+            .unwrap_or(0);
+        let p0 = &PRESET_CATALOG[initial_idx];
         let _ = renderer.load_preset(p0);
+        renderer.set_studio_plinth(studio_config.last_plinth_kind, true);
         renderer.start_power_on_ceremony();
         let ui = StudioUiOverlay::new(&renderer.device, &renderer.queue, fmt);
+        // Hard cold-boot invariant: audio always starts strictly in SOURCE DIRECT (DRY).
         let dry = DspChainState::cold_boot_from_session(None);
         let audio = SonoraAudioRuntime::start_synthetic_background(48_000, SynthSignalMode::ReferenceMasterMix);
-        let active_param_values = default_window_params(p0);
+        let mut active_param_values = default_window_params(p0);
+        if let Some(&saved) = studio_config.per_preset_params.get(p0.id) {
+            for (i, &norm) in saved.iter().enumerate() {
+                if let Some(desc) = p0.params.get(i) {
+                    let val = desc.kind.from_normalized(norm.clamp(0.0, 1.0));
+                    if let Some(slot) = active_param_values.iter_mut().find(|(k, _)| *k == desc.id) {
+                        slot.1 = val;
+                    }
+                }
+            }
+            renderer.apply_preset_params(&active_param_values);
+            if let Some(scene) = renderer.active_scene.as_mut() {
+                scene.apply_custom_params_kinematics(&renderer.queue, saved, true);
+            }
+        }
         let ui_state = StudioUiState {
             preset_id: p0.id.into(),
-            preset_index: 0,
+            preset_index: initial_idx,
             preset_title: p0.title.into(),
             preset_realm: p0.realm,
             studio_plinth: renderer.studio_plinth(),
             dsp_bypass: dry.dsp_bypass,
+            favorites: studio_config.favorites.iter().cloned().collect(),
+            scene_slots: studio_config.scenes.clone(),
             tuning_params: format_window_params(p0, &active_param_values),
             ..StudioUiState::default()
         };
@@ -564,7 +761,7 @@ impl ApplicationHandler for SonoraWinitApp {
             ui_state,
             camera,
             audio,
-            preset_index: 0,
+            preset_index: initial_idx,
             active_param_values,
             active_param_slider: None,
             active_eq_band_drag: None,
@@ -583,6 +780,9 @@ impl ApplicationHandler for SonoraWinitApp {
             dvr: AcousticDvrRing::new(),
             dvr_dragging: false,
             ghost_ref: GhostReferenceState::new(),
+            studio_config,
+            studio_store,
+            pressed_button_idx: None,
         });
     }
 
@@ -644,7 +844,7 @@ impl ApplicationHandler for SonoraWinitApp {
                     st.active_spring_reset = None;
                     st.ui_state.control_hovered_or_dragged = true;
                     if let Some(scene) = st.renderer.active_scene.as_mut() {
-                        scene.set_control_visual(&st.renderer.queue, idx, snapped_v, true);
+                        scene.set_control_target(idx, snapped_v, true);
                     }
                     st.apply_control(action, snapped_v);
                     st.update_callout_for_control(idx, snapped_v, true);
@@ -753,6 +953,7 @@ impl ApplicationHandler for SonoraWinitApp {
                                 } else if layout.plinth_cell_rect.is_some_and(|r| r.contains(px, py)) {
                                     let next = st.renderer.cycle_studio_plinth();
                                     st.ui_state.studio_plinth = next;
+                                    st.save_studio_visual_config();
                                     st.window.set_title(&format!(
                                         "Sonora Native — Mastering DSP & 3D Studio [{}]",
                                         next.label()
@@ -760,42 +961,70 @@ impl ApplicationHandler for SonoraWinitApp {
                                 }
                             }
 
-                            // 2. Centered Ctrl+K 75-Preset Vault clicks
+                            // 2. Centered Ctrl+K Preset Vault clicks (tabs, 8-slot Scene Strip, star glyphs, rows)
                             if !consumed_ui && st.ui_state.is_vault_open() {
                                 if let Some(vr) = layout.atlas_drawer_rect {
                                     if vr.contains(px, py) {
                                         consumed_ui = true;
+                                        let mut handled_inner = false;
                                         for (ti, tr_tab) in layout.realm_tabs.iter().enumerate() {
                                             if tr_tab.contains(px, py) {
                                                 st.ui_state.vault_filter = VaultTechFilter::ALL[ti];
                                                 st.ui_state.vault_selected_row = 0;
                                                 st.ui_state.vault_scroll_offset = 0;
+                                                handled_inner = true;
                                                 break;
                                             }
                                         }
-                                        let matches = filter_vault_presets(
-                                            &st.ui_state.vault_query,
-                                            st.ui_state.vault_filter,
-                                        );
-                                        let max_rows = vault_visible_row_count(vr);
-                                        let sel = st.ui_state.vault_selected_row.min(matches.len().saturating_sub(1));
-                                        let scroll = if sel >= st.ui_state.vault_scroll_offset + max_rows {
-                                            sel + 1 - max_rows
-                                        } else if sel < st.ui_state.vault_scroll_offset {
-                                            sel
-                                        } else {
-                                            st.ui_state.vault_scroll_offset
-                                        };
-                                        for vis_i in 0..max_rows {
-                                            let rr = vault_row_rect(vr, vis_i);
-                                            if rr.contains(px, py) {
-                                                if let Some(&cat_idx) = matches.get(scroll + vis_i) {
-                                                    st.switch_preset(cat_idx);
-                                                    st.ui_state.vault_open = false;
-                                                    st.ui_state.atlas_open = false;
-                                                    st.sync_drawer_camera_dolly();
+                                        if !handled_inner {
+                                            for si in 0..STUDIO_SCENE_SLOT_COUNT {
+                                                if vault_scene_slot_rect(vr, si).contains(px, py) {
+                                                    if st.modifiers.shift_key()
+                                                        || st.studio_config.scenes[si].is_none()
+                                                    {
+                                                        st.save_window_scene_slot(si);
+                                                    } else {
+                                                        st.recall_window_scene_slot(si);
+                                                        st.ui_state.vault_open = false;
+                                                        st.ui_state.atlas_open = false;
+                                                        st.sync_drawer_camera_dolly();
+                                                    }
+                                                    handled_inner = true;
+                                                    break;
                                                 }
-                                                break;
+                                            }
+                                        }
+                                        if !handled_inner {
+                                            let matches = filter_vault_presets_with_favorites(
+                                                &st.ui_state.vault_query,
+                                                st.ui_state.vault_filter,
+                                                &st.ui_state.favorites,
+                                            );
+                                            let max_rows = vault_visible_row_count(vr);
+                                            let sel = st.ui_state.vault_selected_row.min(matches.len().saturating_sub(1));
+                                            let scroll = if sel >= st.ui_state.vault_scroll_offset + max_rows {
+                                                sel + 1 - max_rows
+                                            } else if sel < st.ui_state.vault_scroll_offset {
+                                                sel
+                                            } else {
+                                                st.ui_state.vault_scroll_offset
+                                            };
+                                            for vis_i in 0..max_rows {
+                                                let rr = vault_row_rect(vr, vis_i);
+                                                if rr.contains(px, py) {
+                                                    if let Some(&cat_idx) = matches.get(scroll + vis_i) {
+                                                        if vault_row_star_rect(rr).contains(px, py) {
+                                                            let pid = PRESET_CATALOG[cat_idx].id;
+                                                            st.toggle_favorite_by_id(pid);
+                                                        } else {
+                                                            st.switch_preset(cat_idx);
+                                                            st.ui_state.vault_open = false;
+                                                            st.ui_state.atlas_open = false;
+                                                            st.sync_drawer_camera_dolly();
+                                                        }
+                                                    }
+                                                    break;
+                                                }
                                             }
                                         }
                                     } else {
@@ -934,8 +1163,23 @@ impl ApplicationHandler for SonoraWinitApp {
                                             | ControlAction::EqFlat
                                             | ControlAction::EqReverse
                                             | ControlAction::RecallEqPreset(_) => {
-                                                st.apply_control(hit.action, 1.0);
-                                                st.update_callout_for_control(hit.control_index, 1.0, true);
+                                                let mut next_norm = 1.0_f32;
+                                                if let Some(scene) = st.renderer.active_scene.as_mut() {
+                                                    let is_momentary = scene
+                                                        .kinematics
+                                                        .iter()
+                                                        .find(|k| k.control_index == hit.control_index)
+                                                        .is_some_and(|k| k.kind == ControlKinematicsKind::PushButton);
+                                                    if is_momentary {
+                                                        st.pressed_button_idx = Some(hit.control_index);
+                                                        next_norm = 1.0;
+                                                    } else {
+                                                        next_norm = if val > 0.5 { 0.0 } else { 1.0 };
+                                                    }
+                                                    scene.set_control_target(hit.control_index, next_norm, true);
+                                                }
+                                                st.apply_control(hit.action, next_norm);
+                                                st.update_callout_for_control(hit.control_index, next_norm, true);
                                             }
                                             _ => {
                                                 st.active_control = Some((hit.control_index, hit.action, val));
@@ -952,6 +1196,11 @@ impl ApplicationHandler for SonoraWinitApp {
                             st.dvr_dragging = false;
                             st.active_param_slider = None;
                             st.active_eq_band_drag = None;
+                            if let Some(btn_idx) = st.pressed_button_idx.take() {
+                                if let Some(scene) = st.renderer.active_scene.as_mut() {
+                                    scene.set_control_target(btn_idx, 0.0, false);
+                                }
+                            }
                             if st.active_control.take().is_some() && st.hovered_control_idx.is_none() {
                                 st.ui_state.control_hovered_or_dragged = false;
                                 if let Some(ref mut co) = st.ui_state.callout {
@@ -985,6 +1234,11 @@ impl ApplicationHandler for SonoraWinitApp {
                 let meta = st.modifiers.super_key();
 
                 if let PhysicalKey::Code(code) = event.physical_key {
+                    // F12 chrome-free Gallery Frame Capture fires everywhere (even inside Vault/drawer)
+                    if code == KeyCode::F12 {
+                        st.trigger_f12_capture();
+                        return;
+                    }
                     // Global panic bypass fires everywhere, even inside the Vault search field
                     if shift && !ctrl && !alt && !meta && code == KeyCode::KeyB {
                         let _ = sonora_core::GlobalShortcutRouter::classify(CoreKeyEvent::shift_b());
@@ -992,7 +1246,28 @@ impl ApplicationHandler for SonoraWinitApp {
                         st.ui_state.dsp_bypass = true;
                         return;
                     }
-                    // Ctrl+K toggles 75-Preset Vault everywhere
+                    // Ctrl+1..8 saves Studio Scene Slot; Alt+1..8 recalls (visual-only, zero audio change)
+                    let digit_slot = match code {
+                        KeyCode::Digit1 => Some(0),
+                        KeyCode::Digit2 => Some(1),
+                        KeyCode::Digit3 => Some(2),
+                        KeyCode::Digit4 => Some(3),
+                        KeyCode::Digit5 => Some(4),
+                        KeyCode::Digit6 => Some(5),
+                        KeyCode::Digit7 => Some(6),
+                        KeyCode::Digit8 => Some(7),
+                        _ => None,
+                    };
+                    if let Some(slot_idx) = digit_slot {
+                        if ctrl && !alt && !shift && !meta {
+                            st.save_window_scene_slot(slot_idx);
+                            return;
+                        } else if alt && !ctrl && !shift && !meta {
+                            st.recall_window_scene_slot(slot_idx);
+                            return;
+                        }
+                    }
+                    // Ctrl+K toggles Preset Vault everywhere
                     if ctrl && code == KeyCode::KeyK {
                         if st.ui_state.is_vault_open() {
                             st.ui_state.vault_open = false;
@@ -1013,6 +1288,15 @@ impl ApplicationHandler for SonoraWinitApp {
                     }
 
                     if st.ui_state.is_vault_open() {
+                        // Ctrl+F / Alt+F / Shift+F toggles favorite on highlighted Vault row
+                        // (keeping unmodified lowercase 'f' free for fuzzy typing e.g. "fluid")
+                        if code == KeyCode::KeyF && (ctrl || alt || shift) && !meta {
+                            if let Some(cat_idx) = st.ui_state.vault_confirm_preset_index() {
+                                let pid = PRESET_CATALOG[cat_idx].id;
+                                st.toggle_favorite_by_id(pid);
+                            }
+                            return;
+                        }
                         match code {
                             KeyCode::Escape => {
                                 st.ui_state.close_all_drawers();
@@ -1053,6 +1337,7 @@ impl ApplicationHandler for SonoraWinitApp {
                         let _ = sonora_core::GlobalShortcutRouter::classify(CoreKeyEvent::shift_l());
                         let next = st.renderer.cycle_studio_plinth();
                         st.ui_state.studio_plinth = next;
+                        st.save_studio_visual_config();
                         st.window.set_title(&format!(
                             "Sonora Native — Mastering DSP & 3D Studio [{}]",
                             next.label()
@@ -1080,6 +1365,10 @@ impl ApplicationHandler for SonoraWinitApp {
                         match code {
                             KeyCode::Space if !ctrl && !alt && !meta => st.dvr.toggle_freeze(),
                             KeyCode::Home if !ctrl && !alt && !meta => st.dvr.resume_live(),
+                            KeyCode::KeyF if !ctrl && !alt && !meta && !shift => {
+                                let pid = PRESET_CATALOG[st.preset_index % PRESET_CATALOG.len()].id;
+                                st.toggle_favorite_by_id(pid);
+                            }
                             KeyCode::KeyX if !ctrl && !alt && !meta => {
                                 let _ = st.renderer.toggle_exploded();
                             }
@@ -1136,7 +1425,7 @@ impl ApplicationHandler for SonoraWinitApp {
                 if let Some(mut reset) = st.active_spring_reset.take() {
                     let (v, done) = reset.step(dt);
                     if let Some(scene) = st.renderer.active_scene.as_mut() {
-                        scene.set_control_visual(&st.renderer.queue, reset.control_index, v, !done);
+                        scene.set_control_target(reset.control_index, v, !done);
                     }
                     st.apply_control(reset.action, v);
                     st.update_callout_for_control(reset.control_index, v, !done);

@@ -363,7 +363,11 @@ pub fn run_wave18b_suite_gates(
     if filter_vault_presets("", VaultTechFilter::All).len() != expected_vault {
         return Err(format!("Ctrl+K Vault failed to index all {expected_vault} presets"));
     }
-    for tf in VaultTechFilter::ALL.into_iter().skip(1) {
+    for tf in VaultTechFilter::ALL
+        .into_iter()
+        .skip(1)
+        .filter(|&tf| tf != VaultTechFilter::Favorites)
+    {
         if filter_vault_presets("", tf).is_empty() {
             return Err(format!("Vault tech filter {tf:?} is empty"));
         }

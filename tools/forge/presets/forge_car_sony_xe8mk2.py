@@ -24,7 +24,6 @@ sys.path.insert(0, str(ROOT / "tools" / "forge"))
 from cad_lib.bevel_mesh import (
     MeshData,
     assert_ccw_outward,
-    make_battered_slab,
     make_chamfered_box,
     make_display_quad,
     merge_meshes,
@@ -34,10 +33,13 @@ from cad_lib.bevel_mesh import (
     translate_mesh,
 )
 from cad_lib import (
-    clamp_non_emissive_uv,
     make_recessed_bezel_rim,
     remap_glass_safe_uv,
     verify_uv_and_tilt_hygiene,
+)
+from cad_lib.din_sculpt import (
+    make_hex_bolt,
+    make_louvered_din_chassis,
 )
 from cad_lib.glb_exporter import GlbMaterialSpec, GlbMeshSpec, GlbNodeSpec, write_glb
 from cad_lib.pbr_baker import _encode_png_bytes, _height_to_normal_rg, _pack_rgba8, _value_noise
@@ -76,11 +78,11 @@ def _normalize_uv(m: MeshData) -> MeshData:
     return MeshData(m.positions.copy(), m.normals.copy(), m.tangents.copy(), uv, m.indices.copy())
 
 
-def _uv_carbon_pod(m: MeshData) -> MeshData:
+def _uv_sleeve(m: MeshData) -> MeshData:
     return offset_scale_uv(_normalize_uv(m), 0.43, 0.31, 0.025, 0.53)
 
 
-def _uv_slate(m: MeshData) -> MeshData:
+def _uv_dark_recess(m: MeshData) -> MeshData:
     return offset_scale_uv(_normalize_uv(m), 0.43, 0.31, 0.535, 0.53)
 
 
@@ -103,8 +105,12 @@ def _uv_green_pip(m: MeshData) -> MeshData:
     return offset_scale_uv(_normalize_uv(m), 0.09, 0.04, 0.665, 0.905)
 
 
-def _uv_dark_recess(m: MeshData) -> MeshData:
-    return offset_scale_uv(_normalize_uv(m), 0.10, 0.04, 0.825, 0.905)
+def _uv_gold_rca(m: MeshData) -> MeshData:
+    return offset_scale_uv(_normalize_uv(m), 0.06, 0.04, 0.815, 0.905)
+
+
+def _uv_rubber(m: MeshData) -> MeshData:
+    return offset_scale_uv(_normalize_uv(m), 0.055, 0.04, 0.900, 0.905)
 
 
 def _slim_box(w: float, h: float, d: float, bevel: float = 0.00022) -> MeshData:
@@ -214,30 +220,27 @@ def _bake_xe8_atlas(size: int = 1024) -> tuple[bytes, bytes]:
     b = np.where(in_div, 0.024, b)
     ao = np.where(in_div, 0.35, ao)
 
-    # Bottom-left island: satin-carbonweave console pod
-    is_carbon = (uu >= 0.012) & (uu <= 0.475) & (vv >= 0.515) & (vv <= 0.865)
-    wx_c = np.sin(uu * 240.0 * math.pi)
-    wy_c = np.sin(vv * 240.0 * math.pi)
-    diag = np.sin((uu + vv) * 120.0 * math.pi)
-    weave = 0.5 + 0.5 * (0.55 * diag + 0.25 * wx_c + 0.20 * wy_c)
-    cv = 0.036 + weave * 0.026 + (micro - 0.5) * 0.006
-    r = np.where(is_carbon, cv * 0.96, r)
-    g = np.where(is_carbon, cv * 0.99, g)
-    b = np.where(is_carbon, cv * 1.05, b)
-    rough = np.where(is_carbon, np.clip(0.42 + (1.0 - weave) * 0.24, 0.32, 0.72), rough)
-    metal = np.where(is_carbon, 0.14, metal)
-    ao = np.where(is_carbon, 0.84 + 0.16 * weave, ao)
+    # Bottom-left island: brushed galvanized dark 1-DIN steel sleeve
+    is_sleeve = (uu >= 0.012) & (uu <= 0.475) & (vv >= 0.515) & (vv <= 0.865)
+    sv_brush = 0.65 * _value_noise(uu, vv, 14, 384, 8147) + 0.35 * _value_noise(uu, vv, 48, 384, 8153)
+    slv = 0.14 + (sv_brush - 0.5) * 0.045 + (micro - 0.5) * 0.010
+    r = np.where(is_sleeve, slv * 0.96, r)
+    g = np.where(is_sleeve, slv * 0.99, g)
+    b = np.where(is_sleeve, slv * 1.04, b)
+    rough = np.where(is_sleeve, np.clip(0.36 + (sv_brush - 0.5) * 0.12, 0.24, 0.50), rough)
+    metal = np.where(is_sleeve, 0.92, metal)
+    ao = np.where(is_sleeve, 0.88 + 0.12 * sv_brush, ao)
 
-    # Bottom-right island: dark studio slate bench
-    is_slate = (uu >= 0.515) & (uu <= 0.985) & (vv >= 0.515) & (vv <= 0.865)
-    slate_fbm = 0.54 * _value_noise(uu, vv, 24, 24, 8147) + 0.30 * _value_noise(uu, vv, 64, 64, 8161) + 0.16 * micro
-    sv = 0.052 + (slate_fbm - 0.5) * 0.014
-    r = np.where(is_slate, sv * 0.94, r)
-    g = np.where(is_slate, sv * 0.99, g)
-    b = np.where(is_slate, sv * 1.08, b)
-    rough = np.where(is_slate, np.clip(0.86 + (slate_fbm - 0.5) * 0.08, 0.78, 0.96), rough)
-    metal = np.where(is_slate, 0.05, metal)
-    ao = np.where(is_slate, 0.88 + 0.12 * slate_fbm, ao)
+    # Bottom-right island: dark anodized cavity & recessed chassis trim
+    is_dark = (uu >= 0.515) & (uu <= 0.985) & (vv >= 0.515) & (vv <= 0.865)
+    dark_fbm = 0.54 * _value_noise(uu, vv, 32, 32, 8161) + 0.30 * _value_noise(uu, vv, 96, 96, 8171) + 0.16 * micro
+    dv = 0.028 + (dark_fbm - 0.5) * 0.010
+    r = np.where(is_dark, dv * 0.94, r)
+    g = np.where(is_dark, dv * 0.98, g)
+    b = np.where(is_dark, dv * 1.06, b)
+    rough = np.where(is_dark, np.clip(0.80 + (dark_fbm - 0.5) * 0.08, 0.70, 0.92), rough)
+    metal = np.where(is_dark, 0.14, metal)
+    ao = np.where(is_dark, 0.86 + 0.14 * dark_fbm, ao)
 
     # Auxiliary swatches strictly inside vv in [0.890..0.960] (>= 40px from v=1.0)
     is_aux = (vv >= 0.890) & (vv <= 0.960)
@@ -280,18 +283,26 @@ def _bake_xe8_atlas(size: int = 1024) -> tuple[bytes, bytes]:
     rough = np.where(in_grn, 0.12, rough)
     metal = np.where(in_grn, 0.05, metal)
 
-    # Dark cavity swatch u in [0.810..0.955]
-    in_dk = is_aux & (uu >= 0.810) & (uu <= 0.955)
-    r = np.where(in_dk, 0.015, r)
-    g = np.where(in_dk, 0.017, g)
-    b = np.where(in_dk, 0.020, b)
-    rough = np.where(in_dk, 0.84, rough)
-    metal = np.where(in_dk, 0.10, metal)
+    # Gold-plated RCA barrel swatch u in [0.808..0.882]
+    in_gold = is_aux & (uu >= 0.808) & (uu < 0.882)
+    r = np.where(in_gold, 0.88 + (brush - 0.5) * 0.05, r)
+    g = np.where(in_gold, 0.70 + (brush - 0.5) * 0.04, g)
+    b = np.where(in_gold, 0.30 + (brush - 0.5) * 0.03, b)
+    rough = np.where(in_gold, 0.18, rough)
+    metal = np.where(in_gold, 0.97, metal)
+
+    # Matte elastomer isolation foot swatch u in [0.892..0.962]
+    in_rub = is_aux & (uu >= 0.892) & (uu <= 0.962)
+    r = np.where(in_rub, 0.022, r)
+    g = np.where(in_rub, 0.024, g)
+    b = np.where(in_rub, 0.028, b)
+    rough = np.where(in_rub, 0.90, rough)
+    metal = np.where(in_rub, 0.04, metal)
 
     h_all = np.where(
-        is_carbon,
-        weave * 0.68,
-        np.where(is_slate, slate_fbm * 0.30, brush * 0.65 + micro * 0.35),
+        is_sleeve,
+        sv_brush * 0.65,
+        np.where(is_dark, dark_fbm * 0.30, brush * 0.65 + micro * 0.35),
     )
 
     ar_img = Image.fromarray(_pack_rgba8(r, g, b, rough), mode="RGBA")
@@ -326,14 +337,41 @@ def forge_car_sony_xe8mk2() -> tuple[int, int]:
         GlbMaterialSpec("mat_smoked_glass", glass_ar, glass_nm, (0.02, 0.04, 0.045, 0.20), 0.0, 0.03, (0.0, 0.0, 0.0), "BLEND"),
     ]
 
-    # Studio slate bench & sculpted satin-carbon 1-DIN console pod
-    bench = _uv_slate(translate_mesh(make_chamfered_box(0.336, 0.014, 0.244, top_front_chamfer=0.0028, bevel=0.0014, segments=2), 0.0, -0.050, -0.042))
-    pod_main = _uv_carbon_pod(translate_mesh(make_chamfered_box(0.250, 0.084, 0.146, top_front_chamfer=0.011, bevel=0.0028, segments=2), 0.0, -0.002, -0.072))
-    pod_brow = _uv_carbon_pod(translate_mesh(make_chamfered_box(0.250, 0.011, 0.038, top_front_chamfer=0.0042, bevel=0.002, segments=2), 0.0, 0.0355, 0.002))
-    pod_lip = _uv_carbon_pod(translate_mesh(make_chamfered_box(0.250, 0.014, 0.032, top_front_chamfer=0.003, bevel=0.0015, segments=2), 0.0, -0.036, 0.002))
-    pod_cheek_l = _uv_carbon_pod(translate_mesh(make_battered_slab(0.034, 0.030, 0.078, 0.036, x_batter_top=-0.002, bevel=0.002, segments=2), -0.108, -0.002, 0.001))
-    pod_cheek_r = _uv_carbon_pod(translate_mesh(make_battered_slab(0.034, 0.030, 0.078, 0.036, x_batter_top=0.002, bevel=0.002, segments=2), 0.108, -0.002, 0.001))
-    pod_collar = _uv_dark_recess(translate_mesh(_slim_box(0.186, 0.056, 0.008, 0.0008), 0.0, 0.0, 0.0055))
+    # Exposed sculpted louvered 1-DIN steel chassis + 14 rear heatsink fins + 4 gold RCA pre-outs + elastomer feet
+    din_parts = make_louvered_din_chassis(
+        width=0.178,
+        height=0.050,
+        depth=0.146,
+        z_front=0.0020,
+        cy=0.0,
+        uv_sleeve=_uv_sleeve,
+        uv_trim=_uv_gold_rca,
+        uv_dark=_uv_dark_recess,
+        uv_rubber=_uv_rubber,
+        fin_count=14,
+        rca_count=4,
+        side_louvers=7,
+        top_louvers=6,
+        foot_height=0.0068,
+        foot_radius=0.0085,
+    )
+
+    # Outer stepped trim collar with detachable-faceplate release seam & left latch catch
+    trim_collar = _uv_dark_recess(
+        translate_mesh(
+            make_chamfered_box(0.188, 0.058, 0.0082, top_front_chamfer=0.0020, bevel=0.0009, segments=2),
+            0.0,
+            0.0,
+            0.0036,
+        )
+    )
+    latch_notch = _uv_rubber(translate_mesh(_slim_box(0.014, 0.0030, 0.0026, 0.00025), -0.072, -0.0242, 0.0102))
+
+    # 4 precision stainless hex fasteners on outer trim collar corners
+    corner_bolts = []
+    for sx in (-0.0912, 0.0912):
+        for sy in (-0.0238, 0.0238):
+            corner_bolts.append(_uv_titanium(translate_mesh(make_hex_bolt(0.0016, 0.0012, segs=12), sx, sy, 0.0076)))
 
     def _din_uv(m: MeshData) -> MeshData:
         return offset_scale_uv(remap_planar_uv_xy(m, -0.090, 0.090, -0.025, 0.025), 0.976, 0.464, 0.012, 0.012)
@@ -344,12 +382,18 @@ def forge_car_sony_xe8mk2() -> tuple[int, int]:
     f_left = _din_uv(translate_mesh(_slim_box(0.0140, 0.0196, 0.0042, 0.00015), -0.0830, 0.0010, 0.0123))
     f_right = _din_uv(translate_mesh(_slim_box(0.0700, 0.0196, 0.0042, 0.00015), 0.0550, 0.0010, 0.0123))
 
-    # Raised titanium VFD bezel surrounding (-0.028, +0.0010) with 0.4 mm diamond-cut chamfer
+    # Raised titanium VFD bezel surrounding (-0.028, +0.0010) with optical brow hood
     vfd_bezel = _uv_titanium(
         make_recessed_bezel_rim(0.0960, 0.0196, rim_w=0.0015, depth=0.0018, cx=-0.028, cy=0.0010, cz=0.0147, chamfer=0.0004)
     )
+    vfd_hood = _uv_dark_recess(
+        translate_mesh(make_chamfered_box(0.099, 0.0018, 0.0034, top_front_chamfer=0.00045, bevel=0.00022, segments=1), -0.028, 0.0119, 0.0148)
+    )
 
-    # Non-interactive center pivot bridges for vertical BAND & LEVEL rocker clusters
+    # Right rocker bay surround frame & center pivot bridges for vertical BAND & LEVEL clusters
+    rocker_div = _uv_titanium(translate_mesh(_slim_box(0.0012, 0.044, 0.0018, 0.00018), 0.0290, 0.0, 0.0148))
+    rocker_top = _uv_titanium(translate_mesh(_slim_box(0.0540, 0.0012, 0.0016, 0.00018), 0.0570, 0.0226, 0.0148))
+    rocker_bot = _uv_titanium(translate_mesh(_slim_box(0.0540, 0.0012, 0.0016, 0.00018), 0.0570, -0.0226, 0.0148))
     rocker_bridge_band = _uv_dark_recess(translate_mesh(_slim_box(0.0096, 0.0024, 0.0024, 0.0002), 0.044, 0.0010, 0.0149))
     rocker_bridge_lvl = _uv_dark_recess(translate_mesh(_slim_box(0.0096, 0.0024, 0.0024, 0.0002), 0.070, 0.0010, 0.0149))
 
@@ -357,28 +401,29 @@ def forge_car_sony_xe8mk2() -> tuple[int, int]:
     pinstripe = _uv_amber_led(translate_mesh(_slim_box(0.160, 0.0008, 0.0010, 0.0001), 0.0, -0.0235, 0.0146))
 
     mesh_chassis = merge_meshes([
-        bench, pod_main, pod_brow, pod_lip, pod_cheek_l, pod_cheek_r, pod_collar,
+        *din_parts, trim_collar, latch_notch, *corner_bolts,
         fascia_back, f_top, f_bot, f_left, f_right,
-        vfd_bezel,
+        vfd_bezel, vfd_hood,
+        rocker_div, rocker_top, rocker_bot,
         rocker_bridge_band, rocker_bridge_lvl,
     ])
     assert_ccw_outward(mesh_chassis, "car-sony-xe8mk2/mesh_chassis")
 
-    # Lower memory/sub/defeat button with pinpoint amber LED pip
-    bm_body = _uv_titanium(_slim_box(0.0056, 0.0030, 0.0028, 0.00038))
+    # Lower memory/sub/defeat button (seg=2) with pinpoint amber LED pip
+    bm_body = _uv_titanium(make_chamfered_box(0.0056, 0.0030, 0.0028, top_front_chamfer=0.00042, bevel=0.00032, segments=2))
     bm_led = _uv_amber_led(translate_mesh(_slim_box(0.0020, 0.0008, 0.0008, 0.0001), 0.0, 0.0008, 0.0015))
     mesh_btn_amber = merge_meshes([bm_body, bm_led])
     assert_ccw_outward(mesh_btn_amber, "car-sony-xe8mk2/mesh_btn_amber")
 
-    # Lower preset button with pinpoint green LED pip + dynamic jewel slot
-    bg_body = _uv_titanium(_slim_box(0.0056, 0.0030, 0.0028, 0.00038))
+    # Lower preset button (seg=2) with pinpoint green LED pip + dynamic jewel slot
+    bg_body = _uv_titanium(make_chamfered_box(0.0056, 0.0030, 0.0028, top_front_chamfer=0.00042, bevel=0.00032, segments=2))
     bg_led = _uv_green_pip(translate_mesh(_slim_box(0.0020, 0.0008, 0.0008, 0.0001), 0.0, 0.0008, 0.0015))
     bg_jwl = _uv_jewel(translate_mesh(_slim_box(0.0016, 0.0006, 0.0008, 0.0001), 0.0, -0.0007, 0.0015))
     mesh_btn_green = merge_meshes([bg_body, bg_led, bg_jwl])
     assert_ccw_outward(mesh_btn_green, "car-sony-xe8mk2/mesh_btn_green")
 
-    # Right-hand sculpted vertical rocker half (BAND </> and LEVEL ^/v)
-    rk_body = _uv_titanium(make_chamfered_box(0.0074, 0.0038, 0.0032, top_front_chamfer=0.00065, bevel=0.0003, segments=1))
+    # Right-hand sculpted vertical rocker half (seg=2, BAND </> and LEVEL ^/v)
+    rk_body = _uv_titanium(make_chamfered_box(0.0074, 0.0038, 0.0032, top_front_chamfer=0.00065, bevel=0.00032, segments=2))
     rk_pip = _uv_amber_led(translate_mesh(_slim_box(0.0032, 0.0008, 0.0008, 0.0001), 0.0, 0.0, 0.0017))
     mesh_rocker = merge_meshes([rk_body, rk_pip])
     assert_ccw_outward(mesh_rocker, "car-sony-xe8mk2/mesh_rocker")

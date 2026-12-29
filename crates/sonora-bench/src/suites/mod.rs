@@ -10,3 +10,4 @@ pub mod wave18a;
 pub mod wave18b;
 pub mod wave19;
 pub mod wave20;
+pub mod wave_kinematics_cad;

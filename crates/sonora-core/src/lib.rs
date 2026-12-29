@@ -5,6 +5,7 @@ pub mod math;
 pub mod preset;
 pub mod snapshot;
 pub mod state;
+pub mod studio_config;
 pub mod triple_buffer;
 
 pub use camera::{
@@ -37,6 +38,10 @@ pub use state::{
     GlobalShortcutRouter, KeyCode, KeyEvent, KeyModifiers, ParametricBandConfig, SoundfieldParams,
     SoundfieldVenue, ACTIVE_DSP_LABEL, DEFAULT_PARAMETRIC_5_FREQS_HZ, ISO_GRAPHIC_10_FREQS_HZ,
     SEQ_7_BANDS_HZ, SEQ_7_TO_ISO_10_IDX, SOURCE_DIRECT_LABEL,
+};
+pub use studio_config::{
+    default_studio_config_path, StudioConfigStore, StudioSceneSlot, StudioVisualConfig,
+    STUDIO_SCENE_SLOT_COUNT,
 };
 pub use triple_buffer::{triple_buffer, TripleBufferReader, TripleBufferWriter};
 

@@ -30,10 +30,12 @@ pub use displays::{
 };
 pub use glb_scene::{
     eval_anisotropic_ggx_safe, eval_mgf2_thin_film_fresnel, eval_power_on_ceremony, CameraUniform,
-    CeremonySample, GlbScene, InstanceData, NodeInstanceRecord, PbrSharedPipeline,
-    StageOpticsState, VertexPbr, CEREMONY_DURATION_SEC, CEREMONY_FILAMENT_END_SEC,
-    CEREMONY_RELAY_LOCK_SEC, EXPLODE_TIER0_CHASSIS_M, EXPLODE_TIER1_DISPLAY_M,
-    EXPLODE_TIER2_CONTROLS_M, EXPLODE_TIER3_GLASS_M,
+    CeremonySample, ControlKinematics, ControlKinematicsKind, GlbScene, InstanceData,
+    NodeInstanceRecord, PbrSharedPipeline, StageOpticsState, VertexPbr, BUTTON_DEPRESS_METERS,
+    CEREMONY_DURATION_SEC, CEREMONY_FILAMENT_END_SEC, CEREMONY_RELAY_LOCK_SEC,
+    CONTROL_KINEMATICS_OMEGA, CONTROL_KINEMATICS_ZETA, EXPLODE_TIER0_CHASSIS_M,
+    EXPLODE_TIER1_DISPLAY_M, EXPLODE_TIER2_CONTROLS_M, EXPLODE_TIER3_GLASS_M,
+    ROCKER_HALF_TILT_RAD, ROTARY_HALF_SWEEP_RAD, SLIDE_SWITCH_TRAVEL_METERS, WING_HALF_FLARE_RAD,
 };
 pub use ibl::StudioIblResources;
 pub use minimeters::{MiniMetersPipeline, MiniMetersRuntime, MM_TEX_H, MM_TEX_W};
@@ -49,7 +51,9 @@ pub use quality::{
     FrameCapMode, QualityProfile, VramResidencyBudget, MAX_NOMINAL_PIXELS, MAX_PRESET_VRAM_BYTES,
     MAX_RESIDENT_VRAM_BYTES,
 };
-pub use renderer::{FrameTelemetry, SonoraRenderer};
+pub use renderer::{
+    format_utc_compact_timestamp, resolve_gallery_capture_dir, FrameTelemetry, SonoraRenderer,
+};
 pub use sanctuary::{SanctuaryPipeline, SanctuaryRuntime, DUST_MOTE_COUNT};
 pub use wangan::{WanganPipeline, WanganRuntime, WANGAN_CRUISE_KMH};
 

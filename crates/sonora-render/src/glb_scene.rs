@@ -20,6 +20,87 @@ pub const EXPLODE_TIER3_GLASS_M: f32 = 0.068;
 const PLINTH_SPRING_OMEGA: f32 = 17.5;
 const EXPLODE_SPRING_OMEGA: f32 = 18.0;
 
+pub const CONTROL_KINEMATICS_ZETA: f32 = 0.88;
+pub const CONTROL_KINEMATICS_OMEGA: f32 = 34.0;
+pub const ROTARY_HALF_SWEEP_RAD: f32 = 135.0_f32 * std::f32::consts::PI / 180.0;
+pub const ROCKER_HALF_TILT_RAD: f32 = 9.0_f32 * std::f32::consts::PI / 180.0;
+pub const WING_HALF_FLARE_RAD: f32 = 12.0_f32 * std::f32::consts::PI / 180.0;
+pub const BUTTON_DEPRESS_METERS: f32 = 0.0014;
+pub const SLIDE_SWITCH_TRAVEL_METERS: f32 = 0.0050; // +/- 2.5 mm
+
+/// Physical articulation archetype for an interactive `.glb` control node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ControlKinematicsKind {
+    Rotary,
+    LinearFader,
+    RockerSwitch,
+    SlideSwitch,
+    PushButton,
+    KineticWing,
+    TouchSensor,
+}
+
+/// Per-control load-time pivot, articulation axis, clearance bounds, and damped spring state.
+/// Stored inside `GlbScene` so `SonoraRenderer` remains locked at 48 fields (`0` new fields).
+#[derive(Clone, Debug)]
+pub struct ControlKinematics {
+    pub control_index: usize,
+    pub node_index: usize,
+    pub kind: ControlKinematicsKind,
+    pub local_pivot: Vec3,
+    pub local_axis: Vec3,
+    pub local_outward_normal: Vec3,
+    pub rest_local_aabb: (Vec3, Vec3),
+    pub rest_radial_half_ext: Vec3,
+    pub travel_span_m: f32,
+    pub max_angle_rad: f32,
+    pub spring: DampedSpring1D,
+    pub active_glow: f32,
+    pub momentary: bool,
+}
+
+impl ControlKinematics {
+    pub fn spring_value_for_norm(&self, norm_val: f32) -> f32 {
+        norm_val.clamp(0.0, 1.0)
+    }
+
+    pub fn local_transform_for(&self, val_01: f32, node_scale: Vec3) -> (Quat, Vec3) {
+        let v = val_01.clamp(0.0, 1.0);
+        match self.kind {
+            ControlKinematicsKind::Rotary
+            | ControlKinematicsKind::RockerSwitch
+            | ControlKinematicsKind::KineticWing => {
+                let angle = (v - 0.5) * 2.0 * self.max_angle_rad;
+                let axis = if self.local_axis.length_squared() > 1.0e-8 {
+                    self.local_axis.normalize()
+                } else {
+                    Vec3::Z
+                };
+                let rot = Quat::from_axis_angle(axis, angle);
+                let scaled_p = node_scale * self.local_pivot;
+                (rot, scaled_p - rot * scaled_p)
+            }
+            ControlKinematicsKind::LinearFader | ControlKinematicsKind::SlideSwitch => {
+                let axis = if self.local_axis.length_squared() > 1.0e-8 {
+                    self.local_axis.normalize()
+                } else {
+                    Vec3::Y
+                };
+                (Quat::IDENTITY, axis * ((v - 0.5) * self.travel_span_m))
+            }
+            ControlKinematicsKind::PushButton => {
+                let n_out = if self.local_outward_normal.length_squared() > 1.0e-8 {
+                    self.local_outward_normal.normalize()
+                } else {
+                    Vec3::Z
+                };
+                (Quat::IDENTITY, -n_out * (v * self.travel_span_m))
+            }
+            ControlKinematicsKind::TouchSensor => (Quat::IDENTITY, Vec3::ZERO),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CeremonySample {
     pub progress_01: f32,
@@ -622,6 +703,7 @@ impl NodeInstanceRecord {
 pub struct GlbScene {
     pub batches: Vec<InstancedBatch>,
     pub controls: Vec<InteractiveControl>,
+    pub kinematics: Vec<ControlKinematics>,
     pub nodes: Vec<NodeInstanceRecord>,
     pub node_lookup: HashMap<String, usize>,
     pub display_world_aabb: Option<(Vec3, Vec3)>,
@@ -673,23 +755,77 @@ impl GlbScene {
             .map(|inst| inst.params)
     }
 
-    fn upload_node_record(&mut self, queue: &wgpu::Queue, node_idx: usize, active_glow: Option<f32>) {
-        let rec = &self.nodes[node_idx];
-        let model = rec.effective_matrix();
-        if let Some(ci) = rec.control_index {
+    fn update_control_bounds_from_model(&mut self, ci: usize, model: Mat4) {
+        let Some(ctrl) = self.controls.get_mut(ci) else {
+            return;
+        };
+        if let Some(kin) = self.kinematics.get(ci) {
+            let world_center = model.transform_point3(kin.local_pivot);
+            let n_out = model
+                .transform_vector3(kin.local_outward_normal)
+                .normalize_or(self.display_outward_normal);
+            let (tight_min, tight_max) = if kin.kind == ControlKinematicsKind::Rotary {
+                // Keep rotary collider footprint rotation-invariant so 45 deg turns never bloat into neighbors.
+                (
+                    world_center - kin.rest_radial_half_ext,
+                    world_center + kin.rest_radial_half_ext,
+                )
+            } else {
+                let (lmin, lmax) = kin.rest_local_aabb;
+                let mut w_min = Vec3::splat(f32::MAX);
+                let mut w_max = Vec3::splat(f32::MIN);
+                for mask in 0..8 {
+                    let corner = Vec3::new(
+                        if mask & 1 == 0 { lmin.x } else { lmax.x },
+                        if mask & 2 == 0 { lmin.y } else { lmax.y },
+                        if mask & 4 == 0 { lmin.z } else { lmax.z },
+                    );
+                    let wp = model.transform_point3(corner);
+                    w_min = w_min.min(wp);
+                    w_max = w_max.max(wp);
+                }
+                (w_min, w_max)
+            };
+            ctrl.tight_min = tight_min;
+            ctrl.tight_max = tight_max;
+            ctrl.min = tight_min - Vec3::splat(0.004);
+            ctrl.max = tight_max + Vec3::splat(0.004);
+            ctrl.world_center = world_center;
+            ctrl.outward_normal_world = n_out;
+            let he = 0.5 * (tight_max - tight_min);
+            ctrl.hit_radius = he.x.max(he.y).max(he.z).max(0.004);
+        } else if let Some(&node_idx) = self.node_lookup.get(&ctrl.name) {
+            let rec = &self.nodes[node_idx];
             let (min, max) = rec.world_aabb(model);
-            if let Some(ctrl) = self.controls.get_mut(ci) {
-                ctrl.min = min;
-                ctrl.max = max;
-            }
+            ctrl.min = min;
+            ctrl.max = max;
+            ctrl.tight_min = min + Vec3::splat(0.004);
+            ctrl.tight_max = max - Vec3::splat(0.004);
+            ctrl.world_center = 0.5 * (ctrl.tight_min + ctrl.tight_max);
+            ctrl.outward_normal_world = self.display_outward_normal;
         }
-        if let Some(batch) = self.batches.get_mut(rec.batch_index) {
-            if let Some(inst) = batch.instances.get_mut(rec.instance_index) {
+    }
+
+    fn upload_node_record(&mut self, queue: &wgpu::Queue, node_idx: usize, active_glow: Option<f32>) {
+        let (model, control_index, batch_index, instance_index) = {
+            let rec = &self.nodes[node_idx];
+            (
+                rec.effective_matrix(),
+                rec.control_index,
+                rec.batch_index,
+                rec.instance_index,
+            )
+        };
+        if let Some(ci) = control_index {
+            self.update_control_bounds_from_model(ci, model);
+        }
+        if let Some(batch) = self.batches.get_mut(batch_index) {
+            if let Some(inst) = batch.instances.get_mut(instance_index) {
                 inst.model = model.to_cols_array_2d();
                 if let Some(glow) = active_glow {
                     inst.params[1] = glow;
                 }
-                let offset = (rec.instance_index * std::mem::size_of::<InstanceData>()) as u64;
+                let offset = (instance_index * std::mem::size_of::<InstanceData>()) as u64;
                 queue.write_buffer(&batch.instance_buf, offset, bytemuck::bytes_of(inst));
             }
         }
@@ -737,19 +873,19 @@ impl GlbScene {
         let Some(&node_idx) = self.node_lookup.get(name) else {
             return false;
         };
-        let rec = &mut self.nodes[node_idx];
-        rec.local_translation = local_offset;
-        rec.local_scale = local_scale;
-        let model = rec.effective_matrix();
-        let batch_index = rec.batch_index;
-        let instance_index = rec.instance_index;
-        let control_index = rec.control_index;
-        let new_aabb = control_index.map(|_| rec.world_aabb(model));
-        if let (Some(ci), Some((min, max))) = (control_index, new_aabb) {
-            if let Some(ctrl) = self.controls.get_mut(ci) {
-                ctrl.min = min;
-                ctrl.max = max;
-            }
+        let (model, batch_index, instance_index, control_index) = {
+            let rec = &mut self.nodes[node_idx];
+            rec.local_translation = local_offset;
+            rec.local_scale = local_scale;
+            (
+                rec.effective_matrix(),
+                rec.batch_index,
+                rec.instance_index,
+                rec.control_index,
+            )
+        };
+        if let Some(ci) = control_index {
+            self.update_control_bounds_from_model(ci, model);
         }
         if let Some(batch) = self.batches.get_mut(batch_index) {
             if let Some(inst) = batch.instances.get_mut(instance_index) {
@@ -794,7 +930,7 @@ impl GlbScene {
     }
 
     /// Vertical slot travel (meters) for 3D graphic EQ faders (`-12 dB .. +12 dB`).
-    pub const FADER_TRAVEL_METERS: f32 = 0.032;
+    pub const FADER_TRAVEL_METERS: f32 = 0.028;
 
     /// Vertical slot travel (meters) for 1-DIN car micro-faders (`Fader_0..8`, `±6 mm`).
     pub const MICRO_FADER_TRAVEL_METERS: f32 = 0.012;
@@ -802,52 +938,148 @@ impl GlbScene {
     /// Horizontal travel (meters) for `blueprint` articulated 3D cursor straightedge (`Cursor_Rule`).
     pub const CURSOR_RULE_TRAVEL_METERS: f32 = 0.336;
 
-    /// Updates a picked knob/fader/button/cursor instance transform and uploads directly to GPU via its `NodeInstanceRecord`.
-    pub fn set_control_visual(&mut self, queue: &wgpu::Queue, control_idx: usize, norm_val: f32, active: bool) {
-        let (node_name, v) = {
-            let Some(ctrl) = self.controls.get_mut(control_idx) else {
-                return;
+    fn apply_kinematics_pose(&mut self, kin_idx: usize) -> bool {
+        let (node_idx, ctrl_idx, rot, trans, glow) = {
+            let Some(kin) = self.kinematics.get(kin_idx) else {
+                return false;
             };
-            let v = norm_val.clamp(0.0, 1.0);
-            ctrl.normalized_value = v;
-            if ctrl.name.starts_with("Cursor_Rule") {
-                ctrl.manual_engaged = true;
+            let Some(rec) = self.nodes.get(kin.node_index) else {
+                return false;
+            };
+            let (r, t) = kin.local_transform_for(kin.spring.value, rec.base_scale * rec.local_scale);
+            (kin.node_index, kin.control_index, r, t, kin.active_glow)
+        };
+        let (model, batch_index, instance_index) = {
+            let rec = &mut self.nodes[node_idx];
+            rec.local_rotation = rot;
+            rec.local_translation = trans;
+            (rec.effective_matrix(), rec.batch_index, rec.instance_index)
+        };
+        self.update_control_bounds_from_model(ctrl_idx, model);
+        if let Some(batch) = self.batches.get_mut(batch_index) {
+            if let Some(inst) = batch.instances.get_mut(instance_index) {
+                inst.model = model.to_cols_array_2d();
+                inst.params[1] = glow;
+                batch.dirty = true;
             }
-            (ctrl.name.clone(), v)
-        };
-        let Some(&node_idx) = self.node_lookup.get(&node_name) else {
-            return;
-        };
-        if node_name.starts_with("Knob_") || node_name.starts_with("Dial_") {
-            self.nodes[node_idx].local_rotation = Quat::from_rotation_z((v - 0.5) * 4.5);
-            self.upload_node_record(queue, node_idx, Some(if active { 1.0 } else { 0.0 }));
-        } else if node_name.starts_with("Switch_") {
-            self.nodes[node_idx].local_rotation =
-                Quat::from_rotation_z(if active || v >= 0.5 { 0.42 } else { -0.42 });
-            self.upload_node_record(queue, node_idx, Some(if active { 1.0 } else { 0.0 }));
-        } else if node_name.starts_with("Fader_") {
-            let is_micro = node_name
-                .strip_prefix("Fader_")
-                .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()));
-            let travel = if is_micro {
-                Self::MICRO_FADER_TRAVEL_METERS
-            } else {
-                Self::FADER_TRAVEL_METERS
-            };
-            let offset = Vec3::new(0.0, (v - 0.5) * travel, 0.0);
-            let _ = self.set_node_translation(queue, &node_name, offset);
-            self.upload_node_record(queue, node_idx, Some(if active { 1.0 } else { 0.0 }));
-        } else if node_name.starts_with("Cursor_Rule") {
-            self.nodes[node_idx].local_translation =
-                Vec3::new((v - 0.5) * Self::CURSOR_RULE_TRAVEL_METERS, 0.0, 0.0);
-            self.upload_node_record(queue, node_idx, Some(if active { 1.0 } else { 0.0 }));
-        } else if node_name.starts_with("Button_") {
-            self.nodes[node_idx].local_translation =
-                Vec3::new(0.0, 0.0, if active { -0.0018 } else { 0.0 });
-            self.upload_node_record(queue, node_idx, Some(if active { 1.0 } else { 0.0 }));
-        } else {
-            self.upload_node_record(queue, node_idx, Some(if active { 1.0 } else { 0.0 }));
         }
+        true
+    }
+
+    /// Sets a smooth critically-damped spring goal (`zeta = 0.88`, `omega = 34.0`) for an interactive control.
+    pub fn set_control_target(&mut self, control_idx: usize, norm_val: f32, active: bool) {
+        let v = norm_val.clamp(0.0, 1.0);
+        if let Some(ctrl) = self.controls.get_mut(control_idx) {
+            ctrl.normalized_value = v;
+            ctrl.manual_engaged = true;
+        }
+        if let Some(kin) = self.kinematics.get_mut(control_idx) {
+            let target = if kin.momentary && !active {
+                0.0
+            } else {
+                kin.spring_value_for_norm(v)
+            };
+            kin.spring.set_goal(target);
+            kin.active_glow = if active { 1.0 } else { 0.0 };
+        }
+    }
+
+    /// Snaps an interactive control directly to `norm_val` and flushes its GPU matrix immediately.
+    /// Used by deterministic headless verification suites and `set_control_visual`.
+    pub fn set_control_value_immediate(
+        &mut self,
+        queue: &wgpu::Queue,
+        control_idx: usize,
+        norm_val: f32,
+        active: bool,
+    ) {
+        let v = norm_val.clamp(0.0, 1.0);
+        if let Some(ctrl) = self.controls.get_mut(control_idx) {
+            ctrl.normalized_value = v;
+            ctrl.manual_engaged = true;
+        }
+        if let Some(kin) = self.kinematics.get_mut(control_idx) {
+            let target = if kin.kind == ControlKinematicsKind::PushButton && !active {
+                0.0
+            } else {
+                kin.spring_value_for_norm(v)
+            };
+            kin.spring.snap(target);
+            kin.active_glow = if active { 1.0 } else { 0.0 };
+            let _ = self.apply_kinematics_pose(control_idx);
+            self.flush_articulated_batches(queue);
+        }
+    }
+
+    /// Snaps a named interactive control immediately for deterministic headless verification.
+    pub fn set_control_by_name_immediate(
+        &mut self,
+        queue: &wgpu::Queue,
+        name: &str,
+        norm_val: f32,
+        active: bool,
+    ) -> bool {
+        let Some(ci) = self.controls.iter().position(|c| c.name == name) else {
+            return false;
+        };
+        self.set_control_value_immediate(queue, ci, norm_val, active);
+        true
+    }
+
+    /// Applies visual scene slot `custom_params: [f32; 3]` across continuous controls (`Rotary`/`LinearFader`/`KineticWing`).
+    pub fn apply_custom_params_kinematics(&mut self, queue: &wgpu::Queue, params: [f32; 3], immediate: bool) {
+        let continuous_indices: Vec<usize> = self
+            .kinematics
+            .iter()
+            .filter(|k| {
+                matches!(
+                    k.kind,
+                    ControlKinematicsKind::Rotary
+                        | ControlKinematicsKind::LinearFader
+                        | ControlKinematicsKind::KineticWing
+                )
+            })
+            .map(|k| k.control_index)
+            .collect();
+        for (slot_i, ci) in continuous_indices.into_iter().take(3).enumerate() {
+            let v = sonora_core::fin0(params[slot_i]).clamp(0.0, 1.0);
+            if immediate {
+                self.set_control_value_immediate(queue, ci, v, false);
+            } else {
+                self.set_control_target(ci, v, false);
+            }
+        }
+    }
+
+    /// Steps every active `ControlKinematics` critically-damped spring (`zeta = 0.88`, `omega = 34.0`)
+    /// and uploads dirty instanced batches with zero unnecessary GPU writes when settled.
+    pub fn tick_control_kinematics(&mut self, queue: &wgpu::Queue, dt_sec: f32) -> bool {
+        let dt = if dt_sec.is_finite() && dt_sec > 0.0 {
+            dt_sec.min(0.25)
+        } else {
+            return false;
+        };
+        let mut dirty_indices = Vec::new();
+        for (ki, kin) in self.kinematics.iter_mut().enumerate() {
+            if !kin.spring.is_at_rest() {
+                kin.spring
+                    .step(dt, CONTROL_KINEMATICS_OMEGA, CONTROL_KINEMATICS_ZETA);
+                dirty_indices.push(ki);
+            }
+        }
+        if dirty_indices.is_empty() {
+            return false;
+        }
+        for ki in dirty_indices {
+            let _ = self.apply_kinematics_pose(ki);
+        }
+        self.flush_articulated_batches(queue);
+        true
+    }
+
+    /// Updates a picked knob/fader/button/cursor instance transform immediately via `ControlKinematics`.
+    pub fn set_control_visual(&mut self, queue: &wgpu::Queue, control_idx: usize, norm_val: f32, active: bool) {
+        self.set_control_value_immediate(queue, control_idx, norm_val, active);
     }
 }
 
@@ -1358,6 +1590,7 @@ impl PbrSharedPipeline {
                     && (raw.name.starts_with("Knob_")
                         || raw.name.starts_with("Switch_")
                         || raw.name.starts_with("Dial_")
+                        || raw.name.starts_with("Encoder_")
                         || mesh_name_lower.contains("knob")
                         || mesh_name_lower.contains("switch")
                         || mesh_name_lower.contains("dial")
@@ -1428,12 +1661,19 @@ impl PbrSharedPipeline {
                         None => (tight_min, tight_max),
                     });
                     let (w_min, w_max) = rec_base.world_aabb(raw.world_mat);
+                    let tight_center = 0.5 * (tight_min + tight_max);
+                    let tight_he = 0.5 * (tight_max - tight_min);
                     let ci = controls.len();
                     controls.push(InteractiveControl {
                         name: raw.name.clone(),
                         action,
                         min: w_min,
                         max: w_max,
+                        tight_min,
+                        tight_max,
+                        world_center: tight_center,
+                        hit_radius: tight_he.x.max(tight_he.y).max(tight_he.z).max(0.004),
+                        outward_normal_world: Vec3::Z,
                         batch_index: batch_idx,
                         instance_index: inst_idx,
                         base_translation: raw.base_t,
@@ -1793,9 +2033,232 @@ impl PbrSharedPipeline {
         let disp_tex = display_view.texture();
         let display_tex_size = (disp_tex.width(), disp_tex.height());
 
+        // Build per-control load-time kinematics with safe chassis and peer-control travel clamping.
+        let mut kinematics: Vec<ControlKinematics> = Vec::with_capacity(controls.len());
+        let chassis_ext_y = (chassis_max.y - chassis_min.y).max(0.01);
+        for (ci, ctrl) in controls.iter().enumerate() {
+            let Some(&node_idx) = node_lookup.get(&ctrl.name) else {
+                continue;
+            };
+            let rec = &nodes[node_idx];
+            let (lmin, lmax) = rec.local_aabb;
+            let local_center = 0.5 * (lmin + lmax);
+            let local_ext = (lmax - lmin).max(Vec3::splat(1.0e-5));
+            let parent_rot_inv = (rec.parent_world * Mat4::from_quat(rec.base_rotation)).inverse();
+            let raw_local_n = parent_rot_inv
+                .transform_vector3(display_outward_normal)
+                .normalize_or(Vec3::Z);
+            let local_outward_normal = if raw_local_n.z.abs() > 0.96 {
+                Vec3::new(0.0, 0.0, raw_local_n.z.signum())
+            } else if raw_local_n.x.abs() > 0.96 {
+                Vec3::new(raw_local_n.x.signum(), 0.0, 0.0)
+            } else if raw_local_n.y.abs() > 0.96 {
+                Vec3::new(0.0, raw_local_n.y.signum(), 0.0)
+            } else {
+                raw_local_n
+            };
+            let rest_radial_half_ext = 0.5 * (ctrl.tight_max - ctrl.tight_min);
+            let name = ctrl.name.as_str();
+
+            let (kind, local_pivot, local_axis, travel_span_m, max_angle_rad, init_val, momentary) =
+                if name.starts_with("Knob_")
+                    || name.starts_with("Dial_")
+                    || name.starts_with("Encoder_")
+                {
+                    let is_side_wheel =
+                        local_ext.x < local_ext.y * 0.75 && (local_ext.y - local_ext.z).abs() < 0.004;
+                    let shaft_axis = if is_side_wheel {
+                        Vec3::X
+                    } else {
+                        local_outward_normal
+                    };
+                    (
+                        ControlKinematicsKind::Rotary,
+                        local_center,
+                        shaft_axis,
+                        0.0,
+                        ROTARY_HALF_SWEEP_RAD,
+                        0.5,
+                        false,
+                    )
+                } else if name.starts_with("Cursor_Rule") {
+                    (
+                        ControlKinematicsKind::LinearFader,
+                        local_center,
+                        Vec3::X,
+                        GlbScene::CURSOR_RULE_TRAVEL_METERS,
+                        0.0,
+                        0.5,
+                        false,
+                    )
+                } else if name.starts_with("Fader_") || name.starts_with("Slider_") {
+                    let is_horiz = name.contains("Horiz")
+                        || name.contains("Balance")
+                        || name.contains("Cross");
+                    let world_track = if is_horiz {
+                        Vec3::Y
+                            .cross(display_outward_normal)
+                            .normalize_or(Vec3::X)
+                    } else {
+                        (Vec3::Y - display_outward_normal * Vec3::Y.dot(display_outward_normal))
+                            .normalize_or(Vec3::Y)
+                    };
+                    let track_local = parent_rot_inv
+                        .transform_vector3(world_track)
+                        .normalize_or(Vec3::Y);
+                    let is_numbered_micro = name
+                        .strip_prefix("Fader_")
+                        .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()));
+                    let travel_span_m = if is_numbered_micro {
+                        GlbScene::MICRO_FADER_TRAVEL_METERS
+                    } else {
+                        let mut max_half = if chassis_ext_y < 0.070 {
+                            GlbScene::MICRO_FADER_TRAVEL_METERS * 0.5
+                        } else {
+                            0.014_f32
+                        };
+
+                        // Clamp half-travel against chassis perimeter and co-linear neighbor controls.
+                        let abs_track = world_track.abs();
+                        let cap_half = 0.5 * (ctrl.tight_max - ctrl.tight_min).abs().dot(abs_track);
+                        let c_proj = ctrl.world_center.dot(world_track);
+                        let mut cmin_p = f32::MAX;
+                        let mut cmax_p = f32::MIN;
+                        for mask in 0..8 {
+                            let corner = Vec3::new(
+                                if mask & 1 == 0 { chassis_min.x } else { chassis_max.x },
+                                if mask & 2 == 0 { chassis_min.y } else { chassis_max.y },
+                                if mask & 4 == 0 { chassis_min.z } else { chassis_max.z },
+                            );
+                            let p = corner.dot(world_track);
+                            cmin_p = cmin_p.min(p);
+                            cmax_p = cmax_p.max(p);
+                        }
+                        let bound_up = (cmax_p - c_proj - cap_half - 0.003).max(0.004);
+                        let bound_dn = (c_proj - cmin_p - cap_half - 0.003).max(0.004);
+                        max_half = max_half.min(bound_up).min(bound_dn);
+
+                        let perp_axis = world_track
+                            .cross(display_outward_normal)
+                            .normalize_or(Vec3::X);
+                        let cap_w = (ctrl.tight_max - ctrl.tight_min)
+                            .abs()
+                            .dot(perp_axis.abs())
+                            .max(0.006);
+                        for (oi, other) in controls.iter().enumerate() {
+                            if oi == ci || other.name.starts_with("Cursor_Rule") {
+                                continue;
+                            }
+                            let lateral = (other.world_center - ctrl.world_center)
+                                .dot(perp_axis)
+                                .abs();
+                            if lateral < cap_w * 0.85 {
+                                let gap = (other.world_center - ctrl.world_center)
+                                    .dot(world_track)
+                                    .abs();
+                                let other_half = 0.5
+                                    * (other.tight_max - other.tight_min).abs().dot(abs_track);
+                                let avail = (gap - cap_half - other_half - 0.002).max(0.004);
+                                let peer_is_linear = other.name.starts_with("Fader_")
+                                    || other.name.starts_with("Slider_");
+                                max_half = max_half.min(if peer_is_linear { avail * 0.5 } else { avail });
+                            }
+                        }
+                        2.0 * max_half.clamp(0.004, 0.014)
+                    };
+
+                    (
+                        ControlKinematicsKind::LinearFader,
+                        local_center,
+                        track_local,
+                        travel_span_m,
+                        0.0,
+                        0.5,
+                        false,
+                    )
+                } else if name.starts_with("Wing_") {
+                    (
+                        ControlKinematicsKind::KineticWing,
+                        Vec3::new(lmin.x, local_center.y, local_center.z),
+                        Vec3::Z,
+                        0.0,
+                        WING_HALF_FLARE_RAD,
+                        0.5,
+                        false,
+                    )
+                } else if name.starts_with("Switch_") || name.starts_with("Toggle_") {
+                    if name.contains("Slide") && local_ext.y > local_ext.z * 2.0 {
+                        (
+                            ControlKinematicsKind::SlideSwitch,
+                            local_center,
+                            Vec3::Y,
+                            SLIDE_SWITCH_TRAVEL_METERS,
+                            0.0,
+                            0.5,
+                            false,
+                        )
+                    } else {
+                        let axis = if (local_ext.x - local_ext.y).abs() < 0.004 {
+                            local_outward_normal
+                        } else {
+                            Vec3::X
+                        };
+                        (
+                            ControlKinematicsKind::RockerSwitch,
+                            local_center,
+                            axis,
+                            0.0,
+                            ROCKER_HALF_TILT_RAD,
+                            0.5,
+                            false,
+                        )
+                    }
+                } else if name.starts_with("Button_") {
+                    (
+                        ControlKinematicsKind::PushButton,
+                        local_center,
+                        local_outward_normal,
+                        BUTTON_DEPRESS_METERS,
+                        0.0,
+                        0.0,
+                        true,
+                    )
+                } else {
+                    (
+                        ControlKinematicsKind::TouchSensor,
+                        local_center,
+                        local_outward_normal,
+                        0.0,
+                        0.0,
+                        0.0,
+                        false,
+                    )
+                };
+
+            kinematics.push(ControlKinematics {
+                control_index: ci,
+                node_index: node_idx,
+                kind,
+                local_pivot,
+                local_axis,
+                local_outward_normal,
+                rest_local_aabb: (lmin, lmax),
+                rest_radial_half_ext,
+                travel_span_m,
+                max_angle_rad,
+                spring: DampedSpring1D::new(init_val),
+                active_glow: 0.0,
+                momentary,
+            });
+        }
+        for ctrl in &mut controls {
+            ctrl.outward_normal_world = display_outward_normal;
+        }
+
         Ok(GlbScene {
             batches,
             controls,
+            kinematics,
             nodes,
             node_lookup,
             display_world_aabb: display_world_aabb.or(glass_world_aabb),
@@ -2140,5 +2603,82 @@ mod tests {
             glass_nodes >= 70 && display_nodes >= 70,
             "expected full catalog coverage, saw glass_nodes={glass_nodes}, display_nodes={display_nodes}"
         );
+    }
+
+    #[test]
+    fn control_kinematics_rotary_fader_switch_button_wing_and_spring() {
+        let make_kin = |kind, pivot, axis, max_angle_rad, travel_span_m| ControlKinematics {
+            control_index: 0,
+            node_index: 0,
+            kind,
+            local_pivot: pivot,
+            local_axis: axis,
+            local_outward_normal: Vec3::Z,
+            rest_local_aabb: (pivot - Vec3::splat(0.01), pivot + Vec3::splat(0.01)),
+            rest_radial_half_ext: Vec3::splat(0.01),
+            travel_span_m,
+            max_angle_rad,
+            spring: DampedSpring1D::new(0.5),
+            active_glow: 0.0,
+            momentary: kind == ControlKinematicsKind::PushButton,
+        };
+
+        // Rotary: -135 deg (0.0) .. +135 deg (1.0), preserves local pivot centroid
+        let pivot = Vec3::new(0.012, -0.008, 0.004);
+        let knob = make_kin(
+            ControlKinematicsKind::Rotary,
+            pivot,
+            Vec3::Z,
+            ROTARY_HALF_SWEEP_RAD,
+            0.0,
+        );
+        let (r0, t0) = knob.local_transform_for(0.0, Vec3::ONE);
+        let (r1, t1) = knob.local_transform_for(1.0, Vec3::ONE);
+        let q_lo = Quat::from_rotation_z(-135.0_f32.to_radians());
+        let q_hi = Quat::from_rotation_z(135.0_f32.to_radians());
+        assert!(r0.angle_between(q_lo).abs() < 1.0e-3 && (r0.dot(q_lo).abs() - 1.0).abs() < 1.0e-6);
+        assert!(r1.angle_between(q_hi).abs() < 1.0e-3 && (r1.dot(q_hi).abs() - 1.0).abs() < 1.0e-6);
+        assert!((r0 * pivot + t0 - pivot).length() < 1.0e-6);
+        assert!((r1 * pivot + t1 - pivot).length() < 1.0e-6);
+        let rotated_t = r1 * Vec3::X;
+        assert!((rotated_t.dot(Vec3::X) - 135.0_f32.to_radians().cos()).abs() < 1.0e-4);
+        assert!((rotated_t.dot(Vec3::Y) - 135.0_f32.to_radians().sin()).abs() < 1.0e-4);
+
+        // Linear Fader: +/- 14 mm
+        let fader = make_kin(ControlKinematicsKind::LinearFader, Vec3::ZERO, Vec3::Y, 0.0, 0.028);
+        assert!((fader.local_transform_for(0.0, Vec3::ONE).1 - Vec3::new(0.0, -0.014, 0.0)).length() < 1.0e-6);
+        assert!((fader.local_transform_for(1.0, Vec3::ONE).1 - Vec3::new(0.0, 0.014, 0.0)).length() < 1.0e-6);
+
+        // Rocker Switch: +/- 9 deg
+        let rocker = make_kin(ControlKinematicsKind::RockerSwitch, Vec3::ZERO, Vec3::X, ROCKER_HALF_TILT_RAD, 0.0);
+        let q_rocker = Quat::from_rotation_x(9.0_f32.to_radians());
+        let r_rocker = rocker.local_transform_for(1.0, Vec3::ONE).0;
+        assert!(r_rocker.angle_between(q_rocker).abs() < 1.0e-3 && (r_rocker.dot(q_rocker).abs() - 1.0).abs() < 1.0e-6);
+
+        // Slide Switch: +/- 2.5 mm
+        let slide = make_kin(ControlKinematicsKind::SlideSwitch, Vec3::ZERO, Vec3::Y, 0.0, SLIDE_SWITCH_TRAVEL_METERS);
+        assert!((slide.local_transform_for(1.0, Vec3::ONE).1.y - 0.0025).abs() < 1.0e-6);
+
+        // Push Button: 1.4 mm inward along -normal
+        let btn = make_kin(ControlKinematicsKind::PushButton, Vec3::ZERO, Vec3::Z, 0.0, BUTTON_DEPRESS_METERS);
+        assert!((btn.local_transform_for(0.0, Vec3::ONE).1).length() < 1.0e-6);
+        assert!((btn.local_transform_for(1.0, Vec3::ONE).1 - Vec3::new(0.0, 0.0, -0.0014)).length() < 1.0e-6);
+
+        // Kinetic Wing: +/- 12 deg hinge flare
+        let wing = make_kin(ControlKinematicsKind::KineticWing, Vec3::new(0.0, 0.0, 0.0), Vec3::Z, WING_HALF_FLARE_RAD, 0.0);
+        let q_wing = Quat::from_rotation_z(12.0_f32.to_radians());
+        let r_wing = wing.local_transform_for(1.0, Vec3::ONE).0;
+        assert!(r_wing.angle_between(q_wing).abs() < 1.0e-3 && (r_wing.dot(q_wing).abs() - 1.0).abs() < 1.0e-6);
+
+        // Spring zeta = 0.88, omega = 34.0 smooth convergence
+        let mut sp = DampedSpring1D::new(0.0);
+        sp.set_goal(1.0);
+        let mut peak = 0.0_f32;
+        for _ in 0..40 {
+            let v = sp.step(1.0 / 120.0, CONTROL_KINEMATICS_OMEGA, CONTROL_KINEMATICS_ZETA);
+            peak = peak.max(v);
+        }
+        assert!((sp.value - 1.0).abs() < 0.005, "spring did not settle: {}", sp.value);
+        assert!(peak <= 1.02, "spring overshot excessively: {peak}");
     }
 }

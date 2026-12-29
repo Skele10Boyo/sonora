@@ -1,10 +1,13 @@
+use std::path::{Path, PathBuf};
+
 use sonora_audio::{DspCommandHandle, EqBandCommand, SonoraAudioRuntime, SynthSignalMode};
 use sonora_core::{
     AcousticDvrRing, AudioFrameSnapshot, DspChainState, EqChannel, GhostReferenceState,
     GlobalCommand, GlobalShortcutRouter, KeyEvent, PresetMetadata, PresetParamValue,
-    SoundfieldVenue, StudioPlinthProfile, TripodOrbitCamera, SEQ_7_TO_ISO_10_IDX,
+    SoundfieldVenue, StudioConfigStore, StudioPlinthProfile, StudioSceneSlot, StudioVisualConfig,
+    TripodOrbitCamera, SEQ_7_TO_ISO_10_IDX, STUDIO_SCENE_SLOT_COUNT,
 };
-use sonora_presets::PRESET_CATALOG;
+use sonora_presets::{find_preset_by_id, PRESET_CATALOG};
 use sonora_render::{ControlAction, HeadlessRenderContext, SonoraRenderer};
 use sonora_ui::StudioUiState;
 
@@ -42,7 +45,8 @@ fn format_ui_params(
 /// - Cold-boot `SOURCE DIRECT (DRY)` invariant
 /// - Global `Shift+B` 5ms hardware panic bypass routing
 /// - `TripodOrbitCamera` (stationary default, damped orbit, 1:1 askew-angle view-plane pan)
-/// - `StudioUiState` (`Shift+A` tuning console, `V` 7-Realm Atlas, `E` 7-mode EQ overlay)
+/// - `StudioUiState` (`Shift+A` tuning console, `V`/`Ctrl+K` Preset Vault, `E` Mastering DSP Drawer)
+/// - Visual-only `StudioVisualConfig` persistence, Favorites, and 8 Studio Scene Slots
 /// - Wait-free `AudioFrameSnapshot` triple-buffer consumer & Group 0 upload
 pub struct SonoraApp {
     pub state: DspChainState,
@@ -55,6 +59,8 @@ pub struct SonoraApp {
     pub eq_cursor_band: usize,
     pub eq_cursor_channel: EqChannel,
     pub studio_plinth: StudioPlinthProfile,
+    pub studio_config: StudioVisualConfig,
+    pub studio_store: StudioConfigStore,
     pub active_param_values: Vec<(&'static str, PresetParamValue)>,
     pub dvr: AcousticDvrRing,
     pub ghost_ref: GhostReferenceState,
@@ -65,6 +71,7 @@ pub struct SonoraApp {
 
 impl SonoraApp {
     /// Always boots in `SOURCE DIRECT (DRY)` even when `persisted_session` is wet.
+    /// Never reads user config files on disk so headless tests stay deterministic.
     pub fn new_headless(
         sample_rate: u32,
         synth_mode: SynthSignalMode,
@@ -81,6 +88,8 @@ impl SonoraApp {
         let preset = &PRESET_CATALOG[0];
         let camera = TripodOrbitCamera::new(preset.tripod, preset.bounds);
         let active_param_values = default_param_values(preset);
+        let studio_config = StudioVisualConfig::default();
+        let studio_store = StudioConfigStore::new_in_memory();
         let ui_state = StudioUiState {
             preset_id: preset.id.into(),
             preset_index: 0,
@@ -103,6 +112,8 @@ impl SonoraApp {
             eq_cursor_band: 4,
             eq_cursor_channel: EqChannel::StereoLinked,
             studio_plinth: StudioPlinthProfile::ObsidianSlate,
+            studio_config,
+            studio_store,
             active_param_values,
             dvr: AcousticDvrRing::new(),
             ghost_ref: GhostReferenceState::new(),
@@ -158,6 +169,181 @@ impl SonoraApp {
             .iter()
             .find(|(k, _)| *k == id)
             .map(|(_, v)| *v)
+    }
+
+    pub fn current_custom_params_array(&self) -> [f32; 3] {
+        let p = self.active_preset();
+        let mut out = [0.5_f32; 3];
+        for (i, desc) in p.params.iter().take(3).enumerate() {
+            let v = self
+                .preset_param_value(desc.id)
+                .unwrap_or_else(|| desc.kind.default_value());
+            out[i] = desc.kind.to_normalized(v).clamp(0.0, 1.0);
+        }
+        out
+    }
+
+    pub fn apply_custom_params_array(&mut self, arr: [f32; 3]) {
+        for (i, &norm) in arr.iter().enumerate() {
+            let _ = self.set_preset_param_normalized(i, norm.clamp(0.0, 1.0));
+        }
+    }
+
+    pub fn sync_ui_from_studio_config(&mut self) {
+        self.ui_state.favorites = self.studio_config.favorites.iter().cloned().collect();
+        self.ui_state.scene_slots = self.studio_config.scenes.clone();
+    }
+
+    /// Loads visual-only studio preferences from `store`. Never enables wet DSP/EQ on cold boot.
+    pub fn load_studio_config_from_store(&mut self, store: StudioConfigStore) -> Result<(), String> {
+        let cfg = store.config().clone();
+        self.studio_store = store;
+        self.studio_config = cfg;
+        if let Some(idx) = PRESET_CATALOG
+            .iter()
+            .position(|p| p.id == self.studio_config.last_preset_id)
+        {
+            self.select_preset(idx);
+        }
+        self.studio_plinth = self.studio_config.last_plinth_kind;
+        self.ui_state.studio_plinth = self.studio_plinth;
+        let cur_id = self.active_preset().id.to_string();
+        if let Some(&saved_params) = self.studio_config.per_preset_params.get(&cur_id) {
+            self.apply_custom_params_array(saved_params);
+        }
+        self.sync_ui_from_studio_config();
+        // Guarantee: visual persistence must never touch audio DSP bypass state.
+        Ok(())
+    }
+
+    pub fn persist_studio_config(&mut self) -> Result<(), String> {
+        let cur_id = self.active_preset().id.to_string();
+        self.studio_config.last_preset_id = cur_id.clone();
+        self.studio_config.last_plinth_kind = self.studio_plinth;
+        self.studio_config
+            .per_preset_params
+            .insert(cur_id, self.current_custom_params_array());
+        *self.studio_store.config_mut() = self.studio_config.clone();
+        self.studio_store.persist()
+    }
+
+    pub fn toggle_favorite_preset(&mut self, preset_id: &str) -> bool {
+        let added = self.studio_config.toggle_favorite(preset_id);
+        self.sync_ui_from_studio_config();
+        self.ui_state.trigger_status_flash(
+            if added {
+                "FAVORITE ADDED"
+            } else {
+                "FAVORITE REMOVED"
+            },
+            1.1,
+        );
+        let _ = self.persist_studio_config();
+        added
+    }
+
+    pub fn save_scene_slot(&mut self, slot_idx: usize) -> Option<StudioSceneSlot> {
+        if slot_idx >= STUDIO_SCENE_SLOT_COUNT {
+            return None;
+        }
+        let slot = StudioSceneSlot {
+            name: format!("SCENE {:02}", slot_idx + 1),
+            preset_id: self.active_preset().id.to_string(),
+            plinth_kind: self.studio_plinth,
+            custom_params: self.current_custom_params_array(),
+            camera_yaw_rad: self.camera.yaw_rad,
+            camera_pitch_rad: self.camera.pitch_rad,
+            camera_distance: self.camera.distance,
+            ghost_ref_mode: self.ghost_ref.mode(),
+        };
+        self.studio_config.scenes[slot_idx] = Some(slot.clone());
+        self.sync_ui_from_studio_config();
+        self.ui_state
+            .trigger_status_flash(format!("SCENE {:02} SAVED", slot_idx + 1), 1.4);
+        let _ = self.persist_studio_config();
+        Some(slot)
+    }
+
+    /// Recalls a saved visual Studio Scene Slot without modifying audio DSP bypass/EQ state.
+    pub fn recall_scene_slot(
+        &mut self,
+        slot_idx: usize,
+        mut renderer: Option<&mut SonoraRenderer>,
+        immediate_kinematics: bool,
+    ) -> bool {
+        let Some(slot) = self
+            .studio_config
+            .scenes
+            .get(slot_idx)
+            .and_then(|s| s.clone())
+        else {
+            return false;
+        };
+        let Some(preset) = find_preset_by_id(&slot.preset_id) else {
+            return false;
+        };
+        let target_idx = PRESET_CATALOG
+            .iter()
+            .position(|p| p.id == preset.id)
+            .unwrap_or(self.preset_index);
+        if target_idx != self.preset_index {
+            self.select_preset(target_idx);
+            if let Some(r) = renderer.as_deref_mut() {
+                let _ = r.load_preset(preset);
+            }
+        }
+        self.studio_plinth = slot.plinth_kind;
+        self.ui_state.studio_plinth = slot.plinth_kind;
+        self.apply_custom_params_array(slot.custom_params);
+        self.ghost_ref
+            .set_mode(slot.ghost_ref_mode, Some(&self.last_snapshot));
+        self.ui_state.ghost_ref = self.ghost_ref.evaluate(&self.last_snapshot);
+        if immediate_kinematics {
+            self.camera
+                .snap_to_pose(slot.camera_yaw_rad, slot.camera_pitch_rad, slot.camera_distance);
+        } else {
+            self.camera
+                .glide_to_pose(slot.camera_yaw_rad, slot.camera_pitch_rad, slot.camera_distance);
+        }
+        if let Some(r) = renderer.as_deref_mut() {
+            r.set_studio_plinth(slot.plinth_kind, immediate_kinematics);
+            r.apply_preset_params(&self.active_param_values);
+            r.sync_ghost_reference(&self.ui_state.ghost_ref);
+            if let Some(scene) = r.active_scene.as_mut() {
+                scene.apply_custom_params_kinematics(
+                    &r.queue,
+                    slot.custom_params,
+                    immediate_kinematics,
+                );
+            }
+        }
+        self.ui_state
+            .trigger_status_flash(format!("SCENE {:02} RECALLED", slot_idx + 1), 1.2);
+        true
+    }
+
+    pub fn capture_f12_gallery_frame(
+        &mut self,
+        renderer: &mut SonoraRenderer,
+        width: u32,
+        height: u32,
+        override_dir: Option<&Path>,
+    ) -> Result<PathBuf, String> {
+        let snap = if self.dvr.len() > 0 {
+            self.dvr.active_snapshot().clone()
+        } else {
+            self.last_snapshot.clone()
+        };
+        let (out_path, _pixels, _tel) = renderer.capture_clean_gallery_png(
+            width,
+            height,
+            &self.camera,
+            &snap,
+            self.active_preset().id,
+            override_dir,
+        )?;
+        self.ui_state.trigger_status_flash("FRAME CAPTURED", 0.320);
+        Ok(out_path)
     }
 
     pub fn sync_renderer_params(&self, renderer: &mut SonoraRenderer) {
@@ -671,6 +857,106 @@ mod tests {
         assert!(app.ghost_ref.has_captured());
         assert!(app.toggle_exploded_view());
         assert_eq!(app.ui_state.explode_t, 1.0);
+        assert!(app.state.is_source_direct_dry());
+        assert!(app.dsp_command().is_dsp_bypassed());
+    }
+
+    #[test]
+    fn loading_any_sonora_studio_json_preserves_cold_boot_source_direct_dry() {
+        let unique = format!(
+            "sonora_studio_cfg_test_{}_{}.json",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        );
+        let tmp_path = std::env::temp_dir().join(unique);
+        let raw_json = r#"{
+  "last_preset_id": "car-sony-mobile-es",
+  "last_plinth_kind": "kissaten_walnut",
+  "favorites": ["car-sony-mobile-es", "sansui-se9-servo"],
+  "per_preset_params": { "car-sony-mobile-es": [0.2, 0.8, 0.65] },
+  "scenes": [
+    {
+      "name": "SCENE 01",
+      "preset_id": "sansui-se9-servo",
+      "plinth_kind": "cleanroom_titanium",
+      "custom_params": [0.15, 0.85, 0.45],
+      "camera_yaw_rad": 0.42,
+      "camera_pitch_rad": -0.22,
+      "camera_distance": 0.72,
+      "ghost_ref_mode": "harman_neutral_master"
+    },
+    null, null, null, null, null, null, null
+  ],
+  "dsp_bypass": false,
+  "reverb_wet": 0.9,
+  "eq_active": true
+}"#;
+        std::fs::write(&tmp_path, raw_json).expect("write temp config");
+
+        let mut app = SonoraApp::new_headless(48_000, SynthSignalMode::ReferenceMasterMix, None, false);
+        app.load_studio_config_from_store(StudioConfigStore::open_path(tmp_path.clone()))
+            .expect("load studio config");
+        let _ = std::fs::remove_file(&tmp_path);
+
+        assert!(app.state.is_source_direct_dry());
+        assert!(app.dsp_command().is_dsp_bypassed());
+        assert_eq!(app.operating_label(), SOURCE_DIRECT_LABEL);
+        assert_eq!(app.active_preset().id, "car-sony-mobile-es");
+        assert_eq!(app.studio_plinth, StudioPlinthProfile::KissatenWalnut);
+        assert!(app.ui_state.favorites.contains("car-sony-mobile-es"));
+        assert!(app.ui_state.favorites.contains("sansui-se9-servo"));
+        assert!(app.ui_state.scene_slots[0].is_some());
+    }
+
+    #[test]
+    fn scene_slot_save_and_recall_glides_camera_and_preserves_dry_audio() {
+        let mut app = SonoraApp::new_headless(48_000, SynthSignalMode::ReferenceMasterMix, None, false);
+        let es_idx = PRESET_CATALOG
+            .iter()
+            .position(|p| p.id == "car-sony-mobile-es")
+            .expect("car-sony-mobile-es exists");
+        app.select_preset(es_idx);
+        app.studio_plinth = StudioPlinthProfile::CleanroomTitanium;
+        app.ghost_ref.set_mode(GhostReferenceMode::HarmanNeutralMaster, None);
+        app.apply_custom_params_array([0.25, 0.75, 0.90]);
+        let saved_params = app.current_custom_params_array();
+        app.camera.orbit_pixels(120.0, -40.0);
+        for _ in 0..45 {
+            app.camera.tick(1.0 / 60.0);
+        }
+        let saved_yaw = app.camera.yaw_rad;
+        let saved_pitch = app.camera.pitch_rad;
+        let saved_dist = app.camera.distance;
+
+        let slot = app.save_scene_slot(0).expect("save scene 0");
+        assert_eq!(slot.preset_id, "car-sony-mobile-es");
+        assert!(app.ui_state.status_flash.is_some());
+
+        // Switch away to a completely different preset & plinth
+        let other_idx = PRESET_CATALOG
+            .iter()
+            .position(|p| p.id == "sansui-se9-servo")
+            .expect("sansui-se9-servo exists");
+        app.select_preset(other_idx);
+        app.studio_plinth = StudioPlinthProfile::ObsidianSlate;
+        app.ghost_ref.set_mode(GhostReferenceMode::Off, None);
+
+        assert!(app.recall_scene_slot(0, None, false));
+        for _ in 0..180 {
+            app.camera.tick(1.0 / 60.0);
+        }
+        assert_eq!(app.active_preset().id, "car-sony-mobile-es");
+        assert_eq!(app.studio_plinth, StudioPlinthProfile::CleanroomTitanium);
+        assert_eq!(app.ghost_ref.mode(), GhostReferenceMode::HarmanNeutralMaster);
+        assert!((app.camera.yaw_rad - saved_yaw).abs() < 1e-3);
+        assert!((app.camera.pitch_rad - saved_pitch).abs() < 1e-3);
+        assert!((app.camera.distance - saved_dist).abs() < 1e-3);
+        for i in 0..3 {
+            assert!((app.current_custom_params_array()[i] - saved_params[i]).abs() < 0.05);
+        }
         assert!(app.state.is_source_direct_dry());
         assert!(app.dsp_command().is_dsp_bypassed());
     }

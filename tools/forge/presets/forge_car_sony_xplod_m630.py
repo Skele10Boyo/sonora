@@ -34,10 +34,13 @@ from cad_lib.bevel_mesh import (
     translate_mesh,
 )
 from cad_lib import (
-    clamp_non_emissive_uv,
     make_recessed_bezel_rim,
     remap_glass_safe_uv,
     verify_uv_and_tilt_hygiene,
+)
+from cad_lib.din_sculpt import (
+    make_hex_bolt,
+    make_louvered_din_chassis,
 )
 from cad_lib.glb_exporter import GlbMaterialSpec, GlbMeshSpec, GlbNodeSpec, write_glb
 from cad_lib.pbr_baker import _encode_png_bytes, _height_to_normal_rg, _pack_rgba8, _value_noise
@@ -76,11 +79,11 @@ def _normalize_uv(m: MeshData) -> MeshData:
     return MeshData(m.positions.copy(), m.normals.copy(), m.tangents.copy(), uv, m.indices.copy())
 
 
-def _uv_leather(m: MeshData) -> MeshData:
+def _uv_sleeve(m: MeshData) -> MeshData:
     return offset_scale_uv(_normalize_uv(m), 0.43, 0.31, 0.025, 0.53)
 
 
-def _uv_slate(m: MeshData) -> MeshData:
+def _uv_dark_recess(m: MeshData) -> MeshData:
     return offset_scale_uv(_normalize_uv(m), 0.43, 0.31, 0.535, 0.53)
 
 
@@ -101,8 +104,12 @@ def _uv_ice_accent(m: MeshData) -> MeshData:
     return offset_scale_uv(_normalize_uv(m), 0.09, 0.04, 0.665, 0.905)
 
 
-def _uv_dark_recess(m: MeshData) -> MeshData:
-    return offset_scale_uv(_normalize_uv(m), 0.10, 0.04, 0.825, 0.905)
+def _uv_gold_rca(m: MeshData) -> MeshData:
+    return offset_scale_uv(_normalize_uv(m), 0.06, 0.04, 0.815, 0.905)
+
+
+def _uv_rubber(m: MeshData) -> MeshData:
+    return offset_scale_uv(_normalize_uv(m), 0.055, 0.04, 0.900, 0.905)
 
 
 def _slim_box(w: float, h: float, d: float, bevel: float = 0.00022) -> MeshData:
@@ -224,27 +231,27 @@ def _bake_m630_atlas(size: int = 1024) -> tuple[bytes, bytes]:
     b = np.where(in_disp, 0.015, b)
     ao = np.where(in_disp, 0.18, ao)
 
-    # Bottom-left island: dark pebble-leather console pod
-    is_leather = (uu >= 0.012) & (uu <= 0.475) & (vv >= 0.515) & (vv <= 0.865)
-    pebble = 0.52 * _value_noise(uu, vv, 96, 96, 6343) + 0.30 * _value_noise(uu, vv, 192, 192, 6353) + 0.18 * micro
-    lv = 0.042 + (pebble - 0.5) * 0.016
-    r = np.where(is_leather, lv * 0.96, r)
-    g = np.where(is_leather, lv * 0.97, g)
-    b = np.where(is_leather, lv * 1.04, b)
-    rough = np.where(is_leather, np.clip(0.74 + (pebble - 0.5) * 0.14, 0.58, 0.88), rough)
-    metal = np.where(is_leather, 0.04, metal)
-    ao = np.where(is_leather, 0.84 + 0.16 * pebble, ao)
+    # Bottom-left island: brushed galvanized dark 1-DIN sleeve steel
+    is_sleeve = (uu >= 0.012) & (uu <= 0.475) & (vv >= 0.515) & (vv <= 0.865)
+    sv_brush = 0.65 * _value_noise(uu, vv, 14, 384, 6343) + 0.35 * _value_noise(uu, vv, 48, 384, 6353)
+    slv = 0.14 + (sv_brush - 0.5) * 0.045 + (micro - 0.5) * 0.010
+    r = np.where(is_sleeve, slv * 0.96, r)
+    g = np.where(is_sleeve, slv * 0.99, g)
+    b = np.where(is_sleeve, slv * 1.04, b)
+    rough = np.where(is_sleeve, np.clip(0.36 + (sv_brush - 0.5) * 0.12, 0.24, 0.50), rough)
+    metal = np.where(is_sleeve, 0.92, metal)
+    ao = np.where(is_sleeve, 0.88 + 0.12 * sv_brush, ao)
 
-    # Bottom-right island: dark studio slate bench
-    is_slate = (uu >= 0.515) & (uu <= 0.985) & (vv >= 0.515) & (vv <= 0.865)
-    slate_fbm = 0.55 * _value_noise(uu, vv, 24, 24, 6359) + 0.30 * _value_noise(uu, vv, 64, 64, 6361) + 0.15 * micro
-    sv = 0.054 + (slate_fbm - 0.5) * 0.014
-    r = np.where(is_slate, sv * 0.94, r)
-    g = np.where(is_slate, sv * 0.99, g)
-    b = np.where(is_slate, sv * 1.08, b)
-    rough = np.where(is_slate, np.clip(0.86 + (slate_fbm - 0.5) * 0.08, 0.78, 0.96), rough)
-    metal = np.where(is_slate, 0.05, metal)
-    ao = np.where(is_slate, 0.88 + 0.12 * slate_fbm, ao)
+    # Bottom-right island: dark anodized cavity & matte chassis trim
+    is_dark = (uu >= 0.515) & (uu <= 0.985) & (vv >= 0.515) & (vv <= 0.865)
+    dark_fbm = 0.55 * _value_noise(uu, vv, 36, 36, 6359) + 0.30 * _value_noise(uu, vv, 96, 96, 6361) + 0.15 * micro
+    dv = 0.028 + (dark_fbm - 0.5) * 0.010
+    r = np.where(is_dark, dv * 0.94, r)
+    g = np.where(is_dark, dv * 0.98, g)
+    b = np.where(is_dark, dv * 1.06, b)
+    rough = np.where(is_dark, np.clip(0.80 + (dark_fbm - 0.5) * 0.08, 0.70, 0.92), rough)
+    metal = np.where(is_dark, 0.14, metal)
+    ao = np.where(is_dark, 0.86 + 0.14 * dark_fbm, ao)
 
     # Auxiliary swatches strictly inside vv in [0.890..0.960]
     is_aux = (vv >= 0.890) & (vv <= 0.960)
@@ -287,15 +294,23 @@ def _bake_m630_atlas(size: int = 1024) -> tuple[bytes, bytes]:
     rough = np.where(in_ice, 0.12, rough)
     metal = np.where(in_ice, 0.06, metal)
 
-    # Dark cavity swatch u in [0.810..0.955]
-    in_dk = is_aux & (uu >= 0.810) & (uu <= 0.955)
-    r = np.where(in_dk, 0.014, r)
-    g = np.where(in_dk, 0.016, g)
-    b = np.where(in_dk, 0.022, b)
-    rough = np.where(in_dk, 0.84, rough)
-    metal = np.where(in_dk, 0.10, metal)
+    # Gold-plated RCA barrel swatch u in [0.808..0.882]
+    in_gold = is_aux & (uu >= 0.808) & (uu < 0.882)
+    r = np.where(in_gold, 0.88 + (brush - 0.5) * 0.05, r)
+    g = np.where(in_gold, 0.70 + (brush - 0.5) * 0.04, g)
+    b = np.where(in_gold, 0.30 + (brush - 0.5) * 0.03, b)
+    rough = np.where(in_gold, 0.18, rough)
+    metal = np.where(in_gold, 0.97, metal)
 
-    h_all = np.where(is_leather, pebble * 0.80, np.where(is_slate, slate_fbm * 0.28, brush * 0.70 + micro * 0.30))
+    # Matte elastomer isolation foot swatch u in [0.892..0.962]
+    in_rub = is_aux & (uu >= 0.892) & (uu <= 0.962)
+    r = np.where(in_rub, 0.022, r)
+    g = np.where(in_rub, 0.024, g)
+    b = np.where(in_rub, 0.028, b)
+    rough = np.where(in_rub, 0.90, rough)
+    metal = np.where(in_rub, 0.04, metal)
+
+    h_all = np.where(is_sleeve, sv_brush * 0.65, np.where(is_dark, dark_fbm * 0.30, brush * 0.70 + micro * 0.30))
 
     ar_img = Image.fromarray(_pack_rgba8(r, g, b, rough), mode="RGBA")
     draw = ImageDraw.Draw(ar_img)
@@ -326,13 +341,44 @@ def forge_car_sony_xplod_m630() -> tuple[int, int]:
         GlbMaterialSpec("mat_smoked_glass", glass_ar, glass_nm, (0.02, 0.03, 0.06, 0.22), 0.0, 0.02, (0.0, 0.0, 0.0), "BLEND"),
     ]
 
-    bench = _uv_slate(translate_mesh(make_chamfered_box(0.336, 0.014, 0.244, top_front_chamfer=0.0028, bevel=0.0014, segments=2), 0.0, -0.050, -0.042))
-    pod_main = _uv_leather(translate_mesh(make_chamfered_box(0.250, 0.084, 0.146, top_front_chamfer=0.012, bevel=0.003, segments=2), 0.0, -0.002, -0.072))
-    pod_brow = _uv_leather(translate_mesh(make_chamfered_box(0.250, 0.011, 0.038, top_front_chamfer=0.0045, bevel=0.002, segments=2), 0.0, 0.0355, 0.002))
-    pod_lip = _uv_leather(translate_mesh(make_chamfered_box(0.250, 0.014, 0.032, top_front_chamfer=0.003, bevel=0.0015, segments=2), 0.0, -0.036, 0.002))
-    pod_cheek_l = _uv_leather(translate_mesh(make_battered_slab(0.034, 0.030, 0.078, 0.036, x_batter_top=-0.002, bevel=0.002, segments=2), -0.108, -0.002, 0.001))
-    pod_cheek_r = _uv_leather(translate_mesh(make_battered_slab(0.034, 0.030, 0.078, 0.036, x_batter_top=0.002, bevel=0.002, segments=2), 0.108, -0.002, 0.001))
-    pod_collar = _uv_dark_recess(translate_mesh(_slim_box(0.186, 0.056, 0.008, 0.0008), 0.0, 0.0, 0.0055))
+    # Exposed sculpted louvered 1-DIN steel chassis + 14 rear heatsink fins + 4 gold RCA pre-outs + elastomer feet
+    din_parts = make_louvered_din_chassis(
+        width=0.178,
+        height=0.050,
+        depth=0.146,
+        z_front=0.0020,
+        cy=0.0,
+        uv_sleeve=_uv_sleeve,
+        uv_trim=_uv_gold_rca,
+        uv_dark=_uv_dark_recess,
+        uv_rubber=_uv_rubber,
+        fin_count=14,
+        rca_count=4,
+        side_louvers=7,
+        top_louvers=6,
+        foot_height=0.0068,
+        foot_radius=0.0085,
+    )
+
+    # Outer stepped trim collar + flip-down faceplate hinge knuckles & release latch seam
+    trim_collar = _uv_dark_recess(
+        translate_mesh(
+            make_chamfered_box(0.188, 0.058, 0.0082, top_front_chamfer=0.0020, bevel=0.0009, segments=2),
+            0.0,
+            0.0,
+            0.0036,
+        )
+    )
+    hinge_l = _uv_chrome(translate_mesh(_slim_box(0.016, 0.0034, 0.0052, 0.00035), -0.068, -0.0258, 0.0064))
+    hinge_r = _uv_chrome(translate_mesh(_slim_box(0.016, 0.0034, 0.0052, 0.00035), 0.068, -0.0258, 0.0064))
+    latch_notch = _uv_rubber(translate_mesh(_slim_box(0.016, 0.0028, 0.0026, 0.00025), -0.052, 0.0256, 0.0094))
+    # Subtle recessed motorized CD slot seam along upper collar top lip (behind fascia silkscreen)
+    cd_seam = _uv_dark_recess(translate_mesh(_slim_box(0.128, 0.0026, 0.0032, 0.0002), 0.0, 0.0252, 0.0074))
+    # 4 stainless hex fasteners on outer trim collar corners
+    corner_bolts = []
+    for sx in (-0.0912, 0.0912):
+        for sy in (-0.0238, 0.0238):
+            corner_bolts.append(_uv_chrome(translate_mesh(make_hex_bolt(0.0016, 0.0012, segs=12), sx, sy, 0.0076)))
 
     def _din_uv(m: MeshData) -> MeshData:
         return offset_scale_uv(remap_planar_uv_xy(m, -0.090, 0.090, -0.025, 0.025), 0.976, 0.464, 0.012, 0.012)
@@ -344,8 +390,9 @@ def forge_car_sony_xplod_m630() -> tuple[int, int]:
     f_left = _din_uv(translate_mesh(_slim_box(0.036, 0.0196, 0.0042, 0.00015), -0.072, 0.0018, 0.0123))
     f_right = _din_uv(translate_mesh(_slim_box(0.036, 0.0196, 0.0042, 0.00015), 0.072, 0.0018, 0.0123))
 
-    # Flush chrome lower bevel strip & FL perimeter bezel
+    # Flush chrome lower bevel strip, optical FL brow hood & FL perimeter bezel
     low_rail = _uv_chrome(translate_mesh(_slim_box(0.120, 0.0014, 0.0022, 0.00025), 0.0, -0.0126, 0.0149))
+    fl_hood = _uv_dark_recess(translate_mesh(make_chamfered_box(0.111, 0.0018, 0.0034, top_front_chamfer=0.00045, bevel=0.00022, segments=1), 0.0, 0.0126, 0.0147))
     fl_bezel = _uv_chrome(
         make_recessed_bezel_rim(0.1080, 0.0196, rim_w=0.0012, depth=0.0016, cx=0.0, cy=0.0018, cz=0.0147, chamfer=0.0004)
     )
@@ -355,9 +402,9 @@ def forge_car_sony_xplod_m630() -> tuple[int, int]:
     pipe_r = _uv_crimson_led(translate_mesh(_slim_box(0.0016, 0.038, 0.0018, 0.0002), 0.0615, 0.0, 0.0150))
 
     mesh_chassis = merge_meshes([
-        bench, pod_main, pod_brow, pod_lip, pod_cheek_l, pod_cheek_r, pod_collar,
+        *din_parts, trim_collar, hinge_l, hinge_r, latch_notch, cd_seam, *corner_bolts,
         fascia_back, f_top, f_bot, f_left, f_right,
-        low_rail, fl_bezel,
+        low_rail, fl_hood, fl_bezel,
     ])
     mesh_accent_emitter = merge_meshes([pipe_l, pipe_r])
     assert_ccw_outward(mesh_accent_emitter, "car-sony-xplod-m630/mesh_accent_emitter")
@@ -370,14 +417,14 @@ def forge_car_sony_xplod_m630() -> tuple[int, int]:
     assert_ccw_outward(mesh_crimson_wings, "car-sony-xplod-m630/mesh_crimson_wings")
 
     # Wing function pad (SOURCE / DSO / VOL+ / VOL-)
-    wp_body = _uv_chrome(make_chamfered_box(0.0062, 0.0030, 0.0028, top_front_chamfer=0.00045, bevel=0.00025, segments=1))
+    wp_body = _uv_chrome(make_chamfered_box(0.0062, 0.0030, 0.0028, top_front_chamfer=0.00045, bevel=0.00030, segments=2))
     wp_led = _uv_crimson_led(translate_mesh(_slim_box(0.0034, 0.0008, 0.0008, 0.0001), 0.0, 0.0006, 0.0015))
     wp_jwl = _uv_jewel(translate_mesh(_slim_box(0.0016, 0.0006, 0.0008, 0.0001), 0.0, -0.0007, 0.0015))
     mesh_wing_pad = merge_meshes([wp_body, wp_led, wp_jwl])
     assert_ccw_outward(mesh_wing_pad, "car-sony-xplod-m630/mesh_wing_pad")
 
     # Flush chrome lower-bevel micro-key
-    mk_body = _uv_chrome(make_chamfered_box(0.0056, 0.0028, 0.0026, top_front_chamfer=0.0004, bevel=0.0002, segments=1))
+    mk_body = _uv_chrome(make_chamfered_box(0.0056, 0.0028, 0.0026, top_front_chamfer=0.0004, bevel=0.00028, segments=2))
     mk_ice = _uv_ice_accent(translate_mesh(_slim_box(0.0030, 0.0007, 0.0008, 0.0001), 0.0, 0.0006, 0.0014))
     mesh_micro_key = merge_meshes([mk_body, mk_ice])
     assert_ccw_outward(mesh_micro_key, "car-sony-xplod-m630/mesh_micro_key")

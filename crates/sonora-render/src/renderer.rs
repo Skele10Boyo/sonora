@@ -260,6 +260,31 @@ impl SonoraRenderer {
         self.pbr.stage_optics.toggle_exploded()
     }
 
+    /// Snaps an interactive 3D control immediately via `GlbScene::set_control_value_immediate` (0 new `SonoraRenderer` fields).
+    pub fn set_control_value_immediate(&mut self, control_idx: usize, norm_val: f32, active: bool) {
+        if let Some(ref mut scene) = self.active_scene {
+            scene.set_control_value_immediate(&self.queue, control_idx, norm_val, active);
+        }
+    }
+
+    /// Snaps a named interactive 3D control immediately for deterministic headless verification.
+    pub fn set_control_by_name_immediate(&mut self, name: &str, norm_val: f32, active: bool) -> bool {
+        if let Some(ref mut scene) = self.active_scene {
+            scene.set_control_by_name_immediate(&self.queue, name, norm_val, active)
+        } else {
+            false
+        }
+    }
+
+    /// Advances all live `ControlKinematics` critically-damped springs (`zeta = 0.88`, `omega = 34.0`).
+    pub fn tick_control_kinematics(&mut self, dt_sec: f32) -> bool {
+        if let Some(ref mut scene) = self.active_scene {
+            scene.tick_control_kinematics(&self.queue, dt_sec)
+        } else {
+            false
+        }
+    }
+
     /// Loads any `PresetMetadata`, releasing the outgoing preset's GPU buffers & textures first
     /// to enforce strict active-only VRAM residency (`<= 35 MB` per preset, `0` byte leak).
     pub fn load_preset(&mut self, preset: &PresetMetadata) -> Result<(), String> {
@@ -1092,6 +1117,9 @@ impl SonoraRenderer {
         };
 
         self.pbr.stage_optics.tick(dt);
+        if let Some(ref mut scene) = self.active_scene {
+            scene.tick_control_kinematics(&self.queue, dt);
+        }
         let ceremony = self.pbr.stage_optics.ceremony_sample();
 
         let explode_t = self.pbr.stage_optics.explode_t();
@@ -1598,5 +1626,118 @@ impl SonoraRenderer {
         }
         image::save_buffer(path, rgba, width, height, image::ColorType::Rgba8)
             .map_err(|e| format!("save PNG {}: {e}", path.display()))
+    }
+
+    /// Captures a 100% chrome-free, HUD-free tone-mapped PNG frame of the live 3D stage
+    /// at the requested swapchain resolution (preserving Studio Plinth, frozen DVR snapshot,
+    /// Ghost Reference 3D display overlay, live `ControlKinematics`, and Watchmaker `X` tier).
+    /// Handles `Bgra8*` swapchain swizzling automatically so saved PNG hues are exact on every OS.
+    pub fn capture_clean_gallery_png(
+        &mut self,
+        output_w: u32,
+        output_h: u32,
+        camera: &TripodOrbitCamera,
+        snap: &AudioFrameSnapshot,
+        preset_id: &str,
+        override_dir: Option<&Path>,
+    ) -> Result<(std::path::PathBuf, Vec<u8>, FrameTelemetry), String> {
+        let prev_blur = self.post.kawase_active();
+        self.set_backdrop_blur_active(false);
+        let res = self.render_offscreen_rgba(
+            output_w,
+            output_h,
+            camera,
+            snap,
+            |_dev, _queue, _enc, _target, _w, _h| {},
+        );
+        self.set_backdrop_blur_active(prev_blur);
+        let (mut pixels, tel) = res?;
+
+        if matches!(
+            self.output_format(),
+            wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
+        ) {
+            for px in pixels.chunks_exact_mut(4) {
+                px.swap(0, 2);
+            }
+        }
+
+        let dir = resolve_gallery_capture_dir(override_dir);
+        let safe_id: String = preset_id
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+            .collect();
+        let ts = format_utc_compact_timestamp(std::time::SystemTime::now());
+        let mut path = dir.join(format!("sonora_{safe_id}_{ts}.png"));
+        if path.exists() {
+            let ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .subsec_millis();
+            path = dir.join(format!("sonora_{safe_id}_{ts}_{ms:03}.png"));
+        }
+        Self::save_rgba_png(&path, output_w, output_h, &pixels)?;
+        Ok((path, pixels, tel))
+    }
+}
+
+/// Resolves the `F12` clean gallery capture directory (`Pictures/Sonora/` with `./captures/` fallback).
+pub fn resolve_gallery_capture_dir(override_dir: Option<&Path>) -> std::path::PathBuf {
+    if let Some(p) = override_dir {
+        return p.to_path_buf();
+    }
+    let home = if cfg!(windows) {
+        std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))
+    } else {
+        std::env::var_os("HOME")
+    };
+    if let Some(h) = home.filter(|v| !v.is_empty()) {
+        let pictures = std::path::PathBuf::from(h).join("Pictures");
+        if pictures.is_dir() {
+            return pictures.join("Sonora");
+        }
+    }
+    std::path::PathBuf::from("captures")
+}
+
+/// Formats `SystemTime` as UTC compact ISO-8601 (`YYYYMMDDTHHMMSSZ`) using integer civil-from-days math.
+pub fn format_utc_compact_timestamp(time: std::time::SystemTime) -> String {
+    let secs = time
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
+    let days = secs.div_euclid(86_400);
+    let sec_of_day = secs.rem_euclid(86_400);
+    let hour = sec_of_day / 3_600;
+    let min = (sec_of_day % 3_600) / 60;
+    let sec = sec_of_day % 60;
+
+    // Howard Hinnant's civil_from_days algorithm (Gregorian proleptic calendar).
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097; // [0, 146096]
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365; // [0, 399]
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); // [0, 365]
+    let mp = (5 * doy + 2) / 153; // [0, 11]
+    let d = doy - (153 * mp + 2) / 5 + 1; // [1, 31]
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }; // [1, 12]
+    let year = if m <= 2 { y + 1 } else { y };
+    format!("{year:04}{m:02}{d:02}T{hour:02}{min:02}{sec:02}Z")
+}
+
+#[cfg(test)]
+mod gallery_capture_tests {
+    use super::*;
+
+    #[test]
+    fn utc_compact_timestamp_matches_known_epochs() {
+        assert_eq!(
+            format_utc_compact_timestamp(std::time::UNIX_EPOCH),
+            "19700101T000000Z"
+        );
+        // 2026-12-29T16:35:42Z
+        let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_798_562_142);
+        assert_eq!(format_utc_compact_timestamp(t), "20261229T163542Z");
     }
 }

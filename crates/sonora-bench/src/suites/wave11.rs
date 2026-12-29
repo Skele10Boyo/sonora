@@ -294,9 +294,10 @@ pub fn verify_catalog_uv_and_tilt_hygiene() -> Result<(), String> {
         }
     }
 
-    if wave11_checked != 79 || legacy_checked != 0 {
+    let expected_catalog = PRESET_CATALOG.len();
+    if expected_catalog < 79 || wave11_checked != expected_catalog || legacy_checked != 0 {
         return Err(format!(
-            "UV & Tilt Hygiene Gate cohort split mismatch: got {wave11_checked} strict + {legacy_checked} legacy (expected 79 strict + 0 legacy)"
+            "UV & Tilt Hygiene Gate cohort split mismatch: got {wave11_checked} strict + {legacy_checked} legacy (expected {expected_catalog} strict + 0 legacy)"
         ));
     }
     println!(

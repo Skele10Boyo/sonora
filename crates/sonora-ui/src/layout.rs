@@ -1,7 +1,9 @@
+use std::collections::BTreeSet;
+
 use sonora_core::{
     fin0, sanitize_signed_zero_eps, DvrTimelineView, EqOverlayMode, GhostReferenceMode,
     GhostTonalComparison, HardwareDisplayKind, PresetMetadata, SoundfieldVenue,
-    StudioPlinthProfile, VisualRealm,
+    StudioPlinthProfile, StudioSceneSlot, VisualRealm, STUDIO_SCENE_SLOT_COUNT,
 };
 use sonora_presets::PRESET_CATALOG;
 use sonora_render::QualityProfile;
@@ -82,11 +84,12 @@ fn format_db_slot_6(raw: f32) -> String {
     }
 }
 
-/// Display technology category filter pills inside the `Ctrl+K` 75-Preset Vault.
+/// Display technology category filter pills inside the `Ctrl+K` Preset Vault.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum VaultTechFilter {
     #[default]
     All,
+    Favorites,
     Vfd,
     Oel,
     Led,
@@ -96,8 +99,9 @@ pub enum VaultTechFilter {
 }
 
 impl VaultTechFilter {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::All,
+        Self::Favorites,
         Self::Vfd,
         Self::Oel,
         Self::Led,
@@ -109,6 +113,7 @@ impl VaultTechFilter {
     pub const fn label(self) -> &'static str {
         match self {
             Self::All => "ALL",
+            Self::Favorites => "FAV *",
             Self::Vfd => "VFD",
             Self::Oel => "OEL",
             Self::Led => "LED",
@@ -120,7 +125,8 @@ impl VaultTechFilter {
 
     pub const fn cycle_next(self) -> Self {
         match self {
-            Self::All => Self::Vfd,
+            Self::All => Self::Favorites,
+            Self::Favorites => Self::Vfd,
             Self::Vfd => Self::Oel,
             Self::Oel => Self::Led,
             Self::Led => Self::Crt,
@@ -266,17 +272,37 @@ fn fuzzy_subseq_score(haystack: &str, needle: &str) -> Option<i32> {
     Some(score.max(1))
 }
 
-/// Instantaneous case-insensitive fuzzy search across all 75 presets by ID, title,
-/// subtitle, realm, wave tag, or display tech.
+/// Instantaneous case-insensitive fuzzy search across all catalog presets by ID, title,
+/// subtitle, realm, wave tag, display tech, or favorite membership.
 pub fn filter_vault_presets(query: &str, filter: VaultTechFilter) -> Vec<usize> {
+    let empty = BTreeSet::new();
+    filter_vault_presets_with_favorites(query, filter, &empty)
+}
+
+/// Favorites-aware variant of `filter_vault_presets`.
+pub fn filter_vault_presets_with_favorites(
+    query: &str,
+    filter: VaultTechFilter,
+    favorites: &BTreeSet<String>,
+) -> Vec<usize> {
     let q = query.trim().to_ascii_lowercase();
     let tokens: Vec<&str> = q.split_whitespace().collect();
     let mut scored: Vec<(i32, usize)> = Vec::with_capacity(PRESET_CATALOG.len());
 
     for (idx, preset) in PRESET_CATALOG.iter().enumerate() {
         let tech = classify_preset_display_tech(preset);
-        if filter != VaultTechFilter::All && tech != filter {
-            continue;
+        match filter {
+            VaultTechFilter::All => {}
+            VaultTechFilter::Favorites => {
+                if !favorites.contains(preset.id) {
+                    continue;
+                }
+            }
+            _ => {
+                if tech != filter {
+                    continue;
+                }
+            }
         }
         if tokens.is_empty() {
             scored.push((1000 - idx as i32, idx));
@@ -528,6 +554,9 @@ pub struct StudioUiState {
     pub vault_filter: VaultTechFilter,
     pub vault_selected_row: usize,
     pub vault_scroll_offset: usize,
+    pub favorites: BTreeSet<String>,
+    pub scene_slots: [Option<StudioSceneSlot>; STUDIO_SCENE_SLOT_COUNT],
+    pub status_flash: Option<(String, f32)>,
     pub tuning_open: bool,
     pub dsp_drawer_open: bool,
     pub dsp_venue: SoundfieldVenue,
@@ -567,6 +596,9 @@ impl Default for StudioUiState {
             vault_filter: VaultTechFilter::All,
             vault_selected_row: 0,
             vault_scroll_offset: 0,
+            favorites: BTreeSet::new(),
+            scene_slots: std::array::from_fn(|_| None),
+            status_flash: None,
             tuning_open: false,
             dsp_drawer_open: false,
             dsp_venue: SoundfieldVenue::Bypass,
@@ -631,7 +663,8 @@ impl StudioUiState {
     }
 
     pub fn vault_move_selection(&mut self, delta: isize) {
-        let matches = filter_vault_presets(&self.vault_query, self.vault_filter);
+        let matches =
+            filter_vault_presets_with_favorites(&self.vault_query, self.vault_filter, &self.favorites);
         if matches.is_empty() {
             self.vault_selected_row = 0;
             self.vault_scroll_offset = 0;
@@ -643,7 +676,8 @@ impl StudioUiState {
     }
 
     pub fn vault_confirm_preset_index(&self) -> Option<usize> {
-        let matches = filter_vault_presets(&self.vault_query, self.vault_filter);
+        let matches =
+            filter_vault_presets_with_favorites(&self.vault_query, self.vault_filter, &self.favorites);
         matches
             .get(self.vault_selected_row)
             .copied()
@@ -654,19 +688,38 @@ impl StudioUiState {
         self.preset_dissolve_rem_sec = PRESET_DISSOLVE_DURATION_SEC;
     }
 
+    pub fn trigger_status_flash(&mut self, msg: impl Into<String>, duration_sec: f32) {
+        let d = fin0(duration_sec).max(0.05);
+        self.status_flash = Some((msg.into(), d));
+        self.pointer_idle_sec = 0.0;
+        self.bar_opacity = 1.0;
+    }
+
     /// Advances the `2.2s` gallery-stage auto-hide fade (`< 90 ms` wake), `120 ms` optical
-    /// cross-dissolve, and `550 ms` diegetic 3D control callout release fade.
+    /// cross-dissolve, status flash timer, and `550 ms` diegetic 3D control callout release fade.
     pub fn tick_ui(&mut self, dt_sec: f32) {
         let dt = fin0(dt_sec).clamp(0.0, 0.25);
+
+        if let Some((_, ref mut rem)) = self.status_flash {
+            *rem -= dt;
+            if *rem <= 0.0 {
+                self.status_flash = None;
+            }
+        }
 
         if self.has_open_drawer()
             || self.control_hovered_or_dragged
             || !self.dvr.is_live
             || self.dvr.hover_datum_zone
+            || self.status_flash.is_some()
         {
             self.pointer_idle_sec = 0.0;
-            let wake_alpha = 1.0 - (-dt * 52.0).exp();
-            self.bar_opacity = (self.bar_opacity + (1.0 - self.bar_opacity) * wake_alpha).clamp(0.0, 1.0);
+            if self.status_flash.is_some() {
+                self.bar_opacity = 1.0;
+            } else {
+                let wake_alpha = 1.0 - (-dt * 52.0).exp();
+                self.bar_opacity = (self.bar_opacity + (1.0 - self.bar_opacity) * wake_alpha).clamp(0.0, 1.0);
+            }
         } else {
             self.pointer_idle_sec += dt;
             if self.pointer_idle_sec >= GALLERY_IDLE_HIDE_SEC {
@@ -741,7 +794,7 @@ pub struct StudioLayout {
     pub visible_bar_cells: Vec<UiRect>,
     pub atlas_drawer_rect: Option<UiRect>,
     pub tuning_drawer_rect: Option<UiRect>,
-    pub realm_tabs: [UiRect; 7],
+    pub realm_tabs: [UiRect; 8],
 }
 
 impl StudioLayout {
@@ -1004,7 +1057,7 @@ pub fn compute_studio_layout(width: u32, height: u32, state: &StudioUiState) -> 
         None
     };
 
-    // Centered `Ctrl+K` 75-Preset Vault smoked-glass drawer (strictly non-overlapping with bar & bottom deck)
+    // Centered `Ctrl+K` Preset Vault smoked-glass drawer (strictly non-overlapping with bar & bottom deck)
     let atlas_drawer_rect = if state.is_vault_open() {
         let vault_w = (w - 24.0).min(880.0);
         let vault_x = (w - vault_w) * 0.5;
@@ -1012,7 +1065,7 @@ pub fn compute_studio_layout(width: u32, height: u32, state: &StudioUiState) -> 
         let bottom_limit = tuning_drawer_rect
             .map(|tr| tr.y - 12.0)
             .unwrap_or(h - 24.0);
-        let vault_h = (bottom_limit - vault_y).clamp(120.0, 520.0);
+        let vault_h = (bottom_limit - vault_y).clamp(120.0, 548.0);
         Some(UiRect::new(vault_x, vault_y, vault_w, vault_h))
     } else {
         None
@@ -1020,14 +1073,14 @@ pub fn compute_studio_layout(width: u32, height: u32, state: &StudioUiState) -> 
 
     let realm_tabs = if let Some(vr) = atlas_drawer_rect {
         let pad_x = 20.0_f32;
-        let tab_gap = 6.0_f32;
-        let tab_w = ((vr.w - pad_x * 2.0 - tab_gap * 6.0) / 7.0).max(24.0);
+        let tab_gap = 4.0_f32;
+        let tab_w = ((vr.w - pad_x * 2.0 - tab_gap * 7.0) / 8.0).max(20.0);
         let tab_y = vr.y + 84.0;
         std::array::from_fn(|i| {
             UiRect::new(vr.x + pad_x + i as f32 * (tab_w + tab_gap), tab_y, tab_w, 24.0)
         })
     } else {
-        [zero; 7]
+        [zero; 8]
     };
 
     StudioLayout {
@@ -1076,17 +1129,32 @@ pub fn vault_search_rect(vault: UiRect) -> UiRect {
     UiRect::new(vault.x + 20.0, vault.y + 44.0, (vault.w - 40.0).max(80.0), 30.0)
 }
 
+/// Clickable 8-slot Studio Scene Strip pill inside the `Ctrl+K` Preset Vault.
+pub fn vault_scene_slot_rect(vault: UiRect, slot_idx: usize) -> UiRect {
+    let i = slot_idx.min(STUDIO_SCENE_SLOT_COUNT.saturating_sub(1));
+    let pad_x = 20.0_f32;
+    let gap = 4.0_f32;
+    let total_w = (vault.w - pad_x * 2.0).max(160.0);
+    let slot_w = (total_w - gap * (STUDIO_SCENE_SLOT_COUNT - 1) as f32) / STUDIO_SCENE_SLOT_COUNT as f32;
+    UiRect::new(vault.x + pad_x + i as f32 * (slot_w + gap), vault.y + 114.0, slot_w, 22.0)
+}
+
 pub fn vault_row_rect(vault: UiRect, visible_row: usize) -> UiRect {
     UiRect::new(
         vault.x + 20.0,
-        vault.y + 120.0 + visible_row as f32 * 32.0,
+        vault.y + 148.0 + visible_row as f32 * 32.0,
         (vault.w - 40.0).max(80.0),
         29.0,
     )
 }
 
+/// Minimalist etched titanium favorite-star click target at the left edge of a Vault row.
+pub fn vault_row_star_rect(row: UiRect) -> UiRect {
+    UiRect::new(row.x + 4.0, row.y + 3.5, 22.0, 22.0)
+}
+
 pub fn vault_visible_row_count(vault: UiRect) -> usize {
-    let avail = (vault.bottom() - 28.0) - (vault.y + 120.0);
+    let avail = (vault.bottom() - 28.0) - (vault.y + 148.0);
     (avail / 32.0).floor().max(1.0) as usize
 }
 
@@ -1434,8 +1502,13 @@ mod tests {
     #[test]
     fn vault_indexes_all_75_presets_and_fuzzy_searches() {
         let all = filter_vault_presets("", VaultTechFilter::All);
-        assert_eq!(all.len(), 79);
-        for f in VaultTechFilter::ALL.into_iter().skip(1) {
+        assert!(PRESET_CATALOG.len() >= 79);
+        assert_eq!(all.len(), PRESET_CATALOG.len());
+        for f in VaultTechFilter::ALL
+            .into_iter()
+            .skip(1)
+            .filter(|&tf| tf != VaultTechFilter::Favorites)
+        {
             let sub = filter_vault_presets("", f);
             assert!(!sub.is_empty(), "expected non-empty Vault filter {f:?}");
         }
@@ -1446,6 +1519,73 @@ mod tests {
         let thermal = filter_vault_presets("thermal", VaultTechFilter::Thermal);
         assert_eq!(thermal.len(), 1);
         assert_eq!(PRESET_CATALOG[thermal[0]].id, "sony-up897-thermal");
+    }
+
+    #[test]
+    fn favorites_scene_strip_and_status_flash_zero_overlaps() {
+        let mut favs = BTreeSet::new();
+        favs.insert("car-sony-mobile-es".to_string());
+        favs.insert("sansui-se9-servo".to_string());
+        let fav_hits = filter_vault_presets_with_favorites("", VaultTechFilter::Favorites, &favs);
+        assert_eq!(fav_hits.len(), 2);
+        let q_hits = filter_vault_presets_with_favorites("sansui-se9-servo", VaultTechFilter::Favorites, &favs);
+        assert_eq!(q_hits.len(), 1);
+        assert_eq!(PRESET_CATALOG[q_hits[0]].id, "sansui-se9-servo");
+        assert!(filter_vault_presets_with_favorites("hw-ta-e2000", VaultTechFilter::Favorites, &favs).is_empty());
+        assert!(!filter_vault_presets_with_favorites("hw-ta-e2000", VaultTechFilter::All, &favs).is_empty());
+
+        let viewports = [
+            (390, 844),
+            (1280, 720),
+            (1920, 1080),
+            (2560, 1440),
+            (3440, 1440),
+            (5120, 1440),
+        ];
+        for (w, h) in viewports {
+            let mut st = StudioUiState {
+                vault_open: true,
+                favorites: favs.clone(),
+                ..StudioUiState::default()
+            };
+            st.trigger_status_flash("SCENE 01 SAVED", 1.4);
+            let layout = compute_studio_layout(w, h, &st);
+            let vr = layout.atlas_drawer_rect.expect("vault open");
+            assert_eq!(layout.realm_tabs.len(), 8);
+            for (i, a) in layout.realm_tabs.iter().enumerate() {
+                assert!(a.x >= vr.x && a.right() <= vr.right() + 0.01);
+                for (j, b) in layout.realm_tabs.iter().enumerate().skip(i + 1) {
+                    assert!(!a.intersects(*b), "tabs {i} & {j} overlap at {w}x{h}");
+                }
+            }
+            let slots: Vec<UiRect> = (0..STUDIO_SCENE_SLOT_COUNT)
+                .map(|si| vault_scene_slot_rect(vr, si))
+                .collect();
+            for (i, a) in slots.iter().enumerate() {
+                assert!(a.x >= vr.x && a.right() <= vr.right() + 0.01);
+                assert!(a.y >= layout.realm_tabs[0].bottom() - 0.01);
+                for (j, b) in slots.iter().enumerate().skip(i + 1) {
+                    assert!(!a.intersects(*b), "scene slots {i} & {j} overlap at {w}x{h}");
+                }
+            }
+            let r0 = vault_row_rect(vr, 0);
+            let star0 = vault_row_star_rect(r0);
+            assert!(r0.y >= slots[0].bottom() - 0.01);
+            assert!(star0.x >= r0.x && star0.right() <= r0.right() && star0.y >= r0.y && star0.bottom() <= r0.bottom());
+        }
+
+        let mut st = StudioUiState::default();
+        for _ in 0..240 {
+            st.tick_ui(1.0 / 60.0);
+        }
+        assert_eq!(st.bar_opacity, 0.0);
+        st.trigger_status_flash("FRAME CAPTURED", 0.320);
+        assert_eq!(st.bar_opacity, 1.0);
+        st.tick_ui(0.200);
+        assert!(st.status_flash.is_some());
+        assert_eq!(st.bar_opacity, 1.0);
+        st.tick_ui(0.200);
+        assert!(st.status_flash.is_none());
     }
 
     #[test]

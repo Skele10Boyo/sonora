@@ -19,7 +19,6 @@ sys.path.insert(0, str(ROOT / "tools" / "forge"))
 from cad_lib.bevel_mesh import (
     MeshData,
     assert_ccw_outward,
-    make_battered_slab,
     make_chamfered_box,
     make_display_quad,
     merge_meshes,
@@ -27,6 +26,11 @@ from cad_lib.bevel_mesh import (
     remap_glass_safe_uv,
     remap_planar_uv_xy,
     translate_mesh,
+)
+from cad_lib.din_sculpt import (
+    make_cd_slot_throat,
+    make_hex_bolt,
+    make_louvered_din_chassis,
 )
 from cad_lib.glb_exporter import GlbMaterialSpec, GlbMeshSpec, GlbNodeSpec, write_glb
 from cad_lib.pbr_baker import _encode_png_bytes, _height_to_normal_rg, _pack_rgba8, _value_noise
@@ -61,11 +65,11 @@ def _normalize_uv(m: MeshData) -> MeshData:
     return MeshData(m.positions.copy(), m.normals.copy(), m.tangents.copy(), uv, m.indices.copy())
 
 
-def _uv_leather(m: MeshData) -> MeshData:
+def _uv_galvanized(m: MeshData) -> MeshData:
     return offset_scale_uv(_normalize_uv(m), 0.44, 0.30, 0.02, 0.53)
 
 
-def _uv_slate(m: MeshData) -> MeshData:
+def _uv_dark_anodized(m: MeshData) -> MeshData:
     return offset_scale_uv(_normalize_uv(m), 0.44, 0.30, 0.54, 0.53)
 
 
@@ -85,8 +89,35 @@ def _uv_obsidian_key(m: MeshData) -> MeshData:
     return offset_scale_uv(_normalize_uv(m), 0.10, 0.05, 0.52, 0.90)
 
 
+def _uv_gold_rca(m: MeshData) -> MeshData:
+    return offset_scale_uv(_normalize_uv(m), 0.10, 0.05, 0.70, 0.90)
+
+
+def _uv_rubber(m: MeshData) -> MeshData:
+    return offset_scale_uv(_normalize_uv(m), 0.08, 0.05, 0.86, 0.90)
+
+
 def _slim_box(w: float, h: float, d: float, bevel: float = 0.0003) -> MeshData:
     return make_chamfered_box(w, h, d, top_front_chamfer=bevel, bevel=bevel, segments=1)
+
+
+def _assert_no_collider_overlap(meshes: list[GlbMeshSpec], nodes: list[GlbNodeSpec], label: str) -> None:
+    prefixes = ("Knob_", "Button_", "Fader_", "Touch_")
+    aabbs: list[tuple[str, np.ndarray, np.ndarray]] = []
+    for n in nodes:
+        if not n.name.startswith(prefixes):
+            continue
+        pos = (
+            meshes[n.mesh_index].mesh.positions * np.array(n.scale, dtype=np.float32)
+            + np.array(n.translation, dtype=np.float32)
+        )
+        aabbs.append((n.name, pos.min(axis=0) - 0.004, pos.max(axis=0) + 0.004))
+    for i in range(len(aabbs)):
+        na, mina, maxa = aabbs[i]
+        for j in range(i + 1, len(aabbs)):
+            nb, minb, maxb = aabbs[j]
+            if np.all(mina < maxb) and np.all(maxa > minb):
+                raise ValueError(f"{label}: 3D collider AABB overlap between {na} and {nb}")
 
 
 # 8 miniature micro-switches along flip-down sub-keypad reveal lip (min pitch 17.0 mm >> 11.6 mm)
@@ -106,6 +137,7 @@ def _bake_m600_atlas(size: int = 1024) -> tuple[bytes, bytes]:
     lin = np.linspace(0.0, 1.0, size, endpoint=False, dtype=np.float32)
     uu, vv = np.meshgrid(lin, lin)
     micro = _value_noise(uu, vv, 160, 160, 4111)
+    brush = 0.55 * _value_noise(uu, vv, 14, 420, 4123) + 0.45 * _value_noise(uu, vv, 48, 420, 4125)
 
     # Pure high-gloss piano-obsidian glass front panel
     r = np.full_like(uu, 0.010)
@@ -115,29 +147,28 @@ def _bake_m600_atlas(size: int = 1024) -> tuple[bytes, bytes]:
     metal = np.full_like(uu, 0.05)
     ao = np.full_like(uu, 0.98)
 
-    # Bottom-left island: Dark leather-grain console pod
-    is_leather = (uu < 0.48) & (vv >= 0.50) & (vv < 0.87)
-    pebble = 0.52 * _value_noise(uu, vv, 96, 96, 4127) + 0.30 * _value_noise(uu, vv, 192, 192, 4129) + 0.18 * micro
-    l_val = 0.044 + (pebble - 0.5) * 0.020
-    r = np.where(is_leather, l_val * 0.96, r)
-    g = np.where(is_leather, l_val * 0.97, g)
-    b = np.where(is_leather, l_val * 1.04, b)
-    rough = np.where(is_leather, np.clip(0.72 + (pebble - 0.5) * 0.14, 0.58, 0.88), rough)
-    metal = np.where(is_leather, 0.04, metal)
-    ao = np.where(is_leather, 0.84 + 0.16 * pebble, ao)
+    # Bottom-left island: Brushed dark-galvanized 1-DIN steel sleeve
+    is_galv = (uu < 0.48) & (vv >= 0.50) & (vv < 0.87)
+    g_val = 0.145 + (brush - 0.5) * 0.032 + (micro - 0.5) * 0.014
+    r = np.where(is_galv, g_val * 0.95, r)
+    g = np.where(is_galv, g_val * 0.98, g)
+    b = np.where(is_galv, g_val * 1.05, b)
+    rough = np.where(is_galv, np.clip(0.32 + (brush - 0.5) * 0.10, 0.20, 0.46), rough)
+    metal = np.where(is_galv, 0.90, metal)
+    ao = np.where(is_galv, 0.88 + 0.12 * micro, ao)
 
-    # Bottom-right island: Dark studio slate bench
-    is_slate = (uu >= 0.48) & (vv >= 0.50) & (vv < 0.87)
-    slate_fbm = 0.55 * _value_noise(uu, vv, 24, 24, 4133) + 0.30 * _value_noise(uu, vv, 64, 64, 4139) + 0.15 * micro
-    s_val = 0.056 + (slate_fbm - 0.5) * 0.015
-    r = np.where(is_slate, s_val * 0.94, r)
-    g = np.where(is_slate, s_val * 0.99, g)
-    b = np.where(is_slate, s_val * 1.08, b)
-    rough = np.where(is_slate, np.clip(0.86 + (slate_fbm - 0.5) * 0.08, 0.78, 0.96), rough)
-    metal = np.where(is_slate, 0.05, metal)
-    ao = np.where(is_slate, 0.88 + 0.12 * slate_fbm, ao)
+    # Bottom-right island: Bead-blasted dark anodized structural frame & vent cavities
+    is_dark = (uu >= 0.48) & (vv >= 0.50) & (vv < 0.87)
+    dk_fbm = 0.55 * _value_noise(uu, vv, 24, 24, 4133) + 0.30 * _value_noise(uu, vv, 64, 64, 4139) + 0.15 * micro
+    s_val = 0.032 + (dk_fbm - 0.5) * 0.012
+    r = np.where(is_dark, s_val * 0.95, r)
+    g = np.where(is_dark, s_val * 0.99, g)
+    b = np.where(is_dark, s_val * 1.06, b)
+    rough = np.where(is_dark, np.clip(0.56 + (dk_fbm - 0.5) * 0.12, 0.42, 0.72), rough)
+    metal = np.where(is_dark, 0.45, metal)
+    ao = np.where(is_dark, 0.86 + 0.14 * dk_fbm, ao)
 
-    # Auxiliary swatch strip vv >= 0.87
+    # Auxiliary swatch strip vv in [0.89..0.96]
     is_aux = vv >= 0.87
     r = np.where(is_aux, 0.08, r)
     g = np.where(is_aux, 0.09, g)
@@ -156,11 +187,11 @@ def _bake_m600_atlas(size: int = 1024) -> tuple[bytes, bytes]:
 
     # Mirror chrome swatch u in [0.14..0.28]
     in_chr = is_aux & (uu >= 0.14) & (uu < 0.28)
-    r = np.where(in_chr, 0.92, r)
-    g = np.where(in_chr, 0.95, g)
-    b = np.where(in_chr, 0.99, b)
-    rough = np.where(in_chr, 0.08, rough)
-    metal = np.where(in_chr, 0.99, metal)
+    r = np.where(in_chr, 0.90, r)
+    g = np.where(in_chr, 0.93, g)
+    b = np.where(in_chr, 0.98, b)
+    rough = np.where(in_chr, 0.10, rough)
+    metal = np.where(in_chr, 0.98, metal)
 
     # Amber micro-LED swatch u in [0.30..0.44]
     in_amb = is_aux & (uu >= 0.30) & (uu < 0.44)
@@ -178,7 +209,23 @@ def _bake_m600_atlas(size: int = 1024) -> tuple[bytes, bytes]:
     rough = np.where(in_ok, 0.18, rough)
     metal = np.where(in_ok, 0.45, metal)
 
-    h_all = np.where(is_leather, pebble * 0.82, np.where(is_slate, slate_fbm * 0.28, micro * 0.04))
+    # Gold-plated RCA pre-out barrel swatch u in [0.68..0.82]
+    in_gold = is_aux & (uu >= 0.68) & (uu < 0.82)
+    r = np.where(in_gold, 0.86, r)
+    g = np.where(in_gold, 0.68, g)
+    b = np.where(in_gold, 0.30, b)
+    rough = np.where(in_gold, 0.18, rough)
+    metal = np.where(in_gold, 0.96, metal)
+
+    # Matte elastomer isolation foot swatch u in [0.84..0.97]
+    in_rub = is_aux & (uu >= 0.84) & (uu <= 0.97)
+    r = np.where(in_rub, 0.024, r)
+    g = np.where(in_rub, 0.026, g)
+    b = np.where(in_rub, 0.030, b)
+    rough = np.where(in_rub, 0.82, rough)
+    metal = np.where(in_rub, 0.05, metal)
+
+    h_all = np.where(is_galv, brush * 0.55 + micro * 0.25, np.where(is_dark, dk_fbm * 0.28, micro * 0.04))
 
     rgb = np.stack([r, g, b], axis=-1)
     rgba = np.concatenate([np.clip(rgb, 0.0, 1.0), np.clip(rough[..., None], 0.05, 0.98)], axis=-1)
@@ -199,7 +246,6 @@ def _bake_m600_atlas(size: int = 1024) -> tuple[bytes, bytes]:
 
     silver_under = (224, 232, 244, 28)
     f_hdr = _load_font(16)
-    # Subtle silver-chrome under-glass Sony Black Panel branding (>= 7.0 mm clear of top edge & FL window)
     draw_centered("SONY   ·   CDX-M600   DSO · D-BASS", 0.0, 0.0178, f_hdr, silver_under)
 
     buf = io.BytesIO()
@@ -222,42 +268,106 @@ def forge_car_sony_blackpanel() -> tuple[int, int]:
         GlbMaterialSpec("mat_stealth_glass", glass_ar, glass_nm, (0.01, 0.015, 0.022, 0.28), 0.0, 0.02, (0.0, 0.0, 0.0), "BLEND"),
     ]
 
-    # Studio slate bench & sleek dark leather stealth 1-DIN pod
-    bench = _uv_slate(translate_mesh(make_chamfered_box(0.330, 0.014, 0.240, top_front_chamfer=0.0028, bevel=0.0014, segments=2), 0.0, -0.050, -0.042))
-    pod_main = _uv_leather(translate_mesh(make_chamfered_box(0.248, 0.084, 0.146, top_front_chamfer=0.012, bevel=0.003, segments=2), 0.0, -0.002, -0.072))
-    pod_brow = _uv_leather(translate_mesh(make_chamfered_box(0.248, 0.011, 0.038, top_front_chamfer=0.0045, bevel=0.002, segments=2), 0.0, 0.0355, 0.002))
-    pod_lip = _uv_leather(translate_mesh(make_chamfered_box(0.248, 0.014, 0.032, top_front_chamfer=0.003, bevel=0.0015, segments=2), 0.0, -0.036, 0.002))
-    pod_cheek_l = _uv_leather(translate_mesh(make_battered_slab(0.033, 0.030, 0.078, 0.036, x_batter_top=-0.002, bevel=0.002, segments=2), -0.1075, -0.002, 0.001))
-    pod_cheek_r = _uv_leather(translate_mesh(make_battered_slab(0.033, 0.030, 0.078, 0.036, x_batter_top=0.002, bevel=0.002, segments=2), 0.1075, -0.002, 0.001))
-    pod_collar = _uv_slate(translate_mesh(_slim_box(0.186, 0.056, 0.008, 0.0008), 0.0, 0.0, 0.0055))
+    # Exposed museum-grade louvered 1-DIN steel chassis, rear heatsink fins, gold RCAs, isolation feet & hex bolts
+    din_parts = make_louvered_din_chassis(
+        width=0.178,
+        height=0.050,
+        depth=0.148,
+        z_front=0.0020,
+        cy=0.0,
+        uv_sleeve=_uv_galvanized,
+        uv_trim=_uv_gold_rca,
+        uv_dark=_uv_dark_anodized,
+        uv_rubber=_uv_rubber,
+        fin_count=14,
+        rca_count=4,
+        side_louvers=7,
+        top_louvers=6,
+        foot_height=0.0068,
+        foot_radius=0.0085,
+    )
 
     def _din_uv(m: MeshData) -> MeshData:
         return offset_scale_uv(remap_planar_uv_xy(m, -0.090, 0.090, -0.025, 0.025), 0.980, 0.464, 0.010, 0.012)
 
-    # Flush buttonless piano-obsidian glass backing slab (NO protruding inner display bezel!)
-    slab_back = _din_uv(translate_mesh(make_chamfered_box(0.180, 0.050, 0.010, top_front_chamfer=0.0012, bevel=0.0005, segments=2), 0.0, 0.0, 0.0052))
-    # Subtle lower flip-down sub-keypad reveal lip stepped forward in +Z
-    sub_lip = _uv_obsidian_key(translate_mesh(make_chamfered_box(0.174, 0.0088, 0.0050, top_front_chamfer=0.0008, bevel=0.0004, segments=1), 0.0, -0.0199, 0.0126))
-    # Delicate mirror-chrome vertical end-chamfers & top hairline bar
-    chr_l = _uv_chrome(translate_mesh(_slim_box(0.0026, 0.048, 0.0044, 0.0004), -0.0887, 0.0, 0.0128))
-    chr_r = _uv_chrome(translate_mesh(_slim_box(0.0026, 0.048, 0.0044, 0.0004), 0.0887, 0.0, 0.0128))
+    # Sculpted multi-profile stealth piano-obsidian motorized flip-down fascia
+    bezel_outer = _uv_dark_anodized(
+        translate_mesh(
+            make_chamfered_box(0.188, 0.058, 0.0085, top_front_chamfer=0.0020, bevel=0.0009, segments=2),
+            0.0,
+            0.0,
+            0.0038,
+        )
+    )
+    slab_back = _din_uv(
+        translate_mesh(
+            make_chamfered_box(0.180, 0.050, 0.010, top_front_chamfer=0.0014, bevel=0.0006, segments=2),
+            0.0,
+            0.0,
+            0.0052,
+        )
+    )
+    # Recessed motorized CD slot throat tucked cleanly above the stealth glass seam
+    cd_slot = make_cd_slot_throat(
+        width=0.124,
+        height=0.0026,
+        depth=0.0048,
+        cx=0.0,
+        cy=0.0268,
+        cz=0.0068,
+        uv_metal=_uv_dark_anodized,
+        uv_dark=_uv_rubber,
+    )
+    # Motorized lower flip-down sub-keypad reveal lip + hinge knuckles & detachable latch seam
+    sub_lip = _uv_obsidian_key(
+        translate_mesh(
+            make_chamfered_box(0.174, 0.0088, 0.0050, top_front_chamfer=0.0008, bevel=0.0004, segments=2),
+            0.0,
+            -0.0199,
+            0.0126,
+        )
+    )
+    hinge_l = _uv_chrome(translate_mesh(make_chamfered_box(0.0075, 0.0042, 0.0052, bevel=0.0005, segments=1), -0.086, -0.0242, 0.0098))
+    hinge_r = _uv_chrome(translate_mesh(make_chamfered_box(0.0075, 0.0042, 0.0052, bevel=0.0005, segments=1), 0.086, -0.0242, 0.0098))
+    latch_catch = _uv_dark_anodized(translate_mesh(_slim_box(0.016, 0.0024, 0.0022, 0.00025), 0.072, 0.0235, 0.0108))
+
+    # Delicate mirror-chrome vertical end-chamfers & hairline rules
+    chr_l = _uv_chrome(translate_mesh(make_chamfered_box(0.0028, 0.048, 0.0044, bevel=0.0004, segments=1), -0.0888, 0.0, 0.0128))
+    chr_r = _uv_chrome(translate_mesh(make_chamfered_box(0.0028, 0.048, 0.0044, bevel=0.0004, segments=1), 0.0888, 0.0, 0.0128))
     chr_t = _uv_chrome(translate_mesh(_slim_box(0.174, 0.0012, 0.0024, 0.0002), 0.0, 0.0238, 0.0138))
     chr_seam = _uv_chrome(translate_mesh(_slim_box(0.174, 0.0009, 0.0018, 0.00015), 0.0, -0.0150, 0.0148))
 
+    # 4 precision stainless hex corner fasteners on the outer trim collar
+    corner_bolts = []
+    for sx in (-0.0912, 0.0912):
+        for sy in (-0.0238, 0.0238):
+            corner_bolts.append(_uv_chrome(translate_mesh(make_hex_bolt(0.0016, 0.0012, segs=12), sx, sy, 0.0078)))
+
     mesh_chassis = merge_meshes([
-        bench, pod_main, pod_brow, pod_lip, pod_cheek_l, pod_cheek_r, pod_collar,
-        slab_back, sub_lip, chr_l, chr_r, chr_t, chr_seam,
+        *din_parts,
+        bezel_outer,
+        slab_back,
+        *cd_slot,
+        sub_lip,
+        hinge_l,
+        hinge_r,
+        latch_catch,
+        chr_l,
+        chr_r,
+        chr_t,
+        chr_seam,
+        *corner_bolts,
     ])
     assert_ccw_outward(mesh_chassis, "car-sony-blackpanel/mesh_chassis")
 
-    # Miniature emerald-lit & amber-lit flip-down micro-switches (3.6 x 2.4 mm)
-    k_base_em = _uv_obsidian_key(_slim_box(0.0036, 0.0024, 0.0024, 0.0004))
-    k_led_em = _uv_jewel(translate_mesh(_slim_box(0.0022, 0.0007, 0.0008, 0.0001), 0.0, 0.0006, 0.0013))
+    # Sculpted emerald-lit & amber-lit flip-down micro-switches (seg=2 chamfered caps)
+    k_base_em = _uv_obsidian_key(make_chamfered_box(0.0040, 0.0026, 0.0026, top_front_chamfer=0.0004, bevel=0.0003, segments=2))
+    k_led_em = _uv_jewel(translate_mesh(_slim_box(0.0022, 0.0007, 0.0008, 0.0001), 0.0, 0.0006, 0.0014))
     mesh_key_em = merge_meshes([k_base_em, k_led_em])
     assert_ccw_outward(mesh_key_em, "car-sony-blackpanel/mesh_key_emerald_cap")
 
-    k_base_am = _uv_obsidian_key(_slim_box(0.0036, 0.0024, 0.0024, 0.0004))
-    k_led_am = _uv_amber_led(translate_mesh(_slim_box(0.0022, 0.0007, 0.0008, 0.0001), 0.0, 0.0006, 0.0013))
+    k_base_am = _uv_obsidian_key(make_chamfered_box(0.0040, 0.0026, 0.0026, top_front_chamfer=0.0004, bevel=0.0003, segments=2))
+    k_led_am = _uv_amber_led(translate_mesh(_slim_box(0.0022, 0.0007, 0.0008, 0.0001), 0.0, 0.0006, 0.0014))
     mesh_key_am = merge_meshes([k_base_am, k_led_am])
     assert_ccw_outward(mesh_key_am, "car-sony-blackpanel/mesh_key_amber_cap")
 
@@ -296,6 +406,7 @@ def forge_car_sony_blackpanel() -> tuple[int, int]:
         *[GlbNodeSpec(name, 1 if is_em else 2, (kx, -0.0200, 0.0166)) for name, kx, is_em in SUB_KEYS],
     ]
 
+    _assert_no_collider_overlap(meshes, nodes, "car-sony-blackpanel")
     mesh_tris = [ms.mesh.triangle_count for ms in meshes]
     total_inst_tris = sum(mesh_tris[n.mesh_index] for n in nodes)
     if total_inst_tris > 22_000:
@@ -308,3 +419,4 @@ def forge_car_sony_blackpanel() -> tuple[int, int]:
 
 if __name__ == "__main__":
     forge_car_sony_blackpanel()
+

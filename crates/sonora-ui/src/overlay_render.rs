@@ -10,10 +10,11 @@ use crate::layout::{
     classify_preset_display_tech, compute_diegetic_callout_layout, compute_studio_layout,
     compute_watchmaker_callouts_layout, dsp_bypass_button_rect, dsp_eq_band_rect,
     dsp_ghost_graph_rect, dsp_ref_chip_rect, dsp_venue_pill_rect, dvr_track_span,
-    filter_vault_presets, format_dbtp_tabular, format_lufs_short_tabular, plinth_short_tag,
-    preset_wave_tag, tuning_param_slider_rect, vault_row_rect, vault_search_rect,
-    vault_visible_row_count, StudioUiState, TallyState, UiRect, VaultTechFilter,
-    DSP_DRAWER_VENUES, PRESET_DISSOLVE_DURATION_SEC,
+    filter_vault_presets_with_favorites, format_dbtp_tabular, format_lufs_short_tabular,
+    plinth_short_tag, preset_wave_tag, tuning_param_slider_rect, vault_row_rect,
+    vault_row_star_rect, vault_scene_slot_rect, vault_search_rect, vault_visible_row_count,
+    StudioUiState, TallyState, UiRect, VaultTechFilter, DSP_DRAWER_VENUES,
+    PRESET_DISSOLVE_DURATION_SEC,
 };
 
 const MAX_UI_VERTS: usize = 65_536;
@@ -785,13 +786,30 @@ impl StudioUiOverlay {
             self.push_tally_jewel(rt.x + 12.0, rt.y + rt.h * 0.5, 8.5, 0.36, tally.srgb_hex(), a);
             self.push_text_at(rt.x + 25.0, rt.y + rt.h * 0.5, rt.right() - 4.0, tally_lbl, 10.5, 0.65, txt_hi, false);
 
-            // Cell 2: Preset Title & Realm Code
+            // Cell 2: Preset Title & Realm Code (+ optional right-aligned status flash badge)
             let rp = layout.preset_selector_rect;
             draw_sep(self, rp.x, rp.y, rp.h);
+            let mut title_clip_right = rp.right() - 8.0;
+            if let Some((ref flash_msg, flash_rem)) = state.status_flash {
+                let fa = (flash_rem / 0.14).clamp(0.0, 1.0) * a;
+                let msg_u = flash_msg.to_ascii_uppercase();
+                let mw = self.atlas.measure_text_tracked(&msg_u, 9.0, 0.5, false);
+                let pill_w = (mw + 16.0).min((rp.w - 44.0).max(60.0)).max(56.0);
+                let pill_h = (rp.h - 6.0).max(16.0);
+                let pill = UiRect::new(rp.right() - pill_w - 6.0, rp.y + (rp.h - pill_h) * 0.5, pill_w, pill_h);
+                self.push_bordered_rounded(
+                    pill,
+                    3.0,
+                    self.col(0x1e, 0x19, 0x0c, 0.96 * fa),
+                    self.col(0xee, 0xc1, 0x63, 0.78 * fa),
+                );
+                self.push_text_centered(pill, &msg_u, 9.0, 0.5, self.col(0xf4, 0xd2, 0x82, fa), false);
+                title_clip_right = (pill.x - 8.0).max(rp.x + 28.0);
+            }
             let code_w = self.push_text_at(
                 rp.x + 12.0,
                 rp.y + rp.h * 0.5,
-                rp.right() - 8.0,
+                title_clip_right,
                 state.preset_realm.short_code(),
                 10.0,
                 0.7,
@@ -799,16 +817,18 @@ impl StudioUiOverlay {
                 false,
             );
             let title_x = code_w + 10.0;
-            self.push_text_at(
-                title_x,
-                rp.y + rp.h * 0.5,
-                rp.right() - 8.0,
-                &state.preset_title,
-                12.0,
-                0.15,
-                txt_hi,
-                false,
-            );
+            if title_x < title_clip_right - 8.0 {
+                self.push_text_at(
+                    title_x,
+                    rp.y + rp.h * 0.5,
+                    title_clip_right,
+                    &state.preset_title,
+                    12.0,
+                    0.15,
+                    txt_hi,
+                    false,
+                );
+            }
 
             // Cell 2B (when frozen/scrubbing): Tabular zero-jitter `[ DVR -14.2s ]` obsidian badge
             if let Some(rdvr) = layout.dvr_badge_rect {
@@ -893,14 +913,19 @@ impl StudioUiOverlay {
             }
         }
 
-        // 2. Centered Dual-Kawase Frosted-Glass `Ctrl+K` 75-Preset Vault
+        // 2. Centered Dual-Kawase Frosted-Glass `Ctrl+K` Preset Vault
         if let Some(vr) = layout.atlas_drawer_rect {
             self.push_kawase_glass(vr, 10.0, 0.76);
             let txt_hi = self.col(0xe2, 0xe7, 0xf0, 1.0);
             let txt_mu = self.col(0x9a, 0xa4, 0xb6, 1.0);
+            let gold_hi = self.col(0xf4, 0xd2, 0x82, 1.0);
             let hairline = self.col(0xff, 0xff, 0xff, 0.09);
 
-            let matches = filter_vault_presets(&state.vault_query, state.vault_filter);
+            let matches = filter_vault_presets_with_favorites(
+                &state.vault_query,
+                state.vault_filter,
+                &state.favorites,
+            );
             self.push_text_at(vr.x + 20.0, vr.y + 22.0, vr.right() - 180.0, "PRESET VAULT", 11.0, 1.0, txt_hi, false);
             let count_txt = format!("{:2} / {}  PRESETS  ·  ESC CLOSE", matches.len(), PRESET_CATALOG.len());
             let cw = self.atlas.measure_text_tracked(&count_txt, 10.0, 0.35, true);
@@ -920,21 +945,61 @@ impl StudioUiOverlay {
                 self.push_rect(UiRect::new(end_x + 2.0, sr.y + 7.0, 1.5, sr.h - 14.0), txt_hi);
             }
 
-            // 7 Achromatic Tech Filter Pills
+            // 8 Achromatic Tech Filter Pills (+ warm gold highlight for FAV *)
             for (i, tf) in VaultTechFilter::ALL.iter().enumerate() {
                 let pr = layout.realm_tabs[i];
                 let selected = state.vault_filter == *tf;
-                let (fill, border, fg) = if selected {
+                let is_fav = *tf == VaultTechFilter::Favorites;
+                let (fill, border, fg) = if selected && is_fav {
+                    (self.col(0x28, 0x20, 0x0e, 0.90), self.col(0xee, 0xc1, 0x63, 0.72), gold_hi)
+                } else if selected {
                     (self.col(0xff, 0xff, 0xff, 0.14), self.col(0xff, 0xff, 0xff, 0.34), txt_hi)
+                } else if is_fav && !state.favorites.is_empty() {
+                    (self.col(0x1b, 0x16, 0x0b, 0.55), self.col(0xee, 0xc1, 0x63, 0.34), gold_hi)
                 } else {
                     (self.col(0xff, 0xff, 0xff, 0.03), hairline, txt_mu)
                 };
                 self.push_bordered_rounded(pr, 4.0, fill, border);
-                self.push_text_centered(pr, tf.label(), 10.0, 0.65, fg, false);
+                let tab_fs = if pr.w < 54.0 { 7.8 } else { 9.6 };
+                self.push_text_centered(pr, tf.label(), tab_fs, 0.45, fg, false);
+            }
+
+            // 8-Slot Studio Scene Strip (Ctrl+1..8 Save / Alt+1..8 Recall)
+            for si in 0..state.scene_slots.len() {
+                let slot_r = vault_scene_slot_rect(vr, si);
+                let slot_opt = &state.scene_slots[si];
+                if let Some(slot) = slot_opt {
+                    self.push_bordered_rounded(
+                        slot_r,
+                        3.5,
+                        self.col(0x1d, 0x18, 0x0d, 0.88),
+                        self.col(0xee, 0xc1, 0x63, 0.58),
+                    );
+                    let short_id = slot.preset_id.split('-').last().unwrap_or(&slot.preset_id);
+                    let lbl = if slot_r.w >= 82.0 {
+                        format!("S{} · {}", si + 1, short_id.to_ascii_uppercase())
+                    } else {
+                        format!("S{}*", si + 1)
+                    };
+                    self.push_text_centered(slot_r, &lbl, 8.2, 0.2, gold_hi, true);
+                } else {
+                    self.push_bordered_rounded(
+                        slot_r,
+                        3.5,
+                        self.col(0xff, 0xff, 0xff, 0.02),
+                        self.col(0xff, 0xff, 0xff, 0.09),
+                    );
+                    let lbl = if slot_r.w >= 64.0 {
+                        format!("S{} —", si + 1)
+                    } else {
+                        format!("S{}", si + 1)
+                    };
+                    self.push_text_centered(slot_r, &lbl, 8.2, 0.2, self.col(0x9a, 0xa4, 0xb6, 0.55), true);
+                }
             }
 
             // Divider rule
-            self.push_rect(UiRect::new(vr.x + 20.0, vr.y + 114.0, (vr.w - 40.0).max(0.0), 1.0), hairline);
+            self.push_rect(UiRect::new(vr.x + 20.0, vr.y + 142.0, (vr.w - 40.0).max(0.0), 1.0), hairline);
 
             let max_rows = vault_visible_row_count(vr);
             let sel = state.vault_selected_row.min(matches.len().saturating_sub(1));
@@ -947,7 +1012,12 @@ impl StudioUiOverlay {
             };
 
             if matches.is_empty() {
-                self.push_text_at(vr.x + 24.0, vr.y + 146.0, vr.right() - 24.0, "No presets match the current query.", 12.0, 0.15, txt_mu, false);
+                let empty_msg = if state.vault_filter == VaultTechFilter::Favorites {
+                    "No favorite presets yet. Press F on stage or click any star glyph."
+                } else {
+                    "No presets match the current query."
+                };
+                self.push_text_at(vr.x + 24.0, vr.y + 174.0, vr.right() - 24.0, empty_msg, 11.5, 0.15, txt_mu, false);
             } else {
                 for vis_i in 0..max_rows {
                     let list_i = scroll + vis_i;
@@ -958,6 +1028,7 @@ impl StudioUiOverlay {
                     let rr = vault_row_rect(vr, vis_i);
                     let is_sel = list_i == sel;
                     let is_cur = cat_idx == state.preset_index;
+                    let is_fav = state.favorites.contains(p.id);
                     if is_sel {
                         self.push_rounded_rect(rr, 4.0, self.col(0xff, 0xff, 0xff, 0.11));
                         self.push_rect(UiRect::new(rr.x, rr.y + 4.0, 2.0, rr.h - 8.0), txt_hi);
@@ -965,14 +1036,38 @@ impl StudioUiOverlay {
                         self.push_rounded_rect(rr, 4.0, self.col(0xff, 0xff, 0xff, 0.04));
                     }
 
+                    // Minimalist etched vector 5-point favorite star glyph (font-independent)
+                    let star_r = vault_row_star_rect(rr);
+                    let scx = star_r.x + star_r.w * 0.5;
+                    let scy = star_r.y + star_r.h * 0.5;
+                    let star_col = if is_fav {
+                        gold_hi
+                    } else {
+                        self.col(0x9a, 0xa4, 0xb6, 0.55)
+                    };
+                    let mut pts = [(0.0_f32, 0.0_f32); 10];
+                    for k in 0..10 {
+                        let ang = -std::f32::consts::FRAC_PI_2 + k as f32 * (std::f32::consts::PI / 5.0);
+                        let rad = if k % 2 == 0 { 6.0 } else { 2.5 };
+                        pts[k] = (scx + rad * ang.cos(), scy + rad * ang.sin());
+                    }
+                    for k in 0..10 {
+                        let p0 = pts[k];
+                        let p1 = pts[(k + 1) % 10];
+                        self.push_aa_line(p0, p1, if is_fav { 1.35 } else { 1.0 }, star_col);
+                        if is_fav && k % 2 == 0 {
+                            self.push_aa_line((scx, scy), p0, 1.35, star_col);
+                        }
+                    }
+
                     let wave = preset_wave_tag(cat_idx);
                     let tech = classify_preset_display_tech(p).label();
-                    self.push_text_at(rr.x + 10.0, rr.y + rr.h * 0.5, rr.x + 52.0, wave, 10.0, 0.45, txt_mu, true);
+                    self.push_text_at(rr.x + 30.0, rr.y + rr.h * 0.5, rr.x + 68.0, wave, 10.0, 0.45, txt_mu, true);
                     let id_col = if is_sel { txt_hi } else { txt_mu };
-                    self.push_text_at(rr.x + 54.0, rr.y + rr.h * 0.5, rr.x + 236.0, p.id, 11.0, 0.15, id_col, false);
-                    let right_meta_x = (rr.right() - 122.0).max(rr.x + 240.0);
+                    self.push_text_at(rr.x + 70.0, rr.y + rr.h * 0.5, rr.x + 250.0, p.id, 11.0, 0.15, id_col, false);
+                    let right_meta_x = (rr.right() - 122.0).max(rr.x + 258.0);
                     if vr.w >= 540.0 {
-                        self.push_text_at(rr.x + 244.0, rr.y + rr.h * 0.5, right_meta_x - 10.0, p.title, 12.0, 0.1, txt_hi, false);
+                        self.push_text_at(rr.x + 256.0, rr.y + rr.h * 0.5, right_meta_x - 10.0, p.title, 12.0, 0.1, txt_hi, false);
                         self.push_text_at(right_meta_x, rr.y + rr.h * 0.5, rr.right() - 56.0, tech, 9.5, 0.65, txt_mu, false);
                         self.push_text_at(rr.right() - 48.0, rr.y + rr.h * 0.5, rr.right() - 10.0, p.realm.short_code(), 9.5, 0.65, txt_mu, false);
                     }
@@ -985,8 +1080,8 @@ impl StudioUiOverlay {
                 self.col(0x09, 0x0a, 0x0e, 0.72),
             );
             self.push_rect(UiRect::new(vr.x + 20.0, vr.bottom() - 28.0, (vr.w - 40.0).max(0.0), 1.0), hairline);
-            let hint = "UP/DOWN SELECT   ·   TAB FILTER   ·   ENTER LOAD (120 ms DISSOLVE)   ·   ESC CLOSE";
-            self.push_text_at(vr.x + 20.0, vr.bottom() - 14.0, vr.right() - 20.0, hint, 9.5, 0.55, self.col(0xc0, 0xca, 0xdb, 0.94), false);
+            let hint = "UP/DOWN SELECT · TAB FILTER · SHIFT+F STAR · S1-S8 SCENES · ENTER LOAD · ESC";
+            self.push_text_at(vr.x + 20.0, vr.bottom() - 14.0, vr.right() - 20.0, hint, 9.2, 0.45, self.col(0xc0, 0xca, 0xdb, 0.94), false);
         }
 
         // 3. Bottom-Third Dual-Kawase Frosted-Glass Deck (`Shift+A` Parameter Strip or `E` Mastering DSP Drawer)

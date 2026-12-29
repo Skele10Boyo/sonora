@@ -640,20 +640,26 @@ impl Wave16FlagshipController {
         if let Some(sc) = scene.as_deref_mut() {
             for fi in 0..8usize {
                 let ci = (fi * 15) / 7;
-                let y_l = (self.servo_l[ci] - 0.5) * 0.032;
-                let y_r = (self.servo_r[ci] - 0.5) * 0.032;
-                let _ = sc.stage_node_articulation(
-                    &format!("Fader_L{fi}"),
-                    Vec3::new(0.0, y_l, 0.0),
-                    Vec3::ONE,
-                    [1.0, 0.25 + 0.75 * self.smooth_l[ci], 0.0, 0.0],
-                );
-                let _ = sc.stage_node_articulation(
-                    &format!("Fader_R{fi}"),
-                    Vec3::new(0.0, y_r, 0.0),
-                    Vec3::ONE,
-                    [1.0, 0.25 + 0.75 * self.smooth_r[ci], 0.0, 0.0],
-                );
+                let lname = format!("Fader_L{fi}");
+                let rname = format!("Fader_R{fi}");
+                if sc.control_manual_value(&lname).is_none() {
+                    let y_l = (self.servo_l[ci] - 0.5) * 0.028;
+                    let _ = sc.stage_node_articulation(
+                        &lname,
+                        Vec3::new(0.0, y_l, 0.0),
+                        Vec3::ONE,
+                        [1.0, 0.25 + 0.75 * self.smooth_l[ci], 0.0, 0.0],
+                    );
+                }
+                if sc.control_manual_value(&rname).is_none() {
+                    let y_r = (self.servo_r[ci] - 0.5) * 0.028;
+                    let _ = sc.stage_node_articulation(
+                        &rname,
+                        Vec3::new(0.0, y_r, 0.0),
+                        Vec3::ONE,
+                        [1.0, 0.25 + 0.75 * self.smooth_r[ci], 0.0, 0.0],
+                    );
+                }
             }
             sc.flush_articulated_batches(queue);
         }
@@ -943,10 +949,14 @@ impl Wave16FlagshipController {
         self.wing_angle_r += (wing_r_tgt - self.wing_angle_r) * wa;
 
         if let Some(sc) = scene {
-            let _ = sc.set_node_rotation(queue, "Wing_Left", Quat::from_rotation_z(self.wing_angle_l * 0.58));
-            let _ = sc.set_node_translation(queue, "Wing_Left", Vec3::new(self.wing_angle_l * 0.011, 0.0, 0.0));
-            let _ = sc.set_node_rotation(queue, "Wing_Right", Quat::from_rotation_z(self.wing_angle_r * 0.58));
-            let _ = sc.set_node_translation(queue, "Wing_Right", Vec3::new(self.wing_angle_r * 0.011, 0.0, 0.0));
+            if sc.control_manual_value("Wing_Left").is_none() {
+                let _ = sc.set_node_rotation(queue, "Wing_Left", Quat::from_rotation_z(self.wing_angle_l * 0.58));
+                let _ = sc.set_node_translation(queue, "Wing_Left", Vec3::new(self.wing_angle_l * 0.011, 0.0, 0.0));
+            }
+            if sc.control_manual_value("Wing_Right").is_none() {
+                let _ = sc.set_node_rotation(queue, "Wing_Right", Quat::from_rotation_z(self.wing_angle_r * 0.58));
+                let _ = sc.set_node_translation(queue, "Wing_Right", Vec3::new(self.wing_angle_r * 0.011, 0.0, 0.0));
+            }
         }
 
         let pal_lbl = match self.rolly_oel_palette {

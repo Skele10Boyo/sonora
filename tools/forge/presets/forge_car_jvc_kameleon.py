@@ -22,7 +22,6 @@ sys.path.insert(0, str(ROOT / "tools" / "forge"))
 from cad_lib.bevel_mesh import (
     MeshData,
     assert_ccw_outward,
-    make_battered_slab,
     make_chamfered_box,
     make_display_quad,
     merge_meshes,
@@ -31,10 +30,13 @@ from cad_lib.bevel_mesh import (
     translate_mesh,
 )
 from cad_lib import (
-    clamp_non_emissive_uv,
-    make_recessed_bezel_rim,
     remap_glass_safe_uv,
     verify_uv_and_tilt_hygiene,
+)
+from cad_lib.din_sculpt import (
+    make_cd_slot_throat,
+    make_hex_bolt,
+    make_louvered_din_chassis,
 )
 from cad_lib.glb_exporter import GlbMaterialSpec, GlbMeshSpec, GlbNodeSpec, write_glb
 from cad_lib.pbr_baker import _encode_png_bytes, _height_to_normal_rg, _pack_rgba8, _value_noise
@@ -82,11 +84,11 @@ def _normalize_uv(m: MeshData) -> MeshData:
     return MeshData(m.positions.copy(), m.normals.copy(), m.tangents.copy(), uv, m.indices.copy())
 
 
-def _uv_leather(m: MeshData) -> MeshData:
+def _uv_galvanized(m: MeshData) -> MeshData:
     return offset_scale_uv(_normalize_uv(m), 0.43, 0.31, 0.025, 0.53)
 
 
-def _uv_slate(m: MeshData) -> MeshData:
+def _uv_dark_anodized(m: MeshData) -> MeshData:
     return offset_scale_uv(_normalize_uv(m), 0.43, 0.31, 0.535, 0.53)
 
 
@@ -95,7 +97,6 @@ def _uv_jewel(m: MeshData) -> MeshData:
 
 
 def _uv_crimson_led(m: MeshData) -> MeshData:
-    # Constant self-lit swatch u in [0.30, 0.44), v in (0.88, 0.97) painted crimson #ff1e38
     return offset_scale_uv(_normalize_uv(m), 0.09, 0.04, 0.325, 0.905)
 
 
@@ -103,8 +104,8 @@ def _uv_titanium(m: MeshData) -> MeshData:
     return offset_scale_uv(_normalize_uv(m), 0.09, 0.04, 0.505, 0.905)
 
 
-def _uv_touch_glass(m: MeshData) -> MeshData:
-    return offset_scale_uv(_normalize_uv(m), 0.09, 0.04, 0.665, 0.905)
+def _uv_gold_rca(m: MeshData) -> MeshData:
+    return offset_scale_uv(_normalize_uv(m), 0.08, 0.04, 0.665, 0.905)
 
 
 def _uv_obsidian(m: MeshData) -> MeshData:
@@ -187,6 +188,7 @@ def _bake_kameleon_atlas(size: int = 1024) -> tuple[bytes, bytes]:
 
     micro = _value_noise(uu, vv, 160, 160, 7001)
     brush_v = 0.55 * _value_noise(uu, vv, 260, 12, 7013) + 0.45 * _value_noise(uu, vv, 480, 20, 7027)
+    brush_h = 0.55 * _value_noise(uu, vv, 14, 420, 7031) + 0.45 * _value_noise(uu, vv, 44, 420, 7033)
 
     # Pure deep smoked-obsidian stealth interior slab
     r = np.full_like(uu, 0.012) + (micro - 0.5) * 0.004
@@ -196,27 +198,26 @@ def _bake_kameleon_atlas(size: int = 1024) -> tuple[bytes, bytes]:
     metal = np.full_like(uu, 0.35)
     ao = np.full_like(uu, 0.96)
 
-    # Bottom-left island: dark carbon/pebble-leather 1-DIN pod
-    is_leather = (uu >= 0.012) & (uu <= 0.475) & (vv >= 0.515) & (vv <= 0.865)
-    pebble = 0.52 * _value_noise(uu, vv, 96, 96, 7039) + 0.30 * _value_noise(uu, vv, 192, 192, 7043) + 0.18 * micro
-    lv = 0.042 + (pebble - 0.5) * 0.015
-    r = np.where(is_leather, lv * 0.96, r)
-    g = np.where(is_leather, lv * 0.98, g)
-    b = np.where(is_leather, lv * 1.04, b)
-    rough = np.where(is_leather, np.clip(0.74 + (pebble - 0.5) * 0.12, 0.58, 0.88), rough)
-    metal = np.where(is_leather, 0.04, metal)
-    ao = np.where(is_leather, 0.84 + 0.16 * pebble, ao)
+    # Bottom-left island: Brushed galvanized 1-DIN steel sleeve
+    is_galv = (uu >= 0.012) & (uu <= 0.475) & (vv >= 0.515) & (vv <= 0.865)
+    gv = 0.155 + (brush_h - 0.5) * 0.032 + (micro - 0.5) * 0.014
+    r = np.where(is_galv, gv * 0.96, r)
+    g = np.where(is_galv, gv * 0.98, g)
+    b = np.where(is_galv, gv * 1.05, b)
+    rough = np.where(is_galv, np.clip(0.30 + (brush_h - 0.5) * 0.10, 0.20, 0.44), rough)
+    metal = np.where(is_galv, 0.92, metal)
+    ao = np.where(is_galv, 0.88 + 0.12 * micro, ao)
 
-    # Bottom-right island: dark studio slate bench
-    is_slate = (uu >= 0.515) & (uu <= 0.985) & (vv >= 0.515) & (vv <= 0.865)
-    slate_fbm = 0.55 * _value_noise(uu, vv, 24, 24, 7057) + 0.30 * _value_noise(uu, vv, 64, 64, 7069) + 0.15 * micro
-    sv = 0.052 + (slate_fbm - 0.5) * 0.014
-    r = np.where(is_slate, sv * 0.94, r)
-    g = np.where(is_slate, sv * 0.99, g)
-    b = np.where(is_slate, sv * 1.08, b)
-    rough = np.where(is_slate, np.clip(0.86 + (slate_fbm - 0.5) * 0.08, 0.78, 0.96), rough)
-    metal = np.where(is_slate, 0.05, metal)
-    ao = np.where(is_slate, 0.88 + 0.12 * slate_fbm, ao)
+    # Bottom-right island: Dark bead-blasted anodized bezel & vent cavity
+    is_dark = (uu >= 0.515) & (uu <= 0.985) & (vv >= 0.515) & (vv <= 0.865)
+    dk_fbm = 0.55 * _value_noise(uu, vv, 24, 24, 7057) + 0.30 * _value_noise(uu, vv, 64, 64, 7069) + 0.15 * micro
+    sv = 0.032 + (dk_fbm - 0.5) * 0.012
+    r = np.where(is_dark, sv * 0.95, r)
+    g = np.where(is_dark, sv * 0.98, g)
+    b = np.where(is_dark, sv * 1.06, b)
+    rough = np.where(is_dark, np.clip(0.56 + (dk_fbm - 0.5) * 0.10, 0.42, 0.72), rough)
+    metal = np.where(is_dark, 0.44, metal)
+    ao = np.where(is_dark, 0.88 + 0.12 * dk_fbm, ao)
 
     # Auxiliary swatches strictly inside vv in [0.895..0.955] (>= 8px UV wrap gutter)
     is_aux = (vv >= 0.895) & (vv <= 0.955)
@@ -227,7 +228,6 @@ def _bake_kameleon_atlas(size: int = 1024) -> tuple[bytes, bytes]:
     metal = np.where(is_aux, 0.78, metal)
     ao = np.where(is_aux, 1.0, ao)
 
-    # Dynamic active jewel swatch u in [0.012..0.115]
     in_jwl = is_aux & (uu >= 0.012) & (uu < 0.115)
     r = np.where(in_jwl, 1.00, r)
     g = np.where(in_jwl, 0.14, g)
@@ -235,7 +235,6 @@ def _bake_kameleon_atlas(size: int = 1024) -> tuple[bytes, bytes]:
     rough = np.where(in_jwl, 0.08, rough)
     metal = np.where(in_jwl, 0.04, metal)
 
-    # Constant self-lit crimson capacitive LED swatch u in [0.305..0.435] (#ff1e38)
     in_red = is_aux & (uu >= 0.305) & (uu < 0.435)
     r = np.where(in_red, 1.00, r)
     g = np.where(in_red, 0.118, g)
@@ -243,32 +242,31 @@ def _bake_kameleon_atlas(size: int = 1024) -> tuple[bytes, bytes]:
     rough = np.where(in_red, 0.08, rough)
     metal = np.where(in_red, 0.04, metal)
 
-    # Brushed satin-titanium rail swatch u in [0.490..0.610]
     in_ti = is_aux & (uu >= 0.490) & (uu < 0.610)
-    tv = 0.54 + (brush_v - 0.5) * 0.10
+    tv = 0.56 + (brush_v - 0.5) * 0.10
     r = np.where(in_ti, tv * 0.98, r)
     g = np.where(in_ti, tv * 1.00, g)
     b = np.where(in_ti, tv * 1.05, b)
-    rough = np.where(in_ti, 0.22, rough)
+    rough = np.where(in_ti, 0.20, rough)
     metal = np.where(in_ti, 0.96, metal)
 
-    # Flush dark glass touch-zone swatch u in [0.650..0.770]
-    in_tg = is_aux & (uu >= 0.650) & (uu < 0.770)
-    r = np.where(in_tg, 0.025, r)
-    g = np.where(in_tg, 0.022, g)
-    b = np.where(in_tg, 0.028, b)
-    rough = np.where(in_tg, 0.08, rough)
-    metal = np.where(in_tg, 0.25, metal)
+    # Gold-plated RCA pre-out brass swatch u in [0.650..0.770]
+    in_gold = is_aux & (uu >= 0.650) & (uu < 0.770)
+    r = np.where(in_gold, 0.86, r)
+    g = np.where(in_gold, 0.68, g)
+    b = np.where(in_gold, 0.30, b)
+    rough = np.where(in_gold, 0.18, rough)
+    metal = np.where(in_gold, 0.96, metal)
 
-    # Deep obsidian recess swatch u in [0.810..0.955]
+    # Deep matte obsidian / elastomer foot swatch u in [0.810..0.955]
     in_obs = is_aux & (uu >= 0.810) & (uu <= 0.955)
-    r = np.where(in_obs, 0.008, r)
-    g = np.where(in_obs, 0.009, g)
-    b = np.where(in_obs, 0.012, b)
-    rough = np.where(in_obs, 0.82, rough)
-    metal = np.where(in_obs, 0.10, metal)
+    r = np.where(in_obs, 0.018, r)
+    g = np.where(in_obs, 0.020, g)
+    b = np.where(in_obs, 0.024, b)
+    rough = np.where(in_obs, 0.84, rough)
+    metal = np.where(in_obs, 0.06, metal)
 
-    h_all = np.where(is_leather, pebble * 0.82, np.where(is_slate, slate_fbm * 0.28, np.where(in_ti, brush_v * 0.5, micro * 0.05)))
+    h_all = np.where(is_galv, brush_h * 0.60, np.where(is_dark, dk_fbm * 0.28, np.where(in_ti, brush_v * 0.5, micro * 0.05)))
     ar_img = Image.fromarray(_pack_rgba8(r, g, b, rough), mode="RGBA")
     draw = ImageDraw.Draw(ar_img)
     f_hdr = _load_font(10)
@@ -295,39 +293,100 @@ def forge_car_jvc_kameleon() -> tuple[int, int]:
         GlbMaterialSpec("mat_stealth_glass", glass_ar, glass_nm, (0.012, 0.016, 0.024, 0.18), 0.0, 0.02, (0.0, 0.0, 0.0), "BLEND"),
     ]
 
-    bench = _uv_slate(translate_mesh(make_chamfered_box(0.336, 0.014, 0.244, top_front_chamfer=0.0028, bevel=0.0014, segments=2), 0.0, -0.050, -0.042))
-    pod_main = _uv_leather(translate_mesh(make_chamfered_box(0.250, 0.084, 0.146, top_front_chamfer=0.012, bevel=0.003, segments=2), 0.0, -0.002, -0.072))
-    pod_brow = _uv_leather(translate_mesh(make_chamfered_box(0.250, 0.011, 0.038, top_front_chamfer=0.0045, bevel=0.002, segments=2), 0.0, 0.0355, 0.002))
-    pod_lip = _uv_leather(translate_mesh(make_chamfered_box(0.250, 0.014, 0.032, top_front_chamfer=0.003, bevel=0.0015, segments=2), 0.0, -0.036, 0.002))
-    pod_cheek_l = _uv_leather(translate_mesh(make_battered_slab(0.034, 0.030, 0.078, 0.036, x_batter_top=-0.002, bevel=0.002, segments=2), -0.108, -0.002, 0.001))
-    pod_cheek_r = _uv_leather(translate_mesh(make_battered_slab(0.034, 0.030, 0.078, 0.036, x_batter_top=0.002, bevel=0.002, segments=2), 0.108, -0.002, 0.001))
-    pod_collar = _uv_obsidian(translate_mesh(_slim_box(0.186, 0.056, 0.008, 0.0008), 0.0, 0.0, 0.0055))
+    # Exposed museum-grade louvered 1-DIN galvanized steel sleeve, rear heatsink fins, gold RCAs, feet & hex bolts
+    din_parts = make_louvered_din_chassis(
+        width=0.178,
+        height=0.050,
+        depth=0.148,
+        z_front=0.0020,
+        cy=0.0,
+        uv_sleeve=_uv_galvanized,
+        uv_trim=_uv_gold_rca,
+        uv_dark=_uv_dark_anodized,
+        uv_rubber=_uv_obsidian,
+        fin_count=14,
+        rca_count=4,
+        side_louvers=7,
+        top_louvers=6,
+        foot_height=0.0068,
+        foot_radius=0.0085,
+    )
 
     def _din_uv(m: MeshData) -> MeshData:
         return offset_scale_uv(remap_planar_uv_xy(m, -0.090, 0.090, -0.025, 0.025), 0.976, 0.464, 0.012, 0.012)
 
-    # Legendary zero-protrusion El Kameleon flat obsidian slab (NO protruding knobs or bezels!)
-    slab_back = _din_uv(translate_mesh(make_chamfered_box(0.180, 0.050, 0.010, top_front_chamfer=0.0010, bevel=0.0004, segments=2), 0.0, 0.0, 0.0052))
+    # Outer stepped stealth collar & detachable faceplate latch seam
+    monolith_collar = _uv_dark_anodized(
+        translate_mesh(
+            make_chamfered_box(0.188, 0.058, 0.0086, top_front_chamfer=0.0022, bevel=0.0009, segments=2),
+            0.0,
+            0.0,
+            0.0038,
+        )
+    )
+    slab_back = _din_uv(
+        translate_mesh(
+            make_chamfered_box(0.180, 0.050, 0.010, top_front_chamfer=0.0012, bevel=0.0005, segments=2),
+            0.0,
+            0.0,
+            0.0052,
+        )
+    )
+    # Recessed motorized CD slot throat behind sliding upper stealth lip
+    cd_slot = make_cd_slot_throat(
+        width=0.126,
+        height=0.0026,
+        depth=0.0048,
+        cx=0.0,
+        cy=0.0268,
+        cz=0.0068,
+        uv_metal=_uv_dark_anodized,
+        uv_dark=_uv_obsidian,
+    )
 
-    # Brushed satin-titanium vertical side rails framing the flat borosilicate glass slab
-    rail_l = _uv_titanium(translate_mesh(make_chamfered_box(0.0042, 0.050, 0.0052, top_front_chamfer=0.0008, bevel=0.0004, segments=2), -0.0879, 0.0, 0.0126))
-    rail_r = _uv_titanium(translate_mesh(make_chamfered_box(0.0042, 0.050, 0.0052, top_front_chamfer=0.0008, bevel=0.0004, segments=2), 0.0879, 0.0, 0.0126))
-    lip_t = _uv_titanium(translate_mesh(_slim_box(0.1716, 0.0016, 0.0042, 0.0003), 0.0, 0.0242, 0.0125))
-    lip_b = _uv_titanium(translate_mesh(_slim_box(0.1716, 0.0016, 0.0042, 0.0003), 0.0, -0.0242, 0.0125))
+    # Multi-stepped diamond-chamfered brushed titanium monolith rails
+    rail_l = _uv_titanium(translate_mesh(make_chamfered_box(0.0044, 0.050, 0.0054, top_front_chamfer=0.0009, bevel=0.0004, segments=2), -0.0878, 0.0, 0.0126))
+    rail_r = _uv_titanium(translate_mesh(make_chamfered_box(0.0044, 0.050, 0.0054, top_front_chamfer=0.0009, bevel=0.0004, segments=2), 0.0878, 0.0, 0.0126))
+    lip_t = _uv_titanium(translate_mesh(make_chamfered_box(0.1716, 0.0018, 0.0044, top_front_chamfer=0.0004, bevel=0.0003, segments=1), 0.0, 0.0241, 0.0125))
+    lip_b = _uv_titanium(translate_mesh(make_chamfered_box(0.1716, 0.0018, 0.0044, top_front_chamfer=0.0004, bevel=0.0003, segments=1), 0.0, -0.0241, 0.0125))
+
+    # Recessed lower motorized T-bar control strip housing & detachable release latch seam
+    tbar_frame = _uv_titanium(translate_mesh(make_chamfered_box(0.169, 0.0014, 0.0016, bevel=0.0002, segments=1), 0.0, -0.0148, 0.0132))
+    tbar_center = _uv_dark_anodized(translate_mesh(make_chamfered_box(0.168, 0.0068, 0.0012, bevel=0.0002, segments=1), 0.0, -0.0186, 0.0128))
+    latch_l = _uv_obsidian(translate_mesh(_slim_box(0.012, 0.0022, 0.0020, 0.0002), -0.072, -0.0248, 0.0096))
+    latch_r = _uv_obsidian(translate_mesh(_slim_box(0.012, 0.0022, 0.0020, 0.0002), 0.072, -0.0248, 0.0096))
+
+    # 4 precision stainless hex/Torx fasteners on outer trim collar
+    corner_bolts = []
+    for sx in (-0.0912, 0.0912):
+        for sy in (-0.0238, 0.0238):
+            corner_bolts.append(_uv_titanium(translate_mesh(make_hex_bolt(0.0016, 0.0012, segs=12), sx, sy, 0.0078)))
+
     # Flush hairline crimson accent divider above capacitive touch strip
-    cap_seam = _uv_crimson_led(translate_mesh(_slim_box(0.168, 0.0006, 0.0009, 0.0001), 0.0, -0.0138, 0.0141))
+    cap_seam = _uv_crimson_led(translate_mesh(_slim_box(0.168, 0.0007, 0.0009, 0.0001), 0.0, -0.0138, 0.0142))
 
     mesh_chassis = merge_meshes([
-        bench, pod_main, pod_brow, pod_lip, pod_cheek_l, pod_cheek_r, pod_collar,
-        slab_back, rail_l, rail_r, lip_t, lip_b,
+        *din_parts,
+        monolith_collar,
+        slab_back,
+        *cd_slot,
+        rail_l,
+        rail_r,
+        lip_t,
+        lip_b,
+        tbar_frame,
+        tbar_center,
+        latch_l,
+        latch_r,
+        *corner_bolts,
     ])
     assert_ccw_outward(cap_seam, "car-jvc-kameleon/mesh_accent_emitter")
     assert_ccw_outward(mesh_chassis, "car-jvc-kameleon/mesh_chassis")
 
-    # Flush red-illuminated capacitive touch sensor pad (4.8 x 2.6 x 0.8 mm)
-    pad_body = _uv_touch_glass(_slim_box(0.0048, 0.0026, 0.0008, 0.00012))
-    pad_red = _uv_crimson_led(translate_mesh(_slim_box(0.0038, 0.0006, 0.0005, 0.00008), 0.0, -0.0008, 0.00045))
-    pad_jwl = _uv_jewel(translate_mesh(_slim_box(0.0018, 0.0005, 0.0005, 0.00008), 0.0, 0.0006, 0.00045))
+    # Flush sculpted crimson-illuminated capacitive touch sensor pad (5.2 x 2.8 mm, seg=2)
+    pad_body = _uv_obsidian(make_chamfered_box(0.0052, 0.0028, 0.0010, top_front_chamfer=0.0002, bevel=0.00014, segments=2))
+    pad_red = _uv_crimson_led(translate_mesh(_slim_box(0.0038, 0.0006, 0.0005, 0.00008), 0.0, -0.0008, 0.0005))
+    pad_jwl = _uv_jewel(translate_mesh(_slim_box(0.0018, 0.0005, 0.0005, 0.00008), 0.0, 0.0006, 0.0005))
     mesh_touch_pad = merge_meshes([pad_body, pad_red, pad_jwl])
     assert_ccw_outward(mesh_touch_pad, "car-jvc-kameleon/mesh_touch_pad")
 
@@ -379,3 +438,4 @@ def forge_car_jvc_kameleon() -> tuple[int, int]:
 
 if __name__ == "__main__":
     forge_car_jvc_kameleon()
+

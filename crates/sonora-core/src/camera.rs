@@ -373,6 +373,35 @@ impl TripodOrbitCamera {
         self.vel_distance = 0.0;
     }
 
+    /// Glides smoothly (`zeta = 0.86`, `SPRING_OMEGA_RESET`) to a saved studio scene camera pose.
+    pub fn glide_to_pose(&mut self, yaw_rad: f32, pitch_rad: f32, distance: f32) {
+        self.reset_glide = true;
+        self.goal_target = self.home.target;
+        self.goal_yaw_rad = crate::math::fin0(yaw_rad);
+        self.goal_pitch_rad = crate::math::fin0(pitch_rad).clamp(-MAX_PITCH_RAD, MAX_PITCH_RAD);
+        let d = crate::math::fin0(distance);
+        let max_d = (self.home.far * 0.8).max(0.1);
+        self.goal_distance = if d <= 0.05 {
+            self.home.distance
+        } else {
+            d.clamp(0.05, max_d)
+        };
+    }
+
+    /// Immediately snaps to a saved studio scene camera pose without damping delay.
+    pub fn snap_to_pose(&mut self, yaw_rad: f32, pitch_rad: f32, distance: f32) {
+        self.glide_to_pose(yaw_rad, pitch_rad, distance);
+        self.reset_glide = false;
+        self.target = self.goal_target;
+        self.yaw_rad = self.goal_yaw_rad;
+        self.pitch_rad = self.goal_pitch_rad;
+        self.distance = self.goal_distance;
+        self.vel_target = Vec3::ZERO;
+        self.vel_yaw = 0.0;
+        self.vel_pitch = 0.0;
+        self.vel_distance = 0.0;
+    }
+
     /// Returns `true` when camera differs noticeably from `home`.
     pub fn is_modified(&self) -> bool {
         (self.target - self.home.target).length_squared() > 1.0e-7
@@ -622,5 +651,23 @@ mod tests {
         }
         assert!((cam.drawer_dolly_factor() - 1.0).abs() < 1.0e-6);
         assert!((cam.eye_position() - eye_closed).length() < 1.0e-6);
+    }
+
+    #[test]
+    fn glide_to_pose_converges_without_overshoot_spike() {
+        let mut cam = TripodOrbitCamera::new(TripodPose::default(), SceneAabb::default());
+        let goal_yaw = 0.55_f32;
+        let goal_pitch = -0.32_f32;
+        let goal_dist = 1.25_f32;
+        cam.glide_to_pose(goal_yaw, goal_pitch, goal_dist);
+        let mut max_yaw = 0.0_f32;
+        for _ in 0..90 {
+            cam.tick(1.0 / 60.0);
+            max_yaw = max_yaw.max(cam.yaw_rad);
+        }
+        assert!((cam.yaw_rad - goal_yaw).abs() < 1.0e-3);
+        assert!((cam.pitch_rad - goal_pitch).abs() < 1.0e-3);
+        assert!((cam.distance - goal_dist).abs() < 1.0e-3);
+        assert!(max_yaw <= goal_yaw + 0.02);
     }
 }

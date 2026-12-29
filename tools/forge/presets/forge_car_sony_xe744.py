@@ -21,7 +21,6 @@ sys.path.insert(0, str(ROOT / "tools" / "forge"))
 from cad_lib.bevel_mesh import (
     MeshData,
     assert_ccw_outward,
-    make_battered_slab,
     make_chamfered_box,
     make_display_quad,
     make_recessed_bezel_rim,
@@ -30,6 +29,10 @@ from cad_lib.bevel_mesh import (
     remap_glass_safe_uv,
     remap_planar_uv_xy,
     translate_mesh,
+)
+from cad_lib.din_sculpt import (
+    make_hex_bolt,
+    make_louvered_din_chassis,
 )
 from cad_lib.glb_exporter import GlbMaterialSpec, GlbMeshSpec, GlbNodeSpec, write_glb
 from cad_lib.pbr_baker import _encode_png_bytes, _height_to_normal_rg, _pack_rgba8, _value_noise
@@ -72,30 +75,55 @@ def _normalize_uv(m: MeshData) -> MeshData:
     return MeshData(m.positions.copy(), m.normals.copy(), m.tangents.copy(), uv, m.indices.copy())
 
 
-def _uv_leather(m: MeshData) -> MeshData:
-    nm = _normalize_uv(m)
-    return offset_scale_uv(nm, 0.40, 0.27, 0.04, 0.55)
+def _uv_sleeve(m: MeshData) -> MeshData:
+    return offset_scale_uv(_normalize_uv(m), 0.40, 0.27, 0.04, 0.55)
 
 
-def _uv_slate(m: MeshData) -> MeshData:
-    nm = _normalize_uv(m)
-    return offset_scale_uv(nm, 0.42, 0.27, 0.52, 0.55)
+def _uv_dark(m: MeshData) -> MeshData:
+    return offset_scale_uv(_normalize_uv(m), 0.42, 0.27, 0.52, 0.55)
 
 
 def _uv_jewel(m: MeshData) -> MeshData:
-    return offset_scale_uv(m, 0.08, 0.05, 0.02, 0.90)
+    return offset_scale_uv(_normalize_uv(m), 0.08, 0.05, 0.02, 0.90)
 
 
 def _uv_titanium(m: MeshData) -> MeshData:
-    return offset_scale_uv(m, 0.10, 0.05, 0.16, 0.90)
+    return offset_scale_uv(_normalize_uv(m), 0.10, 0.05, 0.16, 0.90)
 
 
 def _uv_amber_led(m: MeshData) -> MeshData:
-    return offset_scale_uv(m, 0.10, 0.05, 0.32, 0.90)
+    return offset_scale_uv(_normalize_uv(m), 0.10, 0.05, 0.32, 0.90)
+
+
+def _uv_gold_rca(m: MeshData) -> MeshData:
+    return offset_scale_uv(_normalize_uv(m), 0.10, 0.05, 0.52, 0.90)
+
+
+def _uv_rubber(m: MeshData) -> MeshData:
+    return offset_scale_uv(_normalize_uv(m), 0.10, 0.05, 0.72, 0.90)
 
 
 def _slim_box(w: float, h: float, d: float, bevel: float = 0.00035) -> MeshData:
     return make_chamfered_box(w, h, d, top_front_chamfer=bevel, bevel=bevel, segments=1)
+
+
+def _assert_no_collider_overlap(meshes: list[GlbMeshSpec], nodes: list[GlbNodeSpec], label: str) -> None:
+    prefixes = ("Knob_", "Button_", "Fader_", "Touch_")
+    aabbs: list[tuple[str, np.ndarray, np.ndarray]] = []
+    for n in nodes:
+        if not n.name.startswith(prefixes):
+            continue
+        pos = (
+            meshes[n.mesh_index].mesh.positions * np.array(n.scale, dtype=np.float32)
+            + np.array(n.translation, dtype=np.float32)
+        )
+        aabbs.append((n.name, pos.min(axis=0) - 0.004, pos.max(axis=0) + 0.004))
+    for i in range(len(aabbs)):
+        na, mina, maxa = aabbs[i]
+        for j in range(i + 1, len(aabbs)):
+            nb, minb, maxb = aabbs[j]
+            if np.all(mina < maxb) and np.all(maxa > minb):
+                raise ValueError(f"{label}: 3D collider AABB overlap between {na} and {nb}")
 
 
 # Key centers (disjoint padded AABBs with +/-4.0 mm padding around 5.2 x 3.0 mm caps)
@@ -107,7 +135,6 @@ def _bake_xe744_atlas(size: int = 1024) -> tuple[bytes, bytes]:
     lin = np.linspace(0.0, 1.0, size, endpoint=False, dtype=np.float32)
     uu, vv = np.meshgrid(lin, lin)
 
-    # Top half [vv in 0..0.5]: 180 x 50 mm DIN faceplate (inset into u in [0.008..0.992], v in [0.012..0.488])
     u_din = (uu - 0.008) / 0.984
     v_din = (vv - 0.012) / 0.476
     wx = u_din * 0.180 - 0.090
@@ -146,41 +173,33 @@ def _bake_xe744_atlas(size: int = 1024) -> tuple[bytes, bytes]:
             dk = _rounded_rect_sdf(wx, wy, kx, ky, 0.0034, 0.0022, 0.0006)
             ao *= np.where(dk > 0.0, 0.62 + 0.38 * np.clip(dk / 0.0025, 0.0, 1.0), 0.32)
 
-    # Edge chamfer darkening
     ex = np.minimum(u_din, 1.0 - u_din)
     ey = np.minimum(v_din, 1.0 - v_din)
     ao *= 0.80 + 0.20 * np.clip(np.minimum(ex, ey) / 0.04, 0.0, 1.0)
 
-    # Bottom-left island [u: 0.02..0.46, v: 0.53..0.84]: Dark pebbled automotive leather-grain pod
-    is_leather = (uu >= 0.0) & (uu < 0.48) & (vv >= 0.50) & (vv < 0.87)
-    pebble = (
-        0.52 * _value_noise(uu, vv, 96, 96, 1319)
-        + 0.30 * _value_noise(uu, vv, 192, 192, 1321)
-        + 0.18 * _value_noise(uu, vv, 32, 32, 1327)
-    )
-    pebble_grain = np.power(np.clip(pebble, 0.0, 1.0), 0.72)
-    l_val = 0.048 + (pebble_grain - 0.5) * 0.026
-    r = np.where(is_leather, l_val * 0.98, r)
-    g = np.where(is_leather, l_val * 0.97, g)
-    b = np.where(is_leather, l_val * 1.05, b)
-    rough = np.where(is_leather, np.clip(0.72 + (pebble_grain - 0.5) * 0.14, 0.56, 0.88), rough)
-    metal = np.where(is_leather, 0.04, metal)
-    ao = np.where(is_leather, 0.84 + 0.16 * pebble_grain, ao)
+    # Bottom-left island: Brushed gunmetal-anodized 1-DIN steel chassis sleeve
+    is_sleeve = (uu >= 0.0) & (uu < 0.48) & (vv >= 0.50) & (vv < 0.87)
+    s_l = 0.130 + (streak - 0.5) * 0.030 + (micro - 0.5) * 0.012
+    r = np.where(is_sleeve, s_l * 0.96, r)
+    g = np.where(is_sleeve, s_l * 0.98, g)
+    b = np.where(is_sleeve, s_l * 1.06, b)
+    rough = np.where(is_sleeve, np.clip(0.32 + (streak - 0.5) * 0.10, 0.20, 0.46), rough)
+    metal = np.where(is_sleeve, 0.90, metal)
+    ao = np.where(is_sleeve, 0.88 + 0.12 * micro, ao)
 
-    # Bottom-right island [u: 0.48..1.00, v: 0.50..0.87]: Dark studio slate bench
-    is_slate = (uu >= 0.48) & (vv >= 0.50) & (vv < 0.87)
-    slate_fbm = 0.55 * _value_noise(uu, vv, 24, 24, 1361) + 0.30 * _value_noise(uu, vv, 64, 64, 1367) + 0.15 * micro
-    s_val = 0.056 + (slate_fbm - 0.5) * 0.016
-    r = np.where(is_slate, s_val * 0.94, r)
-    g = np.where(is_slate, s_val * 0.99, g)
-    b = np.where(is_slate, s_val * 1.09, b)
-    rough = np.where(is_slate, np.clip(0.86 + (slate_fbm - 0.5) * 0.08, 0.78, 0.96), rough)
-    metal = np.where(is_slate, 0.06, metal)
-    ao = np.where(is_slate, 0.88 + 0.12 * slate_fbm, ao)
+    # Bottom-right island: Dark anodized vent cavity & trim flange
+    is_dark = (uu >= 0.48) & (vv >= 0.50) & (vv < 0.87)
+    dk_fbm = 0.55 * _value_noise(uu, vv, 24, 24, 1361) + 0.30 * _value_noise(uu, vv, 64, 64, 1367) + 0.15 * micro
+    s_val = 0.034 + (dk_fbm - 0.5) * 0.012
+    r = np.where(is_dark, s_val * 0.95, r)
+    g = np.where(is_dark, s_val * 0.98, g)
+    b = np.where(is_dark, s_val * 1.05, b)
+    rough = np.where(is_dark, np.clip(0.56 + (dk_fbm - 0.5) * 0.10, 0.44, 0.72), rough)
+    metal = np.where(is_dark, 0.42, metal)
+    ao = np.where(is_dark, 0.88 + 0.12 * dk_fbm, ao)
 
-    h_all = np.where(is_leather, pebble_grain * 0.85, np.where(is_slate, slate_fbm * 0.30, h_metal))
+    h_all = np.where(is_sleeve, h_metal * 0.85, np.where(is_dark, dk_fbm * 0.30, h_metal))
 
-    # Clear bottom margin strip [vv >= 0.87] with neutral charcoal before placing mip-padded islands
     is_aux_bg = vv >= 0.87
     r = np.where(is_aux_bg, 0.05, r)
     g = np.where(is_aux_bg, 0.05, g)
@@ -189,7 +208,6 @@ def _bake_xe744_atlas(size: int = 1024) -> tuple[bytes, bytes]:
     metal = np.where(is_aux_bg, 0.08, metal)
     ao = np.where(is_aux_bg, 1.0, ao)
 
-    # Mip-padded auxiliary UV islands strictly inside vv in [0.89..0.96]
     jewel_isl = (uu >= 0.01) & (uu < 0.11) & (vv >= 0.89) & (vv < 0.96)
     r = np.where(jewel_isl, 0.22, r)
     g = np.where(jewel_isl, 0.96, g)
@@ -199,14 +217,13 @@ def _bake_xe744_atlas(size: int = 1024) -> tuple[bytes, bytes]:
     ao = np.where(jewel_isl, 1.0, ao)
 
     tit_isl = (uu >= 0.15) & (uu < 0.27) & (vv >= 0.89) & (vv < 0.96)
-    r = np.where(tit_isl, 0.54 + (streak - 0.5) * 0.06, r)
-    g = np.where(tit_isl, 0.56 + (streak - 0.5) * 0.06, g)
-    b = np.where(tit_isl, 0.60 + (streak - 0.5) * 0.06, b)
-    rough = np.where(tit_isl, 0.26, rough)
-    metal = np.where(tit_isl, 0.94, metal)
+    r = np.where(tit_isl, 0.58 + (streak - 0.5) * 0.06, r)
+    g = np.where(tit_isl, 0.60 + (streak - 0.5) * 0.06, g)
+    b = np.where(tit_isl, 0.65 + (streak - 0.5) * 0.06, b)
+    rough = np.where(tit_isl, 0.22, rough)
+    metal = np.where(tit_isl, 0.95, metal)
     ao = np.where(tit_isl, 0.95, ao)
 
-    # Pinpoint amber backlight jewel island (self-emissive in pbr.wgsl!)
     amber_isl = (uu >= 0.31) & (uu < 0.43) & (vv >= 0.89) & (vv < 0.96)
     r = np.where(amber_isl, 1.00, r)
     g = np.where(amber_isl, 0.56, g)
@@ -215,18 +232,34 @@ def _bake_xe744_atlas(size: int = 1024) -> tuple[bytes, bytes]:
     metal = np.where(amber_isl, 0.0, metal)
     ao = np.where(amber_isl, 1.0, ao)
 
+    # Gold-plated RCA pre-out brass swatch u in [0.50..0.64]
+    gold_isl = (uu >= 0.50) & (uu < 0.64) & (vv >= 0.89) & (vv < 0.96)
+    r = np.where(gold_isl, 0.86, r)
+    g = np.where(gold_isl, 0.68, g)
+    b = np.where(gold_isl, 0.30, b)
+    rough = np.where(gold_isl, 0.18, rough)
+    metal = np.where(gold_isl, 0.96, metal)
+    ao = np.where(gold_isl, 1.0, ao)
+
+    # Matte elastomer foot swatch u in [0.70..0.84]
+    rub_isl = (uu >= 0.70) & (uu < 0.84) & (vv >= 0.89) & (vv < 0.96)
+    r = np.where(rub_isl, 0.024, r)
+    g = np.where(rub_isl, 0.026, g)
+    b = np.where(rub_isl, 0.030, b)
+    rough = np.where(rub_isl, 0.82, rough)
+    metal = np.where(rub_isl, 0.05, metal)
+    ao = np.where(rub_isl, 1.0, ao)
+
     ar_arr = _pack_rgba8(r, g, b, rough)
     img = Image.fromarray(ar_arr, mode="RGBA")
     draw = ImageDraw.Draw(img)
 
-    # Aspect-corrected silkscreen coordinates inside [u: 0.008..0.992, v: 0.012..0.488]
     def wx_to_px(x_m: float) -> float:
         return (0.008 + ((x_m + 0.090) / 0.180) * 0.984) * size
 
     def wy_to_py(y_m: float) -> float:
         return (0.012 + ((0.025 - y_m) / 0.050) * 0.476) * size
 
-    # Text scale compensation: physical 180x50 = 3.6:1, atlas top half 1024x487 = 2.1:1
     f_hdr = _load_font(22)
     f_sub = _load_font(14)
     f_key = _load_font(11)
@@ -241,12 +274,9 @@ def _bake_xe744_atlas(size: int = 1024) -> tuple[bytes, bytes]:
         py = wy_to_py(cy_m) - th * 0.5 - bbox[1]
         draw.text((px, py), text, fill=fill, font=font)
 
-    # Main brand header strictly in y in [+0.0155..+0.0195] (>= 5.5 mm above VFD bezel +0.0100 & >= 5.5 mm below +0.0250)
     draw_centered_text("SONY", -0.068, 0.0176, f_hdr, silver)
     draw_centered_text("XE-744  SYNTHESIZED EQ", -0.014, 0.0176, f_sub, silver)
 
-    # Key silkscreen labels cleanly spaced left of each column (>= 5.1 mm from VFD bezel right edge +0.029)
-    # Using anchor offset left of each key cap
     key_labels = [
         (KEY_X_COLS[0] - 0.0092, KEY_Y_ROWS[0], "FRQ", amber_ink),
         (KEY_X_COLS[1] - 0.0092, KEY_Y_ROWS[0], "SUB", amber_ink),
@@ -280,54 +310,88 @@ def forge_car_sony_xe744() -> tuple[int, int]:
         GlbMaterialSpec("mat_vfd_glass", glass_ar, glass_nm, (0.06, 0.11, 0.13, 0.22), 0.0, 0.04, (0.0, 0.0, 0.0), "BLEND"),
     ]
 
-    # 1. Studio slate bench plinth resting underneath the sculpted console pod
-    bench = _uv_slate(translate_mesh(make_chamfered_box(0.330, 0.014, 0.240, top_front_chamfer=0.0028, bevel=0.0014, segments=2), 0.0, -0.050, -0.042))
+    # Exposed sculpted louvered 1-DIN steel chassis + rear heatsink + gold RCA pre-outs + elastomer feet + hex bolts
+    din_parts = make_louvered_din_chassis(
+        width=0.178,
+        height=0.050,
+        depth=0.144,
+        z_front=0.0020,
+        cy=0.0,
+        uv_sleeve=_uv_sleeve,
+        uv_trim=_uv_gold_rca,
+        uv_dark=_uv_dark,
+        uv_rubber=_uv_rubber,
+        fin_count=12,
+        rca_count=4,
+        side_louvers=7,
+        top_louvers=6,
+        foot_height=0.0068,
+        foot_radius=0.0085,
+    )
 
-    # 2. Sculpted beveled dark leather-grain dashboard console pod (~155 mm deep, flush silhouette)
-    pod_main = _uv_leather(translate_mesh(make_chamfered_box(0.248, 0.084, 0.146, top_front_chamfer=0.012, bevel=0.003, segments=2), 0.0, -0.002, -0.072))
-    pod_brow = _uv_leather(translate_mesh(make_chamfered_box(0.248, 0.011, 0.038, top_front_chamfer=0.0045, bevel=0.002, segments=2), 0.0, 0.0355, 0.002))
-    pod_lip = _uv_leather(translate_mesh(make_chamfered_box(0.248, 0.014, 0.032, top_front_chamfer=0.003, bevel=0.0015, segments=2), 0.0, -0.036, 0.002))
-    pod_cheek_l = _uv_leather(translate_mesh(make_battered_slab(0.033, 0.030, 0.078, 0.036, x_batter_top=-0.002, bevel=0.002, segments=2), -0.1075, -0.002, 0.001))
-    pod_cheek_r = _uv_leather(translate_mesh(make_battered_slab(0.033, 0.030, 0.078, 0.036, x_batter_top=0.002, bevel=0.002, segments=2), 0.1075, -0.002, 0.001))
-    # Tight dark recessed DIN mounting surround (zero bright silver gap!)
-    pod_collar = _uv_slate(translate_mesh(_slim_box(0.186, 0.056, 0.008, 0.0008), 0.0, 0.0, 0.0055))
-
-    # 3. 180 x 50 mm 1-DIN JDM charcoal-black aluminum fascia with true recessed VFD cavity
     def _din_uv(m: MeshData) -> MeshData:
         return offset_scale_uv(remap_planar_uv_xy(m, -0.090, 0.090, -0.025, 0.025), 0.984, 0.476, 0.008, 0.012)
 
-    fascia_back = _din_uv(translate_mesh(make_chamfered_box(0.180, 0.050, 0.010, top_front_chamfer=0.0012, bevel=0.0006, segments=2), 0.0, 0.0, 0.0052))
-    # Build proud fascia frame strips around VFD pocket x in [-0.083, +0.029], y in [-0.0165, +0.0100]
-    fascia_top = _din_uv(translate_mesh(make_chamfered_box(0.180, 0.0150, 0.0044, top_front_chamfer=0.0008, bevel=0.00015, segments=1), 0.0, 0.0175, 0.0124))
-    fascia_bot = _din_uv(translate_mesh(make_chamfered_box(0.180, 0.0085, 0.0044, top_front_chamfer=0.0002, bevel=0.00015, segments=1), 0.0, -0.02075, 0.0124))
-    fascia_left = _din_uv(translate_mesh(_slim_box(0.0070, 0.0265, 0.0044, 0.00012), -0.0865, -0.00325, 0.0124))
-    fascia_right = _din_uv(translate_mesh(_slim_box(0.0610, 0.0265, 0.0044, 0.00012), 0.0595, -0.00325, 0.0124))
-
-    # Crisp dark titanium inner VFD bezel rails with 0.4 mm diamond-cut chamfer
-    vfd_rim = _uv_titanium(
-        make_recessed_bezel_rim(0.1106, 0.0251, rim_w=0.0014, depth=0.0018, cx=-0.027, cy=-0.00325, cz=0.0147, chamfer=0.0004)
+    # Outer stepped trim collar with detachable-faceplate release seam & left catch notch
+    trim_collar = _uv_dark(
+        translate_mesh(
+            make_chamfered_box(0.188, 0.058, 0.0082, top_front_chamfer=0.0020, bevel=0.0009, segments=2),
+            0.0,
+            0.0,
+            0.0036,
+        )
     )
+    latch_notch = _uv_rubber(translate_mesh(_slim_box(0.014, 0.0032, 0.0028, 0.00025), -0.072, -0.0242, 0.0102))
 
-    # Decorative front chassis trim bolts flush on the leather pod cheeks
-    rivets = []
-    for sx in (-0.098, 0.098):
-        for sy in (-0.019, 0.019):
-            rivets.append(_uv_titanium(translate_mesh(_slim_box(0.0024, 0.0024, 0.0016, 0.0003), sx, sy, 0.0192)))
+    # Sculpted 180 x 50 mm 1-DIN charcoal-black aluminum fascia with true recessed VFD hood cavity
+    fascia_back = _din_uv(translate_mesh(make_chamfered_box(0.180, 0.050, 0.010, top_front_chamfer=0.0014, bevel=0.0006, segments=2), 0.0, 0.0, 0.0052))
+    fascia_top = _din_uv(translate_mesh(make_chamfered_box(0.180, 0.0150, 0.0044, top_front_chamfer=0.0008, bevel=0.0002, segments=2), 0.0, 0.0175, 0.0124))
+    fascia_bot = _din_uv(translate_mesh(make_chamfered_box(0.180, 0.0085, 0.0044, top_front_chamfer=0.0004, bevel=0.0002, segments=2), 0.0, -0.02075, 0.0124))
+    fascia_left = _din_uv(translate_mesh(make_chamfered_box(0.0070, 0.0265, 0.0044, bevel=0.00018, segments=1), -0.0865, -0.00325, 0.0124))
+    fascia_right = _din_uv(translate_mesh(make_chamfered_box(0.0610, 0.0265, 0.0044, bevel=0.00022, segments=2), 0.0595, -0.00325, 0.0124))
+
+    # Dual-stepped titanium inner VFD optical hood throat & diamond-cut bezel rim
+    vfd_rim = _uv_titanium(
+        make_recessed_bezel_rim(0.1106, 0.0251, rim_w=0.0016, depth=0.0020, cx=-0.027, cy=-0.00325, cz=0.0148, chamfer=0.00045)
+    )
+    vfd_hood = _uv_dark(
+        translate_mesh(make_chamfered_box(0.112, 0.0020, 0.0036, top_front_chamfer=0.0005, bevel=0.00025, segments=1), -0.027, 0.0102, 0.0148)
+    )
+    # Control island surround trim bars framing the 2x4 micro-key cluster
+    island_div = _uv_titanium(translate_mesh(_slim_box(0.0014, 0.044, 0.0020, 0.0002), 0.0320, 0.0, 0.0148))
+    island_top = _uv_titanium(translate_mesh(_slim_box(0.0510, 0.0012, 0.0018, 0.0002), 0.0590, 0.0226, 0.0148))
+    island_bot = _uv_titanium(translate_mesh(_slim_box(0.0510, 0.0012, 0.0018, 0.0002), 0.0590, -0.0226, 0.0148))
+
+    # 4 precision stainless hex corner fasteners on the outer trim collar
+    corner_bolts = []
+    for sx in (-0.0912, 0.0912):
+        for sy in (-0.0238, 0.0238):
+            corner_bolts.append(_uv_titanium(translate_mesh(make_hex_bolt(0.0016, 0.0012, segs=12), sx, sy, 0.0076)))
 
     mesh_chassis = merge_meshes([
-        bench, pod_main, pod_brow, pod_lip, pod_cheek_l, pod_cheek_r, pod_collar,
-        fascia_back, fascia_top, fascia_bot, fascia_left, fascia_right,
-        vfd_rim, *rivets,
+        *din_parts,
+        trim_collar,
+        latch_notch,
+        fascia_back,
+        fascia_top,
+        fascia_bot,
+        fascia_left,
+        fascia_right,
+        vfd_rim,
+        vfd_hood,
+        island_div,
+        island_top,
+        island_bot,
+        *corner_bolts,
     ])
     assert_ccw_outward(mesh_chassis, "car-sony-xe744/mesh_chassis")
 
-    # 4. Sculpted electronic micro-key with pinpoint amber backlight jewel
-    key_body = _uv_titanium(_slim_box(0.0052, 0.0030, 0.0028, 0.0004))
-    key_amber = _uv_amber_led(translate_mesh(_slim_box(0.0016, 0.0009, 0.0009, 0.0001), 0.0, 0.0005, 0.0015))
+    # Sculpted electronic micro-key (seg=2 chamfered cap) with pinpoint amber backlight jewel
+    key_body = _uv_titanium(make_chamfered_box(0.0054, 0.0032, 0.0028, top_front_chamfer=0.00045, bevel=0.00032, segments=2))
+    key_amber = _uv_amber_led(translate_mesh(_slim_box(0.0018, 0.0009, 0.0009, 0.0001), 0.0, 0.0005, 0.0015))
     mesh_micro_key = merge_meshes([key_body, key_amber])
     assert_ccw_outward(mesh_micro_key, "car-sony-xe744/mesh_micro_key_cap")
 
-    # 5. Recessed VFD display & flush smoked-acrylic glass pane (safe glass UV)
     mesh_vfd = make_display_quad(0.106, 0.0225, 0.0)
     assert_ccw_outward(mesh_vfd, "car-sony-xe744/mesh_vfd")
     mesh_glass = remap_glass_safe_uv(make_display_quad(0.109, 0.0245, 0.0))
@@ -366,6 +430,7 @@ def forge_car_sony_xe744() -> tuple[int, int]:
         GlbNodeSpec("Button_Memory_4", 1, (KEY_X_COLS[1], KEY_Y_ROWS[3], 0.0156)),
     ]
 
+    _assert_no_collider_overlap(meshes, nodes, "car-sony-xe744")
     mesh_tris = [ms.mesh.triangle_count for ms in meshes]
     total_inst_tris = sum(mesh_tris[n.mesh_index] for n in nodes)
     if total_inst_tris > 22_000:
@@ -378,3 +443,4 @@ def forge_car_sony_xe744() -> tuple[int, int]:
 
 if __name__ == "__main__":
     forge_car_sony_xe744()
+

@@ -24,29 +24,35 @@ from cad_lib.bevel_mesh import (
     MeshData,
     assert_ccw_outward,
     make_chamfered_box,
+    make_diamond_cut_knob,
     make_display_quad,
+    make_lathe_solid,
     merge_meshes,
     offset_scale_uv,
     remap_planar_uv_xy,
     translate_mesh,
 )
 from cad_lib import (
-    clamp_non_emissive_uv,
     make_recessed_bezel_rim,
     remap_glass_safe_uv,
     verify_uv_and_tilt_hygiene,
+)
+from cad_lib.din_sculpt import (
+    make_hex_bolt,
+    make_louvered_din_chassis,
 )
 from cad_lib.glb_exporter import GlbMaterialSpec, GlbMeshSpec, GlbNodeSpec, write_glb
 from cad_lib.pbr_baker import _encode_png_bytes, _height_to_normal_rg, _pack_rgba8, _value_noise
 
 HW_BAR_KEYS = [
-    ("Button_VolumeDown", -0.085, "VOL -"),
-    ("Button_VolumeUp", -0.051, "VOL +"),
-    ("Button_Home", -0.017, "HOME"),
-    ("Button_Voice", 0.017, "VOICE"),
-    ("Button_TrackPrev", 0.051, "|<<"),
-    ("Button_TrackNext", 0.085, ">>|"),
+    ("Button_VolumeDown", -0.098, "VOL -"),
+    ("Button_VolumeUp", -0.066, "VOL +"),
+    ("Button_Home", -0.034, "HOME"),
+    ("Button_Voice", -0.002, "VOICE"),
+    ("Button_TrackPrev", 0.030, "|<<"),
+    ("Button_TrackNext", 0.062, ">>|"),
 ]
+KNOB_VOL_POS = (0.101, -0.0560, 0.0310)
 TOUCH_EQ_XS = [-0.090 + i * 0.020 for i in range(10)]
 
 
@@ -78,7 +84,11 @@ def _normalize_uv(m: MeshData) -> MeshData:
     return MeshData(m.positions.copy(), m.normals.copy(), m.tangents.copy(), uv, m.indices.copy())
 
 
-def _uv_slate(m: MeshData) -> MeshData:
+def _uv_dark_cavity(m: MeshData) -> MeshData:
+    return offset_scale_uv(_normalize_uv(m), 0.44, 0.31, 0.53, 0.53)
+
+
+def _uv_rubber(m: MeshData) -> MeshData:
     return offset_scale_uv(_normalize_uv(m), 0.44, 0.31, 0.53, 0.53)
 
 
@@ -166,16 +176,16 @@ def _bake_xav9500es_atlas(size: int = 1024) -> tuple[bytes, bytes]:
     metal = np.where(is_sink, 0.94, metal)
     ao = np.where(is_sink, 0.82 + 0.18 * rib, ao)
 
-    # Bottom-right island: dark studio slate bench
-    is_slate = (uu >= 0.515) & (uu <= 0.985) & (vv >= 0.515) & (vv <= 0.865)
-    slate_fbm = 0.55 * _value_noise(uu, vv, 24, 24, 9533) + 0.30 * _value_noise(uu, vv, 64, 64, 9539) + 0.15 * micro
-    sv = 0.056 + (slate_fbm - 0.5) * 0.015
-    r = np.where(is_slate, sv * 0.94, r)
-    g = np.where(is_slate, sv * 0.99, g)
-    b = np.where(is_slate, sv * 1.08, b)
-    rough = np.where(is_slate, np.clip(0.86 + (slate_fbm - 0.5) * 0.08, 0.78, 0.96), rough)
-    metal = np.where(is_slate, 0.05, metal)
-    ao = np.where(is_slate, 0.88 + 0.12 * slate_fbm, ao)
+    # Bottom-right island: dark anodized cavity & matte elastomer rubber texture
+    is_dark_isl = (uu >= 0.515) & (uu <= 0.985) & (vv >= 0.515) & (vv <= 0.865)
+    dark_fbm = 0.55 * _value_noise(uu, vv, 36, 36, 9533) + 0.30 * _value_noise(uu, vv, 96, 96, 9539) + 0.15 * micro
+    dv = 0.032 + (dark_fbm - 0.5) * 0.010
+    r = np.where(is_dark_isl, dv * 0.94, r)
+    g = np.where(is_dark_isl, dv * 0.98, g)
+    b = np.where(is_dark_isl, dv * 1.06, b)
+    rough = np.where(is_dark_isl, np.clip(0.84 + (dark_fbm - 0.5) * 0.08, 0.74, 0.94), rough)
+    metal = np.where(is_dark_isl, 0.08, metal)
+    ao = np.where(is_dark_isl, 0.88 + 0.12 * dark_fbm, ao)
 
     # Auxiliary swatch strip vv in [0.89..0.965]
     is_aux = (vv >= 0.89) & (vv <= 0.965)
@@ -226,7 +236,7 @@ def _bake_xav9500es_atlas(size: int = 1024) -> tuple[bytes, bytes]:
     rough = np.where(in_tc, 0.90, rough)
     metal = np.where(in_tc, 0.10, metal)
 
-    h_all = np.where(is_sink, rib * 0.45 + brush * 0.35, np.where(is_slate, slate_fbm * 0.28, brush * 0.55 + micro * 0.25))
+    h_all = np.where(is_sink, rib * 0.45 + brush * 0.35, np.where(is_dark_isl, dark_fbm * 0.28, brush * 0.55 + micro * 0.25))
 
     ar_img = Image.fromarray(_pack_rgba8(r, g, b, rough), mode="RGBA")
     draw = ImageDraw.Draw(ar_img)
@@ -247,6 +257,7 @@ def _bake_xav9500es_atlas(size: int = 1024) -> tuple[bytes, bytes]:
     # Legends centered cleanly at y = -0.0650 (>= 7 mm clear of bottom edge -0.072, >= 6.5 mm below keys)
     for _, kx, lbl in HW_BAR_KEYS:
         draw_centered(lbl, kx, -0.0650, f_lbl, gold_ink)
+    draw_centered("MASTER", KNOB_VOL_POS[0], -0.0668, _load_font(9), gold_ink)
 
     buf = io.BytesIO()
     ar_img.save(buf, format="PNG", compress_level=6)
@@ -267,27 +278,36 @@ def forge_car_sony_mobile_es() -> tuple[int, int]:
         GlbMaterialSpec("mat_capacitive_glass", glass_ar, glass_nm, (0.01, 0.015, 0.022, 0.18), 0.0, 0.015, (0.0, 0.0, 0.0), "BLEND"),
     ]
 
-    # Studio slate bench
-    bench = _uv_slate(translate_mesh(make_chamfered_box(0.420, 0.014, 0.280, top_front_chamfer=0.0028, bevel=0.0014, segments=2), 0.0, -0.080, -0.056))
+    # Exposed sculpted louvered 1-DIN chassis + 16 rear heatsink fins + 6 gold RCA pre-outs + 4 elastomer feet
+    din_parts = make_louvered_din_chassis(
+        width=0.178,
+        height=0.048,
+        depth=0.132,
+        z_front=-0.006,
+        cy=-0.044,
+        uv_sleeve=_uv_heatsink,
+        uv_trim=_uv_gold_metal,
+        uv_dark=_uv_dark_cavity,
+        uv_rubber=_uv_rubber,
+        fin_count=12,
+        rca_count=6,
+        side_louvers=5,
+        top_louvers=4,
+        foot_height=0.0068,
+        foot_radius=0.0085,
+    )
 
-    # Recessed 1-DIN Mobile ES cast-aluminum deck chassis & rigid CNC cantilever neck
-    chassis_1din = _uv_heatsink(translate_mesh(make_chamfered_box(0.178, 0.049, 0.128, top_front_chamfer=0.002, bevel=0.0014, segments=2), 0.0, -0.044, -0.072))
-    chassis_foot = _uv_satin_black(translate_mesh(make_chamfered_box(0.186, 0.008, 0.132, top_front_chamfer=0.001, bevel=0.0008, segments=1), 0.0, -0.069, -0.072))
-    cnc_neck = _uv_satin_black(translate_mesh(make_chamfered_box(0.096, 0.054, 0.030, top_front_chamfer=0.002, bevel=0.0012, segments=2), 0.0, -0.008, -0.001))
-    neck_gold_l = _uv_gold_metal(translate_mesh(_slim_box(0.0022, 0.050, 0.028, 0.0003), -0.0486, -0.008, -0.001))
-    neck_gold_r = _uv_gold_metal(translate_mesh(_slim_box(0.0022, 0.050, 0.028, 0.0003), 0.0486, -0.008, -0.001))
+    # Rigid CNC cantilever neck + champagne-gold side inlays & mounting collar
+    cnc_neck = _uv_satin_black(translate_mesh(make_chamfered_box(0.096, 0.054, 0.032, top_front_chamfer=0.002, bevel=0.0012, segments=2), 0.0, -0.008, 0.000))
+    neck_collar = _uv_dark_cavity(translate_mesh(make_chamfered_box(0.114, 0.060, 0.008, top_front_chamfer=0.001, bevel=0.0006, segments=1), 0.0, -0.012, -0.006))
+    neck_gold_l = _uv_gold_metal(translate_mesh(_slim_box(0.0024, 0.050, 0.030, 0.0003), -0.0486, -0.008, 0.000))
+    neck_gold_r = _uv_gold_metal(translate_mesh(_slim_box(0.0024, 0.050, 0.030, 0.0003), 0.0486, -0.008, 0.000))
 
-    # 11 extruded rear anodized aluminum heatsink fins clearly visible in askew (+32 deg, -18 deg) views
+    # 13 extruded rear anodized aluminum heatsink fins clearly visible in askew (+32 deg, -18 deg) views
     fins = []
-    for i in range(11):
-        fx = -0.114 + i * 0.0228
-        fins.append(_uv_heatsink(translate_mesh(_slim_box(0.0040, 0.128, 0.017, 0.00035), fx, 0.004, 0.0075)))
-    # Side vertical cooling ribs along 1-DIN chassis flanks (also visible askew)
-    side_ribs = []
-    for i in range(6):
-        rz = -0.026 - i * 0.017
-        side_ribs.append(_uv_heatsink(translate_mesh(_slim_box(0.007, 0.044, 0.0045, 0.0004), 0.0915, -0.044, rz)))
-        side_ribs.append(_uv_heatsink(translate_mesh(_slim_box(0.007, 0.044, 0.0045, 0.0004), -0.0915, -0.044, rz)))
+    for i in range(13):
+        fx = -0.114 + i * 0.0190
+        fins.append(_uv_heatsink(translate_mesh(_slim_box(0.0038, 0.128, 0.017, 0.00035), fx, 0.004, 0.0075)))
 
     # Floating 10.1" (244 x 148 mm) CNC satin-black aluminum tablet slab (y in [-0.072..+0.076])
     def _slab_uv(m: MeshData) -> MeshData:
@@ -303,18 +323,50 @@ def forge_car_sony_mobile_es() -> tuple[int, int]:
     g_chin_line = _uv_gold_metal(translate_mesh(_slim_box(0.228, 0.0010, 0.0016, 0.0002), 0.0, -0.0472, 0.0273))
     g_rear_bar = _uv_gold_metal(translate_mesh(_slim_box(0.236, 0.0034, 0.0030, 0.0003), 0.0, 0.068, 0.0145))
 
+    # Recessed gold rotary collar bezel around right-chin Knob_Volume
+    collar_prof = [
+        (0.0266, 0.0079),
+        (0.0266, 0.0091),
+        (0.0277, 0.0091),
+        (0.0281, 0.0085),
+        (0.0281, 0.0079),
+        (0.0266, 0.0079),
+    ]
+    vol_collar = _uv_gold_metal(translate_mesh(make_lathe_solid(collar_prof, radial_segs=48), KNOB_VOL_POS[0], KNOB_VOL_POS[1], 0.0))
+
+    # 4 stainless hex fasteners on rear corners of cantilever tablet mounting plate
+    rear_bolts = []
+    for sx in (-0.088, 0.088):
+        for sy in (-0.024, 0.048):
+            rear_bolts.append(_uv_gold_metal(translate_mesh(make_hex_bolt(0.0018, 0.0014, segs=12), sx, sy, 0.0156)))
+
     mesh_chassis = merge_meshes([
-        bench, chassis_1din, chassis_foot, cnc_neck, neck_gold_l, neck_gold_r,
-        *fins, *side_ribs, slab_body, g_top, g_bot, g_left, g_right, g_chin_line, g_rear_bar,
+        *din_parts,
+        cnc_neck, neck_collar, neck_gold_l, neck_gold_r,
+        *fins, slab_body, g_top, g_bot, g_left, g_right, g_chin_line, g_rear_bar,
+        vol_collar, *rear_bolts,
     ])
     assert_ccw_outward(mesh_chassis, "car-sony-mobile-es/mesh_chassis")
 
-    # Tactile champagne-gold-accented physical bottom hardware bar key (seated flush onto z=0.0268 chin)
-    hk_base = _uv_satin_black(_slim_box(0.0150, 0.0050, 0.0034, 0.00045))
+    # Tactile champagne-gold-accented physical bottom hardware bar key (seg=2 chamfered cap)
+    hk_base = _uv_satin_black(make_chamfered_box(0.0150, 0.0050, 0.0034, top_front_chamfer=0.00055, bevel=0.00038, segments=2))
     hk_gold = _uv_gold_led(translate_mesh(_slim_box(0.0114, 0.0008, 0.0008, 0.0001), 0.0, 0.0014, 0.0018))
     hk_jwl = _uv_jewel(translate_mesh(_slim_box(0.0024, 0.0007, 0.0008, 0.0001), 0.0, -0.0014, 0.0018))
     mesh_hw_key = merge_meshes([hk_base, hk_gold, hk_jwl])
     assert_ccw_outward(mesh_hw_key, "car-sony-mobile-es/mesh_hw_key")
+
+    # 56-segment diamond-cut rotary volume commander (satin-black knurled drum + champagne-gold front bezel ring)
+    knob_body = _uv_satin_black(make_diamond_cut_knob(radius=0.0076, depth=0.0082, radial_segs=56, chamfer=0.00048, knurl_amp=0.00028))
+    cap_ring_prof = [
+        (0.0038, 0.0049),
+        (0.0038, 0.0061),
+        (0.00425, 0.0061),
+        (0.00425, 0.0053),
+        (0.0038, 0.0049),
+    ]
+    knob_ring = _uv_gold_metal(make_lathe_solid(cap_ring_prof, radial_segs=56))
+    mesh_knob_vol = merge_meshes([knob_body, knob_ring])
+    assert_ccw_outward(mesh_knob_vol, "car-sony-mobile-es/mesh_knob_vol")
 
     # Depth-occluded interactive touch EQ band strip (sits at z=+0.0272 behind opaque Display_OLED at z=+0.0280)
     mesh_touch_eq = _uv_touch_hidden(make_display_quad(0.0060, 0.0400, 0.0))
@@ -332,6 +384,7 @@ def forge_car_sony_mobile_es() -> tuple[int, int]:
         GlbMeshSpec("mesh_touch_eq_cap", mesh_touch_eq, 0),
         GlbMeshSpec("mesh_oled_display", mesh_oled, 1),
         GlbMeshSpec("mesh_capacitive_glass", mesh_glass, 2),
+        GlbMeshSpec("mesh_knob_vol", mesh_knob_vol, 0),
     ]
 
     nodes = [
@@ -339,6 +392,7 @@ def forge_car_sony_mobile_es() -> tuple[int, int]:
         GlbNodeSpec("Display_OLED", 3, (0.0, 0.015, 0.0280)),
         GlbNodeSpec("Glass_Capacitive_Pane", 4, (0.0, 0.015, 0.0294)),
         *[GlbNodeSpec(name, 1, (kx, -0.0560, 0.0282)) for name, kx, _ in HW_BAR_KEYS],
+        GlbNodeSpec("Knob_Volume", 5, KNOB_VOL_POS),
         *[GlbNodeSpec(f"Touch_Eq_{i}", 2, (tx, 0.015, 0.0272)) for i, tx in enumerate(TOUCH_EQ_XS)],
     ]
 
@@ -349,6 +403,7 @@ def forge_car_sony_mobile_es() -> tuple[int, int]:
             ("hk_base", hk_base, False),
             ("hk_gold", hk_gold, True),
             ("hk_jwl", hk_jwl, True),
+            ("mesh_knob_vol", mesh_knob_vol, False),
             ("mesh_touch_eq_cap", mesh_touch_eq, False),
             ("mesh_capacitive_glass", mesh_glass, False),
         ],

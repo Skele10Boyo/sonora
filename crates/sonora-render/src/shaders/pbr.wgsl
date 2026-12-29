@@ -503,9 +503,21 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 
             let crown_mask = smoothstep(0.0007, 0.0022, r_len) * (1.0 - smoothstep(0.84, 0.94, r_norm));
             let lathe_groove = 0.5 + 0.5 * sin(r_len * 3600.0);
-            // Subtle conic normal tilt across the turned cap keeps 4-spoke highlight crisp and alive
-            N = safe_normalize(N + rad_world * (0.055 * crown_mask), N);
+            // Subtle conic normal tilt + spindle-chuck micro-cant keeps 4-spoke highlight sweeping with knob rotation
+            let chuck_cant = in.obj_basis_b * (0.048 * crown_mask);
+            N = safe_normalize(N + rad_world * (0.055 * crown_mask) + chuck_cant, N);
             ndv = max(dot(N, V), 0.001);
+
+            // Machined 12-o'clock radial index groove rotating physically in knob-local coordinates
+            let idx_w = max(0.052 * r_outer, 0.00045);
+            let idx_r = lp_v / r_outer;
+            let idx_slot = (1.0 - smoothstep(idx_w * 0.55, idx_w * 1.15, abs(lp_u)))
+                * smoothstep(0.36, 0.44, idx_r)
+                * (1.0 - smoothstep(0.86, 0.93, idx_r));
+            let base_luma = dot(base_color, vec3<f32>(0.333, 0.334, 0.333));
+            let idx_col = mix(vec3<f32>(0.84, 0.87, 0.92), vec3<f32>(0.06, 0.07, 0.09), step(0.35, base_luma));
+            base_color = mix(base_color, idx_col, idx_slot * 0.72);
+            roughness = mix(roughness, 0.09, idx_slot * 0.5);
 
             let r_crown = clamp(roughness * mix(0.82, 1.02, lathe_groove), 0.14, 0.36);
             ax = mix(max(roughness, 0.065), max(r_crown * 0.22, 0.042), crown_mask);

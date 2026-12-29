@@ -35,13 +35,18 @@ pub enum ControlAction {
 }
 
 /// Interactive hardware control bounding box extracted from named `.glb` nodes
-/// (`Knob_*`, `Fader_*`, `Button_*`, `Cursor_Rule`).
+/// (`Knob_*`, `Dial_*`, `Encoder_*`, `Fader_*`, `Slider_*`, `Switch_*`, `Toggle_*`, `Button_*`, `Wing_*`, `Cursor_Rule`).
 #[derive(Clone, Debug)]
 pub struct InteractiveControl {
     pub name: String,
     pub action: ControlAction,
     pub min: Vec3,
     pub max: Vec3,
+    pub tight_min: Vec3,
+    pub tight_max: Vec3,
+    pub world_center: Vec3,
+    pub hit_radius: f32,
+    pub outward_normal_world: Vec3,
     pub batch_index: usize,
     pub instance_index: usize,
     pub base_translation: Vec3,
@@ -633,8 +638,42 @@ pub fn classify_control_name(name: &str) -> Option<ControlAction> {
         Some(ControlAction::RecallEqPreset(1))
     } else if name.starts_with("Button_Eq") {
         Some(ControlAction::EqFlat)
-    } else if name.starts_with("Dial_") {
+    } else if name.starts_with("Dial_Volume") || name.starts_with("Encoder_Volume") {
         Some(ControlAction::Volume)
+    } else if name.starts_with("Dial_") || name.starts_with("Encoder_") {
+        Some(ControlAction::ParametricEqBand(2))
+    } else if let Some(rest) = name.strip_prefix("Slider_Eq_") {
+        rest.parse::<usize>().ok().map(ControlAction::GraphicEqBand)
+    } else if let Some(rest) = name.strip_prefix("Slider_L") {
+        rest.parse::<usize>().ok().map(|band| ControlAction::GraphicFader {
+            channel: EqChannel::LeftOrMid,
+            band,
+        })
+    } else if let Some(rest) = name.strip_prefix("Slider_R") {
+        rest.parse::<usize>().ok().map(|band| ControlAction::GraphicFader {
+            channel: EqChannel::RightOrSide,
+            band,
+        })
+    } else if name.starts_with("Slider_") {
+        Some(ControlAction::Balance)
+    } else if name.starts_with("Wing_Left") {
+        Some(ControlAction::ParametricEqBand(1))
+    } else if name.starts_with("Wing_Right") {
+        Some(ControlAction::ParametricEqBand(2))
+    } else if name.starts_with("Wing_") {
+        Some(ControlAction::ParametricEqBand(0))
+    } else if name.starts_with("Switch_Bypass")
+        || name.starts_with("Switch_Power")
+        || name.starts_with("Toggle_Bypass")
+        || name.starts_with("Toggle_Power")
+    {
+        Some(ControlAction::ToggleBypass)
+    } else if name.starts_with("Switch_") || name.starts_with("Toggle_") {
+        Some(ControlAction::ToggleDbfb)
+    } else if name.starts_with("Knob_") {
+        Some(ControlAction::ParametricEqBand(1))
+    } else if name.starts_with("Button_") {
+        Some(ControlAction::ToggleSurround)
     } else {
         None
     }
@@ -714,9 +753,9 @@ pub enum ControlWidgetKind {
 pub const MAGNETIC_CENTER_DETENT_RADIUS: f32 = 0.032;
 
 pub fn classify_control_widget_kind(name: &str) -> ControlWidgetKind {
-    if name.starts_with("Knob_") {
+    if name.starts_with("Knob_") || name.starts_with("Dial_") || name.starts_with("Encoder_") {
         ControlWidgetKind::RotaryKnob
-    } else if name.starts_with("Fader_") || name.starts_with("Cursor_Rule") {
+    } else if name.starts_with("Fader_") || name.starts_with("Slider_") || name.starts_with("Cursor_Rule") {
         ControlWidgetKind::LinearFader
     } else if name.starts_with("Touch_") {
         ControlWidgetKind::TouchPad
@@ -901,10 +940,14 @@ pub fn format_control_callout(name: &str, action: ControlAction, norm_val: f32) 
     let stripped = name
         .strip_prefix("Knob_")
         .or_else(|| name.strip_prefix("Dial_"))
+        .or_else(|| name.strip_prefix("Encoder_"))
         .or_else(|| name.strip_prefix("Fader_"))
+        .or_else(|| name.strip_prefix("Slider_"))
         .or_else(|| name.strip_prefix("Touch_"))
         .or_else(|| name.strip_prefix("Button_"))
         .or_else(|| name.strip_prefix("Switch_"))
+        .or_else(|| name.strip_prefix("Toggle_"))
+        .or_else(|| name.strip_prefix("Wing_"))
         .unwrap_or(name);
     let label = split_camel_upper(stripped);
     let value = match classify_control_widget_kind(name) {
@@ -942,11 +985,14 @@ pub fn project_control_anchor_offset(
 ) -> Option<(f32, f32, f32, f32)> {
     let w = viewport_w.max(1.0);
     let h = viewport_h.max(1.0);
-    let center = Vec3::new(
-        0.5 * (ctrl.min.x + ctrl.max.x),
-        0.5 * (ctrl.min.y + ctrl.max.y),
-        ctrl.max.z - 0.002,
-    ) + world_offset;
+    let ext = (ctrl.tight_max - ctrl.tight_min).abs();
+    let n_out = if ctrl.outward_normal_world.length_squared() > 1.0e-6 {
+        ctrl.outward_normal_world.normalize()
+    } else {
+        Vec3::Z
+    };
+    let crown_half_depth = 0.5 * (ext.x * n_out.x.abs() + ext.y * n_out.y.abs() + ext.z * n_out.z.abs());
+    let center = ctrl.world_center + n_out * (crown_half_depth - 0.002).max(0.0) + world_offset;
     let vp = camera.view_proj_matrix(w / h);
     let clip = vp * center.extend(1.0);
     if !clip.w.is_finite() || clip.w <= 1.0e-4 {
@@ -968,7 +1014,6 @@ pub fn project_control_anchor_offset(
         26.0
     };
 
-    let ext = (ctrl.max - ctrl.min).abs();
     let world_r = (0.5 * ext.x.max(ext.y)).max(0.006);
     let knob_radius_px = (step_12mm_px * (world_r / 0.012)).clamp(10.0, 84.0);
     Some((cx, cy, knob_radius_px, step_12mm_px))
@@ -1487,5 +1532,58 @@ mod tests {
                 assert!(!lbl.is_empty(), "empty callout label for {name}");
             }
         }
+    }
+
+    #[test]
+    fn moved_fader_updates_raycast_and_anchor_assembled_and_exploded() {
+        let mut cam = TripodOrbitCamera::new(
+            sonora_core::TripodPose {
+                target: Vec3::ZERO,
+                yaw_rad: 0.0,
+                pitch_rad: 0.0,
+                distance: 0.65,
+                fov_y_rad: 36.0_f32.to_radians(),
+                near: 0.02,
+                far: 20.0,
+            },
+            sonora_core::SceneAabb::default(),
+        );
+        cam.snap_to_tripod();
+
+        let make_ctrl = |cy: f32| InteractiveControl {
+            name: "Fader_L0".into(),
+            action: ControlAction::GraphicFader {
+                channel: EqChannel::LeftOrMid,
+                band: 0,
+            },
+            min: Vec3::new(-0.010, cy - 0.008, 0.000),
+            max: Vec3::new(0.010, cy + 0.008, 0.012),
+            tight_min: Vec3::new(-0.006, cy - 0.004, 0.004),
+            tight_max: Vec3::new(0.006, cy + 0.004, 0.008),
+            world_center: Vec3::new(0.0, cy, 0.006),
+            hit_radius: 0.006,
+            outward_normal_world: Vec3::Z,
+            batch_index: 0,
+            instance_index: 0,
+            base_translation: Vec3::ZERO,
+            normalized_value: 0.5,
+            manual_engaged: true,
+        };
+
+        let rest = make_ctrl(0.0);
+        let moved = make_ctrl(0.014); // +14 mm travel
+        let tier2_off = Vec3::new(0.0, 0.0, 0.046);
+
+        let a_rest = project_control_anchor_offset(&rest, &cam, 1920.0, 1080.0, Vec3::ZERO).unwrap();
+        let a_moved = project_control_anchor_offset(&moved, &cam, 1920.0, 1080.0, Vec3::ZERO).unwrap();
+        assert!(
+            a_moved.1 < a_rest.1 - 12.0,
+            "expected moved fader anchor Y to shift upward on screen: rest={a_rest:?}, moved={a_moved:?}"
+        );
+        assert!(ray_intersect_controls_offset(&[moved.clone()], (a_moved.0, a_moved.1), (1920.0, 1080.0), &cam, Vec3::ZERO).is_some());
+        assert!(ray_intersect_controls_offset(&[moved.clone()], (a_rest.0, a_rest.1), (1920.0, 1080.0), &cam, Vec3::ZERO).is_none());
+
+        let a_exp = project_control_anchor_offset(&moved, &cam, 1920.0, 1080.0, tier2_off).unwrap();
+        assert!(ray_intersect_controls_offset(&[moved], (a_exp.0, a_exp.1), (1920.0, 1080.0), &cam, tier2_off).is_some());
     }
 }
