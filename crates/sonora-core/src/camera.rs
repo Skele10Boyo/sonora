@@ -6,6 +6,8 @@ const SPRING_OMEGA_ORBIT: f32 = 34.0;
 const SPRING_OMEGA_RESET: f32 = 18.2;
 const SPRING_OMEGA_PRESENCE: f32 = 6.5;
 const SPRING_OMEGA_CURSOR: f32 = 14.0;
+const SPRING_OMEGA_DOLLY: f32 = 18.5;
+pub const DRAWER_Z_DOLLY_RATIO: f32 = 1.045;
 const MICRO_PRESENCE_IDLE_SEC: f32 = 3.0;
 const MICRO_PRESENCE_MAX_ANGLE_DEG: f32 = 0.14;
 const MICRO_PRESENCE_PARALLAX_M: f32 = 0.0015;
@@ -98,6 +100,7 @@ pub struct TripodOrbitCamera {
     presence_blend: crate::math::DampedSpring1D,
     cursor_norm_x: crate::math::DampedSpring1D,
     cursor_norm_y: crate::math::DampedSpring1D,
+    drawer_dolly_scale: crate::math::DampedSpring1D,
 }
 
 impl TripodOrbitCamera {
@@ -137,6 +140,7 @@ impl TripodOrbitCamera {
             presence_blend: crate::math::DampedSpring1D::new(0.0),
             cursor_norm_x: crate::math::DampedSpring1D::new(0.0),
             cursor_norm_y: crate::math::DampedSpring1D::new(0.0),
+            drawer_dolly_scale: crate::math::DampedSpring1D::new(1.0),
         }
     }
 
@@ -180,6 +184,25 @@ impl TripodOrbitCamera {
         self.presence_blend.value
     }
 
+    pub fn set_drawer_open(&mut self, open: bool) {
+        self.drawer_dolly_scale
+            .set_goal(if open { DRAWER_Z_DOLLY_RATIO } else { 1.0 });
+    }
+
+    pub fn snap_drawer_open(&mut self, open: bool) {
+        self.drawer_dolly_scale
+            .snap(if open { DRAWER_Z_DOLLY_RATIO } else { 1.0 });
+    }
+
+    pub fn drawer_dolly_factor(&self) -> f32 {
+        self.drawer_dolly_scale.value
+    }
+
+    #[inline]
+    pub fn effective_distance(&self) -> f32 {
+        (self.distance * self.drawer_dolly_scale.value).max(0.05)
+    }
+
     pub fn set_home(&mut self, home: TripodPose, bounds: SceneAabb, snap: bool) {
         let next = Self::new(home, bounds);
         self.home = next.home;
@@ -203,13 +226,14 @@ impl TripodOrbitCamera {
 
     #[inline]
     fn compute_eye_and_target(&self) -> (Vec3, Vec3) {
+        let eff_dist = self.effective_distance();
         if !self.presence_enabled || self.presence_blend.value <= 1.0e-6 {
             let cp = self.pitch_rad.cos();
             let offset = Vec3::new(
                 cp * self.yaw_rad.sin(),
                 -self.pitch_rad.sin(),
                 cp * self.yaw_rad.cos(),
-            ) * self.distance;
+            ) * eff_dist;
             return (self.target + offset, self.target);
         }
 
@@ -224,7 +248,7 @@ impl TripodOrbitCamera {
         let eff_pitch = (self.pitch_rad + dpitch).clamp(-MAX_PITCH_RAD, MAX_PITCH_RAD);
         let cp = eff_pitch.cos();
         let base_eye = self.target
-            + Vec3::new(cp * eff_yaw.sin(), -eff_pitch.sin(), cp * eff_yaw.cos()) * self.distance;
+            + Vec3::new(cp * eff_yaw.sin(), -eff_pitch.sin(), cp * eff_yaw.cos()) * eff_dist;
         let fwd = (self.target - base_eye).normalize_or_zero();
         let right = fwd.cross(Vec3::Y).normalize_or_zero();
         let up_cam = right.cross(fwd);
@@ -290,7 +314,8 @@ impl TripodOrbitCamera {
             return;
         }
         let (_f, r, u_cam) = self.basis();
-        let s = (2.0 * self.distance * (self.home.fov_y_rad * 0.5).tan()) / viewport_h_px.max(1.0);
+        let s = (2.0 * self.effective_distance() * (self.home.fov_y_rad * 0.5).tan())
+            / viewport_h_px.max(1.0);
         let delta = (-dx_px * r + dy_px * u_cam) * s;
         let next = self.bounds.clamp_point(self.target + delta);
         self.target = next;
@@ -397,6 +422,9 @@ impl TripodOrbitCamera {
         };
         self.distance = sd.step(dt, omega, zeta).max(0.05);
         self.vel_distance = sd.velocity;
+
+        self.drawer_dolly_scale
+            .step(dt, SPRING_OMEGA_DOLLY, zeta);
 
         if (self.target - self.goal_target).length_squared() <= SNAP_EPS * SNAP_EPS
             && (self.yaw_rad - self.goal_yaw_rad).abs() <= SNAP_EPS
@@ -544,5 +572,39 @@ mod tests {
         }
         assert!(!cam.is_modified());
         assert!((cam.eye_position() - TripodOrbitCamera::new(TripodPose::default(), SceneAabb::default()).eye_position()).length() < 1.0e-4);
+    }
+
+    #[test]
+    fn drawer_z_dolly_couples_with_zeta_086_and_restores_exact() {
+        let pose = TripodPose::default();
+        let mut cam = TripodOrbitCamera::new(pose, SceneAabb::default());
+        let eye_closed = cam.eye_position();
+        assert_eq!(cam.drawer_dolly_factor(), 1.0);
+        assert_eq!(cam.effective_distance(), pose.distance);
+
+        cam.set_drawer_open(true);
+        let mut peak_factor = 1.0_f32;
+        for _ in 0..90 {
+            cam.tick(1.0 / 60.0);
+            peak_factor = peak_factor.max(cam.drawer_dolly_factor());
+        }
+        assert!(
+            (cam.drawer_dolly_factor() - DRAWER_Z_DOLLY_RATIO).abs() < 1.0e-4,
+            "expected dolly factor {DRAWER_Z_DOLLY_RATIO}, got {}",
+            cam.drawer_dolly_factor()
+        );
+        assert!(
+            peak_factor <= DRAWER_Z_DOLLY_RATIO + 0.015,
+            "zeta=0.86 overshoot too high: {peak_factor}"
+        );
+        let open_dist = (cam.eye_position() - cam.target).length();
+        assert!((open_dist - pose.distance * DRAWER_Z_DOLLY_RATIO).abs() < 1.0e-4);
+
+        cam.set_drawer_open(false);
+        for _ in 0..120 {
+            cam.tick(1.0 / 60.0);
+        }
+        assert!((cam.drawer_dolly_factor() - 1.0).abs() < 1.0e-6);
+        assert!((cam.eye_position() - eye_closed).length() < 1.0e-6);
     }
 }

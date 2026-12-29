@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use fontdue::{Font, FontSettings};
 
-pub const ATLAS_SIZE: usize = 512;
+pub const ATLAS_SIZE: usize = 1024;
 
 #[derive(Clone, Copy, Debug)]
 pub struct GlyphInfo {
@@ -17,8 +17,11 @@ pub struct GlyphInfo {
     pub advance: f32,
 }
 
-/// Pre-baked `512x512` `R8Unorm` font glyph atlas supporting tabular-numeral digits
-/// so live `FPS / ms / Draw Calls` readouts never jitter horizontally.
+const EXTRA_CHARS: &[char] = &['·', '•', '—', '–', '±', '°'];
+
+/// Pre-baked `1024x1024` `R8Unorm` font glyph atlas supporting strict fixed-advance
+/// tabular-numeral slots (`0..=9`, `+`, `-`, `' '`) so live `LUFS-S`, `dBTP`, and
+/// telemetry readouts exhibit strictly `0.0 px` horizontal jitter.
 pub struct GlyphAtlas {
     pub pixels: Vec<u8>,
     pub glyphs: HashMap<char, GlyphInfo>,
@@ -31,32 +34,34 @@ pub struct GlyphAtlas {
 impl GlyphAtlas {
     pub fn build(px_size: f32) -> Self {
         let mut pixels = vec![0u8; ATLAS_SIZE * ATLAS_SIZE];
-        // Reserve top-left 4x4 block as solid white (255) for untextured rounded quads/lines.
-        for y in 0..4 {
-            for x in 0..4 {
+        // Reserve top-left 6x6 block as solid white (255) for untextured SDF quads/lines.
+        for y in 0..6 {
+            for x in 0..6 {
                 pixels[y * ATLAS_SIZE + x] = 255;
             }
         }
-        let white_uv = (2.0 / ATLAS_SIZE as f32, 2.0 / ATLAS_SIZE as f32);
+        let white_uv = (3.0 / ATLAS_SIZE as f32, 3.0 / ATLAS_SIZE as f32);
 
         let font = load_system_font();
         let mut glyphs = HashMap::new();
-        let mut cur_x = 8usize;
-        let mut cur_y = 2usize;
+        let mut cur_x = 12usize;
+        let mut cur_y = 4usize;
         let mut row_h = 0usize;
-        let mut max_digit_adv = px_size * 0.62;
+        let mut max_tab_adv = px_size * 0.56;
 
-        let chars: Vec<char> = (32u8..=126u8).map(|b| b as char).collect();
+        let mut chars: Vec<char> = (32u8..=126u8).map(|b| b as char).collect();
+        chars.extend_from_slice(EXTRA_CHARS);
 
         if let Some(ref f) = font {
             for &ch in &chars {
                 let (metrics, bitmap) = f.rasterize(ch, px_size);
-                if metrics.width + 2 + cur_x >= ATLAS_SIZE {
-                    cur_x = 2;
-                    cur_y += row_h + 2;
+                let pad = 3usize;
+                if metrics.width + pad * 2 + cur_x >= ATLAS_SIZE {
+                    cur_x = 4;
+                    cur_y += row_h + pad;
                     row_h = 0;
                 }
-                if cur_y + metrics.height + 2 >= ATLAS_SIZE {
+                if cur_y + metrics.height + pad >= ATLAS_SIZE {
                     break;
                 }
                 for gy in 0..metrics.height {
@@ -76,27 +81,45 @@ impl GlyphAtlas {
                     ymin: metrics.ymin as f32,
                     advance: metrics.advance_width,
                 };
-                if ch.is_ascii_digit() && info.advance > max_digit_adv {
-                    max_digit_adv = info.advance;
+                if is_tabular_slot_char(ch) && info.advance > max_tab_adv {
+                    max_tab_adv = info.advance;
                 }
                 glyphs.insert(ch, info);
-                cur_x += metrics.width + 2;
+                cur_x += metrics.width + pad * 2;
                 row_h = row_h.max(metrics.height);
             }
         } else {
             // Crisp fallback monospace cell blocks if no system TTF exists
+            let cell_w = (px_size * 0.58).round().max(8.0) as usize;
+            let cell_h = (px_size * 0.90).round().max(12.0) as usize;
             for &ch in &chars {
-                if cur_x + 10 >= ATLAS_SIZE {
-                    cur_x = 2;
-                    cur_y += 14;
+                if cur_x + cell_w + 4 >= ATLAS_SIZE {
+                    cur_x = 4;
+                    cur_y += cell_h + 4;
                 }
-                if cur_y + 14 >= ATLAS_SIZE {
+                if cur_y + cell_h + 4 >= ATLAS_SIZE {
                     break;
                 }
-                for gy in 2..11 {
-                    for gx in 1..7 {
-                        if ch != ' ' && (gx == 1 || gx == 6 || gy == 2 || gy == 6 || gy == 10) {
-                            pixels[(cur_y + gy) * ATLAS_SIZE + cur_x + gx] = 220;
+                for gy in 1..cell_h.saturating_sub(1) {
+                    for gx in 1..cell_w.saturating_sub(1) {
+                        let fill = match ch {
+                            ' ' => false,
+                            '·' | '•' => {
+                                let dx = gx as i32 - (cell_w / 2) as i32;
+                                let dy = gy as i32 - (cell_h / 2) as i32;
+                                dx * dx + dy * dy <= 4
+                            }
+                            '—' | '–' | '-' => gy == cell_h / 2,
+                            _ => {
+                                gx == 1
+                                    || gx + 2 == cell_w
+                                    || gy == 1
+                                    || gy == cell_h / 2
+                                    || gy + 2 == cell_h
+                            }
+                        };
+                        if fill {
+                            pixels[(cur_y + gy) * ATLAS_SIZE + cur_x + gx] = 225;
                         }
                     }
                 }
@@ -105,16 +128,16 @@ impl GlyphAtlas {
                     GlyphInfo {
                         u0: cur_x as f32 / ATLAS_SIZE as f32,
                         v0: cur_y as f32 / ATLAS_SIZE as f32,
-                        u1: (cur_x + 8) as f32 / ATLAS_SIZE as f32,
-                        v1: (cur_y + 12) as f32 / ATLAS_SIZE as f32,
-                        w: 8.0,
-                        h: 12.0,
+                        u1: (cur_x + cell_w) as f32 / ATLAS_SIZE as f32,
+                        v1: (cur_y + cell_h) as f32 / ATLAS_SIZE as f32,
+                        w: cell_w as f32,
+                        h: cell_h as f32,
                         xmin: 0.0,
                         ymin: 0.0,
                         advance: px_size * 0.58,
                     },
                 );
-                cur_x += 10;
+                cur_x += cell_w + 4;
             }
         }
 
@@ -123,13 +146,14 @@ impl GlyphAtlas {
             glyphs,
             white_uv,
             px_size,
-            tabular_digit_adv: max_digit_adv,
+            tabular_digit_adv: max_tab_adv,
             line_height: px_size * 1.25,
         }
     }
 
+    #[inline]
     pub fn advance_for(&self, ch: char, tabular_nums: bool) -> f32 {
-        if tabular_nums && ch.is_ascii_digit() {
+        if tabular_nums && is_tabular_slot_char(ch) {
             return self.tabular_digit_adv;
         }
         self.glyphs
@@ -138,16 +162,41 @@ impl GlyphAtlas {
             .unwrap_or(self.px_size * 0.5)
     }
 
+    #[inline]
+    pub fn advance_for_scaled(&self, ch: char, target_px: f32, tabular_nums: bool) -> f32 {
+        let scale = target_px / self.px_size.max(1.0);
+        self.advance_for(ch, tabular_nums) * scale
+    }
+
     pub fn measure_text(&self, text: &str, tabular_nums: bool) -> f32 {
         text.chars().map(|c| self.advance_for(c, tabular_nums)).sum()
     }
+
+    pub fn measure_text_scaled(&self, text: &str, target_px: f32, tabular_nums: bool) -> f32 {
+        let scale = target_px / self.px_size.max(1.0);
+        self.measure_text(text, tabular_nums) * scale
+    }
+
+    pub fn measure_text_tracked(&self, text: &str, target_px: f32, tracking_px: f32, tabular_nums: bool) -> f32 {
+        let count = text.chars().count();
+        if count == 0 {
+            return 0.0;
+        }
+        self.measure_text_scaled(text, target_px, tabular_nums)
+            + tracking_px * (count.saturating_sub(1) as f32)
+    }
+}
+
+#[inline]
+pub fn is_tabular_slot_char(ch: char) -> bool {
+    ch.is_ascii_digit() || matches!(ch, '+' | '-' | ' ')
 }
 
 fn load_system_font() -> Option<Font> {
     let candidates = [
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/freefont/FreeSans.ttf",
         "C:\\Windows\\Fonts\\segoeui.ttf",
         "C:\\Windows\\Fonts\\arial.ttf",
     ];

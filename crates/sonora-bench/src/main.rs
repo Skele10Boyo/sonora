@@ -106,6 +106,10 @@ struct Cli {
     /// Run Wave 18A optical/plinth/ceremony gates and export 1920x1080 multi-plinth & Askew audit sheets.
     #[arg(long)]
     wave18a_renders: bool,
+
+    /// Run Wave 18B Swiss telemetry, Dual-Kawase frosted glass & diegetic callout gates and export 1080p + 32:9 showcase PNGs.
+    #[arg(long)]
+    wave18b_renders: bool,
 }
 
 fn main() {
@@ -288,7 +292,15 @@ fn main() {
         }
     }
 
+    if cli.wave18b_renders {
+        ran_any = true;
+        if let Err(err) = sonora_bench::render_wave18b_audit_pngs() {
+            eprintln!("[FAIL] {err}");
+            std::process::exit(1);
+        }
+    }
+
     if !ran_any {
-        println!("Run with --fuzz-audio, --verify-f3, --verify-f4 [--soak] [--snapshots], --wave01-renders .. --wave16-renders, --wave17a-renders, --wave17b-renders, --wave18a-renders.");
+        println!("Run with --fuzz-audio, --verify-f3, --verify-f4 [--soak] [--snapshots], --wave01-renders .. --wave16-renders, --wave17a-renders, --wave17b-renders, --wave18a-renders, --wave18b-renders.");
     }
 }

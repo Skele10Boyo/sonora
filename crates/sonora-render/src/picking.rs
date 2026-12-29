@@ -657,6 +657,294 @@ pub fn ray_intersect_controls(
     best
 }
 
+/// Physical interactive widget archetype for diegetic 3D callout styling and gauges.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ControlWidgetKind {
+    RotaryKnob,
+    LinearFader,
+    TouchPad,
+    PushSwitch,
+}
+
+pub const MAGNETIC_CENTER_DETENT_RADIUS: f32 = 0.032;
+
+pub fn classify_control_widget_kind(name: &str) -> ControlWidgetKind {
+    if name.starts_with("Knob_") {
+        ControlWidgetKind::RotaryKnob
+    } else if name.starts_with("Fader_") || name.starts_with("Cursor_Rule") {
+        ControlWidgetKind::LinearFader
+    } else if name.starts_with("Touch_") {
+        ControlWidgetKind::TouchPad
+    } else {
+        ControlWidgetKind::PushSwitch
+    }
+}
+
+pub fn control_is_bipolar(name: &str, action: ControlAction) -> bool {
+    matches!(
+        action,
+        ControlAction::Balance
+            | ControlAction::BassEq
+            | ControlAction::TrebleEq
+            | ControlAction::GraphicEqBand(_)
+            | ControlAction::GraphicFader { .. }
+            | ControlAction::ParametricEqBand(_)
+            | ControlAction::JogShuttle
+    ) || name.contains("Output")
+        || name.contains("Trim")
+        || name.contains("Pink")
+}
+
+pub fn control_default_norm(name: &str, action: ControlAction) -> f32 {
+    if name.starts_with("Knob_IsoSplRef") {
+        2.0 / 3.0 // 80 PHON calibrated reference
+    } else if control_is_bipolar(name, action) || matches!(action, ControlAction::CursorRule) {
+        0.5
+    } else if matches!(action, ControlAction::Volume) {
+        0.72
+    } else {
+        1.0
+    }
+}
+
+/// Applies a tactile magnetic center-detent around normalized `0.5` for bipolar controls.
+/// Returns `(snapped_norm, detent_latched)`.
+pub fn apply_magnetic_center_detent(raw_norm: f32, is_bipolar: bool) -> (f32, bool) {
+    let clamped = sonora_core::fin0(raw_norm).clamp(0.0, 1.0);
+    if !is_bipolar {
+        return (clamped, false);
+    }
+    let r = MAGNETIC_CENTER_DETENT_RADIUS;
+    if (clamped - 0.5).abs() <= r {
+        return (0.5, true);
+    }
+    let span = (0.5 - r).max(1.0e-4);
+    let mapped = if clamped < 0.5 - r {
+        (clamped / span) * 0.5
+    } else {
+        0.5 + ((clamped - (0.5 + r)) / span) * 0.5
+    };
+    (mapped.clamp(0.0, 1.0), false)
+}
+
+fn split_camel_upper(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 6);
+    let chars: Vec<char> = s.chars().collect();
+    for (i, &ch) in chars.iter().enumerate() {
+        if ch == '_' {
+            if !out.is_empty() && !out.ends_with(' ') {
+                out.push(' ');
+            }
+            continue;
+        }
+        if i > 0 && ch.is_ascii_uppercase() {
+            let prev = chars[i - 1];
+            if prev.is_ascii_lowercase() || prev.is_ascii_digit() {
+                if !out.ends_with(' ') {
+                    out.push(' ');
+                }
+            }
+        }
+        out.push(ch.to_ascii_uppercase());
+    }
+    out.trim().to_string()
+}
+
+fn format_signed_db(db: f32) -> String {
+    let clean = sonora_core::sanitize_signed_zero_eps(db, 0.05);
+    format!("{clean:+.1} dB")
+}
+
+/// Formats uppercase Swiss `(LABEL, LIVE_VALUE)` copy for any interactive 3D control node.
+/// Uses `sanitize_signed_zero_eps` so `-0.0` never appears.
+pub fn format_control_callout(name: &str, action: ControlAction, norm_val: f32) -> (String, String) {
+    let v = sonora_core::fin0(norm_val).clamp(0.0, 1.0);
+    if name.starts_with("Knob_IsoSplRef") {
+        let phon = (40.0 + v * 60.0).round();
+        return ("SPL REF".into(), format!("{phon:.0} PHON"));
+    }
+    if name.starts_with("Knob_Se9Output") {
+        return ("OUTPUT".into(), format_signed_db((v - 0.5) * 24.0));
+    }
+    if name.starts_with("Knob_Se9Pink") {
+        return ("PINK TRIM".into(), format_signed_db((v - 0.5) * 18.0));
+    }
+    if name.starts_with("Knob_TrAttack") {
+        let ms = 0.4 + v * 36.0;
+        return ("TR ATTACK".into(), format!("{ms:.1} ms"));
+    }
+    if name.starts_with("Knob_TrRelease") {
+        let ms = 25.0 + v * 475.0;
+        return ("TR RELEASE".into(), format!("{ms:.0} ms"));
+    }
+    if name.starts_with("Knob_TrRatio") {
+        let ratio = 1.0 + v * 11.0;
+        return ("TR RATIO".into(), format!("{ratio:.1}:1"));
+    }
+    if name.starts_with("Knob_Volume") {
+        let db = (v - 0.72) * 32.0;
+        return ("VOLUME".into(), format_signed_db(db));
+    }
+    if name.starts_with("Knob_Balance") {
+        let tilt = (v - 0.5) * 9.0;
+        return ("BALANCE".into(), format_signed_db(tilt));
+    }
+    if name.starts_with("Knob_Bass") {
+        return ("BASS".into(), format_signed_db((v - 0.5) * 24.0));
+    }
+    if name.starts_with("Knob_Treble") {
+        return ("TREBLE".into(), format_signed_db((v - 0.5) * 24.0));
+    }
+    if name.starts_with("Knob_Sub") {
+        return ("SUB EQ".into(), format_signed_db((v - 0.5) * 24.0));
+    }
+    if name.starts_with("Knob_MasterTrim") || name.starts_with("Knob_IsoTrim") {
+        return ("TRIM".into(), format_signed_db((v - 0.5) * 18.0));
+    }
+    if let Some(rest) = name.strip_prefix("Fader_L") {
+        let idx = rest.parse::<usize>().unwrap_or(0);
+        let iso = sonora_core::SEQ_7_TO_ISO_10_IDX[idx.min(6)];
+        let hz = sonora_core::ISO_GRAPHIC_10_FREQS_HZ[iso];
+        let lbl = if hz >= 1000.0 {
+            format!("L {:.1}K", hz / 1000.0)
+        } else {
+            format!("L {hz:.0}HZ")
+        };
+        return (lbl, format_signed_db((v - 0.5) * 24.0));
+    }
+    if let Some(rest) = name.strip_prefix("Fader_R") {
+        let idx = rest.parse::<usize>().unwrap_or(0);
+        let iso = sonora_core::SEQ_7_TO_ISO_10_IDX[idx.min(6)];
+        let hz = sonora_core::ISO_GRAPHIC_10_FREQS_HZ[iso];
+        let lbl = if hz >= 1000.0 {
+            format!("R {:.1}K", hz / 1000.0)
+        } else {
+            format!("R {hz:.0}HZ")
+        };
+        return (lbl, format_signed_db((v - 0.5) * 24.0));
+    }
+    if let Some(rest) = name.strip_prefix("Fader_Eq_") {
+        let b = rest.parse::<usize>().unwrap_or(0).min(9);
+        let hz = sonora_core::ISO_GRAPHIC_10_FREQS_HZ[b];
+        let lbl = if hz >= 1000.0 {
+            format!("EQ {:.1}K", hz / 1000.0)
+        } else {
+            format!("EQ {hz:.0}HZ")
+        };
+        return (lbl, format_signed_db((v - 0.5) * 24.0));
+    }
+    if let Some(rest) = name.strip_prefix("Knob_Eq_") {
+        let b = rest.parse::<usize>().unwrap_or(0).min(4);
+        let hz = sonora_core::DEFAULT_PARAMETRIC_5_FREQS_HZ[b];
+        let lbl = if hz >= 1000.0 {
+            format!("PEQ {:.1}K", hz / 1000.0)
+        } else {
+            format!("PEQ {hz:.0}HZ")
+        };
+        return (lbl, format_signed_db((v - 0.5) * 24.0));
+    }
+    if name.starts_with("Cursor_Rule") {
+        let hz = 20.0 * 1000.0_f32.powf(v);
+        let val = if hz >= 1000.0 {
+            format!("{:.2} kHz", hz / 1000.0)
+        } else {
+            format!("{hz:.0} Hz")
+        };
+        return ("CURSOR".into(), val);
+    }
+
+    let stripped = name
+        .strip_prefix("Knob_")
+        .or_else(|| name.strip_prefix("Fader_"))
+        .or_else(|| name.strip_prefix("Touch_"))
+        .or_else(|| name.strip_prefix("Button_"))
+        .unwrap_or(name);
+    let label = split_camel_upper(stripped);
+    let value = match classify_control_widget_kind(name) {
+        ControlWidgetKind::PushSwitch => {
+            if v >= 0.5 {
+                "ENGAGED".into()
+            } else {
+                "READY".into()
+            }
+        }
+        _ if control_is_bipolar(name, action) => format_signed_db((v - 0.5) * 24.0),
+        _ => format!("{:.0}%", v * 100.0),
+    };
+    (label, value)
+}
+
+/// Projects a 3D interactive control's front crown anchor into viewport pixels.
+/// Returns `Some((cx_px, cy_px, knob_radius_px, step_12mm_px))` or `None` if behind the camera.
+pub fn project_control_anchor(
+    ctrl: &InteractiveControl,
+    camera: &TripodOrbitCamera,
+    viewport_w: f32,
+    viewport_h: f32,
+) -> Option<(f32, f32, f32, f32)> {
+    let w = viewport_w.max(1.0);
+    let h = viewport_h.max(1.0);
+    let center = Vec3::new(
+        0.5 * (ctrl.min.x + ctrl.max.x),
+        0.5 * (ctrl.min.y + ctrl.max.y),
+        ctrl.max.z - 0.002,
+    );
+    let vp = camera.view_proj_matrix(w / h);
+    let clip = vp * center.extend(1.0);
+    if !clip.w.is_finite() || clip.w <= 1.0e-4 {
+        return None;
+    }
+    let ndc = clip.truncate() / clip.w;
+    let cx = (ndc.x * 0.5 + 0.5) * w;
+    let cy = (0.5 - ndc.y * 0.5) * h;
+
+    let (_, right, _) = camera.basis();
+    let probe = center + right * 0.012; // physical 12 mm offset perpendicular to sightline
+    let p_clip = vp * probe.extend(1.0);
+    let step_12mm_px = if p_clip.w.is_finite() && p_clip.w > 1.0e-4 {
+        let p_ndc = p_clip.truncate() / p_clip.w;
+        let px = (p_ndc.x * 0.5 + 0.5) * w;
+        let py = (0.5 - p_ndc.y * 0.5) * h;
+        ((px - cx).hypot(py - cy)).clamp(14.0, 42.0)
+    } else {
+        26.0
+    };
+
+    let ext = (ctrl.max - ctrl.min).abs();
+    let world_r = (0.5 * ext.x.max(ext.y)).max(0.006);
+    let knob_radius_px = (step_12mm_px * (world_r / 0.012)).clamp(10.0, 84.0);
+    Some((cx, cy, knob_radius_px, step_12mm_px))
+}
+
+/// Damped spring (`zeta = 0.86`) driving smooth double-click control resets back to neutral detent.
+#[derive(Clone, Copy, Debug)]
+pub struct ControlSpringReset {
+    pub control_index: usize,
+    pub action: ControlAction,
+    pub spring: sonora_core::DampedSpring1D,
+}
+
+impl ControlSpringReset {
+    pub fn new(control_index: usize, action: ControlAction, current_norm: f32, target_norm: f32) -> Self {
+        let mut spring = sonora_core::DampedSpring1D::new(current_norm);
+        spring.set_goal(target_norm);
+        Self {
+            control_index,
+            action,
+            spring,
+        }
+    }
+
+    /// Steps the reset spring and returns `(new_normalized_value, finished)`.
+    pub fn step(&mut self, dt_sec: f32) -> (f32, bool) {
+        let val = self
+            .spring
+            .step(dt_sec, 24.0, sonora_core::SPRING_ZETA_DEFAULT)
+            .clamp(0.0, 1.0);
+        (val, self.spring.is_at_rest())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1006,5 +1294,42 @@ mod tests {
             total_controls >= 113,
             "expected all >= 113 Cohort B controls verified, got {total_controls}"
         );
+    }
+
+    #[test]
+    fn wave18b_magnetic_detent_callout_and_spring_reset() {
+        assert_eq!(apply_magnetic_center_detent(0.50, true), (0.5, true));
+        assert_eq!(apply_magnetic_center_detent(0.525, true), (0.5, true));
+        assert_eq!(apply_magnetic_center_detent(0.472, true), (0.5, true));
+        let (low_v, low_latched) = apply_magnetic_center_detent(0.44, true);
+        assert!(!low_latched && low_v < 0.5 && low_v > 0.45);
+        let (hi_v, hi_latched) = apply_magnetic_center_detent(0.56, true);
+        assert!(!hi_latched && hi_v > 0.5 && hi_v < 0.55);
+        assert_eq!(apply_magnetic_center_detent(0.50, false), (0.5, false));
+        assert_eq!(apply_magnetic_center_detent(f32::NAN, true), (0.0, false));
+
+        let (lbl, val) = format_control_callout("Knob_IsoSplRef", ControlAction::ParametricEqBand(0), 2.0 / 3.0);
+        assert_eq!(lbl, "SPL REF");
+        assert_eq!(val, "80 PHON");
+
+        let (olbl, oval) = format_control_callout("Knob_Se9Output", ControlAction::Volume, 0.5);
+        assert_eq!(olbl, "OUTPUT");
+        assert_eq!(oval, "+0.0 dB");
+
+        let (_, near_zero) = format_control_callout("Knob_Balance", ControlAction::Balance, 0.499);
+        assert!(!near_zero.contains("-0.0"), "unexpected negative zero: {near_zero}");
+
+        let mut reset = ControlSpringReset::new(0, ControlAction::Balance, 0.92, 0.5);
+        let mut done = false;
+        let mut cur = 0.92;
+        for _ in 0..90 {
+            let (v, fin) = reset.step(1.0 / 60.0);
+            cur = v;
+            done = fin;
+            if done {
+                break;
+            }
+        }
+        assert!(done && (cur - 0.5).abs() < 1.0e-5, "reset spring did not converge: cur={cur}, done={done}");
     }
 }

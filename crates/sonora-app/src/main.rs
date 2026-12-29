@@ -11,8 +11,16 @@ use sonora_core::{
     TripodOrbitCamera, SEQ_7_TO_ISO_10_IDX,
 };
 use sonora_presets::PRESET_CATALOG;
-use sonora_render::{ray_intersect_controls, ControlAction, FrameCapMode, SonoraRenderer};
-use sonora_ui::{compute_studio_layout, tuning_param_slider_rect, StudioUiOverlay, StudioUiState};
+use sonora_render::{
+    apply_magnetic_center_detent, classify_control_widget_kind, control_default_norm,
+    control_is_bipolar, format_control_callout, project_control_anchor, ray_intersect_controls,
+    ControlAction, ControlSpringReset, ControlWidgetKind, FrameCapMode, SonoraRenderer,
+};
+use sonora_ui::{
+    compute_studio_layout, dsp_bypass_button_rect, dsp_eq_band_rect, dsp_venue_pill_rect,
+    filter_vault_presets, tuning_param_slider_rect, vault_row_rect, vault_visible_row_count,
+    DiegeticCalloutState, StudioUiOverlay, StudioUiState, VaultTechFilter, DSP_DRAWER_VENUES,
+};
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
@@ -53,6 +61,7 @@ struct WindowedState {
     preset_index: usize,
     active_param_values: Vec<(&'static str, PresetParamValue)>,
     active_param_slider: Option<usize>,
+    active_eq_band_drag: Option<usize>,
     master_volume_norm: f32,
     eq_cursor_band: usize,
     eq_cursor_channel: EqChannel,
@@ -61,22 +70,94 @@ struct WindowedState {
     left_down: bool,
     right_or_mid_down: bool,
     active_control: Option<(usize, ControlAction, f32)>,
-    last_click: Option<Instant>,
+    hovered_control_idx: Option<usize>,
+    active_spring_reset: Option<ControlSpringReset>,
+    last_click: Option<(Instant, Option<usize>)>,
     last_frame: Instant,
 }
 
 impl WindowedState {
+    fn sync_drawer_camera_dolly(&mut self) {
+        self.camera.set_drawer_open(self.ui_state.has_open_drawer());
+    }
+
     fn switch_preset(&mut self, next_idx: usize) {
         self.preset_index = next_idx % PRESET_CATALOG.len();
         let p = &PRESET_CATALOG[self.preset_index];
         self.camera.set_home(p.tripod, p.bounds, true);
         self.active_param_values = default_window_params(p);
         self.active_param_slider = None;
+        self.active_eq_band_drag = None;
+        self.active_control = None;
+        self.hovered_control_idx = None;
+        self.active_spring_reset = None;
+        self.ui_state.preset_id = p.id.into();
+        self.ui_state.preset_index = self.preset_index;
         self.ui_state.preset_title = p.title.into();
         self.ui_state.preset_realm = p.realm;
         self.ui_state.tuning_params = format_window_params(p, &self.active_param_values);
+        self.ui_state.callout = None;
+        self.ui_state.control_hovered_or_dragged = false;
+        self.ui_state.trigger_preset_dissolve();
         let _ = self.renderer.load_preset(p);
         self.renderer.apply_preset_params(&self.active_param_values);
+    }
+
+    fn update_callout_for_control(&mut self, control_idx: usize, norm_val: f32, engaged: bool) {
+        let Some(scene) = &self.renderer.active_scene else {
+            return;
+        };
+        let Some(ctrl) = scene.controls.get(control_idx) else {
+            return;
+        };
+        let Some((cx, cy, knob_r, step_12mm)) = project_control_anchor(
+            ctrl,
+            &self.camera,
+            self.surface_cfg.width as f32,
+            self.surface_cfg.height as f32,
+        ) else {
+            return;
+        };
+        let (label, value_text) = format_control_callout(&ctrl.name, ctrl.action, norm_val);
+        let is_rotary = classify_control_widget_kind(&ctrl.name) == ControlWidgetKind::RotaryKnob;
+        let is_bipolar = control_is_bipolar(&ctrl.name, ctrl.action);
+        let mut co = DiegeticCalloutState::engaged_now(
+            ctrl.name.clone(),
+            label,
+            value_text,
+            norm_val,
+            is_rotary,
+            is_bipolar,
+            (cx, cy),
+            knob_r,
+            step_12mm,
+        );
+        co.engaged = engaged;
+        if let Some(prev) = &self.ui_state.callout {
+            if prev.control_name == ctrl.name && !engaged {
+                co.fade_elapsed_sec = prev.fade_elapsed_sec;
+                co.opacity = prev.opacity;
+            }
+        }
+        self.ui_state.callout = Some(co);
+    }
+
+    fn update_eq_band_at(&mut self, band: usize, cursor_y: f32) {
+        let layout = compute_studio_layout(self.surface_cfg.width, self.surface_cfg.height, &self.ui_state);
+        if let Some(tr) = layout.tuning_drawer_rect {
+            let br = dsp_eq_band_rect(tr, band);
+            let raw = 1.0 - ((cursor_y - (br.y + 7.0)) / (br.h - 14.0).max(1.0));
+            let (snapped, _) = apply_magnetic_center_detent(raw, true);
+            let gain_db = (snapped - 0.5) * 24.0;
+            self.audio.dsp_command().apply_eq_command(
+                sonora_audio::EqBandCommand::SetGraphicBandChannel {
+                    channel: EqChannel::StereoLinked,
+                    band: band.min(9),
+                    gain_db,
+                },
+            );
+            self.ui_state.dsp_bypass = self.audio.dsp_command().is_dsp_bypassed();
+        }
     }
 
     fn update_slider_at(&mut self, slider_idx: usize, cursor_x: f32) {
@@ -454,8 +535,11 @@ impl ApplicationHandler for SonoraWinitApp {
         let audio = SonoraAudioRuntime::start_synthetic_background(48_000, SynthSignalMode::ReferenceMasterMix);
         let active_param_values = default_window_params(p0);
         let ui_state = StudioUiState {
+            preset_id: p0.id.into(),
+            preset_index: 0,
             preset_title: p0.title.into(),
             preset_realm: p0.realm,
+            studio_plinth: renderer.studio_plinth(),
             dsp_bypass: dry.dsp_bypass,
             tuning_params: format_window_params(p0, &active_param_values),
             ..StudioUiState::default()
@@ -475,6 +559,7 @@ impl ApplicationHandler for SonoraWinitApp {
             preset_index: 0,
             active_param_values,
             active_param_slider: None,
+            active_eq_band_drag: None,
             master_volume_norm: 0.72,
             eq_cursor_band: 4,
             eq_cursor_channel: EqChannel::StereoLinked,
@@ -483,6 +568,8 @@ impl ApplicationHandler for SonoraWinitApp {
             left_down: false,
             right_or_mid_down: false,
             active_control: None,
+            hovered_control_idx: None,
+            active_spring_reset: None,
             last_click: None,
             last_frame: Instant::now(),
         });
@@ -512,21 +599,65 @@ impl ApplicationHandler for SonoraWinitApp {
 
                 if let Some(s_idx) = st.active_param_slider {
                     st.update_slider_at(s_idx, nx);
-                } else if let Some((idx, action, base_val)) = st.active_control {
-                    let next_v = if action == ControlAction::CursorRule {
-                        (base_val + dx * 0.0045 - dy * 0.002).clamp(0.0, 1.0)
+                } else if let Some(band) = st.active_eq_band_drag {
+                    st.update_eq_band_at(band, ny);
+                } else if let Some((idx, action, raw_val)) = st.active_control {
+                    let next_raw = if action == ControlAction::CursorRule {
+                        (raw_val + dx * 0.0045 - dy * 0.002).clamp(0.0, 1.0)
                     } else {
-                        (base_val - dy * 0.008).clamp(0.0, 1.0)
+                        (raw_val - dy * 0.008).clamp(0.0, 1.0)
                     };
-                    st.active_control = Some((idx, action, next_v));
+                    let is_bi = st
+                        .renderer
+                        .active_scene
+                        .as_ref()
+                        .and_then(|s| s.controls.get(idx))
+                        .is_some_and(|c| control_is_bipolar(&c.name, action));
+                    let (snapped_v, _) = apply_magnetic_center_detent(next_raw, is_bi);
+                    st.active_control = Some((idx, action, next_raw));
+                    st.active_spring_reset = None;
+                    st.ui_state.control_hovered_or_dragged = true;
                     if let Some(scene) = st.renderer.active_scene.as_mut() {
-                        scene.set_control_visual(&st.renderer.queue, idx, next_v, true);
+                        scene.set_control_visual(&st.renderer.queue, idx, snapped_v, true);
                     }
-                    st.apply_control(action, next_v);
+                    st.apply_control(action, snapped_v);
+                    st.update_callout_for_control(idx, snapped_v, true);
                 } else if st.right_or_mid_down {
                     st.camera.pan_pixels(dx, dy, st.surface_cfg.height as f32);
                 } else if st.left_down {
                     st.camera.orbit_pixels(dx, dy);
+                } else if !st.ui_state.is_vault_open() {
+                    let layout = compute_studio_layout(
+                        st.surface_cfg.width,
+                        st.surface_cfg.height,
+                        &st.ui_state,
+                    );
+                    let over_ui = (st.ui_state.bar_opacity > 0.05 && layout.top_bar_bounds.contains(nx, ny))
+                        || layout.tuning_drawer_rect.is_some_and(|r| r.contains(nx, ny));
+                    let hovered = if over_ui {
+                        None
+                    } else {
+                        st.renderer.active_scene.as_ref().and_then(|scene| {
+                            ray_intersect_controls(
+                                &scene.controls,
+                                st.cursor_pos,
+                                (st.surface_cfg.width as f32, st.surface_cfg.height as f32),
+                                &st.camera,
+                            )
+                            .map(|h| (h.control_index, scene.controls[h.control_index].normalized_value))
+                        })
+                    };
+                    if let Some((idx, val)) = hovered {
+                        st.hovered_control_idx = Some(idx);
+                        st.ui_state.control_hovered_or_dragged = true;
+                        st.update_callout_for_control(idx, val, true);
+                    } else if st.hovered_control_idx.is_some() {
+                        st.hovered_control_idx = None;
+                        st.ui_state.control_hovered_or_dragged = false;
+                        if let Some(ref mut co) = st.ui_state.callout {
+                            co.engaged = false;
+                        }
+                    }
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {
@@ -536,45 +667,199 @@ impl ApplicationHandler for SonoraWinitApp {
                     MouseButton::Left => {
                         st.left_down = pressed;
                         if pressed {
-                            let mut hit_slider = false;
-                            if st.ui_state.tuning_open {
-                                let layout = compute_studio_layout(
-                                    st.surface_cfg.width,
-                                    st.surface_cfg.height,
-                                    &st.ui_state,
-                                );
-                                if let Some(tr) = layout.tuning_drawer_rect {
-                                    for s_idx in 0..st.ui_state.tuning_params.len() {
-                                        let track = tuning_param_slider_rect(tr, s_idx);
-                                        let hit_pad = sonora_ui::UiRect::new(
-                                            track.x,
-                                            track.y - 6.0,
-                                            track.w,
-                                            track.h + 12.0,
+                            let (px, py) = st.cursor_pos;
+                            let layout = compute_studio_layout(
+                                st.surface_cfg.width,
+                                st.surface_cfg.height,
+                                &st.ui_state,
+                            );
+                            let mut consumed_ui = false;
+
+                            // 1. Swiss Telemetry Strip click targets
+                            if st.ui_state.bar_opacity > 0.05 && layout.top_bar_bounds.contains(px, py) {
+                                consumed_ui = true;
+                                if layout.dsp_safety_badge_rect.contains(px, py) {
+                                    let cmd = st.audio.dsp_command();
+                                    if cmd.is_dsp_bypassed() {
+                                        cmd.set_dsp_bypass(false);
+                                    } else {
+                                        st.audio.trigger_panic_bypass();
+                                    }
+                                    st.ui_state.dsp_bypass = cmd.is_dsp_bypassed();
+                                } else if layout.vault_btn_rect.contains(px, py)
+                                    || layout.preset_selector_rect.contains(px, py)
+                                {
+                                    if st.ui_state.is_vault_open() {
+                                        st.ui_state.vault_open = false;
+                                        st.ui_state.atlas_open = false;
+                                    } else {
+                                        st.ui_state.open_vault();
+                                    }
+                                    st.sync_drawer_camera_dolly();
+                                } else if layout.tune_btn_rect.contains(px, py) {
+                                    let next = !st.ui_state.tuning_open;
+                                    st.ui_state.tuning_open = next;
+                                    if next {
+                                        st.ui_state.dsp_drawer_open = false;
+                                    }
+                                    st.sync_drawer_camera_dolly();
+                                } else if layout.dsp_btn_rect.is_some_and(|r| r.contains(px, py)) {
+                                    let next = !st.ui_state.dsp_drawer_open;
+                                    st.ui_state.dsp_drawer_open = next;
+                                    if next {
+                                        st.ui_state.tuning_open = false;
+                                    }
+                                    st.sync_drawer_camera_dolly();
+                                } else if layout.plinth_cell_rect.is_some_and(|r| r.contains(px, py)) {
+                                    let next = st.renderer.cycle_studio_plinth();
+                                    st.ui_state.studio_plinth = next;
+                                    st.window.set_title(&format!(
+                                        "Sonora Native — Mastering DSP & 3D Studio [{}]",
+                                        next.label()
+                                    ));
+                                }
+                            }
+
+                            // 2. Centered Ctrl+K 75-Preset Vault clicks
+                            if !consumed_ui && st.ui_state.is_vault_open() {
+                                if let Some(vr) = layout.atlas_drawer_rect {
+                                    if vr.contains(px, py) {
+                                        consumed_ui = true;
+                                        for (ti, tr_tab) in layout.realm_tabs.iter().enumerate() {
+                                            if tr_tab.contains(px, py) {
+                                                st.ui_state.vault_filter = VaultTechFilter::ALL[ti];
+                                                st.ui_state.vault_selected_row = 0;
+                                                st.ui_state.vault_scroll_offset = 0;
+                                                break;
+                                            }
+                                        }
+                                        let matches = filter_vault_presets(
+                                            &st.ui_state.vault_query,
+                                            st.ui_state.vault_filter,
                                         );
-                                        if hit_pad.contains(st.cursor_pos.0, st.cursor_pos.1) {
-                                            st.active_param_slider = Some(s_idx);
-                                            st.update_slider_at(s_idx, st.cursor_pos.0);
-                                            hit_slider = true;
-                                            break;
+                                        let max_rows = vault_visible_row_count(vr);
+                                        let sel = st.ui_state.vault_selected_row.min(matches.len().saturating_sub(1));
+                                        let scroll = if sel >= st.ui_state.vault_scroll_offset + max_rows {
+                                            sel + 1 - max_rows
+                                        } else if sel < st.ui_state.vault_scroll_offset {
+                                            sel
+                                        } else {
+                                            st.ui_state.vault_scroll_offset
+                                        };
+                                        for vis_i in 0..max_rows {
+                                            let rr = vault_row_rect(vr, vis_i);
+                                            if rr.contains(px, py) {
+                                                if let Some(&cat_idx) = matches.get(scroll + vis_i) {
+                                                    st.switch_preset(cat_idx);
+                                                    st.ui_state.vault_open = false;
+                                                    st.ui_state.atlas_open = false;
+                                                    st.sync_drawer_camera_dolly();
+                                                }
+                                                break;
+                                            }
+                                        }
+                                    } else {
+                                        st.ui_state.vault_open = false;
+                                        st.ui_state.atlas_open = false;
+                                        st.sync_drawer_camera_dolly();
+                                        consumed_ui = true;
+                                    }
+                                }
+                            }
+
+                            // 3. Bottom-Third Glass Deck clicks (Shift+A Tune or E DSP)
+                            if !consumed_ui {
+                                if let Some(tr) = layout.tuning_drawer_rect {
+                                    if tr.contains(px, py) {
+                                        consumed_ui = true;
+                                        if st.ui_state.dsp_drawer_open {
+                                            let br = dsp_bypass_button_rect(tr);
+                                            if br.contains(px, py) {
+                                                let cmd = st.audio.dsp_command();
+                                                if cmd.is_dsp_bypassed() {
+                                                    cmd.set_dsp_bypass(false);
+                                                } else {
+                                                    st.audio.trigger_panic_bypass();
+                                                }
+                                                st.ui_state.dsp_bypass = cmd.is_dsp_bypassed();
+                                            } else {
+                                                let mut hit_venue = false;
+                                                for (vi, venue) in DSP_DRAWER_VENUES.iter().enumerate() {
+                                                    if dsp_venue_pill_rect(tr, vi).is_some_and(|r| r.contains(px, py)) {
+                                                        let cmd = st.audio.dsp_command();
+                                                        cmd.set_soundfield(venue.default_params());
+                                                        if *venue != sonora_core::SoundfieldVenue::Bypass {
+                                                            cmd.set_reverb_wet(0.28);
+                                                            cmd.set_dsp_bypass(false);
+                                                        }
+                                                        st.ui_state.dsp_bypass = cmd.is_dsp_bypassed();
+                                                        hit_venue = true;
+                                                        break;
+                                                    }
+                                                }
+                                                if !hit_venue {
+                                                    for b in 0..10 {
+                                                        if dsp_eq_band_rect(tr, b).contains(px, py) {
+                                                            st.active_eq_band_drag = Some(b);
+                                                            st.update_eq_band_at(b, py);
+                                                            break;
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        } else {
+                                            for s_idx in 0..st.ui_state.tuning_params.len() {
+                                                let track = tuning_param_slider_rect(tr, s_idx);
+                                                let hit_pad = sonora_ui::UiRect::new(
+                                                    track.x,
+                                                    track.y - 8.0,
+                                                    track.w,
+                                                    track.h + 16.0,
+                                                );
+                                                if hit_pad.contains(px, py) {
+                                                    st.active_param_slider = Some(s_idx);
+                                                    st.update_slider_at(s_idx, px);
+                                                    break;
+                                                }
+                                            }
                                         }
                                     }
                                 }
                             }
-                            if !hit_slider {
-                                let now = Instant::now();
-                                if st.last_click.is_some_and(|prev| now.duration_since(prev).as_millis() < 280) {
-                                    st.camera.reset_to_tripod();
-                                }
-                                st.last_click = Some(now);
-                                if let Some(scene) = &st.renderer.active_scene {
-                                    if let Some(hit) = ray_intersect_controls(
+
+                            // 4. 3D Stage Picking, Double-Click Spring Reset & Empty-Stage Tripod Reset
+                            if !consumed_ui {
+                                let hit = st.renderer.active_scene.as_ref().and_then(|scene| {
+                                    ray_intersect_controls(
                                         &scene.controls,
                                         st.cursor_pos,
                                         (st.surface_cfg.width as f32, st.surface_cfg.height as f32),
                                         &st.camera,
-                                    ) {
-                                        let val = scene.controls[hit.control_index].normalized_value;
+                                    )
+                                });
+                                let now = Instant::now();
+                                let hit_idx = hit.map(|h| h.control_index);
+                                let is_double = st.last_click.is_some_and(|(prev, prev_idx)| {
+                                    now.duration_since(prev).as_millis() < 300 && prev_idx == hit_idx
+                                });
+                                st.last_click = Some((now, hit_idx));
+
+                                if let Some(hit) = hit {
+                                    let (ctrl_name, val) = {
+                                        let c = &st.renderer.active_scene.as_ref().unwrap().controls[hit.control_index];
+                                        (c.name.clone(), c.normalized_value)
+                                    };
+                                    if is_double {
+                                        let target = control_default_norm(&ctrl_name, hit.action);
+                                        st.active_spring_reset = Some(ControlSpringReset::new(
+                                            hit.control_index,
+                                            hit.action,
+                                            val,
+                                            target,
+                                        ));
+                                        st.ui_state.control_hovered_or_dragged = true;
+                                        st.update_callout_for_control(hit.control_index, val, true);
+                                    } else {
                                         match hit.action {
                                             ControlAction::ToggleBypass
                                             | ControlAction::SelectVenue(_)
@@ -597,17 +882,28 @@ impl ApplicationHandler for SonoraWinitApp {
                                             | ControlAction::EqReverse
                                             | ControlAction::RecallEqPreset(_) => {
                                                 st.apply_control(hit.action, 1.0);
+                                                st.update_callout_for_control(hit.control_index, 1.0, true);
                                             }
                                             _ => {
                                                 st.active_control = Some((hit.control_index, hit.action, val));
+                                                st.ui_state.control_hovered_or_dragged = true;
+                                                st.update_callout_for_control(hit.control_index, val, true);
                                             }
                                         }
                                     }
+                                } else if is_double {
+                                    st.camera.reset_to_tripod();
                                 }
                             }
                         } else {
                             st.active_param_slider = None;
-                            st.active_control = None;
+                            st.active_eq_band_drag = None;
+                            if st.active_control.take().is_some() && st.hovered_control_idx.is_none() {
+                                st.ui_state.control_hovered_or_dragged = false;
+                                if let Some(ref mut co) = st.ui_state.callout {
+                                    co.engaged = false;
+                                }
+                            }
                         }
                     }
                     MouseButton::Right | MouseButton::Middle => st.right_or_mid_down = pressed,
@@ -620,31 +916,117 @@ impl ApplicationHandler for SonoraWinitApp {
                     MouseScrollDelta::LineDelta(_, y) => y,
                     MouseScrollDelta::PixelDelta(p) => p.y as f32 / 60.0,
                 };
-                st.camera.zoom_wheel(lines);
+                if st.ui_state.is_vault_open() {
+                    st.ui_state.vault_move_selection(if lines > 0.0 { -1 } else { 1 });
+                } else {
+                    st.camera.zoom_wheel(lines);
+                }
                 st.ui_state.notify_pointer_activity();
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 st.ui_state.notify_pointer_activity();
                 let shift = st.modifiers.shift_key();
+                let ctrl = st.modifiers.control_key();
+                let alt = st.modifiers.alt_key();
+                let meta = st.modifiers.super_key();
+
                 if let PhysicalKey::Code(code) = event.physical_key {
-                    if shift && code == KeyCode::KeyB {
+                    // Global panic bypass fires everywhere, even inside the Vault search field
+                    if shift && !ctrl && !alt && !meta && code == KeyCode::KeyB {
                         let _ = sonora_core::GlobalShortcutRouter::classify(CoreKeyEvent::shift_b());
                         st.audio.trigger_panic_bypass();
                         st.ui_state.dsp_bypass = true;
-                    } else if shift && code == KeyCode::KeyL {
+                        return;
+                    }
+                    // Ctrl+K toggles 75-Preset Vault everywhere
+                    if ctrl && code == KeyCode::KeyK {
+                        if st.ui_state.is_vault_open() {
+                            st.ui_state.vault_open = false;
+                            st.ui_state.atlas_open = false;
+                        } else {
+                            st.ui_state.open_vault();
+                        }
+                        st.sync_drawer_camera_dolly();
+                        return;
+                    }
+
+                    if st.ui_state.is_vault_open() {
+                        match code {
+                            KeyCode::Escape => {
+                                st.ui_state.close_all_drawers();
+                                st.sync_drawer_camera_dolly();
+                            }
+                            KeyCode::ArrowDown => st.ui_state.vault_move_selection(1),
+                            KeyCode::ArrowUp => st.ui_state.vault_move_selection(-1),
+                            KeyCode::Tab => {
+                                st.ui_state.vault_filter = st.ui_state.vault_filter.cycle_next();
+                                st.ui_state.vault_selected_row = 0;
+                                st.ui_state.vault_scroll_offset = 0;
+                            }
+                            KeyCode::Enter => {
+                                if let Some(idx) = st.ui_state.vault_confirm_preset_index() {
+                                    st.switch_preset(idx);
+                                }
+                                st.ui_state.vault_open = false;
+                                st.ui_state.atlas_open = false;
+                                st.sync_drawer_camera_dolly();
+                            }
+                            KeyCode::Backspace => st.ui_state.vault_backspace(),
+                            _ => {
+                                if !ctrl && !alt && !meta {
+                                    if let Some(txt) = event.text.as_deref() {
+                                        for ch in txt.chars() {
+                                            if ch.is_ascii_graphic() || ch == ' ' {
+                                                st.ui_state.vault_push_char(ch);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        return;
+                    }
+
+                    if shift && code == KeyCode::KeyL {
                         let _ = sonora_core::GlobalShortcutRouter::classify(CoreKeyEvent::shift_l());
                         let next = st.renderer.cycle_studio_plinth();
+                        st.ui_state.studio_plinth = next;
                         st.window.set_title(&format!(
                             "Sonora Native — Mastering DSP & 3D Studio [{}]",
                             next.label()
                         ));
                     } else if shift && code == KeyCode::KeyA {
-                        st.ui_state.tuning_open = !st.ui_state.tuning_open;
+                        let next = !st.ui_state.tuning_open;
+                        st.ui_state.tuning_open = next;
+                        if next {
+                            st.ui_state.dsp_drawer_open = false;
+                        }
+                        st.sync_drawer_camera_dolly();
+                    } else if shift && code == KeyCode::KeyE {
+                        st.ui_state.eq_overlay = st.ui_state.eq_overlay.cycle_next();
                     } else {
                         match code {
+                            KeyCode::Slash => {
+                                st.ui_state.open_vault();
+                                st.sync_drawer_camera_dolly();
+                            }
+                            KeyCode::Escape => {
+                                st.ui_state.close_all_drawers();
+                                st.sync_drawer_camera_dolly();
+                            }
                             KeyCode::KeyR => st.camera.reset_to_tripod(),
-                            KeyCode::KeyV => st.ui_state.atlas_open = !st.ui_state.atlas_open,
-                            KeyCode::KeyE => st.ui_state.eq_overlay = st.ui_state.eq_overlay.cycle_next(),
+                            KeyCode::KeyV => {
+                                st.ui_state.open_vault();
+                                st.sync_drawer_camera_dolly();
+                            }
+                            KeyCode::KeyE => {
+                                let next = !st.ui_state.dsp_drawer_open;
+                                st.ui_state.dsp_drawer_open = next;
+                                if next {
+                                    st.ui_state.tuning_open = false;
+                                }
+                                st.sync_drawer_camera_dolly();
+                            }
                             KeyCode::BracketRight => st.switch_preset(st.preset_index + 1),
                             KeyCode::BracketLeft => {
                                 let next = st.preset_index.checked_sub(1).unwrap_or(PRESET_CATALOG.len() - 1);
@@ -663,10 +1045,50 @@ impl ApplicationHandler for SonoraWinitApp {
                 let audio_active = snap.momentary_lufs > -58.0
                     || snap.bands_64_mid.iter().any(|&v| v > 0.01);
                 st.camera.tick_with_audio(dt, audio_active);
-                st.ui_state.tick_auto_hide(dt);
+
+                // Step smooth double-click control spring reset
+                if let Some(mut reset) = st.active_spring_reset.take() {
+                    let (v, done) = reset.step(dt);
+                    if let Some(scene) = st.renderer.active_scene.as_mut() {
+                        scene.set_control_visual(&st.renderer.queue, reset.control_index, v, !done);
+                    }
+                    st.apply_control(reset.action, v);
+                    st.update_callout_for_control(reset.control_index, v, !done);
+                    if !done {
+                        st.active_spring_reset = Some(reset);
+                    } else if st.hovered_control_idx.is_none() && st.active_control.is_none() {
+                        st.ui_state.control_hovered_or_dragged = false;
+                    }
+                }
+
+                // Re-project active/fading 3D callout anchor so it stays locked across camera Z-dolly
+                if let Some(ref co_name) = st.ui_state.callout.as_ref().map(|c| c.control_name.clone()) {
+                    let anchor_upd = st.renderer.active_scene.as_ref().and_then(|scene| {
+                        scene.controls.iter().find(|c| c.name == *co_name).and_then(|ctrl| {
+                            project_control_anchor(
+                                ctrl,
+                                &st.camera,
+                                st.surface_cfg.width as f32,
+                                st.surface_cfg.height as f32,
+                            )
+                        })
+                    });
+                    if let (Some(co), Some((cx, cy, kr, s12))) = (st.ui_state.callout.as_mut(), anchor_upd) {
+                        co.anchor_px = (cx, cy);
+                        co.knob_radius_px = kr;
+                        co.step_12mm_px = s12;
+                    }
+                }
+
+                st.ui_state.tick_ui(dt);
                 let dsp_state = st.audio.dsp_command().snapshot_state();
                 st.renderer.sync_dsp_state(&dsp_state);
                 st.ui_state.dsp_bypass = dsp_state.dsp_bypass;
+                st.ui_state.dsp_venue = dsp_state.soundfield.venue;
+                st.ui_state.dsp_dbfb_enabled = dsp_state.dbfb_enabled;
+                st.ui_state.dsp_graphic_eq_db = dsp_state.graphic_eq_db;
+                st.ui_state.studio_plinth = st.renderer.studio_plinth();
+                st.renderer.set_backdrop_blur_active(st.ui_state.has_open_drawer());
 
                 let frame = match st.surface.get_current_texture() {
                     wgpu::CurrentSurfaceTexture::Success(t)
@@ -674,14 +1096,24 @@ impl ApplicationHandler for SonoraWinitApp {
                     _ => return,
                 };
                 let view = frame.texture.create_view(&wgpu::TextureViewDescriptor::default());
-                let tel = st.renderer.render_to_view(
+                let tel = st.renderer.render_to_view_with_backdrop(
                     &view,
                     st.surface_cfg.width,
                     st.surface_cfg.height,
                     &st.camera,
                     &snap,
-                    |dev, queue, enc, target, w, h| {
-                        st.ui.render(dev, queue, enc, target, w, h, &st.ui_state, &snap);
+                    |dev, queue, enc, target, backdrop, w, h| {
+                        st.ui.render_with_backdrop(
+                            dev,
+                            queue,
+                            enc,
+                            target,
+                            backdrop,
+                            w,
+                            h,
+                            &st.ui_state,
+                            &snap,
+                        );
                     },
                 );
                 st.ui_state.fps = tel.fps;

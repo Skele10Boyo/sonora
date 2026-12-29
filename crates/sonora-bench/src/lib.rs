@@ -8,6 +8,7 @@ pub use suites::wave16::render_wave16_audit_pngs;
 pub use suites::wave17a::render_wave17a_audit_pngs;
 pub use suites::wave17b::render_wave17b_audit_pngs;
 pub use suites::wave18a::render_wave18a_audit_pngs;
+pub use suites::wave18b::render_wave18b_audit_pngs;
 
 use std::collections::HashMap;
 use std::io::Cursor;
@@ -963,10 +964,20 @@ fn assert_glb_ccw_outward(path: &Path) -> Result<(), String> {
 }
 
 fn assert_zero_ui_overlaps(w: u32, h: u32) -> Result<(), String> {
-    for (atlas_open, tuning_open) in [(false, false), (true, false), (false, true), (true, true)] {
+    let states = [
+        (false, false, false),
+        (true, false, false),
+        (false, true, false),
+        (false, false, true),
+        (true, true, false),
+        (true, false, true),
+    ];
+    for (vault_open, tuning_open, dsp_drawer_open) in states {
         let st = StudioUiState {
-            atlas_open,
+            vault_open,
             tuning_open,
+            dsp_drawer_open,
+            bar_opacity: 1.0,
             ..StudioUiState::default()
         };
         let layout = compute_studio_layout(w, h, &st);
@@ -982,17 +993,59 @@ fn assert_zero_ui_overlaps(w: u32, h: u32) -> Result<(), String> {
             for (j, b) in ctrls.iter().enumerate().skip(i + 1) {
                 if a.intersects(*b) {
                     return Err(format!(
-                        "UI controls {i} & {j} overlap at {w}x{h} (atlas={atlas_open}, tuning={tuning_open})"
+                        "UI controls {i} & {j} overlap at {w}x{h} (vault={vault_open}, tuning={tuning_open}, dsp={dsp_drawer_open})"
                     ));
                 }
             }
         }
-        if let (Some(ar), Some(tr)) = (layout.atlas_drawer_rect, layout.tuning_drawer_rect) {
-            if ar.intersects(tr)
-                || ar.intersects(layout.top_bar_bounds)
-                || tr.intersects(layout.top_bar_bounds)
-            {
-                return Err(format!("UI drawer overlap at {w}x{h}"));
+        if let Some(vr) = layout.atlas_drawer_rect {
+            if vr.intersects(layout.top_bar_bounds) {
+                return Err(format!("Vault overlaps Swiss Telemetry Strip at {w}x{h}"));
+            }
+            for (i, a) in layout.realm_tabs.iter().enumerate() {
+                for (j, b) in layout.realm_tabs.iter().enumerate().skip(i + 1) {
+                    if a.intersects(*b) {
+                        return Err(format!("Vault filter tabs {i} & {j} overlap at {w}x{h}"));
+                    }
+                }
+            }
+        }
+        if let Some(tr) = layout.tuning_drawer_rect {
+            if tr.intersects(layout.top_bar_bounds) {
+                return Err(format!("Bottom deck overlaps Swiss Telemetry Strip at {w}x{h}"));
+            }
+        }
+        if let (Some(vr), Some(tr)) = (layout.atlas_drawer_rect, layout.tuning_drawer_rect) {
+            if vr.intersects(tr) {
+                return Err(format!("Vault and bottom deck overlap at {w}x{h}"));
+            }
+        }
+        if !vault_open {
+            for &(ax, ay) in &[(4.0_f32, 4.0_f32), (w as f32 - 4.0, 4.0), (4.0, h as f32 - 4.0), (w as f32 - 4.0, h as f32 - 4.0)] {
+                let co = sonora_ui::DiegeticCalloutState::engaged_now(
+                    "Knob_Volume".into(),
+                    "OUTPUT".into(),
+                    "+0.0 dB".into(),
+                    0.5,
+                    true,
+                    true,
+                    (ax, ay),
+                    16.0,
+                    24.0,
+                );
+                let cl = sonora_ui::compute_diegetic_callout_layout(w, h, &layout, 1.0, &co);
+                let r = cl.tag_rect;
+                if r.x < 0.0 || r.y < 0.0 || r.right() > w as f32 + 0.01 || r.bottom() > h as f32 + 0.01 {
+                    return Err(format!("Diegetic callout out of bounds at {w}x{h} anchor=({ax},{ay}): {r:?}"));
+                }
+                if r.intersects(layout.top_bar_bounds) {
+                    return Err(format!("Diegetic callout overlaps telemetry strip at {w}x{h}"));
+                }
+                if let Some(tr) = layout.tuning_drawer_rect {
+                    if r.intersects(tr) {
+                        return Err(format!("Diegetic callout overlaps bottom deck at {w}x{h}"));
+                    }
+                }
             }
         }
     }
@@ -2576,6 +2629,7 @@ pub fn run_stage_f4_verification_gate(soak: bool, snapshots: bool) -> Result<(),
     suites::wave17a::run_wave17a_suite_gates(&mut renderer, &snap)?;
     suites::wave17b::run_wave17b_suite_gates(&mut renderer, &snap)?;
     suites::wave18a::run_wave18a_suite_gates(&mut renderer, &snap)?;
+    suites::wave18b::run_wave18b_suite_gates(&mut renderer, &snap)?;
 
     // 4. Gate C: multi-aspect soak across all 75 presets x 3 viewports (390x844, 1920x1080, 5120x1440)
     if soak {

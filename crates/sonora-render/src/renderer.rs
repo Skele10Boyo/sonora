@@ -769,6 +769,14 @@ impl SonoraRenderer {
         (iw, ih)
     }
 
+    pub fn set_backdrop_blur_active(&mut self, active: bool) {
+        self.post.set_kawase_active(active);
+    }
+
+    pub fn backdrop_blur_active(&self) -> bool {
+        self.post.kawase_active()
+    }
+
     /// Encodes one full frame (audio upload -> display/sanctuary `@compute` -> `.glb` PBR ->
     /// sanctuary water/beams/dust -> HDR sanitize -> bloom -> ACES tone-map -> optional UI overlay)
     /// into `output_view`.
@@ -783,6 +791,40 @@ impl SonoraRenderer {
     ) -> FrameTelemetry
     where
         F: FnOnce(&wgpu::Device, &wgpu::Queue, &mut wgpu::CommandEncoder, &wgpu::TextureView, u32, u32),
+    {
+        self.render_to_view_with_backdrop(
+            output_view,
+            output_w,
+            output_h,
+            camera,
+            snap,
+            |dev, queue, enc, target, _backdrop, w, h| {
+                overlay_pass(dev, queue, enc, target, w, h);
+            },
+        )
+    }
+
+    /// Encodes one full frame and passes the live Dual-Kawase half-res optical bokeh view
+    /// (`Some((view, target_generation))`) to `overlay_pass` when `backdrop_blur_active()` is true.
+    pub fn render_to_view_with_backdrop<F>(
+        &mut self,
+        output_view: &wgpu::TextureView,
+        output_w: u32,
+        output_h: u32,
+        camera: &TripodOrbitCamera,
+        snap: &AudioFrameSnapshot,
+        overlay_pass: F,
+    ) -> FrameTelemetry
+    where
+        F: FnOnce(
+            &wgpu::Device,
+            &wgpu::Queue,
+            &mut wgpu::CommandEncoder,
+            &wgpu::TextureView,
+            Option<(&wgpu::TextureView, u64)>,
+            u32,
+            u32,
+        ),
     {
         let t0 = Instant::now();
         let dt = self
@@ -1185,11 +1227,23 @@ impl SonoraRenderer {
             }
         }
 
-        // 3. HDR Sanitize -> Selective Bloom -> ACES Filmic Tonemap + Dither
+        // 3. HDR Sanitize -> Selective Bloom -> ACES Filmic Tonemap + Dither (+ optional Dual-Kawase)
         self.post.dispatch_post(&mut enc, targets, output_view);
 
-        // 4. Native-resolution UI overlay pass
-        overlay_pass(&self.device, &self.queue, &mut enc, output_view, output_w, output_h);
+        // 4. Native-resolution UI overlay pass (receives half-res Kawase bokeh view when active)
+        let backdrop = self
+            .post
+            .kawase_active()
+            .then_some((&targets.kawase_half_view, targets.generation));
+        overlay_pass(
+            &self.device,
+            &self.queue,
+            &mut enc,
+            output_view,
+            backdrop,
+            output_w,
+            output_h,
+        );
 
         self.queue.submit(Some(enc.finish()));
         let frame_ms = (t0.elapsed().as_secs_f64() * 1000.0) as f32;
@@ -1295,6 +1349,76 @@ impl SonoraRenderer {
         Ok(bad)
     }
 
+    /// Reads back the half-res Dual-Kawase optical bokeh texture (`kawase_half_tex`) as tightly packed RGBA8 bytes.
+    pub fn readback_kawase_half_rgba(&mut self) -> Result<(u32, u32, Vec<u8>), String> {
+        let targets = self
+            .targets
+            .as_ref()
+            .ok_or_else(|| "no render targets allocated yet".to_string())?;
+        let kw = (targets.width / 2).max(8);
+        let kh = (targets.height / 2).max(8);
+        let unpadded_row = kw * 4;
+        let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let padded_row = unpadded_row.div_ceil(align) * align;
+        let read_size = (padded_row * kh) as u64;
+        let read_buf = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("sonora_kawase_half_readback"),
+            size: read_size,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let mut enc = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("sonora_kawase_readback_enc"),
+            });
+        enc.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &targets.kawase_half_tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &read_buf,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded_row),
+                    rows_per_image: Some(kh),
+                },
+            },
+            wgpu::Extent3d {
+                width: kw,
+                height: kh,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.queue.submit(Some(enc.finish()));
+
+        let slice = read_buf.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+        rx.recv()
+            .map_err(|e| format!("kawase readback recv failed: {e}"))?
+            .map_err(|e| format!("kawase readback map failed: {e:?}"))?;
+
+        let mapped = slice
+            .get_mapped_range()
+            .map_err(|e| format!("kawase get_mapped_range failed: {e:?}"))?;
+        let mut pixels = Vec::with_capacity((unpadded_row * kh) as usize);
+        for y in 0..kh {
+            let start = (y * padded_row) as usize;
+            pixels.extend_from_slice(&mapped[start..start + unpadded_row as usize]);
+        }
+        drop(mapped);
+        read_buf.unmap();
+        Ok((kw, kh, pixels))
+    }
+
     /// Renders headlessly to an offscreen `Rgba8UnormSrgb` texture, reads back RGBA bytes,
     /// and returns `(rgba_pixels, telemetry)`.
     pub fn render_offscreen_rgba<F>(
@@ -1307,6 +1431,38 @@ impl SonoraRenderer {
     ) -> Result<(Vec<u8>, FrameTelemetry), String>
     where
         F: FnOnce(&wgpu::Device, &wgpu::Queue, &mut wgpu::CommandEncoder, &wgpu::TextureView, u32, u32),
+    {
+        self.render_offscreen_rgba_with_backdrop(
+            output_w,
+            output_h,
+            camera,
+            snap,
+            |dev, queue, enc, target, _backdrop, w, h| {
+                overlay_pass(dev, queue, enc, target, w, h);
+            },
+        )
+    }
+
+    /// Renders headlessly to an offscreen texture while passing the live Dual-Kawase bokeh backdrop
+    /// view (when `backdrop_blur_active()` is true) to `overlay_pass`.
+    pub fn render_offscreen_rgba_with_backdrop<F>(
+        &mut self,
+        output_w: u32,
+        output_h: u32,
+        camera: &TripodOrbitCamera,
+        snap: &AudioFrameSnapshot,
+        overlay_pass: F,
+    ) -> Result<(Vec<u8>, FrameTelemetry), String>
+    where
+        F: FnOnce(
+            &wgpu::Device,
+            &wgpu::Queue,
+            &mut wgpu::CommandEncoder,
+            &wgpu::TextureView,
+            Option<(&wgpu::TextureView, u64)>,
+            u32,
+            u32,
+        ),
     {
         let out_tex = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("sonora_offscreen_out"),
@@ -1325,7 +1481,14 @@ impl SonoraRenderer {
         });
         let out_view = out_tex.create_view(&wgpu::TextureViewDescriptor::default());
 
-        let tel = self.render_to_view(&out_view, output_w, output_h, camera, snap, overlay_pass);
+        let tel = self.render_to_view_with_backdrop(
+            &out_view,
+            output_w,
+            output_h,
+            camera,
+            snap,
+            overlay_pass,
+        );
 
         let unpadded_row = output_w * 4;
         let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;

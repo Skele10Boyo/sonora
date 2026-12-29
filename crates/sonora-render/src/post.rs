@@ -1,3 +1,5 @@
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use bytemuck::{Pod, Zeroable};
 use half::f16;
 use wgpu::util::DeviceExt;
@@ -24,6 +26,7 @@ struct ToneParams {
 /// 1. IEEE-754 bit-level `hdr_sanitize.wgsl` (`NaN`/`±Inf`/subnormal -> `0.0`, clamp `[0, 64]`)
 /// 2. Half-res multi-mip selective HDR bloom (`threshold > 1.0`, 4 mips in `NominalDesktop`)
 /// 3. ACES Filmic tone mapping + triangular blue-noise dithering to output target format
+/// 4. Optional 2-pass Dual-Kawase optical bokeh backdrop (`kawase.wgsl`, active only when a drawer is open)
 pub struct PostChain {
     sanitize_bgl: wgpu::BindGroupLayout,
     sanitize_pipe: wgpu::ComputePipeline,
@@ -31,12 +34,17 @@ pub struct PostChain {
     bloom_pipe: wgpu::ComputePipeline,
     tone_bgl: wgpu::BindGroupLayout,
     tone_pipe: wgpu::RenderPipeline,
+    kawase_down_pipe: wgpu::RenderPipeline,
+    kawase_up_pipe: wgpu::RenderPipeline,
+    kawase_active: bool,
+    next_target_gen: AtomicU64,
     lin_sampler: wgpu::Sampler,
     tone_uniform: wgpu::Buffer,
     output_format: wgpu::TextureFormat,
 }
 
 pub struct PostTargets {
+    pub generation: u64,
     pub width: u32,
     pub height: u32,
     pub msaa_samples: u32,
@@ -51,6 +59,11 @@ pub struct PostTargets {
     pub bloom_bgs: Vec<wgpu::BindGroup>,
     pub bloom_uniforms: Vec<wgpu::Buffer>,
     pub tone_bg: wgpu::BindGroup,
+    pub kawase_half_tex: wgpu::Texture,
+    pub kawase_half_view: wgpu::TextureView,
+    pub kawase_quarter_tex: wgpu::Texture,
+    pub kawase_quarter_view: wgpu::TextureView,
+    pub kawase_up_bg: wgpu::BindGroup,
     pub vram_bytes: u64,
 }
 
@@ -234,6 +247,61 @@ impl PostChain {
             cache: None,
         });
 
+        let kawase_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("kawase_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/kawase.wgsl").into()),
+        });
+        let kawase_down_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("sonora_kawase_down_pipe"),
+            layout: Some(&tone_layout),
+            vertex: wgpu::VertexState {
+                module: &kawase_shader,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &kawase_shader,
+                entry_point: Some("fs_downsample"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: output_format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        let kawase_up_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("sonora_kawase_up_pipe"),
+            layout: Some(&tone_layout),
+            vertex: wgpu::VertexState {
+                module: &kawase_shader,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &kawase_shader,
+                entry_point: Some("fs_upsample"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: output_format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+
         let lin_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("sonora_post_lin_sampler"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -263,6 +331,10 @@ impl PostChain {
             bloom_pipe,
             tone_bgl,
             tone_pipe,
+            kawase_down_pipe,
+            kawase_up_pipe,
+            kawase_active: false,
+            next_target_gen: AtomicU64::new(1),
             lin_sampler,
             tone_uniform,
             output_format,
@@ -271,6 +343,14 @@ impl PostChain {
 
     pub fn output_format(&self) -> wgpu::TextureFormat {
         self.output_format
+    }
+
+    pub fn set_kawase_active(&mut self, active: bool) {
+        self.kawase_active = active;
+    }
+
+    pub fn kawase_active(&self) -> bool {
+        self.kawase_active
     }
 
     pub fn create_targets(
@@ -470,7 +550,77 @@ impl PostChain {
             ],
         });
 
+        let kw_half_w = (w / 2).max(8);
+        let kw_half_h = (h / 2).max(8);
+        let kawase_half_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("sonora_kawase_half"),
+            size: wgpu::Extent3d {
+                width: kw_half_w,
+                height: kw_half_h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.output_format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let kawase_half_view =
+            kawase_half_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        vram_bytes += (kw_half_w * kw_half_h) as u64 * 4;
+
+        let kw_q_w = (w / 4).max(4);
+        let kw_q_h = (h / 4).max(4);
+        let kawase_quarter_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("sonora_kawase_quarter"),
+            size: wgpu::Extent3d {
+                width: kw_q_w,
+                height: kw_q_h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.output_format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let kawase_quarter_view =
+            kawase_quarter_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        vram_bytes += (kw_q_w * kw_q_h) as u64 * 4;
+
+        let kawase_up_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("sonora_kawase_up_bg"),
+            layout: &self.tone_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.tone_uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&kawase_quarter_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&kawase_quarter_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Sampler(&self.lin_sampler),
+                },
+            ],
+        });
+
+        let generation = self.next_target_gen.fetch_add(1, Ordering::Relaxed);
+
         PostTargets {
+            generation,
             width: w,
             height: h,
             msaa_samples,
@@ -485,6 +635,11 @@ impl PostChain {
             bloom_bgs,
             bloom_uniforms,
             tone_bg,
+            kawase_half_tex,
+            kawase_half_view,
+            kawase_quarter_tex,
+            kawase_quarter_view,
+            kawase_up_bg,
             vram_bytes,
         }
     }
@@ -547,6 +702,52 @@ impl PostChain {
             pass.set_pipeline(&self.tone_pipe);
             pass.set_bind_group(0, &targets.tone_bg, &[]);
             pass.draw(0..3, 0..1);
+        }
+
+        // 4. Optional 2-pass Dual-Kawase optical bokeh backdrop (only while a spatial drawer is open)
+        if self.kawase_active {
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("sonora_kawase_downsample_pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &targets.kawase_quarter_view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                pass.set_pipeline(&self.kawase_down_pipe);
+                pass.set_bind_group(0, &targets.tone_bg, &[]);
+                pass.draw(0..3, 0..1);
+            }
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("sonora_kawase_upsample_pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &targets.kawase_half_view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                pass.set_pipeline(&self.kawase_up_pipe);
+                pass.set_bind_group(0, &targets.kawase_up_bg, &[]);
+                pass.draw(0..3, 0..1);
+            }
         }
     }
 }

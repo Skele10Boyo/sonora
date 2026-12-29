@@ -6,7 +6,9 @@ license.workspace = true
 
 [dependencies]
 sonora-core.workspace = true
+sonora-presets.workspace = true
 sonora-render.workspace = true
+glam.workspace = true
 wgpu.workspace = true
 bytemuck.workspace = true
 fontdue.workspace = true

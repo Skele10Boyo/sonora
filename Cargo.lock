@@ -2203,7 +2203,9 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "fontdue",
+ "glam",
  "sonora-core",
+ "sonora-presets",
  "sonora-render",
  "wgpu",
 ]

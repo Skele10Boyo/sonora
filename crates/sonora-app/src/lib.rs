@@ -79,8 +79,11 @@ impl SonoraApp {
         let camera = TripodOrbitCamera::new(preset.tripod, preset.bounds);
         let active_param_values = default_param_values(preset);
         let ui_state = StudioUiState {
+            preset_id: preset.id.into(),
+            preset_index: 0,
             preset_title: preset.title.into(),
             preset_realm: preset.realm,
+            studio_plinth: sonora_core::StudioPlinthProfile::ObsidianSlate,
             dsp_bypass: state.dsp_bypass,
             tuning_params: format_ui_params(preset, &active_param_values),
             ..StudioUiState::default()
@@ -112,6 +115,8 @@ impl SonoraApp {
         let p = &PRESET_CATALOG[self.preset_index];
         self.camera.set_home(p.tripod, p.bounds, true);
         self.active_param_values = default_param_values(p);
+        self.ui_state.preset_id = p.id.into();
+        self.ui_state.preset_index = self.preset_index;
         self.ui_state.preset_title = p.title.into();
         self.ui_state.preset_realm = p.realm;
         self.ui_state.tuning_params = format_ui_params(p, &self.active_param_values);
@@ -173,6 +178,7 @@ impl SonoraApp {
             }
             GlobalCommand::CycleStudioPlinth => {
                 self.studio_plinth = self.studio_plinth.cycle_next();
+                self.ui_state.studio_plinth = self.studio_plinth;
             }
         }
         Some(cmd)

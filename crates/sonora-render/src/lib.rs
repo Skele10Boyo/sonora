@@ -35,8 +35,10 @@ pub use glb_scene::{
 pub use ibl::StudioIblResources;
 pub use minimeters::{MiniMetersPipeline, MiniMetersRuntime, MM_TEX_H, MM_TEX_W};
 pub use picking::{
-    classify_control_name, ray_aabb_hit, ray_intersect_controls, ControlAction, HitControl,
-    InteractiveControl,
+    apply_magnetic_center_detent, classify_control_name, classify_control_widget_kind,
+    control_default_norm, control_is_bipolar, format_control_callout, project_control_anchor,
+    ray_aabb_hit, ray_intersect_controls, ControlAction, ControlSpringReset, ControlWidgetKind,
+    HitControl, InteractiveControl, MAGNETIC_CENTER_DETENT_RADIUS,
 };
 pub use post::{verify_ieee754_hdr_sanitize_gpu, PostChain, PostTargets};
 pub use quality::{
