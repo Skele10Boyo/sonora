@@ -3,13 +3,21 @@ use std::path::{Path, PathBuf};
 use sonora_audio::{DspCommandHandle, EqBandCommand, SonoraAudioRuntime, SynthSignalMode};
 use sonora_core::{
     AcousticDvrRing, AudioFrameSnapshot, DspChainState, EqChannel, GhostReferenceState,
-    GlobalCommand, GlobalShortcutRouter, KeyEvent, PresetMetadata, PresetParamValue,
-    SoundfieldVenue, StudioConfigStore, StudioPlinthProfile, StudioSceneSlot, StudioVisualConfig,
-    TripodOrbitCamera, SEQ_7_TO_ISO_10_IDX, STUDIO_SCENE_SLOT_COUNT,
+    GlobalCommand, GlobalShortcutRouter, KeyEvent, PresentationMode, PresetMetadata,
+    PresetParamValue, SoundfieldVenue, StudioConfigStore, StudioPlinthProfile, StudioSceneSlot,
+    StudioVisualConfig, TripodOrbitCamera, SEQ_7_TO_ISO_10_IDX, STUDIO_SCENE_SLOT_COUNT,
 };
 use sonora_presets::{find_preset_by_id, PRESET_CATALOG};
-use sonora_render::{ControlAction, HeadlessRenderContext, SonoraRenderer};
+use sonora_render::{has_bespoke_faceplate_2d, ControlAction, HeadlessRenderContext, SonoraRenderer};
 use sonora_ui::StudioUiState;
+
+pub fn default_preset_presentation_mode(preset: &PresetMetadata) -> PresentationMode {
+    if has_bespoke_faceplate_2d(preset.id) {
+        PresentationMode::FrontFaceplate2D
+    } else {
+        PresentationMode::BareSpectrum
+    }
+}
 
 fn default_param_values(preset: &PresetMetadata) -> Vec<(&'static str, PresetParamValue)> {
     preset
@@ -141,6 +149,7 @@ impl SonoraApp {
         self.ui_state.preset_title = p.title.into();
         self.ui_state.preset_realm = p.realm;
         self.ui_state.has_physical_faceplate = p.has_physical_faceplate;
+        self.ui_state.presentation_mode = default_preset_presentation_mode(p);
         self.ui_state.tuning_params = format_ui_params(p, &self.active_param_values);
         p
     }

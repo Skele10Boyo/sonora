@@ -1465,7 +1465,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
     PresetMetadata {
         id: "hw-ta-e2000",
         title: "Sony TA-E2000ESD Preamp",
-        subtitle: "1992 Champagne ES + Rosewood · 10-Band RTA + 3-Band EQ Spline VFD",
+        subtitle: "1992 Satin-Black ES + Santos Rosewood · 13-Band RTA + 5-Band Parametric VFD",
         realm: VisualRealm::SonyEsHeritage,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::VfdTaE2000Esd,

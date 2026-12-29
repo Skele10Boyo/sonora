@@ -21,6 +21,11 @@ use crate::displays::{
 use crate::faceplate_2d::{
     family_to_id, finish_to_id, Faceplate2dCompositor, Faceplate2dLayout, Faceplate2dUniform,
 };
+use crate::faceplates::{
+    has_bespoke_faceplate_2d,
+    sony_ta_e2000::{SonyTaE2000Faceplate, SonyTaE2000Layout, SonyTaE2000State},
+    FaceplateButtonCommand,
+};
 use crate::glb_scene::{CameraUniform, GlbScene, PbrSharedPipeline};
 use crate::ibl::StudioIblResources;
 use crate::minimeters::{MiniMetersPipeline, MiniMetersRuntime};
@@ -62,6 +67,8 @@ pub struct SonoraRenderer {
     pub controller_registry: DisplayControllerRegistry,
     pub active_controller: Option<Box<dyn DisplayController>>,
     pub faceplate_2d: Faceplate2dCompositor,
+    pub sony_ta_e2000_fp: SonyTaE2000Faceplate,
+    pub ta_e2000_state: SonyTaE2000State,
     pub active_preset_meta: Option<PresetMetadata>,
     pub presentation_mode: PresentationMode,
     pub top_bar_inset_px: f32,
@@ -169,6 +176,7 @@ impl SonoraRenderer {
             &audio_group0,
         ));
         let faceplate_2d = Faceplate2dCompositor::new(&device, &audio_group0);
+        let sony_ta_e2000_fp = SonyTaE2000Faceplate::new(&device, &queue);
         let pbr = PbrSharedPipeline::new(&device, &audio_group0, &ibl);
         let sanctuary_pipe = SanctuaryPipeline::new(&device, &audio_group0, &pbr);
         let wangan_pipe = WanganPipeline::new(&device, &audio_group0, &pbr);
@@ -197,6 +205,8 @@ impl SonoraRenderer {
             controller_registry,
             active_controller: None,
             faceplate_2d,
+            sony_ta_e2000_fp,
+            ta_e2000_state: SonyTaE2000State::default(),
             active_preset_meta: None,
             presentation_mode: PresentationMode::BareSpectrum,
             top_bar_inset_px: 0.0,
@@ -255,6 +265,57 @@ impl SonoraRenderer {
 
     pub fn current_faceplate_layout(&self, w: u32, h: u32) -> Faceplate2dLayout {
         Faceplate2dLayout::compute(w, h, self.top_bar_inset_px, self.effective_presentation_mode())
+    }
+
+    pub fn is_active_ta_e2000(&self) -> bool {
+        self.active_preset_meta
+            .as_ref()
+            .is_some_and(|m| has_bespoke_faceplate_2d(m.id))
+            || self.active_display == HardwareDisplayKind::VfdTaE2000Esd
+    }
+
+    pub fn current_display_target_size(&self, w: u32, h: u32) -> (u32, u32) {
+        if self.is_active_ta_e2000() {
+            SonyTaE2000Layout::compute(w, h, self.top_bar_inset_px, self.effective_presentation_mode())
+                .display_target_size()
+        } else {
+            self.current_faceplate_layout(w, h).display_target_size()
+        }
+    }
+
+    pub fn hit_test_faceplate_knob(&self, w: u32, h: u32, px: f32, py: f32) -> Option<usize> {
+        if self.is_active_ta_e2000() {
+            SonyTaE2000Layout::compute(w, h, self.top_bar_inset_px, self.effective_presentation_mode())
+                .hit_test_knob(px, py)
+        } else {
+            self.current_faceplate_layout(w, h).hit_test_knob(px, py)
+        }
+    }
+
+    pub fn hit_test_faceplate_button(
+        &self,
+        w: u32,
+        h: u32,
+        px: f32,
+        py: f32,
+    ) -> Option<(usize, FaceplateButtonCommand)> {
+        if self.is_active_ta_e2000() {
+            SonyTaE2000Layout::compute(w, h, self.top_bar_inset_px, self.effective_presentation_mode())
+                .hit_test_button(px, py)
+        } else {
+            self.current_faceplate_layout(w, h)
+                .hit_test_button(px, py)
+                .and_then(|idx| {
+                    let cmd = match idx {
+                        0 => FaceplateButtonCommand::SwitchBareSpectrum,
+                        1 => FaceplateButtonCommand::ToggleDbfb,
+                        2 => FaceplateButtonCommand::ToggleBypass,
+                        3 => FaceplateButtonCommand::ResetParams,
+                        _ => return None,
+                    };
+                    Some((idx, cmd))
+                })
+        }
     }
 
     pub fn studio_plinth(&self) -> sonora_core::StudioPlinthProfile {
@@ -341,6 +402,9 @@ impl SonoraRenderer {
         let mut preset_bytes = 0u64;
         if preset.display_kind == HardwareDisplayKind::VfdStrD2020 {
             self.displays.reset_vfd_str_params();
+        }
+        if has_bespoke_faceplate_2d(preset.id) {
+            self.ta_e2000_state = SonyTaE2000State::default();
         }
         if preset.display_kind == HardwareDisplayKind::MiniMetersQuad {
             let mut mm = self.minimeters_pipe.create_runtime(&self.device);
@@ -913,7 +977,7 @@ impl SonoraRenderer {
         // 0. Native-DPI 2D layout & dynamic display target sizing
         let is_2d_mode = self.active_scene.is_none();
         let fp_layout = self.current_faceplate_layout(iw, ih);
-        let (disp_w, disp_h) = fp_layout.display_target_size();
+        let (disp_w, disp_h) = self.current_display_target_size(iw, ih);
         if is_2d_mode {
             if let Some(ref mut ctrl) = self.active_controller {
                 let d = ctrl.ensure_resolution(&self.device, disp_w, disp_h);
@@ -983,6 +1047,13 @@ impl SonoraRenderer {
                 | HardwareDisplayKind::VfdStrD1011S
                 | HardwareDisplayKind::VfdStrAv850 => {
                     if let Some(ref mut wv_rt) = self.wave01_vfd_rt {
+                        if wv_rt.kind == HardwareDisplayKind::VfdTaE2000Esd {
+                            wv_rt.e2000_source_code = self.ta_e2000_state.vfd_source_code();
+                            if wv_rt.e2000_air_hx != self.ta_e2000_state.air_hx_enabled {
+                                wv_rt.e2000_air_hx = self.ta_e2000_state.air_hx_enabled;
+                                wv_rt.sync_dsp_state(&self.last_dsp_state);
+                            }
+                        }
                         self.wave01_vfd_pipes.update_and_dispatch(
                             &self.queue,
                             &mut enc,
@@ -1272,158 +1343,199 @@ impl SonoraRenderer {
 
         // 2. Native-DPI 2D Faceplate/BareSpectrum pass (no 3D tables/boxes!) or legacy PBR pass
         if is_2d_mode {
-            let (family, finish, accent) = match self.active_preset_meta.as_ref() {
-                Some(meta) => meta.faceplate_profile(),
-                None => (
-                    sonora_core::FaceplateFamily::HiFiRack,
-                    sonora_core::FaceplateFinish::DarkAnodizedTitanium,
-                    [0.14, 0.94, 0.72],
-                ),
-            };
-            let title_str = self
-                .active_preset_meta
-                .as_ref()
-                .map(|m| m.title)
-                .unwrap_or("SONORA STUDIO");
-            let knob_strs: [&str; 4] = [
-                self.active_preset_meta
+            if self.is_active_ta_e2000() {
+                let ta_disp_view = if let Some(ref wv) = self.wave01_vfd_rt {
+                    &wv.view
+                } else if self.active_display != HardwareDisplayKind::None {
+                    self.displays.active_view(self.active_display)
+                } else {
+                    self.faceplate_2d.fallback_view()
+                };
+                let ta_layout = SonyTaE2000Layout::compute(
+                    iw,
+                    ih,
+                    self.top_bar_inset_px,
+                    self.effective_presentation_mode(),
+                );
+                let bounce_energy = self
+                    .wave01_vfd_rt
                     .as_ref()
-                    .and_then(|m| m.params.first())
-                    .map(|d| d.label)
-                    .unwrap_or("PARAM"),
-                self.active_preset_meta
-                    .as_ref()
-                    .and_then(|m| m.params.get(1))
-                    .map(|d| d.label)
-                    .unwrap_or("PARAM"),
-                self.active_preset_meta
-                    .as_ref()
-                    .and_then(|m| m.params.get(2))
-                    .map(|d| d.label)
-                    .unwrap_or("PARAM"),
-                "INPUT GAIN",
-            ];
-            let btn_strs: [&str; 4] = ["BARE VIEW", "DBFB BASS", "DIRECT DRY", "RESET TUNE"];
-            let header_px = (fp_layout.fp_rect[2] * 0.0095).clamp(13.0, 18.0).round();
-            let silk_dims = self.faceplate_2d.prepare_silkscreen(
-                &self.queue,
-                title_str,
-                knob_strs,
-                btn_strs,
-                header_px,
-            );
-
-            let (w0, h0) = silk_dims[0];
-            let header_label_rect = [
-                (fp_layout.ap_rect[0] + 2.0).round(),
-                (fp_layout.fp_rect[1] + (fp_layout.ap_rect[1] - fp_layout.fp_rect[1] - h0) * 0.50).round(),
-                w0,
-                h0,
-            ];
-            let mut knob_label_rects = [[0.0_f32; 4]; 4];
-            let mut btn_label_rects = [[0.0_f32; 4]; 4];
-            for i in 0..4 {
-                let k = fp_layout.knobs[i];
-                let (wk, hk) = silk_dims[1 + i];
-                knob_label_rects[i] = [
-                    (k[0] - wk * 0.5).round(),
-                    (k[1] + k[2] + 9.0).round(),
-                    wk,
-                    hk,
-                ];
-                let b = fp_layout.buttons[i];
-                let (wb, hb) = silk_dims[5 + i];
-                let left_pad = if i == 1 || i == 2 { 10.0 } else { 0.0 };
-                btn_label_rects[i] = [
-                    ((b[0] + b[2] + left_pad - wb) * 0.5).round(),
-                    ((b[1] + b[3] - hb) * 0.5).round(),
-                    wb,
-                    hb,
-                ];
-            }
-
-            let mut knobs = fp_layout.knobs;
-            knobs[0][3] = self.custom_param_norms[0].clamp(0.0, 1.0);
-            knobs[1][3] = self.custom_param_norms[1].clamp(0.0, 1.0);
-            knobs[2][3] = self.custom_param_norms[2].clamp(0.0, 1.0);
-            knobs[3][3] = self.input_gain_norm.clamp(0.0, 1.0);
-
-            let fp_u = Faceplate2dUniform {
-                canvas_and_mode: [
-                    fp_layout.vp_w,
-                    fp_layout.vp_h,
-                    fp_layout.top_inset_px,
-                    if fp_layout.is_faceplate_2d { 1.0 } else { 0.0 },
-                ],
-                fp_rect: fp_layout.fp_rect,
-                ap_rect: fp_layout.ap_rect,
-                style: [
-                    family_to_id(family),
-                    finish_to_id(finish),
-                    snap.macro_envelope.clamp(0.0, 1.0),
-                    self.hovered_fp_knob as f32,
-                ],
-                knobs,
-                buttons: fp_layout.buttons,
-                btn_states: [
-                    if !fp_layout.is_faceplate_2d { 1.0 } else { 0.0 },
-                    if self.last_dsp_state.dbfb_enabled { 1.0 } else { 0.0 },
-                    if self.last_dsp_state.dsp_bypass { 1.0 } else { 0.0 },
-                    self.hovered_fp_btn as f32,
-                ],
-                accent: [
-                    accent[0],
-                    accent[1],
-                    accent[2],
-                    if family == sonora_core::FaceplateFamily::ExposedPcb { 1.0 } else { 0.0 },
-                ],
-                header_label_rect,
-                knob_label_rects,
-                btn_label_rects,
-            };
-
-            let disp_view = if is_sanctuary_2d {
-                self.faceplate_2d
-                    .sanctuary_view()
-                    .unwrap_or_else(|| self.faceplate_2d.fallback_view())
-            } else if let Some(ref ctrl) = self.active_controller {
-                ctrl.display_view()
-            } else if let Some(ref mm) = self.minimeters_rt {
-                &mm.view
-            } else if let Some(ref wv) = self.wave01_vfd_rt {
-                &wv.view
-            } else if let Some(ref wv2) = self.wave02_vfd_rt {
-                &wv2.view
-            } else if let Some(ref wv3) = self.wave03_car_rt {
-                &wv3.view
-            } else if let Some(ref wv4) = self.wave04_car_rt {
-                &wv4.view
-            } else if let Some(ref wv5) = self.wave05_car_rt {
-                &wv5.view
-            } else if let Some(ref wv6) = self.wave06_car_rt {
-                &wv6.view
-            } else if let Some(ref wv7) = self.wave07_car_rt {
-                &wv7.view
-            } else if let Some(ref wv8) = self.wave08_car_rt {
-                &wv8.view
-            } else if let Some(ref wv9) = self.wave09_mastering_rt {
-                &wv9.view
-            } else if let Some(ref wv10) = self.wave10_mastering_rt {
-                &wv10.view
-            } else if self.active_display != HardwareDisplayKind::None {
-                self.displays.active_view(self.active_display)
+                    .map(|rt| rt.bounce_energy)
+                    .unwrap_or(0.0);
+                let ta_u = self.sony_ta_e2000_fp.build_uniform(
+                    &self.queue,
+                    &ta_layout,
+                    &self.ta_e2000_state,
+                    &self.last_dsp_state,
+                    self.custom_param_norms,
+                    self.input_gain_norm,
+                    snap.macro_envelope,
+                    bounce_energy,
+                    self.hovered_fp_knob,
+                    self.hovered_fp_btn,
+                );
+                self.sony_ta_e2000_fp.draw(
+                    &self.device,
+                    &self.queue,
+                    &mut enc,
+                    &targets.hdr_raw_view,
+                    ta_disp_view,
+                    &ta_u,
+                );
             } else {
-                self.faceplate_2d.fallback_view()
-            };
+                let (family, finish, accent) = match self.active_preset_meta.as_ref() {
+                    Some(meta) => meta.faceplate_profile(),
+                    None => (
+                        sonora_core::FaceplateFamily::HiFiRack,
+                        sonora_core::FaceplateFinish::DarkAnodizedTitanium,
+                        [0.14, 0.94, 0.72],
+                    ),
+                };
+                let title_str = self
+                    .active_preset_meta
+                    .as_ref()
+                    .map(|m| m.title)
+                    .unwrap_or("SONORA STUDIO");
+                let knob_strs: [&str; 4] = [
+                    self.active_preset_meta
+                        .as_ref()
+                        .and_then(|m| m.params.first())
+                        .map(|d| d.label)
+                        .unwrap_or("PARAM"),
+                    self.active_preset_meta
+                        .as_ref()
+                        .and_then(|m| m.params.get(1))
+                        .map(|d| d.label)
+                        .unwrap_or("PARAM"),
+                    self.active_preset_meta
+                        .as_ref()
+                        .and_then(|m| m.params.get(2))
+                        .map(|d| d.label)
+                        .unwrap_or("PARAM"),
+                    "INPUT GAIN",
+                ];
+                let btn_strs: [&str; 4] = ["BARE VIEW", "DBFB BASS", "DIRECT DRY", "RESET TUNE"];
+                let header_px = (fp_layout.fp_rect[2] * 0.0095).clamp(13.0, 18.0).round();
+                let silk_dims = self.faceplate_2d.prepare_silkscreen(
+                    &self.queue,
+                    title_str,
+                    knob_strs,
+                    btn_strs,
+                    header_px,
+                );
 
-            self.faceplate_2d.draw(
-                &self.device,
-                &self.queue,
-                &mut enc,
-                &targets.hdr_raw_view,
-                disp_view,
-                &fp_u,
-            );
+                let (w0, h0) = silk_dims[0];
+                let header_label_rect = [
+                    (fp_layout.ap_rect[0] + 2.0).round(),
+                    (fp_layout.fp_rect[1] + (fp_layout.ap_rect[1] - fp_layout.fp_rect[1] - h0) * 0.50).round(),
+                    w0,
+                    h0,
+                ];
+                let mut knob_label_rects = [[0.0_f32; 4]; 4];
+                let mut btn_label_rects = [[0.0_f32; 4]; 4];
+                for i in 0..4 {
+                    let k = fp_layout.knobs[i];
+                    let (wk, hk) = silk_dims[1 + i];
+                    knob_label_rects[i] = [
+                        (k[0] - wk * 0.5).round(),
+                        (k[1] + k[2] + 9.0).round(),
+                        wk,
+                        hk,
+                    ];
+                    let b = fp_layout.buttons[i];
+                    let (wb, hb) = silk_dims[5 + i];
+                    let left_pad = if i == 1 || i == 2 { 10.0 } else { 0.0 };
+                    btn_label_rects[i] = [
+                        ((b[0] + b[2] + left_pad - wb) * 0.5).round(),
+                        ((b[1] + b[3] - hb) * 0.5).round(),
+                        wb,
+                        hb,
+                    ];
+                }
+
+                let mut knobs = fp_layout.knobs;
+                knobs[0][3] = self.custom_param_norms[0].clamp(0.0, 1.0);
+                knobs[1][3] = self.custom_param_norms[1].clamp(0.0, 1.0);
+                knobs[2][3] = self.custom_param_norms[2].clamp(0.0, 1.0);
+                knobs[3][3] = self.input_gain_norm.clamp(0.0, 1.0);
+
+                let fp_u = Faceplate2dUniform {
+                    canvas_and_mode: [
+                        fp_layout.vp_w,
+                        fp_layout.vp_h,
+                        fp_layout.top_inset_px,
+                        if fp_layout.is_faceplate_2d { 1.0 } else { 0.0 },
+                    ],
+                    fp_rect: fp_layout.fp_rect,
+                    ap_rect: fp_layout.ap_rect,
+                    style: [
+                        family_to_id(family),
+                        finish_to_id(finish),
+                        snap.macro_envelope.clamp(0.0, 1.0),
+                        self.hovered_fp_knob as f32,
+                    ],
+                    knobs,
+                    buttons: fp_layout.buttons,
+                    btn_states: [
+                        if !fp_layout.is_faceplate_2d { 1.0 } else { 0.0 },
+                        if self.last_dsp_state.dbfb_enabled { 1.0 } else { 0.0 },
+                        if self.last_dsp_state.dsp_bypass { 1.0 } else { 0.0 },
+                        self.hovered_fp_btn as f32,
+                    ],
+                    accent: [
+                        accent[0],
+                        accent[1],
+                        accent[2],
+                        if family == sonora_core::FaceplateFamily::ExposedPcb { 1.0 } else { 0.0 },
+                    ],
+                    header_label_rect,
+                    knob_label_rects,
+                    btn_label_rects,
+                };
+
+                let disp_view = if is_sanctuary_2d {
+                    self.faceplate_2d
+                        .sanctuary_view()
+                        .unwrap_or_else(|| self.faceplate_2d.fallback_view())
+                } else if let Some(ref ctrl) = self.active_controller {
+                    ctrl.display_view()
+                } else if let Some(ref mm) = self.minimeters_rt {
+                    &mm.view
+                } else if let Some(ref wv) = self.wave01_vfd_rt {
+                    &wv.view
+                } else if let Some(ref wv2) = self.wave02_vfd_rt {
+                    &wv2.view
+                } else if let Some(ref wv3) = self.wave03_car_rt {
+                    &wv3.view
+                } else if let Some(ref wv4) = self.wave04_car_rt {
+                    &wv4.view
+                } else if let Some(ref wv5) = self.wave05_car_rt {
+                    &wv5.view
+                } else if let Some(ref wv6) = self.wave06_car_rt {
+                    &wv6.view
+                } else if let Some(ref wv7) = self.wave07_car_rt {
+                    &wv7.view
+                } else if let Some(ref wv8) = self.wave08_car_rt {
+                    &wv8.view
+                } else if let Some(ref wv9) = self.wave09_mastering_rt {
+                    &wv9.view
+                } else if let Some(ref wv10) = self.wave10_mastering_rt {
+                    &wv10.view
+                } else if self.active_display != HardwareDisplayKind::None {
+                    self.displays.active_view(self.active_display)
+                } else {
+                    self.faceplate_2d.fallback_view()
+                };
+
+                self.faceplate_2d.draw(
+                    &self.device,
+                    &self.queue,
+                    &mut enc,
+                    &targets.hdr_raw_view,
+                    disp_view,
+                    &fp_u,
+                );
+            }
             draw_calls = 1;
             triangles = 2;
         } else {

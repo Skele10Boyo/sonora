@@ -2,6 +2,7 @@ pub mod audio_gpu;
 pub mod controllers;
 pub mod displays;
 pub mod faceplate_2d;
+pub mod faceplates;
 pub mod glb_scene;
 pub mod ibl;
 pub mod minimeters;
@@ -18,6 +19,11 @@ pub use audio_gpu::{
 };
 pub use faceplate_2d::{
     family_to_id, finish_to_id, Faceplate2dCompositor, Faceplate2dLayout, Faceplate2dUniform,
+};
+pub use faceplates::{
+    has_bespoke_faceplate_2d,
+    sony_ta_e2000::{SonyTaE2000Faceplate, SonyTaE2000Layout, SonyTaE2000State, E2000_SOURCES},
+    FaceplateButtonCommand,
 };
 pub use displays::{
     CarVfdWave03Pipelines, CarVfdWave03Runtime, CarVfdWave05Pipelines, CarVfdWave05Runtime,

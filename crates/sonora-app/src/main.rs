@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
-use sonora_app::SonoraApp;
+use sonora_app::{default_preset_presentation_mode, SonoraApp};
 use sonora_audio::{AudioCaptureSource, SonoraAudioRuntime, SynthSignalMode};
 use sonora_core::{
     default_studio_config_path, AcousticDvrRing, DspChainState, EqChannel, GhostReferenceMode,
@@ -15,9 +15,10 @@ use sonora_core::{
 use sonora_presets::{find_preset_by_id, PRESET_CATALOG};
 use sonora_render::{
     apply_magnetic_center_detent, classify_control_widget_kind, control_default_norm,
-    control_is_bipolar, format_control_callout, project_control_anchor_offset,
-    project_watchmaker_tier_anchors, ray_intersect_controls_offset, ControlAction,
-    ControlKinematicsKind, ControlSpringReset, ControlWidgetKind, FrameCapMode, SonoraRenderer,
+    control_is_bipolar, format_control_callout, has_bespoke_faceplate_2d,
+    project_control_anchor_offset, project_watchmaker_tier_anchors, ray_intersect_controls_offset,
+    ControlAction, ControlKinematicsKind, ControlSpringReset, ControlWidgetKind,
+    FaceplateButtonCommand, FrameCapMode, SonoraRenderer, E2000_SOURCES,
 };
 use sonora_ui::{
     audio_dropdown_visible_rows, compute_studio_layout, db_to_gain_norm, dsp_eq_band_rect,
@@ -320,6 +321,9 @@ impl WindowedState {
         self.ui_state.preset_title = p.title.into();
         self.ui_state.preset_realm = p.realm;
         self.ui_state.has_physical_faceplate = p.has_physical_faceplate;
+        let def_mode = default_preset_presentation_mode(p);
+        self.ui_state.presentation_mode = def_mode;
+        self.renderer.presentation_mode = def_mode;
         self.ui_state.tuning_params = format_window_params(p, &self.active_param_values);
         self.ui_state.callout = None;
         self.ui_state.control_hovered_or_dragged = false;
@@ -772,7 +776,9 @@ impl ApplicationHandler for SonoraWinitApp {
         };
         surface.configure(&renderer.device, &surface_cfg);
 
-        let studio_store = default_studio_config_path()
+        let cfg_path_opt = default_studio_config_path();
+        let config_existed = cfg_path_opt.as_ref().is_some_and(|p| p.exists());
+        let studio_store = cfg_path_opt
             .map(StudioConfigStore::open_path)
             .unwrap_or_else(StudioConfigStore::new_in_memory);
         let studio_config = studio_store.config().clone();
@@ -781,9 +787,14 @@ impl ApplicationHandler for SonoraWinitApp {
             .position(|p| p.id == studio_config.last_preset_id)
             .unwrap_or(0);
         let p0 = &PRESET_CATALOG[initial_idx];
+        let initial_mode = if !config_existed && has_bespoke_faceplate_2d(p0.id) {
+            default_preset_presentation_mode(p0)
+        } else {
+            studio_config.presentation_mode
+        };
         let _ = renderer.load_preset(p0);
         renderer.set_studio_plinth(studio_config.last_plinth_kind, true);
-        renderer.presentation_mode = studio_config.presentation_mode;
+        renderer.presentation_mode = initial_mode;
         renderer.input_gain_norm = db_to_gain_norm(studio_config.input_gain_db);
         renderer.start_power_on_ceremony();
         let ui = StudioUiOverlay::new(&renderer.device, &renderer.queue, fmt);
@@ -815,7 +826,7 @@ impl ApplicationHandler for SonoraWinitApp {
             preset_index: initial_idx,
             preset_title: p0.title.into(),
             preset_realm: p0.realm,
-            presentation_mode: studio_config.presentation_mode,
+            presentation_mode: initial_mode,
             has_physical_faceplate: p0.has_physical_faceplate,
             top_bar_pinned: studio_config.top_bar_pinned,
             input_gain_db: studio_config.input_gain_db,
@@ -966,10 +977,13 @@ impl ApplicationHandler for SonoraWinitApp {
                     st.ui_state.hovered_target = ui_hit;
 
                     let (fp_knob, fp_btn) = if ui_hit.is_none() && !st.ui_state.has_open_drawer() {
-                        let fp_layout = st
-                            .renderer
-                            .current_faceplate_layout(st.surface_cfg.width, st.surface_cfg.height);
-                        (fp_layout.hit_test_knob(nx, ny), fp_layout.hit_test_button(nx, ny))
+                        (
+                            st.renderer
+                                .hit_test_faceplate_knob(st.surface_cfg.width, st.surface_cfg.height, nx, ny),
+                            st.renderer
+                                .hit_test_faceplate_button(st.surface_cfg.width, st.surface_cfg.height, nx, ny)
+                                .map(|(idx, _)| idx),
+                        )
                     } else {
                         (None, None)
                     };
@@ -1250,10 +1264,12 @@ impl ApplicationHandler for SonoraWinitApp {
 
                             // 2D Front Faceplate rotary knobs & tactile buttons
                             if !consumed_ui {
-                                let fp_layout = st
-                                    .renderer
-                                    .current_faceplate_layout(st.surface_cfg.width, st.surface_cfg.height);
-                                if let Some(k_idx) = fp_layout.hit_test_knob(px, py) {
+                                if let Some(k_idx) = st.renderer.hit_test_faceplate_knob(
+                                    st.surface_cfg.width,
+                                    st.surface_cfg.height,
+                                    px,
+                                    py,
+                                ) {
                                     consumed_ui = true;
                                     let now = Instant::now();
                                     let is_double = st.last_fp_knob_click.is_some_and(|(prev, pk)| {
@@ -1281,18 +1297,77 @@ impl ApplicationHandler for SonoraWinitApp {
                                         };
                                         st.active_fp2d_knob = Some((k_idx, cur_v));
                                     }
-                                } else if let Some(b_idx) = fp_layout.hit_test_button(px, py) {
+                                } else if let Some((_b_idx, btn_cmd)) = st.renderer.hit_test_faceplate_button(
+                                    st.surface_cfg.width,
+                                    st.surface_cfg.height,
+                                    px,
+                                    py,
+                                ) {
                                     consumed_ui = true;
-                                    match b_idx {
-                                        0 => {
-                                            st.ui_state.presentation_mode = PresentationMode::BareSpectrum;
-                                            st.renderer.presentation_mode = PresentationMode::BareSpectrum;
-                                            st.save_studio_visual_config();
+                                    match btn_cmd {
+                                        FaceplateButtonCommand::SwitchBareSpectrum => {
+                                            st.toggle_presentation_mode();
                                         }
-                                        1 => st.apply_control(ControlAction::ToggleDbfb, 1.0),
-                                        2 => st.apply_control(ControlAction::ToggleBypass, 1.0),
-                                        3 => st.reset_active_preset_params(),
-                                        _ => {}
+                                        FaceplateButtonCommand::ToggleDbfb => {
+                                            st.apply_control(ControlAction::ToggleDbfb, 1.0);
+                                        }
+                                        FaceplateButtonCommand::ToggleBypass => {
+                                            st.apply_control(ControlAction::ToggleBypass, 1.0);
+                                        }
+                                        FaceplateButtonCommand::FlatSourceDirect => {
+                                            st.apply_control(ControlAction::EqFlat, 1.0);
+                                            st.audio.trigger_panic_bypass();
+                                            st.renderer.ta_e2000_state.air_hx_enabled = false;
+                                            st.ui_state.dsp_bypass = true;
+                                            st.ui_state.trigger_status_flash("SOURCE DIRECT", 0.9);
+                                        }
+                                        FaceplateButtonCommand::ResetParams => {
+                                            st.reset_active_preset_params();
+                                        }
+                                        FaceplateButtonCommand::SelectVenue(v) => {
+                                            let cmd = st.audio.dsp_command();
+                                            if cmd.soundfield_venue() == v && !cmd.is_dsp_bypassed() {
+                                                cmd.set_soundfield(sonora_core::SoundfieldVenue::Bypass.default_params());
+                                                cmd.set_reverb_wet(0.0);
+                                            } else {
+                                                cmd.set_soundfield(v.default_params());
+                                                cmd.set_reverb_wet(0.28);
+                                                cmd.set_dsp_bypass(false);
+                                            }
+                                            st.ui_state.dsp_bypass = cmd.is_dsp_bypassed();
+                                        }
+                                        FaceplateButtonCommand::SelectSource(src) => {
+                                            st.renderer.ta_e2000_state.select_source(src);
+                                            let name = E2000_SOURCES.get(src as usize).copied().unwrap_or("INPUT");
+                                            st.ui_state.trigger_status_flash(format!("INPUT: {name}"), 0.9);
+                                        }
+                                        FaceplateButtonCommand::ToggleAirHx => {
+                                            let next = !st.renderer.ta_e2000_state.air_hx_enabled;
+                                            st.renderer.ta_e2000_state.air_hx_enabled = next;
+                                            let cmd = st.audio.dsp_command();
+                                            cmd.apply_eq_command(sonora_audio::EqBandCommand::SetParametricBand {
+                                                channel: EqChannel::StereoLinked,
+                                                band: 4,
+                                                freq_hz: 9500.0,
+                                                gain_db: if next { 3.5 } else { 0.0 },
+                                                q: 0.75,
+                                                filter_type: sonora_core::BiquadFilterType::HighShelf,
+                                            });
+                                            st.ui_state.dsp_bypass = cmd.is_dsp_bypassed();
+                                            st.ui_state.trigger_status_flash(
+                                                if next { "AIR HX ON" } else { "AIR HX OFF" },
+                                                0.9,
+                                            );
+                                        }
+                                        FaceplateButtonCommand::CycleVfdDimmer => {
+                                            let idx = st.renderer.ta_e2000_state.cycle_dimmer();
+                                            let pct = match idx {
+                                                1 => "76%",
+                                                2 => "54%",
+                                                _ => "100%",
+                                            };
+                                            st.ui_state.trigger_status_flash(format!("VFD DIMMER {pct}"), 0.9);
+                                        }
                                     }
                                 }
                             }

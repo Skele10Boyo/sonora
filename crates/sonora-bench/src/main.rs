@@ -134,6 +134,10 @@ struct Cli {
     /// Render the 11 mandatory 1920x1080 Phase 1 visual audit PNGs into artifacts/phase1_audit/.
     #[arg(long)]
     phase1_audit_renders: bool,
+
+    /// Render the 5 mandatory high-resolution TA-E2000ESD visual audit PNGs into artifacts/ta_e2000_audit/.
+    #[arg(long)]
+    ta_e2000_audit_renders: bool,
 }
 
 fn main() {
@@ -372,7 +376,15 @@ fn main() {
         }
     }
 
+    if cli.ta_e2000_audit_renders {
+        ran_any = true;
+        if let Err(err) = sonora_bench::render_ta_e2000_audit_pngs() {
+            eprintln!("[FAIL] {err}");
+            std::process::exit(1);
+        }
+    }
+
     if !ran_any {
-        println!("Run with --fuzz-audio, --verify-f3, --verify-f4 [--soak] [--snapshots], --phase1-audit-renders, --wave01-renders .. --wave16-renders, --wave17a-renders, --wave17b-renders, --wave18a-renders, --wave18b-renders, --wave19-renders, --wave20-renders, --wave21-renders, --wave22-renders, --kinematics-cad-renders.");
+        println!("Run with --fuzz-audio, --verify-f3, --verify-f4 [--soak] [--snapshots], --phase1-audit-renders, --ta-e2000-audit-renders, --wave01-renders .. --wave16-renders, --wave17a-renders, --wave17b-renders, --wave18a-renders, --wave18b-renders, --wave19-renders, --wave20-renders, --wave21-renders, --wave22-renders, --kinematics-cad-renders.");
     }
 }

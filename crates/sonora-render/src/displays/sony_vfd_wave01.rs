@@ -17,6 +17,9 @@ pub const WAVE01_H_E2000: u32 = 256;
 const PEAK_HOLD_SEC: f32 = 0.650;
 const PEAK_DECAY_PER_SEC: f32 = 0.62;
 
+pub const BANDS_13_E2000_HZ: [f32; 13] = [
+    40.0, 63.0, 100.0, 160.0, 250.0, 400.0, 630.0, 1000.0, 1600.0, 2500.0, 4000.0, 8000.0, 16000.0,
+];
 pub const BANDS_10_HZ: [f32; 10] = [
     31.5, 63.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0,
 ];
@@ -45,6 +48,14 @@ pub struct SonyWave01VfdUniform {
 }
 
 fn pack_12(vals: &[f32; 12]) -> [[f32; 4]; 3] {
+    [
+        [fin0(vals[0]), fin0(vals[1]), fin0(vals[2]), fin0(vals[3])],
+        [fin0(vals[4]), fin0(vals[5]), fin0(vals[6]), fin0(vals[7])],
+        [fin0(vals[8]), fin0(vals[9]), fin0(vals[10]), fin0(vals[11])],
+    ]
+}
+
+fn pack_12_from_13(vals: &[f32; 13]) -> [[f32; 4]; 3] {
     [
         [fin0(vals[0]), fin0(vals[1]), fin0(vals[2]), fin0(vals[3])],
         [fin0(vals[4]), fin0(vals[5]), fin0(vals[6]), fin0(vals[7])],
@@ -271,9 +282,9 @@ impl SonyVfdWave01Pipelines {
             view,
             bg,
             uniform_buf,
-            levels: [0.0; 12],
-            peaks: [0.0; 12],
-            peak_timers: [0.0; 12],
+            levels: [0.0; 13],
+            peaks: [0.0; 13],
+            peak_timers: [0.0; 13],
             eq_markers: [0.0; 12],
             eq_curve_32: [0.0; 32],
             para_nodes_3: [[0.2, 0.0, 0.85, 0.0], [0.5, 0.0, 0.85, 0.0], [0.8, 0.0, 0.85, 0.0]],
@@ -285,6 +296,8 @@ impl SonyVfdWave01Pipelines {
             dsp_bypass: true,
             bass_norm: 0.0,
             treble_norm: 0.0,
+            e2000_source_code: 0.0,
+            e2000_air_hx: false,
             tuning: [0.38, 0.55, 0.35],
             bounce_energy: 0.0,
             silence_sec: 0.0,
@@ -367,9 +380,9 @@ pub struct SonyVfdWave01Runtime {
     pub view: wgpu::TextureView,
     bg: wgpu::BindGroup,
     uniform_buf: wgpu::Buffer,
-    levels: [f32; 12],
-    peaks: [f32; 12],
-    peak_timers: [f32; 12],
+    levels: [f32; 13],
+    peaks: [f32; 13],
+    peak_timers: [f32; 13],
     eq_markers: [f32; 12],
     eq_curve_32: [f32; 32],
     para_nodes_3: [[f32; 4]; 3],
@@ -381,6 +394,8 @@ pub struct SonyVfdWave01Runtime {
     pub dsp_bypass: bool,
     pub bass_norm: f32,
     pub treble_norm: f32,
+    pub e2000_source_code: f32,
+    pub e2000_air_hx: bool,
     pub tuning: [f32; 3],
     pub bounce_energy: f32,
     silence_sec: f32,
@@ -411,7 +426,7 @@ impl SonyVfdWave01Runtime {
 
     pub fn diegetic_bounce(&self) -> DiegeticBounceLight {
         let color = match self.kind {
-            HardwareDisplayKind::VfdTaE2000Esd => [0.22, 0.88, 0.96],
+            HardwareDisplayKind::VfdTaE2000Esd => [1.00, 0.64, 0.22],
             _ => [0.16, 0.92, 0.78],
         };
         DiegeticBounceLight {
@@ -432,10 +447,19 @@ impl SonyVfdWave01Runtime {
         self.bass_norm = (fin0(bass_db) / 12.0).clamp(-1.0, 1.0);
         self.treble_norm = (fin0(treble_db) / 12.0).clamp(-1.0, 1.0);
 
-        for i in 0..32 {
-            let frac = i as f32 / 31.0;
-            let hz = 20.0 * (1000.0_f32).powf(frac);
-            self.eq_curve_32[i] = (eval_total_eq_db(state, hz) / 12.0).clamp(-1.0, 1.0);
+        let all_eq_zero = state.parametric_eq_l.iter().all(|b| b.gain_db.abs() < 1.0e-3)
+            && state.graphic_eq_db.iter().all(|&g| g.abs() < 1.0e-3);
+        let is_e2000 = self.kind == HardwareDisplayKind::VfdTaE2000Esd;
+
+        if is_e2000 && state.dsp_bypass && all_eq_zero && !state.dbfb_enabled {
+            self.eq_curve_32 = [0.0; 32];
+        } else {
+            for i in 0..32 {
+                let frac = i as f32 / 31.0;
+                let hz = 20.0 * (1000.0_f32).powf(frac);
+                let db = eval_total_eq_db(state, hz);
+                self.eq_curve_32[i] = (fin0(db).clamp(-12.0, 12.0) / 12.0).clamp(-1.0, 1.0);
+            }
         }
 
         let centers: &[f32] = match self.kind {
@@ -444,8 +468,10 @@ impl SonyVfdWave01Runtime {
             _ => &BANDS_10_HZ,
         };
         self.eq_markers = [0.0; 12];
-        for (i, &hz) in centers.iter().enumerate() {
-            self.eq_markers[i] = (eval_total_eq_db(state, hz) / 12.0).clamp(-1.0, 1.0);
+        if !is_e2000 {
+            for (i, &hz) in centers.iter().enumerate() {
+                self.eq_markers[i] = (eval_total_eq_db(state, hz) / 12.0).clamp(-1.0, 1.0);
+            }
         }
 
         let para_indices = [0usize, 2usize, 4usize];
@@ -471,7 +497,9 @@ impl SonyVfdWave01Runtime {
         } else {
             self.silence_sec = 0.0;
         }
+        let is_e2000 = self.kind == HardwareDisplayKind::VfdTaE2000Esd;
         let centers: &[f32] = match self.kind {
+            HardwareDisplayKind::VfdTaE2000Esd => &BANDS_13_E2000_HZ,
             HardwareDisplayKind::VfdStrD1011S => &BANDS_9_D1011S_HZ,
             HardwareDisplayKind::VfdStrAv850 => &BANDS_7_AV850_HZ,
             _ => &BANDS_10_HZ,
@@ -557,10 +585,24 @@ impl SonyVfdWave01Runtime {
             self.treble_norm *= damp; if self.treble_norm < 1.0e-4 { self.treble_norm = 0.0; }
             self.bounce_energy *= damp; if self.bounce_energy < 1.0e-4 { self.bounce_energy = 0.0; }
         }
+        let eq_band_markers_12 = if is_e2000 {
+            [
+                [
+                    fin0(self.levels[12]),
+                    fin0(self.peaks[12]),
+                    fin0(self.e2000_source_code),
+                    if self.e2000_air_hx { 1.0 } else { 0.0 },
+                ],
+                [0.0; 4],
+                [0.0; 4],
+            ]
+        } else {
+            pack_12(&self.eq_markers)
+        };
         let u = SonyWave01VfdUniform {
-            band_levels_12: pack_12(&self.levels),
-            peak_holds_12: pack_12(&self.peaks),
-            eq_band_markers_12: pack_12(&self.eq_markers),
+            band_levels_12: pack_12_from_13(&self.levels),
+            peak_holds_12: pack_12_from_13(&self.peaks),
+            eq_band_markers_12,
             eq_curve_32: eq_packed,
             status_a: [
                 if self.dbfb_active { 1.0 } else { 0.0 },

@@ -4050,6 +4050,205 @@ pub fn render_phase1_audit_pngs() -> Result<(), String> {
     Ok(())
 }
 
+/// Renders the 5 mandatory high-resolution audit PNGs for `hw-ta-e2000` (`Sony ES TA-E2000ESD`)
+/// into `artifacts/ta_e2000_audit/` for visual inspection.
+pub fn render_ta_e2000_audit_pngs() -> Result<(), String> {
+    let t0 = Instant::now();
+    let out_dir = Path::new("artifacts/ta_e2000_audit");
+    std::fs::create_dir_all(out_dir)
+        .map_err(|e| format!("create_dir_all {}: {e}", out_dir.display()))?;
+
+    let mut renderer = SonoraRenderer::new_headless(wgpu::TextureFormat::Rgba8UnormSrgb, None)?;
+    renderer.set_quality(QualityProfile::NominalDesktop);
+    renderer.fixed_dt_override = Some(1.0 / 60.0);
+    let mut ui = sonora_ui::StudioUiOverlay::new(
+        &renderer.device,
+        &renderer.queue,
+        renderer.output_format(),
+    );
+
+    let preset_idx = PRESET_CATALOG
+        .iter()
+        .position(|p| p.id == "hw-ta-e2000")
+        .ok_or_else(|| "missing preset hw-ta-e2000".to_string())?;
+    let preset = &PRESET_CATALOG[preset_idx];
+
+    const SAMPLE_RATE: u32 = 48_000;
+    const STEP_FRAMES: usize = 800;
+    let mut step_buf = vec![[0.0_f32; 2]; STEP_FRAMES];
+    let silence_buf = vec![[0.0_f32; 2]; STEP_FRAMES];
+    let mock_sources = vec![
+        "System Audio (Default Output)".to_string(),
+        "Studio Interface (Loopback)".to_string(),
+    ];
+
+    let specs: [(&str, u32, u32, PresentationMode, bool, bool); 5] = [
+        (
+            "ta_e2000_faceplate_excited_1080p.png",
+            1920,
+            1080,
+            PresentationMode::FrontFaceplate2D,
+            false,
+            false,
+        ),
+        (
+            "ta_e2000_faceplate_with_topbar_1080p.png",
+            1920,
+            1080,
+            PresentationMode::FrontFaceplate2D,
+            false,
+            true,
+        ),
+        (
+            "ta_e2000_faceplate_silent_1080p.png",
+            1920,
+            1080,
+            PresentationMode::FrontFaceplate2D,
+            true,
+            false,
+        ),
+        (
+            "ta_e2000_bare_1080p.png",
+            1920,
+            1080,
+            PresentationMode::BareSpectrum,
+            false,
+            false,
+        ),
+        (
+            "ta_e2000_faceplate_1440p.png",
+            2560,
+            1440,
+            PresentationMode::FrontFaceplate2D,
+            false,
+            false,
+        ),
+    ];
+
+    for (filename, w, h, mode, silence_case, show_bar) in specs {
+        let eff_mode = preset.effective_presentation_mode(mode);
+        let dummy_tex = renderer.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("ta_e2000_audit_dummy_target"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: renderer.output_format(),
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let dummy_view = dummy_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+        renderer.unload_preset();
+        renderer.presentation_mode = eff_mode;
+        renderer.top_bar_inset_px = if show_bar {
+            sonora_ui::TOP_BAR_HEIGHT_PX
+        } else {
+            0.0
+        };
+        renderer.input_gain_norm = sonora_ui::db_to_gain_norm(0.0);
+        renderer.custom_param_norms = [0.5; 3];
+        renderer.hovered_fp_knob = -1;
+        renderer.hovered_fp_btn = -1;
+        renderer.load_preset(preset)?;
+
+        let (tx, mut rx) = triple_buffer(AudioFrameSnapshot::default());
+        let mut analyzer = AudioAnalyzer::new(SAMPLE_RATE, tx);
+        let mut gen = TestSignalGenerator::new(SAMPLE_RATE, TestSignalMode::MusicPulse);
+        let cam = TripodOrbitCamera::new(preset.tripod, preset.bounds);
+
+        let mut snap = rx.read().clone();
+        for _ in 0..36 {
+            gen.fill_stereo(&mut step_buf);
+            analyzer.process_stereo_frames(&step_buf);
+            snap = rx.read().clone();
+            let _ = renderer.render_to_view(&dummy_view, w, h, &cam, &snap, |_, _, _, _, _, _| {});
+        }
+
+        if silence_case {
+            for _ in 0..45 {
+                analyzer.process_stereo_frames(&silence_buf);
+                snap = rx.read().clone();
+                let _ =
+                    renderer.render_to_view(&dummy_view, w, h, &cam, &snap, |_, _, _, _, _, _| {});
+            }
+            let max_res = max_snapshot_silence_residue(&snap);
+            if max_res >= 1.0e-4 {
+                return Err(format!(
+                    "ta-e2000 audit {filename}: silence residue {max_res:.6} >= 1e-4"
+                ));
+            }
+        }
+
+        let live_dbfs = if silence_case {
+            -120.0
+        } else {
+            snap.true_peak_dbfs.clamp(-96.0, 6.0)
+        };
+        let live_lvl = if silence_case {
+            0.0
+        } else {
+            ((live_dbfs + 60.0) / 60.0).clamp(0.0, 1.0)
+        };
+
+        let ui_state = StudioUiState {
+            preset_id: preset.id.into(),
+            preset_index: preset_idx,
+            preset_title: preset.title.into(),
+            preset_realm: preset.realm,
+            presentation_mode: eff_mode,
+            has_physical_faceplate: preset.has_physical_faceplate,
+            top_bar_pinned: show_bar,
+            audio_device_label: "System Audio (Default Output)".into(),
+            audio_sources: mock_sources.clone(),
+            audio_active_source_idx: 0,
+            audio_live_dbfs: live_dbfs,
+            audio_live_level_01: live_lvl,
+            audio_stream_active: !silence_case,
+            test_signal_mode: if silence_case {
+                TestSignalMode::Off
+            } else {
+                TestSignalMode::MusicPulse
+            },
+            input_gain_db: 0.0,
+            bar_opacity: if show_bar { 1.0 } else { 0.0 },
+            dsp_bypass: true,
+            ..StudioUiState::default()
+        };
+
+        let (rgba, tel) =
+            renderer.render_offscreen_rgba(w, h, &cam, &snap, |dev, q, enc, view, uw, uh| {
+                if show_bar {
+                    ui.render(dev, q, enc, view, uw, uh, &ui_state, &snap);
+                }
+            })?;
+        let out_path = out_dir.join(filename);
+        SonoraRenderer::save_rgba_png(&out_path, w, h, &rgba)?;
+        println!(
+            "[PASS] TA-E2000 Audit {} (mode={:?}, in={}x{}, out={}x{}, dc={}, tris={}, dbfs={live_dbfs:.1})",
+            out_path.display(),
+            eff_mode,
+            tel.internal_res.0,
+            tel.internal_res.1,
+            tel.output_res.0,
+            tel.output_res.1,
+            tel.draw_calls,
+            tel.triangles
+        );
+    }
+
+    println!(
+        "[PASS] TA-E2000 5x high-res audit renders completed in {:.2}s",
+        t0.elapsed().as_secs_f64()
+    );
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
