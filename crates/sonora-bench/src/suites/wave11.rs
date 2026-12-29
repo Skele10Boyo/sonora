@@ -160,6 +160,7 @@ pub fn verify_catalog_uv_and_tilt_hygiene() -> Result<(), String> {
             || preset.display_kind.is_wave14_stereo_cqt_scope()
             || preset.display_kind.is_wave15_ndsp_console()
             || preset.display_kind.is_wave16_flagship_console()
+            || preset.display_kind.is_wave20_physical_optics()
             || WAVE17A_COHORT_A_IDS.contains(&id)
             || WAVE17B_COHORT_B_IDS.contains(&id);
         if !is_w11 {
@@ -276,9 +277,14 @@ pub fn verify_catalog_uv_and_tilt_hygiene() -> Result<(), String> {
             };
             let has_upper = node_tris.iter().any(|(n, _, _, _)| n.starts_with("Display_Upper"));
             let has_lower = node_tris.iter().any(|(n, _, _, _)| n.starts_with("Display_Lower"));
+            let has_fiber = node_tris.iter().any(|(n, _, _, _)| n.starts_with("Display_Fiber"));
+            let has_tubes = node_tris.iter().any(|(n, _, _, _)| n.starts_with("Display_Tubes"));
             if has_upper && has_lower {
                 check_pair("Display_Upper", "Glass_Upper")?;
                 check_pair("Display_Lower", "Glass_Lower")?;
+            } else if has_fiber && has_tubes {
+                check_pair("Display_Fiber", "Glass_Fiber")?;
+                check_pair("Display_Tubes", "Glass_Tubes")?;
             } else {
                 check_pair("Display_", "Glass_")?;
             }
@@ -288,9 +294,9 @@ pub fn verify_catalog_uv_and_tilt_hygiene() -> Result<(), String> {
         }
     }
 
-    if wave11_checked != 75 || legacy_checked != 0 {
+    if wave11_checked != 79 || legacy_checked != 0 {
         return Err(format!(
-            "UV & Tilt Hygiene Gate cohort split mismatch: got {wave11_checked} strict + {legacy_checked} legacy (expected 75 strict + 0 legacy)"
+            "UV & Tilt Hygiene Gate cohort split mismatch: got {wave11_checked} strict + {legacy_checked} legacy (expected 79 strict + 0 legacy)"
         ));
     }
     println!(

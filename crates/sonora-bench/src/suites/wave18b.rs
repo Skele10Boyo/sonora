@@ -359,8 +359,9 @@ pub fn run_wave18b_suite_gates(
     }
 
     // 5. Vault completeness + Diegetic 12mm callout clamp/zero-overlap + 550ms fade + magnetic detent
-    if filter_vault_presets("", VaultTechFilter::All).len() != 75 {
-        return Err("Ctrl+K Vault failed to index all 75 presets".into());
+    let expected_vault = sonora_presets::PRESET_CATALOG.len();
+    if filter_vault_presets("", VaultTechFilter::All).len() != expected_vault {
+        return Err(format!("Ctrl+K Vault failed to index all {expected_vault} presets"));
     }
     for tf in VaultTechFilter::ALL.into_iter().skip(1) {
         if filter_vault_presets("", tf).is_empty() {
@@ -460,7 +461,7 @@ pub fn run_wave18b_suite_gates(
     }
 
     println!(
-        "[PASS] Wave 18B Gate: SonoraRenderer={field_count} fields (0 new), jitter={max_jitter:.5} px, Kawase1080(luma={kawase_luma_1080:.1}, max={kawase_max_px}, leak=0B), Z-dolly={DRAWER_Z_DOLLY_RATIO}, Vault=75/75"
+        "[PASS] Wave 18B Gate: SonoraRenderer={field_count} fields (0 new), jitter={max_jitter:.5} px, Kawase1080(luma={kawase_luma_1080:.1}, max={kawase_max_px}, leak=0B), Z-dolly={DRAWER_Z_DOLLY_RATIO}, Vault={expected_vault}/{expected_vault}"
     );
     Ok(())
 }

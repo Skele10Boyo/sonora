@@ -593,6 +593,38 @@ pub fn classify_control_name(name: &str) -> Option<ControlAction> {
         Some(ControlAction::ParametricEqBand(3))
     } else if name.starts_with("Button_RollyChoreo") {
         Some(ControlAction::ToggleSurround)
+    } else if name.starts_with("Knob_Tension") {
+        Some(ControlAction::ParametricEqBand(1))
+    } else if name.starts_with("Knob_Field") {
+        Some(ControlAction::ParametricEqBand(3))
+    } else if name.starts_with("Knob_Backlight") {
+        Some(ControlAction::Volume)
+    } else if name.starts_with("Switch_Mode") {
+        Some(ControlAction::ToggleSurround)
+    } else if name.starts_with("Knob_Gain") {
+        Some(ControlAction::Volume)
+    } else if name.starts_with("Knob_Decay") {
+        Some(ControlAction::ParametricEqBand(1))
+    } else if name.starts_with("Knob_PeakHold") {
+        Some(ControlAction::ParametricEqBand(2))
+    } else if name.starts_with("Knob_Range") {
+        Some(ControlAction::ParametricEqBand(3))
+    } else if name.starts_with("Knob_Phase") {
+        Some(ControlAction::ParametricEqBand(0))
+    } else if name.starts_with("Knob_LaserGain") {
+        Some(ControlAction::Volume)
+    } else if name.starts_with("Knob_Damping") {
+        Some(ControlAction::ParametricEqBand(2))
+    } else if name.starts_with("Switch_Harmonic") {
+        Some(ControlAction::ToggleDbfb)
+    } else if name.starts_with("Knob_InputTrim") {
+        Some(ControlAction::Volume)
+    } else if name.starts_with("Knob_FiberClad") {
+        Some(ControlAction::ParametricEqBand(1))
+    } else if name.starts_with("Knob_TubeBias") {
+        Some(ControlAction::ParametricEqBand(3))
+    } else if name.starts_with("Switch_Ballistics") {
+        Some(ControlAction::ToggleSurround)
     } else if name.starts_with("Button_Mode") {
         Some(ControlAction::SelectVenue(SoundfieldVenue::Studio))
     } else if name.starts_with("Button_Peak") {
@@ -601,6 +633,8 @@ pub fn classify_control_name(name: &str) -> Option<ControlAction> {
         Some(ControlAction::RecallEqPreset(1))
     } else if name.starts_with("Button_Eq") {
         Some(ControlAction::EqFlat)
+    } else if name.starts_with("Dial_") {
+        Some(ControlAction::Volume)
     } else {
         None
     }
@@ -866,9 +900,11 @@ pub fn format_control_callout(name: &str, action: ControlAction, norm_val: f32) 
 
     let stripped = name
         .strip_prefix("Knob_")
+        .or_else(|| name.strip_prefix("Dial_"))
         .or_else(|| name.strip_prefix("Fader_"))
         .or_else(|| name.strip_prefix("Touch_"))
         .or_else(|| name.strip_prefix("Button_"))
+        .or_else(|| name.strip_prefix("Switch_"))
         .unwrap_or(name);
     let label = split_camel_upper(stripped);
     let value = match classify_control_widget_kind(name) {
@@ -1427,5 +1463,29 @@ mod tests {
             }
         }
         assert!(done && (cur - 0.5).abs() < 1.0e-5, "reset spring did not converge: cur={cur}, done={done}");
+    }
+
+    #[test]
+    fn wave20_control_names_classify_cleanly() {
+        let presets: [&[&str]; 4] = [
+            &["Knob_Tension", "Knob_Field", "Knob_Backlight", "Switch_Mode"],
+            &["Knob_Gain", "Knob_Decay", "Knob_PeakHold", "Knob_Range"],
+            &["Knob_Phase", "Knob_LaserGain", "Knob_Damping", "Switch_Harmonic"],
+            &["Knob_InputTrim", "Knob_FiberClad", "Knob_TubeBias", "Switch_Ballistics"],
+        ];
+        for names in presets {
+            let mut seen = Vec::new();
+            for &name in names {
+                let action = classify_control_name(name)
+                    .unwrap_or_else(|| panic!("Wave 20 control `{name}` failed classify_control_name"));
+                assert!(
+                    !seen.contains(&action),
+                    "duplicate ControlAction {action:?} inside Wave 20 preset controls {names:?}"
+                );
+                seen.push(action);
+                let (lbl, _val) = format_control_callout(name, action, 0.5);
+                assert!(!lbl.is_empty(), "empty callout label for {name}");
+            }
+        }
     }
 }

@@ -144,6 +144,10 @@ impl SonoraRenderer {
         controller_registry.register(ScopesWave14Provider::new(&device, &audio_group0));
         controller_registry.register(NdspWave15Provider::new(&device, &audio_group0));
         controller_registry.register(Wave16FlagshipProvider::new(&device, &audio_group0));
+        controller_registry.register(crate::controllers::Wave20PhysicalOpticsProvider::new(
+            &device,
+            &audio_group0,
+        ));
         let pbr = PbrSharedPipeline::new(&device, &audio_group0, &ibl);
         let sanctuary_pipe = SanctuaryPipeline::new(&device, &audio_group0, &pbr);
         let wangan_pipe = WanganPipeline::new(&device, &audio_group0, &pbr);
@@ -708,6 +712,13 @@ impl SonoraRenderer {
         }
         if let Some(ref mut ctrl) = self.active_controller {
             ctrl.sync_dsp_state(state);
+        }
+    }
+
+    pub fn sync_ghost_reference(&mut self, ghost: &sonora_core::GhostTonalComparison) {
+        self.controller_registry.set_ghost_reference(*ghost);
+        if let Some(ref mut ctrl) = self.active_controller {
+            ctrl.sync_ghost_reference(ghost);
         }
     }
 

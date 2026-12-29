@@ -9,6 +9,7 @@ pub mod flagship_wave16;
 pub mod mastering_wave09;
 pub mod mastering_wave10;
 pub mod ndsp_wave15;
+pub mod physical_optics_wave20;
 pub mod rta_wave11;
 pub mod rta_wave12;
 pub mod scopes_wave13;
@@ -36,6 +37,10 @@ pub use mastering_wave10::{
     MasteringWave10Pipelines, MasteringWave10Runtime, MasteringWave10Uniform,
 };
 pub use ndsp_wave15::{NdspWave15Controller, NdspWave15Provider, NdspWave15Uniform};
+pub use physical_optics_wave20::{
+    Wave20PhysicalOpticsController, Wave20PhysicalOpticsProvider, Wave20Uniform, W20_DISP_H,
+    W20_DISP_W,
+};
 pub use rta_wave11::{RtaWave11Controller, RtaWave11Provider, RtaWave11Uniform};
 pub use rta_wave12::{RtaWave12Controller, RtaWave12Provider, RtaWave12Uniform};
 pub use scopes_wave13::{ScopesWave13Controller, ScopesWave13Provider, ScopesWave13Uniform};
@@ -471,7 +476,11 @@ impl HardwareDisplayCompute {
             | HardwareDisplayKind::SansuiSe9Servo
             | HardwareDisplayKind::TechnicsSh8066Touch
             | HardwareDisplayKind::KlarkDn60Rt60
-            | HardwareDisplayKind::SonyRollyKinetic => return,
+            | HardwareDisplayKind::SonyRollyKinetic
+            | HardwareDisplayKind::FluidMatrixRta
+            | HardwareDisplayKind::KineticFlipdotRta
+            | HardwareDisplayKind::PhysUltrasonicLevitator
+            | HardwareDisplayKind::OpticsFiberMagiceye => return,
             HardwareDisplayKind::VfdCyanCoral => {
                 (&self.vfd_pipeline, &self.bg_vfd, DISP_W_VFD, DISP_H_VFD)
             }
@@ -552,6 +561,13 @@ mod tests {
         ("harmonic_euler_tonnetz.wgsl", include_str!("../shaders/harmonic_euler_tonnetz.wgsl")),
     ];
 
+    const WAVE20_SHADERS: [(&str, &str); 4] = [
+        ("fluid_matrix_rta.wgsl", include_str!("../shaders/fluid_matrix_rta.wgsl")),
+        ("kinetic_flipdot_rta.wgsl", include_str!("../shaders/kinetic_flipdot_rta.wgsl")),
+        ("phys_ultrasonic_levitator.wgsl", include_str!("../shaders/phys_ultrasonic_levitator.wgsl")),
+        ("optics_fiber_magiceye.wgsl", include_str!("../shaders/optics_fiber_magiceye.wgsl")),
+    ];
+
     const RESERVED_WGSL_IDS: &[&str] = &[
         "sample", "target", "filter", "mod", "ref", "type", "move", "self", "super", "box",
         "final", "macro", "match", "override", "priv", "typeof", "unsized", "virtual", "yield",
@@ -586,5 +602,10 @@ mod tests {
     #[test]
     fn cohort_b_wgsl_has_zero_reserved_word_bindings() {
         assert_no_reserved_word_bindings(&COHORT_B_SHADERS);
+    }
+
+    #[test]
+    fn wave20_wgsl_has_zero_reserved_word_bindings() {
+        assert_no_reserved_word_bindings(&WAVE20_SHADERS);
     }
 }

@@ -1,4 +1,5 @@
 pub mod audio_gpu;
+pub mod controllers;
 pub mod displays;
 pub mod glb_scene;
 pub mod ibl;
@@ -22,7 +23,8 @@ pub use displays::{
     DisplayController, DisplayControllerRegistry, DisplayProvider, HardwareDisplayCompute,
     MasteringWave10Pipelines, MasteringWave10Runtime, MasteringWave10Uniform, RtaWave11Provider,
     RtaWave12Provider, ScopesWave13Provider, ScopesWave14Provider, NdspWave15Provider,
-    Wave16FlagshipProvider, SonyVfdWave01Pipelines, SonyVfdWave01Runtime,
+    Wave16FlagshipProvider, Wave20PhysicalOpticsController, Wave20PhysicalOpticsProvider,
+    SonyVfdWave01Pipelines, SonyVfdWave01Runtime,
     SonyVfdWave02Pipelines, SonyVfdWave02Runtime, SonyWave01VfdUniform, SonyWave02VfdUniform, VfdOverlayUniform,
     BEZEL_SAFE_INSET_PX,
 };

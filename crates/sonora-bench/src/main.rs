@@ -114,6 +114,10 @@ struct Cli {
     /// Run Wave 19 DVR, Ghost Reference DNA & Watchmaker Exploded CAD gates and export 1080p + 32:9 showcase PNGs.
     #[arg(long)]
     wave19_renders: bool,
+
+    /// Run Wave 20 Physical-Optics & Electro-Fluidic Quartet renders (8x 1920x1080 Tripod + Askew PNGs).
+    #[arg(long)]
+    wave20_renders: bool,
 }
 
 fn main() {
@@ -312,7 +316,15 @@ fn main() {
         }
     }
 
+    if cli.wave20_renders {
+        ran_any = true;
+        if let Err(err) = sonora_bench::render_wave20_audit_pngs() {
+            eprintln!("[FAIL] {err}");
+            std::process::exit(1);
+        }
+    }
+
     if !ran_any {
-        println!("Run with --fuzz-audio, --verify-f3, --verify-f4 [--soak] [--snapshots], --wave01-renders .. --wave16-renders, --wave17a-renders, --wave17b-renders, --wave18a-renders, --wave18b-renders, --wave19-renders.");
+        println!("Run with --fuzz-audio, --verify-f3, --verify-f4 [--soak] [--snapshots], --wave01-renders .. --wave16-renders, --wave17a-renders, --wave17b-renders, --wave18a-renders, --wave18b-renders, --wave19-renders, --wave20-renders.");
     }
 }

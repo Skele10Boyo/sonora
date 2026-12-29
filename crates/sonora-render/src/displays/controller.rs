@@ -2,7 +2,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use sonora_core::{
-    AudioFrameSnapshot, DspChainState, HardwareDisplayKind, PresetParamValue,
+    AudioFrameSnapshot, DspChainState, GhostTonalComparison, HardwareDisplayKind,
+    PresetParamValue,
 };
 
 use crate::audio_gpu::AudioGroup0Resources;
@@ -51,6 +52,9 @@ pub trait DisplayController: Send {
     /// Optional inline mastering DSP state sync (bypass, DBFB, soundfield, EQ).
     fn sync_dsp_state(&mut self, _state: &DspChainState) {}
 
+    /// Optional loudness-matched Ghost Reference DNA overlay sync (`Ctrl+R` / `Shift+R`).
+    fn sync_ghost_reference(&mut self, _ghost: &GhostTonalComparison) {}
+
     /// Optional master volume / attenuator normalization (`[0..1]`).
     fn set_master_volume_norm(&mut self, _norm: f32) {}
 
@@ -84,11 +88,16 @@ pub trait DisplayProvider: Send + Sync {
 pub struct DisplayControllerRegistry {
     providers: Vec<Arc<dyn DisplayProvider>>,
     route_cache: HashMap<HardwareDisplayKind, usize>,
+    last_ghost_ref: GhostTonalComparison,
 }
 
 impl DisplayControllerRegistry {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn set_ghost_reference(&mut self, ghost: GhostTonalComparison) {
+        self.last_ghost_ref = ghost;
     }
 
     pub fn register<P: DisplayProvider + 'static>(&mut self, provider: P) {
@@ -118,6 +127,8 @@ impl DisplayControllerRegistry {
             found
         };
         let provider = self.providers.get(provider_idx)?;
-        Some(provider.create_controller(device, queue, audio_group0, kind))
+        let mut ctrl = provider.create_controller(device, queue, audio_group0, kind);
+        ctrl.sync_ghost_reference(&self.last_ghost_ref);
+        Some(ctrl)
     }
 }

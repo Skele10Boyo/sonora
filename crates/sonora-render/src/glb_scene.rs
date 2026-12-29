@@ -818,8 +818,12 @@ impl GlbScene {
         let Some(&node_idx) = self.node_lookup.get(&node_name) else {
             return;
         };
-        if node_name.starts_with("Knob_") {
+        if node_name.starts_with("Knob_") || node_name.starts_with("Dial_") {
             self.nodes[node_idx].local_rotation = Quat::from_rotation_z((v - 0.5) * 4.5);
+            self.upload_node_record(queue, node_idx, Some(if active { 1.0 } else { 0.0 }));
+        } else if node_name.starts_with("Switch_") {
+            self.nodes[node_idx].local_rotation =
+                Quat::from_rotation_z(if active || v >= 0.5 { 0.42 } else { -0.42 });
             self.upload_node_record(queue, node_idx, Some(if active { 1.0 } else { 0.0 }));
         } else if node_name.starts_with("Fader_") {
             let is_micro = node_name
@@ -1258,7 +1262,9 @@ impl PbrSharedPipeline {
                 && !mesh_name_lower.contains("button")
                 && !mesh_name_lower.contains("fader")
                 && !mesh_name_lower.contains("keypad")
-                && !mesh_name_lower.contains("emitter");
+                && !mesh_name_lower.contains("emitter")
+                && !mesh_name_lower.contains("switch")
+                && !mesh_name_lower.contains("dial");
 
             let indices = if can_split_baked_bench {
                 if let Some((body_idx, slab_idx)) = split_baked_bench_slab(&positions, &raw_indices)
@@ -1350,7 +1356,11 @@ impl PbrSharedPipeline {
                     && !is_liquid_mercury
                     && !is_plinth_inst
                     && (raw.name.starts_with("Knob_")
+                        || raw.name.starts_with("Switch_")
+                        || raw.name.starts_with("Dial_")
                         || mesh_name_lower.contains("knob")
+                        || mesh_name_lower.contains("switch")
+                        || mesh_name_lower.contains("dial")
                         || mesh_name_lower.contains("jog")
                         || mesh_name_lower.contains("encoder"));
                 let (role, r_outer) = if is_plinth_inst {

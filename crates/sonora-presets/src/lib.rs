@@ -1002,6 +1002,86 @@ pub const WAVE16_FLAGSHIP_IDS: [&str; 5] = [
     "sony-rolly-kinetic",
 ];
 
+const FLUID_MATRIX_RTA_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "surface_tension",
+        label: "Surface Tension",
+        kind: PresetParamKind::FloatSlider { min: 0.15, max: 1.00, default: 0.56, step: 0.02, unit: "" },
+    },
+    PresetParamDescriptor {
+        id: "magnetic_pinch",
+        label: "Magnetic Pinch",
+        kind: PresetParamKind::FloatSlider { min: 0.15, max: 1.00, default: 0.62, step: 0.02, unit: "" },
+    },
+    PresetParamDescriptor {
+        id: "cell_kelvin",
+        label: "Cell Kelvin",
+        kind: PresetParamKind::FloatSlider { min: 2400.0, max: 4200.0, default: 2700.0, step: 50.0, unit: "K" },
+    },
+];
+
+const KINETIC_FLIPDOT_RTA_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "graze_intensity",
+        label: "Graze Intensity",
+        kind: PresetParamKind::FloatSlider { min: 0.35, max: 1.65, default: 1.00, step: 0.05, unit: "x" },
+    },
+    PresetParamDescriptor {
+        id: "flip_velocity",
+        label: "Flip Velocity",
+        kind: PresetParamKind::FloatSlider { min: 0.40, max: 1.80, default: 1.00, step: 0.05, unit: "x" },
+    },
+    PresetParamDescriptor {
+        id: "gold_anisotropy",
+        label: "Gold Anisotropy",
+        kind: PresetParamKind::FloatSlider { min: 0.15, max: 1.00, default: 0.68, step: 0.02, unit: "" },
+    },
+];
+
+const PHYS_ULTRASONIC_LEVITATOR_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "node_stiffness",
+        label: "Node Stiffness",
+        kind: PresetParamKind::FloatSlider { min: 0.25, max: 1.80, default: 1.00, step: 0.05, unit: "x" },
+    },
+    PresetParamDescriptor {
+        id: "laser_sheet_gain",
+        label: "Laser Sheet Gain",
+        kind: PresetParamKind::FloatSlider { min: 0.35, max: 1.75, default: 1.05, step: 0.05, unit: "x" },
+    },
+    PresetParamDescriptor {
+        id: "standing_mist",
+        label: "Standing Mist",
+        kind: PresetParamKind::FloatSlider { min: 0.10, max: 1.00, default: 0.54, step: 0.02, unit: "" },
+    },
+];
+
+const OPTICS_FIBER_MAGICEYE_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "fiber_pitch",
+        label: "Fiber Pitch",
+        kind: PresetParamKind::FloatSlider { min: 0.35, max: 1.65, default: 1.00, step: 0.05, unit: "x" },
+    },
+    PresetParamDescriptor {
+        id: "phosphor_persistence",
+        label: "Phosphor Persistence",
+        kind: PresetParamKind::FloatSlider { min: 80.0, max: 900.0, default: 320.0, step: 20.0, unit: "ms" },
+    },
+    PresetParamDescriptor {
+        id: "heater_glow",
+        label: "Heater Glow",
+        kind: PresetParamKind::FloatSlider { min: 0.20, max: 1.50, default: 0.88, step: 0.04, unit: "x" },
+    },
+];
+
+/// Wave 20 Physical-Optics & Electro-Fluidic Hardware Quartet (75 -> 79 strict presets).
+pub const WAVE20_PHYSICAL_OPTICS_IDS: [&str; 4] = [
+    "fluid-matrix-rta",
+    "kinetic-flipdot-rta",
+    "phys-ultrasonic-levitator",
+    "optics-fiber-magiceye",
+];
+
 /// Diagnostic showcase kept available strictly for Stage F3's verification test harness.
 /// Intentionally excluded from the user-facing `PRESET_CATALOG`.
 pub const F3_DIAGNOSTIC_PRESET: PresetMetadata = PresetMetadata {
@@ -2649,6 +2729,90 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         bounds: DECK_BOUNDS,
         params: SONY_ROLLY_PARAMS,
     },
+    PresetMetadata {
+        id: "fluid-matrix-rta",
+        title: "Ferrofluid Matrix Cell RTA",
+        subtitle: "24-Coil Magnetic Ferrofluid · 2700K Alabaster Cell & Walnut Cheeks",
+        realm: VisualRealm::KineticPhysics,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::FluidMatrixRta,
+        glb_path: Some("assets/models/fluid_matrix_rta.glb"),
+        material_set: "obsidian_walnut_ferrofluid",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.002, 0.008),
+            yaw_rad: 0.07,
+            pitch_rad: -0.11,
+            distance: 0.64,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: FLUID_MATRIX_RTA_PARAMS,
+    },
+    PresetMetadata {
+        id: "kinetic-flipdot-rta",
+        title: "AlfaZeta Flip-Dot Console",
+        subtitle: "48x20 Bistable 24k Gold & Vermilion Discs · 3400K Grazing Shadow-Box",
+        realm: VisualRealm::KineticPhysics,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::KineticFlipdotRta,
+        glb_path: Some("assets/models/kinetic_flipdot_rta.glb"),
+        material_set: "charcoal_titanium_flipdot",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.002, 0.008),
+            yaw_rad: 0.07,
+            pitch_rad: -0.11,
+            distance: 0.68,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: KINETIC_FLIPDOT_RTA_PARAMS,
+    },
+    PresetMetadata {
+        id: "phys-ultrasonic-levitator",
+        title: "40 kHz Ultrasonic Levitator",
+        subtitle: "Phased Piezo Towers · Levitating Microspheres & 488/594nm Laser Sheets",
+        realm: VisualRealm::HarmonicOptics,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::PhysUltrasonicLevitator,
+        glb_path: Some("assets/models/phys_ultrasonic_levitator.glb"),
+        material_set: "noir_titanium_brass_optics",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.002, 0.006),
+            yaw_rad: 0.07,
+            pitch_rad: -0.12,
+            distance: 0.68,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: PHYS_ULTRASONIC_LEVITATOR_PARAMS,
+    },
+    PresetMetadata {
+        id: "optics-fiber-magiceye",
+        title: "Schott Fiber & EM84 Bridge",
+        subtitle: "Coherent Hex Fiber Taper · Quad P31 Magic-Eye Tubes & Santos Rosewood",
+        realm: VisualRealm::OpticalShaders,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::OpticsFiberMagiceye,
+        glb_path: Some("assets/models/optics_fiber_magiceye.glb"),
+        material_set: "champagne_rosewood_schott",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.002, 0.008),
+            yaw_rad: 0.07,
+            pitch_rad: -0.11,
+            distance: 0.70,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: OPTICS_FIBER_MAGICEYE_PARAMS,
+    },
 ];
 
 pub fn presets_in_realm(realm: VisualRealm) -> Vec<&'static PresetMetadata> {
@@ -2666,7 +2830,7 @@ mod tests {
 
     #[test]
     fn catalog_exposes_seventy_five_bespoke_presets_without_diagnostic_placeholders() {
-        assert_eq!(PRESET_CATALOG.len(), 75, "expected 75 active bespoke presets");
+        assert_eq!(PRESET_CATALOG.len(), 79, "expected 79 active bespoke presets");
         for id in F4_GOLDEN_IDS {
             assert!(
                 find_preset_by_id(id).is_some(),
@@ -2785,6 +2949,15 @@ mod tests {
                 p.params.len(),
                 3,
                 "Wave 16 preset {id} must declare exactly 3 functional Shift+A params"
+            );
+        }
+        for id in WAVE20_PHYSICAL_OPTICS_IDS {
+            let p = find_preset_by_id(id)
+                .unwrap_or_else(|| panic!("missing Wave 20 Physical-Optics preset {id}"));
+            assert_eq!(
+                p.params.len(),
+                3,
+                "Wave 20 preset {id} must declare exactly 3 functional Shift+A params"
             );
         }
         assert_eq!(WAVE17A_COHORT_A_IDS.len(), 23);

@@ -138,6 +138,10 @@ pub enum HardwareDisplayKind {
     TechnicsSh8066Touch,
     KlarkDn60Rt60,
     SonyRollyKinetic,
+    FluidMatrixRta,
+    KineticFlipdotRta,
+    PhysUltrasonicLevitator,
+    OpticsFiberMagiceye,
 }
 
 impl HardwareDisplayKind {
@@ -301,6 +305,16 @@ impl HardwareDisplayKind {
                 | Self::TechnicsSh8066Touch
                 | Self::KlarkDn60Rt60
                 | Self::SonyRollyKinetic
+        )
+    }
+
+    pub const fn is_wave20_physical_optics(self) -> bool {
+        matches!(
+            self,
+            Self::FluidMatrixRta
+                | Self::KineticFlipdotRta
+                | Self::PhysUltrasonicLevitator
+                | Self::OpticsFiberMagiceye
         )
     }
 }

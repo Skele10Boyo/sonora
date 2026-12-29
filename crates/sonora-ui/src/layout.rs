@@ -154,7 +154,8 @@ pub fn classify_preset_display_tech(preset: &PresetMetadata) -> VaultTechFilter 
         | HardwareDisplayKind::KlarkDn60Rt60
         | HardwareDisplayKind::SansuiSe9Servo
         | HardwareDisplayKind::RtaDieterBraun31
-        | HardwareDisplayKind::MasteringMultibandCorrelometer => VaultTechFilter::Led,
+        | HardwareDisplayKind::MasteringMultibandCorrelometer
+        | HardwareDisplayKind::KineticFlipdotRta => VaultTechFilter::Led,
         HardwareDisplayKind::VfdCyanCoral
         | HardwareDisplayKind::VfdStrD2020
         | HardwareDisplayKind::VfdTaE1000Esd
@@ -183,7 +184,11 @@ pub fn classify_preset_display_tech(preset: &PresetMetadata) -> VaultTechFilter 
         | HardwareDisplayKind::VfdCarJdmTower
         | HardwareDisplayKind::VfdWanganCockpit2Din
         | HardwareDisplayKind::RtaClassicHifiVfd24
-        | HardwareDisplayKind::RtaTungsten48Tube => VaultTechFilter::Vfd,
+        | HardwareDisplayKind::RtaTungsten48Tube
+        | HardwareDisplayKind::OpticsFiberMagiceye => VaultTechFilter::Vfd,
+        HardwareDisplayKind::FluidMatrixRta | HardwareDisplayKind::PhysUltrasonicLevitator => {
+            VaultTechFilter::Hdr
+        }
         _ => VaultTechFilter::Hdr,
     }
 }
@@ -225,6 +230,8 @@ pub fn preset_wave_tag(index: usize) -> &'static str {
         "W15"
     } else if dk.is_wave16_flagship_console() {
         "W16"
+    } else if dk.is_wave20_physical_optics() {
+        "W20"
     } else {
         "REF"
     }
@@ -1427,7 +1434,7 @@ mod tests {
     #[test]
     fn vault_indexes_all_75_presets_and_fuzzy_searches() {
         let all = filter_vault_presets("", VaultTechFilter::All);
-        assert_eq!(all.len(), 75);
+        assert_eq!(all.len(), 79);
         for f in VaultTechFilter::ALL.into_iter().skip(1) {
             let sub = filter_vault_presets("", f);
             assert!(!sub.is_empty(), "expected non-empty Vault filter {f:?}");

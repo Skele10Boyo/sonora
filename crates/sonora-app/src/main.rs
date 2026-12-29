@@ -1192,6 +1192,7 @@ impl ApplicationHandler for SonoraWinitApp {
                 };
                 st.ui_state.dvr = st.dvr.timeline_view(st.ui_state.dvr.hover_datum_zone);
                 st.ui_state.ghost_ref = st.ghost_ref.evaluate(&active_snap);
+                st.renderer.sync_ghost_reference(&st.ui_state.ghost_ref);
 
                 st.ui_state.tick_ui(dt);
                 let dsp_state = st.audio.dsp_command().snapshot_state();

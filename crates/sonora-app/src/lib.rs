@@ -162,6 +162,7 @@ impl SonoraApp {
 
     pub fn sync_renderer_params(&self, renderer: &mut SonoraRenderer) {
         renderer.apply_preset_params(&self.active_param_values);
+        renderer.sync_ghost_reference(&self.ui_state.ghost_ref);
     }
 
     pub fn dsp_command(&self) -> DspCommandHandle {
