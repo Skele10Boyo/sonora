@@ -133,6 +133,11 @@ pub enum HardwareDisplayKind {
     NdspOvertones,
     NdspIso226,
     NdspTransient,
+    SonyUp897Thermal,
+    SansuiSe9Servo,
+    TechnicsSh8066Touch,
+    KlarkDn60Rt60,
+    SonyRollyKinetic,
 }
 
 impl HardwareDisplayKind {
@@ -285,6 +290,17 @@ impl HardwareDisplayKind {
                 | Self::NdspOvertones
                 | Self::NdspIso226
                 | Self::NdspTransient
+        )
+    }
+
+    pub const fn is_wave16_flagship_console(self) -> bool {
+        matches!(
+            self,
+            Self::SonyUp897Thermal
+                | Self::SansuiSe9Servo
+                | Self::TechnicsSh8066Touch
+                | Self::KlarkDn60Rt60
+                | Self::SonyRollyKinetic
         )
     }
 }

@@ -533,6 +533,66 @@ pub fn classify_control_name(name: &str) -> Option<ControlAction> {
         Some(ControlAction::Volume)
     } else if name.starts_with("Button_TrReset") {
         Some(ControlAction::EqFlat)
+    } else if name.starts_with("Knob_Up897Contrast") {
+        Some(ControlAction::ParametricEqBand(0))
+    } else if name.starts_with("Knob_Up897Scroll") {
+        Some(ControlAction::ParametricEqBand(1))
+    } else if name.starts_with("Knob_Up897Gamma") {
+        Some(ControlAction::Volume)
+    } else if name.starts_with("Button_Up897Feed") {
+        Some(ControlAction::ToggleDbfb)
+    } else if name.starts_with("Button_Up897Invert") {
+        Some(ControlAction::ToggleSurround)
+    } else if name.starts_with("Knob_Se9Output") {
+        Some(ControlAction::Volume)
+    } else if name.starts_with("Knob_Se9Pink") {
+        Some(ControlAction::ParametricEqBand(2))
+    } else if name.starts_with("Button_Se9AutoComp") {
+        Some(ControlAction::ToggleSurround)
+    } else if name.starts_with("Touch_Sh8066Low") {
+        Some(ControlAction::GraphicEqBand(1))
+    } else if name.starts_with("Touch_Sh8066LoMid") {
+        Some(ControlAction::GraphicEqBand(3))
+    } else if name.starts_with("Touch_Sh8066HiMid") {
+        Some(ControlAction::GraphicEqBand(6))
+    } else if name.starts_with("Touch_Sh8066High") {
+        Some(ControlAction::GraphicEqBand(8))
+    } else if let Some(rest) = name.strip_prefix("Button_Sh8066Mem") {
+        rest.parse::<u8>()
+            .ok()
+            .and_then(|n| (1..=8).contains(&n).then_some(ControlAction::RecallEqPreset((n - 1).min(6))))
+    } else if name.starts_with("Button_Sh8066EqPlus") {
+        Some(ControlAction::ToggleDbfb)
+    } else if name.starts_with("Button_Sh8066Spectrum") {
+        Some(ControlAction::ToggleSurround)
+    } else if name.starts_with("Button_Sh8066Display") {
+        Some(ControlAction::EqFlat)
+    } else if name.starts_with("Knob_Sh8066MicAtt") {
+        Some(ControlAction::Volume)
+    } else if name.starts_with("Knob_Dn60Response") {
+        Some(ControlAction::ParametricEqBand(1))
+    } else if name.starts_with("Knob_Dn60Scale") {
+        Some(ControlAction::ParametricEqBand(2))
+    } else if name.starts_with("Knob_Dn60RefDb") {
+        Some(ControlAction::Volume)
+    } else if name.starts_with("Button_Dn60MemA") {
+        Some(ControlAction::RecallEqPreset(0))
+    } else if name.starts_with("Button_Dn60MemB") {
+        Some(ControlAction::RecallEqPreset(1))
+    } else if name.starts_with("Button_Dn60MemC") {
+        Some(ControlAction::RecallEqPreset(2))
+    } else if name.starts_with("Button_Dn60PkHold") {
+        Some(ControlAction::ToggleDbfb)
+    } else if name.starts_with("Button_Dn60Rt60") {
+        Some(ControlAction::ToggleSurround)
+    } else if name.starts_with("Knob_RollyWingSpan") {
+        Some(ControlAction::ParametricEqBand(0))
+    } else if name.starts_with("Knob_RollySens") {
+        Some(ControlAction::Volume)
+    } else if name.starts_with("Knob_RollyRingMode") {
+        Some(ControlAction::ParametricEqBand(3))
+    } else if name.starts_with("Button_RollyChoreo") {
+        Some(ControlAction::ToggleSurround)
     } else if name.starts_with("Button_Mode") {
         Some(ControlAction::SelectVenue(SoundfieldVenue::Studio))
     } else if name.starts_with("Button_Peak") {
@@ -819,5 +879,40 @@ mod tests {
         assert_eq!(classify_control_name("Knob_TrRelease"), Some(ControlAction::ParametricEqBand(3)));
         assert_eq!(classify_control_name("Knob_TrRatio"), Some(ControlAction::Volume));
         assert_eq!(classify_control_name("Button_TrReset"), Some(ControlAction::EqFlat));
+    }
+
+    #[test]
+    fn wave16_control_names_classify_cleanly() {
+        assert_eq!(classify_control_name("Knob_Up897Contrast"), Some(ControlAction::ParametricEqBand(0)));
+        assert_eq!(classify_control_name("Knob_Up897Scroll"), Some(ControlAction::ParametricEqBand(1)));
+        assert_eq!(classify_control_name("Knob_Up897Gamma"), Some(ControlAction::Volume));
+        assert_eq!(classify_control_name("Button_Up897Feed"), Some(ControlAction::ToggleDbfb));
+        assert_eq!(classify_control_name("Button_Up897Invert"), Some(ControlAction::ToggleSurround));
+        assert_eq!(classify_control_name("Knob_Se9Output"), Some(ControlAction::Volume));
+        assert_eq!(classify_control_name("Knob_Se9Pink"), Some(ControlAction::ParametricEqBand(2)));
+        assert_eq!(classify_control_name("Button_Se9AutoComp"), Some(ControlAction::ToggleSurround));
+        assert_eq!(classify_control_name("Button_Defeat"), Some(ControlAction::ToggleBypass));
+        assert_eq!(classify_control_name("Touch_Sh8066Low"), Some(ControlAction::GraphicEqBand(1)));
+        assert_eq!(classify_control_name("Touch_Sh8066LoMid"), Some(ControlAction::GraphicEqBand(3)));
+        assert_eq!(classify_control_name("Touch_Sh8066HiMid"), Some(ControlAction::GraphicEqBand(6)));
+        assert_eq!(classify_control_name("Touch_Sh8066High"), Some(ControlAction::GraphicEqBand(8)));
+        assert_eq!(classify_control_name("Button_Sh8066Mem1"), Some(ControlAction::RecallEqPreset(0)));
+        assert_eq!(classify_control_name("Button_Sh8066Mem8"), Some(ControlAction::RecallEqPreset(6)));
+        assert_eq!(classify_control_name("Button_Sh8066EqPlus"), Some(ControlAction::ToggleDbfb));
+        assert_eq!(classify_control_name("Button_Sh8066Spectrum"), Some(ControlAction::ToggleSurround));
+        assert_eq!(classify_control_name("Button_Sh8066Display"), Some(ControlAction::EqFlat));
+        assert_eq!(classify_control_name("Knob_Sh8066MicAtt"), Some(ControlAction::Volume));
+        assert_eq!(classify_control_name("Knob_Dn60Response"), Some(ControlAction::ParametricEqBand(1)));
+        assert_eq!(classify_control_name("Knob_Dn60Scale"), Some(ControlAction::ParametricEqBand(2)));
+        assert_eq!(classify_control_name("Knob_Dn60RefDb"), Some(ControlAction::Volume));
+        assert_eq!(classify_control_name("Button_Dn60MemA"), Some(ControlAction::RecallEqPreset(0)));
+        assert_eq!(classify_control_name("Button_Dn60MemB"), Some(ControlAction::RecallEqPreset(1)));
+        assert_eq!(classify_control_name("Button_Dn60MemC"), Some(ControlAction::RecallEqPreset(2)));
+        assert_eq!(classify_control_name("Button_Dn60PkHold"), Some(ControlAction::ToggleDbfb));
+        assert_eq!(classify_control_name("Button_Dn60Rt60"), Some(ControlAction::ToggleSurround));
+        assert_eq!(classify_control_name("Knob_RollyWingSpan"), Some(ControlAction::ParametricEqBand(0)));
+        assert_eq!(classify_control_name("Knob_RollySens"), Some(ControlAction::Volume));
+        assert_eq!(classify_control_name("Knob_RollyRingMode"), Some(ControlAction::ParametricEqBand(3)));
+        assert_eq!(classify_control_name("Button_RollyChoreo"), Some(ControlAction::ToggleSurround));
     }
 }

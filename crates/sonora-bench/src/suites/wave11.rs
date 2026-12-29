@@ -181,7 +181,8 @@ pub fn verify_catalog_uv_and_tilt_hygiene() -> Result<(), String> {
             || preset.display_kind.is_wave12_rta_sculpture()
             || preset.display_kind.is_wave13_stereo_scope()
             || preset.display_kind.is_wave14_stereo_cqt_scope()
-            || preset.display_kind.is_wave15_ndsp_console();
+            || preset.display_kind.is_wave15_ndsp_console()
+            || preset.display_kind.is_wave16_flagship_console();
 
         for mesh in doc.meshes() {
             let mesh_name = mesh.name().unwrap_or("");

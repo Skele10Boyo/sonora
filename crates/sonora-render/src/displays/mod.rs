@@ -5,6 +5,7 @@ pub mod car_vfd_wave06;
 pub mod car_vfd_wave07;
 pub mod car_vfd_wave08;
 pub mod controller;
+pub mod flagship_wave16;
 pub mod mastering_wave09;
 pub mod mastering_wave10;
 pub mod ndsp_wave15;
@@ -24,6 +25,9 @@ pub use car_vfd_wave08::{CarVfdWave08Pipelines, CarVfdWave08Runtime, CarWave08Vf
 pub use controller::{
     DiegeticBounceLight, DisplayController, DisplayControllerRegistry, DisplayProvider,
     BEZEL_SAFE_INSET_PX,
+};
+pub use flagship_wave16::{
+    Wave16FlagshipController, Wave16FlagshipProvider, Wave16FlagshipUniform,
 };
 pub use mastering_wave09::{
     MasteringWave09Pipelines, MasteringWave09Runtime, MasteringWave09Uniform,
@@ -404,7 +408,12 @@ impl HardwareDisplayCompute {
             | HardwareDisplayKind::NdspWaterfall
             | HardwareDisplayKind::NdspOvertones
             | HardwareDisplayKind::NdspIso226
-            | HardwareDisplayKind::NdspTransient => return,
+            | HardwareDisplayKind::NdspTransient
+            | HardwareDisplayKind::SonyUp897Thermal
+            | HardwareDisplayKind::SansuiSe9Servo
+            | HardwareDisplayKind::TechnicsSh8066Touch
+            | HardwareDisplayKind::KlarkDn60Rt60
+            | HardwareDisplayKind::SonyRollyKinetic => return,
             HardwareDisplayKind::VfdCyanCoral => {
                 (&self.vfd_pipeline, &self.bg_vfd, DISP_W_VFD, DISP_H_VFD)
             }

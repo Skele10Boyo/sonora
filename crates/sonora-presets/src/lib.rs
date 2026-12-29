@@ -694,6 +694,114 @@ pub const WAVE15_NDSP_IDS: [&str; 5] = [
     "ndsp-transient",
 ];
 
+const UP897_POLARITY_OPTS: &[&str] = &["Paper", "Film"];
+const SONY_UP897_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "up897_char_contrast",
+        label: "Char Contrast",
+        kind: PresetParamKind::FloatSlider { min: 0.55, max: 2.10, default: 1.25, step: 0.05, unit: "x" },
+    },
+    PresetParamDescriptor {
+        id: "up897_scroll_rate",
+        label: "Scroll Rate",
+        kind: PresetParamKind::FloatSlider { min: 0.35, max: 2.20, default: 1.00, step: 0.05, unit: "x" },
+    },
+    PresetParamDescriptor {
+        id: "up897_polarity",
+        label: "Polarity",
+        kind: PresetParamKind::ChoiceEnum { options: UP897_POLARITY_OPTS, default_index: 0 },
+    },
+];
+
+const SE9_CURVE_OPTS: &[&str] = &["Flat", "Room-Comp", "Loudness", "JDM"];
+const SE9_STEP_OPTS: &[&str] = &["1 dB", "2 dB", "3 dB"];
+const SANSUI_SE9_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "se9_curve_mode",
+        label: "Compu Target",
+        kind: PresetParamKind::ChoiceEnum { options: SE9_CURVE_OPTS, default_index: 2 },
+    },
+    PresetParamDescriptor {
+        id: "se9_step_db",
+        label: "RTA Step",
+        kind: PresetParamKind::ChoiceEnum { options: SE9_STEP_OPTS, default_index: 0 },
+    },
+    PresetParamDescriptor {
+        id: "se9_mesh_glow",
+        label: "Mesh Glow",
+        kind: PresetParamKind::FloatSlider { min: 0.40, max: 1.80, default: 1.00, step: 0.05, unit: "x" },
+    },
+];
+
+const SH8066_CURVE_OPTS: &[&str] = &["Flat", "Vocal", "Warm", "Air"];
+const SH8066_WIN_OPTS: &[&str] = &["20 dB", "30 dB", "45 dB"];
+const TECHNICS_SH8066_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "sh8066_curve_preset",
+        label: "Touch Curve",
+        kind: PresetParamKind::ChoiceEnum { options: SH8066_CURVE_OPTS, default_index: 1 },
+    },
+    PresetParamDescriptor {
+        id: "sh8066_eq_blend",
+        label: "EQ-Plus Blend",
+        kind: PresetParamKind::FloatSlider { min: 0.00, max: 1.00, default: 0.55, step: 0.05, unit: "" },
+    },
+    PresetParamDescriptor {
+        id: "sh8066_dyn_window",
+        label: "Range Window",
+        kind: PresetParamKind::ChoiceEnum { options: SH8066_WIN_OPTS, default_index: 1 },
+    },
+];
+
+const DN60_BALL_OPTS: &[&str] = &["Fast", "RMS Slow", "RT60 Audit"];
+const DN60_SCALE_OPTS: &[&str] = &["1 dB/div", "2 dB/div"];
+const DN60_WEIGHT_OPTS: &[&str] = &["Flat", "A-Weight"];
+const KLARK_DN60_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "dn60_ballistics",
+        label: "Ballistics",
+        kind: PresetParamKind::ChoiceEnum { options: DN60_BALL_OPTS, default_index: 1 },
+    },
+    PresetParamDescriptor {
+        id: "dn60_scale_div",
+        label: "dB Scale",
+        kind: PresetParamKind::ChoiceEnum { options: DN60_SCALE_OPTS, default_index: 0 },
+    },
+    PresetParamDescriptor {
+        id: "dn60_a_weight",
+        label: "Weighting",
+        kind: PresetParamKind::ChoiceEnum { options: DN60_WEIGHT_OPTS, default_index: 0 },
+    },
+];
+
+const ROLLY_PALETTE_OPTS: &[&str] = &["Cold White", "Cyan-Violet", "Warm Gold"];
+const SONY_ROLLY_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "rolly_wing_gain",
+        label: "Wing Gain",
+        kind: PresetParamKind::FloatSlider { min: 0.40, max: 2.00, default: 1.15, step: 0.05, unit: "x" },
+    },
+    PresetParamDescriptor {
+        id: "rolly_oel_palette",
+        label: "OEL Palette",
+        kind: PresetParamKind::ChoiceEnum { options: ROLLY_PALETTE_OPTS, default_index: 0 },
+    },
+    PresetParamDescriptor {
+        id: "rolly_ring_focus",
+        label: "Ring Focus",
+        kind: PresetParamKind::FloatSlider { min: 0.00, max: 1.00, default: 0.45, step: 0.05, unit: "" },
+    },
+];
+
+/// Wave 16 Group 03E Flagship — Cunning Hardware, Motorized/Touch EQ & Kinetic Spectrum Consoles.
+pub const WAVE16_FLAGSHIP_IDS: [&str; 5] = [
+    "sony-up897-thermal",
+    "sansui-se9-servo",
+    "technics-sh8066-touch",
+    "klark-dn60-rt60",
+    "sony-rolly-kinetic",
+];
+
 /// Diagnostic showcase kept available strictly for Stage F3's verification test harness.
 /// Intentionally excluded from the user-facing `PRESET_CATALOG`.
 pub const F3_DIAGNOSTIC_PRESET: PresetMetadata = PresetMetadata {
@@ -2236,6 +2344,111 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         bounds: DECK_BOUNDS,
         params: NDSP_TRANSIENT_PARAMS,
     },
+    PresetMetadata {
+        id: "sony-up897-thermal",
+        title: "Sony UP-897MD Thermal",
+        subtitle: "Medical Thermal Sonogram Printer · 64-Band CQT Paper & Live RTA",
+        realm: VisualRealm::LabMastering,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::SonyUp897Thermal,
+        glb_path: Some("assets/models/sony-up897-thermal.glb"),
+        material_set: "medical_offwhite_charcoal",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.004, 0.008),
+            yaw_rad: 0.07,
+            pitch_rad: -0.11,
+            distance: 0.58,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: SONY_UP897_PARAMS,
+    },
+    PresetMetadata {
+        id: "sansui-se9-servo",
+        title: "Sansui SE-9 Compu-EQ",
+        subtitle: "Brushed Silver JDM · 16 Motorized L/R Faders & ZnO VFD Analyzer",
+        realm: VisualRealm::SonyEsHeritage,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::SansuiSe9Servo,
+        glb_path: Some("assets/models/sansui-se9-servo.glb"),
+        material_set: "brushed_silver_jdm",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.002, 0.008),
+            yaw_rad: 0.07,
+            pitch_rad: -0.10,
+            distance: 0.68,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: SANSUI_SE9_PARAMS,
+    },
+    PresetMetadata {
+        id: "technics-sh8066-touch",
+        title: "Technics SH-8066 Touch",
+        subtitle: "Satin Gunmetal JDM · 24-Band FL & 12×13 Direct-Touch EQ Matrix",
+        realm: VisualRealm::LabMastering,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::TechnicsSh8066Touch,
+        glb_path: Some("assets/models/technics-sh8066-touch.glb"),
+        material_set: "satin_gunmetal_champagne",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.002, 0.008),
+            yaw_rad: 0.07,
+            pitch_rad: -0.10,
+            distance: 0.68,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: TECHNICS_SH8066_PARAMS,
+    },
+    PresetMetadata {
+        id: "klark-dn60-rt60",
+        title: "Klark Teknik DN60 RT60",
+        subtitle: "Creme-Silver 2U Rack · 30-Band ISO Ruby LED Matrix & RT60 Decay",
+        realm: VisualRealm::LabMastering,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::KlarkDn60Rt60,
+        glb_path: Some("assets/models/klark-dn60-rt60.glb"),
+        material_set: "british_creme_silver_ruby",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.002, 0.008),
+            yaw_rad: 0.07,
+            pitch_rad: -0.10,
+            distance: 0.68,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: KLARK_DN60_PARAMS,
+    },
+    PresetMetadata {
+        id: "sony-rolly-kinetic",
+        title: "Sony Rolly SEP-10BT OEL",
+        subtitle: "Kinetic Pearl Ovoid · Opposing Servo Wings & 360° Polar Orrery",
+        realm: VisualRealm::KineticPhysics,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::SonyRollyKinetic,
+        glb_path: Some("assets/models/sony-rolly-kinetic.glb"),
+        material_set: "obsidian_titanium_pearl",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.004, 0.008),
+            yaw_rad: 0.07,
+            pitch_rad: -0.12,
+            distance: 0.58,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: SONY_ROLLY_PARAMS,
+    },
 ];
 
 pub fn presets_in_realm(realm: VisualRealm) -> Vec<&'static PresetMetadata> {
@@ -2252,8 +2465,8 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn catalog_exposes_seventy_bespoke_presets_without_diagnostic_placeholders() {
-        assert_eq!(PRESET_CATALOG.len(), 70, "expected 70 active bespoke presets");
+    fn catalog_exposes_seventy_five_bespoke_presets_without_diagnostic_placeholders() {
+        assert_eq!(PRESET_CATALOG.len(), 75, "expected 75 active bespoke presets");
         for id in F4_GOLDEN_IDS {
             assert!(
                 find_preset_by_id(id).is_some(),
@@ -2363,6 +2576,15 @@ mod tests {
                 p.params.len(),
                 3,
                 "Wave 15 preset {id} must declare exactly 3 functional Shift+A params"
+            );
+        }
+        for id in WAVE16_FLAGSHIP_IDS {
+            let p = find_preset_by_id(id)
+                .unwrap_or_else(|| panic!("missing Wave 16 Flagship preset {id}"));
+            assert_eq!(
+                p.params.len(),
+                3,
+                "Wave 16 preset {id} must declare exactly 3 functional Shift+A params"
             );
         }
         for diag_id in ["f3-diagnostic-pbr", "sony-es-ta-e9000", "car-pioneer-oel-p99"] {
