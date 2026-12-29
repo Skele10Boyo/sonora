@@ -595,6 +595,105 @@ pub const WAVE14_SCOPE_IDS: [&str; 4] = [
     "melodic-bloom",
 ];
 
+const NDSP_STEMS_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "stem_separation",
+        label: "Separation",
+        kind: PresetParamKind::FloatSlider { min: 0.40, max: 2.00, default: 1.15, step: 0.05, unit: "x" },
+    },
+    PresetParamDescriptor {
+        id: "stem_scroll_speed",
+        label: "Scroll Speed",
+        kind: PresetParamKind::FloatSlider { min: 0.40, max: 2.00, default: 1.00, step: 0.05, unit: "x" },
+    },
+    PresetParamDescriptor {
+        id: "rta_stack_gain",
+        label: "RTA Contrast",
+        kind: PresetParamKind::FloatSlider { min: 0.50, max: 1.80, default: 1.08, step: 0.05, unit: "x" },
+    },
+];
+
+const NDSP_WATERFALL_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "wf_pitch_deg",
+        label: "Pitch Angle",
+        kind: PresetParamKind::FloatSlider { min: 18.0, max: 62.0, default: 36.0, step: 1.0, unit: "deg" },
+    },
+    PresetParamDescriptor {
+        id: "wf_time_depth",
+        label: "Time Depth",
+        kind: PresetParamKind::FloatSlider { min: 0.40, max: 1.80, default: 1.05, step: 0.05, unit: "x" },
+    },
+    PresetParamDescriptor {
+        id: "wf_floor_db",
+        label: "Floor dB",
+        kind: PresetParamKind::FloatSlider { min: -72.0, max: -24.0, default: -54.0, step: 2.0, unit: "dB" },
+    },
+];
+
+const NDSP_OVERTONES_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "harm_cursor_n",
+        label: "Harm Cursor",
+        kind: PresetParamKind::FloatSlider { min: 1.0, max: 16.0, default: 4.0, step: 1.0, unit: "f0" },
+    },
+    PresetParamDescriptor {
+        id: "harm_sensitivity",
+        label: "Sensitivity",
+        kind: PresetParamKind::FloatSlider { min: 0.50, max: 2.00, default: 1.10, step: 0.05, unit: "x" },
+    },
+    PresetParamDescriptor {
+        id: "comb_glow",
+        label: "Comb Glow",
+        kind: PresetParamKind::FloatSlider { min: 0.45, max: 1.80, default: 1.12, step: 0.05, unit: "x" },
+    },
+];
+
+const NDSP_ISO226_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "iso_spl_ref",
+        label: "SPL Ref Phon",
+        kind: PresetParamKind::FloatSlider { min: 60.0, max: 90.0, default: 80.0, step: 10.0, unit: "P" },
+    },
+    PresetParamDescriptor {
+        id: "iso_trim_db",
+        label: "Trim Gain",
+        kind: PresetParamKind::FloatSlider { min: -12.0, max: 12.0, default: 0.0, step: 0.5, unit: "dB" },
+    },
+    PresetParamDescriptor {
+        id: "iso_excess_gain",
+        label: "Excess Glow",
+        kind: PresetParamKind::FloatSlider { min: 0.50, max: 1.80, default: 1.10, step: 0.05, unit: "x" },
+    },
+];
+
+const NDSP_TRANSIENT_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "tr_attack_gate",
+        label: "Attack Gate",
+        kind: PresetParamKind::FloatSlider { min: 0.05, max: 1.00, default: 0.25, step: 0.05, unit: "" },
+    },
+    PresetParamDescriptor {
+        id: "tr_sustain_rel_ms",
+        label: "Sustain Rel",
+        kind: PresetParamKind::FloatSlider { min: 60.0, max: 600.0, default: 220.0, step: 10.0, unit: "ms" },
+    },
+    PresetParamDescriptor {
+        id: "tr_split_ratio",
+        label: "Split Ratio",
+        kind: PresetParamKind::FloatSlider { min: 0.45, max: 2.00, default: 1.15, step: 0.05, unit: "x" },
+    },
+];
+
+/// Wave 15 Group 03D Next-Gen Compute DSP consoles A.
+pub const WAVE15_NDSP_IDS: [&str; 5] = [
+    "ndsp-stems",
+    "ndsp-waterfall",
+    "ndsp-overtones",
+    "ndsp-iso226",
+    "ndsp-transient",
+];
+
 /// Diagnostic showcase kept available strictly for Stage F3's verification test harness.
 /// Intentionally excluded from the user-facing `PRESET_CATALOG`.
 pub const F3_DIAGNOSTIC_PRESET: PresetMetadata = PresetMetadata {
@@ -2032,6 +2131,111 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         bounds: DECK_BOUNDS,
         params: MELODIC_BLOOM_PARAMS,
     },
+    PresetMetadata {
+        id: "ndsp-stems",
+        title: "4-Stem HPSS Separator",
+        subtitle: "Angled Dark-Slate Bridge · 4-Lane Stem Envelopes · 64-Band Stacked RTA",
+        realm: VisualRealm::LabMastering,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::NdspStems,
+        glb_path: Some("assets/models/ndsp-stems.glb"),
+        material_set: "dark_slate_cnc_bridge",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.008, 0.008),
+            yaw_rad: 0.07,
+            pitch_rad: -0.11,
+            distance: 0.62,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: NDSP_STEMS_PARAMS,
+    },
+    PresetMetadata {
+        id: "ndsp-waterfall",
+        title: "3D Mesh Waterfall Stage",
+        subtitle: "Chamfered Gunmetal Viewport · 64×32 Perspective Wire-Mesh Terrain",
+        realm: VisualRealm::KineticPhysics,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::NdspWaterfall,
+        glb_path: Some("assets/models/ndsp-waterfall.glb"),
+        material_set: "chamfered_gunmetal_viewport",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.006, 0.008),
+            yaw_rad: 0.07,
+            pitch_rad: -0.11,
+            distance: 0.64,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: NDSP_WATERFALL_PARAMS,
+    },
+    PresetMetadata {
+        id: "ndsp-overtones",
+        title: "Overtone Series Comb",
+        subtitle: "Brushed Silver-Titanium Metrology · f0 Lock · 16 Even/Odd Harmonics",
+        realm: VisualRealm::HarmonicOptics,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::NdspOvertones,
+        glb_path: Some("assets/models/ndsp-overtones.glb"),
+        material_set: "brushed_silver_titanium",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.008, 0.008),
+            yaw_rad: 0.07,
+            pitch_rad: -0.11,
+            distance: 0.58,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: NDSP_OVERTONES_PARAMS,
+    },
+    PresetMetadata {
+        id: "ndsp-iso226",
+        title: "ISO 226:2023 Phon RTA",
+        subtitle: "Dark Titanium Desk Unit · Equal-Loudness Contours · Fatigue Excess",
+        realm: VisualRealm::LabMastering,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::NdspIso226,
+        glb_path: Some("assets/models/ndsp-iso226.glb"),
+        material_set: "dark_titanium_champagne",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.008, 0.008),
+            yaw_rad: 0.07,
+            pitch_rad: -0.11,
+            distance: 0.59,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: NDSP_ISO226_PARAMS,
+    },
+    PresetMetadata {
+        id: "ndsp-transient",
+        title: "Transient Splitter Bridge",
+        subtitle: "Obsidian & Brushed Bronze · Center-Zero Bipolar Attack vs Sustain RTA",
+        realm: VisualRealm::SoundArt,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::NdspTransient,
+        glb_path: Some("assets/models/ndsp-transient.glb"),
+        material_set: "obsidian_brushed_bronze",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.008, 0.008),
+            yaw_rad: 0.07,
+            pitch_rad: -0.11,
+            distance: 0.58,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: NDSP_TRANSIENT_PARAMS,
+    },
 ];
 
 pub fn presets_in_realm(realm: VisualRealm) -> Vec<&'static PresetMetadata> {
@@ -2048,8 +2252,8 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn catalog_exposes_sixty_five_bespoke_presets_without_diagnostic_placeholders() {
-        assert_eq!(PRESET_CATALOG.len(), 65, "expected 65 active bespoke presets");
+    fn catalog_exposes_seventy_bespoke_presets_without_diagnostic_placeholders() {
+        assert_eq!(PRESET_CATALOG.len(), 70, "expected 70 active bespoke presets");
         for id in F4_GOLDEN_IDS {
             assert!(
                 find_preset_by_id(id).is_some(),
@@ -2150,6 +2354,15 @@ mod tests {
                 p.params.len(),
                 3,
                 "Wave 14 preset {id} must declare exactly 3 functional Shift+A params"
+            );
+        }
+        for id in WAVE15_NDSP_IDS {
+            let p = find_preset_by_id(id)
+                .unwrap_or_else(|| panic!("missing Wave 15 Next-Gen DSP preset {id}"));
+            assert_eq!(
+                p.params.len(),
+                3,
+                "Wave 15 preset {id} must declare exactly 3 functional Shift+A params"
             );
         }
         for diag_id in ["f3-diagnostic-pbr", "sony-es-ta-e9000", "car-pioneer-oel-p99"] {

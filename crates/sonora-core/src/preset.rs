@@ -128,6 +128,11 @@ pub enum HardwareDisplayKind {
     ScopeOrbitalHalo,
     ScopeEmberGlow,
     ScopeMelodicBloom,
+    NdspStems,
+    NdspWaterfall,
+    NdspOvertones,
+    NdspIso226,
+    NdspTransient,
 }
 
 impl HardwareDisplayKind {
@@ -269,6 +274,17 @@ impl HardwareDisplayKind {
                 | Self::ScopeOrbitalHalo
                 | Self::ScopeEmberGlow
                 | Self::ScopeMelodicBloom
+        )
+    }
+
+    pub const fn is_wave15_ndsp_console(self) -> bool {
+        matches!(
+            self,
+            Self::NdspStems
+                | Self::NdspWaterfall
+                | Self::NdspOvertones
+                | Self::NdspIso226
+                | Self::NdspTransient
         )
     }
 }

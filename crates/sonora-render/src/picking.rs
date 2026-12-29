@@ -485,6 +485,54 @@ pub fn classify_control_name(name: &str) -> Option<ControlAction> {
         Some(ControlAction::ToggleSurround)
     } else if name.starts_with("Button_BloomOctave") {
         Some(ControlAction::TrebleEq)
+    } else if name.starts_with("Knob_StemSub") {
+        Some(ControlAction::GraphicEqBand(0))
+    } else if name.starts_with("Knob_StemDrums") {
+        Some(ControlAction::GraphicEqBand(2))
+    } else if name.starts_with("Knob_StemVox") {
+        Some(ControlAction::GraphicEqBand(5))
+    } else if name.starts_with("Knob_StemAir") {
+        Some(ControlAction::GraphicEqBand(8))
+    } else if name.starts_with("Button_StemSub") {
+        Some(ControlAction::RecallEqPreset(0))
+    } else if name.starts_with("Button_StemDrums") {
+        Some(ControlAction::ToggleDbfb)
+    } else if name.starts_with("Button_StemVox") {
+        Some(ControlAction::ToggleSurround)
+    } else if name.starts_with("Button_StemAir") {
+        Some(ControlAction::EqFlat)
+    } else if name.starts_with("Knob_WfPitch") {
+        Some(ControlAction::ParametricEqBand(1))
+    } else if name.starts_with("Knob_WfDepth") {
+        Some(ControlAction::ParametricEqBand(2))
+    } else if name.starts_with("Knob_WfFloor") {
+        Some(ControlAction::Volume)
+    } else if name.starts_with("Button_WfHold") {
+        Some(ControlAction::ToggleDbfb)
+    } else if name.starts_with("Knob_HarmCursor") {
+        Some(ControlAction::ParametricEqBand(2))
+    } else if name.starts_with("Knob_HarmSens") {
+        Some(ControlAction::Volume)
+    } else if name.starts_with("Button_HarmMode") {
+        Some(ControlAction::ToggleSurround)
+    } else if name.starts_with("Button_HarmHold") {
+        Some(ControlAction::ToggleDbfb)
+    } else if name.starts_with("Knob_IsoSplRef") {
+        Some(ControlAction::ParametricEqBand(0))
+    } else if name.starts_with("Button_IsoExcess") {
+        Some(ControlAction::ToggleSurround)
+    } else if name.starts_with("Button_IsoPeak") {
+        Some(ControlAction::ToggleDbfb)
+    } else if name.starts_with("Knob_IsoTrim") {
+        Some(ControlAction::Volume)
+    } else if name.starts_with("Knob_TrAttack") {
+        Some(ControlAction::ParametricEqBand(1))
+    } else if name.starts_with("Knob_TrRelease") {
+        Some(ControlAction::ParametricEqBand(3))
+    } else if name.starts_with("Knob_TrRatio") {
+        Some(ControlAction::Volume)
+    } else if name.starts_with("Button_TrReset") {
+        Some(ControlAction::EqFlat)
     } else if name.starts_with("Button_Mode") {
         Some(ControlAction::SelectVenue(SoundfieldVenue::Studio))
     } else if name.starts_with("Button_Peak") {
@@ -743,5 +791,33 @@ mod tests {
         assert_eq!(classify_control_name("Button_BloomHold"), Some(ControlAction::ToggleDbfb));
         assert_eq!(classify_control_name("Button_BloomSymmetry"), Some(ControlAction::ToggleSurround));
         assert_eq!(classify_control_name("Button_BloomOctave"), Some(ControlAction::TrebleEq));
+    }
+
+    #[test]
+    fn wave15_control_names_classify_cleanly() {
+        assert_eq!(classify_control_name("Knob_StemSub"), Some(ControlAction::GraphicEqBand(0)));
+        assert_eq!(classify_control_name("Knob_StemDrums"), Some(ControlAction::GraphicEqBand(2)));
+        assert_eq!(classify_control_name("Knob_StemVox"), Some(ControlAction::GraphicEqBand(5)));
+        assert_eq!(classify_control_name("Knob_StemAir"), Some(ControlAction::GraphicEqBand(8)));
+        assert_eq!(classify_control_name("Button_StemSub"), Some(ControlAction::RecallEqPreset(0)));
+        assert_eq!(classify_control_name("Button_StemDrums"), Some(ControlAction::ToggleDbfb));
+        assert_eq!(classify_control_name("Button_StemVox"), Some(ControlAction::ToggleSurround));
+        assert_eq!(classify_control_name("Button_StemAir"), Some(ControlAction::EqFlat));
+        assert_eq!(classify_control_name("Knob_WfPitch"), Some(ControlAction::ParametricEqBand(1)));
+        assert_eq!(classify_control_name("Knob_WfDepth"), Some(ControlAction::ParametricEqBand(2)));
+        assert_eq!(classify_control_name("Knob_WfFloor"), Some(ControlAction::Volume));
+        assert_eq!(classify_control_name("Button_WfHold"), Some(ControlAction::ToggleDbfb));
+        assert_eq!(classify_control_name("Knob_HarmCursor"), Some(ControlAction::ParametricEqBand(2)));
+        assert_eq!(classify_control_name("Knob_HarmSens"), Some(ControlAction::Volume));
+        assert_eq!(classify_control_name("Button_HarmMode"), Some(ControlAction::ToggleSurround));
+        assert_eq!(classify_control_name("Button_HarmHold"), Some(ControlAction::ToggleDbfb));
+        assert_eq!(classify_control_name("Knob_IsoSplRef"), Some(ControlAction::ParametricEqBand(0)));
+        assert_eq!(classify_control_name("Button_IsoExcess"), Some(ControlAction::ToggleSurround));
+        assert_eq!(classify_control_name("Button_IsoPeak"), Some(ControlAction::ToggleDbfb));
+        assert_eq!(classify_control_name("Knob_IsoTrim"), Some(ControlAction::Volume));
+        assert_eq!(classify_control_name("Knob_TrAttack"), Some(ControlAction::ParametricEqBand(1)));
+        assert_eq!(classify_control_name("Knob_TrRelease"), Some(ControlAction::ParametricEqBand(3)));
+        assert_eq!(classify_control_name("Knob_TrRatio"), Some(ControlAction::Volume));
+        assert_eq!(classify_control_name("Button_TrReset"), Some(ControlAction::EqFlat));
     }
 }

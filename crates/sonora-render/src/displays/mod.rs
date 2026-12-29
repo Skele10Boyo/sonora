@@ -7,6 +7,7 @@ pub mod car_vfd_wave08;
 pub mod controller;
 pub mod mastering_wave09;
 pub mod mastering_wave10;
+pub mod ndsp_wave15;
 pub mod rta_wave11;
 pub mod rta_wave12;
 pub mod scopes_wave13;
@@ -30,6 +31,7 @@ pub use mastering_wave09::{
 pub use mastering_wave10::{
     MasteringWave10Pipelines, MasteringWave10Runtime, MasteringWave10Uniform,
 };
+pub use ndsp_wave15::{NdspWave15Controller, NdspWave15Provider, NdspWave15Uniform};
 pub use rta_wave11::{RtaWave11Controller, RtaWave11Provider, RtaWave11Uniform};
 pub use rta_wave12::{RtaWave12Controller, RtaWave12Provider, RtaWave12Uniform};
 pub use scopes_wave13::{ScopesWave13Controller, ScopesWave13Provider, ScopesWave13Uniform};
@@ -397,7 +399,12 @@ impl HardwareDisplayCompute {
             | HardwareDisplayKind::ScopeDeepCurrent
             | HardwareDisplayKind::ScopeOrbitalHalo
             | HardwareDisplayKind::ScopeEmberGlow
-            | HardwareDisplayKind::ScopeMelodicBloom => return,
+            | HardwareDisplayKind::ScopeMelodicBloom
+            | HardwareDisplayKind::NdspStems
+            | HardwareDisplayKind::NdspWaterfall
+            | HardwareDisplayKind::NdspOvertones
+            | HardwareDisplayKind::NdspIso226
+            | HardwareDisplayKind::NdspTransient => return,
             HardwareDisplayKind::VfdCyanCoral => {
                 (&self.vfd_pipeline, &self.bg_vfd, DISP_W_VFD, DISP_H_VFD)
             }
