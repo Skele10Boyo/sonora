@@ -31,6 +31,12 @@ from cad_lib.bevel_mesh import (
     remap_planar_uv_xy,
     translate_mesh,
 )
+from cad_lib import (
+    clamp_non_emissive_uv,
+    make_recessed_bezel_rim,
+    remap_glass_safe_uv,
+    verify_uv_and_tilt_hygiene,
+)
 from cad_lib.glb_exporter import GlbMaterialSpec, GlbMeshSpec, GlbNodeSpec, write_glb
 from cad_lib.pbr_baker import _encode_png_bytes, _height_to_normal_rg, _pack_rgba8, _value_noise
 
@@ -328,32 +334,33 @@ def forge_car_eclipse_dsp() -> tuple[int, int]:
     cu_mid = _uv_copper(translate_mesh(_slim_box(0.168, 0.0008, 0.0016, 0.00015), 0.0, -0.0134, 0.0149))
 
     # Stepped copper-gold inner display bezel framing (0, +0.0018), 88 x 21 mm
-    bz_t = _uv_copper(translate_mesh(_slim_box(0.0904, 0.0010, 0.0018, 0.00018), 0.0, 0.0128, 0.0148))
-    bz_b = _uv_copper(translate_mesh(_slim_box(0.0904, 0.0010, 0.0018, 0.00018), 0.0, -0.0092, 0.0148))
-    bz_l = _uv_copper(translate_mesh(_slim_box(0.0012, 0.0230, 0.0018, 0.00018), -0.0446, 0.0018, 0.0148))
-    bz_r = _uv_copper(translate_mesh(_slim_box(0.0012, 0.0230, 0.0018, 0.00018), 0.0446, 0.0018, 0.0148))
+    oel_bezel = _uv_copper(
+        make_recessed_bezel_rim(0.0880, 0.0210, rim_w=0.0012, depth=0.0018, cx=0.0, cy=0.0018, cz=0.0148, chamfer=0.0004)
+    )
 
     # Twin symmetrical copper outer collars + glowing electric-cobalt (#38a8ff) acrylic halo rings
     col_prof = [(-0.0016, 0.0114), (0.0020, 0.0114), (0.0024, 0.0102), (0.0024, 0.0094), (-0.0016, 0.0094)]
-    col_l = _uv_copper(translate_mesh(make_lathe_solid(col_prof, radial_segs=32), -0.068, 0.0032, 0.0148))
-    col_r = _uv_copper(translate_mesh(make_lathe_solid(col_prof, radial_segs=32), 0.068, 0.0032, 0.0148))
+    col_l = _uv_copper(translate_mesh(make_lathe_solid(col_prof, radial_segs=56), -0.068, 0.0032, 0.0148))
+    col_r = _uv_copper(translate_mesh(make_lathe_solid(col_prof, radial_segs=56), 0.068, 0.0032, 0.0148))
     halo_prof = [(-0.0008, 0.0100), (0.0026, 0.0100), (0.0026, 0.0089), (-0.0008, 0.0089)]
-    halo_l = _uv_cobalt_led(translate_mesh(make_lathe_solid(halo_prof, radial_segs=32), -0.068, 0.0032, 0.0151))
-    halo_r = _uv_cobalt_led(translate_mesh(make_lathe_solid(halo_prof, radial_segs=32), 0.068, 0.0032, 0.0151))
+    halo_l = _uv_cobalt_led(translate_mesh(make_lathe_solid(halo_prof, radial_segs=56), -0.068, 0.0032, 0.0151))
+    halo_r = _uv_cobalt_led(translate_mesh(make_lathe_solid(halo_prof, radial_segs=56), 0.068, 0.0032, 0.0151))
 
     mesh_chassis = merge_meshes([
         bench, pod_main, pod_brow, pod_lip, pod_cheek_l, pod_cheek_r, pod_collar,
         slab_back, f_top, f_bot, f_l, f_r,
         cu_top, cu_bot, cu_mid,
-        bz_t, bz_b, bz_l, bz_r,
-        col_l, col_r, halo_l, halo_r,
+        oel_bezel,
+        col_l, col_r,
     ])
+    mesh_accent_emitter = merge_meshes([halo_l, halo_r])
+    assert_ccw_outward(mesh_accent_emitter, "car-eclipse-dsp/mesh_accent_emitter")
     assert_ccw_outward(mesh_chassis, "car-eclipse-dsp/mesh_chassis")
 
     # Twin symmetrical large SQ rotary encoders with copper-gold center beauty ring
-    k_prof = [(-0.0040, 0.0084), (0.0040, 0.0084), (0.0058, 0.0074), (0.0060, 0.0050), (0.0054, 0.0018), (0.0056, 0.0)]
-    k_body = _uv_gunmetal(make_lathe_solid(k_prof, radial_segs=32, knurl_amp=0.00016, knurl_r_range=(0, 1)))
-    k_ring = _uv_copper(translate_mesh(make_lathe_solid([(0.0, 0.0056), (0.0009, 0.0056), (0.0009, 0.0042), (0.0, 0.0042)], radial_segs=32), 0.0, 0.0, 0.0055))
+    k_prof = [(-0.0040, 0.0084), (0.0052, 0.0084), (0.0056, 0.0080), (0.0060, 0.0050), (0.0054, 0.0018), (0.0056, 0.0)]
+    k_body = _uv_gunmetal(make_lathe_solid(k_prof, radial_segs=56, knurl_amp=0.00016, knurl_r_range=(0, 1)))
+    k_ring = _uv_copper(translate_mesh(make_lathe_solid([(0.0, 0.0056), (0.0009, 0.0056), (0.0009, 0.0042), (0.0, 0.0042)], radial_segs=56), 0.0, 0.0, 0.0055))
     k_pip = _uv_cobalt_led(translate_mesh(_slim_box(0.0012, 0.0024, 0.0009, 0.0001), 0.0, 0.0046, 0.0061))
     mesh_knob = merge_meshes([k_body, k_ring, k_pip])
     assert_ccw_outward(mesh_knob, "car-eclipse-dsp/mesh_knob")
@@ -366,20 +373,22 @@ def forge_car_eclipse_dsp() -> tuple[int, int]:
     assert_ccw_outward(mesh_btn, "car-eclipse-dsp/mesh_btn")
 
     mesh_oel = offset_scale_uv(make_display_quad(0.088, 0.0210, 0.0), 0.984, 0.968, 0.008, 0.016)
-    mesh_glass = make_display_quad(0.0892, 0.0216, 0.0)
+    mesh_glass = remap_glass_safe_uv(make_display_quad(0.0892, 0.0216, 0.0))
     assert_ccw_outward(mesh_oel, "car-eclipse-dsp/mesh_oel")
     assert_ccw_outward(mesh_glass, "car-eclipse-dsp/mesh_glass")
 
     meshes = [
         GlbMeshSpec("mesh_chassis", mesh_chassis, 0),
-        GlbMeshSpec("mesh_btn", mesh_btn, 1),
-        GlbMeshSpec("mesh_knob", mesh_knob, 1),
+        GlbMeshSpec("mesh_btn_cap", mesh_btn, 1),
+        GlbMeshSpec("mesh_knob_cap", mesh_knob, 1),
         GlbMeshSpec("mesh_oel_display", mesh_oel, 2),
         GlbMeshSpec("mesh_optical_glass", mesh_glass, 3),
+        GlbMeshSpec("mesh_accent_emitter", mesh_accent_emitter, 1),
     ]
 
     nodes = [
         GlbNodeSpec("Chassis_Main", 0, (0.0, 0.0, 0.0)),
+        GlbNodeSpec("Accent_Emitter", 5, (0.0, 0.0, 0.0)),
         GlbNodeSpec("Display_OEL", 3, (0.0, 0.0018, 0.0114)),
         GlbNodeSpec("Glass_Front_Pane", 4, (0.0, 0.0018, 0.0144)),
         GlbNodeSpec("Knob_Volume", 2, (-0.068, 0.0032, 0.0184)),
@@ -387,6 +396,22 @@ def forge_car_eclipse_dsp() -> tuple[int, int]:
         *[GlbNodeSpec(name, 1, (kx, -0.0188, 0.0158)) for name, kx in LOWER_KEYS],
     ]
 
+    verify_uv_and_tilt_hygiene(
+        "car-eclipse-dsp",
+        [
+            ("mesh_chassis", mesh_chassis, False),
+            ("mesh_accent_emitter", mesh_accent_emitter, True),
+            ("k_body", k_body, False),
+            ("k_ring", k_ring, False),
+            ("k_pip", k_pip, True),
+            ("b_body", b_body, False),
+            ("b_trim", b_trim, False),
+            ("b_jwl", b_jwl, True),
+            ("mesh_optical_glass", mesh_glass, False),
+        ],
+        pre_tilt_screen=translate_mesh(mesh_oel, 0.0, 0.0018, 0.0114),
+        pre_tilt_glass=translate_mesh(mesh_glass, 0.0, 0.0018, 0.0144),
+    )
     _assert_no_collider_overlap(meshes, nodes, "car-eclipse-dsp")
     mesh_tris = [ms.mesh.triangle_count for ms in meshes]
     total_inst_tris = sum(mesh_tris[n.mesh_index] for n in nodes)

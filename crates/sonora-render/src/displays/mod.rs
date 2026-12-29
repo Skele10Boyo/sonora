@@ -526,15 +526,40 @@ mod tests {
         ("vfd_car_sony_cdx_m8800.wgsl", include_str!("../shaders/vfd_car_sony_cdx_m8800.wgsl")),
     ];
 
+    const COHORT_B_SHADERS: [(&str, &str); 23] = [
+        ("oled_car_sony_xav9500es.wgsl", include_str!("../shaders/oled_car_sony_xav9500es.wgsl")),
+        ("vfd_car_sony_xe8mk2.wgsl", include_str!("../shaders/vfd_car_sony_xe8mk2.wgsl")),
+        ("vfd_car_sony_xplod_m630.wgsl", include_str!("../shaders/vfd_car_sony_xplod_m630.wgsl")),
+        ("vfd_car_alpine_cda7930.wgsl", include_str!("../shaders/vfd_car_alpine_cda7930.wgsl")),
+        ("oel_car_pioneer_deh_p9400mp.wgsl", include_str!("../shaders/oel_car_pioneer_deh_p9400mp.wgsl")),
+        ("pict_car_jvc_kameleon.wgsl", include_str!("../shaders/pict_car_jvc_kameleon.wgsl")),
+        ("fl_car_kenwood_kdc_x969.wgsl", include_str!("../shaders/fl_car_kenwood_kdc_x969.wgsl")),
+        ("vfd_car_eclipse_cd8455.wgsl", include_str!("../shaders/vfd_car_eclipse_cd8455.wgsl")),
+        ("led_car_audiocontrol_eqs.wgsl", include_str!("../shaders/led_car_audiocontrol_eqs.wgsl")),
+        ("vfd_car_jdm_tower.wgsl", include_str!("../shaders/vfd_car_jdm_tower.wgsl")),
+        ("tft_auto8_r34mfd.wgsl", include_str!("../shaders/tft_auto8_r34mfd.wgsl")),
+        ("vfd_cin3d_wangan_cockpit.wgsl", include_str!("../shaders/vfd_cin3d_wangan_cockpit.wgsl")),
+        ("wangan.wgsl", include_str!("../shaders/wangan.wgsl")),
+        ("dpx_tektronix_rsa5126b.wgsl", include_str!("../shaders/dpx_tektronix_rsa5126b.wgsl")),
+        ("rgb_pioneer_club_deck.wgsl", include_str!("../shaders/rgb_pioneer_club_deck.wgsl")),
+        ("sdr_panadapter_waterfall.wgsl", include_str!("../shaders/sdr_panadapter_waterfall.wgsl")),
+        ("optic_harmonic_spiral.wgsl", include_str!("../shaders/optic_harmonic_spiral.wgsl")),
+        ("mastering_tonal_balance.wgsl", include_str!("../shaders/mastering_tonal_balance.wgsl")),
+        ("mastering_loudness_radar.wgsl", include_str!("../shaders/mastering_loudness_radar.wgsl")),
+        ("mastering_log_spectrogram.wgsl", include_str!("../shaders/mastering_log_spectrogram.wgsl")),
+        ("mastering_ms_vectorscope.wgsl", include_str!("../shaders/mastering_ms_vectorscope.wgsl")),
+        ("mastering_multiband_correlometer.wgsl", include_str!("../shaders/mastering_multiband_correlometer.wgsl")),
+        ("harmonic_euler_tonnetz.wgsl", include_str!("../shaders/harmonic_euler_tonnetz.wgsl")),
+    ];
+
     const RESERVED_WGSL_IDS: &[&str] = &[
         "sample", "target", "filter", "mod", "ref", "type", "move", "self", "super", "box",
         "final", "macro", "match", "override", "priv", "typeof", "unsized", "virtual", "yield",
         "abstract",
     ];
 
-    #[test]
-    fn cohort_a_wgsl_has_zero_reserved_word_bindings() {
-        for (name, src) in COHORT_A_SHADERS {
+    fn assert_no_reserved_word_bindings(shaders: &[(&str, &str)]) {
+        for &(name, src) in shaders {
             for line in src.lines() {
                 let code = line.split("//").next().unwrap_or("").trim();
                 for kw in ["let ", "var ", "fn "] {
@@ -551,5 +576,15 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn cohort_a_wgsl_has_zero_reserved_word_bindings() {
+        assert_no_reserved_word_bindings(&COHORT_A_SHADERS);
+    }
+
+    #[test]
+    fn cohort_b_wgsl_has_zero_reserved_word_bindings() {
+        assert_no_reserved_word_bindings(&COHORT_B_SHADERS);
     }
 }

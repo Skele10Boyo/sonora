@@ -524,6 +524,9 @@ impl SonoraRenderer {
             ctrl.apply_preset_params(params);
             return;
         }
+        if let Some(ref mut w_rt) = self.wangan_rt {
+            w_rt.apply_preset_params(params);
+        }
         if let Some(ref mut s_rt) = self.sanctuary_rt {
             s_rt.apply_preset_params(params);
         } else if let Some(ref mut mm_rt) = self.minimeters_rt {
@@ -537,6 +540,16 @@ impl SonoraRenderer {
         } else if let Some(ref mut rt) = self.wave04_car_rt {
             rt.apply_preset_params(params);
         } else if let Some(ref mut rt) = self.wave05_car_rt {
+            rt.apply_preset_params(params);
+        } else if let Some(ref mut rt) = self.wave06_car_rt {
+            rt.apply_preset_params(params);
+        } else if let Some(ref mut rt) = self.wave07_car_rt {
+            rt.apply_preset_params(params);
+        } else if let Some(ref mut rt) = self.wave08_car_rt {
+            rt.apply_preset_params(params);
+        } else if let Some(ref mut rt) = self.wave09_mastering_rt {
+            rt.apply_preset_params(params);
+        } else if let Some(ref mut rt) = self.wave10_mastering_rt {
             rt.apply_preset_params(params);
         } else if self.active_display == HardwareDisplayKind::VfdStrD2020 {
             self.displays.apply_preset_params(params);
@@ -560,6 +573,16 @@ impl SonoraRenderer {
         } else if let Some(ref rt) = self.wave04_car_rt {
             rt.diegetic_bounce()
         } else if let Some(ref rt) = self.wave05_car_rt {
+            rt.diegetic_bounce()
+        } else if let Some(ref rt) = self.wave06_car_rt {
+            rt.diegetic_bounce()
+        } else if let Some(ref rt) = self.wave07_car_rt {
+            rt.diegetic_bounce()
+        } else if let Some(ref rt) = self.wave08_car_rt {
+            rt.diegetic_bounce()
+        } else if let Some(ref rt) = self.wave09_mastering_rt {
+            rt.diegetic_bounce()
+        } else if let Some(ref rt) = self.wave10_mastering_rt {
             rt.diegetic_bounce()
         } else if self.active_display == HardwareDisplayKind::VfdStrD2020 {
             self.displays.diegetic_bounce()
@@ -585,6 +608,16 @@ impl SonoraRenderer {
         } else if let Some(ref rt) = self.wave04_car_rt {
             rt.debug_param_summary()
         } else if let Some(ref rt) = self.wave05_car_rt {
+            rt.debug_param_summary()
+        } else if let Some(ref rt) = self.wave06_car_rt {
+            rt.debug_param_summary()
+        } else if let Some(ref rt) = self.wave07_car_rt {
+            rt.debug_param_summary()
+        } else if let Some(ref rt) = self.wave08_car_rt {
+            rt.debug_param_summary()
+        } else if let Some(ref rt) = self.wave09_mastering_rt {
+            rt.debug_param_summary()
+        } else if let Some(ref rt) = self.wave10_mastering_rt {
             rt.debug_param_summary()
         } else if self.active_display == HardwareDisplayKind::VfdStrD2020 {
             self.displays.debug_param_summary()
@@ -955,8 +988,8 @@ impl SonoraRenderer {
         };
         let exposure = if let Some(ref rt) = self.sanctuary_rt {
             rt.exposure_ev
-        } else if is_wangan {
-            1.06
+        } else if let Some(ref w_rt) = self.wangan_rt {
+            w_rt.exposure_ev
         } else {
             1.08
         };

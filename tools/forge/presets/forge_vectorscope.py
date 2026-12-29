@@ -32,6 +32,12 @@ from cad_lib.bevel_mesh import (
     rotate_mesh_y,
     translate_mesh,
 )
+from cad_lib import (
+    clamp_non_emissive_uv,
+    make_recessed_bezel_rim,
+    remap_glass_safe_uv,
+    verify_uv_and_tilt_hygiene,
+)
 from cad_lib.glb_exporter import GlbMaterialSpec, GlbMeshSpec, GlbNodeSpec, write_glb
 from cad_lib.pbr_baker import _encode_png_bytes, _height_to_normal_rg, _pack_rgba8, _value_noise
 
@@ -289,7 +295,7 @@ def forge_vectorscope() -> tuple[int, int]:
     def _bz_uv(m: MeshData) -> MeshData:
         return offset_scale_uv(remap_planar_uv_xy(m, -BEZEL_HW, BEZEL_HW, -BEZEL_HH, BEZEL_HH), 0.968, 0.464, 0.016, 0.016)
 
-    plinth = translate_mesh(make_beveled_box(0.460, 0.020, 0.400, 0.0022, segments=2), 0.0, -0.130, -0.095)
+    plinth = clamp_non_emissive_uv(translate_mesh(make_beveled_box(0.460, 0.020, 0.400, 0.0022, segments=2), 0.0, -0.130, -0.095))
 
     # Compact cubic dark-Nextel broadcast scope body (256 x 222 x 206 mm)
     body = _uv_nextel(translate_mesh(make_beveled_box(0.248, 0.214, 0.194, 0.004, segments=2), 0.0, 0.0, -0.104))
@@ -363,8 +369,8 @@ def forge_vectorscope() -> tuple[int, int]:
     # Lower machined gain & persistence pots
     k_prof = [(-0.003, 0.0132), (0.004, 0.0132), (0.005, 0.0114), (0.014, 0.0110), (0.016, 0.0094), (0.016, 0.0)]
     mesh_knob = merge_meshes([
-        _uv_dark_cap(make_lathe_solid(k_prof, radial_segs=30, knurl_amp=0.00028, knurl_r_range=(2, 3))),
-        _uv_machined(translate_mesh(make_lathe_solid([(0.0155, 0.0078), (0.0170, 0.0078), (0.0170, 0.0)], radial_segs=26), 0.0, 0.0, 0.0)),
+        _uv_dark_cap(make_lathe_solid(k_prof, radial_segs=56, knurl_amp=0.00028, knurl_r_range=(2, 3))),
+        _uv_machined(translate_mesh(make_lathe_solid([(0.0155, 0.0078), (0.0170, 0.0078), (0.0170, 0.0)], radial_segs=56), 0.0, 0.0, 0.0)),
         _uv_p31_led(translate_mesh(_slim_box(0.0020, 0.0052, 0.0014, 0.00015), 0.0, 0.0050, 0.0173)),
     ])
     btn_mode = merge_meshes([
@@ -380,7 +386,7 @@ def forge_vectorscope() -> tuple[int, int]:
     assert_ccw_outward(btn_hold, "vectorscope/btn_hold")
 
     mesh_screen = offset_scale_uv(make_display_quad(SCR_S, SCR_S, 0.0), 0.984, 0.984, 0.008, 0.008)
-    mesh_glass = make_display_quad(SCR_S + 0.002, SCR_S + 0.002, 0.0)
+    mesh_glass = remap_glass_safe_uv(make_display_quad(SCR_S + 0.002, SCR_S + 0.002, 0.0))
     assert_ccw_outward(plinth, "vectorscope/plinth")
     assert_ccw_outward(mesh_screen, "vectorscope/mesh_screen")
     assert_ccw_outward(mesh_glass, "vectorscope/mesh_glass")
@@ -388,9 +394,9 @@ def forge_vectorscope() -> tuple[int, int]:
     meshes = [
         GlbMeshSpec("mesh_chassis", mesh_chassis, 0),
         GlbMeshSpec("mesh_plinth", plinth, 1),
-        GlbMeshSpec("mesh_knob_scope", mesh_knob, 0),
-        GlbMeshSpec("mesh_btn_mode", btn_mode, 0),
-        GlbMeshSpec("mesh_btn_hold", btn_hold, 0),
+        GlbMeshSpec("mesh_knob_scope_cap", mesh_knob, 0),
+        GlbMeshSpec("mesh_btn_mode_cap", btn_mode, 0),
+        GlbMeshSpec("mesh_btn_hold_cap", btn_hold, 0),
         GlbMeshSpec("mesh_vectorscope_display", mesh_screen, 2),
         GlbMeshSpec("mesh_ar_glass", mesh_glass, 3),
     ]
@@ -406,6 +412,16 @@ def forge_vectorscope() -> tuple[int, int]:
         GlbNodeSpec("Knob_ScopePersist", 2, (0.084, -0.075, 0.0160)),
     ]
 
+    verify_uv_and_tilt_hygiene(
+        "vectorscope",
+        [
+            ("mesh_chassis", mesh_chassis, False),
+            ("mesh_plinth", plinth, False),
+            ("mesh_ar_glass", mesh_glass, False),
+        ],
+        pre_tilt_screen=translate_mesh(mesh_screen, SCR_CX, SCR_CY, 0.0088),
+        pre_tilt_glass=translate_mesh(mesh_glass, SCR_CX, SCR_CY, 0.0118),
+    )
     _assert_no_collider_overlap(meshes, nodes, "vectorscope")
     mesh_tris = [ms.mesh.triangle_count for ms in meshes]
     total_inst_tris = sum(mesh_tris[n.mesh_index] for n in nodes)

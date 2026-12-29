@@ -33,6 +33,12 @@ from cad_lib.bevel_mesh import (
     remap_planar_uv_xy,
     translate_mesh,
 )
+from cad_lib import (
+    clamp_non_emissive_uv,
+    make_recessed_bezel_rim,
+    remap_glass_safe_uv,
+    verify_uv_and_tilt_hygiene,
+)
 from cad_lib.glb_exporter import GlbMaterialSpec, GlbMeshSpec, GlbNodeSpec, write_glb
 from cad_lib.pbr_baker import _encode_png_bytes, _height_to_normal_rg, _pack_rgba8, _value_noise
 
@@ -384,10 +390,9 @@ def forge_car_jdm_tower() -> tuple[int, int]:
     cd_slot = _uv_dark_recess(translate_mesh(_slim_box(0.110, 0.0022, 0.0018, 0.00012), -0.016, 0.0702, 0.0147))
 
     # Middle bay stepped titanium display bezel
-    mb_t = _uv_titanium(translate_mesh(_slim_box(0.146, 0.0012, 0.0018, 0.00016), 0.0, 0.0188, 0.0148))
-    mb_b = _uv_titanium(translate_mesh(_slim_box(0.146, 0.0012, 0.0018, 0.00016), 0.0, -0.0084, 0.0148))
-    mb_l = _uv_titanium(translate_mesh(_slim_box(0.0014, 0.0284, 0.0018, 0.00016), -0.0724, 0.0052, 0.0148))
-    mb_r = _uv_titanium(translate_mesh(_slim_box(0.0014, 0.0284, 0.0018, 0.00016), 0.0724, 0.0052, 0.0148))
+    mb_bezel = _uv_titanium(
+        make_recessed_bezel_rim(0.1432, 0.0256, rim_w=0.0014, depth=0.0018, cx=0.0, cy=0.0052, cz=0.0148, chamfer=0.0004)
+    )
 
     # Bottom bay motorized cassette/MD slot door with illuminated emerald slot guide
     md_door = _uv_gunmetal(translate_mesh(_slim_box(0.082, 0.0155, 0.0024, 0.00025), -0.038, -0.0430, 0.0146))
@@ -396,22 +401,24 @@ def forge_car_jdm_tower() -> tuple[int, int]:
     md_guide_bot = _uv_slot_emerald(translate_mesh(_slim_box(0.074, 0.0011, 0.0012, 0.00012), -0.038, -0.0455, 0.0158))
 
     # Right top-bay rotary volume collar + amber-green illuminated halo ring
-    v_col = _uv_titanium(translate_mesh(make_lathe_solid([(-0.0016, 0.0114), (0.0020, 0.0114), (0.0024, 0.0102), (0.0024, 0.0094), (-0.0016, 0.0094)], radial_segs=32), 0.066, 0.049, 0.0148))
-    v_halo = _uv_halo_amber_green(translate_mesh(make_lathe_solid([(-0.0008, 0.0100), (0.0028, 0.0100), (0.0028, 0.0088), (-0.0008, 0.0088)], radial_segs=32), 0.066, 0.049, 0.0151))
+    v_col = _uv_titanium(translate_mesh(make_lathe_solid([(-0.0016, 0.0114), (0.0020, 0.0114), (0.0024, 0.0102), (0.0024, 0.0094), (-0.0016, 0.0094)], radial_segs=56), 0.066, 0.049, 0.0148))
+    v_halo = _uv_halo_amber_green(translate_mesh(make_lathe_solid([(-0.0008, 0.0100), (0.0028, 0.0100), (0.0028, 0.0088), (-0.0008, 0.0088)], radial_segs=56), 0.066, 0.049, 0.0151))
 
     mesh_chassis = merge_meshes([
         plinth, pod_core, pod_brow, pod_lip, cheek_l, cheek_r, collar,
         bay_top_back, bay_mid_back, bay_bot_back,
         t_top, t_bot, t_l, t_r, m_top, m_bot, m_l, m_r, b_top, b_bot, b_l, b_r,
-        *ti_rails, cd_lip, cd_slot, mb_t, mb_b, mb_l, mb_r,
-        md_door, md_slot, md_guide_top, md_guide_bot, v_col, v_halo,
+        *ti_rails, cd_lip, cd_slot, mb_bezel,
+        md_door, md_slot, v_col,
     ])
+    mesh_accent_emitter = merge_meshes([md_guide_top, md_guide_bot, v_halo])
     assert_ccw_outward(mesh_chassis, "car-jdm-tower/mesh_chassis")
+    assert_ccw_outward(mesh_accent_emitter, "car-jdm-tower/mesh_accent_emitter")
 
     # Motorized rotary volume knob with brushed face & amber-green pointer pip
-    k_prof = [(-0.0040, 0.0084), (0.0040, 0.0084), (0.0062, 0.0074), (0.0064, 0.0050), (0.0058, 0.0018), (0.0060, 0.0)]
-    k_body = _uv_gunmetal(make_lathe_solid(k_prof, radial_segs=32, knurl_amp=0.00018, knurl_r_range=(0, 1)))
-    k_ring = _uv_titanium(translate_mesh(make_lathe_solid([(0.0, 0.0056), (0.0009, 0.0056), (0.0009, 0.0040), (0.0, 0.0040)], radial_segs=32), 0.0, 0.0, 0.0059))
+    k_prof = [(-0.0040, 0.0084), (0.0052, 0.0084), (0.0056, 0.0080), (0.0064, 0.0050), (0.0058, 0.0018), (0.0060, 0.0)]
+    k_body = _uv_gunmetal(make_lathe_solid(k_prof, radial_segs=56, knurl_amp=0.00018, knurl_r_range=(0, 1)))
+    k_ring = _uv_titanium(translate_mesh(make_lathe_solid([(0.0, 0.0056), (0.0009, 0.0056), (0.0009, 0.0040), (0.0, 0.0040)], radial_segs=56), 0.0, 0.0, 0.0059))
     k_pip = _uv_halo_amber_green(translate_mesh(_slim_box(0.0012, 0.0024, 0.0010, 0.0001), 0.0, 0.0046, 0.0064))
     mesh_knob = merge_meshes([k_body, k_ring, k_pip])
     assert_ccw_outward(mesh_knob, "car-jdm-tower/mesh_knob")
@@ -438,20 +445,22 @@ def forge_car_jdm_tower() -> tuple[int, int]:
     g_top = translate_mesh(make_display_quad(0.0872, 0.0146, 0.0), -0.022, 0.0500, 0.0145)
     g_mid = translate_mesh(make_display_quad(0.1432, 0.0256, 0.0), 0.0, 0.0052, 0.0145)
     g_bot = translate_mesh(make_display_quad(0.0652, 0.0156, 0.0), 0.044, -0.0430, 0.0145)
-    mesh_glass = merge_meshes([g_top, g_mid, g_bot])
+    mesh_glass = remap_glass_safe_uv(merge_meshes([g_top, g_mid, g_bot]))
     assert_ccw_outward(mesh_glass, "car-jdm-tower/mesh_glass")
 
     meshes = [
         GlbMeshSpec("mesh_chassis", mesh_chassis, 0),
-        GlbMeshSpec("mesh_knob", mesh_knob, 1),
-        GlbMeshSpec("mesh_sm_btn", mesh_sm_btn, 1),
-        GlbMeshSpec("mesh_pad", mesh_pad, 1),
+        GlbMeshSpec("mesh_knob_cap", mesh_knob, 1),
+        GlbMeshSpec("mesh_sm_btn_cap", mesh_sm_btn, 1),
+        GlbMeshSpec("mesh_pad_cap", mesh_pad, 1),
         GlbMeshSpec("mesh_vfd_screens", mesh_vfd, 2),
         GlbMeshSpec("mesh_optical_glass", mesh_glass, 3),
+        GlbMeshSpec("mesh_accent_emitter", mesh_accent_emitter, 1),
     ]
 
     nodes = [
         GlbNodeSpec("Chassis_Main", 0, (0.0, 0.0, 0.0)),
+        GlbNodeSpec("Accent_Emitter", 6, (0.0, 0.0, 0.0)),
         GlbNodeSpec("Display_VFD", 4, (0.0, 0.0, 0.0)),
         GlbNodeSpec("Glass_Front_Pane", 5, (0.0, 0.0, 0.0)),
         GlbNodeSpec("Knob_Volume", 1, (0.066, 0.049, 0.0185)),
@@ -460,6 +469,24 @@ def forge_car_jdm_tower() -> tuple[int, int]:
         *[GlbNodeSpec(name, 2, (kx, -0.0655, 0.0156)) for name, kx in BOT_KEYS],
     ]
 
+    verify_uv_and_tilt_hygiene(
+        "car-jdm-tower",
+        [
+            ("mesh_chassis", mesh_chassis, False),
+            ("mesh_accent_emitter", mesh_accent_emitter, True),
+            ("k_body", k_body, False),
+            ("k_ring", k_ring, False),
+            ("k_pip", k_pip, True),
+            ("sm_body", sm_body, False),
+            ("sm_jwl", sm_jwl, True),
+            ("pad_body", pad_body, False),
+            ("pad_trim", pad_trim, False),
+            ("pad_jwl", pad_jwl, True),
+            ("mesh_optical_glass", mesh_glass, False),
+        ],
+        pre_tilt_screen=mesh_vfd,
+        pre_tilt_glass=mesh_glass,
+    )
     _assert_no_collider_overlap(meshes, nodes, "car-jdm-tower")
     mesh_tris = [ms.mesh.triangle_count for ms in meshes]
     total_inst_tris = sum(mesh_tris[n.mesh_index] for n in nodes)

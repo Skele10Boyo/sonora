@@ -31,6 +31,12 @@ from cad_lib.bevel_mesh import (
     rotate_mesh_y,
     translate_mesh,
 )
+from cad_lib import (
+    clamp_non_emissive_uv,
+    make_recessed_bezel_rim,
+    remap_glass_safe_uv,
+    verify_uv_and_tilt_hygiene,
+)
 from cad_lib.glb_exporter import GlbMaterialSpec, GlbMeshSpec, GlbNodeSpec, write_glb
 from cad_lib.pbr_baker import _encode_png_bytes, _height_to_normal_rg, _pack_rgba8, _value_noise
 
@@ -76,7 +82,7 @@ def _uv_gunmetal(m: MeshData) -> MeshData:
 
 # Utility swatch strips inside vv in [0.90..0.95]
 def _uv_brass(m: MeshData) -> MeshData:
-    return _uv_patch(m, 0.08, 0.04, 0.025, 0.905)
+    return _uv_patch(m, 0.055, 0.04, 0.135, 0.905)
 
 
 def _uv_cyan_idx(m: MeshData) -> MeshData:
@@ -84,7 +90,7 @@ def _uv_cyan_idx(m: MeshData) -> MeshData:
 
 
 def _uv_gold_tick(m: MeshData) -> MeshData:
-    return _uv_patch(m, 0.08, 0.04, 0.205, 0.905)
+    return _uv_patch(m, 0.075, 0.04, 0.208, 0.905)
 
 
 def _uv_dark_cap(m: MeshData) -> MeshData:
@@ -189,8 +195,8 @@ def _bake_optical_atlas(size: int = 512) -> tuple[bytes, bytes]:
 
     in_sw = (vv >= 0.89) & (vv <= 0.96)
     swatches = [
-        (0.015, 0.115, (0.78, 0.62, 0.28), 0.96, 0.20),  # machined brass
-        (0.195, 0.295, (0.94, 0.78, 0.34), 0.94, 0.18),  # gold clock tick (< 0.30)
+        (0.132, 0.194, (0.78, 0.62, 0.28), 0.96, 0.20),  # machined brass (safe non-emissive)
+        (0.204, 0.288, (0.94, 0.78, 0.34), 0.94, 0.18),  # gold clock tick (<= 0.288 safe)
         (0.315, 0.425, (0.18, 0.90, 0.82), 0.15, 0.20),  # cyan-emerald indicator (emissive UV zone)
         (0.495, 0.595, (0.03, 0.04, 0.06), 0.22, 0.56),  # inner optical recess
         (0.615, 0.715, (0.045, 0.048, 0.055), 0.04, 0.90),  # elastomer feet
@@ -234,7 +240,7 @@ def forge_harmonic_spiral() -> tuple[int, int]:
         GlbMaterialSpec("mat_ar_glass", glass_ar, glass_nm, (0.03, 0.08, 0.13, 0.14), 0.0, 0.03, (0.0, 0.0, 0.0), "BLEND"),
     ]
 
-    plinth = translate_mesh(make_beveled_box(0.460, 0.020, 0.360, 0.0022, segments=2), 0.0, -0.104, -0.015)
+    plinth = clamp_non_emissive_uv(translate_mesh(make_beveled_box(0.460, 0.020, 0.360, 0.0022, segments=2), 0.0, -0.104, -0.015))
 
     # Heavy weighted black-anodized baseplate (256 x 24 x 190 mm)
     baseplate = _uv_black_cnc(translate_mesh(make_beveled_box(0.256, 0.024, 0.190, 0.0028, segments=2), 0.0, -0.082, -0.012))
@@ -252,7 +258,7 @@ def forge_harmonic_spiral() -> tuple[int, int]:
             sx * 0.118, -0.010, -0.012,
         )))
         # Side pivot axle & knurled brass lock wheel
-        axle = rotate_mesh_y(make_lathe_solid([(0.0, 0.016), (0.012, 0.016), (0.014, 0.014), (0.014, 0.0)], radial_segs=24, knurl_amp=0.00035, knurl_r_range=(0, 1)), sx * math.pi * 0.5)
+        axle = rotate_mesh_y(make_lathe_solid([(0.0, 0.016), (0.012, 0.016), (0.014, 0.014), (0.014, 0.0)], radial_segs=56, knurl_amp=0.00035, knurl_r_range=(0, 1)), sx * math.pi * 0.5)
         trunnions.append(_uv_brass(translate_mesh(axle, sx * 0.126, TURRET_Y, TURRET_Z)))
 
     # Angled front control apron bar (-25 deg X)
@@ -287,28 +293,27 @@ def forge_harmonic_spiral() -> tuple[int, int]:
     ], radial_segs=64))
     # 12 radial outer clock index ticks matching the 12 pitch classes (C..B)
     ticks = []
+    em_ticks = []
     for k in range(12):
         ang = (k / 12.0) * 2.0 * math.pi
         tx = 0.0955 * math.sin(ang)
         ty = 0.0955 * math.cos(ang)
         t = _slim_box(0.0024, 0.0024, 0.0020, 0.0002)
         if k == 0:
-            t = _uv_cyan_idx(translate_mesh(t, tx, ty, 0.0276))
+            em_ticks.append(_uv_cyan_idx(translate_mesh(t, tx, ty, 0.0276)))
         else:
-            t = _uv_gold_tick(translate_mesh(t, tx, ty, 0.0276))
-        ticks.append(t)
-    turret = translate_mesh(
-        rotate_mesh_x(merge_meshes([barrel_outer, aperture_bezel, inner_recess, *ticks]), TURRET_TILT),
-        0.0, TURRET_Y, TURRET_Z,
-    )
+            ticks.append(_uv_gold_tick(translate_mesh(t, tx, ty, 0.0276)))
+    turret = translate_mesh(rotate_mesh_x(merge_meshes([barrel_outer, aperture_bezel, inner_recess, *ticks]), TURRET_TILT), 0.0, TURRET_Y, TURRET_Z)
+    mesh_accent_emitter = translate_mesh(rotate_mesh_x(merge_meshes(em_ticks), TURRET_TILT), 0.0, TURRET_Y, TURRET_Z)
+    assert_ccw_outward(mesh_accent_emitter, "harmonic-spiral/mesh_accent_emitter")
 
     mesh_chassis = merge_meshes([baseplate, *feet, *trunnions, apron, turret])
     assert_ccw_outward(mesh_chassis, "harmonic-spiral/mesh_chassis")
 
     # Reusable machined trim knob built in local +Z space
     knob_trim = merge_meshes([
-        _uv_dark_cap(make_lathe_solid([(-0.003, 0.0105), (0.010, 0.0102), (0.012, 0.0088), (0.012, 0.0)], radial_segs=24, knurl_amp=0.00025, knurl_r_range=(0, 1))),
-        _uv_brass(translate_mesh(make_lathe_solid([(0.0116, 0.0068), (0.0130, 0.0068), (0.0130, 0.0)], radial_segs=20), 0.0, 0.0, 0.0)),
+        _uv_dark_cap(make_lathe_solid([(-0.003, 0.0105), (0.010, 0.0102), (0.012, 0.0088), (0.012, 0.0)], radial_segs=56, knurl_amp=0.00025, knurl_r_range=(0, 1))),
+        _uv_brass(translate_mesh(make_lathe_solid([(0.0116, 0.0068), (0.0130, 0.0068), (0.0130, 0.0)], radial_segs=56), 0.0, 0.0, 0.0)),
         _uv_cyan_idx(translate_mesh(_slim_box(0.0018, 0.0046, 0.0014, 0.00015), 0.0, 0.0044, 0.0132)),
     ])
     btn_lock = merge_meshes([
@@ -317,7 +322,9 @@ def forge_harmonic_spiral() -> tuple[int, int]:
     ])
 
     mesh_display = translate_mesh(rotate_mesh_x(_make_circular_disk(DISK_R, 0.0195, segs=64), TURRET_TILT), 0.0, TURRET_Y, TURRET_Z)
-    mesh_glass = translate_mesh(rotate_mesh_x(_make_circular_disk(DISK_R + 0.0015, 0.0235, segs=64), TURRET_TILT), 0.0, TURRET_Y, TURRET_Z)
+    pre_tilt_screen = _make_circular_disk(DISK_R, 0.0195, segs=64)
+    pre_tilt_glass = remap_glass_safe_uv(_make_circular_disk(DISK_R + 0.0015, 0.0235, segs=64))
+    mesh_glass = translate_mesh(rotate_mesh_x(pre_tilt_glass, TURRET_TILT), 0.0, TURRET_Y, TURRET_Z)
 
     for nm, m in [("plinth", plinth), ("knob", knob_trim), ("btn_lock", btn_lock), ("display", mesh_display), ("glass", mesh_glass)]:
         assert_ccw_outward(m, f"harmonic-spiral/{nm}")
@@ -325,15 +332,17 @@ def forge_harmonic_spiral() -> tuple[int, int]:
     meshes = [
         GlbMeshSpec("mesh_chassis", mesh_chassis, 0),
         GlbMeshSpec("mesh_plinth", plinth, 1),
-        GlbMeshSpec("mesh_knob_trim", knob_trim, 0),
-        GlbMeshSpec("mesh_btn_lock", btn_lock, 0),
+        GlbMeshSpec("mesh_knob_trim_cap", knob_trim, 0),
+        GlbMeshSpec("mesh_btn_lock_cap", btn_lock, 0),
         GlbMeshSpec("mesh_spiral_display", mesh_display, 2),
         GlbMeshSpec("mesh_ar_glass", mesh_glass, 3),
+        GlbMeshSpec("mesh_accent_emitter", mesh_accent_emitter, 0),
     ]
 
     aq = _quat_x(APRON_TILT)
     nodes = [
         GlbNodeSpec("Chassis_Main", 0, (0.0, 0.0, 0.0)),
+        GlbNodeSpec("Accent_Emitter", 6, (0.0, 0.0, 0.0)),
         GlbNodeSpec("Stage_Plinth", 1, (0.0, 0.0, 0.0)),
         GlbNodeSpec("Display_HarmonicSpiral", 4, (0.0, 0.0, 0.0)),
         GlbNodeSpec("Glass_AR_Screen", 5, (0.0, 0.0, 0.0)),
@@ -343,6 +352,17 @@ def forge_harmonic_spiral() -> tuple[int, int]:
         GlbNodeSpec("Button_SpiralLock", 3, _apron_pos(0.088, 0.0, 0.0165), rotation=aq),
     ]
 
+    verify_uv_and_tilt_hygiene(
+        "harmonic-spiral",
+        [
+            ("mesh_chassis", mesh_chassis, False),
+            ("mesh_plinth", plinth, False),
+            ("mesh_accent_emitter", mesh_accent_emitter, True),
+            ("mesh_ar_glass", mesh_glass, False),
+        ],
+        pre_tilt_screen=pre_tilt_screen,
+        pre_tilt_glass=pre_tilt_glass,
+    )
     _assert_no_collider_overlap(meshes, nodes, "harmonic-spiral")
     mesh_tris = [ms.mesh.triangle_count for ms in meshes]
     total_inst_tris = sum(mesh_tris[n.mesh_index] for n in nodes)

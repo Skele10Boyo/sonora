@@ -31,6 +31,12 @@ from cad_lib.bevel_mesh import (
     remap_planar_uv_xy,
     translate_mesh,
 )
+from cad_lib import (
+    clamp_non_emissive_uv,
+    make_recessed_bezel_rim,
+    remap_glass_safe_uv,
+    verify_uv_and_tilt_hygiene,
+)
 from cad_lib.glb_exporter import GlbMaterialSpec, GlbMeshSpec, GlbNodeSpec, write_glb
 from cad_lib.pbr_baker import _encode_png_bytes, _height_to_normal_rg, _pack_rgba8, _value_noise
 
@@ -337,27 +343,28 @@ def forge_car_kenwood_kdc() -> tuple[int, int]:
 
     # Left-hand rotary chrome collar & cobalt-blue glowing acrylic halo ring
     col_prof = [(-0.0016, 0.0104), (0.0020, 0.0104), (0.0024, 0.0092), (0.0024, 0.0084), (-0.0016, 0.0084)]
-    vol_collar = _uv_chrome(translate_mesh(make_lathe_solid(col_prof, radial_segs=32), -0.068, 0.0032, 0.0148))
+    vol_collar = _uv_chrome(translate_mesh(make_lathe_solid(col_prof, radial_segs=56), -0.068, 0.0032, 0.0148))
     halo_prof = [(-0.0008, 0.0091), (0.0026, 0.0091), (0.0026, 0.0080), (-0.0008, 0.0080)]
-    vol_halo = _uv_cobalt_led(translate_mesh(make_lathe_solid(halo_prof, radial_segs=32), -0.068, 0.0032, 0.0151))
+    vol_halo = _uv_cobalt_led(translate_mesh(make_lathe_solid(halo_prof, radial_segs=56), -0.068, 0.0032, 0.0151))
 
     # Right-hand gimbal chrome collar behind multi-jog joystick
     jog_col_prof = [(-0.0016, 0.0096), (0.0018, 0.0096), (0.0022, 0.0082), (-0.0016, 0.0082)]
-    jog_collar = _uv_chrome(translate_mesh(make_lathe_solid(jog_col_prof, radial_segs=32), 0.070, 0.0032, 0.0148))
+    jog_collar = _uv_chrome(translate_mesh(make_lathe_solid(jog_col_prof, radial_segs=56), 0.070, 0.0032, 0.0148))
 
     mesh_chassis = merge_meshes([
         bench, pod_main, pod_brow, pod_lip, pod_cheek_l, pod_cheek_r, pod_collar,
         slab_back, f_top, f_bot, f_l, f_r,
         wing_l, wing_r, sled_l, sled_r,
         bz_t, bz_b, bz_l, bz_r,
-        vol_collar, vol_halo, jog_collar,
+        vol_collar, jog_collar,
     ])
     assert_ccw_outward(mesh_chassis, "car-kenwood-kdc/mesh_chassis")
+    assert_ccw_outward(vol_halo, "car-kenwood-kdc/mesh_accent_emitter")
 
     # Left diamond-knurled rotary volume encoder with cobalt pointer pip
-    kv_prof = [(-0.0038, 0.0076), (0.0038, 0.0076), (0.0056, 0.0068), (0.0058, 0.0046), (0.0051, 0.0018), (0.0053, 0.0)]
-    kv_body = _uv_gunmetal(make_lathe_solid(kv_prof, radial_segs=32, knurl_amp=0.00022, knurl_r_range=(0, 1)))
-    kv_cap = _uv_chrome(translate_mesh(make_lathe_solid([(0.0, 0.0048), (0.0010, 0.0044), (0.0010, 0.0)], radial_segs=24), 0.0, 0.0, 0.0050))
+    kv_prof = [(-0.0038, 0.0076), (0.0050, 0.0076), (0.0054, 0.0072), (0.0058, 0.0046), (0.0051, 0.0018), (0.0053, 0.0)]
+    kv_body = _uv_gunmetal(make_lathe_solid(kv_prof, radial_segs=56, knurl_amp=0.00022, knurl_r_range=(0, 1)))
+    kv_cap = _uv_chrome(translate_mesh(make_lathe_solid([(0.0, 0.0048), (0.0010, 0.0044), (0.0010, 0.0)], radial_segs=56), 0.0, 0.0, 0.0050))
     kv_pip = _uv_cobalt_led(translate_mesh(_slim_box(0.0011, 0.0024, 0.0009, 0.0001), 0.0, 0.0040, 0.0060))
     mesh_knob_vol = merge_meshes([kv_body, kv_cap, kv_pip])
     assert_ccw_outward(mesh_knob_vol, "car-kenwood-kdc/mesh_knob_vol")
@@ -372,7 +379,7 @@ def forge_car_kenwood_kdc() -> tuple[int, int]:
         (0.0051, 0.0020),
         (0.0053, 0.0),
     ]
-    jg_body = _uv_chrome(make_lathe_solid(jg_prof, radial_segs=32))
+    jg_body = _uv_chrome(make_lathe_solid(jg_prof, radial_segs=56))
     jg_pip = _uv_cobalt_led(translate_mesh(_slim_box(0.0012, 0.0022, 0.0009, 0.0001), 0.0, 0.0036, 0.0059))
     mesh_knob_jog = merge_meshes([jg_body, jg_pip])
     assert_ccw_outward(mesh_knob_jog, "car-kenwood-kdc/mesh_knob_jog")
@@ -385,21 +392,23 @@ def forge_car_kenwood_kdc() -> tuple[int, int]:
     assert_ccw_outward(mesh_btn, "car-kenwood-kdc/mesh_btn")
 
     mesh_fl = offset_scale_uv(make_display_quad(0.100, 0.0216, 0.0), 0.984, 0.968, 0.008, 0.016)
-    mesh_glass = make_display_quad(0.1012, 0.0222, 0.0)
+    mesh_glass = remap_glass_safe_uv(make_display_quad(0.1012, 0.0222, 0.0))
     assert_ccw_outward(mesh_fl, "car-kenwood-kdc/mesh_fl")
     assert_ccw_outward(mesh_glass, "car-kenwood-kdc/mesh_glass")
 
     meshes = [
         GlbMeshSpec("mesh_chassis", mesh_chassis, 0),
-        GlbMeshSpec("mesh_btn", mesh_btn, 1),
-        GlbMeshSpec("mesh_knob_vol", mesh_knob_vol, 1),
-        GlbMeshSpec("mesh_knob_jog", mesh_knob_jog, 1),
+        GlbMeshSpec("mesh_btn_cap", mesh_btn, 1),
+        GlbMeshSpec("mesh_knob_vol_cap", mesh_knob_vol, 1),
+        GlbMeshSpec("mesh_knob_jog_cap", mesh_knob_jog, 1),
         GlbMeshSpec("mesh_fl_display", mesh_fl, 2),
         GlbMeshSpec("mesh_optical_glass", mesh_glass, 3),
+        GlbMeshSpec("mesh_accent_emitter", vol_halo, 1),
     ]
 
     nodes = [
         GlbNodeSpec("Chassis_Main", 0, (0.0, 0.0, 0.0)),
+        GlbNodeSpec("Accent_Emitter", 6, (0.0, 0.0, 0.0)),
         GlbNodeSpec("Display_FL", 4, (0.001, 0.0018, 0.0114)),
         GlbNodeSpec("Glass_Front_Pane", 5, (0.001, 0.0018, 0.0144)),
         GlbNodeSpec("Knob_Volume", 2, (-0.068, 0.0032, 0.0184)),
@@ -407,6 +416,24 @@ def forge_car_kenwood_kdc() -> tuple[int, int]:
         *[GlbNodeSpec(name, 1, (kx, -0.0188, 0.0158)) for name, kx in LOWER_KEYS],
     ]
 
+    verify_uv_and_tilt_hygiene(
+        "car-kenwood-kdc",
+        [
+            ("mesh_chassis", mesh_chassis, False),
+            ("mesh_accent_emitter", vol_halo, True),
+            ("kv_body", kv_body, False),
+            ("kv_cap", kv_cap, False),
+            ("kv_pip", kv_pip, True),
+            ("jg_body", jg_body, False),
+            ("jg_pip", jg_pip, True),
+            ("b_body", b_body, False),
+            ("b_cob", b_cob, True),
+            ("b_jwl", b_jwl, True),
+            ("mesh_optical_glass", mesh_glass, False),
+        ],
+        pre_tilt_screen=translate_mesh(mesh_fl, 0.001, 0.0018, 0.0114),
+        pre_tilt_glass=translate_mesh(mesh_glass, 0.001, 0.0018, 0.0144),
+    )
     _assert_no_collider_overlap(meshes, nodes, "car-kenwood-kdc")
     mesh_tris = [ms.mesh.triangle_count for ms in meshes]
     total_inst_tris = sum(mesh_tris[n.mesh_index] for n in nodes)

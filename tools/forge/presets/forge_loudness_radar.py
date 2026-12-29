@@ -33,6 +33,12 @@ from cad_lib.bevel_mesh import (
     rotate_mesh_x,
     translate_mesh,
 )
+from cad_lib import (
+    clamp_non_emissive_uv,
+    make_recessed_bezel_rim,
+    remap_glass_safe_uv,
+    verify_uv_and_tilt_hygiene,
+)
 from cad_lib.glb_exporter import GlbMaterialSpec, GlbMeshSpec, GlbNodeSpec, write_glb
 from cad_lib.pbr_baker import _encode_png_bytes, _height_to_normal_rg, _pack_rgba8, _value_noise
 
@@ -320,7 +326,7 @@ def forge_loudness_radar() -> tuple[int, int]:
     def _bz_uv(m: MeshData) -> MeshData:
         return offset_scale_uv(remap_planar_uv_xy(m, -PANEL_HW, PANEL_HW, -PANEL_HH, PANEL_HH), 0.968, 0.464, 0.016, 0.016)
 
-    plinth = translate_mesh(make_beveled_box(0.490, 0.020, 0.310, 0.0022, segments=2), 0.0, -0.072, -0.048)
+    plinth = clamp_non_emissive_uv(translate_mesh(make_beveled_box(0.490, 0.020, 0.310, 0.0022, segments=2), 0.0, -0.072, -0.048))
 
     # Angled machined desk stand legs & weighted cross-foot (behind tilted meter pod)
     stand_base = _uv_stand_gunmetal(translate_mesh(make_beveled_box(0.246, 0.016, 0.112, 0.002, segments=2), 0.0, -0.050, -0.064))
@@ -347,13 +353,11 @@ def forge_loudness_radar() -> tuple[int, int]:
         _bz_uv(translate_mesh(_slim_box(0.290, by0 - (-PANEL_HH), 0.007, 0.0005), 0.0, 0.5 * (by0 - PANEL_HH), 0.0095)),
         _bz_uv(translate_mesh(_slim_box(bx0 - (-PANEL_HW), SCR_H, 0.007, 0.0005), 0.5 * (-PANEL_HW + bx0), SCR_CY, 0.0095)),
         _bz_uv(translate_mesh(_slim_box(PANEL_HW - bx1, SCR_H, 0.007, 0.0005), 0.5 * (bx1 + PANEL_HW), SCR_CY, 0.0095)),
-        _uv_recess(translate_mesh(_slim_box(SCR_W + 0.005, 0.0028, 0.004, 0.00025), SCR_CX, by1 + 0.001, 0.011)),
-        _uv_recess(translate_mesh(_slim_box(SCR_W + 0.005, 0.0028, 0.004, 0.00025), SCR_CX, by0 - 0.001, 0.011)),
-        _uv_recess(translate_mesh(_slim_box(0.0028, SCR_H + 0.005, 0.004, 0.00025), bx0 - 0.001, SCR_CY, 0.011)),
-        _uv_recess(translate_mesh(_slim_box(0.0028, SCR_H + 0.005, 0.004, 0.00025), bx1 + 0.001, SCR_CY, 0.011)),
-        # Top-edge emerald-cyan broadcast status light pipe
-        _uv_light_pipe(translate_mesh(_slim_box(0.156, 0.0042, 0.0055, 0.0005), -0.028, PANEL_HH + 0.0015, 0.002)),
+        _uv_recess(make_recessed_bezel_rim(SCR_W, SCR_H, rim_w=0.0026, depth=0.004, cx=SCR_CX, cy=SCR_CY, cz=0.011, chamfer=0.0004)),
     ]
+    light_pipe = _uv_light_pipe(translate_mesh(_slim_box(0.156, 0.0042, 0.0055, 0.0005), -0.028, PANEL_HH + 0.0015, 0.002))
+    mesh_accent_emitter = translate_mesh(rotate_mesh_x(light_pipe, TILT_RAD), 0.0, PIVOT_Y, 0.0)
+    assert_ccw_outward(mesh_accent_emitter, "loudness-radar/mesh_accent_emitter")
     tilted = translate_mesh(rotate_mesh_x(merge_meshes(panel_parts), TILT_RAD), 0.0, PIVOT_Y, 0.0)
     mesh_chassis = merge_meshes([stand_base, leg_l, leg_r, rear_hub, *feet, bnc_aes, db15, tilted])
     assert_ccw_outward(mesh_chassis, "loudness-radar/mesh_chassis")
@@ -361,8 +365,8 @@ def forge_loudness_radar() -> tuple[int, int]:
     # Right-column machined scale/reset rotary encoder
     k_prof = [(-0.003, 0.0142), (0.004, 0.0142), (0.006, 0.0124), (0.016, 0.0120), (0.018, 0.0102), (0.018, 0.0)]
     mesh_knob = merge_meshes([
-        _uv_dark_cap(make_lathe_solid(k_prof, radial_segs=32, knurl_amp=0.00030, knurl_r_range=(2, 3))),
-        _uv_machined_alum(translate_mesh(make_lathe_solid([(0.0175, 0.0086), (0.0190, 0.0086), (0.0190, 0.0)], radial_segs=28), 0.0, 0.0, 0.0)),
+        _uv_dark_cap(make_lathe_solid(k_prof, radial_segs=56, knurl_amp=0.00030, knurl_r_range=(2, 3))),
+        _uv_machined_alum(translate_mesh(make_lathe_solid([(0.0175, 0.0086), (0.0190, 0.0086), (0.0190, 0.0)], radial_segs=56), 0.0, 0.0, 0.0)),
         _uv_jewel_cyan(translate_mesh(_slim_box(0.0022, 0.0056, 0.0015, 0.00018), 0.0, 0.0054, 0.0194)),
     ])
     assert_ccw_outward(mesh_knob, "loudness-radar/mesh_knob")
@@ -381,13 +385,9 @@ def forge_loudness_radar() -> tuple[int, int]:
         ),
         0.0, PIVOT_Y, 0.0,
     )
-    mesh_glass = translate_mesh(
-        rotate_mesh_x(
-            translate_mesh(make_display_quad(SCR_W + 0.002, SCR_H + 0.002, 0.0114), SCR_CX, SCR_CY, 0.0),
-            TILT_RAD,
-        ),
-        0.0, PIVOT_Y, 0.0,
-    )
+    pre_tilt_screen = translate_mesh(offset_scale_uv(make_display_quad(SCR_W, SCR_H, 0.0084), 0.984, 0.968, 0.008, 0.016), SCR_CX, SCR_CY, 0.0)
+    pre_tilt_glass = translate_mesh(remap_glass_safe_uv(make_display_quad(SCR_W + 0.002, SCR_H + 0.002, 0.0114)), SCR_CX, SCR_CY, 0.0)
+    mesh_glass = translate_mesh(rotate_mesh_x(pre_tilt_glass, TILT_RAD), 0.0, PIVOT_Y, 0.0)
     assert_ccw_outward(plinth, "loudness-radar/plinth")
     assert_ccw_outward(mesh_screen, "loudness-radar/mesh_screen")
     assert_ccw_outward(mesh_glass, "loudness-radar/mesh_glass")
@@ -395,15 +395,17 @@ def forge_loudness_radar() -> tuple[int, int]:
     meshes = [
         GlbMeshSpec("mesh_chassis", mesh_chassis, 0),
         GlbMeshSpec("mesh_plinth", plinth, 1),
-        GlbMeshSpec("mesh_knob_scale", mesh_knob, 0),
-        GlbMeshSpec("mesh_btn_radar", mesh_btn, 0),
+        GlbMeshSpec("mesh_knob_scale_cap", mesh_knob, 0),
+        GlbMeshSpec("mesh_btn_radar_cap", mesh_btn, 0),
         GlbMeshSpec("mesh_radar_display", mesh_screen, 2),
         GlbMeshSpec("mesh_ar_glass", mesh_glass, 3),
+        GlbMeshSpec("mesh_accent_emitter", mesh_accent_emitter, 0),
     ]
 
     tq = _quat_x(TILT_RAD)
     nodes = [
         GlbNodeSpec("Chassis_Main", 0, (0.0, 0.0, 0.0)),
+        GlbNodeSpec("Accent_Emitter", 6, (0.0, 0.0, 0.0)),
         GlbNodeSpec("Stage_Plinth", 1, (0.0, 0.0, 0.0)),
         GlbNodeSpec("Display_LoudnessRadar", 4, (0.0, 0.0, 0.0)),
         GlbNodeSpec("Glass_AR_Screen", 5, (0.0, 0.0, 0.0)),
@@ -411,6 +413,17 @@ def forge_loudness_radar() -> tuple[int, int]:
         *[GlbNodeSpec(name, 3, _tilt_pos(bx, by, 0.0154), rotation=tq) for name, bx, by in RADAR_BUTTONS],
     ]
 
+    verify_uv_and_tilt_hygiene(
+        "loudness-radar",
+        [
+            ("mesh_chassis", mesh_chassis, False),
+            ("mesh_plinth", plinth, False),
+            ("mesh_accent_emitter", mesh_accent_emitter, True),
+            ("mesh_ar_glass", mesh_glass, False),
+        ],
+        pre_tilt_screen=pre_tilt_screen,
+        pre_tilt_glass=pre_tilt_glass,
+    )
     _assert_no_collider_overlap(meshes, nodes, "loudness-radar")
     mesh_tris = [ms.mesh.triangle_count for ms in meshes]
     total_inst_tris = sum(mesh_tris[n.mesh_index] for n in nodes)

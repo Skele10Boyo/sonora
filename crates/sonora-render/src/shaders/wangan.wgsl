@@ -22,6 +22,8 @@ struct CameraUniform {
 struct WanganUniform {
     // [elapsed_sec, scroll_m, cruise_mps, sodium_phase_01]
     motion: vec4<f32>,
+    // [exposure_ev, sodium_glare, 0.0, 0.0]
+    tuning: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u_audio: SonoraAudioUniform;
@@ -34,6 +36,11 @@ struct WanganUniform {
 @group(1) @binding(3) var s_ibl: sampler;
 
 @group(2) @binding(0) var<uniform> u_wangan: WanganUniform;
+
+fn safe_fin(v: f32) -> f32 {
+    if (!(v == v) || abs(v) > 1.0e4) { return 0.0; }
+    return v;
+}
 
 fn hash21(p_in: vec2<f32>) -> f32 {
     var p = fract(p_in * vec2<f32>(123.34, 456.21));
@@ -87,8 +94,10 @@ fn fs_tunnel(in: TunnelVsOut) -> @location(0) vec4<f32> {
     let fog_col = vec3<f32>(0.038, 0.020, 0.009);
 
     // High-pressure sodium luminaire palette (2100K warm amber-gold)
-    let sodium = vec3<f32>(1.45, 0.62, 0.12);
-    let sodium_hot = vec3<f32>(2.40, 1.32, 0.42);
+    let raw_glare = safe_fin(u_wangan.tuning.y);
+    let glare_gain = select(clamp(raw_glare, 0.4, 1.8), 1.0, raw_glare <= 0.01);
+    let sodium = vec3<f32>(1.45, 0.62, 0.12) * glare_gain;
+    let sodium_hot = vec3<f32>(2.40, 1.32, 0.42) * glare_gain;
     let sodium_pitch = 6.0;
     let p_mod = ((s_along % sodium_pitch) + sodium_pitch) % sodium_pitch;
     let lamp_z = 1.0 - smoothstep(0.18, 0.68, abs(p_mod - 3.0));
@@ -206,7 +215,9 @@ fn fs_glare(in: GlareVsOut) -> @location(0) vec4<f32> {
     let u_edge = 1.0 - smoothstep(0.05, 0.50, abs(in.uv.x - 0.5));
     let v_fade = smoothstep(0.0, 0.14, in.uv.y) * (1.0 - smoothstep(0.25, 1.0, in.uv.y));
     let dist_fade = smoothstep(1.2, 5.5, -in.world_z) * exp(-max(-in.world_z - 8.0, 0.0) * 0.045);
-    let intensity = 0.22 * lamp_z * u_edge * v_fade * dist_fade;
+    let raw_glare = safe_fin(u_wangan.tuning.y);
+    let glare_gain = select(clamp(raw_glare, 0.4, 1.8), 1.0, raw_glare <= 0.01);
+    let intensity = 0.22 * lamp_z * u_edge * v_fade * dist_fade * glare_gain;
     let sodium = vec3<f32>(1.45, 0.62, 0.13);
     return vec4<f32>(sodium * intensity * u_cam.quality.x, intensity);
 }
@@ -266,8 +277,10 @@ fn fs_windshield(in: GlassVsOut) -> @location(0) vec4<f32> {
     let bead = (1.0 - smoothstep(0.04, 0.11, length(dd))) * step(0.80, rnd2);
 
     // Warm sodium lamp sweep + subtle cyan dash reflection tint along lower glass edge
+    let raw_glare = safe_fin(u_wangan.tuning.y);
+    let glare_gain = select(clamp(raw_glare, 0.4, 1.8), 1.0, raw_glare <= 0.01);
     let sweep = 0.52 + 0.48 * pow(0.5 + 0.5 * cos(phase * 6.2831853), 2.0);
-    let sodium_col = vec3<f32>(1.45, 0.74, 0.22) * (0.55 + 0.65 * sweep);
+    let sodium_col = vec3<f32>(1.45, 0.74, 0.22) * (0.55 + 0.65 * sweep) * glare_gain;
     let vfd_refl = vec3<f32>(0.212, 0.973, 0.784)
         * exp(-pow((uv.x - 0.42) * 5.2, 2.0))
         * smoothstep(0.38, 0.0, uv.y)

@@ -30,6 +30,12 @@ from cad_lib.bevel_mesh import (
     remap_planar_uv_xy,
     translate_mesh,
 )
+from cad_lib import (
+    clamp_non_emissive_uv,
+    make_recessed_bezel_rim,
+    remap_glass_safe_uv,
+    verify_uv_and_tilt_hygiene,
+)
 from cad_lib.glb_exporter import GlbMaterialSpec, GlbMeshSpec, GlbNodeSpec, write_glb
 from cad_lib.pbr_baker import _encode_png_bytes, _height_to_normal_rg, _pack_rgba8, _value_noise
 
@@ -313,8 +319,9 @@ def forge_car_jvc_kameleon() -> tuple[int, int]:
 
     mesh_chassis = merge_meshes([
         bench, pod_main, pod_brow, pod_lip, pod_cheek_l, pod_cheek_r, pod_collar,
-        slab_back, rail_l, rail_r, lip_t, lip_b, cap_seam,
+        slab_back, rail_l, rail_r, lip_t, lip_b,
     ])
+    assert_ccw_outward(cap_seam, "car-jvc-kameleon/mesh_accent_emitter")
     assert_ccw_outward(mesh_chassis, "car-jvc-kameleon/mesh_chassis")
 
     # Flush red-illuminated capacitive touch sensor pad (4.8 x 2.6 x 0.8 mm)
@@ -326,24 +333,39 @@ def forge_car_jvc_kameleon() -> tuple[int, int]:
 
     # Full-width hovering 256-color PICT display & edge-to-edge beveled smoked-borosilicate glass slab
     mesh_pict = offset_scale_uv(make_display_quad(0.136, 0.0236, 0.0), 0.984, 0.968, 0.008, 0.016)
-    mesh_glass = make_display_quad(0.171, 0.0468, 0.0)
+    mesh_glass = remap_glass_safe_uv(make_display_quad(0.171, 0.0456, 0.0))
     assert_ccw_outward(mesh_pict, "car-jvc-kameleon/mesh_pict")
     assert_ccw_outward(mesh_glass, "car-jvc-kameleon/mesh_glass")
 
     meshes = [
         GlbMeshSpec("mesh_chassis", mesh_chassis, 0),
-        GlbMeshSpec("mesh_touch_pad", mesh_touch_pad, 1),
+        GlbMeshSpec("mesh_touch_pad_cap", mesh_touch_pad, 1),
         GlbMeshSpec("mesh_pict_display", mesh_pict, 2),
         GlbMeshSpec("mesh_stealth_glass", mesh_glass, 3),
+        GlbMeshSpec("mesh_accent_emitter", cap_seam, 0),
     ]
 
     nodes = [
         GlbNodeSpec("Chassis_Main", 0, (0.0, 0.0, 0.0)),
-        GlbNodeSpec("Display_PICT", 2, (0.0, 0.0014, 0.0114)),
-        GlbNodeSpec("Glass_Kameleon_Slab", 3, (0.0, 0.0, 0.0149)),
+        GlbNodeSpec("Accent_Emitter", 4, (0.0, 0.0, 0.0)),
+        GlbNodeSpec("Display_PICT", 2, (0.0, 0.0006, 0.0114)),
+        GlbNodeSpec("Glass_Kameleon_Slab", 3, (0.0, 0.0006, 0.0149)),
         *[GlbNodeSpec(name, 1, (tx, -0.0186, 0.0142)) for name, tx in TOUCH_PADS],
     ]
 
+    verify_uv_and_tilt_hygiene(
+        "car-jvc-kameleon",
+        [
+            ("mesh_chassis", mesh_chassis, False),
+            ("mesh_accent_emitter", cap_seam, True),
+            ("pad_body", pad_body, False),
+            ("pad_red", pad_red, True),
+            ("pad_jwl", pad_jwl, True),
+            ("mesh_stealth_glass", mesh_glass, False),
+        ],
+        pre_tilt_screen=translate_mesh(mesh_pict, 0.0, 0.0006, 0.0114),
+        pre_tilt_glass=translate_mesh(mesh_glass, 0.0, 0.0006, 0.0149),
+    )
     _assert_no_collider_overlap(meshes, nodes, "car-jvc-kameleon")
     mesh_tris = [ms.mesh.triangle_count for ms in meshes]
     total_inst_tris = sum(mesh_tris[n.mesh_index] for n in nodes)

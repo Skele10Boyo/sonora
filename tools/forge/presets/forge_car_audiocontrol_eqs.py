@@ -33,6 +33,12 @@ from cad_lib.bevel_mesh import (
     remap_planar_uv_xy,
     translate_mesh,
 )
+from cad_lib import (
+    clamp_non_emissive_uv,
+    make_recessed_bezel_rim,
+    remap_glass_safe_uv,
+    verify_uv_and_tilt_hygiene,
+)
 from cad_lib.glb_exporter import GlbMaterialSpec, GlbMeshSpec, GlbNodeSpec, write_glb
 from cad_lib.pbr_baker import _encode_png_bytes, _height_to_normal_rg, _pack_rgba8, _value_noise
 
@@ -401,35 +407,30 @@ def forge_car_audiocontrol_eqs() -> tuple[int, int]:
     lo_fascia = _rack_uv(translate_mesh(make_chamfered_box(0.220, 0.044, 0.010, top_front_chamfer=0.0010, bevel=0.0004, segments=2), 0.0, -0.026, 0.0072))
 
     # Recessed steel bezel framing the 30x10 RTA matrix (x[-0.070..+0.076], y[+0.009..+0.0375])
-    rta_bz_t = _uv_powder_black(translate_mesh(_slim_box(0.148, 0.0016, 0.0028, 0.0002), 0.003, 0.0370, 0.0138))
-    rta_bz_b = _uv_powder_black(translate_mesh(_slim_box(0.148, 0.0016, 0.0028, 0.0002), 0.003, 0.0094, 0.0138))
-    rta_bz_l = _uv_powder_black(translate_mesh(_slim_box(0.0018, 0.0292, 0.0028, 0.0002), -0.0695, 0.0232, 0.0138))
-    rta_bz_r = _uv_powder_black(translate_mesh(_slim_box(0.0018, 0.0292, 0.0028, 0.0002), 0.0755, 0.0232, 0.0138))
-
-    # Machined bezel framing the central Epicenter backlit badge (74 x 20 mm centered (+0.010, -0.0278))
-    ep_bz_t = _uv_powder_black(translate_mesh(_slim_box(0.076, 0.0016, 0.0026, 0.0002), 0.010, -0.0173, 0.0138))
-    ep_bz_b = _uv_powder_black(translate_mesh(_slim_box(0.076, 0.0016, 0.0026, 0.0002), 0.010, -0.0383, 0.0138))
-    ep_bz_l = _uv_powder_black(translate_mesh(_slim_box(0.0018, 0.0226, 0.0026, 0.0002), -0.0275, -0.0278, 0.0138))
-    ep_bz_r = _uv_powder_black(translate_mesh(_slim_box(0.0018, 0.0226, 0.0026, 0.0002), 0.0475, -0.0278, 0.0138))
+    rta_bezel = _uv_powder_black(
+        make_recessed_bezel_rim(0.1456, 0.0276, rim_w=0.0018, depth=0.0028, cx=0.003, cy=0.0230, cz=0.0138, chamfer=0.0004)
+    )
+    ep_bezel = _uv_powder_black(
+        make_recessed_bezel_rim(0.0748, 0.0208, rim_w=0.0018, depth=0.0026, cx=0.010, cy=-0.0278, cz=0.0138, chamfer=0.0004)
+    )
 
     mesh_chassis = merge_meshes([
         bench, rack_box, rail_l, rail_r, *bolts,
         up_fascia, lo_fascia,
-        rta_bz_t, rta_bz_b, rta_bz_l, rta_bz_r,
-        ep_bz_t, ep_bz_b, ep_bz_l, ep_bz_r,
+        rta_bezel, ep_bezel,
     ])
     assert_ccw_outward(mesh_chassis, "car-audiocontrol-eqs/mesh_chassis")
 
     # SA-3055 calibrated dB SPL rotary switch knob with crisp white pointer blade
     spl_prof = [(-0.0038, 0.0076), (0.0038, 0.0076), (0.0056, 0.0066), (0.0058, 0.0044), (0.0050, 0.0014), (0.0052, 0.0)]
-    spl_body = _uv_powder_black(make_lathe_solid(spl_prof, radial_segs=24))
+    spl_body = _uv_powder_black(make_lathe_solid(spl_prof, radial_segs=56))
     spl_ptr = _uv_white_ptr(translate_mesh(_slim_box(0.0014, 0.0052, 0.0014, 0.00015), 0.0, 0.0024, 0.0056))
     mesh_knob_spl = merge_meshes([spl_body, spl_ptr])
     assert_ccw_outward(mesh_knob_spl, "car-audiocontrol-eqs/mesh_knob_spl")
 
     # Epicenter Para-Bass SWEEP & WIDE fluted rotary knobs with salmon-red indicator cap
     pb_prof = [(-0.0038, 0.0072), (0.0036, 0.0072), (0.0054, 0.0062), (0.0056, 0.0042), (0.0048, 0.0012), (0.0050, 0.0)]
-    pb_body = _uv_powder_black(make_lathe_solid(pb_prof, radial_segs=24, knurl_amp=0.00024, knurl_r_range=(0, 1)))
+    pb_body = _uv_powder_black(make_lathe_solid(pb_prof, radial_segs=56, knurl_amp=0.00024, knurl_r_range=(0, 1)))
     pb_cap = _uv_salmon_led(translate_mesh(_slim_box(0.0013, 0.0036, 0.0012, 0.00012), 0.0, 0.0024, 0.0054))
     mesh_knob_para = merge_meshes([pb_body, pb_cap])
     assert_ccw_outward(mesh_knob_para, "car-audiocontrol-eqs/mesh_knob_para")
@@ -449,24 +450,28 @@ def forge_car_audiocontrol_eqs() -> tuple[int, int]:
     mesh_epi_badge = offset_scale_uv(make_display_quad(0.074, 0.020, 0.0), 0.94, 0.265, 0.03, 0.695)
     assert_ccw_outward(mesh_epi_badge, "car-audiocontrol-eqs/mesh_epi_badge")
 
-    mesh_glass_epi = make_display_quad(0.0748, 0.0208, 0.0)
+    mesh_glass_epi = remap_glass_safe_uv(make_display_quad(0.0748, 0.0208, 0.0))
+    mesh_glass_rta = remap_glass_safe_uv(make_display_quad(0.1456, 0.0276, 0.0))
     assert_ccw_outward(mesh_glass_epi, "car-audiocontrol-eqs/mesh_glass_epi")
+    assert_ccw_outward(mesh_glass_rta, "car-audiocontrol-eqs/mesh_glass_rta")
 
     meshes = [
         GlbMeshSpec("mesh_chassis", mesh_chassis, 0),
-        GlbMeshSpec("mesh_btn", mesh_btn, 1),
-        GlbMeshSpec("mesh_knob_spl", mesh_knob_spl, 1),
-        GlbMeshSpec("mesh_knob_para", mesh_knob_para, 1),
+        GlbMeshSpec("mesh_btn_cap", mesh_btn, 1),
+        GlbMeshSpec("mesh_knob_spl_cap", mesh_knob_spl, 1),
+        GlbMeshSpec("mesh_knob_para_cap", mesh_knob_para, 1),
         GlbMeshSpec("mesh_rta_leds_300", mesh_rta_leds, 2),
         GlbMeshSpec("mesh_epicenter_badge", mesh_epi_badge, 2),
         GlbMeshSpec("mesh_epicenter_glass", mesh_glass_epi, 3),
+        GlbMeshSpec("mesh_rta_glass", mesh_glass_rta, 3),
     ]
 
     nodes = [
         GlbNodeSpec("Chassis_Main", 0, (0.0, 0.0, 0.0)),
-        GlbNodeSpec("Display_RTA_LEDs", 4, (0.0, 0.0, 0.0)),
-        GlbNodeSpec("Display_Epicenter", 5, (0.010, -0.0278, 0.0128)),
-        GlbNodeSpec("Glass_Epicenter_Pane", 6, (0.010, -0.0278, 0.0146)),
+        GlbNodeSpec("Display_Upper_RTA_LEDs", 4, (0.0, 0.0, 0.0)),
+        GlbNodeSpec("Glass_Upper_RTA_Pane", 7, (0.0030, 0.0230, 0.0154)),
+        GlbNodeSpec("Display_Lower_Epicenter", 5, (0.010, -0.0278, 0.0128)),
+        GlbNodeSpec("Glass_Lower_Epicenter_Pane", 6, (0.010, -0.0278, 0.0146)),
         GlbNodeSpec("Knob_SplRange", 2, (-0.089, 0.0230, 0.0160)),
         GlbNodeSpec("Button_Source", 1, (0.092, 0.0320, 0.0142)),
         GlbNodeSpec("Button_Flat", 1, (0.092, 0.0130, 0.0142)),
@@ -476,6 +481,23 @@ def forge_car_audiocontrol_eqs() -> tuple[int, int]:
         GlbNodeSpec("Button_Surround", 1, (0.092, -0.0260, 0.0142)),
     ]
 
+    verify_uv_and_tilt_hygiene(
+        "car-audiocontrol-eqs",
+        [
+            ("mesh_chassis", mesh_chassis, False),
+            ("spl_body", spl_body, False),
+            ("spl_ptr", spl_ptr, False),
+            ("pb_body", pb_body, False),
+            ("pb_cap", pb_cap, True),
+            ("b_body", b_body, False),
+            ("b_led", b_led, True),
+            ("b_jwl", b_jwl, True),
+            ("mesh_epicenter_glass", mesh_glass_epi, False),
+            ("mesh_rta_glass", mesh_glass_rta, False),
+        ],
+        pre_tilt_screen=translate_mesh(mesh_epi_badge, 0.010, -0.0278, 0.0128),
+        pre_tilt_glass=translate_mesh(mesh_glass_epi, 0.010, -0.0278, 0.0146),
+    )
     _assert_no_collider_overlap(meshes, nodes, "car-audiocontrol-eqs")
     mesh_tris = [ms.mesh.triangle_count for ms in meshes]
     total_inst_tris = sum(mesh_tris[n.mesh_index] for n in nodes)

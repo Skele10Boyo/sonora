@@ -33,6 +33,12 @@ from cad_lib.bevel_mesh import (
     rotate_mesh_x,
     translate_mesh,
 )
+from cad_lib import (
+    clamp_non_emissive_uv,
+    make_recessed_bezel_rim,
+    remap_glass_safe_uv,
+    verify_uv_and_tilt_hygiene,
+)
 from cad_lib.glb_exporter import GlbMaterialSpec, GlbMeshSpec, GlbNodeSpec, write_glb
 from cad_lib.pbr_baker import _encode_png_bytes, _height_to_normal_rg, _pack_rgba8, _value_noise
 
@@ -338,11 +344,10 @@ def forge_car_sony_xe8mk2() -> tuple[int, int]:
     f_left = _din_uv(translate_mesh(_slim_box(0.0140, 0.0196, 0.0042, 0.00015), -0.0830, 0.0010, 0.0123))
     f_right = _din_uv(translate_mesh(_slim_box(0.0700, 0.0196, 0.0042, 0.00015), 0.0550, 0.0010, 0.0123))
 
-    # Raised titanium VFD bezel surrounding (-0.028, +0.0010) -> outer x[-0.0775..+0.0215], y[-0.0098..+0.0118]
-    bz_t = _uv_titanium(translate_mesh(_slim_box(0.0990, 0.0010, 0.0018, 0.00018), -0.028, 0.0113, 0.0147))
-    bz_b = _uv_titanium(translate_mesh(_slim_box(0.0990, 0.0010, 0.0018, 0.00018), -0.028, -0.0093, 0.0147))
-    bz_l = _uv_titanium(translate_mesh(_slim_box(0.0015, 0.0216, 0.0018, 0.00018), -0.07675, 0.0010, 0.0147))
-    bz_r = _uv_titanium(translate_mesh(_slim_box(0.0015, 0.0216, 0.0018, 0.00018), 0.02075, 0.0010, 0.0147))
+    # Raised titanium VFD bezel surrounding (-0.028, +0.0010) with 0.4 mm diamond-cut chamfer
+    vfd_bezel = _uv_titanium(
+        make_recessed_bezel_rim(0.0960, 0.0196, rim_w=0.0015, depth=0.0018, cx=-0.028, cy=0.0010, cz=0.0147, chamfer=0.0004)
+    )
 
     # Non-interactive center pivot bridges for vertical BAND & LEVEL rocker clusters
     rocker_bridge_band = _uv_dark_recess(translate_mesh(_slim_box(0.0096, 0.0024, 0.0024, 0.0002), 0.044, 0.0010, 0.0149))
@@ -354,8 +359,8 @@ def forge_car_sony_xe8mk2() -> tuple[int, int]:
     mesh_chassis = merge_meshes([
         bench, pod_main, pod_brow, pod_lip, pod_cheek_l, pod_cheek_r, pod_collar,
         fascia_back, f_top, f_bot, f_left, f_right,
-        bz_t, bz_b, bz_l, bz_r,
-        rocker_bridge_band, rocker_bridge_lvl, pinstripe,
+        vfd_bezel,
+        rocker_bridge_band, rocker_bridge_lvl,
     ])
     assert_ccw_outward(mesh_chassis, "car-sony-xe8mk2/mesh_chassis")
 
@@ -380,23 +385,25 @@ def forge_car_sony_xe8mk2() -> tuple[int, int]:
 
     # Inset display quad UVs (0.984, 0.968, 0.008, 0.016) to eliminate edge wrap bleed
     mesh_vfd = offset_scale_uv(make_display_quad(0.096, 0.0196, 0.0), 0.984, 0.968, 0.008, 0.016)
-    mesh_glass = make_display_quad(0.098, 0.0204, 0.0)
+    mesh_glass = remap_glass_safe_uv(make_display_quad(0.098, 0.0204, 0.0))
     assert_ccw_outward(mesh_vfd, "car-sony-xe8mk2/mesh_vfd")
     assert_ccw_outward(mesh_glass, "car-sony-xe8mk2/mesh_glass")
 
     meshes = [
         GlbMeshSpec("mesh_chassis", mesh_chassis, 0),
-        GlbMeshSpec("mesh_btn_amber", mesh_btn_amber, 0),
-        GlbMeshSpec("mesh_btn_green", mesh_btn_green, 0),
-        GlbMeshSpec("mesh_rocker", mesh_rocker, 0),
+        GlbMeshSpec("mesh_btn_amber_cap", mesh_btn_amber, 0),
+        GlbMeshSpec("mesh_btn_green_cap", mesh_btn_green, 0),
+        GlbMeshSpec("mesh_rocker_cap", mesh_rocker, 0),
         GlbMeshSpec("mesh_vfd_display", mesh_vfd, 1),
         GlbMeshSpec("mesh_smoked_glass", mesh_glass, 2),
+        GlbMeshSpec("mesh_accent_emitter", pinstripe, 0),
     ]
 
     # Button_Defeat (ToggleBypass) placed FIRST so single-pass raycast turns DSP ON.
     # Exactly one ToggleDbfb (Button_Subwoofer) and one SelectVenue (Button_Jazz).
     nodes = [
         GlbNodeSpec("Chassis_Main", 0, (0.0, 0.0, 0.0)),
+        GlbNodeSpec("Accent_Emitter", 6, (0.0, 0.0, 0.0)),
         GlbNodeSpec("Display_VFD", 4, (-0.028, 0.0010, 0.0114)),
         GlbNodeSpec("Glass_VFD_Pane", 5, (-0.028, 0.0010, 0.0142)),
         GlbNodeSpec("Button_Defeat", 1, (-0.070, -0.0180, 0.0156)),
@@ -411,6 +418,23 @@ def forge_car_sony_xe8mk2() -> tuple[int, int]:
         GlbNodeSpec("Button_LevelDown", 3, (0.070, -0.0066, 0.0158)),
     ]
 
+    verify_uv_and_tilt_hygiene(
+        "car-sony-xe8mk2",
+        [
+            ("mesh_chassis", mesh_chassis, False),
+            ("mesh_accent_emitter", pinstripe, True),
+            ("bm_body", bm_body, False),
+            ("bm_led", bm_led, True),
+            ("bg_body", bg_body, False),
+            ("bg_led", bg_led, True),
+            ("bg_jwl", bg_jwl, True),
+            ("rk_body", rk_body, False),
+            ("rk_pip", rk_pip, True),
+            ("mesh_smoked_glass", mesh_glass, False),
+        ],
+        pre_tilt_screen=translate_mesh(mesh_vfd, -0.028, 0.0010, 0.0114),
+        pre_tilt_glass=translate_mesh(mesh_glass, -0.028, 0.0010, 0.0142),
+    )
     _assert_no_collider_overlap(meshes, nodes, "car-sony-xe8mk2")
     mesh_tris = [ms.mesh.triangle_count for ms in meshes]
     total_inst_tris = sum(mesh_tris[n.mesh_index] for n in nodes)

@@ -22,18 +22,21 @@ sys.path.insert(0, str(ROOT / "tools" / "forge"))
 from cad_lib.bevel_mesh import (
     MeshData,
     assert_ccw_outward,
+    clamp_non_emissive_uv,
     make_beveled_box,
     make_chamfered_box,
     make_display_quad,
     make_lathe_solid,
     merge_meshes,
     offset_scale_uv,
+    remap_glass_safe_uv,
     remap_planar_uv_xy,
     rotate_mesh_x,
     translate_mesh,
 )
 from cad_lib.glb_exporter import GlbMaterialSpec, GlbMeshSpec, GlbNodeSpec, write_glb
 from cad_lib.pbr_baker import _encode_png_bytes, _height_to_normal_rg, _pack_rgba8, _value_noise
+from cad_lib.uv_linter import verify_uv_and_tilt_hygiene
 
 TILT_RAD = math.radians(-26.0)
 PIVOT_Y = 0.008
@@ -312,7 +315,7 @@ def forge_tonnetz_harmony() -> tuple[int, int]:
     def _bz_uv(m: MeshData) -> MeshData:
         return offset_scale_uv(remap_planar_uv_xy(m, -PANEL_HW, PANEL_HW, -PANEL_HH, PANEL_HH), 0.968, 0.464, 0.016, 0.016)
 
-    plinth = translate_mesh(make_beveled_box(0.550, 0.020, 0.340, 0.0022, segments=2), 0.0, -0.076, -0.044)
+    plinth = clamp_non_emissive_uv(translate_mesh(make_beveled_box(0.550, 0.020, 0.340, 0.0022, segments=2), 0.0, -0.076, -0.044))
 
     # Dark gunmetal sculptural tablet desk cradle
     cradle = _uv_gunmetal(translate_mesh(make_chamfered_box(0.300, 0.078, 0.128, 0.024, 0.003, segments=2), 0.0, -0.019, -0.060))
@@ -346,8 +349,8 @@ def forge_tonnetz_harmony() -> tuple[int, int]:
     # Champagne-brass knurled rotary encoders
     k_prof = [(-0.003, 0.0138), (0.004, 0.0138), (0.005, 0.0120), (0.014, 0.0115), (0.016, 0.0098), (0.016, 0.0)]
     mesh_knob = merge_meshes([
-        _uv_dark_cap(make_lathe_solid(k_prof, radial_segs=32, knurl_amp=0.00028, knurl_r_range=(2, 3))),
-        _uv_champagne_brass(translate_mesh(make_lathe_solid([(0.0155, 0.0084), (0.0170, 0.0084), (0.0170, 0.0)], radial_segs=28), 0.0, 0.0, 0.0)),
+        _uv_dark_cap(make_lathe_solid(k_prof, radial_segs=56, knurl_amp=0.00028, knurl_r_range=(2, 3))),
+        _uv_champagne_brass(translate_mesh(make_lathe_solid([(0.0155, 0.0084), (0.0170, 0.0084), (0.0170, 0.0)], radial_segs=56), 0.0, 0.0, 0.0)),
         _uv_gold_led(translate_mesh(_slim_box(0.0020, 0.0054, 0.0014, 0.00015), 0.0, 0.0052, 0.0173)),
     ])
     btn_triad = merge_meshes([
@@ -359,29 +362,25 @@ def forge_tonnetz_harmony() -> tuple[int, int]:
         _uv_sapphire_led(translate_mesh(_slim_box(0.018, 0.0018, 0.0012, 0.00015), 0.0, 0.0022, 0.0027)),
     ])
 
-    mesh_screen = translate_mesh(
-        rotate_mesh_x(
-            translate_mesh(offset_scale_uv(make_display_quad(SCR_W, SCR_H, 0.0076), 0.984, 0.968, 0.008, 0.016), SCR_CX, SCR_CY, 0.0),
-            TILT_RAD,
-        ),
-        0.0, PIVOT_Y, 0.0,
+    pre_tilt_screen = translate_mesh(
+        offset_scale_uv(make_display_quad(SCR_W, SCR_H, 0.0076), 0.984, 0.968, 0.008, 0.016),
+        SCR_CX, SCR_CY, 0.0,
     )
-    mesh_glass = translate_mesh(
-        rotate_mesh_x(
-            translate_mesh(make_display_quad(SCR_W + 0.002, SCR_H + 0.002, 0.0106), SCR_CX, SCR_CY, 0.0),
-            TILT_RAD,
-        ),
-        0.0, PIVOT_Y, 0.0,
+    mesh_screen = translate_mesh(rotate_mesh_x(pre_tilt_screen, TILT_RAD), 0.0, PIVOT_Y, 0.0)
+    pre_tilt_glass = translate_mesh(
+        remap_glass_safe_uv(make_display_quad(SCR_W + 0.002, SCR_H + 0.002, 0.0106)),
+        SCR_CX, SCR_CY, 0.0,
     )
+    mesh_glass = translate_mesh(rotate_mesh_x(pre_tilt_glass, TILT_RAD), 0.0, PIVOT_Y, 0.0)
     for nm, m in [("plinth", plinth), ("knob", mesh_knob), ("triad", btn_triad), ("fifths", btn_fifths), ("screen", mesh_screen), ("glass", mesh_glass)]:
         assert_ccw_outward(m, f"tonnetz-harmony/{nm}")
 
     meshes = [
         GlbMeshSpec("mesh_chassis", mesh_chassis, 0),
         GlbMeshSpec("mesh_plinth", plinth, 1),
-        GlbMeshSpec("mesh_knob_brass", mesh_knob, 0),
-        GlbMeshSpec("mesh_btn_triad", btn_triad, 0),
-        GlbMeshSpec("mesh_btn_fifths", btn_fifths, 0),
+        GlbMeshSpec("mesh_knob_brass_cap", mesh_knob, 0),
+        GlbMeshSpec("mesh_btn_triad_cap", btn_triad, 0),
+        GlbMeshSpec("mesh_btn_fifths_cap", btn_fifths, 0),
         GlbMeshSpec("mesh_tonnetz_display", mesh_screen, 2),
         GlbMeshSpec("mesh_ar_glass", mesh_glass, 3),
     ]
@@ -398,6 +397,16 @@ def forge_tonnetz_harmony() -> tuple[int, int]:
         GlbNodeSpec("Knob_TonnetzSens", 2, _tilt_pos(0.104, -0.052, 0.0148), rotation=tq),
     ]
 
+    verify_uv_and_tilt_hygiene(
+        "tonnetz-harmony",
+        [
+            ("mesh_chassis", mesh_chassis, False),
+            ("mesh_plinth", plinth, False),
+            ("mesh_ar_glass", mesh_glass, False),
+        ],
+        pre_tilt_screen=pre_tilt_screen,
+        pre_tilt_glass=pre_tilt_glass,
+    )
     _assert_no_collider_overlap(meshes, nodes, "tonnetz-harmony")
     mesh_tris = [ms.mesh.triangle_count for ms in meshes]
     total_inst_tris = sum(mesh_tris[n.mesh_index] for n in nodes)

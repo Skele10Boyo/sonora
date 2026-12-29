@@ -481,7 +481,10 @@ pub struct CarVfdWave05Runtime {
 
 impl CarVfdWave05Runtime {
     fn is_oel(&self) -> bool {
-        matches!(self.kind, HardwareDisplayKind::OelCarAlpineCda9887)
+        matches!(
+            self.kind,
+            HardwareDisplayKind::OelCarAlpineCda9887 | HardwareDisplayKind::OledCarSonyXav9500Es
+        )
     }
 
     pub fn apply_preset_params(&mut self, params: &[(&str, PresetParamValue)]) {

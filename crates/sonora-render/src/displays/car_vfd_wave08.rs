@@ -2,11 +2,12 @@ use std::f32::consts::PI;
 
 use bytemuck::{Pod, Zeroable};
 use sonora_core::{
-    fin0, AudioFrameSnapshot, BiquadFilterType, DspChainState, HardwareDisplayKind,
-    SoundfieldVenue, ISO_GRAPHIC_10_FREQS_HZ,
+    fin0, sanitize_signed_zero_eps, AudioFrameSnapshot, BiquadFilterType, DspChainState,
+    HardwareDisplayKind, PresetParamValue, SoundfieldVenue, ISO_GRAPHIC_10_FREQS_HZ,
 };
 
 use crate::audio_gpu::AudioGroup0Resources;
+use crate::displays::DiegeticBounceLight;
 
 pub const WAVE08_VFD_W: u32 = 1024;
 pub const WAVE08_VFD_H: u32 = 384;
@@ -36,7 +37,7 @@ pub const BANDS_16_WANGAN_HZ: [f32; 16] = [
 ];
 
 /// 16-byte-aligned uniform buffer shared by all 3 Wave 08 automotive/cockpit display shaders.
-/// Total size: 512 bytes (`32 x vec4<f32>`).
+/// Total size: 528 bytes (`33 x vec4<f32>`).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 pub struct CarWave08VfdUniform {
@@ -52,6 +53,8 @@ pub struct CarWave08VfdUniform {
     pub anim: [f32; 4],
     /// `[sub_spl_db, crest_factor_db, stereo_phase_corr, sub_spl_peak_db]`
     pub telemetry: [f32; 4],
+    /// `[phosphor_core, graticule_exc, anode_mesh_or_scan_contrast, 0.0]`
+    pub tuning: [f32; 4],
 }
 
 fn pack_32(vals: &[f32; 32]) -> [[f32; 4]; 8] {
@@ -409,6 +412,13 @@ impl CarVfdWave08Pipelines {
             crest_factor_db: 9.0,
             stereo_phase_corr: 0.5,
             anim_time_sec: 0.0,
+            tuning: match kind {
+                HardwareDisplayKind::TftAuto8R34Mfd => [0.35, 0.55, 0.45],
+                _ => [0.38, 0.55, 0.35],
+            },
+            wangan_exposure_ev: 1.06,
+            wangan_sodium_glare: 1.00,
+            bounce_energy: 0.0,
             vram_bytes,
         }
     }
@@ -466,10 +476,60 @@ pub struct CarVfdWave08Runtime {
     pub crest_factor_db: f32,
     pub stereo_phase_corr: f32,
     anim_time_sec: f32,
+    pub tuning: [f32; 3],
+    pub wangan_exposure_ev: f32,
+    pub wangan_sodium_glare: f32,
+    pub bounce_energy: f32,
     pub vram_bytes: u64,
 }
 
 impl CarVfdWave08Runtime {
+    fn is_oel(&self) -> bool {
+        matches!(self.kind, HardwareDisplayKind::TftAuto8R34Mfd)
+    }
+
+    pub fn apply_preset_params(&mut self, params: &[(&str, PresetParamValue)]) {
+        for &(id, val) in params {
+            if let PresetParamValue::Float(v) = val {
+                match id {
+                    "phosphor_core" => self.tuning[0] = fin0(v).clamp(0.0, 1.0),
+                    "graticule_exc" => self.tuning[1] = fin0(v).clamp(0.0, 1.0),
+                    "anode_mesh" | "scan_contrast" => self.tuning[2] = fin0(v).clamp(0.0, 1.0),
+                    "exposure" => self.wangan_exposure_ev = fin0(v).clamp(0.5, 2.0),
+                    "sodium_glare" => self.wangan_sodium_glare = fin0(v).clamp(0.4, 1.8),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    pub fn debug_param_summary(&self) -> Vec<(String, f32)> {
+        if self.kind == HardwareDisplayKind::VfdWanganCockpit2Din {
+            return vec![
+                ("exposure".into(), self.wangan_exposure_ev),
+                ("sodium_glare".into(), self.wangan_sodium_glare),
+                ("phosphor_core".into(), self.tuning[0]),
+            ];
+        }
+        let p3 = if self.is_oel() { "scan_contrast" } else { "anode_mesh" };
+        vec![
+            ("phosphor_core".into(), self.tuning[0]),
+            ("graticule_exc".into(), self.tuning[1]),
+            (p3.into(), self.tuning[2]),
+        ]
+    }
+
+    pub fn diegetic_bounce(&self) -> DiegeticBounceLight {
+        let color = match self.kind {
+            HardwareDisplayKind::VfdCarJdmTower => [0.22, 0.94, 0.80],
+            HardwareDisplayKind::TftAuto8R34Mfd => [0.98, 0.52, 0.16],
+            _ => [0.98, 0.56, 0.22],
+        };
+        DiegeticBounceLight {
+            pos_radius: [0.0, 0.04, 0.16, 0.52],
+            color_power: [color[0], color[1], color[2], 0.06 + 0.58 * self.bounce_energy.clamp(0.0, 1.0)],
+        }
+    }
     fn step_ballistic(&mut self, slot: usize, target_lv: f32, dt: f32, hold_sec: f32) {
         if target_lv >= self.levels[slot] {
             self.levels[slot] = self.levels[slot] * 0.22 + target_lv * 0.78;
@@ -636,6 +696,15 @@ impl CarVfdWave08Runtime {
             fin0(self.stereo_phase_corr + (avg_corr - self.stereo_phase_corr) * phase_rate)
                 .clamp(-1.0, 1.0);
 
+        let n_active = match self.kind {
+            HardwareDisplayKind::VfdCarJdmTower => 13.0,
+            HardwareDisplayKind::TftAuto8R34Mfd => 20.0,
+            _ => 16.0,
+        };
+        let e_sum: f32 = self.levels.iter().filter(|v| v.is_finite()).map(|v| v.clamp(0.0, 1.0)).sum();
+        let e_target = (e_sum / n_active).clamp(0.0, 1.0);
+        self.bounce_energy = (self.bounce_energy + (e_target - self.bounce_energy) * 0.28).clamp(0.0, 1.0);
+
         CarWave08VfdUniform {
             levels_32: pack_32(&self.levels),
             peaks_32: pack_32(&self.peaks),
@@ -660,11 +729,12 @@ impl CarVfdWave08Runtime {
                 fin0(stereo_width),
             ],
             telemetry: [
-                fin0(self.sub_spl_db),
-                fin0(self.crest_factor_db),
-                fin0(self.stereo_phase_corr),
-                fin0(self.sub_spl_peak_db),
+                sanitize_signed_zero_eps(fin0(self.sub_spl_db), 1e-4),
+                sanitize_signed_zero_eps(fin0(self.crest_factor_db), 1e-4),
+                sanitize_signed_zero_eps(fin0(self.stereo_phase_corr), 1e-4),
+                sanitize_signed_zero_eps(fin0(self.sub_spl_peak_db), 1e-4),
             ],
+            tuning: [self.tuning[0], self.tuning[1], self.tuning[2], 0.0],
         }
     }
 
@@ -680,8 +750,8 @@ mod tests {
     use crate::audio_gpu::HeadlessRenderContext;
 
     #[test]
-    fn wave08_uniform_is_512_bytes() {
-        assert_eq!(std::mem::size_of::<CarWave08VfdUniform>(), 512);
+    fn wave08_uniform_is_528_bytes() {
+        assert_eq!(std::mem::size_of::<CarWave08VfdUniform>(), 528);
     }
 
     #[test]

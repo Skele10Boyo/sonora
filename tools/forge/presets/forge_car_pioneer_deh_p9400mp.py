@@ -33,6 +33,12 @@ from cad_lib.bevel_mesh import (
     remap_planar_uv_xy,
     translate_mesh,
 )
+from cad_lib import (
+    clamp_non_emissive_uv,
+    make_recessed_bezel_rim,
+    remap_glass_safe_uv,
+    verify_uv_and_tilt_hygiene,
+)
 from cad_lib.glb_exporter import GlbMaterialSpec, GlbMeshSpec, GlbNodeSpec, write_glb
 from cad_lib.pbr_baker import _encode_png_bytes, _height_to_normal_rg, _pack_rgba8, _value_noise
 
@@ -324,18 +330,17 @@ def forge_car_pioneer_deh_p9400mp() -> tuple[int, int]:
     slab_r = _din_uv(translate_mesh(_slim_box(0.042, 0.0204, 0.0044, 0.00015), 0.069, 0.0022, 0.0124))
 
     # Recessed pure-black bezel rails surrounding OEL window
-    bz_t = _uv_dark_recess(translate_mesh(_slim_box(0.0984, 0.0010, 0.0016, 0.00015), 0.0, 0.0127, 0.0147))
-    bz_b = _uv_dark_recess(translate_mesh(_slim_box(0.0984, 0.0010, 0.0016, 0.00015), 0.0, -0.0083, 0.0147))
-    bz_l = _uv_dark_recess(translate_mesh(_slim_box(0.0012, 0.0220, 0.0016, 0.00015), -0.0486, 0.0022, 0.0147))
-    bz_r = _uv_dark_recess(translate_mesh(_slim_box(0.0012, 0.0220, 0.0016, 0.00015), 0.0486, 0.0022, 0.0147))
+    oel_bezel = _uv_dark_recess(
+        make_recessed_bezel_rim(0.0960, 0.0204, rim_w=0.0012, depth=0.0016, cx=0.0, cy=0.0022, cz=0.0147, chamfer=0.0004)
+    )
 
     # Symmetrical spun-chrome rotary collars with dual cyan/gold accent rings
     col_prof = [(-0.0014, 0.0102), (0.0018, 0.0102), (0.0022, 0.0091), (0.0022, 0.0082), (-0.0014, 0.0082)]
-    col_l = _uv_chrome(translate_mesh(make_lathe_solid(col_prof, radial_segs=32), -0.0715, 0.0026, 0.0148))
-    col_r = _uv_chrome(translate_mesh(make_lathe_solid(col_prof, radial_segs=32), 0.0715, 0.0026, 0.0148))
+    col_l = _uv_chrome(translate_mesh(make_lathe_solid(col_prof, radial_segs=56), -0.0715, 0.0026, 0.0148))
+    col_r = _uv_chrome(translate_mesh(make_lathe_solid(col_prof, radial_segs=56), 0.0715, 0.0026, 0.0148))
     halo_prof = [(-0.0008, 0.0090), (0.0024, 0.0090), (0.0024, 0.0080), (-0.0008, 0.0080)]
-    halo_l = _uv_cyan_ring(translate_mesh(make_lathe_solid(halo_prof, radial_segs=32), -0.0715, 0.0026, 0.0150))
-    halo_r = _uv_gold_led(translate_mesh(make_lathe_solid(halo_prof, radial_segs=32), 0.0715, 0.0026, 0.0150))
+    halo_l = _uv_cyan_ring(translate_mesh(make_lathe_solid(halo_prof, radial_segs=56), -0.0715, 0.0026, 0.0150))
+    halo_r = _uv_gold_led(translate_mesh(make_lathe_solid(halo_prof, radial_segs=56), 0.0715, 0.0026, 0.0150))
 
     # Subtle lower arched chrome trim bar above preset keys
     arch_c = _uv_chrome(translate_mesh(_slim_box(0.056, 0.0010, 0.0014, 0.00018), 0.0, -0.0138, 0.0150))
@@ -345,14 +350,16 @@ def forge_car_pioneer_deh_p9400mp() -> tuple[int, int]:
     mesh_chassis = merge_meshes([
         bench, pod_main, pod_brow, pod_lip, pod_cheek_l, pod_cheek_r, pod_collar,
         slab_back, slab_top, slab_bot, slab_l, slab_r,
-        bz_t, bz_b, bz_l, bz_r,
-        col_l, col_r, halo_l, halo_r, arch_c, arch_l, arch_r,
+        oel_bezel,
+        col_l, col_r, arch_c, arch_l, arch_r,
     ])
+    mesh_accent_emitter = merge_meshes([halo_l, halo_r])
+    assert_ccw_outward(mesh_accent_emitter, "car-pioneer-deh-p9400mp/mesh_accent_emitter")
     assert_ccw_outward(mesh_chassis, "car-pioneer-deh-p9400mp/mesh_chassis")
 
     # Symmetrical pop-out rotary cylinders (VOLUME left, AUDIO / EQ right)
-    cyl_prof = [(-0.0040, 0.0076), (0.0040, 0.0076), (0.0054, 0.0067), (0.0056, 0.0050), (0.0050, 0.0018), (0.0052, 0.0)]
-    knob_body = _uv_chrome(make_lathe_solid(cyl_prof, radial_segs=32, knurl_amp=0.00014, knurl_r_range=(0, 1)))
+    cyl_prof = [(-0.0040, 0.0076), (0.0050, 0.0076), (0.0054, 0.0072), (0.0056, 0.0050), (0.0050, 0.0018), (0.0052, 0.0)]
+    knob_body = _uv_chrome(make_lathe_solid(cyl_prof, radial_segs=56, knurl_amp=0.00014, knurl_r_range=(0, 1)))
     knob_pip = _uv_gold_led(translate_mesh(_slim_box(0.0011, 0.0024, 0.0009, 0.0001), 0.0, 0.0040, 0.0055))
     mesh_knob = merge_meshes([knob_body, knob_pip])
     assert_ccw_outward(mesh_knob, "car-pioneer-deh-p9400mp/mesh_knob")
@@ -366,21 +373,23 @@ def forge_car_pioneer_deh_p9400mp() -> tuple[int, int]:
 
     # Inset OEL display quad UVs to guarantee zero edge wrap bleed while locking 256x64 texels
     mesh_oel = offset_scale_uv(make_display_quad(0.096, 0.0204, 0.0), 0.984, 0.968, 0.008, 0.016)
-    mesh_glass = make_display_quad(0.0972, 0.0210, 0.0)
+    mesh_glass = remap_glass_safe_uv(make_display_quad(0.0972, 0.0210, 0.0))
     assert_ccw_outward(mesh_oel, "car-pioneer-deh-p9400mp/mesh_oel")
     assert_ccw_outward(mesh_glass, "car-pioneer-deh-p9400mp/mesh_glass")
 
     meshes = [
         GlbMeshSpec("mesh_chassis", mesh_chassis, 0),
-        GlbMeshSpec("mesh_knob", mesh_knob, 1),
-        GlbMeshSpec("mesh_btn", mesh_btn, 1),
+        GlbMeshSpec("mesh_knob_cap", mesh_knob, 1),
+        GlbMeshSpec("mesh_btn_cap", mesh_btn, 1),
         GlbMeshSpec("mesh_oel_display", mesh_oel, 2),
         GlbMeshSpec("mesh_optical_glass", mesh_glass, 3),
+        GlbMeshSpec("mesh_accent_emitter", mesh_accent_emitter, 1),
     ]
 
     # Button_Source (ToggleBypass) FIRST; single ToggleDbfb (ASL) & single ToggleSurround (SFEQ)
     nodes = [
         GlbNodeSpec("Chassis_Main", 0, (0.0, 0.0, 0.0)),
+        GlbNodeSpec("Accent_Emitter", 5, (0.0, 0.0, 0.0)),
         GlbNodeSpec("Display_OEL", 3, (0.0, 0.0022, 0.0114)),
         GlbNodeSpec("Glass_Front_Pane", 4, (0.0, 0.0022, 0.0144)),
         GlbNodeSpec("Button_Source", 2, (-0.064, -0.0190, 0.0158)),
@@ -395,6 +404,21 @@ def forge_car_pioneer_deh_p9400mp() -> tuple[int, int]:
         GlbNodeSpec("Button_Sfeq", 2, (0.064, -0.0190, 0.0158)),
     ]
 
+    verify_uv_and_tilt_hygiene(
+        "car-pioneer-deh-p9400mp",
+        [
+            ("mesh_chassis", mesh_chassis, False),
+            ("mesh_accent_emitter", mesh_accent_emitter, True),
+            ("knob_body", knob_body, False),
+            ("knob_pip", knob_pip, True),
+            ("b_body", b_body, False),
+            ("b_gld", b_gld, True),
+            ("b_jwl", b_jwl, True),
+            ("mesh_optical_glass", mesh_glass, False),
+        ],
+        pre_tilt_screen=translate_mesh(mesh_oel, 0.0, 0.0022, 0.0114),
+        pre_tilt_glass=translate_mesh(mesh_glass, 0.0, 0.0022, 0.0144),
+    )
     _assert_no_collider_overlap(meshes, nodes, "car-pioneer-deh-p9400mp")
     mesh_tris = [ms.mesh.triangle_count for ms in meshes]
     total_inst_tris = sum(mesh_tris[n.mesh_index] for n in nodes)

@@ -33,6 +33,12 @@ from cad_lib.bevel_mesh import (
     rotate_mesh_x,
     translate_mesh,
 )
+from cad_lib import (
+    clamp_non_emissive_uv,
+    make_recessed_bezel_rim,
+    remap_glass_safe_uv,
+    verify_uv_and_tilt_hygiene,
+)
 from cad_lib.glb_exporter import GlbMaterialSpec, GlbMeshSpec, GlbNodeSpec, write_glb
 from cad_lib.pbr_baker import _encode_png_bytes, _height_to_normal_rg, _pack_rgba8, _value_noise
 
@@ -340,10 +346,9 @@ def forge_car_sony_xplod_m630() -> tuple[int, int]:
 
     # Flush chrome lower bevel strip & FL perimeter bezel
     low_rail = _uv_chrome(translate_mesh(_slim_box(0.120, 0.0014, 0.0022, 0.00025), 0.0, -0.0126, 0.0149))
-    bz_t = _uv_chrome(translate_mesh(_slim_box(0.1104, 0.0010, 0.0016, 0.00018), 0.0, 0.0119, 0.0147))
-    bz_b = _uv_chrome(translate_mesh(_slim_box(0.1104, 0.0010, 0.0016, 0.00018), 0.0, -0.0083, 0.0147))
-    bz_l = _uv_chrome(translate_mesh(_slim_box(0.0012, 0.0212, 0.0016, 0.00018), -0.0546, 0.0018, 0.0147))
-    bz_r = _uv_chrome(translate_mesh(_slim_box(0.0012, 0.0212, 0.0016, 0.00018), 0.0546, 0.0018, 0.0147))
+    fl_bezel = _uv_chrome(
+        make_recessed_bezel_rim(0.1080, 0.0196, rim_w=0.0012, depth=0.0016, cx=0.0, cy=0.0018, cz=0.0147, chamfer=0.0004)
+    )
 
     # Blazing crimson Xplod light-pipe strips flanking the display window
     pipe_l = _uv_crimson_led(translate_mesh(_slim_box(0.0016, 0.038, 0.0018, 0.0002), -0.0615, 0.0, 0.0150))
@@ -352,8 +357,10 @@ def forge_car_sony_xplod_m630() -> tuple[int, int]:
     mesh_chassis = merge_meshes([
         bench, pod_main, pod_brow, pod_lip, pod_cheek_l, pod_cheek_r, pod_collar,
         fascia_back, f_top, f_bot, f_left, f_right,
-        low_rail, bz_t, bz_b, bz_l, bz_r, pipe_l, pipe_r,
+        low_rail, fl_bezel,
     ])
+    mesh_accent_emitter = merge_meshes([pipe_l, pipe_r])
+    assert_ccw_outward(mesh_accent_emitter, "car-sony-xplod-m630/mesh_accent_emitter")
     assert_ccw_outward(mesh_chassis, "car-sony-xplod-m630/mesh_chassis")
 
     # Sculpted crimson-anodized Xplod end accents (UV v <= 0.84 to stay outside pbr.wgsl LED patch v > 0.88)
@@ -376,22 +383,24 @@ def forge_car_sony_xplod_m630() -> tuple[int, int]:
     assert_ccw_outward(mesh_micro_key, "car-sony-xplod-m630/mesh_micro_key")
 
     mesh_fl = offset_scale_uv(make_display_quad(0.108, 0.0196, 0.0), 0.984, 0.968, 0.008, 0.016)
-    mesh_glass = make_display_quad(0.1095, 0.0202, 0.0)
+    mesh_glass = remap_glass_safe_uv(make_display_quad(0.1095, 0.0202, 0.0))
     assert_ccw_outward(mesh_fl, "car-sony-xplod-m630/mesh_fl")
     assert_ccw_outward(mesh_glass, "car-sony-xplod-m630/mesh_glass")
 
     meshes = [
         GlbMeshSpec("mesh_chassis", mesh_chassis, 0),
         GlbMeshSpec("mesh_crimson_wings", mesh_crimson_wings, 1),
-        GlbMeshSpec("mesh_wing_pad", mesh_wing_pad, 0),
-        GlbMeshSpec("mesh_micro_key", mesh_micro_key, 0),
+        GlbMeshSpec("mesh_wing_pad_cap", mesh_wing_pad, 0),
+        GlbMeshSpec("mesh_micro_key_cap", mesh_micro_key, 0),
         GlbMeshSpec("mesh_fl_display", mesh_fl, 2),
         GlbMeshSpec("mesh_smoked_glass", mesh_glass, 3),
+        GlbMeshSpec("mesh_accent_emitter", mesh_accent_emitter, 0),
     ]
 
     # Button_Source (ToggleBypass) FIRST; exactly one ToggleSurround (DSO) & one ToggleDbfb (MBP)
     nodes = [
         GlbNodeSpec("Chassis_Main", 0, (0.0, 0.0, 0.0)),
+        GlbNodeSpec("Accent_Emitter", 6, (0.0, 0.0, 0.0)),
         GlbNodeSpec("Trim_CrimsonWings", 1, (0.0, 0.0, 0.0)),
         GlbNodeSpec("Display_FL", 4, (0.0, 0.0018, 0.0116)),
         GlbNodeSpec("Glass_FL_Pane", 5, (0.0, 0.0018, 0.0144)),
@@ -408,6 +417,22 @@ def forge_car_sony_xplod_m630() -> tuple[int, int]:
         GlbNodeSpec("Button_TrackNext", 3, (0.048, -0.0185, 0.0158)),
     ]
 
+    verify_uv_and_tilt_hygiene(
+        "car-sony-xplod-m630",
+        [
+            ("mesh_chassis", mesh_chassis, False),
+            ("mesh_crimson_wings", mesh_crimson_wings, False),
+            ("mesh_accent_emitter", mesh_accent_emitter, True),
+            ("wp_body", wp_body, False),
+            ("wp_led", wp_led, True),
+            ("wp_jwl", wp_jwl, True),
+            ("mk_body", mk_body, False),
+            ("mk_ice", mk_ice, False),
+            ("mesh_smoked_glass", mesh_glass, False),
+        ],
+        pre_tilt_screen=translate_mesh(mesh_fl, 0.0, 0.0018, 0.0116),
+        pre_tilt_glass=translate_mesh(mesh_glass, 0.0, 0.0018, 0.0144),
+    )
     _assert_no_collider_overlap(meshes, nodes, "car-sony-xplod-m630")
     mesh_tris = [ms.mesh.triangle_count for ms in meshes]
     total_inst_tris = sum(mesh_tris[n.mesh_index] for n in nodes)

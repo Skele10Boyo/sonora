@@ -31,6 +31,12 @@ from cad_lib.bevel_mesh import (
     remap_planar_uv_xy,
     translate_mesh,
 )
+from cad_lib import (
+    clamp_non_emissive_uv,
+    make_recessed_bezel_rim,
+    remap_glass_safe_uv,
+    verify_uv_and_tilt_hygiene,
+)
 from cad_lib.glb_exporter import GlbMaterialSpec, GlbMeshSpec, GlbNodeSpec, write_glb
 from cad_lib.pbr_baker import _encode_png_bytes, _height_to_normal_rg, _pack_rgba8, _value_noise
 
@@ -99,7 +105,7 @@ def _uv_bumper_rubber(m: MeshData) -> MeshData:
 
 # Utility swatch strips strictly inside vv in [0.90..0.95] (>= 8px away from 0/1 wrap)
 def _uv_silver_blue(m: MeshData) -> MeshData:
-    return _uv_patch(m, 0.08, 0.04, 0.025, 0.905)
+    return _uv_patch(m, 0.04, 0.04, 0.452, 0.905)
 
 
 def _uv_tek_cyan(m: MeshData) -> MeshData:
@@ -115,7 +121,7 @@ def _uv_ptfe(m: MeshData) -> MeshData:
 
 
 def _uv_machined_alum(m: MeshData) -> MeshData:
-    return _uv_patch(m, 0.08, 0.04, 0.505, 0.905)
+    return _uv_patch(m, 0.08, 0.04, 0.508, 0.905)
 
 
 def _uv_keycap(m: MeshData) -> MeshData:
@@ -284,11 +290,11 @@ def _bake_rsa5126b_atlas(size: int = 1024) -> tuple[bytes, bytes]:
     # Utility swatch row inside vv in [0.89..0.96]
     in_sw = (vv >= 0.89) & (vv <= 0.96)
     swatches = [
-        (0.015, 0.115, (0.34, 0.43, 0.53), 0.72, 0.28),  # silver-blue anodized
+        (0.448, 0.496, (0.34, 0.43, 0.53), 0.72, 0.28),  # silver-blue anodized (non-emissive safe)
         (0.135, 0.225, (0.88, 0.90, 0.92), 0.02, 0.36),  # PTFE dielectric (non-emissive)
-        (0.235, 0.295, (0.88, 0.69, 0.24), 0.96, 0.19),  # gold RF connector (< 0.30)
+        (0.235, 0.288, (0.88, 0.69, 0.24), 0.96, 0.19),  # gold RF connector (<= 0.288 safe)
         (0.315, 0.425, (0.11, 0.72, 0.88), 0.18, 0.24),  # tek cyan accent (emissive UV zone)
-        (0.495, 0.595, (0.64, 0.67, 0.72), 0.95, 0.22),  # machined aluminum
+        (0.502, 0.595, (0.64, 0.67, 0.72), 0.95, 0.22),  # machined aluminum
         (0.615, 0.715, (0.18, 0.21, 0.25), 0.12, 0.48),  # softkey/keypad cap
         (0.735, 0.835, (0.04, 0.05, 0.07), 0.20, 0.62),  # dark inner recess
         (0.855, 0.955, (0.76, 0.79, 0.82), 0.96, 0.17),  # chrome BNC
@@ -370,7 +376,7 @@ def forge_spec_rtsa_dpx() -> tuple[int, int]:
         return offset_scale_uv(remap_planar_uv_xy(m, -BEZEL_HW, BEZEL_HW, -BEZEL_HH, BEZEL_HH), 0.968, 0.464, 0.016, 0.016)
 
     # Studio slate bench plinth sitting beneath the 445x220x380 mm RF analyzer
-    plinth = translate_mesh(make_beveled_box(0.680, 0.020, 0.520, 0.0024, segments=2), 0.0, -0.122, -0.148)
+    plinth = clamp_non_emissive_uv(translate_mesh(make_beveled_box(0.680, 0.020, 0.520, 0.0024, segments=2), 0.0, -0.122, -0.148))
 
     # Main deep sheet-metal RF flagship chassis
     body = _uv_chassis_slate(translate_mesh(make_beveled_box(0.422, 0.196, 0.346, 0.003, segments=2), 0.0, 0.0, -0.172))
@@ -408,10 +414,9 @@ def forge_spec_rtsa_dpx() -> tuple[int, int]:
     f_r = _bz_uv(translate_mesh(_slim_box(BEZEL_HW - bx1, SCR_H, 0.007, 0.0005), 0.5 * (bx1 + BEZEL_HW), SCR_CY, 0.0155))
 
     # Recessed dark anti-glare inner screen surround frame
-    in_t = _uv_dark_recess(translate_mesh(_slim_box(SCR_W + 0.006, 0.0032, 0.0042, 0.0003), SCR_CX, by1 + 0.0012, 0.0172))
-    in_b = _uv_dark_recess(translate_mesh(_slim_box(SCR_W + 0.006, 0.0032, 0.0042, 0.0003), SCR_CX, by0 - 0.0012, 0.0172))
-    in_l = _uv_dark_recess(translate_mesh(_slim_box(0.0032, SCR_H + 0.006, 0.0042, 0.0003), bx0 - 0.0012, SCR_CY, 0.0172))
-    in_r = _uv_dark_recess(translate_mesh(_slim_box(0.0032, SCR_H + 0.006, 0.0042, 0.0003), bx1 + 0.0012, SCR_CY, 0.0172))
+    scr_bezel = _uv_dark_recess(
+        make_recessed_bezel_rim(SCR_W, SCR_H, rim_w=0.0030, depth=0.0042, cx=SCR_CX, cy=SCR_CY, cz=0.0172, chamfer=0.0004)
+    )
 
     # Top Tektronix silver-blue bevel brow strip
     brow = _uv_silver_blue(translate_mesh(_slim_box(0.416, 0.004, 0.005, 0.0005), 0.0, 0.097, 0.0178))
@@ -428,7 +433,7 @@ def forge_spec_rtsa_dpx() -> tuple[int, int]:
     rf_x, rf_y, rf_z = 0.184, -0.078, 0.0185
     rf_flange = _uv_machined_alum(translate_mesh(_slim_box(0.026, 0.026, 0.004, 0.0004), rf_x, rf_y, rf_z))
     rf_collar = _uv_gold_rf(translate_mesh(
-        make_lathe_solid([(0.0, 0.0102), (0.006, 0.0102), (0.007, 0.0096), (0.016, 0.0096), (0.017, 0.0078), (0.017, 0.0042)], radial_segs=24, knurl_amp=0.00025, knurl_r_range=(0, 3)),
+        make_lathe_solid([(0.0, 0.0102), (0.006, 0.0102), (0.007, 0.0096), (0.016, 0.0096), (0.017, 0.0078), (0.017, 0.0042)], radial_segs=56, knurl_amp=0.00025, knurl_r_range=(0, 3)),
         rf_x, rf_y, rf_z + 0.002,
     ))
     rf_ptfe = _uv_ptfe(translate_mesh(
@@ -455,15 +460,16 @@ def forge_spec_rtsa_dpx() -> tuple[int, int]:
     mesh_chassis = merge_meshes([
         body, *side_ribs, *bumpers, *feet,
         bz_back, f_top, f_bot, f_l, f_r,
-        in_t, in_b, in_l, in_r, brow,
-        *keypad, rf_flange, rf_collar, rf_ptfe, rf_pin, bnc_hex, bnc_ins, pwr_led,
+        scr_bezel, brow,
+        *keypad, rf_flange, rf_collar, rf_ptfe, rf_pin, bnc_hex, bnc_ins,
     ])
     assert_ccw_outward(mesh_chassis, "spec-rtsa-dpx/mesh_chassis")
+    assert_ccw_outward(pwr_led, "spec-rtsa-dpx/mesh_accent_emitter")
 
     # Reusable machined rotary encoder (FREQ / SPAN / AMPL)
     enc_prof = [(-0.004, 0.0128), (0.003, 0.0128), (0.004, 0.0114), (0.014, 0.0108), (0.016, 0.0094), (0.016, 0.0)]
-    enc_body = _uv_machined_alum(make_lathe_solid(enc_prof, radial_segs=28, knurl_amp=0.00028, knurl_r_range=(2, 3)))
-    enc_cap = _uv_silver_blue(translate_mesh(make_lathe_solid([(0.0155, 0.0076), (0.0170, 0.0076), (0.0170, 0.0)], radial_segs=24), 0.0, 0.0, 0.0))
+    enc_body = _uv_machined_alum(make_lathe_solid(enc_prof, radial_segs=56, knurl_amp=0.00028, knurl_r_range=(2, 3)))
+    enc_cap = _uv_silver_blue(translate_mesh(make_lathe_solid([(0.0155, 0.0076), (0.0170, 0.0076), (0.0170, 0.0)], radial_segs=56), 0.0, 0.0, 0.0))
     enc_pip = _uv_tek_cyan(translate_mesh(_slim_box(0.0022, 0.0056, 0.0018, 0.0002), 0.0, 0.0058, 0.0172))
     mesh_encoder = merge_meshes([enc_body, enc_cap, enc_pip])
     assert_ccw_outward(mesh_encoder, "spec-rtsa-dpx/mesh_encoder")
@@ -476,7 +482,7 @@ def forge_spec_rtsa_dpx() -> tuple[int, int]:
 
     # Recessed 10.4" display quad + beveled AR glass pane
     mesh_display = offset_scale_uv(make_display_quad(SCR_W, SCR_H, 0.0), 0.984, 0.968, 0.008, 0.016)
-    mesh_glass = make_display_quad(SCR_W + 0.002, SCR_H + 0.002, 0.0)
+    mesh_glass = remap_glass_safe_uv(make_display_quad(SCR_W + 0.002, SCR_H + 0.002, 0.0))
     assert_ccw_outward(plinth, "spec-rtsa-dpx/plinth")
     assert_ccw_outward(mesh_display, "spec-rtsa-dpx/mesh_display")
     assert_ccw_outward(mesh_glass, "spec-rtsa-dpx/mesh_glass")
@@ -484,14 +490,16 @@ def forge_spec_rtsa_dpx() -> tuple[int, int]:
     meshes = [
         GlbMeshSpec("mesh_chassis", mesh_chassis, 0),
         GlbMeshSpec("mesh_plinth", plinth, 1),
-        GlbMeshSpec("mesh_encoder", mesh_encoder, 0),
-        GlbMeshSpec("mesh_softkey", mesh_softkey, 0),
+        GlbMeshSpec("mesh_encoder_cap", mesh_encoder, 0),
+        GlbMeshSpec("mesh_softkey_cap", mesh_softkey, 0),
         GlbMeshSpec("mesh_dpx_display", mesh_display, 2),
         GlbMeshSpec("mesh_ar_glass", mesh_glass, 3),
+        GlbMeshSpec("mesh_accent_emitter", pwr_led, 0),
     ]
 
     nodes = [
         GlbNodeSpec("Chassis_Main", 0, (0.0, 0.0, 0.0)),
+        GlbNodeSpec("Accent_Emitter", 6, (0.0, 0.0, 0.0)),
         GlbNodeSpec("Stage_Plinth", 1, (0.0, 0.0, 0.0)),
         GlbNodeSpec("Display_DPX", 4, (SCR_CX, SCR_CY, 0.0145)),
         GlbNodeSpec("Glass_AR_Screen", 5, (SCR_CX, SCR_CY, 0.0178)),
@@ -499,6 +507,22 @@ def forge_spec_rtsa_dpx() -> tuple[int, int]:
         *[GlbNodeSpec(name, 3, (sx, sy, 0.0202)) for name, sx, sy in SOFTKEYS],
     ]
 
+    verify_uv_and_tilt_hygiene(
+        "spec-rtsa-dpx",
+        [
+            ("mesh_chassis", mesh_chassis, False),
+            ("mesh_plinth", plinth, False),
+            ("mesh_accent_emitter", pwr_led, True),
+            ("enc_body", enc_body, False),
+            ("enc_cap", enc_cap, False),
+            ("enc_pip", enc_pip, True),
+            ("sk_body", sk_body, False),
+            ("sk_led", sk_led, True),
+            ("mesh_ar_glass", mesh_glass, False),
+        ],
+        pre_tilt_screen=translate_mesh(mesh_display, SCR_CX, SCR_CY, 0.0145),
+        pre_tilt_glass=translate_mesh(mesh_glass, SCR_CX, SCR_CY, 0.0178),
+    )
     _assert_no_collider_overlap(meshes, nodes, "spec-rtsa-dpx")
     mesh_tris = [ms.mesh.triangle_count for ms in meshes]
     total_inst_tris = sum(mesh_tris[n.mesh_index] for n in nodes)

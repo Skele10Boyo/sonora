@@ -32,6 +32,12 @@ from cad_lib.bevel_mesh import (
     remap_planar_uv_xy,
     translate_mesh,
 )
+from cad_lib import (
+    clamp_non_emissive_uv,
+    make_recessed_bezel_rim,
+    remap_glass_safe_uv,
+    verify_uv_and_tilt_hygiene,
+)
 from cad_lib.glb_exporter import GlbMaterialSpec, GlbMeshSpec, GlbNodeSpec, write_glb
 from cad_lib.pbr_baker import _encode_png_bytes, _height_to_normal_rg, _pack_rgba8, _value_noise
 
@@ -303,19 +309,19 @@ def forge_auto8_r34mfd() -> tuple[int, int]:
     f_r = _bz_uv(translate_mesh(_slim_box(0.0262, 0.0566, 0.0044, 0.0002), 0.0829, 0.0095, 0.0125))
 
     # Recessed dark anti-glare inner TFT surround
-    in_t = _uv_dark_recess(translate_mesh(_slim_box(0.1416, 0.0018, 0.0032, 0.00018), 0.0, 0.0380, 0.0140))
-    in_b = _uv_dark_recess(translate_mesh(_slim_box(0.1416, 0.0018, 0.0032, 0.00018), 0.0, -0.0190, 0.0140))
-    in_l = _uv_dark_recess(translate_mesh(_slim_box(0.0018, 0.0588, 0.0032, 0.00018), -0.0700, 0.0095, 0.0140))
-    in_r = _uv_dark_recess(translate_mesh(_slim_box(0.0018, 0.0588, 0.0032, 0.00018), 0.0700, 0.0095, 0.0140))
+    tft_bezel = _uv_dark_recess(
+        make_recessed_bezel_rim(0.1380, 0.0552, rim_w=0.0018, depth=0.0032, cx=0.0, cy=0.0095, cz=0.0140, chamfer=0.0004)
+    )
 
     # Amber-accented joystick ring collar
-    joy_col = _uv_amber_led(translate_mesh(make_lathe_solid([(-0.001, 0.0102), (0.0016, 0.0102), (0.0016, 0.0086), (-0.001, 0.0086)], radial_segs=28), 0.068, -0.0355, 0.0148))
+    joy_col = _uv_amber_led(translate_mesh(make_lathe_solid([(-0.001, 0.0102), (0.0016, 0.0102), (0.0016, 0.0086), (-0.001, 0.0086)], radial_segs=56), 0.068, -0.0355, 0.0148))
 
     mesh_chassis = merge_meshes([
         plinth, hood_main, hood_brow, hood_lip, cowl_l, cowl_r, cavity_liner,
-        bz_back, f_top, f_bot, f_l, f_r, in_t, in_b, in_l, in_r, joy_col,
+        bz_back, f_top, f_bot, f_l, f_r, tft_bezel,
     ])
     assert_ccw_outward(mesh_chassis, "auto8-r34mfd/mesh_chassis")
+    assert_ccw_outward(joy_col, "auto8-r34mfd/mesh_accent_emitter")
 
     # Rectangular tactile MFD button with slim amber indicator bar
     b_body = _uv_btn_dark(_slim_box(0.0140, 0.0056, 0.0034, 0.00038))
@@ -325,34 +331,51 @@ def forge_auto8_r34mfd() -> tuple[int, int]:
 
     # Sculpted BNR34 multi-directional enterprise joystick knob
     j_prof = [(-0.0038, 0.0078), (0.0032, 0.0078), (0.0052, 0.0066), (0.0058, 0.0044), (0.0054, 0.0016), (0.0056, 0.0)]
-    j_body = _uv_btn_dark(make_lathe_solid(j_prof, radial_segs=28, knurl_amp=0.00016, knurl_r_range=(0, 1)))
-    j_ring = _uv_metallic_grey(translate_mesh(make_lathe_solid([(0.0, 0.0048), (0.0008, 0.0048), (0.0008, 0.0032), (0.0, 0.0032)], radial_segs=28), 0.0, 0.0, 0.0055))
+    j_body = _uv_btn_dark(make_lathe_solid(j_prof, radial_segs=56, knurl_amp=0.00016, knurl_r_range=(0, 1)))
+    j_ring = _uv_metallic_grey(translate_mesh(make_lathe_solid([(0.0, 0.0048), (0.0008, 0.0048), (0.0008, 0.0032), (0.0, 0.0032)], radial_segs=56), 0.0, 0.0, 0.0055))
     j_pip = _uv_amber_led(translate_mesh(_slim_box(0.0014, 0.0022, 0.0009, 0.0001), 0.0, 0.0040, 0.0058))
     mesh_joy = merge_meshes([j_body, j_ring, j_pip])
     assert_ccw_outward(mesh_joy, "auto8-r34mfd/mesh_joy")
 
     # 5.8" (138 x 55.2 mm, exact 2.5:1) TFT screen + anti-reflective glass pane
     mesh_tft = offset_scale_uv(make_display_quad(0.138, 0.0552, 0.0), 0.984, 0.968, 0.008, 0.016)
-    mesh_glass = make_display_quad(0.1392, 0.0560, 0.0)
+    mesh_glass = remap_glass_safe_uv(make_display_quad(0.1392, 0.0560, 0.0))
     assert_ccw_outward(mesh_tft, "auto8-r34mfd/mesh_tft")
     assert_ccw_outward(mesh_glass, "auto8-r34mfd/mesh_glass")
 
     meshes = [
         GlbMeshSpec("mesh_chassis", mesh_chassis, 0),
-        GlbMeshSpec("mesh_btn", mesh_btn, 1),
-        GlbMeshSpec("mesh_joy", mesh_joy, 1),
+        GlbMeshSpec("mesh_btn_cap", mesh_btn, 1),
+        GlbMeshSpec("mesh_joy_cap", mesh_joy, 1),
         GlbMeshSpec("mesh_tft_display", mesh_tft, 2),
         GlbMeshSpec("mesh_optical_glass", mesh_glass, 3),
+        GlbMeshSpec("mesh_accent_emitter", joy_col, 1),
     ]
 
     nodes = [
         GlbNodeSpec("Chassis_Main", 0, (0.0, 0.0, 0.0)),
+        GlbNodeSpec("Accent_Emitter", 5, (0.0, 0.0, 0.0)),
         GlbNodeSpec("Display_TFT", 3, (0.0, 0.0095, 0.0114)),
         GlbNodeSpec("Glass_Front_Pane", 4, (0.0, 0.0095, 0.0144)),
         GlbNodeSpec("Knob_Joystick", 2, (0.068, -0.0355, 0.0184)),
         *[GlbNodeSpec(name, 1, (bx, -0.0355, 0.0162)) for name, bx in MFD_BUTTONS],
     ]
 
+    verify_uv_and_tilt_hygiene(
+        "auto8-r34mfd",
+        [
+            ("mesh_chassis", mesh_chassis, False),
+            ("mesh_accent_emitter", joy_col, True),
+            ("b_body", b_body, False),
+            ("b_bar", b_bar, True),
+            ("j_body", j_body, False),
+            ("j_ring", j_ring, False),
+            ("j_pip", j_pip, True),
+            ("mesh_optical_glass", mesh_glass, False),
+        ],
+        pre_tilt_screen=translate_mesh(mesh_tft, 0.0, 0.0095, 0.0114),
+        pre_tilt_glass=translate_mesh(mesh_glass, 0.0, 0.0095, 0.0144),
+    )
     _assert_no_collider_overlap(meshes, nodes, "auto8-r34mfd")
     mesh_tris = [ms.mesh.triangle_count for ms in meshes]
     total_inst_tris = sum(mesh_tris[n.mesh_index] for n in nodes)

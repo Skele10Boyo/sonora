@@ -1,10 +1,11 @@
 use bytemuck::{Pod, Zeroable};
 use sonora_core::{
-    fin0, AudioFrameSnapshot, ChordQuality, DspChainState, HardwareDisplayKind, SoundfieldVenue,
-    CQT_BINS,
+    fin0, sanitize_signed_zero_eps, AudioFrameSnapshot, ChordQuality, DspChainState,
+    HardwareDisplayKind, PresetParamValue, SoundfieldVenue, CQT_BINS,
 };
 
 use crate::audio_gpu::AudioGroup0Resources;
+use crate::displays::DiegeticBounceLight;
 
 pub const W09_DPX_W: u32 = 1280;
 pub const W09_DPX_H: u32 = 512;
@@ -29,7 +30,7 @@ const SDR_WF_H: usize = 192;
 
 const TONAL_BANDS: usize = 64;
 
-/// 128-byte 16-byte-aligned uniform shared by all 5 Wave 09 mastering/DJ/RF/optical display shaders.
+/// 144-byte 16-byte-aligned uniform shared by all 5 Wave 09 mastering/DJ/RF/optical display shaders.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 pub struct MasteringWave09Uniform {
@@ -41,6 +42,8 @@ pub struct MasteringWave09Uniform {
     pub label_a: [u32; 4],
     pub label_b: [u32; 4],
     pub label_c: [u32; 4],
+    /// `[phosphor_core, graticule_exc, rta_tilt_norm, 0.0]`
+    pub tuning: [f32; 4],
 }
 
 fn pack_ascii8(text: &str) -> [u32; 4] {
@@ -414,6 +417,9 @@ impl MasteringWave09Pipelines {
             tonal_cur: [0.0; TONAL_BANDS],
             tonal_peak: [0.0; TONAL_BANDS],
             tonal_reg_ema: [0.52, 0.46, 0.44, 0.38],
+            tuning: [0.36, 0.55, 0.50],
+            rta_tilt_db: 3.0,
+            bounce_energy: 0.0,
         }
     }
 
@@ -517,9 +523,50 @@ pub struct MasteringWave09Runtime {
     tonal_cur: [f32; TONAL_BANDS],
     tonal_peak: [f32; TONAL_BANDS],
     tonal_reg_ema: [f32; 4],
+    pub tuning: [f32; 3],
+    pub rta_tilt_db: f32,
+    pub bounce_energy: f32,
 }
 
 impl MasteringWave09Runtime {
+    pub fn apply_preset_params(&mut self, params: &[(&str, PresetParamValue)]) {
+        for &(id, val) in params {
+            if let PresetParamValue::Float(v) = val {
+                match id {
+                    "phosphor_core" => self.tuning[0] = fin0(v).clamp(0.0, 1.0),
+                    "graticule_exc" => self.tuning[1] = fin0(v).clamp(0.0, 1.0),
+                    "rta_tilt" => {
+                        self.rta_tilt_db = fin0(v).clamp(0.0, 6.0);
+                        self.tuning[2] = (self.rta_tilt_db / 6.0).clamp(0.0, 1.0);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    pub fn debug_param_summary(&self) -> Vec<(String, f32)> {
+        vec![
+            ("phosphor_core".into(), self.tuning[0]),
+            ("graticule_exc".into(), self.tuning[1]),
+            ("rta_tilt".into(), self.rta_tilt_db),
+        ]
+    }
+
+    pub fn diegetic_bounce(&self) -> DiegeticBounceLight {
+        let color = match self.kind {
+            HardwareDisplayKind::DpxTektronixRsa5126B => [0.18, 0.88, 0.96],
+            HardwareDisplayKind::RgbPioneerClubDeck => [0.96, 0.34, 0.52],
+            HardwareDisplayKind::SdrPanadapterWaterfall => [0.20, 0.78, 1.00],
+            HardwareDisplayKind::OpticHarmonicSpiral => [0.24, 0.92, 0.84],
+            _ => [0.26, 0.86, 0.94],
+        };
+        DiegeticBounceLight {
+            pos_radius: [0.0, 0.05, 0.16, 0.50],
+            color_power: [color[0], color[1], color[2], 0.06 + 0.58 * self.bounce_energy.clamp(0.0, 1.0)],
+        }
+    }
+
     pub fn dpx_center_shift(&self) -> f32 {
         self.dpx_center_shift
     }
@@ -609,6 +656,19 @@ impl MasteringWave09Runtime {
         self.anim_time_sec = (self.anim_time_sec + dt) % 3600.0;
         self.frame_seq = self.frame_seq.wrapping_add(1);
         let tr = fin0(snap.fast_transient).clamp(0.0, 1.0);
+        let tilt_delta_db = self.rta_tilt_db - 3.0;
+        let tilt_gain = |u01: f32| -> f32 {
+            10.0_f32.powf((tilt_delta_db * (u01 - 0.5) * 2.0) / 20.0)
+        };
+        let e_mid: f32 = snap
+            .bands_64_mid
+            .iter()
+            .enumerate()
+            .map(|(i, &v)| (fin0(v) * tilt_gain(i as f32 / 63.0)).clamp(0.0, 1.0))
+            .sum::<f32>()
+            / 64.0;
+        let e_target = (e_mid * 1.15 + tr * 0.20).clamp(0.0, 1.0);
+        self.bounce_energy = (self.bounce_energy + (e_target - self.bounce_energy) * 0.28).clamp(0.0, 1.0);
 
         match self.kind {
             HardwareDisplayKind::DpxTektronixRsa5126B => {
@@ -621,7 +681,7 @@ impl MasteringWave09Runtime {
                     let src_u = (0.5 + (u - 0.5) / self.dpx_span_zoom + self.dpx_center_shift)
                         .clamp(0.0, 1.0);
                     let sb = (src_u * 511.0).round() as usize;
-                    let raw = fin0(snap.bands_512_mid[sb]).clamp(0.0, 1.0);
+                    let raw = (fin0(snap.bands_512_mid[sb]) * tilt_gain(u)).clamp(0.0, 1.0);
                     let cur = (raw * 0.88 + 0.08 - ref_shift).clamp(0.03, 0.97);
                     self.dpx_avg[x] = self.dpx_avg[x] * 0.90 + cur * 0.10;
                     if cur >= self.dpx_max_hold[x] {
@@ -657,9 +717,10 @@ impl MasteringWave09Runtime {
                     aux_a: [fin0(mkr_u), fin0(mkr_dbm), fin0(mkr_mhz), self.frame_seq as f32],
                     aux_b: [0.0; 4],
                     aux_c: [0.0; 4],
-                    label_a: pack_ascii8(&format!("{mkr_mhz:6.1}M")),
-                    label_b: pack_ascii8(&format!("{mkr_dbm:5.1}dB")),
-                    label_c: pack_ascii8(&format!("{:+5.1}dBm", self.dpx_ref_dbm)),
+                    label_a: pack_ascii8(&format!("{:6.1}M", sanitize_signed_zero_eps(mkr_mhz, 0.05))),
+                    label_b: pack_ascii8(&format!("{:5.1}dB", sanitize_signed_zero_eps(mkr_dbm, 0.05))),
+                    label_c: pack_ascii8(&format!("{:+5.1}dBm", sanitize_signed_zero_eps(self.dpx_ref_dbm, 0.05))),
+                    tuning: [self.tuning[0], self.tuning[1], self.tuning[2], 0.0],
                 }
             }
             HardwareDisplayKind::RgbPioneerClubDeck => {
@@ -699,7 +760,7 @@ impl MasteringWave09Runtime {
                 let mut rta_packed = [[0.0_f32; 2]; RGB_RTA_BANDS];
                 for b in 0..RGB_RTA_BANDS {
                     let i0 = (b * 64) / RGB_RTA_BANDS;
-                    let lv = fin0(snap.bands_64_mid[i0.min(63)]).clamp(0.04, 0.98);
+                    let lv = (fin0(snap.bands_64_mid[i0.min(63)]) * tilt_gain(b as f32 / (RGB_RTA_BANDS - 1) as f32)).clamp(0.04, 0.98);
                     self.rgb_rta[b] = self.rgb_rta[b] * 0.45 + lv * 0.55;
                     if self.rgb_rta[b] >= self.rgb_rta_peak[b] {
                         self.rgb_rta_peak[b] = self.rgb_rta[b];
@@ -740,9 +801,10 @@ impl MasteringWave09Runtime {
                     ],
                     aux_b: [0.0; 4],
                     aux_c: [0.0; 4],
-                    label_a: pack_ascii8(&format!("{bpm:5.1}")),
+                    label_a: pack_ascii8(&format!("{:5.1}", sanitize_signed_zero_eps(bpm, 0.05))),
                     label_b: pack_ascii8(&key_str),
-                    label_c: pack_ascii8(&format!("{crest:4.1}dB")),
+                    label_c: pack_ascii8(&format!("{:4.1}dB", sanitize_signed_zero_eps(crest, 0.05))),
+                    tuning: [self.tuning[0], self.tuning[1], self.tuning[2], 0.0],
                 }
             }
             HardwareDisplayKind::SdrPanadapterWaterfall => {
@@ -765,7 +827,7 @@ impl MasteringWave09Runtime {
                     let off = self.sdr_wf_head * SDR_WF_W;
                     for x in 0..SDR_WF_W {
                         let u = x as f32 / (SDR_WF_W - 1) as f32;
-                        let base = fin0(snap.bands_512_mid[x]).clamp(0.0, 1.0);
+                        let base = (fin0(snap.bands_512_mid[x]) * tilt_gain(u)).clamp(0.0, 1.0);
                         let carrier = (-(u - (0.50 + 0.20 * (self.anim_time_sec * 0.7).sin())).powi(2) * 1600.0).exp() * 0.42;
                         self.sdr_wf[off + x] = (base * 0.84 + carrier + tr * 0.14).clamp(0.04, 0.99);
                     }
@@ -820,9 +882,10 @@ impl MasteringWave09Runtime {
                     aux_a: [fin0(self.vfo_bw_khz), fin0(vfo_mhz), fin0(peak_dbm), 0.0],
                     aux_b: [0.0; 4],
                     aux_c: [0.0; 4],
-                    label_a: pack_ascii8(&format!("{vfo_mhz:6.3}M")),
-                    label_b: pack_ascii8(&format!("{:4.1}kHz", self.vfo_bw_khz)),
+                    label_a: pack_ascii8(&format!("{:6.3}M", sanitize_signed_zero_eps(vfo_mhz, 0.0005))),
+                    label_b: pack_ascii8(&format!("{:4.1}kHz", sanitize_signed_zero_eps(self.vfo_bw_khz, 0.05))),
                     label_c: pack_ascii8(&s_lbl),
+                    tuning: [self.tuning[0], self.tuning[1], self.tuning[2], 0.0],
                 }
             }
             HardwareDisplayKind::OpticHarmonicSpiral => {
@@ -831,7 +894,7 @@ impl MasteringWave09Runtime {
                 let mut peak_mag = 0.0_f32;
                 for k in 0..CQT_BINS {
                     let oct = k as f32 / 12.0 - 3.0;
-                    let tilt = 10.0_f32.powf((self.spiral_tilt * oct) / 20.0);
+                    let tilt = 10.0_f32.powf(((self.spiral_tilt + tilt_delta_db * 0.65) * oct) / 20.0);
                     let raw = (fin0(snap.cqt_84[k]) * tilt).clamp(0.0, 1.0);
                     self.spiral_smooth[k] = self.spiral_smooth[k] * 0.55 + raw * 0.45;
                     if self.spiral_smooth[k] >= self.spiral_peak[k] {
@@ -898,14 +961,15 @@ impl MasteringWave09Runtime {
                     aux_c: [p_arr[4], p_arr[5], p_arr[6], p_arr[7]],
                     label_a: pack_ascii8(&key_lbl),
                     label_b: pack_ascii8(&chord_lbl),
-                    label_c: pack_ascii8(&format!("{peak_hz:5.0}Hz")),
+                    label_c: pack_ascii8(&format!("{:5.0}Hz", sanitize_signed_zero_eps(peak_hz, 0.5))),
+                    tuning: [self.tuning[0], self.tuning[1], self.tuning[2], 0.0],
                 }
             }
             _ => {
                 // MasteringTonalBalance: 64-band fine spectrum + 3-second regional EMA bars
                 let mut spec_packed = [[0.0_f32; 2]; TONAL_BANDS];
                 for b in 0..TONAL_BANDS {
-                    let lv = fin0(snap.bands_64_mid[b]).clamp(0.02, 0.99);
+                    let lv = (fin0(snap.bands_64_mid[b]) * tilt_gain(b as f32 / (TONAL_BANDS - 1) as f32)).clamp(0.02, 0.99);
                     self.tonal_cur[b] = self.tonal_cur[b] * 0.45 + lv * 0.55;
                     if self.tonal_cur[b] >= self.tonal_peak[b] {
                         self.tonal_peak[b] = self.tonal_cur[b];
@@ -960,8 +1024,9 @@ impl MasteringWave09Runtime {
                     aux_b: win_lo,
                     aux_c: win_hi,
                     label_a: pack_ascii8(prof_name),
-                    label_b: pack_ascii8(&format!("{crest:4.1}dB")),
-                    label_c: pack_ascii8(&format!("{lufs_s:5.1}")),
+                    label_b: pack_ascii8(&format!("{:4.1}dB", sanitize_signed_zero_eps(crest, 0.05))),
+                    label_c: pack_ascii8(&format!("{:5.1}", sanitize_signed_zero_eps(lufs_s, 0.05))),
+                    tuning: [self.tuning[0], self.tuning[1], self.tuning[2], 0.0],
                 }
             }
         }
@@ -974,8 +1039,17 @@ mod tests {
     use crate::audio_gpu::HeadlessRenderContext;
 
     #[test]
-    fn wave09_uniform_is_128_bytes() {
-        assert_eq!(std::mem::size_of::<MasteringWave09Uniform>(), 128);
+    fn wave09_uniform_is_144_bytes() {
+        assert_eq!(std::mem::size_of::<MasteringWave09Uniform>(), 144);
+    }
+
+    #[test]
+    fn wave09_signed_zero_readouts_are_sanitized() {
+        let s1 = format!("{:+5.1}dBm", sanitize_signed_zero_eps(-0.0001, 0.05));
+        let s2 = format!("{:5.1}", sanitize_signed_zero_eps(-0.0001, 0.05));
+        assert_eq!(s1, " +0.0dBm");
+        assert_eq!(s2, "  0.0");
+        assert!(!s1.contains("-0.0") && !s2.contains("-0.0"));
     }
 
     #[test]
@@ -1013,7 +1087,7 @@ mod tests {
             let u = rt.step_and_upload(&ctx.queue, &bad_snap, 0.016);
             let words: &[f32] = bytemuck::cast_slice(std::slice::from_ref(&u));
             // First 20 floats are f32 fields (params_a..aux_c)
-            for (idx, &v) in words[..20].iter().enumerate() {
+            for (idx, &v) in words[..20].iter().chain(words[32..36].iter()).enumerate() {
                 assert!(v.is_finite(), "non-finite f32 field {idx} on {kind:?}: {v}");
             }
         }

@@ -31,6 +31,12 @@ from cad_lib.bevel_mesh import (
     rotate_mesh_x,
     translate_mesh,
 )
+from cad_lib import (
+    clamp_non_emissive_uv,
+    make_recessed_bezel_rim,
+    remap_glass_safe_uv,
+    verify_uv_and_tilt_hygiene,
+)
 from cad_lib.glb_exporter import GlbMaterialSpec, GlbMeshSpec, GlbNodeSpec, write_glb
 from cad_lib.pbr_baker import _encode_png_bytes, _height_to_normal_rg, _pack_rgba8, _value_noise
 
@@ -315,7 +321,7 @@ def forge_multiband_correlometer() -> tuple[int, int]:
     def _bz_uv(m: MeshData) -> MeshData:
         return offset_scale_uv(remap_planar_uv_xy(m, -PANEL_HW, PANEL_HW, -PANEL_HH, PANEL_HH), 0.968, 0.464, 0.016, 0.016)
 
-    plinth = translate_mesh(make_beveled_box(0.560, 0.020, 0.310, 0.0022, segments=2), 0.0, -0.072, -0.044)
+    plinth = clamp_non_emissive_uv(translate_mesh(make_beveled_box(0.560, 0.020, 0.310, 0.0022, segments=2), 0.0, -0.072, -0.044))
 
     wedge = _uv_base_dark(translate_mesh(make_chamfered_box(0.348, 0.076, 0.120, 0.022, 0.003, segments=2), 0.0, -0.016, -0.058))
     cheek_l = _uv_base_dark(translate_mesh(make_chamfered_box(0.014, 0.124, 0.118, 0.018, 0.002, segments=2), -0.178, -0.002, -0.048))
@@ -365,8 +371,8 @@ def forge_multiband_correlometer() -> tuple[int, int]:
     ])
     k_prof = [(-0.003, 0.0182), (0.004, 0.0182), (0.006, 0.0162), (0.016, 0.0156), (0.019, 0.0138), (0.019, 0.0)]
     mesh_knob = merge_meshes([
-        _uv_dark_cap(make_lathe_solid(k_prof, radial_segs=34, knurl_amp=0.00030, knurl_r_range=(2, 3))),
-        _uv_machined(translate_mesh(make_lathe_solid([(0.0185, 0.0124), (0.0200, 0.0124), (0.0200, 0.0)], radial_segs=30), 0.0, 0.0, 0.0)),
+        _uv_dark_cap(make_lathe_solid(k_prof, radial_segs=56, knurl_amp=0.00030, knurl_r_range=(2, 3))),
+        _uv_machined(translate_mesh(make_lathe_solid([(0.0185, 0.0124), (0.0200, 0.0124), (0.0200, 0.0)], radial_segs=56), 0.0, 0.0, 0.0)),
         _uv_emerald_led(translate_mesh(_slim_box(0.0022, 0.0060, 0.0015, 0.00018), 0.0, 0.0080, 0.0204)),
     ])
 
@@ -377,23 +383,19 @@ def forge_multiband_correlometer() -> tuple[int, int]:
         ),
         0.0, PIVOT_Y, 0.0,
     )
-    mesh_glass = translate_mesh(
-        rotate_mesh_x(
-            translate_mesh(make_display_quad(SCR_W + 0.002, SCR_H + 0.002, 0.0115), SCR_CX, SCR_CY, 0.0),
-            TILT_RAD,
-        ),
-        0.0, PIVOT_Y, 0.0,
-    )
+    pre_tilt_screen = translate_mesh(offset_scale_uv(make_display_quad(SCR_W, SCR_H, 0.0085), 0.984, 0.968, 0.008, 0.016), SCR_CX, SCR_CY, 0.0)
+    pre_tilt_glass = translate_mesh(remap_glass_safe_uv(make_display_quad(SCR_W + 0.002, SCR_H + 0.002, 0.0115)), SCR_CX, SCR_CY, 0.0)
+    mesh_glass = translate_mesh(rotate_mesh_x(pre_tilt_glass, TILT_RAD), 0.0, PIVOT_Y, 0.0)
     for nm, m in [("plinth", plinth), ("touch", mesh_touch), ("mono", mesh_btn_mono), ("hold", mesh_btn_hold), ("knob", mesh_knob), ("screen", mesh_screen), ("glass", mesh_glass)]:
         assert_ccw_outward(m, f"multiband-correlometer/{nm}")
 
     meshes = [
         GlbMeshSpec("mesh_chassis", mesh_chassis, 0),
         GlbMeshSpec("mesh_plinth", plinth, 1),
-        GlbMeshSpec("mesh_touch_band", mesh_touch, 0),
-        GlbMeshSpec("mesh_btn_mono", mesh_btn_mono, 0),
-        GlbMeshSpec("mesh_btn_hold", mesh_btn_hold, 0),
-        GlbMeshSpec("mesh_knob_trim", mesh_knob, 0),
+        GlbMeshSpec("mesh_touch_band_cap", mesh_touch, 0),
+        GlbMeshSpec("mesh_btn_mono_cap", mesh_btn_mono, 0),
+        GlbMeshSpec("mesh_btn_hold_cap", mesh_btn_hold, 0),
+        GlbMeshSpec("mesh_knob_trim_cap", mesh_knob, 0),
         GlbMeshSpec("mesh_correl_display", mesh_screen, 2),
         GlbMeshSpec("mesh_ar_glass", mesh_glass, 3),
     ]
@@ -410,6 +412,16 @@ def forge_multiband_correlometer() -> tuple[int, int]:
         GlbNodeSpec("Knob_MasterTrim", 5, _tilt_pos(0.138, -0.022, 0.0160), rotation=tq),
     ]
 
+    verify_uv_and_tilt_hygiene(
+        "multiband-correlometer",
+        [
+            ("mesh_chassis", mesh_chassis, False),
+            ("mesh_plinth", plinth, False),
+            ("mesh_ar_glass", mesh_glass, False),
+        ],
+        pre_tilt_screen=pre_tilt_screen,
+        pre_tilt_glass=pre_tilt_glass,
+    )
     _assert_no_collider_overlap(meshes, nodes, "multiband-correlometer")
     mesh_tris = [ms.mesh.triangle_count for ms in meshes]
     total_inst_tris = sum(mesh_tris[n.mesh_index] for n in nodes)

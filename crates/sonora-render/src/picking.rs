@@ -954,4 +954,57 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn wave17b_cohort_b_control_names_classify_cleanly() {
+        let cohort_b_glbs = [
+            "car-sony-mobile-es.glb",
+            "car-sony-xe8mk2.glb",
+            "car-sony-xplod-m630.glb",
+            "car-alpine-cda7930.glb",
+            "car-pioneer-deh-p9400mp.glb",
+            "car-jvc-kameleon.glb",
+            "car-kenwood-kdc.glb",
+            "car-eclipse-dsp.glb",
+            "car-audiocontrol-eqs.glb",
+            "car-jdm-tower.glb",
+            "auto8-r34mfd.glb",
+            "cin3d-wangan-cockpit.glb",
+            "spec-rtsa-dpx.glb",
+            "rgb-waveform.glb",
+            "tele-sdr-waterfall.glb",
+            "harmonic-spiral.glb",
+            "tonal-balance.glb",
+            "loudness-radar.glb",
+            "spectrogram.glb",
+            "vectorscope.glb",
+            "multiband-correlometer.glb",
+            "tonnetz-harmony.glb",
+        ];
+        let models_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/models");
+        let prefixes = ["Knob_", "Button_", "Fader_", "Touch_", "Cursor_"];
+        let mut total_controls = 0usize;
+        for glb in cohort_b_glbs {
+            let path = models_dir.join(glb);
+            let (doc, _, _) = gltf::import(&path)
+                .unwrap_or_else(|e| panic!("failed to import {glb}: {e}"));
+            let mut per_glb = 0usize;
+            for node in doc.nodes() {
+                let name = node.name().unwrap_or("");
+                if prefixes.iter().any(|p| name.starts_with(p)) {
+                    assert!(
+                        classify_control_name(name).is_some(),
+                        "Wave 17B Cohort B control `{glb}/{name}` failed classify_control_name"
+                    );
+                    per_glb += 1;
+                    total_controls += 1;
+                }
+            }
+            assert!(per_glb >= 4, "{glb}: expected >= 4 controls, got {per_glb}");
+        }
+        assert!(
+            total_controls >= 113,
+            "expected all >= 113 Cohort B controls verified, got {total_controls}"
+        );
+    }
 }

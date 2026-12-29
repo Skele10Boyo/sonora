@@ -3,10 +3,11 @@ use std::f32::consts::PI;
 use bytemuck::{Pod, Zeroable};
 use sonora_core::{
     fin0, AudioFrameSnapshot, BiquadFilterType, DspChainState, HardwareDisplayKind,
-    SoundfieldVenue, ISO_GRAPHIC_10_FREQS_HZ,
+    PresetParamValue, SoundfieldVenue, ISO_GRAPHIC_10_FREQS_HZ,
 };
 
 use crate::audio_gpu::AudioGroup0Resources;
+use crate::displays::DiegeticBounceLight;
 
 pub const WAVE07_W: u32 = 1024;
 pub const WAVE07_H: u32 = 256;
@@ -41,7 +42,7 @@ pub const BANDS_30_ISO_HZ: [f32; 30] = [
 ];
 
 /// 16-byte-aligned uniform buffer shared by all 4 Wave 07 car audio compute shaders.
-/// Total size: 512 bytes (`32 x vec4<f32>`).
+/// Total size: 528 bytes (`33 x vec4<f32>`).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 pub struct CarWave07VfdUniform {
@@ -57,6 +58,8 @@ pub struct CarWave07VfdUniform {
     pub anim: [f32; 4],
     /// `[g_vec_x, g_vec_y, ta_focus_norm, epicenter_sub_pulse]`
     pub stage_ta: [f32; 4],
+    /// `[phosphor_core, graticule_exc, anode_mesh_or_scan_contrast, 0.0]`
+    pub tuning: [f32; 4],
 }
 
 fn pack_32(vals: &[f32; 32]) -> [[f32; 4]; 8] {
@@ -416,6 +419,11 @@ impl CarVfdWave07Pipelines {
             g_vec_y: 0.0,
             epicenter_sub_pulse: 0.08,
             anim_time_sec: 0.0,
+            tuning: match kind {
+                HardwareDisplayKind::PictCarJvcKameleon | HardwareDisplayKind::LedCarAudioControlEqs => [0.35, 0.55, 0.45],
+                _ => [0.38, 0.55, 0.35],
+            },
+            bounce_energy: 0.0,
             vram_bytes,
         }
     }
@@ -472,10 +480,53 @@ pub struct CarVfdWave07Runtime {
     pub g_vec_y: f32,
     pub epicenter_sub_pulse: f32,
     anim_time_sec: f32,
+    pub tuning: [f32; 3],
+    pub bounce_energy: f32,
     pub vram_bytes: u64,
 }
 
 impl CarVfdWave07Runtime {
+    fn is_oel(&self) -> bool {
+        matches!(
+            self.kind,
+            HardwareDisplayKind::PictCarJvcKameleon | HardwareDisplayKind::LedCarAudioControlEqs
+        )
+    }
+
+    pub fn apply_preset_params(&mut self, params: &[(&str, PresetParamValue)]) {
+        for &(id, val) in params {
+            if let PresetParamValue::Float(v) = val {
+                match id {
+                    "phosphor_core" => self.tuning[0] = fin0(v).clamp(0.0, 1.0),
+                    "graticule_exc" => self.tuning[1] = fin0(v).clamp(0.0, 1.0),
+                    "anode_mesh" | "scan_contrast" => self.tuning[2] = fin0(v).clamp(0.0, 1.0),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    pub fn debug_param_summary(&self) -> Vec<(String, f32)> {
+        let p3 = if self.is_oel() { "scan_contrast" } else { "anode_mesh" };
+        vec![
+            ("phosphor_core".into(), self.tuning[0]),
+            ("graticule_exc".into(), self.tuning[1]),
+            (p3.into(), self.tuning[2]),
+        ]
+    }
+
+    pub fn diegetic_bounce(&self) -> DiegeticBounceLight {
+        let color = match self.kind {
+            HardwareDisplayKind::PictCarJvcKameleon => [0.22, 0.88, 0.98],
+            HardwareDisplayKind::FlCarKenwoodKdcX969 => [0.18, 0.92, 0.86],
+            HardwareDisplayKind::VfdCarEclipseCd8455 => [0.24, 0.82, 1.00],
+            _ => [0.98, 0.42, 0.16],
+        };
+        DiegeticBounceLight {
+            pos_radius: [0.0, 0.04, 0.14, 0.45],
+            color_power: [color[0], color[1], color[2], 0.06 + 0.58 * self.bounce_energy.clamp(0.0, 1.0)],
+        }
+    }
     fn step_ballistic(&mut self, slot: usize, target_lv: f32, dt: f32, hold_sec: f32) {
         if target_lv >= self.levels[slot] {
             self.levels[slot] = self.levels[slot] * 0.22 + target_lv * 0.78;
@@ -684,6 +735,15 @@ impl CarVfdWave07Runtime {
             }
         }
 
+        let n_active = match self.kind {
+            HardwareDisplayKind::FlCarKenwoodKdcX969 => 12.0,
+            HardwareDisplayKind::LedCarAudioControlEqs => 30.0,
+            _ => 16.0,
+        };
+        let e_sum: f32 = self.levels.iter().filter(|v| v.is_finite()).map(|v| v.clamp(0.0, 1.0)).sum();
+        let e_target = (e_sum / n_active).clamp(0.0, 1.0);
+        self.bounce_energy = (self.bounce_energy + (e_target - self.bounce_energy) * 0.28).clamp(0.0, 1.0);
+
         let ta_focus_norm = (0.5 + 0.35 * self.g_vec_x).clamp(0.1, 0.9);
         CarWave07VfdUniform {
             levels_32: pack_32(&self.levels),
@@ -714,6 +774,7 @@ impl CarVfdWave07Runtime {
                 fin0(ta_focus_norm),
                 fin0(self.epicenter_sub_pulse),
             ],
+            tuning: [self.tuning[0], self.tuning[1], self.tuning[2], 0.0],
         }
     }
 
@@ -729,8 +790,8 @@ mod tests {
     use crate::audio_gpu::HeadlessRenderContext;
 
     #[test]
-    fn wave07_uniform_is_512_bytes() {
-        assert_eq!(std::mem::size_of::<CarWave07VfdUniform>(), 512);
+    fn wave07_uniform_is_528_bytes() {
+        assert_eq!(std::mem::size_of::<CarWave07VfdUniform>(), 528);
     }
 
     #[test]

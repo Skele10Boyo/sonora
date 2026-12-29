@@ -35,6 +35,12 @@ from cad_lib.bevel_mesh import (
     rotate_mesh_x,
     translate_mesh,
 )
+from cad_lib import (
+    clamp_non_emissive_uv,
+    make_recessed_bezel_rim,
+    remap_glass_safe_uv,
+    verify_uv_and_tilt_hygiene,
+)
 from cad_lib.glb_exporter import GlbMaterialSpec, GlbMeshSpec, GlbNodeSpec, write_glb
 from cad_lib.pbr_baker import _encode_png_bytes, _height_to_normal_rg, _pack_rgba8, _value_noise
 
@@ -370,23 +376,23 @@ def forge_cin3d_wangan_cockpit() -> tuple[int, int]:
     assert_ccw_outward(mesh_btn, "cin3d-wangan-cockpit/mesh_btn")
 
     k_prof = [(-0.005, 0.0095), (0.005, 0.0095), (0.007, 0.0082), (0.0072, 0.0040), (0.0068, 0.0)]
-    k_body = _uv_dark_metal(make_lathe_solid(k_prof, radial_segs=24, knurl_amp=0.00018, knurl_r_range=(0, 1)))
+    k_body = _uv_dark_metal(make_lathe_solid(k_prof, radial_segs=56, knurl_amp=0.00018, knurl_r_range=(0, 1)))
     k_pip = _uv_jewel(translate_mesh(_slim_box(0.0016, 0.0030, 0.0012, 0.0001), 0.0, 0.0056, 0.0074))
     mesh_knob = merge_meshes([k_body, k_pip])
     assert_ccw_outward(mesh_knob, "cin3d-wangan-cockpit/mesh_knob")
 
     # Prominent center-console Double-DIN 16-Band Cyan/Coral VFD quad (148 x 66 mm)
     mesh_vfd = offset_scale_uv(make_display_quad(0.148, 0.066, 0.0), 0.984, 0.968, 0.008, 0.016)
-    mesh_glass = make_display_quad(0.150, 0.068, 0.0)
+    mesh_glass = remap_glass_safe_uv(make_display_quad(0.150, 0.068, 0.0))
     assert_ccw_outward(mesh_vfd, "cin3d-wangan-cockpit/mesh_vfd")
     assert_ccw_outward(mesh_glass, "cin3d-wangan-cockpit/mesh_glass")
 
     meshes = [
         GlbMeshSpec("mesh_cockpit", mesh_cockpit, 0),
         GlbMeshSpec("mesh_wheel", mesh_wheel, 1),
-        GlbMeshSpec("mesh_gauges_backlit", mesh_gauges, 2),
-        GlbMeshSpec("mesh_btn", mesh_btn, 1),
-        GlbMeshSpec("mesh_knob", mesh_knob, 1),
+        GlbMeshSpec("mesh_gauges_backlit_emitter", mesh_gauges, 2),
+        GlbMeshSpec("mesh_btn_cap", mesh_btn, 1),
+        GlbMeshSpec("mesh_knob_cap", mesh_knob, 1),
         GlbMeshSpec("mesh_vfd_2din", mesh_vfd, 3),
         GlbMeshSpec("mesh_optical_glass", mesh_glass, 4),
     ]
@@ -403,6 +409,18 @@ def forge_cin3d_wangan_cockpit() -> tuple[int, int]:
         GlbNodeSpec("Knob_Volume", 4, (0.002, -0.052, 0.0685)),
     ]
 
+    verify_uv_and_tilt_hygiene(
+        "cin3d-wangan-cockpit",
+        [
+            ("mesh_cockpit", mesh_cockpit, False),
+            ("mesh_wheel", mesh_wheel, False),
+            ("k_body", k_body, False),
+            ("k_pip", k_pip, True),
+            ("mesh_optical_glass", mesh_glass, False),
+        ],
+        pre_tilt_screen=translate_mesh(mesh_vfd, -0.075, -0.007, 0.060),
+        pre_tilt_glass=translate_mesh(mesh_glass, -0.075, -0.007, 0.0635),
+    )
     _assert_no_collider_overlap(meshes, nodes, "cin3d-wangan-cockpit")
     mesh_tris = [ms.mesh.triangle_count for ms in meshes]
     total_inst_tris = sum(mesh_tris[n.mesh_index] for n in nodes)

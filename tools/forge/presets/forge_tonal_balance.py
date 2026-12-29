@@ -31,6 +31,12 @@ from cad_lib.bevel_mesh import (
     rotate_mesh_x,
     translate_mesh,
 )
+from cad_lib import (
+    clamp_non_emissive_uv,
+    make_recessed_bezel_rim,
+    remap_glass_safe_uv,
+    verify_uv_and_tilt_hygiene,
+)
 from cad_lib.glb_exporter import GlbMaterialSpec, GlbMeshSpec, GlbNodeSpec, write_glb
 from cad_lib.pbr_baker import _encode_png_bytes, _height_to_normal_rg, _pack_rgba8, _value_noise
 
@@ -100,11 +106,11 @@ def _uv_btn_cap(m: MeshData) -> MeshData:
 
 
 def _uv_machined_ti(m: MeshData) -> MeshData:
-    return _uv_patch(m, 0.08, 0.04, 0.265, 0.905)
+    return _uv_patch(m, 0.08, 0.04, 0.625, 0.905)
 
 
 def _uv_recess(m: MeshData) -> MeshData:
-    return _uv_patch(m, 0.08, 0.04, 0.385, 0.905)
+    return _uv_patch(m, 0.08, 0.04, 0.745, 0.905)
 
 
 def _uv_rubber(m: MeshData) -> MeshData:
@@ -239,8 +245,8 @@ def _bake_tonal_atlas(size: int = 1024) -> tuple[bytes, bytes]:
     swatches = [
         (0.015, 0.115, (0.14, 0.92, 0.68), 0.15, 0.20),  # emerald-teal target LED
         (0.135, 0.235, (0.12, 0.13, 0.16), 0.55, 0.34),  # button cap
-        (0.255, 0.355, (0.58, 0.61, 0.67), 0.96, 0.18),  # machined titanium trim knob
-        (0.375, 0.475, (0.03, 0.04, 0.055), 0.22, 0.56),  # dark inner recess
+        (0.615, 0.715, (0.58, 0.61, 0.67), 0.96, 0.18),  # machined titanium trim knob (safe)
+        (0.735, 0.835, (0.03, 0.04, 0.055), 0.22, 0.56),  # dark inner recess (safe)
         (0.495, 0.595, (0.044, 0.048, 0.056), 0.04, 0.90),  # elastomer feet
     ]
     for u0, u1, (cr, cg, cb), cm, cro in swatches:
@@ -301,7 +307,7 @@ def forge_tonal_balance() -> tuple[int, int]:
     def _bz_uv(m: MeshData) -> MeshData:
         return offset_scale_uv(remap_planar_uv_xy(m, -PANEL_HW, PANEL_HW, -PANEL_HH, PANEL_HH), 0.968, 0.464, 0.016, 0.016)
 
-    plinth = translate_mesh(make_beveled_box(0.560, 0.020, 0.320, 0.0022, segments=2), 0.0, -0.072, -0.032)
+    plinth = clamp_non_emissive_uv(translate_mesh(make_beveled_box(0.560, 0.020, 0.320, 0.0022, segments=2), 0.0, -0.072, -0.032))
 
     # Obsidian rear support cradle wedge resting cleanly on plinth top (-0.062)
     cradle = _uv_obsidian(translate_mesh(make_chamfered_box(0.352, 0.078, 0.132, 0.024, 0.003, segments=2), 0.0, -0.017, -0.052))
@@ -319,12 +325,11 @@ def forge_tonal_balance() -> tuple[int, int]:
         _bz_uv(translate_mesh(_slim_box(0.360, by0 - (-PANEL_HH), 0.007, 0.0005), 0.0, 0.5 * (by0 - PANEL_HH), 0.0095)),
         _bz_uv(translate_mesh(_slim_box(bx0 - (-PANEL_HW), SCR_H, 0.007, 0.0005), 0.5 * (-PANEL_HW + bx0), SCR_CY, 0.0095)),
         _bz_uv(translate_mesh(_slim_box(PANEL_HW - bx1, SCR_H, 0.007, 0.0005), 0.5 * (bx1 + PANEL_HW), SCR_CY, 0.0095)),
-        _uv_recess(translate_mesh(_slim_box(SCR_W + 0.005, 0.0028, 0.004, 0.00025), SCR_CX, by1 + 0.001, 0.0110)),
-        _uv_recess(translate_mesh(_slim_box(SCR_W + 0.005, 0.0028, 0.004, 0.00025), SCR_CX, by0 - 0.001, 0.0110)),
-        _uv_recess(translate_mesh(_slim_box(0.0028, SCR_H + 0.005, 0.004, 0.00025), bx0 - 0.001, SCR_CY, 0.0110)),
-        _uv_recess(translate_mesh(_slim_box(0.0028, SCR_H + 0.005, 0.004, 0.00025), bx1 + 0.001, SCR_CY, 0.0110)),
-        _uv_emerald_led(translate_mesh(make_lathe_solid([(0.0, 0.0235), (0.0022, 0.0235), (0.0022, 0.0215), (0.0, 0.0215)], radial_segs=32), 0.134, -0.006, 0.0124)),
+        _uv_recess(make_recessed_bezel_rim(SCR_W, SCR_H, rim_w=0.0026, depth=0.004, cx=SCR_CX, cy=SCR_CY, cz=0.0110, chamfer=0.0004)),
     ]
+    knob_halo = _uv_emerald_led(translate_mesh(make_lathe_solid([(0.0, 0.0235), (0.0022, 0.0235), (0.0022, 0.0215), (0.0, 0.0215)], radial_segs=56), 0.134, -0.006, 0.0124))
+    mesh_accent_emitter = translate_mesh(rotate_mesh_x(knob_halo, TILT_RAD), 0.0, PIVOT_Y, 0.0)
+    assert_ccw_outward(mesh_accent_emitter, "tonal-balance/mesh_accent_emitter")
     tilted = translate_mesh(rotate_mesh_x(merge_meshes(panel_parts), TILT_RAD), 0.0, PIVOT_Y, 0.0)
     mesh_chassis = merge_meshes([cradle, *feet, tilted])
     assert_ccw_outward(mesh_chassis, "tonal-balance/mesh_chassis")
@@ -339,8 +344,8 @@ def forge_tonal_balance() -> tuple[int, int]:
     # Precision machined titanium master trim encoder
     k_prof = [(-0.004, 0.0215), (0.005, 0.0215), (0.007, 0.0195), (0.018, 0.0190), (0.021, 0.0170), (0.021, 0.0)]
     mesh_knob = merge_meshes([
-        _uv_btn_cap(make_lathe_solid(k_prof, radial_segs=36, knurl_amp=0.00032, knurl_r_range=(2, 3))),
-        _uv_machined_ti(translate_mesh(make_lathe_solid([(0.0205, 0.0156), (0.0222, 0.0156), (0.0222, 0.0)], radial_segs=32), 0.0, 0.0, 0.0)),
+        _uv_btn_cap(make_lathe_solid(k_prof, radial_segs=56, knurl_amp=0.00032, knurl_r_range=(2, 3))),
+        _uv_machined_ti(translate_mesh(make_lathe_solid([(0.0205, 0.0156), (0.0222, 0.0156), (0.0222, 0.0)], radial_segs=56), 0.0, 0.0, 0.0)),
         _uv_emerald_led(translate_mesh(_slim_box(0.0024, 0.0072, 0.0016, 0.0002), 0.0, 0.0102, 0.0226)),
     ])
     assert_ccw_outward(mesh_knob, "tonal-balance/mesh_knob")
@@ -349,10 +354,9 @@ def forge_tonal_balance() -> tuple[int, int]:
         rotate_mesh_x(translate_mesh(offset_scale_uv(make_display_quad(SCR_W, SCR_H, 0.0085), 0.984, 0.968, 0.008, 0.016), SCR_CX, SCR_CY, 0.0), TILT_RAD),
         0.0, PIVOT_Y, 0.0,
     )
-    mesh_glass = translate_mesh(
-        rotate_mesh_x(translate_mesh(make_display_quad(SCR_W + 0.002, SCR_H + 0.002, 0.0115), SCR_CX, SCR_CY, 0.0), TILT_RAD),
-        0.0, PIVOT_Y, 0.0,
-    )
+    pre_tilt_screen = translate_mesh(offset_scale_uv(make_display_quad(SCR_W, SCR_H, 0.0085), 0.984, 0.968, 0.008, 0.016), SCR_CX, SCR_CY, 0.0)
+    pre_tilt_glass = translate_mesh(remap_glass_safe_uv(make_display_quad(SCR_W + 0.002, SCR_H + 0.002, 0.0115)), SCR_CX, SCR_CY, 0.0)
+    mesh_glass = translate_mesh(rotate_mesh_x(pre_tilt_glass, TILT_RAD), 0.0, PIVOT_Y, 0.0)
     assert_ccw_outward(plinth, "tonal-balance/plinth")
     assert_ccw_outward(mesh_screen, "tonal-balance/mesh_screen")
     assert_ccw_outward(mesh_glass, "tonal-balance/mesh_glass")
@@ -360,15 +364,17 @@ def forge_tonal_balance() -> tuple[int, int]:
     meshes = [
         GlbMeshSpec("mesh_chassis", mesh_chassis, 0),
         GlbMeshSpec("mesh_plinth", plinth, 1),
-        GlbMeshSpec("mesh_btn_profile", mesh_btn, 0),
-        GlbMeshSpec("mesh_knob_trim", mesh_knob, 0),
+        GlbMeshSpec("mesh_btn_profile_cap", mesh_btn, 0),
+        GlbMeshSpec("mesh_knob_trim_cap", mesh_knob, 0),
         GlbMeshSpec("mesh_tonal_display", mesh_screen, 2),
         GlbMeshSpec("mesh_ar_glass", mesh_glass, 3),
+        GlbMeshSpec("mesh_accent_emitter", mesh_accent_emitter, 0),
     ]
 
     tq = _quat_x(TILT_RAD)
     nodes = [
         GlbNodeSpec("Chassis_Main", 0, (0.0, 0.0, 0.0)),
+        GlbNodeSpec("Accent_Emitter", 6, (0.0, 0.0, 0.0)),
         GlbNodeSpec("Stage_Plinth", 1, (0.0, 0.0, 0.0)),
         GlbNodeSpec("Display_TonalBalance", 4, (0.0, 0.0, 0.0)),
         GlbNodeSpec("Glass_AR_Screen", 5, (0.0, 0.0, 0.0)),
@@ -376,6 +382,17 @@ def forge_tonal_balance() -> tuple[int, int]:
         GlbNodeSpec("Knob_MasterTrim", 3, _tilt_pos(0.134, -0.006, 0.0168), rotation=tq),
     ]
 
+    verify_uv_and_tilt_hygiene(
+        "tonal-balance",
+        [
+            ("mesh_chassis", mesh_chassis, False),
+            ("mesh_plinth", plinth, False),
+            ("mesh_accent_emitter", mesh_accent_emitter, True),
+            ("mesh_ar_glass", mesh_glass, False),
+        ],
+        pre_tilt_screen=pre_tilt_screen,
+        pre_tilt_glass=pre_tilt_glass,
+    )
     _assert_no_collider_overlap(meshes, nodes, "tonal-balance")
     mesh_tris = [ms.mesh.triangle_count for ms in meshes]
     total_inst_tris = sum(mesh_tris[n.mesh_index] for n in nodes)

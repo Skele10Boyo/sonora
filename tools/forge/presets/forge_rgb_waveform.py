@@ -33,6 +33,12 @@ from cad_lib.bevel_mesh import (
     rotate_mesh_x,
     translate_mesh,
 )
+from cad_lib import (
+    clamp_non_emissive_uv,
+    make_recessed_bezel_rim,
+    remap_glass_safe_uv,
+    verify_uv_and_tilt_hygiene,
+)
 from cad_lib.glb_exporter import GlbMaterialSpec, GlbMeshSpec, GlbNodeSpec, write_glb
 from cad_lib.pbr_baker import _encode_png_bytes, _height_to_normal_rg, _pack_rgba8, _value_noise
 
@@ -97,7 +103,7 @@ def _uv_play_emerald(m: MeshData) -> MeshData:
 
 
 def _uv_spun_silver(m: MeshData) -> MeshData:
-    return _uv_patch(m, 0.08, 0.04, 0.205, 0.905)
+    return _uv_patch(m, 0.075, 0.04, 0.208, 0.905)
 
 
 def _uv_dark_cap(m: MeshData) -> MeshData:
@@ -240,7 +246,7 @@ def _bake_cdj_atlas(size: int = 1024) -> tuple[bytes, bytes]:
     in_sw = (vv >= 0.89) & (vv <= 0.96)
     swatches = [
         (0.135, 0.200, (0.12, 0.94, 0.48), 0.15, 0.22),  # PLAY emerald halo
-        (0.200, 0.295, (0.76, 0.79, 0.84), 0.96, 0.18),  # spun silver cap (< 0.30)
+        (0.202, 0.290, (0.76, 0.79, 0.84), 0.96, 0.18),  # spun silver cap (<= 0.290 safe)
         (0.315, 0.425, (1.00, 0.62, 0.10), 0.15, 0.22),  # CUE amber halo (emissive UV zone)
         (0.495, 0.595, (0.18, 0.76, 1.00), 0.18, 0.22),  # BEAT SYNC cyan
         (0.615, 0.715, (0.03, 0.04, 0.06), 0.20, 0.55),  # dark recess
@@ -321,7 +327,7 @@ def forge_rgb_waveform() -> tuple[int, int]:
     def _bz_uv(m: MeshData) -> MeshData:
         return offset_scale_uv(remap_planar_uv_xy(m, -PANEL_HW, PANEL_HW, -PANEL_HH, PANEL_HH), 0.968, 0.464, 0.016, 0.016)
 
-    plinth = translate_mesh(make_beveled_box(0.540, 0.020, 0.360, 0.0022, segments=2), 0.0, -0.068, -0.072)
+    plinth = clamp_non_emissive_uv(translate_mesh(make_beveled_box(0.540, 0.020, 0.360, 0.0022, segments=2), 0.0, -0.068, -0.072))
 
     # Twin cast side stanchions & deep club console rear deck housing (330 x 115 x 240 mm)
     st_l = _uv_club_body(translate_mesh(make_chamfered_box(0.032, 0.064, 0.188, 0.012, 0.0025, segments=2), -0.146, -0.025, -0.105))
@@ -350,15 +356,15 @@ def forge_rgb_waveform() -> tuple[int, int]:
         _bz_uv(translate_mesh(_slim_box(0.330, by0 - (-PANEL_HH), 0.007, 0.0005), 0.0, 0.5 * (by0 - PANEL_HH), 0.009)),
         _bz_uv(translate_mesh(_slim_box(bx0 - (-PANEL_HW), SCR_H, 0.007, 0.0005), 0.5 * (-PANEL_HW + bx0), SCR_CY, 0.009)),
         _bz_uv(translate_mesh(_slim_box(PANEL_HW - bx1, SCR_H, 0.007, 0.0005), 0.5 * (bx1 + PANEL_HW), SCR_CY, 0.009)),
-        # Inner dark screen recess
-        _uv_recess(translate_mesh(_slim_box(SCR_W + 0.005, 0.0028, 0.004, 0.00025), SCR_CX, by1 + 0.001, 0.0105)),
-        _uv_recess(translate_mesh(_slim_box(SCR_W + 0.005, 0.0028, 0.004, 0.00025), SCR_CX, by0 - 0.001, 0.0105)),
-        _uv_recess(translate_mesh(_slim_box(0.0028, SCR_H + 0.005, 0.004, 0.00025), bx0 - 0.001, SCR_CY, 0.0105)),
-        _uv_recess(translate_mesh(_slim_box(0.0028, SCR_H + 0.005, 0.004, 0.00025), bx1 + 0.001, SCR_CY, 0.0105)),
-        # Glowing halo collars around left CUE / PLAY transport buttons
-        _uv_cue_amber(translate_mesh(make_lathe_solid([(0.0, 0.0155), (0.0026, 0.0155), (0.0026, 0.0128), (0.0, 0.0128)], radial_segs=28), -0.136, 0.018, 0.0122)),
-        _uv_play_emerald(translate_mesh(make_lathe_solid([(0.0, 0.0155), (0.0026, 0.0155), (0.0026, 0.0128), (0.0, 0.0128)], radial_segs=28), -0.136, -0.022, 0.0122)),
+        # Inner dark screen recess (0.4 mm chamfered bezel)
+        _uv_recess(make_recessed_bezel_rim(SCR_W, SCR_H, rim_w=0.0026, depth=0.004, cx=SCR_CX, cy=SCR_CY, cz=0.0105, chamfer=0.0004)),
     ]
+    halo_em = merge_meshes([
+        _uv_cue_amber(translate_mesh(make_lathe_solid([(0.0, 0.0155), (0.0026, 0.0155), (0.0026, 0.0128), (0.0, 0.0128)], radial_segs=56), -0.136, 0.018, 0.0122)),
+        _uv_play_emerald(translate_mesh(make_lathe_solid([(0.0, 0.0155), (0.0026, 0.0155), (0.0026, 0.0128), (0.0, 0.0128)], radial_segs=56), -0.136, -0.022, 0.0122)),
+    ])
+    mesh_accent_emitter = translate_mesh(rotate_mesh_x(halo_em, TILT_RAD), 0.0, PIVOT_Y, 0.0)
+    assert_ccw_outward(mesh_accent_emitter, "rgb-waveform/mesh_accent_emitter")
     tilted_panel = translate_mesh(rotate_mesh_x(merge_meshes(panel_parts), TILT_RAD), 0.0, PIVOT_Y, 0.0)
     mesh_chassis = merge_meshes([st_l, st_r, base_deck, rear_hump, *feet, rj45, rca_l, rca_r, tilted_panel])
     assert_ccw_outward(mesh_chassis, "rgb-waveform/mesh_chassis")
@@ -374,20 +380,20 @@ def forge_rgb_waveform() -> tuple[int, int]:
 
     # Circular silver-spun club transport buttons (CUE / PLAY) built in local +Z space
     btn_cue = merge_meshes([
-        _uv_spun_silver(make_lathe_solid([(-0.003, 0.0122), (0.0045, 0.0122), (0.0058, 0.0108), (0.0058, 0.0)], radial_segs=28)),
-        _uv_cue_amber(translate_mesh(make_lathe_solid([(0.0055, 0.0094), (0.0063, 0.0094), (0.0063, 0.0076), (0.0055, 0.0076)], radial_segs=24), 0.0, 0.0, 0.0)),
+        _uv_spun_silver(make_lathe_solid([(-0.003, 0.0122), (0.0045, 0.0122), (0.0058, 0.0108), (0.0058, 0.0)], radial_segs=56)),
+        _uv_cue_amber(translate_mesh(make_lathe_solid([(0.0055, 0.0094), (0.0063, 0.0094), (0.0063, 0.0076), (0.0055, 0.0076)], radial_segs=56), 0.0, 0.0, 0.0)),
     ])
     btn_play = merge_meshes([
-        _uv_spun_silver(make_lathe_solid([(-0.003, 0.0122), (0.0045, 0.0122), (0.0058, 0.0108), (0.0058, 0.0)], radial_segs=28)),
-        _uv_play_emerald(translate_mesh(make_lathe_solid([(0.0055, 0.0094), (0.0063, 0.0094), (0.0063, 0.0076), (0.0055, 0.0076)], radial_segs=24), 0.0, 0.0, 0.0)),
+        _uv_spun_silver(make_lathe_solid([(-0.003, 0.0122), (0.0045, 0.0122), (0.0058, 0.0108), (0.0058, 0.0)], radial_segs=56)),
+        _uv_play_emerald(translate_mesh(make_lathe_solid([(0.0055, 0.0094), (0.0063, 0.0094), (0.0063, 0.0076), (0.0055, 0.0076)], radial_segs=56), 0.0, 0.0, 0.0)),
     ])
     btn_sync = merge_meshes([
         _uv_dark_cap(_slim_box(0.022, 0.012, 0.006, 0.0007)),
         _uv_sync_cyan(translate_mesh(_slim_box(0.014, 0.0022, 0.0012, 0.0002), 0.0, 0.0032, 0.0030)),
     ])
     knob_zoom = merge_meshes([
-        _uv_dark_cap(make_lathe_solid([(-0.003, 0.0112), (0.012, 0.0108), (0.014, 0.0094), (0.014, 0.0)], radial_segs=28, knurl_amp=0.00028, knurl_r_range=(0, 1))),
-        _uv_spun_silver(translate_mesh(make_lathe_solid([(0.0135, 0.0072), (0.0150, 0.0072), (0.0150, 0.0)], radial_segs=24), 0.0, 0.0, 0.0)),
+        _uv_dark_cap(make_lathe_solid([(-0.003, 0.0112), (0.012, 0.0108), (0.014, 0.0094), (0.014, 0.0)], radial_segs=56, knurl_amp=0.00028, knurl_r_range=(0, 1))),
+        _uv_spun_silver(translate_mesh(make_lathe_solid([(0.0135, 0.0072), (0.0150, 0.0072), (0.0150, 0.0)], radial_segs=56), 0.0, 0.0, 0.0)),
         _uv_sync_cyan(translate_mesh(_slim_box(0.0018, 0.0052, 0.0014, 0.00015), 0.0, 0.0052, 0.0152)),
     ])
 
@@ -401,13 +407,9 @@ def forge_rgb_waveform() -> tuple[int, int]:
         ),
         0.0, PIVOT_Y, 0.0,
     )
-    mesh_glass = translate_mesh(
-        rotate_mesh_x(
-            translate_mesh(make_display_quad(SCR_W + 0.002, SCR_H + 0.002, 0.0112), SCR_CX, SCR_CY, 0.0),
-            TILT_RAD,
-        ),
-        0.0, PIVOT_Y, 0.0,
-    )
+    pre_tilt_screen = translate_mesh(offset_scale_uv(make_display_quad(SCR_W, SCR_H, 0.0080), 0.984, 0.968, 0.008, 0.016), SCR_CX, SCR_CY, 0.0)
+    pre_tilt_glass = translate_mesh(remap_glass_safe_uv(make_display_quad(SCR_W + 0.002, SCR_H + 0.002, 0.0112)), SCR_CX, SCR_CY, 0.0)
+    mesh_glass = translate_mesh(rotate_mesh_x(pre_tilt_glass, TILT_RAD), 0.0, PIVOT_Y, 0.0)
 
     for nm, m in [("plinth", plinth), ("btn_cue", btn_cue), ("btn_play", btn_play), ("btn_sync", btn_sync), ("knob_zoom", knob_zoom), ("screen", mesh_screen), ("glass", mesh_glass)]:
         assert_ccw_outward(m, f"rgb-waveform/{nm}")
@@ -415,18 +417,20 @@ def forge_rgb_waveform() -> tuple[int, int]:
     meshes = [
         GlbMeshSpec("mesh_chassis", mesh_chassis, 0),
         GlbMeshSpec("mesh_plinth", plinth, 1),
-        GlbMeshSpec("mesh_phase_leds", mesh_leds, 2),
-        GlbMeshSpec("mesh_btn_cue", btn_cue, 0),
-        GlbMeshSpec("mesh_btn_play", btn_play, 0),
-        GlbMeshSpec("mesh_knob_zoom", knob_zoom, 0),
-        GlbMeshSpec("mesh_btn_sync", btn_sync, 0),
+        GlbMeshSpec("mesh_phase_leds_emitter", mesh_leds, 2),
+        GlbMeshSpec("mesh_btn_cue_cap", btn_cue, 0),
+        GlbMeshSpec("mesh_btn_play_cap", btn_play, 0),
+        GlbMeshSpec("mesh_knob_zoom_cap", knob_zoom, 0),
+        GlbMeshSpec("mesh_btn_sync_cap", btn_sync, 0),
         GlbMeshSpec("mesh_rgb_display", mesh_screen, 3),
         GlbMeshSpec("mesh_ar_glass", mesh_glass, 4),
+        GlbMeshSpec("mesh_accent_emitter", mesh_accent_emitter, 0),
     ]
 
     tq = _tilt_quat()
     nodes = [
         GlbNodeSpec("Chassis_Main", 0, (0.0, 0.0, 0.0)),
+        GlbNodeSpec("Accent_Emitter", 9, (0.0, 0.0, 0.0)),
         GlbNodeSpec("Stage_Plinth", 1, (0.0, 0.0, 0.0)),
         GlbNodeSpec("Phase_Meter_LEDs", 2, (0.0, 0.0, 0.0)),
         GlbNodeSpec("Display_RGB_Deck", 7, _tilt_pos(SCR_CX, SCR_CY, 0.0)),
@@ -441,6 +445,18 @@ def forge_rgb_waveform() -> tuple[int, int]:
     nodes[3] = GlbNodeSpec("Display_RGB_Deck", 7, (0.0, 0.0, 0.0))
     nodes[4] = GlbNodeSpec("Glass_AR_Screen", 8, (0.0, 0.0, 0.0))
 
+    verify_uv_and_tilt_hygiene(
+        "rgb-waveform",
+        [
+            ("mesh_chassis", mesh_chassis, False),
+            ("mesh_plinth", plinth, False),
+            ("mesh_phase_leds_emitter", mesh_leds, True),
+            ("mesh_accent_emitter", mesh_accent_emitter, True),
+            ("mesh_ar_glass", mesh_glass, False),
+        ],
+        pre_tilt_screen=pre_tilt_screen,
+        pre_tilt_glass=pre_tilt_glass,
+    )
     _assert_no_collider_overlap(meshes, nodes, "rgb-waveform")
     mesh_tris = [ms.mesh.triangle_count for ms in meshes]
     total_inst_tris = sum(mesh_tris[n.mesh_index] for n in nodes)

@@ -18,7 +18,8 @@ struct Wave10Uniform {
     label_a: vec4<u32>,  // peak Hz label
     label_b: vec4<u32>,  // floor dB label
     label_c: vec4<u32>,  // LUT name (MAGMA / INFERNO)
-    label_d: vec4<u32>,  // reserved
+    label_d: vec4<u32>,  // reserved,
+    tuning: vec4<f32>, // [phosphor_core, graticule_exc, anode_mesh_or_rta_tilt, 0.0]
 };
 
 @group(0) @binding(0) var<uniform> u_audio: SonoraAudioUniform;
@@ -29,6 +30,97 @@ struct Wave10Uniform {
 @group(1) @binding(1) var<uniform> u_w10: Wave10Uniform;
 @group(1) @binding(2) var<storage, read> wf_grid: array<f32>;     // 512 cols x 256 log-Hz bins
 @group(1) @binding(3) var<storage, read> rta_64: array<vec2<f32>>;// 64 horizontal RTA bars: [cur, peak]
+
+const BEZEL_SAFE_INSET_PX: f32 = 24.0;
+const PLOT_HEADROOM_CAP: f32 = 0.84;
+
+fn safe_fin(v: f32) -> f32 {
+    if (!(v == v) || abs(v) > 1.0e4) { return 0.0; }
+    return v;
+}
+
+fn safe_fin3(v: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(safe_fin(v.x), safe_fin(v.y), safe_fin(v.z));
+}
+
+fn apply_cohort_b_optics(raw_in: vec3<f32>, gid: vec3<u32>, dims: vec2<u32>, tuning: vec4<f32>, is_oel: bool, grid_mode: i32) -> vec3<f32> {
+    var col = max(safe_fin3(raw_in), vec3<f32>(0.0));
+    let core_ctrl = clamp(safe_fin(tuning.x), 0.0, 1.0);
+    let grid_ctrl = clamp(safe_fin(tuning.y), 0.0, 1.0);
+    let mesh_ctrl = clamp(safe_fin(tuning.z), 0.0, 1.0);
+
+    let px = f32(gid.x);
+    let py = f32(gid.y);
+    let fw = max(f32(dims.x), 1.0);
+    let fh = max(f32(dims.y), 1.0);
+    let inset_x = min(BEZEL_SAFE_INSET_PX, fw * 0.06);
+    let inset_y = min(BEZEL_SAFE_INSET_PX, fh * 0.11);
+    let in_safe = px >= inset_x && px <= fw - inset_x && py >= inset_y && py <= fh - inset_y;
+
+    // Signal-excited etched-glass graticule resting at 6% and brightening to 27% near active energy,
+    // strictly masked behind lit pixels (< 0.18) and clamped vertically to [0.08..PLOT_HEADROOM_CAP].
+    if (in_safe && max(col.r, max(col.g, col.b)) < 0.18) {
+        let ux = (px - inset_x) / max(fw - 2.0 * inset_x, 1.0);
+        let uy = (fh - inset_y - py) / max(fh - 2.0 * inset_y, 1.0);
+        if (uy >= 0.08 && uy <= PLOT_HEADROOM_CAP) {
+            let bin_x = i32(clamp(ux * 108.0, 0.0, 127.0));
+            let band_e = clamp(safe_fin(textureLoad(t_audio_data, vec2<i32>(bin_x, 1), 0).b), 0.0, 1.0) * PLOT_HEADROOM_CAP;
+            var hit_grid = false;
+            if (grid_mode == 1) {
+                // Polar/radial etched graticule for circular/diamond scopes
+                let asp = fw / fh;
+                let rel = vec2<f32>((ux - 0.5) * asp, uy - 0.5);
+                let rr = length(rel);
+                let ang = atan2(rel.y, rel.x) / 6.2831853 + 0.5;
+                let ring = abs(fract(rr * 6.0) - 0.5) < 0.014;
+                let spoke = abs(fract(ang * 12.0) - 0.5) < 0.008;
+                hit_grid = (ring || spoke) && rr >= 0.08 && rr <= 0.44;
+            } else if (grid_mode == 2) {
+                // Isometric harmonic lattice etched graticule (Euler Tonnetz)
+                let p = vec2<f32>((ux - 0.5) * 6.0, (uy - 0.5) * 3.0);
+                let l0 = abs(fract(p.y) - 0.5) < 0.014;
+                let l1 = abs(fract(p.x * 0.5 + p.y * 0.866) - 0.5) < 0.014;
+                let l2 = abs(fract(p.x * 0.5 - p.y * 0.866) - 0.5) < 0.014;
+                hit_grid = l0 || l1 || l2;
+            } else {
+                let h_line = abs(fract(uy * 4.0) - 0.5) < 0.012;
+                let v_line = abs(fract(ux * 8.0) - 0.5) < 0.008;
+                hit_grid = h_line || v_line;
+            }
+            if (hit_grid) {
+                let near_e = exp(-abs(uy - band_e) * 5.5) * band_e;
+                let grat_i = mix(0.06, 0.27, clamp(near_e * (0.45 + 1.05 * grid_ctrl), 0.0, 1.0));
+                let grat_tint = select(vec3<f32>(0.24, 0.72, 0.68), vec3<f32>(0.30, 0.68, 0.96), is_oel);
+                col += grat_tint * grat_i * 0.35;
+            }
+        }
+    }
+
+    // Incandescent core desaturation toward warm white while preserving saturated phosphor/die chroma
+    let peak_c = max(col.r, max(col.g, col.b));
+    let hot_drive = smoothstep(1.90, 3.80, peak_c);
+    let desat = clamp(core_ctrl * hot_drive * 0.45, 0.0, 0.34);
+    let hot_white = vec3<f32>(1.00, 0.98, 0.95) * peak_c;
+    col = mix(col, hot_white, desat);
+
+    // Subtle hexagonal anode micro-mesh (VFD/FL) or fine dot-pitch pixel matrix (OEL/OLED/PICT/TFT/LED/Mastering)
+    if (is_oel) {
+        let px_g = (gid.x & 1u) == 0u;
+        let py_g = (gid.y & 1u) == 0u;
+        let pitch_atten = select(1.0, 1.0 - 0.10 * (0.35 + 0.65 * mesh_ctrl), px_g || py_g);
+        col *= pitch_atten;
+    } else {
+        let hx = (gid.x + (gid.y & 2u)) & 3u;
+        let hy = gid.y & 3u;
+        let hex_atten = select(1.0, 1.0 - 0.13 * (0.35 + 0.65 * mesh_ctrl), hx == 0u || hy == 0u);
+        col *= hex_atten;
+    }
+
+    // Soft outer bezel lip safety attenuation keeping edge text/ticks clear of recessed frames
+    let safe_lip = select(0.28, 1.0, px >= inset_x * 0.45 && px <= fw - inset_x * 0.45 && py >= inset_y * 0.40 && py <= fh - inset_y * 0.40);
+    return clamp(col * safe_lip, vec3<f32>(0.0), vec3<f32>(16.0));
+}
+
 
 const WF_COLS: i32 = 512;
 const WF_BINS: i32 = 256;
@@ -61,6 +153,7 @@ fn glyph_bits(code: u32) -> vec2<u32> {
         case 71u: { return vec2<u32>(0x1710110Eu, 0x0E1111u); } // G
         case 72u: { return vec2<u32>(0x1F111111u, 0x111111u); } // H
         case 73u: { return vec2<u32>(0x0404040Eu, 0x0E0404u); } // I
+        case 75u: { return vec2<u32>(0x18141211u, 0x111214u); } // K
         case 76u: { return vec2<u32>(0x10101010u, 0x1F1010u); } // L
         case 77u: { return vec2<u32>(0x151B1111u, 0x111111u); } // M
         case 78u: { return vec2<u32>(0x15191111u, 0x111113u); } // N
@@ -266,5 +359,6 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         col = vec3<f32>(0.42, 0.20, 0.30);
     }
 
+    col = apply_cohort_b_optics(col, gid, dims, u_w10.tuning, true, 0);
     textureStore(t_out, vec2<i32>(gid.xy), vec4<f32>(col, 1.0));
 }

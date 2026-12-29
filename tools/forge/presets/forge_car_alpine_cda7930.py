@@ -33,6 +33,12 @@ from cad_lib.bevel_mesh import (
     remap_planar_uv_xy,
     translate_mesh,
 )
+from cad_lib import (
+    clamp_non_emissive_uv,
+    make_recessed_bezel_rim,
+    remap_glass_safe_uv,
+    verify_uv_and_tilt_hygiene,
+)
 from cad_lib.glb_exporter import GlbMaterialSpec, GlbMeshSpec, GlbNodeSpec, write_glb
 from cad_lib.pbr_baker import _encode_png_bytes, _height_to_normal_rg, _pack_rgba8, _value_noise
 
@@ -417,33 +423,34 @@ def forge_car_alpine_cda7930() -> tuple[int, int]:
     cd_guide = _uv_emerald_led(translate_mesh(_slim_box(0.088, 0.0009, 0.0010, 0.0001), 0.021, 0.0196, 0.0142))
 
     # Raised dark-slate VFD bezel surrounding (+0.016, +0.0022) -> x[-0.0292..+0.0612], y[-0.0072..+0.0116]
-    bz_t = _uv_matte_metal(translate_mesh(_slim_box(0.0904, 0.0010, 0.0018, 0.00018), 0.016, 0.0111, 0.0147))
-    bz_b = _uv_matte_metal(translate_mesh(_slim_box(0.0904, 0.0010, 0.0018, 0.00018), 0.016, -0.0067, 0.0147))
-    bz_l = _uv_matte_metal(translate_mesh(_slim_box(0.0012, 0.0188, 0.0018, 0.00018), -0.0286, 0.0022, 0.0147))
-    bz_r = _uv_matte_metal(translate_mesh(_slim_box(0.0012, 0.0188, 0.0018, 0.00018), 0.0606, 0.0022, 0.0147))
+    vfd_bezel = _uv_matte_metal(
+        make_recessed_bezel_rim(0.0880, 0.0172, rim_w=0.0012, depth=0.0018, cx=0.016, cy=0.0022, cz=0.0147, chamfer=0.0004)
+    )
 
     # Angled left-side rotary bezel collar with translucent emerald ring
     col_prof = [(-0.0018, 0.0102), (0.0022, 0.0102), (0.0026, 0.0090), (0.0026, 0.0082), (-0.0018, 0.0082)]
-    rot_collar = _uv_matte_metal(translate_mesh(make_lathe_solid(col_prof, radial_segs=32), -0.068, 0.0032, 0.0146))
+    rot_collar = _uv_matte_metal(translate_mesh(make_lathe_solid(col_prof, radial_segs=56), -0.068, 0.0032, 0.0146))
     halo_prof = [(-0.0010, 0.0090), (0.0025, 0.0090), (0.0025, 0.0079), (-0.0010, 0.0079)]
-    rot_halo = _uv_emerald_led(translate_mesh(make_lathe_solid(halo_prof, radial_segs=32), -0.068, 0.0032, 0.0149))
+    rot_halo = _uv_emerald_led(translate_mesh(make_lathe_solid(halo_prof, radial_segs=56), -0.068, 0.0032, 0.0149))
 
     mesh_chassis = merge_meshes([
         bench, pod_main, pod_brow, pod_lip, pod_cheek_l, pod_cheek_r, pod_collar,
         fascia_back, f_top, f_bot, f_left, f_right,
-        cd_lip_t, cd_lip_b, cd_guide,
-        bz_t, bz_b, bz_l, bz_r,
-        rot_collar, rot_halo,
+        cd_lip_t, cd_lip_b,
+        vfd_bezel,
+        rot_collar,
     ])
+    mesh_accent_emitter = merge_meshes([cd_guide, rot_halo])
+    assert_ccw_outward(mesh_accent_emitter, "car-alpine-cda7930/mesh_accent_emitter")
     assert_ccw_outward(mesh_chassis, "car-alpine-cda7930/mesh_chassis")
 
     # Signature Alpine translucent emerald-green (#1ee878) soft-touch Chiclet button (UV v <= 0.87)
-    mesh_chiclet = offset_scale_uv(_normalize_uv(_make_soft_chiclet(0.0070, 0.0036, 0.0032)), 0.74, 0.74, 0.13, 0.13)
+    mesh_chiclet = offset_scale_uv(_normalize_uv(_make_soft_chiclet(0.0070, 0.0036, 0.0032)), 0.72, 0.72, 0.13, 0.13)
     assert_ccw_outward(mesh_chiclet, "car-alpine-cda7930/mesh_chiclet")
 
     # Left-side rotary/push volume & tone cylinder
-    kv_prof = [(-0.0040, 0.0072), (0.0040, 0.0072), (0.0056, 0.0064), (0.0058, 0.0046), (0.0052, 0.0016), (0.0054, 0.0)]
-    kv_body = _uv_matte_metal(make_lathe_solid(kv_prof, radial_segs=32, knurl_amp=0.00018, knurl_r_range=(0, 1)))
+    kv_prof = [(-0.0040, 0.0072), (0.0050, 0.0072), (0.0054, 0.0068), (0.0058, 0.0046), (0.0052, 0.0016), (0.0054, 0.0)]
+    kv_body = _uv_matte_metal(make_lathe_solid(kv_prof, radial_segs=56, knurl_amp=0.00018, knurl_r_range=(0, 1)))
     kv_pip = _uv_emerald_led(translate_mesh(_slim_box(0.0012, 0.0024, 0.0009, 0.0001), 0.0, 0.0038, 0.0056))
     mesh_knob_vol = merge_meshes([kv_body, kv_pip])
     assert_ccw_outward(mesh_knob_vol, "car-alpine-cda7930/mesh_knob_vol")
@@ -456,22 +463,24 @@ def forge_car_alpine_cda7930() -> tuple[int, int]:
     assert_ccw_outward(mesh_fn_btn, "car-alpine-cda7930/mesh_fn_btn")
 
     mesh_vfd = offset_scale_uv(make_display_quad(0.088, 0.0172, 0.0), 0.984, 0.968, 0.008, 0.016)
-    mesh_glass = make_display_quad(0.0892, 0.0178, 0.0)
+    mesh_glass = remap_glass_safe_uv(make_display_quad(0.0892, 0.0178, 0.0))
     assert_ccw_outward(mesh_vfd, "car-alpine-cda7930/mesh_vfd")
     assert_ccw_outward(mesh_glass, "car-alpine-cda7930/mesh_glass")
 
     meshes = [
         GlbMeshSpec("mesh_chassis", mesh_chassis, 0),
         GlbMeshSpec("mesh_chiclet", mesh_chiclet, 1),
-        GlbMeshSpec("mesh_knob_vol", mesh_knob_vol, 0),
-        GlbMeshSpec("mesh_fn_btn", mesh_fn_btn, 0),
+        GlbMeshSpec("mesh_knob_vol_cap", mesh_knob_vol, 0),
+        GlbMeshSpec("mesh_fn_btn_cap", mesh_fn_btn, 0),
         GlbMeshSpec("mesh_vfd_display", mesh_vfd, 2),
         GlbMeshSpec("mesh_smoked_glass", mesh_glass, 3),
+        GlbMeshSpec("mesh_accent_emitter", mesh_accent_emitter, 0),
     ]
 
     # Button_Source (ToggleBypass) FIRST; single ToggleDbfb (BBE) & single ToggleSurround (SFC)
     nodes = [
         GlbNodeSpec("Chassis_Main", 0, (0.0, 0.0, 0.0)),
+        GlbNodeSpec("Accent_Emitter", 6, (0.0, 0.0, 0.0)),
         GlbNodeSpec("Display_VFD", 4, (0.016, 0.0022, 0.0114)),
         GlbNodeSpec("Glass_VFD_Pane", 5, (0.016, 0.0022, 0.0142)),
         GlbNodeSpec("Button_Source", 3, (-0.068, -0.0184, 0.0158)),
@@ -482,6 +491,22 @@ def forge_car_alpine_cda7930() -> tuple[int, int]:
         GlbNodeSpec("Button_Flat", 3, (0.0765, 0.0022, 0.0158)),
     ]
 
+    verify_uv_and_tilt_hygiene(
+        "car-alpine-cda7930",
+        [
+            ("mesh_chassis", mesh_chassis, False),
+            ("mesh_chiclet", mesh_chiclet, False),
+            ("mesh_accent_emitter", mesh_accent_emitter, True),
+            ("kv_body", kv_body, False),
+            ("kv_pip", kv_pip, True),
+            ("fb_body", fb_body, False),
+            ("fb_pip", fb_pip, False),
+            ("fb_jwl", fb_jwl, True),
+            ("mesh_smoked_glass", mesh_glass, False),
+        ],
+        pre_tilt_screen=translate_mesh(mesh_vfd, 0.016, 0.0022, 0.0114),
+        pre_tilt_glass=translate_mesh(mesh_glass, 0.016, 0.0022, 0.0142),
+    )
     _assert_no_collider_overlap(meshes, nodes, "car-alpine-cda7930")
     mesh_tris = [ms.mesh.triangle_count for ms in meshes]
     total_inst_tris = sum(mesh_tris[n.mesh_index] for n in nodes)

@@ -8,7 +8,7 @@ use sonora_core::{
     triple_buffer, AudioFrameSnapshot, DspChainState, EqOverlayMode, SoundfieldVenue,
     TripodOrbitCamera, PCM_RING_FRAMES,
 };
-use sonora_presets::{PRESET_CATALOG, WAVE11_RTA_IDS, WAVE17A_COHORT_A_IDS};
+use sonora_presets::{PRESET_CATALOG, WAVE11_RTA_IDS, WAVE17A_COHORT_A_IDS, WAVE17B_COHORT_B_IDS};
 use sonora_render::{
     ray_intersect_controls, ControlAction, SonoraRenderer, BEZEL_SAFE_INSET_PX,
 };
@@ -46,29 +46,6 @@ fn is_emitter_label(s: &str) -> bool {
         || lower.contains("prism")
         || lower.contains("cap")
         || lower.contains("filament")
-}
-
-fn is_standalone_non_emissive(s: &str) -> bool {
-    let lower = s.to_ascii_lowercase();
-    if lower.contains("display") || lower.contains("emitter") {
-        return false;
-    }
-    [
-        "plinth",
-        "wood",
-        "rosewood",
-        "slate",
-        "concrete",
-        "foot",
-        "feet",
-        "elastomer",
-        "rubber",
-        "connector",
-        "bnc",
-        "rca",
-    ]
-    .iter()
-    .any(|kw| lower.contains(kw))
 }
 
 fn collect_node_world_tris(
@@ -160,7 +137,7 @@ fn primary_front_plane(
 }
 
 /// Automated UV emissive-band, auxiliary `>= 8px` mip-gutter, and tilted screen/glass alignment gate
-/// across all 51 catalog `.glb` assets.
+/// across all 75 catalog `.glb` assets (100% strict, 0 legacy exemptions).
 pub fn verify_catalog_uv_and_tilt_hygiene() -> Result<(), String> {
     if (BEZEL_SAFE_INSET_PX - 24.0).abs() > 1.0e-5 {
         return Err(format!(
@@ -183,7 +160,11 @@ pub fn verify_catalog_uv_and_tilt_hygiene() -> Result<(), String> {
             || preset.display_kind.is_wave14_stereo_cqt_scope()
             || preset.display_kind.is_wave15_ndsp_console()
             || preset.display_kind.is_wave16_flagship_console()
-            || WAVE17A_COHORT_A_IDS.contains(&id);
+            || WAVE17A_COHORT_A_IDS.contains(&id)
+            || WAVE17B_COHORT_B_IDS.contains(&id);
+        if !is_w11 {
+            return Err(format!("{id}: legacy exemption retired; preset must be Wave 11+ strict"));
+        }
 
         for mesh in doc.meshes() {
             let mesh_name = mesh.name().unwrap_or("");
@@ -251,14 +232,6 @@ pub fn verify_catalog_uv_and_tilt_hygiene() -> Result<(), String> {
                             }
                         }
                     }
-                } else if is_standalone_non_emissive(&combined) {
-                    for &[u, v] in &uvs {
-                        if let Some(zone) = in_reserved_vert(u, v) {
-                            return Err(format!(
-                                "{id}/{mesh_name} ({mat_name}): legacy standalone non-emissive vertex ({u:.4},{v:.4}) inside reserved {zone}"
-                            ));
-                        }
-                    }
                 }
             }
         }
@@ -315,9 +288,9 @@ pub fn verify_catalog_uv_and_tilt_hygiene() -> Result<(), String> {
         }
     }
 
-    if wave11_checked != 53 || legacy_checked != 22 {
+    if wave11_checked != 75 || legacy_checked != 0 {
         return Err(format!(
-            "UV & Tilt Hygiene Gate cohort split mismatch: got {wave11_checked} strict + {legacy_checked} legacy (expected 53 strict + 22 legacy)"
+            "UV & Tilt Hygiene Gate cohort split mismatch: got {wave11_checked} strict + {legacy_checked} legacy (expected 75 strict + 0 legacy)"
         ));
     }
     println!(

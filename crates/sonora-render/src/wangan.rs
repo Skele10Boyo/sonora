@@ -1,4 +1,5 @@
 use bytemuck::{Pod, Zeroable};
+use sonora_core::{fin0, PresetParamValue};
 use wgpu::util::DeviceExt;
 
 use crate::audio_gpu::AudioGroup0Resources;
@@ -16,6 +17,8 @@ const TUNNEL_LOOP_M: f32 = 48.0;
 struct WanganUniform {
     // [elapsed_sec, scroll_m, cruise_mps, sodium_phase_01]
     motion: [f32; 4],
+    // [exposure_ev, sodium_glare, 0.0, 0.0]
+    tuning: [f32; 4],
 }
 
 #[repr(C)]
@@ -62,11 +65,25 @@ pub struct WanganRuntime {
     pub total_triangles: u32,
     pub vram_bytes: u64,
     elapsed_sec: f32,
+    pub exposure_ev: f32,
+    pub sodium_glare: f32,
 }
 
 impl WanganRuntime {
     pub fn sodium_phase_01(&self) -> f32 {
         ((self.elapsed_sec * WANGAN_CRUISE_MPS) / SODIUM_LAMP_PITCH_M).fract()
+    }
+
+    pub fn apply_preset_params(&mut self, params: &[(&str, PresetParamValue)]) {
+        for &(id, val) in params {
+            if let PresetParamValue::Float(v) = val {
+                match id {
+                    "exposure" => self.exposure_ev = fin0(v).clamp(0.5, 2.0),
+                    "sodium_glare" => self.sodium_glare = fin0(v).clamp(0.4, 1.8),
+                    _ => {}
+                }
+            }
+        }
     }
 }
 
@@ -211,6 +228,8 @@ impl WanganPipeline {
             total_triangles: total_tris,
             vram_bytes,
             elapsed_sec: 1.35,
+            exposure_ev: 1.06,
+            sodium_glare: 1.00,
         }
     }
 
@@ -221,6 +240,12 @@ impl WanganPipeline {
         let sodium_phase = rt.sodium_phase_01();
         let u = WanganUniform {
             motion: [rt.elapsed_sec, scroll_m, WANGAN_CRUISE_MPS, sodium_phase],
+            tuning: [
+                fin0(rt.exposure_ev).clamp(0.5, 2.0),
+                fin0(rt.sodium_glare).clamp(0.4, 1.8),
+                0.0,
+                0.0,
+            ],
         };
         queue.write_buffer(&rt.uniform_buf, 0, bytemuck::bytes_of(&u));
     }

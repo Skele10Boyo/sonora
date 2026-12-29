@@ -30,6 +30,12 @@ from cad_lib.bevel_mesh import (
     remap_planar_uv_xy,
     translate_mesh,
 )
+from cad_lib import (
+    clamp_non_emissive_uv,
+    make_recessed_bezel_rim,
+    remap_glass_safe_uv,
+    verify_uv_and_tilt_hygiene,
+)
 from cad_lib.glb_exporter import GlbMaterialSpec, GlbMeshSpec, GlbNodeSpec, write_glb
 from cad_lib.pbr_baker import _encode_png_bytes, _height_to_normal_rg, _pack_rgba8, _value_noise
 
@@ -316,14 +322,14 @@ def forge_car_sony_mobile_es() -> tuple[int, int]:
 
     # High-DPI 1536x512 OLED display quad + anti-reflective bezel-less capacitive glass slab
     mesh_oled = offset_scale_uv(make_display_quad(0.224, 0.110, 0.0), 0.984, 0.960, 0.008, 0.020)
-    mesh_glass = make_display_quad(0.236, 0.120, 0.0)
+    mesh_glass = remap_glass_safe_uv(make_display_quad(0.236, 0.120, 0.0))
     assert_ccw_outward(mesh_oled, "car-sony-mobile-es/mesh_oled")
     assert_ccw_outward(mesh_glass, "car-sony-mobile-es/mesh_glass")
 
     meshes = [
         GlbMeshSpec("mesh_chassis", mesh_chassis, 0),
-        GlbMeshSpec("mesh_hw_key", mesh_hw_key, 0),
-        GlbMeshSpec("mesh_touch_eq", mesh_touch_eq, 0),
+        GlbMeshSpec("mesh_hw_key_cap", mesh_hw_key, 0),
+        GlbMeshSpec("mesh_touch_eq_cap", mesh_touch_eq, 0),
         GlbMeshSpec("mesh_oled_display", mesh_oled, 1),
         GlbMeshSpec("mesh_capacitive_glass", mesh_glass, 2),
     ]
@@ -336,6 +342,19 @@ def forge_car_sony_mobile_es() -> tuple[int, int]:
         *[GlbNodeSpec(f"Touch_Eq_{i}", 2, (tx, 0.015, 0.0272)) for i, tx in enumerate(TOUCH_EQ_XS)],
     ]
 
+    verify_uv_and_tilt_hygiene(
+        "car-sony-mobile-es",
+        [
+            ("mesh_chassis", mesh_chassis, False),
+            ("hk_base", hk_base, False),
+            ("hk_gold", hk_gold, True),
+            ("hk_jwl", hk_jwl, True),
+            ("mesh_touch_eq_cap", mesh_touch_eq, False),
+            ("mesh_capacitive_glass", mesh_glass, False),
+        ],
+        pre_tilt_screen=translate_mesh(mesh_oled, 0.0, 0.015, 0.0280),
+        pre_tilt_glass=translate_mesh(mesh_glass, 0.0, 0.015, 0.0294),
+    )
     _assert_no_collider_overlap(meshes, nodes, "car-sony-mobile-es")
     mesh_tris = [ms.mesh.triangle_count for ms in meshes]
     total_inst_tris = sum(mesh_tris[n.mesh_index] for n in nodes)

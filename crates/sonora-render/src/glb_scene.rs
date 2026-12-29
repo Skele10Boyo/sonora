@@ -771,12 +771,7 @@ impl PbrSharedPipeline {
             let mat = prim.material();
             let mat_name = mat.name().unwrap_or("").to_ascii_lowercase();
             let pbr = mat.pbr_metallic_roughness();
-            let is_glass = mat_name.contains("glass") || mat.alpha_mode() == gltf::material::AlphaMode::Blend;
-            let is_display = !is_glass
-                && (mat_name.contains("display")
-                    || mat_name.contains("vfd")
-                    || mat_name.contains("oel")
-                    || mat_name.contains("minimeters"));
+            let (is_glass, is_display) = classify_glass_and_display(&mat_name, mat.alpha_mode());
             let is_liquid_mercury = mat_name.contains("liquid_mercury");
             let is_sculpture_emitter = mat_name.contains("sculpture_emitter");
             let is_backlit = mat_name.contains("backlit");
@@ -1068,4 +1063,75 @@ fn upload_mipmapped_rgba8(
 
     let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
     (tex, view, bytes)
+}
+
+fn classify_glass_and_display(mat_name_lower: &str, alpha_mode: gltf::material::AlphaMode) -> (bool, bool) {
+    let is_glass = mat_name_lower.contains("glass") || alpha_mode == gltf::material::AlphaMode::Blend;
+    let is_display = !is_glass
+        && (mat_name_lower.contains("display")
+            || mat_name_lower.contains("vfd")
+            || mat_name_lower.contains("oel")
+            || mat_name_lower.contains("minimeters"));
+    (is_glass, is_display)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn glb_glass_and_display_classification_has_zero_collisions() {
+        let models_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/models");
+        let mut entries: Vec<_> = std::fs::read_dir(&models_dir)
+            .expect("assets/models directory must exist")
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("glb"))
+            .collect();
+        entries.sort();
+        assert!(
+            entries.len() >= 70,
+            "expected all catalog GLB assets in {:?}, found {}",
+            models_dir,
+            entries.len()
+        );
+
+        let mut glass_nodes = 0usize;
+        let mut display_nodes = 0usize;
+        for path in entries {
+            let fname = path.file_name().unwrap().to_string_lossy();
+            let (doc, _, _) = gltf::import(&path)
+                .unwrap_or_else(|e| panic!("failed to import {fname}: {e}"));
+            for node in doc.nodes() {
+                let nname = node.name().unwrap_or("");
+                let Some(mesh) = node.mesh() else { continue };
+                for prim in mesh.primitives() {
+                    let mat = prim.material();
+                    let mname = mat.name().unwrap_or("").to_ascii_lowercase();
+                    let (is_glass, is_display) = classify_glass_and_display(&mname, mat.alpha_mode());
+                    assert!(
+                        !(is_glass && is_display),
+                        "{fname}/{nname} ({mname}): classified as both glass and display"
+                    );
+                    if nname.starts_with("Glass_") {
+                        assert!(
+                            is_glass && !is_display,
+                            "{fname}/{nname} ({mname}): Glass_* node misclassified (is_glass={is_glass}, is_display={is_display})"
+                        );
+                        glass_nodes += 1;
+                    } else if nname.starts_with("Display_") {
+                        assert!(
+                            is_display && !is_glass,
+                            "{fname}/{nname} ({mname}): Display_* node misclassified (is_glass={is_glass}, is_display={is_display})"
+                        );
+                        display_nodes += 1;
+                    }
+                }
+            }
+        }
+        assert!(
+            glass_nodes >= 70 && display_nodes >= 70,
+            "expected full catalog coverage, saw glass_nodes={glass_nodes}, display_nodes={display_nodes}"
+        );
+    }
 }
