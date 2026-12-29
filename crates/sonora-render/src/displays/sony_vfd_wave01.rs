@@ -3,10 +3,11 @@ use std::f32::consts::PI;
 use bytemuck::{Pod, Zeroable};
 use sonora_core::{
     fin0, AudioFrameSnapshot, BiquadFilterType, DspChainState, HardwareDisplayKind,
-    SoundfieldVenue, ISO_GRAPHIC_10_FREQS_HZ,
+    PresetParamValue, SoundfieldVenue, ISO_GRAPHIC_10_FREQS_HZ,
 };
 
 use crate::audio_gpu::AudioGroup0Resources;
+use crate::displays::DiegeticBounceLight;
 
 pub const WAVE01_W_STD: u32 = 1024;
 pub const WAVE01_H_STD: u32 = 256;
@@ -25,7 +26,7 @@ pub const BANDS_9_D1011S_HZ: [f32; 9] = [
 pub const BANDS_7_AV850_HZ: [f32; 7] = [63.0, 160.0, 400.0, 1000.0, 2500.0, 6300.0, 16000.0];
 
 /// 16-byte-aligned uniform buffer shared by all 4 Wave 01 Sony multi-band VFD compute shaders.
-/// Total size: 352 bytes (`22 x vec4<f32>`).
+/// Total size: 368 bytes (`23 x vec4<f32>`).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 pub struct SonyWave01VfdUniform {
@@ -39,6 +40,8 @@ pub struct SonyWave01VfdUniform {
     pub status_b: [f32; 4],
     /// 3 parametric anchor nodes `[log_freq_01, gain_norm, q, active]` (Low, Mid, High)
     pub para_nodes_3: [[f32; 4]; 3],
+    /// `[phosphor_core, graticule_exc, anode_mesh, 0.0]`
+    pub tuning: [f32; 4],
 }
 
 fn pack_12(vals: &[f32; 12]) -> [[f32; 4]; 3] {
@@ -282,6 +285,8 @@ impl SonyVfdWave01Pipelines {
             dsp_bypass: true,
             bass_norm: 0.0,
             treble_norm: 0.0,
+            tuning: [0.38, 0.55, 0.35],
+            bounce_energy: 0.0,
             vram_bytes,
         }
     }
@@ -336,10 +341,44 @@ pub struct SonyVfdWave01Runtime {
     pub dsp_bypass: bool,
     pub bass_norm: f32,
     pub treble_norm: f32,
+    pub tuning: [f32; 3],
+    pub bounce_energy: f32,
     pub vram_bytes: u64,
 }
 
 impl SonyVfdWave01Runtime {
+    pub fn apply_preset_params(&mut self, params: &[(&str, PresetParamValue)]) {
+        for &(id, val) in params {
+            if let PresetParamValue::Float(v) = val {
+                match id {
+                    "phosphor_core" => self.tuning[0] = fin0(v).clamp(0.0, 1.0),
+                    "graticule_exc" => self.tuning[1] = fin0(v).clamp(0.0, 1.0),
+                    "anode_mesh" | "scan_contrast" => self.tuning[2] = fin0(v).clamp(0.0, 1.0),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    pub fn debug_param_summary(&self) -> Vec<(String, f32)> {
+        vec![
+            ("phosphor_core".into(), self.tuning[0]),
+            ("graticule_exc".into(), self.tuning[1]),
+            ("anode_mesh".into(), self.tuning[2]),
+        ]
+    }
+
+    pub fn diegetic_bounce(&self) -> DiegeticBounceLight {
+        let color = match self.kind {
+            HardwareDisplayKind::VfdTaE2000Esd => [0.22, 0.88, 0.96],
+            _ => [0.16, 0.92, 0.78],
+        };
+        DiegeticBounceLight {
+            pos_radius: [0.0, 0.06, 0.16, 0.55],
+            color_power: [color[0], color[1], color[2], 0.06 + 0.58 * self.bounce_energy.clamp(0.0, 1.0)],
+        }
+    }
+
     pub fn sync_dsp_state(&mut self, state: &DspChainState) {
         self.dbfb_active = state.dbfb_enabled;
         self.dbfb_gain_norm = (fin0(state.dbfb_gain_db) / 12.0).clamp(0.0, 1.0);
@@ -444,6 +483,14 @@ impl SonyVfdWave01Runtime {
                 self.peaks[b] = (self.peaks[b] - PEAK_DECAY_PER_SEC * dt).max(self.levels[b]);
             }
         }
+        let mut e_sum = 0.0_f32;
+        for &v in &self.levels[..n_bands] {
+            if v.is_finite() {
+                e_sum += v.clamp(0.0, 1.0);
+            }
+        }
+        let e_target = (e_sum / n_bands.max(1) as f32).clamp(0.0, 1.0);
+        self.bounce_energy = (self.bounce_energy + (e_target - self.bounce_energy) * 0.28).clamp(0.0, 1.0);
 
         let mut eq_packed = [[0.0_f32; 4]; 8];
         for i in 0..8 {
@@ -473,6 +520,7 @@ impl SonyVfdWave01Runtime {
                 fin0(self.treble_norm).clamp(-1.0, 1.0),
             ],
             para_nodes_3: self.para_nodes_3,
+            tuning: [self.tuning[0], self.tuning[1], self.tuning[2], 0.0],
         };
         queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&u));
     }

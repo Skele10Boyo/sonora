@@ -12,7 +12,21 @@ struct VfdOverlayUniform {
     eq_target_norm_7: array<vec4<f32>, 2>, // [63, 160, 400, 1k, 2.5k, 6.3k, 16k, _] in [-1..1]
     peak_hold_7: array<vec4<f32>, 2>,      // 650ms peak-hold levels [0..1]
     status_flags: vec4<f32>,               // [dbfb_active, surround_active, vol_norm, dsp_bypass]
+    tuning: vec4<f32>,                     // [phosphor_core, graticule_exc, anode_mesh, 0.0]
 };
+
+const BEZEL_SAFE_INSET_PX: f32 = 24.0;
+
+fn safe_fin(v: f32) -> f32 {
+    if (!(v == v) || abs(v) > 1.0e4) { return 0.0; }
+    return v;
+}
+
+fn emit_incandescent(base_chroma: vec3<f32>, drive: f32, core_w: f32, core_ctrl: f32) -> vec3<f32> {
+    let desat = clamp(core_ctrl * drive * core_w, 0.0, 0.48);
+    let hot_white = vec3<f32>(1.00, 0.98, 0.95);
+    return mix(base_chroma, hot_white * max(base_chroma.r, max(base_chroma.g, base_chroma.b)), desat);
+}
 
 @group(0) @binding(0) var<uniform> u_audio: SonoraAudioUniform;
 @group(0) @binding(1) var t_audio_data: texture_2d<f32>;
@@ -219,29 +233,33 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let coral = vec3<f32>(1.000, 0.298, 0.149); // #ff4c26
     let filament_col = vec3<f32>(0.90, 0.34, 0.12);
 
-    // Subtle hexagonal anode micro-mesh mask
+    // Subtle hexagonal anode micro-mesh mask controlled by u_vfd.tuning.z
+    let core_ctrl = clamp(safe_fin(u_vfd.tuning.x), 0.0, 1.0);
+    let grid_ctrl = clamp(safe_fin(u_vfd.tuning.y), 0.0, 1.0);
+    let mesh_ctrl = clamp(safe_fin(u_vfd.tuning.z), 0.0, 1.0);
     let gx = (gid.x + (gid.y & 2u)) & 3u;
     let gy = gid.y & 3u;
-    let anode_mesh = select(1.0, 0.90, gx == 0u || gy == 0u);
+    let anode_mesh = select(1.0, 1.0 - 0.14 * (0.4 + 0.6 * mesh_ctrl), gx == 0u || gy == 0u);
 
     // 3 horizontal glowing tungsten filament cathode wires
     let wire0 = exp(-pow((uv.y - 0.19) * 145.0, 2.0));
     let wire1 = exp(-pow((uv.y - 0.49) * 145.0, 2.0));
     let wire2 = exp(-pow((uv.y - 0.79) * 145.0, 2.0));
-    let filaments = filament_col * (wire0 + wire1 + wire2) * 0.28;
+    let filaments = filament_col * (wire0 + wire1 + wire2) * 0.24;
 
     var col = bg;
 
-    // 1. Alphanumeric Header: "OPTICAL 1 · 48.0 kHz · STEREO"
-    let hdr = eval_text_cell(px, py, 32.0, 16.0, 3.0, 5.0, 29, 0, 0);
+    // 1. Alphanumeric Header: "OPTICAL 1 · 48.0 kHz · STEREO" (inset >= BEZEL_SAFE_INSET_PX)
+    let hdr = eval_text_cell(px, py, 32.0, 24.0, 3.0, 5.0, 29, 0, 0);
     if (hdr.x > 0.5) {
-        col = mix(bg + cyan * 0.06, cyan * 1.92, hdr.y) * anode_mesh;
+        let hdr_c = emit_incandescent(cyan * 1.92, 0.85, hdr.y, core_ctrl * 0.75);
+        col = mix(bg + cyan * 0.06, hdr_c, hdr.y) * anode_mesh;
     }
 
     // 2. Right-hand Status Badges: "DBFB" and "DIGITAL SURROUND"
-    let dbfb_on = u_vfd.status_flags.x > 0.5;
-    let surr_on = u_vfd.status_flags.y > 0.5;
-    let vol_norm = clamp(u_vfd.status_flags.z, 0.0, 1.0);
+    let dbfb_on = safe_fin(u_vfd.status_flags.x) > 0.5;
+    let surr_on = safe_fin(u_vfd.status_flags.y) > 0.5;
+    let vol_norm = clamp(safe_fin(u_vfd.status_flags.z), 0.0, 1.0);
 
     // DBFB boxed phosphor badge
     let b_dbfb_x = px >= 738.0 && px <= 848.0;
@@ -253,22 +271,24 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         } else {
             let txt = eval_text_cell(px, py, 756.0, 72.0, 3.0, 5.0, 4, 1, 0);
             if (txt.x > 0.5) {
-                col = mix(bg + coral * 0.06, coral * select(0.09, 2.45, dbfb_on), txt.y) * anode_mesh;
+                let dbfb_c = emit_incandescent(coral * select(0.09, 2.45, dbfb_on), select(0.0, 0.9, dbfb_on), txt.y, core_ctrl * 0.75);
+                col = mix(bg + coral * 0.06, dbfb_c, txt.y) * anode_mesh;
             }
         }
     }
 
     // DIGITAL SURROUND boxed phosphor badge
-    let b_surr_x = px >= 682.0 && px <= 994.0;
+    let b_surr_x = px >= 682.0 && px <= 992.0;
     let b_surr_y = py >= 120.0 && py <= 162.0;
     if (b_surr_x && b_surr_y) {
-        let on_edge = px < 685.0 || px > 991.0 || py < 123.0 || py > 159.0;
+        let on_edge = px < 685.0 || px > 989.0 || py < 123.0 || py > 159.0;
         if (on_edge) {
             col += cyan * select(0.08, 1.78, surr_on);
         } else {
             let txt = eval_text_cell(px, py, 695.0, 130.0, 2.5, 4.0, 16, 2, 0);
             if (txt.x > 0.5) {
-                col = mix(bg + cyan * 0.055, cyan * select(0.08, 2.15, surr_on), txt.y) * anode_mesh;
+                let surr_c = emit_incandescent(cyan * select(0.08, 2.15, surr_on), select(0.0, 0.9, surr_on), txt.y, core_ctrl * 0.75);
+                col = mix(bg + cyan * 0.055, surr_c, txt.y) * anode_mesh;
             }
         }
     }
@@ -283,7 +303,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let seg_f = fract(u_vol * 20.0);
         if (seg_f > 0.16 && seg_f < 0.84) {
             let lit = u_vol <= vol_norm;
-            let seg_c = select(cyan * 1.35, coral * 1.75, u_vol > 0.80);
+            let base_c = select(cyan * 1.35, coral * 1.75, u_vol > 0.80);
+            let seg_c = emit_incandescent(base_c, select(0.0, vol_norm, lit), 0.72, core_ctrl * 0.7);
             col = bg + select(cyan * 0.06, seg_c, lit) * anode_mesh;
         }
     }
@@ -291,8 +312,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // 3. Center-Left 7-Band Cyan-Emerald Segmented Spectrum Bars + Coral EQ Target Pips + 650ms Peak-Hold Caps
     let spec_x0 = 32.0;
     let spec_w = 616.0;
-    let spec_y0 = 56.0;
-    let spec_y1 = 216.0;
+    let spec_y0 = 60.0;
+    let spec_y1 = 212.0;
 
     if (px >= spec_x0 && px < spec_x0 + spec_w && py >= spec_y0 && py <= spec_y1) {
         let local_x = (px - spec_x0) / spec_w;
@@ -305,22 +326,30 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let cqt_start = i32(clamp(bi_f * 12.0, 0.0, 72.0));
         var band_e = 0.0;
         for (var j = 0; j < 12; j = j + 1) {
-            let cv = textureLoad(t_audio_data, vec2<i32>(192 + cqt_start + j, 1), 0).r;
+            let cv = safe_fin(textureLoad(t_audio_data, vec2<i32>(192 + cqt_start + j, 1), 0).r);
             band_e = max(band_e, cv);
         }
         let s128_i = i32(clamp((bi_f + 0.5) / 7.0 * 108.0, 0.0, 127.0));
-        let spec_v = textureLoad(t_audio_data, vec2<i32>(s128_i, 1), 0).b;
-        let level = clamp(max(band_e * 0.96, spec_v * 0.88) + 0.04 * u_audio.ballistics.x, 0.03, 1.0);
+        let spec_v = safe_fin(textureLoad(t_audio_data, vec2<i32>(s128_i, 1), 0).b);
+        let raw_lvl = clamp(max(band_e * 0.96, spec_v * 0.88) + 0.04 * safe_fin(u_audio.ballistics.x), 0.03, 1.0);
+        let level = raw_lvl * 0.84;
 
-        let peak_h = clamp(read_vfd_band_array(u_vfd.peak_hold_7, bi), level, 0.99);
-        let eq_norm = clamp(read_vfd_band_array(u_vfd.eq_target_norm_7, bi), -1.0, 1.0);
-        let eq_y = 0.5 + eq_norm * 0.44; // 0 dB center -> +/- 12 dB
+        let peak_h = clamp(safe_fin(read_vfd_band_array(u_vfd.peak_hold_7, bi)) * 0.84, level, 0.84);
+        let eq_norm = clamp(safe_fin(read_vfd_band_array(u_vfd.eq_target_norm_7, bi)), -1.0, 1.0);
+        let eq_y = 0.42 + eq_norm * 0.36; // 0 dB center -> +/- 12 dB within 0.84 headroom
 
         let ny = (spec_y1 - py) / (spec_y1 - spec_y0); // 0 bottom -> 1 top
         let num_segs = 18.0;
         let seg_idx = floor(ny * num_segs);
         let seg_y = fract(ny * num_segs);
         let seg_thr = (seg_idx + 0.5) / num_segs;
+
+        // Signal-excited etched-glass graticule lines: rest 6%, brighten up to 26% near active band energy
+        let g_line = abs(fract(ny * 4.0) - 0.5) < 0.015;
+        if (g_line) {
+            let near_e = exp(-abs(ny - level) * 5.0) * raw_lvl;
+            col += cyan * mix(0.06, 0.26, clamp(near_e * (0.4 + 1.1 * grid_ctrl), 0.0, 1.0));
+        }
 
         let in_bar_x = bx > 0.14 && bx < 0.86;
         let in_seg_y = seg_y > 0.20 && seg_y < 0.86;
@@ -329,9 +358,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             let lit = seg_thr <= level;
             let peak_cap = abs(seg_thr - peak_h) < (0.52 / num_segs);
             let ghost = cyan * 0.06; // strict 6% unlit anode mesh ghost
-            var cell_col = select(ghost, cyan * 1.55, lit);
+            let seg_core = clamp(1.0 - abs(bx - 0.5) / 0.36, 0.0, 1.0) * clamp(1.0 - abs(seg_y - 0.53) / 0.33, 0.0, 1.0);
+            var cell_col = select(ghost, emit_incandescent(cyan * 1.55, raw_lvl, seg_core, core_ctrl), lit);
             if (peak_cap) {
-                cell_col = cyan * 2.25;
+                cell_col = emit_incandescent(cyan * 2.25, 0.95, 0.82, core_ctrl);
             }
             col = bg + cell_col * anode_mesh;
         }
@@ -340,37 +370,44 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let pip_x = bx > 0.05 && bx < 0.95;
         let pip_y = abs(ny - eq_y) < 0.022;
         if (pip_x && pip_y) {
-            col = bg + coral * 2.45;
+            col = bg + emit_incandescent(coral * 2.45, 0.85, 0.55, core_ctrl * 0.7);
         }
     }
 
     // Center 0 dB horizontal reference tick behind EQ pips
-    if (px >= spec_x0 - 8.0 && px <= spec_x0 + spec_w + 8.0 && abs(py - 136.0) < 1.0) {
+    let ref_y = spec_y1 - 0.42 * (spec_y1 - spec_y0);
+    if (px >= spec_x0 - 8.0 && px <= spec_x0 + spec_w + 8.0 && abs(py - ref_y) < 1.0) {
         if ((i32(px) & 7) < 4) {
-            col += coral * 0.18;
+            col += coral * mix(0.06, 0.24, grid_ctrl);
         }
     }
 
-    // 7-band bottom frequency labels
+    // 7-band bottom frequency labels (above bottom BEZEL_SAFE_INSET_PX=24)
     for (var b = 0; b < 7; b = b + 1) {
         let bx0 = spec_x0 + (f32(b) + 0.22) * (spec_w / 7.0);
-        let fl = eval_text_cell(px, py, bx0, 226.0, 2.0, 3.0, 4, 4, b);
+        let fl = eval_text_cell(px, py, bx0, 217.0, 2.0, 3.0, 4, 4, b);
         if (fl.x > 0.5) {
             col = mix(bg + cyan * 0.05, cyan * 1.25, fl.y) * anode_mesh;
         }
     }
 
-    // Subtle crisp glass bezel border
-    let border = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
-    if (border < 0.012) {
-        col += cyan * 0.11;
+    // Subtle crisp glass bezel border inside safe region
+    if (px >= BEZEL_SAFE_INSET_PX && px <= f32(dims.x) - BEZEL_SAFE_INSET_PX && py >= BEZEL_SAFE_INSET_PX && py <= f32(dims.y) - BEZEL_SAFE_INSET_PX) {
+        let edge_d = min(
+            min(px - BEZEL_SAFE_INSET_PX, f32(dims.x) - BEZEL_SAFE_INSET_PX - px),
+            min(py - BEZEL_SAFE_INSET_PX, f32(dims.y) - BEZEL_SAFE_INSET_PX - py),
+        );
+        if (edge_d < 2.0) {
+            col += cyan * 0.10;
+        }
     }
 
     // Header separator rule
-    if (py >= 44.0 && py < 46.0 && px >= 24.0 && px <= 1000.0) {
-        col += cyan * 0.16;
+    if (py >= 48.0 && py < 50.0 && px >= 28.0 && px <= 996.0) {
+        col += cyan * mix(0.06, 0.24, grid_ctrl);
     }
 
     col += filaments;
-    textureStore(t_out, vec2<i32>(gid.xy), vec4<f32>(clamp(col, vec3<f32>(0.0), vec3<f32>(16.0)), 1.0));
+    let safe_mask = select(0.18, 1.0, px >= BEZEL_SAFE_INSET_PX * 0.5 && px <= f32(dims.x) - BEZEL_SAFE_INSET_PX * 0.5 && py >= BEZEL_SAFE_INSET_PX * 0.5 && py <= f32(dims.y) - BEZEL_SAFE_INSET_PX * 0.5);
+    textureStore(t_out, vec2<i32>(gid.xy), vec4<f32>(clamp(col * safe_mask, vec3<f32>(0.0), vec3<f32>(16.0)), 1.0));
 }

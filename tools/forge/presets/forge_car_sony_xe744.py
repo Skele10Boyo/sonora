@@ -24,13 +24,16 @@ from cad_lib.bevel_mesh import (
     make_battered_slab,
     make_chamfered_box,
     make_display_quad,
+    make_recessed_bezel_rim,
     merge_meshes,
     offset_scale_uv,
+    remap_glass_safe_uv,
     remap_planar_uv_xy,
     translate_mesh,
 )
 from cad_lib.glb_exporter import GlbMaterialSpec, GlbMeshSpec, GlbNodeSpec, write_glb
 from cad_lib.pbr_baker import _encode_png_bytes, _height_to_normal_rg, _pack_rgba8, _value_noise
+from cad_lib.uv_linter import verify_uv_and_tilt_hygiene
 
 
 def _utility_png(r: float, g: float, b: float, a: float, size: int = 16) -> bytes:
@@ -300,11 +303,10 @@ def forge_car_sony_xe744() -> tuple[int, int]:
     fascia_left = _din_uv(translate_mesh(_slim_box(0.0070, 0.0265, 0.0044, 0.00012), -0.0865, -0.00325, 0.0124))
     fascia_right = _din_uv(translate_mesh(_slim_box(0.0610, 0.0265, 0.0044, 0.00012), 0.0595, -0.00325, 0.0124))
 
-    # Crisp dark titanium inner VFD bezel rails
-    bz_top = _uv_titanium(translate_mesh(_slim_box(0.114, 0.0014, 0.0018, 0.0002), -0.027, 0.0100, 0.0147))
-    bz_bot = _uv_titanium(translate_mesh(_slim_box(0.114, 0.0014, 0.0018, 0.0002), -0.027, -0.0165, 0.0147))
-    bz_l = _uv_titanium(translate_mesh(_slim_box(0.0014, 0.0279, 0.0018, 0.0002), -0.083, -0.00325, 0.0147))
-    bz_r = _uv_titanium(translate_mesh(_slim_box(0.0014, 0.0279, 0.0018, 0.0002), 0.029, -0.00325, 0.0147))
+    # Crisp dark titanium inner VFD bezel rails with 0.4 mm diamond-cut chamfer
+    vfd_rim = _uv_titanium(
+        make_recessed_bezel_rim(0.1106, 0.0251, rim_w=0.0014, depth=0.0018, cx=-0.027, cy=-0.00325, cz=0.0147, chamfer=0.0004)
+    )
 
     # Decorative front chassis trim bolts flush on the leather pod cheeks
     rivets = []
@@ -315,7 +317,7 @@ def forge_car_sony_xe744() -> tuple[int, int]:
     mesh_chassis = merge_meshes([
         bench, pod_main, pod_brow, pod_lip, pod_cheek_l, pod_cheek_r, pod_collar,
         fascia_back, fascia_top, fascia_bot, fascia_left, fascia_right,
-        bz_top, bz_bot, bz_l, bz_r, *rivets,
+        vfd_rim, *rivets,
     ])
     assert_ccw_outward(mesh_chassis, "car-sony-xe744/mesh_chassis")
 
@@ -323,17 +325,29 @@ def forge_car_sony_xe744() -> tuple[int, int]:
     key_body = _uv_titanium(_slim_box(0.0052, 0.0030, 0.0028, 0.0004))
     key_amber = _uv_amber_led(translate_mesh(_slim_box(0.0016, 0.0009, 0.0009, 0.0001), 0.0, 0.0005, 0.0015))
     mesh_micro_key = merge_meshes([key_body, key_amber])
-    assert_ccw_outward(mesh_micro_key, "car-sony-xe744/mesh_micro_key")
+    assert_ccw_outward(mesh_micro_key, "car-sony-xe744/mesh_micro_key_cap")
 
-    # 5. Recessed VFD display & flush beveled smoked-acrylic glass pane
+    # 5. Recessed VFD display & flush smoked-acrylic glass pane (safe glass UV)
     mesh_vfd = make_display_quad(0.106, 0.0225, 0.0)
     assert_ccw_outward(mesh_vfd, "car-sony-xe744/mesh_vfd")
-    mesh_glass = make_display_quad(0.109, 0.0245, 0.0)
+    mesh_glass = remap_glass_safe_uv(make_display_quad(0.109, 0.0245, 0.0))
     assert_ccw_outward(mesh_glass, "car-sony-xe744/mesh_glass")
+
+    verify_uv_and_tilt_hygiene(
+        "car-sony-xe744",
+        [
+            ("mesh_chassis", mesh_chassis, False),
+            ("key_body", key_body, False),
+            ("key_amber", key_amber, True),
+            ("mesh_vfd_glass", mesh_glass, False),
+        ],
+        pre_tilt_screen=translate_mesh(mesh_vfd, -0.027, -0.00325, 0.0114),
+        pre_tilt_glass=translate_mesh(mesh_glass, -0.027, -0.00325, 0.0142),
+    )
 
     meshes = [
         GlbMeshSpec("mesh_chassis", mesh_chassis, 0),
-        GlbMeshSpec("mesh_micro_key", mesh_micro_key, 1),
+        GlbMeshSpec("mesh_micro_key_cap", mesh_micro_key, 1),
         GlbMeshSpec("mesh_vfd_display", mesh_vfd, 2),
         GlbMeshSpec("mesh_vfd_glass", mesh_glass, 3),
     ]

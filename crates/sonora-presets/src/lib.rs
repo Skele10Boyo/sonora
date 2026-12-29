@@ -57,6 +57,152 @@ const SANCTUARY_PARAMS: &[PresetParamDescriptor] = &[
             unit: "K",
         },
     },
+    PresetParamDescriptor {
+        id: "beam_scatter",
+        label: "Beam Scatter",
+        kind: PresetParamKind::FloatSlider {
+            min: 0.25,
+            max: 1.80,
+            default: 1.00,
+            step: 0.05,
+            unit: "x",
+        },
+    },
+];
+
+const MINIMETERS_QUAD_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "rta_tilt_db",
+        label: "RTA Tilt",
+        kind: PresetParamKind::FloatSlider {
+            min: 0.0,
+            max: 6.0,
+            default: 4.5,
+            step: 0.5,
+            unit: "dB/oct",
+        },
+    },
+    PresetParamDescriptor {
+        id: "mm_peak_hold_ms",
+        label: "Peak Hold",
+        kind: PresetParamKind::FloatSlider {
+            min: 150.0,
+            max: 2000.0,
+            default: 750.0,
+            step: 50.0,
+            unit: "ms",
+        },
+    },
+    PresetParamDescriptor {
+        id: "mm_trace_gain",
+        label: "Trace Gain",
+        kind: PresetParamKind::FloatSlider {
+            min: 0.40,
+            max: 2.00,
+            default: 1.00,
+            step: 0.05,
+            unit: "x",
+        },
+    },
+];
+
+const COHORT_A_VFD_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "phosphor_core",
+        label: "Core Glow",
+        kind: PresetParamKind::FloatSlider {
+            min: 0.0,
+            max: 1.0,
+            default: 0.38,
+            step: 0.02,
+            unit: "",
+        },
+    },
+    PresetParamDescriptor {
+        id: "graticule_exc",
+        label: "Etched Grid",
+        kind: PresetParamKind::FloatSlider {
+            min: 0.0,
+            max: 1.0,
+            default: 0.55,
+            step: 0.05,
+            unit: "",
+        },
+    },
+    PresetParamDescriptor {
+        id: "anode_mesh",
+        label: "Anode Mesh",
+        kind: PresetParamKind::FloatSlider {
+            min: 0.0,
+            max: 1.0,
+            default: 0.35,
+            step: 0.05,
+            unit: "",
+        },
+    },
+];
+
+const COHORT_A_OEL_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "phosphor_core",
+        label: "OEL Core",
+        kind: PresetParamKind::FloatSlider {
+            min: 0.0,
+            max: 1.0,
+            default: 0.35,
+            step: 0.02,
+            unit: "",
+        },
+    },
+    PresetParamDescriptor {
+        id: "graticule_exc",
+        label: "Etched Grid",
+        kind: PresetParamKind::FloatSlider {
+            min: 0.0,
+            max: 1.0,
+            default: 0.55,
+            step: 0.05,
+            unit: "",
+        },
+    },
+    PresetParamDescriptor {
+        id: "scan_contrast",
+        label: "Pixel Pitch",
+        kind: PresetParamKind::FloatSlider {
+            min: 0.0,
+            max: 1.0,
+            default: 0.45,
+            step: 0.05,
+            unit: "",
+        },
+    },
+];
+
+/// Wave 17A Legacy Cohort A — first 23 presets promoted from legacy exemption to Wave 11+ strict compliance.
+pub const WAVE17A_COHORT_A_IDS: [&str; 23] = [
+    "hw-str-d2020",
+    "cin3d-brutalist-sanctuary",
+    "minimeters-quad",
+    "hw-ta-e1000",
+    "hw-ta-e2000",
+    "hw-sony-str-d1011s",
+    "hw-str-av850",
+    "hw-seq-333",
+    "hw-seq-711",
+    "hw-seq-411",
+    "hw-sony-mhc-99es",
+    "technics-vfd",
+    "car-sony-xe744",
+    "car-sony-xe90mk2",
+    "car-alpine-3331",
+    "car-pioneer-carrozzeria",
+    "car-pioneer-oel",
+    "car-pioneer-p99rs",
+    "car-sony-blackpanel",
+    "car-sony-xr-c900",
+    "car-alpine-7909",
+    "car-alpine-cda9887",
+    "car-sony-cdx-m8800",
 ];
 
 const METER_PARAMS: &[PresetParamDescriptor] = &[
@@ -893,7 +1039,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
             far: 40.0,
         },
         bounds: DECK_BOUNDS,
-        params: DECK_PARAMS,
+        params: COHORT_A_VFD_PARAMS,
     },
     PresetMetadata {
         id: "cin3d-brutalist-sanctuary",
@@ -935,7 +1081,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
             far: 20.0,
         },
         bounds: DECK_BOUNDS,
-        params: METER_PARAMS,
+        params: MINIMETERS_QUAD_PARAMS,
     },
     PresetMetadata {
         id: "hw-ta-e1000",
@@ -956,7 +1102,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
             far: 40.0,
         },
         bounds: DECK_BOUNDS,
-        params: DECK_PARAMS,
+        params: COHORT_A_VFD_PARAMS,
     },
     PresetMetadata {
         id: "hw-ta-e2000",
@@ -977,7 +1123,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
             far: 40.0,
         },
         bounds: DECK_BOUNDS,
-        params: DECK_PARAMS,
+        params: COHORT_A_VFD_PARAMS,
     },
     PresetMetadata {
         id: "hw-sony-str-d1011s",
@@ -998,7 +1144,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
             far: 40.0,
         },
         bounds: DECK_BOUNDS,
-        params: DECK_PARAMS,
+        params: COHORT_A_VFD_PARAMS,
     },
     PresetMetadata {
         id: "hw-str-av850",
@@ -1019,7 +1165,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
             far: 40.0,
         },
         bounds: DECK_BOUNDS,
-        params: DECK_PARAMS,
+        params: COHORT_A_VFD_PARAMS,
     },
     PresetMetadata {
         id: "hw-seq-333",
@@ -1040,7 +1186,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
             far: 40.0,
         },
         bounds: DECK_BOUNDS,
-        params: DECK_PARAMS,
+        params: COHORT_A_VFD_PARAMS,
     },
     PresetMetadata {
         id: "hw-seq-711",
@@ -1061,7 +1207,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
             far: 40.0,
         },
         bounds: DECK_BOUNDS,
-        params: DECK_PARAMS,
+        params: COHORT_A_VFD_PARAMS,
     },
     PresetMetadata {
         id: "hw-seq-411",
@@ -1082,7 +1228,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
             far: 40.0,
         },
         bounds: DECK_BOUNDS,
-        params: DECK_PARAMS,
+        params: COHORT_A_VFD_PARAMS,
     },
     PresetMetadata {
         id: "hw-sony-mhc-99es",
@@ -1103,7 +1249,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
             far: 40.0,
         },
         bounds: DECK_BOUNDS,
-        params: DECK_PARAMS,
+        params: COHORT_A_VFD_PARAMS,
     },
     PresetMetadata {
         id: "technics-vfd",
@@ -1124,7 +1270,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
             far: 40.0,
         },
         bounds: DECK_BOUNDS,
-        params: DECK_PARAMS,
+        params: COHORT_A_VFD_PARAMS,
     },
     PresetMetadata {
         id: "car-sony-xe744",
@@ -1145,7 +1291,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
             far: 20.0,
         },
         bounds: DECK_BOUNDS,
-        params: DECK_PARAMS,
+        params: COHORT_A_VFD_PARAMS,
     },
     PresetMetadata {
         id: "car-sony-xe90mk2",
@@ -1166,7 +1312,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
             far: 20.0,
         },
         bounds: DECK_BOUNDS,
-        params: DECK_PARAMS,
+        params: COHORT_A_VFD_PARAMS,
     },
     PresetMetadata {
         id: "car-alpine-3331",
@@ -1187,7 +1333,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
             far: 20.0,
         },
         bounds: DECK_BOUNDS,
-        params: DECK_PARAMS,
+        params: COHORT_A_VFD_PARAMS,
     },
     PresetMetadata {
         id: "car-pioneer-carrozzeria",
@@ -1208,7 +1354,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
             far: 20.0,
         },
         bounds: DECK_BOUNDS,
-        params: DECK_PARAMS,
+        params: COHORT_A_VFD_PARAMS,
     },
     PresetMetadata {
         id: "car-pioneer-oel",
@@ -1229,7 +1375,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
             far: 20.0,
         },
         bounds: DECK_BOUNDS,
-        params: DECK_PARAMS,
+        params: COHORT_A_OEL_PARAMS,
     },
     PresetMetadata {
         id: "car-pioneer-p99rs",
@@ -1250,7 +1396,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
             far: 20.0,
         },
         bounds: DECK_BOUNDS,
-        params: DECK_PARAMS,
+        params: COHORT_A_OEL_PARAMS,
     },
     PresetMetadata {
         id: "car-sony-blackpanel",
@@ -1271,7 +1417,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
             far: 20.0,
         },
         bounds: DECK_BOUNDS,
-        params: DECK_PARAMS,
+        params: COHORT_A_VFD_PARAMS,
     },
     PresetMetadata {
         id: "car-sony-xr-c900",
@@ -1292,7 +1438,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
             far: 20.0,
         },
         bounds: DECK_BOUNDS,
-        params: DECK_PARAMS,
+        params: COHORT_A_VFD_PARAMS,
     },
     PresetMetadata {
         id: "car-alpine-7909",
@@ -1313,7 +1459,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
             far: 20.0,
         },
         bounds: DECK_BOUNDS,
-        params: DECK_PARAMS,
+        params: COHORT_A_VFD_PARAMS,
     },
     PresetMetadata {
         id: "car-alpine-cda9887",
@@ -1334,7 +1480,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
             far: 20.0,
         },
         bounds: DECK_BOUNDS,
-        params: DECK_PARAMS,
+        params: COHORT_A_OEL_PARAMS,
     },
     PresetMetadata {
         id: "car-sony-cdx-m8800",
@@ -1355,7 +1501,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
             far: 20.0,
         },
         bounds: DECK_BOUNDS,
-        params: DECK_PARAMS,
+        params: COHORT_A_VFD_PARAMS,
     },
     PresetMetadata {
         id: "car-sony-mobile-es",
@@ -2585,6 +2731,18 @@ mod tests {
                 p.params.len(),
                 3,
                 "Wave 16 preset {id} must declare exactly 3 functional Shift+A params"
+            );
+        }
+        assert_eq!(WAVE17A_COHORT_A_IDS.len(), 23);
+        for (i, &id) in WAVE17A_COHORT_A_IDS.iter().enumerate() {
+            assert_eq!(
+                PRESET_CATALOG[i].id, id,
+                "PRESET_CATALOG[{i}] must match WAVE17A_COHORT_A_IDS[{i}]"
+            );
+            assert_eq!(
+                PRESET_CATALOG[i].params.len(),
+                3,
+                "Wave 17A Cohort A preset {id} must declare exactly 3 functional Shift+A params"
             );
         }
         for diag_id in ["f3-diagnostic-pbr", "sony-es-ta-e9000", "car-pioneer-oel-p99"] {

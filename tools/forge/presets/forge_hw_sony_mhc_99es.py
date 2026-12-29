@@ -28,14 +28,17 @@ from cad_lib.bevel_mesh import (
     make_chamfered_box,
     make_display_quad,
     make_lathe_solid,
+    make_recessed_bezel_rim,
     merge_meshes,
     offset_scale_uv,
+    remap_glass_safe_uv,
     remap_planar_uv_xy,
     rotate_mesh_x,
     translate_mesh,
 )
 from cad_lib.glb_exporter import GlbMaterialSpec, GlbMeshSpec, GlbNodeSpec, write_glb
 from cad_lib.pbr_baker import _encode_png_bytes, _height_to_normal_rg, _pack_rgba8, _value_noise
+from cad_lib.uv_linter import verify_uv_and_tilt_hygiene
 
 
 def _utility_png(r: float, g: float, b: float, a: float, size: int = 16) -> bytes:
@@ -225,35 +228,37 @@ def forge_hw_sony_mhc_99es() -> tuple[int, int]:
     lo_fascia = offset_scale_uv(remap_planar_uv_xy(lo_fascia, -0.140, 0.140, -0.158, 0.158), 0.984, 0.476, 0.008, 0.012)
     lo_rear = _uv_slate(translate_mesh(make_beveled_box(0.272, 0.148, 0.320, 0.0020, segments=2), 0.0, -0.079, -0.170))
 
-    # Recessed 1024x384 panoramic VFD window pocket in upper tier
+    # Recessed 1024x384 panoramic VFD window pocket with 0.4 mm diamond-cut specular chamfer rim
     vfd_back = _uv_slate(translate_mesh(_slim_box(0.146, 0.060, 0.0012, 0.0002), -0.040, 0.098, 0.0102))
-    bz_t = _uv_slate(translate_mesh(_slim_box(0.154, 0.0040, 0.0052, 0.0004), -0.040, 0.129, 0.0120))
-    bz_b = _uv_slate(translate_mesh(_slim_box(0.154, 0.0040, 0.0052, 0.0004), -0.040, 0.067, 0.0120))
-    bz_l = _uv_slate(translate_mesh(_slim_box(0.0040, 0.066, 0.0052, 0.0004), -0.116, 0.098, 0.0120))
-    bz_r = _uv_slate(translate_mesh(_slim_box(0.0040, 0.066, 0.0052, 0.0004), 0.036, 0.098, 0.0120))
+    vfd_rim = _uv_slate(
+        make_recessed_bezel_rim(0.148, 0.058, rim_w=0.0040, depth=0.0052, cx=-0.040, cy=0.098, cz=0.0120, chamfer=0.0004)
+    )
 
-    # Lower CD tray drawer & isolator feet + plinth
-    cd_tray = _uv_slate(translate_mesh(_slim_box(0.168, 0.026, 0.006, 0.0006), -0.018, -0.040, 0.0110))
-    foot_b = _uv_slate(rotate_mesh_x(make_lathe_solid([(-0.007, 0.0), (-0.007, 0.020), (0.007, 0.020), (0.007, 0.0)], radial_segs=16), math.pi * 0.5))
+    # Lower CD tray drawer & isolator feet (48-seg) + plinth
+    cd_tray = _uv_slate(translate_mesh(_slim_box(0.168, 0.026, 0.006, 0.0004), -0.018, -0.040, 0.0110))
+    foot_b = _uv_slate(rotate_mesh_x(make_lathe_solid([(-0.007, 0.0), (-0.007, 0.020), (0.007, 0.020), (0.007, 0.0)], radial_segs=48), math.pi * 0.5))
     feet = [translate_mesh(foot_b, fx, -0.161, fz) for fx in (-0.112, 0.112) for fz in (-0.042, -0.280)]
     plinth = _uv_slate(translate_mesh(make_beveled_box(0.680, 0.022, 0.520, 0.0025, segments=2), 0.0, -0.178, -0.155))
-    mesh_chassis = merge_meshes([up_fascia, up_rear, lo_fascia, lo_rear, vfd_back, bz_t, bz_b, bz_l, bz_r, cd_tray, plinth, *feet])
+    mesh_chassis = merge_meshes([up_fascia, up_rear, lo_fascia, lo_rear, vfd_back, vfd_rim, cd_tray, plinth, *feet])
 
-    # Chrome & amber rings, lower CD trim strip, gold 1/4" headphone collar
-    jog_ring = _uv_chrome(translate_mesh(make_lathe_solid([(-0.002, 0.0175), (-0.002, 0.0195), (0.0025, 0.0195), (0.0025, 0.0175)], radial_segs=28), 0.086, 0.108, 0.012))
-    vol_ring = _uv_amber(translate_mesh(make_lathe_solid([(-0.002, 0.0225), (-0.002, 0.0252), (0.0028, 0.0252), (0.0028, 0.0225)], radial_segs=32), 0.086, 0.048, 0.012))
+    # Non-emissive chrome rings, lower CD trim strip, 1/4" headphone collar (48-seg)
+    jog_ring = _uv_chrome(translate_mesh(make_lathe_solid([(-0.002, 0.0175), (-0.002, 0.0195), (0.0025, 0.0195), (0.0025, 0.0175)], radial_segs=48), 0.086, 0.108, 0.012))
     cd_trim = _uv_chrome(translate_mesh(_slim_box(0.166, 0.0018, 0.0018, 0.0002), -0.018, -0.055, 0.0115))
-    hp = _uv_chrome(translate_mesh(make_lathe_solid([(-0.002, 0.0038), (-0.002, 0.0072), (0.0015, 0.0072), (0.0026, 0.0064), (0.0026, 0.0032)], radial_segs=20), 0.098, -0.098, 0.0122))
-    cd_led = _uv_amber(translate_mesh(_slim_box(0.012, 0.0028, 0.0020, 0.0002), 0.096, -0.040, 0.0118))
-    mesh_trim = merge_meshes([jog_ring, vol_ring, cd_trim, hp, cd_led])
+    hp = _uv_chrome(translate_mesh(make_lathe_solid([(-0.002, 0.0038), (-0.002, 0.0072), (0.0015, 0.0072), (0.0026, 0.0064), (0.0026, 0.0032)], radial_segs=48), 0.098, -0.098, 0.0122))
+    mesh_trim = merge_meshes([jog_ring, cd_trim, hp])
 
-    # Chrome-ringed SPECTRUM / JOG rotary shuttle (Ø 34 mm)
-    jog_body = _uv_chrome(make_lathe_solid([(-0.010, 0.0), (-0.010, 0.0165), (0.008, 0.0165), (0.010, 0.0145), (0.010, 0.0)], radial_segs=30, knurl_amp=0.00035, knurl_r_range=(1, 2)))
+    # Separate amber emitter mesh (56-seg halo ring + CD LED) so mesh_trim has 0 AMBER_UV vertices
+    vol_ring = _uv_amber(translate_mesh(make_lathe_solid([(-0.002, 0.0225), (-0.002, 0.0252), (0.0028, 0.0252), (0.0028, 0.0225)], radial_segs=56), 0.086, 0.048, 0.012))
+    cd_led = _uv_amber(translate_mesh(_slim_box(0.012, 0.0028, 0.0020, 0.0002), 0.096, -0.040, 0.0118))
+    mesh_amber_emitter = merge_meshes([vol_ring, cd_led])
+
+    # Chrome-ringed SPECTRUM / JOG rotary shuttle (Ø 34 mm, 52-seg + 0.4 mm crown chamfer)
+    jog_body = _uv_chrome(make_lathe_solid([(-0.010, 0.0), (-0.010, 0.0165), (0.008, 0.0165), (0.0096, 0.0161), (0.010, 0.0157), (0.010, 0.0)], radial_segs=52, knurl_amp=0.00035, knurl_r_range=(1, 2)))
     jog_pip = _uv_amber(translate_mesh(_slim_box(0.0024, 0.006, 0.0018, 0.0002), 0.0, 0.009, 0.0102))
     mesh_jog = merge_meshes([jog_body, jog_pip])
 
-    # Motorized VOLUME cylinder (Ø 44 mm) with warm amber pointer LED
-    vol_body = _uv_chrome(make_lathe_solid([(-0.013, 0.0), (-0.013, 0.022), (0.010, 0.0218), (0.0125, 0.0195), (0.013, 0.0)], radial_segs=34))
+    # Motorized VOLUME cylinder (Ø 44 mm, 60-seg + 0.4 mm crown chamfer) with warm amber pointer LED
+    vol_body = _uv_chrome(make_lathe_solid([(-0.013, 0.0), (-0.013, 0.022), (0.010, 0.0218), (0.0126, 0.0214), (0.013, 0.0210), (0.013, 0.0)], radial_segs=60))
     vol_led = _uv_amber(translate_mesh(_slim_box(0.0028, 0.0085, 0.0020, 0.0002), 0.0, 0.0125, 0.0132))
     mesh_vol = merge_meshes([vol_body, vol_led])
 
@@ -263,14 +268,33 @@ def forge_hw_sony_mhc_99es() -> tuple[int, int]:
     mesh_key = merge_meshes([key_body, key_jewel])
 
     mesh_vfd = make_display_quad(0.144, 0.056, 0.0)
-    mesh_glass = _slim_box(0.150, 0.062, 0.0020, 0.0003)
+    mesh_glass = remap_glass_safe_uv(make_display_quad(0.150, 0.062, 0.0))
+
+    verify_uv_and_tilt_hygiene(
+        "hw-sony-mhc-99es",
+        [
+            ("mesh_chassis", mesh_chassis, False),
+            ("mesh_trim", mesh_trim, False),
+            ("mesh_amber_emitter", mesh_amber_emitter, True),
+            ("jog_body", jog_body, False),
+            ("jog_pip", jog_pip, True),
+            ("vol_body", vol_body, False),
+            ("vol_led", vol_led, True),
+            ("key_body", key_body, False),
+            ("key_jewel", key_jewel, True),
+            ("mesh_vfd_glass", mesh_glass, False),
+        ],
+        pre_tilt_screen=translate_mesh(mesh_vfd, -0.040, 0.098, 0.0114),
+        pre_tilt_glass=translate_mesh(mesh_glass, -0.040, 0.098, 0.0138),
+    )
 
     meshes = [
         GlbMeshSpec("mesh_chassis", mesh_chassis, 0),
         GlbMeshSpec("mesh_trim", mesh_trim, 1),
-        GlbMeshSpec("mesh_jog", mesh_jog, 1),
-        GlbMeshSpec("mesh_volume", mesh_vol, 1),
-        GlbMeshSpec("mesh_key", mesh_key, 0),
+        GlbMeshSpec("mesh_amber_emitter", mesh_amber_emitter, 1),
+        GlbMeshSpec("mesh_jog_cap", mesh_jog, 1),
+        GlbMeshSpec("mesh_volume_emitter", mesh_vol, 1),
+        GlbMeshSpec("mesh_key_cap", mesh_key, 0),
         GlbMeshSpec("mesh_vfd_display", mesh_vfd, 2),
         GlbMeshSpec("mesh_vfd_glass", mesh_glass, 3),
     ]
@@ -280,10 +304,11 @@ def forge_hw_sony_mhc_99es() -> tuple[int, int]:
     nodes = [
         GlbNodeSpec("Chassis_Main", 0, (0.0, 0.0, 0.0)),
         GlbNodeSpec("Chrome_Trim", 1, (0.0, 0.0, 0.0)),
-        GlbNodeSpec("Knob_Jog", 2, (0.086, 0.108, 0.019)),
-        GlbNodeSpec("Knob_Volume", 3, (0.086, 0.048, 0.022)),
-        GlbNodeSpec("Display_VFD", 5, (-0.040, 0.098, 0.0114)),
-        GlbNodeSpec("Glass_VFD_Pane", 6, (-0.040, 0.098, 0.0138)),
+        GlbNodeSpec("Amber_Ring_Emitter", 2, (0.0, 0.0, 0.0)),
+        GlbNodeSpec("Knob_Jog", 3, (0.086, 0.108, 0.019)),
+        GlbNodeSpec("Knob_Volume", 4, (0.086, 0.048, 0.022)),
+        GlbNodeSpec("Display_VFD", 6, (-0.040, 0.098, 0.0114)),
+        GlbNodeSpec("Glass_VFD_Pane", 7, (-0.040, 0.098, 0.0138)),
     ]
 
     # Upper tier buttons (pitch 34mm X > 18 + 11mm)
@@ -295,7 +320,7 @@ def forge_hw_sony_mhc_99es() -> tuple[int, int]:
         ("Button_Bypass", 0.028),
     ]
     for name, bx in up_btns:
-        nodes.append(GlbNodeSpec(name, 4, (bx, 0.032, 0.0132)))
+        nodes.append(GlbNodeSpec(name, 5, (bx, 0.032, 0.0132)))
 
     # Lower tier buttons (pitch 42mm X)
     lo_btns = [
@@ -305,7 +330,7 @@ def forge_hw_sony_mhc_99es() -> tuple[int, int]:
         ("Button_Vocal", 0.034),
     ]
     for name, bx in lo_btns:
-        nodes.append(GlbNodeSpec(name, 4, (bx, -0.098, 0.0132)))
+        nodes.append(GlbNodeSpec(name, 5, (bx, -0.098, 0.0132)))
 
     mesh_tris = [ms.mesh.triangle_count for ms in meshes]
     total_inst_tris = sum(mesh_tris[n.mesh_index] for n in nodes)

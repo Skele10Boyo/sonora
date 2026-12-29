@@ -1,8 +1,9 @@
 use bytemuck::{Pod, Zeroable};
-use sonora_core::{fin0, AudioFrameSnapshot};
+use sonora_core::{fin0, AudioFrameSnapshot, PresetParamValue};
 use wgpu::util::DeviceExt;
 
 use crate::audio_gpu::AudioGroup0Resources;
+use crate::displays::DiegeticBounceLight;
 use crate::glb_scene::PbrSharedPipeline;
 
 pub const DUST_MOTE_COUNT: u32 = 3_000;
@@ -19,6 +20,7 @@ struct DustMote {
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 struct SanctuaryUniform {
     dt_and_time: [f32; 4], // [dt_sec, elapsed_sec, warmth_01, harmonic_sustain]
+    tuning: [f32; 4],      // [exposure_ev, user_warmth_01, beam_scatter, 0.0]
 }
 
 #[repr(C)]
@@ -68,6 +70,10 @@ pub struct SanctuaryRuntime {
     elapsed_sec: f32,
     pub warmth_01: f32,
     pub harmonic_sustain: f32,
+    pub exposure_ev: f32,
+    pub sun_warmth_k: f32,
+    pub beam_scatter: f32,
+    pub audio_energy: f32,
 }
 
 impl SanctuaryPipeline {
@@ -217,6 +223,7 @@ impl SanctuaryPipeline {
             label: Some("sonora_sanc_uniform"),
             contents: bytemuck::bytes_of(&SanctuaryUniform {
                 dt_and_time: [0.016, 1.0, 0.45, 0.5],
+                tuning: [1.18, 0.50, 1.00, 0.0],
             }),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
@@ -299,6 +306,10 @@ impl SanctuaryPipeline {
             elapsed_sec: 1.0,
             warmth_01: 0.45,
             harmonic_sustain: 0.55,
+            exposure_ev: 1.18,
+            sun_warmth_k: 4100.0,
+            beam_scatter: 1.00,
+            audio_energy: 0.0,
         }
     }
 
@@ -314,16 +325,37 @@ impl SanctuaryPipeline {
         let dt = dt_sec.clamp(0.001, 0.05);
         rt.elapsed_sec += dt;
 
-        // CQT spectral centroid maps golden-hour blackbody warmth cleanly across 3400K..4800K
+        // CQT spectral centroid blends with user Shift+A color temperature across 3400K..4800K
         let centroid = fin0(snap.spectral_centroid_hz);
-        let target_w = ((centroid - 450.0) / 3600.0).clamp(0.0, 1.0);
+        let centroid_w = ((centroid - 450.0) / 3600.0).clamp(0.0, 1.0);
+        let user_w = ((fin0(rt.sun_warmth_k) - 3400.0) / 1400.0).clamp(0.0, 1.0);
+        let target_w = (0.65 * user_w + 0.35 * centroid_w).clamp(0.0, 1.0);
         rt.warmth_01 += (target_w - rt.warmth_01) * 0.12;
 
-        let target_h = fin0(snap.harmonic_energy).clamp(0.0, 1.0).max(0.22);
+        let mut e_sum = 0.0_f32;
+        for i in 0..64 {
+            let v = snap.bands_128_mid[i];
+            if v.is_finite() {
+                e_sum += v.clamp(0.0, 1.5);
+            }
+        }
+        let target_e = (e_sum / 64.0).clamp(0.0, 1.0);
+        rt.audio_energy = (rt.audio_energy + (target_e - rt.audio_energy) * 0.28).clamp(0.0, 1.0);
+
+        let target_h = fin0(snap.harmonic_energy)
+            .clamp(0.0, 1.0)
+            .max(rt.audio_energy * 0.90)
+            .max(0.22);
         rt.harmonic_sustain += (target_h - rt.harmonic_sustain) * 0.15;
 
         let u = SanctuaryUniform {
             dt_and_time: [dt, rt.elapsed_sec, rt.warmth_01, rt.harmonic_sustain],
+            tuning: [
+                fin0(rt.exposure_ev).clamp(0.5, 2.0),
+                user_w,
+                fin0(rt.beam_scatter).clamp(0.25, 1.80),
+                0.0,
+            ],
         };
         queue.write_buffer(&rt.uniform_buf, 0, bytemuck::bytes_of(&u));
 
@@ -336,7 +368,39 @@ impl SanctuaryPipeline {
         pass.set_bind_group(1, &rt.cs_bg, &[]);
         pass.dispatch_workgroups(DUST_MOTE_COUNT.div_ceil(64), 1, 1);
     }
+}
 
+impl SanctuaryRuntime {
+    pub fn apply_preset_params(&mut self, params: &[(&str, PresetParamValue)]) {
+        for &(id, val) in params {
+            if let PresetParamValue::Float(v) = val {
+                match id {
+                    "exposure" => self.exposure_ev = fin0(v).clamp(0.5, 2.0),
+                    "sun_warmth" => self.sun_warmth_k = fin0(v).clamp(3400.0, 4800.0),
+                    "beam_scatter" => self.beam_scatter = fin0(v).clamp(0.25, 1.80),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    pub fn debug_param_summary(&self) -> Vec<(String, f32)> {
+        vec![
+            ("exposure".into(), self.exposure_ev),
+            ("sun_warmth".into(), self.sun_warmth_k),
+            ("beam_scatter".into(), self.beam_scatter),
+        ]
+    }
+
+    pub fn diegetic_bounce(&self) -> DiegeticBounceLight {
+        DiegeticBounceLight {
+            pos_radius: [0.0, 1.80, -1.20, 4.50],
+            color_power: [1.00, 0.78, 0.48, 0.08 + 0.62 * self.audio_energy.clamp(0.0, 1.0)],
+        }
+    }
+}
+
+impl SanctuaryPipeline {
     /// Appends 3 draw calls into the active HDR render pass:
     /// (1) obsidian water surface, (2) 7 parallel 34-deg volumetric sunbeams, (3) 3,000 instanced motes.
     pub fn draw_into_pass<'a>(

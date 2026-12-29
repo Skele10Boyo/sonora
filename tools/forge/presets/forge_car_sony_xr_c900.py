@@ -28,11 +28,13 @@ from cad_lib.bevel_mesh import (
     make_lathe_solid,
     merge_meshes,
     offset_scale_uv,
+    remap_glass_safe_uv,
     remap_planar_uv_xy,
     translate_mesh,
 )
 from cad_lib.glb_exporter import GlbMaterialSpec, GlbMeshSpec, GlbNodeSpec, write_glb
 from cad_lib.pbr_baker import _encode_png_bytes, _height_to_normal_rg, _pack_rgba8, _value_noise
+from cad_lib.uv_linter import verify_uv_and_tilt_hygiene
 
 
 def _utility_png(r: float, g: float, b: float, a: float, size: int = 16) -> bytes:
@@ -276,11 +278,11 @@ def forge_car_sony_xr_c900() -> tuple[int, int]:
     vfd_bz_t = _uv_gold(translate_mesh(_slim_box(0.110, 0.0011, 0.0018, 0.0002), -0.014, -0.0161, 0.0148))
     vfd_bz_b = _uv_gold(translate_mesh(_slim_box(0.110, 0.0011, 0.0018, 0.0002), -0.014, -0.0409, 0.0148))
 
-    # Gold collars around upper Master Volume & lower DSP Jog encoders
+    # Gold collars around upper Master Volume & lower DSP Jog encoders (56-seg)
     col_u_prof = [(-0.0014, 0.0108), (0.0016, 0.0108), (0.0020, 0.0095), (0.0020, 0.0086), (-0.0014, 0.0086)]
-    col_u = _uv_gold(translate_mesh(make_lathe_solid(col_u_prof, radial_segs=32), -0.068, 0.024, 0.0148))
+    col_u = _uv_gold(translate_mesh(make_lathe_solid(col_u_prof, radial_segs=56), -0.068, 0.024, 0.0148))
     col_l_prof = [(-0.0014, 0.0098), (0.0016, 0.0098), (0.0020, 0.0086), (0.0020, 0.0078), (-0.0014, 0.0078)]
-    col_l = _uv_gold(translate_mesh(make_lathe_solid(col_l_prof, radial_segs=32), 0.068, -0.019, 0.0148))
+    col_l = _uv_gold(translate_mesh(make_lathe_solid(col_l_prof, radial_segs=56), 0.068, -0.019, 0.0148))
 
     mesh_gold = merge_meshes([
         g_up_l, g_up_r, g_lo_l, g_lo_r, g_mid, g_lo_hdr,
@@ -288,24 +290,24 @@ def forge_car_sony_xr_c900() -> tuple[int, int]:
     ])
     assert_ccw_outward(mesh_gold, "car-sony-xr-c900/mesh_gold")
 
-    # Upper rotary Master Volume encoder (r = 8.4 mm) & lower DSP encoder (r = 7.6 mm)
-    v_prof = [(-0.0040, 0.0084), (0.0038, 0.0084), (0.0052, 0.0074), (0.0054, 0.0058), (0.0049, 0.0022), (0.0051, 0.0)]
-    kv_body = _uv_black_es(make_lathe_solid(v_prof, radial_segs=32, knurl_amp=0.00016, knurl_r_range=(0, 1)))
+    # Upper rotary Master Volume encoder (r = 8.4 mm, 56-seg + 0.4 mm crown chamfer) & lower DSP encoder (r = 7.6 mm, 56-seg)
+    v_prof = [(-0.0040, 0.0084), (0.0038, 0.0084), (0.0050, 0.0080), (0.0054, 0.0076), (0.0054, 0.0058), (0.0049, 0.0022), (0.0051, 0.0)]
+    kv_body = _uv_black_es(make_lathe_solid(v_prof, radial_segs=56, knurl_amp=0.00016, knurl_r_range=(0, 1)))
     kv_pip = _uv_amber_led(translate_mesh(_slim_box(0.0012, 0.0026, 0.0010, 0.0001), 0.0, 0.0046, 0.0053))
     mesh_knob_vol = merge_meshes([kv_body, kv_pip])
-    assert_ccw_outward(mesh_knob_vol, "car-sony-xr-c900/mesh_knob_vol")
+    assert_ccw_outward(mesh_knob_vol, "car-sony-xr-c900/mesh_knob_vol_cap")
 
-    j_prof = [(-0.0038, 0.0076), (0.0034, 0.0076), (0.0046, 0.0066), (0.0048, 0.0050), (0.0044, 0.0020), (0.0046, 0.0)]
-    kj_body = _uv_black_es(make_lathe_solid(j_prof, radial_segs=30, knurl_amp=0.00015, knurl_r_range=(0, 1)))
+    j_prof = [(-0.0038, 0.0076), (0.0034, 0.0076), (0.0044, 0.0072), (0.0048, 0.0068), (0.0048, 0.0050), (0.0044, 0.0020), (0.0046, 0.0)]
+    kj_body = _uv_black_es(make_lathe_solid(j_prof, radial_segs=56, knurl_amp=0.00015, knurl_r_range=(0, 1)))
     kj_pip = _uv_jewel(translate_mesh(_slim_box(0.0011, 0.0024, 0.0010, 0.0001), 0.0, 0.0042, 0.0048))
     mesh_knob_jog = merge_meshes([kj_body, kj_pip])
-    assert_ccw_outward(mesh_knob_jog, "car-sony-xr-c900/mesh_knob_jog")
+    assert_ccw_outward(mesh_knob_jog, "car-sony-xr-c900/mesh_knob_jog_cap")
 
     # Mobile ES satin-black button with emerald jewel
     b_body = _uv_black_es(_slim_box(0.0044, 0.0026, 0.0026, 0.0004))
     b_jwl = _uv_jewel(translate_mesh(_slim_box(0.0020, 0.0007, 0.0008, 0.0001), 0.0, 0.0006, 0.0014))
     mesh_btn = merge_meshes([b_body, b_jwl])
-    assert_ccw_outward(mesh_btn, "car-sony-xr-c900/mesh_btn")
+    assert_ccw_outward(mesh_btn, "car-sony-xr-c900/mesh_es_btn_cap")
 
     # Dual display quads sharing the 1024x384 compute texture via non-overlapping V slices
     mesh_lcd = offset_scale_uv(make_display_quad(0.090, 0.015, 0.0), 1.0, 0.23, 0.0, 0.01)
@@ -313,21 +315,44 @@ def forge_car_sony_xr_c900() -> tuple[int, int]:
     mesh_vfd = offset_scale_uv(make_display_quad(0.108, 0.024, 0.0), 1.0, 0.73, 0.0, 0.26)
     assert_ccw_outward(mesh_vfd, "car-sony-xr-c900/mesh_vfd")
 
-    mesh_glass_up = make_display_quad(0.092, 0.016, 0.0)
-    mesh_glass_lo = make_display_quad(0.110, 0.025, 0.0)
-    assert_ccw_outward(mesh_glass_up, "car-sony-xr-c900/mesh_glass_up")
-    assert_ccw_outward(mesh_glass_lo, "car-sony-xr-c900/mesh_glass_lo")
+    mesh_glass_up = remap_glass_safe_uv(make_display_quad(0.092, 0.016, 0.0))
+    mesh_glass_lo = remap_glass_safe_uv(make_display_quad(0.110, 0.025, 0.0))
+    assert_ccw_outward(mesh_glass_up, "car-sony-xr-c900/mesh_upper_glass")
+    assert_ccw_outward(mesh_glass_lo, "car-sony-xr-c900/mesh_lower_glass")
+
+    verify_uv_and_tilt_hygiene(
+        "car-sony-xr-c900-upper",
+        [
+            ("mesh_chassis", mesh_chassis, False),
+            ("mesh_gold_trim", mesh_gold, False),
+            ("kv_body", kv_body, False),
+            ("kv_pip", kv_pip, True),
+            ("kj_body", kj_body, False),
+            ("kj_pip", kj_pip, True),
+            ("b_body", b_body, False),
+            ("b_jwl", b_jwl, True),
+            ("mesh_upper_glass", mesh_glass_up, False),
+        ],
+        pre_tilt_screen=translate_mesh(mesh_lcd, 0.004, 0.025, 0.0114),
+        pre_tilt_glass=translate_mesh(mesh_glass_up, 0.004, 0.025, 0.0143),
+    )
+    verify_uv_and_tilt_hygiene(
+        "car-sony-xr-c900-lower",
+        [("mesh_lower_glass", mesh_glass_lo, False)],
+        pre_tilt_screen=translate_mesh(mesh_vfd, -0.014, -0.0285, 0.0114),
+        pre_tilt_glass=translate_mesh(mesh_glass_lo, -0.014, -0.0285, 0.0143),
+    )
 
     meshes = [
         GlbMeshSpec("mesh_chassis", mesh_chassis, 0),
         GlbMeshSpec("mesh_gold_trim", mesh_gold, 1),
-        GlbMeshSpec("mesh_knob_vol", mesh_knob_vol, 0),
-        GlbMeshSpec("mesh_knob_jog", mesh_knob_jog, 0),
-        GlbMeshSpec("mesh_es_btn", mesh_btn, 0),
+        GlbMeshSpec("mesh_knob_vol_cap", mesh_knob_vol, 0),
+        GlbMeshSpec("mesh_knob_jog_cap", mesh_knob_jog, 0),
+        GlbMeshSpec("mesh_es_btn_cap", mesh_btn, 0),
         GlbMeshSpec("mesh_upper_lcd", mesh_lcd, 2),
         GlbMeshSpec("mesh_lower_vfd", mesh_vfd, 2),
-        GlbMeshSpec("mesh_glass_up", mesh_glass_up, 3),
-        GlbMeshSpec("mesh_glass_lo", mesh_glass_lo, 3),
+        GlbMeshSpec("mesh_upper_glass", mesh_glass_up, 3),
+        GlbMeshSpec("mesh_lower_glass", mesh_glass_lo, 3),
     ]
 
     nodes = [

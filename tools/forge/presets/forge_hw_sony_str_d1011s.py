@@ -25,14 +25,17 @@ from cad_lib.bevel_mesh import (
     make_chamfered_box,
     make_display_quad,
     make_lathe_solid,
+    make_recessed_bezel_rim,
     merge_meshes,
     offset_scale_uv,
+    remap_glass_safe_uv,
     remap_planar_uv_xy,
     rotate_mesh_x,
     translate_mesh,
 )
 from cad_lib.glb_exporter import GlbMaterialSpec, GlbMeshSpec, GlbNodeSpec, write_glb
 from cad_lib.pbr_baker import _encode_png_bytes, _height_to_normal_rg, _pack_rgba8, _value_noise
+from cad_lib.uv_linter import verify_uv_and_tilt_hygiene
 
 
 def _utility_png(r: float, g: float, b: float, a: float, size: int = 16) -> bytes:
@@ -194,7 +197,7 @@ def _bake_str_d1011s_atlas(size: int = 1024) -> tuple[bytes, bytes]:
     h_all = np.where(bot, fbm * 0.28, h_metal)
 
     # [0.00..0.12, 0.89..0.96]: Reserved strictly for active tactile button LED jewel (green/cyan)
-    jewel_isl = (uu < 0.12) & (vv >= 0.89) & (vv < 0.96)
+    jewel_isl = (uu >= 0.01) & (uu < 0.11) & (vv >= 0.89) & (vv < 0.96)
     r = np.where(jewel_isl, 0.22, r)
     g = np.where(jewel_isl, 0.94, g)
     b = np.where(jewel_isl, 0.74, b)
@@ -202,8 +205,8 @@ def _bake_str_d1011s_atlas(size: int = 1024) -> tuple[bytes, bytes]:
     metal = np.where(jewel_isl, 0.0, metal)
     ao = np.where(jewel_isl, 1.0, ao)
 
-    # [0.16..0.30, 0.89..0.96]: Bright red/amber LED pip & volume pointer island
-    red_isl = (uu >= 0.16) & (uu < 0.30) & (vv >= 0.89) & (vv < 0.96)
+    # [0.30..0.44, 0.89..0.96]: Bright red/amber LED pip & volume pointer island (AMBER_UV)
+    red_isl = (uu >= 0.31) & (uu < 0.43) & (vv >= 0.89) & (vv < 0.96)
     r = np.where(red_isl, 1.0, r)
     g = np.where(red_isl, 0.18, g)
     b = np.where(red_isl, 0.09, b)
@@ -211,8 +214,8 @@ def _bake_str_d1011s_atlas(size: int = 1024) -> tuple[bytes, bytes]:
     metal = np.where(red_isl, 0.0, metal)
     ao = np.where(red_isl, 1.0, ao)
 
-    # [0.32..0.46, 0.89..0.96]: Silver-chrome accent ring island
-    chr_isl = (uu >= 0.32) & (uu < 0.46) & (vv >= 0.89) & (vv < 0.96)
+    # [0.48..0.62, 0.89..0.96]: Non-emissive silver-chrome accent ring island (safe clear of AMBER_UV)
+    chr_isl = (uu >= 0.48) & (uu < 0.62) & (vv >= 0.89) & (vv < 0.96)
     r = np.where(chr_isl, 0.78, r)
     g = np.where(chr_isl, 0.80, g)
     b = np.where(chr_isl, 0.84, b)
@@ -224,7 +227,7 @@ def _bake_str_d1011s_atlas(size: int = 1024) -> tuple[bytes, bytes]:
     return _encode_png_bytes(_pack_rgba8(r, g, b, rough)), _encode_png_bytes(_pack_rgba8(nx, ny, metal, ao))
 
 
-def _slim_box(w: float, h: float, d: float, bevel: float = 0.0006) -> MeshData:
+def _slim_box(w: float, h: float, d: float, bevel: float = 0.0004) -> MeshData:
     return make_chamfered_box(w, h, d, top_front_chamfer=bevel, bevel=bevel, segments=1)
 
 
@@ -233,15 +236,15 @@ def _uv_jewel(m: MeshData) -> MeshData:
 
 
 def _uv_red_led(m: MeshData) -> MeshData:
-    return offset_scale_uv(m, 0.10, 0.05, 0.18, 0.90)
+    return offset_scale_uv(m, 0.10, 0.05, 0.32, 0.90)
 
 
 def _uv_chrome(m: MeshData) -> MeshData:
-    return offset_scale_uv(m, 0.10, 0.05, 0.34, 0.90)
+    return offset_scale_uv(m, 0.10, 0.05, 0.50, 0.90)
 
 
 def _uv_slate(m: MeshData) -> MeshData:
-    return offset_scale_uv(m, 0.50, 0.32, 0.48, 0.52)
+    return offset_scale_uv(m, 0.32, 0.30, 0.65, 0.54)
 
 
 def forge_hw_sony_str_d1011s() -> tuple[int, int]:
@@ -259,14 +262,13 @@ def forge_hw_sony_str_d1011s() -> tuple[int, int]:
 
     # Exact 430 x 155 x 355 mm matte charcoal-black 1993 Sony Hi-Fi enclosure
     fascia = _make_soft_radius_fascia(0.430, 0.155, 0.022, top_radius=0.011)
-    fascia = offset_scale_uv(remap_planar_uv_xy(fascia, -0.215, 0.215, -0.0775, 0.0775), 1.0, 0.5, 0.0, 0.0)
+    fascia = offset_scale_uv(remap_planar_uv_xy(fascia, -0.215, 0.215, -0.0775, 0.0775), 0.984, 0.476, 0.008, 0.012)
 
-    # Central beveled smoked VFD bezel pocket
+    # Central beveled smoked VFD bezel pocket with 0.4 mm diamond-cut specular chamfer rim
     vfd_back = _uv_slate(translate_mesh(_slim_box(0.200, 0.053, 0.0012, 0.0002), -0.048, 0.024, 0.0112))
-    bz_t = _uv_slate(translate_mesh(_slim_box(0.210, 0.0045, 0.0055, 0.0005), -0.048, 0.0515, 0.0132))
-    bz_b = _uv_slate(translate_mesh(_slim_box(0.210, 0.0045, 0.0055, 0.0005), -0.048, -0.0035, 0.0132))
-    bz_l = _uv_slate(translate_mesh(_slim_box(0.0045, 0.059, 0.0055, 0.0005), -0.151, 0.024, 0.0132))
-    bz_r = _uv_slate(translate_mesh(_slim_box(0.0045, 0.059, 0.0055, 0.0005), 0.055, 0.024, 0.0132))
+    vfd_rim = _uv_slate(
+        make_recessed_bezel_rim(0.201, 0.053, rim_w=0.0045, depth=0.0055, cx=-0.048, cy=0.024, cz=0.0132, chamfer=0.0004)
+    )
 
     # Rear receiver hood (22 + 333 = 355 mm total depth) with top cooling louver ribs
     rear_body = _uv_slate(translate_mesh(make_beveled_box(0.422, 0.145, 0.333, 0.0022, segments=2), 0.0, -0.003, -0.1775))
@@ -276,25 +278,25 @@ def forge_hw_sony_str_d1011s() -> tuple[int, int]:
     ]
 
     foot_prof = [(-0.009, 0.0), (-0.009, 0.021), (-0.005, 0.022), (0.005, 0.022), (0.009, 0.019), (0.009, 0.0)]
-    foot_b = _uv_slate(rotate_mesh_x(make_lathe_solid(foot_prof, radial_segs=18), math.pi * 0.5))
+    foot_b = _uv_slate(rotate_mesh_x(make_lathe_solid(foot_prof, radial_segs=48), math.pi * 0.5))
     feet = [translate_mesh(foot_b, fx, -0.0815, fz) for fx in (-0.168, 0.168) for fz in (-0.044, -0.290)]
     plinth = _uv_slate(translate_mesh(make_beveled_box(0.760, 0.024, 0.555, 0.0025, segments=2), 0.0, -0.1025, -0.162))
 
-    # Chrome accent ring on feet + headphone collar
+    # Chrome headphone collar (48-seg)
     hp = _uv_chrome(
         translate_mesh(
             make_lathe_solid(
                 [(-0.0025, 0.0038), (-0.0025, 0.0074), (0.0012, 0.0074), (0.0026, 0.0066), (0.0026, 0.0031), (-0.0020, 0.0031)],
-                radial_segs=20,
+                radial_segs=48,
             ),
             -0.188,
             -0.052,
             0.0132,
         )
     )
-    mesh_chassis = merge_meshes([fascia, vfd_back, bz_t, bz_b, bz_l, bz_r, rear_body, *louvers, plinth, *feet, hp])
+    mesh_chassis = merge_meshes([fascia, vfd_back, vfd_rim, rear_body, *louvers, plinth, *feet, hp])
 
-    # Motorized Master Volume cylinder (Ø 48 mm x 26 mm) with bored red pointer LED
+    # Motorized Master Volume cylinder (Ø 48 mm x 26 mm, 60-seg + 0.4 mm crown chamfer) with bored red pointer LED
     vol_body = _uv_slate(
         make_lathe_solid(
             [
@@ -303,12 +305,12 @@ def forge_hw_sony_str_d1011s() -> tuple[int, int]:
                 (-0.010, 0.0252),
                 (-0.008, 0.0240),
                 (0.0095, 0.0238),
-                (0.0115, 0.0226),
-                (0.0128, 0.0202),
+                (0.0126, 0.0234),
+                (0.0130, 0.0230),
                 (0.0130, 0.0170),
                 (0.0126, 0.0),
             ],
-            radial_segs=38,
+            radial_segs=60,
             knurl_amp=0.0004,
             knurl_r_range=(3, 4),
         )
@@ -316,11 +318,19 @@ def forge_hw_sony_str_d1011s() -> tuple[int, int]:
     vol_led = _uv_red_led(translate_mesh(_slim_box(0.0028, 0.0088, 0.0022, 0.0003), 0.0, 0.0145, 0.0128))
     mesh_vol = merge_meshes([vol_body, vol_led])
 
-    # Recessed BASS / TREBLE / BALANCE trim knobs (instanced 3x)
+    # Recessed BASS / TREBLE / BALANCE trim knobs (instanced 3x, 48-seg + 0.4 mm chamfer)
     trim_body = _uv_slate(
         make_lathe_solid(
-            [(-0.0085, 0.0), (-0.0085, 0.0105), (-0.0055, 0.0100), (0.006, 0.0096), (0.0082, 0.0086), (0.0085, 0.0)],
-            radial_segs=24,
+            [
+                (-0.0085, 0.0),
+                (-0.0085, 0.0105),
+                (-0.0055, 0.0100),
+                (0.006, 0.0096),
+                (0.0081, 0.0092),
+                (0.0085, 0.0088),
+                (0.0085, 0.0),
+            ],
+            radial_segs=48,
             knurl_amp=0.00025,
             knurl_r_range=(2, 3),
         )
@@ -329,24 +339,41 @@ def forge_hw_sony_str_d1011s() -> tuple[int, int]:
     mesh_trim_knob = merge_meshes([trim_body, trim_pip])
 
     # Twin-row sculpted rectangular direct-input selector keys with inset red/amber LED pip (instanced 8x)
-    key_body = _uv_slate(rotate_mesh_x(make_chamfered_box(0.022, 0.0105, 0.0095, 0.0020, 0.0006, segments=1), -0.10))
+    key_body = _uv_slate(rotate_mesh_x(make_chamfered_box(0.022, 0.0105, 0.0095, 0.0020, 0.0004, segments=1), -0.10))
     key_pip = _uv_red_led(translate_mesh(_slim_box(0.0048, 0.0015, 0.0015, 0.0002), 0.0, 0.0030, 0.0048))
     mesh_input_key = merge_meshes([key_body, key_pip])
 
     # Tactile DBFB / SURROUND / BYPASS buttons with green/cyan active LED jewel (instanced 3x)
-    btn_body = _uv_slate(make_chamfered_box(0.032, 0.0110, 0.0095, 0.0014, 0.0006, segments=1))
+    btn_body = _uv_slate(make_chamfered_box(0.032, 0.0110, 0.0095, 0.0014, 0.0004, segments=1))
     btn_jewel = _uv_jewel(translate_mesh(_slim_box(0.0062, 0.0016, 0.0016, 0.0002), 0.0, 0.0026, 0.0049))
     mesh_btn = merge_meshes([btn_body, btn_jewel])
 
     mesh_vfd = make_display_quad(0.196, 0.049, 0.0)
-    mesh_glass = _slim_box(0.204, 0.056, 0.0022, 0.0004)
+    mesh_glass = remap_glass_safe_uv(make_display_quad(0.204, 0.056, 0.0))
+
+    verify_uv_and_tilt_hygiene(
+        "hw-sony-str-d1011s",
+        [
+            ("mesh_chassis", mesh_chassis, False),
+            ("vol_body", vol_body, False),
+            ("vol_led", vol_led, True),
+            ("mesh_trim_knob", mesh_trim_knob, False),
+            ("key_body", key_body, False),
+            ("key_pip", key_pip, True),
+            ("btn_body", btn_body, False),
+            ("btn_jewel", btn_jewel, True),
+            ("mesh_vfd_glass", mesh_glass, False),
+        ],
+        pre_tilt_screen=translate_mesh(mesh_vfd, -0.048, 0.024, 0.0124),
+        pre_tilt_glass=translate_mesh(mesh_glass, -0.048, 0.024, 0.0150),
+    )
 
     meshes = [
         GlbMeshSpec("mesh_chassis", mesh_chassis, 0),
-        GlbMeshSpec("mesh_master_volume", mesh_vol, 0),
+        GlbMeshSpec("mesh_master_volume_emitter", mesh_vol, 0),
         GlbMeshSpec("mesh_trim_knob", mesh_trim_knob, 0),
-        GlbMeshSpec("mesh_input_key", mesh_input_key, 0),
-        GlbMeshSpec("mesh_tactile_btn", mesh_btn, 0),
+        GlbMeshSpec("mesh_input_key_cap", mesh_input_key, 0),
+        GlbMeshSpec("mesh_tactile_btn_cap", mesh_btn, 0),
         GlbMeshSpec("mesh_vfd_display", mesh_vfd, 1),
         GlbMeshSpec("mesh_vfd_glass", mesh_glass, 2),
     ]

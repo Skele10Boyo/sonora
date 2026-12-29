@@ -23,7 +23,13 @@ struct DustMote {
 
 struct SanctuaryUniform {
     dt_and_time: vec4<f32>, // [dt_sec, elapsed_sec, warmth_01, harmonic_sustain]
+    tuning: vec4<f32>,      // [exposure_ev, user_warmth_01, beam_scatter, 0.0]
 };
+
+fn safe_fin(v: f32) -> f32 {
+    if (!(v == v) || abs(v) > 1.0e4) { return 0.0; }
+    return v;
+}
 
 @group(0) @binding(0) var<uniform> u_audio: SonoraAudioUniform;
 @group(0) @binding(1) var t_audio_data: texture_2d<f32>;
@@ -91,14 +97,14 @@ fn vs_water(in: WaterVsIn) -> WaterVsOut {
 
 @fragment
 fn fs_water(in: WaterVsOut) -> @location(0) vec4<f32> {
-    let t = u_sanc.dt_and_time.y;
-    let warmth = u_sanc.dt_and_time.z;
-    let harm = clamp(u_audio.spectral_energy.z, 0.0, 1.0);
-    let trans = clamp(u_audio.ballistics.x, 0.0, 1.0);
+    let t = safe_fin(u_sanc.dt_and_time.y);
+    let warmth = clamp(safe_fin(u_sanc.dt_and_time.z), 0.0, 1.0);
+    let harm = clamp(safe_fin(u_audio.spectral_energy.z), 0.0, 1.0);
+    let trans = clamp(safe_fin(u_audio.ballistics.x), 0.0, 1.0);
     let sun_col = blackbody_sun(warmth);
 
-    let b_lo = textureLoad(t_audio_data, vec2<i32>(136, 1), 0).b;
-    let b_mid = textureLoad(t_audio_data, vec2<i32>(156, 1), 0).b;
+    let b_lo = clamp(safe_fin(textureLoad(t_audio_data, vec2<i32>(136, 1), 0).b), 0.0, 1.5);
+    let b_mid = clamp(safe_fin(textureLoad(t_audio_data, vec2<i32>(156, 1), 0).b), 0.0, 1.5);
     let p = in.world_pos.xz;
 
     // Multi-frequency acoustic capillary standing + concentric ripples
@@ -143,7 +149,7 @@ fn fs_water(in: WaterVsOut) -> @location(0) vec4<f32> {
     let obsidian_bed = vec3<f32>(0.010, 0.013, 0.018);
     let col = mix(obsidian_bed, refl, clamp(fres * 1.15 + 0.14, 0.14, 0.95))
         + sun_col * shaft * (0.45 + 0.45 * harm) * (0.65 + 0.35 * abs(_w_keep));
-    return vec4<f32>(max(col * u_cam.quality.x, vec3<f32>(0.0)), 0.94);
+    return vec4<f32>(clamp(col * safe_fin(u_cam.quality.x), vec3<f32>(0.0), vec3<f32>(16.0)), 0.94);
 }
 
 // ============================================================================
@@ -173,8 +179,9 @@ fn vs_beams(in: BeamVsIn) -> BeamVsOut {
 
 @fragment
 fn fs_beams(in: BeamVsOut) -> @location(0) vec4<f32> {
-    let warmth = u_sanc.dt_and_time.z;
-    let harm = clamp(u_sanc.dt_and_time.w, 0.0, 1.0);
+    let warmth = clamp(safe_fin(u_sanc.dt_and_time.z), 0.0, 1.0);
+    let harm = clamp(safe_fin(u_sanc.dt_and_time.w), 0.0, 1.0);
+    let scatter = clamp(safe_fin(u_sanc.tuning.z), 0.25, 1.80);
     let sun_col = blackbody_sun(warmth);
     let V = normalize(u_cam.eye_pos.xyz - in.world_pos);
     let ndv = abs(dot(in.world_n, V));
@@ -191,11 +198,11 @@ fn fs_beams(in: BeamVsOut) -> @location(0) vec4<f32> {
     let fresnel_soft = pow(clamp(ndv, 0.05, 1.0), 0.72);
 
     // Subtle slow atmospheric haze wave coupled to audio
-    let t = u_sanc.dt_and_time.y;
+    let t = safe_fin(u_sanc.dt_and_time.y);
     let haze = 0.86 + 0.14 * sin(in.world_pos.x * 1.3 + in.world_pos.y * 0.9 - t * 0.35);
 
-    let intensity = (0.052 + 0.045 * harm) * axial_fade * u_edge * v_edge * wall_fade * floor_fade * fresnel_soft * layer_w * haze;
-    return vec4<f32>(sun_col * intensity * u_cam.quality.x, intensity);
+    let intensity = (0.052 + 0.045 * harm) * scatter * axial_fade * u_edge * v_edge * wall_fade * floor_fade * fresnel_soft * layer_w * haze;
+    return vec4<f32>(clamp(sun_col * intensity * safe_fin(u_cam.quality.x), vec3<f32>(0.0), vec3<f32>(16.0)), clamp(intensity, 0.0, 1.0));
 }
 
 // ============================================================================
@@ -245,14 +252,15 @@ fn fs_motes(in: MoteVsOut) -> @location(0) vec4<f32> {
     let bokeh = pow(1.0 - r2, 2.2);
 
     let in_beam = eval_slit_beam(in.world_pos);
-    let warmth = u_sanc.dt_and_time.z;
-    let harm = clamp(u_sanc.dt_and_time.w, 0.0, 1.0);
-    let t = u_sanc.dt_and_time.y;
+    let warmth = clamp(safe_fin(u_sanc.dt_and_time.z), 0.0, 1.0);
+    let harm = clamp(safe_fin(u_sanc.dt_and_time.w), 0.0, 1.0);
+    let scatter = clamp(safe_fin(u_sanc.tuning.z), 0.25, 1.80);
+    let t = safe_fin(u_sanc.dt_and_time.y);
     let glint = 0.72 + 0.28 * sin(t * 2.4 + in.seed * 31.0);
 
     // Dim cool shadow specks vs vivid golden-hour bokeh strictly inside the 7 sunbeam volumes
     let shadow_col = vec3<f32>(0.18, 0.24, 0.34) * 0.035;
-    let lit_col = blackbody_sun(warmth) * (2.2 + 1.6 * harm) * glint;
+    let lit_col = blackbody_sun(warmth) * (2.2 + 1.6 * harm) * scatter * glint;
     let col = mix(shadow_col, lit_col, in_beam) * bokeh;
-    return vec4<f32>(col * u_cam.quality.x, bokeh * mix(0.08, 0.92, in_beam));
+    return vec4<f32>(clamp(col * safe_fin(u_cam.quality.x), vec3<f32>(0.0), vec3<f32>(16.0)), bokeh * mix(0.08, 0.92, in_beam));
 }

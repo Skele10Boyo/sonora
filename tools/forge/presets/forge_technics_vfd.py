@@ -27,14 +27,17 @@ from cad_lib.bevel_mesh import (
     make_chamfered_box,
     make_display_quad,
     make_lathe_solid,
+    make_recessed_bezel_rim,
     merge_meshes,
     offset_scale_uv,
+    remap_glass_safe_uv,
     remap_planar_uv_xy,
     rotate_mesh_x,
     translate_mesh,
 )
 from cad_lib.glb_exporter import GlbMaterialSpec, GlbMeshSpec, GlbNodeSpec, write_glb
 from cad_lib.pbr_baker import _encode_png_bytes, _height_to_normal_rg, _pack_rgba8, _value_noise
+from cad_lib.uv_linter import verify_uv_and_tilt_hygiene
 
 
 def _utility_png(r: float, g: float, b: float, a: float, size: int = 16) -> bytes:
@@ -277,30 +280,36 @@ def forge_technics_vfd() -> tuple[int, int]:
     fascia = _make_extruded_zy_polygon(0.430, poly_zy)
     fascia = offset_scale_uv(remap_planar_uv_xy(fascia, -0.215, 0.215, -0.046, 0.046), 0.984, 0.476, 0.008, 0.012)
 
-    # Central recessed 1280x256 VFD pocket (214 x 46 mm)
+    # Central recessed 1280x256 VFD pocket (214 x 46 mm) with 0.4 mm diamond-cut specular chamfer rim
     vfd_back = _uv_slate(translate_mesh(_slim_box(0.218, 0.048, 0.0012, 0.0002), -0.018, 0.003, 0.0108))
-    bz_t = _uv_slate(translate_mesh(_slim_box(0.226, 0.0038, 0.0048, 0.0004), -0.018, 0.028, 0.0122))
-    bz_b = _uv_slate(translate_mesh(_slim_box(0.226, 0.0038, 0.0048, 0.0004), -0.018, -0.022, 0.0122))
-    bz_l = _uv_slate(translate_mesh(_slim_box(0.0040, 0.054, 0.0048, 0.0004), -0.129, 0.003, 0.0122))
-    bz_r = _uv_slate(translate_mesh(_slim_box(0.0040, 0.054, 0.0048, 0.0004), 0.093, 0.003, 0.0122))
+    vfd_rim = _uv_slate(
+        make_recessed_bezel_rim(0.218, 0.046, rim_w=0.0040, depth=0.0048, cx=-0.018, cy=0.003, cz=0.0122, chamfer=0.0004)
+    )
 
     # Rear chassis (20 + 270 = 290 mm total depth)
     rear_body = _uv_slate(translate_mesh(make_beveled_box(0.424, 0.088, 0.270, 0.0018, segments=2), 0.0, -0.002, -0.144))
-    foot_b = _uv_slate(rotate_mesh_x(make_lathe_solid([(-0.006, 0.0), (-0.006, 0.019), (0.006, 0.019), (0.006, 0.0)], radial_segs=16), math.pi * 0.5))
+    foot_b = _uv_slate(rotate_mesh_x(make_lathe_solid([(-0.006, 0.0), (-0.006, 0.019), (0.006, 0.019), (0.006, 0.0)], radial_segs=48), math.pi * 0.5))
     feet = [translate_mesh(foot_b, fx, -0.049, fz) for fx in (-0.172, 0.172) for fz in (-0.040, -0.240)]
     plinth = _uv_slate(translate_mesh(make_beveled_box(0.760, 0.022, 0.500, 0.0025, segments=2), 0.0, -0.066, -0.135))
-    mesh_chassis = merge_meshes([fascia, vfd_back, bz_t, bz_b, bz_l, bz_r, rear_body, plinth, *feet])
+    mesh_chassis = merge_meshes([fascia, vfd_back, vfd_rim, rear_body, plinth, *feet])
 
-    # Gold trim: subtle bottom rule, front foot rings, JOG collar ring
+    # Gold trim: subtle bottom rule, front foot rings (48-seg), JOG collar ring (56-seg)
     rule_b = _uv_gold(translate_mesh(_slim_box(0.410, 0.0014, 0.0014, 0.0002), 0.0, -0.039, 0.0114))
-    jog_ring = _uv_gold(translate_mesh(make_lathe_solid([(-0.002, 0.0255), (-0.002, 0.0272), (0.0025, 0.0272), (0.0025, 0.0255)], radial_segs=34), 0.158, 0.001, 0.0124))
-    ring_b = _uv_gold(rotate_mesh_x(make_lathe_solid([(-0.0016, 0.0195), (-0.0016, 0.0208), (0.0016, 0.0208), (0.0016, 0.0195)], radial_segs=20), math.pi * 0.5))
+    jog_ring = _uv_gold(translate_mesh(make_lathe_solid([(-0.002, 0.0255), (-0.002, 0.0272), (0.0025, 0.0272), (0.0025, 0.0255)], radial_segs=56), 0.158, 0.001, 0.0124))
+    ring_b = _uv_gold(rotate_mesh_x(make_lathe_solid([(-0.0016, 0.0195), (-0.0016, 0.0208), (0.0016, 0.0208), (0.0016, 0.0195)], radial_segs=48), math.pi * 0.5))
     f_rings = [translate_mesh(ring_b, fx, -0.050, -0.040) for fx in (-0.172, 0.172)]
     mesh_gold = merge_meshes([rule_b, jog_ring, *f_rings])
 
-    # Large circular thumb-indented JOG shuttle wheel (Ø 50 mm) with off-center tactile dimple ring
-    jog_body = _uv_slate(make_lathe_solid([(-0.012, 0.0), (-0.012, 0.025), (0.008, 0.025), (0.011, 0.023), (0.012, 0.018), (0.0115, 0.0)], radial_segs=38, knurl_amp=0.00035, knurl_r_range=(1, 2)))
-    dimple_bezel = _uv_gold(translate_mesh(make_lathe_solid([(-0.0012, 0.0038), (-0.0012, 0.0068), (0.0014, 0.0068), (0.0014, 0.0038)], radial_segs=20), 0.0, 0.012, 0.0118))
+    # Large circular thumb-indented JOG shuttle wheel (Ø 50 mm, 60-seg + 0.4 mm crown chamfer) with off-center tactile dimple ring (48-seg)
+    jog_body = _uv_slate(
+        make_lathe_solid(
+            [(-0.012, 0.0), (-0.012, 0.025), (0.008, 0.025), (0.0116, 0.0246), (0.012, 0.0242), (0.012, 0.018), (0.0115, 0.0)],
+            radial_segs=60,
+            knurl_amp=0.00035,
+            knurl_r_range=(1, 2),
+        )
+    )
+    dimple_bezel = _uv_gold(translate_mesh(make_lathe_solid([(-0.0012, 0.0038), (-0.0012, 0.0068), (0.0014, 0.0068), (0.0014, 0.0038)], radial_segs=48), 0.0, 0.012, 0.0118))
     dimple_pip = _uv_coral(translate_mesh(_slim_box(0.003, 0.003, 0.0014, 0.0002), 0.0, 0.012, 0.0120))
     mesh_jog = merge_meshes([jog_body, dimple_bezel, dimple_pip])
 
@@ -310,13 +319,28 @@ def forge_technics_vfd() -> tuple[int, int]:
     mesh_key = merge_meshes([key_body, key_jewel])
 
     mesh_vfd = make_display_quad(0.212, 0.044, 0.0)
-    mesh_glass = _slim_box(0.220, 0.050, 0.0018, 0.0003)
+    mesh_glass = remap_glass_safe_uv(make_display_quad(0.220, 0.050, 0.0))
+
+    verify_uv_and_tilt_hygiene(
+        "technics-vfd",
+        [
+            ("mesh_chassis", mesh_chassis, False),
+            ("mesh_gold_trim", mesh_gold, False),
+            ("jog_body", merge_meshes([jog_body, dimple_bezel]), False),
+            ("dimple_pip", dimple_pip, True),
+            ("key_body", key_body, False),
+            ("key_jewel", key_jewel, True),
+            ("mesh_vfd_glass", mesh_glass, False),
+        ],
+        pre_tilt_screen=translate_mesh(mesh_vfd, -0.018, 0.003, 0.0120),
+        pre_tilt_glass=translate_mesh(mesh_glass, -0.018, 0.003, 0.0142),
+    )
 
     meshes = [
         GlbMeshSpec("mesh_chassis", mesh_chassis, 0),
         GlbMeshSpec("mesh_gold_trim", mesh_gold, 1),
-        GlbMeshSpec("mesh_jog_wheel", mesh_jog, 0),
-        GlbMeshSpec("mesh_mode_key", mesh_key, 0),
+        GlbMeshSpec("mesh_jog_wheel_cap", mesh_jog, 0),
+        GlbMeshSpec("mesh_mode_key_cap", mesh_key, 0),
         GlbMeshSpec("mesh_vfd_display", mesh_vfd, 2),
         GlbMeshSpec("mesh_vfd_glass", mesh_glass, 3),
     ]

@@ -25,14 +25,18 @@ from cad_lib.bevel_mesh import (
     make_battered_slab,
     make_beveled_knob,
     make_chamfered_box,
+    make_diamond_cut_knob,
     make_display_quad,
+    make_recessed_bezel_rim,
     merge_meshes,
     offset_scale_uv,
+    remap_glass_safe_uv,
     remap_planar_uv_xy,
     translate_mesh,
 )
 from cad_lib.glb_exporter import GlbMaterialSpec, GlbMeshSpec, GlbNodeSpec, write_glb
 from cad_lib.pbr_baker import _encode_png_bytes, _height_to_normal_rg, _pack_rgba8, _value_noise
+from cad_lib.uv_linter import verify_uv_and_tilt_hygiene
 
 
 def _utility_png(r: float, g: float, b: float, a: float, size: int = 16) -> bytes:
@@ -282,16 +286,15 @@ def forge_car_sony_xe90mk2() -> tuple[int, int]:
     fascia_rt_bot = _din_uv(translate_mesh(make_chamfered_box(0.064, 0.0115, 0.0042, top_front_chamfer=0.0002, bevel=0.00015, segments=1), 0.058, -0.01925, 0.0123))
     fascia_knob_bay = _din_uv(translate_mesh(_slim_box(0.026, 0.0270, 0.0042, 0.00012), 0.077, 0.0, 0.0123))
 
-    # Crisp dark titanium bezel rails around right-hand spectrum matrix
-    bz_top = _uv_titanium(translate_mesh(_slim_box(0.040, 0.0014, 0.0018, 0.0002), 0.045, 0.0135, 0.0146))
-    bz_bot = _uv_titanium(translate_mesh(_slim_box(0.040, 0.0014, 0.0018, 0.0002), 0.045, -0.0135, 0.0146))
-    bz_l = _uv_titanium(translate_mesh(_slim_box(0.0014, 0.0284, 0.0018, 0.0002), 0.026, 0.0, 0.0146))
-    bz_r = _uv_titanium(translate_mesh(_slim_box(0.0014, 0.0284, 0.0018, 0.0002), 0.064, 0.0, 0.0146))
+    # Crisp dark titanium bezel rails around right-hand spectrum matrix with 0.4 mm chamfer
+    vfd_rim = _uv_titanium(
+        make_recessed_bezel_rim(0.0366, 0.0256, rim_w=0.0014, depth=0.0018, cx=0.045, cy=0.0, cz=0.0146, chamfer=0.0004)
+    )
 
     mesh_chassis = merge_meshes([
         bench, pod_main, pod_brow, pod_lip, pod_cheek_l, pod_cheek_r, pod_collar,
         fascia_back, fascia_eq_bay, fascia_rt_top, fascia_rt_bot, fascia_knob_bay,
-        bz_top, bz_bot, bz_l, bz_r,
+        vfd_rim,
     ])
     assert_ccw_outward(mesh_chassis, "car-sony-xe90mk2/mesh_chassis")
 
@@ -301,23 +304,37 @@ def forge_car_sony_xe90mk2() -> tuple[int, int]:
     cap_core = _uv_titanium(translate_mesh(_slim_box(0.0032, 0.0013, 0.0032, 0.0001), 0.0, 0.0, -0.0004))
     cap_led_bar = _uv_amber_led(translate_mesh(_slim_box(0.0026, 0.0010, 0.0016, 0.0001), 0.0, 0.0, 0.0017))
     mesh_micro_fader = merge_meshes([cap_top, cap_bot, cap_core, cap_led_bar])
-    assert_ccw_outward(mesh_micro_fader, "car-sony-xe90mk2/mesh_micro_fader")
+    assert_ccw_outward(mesh_micro_fader, "car-sony-xe90mk2/mesh_micro_fader_cap")
 
-    # Knurled rotary SUB / FADER mini-knob
-    knob_body = _uv_titanium(make_beveled_knob(radius=0.0044, depth=0.0065, radial_segs=28, knurl_amp=0.00022))
+    # Knurled diamond-cut rotary SUB / FADER mini-knob (56-seg + 0.4 mm crown chamfer)
+    knob_body = _uv_titanium(make_diamond_cut_knob(radius=0.0044, depth=0.0065, radial_segs=56, chamfer=0.0004, knurl_amp=0.00022))
     knob_pip = _uv_amber_led(translate_mesh(_slim_box(0.0008, 0.0022, 0.0008, 0.0001), 0.0, 0.0024, 0.0033))
     mesh_knob = merge_meshes([knob_body, knob_pip])
-    assert_ccw_outward(mesh_knob, "car-sony-xe90mk2/mesh_knob")
+    assert_ccw_outward(mesh_knob, "car-sony-xe90mk2/mesh_knob_cap")
 
     mesh_vfd = make_display_quad(0.034, 0.023, 0.0)
     assert_ccw_outward(mesh_vfd, "car-sony-xe90mk2/mesh_vfd")
-    mesh_glass = make_display_quad(0.036, 0.025, 0.0)
+    mesh_glass = remap_glass_safe_uv(make_display_quad(0.036, 0.025, 0.0))
     assert_ccw_outward(mesh_glass, "car-sony-xe90mk2/mesh_glass")
+
+    verify_uv_and_tilt_hygiene(
+        "car-sony-xe90mk2",
+        [
+            ("mesh_chassis", mesh_chassis, False),
+            ("fader_body", merge_meshes([cap_top, cap_bot, cap_core]), False),
+            ("fader_led", cap_led_bar, True),
+            ("knob_body", knob_body, False),
+            ("knob_pip", knob_pip, True),
+            ("mesh_vfd_glass", mesh_glass, False),
+        ],
+        pre_tilt_screen=translate_mesh(mesh_vfd, 0.045, 0.0, 0.0114),
+        pre_tilt_glass=translate_mesh(mesh_glass, 0.045, 0.0, 0.0140),
+    )
 
     meshes = [
         GlbMeshSpec("mesh_chassis", mesh_chassis, 0),
-        GlbMeshSpec("mesh_micro_fader", mesh_micro_fader, 1),
-        GlbMeshSpec("mesh_knob", mesh_knob, 1),
+        GlbMeshSpec("mesh_micro_fader_cap", mesh_micro_fader, 1),
+        GlbMeshSpec("mesh_knob_cap", mesh_knob, 1),
         GlbMeshSpec("mesh_vfd_display", mesh_vfd, 2),
         GlbMeshSpec("mesh_vfd_glass", mesh_glass, 3),
     ]

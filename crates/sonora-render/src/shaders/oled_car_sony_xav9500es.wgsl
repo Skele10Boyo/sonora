@@ -20,6 +20,7 @@ struct CarWave05VfdUniform {
     status_b: vec4<f32>, // [master_volume_norm, dsp_bypass, l_meter, r_meter]
     anim: vec4<f32>,     // [anim_time_sec, beat_phase, transient_env, stereo_width]
     stage_ta: vec4<f32>, // [fl_cm, fr_cm, eq_cursor_norm, mode_flags]
+    tuning: vec4<f32>,   // [phosphor_core, graticule_exc, anode_mesh_or_scan_contrast, 0.0]
 };
 
 @group(0) @binding(0) var<uniform> u_audio: SonoraAudioUniform;

@@ -27,13 +27,16 @@ from cad_lib.bevel_mesh import (
     make_chamfered_box,
     make_display_quad,
     make_lathe_solid,
+    make_recessed_bezel_rim,
     merge_meshes,
     offset_scale_uv,
+    remap_glass_safe_uv,
     remap_planar_uv_xy,
     translate_mesh,
 )
 from cad_lib.glb_exporter import GlbMaterialSpec, GlbMeshSpec, GlbNodeSpec, write_glb
 from cad_lib.pbr_baker import _encode_png_bytes, _height_to_normal_rg, _pack_rgba8, _value_noise
+from cad_lib.uv_linter import verify_uv_and_tilt_hygiene
 
 
 def _utility_png(r: float, g: float, b: float, a: float, size: int = 16) -> bytes:
@@ -103,7 +106,15 @@ def _slim_box(w: float, h: float, d: float, bevel: float = 0.0003) -> MeshData:
 
 def _make_curved_smoked_glass(w: float, h: float, camber_z: float = 0.0018, segs_x: int = 16) -> MeshData:
     hw, hh = w * 0.5, h * 0.5
-    us = np.linspace(0.0, 1.0, segs_x + 1, dtype=np.float32)
+    half = max(1, segs_x // 2)
+    if segs_x % 2 == 1 and half >= 2:
+        nx_1d = np.concatenate([
+            np.linspace(-1.0, -0.14, half + 1, dtype=np.float32),
+            np.linspace(0.14, 1.0, half + 1, dtype=np.float32),
+        ])
+        us = (nx_1d + 1.0) * 0.5
+    else:
+        us = np.linspace(0.0, 1.0, segs_x + 1, dtype=np.float32)
     vs = np.array([0.0, 1.0], dtype=np.float32)
     uu, vv = np.meshgrid(us, vs)
     nx = uu * 2.0 - 1.0
@@ -305,19 +316,18 @@ def forge_car_pioneer_oel() -> tuple[int, int]:
     fascia_l = _din_uv(translate_mesh(_slim_box(0.042, 0.024, 0.0044, 0.00012), -0.069, -0.0015, 0.0124))
     fascia_r = _din_uv(translate_mesh(_slim_box(0.042, 0.024, 0.0044, 0.00012), 0.069, -0.0015, 0.0124))
 
-    # Dark-chrome OEL inner bezel rails
-    bz_t = _uv_dark_chrome(translate_mesh(_slim_box(0.099, 0.0014, 0.0020, 0.0002), 0.0, 0.0108, 0.0148))
-    bz_b = _uv_dark_chrome(translate_mesh(_slim_box(0.099, 0.0014, 0.0020, 0.0002), 0.0, -0.0138, 0.0148))
-    bz_l = _uv_dark_chrome(translate_mesh(_slim_box(0.0014, 0.0260, 0.0020, 0.0002), -0.0488, -0.0015, 0.0148))
-    bz_r = _uv_dark_chrome(translate_mesh(_slim_box(0.0014, 0.0260, 0.0020, 0.0002), 0.0488, -0.0015, 0.0148))
+    # Dark-chrome OEL inner bezel rails with 0.4 mm diamond-cut chamfer
+    oel_rim = _uv_dark_chrome(
+        make_recessed_bezel_rim(0.0962, 0.0232, rim_w=0.0014, depth=0.0020, cx=0.0, cy=-0.0015, cz=0.0148, chamfer=0.0004)
+    )
 
-    # Cool-cyan illuminated collar surrounding the left pop-out rotary multi-control cylinder
+    # Cool-cyan illuminated collar split into its own emitter mesh (56-seg) so mesh_chassis stays non-emissive
     cyan_ring_prof = [(-0.0010, 0.0105), (0.0014, 0.0105), (0.0018, 0.0094), (0.0018, 0.0086), (-0.0010, 0.0086)]
-    cyan_collar = _uv_cyan_ring(translate_mesh(make_lathe_solid(cyan_ring_prof, radial_segs=32), -0.0725, 0.0025, 0.0150))
+    cyan_collar = _uv_cyan_ring(translate_mesh(make_lathe_solid(cyan_ring_prof, radial_segs=56), -0.0725, 0.0025, 0.0150))
 
     # Sculpted right-side 4-way cross-rocker chrome pad (compact, non-interactive sculptural accent)
-    rocker_h = _uv_chrome(translate_mesh(_slim_box(0.0115, 0.0036, 0.0026, 0.0005), 0.0765, -0.0015, 0.0154))
-    rocker_v = _uv_chrome(translate_mesh(_slim_box(0.0036, 0.0115, 0.0026, 0.0005), 0.0765, -0.0015, 0.0154))
+    rocker_h = _uv_chrome(translate_mesh(_slim_box(0.0115, 0.0036, 0.0026, 0.0004), 0.0765, -0.0015, 0.0154))
+    rocker_v = _uv_chrome(translate_mesh(_slim_box(0.0036, 0.0115, 0.0026, 0.0004), 0.0765, -0.0015, 0.0154))
     # Lower curved 6-preset chrome trim rail
     trim_rail = _uv_chrome(translate_mesh(_slim_box(0.092, 0.0014, 0.0018, 0.0002), 0.0, -0.0168, 0.0150))
     trim_rail_b = _uv_chrome(translate_mesh(_slim_box(0.092, 0.0012, 0.0018, 0.0002), 0.0, -0.0226, 0.0150))
@@ -325,58 +335,79 @@ def forge_car_pioneer_oel() -> tuple[int, int]:
     mesh_chassis = merge_meshes([
         bench, pod_main, pod_brow, pod_lip, pod_cheek_l, pod_cheek_r, pod_collar,
         fascia_back, fascia_top, fascia_bot, fascia_l, fascia_r,
-        bz_t, bz_b, bz_l, bz_r, cyan_collar, rocker_h, rocker_v, trim_rail, trim_rail_b,
+        oel_rim, rocker_h, rocker_v, trim_rail, trim_rail_b,
     ])
     assert_ccw_outward(mesh_chassis, "car-pioneer-oel/mesh_chassis")
+    assert_ccw_outward(cyan_collar, "car-pioneer-oel/mesh_halo_emitter")
 
-    # Left pop-out rotary multi-control cylinder (r = 8.4 mm)
+    # Left pop-out rotary multi-control cylinder (r = 8.4 mm, 56-seg + 0.4 mm crown chamfer)
     cyl_prof = [
         (-0.0040, 0.0084),
         (0.0042, 0.0084),
-        (0.0056, 0.0074),
+        (0.0054, 0.0080),
+        (0.0058, 0.0076),
         (0.0058, 0.0058),
         (0.0052, 0.0022),
         (0.0054, 0.0),
     ]
-    knob_body = _uv_chrome(make_lathe_solid(cyl_prof, radial_segs=32, knurl_amp=0.00016, knurl_r_range=(0, 1)))
+    knob_body = _uv_chrome(make_lathe_solid(cyl_prof, radial_segs=56, knurl_amp=0.00016, knurl_r_range=(0, 1)))
     knob_pip = _uv_cyan_ring(translate_mesh(_slim_box(0.0012, 0.0026, 0.0010, 0.0001), 0.0, 0.0046, 0.0056))
     mesh_knob = merge_meshes([knob_body, knob_pip])
-    assert_ccw_outward(mesh_knob, "car-pioneer-oel/mesh_knob")
+    assert_ccw_outward(mesh_knob, "car-pioneer-oel/mesh_knob_cap")
 
     # Preset chiclet key (4.6 x 2.6 mm) & right DSP key (4.6 x 2.8 mm)
     p_body = _uv_chrome(_slim_box(0.0046, 0.0026, 0.0028, 0.0004))
     p_jwl = _uv_jewel(translate_mesh(_slim_box(0.0020, 0.0008, 0.0008, 0.0001), 0.0, 0.0006, 0.0015))
     mesh_preset = merge_meshes([p_body, p_jwl])
-    assert_ccw_outward(mesh_preset, "car-pioneer-oel/mesh_preset")
+    assert_ccw_outward(mesh_preset, "car-pioneer-oel/mesh_preset_key_cap")
 
     d_body = _uv_chrome(_slim_box(0.0046, 0.0028, 0.0028, 0.0004))
     d_jwl = _uv_jewel(translate_mesh(_slim_box(0.0020, 0.0009, 0.0008, 0.0001), 0.0, 0.0007, 0.0015))
     mesh_dsp_key = merge_meshes([d_body, d_jwl])
-    assert_ccw_outward(mesh_dsp_key, "car-pioneer-oel/mesh_dsp_key")
+    assert_ccw_outward(mesh_dsp_key, "car-pioneer-oel/mesh_dsp_key_cap")
 
-    # Exact 4:1 (96 x 24 mm) OEL display quad & gently cambered anti-reflective smoked glass
+    # Exact 4:1 (96 x 24 mm) OEL display quad & gently cambered anti-reflective smoked glass (odd segs_x=17!)
     mesh_oel = make_display_quad(0.096, 0.024, 0.0)
     assert_ccw_outward(mesh_oel, "car-pioneer-oel/mesh_oel")
-    mesh_glass = _make_curved_smoked_glass(0.098, 0.025, camber_z=0.0014, segs_x=16)
+    mesh_glass = remap_glass_safe_uv(_make_curved_smoked_glass(0.098, 0.025, camber_z=0.0014, segs_x=17))
     assert_ccw_outward(mesh_glass, "car-pioneer-oel/mesh_glass")
+
+    verify_uv_and_tilt_hygiene(
+        "car-pioneer-oel",
+        [
+            ("mesh_chassis", mesh_chassis, False),
+            ("mesh_halo_emitter", cyan_collar, True),
+            ("knob_body", knob_body, False),
+            ("knob_pip", knob_pip, True),
+            ("p_body", p_body, False),
+            ("p_jwl", p_jwl, True),
+            ("d_body", d_body, False),
+            ("d_jwl", d_jwl, True),
+            ("mesh_smoked_glass", mesh_glass, False),
+        ],
+        pre_tilt_screen=translate_mesh(mesh_oel, 0.0, -0.0015, 0.0114),
+        pre_tilt_glass=translate_mesh(mesh_glass, 0.0, -0.0015, 0.0144),
+    )
 
     meshes = [
         GlbMeshSpec("mesh_chassis", mesh_chassis, 0),
-        GlbMeshSpec("mesh_knob", mesh_knob, 1),
-        GlbMeshSpec("mesh_preset_key", mesh_preset, 1),
-        GlbMeshSpec("mesh_dsp_key", mesh_dsp_key, 1),
+        GlbMeshSpec("mesh_halo_emitter", cyan_collar, 1),
+        GlbMeshSpec("mesh_knob_cap", mesh_knob, 1),
+        GlbMeshSpec("mesh_preset_key_cap", mesh_preset, 1),
+        GlbMeshSpec("mesh_dsp_key_cap", mesh_dsp_key, 1),
         GlbMeshSpec("mesh_oel_display", mesh_oel, 2),
         GlbMeshSpec("mesh_smoked_glass", mesh_glass, 3),
     ]
 
     nodes = [
         GlbNodeSpec("Chassis_Main", 0, (0.0, 0.0, 0.0)),
-        GlbNodeSpec("Display_OEL", 4, (0.0, -0.0015, 0.0114)),
-        GlbNodeSpec("Glass_Front_Pane", 5, (0.0, -0.0015, 0.0144)),
-        GlbNodeSpec("Knob_Volume", 1, (-0.0725, 0.0025, 0.0182)),
-        GlbNodeSpec("Button_Dbfb", 3, (0.0600, 0.0075, 0.0158)),
-        GlbNodeSpec("Button_Surround", 3, (0.0600, -0.0095, 0.0158)),
-        *[GlbNodeSpec(f"Button_Memory_{i + 1}", 2, (px, -0.0198, 0.0158)) for i, px in enumerate(PRESET_XS)],
+        GlbNodeSpec("Halo_Ring_Emitter", 1, (0.0, 0.0, 0.0)),
+        GlbNodeSpec("Display_OEL", 5, (0.0, -0.0015, 0.0114)),
+        GlbNodeSpec("Glass_Front_Pane", 6, (0.0, -0.0015, 0.0144)),
+        GlbNodeSpec("Knob_Volume", 2, (-0.0725, 0.0025, 0.0182)),
+        GlbNodeSpec("Button_Dbfb", 4, (0.0600, 0.0075, 0.0158)),
+        GlbNodeSpec("Button_Surround", 4, (0.0600, -0.0095, 0.0158)),
+        *[GlbNodeSpec(f"Button_Memory_{i + 1}", 3, (px, -0.0198, 0.0158)) for i, px in enumerate(PRESET_XS)],
     ]
 
     mesh_tris = [ms.mesh.triangle_count for ms in meshes]

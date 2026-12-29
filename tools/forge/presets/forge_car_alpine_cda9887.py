@@ -27,14 +27,17 @@ from cad_lib.bevel_mesh import (
     make_chamfered_box,
     make_display_quad,
     make_lathe_solid,
+    make_recessed_bezel_rim,
     merge_meshes,
     offset_scale_uv,
+    remap_glass_safe_uv,
     remap_planar_uv_xy,
     rotate_mesh_y,
     translate_mesh,
 )
 from cad_lib.glb_exporter import GlbMaterialSpec, GlbMeshSpec, GlbNodeSpec, write_glb
 from cad_lib.pbr_baker import _encode_png_bytes, _height_to_normal_rg, _pack_rgba8, _value_noise
+from cad_lib.uv_linter import verify_uv_and_tilt_hygiene
 
 WING_BUTTONS = [
     ("Button_Source", -0.081, 0.0085),
@@ -294,67 +297,86 @@ def forge_car_alpine_cda9887() -> tuple[int, int]:
     trim_bot = _uv_silver(translate_mesh(_slim_box(0.176, 0.0014, 0.0020, 0.0002), 0.0, -0.0238, 0.0145))
     trim_mid = _uv_silver(translate_mesh(_slim_box(0.112, 0.0010, 0.0018, 0.0002), 0.030, -0.0115, 0.0147))
 
-    # Crisp inner Biolite OLED surround frame
-    bz_t = _uv_silver(translate_mesh(_slim_box(0.102, 0.0011, 0.0016, 0.00018), 0.030, 0.0152, 0.0146))
-    bz_b = _uv_silver(translate_mesh(_slim_box(0.102, 0.0011, 0.0016, 0.00018), 0.030, -0.0062, 0.0146))
-    bz_l = _uv_silver(translate_mesh(_slim_box(0.0012, 0.0225, 0.0016, 0.00018), -0.0204, 0.0045, 0.0146))
-    bz_r = _uv_silver(translate_mesh(_slim_box(0.0012, 0.0225, 0.0016, 0.00018), 0.0804, 0.0045, 0.0146))
+    # Crisp inner Biolite OLED surround frame with 0.4 mm chamfer
+    oel_rim = _uv_silver(
+        make_recessed_bezel_rim(0.0996, 0.0203, rim_w=0.0012, depth=0.0016, cx=0.030, cy=0.0045, cz=0.0146, chamfer=0.0004)
+    )
 
-    # Glowing ice-cyan acrylic ring collar framing the pop-out rotary encoder
+    # Glowing ice-cyan acrylic ring collar split into its own emitter mesh (56-seg)
     halo_prof = [(-0.0015, 0.0102), (0.0018, 0.0102), (0.0022, 0.0091), (0.0022, 0.0085), (-0.0015, 0.0085)]
-    halo_ring = _uv_ice_led(translate_mesh(make_lathe_solid(halo_prof, radial_segs=36), -0.040, 0.0015, 0.0148))
+    halo_ring = _uv_ice_led(translate_mesh(make_lathe_solid(halo_prof, radial_segs=56), -0.040, 0.0015, 0.0148))
     collar_prof = [(-0.0015, 0.0112), (0.0012, 0.0112), (0.0016, 0.0102), (0.0016, 0.0098), (-0.0015, 0.0098)]
-    outer_collar = _uv_silver(translate_mesh(make_lathe_solid(collar_prof, radial_segs=36), -0.040, 0.0015, 0.0146))
+    outer_collar = _uv_silver(translate_mesh(make_lathe_solid(collar_prof, radial_segs=56), -0.040, 0.0015, 0.0146))
 
     mesh_chassis = merge_meshes([
         bench, pod_main, pod_brow, pod_lip, pod_cheek_l, pod_cheek_r, pod_collar,
         fascia_back, f_top, f_bot, f_left, f_right,
-        cd_slot, trim_bot, trim_mid, bz_t, bz_b, bz_l, bz_r, halo_ring, outer_collar,
+        cd_slot, trim_bot, trim_mid, oel_rim, outer_collar,
     ])
     assert_ccw_outward(mesh_chassis, "car-alpine-cda9887/mesh_chassis")
+    assert_ccw_outward(halo_ring, "car-alpine-cda9887/mesh_halo_emitter")
 
-    # Iconic pop-out knurled rotary encoder with silver bezel cap & ice-cyan indicator pip
-    kv_prof = [(-0.0048, 0.0082), (0.0052, 0.0082), (0.0068, 0.0072), (0.0070, 0.0054), (0.0064, 0.0018), (0.0066, 0.0)]
-    kv_body = _uv_gunmetal(make_lathe_solid(kv_prof, radial_segs=36, knurl_amp=0.00020, knurl_r_range=(0, 1)))
-    kv_ring = _uv_silver(make_lathe_solid([(0.0052, 0.0072), (0.0069, 0.0068), (0.0069, 0.0061), (0.0052, 0.0063)], radial_segs=36))
+    # Iconic pop-out knurled rotary encoder (56-seg + 0.4 mm crown chamfer) with silver bezel cap & ice-cyan indicator pip
+    kv_prof = [(-0.0048, 0.0082), (0.0052, 0.0082), (0.0066, 0.0078), (0.0070, 0.0074), (0.0070, 0.0054), (0.0064, 0.0018), (0.0066, 0.0)]
+    kv_body = _uv_gunmetal(make_lathe_solid(kv_prof, radial_segs=56, knurl_amp=0.00020, knurl_r_range=(0, 1)))
+    kv_ring = _uv_silver(make_lathe_solid([(0.0052, 0.0072), (0.0069, 0.0068), (0.0069, 0.0061), (0.0052, 0.0063)], radial_segs=56))
     kv_pip = _uv_ice_led(translate_mesh(_slim_box(0.0012, 0.0026, 0.0010, 0.0001), 0.0, 0.0042, 0.0068))
     mesh_knob_vol = merge_meshes([kv_body, kv_ring, kv_pip])
-    assert_ccw_outward(mesh_knob_vol, "car-alpine-cda9887/mesh_knob_vol")
+    assert_ccw_outward(mesh_knob_vol, "car-alpine-cda9887/mesh_knob_vol_cap")
 
     # Angled left-wing backlit button (subtle Y-cant toward driver)
     wb_body = _uv_gunmetal(_slim_box(0.0052, 0.0036, 0.0030, 0.0004))
     wb_led = _uv_ice_led(translate_mesh(_slim_box(0.0030, 0.0007, 0.0008, 0.0001), 0.0, 0.0009, 0.0016))
     mesh_wing_btn = rotate_mesh_y(merge_meshes([wb_body, wb_led]), math.radians(-8.0))
-    assert_ccw_outward(mesh_wing_btn, "car-alpine-cda9887/mesh_wing_btn")
+    assert_ccw_outward(mesh_wing_btn, "car-alpine-cda9887/mesh_wing_btn_cap")
 
     # Bottom row sculpted preset key with active jewel pip
     pk_body = _uv_gunmetal(_slim_box(0.0070, 0.0032, 0.0028, 0.0004))
     pk_jwl = _uv_jewel(translate_mesh(_slim_box(0.0034, 0.0007, 0.0008, 0.0001), 0.0, 0.0007, 0.0015))
     mesh_preset_key = merge_meshes([pk_body, pk_jwl])
-    assert_ccw_outward(mesh_preset_key, "car-alpine-cda9887/mesh_preset_key")
+    assert_ccw_outward(mesh_preset_key, "car-alpine-cda9887/mesh_preset_key_cap")
 
-    # Recessed Biolite polymer-OLED display quad & anti-reflective glass pane
+    # Recessed Biolite polymer-OLED display quad & anti-reflective glass pane (safe glass UV)
     mesh_oel = offset_scale_uv(make_display_quad(0.100, 0.021, 0.0), 0.976, 0.936, 0.012, 0.032)
-    mesh_glass = make_display_quad(0.101, 0.0214, 0.0)
+    mesh_glass = remap_glass_safe_uv(make_display_quad(0.101, 0.0214, 0.0))
     assert_ccw_outward(mesh_oel, "car-alpine-cda9887/mesh_oel")
     assert_ccw_outward(mesh_glass, "car-alpine-cda9887/mesh_glass")
 
+    verify_uv_and_tilt_hygiene(
+        "car-alpine-cda9887",
+        [
+            ("mesh_chassis", mesh_chassis, False),
+            ("mesh_halo_emitter", halo_ring, True),
+            ("kv_body", merge_meshes([kv_body, kv_ring]), False),
+            ("kv_pip", kv_pip, True),
+            ("wb_body", wb_body, False),
+            ("wb_led", wb_led, True),
+            ("pk_body", pk_body, False),
+            ("pk_jwl", pk_jwl, True),
+            ("mesh_biolite_glass", mesh_glass, False),
+        ],
+        pre_tilt_screen=translate_mesh(mesh_oel, 0.030, 0.0045, 0.0116),
+        pre_tilt_glass=translate_mesh(mesh_glass, 0.030, 0.0045, 0.0144),
+    )
+
     meshes = [
         GlbMeshSpec("mesh_chassis", mesh_chassis, 0),
-        GlbMeshSpec("mesh_knob_vol", mesh_knob_vol, 0),
-        GlbMeshSpec("mesh_wing_btn", mesh_wing_btn, 0),
-        GlbMeshSpec("mesh_preset_key", mesh_preset_key, 0),
+        GlbMeshSpec("mesh_halo_emitter", halo_ring, 0),
+        GlbMeshSpec("mesh_knob_vol_cap", mesh_knob_vol, 0),
+        GlbMeshSpec("mesh_wing_btn_cap", mesh_wing_btn, 0),
+        GlbMeshSpec("mesh_preset_key_cap", mesh_preset_key, 0),
         GlbMeshSpec("mesh_biolite_oled", mesh_oel, 1),
         GlbMeshSpec("mesh_biolite_glass", mesh_glass, 2),
     ]
 
     nodes = [
         GlbNodeSpec("Chassis_Main", 0, (0.0, 0.0, 0.0)),
-        GlbNodeSpec("Display_Biolite", 4, (0.030, 0.0045, 0.0116)),
-        GlbNodeSpec("Glass_Biolite_Pane", 5, (0.030, 0.0045, 0.0144)),
-        GlbNodeSpec("Knob_Volume", 1, (-0.040, 0.0015, 0.0196)),
-        *[GlbNodeSpec(name, 2, (bx, by, 0.0162)) for name, bx, by in WING_BUTTONS],
-        *[GlbNodeSpec(f"Button_Memory_{i + 1}", 3, (px, -0.0185, 0.0162)) for i, px in enumerate(PRESET_XS)],
+        GlbNodeSpec("Halo_Ring_Emitter", 1, (0.0, 0.0, 0.0)),
+        GlbNodeSpec("Display_Biolite", 5, (0.030, 0.0045, 0.0116)),
+        GlbNodeSpec("Glass_Biolite_Pane", 6, (0.030, 0.0045, 0.0144)),
+        GlbNodeSpec("Knob_Volume", 2, (-0.040, 0.0015, 0.0196)),
+        *[GlbNodeSpec(name, 3, (bx, by, 0.0162)) for name, bx, by in WING_BUTTONS],
+        *[GlbNodeSpec(f"Button_Memory_{i + 1}", 4, (px, -0.0185, 0.0162)) for i, px in enumerate(PRESET_XS)],
     ]
 
     _assert_no_collider_overlap(meshes, nodes, "car-alpine-cda9887")

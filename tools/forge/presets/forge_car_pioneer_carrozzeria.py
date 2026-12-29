@@ -28,13 +28,16 @@ from cad_lib.bevel_mesh import (
     make_chamfered_box,
     make_display_quad,
     make_lathe_solid,
+    make_recessed_bezel_rim,
     merge_meshes,
     offset_scale_uv,
+    remap_glass_safe_uv,
     remap_planar_uv_xy,
     translate_mesh,
 )
 from cad_lib.glb_exporter import GlbMaterialSpec, GlbMeshSpec, GlbNodeSpec, write_glb
 from cad_lib.pbr_baker import _encode_png_bytes, _height_to_normal_rg, _pack_rgba8, _value_noise
+from cad_lib.uv_linter import verify_uv_and_tilt_hygiene
 
 
 def _utility_png(r: float, g: float, b: float, a: float, size: int = 16) -> bytes:
@@ -100,7 +103,15 @@ def _slim_box(w: float, h: float, d: float, bevel: float = 0.00035) -> MeshData:
 def _make_curved_smoked_glass(w: float, h: float, camber_z: float = 0.0024, segs_x: int = 16) -> MeshData:
     """Gently curved cylindrical smoked-acrylic front lens facing +Z with outward CCW normals."""
     hw, hh = w * 0.5, h * 0.5
-    us = np.linspace(0.0, 1.0, segs_x + 1, dtype=np.float32)
+    half = max(1, segs_x // 2)
+    if segs_x % 2 == 1 and half >= 2:
+        nx_1d = np.concatenate([
+            np.linspace(-1.0, -0.14, half + 1, dtype=np.float32),
+            np.linspace(0.14, 1.0, half + 1, dtype=np.float32),
+        ])
+        us = (nx_1d + 1.0) * 0.5
+    else:
+        us = np.linspace(0.0, 1.0, segs_x + 1, dtype=np.float32)
     vs = np.array([0.0, 1.0], dtype=np.float32)
     uu, vv = np.meshgrid(us, vs)
     nx = uu * 2.0 - 1.0
@@ -322,60 +333,74 @@ def forge_car_pioneer_carrozzeria() -> tuple[int, int]:
     fascia_l = _din_uv(translate_mesh(_slim_box(0.0380, 0.0400, 0.0046, 0.00012), -0.0710, 0.001, 0.0125))
     fascia_r = _din_uv(translate_mesh(_slim_box(0.0380, 0.0400, 0.0046, 0.00012), 0.0710, 0.001, 0.0125))
 
-    # Chrome accent bevels around VFD theater, MiniDisc slot, CD slot, and outer rotary dial collars
-    vfd_bz_t = _uv_chrome(translate_mesh(_slim_box(0.108, 0.0016, 0.0022, 0.0003), 0.0, 0.0210, 0.0150))
-    vfd_bz_b = _uv_chrome(translate_mesh(_slim_box(0.108, 0.0016, 0.0022, 0.0003), 0.0, -0.0190, 0.0150))
-    vfd_bz_l = _uv_chrome(translate_mesh(_slim_box(0.0016, 0.0416, 0.0022, 0.0003), -0.052, 0.001, 0.0150))
-    vfd_bz_r = _uv_chrome(translate_mesh(_slim_box(0.0016, 0.0416, 0.0022, 0.0003), 0.052, 0.001, 0.0150))
+    # Chrome accent bevels around VFD theater (0.4 mm diamond-cut chamfer), MiniDisc slot, CD slot, and outer rotary dial collars
+    vfd_rim = _uv_chrome(
+        make_recessed_bezel_rim(0.1024, 0.0384, rim_w=0.0016, depth=0.0022, cx=0.0, cy=0.001, cz=0.0150, chamfer=0.0004)
+    )
 
     md_trim = _uv_chrome(translate_mesh(_slim_box(0.078, 0.0011, 0.0016, 0.0002), 0.0, 0.0439, 0.0150))
     md_trim_b = _uv_chrome(translate_mesh(_slim_box(0.078, 0.0011, 0.0016, 0.0002), 0.0, 0.0381, 0.0150))
     cd_trim = _uv_chrome(translate_mesh(_slim_box(0.128, 0.0011, 0.0016, 0.0002), 0.0, -0.0401, 0.0150))
     cd_trim_b = _uv_chrome(translate_mesh(_slim_box(0.128, 0.0011, 0.0016, 0.0002), 0.0, -0.0449, 0.0150))
 
-    # Concentric spun chrome collars flanking the two rotary jog/volume cylinders
+    # Concentric spun chrome collars flanking the two rotary jog/volume cylinders (56-seg)
     collar_prof = [(-0.0015, 0.0128), (0.0015, 0.0128), (0.0022, 0.0114), (0.0022, 0.0102), (-0.0015, 0.0102)]
-    collar_l = _uv_chrome(translate_mesh(make_lathe_solid(collar_prof, radial_segs=32), -0.0715, 0.001, 0.0148))
-    collar_r = _uv_chrome(translate_mesh(make_lathe_solid(collar_prof, radial_segs=32), 0.0715, 0.001, 0.0148))
+    collar_l = _uv_chrome(translate_mesh(make_lathe_solid(collar_prof, radial_segs=56), -0.0715, 0.001, 0.0148))
+    collar_r = _uv_chrome(translate_mesh(make_lathe_solid(collar_prof, radial_segs=56), 0.0715, 0.001, 0.0148))
 
     mesh_chassis = merge_meshes([
         bench, pod_main, pod_brow, pod_lip, pod_cheek_l, pod_cheek_r, pod_collar,
         fascia_back, fascia_top, fascia_bot, fascia_l, fascia_r,
-        vfd_bz_t, vfd_bz_b, vfd_bz_l, vfd_bz_r,
+        vfd_rim,
         md_trim, md_trim_b, cd_trim, cd_trim_b, collar_l, collar_r,
     ])
     assert_ccw_outward(mesh_chassis, "car-pioneer-carrozzeria/mesh_chassis")
 
-    # Spun-metal rotary jog/volume cylinder with chamfered lip & recessed amber index pip
+    # Spun-metal rotary jog/volume cylinder (56-seg + 0.4 mm crown chamfer) with recessed amber index pip
     cyl_prof = [
         (-0.0048, 0.0105),
         (0.0025, 0.0105),
-        (0.0042, 0.0094),
+        (0.0042, 0.0101),
+        (0.0046, 0.0097),
         (0.0046, 0.0080),
         (0.0041, 0.0028),
         (0.0043, 0.0),
     ]
-    knob_body = _uv_chrome(make_lathe_solid(cyl_prof, radial_segs=36, knurl_amp=0.00018, knurl_r_range=(0, 1)))
+    knob_body = _uv_chrome(make_lathe_solid(cyl_prof, radial_segs=56, knurl_amp=0.00018, knurl_r_range=(0, 1)))
     knob_pip = _uv_amber_led(translate_mesh(_slim_box(0.0012, 0.0030, 0.0010, 0.0001), 0.0, 0.0062, 0.0045))
     mesh_spun_knob = merge_meshes([knob_body, knob_pip])
-    assert_ccw_outward(mesh_spun_knob, "car-pioneer-carrozzeria/mesh_spun_knob")
+    assert_ccw_outward(mesh_spun_knob, "car-pioneer-carrozzeria/mesh_spun_knob_cap")
 
     # Lower chrome DSP tactile pill with pinpoint jewel
-    pill_body = _uv_chrome(_slim_box(0.0060, 0.0032, 0.0030, 0.0005))
+    pill_body = _uv_chrome(_slim_box(0.0060, 0.0032, 0.0030, 0.0004))
     pill_jewel = _uv_jewel(translate_mesh(_slim_box(0.0022, 0.0009, 0.0008, 0.0001), 0.0, 0.0008, 0.0016))
     mesh_pill = merge_meshes([pill_body, pill_jewel])
-    assert_ccw_outward(mesh_pill, "car-pioneer-carrozzeria/mesh_pill")
+    assert_ccw_outward(mesh_pill, "car-pioneer-carrozzeria/mesh_dsp_pill_cap")
 
-    # Panoramic VFD display quad & gently curved smoked-acrylic glass lens
+    # Panoramic VFD display quad & gently curved smoked-acrylic glass lens (odd segs_x=17 aligns center normal to +Z!)
     mesh_vfd = make_display_quad(0.098, 0.036, 0.0)
     assert_ccw_outward(mesh_vfd, "car-pioneer-carrozzeria/mesh_vfd")
-    mesh_glass = _make_curved_smoked_glass(0.104, 0.040, camber_z=0.0024, segs_x=16)
+    mesh_glass = remap_glass_safe_uv(_make_curved_smoked_glass(0.104, 0.040, camber_z=0.0024, segs_x=17))
     assert_ccw_outward(mesh_glass, "car-pioneer-carrozzeria/mesh_glass")
+
+    verify_uv_and_tilt_hygiene(
+        "car-pioneer-carrozzeria",
+        [
+            ("mesh_chassis", mesh_chassis, False),
+            ("knob_body", knob_body, False),
+            ("knob_pip", knob_pip, True),
+            ("pill_body", pill_body, False),
+            ("pill_jewel", pill_jewel, True),
+            ("mesh_curved_glass", mesh_glass, False),
+        ],
+        pre_tilt_screen=translate_mesh(mesh_vfd, 0.0, 0.001, 0.0114),
+        pre_tilt_glass=translate_mesh(mesh_glass, 0.0, 0.001, 0.0144),
+    )
 
     meshes = [
         GlbMeshSpec("mesh_chassis", mesh_chassis, 0),
-        GlbMeshSpec("mesh_spun_knob", mesh_spun_knob, 1),
-        GlbMeshSpec("mesh_dsp_pill", mesh_pill, 1),
+        GlbMeshSpec("mesh_spun_knob_cap", mesh_spun_knob, 1),
+        GlbMeshSpec("mesh_dsp_pill_cap", mesh_pill, 1),
         GlbMeshSpec("mesh_vfd_display", mesh_vfd, 2),
         GlbMeshSpec("mesh_curved_glass", mesh_glass, 3),
     ]

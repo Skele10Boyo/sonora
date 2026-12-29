@@ -20,12 +20,15 @@ sys.path.insert(0, str(ROOT / "tools" / "forge"))
 from cad_lib.bevel_mesh import (
     MeshData,
     assert_ccw_outward,
+    clamp_non_emissive_uv,
     make_beveled_box,
     make_chamfered_box,
     make_display_quad,
     make_lathe_solid,
+    make_recessed_bezel_rim,
     merge_meshes,
     offset_scale_uv,
+    remap_glass_safe_uv,
     remap_planar_uv_xy,
     rotate_mesh_x,
     rotate_mesh_y,
@@ -33,6 +36,7 @@ from cad_lib.bevel_mesh import (
 )
 from cad_lib.glb_exporter import GlbMaterialSpec, GlbMeshSpec, GlbNodeSpec, write_glb
 from cad_lib.pbr_baker import _encode_png_bytes, _height_to_normal_rg, _pack_rgba8, _value_noise
+from cad_lib.uv_linter import verify_uv_and_tilt_hygiene
 
 
 def _utility_png(r: float, g: float, b: float, a: float, size: int = 16) -> bytes:
@@ -168,20 +172,20 @@ def _bake_ta_e2000_atlas(size: int = 1024) -> tuple[bytes, bytes]:
     return _encode_png_bytes(_pack_rgba8(r, g, b, rough)), _encode_png_bytes(_pack_rgba8(nx, ny, metal, ao))
 
 
-def _slim_box(w: float, h: float, d: float, bevel: float = 0.0006) -> MeshData:
+def _slim_box(w: float, h: float, d: float, bevel: float = 0.0004) -> MeshData:
     return make_chamfered_box(w, h, d, top_front_chamfer=bevel, bevel=bevel, segments=1)
 
 
 def _uv_jewel(m: MeshData) -> MeshData:
-    return offset_scale_uv(m, 0.08, 0.05, 0.02, 0.90)
+    return offset_scale_uv(m, 0.08, 0.04, 0.02, 0.905)
 
 
 def _uv_champ(m: MeshData) -> MeshData:
-    return offset_scale_uv(m, 0.10, 0.05, 0.16, 0.90)
+    return offset_scale_uv(m, 0.10, 0.04, 0.16, 0.905)
 
 
 def _uv_red_led(m: MeshData) -> MeshData:
-    return offset_scale_uv(m, 0.10, 0.05, 0.32, 0.90)
+    return offset_scale_uv(m, 0.08, 0.04, 0.33, 0.905)
 
 
 def _uv_slate(m: MeshData) -> MeshData:
@@ -208,36 +212,35 @@ def forge_hw_ta_e2000() -> tuple[int, int]:
     fascia = offset_scale_uv(remap_planar_uv_xy(fascia, -0.213, 0.213, -0.075, 0.075), 1.0, 0.5, 0.0, 0.0)
 
     # Lower concealment hinged door relief lip
-    door = _uv_champ(translate_mesh(_slim_box(0.318, 0.042, 0.0028, 0.0005), -0.044, -0.048, 0.0124))
+    door = _uv_champ(translate_mesh(_slim_box(0.318, 0.042, 0.0028, 0.0004), -0.044, -0.048, 0.0124))
 
-    # Wide central 5:1 graphic VFD bezel frame
+    # Wide central 5:1 graphic VFD bezel frame with 0.4 mm diamond-cut chamfer rim
     vfd_back = _uv_slate(translate_mesh(_slim_box(0.274, 0.058, 0.0012, 0.0002), -0.036, 0.026, 0.0122))
-    bz_t = _uv_slate(translate_mesh(_slim_box(0.284, 0.0045, 0.0055, 0.0005), -0.036, 0.0565, 0.0142))
-    bz_b = _uv_slate(translate_mesh(_slim_box(0.284, 0.0045, 0.0055, 0.0005), -0.036, -0.0045, 0.0142))
-    bz_l = _uv_slate(translate_mesh(_slim_box(0.0045, 0.065, 0.0055, 0.0005), -0.176, 0.026, 0.0142))
-    bz_r = _uv_slate(translate_mesh(_slim_box(0.0045, 0.065, 0.0055, 0.0005), 0.104, 0.026, 0.0142))
+    vfd_bezel = _uv_slate(
+        make_recessed_bezel_rim(0.275, 0.0565, rim_w=0.0045, depth=0.0055, cx=-0.036, cy=0.026, cz=0.0142, chamfer=0.0004)
+    )
 
     # Rear body (24 + 331 = 355 mm total depth)
     rear_body = _uv_slate(translate_mesh(make_beveled_box(0.422, 0.140, 0.331, 0.0020, segments=2), 0.0, -0.003, -0.1775))
 
     foot_prof = [(-0.009, 0.0), (-0.009, 0.022), (-0.005, 0.023), (0.005, 0.023), (0.009, 0.020), (0.009, 0.0)]
-    foot_b = _uv_slate(rotate_mesh_x(make_lathe_solid(foot_prof, radial_segs=18), math.pi * 0.5))
+    foot_b = _uv_slate(rotate_mesh_x(make_lathe_solid(foot_prof, radial_segs=48), math.pi * 0.5))
     feet = [translate_mesh(foot_b, fx, -0.079, fz) for fx in (-0.172, 0.172) for fz in (-0.044, -0.290)]
 
     plinth = _uv_slate(translate_mesh(make_beveled_box(0.820, 0.024, 0.555, 0.0025, segments=2), 0.0, -0.100, -0.162))
-    mesh_chassis = merge_meshes([fascia, door, vfd_back, bz_t, bz_b, bz_l, bz_r, rear_body, plinth, *feet])
+    mesh_chassis = merge_meshes([fascia, door, vfd_back, vfd_bezel, rear_body, plinth, *feet])
 
-    # Twin 22 mm high-gloss Honduras rosewood side cheeks (exact 470 x 150 x 355 mm)
+    # Twin 22 mm high-gloss Honduras rosewood side cheeks (clamped strictly below v=0.850)
     cheek_l = translate_mesh(make_beveled_box(0.022, 0.150, 0.355, 0.0022, segments=2), -0.224, 0.0, -0.1655)
     cheek_r = translate_mesh(make_beveled_box(0.022, 0.150, 0.355, 0.0022, segments=2), 0.224, 0.0, -0.1655)
-    mesh_rosewood = merge_meshes([cheek_l, cheek_r])
+    mesh_rosewood = clamp_non_emissive_uv(merge_meshes([cheek_l, cheek_r]), 0.016, 0.984, 0.016, 0.850)
 
-    # Gold/champagne trim: 1/4" headphone collar + rosewood side bolts + foot rings
+    # Gold/champagne trim: 1/4" headphone collar (48 segs) + rosewood side hex bolts (6-seg hex heads!)
     hp = _uv_champ(
         translate_mesh(
             make_lathe_solid(
-                [(-0.0025, 0.0040), (-0.0025, 0.0079), (0.0012, 0.0079), (0.0028, 0.0070), (0.0028, 0.0033), (-0.0020, 0.0033)],
-                radial_segs=22,
+                [(-0.0025, 0.0040), (-0.0025, 0.0079), (0.0012, 0.0079), (0.0024, 0.0075), (0.0028, 0.0070), (0.0028, 0.0033), (-0.0020, 0.0033)],
+                radial_segs=48,
             ),
             -0.186,
             -0.049,
@@ -253,7 +256,7 @@ def forge_hw_ta_e2000() -> tuple[int, int]:
             bolts.append(translate_mesh(bolt_l, -0.235, by, bz))
     mesh_trim = merge_meshes([hp, *bolts])
 
-    # Large lathe-turned champagne Master Volume cylinder (Ø 56 mm x 30 mm) with bored red LED pointer
+    # Large lathe-turned champagne Master Volume cylinder (Ø 56 mm x 30 mm, 60 segs, 0.4 mm diamond-cut chamfer)
     vol_body = _uv_champ(
         make_lathe_solid(
             [
@@ -261,25 +264,32 @@ def forge_hw_ta_e2000() -> tuple[int, int]:
                 (-0.015, 0.0290),
                 (-0.012, 0.0290),
                 (-0.010, 0.0278),
-                (0.011, 0.0276),
-                (0.013, 0.0260),
-                (0.0146, 0.0230),
+                (0.0146, 0.0276),
+                (0.0150, 0.0272),
                 (0.0150, 0.0190),
                 (0.0145, 0.0),
             ],
-            radial_segs=40,
-            knurl_amp=0.00045,
+            radial_segs=60,
+            knurl_amp=0.00040,
             knurl_r_range=(3, 4),
         )
     )
     vol_red = _uv_red_led(translate_mesh(_slim_box(0.0030, 0.0102, 0.0024, 0.0003), 0.0, 0.0165, 0.0146))
     mesh_vol = merge_meshes([vol_body, vol_red])
 
-    # 3-band Parametric EQ lathe-turned champagne rotary knobs
+    # 3-band Parametric EQ lathe-turned champagne rotary knobs (48 segs, 0.4 mm chamfer)
     peq_body = _uv_champ(
         make_lathe_solid(
-            [(-0.0095, 0.0), (-0.0095, 0.0118), (-0.006, 0.0114), (0.0065, 0.0110), (0.0085, 0.0098), (0.0095, 0.0082), (0.0092, 0.0)],
-            radial_segs=24,
+            [
+                (-0.0095, 0.0),
+                (-0.0095, 0.0118),
+                (-0.006, 0.0114),
+                (0.0091, 0.0110),
+                (0.0095, 0.0106),
+                (0.0095, 0.0082),
+                (0.0092, 0.0),
+            ],
+            radial_segs=48,
             knurl_amp=0.00025,
             knurl_r_range=(2, 3),
         )
@@ -288,25 +298,41 @@ def forge_hw_ta_e2000() -> tuple[int, int]:
     mesh_peq_knob = merge_meshes([peq_body, peq_pip])
 
     # Exposed Soundfield buttons with 1.5 mm active LED jewel
-    btn_body = _uv_champ(make_chamfered_box(0.025, 0.0095, 0.0095, 0.0014, 0.0005, segments=1))
+    btn_body = _uv_champ(make_chamfered_box(0.025, 0.0095, 0.0095, 0.0014, 0.0004, segments=1))
     btn_jewel = _uv_jewel(translate_mesh(_slim_box(0.0062, 0.0018, 0.0018, 0.0002), 0.0, 0.0026, 0.0049))
     mesh_btn = merge_meshes([btn_body, btn_jewel])
 
     mesh_vfd = make_display_quad(0.268, 0.0536, 0.0)
-    mesh_glass = _slim_box(0.278, 0.062, 0.0022, 0.0004)
+    mesh_glass = remap_glass_safe_uv(_slim_box(0.278, 0.062, 0.0022, 0.0004))
 
     meshes = [
         GlbMeshSpec("mesh_chassis", mesh_chassis, 0),
         GlbMeshSpec("mesh_rosewood_cheeks", mesh_rosewood, 1),
         GlbMeshSpec("mesh_champagne_trim", mesh_trim, 0),
-        GlbMeshSpec("mesh_master_volume", mesh_vol, 0),
-        GlbMeshSpec("mesh_peq_knob", mesh_peq_knob, 0),
-        GlbMeshSpec("mesh_soundfield_btn", mesh_btn, 0),
+        GlbMeshSpec("mesh_master_volume_emitter", mesh_vol, 0),
+        GlbMeshSpec("mesh_peq_knob_cap", mesh_peq_knob, 0),
+        GlbMeshSpec("mesh_soundfield_btn_cap", mesh_btn, 0),
         GlbMeshSpec("mesh_vfd_display", mesh_vfd, 2),
         GlbMeshSpec("mesh_vfd_glass", mesh_glass, 3),
     ]
     for ms in meshes:
         assert_ccw_outward(ms.mesh, f"hw-ta-e2000/{ms.name}")
+
+    verify_uv_and_tilt_hygiene(
+        "hw-ta-e2000",
+        [
+            ("mesh_chassis", mesh_chassis, False),
+            ("mesh_rosewood_cheeks", mesh_rosewood, False),
+            ("mesh_champagne_trim", mesh_trim, False),
+            ("vol_body", vol_body, False),
+            ("vol_red", vol_red, True),
+            ("peq_body", peq_body, False),
+            ("peq_pip", peq_pip, True),
+            ("btn_body", btn_body, False),
+            ("btn_jewel", btn_jewel, True),
+            ("mesh_vfd_glass", mesh_glass, False),
+        ],
+    )
 
     nodes = [
         GlbNodeSpec("Chassis_Main", 0, (0.0, 0.0, 0.0)),

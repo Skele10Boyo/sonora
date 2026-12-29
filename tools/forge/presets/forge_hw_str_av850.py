@@ -24,14 +24,17 @@ from cad_lib.bevel_mesh import (
     make_chamfered_box,
     make_display_quad,
     make_lathe_solid,
+    make_recessed_bezel_rim,
     merge_meshes,
     offset_scale_uv,
+    remap_glass_safe_uv,
     remap_planar_uv_xy,
     rotate_mesh_x,
     translate_mesh,
 )
 from cad_lib.glb_exporter import GlbMaterialSpec, GlbMeshSpec, GlbNodeSpec, write_glb
 from cad_lib.pbr_baker import _encode_png_bytes, _height_to_normal_rg, _pack_rgba8, _value_noise
+from cad_lib.uv_linter import verify_uv_and_tilt_hygiene
 
 
 def _utility_png(r: float, g: float, b: float, a: float, size: int = 16) -> bytes:
@@ -122,7 +125,7 @@ def _bake_str_av850_atlas(size: int = 1024) -> tuple[bytes, bytes]:
     h_all = np.where(bot, fbm * 0.22, h_metal)
 
     # [0.00..0.12, 0.89..0.96]: Reserved strictly for active green LED rectangular jewel
-    jewel_isl = (uu < 0.12) & (vv >= 0.89) & (vv < 0.96)
+    jewel_isl = (uu >= 0.01) & (uu < 0.11) & (vv >= 0.89) & (vv < 0.96)
     r = np.where(jewel_isl, 0.18, r)
     g = np.where(jewel_isl, 0.95, g)
     b = np.where(jewel_isl, 0.72, b)
@@ -130,8 +133,8 @@ def _bake_str_av850_atlas(size: int = 1024) -> tuple[bytes, bytes]:
     metal = np.where(jewel_isl, 0.0, metal)
     ao = np.where(jewel_isl, 1.0, ao)
 
-    # [0.16..0.30, 0.89..0.96]: Red 2 mm rectangular LED jewel island
-    red_isl = (uu >= 0.16) & (uu < 0.30) & (vv >= 0.89) & (vv < 0.96)
+    # [0.30..0.44, 0.89..0.96]: Red 2 mm rectangular LED jewel island (AMBER_UV)
+    red_isl = (uu >= 0.31) & (uu < 0.43) & (vv >= 0.89) & (vv < 0.96)
     r = np.where(red_isl, 1.0, r)
     g = np.where(red_isl, 0.22, g)
     b = np.where(red_isl, 0.10, b)
@@ -139,8 +142,8 @@ def _bake_str_av850_atlas(size: int = 1024) -> tuple[bytes, bytes]:
     metal = np.where(red_isl, 0.0, metal)
     ao = np.where(red_isl, 1.0, ao)
 
-    # [0.32..0.46, 0.89..0.96]: Cool-grey #8a9099 architectural rule strip island
-    grey_isl = (uu >= 0.32) & (uu < 0.46) & (vv >= 0.89) & (vv < 0.96)
+    # [0.48..0.62, 0.89..0.96]: Non-emissive cool-grey #8a9099 architectural rule strip island
+    grey_isl = (uu >= 0.48) & (uu < 0.62) & (vv >= 0.89) & (vv < 0.96)
     r = np.where(grey_isl, 0.54, r)
     g = np.where(grey_isl, 0.565, g)
     b = np.where(grey_isl, 0.60, b)
@@ -152,7 +155,7 @@ def _bake_str_av850_atlas(size: int = 1024) -> tuple[bytes, bytes]:
     return _encode_png_bytes(_pack_rgba8(r, g, b, rough)), _encode_png_bytes(_pack_rgba8(nx, ny, metal, ao))
 
 
-def _slim_box(w: float, h: float, d: float, bevel: float = 0.0005) -> MeshData:
+def _slim_box(w: float, h: float, d: float, bevel: float = 0.0004) -> MeshData:
     return make_chamfered_box(w, h, d, top_front_chamfer=bevel, bevel=bevel, segments=1)
 
 
@@ -161,15 +164,15 @@ def _uv_jewel(m: MeshData) -> MeshData:
 
 
 def _uv_red_led(m: MeshData) -> MeshData:
-    return offset_scale_uv(m, 0.10, 0.05, 0.18, 0.90)
+    return offset_scale_uv(m, 0.10, 0.05, 0.32, 0.90)
 
 
 def _uv_grey(m: MeshData) -> MeshData:
-    return offset_scale_uv(m, 0.10, 0.05, 0.34, 0.90)
+    return offset_scale_uv(m, 0.10, 0.05, 0.50, 0.90)
 
 
 def _uv_slate(m: MeshData) -> MeshData:
-    return offset_scale_uv(m, 0.50, 0.32, 0.48, 0.52)
+    return offset_scale_uv(m, 0.32, 0.30, 0.65, 0.54)
 
 
 def forge_hw_str_av850() -> tuple[int, int]:
@@ -187,23 +190,22 @@ def forge_hw_str_av850() -> tuple[int, int]:
 
     # Exact 430 x 135 x 345 mm flat 1987 architectural-grid fascia
     fascia = make_beveled_box(0.430, 0.135, 0.018, bevel=0.0010, segments=2)
-    fascia = offset_scale_uv(remap_planar_uv_xy(fascia, -0.215, 0.215, -0.0675, 0.0675), 1.0, 0.5, 0.0, 0.0)
+    fascia = offset_scale_uv(remap_planar_uv_xy(fascia, -0.215, 0.215, -0.0675, 0.0675), 0.984, 0.476, 0.008, 0.012)
 
-    # Flush VFD pocket bezel
+    # Flush VFD pocket bezel with 0.4 mm diamond-cut specular chamfer rim
     vfd_back = _uv_slate(translate_mesh(_slim_box(0.216, 0.057, 0.0012, 0.0002), -0.072, 0.018, 0.0092))
-    bz_t = _uv_slate(translate_mesh(_slim_box(0.224, 0.0040, 0.0040, 0.0004), -0.072, 0.048, 0.0108))
-    bz_b = _uv_slate(translate_mesh(_slim_box(0.224, 0.0040, 0.0040, 0.0004), -0.072, -0.012, 0.0108))
-    bz_l = _uv_slate(translate_mesh(_slim_box(0.0040, 0.064, 0.0040, 0.0004), -0.182, 0.018, 0.0108))
-    bz_r = _uv_slate(translate_mesh(_slim_box(0.0040, 0.064, 0.0040, 0.0004), 0.038, 0.018, 0.0108))
+    vfd_rim = _uv_slate(
+        make_recessed_bezel_rim(0.216, 0.056, rim_w=0.0040, depth=0.0040, cx=-0.072, cy=0.018, cz=0.0108, chamfer=0.0004)
+    )
 
     # Rear enclosure (18 + 327 = 345 mm total depth)
     rear_body = _uv_slate(translate_mesh(make_beveled_box(0.422, 0.128, 0.327, 0.0016, segments=2), 0.0, -0.002, -0.1725))
 
     foot_prof = [(-0.009, 0.0), (-0.009, 0.020), (-0.005, 0.021), (0.005, 0.021), (0.009, 0.018), (0.009, 0.0)]
-    foot_b = _uv_slate(rotate_mesh_x(make_lathe_solid(foot_prof, radial_segs=18), math.pi * 0.5))
+    foot_b = _uv_slate(rotate_mesh_x(make_lathe_solid(foot_prof, radial_segs=48), math.pi * 0.5))
     feet = [translate_mesh(foot_b, fx, -0.072, fz) for fx in (-0.170, 0.170) for fz in (-0.042, -0.282)]
     plinth = _uv_slate(translate_mesh(make_beveled_box(0.760, 0.024, 0.545, 0.0025, segments=2), 0.0, -0.093, -0.158))
-    mesh_chassis = merge_meshes([fascia, vfd_back, bz_t, bz_b, bz_l, bz_r, rear_body, plinth, *feet])
+    mesh_chassis = merge_meshes([fascia, vfd_back, vfd_rim, rear_body, plinth, *feet])
 
     # Crisp physical 1 mm raised cool-grey (#8a9099) architectural rule strips
     r_top = _uv_grey(translate_mesh(_slim_box(0.412, 0.0012, 0.0012, 0.0001), 0.0, 0.056, 0.0095))
@@ -231,14 +233,31 @@ def forge_hw_str_av850() -> tuple[int, int]:
     mesh_inp_tile = merge_meshes([inp_body, inp_led])
 
     mesh_vfd = make_display_quad(0.212, 0.053, 0.0)
-    mesh_glass = _slim_box(0.218, 0.058, 0.0018, 0.0003)
+    mesh_glass = remap_glass_safe_uv(make_display_quad(0.218, 0.058, 0.0))
+
+    verify_uv_and_tilt_hygiene(
+        "hw-str-av850",
+        [
+            ("mesh_chassis", mesh_chassis, False),
+            ("mesh_arch_rules", mesh_rules, False),
+            ("vol_tile_body", merge_meshes([vol_tile_body, vol_tile_rim]), False),
+            ("vol_tile_jewel", vol_tile_jewel, True),
+            ("ctrl_body", merge_meshes([ctrl_body, ctrl_rim]), False),
+            ("ctrl_jewel", ctrl_jewel, True),
+            ("inp_body", inp_body, False),
+            ("inp_led", inp_led, True),
+            ("mesh_vfd_glass", mesh_glass, False),
+        ],
+        pre_tilt_screen=translate_mesh(mesh_vfd, -0.072, 0.018, 0.0102),
+        pre_tilt_glass=translate_mesh(mesh_glass, -0.072, 0.018, 0.0124),
+    )
 
     meshes = [
         GlbMeshSpec("mesh_chassis", mesh_chassis, 0),
         GlbMeshSpec("mesh_arch_rules", mesh_rules, 0),
-        GlbMeshSpec("mesh_vol_tile", mesh_vol_tile, 0),
-        GlbMeshSpec("mesh_ctrl_tile", mesh_ctrl_tile, 0),
-        GlbMeshSpec("mesh_inp_tile", mesh_inp_tile, 0),
+        GlbMeshSpec("mesh_vol_tile_cap", mesh_vol_tile, 0),
+        GlbMeshSpec("mesh_ctrl_tile_cap", mesh_ctrl_tile, 0),
+        GlbMeshSpec("mesh_inp_tile_cap", mesh_inp_tile, 0),
         GlbMeshSpec("mesh_vfd_display", mesh_vfd, 1),
         GlbMeshSpec("mesh_vfd_glass", mesh_glass, 2),
     ]

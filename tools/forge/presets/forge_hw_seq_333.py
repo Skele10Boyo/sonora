@@ -24,12 +24,15 @@ sys.path.insert(0, str(ROOT / "tools" / "forge"))
 from cad_lib.bevel_mesh import (
     MeshData,
     assert_ccw_outward,
+    clamp_non_emissive_uv,
     make_beveled_box,
     make_chamfered_box,
     make_display_quad,
     make_lathe_solid,
+    make_recessed_bezel_rim,
     merge_meshes,
     offset_scale_uv,
+    remap_glass_safe_uv,
     remap_planar_uv_xy,
     rotate_mesh_x,
     rotate_mesh_y,
@@ -37,6 +40,7 @@ from cad_lib.bevel_mesh import (
 )
 from cad_lib.glb_exporter import GlbMaterialSpec, GlbMeshSpec, GlbNodeSpec, write_glb
 from cad_lib.pbr_baker import _encode_png_bytes, _height_to_normal_rg, _pack_rgba8, _value_noise
+from cad_lib.uv_linter import verify_uv_and_tilt_hygiene
 
 
 def _utility_png(r: float, g: float, b: float, a: float, size: int = 16) -> bytes:
@@ -244,34 +248,33 @@ def forge_hw_seq_333() -> tuple[int, int]:
     # Inset front fascia UV strictly inside [0.008..0.992, 0.012..0.488] to prevent wrap bleed
     fascia = offset_scale_uv(fascia, 0.984, 0.476, 0.008, 0.012)
 
-    # Recessed 1280x256 dual-chamber VFD pocket & bezel bars
+    # Recessed 1280x256 dual-chamber VFD pocket with 0.4 mm diamond-cut specular chamfer rim
     vfd_back = _uv_slate(translate_mesh(_slim_box(0.246, 0.050, 0.0012, 0.0002), -0.062, 0.008, 0.0102))
-    bz_t = _uv_slate(translate_mesh(_slim_box(0.256, 0.0040, 0.0052, 0.0004), -0.062, 0.034, 0.0120))
-    bz_b = _uv_slate(translate_mesh(_slim_box(0.256, 0.0040, 0.0052, 0.0004), -0.062, -0.018, 0.0120))
-    bz_l = _uv_slate(translate_mesh(_slim_box(0.0045, 0.056, 0.0052, 0.0004), -0.188, 0.008, 0.0120))
-    bz_r = _uv_slate(translate_mesh(_slim_box(0.0045, 0.056, 0.0052, 0.0004), 0.064, 0.008, 0.0120))
+    vfd_rim = _uv_slate(
+        make_recessed_bezel_rim(0.247, 0.048, rim_w=0.0042, depth=0.0052, cx=-0.062, cy=0.008, cz=0.0120, chamfer=0.0004)
+    )
 
     # Rear enclosure (20 + 310 = 330 mm total depth)
     rear_body = _uv_slate(translate_mesh(make_beveled_box(0.422, 0.107, 0.310, 0.0020, segments=2), 0.0, -0.002, -0.165))
 
     foot_prof = [(-0.008, 0.0), (-0.008, 0.021), (-0.004, 0.022), (0.004, 0.022), (0.008, 0.019), (0.008, 0.0)]
-    foot_b = _uv_slate(rotate_mesh_x(make_lathe_solid(foot_prof, radial_segs=18), math.pi * 0.5))
+    foot_b = _uv_slate(rotate_mesh_x(make_lathe_solid(foot_prof, radial_segs=48), math.pi * 0.5))
     feet = [translate_mesh(foot_b, fx, -0.0615, fz) for fx in (-0.172, 0.172) for fz in (-0.042, -0.268)]
 
     plinth = _uv_slate(translate_mesh(make_beveled_box(0.800, 0.024, 0.540, 0.0025, segments=2), 0.0, -0.0815, -0.155))
-    mesh_chassis = merge_meshes([fascia, vfd_back, bz_t, bz_b, bz_l, bz_r, rear_body, plinth, *feet])
+    mesh_chassis = merge_meshes([fascia, vfd_back, vfd_rim, rear_body, plinth, *feet])
 
-    # Bolted 22 mm high-gloss Honduras rosewood side cheeks (exact 470 x 115 x 330 mm envelope)
+    # Bolted 22 mm high-gloss Honduras rosewood side cheeks (exact 470 x 115 x 330 mm envelope, UVs clamped below v=0.850)
     cheek_l = translate_mesh(make_beveled_box(0.022, 0.115, 0.330, 0.0020, segments=2), -0.224, 0.0, -0.155)
     cheek_r = translate_mesh(make_beveled_box(0.022, 0.115, 0.330, 0.0020, segments=2), 0.224, 0.0, -0.155)
-    mesh_rosewood = merge_meshes([cheek_l, cheek_r])
+    mesh_rosewood = clamp_non_emissive_uv(merge_meshes([cheek_l, cheek_r]), 0.016, 0.984, 0.016, 0.850)
 
-    # Gold ES trim: pin-stripe inlays, 8 hex side bolts, gold 1/4" headphone collar, front foot rings
+    # Gold ES trim: pin-stripe inlays, 8 hex side bolts (6-seg), gold 1/4" headphone collar (48-seg), front foot rings (48-seg)
     rule_t = _uv_gold(translate_mesh(_slim_box(0.408, 0.0014, 0.0014, 0.0002), 0.0, 0.047, 0.0104))
     rule_b = _uv_gold(translate_mesh(_slim_box(0.408, 0.0014, 0.0014, 0.0002), 0.0, -0.046, 0.0104))
     hp = _uv_gold(
         translate_mesh(
-            make_lathe_solid([(-0.002, 0.0038), (-0.002, 0.0072), (0.0015, 0.0072), (0.0026, 0.0064), (0.0026, 0.0032)], radial_segs=20),
+            make_lathe_solid([(-0.002, 0.0038), (-0.002, 0.0072), (0.0015, 0.0072), (0.0026, 0.0064), (0.0026, 0.0032)], radial_segs=48),
             -0.184, -0.036, 0.0124,
         )
     )
@@ -279,7 +282,7 @@ def forge_hw_seq_333() -> tuple[int, int]:
     bolt_l = rotate_mesh_y(bolt_r, math.pi)
     bolts = [translate_mesh(bolt_r, 0.235, by, bz) for by in (-0.028, 0.028) for bz in (-0.042, -0.268)]
     bolts += [translate_mesh(bolt_l, -0.235, by, bz) for by in (-0.028, 0.028) for bz in (-0.042, -0.268)]
-    ring_b = _uv_gold(rotate_mesh_x(make_lathe_solid([(-0.0018, 0.0216), (-0.0018, 0.0228), (0.0018, 0.0228), (0.0018, 0.0216)], radial_segs=20), math.pi * 0.5))
+    ring_b = _uv_gold(rotate_mesh_x(make_lathe_solid([(-0.0018, 0.0216), (-0.0018, 0.0228), (0.0018, 0.0228), (0.0018, 0.0216)], radial_segs=48), math.pi * 0.5))
     f_rings = [translate_mesh(ring_b, fx, -0.063, -0.042) for fx in (-0.172, 0.172)]
     mesh_gold = merge_meshes([rule_t, rule_b, hp, *bolts, *f_rings])
 
@@ -290,19 +293,35 @@ def forge_hw_seq_333() -> tuple[int, int]:
     mesh_key = merge_meshes([key_body, key_gold, key_jewel])
 
     # Decorative power / indicator badge left edge
-    pwr_body = _uv_slate(_slim_box(0.016, 0.010, 0.007, 0.0005))
+    pwr_body = _uv_slate(_slim_box(0.016, 0.010, 0.007, 0.0004))
     pwr_led = _uv_amber_led(translate_mesh(_slim_box(0.004, 0.0015, 0.0012, 0.0001), 0.0, 0.0028, 0.0036))
     mesh_pwr = merge_meshes([pwr_body, pwr_led])
 
     mesh_vfd = make_display_quad(0.240, 0.046, 0.0)
-    mesh_glass = _slim_box(0.248, 0.052, 0.0020, 0.0003)
+    mesh_glass = remap_glass_safe_uv(make_display_quad(0.248, 0.052, 0.0))
+
+    verify_uv_and_tilt_hygiene(
+        "hw-seq-333",
+        [
+            ("mesh_chassis", mesh_chassis, False),
+            ("mesh_rosewood_cheeks", mesh_rosewood, False),
+            ("mesh_es_gold_trim", mesh_gold, False),
+            ("key_body", merge_meshes([key_body, key_gold]), False),
+            ("key_jewel", key_jewel, True),
+            ("pwr_body", pwr_body, False),
+            ("pwr_led", pwr_led, True),
+            ("mesh_vfd_glass", mesh_glass, False),
+        ],
+        pre_tilt_screen=translate_mesh(mesh_vfd, -0.062, 0.008, 0.0114),
+        pre_tilt_glass=translate_mesh(mesh_glass, -0.062, 0.008, 0.0138),
+    )
 
     meshes = [
         GlbMeshSpec("mesh_chassis", mesh_chassis, 0),
         GlbMeshSpec("mesh_rosewood_cheeks", mesh_rosewood, 1),
         GlbMeshSpec("mesh_es_gold_trim", mesh_gold, 2),
-        GlbMeshSpec("mesh_keypad_btn", mesh_key, 0),
-        GlbMeshSpec("mesh_power_btn", mesh_pwr, 0),
+        GlbMeshSpec("mesh_keypad_btn_cap", mesh_key, 0),
+        GlbMeshSpec("mesh_power_btn_cap", mesh_pwr, 0),
         GlbMeshSpec("mesh_vfd_display", mesh_vfd, 3),
         GlbMeshSpec("mesh_vfd_glass", mesh_glass, 4),
     ]

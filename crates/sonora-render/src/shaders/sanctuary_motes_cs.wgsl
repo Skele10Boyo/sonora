@@ -15,7 +15,13 @@ struct DustMote {
 
 struct SanctuaryUniform {
     dt_and_time: vec4<f32>, // [dt_sec, elapsed_sec, warmth_01, harmonic_sustain]
+    tuning: vec4<f32>,      // [exposure_ev, user_warmth_01, beam_scatter, 0.0]
 };
+
+fn safe_fin(v: f32) -> f32 {
+    if (!(v == v) || abs(v) > 1.0e4) { return 0.0; }
+    return v;
+}
 
 @group(0) @binding(0) var<uniform> u_audio: SonoraAudioUniform;
 @group(0) @binding(1) var t_audio_data: texture_2d<f32>;
@@ -42,16 +48,17 @@ fn cs_advect_motes(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (i >= arrayLength(&motes_rw)) { return; }
 
     var m = motes_rw[i];
-    let dt = clamp(u_sanc_cs.dt_and_time.x, 0.001, 0.05);
-    let t = u_sanc_cs.dt_and_time.y;
-    let harm = clamp(u_audio.spectral_energy.z, 0.0, 1.0);
-    let transient = clamp(u_audio.ballistics.x, 0.0, 1.0);
+    let dt = clamp(safe_fin(u_sanc_cs.dt_and_time.x), 0.001, 0.05);
+    let t = safe_fin(u_sanc_cs.dt_and_time.y);
+    let harm = clamp(safe_fin(u_audio.spectral_energy.z), 0.0, 1.0);
+    let transient = clamp(safe_fin(u_audio.ballistics.x), 0.0, 1.0);
+    let scatter = clamp(safe_fin(u_sanc_cs.tuning.z), 0.25, 1.80);
 
     var p = m.pos_size.xyz;
     let seed = m.vel_seed.w;
     let curl = curl_noise(p + vec3<f32>(seed * 3.1, seed * 1.7, seed * 2.3), t);
     let acoustic_lift = vec3<f32>(
-        sin(t * 1.3 + seed * 12.0) * 0.06 * transient,
+        sin(t * 1.3 + seed * 12.0) * 0.06 * transient * scatter,
         0.045 + 0.08 * harm,
         cos(t * 0.9 + seed * 9.0) * 0.04 * harm,
     );

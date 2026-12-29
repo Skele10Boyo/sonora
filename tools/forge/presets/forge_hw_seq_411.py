@@ -26,14 +26,17 @@ from cad_lib.bevel_mesh import (
     make_chamfered_box,
     make_display_quad,
     make_lathe_solid,
+    make_recessed_bezel_rim,
     merge_meshes,
     offset_scale_uv,
+    remap_glass_safe_uv,
     remap_planar_uv_xy,
     rotate_mesh_x,
     translate_mesh,
 )
 from cad_lib.glb_exporter import GlbMaterialSpec, GlbMeshSpec, GlbNodeSpec, write_glb
 from cad_lib.pbr_baker import _encode_png_bytes, _height_to_normal_rg, _pack_rgba8, _value_noise
+from cad_lib.uv_linter import verify_uv_and_tilt_hygiene
 
 
 def _utility_png(r: float, g: float, b: float, a: float, size: int = 16) -> bytes:
@@ -222,29 +225,26 @@ def forge_hw_seq_411() -> tuple[int, int]:
     fascia = make_chamfered_box(0.430, 0.105, 0.018, top_front_chamfer=0.006, bevel=0.0012, segments=2)
     fascia = offset_scale_uv(remap_planar_uv_xy(fascia, -0.215, 0.215, -0.0525, 0.0525), 0.984, 0.476, 0.008, 0.012)
 
-    # Central recessed VFD window pocket (128 x 46 mm)
+    # Central recessed VFD window pocket (128 x 46 mm) with 0.4 mm diamond-cut specular chamfer rim
     vfd_back = _uv_slate(translate_mesh(_slim_box(0.132, 0.050, 0.0012, 0.0002), 0.0, 0.012, 0.0092))
-    bz_t = _uv_slate(translate_mesh(_slim_box(0.140, 0.0038, 0.0052, 0.0004), 0.0, 0.038, 0.0110))
-    bz_b = _uv_slate(translate_mesh(_slim_box(0.140, 0.0038, 0.0052, 0.0004), 0.0, -0.014, 0.0110))
-    bz_l = _uv_slate(translate_mesh(_slim_box(0.0040, 0.056, 0.0052, 0.0004), -0.068, 0.012, 0.0110))
-    bz_r = _uv_slate(translate_mesh(_slim_box(0.0040, 0.056, 0.0052, 0.0004), 0.068, 0.012, 0.0110))
+    vfd_rim = _uv_slate(
+        make_recessed_bezel_rim(0.132, 0.048, rim_w=0.0040, depth=0.0052, cx=0.0, cy=0.012, cz=0.0110, chamfer=0.0004)
+    )
 
     # Rear body (18 + 257 = 275 mm total depth)
     rear_body = _uv_slate(translate_mesh(make_beveled_box(0.424, 0.098, 0.257, 0.0018, segments=2), 0.0, -0.002, -0.137))
-    foot_b = _uv_slate(rotate_mesh_x(make_lathe_solid([(-0.006, 0.0), (-0.006, 0.018), (0.006, 0.018), (0.006, 0.0)], radial_segs=16), math.pi * 0.5))
+    foot_b = _uv_slate(rotate_mesh_x(make_lathe_solid([(-0.006, 0.0), (-0.006, 0.018), (0.006, 0.018), (0.006, 0.0)], radial_segs=48), math.pi * 0.5))
     feet = [translate_mesh(foot_b, fx, -0.055, fz) for fx in (-0.172, 0.172) for fz in (-0.038, -0.228)]
     plinth = _uv_slate(translate_mesh(make_beveled_box(0.780, 0.022, 0.500, 0.0025, segments=2), 0.0, -0.072, -0.130))
-    mesh_chassis = merge_meshes([fascia, vfd_back, bz_t, bz_b, bz_l, bz_r, rear_body, plinth, *feet])
+    mesh_chassis = merge_meshes([fascia, vfd_back, vfd_rim, rear_body, plinth, *feet])
 
-    # Sculpted 3D brushed-metal grooved fader cap (instanced 14x) + separate LED jewel mesh batch
+    # Sculpted 3D brushed-metal grooved fader cap (instanced 14x) with inset glowing red-amber center pointer LED jewel
     # Note: width 7.6mm, height 11.5mm so 19.5mm pitch leaves 11.9mm gap (> 8mm padded AABB clearance)
     cap_base = _uv_cap_metal(make_chamfered_box(0.0076, 0.0115, 0.0065, 0.0012, 0.0004, segments=1))
     cap_lip_t = _uv_cap_metal(translate_mesh(_slim_box(0.0074, 0.0020, 0.0022, 0.0003), 0.0, 0.0040, 0.0038))
     cap_lip_b = _uv_cap_metal(translate_mesh(_slim_box(0.0074, 0.0020, 0.0022, 0.0003), 0.0, -0.0040, 0.0038))
-    mesh_fader_cap = merge_meshes([cap_base, cap_lip_t, cap_lip_b])
-
-    # Bright inset glowing red-amber center pointer LED jewel (instanced 14x moving with each cap)
-    mesh_fader_led = _uv_red_led(translate_mesh(_slim_box(0.0064, 0.0022, 0.0018, 0.0002), 0.0, 0.0, 0.0038))
+    cap_led = _uv_red_led(translate_mesh(_slim_box(0.0066, 0.0024, 0.0020, 0.0002), 0.0, 0.0, 0.0040))
+    cap_with_led = merge_meshes([cap_base, cap_lip_t, cap_lip_b, cap_led])
 
     # Central function pads (BYPASS / FLAT)
     pad_body = _uv_slate(make_chamfered_box(0.018, 0.0065, 0.0078, 0.0008, 0.0004, segments=1))
@@ -252,13 +252,26 @@ def forge_hw_seq_411() -> tuple[int, int]:
     mesh_pad = merge_meshes([pad_body, pad_jewel])
 
     mesh_vfd = make_display_quad(0.128, 0.044, 0.0)
-    mesh_glass = _slim_box(0.136, 0.050, 0.0018, 0.0003)
+    mesh_glass = remap_glass_safe_uv(make_display_quad(0.136, 0.050, 0.0))
+
+    verify_uv_and_tilt_hygiene(
+        "hw-seq-411",
+        [
+            ("mesh_chassis", mesh_chassis, False),
+            ("cap_body", merge_meshes([cap_base, cap_lip_t, cap_lip_b]), False),
+            ("cap_led", cap_led, True),
+            ("pad_body", pad_body, False),
+            ("pad_jewel", pad_jewel, True),
+            ("mesh_vfd_glass", mesh_glass, False),
+        ],
+        pre_tilt_screen=translate_mesh(mesh_vfd, 0.0, 0.012, 0.0104),
+        pre_tilt_glass=translate_mesh(mesh_glass, 0.0, 0.012, 0.0126),
+    )
 
     meshes = [
         GlbMeshSpec("mesh_chassis", mesh_chassis, 0),
-        GlbMeshSpec("mesh_fader_cap", mesh_fader_cap, 1),
-        GlbMeshSpec("mesh_fader_led", mesh_fader_led, 2),
-        GlbMeshSpec("mesh_function_pad", mesh_pad, 0),
+        GlbMeshSpec("mesh_fader_cap", cap_with_led, 1),
+        GlbMeshSpec("mesh_function_pad_cap", mesh_pad, 0),
         GlbMeshSpec("mesh_vfd_display", mesh_vfd, 3),
         GlbMeshSpec("mesh_vfd_glass", mesh_glass, 4),
     ]
@@ -267,49 +280,11 @@ def forge_hw_seq_411() -> tuple[int, int]:
 
     nodes = [
         GlbNodeSpec("Chassis_Main", 0, (0.0, 0.0, 0.0)),
-        GlbNodeSpec("Display_VFD", 4, (0.0, 0.012, 0.0104)),
-        GlbNodeSpec("Glass_VFD_Pane", 5, (0.0, 0.012, 0.0126)),
-        GlbNodeSpec("Button_Bypass", 3, (-0.026, -0.032, 0.0122)),
-        GlbNodeSpec("Button_Flat", 3, (0.026, -0.032, 0.0122)),
-    ]
-
-    # 14 articulated named 3D fader caps (Fader_L0..L6, Fader_R0..R6) + child LED jewels
-    # Parented transform isn't used in glb_scene control matching; store LED jewel as child node inside cap?
-    # Wait: glb_exporter writes flat nodes! Embed the glowing LED directly inside a multi-material mesh?
-    # Even simpler and O(1) without extra nodes: make the glowing LED tip part of mesh_fader_cap with emissive
-    # material OR keep a dedicated node. Checking glb_scene: child nodes inherit parent_world only at load time,
-    # NOT on set_node_translation. So merging LED jewel directly into mesh_fader_cap using atlas_ar/led_isl
-    # guarantees the red LED ALWAYS rides with the sliding fader cap!
-    cap_with_led = merge_meshes([
-        cap_base,
-        cap_lip_t,
-        cap_lip_b,
-        _uv_red_led(translate_mesh(_slim_box(0.0066, 0.0024, 0.0020, 0.0002), 0.0, 0.0, 0.0040)),
-    ])
-    meshes[1] = GlbMeshSpec("mesh_fader_cap", cap_with_led, 2)
-    assert_ccw_outward(meshes[1].mesh, "hw-seq-411/mesh_fader_cap_with_led")
-
-    # Wait: if mesh 1 uses material 2 (emissive=2.2), the whole brushed cap would glow red!
-    # Fix: keep mesh_fader_cap on material 1 (metallic titanium, non-emissive) with the UV red-amber
-    # pointer island painted bright glowing red-orange, plus keep mesh_fader_led only for static slot accents,
-    # OR let pbr.wgsl light the red jewel via its bright albedo (1.0, 0.22, 0.06) and low roughness (0.04).
-    # Revert meshes[1] to material 1 (metallic brushed metal + bright red-amber glossy jewel island)
-    # and drop unused mesh_fader_led so there are 5 tight draw calls.
-    meshes = [
-        GlbMeshSpec("mesh_chassis", mesh_chassis, 0),
-        GlbMeshSpec("mesh_fader_cap", cap_with_led, 1),
-        GlbMeshSpec("mesh_function_pad", mesh_pad, 0),
-        GlbMeshSpec("mesh_vfd_display", mesh_vfd, 3),
-        GlbMeshSpec("mesh_vfd_glass", mesh_glass, 4),
-    ]
-    nodes = [
-        GlbNodeSpec("Chassis_Main", 0, (0.0, 0.0, 0.0)),
         GlbNodeSpec("Display_VFD", 3, (0.0, 0.012, 0.0104)),
         GlbNodeSpec("Glass_VFD_Pane", 4, (0.0, 0.012, 0.0126)),
         GlbNodeSpec("Button_Bypass", 2, (-0.026, -0.032, 0.0122)),
         GlbNodeSpec("Button_Flat", 2, (0.026, -0.032, 0.0122)),
     ]
-    _ = mesh_fader_led
 
     for i, sx in enumerate(LEFT_SLOTS_X):
         nodes.append(GlbNodeSpec(f"Fader_L{i}", 1, (sx, 0.003, 0.0145)))

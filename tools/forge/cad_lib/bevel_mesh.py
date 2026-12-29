@@ -147,21 +147,22 @@ def make_beveled_box(width: float, height: float, depth: float, bevel: float = 0
     return MeshData(pos, nrm, tan, uv, idx)
 
 
-def make_beveled_knob(radius: float = 0.022, depth: float = 0.026, radial_segs: int = 36, knurl_amp: float = 0.00055) -> MeshData:
-    """Builds a lathe-turned aluminum rotary knob along +Z with 3-segment front bevel and micro-knurling."""
-    bevel = min(0.0014, radius * 0.14, depth * 0.25)
+def make_beveled_knob(radius: float = 0.022, depth: float = 0.026, radial_segs: int = 56, knurl_amp: float = 0.00055) -> MeshData:
+    """Builds a lathe-turned aluminum rotary knob along +Z with 0.4 mm diamond-cut crown chamfer and micro-knurling."""
+    chamfer = min(0.0004, radius * 0.10, depth * 0.20)
+    r_outer = radius * 0.96
     # (z, r) profile from rear (-depth/2) to front center (+depth/2)
     profile = [
         (-depth * 0.5, 0.0),
         (-depth * 0.5, radius * 1.02),
-        (-depth * 0.5 + 0.002, radius * 1.02),
-        (-depth * 0.5 + 0.003, radius * 0.96),
-        (depth * 0.5 - bevel, radius * 0.96),
-        (depth * 0.5 - bevel * 0.55, radius * 0.94),
-        (depth * 0.5 - bevel * 0.20, radius * 0.89),
-        (depth * 0.5, radius * 0.82),
-        (depth * 0.5 - 0.0005, radius * 0.30),
-        (depth * 0.5 - 0.0008, 0.0),
+        (-depth * 0.5 + 0.0018, radius * 1.02),
+        (-depth * 0.5 + 0.0026, r_outer),
+        (depth * 0.5 - chamfer, r_outer),
+        (depth * 0.5, r_outer - chamfer),
+        (depth * 0.5, radius * 0.80),
+        (depth * 0.5 - 0.0004, radius * 0.72),
+        (depth * 0.5 - 0.00045, radius * 0.28),
+        (depth * 0.5 - 0.0005, 0.0),
     ]
     rings = len(profile)
     cols = radial_segs + 1
@@ -256,7 +257,7 @@ def offset_scale_uv(m: MeshData, su: float, sv: float, ou: float, ov: float) -> 
 
 def make_lathe_solid(
     profile_zr: list[tuple[float, float]],
-    radial_segs: int = 36,
+    radial_segs: int = 56,
     knurl_amp: float = 0.0,
     knurl_r_range: tuple[int, int] = (-1, -1),
 ) -> MeshData:
@@ -289,6 +290,105 @@ def make_lathe_solid(
     idx_arr = np.array(indices, dtype=np.uint32)
     nrm, tan = compute_weighted_normals_and_tangents(pos, uv, idx_arr)
     return MeshData(pos, nrm, tan, uv, idx_arr)
+
+
+def make_diamond_cut_knob(
+    radius: float,
+    depth: float,
+    radial_segs: int = 56,
+    chamfer: float = 0.0004,
+    knurl_amp: float = 0.00030,
+) -> MeshData:
+    """Builds a smooth 48..64-segment CCW lathe-turned knob with a crisp 0.4 mm 45-degree diamond-cut crown chamfer."""
+    segs = max(48, min(64, int(radial_segs)))
+    hd = depth * 0.5
+    c = min(chamfer, radius * 0.16, depth * 0.25)
+    r_skirt = radius * 1.03
+    r_outer = radius * 0.98
+    profile = [
+        (-hd, 0.0),
+        (-hd, r_skirt),
+        (-hd + min(0.0014, depth * 0.12), r_skirt),
+        (-hd + min(0.0022, depth * 0.18), r_outer),
+        (hd - c, r_outer),
+        (hd, r_outer - c),
+        (hd, r_outer * 0.78),
+        (hd - min(0.00035, depth * 0.06), r_outer * 0.70),
+        (hd - min(0.00040, depth * 0.07), 0.0),
+    ]
+    return make_lathe_solid(profile, radial_segs=segs, knurl_amp=knurl_amp, knurl_r_range=(3, 4))
+
+
+def make_recessed_bezel_rim(
+    inner_w: float,
+    inner_h: float,
+    rim_w: float = 0.0024,
+    depth: float = 0.0036,
+    cx: float = 0.0,
+    cy: float = 0.0,
+    cz: float = 0.0,
+    chamfer: float = 0.0004,
+) -> MeshData:
+    """Builds a 4-rail recessed display viewport bezel frame with 0.4 mm 45-degree diamond-cut specular chamfers."""
+    c = max(0.00012, min(chamfer, rim_w * 0.35, depth * 0.35))
+    outer_w = inner_w + rim_w * 2.0
+    top = translate_mesh(
+        make_chamfered_box(outer_w, rim_w, depth, top_front_chamfer=c, bevel=c, segments=1),
+        cx,
+        cy + inner_h * 0.5 + rim_w * 0.5,
+        cz,
+    )
+    bot = translate_mesh(
+        make_chamfered_box(outer_w, rim_w, depth, top_front_chamfer=c, bevel=c, segments=1),
+        cx,
+        cy - inner_h * 0.5 - rim_w * 0.5,
+        cz,
+    )
+    left = translate_mesh(
+        make_chamfered_box(rim_w, inner_h, depth, top_front_chamfer=c, bevel=c, segments=1),
+        cx - inner_w * 0.5 - rim_w * 0.5,
+        cy,
+        cz,
+    )
+    right = translate_mesh(
+        make_chamfered_box(rim_w, inner_h, depth, top_front_chamfer=c, bevel=c, segments=1),
+        cx + inner_w * 0.5 + rim_w * 0.5,
+        cy,
+        cz,
+    )
+    return merge_meshes([top, bot, left, right])
+
+
+def remap_glass_safe_uv(m: MeshData) -> MeshData:
+    """Normalizes UVs and maps glass meshes strictly into safe [0.65..0.81] x [0.65..0.77] (0 verts v >= 0.87)."""
+    uv = m.uvs.copy().astype(np.float32)
+    if len(uv) == 0:
+        return MeshData(m.positions.copy(), m.normals.copy(), m.tangents.copy(), uv, m.indices.copy())
+    umin, umax = float(uv[:, 0].min()), float(uv[:, 0].max())
+    vmin, vmax = float(uv[:, 1].min()), float(uv[:, 1].max())
+    un = (uv[:, 0] - umin) / max(umax - umin, 1e-6)
+    vn = (uv[:, 1] - vmin) / max(vmax - vmin, 1e-6)
+    uv_out = np.stack([0.65 + un * 0.16, 0.65 + vn * 0.12], axis=-1).astype(np.float32)
+    return MeshData(m.positions.copy(), m.normals.copy(), m.tangents.copy(), uv_out, m.indices.copy())
+
+
+def clamp_non_emissive_uv(
+    m: MeshData,
+    u0: float = 0.016,
+    u1: float = 0.984,
+    v0: float = 0.016,
+    v1: float = 0.850,
+) -> MeshData:
+    """Linearly remaps full-sheet non-emissive UVs strictly into [u0..u1] x [v0..v1] below reserved LED bands."""
+    uv = m.uvs.copy().astype(np.float32)
+    if len(uv) == 0:
+        return MeshData(m.positions.copy(), m.normals.copy(), m.tangents.copy(), uv, m.indices.copy())
+    umin, umax = float(uv[:, 0].min()), float(uv[:, 0].max())
+    vmin, vmax = float(uv[:, 1].min()), float(uv[:, 1].max())
+    un = (uv[:, 0] - umin) / max(umax - umin, 1e-6)
+    vn = (uv[:, 1] - vmin) / max(vmax - vmin, 1e-6)
+    uv_out = np.stack([u0 + un * (u1 - u0), v0 + vn * (v1 - v0)], axis=-1).astype(np.float32)
+    return MeshData(m.positions.copy(), m.normals.copy(), m.tangents.copy(), uv_out, m.indices.copy())
 
 
 def make_chamfered_box(

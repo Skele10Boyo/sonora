@@ -394,17 +394,23 @@ impl PresetParamKind {
     pub fn format_value(self, val: PresetParamValue) -> String {
         match (self, self.sanitize_value(val)) {
             (Self::FloatSlider { step, unit, .. }, PresetParamValue::Float(v)) => {
-                let num = if step >= 1.0 {
-                    format!("{v:.0}")
+                let (num, eps) = if step >= 1.0 {
+                    (0, 0.5)
                 } else if step >= 0.1 {
-                    format!("{v:.1}")
+                    (1, 0.05)
                 } else {
-                    format!("{v:.2}")
+                    (2, 0.005)
+                };
+                let sv = crate::math::sanitize_signed_zero_eps(v, eps);
+                let num_s = match num {
+                    0 => format!("{sv:.0}"),
+                    1 => format!("{sv:.1}"),
+                    _ => format!("{sv:.2}"),
                 };
                 if unit.is_empty() {
-                    num
+                    num_s
                 } else {
-                    format!("{num} {unit}")
+                    format!("{num_s} {unit}")
                 }
             }
             (Self::Toggle { .. }, PresetParamValue::Bool(b)) => {

@@ -21,17 +21,20 @@ sys.path.insert(0, str(ROOT / "tools" / "forge"))
 from cad_lib.bevel_mesh import (
     MeshData,
     assert_ccw_outward,
+    clamp_non_emissive_uv,
     make_beveled_box,
     make_chamfered_box,
     make_display_quad,
     make_lathe_solid,
     merge_meshes,
     offset_scale_uv,
+    remap_glass_safe_uv,
     remap_planar_uv_xy,
     translate_mesh,
 )
 from cad_lib.glb_exporter import GlbMaterialSpec, GlbMeshSpec, GlbNodeSpec, write_glb
 from cad_lib.pbr_baker import _encode_png_bytes, _height_to_normal_rg, _pack_rgba8, _value_noise
+from cad_lib.uv_linter import verify_uv_and_tilt_hygiene
 
 
 def _utility_png(r: float, g: float, b: float, a: float, size: int = 16) -> bytes:
@@ -265,49 +268,66 @@ def forge_car_pioneer_p99rs() -> tuple[int, int]:
         for sy in (-0.013, 0.013)
         for sz in (-0.022, -0.068, -0.114)
     ]
-    mesh_copper = merge_meshes([cop_body, cop_rib_l, cop_rib_r, *cop_bolts])
+    mesh_copper = clamp_non_emissive_uv(merge_meshes([cop_body, cop_rib_l, cop_rib_r, *cop_bolts]), 0.016, 0.984, 0.016, 0.850)
     assert_ccw_outward(mesh_copper, "car-pioneer-p99rs/mesh_copper")
 
-    # Chrome hairline accents & twin spun-aluminum rotary collars
+    # Chrome hairline accents & twin spun-aluminum rotary collars (56-seg)
     hair_b = _uv_chrome(translate_mesh(_slim_box(0.104, 0.0011, 0.0015, 0.0002), 0.0, -0.0156, 0.0150))
     collar_prof = [(-0.0014, 0.0106), (0.0016, 0.0106), (0.0020, 0.0094), (0.0020, 0.0086), (-0.0014, 0.0086)]
-    col_l = _uv_chrome(translate_mesh(make_lathe_solid(collar_prof, radial_segs=32), -0.0715, -0.0015, 0.0148))
-    col_r = _uv_chrome(translate_mesh(make_lathe_solid(collar_prof, radial_segs=32), 0.0715, -0.0015, 0.0148))
+    col_l = _uv_chrome(translate_mesh(make_lathe_solid(collar_prof, radial_segs=56), -0.0715, -0.0015, 0.0148))
+    col_r = _uv_chrome(translate_mesh(make_lathe_solid(collar_prof, radial_segs=56), 0.0715, -0.0015, 0.0148))
     mesh_trim = merge_meshes([hair_b, col_l, col_r])
     assert_ccw_outward(mesh_trim, "car-pioneer-p99rs/mesh_trim")
 
-    # Twin symmetrical spun-aluminum & chrome-ringed rotary encoders (r = 8.4 mm)
+    # Twin symmetrical spun-aluminum & chrome-ringed rotary encoders (r = 8.4 mm, 56-seg + 0.4 mm crown chamfer)
     cyl_prof = [
         (-0.0040, 0.0084),
         (0.0038, 0.0084),
-        (0.0052, 0.0074),
+        (0.0050, 0.0080),
+        (0.0054, 0.0076),
         (0.0054, 0.0058),
         (0.0049, 0.0022),
         (0.0051, 0.0),
     ]
-    knob_body = _uv_chrome(make_lathe_solid(cyl_prof, radial_segs=32, knurl_amp=0.00014, knurl_r_range=(0, 1)))
+    knob_body = _uv_chrome(make_lathe_solid(cyl_prof, radial_segs=56, knurl_amp=0.00014, knurl_r_range=(0, 1)))
     knob_pip = _uv_jewel(translate_mesh(_slim_box(0.0011, 0.0026, 0.0010, 0.0001), 0.0, 0.0046, 0.0053))
     mesh_knob = merge_meshes([knob_body, knob_pip])
-    assert_ccw_outward(mesh_knob, "car-pioneer-p99rs/mesh_knob")
+    assert_ccw_outward(mesh_knob, "car-pioneer-p99rs/mesh_knob_cap")
 
     # Lower audiophile micro-switch (4.8 x 2.6 mm)
     b_body = _uv_chrome(_slim_box(0.0048, 0.0026, 0.0026, 0.0004))
     b_jwl = _uv_jewel(translate_mesh(_slim_box(0.0022, 0.0007, 0.0008, 0.0001), 0.0, 0.0006, 0.0014))
     mesh_btn = merge_meshes([b_body, b_jwl])
-    assert_ccw_outward(mesh_btn, "car-pioneer-p99rs/mesh_btn")
+    assert_ccw_outward(mesh_btn, "car-pioneer-p99rs/mesh_btn_cap")
 
-    # Exact 4:1 (96 x 24 mm) OEL display & flush optical glass pane
+    # Exact 4:1 (96 x 24 mm) OEL display & flush optical glass pane (safe glass UV)
     mesh_oel = make_display_quad(0.096, 0.024, 0.0)
     assert_ccw_outward(mesh_oel, "car-pioneer-p99rs/mesh_oel")
-    mesh_glass = make_display_quad(0.099, 0.025, 0.0)
+    mesh_glass = remap_glass_safe_uv(make_display_quad(0.099, 0.025, 0.0))
     assert_ccw_outward(mesh_glass, "car-pioneer-p99rs/mesh_glass")
+
+    verify_uv_and_tilt_hygiene(
+        "car-pioneer-p99rs",
+        [
+            ("mesh_chassis", mesh_chassis, False),
+            ("mesh_copper", mesh_copper, False),
+            ("mesh_trim", mesh_trim, False),
+            ("knob_body", knob_body, False),
+            ("knob_pip", knob_pip, True),
+            ("b_body", b_body, False),
+            ("b_jwl", b_jwl, True),
+            ("mesh_optical_glass", mesh_glass, False),
+        ],
+        pre_tilt_screen=translate_mesh(mesh_oel, 0.0, -0.0015, 0.0114),
+        pre_tilt_glass=translate_mesh(mesh_glass, 0.0, -0.0015, 0.0146),
+    )
 
     meshes = [
         GlbMeshSpec("mesh_chassis", mesh_chassis, 0),
         GlbMeshSpec("mesh_copper", mesh_copper, 1),
         GlbMeshSpec("mesh_trim", mesh_trim, 2),
-        GlbMeshSpec("mesh_knob", mesh_knob, 2),
-        GlbMeshSpec("mesh_btn", mesh_btn, 2),
+        GlbMeshSpec("mesh_knob_cap", mesh_knob, 2),
+        GlbMeshSpec("mesh_btn_cap", mesh_btn, 2),
         GlbMeshSpec("mesh_oel_display", mesh_oel, 3),
         GlbMeshSpec("mesh_optical_glass", mesh_glass, 4),
     ]

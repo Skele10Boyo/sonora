@@ -1,8 +1,11 @@
 use bytemuck::{Pod, Zeroable};
-use sonora_core::{fin0, AudioFrameSnapshot};
+use sonora_core::{
+    fin0, sanitize_signed_zero_eps, AudioFrameSnapshot, DspChainState, PresetParamValue,
+};
 use wgpu::util::DeviceExt;
 
 use crate::audio_gpu::AudioGroup0Resources;
+use crate::displays::DiegeticBounceLight;
 
 pub const MM_TEX_W: u32 = 1536;
 pub const MM_TEX_H: u32 = 384;
@@ -20,6 +23,7 @@ struct MiniMetersUniform {
     text_lra: [u32; 4],
     text_tp: [u32; 4],
     text_ext: [u32; 4], // packed [c4 | (c5 << 16)] per readout
+    tuning: [f32; 4],   // [rta_tilt_db, peak_hold_sec, trace_gain, 0.0]
 }
 
 /// Shared MiniMeters Quad compute pipeline cached globally.
@@ -44,6 +48,11 @@ pub struct MiniMetersRuntime {
     rta_hold: [f32; RTA_BANDS],
     wave_head: usize,
     seeded: bool,
+    pub rta_tilt_db: f32,
+    pub peak_hold_ms: f32,
+    pub trace_gain: f32,
+    pub dsp_bypass: bool,
+    pub audio_energy: f32,
     pub vram_bytes: u64,
 }
 
@@ -213,6 +222,11 @@ impl MiniMetersPipeline {
             rta_hold: [0.0; RTA_BANDS],
             wave_head: 0,
             seeded: false,
+            rta_tilt_db: 4.5,
+            peak_hold_ms: 750.0,
+            trace_gain: 1.00,
+            dsp_bypass: true,
+            audio_energy: 0.0,
             vram_bytes,
         }
     }
@@ -228,14 +242,25 @@ impl MiniMetersPipeline {
     ) {
         let dt = dt_sec.clamp(0.0, 0.25);
 
+        let mut e_sum = 0.0_f32;
+        for i in 0..64 {
+            let v = snap.bands_128_mid[i];
+            if v.is_finite() {
+                e_sum += v.clamp(0.0, 1.5);
+            }
+        }
+        let target_e = (e_sum / 64.0).clamp(0.0, 1.0);
+        rt.audio_energy = (rt.audio_energy + (target_e - rt.audio_energy) * 0.28).clamp(0.0, 1.0);
+
         // 1. Decay & bilinearly splat 512 stereo samples into 45-degree M/S Lissajous field
         for v in &mut rt.lissajous {
             *v *= 0.80;
         }
         let inv_s2 = std::f32::consts::FRAC_1_SQRT_2;
+        let t_gain = fin0(rt.trace_gain).clamp(0.40, 2.00);
         for i in 0..512 {
-            let l = fin0(snap.waveform_512_l[i]);
-            let r = fin0(snap.waveform_512_r[i]);
+            let l = fin0(snap.waveform_512_l[i]) * t_gain;
+            let r = fin0(snap.waveform_512_r[i]) * t_gain;
             let side = (l - r) * inv_s2;
             let mid = (l + r) * inv_s2;
             // Gain staging so typical mastering audio (-14 LUFS) fills diamond cleanly
@@ -269,8 +294,8 @@ impl MiniMetersPipeline {
                 let mut pr = 0.0_f32;
                 let mut sq = 0.0_f32;
                 for s in start..end {
-                    let l = fin0(snap.waveform_512_l[s]).abs();
-                    let r = fin0(snap.waveform_512_r[s]).abs();
+                    let l = (fin0(snap.waveform_512_l[s]) * t_gain).abs();
+                    let r = (fin0(snap.waveform_512_r[s]) * t_gain).abs();
                     pl = pl.max(l);
                     pr = pr.max(r);
                     sq += 0.5 * (l * l + r * r);
@@ -286,8 +311,8 @@ impl MiniMetersPipeline {
             let mut pr = 0.0_f32;
             let mut sq = 0.0_f32;
             for i in 0..512 {
-                let l = fin0(snap.waveform_512_l[i]).abs();
-                let r = fin0(snap.waveform_512_r[i]).abs();
+                let l = (fin0(snap.waveform_512_l[i]) * t_gain).abs();
+                let r = (fin0(snap.waveform_512_r[i]) * t_gain).abs();
                 pl = pl.max(l);
                 pr = pr.max(r);
                 sq += 0.5 * (l * l + r * r);
@@ -303,14 +328,16 @@ impl MiniMetersPipeline {
         }
         queue.write_buffer(&rt.wave_buf, 0, bytemuck::cast_slice(&rt.wave_ring));
 
-        // 3. +4.5 dB/oct pink-tilted 1/6-octave mastering RTA (60 log-spaced bands) + floating peak-hold
+        // 3. Pink-tilted 1/6-octave mastering RTA (60 log-spaced bands) + floating peak-hold
+        let tilt_slope = fin0(rt.rta_tilt_db).clamp(0.0, 6.0);
+        let hold_sec = (fin0(rt.peak_hold_ms) / 1000.0).clamp(0.15, 2.0);
         let mut rta_packed = [[0.0_f32; 2]; RTA_BANDS];
         for b in 0..RTA_BANDS {
             let u = b as f32 / (RTA_BANDS - 1) as f32;
             let freq_hz = 20.0 * (1000.0_f32).powf(u); // 20 Hz .. 20 kHz
             let idx128 = (u * 127.0).clamp(0.0, 127.0) as usize;
             let raw_lin = fin0(snap.bands_128_mid[idx128]).max(1.0e-5);
-            let tilt_db = 4.5 * (freq_hz / 1000.0).log2();
+            let tilt_db = tilt_slope * (freq_hz / 1000.0).log2();
             let raw_db = 20.0 * raw_lin.log10();
             let tilted_db = (raw_db + tilt_db).clamp(-60.0, 6.0);
             let level = ((tilted_db + 54.0) / 56.0).clamp(0.02, 0.99);
@@ -318,7 +345,7 @@ impl MiniMetersPipeline {
             rt.rta_cur[b] = rt.rta_cur[b] + (level - rt.rta_cur[b]) * 0.55;
             if level >= rt.rta_peak[b] {
                 rt.rta_peak[b] = level;
-                rt.rta_hold[b] = 0.65;
+                rt.rta_hold[b] = hold_sec;
             } else if rt.rta_hold[b] > 0.0 {
                 rt.rta_hold[b] = (rt.rta_hold[b] - dt).max(0.0);
             } else {
@@ -346,13 +373,14 @@ impl MiniMetersPipeline {
                 phase_avg.clamp(-1.0, 1.0),
                 centroid_norm,
                 rt.wave_head as f32,
-                if snap.dsp_bypass { 1.0 } else { 0.0 },
+                if rt.dsp_bypass || snap.dsp_bypass { 1.0 } else { 0.0 },
             ],
             text_st: st4,
             text_int: int4,
             text_lra: lra4,
             text_tp: tp4,
             text_ext: [st_t, int_t, lra_t, tp_t],
+            tuning: [tilt_slope, hold_sec, t_gain, 0.0],
         };
         queue.write_buffer(&rt.uniform_buf, 0, bytemuck::bytes_of(&u));
 
@@ -367,8 +395,43 @@ impl MiniMetersPipeline {
     }
 }
 
+impl MiniMetersRuntime {
+    pub fn sync_dsp_state(&mut self, state: &DspChainState) {
+        self.dsp_bypass = state.dsp_bypass;
+    }
+
+    pub fn apply_preset_params(&mut self, params: &[(&str, PresetParamValue)]) {
+        for &(id, val) in params {
+            if let PresetParamValue::Float(v) = val {
+                match id {
+                    "rta_tilt_db" => self.rta_tilt_db = fin0(v).clamp(0.0, 6.0),
+                    "mm_peak_hold_ms" => self.peak_hold_ms = fin0(v).clamp(150.0, 2000.0),
+                    "mm_trace_gain" => self.trace_gain = fin0(v).clamp(0.40, 2.00),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    pub fn debug_param_summary(&self) -> Vec<(String, f32)> {
+        vec![
+            ("rta_tilt_db".into(), self.rta_tilt_db),
+            ("mm_peak_hold_ms".into(), self.peak_hold_ms),
+            ("mm_trace_gain".into(), self.trace_gain),
+        ]
+    }
+
+    pub fn diegetic_bounce(&self) -> DiegeticBounceLight {
+        DiegeticBounceLight {
+            pos_radius: [0.0, 0.08, 0.14, 0.48],
+            color_power: [0.24, 0.84, 1.00, 0.05 + 0.54 * self.audio_energy.clamp(0.0, 1.0)],
+        }
+    }
+}
+
 fn pack_num6(v: f32) -> ([u32; 4], u32) {
-    let s = format!("{v:>6.1}");
+    let clean = sanitize_signed_zero_eps(v, 0.05);
+    let s = format!("{clean:>6.1}");
     let bytes = s.as_bytes();
     let get = |i: usize| -> u32 { bytes.get(i).copied().unwrap_or(b' ') as u32 };
     ([get(0), get(1), get(2), get(3)], get(4) | (get(5) << 16))

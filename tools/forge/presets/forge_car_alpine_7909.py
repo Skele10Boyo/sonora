@@ -33,11 +33,13 @@ from cad_lib.bevel_mesh import (
     make_lathe_solid,
     merge_meshes,
     offset_scale_uv,
+    remap_glass_safe_uv,
     remap_planar_uv_xy,
     translate_mesh,
 )
 from cad_lib.glb_exporter import GlbMaterialSpec, GlbMeshSpec, GlbNodeSpec, write_glb
 from cad_lib.pbr_baker import _encode_png_bytes, _height_to_normal_rg, _pack_rgba8, _value_noise
+from cad_lib.uv_linter import verify_uv_and_tilt_hygiene
 
 CHICLET_XS = [-0.0365, -0.0160, 0.0045, 0.0250, 0.0455, 0.0660]
 LOWER_FN_KEYS = [
@@ -433,9 +435,9 @@ def forge_car_alpine_7909() -> tuple[int, int]:
     lo_bz_l = _uv_anodized_trim(translate_mesh(_slim_box(0.0012, 0.0256, 0.0016, 0.00018), -0.0725, -0.0250, 0.0146))
     lo_bz_r = _uv_anodized_trim(translate_mesh(_slim_box(0.0012, 0.0256, 0.0016, 0.00018), 0.0405, -0.0250, 0.0146))
 
-    # Stepped balance ring collar behind left rotary encoder
+    # Stepped balance ring collar behind left rotary encoder (56-seg)
     bal_prof = [(-0.0016, 0.0102), (0.0016, 0.0102), (0.0021, 0.0091), (0.0021, 0.0080), (-0.0016, 0.0080)]
-    bal_collar = _uv_anodized_trim(translate_mesh(make_lathe_solid(bal_prof, radial_segs=32), -0.069, 0.026, 0.0148))
+    bal_collar = _uv_anodized_trim(translate_mesh(make_lathe_solid(bal_prof, radial_segs=56), -0.069, 0.026, 0.0148))
 
     # Dark collar skirts around all 6 upper and 3 lower emerald Chiclets
     skirts = []
@@ -452,16 +454,16 @@ def forge_car_alpine_7909() -> tuple[int, int]:
     ])
     assert_ccw_outward(mesh_chassis, "car-alpine-7909/mesh_chassis")
 
-    # Left knurled rotary volume/balance knob with emerald pointer pip
-    kv_prof = [(-0.0040, 0.0076), (0.0036, 0.0076), (0.0048, 0.0067), (0.0050, 0.0052), (0.0045, 0.0018), (0.0047, 0.0)]
-    kv_body = _uv_handle(make_lathe_solid(kv_prof, radial_segs=32, knurl_amp=0.00018, knurl_r_range=(0, 1)))
+    # Left knurled rotary volume/balance knob (56-seg + 0.4 mm crown chamfer) with emerald pointer pip
+    kv_prof = [(-0.0040, 0.0076), (0.0036, 0.0076), (0.0046, 0.0072), (0.0050, 0.0068), (0.0050, 0.0052), (0.0045, 0.0018), (0.0047, 0.0)]
+    kv_body = _uv_handle(make_lathe_solid(kv_prof, radial_segs=56, knurl_amp=0.00018, knurl_r_range=(0, 1)))
     kv_pip = _uv_jewel(translate_mesh(_slim_box(0.0012, 0.0024, 0.0010, 0.0001), 0.0, 0.0040, 0.0050))
     mesh_knob_vol = merge_meshes([kv_body, kv_pip])
-    assert_ccw_outward(mesh_knob_vol, "car-alpine-7909/mesh_knob_vol")
+    assert_ccw_outward(mesh_knob_vol, "car-alpine-7909/mesh_knob_vol_cap")
 
     # Concave translucent emerald-green Alpine Chiclet buttons
     mesh_chiclet = _make_concave_chiclet(0.0068, 0.0044, 0.0036, dimple_depth=0.00095)
-    assert_ccw_outward(mesh_chiclet, "car-alpine-7909/mesh_chiclet")
+    assert_ccw_outward(mesh_chiclet, "car-alpine-7909/mesh_emerald_chiclet_cap")
 
     # Dual display quads padded away from U/V wrap boundaries (share 1024x384 compute texture)
     mesh_up_disp = offset_scale_uv(make_display_quad(0.074, 0.013, 0.0), 0.976, 0.21, 0.012, 0.02)
@@ -469,19 +471,37 @@ def forge_car_alpine_7909() -> tuple[int, int]:
     assert_ccw_outward(mesh_up_disp, "car-alpine-7909/mesh_up_disp")
     assert_ccw_outward(mesh_lo_disp, "car-alpine-7909/mesh_lo_disp")
 
-    mesh_glass_up = make_display_quad(0.075, 0.0134, 0.0)
-    mesh_glass_lo = make_display_quad(0.113, 0.0244, 0.0)
-    assert_ccw_outward(mesh_glass_up, "car-alpine-7909/mesh_glass_up")
-    assert_ccw_outward(mesh_glass_lo, "car-alpine-7909/mesh_glass_lo")
+    mesh_glass_up = remap_glass_safe_uv(make_display_quad(0.075, 0.0134, 0.0))
+    mesh_glass_lo = remap_glass_safe_uv(make_display_quad(0.113, 0.0244, 0.0))
+    assert_ccw_outward(mesh_glass_up, "car-alpine-7909/mesh_upper_glass")
+    assert_ccw_outward(mesh_glass_lo, "car-alpine-7909/mesh_lower_glass")
+
+    verify_uv_and_tilt_hygiene(
+        "car-alpine-7909-upper",
+        [
+            ("mesh_chassis", mesh_chassis, False),
+            ("kv_body", kv_body, False),
+            ("kv_pip", kv_pip, True),
+            ("mesh_upper_glass", mesh_glass_up, False),
+        ],
+        pre_tilt_screen=translate_mesh(mesh_up_disp, 0.008, 0.0265, 0.0116),
+        pre_tilt_glass=translate_mesh(mesh_glass_up, 0.008, 0.0265, 0.0144),
+    )
+    verify_uv_and_tilt_hygiene(
+        "car-alpine-7909-lower",
+        [("mesh_lower_glass", mesh_glass_lo, False)],
+        pre_tilt_screen=translate_mesh(mesh_lo_disp, -0.016, -0.0250, 0.0116),
+        pre_tilt_glass=translate_mesh(mesh_glass_lo, -0.016, -0.0250, 0.0144),
+    )
 
     meshes = [
         GlbMeshSpec("mesh_chassis", mesh_chassis, 0),
-        GlbMeshSpec("mesh_knob_vol", mesh_knob_vol, 0),
-        GlbMeshSpec("mesh_emerald_chiclet", mesh_chiclet, 1),
+        GlbMeshSpec("mesh_knob_vol_cap", mesh_knob_vol, 0),
+        GlbMeshSpec("mesh_emerald_chiclet_cap", mesh_chiclet, 1),
         GlbMeshSpec("mesh_upper_7909", mesh_up_disp, 2),
         GlbMeshSpec("mesh_lower_3347", mesh_lo_disp, 2),
-        GlbMeshSpec("mesh_glass_up", mesh_glass_up, 3),
-        GlbMeshSpec("mesh_glass_lo", mesh_glass_lo, 3),
+        GlbMeshSpec("mesh_upper_glass", mesh_glass_up, 3),
+        GlbMeshSpec("mesh_lower_glass", mesh_glass_lo, 3),
     ]
 
     nodes = [

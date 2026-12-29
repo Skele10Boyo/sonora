@@ -54,3 +54,15 @@ pub fn lin_to_db_floor(lin: f64) -> f32 {
         -120.0
     }
 }
+
+/// Sanitizes non-finite values and clamps `-eps..eps` (including `-0.0`) to positive `0.0` before formatting.
+#[inline(always)]
+pub fn sanitize_signed_zero_eps(val: f32, eps: f32) -> f32 {
+    let v = fin0(val);
+    let e = fin0(eps).abs();
+    if v.abs() < e || v == 0.0 {
+        0.0
+    } else {
+        v
+    }
+}

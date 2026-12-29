@@ -25,14 +25,17 @@ from cad_lib.bevel_mesh import (
     make_chamfered_box,
     make_display_quad,
     make_lathe_solid,
+    make_recessed_bezel_rim,
     merge_meshes,
     offset_scale_uv,
+    remap_glass_safe_uv,
     remap_planar_uv_xy,
     rotate_mesh_x,
     translate_mesh,
 )
 from cad_lib.glb_exporter import GlbMaterialSpec, GlbMeshSpec, GlbNodeSpec, write_glb
 from cad_lib.pbr_baker import _encode_png_bytes, _height_to_normal_rg, _pack_rgba8, _value_noise
+from cad_lib.uv_linter import verify_uv_and_tilt_hygiene
 
 
 def _utility_png(r: float, g: float, b: float, a: float, size: int = 16) -> bytes:
@@ -55,7 +58,7 @@ def _rounded_rect_sdf(x: np.ndarray, y: np.ndarray, cx: float, cy: float, hw: fl
 def _bake_str_d2020_atlas(size: int = 1024) -> tuple[bytes, bytes]:
     """2-half 1024x1024 atlas:
     - Top half (v in [0.0..0.5]): charcoal-black #1c1d21 brushed fascia with exact cavity AO & gold rules.
-    - Bottom half (v in [0.5..1.0]): dark studio slate bench + Nextel rear chassis + red LED indicator corner.
+    - Bottom half (v in [0.5..1.0]): dark studio slate bench + Nextel rear chassis + safe swatch band.
     """
     lin = np.linspace(0.0, 1.0, size, endpoint=False, dtype=np.float32)
     uu, vv = np.meshgrid(lin, lin)
@@ -68,8 +71,7 @@ def _bake_str_d2020_atlas(size: int = 1024) -> tuple[bytes, bytes]:
     micro = _value_noise(uu, vv, 128, 128, 113)
     h_metal = streak * 0.85 + micro * 0.15
 
-    # Charcoal-black anodized aluminum (#1c1d21 ≈ sRGB 0.110, 0.114, 0.129)
-    # Slightly lifted so metallic Fresnel specular & hairline brushing read clearly under studio softbox.
+    # Charcoal-black anodized aluminum (#1c1d21)
     base_l = 0.145 + (streak - 0.5) * 0.032 + (micro - 0.5) * 0.010
     r = base_l * 0.96
     g = base_l * 0.99
@@ -142,8 +144,8 @@ def _bake_str_d2020_atlas(size: int = 1024) -> tuple[bytes, bytes]:
     ao = np.where(bot_mask, 0.88 + 0.12 * slate_fbm, ao)
     h_all = np.where(bot_mask, slate_fbm * 0.25, h_metal)
 
-    # Dedicated titanium-gold trim island in [u: 0.00..0.12, v: 0.88..1.00]
-    gold_isl = (uu < 0.12) & (vv >= 0.88)
+    # Safe non-emissive titanium-gold trim island in [u: 0.48..0.62, v: 0.895..0.955]
+    gold_isl = (uu >= 0.48) & (uu < 0.62) & (vv >= 0.895) & (vv <= 0.955)
     r = np.where(gold_isl, 0.84 + (streak - 0.5) * 0.05, r)
     g = np.where(gold_isl, 0.72 + (streak - 0.5) * 0.04, g)
     b = np.where(gold_isl, 0.49 + (streak - 0.5) * 0.04, b)
@@ -151,8 +153,8 @@ def _bake_str_d2020_atlas(size: int = 1024) -> tuple[bytes, bytes]:
     metal = np.where(gold_isl, 0.97, metal)
     ao = np.where(gold_isl, 0.96, ao)
 
-    # Dedicated bored bright red LED pointer island in [u: 0.14..0.24, v: 0.88..1.00]
-    led_isl = (uu >= 0.14) & (uu < 0.24) & (vv >= 0.88)
+    # Dedicated bored bright red LED pointer island in reserved amber_led band [u: 0.31..0.43, v: 0.895..0.955]
+    led_isl = (uu >= 0.31) & (uu < 0.43) & (vv >= 0.895) & (vv <= 0.955)
     r = np.where(led_isl, 1.0, r)
     g = np.where(led_isl, 0.16, g)
     b = np.where(led_isl, 0.09, b)
@@ -166,17 +168,17 @@ def _bake_str_d2020_atlas(size: int = 1024) -> tuple[bytes, bytes]:
     return ar_png, nm_png
 
 
-def _make_slim_box(width: float, height: float, depth: float, bevel: float = 0.0007) -> MeshData:
-    """Low-triangle closed beveled box (108 tris) ideal for instanced keys & frame trim."""
+def _make_slim_box(width: float, height: float, depth: float, bevel: float = 0.0004) -> MeshData:
+    """Low-triangle closed beveled box with crisp 0.4 mm chamfer ideal for instanced keys & frame trim."""
     return make_chamfered_box(width, height, depth, top_front_chamfer=bevel, bevel=bevel, segments=1)
 
 
 def _map_to_gold_uv(m: MeshData) -> MeshData:
-    return offset_scale_uv(m, 0.09, 0.09, 0.015, 0.895)
+    return offset_scale_uv(m, 0.08, 0.04, 0.50, 0.905)
 
 
 def _map_to_led_uv(m: MeshData) -> MeshData:
-    return offset_scale_uv(m, 0.07, 0.07, 0.155, 0.895)
+    return offset_scale_uv(m, 0.06, 0.04, 0.34, 0.905)
 
 
 def _map_to_slate_uv(m: MeshData) -> MeshData:
@@ -202,19 +204,18 @@ def forge_hw_str_d2020() -> tuple[int, int]:
     fascia = make_chamfered_box(0.430, 0.150, 0.022, top_front_chamfer=0.009, bevel=0.0014, segments=2)
     fascia = offset_scale_uv(remap_planar_uv_xy(fascia, -0.215, 0.215, -0.075, 0.075), 1.0, 0.5, 0.0, 0.0)
 
-    # Dark recessed backing plate inside VFD window pocket + 4 raised bezel bars
+    # Dark recessed backing plate inside VFD window pocket + 0.4 mm diamond-cut bezel rim
     vfd_backing = _map_to_slate_uv(translate_mesh(_make_slim_box(0.188, 0.052, 0.0012, 0.0002), -0.046, 0.020, 0.0112))
-    bz_top = _map_to_slate_uv(translate_mesh(_make_slim_box(0.198, 0.0045, 0.0055, 0.0006), -0.046, 0.0475, 0.0132))
-    bz_bot = _map_to_slate_uv(translate_mesh(_make_slim_box(0.198, 0.0045, 0.0055, 0.0006), -0.046, -0.0075, 0.0132))
-    bz_left = _map_to_slate_uv(translate_mesh(_make_slim_box(0.0045, 0.059, 0.0055, 0.0006), -0.143, 0.020, 0.0132))
-    bz_right = _map_to_slate_uv(translate_mesh(_make_slim_box(0.0045, 0.059, 0.0055, 0.0006), 0.051, 0.020, 0.0132))
+    vfd_bezel = _map_to_slate_uv(
+        make_recessed_bezel_rim(0.189, 0.0505, rim_w=0.0045, depth=0.0055, cx=-0.046, cy=0.020, cz=0.0132, chamfer=0.0004)
+    )
 
     # 353 mm rear vented enclosure -> total chassis depth = 22 + 353 = 375 mm
     rear_body = _map_to_slate_uv(translate_mesh(make_beveled_box(0.422, 0.140, 0.353, 0.0020, segments=2), 0.0, -0.003, -0.1875))
 
-    # 4 damped elastomer isolator feet (bottom sits cleanly at y = -0.088)
+    # 4 damped elastomer isolator feet (48 smooth segments, bottom sits cleanly at y = -0.088)
     foot_profile = [(-0.009, 0.0), (-0.009, 0.021), (-0.005, 0.022), (0.005, 0.022), (0.009, 0.019), (0.009, 0.0)]
-    foot_base = _map_to_slate_uv(rotate_mesh_x(make_lathe_solid(foot_profile, radial_segs=20), math.pi * 0.5))
+    foot_base = _map_to_slate_uv(rotate_mesh_x(make_lathe_solid(foot_profile, radial_segs=48), math.pi * 0.5))
     feet = [
         translate_mesh(foot_base, fx, -0.079, fz)
         for fx in (-0.168, 0.168)
@@ -223,7 +224,7 @@ def forge_hw_str_d2020() -> tuple[int, int]:
 
     # Dark studio slate bench under receiver
     bench = _map_to_slate_uv(translate_mesh(make_beveled_box(0.760, 0.024, 0.560, 0.0025, segments=2), 0.0, -0.100, -0.165))
-    mesh_chassis_and_bench = merge_meshes([fascia, vfd_backing, bz_top, bz_bot, bz_left, bz_right, rear_body, bench, *feet])
+    mesh_chassis_and_bench = merge_meshes([fascia, vfd_backing, vfd_bezel, rear_body, bench, *feet])
 
     # Mesh 1: Physical titanium-gold accent rule lines + 1/4" headphone jack collar + foot trim rings
     rule_top = _map_to_gold_uv(translate_mesh(_make_slim_box(0.412, 0.0018, 0.0014, 0.0002), 0.0, 0.059, 0.0114))
@@ -231,8 +232,8 @@ def forge_hw_str_d2020() -> tuple[int, int]:
     hp_collar = _map_to_gold_uv(
         translate_mesh(
             make_lathe_solid(
-                [(-0.0025, 0.0040), (-0.0025, 0.0076), (0.0012, 0.0076), (0.0026, 0.0068), (0.0026, 0.0033), (-0.0020, 0.0033)],
-                radial_segs=24,
+                [(-0.0025, 0.0040), (-0.0025, 0.0076), (0.0012, 0.0076), (0.0022, 0.0072), (0.0026, 0.0068), (0.0026, 0.0033), (-0.0020, 0.0033)],
+                radial_segs=48,
             ),
             -0.184,
             -0.044,
@@ -240,23 +241,31 @@ def forge_hw_str_d2020() -> tuple[int, int]:
         )
     )
     ring_prof = [(-0.002, 0.0218), (-0.002, 0.0229), (0.002, 0.0229), (0.002, 0.0218)]
-    ring_base = _map_to_gold_uv(rotate_mesh_x(make_lathe_solid(ring_prof, radial_segs=20), math.pi * 0.5))
+    ring_base = _map_to_gold_uv(rotate_mesh_x(make_lathe_solid(ring_prof, radial_segs=48), math.pi * 0.5))
     foot_rings = [translate_mesh(ring_base, fx, -0.081, -0.045) for fx in (-0.168, 0.168)]
     mesh_gold_trim = merge_meshes([rule_top, rule_bot, hp_collar, *foot_rings])
 
     # Mesh 2: Sculpted angled 10-key direct-access keypad matrix (instanced 10x)
-    mesh_keypad_key = _map_to_slate_uv(rotate_mesh_x(make_chamfered_box(0.0135, 0.0068, 0.0085, 0.0022, 0.0007, segments=1), -0.175))
+    mesh_keypad_key = _map_to_slate_uv(rotate_mesh_x(make_chamfered_box(0.0135, 0.0068, 0.0085, 0.0022, 0.0004, segments=1), -0.175))
 
-    # Mesh 3: Rectangular tactile buttons (DBFB / SURROUND / BYPASS) with 1.5mm LED jewel cap
-    btn_body = _map_to_slate_uv(make_chamfered_box(0.032, 0.0115, 0.010, 0.0014, 0.0007, segments=1))
+    # Mesh 3: Rectangular tactile buttons (DBFB / SURROUND / BYPASS) with 1.5mm gold jewel cap
+    btn_body = _map_to_slate_uv(make_chamfered_box(0.032, 0.0115, 0.010, 0.0014, 0.0004, segments=1))
     btn_jewel = _map_to_gold_uv(translate_mesh(_make_slim_box(0.0065, 0.0016, 0.0018, 0.0002), 0.0, 0.0028, 0.0052))
     mesh_tactile_btn = merge_meshes([btn_body, btn_jewel])
 
-    # Mesh 4: Lathe-turned EQ rotary knob (instanced 5x)
+    # Mesh 4: Lathe-turned 48-seg EQ rotary knob with 0.4 mm diamond-cut crown chamfer (instanced 5x)
     knob_eq_body = _map_to_slate_uv(
         make_lathe_solid(
-            [(-0.009, 0.0), (-0.009, 0.0115), (-0.006, 0.0110), (0.0065, 0.0106), (0.0085, 0.0096), (0.009, 0.0082), (0.0088, 0.0)],
-            radial_segs=24,
+            [
+                (-0.009, 0.0),
+                (-0.009, 0.0115),
+                (-0.006, 0.0110),
+                (0.0086, 0.0106),
+                (0.0090, 0.0102),
+                (0.0090, 0.0082),
+                (0.0088, 0.0),
+            ],
+            radial_segs=48,
             knurl_amp=0.00025,
             knurl_r_range=(2, 3),
         )
@@ -264,7 +273,7 @@ def forge_hw_str_d2020() -> tuple[int, int]:
     knob_eq_pip = _map_to_gold_uv(translate_mesh(_make_slim_box(0.0014, 0.0046, 0.0012, 0.0002), 0.0, 0.0048, 0.0090))
     mesh_eq_knob = merge_meshes([knob_eq_body, knob_eq_pip])
 
-    # Mesh 5: Motorized Master Volume cylinder (Ø 48 mm x 26 mm) + bored red LED pointer
+    # Mesh 5: Motorized Master Volume cylinder (Ø 48 mm x 26 mm, 60 segs, 0.4 mm chamfer) + bored red LED pointer
     vol_body = _map_to_slate_uv(
         make_lathe_solid(
             [
@@ -272,26 +281,25 @@ def forge_hw_str_d2020() -> tuple[int, int]:
                 (-0.013, 0.0252),
                 (-0.010, 0.0252),
                 (-0.008, 0.0240),
-                (0.0095, 0.0238),
-                (0.0115, 0.0226),
-                (0.0128, 0.0202),
+                (0.0126, 0.0238),
+                (0.0130, 0.0234),
                 (0.0130, 0.0170),
                 (0.0126, 0.0),
             ],
-            radial_segs=40,
-            knurl_amp=0.00045,
+            radial_segs=60,
+            knurl_amp=0.00040,
             knurl_r_range=(3, 4),
         )
     )
     vol_ring = _map_to_gold_uv(
-        make_lathe_solid([(-0.0125, 0.0246), (-0.0125, 0.0256), (-0.0095, 0.0256), (-0.0095, 0.0246)], radial_segs=36)
+        make_lathe_solid([(-0.0125, 0.0246), (-0.0125, 0.0256), (-0.0095, 0.0256), (-0.0095, 0.0246)], radial_segs=60)
     )
     vol_red_led = _map_to_led_uv(translate_mesh(_make_slim_box(0.0028, 0.0085, 0.0022, 0.0003), 0.0, 0.0145, 0.0128))
     mesh_master_vol = merge_meshes([vol_body, vol_ring, vol_red_led])
 
-    # Mesh 6 & 7: Central VFD emissive quad & beveled smoked-acrylic window pane
+    # Mesh 6 & 7: Central VFD emissive quad & beveled smoked-acrylic window pane (safe glass UV)
     mesh_vfd = make_display_quad(0.184, 0.048, 0.0)
-    mesh_glass = _make_slim_box(0.192, 0.056, 0.0022, 0.0005)
+    mesh_glass = remap_glass_safe_uv(_make_slim_box(0.192, 0.056, 0.0022, 0.0004))
 
     meshes = [
         GlbMeshSpec("mesh_chassis_and_bench", mesh_chassis_and_bench, 0),
@@ -299,13 +307,28 @@ def forge_hw_str_d2020() -> tuple[int, int]:
         GlbMeshSpec("mesh_keypad_key", mesh_keypad_key, 0),
         GlbMeshSpec("mesh_tactile_led_button", mesh_tactile_btn, 0),
         GlbMeshSpec("mesh_eq_knob", mesh_eq_knob, 0),
-        GlbMeshSpec("mesh_master_volume", mesh_master_vol, 4),
+        GlbMeshSpec("mesh_master_volume_emitter", mesh_master_vol, 4),
         GlbMeshSpec("mesh_vfd_display", mesh_vfd, 2),
-        GlbMeshSpec("mesh_vfd_smoked_pane", mesh_glass, 3),
+        GlbMeshSpec("mesh_vfd_smoked_glass", mesh_glass, 3),
     ]
 
     for ms in meshes:
         assert_ccw_outward(ms.mesh, f"hw-str-d2020/{ms.name}")
+
+    verify_uv_and_tilt_hygiene(
+        "hw-str-d2020",
+        [
+            ("mesh_chassis_and_bench", mesh_chassis_and_bench, False),
+            ("mesh_titanium_gold_trim", mesh_gold_trim, False),
+            ("mesh_keypad_key", mesh_keypad_key, False),
+            ("mesh_tactile_led_button", mesh_tactile_btn, False),
+            ("mesh_eq_knob", mesh_eq_knob, False),
+            ("vol_body", vol_body, False),
+            ("vol_ring", vol_ring, False),
+            ("vol_red_led", vol_red_led, True),
+            ("mesh_vfd_smoked_glass", mesh_glass, False),
+        ],
+    )
 
     nodes = [
         GlbNodeSpec("Chassis_Main", 0, (0.0, 0.0, 0.0)),
@@ -333,14 +356,14 @@ def forge_hw_str_d2020() -> tuple[int, int]:
     # Compute total instanced triangles
     mesh_tris = [ms.mesh.triangle_count for ms in meshes]
     total_inst_tris = sum(mesh_tris[n.mesh_index] for n in nodes)
-    if total_inst_tris > 16_000:
-        raise ValueError(f"hw-str-d2020 instanced triangles {total_inst_tris} > 16,000")
+    if total_inst_tris > 22_000:
+        raise ValueError(f"hw-str-d2020 instanced triangles {total_inst_tris} > 22,000")
     if len(meshes) > 8:
         raise ValueError(f"hw-str-d2020 mesh/DC count {len(meshes)} > 8")
 
     out_path = ROOT / "assets" / "models" / "hw-str-d2020.glb"
     _raw_tris, file_bytes = write_glb(out_path, materials, meshes, nodes)
-    print(f"[FORGE] hw-str-d2020.glb: inst_tris={total_inst_tris} (<=16000), dc={len(meshes)} (<=8), size={file_bytes/1024:.1f}KB")
+    print(f"[FORGE] hw-str-d2020.glb: inst_tris={total_inst_tris} (<=22000), dc={len(meshes)} (<=8), size={file_bytes/1024:.1f}KB")
     return total_inst_tris, file_bytes
 
 

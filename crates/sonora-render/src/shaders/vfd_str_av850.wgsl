@@ -16,6 +16,7 @@ struct SonyWave01VfdUniform {
     status_a: vec4<f32>, // [dbfb_active, dbfb_gain_norm, surround_active, venue_code]
     status_b: vec4<f32>, // [master_volume_norm, dsp_bypass, bass_norm, treble_norm]
     para_nodes_3: array<vec4<f32>, 3>,
+    tuning: vec4<f32>, // [phosphor_core, graticule_exc, anode_mesh_or_scan_contrast, 0.0]
 };
 
 @group(0) @binding(0) var<uniform> u_audio: SonoraAudioUniform;
@@ -24,6 +25,74 @@ struct SonyWave01VfdUniform {
 
 @group(1) @binding(0) var t_out: texture_storage_2d<rgba16float, write>;
 @group(1) @binding(1) var<uniform> u_vfd: SonyWave01VfdUniform;
+
+const BEZEL_SAFE_INSET_PX: f32 = 24.0;
+const PLOT_HEADROOM_CAP: f32 = 0.84;
+
+fn safe_fin(v: f32) -> f32 {
+    if (!(v == v) || abs(v) > 1.0e4) { return 0.0; }
+    return v;
+}
+
+fn safe_fin3(v: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(safe_fin(v.x), safe_fin(v.y), safe_fin(v.z));
+}
+
+fn apply_cohort_a_optics(raw_in: vec3<f32>, gid: vec3<u32>, dims: vec2<u32>, tuning: vec4<f32>, is_oel: bool) -> vec3<f32> {
+    var col = max(safe_fin3(raw_in), vec3<f32>(0.0));
+    let core_ctrl = clamp(safe_fin(tuning.x), 0.0, 1.0);
+    let grid_ctrl = clamp(safe_fin(tuning.y), 0.0, 1.0);
+    let mesh_ctrl = clamp(safe_fin(tuning.z), 0.0, 1.0);
+
+    let px = f32(gid.x);
+    let py = f32(gid.y);
+    let fw = max(f32(dims.x), 1.0);
+    let fh = max(f32(dims.y), 1.0);
+    let inset_x = min(BEZEL_SAFE_INSET_PX, fw * 0.06);
+    let inset_y = min(BEZEL_SAFE_INSET_PX, fh * 0.11);
+    let in_safe = px >= inset_x && px <= fw - inset_x && py >= inset_y && py <= fh - inset_y;
+
+    // Signal-excited etched-glass graticule resting at 6% and brightening to 24%..28% near active energy
+    if (in_safe) {
+        let ux = (px - inset_x) / max(fw - 2.0 * inset_x, 1.0);
+        let uy = (fh - inset_y - py) / max(fh - 2.0 * inset_y, 1.0);
+        let bin_x = i32(clamp(ux * 108.0, 0.0, 127.0));
+        let band_e = clamp(safe_fin(textureLoad(t_audio_data, vec2<i32>(bin_x, 1), 0).b), 0.0, 1.0) * PLOT_HEADROOM_CAP;
+        let h_line = abs(fract(uy * 4.0) - 0.5) < 0.012;
+        let v_line = abs(fract(ux * 8.0) - 0.5) < 0.008;
+        if ((h_line || v_line) && uy >= 0.08 && uy <= PLOT_HEADROOM_CAP && max(col.r, max(col.g, col.b)) < 0.18) {
+            let near_e = exp(-abs(uy - band_e) * 5.5) * band_e;
+            let grat_i = mix(0.06, 0.27, clamp(near_e * (0.45 + 1.05 * grid_ctrl), 0.0, 1.0));
+            let grat_tint = select(vec3<f32>(0.24, 0.72, 0.68), vec3<f32>(0.30, 0.68, 0.96), is_oel);
+            col += grat_tint * grat_i * 0.35;
+        }
+    }
+
+    // Incandescent core desaturation toward crisp white while preserving saturated phosphor envelope
+    let peak_c = max(col.r, max(col.g, col.b));
+    let hot_drive = smoothstep(0.65, 2.20, peak_c);
+    let desat = clamp(core_ctrl * hot_drive * 0.62, 0.0, 0.46);
+    let hot_white = vec3<f32>(1.00, 0.98, 0.95) * peak_c;
+    col = mix(col, hot_white, desat);
+
+    // Subtle hexagonal anode micro-mesh (VFD/FL) or fine dot-pitch pixel matrix (OEL)
+    if (is_oel) {
+        let px_g = (gid.x & 1u) == 0u;
+        let py_g = (gid.y & 1u) == 0u;
+        let pitch_atten = select(1.0, 1.0 - 0.14 * (0.35 + 0.65 * mesh_ctrl), px_g || py_g);
+        col *= pitch_atten;
+    } else {
+        let hx = (gid.x + (gid.y & 2u)) & 3u;
+        let hy = gid.y & 3u;
+        let hex_atten = select(1.0, 1.0 - 0.13 * (0.35 + 0.65 * mesh_ctrl), hx == 0u || hy == 0u);
+        col *= hex_atten;
+    }
+
+    // Soft outer bezel lip safety attenuation keeping edge text/ticks clear of recessed frames
+    let safe_lip = select(0.28, 1.0, px >= inset_x * 0.45 && px <= fw - inset_x * 0.45 && py >= inset_y * 0.40 && py <= fh - inset_y * 0.40);
+    return clamp(col * safe_lip, vec3<f32>(0.0), vec3<f32>(16.0));
+}
+
 
 fn read12(arr: array<vec4<f32>, 3>, i: i32) -> f32 {
     let idx = clamp(i, 0, 11);
@@ -183,7 +252,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let bx = fract(lx * 7.0);
 
         let s_bin = i32(clamp((bi_f + 0.5) / 7.0 * 440.0, 0.0, 511.0));
-        let raw_fft = textureLoad(t_audio_data, vec2<i32>(s_bin, 0), 0).b;
+        let raw_fft = safe_fin(textureLoad(t_audio_data, vec2<i32>(s_bin, 0), 0).b);
         let level = clamp(max(read12(u_vfd.band_levels_12, bi), raw_fft * 0.90), 0.05, 1.0);
         let peak = clamp(read12(u_vfd.peak_holds_12, bi), level, 0.99);
 
@@ -295,5 +364,5 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     col += fil_col;
-    textureStore(t_out, vec2<i32>(gid.xy), vec4<f32>(clamp(col, vec3<f32>(0.0), vec3<f32>(16.0)), 1.0));
+    textureStore(t_out, vec2<i32>(gid.xy), vec4<f32>(apply_cohort_a_optics(clamp(col, vec3<f32>(0.0), vec3<f32>(16.0)), gid, dims, u_vfd.tuning, false), 1.0));
 }

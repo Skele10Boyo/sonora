@@ -20,12 +20,15 @@ sys.path.insert(0, str(ROOT / "tools" / "forge"))
 from cad_lib.bevel_mesh import (
     MeshData,
     assert_ccw_outward,
+    clamp_non_emissive_uv,
     make_beveled_box,
     make_chamfered_box,
     make_display_quad,
     make_lathe_solid,
+    make_recessed_bezel_rim,
     merge_meshes,
     offset_scale_uv,
+    remap_glass_safe_uv,
     remap_planar_uv_xy,
     rotate_mesh_x,
     rotate_mesh_y,
@@ -33,6 +36,7 @@ from cad_lib.bevel_mesh import (
 )
 from cad_lib.glb_exporter import GlbMaterialSpec, GlbMeshSpec, GlbNodeSpec, write_glb
 from cad_lib.pbr_baker import _encode_png_bytes, _height_to_normal_rg, _pack_rgba8, _value_noise
+from cad_lib.uv_linter import verify_uv_and_tilt_hygiene
 
 
 def _utility_png(r: float, g: float, b: float, a: float, size: int = 16) -> bytes:
@@ -174,20 +178,20 @@ def _bake_ta_e1000_atlas(size: int = 1024) -> tuple[bytes, bytes]:
     return _encode_png_bytes(_pack_rgba8(r, g, b, rough)), _encode_png_bytes(_pack_rgba8(nx, ny, metal, ao))
 
 
-def _slim_box(w: float, h: float, d: float, bevel: float = 0.0006) -> MeshData:
+def _slim_box(w: float, h: float, d: float, bevel: float = 0.0004) -> MeshData:
     return make_chamfered_box(w, h, d, top_front_chamfer=bevel, bevel=bevel, segments=1)
 
 
 def _uv_jewel(m: MeshData) -> MeshData:
-    return offset_scale_uv(m, 0.08, 0.05, 0.02, 0.90)
+    return offset_scale_uv(m, 0.08, 0.04, 0.02, 0.905)
 
 
 def _uv_gold(m: MeshData) -> MeshData:
-    return offset_scale_uv(m, 0.10, 0.05, 0.16, 0.90)
+    return offset_scale_uv(m, 0.10, 0.04, 0.16, 0.905)
 
 
 def _uv_amber_led(m: MeshData) -> MeshData:
-    return offset_scale_uv(m, 0.10, 0.05, 0.32, 0.90)
+    return offset_scale_uv(m, 0.08, 0.04, 0.33, 0.905)
 
 
 def _uv_slate(m: MeshData) -> MeshData:
@@ -214,38 +218,37 @@ def forge_hw_ta_e1000() -> tuple[int, int]:
     fascia = make_chamfered_box(0.426, 0.150, 0.022, top_front_chamfer=0.008, bevel=0.0014, segments=2)
     fascia = offset_scale_uv(remap_planar_uv_xy(fascia, -0.213, 0.213, -0.075, 0.075), 1.0, 0.5, 0.0, 0.0)
 
-    # Recessed VFD pocket & 4 raised bezel bars
+    # Recessed VFD pocket & 0.4 mm diamond-cut bezel rim
     vfd_back = _uv_slate(translate_mesh(_slim_box(0.222, 0.058, 0.0012, 0.0002), -0.044, 0.024, 0.0112))
-    bz_t = _uv_slate(translate_mesh(_slim_box(0.232, 0.0045, 0.0055, 0.0005), -0.044, 0.0545, 0.0132))
-    bz_b = _uv_slate(translate_mesh(_slim_box(0.232, 0.0045, 0.0055, 0.0005), -0.044, -0.0065, 0.0132))
-    bz_l = _uv_slate(translate_mesh(_slim_box(0.0045, 0.065, 0.0055, 0.0005), -0.158, 0.024, 0.0132))
-    bz_r = _uv_slate(translate_mesh(_slim_box(0.0045, 0.065, 0.0055, 0.0005), 0.070, 0.024, 0.0132))
+    vfd_bezel = _uv_slate(
+        make_recessed_bezel_rim(0.223, 0.0565, rim_w=0.0045, depth=0.0055, cx=-0.044, cy=0.024, cz=0.0132, chamfer=0.0004)
+    )
 
     # Rear chassis (22 + 338 = 360 mm total depth)
     rear_body = _uv_slate(translate_mesh(make_beveled_box(0.422, 0.140, 0.338, 0.0020, segments=2), 0.0, -0.003, -0.180))
 
-    # 4 damped isolator feet
+    # 4 damped isolator feet (48 smooth segments)
     foot_prof = [(-0.009, 0.0), (-0.009, 0.022), (-0.005, 0.023), (0.005, 0.023), (0.009, 0.020), (0.009, 0.0)]
-    foot_b = _uv_slate(rotate_mesh_x(make_lathe_solid(foot_prof, radial_segs=18), math.pi * 0.5))
+    foot_b = _uv_slate(rotate_mesh_x(make_lathe_solid(foot_prof, radial_segs=48), math.pi * 0.5))
     feet = [translate_mesh(foot_b, fx, -0.079, fz) for fx in (-0.172, 0.172) for fz in (-0.045, -0.295)]
 
     # Studio slate plinth
     plinth = _uv_slate(translate_mesh(make_beveled_box(0.820, 0.024, 0.560, 0.0025, segments=2), 0.0, -0.100, -0.165))
-    mesh_chassis = merge_meshes([fascia, vfd_back, bz_t, bz_b, bz_l, bz_r, rear_body, plinth, *feet])
+    mesh_chassis = merge_meshes([fascia, vfd_back, vfd_bezel, rear_body, plinth, *feet])
 
-    # Bolted 22 mm Honduras rosewood side cheeks (exact 470 mm total width, 360 mm total depth)
+    # Bolted 22 mm Honduras rosewood side cheeks (clamped strictly below v=0.850)
     cheek_l = translate_mesh(make_beveled_box(0.022, 0.150, 0.360, 0.0022, segments=2), -0.224, 0.0, -0.169)
     cheek_r = translate_mesh(make_beveled_box(0.022, 0.150, 0.360, 0.0022, segments=2), 0.224, 0.0, -0.169)
-    mesh_rosewood = merge_meshes([cheek_l, cheek_r])
+    mesh_rosewood = clamp_non_emissive_uv(merge_meshes([cheek_l, cheek_r]), 0.016, 0.984, 0.016, 0.850)
 
-    # Gold trim: ES pin-stripe inlays, 8 rosewood side hex bolts, 1/4" headphone collar, foot rings
+    # Gold trim: ES pin-stripe inlays, 8 rosewood side hex bolts (6-seg hex heads!), 1/4" headphone collar, foot rings
     rule_t = _uv_gold(translate_mesh(_slim_box(0.410, 0.0016, 0.0014, 0.0002), 0.0, 0.062, 0.0114))
     rule_b = _uv_gold(translate_mesh(_slim_box(0.410, 0.0016, 0.0014, 0.0002), 0.0, -0.065, 0.0114))
     hp = _uv_gold(
         translate_mesh(
             make_lathe_solid(
-                [(-0.0025, 0.0040), (-0.0025, 0.0078), (0.0012, 0.0078), (0.0028, 0.0069), (0.0028, 0.0033), (-0.0020, 0.0033)],
-                radial_segs=22,
+                [(-0.0025, 0.0040), (-0.0025, 0.0078), (0.0012, 0.0078), (0.0024, 0.0074), (0.0028, 0.0069), (0.0028, 0.0033), (-0.0020, 0.0033)],
+                radial_segs=48,
             ),
             -0.184,
             -0.048,
@@ -260,11 +263,11 @@ def forge_hw_ta_e1000() -> tuple[int, int]:
             bolts.append(translate_mesh(bolt_base, 0.235, by, bz))
             bolts.append(translate_mesh(bolt_l_base, -0.235, by, bz))
     ring_prof = [(-0.002, 0.0226), (-0.002, 0.0238), (0.002, 0.0238), (0.002, 0.0226)]
-    ring_b = _uv_gold(rotate_mesh_x(make_lathe_solid(ring_prof, radial_segs=20), math.pi * 0.5))
+    ring_b = _uv_gold(rotate_mesh_x(make_lathe_solid(ring_prof, radial_segs=48), math.pi * 0.5))
     f_rings = [translate_mesh(ring_b, fx, -0.081, -0.045) for fx in (-0.172, 0.172)]
     mesh_gold = merge_meshes([rule_t, rule_b, hp, *bolts, *f_rings])
 
-    # Stepped Master Volume dial (Ø 52 mm x 28 mm) with gold ring + amber-red pointer LED
+    # Stepped Master Volume dial (Ø 52 mm x 28 mm, 60 segs, 0.4 mm diamond-cut chamfer) + amber-red pointer LED
     vol_body = _uv_slate(
         make_lathe_solid(
             [
@@ -272,47 +275,64 @@ def forge_hw_ta_e1000() -> tuple[int, int]:
                 (-0.014, 0.027),
                 (-0.011, 0.027),
                 (-0.009, 0.0258),
-                (0.010, 0.0256),
-                (0.012, 0.0242),
-                (0.0136, 0.0212),
+                (0.0136, 0.0256),
+                (0.0140, 0.0252),
                 (0.0140, 0.0178),
                 (0.0135, 0.0),
             ],
-            radial_segs=38,
-            knurl_amp=0.0004,
+            radial_segs=60,
+            knurl_amp=0.00038,
             knurl_r_range=(3, 4),
         )
     )
-    vol_ring = _uv_gold(make_lathe_solid([(-0.0135, 0.0262), (-0.0135, 0.0276), (-0.0105, 0.0276), (-0.0105, 0.0262)], radial_segs=34))
+    vol_ring = _uv_gold(make_lathe_solid([(-0.0135, 0.0262), (-0.0135, 0.0276), (-0.0105, 0.0276), (-0.0105, 0.0262)], radial_segs=60))
     vol_led = _uv_amber_led(translate_mesh(_slim_box(0.0028, 0.0092, 0.0022, 0.0003), 0.0, 0.0155, 0.0138))
     mesh_vol = merge_meshes([vol_body, vol_ring, vol_led])
 
     # Tactile ES micro-switch (instanced 14x) with gold bottom accent strip & 1.5 mm green LED jewel
-    sw_body = _uv_slate(make_chamfered_box(0.021, 0.0092, 0.0095, 0.0012, 0.0005, segments=1))
+    sw_body = _uv_slate(make_chamfered_box(0.021, 0.0092, 0.0095, 0.0012, 0.0004, segments=1))
     sw_gold = _uv_gold(translate_mesh(_slim_box(0.020, 0.0012, 0.0012, 0.0002), 0.0, -0.0038, 0.0049))
     sw_jewel = _uv_jewel(translate_mesh(_slim_box(0.0055, 0.0016, 0.0016, 0.0002), 0.0, 0.0024, 0.0049))
     mesh_switch = merge_meshes([sw_body, sw_gold, sw_jewel])
 
     # Decorative slim input selector micro-switches (lower right row, instanced 6x)
-    inp_body = _uv_slate(_slim_box(0.0145, 0.0085, 0.008, 0.0005))
+    inp_body = _uv_slate(_slim_box(0.0145, 0.0085, 0.008, 0.0004))
     inp_led = _uv_amber_led(translate_mesh(_slim_box(0.0036, 0.0014, 0.0014, 0.0002), 0.0, 0.0022, 0.0041))
     mesh_inp = merge_meshes([inp_body, inp_led])
 
     mesh_vfd = make_display_quad(0.216, 0.054, 0.0)
-    mesh_glass = _slim_box(0.224, 0.062, 0.0022, 0.0004)
+    mesh_glass = remap_glass_safe_uv(_slim_box(0.224, 0.062, 0.0022, 0.0004))
 
     meshes = [
         GlbMeshSpec("mesh_chassis", mesh_chassis, 0),
         GlbMeshSpec("mesh_rosewood_cheeks", mesh_rosewood, 1),
         GlbMeshSpec("mesh_es_gold_trim", mesh_gold, 2),
-        GlbMeshSpec("mesh_master_volume", mesh_vol, 0),
-        GlbMeshSpec("mesh_micro_switch", mesh_switch, 0),
-        GlbMeshSpec("mesh_input_switch", mesh_inp, 0),
+        GlbMeshSpec("mesh_master_volume_emitter", mesh_vol, 0),
+        GlbMeshSpec("mesh_micro_switch_cap", mesh_switch, 0),
+        GlbMeshSpec("mesh_input_switch_cap", mesh_inp, 0),
         GlbMeshSpec("mesh_vfd_display", mesh_vfd, 3),
         GlbMeshSpec("mesh_vfd_glass", mesh_glass, 4),
     ]
     for ms in meshes:
         assert_ccw_outward(ms.mesh, f"hw-ta-e1000/{ms.name}")
+
+    verify_uv_and_tilt_hygiene(
+        "hw-ta-e1000",
+        [
+            ("mesh_chassis", mesh_chassis, False),
+            ("mesh_rosewood_cheeks", mesh_rosewood, False),
+            ("mesh_es_gold_trim", mesh_gold, False),
+            ("vol_body", vol_body, False),
+            ("vol_ring", vol_ring, False),
+            ("vol_led", vol_led, True),
+            ("sw_body", sw_body, False),
+            ("sw_gold", sw_gold, False),
+            ("sw_jewel", sw_jewel, True),
+            ("inp_body", inp_body, False),
+            ("inp_led", inp_led, True),
+            ("mesh_vfd_glass", mesh_glass, False),
+        ],
+    )
 
     nodes = [
         GlbNodeSpec("Chassis_Main", 0, (0.0, 0.0, 0.0)),

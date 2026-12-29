@@ -771,14 +771,15 @@ impl PbrSharedPipeline {
             let mat = prim.material();
             let mat_name = mat.name().unwrap_or("").to_ascii_lowercase();
             let pbr = mat.pbr_metallic_roughness();
-            let is_display = mat_name.contains("display")
-                || mat_name.contains("vfd")
-                || mat_name.contains("oel")
-                || mat_name.contains("minimeters");
+            let is_glass = mat_name.contains("glass") || mat.alpha_mode() == gltf::material::AlphaMode::Blend;
+            let is_display = !is_glass
+                && (mat_name.contains("display")
+                    || mat_name.contains("vfd")
+                    || mat_name.contains("oel")
+                    || mat_name.contains("minimeters"));
             let is_liquid_mercury = mat_name.contains("liquid_mercury");
             let is_sculpture_emitter = mat_name.contains("sculpture_emitter");
             let is_backlit = mat_name.contains("backlit");
-            let is_glass = mat_name.contains("glass") || mat.alpha_mode() == gltf::material::AlphaMode::Blend;
             let is_wood = mat_name.contains("wood") || mat_name.contains("rosewood");
             let is_lacquer = mat_name.contains("obsidian")
                 || mat_name.contains("acrylic")

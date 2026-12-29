@@ -48,7 +48,10 @@ pub use sony_vfd_wave02::{
 };
 
 use bytemuck::{Pod, Zeroable};
-use sonora_core::{fin0, AudioFrameSnapshot, DspChainState, HardwareDisplayKind, SoundfieldVenue};
+use sonora_core::{
+    fin0, AudioFrameSnapshot, DspChainState, HardwareDisplayKind, PresetParamValue,
+    SoundfieldVenue,
+};
 
 use crate::audio_gpu::AudioGroup0Resources;
 
@@ -63,6 +66,8 @@ pub struct VfdOverlayUniform {
     pub eq_target_norm_7: [[f32; 4]; 2], // 7 ISO band EQ targets [-1..+1] for +/-12 dB
     pub peak_hold_7: [[f32; 4]; 2],      // 650 ms peak-hold values [0..1]
     pub status_flags: [f32; 4],          // [dbfb_active, surround_active, vol_norm, dsp_bypass]
+    /// `[phosphor_core, graticule_exc, anode_mesh, 0.0]`
+    pub tuning: [f32; 4],
 }
 
 const VFD_CENTERS_HZ: [f32; 7] = [63.0, 160.0, 400.0, 1000.0, 2500.0, 6300.0, 16000.0];
@@ -92,6 +97,8 @@ pub struct HardwareDisplayCompute {
     pub surround_active: bool,
     pub master_volume_norm: f32,
     pub dsp_bypass: bool,
+    pub vfd_str_tuning: [f32; 3],
+    pub vfd_str_energy: f32,
     pub vram_bytes: u64,
 }
 
@@ -240,7 +247,41 @@ impl HardwareDisplayCompute {
             surround_active: false,
             master_volume_norm: 0.72,
             dsp_bypass: true,
+            vfd_str_tuning: [0.38, 0.55, 0.35],
+            vfd_str_energy: 0.0,
             vram_bytes,
+        }
+    }
+
+    pub fn reset_vfd_str_params(&mut self) {
+        self.vfd_str_tuning = [0.38, 0.55, 0.35];
+    }
+
+    pub fn apply_preset_params(&mut self, params: &[(&str, PresetParamValue)]) {
+        for &(id, val) in params {
+            if let PresetParamValue::Float(v) = val {
+                match id {
+                    "phosphor_core" => self.vfd_str_tuning[0] = fin0(v).clamp(0.0, 1.0),
+                    "graticule_exc" => self.vfd_str_tuning[1] = fin0(v).clamp(0.0, 1.0),
+                    "anode_mesh" => self.vfd_str_tuning[2] = fin0(v).clamp(0.0, 1.0),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    pub fn debug_param_summary(&self) -> Vec<(String, f32)> {
+        vec![
+            ("phosphor_core".into(), self.vfd_str_tuning[0]),
+            ("graticule_exc".into(), self.vfd_str_tuning[1]),
+            ("anode_mesh".into(), self.vfd_str_tuning[2]),
+        ]
+    }
+
+    pub fn diegetic_bounce(&self) -> DiegeticBounceLight {
+        DiegeticBounceLight {
+            pos_radius: [0.0, 0.06, 0.16, 0.55],
+            color_power: [0.16, 0.92, 0.78, 0.06 + 0.58 * self.vfd_str_energy.clamp(0.0, 1.0)],
         }
     }
 
@@ -267,6 +308,17 @@ impl HardwareDisplayCompute {
 
     pub fn update_vfd_str_uniform(&mut self, queue: &wgpu::Queue, snap: &AudioFrameSnapshot, dt_sec: f32) {
         let dt = dt_sec.clamp(0.0, 0.25);
+        let mut e_sum = 0.0_f32;
+        for i in 0..64 {
+            let v = snap.bands_128_mid[i];
+            if v.is_finite() {
+                e_sum += v.clamp(0.0, 1.5);
+            }
+        }
+        let target_e = (e_sum / 64.0).clamp(0.0, 1.0);
+        self.vfd_str_energy =
+            (self.vfd_str_energy + (target_e - self.vfd_str_energy) * 0.28).clamp(0.0, 1.0);
+
         for b in 0..7 {
             let cqt_start = b * 12;
             let mut band_e = 0.0_f32;
@@ -321,6 +373,12 @@ impl HardwareDisplayCompute {
                 if self.surround_active { 1.0 } else { 0.0 },
                 self.master_volume_norm.clamp(0.0, 1.0),
                 if self.dsp_bypass { 1.0 } else { 0.0 },
+            ],
+            tuning: [
+                self.vfd_str_tuning[0],
+                self.vfd_str_tuning[1],
+                self.vfd_str_tuning[2],
+                0.0,
             ],
         };
         queue.write_buffer(&self.vfd_overlay_buf, 0, bytemuck::bytes_of(&u));
@@ -436,5 +494,62 @@ impl HardwareDisplayCompute {
         pass.set_bind_group(0, &audio_group0.bind_group, &[]);
         pass.set_bind_group(1, bg, &[]);
         pass.dispatch_workgroups(w.div_ceil(16), h.div_ceil(16), 1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    const COHORT_A_SHADERS: [(&str, &str); 24] = [
+        ("vfd_str_d2020.wgsl", include_str!("../shaders/vfd_str_d2020.wgsl")),
+        ("minimeters_compute.wgsl", include_str!("../shaders/minimeters_compute.wgsl")),
+        ("sanctuary.wgsl", include_str!("../shaders/sanctuary.wgsl")),
+        ("sanctuary_motes_cs.wgsl", include_str!("../shaders/sanctuary_motes_cs.wgsl")),
+        ("vfd_ta_e1000.wgsl", include_str!("../shaders/vfd_ta_e1000.wgsl")),
+        ("vfd_ta_e2000.wgsl", include_str!("../shaders/vfd_ta_e2000.wgsl")),
+        ("vfd_str_d1011s.wgsl", include_str!("../shaders/vfd_str_d1011s.wgsl")),
+        ("vfd_str_av850.wgsl", include_str!("../shaders/vfd_str_av850.wgsl")),
+        ("vfd_seq_333.wgsl", include_str!("../shaders/vfd_seq_333.wgsl")),
+        ("vfd_seq_711.wgsl", include_str!("../shaders/vfd_seq_711.wgsl")),
+        ("vfd_seq_411.wgsl", include_str!("../shaders/vfd_seq_411.wgsl")),
+        ("vfd_mhc_99es.wgsl", include_str!("../shaders/vfd_mhc_99es.wgsl")),
+        ("vfd_technics_ge90.wgsl", include_str!("../shaders/vfd_technics_ge90.wgsl")),
+        ("vfd_car_sony_xe744.wgsl", include_str!("../shaders/vfd_car_sony_xe744.wgsl")),
+        ("vfd_car_sony_xe90mk2.wgsl", include_str!("../shaders/vfd_car_sony_xe90mk2.wgsl")),
+        ("vfd_car_alpine_3331.wgsl", include_str!("../shaders/vfd_car_alpine_3331.wgsl")),
+        ("vfd_car_pioneer_carrozzeria.wgsl", include_str!("../shaders/vfd_car_pioneer_carrozzeria.wgsl")),
+        ("oel_car_pioneer_p8600.wgsl", include_str!("../shaders/oel_car_pioneer_p8600.wgsl")),
+        ("oel_car_pioneer_p99rs.wgsl", include_str!("../shaders/oel_car_pioneer_p99rs.wgsl")),
+        ("vfd_car_sony_blackpanel.wgsl", include_str!("../shaders/vfd_car_sony_blackpanel.wgsl")),
+        ("vfd_car_sony_xr_c900.wgsl", include_str!("../shaders/vfd_car_sony_xr_c900.wgsl")),
+        ("vfd_car_alpine_7909.wgsl", include_str!("../shaders/vfd_car_alpine_7909.wgsl")),
+        ("oel_car_alpine_cda9887.wgsl", include_str!("../shaders/oel_car_alpine_cda9887.wgsl")),
+        ("vfd_car_sony_cdx_m8800.wgsl", include_str!("../shaders/vfd_car_sony_cdx_m8800.wgsl")),
+    ];
+
+    const RESERVED_WGSL_IDS: &[&str] = &[
+        "sample", "target", "filter", "mod", "ref", "type", "move", "self", "super", "box",
+        "final", "macro", "match", "override", "priv", "typeof", "unsized", "virtual", "yield",
+        "abstract",
+    ];
+
+    #[test]
+    fn cohort_a_wgsl_has_zero_reserved_word_bindings() {
+        for (name, src) in COHORT_A_SHADERS {
+            for line in src.lines() {
+                let code = line.split("//").next().unwrap_or("").trim();
+                for kw in ["let ", "var ", "fn "] {
+                    if let Some(rest) = code.strip_prefix(kw) {
+                        let ident: String = rest
+                            .chars()
+                            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                            .collect();
+                        assert!(
+                            !RESERVED_WGSL_IDS.contains(&ident.as_str()),
+                            "{name}: WGSL reserved word used as binding/fn identifier `{ident}` in `{code}`"
+                        );
+                    }
+                }
+            }
+        }
     }
 }

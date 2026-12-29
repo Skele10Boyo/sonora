@@ -27,12 +27,14 @@ from cad_lib.bevel_mesh import (
     make_lathe_solid,
     merge_meshes,
     offset_scale_uv,
+    remap_glass_safe_uv,
     remap_planar_uv_xy,
     rotate_mesh_x,
     translate_mesh,
 )
 from cad_lib.glb_exporter import GlbMaterialSpec, GlbMeshSpec, GlbNodeSpec, write_glb
 from cad_lib.pbr_baker import _encode_png_bytes, _height_to_normal_rg, _pack_rgba8, _value_noise
+from cad_lib.uv_linter import verify_uv_and_tilt_hygiene
 
 LOWER_KEYS = [
     ("Button_Source", -0.026),
@@ -297,57 +299,76 @@ def forge_car_sony_cdx_m8800() -> tuple[int, int]:
     wing_r = _uv_chrome(translate_mesh(make_battered_slab(0.0052, 0.0038, 0.046, 0.0062, x_batter_top=-0.0018, bevel=0.0005, segments=1), 0.0875, 0.0, 0.0138))
     top_trim = _uv_chrome(translate_mesh(_slim_box(0.170, 0.0011, 0.0020, 0.0002), 0.0, 0.0238, 0.0145))
 
-    # Inner FL bezel rails
-    bz_t = _uv_chrome(translate_mesh(_slim_box(0.106, 0.0010, 0.0016, 0.00018), 0.016, 0.0132, 0.0147))
-    bz_b = _uv_dark_recess(translate_mesh(_slim_box(0.106, 0.0010, 0.0016, 0.00018), 0.016, -0.0082, 0.0147))
+    # Inner FL bezel rails with 0.4 mm diamond-cut chamfer
+    bz_t = _uv_chrome(translate_mesh(_slim_box(0.106, 0.0010, 0.0016, 0.0004), 0.016, 0.0132, 0.0147))
+    bz_b = _uv_dark_recess(translate_mesh(_slim_box(0.106, 0.0010, 0.0016, 0.0004), 0.016, -0.0082, 0.0147))
 
-    # Blazing crimson-backlit translucent acrylic halo ring around left rotary cylinder
+    # Blazing crimson-backlit translucent acrylic halo ring split into its own emitter mesh (56-seg)
     halo_prof = [(-0.0016, 0.0104), (0.0018, 0.0104), (0.0023, 0.0092), (0.0023, 0.0085), (-0.0016, 0.0085)]
-    red_halo = _uv_crimson_led(translate_mesh(make_lathe_solid(halo_prof, radial_segs=36), -0.064, 0.0025, 0.0148))
+    red_halo = _uv_crimson_led(translate_mesh(make_lathe_solid(halo_prof, radial_segs=56), -0.064, 0.0025, 0.0148))
     outer_prof = [(-0.0015, 0.0114), (0.0014, 0.0114), (0.0018, 0.0105), (0.0018, 0.0100), (-0.0015, 0.0100)]
-    outer_ring = _uv_chrome(translate_mesh(make_lathe_solid(outer_prof, radial_segs=36), -0.064, 0.0025, 0.0146))
+    outer_ring = _uv_chrome(translate_mesh(make_lathe_solid(outer_prof, radial_segs=56), -0.064, 0.0025, 0.0146))
 
     mesh_chassis = merge_meshes([
         bench, pod_main, pod_brow, pod_lip, pod_cheek_l, pod_cheek_r, pod_collar,
         fascia_back, f_top, f_bot, f_left, f_right,
-        blade_main, blade_accent, wing_l, wing_r, top_trim, bz_t, bz_b, red_halo, outer_ring,
+        blade_main, wing_l, wing_r, top_trim, bz_t, bz_b, outer_ring,
     ])
+    mesh_crimson_emitter = merge_meshes([blade_accent, red_halo])
     assert_ccw_outward(mesh_chassis, "car-sony-cdx-m8800/mesh_chassis")
+    assert_ccw_outward(mesh_crimson_emitter, "car-sony-cdx-m8800/mesh_crimson_emitter")
 
-    # Crimson-backlit rotary jog/volume cylinder with machined chrome chamfer rim
-    kv_prof = [(-0.0044, 0.0082), (0.0046, 0.0082), (0.0062, 0.0072), (0.0064, 0.0054), (0.0058, 0.0018), (0.0060, 0.0)]
-    kv_body = _uv_titanium(make_lathe_solid(kv_prof, radial_segs=36, knurl_amp=0.00018, knurl_r_range=(0, 1)))
-    kv_rim = _uv_chrome(make_lathe_solid([(0.0046, 0.0074), (0.0063, 0.0070), (0.0063, 0.0063), (0.0046, 0.0065)], radial_segs=36))
+    # Crimson-backlit rotary jog/volume cylinder (56-seg + 0.4 mm crown chamfer) with machined chrome chamfer rim
+    kv_prof = [(-0.0044, 0.0082), (0.0046, 0.0082), (0.0060, 0.0078), (0.0064, 0.0074), (0.0064, 0.0054), (0.0058, 0.0018), (0.0060, 0.0)]
+    kv_body = _uv_titanium(make_lathe_solid(kv_prof, radial_segs=56, knurl_amp=0.00018, knurl_r_range=(0, 1)))
+    kv_rim = _uv_chrome(make_lathe_solid([(0.0046, 0.0074), (0.0063, 0.0070), (0.0063, 0.0063), (0.0046, 0.0065)], radial_segs=56))
     kv_pip = _uv_crimson_led(translate_mesh(_slim_box(0.0014, 0.0028, 0.0010, 0.0001), 0.0, 0.0042, 0.0062))
     mesh_knob_vol = merge_meshes([kv_body, kv_rim, kv_pip])
-    assert_ccw_outward(mesh_knob_vol, "car-sony-cdx-m8800/mesh_knob_vol")
+    assert_ccw_outward(mesh_knob_vol, "car-sony-cdx-m8800/mesh_knob_vol_cap")
 
     # Lower blade-ridge crimson-lit hardware keys
     kb_body = _uv_titanium(_slim_box(0.0066, 0.0032, 0.0028, 0.0004))
     kb_led = _uv_crimson_led(translate_mesh(_slim_box(0.0036, 0.0007, 0.0008, 0.0001), 0.0, 0.0008, 0.0015))
     kb_jwl = _uv_jewel(translate_mesh(_slim_box(0.0016, 0.0007, 0.0008, 0.0001), 0.0, -0.0007, 0.0015))
     mesh_key = merge_meshes([kb_body, kb_led, kb_jwl])
-    assert_ccw_outward(mesh_key, "car-sony-cdx-m8800/mesh_key")
+    assert_ccw_outward(mesh_key, "car-sony-cdx-m8800/mesh_blade_key_cap")
 
     mesh_fl = offset_scale_uv(make_display_quad(0.104, 0.021, 0.0), 0.976, 0.936, 0.012, 0.032)
-    mesh_glass = make_display_quad(0.105, 0.0214, 0.0)
+    mesh_glass = remap_glass_safe_uv(make_display_quad(0.105, 0.0214, 0.0))
     assert_ccw_outward(mesh_fl, "car-sony-cdx-m8800/mesh_fl")
     assert_ccw_outward(mesh_glass, "car-sony-cdx-m8800/mesh_glass")
 
+    verify_uv_and_tilt_hygiene(
+        "car-sony-cdx-m8800",
+        [
+            ("mesh_chassis", mesh_chassis, False),
+            ("mesh_crimson_emitter", mesh_crimson_emitter, True),
+            ("kv_body", merge_meshes([kv_body, kv_rim]), False),
+            ("kv_pip", kv_pip, True),
+            ("kb_body", kb_body, False),
+            ("kb_emit", merge_meshes([kb_led, kb_jwl]), True),
+            ("mesh_fl_glass", mesh_glass, False),
+        ],
+        pre_tilt_screen=translate_mesh(mesh_fl, 0.016, 0.0025, 0.0116),
+        pre_tilt_glass=translate_mesh(mesh_glass, 0.016, 0.0025, 0.0144),
+    )
+
     meshes = [
         GlbMeshSpec("mesh_chassis", mesh_chassis, 0),
-        GlbMeshSpec("mesh_knob_vol", mesh_knob_vol, 0),
-        GlbMeshSpec("mesh_blade_key", mesh_key, 0),
+        GlbMeshSpec("mesh_crimson_emitter", mesh_crimson_emitter, 0),
+        GlbMeshSpec("mesh_knob_vol_cap", mesh_knob_vol, 0),
+        GlbMeshSpec("mesh_blade_key_cap", mesh_key, 0),
         GlbMeshSpec("mesh_fl_display", mesh_fl, 1),
         GlbMeshSpec("mesh_fl_glass", mesh_glass, 2),
     ]
 
     nodes = [
         GlbNodeSpec("Chassis_Main", 0, (0.0, 0.0, 0.0)),
-        GlbNodeSpec("Display_FL", 3, (0.016, 0.0025, 0.0116)),
-        GlbNodeSpec("Glass_FL_Pane", 4, (0.016, 0.0025, 0.0144)),
-        GlbNodeSpec("Knob_Volume", 1, (-0.064, 0.0025, 0.0192)),
-        *[GlbNodeSpec(name, 2, (kx, -0.0182, 0.0164)) for name, kx in LOWER_KEYS],
+        GlbNodeSpec("Crimson_Halo_Emitter", 1, (0.0, 0.0, 0.0)),
+        GlbNodeSpec("Display_FL", 4, (0.016, 0.0025, 0.0116)),
+        GlbNodeSpec("Glass_FL_Pane", 5, (0.016, 0.0025, 0.0144)),
+        GlbNodeSpec("Knob_Volume", 2, (-0.064, 0.0025, 0.0192)),
+        *[GlbNodeSpec(name, 3, (kx, -0.0182, 0.0164)) for name, kx in LOWER_KEYS],
     ]
 
     _assert_no_collider_overlap(meshes, nodes, "car-sony-cdx-m8800")

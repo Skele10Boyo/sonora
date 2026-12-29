@@ -27,14 +27,17 @@ from cad_lib.bevel_mesh import (
     make_chamfered_box,
     make_display_quad,
     make_lathe_solid,
+    make_recessed_bezel_rim,
     merge_meshes,
     offset_scale_uv,
+    remap_glass_safe_uv,
     remap_planar_uv_xy,
     rotate_mesh_x,
     translate_mesh,
 )
 from cad_lib.glb_exporter import GlbMaterialSpec, GlbMeshSpec, GlbNodeSpec, write_glb
 from cad_lib.pbr_baker import _encode_png_bytes, _height_to_normal_rg, _pack_rgba8, _value_noise
+from cad_lib.uv_linter import verify_uv_and_tilt_hygiene
 
 
 def _utility_png(r: float, g: float, b: float, a: float, size: int = 16) -> bytes:
@@ -216,17 +219,16 @@ def forge_hw_seq_711() -> tuple[int, int]:
     fascia = offset_scale_uv(remap_planar_uv_xy(fascia, -0.215, 0.215, -0.0475, 0.0475), 0.984, 0.476, 0.008, 0.012)
 
     vfd_back = _uv_slate(translate_mesh(_slim_box(0.212, 0.044, 0.0012, 0.0002), 0.0, 0.017, 0.0092))
-    bz_t = _uv_slate(translate_mesh(_slim_box(0.220, 0.0038, 0.0050, 0.0004), 0.0, 0.040, 0.0110))
-    bz_b = _uv_slate(translate_mesh(_slim_box(0.220, 0.0038, 0.0050, 0.0004), 0.0, -0.006, 0.0110))
-    bz_l = _uv_slate(translate_mesh(_slim_box(0.0040, 0.050, 0.0050, 0.0004), -0.108, 0.017, 0.0110))
-    bz_r = _uv_slate(translate_mesh(_slim_box(0.0040, 0.050, 0.0050, 0.0004), 0.108, 0.017, 0.0110))
+    vfd_rim = _uv_slate(
+        make_recessed_bezel_rim(0.212, 0.042, rim_w=0.0040, depth=0.0050, cx=0.0, cy=0.017, cz=0.0110, chamfer=0.0004)
+    )
 
     # Rear enclosure (18 + 247 = 265 mm total depth)
     rear_body = _uv_slate(translate_mesh(make_beveled_box(0.424, 0.089, 0.247, 0.0018, segments=2), 0.0, -0.002, -0.132))
-    foot_b = _uv_slate(rotate_mesh_x(make_lathe_solid([(-0.006, 0.0), (-0.006, 0.018), (0.006, 0.018), (0.006, 0.0)], radial_segs=16), math.pi * 0.5))
+    foot_b = _uv_slate(rotate_mesh_x(make_lathe_solid([(-0.006, 0.0), (-0.006, 0.018), (0.006, 0.018), (0.006, 0.0)], radial_segs=48), math.pi * 0.5))
     feet = [translate_mesh(foot_b, fx, -0.050, fz) for fx in (-0.172, 0.172) for fz in (-0.036, -0.220)]
     plinth = _uv_slate(translate_mesh(make_beveled_box(0.760, 0.022, 0.480, 0.0025, segments=2), 0.0, -0.067, -0.125))
-    mesh_chassis = merge_meshes([fascia, vfd_back, bz_t, bz_b, bz_l, bz_r, rear_body, plinth, *feet])
+    mesh_chassis = merge_meshes([fascia, vfd_back, vfd_rim, rear_body, plinth, *feet])
 
     rule_t = _uv_silver(translate_mesh(_slim_box(0.412, 0.0011, 0.0011, 0.0002), 0.0, 0.0446, 0.0092))
     rule_b = _uv_silver(translate_mesh(_slim_box(0.412, 0.0012, 0.0012, 0.0002), 0.0, -0.043, 0.0094))
@@ -243,13 +245,28 @@ def forge_hw_seq_711() -> tuple[int, int]:
     mesh_pad = merge_meshes([pad_body, pad_jewel])
 
     mesh_vfd = make_display_quad(0.206, 0.040, 0.0)
-    mesh_glass = _slim_box(0.214, 0.046, 0.0018, 0.0003)
+    mesh_glass = remap_glass_safe_uv(make_display_quad(0.214, 0.046, 0.0))
+
+    verify_uv_and_tilt_hygiene(
+        "hw-seq-711",
+        [
+            ("mesh_chassis", mesh_chassis, False),
+            ("mesh_trim", mesh_trim, False),
+            ("rocker_body", rocker_body, False),
+            ("rocker_pip", rocker_pip, True),
+            ("pad_body", pad_body, False),
+            ("pad_jewel", pad_jewel, True),
+            ("mesh_vfd_glass", mesh_glass, False),
+        ],
+        pre_tilt_screen=translate_mesh(mesh_vfd, 0.0, 0.017, 0.0104),
+        pre_tilt_glass=translate_mesh(mesh_glass, 0.0, 0.017, 0.0126),
+    )
 
     meshes = [
         GlbMeshSpec("mesh_chassis", mesh_chassis, 0),
         GlbMeshSpec("mesh_trim", mesh_trim, 1),
-        GlbMeshSpec("mesh_rocker_key", mesh_rocker, 0),
-        GlbMeshSpec("mesh_function_pad", mesh_pad, 0),
+        GlbMeshSpec("mesh_rocker_key_cap", mesh_rocker, 0),
+        GlbMeshSpec("mesh_function_pad_cap", mesh_pad, 0),
         GlbMeshSpec("mesh_vfd_display", mesh_vfd, 2),
         GlbMeshSpec("mesh_vfd_glass", mesh_glass, 3),
     ]

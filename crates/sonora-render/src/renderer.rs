@@ -229,8 +229,12 @@ impl SonoraRenderer {
             preset_bytes = preset_bytes.saturating_add(rt.vram_bytes);
             self.wangan_rt = Some(rt);
         }
+        if preset.display_kind == HardwareDisplayKind::VfdStrD2020 {
+            self.displays.reset_vfd_str_params();
+        }
         if preset.display_kind == HardwareDisplayKind::MiniMetersQuad {
-            let mm = self.minimeters_pipe.create_runtime(&self.device);
+            let mut mm = self.minimeters_pipe.create_runtime(&self.device);
+            mm.sync_dsp_state(&self.last_dsp_state);
             preset_bytes = preset_bytes.saturating_add(mm.vram_bytes);
             self.minimeters_rt = Some(mm);
         } else if preset.display_kind.is_sony_wave01() {
@@ -518,26 +522,83 @@ impl SonoraRenderer {
     pub fn apply_preset_params(&mut self, params: &[(&str, PresetParamValue)]) {
         if let Some(ref mut ctrl) = self.active_controller {
             ctrl.apply_preset_params(params);
+            return;
+        }
+        if let Some(ref mut s_rt) = self.sanctuary_rt {
+            s_rt.apply_preset_params(params);
+        } else if let Some(ref mut mm_rt) = self.minimeters_rt {
+            mm_rt.apply_preset_params(params);
+        } else if let Some(ref mut rt) = self.wave01_vfd_rt {
+            rt.apply_preset_params(params);
+        } else if let Some(ref mut rt) = self.wave02_vfd_rt {
+            rt.apply_preset_params(params);
+        } else if let Some(ref mut rt) = self.wave03_car_rt {
+            rt.apply_preset_params(params);
+        } else if let Some(ref mut rt) = self.wave04_car_rt {
+            rt.apply_preset_params(params);
+        } else if let Some(ref mut rt) = self.wave05_car_rt {
+            rt.apply_preset_params(params);
+        } else if self.active_display == HardwareDisplayKind::VfdStrD2020 {
+            self.displays.apply_preset_params(params);
         }
     }
 
     pub fn active_diegetic_bounce(&self) -> DiegeticBounceLight {
-        self.active_controller
-            .as_ref()
-            .map(|c| c.diegetic_bounce())
-            .unwrap_or_default()
+        if let Some(ref ctrl) = self.active_controller {
+            return ctrl.diegetic_bounce();
+        }
+        if let Some(ref s_rt) = self.sanctuary_rt {
+            s_rt.diegetic_bounce()
+        } else if let Some(ref mm_rt) = self.minimeters_rt {
+            mm_rt.diegetic_bounce()
+        } else if let Some(ref rt) = self.wave01_vfd_rt {
+            rt.diegetic_bounce()
+        } else if let Some(ref rt) = self.wave02_vfd_rt {
+            rt.diegetic_bounce()
+        } else if let Some(ref rt) = self.wave03_car_rt {
+            rt.diegetic_bounce()
+        } else if let Some(ref rt) = self.wave04_car_rt {
+            rt.diegetic_bounce()
+        } else if let Some(ref rt) = self.wave05_car_rt {
+            rt.diegetic_bounce()
+        } else if self.active_display == HardwareDisplayKind::VfdStrD2020 {
+            self.displays.diegetic_bounce()
+        } else {
+            DiegeticBounceLight::default()
+        }
     }
 
     pub fn active_controller_params(&self) -> Vec<(String, f32)> {
-        self.active_controller
-            .as_ref()
-            .map(|c| c.debug_param_summary())
-            .unwrap_or_default()
+        if let Some(ref ctrl) = self.active_controller {
+            return ctrl.debug_param_summary();
+        }
+        if let Some(ref s_rt) = self.sanctuary_rt {
+            s_rt.debug_param_summary()
+        } else if let Some(ref mm_rt) = self.minimeters_rt {
+            mm_rt.debug_param_summary()
+        } else if let Some(ref rt) = self.wave01_vfd_rt {
+            rt.debug_param_summary()
+        } else if let Some(ref rt) = self.wave02_vfd_rt {
+            rt.debug_param_summary()
+        } else if let Some(ref rt) = self.wave03_car_rt {
+            rt.debug_param_summary()
+        } else if let Some(ref rt) = self.wave04_car_rt {
+            rt.debug_param_summary()
+        } else if let Some(ref rt) = self.wave05_car_rt {
+            rt.debug_param_summary()
+        } else if self.active_display == HardwareDisplayKind::VfdStrD2020 {
+            self.displays.debug_param_summary()
+        } else {
+            Vec::new()
+        }
     }
 
     pub fn sync_dsp_state(&mut self, state: &DspChainState) {
         self.last_dsp_state = state.clone();
         self.displays.sync_dsp_state(state);
+        if let Some(ref mut mm_rt) = self.minimeters_rt {
+            mm_rt.sync_dsp_state(state);
+        }
         if let Some(ref mut rt) = self.wave01_vfd_rt {
             rt.sync_dsp_state(state);
         }
@@ -689,40 +750,6 @@ impl SonoraRenderer {
                 dt,
             );
         }
-
-        let eye = camera.eye_position();
-        let vp = camera.view_proj_matrix(output_w.max(1) as f32 / output_h.max(1) as f32);
-        let is_sanctuary = self.sanctuary_rt.is_some();
-        let is_wangan = self.wangan_rt.is_some();
-        let quality_y = if let Some(ref rt) = self.sanctuary_rt {
-            2.0 + rt.warmth_01.clamp(0.0, 1.0)
-        } else if let Some(ref mut w_rt) = self.wangan_rt {
-            self.wangan_pipe.update_uniform(&self.queue, w_rt, dt);
-            4.0 + w_rt.sodium_phase_01()
-        } else {
-            1.0
-        };
-        let exposure = if is_sanctuary {
-            1.18
-        } else if is_wangan {
-            1.06
-        } else {
-            1.08
-        };
-        let bounce = self.active_diegetic_bounce();
-        let cam_u = CameraUniform {
-            view_proj: vp.to_cols_array_2d(),
-            eye_pos: [eye.x, eye.y, eye.z, 1.0],
-            quality: [
-                exposure,
-                quality_y,
-                self.start_instant.elapsed().as_secs_f32(),
-                self.quality.msaa_samples() as f32,
-            ],
-            bounce_pos: bounce.pos_radius,
-            bounce_color: bounce.color_power,
-        };
-        self.pbr.update_camera(&self.queue, &cam_u);
 
         // 1b. Legacy Waves 01-10 hardware display & sanctuary compute kernels
         if self.active_controller.is_none() {
@@ -913,6 +940,41 @@ impl SonoraRenderer {
                 dt,
             );
         }
+
+        let eye = camera.eye_position();
+        let vp = camera.view_proj_matrix(output_w.max(1) as f32 / output_h.max(1) as f32);
+        let is_sanctuary = self.sanctuary_rt.is_some();
+        let is_wangan = self.wangan_rt.is_some();
+        let quality_y = if let Some(ref rt) = self.sanctuary_rt {
+            2.0 + rt.warmth_01.clamp(0.0, 1.0)
+        } else if let Some(ref mut w_rt) = self.wangan_rt {
+            self.wangan_pipe.update_uniform(&self.queue, w_rt, dt);
+            4.0 + w_rt.sodium_phase_01()
+        } else {
+            1.0
+        };
+        let exposure = if let Some(ref rt) = self.sanctuary_rt {
+            rt.exposure_ev
+        } else if is_wangan {
+            1.06
+        } else {
+            1.08
+        };
+        let bounce = self.active_diegetic_bounce();
+        let cam_u = CameraUniform {
+            view_proj: vp.to_cols_array_2d(),
+            eye_pos: [eye.x, eye.y, eye.z, 1.0],
+            quality: [
+                exposure,
+                quality_y,
+                self.start_instant.elapsed().as_secs_f32(),
+                self.quality.msaa_samples() as f32,
+            ],
+            bounce_pos: bounce.pos_radius,
+            bounce_color: bounce.color_power,
+        };
+        self.pbr.update_camera(&self.queue, &cam_u);
+
 
         let targets = self.targets.as_ref().unwrap();
         let mut draw_calls = 0u32;

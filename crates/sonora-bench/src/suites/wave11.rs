@@ -8,7 +8,7 @@ use sonora_core::{
     triple_buffer, AudioFrameSnapshot, DspChainState, EqOverlayMode, SoundfieldVenue,
     TripodOrbitCamera, PCM_RING_FRAMES,
 };
-use sonora_presets::{PRESET_CATALOG, WAVE11_RTA_IDS};
+use sonora_presets::{PRESET_CATALOG, WAVE11_RTA_IDS, WAVE17A_COHORT_A_IDS};
 use sonora_render::{
     ray_intersect_controls, ControlAction, SonoraRenderer, BEZEL_SAFE_INSET_PX,
 };
@@ -182,7 +182,8 @@ pub fn verify_catalog_uv_and_tilt_hygiene() -> Result<(), String> {
             || preset.display_kind.is_wave13_stereo_scope()
             || preset.display_kind.is_wave14_stereo_cqt_scope()
             || preset.display_kind.is_wave15_ndsp_console()
-            || preset.display_kind.is_wave16_flagship_console();
+            || preset.display_kind.is_wave16_flagship_console()
+            || WAVE17A_COHORT_A_IDS.contains(&id);
 
         for mesh in doc.meshes() {
             let mesh_name = mesh.name().unwrap_or("");
@@ -270,32 +271,43 @@ pub fn verify_catalog_uv_and_tilt_hygiene() -> Result<(), String> {
                     collect_node_world_tris(&node, Mat4::IDENTITY, &buffers, &mut node_tris);
                 }
             }
-            let disp_entry = node_tris.iter().find(|(n, _, _, _)| n.starts_with("Display_"));
-            let glass_entry = node_tris.iter().find(|(n, _, _, _)| n.starts_with("Glass_"));
-            if let (Some((dn, dpos, _, didx)), Some((gn, gpos, _, gidx))) = (disp_entry, glass_entry) {
-                let (d_center, d_norm) = primary_front_plane(dpos, didx, None)
-                    .ok_or_else(|| format!("{id}: failed to extract display front plane for {dn}"))?;
-                let (g_center, g_norm) = primary_front_plane(gpos, gidx, Some(d_norm))
-                    .ok_or_else(|| format!("{id}: failed to extract aligned glass front plane for {gn}"))?;
-                let dot = d_norm.dot(g_norm);
-                if dot <= 0.999 {
-                    return Err(format!(
-                        "{id}: {dn} vs {gn} normal mismatch dot={dot:.6} (expected > 0.999)"
-                    ));
+            let check_pair = |disp_prefix: &str, glass_prefix: &str| -> Result<(), String> {
+                let disp_entry = node_tris.iter().find(|(n, _, _, _)| n.starts_with(disp_prefix));
+                let glass_entry = node_tris.iter().find(|(n, _, _, _)| n.starts_with(glass_prefix));
+                if let (Some((dn, dpos, _, didx)), Some((gn, gpos, _, gidx))) = (disp_entry, glass_entry) {
+                    let (d_center, d_norm) = primary_front_plane(dpos, didx, None)
+                        .ok_or_else(|| format!("{id}: failed to extract display front plane for {dn}"))?;
+                    let (g_center, g_norm) = primary_front_plane(gpos, gidx, Some(d_norm))
+                        .ok_or_else(|| format!("{id}: failed to extract aligned glass front plane for {gn}"))?;
+                    let dot = d_norm.dot(g_norm);
+                    if dot <= 0.999 {
+                        return Err(format!(
+                            "{id}: {dn} vs {gn} normal mismatch dot={dot:.6} (expected > 0.999)"
+                        ));
+                    }
+                    let delta = g_center - d_center;
+                    let normal_off = delta.dot(d_norm);
+                    let tangent_err = (delta - d_norm * normal_off).length();
+                    if tangent_err > 1.0e-3 {
+                        return Err(format!(
+                            "{id}: {dn} vs {gn} tangential origin offset {tangent_err:.6} m > 0.001 m"
+                        ));
+                    }
+                    if normal_off <= 0.0004 {
+                        return Err(format!(
+                            "{id}: {gn} normal offset {normal_off:.6} m must be > +0.0004 m ahead of {dn}"
+                        ));
+                    }
                 }
-                let delta = g_center - d_center;
-                let normal_off = delta.dot(d_norm);
-                let tangent_err = (delta - d_norm * normal_off).length();
-                if tangent_err > 1.0e-3 {
-                    return Err(format!(
-                        "{id}: {dn} vs {gn} tangential origin offset {tangent_err:.6} m > 0.001 m"
-                    ));
-                }
-                if normal_off <= 0.0004 {
-                    return Err(format!(
-                        "{id}: {gn} normal offset {normal_off:.6} m must be > +0.0004 m ahead of {dn}"
-                    ));
-                }
+                Ok(())
+            };
+            let has_upper = node_tris.iter().any(|(n, _, _, _)| n.starts_with("Display_Upper"));
+            let has_lower = node_tris.iter().any(|(n, _, _, _)| n.starts_with("Display_Lower"));
+            if has_upper && has_lower {
+                check_pair("Display_Upper", "Glass_Upper")?;
+                check_pair("Display_Lower", "Glass_Lower")?;
+            } else {
+                check_pair("Display_", "Glass_")?;
             }
             wave11_checked += 1;
         } else {
@@ -303,6 +315,11 @@ pub fn verify_catalog_uv_and_tilt_hygiene() -> Result<(), String> {
         }
     }
 
+    if wave11_checked != 53 || legacy_checked != 22 {
+        return Err(format!(
+            "UV & Tilt Hygiene Gate cohort split mismatch: got {wave11_checked} strict + {legacy_checked} legacy (expected 53 strict + 22 legacy)"
+        ));
+    }
     println!(
         "[PASS] UV & Tilt Hygiene Gate: {wave11_checked} Wave 11+ strict (0 UV intrusions, >=8px mip-gutter, Display/Glass aligned) + {legacy_checked} legacy standalone checks clean"
     );

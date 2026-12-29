@@ -3,10 +3,11 @@ use std::f32::consts::PI;
 use bytemuck::{Pod, Zeroable};
 use sonora_core::{
     fin0, AudioFrameSnapshot, BiquadFilterType, DspChainState, HardwareDisplayKind,
-    SoundfieldVenue, ISO_GRAPHIC_10_FREQS_HZ,
+    PresetParamValue, SoundfieldVenue, ISO_GRAPHIC_10_FREQS_HZ,
 };
 
 use crate::audio_gpu::AudioGroup0Resources;
+use crate::displays::DiegeticBounceLight;
 
 pub const WAVE05_W_1DIN: u32 = 1024;
 pub const WAVE05_H_1DIN: u32 = 256;
@@ -41,7 +42,7 @@ pub const EQ7_M8800_HZ: [f32; 7] = [63.0, 160.0, 400.0, 1000.0, 2500.0, 6300.0, 
 pub const EQ14_XAV9500ES_HZ: [f32; 14] = BANDS_14_M8800_HZ;
 
 /// 16-byte-aligned uniform buffer shared by all 4 Wave 05 Alpine & Sony car audio compute shaders.
-/// Total size: 512 bytes (`32 x vec4<f32>`).
+/// Total size: 528 bytes (`33 x vec4<f32>`).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 pub struct CarWave05VfdUniform {
@@ -58,6 +59,8 @@ pub struct CarWave05VfdUniform {
     pub anim: [f32; 4],
     /// `[fl_delay_cm, fr_delay_cm, eq_cursor_norm, mode_flags]`
     pub stage_ta: [f32; 4],
+    /// `[phosphor_core, graticule_exc, anode_mesh_or_scan_contrast, 0.0]`
+    pub tuning: [f32; 4],
 }
 
 fn pack_32(vals: &[f32; 32]) -> [[f32; 4]; 8] {
@@ -412,6 +415,11 @@ impl CarVfdWave05Pipelines {
             l_meter: 0.0,
             r_meter: 0.0,
             anim_time_sec: 0.0,
+            tuning: match kind {
+                HardwareDisplayKind::OelCarAlpineCda9887 => [0.35, 0.55, 0.45],
+                _ => [0.38, 0.55, 0.35],
+            },
+            bounce_energy: 0.0,
             vram_bytes,
         }
     }
@@ -466,10 +474,51 @@ pub struct CarVfdWave05Runtime {
     pub l_meter: f32,
     pub r_meter: f32,
     anim_time_sec: f32,
+    pub tuning: [f32; 3],
+    pub bounce_energy: f32,
     pub vram_bytes: u64,
 }
 
 impl CarVfdWave05Runtime {
+    fn is_oel(&self) -> bool {
+        matches!(self.kind, HardwareDisplayKind::OelCarAlpineCda9887)
+    }
+
+    pub fn apply_preset_params(&mut self, params: &[(&str, PresetParamValue)]) {
+        for &(id, val) in params {
+            if let PresetParamValue::Float(v) = val {
+                match id {
+                    "phosphor_core" => self.tuning[0] = fin0(v).clamp(0.0, 1.0),
+                    "graticule_exc" => self.tuning[1] = fin0(v).clamp(0.0, 1.0),
+                    "anode_mesh" | "scan_contrast" => self.tuning[2] = fin0(v).clamp(0.0, 1.0),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    pub fn debug_param_summary(&self) -> Vec<(String, f32)> {
+        let p3 = if self.is_oel() { "scan_contrast" } else { "anode_mesh" };
+        vec![
+            ("phosphor_core".into(), self.tuning[0]),
+            ("graticule_exc".into(), self.tuning[1]),
+            (p3.into(), self.tuning[2]),
+        ]
+    }
+
+    pub fn diegetic_bounce(&self) -> DiegeticBounceLight {
+        let color = match self.kind {
+            HardwareDisplayKind::VfdCarAlpine7909Stack => [0.16, 0.94, 0.56],
+            HardwareDisplayKind::OelCarAlpineCda9887 => [0.22, 0.84, 1.00],
+            HardwareDisplayKind::VfdCarSonyCdxM8800 => [0.96, 0.24, 0.20],
+            _ => [0.20, 0.86, 1.00],
+        };
+        DiegeticBounceLight {
+            pos_radius: [0.0, 0.04, 0.14, 0.45],
+            color_power: [color[0], color[1], color[2], 0.06 + 0.58 * self.bounce_energy.clamp(0.0, 1.0)],
+        }
+    }
+
     fn step_ballistic(&mut self, slot: usize, target_lv: f32, dt: f32) {
         if target_lv >= self.levels[slot] {
             self.levels[slot] = self.levels[slot] * 0.22 + target_lv * 0.78;
@@ -627,6 +676,21 @@ impl CarVfdWave05Runtime {
             }
         }
 
+        let mut e_sum = 0.0_f32;
+        for &v in &self.levels {
+            if v.is_finite() {
+                e_sum += v.clamp(0.0, 1.0);
+            }
+        }
+        let n_active = match self.kind {
+            HardwareDisplayKind::VfdCarAlpine7909Stack => 11.0,
+            HardwareDisplayKind::OelCarAlpineCda9887 => 15.0,
+            HardwareDisplayKind::VfdCarSonyCdxM8800 => 14.0,
+            _ => 32.0,
+        };
+        let e_target = (e_sum / n_active).clamp(0.0, 1.0);
+        self.bounce_energy = (self.bounce_energy + (e_target - self.bounce_energy) * 0.28).clamp(0.0, 1.0);
+
         let u = CarWave05VfdUniform {
             levels_32: pack_32(&self.levels),
             peaks_32: pack_32(&self.peaks),
@@ -651,6 +715,7 @@ impl CarVfdWave05Runtime {
                 fin0(stereo_width),
             ],
             stage_ta: [132.0, 98.0, 0.5, 0.0],
+            tuning: [self.tuning[0], self.tuning[1], self.tuning[2], 0.0],
         };
         queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&u));
     }

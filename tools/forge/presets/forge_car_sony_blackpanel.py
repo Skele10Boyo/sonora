@@ -24,11 +24,13 @@ from cad_lib.bevel_mesh import (
     make_display_quad,
     merge_meshes,
     offset_scale_uv,
+    remap_glass_safe_uv,
     remap_planar_uv_xy,
     translate_mesh,
 )
 from cad_lib.glb_exporter import GlbMaterialSpec, GlbMeshSpec, GlbNodeSpec, write_glb
 from cad_lib.pbr_baker import _encode_png_bytes, _height_to_normal_rg, _pack_rgba8, _value_noise
+from cad_lib.uv_linter import verify_uv_and_tilt_hygiene
 
 
 def _utility_png(r: float, g: float, b: float, a: float, size: int = 16) -> bytes:
@@ -249,34 +251,48 @@ def forge_car_sony_blackpanel() -> tuple[int, int]:
     assert_ccw_outward(mesh_chassis, "car-sony-blackpanel/mesh_chassis")
 
     # Miniature emerald-lit & amber-lit flip-down micro-switches (3.6 x 2.4 mm)
-    k_base_em = _uv_obsidian_key(_slim_box(0.0036, 0.0024, 0.0024, 0.0003))
+    k_base_em = _uv_obsidian_key(_slim_box(0.0036, 0.0024, 0.0024, 0.0004))
     k_led_em = _uv_jewel(translate_mesh(_slim_box(0.0022, 0.0007, 0.0008, 0.0001), 0.0, 0.0006, 0.0013))
     mesh_key_em = merge_meshes([k_base_em, k_led_em])
-    assert_ccw_outward(mesh_key_em, "car-sony-blackpanel/mesh_key_em")
+    assert_ccw_outward(mesh_key_em, "car-sony-blackpanel/mesh_key_emerald_cap")
 
-    k_base_am = _uv_obsidian_key(_slim_box(0.0036, 0.0024, 0.0024, 0.0003))
+    k_base_am = _uv_obsidian_key(_slim_box(0.0036, 0.0024, 0.0024, 0.0004))
     k_led_am = _uv_amber_led(translate_mesh(_slim_box(0.0022, 0.0007, 0.0008, 0.0001), 0.0, 0.0006, 0.0013))
     mesh_key_am = merge_meshes([k_base_am, k_led_am])
-    assert_ccw_outward(mesh_key_am, "car-sony-blackpanel/mesh_key_am")
+    assert_ccw_outward(mesh_key_am, "car-sony-blackpanel/mesh_key_amber_cap")
 
-    # Hovering 112 x 23 mm FL display + full-width 173 x 36 mm flush stealth black-glass pane
+    # Hovering 112 x 23 mm FL display + full-width 173 x 26 mm flush stealth black-glass pane aligned to y=+0.0010
     mesh_vfd = make_display_quad(0.112, 0.023, 0.0)
     assert_ccw_outward(mesh_vfd, "car-sony-blackpanel/mesh_vfd")
-    mesh_glass = make_display_quad(0.173, 0.036, 0.0)
+    mesh_glass = remap_glass_safe_uv(make_display_quad(0.173, 0.026, 0.0))
     assert_ccw_outward(mesh_glass, "car-sony-blackpanel/mesh_glass")
+
+    verify_uv_and_tilt_hygiene(
+        "car-sony-blackpanel",
+        [
+            ("mesh_chassis", mesh_chassis, False),
+            ("k_base_em", k_base_em, False),
+            ("k_led_em", k_led_em, True),
+            ("k_base_am", k_base_am, False),
+            ("k_led_am", k_led_am, True),
+            ("mesh_stealth_glass", mesh_glass, False),
+        ],
+        pre_tilt_screen=translate_mesh(mesh_vfd, 0.0, 0.0010, 0.0112),
+        pre_tilt_glass=translate_mesh(mesh_glass, 0.0, 0.0010, 0.0138),
+    )
 
     meshes = [
         GlbMeshSpec("mesh_chassis", mesh_chassis, 0),
-        GlbMeshSpec("mesh_key_emerald", mesh_key_em, 1),
-        GlbMeshSpec("mesh_key_amber", mesh_key_am, 1),
+        GlbMeshSpec("mesh_key_emerald_cap", mesh_key_em, 1),
+        GlbMeshSpec("mesh_key_amber_cap", mesh_key_am, 1),
         GlbMeshSpec("mesh_fl_display", mesh_vfd, 2),
         GlbMeshSpec("mesh_stealth_glass", mesh_glass, 3),
     ]
 
     nodes = [
         GlbNodeSpec("Chassis_Main", 0, (0.0, 0.0, 0.0)),
-        GlbNodeSpec("Display_FL", 3, (0.0, -0.0010, 0.0112)),
-        GlbNodeSpec("Glass_Front_Pane", 4, (0.0, 0.0045, 0.0138)),
+        GlbNodeSpec("Display_FL", 3, (0.0, 0.0010, 0.0112)),
+        GlbNodeSpec("Glass_Front_Pane", 4, (0.0, 0.0010, 0.0138)),
         *[GlbNodeSpec(name, 1 if is_em else 2, (kx, -0.0200, 0.0166)) for name, kx, is_em in SUB_KEYS],
     ]
 

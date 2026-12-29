@@ -3,10 +3,11 @@ use std::f32::consts::PI;
 use bytemuck::{Pod, Zeroable};
 use sonora_core::{
     fin0, AudioFrameSnapshot, BiquadFilterType, DspChainState, HardwareDisplayKind,
-    SoundfieldVenue, ISO_GRAPHIC_10_FREQS_HZ,
+    PresetParamValue, SoundfieldVenue, ISO_GRAPHIC_10_FREQS_HZ,
 };
 
 use crate::audio_gpu::AudioGroup0Resources;
+use crate::displays::DiegeticBounceLight;
 
 pub const WAVE04_W: u32 = 1024;
 pub const WAVE04_H_1DIN: u32 = 256;
@@ -39,7 +40,7 @@ pub const BANDS_20_XDP4000_HZ: [f32; 20] = [
 pub const PEQ_10_XDP4000_HZ: [f32; 10] = ISO_GRAPHIC_10_FREQS_HZ;
 
 /// 16-byte-aligned uniform buffer shared by all 4 Wave 04 Pioneer OEL & Sony Black-Panel / Mobile ES
-/// compute shaders. Total size: 480 bytes (`30 x vec4<f32>`).
+/// compute shaders. Total size: 496 bytes (`31 x vec4<f32>`).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 pub struct CarWave04OelUniform {
@@ -54,6 +55,8 @@ pub struct CarWave04OelUniform {
     pub status_b: [f32; 4],
     /// `[anim_time_sec, beat_phase, transient_env, stereo_width]`
     pub anim: [f32; 4],
+    /// `[phosphor_core, graticule_exc, anode_mesh_or_scan_contrast, 0.0]`
+    pub tuning: [f32; 4],
 }
 
 fn pack_32(vals: &[f32; 32]) -> [[f32; 4]; 8] {
@@ -408,6 +411,12 @@ impl CarOelWave04Pipelines {
             l_meter: 0.0,
             r_meter: 0.0,
             anim_time_sec: 0.0,
+            tuning: match kind {
+                HardwareDisplayKind::OelCarPioneerDehP8600
+                | HardwareDisplayKind::OelCarPioneerP99Rs => [0.35, 0.55, 0.45],
+                _ => [0.38, 0.55, 0.35],
+            },
+            bounce_energy: 0.0,
             vram_bytes,
         }
     }
@@ -462,10 +471,54 @@ pub struct CarOelWave04Runtime {
     pub l_meter: f32,
     pub r_meter: f32,
     anim_time_sec: f32,
+    pub tuning: [f32; 3],
+    pub bounce_energy: f32,
     pub vram_bytes: u64,
 }
 
 impl CarOelWave04Runtime {
+    fn is_oel(&self) -> bool {
+        matches!(
+            self.kind,
+            HardwareDisplayKind::OelCarPioneerDehP8600 | HardwareDisplayKind::OelCarPioneerP99Rs
+        )
+    }
+
+    pub fn apply_preset_params(&mut self, params: &[(&str, PresetParamValue)]) {
+        for &(id, val) in params {
+            if let PresetParamValue::Float(v) = val {
+                match id {
+                    "phosphor_core" => self.tuning[0] = fin0(v).clamp(0.0, 1.0),
+                    "graticule_exc" => self.tuning[1] = fin0(v).clamp(0.0, 1.0),
+                    "anode_mesh" | "scan_contrast" => self.tuning[2] = fin0(v).clamp(0.0, 1.0),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    pub fn debug_param_summary(&self) -> Vec<(String, f32)> {
+        let p3 = if self.is_oel() { "scan_contrast" } else { "anode_mesh" };
+        vec![
+            ("phosphor_core".into(), self.tuning[0]),
+            ("graticule_exc".into(), self.tuning[1]),
+            (p3.into(), self.tuning[2]),
+        ]
+    }
+
+    pub fn diegetic_bounce(&self) -> DiegeticBounceLight {
+        let color = match self.kind {
+            HardwareDisplayKind::OelCarPioneerDehP8600 => [0.18, 0.78, 1.00],
+            HardwareDisplayKind::OelCarPioneerP99Rs => [0.76, 0.88, 1.00],
+            HardwareDisplayKind::VfdCarSonyBlackPanel => [0.18, 0.94, 0.82],
+            _ => [0.22, 0.90, 0.92],
+        };
+        DiegeticBounceLight {
+            pos_radius: [0.0, 0.04, 0.14, 0.45],
+            color_power: [color[0], color[1], color[2], 0.06 + 0.58 * self.bounce_energy.clamp(0.0, 1.0)],
+        }
+    }
+
     fn step_ballistic(&mut self, slot: usize, target_lv: f32, dt: f32) {
         if target_lv >= self.levels[slot] {
             self.levels[slot] = self.levels[slot] * 0.22 + target_lv * 0.78;
@@ -603,6 +656,21 @@ impl CarOelWave04Runtime {
             }
         }
 
+        let mut e_sum = 0.0_f32;
+        for &v in &self.levels {
+            if v.is_finite() {
+                e_sum += v.clamp(0.0, 1.0);
+            }
+        }
+        let n_active = match self.kind {
+            HardwareDisplayKind::OelCarPioneerDehP8600 => 16.0,
+            HardwareDisplayKind::OelCarPioneerP99Rs => 31.0,
+            HardwareDisplayKind::VfdCarSonyBlackPanel => 13.0,
+            _ => 20.0,
+        };
+        let e_target = (e_sum / n_active).clamp(0.0, 1.0);
+        self.bounce_energy = (self.bounce_energy + (e_target - self.bounce_energy) * 0.28).clamp(0.0, 1.0);
+
         let u = CarWave04OelUniform {
             levels_32: pack_32(&self.levels),
             peaks_32: pack_32(&self.peaks),
@@ -626,6 +694,7 @@ impl CarOelWave04Runtime {
                 tr.clamp(0.0, 1.0),
                 fin0(stereo_width),
             ],
+            tuning: [self.tuning[0], self.tuning[1], self.tuning[2], 0.0],
         };
         queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&u));
     }

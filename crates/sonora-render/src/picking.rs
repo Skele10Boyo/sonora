@@ -915,4 +915,43 @@ mod tests {
         assert_eq!(classify_control_name("Knob_RollyRingMode"), Some(ControlAction::ParametricEqBand(3)));
         assert_eq!(classify_control_name("Button_RollyChoreo"), Some(ControlAction::ToggleSurround));
     }
+
+    #[test]
+    fn wave17a_cohort_a_control_names_classify_cleanly() {
+        let names = [
+            "Button_BassDown", "Button_BassUp", "Button_Bbe", "Button_Bypass",
+            "Button_ChanL", "Button_ChanLR", "Button_ChanR",
+            "Button_Chiclet_1", "Button_Chiclet_2", "Button_Chiclet_3",
+            "Button_Chiclet_4", "Button_Chiclet_5", "Button_Chiclet_6",
+            "Button_Church", "Button_Dbfb", "Button_DpxFlat", "Button_DpxHold",
+            "Button_DpxPeak", "Button_Dso", "Button_EqDown_0", "Button_EqDown_2",
+            "Button_EqDown_4", "Button_EqUp_0", "Button_EqUp_2", "Button_EqUp_4",
+            "Button_Flat", "Button_FreqNext", "Button_FreqPrev",
+            "Button_GraphicDown_0", "Button_GraphicDown_1", "Button_GraphicDown_2",
+            "Button_GraphicDown_3", "Button_GraphicDown_4", "Button_GraphicDown_5",
+            "Button_GraphicDown_6", "Button_GraphicUp_0", "Button_GraphicUp_1",
+            "Button_GraphicUp_2", "Button_GraphicUp_3", "Button_GraphicUp_4",
+            "Button_GraphicUp_5", "Button_GraphicUp_6", "Button_Groove", "Button_Hall",
+            "Button_Imprint", "Button_Jazz", "Button_LevelDown", "Button_LevelUp",
+            "Button_Memory_1", "Button_Memory_2", "Button_Memory_3",
+            "Button_Memory_4", "Button_Memory_5", "Button_Memory_6",
+            "Button_Opera", "Button_Presence", "Button_Reverse", "Button_Sfc",
+            "Button_Source", "Button_Stadium", "Button_Studio", "Button_Subwoofer",
+            "Button_Surround", "Button_TrebleDown", "Button_TrebleUp", "Button_Vocal",
+            "Button_VolumeDown", "Button_VolumeUp",
+            "Fader_0", "Fader_1", "Fader_2", "Fader_3", "Fader_4", "Fader_5",
+            "Fader_6", "Fader_7", "Fader_8",
+            "Fader_L0", "Fader_L1", "Fader_L2", "Fader_L3", "Fader_L4", "Fader_L5", "Fader_L6",
+            "Fader_R0", "Fader_R1", "Fader_R2", "Fader_R3", "Fader_R4", "Fader_R5", "Fader_R6",
+            "Knob_Balance", "Knob_Bass", "Knob_Eq_0", "Knob_Eq_1", "Knob_Eq_2",
+            "Knob_Eq_3", "Knob_Eq_4", "Knob_Fader", "Knob_Jog", "Knob_MasterTrim",
+            "Knob_Sub", "Knob_Treble", "Knob_Volume",
+        ];
+        for name in names {
+            assert!(
+                classify_control_name(name).is_some(),
+                "Wave 17A Cohort A control `{name}` failed classify_control_name"
+            );
+        }
+    }
 }

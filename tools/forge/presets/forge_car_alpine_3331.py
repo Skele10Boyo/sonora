@@ -26,13 +26,16 @@ from cad_lib.bevel_mesh import (
     make_battered_slab,
     make_chamfered_box,
     make_display_quad,
+    make_recessed_bezel_rim,
     merge_meshes,
     offset_scale_uv,
+    remap_glass_safe_uv,
     remap_planar_uv_xy,
     translate_mesh,
 )
 from cad_lib.glb_exporter import GlbMaterialSpec, GlbMeshSpec, GlbNodeSpec, write_glb
 from cad_lib.pbr_baker import _encode_png_bytes, _height_to_normal_rg, _pack_rgba8, _value_noise
+from cad_lib.uv_linter import verify_uv_and_tilt_hygiene
 
 
 def _utility_png(r: float, g: float, b: float, a: float, size: int = 16) -> bytes:
@@ -367,11 +370,10 @@ def forge_car_alpine_3331() -> tuple[int, int]:
     fascia_bot = _din_uv(translate_mesh(make_chamfered_box(0.136, 0.0215, 0.0044, top_front_chamfer=0.0002, bevel=0.00015, segments=1), 0.022, -0.01425, 0.0124))
     fascia_right = _din_uv(translate_mesh(_slim_box(0.0070, 0.0225, 0.0044, 0.00012), 0.0865, 0.00775, 0.0124))
 
-    # Crisp inner VFD bezel rails + dark recessed collar skirts framing each of the 6 emerald Chiclets
-    bz_top = _uv_titanium(translate_mesh(_slim_box(0.131, 0.0012, 0.0016, 0.0002), 0.0185, 0.0190, 0.0147))
-    bz_bot = _uv_titanium(translate_mesh(_slim_box(0.131, 0.0012, 0.0016, 0.0002), 0.0185, -0.0035, 0.0147))
-    bz_l = _uv_titanium(translate_mesh(_slim_box(0.0012, 0.0237, 0.0016, 0.0002), -0.046, 0.00775, 0.0147))
-    bz_r = _uv_titanium(translate_mesh(_slim_box(0.0012, 0.0237, 0.0016, 0.0002), 0.083, 0.00775, 0.0147))
+    # Crisp inner VFD bezel rails with 0.4 mm chamfer + dark recessed collar skirts framing each of the 6 emerald Chiclets
+    vfd_rim = _uv_titanium(
+        make_recessed_bezel_rim(0.1278, 0.0213, rim_w=0.0012, depth=0.0016, cx=0.0185, cy=0.00775, cz=0.0147, chamfer=0.0004)
+    )
 
     chiclet_skirts = []
     for cx in CHICLET_XS:
@@ -380,7 +382,7 @@ def forge_car_alpine_3331() -> tuple[int, int]:
     mesh_chassis = merge_meshes([
         bench, pod_main, pod_brow, pod_lip, pod_cheek_l, pod_cheek_r, pod_collar,
         fascia_back, fascia_left, fascia_top, fascia_bot, fascia_right,
-        bz_top, bz_bot, bz_l, bz_r, *chiclet_skirts,
+        vfd_rim, *chiclet_skirts,
     ])
     assert_ccw_outward(mesh_chassis, "car-alpine-3331/mesh_chassis")
 
@@ -388,21 +390,33 @@ def forge_car_alpine_3331() -> tuple[int, int]:
     rocker_body = _uv_titanium(_slim_box(0.0056, 0.0052, 0.0030, 0.0004))
     rocker_pip = _uv_jewel(translate_mesh(_slim_box(0.0022, 0.0010, 0.0008, 0.0001), 0.0, 0.0012, 0.0016))
     mesh_rocker = merge_meshes([rocker_body, rocker_pip])
-    assert_ccw_outward(mesh_rocker, "car-alpine-3331/mesh_rocker")
+    assert_ccw_outward(mesh_rocker, "car-alpine-3331/mesh_rocker_cap")
 
     # Signature translucent soft-touch concave emerald Chiclet button
     mesh_chiclet = _make_concave_chiclet(0.0108, 0.0062, 0.0038, dimple_depth=0.00115)
-    assert_ccw_outward(mesh_chiclet, "car-alpine-3331/mesh_chiclet")
+    assert_ccw_outward(mesh_chiclet, "car-alpine-3331/mesh_emerald_chiclet_cap")
 
     mesh_vfd = make_display_quad(0.123, 0.0185, 0.0)
     assert_ccw_outward(mesh_vfd, "car-alpine-3331/mesh_vfd")
-    mesh_glass = make_display_quad(0.126, 0.0205, 0.0)
+    mesh_glass = remap_glass_safe_uv(make_display_quad(0.126, 0.0205, 0.0))
     assert_ccw_outward(mesh_glass, "car-alpine-3331/mesh_glass")
+
+    verify_uv_and_tilt_hygiene(
+        "car-alpine-3331",
+        [
+            ("mesh_chassis", mesh_chassis, False),
+            ("rocker_body", rocker_body, False),
+            ("rocker_pip", rocker_pip, True),
+            ("mesh_vfd_glass", mesh_glass, False),
+        ],
+        pre_tilt_screen=translate_mesh(mesh_vfd, 0.0185, 0.00775, 0.0114),
+        pre_tilt_glass=translate_mesh(mesh_glass, 0.0185, 0.00775, 0.0142),
+    )
 
     meshes = [
         GlbMeshSpec("mesh_chassis", mesh_chassis, 0),
-        GlbMeshSpec("mesh_rocker", mesh_rocker, 1),
-        GlbMeshSpec("mesh_emerald_chiclet", mesh_chiclet, 2),
+        GlbMeshSpec("mesh_rocker_cap", mesh_rocker, 1),
+        GlbMeshSpec("mesh_emerald_chiclet_cap", mesh_chiclet, 2),
         GlbMeshSpec("mesh_vfd_display", mesh_vfd, 3),
         GlbMeshSpec("mesh_vfd_glass", mesh_glass, 4),
     ]

@@ -3,10 +3,11 @@ use std::f32::consts::PI;
 use bytemuck::{Pod, Zeroable};
 use sonora_core::{
     fin0, AudioFrameSnapshot, BiquadFilterType, DspChainState, HardwareDisplayKind,
-    SoundfieldVenue, ISO_GRAPHIC_10_FREQS_HZ, SEQ_7_BANDS_HZ,
+    PresetParamValue, SoundfieldVenue, ISO_GRAPHIC_10_FREQS_HZ, SEQ_7_BANDS_HZ,
 };
 
 use crate::audio_gpu::AudioGroup0Resources;
+use crate::displays::DiegeticBounceLight;
 
 pub const WAVE02_W_WIDE: u32 = 1280;
 pub const WAVE02_H_STD: u32 = 256;
@@ -29,7 +30,7 @@ pub const BANDS_24_GE90_HZ: [f32; 24] = [
 ];
 
 /// 16-byte-aligned uniform buffer shared by all 5 Wave 02 multi-band VFD compute shaders.
-/// Total size: 448 bytes (`28 x vec4<f32>`).
+/// Total size: 464 bytes (`29 x vec4<f32>`).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 pub struct SonyWave02VfdUniform {
@@ -41,6 +42,8 @@ pub struct SonyWave02VfdUniform {
     pub status_a: [f32; 4],
     /// `[master_volume_norm, dsp_bypass, l_peak_meter, r_peak_meter]`
     pub status_b: [f32; 4],
+    /// `[phosphor_core, graticule_exc, anode_mesh, 0.0]`
+    pub tuning: [f32; 4],
 }
 
 fn pack_24(vals: &[f32; 24]) -> [[f32; 4]; 6] {
@@ -351,6 +354,8 @@ impl SonyVfdWave02Pipelines {
             dsp_bypass: true,
             l_meter: 0.0,
             r_meter: 0.0,
+            tuning: [0.38, 0.55, 0.35],
+            bounce_energy: 0.0,
             vram_bytes,
         }
     }
@@ -405,10 +410,45 @@ pub struct SonyVfdWave02Runtime {
     pub dsp_bypass: bool,
     pub l_meter: f32,
     pub r_meter: f32,
+    pub tuning: [f32; 3],
+    pub bounce_energy: f32,
     pub vram_bytes: u64,
 }
 
 impl SonyVfdWave02Runtime {
+    pub fn apply_preset_params(&mut self, params: &[(&str, PresetParamValue)]) {
+        for &(id, val) in params {
+            if let PresetParamValue::Float(v) = val {
+                match id {
+                    "phosphor_core" => self.tuning[0] = fin0(v).clamp(0.0, 1.0),
+                    "graticule_exc" => self.tuning[1] = fin0(v).clamp(0.0, 1.0),
+                    "anode_mesh" | "scan_contrast" => self.tuning[2] = fin0(v).clamp(0.0, 1.0),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    pub fn debug_param_summary(&self) -> Vec<(String, f32)> {
+        vec![
+            ("phosphor_core".into(), self.tuning[0]),
+            ("graticule_exc".into(), self.tuning[1]),
+            ("anode_mesh".into(), self.tuning[2]),
+        ]
+    }
+
+    pub fn diegetic_bounce(&self) -> DiegeticBounceLight {
+        let color = match self.kind {
+            HardwareDisplayKind::VfdTechnicsGe90 => [0.22, 0.90, 0.84],
+            HardwareDisplayKind::VfdMhc99Es => [0.24, 0.88, 0.94],
+            _ => [0.16, 0.92, 0.78],
+        };
+        DiegeticBounceLight {
+            pos_radius: [0.0, 0.06, 0.16, 0.55],
+            color_power: [color[0], color[1], color[2], 0.06 + 0.58 * self.bounce_energy.clamp(0.0, 1.0)],
+        }
+    }
+
     fn step_ballistic(&mut self, slot: usize, target: f32, dt: f32) {
         if target >= self.levels[slot] {
             self.levels[slot] = self.levels[slot] * 0.24 + target * 0.76;
@@ -584,6 +624,22 @@ impl SonyVfdWave02Runtime {
             }
         }
 
+        let mut e_sum = 0.0_f32;
+        for &v in &self.levels {
+            if v.is_finite() {
+                e_sum += v.clamp(0.0, 1.0);
+            }
+        }
+        let n_active = match self.kind {
+            HardwareDisplayKind::VfdSeq333Es => 20.0,
+            HardwareDisplayKind::VfdSeq711 => 9.0,
+            HardwareDisplayKind::VfdSeq411 => 21.0,
+            HardwareDisplayKind::VfdMhc99Es => 15.0,
+            _ => 24.0,
+        };
+        let e_target = (e_sum / n_active).clamp(0.0, 1.0);
+        self.bounce_energy = (self.bounce_energy + (e_target - self.bounce_energy) * 0.28).clamp(0.0, 1.0);
+
         let mut eq_packed = [[0.0_f32; 4]; 8];
         for i in 0..8 {
             eq_packed[i] = [
@@ -611,6 +667,7 @@ impl SonyVfdWave02Runtime {
                 fin0(self.l_meter).clamp(0.0, 1.0),
                 fin0(self.r_meter).clamp(0.0, 1.0),
             ],
+            tuning: [self.tuning[0], self.tuning[1], self.tuning[2], 0.0],
         };
         queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&u));
     }

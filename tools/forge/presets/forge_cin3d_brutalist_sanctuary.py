@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT / "tools" / "forge"))
 
 from cad_lib.bevel_mesh import (
     assert_ccw_outward,
+    clamp_non_emissive_uv,
     make_battered_slab,
     make_beveled_box,
     merge_meshes,
@@ -25,6 +26,7 @@ from cad_lib.bevel_mesh import (
 )
 from cad_lib.glb_exporter import GlbMaterialSpec, GlbMeshSpec, GlbNodeSpec, write_glb
 from cad_lib.pbr_baker import _encode_png_bytes, _height_to_normal_rg, _pack_rgba8, _value_noise
+from cad_lib.uv_linter import verify_uv_and_tilt_hygiene
 
 
 def _bake_board_formed_concrete_2k(ar_size: int = 1024, nm_size: int = 2048) -> tuple[bytes, bytes]:
@@ -199,6 +201,10 @@ def forge_cin3d_brutalist_sanctuary() -> tuple[int, int]:
         slit_liners.append(_box_simple(4.65, 0.14, 0.04, -1.10, 4.55, sz + slit_w * 0.5))
     mesh_basin = merge_meshes([basin_bed, *slit_liners])
 
+    mesh_walls = clamp_non_emissive_uv(mesh_walls, 0.016, 0.984, 0.016, 0.850)
+    mesh_colonnade = clamp_non_emissive_uv(mesh_colonnade, 0.016, 0.984, 0.016, 0.850)
+    mesh_basin = clamp_non_emissive_uv(mesh_basin, 0.016, 0.984, 0.016, 0.850)
+
     meshes = [
         GlbMeshSpec("Sanctuary_Monolith_Walls", mesh_walls, 0),
         GlbMeshSpec("Sanctuary_Colonnade_And_Walkways", mesh_colonnade, 0),
@@ -206,6 +212,11 @@ def forge_cin3d_brutalist_sanctuary() -> tuple[int, int]:
     ]
     for ms in meshes:
         assert_ccw_outward(ms.mesh, f"cin3d-brutalist-sanctuary/{ms.name}")
+
+    verify_uv_and_tilt_hygiene(
+        "cin3d-brutalist-sanctuary",
+        [(ms.name, ms.mesh, False) for ms in meshes],
+    )
 
     nodes = [
         GlbNodeSpec("Sanctuary_Monolith_Walls", 0, (0.0, 0.0, 0.0)),

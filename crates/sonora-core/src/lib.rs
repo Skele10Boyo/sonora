@@ -6,7 +6,10 @@ pub mod state;
 pub mod triple_buffer;
 
 pub use camera::{SceneAabb, TripodOrbitCamera, TripodPose};
-pub use math::{clamp_f16_finite, fin0, fin0_f64, flush_denorm_f32, flush_denorm_f64, lin_to_db_floor};
+pub use math::{
+    clamp_f16_finite, fin0, fin0_f64, flush_denorm_f32, flush_denorm_f64, lin_to_db_floor,
+    sanitize_signed_zero_eps,
+};
 pub use preset::{
     EqOverlayMode, HardwareDisplayKind, PresetMetadata, PresetParamDescriptor, PresetParamKind,
     PresetParamValue, SceneEngineKind, VisualRealm,
@@ -165,5 +168,17 @@ mod tests {
         assert!((n - 0.5).abs() < 1e-6);
         assert_eq!(kind.from_normalized(0.51), PresetParamValue::Float(3.0));
         assert_eq!(kind.format_value(PresetParamValue::Float(3.5)), "3.5 dB/oct");
+        assert_eq!(sanitize_signed_zero_eps(-0.0, 0.05), 0.0);
+        assert_eq!(sanitize_signed_zero_eps(-0.0, 0.05).to_bits(), 0.0_f32.to_bits());
+        assert_eq!(sanitize_signed_zero_eps(-0.02, 0.05).to_bits(), 0.0_f32.to_bits());
+        assert_eq!(kind.format_value(PresetParamValue::Float(-0.0)), "0.0 dB/oct");
+        let signed_kind = PresetParamKind::FloatSlider {
+            min: -6.0,
+            max: 6.0,
+            default: 0.0,
+            step: 0.1,
+            unit: "dB",
+        };
+        assert_eq!(signed_kind.format_value(PresetParamValue::Float(-0.02)), "0.0 dB");
     }
 }
