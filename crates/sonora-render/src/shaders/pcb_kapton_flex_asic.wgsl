@@ -124,7 +124,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // Right-hand flex-to-ASIC bonding bus fingers (ux > 0.925)
     if (ux > 0.925) {
         let finger = 1.0 - smoothstep(0.28, 0.42, abs(fract(uy * 22.0) - 0.5));
-        col = mix(col, c_tungsten_gold * (0.58 + 0.28 * sin(t_sec * 3.0 + uy * 24.0)), finger * 0.85);
+        let pf_g = smoothstep(0.002, 0.025, safe_fin(u_audio.spectral_energy.x) + safe_fin(u_audio.ballistics.x));
+        col = mix(col, c_tungsten_gold * (0.58 + 0.28 * sin(t_sec * 3.0 + uy * 24.0) * pf_g), finger * 0.85);
     }
 
     // 24 columns x 18 rows of chip-on-flex (COF) micro-photonic bare LED dies
@@ -175,7 +176,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     // Ghost Reference curve overlay when Ctrl+R active
     if (ghost_on) {
-        let ref_y = bay_y0 + clamp(safe_fin(band_buf[ci_here].w), 0.04, 0.98) * (bay_y1 - bay_y0);
+        let ref_y = bay_y0 + clamp(safe_fin(band_buf[ci_here].w), 0.0, 0.98) * (bay_y1 - bay_y0);
         let d_ref = abs(uy - ref_y);
         col += c_ice_core * exp(-d_ref * 135.0) * 0.60;
     }

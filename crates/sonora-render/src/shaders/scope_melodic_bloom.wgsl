@@ -230,16 +230,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let gap = smoothstep(0.10, 0.24, cf) * (1.0 - smoothstep(0.76, 0.90, cf));
 
         let crec = data_buf[ci];
-        let lv = clamp(safe01(crec.x) * 0.84 * bloom_gain, 0.02, 0.86);
-        let pk = clamp(safe01(crec.z) * 0.84 * bloom_gain, 0.02, 0.88);
+        let lv = clamp(safe01(crec.x) * 0.84 * bloom_gain, 0.0, 0.86);
+        let pk = clamp(safe01(crec.z) * 0.84 * bloom_gain, 0.0, 0.88);
         let r_tip = r_rim_in + lv * (r_rim_out - r_rim_in);
         let c_col = thin_film_irid(f32(ci) / f32(CQT_COUNT), irid_shift);
 
-        if (rad >= r_rim_in && rad <= r_tip) {
+        if (lv > 0.004 && rad >= r_rim_in && rad <= r_tip) {
             col += c_col * gap * (0.55 + 0.75 * lv);
         }
         let d_pk = abs(rad - (r_rim_in + pk * (r_rim_out - r_rim_in)));
-        if (d_pk < 2.6) {
+        if (pk > 0.004 && d_pk < 2.6) {
             col += vec3<f32>(1.00, 0.88, 0.54) * gap * exp(-d_pk * d_pk * 0.75) * 1.25;
         }
 

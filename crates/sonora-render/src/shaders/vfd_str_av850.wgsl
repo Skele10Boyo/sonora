@@ -202,7 +202,7 @@ fn draw_text(px: f32, py: f32, ox: f32, oy: f32, cell: f32, gap: f32, count: i32
     if (cx >= cell * 5.0) { return vec2<f32>(0.0); }
     let fx = fract(cx / cell);
     let fy = fract(ly / cell);
-    let in_dot = select(0.0, 1.0, fx > 0.14 && fx < 0.86 && fy > 0.14 && fy < 0.86);
+    let in_dot = 1.0 - smoothstep(0.32, 0.52, length(vec2<f32>(fx - 0.5, fy - 0.5)));
     var ch = 32u;
     if (kind == 0) { ch = legato_char(ci); }
     else if (kind == 1) { ch = quartz_char(ci); }
@@ -219,8 +219,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let dims = textureDimensions(t_out);
     if (gid.x >= dims.x || gid.y >= dims.y) { return; }
 
-    let px = f32(gid.x);
-    let py = f32(gid.y);
+    let _fw = max(f32(dims.x), 1.0);
+    let _fh = max(f32(dims.y), 1.0);
+    let _u_sc = min(_fw / 1024.0, _fh / 256.0);
+    let px = (f32(gid.x) + 0.5 - 0.5 * _fw) / _u_sc + 512.0;
+    let py = (f32(gid.y) + 0.5 - 0.5 * _fh) / _u_sc + 128.0;
+    if (px < 0.0 || px >= 1024.0 || py < 0.0 || py >= 256.0) {
+        let _mg = select(1.0, 0.92, ((gid.x + (gid.y & 2u)) & 3u) == 0u || (gid.y & 3u) == 0u);
+        textureStore(t_out, vec2<i32>(gid.xy), vec4<f32>(vec3<f32>(0.003, 0.006, 0.009) * _mg, 1.0));
+        return;
+    }
     let uv = (vec2<f32>(gid.xy) + 0.5) / vec2<f32>(dims);
 
     // Classic 1987 Sony turquoise-cyan (#30f0d0) + red-orange (#ff4824) split-anode VFD
@@ -253,7 +261,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
         let s_bin = i32(clamp((bi_f + 0.5) / 7.0 * 440.0, 0.0, 511.0));
         let raw_fft = safe_fin(textureLoad(t_audio_data, vec2<i32>(s_bin, 0), 0).b);
-        let level = clamp(max(read12(u_vfd.band_levels_12, bi), raw_fft * 0.90), 0.05, 1.0);
+        let level = clamp(max(read12(u_vfd.band_levels_12, bi), raw_fft * 0.90), 0.0, 1.0);
         let peak = clamp(read12(u_vfd.peak_holds_12, bi), level, 0.99);
 
         let ny = (sy1 - py) / (sy1 - sy0);
@@ -264,7 +272,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
         if (bx > 0.12 && bx < 0.88 && seg_y > 0.20 && seg_y < 0.84) {
             let lit = seg_thr <= level;
-            let is_peak = abs(seg_thr - peak) < (0.58 / num_segs);
+            let is_peak = (peak > 0.004) && abs(seg_thr - peak) < (0.58 / num_segs);
             let is_red_zone = seg_idx >= 10.0; // top 4 anodes are classic red-orange peak zone
             let base_on = select(turq * 1.78, red_or * 2.35, is_red_zone);
             let base_ghost = select(turq * 0.06, red_or * 0.06, is_red_zone);

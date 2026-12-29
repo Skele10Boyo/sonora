@@ -1,5 +1,5 @@
-// Tungsten 48 — Planckian Blackbody Vacuum Filament Radiance LUT (256x64 Rgba16Float)
-// Row y=0 (v=0) maps to filament crown (in.uv.y=1 in pbr.wgsl); y=63 (v=1) maps to collar pin.
+// Tungsten 48 — Native-DPI 2D Planckian Vacuum Filament 48-Band RTA Analyzer
+// Drops cleanly to 0.0 dark cold-glass tubes at digital silence.
 
 const BEZEL_SAFE_INSET_PX: f32 = 24.0;
 
@@ -37,13 +37,12 @@ fn safe01(x: f32) -> f32 {
     return clamp(x, 0.0, 1.0);
 }
 
-// Exact Planckian blackbody locus mapped across 1100K (#6e1606) -> 2200K (#ff9624) -> 3200K (#fff6dc).
 fn planckian_rgb(temp_n: f32) -> vec3<f32> {
     let t = clamp(temp_n, 0.0, 1.0);
-    let c_1100 = vec3<f32>(0.156, 0.008, 0.002); // #6e1606 cherry-red ember
-    let c_1700 = vec3<f32>(0.620, 0.095, 0.008); // deep orange glow
-    let c_2200 = vec3<f32>(1.000, 0.305, 0.018); // #ff9624 warm tungsten amber
-    let c_3200 = vec3<f32>(1.000, 0.922, 0.715); // #fff6dc white-gold peak
+    let c_1100 = vec3<f32>(0.220, 0.014, 0.002);
+    let c_1700 = vec3<f32>(0.720, 0.130, 0.010);
+    let c_2200 = vec3<f32>(1.000, 0.360, 0.025);
+    let c_3200 = vec3<f32>(1.000, 0.920, 0.720);
     if (t < 0.38) {
         return mix(c_1100, c_1700, t / 0.38);
     } else if (t < 0.72) {
@@ -57,35 +56,65 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let dims = textureDimensions(t_out);
     if (gid.x >= dims.x || gid.y >= dims.y) { return; }
 
-    let w = max(f32(dims.x - 1u), 1.0);
-    let h_max = max(f32(dims.y - 1u), 1.0);
-    let u = f32(gid.x) / w;
-    let v = f32(gid.y) / h_max;
-    let elev = 1.0 - v; // 0.0 at base socket, 1.0 at dome tip
+    let fw = max(f32(dims.x), 1.0);
+    let fh = max(f32(dims.y), 1.0);
+    let px = f32(gid.x) + 0.5;
+    let py = f32(gid.y) + 0.5;
 
-    let idx_f = clamp(u * 47.0, 0.0, 47.0);
-    let i0 = u32(floor(idx_f));
-    let i1 = min(i0 + 1u, 47u);
-    let frac = idx_f - floor(idx_f);
-    let s0 = bands_a[i0];
-    let s1 = bands_a[i1];
-    let temp_n = safe01(mix(s0.x, s1.x, frac));
-    let peak_t = safe01(mix(s0.y, s1.y, frac));
-    let bias = clamp(u_w11.params_a.x, 0.5, 1.8);
-    let _inset = BEZEL_SAFE_INSET_PX;
+    let pad_x = max(BEZEL_SAFE_INSET_PX, fw * 0.045);
+    let pad_b = max(BEZEL_SAFE_INSET_PX, fh * 0.11);
+    let pad_t = max(BEZEL_SAFE_INSET_PX, fh * 0.09);
+    let plot_w = max(fw - 2.0 * pad_x, 1.0);
+    let plot_h = max(fh - pad_b - pad_t, 1.0);
 
-    // Cooler metal pinch near socket and dome tip; incandescent waist center
-    let thermal_profile = pow(max(sin(elev * 3.14159265), 0.0), 0.55);
-    let lit_height = smoothstep(0.0, 0.14 + 0.86 * temp_n, elev);
-    let local_t = clamp(temp_n * (0.45 + 0.65 * thermal_profile) * (0.72 + 0.28 * bias) * (1.0 - 0.18 * lit_height), 0.0, 1.0);
-    let peak_band = exp(-pow((elev - clamp(peak_t, 0.06, 0.94)) * 18.0, 2.0)) * peak_t * 0.45;
+    let plot_u = (px - pad_x) / plot_w;
+    let plot_v = (fh - pad_b - py) / plot_h;
 
-    // Wound helical tungsten coil micro-texture
-    let coil = 0.78 + 0.22 * sin(elev * 125.0);
-    let core_rgb = planckian_rgb(local_t);
-    let peak_rgb = planckian_rgb(clamp(peak_t * 1.12, 0.0, 1.0));
-    let energy = (0.36 + 2.25 * pow(local_t, 1.18)) * coil * (0.55 + 0.45 * thermal_profile);
-    let out_col = core_rgb * energy + peak_rgb * peak_band * 0.85 + vec3<f32>(0.025, 0.002, 0.0) * (0.35 + 0.15 * u_audio.ballistics.x);
+    var col = vec3<f32>(0.0024, 0.0018, 0.0015);
 
-    textureStore(t_out, vec2<i32>(i32(gid.x), i32(gid.y)), vec4<f32>(clamp(out_col, vec3<f32>(0.0), vec3<f32>(7.0)), 1.0));
+    if (plot_u >= 0.0 && plot_u <= 1.0 && plot_v >= 0.0 && plot_v <= 1.0) {
+        let bi = u32(clamp(floor(plot_u * 48.0), 0.0, 47.0));
+        let cx = fract(plot_u * 48.0);
+        let st = bands_a[bi];
+        let temp_n = safe01(st.x);
+        let peak_t = safe01(st.y);
+        let bias = clamp(u_w11.params_a.x, 0.5, 1.8);
+        let gate = smoothstep(0.002, 0.025, temp_n);
+        let pk_gate = smoothstep(0.003, 0.028, peak_t);
+
+        let tube_dx = abs(cx - 0.5);
+        let cell_w = plot_w / 48.0;
+        let aa_x = max(1.0 / cell_w, 0.03);
+        // Subtle dark glass tube envelope outline (unlit cold glass)
+        let glass_edge = exp(-pow((tube_dx - 0.36) * 18.0, 2.0));
+        let glass_fill = 1.0 - smoothstep(0.36 - aa_x, 0.36 + aa_x, tube_dx);
+        col += vec3<f32>(0.006, 0.005, 0.005) * glass_fill + vec3<f32>(0.015, 0.012, 0.010) * glass_edge;
+
+        // Heated helical filament height scaled strictly by live signal (0.0 at silence)
+        let fil_h = temp_n * plot_h;
+        let y_px = plot_v * plot_h;
+        let core_w = exp(-pow(tube_dx / 0.075, 2.0));
+        let halo_w = exp(-pow(tube_dx / 0.28, 2.0));
+        let in_fil = 1.0 - smoothstep(fil_h - 1.5, fil_h + 1.5, y_px);
+        let coil = 0.80 + 0.20 * sin(y_px * 0.42);
+        let rgb = planckian_rgb(clamp(temp_n * (0.72 + 0.28 * bias), 0.0, 1.0));
+
+        col += rgb * (core_w * 2.1 * coil + halo_w * 0.38) * in_fil * (0.35 + 1.05 * temp_n) * gate;
+
+        // Warm peak filament marker
+        let pk_y = peak_t * plot_h;
+        let pk_line = exp(-pow((y_px - pk_y) * 0.55, 2.0)) * glass_fill;
+        col += planckian_rgb(clamp(peak_t * 1.15, 0.0, 1.0)) * pk_line * 1.25 * pk_gate;
+    }
+
+    // Baseline socket rail
+    if (plot_u >= 0.0 && plot_u <= 1.0) {
+        let b_dist = abs(plot_v * plot_h);
+        if (b_dist < 1.8) {
+            col += vec3<f32>(0.025, 0.018, 0.012) * (1.0 - b_dist / 1.8);
+        }
+    }
+
+    let _unused = u_audio.ballistics.x;
+    textureStore(t_out, vec2<i32>(i32(gid.x), i32(gid.y)), vec4<f32>(clamp(col, vec3<f32>(0.0), vec3<f32>(8.0)), 1.0));
 }

@@ -43,51 +43,63 @@ fn eval_column_sdf(p: vec2<f32>, col_idx: i32, col_w: f32, tension: f32, pinch: 
     let ci = clamp(col_idx, 0, NUM_COLS - 1);
     let st = band_buf[ci];
     let ax = band_buf[64 + ci];
-    let level = clamp(safe_fin(st.x), 0.04, 1.0) * PLOT_HEADROOM_CAP;
-    let sat_y = clamp(safe_fin(st.y), 0.05, 1.0) * PLOT_HEADROOM_CAP;
+    let level = clamp(safe_fin(st.x), 0.0, 1.0) * PLOT_HEADROOM_CAP;
+    let sat_y = clamp(safe_fin(st.y), 0.0, 1.0) * PLOT_HEADROOM_CAP;
     let vel = safe_fin(st.z);
     let wobble_ph = safe_fin(ax.y);
 
-    let cx = (f32(ci) + 0.5) * col_w;
-    let r_base = col_w * 0.36;
-    // Lower meniscus pool reservoir seated softly along floor
-    var d = length(vec2<f32>((p.x - cx) * 0.88, (p.y - 0.016) * 1.38)) - r_base * 1.24;
-
-    // Continuous tapered magnetic ferrofluid column core with organic coil-node swell & waist necking
-    let col_h = max(level - 0.022, 0.015);
-    let t_h = clamp((p.y - 0.016) / col_h, 0.0, 1.0);
-    let sway_x = 0.0024 * sin(t_sec * 2.9 + f32(ci) * 0.85 + t_h * 5.2) * (0.20 + t_h);
-    let q_y = clamp(p.y, 0.016, max(level, 0.022));
-    let coil_wave = sin(t_h * 3.14159265 * 4.0 - t_sec * 2.4 + wobble_ph * 0.5);
-    let neck_amp = mix(0.18, 0.10, tension) * (0.65 + 0.35 * clamp(abs(vel) * 0.5, 0.0, 1.0));
-    let taper = mix(1.06, 0.70, t_h * t_h);
-    let head_bulb = 0.14 * exp(-pow((t_h - 0.96) * 9.0, 2.0));
-    let r_col = r_base * (taper + head_bulb) * (1.0 + neck_amp * coil_wave);
-    let col_d = length(p - vec2<f32>(cx + sway_x, q_y)) - r_col;
-    let k_blend = mix(0.020, 0.052, tension) * (1.0 - 0.22 * clamp(abs(vel) * 0.45, 0.0, 1.0));
-    d = smin_cubic(d, col_d, k_blend);
-
-    // Subtle secondary surface-tension sub-bulges smoothly merged into the main column
-    let n_lobes = 5;
-    for (var li: i32 = 0; li < n_lobes; li = li + 1) {
-        let lf = (f32(li) + 0.5) / f32(n_lobes);
-        let ly = 0.024 + lf * max(level - 0.032, 0.016);
-        let r_lobe = r_base * mix(1.02, 0.68, lf * lf) * (0.94 + 0.10 * tension);
-        let dx_wob = 0.0020 * sin(t_sec * 3.3 + f32(ci) * 0.7 + lf * 4.2) * (0.25 + lf);
-        let lobe_d = length(p - vec2<f32>(cx + dx_wob, ly)) - r_lobe;
-        d = smin_cubic(d, lobe_d, k_blend * 0.85);
+    let lvl_gate = smoothstep(0.002, 0.025, level);
+    let sat_gate = smoothstep(0.002, 0.025, sat_y);
+    if (lvl_gate <= 0.001 && sat_gate <= 0.001) {
+        return 10.0;
     }
 
-    // Zero-gravity peak-hold satellite droplet (detaches cleanly above column tip & wobbles)
-    let gap = max(sat_y - level, 0.0);
-    let r_sat = r_base * mix(0.58, 0.44, pinch) * (0.94 + 0.07 * sin(t_sec * 5.2 + f32(ci) * 1.7));
-    let sy_wob = sat_y + 0.005 * sin(t_sec * 4.1 + f32(ci) * 1.3) * smoothstep(0.015, 0.08, gap);
-    let sx_wob = cx + 0.0035 * cos(t_sec * 3.7 + f32(ci) * 2.1) * smoothstep(0.015, 0.08, gap);
-    let sat_ell = vec2<f32>((p.x - sx_wob) * (1.0 - 0.07 * sin(t_sec * 6.0 + f32(ci))),
-                            (p.y - sy_wob) * (1.0 + 0.07 * sin(t_sec * 6.0 + f32(ci))));
-    let sat_d = length(sat_ell) - r_sat;
-    let sat_k = k_blend * mix(0.85, 0.24, smoothstep(0.012, 0.060, gap) * pinch);
-    d = smin_cubic(d, sat_d, sat_k);
+    let cx = (f32(ci) + 0.5) * col_w;
+    let r_base = col_w * 0.36;
+    var d = 10.0;
+    let k_blend = mix(0.020, 0.052, tension) * (1.0 - 0.22 * clamp(abs(vel) * 0.45, 0.0, 1.0));
+
+    if (lvl_gate > 0.001) {
+        // Lower meniscus pool reservoir seated softly along floor
+        d = length(vec2<f32>((p.x - cx) * 0.88, (p.y - 0.016) * 1.38)) - r_base * 1.24 * lvl_gate;
+
+        // Continuous tapered magnetic ferrofluid column core (zero wobble & zero height at silence)
+        let col_h = max(level - 0.010, 0.001);
+        let t_h = clamp((p.y - 0.016) / col_h, 0.0, 1.0);
+        let sway_x = 0.0024 * sin(t_sec * 2.9 + f32(ci) * 0.85 + t_h * 5.2) * (0.20 + t_h) * lvl_gate;
+        let q_y = clamp(p.y, 0.016, max(level, 0.016));
+        let coil_wave = sin(t_h * 3.14159265 * 4.0 - t_sec * 2.4 + wobble_ph * 0.5) * lvl_gate;
+        let neck_amp = mix(0.18, 0.10, tension) * (0.65 + 0.35 * clamp(abs(vel) * 0.5, 0.0, 1.0));
+        let taper = mix(1.06, 0.70, t_h * t_h);
+        let head_bulb = 0.14 * exp(-pow((t_h - 0.96) * 9.0, 2.0));
+        let r_col = r_base * (taper + head_bulb) * (1.0 + neck_amp * coil_wave) * lvl_gate;
+        let col_d = length(p - vec2<f32>(cx + sway_x, q_y)) - r_col;
+        d = smin_cubic(d, col_d, k_blend);
+
+        // Subtle secondary surface-tension sub-bulges smoothly merged into the main column
+        let n_lobes = 5;
+        for (var li: i32 = 0; li < n_lobes; li = li + 1) {
+            let lf = (f32(li) + 0.5) / f32(n_lobes);
+            let ly = 0.024 + lf * max(level - 0.032, 0.016);
+            let r_lobe = r_base * mix(1.02, 0.68, lf * lf) * (0.94 + 0.10 * tension);
+            let dx_wob = 0.0020 * sin(t_sec * 3.3 + f32(ci) * 0.7 + lf * 4.2) * (0.25 + lf) * lvl_gate;
+            let lobe_d = length(p - vec2<f32>(cx + dx_wob, ly)) - r_lobe * lvl_gate;
+            d = smin_cubic(d, lobe_d, k_blend * 0.85);
+        }
+    }
+
+    // Zero-gravity peak-hold satellite droplet (only exists when peak > 0.002)
+    if (sat_gate > 0.001) {
+        let gap = max(sat_y - level, 0.0);
+        let r_sat = r_base * mix(0.58, 0.44, pinch) * (0.94 + 0.07 * sin(t_sec * 5.2 + f32(ci) * 1.7) * sat_gate) * sat_gate;
+        let sy_wob = sat_y + 0.005 * sin(t_sec * 4.1 + f32(ci) * 1.3) * smoothstep(0.015, 0.08, gap) * sat_gate;
+        let sx_wob = cx + 0.0035 * cos(t_sec * 3.7 + f32(ci) * 2.1) * smoothstep(0.015, 0.08, gap) * sat_gate;
+        let sat_ell = vec2<f32>((p.x - sx_wob) * (1.0 - 0.07 * sin(t_sec * 6.0 + f32(ci)) * sat_gate),
+                                (p.y - sy_wob) * (1.0 + 0.07 * sin(t_sec * 6.0 + f32(ci)) * sat_gate));
+        let sat_d = length(sat_ell) - r_sat;
+        let sat_k = k_blend * mix(0.85, 0.24, smoothstep(0.012, 0.060, gap) * pinch);
+        d = smin_cubic(d, sat_d, sat_k);
+    }
     return d;
 }
 
@@ -144,15 +156,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let col_w = aspect / f32(NUM_COLS);
 
     // Warm edge-lit alabaster-amber glass suspension cell backlight with meniscus caustics
+    let col_here = clamp(i32(floor(ux * f32(NUM_COLS))), 0, NUM_COLS - 1);
+    let band_e = clamp(safe_fin(band_buf[col_here].x), 0.0, 1.0) * PLOT_HEADROOM_CAP;
+    let sig_gate = smoothstep(0.002, 0.025, max(trans_e, safe_fin(u_audio.spectral_energy.x) + band_e));
     let radial_v = length(vec2<f32>((ux - 0.5) * 1.15, (uy - 0.42) * 1.35));
     let edge_lift = smoothstep(0.65, 0.98, abs(ux - 0.5) * 2.0) * 0.18;
-    let caustic_wave = 0.045 * sin(ux * 38.0 + t_sec * 1.8) * cos(uy * 16.0 - t_sec * 1.1);
+    let caustic_wave = 0.045 * sin(ux * 38.0 + t_sec * 1.8) * cos(uy * 16.0 - t_sec * 1.1) * sig_gate;
     let cell_lum = (0.58 - 0.24 * radial_v + edge_lift + caustic_wave * (0.4 + trans_e)) * (0.94 + 0.06 * sin(uy * 3.14159265));
     var col = bg_tint * max(cell_lum, 0.18);
 
     // Signal-excited etched-glass graticule strictly inside uy in [0.08 .. PLOT_HEADROOM_CAP]
-    let col_here = clamp(i32(floor(ux * f32(NUM_COLS))), 0, NUM_COLS - 1);
-    let band_e = clamp(safe_fin(band_buf[col_here].x), 0.0, 1.0) * PLOT_HEADROOM_CAP;
     if (uy >= 0.08 && uy <= PLOT_HEADROOM_CAP) {
         let h_line = abs(fract(uy * 5.0) - 0.5) < 0.009;
         let v_line = abs(fract(ux * 24.0) - 0.5) < 0.010;
@@ -168,7 +181,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     // Ghost Reference translucent amber meniscus rings behind ferrofluid columns
     if (ghost_on) {
-        let ref_y = clamp(safe_fin(band_buf[col_here].w), 0.05, 1.0) * PLOT_HEADROOM_CAP;
+        let ref_y = clamp(safe_fin(band_buf[col_here].w), 0.0, 1.0) * PLOT_HEADROOM_CAP;
         let cx = (f32(col_here) + 0.5) * col_w;
         let q_ring = vec2<f32>((p.x - cx) / (col_w * 0.45), (p.y - ref_y) / (col_w * 0.22));
         let r_norm = length(q_ring);

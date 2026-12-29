@@ -287,8 +287,48 @@ impl SonyVfdWave01Pipelines {
             treble_norm: 0.0,
             tuning: [0.38, 0.55, 0.35],
             bounce_energy: 0.0,
+            silence_sec: 0.0,
             vram_bytes,
         }
+    }
+
+    pub fn resize_runtime(
+        &self,
+        device: &wgpu::Device,
+        rt: &mut SonyVfdWave01Runtime,
+        width: u32,
+        height: u32,
+    ) -> i64 {
+        let w = width.max(320);
+        let h = height.max(200);
+        if rt.width == w && rt.height == h {
+            return 0;
+        }
+        let old_bytes = (rt.width as u64) * (rt.height as u64) * 8;
+        let (tex, view, new_bytes) =
+            crate::displays::controller::create_display_target(device, "sonora_sony_vfd_wave01_native", w, h);
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("sonora_sony_vfd_wave01_bg_native"),
+            layout: &self.bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: rt.uniform_buf.as_entire_binding(),
+                },
+            ],
+        });
+        rt._tex = tex;
+        rt.view = view;
+        rt.bg = bg;
+        rt.width = w;
+        rt.height = h;
+        let delta = new_bytes as i64 - old_bytes as i64;
+        rt.vram_bytes = (rt.vram_bytes as i64 + delta).max(0) as u64;
+        delta
     }
 
     pub fn update_and_dispatch(
@@ -343,6 +383,7 @@ pub struct SonyVfdWave01Runtime {
     pub treble_norm: f32,
     pub tuning: [f32; 3],
     pub bounce_energy: f32,
+    silence_sec: f32,
     pub vram_bytes: u64,
 }
 
@@ -425,6 +466,11 @@ impl SonyVfdWave01Runtime {
 
     pub fn update_uniform(&mut self, queue: &wgpu::Queue, snap: &AudioFrameSnapshot, dt_sec: f32) {
         let dt = dt_sec.clamp(0.0, 0.25);
+        if crate::displays::controller::is_snapshot_silent(snap) {
+            self.silence_sec += dt;
+        } else {
+            self.silence_sec = 0.0;
+        }
         let centers: &[f32] = match self.kind {
             HardwareDisplayKind::VfdStrD1011S => &BANDS_9_D1011S_HZ,
             HardwareDisplayKind::VfdStrAv850 => &BANDS_7_AV850_HZ,
@@ -464,14 +510,14 @@ impl SonyVfdWave01Runtime {
             // Perceptual upper-band tilt compensation so high-band VFD columns stay visibly vibrant
             let tilt = 1.0 + (b as f32 / n_bands.max(1) as f32) * 0.42;
             let raw = (spec_peak * 0.62 + spec_avg * 0.38).max(cqt_peak * 0.90) * tilt;
-            let target = (raw * 1.18 + 0.05 * fin0(snap.fast_transient)).clamp(0.04, 1.0);
+            let target = (raw * 1.18 + 0.05 * fin0(snap.fast_transient)).clamp(0.0, 1.0);
 
             // Snappy attack, musical VFD phosphor decay
             if target >= self.levels[b] {
                 self.levels[b] = self.levels[b] * 0.25 + target * 0.75;
             } else {
                 let fall = (2.8 * dt).clamp(0.0, 1.0);
-                self.levels[b] = (self.levels[b] + (target - self.levels[b]) * fall).max(0.04);
+                self.levels[b] = (self.levels[b] + (target - self.levels[b]) * fall).max(0.0);
             }
 
             if self.levels[b] >= self.peaks[b] {
@@ -502,6 +548,15 @@ impl SonyVfdWave01Runtime {
             ];
         }
 
+        if self.silence_sec > 0.10 {
+            let damp = (-dt / 0.040).exp();
+            crate::displays::controller::damp_slice_f32(&mut self.levels, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.peaks, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.peak_timers, damp);
+            self.bass_norm *= damp; if self.bass_norm < 1.0e-4 { self.bass_norm = 0.0; }
+            self.treble_norm *= damp; if self.treble_norm < 1.0e-4 { self.treble_norm = 0.0; }
+            self.bounce_energy *= damp; if self.bounce_energy < 1.0e-4 { self.bounce_energy = 0.0; }
+        }
         let u = SonyWave01VfdUniform {
             band_levels_12: pack_12(&self.levels),
             peak_holds_12: pack_12(&self.peaks),

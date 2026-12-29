@@ -282,8 +282,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let dims = textureDimensions(t_out);
     if (gid.x >= dims.x || gid.y >= dims.y) { return; }
 
-    let px = f32(gid.x);
-    let py = f32(gid.y);
+    let _fw = max(f32(dims.x), 1.0);
+    let _fh = max(f32(dims.y), 1.0);
+    let _u_sc = min(_fw / 1024.0, _fh / 256.0);
+    let px = (f32(gid.x) + 0.5 - 0.5 * _fw) / _u_sc + 512.0;
+    let py = (f32(gid.y) + 0.5 - 0.5 * _fh) / _u_sc + 128.0;
+    if (px < 0.0 || px >= 1024.0 || py < 0.0 || py >= 256.0) {
+        let _mg = select(1.0, 0.92, ((gid.x + (gid.y & 2u)) & 3u) == 0u || (gid.y & 3u) == 0u);
+        textureStore(t_out, vec2<i32>(gid.xy), vec4<f32>(vec3<f32>(0.003, 0.006, 0.009) * _mg, 1.0));
+        return;
+    }
 
     // Smoked-glass VFD tube substrate + subtle anode mesh texture
     let bg = vec3<f32>(0.0020, 0.0046, 0.0048);
@@ -333,8 +341,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let in_gap = frac < 0.20;
         let sub_lv = read32(u_w6.levels_32, 8) * select(0.75, 1.18, u_w6.status_a.x > 0.5);
         let sub_pk = read32(u_w6.peaks_32, 8) * select(0.75, 1.18, u_w6.status_a.x > 0.5);
-        let lit_n = i32(ceil(clamp(sub_lv, 0.04, 1.0) * f32(segs)));
-        let pk_i = clamp(i32(floor(clamp(sub_pk, 0.05, 1.0) * f32(segs))) - 1, 0, segs - 1);
+        let lit_n = select(0, i32(ceil(clamp(sub_lv, 0.0, 1.0) * f32(segs))), sub_lv > 0.002);
+        let pk_i = select(-1, clamp(i32(floor(clamp(sub_pk, 0.0, 1.0) * f32(segs))) - 1, 0, segs - 1), sub_pk > 0.004);
         if (!in_gap && si >= 0 && si < segs) {
             if (si < lit_n) {
                 col = max(col, coral * (1.42 + f32(si) * 0.03) * mesh_mask);
@@ -367,8 +375,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             let in_gap = frac < 0.20;
             let lv = read32(u_w6.levels_32, b);
             let pk = read32(u_w6.peaks_32, b);
-            let lit_n = i32(ceil(clamp(lv, 0.04, 1.0) * f32(segs)));
-            let pk_i = clamp(i32(floor(clamp(pk, 0.05, 1.0) * f32(segs))) - 1, 0, segs - 1);
+            let lit_n = select(0, i32(ceil(clamp(lv, 0.0, 1.0) * f32(segs))), lv > 0.002);
+            let pk_i = select(-1, clamp(i32(floor(clamp(pk, 0.0, 1.0) * f32(segs))) - 1, 0, segs - 1), pk > 0.004);
             if (!in_gap && si >= 0 && si < segs) {
                 if (si < lit_n) {
                     let is_hot = si >= 13;
@@ -437,16 +445,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     // Mini stereo output LEDs on far right edge
-    let l_lv = clamp(u_w6.status_b.z, 0.05, 1.0);
-    let r_lv = clamp(u_w6.status_b.w, 0.05, 1.0);
+    let l_lv = clamp(u_w6.status_b.z, 0.0, 1.0);
+    let r_lv = clamp(u_w6.status_b.w, 0.0, 1.0);
     if (py >= 52.0 && py <= 204.0) {
         let m_frac = (204.0 - py) / 152.0;
         let seg_on = (i32(floor((204.0 - py) / 10.0)) >= 0) && fract((204.0 - py) / 10.0) > 0.22;
         if (seg_on && px >= 954.0 && px <= 968.0) {
-            col = max(col, select(cyan * 0.07, select(cyan * 1.9, coral * 2.2, m_frac > 0.80), m_frac <= l_lv));
+            col = max(col, select(cyan * 0.07, select(cyan * 1.9, coral * 2.2, m_frac > 0.80), l_lv > 0.004 && m_frac <= l_lv));
         }
         if (seg_on && px >= 978.0 && px <= 992.0) {
-            col = max(col, select(cyan * 0.07, select(cyan * 1.9, coral * 2.2, m_frac > 0.80), m_frac <= r_lv));
+            col = max(col, select(cyan * 0.07, select(cyan * 1.9, coral * 2.2, m_frac > 0.80), r_lv > 0.004 && m_frac <= r_lv));
         }
     }
 

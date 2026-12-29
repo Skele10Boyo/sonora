@@ -177,8 +177,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let col_mask = smoothstep(gap_w, gap_w + 0.10, local_x) * (1.0 - smoothstep(1.0 - gap_w - 0.10, 1.0 - gap_w, local_x));
 
         let rec = data_buf[bi];
-        let lv = clamp(safe01(rec.x) * 0.84 * harm_drive, 0.02, 0.84);
-        let pk = clamp(safe01(rec.y) * 0.84 * harm_drive, 0.02, 0.84);
+        let lv = clamp(safe01(rec.x) * 0.84 * harm_drive, 0.0, 0.84);
+        let pk = clamp(safe01(rec.y) * 0.84 * harm_drive, 0.0, 0.84);
         let flx = safe01(rec.z);
 
         // Glowing column body with subtle molten core halo
@@ -205,8 +205,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             let sp = data_buf[64u + si];
             let life = safe01(sp.w);
             if (life > 0.02) {
-                let sx = x0 + clamp(sp.x, 0.01, 0.99) * plot_w;
-                let sy = y_bot - clamp(sp.y, 0.04, 0.94) * plot_h;
+                let sx = x0 + clamp(sp.x, 0.0, 0.99) * plot_w;
+                let sy = y_bot - clamp(sp.y, 0.0, 0.94) * plot_h;
                 let d2 = (px - sx) * (px - sx) + (py - sy) * (py - sy);
                 if (d2 < 81.0) {
                     let temp = clamp(sp.z * life, 0.0, 1.0);

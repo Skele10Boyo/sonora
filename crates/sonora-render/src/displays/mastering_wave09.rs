@@ -378,6 +378,7 @@ impl MasteringWave09Pipelines {
             buf_a,
             buf_b,
             vram_bytes,
+            silence_sec: 0.0,
             master_volume_norm: 0.72,
             dsp_bypass: true,
             dbfb_active: false,
@@ -421,6 +422,63 @@ impl MasteringWave09Pipelines {
             rta_tilt_db: 3.0,
             bounce_energy: 0.0,
         }
+    }
+
+    pub fn resize_runtime(
+        &self,
+        device: &wgpu::Device,
+        rt: &mut MasteringWave09Runtime,
+        width: u32,
+        height: u32,
+    ) -> i64 {
+        let w = width.max(320);
+        let h = height.max(200);
+        if rt.width == w && rt.height == h {
+            return 0;
+        }
+        let old_bytes = (rt.width as u64) * (rt.height as u64) * 8;
+        let (tex, view, new_bytes) =
+            crate::displays::controller::create_display_target(device, "sonora_w09_native", w, h);
+        let bgl = match rt.kind {
+            HardwareDisplayKind::DpxTektronixRsa5126B => &self.bgl_dpx,
+            HardwareDisplayKind::RgbPioneerClubDeck => &self.bgl_rgb,
+            HardwareDisplayKind::SdrPanadapterWaterfall => &self.bgl_sdr,
+            HardwareDisplayKind::OpticHarmonicSpiral => &self.bgl_spiral,
+            _ => &self.bgl_tonal,
+        };
+        let mut entries = vec![
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: rt.uniform_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: rt.buf_a.as_entire_binding(),
+            },
+        ];
+        if let Some(ref b) = rt.buf_b {
+            entries.push(wgpu::BindGroupEntry {
+                binding: 3,
+                resource: b.as_entire_binding(),
+            });
+        }
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("sonora_w09_bg_native"),
+            layout: bgl,
+            entries: &entries,
+        });
+        rt._tex = tex;
+        rt.view = view;
+        rt.bg = bg;
+        rt.width = w;
+        rt.height = h;
+        let delta = new_bytes as i64 - old_bytes as i64;
+        rt.vram_bytes = (rt.vram_bytes as i64 + delta).max(0) as u64;
+        delta
     }
 
     pub fn update_and_dispatch(
@@ -526,6 +584,7 @@ pub struct MasteringWave09Runtime {
     pub tuning: [f32; 3],
     pub rta_tilt_db: f32,
     pub bounce_energy: f32,
+    silence_sec: f32,
 }
 
 impl MasteringWave09Runtime {
@@ -653,7 +712,32 @@ impl MasteringWave09Runtime {
         dt_sec: f32,
     ) -> MasteringWave09Uniform {
         let dt = fin0(dt_sec).clamp(0.0, 0.25);
-        self.anim_time_sec = (self.anim_time_sec + dt) % 3600.0;
+        if crate::displays::controller::is_snapshot_silent(snap) {
+            self.silence_sec += dt;
+        } else {
+            self.silence_sec = 0.0;
+        }
+        if self.silence_sec > 0.10 {
+            let damp = (-dt / 0.040).exp();
+            crate::displays::controller::damp_slice_f32(&mut self.dpx_max_hold, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.dpx_avg, damp);
+            for slot in &mut self.rgb_ring {
+                crate::displays::controller::damp_slice_f32(slot, damp);
+            }
+            crate::displays::controller::damp_slice_f32(&mut self.rgb_rta, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.rgb_rta_peak, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.sdr_wf, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.sdr_pan_peak, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.spiral_smooth, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.spiral_peak, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.tonal_cur, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.tonal_peak, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.tonal_reg_ema, damp);
+            self.bounce_energy *= damp;
+            if self.bounce_energy < 1.0e-4 { self.bounce_energy = 0.0; }
+        }
+        let _t_scale = 1.0 - ((self.silence_sec - 0.08) / 0.18).clamp(0.0, 1.0);
+        self.anim_time_sec = (self.anim_time_sec + dt * _t_scale) % 3600.0;
         self.frame_seq = self.frame_seq.wrapping_add(1);
         let tr = fin0(snap.fast_transient).clamp(0.0, 1.0);
         let tilt_delta_db = self.rta_tilt_db - 3.0;
@@ -682,7 +766,7 @@ impl MasteringWave09Runtime {
                         .clamp(0.0, 1.0);
                     let sb = (src_u * 511.0).round() as usize;
                     let raw = (fin0(snap.bands_512_mid[sb]) * tilt_gain(u)).clamp(0.0, 1.0);
-                    let cur = (raw * 0.88 + 0.08 - ref_shift).clamp(0.03, 0.97);
+                    let cur = (raw * 0.94 - ref_shift).clamp(0.0, 0.97);
                     self.dpx_avg[x] = self.dpx_avg[x] * 0.90 + cur * 0.10;
                     if cur >= self.dpx_max_hold[x] {
                         self.dpx_max_hold[x] = cur;
@@ -737,22 +821,14 @@ impl MasteringWave09Runtime {
                     }
                     (sum / cnt * 0.48 + pk * 0.52).clamp(0.0, 1.0)
                 };
-                if !self.rgb_seeded {
-                    for c in 0..RGB_RING_COLS {
-                        let ph = c as f32 * 0.075;
-                        let env_lo = (0.52 + 0.34 * ph.sin().abs()).clamp(0.12, 0.94);
-                        let env_md = (0.38 + 0.28 * (ph * 1.7 + 0.9).sin().abs()).clamp(0.08, 0.78);
-                        let env_hi = (0.24 + 0.26 * (ph * 3.1 + 0.4).cos().abs()).clamp(0.05, 0.62);
-                        let t_s = (0.15 + 0.65 * ((ph * 0.5).sin().powi(6))).clamp(0.0, 1.0);
-                        self.rgb_ring[c] = [env_lo, env_md, env_hi, t_s];
-                    }
-                    self.rgb_head = RGB_RING_COLS - 1;
-                    self.rgb_seeded = true;
+                let low = (band_avg(0, 186) * 1.24).clamp(0.0, 0.97);
+                let mid = (band_avg(187, 356) * 1.18).clamp(0.0, 0.86);
+                let high = (band_avg(357, 511) * 1.28).clamp(0.0, 0.76);
+                self.rgb_seeded = true;
+                self.rgb_head = (self.rgb_head + 1) % RGB_RING_COLS;
+                if self.silence_sec > 0.10 {
+                    self.rgb_ring[self.rgb_head] = [0.0, 0.0, 0.0, 0.0];
                 } else {
-                    let low = (band_avg(0, 186) * 1.24).clamp(0.06, 0.97);
-                    let mid = (band_avg(187, 356) * 1.18).clamp(0.05, 0.86);
-                    let high = (band_avg(357, 511) * 1.28).clamp(0.04, 0.76);
-                    self.rgb_head = (self.rgb_head + 1) % RGB_RING_COLS;
                     self.rgb_ring[self.rgb_head] = [low, mid, high, tr];
                 }
                 queue.write_buffer(&self.buf_a, 0, bytemuck::cast_slice(&self.rgb_ring));
@@ -760,7 +836,7 @@ impl MasteringWave09Runtime {
                 let mut rta_packed = [[0.0_f32; 2]; RGB_RTA_BANDS];
                 for b in 0..RGB_RTA_BANDS {
                     let i0 = (b * 64) / RGB_RTA_BANDS;
-                    let lv = (fin0(snap.bands_64_mid[i0.min(63)]) * tilt_gain(b as f32 / (RGB_RTA_BANDS - 1) as f32)).clamp(0.04, 0.98);
+                    let lv = (fin0(snap.bands_64_mid[i0.min(63)]) * tilt_gain(b as f32 / (RGB_RTA_BANDS - 1) as f32)).clamp(0.0, 0.98);
                     self.rgb_rta[b] = self.rgb_rta[b] * 0.45 + lv * 0.55;
                     if self.rgb_rta[b] >= self.rgb_rta_peak[b] {
                         self.rgb_rta_peak[b] = self.rgb_rta[b];
@@ -773,13 +849,31 @@ impl MasteringWave09Runtime {
                     queue.write_buffer(b, 0, bytemuck::cast_slice(&rta_packed));
                 }
 
-                let bpm = fin0(snap.bpm).clamp(60.0, 200.0);
-                let crest = fin0(snap.crest_factor_db).clamp(3.0, 24.0);
-                let key_str = format!(
-                    "{}{}",
-                    note_name(snap.dominant_key_root),
-                    if snap.dominant_key_minor { "m" } else { "" }
-                );
+                let silent_rest = self.silence_sec > 0.45;
+                let rest_snap = AudioFrameSnapshot::default();
+                let bpm = if silent_rest {
+                    fin0(rest_snap.bpm).clamp(60.0, 200.0)
+                } else {
+                    fin0(snap.bpm).clamp(60.0, 200.0)
+                };
+                let crest = if silent_rest {
+                    fin0(rest_snap.crest_factor_db).clamp(3.0, 24.0)
+                } else {
+                    fin0(snap.crest_factor_db).clamp(3.0, 24.0)
+                };
+                let key_str = if silent_rest {
+                    format!(
+                        "{}{}",
+                        note_name(rest_snap.dominant_key_root),
+                        if rest_snap.dominant_key_minor { "m" } else { "" }
+                    )
+                } else {
+                    format!(
+                        "{}{}",
+                        note_name(snap.dominant_key_root),
+                        if snap.dominant_key_minor { "m" } else { "" }
+                    )
+                };
                 MasteringWave09Uniform {
                     params_a: [
                         fin0(self.rgb_zoom),
@@ -808,39 +902,29 @@ impl MasteringWave09Runtime {
                 }
             }
             HardwareDisplayKind::SdrPanadapterWaterfall => {
-                if !self.sdr_seeded {
-                    for row in 0..SDR_WF_H {
-                        let r_phase = row as f32 * 0.06;
-                        let off = row * SDR_WF_W;
-                        for x in 0..SDR_WF_W {
-                            let u = x as f32 / (SDR_WF_W - 1) as f32;
-                            let base = fin0(snap.bands_512_mid[x]).clamp(0.0, 1.0);
-                            let carrier = (-(u - (0.32 + 0.03 * r_phase.sin())).powi(2) * 1800.0).exp() * 0.85
-                                + (-(u - 0.62).powi(2) * 1400.0).exp() * 0.72;
-                            self.sdr_wf[off + x] = (base * 0.58 + carrier * 0.62).clamp(0.04, 0.98);
-                        }
+                self.sdr_seeded = true;
+                self.sdr_wf_head = (self.sdr_wf_head + 1) % SDR_WF_H;
+                let off = self.sdr_wf_head * SDR_WF_W;
+                if self.silence_sec > 0.10 {
+                    for x in 0..SDR_WF_W {
+                        self.sdr_wf[off + x] = 0.0;
                     }
-                    self.sdr_wf_head = SDR_WF_H - 1;
-                    self.sdr_seeded = true;
                 } else {
-                    self.sdr_wf_head = (self.sdr_wf_head + 1) % SDR_WF_H;
-                    let off = self.sdr_wf_head * SDR_WF_W;
                     for x in 0..SDR_WF_W {
                         let u = x as f32 / (SDR_WF_W - 1) as f32;
                         let base = (fin0(snap.bands_512_mid[x]) * tilt_gain(u)).clamp(0.0, 1.0);
-                        let carrier = (-(u - (0.50 + 0.20 * (self.anim_time_sec * 0.7).sin())).powi(2) * 1600.0).exp() * 0.42;
-                        self.sdr_wf[off + x] = (base * 0.84 + carrier + tr * 0.14).clamp(0.04, 0.99);
+                        self.sdr_wf[off + x] = (base * 0.92 + tr * 0.12).clamp(0.0, 0.99);
                     }
                 }
                 queue.write_buffer(&self.buf_a, 0, bytemuck::cast_slice(&self.sdr_wf));
 
                 let mut pan = [[0.0_f32; 2]; DPX_BINS];
                 let vfo_half_bw = ((self.vfo_bw_khz / 96.0).clamp(0.03, 0.36)) * 0.5;
-                let mut pb_peak = 0.05_f32;
+                let mut pb_peak = 0.0_f32;
                 let row_off = self.sdr_wf_head * SDR_WF_W;
                 for x in 0..DPX_BINS {
                     let u = x as f32 / (DPX_BINS - 1) as f32;
-                    let cur = fin0(self.sdr_wf[row_off + x]).clamp(0.04, 0.98);
+                    let cur = fin0(self.sdr_wf[row_off + x]).clamp(0.0, 0.98);
                     if cur >= self.sdr_pan_peak[x] {
                         self.sdr_pan_peak[x] = cur;
                     } else {
@@ -856,7 +940,7 @@ impl MasteringWave09Runtime {
                 }
 
                 let vfo_mhz = 14.074 + (self.vfo_center_norm - 0.5) * 0.240;
-                let s_meter = (pb_peak * 1.10).clamp(0.05, 0.98);
+                let s_meter = (pb_peak * 1.10).clamp(0.0, 0.98);
                 let s_lbl = if s_meter > 0.65 {
                     let plus = ((s_meter - 0.65) / 0.35 * 60.0).round() as i32;
                     format!("S9+{plus:02}dB")
@@ -969,7 +1053,7 @@ impl MasteringWave09Runtime {
                 // MasteringTonalBalance: 64-band fine spectrum + 3-second regional EMA bars
                 let mut spec_packed = [[0.0_f32; 2]; TONAL_BANDS];
                 for b in 0..TONAL_BANDS {
-                    let lv = (fin0(snap.bands_64_mid[b]) * tilt_gain(b as f32 / (TONAL_BANDS - 1) as f32)).clamp(0.02, 0.99);
+                    let lv = (fin0(snap.bands_64_mid[b]) * tilt_gain(b as f32 / (TONAL_BANDS - 1) as f32)).clamp(0.0, 0.99);
                     self.tonal_cur[b] = self.tonal_cur[b] * 0.45 + lv * 0.55;
                     if self.tonal_cur[b] >= self.tonal_peak[b] {
                         self.tonal_peak[b] = self.tonal_cur[b];
@@ -987,7 +1071,7 @@ impl MasteringWave09Runtime {
                     for i in lo..=hi {
                         s += self.tonal_cur[i];
                     }
-                    (s / (hi - lo + 1) as f32).clamp(0.04, 0.96)
+                    (s / (hi - lo + 1) as f32).clamp(0.0, 0.96)
                 };
                 let inst_reg = [
                     avg_slice(0, 23),
@@ -999,7 +1083,7 @@ impl MasteringWave09Runtime {
                 for r in 0..4 {
                     self.tonal_reg_ema[r] =
                         fin0(self.tonal_reg_ema[r] + (inst_reg[r] - self.tonal_reg_ema[r]) * alpha)
-                            .clamp(0.05, 0.96);
+                            .clamp(0.0, 0.96);
                 }
 
                 let (win_lo, win_hi) = tonal_windows_for_profile(self.tonal_profile_idx);

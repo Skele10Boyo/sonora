@@ -220,8 +220,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let dims = textureDimensions(t_out);
     if (gid.x >= dims.x || gid.y >= dims.y) { return; }
 
-    let px = f32(gid.x);
-    let py = f32(gid.y);
+    let _fw = max(f32(dims.x), 1.0);
+    let _fh = max(f32(dims.y), 1.0);
+    let _u_sc = min(_fw / 1536.0, _fh / 512.0);
+    let px = (f32(gid.x) + 0.5 - 0.5 * _fw) / _u_sc + 768.0;
+    let py = (f32(gid.y) + 0.5 - 0.5 * _fh) / _u_sc + 256.0;
+    if (px < 0.0 || px >= 1536.0 || py < 0.0 || py >= 512.0) {
+        let _mg = select(1.0, 0.92, ((gid.x + (gid.y & 2u)) & 3u) == 0u || (gid.y & 3u) == 0u);
+        textureStore(t_out, vec2<i32>(gid.xy), vec4<f32>(vec3<f32>(0.003, 0.006, 0.009) * _mg, 1.0));
+        return;
+    }
     let w = f32(dims.x); // 1536
     let playhead_x = w * 0.5;
 
@@ -315,19 +323,19 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
         // Three concentric mirrored amplitude layers:
         // Low <250 Hz (ruby outer body), Mid 250-2.5k (emerald/amber), High >2.5k (sapphire + white tips)
-        let low_h = clamp(low_e * 0.96, 0.02, 0.97);
-        let mid_h = clamp(mid_e * 0.74, 0.015, 0.78);
-        let hi_h = clamp(hi_e * 0.52 + tr_e * 0.14, 0.01, 0.62);
+        let low_h = clamp(low_e * 0.96, 0.0, 0.97);
+        let mid_h = clamp(mid_e * 0.74, 0.0, 0.78);
+        let hi_h = clamp(hi_e * 0.52 + tr_e * 0.14, 0.0, 0.62);
 
-        if (dy_norm <= low_h) {
+        if (low_h > 0.004 && dy_norm <= low_h) {
             let grad = mix(0.68, 1.18, dy_norm / max(low_h, 0.01));
             col = ruby * grad * past_dim;
         }
-        if (dy_norm <= mid_h) {
+        if (mid_h > 0.004 && dy_norm <= mid_h) {
             let m_col = mix(emerald, amber, smoothstep(0.35, 0.85, dy_norm / max(mid_h, 0.01)));
             col = mix(col, m_col * 1.12 * past_dim, 0.86);
         }
-        if (dy_norm <= hi_h) {
+        if (hi_h > 0.004 && dy_norm <= hi_h) {
             let h_tip = smoothstep(0.66, 0.98, dy_norm / max(hi_h, 0.01));
             let h_col = mix(sapphire * 1.05, white_hot, h_tip * (0.45 + 0.55 * tr_e));
             col = mix(col, h_col * past_dim, 0.88);

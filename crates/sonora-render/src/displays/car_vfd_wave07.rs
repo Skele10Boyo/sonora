@@ -254,7 +254,7 @@ fn sample_band_energy(
 
     let tilt = 1.0 + (band_idx as f32 / n_bands.max(1) as f32) * 0.44;
     let raw = (spec_peak * 0.64 + spec_avg * 0.36).max(cqt_peak * 0.88) * tilt;
-    (raw * 1.24 + 0.045 * fin0(transient)).clamp(0.05, 1.0)
+    (raw * 1.24 + 0.045 * fin0(transient)).clamp(0.0, 1.0)
 }
 
 /// Shared Wave 07 car audio competition spectrum compute pipelines
@@ -402,8 +402,8 @@ impl CarVfdWave07Pipelines {
             view,
             bg,
             uniform_buf,
-            levels: [0.05; 32],
-            peaks: [0.08; 32],
+            levels: [0.0; 32],
+            peaks: [0.0; 32],
             peak_timers: [0.0; 32],
             eq_curve_32: [0.0; 32],
             eq_nodes_16: [0.0; 16],
@@ -424,8 +424,48 @@ impl CarVfdWave07Pipelines {
                 _ => [0.38, 0.55, 0.35],
             },
             bounce_energy: 0.0,
+            silence_sec: 0.0,
             vram_bytes,
         }
+    }
+
+    pub fn resize_runtime(
+        &self,
+        device: &wgpu::Device,
+        rt: &mut CarVfdWave07Runtime,
+        width: u32,
+        height: u32,
+    ) -> i64 {
+        let w = width.max(320);
+        let h = height.max(200);
+        if rt.width == w && rt.height == h {
+            return 0;
+        }
+        let old_bytes = (rt.width as u64) * (rt.height as u64) * 8;
+        let (tex, view, new_bytes) =
+            crate::displays::controller::create_display_target(device, "sonora_car_vfd_wave07_native", w, h);
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("sonora_car_vfd_wave07_bg_native"),
+            layout: &self.bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: rt.uniform_buf.as_entire_binding(),
+                },
+            ],
+        });
+        rt._tex = tex;
+        rt.view = view;
+        rt.bg = bg;
+        rt.width = w;
+        rt.height = h;
+        let delta = new_bytes as i64 - old_bytes as i64;
+        rt.vram_bytes = (rt.vram_bytes as i64 + delta).max(0) as u64;
+        delta
     }
 
     pub fn update_and_dispatch(
@@ -482,6 +522,7 @@ pub struct CarVfdWave07Runtime {
     anim_time_sec: f32,
     pub tuning: [f32; 3],
     pub bounce_energy: f32,
+    silence_sec: f32,
     pub vram_bytes: u64,
 }
 
@@ -533,7 +574,7 @@ impl CarVfdWave07Runtime {
         } else {
             let fall = (2.8 * dt).clamp(0.0, 1.0);
             self.levels[slot] =
-                (self.levels[slot] + (target_lv - self.levels[slot]) * fall).max(0.05);
+                (self.levels[slot] + (target_lv - self.levels[slot]) * fall).max(0.0);
         }
         if self.levels[slot] >= self.peaks[slot] {
             self.peaks[slot] = self.levels[slot];
@@ -596,7 +637,13 @@ impl CarVfdWave07Runtime {
 
     pub fn build_uniform(&mut self, snap: &AudioFrameSnapshot, dt_sec: f32) -> CarWave07VfdUniform {
         let dt = dt_sec.clamp(0.0, 0.25);
-        self.anim_time_sec = (self.anim_time_sec + dt) % 3600.0;
+        if crate::displays::controller::is_snapshot_silent(snap) {
+            self.silence_sec += dt;
+        } else {
+            self.silence_sec = 0.0;
+        }
+        let _t_scale = 1.0 - ((self.silence_sec - 0.08) / 0.18).clamp(0.0, 1.0);
+        self.anim_time_sec = (self.anim_time_sec + dt * _t_scale) % 3600.0;
         let tr = fin0(snap.fast_transient).clamp(0.0, 1.0);
         let perc = fin0(snap.percussive_energy).clamp(0.0, 1.0);
 
@@ -608,8 +655,8 @@ impl CarVfdWave07Runtime {
         for &s in &snap.waveform_512_r {
             peak_r = peak_r.max(fin0(s).abs());
         }
-        let target_l = (peak_l * 1.15).clamp(0.05, 1.0);
-        let target_r = (peak_r * 1.15).clamp(0.05, 1.0);
+        let target_l = (peak_l * 1.15).clamp(0.0, 1.0);
+        let target_r = (peak_r * 1.15).clamp(0.0, 1.0);
         self.l_meter = if target_l >= self.l_meter {
             target_l
         } else {
@@ -721,15 +768,15 @@ impl CarVfdWave07Runtime {
                 let restore_gain = 0.72
                     + 0.38 * if self.dbfb_active { 1.0 } else { 0.0 }
                     + 0.30 * fin0(self.dbfb_gain_norm);
-                let pulse_target = (sub_80 * restore_gain).clamp(0.06, 1.0);
+                let pulse_target = (sub_80 * restore_gain).clamp(0.0, 1.0);
                 if pulse_target >= self.epicenter_sub_pulse {
                     self.epicenter_sub_pulse =
-                        (self.epicenter_sub_pulse * 0.25 + pulse_target * 0.75).clamp(0.06, 1.0);
+                        (self.epicenter_sub_pulse * 0.25 + pulse_target * 0.75).clamp(0.0, 1.0);
                 } else {
                     let fall = (2.4 * dt).clamp(0.0, 1.0);
                     self.epicenter_sub_pulse = (self.epicenter_sub_pulse
                         + (pulse_target - self.epicenter_sub_pulse) * fall)
-                        .clamp(0.06, 1.0);
+                        .clamp(0.0, 1.0);
                 }
                 self.levels[31] = fin0(self.epicenter_sub_pulse);
             }
@@ -745,6 +792,18 @@ impl CarVfdWave07Runtime {
         self.bounce_energy = (self.bounce_energy + (e_target - self.bounce_energy) * 0.28).clamp(0.0, 1.0);
 
         let ta_focus_norm = (0.5 + 0.35 * self.g_vec_x).clamp(0.1, 0.9);
+        if self.silence_sec > 0.10 {
+            let damp = (-dt / 0.040).exp();
+            crate::displays::controller::damp_slice_f32(&mut self.levels, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.peaks, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.peak_timers, damp);
+            self.l_meter *= damp; if self.l_meter < 1.0e-4 { self.l_meter = 0.0; }
+            self.r_meter *= damp; if self.r_meter < 1.0e-4 { self.r_meter = 0.0; }
+            self.g_vec_x *= damp; if self.g_vec_x.abs() < 1.0e-4 { self.g_vec_x = 0.0; }
+            self.g_vec_y *= damp; if self.g_vec_y.abs() < 1.0e-4 { self.g_vec_y = 0.0; }
+            self.epicenter_sub_pulse *= damp; if self.epicenter_sub_pulse < 1.0e-4 { self.epicenter_sub_pulse = 0.0; }
+            self.bounce_energy *= damp; if self.bounce_energy < 1.0e-4 { self.bounce_energy = 0.0; }
+        }
         CarWave07VfdUniform {
             levels_32: pack_32(&self.levels),
             peaks_32: pack_32(&self.peaks),

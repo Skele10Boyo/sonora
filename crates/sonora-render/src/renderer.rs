@@ -4,7 +4,7 @@ use std::time::Instant;
 use half::f16;
 use sonora_core::{
     AudioFrameSnapshot, DspChainState, HardwareDisplayKind, PresetMetadata, PresetParamValue,
-    SceneEngineKind, TripodOrbitCamera,
+    PresentationMode, SceneEngineKind, TripodOrbitCamera,
 };
 
 use crate::audio_gpu::{AudioGroup0Resources, AUDIO_TEX_TEXELS};
@@ -17,6 +17,9 @@ use crate::displays::{
     MasteringWave10Runtime, NdspWave15Provider, RtaWave11Provider, RtaWave12Provider,
     ScopesWave13Provider, ScopesWave14Provider, SonyVfdWave01Pipelines, SonyVfdWave01Runtime,
     SonyVfdWave02Pipelines, SonyVfdWave02Runtime, Wave16FlagshipProvider,
+};
+use crate::faceplate_2d::{
+    family_to_id, finish_to_id, Faceplate2dCompositor, Faceplate2dLayout, Faceplate2dUniform,
 };
 use crate::glb_scene::{CameraUniform, GlbScene, PbrSharedPipeline};
 use crate::ibl::StudioIblResources;
@@ -37,8 +40,8 @@ pub struct FrameTelemetry {
     pub output_res: (u32, u32),
 }
 
-/// Unified Nominal-GPU `.glb` PBR renderer supporting both windowed `winit`/`wgpu::Surface`
-/// (`PresentMode::Fifo` default) and headless offscreen PNG export.
+/// Unified Nominal-GPU native-DPI 2D compositor (`BareSpectrum` + `FrontFaceplate2D`)
+/// supporting both windowed `winit`/`wgpu::Surface` (`PresentMode::Fifo`) and headless PNG export.
 pub struct SonoraRenderer {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
@@ -58,6 +61,14 @@ pub struct SonoraRenderer {
     pub wave10_mastering_pipes: MasteringWave10Pipelines,
     pub controller_registry: DisplayControllerRegistry,
     pub active_controller: Option<Box<dyn DisplayController>>,
+    pub faceplate_2d: Faceplate2dCompositor,
+    pub active_preset_meta: Option<PresetMetadata>,
+    pub presentation_mode: PresentationMode,
+    pub top_bar_inset_px: f32,
+    pub custom_param_norms: [f32; 3],
+    pub input_gain_norm: f32,
+    pub hovered_fp_knob: i32,
+    pub hovered_fp_btn: i32,
     pub pbr: PbrSharedPipeline,
     pub sanctuary_pipe: SanctuaryPipeline,
     pub wangan_pipe: WanganPipeline,
@@ -88,6 +99,7 @@ pub struct SonoraRenderer {
     master_volume_norm: f32,
     start_instant: Instant,
     last_frame_instant: Instant,
+    pub fixed_dt_override: Option<f32>,
 }
 
 impl SonoraRenderer {
@@ -156,6 +168,7 @@ impl SonoraRenderer {
             &device,
             &audio_group0,
         ));
+        let faceplate_2d = Faceplate2dCompositor::new(&device, &audio_group0);
         let pbr = PbrSharedPipeline::new(&device, &audio_group0, &ibl);
         let sanctuary_pipe = SanctuaryPipeline::new(&device, &audio_group0, &pbr);
         let wangan_pipe = WanganPipeline::new(&device, &audio_group0, &pbr);
@@ -183,6 +196,14 @@ impl SonoraRenderer {
             wave10_mastering_pipes,
             controller_registry,
             active_controller: None,
+            faceplate_2d,
+            active_preset_meta: None,
+            presentation_mode: PresentationMode::BareSpectrum,
+            top_bar_inset_px: 0.0,
+            custom_param_norms: [0.5; 3],
+            input_gain_norm: 12.0 / 36.0,
+            hovered_fp_knob: -1,
+            hovered_fp_btn: -1,
             pbr,
             sanctuary_pipe,
             wangan_pipe,
@@ -217,11 +238,23 @@ impl SonoraRenderer {
             master_volume_norm: 0.72,
             start_instant: now,
             last_frame_instant: now,
+            fixed_dt_override: None,
         })
     }
 
     pub fn output_format(&self) -> wgpu::TextureFormat {
         self.post.output_format()
+    }
+
+    pub fn effective_presentation_mode(&self) -> PresentationMode {
+        match self.active_preset_meta.as_ref() {
+            Some(meta) => meta.effective_presentation_mode(self.presentation_mode),
+            None => self.presentation_mode,
+        }
+    }
+
+    pub fn current_faceplate_layout(&self, w: u32, h: u32) -> Faceplate2dLayout {
+        Faceplate2dLayout::compute(w, h, self.top_bar_inset_px, self.effective_presentation_mode())
     }
 
     pub fn studio_plinth(&self) -> sonora_core::StudioPlinthProfile {
@@ -297,19 +330,15 @@ impl SonoraRenderer {
     /// to enforce strict active-only VRAM residency (`<= 35 MB` per preset, `0` byte leak).
     pub fn load_preset(&mut self, preset: &PresetMetadata) -> Result<(), String> {
         self.unload_preset();
+        self.active_preset_meta = Some(*preset);
         self.active_engine = preset.engine;
         self.active_display = preset.display_kind;
+        self.custom_param_norms = [0.5; 3];
+        for (i, desc) in preset.params.iter().take(3).enumerate() {
+            self.custom_param_norms[i] = desc.kind.to_normalized(desc.kind.default_value()).clamp(0.0, 1.0);
+        }
 
         let mut preset_bytes = 0u64;
-        if preset.engine == SceneEngineKind::BrutalistSanctuary3d {
-            let rt = self.sanctuary_pipe.create_runtime(&self.device);
-            preset_bytes = preset_bytes.saturating_add(rt.vram_bytes);
-            self.sanctuary_rt = Some(rt);
-        } else if preset.engine == SceneEngineKind::WanganTunnel3d {
-            let rt = self.wangan_pipe.create_runtime(&self.device);
-            preset_bytes = preset_bytes.saturating_add(rt.vram_bytes);
-            self.wangan_rt = Some(rt);
-        }
         if preset.display_kind == HardwareDisplayKind::VfdStrD2020 {
             self.displays.reset_vfd_str_params();
         }
@@ -412,43 +441,7 @@ impl SonoraRenderer {
             self.active_controller = Some(ctrl);
         }
 
-        if let Some(glb_path) = preset.glb_path {
-            let disp_view = if let Some(ref ctrl) = self.active_controller {
-                ctrl.display_view()
-            } else if let Some(ref mm) = self.minimeters_rt {
-                &mm.view
-            } else if let Some(ref wv) = self.wave01_vfd_rt {
-                &wv.view
-            } else if let Some(ref wv2) = self.wave02_vfd_rt {
-                &wv2.view
-            } else if let Some(ref wv3) = self.wave03_car_rt {
-                &wv3.view
-            } else if let Some(ref wv4) = self.wave04_car_rt {
-                &wv4.view
-            } else if let Some(ref wv5) = self.wave05_car_rt {
-                &wv5.view
-            } else if let Some(ref wv6) = self.wave06_car_rt {
-                &wv6.view
-            } else if let Some(ref wv7) = self.wave07_car_rt {
-                &wv7.view
-            } else if let Some(ref wv8) = self.wave08_car_rt {
-                &wv8.view
-            } else if let Some(ref wv9) = self.wave09_mastering_rt {
-                &wv9.view
-            } else if let Some(ref wv10) = self.wave10_mastering_rt {
-                &wv10.view
-            } else {
-                self.displays.active_view(preset.display_kind)
-            };
-            let mut scene =
-                self.pbr
-                    .load_glb_scene(&self.device, &self.queue, Path::new(glb_path), disp_view)?;
-            if let Some(ref mut ctrl) = self.active_controller {
-                ctrl.mount(&self.device, &self.queue, Some(&mut scene));
-            }
-            preset_bytes = preset_bytes.saturating_add(scene.vram_bytes);
-            self.active_scene = Some(scene);
-        } else if let Some(ref mut ctrl) = self.active_controller {
+        if let Some(ref mut ctrl) = self.active_controller {
             ctrl.mount(&self.device, &self.queue, None);
         }
 
@@ -583,6 +576,11 @@ impl SonoraRenderer {
         if let Some(mut ctrl) = self.active_controller.take() {
             ctrl.unmount();
         }
+        let _ = self.faceplate_2d.release_sanctuary_target();
+        self.displays.reset_state();
+        let disp_delta = self.displays.reset_default_resolutions(&self.device);
+        self.vram.shared_bytes = (self.vram.shared_bytes as i64 + disp_delta).max(0) as u64;
+        self.active_preset_meta = None;
         self.active_scene = None;
         self.sanctuary_rt = None;
         self.wangan_rt = None;
@@ -601,6 +599,13 @@ impl SonoraRenderer {
     }
 
     pub fn apply_preset_params(&mut self, params: &[(&str, PresetParamValue)]) {
+        if let Some(meta) = self.active_preset_meta.as_ref() {
+            for &(id, val) in params {
+                if let Some((idx, desc)) = meta.params.iter().take(3).enumerate().find(|(_, d)| d.id == id) {
+                    self.custom_param_norms[idx] = desc.kind.to_normalized(val).clamp(0.0, 1.0);
+                }
+            }
+        }
         if let Some(ref mut ctrl) = self.active_controller {
             ctrl.apply_preset_params(params);
             return;
@@ -808,8 +813,12 @@ impl SonoraRenderer {
     }
 
     fn ensure_targets(&mut self, output_w: u32, output_h: u32) -> (u32, u32) {
-        let (iw, ih) = self.quality.internal_render_resolution(output_w, output_h);
-        let msaa = self.quality.msaa_samples();
+        let (iw, ih, msaa) = if self.active_scene.is_none() {
+            (output_w.max(2), output_h.max(2), 1)
+        } else {
+            let (w, h) = self.quality.internal_render_resolution(output_w, output_h);
+            (w, h, self.quality.msaa_samples())
+        };
         let needs_new = match &self.targets {
             Some(t) => t.width != iw || t.height != ih || t.msaa_samples != msaa,
             None => true,
@@ -888,9 +897,8 @@ impl SonoraRenderer {
     {
         let t0 = Instant::now();
         let dt = self
-            .last_frame_instant
-            .elapsed()
-            .as_secs_f32()
+            .fixed_dt_override
+            .unwrap_or_else(|| self.last_frame_instant.elapsed().as_secs_f32())
             .clamp(0.001, 0.05);
         self.last_frame_instant = t0;
         let (iw, ih) = self.ensure_targets(output_w, output_h);
@@ -901,6 +909,53 @@ impl SonoraRenderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("sonora_frame_encoder"),
             });
+
+        // 0. Native-DPI 2D layout & dynamic display target sizing
+        let is_2d_mode = self.active_scene.is_none();
+        let fp_layout = self.current_faceplate_layout(iw, ih);
+        let (disp_w, disp_h) = fp_layout.display_target_size();
+        if is_2d_mode {
+            if let Some(ref mut ctrl) = self.active_controller {
+                let d = ctrl.ensure_resolution(&self.device, disp_w, disp_h);
+                self.vram.active_preset_bytes = (self.vram.active_preset_bytes as i64 + d).max(0) as u64;
+            } else if let Some(ref mut mm_rt) = self.minimeters_rt {
+                let d = self.minimeters_pipe.resize_runtime(&self.device, mm_rt, disp_w, disp_h);
+                self.vram.active_preset_bytes = (self.vram.active_preset_bytes as i64 + d).max(0) as u64;
+            } else if let Some(ref mut wv_rt) = self.wave01_vfd_rt {
+                let d = self.wave01_vfd_pipes.resize_runtime(&self.device, wv_rt, disp_w, disp_h);
+                self.vram.active_preset_bytes = (self.vram.active_preset_bytes as i64 + d).max(0) as u64;
+            } else if let Some(ref mut wv2_rt) = self.wave02_vfd_rt {
+                let d = self.wave02_vfd_pipes.resize_runtime(&self.device, wv2_rt, disp_w, disp_h);
+                self.vram.active_preset_bytes = (self.vram.active_preset_bytes as i64 + d).max(0) as u64;
+            } else if let Some(ref mut wv3_rt) = self.wave03_car_rt {
+                let d = self.wave03_car_pipes.resize_runtime(&self.device, wv3_rt, disp_w, disp_h);
+                self.vram.active_preset_bytes = (self.vram.active_preset_bytes as i64 + d).max(0) as u64;
+            } else if let Some(ref mut wv4_rt) = self.wave04_car_rt {
+                let d = self.wave04_car_pipes.resize_runtime(&self.device, wv4_rt, disp_w, disp_h);
+                self.vram.active_preset_bytes = (self.vram.active_preset_bytes as i64 + d).max(0) as u64;
+            } else if let Some(ref mut wv5_rt) = self.wave05_car_rt {
+                let d = self.wave05_car_pipes.resize_runtime(&self.device, wv5_rt, disp_w, disp_h);
+                self.vram.active_preset_bytes = (self.vram.active_preset_bytes as i64 + d).max(0) as u64;
+            } else if let Some(ref mut wv6_rt) = self.wave06_car_rt {
+                let d = self.wave06_car_pipes.resize_runtime(&self.device, wv6_rt, disp_w, disp_h);
+                self.vram.active_preset_bytes = (self.vram.active_preset_bytes as i64 + d).max(0) as u64;
+            } else if let Some(ref mut wv7_rt) = self.wave07_car_rt {
+                let d = self.wave07_car_pipes.resize_runtime(&self.device, wv7_rt, disp_w, disp_h);
+                self.vram.active_preset_bytes = (self.vram.active_preset_bytes as i64 + d).max(0) as u64;
+            } else if let Some(ref mut wv8_rt) = self.wave08_car_rt {
+                let d = self.wave08_car_pipes.resize_runtime(&self.device, wv8_rt, disp_w, disp_h);
+                self.vram.active_preset_bytes = (self.vram.active_preset_bytes as i64 + d).max(0) as u64;
+            } else if let Some(ref mut wv9_rt) = self.wave09_mastering_rt {
+                let d = self.wave09_mastering_pipes.resize_runtime(&self.device, wv9_rt, disp_w, disp_h);
+                self.vram.active_preset_bytes = (self.vram.active_preset_bytes as i64 + d).max(0) as u64;
+            } else if let Some(ref mut wv10_rt) = self.wave10_mastering_rt {
+                let d = self.wave10_mastering_pipes.resize_runtime(&self.device, wv10_rt, disp_w, disp_h);
+                self.vram.active_preset_bytes = (self.vram.active_preset_bytes as i64 + d).max(0) as u64;
+            } else if self.active_display != HardwareDisplayKind::None {
+                let d = self.displays.ensure_resolution_for_kind(&self.device, self.active_display, disp_w, disp_h);
+                self.vram.shared_bytes = (self.vram.shared_bytes as i64 + d).max(0) as u64;
+            }
+        }
 
         // 1a. Modular Wave 11+ DisplayController dispatch (stages 3D articulation + bounce spill)
         if let Some(ref mut ctrl) = self.active_controller {
@@ -1194,12 +1249,184 @@ impl SonoraRenderer {
         self.pbr.update_camera(&self.queue, &cam_u);
 
 
+        let mut is_sanctuary_2d = false;
+        if is_2d_mode && self.active_engine == SceneEngineKind::BrutalistSanctuary3d && self.active_display == HardwareDisplayKind::None {
+            let d = self.faceplate_2d.ensure_and_dispatch_sanctuary_2d(
+                &self.device,
+                &self.queue,
+                &mut enc,
+                &self.audio_group0,
+                disp_w,
+                disp_h,
+                1.10,
+                0.55,
+                0.65,
+            );
+            self.vram.active_preset_bytes = (self.vram.active_preset_bytes as i64 + d).max(0) as u64;
+            is_sanctuary_2d = true;
+        }
+
         let targets = self.targets.as_ref().unwrap();
         let mut draw_calls = 0u32;
         let mut triangles = 0u32;
 
-        // 2. Main HDR `.glb` instanced PBR render pass (+ Sanctuary/Wangan FX draws when active)
-        {
+        // 2. Native-DPI 2D Faceplate/BareSpectrum pass (no 3D tables/boxes!) or legacy PBR pass
+        if is_2d_mode {
+            let (family, finish, accent) = match self.active_preset_meta.as_ref() {
+                Some(meta) => meta.faceplate_profile(),
+                None => (
+                    sonora_core::FaceplateFamily::HiFiRack,
+                    sonora_core::FaceplateFinish::DarkAnodizedTitanium,
+                    [0.14, 0.94, 0.72],
+                ),
+            };
+            let title_str = self
+                .active_preset_meta
+                .as_ref()
+                .map(|m| m.title)
+                .unwrap_or("SONORA STUDIO");
+            let knob_strs: [&str; 4] = [
+                self.active_preset_meta
+                    .as_ref()
+                    .and_then(|m| m.params.first())
+                    .map(|d| d.label)
+                    .unwrap_or("PARAM"),
+                self.active_preset_meta
+                    .as_ref()
+                    .and_then(|m| m.params.get(1))
+                    .map(|d| d.label)
+                    .unwrap_or("PARAM"),
+                self.active_preset_meta
+                    .as_ref()
+                    .and_then(|m| m.params.get(2))
+                    .map(|d| d.label)
+                    .unwrap_or("PARAM"),
+                "INPUT GAIN",
+            ];
+            let btn_strs: [&str; 4] = ["BARE VIEW", "DBFB BASS", "DIRECT DRY", "RESET TUNE"];
+            let header_px = (fp_layout.fp_rect[2] * 0.0095).clamp(13.0, 18.0).round();
+            let silk_dims = self.faceplate_2d.prepare_silkscreen(
+                &self.queue,
+                title_str,
+                knob_strs,
+                btn_strs,
+                header_px,
+            );
+
+            let (w0, h0) = silk_dims[0];
+            let header_label_rect = [
+                (fp_layout.ap_rect[0] + 2.0).round(),
+                (fp_layout.fp_rect[1] + (fp_layout.ap_rect[1] - fp_layout.fp_rect[1] - h0) * 0.50).round(),
+                w0,
+                h0,
+            ];
+            let mut knob_label_rects = [[0.0_f32; 4]; 4];
+            let mut btn_label_rects = [[0.0_f32; 4]; 4];
+            for i in 0..4 {
+                let k = fp_layout.knobs[i];
+                let (wk, hk) = silk_dims[1 + i];
+                knob_label_rects[i] = [
+                    (k[0] - wk * 0.5).round(),
+                    (k[1] + k[2] + 9.0).round(),
+                    wk,
+                    hk,
+                ];
+                let b = fp_layout.buttons[i];
+                let (wb, hb) = silk_dims[5 + i];
+                let left_pad = if i == 1 || i == 2 { 10.0 } else { 0.0 };
+                btn_label_rects[i] = [
+                    ((b[0] + b[2] + left_pad - wb) * 0.5).round(),
+                    ((b[1] + b[3] - hb) * 0.5).round(),
+                    wb,
+                    hb,
+                ];
+            }
+
+            let mut knobs = fp_layout.knobs;
+            knobs[0][3] = self.custom_param_norms[0].clamp(0.0, 1.0);
+            knobs[1][3] = self.custom_param_norms[1].clamp(0.0, 1.0);
+            knobs[2][3] = self.custom_param_norms[2].clamp(0.0, 1.0);
+            knobs[3][3] = self.input_gain_norm.clamp(0.0, 1.0);
+
+            let fp_u = Faceplate2dUniform {
+                canvas_and_mode: [
+                    fp_layout.vp_w,
+                    fp_layout.vp_h,
+                    fp_layout.top_inset_px,
+                    if fp_layout.is_faceplate_2d { 1.0 } else { 0.0 },
+                ],
+                fp_rect: fp_layout.fp_rect,
+                ap_rect: fp_layout.ap_rect,
+                style: [
+                    family_to_id(family),
+                    finish_to_id(finish),
+                    snap.macro_envelope.clamp(0.0, 1.0),
+                    self.hovered_fp_knob as f32,
+                ],
+                knobs,
+                buttons: fp_layout.buttons,
+                btn_states: [
+                    if !fp_layout.is_faceplate_2d { 1.0 } else { 0.0 },
+                    if self.last_dsp_state.dbfb_enabled { 1.0 } else { 0.0 },
+                    if self.last_dsp_state.dsp_bypass { 1.0 } else { 0.0 },
+                    self.hovered_fp_btn as f32,
+                ],
+                accent: [
+                    accent[0],
+                    accent[1],
+                    accent[2],
+                    if family == sonora_core::FaceplateFamily::ExposedPcb { 1.0 } else { 0.0 },
+                ],
+                header_label_rect,
+                knob_label_rects,
+                btn_label_rects,
+            };
+
+            let disp_view = if is_sanctuary_2d {
+                self.faceplate_2d
+                    .sanctuary_view()
+                    .unwrap_or_else(|| self.faceplate_2d.fallback_view())
+            } else if let Some(ref ctrl) = self.active_controller {
+                ctrl.display_view()
+            } else if let Some(ref mm) = self.minimeters_rt {
+                &mm.view
+            } else if let Some(ref wv) = self.wave01_vfd_rt {
+                &wv.view
+            } else if let Some(ref wv2) = self.wave02_vfd_rt {
+                &wv2.view
+            } else if let Some(ref wv3) = self.wave03_car_rt {
+                &wv3.view
+            } else if let Some(ref wv4) = self.wave04_car_rt {
+                &wv4.view
+            } else if let Some(ref wv5) = self.wave05_car_rt {
+                &wv5.view
+            } else if let Some(ref wv6) = self.wave06_car_rt {
+                &wv6.view
+            } else if let Some(ref wv7) = self.wave07_car_rt {
+                &wv7.view
+            } else if let Some(ref wv8) = self.wave08_car_rt {
+                &wv8.view
+            } else if let Some(ref wv9) = self.wave09_mastering_rt {
+                &wv9.view
+            } else if let Some(ref wv10) = self.wave10_mastering_rt {
+                &wv10.view
+            } else if self.active_display != HardwareDisplayKind::None {
+                self.displays.active_view(self.active_display)
+            } else {
+                self.faceplate_2d.fallback_view()
+            };
+
+            self.faceplate_2d.draw(
+                &self.device,
+                &self.queue,
+                &mut enc,
+                &targets.hdr_raw_view,
+                disp_view,
+                &fp_u,
+            );
+            draw_calls = 1;
+            triangles = 2;
+        } else {
             let (color_view, resolve_target) = match &targets.hdr_msaa_view {
                 Some(msaa_v) => (msaa_v, Some(&targets.hdr_raw_view)),
                 None => (&targets.hdr_raw_view, None),
@@ -1650,7 +1877,9 @@ impl SonoraRenderer {
         override_dir: Option<&Path>,
     ) -> Result<(std::path::PathBuf, Vec<u8>, FrameTelemetry), String> {
         let prev_blur = self.post.kawase_active();
+        let prev_inset = self.top_bar_inset_px;
         self.set_backdrop_blur_active(false);
+        self.top_bar_inset_px = 0.0;
         let res = self.render_offscreen_rgba(
             output_w,
             output_h,
@@ -1658,6 +1887,7 @@ impl SonoraRenderer {
             snap,
             |_dev, _queue, _enc, _target, _w, _h| {},
         );
+        self.top_bar_inset_px = prev_inset;
         self.set_backdrop_blur_active(prev_blur);
         let (mut pixels, tel) = res?;
 

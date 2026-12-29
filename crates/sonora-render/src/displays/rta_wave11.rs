@@ -11,8 +11,8 @@ use crate::displays::controller::{
 };
 use crate::glb_scene::GlbScene;
 
-pub const W11_LUT_W: u32 = 256;
-pub const W11_LUT_H: u32 = 64;
+pub const W11_LUT_W: u32 = 1536;
+pub const W11_LUT_H: u32 = 512;
 pub const W11_OBSIDIAN_W: u32 = 1536;
 pub const W11_OBSIDIAN_H: u32 = 512;
 pub const W11_SILK_W: u32 = 1536;
@@ -334,6 +334,7 @@ impl DisplayProvider for RtaWave11Provider {
             kind,
             width: w,
             height: h,
+            bgl: self.bgl.clone(),
             pipeline: self.pipeline_for(kind),
             _tex: tex,
             view,
@@ -342,6 +343,7 @@ impl DisplayProvider for RtaWave11Provider {
             bind_group,
             vram_bytes,
             time_sec: 0.0,
+            silence_sec: 0.0,
             master_volume_norm: 0.72,
             hold_toggle: false,
             mode_toggle: false,
@@ -385,6 +387,7 @@ pub struct RtaWave11Controller {
     kind: HardwareDisplayKind,
     width: u32,
     height: u32,
+    bgl: wgpu::BindGroupLayout,
     pipeline: wgpu::ComputePipeline,
     _tex: wgpu::Texture,
     view: wgpu::TextureView,
@@ -393,6 +396,7 @@ pub struct RtaWave11Controller {
     bind_group: wgpu::BindGroup,
     vram_bytes: u64,
     time_sec: f32,
+    silence_sec: f32,
     master_volume_norm: f32,
     hold_toggle: bool,
     mode_toggle: bool,
@@ -437,11 +441,6 @@ impl RtaWave11Controller {
                 self.filament_bias = 1.05;
                 self.cooling_tau_ms = 240.0;
                 self.pink_tilt_db = 3.0;
-                // Pre-warm filaments near 1100 K ember glow
-                for i in 0..48 {
-                    self.bands_smooth[i] = 0.16;
-                    self.bands_peak[i] = 0.22;
-                }
             }
             HardwareDisplayKind::RtaObsidianSpline => {
                 self.pink_tilt_db = 3.5;
@@ -505,14 +504,14 @@ impl RtaWave11Controller {
         let mut hi_e = 0.0_f32;
         for i in 0..64 {
             let u = i as f32 / 63.0;
-            let raw = (sample_log_band(snap, u, self.pink_tilt_db, 0) * gain).clamp(0.02, 1.0);
+            let raw = (sample_log_band(snap, u, self.pink_tilt_db, 0) * gain).clamp(0.0, 1.0);
             let s = self.bands_smooth[i];
             let next = if raw > s {
                 s + (raw - s) * alpha_atk
             } else {
                 s + (raw - s) * alpha_dec
             };
-            self.bands_smooth[i] = next.clamp(0.02, 1.0);
+            self.bands_smooth[i] = next.clamp(0.0, 1.0);
             Self::update_peak_hold(
                 self.bands_smooth[i],
                 &mut self.bands_peak[i],
@@ -559,7 +558,7 @@ impl RtaWave11Controller {
             }
         }
 
-        let avg_lum = (0.35 * lo_e + 0.45 * mid_e + 0.20 * hi_e).clamp(0.05, 1.0);
+        let avg_lum = (0.35 * lo_e + 0.45 * mid_e + 0.20 * hi_e).clamp(0.0, 1.0);
         // Glacial cyan bounce onto wet-slate reflection trough & silver plinth chamfers
         self.last_bounce = DiegeticBounceLight {
             pos_radius: [0.0, 0.048, -0.006, 0.16],
@@ -604,7 +603,7 @@ impl RtaWave11Controller {
         for i in 0..48 {
             let u = i as f32 / 47.0;
             let raw = (sample_log_band(snap, u, self.pink_tilt_db, 0) * gain).clamp(0.0, 1.0);
-            let idle_floor = (0.11 * self.filament_bias).clamp(0.06, 0.24);
+            let idle_floor = 0.0_f32;
             let drive = raw.max(idle_floor);
             let mut temp = self.bands_smooth[i].clamp(0.0, 1.0);
             if drive > temp {
@@ -616,7 +615,7 @@ impl RtaWave11Controller {
                 let cool_rate = (temp * temp * temp * temp).max(0.04) * (dt / tau_cool) * 3.8;
                 temp = (temp - cool_rate).max(drive);
             }
-            self.bands_smooth[i] = temp.clamp(0.05, 1.0);
+            self.bands_smooth[i] = temp.clamp(0.0, 1.0);
             Self::update_peak_hold(
                 self.bands_smooth[i],
                 &mut self.bands_peak[i],
@@ -967,7 +966,24 @@ impl DisplayController for RtaWave11Controller {
         dt_sec: f32,
     ) {
         let dt = dt_sec.clamp(0.001, 0.1);
-        self.time_sec += dt;
+        let _t_scale = 1.0 - ((self.silence_sec - 0.08) / 0.18).clamp(0.0, 1.0);
+        self.time_sec += dt * _t_scale;
+        if crate::displays::controller::is_snapshot_silent(snap) {
+            self.silence_sec += dt;
+        } else {
+            self.silence_sec = 0.0;
+        }
+        if self.silence_sec > 0.10 {
+            let damp = (-dt / 0.040).exp();
+            crate::displays::controller::damp_slice_f32(&mut self.bands_smooth, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.bands_aux, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.bands_peak, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.bands_extra, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.peak_timers, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.master_lr, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.master_lr_peak, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.master_lr_timer, damp);
+        }
 
         let u = match self.kind {
             HardwareDisplayKind::RtaGlacier64Prism => {
@@ -1002,6 +1018,43 @@ impl DisplayController for RtaWave11Controller {
 
     fn display_view(&self) -> &wgpu::TextureView {
         &self.view
+    }
+
+    fn ensure_resolution(&mut self, device: &wgpu::Device, width: u32, height: u32) -> i64 {
+        let w = width.max(320);
+        let h = height.max(200);
+        if self.width == w && self.height == h {
+            return 0;
+        }
+        let old_bytes = (self.width as u64) * (self.height as u64) * 8;
+        let (tex, view, new_bytes) =
+            crate::displays::controller::create_display_target(device, "sonora_wave11_native", w, h);
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("sonora_wave11_native_bg"),
+            layout: &self.bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: self.uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: self.bands_buf.as_entire_binding(),
+                },
+            ],
+        });
+        self._tex = tex;
+        self.view = view;
+        self.bind_group = bg;
+        self.width = w;
+        self.height = h;
+        let delta = new_bytes as i64 - old_bytes as i64;
+        self.vram_bytes = (self.vram_bytes as i64 + delta).max(0) as u64;
+        delta
     }
 
     fn active_vram_bytes(&self) -> u64 {

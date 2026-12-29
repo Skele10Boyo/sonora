@@ -290,11 +290,20 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (gid.x >= dims.x || gid.y >= dims.y) { return; }
 
     // Exact 4x4 texels per logical OEL pixel -> razor-sharp 256x64 matrix with 1px dark gutter
-    let sub = gid.xy % vec2<u32>(4u, 4u);
-    let oel = vec2<i32>(gid.xy / vec2<u32>(4u, 4u));
+    let _fw = max(f32(dims.x), 1.0);
+    let _fh = max(f32(dims.y), 1.0);
+    let _u_sc = min(_fw / 256.0, _fh / 64.0);
+    let fx_oel = (f32(gid.x) + 0.5 - 0.5 * _fw) / _u_sc + 128.0;
+    let fy_oel = (f32(gid.y) + 0.5 - 0.5 * _fh) / _u_sc + 32.0;
+    if (fx_oel < 0.0 || fx_oel >= 256.0 || fy_oel < 0.0 || fy_oel >= 64.0) {
+        textureStore(t_out, vec2<i32>(gid.xy), vec4<f32>(vec3<f32>(0.0012, 0.0020, 0.0034), 1.0));
+        return;
+    }
+    let _oel_d = length((fract(vec2<f32>(fx_oel, fy_oel)) - vec2<f32>(0.5)) * _u_sc) - _u_sc * 0.37;
+    let oel = vec2<i32>(i32(floor(fx_oel)), i32(floor(fy_oel)));
     let ox = oel.x;
     let oy = oel.y;
-    let gutter = select(0.025, 1.0, sub.x < 3u && sub.y < 3u);
+    let gutter = mix(0.04, 1.0, 1.0 - smoothstep(-0.60, 0.60, _oel_d));
 
     // Pure-white #f4f8ff & ice-cyan OEL mastering reference palette on pitch black
     let bg = vec3<f32>(0.0008, 0.0010, 0.0015);
@@ -333,14 +342,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let band = rel_x / 7;
         let bx = rel_x % 7;
         if (band >= 0 && band < 31 && bx < 5) {
-            let lv = clamp(read32(u_oel.levels_32, band), 0.05, 1.0);
+            let lv = clamp(read32(u_oel.levels_32, band), 0.0, 1.0);
             let pk = clamp(max(read32(u_oel.peaks_32, band), lv), lv, 1.0);
             let row_up = rta_bot - oy; // 0..43
             let max_r = 43;
-            let bar_r = clamp(i32(round(lv * f32(max_r))), 2, max_r);
-            let peak_r = clamp(i32(round(pk * f32(max_r))), bar_r, max_r);
+            let bar_r = select(0, clamp(i32(round(lv * f32(max_r))), 1, max_r), lv > 0.004);
+            let peak_r = select(-1, clamp(i32(round(pk * f32(max_r))), bar_r, max_r), pk > 0.004);
 
-            if (row_up == peak_r) {
+            if (peak_r >= 0 && row_up == peak_r) {
                 col = select(ice_cyan * 2.55, warm_ref * 2.65, peak_r >= 37);
             } else if (row_up <= bar_r) {
                 let is_gap = (row_up % 2) == 1;
@@ -377,8 +386,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // Right-side independent L / R vertical OEL level ladders
     if (oy >= rta_top && oy <= rta_bot) {
         let row_up = rta_bot - oy;
-        let l_r = i32(round(clamp(u_oel.status_b.z, 0.05, 1.0) * 43.0));
-        let r_r = i32(round(clamp(u_oel.status_b.w, 0.05, 1.0) * 43.0));
+        let l_lv = clamp(u_oel.status_b.z, 0.0, 1.0);
+        let r_lv = clamp(u_oel.status_b.w, 0.0, 1.0);
+        let l_r = select(-1, i32(round(l_lv * 43.0)), l_lv > 0.004);
+        let r_r = select(-1, i32(round(r_lv * 43.0)), r_lv > 0.004);
         let is_seg = (row_up % 2) == 0;
         if (is_seg && ox >= 230 && ox <= 237) {
             if (row_up <= l_r) {

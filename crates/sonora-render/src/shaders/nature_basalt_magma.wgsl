@@ -126,7 +126,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let bi = clamp(bi_exact + k, 0, N_BANDS - 1);
         let st = band_buf[bi];
         let ax = band_buf[64 + bi];
-        let live_e = clamp(safe_fin(st.x), 0.04, 1.0);
+        let live_e = clamp(safe_fin(st.x), 0.0, 1.0);
         let peak_e = clamp(safe_fin(st.y), live_e, 1.0);
         let ph = safe_fin(ax.x);
         let tr = clamp(safe_fin(ax.w), 0.0, 1.0);
@@ -160,14 +160,15 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         // Cooling ember peak-hold pocket glowing above main magma column
         let d_emb_y = abs(uy - peak_top);
         let emb_pocket = exp(-d_emb_y * d_emb_y * 7800.0) * (1.0 - smoothstep(half_w * 0.2, half_w * 1.1, adx));
-        let emb_col = mix(c_crimson, c_orange, 0.45 + 0.35 * sin(t_sec * 4.5 + ph));
-        magma_accum += emb_col * emb_pocket * (1.25 * ember_cool + 0.55 * tr);
+        let magma_pk_g = smoothstep(0.002, 0.025, max(live_e, tr));
+        let emb_col = mix(c_crimson, c_orange, 0.45 + 0.35 * sin(t_sec * 4.5 + ph) * magma_pk_g);
+        magma_accum += emb_col * emb_pocket * (1.25 * ember_cool + 0.55 * tr) * magma_pk_g;
 
-        // Dim dark-crimson latent crack bed above live level (shows continuous tectonic fault)
+        // Dim dark-crimson latent crack bed above live level (signal-gated)
         let dormant_crack = (1.0 - smoothstep(half_w * 0.22, half_w * 0.62, adx))
             * smoothstep(active_top - 0.01, active_top + 0.02, uy)
             * (1.0 - smoothstep(0.86, 0.96, uy));
-        magma_accum += c_crimson * dormant_crack * 0.14 * ember_cool * (0.4 + 0.6 * noise2(vec2<f32>(f32(bi), uy * 24.0)));
+        magma_accum += c_crimson * dormant_crack * 0.14 * ember_cool * (0.4 + 0.6 * noise2(vec2<f32>(f32(bi), uy * 24.0))) * magma_pk_g;
 
         // Sharp normal-mapped grazing orange/red light cast onto the rough broken basalt crack lips
         let light_dir = normalize(vec3<f32>(-sign(dx_u + 1.0e-5), 0.12, 0.36));

@@ -134,8 +134,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let c_copper_hot = vec3<f32>(1.00, 0.72, 0.38);
     let cove_y = max(1.0 - uy, 0.0);
     let cove_env = exp(-cove_y * 11.2) * (0.72 + 0.28 * sin(ux * 3.14159));
-    let cove_ripple = 0.88 + 0.12 * sin(ux * 52.0 - t_sec * 1.4 + eta * 2.0);
-    let cove_light = cove_env * cove_ripple * (0.74 + 0.32 * mean_e) * copper_cove;
+    let c_gate = smoothstep(0.002, 0.025, mean_e);
+    let cove_ripple = 0.88 + 0.12 * sin(ux * 52.0 - t_sec * 1.4 + eta * 2.0) * c_gate;
+    let cove_light = cove_env * cove_ripple * (0.74 + 0.32 * mean_e) * copper_cove * c_gate;
     col += mix(c_copper, c_copper_hot, exp(-cove_y * 28.0)) * cove_light * 0.42;
     // Copper grazing glints on quartz/mica near the top lip
     col += c_copper_hot * (mica_spec_top * 1.65 + quartz_mask * 0.65 + feldspar_mask * 0.35) * cove_light * granite_mica;
@@ -149,13 +150,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let col_w = 1.0 / f32(N_BANDS);
     let bi_exact = clamp(i32(floor(ux / col_w)), 0, N_BANDS - 1);
     let st_s = sample_band_smooth(ux);
-    let live_s = clamp(safe_fin(st_s.x), 0.04, 1.0);
+    let live_s = clamp(safe_fin(st_s.x), 0.0, 1.0);
     let peak_s = clamp(safe_fin(st_s.y), live_s, 1.0);
 
     // Subtle refraction wave phase coupling across horizontal granite bed
+    let sp_gate = smoothstep(0.002, 0.025, max(mean_e, fast_tr));
     let flow_x = ux * 32.0;
     let caustic_phase = t_sec * (0.95 + 0.6 * mean_e) + eta * 1.35;
-    let spine_wave = sin(flow_x * 1.15 - caustic_phase) * 0.008 + sin(flow_x * 2.4 + caustic_phase * 0.8) * 0.004;
+    let spine_wave = (sin(flow_x * 1.15 - caustic_phase) * 0.008 + sin(flow_x * 2.4 + caustic_phase * 0.8) * 0.004) * sp_gate;
     let dy_spine = uy - (y_center + spine_wave * (0.5 + live_s));
 
     // Accumulate 3 adjacent band diamond/astroid catastrophe-optics caustic envelopes for crisp gossamer filaments
@@ -169,7 +171,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let bi = clamp(bi_exact + k, 0, N_BANDS - 1);
         let st = band_buf[bi];
         let ax = band_buf[64 + bi];
-        let lvl = clamp(safe_fin(st.x), 0.06, 1.0);
+        let lvl = clamp(safe_fin(st.x), 0.0, 1.0);
         let pk = clamp(safe_fin(st.y), lvl, 1.0);
         let tr = clamp(safe_fin(ax.w), 0.0, 1.0);
         let ph = safe_fin(ax.x);
@@ -195,29 +197,30 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let disp_off = 0.046 * (eta - 0.35) * (0.45 + 0.55 * lvl);
         let d_r = abs(astroid - (1.0 + disp_off));
         let d_b = abs(astroid - (1.0 - disp_off));
-        disp_r += exp(-d_r * d_r * 165.0) * (0.42 + 0.58 * tr);
-        disp_b += exp(-d_b * d_b * 165.0) * (0.42 + 0.58 * tr);
+        let b_gate = smoothstep(0.002, 0.025, max(lvl, pk));
+        disp_r += exp(-d_r * d_r * 165.0) * (0.42 + 0.58 * tr) * b_gate;
+        disp_b += exp(-d_b * d_b * 165.0) * (0.42 + 0.58 * tr) * b_gate;
 
         // Razor-sharp diamond peak-hold cusp filaments (strictly <= PLOT_HEADROOM_CAP)
         let pk_h = min(pk * max_half_h + 0.022, 0.39);
         let d_cusp_top = length(vec2<f32>(dx * 2.9, (uy - (y_center + pk_h)) * 56.0));
         let d_cusp_bot = length(vec2<f32>(dx * 2.9, (uy - (y_center - pk_h)) * 56.0));
         let cusp_pt = exp(-d_cusp_top * d_cusp_top * 1.2) + exp(-d_cusp_bot * d_cusp_bot * 1.2);
-        cusp_hot += cusp_pt * (0.62 + 0.48 * tr + 0.22 * downbeat);
+        cusp_hot += cusp_pt * (0.62 + 0.48 * tr + 0.22 * downbeat) * b_gate;
 
         // Soft upper-lobe 2700K copper reflection caught inside caustic crest
         let upper_hit = smoothstep(0.48, 0.80, uy) * rim * copper_cove;
-        copper_refl += upper_hit * (0.48 + 0.52 * lvl);
+        copper_refl += upper_hit * (0.48 + 0.52 * lvl) * b_gate;
 
-        caustic_sum += (rim * (0.85 + 0.48 * tr) + body_glow) * (0.42 + 0.58 * lvl);
+        caustic_sum += (rim * (0.85 + 0.48 * tr) + body_glow) * (0.42 + 0.58 * lvl) * b_gate;
     }
 
     // Crisp shimmering horizontal central focal spine threading all 32 caustic diamonds
     let spine_core = exp(-dy_spine * dy_spine * 48000.0);
     let spine_bloom = exp(-abs(dy_spine) * 78.0) * (0.14 + 0.22 * live_s);
-    let spine_shimmer = 0.72 + 0.28 * sin(ux * 92.0 + t_sec * 3.1) * cos(ux * 41.0 - t_sec * 1.9);
+    let spine_shimmer = 0.72 + 0.28 * sin(ux * 92.0 + t_sec * 3.1) * cos(ux * 41.0 - t_sec * 1.9) * sp_gate;
 
-    let river_lum = caustic_sum * 0.48 + spine_core * (1.28 + 0.55 * fast_tr) * spine_shimmer + spine_bloom * 0.45;
+    let river_lum = caustic_sum * 0.48 + (spine_core * (1.28 + 0.55 * fast_tr) * spine_shimmer + spine_bloom * 0.45) * sp_gate;
     var river_col = mix(c_moon, c_cusp, smoothstep(0.45, 1.45, river_lum)) * river_lum;
     // Spectral dispersion fringes (warm amber outer edge, cool ice-blue inner edge)
     river_col += vec3<f32>(0.98, 0.46, 0.20) * disp_r * 0.28 * (0.45 + 0.55 * eta);
@@ -228,7 +231,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // Granite mica & quartz micro-facets catch crisp specular sparkles specifically where refracted caustic light falls!
     let local_irrad = clamp(caustic_sum * 0.85 + spine_bloom * 1.1 + cusp_hot * 0.8, 0.0, 2.0);
     let flake_glint = (mica_spec_riv * 2.2 + quartz_mask * 1.35 + feldspar_mask * 0.6) * local_irrad * granite_mica;
-    col += river_col + mix(c_moon, c_cusp, 0.6) * flake_glint * 0.55;
+    col += river_col + mix(c_moon, c_cusp, 0.6) * flake_glint * 0.28;
 
     // Delicate faint secondary horizontal pool tick marks near bottom safety margin
     let tick_x = abs(fract(ux * f32(N_BANDS)) - 0.5);

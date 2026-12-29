@@ -1,19 +1,20 @@
 use bytemuck::{Pod, Zeroable};
 use sonora_core::{
     format_dvr_badge_tabular, format_tonal_delta_db_tabular, AudioFrameSnapshot, EqOverlayMode,
-    GhostReferenceMode, SoundfieldVenue, DVR_CAPACITY_FRAMES, GHOST_REF_BANDS, SOURCE_DIRECT_LABEL,
+    GhostReferenceMode, PresentationMode, SoundfieldVenue, TestSignalMode, DVR_CAPACITY_FRAMES,
+    GHOST_REF_BANDS, SOURCE_DIRECT_LABEL,
 };
 use sonora_presets::PRESET_CATALOG;
 
 use crate::glyph_atlas::{is_tabular_slot_char, GlyphAtlas, ATLAS_SIZE};
 use crate::layout::{
-    classify_preset_display_tech, compute_diegetic_callout_layout, compute_studio_layout,
-    compute_watchmaker_callouts_layout, dsp_bypass_button_rect, dsp_eq_band_rect,
-    dsp_ghost_graph_rect, dsp_ref_chip_rect, dsp_venue_pill_rect, dvr_track_span,
-    filter_vault_presets_with_favorites, format_dbtp_tabular, format_lufs_short_tabular,
-    plinth_short_tag, preset_wave_tag, tuning_param_slider_rect, vault_row_rect,
+    audio_dropdown_row_rect, audio_dropdown_visible_rows, classify_preset_display_tech,
+    compute_diegetic_callout_layout, compute_studio_layout, compute_watchmaker_callouts_layout,
+    db_to_gain_norm, dsp_bypass_button_rect, dsp_eq_band_rect, dsp_ghost_graph_rect,
+    dsp_ref_chip_rect, dsp_venue_pill_rect, dvr_track_span, filter_vault_presets_with_favorites,
+    preset_wave_tag, test_dropdown_row_rect, tuning_param_slider_rect, vault_row_rect,
     vault_row_star_rect, vault_scene_slot_rect, vault_search_rect, vault_visible_row_count,
-    StudioUiState, TallyState, UiRect, VaultTechFilter, DSP_DRAWER_VENUES,
+    StudioUiHitTarget, StudioUiState, TallyState, UiRect, VaultTechFilter, DSP_DRAWER_VENUES,
     PRESET_DISSOLVE_DURATION_SEC,
 };
 
@@ -608,7 +609,10 @@ impl StudioUiOverlay {
         let start_x = (w - bar_w * n as f32) * 0.5;
         for i in 0..n {
             let v = snap.bands_64_mid[i].clamp(0.0, 1.0);
-            let bh = (v * max_h).max(2.0);
+            if v <= 0.002 {
+                continue;
+            }
+            let bh = v * max_h;
             let x = start_x + i as f32 * bar_w;
             let col = if v > 0.78 { hi } else { ti };
             match mode {
@@ -761,156 +765,272 @@ impl StudioUiOverlay {
             );
         }
 
-        // 1. Precision Noir 94/5/1 Swiss Telemetry Strip
+        // 1. Mouse-First 44 px Top Studio Control Bar (#0a0c10 translucent obsidian)
         if a > 0.01 {
             let strip = layout.top_bar_bounds;
-            self.push_rect(strip, self.col(0x09, 0x0a, 0x0e, 0.86 * a));
-            // Crisp 1 px bottom hairline rule rgba(255,255,255,0.09)
+            self.push_rect(strip, self.col(0x0a, 0x0c, 0x10, 0.92 * a));
             self.push_rect(
                 UiRect::new(0.0, (strip.bottom() - 1.0).max(0.0), w, 1.0),
-                self.col(0xff, 0xff, 0xff, 0.09 * a),
+                self.col(0xff, 0xff, 0xff, 0.11 * a),
             );
 
-            let hairline = self.col(0xff, 0xff, 0xff, 0.09 * a);
-            let txt_hi = self.col(0xe2, 0xe7, 0xf0, a);
-            let txt_mu = self.col(0x9a, 0xa4, 0xb6, a);
+            let txt_hi = self.col(0xe6, 0xeb, 0xf4, a);
+            let txt_mu = self.col(0x9a, 0xa5, 0xb8, a);
+            let emerald = self.col(0x22, 0xe5, 0x8a, a);
+            let amber = self.col(0xf2, 0xa9, 0x3b, a);
+            let coral = self.col(0xff, 0x57, 0x38, a);
+            let gold = self.col(0xf4, 0xd2, 0x82, a);
+            let is_narrow = w < 960.0;
 
-            let draw_sep = |this: &mut Self, x: f32, y: f32, hh: f32| {
-                this.push_rect(UiRect::new(x - 1.0, y + 5.0, 1.0, (hh - 10.0).max(4.0)), hairline);
+            let pill_colors = |this: &Self, target: StudioUiHitTarget, active: bool, accent_gold: bool, accent_amber: bool| -> ([f32; 4], [f32; 4]) {
+                let hovered = state.hovered_target == Some(target);
+                if accent_amber {
+                    let fill = if hovered { this.col(0x30, 0x22, 0x0d, 0.96 * a) } else { this.col(0x24, 0x1a, 0x0a, 0.92 * a) };
+                    let bdr = this.col(0xf2, 0xa9, 0x3b, 0.72 * a);
+                    (fill, bdr)
+                } else if active && accent_gold {
+                    let fill = if hovered { this.col(0x2c, 0x23, 0x10, 0.96 * a) } else { this.col(0x22, 0x1b, 0x0c, 0.92 * a) };
+                    let bdr = this.col(0xee, 0xc1, 0x63, 0.68 * a);
+                    (fill, bdr)
+                } else if active {
+                    let fill = if hovered { this.col(0x21, 0x28, 0x36, 0.96 * a) } else { this.col(0x19, 0x1f, 0x2a, 0.94 * a) };
+                    let bdr = this.col(0x22, 0xe5, 0x8a, 0.56 * a);
+                    (fill, bdr)
+                } else if hovered {
+                    (this.col(0x1f, 0x26, 0x34, 0.96 * a), this.col(0xff, 0xff, 0xff, 0.28 * a))
+                } else {
+                    (this.col(0x14, 0x18, 0x21, 0.88 * a), this.col(0xff, 0xff, 0xff, 0.12 * a))
+                }
             };
 
-            // Cell 1: Single Semantic Tally Jewel (#22e58a Emerald or #ff5738 Vermilion)
-            let tally = TallyState::evaluate(state.dsp_bypass, snap.true_peak_dbfs);
-            let tally_lbl = TallyState::label(state.dsp_bypass, snap.true_peak_dbfs);
-            let rt = layout.dsp_safety_badge_rect;
-            self.push_tally_jewel(rt.x + 12.0, rt.y + rt.h * 0.5, 8.5, 0.36, tally.srgb_hex(), a);
-            self.push_text_at(rt.x + 25.0, rt.y + rt.h * 0.5, rt.right() - 4.0, tally_lbl, 10.5, 0.65, txt_hi, false);
+            let draw_chevron_down = |this: &mut Self, cx: f32, cy: f32, color: [f32; 4]| {
+                this.push_aa_line((cx - 3.5, cy - 1.8), (cx, cy + 2.0), 1.35, color);
+                this.push_aa_line((cx, cy + 2.0), (cx + 3.5, cy - 1.8), 1.35, color);
+            };
 
-            // Cell 2: Preset Title & Realm Code (+ optional right-aligned status flash badge)
+            // [ < ] Prev preset
+            let r_prev = layout.prev_btn_rect;
+            let (pf, pb) = pill_colors(self, StudioUiHitTarget::PrevPreset, false, false, false);
+            self.push_bordered_rounded(r_prev, 5.0, pf, pb);
+            self.push_aa_line((r_prev.x + r_prev.w * 0.58, r_prev.y + r_prev.h * 0.32), (r_prev.x + r_prev.w * 0.40, r_prev.y + r_prev.h * 0.50), 1.5, txt_hi);
+            self.push_aa_line((r_prev.x + r_prev.w * 0.40, r_prev.y + r_prev.h * 0.50), (r_prev.x + r_prev.w * 0.58, r_prev.y + r_prev.h * 0.68), 1.5, txt_hi);
+
+            // [ Preset Title (idx/90) v ]
             let rp = layout.preset_selector_rect;
-            draw_sep(self, rp.x, rp.y, rp.h);
-            let mut title_clip_right = rp.right() - 8.0;
+            let (prf, prb) = pill_colors(self, StudioUiHitTarget::PresetPicker, state.is_vault_open(), false, false);
+            self.push_bordered_rounded(rp, 5.0, prf, prb);
+            let idx_str = format!("({}/{})", state.preset_index + 1, PRESET_CATALOG.len());
+            let mut right_edge = rp.right() - 20.0;
+            draw_chevron_down(self, rp.right() - 11.0, rp.y + rp.h * 0.5, txt_mu);
             if let Some((ref flash_msg, flash_rem)) = state.status_flash {
-                let fa = (flash_rem / 0.14).clamp(0.0, 1.0) * a;
-                let msg_u = flash_msg.to_ascii_uppercase();
-                let mw = self.atlas.measure_text_tracked(&msg_u, 9.0, 0.5, false);
-                let pill_w = (mw + 16.0).min((rp.w - 44.0).max(60.0)).max(56.0);
-                let pill_h = (rp.h - 6.0).max(16.0);
-                let pill = UiRect::new(rp.right() - pill_w - 6.0, rp.y + (rp.h - pill_h) * 0.5, pill_w, pill_h);
-                self.push_bordered_rounded(
-                    pill,
-                    3.0,
-                    self.col(0x1e, 0x19, 0x0c, 0.96 * fa),
-                    self.col(0xee, 0xc1, 0x63, 0.78 * fa),
-                );
-                self.push_text_centered(pill, &msg_u, 9.0, 0.5, self.col(0xf4, 0xd2, 0x82, fa), false);
-                title_clip_right = (pill.x - 8.0).max(rp.x + 28.0);
+                if !is_narrow {
+                    let fa = (flash_rem / 0.14).clamp(0.0, 1.0) * a;
+                    let msg_u = flash_msg.to_ascii_uppercase();
+                    let mw = self.atlas.measure_text_tracked(&msg_u, 8.8, 0.45, false);
+                    let pill_w = (mw + 14.0).min((rp.w * 0.46).max(52.0)).max(52.0);
+                    let pill = UiRect::new(right_edge - pill_w - 4.0, rp.y + 4.0, pill_w, (rp.h - 8.0).max(14.0));
+                    self.push_bordered_rounded(
+                        pill,
+                        3.5,
+                        self.col(0x1e, 0x19, 0x0c, 0.96 * fa),
+                        self.col(0xee, 0xc1, 0x63, 0.78 * fa),
+                    );
+                    self.push_text_centered(pill, &msg_u, 8.8, 0.4, self.col(0xf4, 0xd2, 0x82, fa), false);
+                    right_edge = (pill.x - 6.0).max(rp.x + 28.0);
+                }
             }
-            let code_w = self.push_text_at(
-                rp.x + 12.0,
-                rp.y + rp.h * 0.5,
-                title_clip_right,
-                state.preset_realm.short_code(),
-                10.0,
-                0.7,
-                txt_mu,
-                false,
-            );
-            let title_x = code_w + 10.0;
-            if title_x < title_clip_right - 8.0 {
-                self.push_text_at(
-                    title_x,
-                    rp.y + rp.h * 0.5,
-                    title_clip_right,
-                    &state.preset_title,
-                    12.0,
-                    0.15,
-                    txt_hi,
-                    false,
-                );
+            let idx_w = self.atlas.measure_text_tracked(&idx_str, 9.8, 0.0, true);
+            if rp.w >= 165.0 && right_edge - idx_w > rp.x + 60.0 {
+                self.push_text_at(right_edge - idx_w, rp.y + rp.h * 0.5, right_edge + 2.0, &idx_str, 9.8, 0.0, txt_mu, true);
+                right_edge -= idx_w + 8.0;
+            }
+            let title_fs = if is_narrow { 9.5 } else { 11.2 };
+            self.push_text_at(rp.x + 10.0, rp.y + rp.h * 0.5, right_edge, &state.preset_title, title_fs, 0.12, txt_hi, false);
+
+            // [ * ] Favorite toggle (vector 5-point star)
+            let rf = layout.fav_btn_rect;
+            let is_cur_fav = state.favorites.contains(&state.preset_id);
+            let (ff, fb) = pill_colors(self, StudioUiHitTarget::FavoriteToggle, is_cur_fav, true, false);
+            self.push_bordered_rounded(rf, 5.0, ff, fb);
+            let scx = rf.x + rf.w * 0.5;
+            let scy = rf.y + rf.h * 0.5;
+            let star_col = if is_cur_fav { gold } else { txt_mu };
+            let mut spts = [(0.0_f32, 0.0_f32); 10];
+            for k in 0..10 {
+                let ang = -std::f32::consts::FRAC_PI_2 + k as f32 * (std::f32::consts::PI / 5.0);
+                let rad = if k % 2 == 0 { 6.2 } else { 2.6 };
+                spts[k] = (scx + rad * ang.cos(), scy + rad * ang.sin());
+            }
+            for k in 0..10 {
+                self.push_aa_line(spts[k], spts[(k + 1) % 10], if is_cur_fav { 1.4 } else { 1.05 }, star_col);
+                if is_cur_fav && k % 2 == 0 {
+                    self.push_aa_line((scx, scy), spts[k], 1.5, star_col);
+                }
             }
 
-            // Cell 2B (when frozen/scrubbing): Tabular zero-jitter `[ DVR -14.2s ]` obsidian badge
+            // [ > ] Next preset
+            let r_next = layout.next_btn_rect;
+            let (nf, nb) = pill_colors(self, StudioUiHitTarget::NextPreset, false, false, false);
+            self.push_bordered_rounded(r_next, 5.0, nf, nb);
+            self.push_aa_line((r_next.x + r_next.w * 0.42, r_next.y + r_next.h * 0.32), (r_next.x + r_next.w * 0.60, r_next.y + r_next.h * 0.50), 1.5, txt_hi);
+            self.push_aa_line((r_next.x + r_next.w * 0.60, r_next.y + r_next.h * 0.50), (r_next.x + r_next.w * 0.42, r_next.y + r_next.h * 0.68), 1.5, txt_hi);
+
+            // Optional DVR / Ghost Reference pills
             if let Some(rdvr) = layout.dvr_badge_rect {
-                draw_sep(self, rdvr.x, rdvr.y, rdvr.h);
                 self.push_bordered_rounded(
-                    UiRect::new(rdvr.x + 2.0, rdvr.y + 2.0, (rdvr.w - 4.0).max(20.0), (rdvr.h - 4.0).max(16.0)),
-                    3.0,
+                    rdvr,
+                    5.0,
                     self.col(0x1f, 0x0d, 0x0b, 0.96 * a),
                     self.col(0xff, 0x57, 0x38, 0.72 * a),
                 );
                 let dvr_lbl = format_dvr_badge_tabular(state.dvr.offset_seconds());
-                self.push_text_centered(rdvr, &dvr_lbl, 9.6, 0.0, self.col(0xff, 0x9b, 0x84, a), true);
+                self.push_text_centered(rdvr, &dvr_lbl, 9.0, 0.0, self.col(0xff, 0x9b, 0x84, a), true);
             }
-
-            // Cell 2C (when Ghost Reference DNA active): Champagne-gold obsidian `REF` status tag
             if let Some(rref) = layout.ghost_ref_badge_rect {
-                draw_sep(self, rref.x, rref.y, rref.h);
                 self.push_bordered_rounded(
-                    UiRect::new(rref.x + 2.0, rref.y + 2.0, (rref.w - 4.0).max(20.0), (rref.h - 4.0).max(16.0)),
-                    3.0,
+                    rref,
+                    5.0,
                     self.col(0x1e, 0x19, 0x0c, 0.96 * a),
                     self.col(0xee, 0xc1, 0x63, 0.68 * a),
                 );
-                self.push_text_centered(rref, state.ghost_ref.mode.strip_tag(), 9.2, 0.35, self.col(0xf4, 0xd0, 0x80, a), false);
+                self.push_text_centered(rref, state.ghost_ref.mode.strip_tag(), 8.8, 0.3, gold, false);
             }
 
-            // Cell 3 (elidable): LUFS-S fixed-advance 6-char tabular readout
-            if let Some(rl) = layout.lufs_cell_rect {
-                draw_sep(self, rl.x, rl.y, rl.h);
-                let l_end = self.push_text_at(rl.x + 10.0, rl.y + rl.h * 0.5, rl.right() - 4.0, "LUFS-S", 10.0, 0.5, txt_mu, false);
-                let val_s = format_lufs_short_tabular(snap.short_term_lufs);
-                self.push_text_at(l_end + 8.0, rl.y + rl.h * 0.5, rl.right() - 6.0, &val_s, 11.5, 0.0, txt_hi, true);
-            }
+            // [ 2D Faceplate ] / [ Bare Spectrum ] view mode pill
+            let rv = layout.view_mode_btn_rect;
+            let eff_fp = state.has_physical_faceplate && state.presentation_mode == PresentationMode::FrontFaceplate2D;
+            let (vf, vb) = pill_colors(self, StudioUiHitTarget::ViewModeToggle, eff_fp, false, false);
+            self.push_bordered_rounded(rv, 5.0, vf, vb);
+            let v_lbl = if is_narrow {
+                if eff_fp { "2D PANEL" } else { "BARE VIEW" }
+            } else if eff_fp {
+                "2D Faceplate"
+            } else {
+                "Bare Spectrum"
+            };
+            let v_fg = if state.has_physical_faceplate { txt_hi } else { txt_mu };
+            self.push_text_centered(rv, v_lbl, if is_narrow { 8.6 } else { 10.0 }, 0.25, v_fg, false);
 
-            // Cell 4: dBTP fixed-advance 6-char tabular readout
-            let rd = layout.dbtp_cell_rect;
-            draw_sep(self, rd.x, rd.y, rd.h);
-            let d_end = self.push_text_at(rd.x + 10.0, rd.y + rd.h * 0.5, rd.right() - 4.0, "dBTP", 10.0, 0.5, txt_mu, false);
-            let dbtp_s = format_dbtp_tabular(snap.true_peak_dbfs);
-            self.push_text_at(d_end + 8.0, rd.y + rd.h * 0.5, rd.right() - 6.0, &dbtp_s, 11.5, 0.0, txt_hi, true);
+            // [ Audio: <Source> === -14.2dB v ] selector + inline live level meter
+            let ra = layout.audio_menu_btn_rect;
+            let (af, ab) = pill_colors(self, StudioUiHitTarget::AudioMenuToggle, state.audio_menu_open, false, false);
+            self.push_bordered_rounded(ra, 5.0, af, ab);
+            let dot_hex = if state.audio_live_level_01 > 0.93 || snap.true_peak_dbfs >= -0.3 {
+                [0xff, 0x57, 0x38]
+            } else if state.audio_stream_active || state.test_signal_mode != TestSignalMode::Off {
+                [0x22, 0xe5, 0x8a]
+            } else {
+                [0x66, 0x72, 0x85]
+            };
+            self.push_tally_jewel(ra.x + 11.0, ra.y + ra.h * 0.5, 6.2, 0.42, dot_hex, a);
+            draw_chevron_down(self, ra.right() - 10.0, ra.y + ra.h * 0.5, txt_mu);
 
-            // Cell 5 (elidable): Studio Plinth tag
-            if let Some(rpl) = layout.plinth_cell_rect {
-                draw_sep(self, rpl.x, rpl.y, rpl.h);
-                let tag = plinth_short_tag(state.studio_plinth);
-                self.push_text_centered(rpl, tag, 10.5, 0.75, txt_mu, false);
-            }
+            if is_narrow {
+                self.push_text_at(ra.x + 21.0, ra.y + ra.h * 0.5, ra.right() - 18.0, "AUDIO", 8.8, 0.25, txt_hi, false);
+            } else {
+                let db_txt = if state.audio_live_dbfs <= -90.0 {
+                    " SILENT".to_string()
+                } else {
+                    format!("{:+5.1}dB", state.audio_live_dbfs.clamp(-90.0, 12.0))
+                };
+                let db_w = 46.0_f32;
+                let meter_w = if ra.w >= 260.0 { 52.0 } else { 36.0 };
+                let db_x = ra.right() - 18.0 - db_w;
+                let meter_x = db_x - 8.0 - meter_w;
+                let lbl_clip = (meter_x - 8.0).max(ra.x + 40.0);
 
-            // Cell 6: [ Ctrl+K VAULT ] trigger
-            let rv = layout.vault_btn_rect;
-            draw_sep(self, rv.x, rv.y, rv.h);
-            if state.is_vault_open() {
-                self.push_rounded_rect(rv, 4.0, self.col(0xff, 0xff, 0xff, 0.10 * a));
-            }
-            let v_txt = if w < 960.0 { "VAULT" } else { "[ Ctrl+K  VAULT ]" };
-            self.push_text_centered(rv, v_txt, 10.5, 0.45, if state.is_vault_open() { txt_hi } else { txt_mu }, false);
+                // Truncate source label smoothly for pill display
+                let short_src = state
+                    .audio_device_label
+                    .replace("System Audio (Windows Default Output)", "System Audio")
+                    .replace("System Audio (Default Output)", "System Audio")
+                    .replace("[Loopback] ", "")
+                    .replace("[Input] ", "In: ");
+                self.push_text_at(ra.x + 21.0, ra.y + ra.h * 0.5, lbl_clip, &short_src, 9.8, 0.1, txt_hi, false);
 
-            // Cell 7: [ Shift+A TUNE ] trigger
-            let rtu = layout.tune_btn_rect;
-            draw_sep(self, rtu.x, rtu.y, rtu.h);
-            if state.tuning_open {
-                self.push_rounded_rect(rtu, 4.0, self.col(0xff, 0xff, 0xff, 0.10 * a));
-            }
-            let t_txt = if w < 960.0 { "TUNE" } else { "[ Shift+A  TUNE ]" };
-            self.push_text_centered(rtu, t_txt, 10.5, 0.45, if state.tuning_open { txt_hi } else { txt_mu }, false);
-
-            // Cell 8 (elidable): [ E DSP ] trigger
-            if let Some(rdsp) = layout.dsp_btn_rect {
-                draw_sep(self, rdsp.x, rdsp.y, rdsp.h);
-                if state.dsp_drawer_open {
-                    self.push_rounded_rect(rdsp, 4.0, self.col(0xff, 0xff, 0xff, 0.10 * a));
+                // Horizontal live level meter bar (#22e58a -> #f2a93b -> #ff5738)
+                let mh = 7.0_f32;
+                let my = ra.y + (ra.h - mh) * 0.5;
+                self.push_rounded_rect(UiRect::new(meter_x, my, meter_w, mh), 3.0, self.col(0x07, 0x09, 0x0d, 0.96 * a));
+                let lv = state.audio_live_level_01.clamp(0.0, 1.0);
+                if lv > 0.01 {
+                    let fw = (meter_w * lv).max(2.0);
+                    let m_col = if lv >= 0.93 {
+                        coral
+                    } else if lv >= 0.78 {
+                        amber
+                    } else {
+                        emerald
+                    };
+                    self.push_rounded_rect(UiRect::new(meter_x, my, fw, mh), 3.0, m_col);
                 }
-                self.push_text_centered(rdsp, "[ E  DSP ]", 10.5, 0.45, if state.dsp_drawer_open { txt_hi } else { txt_mu }, false);
+                let db_col = if state.audio_live_dbfs <= -90.0 { txt_mu } else { txt_hi };
+                self.push_text_at(db_x, ra.y + ra.h * 0.5, ra.right() - 16.0, &db_txt, 9.2, 0.0, db_col, true);
             }
 
-            // Cell 9 (elidable >= 1360 px): tabular FPS / ms readout
-            if layout.telemetry_readout_rect.w > 0.0 {
-                let rpf = layout.telemetry_readout_rect;
-                draw_sep(self, rpf.x, rpf.y, rpf.h);
-                let fps_s = format!("{:3.0} FPS · {:4.1} ms", state.fps.clamp(0.0, 999.0), state.frame_ms.clamp(0.0, 999.9));
-                self.push_text_centered(rpf, &fps_s, 10.5, 0.0, txt_mu, true);
+            // [ Test: Off v ] dropdown trigger
+            let rt = layout.test_menu_btn_rect;
+            let test_on = state.test_signal_mode != TestSignalMode::Off;
+            let (tf, tb) = pill_colors(self, StudioUiHitTarget::TestMenuToggle, state.test_menu_open, false, test_on);
+            self.push_bordered_rounded(rt, 5.0, tf, tb);
+            draw_chevron_down(self, rt.right() - 10.0, rt.y + rt.h * 0.5, if test_on { amber } else { txt_mu });
+            let t_lbl = if is_narrow {
+                if test_on { "TEST ON" } else { "TEST" }
+            } else {
+                match state.test_signal_mode {
+                    TestSignalMode::Off => "Test: Off",
+                    TestSignalMode::PinkNoise => "Test: Pink",
+                    TestSignalMode::MusicPulse => "Test: Pulse",
+                    TestSignalMode::LogSweep => "Test: Sweep",
+                    TestSignalMode::Tone1kHz => "Test: 1 kHz",
+                }
+            };
+            self.push_text_at(rt.x + 9.0, rt.y + rt.h * 0.5, rt.right() - 17.0, t_lbl, if is_narrow { 8.6 } else { 9.8 }, 0.15, if test_on { amber } else { txt_hi }, false);
+
+            // Draggable Gain slider (-12 dB .. +24 dB)
+            if let Some(rg) = layout.gain_slider_rect {
+                let (gf, gb) = pill_colors(self, StudioUiHitTarget::GainSlider, false, false, false);
+                self.push_bordered_rounded(rg, 5.0, gf, gb);
+                self.push_text_at(rg.x + 8.0, rg.y + rg.h * 0.5, rg.x + 36.0, "GAIN", 8.8, 0.25, txt_mu, false);
+                let track_x = rg.x + 36.0;
+                let track_w = (rg.w - 44.0).max(16.0);
+                let ty = rg.y + rg.h * 0.5 - 2.0;
+                self.push_rounded_rect(UiRect::new(track_x, ty, track_w, 4.0), 2.0, self.col(0xff, 0xff, 0xff, 0.14 * a));
+                let zero_x = track_x + track_w * (12.0 / 36.0);
+                self.push_rect(UiRect::new(zero_x - 0.5, ty - 3.0, 1.0, 10.0), self.col(0xff, 0xff, 0xff, 0.34 * a));
+                let gn = db_to_gain_norm(state.input_gain_db);
+                let fill_w = track_w * gn;
+                if fill_w > 1.0 {
+                    self.push_rounded_rect(UiRect::new(track_x, ty, fill_w, 4.0), 2.0, emerald);
+                }
+                let thumb_x = (track_x + fill_w - 3.5).clamp(track_x - 1.0, track_x + track_w - 6.0);
+                self.push_rounded_rect(UiRect::new(thumb_x, ty - 4.0, 7.0, 12.0), 3.0, txt_hi);
             }
+
+            // [ Tune v ] popover trigger
+            let rtu = layout.tune_btn_rect;
+            let (tuf, tub) = pill_colors(self, StudioUiHitTarget::TuneToggle, state.tuning_open, false, false);
+            self.push_bordered_rounded(rtu, 5.0, tuf, tub);
+            if !is_narrow {
+                draw_chevron_down(self, rtu.right() - 10.0, rtu.y + rtu.h * 0.5, txt_mu);
+                self.push_text_at(rtu.x + 11.0, rtu.y + rtu.h * 0.5, rtu.right() - 17.0, "Tune", 10.0, 0.2, txt_hi, false);
+            } else {
+                self.push_text_centered(rtu, "TUNE", 8.6, 0.25, txt_hi, false);
+            }
+
+            // [ DSP ] button (>= 1260 px)
+            if let Some(rdsp) = layout.dsp_btn_rect {
+                let (df, db) = pill_colors(self, StudioUiHitTarget::TuneDspToggle, state.dsp_drawer_open, false, !state.dsp_bypass);
+                self.push_bordered_rounded(rdsp, 5.0, df, db);
+                self.push_text_centered(rdsp, "DSP", 9.8, 0.35, if !state.dsp_bypass { amber } else { txt_hi }, false);
+            }
+
+            // [ Pin ] / [ Auto ] bar pin toggle
+            let rpin = layout.pin_btn_rect;
+            let (pinf, pinb) = pill_colors(self, StudioUiHitTarget::PinToggle, state.top_bar_pinned, false, false);
+            self.push_bordered_rounded(rpin, 5.0, pinf, pinb);
+            let pin_lbl = if state.top_bar_pinned { "PIN" } else { "AUTO" };
+            self.push_text_centered(rpin, pin_lbl, if is_narrow { 8.4 } else { 9.2 }, 0.35, if state.top_bar_pinned { emerald } else { txt_mu }, false);
         }
 
         // 2. Centered Dual-Kawase Frosted-Glass `Ctrl+K` Preset Vault
@@ -1307,11 +1427,24 @@ impl StudioUiOverlay {
             } else {
                 // `Shift+A` Console Parameter Glass Strip (3-column Swiss grid)
                 let hdr_title = format!("CONSOLE PARAMETERS  ·  {}", state.preset_title.to_ascii_uppercase());
-                self.push_text_at(tr.x + 20.0, tr.y + 22.0, tr.right() - 220.0, &hdr_title, 10.5, 0.8, txt_hi, false);
-                let hint = "DOUBLE-CLICK RESET   ·   E DSP   ·   ESC CLOSE";
-                let hw = self.atlas.measure_text_tracked(hint, 9.5, 0.45, false);
-                if tr.w >= 680.0 {
-                    self.push_text_at(tr.right() - 20.0 - hw, tr.y + 22.0, tr.right() - 16.0, hint, 9.5, 0.45, txt_mu, false);
+                let title_clip_r = layout
+                    .tune_dsp_btn_rect
+                    .map(|r| r.x - 10.0)
+                    .unwrap_or(tr.right() - 20.0);
+                self.push_text_at(tr.x + 20.0, tr.y + 20.0, title_clip_r, &hdr_title, 10.5, 0.8, txt_hi, false);
+                if let Some(dr_btn) = layout.tune_dsp_btn_rect {
+                    let hov = state.hovered_target == Some(StudioUiHitTarget::TuneDspToggle);
+                    let fill = if hov { self.col(0x21, 0x28, 0x36, 0.96) } else { self.col(0x14, 0x18, 0x21, 0.92) };
+                    let bdr = if hov { self.col(0xff, 0xff, 0xff, 0.30) } else { self.col(0xff, 0xff, 0xff, 0.16) };
+                    self.push_bordered_rounded(dr_btn, 4.0, fill, bdr);
+                    self.push_text_centered(dr_btn, "DSP / EQ", 9.0, 0.35, txt_hi, false);
+                }
+                if let Some(rr_btn) = layout.tune_reset_rect {
+                    let hov = state.hovered_target == Some(StudioUiHitTarget::TuneReset);
+                    let fill = if hov { self.col(0x2b, 0x21, 0x18, 0.96) } else { self.col(0x14, 0x18, 0x21, 0.92) };
+                    let bdr = if hov { self.col(0xee, 0xc1, 0x63, 0.65) } else { self.col(0xff, 0xff, 0xff, 0.16) };
+                    self.push_bordered_rounded(rr_btn, 4.0, fill, bdr);
+                    self.push_text_centered(rr_btn, "RESET", 9.0, 0.35, txt_hi, false);
                 }
                 self.push_rect(UiRect::new(tr.x + 20.0, tr.y + 38.0, (tr.w - 40.0).max(0.0), 1.0), hairline);
 
@@ -1495,6 +1628,105 @@ impl StudioUiOverlay {
                         self.col(0xe2, 0xe7, 0xf0, wa),
                         true,
                     );
+                }
+            }
+        }
+
+        // 4C. Floating Audio Source Dropdown (rendered above decks/vault)
+        if state.audio_menu_open {
+            if let Some(ar) = layout.audio_dropdown_rect {
+                let txt_hi = self.col(0xe6, 0xeb, 0xf4, 1.0);
+                let txt_mu = self.col(0x9a, 0xa5, 0xb8, 1.0);
+                let emerald = self.col(0x22, 0xe5, 0x8a, 1.0);
+                let hairline = self.col(0xff, 0xff, 0xff, 0.11);
+                self.push_bordered_rounded(
+                    ar,
+                    8.0,
+                    self.col(0x0b, 0x0e, 0x14, 0.97),
+                    self.col(0xff, 0xff, 0xff, 0.22),
+                );
+                self.push_text_at(ar.x + 12.0, ar.y + 15.0, ar.right() - 12.0, "AUDIO CAPTURE SOURCE", 9.0, 0.7, txt_mu, false);
+                self.push_rect(UiRect::new(ar.x + 8.0, ar.y + 26.0, (ar.w - 16.0).max(0.0), 1.0), hairline);
+
+                let vis = audio_dropdown_visible_rows(state.audio_sources.len());
+                let max_scroll = state.audio_sources.len().saturating_sub(vis);
+                let scroll = state.audio_menu_scroll.min(max_scroll);
+                for vi in 0..vis {
+                    let idx = scroll + vi;
+                    let row_r = audio_dropdown_row_rect(ar, vi);
+                    let Some(label) = state.audio_sources.get(idx) else {
+                        self.push_text_at(row_r.x + 10.0, row_r.y + row_r.h * 0.5, row_r.right() - 8.0, "No audio devices detected", 9.8, 0.1, txt_mu, false);
+                        break;
+                    };
+                    let active = idx == state.audio_active_source_idx;
+                    let hov = state.hovered_target == Some(StudioUiHitTarget::AudioSourceItem(idx));
+                    if active {
+                        self.push_bordered_rounded(
+                            row_r,
+                            5.0,
+                            self.col(0x13, 0x26, 0x1e, 0.95),
+                            self.col(0x22, 0xe5, 0x8a, 0.45),
+                        );
+                    } else if hov {
+                        self.push_rounded_rect(row_r, 5.0, self.col(0x1e, 0x25, 0x33, 0.96));
+                    }
+                    let dot_rgb = if active { [0x22, 0xe5, 0x8a] } else { [0x50, 0x5c, 0x70] };
+                    self.push_tally_jewel(row_r.x + 11.0, row_r.y + row_r.h * 0.5, 5.0, 0.45, dot_rgb, 1.0);
+                    let fg = if active { emerald } else { txt_hi };
+                    self.push_text_at(row_r.x + 22.0, row_r.y + row_r.h * 0.5, row_r.right() - 8.0, label, 9.8, 0.1, fg, false);
+                }
+
+                if let Some(rr) = layout.audio_refresh_rect {
+                    self.push_rect(UiRect::new(ar.x + 8.0, rr.y - 5.0, (ar.w - 16.0).max(0.0), 1.0), hairline);
+                    let hov = state.hovered_target == Some(StudioUiHitTarget::AudioRefreshDevices);
+                    let fill = if hov { self.col(0x21, 0x29, 0x38, 0.98) } else { self.col(0x15, 0x1a, 0x24, 0.95) };
+                    let bdr = if hov { self.col(0xff, 0xff, 0xff, 0.30) } else { self.col(0xff, 0xff, 0xff, 0.14) };
+                    self.push_bordered_rounded(rr, 5.0, fill, bdr);
+                    self.push_text_centered(rr, "REFRESH DEVICES", 9.4, 0.45, txt_hi, false);
+                }
+            }
+        }
+
+        // 4D. Floating Test Signal Dropdown
+        if state.test_menu_open {
+            if let Some(tm) = layout.test_dropdown_rect {
+                let txt_hi = self.col(0xe6, 0xeb, 0xf4, 1.0);
+                let txt_mu = self.col(0x9a, 0xa5, 0xb8, 1.0);
+                let amber = self.col(0xf2, 0xa9, 0x3b, 1.0);
+                let hairline = self.col(0xff, 0xff, 0xff, 0.11);
+                self.push_bordered_rounded(
+                    tm,
+                    8.0,
+                    self.col(0x0b, 0x0e, 0x14, 0.97),
+                    self.col(0xff, 0xff, 0xff, 0.22),
+                );
+                self.push_text_at(tm.x + 12.0, tm.y + 15.0, tm.right() - 12.0, "REFERENCE TEST SIGNAL", 9.0, 0.7, txt_mu, false);
+                self.push_rect(UiRect::new(tm.x + 8.0, tm.y + 26.0, (tm.w - 16.0).max(0.0), 1.0), hairline);
+
+                for (i, mode) in TestSignalMode::ALL.iter().enumerate() {
+                    let row_r = test_dropdown_row_rect(tm, i);
+                    let active = state.test_signal_mode == *mode;
+                    let hov = state.hovered_target == Some(StudioUiHitTarget::TestSignalItem(i));
+                    if active {
+                        let (fill, bdr) = if *mode == TestSignalMode::Off {
+                            (self.col(0x13, 0x26, 0x1e, 0.95), self.col(0x22, 0xe5, 0x8a, 0.45))
+                        } else {
+                            (self.col(0x29, 0x1e, 0x0c, 0.95), self.col(0xf2, 0xa9, 0x3b, 0.58))
+                        };
+                        self.push_bordered_rounded(row_r, 5.0, fill, bdr);
+                    } else if hov {
+                        self.push_rounded_rect(row_r, 5.0, self.col(0x1e, 0x25, 0x33, 0.96));
+                    }
+                    let dot_rgb = if active && *mode != TestSignalMode::Off {
+                        [0xf2, 0xa9, 0x3b]
+                    } else if active {
+                        [0x22, 0xe5, 0x8a]
+                    } else {
+                        [0x50, 0x5c, 0x70]
+                    };
+                    self.push_tally_jewel(row_r.x + 11.0, row_r.y + row_r.h * 0.5, 5.0, 0.45, dot_rgb, 1.0);
+                    let fg = if active && *mode != TestSignalMode::Off { amber } else { txt_hi };
+                    self.push_text_at(row_r.x + 22.0, row_r.y + row_r.h * 0.5, row_r.right() - 8.0, mode.menu_label(), 9.8, 0.1, fg, false);
                 }
             }
         }

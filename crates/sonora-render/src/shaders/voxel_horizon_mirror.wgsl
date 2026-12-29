@@ -136,10 +136,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
         let st = band_buf[bi];
         let hist = band_buf[32 + bi];
-        var lvl = clamp(safe_fin(st.x), 0.05, 1.0);
-        if (row_idx == 1) { lvl = clamp(safe_fin(hist.x) * 0.90 + lvl * 0.16, 0.05, 1.0); }
-        else if (row_idx == 2) { lvl = clamp(safe_fin(hist.y) * 0.84 + lvl * 0.22, 0.05, 1.0); }
-        else if (row_idx == 3) { lvl = clamp(safe_fin(hist.z) * 0.78 + lvl * 0.26, 0.05, 1.0); }
+        var lvl = clamp(safe_fin(st.x), 0.0, 1.0);
+        if (row_idx == 1) { lvl = clamp(safe_fin(hist.x) * 0.90 + lvl * 0.16, 0.0, 1.0); }
+        else if (row_idx == 2) { lvl = clamp(safe_fin(hist.y) * 0.84 + lvl * 0.22, 0.0, 1.0); }
+        else if (row_idx == 3) { lvl = clamp(safe_fin(hist.z) * 0.78 + lvl * 0.26, 0.0, 1.0); }
 
         let active_h = clamp(lvl * span_ctrl, 0.06, 1.0) * y_half_max;
         let top_ny = clamp(i32(floor(active_h / pitch_y)), 1, n_y_max);
@@ -197,9 +197,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
     }
 
-    // Subtle shimmer along horizon datum center plane
-    let pulse_h = 0.75 + 0.25 * sin(t_sec * 4.5 + ux * 18.0);
-    col += c_laser * exp(-abs(uy - 0.46) * 180.0) * 0.16 * laser_gain * pulse_h;
+    // Subtle shimmer along horizon datum center plane (still & dim at silence)
+    let h_gate = smoothstep(0.002, 0.025, safe_fin(u_audio.spectral_energy.x) + safe_fin(u_audio.ballistics.x));
+    let pulse_h = 0.75 + 0.25 * sin(t_sec * 4.5 + ux * 18.0) * h_gate;
+    col += c_laser * exp(-abs(uy - 0.46) * 180.0) * (0.04 + 0.12 * h_gate) * laser_gain * pulse_h;
 
     // Ghost Reference mirrored overlay when Ctrl+R active
     if (ghost_on) {

@@ -121,11 +121,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
         let st = band_buf[bi];
         let hist = band_buf[32 + bi];
-        var lvl = clamp(safe_fin(st.x), 0.04, 0.90);
-        if (s_idx == 1) { lvl = clamp(safe_fin(hist.x) * 0.94 + lvl * 0.12, 0.04, 0.96); }
-        else if (s_idx == 2) { lvl = clamp(safe_fin(hist.y) * 1.00 + 0.06, 0.04, 0.96); }
-        else if (s_idx == 3) { lvl = clamp(safe_fin(hist.z) * 1.04 + 0.10, 0.04, 0.96); }
-        else if (s_idx == 4) { lvl = clamp(safe_fin(hist.w) * 1.06 + 0.14, 0.04, 0.96); }
+        var lvl = clamp(safe_fin(st.x), 0.0, 0.90);
+        if (s_idx == 1) { lvl = clamp(safe_fin(hist.x) * 0.94 + lvl * 0.12, 0.0, 0.96); }
+        else if (s_idx == 2) { lvl = clamp(safe_fin(hist.y) * 1.00 + 0.06, 0.0, 0.96); }
+        else if (s_idx == 3) { lvl = clamp(safe_fin(hist.z) * 1.04 + 0.10, 0.0, 0.96); }
+        else if (s_idx == 4) { lvl = clamp(safe_fin(hist.w) * 1.06 + 0.14, 0.0, 0.96); }
 
         // Front strata (z0..z1): incandescent gold-amber & blazing vermilion
         // Receding history strata (z2..z4): deep ruby & sapphire-cobalt
@@ -202,7 +202,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let edge_y = smoothstep(0.12, 0.0, min(uy, 1.0 - uy));
         let tir_mask = max(edge_x, edge_y * 0.65);
         let refl_band = clamp(i32(floor((1.0 - ux) * f32(N_BANDS))), 0, N_BANDS - 1);
-        let refl_e = clamp(safe_fin(band_buf[refl_band].x), 0.08, 1.0);
+        let refl_e = clamp(safe_fin(band_buf[refl_band].x), 0.0, 1.0);
         let shim = 0.72 + 0.28 * sin(uy * 32.0 + t_sec * 1.6);
         let tir_tint = mix(c_sapphire, c_gold_amber, clamp(1.0 - ux, 0.0, 1.0));
         col += tir_tint * tir_mask * refl_e * shim * 0.22 * tir_gain;
@@ -211,7 +211,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // Ghost Reference overlay when Ctrl+R active
     if (ghost_on) {
         let bg = clamp(i32(floor(ux * f32(N_BANDS))), 0, N_BANDS - 1);
-        let ref_y = clamp(safe_fin(band_buf[bg].w), 0.06, 0.96) * PLOT_HEADROOM_CAP;
+        let ref_y = clamp(safe_fin(band_buf[bg].w), 0.0, 0.96) * PLOT_HEADROOM_CAP;
         col += vec3<f32>(0.90, 0.95, 1.00) * exp(-abs(uy - ref_y) * 135.0) * 0.56;
     }
 

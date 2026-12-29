@@ -1,5 +1,5 @@
 pub const MAX_RESIDENT_VRAM_BYTES: u64 = 250 * 1024 * 1024; // 250 MB budget
-pub const MAX_PRESET_VRAM_BYTES: u64 = 35 * 1024 * 1024; // 35 MB per active preset
+pub const MAX_PRESET_VRAM_BYTES: u64 = 64 * 1024 * 1024; // 64 MB per active preset (fits 1:1 5120x1440 Rgba16Float)
 pub const MAX_NOMINAL_PIXELS: u64 = 2560 * 1440; // 3_686_400 QHD pixel area cap
 const MAX_ECO_PIXELS: u64 = 1920 * 1080;
 

@@ -266,8 +266,6 @@ fn dpx_rainbow(density: f32) -> vec3<f32> {
 fn dpx_accumulate(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (gid.x >= DPX_W || gid.y >= DPX_H) { return; }
     let idx = gid.y * DPX_W + gid.x;
-    let prev = safe_pos(dpx_grid[idx]) * 0.91;
-
     let u = f32(gid.x) / f32(DPX_W - 1u);
     let y_amp = 1.0 - (f32(gid.y) / f32(DPX_H - 1u)); // 1.0 top (0 dBm), 0.0 bottom (-100 dBm)
 
@@ -283,33 +281,38 @@ fn dpx_accumulate(@builtin(global_invocation_id) gid: vec3<u32>) {
     let t_sec = u_w9.params_b.x;
     let tr = safe01(u_w9.params_b.z);
 
-    // Core continuous carrier trace + sideband modulation
-    let carrier = clamp(mid_v * 0.86 + 0.08 - ref_offset, 0.03, 0.95);
-    let noise_floor = 0.095 + 0.040 * side_v + 0.022 * sin(u * 67.0 + t_sec * 17.0);
+    // Live audio gate: at digital silence, zero carrier/noise-floor/burst injection and fast phosphor decay.
     let tr_env = safe01(u_audio.ballistics.x);
+    let sig_e = max(max(mid_v, side_v), max(tr, tr_env));
+    let sig_gate = smoothstep(0.002, 0.025, sig_e);
+    let decay_k = mix(0.70, 0.91, sig_gate);
+    var prev = safe_pos(dpx_grid[idx]) * decay_k;
+    if (prev < 0.0005) { prev = 0.0; }
 
-    // Authentic 2.44 GHz-style hopping RF burst plumes driven by audio transients & time
+    // Core continuous carrier trace + sideband modulation
+    let carrier = clamp(mid_v * 0.92 - ref_offset * sig_gate, 0.0, 0.95);
+    let noise_floor = (0.040 * side_v + 0.018 * sin(u * 67.0 + t_sec * 17.0)) * sig_gate;
+
+    // Transient-driven RF burst plumes gated strictly by live audio energy
     let hop_a = fract(sin(floor(t_sec * 3.8) * 19.31 + 1.7) * 43758.5453);
     let hop_b = fract(sin(floor(t_sec * 2.1 + 3.0) * 41.73 + 0.4) * 28471.3311);
     let d_hop_a = abs(u - (0.18 + hop_a * 0.64));
     let d_hop_b = abs(u - (0.12 + hop_b * 0.76));
-    let burst_a = exp(-d_hop_a * d_hop_a * 1100.0) * (0.50 + 0.40 * max(tr, tr_env));
-    let burst_b = exp(-d_hop_b * d_hop_b * 620.0) * (0.36 + 0.34 * max(tr, tr_env));
+    let burst_a = exp(-d_hop_a * d_hop_a * 1100.0) * (0.90 * max(tr, tr_env)) * sig_gate;
+    let burst_b = exp(-d_hop_b * d_hop_b * 620.0) * (0.70 * max(tr, tr_env)) * sig_gate;
 
-    // Deposit hit density scaled by (1 - 0.91) = 0.09 so continuous 18-frame carriers reach
-    // ~0.90..1.05 blazing crimson while 2-3 frame hopping RF bursts stay cobalt/cyan/emerald
     let dist_carrier = abs(y_amp - carrier);
-    let hit_carrier = exp(-dist_carrier * dist_carrier * 280.0) * 1.48;
-    let dist_side = abs(y_amp - clamp(carrier + (side_v - 0.12) * 0.32, 0.04, 0.96));
-    let hit_side = exp(-dist_side * dist_side * 150.0) * 0.48;
-    let floor_band = exp(-pow(y_amp - noise_floor, 2.0) * 520.0) * 0.62;
+    let hit_carrier = exp(-dist_carrier * dist_carrier * 280.0) * 1.48 * smoothstep(0.002, 0.020, mid_v);
+    let dist_side = abs(y_amp - clamp(carrier + side_v * 0.32, 0.0, 0.96));
+    let hit_side = exp(-dist_side * dist_side * 150.0) * 0.48 * smoothstep(0.002, 0.020, side_v);
+    let floor_band = exp(-pow(y_amp - noise_floor, 2.0) * 520.0) * 0.42 * sig_gate;
 
-    let burst_top = clamp(max(carrier, max(burst_a, burst_b)), 0.05, 0.97);
+    let burst_top = clamp(max(carrier, max(burst_a, burst_b)), 0.0, 0.97);
     let hit_burst_a = exp(-pow(y_amp - burst_top, 2.0) * 290.0) * smoothstep(0.08, 0.45, burst_a) * 0.60;
     let hit_burst_plume = select(0.0, 0.24, y_amp <= burst_top && y_amp >= noise_floor) * smoothstep(0.18, 0.55, max(burst_a, burst_b));
 
     let boost = select(1.0, 1.18, u_w9.params_a.w > 0.5);
-    let delta = 0.095 * (hit_carrier + hit_side + floor_band + hit_burst_a + hit_burst_plume) * boost;
+    let delta = 0.095 * (hit_carrier + hit_side + floor_band + hit_burst_a + hit_burst_plume) * boost * sig_gate;
     dpx_grid[idx] = clamp(prev + delta, 0.0, 1.25);
 }
 
@@ -335,8 +338,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let dims = textureDimensions(t_out);
     if (gid.x >= dims.x || gid.y >= dims.y) { return; }
 
-    let px = f32(gid.x);
-    let py = f32(gid.y);
+    let _fw = max(f32(dims.x), 1.0);
+    let _fh = max(f32(dims.y), 1.0);
+    let _u_sc = min(_fw / 1280.0, _fh / 512.0);
+    let px = (f32(gid.x) + 0.5 - 0.5 * _fw) / _u_sc + 640.0;
+    let py = (f32(gid.y) + 0.5 - 0.5 * _fh) / _u_sc + 256.0;
+    if (px < 0.0 || px >= 1280.0 || py < 0.0 || py >= 512.0) {
+        let _mg = select(1.0, 0.92, ((gid.x + (gid.y & 2u)) & 3u) == 0u || (gid.y & 3u) == 0u);
+        textureStore(t_out, vec2<i32>(gid.xy), vec4<f32>(vec3<f32>(0.003, 0.006, 0.009) * _mg, 1.0));
+        return;
+    }
 
     // Plot window inside 1280x512
     let p_x0 = 76.0;

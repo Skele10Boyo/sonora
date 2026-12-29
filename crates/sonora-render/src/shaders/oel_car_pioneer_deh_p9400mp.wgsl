@@ -266,11 +266,20 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (gid.x >= dims.x || gid.y >= dims.y) { return; }
 
     // Exact 4x4 texels per logical OEL pixel -> razor-sharp 256x64 matrix with 1px dark gutter
-    let sub = gid.xy % vec2<u32>(4u, 4u);
-    let oel = vec2<i32>(gid.xy / vec2<u32>(4u, 4u));
+    let _fw = max(f32(dims.x), 1.0);
+    let _fh = max(f32(dims.y), 1.0);
+    let _u_sc = min(_fw / 256.0, _fh / 64.0);
+    let fx_oel = (f32(gid.x) + 0.5 - 0.5 * _fw) / _u_sc + 128.0;
+    let fy_oel = (f32(gid.y) + 0.5 - 0.5 * _fh) / _u_sc + 32.0;
+    if (fx_oel < 0.0 || fx_oel >= 256.0 || fy_oel < 0.0 || fy_oel >= 64.0) {
+        textureStore(t_out, vec2<i32>(gid.xy), vec4<f32>(vec3<f32>(0.0012, 0.0020, 0.0034), 1.0));
+        return;
+    }
+    let _oel_d = length((fract(vec2<f32>(fx_oel, fy_oel)) - vec2<f32>(0.5)) * _u_sc) - _u_sc * 0.37;
+    let oel = vec2<i32>(i32(floor(fx_oel)), i32(floor(fy_oel)));
     let ox = oel.x;
     let oy = oel.y;
-    let gutter = select(0.02, 1.0, sub.x < 3u && sub.y < 3u);
+    let gutter = mix(0.04, 1.0, 1.0 - smoothstep(-0.60, 0.60, _oel_d));
 
     let bg = vec3<f32>(0.0010, 0.0018, 0.0030);
     let cyan = vec3<f32>(0.196, 0.922, 1.000);  // #32ebff
@@ -326,14 +335,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let b = rel_x / pitch_x;
         let bx = rel_x % pitch_x;
         if (bx < bar_w) {
-            let lv = clamp(read32(u_w6.levels_32, b), 0.04, 1.0);
-            let pk = clamp(read32(u_w6.peaks_32, b), 0.05, 1.0);
-            let lit_rows = i32(round(lv * f32(rows)));
-            let pk_row = clamp(bot_y - i32(round(pk * f32(rows))) + 1, top_y, bot_y);
+            let lv = clamp(read32(u_w6.levels_32, b), 0.0, 1.0);
+            let pk = clamp(read32(u_w6.peaks_32, b), 0.0, 1.0);
+            let lit_rows = select(0, i32(round(lv * f32(rows))), lv > 0.004);
+            let pk_row = select(-1, clamp(bot_y - i32(round(pk * f32(rows))) + 1, top_y, bot_y), pk > 0.004);
             let row_from_bot = bot_y - oy;
             let brick_on = (row_from_bot % 2) == 0;
             let is_gold_zone = row_from_bot >= 28;
-            if (oy == pk_row) {
+            if (pk_row >= 0 && oy == pk_row) {
                 col = gold * 3.05;
             } else if (row_from_bot < lit_rows && brick_on) {
                 col = select(cyan * 2.25, gold * 2.65, is_gold_zone);
@@ -382,13 +391,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (oy >= 59 && oy <= 62 && ox >= 6 && ox <= 250) {
         let u_m = f32(ox - 6) / 244.0;
         let dot_on = (ox % 2) == 0;
-        let l_lv = clamp(u_w6.status_b.z, 0.05, 1.0);
-        let r_lv = clamp(u_w6.status_b.w, 0.05, 1.0);
+        let l_lv = clamp(u_w6.status_b.z, 0.0, 1.0);
+        let r_lv = clamp(u_w6.status_b.w, 0.0, 1.0);
         if (dot_on && oy == 59) {
-            col = select(cyan * 0.07, select(cyan, gold, u_m > 0.76) * 2.20, u_m <= l_lv);
+            col = select(cyan * 0.07, select(cyan, gold, u_m > 0.76) * 2.20, l_lv > 0.004 && u_m <= l_lv);
         }
         if (dot_on && oy == 61) {
-            col = select(cyan * 0.07, select(cyan, gold, u_m > 0.76) * 2.20, u_m <= r_lv);
+            col = select(cyan * 0.07, select(cyan, gold, u_m > 0.76) * 2.20, r_lv > 0.004 && u_m <= r_lv);
         }
     }
 

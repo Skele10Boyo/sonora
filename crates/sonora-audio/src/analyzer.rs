@@ -154,6 +154,29 @@ impl AlignedCqtBank {
             self.s3_im_r[k] = flush_denorm_f64(self.s3_im_r[k]);
         }
     }
+
+    fn scale_and_flush(&mut self, damp: f64) {
+        #[inline(always)]
+        fn damp_one(v: f64, d: f64) -> f64 {
+            let s = v * d;
+            if s.abs() < 1.0e-7 { 0.0 } else { s }
+        }
+        for k in 0..CQT_LANES {
+            self.s1_re_l[k] = damp_one(self.s1_re_l[k], damp);
+            self.s1_im_l[k] = damp_one(self.s1_im_l[k], damp);
+            self.s2_re_l[k] = damp_one(self.s2_re_l[k], damp);
+            self.s2_im_l[k] = damp_one(self.s2_im_l[k], damp);
+            self.s3_re_l[k] = damp_one(self.s3_re_l[k], damp);
+            self.s3_im_l[k] = damp_one(self.s3_im_l[k], damp);
+
+            self.s1_re_r[k] = damp_one(self.s1_re_r[k], damp);
+            self.s1_im_r[k] = damp_one(self.s1_im_r[k], damp);
+            self.s2_re_r[k] = damp_one(self.s2_re_r[k], damp);
+            self.s2_im_r[k] = damp_one(self.s2_im_r[k], damp);
+            self.s3_re_r[k] = damp_one(self.s3_re_r[k], damp);
+            self.s3_im_r[k] = damp_one(self.s3_im_r[k], damp);
+        }
+    }
 }
 
 struct Bs1770Meter {
@@ -396,13 +419,44 @@ impl Bs1770Meter {
     }
 
     fn update_frame_scalars(&mut self) {
-        self.true_peak_dbfs = lin_to_db_floor(self.peak_lin).clamp(SILENCE_FLOOR_DB, 36.0);
+        self.true_peak_dbfs = if self.peak_lin < 1.0e-5 {
+            SILENCE_FLOOR_DB
+        } else {
+            lin_to_db_floor(self.peak_lin).clamp(SILENCE_FLOOR_DB, 36.0)
+        };
         let rms_lin = self.rms_ms.max(0.0).sqrt();
         self.crest_factor_db = if rms_lin > 1.0e-6 && self.peak_lin > rms_lin {
             fin0((20.0 * (self.peak_lin / rms_lin).log10()) as f32).clamp(0.0, 60.0)
         } else {
             0.0
         };
+    }
+
+    fn apply_silence_damp(&mut self, damp: f64) {
+        self.peak_lin *= damp;
+        if self.peak_lin < 1.0e-7 {
+            self.peak_lin = 0.0;
+        }
+        self.rms_ms *= damp * damp;
+        if self.rms_ms < 1.0e-12 {
+            self.rms_ms = 0.0;
+        }
+        for z in &mut self.kz {
+            *z *= damp;
+            if z.abs() < 1.0e-8 {
+                *z = 0.0;
+            }
+        }
+        for v in &mut self.ring {
+            *v *= damp * damp;
+            if *v < 1.0e-12 {
+                *v = 0.0;
+            }
+        }
+        if self.ring.iter().all(|&v| v < 1.0e-10) {
+            self.momentary_lufs = SILENCE_FLOOR_DB;
+            self.short_term_lufs = SILENCE_FLOOR_DB;
+        }
     }
 }
 
@@ -540,6 +594,9 @@ pub struct AudioAnalyzer {
 
     // BS.1770-4 K-weighted loudness & true-peak meter
     r128: Bs1770Meter,
+
+    // Continuous digital-silence sample counter for true-zero decay after 80 ms
+    silent_samples: u64,
 }
 
 impl AudioAnalyzer {
@@ -637,6 +694,7 @@ impl AudioAnalyzer {
             phase_rr: [0.0; PHASE_CORR_BANDS],
             phase_lr: [0.0; PHASE_CORR_BANDS],
             r128: Bs1770Meter::new(sr),
+            silent_samples: 0,
         }
     }
 
@@ -654,6 +712,11 @@ impl AudioAnalyzer {
         for frame in frames {
             let xl = fin0(frame[0]).clamp(-16.0, 16.0);
             let xr = fin0(frame[1]).clamp(-16.0, 16.0);
+            if xl.abs().max(xr.abs()) <= 1.0e-6 {
+                self.silent_samples = self.silent_samples.saturating_add(1);
+            } else {
+                self.silent_samples = 0;
+            }
 
             self.hist_l[self.hist_pos] = xl;
             self.hist_r[self.hist_pos] = xr;
@@ -921,6 +984,38 @@ impl AudioAnalyzer {
             .clamp(-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2);
         self.haas_azimuth_rad += 0.25 * (target_az - self.haas_azimuth_rad);
 
+        let silence_sec = self.silent_samples as f64 / self.sr;
+        let dt = ANALYSIS_HOP as f64 / self.sr;
+        if silence_sec > 0.080 {
+            let damp = (-dt / 0.040).exp();
+            self.cqt.scale_and_flush(damp);
+            self.r128.apply_silence_damp(damp);
+            for v in &mut self.cqt_h_ema {
+                *v *= damp as f32;
+                if *v < 1.0e-7 {
+                    *v = 0.0;
+                }
+            }
+            for b in 0..PHASE_CORR_BANDS {
+                self.phase_ll[b] *= damp * damp;
+                self.phase_rr[b] *= damp * damp;
+                self.phase_lr[b] *= damp * damp;
+                if self.phase_ll[b] < 1.0e-14 {
+                    self.phase_ll[b] = 0.0;
+                }
+                if self.phase_rr[b] < 1.0e-14 {
+                    self.phase_rr[b] = 0.0;
+                }
+                if self.phase_lr[b].abs() < 1.0e-14 {
+                    self.phase_lr[b] = 0.0;
+                }
+            }
+            self.haas_azimuth_rad *= damp;
+            if self.haas_azimuth_rad.abs() < 1.0e-7 {
+                self.haas_azimuth_rad = 0.0;
+            }
+        }
+
         // 6. Octave-folded 12-tone Chroma + Key/Chord detection
         let mut chroma_12 = [0.0_f32; CHROMA_BINS];
         let mut chroma_max = 0.0_f32;
@@ -931,8 +1026,9 @@ impl AudioAnalyzer {
                 chroma_max = chroma_12[pc];
             }
         }
+        let chroma_norm_gate = ((chroma_max - 0.002) / 0.018).clamp(0.0, 1.0);
         if chroma_max > 1.0e-6 {
-            let inv = 1.0 / chroma_max;
+            let inv = chroma_norm_gate / chroma_max;
             for c in &mut chroma_12 {
                 *c = (*c * inv).clamp(0.0, 1.0);
             }
@@ -952,45 +1048,75 @@ impl AudioAnalyzer {
             self.hops_since_ac = 0;
             self.update_tempo_autocorr();
         }
-        let dt = ANALYSIS_HOP as f64 / self.sr;
-        self.beat_phase += (self.bpm / 60.0) * dt;
-        // PLL phase pull toward strong onsets
-        if combined_flux > 0.25 && combined_flux > self.prev_flux * 1.15 {
-            let err = if self.beat_phase > 0.5 {
-                1.0 - self.beat_phase
+        if silence_sec <= 0.050 && (combined_flux > 0.005 || self.macro_envelope > 0.020) {
+            self.beat_phase += (self.bpm / 60.0) * dt;
+            // PLL phase pull toward strong onsets
+            if combined_flux > 0.25 && combined_flux > self.prev_flux * 1.15 {
+                let err = if self.beat_phase > 0.5 {
+                    1.0 - self.beat_phase
+                } else {
+                    -self.beat_phase
+                };
+                self.beat_phase += err * 0.14;
+                if self.beat_phase < 0.0 {
+                    self.beat_phase += 1.0;
+                }
+            }
+            if self.beat_phase >= 1.0 {
+                self.beat_phase = self.beat_phase.rem_euclid(1.0);
+                self.downbeat_pulse = 1.0;
             } else {
-                -self.beat_phase
-            };
-            self.beat_phase += err * 0.14;
-            if self.beat_phase < 0.0 {
-                self.beat_phase += 1.0;
+                self.downbeat_pulse *= (-dt / 0.090).exp();
+            }
+        } else {
+            self.downbeat_pulse *= (-dt / 0.040).exp();
+            if self.downbeat_pulse < 1.0e-7 {
+                self.downbeat_pulse = 0.0;
             }
         }
         self.prev_flux = combined_flux;
-        if self.beat_phase >= 1.0 {
-            self.beat_phase = self.beat_phase.rem_euclid(1.0);
-            self.downbeat_pulse = 1.0;
-        } else {
-            self.downbeat_pulse *= (-dt / 0.090).exp();
-        }
 
         // 8. Ballistics envelopes
-        let fast_att = 1.0 - (-dt / 0.002).exp();
-        let fast_rel = 1.0 - (-dt / 0.055).exp();
-        let punch_att = 1.0 - (-dt / 0.008).exp();
-        let punch_rel = 1.0 - (-dt / 0.160).exp();
-        let macro_att = 1.0 - (-dt / 0.120).exp();
-        let macro_rel = 1.0 - (-dt / 0.450).exp();
+        if silence_sec > 0.080 {
+            let damp = (-dt / 0.040).exp();
+            self.fast_transient *= damp;
+            self.punch_groove *= damp;
+            self.macro_envelope *= damp;
+            self.downbeat_pulse *= damp;
+            self.beat_phase *= damp;
+            if self.beat_phase < 1.0e-5 {
+                self.beat_phase = 0.0;
+            }
+            if self.fast_transient < 1.0e-7 {
+                self.fast_transient = 0.0;
+            }
+            if self.punch_groove < 1.0e-7 {
+                self.punch_groove = 0.0;
+            }
+            if self.macro_envelope < 1.0e-7 {
+                self.macro_envelope = 0.0;
+            }
+            if self.downbeat_pulse < 1.0e-7 {
+                self.downbeat_pulse = 0.0;
+            }
+        } else {
+            let fast_att = 1.0 - (-dt / 0.002).exp();
+            let fast_rel = 1.0 - (-dt / 0.055).exp();
+            let punch_att = 1.0 - (-dt / 0.008).exp();
+            let punch_rel = 1.0 - (-dt / 0.160).exp();
+            let macro_att = 1.0 - (-dt / 0.120).exp();
+            let macro_rel = 1.0 - (-dt / 0.450).exp();
 
-        let fc = if combined_flux > self.fast_transient { fast_att } else { fast_rel };
-        self.fast_transient += fc * (combined_flux - self.fast_transient);
+            let fc = if combined_flux > self.fast_transient { fast_att } else { fast_rel };
+            self.fast_transient += fc * (combined_flux - self.fast_transient);
 
-        let punch_tgt = (0.55 * combined_flux + 0.45 * p_energy as f64).clamp(0.0, 1.0);
-        let pc = if punch_tgt > self.punch_groove { punch_att } else { punch_rel };
-        self.punch_groove += pc * (punch_tgt - self.punch_groove);
+            let punch_tgt = (0.55 * combined_flux + 0.45 * p_energy as f64).clamp(0.0, 1.0);
+            let pc = if punch_tgt > self.punch_groove { punch_att } else { punch_rel };
+            self.punch_groove += pc * (punch_tgt - self.punch_groove);
 
-        let mc = if h_energy as f64 > self.macro_envelope { macro_att } else { macro_rel };
-        self.macro_envelope += mc * (h_energy as f64 - self.macro_envelope);
+            let mc = if h_energy as f64 > self.macro_envelope { macro_att } else { macro_rel };
+            self.macro_envelope += mc * (h_energy as f64 - self.macro_envelope);
+        }
 
         // 9. Update BS.1770-4 scalars
         self.r128.update_frame_scalars();

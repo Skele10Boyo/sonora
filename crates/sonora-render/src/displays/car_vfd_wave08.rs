@@ -243,7 +243,7 @@ fn sample_band_energy(
 
     let tilt = 1.0 + (band_idx as f32 / n_bands.max(1) as f32) * 0.44;
     let raw = (spec_peak * 0.64 + spec_avg * 0.36).max(cqt_peak * 0.88) * tilt;
-    (raw * 1.24 + 0.045 * fin0(transient)).clamp(0.05, 1.0)
+    (raw * 1.24 + 0.045 * fin0(transient)).clamp(0.0, 1.0)
 }
 
 pub fn wave08_dimensions(kind: HardwareDisplayKind) -> (u32, u32) {
@@ -393,8 +393,8 @@ impl CarVfdWave08Pipelines {
             view,
             bg,
             uniform_buf,
-            levels: [0.05; 32],
-            peaks: [0.08; 32],
+            levels: [0.0; 32],
+            peaks: [0.0; 32],
             peak_timers: [0.0; 32],
             eq_curve_32: [0.0; 32],
             eq_nodes_16: [0.0; 16],
@@ -404,13 +404,13 @@ impl CarVfdWave08Pipelines {
             venue_code: 0.0,
             master_volume_norm: 0.72,
             dsp_bypass: true,
-            l_meter: 0.06,
-            r_meter: 0.06,
-            sub_spl_db: 78.0,
-            sub_spl_peak_db: 80.0,
+            l_meter: 0.0,
+            r_meter: 0.0,
+            sub_spl_db: 0.0,
+            sub_spl_peak_db: 0.0,
             sub_spl_hold_timer: 0.0,
-            crest_factor_db: 9.0,
-            stereo_phase_corr: 0.5,
+            crest_factor_db: 0.0,
+            stereo_phase_corr: 0.0,
             anim_time_sec: 0.0,
             tuning: match kind {
                 HardwareDisplayKind::TftAuto8R34Mfd => [0.35, 0.55, 0.45],
@@ -419,8 +419,48 @@ impl CarVfdWave08Pipelines {
             wangan_exposure_ev: 1.06,
             wangan_sodium_glare: 1.00,
             bounce_energy: 0.0,
+            silence_sec: 0.0,
             vram_bytes,
         }
+    }
+
+    pub fn resize_runtime(
+        &self,
+        device: &wgpu::Device,
+        rt: &mut CarVfdWave08Runtime,
+        width: u32,
+        height: u32,
+    ) -> i64 {
+        let w = width.max(320);
+        let h = height.max(200);
+        if rt.width == w && rt.height == h {
+            return 0;
+        }
+        let old_bytes = (rt.width as u64) * (rt.height as u64) * 8;
+        let (tex, view, new_bytes) =
+            crate::displays::controller::create_display_target(device, "sonora_car_vfd_wave08_native", w, h);
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("sonora_car_vfd_wave08_bg_native"),
+            layout: &self.bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: rt.uniform_buf.as_entire_binding(),
+                },
+            ],
+        });
+        rt._tex = tex;
+        rt.view = view;
+        rt.bg = bg;
+        rt.width = w;
+        rt.height = h;
+        let delta = new_bytes as i64 - old_bytes as i64;
+        rt.vram_bytes = (rt.vram_bytes as i64 + delta).max(0) as u64;
+        delta
     }
 
     pub fn update_and_dispatch(
@@ -480,6 +520,7 @@ pub struct CarVfdWave08Runtime {
     pub wangan_exposure_ev: f32,
     pub wangan_sodium_glare: f32,
     pub bounce_energy: f32,
+    silence_sec: f32,
     pub vram_bytes: u64,
 }
 
@@ -536,7 +577,7 @@ impl CarVfdWave08Runtime {
         } else {
             let fall = (2.8 * dt).clamp(0.0, 1.0);
             self.levels[slot] =
-                (self.levels[slot] + (target_lv - self.levels[slot]) * fall).max(0.05);
+                (self.levels[slot] + (target_lv - self.levels[slot]) * fall).max(0.0);
         }
         if self.levels[slot] >= self.peaks[slot] {
             self.peaks[slot] = self.levels[slot];
@@ -573,7 +614,13 @@ impl CarVfdWave08Runtime {
 
     pub fn build_uniform(&mut self, snap: &AudioFrameSnapshot, dt_sec: f32) -> CarWave08VfdUniform {
         let dt = dt_sec.clamp(0.0, 0.25);
-        self.anim_time_sec = (self.anim_time_sec + dt) % 3600.0;
+        if crate::displays::controller::is_snapshot_silent(snap) {
+            self.silence_sec += dt;
+        } else {
+            self.silence_sec = 0.0;
+        }
+        let _t_scale = 1.0 - ((self.silence_sec - 0.08) / 0.18).clamp(0.0, 1.0);
+        self.anim_time_sec = (self.anim_time_sec + dt * _t_scale) % 3600.0;
         let tr = fin0(snap.fast_transient).clamp(0.0, 1.0);
 
         let mut peak_l = 0.0_f32;
@@ -584,8 +631,8 @@ impl CarVfdWave08Runtime {
         for &s in &snap.waveform_512_r {
             peak_r = peak_r.max(fin0(s).abs());
         }
-        let target_l = (peak_l * 1.15).clamp(0.05, 1.0);
-        let target_r = (peak_r * 1.15).clamp(0.05, 1.0);
+        let target_l = (peak_l * 1.15).clamp(0.0, 1.0);
+        let target_r = (peak_r * 1.15).clamp(0.0, 1.0);
         self.l_meter = if target_l >= self.l_meter {
             target_l
         } else {
@@ -685,11 +732,15 @@ impl CarVfdWave08Runtime {
             self.sub_spl_peak_db = (self.sub_spl_peak_db - 6.0 * dt).max(self.sub_spl_db);
         }
 
-        let target_crest = fin0(snap.crest_factor_db).clamp(3.0, 24.0);
+        let target_crest = if crate::displays::controller::is_snapshot_silent(snap) {
+            0.0
+        } else {
+            fin0(snap.crest_factor_db).clamp(0.0, 24.0)
+        };
         let crest_rate = (7.5 * dt).clamp(0.0, 1.0);
         self.crest_factor_db =
             fin0(self.crest_factor_db + (target_crest - self.crest_factor_db) * crest_rate)
-                .clamp(3.0, 24.0);
+                .clamp(0.0, 24.0);
 
         let phase_rate = (8.0 * dt).clamp(0.0, 1.0);
         self.stereo_phase_corr =
@@ -705,6 +756,20 @@ impl CarVfdWave08Runtime {
         let e_target = (e_sum / n_active).clamp(0.0, 1.0);
         self.bounce_energy = (self.bounce_energy + (e_target - self.bounce_energy) * 0.28).clamp(0.0, 1.0);
 
+        if self.silence_sec > 0.10 {
+            let damp = (-dt / 0.040).exp();
+            crate::displays::controller::damp_slice_f32(&mut self.levels, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.peaks, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.peak_timers, damp);
+            self.l_meter *= damp; if self.l_meter < 1.0e-4 { self.l_meter = 0.0; }
+            self.r_meter *= damp; if self.r_meter < 1.0e-4 { self.r_meter = 0.0; }
+            self.sub_spl_db *= damp; if self.sub_spl_db.abs() < 1.0e-4 { self.sub_spl_db = 0.0; }
+            self.sub_spl_peak_db *= damp; if self.sub_spl_peak_db.abs() < 1.0e-4 { self.sub_spl_peak_db = 0.0; }
+            self.sub_spl_hold_timer *= damp; if self.sub_spl_hold_timer < 1.0e-4 { self.sub_spl_hold_timer = 0.0; }
+            self.crest_factor_db *= damp; if self.crest_factor_db.abs() < 1.0e-4 { self.crest_factor_db = 0.0; }
+            self.stereo_phase_corr *= damp; if self.stereo_phase_corr.abs() < 1.0e-4 { self.stereo_phase_corr = 0.0; }
+            self.bounce_energy *= damp; if self.bounce_energy < 1.0e-4 { self.bounce_energy = 0.0; }
+        }
         CarWave08VfdUniform {
             levels_32: pack_32(&self.levels),
             peaks_32: pack_32(&self.peaks),
@@ -792,7 +857,7 @@ mod tests {
                 u.telemetry[0]
             );
             assert!(
-                (3.0..=24.0).contains(&u.telemetry[1]),
+                (0.0..=24.0).contains(&u.telemetry[1]),
                 "CREST out of range: {}",
                 u.telemetry[1]
             );

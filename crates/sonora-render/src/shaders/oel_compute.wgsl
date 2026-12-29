@@ -19,13 +19,23 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let dims = textureDimensions(t_out);
     if (gid.x >= dims.x || gid.y >= dims.y) { return; }
 
-    // Integer-crisp 256x64 dot matrix mapped onto 1024x256 (4x4 texels per dot)
-    let cell = gid.xy % vec2<u32>(4u, 4u);
-    let px_id = gid.xy / vec2<u32>(4u, 4u);
-    let gutter = select(0.15, 1.0, cell.x < 3u && cell.y < 3u);
+    let fw = max(f32(dims.x), 1.0);
+    let fh = max(f32(dims.y), 1.0);
+    let u_sc = min(fw / 256.0, fh / 64.0);
+    let fx = (f32(gid.x) + 0.5 - 0.5 * fw) / u_sc + 128.0;
+    let fy = (f32(gid.y) + 0.5 - 0.5 * fh) / u_sc + 32.0;
 
-    let uv = (vec2<f32>(px_id) + 0.5) / vec2<f32>(256.0, 64.0);
-    let bg = vec3<f32>(0.008, 0.012, 0.020);
+    let bg = vec3<f32>(0.004, 0.007, 0.012);
+    if (fx < 0.0 || fx >= 256.0 || fy < 0.0 || fy >= 64.0) {
+        textureStore(t_out, vec2<i32>(gid.xy), vec4<f32>(bg, 1.0));
+        return;
+    }
+
+    let cell_px = (fract(vec2<f32>(fx, fy)) - vec2<f32>(0.5)) * u_sc;
+    let d_dot = length(cell_px) - u_sc * 0.38;
+    let gutter = mix(0.10, 1.0, 1.0 - smoothstep(-0.6, 0.6, d_dot));
+
+    let uv = vec2<f32>(fx / 256.0, fy / 64.0);
     let oel_cyan = vec3<f32>(0.16, 0.88, 1.0) * 1.45;
     let oel_amber = vec3<f32>(1.0, 0.62, 0.14) * 1.35;
 
@@ -34,13 +44,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let wave = textureLoad(t_audio_data, vec2<i32>(sx, 2), 0).r;
 
     var col = bg;
-    let bar_h = clamp(spec * 0.78 + 0.05, 0.02, 0.86);
-    if (1.0 - uv.y < bar_h) {
+    let bar_h = clamp(spec * 0.83, 0.0, 0.86);
+    if (bar_h > 0.004 && (1.0 - uv.y) < bar_h) {
         col = mix(oel_cyan, oel_amber, smoothstep(0.55, 0.90, 1.0 - uv.y));
-    } else if (abs(uv.y - (0.35 - wave * 0.20)) < 0.025) {
+    } else if (abs(wave) > 0.004 && abs(uv.y - (0.50 - wave * 0.28)) < 0.025) {
         col = vec3<f32>(0.72, 0.96, 1.0) * 1.2;
     } else {
-        col += vec3<f32>(0.012, 0.024, 0.032);
+        col += vec3<f32>(0.010, 0.018, 0.026);
     }
 
     textureStore(t_out, vec2<i32>(gid.xy), vec4<f32>(col * gutter, 1.0));

@@ -91,4 +91,44 @@ fn audio_thread_hot_paths_perform_zero_heap_allocations() {
     TRACKING.store(false, Ordering::SeqCst);
     let allocs = ALLOC_COUNT.load(Ordering::SeqCst);
     assert_eq!(allocs, 0, "expected 0 audio-thread heap allocations, observed {allocs}");
+
+    // Also verify zero allocations across multi-format/channel conversion, decimation,
+    // TestSignalGenerator, and AudioWorkerCore::tick_worker.
+    let (tx2, mut rx2) = triple_buffer(AudioFrameSnapshot::default());
+    let ring = std::sync::Arc::new(sonora_audio::SpscStereoRingBuffer::with_capacity_pow2(4096));
+    let last_cb = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(100));
+    let (mut core, _cmd2) = sonora_audio::AudioWorkerCore::new(96_000, std::sync::Arc::clone(&ring), std::sync::Arc::clone(&last_cb), tx2);
+    let i32_8ch = [100_000_i32; 8 * 64];
+    let mut conv_out = [[0.0_f32; 2]; 64];
+    let mut dec = sonora_audio::StereoDecimator::new(96_000);
+    let mut dec_out = [[0.0_f32; 2]; 64];
+    let mut tgen = sonora_audio::TestSignalGenerator::new(48_000, sonora_core::TestSignalMode::MusicPulse);
+    let mut tbuf = [[0.0_f32; 2]; 256];
+
+    // Warm up outside tracking window.
+    core.tick_worker(1_000, 1.0 / 60.0, sonora_core::TestSignalMode::MusicPulse, 0.0);
+
+    ALLOC_COUNT.store(0, Ordering::SeqCst);
+    TRACKING.store(true, Ordering::SeqCst);
+    for step in 0..20_u64 {
+        let n = sonora_audio::convert_interleaved_chunk_to_stereo(&i32_8ch, 8, 1.0, &mut conv_out);
+        let _ = dec.process(&conv_out[..n], &mut dec_out);
+        tgen.fill_stereo(&mut tbuf);
+        ring.push_frames(&conv_out[..n]);
+        last_cb.store(1_000 + step * 10_000_000, Ordering::Release);
+        core.tick_worker(
+            1_000 + step * 10_000_000,
+            1.0 / 60.0,
+            if step < 10 {
+                sonora_core::TestSignalMode::Off
+            } else {
+                sonora_core::TestSignalMode::MusicPulse
+            },
+            3.0,
+        );
+        let _ = rx2.read();
+    }
+    TRACKING.store(false, Ordering::SeqCst);
+    let allocs2 = ALLOC_COUNT.load(Ordering::SeqCst);
+    assert_eq!(allocs2, 0, "expected 0 capture-worker heap allocations, observed {allocs2}");
 }

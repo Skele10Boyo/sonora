@@ -95,6 +95,10 @@ impl SonoraApp {
             preset_index: 0,
             preset_title: preset.title.into(),
             preset_realm: preset.realm,
+            presentation_mode: studio_config.presentation_mode,
+            has_physical_faceplate: preset.has_physical_faceplate,
+            top_bar_pinned: studio_config.top_bar_pinned,
+            input_gain_db: studio_config.input_gain_db,
             studio_plinth: sonora_core::StudioPlinthProfile::ObsidianSlate,
             dsp_bypass: state.dsp_bypass,
             tuning_params: format_ui_params(preset, &active_param_values),
@@ -136,6 +140,7 @@ impl SonoraApp {
         self.ui_state.preset_index = self.preset_index;
         self.ui_state.preset_title = p.title.into();
         self.ui_state.preset_realm = p.realm;
+        self.ui_state.has_physical_faceplate = p.has_physical_faceplate;
         self.ui_state.tuning_params = format_ui_params(p, &self.active_param_values);
         p
     }
@@ -192,6 +197,9 @@ impl SonoraApp {
     pub fn sync_ui_from_studio_config(&mut self) {
         self.ui_state.favorites = self.studio_config.favorites.iter().cloned().collect();
         self.ui_state.scene_slots = self.studio_config.scenes.clone();
+        self.ui_state.presentation_mode = self.studio_config.presentation_mode;
+        self.ui_state.top_bar_pinned = self.studio_config.top_bar_pinned;
+        self.ui_state.input_gain_db = self.studio_config.input_gain_db;
     }
 
     /// Loads visual-only studio preferences from `store`. Never enables wet DSP/EQ on cold boot.
@@ -220,6 +228,9 @@ impl SonoraApp {
         let cur_id = self.active_preset().id.to_string();
         self.studio_config.last_preset_id = cur_id.clone();
         self.studio_config.last_plinth_kind = self.studio_plinth;
+        self.studio_config.presentation_mode = self.ui_state.presentation_mode;
+        self.studio_config.top_bar_pinned = self.ui_state.top_bar_pinned;
+        self.studio_config.input_gain_db = self.ui_state.input_gain_db;
         self.studio_config
             .per_preset_params
             .insert(cur_id, self.current_custom_params_array());

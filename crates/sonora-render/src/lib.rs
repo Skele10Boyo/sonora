@@ -1,6 +1,7 @@
 pub mod audio_gpu;
 pub mod controllers;
 pub mod displays;
+pub mod faceplate_2d;
 pub mod glb_scene;
 pub mod ibl;
 pub mod minimeters;
@@ -14,6 +15,9 @@ pub mod wangan;
 pub use audio_gpu::{
     AudioGroup0Resources, AudioTexturePacker, AudioUniformBlock, HeadlessRenderContext,
     AUDIO_TEX_HEIGHT, AUDIO_TEX_TEXELS, AUDIO_TEX_WIDTH, GROUP0_WGSL_HEADER,
+};
+pub use faceplate_2d::{
+    family_to_id, finish_to_id, Faceplate2dCompositor, Faceplate2dLayout, Faceplate2dUniform,
 };
 pub use displays::{
     CarVfdWave03Pipelines, CarVfdWave03Runtime, CarVfdWave05Pipelines, CarVfdWave05Runtime,
@@ -91,7 +95,7 @@ mod tests {
         assert!(!QualityProfile::NominalDesktop.gtao_enabled());
         assert!(!QualityProfile::NominalDesktop.planar_reflections_enabled());
         assert_eq!(MAX_NOMINAL_PIXELS, 2560 * 1440);
-        assert_eq!(MAX_PRESET_VRAM_BYTES, 35 * 1024 * 1024);
+        assert_eq!(MAX_PRESET_VRAM_BYTES, 64 * 1024 * 1024);
         assert_eq!(
             QualityProfile::NominalDesktop.internal_render_resolution(1920, 1080),
             (1920, 1080)

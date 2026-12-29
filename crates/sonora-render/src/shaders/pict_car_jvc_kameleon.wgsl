@@ -278,23 +278,34 @@ fn eval_eq_spline_norm(u_spec: f32) -> f32 {
 
 @compute @workgroup_size(16, 16, 1)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let px = i32(gid.x);
-    let py = i32(gid.y);
-    if (px >= 1024 || py >= 256) {
+    let dims = textureDimensions(t_out);
+    if (gid.x >= dims.x || gid.y >= dims.y) { return; }
+    let _fw = max(f32(dims.x), 1.0);
+    let _fh = max(f32(dims.y), 1.0);
+    let _u_sc = min(_fw / 1024.0, _fh / 256.0);
+    let _fx_log = (f32(gid.x) + 0.5 - 0.5 * _fw) / _u_sc + 512.0;
+    let _fy_log = (f32(gid.y) + 0.5 - 0.5 * _fh) / _u_sc + 128.0;
+    if (_fx_log < 0.0 || _fx_log >= 1024.0 || _fy_log < 0.0 || _fy_log >= 256.0) {
+        let _mg = select(1.0, 0.90, ((gid.x + (gid.y & 2u)) & 3u) == 0u || (gid.y & 3u) == 0u);
+        textureStore(t_out, vec2<i32>(gid.xy), vec4<f32>(vec3<f32>(0.004, 0.008, 0.014) * _mg, 1.0));
         return;
     }
+    let px = i32(floor(_fx_log));
+    let py = i32(floor(_fy_log));
 
     // 256x64 RGB micro-pixel matrix (4x4 texels per cell with 1px dark micro-gutter)
     let ox = px / 4;
     let oy = py / 4;
-    let sub_x = px % 4;
-    let sub_y = py % 4;
-    let is_gutter = (sub_x == 3) || (sub_y == 3);
-    let cell_core = select(1.0, 0.26, is_gutter);
+    let _fx_oel = _fx_log * 0.25;
+    let _fy_oel = _fy_log * 0.25;
+    let _dd = length((fract(vec2<f32>(_fx_oel, _fy_oel)) - vec2<f32>(0.5)) * (_u_sc * 4.0)) - (_u_sc * 4.0) * 0.38;
+    let is_gutter = _dd > 0.0;
+    let cell_core = mix(0.26, 1.0, 1.0 - smoothstep(-0.60, 0.60, _dd));
 
     // Pure stealth-black background behind smoked borosilicate glass
     var col = vec3<f32>(0.0012, 0.0014, 0.0020);
-    let shimmer = 0.015 * sin(f32(ox) * 0.08 + u_w7.anim.x * 1.4);
+    let _jvc_e = smoothstep(0.002, 0.025, u_w7.status_b.z + u_w7.status_b.w);
+    let shimmer = 0.015 * _jvc_e * sin(f32(ox) * 0.08 + u_w7.anim.x * 1.4);
 
     // Subtle outer stealth border hairline
     if ((ox >= 6 && ox <= 249 && (oy == 11 || oy == 60))) {
@@ -424,16 +435,17 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // Subtle RGB subpixel tint inside micro-cell for authentic 256-color OEL feel
     var sub_tint = vec3<f32>(1.0, 1.0, 1.0);
     if (!is_gutter) {
-        if (sub_x == 0) {
-            sub_tint = vec3<f32>(1.06, 0.96, 0.96);
-        } else if (sub_x == 1) {
-            sub_tint = vec3<f32>(0.96, 1.06, 0.96);
+        let _sub_ph = gid.x % 3u;
+        if (_sub_ph == 0u) {
+            sub_tint = vec3<f32>(1.03, 0.98, 0.98);
+        } else if (_sub_ph == 1u) {
+            sub_tint = vec3<f32>(0.98, 1.03, 0.98);
         } else {
-            sub_tint = vec3<f32>(0.96, 0.96, 1.06);
+            sub_tint = vec3<f32>(0.98, 0.98, 1.03);
         }
     }
 
     let safe_col = clamp(max(col * sub_tint, vec3<f32>(0.0)), vec3<f32>(0.0), vec3<f32>(4.0));
     let opt_col = apply_cohort_b_optics(safe_col, gid, textureDimensions(t_out), u_w7.tuning, true, 0);
-    textureStore(t_out, vec2<i32>(px, py), vec4<f32>(opt_col, 1.0));
+    textureStore(t_out, vec2<i32>(i32(gid.x), i32(gid.y)), vec4<f32>(opt_col, 1.0));
 }

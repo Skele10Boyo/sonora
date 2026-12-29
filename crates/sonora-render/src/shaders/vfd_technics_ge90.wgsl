@@ -193,8 +193,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let dims = textureDimensions(t_out);
     if (gid.x >= dims.x || gid.y >= dims.y) { return; }
 
-    let px = f32(gid.x);
-    let py = f32(gid.y);
+    let _fw = max(f32(dims.x), 1.0);
+    let _fh = max(f32(dims.y), 1.0);
+    let _u_sc = min(_fw / 1280.0, _fh / 256.0);
+    let px = (f32(gid.x) + 0.5 - 0.5 * _fw) / _u_sc + 640.0;
+    let py = (f32(gid.y) + 0.5 - 0.5 * _fh) / _u_sc + 128.0;
+    if (px < 0.0 || px >= 1280.0 || py < 0.0 || py >= 256.0) {
+        let _mg = select(1.0, 0.92, ((gid.x + (gid.y & 2u)) & 3u) == 0u || (gid.y & 3u) == 0u);
+        textureStore(t_out, vec2<i32>(gid.xy), vec4<f32>(vec3<f32>(0.003, 0.006, 0.009) * _mg, 1.0));
+        return;
+    }
     let uv = (vec2<f32>(gid.xy) + 0.5) / vec2<f32>(dims);
 
     let bg = vec3<f32>(0.0028, 0.0052, 0.0092);
@@ -264,8 +272,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let s_bin = i32(clamp((bi_f + 0.5) / 24.0 * 490.0, 0.0, 511.0));
         let fft_mid = safe_fin(textureLoad(t_audio_data, vec2<i32>(s_bin, 0), 0).b);
         let cqt_v = textureLoad(t_audio_data, vec2<i32>(i32(clamp(lx * 511.0, 0.0, 511.0)), 3), 0).r;
-        let level = clamp(max(read24(u_vfd.levels_24, bi) * 0.88, max(fft_mid, cqt_v) * 0.78), 0.04, 0.90);
-        let peak = clamp(max(read24(u_vfd.peaks_24, bi), level + 0.05), level, 0.97);
+        let level = clamp(max(read24(u_vfd.levels_24, bi) * 0.88, max(fft_mid, cqt_v) * 0.78), 0.0, 0.90);
+        let peak = clamp(max(read24(u_vfd.peaks_24, bi), select(0.0, level + 0.05, level > 0.004)), level, 0.97);
         let eq_norm = clamp(read24(u_vfd.eq_markers_24, bi), -1.0, 1.0);
         let eq_y = 0.5 + eq_norm * 0.42;
 
@@ -276,7 +284,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
         if (bx > 0.16 && bx < 0.84 && seg_y > 0.22 && seg_y < 0.84) {
             let lit = seg_thr <= level;
-            let is_pk = abs(seg_thr - peak) < (0.55 / segs);
+            let is_pk = (peak > 0.004) && abs(seg_thr - peak) < (0.55 / segs);
             var seg_col = select(cyan_blue * 0.05, cyan_blue * (1.85 + 0.50 * seg_thr), lit);
             if (is_pk) { seg_col = coral * 2.55; }
             col = bg + seg_col * mesh_mask;

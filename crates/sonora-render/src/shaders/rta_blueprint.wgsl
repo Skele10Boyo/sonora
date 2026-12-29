@@ -232,47 +232,50 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
 
         // Automated dimension leader crosshair tracking cursor_u (matches 3D Cursor_Rule!)
-        let cur_x = plot_x0 + cursor_u * plot_w;
-        let cur_y = plot_y1 - cursor_lv * plot_h;
-        let d_cx = abs(px - cur_x);
-        if (d_cx < 1.0 && fract(py * 0.08) < 0.68) {
-            col = mix(col, chalk, 0.82);
-        }
-        // Horizontal dimension arrow from left axis to cursor peak
-        if (abs(py - cur_y) < 0.9 && px >= plot_x0 && px <= cur_x) {
-            col = mix(col, chalk, 0.52);
-        }
-        // 45-degree architectural arrowhead at (cur_x, cur_y)
-        let dx_a = cur_x - px;
-        let dy_a = abs(py - cur_y);
-        if (dx_a >= 0.0 && dx_a <= 9.0 && abs(dy_a - dx_a * 0.45) < 0.95) {
-            col = mix(col, chalk, 0.92);
-        }
-        // Small target diamond around dominant peak node
-        let d_diam = abs(px - cur_x) + abs(py - cur_y);
-        if (abs(d_diam - 7.0) < 1.1) {
-            col = mix(col, vec3<f32>(1.0, 1.0, 1.0), 0.96);
-        }
-        // Annotated 45-deg callout leader extending right from cursor node
-        let call_dx = px - cur_x;
-        let call_dy = cur_y - py;
-        if (call_dx > 7.0 && call_dx < 38.0 && abs(call_dy - call_dx * 0.65) < 0.95) {
-            col = mix(col, chalk, 0.86);
-        }
-        if (call_dx >= 38.0 && call_dx < 164.0 && abs(call_dy - 24.7) < 0.95) {
-            col = mix(col, chalk, 0.86);
-        }
-        let tag_x = cur_x + 42.0;
-        let tag_y = max(cur_y - 42.0, plot_y0 + 2.0);
-        if (tag_x + 110.0 < plot_x1) {
-            if (px >= tag_x - 4.0 && px <= tag_x + 102.0 && py >= tag_y - 3.0 && py <= tag_y + 17.0) {
-                col = mix(col, c_edge * 0.7, 0.82);
-                let on_tag_b = abs(px - (tag_x - 4.0)) < 0.9 || abs(px - (tag_x + 102.0)) < 0.9
-                    || abs(py - (tag_y - 3.0)) < 0.9 || abs(py - (tag_y + 17.0)) < 0.9;
-                if (on_tag_b) { col = mix(col, chalk, 0.55); }
+        let cur_gate = smoothstep(0.001, 0.015, cursor_lv);
+        if (cur_gate > 0.001) {
+            let cur_x = plot_x0 + cursor_u * plot_w;
+            let cur_y = plot_y1 - cursor_lv * plot_h;
+            let d_cx = abs(px - cur_x);
+            if (d_cx < 1.0 && fract(py * 0.08) < 0.68) {
+                col = mix(col, chalk, 0.82 * cur_gate);
             }
-            let t_pk = draw_packed8(px, py, tag_x, tag_y, 2.0, u_w12.label_a);
-            col = mix(col, chalk, t_pk * 0.95);
+            // Horizontal dimension arrow from left axis to cursor peak
+            if (abs(py - cur_y) < 0.9 && px >= plot_x0 && px <= cur_x) {
+                col = mix(col, chalk, 0.52 * cur_gate);
+            }
+            // 45-degree architectural arrowhead at (cur_x, cur_y)
+            let dx_a = cur_x - px;
+            let dy_a = abs(py - cur_y);
+            if (dx_a >= 0.0 && dx_a <= 9.0 && abs(dy_a - dx_a * 0.45) < 0.95) {
+                col = mix(col, chalk, 0.92 * cur_gate);
+            }
+            // Small target diamond around dominant peak node
+            let d_diam = abs(px - cur_x) + abs(py - cur_y);
+            if (abs(d_diam - 7.0) < 1.1) {
+                col = mix(col, vec3<f32>(1.0, 1.0, 1.0), 0.96 * cur_gate);
+            }
+            // Annotated 45-deg callout leader extending right from cursor node
+            let call_dx = px - cur_x;
+            let call_dy = cur_y - py;
+            if (call_dx > 7.0 && call_dx < 38.0 && abs(call_dy - call_dx * 0.65) < 0.95) {
+                col = mix(col, chalk, 0.86 * cur_gate);
+            }
+            if (call_dx >= 38.0 && call_dx < 164.0 && abs(call_dy - 24.7) < 0.95) {
+                col = mix(col, chalk, 0.86 * cur_gate);
+            }
+            let tag_x = cur_x + 42.0;
+            let tag_y = max(cur_y - 42.0, plot_y0 + 2.0);
+            if (tag_x + 110.0 < plot_x1) {
+                if (px >= tag_x - 4.0 && px <= tag_x + 102.0 && py >= tag_y - 3.0 && py <= tag_y + 17.0) {
+                    col = mix(col, c_edge * 0.7, 0.82 * cur_gate);
+                    let on_tag_b = abs(px - (tag_x - 4.0)) < 0.9 || abs(px - (tag_x + 102.0)) < 0.9
+                        || abs(py - (tag_y - 3.0)) < 0.9 || abs(py - (tag_y + 17.0)) < 0.9;
+                    if (on_tag_b) { col = mix(col, chalk, 0.55 * cur_gate); }
+                }
+                let t_pk = draw_packed8(px, py, tag_x, tag_y, 2.0, u_w12.label_a);
+                col = mix(col, chalk, t_pk * 0.95 * cur_gate);
+            }
         }
     }
 

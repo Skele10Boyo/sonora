@@ -158,10 +158,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let col_mask = smoothstep(0.08, 0.16, local_x) * (1.0 - smoothstep(0.84, 0.92, local_x));
 
         let brec = data_buf[bi];
-        let atk_lv = clamp(safe01(brec.x) * split_ratio * 0.84, 0.015, 0.84);
-        let atk_pk = clamp(safe01(brec.y) * split_ratio * 0.84, 0.02, 0.88);
-        let sus_lv = clamp(safe01(brec.z) * 0.84, 0.015, 0.84);
-        let sus_pk = clamp(safe01(brec.w) * 0.84, 0.02, 0.88);
+        let atk_lv = clamp(safe01(brec.x) * split_ratio * 0.84, 0.0, 0.84);
+        let atk_pk = clamp(safe01(brec.y) * split_ratio * 0.84, 0.0, 0.88);
+        let sus_lv = clamp(safe01(brec.z) * 0.84, 0.0, 0.84);
+        let sus_pk = clamp(safe01(brec.w) * 0.84, 0.0, 0.88);
 
         if (py < y_zero) {
             let v_up = (y_zero - py) / max(half_h, 1.0);

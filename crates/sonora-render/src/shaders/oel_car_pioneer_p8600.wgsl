@@ -184,11 +184,20 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (gid.x >= dims.x || gid.y >= dims.y) { return; }
 
     // Exact 4x4 texels per logical OEL pixel -> razor-sharp 256x64 matrix with 1px dark gutter
-    let sub = gid.xy % vec2<u32>(4u, 4u);
-    let oel = vec2<i32>(gid.xy / vec2<u32>(4u, 4u));
+    let _fw = max(f32(dims.x), 1.0);
+    let _fh = max(f32(dims.y), 1.0);
+    let _u_sc = min(_fw / 256.0, _fh / 64.0);
+    let fx_oel = (f32(gid.x) + 0.5 - 0.5 * _fw) / _u_sc + 128.0;
+    let fy_oel = (f32(gid.y) + 0.5 - 0.5 * _fh) / _u_sc + 32.0;
+    if (fx_oel < 0.0 || fx_oel >= 256.0 || fy_oel < 0.0 || fy_oel >= 64.0) {
+        textureStore(t_out, vec2<i32>(gid.xy), vec4<f32>(vec3<f32>(0.0012, 0.0020, 0.0034), 1.0));
+        return;
+    }
+    let _oel_d = length((fract(vec2<f32>(fx_oel, fy_oel)) - vec2<f32>(0.5)) * _u_sc) - _u_sc * 0.37;
+    let oel = vec2<i32>(i32(floor(fx_oel)), i32(floor(fy_oel)));
     let ox = oel.x;
     let oy = oel.y;
-    let gutter = select(0.03, 1.0, sub.x < 3u && sub.y < 3u);
+    let gutter = mix(0.04, 1.0, 1.0 - smoothstep(-0.60, 0.60, _oel_d));
 
     // Optical pitch-black OEL glass substrate
     let bg = vec3<f32>(0.0012, 0.0020, 0.0034);
@@ -202,13 +211,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // Animated OEL perspective horizon grid & harmonic wave ribbons (driven by beat phase & CQT)
     let anim_t = u_oel.anim.x;
     let beat_p = u_audio.tempo_and_pulse.y;
+    let _p86_e = smoothstep(0.002, 0.025, u_oel.status_b.z + u_oel.status_b.w);
     let horizon_y = 24;
     if (oy >= 11 && oy <= 39) {
         if (oy == horizon_y) {
             col = oel_cyan * 0.52;
         } else if (oy > horizon_y) {
             let dy = f32(oy - horizon_y);
-            let depth_phase = fract(28.0 / (dy + 2.0) - anim_t * 1.15 - beat_p * 0.5);
+            let depth_phase = fract(28.0 / (dy + 2.0) - anim_t * 1.15 * _p86_e - beat_p * 0.5 * _p86_e);
             let rung = depth_phase < 0.16;
             let cx_f = f32(ox - 128);
             let persp_x = abs(fract((cx_f / (dy + 6.0)) * 0.85 + 0.5) - 0.5);
@@ -231,13 +241,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let w_idx = clamp(ox * 2, 0, 511);
         let wave_v = safe_fin(textureLoad(t_audio_data, vec2<i32>(w_idx, 2), 0).r);
 
-        let ribbon_a_y = 20 - i32(round(sin(f32(ox) * 0.068 + anim_t * 2.1 + beat_p * 6.283) * 4.5 + cqt_v * 6.5));
-        let ribbon_b_y = 24 - i32(round(cos(f32(ox) * 0.052 - anim_t * 1.7) * 3.5 + wave_v * 8.0));
-        if (oy == ribbon_a_y) {
-            col = oel_cyan * 1.45;
-        }
-        if (oy == ribbon_b_y) {
-            col = oel_amber * 1.55;
+        let _rib_gate = smoothstep(0.002, 0.025, cqt_v + abs(wave_v) + u_oel.status_b.z + u_oel.status_b.w);
+        if (_rib_gate > 0.005) {
+            let ribbon_a_y = 20 - i32(round(sin(f32(ox) * 0.068 + anim_t * 2.1 + beat_p * 6.283) * 4.5 * _rib_gate + cqt_v * 6.5));
+            let ribbon_b_y = 24 - i32(round(cos(f32(ox) * 0.052 - anim_t * 1.7) * 3.5 * _rib_gate + wave_v * 8.0));
+            if (oy == ribbon_a_y) {
+                col = mix(col, oel_cyan * 1.45, _rib_gate);
+            }
+            if (oy == ribbon_b_y) {
+                col = mix(col, oel_amber * 1.55, _rib_gate);
+            }
         }
     }
 
@@ -279,12 +292,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let band = ox / 16;
         let col_x = ox % 16;
         if (band >= 0 && band < 16 && col_x >= 1 && col_x <= 13) {
-            let lv = clamp(read32(u_oel.levels_32, band), 0.05, 1.0);
+            let lv = clamp(read32(u_oel.levels_32, band), 0.0, 1.0);
             let pk = clamp(max(read32(u_oel.peaks_32, band), lv), lv, 1.0);
             let row_up = 61 - oy; // 0..41
             let max_rows = 41;
-            let bar_rows = clamp(i32(round(lv * f32(max_rows))), 2, max_rows);
-            let peak_row = clamp(i32(round(pk * f32(max_rows))), bar_rows, max_rows);
+            let bar_rows = select(0, clamp(i32(round(lv * f32(max_rows))), 1, max_rows), lv > 0.004);
+            let peak_row = select(-1, clamp(i32(round(pk * f32(max_rows))), bar_rows, max_rows), pk > 0.004);
 
             // Crisp 2-row segmented OEL brick (lit on row_up % 3 != 2)
             let is_brick_row = (row_up % 3) != 2;
@@ -292,7 +305,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             let bar_col = select(oel_cyan * 2.40, oel_amber * 2.75, h_frac > 0.62);
             let bar_edge = select(oel_ice * 2.65, oel_hot * 2.95, h_frac > 0.62);
 
-            if (row_up == peak_row) {
+            if (peak_row >= 0 && row_up == peak_row) {
                 // Floating 1-OEL-pixel amber peak-hold bar
                 col = oel_amber * 3.10;
             } else if (row_up <= bar_rows && is_brick_row) {

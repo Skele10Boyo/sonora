@@ -243,8 +243,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let dims = textureDimensions(t_out);
     if (gid.x >= dims.x || gid.y >= dims.y) { return; }
 
-    let px = f32(gid.x);
-    let py = f32(gid.y);
+    let _fw = max(f32(dims.x), 1.0);
+    let _fh = max(f32(dims.y), 1.0);
+    let _u_sc = min(_fw / 1024.0, _fh / 1024.0);
+    let px = (f32(gid.x) + 0.5 - 0.5 * _fw) / _u_sc + 512.0;
+    let py = (f32(gid.y) + 0.5 - 0.5 * _fh) / _u_sc + 512.0;
+    if (px < 0.0 || px >= 1024.0 || py < 0.0 || py >= 1024.0) {
+        let _mg = select(1.0, 0.92, ((gid.x + (gid.y & 2u)) & 3u) == 0u || (gid.y & 3u) == 0u);
+        textureStore(t_out, vec2<i32>(gid.xy), vec4<f32>(vec3<f32>(0.003, 0.006, 0.009) * _mg, 1.0));
+        return;
+    }
     let p = vec2<f32>((px - 512.0) / 512.0, (py - 512.0) / 512.0);
     let rad = length(p);
 

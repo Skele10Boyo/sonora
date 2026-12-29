@@ -107,7 +107,7 @@ fn compute_ghost_target_height(
     let tilt_gain = 10.0_f32.powf((SPECTRAL_TILT_DB_PER_OCT * (freq_hz / 1000.0).log2()) / 20.0);
     let ref_db = anchor_db + interp_ref_rel_db(&ghost.ref_rel_db_64, u01);
     let ref_lin = ((ref_db + 90.0) / 90.0).clamp(0.0, 1.0) * tilt_gain;
-    ref_lin.clamp(0.06, 0.98)
+    ref_lin.clamp(0.0, 0.98)
 }
 
 /// Modular `DisplayProvider` hosting the 4 Wave 20 Physical-Optics & Electro-Fluidic consoles.
@@ -223,6 +223,9 @@ impl DisplayProvider for Wave20PhysicalOpticsProvider {
 
 pub struct Wave20PhysicalOpticsController {
     kind: HardwareDisplayKind,
+    width: u32,
+    height: u32,
+    bgl: wgpu::BindGroupLayout,
     pipeline: wgpu::ComputePipeline,
     _tex: wgpu::Texture,
     view: wgpu::TextureView,
@@ -242,6 +245,7 @@ pub struct Wave20PhysicalOpticsController {
     ghost_ref: GhostTonalComparison,
     last_frame_seq: Option<u64>,
     time_sec: f32,
+    silence_sec: f32,
     mean_energy: f32,
     master_volume_norm: f32,
     dsp_bypass: bool,
@@ -319,6 +323,9 @@ impl Wave20PhysicalOpticsController {
         let _ = BEZEL_SAFE_INSET_PX;
 
         Self {
+            width: W20_DISP_W,
+            height: W20_DISP_H,
+            bgl: bgl.clone(),
             kind,
             pipeline,
             _tex: tex,
@@ -328,8 +335,8 @@ impl Wave20PhysicalOpticsController {
             bg,
             vram_bytes,
             params: Self::default_params(kind),
-            live_level: [0.05; 48],
-            peak_level: [0.08; 48],
+            live_level: [0.0; 48],
+            peak_level: [0.0; 48],
             velocity_or_theta: [0.0; 48],
             hold_timers: [0.0; 48],
             em84_level: [0.1; 4],
@@ -340,6 +347,7 @@ impl Wave20PhysicalOpticsController {
             },
             last_frame_seq: None,
             time_sec: 0.0,
+            silence_sec: 0.0,
             mean_energy: 0.0,
             master_volume_norm: 0.72,
             dsp_bypass: true,
@@ -376,7 +384,24 @@ impl DisplayController for Wave20PhysicalOpticsController {
         let is_frozen = self.last_frame_seq == Some(snap.frame_seq);
         let dt = if is_frozen { 0.0 } else { dt_raw };
         self.last_frame_seq = Some(snap.frame_seq);
-        self.time_sec += dt;
+        let _t_scale = 1.0 - ((self.silence_sec - 0.08) / 0.18).clamp(0.0, 1.0);
+        self.time_sec += dt * _t_scale;
+        if crate::displays::controller::is_snapshot_silent(snap) {
+            self.silence_sec += dt;
+        } else {
+            self.silence_sec = 0.0;
+        }
+        if self.silence_sec > 0.10 {
+            let damp = (-dt / 0.040).exp();
+            crate::displays::controller::damp_slice_f32(&mut self.live_level, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.peak_level, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.velocity_or_theta, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.hold_timers, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.em84_level, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.em84_peak, damp);
+            self.mean_energy *= damp;
+            if self.mean_energy < 1.0e-4 { self.mean_energy = 0.0; }
+        }
 
         let n_bands = self.active_band_count();
         let fast_tr = fin0(snap.fast_transient).clamp(0.0, 1.0);
@@ -465,7 +490,7 @@ impl DisplayController for Wave20PhysicalOpticsController {
                         self.live_level[i] = if raw >= prev {
                             prev + (raw - prev) * 0.65
                         } else {
-                            prev + (raw - prev) * decay_k.clamp(0.04, 0.90)
+                            prev + (raw - prev) * decay_k.clamp(0.0, 0.90)
                         };
                         if self.live_level[i] >= self.peak_level[i] {
                             self.peak_level[i] = self.live_level[i];
@@ -506,7 +531,7 @@ impl DisplayController for Wave20PhysicalOpticsController {
                 p = p.max(self.peak_level[k]);
             }
             let cnt = (lim.saturating_sub(a.min(lim))).max(1) as f32;
-            let lvl = ((s / cnt) * 1.15 + 0.12 * fast_tr).clamp(0.04, 1.0);
+            let lvl = ((s / cnt) * 1.15 + 0.12 * fast_tr).clamp(0.0, 1.0);
             if is_jump {
                 self.em84_level[ti] = lvl;
                 self.em84_peak[ti] = p.max(lvl);
@@ -555,11 +580,48 @@ impl DisplayController for Wave20PhysicalOpticsController {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &audio_group0.bind_group, &[]);
         pass.set_bind_group(1, &self.bg, &[]);
-        pass.dispatch_workgroups(W20_DISP_W.div_ceil(16), W20_DISP_H.div_ceil(16), 1);
+        pass.dispatch_workgroups(self.width.div_ceil(16), self.height.div_ceil(16), 1);
     }
 
     fn display_view(&self) -> &wgpu::TextureView {
         &self.view
+    }
+
+    fn ensure_resolution(&mut self, device: &wgpu::Device, width: u32, height: u32) -> i64 {
+        let w = width.max(320);
+        let h = height.max(200);
+        if self.width == w && self.height == h {
+            return 0;
+        }
+        let old_bytes = (self.width as u64) * (self.height as u64) * 8;
+        let (tex, view, new_bytes) =
+            crate::displays::controller::create_display_target(device, "sonora_wave20_native", w, h);
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("sonora_wave20_native_bg"),
+            layout: &self.bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: self.uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: self.state_buf.as_entire_binding(),
+                },
+            ],
+        });
+        self._tex = tex;
+        self.view = view;
+        self.bg = bg;
+        self.width = w;
+        self.height = h;
+        let delta = new_bytes as i64 - old_bytes as i64;
+        self.vram_bytes = (self.vram_bytes as i64 + delta).max(0) as u64;
+        delta
     }
 
     fn active_vram_bytes(&self) -> u64 {

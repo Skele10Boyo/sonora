@@ -179,9 +179,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
         let rec = data_buf[bi];
         let rec_n = data_buf[min(bi + 1u, HALF_BANDS - 1u)];
-        let lv = clamp(safe01(select(rec.y, rec.x, is_left)) * 0.84 * halo_gain, 0.02, 0.84);
-        let pk = clamp(safe01(select(rec.w, rec.z, is_left)) * 0.84 * halo_gain, 0.02, 0.86);
-        let pk_n = clamp(safe01(select(rec_n.w, rec_n.z, is_left)) * 0.84 * halo_gain, 0.02, 0.86);
+        let lv = clamp(safe01(select(rec.y, rec.x, is_left)) * 0.84 * halo_gain, 0.0, 0.84);
+        let pk = clamp(safe01(select(rec.w, rec.z, is_left)) * 0.84 * halo_gain, 0.0, 0.86);
+        let pk_n = clamp(safe01(select(rec_n.w, rec_n.z, is_left)) * 0.84 * halo_gain, 0.0, 0.86);
 
         let r_tip = r_base + lv * (r_max - r_base);
         if (rad >= r_base && rad <= r_tip) {

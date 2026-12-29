@@ -376,11 +376,20 @@ fn eval_eq_spline(u_s: f32) -> f32 {
 
 @compute @workgroup_size(16, 16, 1)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let px = i32(gid.x);
-    let py = i32(gid.y);
-    if (px >= 1280 || py >= 512) {
+    let dims = textureDimensions(t_out);
+    if (gid.x >= dims.x || gid.y >= dims.y) { return; }
+    let _fw = max(f32(dims.x), 1.0);
+    let _fh = max(f32(dims.y), 1.0);
+    let _u_sc = min(_fw / 1280.0, _fh / 512.0);
+    let _fx_log = (f32(gid.x) + 0.5 - 0.5 * _fw) / _u_sc + 640.0;
+    let _fy_log = (f32(gid.y) + 0.5 - 0.5 * _fh) / _u_sc + 256.0;
+    if (_fx_log < 0.0 || _fx_log >= 1280.0 || _fy_log < 0.0 || _fy_log >= 512.0) {
+        let _mg = select(1.0, 0.90, ((gid.x + (gid.y & 2u)) & 3u) == 0u || (gid.y & 3u) == 0u);
+        textureStore(t_out, vec2<i32>(gid.xy), vec4<f32>(vec3<f32>(0.004, 0.008, 0.014) * _mg, 1.0));
         return;
     }
+    let px = i32(floor(_fx_log));
+    let py = i32(floor(_fy_log));
 
     // Authentic Polyphony Digital / BNR34 MFD palette (deep anthracite TFT + amber-gold + white + ruby)
     let c_bg = vec3<f32>(0.011, 0.015, 0.024);       // #0c1016 deep gunmetal TFT substrate
@@ -389,7 +398,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let c_amber = vec3<f32>(1.180, 0.720, 0.095);    // #ffb824 Polyphony amber-gold
     let c_white = vec3<f32>(0.980, 0.990, 1.020);    // stencil white
     let c_ruby = vec3<f32>(1.380, 0.095, 0.145);     // #ff2438 Nismo ruby peak-hold tick
-    let scanline = select(1.0, 0.93, (py % 2) == 1);
+    let scanline = select(1.0, 0.94, (gid.y & 1u) == 1u);
 
     var col = c_bg;
     let dbfb_on = u_w8.status_a.x > 0.5;
@@ -473,7 +482,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
         // Minor horizontal grid lines
         if (px >= 92 && px <= 804 && py >= 98 && py <= 426) {
-            if (((py - 98) % 41) == 0 && ((px % 6) < 3)) {
+            if (((py - 98) % 41) == 0 && (fract(_fx_log / 6.0) < 0.5)) {
                 col = max(col, c_grid * 0.42);
             }
             // Vertical band guide ticks
@@ -659,5 +668,5 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     let safe_col = clamp(max(col * scanline, vec3<f32>(0.0)), vec3<f32>(0.0), vec3<f32>(4.0));
     let opt_col = apply_cohort_b_optics(safe_col, gid, textureDimensions(t_out), u_w8.tuning, true, 0);
-    textureStore(t_out, vec2<i32>(px, py), vec4<f32>(opt_col, 1.0));
+    textureStore(t_out, vec2<i32>(i32(gid.x), i32(gid.y)), vec4<f32>(opt_col, 1.0));
 }

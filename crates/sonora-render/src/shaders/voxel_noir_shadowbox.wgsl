@@ -135,9 +135,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
         let st = band_buf[bi];
         let hist = band_buf[32 + bi];
-        let base_lvl = clamp(safe_fin(st.x), 0.04, 1.0);
+        let base_lvl = clamp(safe_fin(st.x), 0.0, 1.0);
         let row_lvl = select(
-            select(clamp(safe_fin(hist.y) * 0.88 + base_lvl * 0.22, 0.05, 0.96), clamp(safe_fin(hist.x) * 0.94 + base_lvl * 0.14, 0.05, 0.96), row_idx == 1),
+            select(clamp(safe_fin(hist.y) * 0.88 + base_lvl * 0.22, 0.0, 0.96), clamp(safe_fin(hist.x) * 0.94 + base_lvl * 0.14, 0.0, 0.96), row_idx == 1),
             base_lvl,
             row_idx == 0,
         );
@@ -198,7 +198,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // Floating 3D neon-vermilion linear staple cap brackets (`┌───┐`) above every front-tier column peak
     for (var bi: i32 = 0; bi < N_BANDS; bi = bi + 1) {
         let st = band_buf[bi];
-        let pk_lvl = clamp(safe_fin(st.y), 0.08, 1.0);
+        let pk_lvl = clamp(safe_fin(st.y), 0.0, 1.0);
+        if (pk_lvl <= 0.004) { continue; }
         let z_b = z_front - 0.5 * row_d;
         let x_ctr = -x_half + (f32(bi) + 0.5) * band_w;
         let half_bw = band_w * 0.36;
@@ -219,7 +220,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // Ghost Reference curve overlay when Ctrl+R active
     if (ghost_on) {
         let bg = clamp(i32(floor(ux * f32(N_BANDS))), 0, N_BANDS - 1);
-        let ref_y = clamp(safe_fin(band_buf[bg].w), 0.06, 0.96) * PLOT_HEADROOM_CAP;
+        let ref_y = clamp(safe_fin(band_buf[bg].w), 0.0, 0.96) * PLOT_HEADROOM_CAP;
         col += c_ice * exp(-abs(uy - ref_y) * 140.0) * 0.58;
     }
 

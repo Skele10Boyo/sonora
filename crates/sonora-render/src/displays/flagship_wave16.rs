@@ -368,6 +368,9 @@ impl DisplayProvider for Wave16FlagshipProvider {
         let _ = BEZEL_SAFE_INSET_PX;
         Box::new(Wave16FlagshipController {
             kind,
+            width: W16_DISP_W,
+            height: W16_DISP_H,
+            bgl: self.bgl.clone(),
             pipeline: self.pipeline_for(kind),
             _tex: tex,
             view,
@@ -376,6 +379,7 @@ impl DisplayProvider for Wave16FlagshipProvider {
             bind_group,
             vram_bytes,
             time_sec: 0.0,
+            silence_sec: 0.0,
             master_volume_norm: 0.5,
             hold_toggle: false,
             mode_toggle: false,
@@ -407,7 +411,7 @@ impl DisplayProvider for Wave16FlagshipProvider {
             peak_r: [0.0; BANDS_64],
             timer_l: [0.0; BANDS_64],
             timer_r: [0.0; BANDS_64],
-            rt60_est: [0.85; BANDS_30],
+            rt60_est: [0.0; BANDS_30],
             mem_ref_30,
             servo_l: [0.5; BANDS_16],
             servo_r: [0.5; BANDS_16],
@@ -423,6 +427,9 @@ impl DisplayProvider for Wave16FlagshipProvider {
 
 pub struct Wave16FlagshipController {
     kind: HardwareDisplayKind,
+    width: u32,
+    height: u32,
+    bgl: wgpu::BindGroupLayout,
     pipeline: wgpu::ComputePipeline,
     _tex: wgpu::Texture,
     view: wgpu::TextureView,
@@ -431,6 +438,7 @@ pub struct Wave16FlagshipController {
     bind_group: wgpu::BindGroup,
     vram_bytes: u64,
     time_sec: f32,
+    silence_sec: f32,
     master_volume_norm: f32,
     hold_toggle: bool,
     mode_toggle: bool,
@@ -607,7 +615,7 @@ impl Wave16FlagshipController {
             let comp_norm = (comp_db + 12.0) / 24.0;
 
             let mut target_l = comp_norm;
-            let mut target_r = (comp_norm + (self.smooth_r[bi] - self.smooth_l[bi]) * 0.25).clamp(0.05, 0.95);
+            let mut target_r = (comp_norm + (self.smooth_r[bi] - self.smooth_l[bi]) * 0.25).clamp(0.0, 0.95);
             if let Some(sc) = scene.as_deref() {
                 if let Some(fi) = (0..8usize).find(|&i| (i * 15) / 7 == bi) {
                     if let Some(mv) = sc.control_manual_value(&format!("Fader_L{fi}")) {
@@ -721,7 +729,7 @@ impl Wave16FlagshipController {
             let c0 = (cf.floor() as usize).min(11);
             let c1 = (c0 + 1).min(11);
             let eq_db = curve[c0] + (curve[c1] - curve[c0]) * (cf - c0 as f32);
-            let eqp = (self.smooth_l[bi] + (eq_db / 24.0) * 0.55).clamp(0.02, 0.98);
+            let eqp = (self.smooth_l[bi] + (eq_db / 24.0) * 0.55).clamp(0.0, 0.98);
             avg += self.smooth_l[bi];
             max_eq_db = max_eq_db.max(eq_db.abs());
             self.gpu_buf[bi] = [self.smooth_l[bi], self.peak_l[bi], eqp, e];
@@ -800,7 +808,9 @@ impl Wave16FlagshipController {
                 self.hold_toggle,
             );
             let inst_rt60 = estimate_rt60_sec(prev.max(0.02), self.smooth_l[bi].max(0.02), dt);
-            let target_rt = if self.dn60_ballistics == 2 {
+            let target_rt = if self.peak_l[bi] < 0.004 && self.smooth_l[bi] < 0.004 {
+                0.0
+            } else if self.dn60_ballistics == 2 {
                 (inst_rt60 * 0.65 + (0.62 + 0.52 * (1.0 - u)) * 0.35).clamp(0.2, 3.0)
             } else {
                 (0.45 + 1.15 * self.peak_l[bi] * (1.0 - u * 0.38)).clamp(0.2, 3.0)
@@ -933,17 +943,17 @@ impl Wave16FlagshipController {
             let wave_l = (ang.cos().max(0.0)) * self.smooth_l[si];
             let wave_r = ((-ang.cos()).max(0.0)) * self.smooth_r[si];
             let az_m = (0.28 + 0.72 * (wave_l + wave_r + 0.35 * self.smooth_l[(si * 3) % 32]))
-                .clamp(0.08, 1.0);
+                .clamp(0.0, 1.0);
             let cqt_i = (si * 84 / 32).min(83);
-            let hm = (0.22 + 0.78 * fin0(snap.cqt_harmonic_84[cqt_i]) + 0.16 * beat_p).clamp(0.10, 1.0);
+            let hm = (fin0(snap.cqt_harmonic_84[cqt_i]) + 0.16 * beat_p).clamp(0.0, 1.0);
             self.gpu_buf[32 + si] = [az_m, hm, sub_corr, beat_p];
         }
 
         // Articulate physical opposing acoustic wing hoods on Sony Rolly studio core
         let wing_l_tgt = (0.12 + (side_rms * 2.1 + mid_rms * 0.55) * self.rolly_wing_gain)
-            .clamp(0.08, 0.92);
+            .clamp(0.0, 0.92);
         let wing_r_tgt = (0.12 + (side_rms * 2.1 + mid_rms * 0.55 + beat_p * 0.18) * self.rolly_wing_gain)
-            .clamp(0.08, 0.92);
+            .clamp(0.0, 0.92);
         let wa = 1.0 - (-dt * 10.0).exp();
         self.wing_angle_l += (wing_l_tgt - self.wing_angle_l) * wa;
         self.wing_angle_r += (wing_r_tgt - self.wing_angle_r) * wa;
@@ -1003,7 +1013,28 @@ impl DisplayController for Wave16FlagshipController {
         dt_sec: f32,
     ) {
         let dt = dt_sec.clamp(0.001, 0.1);
-        self.time_sec += dt;
+        let _t_scale = 1.0 - ((self.silence_sec - 0.08) / 0.18).clamp(0.0, 1.0);
+        self.time_sec += dt * _t_scale;
+        if crate::displays::controller::is_snapshot_silent(snap) {
+            self.silence_sec += dt;
+        } else {
+            self.silence_sec = 0.0;
+        }
+        if self.silence_sec > 0.10 {
+            let damp = (-dt / 0.040).exp();
+            crate::displays::controller::damp_slice_f32(&mut self.smooth_l, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.smooth_r, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.peak_l, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.peak_r, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.timer_l, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.timer_r, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.rt60_est, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.servo_l, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.servo_r, damp);
+            for row in &mut self.sono_rows { crate::displays::controller::damp_slice_f32(row, damp); }
+            self.wing_angle_l *= damp; if self.wing_angle_l.abs() < 1.0e-4 { self.wing_angle_l = 0.0; }
+            self.wing_angle_r *= damp; if self.wing_angle_r.abs() < 1.0e-4 { self.wing_angle_r = 0.0; }
+        }
 
         let u = match self.kind {
             HardwareDisplayKind::SonyUp897Thermal => self.update_up897(dt, snap),
@@ -1024,11 +1055,48 @@ impl DisplayController for Wave16FlagshipController {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &audio_group0.bind_group, &[]);
         pass.set_bind_group(1, &self.bind_group, &[]);
-        pass.dispatch_workgroups(W16_DISP_W.div_ceil(16), W16_DISP_H.div_ceil(16), 1);
+        pass.dispatch_workgroups(self.width.div_ceil(16), self.height.div_ceil(16), 1);
     }
 
     fn display_view(&self) -> &wgpu::TextureView {
         &self.view
+    }
+
+    fn ensure_resolution(&mut self, device: &wgpu::Device, width: u32, height: u32) -> i64 {
+        let w = width.max(320);
+        let h = height.max(200);
+        if self.width == w && self.height == h {
+            return 0;
+        }
+        let old_bytes = (self.width as u64) * (self.height as u64) * 8;
+        let (tex, view, new_bytes) =
+            crate::displays::controller::create_display_target(device, "sonora_wave16_native", w, h);
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("sonora_wave16_native_bg"),
+            layout: &self.bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: self.uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: self.data_buf.as_entire_binding(),
+                },
+            ],
+        });
+        self._tex = tex;
+        self.view = view;
+        self.bind_group = bg;
+        self.width = w;
+        self.height = h;
+        let delta = new_bytes as i64 - old_bytes as i64;
+        self.vram_bytes = (self.vram_bytes as i64 + delta).max(0) as u64;
+        delta
     }
 
     fn active_vram_bytes(&self) -> u64 {

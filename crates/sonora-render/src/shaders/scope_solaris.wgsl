@@ -164,9 +164,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
         let rec = data_buf[bi];
         let rec_n = data_buf[min(bi + 1u, HALF_BANDS - 1u)];
-        let lv = clamp(safe01(select(rec.y, rec.x, is_left)) * 0.84 * flare_gain, 0.02, 0.86);
-        let pk = clamp(safe01(select(rec.w, rec.z, is_left)) * 0.84 * flare_gain, 0.02, 0.88);
-        let pk_n = clamp(safe01(select(rec_n.w, rec_n.z, is_left)) * 0.84 * flare_gain, 0.02, 0.88);
+        let lv = clamp(safe01(select(rec.y, rec.x, is_left)) * 0.84 * flare_gain, 0.0, 0.86);
+        let pk = clamp(safe01(select(rec.w, rec.z, is_left)) * 0.84 * flare_gain, 0.0, 0.88);
+        let pk_n = clamp(safe01(select(rec_n.w, rec_n.z, is_left)) * 0.84 * flare_gain, 0.0, 0.88);
 
         let prom_len = lv * (r_prom_max - r_eclipse);
         let r_tip = r_eclipse + prom_len;

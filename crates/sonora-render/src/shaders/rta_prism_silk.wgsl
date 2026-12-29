@@ -134,12 +134,16 @@ fn cauchy_tint(u: f32, shift: f32) -> vec3<f32> {
 }
 
 fn silk_eval(u: f32, y_rel: f32, amp: f32, phase: f32, width: f32, tint: vec3<f32>) -> vec4<f32> {
-    let wave = 0.032 * sin(u * 14.0 + phase) + 0.016 * cos(u * 29.0 - phase * 1.4);
-    let ridge = clamp(0.12 + amp * 0.76 + wave, 0.04, 0.96);
+    let gate = smoothstep(0.002, 0.025, amp);
+    if (gate <= 0.0001) {
+        return vec4<f32>(0.0);
+    }
+    let wave = (0.032 * sin(u * 14.0 + phase) + 0.016 * cos(u * 29.0 - phase * 1.4)) * gate;
+    let ridge = clamp(amp * 0.88 + wave, 0.0, 0.96);
     let dist = abs(y_rel - ridge);
-    let fold_line = exp(-dist * dist / (width * width * 0.06));
-    let veil = select(0.0, exp(-(ridge - y_rel) * 5.2) * (0.28 + 0.35 * amp), y_rel < ridge);
-    let rim = exp(-dist * 72.0);
+    let fold_line = exp(-dist * dist / (width * width * 0.06)) * gate;
+    let veil = select(0.0, exp(-(ridge - y_rel) * 5.2) * (0.28 + 0.35 * amp) * gate, y_rel < ridge);
+    let rim = exp(-dist * 72.0) * gate;
     return vec4<f32>(tint * (veil * 0.52 + fold_line * 1.15 + rim * 0.85), fold_line + rim * 0.55);
 }
 
@@ -189,8 +193,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         if (is_refl) {
             y_rel = (py - floor_y) / max(y_bot - floor_y, 1.0) * 0.92;
             refl_atten = (1.0 - y_rel * 0.85) * 0.42 * bloom_gain;
-            // Subtle mirror ripple across vitrine floor
-            y_rel += 0.008 * sin(u * 38.0 + t_sec * 2.1);
+            // Mirror ripple scaled strictly by live audio energy
+            let sil_e = smoothstep(0.002, 0.030, safe01(u_audio.spectral_energy.x) + safe01(u_audio.ballistics.x));
+            y_rel += 0.008 * sin(u * 38.0 + t_sec * 2.1) * sil_e;
         }
 
         // Cauchy RGB chromatic spread around center sample

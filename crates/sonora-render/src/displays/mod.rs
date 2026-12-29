@@ -92,6 +92,7 @@ const PEAK_DECAY_PER_SEC: f32 = 0.55;
 /// `oel_compute`, `crt_compute`) into an `Rgba16Float` texture bound onto `Display_*` `.glb` meshes.
 pub struct HardwareDisplayCompute {
     bgl_out: wgpu::BindGroupLayout,
+    bgl_vfd_str: wgpu::BindGroupLayout,
     vfd_pipeline: wgpu::ComputePipeline,
     vfd_str_pipeline: wgpu::ComputePipeline,
     oel_pipeline: wgpu::ComputePipeline,
@@ -101,9 +102,13 @@ pub struct HardwareDisplayCompute {
     bg_vfd: wgpu::BindGroup,
     bg_vfd_str: wgpu::BindGroup,
     vfd_overlay_buf: wgpu::Buffer,
+    vfd_w: u32,
+    vfd_h: u32,
     tex_crt: wgpu::Texture,
     pub view_crt: wgpu::TextureView,
     bg_crt: wgpu::BindGroup,
+    crt_w: u32,
+    crt_h: u32,
     pub peak_levels: [f32; 7],
     pub peak_hold_timers: [f32; 7],
     pub eq_targets_norm: [f32; 7],
@@ -113,6 +118,7 @@ pub struct HardwareDisplayCompute {
     pub dsp_bypass: bool,
     pub vfd_str_tuning: [f32; 3],
     pub vfd_str_energy: f32,
+    silence_sec: f32,
     pub vram_bytes: u64,
 }
 
@@ -242,6 +248,7 @@ impl HardwareDisplayCompute {
 
         Self {
             bgl_out,
+            bgl_vfd_str,
             vfd_pipeline,
             vfd_str_pipeline,
             oel_pipeline,
@@ -251,9 +258,13 @@ impl HardwareDisplayCompute {
             bg_vfd,
             bg_vfd_str,
             vfd_overlay_buf,
+            vfd_w: DISP_W_VFD,
+            vfd_h: DISP_H_VFD,
             tex_crt,
             view_crt,
             bg_crt,
+            crt_w: DISP_W_VFD,
+            crt_h: DISP_H_CRT,
             peak_levels: [0.0; 7],
             peak_hold_timers: [0.0; 7],
             eq_targets_norm: [0.0; 7],
@@ -263,8 +274,110 @@ impl HardwareDisplayCompute {
             dsp_bypass: true,
             vfd_str_tuning: [0.38, 0.55, 0.35],
             vfd_str_energy: 0.0,
+            silence_sec: 0.0,
             vram_bytes,
         }
+    }
+
+    pub fn ensure_resolution_for_kind(
+        &mut self,
+        device: &wgpu::Device,
+        kind: HardwareDisplayKind,
+        width: u32,
+        height: u32,
+    ) -> i64 {
+        let w = width.max(320);
+        let h = height.max(200);
+        match kind {
+            HardwareDisplayKind::CrtPhosphorScope => {
+                if self.crt_w == w && self.crt_h == h {
+                    return 0;
+                }
+                let old_bytes = (self.crt_w as u64) * (self.crt_h as u64) * 8;
+                let (tex, view, new_bytes) =
+                    controller::create_display_target(device, "sonora_display_crt_native", w, h);
+                let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("sonora_display_crt_bg_native"),
+                    layout: &self.bgl_out,
+                    entries: &[wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&view),
+                    }],
+                });
+                self.tex_crt = tex;
+                self.view_crt = view;
+                self.bg_crt = bg;
+                self.crt_w = w;
+                self.crt_h = h;
+                let delta = new_bytes as i64 - old_bytes as i64;
+                self.vram_bytes = (self.vram_bytes as i64 + delta).max(0) as u64;
+                delta
+            }
+            HardwareDisplayKind::VfdCyanCoral
+            | HardwareDisplayKind::VfdStrD2020
+            | HardwareDisplayKind::OelDotMatrix => {
+                if self.vfd_w == w && self.vfd_h == h {
+                    return 0;
+                }
+                let old_bytes = (self.vfd_w as u64) * (self.vfd_h as u64) * 8;
+                let (tex, view, new_bytes) =
+                    controller::create_display_target(device, "sonora_display_vfd_native", w, h);
+                let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("sonora_display_vfd_bg_native"),
+                    layout: &self.bgl_out,
+                    entries: &[wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&view),
+                    }],
+                });
+                let bg_str = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("sonora_vfd_str_bg_native"),
+                    layout: &self.bgl_vfd_str,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(&view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: self.vfd_overlay_buf.as_entire_binding(),
+                        },
+                    ],
+                });
+                self.tex_vfd = tex;
+                self.view_vfd = view;
+                self.bg_vfd = bg;
+                self.bg_vfd_str = bg_str;
+                self.vfd_w = w;
+                self.vfd_h = h;
+                let delta = new_bytes as i64 - old_bytes as i64;
+                self.vram_bytes = (self.vram_bytes as i64 + delta).max(0) as u64;
+                delta
+            }
+            _ => 0,
+        }
+    }
+
+    /// Shrinks shared display targets back to their compact default sizes when unloading presets.
+    pub fn reset_default_resolutions(&mut self, device: &wgpu::Device) -> i64 {
+        let mut delta = 0i64;
+        if self.vfd_w != DISP_W_VFD || self.vfd_h != DISP_H_VFD {
+            delta += self.ensure_resolution_for_kind(
+                device,
+                HardwareDisplayKind::VfdStrD2020,
+                DISP_W_VFD,
+                DISP_H_VFD,
+            );
+        }
+        if self.crt_w != DISP_W_VFD || self.crt_h != DISP_H_CRT {
+            delta += self.ensure_resolution_for_kind(
+                device,
+                HardwareDisplayKind::CrtPhosphorScope,
+                DISP_W_VFD,
+                DISP_H_CRT,
+            );
+        }
+        delta
     }
 
     pub fn reset_vfd_str_params(&mut self) {
@@ -290,6 +403,13 @@ impl HardwareDisplayCompute {
             ("graticule_exc".into(), self.vfd_str_tuning[1]),
             ("anode_mesh".into(), self.vfd_str_tuning[2]),
         ]
+    }
+
+    pub fn reset_state(&mut self) {
+        self.peak_levels = [0.0; 7];
+        self.peak_hold_timers = [0.0; 7];
+        self.vfd_str_energy = 0.0;
+        self.silence_sec = 0.0;
     }
 
     pub fn diegetic_bounce(&self) -> DiegeticBounceLight {
@@ -322,6 +442,11 @@ impl HardwareDisplayCompute {
 
     pub fn update_vfd_str_uniform(&mut self, queue: &wgpu::Queue, snap: &AudioFrameSnapshot, dt_sec: f32) {
         let dt = dt_sec.clamp(0.0, 0.25);
+        if controller::is_snapshot_silent(snap) {
+            self.silence_sec += dt;
+        } else {
+            self.silence_sec = 0.0;
+        }
         let mut e_sum = 0.0_f32;
         for i in 0..64 {
             let v = snap.bands_128_mid[i];
@@ -341,7 +466,7 @@ impl HardwareDisplayCompute {
             }
             let s128_i = (((b as f32 + 0.5) / 7.0) * 108.0).clamp(0.0, 127.0) as usize;
             let spec_v = fin0(snap.bands_128_mid[s128_i]);
-            let level = (band_e * 0.96).max(spec_v * 0.88).clamp(0.03, 1.0);
+            let level = (band_e * 0.96).max(spec_v * 0.88).clamp(0.0, 1.0);
 
             if level >= self.peak_levels[b] {
                 self.peak_levels[b] = level;
@@ -350,6 +475,15 @@ impl HardwareDisplayCompute {
                 self.peak_hold_timers[b] = (self.peak_hold_timers[b] - dt).max(0.0);
             } else {
                 self.peak_levels[b] = (self.peak_levels[b] - PEAK_DECAY_PER_SEC * dt).max(level);
+            }
+        }
+        if self.silence_sec > 0.10 {
+            let damp = (-dt / 0.040).exp();
+            controller::damp_slice_f32(&mut self.peak_levels, damp);
+            controller::damp_slice_f32(&mut self.peak_hold_timers, damp);
+            self.vfd_str_energy *= damp;
+            if self.vfd_str_energy < 1.0e-4 {
+                self.vfd_str_energy = 0.0;
             }
         }
 
@@ -502,16 +636,16 @@ impl HardwareDisplayCompute {
             | HardwareDisplayKind::NatureOnyxVein
             | HardwareDisplayKind::NatureBiolumBark => return,
             HardwareDisplayKind::VfdCyanCoral => {
-                (&self.vfd_pipeline, &self.bg_vfd, DISP_W_VFD, DISP_H_VFD)
+                (&self.vfd_pipeline, &self.bg_vfd, self.vfd_w, self.vfd_h)
             }
             HardwareDisplayKind::VfdStrD2020 => {
-                (&self.vfd_str_pipeline, &self.bg_vfd_str, DISP_W_VFD, DISP_H_VFD)
+                (&self.vfd_str_pipeline, &self.bg_vfd_str, self.vfd_w, self.vfd_h)
             }
             HardwareDisplayKind::OelDotMatrix => {
-                (&self.oel_pipeline, &self.bg_vfd, DISP_W_VFD, DISP_H_VFD)
+                (&self.oel_pipeline, &self.bg_vfd, self.vfd_w, self.vfd_h)
             }
             HardwareDisplayKind::CrtPhosphorScope => {
-                (&self.crt_pipeline, &self.bg_crt, DISP_W_VFD, DISP_H_CRT)
+                (&self.crt_pipeline, &self.bg_crt, self.crt_w, self.crt_h)
             }
         };
         let _ = (&self.bgl_out, &self.tex_vfd, &self.tex_crt);

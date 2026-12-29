@@ -287,8 +287,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let dims = textureDimensions(t_out);
     if (gid.x >= dims.x || gid.y >= dims.y) { return; }
 
-    let px = f32(gid.x);
-    let py = f32(gid.y);
+    let _fw = max(f32(dims.x), 1.0);
+    let _fh = max(f32(dims.y), 1.0);
+    let _u_sc = min(_fw / 1024.0, _fh / 384.0);
+    let px = (f32(gid.x) + 0.5 - 0.5 * _fw) / _u_sc + 512.0;
+    let py = (f32(gid.y) + 0.5 - 0.5 * _fh) / _u_sc + 192.0;
+    if (px < 0.0 || px >= 1024.0 || py < 0.0 || py >= 384.0) {
+        let _mg = select(1.0, 0.92, ((gid.x + (gid.y & 2u)) & 3u) == 0u || (gid.y & 3u) == 0u);
+        textureStore(t_out, vec2<i32>(gid.xy), vec4<f32>(vec3<f32>(0.003, 0.006, 0.009) * _mg, 1.0));
+        return;
+    }
     let bg = vec3<f32>(0.0014, 0.0068, 0.0034);
     let emerald = vec3<f32>(0.055, 0.980, 0.285);   // #1ee878 Alpine Emerald
     let mint = vec3<f32>(0.380, 1.000, 0.620);      // Bright VFD phosphor core
@@ -395,7 +403,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let bx = fract(u_m * 11.0);
         let fft_bin = i32(clamp((bi_f + 0.5) / 11.0 * 475.0, 0.0, 511.0));
         let raw_fft = safe_fin(textureLoad(t_audio_data, vec2<i32>(fft_bin, 0), 0).b);
-        let lv = clamp(max(read32(u_w5.levels_32, bi) * 0.96, raw_fft * 0.72), 0.06, 0.96);
+        let lv = clamp(max(read32(u_w5.levels_32, bi) * 0.96, raw_fft * 0.72), 0.0, 0.96);
         let pk = clamp(max(read32(u_w5.peaks_32, bi), lv), lv, 0.99);
 
         let segs = 16.0;
@@ -404,7 +412,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let seg_thr = (seg_i + 0.5) / segs;
 
         if (bx > 0.13 && bx < 0.87 && seg_f > 0.16 && seg_f < 0.84) {
-            let is_pk = abs(seg_thr - pk) < (0.48 / segs);
+            let is_pk = (pk > 0.004) && abs(seg_thr - pk) < (0.48 / segs);
             let is_top = seg_thr > 0.82;
             var seg_c = emerald * 0.045;
             if (seg_thr <= lv) {

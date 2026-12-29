@@ -222,10 +222,19 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (gid.x >= dims.x || gid.y >= dims.y) { return; }
 
     // Exact 4x4 texels per logical Biolite pixel -> 256x64 micro-pixel matrix
-    let sub = gid.xy % vec2<u32>(4u, 4u);
-    let ox = i32(gid.x / 4u);
-    let oy = i32(gid.y / 4u);
-    let gutter = select(0.030, 1.0, sub.x < 3u && sub.y < 3u);
+    let _fw = max(f32(dims.x), 1.0);
+    let _fh = max(f32(dims.y), 1.0);
+    let _u_sc = min(_fw / 256.0, _fh / 64.0);
+    let fx_oel = (f32(gid.x) + 0.5 - 0.5 * _fw) / _u_sc + 128.0;
+    let fy_oel = (f32(gid.y) + 0.5 - 0.5 * _fh) / _u_sc + 32.0;
+    if (fx_oel < 0.0 || fx_oel >= 256.0 || fy_oel < 0.0 || fy_oel >= 64.0) {
+        textureStore(t_out, vec2<i32>(gid.xy), vec4<f32>(vec3<f32>(0.0012, 0.0020, 0.0034), 1.0));
+        return;
+    }
+    let _oel_d = length((fract(vec2<f32>(fx_oel, fy_oel)) - vec2<f32>(0.5)) * _u_sc) - _u_sc * 0.37;
+    let ox = i32(floor(fx_oel));
+    let oy = i32(floor(fy_oel));
+    let gutter = mix(0.04, 1.0, 1.0 - smoothstep(-0.60, 0.60, _oel_d));
 
     let bg = vec3<f32>(0.0008, 0.0014, 0.0024);
     let ice_white = vec3<f32>(0.941, 0.973, 1.000); // #f0f8ff
@@ -266,12 +275,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let band = rel / 10;
         let bx = rel % 10;
         if (band >= 0 && band < 15 && bx < 8) {
-            let lv = clamp(read32(u_w5.levels_32, band), 0.06, 0.98);
+            let lv = clamp(read32(u_w5.levels_32, band), 0.0, 0.98);
             let pk = clamp(max(read32(u_w5.peaks_32, band), lv), lv, 1.0);
             let row_up = sbot_y - oy;
-            let bar_r = clamp(i32(round(lv * 32.0)), 2, 32);
-            let pk_r = clamp(i32(round(pk * 32.0)), bar_r, 32);
-            if (row_up == pk_r) {
+            let bar_r = select(0, clamp(i32(round(lv * 32.0)), 1, 32), lv > 0.004);
+            let pk_r = select(-1, clamp(i32(round(pk * 32.0)), bar_r, 32), pk > 0.004);
+            if (pk_r >= 0 && row_up == pk_r) {
                 col = cyan * 2.45;
             } else if (row_up <= bar_r && (row_up % 2) == 0) {
                 let top_mix = smoothstep(12.0, 30.0, f32(row_up));

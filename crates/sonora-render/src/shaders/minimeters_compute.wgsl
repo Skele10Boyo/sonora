@@ -150,8 +150,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let dims = textureDimensions(t_out);
     if (gid.x >= dims.x || gid.y >= dims.y) { return; }
 
-    let px = f32(gid.x);
-    let py = f32(gid.y);
+    let _fw = max(f32(dims.x), 1.0);
+    let _fh = max(f32(dims.y), 1.0);
+    let _u_sc = min(_fw / 1536.0, _fh / 384.0);
+    let px = (f32(gid.x) + 0.5 - 0.5 * _fw) / _u_sc + 768.0;
+    let py = (f32(gid.y) + 0.5 - 0.5 * _fh) / _u_sc + 192.0;
+    if (px < 0.0 || px >= 1536.0 || py < 0.0 || py >= 384.0) {
+        let _mg = select(1.0, 0.92, ((gid.x + (gid.y & 2u)) & 3u) == 0u || (gid.y & 3u) == 0u);
+        textureStore(t_out, vec2<i32>(gid.xy), vec4<f32>(vec3<f32>(0.003, 0.006, 0.009) * _mg, 1.0));
+        return;
+    }
     let bg = vec3<f32>(0.012, 0.015, 0.020);
     let panel_bg = vec3<f32>(0.020, 0.025, 0.032);
     let border_c = vec3<f32>(0.10, 0.14, 0.18);

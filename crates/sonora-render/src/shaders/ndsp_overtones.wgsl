@@ -180,7 +180,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         // 16 integer-multiple harmonic comb pillars at n * f0 (n = 1..16)
         for (var hi: u32 = 0u; hi < HARM_COUNT; hi = hi + 1u) {
             let hrec = data_buf[256u + hi];
-            let h_amp = clamp(safe01(hrec.x) * 0.84, 0.03, 0.84);
+            let h_amp = clamp(safe01(hrec.x) * 0.84, 0.0, 0.84);
             let h_u = hrec.y;
             if (h_u >= 0.0 && h_u <= 1.0) {
                 let hx = x0 + h_u * spec_w;

@@ -43,19 +43,22 @@ fn glyph_bit(ch: i32, gx: i32, gy: i32) -> f32 {
 }
 
 fn draw_desig(lx_px: f32, ly_px: f32, col_num: i32) -> f32 {
-    let gy = i32(floor(ly_px));
+    // uy runs bottom->top while glyph_bit gy=0..4 runs top->bottom, so invert Y.
+    let fy_inv = 5.0 - ly_px;
+    let gy = i32(floor(fy_inv));
     if (gy < 0 || gy > 4) { return 0.0; }
     let gx_all = i32(floor(lx_px));
+    var bit = 0.0;
     if (gx_all >= 0 && gx_all <= 2) {
-        return glyph_bit(10, gx_all, gy);
+        bit = glyph_bit(10, gx_all, gy);
+    } else if (gx_all >= 4 && gx_all <= 6) {
+        bit = glyph_bit(col_num / 10, gx_all - 4, gy);
+    } else if (gx_all >= 8 && gx_all <= 10) {
+        bit = glyph_bit(col_num % 10, gx_all - 8, gy);
     }
-    if (gx_all >= 4 && gx_all <= 6) {
-        return glyph_bit(col_num / 10, gx_all - 4, gy);
-    }
-    if (gx_all >= 8 && gx_all <= 10) {
-        return glyph_bit(col_num % 10, gx_all - 8, gy);
-    }
-    return 0.0;
+    if (bit < 0.5) { return 0.0; }
+    let d = length(vec2<f32>(fract(lx_px) - 0.5, fract(fy_inv) - 0.5));
+    return 1.0 - smoothstep(0.32, 0.58, d);
 }
 
 @compute @workgroup_size(16, 16)
@@ -156,15 +159,17 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let pkt_a = fract(t_sec * (1.8 + 1.4 * live_e) + pulse_ph * 0.17 + f32(ci) * 0.29);
         let pkt_b = fract(pkt_a + 0.50);
         let pkt_wave = exp(-pow((bus_t - pkt_a) * 6.8, 2.0)) + 0.78 * exp(-pow((bus_t - pkt_b) * 7.4, 2.0));
-        let pkt_energy = (live_e * 1.28 + tr_burst * 1.10 + fast_tr * 0.52) * trace_pulse * pkt_wave;
+        let bus_sig = live_e + tr_burst + fast_tr;
+        let pkt_energy = select(0.0, (live_e * 1.28 + tr_burst * 1.10 + fast_tr * 0.52) * trace_pulse * pkt_wave, bus_sig > 0.002);
         col += base_gold * trace_m * 0.48 + mix(c_amber, c_gold_glint, 0.52) * trace_m * pkt_energy * 2.95;
         col += c_amber * exp(-d_pair * 20.0) * pkt_energy * 0.44 * via_halo;
     }
 
     // Fine gold inter-column bus guard trace & via dot in upper header
     if (ux >= bay_x0 && ux <= bay_x1 && uy >= bay_y1 + 0.008 && uy <= 0.945) {
-        let dlx = (local_ux - 0.24) * col_w_u * inner_w * 0.48;
-        let dly = (uy - (bay_y1 + 0.032)) * inner_h * 0.36;
+        let cell_px = clamp(min(col_w_u * inner_w / 14.0, inner_h * 0.011), 1.5, 4.5);
+        let dlx = (local_ux - 0.5) * col_w_u * inner_w / cell_px + 5.5;
+        let dly = (uy - (bay_y1 + 0.022)) * inner_h / cell_px;
         let mk = draw_desig(dlx, dly, ci + 1);
         col = mix(col, vec3<f32>(0.88, 0.84, 0.72), mk * 0.78);
     }
@@ -236,7 +241,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     // Ghost Reference gold/cyan dashed reference curve when Ctrl+R active
     if (ghost_on) {
-        let ref_y = bay_y0 + clamp(safe_fin(band_buf[ci].w), 0.04, 0.98) * (bay_y1 - bay_y0);
+        let ref_y = bay_y0 + clamp(safe_fin(band_buf[ci].w), 0.0, 0.98) * (bay_y1 - bay_y0);
         let d_ref = abs(uy - ref_y);
         let dash = step(0.32, fract(ux * 64.0));
         col += vec3<f32>(0.68, 0.94, 1.00) * exp(-d_ref * 135.0) * (0.45 + 0.40 * dash);

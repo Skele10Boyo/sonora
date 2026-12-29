@@ -237,8 +237,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let dims = textureDimensions(t_out);
     if (gid.x >= dims.x || gid.y >= dims.y) { return; }
 
-    let px = f32(gid.x);
-    let py = f32(gid.y);
+    let _fw = max(f32(dims.x), 1.0);
+    let _fh = max(f32(dims.y), 1.0);
+    let _u_sc = min(_fw / 1024.0, _fh / 256.0);
+    let px = (f32(gid.x) + 0.5 - 0.5 * _fw) / _u_sc + 512.0;
+    let py = (f32(gid.y) + 0.5 - 0.5 * _fh) / _u_sc + 128.0;
+    if (px < 0.0 || px >= 1024.0 || py < 0.0 || py >= 256.0) {
+        let _mg = select(1.0, 0.92, ((gid.x + (gid.y & 2u)) & 3u) == 0u || (gid.y & 3u) == 0u);
+        textureStore(t_out, vec2<i32>(gid.xy), vec4<f32>(vec3<f32>(0.003, 0.006, 0.009) * _mg, 1.0));
+        return;
+    }
 
     let bg = vec3<f32>(0.0016, 0.0052, 0.0042);
     let mesh_mask = select(0.84, 1.0, (gid.x % 3u) != 0u && (gid.y % 3u) != 0u);
@@ -321,14 +329,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             let in_gap = frac < 0.22;
             let lv = read32(u_w6.levels_32, b);
             let pk = read32(u_w6.peaks_32, b);
-            let lit_n = i32(ceil(clamp(lv, 0.04, 1.0) * f32(segs)));
-            let pk_i = clamp(i32(floor(clamp(pk, 0.05, 1.0) * f32(segs))) - 1, 0, segs - 1);
+            let lit_n = select(0, i32(ceil(clamp(lv, 0.0, 1.0) * f32(segs))), lv > 0.002);
+            let pk_i = select(-1, clamp(i32(floor(clamp(pk, 0.0, 1.0) * f32(segs))) - 1, 0, segs - 1), pk > 0.004);
             if (!in_gap && si >= 0 && si < segs) {
                 let is_peak_zone = si >= zero_db_seg;
                 if (si < lit_n) {
                     let c_seg = select(mix(emerald, em_cyan, f32(si) / 14.0) * 2.15, amber * 2.75, is_peak_zone);
                     col = max(col, c_seg * mesh_mask);
-                } else if (si == pk_i) {
+                } else if (pk_i >= 0 && si == pk_i) {
                     col = max(col, amber * 3.05 * mesh_mask);
                 } else {
                     col = max(col, select(emerald, amber, is_peak_zone) * 0.06 * mesh_mask);

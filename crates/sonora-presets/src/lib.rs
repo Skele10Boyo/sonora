@@ -1,7 +1,7 @@
 use glam::Vec3;
 use sonora_core::{
-    HardwareDisplayKind, PresetMetadata, PresetParamDescriptor, PresetParamKind, SceneAabb,
-    SceneEngineKind, TripodPose, VisualRealm,
+    FaceplateFamily, FaceplateFinish, HardwareDisplayKind, PresetMetadata,
+    PresetParamDescriptor, PresetParamKind, SceneAabb, SceneEngineKind, TripodPose, VisualRealm,
 };
 
 const DECK_PARAMS: &[PresetParamDescriptor] = &[
@@ -1308,6 +1308,7 @@ pub const F3_DIAGNOSTIC_PRESET: PresetMetadata = PresetMetadata {
     realm: VisualRealm::SonyEsHeritage,
     engine: SceneEngineKind::GlbHardwareDeck,
     display_kind: HardwareDisplayKind::VfdCyanCoral,
+    has_physical_faceplate: false,
     glb_path: Some("assets/models/f3_diagnostic_showcase.glb"),
     material_set: "champagne_es_aluminum",
     tripod: TripodPose {
@@ -1331,6 +1332,7 @@ pub const F3_DIAGNOSTIC_ES_PRESET: PresetMetadata = PresetMetadata {
     realm: VisualRealm::SonyEsHeritage,
     engine: SceneEngineKind::GlbHardwareDeck,
     display_kind: HardwareDisplayKind::VfdCyanCoral,
+    has_physical_faceplate: true,
     glb_path: Some("assets/models/sony_es_reference_deck.glb"),
     material_set: "champagne_es_aluminum",
     tripod: TripodPose {
@@ -1354,6 +1356,7 @@ pub const F3_DIAGNOSTIC_CAR_PRESET: PresetMetadata = PresetMetadata {
     realm: VisualRealm::CarAudioOel,
     engine: SceneEngineKind::GlbHardwareDeck,
     display_kind: HardwareDisplayKind::OelDotMatrix,
+    has_physical_faceplate: true,
     glb_path: Some("assets/models/car_oel_headunit.glb"),
     material_set: "satin_black_hairline_aluminum",
     tripod: TripodPose {
@@ -1378,6 +1381,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::SonyEsHeritage,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::VfdStrD2020,
+        has_physical_faceplate: true,
         glb_path: Some("assets/models/hw-str-d2020.glb"),
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -1399,6 +1403,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::SoundArt,
         engine: SceneEngineKind::BrutalistSanctuary3d,
         display_kind: HardwareDisplayKind::None,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/cin3d-brutalist-sanctuary.glb"),
         material_set: "board_formed_concrete",
         tripod: TripodPose {
@@ -1420,6 +1425,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::LabMastering,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::MiniMetersQuad,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/minimeters-quad.glb"),
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -1441,6 +1447,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::SonyEsHeritage,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::VfdTaE1000Esd,
+        has_physical_faceplate: true,
         glb_path: Some("assets/models/hw-ta-e1000.glb"),
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -1462,6 +1469,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::SonyEsHeritage,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::VfdTaE2000Esd,
+        has_physical_faceplate: true,
         glb_path: Some("assets/models/hw-ta-e2000.glb"),
         material_set: "champagne_es_aluminum",
         tripod: TripodPose {
@@ -1483,6 +1491,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::SonyEsHeritage,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::VfdStrD1011S,
+        has_physical_faceplate: true,
         glb_path: Some("assets/models/hw-sony-str-d1011s.glb"),
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -1504,6 +1513,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::SonyEsHeritage,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::VfdStrAv850,
+        has_physical_faceplate: true,
         glb_path: Some("assets/models/hw-str-av850.glb"),
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -1525,6 +1535,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::SonyEsHeritage,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::VfdSeq333Es,
+        has_physical_faceplate: true,
         glb_path: Some("assets/models/hw-seq-333.glb"),
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -1546,6 +1557,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::SonyEsHeritage,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::VfdSeq711,
+        has_physical_faceplate: true,
         glb_path: Some("assets/models/hw-seq-711.glb"),
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -1567,6 +1579,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::SonyEsHeritage,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::VfdSeq411,
+        has_physical_faceplate: true,
         glb_path: Some("assets/models/hw-seq-411.glb"),
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -1588,6 +1601,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::SonyEsHeritage,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::VfdMhc99Es,
+        has_physical_faceplate: true,
         glb_path: Some("assets/models/hw-sony-mhc-99es.glb"),
         material_set: "champagne_es_aluminum",
         tripod: TripodPose {
@@ -1609,6 +1623,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::LabMastering,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::VfdTechnicsGe90,
+        has_physical_faceplate: true,
         glb_path: Some("assets/models/technics-vfd.glb"),
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -1630,6 +1645,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::CarAudioOel,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::VfdCarSonyXe744,
+        has_physical_faceplate: true,
         glb_path: Some("assets/models/car-sony-xe744.glb"),
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -1651,6 +1667,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::CarAudioOel,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::VfdCarSonyXe90Mk2,
+        has_physical_faceplate: true,
         glb_path: Some("assets/models/car-sony-xe90mk2.glb"),
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -1672,6 +1689,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::CarAudioOel,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::VfdCarAlpine3331,
+        has_physical_faceplate: true,
         glb_path: Some("assets/models/car-alpine-3331.glb"),
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -1693,6 +1711,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::CarAudioOel,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::VfdCarPioneerCarrozzeria,
+        has_physical_faceplate: true,
         glb_path: Some("assets/models/car-pioneer-carrozzeria.glb"),
         material_set: "champagne_es_aluminum",
         tripod: TripodPose {
@@ -1714,6 +1733,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::CarAudioOel,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::OelCarPioneerDehP8600,
+        has_physical_faceplate: true,
         glb_path: Some("assets/models/car-pioneer-oel.glb"),
         material_set: "champagne_es_aluminum",
         tripod: TripodPose {
@@ -1735,6 +1755,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::CarAudioOel,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::OelCarPioneerP99Rs,
+        has_physical_faceplate: true,
         glb_path: Some("assets/models/car-pioneer-p99rs.glb"),
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -1756,6 +1777,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::CarAudioOel,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::VfdCarSonyBlackPanel,
+        has_physical_faceplate: true,
         glb_path: Some("assets/models/car-sony-blackpanel.glb"),
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -1777,6 +1799,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::CarAudioOel,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::VfdCarSonyXrC900,
+        has_physical_faceplate: true,
         glb_path: Some("assets/models/car-sony-xr-c900.glb"),
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -1798,6 +1821,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::CarAudioOel,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::VfdCarAlpine7909Stack,
+        has_physical_faceplate: true,
         glb_path: Some("assets/models/car-alpine-7909.glb"),
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -1819,6 +1843,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::CarAudioOel,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::OelCarAlpineCda9887,
+        has_physical_faceplate: true,
         glb_path: Some("assets/models/car-alpine-cda9887.glb"),
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -1840,6 +1865,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::CarAudioOel,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::VfdCarSonyCdxM8800,
+        has_physical_faceplate: true,
         glb_path: Some("assets/models/car-sony-cdx-m8800.glb"),
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -1861,6 +1887,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::CarAudioOel,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::OledCarSonyXav9500Es,
+        has_physical_faceplate: true,
         glb_path: Some("assets/models/car-sony-mobile-es.glb"),
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -1882,6 +1909,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::CarAudioOel,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::VfdCarSonyXe8Mk2,
+        has_physical_faceplate: true,
         glb_path: Some("assets/models/car-sony-xe8mk2.glb"),
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -1903,6 +1931,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::CarAudioOel,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::VfdCarSonyXplodM630,
+        has_physical_faceplate: true,
         glb_path: Some("assets/models/car-sony-xplod-m630.glb"),
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -1924,6 +1953,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::CarAudioOel,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::VfdCarAlpineCda7930,
+        has_physical_faceplate: true,
         glb_path: Some("assets/models/car-alpine-cda7930.glb"),
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -1945,6 +1975,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::CarAudioOel,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::OelCarPioneerDehP9400Mp,
+        has_physical_faceplate: true,
         glb_path: Some("assets/models/car-pioneer-deh-p9400mp.glb"),
         material_set: "champagne_es_aluminum",
         tripod: TripodPose {
@@ -1966,6 +1997,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::CarAudioOel,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::PictCarJvcKameleon,
+        has_physical_faceplate: true,
         glb_path: Some("assets/models/car-jvc-kameleon.glb"),
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -1987,6 +2019,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::CarAudioOel,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::FlCarKenwoodKdcX969,
+        has_physical_faceplate: true,
         glb_path: Some("assets/models/car-kenwood-kdc.glb"),
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -2008,6 +2041,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::CarAudioOel,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::VfdCarEclipseCd8455,
+        has_physical_faceplate: true,
         glb_path: Some("assets/models/car-eclipse-dsp.glb"),
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -2029,6 +2063,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::CarAudioOel,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::LedCarAudioControlEqs,
+        has_physical_faceplate: true,
         glb_path: Some("assets/models/car-audiocontrol-eqs.glb"),
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -2050,6 +2085,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::CarAudioOel,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::VfdCarJdmTower,
+        has_physical_faceplate: true,
         glb_path: Some("assets/models/car-jdm-tower.glb"),
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -2071,6 +2107,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::CarAudioOel,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::TftAuto8R34Mfd,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/auto8-r34mfd.glb"),
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -2092,6 +2129,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::CarAudioOel,
         engine: SceneEngineKind::WanganTunnel3d,
         display_kind: HardwareDisplayKind::VfdWanganCockpit2Din,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/cin3d-wangan-cockpit.glb"),
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -2113,6 +2151,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::LabMastering,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::DpxTektronixRsa5126B,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/spec-rtsa-dpx.glb"),
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -2134,6 +2173,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::LabMastering,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::RgbPioneerClubDeck,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/rgb-waveform.glb"),
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -2155,6 +2195,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::LabMastering,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::SdrPanadapterWaterfall,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/tele-sdr-waterfall.glb"),
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -2176,6 +2217,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::HarmonicOptics,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::OpticHarmonicSpiral,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/harmonic-spiral.glb"),
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -2197,6 +2239,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::LabMastering,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::MasteringTonalBalance,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/tonal-balance.glb"),
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -2218,6 +2261,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::LabMastering,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::MasteringLoudnessRadar,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/loudness-radar.glb"),
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -2239,6 +2283,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::LabMastering,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::MasteringLogSpectrogram,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/spectrogram.glb"),
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -2260,6 +2305,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::LabMastering,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::MasteringMsVectorscope,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/vectorscope.glb"),
         material_set: "dark_nextel_enamel",
         tripod: TripodPose {
@@ -2281,6 +2327,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::LabMastering,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::MasteringMultibandCorrelometer,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/multiband-correlometer.glb"),
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -2302,6 +2349,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::HarmonicOptics,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::HarmonicEulerTonnetz,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/tonnetz-harmony.glb"),
         material_set: "champagne_es_aluminum",
         tripod: TripodPose {
@@ -2323,6 +2371,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::SoundArt,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::RtaGlacier64Prism,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/glacier.glb"),
         material_set: "silver_anodized_basalt_slate",
         tripod: TripodPose {
@@ -2344,6 +2393,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::SoundArt,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::RtaTungsten48Tube,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/tungsten.glb"),
         material_set: "brushed_bronze_gunmetal_brass",
         tripod: TripodPose {
@@ -2365,6 +2415,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::LabMastering,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::RtaObsidianSpline,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/obsidian.glb"),
         material_set: "matte_black_billet_titanium",
         tripod: TripodPose {
@@ -2386,6 +2437,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::HarmonicOptics,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::RtaPrismSilk,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/prism-silk.glb"),
         material_set: "clear_borosilicate_anodized",
         tripod: TripodPose {
@@ -2407,6 +2459,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::LabMastering,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::RtaDieterBraun31,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/dieter.glb"),
         material_set: "braun_basalt_enamel",
         tripod: TripodPose {
@@ -2428,6 +2481,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::SonyEsHeritage,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::RtaClassicHifiVfd24,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/classic-hifi.glb"),
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -2449,6 +2503,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::OpticalShaders,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::RtaHorizonLine,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/horizon-line.glb"),
         material_set: "smoked_quartz_brushed_titanium",
         tripod: TripodPose {
@@ -2470,6 +2525,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::SoundArt,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::RtaVelvetPulse,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/velvet-pulse.glb"),
         material_set: "honduras_rosewood_champagne_brass",
         tripod: TripodPose {
@@ -2491,6 +2547,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::LabMastering,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::RtaBlueprint,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/blueprint.glb"),
         material_set: "clear_anodized_cyanotype",
         tripod: TripodPose {
@@ -2512,6 +2569,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::KineticPhysics,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::RtaLiquidSilk,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/liquid-silk.glb"),
         material_set: "cnc_stainless_liquid_mercury",
         tripod: TripodPose {
@@ -2533,6 +2591,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::SoundArt,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::RtaRidgeHorizon,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/ridge-horizon.glb"),
         material_set: "matte_obsidian_brushed_copper",
         tripod: TripodPose {
@@ -2554,6 +2613,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::LabMastering,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::ScopePolarStereo,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/polar-stereo.glb"),
         material_set: "satin_dark_slate_anodized",
         tripod: TripodPose {
@@ -2575,6 +2635,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::HarmonicOptics,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::ScopeBifrostPrism,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/bifrost.glb"),
         material_set: "brushed_titanium_quartz_prism",
         tripod: TripodPose {
@@ -2596,6 +2657,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::SoundArt,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::ScopeStereoCascade,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/stereo-cascade.glb"),
         material_set: "dark_anodized_studio_bronze",
         tripod: TripodPose {
@@ -2617,6 +2679,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::LabMastering,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::ScopePhosphorP31,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/phosphor-scope.glb"),
         material_set: "cadet_slate_borosilicate_ptfe",
         tripod: TripodPose {
@@ -2638,6 +2701,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::OpticalShaders,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::ScopeSolarisCorona,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/solaris.glb"),
         material_set: "billet_black_gold_corona",
         tripod: TripodPose {
@@ -2659,6 +2723,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::KineticPhysics,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::ScopeDeepCurrent,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/deep-current.glb"),
         material_set: "marine_navy_anodized_stainless",
         tripod: TripodPose {
@@ -2680,6 +2745,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::LabMastering,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::ScopeOrbitalHalo,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/orbital-halo.glb"),
         material_set: "brushed_titanium_trunnion_yoke",
         tripod: TripodPose {
@@ -2701,6 +2767,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::SoundArt,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::ScopeEmberGlow,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/ember-glow.glb"),
         material_set: "blackened_brass_american_walnut",
         tripod: TripodPose {
@@ -2722,6 +2789,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::HarmonicOptics,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::ScopeMelodicBloom,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/melodic-bloom.glb"),
         material_set: "champagne_silver_dark_sapphire",
         tripod: TripodPose {
@@ -2743,6 +2811,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::LabMastering,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::NdspStems,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/ndsp-stems.glb"),
         material_set: "dark_slate_cnc_bridge",
         tripod: TripodPose {
@@ -2764,6 +2833,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::KineticPhysics,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::NdspWaterfall,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/ndsp-waterfall.glb"),
         material_set: "chamfered_gunmetal_viewport",
         tripod: TripodPose {
@@ -2785,6 +2855,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::HarmonicOptics,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::NdspOvertones,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/ndsp-overtones.glb"),
         material_set: "brushed_silver_titanium",
         tripod: TripodPose {
@@ -2806,6 +2877,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::LabMastering,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::NdspIso226,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/ndsp-iso226.glb"),
         material_set: "dark_titanium_champagne",
         tripod: TripodPose {
@@ -2827,6 +2899,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::SoundArt,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::NdspTransient,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/ndsp-transient.glb"),
         material_set: "obsidian_brushed_bronze",
         tripod: TripodPose {
@@ -2848,6 +2921,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::LabMastering,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::SonyUp897Thermal,
+        has_physical_faceplate: true,
         glb_path: Some("assets/models/sony-up897-thermal.glb"),
         material_set: "medical_offwhite_charcoal",
         tripod: TripodPose {
@@ -2869,6 +2943,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::SonyEsHeritage,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::SansuiSe9Servo,
+        has_physical_faceplate: true,
         glb_path: Some("assets/models/sansui-se9-servo.glb"),
         material_set: "brushed_silver_jdm",
         tripod: TripodPose {
@@ -2890,6 +2965,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::LabMastering,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::TechnicsSh8066Touch,
+        has_physical_faceplate: true,
         glb_path: Some("assets/models/technics-sh8066-touch.glb"),
         material_set: "satin_gunmetal_champagne",
         tripod: TripodPose {
@@ -2911,6 +2987,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::LabMastering,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::KlarkDn60Rt60,
+        has_physical_faceplate: true,
         glb_path: Some("assets/models/klark-dn60-rt60.glb"),
         material_set: "british_creme_silver_ruby",
         tripod: TripodPose {
@@ -2932,6 +3009,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::KineticPhysics,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::SonyRollyKinetic,
+        has_physical_faceplate: true,
         glb_path: Some("assets/models/sony-rolly-kinetic.glb"),
         material_set: "obsidian_titanium_pearl",
         tripod: TripodPose {
@@ -2953,6 +3031,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::KineticPhysics,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::FluidMatrixRta,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/fluid_matrix_rta.glb"),
         material_set: "obsidian_walnut_ferrofluid",
         tripod: TripodPose {
@@ -2974,6 +3053,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::KineticPhysics,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::KineticFlipdotRta,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/kinetic_flipdot_rta.glb"),
         material_set: "charcoal_titanium_flipdot",
         tripod: TripodPose {
@@ -2995,6 +3075,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::HarmonicOptics,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::PhysUltrasonicLevitator,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/phys_ultrasonic_levitator.glb"),
         material_set: "noir_titanium_brass_optics",
         tripod: TripodPose {
@@ -3016,6 +3097,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::OpticalShaders,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::OpticsFiberMagiceye,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/optics_fiber_magiceye.glb"),
         material_set: "champagne_rosewood_schott",
         tripod: TripodPose {
@@ -3037,6 +3119,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::HarmonicOptics,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::VoxelPulseVoid,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/voxel_pulse_void.glb"),
         material_set: "obsidian_titanium_voxel_void",
         tripod: TripodPose {
@@ -3058,6 +3141,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::HarmonicOptics,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::VoxelNoirShadowbox,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/voxel_noir_shadowbox.glb"),
         material_set: "charcoal_stainless_shadowbox",
         tripod: TripodPose {
@@ -3079,6 +3163,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::OpticalShaders,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::VoxelHorizonMirror,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/voxel_horizon_mirror.glb"),
         material_set: "obsidian_gunmetal_horizon",
         tripod: TripodPose {
@@ -3100,6 +3185,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::HarmonicOptics,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::VoxelCrystalStrata,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/voxel_crystal_strata.glb"),
         material_set: "smoked_crystal_titanium",
         tripod: TripodPose {
@@ -3121,6 +3207,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::LabMastering,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::PcbEnigBusRta,
+        has_physical_faceplate: true,
         glb_path: Some("assets/models/pcb_enig_bus_rta.glb"),
         material_set: "obsidian_enig_gold_fr4",
         tripod: TripodPose {
@@ -3142,6 +3229,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::LabMastering,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::PcbKaptonFlexAsic,
+        has_physical_faceplate: true,
         glb_path: Some("assets/models/pcb_kapton_flex_asic.glb"),
         material_set: "gunmetal_kapton_alumina",
         tripod: TripodPose {
@@ -3163,6 +3251,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::HarmonicOptics,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::CausticGraniteRiver,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/caustic_granite_river.glb"),
         material_set: "gunmetal_quartz_copper_granite",
         tripod: TripodPose {
@@ -3184,6 +3273,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::HarmonicOptics,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::CausticBorosilicateOrgan,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/caustic_borosilicate_organ.glb"),
         material_set: "emerald_granite_copper_manifold",
         tripod: TripodPose {
@@ -3205,6 +3295,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::SoundArt,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::NatureBasaltMagma,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/nature_basalt_magma.glb"),
         material_set: "gunmetal_vesicular_basalt",
         tripod: TripodPose {
@@ -3226,6 +3317,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::SoundArt,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::NatureOnyxVein,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/nature_onyx_vein.glb"),
         material_set: "oiled_bronze_smoky_onyx",
         tripod: TripodPose {
@@ -3247,6 +3339,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         realm: VisualRealm::KineticPhysics,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::NatureBiolumBark,
+        has_physical_faceplate: false,
         glb_path: Some("assets/models/nature_biolum_bark.glb"),
         material_set: "matte_black_sapphire_sequoia",
         tripod: TripodPose {
@@ -3271,9 +3364,17 @@ pub fn find_preset_by_id(id: &str) -> Option<&'static PresetMetadata> {
     PRESET_CATALOG.iter().find(|p| p.id == id)
 }
 
+
+/// Maps any physical-faceplate preset to its authentic 2D front-elevation chassis family & finish.
+pub fn preset_faceplate_profile(preset: &PresetMetadata) -> (FaceplateFamily, FaceplateFinish) {
+    let (family, finish, _accent) = preset.faceplate_profile();
+    (family, finish)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sonora_core::PresentationMode;
     use std::collections::HashSet;
 
     #[test]
@@ -3494,5 +3595,29 @@ mod tests {
         assert!(!presets_in_realm(VisualRealm::HarmonicOptics).is_empty());
         assert!(!presets_in_realm(VisualRealm::KineticPhysics).is_empty());
         assert!(!presets_in_realm(VisualRealm::OpticalShaders).is_empty());
+
+        let fp_true = PRESET_CATALOG.iter().filter(|p| p.has_physical_faceplate).count();
+        let fp_false = PRESET_CATALOG.iter().filter(|p| !p.has_physical_faceplate).count();
+        assert_eq!(PRESET_CATALOG.len(), 90);
+        assert_eq!(fp_true, 38, "expected exactly 38 physical-faceplate presets");
+        assert_eq!(fp_false, 52, "expected exactly 52 bare-spectrum presets");
+        for p in PRESET_CATALOG {
+            if p.has_physical_faceplate {
+                assert_eq!(
+                    p.effective_presentation_mode(PresentationMode::FrontFaceplate2D),
+                    PresentationMode::FrontFaceplate2D
+                );
+                assert_eq!(
+                    p.effective_presentation_mode(PresentationMode::BareSpectrum),
+                    PresentationMode::BareSpectrum
+                );
+                let _ = preset_faceplate_profile(p);
+            } else {
+                assert_eq!(
+                    p.effective_presentation_mode(PresentationMode::FrontFaceplate2D),
+                    PresentationMode::BareSpectrum
+                );
+            }
+        }
     }
 }

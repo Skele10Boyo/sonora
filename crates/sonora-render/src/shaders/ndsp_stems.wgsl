@@ -218,7 +218,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
                 let e0 = safe01(pick_f32_4(data_buf[hi0], li));
                 let e1 = safe01(pick_f32_4(data_buf[hi1], li));
-                let env = clamp(mix(e0, e1, ht), 0.015, 0.96);
+                let env = clamp(mix(e0, e1, ht), 0.0, 0.96);
 
                 let on0 = safe01(pick_f32_4(data_buf[STEM_HIST_LEN + hi0], li));
                 let on1 = safe01(pick_f32_4(data_buf[STEM_HIST_LEN + hi1], li));
@@ -226,13 +226,15 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
                 let dy = abs(py - l_mid);
                 let env_px = env * l_half;
-                if (dy <= env_px) {
-                    let inner = 1.0 - dy / max(env_px, 0.5);
-                    col += s_col * (0.34 + 0.72 * inner);
-                }
-                let d_edge = abs(dy - env_px);
-                if (d_edge < 2.2) {
-                    col += mix(s_col, vec3<f32>(1.0), 0.45) * exp(-d_edge * 1.45) * 1.25;
+                if (env > 0.004) {
+                    if (dy <= env_px) {
+                        let inner = 1.0 - dy / max(env_px, 0.5);
+                        col += s_col * (0.34 + 0.72 * inner);
+                    }
+                    let d_edge = abs(dy - env_px);
+                    if (d_edge < 2.2) {
+                        col += mix(s_col, vec3<f32>(1.0), 0.45) * exp(-d_edge * 1.45) * 1.25;
+                    }
                 }
                 // Crisp vertical onset tick markers
                 if (onset > 0.35 && fract(h_pos) < 0.14 && dy > env_px * 0.45) {

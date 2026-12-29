@@ -1,10 +1,16 @@
 pub mod analyzer;
+pub mod capture;
 pub mod dsp_chain;
 pub mod io;
 pub mod reverb;
 pub mod wav_ir;
 
 pub use analyzer::{cqt_bin_freq_hz, freq_to_cqt_bin, AudioAnalyzer, FFT_FAST_SIZE, FFT_SUB_SIZE};
+pub use capture::{
+    convert_interleaved_chunk_to_stereo, enumerate_capture_sources, AudioCaptureSource,
+    AudioWorkerCore, CaptureTelemetry, SampleToF32, StereoDecimator, TestSignalGenerator,
+    WASAPI_IDLE_WATCHDOG_NS,
+};
 pub use dsp_chain::{
     AtomicDspControl, DspChain, DspCommandHandle, EqBandCommand,
 };
@@ -251,5 +257,126 @@ mod tests {
         an.process_stereo_frames(&buf);
         let snap = rx.read();
         assert!(snap.phase_corr_8[4] < -0.98, "out-of-phase corr = {}", snap.phase_corr_8[4]);
+    }
+
+    #[test]
+    fn multi_format_and_multi_channel_conversion_handles_windows_wasapi_configs() {
+        let mut out = [[0.0_f32; 2]; 4];
+
+        // 1ch mono i16 -> duplicate L/R
+        let mono_i16: [i16; 2] = [16_384, -16_384];
+        let n = convert_interleaved_chunk_to_stereo(&mono_i16, 1, 1.0, &mut out);
+        assert_eq!(n, 2);
+        assert!((out[0][0] - 0.5).abs() < 1.0e-4 && (out[0][1] - 0.5).abs() < 1.0e-4);
+        assert!((out[1][0] + 0.5).abs() < 1.0e-4 && (out[1][1] + 0.5).abs() < 1.0e-4);
+
+        // 6ch 5.1 surround i32 -> extracts Front Left ch[0] & Front Right ch[1]
+        let sur_i32: [i32; 6] = [1_073_741_824, -1_073_741_824, 999, 888, 777, 666];
+        let n = convert_interleaved_chunk_to_stereo(&sur_i32, 6, 1.0, &mut out);
+        assert_eq!(n, 1);
+        assert!((out[0][0] - 0.5).abs() < 1.0e-4 && (out[0][1] + 0.5).abs() < 1.0e-4);
+
+        // 8ch 7.1 surround f32 with NaN/Inf sanitization
+        let sur_f32: [f32; 8] = [f32::NAN, 0.25, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9];
+        let n = convert_interleaved_chunk_to_stereo(&sur_f32, 8, 2.0, &mut out);
+        assert_eq!(n, 1);
+        assert_eq!(out[0], [0.0, 0.5]);
+
+        // u16 / i8 / u8 / f64 normalization checks
+        let u16_s: [u16; 2] = [32_768, 49_152];
+        assert_eq!(convert_interleaved_chunk_to_stereo(&u16_s, 2, 1.0, &mut out), 1);
+        assert!(out[0][0].abs() < 1.0e-4 && (out[0][1] - 0.5).abs() < 1.0e-4);
+
+        let dec96 = StereoDecimator::new(96_000);
+        assert_eq!(dec96.factor(), 2);
+        assert_eq!(StereoDecimator::output_sample_rate(96_000), 48_000);
+        let dec192 = StereoDecimator::new(192_000);
+        assert_eq!(dec192.factor(), 4);
+        assert_eq!(StereoDecimator::output_sample_rate(192_000), 48_000);
+        let dec44 = StereoDecimator::new(44_100);
+        assert_eq!(dec44.factor(), 1);
+        assert_eq!(StereoDecimator::output_sample_rate(44_100), 44_100);
+    }
+
+    #[test]
+    fn wasapi_callback_stall_watchdog_decays_all_bands_below_1e_4_within_750ms() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::sync::Arc;
+        use sonora_core::TestSignalMode;
+
+        let (tx, mut rx) = triple_buffer(AudioFrameSnapshot::default());
+        let ring = Arc::new(SpscStereoRingBuffer::with_capacity_pow2(16_384));
+        let last_cb_ns = Arc::new(AtomicU64::new(1_000));
+        let (mut core, _cmd) = AudioWorkerCore::new(48_000, Arc::clone(&ring), Arc::clone(&last_cb_ns), tx);
+
+        // Excite with 20 frames of MusicPulse at 60 Hz (800 samples/frame).
+        let mut gen = TestSignalGenerator::new(48_000, TestSignalMode::MusicPulse);
+        let mut frame_buf = [[0.0_f32; 2]; 800];
+        let mut now_ns: u64 = 1_000;
+        let dt = 1.0_f32 / 60.0;
+        let dt_ns = 16_666_667_u64;
+        for _ in 0..20 {
+            gen.fill_stereo(&mut frame_buf);
+            ring.push_frames(&frame_buf);
+            now_ns += dt_ns;
+            last_cb_ns.store(now_ns, Ordering::Release);
+            core.tick_worker(now_ns, dt, TestSignalMode::Off, 0.0);
+        }
+        let active = rx.read().clone();
+        let active_peak = active
+            .bands_128_mid
+            .iter()
+            .copied()
+            .fold(0.0_f32, f32::max);
+        assert!(active_peak > 0.05, "expected active MusicPulse signal, got {active_peak}");
+        assert!(!core.is_callback_stalled());
+
+        // Simulate Windows WASAPI loopback callback stall: ZERO callbacks pushed for > 35 ms + 0.75s (45 frames).
+        for _ in 0..45 {
+            now_ns += dt_ns;
+            core.tick_worker(now_ns, dt, TestSignalMode::Off, 0.0);
+        }
+        assert!(core.is_callback_stalled(), "watchdog must trip after >35ms idle");
+
+        let decayed = rx.read().clone();
+        let max_band = decayed
+            .bands_128_l
+            .iter()
+            .chain(decayed.bands_128_r.iter())
+            .chain(decayed.bands_128_mid.iter())
+            .chain(decayed.bands_64_mid.iter())
+            .chain(decayed.cqt_84.iter())
+            .chain(decayed.chroma_12.iter())
+            .copied()
+            .fold(0.0_f32, f32::max);
+        assert!(
+            max_band < 1.0e-4,
+            "expected all bands < 1e-4 after 0.75s silence stall, got {max_band}"
+        );
+        assert!(decayed.fast_transient < 1.0e-4, "fast_transient={}", decayed.fast_transient);
+        assert!(decayed.punch_groove < 1.0e-4, "punch_groove={}", decayed.punch_groove);
+        assert!(decayed.macro_envelope < 1.0e-4, "macro_envelope={}", decayed.macro_envelope);
+        assert!(decayed.downbeat_pulse < 1.0e-4, "downbeat_pulse={}", decayed.downbeat_pulse);
+    }
+
+    #[test]
+    fn test_signal_generator_modes_produce_expected_energy() {
+        use sonora_core::TestSignalMode;
+
+        for mode in TestSignalMode::ALL {
+            let mut gen = TestSignalGenerator::new(48_000, mode);
+            let mut buf = [[0.0_f32; 2]; 2048];
+            gen.fill_stereo(&mut buf);
+            assert!(buf.iter().all(|f| f[0].is_finite() && f[1].is_finite()));
+            let peak = buf
+                .iter()
+                .map(|f| f[0].abs().max(f[1].abs()))
+                .fold(0.0_f32, f32::max);
+            if mode == TestSignalMode::Off {
+                assert_eq!(peak, 0.0, "Off must produce exact digital silence");
+            } else {
+                assert!(peak > 0.02, "{mode:?} produced unexpectedly quiet signal: {peak}");
+            }
+        }
     }
 }

@@ -213,8 +213,9 @@ fn draw_label2(px: f32, py: f32, ox: f32, oy: f32, sc: f32, c0: u32, c1: u32) ->
 fn vec_decay(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (gid.x >= u32(PH_DIM) || gid.y >= u32(PH_DIM)) { return; }
     let prev = textureLoad(t_phosphor_prev, vec2<i32>(gid.xy), 0).r;
-    let decay = clamp(u_w10.params_a.y, 0.72, 0.96);
-    let decayed = clamp(safe01(prev) * decay, 0.0, 4.0);
+    let decay = clamp(u_w10.params_a.y, 0.0, 0.96);
+    var decayed = clamp(safe01(prev) * decay, 0.0, 4.0);
+    if (decayed < 0.0005) { decayed = 0.0; }
     let idx = gid.y * u32(PH_DIM) + gid.x;
     atomicStore(&phosphor_accum[idx], u32(round(decayed * FP_SCALE)));
 }
@@ -254,6 +255,7 @@ fn vec_splat(@builtin(global_invocation_id) gid: vec3<u32>) {
     let r0 = clamp(s0.g, -2.0, 2.0);
     let l1 = clamp(s1.r, -2.0, 2.0);
     let r1 = clamp(s1.g, -2.0, 2.0);
+    if (abs(l0) + abs(r0) + abs(l1) + abs(r1) <= 1.0e-5) { return; }
 
     // M/S rotation: x = (L - R) * 0.7071 (Side ±S), y = (L + R) * 0.7071 (Mid +M); or direct X/Y
     let x0 = select((l0 - r0) * 0.7071, l0, xy_mode) * gain;
@@ -297,10 +299,18 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let dims = textureDimensions(t_out);
     if (gid.x >= dims.x || gid.y >= dims.y) { return; }
 
-    let px = f32(gid.x);
-    let py = f32(gid.y);
-    let w = f32(dims.x); // 1024
-    let h = f32(dims.y); // 1024
+    let _fw = max(f32(dims.x), 1.0);
+    let _fh = max(f32(dims.y), 1.0);
+    let _u_sc = min(_fw / 1024.0, _fh / 1024.0);
+    let px = (f32(gid.x) + 0.5 - 0.5 * _fw) / _u_sc + 512.0;
+    let py = (f32(gid.y) + 0.5 - 0.5 * _fh) / _u_sc + 512.0;
+    if (px < 0.0 || px >= 1024.0 || py < 0.0 || py >= 1024.0) {
+        let _mg = select(1.0, 0.92, ((gid.x + (gid.y & 2u)) & 3u) == 0u || (gid.y & 3u) == 0u);
+        textureStore(t_out, vec2<i32>(gid.xy), vec4<f32>(vec3<f32>(0.003, 0.006, 0.009) * _mg, 1.0));
+        return;
+    }
+    let w = 1024.0;
+    let h = 1024.0;
 
     let emerald = vec3<f32>(0.12, 0.94, 0.58);
     let cyan = vec3<f32>(0.22, 0.96, 0.88);

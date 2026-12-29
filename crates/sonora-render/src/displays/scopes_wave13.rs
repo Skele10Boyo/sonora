@@ -300,6 +300,7 @@ impl DisplayProvider for ScopesWave13Provider {
             kind,
             width: w,
             height: h,
+            bgl: self.bgl.clone(),
             pipeline: self.pipeline_for(kind),
             _tex: tex,
             view,
@@ -308,6 +309,7 @@ impl DisplayProvider for ScopesWave13Provider {
             bind_group,
             vram_bytes,
             time_sec: 0.0,
+            silence_sec: 0.0,
             master_volume_norm: 0.72,
             hold_toggle: false,
             mode_toggle: false,
@@ -359,6 +361,7 @@ pub struct ScopesWave13Controller {
     kind: HardwareDisplayKind,
     width: u32,
     height: u32,
+    bgl: wgpu::BindGroupLayout,
     pipeline: wgpu::ComputePipeline,
     _tex: wgpu::Texture,
     view: wgpu::TextureView,
@@ -367,6 +370,7 @@ pub struct ScopesWave13Controller {
     bind_group: wgpu::BindGroup,
     vram_bytes: u64,
     time_sec: f32,
+    silence_sec: f32,
     master_volume_norm: f32,
     hold_toggle: bool,
     mode_toggle: bool,
@@ -407,18 +411,6 @@ pub struct ScopesWave13Controller {
 impl ScopesWave13Controller {
     fn init_defaults(&mut self) {
         let _ = BEZEL_SAFE_INSET_PX;
-        if self.kind == HardwareDisplayKind::ScopeStereoCascade {
-            for s in 0..CASCADE_SLICES {
-                let fall = 1.0 - (s as f32 / CASCADE_SLICES as f32) * 0.62;
-                for b in 0..CASCADE_BANDS {
-                    let u = b as f32 / (CASCADE_BANDS - 1) as f32;
-                    let seed_l = (0.14 + 0.16 * (u * 8.0 + s as f32 * 0.30).sin().abs()) * fall;
-                    let seed_r = (0.14 + 0.16 * (u * 7.2 - s as f32 * 0.28).cos().abs()) * fall;
-                    self.cascade_ring_l[s * CASCADE_BANDS + b] = seed_l;
-                    self.cascade_ring_r[s * CASCADE_BANDS + b] = seed_r;
-                }
-            }
-        }
     }
 
     fn update_peak_hold(
@@ -458,7 +450,7 @@ impl ScopesWave13Controller {
             let u = i as f32 / 63.0;
             let (raw_l, raw_r, raw_m, raw_s) = sample_stereo_log_band(snap, u);
             let (az_raw, sr_raw, corr) = sample_azimuth_band(snap, u);
-            let energy = ((raw_m * 0.75 + raw_s * 0.45) * gain).clamp(0.01, 1.0);
+            let energy = ((raw_m * 0.75 + raw_s * 0.45) * gain).clamp(0.0, 1.0);
             let cur = self.smooth_a[i];
             let next = if energy > cur {
                 cur + (energy - cur) * atk
@@ -508,8 +500,8 @@ impl ScopesWave13Controller {
         for i in 0..32 {
             let u = i as f32 / 31.0;
             let (raw_l, raw_r, raw_m, raw_s) = sample_stereo_log_band(snap, u);
-            let tl = (raw_l * gain).clamp(0.01, 1.0);
-            let tr = (raw_r * gain).clamp(0.01, 1.0);
+            let tl = (raw_l * gain).clamp(0.0, 1.0);
+            let tr = (raw_r * gain).clamp(0.0, 1.0);
             self.smooth_a[64 + i] += (tl - self.smooth_a[64 + i]) * atk;
             self.smooth_b[64 + i] += (tr - self.smooth_b[64 + i]) * atk;
             self.gpu_buf[64 + i] = [
@@ -566,9 +558,9 @@ impl ScopesWave13Controller {
         for i in 0..64 {
             let u = i as f32 / 63.0;
             let (raw_l, raw_r, raw_m, raw_s) = sample_stereo_log_band(snap, u);
-            let tl = (raw_l * gain).clamp(0.02, 1.0);
-            let tr = (raw_r * gain).clamp(0.02, 1.0);
-            let tm = (raw_m * gain).clamp(0.02, 1.0);
+            let tl = (raw_l * gain).clamp(0.0, 1.0);
+            let tr = (raw_r * gain).clamp(0.0, 1.0);
+            let tm = (raw_m * gain).clamp(0.0, 1.0);
             let ts = (raw_s * gain).clamp(0.0, 1.0);
 
             self.smooth_a[i] += (tl - self.smooth_a[i]) * if tl > self.smooth_a[i] { atk } else { dec };
@@ -653,22 +645,23 @@ impl ScopesWave13Controller {
     fn update_stereo_cascade(&mut self, dt: f32, snap: &AudioFrameSnapshot) -> ScopesWave13Uniform {
         let gain = 0.72 + 0.56 * self.master_volume_norm;
         let atk = 1.0 - (-dt / 0.022).exp();
-        let dec_l = 1.0 - (-dt / (self.decay_left_ms * 0.001).clamp(0.05, 0.9)).exp();
-        let dec_r = 1.0 - (-dt / (self.decay_right_ms * 0.001).clamp(0.05, 0.9)).exp();
+        let dec_l = 1.0 - (-dt / (self.decay_left_ms * 0.001).clamp(0.0, 0.9)).exp();
+        let dec_r = 1.0 - (-dt / (self.decay_right_ms * 0.001).clamp(0.0, 0.9)).exp();
 
         let mut avg = 0.0_f32;
         for b in 0..CASCADE_BANDS {
             let u = b as f32 / (CASCADE_BANDS - 1) as f32;
             let (raw_l, raw_r, _, _) = sample_stereo_log_band(snap, u);
-            let tl = (raw_l * gain).clamp(0.02, 1.0);
-            let tr = (raw_r * gain).clamp(0.02, 1.0);
+            let tl = (raw_l * gain).clamp(0.0, 1.0);
+            let tr = (raw_r * gain).clamp(0.0, 1.0);
             self.smooth_a[b] += (tl - self.smooth_a[b]) * if tl > self.smooth_a[b] { atk } else { dec_l };
             self.smooth_b[b] += (tr - self.smooth_b[b]) * if tr > self.smooth_b[b] { atk } else { dec_r };
             avg += 0.5 * (self.smooth_a[b] + self.smooth_b[b]);
         }
         avg /= CASCADE_BANDS as f32;
 
-        if !self.hold_toggle {
+        let casc_silent = crate::displays::controller::is_snapshot_silent(snap) && avg < 1.0e-4;
+        if !self.hold_toggle && !casc_silent {
             let interval = 0.036;
             self.cascade_accum += dt;
             if self.cascade_accum >= interval {
@@ -681,7 +674,11 @@ impl ScopesWave13Controller {
                 self.cascade_ring_r[hbase + b] = self.smooth_b[b];
             }
         }
-        let slice_phase = (self.cascade_accum / 0.036).clamp(0.0, 0.99);
+        let slice_phase = if casc_silent {
+            0.0
+        } else {
+            (self.cascade_accum / 0.036).clamp(0.0, 0.99)
+        };
 
         for s in 0..CASCADE_SLICES {
             let ring_i = (self.cascade_head + s) % CASCADE_SLICES;
@@ -760,7 +757,7 @@ impl ScopesWave13Controller {
         for i in 0..128 {
             let u = i as f32 / 127.0;
             let (_, _, raw_m, _) = sample_stereo_log_band(snap, u);
-            let target = (raw_m * gain).clamp(0.01, 1.0);
+            let target = (raw_m * gain).clamp(0.0, 1.0);
             self.smooth_a[i] += (target - self.smooth_a[i]) * if target > self.smooth_a[i] { atk } else { dec };
             Self::update_peak_hold(
                 self.smooth_a[i],
@@ -813,8 +810,8 @@ impl ScopesWave13Controller {
         for i in 0..64 {
             let u = i as f32 / 63.0;
             let (raw_l, raw_r, _, _) = sample_stereo_log_band(snap, u);
-            let tl = (raw_l * gain).clamp(0.02, 1.0);
-            let tr = (raw_r * gain).clamp(0.02, 1.0);
+            let tl = (raw_l * gain).clamp(0.0, 1.0);
+            let tr = (raw_r * gain).clamp(0.0, 1.0);
             self.smooth_a[i] += (tl - self.smooth_a[i]) * if tl > self.smooth_a[i] { atk } else { dec };
             self.smooth_b[i] += (tr - self.smooth_b[i]) * if tr > self.smooth_b[i] { atk } else { dec };
 
@@ -897,7 +894,29 @@ impl DisplayController for ScopesWave13Controller {
         dt_sec: f32,
     ) {
         let dt = dt_sec.clamp(0.001, 0.1);
-        self.time_sec += dt;
+        let _t_scale = 1.0 - ((self.silence_sec - 0.08) / 0.18).clamp(0.0, 1.0);
+        self.time_sec += dt * _t_scale;
+        if crate::displays::controller::is_snapshot_silent(snap) {
+            self.silence_sec += dt;
+        } else {
+            self.silence_sec = 0.0;
+        }
+        if self.silence_sec > 0.10 {
+            let damp = (-dt / 0.040).exp();
+            crate::displays::controller::damp_slice_f32(&mut self.cascade_ring_l, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.cascade_ring_r, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.persist_l, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.persist_r, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.smooth_a, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.smooth_b, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.peak_a, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.peak_b, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.timer_a, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.timer_b, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.az_smooth, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.az_peak, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.persist_lobe, damp);
+        }
 
         let u = match self.kind {
             HardwareDisplayKind::ScopePolarStereo => self.update_polar_stereo(dt, snap),
@@ -929,6 +948,43 @@ impl DisplayController for ScopesWave13Controller {
 
     fn display_view(&self) -> &wgpu::TextureView {
         &self.view
+    }
+
+    fn ensure_resolution(&mut self, device: &wgpu::Device, width: u32, height: u32) -> i64 {
+        let w = width.max(320);
+        let h = height.max(200);
+        if self.width == w && self.height == h {
+            return 0;
+        }
+        let old_bytes = (self.width as u64) * (self.height as u64) * 8;
+        let (tex, view, new_bytes) =
+            crate::displays::controller::create_display_target(device, "sonora_wave13_native", w, h);
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("sonora_wave13_native_bg"),
+            layout: &self.bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: self.uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: self.data_buf.as_entire_binding(),
+                },
+            ],
+        });
+        self._tex = tex;
+        self.view = view;
+        self.bind_group = bg;
+        self.width = w;
+        self.height = h;
+        let delta = new_bytes as i64 - old_bytes as i64;
+        self.vram_bytes = (self.vram_bytes as i64 + delta).max(0) as u64;
+        delta
     }
 
     fn active_vram_bytes(&self) -> u64 {

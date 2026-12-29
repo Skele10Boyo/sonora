@@ -541,6 +541,7 @@ pub struct SonoraAudioRuntime {
     snapshot_rx: TripleBufferReader<AudioFrameSnapshot>,
     stop_flag: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
+    live_ctrl: Option<crate::capture::LiveCaptureControl>,
     #[allow(dead_code)]
     live_streams: Vec<Stream>,
     headless_dsp: Option<DspChain>,
@@ -563,10 +564,35 @@ impl SonoraAudioRuntime {
             snapshot_rx: rx,
             stop_flag: Arc::new(AtomicBool::new(false)),
             worker: None,
+            live_ctrl: None,
             live_streams: Vec::new(),
             headless_dsp: Some(dsp),
             headless_analyzer: Some(analyzer),
             headless_synth: Some(synth),
+        }
+    }
+
+    /// Starts live Windows WASAPI loopback / input capture on a dedicated worker thread with
+    /// `35 ms` idle callback stall watchdog and built-in `TestSignalMode::Off` default.
+    /// Never injects fake demo audio when no hardware audio is playing or available.
+    pub fn start_live_capture(
+        initial_source: crate::capture::AudioCaptureSource,
+        initial_gain_db: f32,
+    ) -> Self {
+        let (dsp_cmd, rx, ctrl, stop_flag, worker) =
+            crate::capture::spawn_live_capture_worker(initial_source, initial_gain_db);
+        let sr = ctrl.active_sr.load(Ordering::Acquire).max(8_000);
+        Self {
+            sample_rate: sr,
+            dsp_cmd,
+            snapshot_rx: rx,
+            stop_flag,
+            worker: Some(worker),
+            live_ctrl: Some(ctrl),
+            live_streams: Vec::new(),
+            headless_dsp: None,
+            headless_analyzer: None,
+            headless_synth: None,
         }
     }
 
@@ -600,11 +626,71 @@ impl SonoraAudioRuntime {
             snapshot_rx: rx,
             stop_flag,
             worker: Some(worker),
+            live_ctrl: None,
             live_streams: Vec::new(),
             headless_dsp: None,
             headless_analyzer: None,
             headless_synth: None,
         }
+    }
+
+    pub fn set_test_signal_mode(&self, mode: sonora_core::TestSignalMode) {
+        if let Some(ctrl) = self.live_ctrl.as_ref() {
+            ctrl.test_signal_mode.store(mode.as_u8(), Ordering::Release);
+        }
+    }
+
+    pub fn test_signal_mode(&self) -> sonora_core::TestSignalMode {
+        self.live_ctrl
+            .as_ref()
+            .map(|c| sonora_core::TestSignalMode::from_u8(c.test_signal_mode.load(Ordering::Acquire)))
+            .unwrap_or(sonora_core::TestSignalMode::Off)
+    }
+
+    pub fn set_input_gain_db(&self, gain_db: f32) {
+        if let Some(ctrl) = self.live_ctrl.as_ref() {
+            let g = fin0(gain_db).clamp(-12.0, 24.0);
+            ctrl.input_gain_db_bits.store(g.to_bits(), Ordering::Release);
+        }
+    }
+
+    pub fn input_gain_db(&self) -> f32 {
+        self.live_ctrl
+            .as_ref()
+            .map(|c| f32::from_bits(c.input_gain_db_bits.load(Ordering::Acquire)))
+            .unwrap_or(0.0)
+    }
+
+    pub fn request_switch_source(&self, source: crate::capture::AudioCaptureSource) {
+        if let Some(ctrl) = self.live_ctrl.as_ref() {
+            let _ = ctrl.tx.send(crate::capture::CaptureWorkerMsg::SwitchSource(source));
+        }
+    }
+
+    pub fn request_refresh_sources(&self) {
+        if let Some(ctrl) = self.live_ctrl.as_ref() {
+            let _ = ctrl.tx.send(crate::capture::CaptureWorkerMsg::RefreshSources);
+        }
+    }
+
+    pub fn capture_telemetry(&self) -> Option<crate::capture::CaptureTelemetry> {
+        self.live_ctrl
+            .as_ref()
+            .and_then(|c| c.telemetry.try_lock().ok().map(|t| t.clone()))
+    }
+
+    pub fn is_capture_active(&self) -> bool {
+        self.live_ctrl
+            .as_ref()
+            .map(|c| c.stream_active.load(Ordering::Acquire))
+            .unwrap_or(false)
+    }
+
+    pub fn is_callback_stalled(&self) -> bool {
+        self.live_ctrl
+            .as_ref()
+            .map(|c| c.callback_stalled.load(Ordering::Acquire))
+            .unwrap_or(false)
     }
 
     pub fn sample_rate(&self) -> u32 {
@@ -759,6 +845,7 @@ impl SonoraAudioRuntime {
             snapshot_rx: rx,
             stop_flag: Arc::new(AtomicBool::new(false)),
             worker: None,
+            live_ctrl: None,
             live_streams,
             headless_dsp: None,
             headless_analyzer: None,
@@ -770,6 +857,9 @@ impl SonoraAudioRuntime {
 impl Drop for SonoraAudioRuntime {
     fn drop(&mut self) {
         self.stop_flag.store(true, Ordering::Release);
+        if let Some(ctrl) = self.live_ctrl.as_ref() {
+            let _ = ctrl.tx.send(crate::capture::CaptureWorkerMsg::Shutdown);
+        }
         if let Some(h) = self.worker.take() {
             let _ = h.join();
         }
@@ -833,50 +923,42 @@ fn build_typed_input_stream<F>(
 where
     F: FnMut(&[f32]) + Send + 'static,
 {
+    use crate::capture::SampleToF32;
     let err_fn = |err| {
         eprintln!("[sonora-audio] capture stream error: {err}");
     };
-    let mut conv = Vec::<f32>::with_capacity(4096);
+    macro_rules! stream_conv {
+        ($ty:ty) => {{
+            dev.build_input_stream(
+                cfg,
+                move |data: &[$ty], _| {
+                    let mut buf = [0.0_f32; 512];
+                    let mut off = 0usize;
+                    while off < data.len() {
+                        let n = (data.len() - off).min(buf.len());
+                        for i in 0..n {
+                            buf[i] = data[off + i].to_f32_norm();
+                        }
+                        cb(&buf[..n]);
+                        off += n;
+                    }
+                },
+                err_fn,
+                None,
+            )
+            .map_err(|e| AudioIoError::Cpal(e.to_string()))
+        }};
+    }
     match fmt {
         SampleFormat::F32 => dev
             .build_input_stream(cfg, move |data: &[f32], _| cb(data), err_fn, None)
             .map_err(|e| AudioIoError::Cpal(e.to_string())),
-        SampleFormat::I16 => dev
-            .build_input_stream(
-                cfg,
-                move |data: &[i16], _| {
-                    conv.clear();
-                    conv.extend(data.iter().map(|&s| s as f32 / 32_768.0));
-                    cb(&conv);
-                },
-                err_fn,
-                None,
-            )
-            .map_err(|e| AudioIoError::Cpal(e.to_string())),
-        SampleFormat::I32 => dev
-            .build_input_stream(
-                cfg,
-                move |data: &[i32], _| {
-                    conv.clear();
-                    conv.extend(data.iter().map(|&s| (s as f64 / 2_147_483_648.0) as f32));
-                    cb(&conv);
-                },
-                err_fn,
-                None,
-            )
-            .map_err(|e| AudioIoError::Cpal(e.to_string())),
-        SampleFormat::U16 => dev
-            .build_input_stream(
-                cfg,
-                move |data: &[u16], _| {
-                    conv.clear();
-                    conv.extend(data.iter().map(|&s| (s as f32 - 32_768.0) / 32_768.0));
-                    cb(&conv);
-                },
-                err_fn,
-                None,
-            )
-            .map_err(|e| AudioIoError::Cpal(e.to_string())),
+        SampleFormat::F64 => stream_conv!(f64),
+        SampleFormat::I16 => stream_conv!(i16),
+        SampleFormat::I32 => stream_conv!(i32),
+        SampleFormat::U16 => stream_conv!(u16),
+        SampleFormat::I8 => stream_conv!(i8),
+        SampleFormat::U8 => stream_conv!(u8),
         other => Err(AudioIoError::NoSupportedConfig(format!(
             "unsupported input sample format {other:?}"
         ))),

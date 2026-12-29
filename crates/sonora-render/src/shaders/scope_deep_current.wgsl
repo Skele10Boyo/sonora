@@ -220,7 +220,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
 
         // Subtle horizontal crest caustic sheen inside the pelagic chamber
-        let sheen = 0.08 * (0.5 + 0.5 * sin(u * 18.0 - flow_phase * 0.7)) * (0.3 + 0.7 * x_eng);
+        let sheen = 0.08 * (0.5 + 0.5 * sin(u * 18.0 - flow_phase * 0.7)) * (0.3 + 0.7 * x_eng) * smoothstep(0.002, 0.025, x_eng);
         col += pelagic_ramp(0.60) * sheen;
     }
 
@@ -232,8 +232,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let bar_mask = smoothstep(0.10, 0.20, local_x) * (1.0 - smoothstep(0.80, 0.90, local_x));
 
         let frec = data_buf[CURRENT_LANES + bi];
-        let lv = clamp(safe01(frec.x) * 0.84 * biolum_gain, 0.02, 0.85);
-        let pk = clamp(safe01(frec.y) * 0.84 * biolum_gain, 0.02, 0.88);
+        let lv = clamp(safe01(frec.x) * 0.84 * biolum_gain, 0.0, 0.85);
+        let pk = clamp(safe01(frec.y) * 0.84 * biolum_gain, 0.0, 0.88);
         let v_up = (y_bot - py) / max(floor_h, 1.0);
 
         if (v_up <= lv) {

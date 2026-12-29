@@ -144,7 +144,7 @@ fn draw_m600_text(px: f32, py: f32, ox: f32, oy: f32, cell: f32, gap: f32, count
     if (cx >= cell * 5.0) { return vec2<f32>(0.0); }
     let fx = fract(cx / cell);
     let fy = fract(ly / cell);
-    let in_dot = select(0.0, 1.0, fx > 0.14 && fx < 0.86 && fy > 0.14 && fy < 0.86);
+    let in_dot = 1.0 - smoothstep(0.32, 0.52, length(vec2<f32>(fx - 0.5, fy - 0.5)));
     var ch = 32u;
     if (kind == 0) {
         // "CDX-M600 · D-BASS" (17)
@@ -187,8 +187,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let dims = textureDimensions(t_out);
     if (gid.x >= dims.x || gid.y >= dims.y) { return; }
 
-    let px = f32(gid.x);
-    let py = f32(gid.y);
+    let _fw = max(f32(dims.x), 1.0);
+    let _fh = max(f32(dims.y), 1.0);
+    let _u_sc = min(_fw / 1024.0, _fh / 256.0);
+    let px = (f32(gid.x) + 0.5 - 0.5 * _fw) / _u_sc + 512.0;
+    let py = (f32(gid.y) + 0.5 - 0.5 * _fh) / _u_sc + 128.0;
+    if (px < 0.0 || px >= 1024.0 || py < 0.0 || py >= 256.0) {
+        let _mg = select(1.0, 0.92, ((gid.x + (gid.y & 2u)) & 3u) == 0u || (gid.y & 3u) == 0u);
+        textureStore(t_out, vec2<i32>(gid.xy), vec4<f32>(vec3<f32>(0.003, 0.006, 0.009) * _mg, 1.0));
+        return;
+    }
     let uv = (vec2<f32>(gid.xy) + 0.5) / vec2<f32>(dims);
 
     // Pure pitch-obsidian black-panel substrate so glowing FL spectrum floats in stealth black glass
@@ -241,7 +249,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let bi = i32(clamp(floor(lx / col_pitch), 0.0, 12.0));
         let bx = fract(lx / col_pitch);
 
-        let lv = clamp(read32(u_oel.levels_32, bi), 0.06, 0.98);
+        let lv = clamp(read32(u_oel.levels_32, bi), 0.0, 0.98);
         let pk = clamp(max(read32(u_oel.peaks_32, bi), lv), lv, 1.0);
 
         let ny = (bot_y - py) / (bot_y - top_y);
@@ -253,7 +261,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         if (seg_f > 0.16 && seg_f < 0.86) {
             let base_c = sony_fl_color(seg_thr);
             let lit = seg_thr <= lv;
-            let is_peak = abs(seg_thr - pk) < (0.55 / segs);
+            let is_peak = (pk > 0.004) && abs(seg_thr - pk) < (0.55 / segs);
             let in_front = bx > 0.08 && bx < 0.72;
             let in_side = bx >= 0.72 && bx < 0.86;
             // Subtle isometric slant on right extrusion flank
@@ -305,7 +313,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let dy = dso_cy - py;
         if (dy > 0.0) {
             let rad = sqrt(dx * dx + dy * dy);
-            let pulse = 0.5 + 0.5 * sin(anim_t * 3.0 + u_oel.anim.y * 6.283);
+            let bp_g = smoothstep(0.002, 0.025, abs(u_oel.anim.y) + abs(u_oel.anim.z));
+            let pulse = (0.5 + 0.5 * sin(anim_t * 3.0 + u_oel.anim.y * 6.283)) * bp_g;
             for (var k = 0; k < 3; k = k + 1) {
                 let target_r = 34.0 + f32(k) * 27.0 + pulse * 3.5;
                 let dist = abs(rad - target_r);

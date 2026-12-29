@@ -304,6 +304,7 @@ impl DisplayProvider for ScopesWave14Provider {
             kind,
             width: w,
             height: h,
+            bgl: self.bgl.clone(),
             pipeline: self.pipeline_for(kind),
             _tex: tex,
             view,
@@ -312,6 +313,7 @@ impl DisplayProvider for ScopesWave14Provider {
             bind_group,
             vram_bytes,
             time_sec: 0.0,
+            silence_sec: 0.0,
             master_volume_norm: 0.72,
             hold_toggle: false,
             mode_toggle: false,
@@ -353,6 +355,7 @@ pub struct ScopesWave14Controller {
     kind: HardwareDisplayKind,
     width: u32,
     height: u32,
+    bgl: wgpu::BindGroupLayout,
     pipeline: wgpu::ComputePipeline,
     _tex: wgpu::Texture,
     view: wgpu::TextureView,
@@ -361,6 +364,7 @@ pub struct ScopesWave14Controller {
     bind_group: wgpu::BindGroup,
     vram_bytes: u64,
     time_sec: f32,
+    silence_sec: f32,
     master_volume_norm: f32,
     hold_toggle: bool,
     mode_toggle: bool,
@@ -429,7 +433,7 @@ impl ScopesWave14Controller {
             let u = li as f32 / (CURRENT_LANES - 1) as f32;
             let (_, _, raw_m, raw_s) = sample_stereo_log_band(snap, u);
             let (az_raw, sr_raw, corr) = sample_azimuth_band(snap, u);
-            let tm = (raw_m * gain).clamp(0.02, 1.0);
+            let tm = (raw_m * gain).clamp(0.0, 1.0);
             let ts = (raw_s * gain).clamp(0.0, 1.0);
 
             self.smooth_a[li] += (tm - self.smooth_a[li]) * if tm > self.smooth_a[li] { atk } else { dec };
@@ -460,7 +464,7 @@ impl ScopesWave14Controller {
         for bi in 0..FLOOR_BANDS {
             let u = bi as f32 / (FLOOR_BANDS - 1) as f32;
             let (raw_l, raw_r, raw_m, _) = sample_stereo_log_band(snap, u);
-            let tl = (raw_m * gain).clamp(0.02, 1.0);
+            let tl = (raw_m * gain).clamp(0.0, 1.0);
             let idx = CURRENT_LANES + bi;
             self.smooth_a[idx] += (tl - self.smooth_a[idx]) * if tl > self.smooth_a[idx] { atk } else { dec };
             Self::update_peak_hold(
@@ -522,8 +526,8 @@ impl ScopesWave14Controller {
         for bi in 0..64 {
             let u = bi as f32 / 63.0;
             let (raw_l, raw_r, _, _) = sample_stereo_log_band(snap, u);
-            let tl = (raw_l * gain).clamp(0.02, 1.0);
-            let tr = (raw_r * gain).clamp(0.02, 1.0);
+            let tl = (raw_l * gain).clamp(0.0, 1.0);
+            let tr = (raw_r * gain).clamp(0.0, 1.0);
 
             self.smooth_a[bi] += (tl - self.smooth_a[bi]) * if tl > self.smooth_a[bi] { atk } else { dec };
             self.smooth_b[bi] += (tr - self.smooth_b[bi]) * if tr > self.smooth_b[bi] { atk } else { dec };
@@ -566,8 +570,8 @@ impl ScopesWave14Controller {
             let (_, sr, corr) = sample_azimuth_band(snap, u);
             let tilt = ((raw_r - raw_l) / (raw_r + raw_l + 0.04)).clamp(-0.85, 0.85) * 0.72
                 + (ei as f32 - 1.5) * 0.14;
-            let mid_e = (raw_m * gain).clamp(0.05, 1.0);
-            let side_e = (raw_s * gain).clamp(0.05, 1.0);
+            let mid_e = (raw_m * gain).clamp(0.0, 1.0);
+            let side_e = (raw_s * gain).clamp(0.0, 1.0);
             self.gpu_buf[64 + ei] = [mid_e, side_e, corr, tilt];
             side_sum += sr;
             corr_sum += corr;
@@ -621,7 +625,7 @@ impl ScopesWave14Controller {
             let flux = (pos_delta * 2.5 * self.spark_flux).clamp(0.0, 1.2);
             self.prev_ember_band[bi] = raw_e;
 
-            let te = raw_e.clamp(0.02, 1.0);
+            let te = raw_e.clamp(0.0, 1.0);
             self.smooth_a[bi] += (te - self.smooth_a[bi]) * if te > self.smooth_a[bi] { atk } else { dec };
             Self::update_peak_hold(
                 self.smooth_a[bi],
@@ -720,7 +724,7 @@ impl ScopesWave14Controller {
             let oct = bi / 12;
             let oct_from_mid = oct as f32 - 3.0;
             let tilt = 10.0_f32.powf((CQT_TILT_DB_PER_OCT * oct_from_mid) / 20.0);
-            let raw = (fin0(snap.cqt_84[bi]) * tilt * gain).clamp(0.02, 1.0);
+            let raw = (fin0(snap.cqt_84[bi]) * tilt * gain).clamp(0.0, 1.0);
             let h_raw = (fin0(snap.cqt_harmonic_84[bi]) * tilt * gain).clamp(0.0, 1.0);
 
             self.smooth_a[bi] += (raw - self.smooth_a[bi]) * if raw > self.smooth_a[bi] { atk } else { dec };
@@ -797,7 +801,28 @@ impl DisplayController for ScopesWave14Controller {
         dt_sec: f32,
     ) {
         let dt = dt_sec.clamp(0.001, 0.1);
-        self.time_sec += dt;
+        let _t_scale = 1.0 - ((self.silence_sec - 0.08) / 0.18).clamp(0.0, 1.0);
+        self.time_sec += dt * _t_scale;
+        if crate::displays::controller::is_snapshot_silent(snap) {
+            self.silence_sec += dt;
+        } else {
+            self.silence_sec = 0.0;
+        }
+        if self.silence_sec > 0.10 {
+            let damp = (-dt / 0.040).exp();
+            crate::displays::controller::damp_slice_f32(&mut self.prev_ember_band, damp);
+            for sp in &mut self.sparks {
+                sp.life *= damp;
+                sp.temp *= damp;
+                if sp.life < 1.0e-4 { sp.life = 0.0; sp.temp = 0.0; }
+            }
+            crate::displays::controller::damp_slice_f32(&mut self.smooth_a, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.smooth_b, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.peak_a, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.peak_b, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.timer_a, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.timer_b, damp);
+        }
 
         let u = match self.kind {
             HardwareDisplayKind::ScopeDeepCurrent => self.update_deep_current(dt, snap),
@@ -822,6 +847,43 @@ impl DisplayController for ScopesWave14Controller {
 
     fn display_view(&self) -> &wgpu::TextureView {
         &self.view
+    }
+
+    fn ensure_resolution(&mut self, device: &wgpu::Device, width: u32, height: u32) -> i64 {
+        let w = width.max(320);
+        let h = height.max(200);
+        if self.width == w && self.height == h {
+            return 0;
+        }
+        let old_bytes = (self.width as u64) * (self.height as u64) * 8;
+        let (tex, view, new_bytes) =
+            crate::displays::controller::create_display_target(device, "sonora_wave14_native", w, h);
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("sonora_wave14_native_bg"),
+            layout: &self.bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: self.uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: self.data_buf.as_entire_binding(),
+                },
+            ],
+        });
+        self._tex = tex;
+        self.view = view;
+        self.bind_group = bg;
+        self.width = w;
+        self.height = h;
+        let delta = new_bytes as i64 - old_bytes as i64;
+        self.vram_bytes = (self.vram_bytes as i64 + delta).max(0) as u64;
+        delta
     }
 
     fn active_vram_bytes(&self) -> u64 {

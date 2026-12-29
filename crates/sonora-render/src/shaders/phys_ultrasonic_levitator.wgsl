@@ -74,13 +74,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
     }
 
-    // 40 kHz standing-wave acoustic pressure node interference mist filaments
+    // 40 kHz standing-wave acoustic pressure node interference mist filaments (signal-gated)
+    let sig_gate = smoothstep(0.002, 0.025, max(band_e, hf_tremor));
     let beam_env = exp(-pow((ux - 0.5) * 2.1, 4.0));
-    let wave_40k = 0.5 + 0.5 * cos(uy * 38.0 * 3.14159265 + sin(ux * 12.0 + t_sec * 1.2) * 0.65);
-    let mist_n = 0.5 + 0.5 * sin(ux * 48.0 - t_sec * 1.6) * cos(uy * 22.0 + t_sec * 0.9);
+    let wave_40k = 0.5 + 0.5 * cos(uy * 38.0 * 3.14159265 + sin(ux * 12.0 + t_sec * 1.2) * 0.65 * sig_gate);
+    let mist_n = 0.5 + 0.5 * sin(ux * 48.0 - t_sec * 1.6 * sig_gate) * cos(uy * 22.0 + t_sec * 0.9 * sig_gate);
     let mist_band = smoothstep(0.06, 0.80, uy) * (1.0 - smoothstep(PLOT_HEADROOM_CAP, 0.98, uy));
     col += mix(c_cyan_488, vec3<f32>(0.42, 0.65, 0.92), mist_n)
-        * pow(wave_40k, 5.0) * beam_env * mist_band * mist_gain * (0.045 + 0.14 * band_e + 0.08 * hf_tremor);
+        * pow(wave_40k, 5.0) * beam_env * mist_band * mist_gain * (0.14 * band_e + 0.08 * hf_tremor) * sig_gate;
 
     // Twin ultra-thin horizontal laser light sheets (488 nm cyan primary + 594 nm amber peak plane)
     let y_cyan = 0.36 * PLOT_HEADROOM_CAP;
@@ -94,7 +95,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     // Ghost Reference curve trace across optical chamber when Ctrl+R active
     if (ghost_on) {
-        let ref_y = clamp(safe_fin(band_buf[bin_here].w), 0.05, 1.0) * PLOT_HEADROOM_CAP;
+        let ref_y = clamp(safe_fin(band_buf[bin_here].w), 0.0, 1.0) * PLOT_HEADROOM_CAP;
         let d_ref = abs(uy - ref_y);
         col += vec3<f32>(1.00, 0.72, 0.30) * exp(-d_ref * 130.0) * 0.52;
     }
@@ -107,10 +108,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         if (si < 0 || si >= SPHERES) { continue; }
         let st = band_buf[si];
         let ax = band_buf[64 + si];
-        let level_y = clamp(safe_fin(st.x), 0.09, 0.99) * PLOT_HEADROOM_CAP;
-        let peak_y = clamp(safe_fin(st.y), 0.09, 0.99) * PLOT_HEADROOM_CAP;
-        let tremor = sin(t_sec * 42.0 + f32(si) * 2.3) * (0.003 + 0.009 * hf_tremor * safe_fin(ax.w));
-        let sy = clamp(level_y + tremor, 0.08, PLOT_HEADROOM_CAP);
+        let raw_lvl = clamp(safe_fin(st.x), 0.0, 0.99);
+        let raw_pk = clamp(safe_fin(st.y), 0.0, 0.99);
+        let lvl_g = smoothstep(0.002, 0.025, raw_lvl);
+        let level_y = raw_lvl * PLOT_HEADROOM_CAP;
+        let peak_y = raw_pk * PLOT_HEADROOM_CAP;
+        let tremor = sin(t_sec * 42.0 + f32(si) * 2.3) * (0.003 + 0.009 * hf_tremor * safe_fin(ax.w)) * lvl_g;
+        let sy = clamp(level_y + tremor, 0.0, PLOT_HEADROOM_CAP);
         let sx = (f32(si) + 0.5) * col_w;
         let sph_r = col_w * (0.28 + 0.07 * clamp(safe_fin(st.x), 0.0, 1.0));
 

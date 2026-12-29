@@ -49,7 +49,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let spec_mid = textureLoad(t_audio_data, vec2<i32>(band_tex_x, 1), 0).b;
         let cqt_bin = i32(clamp((bi / num_bars) * 83.0, 0.0, 83.0));
         let cqt_val = textureLoad(t_audio_data, vec2<i32>(192 + cqt_bin, 1), 0).r;
-        let level = clamp(max(spec_mid * 0.82, cqt_val * 0.95) + 0.08 * u_audio.ballistics.x, 0.04, 1.0);
+        let level = clamp(max(spec_mid * 0.82, cqt_val * 0.95) + 0.08 * u_audio.ballistics.x, 0.0, 1.0);
 
         let ny = (0.86 - uv.y) / 0.70; // 0 bottom -> 1 top
         let num_segs = 18.0;
@@ -59,7 +59,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         if (in_seg) {
             let seg_thr = (seg_idx + 0.5) / num_segs;
             let lit = seg_thr <= level;
-            let peak_cap = abs(seg_thr - min(level + 0.055, 0.97)) < (0.55 / num_segs);
+            let peak_cap = (level > 0.004) && abs(seg_thr - min(level + 0.055, 0.97)) < (0.55 / num_segs);
             let is_top = seg_thr > 0.78;
             let active_col = select(cyan * 1.45, coral * 1.85, is_top || peak_cap);
             // 6% unlit anode ghost phosphor + vivid active emission

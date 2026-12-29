@@ -275,8 +275,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let dims = textureDimensions(t_out);
     if (gid.x >= dims.x || gid.y >= dims.y) { return; }
 
-    let px = f32(gid.x);
-    let py = f32(gid.y);
+    let _fw = max(f32(dims.x), 1.0);
+    let _fh = max(f32(dims.y), 1.0);
+    let _u_sc = min(_fw / 1536.0, _fh / 512.0);
+    let px = (f32(gid.x) + 0.5 - 0.5 * _fw) / _u_sc + 768.0;
+    let py = (f32(gid.y) + 0.5 - 0.5 * _fh) / _u_sc + 256.0;
+    if (px < 0.0 || px >= 1536.0 || py < 0.0 || py >= 512.0) {
+        let _mg = select(1.0, 0.92, ((gid.x + (gid.y & 2u)) & 3u) == 0u || (gid.y & 3u) == 0u);
+        textureStore(t_out, vec2<i32>(gid.xy), vec4<f32>(vec3<f32>(0.003, 0.006, 0.009) * _mg, 1.0));
+        return;
+    }
     let bg = vec3<f32>(0.0007, 0.0009, 0.0014);
     let gold = vec3<f32>(0.950, 0.720, 0.310);       // #e8c882 warm Mobile ES champagne gold
     let cyan_w = vec3<f32>(0.240, 0.860, 1.000);     // crisp studio cyan
@@ -331,15 +339,15 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let pitch = rw / 32.0;
         let bi = i32(clamp(floor((px - rx0) / pitch), 0.0, 31.0));
         let bx = fract((px - rx0) / pitch);
-        let lv = clamp(read32(u_w5.levels_32, bi), 0.05, 0.97);
+        let lv = clamp(read32(u_w5.levels_32, bi), 0.0, 0.97);
         let pk = clamp(max(read32(u_w5.peaks_32, bi), lv), lv, 1.0);
         let ny = (bot_y - py) / (bot_y - top_y);
 
         if (bx > 0.17 && bx < 0.83) {
-            let peak_hit = abs(ny - pk) < 0.012;
+            let peak_hit = (pk > 0.004) && abs(ny - pk) < 0.012;
             if (peak_hit) {
                 col = frost * 1.95;
-            } else if (ny <= lv) {
+            } else if (lv > 0.004 && ny <= lv) {
                 let seg_gap = select(1.0, 0.68, fract(ny * 24.0) < 0.16);
                 let bar_c = mix(cyan_w, gold, smoothstep(0.16, 0.82, ny));
                 col = bar_c * (0.48 + 0.52 * ny) * seg_gap;
@@ -421,16 +429,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     // Dual Horizontal High-DPI L / R Output Meters at bottom-right
-    let lv_l = clamp(u_w5.status_b.z, 0.05, 1.0);
-    let lv_r = clamp(u_w5.status_b.w, 0.05, 1.0);
+    let lv_l = clamp(u_w5.status_b.z, 0.0, 1.0);
+    let lv_r = clamp(u_w5.status_b.w, 0.0, 1.0);
     if (px >= 1196.0 && px <= 1484.0) {
         let f_m = (px - 1196.0) / 288.0;
         let seg_on = fract(f_m * 32.0) > 0.22;
         if (seg_on && py >= 402.0 && py <= 424.0) {
-            col = select(cyan_w * 0.10, mix(cyan_w, gold, smoothstep(0.55, 0.92, f_m)) * 1.05, f_m <= lv_l);
+            col = select(cyan_w * 0.10, mix(cyan_w, gold, smoothstep(0.55, 0.92, f_m)) * 1.05, lv_l > 0.004 && f_m <= lv_l);
         }
         if (seg_on && py >= 438.0 && py <= 460.0) {
-            col = select(gold * 0.10, mix(cyan_w, gold, smoothstep(0.45, 0.88, f_m)) * 1.05, f_m <= lv_r);
+            col = select(gold * 0.10, mix(cyan_w, gold, smoothstep(0.45, 0.88, f_m)) * 1.05, lv_r > 0.004 && f_m <= lv_r);
         }
     }
 

@@ -121,7 +121,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     // Dynamic 3D linear vector light rails shooting along orthogonal X and Z floor grid seams on bass transients
-    let rail_energy = (0.35 + 1.25 * max(bass_e, fast_tr)) * rail_pulse;
+    let rail_sig = max(bass_e, fast_tr);
+    let rail_energy = (1.25 * rail_sig) * smoothstep(0.002, 0.025, rail_sig) * rail_pulse;
     for (var rz: i32 = 0; rz <= N_ROWS; rz = rz + 1) {
         let z_line = z_front - f32(rz) * row_d;
         let d_seg = ray_to_segment_3d(ro, rd, vec3<f32>(-x_half, y_floor + 0.0004, z_line), vec3<f32>(x_half, y_floor + 0.0004, z_line));
@@ -169,10 +170,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let ax = band_buf[64 + bi];
         let hist = band_buf[32 + bi];
         // Slight receding Z-strata offset gives vivid 3D volumetric mountain depth
-        var row_lvl = clamp(safe_fin(st.x), 0.04, 1.0);
-        if (row_idx == 1) { row_lvl = clamp(safe_fin(hist.x) * 0.94 + row_lvl * 0.12, 0.04, 1.0); }
-        else if (row_idx == 2) { row_lvl = clamp(safe_fin(hist.y) * 0.88 + row_lvl * 0.16, 0.04, 1.0); }
-        else if (row_idx == 3) { row_lvl = clamp(safe_fin(hist.z) * 0.80 + row_lvl * 0.22, 0.04, 1.0); }
+        var row_lvl = clamp(safe_fin(st.x), 0.0, 1.0);
+        if (row_idx == 1) { row_lvl = clamp(safe_fin(hist.x) * 0.94 + row_lvl * 0.12, 0.0, 1.0); }
+        else if (row_idx == 2) { row_lvl = clamp(safe_fin(hist.y) * 0.88 + row_lvl * 0.16, 0.0, 1.0); }
+        else if (row_idx == 3) { row_lvl = clamp(safe_fin(hist.z) * 0.80 + row_lvl * 0.22, 0.0, 1.0); }
         let peak_lvl = clamp(safe_fin(st.y), row_lvl, 1.0);
         let tr_burst = clamp(safe_fin(ax.w), 0.0, 1.0);
 
@@ -219,7 +220,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
 
         // Detached floating zero-gravity 3D voxel peak-hold mini-cube above crest (front 2 rows)
-        if (row_idx <= 1 && peak_lvl > row_lvl + 0.025 && sub_z >= 1 && sub_z <= 3 && lx >= 1 && lx <= 3) {
+        if (row_idx <= 1 && peak_lvl > 0.004 && peak_lvl > row_lvl + 0.025 && sub_z >= 1 && sub_z <= 3 && lx >= 1 && lx <= 3) {
             let hover = sin(t_sec * 3.1 + f32(bi) * 0.9) * 0.0014;
             let pk_y = min(y_floor + peak_lvl * y_max_span + 0.006 + hover, y_floor + y_max_span + 0.008);
             for (var py_i: i32 = 0; py_i <= 1; py_i = py_i + 1) {
@@ -246,7 +247,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // Ghost Reference 3D laser datum curve when Ctrl+R is active
     if (ghost_on) {
         let bin_g = clamp(i32(floor(ux * f32(N_BANDS))), 0, N_BANDS - 1);
-        let ref_y = clamp(safe_fin(band_buf[bin_g].w), 0.06, 0.96) * PLOT_HEADROOM_CAP;
+        let ref_y = clamp(safe_fin(band_buf[bin_g].w), 0.0, 0.96) * PLOT_HEADROOM_CAP;
         let d_ref = abs(uy - ref_y);
         col += vec3<f32>(0.88, 0.96, 1.00) * exp(-d_ref * 135.0) * 0.56;
     }

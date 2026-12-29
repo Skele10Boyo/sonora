@@ -142,7 +142,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let bi = clamp(bi_exact + k, 0, N_BANDS - 1);
         let st = band_buf[bi];
         let ax = band_buf[64 + bi];
-        let live_e = clamp(safe_fin(st.x), 0.05, 1.0);
+        let live_e = clamp(safe_fin(st.x), 0.0, 1.0);
         let peak_e = clamp(safe_fin(st.y), live_e, 1.0);
         let ph = safe_fin(ax.x);
         let tr = clamp(safe_fin(ax.w), 0.0, 1.0);
@@ -185,10 +185,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             let lit_glow = crystal_hue * (facet_shade * (0.68 + 0.48 * (1.0 - uy / max(active_top, 0.05))) + ridge_hi * (0.58 * facet_refr + 0.28 * fast_tr));
             var ap_col = mix(dark_quartz, lit_glow * (0.48 + 0.44 * live_e), lit_mask);
 
-            // Peak-hold trans-illuminated crystal jewel cluster
+            // Peak-hold trans-illuminated crystal jewel cluster (signal-gated)
+            let onyx_g = smoothstep(0.002, 0.025, max(live_e, tr));
             let d_pk = abs(uy - peak_top);
-            let pk_glow = exp(-d_pk * d_pk * 11500.0) * (0.55 + 0.55 * ridge_hi + 0.30 * tr);
-            ap_col += mix(c_quartz, c_honey, 0.42 + 0.15 * sin(ph + t_sec * 2.0)) * pk_glow * 1.05;
+            let pk_glow = exp(-d_pk * d_pk * 11500.0) * (0.55 + 0.55 * ridge_hi + 0.30 * tr) * onyx_g;
+            ap_col += mix(c_quartz, c_honey, 0.42 + 0.15 * sin(ph + t_sec * 2.0) * onyx_g) * pk_glow * 1.05;
 
             col = mix(ap_col, vec3<f32>(0.10, 0.072, 0.042) * (0.8 + 0.4 * ridge_hi), frame_m * 0.82);
         }
@@ -198,7 +199,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     // Ghost Reference curve overlay when Ctrl+R active
     if (ghost_on) {
-        let g_y = floor_y + clamp(safe_fin(band_buf[bi_exact].w), 0.06, 0.96) * max_h;
+        let g_y = floor_y + clamp(safe_fin(band_buf[bi_exact].w), 0.0, 0.96) * max_h;
         col += vec3<f32>(0.72, 0.94, 1.00) * exp(-abs(uy - g_y) * 145.0) * 0.66;
     }
 

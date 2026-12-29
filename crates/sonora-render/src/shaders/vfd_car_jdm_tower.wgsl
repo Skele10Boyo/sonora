@@ -272,17 +272,26 @@ fn draw_str(px: i32, py: i32, ox: i32, oy: i32, sx: i32, sy: i32, gap: i32, kind
 
 @compute @workgroup_size(16, 16, 1)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let px = i32(gid.x);
-    let py = i32(gid.y);
-    if (px >= 1024 || py >= 384) {
+    let dims = textureDimensions(t_out);
+    if (gid.x >= dims.x || gid.y >= dims.y) { return; }
+    let _fw = max(f32(dims.x), 1.0);
+    let _fh = max(f32(dims.y), 1.0);
+    let _u_sc = min(_fw / 1024.0, _fh / 384.0);
+    let _fx_log = (f32(gid.x) + 0.5 - 0.5 * _fw) / _u_sc + 512.0;
+    let _fy_log = (f32(gid.y) + 0.5 - 0.5 * _fh) / _u_sc + 192.0;
+    if (_fx_log < 0.0 || _fx_log >= 1024.0 || _fy_log < 0.0 || _fy_log >= 384.0) {
+        let _mg = select(1.0, 0.90, ((gid.x + (gid.y & 2u)) & 3u) == 0u || (gid.y & 3u) == 0u);
+        textureStore(t_out, vec2<i32>(gid.xy), vec4<f32>(vec3<f32>(0.004, 0.008, 0.014) * _mg, 1.0));
         return;
     }
+    let px = i32(floor(_fx_log));
+    let py = i32(floor(_fy_log));
 
     let c_bg = vec3<f32>(0.005, 0.011, 0.015);
     let c_em = vec3<f32>(0.212, 0.973, 0.784);    // #36f8c8 1992 turquoise-emerald
     let c_coral = vec3<f32>(1.000, 0.322, 0.157); // #ff5228 warm-coral split-anode
     let c_ghost = vec3<f32>(0.016, 0.036, 0.038);
-    let mesh_wire = select(1.0, 0.80, (px % 4 == 0) || (py % 3 == 0));
+    let mesh_wire = select(1.0, 0.86, ((gid.x + (gid.y & 2u)) & 3u) == 0u || (gid.y & 3u) == 0u);
 
     var col = c_bg;
     let venue = i32(round(u_w8.status_a.w));
@@ -493,5 +502,5 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     let safe_col = clamp(max(col, vec3<f32>(0.0)), vec3<f32>(0.0), vec3<f32>(4.0));
     let opt_col = apply_cohort_b_optics(safe_col, gid, textureDimensions(t_out), u_w8.tuning, false, 0);
-    textureStore(t_out, vec2<i32>(px, py), vec4<f32>(opt_col, 1.0));
+    textureStore(t_out, vec2<i32>(i32(gid.x), i32(gid.y)), vec4<f32>(opt_col, 1.0));
 }

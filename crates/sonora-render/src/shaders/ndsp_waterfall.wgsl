@@ -175,8 +175,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     // 3D perspective mesh stage [y_wf_top .. y_wf_bot] + front baseline 64-band RTA apron
     let y_wf_top = y_top + 40.0;
-    let y_wf_bot = 406.0;
-    let y_rta_top = 418.0;
+    let y_wf_bot = mix(y_top + 120.0, y_bot - 84.0, 1.0);
+    let y_rta_top = y_wf_bot + 12.0;
     let wf_h = max(y_wf_bot - y_wf_top, 1.0);
     let max_ridge_h = wf_h * 0.46; // Keeps combined perspective height <= 0.84 vertical headroom
 
@@ -221,7 +221,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                     // Transverse time-slice contour rib
                     if (d_rib < 2.2) {
                         let glow = exp(-d_rib * d_rib * 0.65);
-                        let rib_col = mesh_ramp(amp_z);
+                        let rib_col = mesh_ramp(amp_z) * smoothstep(0.002, 0.020, amp_z);
                         col += rib_col * glow * fog * 1.18;
                     }
 
@@ -233,7 +233,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
                         // Highlight crisp transverse ridge crest along top edge on skirt
                         if (d_rib < 1.35) {
-                            col += mesh_ramp(amp_z) * fog * 0.92;
+                            col += mesh_ramp(amp_z) * fog * 0.92 * smoothstep(0.002, 0.020, amp_z);
                         }
 
                         // Compute longitudinal spline proximity connecting slice zi -> zi+1 across 64 bands
@@ -246,7 +246,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                             let long_glow = 1.0 - dist_u / long_w;
                             let amp_n = sample_slice_linear(z_next, u_f);
                             let mid_a = 0.5 * (amp_z + amp_n);
-                            col += mesh_ramp(mid_a * 0.85) * long_glow * fog * 0.58;
+                            col += mesh_ramp(mid_a * 0.85) * long_glow * fog * 0.58 * smoothstep(0.002, 0.020, mid_a);
                         }
                         break;
                     }
@@ -265,8 +265,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let bar_mask = smoothstep(0.10, 0.20, local_x) * (1.0 - smoothstep(0.80, 0.90, local_x));
 
         let rec = data_buf[512u + bi];
-        let lv = clamp(safe01(rec.x) * 0.84, 0.02, 0.84);
-        let pk = clamp(safe01(rec.y) * 0.84, 0.02, 0.88);
+        let lv = clamp(safe01(rec.x) * 0.84, 0.0, 0.84);
+        let pk = clamp(safe01(rec.y) * 0.84, 0.0, 0.88);
         let rta_h = max(y_bot - y_rta_top, 1.0);
         let v_up = (y_bot - py) / rta_h;
 
@@ -275,7 +275,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             col += mesh_ramp(v_up / max(lv, 0.05) * lv) * bar_mask * 1.15;
         }
         let d_pk = abs(v_up - pk);
-        if (d_pk < 0.045) {
+        if (pk > 0.004 && d_pk < 0.045) {
             col += vec3<f32>(1.0, 0.92, 0.65) * bar_mask * exp(-d_pk * 85.0) * 1.2;
         }
     }

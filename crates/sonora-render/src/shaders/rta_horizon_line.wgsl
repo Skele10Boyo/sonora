@@ -188,7 +188,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
         if (in_plot_x) {
             let b_local = sample_band_cr(u_freq);
-            let ripple_amp = (0.004 + 0.022 * (sub_e * 0.6 + side_w * 0.4 + b_local.z * 0.35)) * (1.25 - 0.82 * ripple_damp);
+            let r_sig = sub_e * 0.6 + side_w * 0.4 + b_local.z * 0.35;
+            let ripple_amp = (0.022 * r_sig) * smoothstep(0.002, 0.025, r_sig) * (1.25 - 0.82 * ripple_damp);
             // Foreshortened perspective horizontal capillary wave equation
             let persp_z = 1.0 / (wat_t + 0.09);
             let cap_a = sin(persp_z * 9.5 - t_sec * 3.8 + u_freq * 18.0);
@@ -215,7 +216,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             col += vec3<f32>(1.00, 0.62, 0.18) * crest_r * (0.75 + 0.45 * wave);
 
             let glint_band = pow(max(0.5 + 0.5 * cap_a, 0.0), 10.0) * (0.4 + 0.6 * max(cap_b, 0.0));
-            let glint_env = exp(-wat_t * 3.1) * (0.18 + 0.82 * b_ref.x);
+            let glint_env = exp(-wat_t * 3.1) * (0.18 + 0.82 * b_ref.x) * smoothstep(0.002, 0.025, b_ref.x + sub_e + side_w);
             col += vec3<f32>(1.00, 0.72, 0.28) * glint_band * glint_env * (0.45 + 0.55 * h_glow);
         }
     }

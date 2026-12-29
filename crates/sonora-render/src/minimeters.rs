@@ -34,6 +34,8 @@ pub struct MiniMetersPipeline {
 
 /// Active-only GPU + CPU ring state for `minimeters-quad` (`~4.6 MB` VRAM), dropped cleanly on switch.
 pub struct MiniMetersRuntime {
+    pub width: u32,
+    pub height: u32,
     _tex: wgpu::Texture,
     pub view: wgpu::TextureView,
     bg: wgpu::BindGroup,
@@ -53,6 +55,7 @@ pub struct MiniMetersRuntime {
     pub trace_gain: f32,
     pub dsp_bypass: bool,
     pub audio_energy: f32,
+    silence_sec: f32,
     pub vram_bytes: u64,
 }
 
@@ -208,6 +211,8 @@ impl MiniMetersPipeline {
             + std::mem::size_of::<MiniMetersUniform>() as u64;
 
         MiniMetersRuntime {
+            width: MM_TEX_W,
+            height: MM_TEX_H,
             _tex: tex,
             view,
             bg,
@@ -227,8 +232,60 @@ impl MiniMetersPipeline {
             trace_gain: 1.00,
             dsp_bypass: true,
             audio_energy: 0.0,
+            silence_sec: 0.0,
             vram_bytes,
         }
+    }
+
+    pub fn resize_runtime(
+        &self,
+        device: &wgpu::Device,
+        rt: &mut MiniMetersRuntime,
+        width: u32,
+        height: u32,
+    ) -> i64 {
+        let w = width.max(320);
+        let h = height.max(200);
+        if rt.width == w && rt.height == h {
+            return 0;
+        }
+        let old_bytes = (rt.width as u64) * (rt.height as u64) * 8;
+        let (tex, view, new_bytes) =
+            crate::displays::controller::create_display_target(device, "sonora_minimeters_native", w, h);
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("sonora_minimeters_bg_native"),
+            layout: &self.bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: rt.uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: rt.lissajous_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: rt.wave_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: rt.rta_buf.as_entire_binding(),
+                },
+            ],
+        });
+        rt._tex = tex;
+        rt.view = view;
+        rt.bg = bg;
+        rt.width = w;
+        rt.height = h;
+        let delta = new_bytes as i64 - old_bytes as i64;
+        rt.vram_bytes = (rt.vram_bytes as i64 + delta).max(0) as u64;
+        delta
     }
 
     pub fn update_and_dispatch(
@@ -241,6 +298,12 @@ impl MiniMetersPipeline {
         dt_sec: f32,
     ) {
         let dt = dt_sec.clamp(0.0, 0.25);
+        if crate::displays::controller::is_snapshot_silent(snap) {
+            rt.silence_sec += dt;
+        } else {
+            rt.silence_sec = 0.0;
+        }
+        let damp_opt = (rt.silence_sec > 0.10).then(|| (-dt / 0.040).exp());
 
         let mut e_sum = 0.0_f32;
         for i in 0..64 {
@@ -251,16 +314,29 @@ impl MiniMetersPipeline {
         }
         let target_e = (e_sum / 64.0).clamp(0.0, 1.0);
         rt.audio_energy = (rt.audio_energy + (target_e - rt.audio_energy) * 0.28).clamp(0.0, 1.0);
+        if let Some(damp) = damp_opt {
+            rt.audio_energy *= damp;
+            if rt.audio_energy < 1.0e-4 {
+                rt.audio_energy = 0.0;
+            }
+        }
 
         // 1. Decay & bilinearly splat 512 stereo samples into 45-degree M/S Lissajous field
+        let liss_decay = damp_opt.unwrap_or(0.80);
         for v in &mut rt.lissajous {
-            *v *= 0.80;
+            *v *= liss_decay;
+            if *v < 1.0e-4 {
+                *v = 0.0;
+            }
         }
         let inv_s2 = std::f32::consts::FRAC_1_SQRT_2;
         let t_gain = fin0(rt.trace_gain).clamp(0.40, 2.00);
         for i in 0..512 {
             let l = fin0(snap.waveform_512_l[i]) * t_gain;
             let r = fin0(snap.waveform_512_r[i]) * t_gain;
+            if l.abs() + r.abs() <= 1.0e-5 {
+                continue;
+            }
             let side = (l - r) * inv_s2;
             let mid = (l + r) * inv_s2;
             // Gain staging so typical mastering audio (-14 LUFS) fills diamond cleanly
@@ -325,6 +401,16 @@ impl MiniMetersPipeline {
                 (pr * 1.45).min(0.96),
                 centroid_norm,
             ];
+            if let Some(damp) = damp_opt {
+                for slot in &mut rt.wave_ring {
+                    for c in &mut slot[..3] {
+                        *c *= damp;
+                        if *c < 1.0e-4 {
+                            *c = 0.0;
+                        }
+                    }
+                }
+            }
         }
         queue.write_buffer(&rt.wave_buf, 0, bytemuck::cast_slice(&rt.wave_ring));
 
@@ -340,7 +426,7 @@ impl MiniMetersPipeline {
             let tilt_db = tilt_slope * (freq_hz / 1000.0).log2();
             let raw_db = 20.0 * raw_lin.log10();
             let tilted_db = (raw_db + tilt_db).clamp(-60.0, 6.0);
-            let level = ((tilted_db + 54.0) / 56.0).clamp(0.02, 0.99);
+            let level = ((tilted_db + 54.0) / 56.0).clamp(0.0, 0.99);
 
             rt.rta_cur[b] = rt.rta_cur[b] + (level - rt.rta_cur[b]) * 0.55;
             if level >= rt.rta_peak[b] {
@@ -350,6 +436,14 @@ impl MiniMetersPipeline {
                 rt.rta_hold[b] = (rt.rta_hold[b] - dt).max(0.0);
             } else {
                 rt.rta_peak[b] = (rt.rta_peak[b] - 0.35 * dt).max(level);
+            }
+            if let Some(damp) = damp_opt {
+                rt.rta_cur[b] *= damp;
+                rt.rta_peak[b] *= damp;
+                rt.rta_hold[b] *= damp;
+                if rt.rta_cur[b] < 1.0e-4 { rt.rta_cur[b] = 0.0; }
+                if rt.rta_peak[b] < 1.0e-4 { rt.rta_peak[b] = 0.0; }
+                if rt.rta_hold[b] < 1.0e-4 { rt.rta_hold[b] = 0.0; }
             }
             rta_packed[b] = [rt.rta_cur[b], rt.rta_peak[b]];
         }
@@ -391,7 +485,7 @@ impl MiniMetersPipeline {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &audio_group0.bind_group, &[]);
         pass.set_bind_group(1, &rt.bg, &[]);
-        pass.dispatch_workgroups(MM_TEX_W.div_ceil(16), MM_TEX_H.div_ceil(16), 1);
+        pass.dispatch_workgroups(rt.width.div_ceil(16), rt.height.div_ceil(16), 1);
     }
 }
 

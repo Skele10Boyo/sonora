@@ -207,8 +207,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let dims = textureDimensions(t_out);
     if (gid.x >= dims.x || gid.y >= dims.y) { return; }
 
-    let px = f32(gid.x);
-    let py = f32(gid.y);
+    let _fw = max(f32(dims.x), 1.0);
+    let _fh = max(f32(dims.y), 1.0);
+    let _u_sc = min(_fw / 1024.0, _fh / 256.0);
+    let px = (f32(gid.x) + 0.5 - 0.5 * _fw) / _u_sc + 512.0;
+    let py = (f32(gid.y) + 0.5 - 0.5 * _fh) / _u_sc + 128.0;
+    if (px < 0.0 || px >= 1024.0 || py < 0.0 || py >= 256.0) {
+        let _mg = select(1.0, 0.92, ((gid.x + (gid.y & 2u)) & 3u) == 0u || (gid.y & 3u) == 0u);
+        textureStore(t_out, vec2<i32>(gid.xy), vec4<f32>(vec3<f32>(0.003, 0.006, 0.009) * _mg, 1.0));
+        return;
+    }
     let bg = vec3<f32>(0.0010, 0.0016, 0.0032);
     let ice_blue = vec3<f32>(0.220, 0.784, 1.000);  // #38c8ff
     let frost_white = vec3<f32>(0.910, 0.965, 1.000);
@@ -246,7 +254,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let bi = i32(clamp(floor(lx / col_pitch), 0.0, 13.0));
         let bx = fract(lx / col_pitch);
 
-        let lv = clamp(read32(u_w5.levels_32, bi), 0.06, 0.98);
+        let lv = clamp(read32(u_w5.levels_32, bi), 0.0, 0.98);
         let pk = clamp(max(read32(u_w5.peaks_32, bi), lv), lv, 1.0);
 
         let ny = (bot_y - py) / (bot_y - top_y);
@@ -260,7 +268,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             let base_c = fl_8tone(seg_thr);
 
             if (in_front) {
-                if (abs(seg_thr - pk) < (0.55 / segs)) {
+                if ((pk > 0.004) && abs(seg_thr - pk) < (0.55 / segs)) {
                     col = crimson * 2.85 * mesh_mask;
                 } else if (seg_thr <= lv) {
                     let cap_boost = select(1.05, 1.48, seg_f > 0.66);
@@ -284,7 +292,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let b0 = i32(clamp(floor(bf), 0.0, 13.0));
         let b1 = min(b0 + 1, 13);
         let r_lv = mix(read32(u_w5.levels_32, b0), read32(u_w5.levels_32, b1), fract(bf));
-        let rib_y = bot_y - clamp(r_lv, 0.08, 0.96) * (bot_y - top_y);
+        let rib_y = bot_y - clamp(r_lv, 0.0, 0.96) * (bot_y - top_y);
         let dy_rib = abs(py - rib_y);
         if (dy_rib < 3.6) {
             col = max(col, ice_blue * exp(-dy_rib * dy_rib * 0.45) * 1.95);

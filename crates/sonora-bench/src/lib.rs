@@ -20,33 +20,33 @@ use std::io::Cursor;
 use std::path::Path;
 use std::time::Instant;
 
-use glam::{Quat, Vec3, Vec4};
 use sonora_app::SonoraApp;
 use sonora_audio::{
     freq_to_cqt_bin, select_safe_physical_output, validate_output_sink_interlock, AudioAnalyzer,
-    AudioEndpointInfo, DspChain, EndpointDirection, EqBandCommand, PathologicalRegime,
-    ReferenceMasteringSynthesizer, SynthSignalMode, WavIrLoader,
+    AudioEndpointInfo, AudioWorkerCore, DspChain, EndpointDirection, EqBandCommand,
+    PathologicalRegime, ReferenceMasteringSynthesizer, SpscStereoRingBuffer, SynthSignalMode,
+    TestSignalGenerator, WavIrLoader, WASAPI_IDLE_WATCHDOG_NS,
 };
 use sonora_core::{
     triple_buffer, AudioFrameSnapshot, BiquadFilterType, DspChainState, EqChannel, EqOverlayMode,
-    GlobalCommand, KeyEvent, SoundfieldVenue, TripodOrbitCamera, DEFAULT_PARAMETRIC_5_FREQS_HZ,
-    SEQ_7_TO_ISO_10_IDX, SOURCE_DIRECT_LABEL,
+    GlobalCommand, KeyEvent, PresentationMode, SoundfieldVenue, StudioConfigStore, TestSignalMode,
+    TripodOrbitCamera, DEFAULT_PARAMETRIC_5_FREQS_HZ, SEQ_7_TO_ISO_10_IDX, SOURCE_DIRECT_LABEL,
 };
 use sonora_presets::{
     find_preset_by_id, F3_DIAGNOSTIC_CAR_PRESET, F3_DIAGNOSTIC_ES_PRESET, F3_DIAGNOSTIC_PRESET,
-    PRESET_CATALOG, WAVE01_SONY_IDS, WAVE02_SPECTRUM_IDS, WAVE03_CAR_IDS, WAVE04_CAR_IDS,
-    WAVE05_CAR_IDS, WAVE06_CAR_IDS, WAVE07_CAR_IDS, WAVE08_AUTOMOTIVE_IDS, WAVE09_MASTERING_IDS,
-    WAVE10_MASTERING_IDS,
+    PRESET_CATALOG,
 };
 use sonora_render::{
-    ray_intersect_controls, verify_ieee754_hdr_sanitize_gpu, AudioTexturePacker, ControlAction,
+    verify_ieee754_hdr_sanitize_gpu, AudioTexturePacker, ControlAction, Faceplate2dLayout,
     FrameCapMode, HeadlessRenderContext, QualityProfile, SonoraRenderer, MAX_PRESET_VRAM_BYTES,
     MAX_RESIDENT_VRAM_BYTES,
 };
-use sonora_ui::{compute_studio_layout, StudioUiOverlay, StudioUiState};
+use sonora_ui::{
+    audio_dropdown_row_rect, audio_dropdown_visible_rows, compute_studio_layout,
+    test_dropdown_row_rect, StudioUiOverlay, StudioUiState,
+};
 
 const SAMPLE_RATE: u32 = 48_000;
-pub const MAX_GLB_DISK_BYTES: u64 = 6 * 1024 * 1024;
 
 pub fn run_all_stage_f2_gates(fuzz_frames: usize, bench_throughput: bool) -> Result<(), String> {
     let total_start = Instant::now();
@@ -633,31 +633,10 @@ fn shared_assets_size_bytes(assets_dir: &Path) -> Result<u64, String> {
     Ok(total)
 }
 
-fn glb_triangle_count(path: &Path) -> Result<usize, String> {
-    let (doc, _buffers, _images) = gltf::import(path)
-        .map_err(|e| format!("gltf::import {} failed: {e}", path.display()))?;
-    let mut tris = 0usize;
-    for node in doc.nodes() {
-        if let Some(mesh) = node.mesh() {
-            for prim in mesh.primitives() {
-                let count = if let Some(indices) = prim.indices() {
-                    indices.count() / 3
-                } else if let Some(pos) = prim.get(&gltf::Semantic::Positions) {
-                    pos.count() / 3
-                } else {
-                    0
-                };
-                tris = tris.saturating_add(count);
-            }
-        }
-    }
-    Ok(tris)
-}
-
 pub fn run_stage_f3_verification_gate() -> Result<(), String> {
     let total_start = Instant::now();
 
-    // 1. Validate shared base assets budget (< 40 MB, excluding assets/models/) and per-GLB limits
+    // 1. Validate shared base assets budget (< 40 MB, excluding assets/models/)
     let assets_dir = Path::new("assets");
     let shared_bytes = shared_assets_size_bytes(assets_dir)?;
     let shared_mb = shared_bytes as f64 / (1024.0 * 1024.0);
@@ -666,53 +645,11 @@ pub fn run_stage_f3_verification_gate() -> Result<(), String> {
             "shared base assets/ (excl. models/) size {shared_mb:.2} MB exceeds 40.00 MB budget"
         ));
     }
+    println!(
+        "[PASS] F3 Shared Asset Budget: assets/ (excl. models/) = {shared_mb:.2} MB (< 40.00 MB)"
+    );
 
-    let diag_presets = [
-        &F3_DIAGNOSTIC_PRESET,
-        &F3_DIAGNOSTIC_ES_PRESET,
-        &F3_DIAGNOSTIC_CAR_PRESET,
-    ];
-    for p in diag_presets {
-        let glb_str = p.glb_path.ok_or("diagnostic preset missing glb_path")?;
-        let glb_path = Path::new(glb_str);
-        let file_bytes = std::fs::metadata(glb_path)
-            .map_err(|e| format!("metadata {glb_str}: {e}"))?
-            .len();
-        if file_bytes > MAX_GLB_DISK_BYTES {
-            return Err(format!(
-                "{glb_str} size {:.2} MB exceeds 6.00 MB ceiling",
-                file_bytes as f64 / (1024.0 * 1024.0)
-            ));
-        }
-        let tris = glb_triangle_count(glb_path)?;
-        if !(6_000..=22_000).contains(&tris) {
-            return Err(format!("{glb_str} triangle count {tris} outside [6000, 22000]"));
-        }
-        println!(
-            "[PASS] F3 Diag Asset: {glb_str} ({tris} tris, {:.2} MB <= 6.00 MB)",
-            file_bytes as f64 / (1024.0 * 1024.0)
-        );
-    }
-    for p in PRESET_CATALOG {
-        let glb_str = p.glb_path.ok_or("preset missing glb_path")?;
-        let glb_path = Path::new(glb_str);
-        let file_bytes = std::fs::metadata(glb_path)
-            .map_err(|e| format!("metadata {glb_str}: {e}"))?
-            .len();
-        if file_bytes > MAX_GLB_DISK_BYTES {
-            return Err(format!(
-                "{glb_str} size {:.2} MB exceeds 6.00 MB ceiling",
-                file_bytes as f64 / (1024.0 * 1024.0)
-            ));
-        }
-        let tris = glb_triangle_count(glb_path)?;
-        if tris == 0 || tris > 22_000 {
-            return Err(format!("{glb_str} triangle count {tris} outside [1, 22000]"));
-        }
-    }
-    println!("[PASS] F3 Shared Asset Budget: assets/ (excl. models/) = {shared_mb:.2} MB (< 40.00 MB), all GLBs <= 6.00 MB");
-
-    // 2. Verify QualityProfile & FrameCapMode nominal-GPU defaults
+    // 2. Verify QualityProfile & FrameCapMode defaults
     if QualityProfile::default() != QualityProfile::NominalDesktop {
         return Err("QualityProfile::default() must be NominalDesktop".into());
     }
@@ -724,10 +661,7 @@ pub fn run_stage_f3_verification_gate() -> Result<(), String> {
     {
         return Err("FrameCapMode default must be Vsync60 (PresentMode::Fifo)".into());
     }
-    if QualityProfile::NominalDesktop.internal_render_resolution(5120, 1440) != (3620, 1018) {
-        return Err("NominalDesktop 5K internal render scale cap mismatch".into());
-    }
-    println!("[PASS] F3 Quality Defaults: NominalDesktop, 1x MSAA, Fifo 60Hz, 5K -> 3620x1018");
+    println!("[PASS] F3 Quality Defaults: NominalDesktop, 1x MSAA, Fifo 60Hz, Native-DPI 1:1 2D Viewport");
 
     // 3. Create headless renderer + verify IEEE-754 bit-level hdr_sanitize.wgsl
     let mut renderer = SonoraRenderer::new_headless(
@@ -740,24 +674,28 @@ pub fn run_stage_f3_verification_gate() -> Result<(), String> {
         renderer.adapter_name
     );
 
-    // 4. Verify active-only VRAM residency across preset switches (<= 35 MB active preset)
+    // 4. Verify active-only VRAM residency across native-DPI 2D preset switches
     let diag = &F3_DIAGNOSTIC_PRESET;
     let car = &F3_DIAGNOSTIC_CAR_PRESET;
+    let _ = &F3_DIAGNOSTIC_ES_PRESET;
 
-    let diag_glb = Path::new(diag.glb_path.ok_or("f3-diagnostic-pbr missing glb_path")?);
-    let car_glb = Path::new(car.glb_path.ok_or("car-pioneer-oel-p99 missing glb_path")?);
-
-    renderer.load_preset_glb(diag_glb, diag.display_kind)?;
+    renderer.load_preset(diag)?;
     let vram_diag = renderer.vram.total_bytes();
     if renderer.vram.active_preset_bytes > MAX_PRESET_VRAM_BYTES {
-        return Err("F3 diagnostic active VRAM > 35.00 MB".into());
+        return Err(format!(
+            "F3 diagnostic active VRAM {} > {}",
+            renderer.vram.active_preset_bytes, MAX_PRESET_VRAM_BYTES
+        ));
     }
-    renderer.load_preset_glb(car_glb, car.display_kind)?;
+    renderer.load_preset(car)?;
     let vram_car = renderer.vram.total_bytes();
     if renderer.vram.active_preset_bytes > MAX_PRESET_VRAM_BYTES {
-        return Err("F3 car active VRAM > 35.00 MB".into());
+        return Err(format!(
+            "F3 car active VRAM {} > {}",
+            renderer.vram.active_preset_bytes, MAX_PRESET_VRAM_BYTES
+        ));
     }
-    renderer.load_preset_glb(diag_glb, diag.display_kind)?;
+    renderer.load_preset(diag)?;
     let vram_diag_reload = renderer.vram.total_bytes();
 
     if vram_diag_reload != vram_diag {
@@ -786,14 +724,19 @@ pub fn run_stage_f3_verification_gate() -> Result<(), String> {
     analyzer.process_stereo_frames(&audio_buf);
     let snap = rx.read().clone();
 
-    // 6. Render headless 1920x1080 diagnostic showcase + Top Studio Bar
+    // 6. Render headless 1920x1080 native-DPI 2D diagnostic showcase + Top Studio Control Bar
     let camera = TripodOrbitCamera::new(diag.tripod, diag.bounds);
     let mut ui =
         StudioUiOverlay::new(&renderer.device, &renderer.queue, renderer.output_format());
     let mut ui_state = StudioUiState {
+        preset_id: diag.id.into(),
         preset_title: diag.title.into(),
         preset_realm: diag.realm,
+        has_physical_faceplate: diag.has_physical_faceplate,
         audio_device_label: "Ref Mastering Mix".into(),
+        audio_stream_active: true,
+        audio_live_dbfs: snap.true_peak_dbfs,
+        audio_live_level_01: ((snap.true_peak_dbfs + 60.0) / 60.0).clamp(0.0, 1.0),
         dsp_bypass: true,
         eq_overlay: EqOverlayMode::Off,
         quality: renderer.quality,
@@ -803,6 +746,19 @@ pub fn run_stage_f3_verification_gate() -> Result<(), String> {
         draw_calls: 0,
         ..Default::default()
     };
+    if renderer.presentation_mode != PresentationMode::BareSpectrum {
+        return Err(format!(
+            "SonoraRenderer default presentation_mode must be BareSpectrum, got {:?}",
+            renderer.presentation_mode
+        ));
+    }
+    if ui_state.presentation_mode != PresentationMode::BareSpectrum {
+        return Err(format!(
+            "StudioUiState::default() presentation_mode must be BareSpectrum, got {:?}",
+            ui_state.presentation_mode
+        ));
+    }
+    renderer.top_bar_inset_px = sonora_ui::TOP_BAR_HEIGHT_PX;
 
     let (rgba_1080, tel_1080) =
         renderer.render_offscreen_rgba(1920, 1080, &camera, &snap, |dev, q, enc, view, w, h| {
@@ -827,14 +783,13 @@ pub fn run_stage_f3_verification_gate() -> Result<(), String> {
         ));
     }
 
-    // Verify lit metallic pixels AND cyan/coral VFD pixels exist in render output
-    let mut lit_metallic = 0usize;
+    let mut lit_faceplate = 0usize;
     let mut vfd_cyan = 0usize;
     let mut vfd_coral = 0usize;
     for px in rgba_1080.chunks_exact(4) {
         let (r, g, b) = (px[0], px[1], px[2]);
-        if r > 90 && g > 80 && b > 60 {
-            lit_metallic += 1;
+        if r.max(g).max(b) > 55 {
+            lit_faceplate += 1;
         }
         if g > 130 && b > 105 && g > r.saturating_add(30) {
             vfd_cyan += 1;
@@ -843,8 +798,8 @@ pub fn run_stage_f3_verification_gate() -> Result<(), String> {
             vfd_coral += 1;
         }
     }
-    if lit_metallic < 5_000 {
-        return Err(format!("1080p render has too few lit pixels ({lit_metallic})"));
+    if lit_faceplate < 5_000 {
+        return Err(format!("1080p render has too few lit pixels ({lit_faceplate})"));
     }
     if vfd_cyan < 50 && vfd_coral < 50 {
         return Err(format!(
@@ -863,12 +818,12 @@ pub fn run_stage_f3_verification_gate() -> Result<(), String> {
         tel_1080.draw_calls,
         tel_1080.triangles,
         tel_1080.resident_vram_bytes as f64 / (1024.0 * 1024.0),
-        lit_metallic,
+        lit_faceplate,
         vfd_cyan,
         vfd_coral
     );
 
-    // 7. Render headless 5120x1440 (NominalDesktop caps internal scene by QHD pixel area -> 3620x1018)
+    // 7. Render headless 5120x1440 at true 1:1 native-DPI (no 3D downscale cap!)
     ui_state.draw_calls = tel_1080.draw_calls;
     ui_state.frame_ms = tel_1080.frame_ms;
     ui_state.fps = tel_1080.fps;
@@ -876,22 +831,29 @@ pub fn run_stage_f3_verification_gate() -> Result<(), String> {
         renderer.render_offscreen_rgba(5120, 1440, &camera, &snap, |dev, q, enc, view, w, h| {
             ui.render(dev, q, enc, view, w, h, &ui_state, &snap);
         })?;
-    if tel_5k.internal_res != (3620, 1018) || tel_5k.output_res != (5120, 1440) {
+    if tel_5k.internal_res != (5120, 1440) || tel_5k.output_res != (5120, 1440) {
         return Err(format!(
-            "5K render scaling mismatch: internal={:?}, output={:?}",
+            "5K native-DPI scaling mismatch: internal={:?}, output={:?}",
             tel_5k.internal_res, tel_5k.output_res
         ));
     }
     if tel_5k.draw_calls == 0 || tel_5k.draw_calls > 15 {
         return Err(format!("5K draw_calls={} outside [1, 15]", tel_5k.draw_calls));
     }
+    if tel_5k.resident_vram_bytes > MAX_RESIDENT_VRAM_BYTES {
+        return Err(format!(
+            "5K resident VRAM {} > 250 MB",
+            tel_5k.resident_vram_bytes
+        ));
+    }
     let out_5k = Path::new("artifacts/renders/f3_nominal_pbr_5k.png");
     SonoraRenderer::save_rgba_png(out_5k, 5120, 1440, &rgba_5k)?;
     if std::fs::metadata(out_5k).map(|m| m.len()).unwrap_or(0) < 10_000 {
         return Err("5K PNG appears empty or truncated".into());
     }
+    renderer.top_bar_inset_px = 0.0;
     println!(
-        "[PASS] F3 Render 5K: {} (internal={}x{}, output={}x{}, {} DC, {:.2} MB VRAM)",
+        "[PASS] F3 Render 5K (1:1 Native-DPI): {} (internal={}x{}, output={}x{}, {} DC, {:.2} MB VRAM)",
         out_5k.display(),
         tel_5k.internal_res.0,
         tel_5k.internal_res.1,
@@ -905,66 +867,6 @@ pub fn run_stage_f3_verification_gate() -> Result<(), String> {
         "[PASS] Stage F3 ALL GATES PASSED in {:.2}s",
         total_start.elapsed().as_secs_f64()
     );
-    Ok(())
-}
-
-fn assert_glb_ccw_outward(path: &Path) -> Result<(), String> {
-    let (doc, buffers, _images) =
-        gltf::import(path).map_err(|e| format!("gltf::import {} failed: {e}", path.display()))?;
-    for mesh in doc.meshes() {
-        for prim in mesh.primitives() {
-            let reader = prim.reader(|b| Some(&buffers[b.index()]));
-            let positions: Vec<[f32; 3]> = reader
-                .read_positions()
-                .ok_or_else(|| format!("{}: missing POSITION", path.display()))?
-                .collect();
-            let normals: Vec<[f32; 3]> = reader
-                .read_normals()
-                .ok_or_else(|| format!("{}: missing NORMAL", path.display()))?
-                .collect();
-            let indices: Vec<u32> = reader
-                .read_indices()
-                .ok_or_else(|| format!("{}: missing indices", path.display()))?
-                .into_u32()
-                .collect();
-
-            for p in &positions {
-                if !p.iter().all(|v| v.is_finite()) {
-                    return Err(format!("{}: non-finite vertex position", path.display()));
-                }
-            }
-            for n in &normals {
-                if !n.iter().all(|v| v.is_finite()) {
-                    return Err(format!("{}: non-finite vertex normal", path.display()));
-                }
-            }
-
-            let mut bad = 0usize;
-            for tri in indices.chunks_exact(3) {
-                let p0 = Vec3::from(positions[tri[0] as usize]);
-                let p1 = Vec3::from(positions[tri[1] as usize]);
-                let p2 = Vec3::from(positions[tri[2] as usize]);
-                let fn_v = (p1 - p0).cross(p2 - p0);
-                if fn_v.length_squared() <= 1.0e-18 {
-                    continue;
-                }
-                let n_sum = Vec3::from(normals[tri[0] as usize])
-                    + Vec3::from(normals[tri[1] as usize])
-                    + Vec3::from(normals[tri[2] as usize]);
-                if fn_v.dot(n_sum) <= 0.0 {
-                    bad += 1;
-                }
-            }
-            if bad > 0 {
-                return Err(format!(
-                    "{} mesh {:?}: {} triangles have inward/CW winding",
-                    path.display(),
-                    mesh.name(),
-                    bad
-                ));
-            }
-        }
-    }
     Ok(())
 }
 
@@ -1050,6 +952,107 @@ fn assert_zero_ui_overlaps(w: u32, h: u32) -> Result<(), String> {
                     if r.intersects(tr) {
                         return Err(format!("Diegetic callout overlaps bottom deck at {w}x{h}"));
                     }
+                }
+            }
+        }
+    }
+
+    // Phase 1 Mouse-First Top Control Bar: Audio dropdown, Test dropdown, and Tune popover
+    let mock_audio_sources = vec![
+        "System Audio (Default Output)".to_string(),
+        "[Loopback] Speakers (Realtek(R) Audio)".to_string(),
+        "[Loopback] Headphones (DAC USB-C)".to_string(),
+        "[Loopback] HDMI Monitor".to_string(),
+        "[Input] Microphone (USB)".to_string(),
+        "[Input] Line In".to_string(),
+    ];
+    for (audio_menu_open, test_menu_open, tuning_open) in [
+        (true, false, false),
+        (false, true, false),
+        (false, false, true),
+    ] {
+        let st = StudioUiState {
+            top_bar_pinned: true,
+            bar_opacity: 1.0,
+            audio_sources: mock_audio_sources.clone(),
+            audio_menu_open,
+            test_menu_open,
+            tuning_open,
+            tuning_params: vec![
+                ("SENS".into(), "50%".into(), 0.5),
+                ("DECAY".into(), "40%".into(), 0.4),
+                ("BLOOM".into(), "60%".into(), 0.6),
+            ],
+            ..StudioUiState::default()
+        };
+        let layout = compute_studio_layout(w, h, &st);
+        let ctrls = layout.top_bar_controls();
+        for (i, a) in ctrls.iter().enumerate() {
+            if a.x < 0.0 || a.y < 0.0 || a.right() > w as f32 + 0.01 || a.bottom() > h as f32 + 0.01 {
+                return Err(format!("Phase 1 top bar control {i} out of bounds at {w}x{h}: {a:?}"));
+            }
+            for (j, b) in ctrls.iter().enumerate().skip(i + 1) {
+                if a.intersects(*b) {
+                    return Err(format!("Phase 1 top bar controls {i} & {j} overlap at {w}x{h}: {a:?} vs {b:?}"));
+                }
+            }
+        }
+        if audio_menu_open {
+            let menu = layout
+                .audio_dropdown_rect
+                .ok_or_else(|| format!("audio_dropdown_rect missing at {w}x{h}"))?;
+            if menu.intersects(layout.top_bar_bounds)
+                || menu.x < 0.0
+                || menu.right() > w as f32 + 0.01
+                || menu.bottom() > h as f32 + 0.01
+            {
+                return Err(format!("audio_dropdown_rect invalid/overlaps bar at {w}x{h}: {menu:?}"));
+            }
+            let vis = audio_dropdown_visible_rows(mock_audio_sources.len());
+            let mut rows = Vec::with_capacity(vis + 1);
+            for ri in 0..vis {
+                rows.push(audio_dropdown_row_rect(menu, ri));
+            }
+            if let Some(rr) = layout.audio_refresh_rect {
+                rows.push(rr);
+            }
+            for (i, a) in rows.iter().enumerate() {
+                if a.x < menu.x - 0.01 || a.right() > menu.right() + 0.01 || a.bottom() > menu.bottom() + 0.01 {
+                    return Err(format!("audio dropdown item {i} escaped menu at {w}x{h}: {a:?} vs {menu:?}"));
+                }
+                for (j, b) in rows.iter().enumerate().skip(i + 1) {
+                    if a.intersects(*b) {
+                        return Err(format!("audio dropdown items {i} & {j} overlap at {w}x{h}"));
+                    }
+                }
+            }
+        }
+        if test_menu_open {
+            let menu = layout
+                .test_dropdown_rect
+                .ok_or_else(|| format!("test_dropdown_rect missing at {w}x{h}"))?;
+            if menu.intersects(layout.top_bar_bounds)
+                || menu.x < 0.0
+                || menu.right() > w as f32 + 0.01
+                || menu.bottom() > h as f32 + 0.01
+            {
+                return Err(format!("test_dropdown_rect invalid/overlaps bar at {w}x{h}: {menu:?}"));
+            }
+            let rows: Vec<_> = (0..TestSignalMode::ALL.len())
+                .map(|i| test_dropdown_row_rect(menu, i))
+                .collect();
+            for (i, a) in rows.iter().enumerate() {
+                for (j, b) in rows.iter().enumerate().skip(i + 1) {
+                    if a.intersects(*b) {
+                        return Err(format!("test dropdown items {i} & {j} overlap at {w}x{h}"));
+                    }
+                }
+            }
+        }
+        if tuning_open {
+            if let (Some(rr), Some(dr)) = (layout.tune_reset_rect, layout.tune_dsp_btn_rect) {
+                if rr.intersects(dr) || rr.intersects(layout.top_bar_bounds) || dr.intersects(layout.top_bar_bounds) {
+                    return Err(format!("tune popover buttons overlap at {w}x{h}: {rr:?} vs {dr:?}"));
                 }
             }
         }
@@ -1240,25 +1243,192 @@ fn assert_zero_ui_overlaps(w: u32, h: u32) -> Result<(), String> {
     Ok(())
 }
 
-fn project_world_to_px(cam: &TripodOrbitCamera, p: Vec3, w: f32, h: f32) -> (f32, f32) {
-    let clip = cam.view_proj_matrix(w / h) * Vec4::new(p.x, p.y, p.z, 1.0);
-    let ndc = clip.truncate() / clip.w;
-    ((ndc.x * 0.5 + 0.5) * w, (0.5 - ndc.y * 0.5) * h)
+fn verify_wasapi_callback_stall_decays_to_zero() -> Result<(), String> {
+    let ring = std::sync::Arc::new(SpscStereoRingBuffer::with_capacity_pow2(8192));
+    let last_cb_ns = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(1_000_000_000));
+    let (tx, mut rx) = triple_buffer(AudioFrameSnapshot::default());
+    let (mut worker, _cmd) = AudioWorkerCore::new(SAMPLE_RATE, ring, last_cb_ns, tx);
+
+    let dt = 1.0_f32 / 60.0;
+    let mut now_ns = 1_000_000_000_u64;
+    for _ in 0..24 {
+        now_ns += 16_666_667;
+        worker.tick_worker(now_ns, dt, TestSignalMode::MusicPulse, 0.0);
+    }
+    let excited = rx.read().clone();
+    let excited_peak = excited
+        .bands_64_mid
+        .iter()
+        .copied()
+        .fold(0.0_f32, f32::max);
+    if excited_peak <= 0.15 {
+        return Err(format!(
+            "WASAPI stall test: MusicPulse failed to excite bands (peak={excited_peak:.4})"
+        ));
+    }
+
+    // Simulate Windows WASAPI loopback callback stall (> 35 ms with zero new frames pushed).
+    now_ns += WASAPI_IDLE_WATCHDOG_NS + 15_000_000;
+    for _ in 0..45 {
+        now_ns += 16_666_667;
+        worker.tick_worker(now_ns, dt, TestSignalMode::Off, 0.0);
+    }
+    if !worker.is_callback_stalled() {
+        return Err("WASAPI stall test: watchdog did not trip after > 35 ms silence".into());
+    }
+    let decayed = rx.read().clone();
+    let max_res = max_snapshot_silence_residue(&decayed);
+    if max_res >= 1.0e-4 {
+        return Err(format!(
+            "WASAPI stall test: residue {max_res:.6} >= 1e-4 after 0.75s watchdog silence"
+        ));
+    }
+    println!(
+        "[PASS] Gate C.0 WASAPI Callback Stall Watchdog: excited_peak={excited_peak:.3}, stalled=true, decayed_max={max_res:.2e} (<1e-4)"
+    );
+    Ok(())
+}
+
+fn verify_silence_drops_to_zero(renderer: &mut SonoraRenderer) -> Result<(), String> {
+    let t0 = Instant::now();
+    verify_wasapi_callback_stall_decays_to_zero()?;
+
+    let w = 640_u32;
+    let h = 360_u32;
+    let silence_buf = vec![[0.0_f32; 2]; 800];
+    let mut step_buf = vec![[0.0_f32; 2]; 800];
+
+    let mut min_excited = f64::INFINITY;
+    let mut sum_excited = 0.0_f64;
+    let mut max_excited = 0.0_f64;
+    let mut max_base_diff = 0.0_f64;
+    let mut max_jitter = 0.0_f64;
+    let mut max_snap_res = 0.0_f32;
+    let mut failures: Vec<String> = Vec::new();
+    let dummy_tex = renderer.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("silence_gate_dummy_target"),
+        size: wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: renderer.output_format(),
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    let dummy_view = dummy_tex.create_view(&wgpu::TextureViewDescriptor::default());
+    renderer.fixed_dt_override = Some(1.0 / 60.0);
+
+    for preset in PRESET_CATALOG {
+        renderer.unload_preset();
+        renderer.presentation_mode = PresentationMode::BareSpectrum;
+        renderer.top_bar_inset_px = 0.0;
+        renderer.input_gain_norm = sonora_ui::db_to_gain_norm(0.0);
+        renderer.custom_param_norms = [0.5; 3];
+        renderer.load_preset(preset)?;
+
+        let (tx, mut rx) = triple_buffer(AudioFrameSnapshot::default());
+        let mut analyzer = AudioAnalyzer::new(SAMPLE_RATE, tx);
+        let mut gen = TestSignalGenerator::new(SAMPLE_RATE, TestSignalMode::MusicPulse);
+        let cam = TripodOrbitCamera::new(preset.tripod, preset.bounds);
+
+        // 3 cold silence frames -> cold_baseline
+        let mut snap = rx.read().clone();
+        let mut cold_baseline = Vec::new();
+        for i in 0..3 {
+            analyzer.process_stereo_frames(&silence_buf);
+            snap = rx.read().clone();
+            if i == 2 {
+                let (rgba, _) =
+                    renderer.render_offscreen_rgba(w, h, &cam, &snap, |_, _, _, _, _, _| {})?;
+                cold_baseline = rgba;
+            } else {
+                let _ = renderer.render_to_view(&dummy_view, w, h, &cam, &snap, |_, _, _, _, _, _| {});
+            }
+        }
+
+        // 20 frames MusicPulse -> excited
+        let mut excited_px = Vec::new();
+        for i in 0..20 {
+            gen.fill_stereo(&mut step_buf);
+            analyzer.process_stereo_frames(&step_buf);
+            snap = rx.read().clone();
+            if i == 19 {
+                let (rgba, _) =
+                    renderer.render_offscreen_rgba(w, h, &cam, &snap, |_, _, _, _, _, _| {})?;
+                excited_px = rgba;
+            } else {
+                let _ = renderer.render_to_view(&dummy_view, w, h, &cam, &snap, |_, _, _, _, _, _| {});
+            }
+        }
+        let excited_diff = mean_abs_rgb_diff(&excited_px, &cold_baseline);
+        min_excited = min_excited.min(excited_diff);
+        sum_excited += excited_diff;
+        max_excited = max_excited.max(excited_diff);
+
+        // 45 frames (0.75s at deterministic 60 Hz) digital silence -> frame_44 and frame_45
+        let mut frame_44 = Vec::new();
+        let mut frame_45 = Vec::new();
+        for i in 0..45 {
+            analyzer.process_stereo_frames(&silence_buf);
+            snap = rx.read().clone();
+            if i >= 43 {
+                let (rgba, _) =
+                    renderer.render_offscreen_rgba(w, h, &cam, &snap, |_, _, _, _, _, _| {})?;
+                if i == 43 {
+                    frame_44 = rgba;
+                } else {
+                    frame_45 = rgba;
+                }
+            } else {
+                let _ = renderer.render_to_view(&dummy_view, w, h, &cam, &snap, |_, _, _, _, _, _| {});
+            }
+        }
+
+        let snap_res = max_snapshot_silence_residue(&snap);
+        let base_diff = mean_abs_rgb_diff(&frame_45, &cold_baseline);
+        let jitter = mean_abs_rgb_diff(&frame_44, &frame_45);
+        max_snap_res = max_snap_res.max(snap_res);
+        max_base_diff = max_base_diff.max(base_diff);
+        max_jitter = max_jitter.max(jitter);
+
+        if excited_diff <= 0.15 || snap_res >= 1.0e-4 || base_diff >= 1.2 || jitter >= 0.35 {
+            failures.push(format!(
+                "{}: excited={excited_diff:.3} (need >0.15), snap_res={snap_res:.2e} (<1e-4), base_diff={base_diff:.3} (<1.2), jitter={jitter:.3} (<0.35)",
+                preset.id
+            ));
+        }
+    }
+    renderer.fixed_dt_override = None;
+
+    let mean_excited = sum_excited / PRESET_CATALOG.len().max(1) as f64;
+    println!(
+        "[TELEMETRY] verify_silence_drops_to_zero ({} presets in {:.2}s): excited_diff min/mean/max = {min_excited:.2}/{mean_excited:.2}/{max_excited:.2}, max_snap_res={max_snap_res:.2e}, max_baseline_diff={max_base_diff:.3}, max_f44_f45_jitter={max_jitter:.3}",
+        PRESET_CATALOG.len(),
+        t0.elapsed().as_secs_f64()
+    );
+    if !failures.is_empty() {
+        return Err(format!(
+            "verify_silence_drops_to_zero failed for {} presets:\n{}",
+            failures.len(),
+            failures.join("\n")
+        ));
+    }
+    println!(
+        "[PASS] Gate C: verify_silence_drops_to_zero {}/{} presets PASSED",
+        PRESET_CATALOG.len(),
+        PRESET_CATALOG.len()
+    );
+    Ok(())
 }
 
 pub fn run_stage_f4_verification_gate(soak: bool, snapshots: bool) -> Result<(), String> {
     let total_start = Instant::now();
 
-    // 0. Check aspect-fair QHD pixel-area cap math explicitly
-    if QualityProfile::NominalDesktop.internal_render_resolution(1920, 1080) != (1920, 1080)
-        || QualityProfile::NominalDesktop.internal_render_resolution(2560, 1440) != (2560, 1440)
-        || QualityProfile::NominalDesktop.internal_render_resolution(5120, 1440) != (3620, 1018)
-    {
-        return Err("NominalDesktop aspect-fair QHD pixel-area cap failed".into());
-    }
-    println!("[PASS] F4 Pixel-Area Cap: 1080p=1:1, QHD=1:1, 5120x1440->3620x1018");
-
-    // 1. Prepare headless renderer & ReferenceMasteringSynthesizer audio stream
     let mut renderer = SonoraRenderer::new_headless(
         wgpu::TextureFormat::Rgba8UnormSrgb,
         Some(Path::new("assets/hdr/studio_softbox_1k.hdr")),
@@ -1266,23 +1436,54 @@ pub fn run_stage_f4_verification_gate(soak: bool, snapshots: bool) -> Result<(),
     let mut ui =
         StudioUiOverlay::new(&renderer.device, &renderer.queue, renderer.output_format());
 
-    let (tx, mut rx) = triple_buffer(AudioFrameSnapshot::default());
-    let mut analyzer = AudioAnalyzer::new(SAMPLE_RATE, tx);
-    let mut synth =
-        ReferenceMasteringSynthesizer::new(SAMPLE_RATE, SynthSignalMode::ReferenceMasterMix);
-    let mut audio_buf = vec![[0.0_f32; 2]; 36_000]; // 0.75s warmup for rich BS.1770-4 ST/INT/LRA
-    synth.fill_stereo(&mut audio_buf);
-    analyzer.process_stereo_frames(&audio_buf);
-    let mut snap = rx.read().clone();
-    let mut step_buf = vec![[0.0_f32; 2]; 1024];
-
-    // 2. Gate A: All active PRESET_CATALOG presets hard budgets, <= 6 MB GLB disk & outward CCW normals
-    if PRESET_CATALOG.len() < 90 {
+    // 1. Gate A: Catalog classification (90 total: 38 physical faceplates / 52 bare) & native-DPI 2D rendering
+    if PRESET_CATALOG.len() != 90 {
         return Err(format!(
-            "expected at least 90 active presets in PRESET_CATALOG, found {}",
+            "expected exactly 90 active presets in PRESET_CATALOG, found {}",
             PRESET_CATALOG.len()
         ));
     }
+    let fp_count = PRESET_CATALOG
+        .iter()
+        .filter(|p| p.has_physical_faceplate)
+        .count();
+    let bare_count = PRESET_CATALOG.len() - fp_count;
+    if fp_count != 38 || bare_count != 52 {
+        return Err(format!(
+            "expected 38 faceplate / 52 bare presets, got {fp_count} faceplate / {bare_count} bare"
+        ));
+    }
+
+    let fp_layout = Faceplate2dLayout::compute(
+        1920,
+        1080,
+        sonora_ui::TOP_BAR_HEIGHT_PX,
+        PresentationMode::FrontFaceplate2D,
+    );
+    let fp_h = fp_layout.fp_rect[3];
+    let ap_w = fp_layout.ap_rect[2];
+    let ap_h = fp_layout.ap_rect[3];
+    if ap_w < 0.74 * 1920.0 || ap_h < 0.62 * fp_h {
+        return Err(format!(
+            "FrontFaceplate2D aperture ratio violation at 1080p: ap={ap_w:.1}x{ap_h:.1}, fp_h={fp_h:.1}"
+        ));
+    }
+    for i in 0..4 {
+        let k = fp_layout.knobs[i];
+        if fp_layout.hit_test_knob(k[0], k[1]) != Some(i) {
+            return Err(format!("FrontFaceplate2D knob {i} hit-test mismatch"));
+        }
+        let b = fp_layout.buttons[i];
+        if fp_layout.hit_test_button((b[0] + b[2]) * 0.5, (b[1] + b[3]) * 0.5) != Some(i) {
+            return Err(format!("FrontFaceplate2D button {i} hit-test mismatch"));
+        }
+    }
+    println!(
+        "[PASS] Gate A.0 FrontFaceplate2D layout: ap={ap_w:.0}x{ap_h:.0} ({:.1}% vp_w, {:.1}% fp_h), 4 knobs + 4 buttons hit-test OK",
+        ap_w / 1920.0 * 100.0,
+        ap_h / fp_h * 100.0
+    );
+
     let dummy_tex = renderer.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("f4_gate_a_out"),
         size: wgpu::Extent3d {
@@ -1300,26 +1501,34 @@ pub fn run_stage_f4_verification_gate(soak: bool, snapshots: bool) -> Result<(),
     });
     let dummy_view = dummy_tex.create_view(&wgpu::TextureViewDescriptor::default());
 
+    let (tx, mut rx) = triple_buffer(AudioFrameSnapshot::default());
+    let mut analyzer = AudioAnalyzer::new(SAMPLE_RATE, tx);
+    let mut synth =
+        ReferenceMasteringSynthesizer::new(SAMPLE_RATE, SynthSignalMode::ReferenceMasterMix);
+    let mut audio_buf = vec![[0.0_f32; 2]; 24_000];
+    synth.fill_stereo(&mut audio_buf);
+    analyzer.process_stereo_frames(&audio_buf);
+    let mut snap = rx.read().clone();
+    let mut step_buf = vec![[0.0_f32; 2]; 800];
+
+    renderer.top_bar_inset_px = 0.0;
     for preset in PRESET_CATALOG {
         let id = preset.id;
-        let glb = Path::new(preset.glb_path.ok_or("preset missing glb_path")?);
-        let file_bytes = std::fs::metadata(glb)
-            .map_err(|e| format!("metadata {}: {e}", glb.display()))?
-            .len();
-        if file_bytes > MAX_GLB_DISK_BYTES {
-            return Err(format!(
-                "{id}: .glb size {:.2} MB > 6.00 MB ceiling",
-                file_bytes as f64 / (1024.0 * 1024.0)
-            ));
-        }
-        assert_glb_ccw_outward(glb)?;
-
+        renderer.presentation_mode = if preset.has_physical_faceplate {
+            PresentationMode::FrontFaceplate2D
+        } else {
+            PresentationMode::BareSpectrum
+        };
         renderer.load_preset(preset)?;
+        if renderer.active_scene.is_some() {
+            return Err(format!("{id}: active_scene must be None in native-DPI 2D engine"));
+        }
         let active_vram = renderer.vram.active_preset_bytes;
         if active_vram > MAX_PRESET_VRAM_BYTES {
             return Err(format!(
-                "{id}: active preset VRAM {:.2} MB > 35.00 MB",
-                active_vram as f64 / (1024.0 * 1024.0)
+                "{id}: active preset VRAM {:.2} MB > {:.2} MB",
+                active_vram as f64 / (1024.0 * 1024.0),
+                MAX_PRESET_VRAM_BYTES as f64 / (1024.0 * 1024.0)
             ));
         }
 
@@ -1327,1507 +1536,131 @@ pub fn run_stage_f4_verification_gate(soak: bool, snapshots: bool) -> Result<(),
         let tel = renderer.render_to_view(&dummy_view, 1920, 1080, &cam, &snap, |_, _, _, _, _, _| {});
         let _ = renderer.device.poll(wgpu::PollType::wait_indefinitely());
 
-        let (tri_limit, dc_limit) = if id == "cin3d-wangan-cockpit" {
-            (18_000_u32, 12_u32)
-        } else {
-            (22_000_u32, 15_u32)
-        };
-        if tel.triangles == 0 || tel.triangles > tri_limit {
+        if tel.draw_calls != 1 || tel.triangles != 2 {
             return Err(format!(
-                "{id}: triangles={} exceeded budget (<={tri_limit})",
-                tel.triangles
+                "{id}: expected 1 draw call / 2 triangles fullscreen 2D quad, got dc={} tris={}",
+                tel.draw_calls, tel.triangles
             ));
         }
-        if tel.draw_calls == 0 || tel.draw_calls > dc_limit {
+        if tel.internal_res != (1920, 1080) {
             return Err(format!(
-                "{id}: draw_calls={} exceeded budget (<={dc_limit})",
-                tel.draw_calls
+                "{id}: expected 1:1 internal_res=(1920,1080), got {:?}",
+                tel.internal_res
             ));
         }
         if tel.resident_vram_bytes > MAX_RESIDENT_VRAM_BYTES {
             return Err(format!(
-                "{id}: total resident VRAM {} > 250 MB",
-                tel.resident_vram_bytes
+                "{id}: total resident VRAM {} > {} MB",
+                tel.resident_vram_bytes,
+                MAX_RESIDENT_VRAM_BYTES / (1024 * 1024)
             ));
         }
-        println!(
-            "[PASS] Budget [{id}]: tris={} (<={tri_limit}), dc={} (<={dc_limit}), glb={:.2} MB (<=6.00 MB), preset_vram={:.2} MB (<=35.00 MB), CCW=OK",
-            tel.triangles,
-            tel.draw_calls,
-            file_bytes as f64 / (1024.0 * 1024.0),
-            active_vram as f64 / (1024.0 * 1024.0)
-        );
-    }
-    suites::wave11::verify_catalog_uv_and_tilt_hygiene()?;
-
-    // 3. Gate B: Camera rig invariants across all 7 presets + raycast DSP & O(1) node articulation on Sony decks
-    for p in PRESET_CATALOG {
-        let mut cam = TripodOrbitCamera::new(p.tripod, p.bounds);
-        let eye0 = cam.eye_position();
-        for _ in 0..300 {
-            cam.tick(1.0 / 60.0);
-        }
-        if cam.eye_position() != eye0 {
-            return Err(format!("{}: TripodPose drifted while idle", p.id));
-        }
-        cam.orbit_pixels(120.0, -45.0);
-        cam.tick(0.1);
-        cam.pan_pixels(48.0, -24.0, 1080.0);
-        cam.zoom_wheel(1.5);
-        cam.reset_to_tripod();
-        for _ in 0..120 {
-            cam.tick(1.0 / 60.0);
-        }
-        if cam.is_modified() {
-            return Err(format!("{}: camera failed to reset to TripodPose", p.id));
-        }
-    }
-
-    let str_preset = find_preset_by_id("hw-str-d2020").ok_or("missing hw-str-d2020")?;
-    renderer.load_preset(str_preset)?;
-    let str_cam = TripodOrbitCamera::new(str_preset.tripod, str_preset.bounds);
-    let mut app = SonoraApp::new_headless(SAMPLE_RATE, SynthSignalMode::ReferenceMasterMix, None, false);
-    let controls = renderer
-        .active_scene
-        .as_ref()
-        .ok_or("hw-str-d2020 missing active_scene")?
-        .controls
-        .clone();
-
-    let mut picked_dbfb = false;
-    let mut picked_surround = false;
-    let mut picked_volume = false;
-    let mut picked_eq = 0usize;
-    let eq_targets_norm = [0.33_f32, 0.73, 0.40, 0.77, 0.65]; // [-4.1, +5.5, -2.4, +6.5, +3.6] dB
-
-    for ctrl in &controls {
-        let center = (ctrl.min + ctrl.max) * 0.5;
-        let (px, py) = project_world_to_px(&str_cam, center, 1920.0, 1080.0);
-        let hit = ray_intersect_controls(&controls, (px, py), (1920.0, 1080.0), &str_cam)
-            .ok_or_else(|| format!("raycast missed {} at ({px:.1}, {py:.1})", ctrl.name))?;
-        match hit.action {
-            ControlAction::ToggleDbfb => {
-                app.apply_control_action(hit.action, 1.0);
-                picked_dbfb = true;
-            }
-            ControlAction::ToggleSurround => {
-                app.apply_control_action(hit.action, 1.0);
-                picked_surround = true;
-            }
-            ControlAction::Volume => {
-                app.apply_control_action(hit.action, 0.76);
-                renderer.set_master_volume_norm(0.76);
-                picked_volume = true;
-            }
-            ControlAction::ParametricEqBand(b) => {
-                app.apply_control_action(hit.action, eq_targets_norm[b.min(4)]);
-                picked_eq += 1;
-            }
-            _ => {}
-        }
-    }
-    if !(picked_dbfb && picked_surround && picked_volume && picked_eq == 5) {
-        return Err(format!(
-            "STR-D2020 raycast incomplete: dbfb={picked_dbfb} surround={picked_surround} vol={picked_volume} eq={picked_eq}"
-        ));
-    }
-    let dsp_cmd = app.dsp_command();
-    if !dsp_cmd.is_dbfb_enabled()
-        || dsp_cmd.soundfield_venue() != SoundfieldVenue::Hall1
-        || dsp_cmd.reverb_wet() < 0.25
-        || dsp_cmd.parametric_band_l(1).gain_db < 4.0
-    {
-        return Err("STR-D2020 DspCommandHandle state failed to reflect raycast picks".into());
-    }
-    let mut wet_check = vec![[0.0_f32; 2]; 2048];
-    app.audio.pump_headless_synth(&mut wet_check);
-    if !wet_check.iter().all(|f| f[0].is_finite() && f[1].is_finite()) {
-        return Err("STR-D2020 raycast wet DSP produced non-finite samples".into());
     }
     println!(
-        "[PASS] F4 Raycast DSP Coupling [hw-str-d2020]: DBFB={} ({:.1} dB), Surround={:?}, Wet={:.2}, EQ5={:.1} dB",
-        dsp_cmd.is_dbfb_enabled(),
-        dsp_cmd.dbfb_gain_db(),
-        dsp_cmd.soundfield_venue(),
-        dsp_cmd.reverb_wet(),
-        dsp_cmd.parametric_band_l(1).gain_db
+        "[PASS] Gate A: All 90 presets ({fp_count} faceplate / {bare_count} bare) native-DPI 1920x1080, active_scene=None, dc=1, tris=2, VRAM within budgets"
     );
 
-    // Wave 01 raycast picking -> DspCommandHandle & O(1) named node articulation checks
-    for w_id in WAVE01_SONY_IDS {
-        let wp = find_preset_by_id(w_id).ok_or("missing Wave 01 preset")?;
-        renderer.load_preset(wp)?;
-        let w_cam = TripodOrbitCamera::new(wp.tripod, wp.bounds);
-        let mut w_app =
-            SonoraApp::new_headless(SAMPLE_RATE, SynthSignalMode::ReferenceMasterMix, None, false);
-        let w_ctrls = renderer
-            .active_scene
-            .as_ref()
-            .ok_or("Wave 01 missing active_scene")?
-            .controls
-            .clone();
-        if w_ctrls.is_empty() {
-            return Err(format!("{w_id}: no interactive raycast controls found"));
-        }
-        for (idx, ctrl) in w_ctrls.iter().enumerate() {
-            let center = (ctrl.min + ctrl.max) * 0.5;
-            let (px, py) = project_world_to_px(&w_cam, center, 1920.0, 1080.0);
-            let hit = ray_intersect_controls(&w_ctrls, (px, py), (1920.0, 1080.0), &w_cam)
-                .ok_or_else(|| format!("{w_id}: raycast missed {} at ({px:.1}, {py:.1})", ctrl.name))?;
-            if hit.control_index != idx {
-                return Err(format!(
-                    "{w_id}: raycast aimed at {} hit {} instead (AABB overlap)",
-                    ctrl.name, w_ctrls[hit.control_index].name
-                ));
-            }
-            w_app.apply_control_action(hit.action, 0.78);
-        }
-        let scene = renderer.active_scene.as_mut().unwrap();
-        let probe_name = w_ctrls[0].name.clone();
-        let before = scene
-            .node_model_matrix(&probe_name)
-            .ok_or_else(|| format!("{w_id}: missing node record for {probe_name}"))?;
-        if !scene.set_node_rotation(&renderer.queue, &probe_name, Quat::from_rotation_z(0.35))
-            || !scene.set_node_translation(&renderer.queue, &probe_name, Vec3::new(0.0, 0.005, 0.0))
-            || !scene.set_node_scale(&renderer.queue, &probe_name, Vec3::splat(1.05))
-        {
-            return Err(format!("{w_id}: O(1) node articulation failed on {probe_name}"));
-        }
-        let after = scene.node_model_matrix(&probe_name).unwrap();
-        if after == before {
-            return Err(format!("{w_id}: node matrix did not change after O(1) override"));
-        }
-        let mut w_buf = vec![[0.0_f32; 2]; 1024];
-        w_app.audio.pump_headless_synth(&mut w_buf);
-        if !w_buf.iter().all(|f| f[0].is_finite() && f[1].is_finite()) {
-            return Err(format!("{w_id}: wet DSP output non-finite"));
-        }
-        println!(
-            "[PASS] Wave 01 Raycast & Articulation [{w_id}]: {} non-overlapping controls, O(1) TRS=OK",
-            w_ctrls.len()
-        );
+    // 2. Gate B: SonoraApp cold-boot SOURCE DIRECT, ControlAction -> DSP coupling, persistence, gallery capture
+    let mut app =
+        SonoraApp::new_headless(SAMPLE_RATE, SynthSignalMode::ReferenceMasterMix, None, false);
+    if app.ui_state.presentation_mode != PresentationMode::BareSpectrum {
+        return Err(format!(
+            "Gate B: SonoraApp cold-boot presentation_mode must be BareSpectrum, got {:?}",
+            app.ui_state.presentation_mode
+        ));
     }
-
-    // Wave 02 raycast picking -> DspCommandHandle & O(1) named node articulation + 14-fader L/R test
-    for w_id in WAVE02_SPECTRUM_IDS {
-        let wp = find_preset_by_id(w_id).ok_or("missing Wave 02 preset")?;
-        renderer.load_preset(wp)?;
-        let w_cam = TripodOrbitCamera::new(wp.tripod, wp.bounds);
-        let mut w_app =
-            SonoraApp::new_headless(SAMPLE_RATE, SynthSignalMode::ReferenceMasterMix, None, false);
-        let w_ctrls = renderer
-            .active_scene
-            .as_ref()
-            .ok_or("Wave 02 missing active_scene")?
-            .controls
-            .clone();
-        if w_ctrls.is_empty() {
-            return Err(format!("{w_id}: no interactive raycast controls found"));
-        }
-        for (idx, ctrl) in w_ctrls.iter().enumerate() {
-            let center = (ctrl.min + ctrl.max) * 0.5;
-            let (px, py) = project_world_to_px(&w_cam, center, 1920.0, 1080.0);
-            let hit = ray_intersect_controls(&w_ctrls, (px, py), (1920.0, 1080.0), &w_cam)
-                .ok_or_else(|| format!("{w_id}: raycast missed {} at ({px:.1}, {py:.1})", ctrl.name))?;
-            if hit.control_index != idx {
-                return Err(format!(
-                    "{w_id}: raycast aimed at {} hit {} instead (AABB overlap)",
-                    ctrl.name, w_ctrls[hit.control_index].name
-                ));
-            }
-            w_app.apply_control_action(hit.action, 0.72);
-        }
-
-        if w_id == "hw-seq-411" {
-            // Explicitly validate all 14 articulated 3D fader caps (L0..L6, R0..R6):
-            // O(1) vertical slot translation, live AABB tracking, and L/R DspCommandHandle decoupling.
-            let mut fader_count = 0usize;
-            for side in ['L', 'R'] {
-                for b in 0..7 {
-                    let fname = format!("Fader_{side}{b}");
-                    let norm_v = if side == 'L' { 0.85 } else { 0.20 };
-                    let ci = renderer
-                        .active_scene
-                        .as_ref()
-                        .unwrap()
-                        .controls
-                        .iter()
-                        .position(|c| c.name == fname)
-                        .ok_or_else(|| format!("hw-seq-411 missing control node {fname}"))?;
-                    let before_mat = renderer
-                        .active_scene
-                        .as_ref()
-                        .unwrap()
-                        .node_model_matrix(&fname)
-                        .unwrap();
-                    let before_cy = {
-                        let c = &renderer.active_scene.as_ref().unwrap().controls[ci];
-                        0.5 * (c.min.y + c.max.y)
-                    };
-                    renderer
-                        .active_scene
-                        .as_mut()
-                        .unwrap()
-                        .set_control_visual(&renderer.queue, ci, norm_v, true);
-                    let after_mat = renderer
-                        .active_scene
-                        .as_ref()
-                        .unwrap()
-                        .node_model_matrix(&fname)
-                        .unwrap();
-                    let after_cy = {
-                        let c = &renderer.active_scene.as_ref().unwrap().controls[ci];
-                        0.5 * (c.min.y + c.max.y)
-                    };
-                    let expected_dy = (norm_v - 0.5) * sonora_render::GlbScene::FADER_TRAVEL_METERS;
-                    if (after_mat.w_axis.y - (before_mat.w_axis.y + expected_dy)).abs() > 1.0e-4
-                        || (after_cy - (before_cy + expected_dy)).abs() > 1.0e-4
-                    {
-                        return Err(format!(
-                            "hw-seq-411 fader {fname} failed O(1) vertical translation/AABB update"
-                        ));
-                    }
-                    let act = renderer.active_scene.as_ref().unwrap().controls[ci].action;
-                    w_app.apply_control_action(act, norm_v);
-                    fader_count += 1;
-                }
-            }
-            if fader_count != 14 {
-                return Err(format!("hw-seq-411 expected 14 faders, verified {fader_count}"));
-            }
-            let cmd = w_app.dsp_command();
-            for &iso in &SEQ_7_TO_ISO_10_IDX {
-                let gl = cmd.graphic_band_channel_db(EqChannel::LeftOrMid, iso);
-                let gr = cmd.graphic_band_channel_db(EqChannel::RightOrSide, iso);
-                if gl < 6.0 || gr > -5.0 {
-                    return Err(format!(
-                        "hw-seq-411 L/R graphic EQ decoupling failed on ISO band {iso}: L={gl:.2} dB, R={gr:.2} dB"
-                    ));
-                }
-            }
-        } else {
-            let scene = renderer.active_scene.as_mut().unwrap();
-            let probe_name = w_ctrls[0].name.clone();
-            let before = scene
-                .node_model_matrix(&probe_name)
-                .ok_or_else(|| format!("{w_id}: missing node record for {probe_name}"))?;
-            if !scene.set_node_rotation(&renderer.queue, &probe_name, Quat::from_rotation_z(0.35))
-                || !scene.set_node_translation(&renderer.queue, &probe_name, Vec3::new(0.0, 0.005, 0.0))
-                || !scene.set_node_scale(&renderer.queue, &probe_name, Vec3::splat(1.05))
-            {
-                return Err(format!("{w_id}: O(1) node articulation failed on {probe_name}"));
-            }
-            let after = scene.node_model_matrix(&probe_name).unwrap();
-            if after == before {
-                return Err(format!("{w_id}: node matrix did not change after O(1) override"));
-            }
-        }
-
-        let mut w_buf = vec![[0.0_f32; 2]; 1024];
-        w_app.audio.pump_headless_synth(&mut w_buf);
-        if !w_buf.iter().all(|f| f[0].is_finite() && f[1].is_finite()) {
-            return Err(format!("{w_id}: wet DSP output non-finite"));
-        }
-        println!(
-            "[PASS] Wave 02 Raycast & Articulation [{w_id}]: {} non-overlapping controls, O(1) TRS=OK",
-            w_ctrls.len()
-        );
+    if !app.state.is_source_direct_dry() || !app.dsp_command().is_dsp_bypassed() {
+        return Err("Gate B: SonoraApp did not cold-boot in SOURCE DIRECT (DRY)".into());
     }
-
-    // Wave 03 car audio raycast picking -> DspCommandHandle & O(1) micro-fader/chiclet/knob articulation
-    for w_id in WAVE03_CAR_IDS {
-        let wp = find_preset_by_id(w_id).ok_or("missing Wave 03 preset")?;
-        renderer.load_preset(wp)?;
-        let w_cam = TripodOrbitCamera::new(wp.tripod, wp.bounds);
-        let mut w_app =
-            SonoraApp::new_headless(SAMPLE_RATE, SynthSignalMode::ReferenceMasterMix, None, false);
-        let w_ctrls = renderer
-            .active_scene
-            .as_ref()
-            .ok_or("Wave 03 missing active_scene")?
-            .controls
-            .clone();
-        if w_ctrls.is_empty() {
-            return Err(format!("{w_id}: no interactive raycast controls found"));
-        }
-        for (idx, ctrl) in w_ctrls.iter().enumerate() {
-            let center = (ctrl.min + ctrl.max) * 0.5;
-            let (px, py) = project_world_to_px(&w_cam, center, 1920.0, 1080.0);
-            let hit = ray_intersect_controls(&w_ctrls, (px, py), (1920.0, 1080.0), &w_cam)
-                .ok_or_else(|| format!("{w_id}: raycast missed {} at ({px:.1}, {py:.1})", ctrl.name))?;
-            if hit.control_index != idx {
-                return Err(format!(
-                    "{w_id}: raycast aimed at {} hit {} instead (AABB overlap)",
-                    ctrl.name, w_ctrls[hit.control_index].name
-                ));
-            }
-            w_app.apply_control_action(hit.action, 0.72);
-        }
-
-        if w_id == "car-sony-xe90mk2" {
-            let stepped: [f32; 9] = [0.85, 0.72, 0.58, 0.35, 0.18, 0.42, 0.66, 0.80, 0.90];
-            for b in 0..9 {
-                let fname = format!("Fader_{b}");
-                let norm_v = stepped[b];
-                let ci = renderer
-                    .active_scene
-                    .as_ref()
-                    .unwrap()
-                    .controls
-                    .iter()
-                    .position(|c| c.name == fname)
-                    .ok_or_else(|| format!("car-sony-xe90mk2 missing control node {fname}"))?;
-                let before_mat = renderer
-                    .active_scene
-                    .as_ref()
-                    .unwrap()
-                    .node_model_matrix(&fname)
-                    .unwrap();
-                let before_cy = {
-                    let c = &renderer.active_scene.as_ref().unwrap().controls[ci];
-                    0.5 * (c.min.y + c.max.y)
-                };
-                renderer
-                    .active_scene
-                    .as_mut()
-                    .unwrap()
-                    .set_control_visual(&renderer.queue, ci, norm_v, true);
-                let after_mat = renderer
-                    .active_scene
-                    .as_ref()
-                    .unwrap()
-                    .node_model_matrix(&fname)
-                    .unwrap();
-                let after_cy = {
-                    let c = &renderer.active_scene.as_ref().unwrap().controls[ci];
-                    0.5 * (c.min.y + c.max.y)
-                };
-                let expected_dy =
-                    (norm_v - 0.5) * sonora_render::GlbScene::MICRO_FADER_TRAVEL_METERS;
-                if (after_mat.w_axis.y - (before_mat.w_axis.y + expected_dy)).abs() > 1.0e-4
-                    || (after_cy - (before_cy + expected_dy)).abs() > 1.0e-4
-                {
-                    return Err(format!(
-                        "car-sony-xe90mk2 fader {fname} failed O(1) vertical micro-fader travel/AABB update"
-                    ));
-                }
-                let act = renderer.active_scene.as_ref().unwrap().controls[ci].action;
-                w_app.apply_control_action(act, norm_v);
-                let expected_db = (norm_v - 0.5) * 24.0;
-                let got_db = w_app.dsp_command().graphic_band_db(b + 1);
-                if (got_db - expected_db).abs() > 0.1 {
-                    return Err(format!(
-                        "car-sony-xe90mk2 {fname} EQ band {} mismatch: got {got_db:.2} dB, expected {expected_db:.2} dB",
-                        b + 1
-                    ));
-                }
-            }
-        } else if w_id == "car-alpine-3331" {
-            for slot in 1..=6 {
-                let bname = format!("Button_Chiclet_{slot}");
-                let ctrl = w_ctrls
-                    .iter()
-                    .find(|c| c.name == bname)
-                    .ok_or_else(|| format!("car-alpine-3331 missing {bname}"))?;
-                w_app.apply_control_action(ctrl.action, 1.0);
-                if w_app.dsp_command().is_dsp_bypassed() {
-                    return Err(format!(
-                        "car-alpine-3331 clicking {bname} did not engage live EQ"
-                    ));
-                }
-            }
-            let b0 = w_app.dsp_command().graphic_band_db(0);
-            if b0 > -0.5 {
-                return Err(format!(
-                    "car-alpine-3331 chiclet 6 preset curve did not apply expected low-band cut (got {b0:.2} dB)"
-                ));
-            }
-        } else if w_id == "car-sony-xe744" {
-            let mut saw_sub = false;
-            let mut saw_mem = 0usize;
-            for ctrl in &w_ctrls {
-                match ctrl.action {
-                    ControlAction::ToggleDbfb => saw_sub = true,
-                    ControlAction::RecallEqPreset(_) => saw_mem += 1,
-                    _ => {}
-                }
-            }
-            if !saw_sub
-                || saw_mem != 4
-                || !w_app.dsp_command().is_dbfb_enabled()
-                || w_app.dsp_command().is_dsp_bypassed()
-            {
-                return Err(format!(
-                    "car-sony-xe744 micro-key verification incomplete: sub={saw_sub} mem={saw_mem} dbfb={} bypass={}",
-                    w_app.dsp_command().is_dbfb_enabled(),
-                    w_app.dsp_command().is_dsp_bypassed()
-                ));
-            }
-        } else {
-            let scene = renderer.active_scene.as_mut().unwrap();
-            let probe_name = "Knob_Volume";
-            let before = scene
-                .node_model_matrix(probe_name)
-                .ok_or_else(|| format!("{w_id}: missing node record for {probe_name}"))?;
-            if !scene.set_node_rotation(&renderer.queue, probe_name, Quat::from_rotation_z(0.45)) {
-                return Err(format!("{w_id}: O(1) rotation failed on {probe_name}"));
-            }
-            let after = scene.node_model_matrix(probe_name).unwrap();
-            if after == before {
-                return Err(format!("{w_id}: Knob_Volume matrix did not change"));
-            }
-            let jog_before = scene
-                .node_model_matrix("Knob_Jog")
-                .ok_or_else(|| format!("{w_id}: missing node record for Knob_Jog"))?;
-            if !scene.set_node_rotation(&renderer.queue, "Knob_Jog", Quat::from_rotation_z(-0.35)) {
-                return Err(format!("{w_id}: O(1) rotation failed on Knob_Jog"));
-            }
-            if scene.node_model_matrix("Knob_Jog").unwrap() == jog_before {
-                return Err(format!("{w_id}: Knob_Jog matrix did not change"));
-            }
-        }
-
-        let mut w_buf = vec![[0.0_f32; 2]; 1024];
-        w_app.audio.pump_headless_synth(&mut w_buf);
-        if !w_buf.iter().all(|f| f[0].is_finite() && f[1].is_finite()) {
-            return Err(format!("{w_id}: wet DSP output non-finite"));
-        }
-        println!(
-            "[PASS] Wave 03 Raycast & Articulation [{w_id}]: {} non-overlapping controls, O(1) TRS=OK",
-            w_ctrls.len()
-        );
+    app.apply_control_action(ControlAction::ToggleDbfb, 1.0);
+    if !app.dsp_command().is_dbfb_enabled() || app.dsp_command().is_dsp_bypassed() {
+        return Err("Gate B: ToggleDbfb did not engage DBFB".into());
     }
-
-    // Wave 04 Pioneer OEL & Sony Black-Panel/Mobile ES raycast picking, pairwise AABB non-overlap & O(1) TRS
-    for w_id in WAVE04_CAR_IDS {
-        let wp = find_preset_by_id(w_id).ok_or("missing Wave 04 preset")?;
-        renderer.load_preset(wp)?;
-        let w_cam = TripodOrbitCamera::new(wp.tripod, wp.bounds);
-        let mut w_app =
-            SonoraApp::new_headless(SAMPLE_RATE, SynthSignalMode::ReferenceMasterMix, None, false);
-        let w_ctrls = renderer
-            .active_scene
-            .as_ref()
-            .ok_or("Wave 04 missing active_scene")?
-            .controls
-            .clone();
-        if w_ctrls.is_empty() {
-            return Err(format!("{w_id}: no interactive raycast controls found"));
-        }
-        // Pairwise 3D AABB non-overlap across every interactive node collider
-        for i in 0..w_ctrls.len() {
-            for j in (i + 1)..w_ctrls.len() {
-                let a = &w_ctrls[i];
-                let b = &w_ctrls[j];
-                let overlap = a.min.x < b.max.x
-                    && a.max.x > b.min.x
-                    && a.min.y < b.max.y
-                    && a.max.y > b.min.y
-                    && a.min.z < b.max.z
-                    && a.max.z > b.min.z;
-                if overlap {
-                    return Err(format!(
-                        "{w_id}: 3D collider AABB overlap between {} and {}",
-                        a.name, b.name
-                    ));
-                }
-            }
-        }
-        for (idx, ctrl) in w_ctrls.iter().enumerate() {
-            let center = (ctrl.min + ctrl.max) * 0.5;
-            let (px, py) = project_world_to_px(&w_cam, center, 1920.0, 1080.0);
-            let hit = ray_intersect_controls(&w_ctrls, (px, py), (1920.0, 1080.0), &w_cam)
-                .ok_or_else(|| format!("{w_id}: raycast missed {} at ({px:.1}, {py:.1})", ctrl.name))?;
-            if hit.control_index != idx {
-                return Err(format!(
-                    "{w_id}: raycast aimed at {} hit {} instead (AABB overlap)",
-                    ctrl.name, w_ctrls[hit.control_index].name
-                ));
-            }
-            w_app.apply_control_action(hit.action, 0.78);
-        }
-
-        let scene = renderer.active_scene.as_mut().unwrap();
-        if scene.has_node("Knob_Volume") {
-            let before = scene.node_model_matrix("Knob_Volume").unwrap();
-            if !scene.set_node_rotation(&renderer.queue, "Knob_Volume", Quat::from_rotation_z(0.45)) {
-                return Err(format!("{w_id}: O(1) rotation failed on Knob_Volume"));
-            }
-            if scene.node_model_matrix("Knob_Volume").unwrap() == before {
-                return Err(format!("{w_id}: Knob_Volume matrix did not change"));
-            }
-        }
-        if scene.has_node("Knob_Jog") {
-            let jog_before = scene.node_model_matrix("Knob_Jog").unwrap();
-            if !scene.set_node_rotation(&renderer.queue, "Knob_Jog", Quat::from_rotation_z(-0.35)) {
-                return Err(format!("{w_id}: O(1) rotation failed on Knob_Jog"));
-            }
-            if scene.node_model_matrix("Knob_Jog").unwrap() == jog_before {
-                return Err(format!("{w_id}: Knob_Jog matrix did not change"));
-            }
-        }
-
-        let mut w_buf = vec![[0.0_f32; 2]; 1024];
-        w_app.audio.pump_headless_synth(&mut w_buf);
-        if !w_buf.iter().all(|f| f[0].is_finite() && f[1].is_finite()) {
-            return Err(format!("{w_id}: wet DSP output non-finite"));
-        }
-        println!(
-            "[PASS] Wave 04 Raycast & Articulation [{w_id}]: {} non-overlapping controls, O(1) TRS=OK",
-            w_ctrls.len()
-        );
+    app.apply_control_action(ControlAction::ToggleSurround, 1.0);
+    if app.dsp_command().soundfield_venue() == SoundfieldVenue::Bypass {
+        return Err("Gate B: ToggleSurround did not engage soundfield".into());
     }
-
-    // Wave 05 Alpine 7909J/Biolite & Sony Motion Blade/XAV-9500ES raycast picking, AABB non-overlap & live DSP
-    for w_id in WAVE05_CAR_IDS {
-        let wp = find_preset_by_id(w_id).ok_or("missing Wave 05 preset")?;
-        renderer.load_preset(wp)?;
-        let w_cam = TripodOrbitCamera::new(wp.tripod, wp.bounds);
-        let mut w_app =
-            SonoraApp::new_headless(SAMPLE_RATE, SynthSignalMode::ReferenceMasterMix, None, false);
-        let w_ctrls = renderer
-            .active_scene
-            .as_ref()
-            .ok_or("Wave 05 missing active_scene")?
-            .controls
-            .clone();
-        if w_ctrls.is_empty() {
-            return Err(format!("{w_id}: no interactive raycast controls found"));
-        }
-        // Pairwise 3D AABB non-overlap across every interactive node collider
-        for i in 0..w_ctrls.len() {
-            for j in (i + 1)..w_ctrls.len() {
-                let a = &w_ctrls[i];
-                let b = &w_ctrls[j];
-                let overlap = a.min.x < b.max.x
-                    && a.max.x > b.min.x
-                    && a.min.y < b.max.y
-                    && a.max.y > b.min.y
-                    && a.min.z < b.max.z
-                    && a.max.z > b.min.z;
-                if overlap {
-                    return Err(format!(
-                        "{w_id}: 3D collider AABB overlap between {} and {}",
-                        a.name, b.name
-                    ));
-                }
-            }
-        }
-        for (idx, ctrl) in w_ctrls.iter().enumerate() {
-            let center = (ctrl.min + ctrl.max) * 0.5;
-            let (px, py) = project_world_to_px(&w_cam, center, 1920.0, 1080.0);
-            let hit = ray_intersect_controls(&w_ctrls, (px, py), (1920.0, 1080.0), &w_cam)
-                .ok_or_else(|| format!("{w_id}: raycast missed {} at ({px:.1}, {py:.1})", ctrl.name))?;
-            if hit.control_index != idx {
-                return Err(format!(
-                    "{w_id}: raycast aimed at {} hit {} instead (AABB overlap)",
-                    ctrl.name, w_ctrls[hit.control_index].name
-                ));
-            }
-            w_app.apply_control_action(hit.action, 0.78);
-        }
-
-        if w_id == "car-alpine-7909" {
-            for name in ["Button_Bbe", "Button_Sfc", "Button_Flat", "Button_Chiclet_1"] {
-                if !w_ctrls.iter().any(|c| c.name == name) {
-                    return Err(format!("{w_id}: missing control {name}"));
-                }
-            }
-            // Re-engage bypass-off via BBE + SFC + Chiclet explicitly
-            let bbe = w_ctrls.iter().find(|c| c.name == "Button_Bbe").unwrap();
-            let sfc = w_ctrls.iter().find(|c| c.name == "Button_Sfc").unwrap();
-            let mut test_app =
-                SonoraApp::new_headless(SAMPLE_RATE, SynthSignalMode::ReferenceMasterMix, None, false);
-            test_app.apply_control_action(bbe.action, 1.0);
-            test_app.apply_control_action(sfc.action, 1.0);
-            if !test_app.dsp_command().is_dbfb_enabled()
-                || test_app.dsp_command().soundfield_venue() == SoundfieldVenue::Bypass
-            {
-                return Err(format!("{w_id}: BBE/S.F.C. failed to engage DspCommandHandle"));
-            }
-        } else if w_id == "car-alpine-cda9887" {
-            if !w_ctrls.iter().any(|c| c.name == "Button_Imprint")
-                || !w_ctrls.iter().any(|c| c.name == "Button_Source")
-            {
-                return Err(format!("{w_id}: missing IMPRINT or SOURCE wing buttons"));
-            }
-        } else if w_id == "car-sony-cdx-m8800" {
-            if !w_ctrls.iter().any(|c| c.name == "Button_Bbe")
-                || !w_ctrls.iter().any(|c| c.name == "Button_Dso")
-            {
-                return Err(format!("{w_id}: missing BBE or DSO Motion Blade keys"));
-            }
-        } else if w_id == "car-sony-mobile-es" {
-            for b in 0..10 {
-                let tname = format!("Touch_Eq_{b}");
-                let tc = w_ctrls
-                    .iter()
-                    .find(|c| c.name == tname)
-                    .ok_or_else(|| format!("{w_id}: missing {tname}"))?;
-                let norm_v = if b % 2 == 0 { 0.75 } else { 0.30 };
-                w_app.apply_control_action(tc.action, norm_v);
-                let expected_db = (norm_v - 0.5) * 24.0;
-                let got_db = w_app.dsp_command().graphic_band_db(b);
-                if (got_db - expected_db).abs() > 0.1 {
-                    return Err(format!(
-                        "{w_id}: {tname} EQ band {b} mismatch: got {got_db:.2} dB, expected {expected_db:.2} dB"
-                    ));
-                }
-            }
-            for req in [
-                "Button_VolumeDown",
-                "Button_VolumeUp",
-                "Button_Home",
-                "Button_Voice",
-                "Button_TrackPrev",
-                "Button_TrackNext",
-            ] {
-                if !w_ctrls.iter().any(|c| c.name == req) {
-                    return Err(format!("{w_id}: missing bottom hardware key {req}"));
-                }
-            }
-        }
-
-        let scene = renderer.active_scene.as_mut().unwrap();
-        if scene.has_node("Knob_Volume") {
-            let before = scene.node_model_matrix("Knob_Volume").unwrap();
-            if !scene.set_node_rotation(&renderer.queue, "Knob_Volume", Quat::from_rotation_z(0.45)) {
-                return Err(format!("{w_id}: O(1) rotation failed on Knob_Volume"));
-            }
-            if scene.node_model_matrix("Knob_Volume").unwrap() == before {
-                return Err(format!("{w_id}: Knob_Volume matrix did not change"));
-            }
-        }
-
-        let mut w_buf = vec![[0.0_f32; 2]; 1024];
-        w_app.audio.pump_headless_synth(&mut w_buf);
-        if !w_buf.iter().all(|f| f[0].is_finite() && f[1].is_finite()) {
-            return Err(format!("{w_id}: wet DSP output non-finite"));
-        }
-        println!(
-            "[PASS] Wave 05 Raycast & Articulation [{w_id}]: {} non-overlapping controls, O(1) TRS=OK",
-            w_ctrls.len()
-        );
-    }
-
-    // Wave 06 Sony XE-8MkII/Xplod CDX-M630, Alpine CDA-7930 & Pioneer DEH-P9400MP raycast picking & DSP verification
-    for w_id in WAVE06_CAR_IDS {
-        let wp = find_preset_by_id(w_id).ok_or("missing Wave 06 preset")?;
-        renderer.load_preset(wp)?;
-        let w_cam = TripodOrbitCamera::new(wp.tripod, wp.bounds);
-        let mut w_app =
-            SonoraApp::new_headless(SAMPLE_RATE, SynthSignalMode::ReferenceMasterMix, None, false);
-        let w_ctrls = renderer
-            .active_scene
-            .as_ref()
-            .ok_or("Wave 06 missing active_scene")?
-            .controls
-            .clone();
-        if w_ctrls.is_empty() {
-            return Err(format!("{w_id}: no interactive raycast controls found"));
-        }
-        // Pairwise 3D AABB non-overlap across every interactive node collider
-        for i in 0..w_ctrls.len() {
-            for j in (i + 1)..w_ctrls.len() {
-                let a = &w_ctrls[i];
-                let b = &w_ctrls[j];
-                let overlap = a.min.x < b.max.x
-                    && a.max.x > b.min.x
-                    && a.min.y < b.max.y
-                    && a.max.y > b.min.y
-                    && a.min.z < b.max.z
-                    && a.max.z > b.min.z;
-                if overlap {
-                    return Err(format!(
-                        "{w_id}: 3D collider AABB overlap between {} and {}",
-                        a.name, b.name
-                    ));
-                }
-            }
-        }
-        // Fire each control action strictly ONCE per assertion (never duplicating toggle actions)
-        for (idx, ctrl) in w_ctrls.iter().enumerate() {
-            let center = (ctrl.min + ctrl.max) * 0.5;
-            let (px, py) = project_world_to_px(&w_cam, center, 1920.0, 1080.0);
-            let hit = ray_intersect_controls(&w_ctrls, (px, py), (1920.0, 1080.0), &w_cam)
-                .ok_or_else(|| format!("{w_id}: raycast missed {} at ({px:.1}, {py:.1})", ctrl.name))?;
-            if hit.control_index != idx {
-                return Err(format!(
-                    "{w_id}: raycast aimed at {} hit {} instead (AABB overlap)",
-                    ctrl.name, w_ctrls[hit.control_index].name
-                ));
-            }
-            w_app.apply_control_action(hit.action, 0.78);
-        }
-
-        if w_app.dsp_command().is_dsp_bypassed() {
+    for b in 0..10 {
+        let nv = if b % 2 == 0 { 0.75 } else { 0.25 };
+        app.apply_control_action(ControlAction::GraphicEqBand(b), nv);
+        let expected_db = (nv - 0.5) * 24.0;
+        let got_db = app.dsp_command().graphic_band_db(b);
+        if (got_db - expected_db).abs() > 0.1 {
             return Err(format!(
-                "{w_id}: DSP remained bypassed after single-pass raycast controls"
+                "Gate B: 10-band EQ[{b}] mismatch got={got_db:.2} expected={expected_db:.2}"
             ));
         }
-        if !w_app.dsp_command().is_dbfb_enabled() {
-            return Err(format!(
-                "{w_id}: ToggleDbfb control did not engage DBFB/SUB/MBP/BBE/ASL"
-            ));
-        }
-
-        match w_id {
-            "car-sony-xe8mk2" => {
-                for req in [
-                    "Button_Defeat",
-                    "Button_Subwoofer",
-                    "Button_Vocal",
-                    "Button_Jazz",
-                    "Button_Rock",
-                    "Button_Flat",
-                    "Button_BandPrev",
-                    "Button_BandNext",
-                    "Button_LevelUp",
-                    "Button_LevelDown",
-                ] {
-                    if !w_ctrls.iter().any(|c| c.name == req) {
-                        return Err(format!("{w_id}: missing control {req}"));
-                    }
-                }
-            }
-            "car-sony-xplod-m630" => {
-                for req in ["Button_Source", "Button_Dso", "Button_Mbp"] {
-                    if !w_ctrls.iter().any(|c| c.name == req) {
-                        return Err(format!("{w_id}: missing control {req}"));
-                    }
-                }
-                if w_app.dsp_command().soundfield_venue() == SoundfieldVenue::Bypass {
-                    return Err(format!("{w_id}: DSO toggle did not engage soundfield"));
-                }
-            }
-            "car-alpine-cda7930" => {
-                for req in [
-                    "Button_Source",
-                    "Knob_Volume",
-                    "Button_Bbe",
-                    "Button_Sfc",
-                    "Button_Chiclet_1",
-                    "Button_Chiclet_6",
-                ] {
-                    if !w_ctrls.iter().any(|c| c.name == req) {
-                        return Err(format!("{w_id}: missing control {req}"));
-                    }
-                }
-                if w_app.dsp_command().soundfield_venue() == SoundfieldVenue::Bypass {
-                    return Err(format!("{w_id}: SFC toggle did not engage soundfield"));
-                }
-            }
-            "car-pioneer-deh-p9400mp" => {
-                for req in [
-                    "Button_Source",
-                    "Knob_Volume",
-                    "Knob_Audio",
-                    "Button_Asl",
-                    "Button_Sfeq",
-                ] {
-                    if !w_ctrls.iter().any(|c| c.name == req) {
-                        return Err(format!("{w_id}: missing control {req}"));
-                    }
-                }
-                if w_app.dsp_command().soundfield_venue() == SoundfieldVenue::Bypass {
-                    return Err(format!("{w_id}: SFEQ toggle did not engage soundfield"));
-                }
-            }
-            _ => {}
-        }
-
-        let scene = renderer.active_scene.as_mut().unwrap();
-        for knob in ["Knob_Volume", "Knob_Audio"] {
-            if scene.has_node(knob) {
-                let before = scene.node_model_matrix(knob).unwrap();
-                if !scene.set_node_rotation(&renderer.queue, knob, Quat::from_rotation_z(0.45)) {
-                    return Err(format!("{w_id}: O(1) rotation failed on {knob}"));
-                }
-                if scene.node_model_matrix(knob).unwrap() == before {
-                    return Err(format!("{w_id}: {knob} matrix did not change"));
-                }
-            }
-        }
-
-        let mut w_buf = vec![[0.0_f32; 2]; 1024];
-        w_app.audio.pump_headless_synth(&mut w_buf);
-        if !w_buf.iter().all(|f| f[0].is_finite() && f[1].is_finite()) {
-            return Err(format!("{w_id}: wet DSP output non-finite"));
-        }
-        println!(
-            "[PASS] Wave 06 Raycast & Articulation [{w_id}]: {} non-overlapping controls, DSP active, O(1) TRS=OK",
-            w_ctrls.len()
-        );
+    }
+    for b in 0..5 {
+        app.apply_control_action(ControlAction::ParametricEqBand(b), 0.75);
+    }
+    if app.handle_key_event(KeyEvent::shift_b()) != Some(GlobalCommand::PanicBypassSourceDirect)
+        || !app.dsp_command().is_dsp_bypassed()
+    {
+        return Err("Gate B: Shift+B panic bypass failed".into());
     }
 
-    // Wave 07 JVC El Kameleon, Kenwood eXcelon KDC-X969, Eclipse CD8455 & AudioControl SA-3055/Epicenter
-    for w_id in WAVE07_CAR_IDS {
-        let wp = find_preset_by_id(w_id).ok_or("missing Wave 07 preset")?;
-        renderer.load_preset(wp)?;
-        let w_cam = TripodOrbitCamera::new(wp.tripod, wp.bounds);
-        let mut w_app =
-            SonoraApp::new_headless(SAMPLE_RATE, SynthSignalMode::ReferenceMasterMix, None, false);
-        let w_ctrls = renderer
-            .active_scene
-            .as_ref()
-            .ok_or("Wave 07 missing active_scene")?
-            .controls
-            .clone();
-        if w_ctrls.is_empty() {
-            return Err(format!("{w_id}: no interactive raycast controls found"));
-        }
-        // Pairwise 3D AABB non-overlap across every interactive node collider
-        for i in 0..w_ctrls.len() {
-            for j in (i + 1)..w_ctrls.len() {
-                let a = &w_ctrls[i];
-                let b = &w_ctrls[j];
-                let overlap = a.min.x < b.max.x
-                    && a.max.x > b.min.x
-                    && a.min.y < b.max.y
-                    && a.max.y > b.min.y
-                    && a.min.z < b.max.z
-                    && a.max.z > b.min.z;
-                if overlap {
-                    return Err(format!(
-                        "{w_id}: 3D collider AABB overlap between {} and {}",
-                        a.name, b.name
-                    ));
-                }
-            }
-        }
-        // Single-fire toggle assertion: hit every control once from Tripod view
-        for (idx, ctrl) in w_ctrls.iter().enumerate() {
-            let center = (ctrl.min + ctrl.max) * 0.5;
-            let (px, py) = project_world_to_px(&w_cam, center, 1920.0, 1080.0);
-            let hit = ray_intersect_controls(&w_ctrls, (px, py), (1920.0, 1080.0), &w_cam)
-                .ok_or_else(|| format!("{w_id}: raycast missed {} at ({px:.1}, {py:.1})", ctrl.name))?;
-            if hit.control_index != idx {
-                return Err(format!(
-                    "{w_id}: raycast aimed at {} hit {} instead (AABB overlap)",
-                    ctrl.name, w_ctrls[hit.control_index].name
-                ));
-            }
-            w_app.apply_control_action(hit.action, 0.78);
-        }
+    let tmp_cfg = std::env::temp_dir().join(format!(
+        "sonora_f4_studio_cfg_{}.json",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&tmp_cfg);
+    app.load_studio_config_from_store(StudioConfigStore::open_path(tmp_cfg.clone()))?;
+    app.ui_state.presentation_mode = PresentationMode::FrontFaceplate2D;
+    app.ui_state.top_bar_pinned = false;
+    app.ui_state.input_gain_db = 6.5;
+    app.persist_studio_config()?;
 
-        if w_app.dsp_command().is_dsp_bypassed() {
-            return Err(format!(
-                "{w_id}: DSP remained bypassed after single-pass raycast controls"
-            ));
-        }
-        if !w_app.dsp_command().is_dbfb_enabled() {
-            return Err(format!(
-                "{w_id}: ToggleDbfb control did not engage BBE/Epicenter"
-            ));
-        }
-        if w_app.dsp_command().soundfield_venue() == SoundfieldVenue::Bypass {
-            return Err(format!(
-                "{w_id}: ToggleSurround control did not engage soundfield"
-            ));
-        }
-
-        match w_id {
-            "car-jvc-kameleon" => {
-                for req in [
-                    "Touch_Source",
-                    "Touch_VolDown",
-                    "Touch_VolUp",
-                    "Touch_Bbe",
-                    "Touch_Preset_1",
-                    "Touch_Preset_2",
-                    "Touch_Ieq",
-                ] {
-                    if !w_ctrls.iter().any(|c| c.name == req) {
-                        return Err(format!("{w_id}: missing control {req}"));
-                    }
-                }
-            }
-            "car-kenwood-kdc" => {
-                for req in [
-                    "Button_Source",
-                    "Knob_Volume",
-                    "Knob_Jog",
-                    "Button_Bbe",
-                    "Button_SrsWow",
-                ] {
-                    if !w_ctrls.iter().any(|c| c.name == req) {
-                        return Err(format!("{w_id}: missing control {req}"));
-                    }
-                }
-            }
-            "car-eclipse-dsp" => {
-                for req in [
-                    "Button_Source",
-                    "Knob_Volume",
-                    "Knob_Jog",
-                    "Button_Bbe",
-                    "Button_ProMode",
-                    "Button_Flat",
-                ] {
-                    if !w_ctrls.iter().any(|c| c.name == req) {
-                        return Err(format!("{w_id}: missing control {req}"));
-                    }
-                }
-            }
-            "car-audiocontrol-eqs" => {
-                for req in [
-                    "Knob_SplRange",
-                    "Button_Source",
-                    "Button_Flat",
-                    "Knob_Sweep",
-                    "Knob_Wide",
-                    "Button_Epicenter",
-                    "Button_Surround",
-                ] {
-                    if !w_ctrls.iter().any(|c| c.name == req) {
-                        return Err(format!("{w_id}: missing control {req}"));
-                    }
-                }
-            }
-            _ => {}
-        }
-
-        let scene = renderer.active_scene.as_mut().unwrap();
-        let probe_rot = ["Knob_Volume", "Knob_Jog", "Knob_SplRange", "Knob_Sweep", "Knob_Wide"];
-        let mut rotated_any = false;
-        for knob in probe_rot {
-            if scene.has_node(knob) {
-                let before = scene.node_model_matrix(knob).unwrap();
-                if !scene.set_node_rotation(&renderer.queue, knob, Quat::from_rotation_z(0.45)) {
-                    return Err(format!("{w_id}: O(1) rotation failed on {knob}"));
-                }
-                if scene.node_model_matrix(knob).unwrap() == before {
-                    return Err(format!("{w_id}: {knob} matrix did not change"));
-                }
-                rotated_any = true;
-            }
-        }
-        if !rotated_any && scene.has_node("Touch_Bbe") {
-            let before = scene.node_model_matrix("Touch_Bbe").unwrap();
-            if !scene.set_node_translation(&renderer.queue, "Touch_Bbe", Vec3::new(0.0, 0.001, 0.0)) {
-                return Err(format!("{w_id}: O(1) translation failed on Touch_Bbe"));
-            }
-            if scene.node_model_matrix("Touch_Bbe").unwrap() == before {
-                return Err(format!("{w_id}: Touch_Bbe matrix did not change"));
-            }
-        }
-
-        let mut w_buf = vec![[0.0_f32; 2]; 1024];
-        w_app.audio.pump_headless_synth(&mut w_buf);
-        if !w_buf.iter().all(|f| f[0].is_finite() && f[1].is_finite()) {
-            return Err(format!("{w_id}: wet DSP output non-finite"));
-        }
-        println!(
-            "[PASS] Wave 07 Raycast & Articulation [{w_id}]: {} non-overlapping controls, DSP active, O(1) TRS=OK",
-            w_ctrls.len()
-        );
+    let mut wet_prev = DspChainState::default();
+    wet_prev.dsp_bypass = false;
+    wet_prev.dbfb_enabled = true;
+    let mut app2 = SonoraApp::new_headless(
+        SAMPLE_RATE,
+        SynthSignalMode::ReferenceMasterMix,
+        Some(&wet_prev),
+        false,
+    );
+    app2.load_studio_config_from_store(StudioConfigStore::open_path(tmp_cfg.clone()))?;
+    let _ = std::fs::remove_file(&tmp_cfg);
+    if app2.ui_state.presentation_mode != PresentationMode::FrontFaceplate2D
+        || app2.ui_state.top_bar_pinned
+        || (app2.ui_state.input_gain_db - 6.5).abs() > 0.01
+    {
+        return Err("Gate B: StudioConfigStore failed to round-trip visual preferences".into());
+    }
+    if !app2.state.is_source_direct_dry() || !app2.dsp_command().is_dsp_bypassed() {
+        return Err("Gate B: visual config load altered cold-boot SOURCE DIRECT invariant".into());
     }
 
-    // Wave 08 automotive & cockpit raycast picking -> DspCommandHandle & O(1) articulation
-    for w_id in WAVE08_AUTOMOTIVE_IDS {
-        let wp = find_preset_by_id(w_id).ok_or("missing Wave 08 preset")?;
-        renderer.load_preset(wp)?;
-        let w_cam = TripodOrbitCamera::new(wp.tripod, wp.bounds);
-        let mut w_app =
-            SonoraApp::new_headless(SAMPLE_RATE, SynthSignalMode::ReferenceMasterMix, None, false);
-        let w_ctrls = renderer
-            .active_scene
-            .as_ref()
-            .ok_or("Wave 08 missing active_scene")?
-            .controls
-            .clone();
-        if w_ctrls.is_empty() {
-            return Err(format!("{w_id}: no interactive raycast controls found"));
-        }
-        for (idx, ctrl) in w_ctrls.iter().enumerate() {
-            let center = (ctrl.min + ctrl.max) * 0.5;
-            let (px, py) = project_world_to_px(&w_cam, center, 1920.0, 1080.0);
-            let hit = ray_intersect_controls(&w_ctrls, (px, py), (1920.0, 1080.0), &w_cam)
-                .ok_or_else(|| format!("{w_id}: raycast missed {} at ({px:.1}, {py:.1})", ctrl.name))?;
-            if hit.control_index != idx {
-                return Err(format!(
-                    "{w_id}: raycast aimed at {} hit {} instead (AABB overlap)",
-                    ctrl.name, w_ctrls[hit.control_index].name
-                ));
-            }
-            w_app.apply_control_action(hit.action, 0.72);
-        }
-
-        let required: &[&str] = match w_id {
-            "car-jdm-tower" => &[
-                "Knob_Volume",
-                "Button_Hall",
-                "Button_Live",
-                "Button_Studio",
-                "Button_BassDrive",
-            ],
-            "auto8-r34mfd" => &[
-                "Button_Disp",
-                "Button_Mode",
-                "Button_Peak",
-                "Button_Scale",
-                "Button_Eq",
-                "Knob_Joystick",
-            ],
-            "cin3d-wangan-cockpit" => &[
-                "Knob_Volume",
-                "Button_Dbfb",
-                "Button_Surround",
-                "Button_Eq",
-            ],
-            _ => &[],
-        };
-        for req in required {
-            if !w_ctrls.iter().any(|c| c.name == *req) {
-                return Err(format!("{w_id}: missing required control {req}"));
-            }
-        }
-
-        let scene = renderer.active_scene.as_mut().unwrap();
-        let probe_knob = if scene.has_node("Knob_Volume") {
-            "Knob_Volume"
-        } else {
-            "Knob_Joystick"
-        };
-        let before = scene
-            .node_model_matrix(probe_knob)
-            .ok_or_else(|| format!("{w_id}: missing node record for {probe_knob}"))?;
-        if !scene.set_node_rotation(&renderer.queue, probe_knob, Quat::from_rotation_z(0.45)) {
-            return Err(format!("{w_id}: O(1) rotation failed on {probe_knob}"));
-        }
-        if scene.node_model_matrix(probe_knob).unwrap() == before {
-            return Err(format!("{w_id}: {probe_knob} matrix did not change"));
-        }
-
-        let mut w_buf = vec![[0.0_f32; 2]; 1024];
-        w_app.audio.pump_headless_synth(&mut w_buf);
-        if !w_buf.iter().all(|f| f[0].is_finite() && f[1].is_finite()) {
-            return Err(format!("{w_id}: wet DSP output non-finite"));
-        }
-        println!(
-            "[PASS] Wave 08 Raycast & Articulation [{w_id}]: {} non-overlapping controls, DSP active, O(1) TRS=OK",
-            w_ctrls.len()
-        );
+    // Verify clean gallery capture strips top_bar_inset_px and restores it
+    let cap_dir = std::env::temp_dir().join(format!("sonora_f4_cap_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&cap_dir);
+    renderer.top_bar_inset_px = sonora_ui::TOP_BAR_HEIGHT_PX;
+    let cap_preset = find_preset_by_id("hw-ta-e2000").ok_or("missing hw-ta-e2000")?;
+    renderer.load_preset(cap_preset)?;
+    let cap_cam = TripodOrbitCamera::new(cap_preset.tripod, cap_preset.bounds);
+    let (cap_path, _px, _tel) = renderer.capture_clean_gallery_png(
+        640,
+        360,
+        &cap_cam,
+        &snap,
+        cap_preset.id,
+        Some(&cap_dir),
+    )?;
+    if (renderer.top_bar_inset_px - sonora_ui::TOP_BAR_HEIGHT_PX).abs() > 0.01 {
+        return Err("Gate B: capture_clean_gallery_png did not restore top_bar_inset_px".into());
     }
+    let _ = std::fs::remove_file(&cap_path);
+    let _ = std::fs::remove_dir_all(&cap_dir);
+    println!("[PASS] Gate B: Cold-boot DRY, DSP ControlAction coupling, Shift+B, config persistence & gallery capture OK");
 
-    // Wave 09 mastering bridges, DJ deck, SDR panadapter, harmonic spiral & RSA5126B DPX
-    // raycast picking, collider non-overlap, live display coupling & O(1) articulation.
-    for w_id in WAVE09_MASTERING_IDS {
-        let wp = find_preset_by_id(w_id).ok_or("missing Wave 09 preset")?;
-        renderer.load_preset(wp)?;
-        let w_cam = TripodOrbitCamera::new(wp.tripod, wp.bounds);
-        let mut w_app =
-            SonoraApp::new_headless(SAMPLE_RATE, SynthSignalMode::ReferenceMasterMix, None, false);
-        let w_ctrls = renderer
-            .active_scene
-            .as_ref()
-            .ok_or("Wave 09 missing active_scene")?
-            .controls
-            .clone();
-        if w_ctrls.is_empty() {
-            return Err(format!("{w_id}: no interactive raycast controls found"));
-        }
-        // Pairwise 3D AABB non-overlap across every interactive node collider
-        for i in 0..w_ctrls.len() {
-            for j in (i + 1)..w_ctrls.len() {
-                let a = &w_ctrls[i];
-                let b = &w_ctrls[j];
-                let overlap = a.min.x < b.max.x
-                    && a.max.x > b.min.x
-                    && a.min.y < b.max.y
-                    && a.max.y > b.min.y
-                    && a.min.z < b.max.z
-                    && a.max.z > b.min.z;
-                if overlap {
-                    return Err(format!(
-                        "{w_id}: 3D collider AABB overlap between {} and {}",
-                        a.name, b.name
-                    ));
-                }
-            }
-        }
-        // Single-pass raycast hit check (no duplicate stateful toggle loops!)
-        for (idx, ctrl) in w_ctrls.iter().enumerate() {
-            let center = (ctrl.min + ctrl.max) * 0.5;
-            let (px, py) = project_world_to_px(&w_cam, center, 1920.0, 1080.0);
-            let hit = ray_intersect_controls(&w_ctrls, (px, py), (1920.0, 1080.0), &w_cam)
-                .ok_or_else(|| format!("{w_id}: raycast missed {} at ({px:.1}, {py:.1})", ctrl.name))?;
-            if hit.control_index != idx {
-                return Err(format!(
-                    "{w_id}: raycast aimed at {} hit {} instead (AABB overlap)",
-                    ctrl.name, w_ctrls[hit.control_index].name
-                ));
-            }
-            w_app.apply_control_action(hit.action, 0.72);
-        }
+    // 3. Gate C: Mandatory WASAPI callback stall + 90-preset verify_silence_drops_to_zero
+    verify_silence_drops_to_zero(&mut renderer)?;
 
-        let required: &[&str] = match w_id {
-            "spec-rtsa-dpx" => &[
-                "Knob_Freq",
-                "Knob_Span",
-                "Knob_Ampl",
-                "Button_DpxPeak",
-                "Button_DpxHold",
-                "Button_DpxPreset",
-                "Button_DpxFlat",
-            ],
-            "rgb-waveform" => &[
-                "Button_Cue",
-                "Button_Play",
-                "Knob_BrowseZoom",
-                "Button_BeatSync",
-            ],
-            "tele-sdr-waterfall" => &[
-                "Knob_Vfo",
-                "Knob_Pbt",
-                "Knob_Filter",
-                "Button_Mode",
-                "Button_Band",
-            ],
-            "harmonic-spiral" => &[
-                "Knob_SpiralGain",
-                "Knob_SpiralTilt",
-                "Knob_SpiralLink",
-                "Button_SpiralLock",
-            ],
-            "tonal-balance" => &[
-                "Button_Modern",
-                "Button_Acoustic",
-                "Button_Club",
-                "Knob_MasterTrim",
-            ],
-            _ => &[],
-        };
-        for req in required {
-            if !w_ctrls.iter().any(|c| c.name == *req) {
-                return Err(format!("{w_id}: missing required control {req}"));
-            }
-        }
-
-        // Verify live display runtime coupling via DspCommandHandle -> renderer.sync_dsp_state
-        match w_id {
-            "spec-rtsa-dpx" => {
-                let k_freq = w_ctrls.iter().find(|c| c.name == "Knob_Freq").unwrap();
-                let k_span = w_ctrls.iter().find(|c| c.name == "Knob_Span").unwrap();
-                w_app.apply_control_action(k_freq.action, 0.85);
-                w_app.apply_control_action(k_span.action, 0.90);
-                renderer.set_master_volume_norm(0.85);
-                renderer.sync_dsp_state(&w_app.dsp_command().snapshot_state());
-                let rt = renderer
-                    .wave09_mastering_rt
-                    .as_ref()
-                    .ok_or("spec-rtsa-dpx missing wave09_mastering_rt")?;
-                if rt.dpx_center_shift() <= 0.15 || rt.dpx_span_zoom() <= 2.4 || rt.dpx_ref_dbm() <= 4.0 {
-                    return Err(format!(
-                        "spec-rtsa-dpx DPX coupling failed: shift={} zoom={} ref={}",
-                        rt.dpx_center_shift(),
-                        rt.dpx_span_zoom(),
-                        rt.dpx_ref_dbm()
-                    ));
-                }
-            }
-            "tele-sdr-waterfall" => {
-                let k_vfo = w_ctrls.iter().find(|c| c.name == "Knob_Vfo").unwrap();
-                let k_flt = w_ctrls.iter().find(|c| c.name == "Knob_Filter").unwrap();
-                w_app.apply_control_action(k_vfo.action, 0.20);
-                w_app.apply_control_action(k_flt.action, 0.15);
-                renderer.sync_dsp_state(&w_app.dsp_command().snapshot_state());
-                let (vfo_lo, bw_lo) = {
-                    let rt = renderer.wave09_mastering_rt.as_ref().unwrap();
-                    (rt.vfo_center_norm(), rt.vfo_bw_khz())
-                };
-                w_app.apply_control_action(k_vfo.action, 0.80);
-                w_app.apply_control_action(k_flt.action, 0.90);
-                renderer.sync_dsp_state(&w_app.dsp_command().snapshot_state());
-                let (vfo_hi, bw_hi) = {
-                    let rt = renderer.wave09_mastering_rt.as_ref().unwrap();
-                    (rt.vfo_center_norm(), rt.vfo_bw_khz())
-                };
-                if vfo_hi <= vfo_lo + 0.35 || bw_hi <= bw_lo + 7.0 {
-                    return Err(format!(
-                        "tele-sdr-waterfall VFO/Filter coupling failed: vfo {vfo_lo:.3}->{vfo_hi:.3}, bw {bw_lo:.2}->{bw_hi:.2}"
-                    ));
-                }
-            }
-            "tonal-balance" => {
-                let b_mod = w_ctrls.iter().find(|c| c.name == "Button_Modern").unwrap();
-                let b_aco = w_ctrls.iter().find(|c| c.name == "Button_Acoustic").unwrap();
-                let b_clb = w_ctrls.iter().find(|c| c.name == "Button_Club").unwrap();
-
-                w_app.apply_control_action(b_mod.action, 1.0);
-                renderer.sync_dsp_state(&w_app.dsp_command().snapshot_state());
-                let (p0, w0) = {
-                    let rt = renderer.wave09_mastering_rt.as_ref().unwrap();
-                    (rt.tonal_profile_idx(), rt.tonal_target_windows())
-                };
-                w_app.apply_control_action(b_aco.action, 1.0);
-                renderer.sync_dsp_state(&w_app.dsp_command().snapshot_state());
-                let (p1, w1) = {
-                    let rt = renderer.wave09_mastering_rt.as_ref().unwrap();
-                    (rt.tonal_profile_idx(), rt.tonal_target_windows())
-                };
-                w_app.apply_control_action(b_clb.action, 1.0);
-                renderer.sync_dsp_state(&w_app.dsp_command().snapshot_state());
-                let (p2, w2) = {
-                    let rt = renderer.wave09_mastering_rt.as_ref().unwrap();
-                    (rt.tonal_profile_idx(), rt.tonal_target_windows())
-                };
-                if p0 != 0 || p1 != 1 || p2 != 2 || w0 == w1 || w1 == w2 {
-                    return Err(format!(
-                        "tonal-balance profile coupling failed: profiles=({p0},{p1},{p2})"
-                    ));
-                }
-            }
-            _ => {}
-        }
-
-        let scene = renderer.active_scene.as_mut().unwrap();
-        let probe_knob = match w_id {
-            "spec-rtsa-dpx" => "Knob_Freq",
-            "rgb-waveform" => "Knob_BrowseZoom",
-            "tele-sdr-waterfall" => "Knob_Vfo",
-            "harmonic-spiral" => "Knob_SpiralGain",
-            _ => "Knob_MasterTrim",
-        };
-        let before = scene
-            .node_model_matrix(probe_knob)
-            .ok_or_else(|| format!("{w_id}: missing node record for {probe_knob}"))?;
-        if !scene.set_node_rotation(&renderer.queue, probe_knob, Quat::from_rotation_z(0.45)) {
-            return Err(format!("{w_id}: O(1) rotation failed on {probe_knob}"));
-        }
-        if scene.node_model_matrix(probe_knob).unwrap() == before {
-            return Err(format!("{w_id}: {probe_knob} matrix did not change"));
-        }
-
-        let mut w_buf = vec![[0.0_f32; 2]; 1024];
-        w_app.audio.pump_headless_synth(&mut w_buf);
-        if !w_buf.iter().all(|f| f[0].is_finite() && f[1].is_finite()) {
-            return Err(format!("{w_id}: wet DSP output non-finite"));
-        }
-        println!(
-            "[PASS] Wave 09 Raycast & Coupling [{w_id}]: {} non-overlapping controls, live DSP coupling=OK, O(1) TRS=OK",
-            w_ctrls.len()
-        );
-    }
-
-    // Wave 10 bespoke 3D mastering & harmonic consoles: loudness radar, log spectrogram,
-    // hooded M/S vectorscope, 8-band correlometer, and illuminated glass Euler Tonnetz.
-    for w_id in WAVE10_MASTERING_IDS {
-        let wp = find_preset_by_id(w_id).ok_or("missing Wave 10 preset")?;
-        renderer.load_preset(wp)?;
-        let w_cam = TripodOrbitCamera::new(wp.tripod, wp.bounds);
-        let mut w_app =
-            SonoraApp::new_headless(SAMPLE_RATE, SynthSignalMode::ReferenceMasterMix, None, false);
-        let w_ctrls = renderer
-            .active_scene
-            .as_ref()
-            .ok_or("Wave 10 missing active_scene")?
-            .controls
-            .clone();
-        if w_ctrls.is_empty() {
-            return Err(format!("{w_id}: no interactive raycast controls found"));
-        }
-        // Pairwise 3D AABB non-overlap across every interactive node collider
-        for i in 0..w_ctrls.len() {
-            for j in (i + 1)..w_ctrls.len() {
-                let a = &w_ctrls[i];
-                let b = &w_ctrls[j];
-                let overlap = a.min.x < b.max.x
-                    && a.max.x > b.min.x
-                    && a.min.y < b.max.y
-                    && a.max.y > b.min.y
-                    && a.min.z < b.max.z
-                    && a.max.z > b.min.z;
-                if overlap {
-                    return Err(format!(
-                        "{w_id}: 3D collider AABB overlap between {} and {}",
-                        a.name, b.name
-                    ));
-                }
-            }
-        }
-        // Single-pass raycast hit check (fire each stateful toggle action strictly once)
-        for (idx, ctrl) in w_ctrls.iter().enumerate() {
-            let center = (ctrl.min + ctrl.max) * 0.5;
-            let (px, py) = project_world_to_px(&w_cam, center, 1920.0, 1080.0);
-            let hit = ray_intersect_controls(&w_ctrls, (px, py), (1920.0, 1080.0), &w_cam)
-                .ok_or_else(|| format!("{w_id}: raycast missed {} at ({px:.1}, {py:.1})", ctrl.name))?;
-            if hit.control_index != idx {
-                return Err(format!(
-                    "{w_id}: raycast aimed at {} hit {} instead (AABB overlap)",
-                    ctrl.name, w_ctrls[hit.control_index].name
-                ));
-            }
-            w_app.apply_control_action(hit.action, 0.76);
-        }
-
-        let cmd = w_app.dsp_command();
-        if cmd.is_dsp_bypassed()
-            || !cmd.is_dbfb_enabled()
-            || cmd.soundfield_venue() == SoundfieldVenue::Bypass
-        {
-            return Err(format!(
-                "{w_id}: single-pass raycast toggle check failed (bypass={}, dbfb={}, venue={:?})",
-                cmd.is_dsp_bypassed(),
-                cmd.is_dbfb_enabled(),
-                cmd.soundfield_venue()
-            ));
-        }
-
-        let required: &[&str] = match w_id {
-            "loudness-radar" => &[
-                "Knob_RadarScale",
-                "Button_RadarMode",
-                "Button_RadarRta",
-                "Button_RadarReset",
-            ],
-            "spectrogram" => &[
-                "Knob_FreqZoom",
-                "Knob_FloorThresh",
-                "Button_SpecPalette",
-                "Button_SpecHold",
-            ],
-            "vectorscope" => &[
-                "Knob_ScopeGain",
-                "Knob_ScopePersist",
-                "Button_ScopeMode",
-                "Button_ScopeHold",
-            ],
-            "multiband-correlometer" => &[
-                "Touch_Eq_0",
-                "Touch_Eq_1",
-                "Touch_Eq_2",
-                "Touch_Eq_3",
-                "Touch_Eq_4",
-                "Touch_Eq_5",
-                "Touch_Eq_6",
-                "Touch_Eq_7",
-                "Knob_MasterTrim",
-                "Button_MonoCheck",
-                "Button_PhaseHold",
-            ],
-            "tonnetz-harmony" => &[
-                "Knob_HarmonicDecay",
-                "Knob_TonnetzSens",
-                "Button_TriadLock",
-                "Button_FifthsGrid",
-            ],
-            _ => &[],
-        };
-        for req in required {
-            if !w_ctrls.iter().any(|c| c.name == *req) {
-                return Err(format!("{w_id}: missing required control {req}"));
-            }
-        }
-
-        // Verify live DspCommandHandle -> renderer.sync_dsp_state -> wave10_mastering_rt coupling
-        match w_id {
-            "spectrogram" => {
-                let k_zoom = w_ctrls.iter().find(|c| c.name == "Knob_FreqZoom").unwrap();
-                w_app.apply_control_action(k_zoom.action, 0.20);
-                renderer.sync_dsp_state(&w_app.dsp_command().snapshot_state());
-                let z_lo = renderer
-                    .wave10_mastering_rt
-                    .as_ref()
-                    .ok_or("spectrogram missing wave10_mastering_rt")?
-                    .spec_freq_zoom();
-                w_app.apply_control_action(k_zoom.action, 0.85);
-                renderer.sync_dsp_state(&w_app.dsp_command().snapshot_state());
-                let z_hi = renderer.wave10_mastering_rt.as_ref().unwrap().spec_freq_zoom();
-                if z_hi <= z_lo + 0.35 {
-                    return Err(format!(
-                        "spectrogram Knob_FreqZoom coupling failed: {z_lo:.3} -> {z_hi:.3}"
-                    ));
-                }
-            }
-            "vectorscope" => {
-                let k_per = w_ctrls.iter().find(|c| c.name == "Knob_ScopePersist").unwrap();
-                w_app.apply_control_action(k_per.action, 0.15);
-                renderer.sync_dsp_state(&w_app.dsp_command().snapshot_state());
-                let p_lo = renderer
-                    .wave10_mastering_rt
-                    .as_ref()
-                    .ok_or("vectorscope missing wave10_mastering_rt")?
-                    .scope_persist();
-                w_app.apply_control_action(k_per.action, 0.90);
-                renderer.sync_dsp_state(&w_app.dsp_command().snapshot_state());
-                let p_hi = renderer.wave10_mastering_rt.as_ref().unwrap().scope_persist();
-                if p_hi <= p_lo + 0.05 {
-                    return Err(format!(
-                        "vectorscope Knob_ScopePersist coupling failed: {p_lo:.3} -> {p_hi:.3}"
-                    ));
-                }
-            }
-            "tonnetz-harmony" => {
-                let k_dec = w_ctrls.iter().find(|c| c.name == "Knob_HarmonicDecay").unwrap();
-                w_app.apply_control_action(k_dec.action, 0.15);
-                renderer.sync_dsp_state(&w_app.dsp_command().snapshot_state());
-                let d_lo = renderer
-                    .wave10_mastering_rt
-                    .as_ref()
-                    .ok_or("tonnetz-harmony missing wave10_mastering_rt")?
-                    .tonnetz_decay();
-                w_app.apply_control_action(k_dec.action, 0.90);
-                renderer.sync_dsp_state(&w_app.dsp_command().snapshot_state());
-                let d_hi = renderer.wave10_mastering_rt.as_ref().unwrap().tonnetz_decay();
-                if d_hi <= d_lo + 0.12 {
-                    return Err(format!(
-                        "tonnetz-harmony Knob_HarmonicDecay coupling failed: {d_lo:.3} -> {d_hi:.3}"
-                    ));
-                }
-            }
-            _ => {}
-        }
-
-        let scene = renderer.active_scene.as_mut().unwrap();
-        let probe_knob = match w_id {
-            "loudness-radar" => "Knob_RadarScale",
-            "spectrogram" => "Knob_FreqZoom",
-            "vectorscope" => "Knob_ScopeGain",
-            "multiband-correlometer" => "Knob_MasterTrim",
-            _ => "Knob_HarmonicDecay",
-        };
-        let before = scene
-            .node_model_matrix(probe_knob)
-            .ok_or_else(|| format!("{w_id}: missing node record for {probe_knob}"))?;
-        if !scene.set_node_rotation(&renderer.queue, probe_knob, Quat::from_rotation_z(0.45)) {
-            return Err(format!("{w_id}: O(1) rotation failed on {probe_knob}"));
-        }
-        if scene.node_model_matrix(probe_knob).unwrap() == before {
-            return Err(format!("{w_id}: {probe_knob} matrix did not change"));
-        }
-
-        let mut w_buf = vec![[0.0_f32; 2]; 1024];
-        w_app.audio.pump_headless_synth(&mut w_buf);
-        if !w_buf.iter().all(|f| f[0].is_finite() && f[1].is_finite()) {
-            return Err(format!("{w_id}: wet DSP output non-finite"));
-        }
-        println!(
-            "[PASS] Wave 10 Raycast & Coupling [{w_id}]: {} non-overlapping controls, single-fire toggles=OK, live DSP coupling=OK, O(1) TRS=OK",
-            w_ctrls.len()
-        );
-    }
-
-    suites::wave11::run_wave11_suite_gates(&mut renderer, &snap)?;
-    suites::wave12::run_wave12_suite_gates(&mut renderer, &snap)?;
-    suites::wave13::run_wave13_suite_gates(&mut renderer, &snap)?;
-    suites::wave14::run_wave14_suite_gates(&mut renderer, &snap)?;
-    suites::wave15::run_wave15_suite_gates(&mut renderer, &snap)?;
-    suites::wave16::run_wave16_suite_gates(&mut renderer, &snap)?;
-    suites::wave17a::run_wave17a_suite_gates(&mut renderer, &snap)?;
-    suites::wave17b::run_wave17b_suite_gates(&mut renderer, &snap)?;
-    suites::wave18a::run_wave18a_suite_gates(&mut renderer, &snap)?;
-    suites::wave18b::run_wave18b_suite_gates(&mut renderer, &snap)?;
-    suites::wave19::run_wave19_suite_gates(&mut renderer, &snap)?;
-    suites::wave20::run_wave20_suite_gates(&mut renderer, &snap)?;
-    suites::wave21::run_wave21_suite_gates(&mut renderer, &snap)?;
-    suites::wave22::run_wave22_suite_gates(&mut renderer, &snap)?;
-    suites::wave_kinematics_cad::run_kinematics_cad_suite_gates(&mut renderer, &snap)?;
-
-    // 4. Gate C: multi-aspect soak across all 90 presets x 3 viewports (390x844, 1920x1080, 5120x1440)
+    // 4. Gate D: 180-switch native-resize & PresentationMode soak (0-byte leak, 0 UI overlaps, 0 NaN HDR)
     if soak {
         let soak_start = Instant::now();
-        let soak_iters = (PRESET_CATALOG.len() * 2).max(120);
+        let soak_iters = 180usize;
         let viewports = [(390_u32, 844_u32), (1920, 1080), (5120, 1440)];
         let vp_views: Vec<wgpu::TextureView> = viewports
             .iter()
@@ -2851,18 +1684,38 @@ pub fn run_stage_f4_verification_gate(soak: bool, snapshots: bool) -> Result<(),
             })
             .collect();
 
-        let mut preset_vram_base: HashMap<usize, u64> = HashMap::new();
-        let mut viewport_fixed_base: HashMap<usize, u64> = HashMap::new();
-        let mut checked_hdr_pairs = 0usize;
+        for &(w, h) in &viewports {
+            assert_zero_ui_overlaps(w, h)?;
+        }
+        assert_zero_ui_overlaps(1280, 720)?;
+        assert_zero_ui_overlaps(2560, 1440)?;
+        assert_zero_ui_overlaps(3440, 1440)?;
+
+        // Measure initial baseline resident VRAM at preset 0 / 1920x1080
+        renderer.unload_preset();
+        renderer.top_bar_inset_px = sonora_ui::TOP_BAR_HEIGHT_PX;
+        renderer.presentation_mode = PresentationMode::FrontFaceplate2D;
+        renderer.load_preset(&PRESET_CATALOG[0])?;
+        let base_cam = TripodOrbitCamera::new(PRESET_CATALOG[0].tripod, PRESET_CATALOG[0].bounds);
+        let init_tel = renderer.render_to_view(&vp_views[1], 1920, 1080, &base_cam, &snap, |_, _, _, _, _, _| {});
+        let _ = renderer.device.poll(wgpu::PollType::wait_indefinitely());
+        let initial_resident = init_tel.resident_vram_bytes;
+
+        let mut preset_vp_base: HashMap<(usize, usize, bool), u64> = HashMap::new();
         let mut ui_state = StudioUiState::default();
+        let mut checked_hdr_pairs = 0usize;
 
         for iter in 0..soak_iters {
             let p_idx = iter % PRESET_CATALOG.len();
             let v_idx = (p_idx + iter / PRESET_CATALOG.len()) % viewports.len();
             let (w, h) = viewports[v_idx];
             let preset = &PRESET_CATALOG[p_idx];
-
-            assert_zero_ui_overlaps(w, h)?;
+            let want_fp = iter % 2 == 0 && preset.has_physical_faceplate;
+            let mode = if want_fp {
+                PresentationMode::FrontFaceplate2D
+            } else {
+                PresentationMode::BareSpectrum
+            };
 
             synth.fill_stereo(&mut step_buf);
             analyzer.process_stereo_frames(&step_buf);
@@ -2871,15 +1724,21 @@ pub fn run_stage_f4_verification_gate(soak: bool, snapshots: bool) -> Result<(),
                 return Err(format!("non-finite snapshot during soak iter {iter}"));
             }
 
+            renderer.presentation_mode = mode;
             renderer.load_preset(preset)?;
             if renderer.vram.active_preset_bytes > MAX_PRESET_VRAM_BYTES {
                 return Err(format!(
-                    "soak iter {iter}: active VRAM {} > 35 MB",
-                    renderer.vram.active_preset_bytes
+                    "soak iter {iter}: active VRAM {} > {} bytes",
+                    renderer.vram.active_preset_bytes, MAX_PRESET_VRAM_BYTES
                 ));
             }
+            ui_state.preset_id = preset.id.into();
+            ui_state.preset_index = p_idx;
             ui_state.preset_title = preset.title.into();
             ui_state.preset_realm = preset.realm;
+            ui_state.presentation_mode = mode;
+            ui_state.has_physical_faceplate = preset.has_physical_faceplate;
+
             let cam = TripodOrbitCamera::new(preset.tripod, preset.bounds);
             let tel = renderer.render_to_view(
                 &vp_views[v_idx],
@@ -2893,27 +1752,15 @@ pub fn run_stage_f4_verification_gate(soak: bool, snapshots: bool) -> Result<(),
             );
             let _ = renderer.device.poll(wgpu::PollType::wait_indefinitely());
 
-            let active_b = renderer.vram.active_preset_bytes;
-            let fixed_b = tel.resident_vram_bytes.saturating_sub(active_b);
-            if let Some(&base_p) = preset_vram_base.get(&p_idx) {
-                if active_b != base_p {
+            if let Some(&base_b) = preset_vp_base.get(&(p_idx, v_idx, want_fp)) {
+                if tel.resident_vram_bytes != base_b {
                     return Err(format!(
-                        "preset VRAM leak detected at soak iter {iter} ({} @ {w}x{h}): cur={active_b} vs base={base_p}",
-                        preset.id
+                        "soak VRAM mismatch iter {iter} ({} @ {w}x{h} fp={want_fp}): cur={} vs base={base_b}",
+                        preset.id, tel.resident_vram_bytes
                     ));
                 }
             } else {
-                preset_vram_base.insert(p_idx, active_b);
-            }
-            if let Some(&base_v) = viewport_fixed_base.get(&v_idx) {
-                if fixed_b != base_v {
-                    return Err(format!(
-                        "viewport VRAM leak detected at soak iter {iter} ({} @ {w}x{h}): cur={fixed_b} vs base={base_v}",
-                        preset.id
-                    ));
-                }
-            } else {
-                viewport_fixed_base.insert(v_idx, fixed_b);
+                preset_vp_base.insert((p_idx, v_idx, want_fp), tel.resident_vram_bytes);
             }
 
             let bad_px = renderer.count_non_finite_hdr_clean_pixels()?;
@@ -2926,6 +1773,7 @@ pub fn run_stage_f4_verification_gate(soak: bool, snapshots: bool) -> Result<(),
             checked_hdr_pairs += 1;
         }
 
+        // Return to initial preset + viewport and assert exact 0-byte leak
         renderer.unload_preset();
         if renderer.vram.active_preset_bytes != 0 {
             return Err(format!(
@@ -2933,117 +1781,27 @@ pub fn run_stage_f4_verification_gate(soak: bool, snapshots: bool) -> Result<(),
                 renderer.vram.active_preset_bytes
             ));
         }
+        renderer.presentation_mode = PresentationMode::FrontFaceplate2D;
+        renderer.load_preset(&PRESET_CATALOG[0])?;
+        let final_tel = renderer.render_to_view(&vp_views[1], 1920, 1080, &base_cam, &snap, |_, _, _, _, _, _| {});
+        let _ = renderer.device.poll(wgpu::PollType::wait_indefinitely());
+        if final_tel.resident_vram_bytes != initial_resident {
+            return Err(format!(
+                "soak return-to-initial VRAM leak: final={} vs initial={} (delta={} bytes)",
+                final_tel.resident_vram_bytes,
+                initial_resident,
+                final_tel.resident_vram_bytes as i64 - initial_resident as i64
+            ));
+        }
         println!(
-            "[PASS] F4 {soak_iters}-Switch Multi-Aspect Soak ({checked_hdr_pairs} preset x viewport pairs checked): 0-byte VRAM leak, 0 UI overlaps, 0 non-finite HDR pixels ({:.2}s)",
+            "[PASS] Gate D: {soak_iters}-Switch Native-Resize & Mode Soak ({checked_hdr_pairs} pairs): 0-byte VRAM leak (init={initial_resident}, final={}), 0 UI overlaps, 0 non-finite HDR pixels ({:.2}s)",
+            final_tel.resident_vram_bytes,
             soak_start.elapsed().as_secs_f64()
         );
     }
 
-    // 5. Gate D: 1080p & 5K Tripod + Askew (+32°, -18° orbited + view-plane panned) PNG Snapshots
     if snapshots {
-        // Engage vivid representative active DSP on hw-str-d2020 so badges & coral EQ pips read sharply
-        let mut active_dsp = DspChainState::default();
-        active_dsp.dsp_bypass = false;
-        active_dsp.dbfb_enabled = true;
-        active_dsp.dbfb_gain_db = 6.5;
-        active_dsp.soundfield = SoundfieldVenue::Hall1.default_params();
-        active_dsp.reverb_wet = 0.30;
-        let gains = [-4.0_f32, 5.5, -2.5, 6.5, 3.5];
-        for i in 0..5 {
-            active_dsp.parametric_eq_l[i].freq_hz = DEFAULT_PARAMETRIC_5_FREQS_HZ[i];
-            active_dsp.parametric_eq_l[i].gain_db = gains[i];
-            active_dsp.parametric_eq_l[i].q = 0.85;
-        }
-        renderer.sync_dsp_state(&active_dsp);
-        renderer.set_master_volume_norm(0.76);
-
-        let presets_meta = [
-            ("hw-str-d2020", "hw_str_d2020"),
-            ("cin3d-brutalist-sanctuary", "cin3d_brutalist_sanctuary"),
-            ("minimeters-quad", "minimeters_quad"),
-        ];
-
-        for (id, slug) in presets_meta {
-            let preset = find_preset_by_id(id).ok_or("missing snapshot preset")?;
-            renderer.load_preset(preset)?;
-
-            // Warm up compute persistence/advection buffers for rich first-capture visuals
-            let warmup_cam = TripodOrbitCamera::new(preset.tripod, preset.bounds);
-            let warmup_iters = match id {
-                "minimeters-quad" => 8,
-                "cin3d-brutalist-sanctuary" => 4,
-                _ => 2,
-            };
-            for _ in 0..warmup_iters {
-                synth.fill_stereo(&mut step_buf);
-                analyzer.process_stereo_frames(&step_buf);
-                snap = rx.read().clone();
-                let _ = renderer.render_to_view(&dummy_view, 1920, 1080, &warmup_cam, &snap, |_, _, _, _, _, _| {});
-            }
-
-            // Visually rotate Knob_Volume & active LED button jewels on hw-str-d2020 snapshot
-            if id == "hw-str-d2020" {
-                if let Some(scene) = renderer.active_scene.as_mut() {
-                    for ci in 0..scene.controls.len() {
-                        match scene.controls[ci].action {
-                            ControlAction::ToggleDbfb | ControlAction::ToggleSurround => {
-                                scene.set_control_visual(&renderer.queue, ci, 1.0, true);
-                            }
-                            ControlAction::Volume => {
-                                scene.set_control_visual(&renderer.queue, ci, 0.76, false);
-                            }
-                            ControlAction::ParametricEqBand(b) => {
-                                let nv = (gains[b.min(4)] / 24.0 + 0.5).clamp(0.0, 1.0);
-                                scene.set_control_visual(&renderer.queue, ci, nv, false);
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-            }
-
-            let ui_state = StudioUiState {
-                preset_title: preset.title.into(),
-                preset_realm: preset.realm,
-                audio_device_label: "Ref Mastering Mix".into(),
-                dsp_bypass: id != "hw-str-d2020",
-                eq_overlay: EqOverlayMode::Off,
-                quality: renderer.quality,
-                bar_opacity: 1.0,
-                fps: 60.0,
-                frame_ms: 16.6,
-                draw_calls: 0,
-                ..Default::default()
-            };
-
-            for (res_tag, w, h) in [("1080p", 1920_u32, 1080_u32), ("5k", 5120_u32, 1440_u32)] {
-                let mut tripod_cam = TripodOrbitCamera::new(preset.tripod, preset.bounds);
-                let mut askew_cam = TripodOrbitCamera::new(preset.tripod, preset.bounds);
-                askew_cam.yaw_rad = 32.0_f32.to_radians();
-                askew_cam.pitch_rad = -18.0_f32.to_radians();
-                askew_cam.pan_pixels(42.0, -18.0, h as f32);
-                tripod_cam.tick(0.0);
-
-                for (pose_tag, cam) in [("tripod", &tripod_cam), ("askew", &askew_cam)] {
-                    let (rgba, tel) =
-                        renderer.render_offscreen_rgba(w, h, cam, &snap, |dev, q, enc, view, uw, uh| {
-                            ui.render(dev, q, enc, view, uw, uh, &ui_state, &snap);
-                        })?;
-                    let out_path_s = format!("artifacts/renders/f4_{slug}_{res_tag}_{pose_tag}.png");
-                    SonoraRenderer::save_rgba_png(Path::new(&out_path_s), w, h, &rgba)?;
-                    println!(
-                        "[PASS] Snapshot {out_path_s} (in={}x{}, out={}x{}, {} DC, {} tris, {:.2} MB preset)",
-                        tel.internal_res.0,
-                        tel.internal_res.1,
-                        tel.output_res.0,
-                        tel.output_res.1,
-                        tel.draw_calls,
-                        tel.triangles,
-                        renderer.vram.active_preset_bytes as f64 / (1024.0 * 1024.0)
-                    );
-                }
-            }
-        }
+        render_phase1_audit_pngs()?;
     }
 
     println!(
@@ -4996,6 +3754,297 @@ pub fn render_wave10_audit_pngs() -> Result<(), String> {
 
     println!(
         "[PASS] Wave 10 1080p PNG audit renders completed in {:.2}s",
+        t0.elapsed().as_secs_f64()
+    );
+    Ok(())
+}
+
+fn mean_abs_rgb_diff(a: &[u8], b: &[u8]) -> f64 {
+    let n_px = (a.len().min(b.len())) / 4;
+    if n_px == 0 {
+        return 0.0;
+    }
+    let mut sum = 0.0_f64;
+    for i in 0..n_px {
+        let base = i * 4;
+        sum += (a[base] as f64 - b[base] as f64).abs();
+        sum += (a[base + 1] as f64 - b[base + 1] as f64).abs();
+        sum += (a[base + 2] as f64 - b[base + 2] as f64).abs();
+    }
+    sum / (n_px * 3) as f64
+}
+
+fn max_snapshot_silence_residue(snap: &AudioFrameSnapshot) -> f32 {
+    let mut m = 0.0_f32;
+    for &v in snap
+        .bands_64_l
+        .iter()
+        .chain(snap.bands_64_r.iter())
+        .chain(snap.bands_64_mid.iter())
+        .chain(snap.bands_64_side.iter())
+        .chain(snap.bands_128_l.iter())
+        .chain(snap.bands_128_r.iter())
+        .chain(snap.bands_128_mid.iter())
+        .chain(snap.bands_128_side.iter())
+        .chain(snap.bands_512_l.iter())
+        .chain(snap.bands_512_r.iter())
+        .chain(snap.bands_512_mid.iter())
+        .chain(snap.bands_512_side.iter())
+        .chain(snap.cqt_84.iter())
+        .chain(snap.cqt_harmonic_84.iter())
+        .chain(snap.cqt_percussive_84.iter())
+    {
+        m = m.max(v.abs());
+    }
+    m = m.max(snap.fast_transient.abs());
+    m = m.max(snap.punch_groove.abs());
+    m = m.max(snap.macro_envelope.abs());
+    m
+}
+
+pub fn render_phase1_audit_pngs() -> Result<(), String> {
+    let t0 = Instant::now();
+    let out_dir = Path::new("artifacts/phase1_audit");
+    std::fs::create_dir_all(out_dir)
+        .map_err(|e| format!("create {}: {e}", out_dir.display()))?;
+
+    let mut renderer = SonoraRenderer::new_headless(
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        Some(Path::new("assets/hdr/studio_softbox_1k.hdr")),
+    )?;
+    let mut ui =
+        StudioUiOverlay::new(&renderer.device, &renderer.queue, renderer.output_format());
+
+    let w = 1920_u32;
+    let h = 1080_u32;
+    let mock_sources = vec![
+        "System Audio (Default Output)".to_string(),
+        "[Loopback] Speakers (Realtek(R) Audio)".to_string(),
+        "[Loopback] Headphones (DAC USB-C HiFi)".to_string(),
+        "[Loopback] LG ULTRAGEAR (NVIDIA HDMI)".to_string(),
+        "[Input] Microphone (Shure MV7 USB)".to_string(),
+        "[Input] Line In (Focusrite Scarlett)".to_string(),
+    ];
+
+    let specs: [(&str, &str, PresentationMode, bool, bool, bool); 11] = [
+        (
+            "01_hw_ta_e2000_faceplate2d.png",
+            "hw-ta-e2000",
+            PresentationMode::FrontFaceplate2D,
+            false,
+            true,
+            false,
+        ),
+        (
+            "02_hw_ta_e2000_bare.png",
+            "hw-ta-e2000",
+            PresentationMode::BareSpectrum,
+            false,
+            true,
+            false,
+        ),
+        (
+            "03_technics_sh8066_faceplate2d.png",
+            "technics-sh8066-touch",
+            PresentationMode::FrontFaceplate2D,
+            false,
+            true,
+            false,
+        ),
+        (
+            "04_sansui_se9_faceplate2d.png",
+            "sansui-se9-servo",
+            PresentationMode::FrontFaceplate2D,
+            false,
+            true,
+            false,
+        ),
+        (
+            "05_ndsp_waterfall_bare.png",
+            "ndsp-waterfall",
+            PresentationMode::BareSpectrum,
+            false,
+            true,
+            false,
+        ),
+        (
+            "06_voxel_noir_shadowbox_bare.png",
+            "voxel-noir-shadowbox",
+            PresentationMode::BareSpectrum,
+            false,
+            true,
+            false,
+        ),
+        (
+            "07_caustic_granite_river_bare.png",
+            "caustic-granite-river",
+            PresentationMode::BareSpectrum,
+            false,
+            true,
+            false,
+        ),
+        (
+            "08_pcb_enig_bus_rta_bare.png",
+            "pcb-enig-bus-rta",
+            PresentationMode::BareSpectrum,
+            false,
+            true,
+            false,
+        ),
+        (
+            "09_hw_ta_e2000_silence.png",
+            "hw-ta-e2000",
+            PresentationMode::FrontFaceplate2D,
+            true,
+            true,
+            false,
+        ),
+        (
+            "10_ndsp_waterfall_silence.png",
+            "ndsp-waterfall",
+            PresentationMode::BareSpectrum,
+            true,
+            true,
+            false,
+        ),
+        (
+            "11_top_control_bar_audio_dropdown.png",
+            "hw-ta-e2000",
+            PresentationMode::FrontFaceplate2D,
+            false,
+            true,
+            true,
+        ),
+    ];
+
+    let dummy_tex = renderer.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("phase1_audit_warmup"),
+        size: wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: renderer.output_format(),
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    let dummy_view = dummy_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+    let silence_buf = vec![[0.0_f32; 2]; 800];
+    let mut step_buf = vec![[0.0_f32; 2]; 800];
+
+    for (filename, id, mode, silence_case, show_bar, open_audio_menu) in specs {
+        let preset_idx = PRESET_CATALOG
+            .iter()
+            .position(|p| p.id == id)
+            .ok_or_else(|| format!("missing Phase 1 audit preset {id}"))?;
+        let preset = &PRESET_CATALOG[preset_idx];
+        let eff_mode = preset.effective_presentation_mode(mode);
+
+        renderer.unload_preset();
+        renderer.presentation_mode = eff_mode;
+        renderer.top_bar_inset_px = if show_bar {
+            sonora_ui::TOP_BAR_HEIGHT_PX
+        } else {
+            0.0
+        };
+        renderer.input_gain_norm = sonora_ui::db_to_gain_norm(0.0);
+        renderer.custom_param_norms = [0.5; 3];
+        renderer.hovered_fp_knob = -1;
+        renderer.hovered_fp_btn = -1;
+        renderer.load_preset(preset)?;
+
+        let (tx, mut rx) = triple_buffer(AudioFrameSnapshot::default());
+        let mut analyzer = AudioAnalyzer::new(SAMPLE_RATE, tx);
+        let mut gen = TestSignalGenerator::new(SAMPLE_RATE, TestSignalMode::MusicPulse);
+        let cam = TripodOrbitCamera::new(preset.tripod, preset.bounds);
+
+        let excite_frames = if id == "ndsp-waterfall" { 40 } else { 24 };
+        let mut snap = rx.read().clone();
+        for _ in 0..excite_frames {
+            gen.fill_stereo(&mut step_buf);
+            analyzer.process_stereo_frames(&step_buf);
+            snap = rx.read().clone();
+            let _ = renderer.render_to_view(&dummy_view, w, h, &cam, &snap, |_, _, _, _, _, _| {});
+        }
+
+        if silence_case {
+            for _ in 0..45 {
+                analyzer.process_stereo_frames(&silence_buf);
+                snap = rx.read().clone();
+                let _ =
+                    renderer.render_to_view(&dummy_view, w, h, &cam, &snap, |_, _, _, _, _, _| {});
+            }
+            let max_res = max_snapshot_silence_residue(&snap);
+            if max_res >= 1.0e-4 {
+                return Err(format!(
+                    "phase1 audit {filename}: silence residue {max_res:.6} >= 1e-4"
+                ));
+            }
+        }
+
+        let live_dbfs = if silence_case {
+            -120.0
+        } else {
+            snap.true_peak_dbfs.clamp(-96.0, 6.0)
+        };
+        let live_lvl = if silence_case {
+            0.0
+        } else {
+            ((live_dbfs + 60.0) / 60.0).clamp(0.0, 1.0)
+        };
+
+        let ui_state = StudioUiState {
+            preset_id: preset.id.into(),
+            preset_index: preset_idx,
+            preset_title: preset.title.into(),
+            preset_realm: preset.realm,
+            presentation_mode: eff_mode,
+            has_physical_faceplate: preset.has_physical_faceplate,
+            top_bar_pinned: show_bar,
+            audio_device_label: "System Audio (Default Output)".into(),
+            audio_sources: mock_sources.clone(),
+            audio_active_source_idx: 0,
+            audio_live_dbfs: live_dbfs,
+            audio_live_level_01: live_lvl,
+            audio_stream_active: !silence_case,
+            audio_menu_open: open_audio_menu,
+            test_signal_mode: if silence_case {
+                TestSignalMode::Off
+            } else {
+                TestSignalMode::MusicPulse
+            },
+            input_gain_db: 0.0,
+            bar_opacity: if show_bar { 1.0 } else { 0.0 },
+            dsp_bypass: true,
+            ..StudioUiState::default()
+        };
+
+        let (rgba, tel) =
+            renderer.render_offscreen_rgba(w, h, &cam, &snap, |dev, q, enc, view, uw, uh| {
+                ui.render(dev, q, enc, view, uw, uh, &ui_state, &snap);
+            })?;
+        let out_path = out_dir.join(filename);
+        SonoraRenderer::save_rgba_png(&out_path, w, h, &rgba)?;
+        println!(
+            "[PASS] Phase1 Audit {} (mode={:?}, in={}x{}, out={}x{}, dc={}, tris={}, dbfs={live_dbfs:.1})",
+            out_path.display(),
+            eff_mode,
+            tel.internal_res.0,
+            tel.internal_res.1,
+            tel.output_res.0,
+            tel.output_res.1,
+            tel.draw_calls,
+            tel.triangles
+        );
+    }
+
+    println!(
+        "[PASS] Phase 1 11x 1080p PNG audit renders completed in {:.2}s",
         t0.elapsed().as_secs_f64()
     );
     Ok(())

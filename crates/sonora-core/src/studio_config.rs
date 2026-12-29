@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::ghost_ref::GhostReferenceMode;
 use crate::math::{fin0, StudioPlinthProfile};
+use crate::preset::PresentationMode;
 
 pub const STUDIO_SCENE_SLOT_COUNT: usize = 8;
 
@@ -48,6 +49,9 @@ impl StudioSceneSlot {
 pub struct StudioVisualConfig {
     pub last_preset_id: String,
     pub last_plinth_kind: StudioPlinthProfile,
+    pub presentation_mode: PresentationMode,
+    pub top_bar_pinned: bool,
+    pub input_gain_db: f32,
     pub favorites: Vec<String>,
     pub per_preset_params: BTreeMap<String, [f32; 3]>,
     pub scenes: [Option<StudioSceneSlot>; STUDIO_SCENE_SLOT_COUNT],
@@ -58,6 +62,9 @@ impl Default for StudioVisualConfig {
         Self {
             last_preset_id: "hw-str-d2020".to_string(),
             last_plinth_kind: StudioPlinthProfile::ObsidianSlate,
+            presentation_mode: PresentationMode::BareSpectrum,
+            top_bar_pinned: true,
+            input_gain_db: 0.0,
             favorites: Vec::new(),
             per_preset_params: BTreeMap::new(),
             scenes: std::array::from_fn(|_| None),
@@ -203,6 +210,7 @@ impl StudioVisualConfig {
     }
 
     pub fn sanitize_in_place(&mut self) {
+        self.input_gain_db = fin0(self.input_gain_db).clamp(-12.0, 24.0);
         self.favorites.retain(|s| !s.is_empty());
         self.favorites.sort();
         self.favorites.dedup();
@@ -225,6 +233,15 @@ impl StudioVisualConfig {
         out.push_str(",\n");
         out.push_str("  \"last_plinth_kind\": ");
         write_json_string(&mut out, plinth_to_str(self.last_plinth_kind));
+        out.push_str(",\n");
+        out.push_str("  \"presentation_mode\": ");
+        write_json_string(&mut out, self.presentation_mode.slug());
+        out.push_str(",\n");
+        out.push_str("  \"top_bar_pinned\": ");
+        out.push_str(if self.top_bar_pinned { "true" } else { "false" });
+        out.push_str(",\n");
+        out.push_str("  \"input_gain_db\": ");
+        write_json_f32(&mut out, fin0(self.input_gain_db).clamp(-12.0, 24.0));
         out.push_str(",\n");
 
         out.push_str("  \"favorites\": [");
@@ -326,6 +343,17 @@ impl StudioVisualConfig {
         }
         if let Some(JsonValue::String(s)) = map.get("last_plinth_kind") {
             cfg.last_plinth_kind = plinth_from_str(s);
+        }
+        if let Some(JsonValue::String(s)) = map.get("presentation_mode") {
+            if let Some(mode) = PresentationMode::from_slug(s) {
+                cfg.presentation_mode = mode;
+            }
+        }
+        if let Some(JsonValue::Bool(b)) = map.get("top_bar_pinned") {
+            cfg.top_bar_pinned = *b;
+        }
+        if let Some(JsonValue::Number(n)) = map.get("input_gain_db") {
+            cfg.input_gain_db = fin0(*n as f32).clamp(-12.0, 24.0);
         }
         if let Some(JsonValue::Array(arr)) = map.get("favorites") {
             for item in arr {
@@ -488,7 +516,7 @@ fn write_json_string(out: &mut String, s: &str) {
 #[derive(Debug)]
 enum JsonValue {
     Null,
-    Bool,
+    Bool(bool),
     Number(f64),
     String(String),
     Array(Vec<JsonValue>),
@@ -549,11 +577,11 @@ impl<'a> JsonParser<'a> {
             Some(b'"') => self.parse_string().map(JsonValue::String),
             Some(b't') => {
                 self.expect_literal(b"true")?;
-                Ok(JsonValue::Bool)
+                Ok(JsonValue::Bool(true))
             }
             Some(b'f') => {
                 self.expect_literal(b"false")?;
-                Ok(JsonValue::Bool)
+                Ok(JsonValue::Bool(false))
             }
             Some(b'n') => {
                 self.expect_literal(b"null")?;
@@ -734,6 +762,9 @@ mod tests {
         let mut cfg = StudioVisualConfig::default();
         cfg.last_preset_id = "sansui-se9-servo".to_string();
         cfg.last_plinth_kind = StudioPlinthProfile::KissatenWalnut;
+        cfg.presentation_mode = PresentationMode::FrontFaceplate2D;
+        cfg.top_bar_pinned = false;
+        cfg.input_gain_db = 9.5;
         assert!(cfg.toggle_favorite("car-sony-mobile-es"));
         assert!(cfg.toggle_favorite("sansui-se9-servo"));
         assert!(cfg.is_favorite("sansui-se9-servo"));
@@ -772,6 +803,9 @@ mod tests {
         let decoded = StudioVisualConfig::from_json_str(&json).expect("valid JSON");
         assert_eq!(decoded.last_preset_id, "sansui-se9-servo");
         assert_eq!(decoded.last_plinth_kind, StudioPlinthProfile::KissatenWalnut);
+        assert_eq!(decoded.presentation_mode, PresentationMode::FrontFaceplate2D);
+        assert!(!decoded.top_bar_pinned);
+        assert!((decoded.input_gain_db - 9.5).abs() < 1.0e-5);
         assert_eq!(
             decoded.favorites,
             vec!["car-jvc-kameleon".to_string(), "car-sony-mobile-es".to_string()]
@@ -834,6 +868,9 @@ mod tests {
         }"#;
         let cfg = StudioVisualConfig::from_json_str(malicious).expect("parse ignoring unknown keys");
         assert_eq!(cfg.last_preset_id, "car-sony-mobile-es");
+        assert_eq!(cfg.presentation_mode, PresentationMode::BareSpectrum);
+        assert!(cfg.top_bar_pinned);
+        assert_eq!(cfg.input_gain_db, 0.0);
         let dsp = DspChainState::cold_boot_from_session(None);
         assert!(dsp.dsp_bypass);
         assert!(dsp.is_source_direct_dry());

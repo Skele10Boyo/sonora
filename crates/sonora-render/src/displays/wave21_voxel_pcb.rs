@@ -114,7 +114,7 @@ fn compute_ghost_target_height(
     let tilt_gain = 10.0_f32.powf((SPECTRAL_TILT_DB_PER_OCT * (freq_hz / 1000.0).log2()) / 20.0);
     let ref_db = anchor_db + interp_ref_rel_db(&ghost.ref_rel_db_64, u01);
     let ref_lin = ((ref_db + 90.0) / 90.0).clamp(0.0, 1.0) * tilt_gain;
-    ref_lin.clamp(0.06, 0.98)
+    ref_lin.clamp(0.0, 0.98)
 }
 
 /// Modular `DisplayProvider` hosting the 6 Wave 21 Volumetric Voxel-Light & PCB/Flex-Circuit consoles.
@@ -250,6 +250,9 @@ impl DisplayProvider for Wave21VoxelPcbProvider {
 
 pub struct Wave21VoxelPcbController {
     kind: HardwareDisplayKind,
+    width: u32,
+    height: u32,
+    bgl: wgpu::BindGroupLayout,
     pipeline: wgpu::ComputePipeline,
     _tex: wgpu::Texture,
     view: wgpu::TextureView,
@@ -268,6 +271,7 @@ pub struct Wave21VoxelPcbController {
     ghost_ref: GhostTonalComparison,
     last_frame_seq: Option<u64>,
     time_sec: f32,
+    silence_sec: f32,
     mean_energy: f32,
     master_volume_norm: f32,
     dsp_bypass: bool,
@@ -359,6 +363,9 @@ impl Wave21VoxelPcbController {
         let _ = BEZEL_SAFE_INSET_PX;
 
         Self {
+            width: W21_DISP_W,
+            height: W21_DISP_H,
+            bgl: bgl.clone(),
             kind,
             pipeline,
             _tex: tex,
@@ -368,11 +375,11 @@ impl Wave21VoxelPcbController {
             bg,
             vram_bytes,
             params: Self::default_params(kind),
-            live_level: [0.06; 32],
-            peak_level: [0.10; 32],
+            live_level: [0.0; 32],
+            peak_level: [0.0; 32],
             velocity: [0.0; 32],
             hold_timers: [0.0; 32],
-            strata_hist: [[0.06; 4]; 32],
+            strata_hist: [[0.0; 4]; 32],
             pulse_phase: [0.0; 32],
             transient_burst: [0.0; 32],
             ghost_ref: GhostTonalComparison {
@@ -381,6 +388,7 @@ impl Wave21VoxelPcbController {
             },
             last_frame_seq: None,
             time_sec: 0.0,
+            silence_sec: 0.0,
             mean_energy: 0.0,
             master_volume_norm: 0.72,
             dsp_bypass: true,
@@ -407,7 +415,25 @@ impl DisplayController for Wave21VoxelPcbController {
         let is_frozen = self.last_frame_seq == Some(snap.frame_seq);
         let dt = if is_frozen { 0.0 } else { dt_raw };
         self.last_frame_seq = Some(snap.frame_seq);
-        self.time_sec += dt;
+        let _t_scale = 1.0 - ((self.silence_sec - 0.08) / 0.18).clamp(0.0, 1.0);
+        self.time_sec += dt * _t_scale;
+        if crate::displays::controller::is_snapshot_silent(snap) {
+            self.silence_sec += dt;
+        } else {
+            self.silence_sec = 0.0;
+        }
+        if self.silence_sec > 0.10 {
+            let damp = (-dt / 0.040).exp();
+            crate::displays::controller::damp_slice_f32(&mut self.live_level, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.peak_level, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.velocity, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.hold_timers, damp);
+            for row in &mut self.strata_hist { crate::displays::controller::damp_slice_f32(row, damp); }
+            crate::displays::controller::damp_slice_f32(&mut self.pulse_phase, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.transient_burst, damp);
+            self.mean_energy *= damp;
+            if self.mean_energy < 1.0e-4 { self.mean_energy = 0.0; }
+        }
 
         let n_bands = self.active_band_count();
         let fast_tr = fin0(snap.fast_transient).clamp(0.0, 1.0);
@@ -446,10 +472,10 @@ impl DisplayController for Wave21VoxelPcbController {
                 self.hold_timers[i] = 0.42;
                 let seed_wave = 0.88 + 0.12 * (i as f32 * 0.75).sin();
                 self.strata_hist[i] = [
-                    (raw * 0.90 * seed_wave).clamp(0.05, 1.0),
-                    (raw * 0.76 * (0.95 + 0.05 * (i as f32).cos())).clamp(0.05, 1.0),
-                    (raw * 0.62).clamp(0.04, 1.0),
-                    (raw * 0.48).clamp(0.04, 1.0),
+                    (raw * 0.90 * seed_wave).clamp(0.0, 1.0),
+                    (raw * 0.76 * (0.95 + 0.05 * (i as f32).cos())).clamp(0.0, 1.0),
+                    (raw * 0.62).clamp(0.0, 1.0),
+                    (raw * 0.48).clamp(0.0, 1.0),
                 ];
                 self.transient_burst[i] = fast_tr * raw;
             } else if !is_frozen {
@@ -531,11 +557,48 @@ impl DisplayController for Wave21VoxelPcbController {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &audio_group0.bind_group, &[]);
         pass.set_bind_group(1, &self.bg, &[]);
-        pass.dispatch_workgroups(W21_DISP_W.div_ceil(16), W21_DISP_H.div_ceil(16), 1);
+        pass.dispatch_workgroups(self.width.div_ceil(16), self.height.div_ceil(16), 1);
     }
 
     fn display_view(&self) -> &wgpu::TextureView {
         &self.view
+    }
+
+    fn ensure_resolution(&mut self, device: &wgpu::Device, width: u32, height: u32) -> i64 {
+        let w = width.max(320);
+        let h = height.max(200);
+        if self.width == w && self.height == h {
+            return 0;
+        }
+        let old_bytes = (self.width as u64) * (self.height as u64) * 8;
+        let (tex, view, new_bytes) =
+            crate::displays::controller::create_display_target(device, "sonora_wave21_native", w, h);
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("sonora_wave21_native_bg"),
+            layout: &self.bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: self.uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: self.state_buf.as_entire_binding(),
+                },
+            ],
+        });
+        self._tex = tex;
+        self.view = view;
+        self.bg = bg;
+        self.width = w;
+        self.height = h;
+        let delta = new_bytes as i64 - old_bytes as i64;
+        self.vram_bytes = (self.vram_bytes as i64 + delta).max(0) as u64;
+        delta
     }
 
     fn active_vram_bytes(&self) -> u64 {

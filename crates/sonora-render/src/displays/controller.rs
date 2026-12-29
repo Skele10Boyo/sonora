@@ -63,9 +63,87 @@ pub trait DisplayController: Send {
         DiegeticBounceLight::default()
     }
 
+    /// Resizes the controller's `Rgba16Float` display texture to native viewport/aperture pixels.
+    /// Returns the signed VRAM byte delta `(new_bytes - old_bytes)`.
+    fn ensure_resolution(&mut self, _device: &wgpu::Device, _width: u32, _height: u32) -> i64 {
+        0
+    }
+
     /// Read-only snapshot of live parameter values for diagnostics and automated bench audits.
     fn debug_param_summary(&self) -> Vec<(String, f32)> {
         Vec::new()
+    }
+}
+
+/// Allocates a native-DPI `Rgba16Float` compute output texture + default view and returns its byte footprint.
+pub fn create_display_target(
+    device: &wgpu::Device,
+    label: &str,
+    width: u32,
+    height: u32,
+) -> (wgpu::Texture, wgpu::TextureView, u64) {
+    let w = width.max(320);
+    let h = height.max(200);
+    let tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba16Float,
+        usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+    let bytes = (w as u64) * (h as u64) * 8;
+    (tex, view, bytes)
+}
+
+/// Returns `true` when `snap` contains digital silence across bands, CQT, transient, and waveform.
+#[inline]
+pub fn is_snapshot_silent(snap: &AudioFrameSnapshot) -> bool {
+    let mut max_e = snap.fast_transient.abs().max(snap.macro_envelope.abs());
+    if max_e > 5.0e-4 {
+        return false;
+    }
+    for &v in &snap.bands_128_mid {
+        max_e = max_e.max(v.abs());
+        if max_e > 5.0e-4 {
+            return false;
+        }
+    }
+    for &v in &snap.cqt_84 {
+        max_e = max_e.max(v.abs());
+        if max_e > 5.0e-4 {
+            return false;
+        }
+    }
+    for &v in &snap.waveform_512_l {
+        if v.abs() > 5.0e-4 {
+            return false;
+        }
+    }
+    for &v in &snap.waveform_512_r {
+        if v.abs() > 5.0e-4 {
+            return false;
+        }
+    }
+    true
+}
+
+/// Exponentially damps a slice of visual states toward exact `0.0` during prolonged digital silence.
+#[inline]
+pub fn damp_slice_f32(vals: &mut [f32], damp: f32) {
+    for v in vals.iter_mut() {
+        *v *= damp;
+        if v.abs() < 1.0e-4 {
+            *v = 0.0;
+        }
     }
 }
 

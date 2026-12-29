@@ -2,8 +2,8 @@ use std::collections::BTreeSet;
 
 use sonora_core::{
     fin0, sanitize_signed_zero_eps, DvrTimelineView, EqOverlayMode, GhostReferenceMode,
-    GhostTonalComparison, HardwareDisplayKind, PresetMetadata, SoundfieldVenue,
-    StudioPlinthProfile, StudioSceneSlot, VisualRealm, STUDIO_SCENE_SLOT_COUNT,
+    GhostTonalComparison, HardwareDisplayKind, PresentationMode, PresetMetadata, SoundfieldVenue,
+    StudioPlinthProfile, StudioSceneSlot, TestSignalMode, VisualRealm, STUDIO_SCENE_SLOT_COUNT,
 };
 use sonora_presets::PRESET_CATALOG;
 use sonora_render::QualityProfile;
@@ -13,6 +13,9 @@ pub const GALLERY_IDLE_HIDE_SEC: f32 = 2.2;
 pub const CALLOUT_FADE_DURATION_SEC: f32 = 0.550;
 pub const PRESET_DISSOLVE_DURATION_SEC: f32 = 0.120;
 pub const DVR_TRACK_HEIGHT_PX: f32 = 12.0;
+pub const TOP_BAR_HEIGHT_PX: f32 = 44.0;
+pub const AUDIO_MENU_ROW_H: f32 = 28.0;
+pub const AUDIO_MENU_MAX_ROWS: usize = 10;
 
 /// Single semantic tally jewel state enforcing the Precision Noir `94 / 5 / 1` chromatic law.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -550,6 +553,36 @@ pub struct WatchmakerCalloutLayout {
     pub tag_attach_px: (f32, f32),
 }
 
+/// Interactive mouse hit target reported by `hit_test_studio_ui`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StudioUiHitTarget {
+    PrevPreset,
+    PresetPicker,
+    FavoriteToggle,
+    NextPreset,
+    ViewModeToggle,
+    AudioMenuToggle,
+    TestMenuToggle,
+    GainSlider,
+    TuneToggle,
+    PinToggle,
+    AudioSourceItem(usize),
+    AudioRefreshDevices,
+    TestSignalItem(usize),
+    TuneReset,
+    TuneDspToggle,
+    TuneSlider(usize),
+    VaultTab(usize),
+    VaultSceneSlot(usize),
+    VaultRowStar(usize),
+    VaultRow(usize),
+    DvrTrack,
+    DspBypassButton,
+    DspVenuePill(usize),
+    DspRefChip(usize),
+    DspEqBand(usize),
+}
+
 /// Complete Studio UI overlay state.
 #[derive(Clone, Debug)]
 pub struct StudioUiState {
@@ -557,7 +590,21 @@ pub struct StudioUiState {
     pub preset_index: usize,
     pub preset_title: String,
     pub preset_realm: VisualRealm,
+    pub presentation_mode: PresentationMode,
+    pub has_physical_faceplate: bool,
+    pub top_bar_pinned: bool,
     pub audio_device_label: String,
+    pub audio_sources: Vec<String>,
+    pub audio_active_source_idx: usize,
+    pub audio_live_dbfs: f32,
+    pub audio_live_level_01: f32,
+    pub audio_stream_active: bool,
+    pub audio_menu_open: bool,
+    pub audio_menu_scroll: usize,
+    pub test_menu_open: bool,
+    pub test_signal_mode: TestSignalMode,
+    pub input_gain_db: f32,
+    pub hovered_target: Option<StudioUiHitTarget>,
     pub studio_plinth: StudioPlinthProfile,
     pub dsp_bypass: bool,
     pub eq_overlay: EqOverlayMode,
@@ -599,7 +646,21 @@ impl Default for StudioUiState {
             preset_index: 0,
             preset_title: "F3 Diagnostic ES Showcase".into(),
             preset_realm: VisualRealm::SonyEsHeritage,
-            audio_device_label: "Synthetic Mastering Mix".into(),
+            presentation_mode: PresentationMode::BareSpectrum,
+            has_physical_faceplate: true,
+            top_bar_pinned: true,
+            audio_device_label: "System Audio (Default Output)".into(),
+            audio_sources: vec!["System Audio (Default Output)".into()],
+            audio_active_source_idx: 0,
+            audio_live_dbfs: -120.0,
+            audio_live_level_01: 0.0,
+            audio_stream_active: false,
+            audio_menu_open: false,
+            audio_menu_scroll: 0,
+            test_menu_open: false,
+            test_signal_mode: TestSignalMode::Off,
+            input_gain_db: 0.0,
+            hovered_target: None,
             studio_plinth: StudioPlinthProfile::ObsidianSlate,
             dsp_bypass: true,
             eq_overlay: EqOverlayMode::Off,
@@ -642,12 +703,18 @@ impl StudioUiState {
     }
 
     pub fn has_open_drawer(&self) -> bool {
-        self.is_vault_open() || self.tuning_open || self.dsp_drawer_open
+        self.is_vault_open()
+            || self.tuning_open
+            || self.dsp_drawer_open
+            || self.audio_menu_open
+            || self.test_menu_open
     }
 
     pub fn open_vault(&mut self) {
         self.vault_open = true;
         self.atlas_open = false;
+        self.audio_menu_open = false;
+        self.test_menu_open = false;
         self.vault_selected_row = 0;
         self.vault_scroll_offset = 0;
         self.notify_pointer_activity();
@@ -658,6 +725,8 @@ impl StudioUiState {
         self.atlas_open = false;
         self.tuning_open = false;
         self.dsp_drawer_open = false;
+        self.audio_menu_open = false;
+        self.test_menu_open = false;
         self.notify_pointer_activity();
     }
 
@@ -710,8 +779,8 @@ impl StudioUiState {
         self.bar_opacity = 1.0;
     }
 
-    /// Advances the `2.2s` gallery-stage auto-hide fade (`< 90 ms` wake), `120 ms` optical
-    /// cross-dissolve, status flash timer, and `550 ms` diegetic 3D control callout release fade.
+    /// Advances the `2.2s` gallery-stage auto-hide fade (`< 90 ms` wake when unpinned),
+    /// `120 ms` optical cross-dissolve, status flash timer, and `550 ms` callout release fade.
     pub fn tick_ui(&mut self, dt_sec: f32) {
         let dt = fin0(dt_sec).clamp(0.0, 0.25);
 
@@ -722,14 +791,15 @@ impl StudioUiState {
             }
         }
 
-        if self.has_open_drawer()
+        if self.top_bar_pinned
+            || self.has_open_drawer()
             || self.control_hovered_or_dragged
             || !self.dvr.is_live
             || self.dvr.hover_datum_zone
             || self.status_flash.is_some()
         {
             self.pointer_idle_sec = 0.0;
-            if self.status_flash.is_some() {
+            if self.status_flash.is_some() || self.top_bar_pinned {
                 self.bar_opacity = 1.0;
             } else {
                 let wake_alpha = 1.0 - (-dt * 52.0).exp();
@@ -785,15 +855,28 @@ impl StudioUiState {
     }
 }
 
-/// Non-overlapping computed geometry for the optional `12 px` DVR Timeline Rule, Precision Noir
-/// Swiss Telemetry Strip, centered `Ctrl+K` 75-Preset Vault, and bottom-third frosted-glass decks.
+/// Non-overlapping computed geometry for the optional `12 px` DVR Timeline Rule, mouse-first
+/// `44 px` Top Studio Control Bar, dropdown menus, `Ctrl+K` Preset Vault, and bottom decks.
 #[derive(Clone, Debug)]
 pub struct StudioLayout {
     pub dvr_track_rect: Option<UiRect>,
     pub dvr_badge_rect: Option<UiRect>,
     pub ghost_ref_badge_rect: Option<UiRect>,
     pub top_bar_bounds: UiRect,
+    pub prev_btn_rect: UiRect,
     pub preset_selector_rect: UiRect,
+    pub fav_btn_rect: UiRect,
+    pub next_btn_rect: UiRect,
+    pub view_mode_btn_rect: UiRect,
+    pub audio_menu_btn_rect: UiRect,
+    pub test_menu_btn_rect: UiRect,
+    pub gain_slider_rect: Option<UiRect>,
+    pub pin_btn_rect: UiRect,
+    pub audio_dropdown_rect: Option<UiRect>,
+    pub audio_refresh_rect: Option<UiRect>,
+    pub test_dropdown_rect: Option<UiRect>,
+    pub tune_reset_rect: Option<UiRect>,
+    pub tune_dsp_btn_rect: Option<UiRect>,
     pub audio_io_rect: UiRect,
     pub dsp_safety_badge_rect: UiRect,
     pub eq_overlay_btn_rect: UiRect,
@@ -833,48 +916,69 @@ pub fn compute_studio_layout(width: u32, height: u32, state: &StudioUiState) -> 
 
     let (
         top_bar_bounds,
-        dsp_safety_badge_rect,
+        prev_btn_rect,
         preset_selector_rect,
-        dvr_badge_rect,
-        ghost_ref_badge_rect,
-        lufs_cell_rect,
-        dbtp_cell_rect,
-        plinth_cell_rect,
-        vault_btn_rect,
+        fav_btn_rect,
+        next_btn_rect,
+        view_mode_btn_rect,
+        audio_menu_btn_rect,
+        test_menu_btn_rect,
+        gain_slider_rect,
         tune_btn_rect,
         dsp_btn_rect,
-        telemetry_readout_rect,
+        pin_btn_rect,
+        dvr_badge_rect,
+        ghost_ref_badge_rect,
         visible_bar_cells,
     ) = if w < 960.0 {
-        // Compact narrow/mobile layout with priority elision (0 overlaps, 0 clipping)
         let pad = 6.0_f32;
         let gap = 4.0_f32;
-        let row_h = 24.0_f32;
-        let inner_w = (w - pad * 2.0).max(200.0);
+        let row_h = 25.0_f32;
+        let inner_w = (w - pad * 2.0).max(240.0);
 
-        let y0 = strip_y_base + pad;
+        let y0 = strip_y_base + 5.0;
         let y1 = y0 + row_h + gap;
 
-        let tally_w = ((inner_w - gap) * 0.43).max(96.0);
-        let preset_w = (inner_w - gap - tally_w).max(96.0);
-        let r_tally = UiRect::new(pad, y0, tally_w, row_h);
-        let r_preset = UiRect::new(r_tally.right() + gap, y0, preset_w, row_h);
+        let w_prev = 26.0_f32;
+        let w_fav = 26.0_f32;
+        let w_next = 26.0_f32;
+        let w_pin = 44.0_f32;
+        let w_preset = (inner_w - w_prev - w_fav - w_next - w_pin - gap * 4.0).max(80.0);
+        let mut x = pad;
+        let r_prev = UiRect::new(x, y0, w_prev, row_h);
+        x = r_prev.right() + gap;
+        let r_preset = UiRect::new(x, y0, w_preset, row_h);
+        x = r_preset.right() + gap;
+        let r_fav = UiRect::new(x, y0, w_fav, row_h);
+        x = r_fav.right() + gap;
+        let r_next = UiRect::new(x, y0, w_next, row_h);
+        x = r_next.right() + gap;
+        let r_pin = UiRect::new(x, y0, w_pin, row_h);
 
-        let dbtp_w = ((inner_w - gap * 2.0) * 0.30).max(76.0);
-        let vault_w = ((inner_w - gap * 2.0) * 0.35).max(86.0);
-        let tune_w = (inner_w - gap * 2.0 - dbtp_w - vault_w).max(86.0);
-        let r_dbtp = UiRect::new(pad, y1, dbtp_w, row_h);
-        let r_vault = UiRect::new(r_dbtp.right() + gap, y1, vault_w, row_h);
-        let r_tune = UiRect::new(r_vault.right() + gap, y1, tune_w, row_h);
+        let r1_avail = (inner_w - gap * 3.0).max(160.0);
+        let w_view = (r1_avail * 0.24).floor().max(48.0);
+        let w_audio = (r1_avail * 0.34).floor().max(64.0);
+        let w_test = (r1_avail * 0.22).floor().max(44.0);
+        let w_tune = (r1_avail - w_view - w_audio - w_test).max(40.0);
+        let mut x1 = pad;
+        let r_view = UiRect::new(x1, y1, w_view, row_h);
+        x1 = r_view.right() + gap;
+        let r_audio = UiRect::new(x1, y1, w_audio, row_h);
+        x1 = r_audio.right() + gap;
+        let r_test = UiRect::new(x1, y1, w_test, row_h);
+        x1 = r_test.right() + gap;
+        let r_tune = UiRect::new(x1, y1, w_tune, row_h);
 
-        let mut cells = vec![r_tally, r_preset, r_dbtp, r_vault, r_tune];
+        let mut cells = vec![
+            r_prev, r_preset, r_fav, r_next, r_pin, r_view, r_audio, r_test, r_tune,
+        ];
         let mut r_dvr_b = None;
         let mut r_ref_b = None;
         let bar_h = if show_dvr_badge || show_ref_badge {
             let y2 = y1 + row_h + gap;
             if show_dvr_badge && show_ref_badge {
-                let d_w = ((inner_w - gap) * 0.56).max(118.0);
-                let ref_w = (inner_w - gap - d_w).max(84.0);
+                let d_w = ((inner_w - gap) * 0.56).max(96.0);
+                let ref_w = (inner_w - gap - d_w).max(64.0);
                 let rd = UiRect::new(pad, y2, d_w, row_h);
                 let rr = UiRect::new(rd.right() + gap, y2, ref_w, row_h);
                 cells.push(rd);
@@ -890,101 +994,101 @@ pub fn compute_studio_layout(width: u32, height: u32, state: &StudioUiState) -> 
                 cells.push(rr);
                 r_ref_b = Some(rr);
             }
-            (y2 + row_h + pad) - strip_y_base
+            (y2 + row_h + 5.0) - strip_y_base
         } else {
-            (y1 + row_h + pad) - strip_y_base
+            64.0_f32
         };
 
         (
             UiRect::new(0.0, strip_y_base, w, bar_h),
-            r_tally,
+            r_prev,
             r_preset,
-            r_dvr_b,
-            r_ref_b,
+            r_fav,
+            r_next,
+            r_view,
+            r_audio,
+            r_test,
             None,
-            r_dbtp,
-            None,
-            r_vault,
             r_tune,
             None,
-            zero,
+            r_pin,
+            r_dvr_b,
+            r_ref_b,
             cells,
         )
     } else {
-        // Precision Noir single-datum Swiss Telemetry Strip (`38 px`, centered datum grid on 32:9)
-        let bar_h = 38.0_f32;
-        let row_h = 26.0_f32;
+        // Mouse-first 44 px Top Studio Control Bar
+        let bar_h = TOP_BAR_HEIGHT_PX;
+        let row_h = 30.0_f32;
         let y = strip_y_base + (bar_h - row_h) * 0.5;
-        let gap = 2.0_f32;
-        let pad_x = 14.0_f32;
-
+        let pad_x = 12.0_f32;
+        let gap = 6.0_f32;
         let grid_w = (w - pad_x * 2.0).min(2320.0);
         let start_x = ((w - grid_w) * 0.5).max(pad_x);
 
-        let w_tally = 152.0_f32;
-        let w_dvr = if show_dvr_badge { 112.0_f32 } else { 0.0 };
-        let w_ref = if show_ref_badge { 98.0_f32 } else { 0.0 };
-        let w_dbtp = 114.0_f32;
-        let w_vault = 138.0_f32;
-        let w_tune = 136.0_f32;
+        let w_prev = 28.0_f32;
+        let w_fav = 28.0_f32;
+        let w_next = 28.0_f32;
+        let w_view = 116.0_f32;
+        let w_test = 108.0_f32;
+        let w_tune = 70.0_f32;
+        let w_pin = 52.0_f32;
+        let w_dvr = if show_dvr_badge { 88.0_f32 } else { 0.0 };
+        let w_ref = if show_ref_badge { 68.0_f32 } else { 0.0 };
 
-        let mut show_lufs = w >= 1100.0;
-        let mut show_plinth = w >= 1180.0;
-        let mut show_dsp_btn = w >= 1060.0;
-        let mut show_perf = w >= 1360.0;
-
-        let calc_preset_w = |s_lufs: bool, s_pl: bool, s_dsp: bool, s_pf: bool| -> (usize, f32) {
-            let slots = 5
-                + usize::from(show_dvr_badge)
-                + usize::from(show_ref_badge)
-                + usize::from(s_lufs)
-                + usize::from(s_pl)
+        let mut show_gain = w >= 1140.0;
+        let mut show_dsp = w >= 1260.0;
+        let calc_rem = |s_gain: bool, s_dsp: bool| -> (usize, f32) {
+            let slots = 9
+                + usize::from(s_gain)
                 + usize::from(s_dsp)
-                + usize::from(s_pf);
-            let fixed = w_tally
-                + w_dvr
-                + w_ref
-                + if s_lufs { 126.0 } else { 0.0 }
-                + w_dbtp
-                + if s_pl { 96.0 } else { 0.0 }
-                + w_vault
+                + usize::from(show_dvr_badge)
+                + usize::from(show_ref_badge);
+            let fixed = w_prev
+                + w_fav
+                + w_next
+                + w_view
+                + w_test
+                + if s_gain { 126.0 } else { 0.0 }
                 + w_tune
-                + if s_dsp { 82.0 } else { 0.0 }
-                + if s_pf { 150.0 } else { 0.0 };
+                + if s_dsp { 56.0 } else { 0.0 }
+                + w_pin
+                + w_dvr
+                + w_ref;
             let gaps = gap * (slots.saturating_sub(1) as f32);
             (slots, grid_w - fixed - gaps)
         };
-
-        if calc_preset_w(show_lufs, show_plinth, show_dsp_btn, show_perf).1 < 160.0 {
-            show_perf = false;
+        if calc_rem(show_gain, show_dsp).1 < 350.0 {
+            show_dsp = false;
         }
-        if calc_preset_w(show_lufs, show_plinth, show_dsp_btn, show_perf).1 < 160.0 {
-            show_plinth = false;
+        if calc_rem(show_gain, show_dsp).1 < 310.0 {
+            show_gain = false;
         }
-        if calc_preset_w(show_lufs, show_plinth, show_dsp_btn, show_perf).1 < 160.0 {
-            show_lufs = false;
-        }
-        if calc_preset_w(show_lufs, show_plinth, show_dsp_btn, show_perf).1 < 160.0 {
-            show_dsp_btn = false;
-        }
-
-        let (slot_count, raw_preset_w) = calc_preset_w(show_lufs, show_plinth, show_dsp_btn, show_perf);
-        let w_preset = raw_preset_w.max(120.0);
-        let w_lufs = if show_lufs { 126.0_f32 } else { 0.0 };
-        let w_plinth = if show_plinth { 96.0_f32 } else { 0.0 };
-        let w_dsp_btn = if show_dsp_btn { 82.0_f32 } else { 0.0 };
-        let w_perf = if show_perf { 150.0_f32 } else { 0.0 };
+        let (slot_count, rem) = calc_rem(show_gain, show_dsp);
+        let rem_safe = rem.max(240.0);
+        let w_audio = (rem_safe * 0.45).clamp(160.0, 316.0);
+        let w_preset = (rem_safe - w_audio).max(110.0);
+        let w_gain = if show_gain { 126.0_f32 } else { 0.0 };
+        let w_dsp = if show_dsp { 56.0_f32 } else { 0.0 };
 
         let mut x = start_x;
         let mut cells = Vec::with_capacity(slot_count);
 
-        let r_tally = UiRect::new(x, y, w_tally, row_h);
-        cells.push(r_tally);
-        x = r_tally.right() + gap;
+        let r_prev = UiRect::new(x, y, w_prev, row_h);
+        cells.push(r_prev);
+        x = r_prev.right() + gap;
 
         let r_preset = UiRect::new(x, y, w_preset, row_h);
         cells.push(r_preset);
         x = r_preset.right() + gap;
+
+        let r_fav = UiRect::new(x, y, w_fav, row_h);
+        cells.push(r_fav);
+        x = r_fav.right() + gap;
+
+        let r_next = UiRect::new(x, y, w_next, row_h);
+        cells.push(r_next);
+        x = r_next.right() + gap;
 
         let r_dvr_b = show_dvr_badge.then(|| {
             let r = UiRect::new(x, y, w_dvr, row_h);
@@ -1000,65 +1104,84 @@ pub fn compute_studio_layout(width: u32, height: u32, state: &StudioUiState) -> 
             r
         });
 
-        let r_lufs = show_lufs.then(|| {
-            let r = UiRect::new(x, y, w_lufs, row_h);
+        let r_view = UiRect::new(x, y, w_view, row_h);
+        cells.push(r_view);
+        x = r_view.right() + gap;
+
+        let r_audio = UiRect::new(x, y, w_audio, row_h);
+        cells.push(r_audio);
+        x = r_audio.right() + gap;
+
+        let r_test = UiRect::new(x, y, w_test, row_h);
+        cells.push(r_test);
+        x = r_test.right() + gap;
+
+        let r_gain = show_gain.then(|| {
+            let r = UiRect::new(x, y, w_gain, row_h);
             cells.push(r);
             x = r.right() + gap;
             r
         });
-
-        let r_dbtp = UiRect::new(x, y, w_dbtp, row_h);
-        cells.push(r_dbtp);
-        x = r_dbtp.right() + gap;
-
-        let r_plinth = show_plinth.then(|| {
-            let r = UiRect::new(x, y, w_plinth, row_h);
-            cells.push(r);
-            x = r.right() + gap;
-            r
-        });
-
-        let r_vault = UiRect::new(x, y, w_vault, row_h);
-        cells.push(r_vault);
-        x = r_vault.right() + gap;
 
         let r_tune = UiRect::new(x, y, w_tune, row_h);
         cells.push(r_tune);
         x = r_tune.right() + gap;
 
-        let r_dsp_btn = show_dsp_btn.then(|| {
-            let r = UiRect::new(x, y, w_dsp_btn, row_h);
+        let r_dsp = show_dsp.then(|| {
+            let r = UiRect::new(x, y, w_dsp, row_h);
             cells.push(r);
             x = r.right() + gap;
             r
         });
 
-        let r_perf = if show_perf {
-            let r = UiRect::new(x, y, w_perf, row_h);
-            cells.push(r);
-            r
-        } else {
-            zero
-        };
+        let r_pin = UiRect::new(x, y, w_pin, row_h);
+        cells.push(r_pin);
 
         (
             UiRect::new(0.0, strip_y_base, w, bar_h),
-            r_tally,
+            r_prev,
             r_preset,
+            r_fav,
+            r_next,
+            r_view,
+            r_audio,
+            r_test,
+            r_gain,
+            r_tune,
+            r_dsp,
+            r_pin,
             r_dvr_b,
             r_ref_b,
-            r_lufs,
-            r_dbtp,
-            r_plinth,
-            r_vault,
-            r_tune,
-            r_dsp_btn,
-            r_perf,
             cells,
         )
     };
 
-    // Bottom-third frosted-glass deck (`Shift+A` Parameter Strip or `E` Mastering DSP Drawer)
+    // Anchored Audio Source Dropdown
+    let (audio_dropdown_rect, audio_refresh_rect) = if state.audio_menu_open {
+        let vis_rows = audio_dropdown_visible_rows(state.audio_sources.len());
+        let dw = 360.0_f32.min((w - 16.0).max(200.0));
+        let dh = 28.0 + vis_rows as f32 * AUDIO_MENU_ROW_H + 9.0 + 28.0 + 8.0;
+        let dx = audio_menu_btn_rect.x.clamp(8.0, (w - 8.0 - dw).max(8.0));
+        let dy = top_bar_bounds.bottom() + 4.0;
+        let dr = UiRect::new(dx, dy, dw, dh.min((h - dy - 8.0).max(80.0)));
+        let refresh_r = UiRect::new(dr.x + 8.0, dr.bottom() - 36.0, (dr.w - 16.0).max(40.0), 28.0);
+        (Some(dr), Some(refresh_r))
+    } else {
+        (None, None)
+    };
+
+    // Anchored Test Signal Dropdown
+    let test_dropdown_rect = if state.test_menu_open {
+        let dw = 236.0_f32.min((w - 16.0).max(180.0));
+        let dh = 28.0 + TestSignalMode::ALL.len() as f32 * AUDIO_MENU_ROW_H + 8.0;
+        let dx = test_menu_btn_rect.x.clamp(8.0, (w - 8.0 - dw).max(8.0));
+        let dy = top_bar_bounds.bottom() + 4.0;
+        Some(UiRect::new(dx, dy, dw, dh.min((h - dy - 8.0).max(80.0))))
+    } else {
+        None
+    };
+
+    // Bottom-third frosted-glass deck (`Tune` Parameter Strip or `DSP` Mastering Drawer)
     let tuning_drawer_rect = if state.tuning_open || state.dsp_drawer_open {
         let (deck_w, deck_h) = if state.dsp_drawer_open {
             ((w - 24.0).min(1040.0), (h * 0.27).clamp(184.0, 236.0))
@@ -1070,6 +1193,18 @@ pub fn compute_studio_layout(width: u32, height: u32, state: &StudioUiState) -> 
         Some(UiRect::new(deck_x, deck_y, deck_w, deck_h))
     } else {
         None
+    };
+
+    let (tune_reset_rect, tune_dsp_btn_rect) = if state.tuning_open && !state.dsp_drawer_open {
+        if let Some(tr) = tuning_drawer_rect {
+            let rr = UiRect::new(tr.right() - 20.0 - 66.0, tr.y + 9.0, 66.0, 22.0);
+            let dr = UiRect::new(rr.x - 8.0 - 78.0, tr.y + 9.0, 78.0, 22.0);
+            (Some(rr), Some(dr))
+        } else {
+            (None, None)
+        }
+    } else {
+        (None, None)
     };
 
     // Centered `Ctrl+K` Preset Vault smoked-glass drawer (strictly non-overlapping with bar & bottom deck)
@@ -1103,17 +1238,30 @@ pub fn compute_studio_layout(width: u32, height: u32, state: &StudioUiState) -> 
         dvr_badge_rect,
         ghost_ref_badge_rect,
         top_bar_bounds,
+        prev_btn_rect,
         preset_selector_rect,
-        audio_io_rect: plinth_cell_rect.unwrap_or(zero),
-        dsp_safety_badge_rect,
+        fav_btn_rect,
+        next_btn_rect,
+        view_mode_btn_rect,
+        audio_menu_btn_rect,
+        test_menu_btn_rect,
+        gain_slider_rect,
+        pin_btn_rect,
+        audio_dropdown_rect,
+        audio_refresh_rect,
+        test_dropdown_rect,
+        tune_reset_rect,
+        tune_dsp_btn_rect,
+        audio_io_rect: audio_menu_btn_rect,
+        dsp_safety_badge_rect: audio_menu_btn_rect,
         eq_overlay_btn_rect: dsp_btn_rect.unwrap_or(zero),
-        quality_selector_rect: lufs_cell_rect.unwrap_or(zero),
-        reset_tripod_rect: dbtp_cell_rect,
-        telemetry_readout_rect,
-        lufs_cell_rect,
-        dbtp_cell_rect,
-        plinth_cell_rect,
-        vault_btn_rect,
+        quality_selector_rect: zero,
+        reset_tripod_rect: zero,
+        telemetry_readout_rect: zero,
+        lufs_cell_rect: None,
+        dbtp_cell_rect: audio_menu_btn_rect,
+        plinth_cell_rect: None,
+        vault_btn_rect: preset_selector_rect,
         tune_btn_rect,
         dsp_btn_rect,
         visible_bar_cells,
@@ -1121,6 +1269,227 @@ pub fn compute_studio_layout(width: u32, height: u32, state: &StudioUiState) -> 
         tuning_drawer_rect,
         realm_tabs,
     }
+}
+
+pub fn audio_dropdown_visible_rows(source_count: usize) -> usize {
+    source_count.clamp(1, AUDIO_MENU_MAX_ROWS)
+}
+
+pub fn audio_dropdown_row_rect(menu: UiRect, vis_idx: usize) -> UiRect {
+    UiRect::new(
+        menu.x + 6.0,
+        menu.y + 28.0 + vis_idx as f32 * AUDIO_MENU_ROW_H,
+        (menu.w - 12.0).max(40.0),
+        AUDIO_MENU_ROW_H - 2.0,
+    )
+}
+
+pub fn test_dropdown_row_rect(menu: UiRect, idx: usize) -> UiRect {
+    UiRect::new(
+        menu.x + 6.0,
+        menu.y + 28.0 + idx as f32 * AUDIO_MENU_ROW_H,
+        (menu.w - 12.0).max(40.0),
+        AUDIO_MENU_ROW_H - 2.0,
+    )
+}
+
+pub fn db_to_gain_norm(db: f32) -> f32 {
+    ((fin0(db) + 12.0) / 36.0).clamp(0.0, 1.0)
+}
+
+pub fn gain_norm_to_db(norm: f32) -> f32 {
+    (-12.0 + fin0(norm).clamp(0.0, 1.0) * 36.0).clamp(-12.0, 24.0)
+}
+
+/// Maps cursor X inside `gain_slider_rect` to normalized `[0.0, 1.0]` with magnetic `0.0 dB` detent.
+pub fn gain_norm_at(slider: UiRect, px: f32) -> f32 {
+    let track_x0 = slider.x + 36.0;
+    let track_w = (slider.w - 44.0).max(16.0);
+    let raw = ((fin0(px) - track_x0) / track_w).clamp(0.0, 1.0);
+    let zero_norm = 12.0 / 36.0;
+    if (raw - zero_norm).abs() < 0.032 {
+        zero_norm
+    } else {
+        raw
+    }
+}
+
+/// Unified mouse hit-testing for the Top Studio Control Bar, open dropdowns, Vault, DVR, and decks.
+pub fn hit_test_studio_ui(
+    width: u32,
+    height: u32,
+    state: &StudioUiState,
+    px: f32,
+    py: f32,
+) -> Option<StudioUiHitTarget> {
+    let layout = compute_studio_layout(width, height, state);
+
+    // 1. Floating dropdown menus take top priority
+    if state.audio_menu_open {
+        if let Some(ar) = layout.audio_dropdown_rect {
+            if ar.contains(px, py) {
+                if layout.audio_refresh_rect.is_some_and(|r| r.contains(px, py)) {
+                    return Some(StudioUiHitTarget::AudioRefreshDevices);
+                }
+                let vis = audio_dropdown_visible_rows(state.audio_sources.len());
+                let max_scroll = state.audio_sources.len().saturating_sub(vis);
+                let scroll = state.audio_menu_scroll.min(max_scroll);
+                for vi in 0..vis {
+                    let row_r = audio_dropdown_row_rect(ar, vi);
+                    if row_r.contains(px, py) {
+                        let idx = scroll + vi;
+                        if idx < state.audio_sources.len() {
+                            return Some(StudioUiHitTarget::AudioSourceItem(idx));
+                        }
+                    }
+                }
+                return None;
+            }
+        }
+    }
+
+    if state.test_menu_open {
+        if let Some(tr_m) = layout.test_dropdown_rect {
+            if tr_m.contains(px, py) {
+                for i in 0..TestSignalMode::ALL.len() {
+                    if test_dropdown_row_rect(tr_m, i).contains(px, py) {
+                        return Some(StudioUiHitTarget::TestSignalItem(i));
+                    }
+                }
+                return None;
+            }
+        }
+    }
+
+    // 2. DVR timeline rule
+    if layout.dvr_track_rect.is_some_and(|r| r.contains(px, py)) {
+        return Some(StudioUiHitTarget::DvrTrack);
+    }
+
+    // 3. Top Studio Control Bar
+    if state.top_bar_pinned || state.bar_opacity > 0.05 {
+        if layout.top_bar_bounds.contains(px, py) {
+            if layout.prev_btn_rect.contains(px, py) {
+                return Some(StudioUiHitTarget::PrevPreset);
+            }
+            if layout.preset_selector_rect.contains(px, py) {
+                return Some(StudioUiHitTarget::PresetPicker);
+            }
+            if layout.fav_btn_rect.contains(px, py) {
+                return Some(StudioUiHitTarget::FavoriteToggle);
+            }
+            if layout.next_btn_rect.contains(px, py) {
+                return Some(StudioUiHitTarget::NextPreset);
+            }
+            if layout.view_mode_btn_rect.contains(px, py) {
+                return Some(StudioUiHitTarget::ViewModeToggle);
+            }
+            if layout.audio_menu_btn_rect.contains(px, py) {
+                return Some(StudioUiHitTarget::AudioMenuToggle);
+            }
+            if layout.test_menu_btn_rect.contains(px, py) {
+                return Some(StudioUiHitTarget::TestMenuToggle);
+            }
+            if layout.gain_slider_rect.is_some_and(|r| r.contains(px, py)) {
+                return Some(StudioUiHitTarget::GainSlider);
+            }
+            if layout.tune_btn_rect.contains(px, py) {
+                return Some(StudioUiHitTarget::TuneToggle);
+            }
+            if layout.dsp_btn_rect.is_some_and(|r| r.contains(px, py)) {
+                return Some(StudioUiHitTarget::TuneDspToggle);
+            }
+            if layout.pin_btn_rect.contains(px, py) {
+                return Some(StudioUiHitTarget::PinToggle);
+            }
+        }
+    }
+
+    // 4. Preset Vault
+    if state.is_vault_open() {
+        if let Some(vr) = layout.atlas_drawer_rect {
+            if vr.contains(px, py) {
+                for (ti, tr_tab) in layout.realm_tabs.iter().enumerate() {
+                    if tr_tab.contains(px, py) {
+                        return Some(StudioUiHitTarget::VaultTab(ti));
+                    }
+                }
+                for si in 0..STUDIO_SCENE_SLOT_COUNT {
+                    if vault_scene_slot_rect(vr, si).contains(px, py) {
+                        return Some(StudioUiHitTarget::VaultSceneSlot(si));
+                    }
+                }
+                let matches = filter_vault_presets_with_favorites(
+                    &state.vault_query,
+                    state.vault_filter,
+                    &state.favorites,
+                );
+                let max_rows = vault_visible_row_count(vr);
+                let sel = state.vault_selected_row.min(matches.len().saturating_sub(1));
+                let scroll = if sel >= state.vault_scroll_offset + max_rows {
+                    sel + 1 - max_rows
+                } else if sel < state.vault_scroll_offset {
+                    sel
+                } else {
+                    state.vault_scroll_offset
+                };
+                for vis_i in 0..max_rows {
+                    let rr = vault_row_rect(vr, vis_i);
+                    if rr.contains(px, py) {
+                        if let Some(&cat_idx) = matches.get(scroll + vis_i) {
+                            if vault_row_star_rect(rr).contains(px, py) {
+                                return Some(StudioUiHitTarget::VaultRowStar(cat_idx));
+                            }
+                            return Some(StudioUiHitTarget::VaultRow(cat_idx));
+                        }
+                    }
+                }
+                return None;
+            }
+        }
+    }
+
+    // 5. Bottom-third Tune or DSP deck
+    if let Some(tr) = layout.tuning_drawer_rect {
+        if tr.contains(px, py) {
+            if state.dsp_drawer_open {
+                if dsp_bypass_button_rect(tr).contains(px, py) {
+                    return Some(StudioUiHitTarget::DspBypassButton);
+                }
+                for ci in 0..GhostReferenceMode::ALL.len() {
+                    if dsp_ref_chip_rect(tr, ci).contains(px, py) {
+                        return Some(StudioUiHitTarget::DspRefChip(ci));
+                    }
+                }
+                for vi in 0..DSP_DRAWER_VENUES.len() {
+                    if dsp_venue_pill_rect(tr, vi).is_some_and(|r| r.contains(px, py)) {
+                        return Some(StudioUiHitTarget::DspVenuePill(vi));
+                    }
+                }
+                for b in 0..10 {
+                    if dsp_eq_band_rect(tr, b).contains(px, py) {
+                        return Some(StudioUiHitTarget::DspEqBand(b));
+                    }
+                }
+            } else {
+                if layout.tune_reset_rect.is_some_and(|r| r.contains(px, py)) {
+                    return Some(StudioUiHitTarget::TuneReset);
+                }
+                if layout.tune_dsp_btn_rect.is_some_and(|r| r.contains(px, py)) {
+                    return Some(StudioUiHitTarget::TuneDspToggle);
+                }
+                for s_idx in 0..state.tuning_params.len() {
+                    let track = tuning_param_slider_rect(tr, s_idx);
+                    let pad = UiRect::new(track.x, track.y - 8.0, track.w, track.h + 16.0);
+                    if pad.contains(px, py) {
+                        return Some(StudioUiHitTarget::TuneSlider(s_idx));
+                    }
+                }
+            }
+        }
+    }
+
+    None
 }
 
 /// Returns the horizontal `(start_x, end_x)` pixel span of the interactive DVR scrub track.
@@ -1425,20 +1794,39 @@ mod tests {
             (5120, 1440),
         ];
         let states = [
-            (false, false, false),
-            (true, false, false),
-            (false, true, false),
-            (false, false, true),
-            (true, true, false),
-            (true, false, true),
+            (false, false, false, false, false),
+            (true, false, false, false, false),
+            (false, true, false, false, false),
+            (false, false, true, false, false),
+            (true, true, false, false, false),
+            (true, false, true, false, false),
+            (false, false, false, true, false),
+            (false, false, false, false, true),
+        ];
+
+        let mock_sources = vec![
+            "System Audio (Windows Default Output)".to_string(),
+            "[Loopback] Speakers (Realtek Audio)".to_string(),
+            "[Loopback] Headphones (DAC USB)".to_string(),
+            "[Loopback] HDMI Monitor".to_string(),
+            "[Input] Microphone Array".to_string(),
+            "[Input] Line In (Interface)".to_string(),
         ];
 
         for (w, h) in viewports {
-            for (vault_open, tuning_open, dsp_drawer_open) in states {
+            for (vault_open, tuning_open, dsp_drawer_open, audio_menu_open, test_menu_open) in states {
                 let st = StudioUiState {
                     vault_open,
                     tuning_open,
                     dsp_drawer_open,
+                    audio_menu_open,
+                    test_menu_open,
+                    audio_sources: mock_sources.clone(),
+                    tuning_params: vec![
+                        ("DRIVE".into(), "50%".into(), 0.5),
+                        ("GLOW".into(), "60%".into(), 0.6),
+                        ("DECAY".into(), "40%".into(), 0.4),
+                    ],
                     ..StudioUiState::default()
                 };
                 let layout = compute_studio_layout(w, h, &st);
@@ -1462,6 +1850,30 @@ mod tests {
                         );
                     }
                 }
+                if let Some(ar) = layout.audio_dropdown_rect {
+                    assert!(!ar.intersects(layout.top_bar_bounds), "audio dropdown overlaps bar at {w}x{h}");
+                    assert!(ar.x >= 0.0 && ar.right() <= w as f32 + 0.01 && ar.bottom() <= h as f32 + 0.01);
+                    let rr = layout.audio_refresh_rect.expect("refresh button");
+                    assert!(rr.x >= ar.x && rr.right() <= ar.right() && rr.bottom() <= ar.bottom());
+                    let r0 = audio_dropdown_row_rect(ar, 0);
+                    assert_eq!(
+                        hit_test_studio_ui(w, h, &st, r0.x + 8.0, r0.y + 8.0),
+                        Some(StudioUiHitTarget::AudioSourceItem(0))
+                    );
+                    assert_eq!(
+                        hit_test_studio_ui(w, h, &st, rr.x + 8.0, rr.y + 8.0),
+                        Some(StudioUiHitTarget::AudioRefreshDevices)
+                    );
+                }
+                if let Some(tm) = layout.test_dropdown_rect {
+                    assert!(!tm.intersects(layout.top_bar_bounds), "test dropdown overlaps bar at {w}x{h}");
+                    assert!(tm.x >= 0.0 && tm.right() <= w as f32 + 0.01 && tm.bottom() <= h as f32 + 0.01);
+                    let t0 = test_dropdown_row_rect(tm, 2);
+                    assert_eq!(
+                        hit_test_studio_ui(w, h, &st, t0.x + 8.0, t0.y + 8.0),
+                        Some(StudioUiHitTarget::TestSignalItem(2))
+                    );
+                }
                 if let Some(vr) = layout.atlas_drawer_rect {
                     assert!(!vr.intersects(layout.top_bar_bounds), "vault overlaps strip at {w}x{h}");
                     for (i, a) in layout.realm_tabs.iter().enumerate() {
@@ -1472,9 +1884,35 @@ mod tests {
                 }
                 if let Some(tr) = layout.tuning_drawer_rect {
                     assert!(!tr.intersects(layout.top_bar_bounds), "deck overlaps strip at {w}x{h}");
+                    if let (Some(rr), Some(dr)) = (layout.tune_reset_rect, layout.tune_dsp_btn_rect) {
+                        assert!(!rr.intersects(dr), "tune reset & dsp buttons overlap at {w}x{h}");
+                        assert!(rr.right() <= tr.right() + 0.01 && dr.x >= tr.x - 0.01);
+                    }
                 }
                 if let (Some(vr), Some(tr)) = (layout.atlas_drawer_rect, layout.tuning_drawer_rect) {
                     assert!(!vr.intersects(tr), "vault and bottom deck overlap at {w}x{h}: {vr:?} vs {tr:?}");
+                }
+                if !audio_menu_open && !test_menu_open {
+                    assert_eq!(
+                        hit_test_studio_ui(w, h, &st, layout.prev_btn_rect.x + 4.0, layout.prev_btn_rect.y + 4.0),
+                        Some(StudioUiHitTarget::PrevPreset)
+                    );
+                    assert_eq!(
+                        hit_test_studio_ui(w, h, &st, layout.view_mode_btn_rect.x + 4.0, layout.view_mode_btn_rect.y + 4.0),
+                        Some(StudioUiHitTarget::ViewModeToggle)
+                    );
+                    assert_eq!(
+                        hit_test_studio_ui(w, h, &st, layout.audio_menu_btn_rect.x + 4.0, layout.audio_menu_btn_rect.y + 4.0),
+                        Some(StudioUiHitTarget::AudioMenuToggle)
+                    );
+                    assert_eq!(
+                        hit_test_studio_ui(w, h, &st, layout.test_menu_btn_rect.x + 4.0, layout.test_menu_btn_rect.y + 4.0),
+                        Some(StudioUiHitTarget::TestMenuToggle)
+                    );
+                    assert_eq!(
+                        hit_test_studio_ui(w, h, &st, layout.pin_btn_rect.x + 4.0, layout.pin_btn_rect.y + 4.0),
+                        Some(StudioUiHitTarget::PinToggle)
+                    );
                 }
             }
         }
@@ -1497,7 +1935,17 @@ mod tests {
         assert_eq!(format_lufs_short_tabular(-14.2).len(), 6);
         assert_eq!(format_lufs_short_tabular(36.0).len(), 6);
 
+        // Pinned top bar stays visible indefinitely by default
+        let mut pinned = StudioUiState::default();
+        assert!(pinned.top_bar_pinned);
+        for _ in 0..240 {
+            pinned.tick_ui(1.0 / 60.0);
+        }
+        assert_eq!(pinned.bar_opacity, 1.0, "pinned top bar should remain visible");
+
+        // Unpinned bar obeys 2.2s auto-hide and <90ms wake
         let mut st = StudioUiState::default();
+        st.top_bar_pinned = false;
         for _ in 0..120 {
             st.tick_ui(1.0 / 60.0); // 2.0s < 2.2s
         }
@@ -1590,6 +2038,7 @@ mod tests {
         }
 
         let mut st = StudioUiState::default();
+        st.top_bar_pinned = false;
         for _ in 0..240 {
             st.tick_ui(1.0 / 60.0);
         }

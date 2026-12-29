@@ -169,7 +169,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let perc_v = safe01(bands_a[b_idx].y);
         let harm_at = safe01(bands_a[b_idx].x * harm_body);
         let needle_base = base_y - harm_at * plot_h * 0.35;
-        let needle_tip = base_y - clamp(harm_at * 0.84 + perc_v * 0.56, 0.04, 0.96) * plot_h;
+        let needle_tip = base_y - clamp(harm_at * 0.84 + perc_v * 0.56, 0.0, 0.96) * plot_h;
         let dx_n = abs(px - st_x);
         if (py >= needle_tip && py <= needle_base && dx_n < 4.5 && perc_v > 0.035) {
             let needle_core = 1.0 - smoothstep(0.55, 1.35, dx_n);

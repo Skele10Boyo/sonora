@@ -204,8 +204,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let dims = textureDimensions(t_out);
     if (gid.x >= dims.x || gid.y >= dims.y) { return; }
 
-    let px = f32(gid.x);
-    let py = f32(gid.y);
+    let _fw = max(f32(dims.x), 1.0);
+    let _fh = max(f32(dims.y), 1.0);
+    let _u_sc = min(_fw / 1024.0, _fh / 256.0);
+    let px = (f32(gid.x) + 0.5 - 0.5 * _fw) / _u_sc + 512.0;
+    let py = (f32(gid.y) + 0.5 - 0.5 * _fh) / _u_sc + 128.0;
+    if (px < 0.0 || px >= 1024.0 || py < 0.0 || py >= 256.0) {
+        let _mg = select(1.0, 0.92, ((gid.x + (gid.y & 2u)) & 3u) == 0u || (gid.y & 3u) == 0u);
+        textureStore(t_out, vec2<i32>(gid.xy), vec4<f32>(vec3<f32>(0.003, 0.006, 0.009) * _mg, 1.0));
+        return;
+    }
 
     let bg = vec3<f32>(0.0018, 0.0024, 0.0052);
     let mesh_mask = select(0.84, 1.0, (gid.x % 3u) != 0u && (gid.y % 3u) != 0u);
@@ -228,7 +236,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let sweep_x = 120.0 + fract(u_w6.anim.x * 0.18 + pulse * 0.15) * 800.0;
     let diag = abs((px - sweep_x) + (py - 128.0) * 0.42);
     if (diag < 6.0 && py > 30.0 && py < 226.0 && px < 690.0) {
-        col += ice_blue * exp(-diag * diag * 0.16) * 0.08;
+        col += ice_blue * exp(-diag * diag * 0.16) * 0.08 * smoothstep(0.002, 0.025, u_w6.status_b.z + u_w6.status_b.w);
     }
 
     // 14-band wide segmented ice-cyan & blazing Xplod-crimson real-time spectrum analyzer
@@ -251,15 +259,15 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             let in_gap = frac < 0.22;
             let lv = read32(u_w6.levels_32, b);
             let pk = read32(u_w6.peaks_32, b);
-            let lit_n = i32(ceil(clamp(lv, 0.04, 1.0) * f32(segs)));
-            let pk_i = clamp(i32(floor(clamp(pk, 0.05, 1.0) * f32(segs))) - 1, 0, segs - 1);
+            let lit_n = select(0, i32(ceil(clamp(lv, 0.0, 1.0) * f32(segs))), lv > 0.002);
+            let pk_i = select(-1, clamp(i32(floor(clamp(pk, 0.0, 1.0) * f32(segs))) - 1, 0, segs - 1), pk > 0.004);
             if (!in_gap && si >= 0 && si < segs) {
                 let is_upper = si >= 11;
                 if (si < lit_n) {
                     let shade = f32(si) / f32(segs);
                     let c_bar = select(mix(ice_blue, ice_hot, shade * 0.35) * 1.65, crimson * 1.72, is_upper);
                     col = max(col, c_bar * mesh_mask);
-                } else if (si == pk_i) {
+                } else if (pk_i >= 0 && si == pk_i) {
                     // Stepped crimson peak-hold crown
                     col = max(col, crimson * 2.05 * mesh_mask);
                 } else {
@@ -335,18 +343,18 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     // Lower stereo L/R fluorescent bar
-    let l_lv = clamp(u_w6.status_b.z, 0.05, 1.0);
-    let r_lv = clamp(u_w6.status_b.w, 0.05, 1.0);
+    let l_lv = clamp(u_w6.status_b.z, 0.0, 1.0);
+    let r_lv = clamp(u_w6.status_b.w, 0.0, 1.0);
     if (py >= 235.0 && py <= 246.0 && px >= 26.0 && px <= 996.0) {
         let m_u = (px - 26.0) / 970.0;
         let on_seg = fract((px - 26.0) / 14.0) > 0.22;
         if (on_seg && py <= 239.5) {
             let c_l = select(ice_blue, crimson, m_u > 0.78);
-            col = max(col, select(c_l * 0.06, c_l * 2.15, m_u <= l_lv));
+            col = max(col, select(c_l * 0.06, c_l * 2.15, l_lv > 0.004 && m_u <= l_lv));
         }
         if (on_seg && py >= 242.0) {
             let c_r = select(ice_blue, crimson, m_u > 0.78);
-            col = max(col, select(c_r * 0.06, c_r * 2.15, m_u <= r_lv));
+            col = max(col, select(c_r * 0.06, c_r * 2.15, r_lv > 0.004 && m_u <= r_lv));
         }
     }
 

@@ -41,8 +41,8 @@ fn hex_fiber_dist(uv: vec2<f32>, cells_x: f32, aspect: f32) -> vec3<f32> {
 }
 
 fn render_em84_tube(local_u: f32, local_v: f32, energy_in: f32, peak_in: f32, heater_glow: f32, t_sec: f32) -> vec3<f32> {
-    let energy = clamp(energy_in, 0.02, 1.0);
-    let peak_e = clamp(peak_in, 0.02, 1.0);
+    let energy = clamp(energy_in, 0.0, 1.0);
+    let peak_e = clamp(peak_in, 0.0, 1.0);
     let heater = clamp(heater_glow, 0.20, 1.50);
 
     // Cylindrical glass envelope shading (dark evacuated tube interior)
@@ -52,7 +52,8 @@ fn render_em84_tube(local_u: f32, local_v: f32, energy_in: f32, peak_in: f32, he
 
     // Warm 6.3V 2200K tungsten cathode heater filament glow behind base getter cap
     let fil_y = local_v - 0.075;
-    let fil_glow = exp(-pow(fil_y * 14.0, 2.0)) * exp(-pow(cyl_x * 2.1, 2.0)) * (0.94 + 0.06 * sin(t_sec * 12.0));
+    let fil_g = smoothstep(0.002, 0.025, energy);
+    let fil_glow = exp(-pow(fil_y * 14.0, 2.0)) * exp(-pow(cyl_x * 2.1, 2.0)) * (0.94 + 0.06 * sin(t_sec * 12.0) * fil_g);
     let cap_mask = smoothstep(0.055, 0.092, local_v);
     col += vec3<f32>(1.18, 0.34, 0.04) * fil_glow * heater * 0.92;
 
@@ -68,7 +69,7 @@ fn render_em84_tube(local_u: f32, local_v: f32, energy_in: f32, peak_in: f32, he
     // Opposing green curtains close inward from top (0.83) and bottom (0.14) toward center (0.485)
     let center_v = 0.485;
     let half_span = 0.345;
-    let closure = clamp(energy * (0.72 + 0.28 * heater), 0.08, 1.0);
+    let closure = clamp(energy * (0.72 + 0.28 * heater), 0.0, 1.0);
     let gap_half = half_span * (1.0 - closure);
     let d_from_center = abs(local_v - center_v);
 
@@ -147,8 +148,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             let bi = i32(floor(b_pos));
             let bx = fract(b_pos);
             let st = band_buf[bi];
-            let live_h = clamp(safe_fin(st.x), 0.02, 1.0) * PLOT_HEADROOM_CAP;
-            let peak_h = clamp(safe_fin(st.y), 0.02, 1.0) * PLOT_HEADROOM_CAP;
+            let live_h = clamp(safe_fin(st.x), 0.0, 1.0) * PLOT_HEADROOM_CAP;
+            let peak_h = clamp(safe_fin(st.y), 0.0, 1.0) * PLOT_HEADROOM_CAP;
 
             let bar_x = smoothstep(0.08, 0.16, bx) * (1.0 - smoothstep(0.84, 0.92, bx));
 
@@ -178,7 +179,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             }
             // Ghost Reference faint amber-mint target pip
             if (ghost_on) {
-                let ref_h = clamp(safe_fin(st.w), 0.05, 1.0) * PLOT_HEADROOM_CAP;
+                let ref_h = clamp(safe_fin(st.w), 0.0, 1.0) * PLOT_HEADROOM_CAP;
                 if (abs(core_v - ref_h) < 0.014) {
                     fiber_signal += vec3<f32>(1.05, 0.74, 0.26) * 0.52;
                 }

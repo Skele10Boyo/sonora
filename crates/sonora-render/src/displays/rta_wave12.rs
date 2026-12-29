@@ -16,8 +16,8 @@ pub const W12_VELVET_W: u32 = 1280;
 pub const W12_VELVET_H: u32 = 512;
 pub const W12_BLUEPRINT_W: u32 = 1536;
 pub const W12_BLUEPRINT_H: u32 = 512;
-pub const W12_LIQUID_LUT_W: u32 = 256;
-pub const W12_LIQUID_LUT_H: u32 = 64;
+pub const W12_LIQUID_LUT_W: u32 = 1536;
+pub const W12_LIQUID_LUT_H: u32 = 512;
 pub const W12_RIDGE_W: u32 = 1280;
 pub const W12_RIDGE_H: u32 = 512;
 
@@ -314,6 +314,7 @@ impl DisplayProvider for RtaWave12Provider {
             kind,
             width: w,
             height: h,
+            bgl: self.bgl.clone(),
             pipeline: self.pipeline_for(kind),
             _tex: tex,
             view,
@@ -322,6 +323,7 @@ impl DisplayProvider for RtaWave12Provider {
             bind_group,
             vram_bytes,
             time_sec: 0.0,
+            silence_sec: 0.0,
             master_volume_norm: 0.72,
             hold_toggle: false,
             mode_toggle: false,
@@ -355,7 +357,7 @@ impl DisplayProvider for RtaWave12Provider {
             prev_mid: [0.0; 128],
             spark_phase: vec![0.0; 128],
             wave_vel: [0.0; 64],
-            wave_height: [0.08; 64],
+            wave_height: [0.0; 64],
             rib_base_scale_y: [1.0; 64],
             rib_names: (0..64).map(|i| format!("Rib_{i:02}")).collect(),
             ridge_ring: vec![0.0; RIDGE_SLICES * RIDGE_BANDS],
@@ -375,6 +377,7 @@ pub struct RtaWave12Controller {
     kind: HardwareDisplayKind,
     width: u32,
     height: u32,
+    bgl: wgpu::BindGroupLayout,
     pipeline: wgpu::ComputePipeline,
     _tex: wgpu::Texture,
     view: wgpu::TextureView,
@@ -383,6 +386,7 @@ pub struct RtaWave12Controller {
     bind_group: wgpu::BindGroup,
     vram_bytes: u64,
     time_sec: f32,
+    silence_sec: f32,
     master_volume_norm: f32,
     hold_toggle: bool,
     mode_toggle: bool,
@@ -423,16 +427,6 @@ pub struct RtaWave12Controller {
 impl RtaWave12Controller {
     fn init_defaults(&mut self) {
         let _ = BEZEL_SAFE_INSET_PX;
-        if self.kind == HardwareDisplayKind::RtaRidgeHorizon {
-            for s in 0..RIDGE_SLICES {
-                let fall = 1.0 - (s as f32 / RIDGE_SLICES as f32) * 0.65;
-                for b in 0..RIDGE_BANDS {
-                    let u = b as f32 / (RIDGE_BANDS - 1) as f32;
-                    let seed = (0.14 + 0.16 * (u * 7.5 + s as f32 * 0.25).sin().abs()) * fall;
-                    self.ridge_ring[s * RIDGE_BANDS + b] = seed;
-                }
-            }
-        }
     }
 
     fn update_peak_hold(
@@ -470,7 +464,7 @@ impl RtaWave12Controller {
         for i in 0..256 {
             let u = i as f32 / 255.0;
             let (raw, side_w) = sample_log_band(snap, u, 1.8);
-            let target = (raw * gain * 0.84).clamp(0.02, 0.86);
+            let target = (raw * gain * 0.84).clamp(0.0, 0.86);
             let s = self.bands_smooth[i];
             let next = if target > s {
                 s + (target - s) * alpha_atk
@@ -545,7 +539,7 @@ impl RtaWave12Controller {
             let raw_mid = fin0(snap.bands_128_mid[i]);
             let flux = (raw_mid - self.prev_mid[i]).max(0.0) * 2.6;
             self.prev_mid[i] = raw_mid;
-            let th = (raw_h * gain).clamp(0.02, 1.0);
+            let th = (raw_h * gain).clamp(0.0, 1.0);
             let tp = ((raw_p + flux) * gain).clamp(0.0, 1.0);
             let sh = self.bands_smooth[i];
             let nh = if th > sh {
@@ -619,7 +613,7 @@ impl RtaWave12Controller {
         for i in 0..60 {
             let u = i as f32 / 59.0;
             let (raw, _) = sample_log_band(snap, u, 3.0);
-            let target = (raw * gain * scale_factor).clamp(0.02, 1.0);
+            let target = (raw * gain * scale_factor).clamp(0.0, 1.0);
             let s = self.bands_smooth[i];
             let next = if target > s {
                 s + (target - s) * alpha_atk
@@ -653,7 +647,7 @@ impl RtaWave12Controller {
 
         if let Some(mu) = manual_u {
             self.cursor_u = mu.clamp(0.0, 1.0);
-        } else {
+        } else if avg > 1.0e-4 {
             self.cursor_u += (auto_peak_u - self.cursor_u) * slew_alpha;
         }
         self.cursor_u = self.cursor_u.clamp(0.0, 1.0);
@@ -723,7 +717,7 @@ impl RtaWave12Controller {
         for (i, slot) in target_buf.iter_mut().enumerate() {
             let u = i as f32 / 63.0;
             let (raw, _) = sample_log_band(snap, u, 1.6);
-            *slot = (raw * gain).clamp(0.03, 1.0);
+            *slot = (raw * gain).clamp(0.0, 1.0);
         }
 
         // Shallow-water coupled meniscus solver (viscous damping + neighbor tension Laplacian)
@@ -737,12 +731,19 @@ impl RtaWave12Controller {
             let vel = (self.wave_vel[i] + force * dt) * damping.powf(dt * 60.0);
             self.wave_vel[i] = vel.clamp(-8.0, 8.0);
             if !self.hold_toggle {
-                self.wave_height[i] = (self.wave_height[i] + vel * dt).clamp(0.03, 1.0);
+                self.wave_height[i] = (self.wave_height[i] + vel * dt).clamp(0.0, 1.0);
             }
             avg += self.wave_height[i];
             peak_e = peak_e.max(self.wave_height[i]);
         }
         avg /= 64.0;
+        if self.silence_sec > 0.10 {
+            let damp = (-dt / 0.040).exp();
+            crate::displays::controller::damp_slice_f32(&mut self.wave_height, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.wave_vel, damp);
+            avg = self.wave_height.iter().sum::<f32>() / 64.0;
+            peak_e = self.wave_height.iter().copied().fold(0.0_f32, f32::max);
+        }
 
         for i in 0usize..64 {
             let h_l = self.wave_height[i.saturating_sub(1)];
@@ -797,13 +798,14 @@ impl RtaWave12Controller {
         for b in 0..RIDGE_BANDS {
             let u = b as f32 / (RIDGE_BANDS - 1) as f32;
             let (raw, _) = sample_log_band(snap, u, 3.0);
-            let target = (raw * gain).clamp(0.02, 1.0);
+            let target = (raw * gain).clamp(0.0, 1.0);
             self.bands_smooth[b] += (target - self.bands_smooth[b]) * alpha;
             avg += self.bands_smooth[b];
         }
         avg /= RIDGE_BANDS as f32;
 
-        if !self.hold_toggle {
+        let ridge_silent = crate::displays::controller::is_snapshot_silent(snap) && avg < 1.0e-4;
+        if !self.hold_toggle && !ridge_silent {
             // Advance ring buffer smoothly at slice_speed (~1 slice every 32 ms at 1.25x)
             let interval = (0.040 / self.slice_speed.clamp(0.25, 3.0)).clamp(0.012, 0.18);
             self.ridge_accum += dt;
@@ -816,7 +818,11 @@ impl RtaWave12Controller {
                 self.ridge_ring[head_base + b] = self.bands_smooth[b];
             }
         }
-        let slice_phase = (self.ridge_accum * self.slice_speed / 0.040).clamp(0.0, 0.99);
+        let slice_phase = if ridge_silent {
+            0.0
+        } else {
+            (self.ridge_accum * self.slice_speed / 0.040).clamp(0.0, 0.99)
+        };
 
         // Pack ordered front-to-back [s=0 newest .. s=27 oldest]
         for s in 0..RIDGE_SLICES {
@@ -875,7 +881,26 @@ impl DisplayController for RtaWave12Controller {
         dt_sec: f32,
     ) {
         let dt = dt_sec.clamp(0.001, 0.1);
-        self.time_sec += dt;
+        let _t_scale = 1.0 - ((self.silence_sec - 0.08) / 0.18).clamp(0.0, 1.0);
+        self.time_sec += dt * _t_scale;
+        if crate::displays::controller::is_snapshot_silent(snap) {
+            self.silence_sec += dt;
+        } else {
+            self.silence_sec = 0.0;
+        }
+        if self.silence_sec > 0.10 {
+            let damp = (-dt / 0.040).exp();
+            crate::displays::controller::damp_slice_f32(&mut self.bands_smooth, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.bands_aux, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.bands_peak, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.peak_timers, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.prev_mid, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.wave_vel, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.wave_height, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.ridge_ring, damp);
+            self.cursor_lv *= damp;
+            if self.cursor_lv < 1.0e-4 { self.cursor_lv = 0.0; }
+        }
 
         let u = match self.kind {
             HardwareDisplayKind::RtaHorizonLine => self.update_horizon_line(dt, snap),
@@ -909,6 +934,43 @@ impl DisplayController for RtaWave12Controller {
 
     fn display_view(&self) -> &wgpu::TextureView {
         &self.view
+    }
+
+    fn ensure_resolution(&mut self, device: &wgpu::Device, width: u32, height: u32) -> i64 {
+        let w = width.max(320);
+        let h = height.max(200);
+        if self.width == w && self.height == h {
+            return 0;
+        }
+        let old_bytes = (self.width as u64) * (self.height as u64) * 8;
+        let (tex, view, new_bytes) =
+            crate::displays::controller::create_display_target(device, "sonora_wave12_native", w, h);
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("sonora_wave12_native_bg"),
+            layout: &self.bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: self.uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: self.bands_buf.as_entire_binding(),
+                },
+            ],
+        });
+        self._tex = tex;
+        self.view = view;
+        self.bind_group = bg;
+        self.width = w;
+        self.height = h;
+        let delta = new_bytes as i64 - old_bytes as i64;
+        self.vram_bytes = (self.vram_bytes as i64 + delta).max(0) as u64;
+        delta
     }
 
     fn active_vram_bytes(&self) -> u64 {

@@ -124,10 +124,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let c_sheet_b = eval_caustic_sheet(p_caus * 1.65 + vec2<f32>(2.4, 1.1), -t_sec * (0.9 + 0.4 * air_e));
 
         let bi_a = clamp(i32(floor((ux - x_start) / slot_w)), 0, N_BANDS - 1);
-        let local_e = clamp(safe_fin(band_buf[bi_a].x), 0.05, 1.0);
+        let local_e = clamp(safe_fin(band_buf[bi_a].x), 0.0, 1.0);
         let band_e = 0.25 * bass_e + 0.25 * mid_e + 0.20 * air_e + 0.30 * local_e;
         let throw_fade = exp(-apron_t * (2.4 / max(caustic_throw, 0.35))) * (0.48 + 0.62 * band_e);
-        let caustic_val = (c_sheet_a * 0.68 + c_sheet_b * 0.52) * throw_fade * caustic_throw;
+        let caustic_val = (c_sheet_a * 0.68 + c_sheet_b * 0.52) * throw_fade * caustic_throw * smoothstep(0.002, 0.025, band_e);
         col += mix(c_water_tint, vec3<f32>(0.98, 0.99, 1.00), clamp(caustic_val * 0.7, 0.0, 1.0)) * caustic_val * 0.68;
 
         // Subtle reflective meniscus apron lip line at manifold junction
@@ -152,13 +152,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
             let st = band_buf[bi];
             let ax = band_buf[64 + bi];
-            let live_e = clamp(safe_fin(st.x), 0.04, 1.0);
+            let live_e = clamp(safe_fin(st.x), 0.0, 1.0);
             let peak_e = clamp(safe_fin(st.y), live_e, 1.0);
             let ph = safe_fin(ax.x);
             let tr = clamp(safe_fin(ax.w), 0.0, 1.0);
 
             let h_liq = min(live_e * tube_max_h, tube_max_h - 0.02);
-            let y_men = y_floor + max(h_liq, 0.032);
+            let y_men = y_floor + h_liq;
             let y_pk = min(y_floor + peak_e * tube_max_h + 0.008, PLOT_HEADROOM_CAP - 0.004);
 
             // Warm copper base O-ring seat ellipse at bottom of each tube
@@ -179,7 +179,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 col = col * (1.0 - 0.22 * wall_alpha) + glass_tint * ((rim_l * 0.68 + rim_r * 0.52) * 0.78 + fres * 0.26) * depth_atten;
 
                 // Crystal-clear water column with focused swirling conical cavitation plume
-                if (uy <= y_men) {
+                if (live_e > 0.004 && uy <= y_men) {
                     let y_frac = clamp((uy - y_floor) / max(y_men - y_floor, 0.005), 0.0, 1.0);
                     let cone_w = 0.10 + 0.56 * pow(y_frac, 0.82);
                     let swirl_x = dx_norm - sin(y_frac * 15.0 - t_sec * (5.2 + 3.0 * live_e) + ph) * cone_w * 0.42;
@@ -200,18 +200,20 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                     col += (col_fill * (0.72 + 0.38 * live_e) + c_water_tint * (plume_e * 0.78 + bubble * 0.75) + base_cu_glow) * depth_atten;
                 }
 
-                // 3D elliptical silvery concave water meniscus ring + transient capillary ripple
-                let ripple = sin(dx_norm * 6.283 + t_sec * 5.8 + ph) * 0.0022 * (0.35 + tr);
+                // 3D elliptical silvery concave water meniscus ring + transient capillary ripple (signal-gated)
+                let org_e_g = smoothstep(0.002, 0.025, live_e);
+                let org_pk_g = smoothstep(0.002, 0.025, peak_e);
+                let ripple = sin(dx_norm * 6.283 + t_sec * 5.8 + ph) * 0.0022 * (0.35 + tr) * org_e_g;
                 let men_el_y = (uy - (y_men + ripple)) / 0.011;
                 let men_r = length(vec2<f32>(dx_norm * 0.98, men_el_y));
                 let men_ring = exp(-pow(abs(men_r - 0.88), 2.0) * 86.0);
                 let men_cap = exp(-men_r * men_r * 2.4) * 0.30;
-                col += mix(c_water_tint, vec3<f32>(1.00, 1.00, 1.00), 0.72) * (men_ring * 1.48 + men_cap * 0.38) * depth_atten;
+                col += mix(c_water_tint, vec3<f32>(1.00, 1.00, 1.00), 0.72) * (men_ring * 1.48 + men_cap * 0.38) * depth_atten * org_e_g;
 
-                // Subtle peak-hold floating capillary ring
+                // Subtle peak-hold floating capillary ring (only visible when peak is active)
                 let pk_el_y = (uy - y_pk) / 0.007;
                 let pk_ring = exp(-pow(abs(length(vec2<f32>(dx_norm, pk_el_y)) - 0.86), 2.0) * 95.0);
-                col += mix(c_copper, vec3<f32>(0.98, 0.99, 1.00), 0.55) * pk_ring * 0.82 * depth_atten;
+                col += mix(c_copper, vec3<f32>(0.98, 0.99, 1.00), 0.55) * pk_ring * 0.82 * depth_atten * org_pk_g;
             }
         }
     }
@@ -219,7 +221,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // Ghost Reference curve overlay when Ctrl+R active
     if (ghost_on) {
         let g_bi = clamp(i32(floor((ux - x_start) / slot_w)), 0, N_BANDS - 1);
-        let g_y = stage_base_y + clamp(safe_fin(band_buf[g_bi].w), 0.06, 0.96) * tube_max_h;
+        let g_y = stage_base_y + clamp(safe_fin(band_buf[g_bi].w), 0.0, 0.96) * tube_max_h;
         col += vec3<f32>(0.62, 0.94, 1.00) * exp(-abs(uy - g_y) * 145.0) * 0.65;
     }
 

@@ -187,11 +187,20 @@ fn in_epicenter_text(px: i32, py: i32) -> bool {
 
 @compute @workgroup_size(16, 16, 1)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let px = i32(gid.x);
-    let py = i32(gid.y);
-    if (px >= 1024 || py >= 256) {
+    let dims = textureDimensions(t_out);
+    if (gid.x >= dims.x || gid.y >= dims.y) { return; }
+    let _fw = max(f32(dims.x), 1.0);
+    let _fh = max(f32(dims.y), 1.0);
+    let _u_sc = min(_fw / 1024.0, _fh / 256.0);
+    let _fx_log = (f32(gid.x) + 0.5 - 0.5 * _fw) / _u_sc + 512.0;
+    let _fy_log = (f32(gid.y) + 0.5 - 0.5 * _fh) / _u_sc + 128.0;
+    if (_fx_log < 0.0 || _fx_log >= 1024.0 || _fy_log < 0.0 || _fy_log >= 256.0) {
+        let _mg = select(1.0, 0.90, ((gid.x + (gid.y & 2u)) & 3u) == 0u || (gid.y & 3u) == 0u);
+        textureStore(t_out, vec2<i32>(gid.xy), vec4<f32>(vec3<f32>(0.004, 0.008, 0.014) * _mg, 1.0));
         return;
     }
+    let px = i32(floor(_fx_log));
+    let py = i32(floor(_fy_log));
 
     var col = vec3<f32>(0.008, 0.005, 0.006);
 
@@ -291,5 +300,5 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     let safe_col = clamp(max(col, vec3<f32>(0.0)), vec3<f32>(0.0), vec3<f32>(4.0));
     let opt_col = apply_cohort_b_optics(safe_col, gid, textureDimensions(t_out), u_w7.tuning, true, 0);
-    textureStore(t_out, vec2<i32>(px, py), vec4<f32>(opt_col, 1.0));
+    textureStore(t_out, vec2<i32>(i32(gid.x), i32(gid.y)), vec4<f32>(opt_col, 1.0));
 }

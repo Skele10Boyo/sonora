@@ -134,7 +134,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let bi = clamp(bi_exact + k, 0, N_BANDS - 1);
         let st = band_buf[bi];
         let ax = band_buf[64 + bi];
-        let live_e = clamp(safe_fin(st.x), 0.04, 1.0);
+        let live_e = clamp(safe_fin(st.x), 0.0, 1.0);
         let peak_e = clamp(safe_fin(st.y), live_e, 1.0);
         let ph = safe_fin(ax.x);
         let tr = clamp(safe_fin(ax.w), 0.0, 1.0);
@@ -158,13 +158,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         // Vertical spectral bioluminescence: cyan-emerald roots -> chartreuse foxfire -> spore-violet crests
         var bio_col = mix(c_cyan_em, c_chartreuse, smoothstep(0.18, 0.68, y_frac));
         bio_col = mix(bio_col, c_violet, smoothstep(0.72, 0.98, y_frac) * clamp(spore_crest * 0.85, 0.0, 1.0));
-        let pulse = 0.78 + 0.16 * sin(t_sec * 2.4 + ph - uy * 8.0) + 0.24 * tr;
-        vein_accum += bio_col * (vein_core * 1.02 + hypha * 0.68) * pulse * foxfire;
+        let bio_g = smoothstep(0.002, 0.025, max(live_e, tr));
+        let pulse = 0.78 + 0.16 * sin(t_sec * 2.4 + ph - uy * 8.0) * bio_g + 0.24 * tr;
+        vein_accum += bio_col * (vein_core * 1.02 + hypha * 0.68) * pulse * foxfire * bio_g;
 
-        // Pale spore-violet glowing peak-hold tip
+        // Pale spore-violet glowing peak-hold tip (signal-gated)
         let d_pk = abs(uy - peak_top);
         let pk_m = exp(-d_pk * d_pk * 13500.0) * exp(-adx * adx / max(canyon_hw * canyon_hw * 0.62, 1.0e-6));
-        vein_accum += mix(c_violet, vec3<f32>(0.76, 0.80, 1.00), 0.24) * pk_m * (0.98 + 0.42 * fast_tr) * spore_crest;
+        vein_accum += mix(c_violet, vec3<f32>(0.76, 0.80, 1.00), 0.24) * pk_m * (0.98 + 0.42 * fast_tr) * spore_crest * bio_g;
 
         // Inverse-square raking light across adjacent bark fibers
         let l_dir = normalize(vec3<f32>(-sign(dx + 1.0e-5), 0.08, 0.34));

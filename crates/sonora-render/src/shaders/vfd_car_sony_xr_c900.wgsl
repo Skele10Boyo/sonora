@@ -178,7 +178,7 @@ fn draw_es_text(px: f32, py: f32, ox: f32, oy: f32, cell: f32, gap: f32, count: 
     if (cx >= cell * 5.0) { return vec2<f32>(0.0); }
     let fx = fract(cx / cell);
     let fy = fract(ly / cell);
-    let in_dot = select(0.0, 1.0, fx > 0.14 && fx < 0.86 && fy > 0.14 && fy < 0.86);
+    let in_dot = 1.0 - smoothstep(0.32, 0.52, length(vec2<f32>(fx - 0.5, fy - 0.5)));
     var ch = 32u;
     if (kind == 0) {
         // Upper XR-C900 strip: "MOBILE ES · XR-C900 · OPT 48kHz" (31)
@@ -213,8 +213,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let dims = textureDimensions(t_out);
     if (gid.x >= dims.x || gid.y >= dims.y) { return; }
 
-    let px = f32(gid.x);
-    let py = f32(gid.y);
+    let _fw = max(f32(dims.x), 1.0);
+    let _fh = max(f32(dims.y), 1.0);
+    let _u_sc = min(_fw / 1024.0, _fh / 384.0);
+    let px = (f32(gid.x) + 0.5 - 0.5 * _fw) / _u_sc + 512.0;
+    let py = (f32(gid.y) + 0.5 - 0.5 * _fh) / _u_sc + 192.0;
+    if (px < 0.0 || px >= 1024.0 || py < 0.0 || py >= 384.0) {
+        let _mg = select(1.0, 0.92, ((gid.x + (gid.y & 2u)) & 3u) == 0u || (gid.y & 3u) == 0u);
+        textureStore(t_out, vec2<i32>(gid.xy), vec4<f32>(vec3<f32>(0.003, 0.006, 0.009) * _mg, 1.0));
+        return;
+    }
 
     // Amber-gold & emerald Sony Mobile ES signature palette
     let amber = vec3<f32>(1.000, 0.722, 0.220);      // #ffb838
@@ -330,7 +338,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let lx = px - rx0;
         let bi = i32(clamp(floor(lx / pitch), 0.0, 19.0));
         let bx = fract(lx / pitch);
-        let lv = clamp(read32(u_oel.levels_32, bi), 0.05, 0.98);
+        let lv = clamp(read32(u_oel.levels_32, bi), 0.0, 0.98);
         let pk = clamp(max(read32(u_oel.peaks_32, bi), lv), lv, 1.0);
 
         let ny = (bot_y - ly) / (bot_y - top_y);
@@ -339,7 +347,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let seg_thr = (floor(ny * segs) + 0.5) / segs;
 
         if (bx > 0.14 && bx < 0.84 && seg_f > 0.18 && seg_f < 0.84) {
-            let is_peak = abs(seg_thr - pk) < (0.55 / segs);
+            let is_peak = (pk > 0.004) && abs(seg_thr - pk) < (0.55 / segs);
             if (is_peak) {
                 col = amber * 3.10 * mesh_mask;
             } else if (seg_thr <= lv) {

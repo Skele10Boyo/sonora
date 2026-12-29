@@ -462,6 +462,7 @@ impl MasteringWave10Pipelines {
             buf_a,
             buf_b,
             vram_bytes,
+            silence_sec: 0.0,
             master_volume_norm: 0.72,
             dsp_bypass: true,
             dbfb_active: false,
@@ -506,6 +507,77 @@ impl MasteringWave10Pipelines {
             rta_tilt_db: 3.0,
             bounce_energy: 0.0,
         }
+    }
+
+    pub fn resize_runtime(
+        &self,
+        device: &wgpu::Device,
+        rt: &mut MasteringWave10Runtime,
+        width: u32,
+        height: u32,
+    ) -> i64 {
+        let w = width.max(320);
+        let h = height.max(200);
+        if rt.width == w && rt.height == h {
+            return 0;
+        }
+        let old_bytes = (rt.width as u64) * (rt.height as u64) * 8;
+        let (tex, view, new_bytes) =
+            crate::displays::controller::create_display_target(device, "sonora_w10_native", w, h);
+        let bgl = match rt.kind {
+            HardwareDisplayKind::MasteringLoudnessRadar => &self.bgl_radar,
+            HardwareDisplayKind::MasteringLogSpectrogram => &self.bgl_spec,
+            HardwareDisplayKind::MasteringMsVectorscope => &self.bgl_vec,
+            HardwareDisplayKind::MasteringMultibandCorrelometer => &self.bgl_corr,
+            _ => &self.bgl_tonn,
+        };
+        if let (Some(ref ta), Some(ref tb)) = (&rt.ph_tex_a, &rt.ph_tex_b) {
+            let va = ta.create_view(&wgpu::TextureViewDescriptor::default());
+            let vb = tb.create_view(&wgpu::TextureViewDescriptor::default());
+            rt.bg_a = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("sonora_w10_vec_bg_a_native"),
+                layout: bgl,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
+                    wgpu::BindGroupEntry { binding: 1, resource: rt.uniform_buf.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&va) },
+                    wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&vb) },
+                    wgpu::BindGroupEntry { binding: 4, resource: rt.buf_a.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 5, resource: rt.buf_b.as_entire_binding() },
+                ],
+            });
+            rt.bg_b = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("sonora_w10_vec_bg_b_native"),
+                layout: bgl,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
+                    wgpu::BindGroupEntry { binding: 1, resource: rt.uniform_buf.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&vb) },
+                    wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&va) },
+                    wgpu::BindGroupEntry { binding: 4, resource: rt.buf_a.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 5, resource: rt.buf_b.as_entire_binding() },
+                ],
+            }));
+        } else {
+            rt.bg_a = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("sonora_w10_bg_native"),
+                layout: bgl,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
+                    wgpu::BindGroupEntry { binding: 1, resource: rt.uniform_buf.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 2, resource: rt.buf_a.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 3, resource: rt.buf_b.as_entire_binding() },
+                ],
+            });
+            rt.bg_b = None;
+        }
+        rt._tex = tex;
+        rt.view = view;
+        rt.width = w;
+        rt.height = h;
+        let delta = new_bytes as i64 - old_bytes as i64;
+        rt.vram_bytes = (rt.vram_bytes as i64 + delta).max(0) as u64;
+        delta
     }
 
     pub fn update_and_dispatch(
@@ -636,6 +708,7 @@ pub struct MasteringWave10Runtime {
     pub tuning: [f32; 3],
     pub rta_tilt_db: f32,
     pub bounce_energy: f32,
+    silence_sec: f32,
 }
 
 impl MasteringWave10Runtime {
@@ -763,7 +836,37 @@ impl MasteringWave10Runtime {
         dt_sec: f32,
     ) -> MasteringWave10Uniform {
         let dt = fin0(dt_sec).clamp(0.001, 0.1);
-        self.anim_time_sec += dt;
+        if crate::displays::controller::is_snapshot_silent(snap) {
+            self.silence_sec += dt;
+        } else {
+            self.silence_sec = 0.0;
+        }
+        if self.silence_sec > 0.10 {
+            let damp = (-dt / 0.040).exp();
+            for slot in &mut self.radar_ring {
+                crate::displays::controller::damp_slice_f32(slot, damp);
+            }
+            crate::displays::controller::damp_slice_f32(&mut self.radar_rta, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.radar_rta_peak, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.spec_wf, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.spec_rta, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.spec_rta_peak, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.ms_mid, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.ms_side, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.ms_mid_peak, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.ms_side_peak, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.corr_amp, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.corr_peak, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.corr_hist, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.chroma_smooth, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.chroma_peak, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.cqt_smooth, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.cqt_peak, damp);
+            self.bounce_energy *= damp;
+            if self.bounce_energy < 1.0e-4 { self.bounce_energy = 0.0; }
+        }
+        let _t_scale = 1.0 - ((self.silence_sec - 0.08) / 0.18).clamp(0.0, 1.0);
+        self.anim_time_sec += dt * _t_scale;
         let has_signal = snap.bands_64_mid.iter().any(|&v| fin0(v) > 0.02);
         let tilt_delta_db = self.rta_tilt_db - 3.0;
         let tilt_gain = |u01: f32| -> f32 {
@@ -789,25 +892,22 @@ impl MasteringWave10Runtime {
         match self.kind {
             HardwareDisplayKind::MasteringLoudnessRadar => {
                 // Normalize LUFS (-36..+9 LU around -14 LUFS -> 0.62)
-                let mom = fin0(snap.momentary_lufs).clamp(-70.0, 9.0);
-                let st = fin0(snap.short_term_lufs).clamp(-70.0, 9.0);
-                let int_l = fin0(snap.integrated_lufs).clamp(-70.0, 9.0);
-                let lra = fin0(snap.lra_lu).clamp(0.0, 30.0);
-                let tp = fin0(snap.true_peak_dbfs).clamp(-70.0, 6.0);
+                let silent_rest = self.silence_sec > 0.45;
+                let mom = if silent_rest { -70.0 } else { fin0(snap.momentary_lufs).clamp(-70.0, 9.0) };
+                let st = if silent_rest { -70.0 } else { fin0(snap.short_term_lufs).clamp(-70.0, 9.0) };
+                let int_l = if silent_rest { -70.0 } else { fin0(snap.integrated_lufs).clamp(-70.0, 9.0) };
+                let lra = if silent_rest { 0.0 } else { fin0(snap.lra_lu).clamp(0.0, 30.0) };
+                let tp = if silent_rest { -70.0 } else { fin0(snap.true_peak_dbfs).clamp(-70.0, 6.0) };
 
-                let st_n = ((st + 42.0) / 45.0).clamp(0.04, 0.98);
-                let mom_n = ((mom + 42.0) / 45.0).clamp(0.04, 0.98);
-                if !self.radar_seeded && has_signal {
-                    for i in 0..RADAR_SECTORS {
-                        let ph = i as f32 * 0.19;
-                        let s_hist = (st_n + 0.09 * ph.sin() + 0.05 * (ph * 2.3).cos()).clamp(0.14, 0.90);
-                        let m_hist = (mom_n + 0.11 * (ph * 1.7).sin()).clamp(0.14, 0.94);
-                        self.radar_ring[i] = [s_hist, m_hist];
-                    }
-                    self.radar_head = 0;
+                let st_n = ((st + 42.0) / 45.0).clamp(0.0, 0.98);
+                let mom_n = ((mom + 42.0) / 45.0).clamp(0.0, 0.98);
+                self.radar_head = (self.radar_head + 1) % RADAR_SECTORS;
+                if self.silence_sec > 0.10 {
+                    self.radar_ring[self.radar_head] = [0.0, 0.0];
+                } else if !self.radar_seeded && has_signal {
+                    self.radar_ring[self.radar_head] = [st_n, mom_n];
                     self.radar_seeded = true;
                 } else {
-                    self.radar_head = (self.radar_head + 1) % RADAR_SECTORS;
                     self.radar_ring[self.radar_head] = [st_n, mom_n];
                 }
                 queue.write_buffer(&self.buf_a, 0, bytemuck::cast_slice(&self.radar_ring));
@@ -817,7 +917,7 @@ impl MasteringWave10Runtime {
                     let freq = 20.0 * (1000.0_f32).powf((b as f32 + 0.5) / RADAR_RTA_BANDS as f32);
                     let kw = k_weight_gain(freq);
                     let i0 = (b * 64) / RADAR_RTA_BANDS;
-                    let lv = (fin0(snap.bands_64_mid[i0.min(63)]) * kw * tilt_gain(b as f32 / (RADAR_RTA_BANDS - 1) as f32)).clamp(0.02, 0.98);
+                    let lv = (fin0(snap.bands_64_mid[i0.min(63)]) * kw * tilt_gain(b as f32 / (RADAR_RTA_BANDS - 1) as f32)).clamp(0.0, 0.98);
                     self.radar_rta[b] = self.radar_rta[b] * 0.45 + lv * 0.55;
                     if self.radar_rta[b] >= self.radar_rta_peak[b] {
                         self.radar_rta_peak[b] = self.radar_rta[b];
@@ -954,7 +1054,7 @@ impl MasteringWave10Runtime {
                 MasteringWave10Uniform {
                     params_a: [
                         fin0(self.scope_gain),
-                        fin0(self.scope_persist),
+                        if self.silence_sec > 0.45 { 0.0 } else if self.silence_sec > 0.10 { fin0(self.scope_persist).min(0.68) } else { fin0(self.scope_persist) },
                         if self.dbfb_active { 1.0 } else { 0.0 },
                         if self.surround_active { 1.0 } else { 0.0 },
                     ],
@@ -1005,7 +1105,7 @@ impl MasteringWave10Runtime {
                 let h_base = self.corr_head * CORR_BANDS;
 
                 for b in 0..CORR_BANDS {
-                    let rk = fin0(snap.phase_corr_8[b]).clamp(-1.0, 1.0);
+                    let rk = if self.silence_sec > 0.10 { 0.0 } else { fin0(snap.phase_corr_8[b]).clamp(-1.0, 1.0) };
                     if rk < worst_r { worst_r = rk; }
                     sum_r += rk;
                     self.corr_hist[h_base + b] = rk;
@@ -1014,7 +1114,7 @@ impl MasteringWave10Runtime {
                     for i in lo..=hi {
                         pk_a = pk_a.max(fin0(snap.bands_64_mid[i]));
                     }
-                    let trimmed = (pk_a * tilt_gain(b as f32 / (CORR_BANDS - 1) as f32) * (0.55 + self.corr_trims[b] * 0.90)).clamp(0.03, 0.98);
+                    let trimmed = (pk_a * tilt_gain(b as f32 / (CORR_BANDS - 1) as f32) * (0.55 + self.corr_trims[b] * 0.90)).clamp(0.0, 0.98);
                     self.corr_amp[b] = self.corr_amp[b] * 0.42 + trimmed * 0.58;
                     self.corr_peak[b] = self.corr_amp[b].max(self.corr_peak[b] - 0.25 * dt);
                     band_packed[b] = [rk, self.corr_amp[b], self.corr_peak[b], self.corr_trims[b]];
@@ -1022,7 +1122,8 @@ impl MasteringWave10Runtime {
                 queue.write_buffer(&self.buf_a, 0, bytemuck::cast_slice(&band_packed));
                 queue.write_buffer(&self.buf_b, 0, bytemuck::cast_slice(&self.corr_hist));
 
-                let avg_r = (sum_r / 8.0).clamp(-1.0, 1.0);
+                let avg_r = if self.silence_sec > 0.45 { 0.0 } else { (sum_r / 8.0).clamp(-1.0, 1.0) };
+                if self.silence_sec > 0.45 { worst_r = 0.0; }
                 let cancel = worst_r < -0.10;
                 MasteringWave10Uniform {
                     params_a: [

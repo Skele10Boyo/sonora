@@ -357,7 +357,7 @@ impl DisplayProvider for NdspWave15Provider {
         for i in 0..BANDS_64 {
             let u = i as f32 / (BANDS_64 - 1) as f32;
             let hz = 20.0 * 1000.0_f32.powf(u);
-            let norm_spl = |db: f32| (db / 118.0).clamp(0.02, 0.99);
+            let norm_spl = |db: f32| (db / 118.0).clamp(0.0, 0.99);
             iso_contours_a[i] = [
                 norm_spl(iso226_spl_for_phon(hz, 20.0)),
                 norm_spl(iso226_spl_for_phon(hz, 40.0)),
@@ -377,6 +377,7 @@ impl DisplayProvider for NdspWave15Provider {
             kind,
             width: w,
             height: h,
+            bgl: self.bgl.clone(),
             pipeline: self.pipeline_for(kind),
             _tex: tex,
             view,
@@ -385,6 +386,7 @@ impl DisplayProvider for NdspWave15Provider {
             bind_group,
             vram_bytes,
             time_sec: 0.0,
+            silence_sec: 0.0,
             master_volume_norm: 0.72,
             hold_toggle: false,
             mode_toggle: false,
@@ -436,6 +438,7 @@ pub struct NdspWave15Controller {
     kind: HardwareDisplayKind,
     width: u32,
     height: u32,
+    bgl: wgpu::BindGroupLayout,
     pipeline: wgpu::ComputePipeline,
     _tex: wgpu::Texture,
     view: wgpu::TextureView,
@@ -444,6 +447,7 @@ pub struct NdspWave15Controller {
     bind_group: wgpu::BindGroup,
     vram_bytes: u64,
     time_sec: f32,
+    silence_sec: f32,
     master_volume_norm: f32,
     hold_toggle: bool,
     mode_toggle: bool,
@@ -559,10 +563,10 @@ impl NdspWave15Controller {
 
         let avg = (total_e / BANDS_64 as f32).clamp(0.0, 1.0);
         let envs = [
-            (stem_sum[0] / 12.0).clamp(0.02, 0.95),
-            (stem_sum[1] / 11.0).clamp(0.02, 0.95),
-            (stem_sum[2] / 14.0).clamp(0.02, 0.95),
-            (stem_sum[3] / 11.0).clamp(0.02, 0.95),
+            (stem_sum[0] / 12.0).clamp(0.0, 0.95),
+            (stem_sum[1] / 11.0).clamp(0.0, 0.95),
+            (stem_sum[2] / 14.0).clamp(0.0, 0.95),
+            (stem_sum[3] / 11.0).clamp(0.0, 0.95),
         ];
         let mut onsets = [0.0_f32; 4];
         for k in 0..4 {
@@ -570,7 +574,8 @@ impl NdspWave15Controller {
             onsets[k] = if delta > 0.045 { (delta * 9.0).clamp(0.0, 1.0) } else { 0.0 };
             self.prev_stem_env[k] = envs[k];
         }
-        if !self.hold_toggle {
+        let stems_silent = crate::displays::controller::is_snapshot_silent(snap) && avg < 1.0e-4;
+        if !self.hold_toggle && !stems_silent {
             let advance = if self.stem_scroll_speed > 1.35 { 2 } else { 1 };
             for _ in 0..advance {
                 self.stem_cursor = (self.stem_cursor + 1) % HIST_LEN;
@@ -604,7 +609,7 @@ impl NdspWave15Controller {
             ],
             params_b: [
                 self.time_sec,
-                (self.stem_cursor as f32) / (HIST_LEN as f32),
+                if stems_silent { 0.0 } else { (self.stem_cursor as f32) / (HIST_LEN as f32) },
                 avg,
                 onsets[1],
             ],
@@ -744,7 +749,9 @@ impl NdspWave15Controller {
                 best_hz = f0;
             }
         }
-        if !self.hold_toggle && best_score > 0.08 {
+        if self.silence_sec > 0.45 && avg < 1.0e-4 {
+            self.tracked_f0_hz = 220.0;
+        } else if !self.hold_toggle && best_score > 0.08 {
             self.tracked_f0_hz += (best_hz - self.tracked_f0_hz) * (1.0 - (-dt / 0.09).exp());
         }
         let f0 = self.tracked_f0_hz.clamp(40.0, 800.0);
@@ -765,7 +772,7 @@ impl NdspWave15Controller {
             let amp = if u_log >= 0.0 && u_log <= 1.0 {
                 let bi = (u_log * (FINE_BINS - 1) as f32).round() as usize;
                 let (_, cqt_h, _) = sample_cqt_hpss(snap, nhz);
-                (self.smooth_a[bi.min(FINE_BINS - 1)].max(cqt_h * gain)).clamp(0.02, 1.0)
+                (self.smooth_a[bi.min(FINE_BINS - 1)].max(cqt_h * gain)).clamp(0.0, 1.0)
             } else {
                 0.0
             };
@@ -826,20 +833,24 @@ impl NdspWave15Controller {
         for bi in 0..BANDS_64 {
             let u = bi as f32 / (BANDS_64 - 1) as f32;
             let (hz, mid, side) = sample_log_mid_side(snap, u);
-            let raw_lin = ((mid * 0.85 + side * 0.25) * gain).clamp(1.0e-4, 1.8);
-            // Map normalized audio energy around calibrated listening SPL (0 dBFS ~ 98 dB SPL)
-            let spl_db = (96.0 + 20.0 * raw_lin.log10()).clamp(10.0, 114.0);
-            let raw_norm = (spl_db / 118.0).clamp(0.02, 0.99);
-
-            let ref85 = iso226_spl_for_phon(hz, 85.0);
-            let excess = ((spl_db - ref85) / 14.0).clamp(0.0, 1.0);
-            if spl_db >= ref85 {
-                excess_cnt += 1;
-            }
-            // Approximate perceived Phon height relative to 1 kHz curve sensitivity
-            let ref80 = iso226_spl_for_phon(hz, 80.0);
-            let est_phon = (80.0 + (spl_db - ref80)).clamp(10.0, 110.0);
-            let phon_norm = ((est_phon) / 118.0).clamp(0.02, 0.99);
+            let (spl_db, raw_norm, excess, est_phon, phon_norm) = if mid + side < 1.0e-4 {
+                (0.0, 0.0, 0.0, 0.0, 0.0)
+            } else {
+                let raw_lin = ((mid * 0.85 + side * 0.25) * gain).clamp(1.0e-4, 1.8);
+                // Map normalized audio energy around calibrated listening SPL (0 dBFS ~ 98 dB SPL)
+                let s_db = (96.0 + 20.0 * raw_lin.log10()).clamp(10.0, 114.0);
+                let r_norm = (s_db / 118.0).clamp(0.0, 0.99);
+                let ref85 = iso226_spl_for_phon(hz, 85.0);
+                let exc = ((s_db - ref85) / 14.0).clamp(0.0, 1.0);
+                if s_db >= ref85 {
+                    excess_cnt += 1;
+                }
+                let ref80 = iso226_spl_for_phon(hz, 80.0);
+                let e_phon = (80.0 + (s_db - ref80)).clamp(10.0, 110.0);
+                let p_norm = (e_phon / 118.0).clamp(0.0, 0.99);
+                (s_db, r_norm, exc, e_phon, p_norm)
+            };
+            let _ = spl_db;
             if est_phon > max_phon {
                 max_phon = est_phon;
             }
@@ -862,7 +873,7 @@ impl NdspWave15Controller {
         }
         avg /= BANDS_64 as f32;
 
-        let lufs = sanitize_signed_zero(snap.momentary_lufs);
+        let lufs = if self.silence_sec > 0.45 { -70.0 } else { sanitize_signed_zero(snap.momentary_lufs) };
         let fatigue_t = (excess_cnt as f32 / 24.0).clamp(0.0, 1.0);
         self.last_bounce = DiegeticBounceLight {
             pos_radius: [0.0, 0.018, 0.092, 0.24],
@@ -921,7 +932,7 @@ impl NdspWave15Controller {
             } else {
                 0.02
             };
-            let raw_sus = (energy * 0.62 + cqt_h * 0.45).clamp(0.02, 1.0);
+            let raw_sus = (energy * 0.62 + cqt_h * 0.45).clamp(0.0, 1.0);
 
             self.smooth_a[bi] += (raw_atk - self.smooth_a[bi]) * if raw_atk > self.smooth_a[bi] { atk_fast } else { atk_dec };
             self.smooth_b[bi] += (raw_sus - self.smooth_b[bi]) * if raw_sus > self.smooth_b[bi] { sus_atk } else { sus_dec };
@@ -1012,7 +1023,30 @@ impl DisplayController for NdspWave15Controller {
         dt_sec: f32,
     ) {
         let dt = dt_sec.clamp(0.001, 0.1);
-        self.time_sec += dt;
+        let _t_scale = 1.0 - ((self.silence_sec - 0.08) / 0.18).clamp(0.0, 1.0);
+        self.time_sec += dt * _t_scale;
+        if crate::displays::controller::is_snapshot_silent(snap) {
+            self.silence_sec += dt;
+        } else {
+            self.silence_sec = 0.0;
+        }
+        if self.silence_sec > 0.10 {
+            let damp = (-dt / 0.040).exp();
+            for row in &mut self.stem_hist { crate::displays::controller::damp_slice_f32(row, damp); }
+            for row in &mut self.stem_onsets { crate::displays::controller::damp_slice_f32(row, damp); }
+            crate::displays::controller::damp_slice_f32(&mut self.prev_stem_env, damp);
+            for row in &mut self.wf_slices { crate::displays::controller::damp_slice_f32(row, damp); }
+            for row in &mut self.tr_hist { crate::displays::controller::damp_slice_f32(row, damp); }
+            crate::displays::controller::damp_slice_f32(&mut self.prev_bands, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.smooth_a, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.smooth_b, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.peak_a, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.peak_b, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.timer_a, damp);
+            crate::displays::controller::damp_slice_f32(&mut self.timer_b, damp);
+            self.tracked_f0_hz *= damp;
+            if self.tracked_f0_hz < 1.0e-4 { self.tracked_f0_hz = 0.0; }
+        }
 
         let u = match self.kind {
             HardwareDisplayKind::NdspStems => self.update_stems(dt, snap),
@@ -1038,6 +1072,43 @@ impl DisplayController for NdspWave15Controller {
 
     fn display_view(&self) -> &wgpu::TextureView {
         &self.view
+    }
+
+    fn ensure_resolution(&mut self, device: &wgpu::Device, width: u32, height: u32) -> i64 {
+        let w = width.max(320);
+        let h = height.max(200);
+        if self.width == w && self.height == h {
+            return 0;
+        }
+        let old_bytes = (self.width as u64) * (self.height as u64) * 8;
+        let (tex, view, new_bytes) =
+            crate::displays::controller::create_display_target(device, "sonora_wave15_native", w, h);
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("sonora_wave15_native_bg"),
+            layout: &self.bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: self.uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: self.data_buf.as_entire_binding(),
+                },
+            ],
+        });
+        self._tex = tex;
+        self.view = view;
+        self.bind_group = bg;
+        self.width = w;
+        self.height = h;
+        let delta = new_bytes as i64 - old_bytes as i64;
+        self.vram_bytes = (self.vram_bytes as i64 + delta).max(0) as u64;
+        delta
     }
 
     fn active_vram_bytes(&self) -> u64 {

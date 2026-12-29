@@ -253,10 +253,18 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let dims = textureDimensions(t_out);
     if (gid.x >= dims.x || gid.y >= dims.y) { return; }
 
-    let px = f32(gid.x);
-    let py = f32(gid.y);
-    let w = f32(dims.x); // 1280
-    let h = f32(dims.y); // 512
+    let _fw = max(f32(dims.x), 1.0);
+    let _fh = max(f32(dims.y), 1.0);
+    let _u_sc = min(_fw / 1280.0, _fh / 512.0);
+    let px = (f32(gid.x) + 0.5 - 0.5 * _fw) / _u_sc + 640.0;
+    let py = (f32(gid.y) + 0.5 - 0.5 * _fh) / _u_sc + 256.0;
+    if (px < 0.0 || px >= 1280.0 || py < 0.0 || py >= 512.0) {
+        let _mg = select(1.0, 0.92, ((gid.x + (gid.y & 2u)) & 3u) == 0u || (gid.y & 3u) == 0u);
+        textureStore(t_out, vec2<i32>(gid.xy), vec4<f32>(vec3<f32>(0.003, 0.006, 0.009) * _mg, 1.0));
+        return;
+    }
+    let w = 1280.0;
+    let h = 512.0;
 
     let bg = vec3<f32>(0.012, 0.016, 0.024);
     let bar_bg = vec3<f32>(0.020, 0.027, 0.038);
