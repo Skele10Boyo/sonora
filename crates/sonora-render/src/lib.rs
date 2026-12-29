@@ -30,15 +30,17 @@ pub use glb_scene::{
     eval_anisotropic_ggx_safe, eval_mgf2_thin_film_fresnel, eval_power_on_ceremony, CameraUniform,
     CeremonySample, GlbScene, InstanceData, NodeInstanceRecord, PbrSharedPipeline,
     StageOpticsState, VertexPbr, CEREMONY_DURATION_SEC, CEREMONY_FILAMENT_END_SEC,
-    CEREMONY_RELAY_LOCK_SEC,
+    CEREMONY_RELAY_LOCK_SEC, EXPLODE_TIER0_CHASSIS_M, EXPLODE_TIER1_DISPLAY_M,
+    EXPLODE_TIER2_CONTROLS_M, EXPLODE_TIER3_GLASS_M,
 };
 pub use ibl::StudioIblResources;
 pub use minimeters::{MiniMetersPipeline, MiniMetersRuntime, MM_TEX_H, MM_TEX_W};
 pub use picking::{
     apply_magnetic_center_detent, classify_control_name, classify_control_widget_kind,
     control_default_norm, control_is_bipolar, format_control_callout, project_control_anchor,
-    ray_aabb_hit, ray_intersect_controls, ControlAction, ControlSpringReset, ControlWidgetKind,
-    HitControl, InteractiveControl, MAGNETIC_CENTER_DETENT_RADIUS,
+    project_control_anchor_offset, project_watchmaker_tier_anchors, ray_aabb_hit,
+    ray_intersect_controls, ray_intersect_controls_offset, ControlAction, ControlSpringReset,
+    ControlWidgetKind, HitControl, InteractiveControl, MAGNETIC_CENTER_DETENT_RADIUS,
 };
 pub use post::{verify_ieee754_hdr_sanitize_gpu, PostChain, PostTargets};
 pub use quality::{

@@ -1,8 +1,8 @@
 use sonora_audio::{DspCommandHandle, EqBandCommand, SonoraAudioRuntime, SynthSignalMode};
 use sonora_core::{
-    AudioFrameSnapshot, DspChainState, EqChannel, GlobalCommand, GlobalShortcutRouter, KeyEvent,
-    PresetMetadata, PresetParamValue, SoundfieldVenue, StudioPlinthProfile, TripodOrbitCamera,
-    SEQ_7_TO_ISO_10_IDX,
+    AcousticDvrRing, AudioFrameSnapshot, DspChainState, EqChannel, GhostReferenceState,
+    GlobalCommand, GlobalShortcutRouter, KeyEvent, PresetMetadata, PresetParamValue,
+    SoundfieldVenue, StudioPlinthProfile, TripodOrbitCamera, SEQ_7_TO_ISO_10_IDX,
 };
 use sonora_presets::PRESET_CATALOG;
 use sonora_render::{ControlAction, HeadlessRenderContext, SonoraRenderer};
@@ -56,6 +56,9 @@ pub struct SonoraApp {
     pub eq_cursor_channel: EqChannel,
     pub studio_plinth: StudioPlinthProfile,
     pub active_param_values: Vec<(&'static str, PresetParamValue)>,
+    pub dvr: AcousticDvrRing,
+    pub ghost_ref: GhostReferenceState,
+    pub exploded_view: bool,
     last_snapshot: AudioFrameSnapshot,
     dbfb_toggle: bool,
 }
@@ -101,6 +104,9 @@ impl SonoraApp {
             eq_cursor_channel: EqChannel::StereoLinked,
             studio_plinth: StudioPlinthProfile::ObsidianSlate,
             active_param_values,
+            dvr: AcousticDvrRing::new(),
+            ghost_ref: GhostReferenceState::new(),
+            exploded_view: false,
             last_snapshot: AudioFrameSnapshot::default(),
             dbfb_toggle: false,
         }
@@ -180,8 +186,37 @@ impl SonoraApp {
                 self.studio_plinth = self.studio_plinth.cycle_next();
                 self.ui_state.studio_plinth = self.studio_plinth;
             }
+            GlobalCommand::CycleGhostReference => {
+                self.ghost_ref.cycle_mode(Some(&self.last_snapshot));
+                self.ui_state.ghost_ref = self.ghost_ref.evaluate(&self.last_snapshot);
+            }
+            GlobalCommand::CaptureGhostReference => {
+                let _ = self.ghost_ref.capture_rolling_or_snapshot(&self.last_snapshot);
+                self.ui_state.ghost_ref = self.ghost_ref.evaluate(&self.last_snapshot);
+            }
         }
         Some(cmd)
+    }
+
+    pub fn toggle_dvr_freeze(&mut self) {
+        self.dvr.toggle_freeze();
+        self.ui_state.dvr = self.dvr.timeline_view(self.ui_state.dvr.hover_datum_zone);
+    }
+
+    pub fn step_dvr(&mut self, delta_frames: isize) {
+        self.dvr.step_chronological(delta_frames);
+        self.ui_state.dvr = self.dvr.timeline_view(self.ui_state.dvr.hover_datum_zone);
+    }
+
+    pub fn resume_dvr_live(&mut self) {
+        self.dvr.resume_live();
+        self.ui_state.dvr = self.dvr.timeline_view(self.ui_state.dvr.hover_datum_zone);
+    }
+
+    pub fn toggle_exploded_view(&mut self) -> bool {
+        self.exploded_view = !self.exploded_view;
+        self.ui_state.explode_t = if self.exploded_view { 1.0 } else { 0.0 };
+        self.exploded_view
     }
 
     /// Applies an interactive 3D `.glb` control hit directly to `DspCommandHandle`.
@@ -504,10 +539,19 @@ impl SonoraApp {
         self.ui_state.dsp_bypass = cmd.is_dsp_bypassed();
     }
 
-    /// Pulls the latest wait-free `AudioFrameSnapshot` and uploads it to GPU Group 0 every frame.
+    /// Pulls the latest wait-free `AudioFrameSnapshot`, routes it through the 60s DVR ring and
+    /// Ghost Reference DNA comparator, and uploads the active (live or scrubbed) frame to GPU Group 0.
     pub fn tick_frame(&mut self) -> &AudioFrameSnapshot {
-        self.last_snapshot = self.audio.read_snapshot().clone();
+        let live_snap = self.audio.read_snapshot().clone();
+        if self.dvr.is_live() {
+            self.ghost_ref.ingest_live_snapshot(&live_snap);
+        }
+        let active = self.dvr.ingest_frame(&live_snap).clone();
+        self.last_snapshot = active;
         self.ui_state.dsp_bypass = self.dsp_command().is_dsp_bypassed();
+        self.ui_state.dvr = self.dvr.timeline_view(self.ui_state.dvr.hover_datum_zone);
+        self.ui_state.ghost_ref = self.ghost_ref.evaluate(&self.last_snapshot);
+        self.ui_state.explode_t = if self.exploded_view { 1.0 } else { 0.0 };
         if let Some(gpu) = self.gpu.as_mut() {
             gpu.upload_snapshot(&self.last_snapshot);
         }
@@ -518,7 +562,7 @@ impl SonoraApp {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sonora_core::{SoundfieldVenue, SOURCE_DIRECT_LABEL};
+    use sonora_core::{GhostReferenceMode, SoundfieldVenue, SOURCE_DIRECT_LABEL};
 
     #[test]
     fn app_cold_boots_dry_even_with_wet_persisted_session() {
@@ -589,5 +633,44 @@ mod tests {
             assert!(app.state.is_source_direct_dry());
             assert!(app.dsp_command().is_dsp_bypassed());
         }
+    }
+
+    #[test]
+    fn app_wave19_dvr_ghost_ref_and_explode_preserve_source_direct() {
+        let mut app = SonoraApp::new_headless(48_000, SynthSignalMode::ReferenceMasterMix, None, false);
+        let mut buf = [[0.0_f32; 2]; 1024];
+        for _ in 0..5 {
+            app.audio.pump_headless_synth(&mut buf);
+            let _ = app.tick_frame();
+        }
+        assert_eq!(app.dvr.len(), 5);
+        assert!(app.dvr.is_live());
+
+        app.toggle_dvr_freeze();
+        assert!(!app.dvr.is_live());
+        app.step_dvr(-2);
+        assert_eq!(app.dvr.cursor_frames_back(), 2);
+        let frozen_seq = app.tick_frame().frame_seq;
+        // Pushing while frozen must not advance displayed historical frame
+        app.audio.pump_headless_synth(&mut buf);
+        assert_eq!(app.tick_frame().frame_seq, frozen_seq);
+        app.resume_dvr_live();
+        assert!(app.dvr.is_live());
+
+        assert_eq!(
+            app.handle_key_event(KeyEvent::ctrl_r()),
+            Some(GlobalCommand::CycleGhostReference)
+        );
+        assert_eq!(app.ghost_ref.mode(), GhostReferenceMode::HarmanNeutralMaster);
+        assert_eq!(
+            app.handle_key_event(KeyEvent::shift_r()),
+            Some(GlobalCommand::CaptureGhostReference)
+        );
+        assert_eq!(app.ghost_ref.mode(), GhostReferenceMode::CapturedLiveTrack);
+        assert!(app.ghost_ref.has_captured());
+        assert!(app.toggle_exploded_view());
+        assert_eq!(app.ui_state.explode_t, 1.0);
+        assert!(app.state.is_source_direct_dry());
+        assert!(app.dsp_command().is_dsp_bypassed());
     }
 }

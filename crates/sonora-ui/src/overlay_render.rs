@@ -1,17 +1,19 @@
 use bytemuck::{Pod, Zeroable};
 use sonora_core::{
-    AudioFrameSnapshot, EqOverlayMode, SoundfieldVenue, SOURCE_DIRECT_LABEL,
+    format_dvr_badge_tabular, format_tonal_delta_db_tabular, AudioFrameSnapshot, EqOverlayMode,
+    GhostReferenceMode, SoundfieldVenue, DVR_CAPACITY_FRAMES, GHOST_REF_BANDS, SOURCE_DIRECT_LABEL,
 };
 use sonora_presets::PRESET_CATALOG;
 
 use crate::glyph_atlas::{is_tabular_slot_char, GlyphAtlas, ATLAS_SIZE};
 use crate::layout::{
-    compute_diegetic_callout_layout, compute_studio_layout, dsp_bypass_button_rect,
-    dsp_eq_band_rect, dsp_venue_pill_rect, filter_vault_presets, format_dbtp_tabular,
-    format_lufs_short_tabular, plinth_short_tag, preset_wave_tag, tuning_param_slider_rect,
-    vault_row_rect, vault_search_rect, vault_visible_row_count, classify_preset_display_tech,
-    StudioUiState, TallyState, UiRect, VaultTechFilter, DSP_DRAWER_VENUES,
-    PRESET_DISSOLVE_DURATION_SEC,
+    classify_preset_display_tech, compute_diegetic_callout_layout, compute_studio_layout,
+    compute_watchmaker_callouts_layout, dsp_bypass_button_rect, dsp_eq_band_rect,
+    dsp_ghost_graph_rect, dsp_ref_chip_rect, dsp_venue_pill_rect, dvr_track_span,
+    filter_vault_presets, format_dbtp_tabular, format_lufs_short_tabular, plinth_short_tag,
+    preset_wave_tag, tuning_param_slider_rect, vault_row_rect, vault_search_rect,
+    vault_visible_row_count, StudioUiState, TallyState, UiRect, VaultTechFilter,
+    DSP_DRAWER_VENUES, PRESET_DISSOLVE_DURATION_SEC,
 };
 
 const MAX_UI_VERTS: usize = 65_536;
@@ -672,8 +674,93 @@ impl StudioUiOverlay {
         // 0. Optional monochrome Swiss EQ line overlay (achromatic, keeps 94/5/1 law)
         self.push_eq_overlay(w, h, state.eq_overlay, snap);
 
-        // 1. Precision Noir 94/5/1 Swiss Telemetry Strip
+        // 0B. Precision Noir 12 px Smoked-Obsidian DVR Timeline Rule (docked flush above Swiss Strip)
         let a = state.bar_opacity.clamp(0.0, 1.0);
+        if let Some(dvr_r) = layout.dvr_track_rect {
+            let rule_a = if !state.dvr.is_live { 1.0 } else { a };
+            self.push_rect(dvr_r, self.col(0x07, 0x08, 0x0c, 0.94 * rule_a));
+            self.push_rect(
+                UiRect::new(0.0, (dvr_r.bottom() - 1.0).max(0.0), w, 1.0),
+                self.col(0xff, 0xff, 0xff, 0.12 * rule_a),
+            );
+            let (tx0, tx1) = dvr_track_span(dvr_r, w);
+            let t_len = (tx1 - tx0).max(1.0);
+            let cy = dvr_r.y + dvr_r.h * 0.5;
+            // Track labels `-60.0s` / `LIVE`
+            self.push_text_at(
+                (tx0 - 42.0).max(4.0),
+                cy,
+                tx0 - 4.0,
+                "-60.0s",
+                8.2,
+                0.15,
+                self.col(0xc0, 0xca, 0xdb, 0.92 * rule_a),
+                true,
+            );
+            let live_lbl_col = if state.dvr.is_live {
+                self.col(0x22, 0xe5, 0x8a, 0.98 * rule_a)
+            } else {
+                self.col(0xc0, 0xca, 0xdb, 0.84 * rule_a)
+            };
+            self.push_text_at(tx1 + 6.0, cy, w - 4.0, "LIVE", 8.2, 0.45, live_lbl_col, false);
+
+            // Base hairline + active progress hairline
+            self.push_rect(
+                UiRect::new(tx0, cy - 0.5, t_len, 1.5),
+                self.col(0xff, 0xff, 0xff, 0.18 * rule_a),
+            );
+            let play_u = state.dvr.playhead_norm_01();
+            let play_x = tx0 + play_u * t_len;
+            let prog_col = if state.dvr.is_live {
+                self.col(0xe2, 0xe7, 0xf0, 0.62 * rule_a)
+            } else {
+                self.col(0xff, 0x57, 0x38, 0.84 * rule_a)
+            };
+            self.push_rect(
+                UiRect::new(tx0, cy - 0.75, (play_x - tx0).max(1.0), 1.5),
+                prog_col,
+            );
+
+            // 2 px Warm Vermilion (#ff5738) historical peak-clip tick markers (dBTP >= -0.3)
+            let max_back = state.dvr.len.min(DVR_CAPACITY_FRAMES);
+            let denom = (DVR_CAPACITY_FRAMES - 1) as f32;
+            let mut last_tick_x = f32::NEG_INFINITY;
+            let vermilion = self.col(0xff, 0x57, 0x38, 0.95 * rule_a);
+            for back in (0..max_back).rev() {
+                if state.dvr.clip_at_frames_back(back) {
+                    let u = 1.0 - back as f32 / denom;
+                    let mx = tx0 + u * t_len;
+                    if mx - last_tick_x >= 1.5 {
+                        self.push_rect(
+                            UiRect::new(mx - 1.0, dvr_r.y + 1.0, 2.0, (dvr_r.h - 2.5).max(4.0)),
+                            vermilion,
+                        );
+                        last_tick_x = mx;
+                    }
+                }
+            }
+
+            // Crisp draggable scrub playhead capsule
+            let head_col = if state.dvr.is_live {
+                self.col(0xe2, 0xe7, 0xf0, rule_a)
+            } else {
+                self.col(0xff, 0xff, 0xff, rule_a)
+            };
+            if !state.dvr.is_live {
+                self.push_rounded_rect(
+                    UiRect::new(play_x - 3.0, dvr_r.y + 0.5, 6.0, (dvr_r.h - 1.5).max(6.0)),
+                    2.0,
+                    self.col(0xff, 0x57, 0x38, 0.85 * rule_a),
+                );
+            }
+            self.push_rounded_rect(
+                UiRect::new(play_x - 1.5, dvr_r.y + 1.0, 3.0, (dvr_r.h - 2.5).max(5.0)),
+                1.5,
+                head_col,
+            );
+        }
+
+        // 1. Precision Noir 94/5/1 Swiss Telemetry Strip
         if a > 0.01 {
             let strip = layout.top_bar_bounds;
             self.push_rect(strip, self.col(0x09, 0x0a, 0x0e, 0.86 * a));
@@ -722,6 +809,31 @@ impl StudioUiOverlay {
                 txt_hi,
                 false,
             );
+
+            // Cell 2B (when frozen/scrubbing): Tabular zero-jitter `[ DVR -14.2s ]` obsidian badge
+            if let Some(rdvr) = layout.dvr_badge_rect {
+                draw_sep(self, rdvr.x, rdvr.y, rdvr.h);
+                self.push_bordered_rounded(
+                    UiRect::new(rdvr.x + 2.0, rdvr.y + 2.0, (rdvr.w - 4.0).max(20.0), (rdvr.h - 4.0).max(16.0)),
+                    3.0,
+                    self.col(0x1f, 0x0d, 0x0b, 0.96 * a),
+                    self.col(0xff, 0x57, 0x38, 0.72 * a),
+                );
+                let dvr_lbl = format_dvr_badge_tabular(state.dvr.offset_seconds());
+                self.push_text_centered(rdvr, &dvr_lbl, 9.6, 0.0, self.col(0xff, 0x9b, 0x84, a), true);
+            }
+
+            // Cell 2C (when Ghost Reference DNA active): Champagne-gold obsidian `REF` status tag
+            if let Some(rref) = layout.ghost_ref_badge_rect {
+                draw_sep(self, rref.x, rref.y, rref.h);
+                self.push_bordered_rounded(
+                    UiRect::new(rref.x + 2.0, rref.y + 2.0, (rref.w - 4.0).max(20.0), (rref.h - 4.0).max(16.0)),
+                    3.0,
+                    self.col(0x1e, 0x19, 0x0c, 0.96 * a),
+                    self.col(0xee, 0xc1, 0x63, 0.68 * a),
+                );
+                self.push_text_centered(rref, state.ghost_ref.mode.strip_tag(), 9.2, 0.35, self.col(0xf4, 0xd0, 0x80, a), false);
+            }
 
             // Cell 3 (elidable): LUFS-S fixed-advance 6-char tabular readout
             if let Some(rl) = layout.lufs_cell_rect {
@@ -885,17 +997,37 @@ impl StudioUiOverlay {
             let hairline = self.col(0xff, 0xff, 0xff, 0.09);
 
             if state.dsp_drawer_open {
-                self.push_text_at(tr.x + 20.0, tr.y + 21.0, tr.right() - 200.0, "MASTERING DSP ENGINE", 10.5, 0.9, txt_hi, false);
-                let hint = "SHIFT+A TUNE   ·   SHIFT+B PANIC BYPASS   ·   ESC CLOSE";
-                let hw = self.atlas.measure_text_tracked(hint, 9.5, 0.45, false);
+                let split_x = tr.x + tr.w * 0.49;
+                let left_clip_r = if tr.w >= 680.0 { split_x - 10.0 } else { tr.right() - 16.0 };
+                self.push_text_at(tr.x + 20.0, tr.y + 21.0, left_clip_r, "MASTERING DSP ENGINE", 10.5, 0.9, txt_hi, false);
                 if tr.w >= 680.0 {
-                    self.push_text_at(tr.right() - 20.0 - hw, tr.y + 21.0, tr.right() - 16.0, hint, 9.5, 0.45, txt_mu, false);
+                    // Subtle vertical split hairline between DSP/EQ and Ghost Reference DNA
+                    self.push_rect(UiRect::new(split_x, tr.y + 12.0, 1.0, (tr.h - 24.0).max(20.0)), hairline);
+                    self.push_text_at(split_x + 12.0, tr.y + 21.0, tr.right() - 170.0, "GHOST REFERENCE DNA", 10.5, 0.9, txt_hi, false);
+                    let ref_hint = "CTRL+R CYCLE · SHIFT+R CAP";
+                    let rhw = self.atlas.measure_text_tracked(ref_hint, 8.8, 0.35, false);
+                    let hint_right = if state.ghost_ref.mode.is_active() {
+                        let pill_r = UiRect::new(tr.right() - 64.0, tr.y + 11.0, 46.0, 18.0);
+                        self.push_bordered_rounded(
+                            pill_r,
+                            3.0,
+                            self.col(0x21, 0x1b, 0x0d, 0.96),
+                            self.col(0xee, 0xc1, 0x63, 0.72),
+                        );
+                        self.push_text_centered(pill_r, "REF", 8.8, 0.6, self.col(0xf4, 0xd2, 0x82, 1.0), false);
+                        pill_r.x - 8.0
+                    } else {
+                        tr.right() - 18.0
+                    };
+                    if hint_right - (split_x + 178.0) > rhw {
+                        self.push_text_at(hint_right - rhw, tr.y + 21.0, hint_right, ref_hint, 8.8, 0.35, txt_mu, false);
+                    }
                 }
 
                 // Clear SOURCE DIRECT bypass toggle button with single semantic jewel
                 let br = dsp_bypass_button_rect(tr);
                 let tally = TallyState::evaluate(state.dsp_bypass, snap.true_peak_dbfs);
-                self.push_bordered_rounded(br, 5.0, self.col(0xff, 0xff, 0xff, 0.06), self.col(0xff, 0xff, 0xff, 0.16));
+                self.push_bordered_rounded(br, 5.0, self.col(0x16, 0x18, 0x1f, 0.94), self.col(0xff, 0xff, 0xff, 0.22));
                 self.push_tally_jewel(br.x + 14.0, br.y + br.h * 0.5, 7.5, 0.36, tally.srgb_hex(), 1.0);
                 let blbl = if state.dsp_bypass { SOURCE_DIRECT_LABEL } else { "DSP ACTIVE" };
                 let short_blbl = if br.w < 175.0 && state.dsp_bypass { "SOURCE DIRECT" } else { blbl };
@@ -907,9 +1039,9 @@ impl StudioUiOverlay {
                         let active = state.dsp_venue == *venue && !state.dsp_bypass;
                         let is_byp = *venue == SoundfieldVenue::Bypass && state.dsp_bypass;
                         let (fill, border, fg) = if active || is_byp {
-                            (self.col(0xff, 0xff, 0xff, 0.14), self.col(0xff, 0xff, 0xff, 0.32), txt_hi)
+                            (self.col(0x1e, 0x22, 0x2b, 0.95), self.col(0xff, 0xff, 0xff, 0.42), txt_hi)
                         } else {
-                            (self.col(0xff, 0xff, 0xff, 0.03), hairline, txt_mu)
+                            (self.col(0x0c, 0x0e, 0x13, 0.88), self.col(0xff, 0xff, 0xff, 0.14), txt_mu)
                         };
                         self.push_bordered_rounded(vr_p, 4.0, fill, border);
                         let lbl = match venue {
@@ -921,8 +1053,25 @@ impl StudioUiOverlay {
                             SoundfieldVenue::Studio => "STUDIO",
                             _ => "VENUE",
                         };
-                        self.push_text_centered(vr_p, lbl, 9.5, 0.55, fg, false);
+                        self.push_text_centered(vr_p, lbl, 9.0, 0.45, fg, false);
                     }
+                }
+
+                // 5 clickable Ghost Reference profile chips
+                let gold = self.col(0xf4, 0xd2, 0x82, 1.0);
+                let live_cyan = self.col(0x82, 0xdc, 0xff, 0.95);
+                for (ci, mode) in GhostReferenceMode::ALL.iter().enumerate() {
+                    let cr = dsp_ref_chip_rect(tr, ci);
+                    let selected = state.ghost_ref.mode == *mode;
+                    let (fill, border, fg) = if selected && mode.is_active() {
+                        (self.col(0x24, 0x1d, 0x0e, 0.96), self.col(0xee, 0xc1, 0x63, 0.78), gold)
+                    } else if selected {
+                        (self.col(0x1e, 0x22, 0x2b, 0.95), self.col(0xff, 0xff, 0xff, 0.42), txt_hi)
+                    } else {
+                        (self.col(0x0c, 0x0e, 0x13, 0.88), self.col(0xff, 0xff, 0xff, 0.14), txt_mu)
+                    };
+                    self.push_bordered_rounded(cr, 4.0, fill, border);
+                    self.push_text_centered(cr, mode.chip_label(), 8.8, 0.45, fg, false);
                 }
 
                 // 10-band ISO graphic EQ fader bank
@@ -945,7 +1094,120 @@ impl StudioUiOverlay {
                     }
                     self.push_rounded_rect(UiRect::new(cx - 10.0, cap_y - 3.5, 20.0, 7.0), 2.0, txt_hi);
                     let lbl_r = UiRect::new(br_eq.x, br_eq.bottom() + 2.0, br_eq.w, 16.0);
-                    self.push_text_centered(lbl_r, ISO_BAND_LABELS[band], 9.0, 0.35, txt_mu, true);
+                    self.push_text_centered(lbl_r, ISO_BAND_LABELS[band], 8.6, 0.25, txt_mu, true);
+                }
+
+                // 64-Band Live vs. Ghost Reference Tonal Balance Graph + 3-Zone Tabular Delta
+                let gr = dsp_ghost_graph_rect(tr);
+                self.push_bordered_rounded(
+                    gr,
+                    5.0,
+                    self.col(0x05, 0x06, 0x0a, 0.72),
+                    self.col(0xff, 0xff, 0xff, 0.11),
+                );
+                let hdr_h = if gr.h >= 68.0 { 20.0 } else { 0.0 };
+                if hdr_h > 0.0 {
+                    let zone_w = (gr.w - 16.0) / 3.0;
+                    let zones = [
+                        ("LOW Δ", state.ghost_ref.low_delta_db),
+                        ("MID Δ", state.ghost_ref.mid_delta_db),
+                        ("AIR Δ", state.ghost_ref.air_delta_db),
+                    ];
+                    for (zi, (lbl, delta)) in zones.iter().enumerate() {
+                        let zx = gr.x + 8.0 + zi as f32 * zone_w;
+                        let zy = gr.y + hdr_h * 0.5 + 1.0;
+                        let l_end = self.push_text_at(zx, zy, zx + zone_w, lbl, 8.6, 0.35, txt_mu, false);
+                        let val_str = if state.ghost_ref.mode.is_active() {
+                            format_tonal_delta_db_tabular(*delta)
+                        } else {
+                            "   --- dB".to_string()
+                        };
+                        let val_col = if !state.ghost_ref.mode.is_active() {
+                            txt_mu
+                        } else if delta.abs() <= 1.2 {
+                            self.col(0x22, 0xe5, 0x8a, 0.96)
+                        } else if *delta > 0.0 {
+                            live_cyan
+                        } else {
+                            gold
+                        };
+                        self.push_text_at(l_end + 4.0, zy, zx + zone_w - 2.0, &val_str, 9.2, 0.0, val_col, true);
+                    }
+                    self.push_rect(UiRect::new(gr.x + 6.0, gr.y + hdr_h, (gr.w - 12.0).max(4.0), 1.0), self.col(0xff, 0xff, 0xff, 0.07));
+                }
+
+                let plot_x = gr.x + 8.0;
+                let plot_y = gr.y + hdr_h + 6.0;
+                let plot_w = (gr.w - 16.0).max(20.0);
+                let plot_h = (gr.h - hdr_h - 16.0).max(16.0);
+                let db_min = -24.0_f32;
+                let db_max = 12.0_f32;
+                let map_y = |db: f32| -> f32 {
+                    let t = ((db.clamp(db_min, db_max) - db_min) / (db_max - db_min)).clamp(0.0, 1.0);
+                    plot_y + (1.0 - t) * plot_h
+                };
+
+                // Horizontal dB datum grid (-12 / 0 / +6)
+                for &grid_db in &[-12.0_f32, 0.0_f32, 6.0_f32] {
+                    let gy = map_y(grid_db);
+                    let ga = if grid_db == 0.0 { 0.16 } else { 0.06 };
+                    self.push_rect(UiRect::new(plot_x, gy, plot_w, 1.0), self.col(0xff, 0xff, 0xff, ga));
+                }
+                // Log-decade frequency ticks (`100 Hz`, `1 kHz`, `10 kHz` in [20 Hz .. 20 kHz])
+                for &(freq_hz, f_lbl) in &[(100.0_f32, "100"), (1_000.0_f32, "1K"), (10_000.0_f32, "10K")] {
+                    let fx_t = (freq_hz / 20.0).log10() / 3.0;
+                    let fx = plot_x + fx_t * plot_w;
+                    self.push_rect(UiRect::new(fx, plot_y, 1.0, plot_h), self.col(0xff, 0xff, 0xff, 0.06));
+                    if plot_h >= 24.0 {
+                        self.push_text_at(fx - 8.0, gr.bottom() - 6.0, gr.right() - 4.0, f_lbl, 7.6, 0.25, self.col(0x9a, 0xa4, 0xb6, 0.55), true);
+                    }
+                }
+
+                let step_x = plot_w / (GHOST_REF_BANDS - 1) as f32;
+                let has_ref = state.ghost_ref.mode.is_active();
+                if has_ref {
+                    // Shaded +dB / -dB delta corridor between live and reference contours
+                    for b in 0..GHOST_REF_BANDS {
+                        let cx = plot_x + b as f32 * step_x;
+                        let live_y = map_y(state.ghost_ref.live_rel_db_64[b]);
+                        let ref_y = map_y(state.ghost_ref.ref_rel_db_64[b]);
+                        let top_y = live_y.min(ref_y);
+                        let dh = (live_y - ref_y).abs();
+                        if dh > 0.5 {
+                            let fill = if live_y < ref_y {
+                                self.col(0x82, 0xdc, 0xff, 0.22)
+                            } else {
+                                self.col(0xff, 0x57, 0x38, 0.20)
+                            };
+                            self.push_rect(
+                                UiRect::new(cx - step_x * 0.45, top_y, (step_x * 0.90).max(1.0), dh),
+                                fill,
+                            );
+                        }
+                    }
+                    // Translucent champagne-gold 64-band Ghost Reference DNA contour
+                    for b in 0..(GHOST_REF_BANDS - 1) {
+                        let p0 = (plot_x + b as f32 * step_x, map_y(state.ghost_ref.ref_rel_db_64[b]));
+                        let p1 = (plot_x + (b + 1) as f32 * step_x, map_y(state.ghost_ref.ref_rel_db_64[b + 1]));
+                        self.push_aa_line(p0, p1, 1.8, self.col(0xee, 0xc1, 0x63, 0.90));
+                    }
+                }
+                // Live loudness-matched titanium/cyan 64-band spectrum contour
+                for b in 0..(GHOST_REF_BANDS - 1) {
+                    let p0 = (plot_x + b as f32 * step_x, map_y(state.ghost_ref.live_rel_db_64[b]));
+                    let p1 = (plot_x + (b + 1) as f32 * step_x, map_y(state.ghost_ref.live_rel_db_64[b + 1]));
+                    self.push_aa_line(p0, p1, 1.5, live_cyan);
+                }
+                if !has_ref && plot_w >= 180.0 && plot_h >= 24.0 {
+                    let msg = "SELECT PROFILE OR CTRL+R";
+                    self.push_text_centered(
+                        UiRect::new(plot_x, plot_y, plot_w, plot_h),
+                        msg,
+                        8.8,
+                        0.5,
+                        self.col(0x9a, 0xa4, 0xb6, 0.65),
+                        false,
+                    );
                 }
             } else {
                 // `Shift+A` Console Parameter Glass Strip (3-column Swiss grid)
@@ -1057,6 +1319,88 @@ impl StudioUiOverlay {
                     self.col(0xe2, 0xe7, 0xf0, ca),
                     true,
                 );
+            }
+        }
+
+        // 4B. Watchmaker Exploded CAD Tier Leaders (`TIER 03..01`, clamped & non-overlapping)
+        if state.explode_t > 0.35 && !state.is_vault_open() {
+            if let Some(ref tiers) = state.watchmaker_tiers {
+                let wa = ((state.explode_t - 0.35) / 0.30).clamp(0.0, 1.0);
+                let active_knob_layout = state
+                    .callout
+                    .as_ref()
+                    .filter(|co| co.opacity > 0.01)
+                    .map(|co| compute_diegetic_callout_layout(width, height, &layout, a, co));
+                let tier_layouts = compute_watchmaker_callouts_layout(
+                    width,
+                    height,
+                    &layout,
+                    a,
+                    active_knob_layout.as_ref(),
+                    tiers,
+                );
+                for (i, (tier, tl)) in tiers.iter().zip(tier_layouts.iter()).enumerate() {
+                    let accent_rgb = match i {
+                        0 => [0x82, 0xdc, 0xff], // AR MgF2 cyan-titanium
+                        1 => [0xe2, 0xe7, 0xf0], // CNC brushed titanium
+                        _ => [0xee, 0xc1, 0x63], // RGBA16F HDR display champagne-gold
+                    };
+                    let line_col = self.col(accent_rgb[0], accent_rgb[1], accent_rgb[2], 0.72 * wa);
+                    self.push_aa_line(tl.anchor_start_px, tl.elbow_px, 1.1, line_col);
+                    self.push_aa_line(tl.elbow_px, tl.tag_attach_px, 1.1, line_col);
+                    self.push_rounded_rect(
+                        UiRect::new(tl.anchor_start_px.0 - 2.0, tl.anchor_start_px.1 - 2.0, 4.0, 4.0),
+                        2.0,
+                        self.col(accent_rgb[0], accent_rgb[1], accent_rgb[2], 0.94 * wa),
+                    );
+                    if backdrop.is_some() {
+                        self.push_kawase_glass(tl.tag_rect, 4.0, 0.86);
+                    } else {
+                        self.push_bordered_rounded(
+                            tl.tag_rect,
+                            4.0,
+                            self.col(0x09, 0x0a, 0x0e, 0.92 * wa),
+                            self.col(accent_rgb[0], accent_rgb[1], accent_rgb[2], 0.34 * wa),
+                        );
+                    }
+                    let tr_tag = tl.tag_rect;
+                    let cy = tr_tag.y + tr_tag.h * 0.5;
+                    self.push_rounded_rect(
+                        UiRect::new(tr_tag.x + 1.0, tr_tag.y + 4.0, 2.0, (tr_tag.h - 8.0).max(4.0)),
+                        1.0,
+                        self.col(accent_rgb[0], accent_rgb[1], accent_rgb[2], 0.88 * wa),
+                    );
+                    let end_lbl = self.push_text_at(
+                        tr_tag.x + 9.0,
+                        cy,
+                        tr_tag.right() - 6.0,
+                        &tier.tier_label,
+                        9.0,
+                        0.6,
+                        self.col(accent_rgb[0], accent_rgb[1], accent_rgb[2], wa),
+                        false,
+                    );
+                    let end_dot = self.push_text_at(
+                        end_lbl + 3.0,
+                        cy,
+                        tr_tag.right() - 6.0,
+                        "·",
+                        10.0,
+                        0.0,
+                        self.col(0x9a, 0xa4, 0xb6, 0.85 * wa),
+                        false,
+                    );
+                    self.push_text_at(
+                        end_dot + 3.0,
+                        cy,
+                        tr_tag.right() - 6.0,
+                        &tier.detail_text,
+                        9.2,
+                        0.3,
+                        self.col(0xe2, 0xe7, 0xf0, wa),
+                        true,
+                    );
+                }
             }
         }
 

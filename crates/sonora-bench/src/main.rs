@@ -110,6 +110,10 @@ struct Cli {
     /// Run Wave 18B Swiss telemetry, Dual-Kawase frosted glass & diegetic callout gates and export 1080p + 32:9 showcase PNGs.
     #[arg(long)]
     wave18b_renders: bool,
+
+    /// Run Wave 19 DVR, Ghost Reference DNA & Watchmaker Exploded CAD gates and export 1080p + 32:9 showcase PNGs.
+    #[arg(long)]
+    wave19_renders: bool,
 }
 
 fn main() {
@@ -300,7 +304,15 @@ fn main() {
         }
     }
 
+    if cli.wave19_renders {
+        ran_any = true;
+        if let Err(err) = sonora_bench::render_wave19_audit_pngs() {
+            eprintln!("[FAIL] {err}");
+            std::process::exit(1);
+        }
+    }
+
     if !ran_any {
-        println!("Run with --fuzz-audio, --verify-f3, --verify-f4 [--soak] [--snapshots], --wave01-renders .. --wave16-renders, --wave17a-renders, --wave17b-renders, --wave18a-renders, --wave18b-renders.");
+        println!("Run with --fuzz-audio, --verify-f3, --verify-f4 [--soak] [--snapshots], --wave01-renders .. --wave16-renders, --wave17a-renders, --wave17b-renders, --wave18a-renders, --wave18b-renders, --wave19-renders.");
     }
 }

@@ -7,19 +7,22 @@ use std::time::Instant;
 use sonora_app::SonoraApp;
 use sonora_audio::{SonoraAudioRuntime, SynthSignalMode};
 use sonora_core::{
-    DspChainState, EqChannel, KeyEvent as CoreKeyEvent, PresetMetadata, PresetParamValue,
-    TripodOrbitCamera, SEQ_7_TO_ISO_10_IDX,
+    AcousticDvrRing, DspChainState, EqChannel, GhostReferenceMode, GhostReferenceState,
+    KeyEvent as CoreKeyEvent, PresetMetadata, PresetParamValue, TripodOrbitCamera,
+    SEQ_7_TO_ISO_10_IDX,
 };
 use sonora_presets::PRESET_CATALOG;
 use sonora_render::{
     apply_magnetic_center_detent, classify_control_widget_kind, control_default_norm,
-    control_is_bipolar, format_control_callout, project_control_anchor, ray_intersect_controls,
-    ControlAction, ControlSpringReset, ControlWidgetKind, FrameCapMode, SonoraRenderer,
+    control_is_bipolar, format_control_callout, project_control_anchor_offset,
+    project_watchmaker_tier_anchors, ray_intersect_controls_offset, ControlAction,
+    ControlSpringReset, ControlWidgetKind, FrameCapMode, SonoraRenderer,
 };
 use sonora_ui::{
-    compute_studio_layout, dsp_bypass_button_rect, dsp_eq_band_rect, dsp_venue_pill_rect,
-    filter_vault_presets, tuning_param_slider_rect, vault_row_rect, vault_visible_row_count,
-    DiegeticCalloutState, StudioUiOverlay, StudioUiState, VaultTechFilter, DSP_DRAWER_VENUES,
+    compute_studio_layout, dsp_bypass_button_rect, dsp_eq_band_rect, dsp_ref_chip_rect,
+    dsp_venue_pill_rect, dvr_scrub_norm_at, filter_vault_presets, tuning_param_slider_rect,
+    vault_row_rect, vault_visible_row_count, DiegeticCalloutState, StudioUiOverlay, StudioUiState,
+    VaultTechFilter, WatchmakerTierCallout, DSP_DRAWER_VENUES,
 };
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
@@ -74,6 +77,9 @@ struct WindowedState {
     active_spring_reset: Option<ControlSpringReset>,
     last_click: Option<(Instant, Option<usize>)>,
     last_frame: Instant,
+    dvr: AcousticDvrRing,
+    dvr_dragging: bool,
+    ghost_ref: GhostReferenceState,
 }
 
 impl WindowedState {
@@ -110,11 +116,13 @@ impl WindowedState {
         let Some(ctrl) = scene.controls.get(control_idx) else {
             return;
         };
-        let Some((cx, cy, knob_r, step_12mm)) = project_control_anchor(
+        let ctrl_off = scene.explode_axis * (scene.tier_offsets_m[2] * self.renderer.explode_t());
+        let Some((cx, cy, knob_r, step_12mm)) = project_control_anchor_offset(
             ctrl,
             &self.camera,
             self.surface_cfg.width as f32,
             self.surface_cfg.height as f32,
+            ctrl_off,
         ) else {
             return;
         };
@@ -572,6 +580,9 @@ impl ApplicationHandler for SonoraWinitApp {
             active_spring_reset: None,
             last_click: None,
             last_frame: Instant::now(),
+            dvr: AcousticDvrRing::new(),
+            dvr_dragging: false,
+            ghost_ref: GhostReferenceState::new(),
         });
     }
 
@@ -597,7 +608,22 @@ impl ApplicationHandler for SonoraWinitApp {
                 st.camera.notify_cursor_activity(norm_x, norm_y);
                 st.ui_state.notify_pointer_activity();
 
-                if let Some(s_idx) = st.active_param_slider {
+                let cur_layout = compute_studio_layout(
+                    st.surface_cfg.width,
+                    st.surface_cfg.height,
+                    &st.ui_state,
+                );
+                st.ui_state.dvr.hover_datum_zone = ny <= 14.0
+                    || ny >= st.surface_cfg.height as f32 - 44.0
+                    || cur_layout.dvr_track_rect.is_some_and(|r| r.contains(nx, ny));
+
+                if st.dvr_dragging {
+                    let dvr_r = cur_layout
+                        .dvr_track_rect
+                        .unwrap_or_else(|| sonora_ui::UiRect::new(0.0, 0.0, st.surface_cfg.width as f32, sonora_ui::DVR_TRACK_HEIGHT_PX));
+                    let norm = dvr_scrub_norm_at(dvr_r, st.surface_cfg.width as f32, nx);
+                    st.dvr.scrub_to_norm_01(norm);
+                } else if let Some(s_idx) = st.active_param_slider {
                     st.update_slider_at(s_idx, nx);
                 } else if let Some(band) = st.active_eq_band_drag {
                     st.update_eq_band_at(band, ny);
@@ -627,22 +653,21 @@ impl ApplicationHandler for SonoraWinitApp {
                 } else if st.left_down {
                     st.camera.orbit_pixels(dx, dy);
                 } else if !st.ui_state.is_vault_open() {
-                    let layout = compute_studio_layout(
-                        st.surface_cfg.width,
-                        st.surface_cfg.height,
-                        &st.ui_state,
-                    );
-                    let over_ui = (st.ui_state.bar_opacity > 0.05 && layout.top_bar_bounds.contains(nx, ny))
-                        || layout.tuning_drawer_rect.is_some_and(|r| r.contains(nx, ny));
+                    let over_ui = (st.ui_state.bar_opacity > 0.05 && cur_layout.top_bar_bounds.contains(nx, ny))
+                        || cur_layout.dvr_track_rect.is_some_and(|r| r.contains(nx, ny))
+                        || cur_layout.tuning_drawer_rect.is_some_and(|r| r.contains(nx, ny));
+                    let explode_t = st.renderer.explode_t();
                     let hovered = if over_ui {
                         None
                     } else {
                         st.renderer.active_scene.as_ref().and_then(|scene| {
-                            ray_intersect_controls(
+                            let ctrl_off = scene.explode_axis * (scene.tier_offsets_m[2] * explode_t);
+                            ray_intersect_controls_offset(
                                 &scene.controls,
                                 st.cursor_pos,
                                 (st.surface_cfg.width as f32, st.surface_cfg.height as f32),
                                 &st.camera,
+                                ctrl_off,
                             )
                             .map(|h| (h.control_index, scene.controls[h.control_index].normalized_value))
                         })
@@ -675,8 +700,18 @@ impl ApplicationHandler for SonoraWinitApp {
                             );
                             let mut consumed_ui = false;
 
+                            // 0. 12 px DVR Timeline Rule scrub click/drag
+                            if let Some(dvr_r) = layout.dvr_track_rect {
+                                if dvr_r.contains(px, py) {
+                                    consumed_ui = true;
+                                    st.dvr_dragging = true;
+                                    let norm = dvr_scrub_norm_at(dvr_r, st.surface_cfg.width as f32, px);
+                                    st.dvr.scrub_to_norm_01(norm);
+                                }
+                            }
+
                             // 1. Swiss Telemetry Strip click targets
-                            if st.ui_state.bar_opacity > 0.05 && layout.top_bar_bounds.contains(px, py) {
+                            if !consumed_ui && st.ui_state.bar_opacity > 0.05 && layout.top_bar_bounds.contains(px, py) {
                                 consumed_ui = true;
                                 if layout.dsp_safety_badge_rect.contains(px, py) {
                                     let cmd = st.audio.dsp_command();
@@ -686,6 +721,11 @@ impl ApplicationHandler for SonoraWinitApp {
                                         st.audio.trigger_panic_bypass();
                                     }
                                     st.ui_state.dsp_bypass = cmd.is_dsp_bypassed();
+                                } else if layout.dvr_badge_rect.is_some_and(|r| r.contains(px, py)) {
+                                    st.dvr.toggle_freeze();
+                                } else if layout.ghost_ref_badge_rect.is_some_and(|r| r.contains(px, py)) {
+                                    st.ghost_ref.cycle_mode(Some(st.dvr.active_snapshot()));
+                                    st.ui_state.ghost_ref = st.ghost_ref.evaluate(st.dvr.active_snapshot());
                                 } else if layout.vault_btn_rect.contains(px, py)
                                     || layout.preset_selector_rect.contains(px, py)
                                 {
@@ -783,21 +823,31 @@ impl ApplicationHandler for SonoraWinitApp {
                                                 }
                                                 st.ui_state.dsp_bypass = cmd.is_dsp_bypassed();
                                             } else {
-                                                let mut hit_venue = false;
-                                                for (vi, venue) in DSP_DRAWER_VENUES.iter().enumerate() {
-                                                    if dsp_venue_pill_rect(tr, vi).is_some_and(|r| r.contains(px, py)) {
-                                                        let cmd = st.audio.dsp_command();
-                                                        cmd.set_soundfield(venue.default_params());
-                                                        if *venue != sonora_core::SoundfieldVenue::Bypass {
-                                                            cmd.set_reverb_wet(0.28);
-                                                            cmd.set_dsp_bypass(false);
-                                                        }
-                                                        st.ui_state.dsp_bypass = cmd.is_dsp_bypassed();
-                                                        hit_venue = true;
+                                                let mut hit_pill = false;
+                                                for (ci, mode) in GhostReferenceMode::ALL.iter().enumerate() {
+                                                    if dsp_ref_chip_rect(tr, ci).contains(px, py) {
+                                                        st.ghost_ref.set_mode(*mode, Some(st.dvr.active_snapshot()));
+                                                        st.ui_state.ghost_ref = st.ghost_ref.evaluate(st.dvr.active_snapshot());
+                                                        hit_pill = true;
                                                         break;
                                                     }
                                                 }
-                                                if !hit_venue {
+                                                if !hit_pill {
+                                                    for (vi, venue) in DSP_DRAWER_VENUES.iter().enumerate() {
+                                                        if dsp_venue_pill_rect(tr, vi).is_some_and(|r| r.contains(px, py)) {
+                                                            let cmd = st.audio.dsp_command();
+                                                            cmd.set_soundfield(venue.default_params());
+                                                            if *venue != sonora_core::SoundfieldVenue::Bypass {
+                                                                cmd.set_reverb_wet(0.28);
+                                                                cmd.set_dsp_bypass(false);
+                                                            }
+                                                            st.ui_state.dsp_bypass = cmd.is_dsp_bypassed();
+                                                            hit_pill = true;
+                                                            break;
+                                                        }
+                                                    }
+                                                }
+                                                if !hit_pill {
                                                     for b in 0..10 {
                                                         if dsp_eq_band_rect(tr, b).contains(px, py) {
                                                             st.active_eq_band_drag = Some(b);
@@ -829,12 +879,15 @@ impl ApplicationHandler for SonoraWinitApp {
 
                             // 4. 3D Stage Picking, Double-Click Spring Reset & Empty-Stage Tripod Reset
                             if !consumed_ui {
+                                let explode_t = st.renderer.explode_t();
                                 let hit = st.renderer.active_scene.as_ref().and_then(|scene| {
-                                    ray_intersect_controls(
+                                    let ctrl_off = scene.explode_axis * (scene.tier_offsets_m[2] * explode_t);
+                                    ray_intersect_controls_offset(
                                         &scene.controls,
                                         st.cursor_pos,
                                         (st.surface_cfg.width as f32, st.surface_cfg.height as f32),
                                         &st.camera,
+                                        ctrl_off,
                                     )
                                 });
                                 let now = Instant::now();
@@ -896,6 +949,7 @@ impl ApplicationHandler for SonoraWinitApp {
                                 }
                             }
                         } else {
+                            st.dvr_dragging = false;
                             st.active_param_slider = None;
                             st.active_eq_band_drag = None;
                             if st.active_control.take().is_some() && st.hovered_control_idx.is_none() {
@@ -950,6 +1004,14 @@ impl ApplicationHandler for SonoraWinitApp {
                         return;
                     }
 
+                    // Ctrl+R cycles Ghost Reference DNA globally (without altering audio DSP)
+                    if ctrl && !shift && !alt && !meta && code == KeyCode::KeyR {
+                        let _ = sonora_core::GlobalShortcutRouter::classify(CoreKeyEvent::ctrl_r());
+                        st.ghost_ref.cycle_mode(Some(st.dvr.active_snapshot()));
+                        st.ui_state.ghost_ref = st.ghost_ref.evaluate(st.dvr.active_snapshot());
+                        return;
+                    }
+
                     if st.ui_state.is_vault_open() {
                         match code {
                             KeyCode::Escape => {
@@ -987,7 +1049,7 @@ impl ApplicationHandler for SonoraWinitApp {
                         return;
                     }
 
-                    if shift && code == KeyCode::KeyL {
+                    if shift && !ctrl && !alt && !meta && code == KeyCode::KeyL {
                         let _ = sonora_core::GlobalShortcutRouter::classify(CoreKeyEvent::shift_l());
                         let next = st.renderer.cycle_studio_plinth();
                         st.ui_state.studio_plinth = next;
@@ -995,24 +1057,43 @@ impl ApplicationHandler for SonoraWinitApp {
                             "Sonora Native — Mastering DSP & 3D Studio [{}]",
                             next.label()
                         ));
-                    } else if shift && code == KeyCode::KeyA {
+                    } else if shift && !ctrl && !alt && !meta && code == KeyCode::KeyR {
+                        let _ = sonora_core::GlobalShortcutRouter::classify(CoreKeyEvent::shift_r());
+                        let _ = st.ghost_ref.capture_rolling_or_snapshot(st.dvr.active_snapshot());
+                        st.ui_state.ghost_ref = st.ghost_ref.evaluate(st.dvr.active_snapshot());
+                    } else if shift && !ctrl && !alt && !meta && code == KeyCode::KeyA {
                         let next = !st.ui_state.tuning_open;
                         st.ui_state.tuning_open = next;
                         if next {
                             st.ui_state.dsp_drawer_open = false;
                         }
                         st.sync_drawer_camera_dolly();
-                    } else if shift && code == KeyCode::KeyE {
+                    } else if shift && !ctrl && !alt && !meta && code == KeyCode::KeyE {
                         st.ui_state.eq_overlay = st.ui_state.eq_overlay.cycle_next();
+                    } else if !ctrl && !alt && !meta && code == KeyCode::ArrowLeft {
+                        let step = if shift { -60 } else { -1 };
+                        st.dvr.step_chronological(step);
+                    } else if !ctrl && !alt && !meta && code == KeyCode::ArrowRight {
+                        let step = if shift { 60 } else { 1 };
+                        st.dvr.step_chronological(step);
                     } else {
                         match code {
+                            KeyCode::Space if !ctrl && !alt && !meta => st.dvr.toggle_freeze(),
+                            KeyCode::Home if !ctrl && !alt && !meta => st.dvr.resume_live(),
+                            KeyCode::KeyX if !ctrl && !alt && !meta => {
+                                let _ = st.renderer.toggle_exploded();
+                            }
                             KeyCode::Slash => {
                                 st.ui_state.open_vault();
                                 st.sync_drawer_camera_dolly();
                             }
                             KeyCode::Escape => {
-                                st.ui_state.close_all_drawers();
-                                st.sync_drawer_camera_dolly();
+                                if st.ui_state.has_open_drawer() {
+                                    st.ui_state.close_all_drawers();
+                                    st.sync_drawer_camera_dolly();
+                                } else if !st.dvr.is_live() {
+                                    st.dvr.resume_live();
+                                }
                             }
                             KeyCode::KeyR => st.camera.reset_to_tripod(),
                             KeyCode::KeyV => {
@@ -1041,9 +1122,14 @@ impl ApplicationHandler for SonoraWinitApp {
                 let now = Instant::now();
                 let dt = now.duration_since(st.last_frame).as_secs_f32().min(0.1);
                 st.last_frame = now;
-                let snap = st.audio.read_snapshot().clone();
-                let audio_active = snap.momentary_lufs > -58.0
-                    || snap.bands_64_mid.iter().any(|&v| v > 0.01);
+                let raw_snap = st.audio.read_snapshot().clone();
+                if st.dvr.is_live() {
+                    st.ghost_ref.ingest_live_snapshot(&raw_snap);
+                }
+                let active_snap = st.dvr.ingest_frame(&raw_snap).clone();
+                let audio_active = active_snap.momentary_lufs > -58.0
+                    || active_snap.bands_64_mid.iter().any(|&v| v > 0.01);
+                st.camera.set_explode_t(st.renderer.explode_t());
                 st.camera.tick_with_audio(dt, audio_active);
 
                 // Step smooth double-click control spring reset
@@ -1061,15 +1147,18 @@ impl ApplicationHandler for SonoraWinitApp {
                     }
                 }
 
-                // Re-project active/fading 3D callout anchor so it stays locked across camera Z-dolly
+                // Re-project active/fading 3D callout anchor so it stays locked across dolly & X-explode
+                let explode_t = st.renderer.explode_t();
                 if let Some(ref co_name) = st.ui_state.callout.as_ref().map(|c| c.control_name.clone()) {
                     let anchor_upd = st.renderer.active_scene.as_ref().and_then(|scene| {
+                        let ctrl_off = scene.explode_axis * (scene.tier_offsets_m[2] * explode_t);
                         scene.controls.iter().find(|c| c.name == *co_name).and_then(|ctrl| {
-                            project_control_anchor(
+                            project_control_anchor_offset(
                                 ctrl,
                                 &st.camera,
                                 st.surface_cfg.width as f32,
                                 st.surface_cfg.height as f32,
+                                ctrl_off,
                             )
                         })
                     });
@@ -1079,6 +1168,30 @@ impl ApplicationHandler for SonoraWinitApp {
                         co.step_12mm_px = s12;
                     }
                 }
+
+                st.ui_state.explode_t = explode_t;
+                st.ui_state.watchmaker_tiers = if explode_t > 0.35 {
+                    st.renderer.active_scene.as_ref().and_then(|scene| {
+                        project_watchmaker_tier_anchors(
+                            scene,
+                            &st.camera,
+                            st.surface_cfg.width as f32,
+                            st.surface_cfg.height as f32,
+                            explode_t,
+                        )
+                        .map(|arr| {
+                            arr.map(|(tier_label, detail_text, anchor_px)| WatchmakerTierCallout {
+                                tier_label,
+                                detail_text,
+                                anchor_px,
+                            })
+                        })
+                    })
+                } else {
+                    None
+                };
+                st.ui_state.dvr = st.dvr.timeline_view(st.ui_state.dvr.hover_datum_zone);
+                st.ui_state.ghost_ref = st.ghost_ref.evaluate(&active_snap);
 
                 st.ui_state.tick_ui(dt);
                 let dsp_state = st.audio.dsp_command().snapshot_state();
@@ -1101,7 +1214,7 @@ impl ApplicationHandler for SonoraWinitApp {
                     st.surface_cfg.width,
                     st.surface_cfg.height,
                     &st.camera,
-                    &snap,
+                    &active_snap,
                     |dev, queue, enc, target, backdrop, w, h| {
                         st.ui.render_with_backdrop(
                             dev,
@@ -1112,7 +1225,7 @@ impl ApplicationHandler for SonoraWinitApp {
                             w,
                             h,
                             &st.ui_state,
-                            &snap,
+                            &active_snap,
                         );
                     },
                 );

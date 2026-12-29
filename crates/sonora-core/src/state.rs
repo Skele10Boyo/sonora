@@ -296,6 +296,29 @@ impl KeyEvent {
             },
         }
     }
+    pub const fn ctrl_r() -> Self {
+        Self {
+            code: KeyCode::R,
+            modifiers: KeyModifiers {
+                shift: false,
+                ctrl: true,
+                alt: false,
+                meta: false,
+            },
+        }
+    }
+
+    pub const fn shift_r() -> Self {
+        Self {
+            code: KeyCode::R,
+            modifiers: KeyModifiers {
+                shift: true,
+                ctrl: false,
+                alt: false,
+                meta: false,
+            },
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -304,6 +327,10 @@ pub enum GlobalCommand {
     PanicBypassSourceDirect,
     /// `Shift+L` cycles calibrated studio plinth lighting environment (`0..3`).
     CycleStudioPlinth,
+    /// `Ctrl+R` cycles loudness-matched Ghost Reference DNA profile.
+    CycleGhostReference,
+    /// `Shift+R` captures rolling integrated 64-band Ghost Reference DNA profile.
+    CaptureGhostReference,
 }
 
 /// Application-wide shortcut classifier that fires regardless of active UI deck or view.
@@ -319,6 +346,16 @@ impl GlobalShortcutRouter {
             match event.code {
                 KeyCode::B => Some(GlobalCommand::PanicBypassSourceDirect),
                 KeyCode::L => Some(GlobalCommand::CycleStudioPlinth),
+                KeyCode::R => Some(GlobalCommand::CaptureGhostReference),
+                _ => None,
+            }
+        } else if event.modifiers.ctrl
+            && !event.modifiers.shift
+            && !event.modifiers.alt
+            && !event.modifiers.meta
+        {
+            match event.code {
+                KeyCode::R => Some(GlobalCommand::CycleGhostReference),
                 _ => None,
             }
         } else {

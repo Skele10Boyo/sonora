@@ -8,6 +8,7 @@ const SPRING_OMEGA_PRESENCE: f32 = 6.5;
 const SPRING_OMEGA_CURSOR: f32 = 14.0;
 const SPRING_OMEGA_DOLLY: f32 = 18.5;
 pub const DRAWER_Z_DOLLY_RATIO: f32 = 1.045;
+pub const EXPLODE_Z_DOLLY_RATIO: f32 = 1.12;
 const MICRO_PRESENCE_IDLE_SEC: f32 = 3.0;
 const MICRO_PRESENCE_MAX_ANGLE_DEG: f32 = 0.14;
 const MICRO_PRESENCE_PARALLAX_M: f32 = 0.0015;
@@ -101,6 +102,7 @@ pub struct TripodOrbitCamera {
     cursor_norm_x: crate::math::DampedSpring1D,
     cursor_norm_y: crate::math::DampedSpring1D,
     drawer_dolly_scale: crate::math::DampedSpring1D,
+    explode_t: f32,
 }
 
 impl TripodOrbitCamera {
@@ -141,6 +143,7 @@ impl TripodOrbitCamera {
             cursor_norm_x: crate::math::DampedSpring1D::new(0.0),
             cursor_norm_y: crate::math::DampedSpring1D::new(0.0),
             drawer_dolly_scale: crate::math::DampedSpring1D::new(1.0),
+            explode_t: 0.0,
         }
     }
 
@@ -198,9 +201,22 @@ impl TripodOrbitCamera {
         self.drawer_dolly_scale.value
     }
 
+    pub fn set_explode_t(&mut self, t: f32) {
+        self.explode_t = crate::math::fin0(t).clamp(0.0, 1.0);
+    }
+
+    pub fn explode_t(&self) -> f32 {
+        self.explode_t
+    }
+
+    #[inline]
+    pub fn explode_dolly_factor(&self) -> f32 {
+        1.0 + (EXPLODE_Z_DOLLY_RATIO - 1.0) * self.explode_t
+    }
+
     #[inline]
     pub fn effective_distance(&self) -> f32 {
-        (self.distance * self.drawer_dolly_scale.value).max(0.05)
+        (self.distance * self.drawer_dolly_scale.value * self.explode_dolly_factor()).max(0.05)
     }
 
     pub fn set_home(&mut self, home: TripodPose, bounds: SceneAabb, snap: bool) {

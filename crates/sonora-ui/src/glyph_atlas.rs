@@ -17,7 +17,7 @@ pub struct GlyphInfo {
     pub advance: f32,
 }
 
-const EXTRA_CHARS: &[char] = &['·', '•', '—', '–', '±', '°'];
+const EXTRA_CHARS: &[char] = &['·', '•', '—', '–', '±', '°', 'Δ'];
 
 /// Pre-baked `1024x1024` `R8Unorm` font glyph atlas supporting strict fixed-advance
 /// tabular-numeral slots (`0..=9`, `+`, `-`, `' '`) so live `LUFS-S`, `dBTP`, and
@@ -110,6 +110,12 @@ impl GlyphAtlas {
                                 dx * dx + dy * dy <= 4
                             }
                             '—' | '–' | '-' => gy == cell_h / 2,
+                            'Δ' => {
+                                let yf = gy as f32 / cell_h.max(1) as f32;
+                                let xf = (gx as f32 / cell_w.max(1) as f32 - 0.5).abs();
+                                let edge = (yf * 0.42).max(0.05);
+                                gy + 2 == cell_h || (xf - edge).abs() < 0.12
+                            }
                             _ => {
                                 gx == 1
                                     || gx + 2 == cell_w

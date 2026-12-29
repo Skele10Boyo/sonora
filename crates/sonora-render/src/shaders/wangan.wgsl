@@ -25,6 +25,7 @@ struct CameraUniform {
     stage_fill_ibl: vec4<f32>,
     stage_ibl_tint: vec4<f32>,
     stage_fx: vec4<f32>,
+    explode_vec: vec4<f32>,
 };
 
 struct WanganUniform {

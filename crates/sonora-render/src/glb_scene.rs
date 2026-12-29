@@ -13,7 +13,12 @@ use crate::picking::{classify_control_name, InteractiveControl};
 pub const CEREMONY_DURATION_SEC: f32 = 0.420;
 pub const CEREMONY_FILAMENT_END_SEC: f32 = 0.280;
 pub const CEREMONY_RELAY_LOCK_SEC: f32 = 0.310;
+pub const EXPLODE_TIER0_CHASSIS_M: f32 = 0.0;
+pub const EXPLODE_TIER1_DISPLAY_M: f32 = 0.024;
+pub const EXPLODE_TIER2_CONTROLS_M: f32 = 0.046;
+pub const EXPLODE_TIER3_GLASS_M: f32 = 0.068;
 const PLINTH_SPRING_OMEGA: f32 = 17.5;
+const EXPLODE_SPRING_OMEGA: f32 = 18.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CeremonySample {
@@ -257,6 +262,8 @@ pub struct StageOpticsState {
     profile_weights: [DampedSpring1D; 4],
     ceremony_active: bool,
     ceremony_elapsed_sec: f32,
+    exploded: bool,
+    explode_spring: DampedSpring1D,
 }
 
 impl Default for StageOpticsState {
@@ -275,6 +282,9 @@ impl Default for StageOpticsState {
             // Headless default: ceremony already complete (1.0) for deterministic bench baselines.
             ceremony_active: false,
             ceremony_elapsed_sec: 0.50,
+            // Headless default: exploded CAD closed (0.0) for deterministic bench baselines.
+            exploded: false,
+            explode_spring: DampedSpring1D::new(0.0),
         }
     }
 }
@@ -282,6 +292,30 @@ impl Default for StageOpticsState {
 impl StageOpticsState {
     pub fn studio_plinth(&self) -> StudioPlinthProfile {
         self.target_plinth
+    }
+
+    pub fn is_exploded(&self) -> bool {
+        self.exploded
+    }
+
+    pub fn explode_t(&self) -> f32 {
+        self.explode_spring.value.clamp(0.0, 1.0)
+    }
+
+    pub fn set_exploded(&mut self, exploded: bool, immediate: bool) {
+        self.exploded = exploded;
+        let goal = if exploded { 1.0 } else { 0.0 };
+        if immediate {
+            self.explode_spring.snap(goal);
+        } else {
+            self.explode_spring.set_goal(goal);
+        }
+    }
+
+    pub fn toggle_exploded(&mut self) -> bool {
+        let next = !self.exploded;
+        self.set_exploded(next, false);
+        next
     }
 
     pub fn set_studio_plinth(&mut self, profile: StudioPlinthProfile, immediate: bool) {
@@ -383,6 +417,8 @@ impl StageOpticsState {
         {
             s.step(dt, PLINTH_SPRING_OMEGA, SPRING_ZETA_DEFAULT);
         }
+        self.explode_spring
+            .step(dt, EXPLODE_SPRING_OMEGA, SPRING_ZETA_DEFAULT);
         if self.ceremony_active {
             self.ceremony_elapsed_sec = (self.ceremony_elapsed_sec + dt).min(1.0);
             if self.ceremony_elapsed_sec >= CEREMONY_DURATION_SEC {
@@ -515,6 +551,7 @@ pub struct CameraUniform {
     pub stage_fill_ibl: [f32; 4], // [fill_r, fill_g, fill_b, ibl_ambient_mult]
     pub stage_ibl_tint: [f32; 4], // [ibl_r, ibl_g, ibl_b, walnut_weight]
     pub stage_fx: [f32; 4],       // [titanium_weight, oled_weight, ceremony_anode_gain, ceremony_filament_680nm]
+    pub explode_vec: [f32; 4],    // [axis_x, axis_y, axis_z, explode_t]
 }
 
 #[repr(C)]
@@ -523,7 +560,7 @@ struct MaterialUniform {
     base_color_factor: [f32; 4],
     emissive_factor: [f32; 4], // .w = use_display_tex (0=pbr, 1=display, 2=backlit, 3=sculpture_emitter, 4=mercury)
     pbr_flags: [f32; 4],       // [metallic, roughness, anisotropy, clearcoat]
-    glass_flags: [f32; 4],     // [is_glass, ior, clearcoat_rough, ibl_intensity]
+    glass_flags: [f32; 4],     // [is_glass, tier_explode_m, clearcoat_rough, ibl_intensity]
 }
 
 pub struct InstancedBatch {
@@ -588,7 +625,14 @@ pub struct GlbScene {
     pub nodes: Vec<NodeInstanceRecord>,
     pub node_lookup: HashMap<String, usize>,
     pub display_world_aabb: Option<(Vec3, Vec3)>,
+    pub glass_world_aabb: Option<(Vec3, Vec3)>,
+    pub controls_world_aabb: Option<(Vec3, Vec3)>,
     pub chassis_world_aabb: (Vec3, Vec3),
+    pub explode_axis: Vec3,
+    pub display_outward_normal: Vec3,
+    pub tier_offsets_m: [f32; 4],
+    pub display_tex_size: (u32, u32),
+    pub is_architectural: bool,
     pub total_triangles: u32,
     pub vram_bytes: u64,
     _textures: Vec<wgpu::Texture>,
@@ -870,7 +914,7 @@ impl PbrSharedPipeline {
             entries: &[
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
@@ -1114,6 +1158,9 @@ impl PbrSharedPipeline {
         let mut total_triangles = 0u32;
         let mut display_world_aabb: Option<(Vec3, Vec3)> = None;
         let mut glass_world_aabb: Option<(Vec3, Vec3)> = None;
+        let mut controls_world_aabb: Option<(Vec3, Vec3)> = None;
+        let mut display_normal_sum = Vec3::ZERO;
+        let mut glass_normal_sum = Vec3::ZERO;
         let mut chassis_min = Vec3::splat(f32::MAX);
         let mut chassis_max = Vec3::splat(f32::MIN);
         let glb_name_lower = glb_path
@@ -1121,7 +1168,16 @@ impl PbrSharedPipeline {
             .and_then(|s| s.to_str())
             .unwrap_or("")
             .to_ascii_lowercase();
-        let glb_is_arch = glb_name_lower.contains("sanctuary") || glb_name_lower.contains("wangan");
+        let is_sanctuary_glb = glb_name_lower.contains("sanctuary");
+        let is_wangan_glb = glb_name_lower.contains("wangan");
+        let glb_is_arch = is_sanctuary_glb || is_wangan_glb;
+        let arch_scale = if is_sanctuary_glb {
+            0.0_f32
+        } else if is_wangan_glb {
+            0.45_f32
+        } else {
+            1.0_f32
+        };
         let mut has_plinth = false;
         let mut split_plinth_batches: Vec<(Vec<VertexPbr>, Vec<u32>, Mat4)> = Vec::new();
 
@@ -1257,8 +1313,31 @@ impl PbrSharedPipeline {
             vram_bytes += (indices.len() * std::mem::size_of::<u32>()) as u64;
 
             let batch_idx = batches.len();
+            let mut batch_has_interactive_control = false;
             let mut instances = Vec::with_capacity(entries.len());
             for (inst_idx, raw) in entries.into_iter().enumerate() {
+                if is_display || is_glass {
+                    for tri in indices.chunks_exact(3) {
+                        let p0 = raw
+                            .world_mat
+                            .transform_point3(Vec3::from(positions[tri[0] as usize]));
+                        let p1 = raw
+                            .world_mat
+                            .transform_point3(Vec3::from(positions[tri[1] as usize]));
+                        let p2 = raw
+                            .world_mat
+                            .transform_point3(Vec3::from(positions[tri[2] as usize]));
+                        let tri_cross = (p1 - p0).cross(p2 - p0);
+                        let l = tri_cross.length();
+                        if l > 1.0e-10 && (tri_cross.z / l) > -0.15 {
+                            if is_display {
+                                display_normal_sum += tri_cross;
+                            } else {
+                                glass_normal_sum += tri_cross;
+                            }
+                        }
+                    }
+                }
                 let is_plinth_inst = !mat_name.contains("wet_slate")
                     && (is_plinth_mesh || raw.name == "Stage_Plinth");
                 if is_plinth_inst {
@@ -1333,6 +1412,11 @@ impl PbrSharedPipeline {
                 }
 
                 let control_index = if let Some(action) = classify_control_name(&raw.name) {
+                    batch_has_interactive_control = true;
+                    controls_world_aabb = Some(match controls_world_aabb {
+                        Some((a, b)) => (a.min(tight_min), b.max(tight_max)),
+                        None => (tight_min, tight_max),
+                    });
                     let (w_min, w_max) = rec_base.world_aabb(raw.world_mat);
                     let ci = controls.len();
                     controls.push(InteractiveControl {
@@ -1356,6 +1440,16 @@ impl PbrSharedPipeline {
                 nodes.push(rec);
                 node_lookup.insert(raw.name, node_idx);
             }
+
+            let tier_explode_m = if is_glass {
+                EXPLODE_TIER3_GLASS_M * arch_scale
+            } else if !is_display && batch_has_interactive_control {
+                EXPLODE_TIER2_CONTROLS_M * arch_scale
+            } else if is_display || is_sculpture_emitter || is_liquid_mercury {
+                EXPLODE_TIER1_DISPLAY_M * arch_scale
+            } else {
+                EXPLODE_TIER0_CHASSIS_M
+            };
 
             let instance_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("sonora_glb_inst_buf"),
@@ -1410,11 +1504,11 @@ impl PbrSharedPipeline {
                     ]
                 },
                 glass_flags: if is_liquid_mercury {
-                    [0.0, 1.52, 0.04, 1.30]
+                    [0.0, tier_explode_m, 0.04, 1.30]
                 } else {
                     [
                         if is_glass { 1.0 } else { 0.0 },
-                        1.52,
+                        tier_explode_m,
                         if is_lacquer { 0.045 } else { 0.09 },
                         1.12,
                     ]
@@ -1481,7 +1575,7 @@ impl PbrSharedPipeline {
                 base_color_factor: [1.0, 1.0, 1.0, 1.0],
                 emissive_factor: [0.0, 0.0, 0.0, 0.0],
                 pbr_flags: [0.02, 0.68, 0.0, 0.08],
-                glass_flags: [0.0, 1.5, 0.14, 1.0],
+                glass_flags: [0.0, 0.0, 0.14, 1.0],
             };
             let mat_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("sonora_split_plinth_mat_u"),
@@ -1619,7 +1713,7 @@ impl PbrSharedPipeline {
                 base_color_factor: [1.0, 1.0, 1.0, 1.0],
                 emissive_factor: [0.0, 0.0, 0.0, 0.0],
                 pbr_flags: [0.02, 0.68, 0.0, 0.08],
-                glass_flags: [0.0, 1.5, 0.14, 1.0],
+                glass_flags: [0.0, 0.0, 0.14, 1.0],
             };
             let mat_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("sonora_auto_plinth_mat_u"),
@@ -1668,13 +1762,41 @@ impl PbrSharedPipeline {
             });
         }
 
+        let display_outward_normal = if display_normal_sum.length_squared() > 1.0e-10 {
+            display_normal_sum.normalize()
+        } else if glass_normal_sum.length_squared() > 1.0e-10 {
+            glass_normal_sum.normalize()
+        } else {
+            Vec3::Z
+        };
+        let explode_axis = if is_sanctuary_glb {
+            Vec3::Z
+        } else {
+            display_outward_normal
+        };
+        let tier_offsets_m = [
+            EXPLODE_TIER0_CHASSIS_M,
+            EXPLODE_TIER1_DISPLAY_M * arch_scale,
+            EXPLODE_TIER2_CONTROLS_M * arch_scale,
+            EXPLODE_TIER3_GLASS_M * arch_scale,
+        ];
+        let disp_tex = display_view.texture();
+        let display_tex_size = (disp_tex.width(), disp_tex.height());
+
         Ok(GlbScene {
             batches,
             controls,
             nodes,
             node_lookup,
             display_world_aabb: display_world_aabb.or(glass_world_aabb),
+            glass_world_aabb,
+            controls_world_aabb,
             chassis_world_aabb: (chassis_min, chassis_max),
+            explode_axis,
+            display_outward_normal,
+            tier_offsets_m,
+            display_tex_size,
+            is_architectural: glb_is_arch,
             total_triangles,
             vram_bytes,
             _textures: uploaded_textures,

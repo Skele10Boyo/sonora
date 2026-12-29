@@ -640,11 +640,22 @@ pub fn ray_intersect_controls(
     viewport_size: (f32, f32),
     camera: &TripodOrbitCamera,
 ) -> Option<HitControl> {
+    ray_intersect_controls_offset(controls, cursor_px, viewport_size, camera, Vec3::ZERO)
+}
+
+/// Ray-AABB control picking with a uniform world-space offset (used for floating Tier 2 exploded controls).
+pub fn ray_intersect_controls_offset(
+    controls: &[InteractiveControl],
+    cursor_px: (f32, f32),
+    viewport_size: (f32, f32),
+    camera: &TripodOrbitCamera,
+    world_offset: Vec3,
+) -> Option<HitControl> {
     let (origin, dir) =
         camera.ray_from_pixel(cursor_px.0, cursor_px.1, viewport_size.0, viewport_size.1);
     let mut best: Option<HitControl> = None;
     for (idx, ctrl) in controls.iter().enumerate() {
-        if let Some(dist) = ray_aabb_hit(origin, dir, ctrl.min, ctrl.max) {
+        if let Some(dist) = ray_aabb_hit(origin, dir, ctrl.min + world_offset, ctrl.max + world_offset) {
             if best.map_or(true, |b| dist < b.distance) {
                 best = Some(HitControl {
                     control_index: idx,
@@ -882,13 +893,24 @@ pub fn project_control_anchor(
     viewport_w: f32,
     viewport_h: f32,
 ) -> Option<(f32, f32, f32, f32)> {
+    project_control_anchor_offset(ctrl, camera, viewport_w, viewport_h, Vec3::ZERO)
+}
+
+/// Projects a 3D interactive control's front crown anchor into viewport pixels with a world offset.
+pub fn project_control_anchor_offset(
+    ctrl: &InteractiveControl,
+    camera: &TripodOrbitCamera,
+    viewport_w: f32,
+    viewport_h: f32,
+    world_offset: Vec3,
+) -> Option<(f32, f32, f32, f32)> {
     let w = viewport_w.max(1.0);
     let h = viewport_h.max(1.0);
     let center = Vec3::new(
         0.5 * (ctrl.min.x + ctrl.max.x),
         0.5 * (ctrl.min.y + ctrl.max.y),
         ctrl.max.z - 0.002,
-    );
+    ) + world_offset;
     let vp = camera.view_proj_matrix(w / h);
     let clip = vp * center.extend(1.0);
     if !clip.w.is_finite() || clip.w <= 1.0e-4 {
@@ -914,6 +936,80 @@ pub fn project_control_anchor(
     let world_r = (0.5 * ext.x.max(ext.y)).max(0.006);
     let knob_radius_px = (step_12mm_px * (world_r / 0.012)).clamp(10.0, 84.0);
     Some((cx, cy, knob_radius_px, step_12mm_px))
+}
+
+fn project_pt_px(camera: &TripodOrbitCamera, world_pt: Vec3, viewport_w: f32, viewport_h: f32) -> Option<(f32, f32)> {
+    let w = viewport_w.max(1.0);
+    let h = viewport_h.max(1.0);
+    let clip = camera.view_proj_matrix(w / h) * world_pt.extend(1.0);
+    if !clip.w.is_finite() || clip.w <= 1.0e-4 {
+        return None;
+    }
+    let ndc = clip.truncate() / clip.w;
+    Some(((ndc.x * 0.5 + 0.5) * w, (0.5 - ndc.y * 0.5) * h))
+}
+
+/// Projects the three Watchmaker Exploded CAD Tier anchor points (`TIER 03`, `TIER 02`, `TIER 01`)
+/// along the separated console layers in viewport pixels.
+pub fn project_watchmaker_tier_anchors(
+    scene: &crate::glb_scene::GlbScene,
+    camera: &TripodOrbitCamera,
+    viewport_w: f32,
+    viewport_h: f32,
+    explode_t: f32,
+) -> Option<[(String, String, (f32, f32)); 3]> {
+    let t = sonora_core::fin0(explode_t).clamp(0.0, 1.0);
+    if t <= 0.35 || scene.tier_offsets_m[3] <= 1.0e-5 {
+        return None;
+    }
+    let axis = scene.explode_axis;
+    let (cmin, cmax) = scene.chassis_world_aabb;
+    let disp_aabb = scene.display_world_aabb.unwrap_or((cmin, cmax));
+    let glass_aabb = scene.glass_world_aabb.unwrap_or(disp_aabb);
+    let ctrl_aabb = scene.controls_world_aabb.unwrap_or((
+        Vec3::new(cmin.x + (cmax.x - cmin.x) * 0.65, cmin.y, cmax.z - 0.02),
+        Vec3::new(cmax.x, cmax.y, cmax.z),
+    ));
+
+    // Anchor on clean perimeter points so leaders point directly to each floating tier edge.
+    let glass_anchor = Vec3::new(
+        glass_aabb.0.x + (glass_aabb.1.x - glass_aabb.0.x) * 0.16,
+        glass_aabb.0.y + (glass_aabb.1.y - glass_aabb.0.y) * 0.86,
+        0.5 * (glass_aabb.0.z + glass_aabb.1.z),
+    ) + axis * (scene.tier_offsets_m[3] * t);
+
+    let ctrl_anchor = Vec3::new(
+        ctrl_aabb.0.x + (ctrl_aabb.1.x - ctrl_aabb.0.x) * 0.86,
+        ctrl_aabb.0.y + (ctrl_aabb.1.y - ctrl_aabb.0.y) * 0.32,
+        0.5 * (ctrl_aabb.0.z + ctrl_aabb.1.z),
+    ) + axis * (scene.tier_offsets_m[2] * t);
+
+    let disp_anchor = Vec3::new(
+        disp_aabb.0.x + (disp_aabb.1.x - disp_aabb.0.x) * 0.82,
+        disp_aabb.0.y + (disp_aabb.1.y - disp_aabb.0.y) * 0.84,
+        0.5 * (disp_aabb.0.z + disp_aabb.1.z),
+    ) + axis * (scene.tier_offsets_m[1] * t);
+
+    let g_px = project_pt_px(camera, glass_anchor, viewport_w, viewport_h)?;
+    let c_px = project_pt_px(camera, ctrl_anchor, viewport_w, viewport_h)?;
+    let d_px = project_pt_px(camera, disp_anchor, viewport_w, viewport_h)?;
+
+    Some([
+        ("TIER 03".into(), "138nm MgF2 AR GLASS".into(), g_px),
+        (
+            "TIER 02".into(),
+            format!("CNC CONTROLS ({} ACTIVE)", scene.controls.len()),
+            c_px,
+        ),
+        (
+            "TIER 01".into(),
+            format!(
+                "RGBA16F HDR DISPLAY ({}x{})",
+                scene.display_tex_size.0, scene.display_tex_size.1
+            ),
+            d_px,
+        ),
+    ])
 }
 
 /// Damped spring (`zeta = 0.86`) driving smooth double-click control resets back to neutral detent.

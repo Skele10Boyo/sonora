@@ -1,11 +1,24 @@
 pub mod camera;
+pub mod dvr;
+pub mod ghost_ref;
 pub mod math;
 pub mod preset;
 pub mod snapshot;
 pub mod state;
 pub mod triple_buffer;
 
-pub use camera::{SceneAabb, TripodOrbitCamera, TripodPose, DRAWER_Z_DOLLY_RATIO};
+pub use camera::{
+    SceneAabb, TripodOrbitCamera, TripodPose, DRAWER_Z_DOLLY_RATIO, EXPLODE_Z_DOLLY_RATIO,
+};
+pub use dvr::{
+    format_dvr_badge_tabular, AcousticDvrRing, DvrTimelineView, DVR_CAPACITY_FRAMES,
+    DVR_CLIP_THRESHOLD_DBTP, DVR_CLIP_WORDS, DVR_FRAME_RATE_HZ,
+};
+pub use ghost_ref::{
+    extract_loudness_matched_bands_db, format_tonal_delta_db_tabular, ghost_ref_band_center_hz,
+    k_weight_power, GhostReferenceMode, GhostReferenceProfile, GhostReferenceState,
+    GhostTonalComparison, GHOST_REF_BANDS,
+};
 pub use math::{
     clamp_f16_finite, fin0, fin0_f64, flush_denorm_f32, flush_denorm_f64, lin_to_db_floor,
     sanitize_signed_zero_eps, DampedSpring1D, DampedSpring3D, StudioPlinthProfile,

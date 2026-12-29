@@ -26,6 +26,7 @@ struct CameraUniform {
     stage_fill_ibl: vec4<f32>, // [fill_r, fill_g, fill_b, ibl_ambient_mult]
     stage_ibl_tint: vec4<f32>, // [ibl_r, ibl_g, ibl_b, walnut_weight]
     stage_fx: vec4<f32>,       // [titanium_weight, oled_weight, ceremony_anode_gain, ceremony_filament_680nm]
+    explode_vec: vec4<f32>,    // [axis_x, axis_y, axis_z, explode_t]
 };
 
 @group(1) @binding(0) var<uniform> u_cam: CameraUniform;
@@ -37,7 +38,7 @@ struct MaterialUniform {
     base_color_factor: vec4<f32>,
     emissive_factor: vec4<f32>, // .w = use_display_tex (0=pbr, 1=display, 2=backlit, 3=sculpture, 4=mercury)
     pbr_flags: vec4<f32>,       // [metallic_f, roughness_f, anisotropy, clearcoat]
-    glass_flags: vec4<f32>,     // [is_glass, ior, clearcoat_rough, ibl_intensity]
+    glass_flags: vec4<f32>,     // [is_glass, tier_explode_m, clearcoat_rough, ibl_intensity]
 };
 
 @group(2) @binding(0) var<uniform> u_mat: MaterialUniform;
@@ -84,7 +85,8 @@ fn safe_normalize(v: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
 @vertex
 fn vs_main(in: VsIn) -> VsOut {
     let model = mat4x4<f32>(in.i_col0, in.i_col1, in.i_col2, in.i_col3);
-    let wp = model * vec4<f32>(in.pos, 1.0);
+    let explode_disp = u_cam.explode_vec.xyz * (u_cam.explode_vec.w * u_mat.glass_flags.y);
+    let wp = model * vec4<f32>(in.pos, 1.0) + vec4<f32>(explode_disp, 0.0);
     let nmat = mat3x3<f32>(model[0].xyz, model[1].xyz, model[2].xyz);
     let wn = safe_normalize(nmat * in.normal, vec3<f32>(0.0, 0.0, 1.0));
     let wt = safe_normalize(nmat * in.tangent.xyz, vec3<f32>(1.0, 0.0, 0.0));

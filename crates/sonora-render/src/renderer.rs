@@ -240,6 +240,22 @@ impl SonoraRenderer {
         self.pbr.stage_optics.ceremony_sample().progress_01
     }
 
+    pub fn is_exploded(&self) -> bool {
+        self.pbr.stage_optics.is_exploded()
+    }
+
+    pub fn explode_t(&self) -> f32 {
+        self.pbr.stage_optics.explode_t()
+    }
+
+    pub fn set_exploded(&mut self, exploded: bool, immediate: bool) {
+        self.pbr.stage_optics.set_exploded(exploded, immediate);
+    }
+
+    pub fn toggle_exploded(&mut self) -> bool {
+        self.pbr.stage_optics.toggle_exploded()
+    }
+
     /// Loads any `PresetMetadata`, releasing the outgoing preset's GPU buffers & textures first
     /// to enforce strict active-only VRAM residency (`<= 35 MB` per preset, `0` byte leak).
     pub fn load_preset(&mut self, preset: &PresetMetadata) -> Result<(), String> {
@@ -1067,6 +1083,14 @@ impl SonoraRenderer {
         self.pbr.stage_optics.tick(dt);
         let ceremony = self.pbr.stage_optics.ceremony_sample();
 
+        let explode_t = self.pbr.stage_optics.explode_t();
+        let (explode_axis, tier1_disp_m) = if let Some(ref scene) = self.active_scene {
+            (scene.explode_axis, scene.tier_offsets_m[1] * explode_t)
+        } else {
+            (glam::Vec3::Z, 0.0)
+        };
+        let disp_bounce_shift = explode_axis * tier1_disp_m;
+
         let mut bounce = self.active_diegetic_bounce();
         bounce.color_power[3] *= ceremony.display_anode_gain;
 
@@ -1079,16 +1103,19 @@ impl SonoraRenderer {
                 (0.5 * (cmax.z - cmin.z)).max(0.03),
             ];
             let rect = if let Some((dmin, dmax)) = scene.display_world_aabb {
-                bounce.pos_radius[0] = 0.5 * (dmin.x + dmax.x);
-                bounce.pos_radius[1] = 0.5 * (dmin.y + dmax.y);
-                bounce.pos_radius[2] = dmax.z;
+                bounce.pos_radius[0] = 0.5 * (dmin.x + dmax.x) + disp_bounce_shift.x;
+                bounce.pos_radius[1] = 0.5 * (dmin.y + dmax.y) + disp_bounce_shift.y;
+                bounce.pos_radius[2] = dmax.z + disp_bounce_shift.z;
                 [
                     (0.5 * (dmax.x - dmin.x)).max(0.04),
                     (0.5 * (dmax.y - dmin.y)).max(0.02),
-                    dmax.z,
+                    dmax.z + disp_bounce_shift.z,
                     cmin.y,
                 ]
             } else {
+                bounce.pos_radius[0] += disp_bounce_shift.x;
+                bounce.pos_radius[1] += disp_bounce_shift.y;
+                bounce.pos_radius[2] += disp_bounce_shift.z;
                 [0.14, 0.045, bounce.pos_radius[2], cmin.y]
             };
             (rect, foot)
@@ -1115,6 +1142,7 @@ impl SonoraRenderer {
             stage_fill_ibl: self.pbr.stage_optics.stage_fill_ibl_vec(),
             stage_ibl_tint: self.pbr.stage_optics.stage_ibl_tint_vec(),
             stage_fx: self.pbr.stage_optics.stage_fx_vec(),
+            explode_vec: [explode_axis.x, explode_axis.y, explode_axis.z, explode_t],
         };
         self.pbr.update_camera(&self.queue, &cam_u);
 

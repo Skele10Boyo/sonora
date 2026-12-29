@@ -1,6 +1,7 @@
 use sonora_core::{
-    fin0, sanitize_signed_zero_eps, EqOverlayMode, HardwareDisplayKind, PresetMetadata,
-    SoundfieldVenue, StudioPlinthProfile, VisualRealm,
+    fin0, sanitize_signed_zero_eps, DvrTimelineView, EqOverlayMode, GhostReferenceMode,
+    GhostTonalComparison, HardwareDisplayKind, PresetMetadata, SoundfieldVenue,
+    StudioPlinthProfile, VisualRealm,
 };
 use sonora_presets::PRESET_CATALOG;
 use sonora_render::QualityProfile;
@@ -9,6 +10,7 @@ pub const TALLY_PEAK_CLIP_DBTP: f32 = -0.3;
 pub const GALLERY_IDLE_HIDE_SEC: f32 = 2.2;
 pub const CALLOUT_FADE_DURATION_SEC: f32 = 0.550;
 pub const PRESET_DISSOLVE_DURATION_SEC: f32 = 0.120;
+pub const DVR_TRACK_HEIGHT_PX: f32 = 12.0;
 
 /// Single semantic tally jewel state enforcing the Precision Noir `94 / 5 / 1` chromatic law.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -483,6 +485,23 @@ pub fn compute_diegetic_callout_layout(
     }
 }
 
+/// Projected 3D anchor and copy for one Watchmaker Exploded CAD Tier leader.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WatchmakerTierCallout {
+    pub tier_label: String,
+    pub detail_text: String,
+    pub anchor_px: (f32, f32),
+}
+
+/// Viewport-clamped, de-collided layout for one Watchmaker Tier elbow leader.
+#[derive(Clone, Copy, Debug)]
+pub struct WatchmakerCalloutLayout {
+    pub tag_rect: UiRect,
+    pub anchor_start_px: (f32, f32),
+    pub elbow_px: (f32, f32),
+    pub tag_attach_px: (f32, f32),
+}
+
 /// Complete Studio UI overlay state.
 #[derive(Clone, Debug)]
 pub struct StudioUiState {
@@ -508,6 +527,10 @@ pub struct StudioUiState {
     pub dsp_dbfb_enabled: bool,
     pub dsp_graphic_eq_db: [f32; 10],
     pub tuning_params: Vec<(String, String, f32)>,
+    pub dvr: DvrTimelineView,
+    pub ghost_ref: GhostTonalComparison,
+    pub explode_t: f32,
+    pub watchmaker_tiers: Option<[WatchmakerTierCallout; 3]>,
     pub pointer_idle_sec: f32,
     pub bar_opacity: f32,
     pub preset_dissolve_rem_sec: f32,
@@ -543,6 +566,10 @@ impl Default for StudioUiState {
             dsp_dbfb_enabled: false,
             dsp_graphic_eq_db: [0.0; 10],
             tuning_params: Vec::new(),
+            dvr: DvrTimelineView::default(),
+            ghost_ref: GhostTonalComparison::default(),
+            explode_t: 0.0,
+            watchmaker_tiers: None,
             pointer_idle_sec: 0.0,
             bar_opacity: 1.0,
             preset_dissolve_rem_sec: 0.0,
@@ -625,7 +652,11 @@ impl StudioUiState {
     pub fn tick_ui(&mut self, dt_sec: f32) {
         let dt = fin0(dt_sec).clamp(0.0, 0.25);
 
-        if self.has_open_drawer() || self.control_hovered_or_dragged {
+        if self.has_open_drawer()
+            || self.control_hovered_or_dragged
+            || !self.dvr.is_live
+            || self.dvr.hover_datum_zone
+        {
             self.pointer_idle_sec = 0.0;
             let wake_alpha = 1.0 - (-dt * 52.0).exp();
             self.bar_opacity = (self.bar_opacity + (1.0 - self.bar_opacity) * wake_alpha).clamp(0.0, 1.0);
@@ -679,10 +710,13 @@ impl StudioUiState {
     }
 }
 
-/// Non-overlapping computed geometry for the Precision Noir Swiss Telemetry Strip,
-/// centered `Ctrl+K` 75-Preset Vault, and bottom-third frosted-glass decks.
+/// Non-overlapping computed geometry for the optional `12 px` DVR Timeline Rule, Precision Noir
+/// Swiss Telemetry Strip, centered `Ctrl+K` 75-Preset Vault, and bottom-third frosted-glass decks.
 #[derive(Clone, Debug)]
 pub struct StudioLayout {
+    pub dvr_track_rect: Option<UiRect>,
+    pub dvr_badge_rect: Option<UiRect>,
+    pub ghost_ref_badge_rect: Option<UiRect>,
     pub top_bar_bounds: UiRect,
     pub preset_selector_rect: UiRect,
     pub audio_io_rect: UiRect,
@@ -716,10 +750,18 @@ pub fn compute_studio_layout(width: u32, height: u32, state: &StudioUiState) -> 
     let h = height.max(320) as f32;
     let zero = UiRect::new(0.0, 0.0, 0.0, 0.0);
 
+    let show_dvr_rule = state.dvr.is_rule_visible(state.bar_opacity);
+    let dvr_track_rect = show_dvr_rule.then_some(UiRect::new(0.0, 0.0, w, DVR_TRACK_HEIGHT_PX));
+    let strip_y_base = if show_dvr_rule { DVR_TRACK_HEIGHT_PX } else { 0.0 };
+    let show_dvr_badge = !state.dvr.is_live;
+    let show_ref_badge = state.ghost_ref.mode.is_active();
+
     let (
         top_bar_bounds,
         dsp_safety_badge_rect,
         preset_selector_rect,
+        dvr_badge_rect,
+        ghost_ref_badge_rect,
         lufs_cell_rect,
         dbtp_cell_rect,
         plinth_cell_rect,
@@ -729,15 +771,14 @@ pub fn compute_studio_layout(width: u32, height: u32, state: &StudioUiState) -> 
         telemetry_readout_rect,
         visible_bar_cells,
     ) = if w < 960.0 {
-        // Compact 2-row narrow/mobile layout with priority elision (0 overlaps, 0 clipping)
+        // Compact narrow/mobile layout with priority elision (0 overlaps, 0 clipping)
         let pad = 6.0_f32;
         let gap = 4.0_f32;
         let row_h = 24.0_f32;
         let inner_w = (w - pad * 2.0).max(200.0);
 
-        let y0 = pad;
+        let y0 = strip_y_base + pad;
         let y1 = y0 + row_h + gap;
-        let bar_h = y1 + row_h + pad;
 
         let tally_w = ((inner_w - gap) * 0.43).max(96.0);
         let preset_w = (inner_w - gap - tally_w).max(96.0);
@@ -751,10 +792,40 @@ pub fn compute_studio_layout(width: u32, height: u32, state: &StudioUiState) -> 
         let r_vault = UiRect::new(r_dbtp.right() + gap, y1, vault_w, row_h);
         let r_tune = UiRect::new(r_vault.right() + gap, y1, tune_w, row_h);
 
+        let mut cells = vec![r_tally, r_preset, r_dbtp, r_vault, r_tune];
+        let mut r_dvr_b = None;
+        let mut r_ref_b = None;
+        let bar_h = if show_dvr_badge || show_ref_badge {
+            let y2 = y1 + row_h + gap;
+            if show_dvr_badge && show_ref_badge {
+                let d_w = ((inner_w - gap) * 0.56).max(118.0);
+                let ref_w = (inner_w - gap - d_w).max(84.0);
+                let rd = UiRect::new(pad, y2, d_w, row_h);
+                let rr = UiRect::new(rd.right() + gap, y2, ref_w, row_h);
+                cells.push(rd);
+                cells.push(rr);
+                r_dvr_b = Some(rd);
+                r_ref_b = Some(rr);
+            } else if show_dvr_badge {
+                let rd = UiRect::new(pad, y2, inner_w.min(180.0), row_h);
+                cells.push(rd);
+                r_dvr_b = Some(rd);
+            } else {
+                let rr = UiRect::new(pad, y2, inner_w.min(156.0), row_h);
+                cells.push(rr);
+                r_ref_b = Some(rr);
+            }
+            (y2 + row_h + pad) - strip_y_base
+        } else {
+            (y1 + row_h + pad) - strip_y_base
+        };
+
         (
-            UiRect::new(0.0, 0.0, w, bar_h),
+            UiRect::new(0.0, strip_y_base, w, bar_h),
             r_tally,
             r_preset,
+            r_dvr_b,
+            r_ref_b,
             None,
             r_dbtp,
             None,
@@ -762,41 +833,72 @@ pub fn compute_studio_layout(width: u32, height: u32, state: &StudioUiState) -> 
             r_tune,
             None,
             zero,
-            vec![r_tally, r_preset, r_dbtp, r_vault, r_tune],
+            cells,
         )
     } else {
         // Precision Noir single-datum Swiss Telemetry Strip (`38 px`, centered datum grid on 32:9)
         let bar_h = 38.0_f32;
         let row_h = 26.0_f32;
-        let y = (bar_h - row_h) * 0.5;
+        let y = strip_y_base + (bar_h - row_h) * 0.5;
         let gap = 2.0_f32;
         let pad_x = 14.0_f32;
 
         let grid_w = (w - pad_x * 2.0).min(2320.0);
         let start_x = ((w - grid_w) * 0.5).max(pad_x);
 
-        let show_lufs = w >= 1100.0;
-        let show_plinth = w >= 1180.0;
-        let show_dsp_btn = w >= 1060.0;
-        let show_perf = w >= 1360.0;
-
         let w_tally = 152.0_f32;
-        let w_lufs = if show_lufs { 126.0_f32 } else { 0.0 };
+        let w_dvr = if show_dvr_badge { 112.0_f32 } else { 0.0 };
+        let w_ref = if show_ref_badge { 98.0_f32 } else { 0.0 };
         let w_dbtp = 114.0_f32;
-        let w_plinth = if show_plinth { 96.0_f32 } else { 0.0 };
         let w_vault = 138.0_f32;
         let w_tune = 136.0_f32;
+
+        let mut show_lufs = w >= 1100.0;
+        let mut show_plinth = w >= 1180.0;
+        let mut show_dsp_btn = w >= 1060.0;
+        let mut show_perf = w >= 1360.0;
+
+        let calc_preset_w = |s_lufs: bool, s_pl: bool, s_dsp: bool, s_pf: bool| -> (usize, f32) {
+            let slots = 5
+                + usize::from(show_dvr_badge)
+                + usize::from(show_ref_badge)
+                + usize::from(s_lufs)
+                + usize::from(s_pl)
+                + usize::from(s_dsp)
+                + usize::from(s_pf);
+            let fixed = w_tally
+                + w_dvr
+                + w_ref
+                + if s_lufs { 126.0 } else { 0.0 }
+                + w_dbtp
+                + if s_pl { 96.0 } else { 0.0 }
+                + w_vault
+                + w_tune
+                + if s_dsp { 82.0 } else { 0.0 }
+                + if s_pf { 150.0 } else { 0.0 };
+            let gaps = gap * (slots.saturating_sub(1) as f32);
+            (slots, grid_w - fixed - gaps)
+        };
+
+        if calc_preset_w(show_lufs, show_plinth, show_dsp_btn, show_perf).1 < 160.0 {
+            show_perf = false;
+        }
+        if calc_preset_w(show_lufs, show_plinth, show_dsp_btn, show_perf).1 < 160.0 {
+            show_plinth = false;
+        }
+        if calc_preset_w(show_lufs, show_plinth, show_dsp_btn, show_perf).1 < 160.0 {
+            show_lufs = false;
+        }
+        if calc_preset_w(show_lufs, show_plinth, show_dsp_btn, show_perf).1 < 160.0 {
+            show_dsp_btn = false;
+        }
+
+        let (slot_count, raw_preset_w) = calc_preset_w(show_lufs, show_plinth, show_dsp_btn, show_perf);
+        let w_preset = raw_preset_w.max(120.0);
+        let w_lufs = if show_lufs { 126.0_f32 } else { 0.0 };
+        let w_plinth = if show_plinth { 96.0_f32 } else { 0.0 };
         let w_dsp_btn = if show_dsp_btn { 82.0_f32 } else { 0.0 };
         let w_perf = if show_perf { 150.0_f32 } else { 0.0 };
-
-        let slot_count = 5
-            + usize::from(show_lufs)
-            + usize::from(show_plinth)
-            + usize::from(show_dsp_btn)
-            + usize::from(show_perf);
-        let fixed_sum = w_tally + w_lufs + w_dbtp + w_plinth + w_vault + w_tune + w_dsp_btn + w_perf;
-        let total_gaps = gap * (slot_count.saturating_sub(1) as f32);
-        let w_preset = (grid_w - fixed_sum - total_gaps).max(160.0);
 
         let mut x = start_x;
         let mut cells = Vec::with_capacity(slot_count);
@@ -808,6 +910,20 @@ pub fn compute_studio_layout(width: u32, height: u32, state: &StudioUiState) -> 
         let r_preset = UiRect::new(x, y, w_preset, row_h);
         cells.push(r_preset);
         x = r_preset.right() + gap;
+
+        let r_dvr_b = show_dvr_badge.then(|| {
+            let r = UiRect::new(x, y, w_dvr, row_h);
+            cells.push(r);
+            x = r.right() + gap;
+            r
+        });
+
+        let r_ref_b = show_ref_badge.then(|| {
+            let r = UiRect::new(x, y, w_ref, row_h);
+            cells.push(r);
+            x = r.right() + gap;
+            r
+        });
 
         let r_lufs = show_lufs.then(|| {
             let r = UiRect::new(x, y, w_lufs, row_h);
@@ -851,9 +967,11 @@ pub fn compute_studio_layout(width: u32, height: u32, state: &StudioUiState) -> 
         };
 
         (
-            UiRect::new(0.0, 0.0, w, bar_h),
+            UiRect::new(0.0, strip_y_base, w, bar_h),
             r_tally,
             r_preset,
+            r_dvr_b,
+            r_ref_b,
             r_lufs,
             r_dbtp,
             r_plinth,
@@ -867,8 +985,11 @@ pub fn compute_studio_layout(width: u32, height: u32, state: &StudioUiState) -> 
 
     // Bottom-third frosted-glass deck (`Shift+A` Parameter Strip or `E` Mastering DSP Drawer)
     let tuning_drawer_rect = if state.tuning_open || state.dsp_drawer_open {
-        let deck_w = (w - 24.0).min(960.0);
-        let deck_h = (h * 0.24).clamp(152.0, 204.0);
+        let (deck_w, deck_h) = if state.dsp_drawer_open {
+            ((w - 24.0).min(1040.0), (h * 0.27).clamp(184.0, 236.0))
+        } else {
+            ((w - 24.0).min(960.0), (h * 0.24).clamp(152.0, 204.0))
+        };
         let deck_x = (w - deck_w) * 0.5;
         let deck_y = (h - 14.0 - deck_h).max(top_bar_bounds.bottom() + 14.0);
         Some(UiRect::new(deck_x, deck_y, deck_w, deck_h))
@@ -903,6 +1024,9 @@ pub fn compute_studio_layout(width: u32, height: u32, state: &StudioUiState) -> 
     };
 
     StudioLayout {
+        dvr_track_rect,
+        dvr_badge_rect,
+        ghost_ref_badge_rect,
         top_bar_bounds,
         preset_selector_rect,
         audio_io_rect: plinth_cell_rect.unwrap_or(zero),
@@ -922,6 +1046,23 @@ pub fn compute_studio_layout(width: u32, height: u32, state: &StudioUiState) -> 
         tuning_drawer_rect,
         realm_tabs,
     }
+}
+
+/// Returns the horizontal `(start_x, end_x)` pixel span of the interactive DVR scrub track.
+pub fn dvr_track_span(dvr_rect: UiRect, viewport_w: f32) -> (f32, f32) {
+    if viewport_w >= 960.0 {
+        let grid_w = (viewport_w - 28.0).min(2320.0);
+        let sx = ((viewport_w - grid_w) * 0.5).max(14.0);
+        (sx + 48.0, (sx + grid_w - 40.0).max(sx + 100.0))
+    } else {
+        (dvr_rect.x + 42.0, (dvr_rect.right() - 36.0).max(dvr_rect.x + 80.0))
+    }
+}
+
+/// Maps a viewport X pixel coordinate onto `[0.0 (-60.0s), 1.0 (LIVE)]` along the DVR track.
+pub fn dvr_scrub_norm_at(dvr_rect: UiRect, viewport_w: f32, px: f32) -> f32 {
+    let (x0, x1) = dvr_track_span(dvr_rect, viewport_w);
+    ((fin0(px) - x0) / (x1 - x0).max(1.0)).clamp(0.0, 1.0)
 }
 
 pub fn vault_search_rect(vault: UiRect) -> UiRect {
@@ -962,7 +1103,11 @@ pub fn tuning_param_slider_rect(drawer: UiRect, index: usize) -> UiRect {
 }
 
 pub fn dsp_bypass_button_rect(drawer: UiRect) -> UiRect {
-    UiRect::new(drawer.x + 20.0, drawer.y + 42.0, 160.0_f32.min(drawer.w - 40.0), 26.0)
+    if drawer.w >= 680.0 {
+        UiRect::new(drawer.x + 18.0, drawer.y + 42.0, 148.0, 24.0)
+    } else {
+        UiRect::new(drawer.x + 14.0, drawer.y + 38.0, 150.0_f32.min(drawer.w - 28.0), 22.0)
+    }
 }
 
 pub const DSP_DRAWER_VENUES: [SoundfieldVenue; 6] = [
@@ -974,30 +1119,205 @@ pub const DSP_DRAWER_VENUES: [SoundfieldVenue; 6] = [
     SoundfieldVenue::Studio,
 ];
 
+#[inline]
+fn dsp_split_x(drawer: UiRect) -> f32 {
+    drawer.x + drawer.w * 0.49
+}
+
 pub fn dsp_venue_pill_rect(drawer: UiRect, idx: usize) -> Option<UiRect> {
     if drawer.w < 680.0 || idx >= DSP_DRAWER_VENUES.len() {
         return None;
     }
-    let start_x = drawer.x + 196.0;
-    let gap = 6.0_f32;
-    let avail = (drawer.right() - 20.0 - start_x).max(0.0);
-    let pill_w = ((avail - gap * 5.0) / 6.0).max(52.0);
+    let start_x = drawer.x + 174.0;
+    let end_x = dsp_split_x(drawer) - 10.0;
+    let gap = 4.0_f32;
+    let avail = (end_x - start_x).max(0.0);
+    let pill_w = ((avail - gap * 5.0) / 6.0).max(36.0);
     Some(UiRect::new(
         start_x + idx as f32 * (pill_w + gap),
         drawer.y + 42.0,
         pill_w,
-        26.0,
+        24.0,
     ))
 }
 
+/// Clickable reference profile chips (`OFF`, `HARMAN`, `15 IPS`, `SUB`, `LIVE`) inside the `E` Drawer.
+pub fn dsp_ref_chip_rect(drawer: UiRect, idx: usize) -> UiRect {
+    let i = idx.min(GhostReferenceMode::ALL.len() - 1);
+    let gap = 4.0_f32;
+    if drawer.w >= 680.0 {
+        let start_x = dsp_split_x(drawer) + 12.0;
+        let avail = (drawer.right() - 18.0 - start_x).max(100.0);
+        let cw = (avail - gap * 4.0) / 5.0;
+        UiRect::new(start_x + i as f32 * (cw + gap), drawer.y + 42.0, cw, 24.0)
+    } else {
+        let start_x = drawer.x + 14.0;
+        let avail = (drawer.w - 28.0).max(100.0);
+        let cw = (avail - gap * 4.0) / 5.0;
+        UiRect::new(start_x + i as f32 * (cw + gap), drawer.y + 66.0, cw, 20.0)
+    }
+}
+
 pub fn dsp_eq_band_rect(drawer: UiRect, band: usize) -> UiRect {
-    let pad_x = 20.0_f32;
-    let gap = 8.0_f32;
-    let usable_w = (drawer.w - pad_x * 2.0 - gap * 9.0).max(100.0);
-    let bw = usable_w / 10.0;
-    let top_y = drawer.y + 84.0;
-    let h = (drawer.bottom() - 28.0 - top_y).max(32.0);
-    UiRect::new(drawer.x + pad_x + band.min(9) as f32 * (bw + gap), top_y, bw, h)
+    let gap = 6.0_f32;
+    if drawer.w >= 680.0 {
+        let start_x = drawer.x + 18.0;
+        let end_x = dsp_split_x(drawer) - 10.0;
+        let usable_w = (end_x - start_x - gap * 9.0).max(100.0);
+        let bw = usable_w / 10.0;
+        let top_y = drawer.y + 78.0;
+        let h = (drawer.bottom() - 26.0 - top_y).max(40.0);
+        UiRect::new(start_x + band.min(9) as f32 * (bw + gap), top_y, bw, h)
+    } else {
+        let pad_x = 14.0_f32;
+        let usable_w = (drawer.w - pad_x * 2.0 - gap * 9.0).max(100.0);
+        let bw = usable_w / 10.0;
+        let top_y = drawer.y + 92.0;
+        let h = 42.0_f32;
+        UiRect::new(drawer.x + pad_x + band.min(9) as f32 * (bw + gap), top_y, bw, h)
+    }
+}
+
+/// Rect for the 64-band Live vs. Ghost Reference Tonal Balance Graph + 3-zone delta readouts.
+pub fn dsp_ghost_graph_rect(drawer: UiRect) -> UiRect {
+    if drawer.w >= 680.0 {
+        let x = dsp_split_x(drawer) + 12.0;
+        let w = (drawer.right() - 18.0 - x).max(120.0);
+        let y = drawer.y + 78.0;
+        let h = (drawer.bottom() - 16.0 - y).max(60.0);
+        UiRect::new(x, y, w, h)
+    } else {
+        let x = drawer.x + 14.0;
+        let w = (drawer.w - 28.0).max(100.0);
+        let y = drawer.y + 150.0;
+        let h = (drawer.bottom() - 10.0 - y).max(36.0);
+        UiRect::new(x, y, w, h)
+    }
+}
+
+/// Computes 3 viewport-clamped, strictly non-overlapping Watchmaker Architectural Elbow Leaders
+/// for `TIER 03`, `TIER 02`, and `TIER 01`.
+pub fn compute_watchmaker_callouts_layout(
+    width: u32,
+    height: u32,
+    studio_layout: &StudioLayout,
+    bar_opacity: f32,
+    active_knob_callout: Option<&DiegeticCalloutLayout>,
+    tiers: &[WatchmakerTierCallout; 3],
+) -> [WatchmakerCalloutLayout; 3] {
+    let w = width.max(320) as f32;
+    let h = height.max(320) as f32;
+    let margin = 12.0_f32;
+    let safe_top = if bar_opacity > 0.01 || studio_layout.dvr_track_rect.is_some() {
+        studio_layout.top_bar_bounds.bottom() + 10.0
+    } else {
+        margin
+    };
+    let safe_bottom = studio_layout
+        .tuning_drawer_rect
+        .map(|tr| tr.y - 10.0)
+        .unwrap_or(h - margin)
+        .max(safe_top + 86.0);
+
+    let mut placed: Vec<UiRect> = Vec::with_capacity(4);
+    if let Some(kc) = active_knob_callout {
+        placed.push(kc.tag_rect);
+    }
+
+    let mut results = [WatchmakerCalloutLayout {
+        tag_rect: UiRect::default(),
+        anchor_start_px: (0.0, 0.0),
+        elbow_px: (0.0, 0.0),
+        tag_attach_px: (0.0, 0.0),
+    }; 3];
+
+    let gap_buf = 6.0_f32;
+    for (i, tier) in tiers.iter().enumerate() {
+        let char_len = tier.tier_label.chars().count() + 3 + tier.detail_text.chars().count();
+        let tag_w = (char_len as f32 * 6.55 + 22.0).clamp(168.0, (w - margin * 2.0).min(278.0));
+        let tag_h = 24.0_f32;
+
+        let ax = fin0(tier.anchor_px.0).clamp(margin, w - margin);
+        let ay = fin0(tier.anchor_px.1).clamp(safe_top + 4.0, safe_bottom - 4.0);
+
+        // Fan Tier 03 left and Tiers 02/01 above/below the console silhouette into clean negative space.
+        let prefer_left = i == 0;
+        let go_right = if prefer_left {
+            ax - (tag_w + 68.0) < margin
+        } else {
+            ax + (tag_w + 60.0) <= w - margin
+        };
+        let dx_dir = if go_right { 1.0_f32 } else { -1.0_f32 };
+        let y_bias = if h >= 720.0 {
+            match i {
+                0 => -68.0_f32,
+                1 => 96.0_f32,
+                _ => -136.0_f32,
+            }
+        } else {
+            match i {
+                0 => -50.0_f32,
+                1 => 68.0_f32,
+                _ => -88.0_f32,
+            }
+        };
+        let x_gap = match i {
+            0 => 64.0_f32,
+            1 => 60.0_f32,
+            _ => 24.0_f32,
+        };
+
+        let raw_x = if go_right {
+            (ax + x_gap).clamp(margin, (w - margin - tag_w).max(margin))
+        } else {
+            (ax - x_gap - tag_w).clamp(margin, (w - margin - tag_w).max(margin))
+        };
+        let mut tag_y = (ay + y_bias - tag_h * 0.5).clamp(safe_top, (safe_bottom - tag_h).max(safe_top));
+
+        // Deterministic de-collision against already-placed tags & optional knob callout
+        for _ in 0..12 {
+            let cand = UiRect::new(raw_x, tag_y, tag_w, tag_h);
+            let mut hit: Option<UiRect> = None;
+            for &prev in &placed {
+                let padded = UiRect::new(
+                    prev.x - gap_buf,
+                    prev.y - gap_buf,
+                    prev.w + gap_buf * 2.0,
+                    prev.h + gap_buf * 2.0,
+                );
+                if cand.intersects(padded) {
+                    hit = Some(prev);
+                    break;
+                }
+            }
+            let Some(prev) = hit else {
+                break;
+            };
+            let push_down = prev.bottom() + gap_buf;
+            let push_up = prev.y - gap_buf - tag_h;
+            if push_down + tag_h <= safe_bottom {
+                tag_y = push_down;
+            } else if push_up >= safe_top {
+                tag_y = push_up;
+            } else {
+                break;
+            }
+        }
+
+        let tag_rect = UiRect::new(raw_x, tag_y, tag_w, tag_h);
+        placed.push(tag_rect);
+        let attach_x = if go_right { tag_rect.x } else { tag_rect.right() };
+        let attach_y = tag_rect.y + tag_rect.h * 0.5;
+        let elbow_x = (attach_x - dx_dir * 16.0).clamp(margin + 2.0, w - margin - 2.0);
+        results[i] = WatchmakerCalloutLayout {
+            tag_rect,
+            anchor_start_px: (ax, ay),
+            elbow_px: (elbow_x, attach_y),
+            tag_attach_px: (attach_x, attach_y),
+        };
+    }
+
+    results
 }
 
 #[cfg(test)]
@@ -1119,5 +1439,105 @@ mod tests {
         let thermal = filter_vault_presets("thermal", VaultTechFilter::Thermal);
         assert_eq!(thermal.len(), 1);
         assert_eq!(PRESET_CATALOG[thermal[0]].id, "sony-up897-thermal");
+    }
+
+    #[test]
+    fn wave19_dvr_ghost_ref_and_watchmaker_zero_overlaps() {
+        let viewports = [
+            (390, 844),
+            (1280, 720),
+            (1920, 1080),
+            (2560, 1440),
+            (3440, 1440),
+            (5120, 1440),
+        ];
+        let tiers = [
+            WatchmakerTierCallout {
+                tier_label: "TIER 03".into(),
+                detail_text: "138nm MgF2 AR GLASS".into(),
+                anchor_px: (640.0, 340.0),
+            },
+            WatchmakerTierCallout {
+                tier_label: "TIER 02".into(),
+                detail_text: "CNC CONTROLS (6 ACTIVE)".into(),
+                anchor_px: (650.0, 380.0),
+            },
+            WatchmakerTierCallout {
+                tier_label: "TIER 01".into(),
+                detail_text: "RGBA16F HDR DISPLAY (1280x512)".into(),
+                anchor_px: (640.0, 360.0),
+            },
+        ];
+
+        for (w, h) in viewports {
+            let mut st = StudioUiState {
+                dsp_drawer_open: true,
+                explode_t: 1.0,
+                ..StudioUiState::default()
+            };
+            st.dvr.is_live = false;
+            st.dvr.len = 3_600;
+            st.dvr.cursor_frames_back = 852; // -14.2s
+            st.ghost_ref.mode = GhostReferenceMode::HarmanNeutralMaster;
+            st.watchmaker_tiers = Some(tiers.clone());
+
+            let layout = compute_studio_layout(w, h, &st);
+            let dvr_r = layout.dvr_track_rect.expect("DVR track visible when frozen");
+            assert_eq!(dvr_r.h, DVR_TRACK_HEIGHT_PX);
+            assert!(dvr_r.bottom() <= layout.top_bar_bounds.y + 0.01);
+            assert!(layout.dvr_badge_rect.is_some());
+            assert!(layout.ghost_ref_badge_rect.is_some());
+
+            // Scrub mapping monotonic in [0, 1]
+            let (tx0, tx1) = dvr_track_span(dvr_r, w as f32);
+            assert!((dvr_scrub_norm_at(dvr_r, w as f32, tx0) - 0.0).abs() < 1e-4);
+            assert!((dvr_scrub_norm_at(dvr_r, w as f32, tx1) - 1.0).abs() < 1e-4);
+
+            // E Mastering Drawer internals non-overlapping
+            let dr = layout.tuning_drawer_rect.expect("E drawer open");
+            let mut inner = vec![dsp_bypass_button_rect(dr), dsp_ghost_graph_rect(dr)];
+            for vi in 0..DSP_DRAWER_VENUES.len() {
+                if let Some(p) = dsp_venue_pill_rect(dr, vi) {
+                    inner.push(p);
+                }
+            }
+            for ci in 0..GhostReferenceMode::ALL.len() {
+                inner.push(dsp_ref_chip_rect(dr, ci));
+            }
+            for bi in 0..10 {
+                inner.push(dsp_eq_band_rect(dr, bi));
+            }
+            for (i, a) in inner.iter().enumerate() {
+                assert!(
+                    a.x >= dr.x - 0.01 && a.right() <= dr.right() + 0.01 && a.y >= dr.y - 0.01 && a.bottom() <= dr.bottom() + 0.01,
+                    "E drawer rect {i} escaped at {w}x{h}: {a:?} vs {dr:?}"
+                );
+                for (j, b) in inner.iter().enumerate().skip(i + 1) {
+                    assert!(!a.intersects(*b), "E drawer rects {i} & {j} overlap at {w}x{h}: {a:?} vs {b:?}");
+                }
+            }
+
+            // Watchmaker 3-tier callouts clamped and mutually non-overlapping
+            let scaled_tiers = [
+                WatchmakerTierCallout { anchor_px: (w as f32 * 0.48, h as f32 * 0.40), ..tiers[0].clone() },
+                WatchmakerTierCallout { anchor_px: (w as f32 * 0.50, h as f32 * 0.44), ..tiers[1].clone() },
+                WatchmakerTierCallout { anchor_px: (w as f32 * 0.49, h as f32 * 0.42), ..tiers[2].clone() },
+            ];
+            let wl = compute_watchmaker_callouts_layout(w, h, &layout, 1.0, None, &scaled_tiers);
+            for i in 0..3 {
+                let a = wl[i].tag_rect;
+                assert!(
+                    a.x >= 0.0 && a.right() <= w as f32 + 0.01 && a.y >= layout.top_bar_bounds.bottom() - 0.01 && a.bottom() <= dr.y + 0.01,
+                    "watchmaker tag {i} out of safe bounds at {w}x{h}: {a:?}"
+                );
+                for j in (i + 1)..3 {
+                    assert!(
+                        !a.intersects(wl[j].tag_rect),
+                        "watchmaker tags {i} & {j} overlap at {w}x{h}: {a:?} vs {:?}",
+                        wl[j].tag_rect
+                    );
+                }
+            }
+        }
     }
 }

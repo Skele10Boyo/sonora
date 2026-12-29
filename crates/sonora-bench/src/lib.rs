@@ -9,6 +9,7 @@ pub use suites::wave17a::render_wave17a_audit_pngs;
 pub use suites::wave17b::render_wave17b_audit_pngs;
 pub use suites::wave18a::render_wave18a_audit_pngs;
 pub use suites::wave18b::render_wave18b_audit_pngs;
+pub use suites::wave19::render_wave19_audit_pngs;
 
 use std::collections::HashMap;
 use std::io::Cursor;
@@ -1044,6 +1045,189 @@ fn assert_zero_ui_overlaps(w: u32, h: u32) -> Result<(), String> {
                 if let Some(tr) = layout.tuning_drawer_rect {
                     if r.intersects(tr) {
                         return Err(format!("Diegetic callout overlaps bottom deck at {w}x{h}"));
+                    }
+                }
+            }
+        }
+    }
+
+    // Wave 19: DVR Timeline Rule + Ghost Reference DNA E Drawer + Watchmaker 3-tier callouts
+    let w19_states = [
+        (false, false, false),
+        (true, false, false),
+        (false, true, false),
+        (false, false, true),
+        (true, false, true),
+    ];
+    let w19_tiers_sets = [
+        [
+            sonora_ui::WatchmakerTierCallout {
+                tier_label: "TIER 03".into(),
+                detail_text: "138nm MgF2 AR GLASS".into(),
+                anchor_px: (w as f32 * 0.44, h as f32 * 0.40),
+            },
+            sonora_ui::WatchmakerTierCallout {
+                tier_label: "TIER 02".into(),
+                detail_text: "CNC CONTROLS (6 ACTIVE)".into(),
+                anchor_px: (w as f32 * 0.56, h as f32 * 0.48),
+            },
+            sonora_ui::WatchmakerTierCallout {
+                tier_label: "TIER 01".into(),
+                detail_text: "RGBA16F HDR DISPLAY (1280x512)".into(),
+                anchor_px: (w as f32 * 0.52, h as f32 * 0.42),
+            },
+        ],
+        [
+            sonora_ui::WatchmakerTierCallout {
+                tier_label: "TIER 03".into(),
+                detail_text: "138nm MgF2 AR GLASS".into(),
+                anchor_px: (4.0, 12.0),
+            },
+            sonora_ui::WatchmakerTierCallout {
+                tier_label: "TIER 02".into(),
+                detail_text: "CNC CONTROLS (6 ACTIVE)".into(),
+                anchor_px: (w as f32 - 4.0, h as f32 * 0.5),
+            },
+            sonora_ui::WatchmakerTierCallout {
+                tier_label: "TIER 01".into(),
+                detail_text: "RGBA16F HDR DISPLAY (1280x512)".into(),
+                anchor_px: (w as f32 - 4.0, h as f32 - 4.0),
+            },
+        ],
+    ];
+    for (vault_open, tuning_open, dsp_drawer_open) in w19_states {
+        let mut st = StudioUiState {
+            vault_open,
+            tuning_open,
+            dsp_drawer_open,
+            explode_t: 1.0,
+            bar_opacity: 1.0,
+            ..StudioUiState::default()
+        };
+        st.dvr.is_live = false;
+        st.dvr.len = 3_600;
+        st.dvr.cursor_frames_back = 852;
+        st.ghost_ref.mode = sonora_core::GhostReferenceMode::HarmanNeutralMaster;
+
+        let layout = compute_studio_layout(w, h, &st);
+        let dvr_r = layout
+            .dvr_track_rect
+            .ok_or_else(|| format!("DVR track missing while frozen at {w}x{h}"))?;
+        if (dvr_r.h - sonora_ui::DVR_TRACK_HEIGHT_PX).abs() > 0.01
+            || dvr_r.x < 0.0
+            || dvr_r.y < 0.0
+            || dvr_r.right() > w as f32 + 0.01
+            || dvr_r.bottom() > h as f32 + 0.01
+        {
+            return Err(format!("DVR track rect invalid at {w}x{h}: {dvr_r:?}"));
+        }
+        if dvr_r.intersects(layout.top_bar_bounds) {
+            return Err(format!("DVR track overlaps Swiss strip at {w}x{h}"));
+        }
+        if let Some(vr) = layout.atlas_drawer_rect {
+            if dvr_r.intersects(vr) {
+                return Err(format!("DVR track overlaps Vault at {w}x{h}"));
+            }
+        }
+        if let Some(tr) = layout.tuning_drawer_rect {
+            if dvr_r.intersects(tr) {
+                return Err(format!("DVR track overlaps bottom deck at {w}x{h}"));
+            }
+        }
+        if layout.dvr_badge_rect.is_none() || layout.ghost_ref_badge_rect.is_none() {
+            return Err(format!("DVR/REF strip badges missing at {w}x{h}"));
+        }
+        let ctrls = layout.top_bar_controls();
+        for (i, a) in ctrls.iter().enumerate() {
+            if a.x < 0.0 || a.y < 0.0 || a.right() > w as f32 + 0.01 || a.bottom() > h as f32 + 0.01 {
+                return Err(format!("Wave 19 strip cell {i} out of bounds at {w}x{h}: {a:?}"));
+            }
+            for (j, b) in ctrls.iter().enumerate().skip(i + 1) {
+                if a.intersects(*b) {
+                    return Err(format!(
+                        "Wave 19 strip cells {i} & {j} overlap at {w}x{h} (vault={vault_open}, tune={tuning_open}, dsp={dsp_drawer_open})"
+                    ));
+                }
+            }
+        }
+        if dsp_drawer_open {
+            let dr = layout
+                .tuning_drawer_rect
+                .ok_or_else(|| format!("E drawer rect missing at {w}x{h}"))?;
+            let mut inner = vec![
+                sonora_ui::dsp_bypass_button_rect(dr),
+                sonora_ui::dsp_ghost_graph_rect(dr),
+            ];
+            for vi in 0..sonora_ui::DSP_DRAWER_VENUES.len() {
+                if let Some(p) = sonora_ui::dsp_venue_pill_rect(dr, vi) {
+                    inner.push(p);
+                }
+            }
+            for ci in 0..sonora_core::GhostReferenceMode::ALL.len() {
+                inner.push(sonora_ui::dsp_ref_chip_rect(dr, ci));
+            }
+            for bi in 0..10 {
+                inner.push(sonora_ui::dsp_eq_band_rect(dr, bi));
+            }
+            for (i, a) in inner.iter().enumerate() {
+                if a.x < dr.x - 0.01
+                    || a.right() > dr.right() + 0.01
+                    || a.y < dr.y - 0.01
+                    || a.bottom() > dr.bottom() + 0.01
+                {
+                    return Err(format!("E drawer inner rect {i} escaped at {w}x{h}: {a:?} vs {dr:?}"));
+                }
+                for (j, b) in inner.iter().enumerate().skip(i + 1) {
+                    if a.intersects(*b) {
+                        return Err(format!(
+                            "E drawer inner rects {i} & {j} overlap at {w}x{h}: {a:?} vs {b:?}"
+                        ));
+                    }
+                }
+            }
+        }
+        if !vault_open && !tuning_open {
+            let co = sonora_ui::DiegeticCalloutState::engaged_now(
+                "Knob_Volume".into(),
+                "OUTPUT".into(),
+                "+0.0 dB".into(),
+                0.5,
+                true,
+                true,
+                (w as f32 * 0.49, h as f32 * 0.45),
+                16.0,
+                24.0,
+            );
+            let active_kc = sonora_ui::compute_diegetic_callout_layout(w, h, &layout, 1.0, &co);
+            for tiers in &w19_tiers_sets {
+                let wl = sonora_ui::compute_watchmaker_callouts_layout(
+                    w,
+                    h,
+                    &layout,
+                    1.0,
+                    Some(&active_kc),
+                    tiers,
+                );
+                for i in 0..3 {
+                    let a = wl[i].tag_rect;
+                    if a.x < 0.0 || a.y < 0.0 || a.right() > w as f32 + 0.01 || a.bottom() > h as f32 + 0.01 {
+                        return Err(format!("Watchmaker tag {i} out of bounds at {w}x{h}: {a:?}"));
+                    }
+                    if a.intersects(dvr_r) || a.intersects(layout.top_bar_bounds) || a.intersects(active_kc.tag_rect) {
+                        return Err(format!("Watchmaker tag {i} overlaps strip/DVR/knob-callout at {w}x{h}: {a:?}"));
+                    }
+                    if let Some(tr) = layout.tuning_drawer_rect {
+                        if a.intersects(tr) {
+                            return Err(format!("Watchmaker tag {i} overlaps E drawer at {w}x{h}: {a:?}"));
+                        }
+                    }
+                    for j in (i + 1)..3 {
+                        if a.intersects(wl[j].tag_rect) {
+                            return Err(format!(
+                                "Watchmaker tags {i} & {j} overlap at {w}x{h}: {a:?} vs {:?}",
+                                wl[j].tag_rect
+                            ));
+                        }
                     }
                 }
             }
@@ -2630,6 +2814,7 @@ pub fn run_stage_f4_verification_gate(soak: bool, snapshots: bool) -> Result<(),
     suites::wave17b::run_wave17b_suite_gates(&mut renderer, &snap)?;
     suites::wave18a::run_wave18a_suite_gates(&mut renderer, &snap)?;
     suites::wave18b::run_wave18b_suite_gates(&mut renderer, &snap)?;
+    suites::wave19::run_wave19_suite_gates(&mut renderer, &snap)?;
 
     // 4. Gate C: multi-aspect soak across all 75 presets x 3 viewports (390x844, 1920x1080, 5120x1440)
     if soak {
