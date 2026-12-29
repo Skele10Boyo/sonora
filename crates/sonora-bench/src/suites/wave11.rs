@@ -162,6 +162,7 @@ pub fn verify_catalog_uv_and_tilt_hygiene() -> Result<(), String> {
             || preset.display_kind.is_wave16_flagship_console()
             || preset.display_kind.is_wave20_physical_optics()
             || preset.display_kind.is_wave21_voxel_pcb()
+            || preset.display_kind.is_wave22_caustic_nature()
             || WAVE17A_COHORT_A_IDS.contains(&id)
             || WAVE17B_COHORT_B_IDS.contains(&id);
         if !is_w11 {
@@ -296,7 +297,7 @@ pub fn verify_catalog_uv_and_tilt_hygiene() -> Result<(), String> {
     }
 
     let expected_catalog = PRESET_CATALOG.len();
-    if expected_catalog < 85 || wave11_checked != expected_catalog || legacy_checked != 0 {
+    if expected_catalog < 90 || wave11_checked != expected_catalog || legacy_checked != 0 {
         return Err(format!(
             "UV & Tilt Hygiene Gate cohort split mismatch: got {wave11_checked} strict + {legacy_checked} legacy (expected {expected_catalog} strict + 0 legacy)"
         ));

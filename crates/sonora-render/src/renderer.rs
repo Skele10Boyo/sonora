@@ -152,6 +152,10 @@ impl SonoraRenderer {
             &device,
             &audio_group0,
         ));
+        controller_registry.register(crate::controllers::Wave22CausticNatureProvider::new(
+            &device,
+            &audio_group0,
+        ));
         let pbr = PbrSharedPipeline::new(&device, &audio_group0, &ibl);
         let sanctuary_pipe = SanctuaryPipeline::new(&device, &audio_group0, &pbr);
         let wangan_pipe = WanganPipeline::new(&device, &audio_group0, &pbr);

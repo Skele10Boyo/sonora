@@ -17,6 +17,7 @@ pub mod scopes_wave14;
 pub mod sony_vfd_wave01;
 pub mod sony_vfd_wave02;
 pub mod wave21_voxel_pcb;
+pub mod wave22_caustic_nature;
 
 pub use car_oel_wave04::{CarOelWave04Pipelines, CarOelWave04Runtime, CarWave04OelUniform};
 pub use car_vfd_wave03::{CarVfdWave03Pipelines, CarVfdWave03Runtime, CarWave03VfdUniform};
@@ -44,6 +45,10 @@ pub use physical_optics_wave20::{
 };
 pub use wave21_voxel_pcb::{
     Wave21Uniform, Wave21VoxelPcbController, Wave21VoxelPcbProvider, W21_DISP_H, W21_DISP_W,
+};
+pub use wave22_caustic_nature::{
+    Wave22CausticNatureController, Wave22CausticNatureProvider, Wave22Uniform, W22_DISP_H,
+    W22_DISP_W,
 };
 pub use rta_wave11::{RtaWave11Controller, RtaWave11Provider, RtaWave11Uniform};
 pub use rta_wave12::{RtaWave12Controller, RtaWave12Provider, RtaWave12Uniform};
@@ -490,7 +495,12 @@ impl HardwareDisplayCompute {
             | HardwareDisplayKind::VoxelHorizonMirror
             | HardwareDisplayKind::VoxelCrystalStrata
             | HardwareDisplayKind::PcbEnigBusRta
-            | HardwareDisplayKind::PcbKaptonFlexAsic => return,
+            | HardwareDisplayKind::PcbKaptonFlexAsic
+            | HardwareDisplayKind::CausticGraniteRiver
+            | HardwareDisplayKind::CausticBorosilicateOrgan
+            | HardwareDisplayKind::NatureBasaltMagma
+            | HardwareDisplayKind::NatureOnyxVein
+            | HardwareDisplayKind::NatureBiolumBark => return,
             HardwareDisplayKind::VfdCyanCoral => {
                 (&self.vfd_pipeline, &self.bg_vfd, DISP_W_VFD, DISP_H_VFD)
             }
@@ -587,6 +597,14 @@ mod tests {
         ("pcb_kapton_flex_asic.wgsl", include_str!("../shaders/pcb_kapton_flex_asic.wgsl")),
     ];
 
+    const WAVE22_SHADERS: [(&str, &str); 5] = [
+        ("caustic_granite_river.wgsl", include_str!("../shaders/caustic_granite_river.wgsl")),
+        ("caustic_borosilicate_organ.wgsl", include_str!("../shaders/caustic_borosilicate_organ.wgsl")),
+        ("nature_basalt_magma.wgsl", include_str!("../shaders/nature_basalt_magma.wgsl")),
+        ("nature_onyx_vein.wgsl", include_str!("../shaders/nature_onyx_vein.wgsl")),
+        ("nature_biolum_bark.wgsl", include_str!("../shaders/nature_biolum_bark.wgsl")),
+    ];
+
     const RESERVED_WGSL_IDS: &[&str] = &[
         "sample", "target", "filter", "mod", "ref", "type", "move", "self", "super", "box",
         "final", "macro", "match", "override", "priv", "typeof", "unsized", "virtual", "yield",
@@ -631,5 +649,10 @@ mod tests {
     #[test]
     fn wave21_wgsl_has_zero_reserved_word_bindings() {
         assert_no_reserved_word_bindings(&WAVE21_SHADERS);
+    }
+
+    #[test]
+    fn wave22_wgsl_has_zero_reserved_word_bindings() {
+        assert_no_reserved_word_bindings(&WAVE22_SHADERS);
     }
 }

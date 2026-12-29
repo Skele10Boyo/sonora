@@ -674,6 +674,44 @@ pub fn classify_control_name(name: &str) -> Option<ControlAction> {
         Some(ControlAction::ParametricEqBand(3))
     } else if name.starts_with("Knob_AsicClock") {
         Some(ControlAction::ParametricEqBand(2))
+    } else if name.starts_with("Knob_Drive") {
+        Some(ControlAction::Volume)
+    } else if name.starts_with("Knob_Refraction") {
+        Some(ControlAction::ParametricEqBand(0))
+    } else if name.starts_with("Knob_CopperCove") {
+        Some(ControlAction::ParametricEqBand(2))
+    } else if name.starts_with("Knob_Dispersion") {
+        Some(ControlAction::ParametricEqBand(3))
+    } else if name.starts_with("Knob_Meniscus") {
+        Some(ControlAction::Volume)
+    } else if name.starts_with("Knob_Vortex") {
+        Some(ControlAction::ParametricEqBand(0))
+    } else if name.starts_with("Knob_CausticThrow") {
+        Some(ControlAction::ParametricEqBand(2))
+    } else if name.starts_with("Knob_Kelvin") {
+        Some(ControlAction::ParametricEqBand(3))
+    } else if name.starts_with("Knob_MagmaTemp") {
+        Some(ControlAction::Volume)
+    } else if name.starts_with("Knob_FissureDepth") {
+        Some(ControlAction::ParametricEqBand(0))
+    } else if name.starts_with("Knob_CrustRake") {
+        Some(ControlAction::ParametricEqBand(2))
+    } else if name.starts_with("Knob_EmberHold") {
+        Some(ControlAction::ParametricEqBand(3))
+    } else if name.starts_with("Knob_CrystalDepth") {
+        Some(ControlAction::ParametricEqBand(0))
+    } else if name.starts_with("Knob_RubyInclusion") {
+        Some(ControlAction::ParametricEqBand(2))
+    } else if name.starts_with("Knob_AgateMask") {
+        Some(ControlAction::ParametricEqBand(3))
+    } else if name.starts_with("Knob_Foxfire") {
+        Some(ControlAction::Volume)
+    } else if name.starts_with("Knob_MossDew") {
+        Some(ControlAction::ParametricEqBand(0))
+    } else if name.starts_with("Knob_SporeCrest") {
+        Some(ControlAction::ParametricEqBand(2))
+    } else if name.starts_with("Knob_BarkDepth") {
+        Some(ControlAction::ParametricEqBand(3))
     } else if name.starts_with("Button_Mode") {
         Some(ControlAction::SelectVenue(SoundfieldVenue::Studio))
     } else if name.starts_with("Button_Peak") {
@@ -1649,6 +1687,31 @@ mod tests {
                 assert!(
                     !seen.contains(&action),
                     "duplicate ControlAction {action:?} inside Wave 21 preset controls {names:?}"
+                );
+                seen.push(action);
+                let (lbl, _val) = format_control_callout(name, action, 0.5);
+                assert!(!lbl.is_empty(), "empty callout label for {name}");
+            }
+        }
+    }
+
+    #[test]
+    fn wave22_control_names_classify_cleanly() {
+        let presets: [&[&str]; 5] = [
+            &["Knob_Drive", "Knob_Refraction", "Knob_CopperCove", "Knob_Dispersion"],
+            &["Knob_Meniscus", "Knob_Vortex", "Knob_CausticThrow", "Knob_Kelvin"],
+            &["Knob_MagmaTemp", "Knob_FissureDepth", "Knob_CrustRake", "Knob_EmberHold"],
+            &["Knob_Backlight", "Knob_CrystalDepth", "Knob_RubyInclusion", "Knob_AgateMask"],
+            &["Knob_Foxfire", "Knob_MossDew", "Knob_SporeCrest", "Knob_BarkDepth"],
+        ];
+        for names in presets {
+            let mut seen = Vec::new();
+            for &name in names {
+                let action = classify_control_name(name)
+                    .unwrap_or_else(|| panic!("Wave 22 control `{name}` failed classify_control_name"));
+                assert!(
+                    !seen.contains(&action),
+                    "duplicate ControlAction {action:?} inside Wave 22 preset controls {names:?}"
                 );
                 seen.push(action);
                 let (lbl, _val) = format_control_callout(name, action, 0.5);

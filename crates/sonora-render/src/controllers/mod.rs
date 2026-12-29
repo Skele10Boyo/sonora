@@ -9,3 +9,7 @@ pub use crate::displays::physical_optics_wave20::{
 pub use crate::displays::wave21_voxel_pcb::{
     Wave21Uniform, Wave21VoxelPcbController, Wave21VoxelPcbProvider, W21_DISP_H, W21_DISP_W,
 };
+pub use crate::displays::wave22_caustic_nature::{
+    Wave22CausticNatureController, Wave22CausticNatureProvider, Wave22Uniform, W22_DISP_H,
+    W22_DISP_W,
+};

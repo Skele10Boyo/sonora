@@ -1200,6 +1200,105 @@ pub const WAVE21_VOXEL_PCB_IDS: [&str; 6] = [
     "pcb-kapton-flex-asic",
 ];
 
+const CAUSTIC_GRANITE_RIVER_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "lens_index_eta",
+        label: "Lens Index (eta)",
+        kind: PresetParamKind::FloatSlider { min: 0.45, max: 1.90, default: 1.20, step: 0.05, unit: "n" },
+    },
+    PresetParamDescriptor {
+        id: "copper_cove",
+        label: "Copper Cove",
+        kind: PresetParamKind::FloatSlider { min: 0.00, max: 1.80, default: 1.00, step: 0.05, unit: "x" },
+    },
+    PresetParamDescriptor {
+        id: "granite_mica",
+        label: "Granite Mica",
+        kind: PresetParamKind::FloatSlider { min: 0.15, max: 1.80, default: 1.05, step: 0.05, unit: "x" },
+    },
+];
+
+const CAUSTIC_BOROSILICATE_ORGAN_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "cavitation_plume",
+        label: "Cavitation Plume",
+        kind: PresetParamKind::FloatSlider { min: 0.15, max: 1.85, default: 1.05, step: 0.05, unit: "x" },
+    },
+    PresetParamDescriptor {
+        id: "caustic_throw",
+        label: "Caustic Throw",
+        kind: PresetParamKind::FloatSlider { min: 0.15, max: 1.85, default: 1.05, step: 0.05, unit: "x" },
+    },
+    PresetParamDescriptor {
+        id: "copper_moon_tint",
+        label: "Copper / Moon Tint",
+        kind: PresetParamKind::FloatSlider { min: 0.00, max: 1.00, default: 0.32, step: 0.05, unit: "" },
+    },
+];
+
+const NATURE_BASALT_MAGMA_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "magma_kelvin",
+        label: "Magma Kelvin",
+        kind: PresetParamKind::FloatSlider { min: 0.35, max: 1.65, default: 1.00, step: 0.05, unit: "x" },
+    },
+    PresetParamDescriptor {
+        id: "crust_grazing",
+        label: "Crust Grazing",
+        kind: PresetParamKind::FloatSlider { min: 0.20, max: 1.85, default: 1.10, step: 0.05, unit: "x" },
+    },
+    PresetParamDescriptor {
+        id: "ember_cooling",
+        label: "Ember Cooling",
+        kind: PresetParamKind::FloatSlider { min: 0.20, max: 1.80, default: 1.00, step: 0.05, unit: "x" },
+    },
+];
+
+const NATURE_ONYX_VEIN_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "subsurface_bleed",
+        label: "Subsurface Bleed",
+        kind: PresetParamKind::FloatSlider { min: 0.20, max: 1.85, default: 1.05, step: 0.05, unit: "x" },
+    },
+    PresetParamDescriptor {
+        id: "quartz_amber_mix",
+        label: "Quartz / Amber Mix",
+        kind: PresetParamKind::FloatSlider { min: 0.00, max: 1.00, default: 0.48, step: 0.05, unit: "" },
+    },
+    PresetParamDescriptor {
+        id: "facet_refraction",
+        label: "Facet Refraction",
+        kind: PresetParamKind::FloatSlider { min: 0.25, max: 1.85, default: 1.05, step: 0.05, unit: "x" },
+    },
+];
+
+const NATURE_BIOLUM_BARK_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "foxfire_intensity",
+        label: "Foxfire Intensity",
+        kind: PresetParamKind::FloatSlider { min: 0.25, max: 1.85, default: 1.08, step: 0.05, unit: "x" },
+    },
+    PresetParamDescriptor {
+        id: "dewdrop_glint",
+        label: "Dewdrop Glint",
+        kind: PresetParamKind::FloatSlider { min: 0.15, max: 1.85, default: 1.10, step: 0.05, unit: "x" },
+    },
+    PresetParamDescriptor {
+        id: "spore_violet_crest",
+        label: "Spore Violet Crest",
+        kind: PresetParamKind::FloatSlider { min: 0.15, max: 1.85, default: 1.00, step: 0.05, unit: "x" },
+    },
+];
+
+/// Wave 22 Refractive Caustic Duo + Organic Nature Fissure Trio (85 -> 90 strict presets).
+pub const WAVE22_CAUSTIC_NATURE_IDS: [&str; 5] = [
+    "caustic-granite-river",
+    "caustic-borosilicate-organ",
+    "nature-basalt-magma",
+    "nature-onyx-vein",
+    "nature-biolum-bark",
+];
+
 /// Diagnostic showcase kept available strictly for Stage F3's verification test harness.
 /// Intentionally excluded from the user-facing `PRESET_CATALOG`.
 pub const F3_DIAGNOSTIC_PRESET: PresetMetadata = PresetMetadata {
@@ -3057,6 +3156,111 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         bounds: DECK_BOUNDS,
         params: PCB_KAPTON_FLEX_ASIC_PARAMS,
     },
+    PresetMetadata {
+        id: "caustic-granite-river",
+        title: "Water-Lens Caustic River",
+        subtitle: "Clamped Quartz Cylinder · 2700K Copper Cove · 32-Band Granite Caustics",
+        realm: VisualRealm::HarmonicOptics,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::CausticGraniteRiver,
+        glb_path: Some("assets/models/caustic_granite_river.glb"),
+        material_set: "gunmetal_quartz_copper_granite",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.002, 0.010),
+            yaw_rad: 0.06,
+            pitch_rad: -0.10,
+            distance: 0.69,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: CAUSTIC_GRANITE_RIVER_PARAMS,
+    },
+    PresetMetadata {
+        id: "caustic-borosilicate-organ",
+        title: "Borosilicate Pipe Organ",
+        subtitle: "24-Tube Meniscus Organ · Copper Manifold · Emerald Granite Caustics",
+        realm: VisualRealm::HarmonicOptics,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::CausticBorosilicateOrgan,
+        glb_path: Some("assets/models/caustic_borosilicate_organ.glb"),
+        material_set: "emerald_granite_copper_manifold",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.004, 0.014),
+            yaw_rad: 0.07,
+            pitch_rad: -0.12,
+            distance: 0.72,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: CAUSTIC_BOROSILICATE_ORGAN_PARAMS,
+    },
+    PresetMetadata {
+        id: "nature-basalt-magma",
+        title: "Volcanic Basalt & Magma RTA",
+        subtitle: "Cleaved Basalt Collar · Gunmetal Exo-Cradle · 28 Tectonic Faults",
+        realm: VisualRealm::SoundArt,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::NatureBasaltMagma,
+        glb_path: Some("assets/models/nature_basalt_magma.glb"),
+        material_set: "gunmetal_vesicular_basalt",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.002, 0.012),
+            yaw_rad: 0.07,
+            pitch_rad: -0.10,
+            distance: 0.70,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: NATURE_BASALT_MAGMA_PARAMS,
+    },
+    PresetMetadata {
+        id: "nature-onyx-vein",
+        title: "Bookmatched Smoky Onyx RTA",
+        subtitle: "Oiled-Bronze Monoblock · 24 Quartz/Amber/Ruby Trans-Illuminated Veins",
+        realm: VisualRealm::SoundArt,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::NatureOnyxVein,
+        glb_path: Some("assets/models/nature_onyx_vein.glb"),
+        material_set: "oiled_bronze_smoky_onyx",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.000, 0.008),
+            yaw_rad: 0.07,
+            pitch_rad: -0.10,
+            distance: 0.69,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: NATURE_ONYX_VEIN_PARAMS,
+    },
+    PresetMetadata {
+        id: "nature-biolum-bark",
+        title: "Bioluminescent Bark Vitrine",
+        subtitle: "Sapphire Vitrine · Redwood Bark Shoulders · 24 Foxfire Mycelium Canyons",
+        realm: VisualRealm::KineticPhysics,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::NatureBiolumBark,
+        glb_path: Some("assets/models/nature_biolum_bark.glb"),
+        material_set: "matte_black_sapphire_sequoia",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.000, 0.008),
+            yaw_rad: 0.07,
+            pitch_rad: -0.11,
+            distance: 0.70,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: NATURE_BIOLUM_BARK_PARAMS,
+    },
 ];
 
 pub fn presets_in_realm(realm: VisualRealm) -> Vec<&'static PresetMetadata> {
@@ -3074,7 +3278,7 @@ mod tests {
 
     #[test]
     fn catalog_exposes_seventy_five_bespoke_presets_without_diagnostic_placeholders() {
-        assert_eq!(PRESET_CATALOG.len(), 85, "expected 85 active bespoke presets");
+        assert_eq!(PRESET_CATALOG.len(), 90, "expected 90 active bespoke presets");
         for id in F4_GOLDEN_IDS {
             assert!(
                 find_preset_by_id(id).is_some(),
@@ -3211,6 +3415,15 @@ mod tests {
                 p.params.len(),
                 3,
                 "Wave 21 preset {id} must declare exactly 3 functional Shift+A params"
+            );
+        }
+        for id in WAVE22_CAUSTIC_NATURE_IDS {
+            let p = find_preset_by_id(id)
+                .unwrap_or_else(|| panic!("missing Wave 22 Caustic/Nature preset {id}"));
+            assert_eq!(
+                p.params.len(),
+                3,
+                "Wave 22 preset {id} must declare exactly 3 functional Shift+A params"
             );
         }
         assert_eq!(WAVE17A_COHORT_A_IDS.len(), 23);

@@ -150,16 +150,17 @@ pub fn run_wave21_suite_gates(
             "Wave 21 violated SonoraRenderer 48-field lock: found {fields}"
         ));
     }
-    if PRESET_CATALOG.len() != 85 {
+    if PRESET_CATALOG.len() < 85 {
         return Err(format!(
-            "Wave 21 expected 85 presets in PRESET_CATALOG, found {}",
+            "Wave 21 expected >= 85 presets in PRESET_CATALOG, found {}",
             PRESET_CATALOG.len()
         ));
     }
     let vault_all = filter_vault_presets("", VaultTechFilter::All);
-    if vault_all.len() != 85 {
+    if vault_all.len() != PRESET_CATALOG.len() {
         return Err(format!(
-            "Wave 21 Ctrl+K Vault expected 85/85 presets, found {}",
+            "Wave 21 Ctrl+K Vault expected {0}/{0} presets, found {1}",
+            PRESET_CATALOG.len(),
             vault_all.len()
         ));
     }

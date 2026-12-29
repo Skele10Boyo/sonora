@@ -123,6 +123,10 @@ struct Cli {
     #[arg(long)]
     wave21_renders: bool,
 
+    /// Run Wave 22 Refractive Caustic Duo + Organic Nature Fissure Trio renders (10x 1920x1080 Tripod + Askew PNGs).
+    #[arg(long)]
+    wave22_renders: bool,
+
     /// Run Precision Noir Kinematics, 6 Hero CAD silhouettes, Studio Persistence & F12 Gallery Capture suite (14x 1080p PNGs).
     #[arg(long)]
     kinematics_cad_renders: bool,
@@ -340,6 +344,14 @@ fn main() {
         }
     }
 
+    if cli.wave22_renders {
+        ran_any = true;
+        if let Err(err) = sonora_bench::render_wave22_audit_pngs() {
+            eprintln!("[FAIL] {err}");
+            std::process::exit(1);
+        }
+    }
+
     if cli.kinematics_cad_renders {
         ran_any = true;
         if let Err(err) = sonora_bench::render_kinematics_cad_audit_pngs() {
@@ -349,6 +361,6 @@ fn main() {
     }
 
     if !ran_any {
-        println!("Run with --fuzz-audio, --verify-f3, --verify-f4 [--soak] [--snapshots], --wave01-renders .. --wave16-renders, --wave17a-renders, --wave17b-renders, --wave18a-renders, --wave18b-renders, --wave19-renders, --wave20-renders, --wave21-renders, --kinematics-cad-renders.");
+        println!("Run with --fuzz-audio, --verify-f3, --verify-f4 [--soak] [--snapshots], --wave01-renders .. --wave16-renders, --wave17a-renders, --wave17b-renders, --wave18a-renders, --wave18b-renders, --wave19-renders, --wave20-renders, --wave21-renders, --wave22-renders, --kinematics-cad-renders.");
     }
 }

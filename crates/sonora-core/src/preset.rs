@@ -148,6 +148,11 @@ pub enum HardwareDisplayKind {
     VoxelCrystalStrata,
     PcbEnigBusRta,
     PcbKaptonFlexAsic,
+    CausticGraniteRiver,
+    CausticBorosilicateOrgan,
+    NatureBasaltMagma,
+    NatureOnyxVein,
+    NatureBiolumBark,
 }
 
 impl HardwareDisplayKind {
@@ -333,6 +338,17 @@ impl HardwareDisplayKind {
                 | Self::VoxelCrystalStrata
                 | Self::PcbEnigBusRta
                 | Self::PcbKaptonFlexAsic
+        )
+    }
+
+    pub const fn is_wave22_caustic_nature(self) -> bool {
+        matches!(
+            self,
+            Self::CausticGraniteRiver
+                | Self::CausticBorosilicateOrgan
+                | Self::NatureBasaltMagma
+                | Self::NatureOnyxVein
+                | Self::NatureBiolumBark
         )
     }
 }

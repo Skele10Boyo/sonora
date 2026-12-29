@@ -197,7 +197,12 @@ pub fn classify_preset_display_tech(preset: &PresetMetadata) -> VaultTechFilter 
         | HardwareDisplayKind::VoxelPulseVoid
         | HardwareDisplayKind::VoxelNoirShadowbox
         | HardwareDisplayKind::VoxelHorizonMirror
-        | HardwareDisplayKind::VoxelCrystalStrata => VaultTechFilter::Hdr,
+        | HardwareDisplayKind::VoxelCrystalStrata
+        | HardwareDisplayKind::CausticGraniteRiver
+        | HardwareDisplayKind::CausticBorosilicateOrgan
+        | HardwareDisplayKind::NatureBasaltMagma
+        | HardwareDisplayKind::NatureOnyxVein
+        | HardwareDisplayKind::NatureBiolumBark => VaultTechFilter::Hdr,
         HardwareDisplayKind::PcbEnigBusRta | HardwareDisplayKind::PcbKaptonFlexAsic => {
             VaultTechFilter::Led
         }
@@ -246,6 +251,8 @@ pub fn preset_wave_tag(index: usize) -> &'static str {
         "W20"
     } else if dk.is_wave21_voxel_pcb() {
         "W21"
+    } else if dk.is_wave22_caustic_nature() {
+        "W22"
     } else {
         "REF"
     }
@@ -1510,7 +1517,7 @@ mod tests {
     #[test]
     fn vault_indexes_all_75_presets_and_fuzzy_searches() {
         let all = filter_vault_presets("", VaultTechFilter::All);
-        assert!(PRESET_CATALOG.len() >= 85);
+        assert!(PRESET_CATALOG.len() >= 90);
         assert_eq!(all.len(), PRESET_CATALOG.len());
         for f in VaultTechFilter::ALL
             .into_iter()
