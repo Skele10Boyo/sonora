@@ -38,6 +38,18 @@ fn aces_filmic(x: vec3<f32>) -> vec3<f32> {
     return clamp((x * (a * x + b)) / (x * (c * x + d) + e), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
+fn agx_filmic_chroma_preserving(x: vec3<f32>) -> vec3<f32> {
+    let lum = dot(x, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let mx = max(x.r, max(x.g, x.b));
+    let t = smoothstep(3.20, 9.00, mx);
+    let inset = 0.12 * t;
+    let xi = mix(x, vec3<f32>(lum), inset);
+    let mapped = aces_filmic(xi);
+    let t2 = smoothstep(4.50, 11.00, mx);
+    let mlum = dot(mapped, vec3<f32>(0.2126, 0.7152, 0.0722));
+    return clamp(mix(mapped, vec3<f32>(mlum), 0.14 * t2), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
 fn tri_dither(px: vec2<f32>) -> f32 {
     let h1 = fract(sin(dot(px, vec2<f32>(12.9898, 78.233))) * 43758.5453);
     let h2 = fract(sin(dot(px + vec2<f32>(19.19, 73.73), vec2<f32>(39.346, 11.135))) * 24634.6345);
@@ -49,7 +61,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let hdr = textureSampleLevel(t_hdr, s_lin, in.uv, 0.0).rgb;
     let bloom = textureSampleLevel(t_bloom, s_lin, in.uv, 0.0).rgb;
     let combined = max((hdr + bloom * u_tone.bloom_strength) * u_tone.exposure, vec3<f32>(0.0));
-    var mapped = aces_filmic(combined);
+    var mapped = agx_filmic_chroma_preserving(combined);
     mapped = clamp(mapped + vec3<f32>(tri_dither(in.pos.xy)), vec3<f32>(0.0), vec3<f32>(1.0));
     return vec4<f32>(mapped, 1.0);
 }

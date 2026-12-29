@@ -3,11 +3,458 @@ use std::path::Path;
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Quat, Vec3};
+use sonora_core::{DampedSpring1D, StudioPlinthProfile, SPRING_ZETA_DEFAULT};
 use wgpu::util::DeviceExt;
 
 use crate::audio_gpu::AudioGroup0Resources;
 use crate::ibl::StudioIblResources;
 use crate::picking::{classify_control_name, InteractiveControl};
+
+pub const CEREMONY_DURATION_SEC: f32 = 0.420;
+pub const CEREMONY_FILAMENT_END_SEC: f32 = 0.280;
+pub const CEREMONY_RELAY_LOCK_SEC: f32 = 0.310;
+const PLINTH_SPRING_OMEGA: f32 = 17.5;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CeremonySample {
+    pub progress_01: f32,
+    pub display_anode_gain: f32,
+    pub filament_680nm_glow: f32,
+    pub relay_locked: bool,
+    pub effective_radiance_ramp: f32,
+}
+
+#[inline]
+fn smoothstep_f32(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let t = ((x - edge0) / (edge1 - edge0).max(1.0e-6)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Evaluates the `420 ms` cold-cathode & protection-relay electrical power-on ceremony envelope.
+///
+/// - `0..280 ms`: warm `680 nm` cathode filament pre-glow while active display segments hold muted.
+/// - `310 ms`: protection-relay lock.
+/// - `310..420 ms`: smooth capacitor charge-up sweep into full display anode radiance (`1.0`).
+pub fn eval_power_on_ceremony(elapsed_sec: f32) -> CeremonySample {
+    let t = if elapsed_sec.is_finite() {
+        elapsed_sec.max(0.0)
+    } else {
+        CEREMONY_DURATION_SEC
+    };
+    let progress_01 = (t / CEREMONY_DURATION_SEC).clamp(0.0, 1.0);
+    let relay_locked = t >= CEREMONY_RELAY_LOCK_SEC;
+    let display_anode_gain = if t >= CEREMONY_DURATION_SEC {
+        1.0
+    } else if t < CEREMONY_RELAY_LOCK_SEC {
+        0.045 * smoothstep_f32(0.0, CEREMONY_RELAY_LOCK_SEC, t)
+    } else {
+        let u = ((t - CEREMONY_RELAY_LOCK_SEC) / (CEREMONY_DURATION_SEC - CEREMONY_RELAY_LOCK_SEC))
+            .clamp(0.0, 1.0);
+        let s = u * u * (3.0 - 2.0 * u);
+        let cap = (1.0 - (-3.8 * u).exp()) / (1.0 - (-3.8_f32).exp());
+        (0.045 + 0.955 * (cap * 0.55 + s * 0.45)).clamp(0.0, 1.0)
+    };
+    let filament_680nm_glow = if t >= 0.345 {
+        0.0
+    } else if t < CEREMONY_FILAMENT_END_SEC {
+        smoothstep_f32(0.0, 0.22, t)
+    } else {
+        1.0 - smoothstep_f32(CEREMONY_FILAMENT_END_SEC, 0.345, t)
+    };
+    let effective_radiance_ramp = (display_anode_gain * 0.92 + progress_01 * 0.08).clamp(0.0, 1.0);
+    CeremonySample {
+        progress_01,
+        display_anode_gain,
+        filament_680nm_glow,
+        relay_locked,
+        effective_radiance_ramp,
+    }
+}
+
+/// CPU mirror of `pbr.wgsl` analytic `138 nm` `MgF2` quarter-wave thin-film Airy Fresnel reflectance
+/// (`n1 = 1.38`, `d = 138 nm`, `n_sub = 1.88`, `lambdas = [650, 540, 465] nm`) plus bounded
+/// secondary inner-wall ghost weight (`<= 0.030`).
+pub fn eval_mgf2_thin_film_fresnel(cos_theta0: f32) -> ([f32; 3], f32) {
+    let c0 = if cos_theta0.is_finite() {
+        cos_theta0.clamp(0.001, 1.0)
+    } else {
+        1.0
+    };
+    let n1 = 1.38_f32;
+    let n2 = 1.88_f32;
+    let d_nm = 138.0_f32;
+    let s2 = (1.0 - c0 * c0).max(0.0);
+    let c1 = (1.0 - s2 / (n1 * n1)).max(1.0e-4).sqrt();
+    let c2 = (1.0 - s2 / (n2 * n2)).max(1.0e-4).sqrt();
+
+    let rs01 = (c0 - n1 * c1) / (c0 + n1 * c1).max(1.0e-5);
+    let rp01 = (n1 * c0 - c1) / (n1 * c0 + c1).max(1.0e-5);
+    let rs12 = (n1 * c1 - n2 * c2) / (n1 * c1 + n2 * c2).max(1.0e-5);
+    let rp12 = (n2 * c1 - n1 * c2) / (n2 * c1 + n1 * c2).max(1.0e-5);
+
+    let lambdas = [650.0_f32, 540.0_f32, 465.0_f32];
+    let mut rgb = [0.0_f32; 3];
+    for i in 0..3 {
+        let delta = 4.0 * std::f32::consts::PI * n1 * d_nm * c1 / lambdas[i];
+        let cd = delta.cos();
+        let rs_num = rs01 * rs01 + rs12 * rs12 + 2.0 * rs01 * rs12 * cd;
+        let rs_den = (1.0 + rs01 * rs01 * rs12 * rs12 + 2.0 * rs01 * rs12 * cd).max(1.0e-5);
+        let rp_num = rp01 * rp01 + rp12 * rp12 + 2.0 * rp01 * rp12 * cd;
+        let rp_den = (1.0 + rp01 * rp01 * rp12 * rp12 + 2.0 * rp01 * rp12 * cd).max(1.0e-5);
+        let r_airy = (0.5 * (rs_num / rs_den + rp_num / rp_den)).clamp(0.0, 1.0);
+        rgb[i] = if r_airy.is_finite() { r_airy } else { 0.0 };
+    }
+    let ghost_w = (0.010 + 0.020 * (1.0 - c2).clamp(0.0, 1.0).powi(4)).clamp(0.0, 0.030);
+    (rgb, ghost_w)
+}
+
+/// CPU mirror of `pbr.wgsl` branchless `NaN`-proof anisotropic GGX NDF + Smith visibility term.
+pub fn eval_anisotropic_ggx_safe(
+    n_in: Vec3,
+    t_hint_in: Vec3,
+    v_in: Vec3,
+    l_in: Vec3,
+    roughness_in: f32,
+    anisotropy_in: f32,
+) -> f32 {
+    if !n_in.is_finite() || !v_in.is_finite() || !l_in.is_finite() {
+        return 0.0;
+    }
+    let n = if n_in.length_squared() > 1.0e-10 {
+        n_in.normalize()
+    } else {
+        Vec3::Z
+    };
+    let v = if v_in.length_squared() > 1.0e-10 {
+        v_in.normalize()
+    } else {
+        return 0.0;
+    };
+    let l = if l_in.length_squared() > 1.0e-10 {
+        l_in.normalize()
+    } else {
+        return 0.0;
+    };
+    let h_raw = v + l;
+    if h_raw.length_squared() <= 1.0e-10 {
+        return 0.0;
+    }
+    let h = h_raw.normalize();
+
+    let t_hint = if t_hint_in.is_finite() {
+        t_hint_in
+    } else {
+        Vec3::X
+    };
+    let t_proj = t_hint - n * n.dot(t_hint);
+    let t = if t_proj.length_squared() > 1.0e-8 {
+        t_proj.normalize()
+    } else {
+        let fallback_up = if n.z.abs() < 0.999 { Vec3::Z } else { Vec3::Y };
+        fallback_up.cross(n).normalize_or_zero()
+    };
+    let b = n.cross(t).normalize_or_zero();
+
+    let r = if roughness_in.is_finite() {
+        roughness_in.clamp(0.035, 0.98)
+    } else {
+        0.5
+    };
+    let aniso = if anisotropy_in.is_finite() {
+        anisotropy_in.clamp(-1.0, 1.0)
+    } else {
+        0.0
+    };
+    let ax = (r * (1.0 - aniso * 0.72)).max(0.04);
+    let ay = (r * (1.0 + aniso * 0.85)).max(0.06);
+
+    let ndh = n.dot(h).max(0.0);
+    let ndv = n.dot(v).max(0.001);
+    let ndl = n.dot(l).max(0.001);
+    let tdh = t.dot(h);
+    let bdh = b.dot(h);
+
+    let q = (tdh * tdh) / (ax * ax) + (bdh * bdh) / (ay * ay) + ndh * ndh;
+    let d_aniso = 1.0 / (std::f32::consts::PI * ax * ay * q * q).max(1.0e-5);
+    let g_v = 0.25 / (ndv * ndl + 0.15).max(0.15);
+    let res = d_aniso * g_v;
+    if res.is_finite() && res >= 0.0 {
+        res
+    } else {
+        0.0
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct PlinthProfileParams {
+    albedo_rough: [f32; 4], // [r, g, b, roughness]
+    key_rgb: [f32; 3],
+    rim_rgb: [f32; 3],
+    fill_rgb: [f32; 3],
+    ibl_tint_scale: [f32; 4], // [tint_r, tint_g, tint_b, ibl_ambient_mult]
+    clear_rgb: [f32; 3],
+    surface_meta: [f32; 2], // [clearcoat, metallic]
+    weights: [f32; 4],      // [obsidian, walnut, titanium, oled]
+}
+
+fn plinth_profile_params(profile: StudioPlinthProfile) -> PlinthProfileParams {
+    match profile {
+        StudioPlinthProfile::ObsidianSlate => PlinthProfileParams {
+            albedo_rough: [0.014, 0.016, 0.020, 0.68],
+            key_rgb: [2.90, 2.72, 2.42],
+            rim_rgb: [1.15, 1.55, 2.05],
+            fill_rgb: [0.68, 0.72, 0.78],
+            ibl_tint_scale: [1.00, 1.00, 1.00, 1.00],
+            clear_rgb: [0.015, 0.018, 0.024],
+            surface_meta: [0.08, 0.02],
+            weights: [1.0, 0.0, 0.0, 0.0],
+        },
+        StudioPlinthProfile::KissatenWalnut => PlinthProfileParams {
+            albedo_rough: [0.052, 0.022, 0.009, 0.44],
+            key_rgb: [2.75, 1.98, 1.28],
+            rim_rgb: [1.75, 1.08, 0.62],
+            fill_rgb: [0.58, 0.44, 0.32],
+            ibl_tint_scale: [1.12, 0.88, 0.66, 0.90],
+            clear_rgb: [0.012, 0.007, 0.004],
+            surface_meta: [0.34, 0.02],
+            weights: [0.0, 1.0, 0.0, 0.0],
+        },
+        StudioPlinthProfile::CleanroomTitanium => PlinthProfileParams {
+            albedo_rough: [0.145, 0.158, 0.178, 0.40],
+            key_rgb: [2.75, 2.86, 3.05],
+            rim_rgb: [1.45, 1.72, 2.15],
+            fill_rgb: [0.88, 0.94, 1.04],
+            ibl_tint_scale: [0.94, 1.00, 1.08, 1.12],
+            clear_rgb: [0.036, 0.042, 0.052],
+            surface_meta: [0.14, 0.42],
+            weights: [0.0, 0.0, 1.0, 0.0],
+        },
+        StudioPlinthProfile::OledMidnightVoid => PlinthProfileParams {
+            albedo_rough: [0.005, 0.006, 0.008, 0.54],
+            key_rgb: [0.18, 0.20, 0.25],
+            rim_rgb: [0.36, 0.48, 0.68],
+            fill_rgb: [0.04, 0.045, 0.055],
+            ibl_tint_scale: [0.32, 0.36, 0.44, 0.14],
+            clear_rgb: [0.000, 0.000, 0.000],
+            surface_meta: [0.18, 0.04],
+            weights: [0.0, 0.0, 0.0, 1.0],
+        },
+    }
+}
+
+/// Wave 18A stage lighting, studio plinth crossfade (`zeta = 0.86`), and power-on ceremony state.
+/// Stored inside `PbrSharedPipeline` so `SonoraRenderer` gains `0` new fields.
+#[derive(Clone, Debug)]
+pub struct StageOpticsState {
+    target_plinth: StudioPlinthProfile,
+    plinth_albedo_rough: [DampedSpring1D; 4],
+    key_rgb: [DampedSpring1D; 3],
+    rim_rgb: [DampedSpring1D; 3],
+    fill_rgb: [DampedSpring1D; 3],
+    ibl_tint_scale: [DampedSpring1D; 4],
+    clear_rgb: [DampedSpring1D; 3],
+    surface_meta: [DampedSpring1D; 2],
+    profile_weights: [DampedSpring1D; 4],
+    ceremony_active: bool,
+    ceremony_elapsed_sec: f32,
+}
+
+impl Default for StageOpticsState {
+    fn default() -> Self {
+        let p = plinth_profile_params(StudioPlinthProfile::ObsidianSlate);
+        Self {
+            target_plinth: StudioPlinthProfile::ObsidianSlate,
+            plinth_albedo_rough: p.albedo_rough.map(DampedSpring1D::new),
+            key_rgb: p.key_rgb.map(DampedSpring1D::new),
+            rim_rgb: p.rim_rgb.map(DampedSpring1D::new),
+            fill_rgb: p.fill_rgb.map(DampedSpring1D::new),
+            ibl_tint_scale: p.ibl_tint_scale.map(DampedSpring1D::new),
+            clear_rgb: p.clear_rgb.map(DampedSpring1D::new),
+            surface_meta: p.surface_meta.map(DampedSpring1D::new),
+            profile_weights: p.weights.map(DampedSpring1D::new),
+            // Headless default: ceremony already complete (1.0) for deterministic bench baselines.
+            ceremony_active: false,
+            ceremony_elapsed_sec: 0.50,
+        }
+    }
+}
+
+impl StageOpticsState {
+    pub fn studio_plinth(&self) -> StudioPlinthProfile {
+        self.target_plinth
+    }
+
+    pub fn set_studio_plinth(&mut self, profile: StudioPlinthProfile, immediate: bool) {
+        self.target_plinth = profile;
+        let p = plinth_profile_params(profile);
+        if immediate {
+            for (s, v) in self.plinth_albedo_rough.iter_mut().zip(p.albedo_rough) {
+                s.snap(v);
+            }
+            for (s, v) in self.key_rgb.iter_mut().zip(p.key_rgb) {
+                s.snap(v);
+            }
+            for (s, v) in self.rim_rgb.iter_mut().zip(p.rim_rgb) {
+                s.snap(v);
+            }
+            for (s, v) in self.fill_rgb.iter_mut().zip(p.fill_rgb) {
+                s.snap(v);
+            }
+            for (s, v) in self.ibl_tint_scale.iter_mut().zip(p.ibl_tint_scale) {
+                s.snap(v);
+            }
+            for (s, v) in self.clear_rgb.iter_mut().zip(p.clear_rgb) {
+                s.snap(v);
+            }
+            for (s, v) in self.surface_meta.iter_mut().zip(p.surface_meta) {
+                s.snap(v);
+            }
+            for (s, v) in self.profile_weights.iter_mut().zip(p.weights) {
+                s.snap(v);
+            }
+        } else {
+            for (s, v) in self.plinth_albedo_rough.iter_mut().zip(p.albedo_rough) {
+                s.set_goal(v);
+            }
+            for (s, v) in self.key_rgb.iter_mut().zip(p.key_rgb) {
+                s.set_goal(v);
+            }
+            for (s, v) in self.rim_rgb.iter_mut().zip(p.rim_rgb) {
+                s.set_goal(v);
+            }
+            for (s, v) in self.fill_rgb.iter_mut().zip(p.fill_rgb) {
+                s.set_goal(v);
+            }
+            for (s, v) in self.ibl_tint_scale.iter_mut().zip(p.ibl_tint_scale) {
+                s.set_goal(v);
+            }
+            for (s, v) in self.clear_rgb.iter_mut().zip(p.clear_rgb) {
+                s.set_goal(v);
+            }
+            for (s, v) in self.surface_meta.iter_mut().zip(p.surface_meta) {
+                s.set_goal(v);
+            }
+            for (s, v) in self.profile_weights.iter_mut().zip(p.weights) {
+                s.set_goal(v);
+            }
+        }
+    }
+
+    pub fn cycle_studio_plinth(&mut self) -> StudioPlinthProfile {
+        let next = self.target_plinth.cycle_next();
+        self.set_studio_plinth(next, false);
+        next
+    }
+
+    pub fn start_power_on_ceremony(&mut self) {
+        self.ceremony_active = true;
+        self.ceremony_elapsed_sec = 0.0;
+    }
+
+    pub fn set_power_on_ceremony_time(&mut self, elapsed_sec: f32) {
+        self.ceremony_active = false;
+        self.ceremony_elapsed_sec = if elapsed_sec.is_finite() {
+            elapsed_sec.max(0.0)
+        } else {
+            0.50
+        };
+    }
+
+    pub fn ceremony_sample(&self) -> CeremonySample {
+        eval_power_on_ceremony(self.ceremony_elapsed_sec)
+    }
+
+    pub fn tick(&mut self, dt_sec: f32) {
+        let dt = if dt_sec.is_finite() && dt_sec > 0.0 {
+            dt_sec.min(0.25)
+        } else {
+            return;
+        };
+        for s in self
+            .plinth_albedo_rough
+            .iter_mut()
+            .chain(self.key_rgb.iter_mut())
+            .chain(self.rim_rgb.iter_mut())
+            .chain(self.fill_rgb.iter_mut())
+            .chain(self.ibl_tint_scale.iter_mut())
+            .chain(self.clear_rgb.iter_mut())
+            .chain(self.surface_meta.iter_mut())
+            .chain(self.profile_weights.iter_mut())
+        {
+            s.step(dt, PLINTH_SPRING_OMEGA, SPRING_ZETA_DEFAULT);
+        }
+        if self.ceremony_active {
+            self.ceremony_elapsed_sec = (self.ceremony_elapsed_sec + dt).min(1.0);
+            if self.ceremony_elapsed_sec >= CEREMONY_DURATION_SEC {
+                self.ceremony_active = false;
+            }
+        }
+    }
+
+    pub fn clear_color(&self) -> wgpu::Color {
+        wgpu::Color {
+            r: self.clear_rgb[0].value.clamp(0.0, 1.0) as f64,
+            g: self.clear_rgb[1].value.clamp(0.0, 1.0) as f64,
+            b: self.clear_rgb[2].value.clamp(0.0, 1.0) as f64,
+            a: 1.0,
+        }
+    }
+
+    pub fn plinth_albedo_vec(&self) -> [f32; 4] {
+        [
+            self.plinth_albedo_rough[0].value.clamp(0.0, 1.0),
+            self.plinth_albedo_rough[1].value.clamp(0.0, 1.0),
+            self.plinth_albedo_rough[2].value.clamp(0.0, 1.0),
+            self.plinth_albedo_rough[3].value.clamp(0.05, 0.98),
+        ]
+    }
+
+    pub fn stage_key_vec(&self) -> [f32; 4] {
+        [
+            self.key_rgb[0].value.max(0.0),
+            self.key_rgb[1].value.max(0.0),
+            self.key_rgb[2].value.max(0.0),
+            self.surface_meta[0].value.clamp(0.0, 1.0),
+        ]
+    }
+
+    pub fn stage_rim_vec(&self) -> [f32; 4] {
+        [
+            self.rim_rgb[0].value.max(0.0),
+            self.rim_rgb[1].value.max(0.0),
+            self.rim_rgb[2].value.max(0.0),
+            self.surface_meta[1].value.clamp(0.0, 1.0),
+        ]
+    }
+
+    pub fn stage_fill_ibl_vec(&self) -> [f32; 4] {
+        [
+            self.fill_rgb[0].value.max(0.0),
+            self.fill_rgb[1].value.max(0.0),
+            self.fill_rgb[2].value.max(0.0),
+            self.ibl_tint_scale[3].value.clamp(0.0, 2.0),
+        ]
+    }
+
+    pub fn stage_ibl_tint_vec(&self) -> [f32; 4] {
+        [
+            self.ibl_tint_scale[0].value.max(0.0),
+            self.ibl_tint_scale[1].value.max(0.0),
+            self.ibl_tint_scale[2].value.max(0.0),
+            self.profile_weights[1].value.clamp(0.0, 1.0),
+        ]
+    }
+
+    pub fn stage_fx_vec(&self) -> [f32; 4] {
+        let cer = self.ceremony_sample();
+        [
+            self.profile_weights[2].value.clamp(0.0, 1.0),
+            self.profile_weights[3].value.clamp(0.0, 1.0),
+            cer.display_anode_gain,
+            cer.filament_680nm_glow,
+        ]
+    }
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -35,7 +482,7 @@ impl VertexPbr {
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub struct InstanceData {
     pub model: [[f32; 4]; 4],
-    pub params: [f32; 4], // [emissive_boost, active_glow, 0, 0]
+    pub params: [f32; 4], // [emissive_boost, active_glow, role (0=std,1=rotZ,2=rotX,3=plinth), r_outer_m]
 }
 
 impl InstanceData {
@@ -57,16 +504,24 @@ impl InstanceData {
 pub struct CameraUniform {
     pub view_proj: [[f32; 4]; 4],
     pub eye_pos: [f32; 4],
-    pub quality: [f32; 4],      // [exposure, bloom_threshold, time_sec, msaa_samples]
-    pub bounce_pos: [f32; 4],   // [emitter_x, emitter_y, emitter_z, falloff_radius_m]
-    pub bounce_color: [f32; 4], // [linear_r, linear_g, linear_b, bounce_power]
+    pub quality: [f32; 4],        // [exposure, mode_warmth, time_sec, msaa_samples]
+    pub bounce_pos: [f32; 4],     // [emitter_x, emitter_y, emitter_z, falloff_radius_m]
+    pub bounce_color: [f32; 4],   // [linear_r, linear_g, linear_b, bounce_power]
+    pub bounce_rect: [f32; 4],    // [disp_half_w, disp_half_h, disp_z_front, console_bottom_y]
+    pub chassis_foot: [f32; 4],   // [foot_cx, foot_cz, foot_half_w, foot_half_d]
+    pub plinth_albedo: [f32; 4],  // [albedo_r, albedo_g, albedo_b, roughness]
+    pub stage_key: [f32; 4],      // [key_r, key_g, key_b, plinth_clearcoat]
+    pub stage_rim: [f32; 4],      // [rim_r, rim_g, rim_b, plinth_metallic]
+    pub stage_fill_ibl: [f32; 4], // [fill_r, fill_g, fill_b, ibl_ambient_mult]
+    pub stage_ibl_tint: [f32; 4], // [ibl_r, ibl_g, ibl_b, walnut_weight]
+    pub stage_fx: [f32; 4],       // [titanium_weight, oled_weight, ceremony_anode_gain, ceremony_filament_680nm]
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 struct MaterialUniform {
     base_color_factor: [f32; 4],
-    emissive_factor: [f32; 4], // .w = use_display_tex (0=pbr, 1=display, 2=backlit, 3=sculpture_emitter)
+    emissive_factor: [f32; 4], // .w = use_display_tex (0=pbr, 1=display, 2=backlit, 3=sculpture_emitter, 4=mercury)
     pbr_flags: [f32; 4],       // [metallic, roughness, anisotropy, clearcoat]
     glass_flags: [f32; 4],     // [is_glass, ior, clearcoat_rough, ibl_intensity]
 }
@@ -132,6 +587,8 @@ pub struct GlbScene {
     pub controls: Vec<InteractiveControl>,
     pub nodes: Vec<NodeInstanceRecord>,
     pub node_lookup: HashMap<String, usize>,
+    pub display_world_aabb: Option<(Vec3, Vec3)>,
+    pub chassis_world_aabb: (Vec3, Vec3),
     pub total_triangles: u32,
     pub vram_bytes: u64,
     _textures: Vec<wgpu::Texture>,
@@ -357,6 +814,7 @@ pub struct PbrSharedPipeline {
     pub blend_pipe_4x: Option<wgpu::RenderPipeline>,
     pub cam_buffer: wgpu::Buffer,
     pub cam_bind_group: wgpu::BindGroup,
+    pub stage_optics: StageOpticsState,
 }
 
 impl PbrSharedPipeline {
@@ -519,6 +977,7 @@ impl PbrSharedPipeline {
             blend_pipe_4x: None,
             cam_buffer,
             cam_bind_group,
+            stage_optics: StageOpticsState::default(),
         }
     }
 
@@ -653,12 +1112,25 @@ impl PbrSharedPipeline {
         let mut nodes = Vec::new();
         let mut node_lookup = HashMap::new();
         let mut total_triangles = 0u32;
+        let mut display_world_aabb: Option<(Vec3, Vec3)> = None;
+        let mut glass_world_aabb: Option<(Vec3, Vec3)> = None;
+        let mut chassis_min = Vec3::splat(f32::MAX);
+        let mut chassis_max = Vec3::splat(f32::MIN);
+        let glb_name_lower = glb_path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let glb_is_arch = glb_name_lower.contains("sanctuary") || glb_name_lower.contains("wangan");
+        let mut has_plinth = false;
+        let mut split_plinth_batches: Vec<(Vec<VertexPbr>, Vec<u32>, Mat4)> = Vec::new();
 
         let mut mesh_indices: Vec<usize> = groups.keys().copied().collect();
         mesh_indices.sort();
 
         for mesh_idx in mesh_indices {
             let gltf_mesh = doc.meshes().nth(mesh_idx).ok_or("missing mesh index")?;
+            let mesh_name_lower = gltf_mesh.name().unwrap_or("").to_ascii_lowercase();
             let prim = gltf_mesh.primitives().next().ok_or("empty mesh primitive")?;
             let reader = prim.reader(|b| Some(&buffers[b.index()]));
 
@@ -678,20 +1150,33 @@ impl PbrSharedPipeline {
                 .read_tex_coords(0)
                 .map(|tc| tc.into_f32().collect())
                 .unwrap_or_else(|| vec![[0.0, 0.0]; positions.len()]);
-            let indices: Vec<u32> = reader
+            let raw_indices: Vec<u32> = reader
                 .read_indices()
                 .ok_or("mesh missing indices")?
                 .into_u32()
                 .collect();
 
-            // Local AABB for ray-picking interactive nodes
-            let mut local_min = Vec3::splat(f32::MAX);
-            let mut local_max = Vec3::splat(f32::MIN);
-            for p in &positions {
-                let v = Vec3::from(*p);
-                local_min = local_min.min(v);
-                local_max = local_max.max(v);
-            }
+            let mat = prim.material();
+            let mat_name = mat.name().unwrap_or("").to_ascii_lowercase();
+            let pbr = mat.pbr_metallic_roughness();
+            let (is_glass, is_display) = classify_glass_and_display(&mat_name, mat.alpha_mode());
+            let is_liquid_mercury = mat_name.contains("liquid_mercury");
+            let is_sculpture_emitter = mat_name.contains("sculpture_emitter");
+            let is_backlit = mat_name.contains("backlit");
+            let is_wood = mat_name.contains("wood") || mat_name.contains("rosewood");
+            let is_lacquer = mat_name.contains("obsidian")
+                || mat_name.contains("acrylic")
+                || mat_name.contains("piano")
+                || mat_name.contains("wet_slate");
+            let is_metal = pbr.metallic_factor() > 0.5;
+            let is_plinth_mesh = !is_glass
+                && !is_display
+                && !mat_name.contains("wet_slate")
+                && (mat_name == "mat_studio_slate"
+                    || mat_name == "mat_concrete_plinth"
+                    || mesh_name_lower.contains("plinth")
+                    || mesh_name_lower.contains("studio_slate")
+                    || mesh_name_lower.contains("stage_desk"));
 
             let verts: Vec<VertexPbr> = (0..positions.len())
                 .map(|i| VertexPbr {
@@ -701,6 +1186,62 @@ impl PbrSharedPipeline {
                     uv: uvs[i],
                 })
                 .collect();
+
+            let entries = groups.remove(&mesh_idx).unwrap();
+            let can_split_baked_bench = !glb_is_arch
+                && !is_glass
+                && !is_display
+                && !is_backlit
+                && !is_sculpture_emitter
+                && !is_liquid_mercury
+                && !is_plinth_mesh
+                && !mat_name.contains("wet_slate")
+                && entries.len() == 1
+                && !mesh_name_lower.contains("knob")
+                && !mesh_name_lower.contains("btn")
+                && !mesh_name_lower.contains("button")
+                && !mesh_name_lower.contains("fader")
+                && !mesh_name_lower.contains("keypad")
+                && !mesh_name_lower.contains("emitter");
+
+            let indices = if can_split_baked_bench {
+                if let Some((body_idx, slab_idx)) = split_baked_bench_slab(&positions, &raw_indices)
+                {
+                    let mut remap: HashMap<u32, u32> = HashMap::new();
+                    let mut s_verts = Vec::new();
+                    let mut s_idxs = Vec::with_capacity(slab_idx.len());
+                    for vi in slab_idx {
+                        let new_vi = *remap.entry(vi).or_insert_with(|| {
+                            let id = s_verts.len() as u32;
+                            s_verts.push(verts[vi as usize]);
+                            id
+                        });
+                        s_idxs.push(new_vi);
+                    }
+                    has_plinth = true;
+                    split_plinth_batches.push((s_verts, s_idxs, entries[0].world_mat));
+                    body_idx
+                } else {
+                    raw_indices
+                }
+            } else {
+                raw_indices
+            };
+
+            // Local AABB computed over active mesh indices so split baked-bench slabs shrink
+            // chassis_foot tightly to the actual console feet for accurate contact-hardening AO.
+            let mut local_min = Vec3::splat(f32::MAX);
+            let mut local_max = Vec3::splat(f32::MIN);
+            for &vi in &indices {
+                let v = Vec3::from(positions[vi as usize]);
+                local_min = local_min.min(v);
+                local_max = local_max.max(v);
+            }
+            if local_min.x > local_max.x {
+                local_min = Vec3::ZERO;
+                local_max = Vec3::ZERO;
+            }
+            let local_ext = local_max - local_min;
 
             let vertex_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("sonora_glb_vb"),
@@ -715,13 +1256,39 @@ impl PbrSharedPipeline {
             vram_bytes += (verts.len() * std::mem::size_of::<VertexPbr>()) as u64;
             vram_bytes += (indices.len() * std::mem::size_of::<u32>()) as u64;
 
-            let entries = groups.remove(&mesh_idx).unwrap();
             let batch_idx = batches.len();
             let mut instances = Vec::with_capacity(entries.len());
             for (inst_idx, raw) in entries.into_iter().enumerate() {
+                let is_plinth_inst = !mat_name.contains("wet_slate")
+                    && (is_plinth_mesh || raw.name == "Stage_Plinth");
+                if is_plinth_inst {
+                    has_plinth = true;
+                }
+                let is_rotary = !is_glass
+                    && !is_display
+                    && !is_backlit
+                    && !is_sculpture_emitter
+                    && !is_liquid_mercury
+                    && !is_plinth_inst
+                    && (raw.name.starts_with("Knob_")
+                        || mesh_name_lower.contains("knob")
+                        || mesh_name_lower.contains("jog")
+                        || mesh_name_lower.contains("encoder"));
+                let (role, r_outer) = if is_plinth_inst {
+                    (3.0_f32, 0.0_f32)
+                } else if is_rotary {
+                    if local_ext.x < local_ext.y * 0.75 && (local_ext.y - local_ext.z).abs() < 0.004 {
+                        (2.0_f32, 0.5 * local_ext.y.max(local_ext.z))
+                    } else {
+                        (1.0_f32, 0.5 * local_ext.x.max(local_ext.y))
+                    }
+                } else {
+                    (0.0_f32, 0.0_f32)
+                };
+
                 instances.push(InstanceData {
                     model: raw.world_mat.to_cols_array_2d(),
-                    params: [1.0, 0.0, 0.0, 0.0],
+                    params: [1.0, 0.0, role, r_outer],
                 });
                 let rec_base = NodeInstanceRecord {
                     batch_index: batch_idx,
@@ -736,6 +1303,35 @@ impl PbrSharedPipeline {
                     local_aabb: (local_min, local_max),
                     control_index: None,
                 };
+                // Tight (unpadded) world AABB for accurate optical spill and plinth footing
+                let mut tight_min = Vec3::splat(f32::MAX);
+                let mut tight_max = Vec3::splat(f32::MIN);
+                for mask in 0..8 {
+                    let corner = Vec3::new(
+                        if mask & 1 == 0 { local_min.x } else { local_max.x },
+                        if mask & 2 == 0 { local_min.y } else { local_max.y },
+                        if mask & 4 == 0 { local_min.z } else { local_max.z },
+                    );
+                    let wp = raw.world_mat.transform_point3(corner);
+                    tight_min = tight_min.min(wp);
+                    tight_max = tight_max.max(wp);
+                }
+                if is_display {
+                    display_world_aabb = Some(match display_world_aabb {
+                        Some((a, b)) => (a.min(tight_min), b.max(tight_max)),
+                        None => (tight_min, tight_max),
+                    });
+                } else if is_glass {
+                    glass_world_aabb = Some(match glass_world_aabb {
+                        Some((a, b)) => (a.min(tight_min), b.max(tight_max)),
+                        None => (tight_min, tight_max),
+                    });
+                }
+                if !is_plinth_inst {
+                    chassis_min = chassis_min.min(tight_min);
+                    chassis_max = chassis_max.max(tight_max);
+                }
+
                 let control_index = if let Some(action) = classify_control_name(&raw.name) {
                     let (w_min, w_max) = rec_base.world_aabb(raw.world_mat);
                     let ci = controls.len();
@@ -767,20 +1363,6 @@ impl PbrSharedPipeline {
                 usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             });
             vram_bytes += (instances.len() * std::mem::size_of::<InstanceData>()) as u64;
-
-            let mat = prim.material();
-            let mat_name = mat.name().unwrap_or("").to_ascii_lowercase();
-            let pbr = mat.pbr_metallic_roughness();
-            let (is_glass, is_display) = classify_glass_and_display(&mat_name, mat.alpha_mode());
-            let is_liquid_mercury = mat_name.contains("liquid_mercury");
-            let is_sculpture_emitter = mat_name.contains("sculpture_emitter");
-            let is_backlit = mat_name.contains("backlit");
-            let is_wood = mat_name.contains("wood") || mat_name.contains("rosewood");
-            let is_lacquer = mat_name.contains("obsidian")
-                || mat_name.contains("acrylic")
-                || mat_name.contains("piano")
-                || mat_name.contains("wet_slate");
-            let is_metal = pbr.metallic_factor() > 0.5;
 
             let ar_idx = pbr
                 .base_color_texture()
@@ -888,17 +1470,310 @@ impl PbrSharedPipeline {
             });
         }
 
+        if chassis_min.x > chassis_max.x {
+            chassis_min = Vec3::new(-0.22, -0.075, -0.15);
+            chassis_max = Vec3::new(0.22, 0.075, 0.08);
+        }
+
+        // Emit any baked bench slabs split out of chassis/feet meshes as procedural studio plinths.
+        if !split_plinth_batches.is_empty() {
+            let mat_uniform = MaterialUniform {
+                base_color_factor: [1.0, 1.0, 1.0, 1.0],
+                emissive_factor: [0.0, 0.0, 0.0, 0.0],
+                pbr_flags: [0.02, 0.68, 0.0, 0.08],
+                glass_flags: [0.0, 1.5, 0.14, 1.0],
+            };
+            let mat_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("sonora_split_plinth_mat_u"),
+                contents: bytemuck::bytes_of(&mat_uniform),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+            let safe_view = tex_views.first().unwrap_or(display_view);
+            for (s_verts, s_idxs, world_mat) in split_plinth_batches {
+                let vertex_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("sonora_split_plinth_vb"),
+                    contents: bytemuck::cast_slice(&s_verts),
+                    usage: wgpu::BufferUsages::VERTEX,
+                });
+                let index_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("sonora_split_plinth_ib"),
+                    contents: bytemuck::cast_slice(&s_idxs),
+                    usage: wgpu::BufferUsages::INDEX,
+                });
+                let instances = vec![InstanceData {
+                    model: world_mat.to_cols_array_2d(),
+                    params: [1.0, 0.0, 3.0, 0.0],
+                }];
+                let instance_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("sonora_split_plinth_inst"),
+                    contents: bytemuck::cast_slice(&instances),
+                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                });
+                vram_bytes += (s_verts.len() * std::mem::size_of::<VertexPbr>()) as u64;
+                vram_bytes += (s_idxs.len() * std::mem::size_of::<u32>()) as u64;
+                vram_bytes += (instances.len() * std::mem::size_of::<InstanceData>()) as u64;
+                let material_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("sonora_split_plinth_mat_bg"),
+                    layout: &self.mat_bgl,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: mat_buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::TextureView(safe_view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: wgpu::BindingResource::TextureView(safe_view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 3,
+                            resource: wgpu::BindingResource::TextureView(display_view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 4,
+                            resource: wgpu::BindingResource::Sampler(&self.mat_sampler),
+                        },
+                    ],
+                });
+                let tri_cnt = (s_idxs.len() / 3) as u32;
+                total_triangles = total_triangles.saturating_add(tri_cnt);
+                batches.push(InstancedBatch {
+                    vertex_buf,
+                    index_buf,
+                    index_count: s_idxs.len() as u32,
+                    instance_buf,
+                    instances,
+                    dirty: false,
+                    material_bind_group,
+                    is_transparent: false,
+                    triangle_count: tri_cnt,
+                });
+            }
+            mat_buffers.push(mat_buf);
+        }
+
+        // Synthesize a lightweight studio plinth slab for hardware decks that don't embed one.
+        let chassis_w = chassis_max.x - chassis_min.x;
+        let chassis_d = chassis_max.z - chassis_min.z;
+        if !has_plinth && !glb_is_arch && chassis_w < 1.2 {
+            let pad_x = (0.16 * chassis_w).clamp(0.048, 0.105);
+            let pad_z_back = (0.32 * chassis_d).clamp(0.040, 0.095);
+            let pad_z_front = (0.55 * chassis_d).clamp(0.075, 0.130);
+            let x0 = chassis_min.x - pad_x;
+            let x1 = chassis_max.x + pad_x;
+            let y1 = chassis_min.y;
+            let y0 = y1 - 0.020;
+            let z0 = chassis_min.z - pad_z_back;
+            let z1 = chassis_max.z + pad_z_front;
+
+            let mut p_verts: Vec<VertexPbr> = Vec::with_capacity(24);
+            let mut p_idxs: Vec<u32> = Vec::with_capacity(36);
+            let mut push_quad = |c: [[f32; 3]; 4], n: [f32; 3], t: [f32; 4]| {
+                let base = p_verts.len() as u32;
+                let uvs = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+                for i in 0..4 {
+                    p_verts.push(VertexPbr {
+                        pos: c[i],
+                        normal: n,
+                        tangent: t,
+                        uv: uvs[i],
+                    });
+                }
+                p_idxs.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+            };
+            // Outward CCW faces
+            push_quad([[x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0]], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0, 1.0]); // +Y
+            push_quad([[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]], [0.0, -1.0, 0.0], [1.0, 0.0, 0.0, 1.0]); // -Y
+            push_quad([[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0, 1.0]); // +Z
+            push_quad([[x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0]], [0.0, 0.0, -1.0], [-1.0, 0.0, 0.0, 1.0]); // -Z
+            push_quad([[x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1]], [1.0, 0.0, 0.0], [0.0, 0.0, -1.0, 1.0]); // +X
+            push_quad([[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 1.0]); // -X
+
+            let vertex_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("sonora_auto_plinth_vb"),
+                contents: bytemuck::cast_slice(&p_verts),
+                usage: wgpu::BufferUsages::VERTEX,
+            });
+            let index_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("sonora_auto_plinth_ib"),
+                contents: bytemuck::cast_slice(&p_idxs),
+                usage: wgpu::BufferUsages::INDEX,
+            });
+            let instances = vec![InstanceData {
+                model: Mat4::IDENTITY.to_cols_array_2d(),
+                params: [1.0, 0.0, 3.0, 0.0],
+            }];
+            let instance_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("sonora_auto_plinth_inst"),
+                contents: bytemuck::cast_slice(&instances),
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            });
+            vram_bytes += (p_verts.len() * std::mem::size_of::<VertexPbr>()) as u64;
+            vram_bytes += (p_idxs.len() * std::mem::size_of::<u32>()) as u64;
+            vram_bytes += (instances.len() * std::mem::size_of::<InstanceData>()) as u64;
+
+            let mat_uniform = MaterialUniform {
+                base_color_factor: [1.0, 1.0, 1.0, 1.0],
+                emissive_factor: [0.0, 0.0, 0.0, 0.0],
+                pbr_flags: [0.02, 0.68, 0.0, 0.08],
+                glass_flags: [0.0, 1.5, 0.14, 1.0],
+            };
+            let mat_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("sonora_auto_plinth_mat_u"),
+                contents: bytemuck::bytes_of(&mat_uniform),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+            let safe_view = tex_views.first().unwrap_or(display_view);
+            let material_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("sonora_auto_plinth_mat_bg"),
+                layout: &self.mat_bgl,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: mat_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(safe_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(safe_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(display_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::Sampler(&self.mat_sampler),
+                    },
+                ],
+            });
+            mat_buffers.push(mat_buf);
+            total_triangles = total_triangles.saturating_add(12);
+            batches.push(InstancedBatch {
+                vertex_buf,
+                index_buf,
+                index_count: p_idxs.len() as u32,
+                instance_buf,
+                instances,
+                dirty: false,
+                material_bind_group,
+                is_transparent: false,
+                triangle_count: 12,
+            });
+        }
+
         Ok(GlbScene {
             batches,
             controls,
             nodes,
             node_lookup,
+            display_world_aabb: display_world_aabb.or(glass_world_aabb),
+            chassis_world_aabb: (chassis_min, chassis_max),
             total_triangles,
             vram_bytes,
             _textures: uploaded_textures,
             _buffers: mat_buffers,
         })
     }
+}
+
+/// Splits a disjoint baked studio-bench slab (common in legacy `hw-*.glb`, `car-*.glb`, and
+/// `minimeters-quad.glb` chassis/feet meshes) into its own index list so it receives procedural
+/// `StudioPlinthProfile` shading and `DiegeticBounceLight` spill without emitting a double plinth.
+fn split_baked_bench_slab(
+    positions: &[[f32; 3]],
+    indices: &[u32],
+) -> Option<(Vec<u32>, Vec<u32>)> {
+    if positions.is_empty() || indices.len() < 6 {
+        return None;
+    }
+    let tri_count = indices.len() / 3;
+    let mut parent: Vec<usize> = (0..positions.len()).collect();
+    fn find(parent: &mut [usize], mut x: usize) -> usize {
+        while parent[x] != x {
+            let p = parent[x];
+            parent[x] = parent[p];
+            x = parent[x];
+        }
+        x
+    }
+    let mut key_map: HashMap<(i32, i32, i32), usize> = HashMap::with_capacity(positions.len());
+    let mut mesh_min_y = f32::MAX;
+    for (i, p) in positions.iter().enumerate() {
+        mesh_min_y = mesh_min_y.min(p[1]);
+        let key = (
+            (p[0] * 2000.0).round() as i32,
+            (p[1] * 2000.0).round() as i32,
+            (p[2] * 2000.0).round() as i32,
+        );
+        if let Some(&prev) = key_map.get(&key) {
+            let ra = find(&mut parent, i);
+            let rb = find(&mut parent, prev);
+            if ra != rb {
+                parent[ra] = rb;
+            }
+        } else {
+            key_map.insert(key, i);
+        }
+    }
+    for tri in indices.chunks_exact(3) {
+        let a = find(&mut parent, tri[0] as usize);
+        let b = find(&mut parent, tri[1] as usize);
+        let c = find(&mut parent, tri[2] as usize);
+        if a != b {
+            parent[b] = a;
+        }
+        if a != c {
+            parent[c] = a;
+        }
+    }
+
+    let mut comp_bounds: HashMap<usize, (Vec3, Vec3, usize)> = HashMap::new();
+    for tri in indices.chunks_exact(3) {
+        let r = find(&mut parent, tri[0] as usize);
+        let entry = comp_bounds
+            .entry(r)
+            .or_insert((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN), 0));
+        entry.2 += 1;
+        for &vi in tri {
+            let p = Vec3::from(positions[vi as usize]);
+            entry.0 = entry.0.min(p);
+            entry.1 = entry.1.max(p);
+        }
+    }
+
+    let mut slab_roots = Vec::new();
+    let mut slab_tri_total = 0usize;
+    for (r, (mn, mx, cnt)) in comp_bounds {
+        let w = mx.x - mn.x;
+        let h = mx.y - mn.y;
+        let d = mx.z - mn.z;
+        if w > 0.28 && d > 0.18 && h > 0.002 && h <= 0.042 && (mn.y - mesh_min_y).abs() < 0.005 {
+            slab_roots.push(r);
+            slab_tri_total += cnt;
+        }
+    }
+    if slab_roots.is_empty() || slab_tri_total >= tri_count {
+        return None;
+    }
+
+    let mut body_indices = Vec::with_capacity(indices.len() - slab_tri_total * 3);
+    let mut slab_indices = Vec::with_capacity(slab_tri_total * 3);
+    for tri in indices.chunks_exact(3) {
+        let r = find(&mut parent, tri[0] as usize);
+        if slab_roots.contains(&r) {
+            slab_indices.extend_from_slice(tri);
+        } else {
+            body_indices.extend_from_slice(tri);
+        }
+    }
+    Some((body_indices, slab_indices))
 }
 
 fn build_pbr_pipeline(
@@ -908,7 +1783,7 @@ fn build_pbr_pipeline(
     transparent: bool,
     sample_count: u32,
 ) -> wgpu::RenderPipeline {
-    let blend = transparent.then_some(wgpu::BlendState::ALPHA_BLENDING);
+    let blend = transparent.then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(if transparent { "sonora_pbr_blend" } else { "sonora_pbr_opaque" }),
         layout: Some(layout),

@@ -102,6 +102,10 @@ struct Cli {
     /// Render and validate 1920x1080 Tripod + Askew PNGs for all 22 Wave 17B Cohort B presets.
     #[arg(long)]
     wave17b_renders: bool,
+
+    /// Run Wave 18A optical/plinth/ceremony gates and export 1920x1080 multi-plinth & Askew audit sheets.
+    #[arg(long)]
+    wave18a_renders: bool,
 }
 
 fn main() {
@@ -276,7 +280,15 @@ fn main() {
         }
     }
 
+    if cli.wave18a_renders {
+        ran_any = true;
+        if let Err(err) = sonora_bench::render_wave18a_audit_pngs() {
+            eprintln!("[FAIL] {err}");
+            std::process::exit(1);
+        }
+    }
+
     if !ran_any {
-        println!("Run with --fuzz-audio, --verify-f3, --verify-f4 [--soak] [--snapshots], --wave01-renders .. --wave16-renders, --wave17a-renders, --wave17b-renders.");
+        println!("Run with --fuzz-audio, --verify-f3, --verify-f4 [--soak] [--snapshots], --wave01-renders .. --wave16-renders, --wave17a-renders, --wave17b-renders, --wave18a-renders.");
     }
 }

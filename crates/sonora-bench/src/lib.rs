@@ -7,6 +7,7 @@ pub use suites::wave15::render_wave15_audit_pngs;
 pub use suites::wave16::render_wave16_audit_pngs;
 pub use suites::wave17a::render_wave17a_audit_pngs;
 pub use suites::wave17b::render_wave17b_audit_pngs;
+pub use suites::wave18a::render_wave18a_audit_pngs;
 
 use std::collections::HashMap;
 use std::io::Cursor;
@@ -2574,6 +2575,7 @@ pub fn run_stage_f4_verification_gate(soak: bool, snapshots: bool) -> Result<(),
     suites::wave16::run_wave16_suite_gates(&mut renderer, &snap)?;
     suites::wave17a::run_wave17a_suite_gates(&mut renderer, &snap)?;
     suites::wave17b::run_wave17b_suite_gates(&mut renderer, &snap)?;
+    suites::wave18a::run_wave18a_suite_gates(&mut renderer, &snap)?;
 
     // 4. Gate C: multi-aspect soak across all 75 presets x 3 viewports (390x844, 1920x1080, 5120x1440)
     if soak {

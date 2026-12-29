@@ -448,6 +448,7 @@ impl ApplicationHandler for SonoraWinitApp {
 
         let p0 = &PRESET_CATALOG[0];
         let _ = renderer.load_preset(p0);
+        renderer.start_power_on_ceremony();
         let ui = StudioUiOverlay::new(&renderer.device, &renderer.queue, fmt);
         let dry = DspChainState::cold_boot_from_session(None);
         let audio = SonoraAudioRuntime::start_synthetic_background(48_000, SynthSignalMode::ReferenceMasterMix);
@@ -459,6 +460,8 @@ impl ApplicationHandler for SonoraWinitApp {
             tuning_params: format_window_params(p0, &active_param_values),
             ..StudioUiState::default()
         };
+        let mut camera = TripodOrbitCamera::new(p0.tripod, p0.bounds);
+        camera.set_micro_presence_enabled(true);
 
         self.state = Some(WindowedState {
             window,
@@ -467,7 +470,7 @@ impl ApplicationHandler for SonoraWinitApp {
             renderer,
             ui,
             ui_state,
-            camera: TripodOrbitCamera::new(p0.tripod, p0.bounds),
+            camera,
             audio,
             preset_index: 0,
             active_param_values,
@@ -502,6 +505,9 @@ impl ApplicationHandler for SonoraWinitApp {
                 let dx = nx - st.cursor_pos.0;
                 let dy = ny - st.cursor_pos.1;
                 st.cursor_pos = (nx, ny);
+                let norm_x = (nx / st.surface_cfg.width.max(1) as f32) * 2.0 - 1.0;
+                let norm_y = (ny / st.surface_cfg.height.max(1) as f32) * 2.0 - 1.0;
+                st.camera.notify_cursor_activity(norm_x, norm_y);
                 st.ui_state.notify_pointer_activity();
 
                 if let Some(s_idx) = st.active_param_slider {
@@ -607,6 +613,7 @@ impl ApplicationHandler for SonoraWinitApp {
                     MouseButton::Right | MouseButton::Middle => st.right_or_mid_down = pressed,
                     _ => {}
                 }
+                st.camera.set_interacting(st.left_down || st.right_or_mid_down);
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 let lines = match delta {
@@ -624,6 +631,13 @@ impl ApplicationHandler for SonoraWinitApp {
                         let _ = sonora_core::GlobalShortcutRouter::classify(CoreKeyEvent::shift_b());
                         st.audio.trigger_panic_bypass();
                         st.ui_state.dsp_bypass = true;
+                    } else if shift && code == KeyCode::KeyL {
+                        let _ = sonora_core::GlobalShortcutRouter::classify(CoreKeyEvent::shift_l());
+                        let next = st.renderer.cycle_studio_plinth();
+                        st.window.set_title(&format!(
+                            "Sonora Native — Mastering DSP & 3D Studio [{}]",
+                            next.label()
+                        ));
                     } else if shift && code == KeyCode::KeyA {
                         st.ui_state.tuning_open = !st.ui_state.tuning_open;
                     } else {
@@ -645,9 +659,11 @@ impl ApplicationHandler for SonoraWinitApp {
                 let now = Instant::now();
                 let dt = now.duration_since(st.last_frame).as_secs_f32().min(0.1);
                 st.last_frame = now;
-                st.camera.tick(dt);
-                st.ui_state.tick_auto_hide(dt);
                 let snap = st.audio.read_snapshot().clone();
+                let audio_active = snap.momentary_lufs > -58.0
+                    || snap.bands_64_mid.iter().any(|&v| v > 0.01);
+                st.camera.tick_with_audio(dt, audio_active);
+                st.ui_state.tick_auto_hide(dt);
                 let dsp_state = st.audio.dsp_command().snapshot_state();
                 st.renderer.sync_dsp_state(&dsp_state);
                 st.ui_state.dsp_bypass = dsp_state.dsp_bypass;

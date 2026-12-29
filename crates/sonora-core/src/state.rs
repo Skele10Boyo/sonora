@@ -251,6 +251,7 @@ impl DspChainState {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum KeyCode {
     B,
+    L,
     R,
     Space,
     Escape,
@@ -283,12 +284,26 @@ impl KeyEvent {
             },
         }
     }
+
+    pub const fn shift_l() -> Self {
+        Self {
+            code: KeyCode::L,
+            modifiers: KeyModifiers {
+                shift: true,
+                ctrl: false,
+                alt: false,
+                meta: false,
+            },
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum GlobalCommand {
     /// Immediate `Shift+B` hardware panic bypass -> `SOURCE DIRECT (DRY)`.
     PanicBypassSourceDirect,
+    /// `Shift+L` cycles calibrated studio plinth lighting environment (`0..3`).
+    CycleStudioPlinth,
 }
 
 /// Application-wide shortcut classifier that fires regardless of active UI deck or view.
@@ -296,13 +311,16 @@ pub struct GlobalShortcutRouter;
 
 impl GlobalShortcutRouter {
     pub fn classify(event: KeyEvent) -> Option<GlobalCommand> {
-        if event.code == KeyCode::B
-            && event.modifiers.shift
+        if event.modifiers.shift
             && !event.modifiers.ctrl
             && !event.modifiers.alt
             && !event.modifiers.meta
         {
-            Some(GlobalCommand::PanicBypassSourceDirect)
+            match event.code {
+                KeyCode::B => Some(GlobalCommand::PanicBypassSourceDirect),
+                KeyCode::L => Some(GlobalCommand::CycleStudioPlinth),
+                _ => None,
+            }
         } else {
             None
         }

@@ -212,6 +212,34 @@ impl SonoraRenderer {
         self.post.output_format()
     }
 
+    pub fn studio_plinth(&self) -> sonora_core::StudioPlinthProfile {
+        self.pbr.stage_optics.studio_plinth()
+    }
+
+    pub fn set_studio_plinth(&mut self, profile: sonora_core::StudioPlinthProfile, immediate: bool) {
+        self.pbr.stage_optics.set_studio_plinth(profile, immediate);
+    }
+
+    pub fn cycle_studio_plinth(&mut self) -> sonora_core::StudioPlinthProfile {
+        self.pbr.stage_optics.cycle_studio_plinth()
+    }
+
+    pub fn tick_stage_optics(&mut self, dt_sec: f32) {
+        self.pbr.stage_optics.tick(dt_sec);
+    }
+
+    pub fn start_power_on_ceremony(&mut self) {
+        self.pbr.stage_optics.start_power_on_ceremony();
+    }
+
+    pub fn set_power_on_ceremony_time(&mut self, elapsed_sec: f32) {
+        self.pbr.stage_optics.set_power_on_ceremony_time(elapsed_sec);
+    }
+
+    pub fn ceremony_progress(&self) -> f32 {
+        self.pbr.stage_optics.ceremony_sample().progress_01
+    }
+
     /// Loads any `PresetMetadata`, releasing the outgoing preset's GPU buffers & textures first
     /// to enforce strict active-only VRAM residency (`<= 35 MB` per preset, `0` byte leak).
     pub fn load_preset(&mut self, preset: &PresetMetadata) -> Result<(), String> {
@@ -993,7 +1021,39 @@ impl SonoraRenderer {
         } else {
             1.08
         };
-        let bounce = self.active_diegetic_bounce();
+
+        self.pbr.stage_optics.tick(dt);
+        let ceremony = self.pbr.stage_optics.ceremony_sample();
+
+        let mut bounce = self.active_diegetic_bounce();
+        bounce.color_power[3] *= ceremony.display_anode_gain;
+
+        let (bounce_rect, chassis_foot) = if let Some(ref scene) = self.active_scene {
+            let (cmin, cmax) = scene.chassis_world_aabb;
+            let foot = [
+                0.5 * (cmin.x + cmax.x),
+                0.5 * (cmin.z + cmax.z),
+                (0.5 * (cmax.x - cmin.x)).max(0.05),
+                (0.5 * (cmax.z - cmin.z)).max(0.03),
+            ];
+            let rect = if let Some((dmin, dmax)) = scene.display_world_aabb {
+                bounce.pos_radius[0] = 0.5 * (dmin.x + dmax.x);
+                bounce.pos_radius[1] = 0.5 * (dmin.y + dmax.y);
+                bounce.pos_radius[2] = dmax.z;
+                [
+                    (0.5 * (dmax.x - dmin.x)).max(0.04),
+                    (0.5 * (dmax.y - dmin.y)).max(0.02),
+                    dmax.z,
+                    cmin.y,
+                ]
+            } else {
+                [0.14, 0.045, bounce.pos_radius[2], cmin.y]
+            };
+            (rect, foot)
+        } else {
+            ([0.14, 0.045, bounce.pos_radius[2], -0.075], [0.0, 0.0, 0.22, 0.14])
+        };
+
         let cam_u = CameraUniform {
             view_proj: vp.to_cols_array_2d(),
             eye_pos: [eye.x, eye.y, eye.z, 1.0],
@@ -1005,6 +1065,14 @@ impl SonoraRenderer {
             ],
             bounce_pos: bounce.pos_radius,
             bounce_color: bounce.color_power,
+            bounce_rect,
+            chassis_foot,
+            plinth_albedo: self.pbr.stage_optics.plinth_albedo_vec(),
+            stage_key: self.pbr.stage_optics.stage_key_vec(),
+            stage_rim: self.pbr.stage_optics.stage_rim_vec(),
+            stage_fill_ibl: self.pbr.stage_optics.stage_fill_ibl_vec(),
+            stage_ibl_tint: self.pbr.stage_optics.stage_ibl_tint_vec(),
+            stage_fx: self.pbr.stage_optics.stage_fx_vec(),
         };
         self.pbr.update_camera(&self.queue, &cam_u);
 
@@ -1034,12 +1102,7 @@ impl SonoraRenderer {
                     a: 1.0,
                 }
             } else {
-                wgpu::Color {
-                    r: 0.015,
-                    g: 0.018,
-                    b: 0.024,
-                    a: 1.0,
-                }
+                self.pbr.stage_optics.clear_color()
             };
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("sonora_hdr_pbr_pass"),

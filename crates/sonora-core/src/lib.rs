@@ -8,7 +8,8 @@ pub mod triple_buffer;
 pub use camera::{SceneAabb, TripodOrbitCamera, TripodPose};
 pub use math::{
     clamp_f16_finite, fin0, fin0_f64, flush_denorm_f32, flush_denorm_f64, lin_to_db_floor,
-    sanitize_signed_zero_eps,
+    sanitize_signed_zero_eps, DampedSpring1D, DampedSpring3D, StudioPlinthProfile,
+    SPRING_ZETA_DEFAULT,
 };
 pub use preset::{
     EqOverlayMode, HardwareDisplayKind, PresetMetadata, PresetParamDescriptor, PresetParamKind,

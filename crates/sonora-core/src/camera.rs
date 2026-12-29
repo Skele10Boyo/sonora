@@ -2,7 +2,13 @@ use glam::{Mat4, Vec3, Vec4};
 
 const MAX_PITCH_RAD: f32 = 89.0_f32 * std::f32::consts::PI / 180.0;
 const ORBIT_SENSITIVITY_RAD_PER_PX: f32 = 0.0055;
-const DAMP_TAU_SEC: f32 = 0.018;
+const SPRING_OMEGA_ORBIT: f32 = 34.0;
+const SPRING_OMEGA_RESET: f32 = 18.2;
+const SPRING_OMEGA_PRESENCE: f32 = 6.5;
+const SPRING_OMEGA_CURSOR: f32 = 14.0;
+const MICRO_PRESENCE_IDLE_SEC: f32 = 3.0;
+const MICRO_PRESENCE_MAX_ANGLE_DEG: f32 = 0.14;
+const MICRO_PRESENCE_PARALLAX_M: f32 = 0.0015;
 const SNAP_EPS: f32 = 1.0e-7;
 
 /// Axis-aligned scene bounding box clamping `TripodOrbitCamera::target` during pan.
@@ -58,10 +64,11 @@ impl Default for TripodPose {
     }
 }
 
-/// Stationary tripod camera with damped orbit, 1:1 cursor-locked view-plane pan
-/// from any askew angle, logarithmic wheel dolly, and `R` / double-click reset.
+/// Stationary tripod camera with second-order damped spring (`zeta = 0.86`) orbit/zoom/reset,
+/// 1:1 cursor-locked view-plane pan from any askew angle, and opt-in sub-threshold micro-presence.
 ///
-/// Exhibits strictly zero autonomous drift, sway, or bass shake when untouched.
+/// Exhibits strictly zero autonomous drift, sway, or bass shake when micro-presence is disabled
+/// (the default for deterministic headless bench renders).
 #[derive(Clone, Debug, PartialEq)]
 pub struct TripodOrbitCamera {
     home: TripodPose,
@@ -76,6 +83,21 @@ pub struct TripodOrbitCamera {
     goal_yaw_rad: f32,
     goal_pitch_rad: f32,
     goal_distance: f32,
+
+    vel_target: Vec3,
+    vel_yaw: f32,
+    vel_pitch: f32,
+    vel_distance: f32,
+    reset_glide: bool,
+
+    presence_enabled: bool,
+    cursor_idle_sec: f32,
+    audio_active: bool,
+    interacting: bool,
+    presence_phase_sec: f32,
+    presence_blend: crate::math::DampedSpring1D,
+    cursor_norm_x: crate::math::DampedSpring1D,
+    cursor_norm_y: crate::math::DampedSpring1D,
 }
 
 impl TripodOrbitCamera {
@@ -102,6 +124,19 @@ impl TripodOrbitCamera {
             goal_yaw_rad: clean_home.yaw_rad,
             goal_pitch_rad: clean_home.pitch_rad,
             goal_distance: clean_home.distance,
+            vel_target: Vec3::ZERO,
+            vel_yaw: 0.0,
+            vel_pitch: 0.0,
+            vel_distance: 0.0,
+            reset_glide: false,
+            presence_enabled: false,
+            cursor_idle_sec: 0.0,
+            audio_active: false,
+            interacting: false,
+            presence_phase_sec: 0.0,
+            presence_blend: crate::math::DampedSpring1D::new(0.0),
+            cursor_norm_x: crate::math::DampedSpring1D::new(0.0),
+            cursor_norm_y: crate::math::DampedSpring1D::new(0.0),
         }
     }
 
@@ -113,6 +148,38 @@ impl TripodOrbitCamera {
         self.bounds
     }
 
+    pub fn set_micro_presence_enabled(&mut self, enabled: bool) {
+        self.presence_enabled = enabled;
+        if !enabled {
+            self.presence_blend.snap(0.0);
+        }
+    }
+
+    pub fn micro_presence_enabled(&self) -> bool {
+        self.presence_enabled
+    }
+
+    pub fn notify_cursor_activity(&mut self, norm_x: f32, norm_y: f32) {
+        self.cursor_idle_sec = 0.0;
+        if norm_x.is_finite() {
+            self.cursor_norm_x.set_goal(norm_x.clamp(-1.0, 1.0));
+        }
+        if norm_y.is_finite() {
+            self.cursor_norm_y.set_goal(norm_y.clamp(-1.0, 1.0));
+        }
+    }
+
+    pub fn set_interacting(&mut self, active: bool) {
+        self.interacting = active;
+        if active {
+            self.cursor_idle_sec = 0.0;
+        }
+    }
+
+    pub fn presence_blend_value(&self) -> f32 {
+        self.presence_blend.value
+    }
+
     pub fn set_home(&mut self, home: TripodPose, bounds: SceneAabb, snap: bool) {
         let next = Self::new(home, bounds);
         self.home = next.home;
@@ -122,6 +189,11 @@ impl TripodOrbitCamera {
             self.yaw_rad = next.yaw_rad;
             self.pitch_rad = next.pitch_rad;
             self.distance = next.distance;
+            self.vel_target = Vec3::ZERO;
+            self.vel_yaw = 0.0;
+            self.vel_pitch = 0.0;
+            self.vel_distance = 0.0;
+            self.reset_glide = false;
         }
         self.goal_target = next.goal_target;
         self.goal_yaw_rad = next.goal_yaw_rad;
@@ -129,23 +201,50 @@ impl TripodOrbitCamera {
         self.goal_distance = next.goal_distance;
     }
 
+    #[inline]
+    fn compute_eye_and_target(&self) -> (Vec3, Vec3) {
+        if !self.presence_enabled || self.presence_blend.value <= 1.0e-6 {
+            let cp = self.pitch_rad.cos();
+            let offset = Vec3::new(
+                cp * self.yaw_rad.sin(),
+                -self.pitch_rad.sin(),
+                cp * self.yaw_rad.cos(),
+            ) * self.distance;
+            return (self.target + offset, self.target);
+        }
+
+        let b = self.presence_blend.value.clamp(0.0, 1.0);
+        let dyaw = MICRO_PRESENCE_MAX_ANGLE_DEG.to_radians()
+            * (self.presence_phase_sec * 0.43).sin()
+            * b;
+        let dpitch = (MICRO_PRESENCE_MAX_ANGLE_DEG * 0.72).to_radians()
+            * (self.presence_phase_sec * 0.31 + 0.9).sin()
+            * b;
+        let eff_yaw = self.yaw_rad + dyaw;
+        let eff_pitch = (self.pitch_rad + dpitch).clamp(-MAX_PITCH_RAD, MAX_PITCH_RAD);
+        let cp = eff_pitch.cos();
+        let base_eye = self.target
+            + Vec3::new(cp * eff_yaw.sin(), -eff_pitch.sin(), cp * eff_yaw.cos()) * self.distance;
+        let fwd = (self.target - base_eye).normalize_or_zero();
+        let right = fwd.cross(Vec3::Y).normalize_or_zero();
+        let up_cam = right.cross(fwd);
+        let parallax = (right * self.cursor_norm_x.value - up_cam * self.cursor_norm_y.value)
+            * (MICRO_PRESENCE_PARALLAX_M * b);
+        (base_eye + parallax, self.target + parallax * 0.35)
+    }
+
     /// World-space camera eye position.
     /// Negative `pitch_rad` elevates the camera above `target.y` looking downward.
     #[inline]
     pub fn eye_position(&self) -> Vec3 {
-        let cp = self.pitch_rad.cos();
-        let offset = Vec3::new(
-            cp * self.yaw_rad.sin(),
-            -self.pitch_rad.sin(),
-            cp * self.yaw_rad.cos(),
-        ) * self.distance;
-        self.target + offset
+        self.compute_eye_and_target().0
     }
 
     /// Instantaneous orthonormal camera basis `(forward, right, up_cam)`.
     #[inline]
     pub fn basis(&self) -> (Vec3, Vec3, Vec3) {
-        let f = (self.target - self.eye_position()).normalize_or_zero();
+        let (eye, tgt) = self.compute_eye_and_target();
+        let f = (tgt - eye).normalize_or_zero();
         let world_up = Vec3::Y;
         let r = f.cross(world_up).normalize_or_zero();
         let u_cam = r.cross(f);
@@ -154,7 +253,8 @@ impl TripodOrbitCamera {
 
     #[inline]
     pub fn view_matrix(&self) -> Mat4 {
-        glam::camera::rh::view::look_at_mat4(self.eye_position(), self.target, Vec3::Y)
+        let (eye, tgt) = self.compute_eye_and_target();
+        glam::camera::rh::view::look_at_mat4(eye, tgt, Vec3::Y)
     }
 
     #[inline]
@@ -178,6 +278,7 @@ impl TripodOrbitCamera {
         if !dx_px.is_finite() || !dy_px.is_finite() {
             return;
         }
+        self.reset_glide = false;
         self.goal_yaw_rad -= dx_px * ORBIT_SENSITIVITY_RAD_PER_PX;
         self.goal_pitch_rad = (self.goal_pitch_rad - dy_px * ORBIT_SENSITIVITY_RAD_PER_PX)
             .clamp(-MAX_PITCH_RAD, MAX_PITCH_RAD);
@@ -194,6 +295,7 @@ impl TripodOrbitCamera {
         let next = self.bounds.clamp_point(self.target + delta);
         self.target = next;
         self.goal_target = next;
+        self.vel_target = Vec3::ZERO;
     }
 
     /// Scroll wheel zoom: logarithmic distance dolly.
@@ -201,13 +303,15 @@ impl TripodOrbitCamera {
         if !scroll_lines.is_finite() {
             return;
         }
+        self.reset_glide = false;
         let min_d = (self.home.distance * 0.25).max(0.08);
         let max_d = (self.home.distance * 3.5).max(min_d + 0.1);
         self.goal_distance = (self.goal_distance * (-scroll_lines * 0.12).exp()).clamp(min_d, max_d);
     }
 
-    /// `R` / double-click reset: smoothly glides back to `home` tripod pose.
+    /// `R` / double-click reset: glides smoothly back to `home` tripod pose (`~280 ms`, `zeta = 0.86`).
     pub fn reset_to_tripod(&mut self) {
+        self.reset_glide = true;
         self.goal_target = self.home.target;
         self.goal_yaw_rad = self.home.yaw_rad;
         self.goal_pitch_rad = self.home.pitch_rad;
@@ -217,10 +321,15 @@ impl TripodOrbitCamera {
     /// Immediately snaps to `home` tripod pose without damping delay.
     pub fn snap_to_tripod(&mut self) {
         self.reset_to_tripod();
+        self.reset_glide = false;
         self.target = self.home.target;
         self.yaw_rad = self.home.yaw_rad;
         self.pitch_rad = self.home.pitch_rad;
         self.distance = self.home.distance;
+        self.vel_target = Vec3::ZERO;
+        self.vel_yaw = 0.0;
+        self.vel_pitch = 0.0;
+        self.vel_distance = 0.0;
     }
 
     /// Returns `true` when camera differs noticeably from `home`.
@@ -231,43 +340,102 @@ impl TripodOrbitCamera {
             || (self.distance - self.home.distance).abs() > 1.0e-4
     }
 
-    /// Exponentially damps current pose toward user-driven goals (`tau ≈ 18 ms`).
-    /// Strictly zero mutation when already at rest.
+    /// Steps second-order spring kinematics (`zeta = 0.86`).
+    /// Strictly zero mutation when already at rest and micro-presence is disabled.
     pub fn tick(&mut self, dt_sec: f32) {
         let dt = if dt_sec.is_finite() && dt_sec > 0.0 {
             dt_sec.min(0.25)
         } else {
             return;
         };
-        let alpha = 1.0 - (-dt / DAMP_TAU_SEC).exp();
-
-        let td = self.goal_target - self.target;
-        if td.length_squared() <= SNAP_EPS * SNAP_EPS {
-            self.target = self.goal_target;
+        let omega = if self.reset_glide {
+            SPRING_OMEGA_RESET
         } else {
-            self.target += td * alpha;
+            SPRING_OMEGA_ORBIT
+        };
+        let zeta = crate::math::SPRING_ZETA_DEFAULT;
+
+        for axis in 0..3 {
+            let mut sp = crate::math::DampedSpring1D {
+                value: self.target[axis],
+                velocity: self.vel_target[axis],
+                goal: self.goal_target[axis],
+            };
+            self.target[axis] = sp.step(dt, omega, zeta);
+            self.vel_target[axis] = sp.velocity;
         }
 
-        let yd = self.goal_yaw_rad - self.yaw_rad;
-        if yd.abs() <= SNAP_EPS {
-            self.yaw_rad = self.goal_yaw_rad;
+        let mut sy = crate::math::DampedSpring1D {
+            value: self.yaw_rad,
+            velocity: self.vel_yaw,
+            goal: self.goal_yaw_rad,
+        };
+        self.yaw_rad = sy.step(dt, omega, zeta);
+        self.vel_yaw = sy.velocity;
+
+        let mut sp = crate::math::DampedSpring1D {
+            value: self.pitch_rad,
+            velocity: self.vel_pitch,
+            goal: self.goal_pitch_rad,
+        };
+        let next_pitch = sp.step(dt, omega, zeta);
+        if next_pitch < -MAX_PITCH_RAD {
+            self.pitch_rad = -MAX_PITCH_RAD;
+            self.vel_pitch = 0.0;
+        } else if next_pitch > MAX_PITCH_RAD {
+            self.pitch_rad = MAX_PITCH_RAD;
+            self.vel_pitch = 0.0;
         } else {
-            self.yaw_rad += yd * alpha;
+            self.pitch_rad = next_pitch;
+            self.vel_pitch = sp.velocity;
         }
 
-        let pd = self.goal_pitch_rad - self.pitch_rad;
-        if pd.abs() <= SNAP_EPS {
-            self.pitch_rad = self.goal_pitch_rad;
-        } else {
-            self.pitch_rad = (self.pitch_rad + pd * alpha).clamp(-MAX_PITCH_RAD, MAX_PITCH_RAD);
-        }
+        let mut sd = crate::math::DampedSpring1D {
+            value: self.distance,
+            velocity: self.vel_distance,
+            goal: self.goal_distance,
+        };
+        self.distance = sd.step(dt, omega, zeta).max(0.05);
+        self.vel_distance = sd.velocity;
 
-        let dd = self.goal_distance - self.distance;
-        if dd.abs() <= SNAP_EPS {
-            self.distance = self.goal_distance;
-        } else {
-            self.distance += dd * alpha;
+        if (self.target - self.goal_target).length_squared() <= SNAP_EPS * SNAP_EPS
+            && (self.yaw_rad - self.goal_yaw_rad).abs() <= SNAP_EPS
+            && (self.pitch_rad - self.goal_pitch_rad).abs() <= SNAP_EPS
+            && (self.distance - self.goal_distance).abs() <= SNAP_EPS
+        {
+            self.reset_glide = false;
         }
+    }
+
+    /// Steps second-order camera springs plus optional idle Lissajous/cursor micro-presence.
+    pub fn tick_with_audio(&mut self, dt_sec: f32, audio_active: bool) {
+        self.tick(dt_sec);
+        self.audio_active = audio_active;
+        if !self.presence_enabled || !dt_sec.is_finite() || dt_sec <= 0.0 {
+            return;
+        }
+        let dt = dt_sec.min(0.25);
+        if self.interacting {
+            self.cursor_idle_sec = 0.0;
+        } else {
+            self.cursor_idle_sec += dt;
+        }
+        self.presence_phase_sec += dt;
+        self.cursor_norm_x
+            .step(dt, SPRING_OMEGA_CURSOR, crate::math::SPRING_ZETA_DEFAULT);
+        self.cursor_norm_y
+            .step(dt, SPRING_OMEGA_CURSOR, crate::math::SPRING_ZETA_DEFAULT);
+        let want = if self.cursor_idle_sec >= MICRO_PRESENCE_IDLE_SEC
+            && self.audio_active
+            && !self.interacting
+        {
+            1.0
+        } else {
+            0.0
+        };
+        self.presence_blend.set_goal(want);
+        self.presence_blend
+            .step(dt, SPRING_OMEGA_PRESENCE, crate::math::SPRING_ZETA_DEFAULT);
     }
 
     /// Generates a world-space ray `(origin, dir)` from viewport pixel coordinates.

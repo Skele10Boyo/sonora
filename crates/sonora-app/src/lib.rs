@@ -1,7 +1,8 @@
 use sonora_audio::{DspCommandHandle, EqBandCommand, SonoraAudioRuntime, SynthSignalMode};
 use sonora_core::{
     AudioFrameSnapshot, DspChainState, EqChannel, GlobalCommand, GlobalShortcutRouter, KeyEvent,
-    PresetMetadata, PresetParamValue, SoundfieldVenue, TripodOrbitCamera, SEQ_7_TO_ISO_10_IDX,
+    PresetMetadata, PresetParamValue, SoundfieldVenue, StudioPlinthProfile, TripodOrbitCamera,
+    SEQ_7_TO_ISO_10_IDX,
 };
 use sonora_presets::PRESET_CATALOG;
 use sonora_render::{ControlAction, HeadlessRenderContext, SonoraRenderer};
@@ -53,6 +54,7 @@ pub struct SonoraApp {
     pub master_volume_norm: f32,
     pub eq_cursor_band: usize,
     pub eq_cursor_channel: EqChannel,
+    pub studio_plinth: StudioPlinthProfile,
     pub active_param_values: Vec<(&'static str, PresetParamValue)>,
     last_snapshot: AudioFrameSnapshot,
     dbfb_toggle: bool,
@@ -94,6 +96,7 @@ impl SonoraApp {
             master_volume_norm: 0.72,
             eq_cursor_band: 4,
             eq_cursor_channel: EqChannel::StereoLinked,
+            studio_plinth: StudioPlinthProfile::ObsidianSlate,
             active_param_values,
             last_snapshot: AudioFrameSnapshot::default(),
             dbfb_toggle: false,
@@ -167,6 +170,9 @@ impl SonoraApp {
                 self.ui_state.dsp_bypass = true;
                 self.dbfb_toggle = false;
                 self.audio.trigger_panic_bypass();
+            }
+            GlobalCommand::CycleStudioPlinth => {
+                self.studio_plinth = self.studio_plinth.cycle_next();
             }
         }
         Some(cmd)
@@ -554,5 +560,28 @@ mod tests {
         let dry_snap = app.tick_frame();
         assert!(dry_snap.dsp_bypass);
         assert!(dry_snap.all_floats_finite());
+    }
+
+    #[test]
+    fn app_shift_l_cycles_four_plinths_without_altering_dry_audio() {
+        let mut app = SonoraApp::new_headless(48_000, SynthSignalMode::ReferenceMasterMix, None, false);
+        assert_eq!(app.studio_plinth, StudioPlinthProfile::ObsidianSlate);
+        assert!(app.state.is_source_direct_dry());
+
+        let expected = [
+            StudioPlinthProfile::KissatenWalnut,
+            StudioPlinthProfile::CleanroomTitanium,
+            StudioPlinthProfile::OledMidnightVoid,
+            StudioPlinthProfile::ObsidianSlate,
+        ];
+        for exp in expected {
+            assert_eq!(
+                app.handle_key_event(KeyEvent::shift_l()),
+                Some(GlobalCommand::CycleStudioPlinth)
+            );
+            assert_eq!(app.studio_plinth, exp);
+            assert!(app.state.is_source_direct_dry());
+            assert!(app.dsp_command().is_dsp_bypassed());
+        }
     }
 }

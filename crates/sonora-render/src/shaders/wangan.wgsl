@@ -17,6 +17,14 @@ struct CameraUniform {
     quality: vec4<f32>,
     bounce_pos: vec4<f32>,
     bounce_color: vec4<f32>,
+    bounce_rect: vec4<f32>,
+    chassis_foot: vec4<f32>,
+    plinth_albedo: vec4<f32>,
+    stage_key: vec4<f32>,
+    stage_rim: vec4<f32>,
+    stage_fill_ibl: vec4<f32>,
+    stage_ibl_tint: vec4<f32>,
+    stage_fx: vec4<f32>,
 };
 
 struct WanganUniform {
