@@ -131,4 +131,21 @@ fn audio_thread_hot_paths_perform_zero_heap_allocations() {
     TRACKING.store(false, Ordering::SeqCst);
     let allocs2 = ALLOC_COUNT.load(Ordering::SeqCst);
     assert_eq!(allocs2, 0, "expected 0 capture-worker heap allocations, observed {allocs2}");
+
+    // Explicitly verify standalone MultirateIec61260Bank + HPSS + sample-rate-adaptive path
+    let mut iec = sonora_audio::MultirateIec61260Bank::new(48_000);
+    iec.process_block(&block);
+    iec.commit_hpss_frame();
+    ALLOC_COUNT.store(0, Ordering::SeqCst);
+    TRACKING.store(true, Ordering::SeqCst);
+    for _ in 0..16 {
+        iec.process_block(&block);
+        iec.commit_hpss_frame();
+    }
+    iec.ensure_sample_rate(96_000);
+    iec.process_block(&block);
+    iec.commit_hpss_frame();
+    TRACKING.store(false, Ordering::SeqCst);
+    let allocs3 = ALLOC_COUNT.load(Ordering::SeqCst);
+    assert_eq!(allocs3, 0, "expected 0 IEC 61260 / HPSS heap allocations, observed {allocs3}");
 }

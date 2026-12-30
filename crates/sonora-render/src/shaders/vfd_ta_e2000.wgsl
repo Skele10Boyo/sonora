@@ -17,6 +17,9 @@ struct SonyWave01VfdUniform {
     status_b: vec4<f32>, // [master_volume_norm, dsp_bypass, bass_norm, treble_norm]
     para_nodes_3: array<vec4<f32>, 3>,
     tuning: vec4<f32>,   // [phosphor_core, graticule_exc, anode_mesh, 0.0]
+    stream_meta: vec4<u32>,
+    rate_packed: vec4<u32>,
+    footer_packed: array<vec4<u32>, 3>,
 };
 
 @group(0) @binding(0) var<uniform> u_audio: SonoraAudioUniform;
@@ -110,9 +113,14 @@ fn hex_mesh_edge_dist(p: vec2<f32>) -> f32 {
 // Crisp 5x7 dot-matrix vacuum fluorescent glyph table (row 0..3 in .x bytes, row 4..6 in .y bytes).
 fn glyph_bits(code: u32) -> vec2<u32> {
     switch (code) {
+        case 33u: { return vec2<u32>(0x04040404u, 0x040004u); } // !
+        case 34u: { return vec2<u32>(0x000A0A0Au, 0x000000u); } // "
+        case 38u: { return vec2<u32>(0x0814120Cu, 0x0D1215u); } // &
+        case 39u: { return vec2<u32>(0x00080404u, 0x000000u); } // '
         case 40u: { return vec2<u32>(0x08080402u, 0x020408u); } // (
         case 41u: { return vec2<u32>(0x02020408u, 0x080402u); } // )
         case 43u: { return vec2<u32>(0x1F040400u, 0x000404u); } // +
+        case 44u: { return vec2<u32>(0x00000000u, 0x080404u); } // ,
         case 45u: { return vec2<u32>(0x1F000000u, 0x000000u); } // -
         case 46u: { return vec2<u32>(0x00000000u, 0x0C0C00u); } // .
         case 47u: { return vec2<u32>(0x04020201u, 0x100808u); } // /
@@ -153,6 +161,9 @@ fn glyph_bits(code: u32) -> vec2<u32> {
         case 88u: { return vec2<u32>(0x040A1111u, 0x11110Au); } // X
         case 89u: { return vec2<u32>(0x040A1111u, 0x040404u); } // Y
         case 90u: { return vec2<u32>(0x0402011Fu, 0x1F1008u); } // Z
+        case 91u: { return vec2<u32>(0x0808080Eu, 0x0E0808u); } // [
+        case 93u: { return vec2<u32>(0x0202020Eu, 0x0E0202u); } // ]
+        case 95u: { return vec2<u32>(0x00000000u, 0x1F0000u); } // _
         case 100u: { return vec2<u32>(0x110F0101u, 0x0F1111u); } // d
         case 107u: { return vec2<u32>(0x14121010u, 0x121418u); } // k
         case 122u: { return vec2<u32>(0x021F0000u, 0x1F0804u); } // z
@@ -257,38 +268,61 @@ fn venue_char(venue_code: i32, i: i32) -> u32 {
     }
 }
 
+fn unpack_rate_char(idx: i32) -> u32 {
+    if (idx < 0 || idx >= 16) { return 32u; }
+    let w = u_vfd.rate_packed[idx >> 2];
+    return (w >> (u32(idx & 3) * 8u)) & 0xFFu;
+}
+
+fn unpack_footer_char(idx: i32) -> u32 {
+    if (idx < 0 || idx >= 48) { return 32u; }
+    let w = u_vfd.footer_packed[idx >> 4][(idx >> 2) & 3];
+    return (w >> (u32(idx & 3) * 8u)) & 0xFFu;
+}
+
+fn mid_telemetry_len() -> i32 {
+    let r_len = clamp(i32(u_vfd.stream_meta.y), 4, 16);
+    return 13 + r_len;
+}
+
 fn mid_telemetry_char(i: i32) -> u32 {
-    // " · 48.0 kHz · SPACE: " (21)
-    switch (i) {
+    // " · " (3) + rate (r_len) + " · SPACE: " (10)
+    let r_len = clamp(i32(u_vfd.stream_meta.y), 4, 16);
+    if (i == 0 || i == 2) { return 32u; }
+    if (i == 1) { return 183u; }
+    if (i < 3 + r_len) { return unpack_rate_char(i - 3); }
+    let s = i - (3 + r_len);
+    switch (s) {
         case 0: { return 32u; } case 1: { return 183u; } case 2: { return 32u; }
-        case 3: { return 52u; } case 4: { return 56u; } case 5: { return 46u; } case 6: { return 48u; }
-        case 7: { return 32u; } case 8: { return 107u; } case 9: { return 72u; } case 10: { return 122u; }
-        case 11: { return 32u; } case 12: { return 183u; } case 13: { return 32u; }
-        case 14: { return 83u; } case 15: { return 80u; } case 16: { return 65u; } case 17: { return 67u; } case 18: { return 69u; } case 19: { return 58u; } case 20: { return 32u; }
+        case 3: { return 83u; } case 4: { return 80u; } case 5: { return 65u; } case 6: { return 67u; } case 7: { return 69u; } case 8: { return 58u; } case 9: { return 32u; }
         default: { return 32u; }
     }
 }
 
 fn top_left_len(src_code: i32, venue_code: i32) -> i32 {
-    return src_name_len(src_code) + 21 + venue_len(venue_code);
+    return src_name_len(src_code) + mid_telemetry_len() + venue_len(venue_code);
 }
 
 fn top_left_char(src_code: i32, venue_code: i32, i: i32) -> u32 {
     let sl = src_name_len(src_code);
     if (i < sl) { return src_name_char(src_code, i); }
     let m = i - sl;
-    if (m < 21) { return mid_telemetry_char(m); }
-    return venue_char(venue_code, m - 21);
+    let ml = mid_telemetry_len();
+    if (m < ml) { return mid_telemetry_char(m); }
+    return venue_char(venue_code, m - ml);
 }
 
 fn top_right_len(contour_on: bool, air_hx: bool) -> i32 {
     if (contour_on && air_hx) { return 19; } // "CONTOUR ON · AIR HX"
-    if (contour_on) { return 23; }           // "CONTOUR ON · 24-BIT DSP"
+    if (contour_on) { return 23; }           // "CONTOUR ON · XX-BIT DSP"
     if (air_hx) { return 19; }               // "LINEAR · AIR HX DSP"
-    return 19;                               // "LINEAR · 24-BIT DSP"
+    return 19;                               // "LINEAR · XX-BIT DSP"
 }
 
 fn top_right_char(contour_on: bool, air_hx: bool, i: i32) -> u32 {
+    let bits = clamp(u_vfd.stream_meta.x, 8u, 64u);
+    let b0 = 48u + (bits / 10u);
+    let b1 = 48u + (bits % 10u);
     if (contour_on && air_hx) {
         // "CONTOUR ON · AIR HX" (19)
         switch (i) {
@@ -298,11 +332,11 @@ fn top_right_char(contour_on: bool, air_hx: bool, i: i32) -> u32 {
             default: { return 32u; }
         }
     } else if (contour_on) {
-        // "CONTOUR ON · 24-BIT DSP" (23)
+        // "CONTOUR ON · XX-BIT DSP" (23)
         switch (i) {
             case 0: { return 67u; } case 1: { return 79u; } case 2: { return 78u; } case 3: { return 84u; } case 4: { return 79u; } case 5: { return 85u; } case 6: { return 82u; } case 7: { return 32u; }
             case 8: { return 79u; } case 9: { return 78u; } case 10: { return 32u; } case 11: { return 183u; } case 12: { return 32u; }
-            case 13: { return 50u; } case 14: { return 52u; } case 15: { return 45u; } case 16: { return 66u; } case 17: { return 73u; } case 18: { return 84u; } case 19: { return 32u; } case 20: { return 68u; } case 21: { return 83u; } case 22: { return 80u; }
+            case 13: { return b0; } case 14: { return b1; } case 15: { return 45u; } case 16: { return 66u; } case 17: { return 73u; } case 18: { return 84u; } case 19: { return 32u; } case 20: { return 68u; } case 21: { return 83u; } case 22: { return 80u; }
             default: { return 32u; }
         }
     } else if (air_hx) {
@@ -313,10 +347,10 @@ fn top_right_char(contour_on: bool, air_hx: bool, i: i32) -> u32 {
             default: { return 32u; }
         }
     }
-    // "LINEAR · 24-BIT DSP" (19)
+    // "LINEAR · XX-BIT DSP" (19)
     switch (i) {
         case 0: { return 76u; } case 1: { return 73u; } case 2: { return 78u; } case 3: { return 69u; } case 4: { return 65u; } case 5: { return 82u; } case 6: { return 32u; } case 7: { return 183u; } case 8: { return 32u; }
-        case 9: { return 50u; } case 10: { return 52u; } case 11: { return 45u; } case 12: { return 66u; } case 13: { return 73u; } case 14: { return 84u; } case 15: { return 32u; } case 16: { return 68u; } case 17: { return 83u; } case 18: { return 80u; }
+        case 9: { return b0; } case 10: { return b1; } case 11: { return 45u; } case 12: { return 66u; } case 13: { return 73u; } case 14: { return 84u; } case 15: { return 32u; } case 16: { return 68u; } case 17: { return 83u; } case 18: { return 80u; }
         default: { return 32u; }
     }
 }
@@ -439,7 +473,7 @@ fn eval_text_cov(
     if (kind == 0) { ch = top_left_char(arg_a, arg_b, ci); }
     else if (kind == 1) { ch = top_right_char(arg_a != 0, arg_b != 0, ci); }
     else if (kind == 2) { ch = eq_footer_char(ci); }
-    else if (kind == 3) { ch = studio_monitor_char(ci); }
+    else if (kind == 3) { ch = unpack_footer_char(ci); }
     else if (kind == 4) { ch = eq_db_tick_char(arg_a, ci); }
     else if (kind == 5) { ch = sp_db_tick_char(arg_a, ci); }
     else { ch = band13_char(arg_a, ci); }
@@ -885,15 +919,17 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
     }
 
-    // Dedicated bottom-right cyan-mint footer: "STUDIO MONITOR" (strictly separated from 4k/8k/16k)
-    let sm_cell = clamp(1.52 * u_sc, 0.78, 11.5);
+    // Dedicated bottom-right cyan-mint footer: live now-playing label or default "SOURCE DIRECT · STUDIO MONITOR"
+    let sm_cnt = clamp(i32(u_vfd.stream_meta.z), 1, 48);
+    let sm_max_w = max(inner_x1 - split_x - 16.0 * u_sc, 80.0);
+    let sm_cell = clamp(min(1.52 * u_sc, sm_max_w / max(f32(sm_cnt) * 5.70, 1.0)), 0.65, 11.5);
     let sm_gap = sm_cell * 0.70;
     let sm_pitch = sm_cell * 5.0 + sm_gap;
-    let sm_w = 14.0 * sm_pitch - sm_gap;
-    let sm_x = round(inner_x1 - sm_w);
+    let sm_w = f32(sm_cnt) * sm_pitch - sm_gap;
+    let sm_x = max(round(inner_x1 - sm_w), round(split_x + 12.0 * u_sc));
     let sm_y = round(footer_y + (footer_h - sm_cell * 7.0) * 0.45);
-    if (py >= footer_y - 3.0 && py <= fh && px >= split_x) {
-        let smc = eval_text_cov(px, py, sm_x, sm_y, sm_cell, sm_gap, 14, 3, 0, 0);
+    if (py >= footer_y - 3.0 && py <= fh && px >= split_x + 8.0 * u_sc) {
+        let smc = eval_text_cov(px, py, sm_x, sm_y, sm_cell, sm_gap, sm_cnt, 3, 0, 0);
         if (smc > 0.001) {
             col = mix(col, bg_base + cyan_hdr * 0.88 * mesh_mul, smc);
         }

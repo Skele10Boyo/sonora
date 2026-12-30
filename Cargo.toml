@@ -38,6 +38,8 @@ image = { version = "0.25.10", default-features = false, features = ["png", "hdr
 fontdue = "0.9.5"
 winit = "0.30.13"
 windows = { version = "0.62", features = [
+    "Foundation",
+    "Media_Control",
     "Win32_Foundation",
     "Win32_Media",
     "Win32_Media_Audio",

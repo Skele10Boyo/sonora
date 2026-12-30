@@ -2145,6 +2145,7 @@ dependencies = [
  "sonora-render",
  "sonora-ui",
  "wgpu",
+ "windows",
  "winit",
  "winresource",
 ]

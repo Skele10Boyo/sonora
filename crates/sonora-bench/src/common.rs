@@ -133,9 +133,15 @@ pub fn max_snapshot_silence_residue(snap: &AudioFrameSnapshot) -> f32 {
         .chain(snap.cqt_84.iter())
         .chain(snap.cqt_harmonic_84.iter())
         .chain(snap.cqt_percussive_84.iter())
+        .chain(snap.iso31_l.iter())
+        .chain(snap.iso31_r.iter())
+        .chain(snap.iso31_mid.iter())
+        .chain(snap.harmonic_energy_31.iter())
+        .chain(snap.percussive_energy_31.iter())
     {
         m = m.max(v.abs());
     }
+    m = m.max(snap.transient_punch.abs());
     m = m.max(snap.fast_transient.abs());
     m = m.max(snap.punch_groove.abs());
     m = m.max(snap.macro_envelope.abs());

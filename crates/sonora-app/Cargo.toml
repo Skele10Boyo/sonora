@@ -14,5 +14,8 @@ wgpu.workspace = true
 winit.workspace = true
 pollster.workspace = true
 
+[target.'cfg(target_os = "windows")'.dependencies]
+windows.workspace = true
+
 [build-dependencies]
 winresource = "0.1"

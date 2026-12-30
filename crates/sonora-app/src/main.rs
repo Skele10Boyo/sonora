@@ -9,7 +9,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
-use sonora_app::{default_preset_presentation_mode, SonoraApp};
+use sonora_app::{default_preset_presentation_mode, GsmtcMetadataReader, SonoraApp};
 use sonora_audio::{AudioCaptureSource, SonoraAudioRuntime, SynthSignalMode};
 use sonora_core::{
     default_studio_config_path, AcousticDvrRing, DspChainState, EqChannel,
@@ -138,6 +138,7 @@ impl ApplicationHandler for SonoraWinitApp {
             AudioCaptureSource::default_for_platform(),
             studio_config.input_gain_db,
         );
+        let gsmtc_reader = audio.now_playing_slot().map(GsmtcMetadataReader::spawn);
         let mut active_param_values = default_window_params(p0);
         if let Some(&saved) = studio_config.per_preset_params.get(p0.id) {
             for (i, &norm) in saved.iter().enumerate() {
@@ -190,6 +191,7 @@ impl ApplicationHandler for SonoraWinitApp {
             ui_state,
             camera,
             audio,
+            gsmtc_reader,
             cached_capture_sources: vec![AudioCaptureSource::default_for_platform()],
             preset_index: initial_idx,
             active_param_values,

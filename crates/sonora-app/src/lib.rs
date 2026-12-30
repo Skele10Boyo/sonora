@@ -11,6 +11,9 @@ use sonora_presets::{find_preset_by_id, PRESET_CATALOG};
 use sonora_render::{ControlAction, HeadlessRenderContext, SonoraRenderer};
 use sonora_ui::StudioUiState;
 
+pub mod gsmtc;
+pub use gsmtc::GsmtcMetadataReader;
+
 pub fn default_preset_presentation_mode(preset: &PresetMetadata) -> PresentationMode {
     preset.default_presentation_mode()
 }
@@ -747,7 +750,15 @@ impl SonoraApp {
     /// Pulls the latest wait-free `AudioFrameSnapshot`, routes it through the 60s DVR ring and
     /// Ghost Reference DNA comparator, and uploads the active (live or scrubbed) frame to GPU Group 0.
     pub fn tick_frame(&mut self) -> &AudioFrameSnapshot {
-        let live_snap = self.audio.read_snapshot().clone();
+        let mut live_snap = self.audio.read_snapshot().clone();
+        if live_snap.now_playing_len == 0 {
+            if let Some(slot) = self.audio.now_playing_slot() {
+                let (bytes, len) = slot.read();
+                if len > 0 {
+                    live_snap.set_now_playing_bytes(bytes, len);
+                }
+            }
+        }
         if self.dvr.is_live() {
             self.ghost_ref.ingest_live_snapshot(&live_snap);
         }

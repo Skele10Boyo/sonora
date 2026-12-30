@@ -297,7 +297,7 @@ fn fit_font_size(
     let mut track = tracking;
     let measured = measure_text(text, font, size, track);
     if measured > max_width_px && measured > 1.0 {
-        let shrink = safe_clamp_f32(max_width_px / measured, 0.42, 1.0);
+        let shrink = safe_clamp_f32(max_width_px / measured, 0.34, 1.0);
         size = (size * shrink).floor().max(5.5);
         track *= shrink;
     }
@@ -317,6 +317,7 @@ fn rasterize_text_r8(
     tracking: f32,
     align: i32,
     max_width_px: Option<f32>,
+    clip_x1: Option<i32>,
 ) {
     let (size, track) = if let Some(max_w) = max_width_px {
         fit_font_size(text, font, px_size, tracking, max_w)
@@ -337,6 +338,7 @@ fn rasterize_text_r8(
             .unwrap_or((size * 0.78, -size * 0.22));
         let baseline_y = (cy_px + (ascent + descent) * 0.5).round();
         let mut pen_x = start_x;
+        let max_dx = clip_x1.map_or(bw as i32, |c| c.min(bw as i32));
         for ch_c in text.chars() {
             let (metrics, bitmap) = f.rasterize(ch_c, size);
             let gx0 = (pen_x + metrics.xmin as f32).round() as i32;
@@ -349,7 +351,7 @@ fn rasterize_text_r8(
                 let row_off = dy as usize * bw;
                 for bx in 0..metrics.width {
                     let dx = gx0 + bx as i32;
-                    if dx < 0 || dx >= bw as i32 {
+                    if dx < 0 || dx >= max_dx {
                         continue;
                     }
                     let c = bitmap[by * metrics.width + bx];
@@ -483,6 +485,10 @@ struct InkCacheKey {
     view_mode: u8,
     vol_step: u8,
     source_idx: u8,
+    stream_sr_hz: u32,
+    stream_bits: u8,
+    now_playing_utf8: [u8; 64],
+    now_playing_len: u8,
 }
 
 /// Modular `DisplayProvider` for `HardwareDisplayKind::OelCarAlpineCda9887`.
@@ -614,6 +620,10 @@ pub struct BioliteAlpineCda9887Controller {
     biolite_gain: f32,
     vol_step: u8,
     source_idx: u8,
+    stream_sr_hz: u32,
+    stream_bits: u8,
+    now_playing_utf8: [u8; 64],
+    now_playing_len: u8,
     is_bare: bool,
     // Tune params
     phosphor_core: f32,
@@ -697,6 +707,10 @@ impl BioliteAlpineCda9887Controller {
             biolite_gain: 1.0,
             vol_step: 24,
             source_idx: 0,
+            stream_sr_hz: 48_000,
+            stream_bits: 24,
+            now_playing_utf8: [0; 64],
+            now_playing_len: 0,
             is_bare: false,
             phosphor_core: 0.45,
             levels_24: [0.0; NUM_BANDS],
@@ -734,6 +748,37 @@ impl BioliteAlpineCda9887Controller {
         });
     }
 
+    fn format_header_label(&self) -> String {
+        let sr = if self.stream_sr_hz >= 8_000 {
+            self.stream_sr_hz
+        } else {
+            48_000
+        };
+        let bits = if self.stream_bits > 0 {
+            self.stream_bits
+        } else {
+            24
+        };
+        let khz = format!("{:.1} kHz", sr as f64 / 1000.0);
+        let src_tag = match Cda9887SourceKind::from_u8(self.source_idx) {
+            Cda9887SourceKind::CdImprint => "DISC",
+            Cda9887SourceKind::AiNetIpod => "AI-NET",
+            Cda9887SourceKind::UsbPcm => "USB",
+            Cda9887SourceKind::AuxIn => "AUX",
+        };
+        if self.now_playing_len > 0 {
+            let n = (self.now_playing_len as usize).min(self.now_playing_utf8.len());
+            if let Ok(raw) = std::str::from_utf8(&self.now_playing_utf8[..n]) {
+                let trimmed = raw.trim();
+                if !trimmed.is_empty() {
+                    let track: String = trimmed.chars().take(24).collect();
+                    return format!("{src_tag} {khz} \u{00b7} {track}");
+                }
+            }
+        }
+        format!("IMPRINT \u{00b7} {src_tag} {bits}-BIT / {khz}")
+    }
+
     fn rasterize_ink_strips(&mut self) {
         let geom = self.geom;
         let bw = self.top_bot_w as usize;
@@ -743,15 +788,16 @@ impl BioliteAlpineCda9887Controller {
 
         let font = self.font.as_ref();
         let top_cy = ((geom.top_strip_h as f32 - 3.0) * 0.5).round();
-        let src_kind = Cda9887SourceKind::from_u8(self.source_idx);
+        let header_text = self.format_header_label();
 
-        // Top-left header telemetry
+        // Top-left header telemetry (hard-clipped clear of 6CH T.CORR pill)
+        let title_clip_x1 = (geom.pill_boxes[0][0] - 4.0).floor() as i32;
         let max_title_w = (geom.pill_boxes[0][0] - geom.title_x0 - 5.0).max(40.0);
         rasterize_text_r8(
             &mut self.top_bot_cpu,
             bw,
             bh,
-            src_kind.biolite_header(),
+            &header_text,
             font,
             geom.title_x0,
             top_cy,
@@ -759,6 +805,7 @@ impl BioliteAlpineCda9887Controller {
             0.18,
             -1,
             Some(max_title_w),
+            Some(title_clip_x1),
         );
 
         // Top 3 boxed status pills
@@ -780,6 +827,7 @@ impl BioliteAlpineCda9887Controller {
                 0.12,
                 0,
                 Some(p_max_w),
+                None,
             );
         }
 
@@ -798,6 +846,7 @@ impl BioliteAlpineCda9887Controller {
             0.16,
             1,
             Some(max_vol_w),
+            None,
         );
 
         // Bottom strip labels depend on active view mode (0=RTA+Cabin, 1=Full PEQ+RTA, 2=6-CH dB scale)
@@ -817,6 +866,7 @@ impl BioliteAlpineCda9887Controller {
                         tr,
                         0,
                         Some(max_lbl_w),
+                        None,
                     );
                 }
                 let cab_cx = geom.cabin_x0 as f32 + geom.cabin_w as f32 * 0.5;
@@ -832,6 +882,7 @@ impl BioliteAlpineCda9887Controller {
                     0.16,
                     0,
                     Some((geom.cabin_w as f32 - 6.0).max(24.0)),
+                    None,
                 );
             }
             1 => {
@@ -858,6 +909,7 @@ impl BioliteAlpineCda9887Controller {
                         tr,
                         0,
                         Some(max_lbl_w),
+                        None,
                     );
                 }
             }
@@ -894,6 +946,7 @@ impl BioliteAlpineCda9887Controller {
                         0.12,
                         align,
                         Some((bar_w * 0.22).max(20.0)),
+                        None,
                     );
                 }
             }
@@ -906,6 +959,10 @@ impl BioliteAlpineCda9887Controller {
             view_mode: self.view_mode,
             vol_step: self.vol_step,
             source_idx: self.source_idx,
+            stream_sr_hz: self.stream_sr_hz,
+            stream_bits: self.stream_bits,
+            now_playing_utf8: self.now_playing_utf8,
+            now_playing_len: self.now_playing_len,
         });
         self.ink_upload_dirty = true;
     }
@@ -995,6 +1052,11 @@ impl DisplayController for BioliteAlpineCda9887Controller {
         snap: &AudioFrameSnapshot,
         dt_sec: f32,
     ) {
+        self.stream_sr_hz = snap.stream_sample_rate_hz;
+        self.stream_bits = snap.stream_bits_per_sample;
+        self.now_playing_utf8 = snap.now_playing_utf8;
+        self.now_playing_len = snap.now_playing_len;
+
         let want_key = InkCacheKey {
             w: self.geom.total_w,
             h: self.geom.total_h,
@@ -1002,6 +1064,10 @@ impl DisplayController for BioliteAlpineCda9887Controller {
             view_mode: self.view_mode,
             vol_step: self.vol_step,
             source_idx: self.source_idx,
+            stream_sr_hz: self.stream_sr_hz,
+            stream_bits: self.stream_bits,
+            now_playing_utf8: self.now_playing_utf8,
+            now_playing_len: self.now_playing_len,
         };
         if self.ink_key != Some(want_key) {
             self.rasterize_ink_strips();
@@ -1041,11 +1107,23 @@ impl DisplayController for BioliteAlpineCda9887Controller {
         let mut mid_r_sum = 0.0_f32;
         let mut hi_l_sum = 0.0_f32;
         let mut hi_r_sum = 0.0_f32;
+        let has_iso31 = controller::snapshot_has_iso31(snap);
+        let punch = fin0(snap.transient_punch).clamp(0.0, 1.0);
         for bi in 0..NUM_BANDS {
             let fc = CDA9887_BIOLITE_24_FREQS_HZ[bi];
-            let l_v = sample_band_24_lin(&snap.bands_512_l, &snap.cqt_84, fc, bi);
-            let r_v = sample_band_24_lin(&snap.bands_512_r, &snap.cqt_84, fc, bi);
-            let m_v = sample_band_24_lin(&snap.bands_512_mid, &snap.cqt_84, fc, bi);
+            let (l_v, r_v, m_v) = if has_iso31 {
+                let tilt = 1.0 + (bi as f32 / (NUM_BANDS as f32)) * 0.22;
+                let lv = (controller::sample_iso31_rta01(&snap.iso31_l, &snap.percussive_energy_31, punch, fc) * tilt).clamp(0.0, 1.0);
+                let rv = (controller::sample_iso31_rta01(&snap.iso31_r, &snap.percussive_energy_31, punch, fc) * tilt).clamp(0.0, 1.0);
+                let mv = (controller::sample_iso31_rta01(&snap.iso31_mid, &snap.percussive_energy_31, punch, fc) * tilt).clamp(0.0, 1.0);
+                (lv, rv, mv)
+            } else {
+                (
+                    sample_band_24_lin(&snap.bands_512_l, &snap.cqt_84, fc, bi),
+                    sample_band_24_lin(&snap.bands_512_r, &snap.cqt_84, fc, bi),
+                    sample_band_24_lin(&snap.bands_512_mid, &snap.cqt_84, fc, bi),
+                )
+            };
             let lv = m_v.max(0.5 * (l_v + r_v));
             max_raw = max_raw.max(lv);
             targets_24[bi] = lv;

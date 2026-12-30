@@ -31,8 +31,9 @@ pub use preset::{
     TestSignalMode, VisualRealm,
 };
 pub use snapshot::{
-    AudioFrameSnapshot, ChordQuality, AZIMUTH_BANDS, CHROMA_BINS, CQT_BINS, PCM_RING_FRAMES,
-    PHASE_CORR_BANDS, SILENCE_FLOOR_DB,
+    format_artist_title_hardware, sanitize_hardware_track_label, AudioFrameSnapshot, ChordQuality,
+    NowPlayingSlot, AZIMUTH_BANDS, CHROMA_BINS, CQT_BINS, ISO_31_BANDS, ISO_31_CENTERS_HZ,
+    NOW_PLAYING_CAP, PCM_RING_FRAMES, PHASE_CORR_BANDS, SILENCE_FLOOR_DB,
 };
 pub use state::{
     default_parametric_eq_5, BiquadFilterType, DspChainState, EqChannel, GlobalCommand,
@@ -116,6 +117,10 @@ mod tests {
         let mut snap = AudioFrameSnapshot::default();
         snap.bands_512_l[10] = f32::NAN;
         snap.cqt_84[45] = f32::INFINITY;
+        snap.iso31_l[2] = f32::NAN;
+        snap.harmonic_energy_31[5] = f32::INFINITY;
+        snap.percussive_energy_31[10] = f32::NEG_INFINITY;
+        snap.transient_punch = f32::NAN;
         snap.phase_corr_8[0] = f32::NEG_INFINITY;
         snap.momentary_lufs = f32::NAN;
         snap.true_peak_dbfs = f32::INFINITY;
@@ -125,6 +130,32 @@ mod tests {
         assert!(snap.all_floats_finite());
         assert_eq!(snap.momentary_lufs, SILENCE_FLOOR_DB);
         assert_eq!(snap.true_peak_dbfs, SILENCE_FLOOR_DB);
+        assert_eq!(snap.transient_punch, 0.0);
+    }
+
+    #[test]
+    fn now_playing_sanitizes_unicode_and_roundtrips_lock_free() {
+        let (b, n) = format_artist_title_hardware("  Björk · Sigur  ", "  Jóga — Live’99  ");
+        let mut snap = AudioFrameSnapshot::default();
+        snap.set_now_playing_bytes(b, n);
+        assert_eq!(snap.now_playing_str(), "BJORK - SIGUR - JOGA - LIVE'99");
+
+        let slot = NowPlayingSlot::new();
+        assert_eq!(slot.read().1, 0);
+        slot.write(b, n);
+        let (rb, rn) = slot.read();
+        assert_eq!(rn, n);
+        assert_eq!(&rb[..rn as usize], &b[..n as usize]);
+        slot.clear();
+        assert_eq!(slot.read().1, 0);
+
+        let (empty_b, empty_n) = format_artist_title_hardware("  ", "\t");
+        assert_eq!(empty_n, 0);
+        assert!(empty_b.iter().all(|&x| x == 0));
+
+        // Ensure Copy works on AudioFrameSnapshot
+        let copied = snap;
+        assert_eq!(copied.now_playing_str(), snap.now_playing_str());
     }
 
     #[test]

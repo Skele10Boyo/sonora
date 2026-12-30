@@ -228,7 +228,15 @@ pub(crate) fn handle_redraw(st: &mut WindowedState) {
                 let now = Instant::now();
                 let dt = now.duration_since(st.last_frame).as_secs_f32().min(0.1);
                 st.last_frame = now;
-                let raw_snap = st.audio.read_snapshot().clone();
+                let mut raw_snap = st.audio.read_snapshot().clone();
+                if raw_snap.now_playing_len == 0 {
+                    if let Some(slot) = st.audio.now_playing_slot() {
+                        let (bytes, len) = slot.read();
+                        if len > 0 {
+                            raw_snap.set_now_playing_bytes(bytes, len);
+                        }
+                    }
+                }
                 if st.dvr.is_live() {
                     st.ghost_ref.ingest_live_snapshot(&raw_snap);
                 }

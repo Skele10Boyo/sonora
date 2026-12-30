@@ -5,8 +5,11 @@ use realfft::num_complex::Complex;
 use realfft::{RealFftPlanner, RealToComplex};
 use sonora_core::{
     fin0, fin0_f64, flush_denorm_f64, lin_to_db_floor, AudioFrameSnapshot, ChordQuality,
-    TripleBufferWriter, AZIMUTH_BANDS, CHROMA_BINS, CQT_BINS, PHASE_CORR_BANDS, SILENCE_FLOOR_DB,
+    NowPlayingSlot, TripleBufferWriter, AZIMUTH_BANDS, CHROMA_BINS, CQT_BINS, PHASE_CORR_BANDS,
+    SILENCE_FLOOR_DB,
 };
+
+use crate::multirate_iec61260::MultirateIec61260Bank;
 
 pub const FFT_FAST_SIZE: usize = 1024;
 pub const FFT_FAST_BINS: usize = FFT_FAST_SIZE / 2 + 1;
@@ -597,6 +600,16 @@ pub struct AudioAnalyzer {
 
     // Continuous digital-silence sample counter for true-zero decay after 80 ms
     silent_samples: u64,
+
+    // 4-tier octave-decimated IEC 61260 Class-1 1/3-octave filterbank + HPSS
+    iec31: Box<MultirateIec61260Bank>,
+
+    // Live hardware stream format telemetry & optional lock-free Now-Playing slot
+    stream_sample_rate_hz: u32,
+    stream_bits_per_sample: u8,
+    stream_is_float: bool,
+    stream_is_loopback: bool,
+    now_playing_slot: Option<Arc<NowPlayingSlot>>,
 }
 
 impl AudioAnalyzer {
@@ -695,11 +708,47 @@ impl AudioAnalyzer {
             phase_lr: [0.0; PHASE_CORR_BANDS],
             r128: Bs1770Meter::new(sr),
             silent_samples: 0,
+            iec31: Box::new(MultirateIec61260Bank::new(sr_u32)),
+            stream_sample_rate_hz: sr_u32,
+            stream_bits_per_sample: 32,
+            stream_is_float: true,
+            stream_is_loopback: true,
+            now_playing_slot: None,
         }
     }
 
     pub fn set_dsp_bypass_flag(&mut self, bypass: bool) {
         self.dsp_bypass_flag = bypass;
+    }
+
+    pub fn set_stream_format(&mut self, sr_hz: u32, bits: u8, is_float: bool, is_loopback: bool) {
+        self.stream_sample_rate_hz = sr_hz.max(8_000);
+        self.stream_bits_per_sample = match bits {
+            16 | 24 | 32 => bits,
+            _ => 32,
+        };
+        self.stream_is_float = is_float;
+        self.stream_is_loopback = is_loopback;
+    }
+
+    pub fn set_now_playing_slot(&mut self, slot: Arc<NowPlayingSlot>) {
+        self.now_playing_slot = Some(slot);
+    }
+
+    pub fn set_sample_rate_hz(&mut self, sample_rate: u32) {
+        let sr_u32 = sample_rate.max(8_000);
+        if sr_u32 == self.sr_u32 {
+            return;
+        }
+        let sr = sr_u32 as f64;
+        self.sr_u32 = sr_u32;
+        self.sr = sr;
+        self.hop_rate = sr / ANALYSIS_HOP as f64;
+        let f_max = (sr * 0.48).min(20_000.0);
+        self.bands_64_range = build_log_band_ranges::<64>(sr, f_max);
+        self.bands_128_range = build_log_band_ranges::<128>(sr, f_max);
+        self.bands_512_range = build_log_band_ranges::<512>(sr, f_max);
+        self.iec31.ensure_sample_rate(sr_u32);
     }
 
     /// Processes a block of stereo frames with zero heap allocations and publishes fresh
@@ -723,6 +772,7 @@ impl AudioAnalyzer {
             self.hist_pos = (self.hist_pos + 1) & HIST_MASK;
 
             self.cqt.step_sample(xl as f64, xr as f64);
+            self.iec31.step_sample(xl as f64, xr as f64);
             self.r128.step_sample(xl as f64, xr as f64);
 
             self.samples_since_hop += 1;
@@ -984,11 +1034,13 @@ impl AudioAnalyzer {
             .clamp(-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2);
         self.haas_azimuth_rad += 0.25 * (target_az - self.haas_azimuth_rad);
 
+        self.iec31.commit_hpss_frame();
         let silence_sec = self.silent_samples as f64 / self.sr;
         let dt = ANALYSIS_HOP as f64 / self.sr;
         if silence_sec > 0.080 {
             let damp = (-dt / 0.040).exp();
             self.cqt.scale_and_flush(damp);
+            self.iec31.apply_silence_damp(damp);
             self.r128.apply_silence_damp(damp);
             for v in &mut self.cqt_h_ema {
                 *v *= damp as f32;
@@ -1206,6 +1258,21 @@ impl AudioAnalyzer {
         snap.integrated_lufs = self.r128.integrated_lufs;
         snap.lra_lu = self.r128.lra_lu;
         snap.true_peak_dbfs = self.r128.true_peak_dbfs;
+
+        snap.iso31_l = self.iec31.iso31_l;
+        snap.iso31_r = self.iec31.iso31_r;
+        snap.iso31_mid = self.iec31.iso31_mid;
+        snap.harmonic_energy_31 = self.iec31.harmonic_energy_31;
+        snap.percussive_energy_31 = self.iec31.percussive_energy_31;
+        snap.transient_punch = self.iec31.transient_punch;
+        snap.stream_sample_rate_hz = self.stream_sample_rate_hz;
+        snap.stream_bits_per_sample = self.stream_bits_per_sample;
+        snap.stream_is_float = self.stream_is_float;
+        snap.stream_is_loopback = self.stream_is_loopback;
+        if let Some(slot) = self.now_playing_slot.as_ref() {
+            let (bytes, len) = slot.read();
+            snap.set_now_playing_bytes(bytes, len);
+        }
 
         snap.sanitize_in_place();
         self.writer.publish();

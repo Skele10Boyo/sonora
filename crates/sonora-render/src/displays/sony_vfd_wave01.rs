@@ -29,7 +29,7 @@ pub const BANDS_9_D1011S_HZ: [f32; 9] = [
 pub const BANDS_7_AV850_HZ: [f32; 7] = [63.0, 160.0, 400.0, 1000.0, 2500.0, 6300.0, 16000.0];
 
 /// 16-byte-aligned uniform buffer shared by all 4 Wave 01 Sony multi-band VFD compute shaders.
-/// Total size: 368 bytes (`23 x vec4<f32>`).
+/// Total size: 448 bytes (`28 x vec4`).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 pub struct SonyWave01VfdUniform {
@@ -45,6 +45,12 @@ pub struct SonyWave01VfdUniform {
     pub para_nodes_3: [[f32; 4]; 3],
     /// `[phosphor_core, graticule_exc, anode_mesh, 0.0]`
     pub tuning: [f32; 4],
+    /// `[bits_per_sample, rate_len, footer_len, is_loopback_01]`
+    pub stream_meta: [u32; 4],
+    /// Packed ASCII bytes (4 chars per u32, LE) for live rate string (e.g. `"48.0 kHz"`).
+    pub rate_packed: [u32; 4],
+    /// Packed single-byte VFD glyph codes (4 chars per u32, LE) for footer string (<= 48 chars).
+    pub footer_packed: [[u32; 4]; 3],
 }
 
 fn pack_12(vals: &[f32; 12]) -> [[f32; 4]; 3] {
@@ -506,39 +512,52 @@ impl SonyVfdWave01Runtime {
         };
         let n_bands = centers.len();
 
+        let has_iso31 = crate::displays::controller::snapshot_has_iso31(snap);
+        let punch = fin0(snap.transient_punch).clamp(0.0, 1.0);
         for b in 0..n_bands {
             let fc = centers[b];
-            let f_lo = fc * 0.72;
-            let f_hi = (fc * 1.38).min(19_500.0);
-            let bin_lo = (freq_to_log01(f_lo) * 511.0).floor().clamp(0.0, 511.0) as usize;
-            let bin_hi = (freq_to_log01(f_hi) * 511.0).ceil().clamp(bin_lo as f32, 511.0) as usize;
-            let mut spec_peak = 0.0_f32;
-            let mut spec_sum = 0.0_f32;
-            let mut count = 0usize;
-            for k in bin_lo..=bin_hi {
-                let v = fin0(snap.bands_512_mid[k]);
-                spec_peak = spec_peak.max(v);
-                spec_sum += v;
-                count += 1;
-            }
-            let spec_avg = spec_sum / count.max(1) as f32;
-
-            // Blend CQT energy inside musical octave span (32.7..3951 Hz) for crisp bass/mid separation
-            let mut cqt_peak = 0.0_f32;
-            if fc < 4200.0 {
-                let c_lo = (((f_lo / 32.703_197).max(1.0).log2() * 12.0).floor() as i32)
-                    .clamp(0, 83) as usize;
-                let c_hi = (((f_hi / 32.703_197).max(1.0).log2() * 12.0).ceil() as i32)
-                    .clamp(c_lo as i32, 83) as usize;
-                for c in c_lo..=c_hi {
-                    cqt_peak = cqt_peak.max(fin0(snap.cqt_84[c]));
+            let target = if has_iso31 {
+                let tilt = 1.0 + (b as f32 / n_bands.max(1) as f32) * 0.22;
+                let raw = crate::displays::controller::sample_iso31_rta01(
+                    &snap.iso31_mid,
+                    &snap.percussive_energy_31,
+                    punch,
+                    fc,
+                ) * tilt;
+                (raw * 1.06 + 0.04 * punch).clamp(0.0, 1.0)
+            } else {
+                let f_lo = fc * 0.72;
+                let f_hi = (fc * 1.38).min(19_500.0);
+                let bin_lo = (freq_to_log01(f_lo) * 511.0).floor().clamp(0.0, 511.0) as usize;
+                let bin_hi = (freq_to_log01(f_hi) * 511.0).ceil().clamp(bin_lo as f32, 511.0) as usize;
+                let mut spec_peak = 0.0_f32;
+                let mut spec_sum = 0.0_f32;
+                let mut count = 0usize;
+                for k in bin_lo..=bin_hi {
+                    let v = fin0(snap.bands_512_mid[k]);
+                    spec_peak = spec_peak.max(v);
+                    spec_sum += v;
+                    count += 1;
                 }
-            }
+                let spec_avg = spec_sum / count.max(1) as f32;
 
-            // Perceptual upper-band tilt compensation so high-band VFD columns stay visibly vibrant
-            let tilt = 1.0 + (b as f32 / n_bands.max(1) as f32) * 0.42;
-            let raw = (spec_peak * 0.62 + spec_avg * 0.38).max(cqt_peak * 0.90) * tilt;
-            let target = (raw * 1.18 + 0.05 * fin0(snap.fast_transient)).clamp(0.0, 1.0);
+                // Blend CQT energy inside musical octave span (32.7..3951 Hz) for crisp bass/mid separation
+                let mut cqt_peak = 0.0_f32;
+                if fc < 4200.0 {
+                    let c_lo = (((f_lo / 32.703_197).max(1.0).log2() * 12.0).floor() as i32)
+                        .clamp(0, 83) as usize;
+                    let c_hi = (((f_hi / 32.703_197).max(1.0).log2() * 12.0).ceil() as i32)
+                        .clamp(c_lo as i32, 83) as usize;
+                    for c in c_lo..=c_hi {
+                        cqt_peak = cqt_peak.max(fin0(snap.cqt_84[c]));
+                    }
+                }
+
+                // Perceptual upper-band tilt compensation so high-band VFD columns stay visibly vibrant
+                let tilt = 1.0 + (b as f32 / n_bands.max(1) as f32) * 0.42;
+                let raw = (spec_peak * 0.62 + spec_avg * 0.38).max(cqt_peak * 0.90) * tilt;
+                (raw * 1.18 + 0.05 * fin0(snap.fast_transient)).clamp(0.0, 1.0)
+            };
 
             // Snappy attack, musical VFD phosphor decay
             if target >= self.levels[b] {
@@ -599,6 +618,18 @@ impl SonyVfdWave01Runtime {
         } else {
             pack_12(&self.eq_markers)
         };
+        let sr_hz = if snap.stream_sample_rate_hz >= 8_000 {
+            snap.stream_sample_rate_hz
+        } else {
+            48_000
+        };
+        let bits = if snap.stream_bits_per_sample > 0 {
+            snap.stream_bits_per_sample as u32
+        } else {
+            24
+        };
+        let (rate_packed, rate_len) = pack_rate_khz(sr_hz);
+        let (footer_packed, footer_len) = pack_footer_bytes(snap);
         let u = SonyWave01VfdUniform {
             band_levels_12: pack_12_from_13(&self.levels),
             peak_holds_12: pack_12_from_13(&self.peaks),
@@ -618,7 +649,72 @@ impl SonyVfdWave01Runtime {
             ],
             para_nodes_3: self.para_nodes_3,
             tuning: [self.tuning[0], self.tuning[1], self.tuning[2], 0.0],
+            stream_meta: [
+                bits,
+                rate_len,
+                footer_len,
+                if snap.stream_is_loopback { 1 } else { 0 },
+            ],
+            rate_packed,
+            footer_packed,
         };
         queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&u));
     }
+}
+
+fn pack_bytes_u32_4(bytes: &[u8]) -> [u32; 4] {
+    let mut words = [0_u32; 4];
+    for (i, &b) in bytes.iter().take(16).enumerate() {
+        words[i >> 2] |= (b as u32) << ((i & 3) * 8);
+    }
+    words
+}
+
+fn pack_rate_khz(sr_hz: u32) -> ([u32; 4], u32) {
+    let mut buf = [0_u8; 16];
+    let tenths = ((sr_hz as u64) + 50) / 100;
+    let whole = tenths / 10;
+    let frac = (tenths % 10) as u8;
+    let mut digits = [0_u8; 8];
+    let mut dlen = 0usize;
+    let mut rem = whole;
+    if rem == 0 {
+        digits[0] = b'0';
+        dlen = 1;
+    } else {
+        while rem > 0 && dlen < digits.len() {
+            digits[dlen] = b'0' + (rem % 10) as u8;
+            rem /= 10;
+            dlen += 1;
+        }
+    }
+    let mut pos = 0usize;
+    for i in (0..dlen).rev() {
+        buf[pos] = digits[i];
+        pos += 1;
+    }
+    buf[pos] = b'.';
+    pos += 1;
+    buf[pos] = b'0' + frac;
+    pos += 1;
+    for &b in b" kHz" {
+        buf[pos] = b;
+        pos += 1;
+    }
+    (pack_bytes_u32_4(&buf[..pos]), pos as u32)
+}
+
+fn pack_footer_bytes(snap: &AudioFrameSnapshot) -> ([[u32; 4]; 3], u32) {
+    const DEFAULT_FOOTER: &[u8] = b"SOURCE DIRECT \xB7 STUDIO MONITOR";
+    let src: &[u8] = if snap.now_playing_len > 0 {
+        let n = (snap.now_playing_len as usize).min(40).min(snap.now_playing_utf8.len());
+        &snap.now_playing_utf8[..n]
+    } else {
+        DEFAULT_FOOTER
+    };
+    let mut words = [[0_u32; 4]; 3];
+    for (i, &b) in src.iter().take(48).enumerate() {
+        words[i >> 4][(i >> 2) & 3] |= (b as u32) << ((i & 3) * 8);
+    }
+    (words, src.len().min(48) as u32)
 }

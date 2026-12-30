@@ -679,6 +679,12 @@ impl SonoraAudioRuntime {
             .and_then(|c| c.telemetry.try_lock().ok().map(|t| t.clone()))
     }
 
+    pub fn now_playing_slot(&self) -> Option<Arc<sonora_core::NowPlayingSlot>> {
+        self.live_ctrl
+            .as_ref()
+            .map(|c| Arc::clone(&c.now_playing_slot))
+    }
+
     pub fn is_capture_active(&self) -> bool {
         self.live_ctrl
             .as_ref()
@@ -770,6 +776,9 @@ impl SonoraAudioRuntime {
 
         let cap_channels = cap_cfg.channels() as usize;
         let cap_format = cap_cfg.sample_format();
+        let (_, cap_bits, cap_is_float) = crate::capture::sample_format_telemetry(cap_format);
+        let cap_is_loopback = capture_info.direction == EndpointDirection::LoopbackRender;
+        analyzer.set_stream_format(sr, cap_bits, cap_is_float, cap_is_loopback);
         let cap_stream_cfg: StreamConfig = cap_cfg.into();
         let mut scratch = vec![[0.0_f32; 2]; 2048];
 

@@ -2,6 +2,7 @@ pub mod analyzer;
 pub mod capture;
 pub mod dsp_chain;
 pub mod io;
+pub mod multirate_iec61260;
 pub mod reverb;
 pub mod wav_ir;
 
@@ -20,6 +21,7 @@ pub use io::{
     PathologicalRegime, ReferenceMasteringSynthesizer, SonoraAudioRuntime, SpscStereoRingBuffer,
     SynthSignalMode,
 };
+pub use multirate_iec61260::MultirateIec61260Bank;
 pub use reverb::{
     synthesize_sony_es_true_stereo_ir, AcousticReverbKernel, EarlyReflectionNetwork,
     PartitionedIrBank, UniformPartitionedConvolver,

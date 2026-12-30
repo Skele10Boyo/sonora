@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use sonora_app::default_preset_presentation_mode;
+use sonora_app::{default_preset_presentation_mode, GsmtcMetadataReader};
 use sonora_audio::{AudioCaptureSource, SonoraAudioRuntime};
 use sonora_core::{
     AcousticDvrRing, EqChannel,
@@ -54,6 +54,8 @@ pub(crate) struct WindowedState {
     pub(crate) ui_state: StudioUiState,
     pub(crate) camera: TripodOrbitCamera,
     pub(crate) audio: SonoraAudioRuntime,
+    #[allow(dead_code)]
+    pub(crate) gsmtc_reader: Option<GsmtcMetadataReader>,
     pub(crate) cached_capture_sources: Vec<AudioCaptureSource>,
     pub(crate) preset_index: usize,
     pub(crate) active_param_values: Vec<(&'static str, PresetParamValue)>,

@@ -1,3 +1,5 @@
+use std::sync::atomic::{fence, AtomicU64, Ordering};
+
 use crate::math::fin0;
 
 pub const CQT_BINS: usize = 84;
@@ -5,7 +7,16 @@ pub const CHROMA_BINS: usize = 12;
 pub const PHASE_CORR_BANDS: usize = 8;
 pub const AZIMUTH_BANDS: usize = 16;
 pub const PCM_RING_FRAMES: usize = 512;
+pub const ISO_31_BANDS: usize = 31;
+pub const NOW_PLAYING_CAP: usize = 64;
 pub const SILENCE_FLOOR_DB: f32 = -120.0;
+
+pub const ISO_31_CENTERS_HZ: [f32; ISO_31_BANDS] = [
+    20.0, 25.0, 31.5, 40.0, 50.0, 63.0, 80.0, 100.0, 125.0,
+    160.0, 200.0, 250.0, 315.0, 400.0, 500.0,
+    630.0, 800.0, 1000.0, 1250.0, 1600.0, 2000.0,
+    2500.0, 3150.0, 4000.0, 5000.0, 6300.0, 8000.0, 10_000.0, 12_500.0, 16_000.0, 20_000.0,
+];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ChordQuality {
@@ -19,7 +30,7 @@ pub enum ChordQuality {
 
 /// Pure fixed-array acoustic analysis frame published lock-free via `TripleBuffer`.
 /// Zero heap pointers (`Vec`/`String`) so snapshots publish in constant time.
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct AudioFrameSnapshot {
     pub frame_seq: u64,
     pub sample_rate: u32,
@@ -53,6 +64,22 @@ pub struct AudioFrameSnapshot {
     pub cqt_84: [f32; CQT_BINS],
     pub cqt_harmonic_84: [f32; CQT_BINS],
     pub cqt_percussive_84: [f32; CQT_BINS],
+
+    // Multi-rate IEC 61260 Class-1 1/3-octave linear amplitude envelopes & real-time HPSS
+    pub iso31_l: [f32; ISO_31_BANDS],
+    pub iso31_r: [f32; ISO_31_BANDS],
+    pub iso31_mid: [f32; ISO_31_BANDS],
+    pub harmonic_energy_31: [f32; ISO_31_BANDS],
+    pub percussive_energy_31: [f32; ISO_31_BANDS],
+    pub transient_punch: f32,
+
+    // Live WASAPI / cpal stream hardware telemetry & Now-Playing fixed-capacity label
+    pub stream_sample_rate_hz: u32,
+    pub stream_bits_per_sample: u8,
+    pub stream_is_float: bool,
+    pub stream_is_loopback: bool,
+    pub now_playing_utf8: [u8; NOW_PLAYING_CAP],
+    pub now_playing_len: u8,
 
     // Octave-folded chroma & key/chord detection
     pub chroma_12: [f32; CHROMA_BINS],
@@ -121,6 +148,20 @@ impl Default for AudioFrameSnapshot {
             cqt_harmonic_84: [0.0; CQT_BINS],
             cqt_percussive_84: [0.0; CQT_BINS],
 
+            iso31_l: [0.0; ISO_31_BANDS],
+            iso31_r: [0.0; ISO_31_BANDS],
+            iso31_mid: [0.0; ISO_31_BANDS],
+            harmonic_energy_31: [0.0; ISO_31_BANDS],
+            percussive_energy_31: [0.0; ISO_31_BANDS],
+            transient_punch: 0.0,
+
+            stream_sample_rate_hz: 48_000,
+            stream_bits_per_sample: 32,
+            stream_is_float: true,
+            stream_is_loopback: true,
+            now_playing_utf8: [0; NOW_PLAYING_CAP],
+            now_playing_len: 0,
+
             chroma_12: [0.0; CHROMA_BINS],
             dominant_key_root: 0,
             dominant_key_minor: false,
@@ -162,6 +203,25 @@ fn sanitize_slice(slice: &mut [f32], min: f32, max: f32) {
 }
 
 impl AudioFrameSnapshot {
+    /// Returns the sanitized Now-Playing label slice (empty when idle/unavailable).
+    #[inline]
+    pub fn now_playing_str(&self) -> &str {
+        let len = (self.now_playing_len as usize).min(NOW_PLAYING_CAP);
+        std::str::from_utf8(&self.now_playing_utf8[..len]).unwrap_or("")
+    }
+
+    /// Writes a pre-sanitized Now-Playing byte buffer and length into this snapshot.
+    #[inline]
+    pub fn set_now_playing_bytes(&mut self, mut bytes: [u8; NOW_PLAYING_CAP], len: u8) {
+        let mut n = (len as usize).min(NOW_PLAYING_CAP);
+        while n > 0 && std::str::from_utf8(&bytes[..n]).is_err() {
+            n -= 1;
+        }
+        bytes[n..].fill(0);
+        self.now_playing_utf8 = bytes;
+        self.now_playing_len = n as u8;
+    }
+
     /// Sanitizes and range-clamps every float in this snapshot so no `NaN` or `Inf`
     /// can ever escape to the render thread or GPU textures.
     pub fn sanitize_in_place(&mut self) {
@@ -191,6 +251,30 @@ impl AudioFrameSnapshot {
         sanitize_slice(&mut self.cqt_84, 0.0, 1.0);
         sanitize_slice(&mut self.cqt_harmonic_84, 0.0, 1.0);
         sanitize_slice(&mut self.cqt_percussive_84, 0.0, 1.0);
+
+        sanitize_slice(&mut self.iso31_l, 0.0, 4.0);
+        sanitize_slice(&mut self.iso31_r, 0.0, 4.0);
+        sanitize_slice(&mut self.iso31_mid, 0.0, 4.0);
+        sanitize_slice(&mut self.harmonic_energy_31, 0.0, 4.0);
+        sanitize_slice(&mut self.percussive_energy_31, 0.0, 4.0);
+        self.transient_punch = fin0(self.transient_punch).clamp(0.0, 1.0);
+
+        self.stream_sample_rate_hz = if self.stream_sample_rate_hz == 0 {
+            self.sample_rate.max(8_000)
+        } else {
+            self.stream_sample_rate_hz.clamp(8_000, 768_000)
+        };
+        self.stream_bits_per_sample = match self.stream_bits_per_sample {
+            16 | 24 | 32 => self.stream_bits_per_sample,
+            _ => 32,
+        };
+        let mut np_len = (self.now_playing_len as usize).min(NOW_PLAYING_CAP);
+        while np_len > 0 && std::str::from_utf8(&self.now_playing_utf8[..np_len]).is_err() {
+            np_len -= 1;
+        }
+        self.now_playing_utf8[np_len..NOW_PLAYING_CAP].fill(0);
+        self.now_playing_len = np_len as u8;
+
         sanitize_slice(&mut self.chroma_12, 0.0, 1.0);
 
         self.dominant_key_root %= 12;
@@ -259,6 +343,11 @@ impl AudioFrameSnapshot {
             &self.cqt_84,
             &self.cqt_harmonic_84,
             &self.cqt_percussive_84,
+            &self.iso31_l,
+            &self.iso31_r,
+            &self.iso31_mid,
+            &self.harmonic_energy_31,
+            &self.percussive_energy_31,
             &self.chroma_12,
             &self.azimuth_16,
             &self.side_ratio_16,
@@ -271,6 +360,7 @@ impl AudioFrameSnapshot {
             return false;
         }
         let scalars = [
+            self.transient_punch,
             self.key_confidence,
             self.chord_confidence,
             self.bpm,
@@ -291,5 +381,196 @@ impl AudioFrameSnapshot {
             self.true_peak_dbfs,
         ];
         scalars.iter().all(|v| v.is_finite())
+    }
+}
+
+fn fold_char_to_hw_ascii(ch: char) -> Option<u8> {
+    match ch {
+        'a'..='z' => Some((ch as u8).to_ascii_uppercase()),
+        ' ' | '\t' | '\n' | '\r' => Some(b' '),
+        '!' | '"' | '#' | '$' | '%' | '&' | '\'' | '(' | ')' | '*' | '+' | ',' | '-' | '.'
+        | '/' | '0'..='9' | ':' | ';' | '<' | '=' | '>' | '?' | '@' | 'A'..='Z' | '[' | '\\'
+        | ']' | '^' | '_' => Some(ch as u8),
+        'À'..='Å' | 'à'..='å' => Some(b'A'),
+        'Ç' | 'ç' => Some(b'C'),
+        'È'..='Ë' | 'è'..='ë' => Some(b'E'),
+        'Ì'..='Ï' | 'ì'..='ï' => Some(b'I'),
+        'Ñ' | 'ñ' => Some(b'N'),
+        'Ò'..='Ö' | 'Ø' | 'ò'..='ö' | 'ø' => Some(b'O'),
+        'Ù'..='Ü' | 'ù'..='ü' => Some(b'U'),
+        'Ý' | 'ý' | 'ÿ' => Some(b'Y'),
+        '–' | '—' | '−' | '·' | '•' => Some(b'-'),
+        '’' | '‘' => Some(b'\''),
+        '“' | '”' => Some(b'"'),
+        _ => None,
+    }
+}
+
+struct HwLabelWriter {
+    buf: [u8; NOW_PLAYING_CAP],
+    len: usize,
+    pending_space: bool,
+}
+
+impl Default for HwLabelWriter {
+    fn default() -> Self {
+        Self {
+            buf: [0; NOW_PLAYING_CAP],
+            len: 0,
+            pending_space: false,
+        }
+    }
+}
+
+impl HwLabelWriter {
+    fn push_str(&mut self, s: &str) {
+        for ch in s.chars() {
+            if self.len >= NOW_PLAYING_CAP {
+                break;
+            }
+            let Some(b) = fold_char_to_hw_ascii(ch) else {
+                continue;
+            };
+            if b == b' ' {
+                if self.len > 0 {
+                    self.pending_space = true;
+                }
+                continue;
+            }
+            if self.pending_space {
+                if self.len + 1 >= NOW_PLAYING_CAP {
+                    break;
+                }
+                self.buf[self.len] = b' ';
+                self.len += 1;
+                self.pending_space = false;
+            }
+            self.buf[self.len] = b;
+            self.len += 1;
+        }
+    }
+
+    fn finish(mut self) -> ([u8; NOW_PLAYING_CAP], u8) {
+        while self.len > 0 && matches!(self.buf[self.len - 1], b' ' | b'-') {
+            self.len -= 1;
+        }
+        let mut start = 0usize;
+        while start < self.len && matches!(self.buf[start], b' ' | b'-') {
+            start += 1;
+        }
+        if start > 0 {
+            let n = self.len - start;
+            self.buf.copy_within(start..self.len, 0);
+            self.len = n;
+        }
+        self.buf[self.len..].fill(0);
+        (self.buf, self.len as u8)
+    }
+}
+
+/// Sanitizes an arbitrary track label to uppercase hardware-safe printable ASCII (<= 64 bytes)
+/// with zero heap allocations.
+pub fn sanitize_hardware_track_label(raw: &str) -> ([u8; NOW_PLAYING_CAP], u8) {
+    let mut w = HwLabelWriter::default();
+    w.push_str(raw);
+    w.finish()
+}
+
+/// Formats `"ARTIST - TITLE"` (or whichever field is non-empty) directly into a fixed 64-byte
+/// uppercase hardware-safe ASCII buffer with zero heap allocations.
+pub fn format_artist_title_hardware(artist: &str, title: &str) -> ([u8; NOW_PLAYING_CAP], u8) {
+    let a = artist.trim();
+    let t = title.trim();
+    if a.is_empty() && t.is_empty() {
+        return ([0; NOW_PLAYING_CAP], 0);
+    }
+    let mut w = HwLabelWriter::default();
+    if !a.is_empty() && !t.is_empty() {
+        w.push_str(a);
+        w.push_str(" - ");
+        w.push_str(t);
+    } else if !a.is_empty() {
+        w.push_str(a);
+    } else {
+        w.push_str(t);
+    }
+    w.finish()
+}
+
+/// Wait-free, lock-free fixed-capacity seqlock slot transferring the active track label
+/// from the background metadata reader thread to audio and render loops with zero allocations.
+pub struct NowPlayingSlot {
+    seq: AtomicU64,
+    words: [AtomicU64; 8],
+    len: AtomicU64,
+}
+
+impl Default for NowPlayingSlot {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl NowPlayingSlot {
+    pub const fn new() -> Self {
+        Self {
+            seq: AtomicU64::new(0),
+            words: [
+                AtomicU64::new(0),
+                AtomicU64::new(0),
+                AtomicU64::new(0),
+                AtomicU64::new(0),
+                AtomicU64::new(0),
+                AtomicU64::new(0),
+                AtomicU64::new(0),
+                AtomicU64::new(0),
+            ],
+            len: AtomicU64::new(0),
+        }
+    }
+
+    pub fn write(&self, bytes: [u8; NOW_PLAYING_CAP], len: u8) {
+        let clamped_len = (len as usize).min(NOW_PLAYING_CAP);
+        let mut clean = [0_u8; NOW_PLAYING_CAP];
+        clean[..clamped_len].copy_from_slice(&bytes[..clamped_len]);
+
+        let s = self.seq.load(Ordering::Relaxed);
+        self.seq.store(s.wrapping_add(1), Ordering::Release);
+        fence(Ordering::Release);
+        for (i, word) in self.words.iter().enumerate() {
+            let off = i * 8;
+            let mut chunk = [0_u8; 8];
+            chunk.copy_from_slice(&clean[off..off + 8]);
+            word.store(u64::from_le_bytes(chunk), Ordering::Relaxed);
+        }
+        self.len.store(clamped_len as u64, Ordering::Relaxed);
+        fence(Ordering::Release);
+        self.seq.store(s.wrapping_add(2), Ordering::Release);
+    }
+
+    pub fn clear(&self) {
+        self.write([0_u8; NOW_PLAYING_CAP], 0);
+    }
+
+    pub fn read(&self) -> ([u8; NOW_PLAYING_CAP], u8) {
+        for _ in 0..8 {
+            let s1 = self.seq.load(Ordering::Acquire);
+            if s1 & 1 != 0 {
+                continue;
+            }
+            let mut out = [0_u8; NOW_PLAYING_CAP];
+            for (i, word) in self.words.iter().enumerate() {
+                let off = i * 8;
+                out[off..off + 8].copy_from_slice(&word.load(Ordering::Relaxed).to_le_bytes());
+            }
+            let len = (self.len.load(Ordering::Relaxed) as usize).min(NOW_PLAYING_CAP);
+            fence(Ordering::Acquire);
+            let s2 = self.seq.load(Ordering::Acquire);
+            if s1 == s2 {
+                out[len..].fill(0);
+                return (out, len as u8);
+            }
+        }
+        ([0_u8; NOW_PLAYING_CAP], 0)
     }
 }

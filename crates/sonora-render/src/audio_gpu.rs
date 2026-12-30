@@ -242,6 +242,22 @@ impl AudioTexturePacker {
             pack_f16(rms_l),
             pack_f16(rms_r),
         ];
+        // Row 1 metadata texel x=293: [transient_punch, stream_sr_khz, stream_bits, stream_is_float]
+        self.texels[r1 + 293] = [
+            pack_f16(snap.transient_punch),
+            pack_f16(snap.stream_sample_rate_hz as f32 * 0.001),
+            pack_f16(snap.stream_bits_per_sample as f32),
+            pack_f16(if snap.stream_is_float { 1.0 } else { 0.0 }),
+        ];
+        // Row 1 [296..327]: 31-band multi-rate IEC 61260 + HPSS [iso31_l, iso31_r, harmonic_31, percussive_31]
+        for i in 0..sonora_core::ISO_31_BANDS {
+            self.texels[r1 + 296 + i] = [
+                pack_f16(snap.iso31_l[i]),
+                pack_f16(snap.iso31_r[i]),
+                pack_f16(snap.harmonic_energy_31[i]),
+                pack_f16(snap.percussive_energy_31[i]),
+            ];
+        }
     }
 
     pub fn all_texels_finite(&self) -> bool {
@@ -434,6 +450,14 @@ fn sonora_pcm_lr(idx: i32) -> vec2<f32> {
 
 fn sonora_pcm_trigger_offset() -> u32 {
     return min(u32(max(round(textureLoad(t_audio_data, vec2<i32>(292, 1), 0).r), 0.0)), 511u);
+}
+
+fn sonora_iso31_lrhp(band: i32) -> vec4<f32> {
+    return textureLoad(t_audio_data, vec2<i32>(296 + clamp(band, 0, 30), 1), 0);
+}
+
+fn sonora_transient_punch() -> f32 {
+    return textureLoad(t_audio_data, vec2<i32>(293, 1), 0).r;
 }
 "#;
 

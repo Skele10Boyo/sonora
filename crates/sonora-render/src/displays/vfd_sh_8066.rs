@@ -826,11 +826,13 @@ impl VfdSh8066Controller {
         self.ink_bytes as i64 - old_bytes
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn step_channel_ballistics(
         levels: &mut [f32; SH8066_TOTAL_COLS],
         peaks: &mut [f32; SH8066_TOTAL_COLS],
         timers: &mut [f32; SH8066_TOTAL_COLS],
         spec_512: &[f32; 512],
+        iso_ctx: Option<(&[f32; 31], &[f32; 31], f32)>,
         transient: f32,
         dyn_window_db: f32,
         dt: f32,
@@ -838,8 +840,15 @@ impl VfdSh8066Controller {
         let mut full_sum = 0.0_f32;
         let mut full_pk = 0.0_f32;
         for i in 0..SH8066_NUM_BANDS {
-            let target =
-                sample_band_energy(spec_512, SH8066_BANDS_HZ[i], i, transient, dyn_window_db);
+            let fc = SH8066_BANDS_HZ[i];
+            let target = if let Some((iso31, perc31, punch)) = iso_ctx {
+                let tilt = 1.0 + (i as f32 / 12.0) * 0.22;
+                let win_scale = (30.0 / dyn_window_db.max(10.0)).clamp(0.65, 1.45);
+                (controller::sample_iso31_rta01(iso31, perc31, punch, fc) * tilt * win_scale)
+                    .clamp(0.0, 1.0)
+            } else {
+                sample_band_energy(spec_512, fc, i, transient, dyn_window_db)
+            };
             full_sum += target;
             full_pk = full_pk.max(target);
             if target >= levels[i] {
@@ -930,24 +939,35 @@ impl DisplayController for VfdSh8066Controller {
 
         let dt = dt_sec.clamp(0.0, 0.05);
         let tr = fin0(snap.fast_transient);
+        let punch = fin0(snap.transient_punch).clamp(0.0, 1.0);
+        let has_iso31 = controller::snapshot_has_iso31(snap);
 
         let mut max_raw = 0.0_f32;
         for i in 0..SH8066_NUM_BANDS {
-            max_raw = max_raw
-                .max(sample_band_energy(
-                    &snap.bands_512_l,
-                    SH8066_BANDS_HZ[i],
-                    i,
-                    tr,
-                    self.sh8066_dyn_window,
-                ))
-                .max(sample_band_energy(
-                    &snap.bands_512_r,
-                    SH8066_BANDS_HZ[i],
-                    i,
-                    tr,
-                    self.sh8066_dyn_window,
-                ));
+            let fc = SH8066_BANDS_HZ[i];
+            if has_iso31 {
+                let tilt = 1.0 + (i as f32 / 12.0) * 0.22;
+                let win_scale = (30.0 / self.sh8066_dyn_window.max(10.0)).clamp(0.65, 1.45);
+                let lv = (controller::sample_iso31_rta01(&snap.iso31_l, &snap.percussive_energy_31, punch, fc) * tilt * win_scale).clamp(0.0, 1.0);
+                let rv = (controller::sample_iso31_rta01(&snap.iso31_r, &snap.percussive_energy_31, punch, fc) * tilt * win_scale).clamp(0.0, 1.0);
+                max_raw = max_raw.max(lv).max(rv);
+            } else {
+                max_raw = max_raw
+                    .max(sample_band_energy(
+                        &snap.bands_512_l,
+                        fc,
+                        i,
+                        tr,
+                        self.sh8066_dyn_window,
+                    ))
+                    .max(sample_band_energy(
+                        &snap.bands_512_r,
+                        fc,
+                        i,
+                        tr,
+                        self.sh8066_dyn_window,
+                    ));
+            }
         }
 
         let is_silent = controller::is_snapshot_silent(snap) && max_raw <= 5.0e-4;
@@ -962,6 +982,7 @@ impl DisplayController for VfdSh8066Controller {
             &mut self.peaks_l,
             &mut self.timers_l,
             &snap.bands_512_l,
+            has_iso31.then_some((&snap.iso31_l, &snap.percussive_energy_31, punch)),
             tr,
             self.sh8066_dyn_window,
             dt,
@@ -971,6 +992,7 @@ impl DisplayController for VfdSh8066Controller {
             &mut self.peaks_r,
             &mut self.timers_r,
             &snap.bands_512_r,
+            has_iso31.then_some((&snap.iso31_r, &snap.percussive_energy_31, punch)),
             tr,
             self.sh8066_dyn_window,
             dt,

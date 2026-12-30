@@ -17,6 +17,9 @@ struct SonyWave01VfdUniform {
     status_b: vec4<f32>, // [master_volume_norm, dsp_bypass, bass_norm, treble_norm]
     para_nodes_3: array<vec4<f32>, 3>,
     tuning: vec4<f32>, // [phosphor_core, graticule_exc, anode_mesh_or_scan_contrast, 0.0]
+    stream_meta: vec4<u32>,
+    rate_packed: vec4<u32>,
+    footer_packed: array<vec4<u32>, 3>,
 };
 
 @group(0) @binding(0) var<uniform> u_audio: SonoraAudioUniform;

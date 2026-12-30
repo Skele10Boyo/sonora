@@ -244,7 +244,7 @@ fn fit_font_size(
     let mut track = tracking;
     let measured = measure_text(text, font, size, track);
     if measured > max_width_px && measured > 1.0 {
-        let shrink = (max_width_px / measured).clamp(0.45, 1.0);
+        let shrink = (max_width_px / measured).clamp(0.34, 1.0);
         size = (size * shrink).floor().max(6.0);
         track *= shrink;
     }
@@ -264,6 +264,7 @@ fn rasterize_text_r8(
     tracking: f32,
     align: i32,
     max_width_px: Option<f32>,
+    clip_x1: Option<i32>,
 ) {
     let (size, track) = if let Some(max_w) = max_width_px {
         fit_font_size(text, font, px_size, tracking, max_w)
@@ -284,6 +285,7 @@ fn rasterize_text_r8(
             .unwrap_or((size * 0.78, -size * 0.22));
         let baseline_y = (cy_px + (ascent + descent) * 0.5).round();
         let mut pen_x = start_x;
+        let max_dx = clip_x1.map_or(bw as i32, |c| c.min(bw as i32));
         for ch_c in text.chars() {
             let (metrics, bitmap) = f.rasterize(ch_c, size);
             let gx0 = (pen_x + metrics.xmin as f32).round() as i32;
@@ -296,7 +298,7 @@ fn rasterize_text_r8(
                 let row_off = dy as usize * bw;
                 for bx in 0..metrics.width {
                     let dx = gx0 + bx as i32;
-                    if dx < 0 || dx >= bw as i32 {
+                    if dx < 0 || dx >= max_dx {
                         continue;
                     }
                     let c = bitmap[by * metrics.width + bx];
@@ -394,6 +396,11 @@ struct InkCacheKey {
     is_bare: bool,
     vol_step: u8,
     source_idx: u8,
+    stream_sr_hz: u32,
+    stream_bits: u8,
+    stream_is_float: bool,
+    now_playing_utf8: [u8; 64],
+    now_playing_len: u8,
 }
 
 /// Modular `DisplayProvider` for `HardwareDisplayKind::OelCarPioneerP99Rs`.
@@ -524,6 +531,11 @@ pub struct OelPioneerP99RsController {
     oel_gain: f32,
     vol_step: u8,
     source_idx: u8,
+    stream_sr_hz: u32,
+    stream_bits: u8,
+    stream_is_float: bool,
+    now_playing_utf8: [u8; 64],
+    now_playing_len: u8,
     is_bare: bool,
     // Tune params
     phosphor_core: f32,
@@ -613,6 +625,11 @@ impl OelPioneerP99RsController {
             oel_gain: 1.0,
             vol_step: 50,
             source_idx: 0,
+            stream_sr_hz: 48_000,
+            stream_bits: 24,
+            stream_is_float: false,
+            now_playing_utf8: [0; 64],
+            now_playing_len: 0,
             is_bare: false,
             phosphor_core: 0.42,
             graticule_exc: 0.55,
@@ -657,20 +674,38 @@ impl OelPioneerP99RsController {
         });
     }
 
-    fn rebuild_ink_cpu(&mut self, device: &wgpu::Device, geom: OelPioneerP99RsGeometry) -> i64 {
-        let old_bytes = self.ink_bytes as i64;
-        let tb_w = geom.total_w.max(1);
-        let tb_h = (geom.top_strip_h + geom.bot_strip_h).max(1);
-        if self.top_bot_w != tb_w || self.top_bot_h != tb_h {
-            let (tex, view, bytes) =
-                create_r8_tex(device, "sonora_oel_p99rs_ink_r8", tb_w, tb_h);
-            self.top_bot_tex = tex;
-            self.top_bot_view = view;
-            self.top_bot_w = tb_w;
-            self.top_bot_h = tb_h;
-            self.ink_bytes = bytes;
-            self.rebuild_bg(device);
+    fn format_header_label(&self) -> String {
+        let sr = if self.stream_sr_hz >= 8_000 {
+            self.stream_sr_hz
+        } else {
+            48_000
+        };
+        let bits = if self.stream_bits > 0 {
+            self.stream_bits
+        } else {
+            24
+        };
+        let khz = format!("{:.1} kHz", sr as f64 / 1000.0);
+        if self.now_playing_len > 0 {
+            let n = (self.now_playing_len as usize).min(self.now_playing_utf8.len());
+            if let Ok(raw) = std::str::from_utf8(&self.now_playing_utf8[..n]) {
+                let trimmed = raw.trim();
+                if !trimmed.is_empty() {
+                    let track: String = trimmed.chars().take(26).collect();
+                    return format!("LPCM {bits}-BIT / {khz} \u{00b7} {track}");
+                }
+            }
         }
+        match P99RsSourceKind::from_u8(self.source_idx) {
+            P99RsSourceKind::CdLpcm => format!("MASTER \u{00b7} LPCM {bits}-BIT / {khz}"),
+            P99RsSourceKind::UsbWav => format!("USB WAV \u{00b7} LPCM {bits}-BIT / {khz}"),
+            P99RsSourceKind::Aux1 => format!("AUX 1 \u{00b7} LPCM {bits}-BIT / {khz}"),
+            P99RsSourceKind::Aux2 => format!("AUX 2 \u{00b7} LPCM {bits}-BIT / {khz}"),
+        }
+    }
+
+    fn rasterize_ink_strips(&mut self) {
+        let geom = self.geom;
         let bw = self.top_bot_w as usize;
         let bh = self.top_bot_h as usize;
         self.top_bot_cpu.resize(bw * bh, 0);
@@ -678,15 +713,16 @@ impl OelPioneerP99RsController {
 
         let font = self.font.as_ref();
         let top_cy = ((geom.top_strip_h as f32 - 3.0) * 0.5).round();
-        let src_kind = P99RsSourceKind::from_u8(self.source_idx);
+        let header_text = self.format_header_label();
 
-        // Top-left master format telemetry header
+        // Top-left master format telemetry header (hard-clipped clear of AUTO TA pill)
+        let title_clip_x1 = (geom.pill_boxes[0][0] - 4.0).floor() as i32;
         let max_title_w = (geom.pill_boxes[0][0] - geom.title_x0 - 6.0).max(60.0);
         rasterize_text_r8(
             &mut self.top_bot_cpu,
             bw,
             bh,
-            src_kind.oel_header(),
+            &header_text,
             font,
             geom.title_x0,
             top_cy,
@@ -694,6 +730,7 @@ impl OelPioneerP99RsController {
             0.22,
             -1,
             Some(max_title_w),
+            Some(title_clip_x1),
         );
 
         // 3 top boxed OEL micro-pills
@@ -715,6 +752,7 @@ impl OelPioneerP99RsController {
                 0.15,
                 0,
                 Some(p_max_w),
+                None,
             );
         }
 
@@ -742,6 +780,7 @@ impl OelPioneerP99RsController {
             0.18,
             1,
             Some(max_vol_w),
+            None,
         );
 
         // Bottom non-overlapping ISO octave anchors (20, 40, 80, 160, 315, 630, 1.25k, 2.5k, 5k, 10k, 20k)
@@ -763,6 +802,7 @@ impl OelPioneerP99RsController {
                 tr,
                 0,
                 Some(max_lbl_w),
+                None,
             );
         }
 
@@ -772,8 +812,30 @@ impl OelPioneerP99RsController {
             is_bare: geom.is_bare,
             vol_step: self.vol_step,
             source_idx: self.source_idx,
+            stream_sr_hz: self.stream_sr_hz,
+            stream_bits: self.stream_bits,
+            stream_is_float: self.stream_is_float,
+            now_playing_utf8: self.now_playing_utf8,
+            now_playing_len: self.now_playing_len,
         });
         self.ink_upload_dirty = true;
+    }
+
+    fn rebuild_ink_cpu(&mut self, device: &wgpu::Device, geom: OelPioneerP99RsGeometry) -> i64 {
+        let old_bytes = self.ink_bytes as i64;
+        let tb_w = geom.total_w.max(1);
+        let tb_h = (geom.top_strip_h + geom.bot_strip_h).max(1);
+        if self.top_bot_w != tb_w || self.top_bot_h != tb_h {
+            let (tex, view, bytes) =
+                create_r8_tex(device, "sonora_oel_p99rs_ink_r8", tb_w, tb_h);
+            self.top_bot_tex = tex;
+            self.top_bot_view = view;
+            self.top_bot_w = tb_w;
+            self.top_bot_h = tb_h;
+            self.ink_bytes = bytes;
+            self.rebuild_bg(device);
+        }
+        self.rasterize_ink_strips();
         self.ink_bytes as i64 - old_bytes
     }
 }
@@ -813,108 +875,26 @@ impl DisplayController for OelPioneerP99RsController {
         snap: &AudioFrameSnapshot,
         dt_sec: f32,
     ) {
+        self.stream_sr_hz = snap.stream_sample_rate_hz;
+        self.stream_bits = snap.stream_bits_per_sample;
+        self.stream_is_float = snap.stream_is_float;
+        self.now_playing_utf8 = snap.now_playing_utf8;
+        self.now_playing_len = snap.now_playing_len;
+
         let want_key = InkCacheKey {
             w: self.geom.total_w,
             h: self.geom.total_h,
             is_bare: self.geom.is_bare,
             vol_step: self.vol_step,
             source_idx: self.source_idx,
+            stream_sr_hz: self.stream_sr_hz,
+            stream_bits: self.stream_bits,
+            stream_is_float: self.stream_is_float,
+            now_playing_utf8: self.now_playing_utf8,
+            now_playing_len: self.now_playing_len,
         };
         if self.ink_key != Some(want_key) {
-            // Re-rasterize top/bottom strip CPU bytes in-place when volume or source changes
-            // (dimensions are already allocated by `ensure_resolution`).
-            let geom = self.geom;
-            let bw = self.top_bot_w as usize;
-            let bh = self.top_bot_h as usize;
-            if self.top_bot_cpu.len() == bw * bh {
-                self.top_bot_cpu.fill(0);
-                let font = self.font.as_ref();
-                let top_cy = ((geom.top_strip_h as f32 - 3.0) * 0.5).round();
-                let src_kind = P99RsSourceKind::from_u8(self.source_idx);
-                let max_title_w = (geom.pill_boxes[0][0] - geom.title_x0 - 6.0).max(60.0);
-                rasterize_text_r8(
-                    &mut self.top_bot_cpu,
-                    bw,
-                    bh,
-                    src_kind.oel_header(),
-                    font,
-                    geom.title_x0,
-                    top_cy,
-                    geom.title_font_px,
-                    0.22,
-                    -1,
-                    Some(max_title_w),
-                );
-                let pill_labels = ["AUTO TA", "4-WAY DSP", "SOURCE DIRECT"];
-                for (i, lbl) in pill_labels.iter().enumerate() {
-                    let pb = geom.pill_boxes[i];
-                    let p_cx = 0.5 * (pb[0] + pb[2]);
-                    let p_cy = 0.5 * (pb[1] + pb[3]);
-                    let p_max_w = ((pb[2] - pb[0]) - 6.0).max(20.0);
-                    rasterize_text_r8(
-                        &mut self.top_bot_cpu,
-                        bw,
-                        bh,
-                        lbl,
-                        font,
-                        p_cx,
-                        p_cy,
-                        geom.pill_font_px,
-                        0.15,
-                        0,
-                        Some(p_max_w),
-                    );
-                }
-                let vol_text = if self.vol_step == 0 {
-                    format!("VOL {:02} / ATT -INF dB", self.vol_step)
-                } else {
-                    let abs_db = (62u8.saturating_sub(self.vol_step)) as f32;
-                    if abs_db < 0.05 {
-                        format!("VOL {:02} / ATT  0.0 dB", self.vol_step)
-                    } else {
-                        format!("VOL {:02} / ATT -{abs_db:.1} dB", self.vol_step)
-                    }
-                };
-                let max_vol_w = (geom.vol_x1 - geom.pill_boxes[2][2] - 8.0).max(60.0);
-                rasterize_text_r8(
-                    &mut self.top_bot_cpu,
-                    bw,
-                    bh,
-                    &vol_text,
-                    font,
-                    geom.vol_x1,
-                    top_cy,
-                    geom.vol_font_px,
-                    0.18,
-                    1,
-                    Some(max_vol_w),
-                );
-                let max_lbl_w = (geom.band_w as f32 * 2.75).max(20.0);
-                for &(bi, lbl) in &P99RS_OCTAVE_ANCHORS {
-                    let raw_cx = geom.plot_x0 as f32 + (bi as f32 + 0.5) * geom.band_w as f32;
-                    let (sz, tr) = fit_font_size(lbl, font, geom.freq_font_px, 0.15, max_lbl_w);
-                    let tw_lbl = measure_text(lbl, font, sz, tr);
-                    let cx = raw_cx.clamp(
-                        tw_lbl * 0.5 + 2.0,
-                        (geom.total_w as f32) - tw_lbl * 0.5 - 2.0,
-                    );
-                    rasterize_text_r8(
-                        &mut self.top_bot_cpu,
-                        bw,
-                        bh,
-                        lbl,
-                        font,
-                        cx,
-                        geom.freq_cy,
-                        sz,
-                        tr,
-                        0,
-                        Some(max_lbl_w),
-                    );
-                }
-                self.ink_key = Some(want_key);
-                self.ink_upload_dirty = true;
-            }
+            self.rasterize_ink_strips();
         }
 
         if self.ink_upload_dirty {
@@ -946,12 +926,28 @@ impl DisplayController for OelPioneerP99RsController {
 
         let mut max_raw = 0.0_f32;
         let mut targets = [0.0_f32; NUM_BANDS];
+        let has_iso31 = controller::snapshot_has_iso31(snap);
+        let punch = fin0(snap.transient_punch).clamp(0.0, 1.0);
         for bi in 0..NUM_BANDS {
-            let fc = P99RS_ISO_31_FREQS_HZ[bi];
-            let l_v = sample_third_octave_lin(&snap.bands_512_l, &snap.cqt_84, fc, bi);
-            let r_v = sample_third_octave_lin(&snap.bands_512_r, &snap.cqt_84, fc, bi);
-            let m_v = sample_third_octave_lin(&snap.bands_512_mid, &snap.cqt_84, fc, bi);
-            let lv = m_v.max(0.5 * (l_v + r_v));
+            let lv = if has_iso31 {
+                let mid_lin = fin0(snap.iso31_mid[bi])
+                    .max(0.5 * (fin0(snap.iso31_l[bi]) + fin0(snap.iso31_r[bi])))
+                    .max(0.0);
+                if mid_lin <= 1.0e-5 {
+                    0.0
+                } else {
+                    let tilt = 1.0 + (bi as f32 / (NUM_BANDS as f32)) * 0.22;
+                    let perc_rta = controller::iso31_lin_to_rta01(snap.percussive_energy_31[bi]);
+                    (controller::iso31_lin_to_rta01(mid_lin) * tilt + 0.12 * perc_rta * punch)
+                        .clamp(0.0, 1.0)
+                }
+            } else {
+                let fc = P99RS_ISO_31_FREQS_HZ[bi];
+                let l_v = sample_third_octave_lin(&snap.bands_512_l, &snap.cqt_84, fc, bi);
+                let r_v = sample_third_octave_lin(&snap.bands_512_r, &snap.cqt_84, fc, bi);
+                let m_v = sample_third_octave_lin(&snap.bands_512_mid, &snap.cqt_84, fc, bi);
+                m_v.max(0.5 * (l_v + r_v))
+            };
             max_raw = max_raw.max(lv);
             targets[bi] = lv;
         }

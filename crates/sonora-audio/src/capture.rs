@@ -473,6 +473,7 @@ impl TestSignalGenerator {
 /// Deterministic, zero-allocation capture worker core combining live SPSC hardware ring drain,
 /// `35 ms` WASAPI idle loopback watchdog, optional test signal generation, gain trim, DSP, and FFT.
 pub struct AudioWorkerCore {
+    capture_sr: u32,
     analyzer_sr: u32,
     decimator: StereoDecimator,
     dsp: DspChain,
@@ -496,10 +497,12 @@ impl AudioWorkerCore {
         let analyzer_sr = StereoDecimator::output_sample_rate(capture_sample_rate);
         let dsp = DspChain::new(analyzer_sr);
         let cmd = dsp.command_handle();
-        let analyzer = AudioAnalyzer::new(analyzer_sr, writer);
+        let mut analyzer = AudioAnalyzer::new(analyzer_sr, writer);
+        analyzer.set_stream_format(capture_sample_rate, 32, true, true);
         let test_gen = TestSignalGenerator::new(analyzer_sr, TestSignalMode::Off);
         (
             Self {
+                capture_sr: capture_sample_rate.max(8_000),
                 analyzer_sr,
                 decimator,
                 dsp,
@@ -513,6 +516,37 @@ impl AudioWorkerCore {
             },
             cmd,
         )
+    }
+
+    pub fn set_stream_format(&mut self, sr_hz: u32, bits: u8, is_float: bool, is_loopback: bool) {
+        self.analyzer
+            .set_stream_format(sr_hz, bits, is_float, is_loopback);
+    }
+
+    pub fn set_now_playing_slot(&mut self, slot: Arc<sonora_core::NowPlayingSlot>) {
+        self.analyzer.set_now_playing_slot(slot);
+    }
+
+    pub fn update_capture_stream_format(
+        &mut self,
+        capture_sr: u32,
+        bits: u8,
+        is_float: bool,
+        is_loopback: bool,
+    ) {
+        let sr = capture_sr.max(8_000);
+        if sr != self.capture_sr {
+            self.capture_sr = sr;
+            self.decimator = StereoDecimator::new(sr);
+            let new_an_sr = StereoDecimator::output_sample_rate(sr);
+            if new_an_sr != self.analyzer_sr {
+                self.analyzer_sr = new_an_sr;
+                self.analyzer.set_sample_rate_hz(new_an_sr);
+                self.test_gen = TestSignalGenerator::new(new_an_sr, TestSignalMode::Off);
+            }
+        }
+        self.analyzer
+            .set_stream_format(sr, bits, is_float, is_loopback);
     }
 
     pub fn analyzer_sample_rate(&self) -> u32 {
@@ -609,19 +643,25 @@ pub struct CaptureTelemetry {
     pub sample_rate: u32,
     pub channels: u16,
     pub format_label: &'static str,
+    pub bits_per_sample: u8,
+    pub is_float: bool,
+    pub is_loopback: bool,
     pub status_note: String,
 }
 
-fn format_label(fmt: SampleFormat) -> &'static str {
+pub(crate) fn sample_format_telemetry(fmt: SampleFormat) -> (&'static str, u8, bool) {
     match fmt {
-        SampleFormat::F32 => "F32",
-        SampleFormat::F64 => "F64",
-        SampleFormat::I16 => "I16",
-        SampleFormat::I32 => "I32",
-        SampleFormat::U16 => "U16",
-        SampleFormat::I8 => "I8",
-        SampleFormat::U8 => "U8",
-        _ => "PCM",
+        SampleFormat::F32 => ("F32", 32, true),
+        SampleFormat::F64 => ("F64", 32, true),
+        SampleFormat::I32 => ("I32", 32, false),
+        SampleFormat::U32 => ("U32", 32, false),
+        SampleFormat::I24 => ("I24", 24, false),
+        SampleFormat::U24 => ("U24", 24, false),
+        SampleFormat::I16 => ("I16", 16, false),
+        SampleFormat::U16 => ("U16", 16, false),
+        SampleFormat::I8 => ("I8", 16, false),
+        SampleFormat::U8 => ("U8", 16, false),
+        _ => ("PCM", 32, false),
     }
 }
 
@@ -664,12 +704,22 @@ fn build_ring_capture_stream(
     }
 }
 
+struct OpenedStreamInfo {
+    stream: Stream,
+    sr: u32,
+    ch: u16,
+    fmt_label: &'static str,
+    bits: u8,
+    is_float: bool,
+    is_loopback: bool,
+}
+
 fn open_source_stream(
     source: &AudioCaptureSource,
     ring: Arc<SpscStereoRingBuffer>,
     last_cb_ns: Arc<AtomicU64>,
     epoch: Instant,
-) -> Result<(Stream, u32, u16, &'static str), AudioIoError> {
+) -> Result<OpenedStreamInfo, AudioIoError> {
     let host = cpal::default_host();
     match source {
         AudioCaptureSource::SystemLoopbackDefault => {
@@ -678,6 +728,7 @@ fn open_source_stream(
                     let sr = cfg.sample_rate();
                     let ch = cfg.channels();
                     let fmt = cfg.sample_format();
+                    let (fmt_label, bits, is_float) = sample_format_telemetry(fmt);
                     let stream_cfg: StreamConfig = cfg.into();
                     // On Windows WASAPI, build_input_stream on an eRender device enables
                     // AUDCLNT_STREAMFLAGS_LOOPBACK automatically in cpal 0.18.
@@ -691,7 +742,15 @@ fn open_source_stream(
                         epoch,
                     ) {
                         stream.play().map_err(|e| AudioIoError::Cpal(e.to_string()))?;
-                        return Ok((stream, sr, ch, format_label(fmt)));
+                        return Ok(OpenedStreamInfo {
+                            stream,
+                            sr,
+                            ch,
+                            fmt_label,
+                            bits,
+                            is_float,
+                            is_loopback: true,
+                        });
                     }
                 }
             }
@@ -702,6 +761,7 @@ fn open_source_stream(
                         let sr = cfg.sample_rate();
                         let ch = cfg.channels();
                         let fmt = cfg.sample_format();
+                        let (fmt_label, bits, is_float) = sample_format_telemetry(fmt);
                         let stream_cfg: StreamConfig = cfg.into();
                         let stream = build_ring_capture_stream(
                             &dev,
@@ -713,7 +773,15 @@ fn open_source_stream(
                             epoch,
                         )?;
                         stream.play().map_err(|e| AudioIoError::Cpal(e.to_string()))?;
-                        return Ok((stream, sr, ch, format_label(fmt)));
+                        return Ok(OpenedStreamInfo {
+                            stream,
+                            sr,
+                            ch,
+                            fmt_label,
+                            bits,
+                            is_float,
+                            is_loopback: false,
+                        });
                     }
                 }
             }
@@ -740,6 +808,7 @@ fn open_source_stream(
                     let sr = cfg.sample_rate();
                     let ch = cfg.channels();
                     let fmt = cfg.sample_format();
+                    let (fmt_label, bits, is_float) = sample_format_telemetry(fmt);
                     let stream_cfg: StreamConfig = cfg.into();
                     let stream = build_ring_capture_stream(
                         &dev,
@@ -751,7 +820,15 @@ fn open_source_stream(
                         epoch,
                     )?;
                     stream.play().map_err(|e| AudioIoError::Cpal(e.to_string()))?;
-                    return Ok((stream, sr, ch, format_label(fmt)));
+                    return Ok(OpenedStreamInfo {
+                        stream,
+                        sr,
+                        ch,
+                        fmt_label,
+                        bits,
+                        is_float,
+                        is_loopback: true,
+                    });
                 }
             }
             Err(AudioIoError::DeviceNotFound(name.clone()))
@@ -766,11 +843,20 @@ fn open_source_stream(
             let sr = cfg.sample_rate();
             let ch = cfg.channels();
             let fmt = cfg.sample_format();
+            let (fmt_label, bits, is_float) = sample_format_telemetry(fmt);
             let stream_cfg: StreamConfig = cfg.into();
             let stream =
                 build_ring_capture_stream(&dev, stream_cfg, fmt, ch as usize, ring, last_cb_ns, epoch)?;
             stream.play().map_err(|e| AudioIoError::Cpal(e.to_string()))?;
-            Ok((stream, sr, ch, format_label(fmt)))
+            Ok(OpenedStreamInfo {
+                stream,
+                sr,
+                ch,
+                fmt_label,
+                bits,
+                is_float,
+                is_loopback: false,
+            })
         }
         AudioCaptureSource::InputDevice { name } => {
             let needle = name.trim().to_ascii_lowercase();
@@ -791,6 +877,7 @@ fn open_source_stream(
                     let sr = cfg.sample_rate();
                     let ch = cfg.channels();
                     let fmt = cfg.sample_format();
+                    let (fmt_label, bits, is_float) = sample_format_telemetry(fmt);
                     let stream_cfg: StreamConfig = cfg.into();
                     let stream = build_ring_capture_stream(
                         &dev,
@@ -802,7 +889,15 @@ fn open_source_stream(
                         epoch,
                     )?;
                     stream.play().map_err(|e| AudioIoError::Cpal(e.to_string()))?;
-                    return Ok((stream, sr, ch, format_label(fmt)));
+                    return Ok(OpenedStreamInfo {
+                        stream,
+                        sr,
+                        ch,
+                        fmt_label,
+                        bits,
+                        is_float,
+                        is_loopback: false,
+                    });
                 }
             }
             Err(AudioIoError::DeviceNotFound(name.clone()))
@@ -819,6 +914,7 @@ pub struct LiveCaptureControl {
     pub stream_active: Arc<AtomicBool>,
     pub callback_stalled: Arc<AtomicBool>,
     pub active_sr: Arc<AtomicU32>,
+    pub now_playing_slot: Arc<sonora_core::NowPlayingSlot>,
 }
 
 pub fn spawn_live_capture_worker(
@@ -849,6 +945,7 @@ pub fn spawn_live_capture_worker(
     let stalled_w = Arc::clone(&callback_stalled);
     let active_sr = Arc::new(AtomicU32::new(48_000));
     let sr_w = Arc::clone(&active_sr);
+    let now_playing_slot = Arc::new(sonora_core::NowPlayingSlot::new());
 
     let initial_sources = enumerate_capture_sources();
     let telemetry = Arc::new(Mutex::new(CaptureTelemetry {
@@ -859,6 +956,9 @@ pub fn spawn_live_capture_worker(
         sample_rate: 48_000,
         channels: 2,
         format_label: "F32",
+        bits_per_sample: 32,
+        is_float: true,
+        is_loopback: true,
         status_note: "Initializing...".into(),
     }));
     let tel_w = Arc::clone(&telemetry);
@@ -869,30 +969,57 @@ pub fn spawn_live_capture_worker(
         Arc::clone(&last_cb_ns),
         epoch,
     );
-    let (mut active_stream, init_sr, init_ch, init_fmt, init_note) = match initial_stream {
-        Ok((s, sr, ch, fmt)) => {
-            active_w.store(true, Ordering::Release);
-            sr_w.store(sr, Ordering::Release);
-            (Some(s), sr, ch, fmt, "Live".to_string())
-        }
-        Err(e) => {
-            active_w.store(false, Ordering::Release);
-            (None, 48_000, 2, "F32", format!("Standby ({e})"))
-        }
-    };
+    let (mut active_stream, init_sr, init_ch, init_fmt, init_bits, init_float, init_loop, init_note) =
+        match initial_stream {
+            Ok(info) => {
+                active_w.store(true, Ordering::Release);
+                sr_w.store(info.sr, Ordering::Release);
+                (
+                    Some(info.stream),
+                    info.sr,
+                    info.ch,
+                    info.fmt_label,
+                    info.bits,
+                    info.is_float,
+                    info.is_loopback,
+                    "Live".to_string(),
+                )
+            }
+            Err(e) => {
+                active_w.store(false, Ordering::Release);
+                (
+                    None,
+                    48_000,
+                    2,
+                    "F32",
+                    32,
+                    true,
+                    matches!(
+                        initial_source,
+                        AudioCaptureSource::SystemLoopbackDefault
+                            | AudioCaptureSource::SystemLoopbackDevice { .. }
+                    ),
+                    format!("Standby ({e})"),
+                )
+            }
+        };
     if let Ok(mut t) = tel_w.lock() {
         t.stream_active = active_stream.is_some();
         t.sample_rate = init_sr;
         t.channels = init_ch;
         t.format_label = init_fmt;
+        t.bits_per_sample = init_bits;
+        t.is_float = init_float;
+        t.is_loopback = init_loop;
         t.status_note = init_note;
     }
 
     let (mut core, dsp_cmd) = AudioWorkerCore::new(init_sr, Arc::clone(&ring), Arc::clone(&last_cb_ns), writer);
+    core.set_stream_format(init_sr, init_bits, init_float, init_loop);
+    core.set_now_playing_slot(Arc::clone(&now_playing_slot));
 
     let worker = thread::spawn(move || {
         let mut last_tick = Instant::now();
-        let mut cur_sr = init_sr;
         let mut empty_buf = [[0.0_f32; 2]; 256];
         while !stop_w.load(Ordering::Acquire) {
             // Drain non-blocking device switch / refresh commands
@@ -914,20 +1041,25 @@ pub fn spawn_live_capture_worker(
                         while ring.pop_frames(&mut empty_buf) > 0 {}
                         last_cb_ns.store(0, Ordering::Release);
                         match open_source_stream(&src, Arc::clone(&ring), Arc::clone(&last_cb_ns), epoch) {
-                            Ok((stream, sr, ch, fmt)) => {
-                                if sr != cur_sr {
-                                    cur_sr = sr;
-                                    core.decimator = StereoDecimator::new(sr);
-                                }
-                                active_stream = Some(stream);
+                            Ok(info) => {
+                                core.update_capture_stream_format(
+                                    info.sr,
+                                    info.bits,
+                                    info.is_float,
+                                    info.is_loopback,
+                                );
+                                active_stream = Some(info.stream);
                                 active_w.store(true, Ordering::Release);
-                                sr_w.store(sr, Ordering::Release);
+                                sr_w.store(info.sr, Ordering::Release);
                                 if let Ok(mut t) = tel_w.lock() {
                                     t.active_source = src;
                                     t.stream_active = true;
-                                    t.sample_rate = sr;
-                                    t.channels = ch;
-                                    t.format_label = fmt;
+                                    t.sample_rate = info.sr;
+                                    t.channels = info.ch;
+                                    t.format_label = info.fmt_label;
+                                    t.bits_per_sample = info.bits;
+                                    t.is_float = info.is_float;
+                                    t.is_loopback = info.is_loopback;
                                     t.status_note = "Live".into();
                                 }
                             }
@@ -970,6 +1102,7 @@ pub fn spawn_live_capture_worker(
         stream_active,
         callback_stalled,
         active_sr,
+        now_playing_slot,
     };
     (dsp_cmd, rx, ctrl, stop_flag, worker)
 }

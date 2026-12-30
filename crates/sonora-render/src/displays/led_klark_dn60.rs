@@ -1037,27 +1037,47 @@ impl DisplayController for LedKlarkDn60Controller {
         let mut max_raw = 0.0_f32;
         let mut overall_sq = 0.0_f32;
         let mut targets = [0.0_f32; DN60_LED_TOTAL_COLS];
+        let has_iso31 = controller::snapshot_has_iso31(snap);
         let spec = &snap.bands_512_mid;
+        let punch = fin0(snap.transient_punch).clamp(0.0, 1.0);
         for bi in 0..DN60_NUM_ISO_BANDS {
             let fc = DN60_ISO_FREQS_HZ[bi];
-            let l_v = sample_third_octave_lin(&snap.bands_512_l, fc, bi);
-            let r_v = sample_third_octave_lin(&snap.bands_512_r, fc, bi);
-            let m_v = sample_third_octave_lin(spec, fc, bi);
-            let mut lin = m_v.max(0.5 * (l_v + r_v));
-            max_raw = max_raw.max(lin);
-            if lin > 5.0e-4 {
+            let (mut lin, gate_thresh, cal_db) = if has_iso31 {
+                let iso_idx = bi + 1;
+                let raw_lin = fin0(snap.iso31_mid[iso_idx])
+                    .max(0.5 * (fin0(snap.iso31_l[iso_idx]) + fin0(snap.iso31_r[iso_idx])))
+                    .max(0.0);
+                let perc_boost = 1.0
+                    + 0.18
+                        * punch
+                        * (fin0(snap.percussive_energy_31[iso_idx]) / (raw_lin + 1.0e-6))
+                            .clamp(0.0, 1.0);
+                let tilt_db = 1.15 * (fc / 1000.0).log2();
+                let tilted = raw_lin * perc_boost * 10.0_f32.powf(tilt_db / 20.0);
+                max_raw = max_raw.max(raw_lin);
+                (tilted, 1.0e-5, 27.5)
+            } else {
+                let l_v = sample_third_octave_lin(&snap.bands_512_l, fc, bi);
+                let r_v = sample_third_octave_lin(&snap.bands_512_r, fc, bi);
+                let m_v = sample_third_octave_lin(spec, fc, bi);
+                let v = m_v.max(0.5 * (l_v + r_v));
+                max_raw = max_raw.max(v);
+                (v, 5.0e-4, DN60_DISPLAY_CAL_DB)
+            };
+            if lin > gate_thresh {
                 if self.a_weighting {
                     lin *= 10.0_f32.powf(iec_a_weighting_db(fc) / 20.0);
                 }
                 overall_sq += lin * lin;
-                let db = 20.0 * lin.max(1.0e-5).log10() + DN60_DISPLAY_CAL_DB + self.ref_offset_db;
+                let db = 20.0 * lin.max(1.0e-6).log10() + cal_db + self.ref_offset_db;
                 targets[bi] = map_db_to_dn60_norm(db, self.res_2db);
             }
         }
         // 31st OVERALL (O/L) wideband power-sum column mapped onto the +10 dB-offset scale
         if overall_sq > 1.0e-6 {
+            let cal_db = if has_iso31 { 27.5 } else { DN60_DISPLAY_CAL_DB };
             let ov_lin = overall_sq.sqrt();
-            let ov_db = 20.0 * ov_lin.max(1.0e-5).log10() + DN60_DISPLAY_CAL_DB + self.ref_offset_db;
+            let ov_db = 20.0 * ov_lin.max(1.0e-6).log10() + cal_db + self.ref_offset_db;
             // Subtract 10 dB to align physically against the right-hand +10 dB-offset scale
             targets[30] = map_db_to_dn60_norm(ov_db - 10.0, self.res_2db);
         }
