@@ -146,6 +146,21 @@ pub trait DisplayController: Send {
         _is_bare_viewport: bool,
     ) {}
 
+    /// Optional front-panel view/illum/preset/dimmer/volume sync for bespoke `car-alpine-cda9887`.
+    #[allow(clippy::too_many_arguments)]
+    fn sync_alpine_cda9887_panel(
+        &mut self,
+        _view_mode: u8,
+        _illum_idx: u8,
+        _imprint_on: bool,
+        _mx_pro_on: bool,
+        _preset_idx: u8,
+        _biolite_gain: f32,
+        _vol_step: u8,
+        _source_idx: u8,
+        _is_bare_viewport: bool,
+    ) {}
+
     /// Instantaneous colored light spill cast onto adjacent hardware chamfers and troughs.
     fn diegetic_bounce(&self) -> DiegeticBounceLight {
         DiegeticBounceLight::default()

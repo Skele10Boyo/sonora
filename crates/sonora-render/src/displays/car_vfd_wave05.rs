@@ -22,11 +22,6 @@ pub const BANDS_11_ALPINE_3347_HZ: [f32; 11] = [
     31.5, 63.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 12_000.0, 16_000.0,
 ];
 
-pub const BANDS_15_BIOLITE_HZ: [f32; 15] = [
-    25.0, 40.0, 63.0, 100.0, 160.0, 250.0, 400.0, 630.0, 1000.0, 1600.0, 2500.0, 4000.0, 6300.0,
-    10_000.0, 16_000.0,
-];
-
 pub const BANDS_14_M8800_HZ: [f32; 14] = [
     31.5, 50.0, 80.0, 125.0, 200.0, 315.0, 500.0, 800.0, 1250.0, 2000.0, 3150.0, 5000.0, 8000.0,
     16_000.0,
@@ -256,7 +251,6 @@ fn sample_band_energy(
 pub struct CarVfdWave05Pipelines {
     bgl: wgpu::BindGroupLayout,
     pipe_alpine_7909: wgpu::ComputePipeline,
-    pipe_cda9887: wgpu::ComputePipeline,
     pipe_cdx_m8800: wgpu::ComputePipeline,
     pipe_xav9500es: wgpu::ComputePipeline,
 }
@@ -320,10 +314,6 @@ impl CarVfdWave05Pipelines {
                 "vfd_car_alpine_7909",
                 include_str!("../shaders/vfd_car_alpine_7909.wgsl"),
             ),
-            pipe_cda9887: make(
-                "oel_car_alpine_cda9887",
-                include_str!("../shaders/oel_car_alpine_cda9887.wgsl"),
-            ),
             pipe_cdx_m8800: make(
                 "vfd_car_sony_cdx_m8800",
                 include_str!("../shaders/vfd_car_sony_cdx_m8800.wgsl"),
@@ -343,9 +333,6 @@ impl CarVfdWave05Pipelines {
         let (width, height, label) = match kind {
             HardwareDisplayKind::VfdCarAlpine7909Stack => {
                 (WAVE05_W_1DIN, WAVE05_H_2DIN, "sonora_vfd_car_alpine_7909")
-            }
-            HardwareDisplayKind::OelCarAlpineCda9887 => {
-                (WAVE05_W_1DIN, WAVE05_H_1DIN, "sonora_oel_car_alpine_cda9887")
             }
             HardwareDisplayKind::VfdCarSonyCdxM8800 => {
                 (WAVE05_W_1DIN, WAVE05_H_1DIN, "sonora_vfd_car_sony_cdx_m8800")
@@ -415,10 +402,7 @@ impl CarVfdWave05Pipelines {
             l_meter: 0.0,
             r_meter: 0.0,
             anim_time_sec: 0.0,
-            tuning: match kind {
-                HardwareDisplayKind::OelCarAlpineCda9887 => [0.35, 0.55, 0.45],
-                _ => [0.38, 0.55, 0.35],
-            },
+            tuning: [0.38, 0.55, 0.35],
             bounce_energy: 0.0,
             silence_sec: 0.0,
             vram_bytes,
@@ -476,7 +460,6 @@ impl CarVfdWave05Pipelines {
         rt.update_uniform(queue, snap, dt_sec);
         let pipe = match rt.kind {
             HardwareDisplayKind::VfdCarAlpine7909Stack => &self.pipe_alpine_7909,
-            HardwareDisplayKind::OelCarAlpineCda9887 => &self.pipe_cda9887,
             HardwareDisplayKind::VfdCarSonyCdxM8800 => &self.pipe_cdx_m8800,
             _ => &self.pipe_xav9500es,
         };
@@ -522,10 +505,7 @@ pub struct CarVfdWave05Runtime {
 
 impl CarVfdWave05Runtime {
     fn is_oel(&self) -> bool {
-        matches!(
-            self.kind,
-            HardwareDisplayKind::OelCarAlpineCda9887 | HardwareDisplayKind::OledCarSonyXav9500Es
-        )
+        matches!(self.kind, HardwareDisplayKind::OledCarSonyXav9500Es)
     }
 
     pub fn apply_preset_params(&mut self, params: &[(&str, PresetParamValue)]) {
@@ -553,7 +533,6 @@ impl CarVfdWave05Runtime {
     pub fn diegetic_bounce(&self) -> DiegeticBounceLight {
         let color = match self.kind {
             HardwareDisplayKind::VfdCarAlpine7909Stack => [0.16, 0.94, 0.56],
-            HardwareDisplayKind::OelCarAlpineCda9887 => [0.22, 0.84, 1.00],
             HardwareDisplayKind::VfdCarSonyCdxM8800 => [0.96, 0.24, 0.20],
             _ => [0.20, 0.86, 1.00],
         };
@@ -601,12 +580,6 @@ impl CarVfdWave05Runtime {
             HardwareDisplayKind::VfdCarAlpine7909Stack => {
                 for (i, &hz) in BANDS_11_ALPINE_3347_HZ.iter().enumerate() {
                     self.eq_nodes_16[i] = (eval_channel_eq_db(state, hz, false) / 12.0).clamp(-1.0, 1.0);
-                }
-            }
-            HardwareDisplayKind::OelCarAlpineCda9887 => {
-                for i in 0..5 {
-                    let b = &state.parametric_eq_l[i];
-                    self.eq_nodes_16[i] = (fin0(b.gain_db) / 12.0).clamp(-1.0, 1.0);
                 }
             }
             HardwareDisplayKind::VfdCarSonyCdxM8800 => {
@@ -679,21 +652,6 @@ impl CarVfdWave05Runtime {
                     self.step_ballistic(i, lv, dt);
                 }
             }
-            HardwareDisplayKind::OelCarAlpineCda9887 => {
-                for (i, &fc) in BANDS_15_BIOLITE_HZ.iter().enumerate() {
-                    let lv = sample_band_energy(
-                        &snap.bands_512_mid,
-                        Some(&snap.cqt_84),
-                        fc,
-                        i,
-                        15,
-                        tr,
-                        0.78,
-                        1.28,
-                    );
-                    self.step_ballistic(i, lv, dt);
-                }
-            }
             HardwareDisplayKind::VfdCarSonyCdxM8800 => {
                 for (i, &fc) in BANDS_14_M8800_HZ.iter().enumerate() {
                     let lv = sample_band_energy(
@@ -734,7 +692,6 @@ impl CarVfdWave05Runtime {
         }
         let n_active = match self.kind {
             HardwareDisplayKind::VfdCarAlpine7909Stack => 11.0,
-            HardwareDisplayKind::OelCarAlpineCda9887 => 15.0,
             HardwareDisplayKind::VfdCarSonyCdxM8800 => 14.0,
             _ => 32.0,
         };

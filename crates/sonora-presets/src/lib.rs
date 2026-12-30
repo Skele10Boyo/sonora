@@ -994,6 +994,26 @@ const PIONEER_P99RS_PARAMS: &[PresetParamDescriptor] = &[
     },
 ];
 
+const CDA9887_VIEW_OPTS: &[&str] = &["24-Band + Cabin", "Imprint 5-Band", "6-Ch PreOut"];
+const CDA9887_ILLUM_OPTS: &[&str] = &["Cobalt Blue", "Emerald + Blue", "Crimson + Blue", "Amber + Red"];
+const ALPINE_CDA9887_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "cda9887_view",
+        label: "BioLite View",
+        kind: PresetParamKind::ChoiceEnum { options: CDA9887_VIEW_OPTS, default_index: 0 },
+    },
+    PresetParamDescriptor {
+        id: "cda9887_illum",
+        label: "Illumination",
+        kind: PresetParamKind::ChoiceEnum { options: CDA9887_ILLUM_OPTS, default_index: 1 },
+    },
+    PresetParamDescriptor {
+        id: "phosphor_core",
+        label: "OLED Core",
+        kind: PresetParamKind::FloatSlider { min: 0.0, max: 1.0, default: 0.45, step: 0.02, unit: "" },
+    },
+];
+
 const ROLLY_PALETTE_OPTS: &[&str] = &["Cold White", "Cyan-Violet", "Warm Gold"];
 const SONY_ROLLY_PARAMS: &[PresetParamDescriptor] = &[
     PresetParamDescriptor {
@@ -1858,8 +1878,8 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
     },
     PresetMetadata {
         id: "car-alpine-cda9887",
-        title: "Alpine CDA-9887 Biolite",
-        subtitle: "1-DIN Gunmetal Pop-Out Rotary · 15-Band Ice-White/Cyan OLED · IMPRINT",
+        title: "Alpine CDA-9887 BioLite",
+        subtitle: "Gunmetal-Titanium 1-DIN \u{00b7} 24-Band BioLite OLED \u{00b7} Imprint MultEQ",
         realm: VisualRealm::CarAudioOel,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::OelCarAlpineCda9887,
@@ -1876,7 +1896,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
             far: 20.0,
         },
         bounds: DECK_BOUNDS,
-        params: COHORT_A_OEL_PARAMS,
+        params: ALPINE_CDA9887_PARAMS,
     },
     PresetMetadata {
         id: "car-sony-cdx-m8800",

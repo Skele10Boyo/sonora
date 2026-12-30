@@ -197,7 +197,6 @@ impl HardwareDisplayKind {
         matches!(
             self,
             Self::VfdCarAlpine7909Stack
-                | Self::OelCarAlpineCda9887
                 | Self::VfdCarSonyCdxM8800
                 | Self::OledCarSonyXav9500Es
         )

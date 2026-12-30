@@ -7328,6 +7328,436 @@ pub fn render_pioneer_p99rs_audit_pngs() -> Result<(), String> {
     Ok(())
 }
 
+/// Renders the 6 mandatory 5K (`5120x1440`) & 1080p visual audit PNGs for `car-alpine-cda9887`
+/// (`Alpine CDA-9887 BioLite`) into `artifacts/alpine_cda9887_audit/`.
+pub fn render_alpine_cda9887_audit_pngs() -> Result<(), String> {
+    let t0 = Instant::now();
+    let out_dir = Path::new("artifacts/alpine_cda9887_audit");
+    std::fs::create_dir_all(out_dir)
+        .map_err(|e| format!("create_dir_all {}: {e}", out_dir.display()))?;
+
+    let preset_idx = PRESET_CATALOG
+        .iter()
+        .position(|p| p.id == "car-alpine-cda9887")
+        .ok_or("missing car-alpine-cda9887 in PRESET_CATALOG")?;
+    let preset = &PRESET_CATALOG[preset_idx];
+
+    let mut renderer = SonoraRenderer::new_headless(
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        Some(Path::new("assets/hdr/studio_softbox_1k.hdr")),
+    )?;
+    renderer.set_quality(QualityProfile::NominalDesktop);
+    renderer.fixed_dt_override = Some(1.0 / 60.0);
+
+    let max_tex_dim = renderer.device.limits().max_texture_dimension_2d;
+    if max_tex_dim < 8192 {
+        return Err(format!(
+            "device max_texture_dimension_2d ({max_tex_dim}) < 8192"
+        ));
+    }
+
+    let mut ui = StudioUiOverlay::new(&renderer.device, &renderer.queue, renderer.output_format());
+
+    let mock_sources = vec![
+        "System Audio (Windows Default Output)".to_string(),
+        "[Loopback] Speakers (Realtek Audio)".to_string(),
+        "[Loopback] Headphones (DAC USB-C)".to_string(),
+    ];
+    let mock_params = vec![
+        ("BioLite View".to_string(), "24-Band + Cabin".to_string(), 0.0),
+        ("Illumination".to_string(), "Emerald + Blue".to_string(), 1.0 / 3.0),
+        ("OLED Core".to_string(), "0.45".to_string(), 0.45),
+    ];
+
+    let cam = TripodOrbitCamera::new(preset.tripod, preset.bounds);
+
+    let render_case = |renderer: &mut SonoraRenderer,
+                           ui: &mut StudioUiOverlay,
+                           w: u32,
+                           h: u32,
+                           dpi: f32,
+                           mode: PresentationMode,
+                           show_dock: bool,
+                           tune_open: bool,
+                           silent_case: bool|
+     -> Result<
+        (
+            Vec<u8>,
+            sonora_render::FrameTelemetry,
+            sonora_render::faceplates::alpine_cda_9887::AlpineCda9887Layout,
+        ),
+        String,
+    > {
+        let eff_mode = preset.effective_presentation_mode(mode);
+        let dummy_tex = renderer.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("audit_cda9887_warmup_target"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: renderer.output_format(),
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let dummy_view = dummy_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+        renderer.unload_preset();
+        renderer.presentation_mode = eff_mode;
+        let bar_op = if show_dock { 1.0 } else { 0.0 };
+        let top_inset = sonora_ui::dock_faceplate_offset_px(dpi, bar_op);
+        renderer.top_bar_inset_px = top_inset;
+        renderer.input_gain_norm = sonora_ui::db_to_gain_norm(0.0);
+        renderer.hovered_fp_knob = -1;
+        renderer.hovered_fp_btn = -1;
+        renderer.set_backdrop_blur_active(show_dock || tune_open);
+        renderer.load_preset(preset)?;
+        renderer.alpine_cda9887_state = sonora_render::AlpineCda9887State::default();
+
+        let (tx, mut rx) = triple_buffer(AudioFrameSnapshot::default());
+        let mut analyzer = AudioAnalyzer::new(SAMPLE_RATE, tx);
+        let mut stereo_buf = vec![[0.0_f32; 2]; 800];
+        let silence_buf = vec![[0.0_f32; 2]; 800];
+        let mut snap = rx.read().clone();
+
+        // Rich multi-band stereo car-audio signal exciting all 24 BioLite RTA bands,
+        // peak-hold caps, and all 5 cabin speakers (FL, FR, RL, RR, SUB) wavefront arcs.
+        let freqs = sonora_render::faceplates::alpine_cda_9887::CDA9887_BIOLITE_24_FREQS_HZ;
+        let mut phase_idx = 0usize;
+        let mut rng_state: u32 = 0xCDA9_8870;
+        let mut lp_l = 0.0_f32;
+        let mut lp_r = 0.0_f32;
+        for frame_i in 0..34usize {
+            let env = if frame_i < 16 {
+                0.94_f32
+            } else if frame_i < 24 {
+                0.72_f32
+            } else {
+                0.58_f32
+            };
+            for f in &mut stereo_buf {
+                let t = phase_idx as f32 / SAMPLE_RATE as f32;
+                let tau = std::f32::consts::TAU;
+                rng_state = rng_state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let n_raw = ((rng_state >> 8) as f32 / 16_777_216.0) * 2.0 - 1.0;
+                lp_l += 0.14 * (n_raw - lp_l);
+                lp_r += 0.14 * (-n_raw * 0.90 - lp_r);
+                let mut l = lp_l * 0.06;
+                let mut r = lp_r * 0.06;
+                for (bi, &hz) in freqs.iter().enumerate() {
+                    let tilt = (680.0 / hz.max(32.0)).powf(0.24);
+                    let hf_roll = if hz > 3200.0 {
+                        (3200.0 / hz).powf(0.26)
+                    } else {
+                        1.0
+                    };
+                    let contour = 0.018 + 0.014 * ((bi as f32 * 0.53 + 0.4).sin().abs());
+                    let crest = if bi % 4 == 0 && frame_i >= 16 { 0.42 } else { 1.0 };
+                    let shape = contour * tilt * hf_roll * crest;
+                    let ph = bi as f32 * 0.37;
+                    l += (tau * hz * t + ph).sin() * shape;
+                    r += (tau * hz * t + ph + 0.58).sin() * shape * 0.94;
+                }
+                l += 0.28 * (tau * 62.0 * t).sin() + 0.18 * (tau * 220.0 * t).sin();
+                r += 0.26 * (tau * 62.0 * t + 0.45).sin() + 0.16 * (tau * 330.0 * t + 0.85).sin();
+                *f = [(l * env).clamp(-0.96, 0.96), (r * env).clamp(-0.96, 0.96)];
+                phase_idx += 1;
+            }
+            analyzer.process_stereo_frames(&stereo_buf);
+            snap = rx.read().clone();
+            let _ = renderer.render_to_view(&dummy_view, w, h, &cam, &snap, |_, _, _, _, _, _| {});
+        }
+
+        if silent_case {
+            for _ in 0..64 {
+                analyzer.process_stereo_frames(&silence_buf);
+                snap = rx.read().clone();
+                let _ = renderer.render_to_view(&dummy_view, w, h, &cam, &snap, |_, _, _, _, _, _| {});
+            }
+            let max_res = max_snapshot_silence_residue(&snap);
+            if max_res >= 1.0e-4 {
+                return Err(format!("cda9887 silent audit: snap residue {max_res:.6} >= 1e-4"));
+            }
+        }
+
+        let (dbfs_l, dbfs_r): (f32, f32) = if silent_case {
+            (-120.0, -120.0)
+        } else {
+            (-4.2, -4.9)
+        };
+        let ui_state = StudioUiState {
+            preset_id: preset.id.into(),
+            preset_index: preset_idx,
+            preset_title: preset.title.into(),
+            preset_realm: preset.realm,
+            presentation_mode: eff_mode,
+            has_physical_faceplate: true,
+            has_bespoke_faceplate: true,
+            top_bar_pinned: show_dock,
+            dpi_scale: dpi,
+            audio_device_label: "System Loopback".into(),
+            audio_sources: mock_sources.clone(),
+            audio_active_source_idx: 0,
+            audio_live_dbfs: dbfs_l.max(dbfs_r),
+            audio_live_dbfs_l: dbfs_l,
+            audio_live_dbfs_r: dbfs_r,
+            audio_live_level_01: if silent_case { 0.0 } else { 0.82 },
+            audio_stream_active: !silent_case,
+            tuning_open: tune_open,
+            test_signal_mode: TestSignalMode::Off,
+            input_gain_db: 0.0,
+            bar_opacity: bar_op,
+            dsp_bypass: true,
+            tuning_params: mock_params.clone(),
+            ..StudioUiState::default()
+        };
+
+        let (rgba, tel) = renderer.render_offscreen_rgba_with_backdrop(
+            w,
+            h,
+            &cam,
+            &snap,
+            |dev, q, enc, view, bd, uw, uh| {
+                if show_dock {
+                    ui.render_with_backdrop(dev, q, enc, view, bd, uw, uh, &ui_state, &snap);
+                }
+            },
+        )?;
+        let layout = sonora_render::faceplates::alpine_cda_9887::AlpineCda9887Layout::compute(
+            w,
+            h,
+            top_inset,
+            eff_mode,
+        );
+        Ok((rgba, tel, layout))
+    };
+
+    // 1. 01_cda9887_faceplate_5k_5120x1440.png
+    let (rgba_5k, tel_5k, l5k) = render_case(
+        &mut renderer,
+        &mut ui,
+        5120,
+        1440,
+        1.0,
+        PresentationMode::FrontFaceplate2D,
+        true,
+        false,
+        false,
+    )?;
+    if tel_5k.internal_res != (5120, 1440) || tel_5k.output_res != (5120, 1440) {
+        return Err(format!("cda9887 5K res mismatch: {:?}", tel_5k.internal_res));
+    }
+    let exp_deck_5k = (l5k.deck_rect[2].round() as u32, l5k.deck_rect[3].round() as u32);
+    let got_silk_5k = renderer.alpine_cda9887_fp.silk_dimensions();
+    if got_silk_5k != exp_deck_5k {
+        return Err(format!(
+            "cda9887 5K silk dimensions mismatch: got={got_silk_5k:?} exp={exp_deck_5k:?}"
+        ));
+    }
+    if tel_5k.resident_vram_bytes > MAX_RESIDENT_VRAM_BYTES {
+        return Err(format!(
+            "cda9887 5K resident VRAM {} > {}",
+            tel_5k.resident_vram_bytes, MAX_RESIDENT_VRAM_BYTES
+        ));
+    }
+    println!(
+        "[PASS] 01 CDA-9887 5K Faceplate: internal={:?} silk={got_silk_5k:?} biolite={}x{} vram={:.1} MB / {:.1} MB",
+        tel_5k.internal_res,
+        l5k.biolite_rect[2].round() as u32,
+        l5k.biolite_rect[3].round() as u32,
+        tel_5k.resident_vram_bytes as f64 / (1024.0 * 1024.0),
+        MAX_RESIDENT_VRAM_BYTES as f64 / (1024.0 * 1024.0),
+    );
+    SonoraRenderer::save_rgba_png(
+        &out_dir.join("01_cda9887_faceplate_5k_5120x1440.png"),
+        5120,
+        1440,
+        &rgba_5k,
+    )?;
+
+    // 3. 03_crop_1to1_5k_cda9887_chicklets_and_knob.png (1000x560 unscaled 1:1 from 5K)
+    // Covers /////ALPINE 5-stripe badge, left satin-silver pod, 2x2 emerald chicklet quad, and pop-out rotary encoder!
+    let mut crop_left = vec![0u8; 1000 * 560 * 4];
+    let lx0 = (l5k.deck_rect[0] - 12.0).round().clamp(0.0, 5120.0 - 1000.0) as u32;
+    let ly0 = (l5k.deck_rect[1] - 8.0).round().clamp(0.0, 1440.0 - 560.0) as u32;
+    copy_crop_1to1(&rgba_5k, 5120, 1440, lx0, ly0, 1000, 560, &mut crop_left, 1000, 560, 0, 0)?;
+    SonoraRenderer::save_rgba_png(
+        &out_dir.join("03_crop_1to1_5k_cda9887_chicklets_and_knob.png"),
+        1000,
+        560,
+        &crop_left,
+    )?;
+
+    // 4. 04_crop_1to1_5k_cda9887_biolite_and_cabin.png (1000x560 unscaled 1:1 from 5K)
+    // Covers CDA-9887 decal, 24-band BioLite RTA, top-down 4-seat cabin wavefronts, and lower 1..6 preset keys!
+    let mut crop_bio = vec![0u8; 1000 * 560 * 4];
+    let bx0 = (l5k.biolite_bezel_rect[0] - 14.0).round().clamp(0.0, 5120.0 - 1000.0) as u32;
+    let by0 = (l5k.deck_rect[1] - 8.0).round().clamp(0.0, 1440.0 - 560.0) as u32;
+    copy_crop_1to1(&rgba_5k, 5120, 1440, bx0, by0, 1000, 560, &mut crop_bio, 1000, 560, 0, 0)?;
+    SonoraRenderer::save_rgba_png(
+        &out_dir.join("04_crop_1to1_5k_cda9887_biolite_and_cabin.png"),
+        1000,
+        560,
+        &crop_bio,
+    )?;
+
+    // 2. 02_cda9887_faceplate_1080p_with_tune.png
+    let (rgba_1080_tune, tel_1080_tune, _) = render_case(
+        &mut renderer,
+        &mut ui,
+        1920,
+        1080,
+        1.0,
+        PresentationMode::FrontFaceplate2D,
+        true,
+        true,
+        false,
+    )?;
+    println!(
+        "[PASS] 02 CDA-9887 1080p + Tune popover: internal={:?} vram={:.1} MB",
+        tel_1080_tune.internal_res,
+        tel_1080_tune.resident_vram_bytes as f64 / (1024.0 * 1024.0),
+    );
+    SonoraRenderer::save_rgba_png(
+        &out_dir.join("02_cda9887_faceplate_1080p_with_tune.png"),
+        1920,
+        1080,
+        &rgba_1080_tune,
+    )?;
+
+    // 5. 05_cda9887_bare_5k_5120x1440.png
+    let (rgba_bare, tel_bare, _) = render_case(
+        &mut renderer,
+        &mut ui,
+        5120,
+        1440,
+        1.0,
+        PresentationMode::BareSpectrum,
+        false,
+        false,
+        false,
+    )?;
+    if renderer.vram.active_preset_bytes > MAX_PRESET_VRAM_BYTES {
+        return Err(format!(
+            "cda9887 5K bare active_preset_bytes {} > {}",
+            renderer.vram.active_preset_bytes, MAX_PRESET_VRAM_BYTES
+        ));
+    }
+    if tel_bare.resident_vram_bytes > MAX_RESIDENT_VRAM_BYTES {
+        return Err(format!(
+            "cda9887 5K bare resident VRAM {} > {}",
+            tel_bare.resident_vram_bytes, MAX_RESIDENT_VRAM_BYTES
+        ));
+    }
+    println!(
+        "[PASS] 05 CDA-9887 5K BareSpectrum: internal={:?} silk={:?} active_vram={:.2} MB / {:.1} MB total_vram={:.1} MB / {:.1} MB",
+        tel_bare.internal_res,
+        renderer.alpine_cda9887_fp.silk_dimensions(),
+        renderer.vram.active_preset_bytes as f64 / (1024.0 * 1024.0),
+        MAX_PRESET_VRAM_BYTES as f64 / (1024.0 * 1024.0),
+        tel_bare.resident_vram_bytes as f64 / (1024.0 * 1024.0),
+        MAX_RESIDENT_VRAM_BYTES as f64 / (1024.0 * 1024.0),
+    );
+    SonoraRenderer::save_rgba_png(
+        &out_dir.join("05_cda9887_bare_5k_5120x1440.png"),
+        5120,
+        1440,
+        &rgba_bare,
+    )?;
+
+    // 6. 06_cda9887_silent_1080p.png (verify 0 lit BioLite white bars/peaks & 0 bright emerald wavefront rings)
+    let (rgba_silent, tel_silent, ls) = render_case(
+        &mut renderer,
+        &mut ui,
+        1920,
+        1080,
+        1.0,
+        PresentationMode::FrontFaceplate2D,
+        true,
+        false,
+        true,
+    )?;
+    let vs_w = ls.biolite_rect[2].round() as u32;
+    let vs_h = ls.biolite_rect[3].round() as u32;
+    let gs = sonora_render::displays::biolite_alpine_cda9887::BioliteAlpineCda9887Geometry::compute(
+        vs_w, vs_h, false,
+    );
+    let mut silent_bar_px = 0usize;
+    let gy0 = ls.biolite_rect[1].round() as usize + gs.plot_y0 as usize + 1;
+    let gy1 = ls.biolite_rect[1].round() as usize + gs.plot_y0 as usize + gs.plot_h as usize - 1;
+    let gx0 = ls.biolite_rect[0].round() as usize + gs.rta_x0_mode0 as usize;
+    let gx1 = gx0 + gs.rta_w_mode0 as usize;
+    for y in gy0..gy1 {
+        for x in gx0..gx1 {
+            let off = (y * 1920 + x) * 4;
+            let r = rgba_silent[off];
+            let g = rgba_silent[off + 1];
+            let b = rgba_silent[off + 2];
+            // Lit diamond-white BioLite bar / peak cap
+            if r > 185 && g > 198 && b > 208 {
+                silent_bar_px += 1;
+            }
+        }
+    }
+    if silent_bar_px > 0 {
+        return Err(format!(
+            "cda9887 silent audit: found {silent_bar_px} lit white BioLite RTA bar/peak pixels (expected 0)"
+        ));
+    }
+    // Check cabin zone outside the tiny driver crosshair reticle for zero bright emerald wavefront rings
+    let cab_x0 = ls.biolite_rect[0].round() as f32 + gs.cabin_x0 as f32;
+    let cab_w = gs.cabin_w as f32;
+    let cab_cx = cab_x0 + cab_w * 0.5;
+    let cab_cy = ls.biolite_rect[1].round() as f32 + gs.plot_y0 as f32 + gs.plot_h as f32 * 0.49;
+    let cw_car = (cab_w * 0.58).min(gs.plot_h as f32 * 0.64);
+    let ch_car = (gs.plot_h as f32 * 0.80).min(cab_w * 0.82);
+    let listen_x = cab_cx - cw_car * 0.20;
+    let listen_y = cab_cy - ch_car * 0.08;
+    let mut silent_wf_px = 0usize;
+    for y in gy0..gy1 {
+        for x in (cab_x0.round() as usize)..((cab_x0 + cab_w).round() as usize) {
+            if ((x as f32 - listen_x).abs() < cw_car * 0.11)
+                && ((y as f32 - listen_y).abs() < cw_car * 0.11)
+            {
+                continue;
+            }
+            let off = (y * 1920 + x) * 4;
+            let r = rgba_silent[off];
+            let g = rgba_silent[off + 1];
+            let b = rgba_silent[off + 2];
+            if g > 140 && g > r.saturating_add(55) && g > b.saturating_add(25) {
+                silent_wf_px += 1;
+            }
+        }
+    }
+    if silent_wf_px > 0 {
+        return Err(format!(
+            "cda9887 silent audit: found {silent_wf_px} lit emerald wavefront pixels in cabin diagram (expected 0)"
+        ));
+    }
+    println!(
+        "[PASS] 06 CDA-9887 1080p Silent Zero-Stop: internal={:?} vram={:.1} MB silent_bar_px=0 silent_wf_px=0",
+        tel_silent.internal_res,
+        tel_silent.resident_vram_bytes as f64 / (1024.0 * 1024.0),
+    );
+    SonoraRenderer::save_rgba_png(
+        &out_dir.join("06_cda9887_silent_1080p.png"),
+        1920,
+        1080,
+        &rgba_silent,
+    )?;
+
+    println!(
+        "[PASS] Alpine CDA-9887 6x audit renders completed in {:.2}s",
+        t0.elapsed().as_secs_f64()
+    );
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

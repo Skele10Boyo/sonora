@@ -1009,6 +1009,14 @@ impl ApplicationHandler for SonoraWinitApp {
                                 0.65,
                             );
                         }
+                    } else if st.renderer.is_active_alpine_cda9887() {
+                        if k_idx == 0 {
+                            st.renderer.alpine_cda9887_state.set_vol_norm(next_v);
+                            st.ui_state.trigger_status_flash(
+                                st.renderer.alpine_cda9887_state.format_vol_readout(),
+                                0.65,
+                            );
+                        }
                     } else if k_idx < 3 {
                         let mut arr = st.current_window_custom_params();
                         arr[k_idx] = next_v;
@@ -1464,6 +1472,14 @@ impl ApplicationHandler for SonoraWinitApp {
                                                     0.8,
                                                 );
                                             }
+                                        } else if st.renderer.is_active_alpine_cda9887() {
+                                            if k_idx == 0 {
+                                                st.renderer.alpine_cda9887_state.set_vol_norm(24.0 / 35.0);
+                                                st.ui_state.trigger_status_flash(
+                                                    st.renderer.alpine_cda9887_state.format_vol_readout(),
+                                                    0.8,
+                                                );
+                                            }
                                         } else if k_idx < 3 {
                                             let p = &PRESET_CATALOG[st.preset_index % PRESET_CATALOG.len()];
                                             if let Some(desc) = p.params.get(k_idx) {
@@ -1496,6 +1512,8 @@ impl ApplicationHandler for SonoraWinitApp {
                                                 );
                                                 st.renderer.pioneer_p99rs_state.multi_norm
                                             }
+                                        } else if st.renderer.is_active_alpine_cda9887() {
+                                            st.renderer.alpine_cda9887_state.vol_norm
                                         } else if k_idx < 3 {
                                             st.current_window_custom_params()[k_idx]
                                         } else {
@@ -1977,6 +1995,102 @@ impl ApplicationHandler for SonoraWinitApp {
                                         FaceplateButtonCommand::PressP99RsEject => {
                                             st.ui_state.trigger_status_flash(
                                                 "EJECT — NO DISC (LPCM REFERENCE)",
+                                                0.9,
+                                            );
+                                        }
+                                        FaceplateButtonCommand::CycleCda9887Source => {
+                                            let src = st.renderer.alpine_cda9887_state.cycle_source();
+                                            st.ui_state.trigger_status_flash(
+                                                format!("SOURCE: {}", src.label()),
+                                                0.9,
+                                            );
+                                        }
+                                        FaceplateButtonCommand::PressCda9887Band => {
+                                            st.renderer.alpine_cda9887_state.press_band();
+                                            let p = &PRESET_CATALOG[st.preset_index % PRESET_CATALOG.len()];
+                                            if let Some(slot) = st
+                                                .active_param_values
+                                                .iter_mut()
+                                                .find(|(k, _)| *k == "cda9887_view")
+                                            {
+                                                slot.1 = sonora_core::PresetParamValue::Choice(0);
+                                            }
+                                            st.ui_state.tuning_params =
+                                                format_window_params(p, &st.active_param_values);
+                                            st.ui_state.trigger_status_flash(
+                                                "BAND: 24-BAND RTA + CABIN",
+                                                0.9,
+                                            );
+                                        }
+                                        FaceplateButtonCommand::ToggleCda9887Imprint => {
+                                            let on = st.renderer.alpine_cda9887_state.toggle_imprint();
+                                            st.ui_state.trigger_status_flash(
+                                                if on { "IMPRINT MultEQ ON" } else { "IMPRINT MultEQ OFF" },
+                                                0.9,
+                                            );
+                                        }
+                                        FaceplateButtonCommand::CycleCda9887Illum => {
+                                            let pal = st.renderer.alpine_cda9887_state.cycle_illum();
+                                            let idx = pal.as_u8() as usize;
+                                            let p = &PRESET_CATALOG[st.preset_index % PRESET_CATALOG.len()];
+                                            if let Some(slot) = st
+                                                .active_param_values
+                                                .iter_mut()
+                                                .find(|(k, _)| *k == "cda9887_illum")
+                                            {
+                                                slot.1 = sonora_core::PresetParamValue::Choice(idx);
+                                            }
+                                            st.ui_state.tuning_params =
+                                                format_window_params(p, &st.active_param_values);
+                                            st.ui_state.trigger_status_flash(
+                                                format!("ILLUM: {}", pal.label()),
+                                                0.9,
+                                            );
+                                        }
+                                        FaceplateButtonCommand::SelectCda9887Preset(pi) => {
+                                            let sel = st.renderer.alpine_cda9887_state.select_preset(pi);
+                                            let name = sonora_render::faceplates::alpine_cda_9887::CDA9887_PRESET_NAMES
+                                                [sel.min(5) as usize];
+                                            st.ui_state.trigger_status_flash(
+                                                format!("PEQ {}: {} (VISUAL CURVE)", sel + 1, name),
+                                                0.9,
+                                            );
+                                        }
+                                        FaceplateButtonCommand::CycleCda9887View => {
+                                            let vm = st.renderer.alpine_cda9887_state.cycle_view();
+                                            let idx = vm.as_u8() as usize;
+                                            let p = &PRESET_CATALOG[st.preset_index % PRESET_CATALOG.len()];
+                                            if let Some(slot) = st
+                                                .active_param_values
+                                                .iter_mut()
+                                                .find(|(k, _)| *k == "cda9887_view")
+                                            {
+                                                slot.1 = sonora_core::PresetParamValue::Choice(idx);
+                                            }
+                                            st.ui_state.tuning_params =
+                                                format_window_params(p, &st.active_param_values);
+                                            st.ui_state.trigger_status_flash(
+                                                format!("BIOLITE: {}", vm.label()),
+                                                0.9,
+                                            );
+                                        }
+                                        FaceplateButtonCommand::ToggleCda9887Mx => {
+                                            let on = st.renderer.alpine_cda9887_state.toggle_mx_pro();
+                                            st.ui_state.trigger_status_flash(
+                                                if on { "MX PRO ON" } else { "MX PRO OFF" },
+                                                0.9,
+                                            );
+                                        }
+                                        FaceplateButtonCommand::CycleCda9887Dimmer => {
+                                            let d = st.renderer.alpine_cda9887_state.cycle_dimmer();
+                                            st.ui_state.trigger_status_flash(
+                                                format!("DIMMER: {}", d.label()),
+                                                0.9,
+                                            );
+                                        }
+                                        FaceplateButtonCommand::PressCda9887Eject => {
+                                            st.ui_state.trigger_status_flash(
+                                                "EJECT — NO DISC (24-BIT DAC DRY)",
                                                 0.9,
                                             );
                                         }

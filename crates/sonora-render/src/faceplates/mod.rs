@@ -1,3 +1,4 @@
+pub mod alpine_cda_9887;
 pub mod decal;
 pub mod klark_dn60;
 pub mod pioneer_p99rs;
@@ -26,6 +27,7 @@ pub fn has_bespoke_faceplate_2d(preset_id: &str) -> bool {
             | "sansui-se9-servo"
             | "klark-dn60-rt60"
             | "car-pioneer-p99rs"
+            | "car-alpine-cda9887"
     )
 }
 
@@ -92,4 +94,13 @@ pub enum FaceplateButtonCommand {
     ToggleP99RsAutoTa,
     PressP99RsBandEsc,
     PressP99RsEject,
+    CycleCda9887Source,
+    PressCda9887Band,
+    ToggleCda9887Imprint,
+    CycleCda9887Illum,
+    SelectCda9887Preset(u8),
+    CycleCda9887View,
+    ToggleCda9887Mx,
+    CycleCda9887Dimmer,
+    PressCda9887Eject,
 }

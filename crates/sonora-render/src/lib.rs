@@ -21,6 +21,10 @@ pub use faceplate_2d::{
     family_to_id, finish_to_id, Faceplate2dCompositor, Faceplate2dLayout, Faceplate2dUniform,
 };
 pub use faceplates::{
+    alpine_cda_9887::{
+        AlpineCda9887Faceplate, AlpineCda9887Layout, AlpineCda9887State, AlpineCda9887Uniform,
+        Cda9887DimmerStep, Cda9887IllumPalette, Cda9887SourceKind, Cda9887ViewMode,
+    },
     create_decal_trilinear_sampler, has_bespoke_faceplate_2d,
     klark_dn60::{
         Dn60DetectorMode, Dn60InputMode, Dn60MemoryOutcome, Dn60ResponseMode, KlarkDn60Faceplate,
@@ -47,6 +51,7 @@ pub use faceplates::{
     DecalCpuMipChain, DecalTexture, FaceplateButtonCommand, SonySharedBrandDecals,
 };
 pub use displays::{
+    BioliteAlpineCda9887Controller, BioliteAlpineCda9887Provider, BioliteAlpineCda9887Uniform,
     CarVfdWave03Pipelines, CarVfdWave03Runtime, CarVfdWave05Pipelines, CarVfdWave05Runtime,
     CarVfdWave06Pipelines, CarVfdWave06Runtime, CarVfdWave07Pipelines, CarVfdWave07Runtime,
     CarVfdWave08Pipelines, CarVfdWave08Runtime, CarWave03VfdUniform, CarWave05VfdUniform,

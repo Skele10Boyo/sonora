@@ -1,3 +1,4 @@
+pub mod biolite_alpine_cda9887;
 pub mod car_oel_wave04;
 pub mod car_vfd_wave03;
 pub mod car_vfd_wave05;
@@ -25,6 +26,9 @@ pub mod vu_ta_n77es;
 pub mod wave21_voxel_pcb;
 pub mod wave22_caustic_nature;
 
+pub use biolite_alpine_cda9887::{
+    BioliteAlpineCda9887Controller, BioliteAlpineCda9887Provider, BioliteAlpineCda9887Uniform,
+};
 pub use car_oel_wave04::{CarOelWave04Pipelines, CarOelWave04Runtime, CarWave04OelUniform};
 pub use led_klark_dn60::{LedKlarkDn60Controller, LedKlarkDn60Provider, LedKlarkDn60Uniform};
 pub use oel_pioneer_p99rs::{OelPioneerP99RsController, OelPioneerP99RsProvider, OelPioneerP99RsUniform};
@@ -838,6 +842,17 @@ mod tests {
         ),
     ];
 
+    const PASS8_ALPINE_CDA9887_SHADERS: [(&str, &str); 2] = [
+        (
+            "biolite_alpine_cda9887.wgsl",
+            include_str!("../shaders/biolite_alpine_cda9887.wgsl"),
+        ),
+        (
+            "faceplate_alpine_cda_9887.wgsl",
+            include_str!("../shaders/faceplate_alpine_cda_9887.wgsl"),
+        ),
+    ];
+
     #[test]
     fn wave22_wgsl_has_zero_reserved_word_bindings() {
         assert_no_reserved_word_bindings(&WAVE22_SHADERS);
@@ -866,5 +881,10 @@ mod tests {
     #[test]
     fn pass7_pioneer_p99rs_wgsl_has_zero_reserved_word_bindings() {
         assert_no_reserved_word_bindings(&PASS7_PIONEER_P99RS_SHADERS);
+    }
+
+    #[test]
+    fn pass8_alpine_cda9887_wgsl_has_zero_reserved_word_bindings() {
+        assert_no_reserved_word_bindings(&PASS8_ALPINE_CDA9887_SHADERS);
     }
 }

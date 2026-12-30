@@ -200,7 +200,7 @@ pub fn preset_wave_tag(index: usize) -> &'static str {
         "W03"
     } else if dk.is_wave04_car_oel() || dk == HardwareDisplayKind::OelCarPioneerP99Rs {
         "W04"
-    } else if dk.is_wave05_car_vfd() {
+    } else if dk.is_wave05_car_vfd() || dk == HardwareDisplayKind::OelCarAlpineCda9887 {
         "W05"
     } else if dk.is_wave06_car_vfd() {
         "W06"
@@ -2132,7 +2132,7 @@ mod tests {
     }
 
     #[test]
-    fn bespoke_faceplate_pill_unlocks_only_seven_bespoke_units() {
+    fn bespoke_faceplate_pill_unlocks_only_eight_bespoke_units() {
         let unlocked: Vec<&str> = PRESET_CATALOG
             .iter()
             .filter(|p| sonora_render::has_bespoke_faceplate_2d(p.id))
@@ -2144,6 +2144,7 @@ mod tests {
                 "hw-ta-e2000",
                 "hw-seq-711",
                 "car-pioneer-p99rs",
+                "car-alpine-cda9887",
                 "sansui-se9-servo",
                 "technics-sh8066-touch",
                 "klark-dn60-rt60",

@@ -16,13 +16,15 @@ use crate::displays::{
     MasteringWave09Pipelines, MasteringWave09Runtime, MasteringWave10Pipelines,
     MasteringWave10Runtime, NdspWave15Provider, RtaWave11Provider, RtaWave12Provider,
     ScopesWave13Provider, ScopesWave14Provider, SonyVfdWave01Pipelines, SonyVfdWave01Runtime,
-    SonyVfdWave02Pipelines, SonyVfdWave02Runtime, LedKlarkDn60Provider, OelPioneerP99RsProvider,
+    SonyVfdWave02Pipelines, SonyVfdWave02Runtime, BioliteAlpineCda9887Provider, LedKlarkDn60Provider,
+    OelPioneerP99RsProvider,
     VfdSe9Provider, VfdSeq711Provider, VfdSh8066Provider, VuTaN77EsProvider, Wave16FlagshipProvider,
 };
 use crate::faceplate_2d::{
     family_to_id, finish_to_id, Faceplate2dCompositor, Faceplate2dLayout, Faceplate2dUniform,
 };
 use crate::faceplates::{
+    alpine_cda_9887::{AlpineCda9887Faceplate, AlpineCda9887Layout, AlpineCda9887State},
     klark_dn60::{KlarkDn60Faceplate, KlarkDn60Layout, KlarkDn60State},
     pioneer_p99rs::{PioneerP99RsFaceplate, PioneerP99RsLayout, PioneerP99RsState},
     sansui_se_9::{SansuiSe9Faceplate, SansuiSe9Layout, SansuiSe9State},
@@ -89,6 +91,8 @@ pub struct SonoraRenderer {
     pub klark_dn60_state: KlarkDn60State,
     pub pioneer_p99rs_fp: PioneerP99RsFaceplate,
     pub pioneer_p99rs_state: PioneerP99RsState,
+    pub alpine_cda9887_fp: AlpineCda9887Faceplate,
+    pub alpine_cda9887_state: AlpineCda9887State,
     pub active_preset_meta: Option<PresetMetadata>,
     pub presentation_mode: PresentationMode,
     pub top_bar_inset_px: f32,
@@ -202,6 +206,7 @@ impl SonoraRenderer {
         controller_registry.register(VfdSe9Provider::new(&device, &audio_group0));
         controller_registry.register(LedKlarkDn60Provider::new(&device, &audio_group0));
         controller_registry.register(OelPioneerP99RsProvider::new(&device, &audio_group0));
+        controller_registry.register(BioliteAlpineCda9887Provider::new(&device, &audio_group0));
         let faceplate_2d = Faceplate2dCompositor::new(&device, &audio_group0);
         let shared_sony_decals = SonySharedBrandDecals::new(&device, &queue);
         let sony_ta_e2000_fp =
@@ -214,6 +219,7 @@ impl SonoraRenderer {
         let sansui_se_9_fp = SansuiSe9Faceplate::new(&device, &queue);
         let klark_dn60_fp = KlarkDn60Faceplate::new(&device, &queue);
         let pioneer_p99rs_fp = PioneerP99RsFaceplate::new(&device, &queue);
+        let alpine_cda9887_fp = AlpineCda9887Faceplate::new(&device, &queue);
         let pbr = PbrSharedPipeline::new(&device, &audio_group0, &ibl);
         let sanctuary_pipe = SanctuaryPipeline::new(&device, &audio_group0, &pbr);
         let wangan_pipe = WanganPipeline::new(&device, &audio_group0, &pbr);
@@ -258,6 +264,8 @@ impl SonoraRenderer {
             klark_dn60_state: KlarkDn60State::default(),
             pioneer_p99rs_fp,
             pioneer_p99rs_state: PioneerP99RsState::default(),
+            alpine_cda9887_fp,
+            alpine_cda9887_state: AlpineCda9887State::default(),
             active_preset_meta: None,
             presentation_mode: PresentationMode::BareSpectrum,
             top_bar_inset_px: 0.0,
@@ -367,6 +375,13 @@ impl SonoraRenderer {
             || self.active_display == HardwareDisplayKind::OelCarPioneerP99Rs
     }
 
+    pub fn is_active_alpine_cda9887(&self) -> bool {
+        self.active_preset_meta
+            .as_ref()
+            .is_some_and(|m| m.id == "car-alpine-cda9887")
+            || self.active_display == HardwareDisplayKind::OelCarAlpineCda9887
+    }
+
     pub fn current_display_target_size(&self, w: u32, h: u32) -> (u32, u32) {
         if self.is_active_ta_n77() {
             SonyTaN77EsLayout::compute(w, h, self.top_bar_inset_px, self.effective_presentation_mode())
@@ -385,6 +400,9 @@ impl SonoraRenderer {
                 .display_target_size()
         } else if self.is_active_pioneer_p99rs() {
             PioneerP99RsLayout::compute(w, h, self.top_bar_inset_px, self.effective_presentation_mode())
+                .display_target_size()
+        } else if self.is_active_alpine_cda9887() {
+            AlpineCda9887Layout::compute(w, h, self.top_bar_inset_px, self.effective_presentation_mode())
                 .display_target_size()
         } else if self.is_active_ta_e2000() {
             SonyTaE2000Layout::compute(w, h, self.top_bar_inset_px, self.effective_presentation_mode())
@@ -412,6 +430,9 @@ impl SonoraRenderer {
                 .hit_test_knob(px, py)
         } else if self.is_active_pioneer_p99rs() {
             PioneerP99RsLayout::compute(w, h, self.top_bar_inset_px, self.effective_presentation_mode())
+                .hit_test_knob(px, py)
+        } else if self.is_active_alpine_cda9887() {
+            AlpineCda9887Layout::compute(w, h, self.top_bar_inset_px, self.effective_presentation_mode())
                 .hit_test_knob(px, py)
         } else if self.is_active_ta_e2000() {
             SonyTaE2000Layout::compute(w, h, self.top_bar_inset_px, self.effective_presentation_mode())
@@ -484,6 +505,9 @@ impl SonoraRenderer {
                 .hit_test_button(px, py)
         } else if self.is_active_pioneer_p99rs() {
             PioneerP99RsLayout::compute(w, h, self.top_bar_inset_px, self.effective_presentation_mode())
+                .hit_test_button(px, py)
+        } else if self.is_active_alpine_cda9887() {
+            AlpineCda9887Layout::compute(w, h, self.top_bar_inset_px, self.effective_presentation_mode())
                 .hit_test_button(px, py)
         } else if self.is_active_ta_e2000() {
             SonyTaE2000Layout::compute(w, h, self.top_bar_inset_px, self.effective_presentation_mode())
@@ -605,6 +629,8 @@ impl SonoraRenderer {
             self.klark_dn60_state = KlarkDn60State::default();
         } else if preset.id == "car-pioneer-p99rs" {
             self.pioneer_p99rs_state = PioneerP99RsState::default();
+        } else if preset.id == "car-alpine-cda9887" {
+            self.alpine_cda9887_state = AlpineCda9887State::default();
         }
         if preset.display_kind == HardwareDisplayKind::MiniMetersQuad {
             let mut mm = self.minimeters_pipe.create_runtime(&self.device);
@@ -850,6 +876,7 @@ impl SonoraRenderer {
         self.hovered_fp_fader = -1;
         let _ = self.klark_dn60_fp.release_silkscreen(&self.device);
         let _ = self.pioneer_p99rs_fp.release_silkscreen(&self.device);
+        let _ = self.alpine_cda9887_fp.release_silkscreen(&self.device);
         self.displays.reset_state();
         let disp_delta = self.displays.reset_default_resolutions(&self.device);
         self.vram.shared_bytes = (self.vram.shared_bytes as i64 + disp_delta).max(0) as u64;
@@ -891,6 +918,9 @@ impl SonoraRenderer {
         }
         if self.is_active_pioneer_p99rs() {
             self.pioneer_p99rs_state.apply_tune_params(params);
+        }
+        if self.is_active_alpine_cda9887() {
+            self.alpine_cda9887_state.apply_tune_params(params);
         }
         if let Some(ref mut ctrl) = self.active_controller {
             ctrl.apply_preset_params(params);
@@ -1224,6 +1254,7 @@ impl SonoraRenderer {
         let is_se_9 = self.is_active_se_9();
         let is_klark_dn60 = self.is_active_klark_dn60();
         let is_p99rs = self.is_active_pioneer_p99rs();
+        let is_cda9887 = self.is_active_alpine_cda9887();
         if is_2d_mode && is_se_9 {
             let _ = self.se_9_state.step_servo(dt);
         }
@@ -1269,6 +1300,14 @@ impl SonoraRenderer {
         let p99_oel_gain = self.pioneer_p99rs_state.dimmer.oel_gain();
         let p99_vol_step = self.pioneer_p99rs_state.vol_step();
         let p99_source_idx = self.pioneer_p99rs_state.source.as_u8();
+        let cda_view_mode = self.alpine_cda9887_state.view_mode.as_u8();
+        let cda_illum_idx = self.alpine_cda9887_state.illum.as_u8();
+        let cda_imprint_on = self.alpine_cda9887_state.imprint_on;
+        let cda_mx_pro_on = self.alpine_cda9887_state.mx_pro_on;
+        let cda_preset_idx = self.alpine_cda9887_state.preset_idx;
+        let cda_biolite_gain = self.alpine_cda9887_state.dimmer.biolite_gain();
+        let cda_vol_step = self.alpine_cda9887_state.vol_step();
+        let cda_source_idx = self.alpine_cda9887_state.source.as_u8();
         let fp_layout = self.current_faceplate_layout(iw, ih);
         let (disp_w, disp_h) = self.current_display_target_size(iw, ih);
         if is_2d_mode {
@@ -1337,6 +1376,18 @@ impl SonoraRenderer {
                         p99_oel_gain,
                         p99_vol_step,
                         p99_source_idx,
+                        is_bare_vp,
+                    );
+                } else if is_cda9887 {
+                    ctrl.sync_alpine_cda9887_panel(
+                        cda_view_mode,
+                        cda_illum_idx,
+                        cda_imprint_on,
+                        cda_mx_pro_on,
+                        cda_preset_idx,
+                        cda_biolite_gain,
+                        cda_vol_step,
+                        cda_source_idx,
                         is_bare_vp,
                     );
                 }
@@ -1499,6 +1550,23 @@ impl SonoraRenderer {
             self.vram.active_preset_bytes =
                 (self.vram.active_preset_bytes as i64 + sd).max(0) as u64;
         }
+        if is_2d_mode && is_cda9887 {
+            let cda_layout = AlpineCda9887Layout::compute(
+                iw,
+                ih,
+                self.top_bar_inset_px,
+                self.effective_presentation_mode(),
+            );
+            let sd = self
+                .alpine_cda9887_fp
+                .ensure_deck_silkscreen(&self.device, &self.queue, &cda_layout);
+            self.vram.active_preset_bytes =
+                (self.vram.active_preset_bytes as i64 + sd).max(0) as u64;
+        } else {
+            let sd = self.alpine_cda9887_fp.release_silkscreen(&self.device);
+            self.vram.active_preset_bytes =
+                (self.vram.active_preset_bytes as i64 + sd).max(0) as u64;
+        }
 
         // 1a. Modular Wave 11+ DisplayController dispatch (stages 3D articulation + bounce spill)
         if let Some(ref mut ctrl) = self.active_controller {
@@ -1589,7 +1657,6 @@ impl SonoraRenderer {
                     }
                 }
                 HardwareDisplayKind::VfdCarAlpine7909Stack
-                | HardwareDisplayKind::OelCarAlpineCda9887
                 | HardwareDisplayKind::VfdCarSonyCdxM8800
                 | HardwareDisplayKind::OledCarSonyXav9500Es => {
                     if let Some(ref mut wv5_rt) = self.wave05_car_rt {
@@ -2021,6 +2088,33 @@ impl SonoraRenderer {
                     &targets.hdr_raw_view,
                     p99_disp_view,
                     &p99_u,
+                );
+            } else if self.is_active_alpine_cda9887() {
+                let cda_disp_view = self
+                    .active_controller
+                    .as_ref()
+                    .map(|c| c.display_view())
+                    .unwrap_or_else(|| self.faceplate_2d.fallback_view());
+                let cda_layout = AlpineCda9887Layout::compute(
+                    iw,
+                    ih,
+                    self.top_bar_inset_px,
+                    self.effective_presentation_mode(),
+                );
+                let cda_u = self.alpine_cda9887_fp.build_uniform(
+                    &cda_layout,
+                    &self.alpine_cda9887_state,
+                    snap.macro_envelope,
+                    self.hovered_fp_btn,
+                    self.hovered_fp_knob,
+                );
+                self.alpine_cda9887_fp.draw(
+                    &self.device,
+                    &self.queue,
+                    &mut enc,
+                    &targets.hdr_raw_view,
+                    cda_disp_view,
+                    &cda_u,
                 );
             } else {
                 let (family, finish, accent) = match self.active_preset_meta.as_ref() {

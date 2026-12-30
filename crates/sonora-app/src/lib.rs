@@ -991,6 +991,7 @@ mod tests {
                 "hw-ta-e2000"
                     | "hw-seq-711"
                     | "car-pioneer-p99rs"
+                    | "car-alpine-cda9887"
                     | "sansui-se9-servo"
                     | "technics-sh8066-touch"
                     | "klark-dn60-rt60"
