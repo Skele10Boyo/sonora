@@ -1,19 +1,23 @@
 use bytemuck::{Pod, Zeroable};
 use sonora_core::{DspChainState, PresentationMode, SoundfieldVenue};
 
+use crate::faceplates::decal::{create_decal_trilinear_sampler, DecalTexture};
 use crate::faceplates::FaceplateButtonCommand;
 
 pub const E2000_DECK_REF_W: f32 = 1120.0;
 pub const E2000_DECK_REF_H: f32 = 462.0;
 
-pub const E2000_EMBLEM_W: u32 = 864;
-pub const E2000_EMBLEM_H: u32 = 160;
-const EMBLEM_SS: u32 = 4;
+// Native pixel aspect ratios of the 4 Nano-Banana 2K transparent RGBA header decals.
+pub const SONY_WORDMARK_AR: f32 = 1537.0 / 304.0;
+pub const SONY_ES_INGOT_AR: f32 = 667.0 / 418.0;
+pub const SONY_SERIES2000_AR: f32 = 967.0 / 159.0;
+pub const SONY_MODEL_SILK_AR: f32 = 1313.0 / 139.0;
 
 pub const E2000_SILK_W: u32 = 1024;
 pub const E2000_SILK_SLOT_H: u32 = 48;
-pub const E2000_SILK_SLOTS: usize = 28;
-pub const E2000_SILK_H: u32 = 1536;
+/// Control-only silkscreen slots: `0..6` knobs/phones labels + `6..24` tactile buttons.
+pub const E2000_SILK_SLOTS: usize = 24;
+pub const E2000_SILK_H: u32 = 1280;
 
 pub const E2000_SOURCES: [&str; 9] = [
     "VIDEO 1", "VIDEO 2", "OPTICAL", "COAX", "TUNER", "PHONO", "CD", "DAT", "TAPE",
@@ -89,9 +93,11 @@ pub struct SonyTaE2000Layout {
     pub header_rule_y: f32,
     pub vfd_rect: [f32; 4],
     pub bay_rect: [f32; 4],
+    /// Native aspect-ratio decal rects `[x, y, w, h]`.
     pub sony_emblem_rect: [f32; 4],
     pub es_badge_rect: [f32; 4],
     pub series_badge_rect: [f32; 4],
+    pub model_decal_rect: [f32; 4],
     pub phones_jack: [f32; 4],
     /// `[0] = SPACE MIX`, `[1] = ROOM SIZE`, `[2] = MASTER ATTENUATOR`
     pub knobs: [[f32; 4]; 3],
@@ -124,13 +130,14 @@ impl SonyTaE2000Layout {
                 sony_emblem_rect: [0.0; 4],
                 es_badge_rect: [0.0; 4],
                 series_badge_rect: [0.0; 4],
+                model_decal_rect: [0.0; 4],
                 phones_jack: [0.0; 4],
                 knobs: [[0.0; 4]; 3],
                 buttons: [[0.0; 4]; 18],
             };
         }
 
-        // Aspect-preserving centered 1120:462 deck stage (max_width <= 93% viewport, clear of top bar).
+        // Aspect-preserving centered 1120:462 deck stage (max_width <= 93% viewport, clear of dock).
         let max_w = (w * 0.92).min(w - 32.0).max(280.0);
         let max_h = (avail_h * 0.90).min(avail_h - 28.0).max(115.0);
         let scale = (max_w / E2000_DECK_REF_W).min(max_h / E2000_DECK_REF_H);
@@ -139,7 +146,7 @@ impl SonyTaE2000Layout {
         let deck_x = ((w - deck_w) * 0.5).floor();
         let deck_y = (inset + (avail_h - deck_h) * 0.50)
             .floor()
-            .max(inset + 8.0);
+            .max(inset + 14.0);
 
         // Santos rosewood side cheeks (2.5% deck width each) + 2 px recessed reveal groove.
         let cheek_w = (deck_w * 0.025).round().max(6.0);
@@ -151,8 +158,8 @@ impl SonyTaE2000Layout {
         let rh = (deck_h - 2.0 * proud_y).max(100.0).round();
 
         let s = rw / 1060.0;
-        let header_cy = ry + 0.052 * rh;
-        let header_rule_y = (ry + 0.091 * rh).round();
+        let header_cy = ry + 0.048 * rh;
+        let header_rule_y = (ry + 0.092 * rh).round();
 
         // Exact TA-E2000ESD VFD opening (77.5% rw x 61.5% rh at (2.5%, 11.7%)).
         let vx = (rx + 0.025 * rw).round();
@@ -171,18 +178,27 @@ impl SonyTaE2000Layout {
         let bay_y = (vy + vh + 0.039 * rh).round();
         let bay_h = ((ry + rh - 0.030 * rh) - bay_y).round().max(36.0);
 
-        // Exact 1973 Yasuo Kuroki SONY emblem + ES ingot housing (series badge width adjusted when atlas built).
-        let sony_h = (15.5 * s).round().max(8.0);
-        let sony_w = (sony_h * (1080.0 / 200.0)).round();
-        let sony_y = (header_cy - sony_h * 0.5).round();
-        let es_h = (17.5 * s).round().max(9.0);
-        let es_w = (es_h * 2.22).round();
-        let es_x = (vx + sony_w + 12.0 * s).round();
-        let es_y = (header_cy - es_h * 0.5).round();
-        let ser_h = (17.5 * s).round().max(9.0);
-        let ser_x = (es_x + es_w + 11.0 * s).round();
-        let ser_y = (header_cy - ser_h * 0.5).round();
-        let ser_w = (150.0 * s).round();
+        // Upper fascia header branding decals — exact unrounded native aspect ratios (`w = h * AR`).
+        let sony_h = (19.5 * s).max(6.0);
+        let sony_w = sony_h * SONY_WORDMARK_AR;
+        let sony_x = vx - sony_w * (12.0 / 1537.0);
+        let sony_y = header_cy - sony_h * 0.5;
+
+        let es_h = (22.5 * s).max(7.0);
+        let es_w = es_h * SONY_ES_INGOT_AR;
+        let es_x = sony_x + sony_w + 10.5 * s;
+        let es_y = header_cy - es_h * 0.5;
+
+        let ser_h = (19.0 * s).max(6.0);
+        let ser_w = ser_h * SONY_SERIES2000_AR;
+        let ser_x = es_x + es_w + 10.0 * s;
+        let ser_y = header_cy - ser_h * 0.5;
+
+        let right_margin = rx + rw - 0.025 * rw;
+        let mod_h = (19.5 * s).max(6.0);
+        let mod_w = mod_h * SONY_MODEL_SILK_AR;
+        let mod_x = right_margin - mod_w * (1.0 - 10.0 / 1313.0);
+        let mod_y = header_cy - mod_h * 0.5;
 
         // Control Bay internal geometry (relative to bay_h so it remains balanced at any resolution).
         let btn_h = (22.0 * s).clamp(10.0, bay_h * 0.28).round();
@@ -248,9 +264,10 @@ impl SonyTaE2000Layout {
             header_rule_y,
             vfd_rect: [vx, vy, vw, vh],
             bay_rect: [bay_x, bay_y, bay_w, bay_h],
-            sony_emblem_rect: [vx, sony_y, sony_w, sony_h],
+            sony_emblem_rect: [sony_x, sony_y, sony_w, sony_h],
             es_badge_rect: [es_x, es_y, es_w, es_h],
             series_badge_rect: [ser_x, ser_y, ser_w, ser_h],
+            model_decal_rect: [mod_x, mod_y, mod_w, mod_h],
             phones_jack: [phones_cx, phones_cy, phones_r, 0.0],
             knobs,
             buttons,
@@ -321,6 +338,7 @@ pub struct SonyTaE2000Uniform {
     pub sony_emblem_rect: [f32; 4],
     pub es_badge_rect: [f32; 4],
     pub series_badge_rect: [f32; 4],
+    pub model_decal_rect: [f32; 4],
     pub phones_jack: [f32; 4],
     pub optics_and_hover: [f32; 4],
     pub hover_btn_and_audio: [f32; 4],
@@ -337,247 +355,7 @@ impl Default for SonyTaE2000Uniform {
 }
 
 // -----------------------------------------------------------------------------
-// Exact 1973 Yasuo Kuroki Clarendon slab-serif SONY vector emblem rasterizer
-// (1080 x 200 space, even-odd fill, 4x4 supersampled -> 864 x 160 Rgba8Unorm)
-// -----------------------------------------------------------------------------
-
-enum PathCmd {
-    Move(f32, f32),
-    Line(f32, f32),
-    Cubic(f32, f32, f32, f32, f32, f32),
-    Close,
-}
-
-fn sony_1973_kuroki_edges() -> Vec<(f32, f32, f32, f32)> {
-    use PathCmd::{Close, Cubic, Line, Move};
-    let cmds: &[PathCmd] = &[
-        // 'S'
-        Move(202.0, 10.0),
-        Line(202.0, 62.0),
-        Line(176.0, 62.0),
-        Cubic(174.0, 34.0, 148.0, 22.0, 108.0, 22.0),
-        Cubic(68.0, 22.0, 49.0, 34.0, 49.0, 51.0),
-        Cubic(49.0, 69.0, 69.0, 76.0, 122.0, 83.0),
-        Cubic(182.0, 91.0, 214.0, 108.0, 214.0, 144.0),
-        Cubic(214.0, 180.0, 176.0, 198.0, 112.0, 198.0),
-        Cubic(75.0, 198.0, 50.0, 189.0, 34.0, 176.0),
-        Cubic(28.0, 180.0, 26.0, 185.0, 25.0, 192.0),
-        Line(6.0, 192.0),
-        Line(6.0, 134.0),
-        Line(31.0, 134.0),
-        Cubic(35.0, 166.0, 66.0, 178.0, 110.0, 178.0),
-        Cubic(150.0, 178.0, 173.0, 166.0, 173.0, 147.0),
-        Cubic(173.0, 128.0, 150.0, 120.0, 98.0, 113.0),
-        Cubic(40.0, 105.0, 10.0, 88.0, 10.0, 53.0),
-        Cubic(10.0, 18.0, 48.0, 2.0, 108.0, 2.0),
-        Cubic(140.0, 2.0, 163.0, 10.0, 178.0, 20.0),
-        Cubic(182.0, 16.0, 184.0, 13.0, 185.0, 10.0),
-        Close,
-        // 'O' outer
-        Move(392.0, 2.0),
-        Cubic(470.0, 2.0, 518.0, 41.0, 518.0, 100.0),
-        Cubic(518.0, 159.0, 470.0, 198.0, 392.0, 198.0),
-        Cubic(314.0, 198.0, 266.0, 159.0, 266.0, 100.0),
-        Cubic(266.0, 41.0, 314.0, 2.0, 392.0, 2.0),
-        Close,
-        // 'O' inner cutout
-        Move(392.0, 23.0),
-        Cubic(343.0, 23.0, 322.0, 53.0, 322.0, 100.0),
-        Cubic(322.0, 147.0, 343.0, 177.0, 392.0, 177.0),
-        Cubic(441.0, 177.0, 462.0, 147.0, 462.0, 100.0),
-        Cubic(462.0, 53.0, 441.0, 23.0, 392.0, 23.0),
-        Close,
-        // 'N'
-        Move(562.0, 6.0),
-        Line(638.0, 6.0),
-        Line(732.0, 140.0),
-        Line(732.0, 34.0),
-        Cubic(732.0, 27.0, 725.0, 25.0, 704.0, 25.0),
-        Line(704.0, 6.0),
-        Line(786.0, 6.0),
-        Line(786.0, 25.0),
-        Cubic(767.0, 25.0, 761.0, 27.0, 761.0, 34.0),
-        Line(761.0, 194.0),
-        Line(726.0, 194.0),
-        Line(621.0, 44.0),
-        Line(621.0, 166.0),
-        Cubic(621.0, 173.0, 628.0, 175.0, 648.0, 175.0),
-        Line(648.0, 194.0),
-        Line(562.0, 194.0),
-        Line(562.0, 175.0),
-        Cubic(584.0, 175.0, 591.0, 173.0, 591.0, 166.0),
-        Line(591.0, 34.0),
-        Cubic(591.0, 27.0, 584.0, 25.0, 562.0, 25.0),
-        Close,
-        // 'Y'
-        Move(822.0, 6.0),
-        Line(924.0, 6.0),
-        Line(924.0, 25.0),
-        Cubic(906.0, 25.0, 902.0, 28.0, 908.0, 37.0),
-        Line(955.0, 102.0),
-        Line(1001.0, 37.0),
-        Cubic(1007.0, 28.0, 1003.0, 25.0, 982.0, 25.0),
-        Line(982.0, 6.0),
-        Line(1074.0, 6.0),
-        Line(1074.0, 25.0),
-        Cubic(1053.0, 25.0, 1044.0, 28.0, 1034.0, 41.0),
-        Line(973.0, 122.0),
-        Line(973.0, 166.0),
-        Cubic(973.0, 173.0, 981.0, 175.0, 1004.0, 175.0),
-        Line(1004.0, 194.0),
-        Line(894.0, 194.0),
-        Line(894.0, 175.0),
-        Cubic(918.0, 175.0, 926.0, 173.0, 926.0, 166.0),
-        Line(926.0, 122.0),
-        Line(860.0, 39.0),
-        Cubic(850.0, 28.0, 841.0, 25.0, 822.0, 25.0),
-        Close,
-    ];
-
-    let sx = (E2000_EMBLEM_W * EMBLEM_SS) as f32 / 1080.0;
-    let sy = (E2000_EMBLEM_H * EMBLEM_SS) as f32 / 200.0;
-    let mut edges = Vec::with_capacity(1024);
-    let mut cur = (0.0_f32, 0.0_f32);
-    let mut start = (0.0_f32, 0.0_f32);
-    let push_edge = |edges: &mut Vec<(f32, f32, f32, f32)>, a: (f32, f32), b: (f32, f32)| {
-        if (b.1 - a.1).abs() > 1.0e-5 {
-            edges.push((a.0, a.1, b.0, b.1));
-        }
-    };
-
-    for cmd in cmds {
-        match *cmd {
-            Move(x, y) => {
-                cur = (x * sx, y * sy);
-                start = cur;
-            }
-            Line(x, y) => {
-                let nxt = (x * sx, y * sy);
-                push_edge(&mut edges, cur, nxt);
-                cur = nxt;
-            }
-            Cubic(x1, y1, x2, y2, x3, y3) => {
-                let p0 = cur;
-                let p1 = (x1 * sx, y1 * sy);
-                let p2 = (x2 * sx, y2 * sy);
-                let p3 = (x3 * sx, y3 * sy);
-                let mut prev = p0;
-                const SEGS: usize = 48;
-                for step in 1..=SEGS {
-                    let t = step as f32 / SEGS as f32;
-                    let mt = 1.0 - t;
-                    let b0 = mt * mt * mt;
-                    let b1 = 3.0 * mt * mt * t;
-                    let b2 = 3.0 * mt * t * t;
-                    let b3 = t * t * t;
-                    let nxt = (
-                        b0 * p0.0 + b1 * p1.0 + b2 * p2.0 + b3 * p3.0,
-                        b0 * p0.1 + b1 * p1.1 + b2 * p2.1 + b3 * p3.1,
-                    );
-                    push_edge(&mut edges, prev, nxt);
-                    prev = nxt;
-                }
-                cur = p3;
-            }
-            Close => {
-                push_edge(&mut edges, cur, start);
-                cur = start;
-            }
-        }
-    }
-    edges
-}
-
-fn sample_cov_bilinear(cov: &[f32], w: usize, h: usize, fx: f32, fy: f32) -> f32 {
-    if fx < -0.5 || fy < -0.5 || fx > (w as f32 - 0.5) || fy > (h as f32 - 0.5) {
-        return 0.0;
-    }
-    let cx = fx.clamp(0.0, (w - 1) as f32);
-    let cy = fy.clamp(0.0, (h - 1) as f32);
-    let x0 = cx.floor() as usize;
-    let y0 = cy.floor() as usize;
-    let x1 = (x0 + 1).min(w - 1);
-    let y1 = (y0 + 1).min(h - 1);
-    let tx = cx - x0 as f32;
-    let ty = cy - y0 as f32;
-    let c00 = cov[y0 * w + x0];
-    let c10 = cov[y0 * w + x1];
-    let c01 = cov[y1 * w + x0];
-    let c11 = cov[y1 * w + x1];
-    let top = c00 + (c10 - c00) * tx;
-    let bot = c01 + (c11 - c01) * tx;
-    top + (bot - top) * ty
-}
-
-/// Rasterizes the 4x4-supersampled 1973 Yasuo Kuroki `SONY` wordmark (`864 x 160` `Rgba8Unorm`):
-/// - `R`: anti-aliased glyph coverage
-/// - `G`: shifted-up coverage (for top diamond-bevel specular edge highlight)
-/// - `B`: shifted-up-left coverage (for `1 px` micro-emboss cast drop shadow below)
-/// - `A`: `255`
-pub fn rasterize_sony_1973_emblem_rgba() -> Vec<u8> {
-    let ss_w = (E2000_EMBLEM_W * EMBLEM_SS) as usize;
-    let ss_h = (E2000_EMBLEM_H * EMBLEM_SS) as usize;
-    let out_w = E2000_EMBLEM_W as usize;
-    let out_h = E2000_EMBLEM_H as usize;
-
-    let edges = sony_1973_kuroki_edges();
-    let mut mask = vec![0u8; ss_w * ss_h];
-    let mut xs: Vec<f32> = Vec::with_capacity(32);
-
-    for sy in 0..ss_h {
-        let y = sy as f32 + 0.5;
-        xs.clear();
-        for &(x0, y0, x1, y1) in &edges {
-            if (y0 <= y && y1 > y) || (y1 <= y && y0 > y) {
-                let t = (y - y0) / (y1 - y0);
-                xs.push(x0 + t * (x1 - x0));
-            }
-        }
-        xs.sort_by(|a, b| a.total_cmp(b));
-        let row_off = sy * ss_w;
-        for pair in xs.chunks_exact(2) {
-            let x_start = (pair[0].ceil() as i32).clamp(0, ss_w as i32) as usize;
-            let x_end = (pair[1].floor() as i32 + 1).clamp(0, ss_w as i32) as usize;
-            if x_start < x_end {
-                mask[row_off + x_start..row_off + x_end].fill(1);
-            }
-        }
-    }
-
-    let mut cov = vec![0.0_f32; out_w * out_h];
-    let inv_area = 1.0 / (EMBLEM_SS * EMBLEM_SS) as f32;
-    let ss = EMBLEM_SS as usize;
-    for oy in 0..out_h {
-        for ox in 0..out_w {
-            let mut sum = 0u32;
-            for ky in 0..ss {
-                let row = (oy * ss + ky) * ss_w + ox * ss;
-                for kx in 0..ss {
-                    sum += mask[row + kx] as u32;
-                }
-            }
-            cov[oy * out_w + ox] = sum as f32 * inv_area;
-        }
-    }
-
-    let mut rgba = vec![0u8; out_w * out_h * 4];
-    for oy in 0..out_h {
-        for ox in 0..out_w {
-            let c_base = cov[oy * out_w + ox];
-            let c_up = sample_cov_bilinear(&cov, out_w, out_h, ox as f32, oy as f32 - 2.2);
-            let c_sh = sample_cov_bilinear(&cov, out_w, out_h, ox as f32 - 1.2, oy as f32 - 3.6);
-            let idx = (oy * out_w + ox) * 4;
-            rgba[idx] = (c_base.clamp(0.0, 1.0) * 255.0).round() as u8;
-            rgba[idx + 1] = (c_up.clamp(0.0, 1.0) * 255.0).round() as u8;
-            rgba[idx + 2] = (c_sh.clamp(0.0, 1.0) * 255.0).round() as u8;
-            rgba[idx + 3] = 255;
-        }
-    }
-    rgba
-}
-
-// -----------------------------------------------------------------------------
-// High-DPI Native-Pixel Silkscreen & Italic Serif ES Font Atlas
+// High-DPI Native-Pixel Control Silkscreen Font Atlas (knobs, jacks, pushbuttons)
 // -----------------------------------------------------------------------------
 
 fn load_first_font(candidates: &[&str]) -> Option<fontdue::Font> {
@@ -593,25 +371,13 @@ fn load_first_font(candidates: &[&str]) -> Option<fontdue::Font> {
 
 fn load_sans_bold() -> Option<fontdue::Font> {
     load_first_font(&[
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        "C:\\Windows\\Fonts\\seguisb.ttf",
         "C:\\Windows\\Fonts\\segoeuib.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf",
         "C:\\Windows\\Fonts\\arialbd.ttf",
         "C:\\Windows\\Fonts\\arial.ttf",
-    ])
-}
-
-fn load_serif_italic_bold() -> Option<fontdue::Font> {
-    load_first_font(&[
-        "/usr/share/fonts/truetype/liberation/LiberationSerif-BoldItalic.ttf",
-        "/usr/share/fonts/truetype/freefont/FreeSerifBoldItalic.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf",
-        "C:\\Windows\\Fonts\\georgiaz.ttf",
-        "C:\\Windows\\Fonts\\timesbi.ttf",
-        "C:\\Windows\\Fonts\\georgiab.ttf",
     ])
 }
 
@@ -635,32 +401,6 @@ fn stamp_infinity(pixels: &mut [u8], y_base: usize, pen_x: f32, cy: f32, px_size
             let d1 = ((fx + sep) * (fx + sep) + dy * dy).sqrt() - r;
             let d2 = ((fx - sep) * (fx - sep) + dy * dy).sqrt() - r;
             let d = d1.abs().min(d2.abs()) - stroke * 0.5;
-            let cov = (1.0 - ((d + 0.6) / 1.2).clamp(0.0, 1.0)).clamp(0.0, 1.0);
-            let u8c = (cov * 255.0).round() as u8;
-            if u8c > pixels[row + rx] {
-                pixels[row + rx] = u8c;
-            }
-        }
-    }
-    w
-}
-
-/// Analytical anti-aliased middle dot (`·`) when a TTF lacks U+00B7.
-fn stamp_mid_dot(pixels: &mut [u8], y_base: usize, pen_x: f32, cy: f32, px_size: f32) -> f32 {
-    let r = (px_size * 0.13).max(1.2);
-    let w = (px_size * 0.36).ceil().max(4.0);
-    let cx = pen_x + w * 0.5;
-    let x0 = (cx - r - 2.0).floor().max(0.0) as usize;
-    let x1 = (cx + r + 2.0).ceil().min(E2000_SILK_W as f32) as usize;
-    let y0 = (cy - r - 2.0).floor().max(0.0) as usize;
-    let y1 = (cy + r + 2.0).ceil().min(E2000_SILK_SLOT_H as f32) as usize;
-    let stride = E2000_SILK_W as usize;
-    for ry in y0..y1 {
-        let dy = ry as f32 + 0.5 - cy;
-        let row = (y_base + ry) * stride;
-        for rx in x0..x1 {
-            let dx = rx as f32 + 0.5 - cx;
-            let d = (dx * dx + dy * dy).sqrt() - r;
             let cov = (1.0 - ((d + 0.6) / 1.2).clamp(0.0, 1.0)).clamp(0.0, 1.0);
             let u8c = (cov * 255.0).round() as u8;
             if u8c > pixels[row + rx] {
@@ -707,10 +447,6 @@ fn rasterize_slot(
                 pen_x += stamp_infinity(pixels, y_base, pen_x, mid_y, size) + tracking_px;
                 continue;
             }
-            if ch == '·' && f.lookup_glyph_index(ch) == 0 {
-                pen_x += stamp_mid_dot(pixels, y_base, pen_x, mid_y, size) + tracking_px;
-                continue;
-            }
             let (metrics, bitmap) = f.rasterize(ch, size);
             let gx0 = (pen_x + metrics.xmin as f32).round() as i32;
             let gy0 = (baseline_y - metrics.ymin as f32 - metrics.height as f32).round() as i32;
@@ -740,7 +476,6 @@ fn rasterize_slot(
         let text_w = (pen_x - tracking_px).ceil().clamp(1.0, E2000_SILK_W as f32);
         (text_w, E2000_SILK_SLOT_H as f32)
     } else {
-        // Minimal block fallback when no system fonts exist.
         let ch_w = (size * 0.56).round().max(4.0) as usize;
         let ch_h = (size * 0.78).round().max(6.0) as usize;
         let y0 = (E2000_SILK_SLOT_H as usize).saturating_sub(ch_h) / 2;
@@ -766,17 +501,19 @@ fn rasterize_slot(
 }
 
 /// Dedicated static GPU compositor for `hw-ta-e2000` (`Sony ES TA-E2000ESD`).
-/// All textures & pipelines are created once globally inside `SonoraRenderer::from_adapter`
-/// (zero per-frame allocations and zero VRAM leak across preset switches).
+/// All mipmapped Nano-Banana brand decals, textures, and pipelines are created once globally
+/// inside `SonoraRenderer::from_adapter` (zero per-frame allocations and zero VRAM leak).
 pub struct SonyTaE2000Faceplate {
     bgl: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
     uniform_buf: wgpu::Buffer,
     sampler: wgpu::Sampler,
-    _sony_tex: wgpu::Texture,
-    sony_view: wgpu::TextureView,
+    decal_sampler: wgpu::Sampler,
+    decal_sony: DecalTexture,
+    decal_es: DecalTexture,
+    decal_series: DecalTexture,
+    decal_model: DecalTexture,
     sans_font: Option<fontdue::Font>,
-    serif_font: Option<fontdue::Font>,
     silk_tex: wgpu::Texture,
     silk_view: wgpu::TextureView,
     silk_pixels: Vec<u8>,
@@ -786,6 +523,16 @@ pub struct SonyTaE2000Faceplate {
 
 impl SonyTaE2000Faceplate {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        let tex_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
         let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("sonora_ta_e2000_fp_bgl"),
             entries: &[
@@ -799,42 +546,24 @@ impl SonyTaE2000Faceplate {
                     },
                     count: None,
                 },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
+                tex_entry(1), // t_disp (live VFD display texture)
                 wgpu::BindGroupLayoutEntry {
                     binding: 2,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 3,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
+                tex_entry(3), // t_silk (control silkscreen atlas)
                 wgpu::BindGroupLayoutEntry {
                     binding: 4,
                     visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                tex_entry(5), // t_decal_sony
+                tex_entry(6), // t_decal_es
+                tex_entry(7), // t_decal_series
+                tex_entry(8), // t_decal_model
             ],
         });
 
@@ -890,44 +619,15 @@ impl SonyTaE2000Faceplate {
             address_mode_v: wgpu::AddressMode::ClampToEdge,
             ..Default::default()
         });
+        let decal_sampler = create_decal_trilinear_sampler(device);
 
-        // Pre-rasterize and upload 4x4-supersampled 1973 Yasuo Kuroki SONY emblem once at startup.
-        let sony_rgba = rasterize_sony_1973_emblem_rgba();
-        let sony_tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("sonora_ta_e2000_sony_1973_emblem"),
-            size: wgpu::Extent3d {
-                width: E2000_EMBLEM_W,
-                height: E2000_EMBLEM_H,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &sony_tex,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            &sony_rgba,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(E2000_EMBLEM_W * 4),
-                rows_per_image: Some(E2000_EMBLEM_H),
-            },
-            wgpu::Extent3d {
-                width: E2000_EMBLEM_W,
-                height: E2000_EMBLEM_H,
-                depth_or_array_layers: 1,
-            },
-        );
-        let sony_view = sony_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        // Load all 4 purpose-generated 2K Nano-Banana transparent RGBA header decals with full mip chains.
+        let decal_sony = DecalTexture::from_branding_file(device, queue, "sony_wordmark_chrome.png");
+        let decal_es = DecalTexture::from_branding_file(device, queue, "sony_es_gold_ingot.png");
+        let decal_series =
+            DecalTexture::from_branding_file(device, queue, "sony_series2000_reference.png");
+        let decal_model =
+            DecalTexture::from_branding_file(device, queue, "sony_ta_e2000esd_model_silk.png");
 
         let silk_tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("sonora_ta_e2000_silk_atlas"),
@@ -951,16 +651,27 @@ impl SonyTaE2000Faceplate {
             pipeline,
             uniform_buf,
             sampler,
-            _sony_tex: sony_tex,
-            sony_view,
+            decal_sampler,
+            decal_sony,
+            decal_es,
+            decal_series,
+            decal_model,
             sans_font: load_sans_bold(),
-            serif_font: load_serif_italic_bold(),
             silk_tex,
             silk_view,
             silk_pixels: vec![0u8; (E2000_SILK_W * E2000_SILK_H) as usize],
             silk_dims: [(1.0, E2000_SILK_SLOT_H as f32); E2000_SILK_SLOTS],
             cached_scale_hundredths: None,
         }
+    }
+
+    pub fn decal_aspect_ratios(&self) -> [f32; 4] {
+        [
+            self.decal_sony.aspect_ratio(),
+            self.decal_es.aspect_ratio(),
+            self.decal_series.aspect_ratio(),
+            self.decal_model.aspect_ratio(),
+        ]
     }
 
     fn ensure_silkscreen(&mut self, queue: &wgpu::Queue, unit_s: f32) {
@@ -970,46 +681,20 @@ impl SonyTaE2000Faceplate {
             return;
         }
         let sans = self.sans_font.as_ref();
-        let serif = self.serif_font.as_ref().or(sans);
 
-        self.silk_dims[0] = rasterize_slot(&mut self.silk_pixels, 0, "ES", serif, 12.6 * s, 0.5 * s);
-        self.silk_dims[1] = rasterize_slot(
+        self.silk_dims[0] = rasterize_slot(
             &mut self.silk_pixels,
-            1,
-            "SERIES 2000 · REFERENCE",
-            sans,
-            9.2 * s,
-            0.55 * s,
-        );
-        self.silk_dims[2] = rasterize_slot(
-            &mut self.silk_pixels,
-            2,
-            "DIGITAL PROCESSING CONTROL AMPLIFIER",
-            sans,
-            10.2 * s,
-            0.55 * s,
-        );
-        self.silk_dims[3] = rasterize_slot(
-            &mut self.silk_pixels,
-            3,
-            "TA-E2000ESD",
-            sans,
-            13.2 * s,
-            0.70 * s,
-        );
-        self.silk_dims[4] = rasterize_slot(
-            &mut self.silk_pixels,
-            4,
+            0,
             "MASTER ATTENUATOR",
             sans,
             9.0 * s,
             0.60 * s,
         );
-        self.silk_dims[5] = rasterize_slot(&mut self.silk_pixels, 5, "-∞", sans, 9.2 * s, 0.2 * s);
-        self.silk_dims[6] = rasterize_slot(&mut self.silk_pixels, 6, "0dB", sans, 8.2 * s, 0.2 * s);
-        self.silk_dims[7] = rasterize_slot(&mut self.silk_pixels, 7, "PHONES", sans, 8.2 * s, 0.45 * s);
-        self.silk_dims[8] = rasterize_slot(&mut self.silk_pixels, 8, "SPACE MIX", sans, 8.0 * s, 0.45 * s);
-        self.silk_dims[9] = rasterize_slot(&mut self.silk_pixels, 9, "ROOM SIZE", sans, 8.0 * s, 0.45 * s);
+        self.silk_dims[1] = rasterize_slot(&mut self.silk_pixels, 1, "-∞", sans, 9.2 * s, 0.2 * s);
+        self.silk_dims[2] = rasterize_slot(&mut self.silk_pixels, 2, "0dB", sans, 8.2 * s, 0.2 * s);
+        self.silk_dims[3] = rasterize_slot(&mut self.silk_pixels, 3, "PHONES", sans, 8.2 * s, 0.45 * s);
+        self.silk_dims[4] = rasterize_slot(&mut self.silk_pixels, 4, "SPACE MIX", sans, 8.0 * s, 0.45 * s);
+        self.silk_dims[5] = rasterize_slot(&mut self.silk_pixels, 5, "ROOM SIZE", sans, 8.0 * s, 0.45 * s);
 
         for (i, label) in E2000_BTN_LABELS.iter().enumerate() {
             let px = if i == 0 {
@@ -1019,7 +704,7 @@ impl SonyTaE2000Faceplate {
             } else {
                 7.2 * s
             };
-            self.silk_dims[10 + i] = rasterize_slot(&mut self.silk_pixels, 10 + i, label, sans, px, 0.32 * s);
+            self.silk_dims[6 + i] = rasterize_slot(&mut self.silk_pixels, 6 + i, label, sans, px, 0.32 * s);
         }
 
         queue.write_texture(
@@ -1064,90 +749,49 @@ impl SonyTaE2000Faceplate {
         }
 
         let mut silk_rects = [[0.0_f32; 4]; E2000_SILK_SLOTS];
-        let mut series_badge_rect = layout.series_badge_rect;
 
         if layout.is_faceplate_2d {
-            let rx = layout.fascia_rect[0];
-            let ry = layout.fascia_rect[1];
-            let rw = layout.fascia_rect[2];
-            let rh = layout.fascia_rect[3];
-            let header_cy = ry + 0.052 * rh;
-
-            // Slot 0: ES gold serif engraving centered inside es_badge_rect.
+            // Slots 0..2: MASTER ATTENUATOR label and -∞ / 0dB radial scale marks.
+            let att = layout.knobs[2];
             let (w0, h0) = self.silk_dims[0];
-            let eb = layout.es_badge_rect;
             silk_rects[0] = [
-                (eb[0] + (eb[2] - w0) * 0.50).round(),
-                (eb[1] + (eb[3] - h0) * 0.52).round(),
+                (att[0] - w0 * 0.5).round(),
+                (att[1] + att[2] + 19.0 * s - h0 * 0.5).round(),
                 w0,
                 h0,
-            ];
-
-            // Slot 1: SERIES 2000 · REFERENCE badge dynamically sized around measured text.
-            let (w1, h1) = self.silk_dims[1];
-            series_badge_rect[2] = (w1 + 16.0 * s).round();
-            silk_rects[1] = [
-                (series_badge_rect[0] + (series_badge_rect[2] - w1) * 0.5).round(),
-                (series_badge_rect[1] + (series_badge_rect[3] - h1) * 0.5).round(),
-                w1,
-                h1,
-            ];
-
-            // Slot 3: TA-E2000ESD right-aligned to fascia content right margin.
-            let right_x = (rx + rw - 0.025 * rw).round();
-            let (w3, h3) = self.silk_dims[3];
-            silk_rects[3] = [(right_x - w3).round(), (header_cy - h3 * 0.5).round(), w3, h3];
-
-            // Slot 2: DIGITAL PROCESSING CONTROL AMPLIFIER placed left of TA-E2000ESD.
-            let (w2, h2) = self.silk_dims[2];
-            silk_rects[2] = [
-                (silk_rects[3][0] - 14.0 * s - w2).round(),
-                (header_cy - h2 * 0.5).round(),
-                w2,
-                h2,
-            ];
-
-            // Slot 4..6: MASTER ATTENUATOR label and -∞ / 0dB radial scale marks.
-            let att = layout.knobs[2];
-            let (w4, h4) = self.silk_dims[4];
-            silk_rects[4] = [
-                (att[0] - w4 * 0.5).round(),
-                (att[1] + att[2] + 19.0 * s - h4 * 0.5).round(),
-                w4,
-                h4,
             ];
             let start_a = -1.25 * std::f32::consts::PI;
             let end_a = 0.25 * std::f32::consts::PI;
             let mark_r = att[2] + 14.5 * s;
-            let (w5, h5) = self.silk_dims[5];
-            silk_rects[5] = [
-                (att[0] + start_a.cos() * mark_r - w5 * 0.5).round(),
-                (att[1] + start_a.sin() * mark_r - h5 * 0.5 + 1.0 * s).round(),
-                w5,
-                h5,
+            let (w1, h1) = self.silk_dims[1];
+            silk_rects[1] = [
+                (att[0] + start_a.cos() * mark_r - w1 * 0.5).round(),
+                (att[1] + start_a.sin() * mark_r - h1 * 0.5 + 1.0 * s).round(),
+                w1,
+                h1,
             ];
-            let (w6, h6) = self.silk_dims[6];
-            silk_rects[6] = [
-                (att[0] + end_a.cos() * (mark_r + 2.5 * s) - w6 * 0.5).round(),
-                (att[1] + end_a.sin() * (mark_r + 2.5 * s) - h6 * 0.5 + 1.0 * s).round(),
-                w6,
-                h6,
-            ];
-
-            // Slot 7: PHONES below 1/4" gold stereo jack.
-            let (w7, h7) = self.silk_dims[7];
-            silk_rects[7] = [
-                (layout.phones_jack[0] - w7 * 0.5).round(),
-                (layout.phones_jack[1] + layout.phones_jack[2] + 11.0 * s - h7 * 0.5).round(),
-                w7,
-                h7,
+            let (w2, h2) = self.silk_dims[2];
+            silk_rects[2] = [
+                (att[0] + end_a.cos() * (mark_r + 2.5 * s) - w2 * 0.5).round(),
+                (att[1] + end_a.sin() * (mark_r + 2.5 * s) - h2 * 0.5 + 1.0 * s).round(),
+                w2,
+                h2,
             ];
 
-            // Slots 8..9: SPACE MIX / ROOM SIZE below twin rotary sub-knobs.
+            // Slot 3: PHONES below 1/4" gold stereo jack.
+            let (w3, h3) = self.silk_dims[3];
+            silk_rects[3] = [
+                (layout.phones_jack[0] - w3 * 0.5).round(),
+                (layout.phones_jack[1] + layout.phones_jack[2] + 11.0 * s - h3 * 0.5).round(),
+                w3,
+                h3,
+            ];
+
+            // Slots 4..5: SPACE MIX / ROOM SIZE below twin rotary sub-knobs.
             for ki in 0..2 {
                 let k = layout.knobs[ki];
-                let (wk, hk) = self.silk_dims[8 + ki];
-                silk_rects[8 + ki] = [
+                let (wk, hk) = self.silk_dims[4 + ki];
+                silk_rects[4 + ki] = [
                     (k[0] - wk * 0.5).round(),
                     (k[1] + k[2] + 14.5 * s - hk * 0.5).round(),
                     wk,
@@ -1155,11 +799,11 @@ impl SonyTaE2000Faceplate {
                 ];
             }
 
-            // Slots 10..28: centered inside each of the 18 sculpted tactile pushbuttons.
+            // Slots 6..24: centered inside each of the 18 sculpted tactile pushbuttons.
             for bi in 0..18 {
                 let b = layout.buttons[bi];
-                let (wb, hb) = self.silk_dims[10 + bi];
-                silk_rects[10 + bi] = [
+                let (wb, hb) = self.silk_dims[6 + bi];
+                silk_rects[6 + bi] = [
                     ((b[0] + b[2] - wb) * 0.5).round(),
                     ((b[1] + b[3] - hb) * 0.5).round(),
                     wb,
@@ -1179,20 +823,16 @@ impl SonyTaE2000Faceplate {
         let active_v = dsp.soundfield.venue;
         let is_wet = !dsp.dsp_bypass;
 
-        // 0: POWER (always lit emerald)
         btn_states[0] = [1.0, emerald[0], emerald[1], emerald[2]];
-        // 1..=4: HALL, CHURCH, JAZZ, PLATE
         btn_states[1] = [if is_wet && active_v == SoundfieldVenue::Hall1 { 1.0 } else { 0.0 }, amber[0], amber[1], amber[2]];
         btn_states[2] = [if is_wet && active_v == SoundfieldVenue::Church { 1.0 } else { 0.0 }, amber[0], amber[1], amber[2]];
         btn_states[3] = [if is_wet && active_v == SoundfieldVenue::JazzClub { 1.0 } else { 0.0 }, amber[0], amber[1], amber[2]];
         btn_states[4] = [if is_wet && active_v == SoundfieldVenue::Studio { 1.0 } else { 0.0 }, cyan[0], cyan[1], cyan[2]];
-        // 5: CONTOUR (DBFB), 6: AIR HX, 7: FLAT (SOURCE DIRECT), 8: DISPLAY (no LED lens: -1)
         btn_states[5] = [if dsp.dbfb_enabled { 1.0 } else { 0.0 }, red_tally[0], red_tally[1], red_tally[2]];
         btn_states[6] = [if state.air_hx_enabled { 1.0 } else { 0.0 }, cyan[0], cyan[1], cyan[2]];
         btn_states[7] = [if dsp.dsp_bypass { 1.0 } else { 0.0 }, amber[0], amber[1], amber[2]];
         btn_states[8] = [-1.0, amber[0], amber[1], amber[2]];
 
-        // 9..=17: 9 contiguous source selector buttons (default lit: CD = index 6 -> button 15)
         for si in 0..9 {
             let lit = if state.active_source as usize == si { 1.0 } else { 0.0 };
             btn_states[9 + si] = [lit, orange[0], orange[1], orange[2]];
@@ -1220,7 +860,8 @@ impl SonyTaE2000Faceplate {
             cheek_and_scale: [layout.cheek_w, layout.seam_w, layout.unit_s, layout.header_rule_y],
             sony_emblem_rect: layout.sony_emblem_rect,
             es_badge_rect: layout.es_badge_rect,
-            series_badge_rect,
+            series_badge_rect: layout.series_badge_rect,
+            model_decal_rect: layout.model_decal_rect,
             phones_jack: layout.phones_jack,
             optics_and_hover: [
                 vfd_spill_amber,
@@ -1273,7 +914,23 @@ impl SonyTaE2000Faceplate {
                 },
                 wgpu::BindGroupEntry {
                     binding: 4,
-                    resource: wgpu::BindingResource::TextureView(&self.sony_view),
+                    resource: wgpu::BindingResource::Sampler(&self.decal_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(&self.decal_sony.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: wgpu::BindingResource::TextureView(&self.decal_es.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: wgpu::BindingResource::TextureView(&self.decal_series.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: wgpu::BindingResource::TextureView(&self.decal_model.view),
                 },
             ],
         });
@@ -1309,32 +966,31 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sony_1973_kuroki_emblem_rasterizes_all_four_letters_with_hole_in_o() {
-        let rgba = rasterize_sony_1973_emblem_rgba();
-        assert_eq!(rgba.len(), (E2000_EMBLEM_W * E2000_EMBLEM_H * 4) as usize);
-
-        let alpha_at = |x_1080: f32, y_200: f32| -> u8 {
-            let ox = ((x_1080 / 1080.0) * E2000_EMBLEM_W as f32) as usize;
-            let oy = ((y_200 / 200.0) * E2000_EMBLEM_H as f32) as usize;
-            rgba[(oy * E2000_EMBLEM_W as usize + ox) * 4]
-        };
-
-        // Solid ink checks inside S, O ring, N stem, Y stem
-        assert!(alpha_at(112.0, 100.0) > 200, "S crossbar should be filled");
-        assert!(alpha_at(294.0, 100.0) > 200, "O left ring should be filled");
-        assert!(alpha_at(606.0, 100.0) > 200, "N left stem should be filled");
-        assert!(alpha_at(950.0, 150.0) > 200, "Y stem should be filled");
-        // Even-odd inner cutout check inside O center
-        assert!(alpha_at(392.0, 100.0) < 10, "O inner counter must be hollow (even-odd)");
-    }
-
-    #[test]
-    fn ta_e2000_layout_respects_1120_462_ratio_and_hit_tests() {
-        let l1080 = SonyTaE2000Layout::compute(1920, 1080, 44.0, PresentationMode::FrontFaceplate2D);
+    fn ta_e2000_layout_respects_1120_462_ratio_decal_aspects_and_hit_tests() {
+        let l1080 = SonyTaE2000Layout::compute(1920, 1080, 56.0, PresentationMode::FrontFaceplate2D);
         let ratio = l1080.deck_rect[2] / l1080.deck_rect[3];
         assert!((ratio - (1120.0 / 462.0)).abs() < 0.02, "unexpected ratio {ratio}");
         assert!(l1080.deck_rect[2] <= 1920.0 * 0.93);
-        assert!(l1080.deck_rect[1] >= 44.0);
+        assert!(l1080.deck_rect[1] >= 56.0);
+
+        // Verify all 4 Nano-Banana decals preserve exact native pixel aspect ratios with zero stretching.
+        let check_ar = |r: [f32; 4], expected_ar: f32, name: &str| {
+            let got = r[2] / r[3];
+            assert!(
+                (got - expected_ar).abs() < 1.0e-4,
+                "{name} aspect mismatch: got={got:.6} expected={expected_ar:.6}"
+            );
+        };
+        check_ar(l1080.sony_emblem_rect, SONY_WORDMARK_AR, "sony");
+        check_ar(l1080.es_badge_rect, SONY_ES_INGOT_AR, "es");
+        check_ar(l1080.series_badge_rect, SONY_SERIES2000_AR, "series");
+        check_ar(l1080.model_decal_rect, SONY_MODEL_SILK_AR, "model");
+        // Left and right header groups must stay comfortably separated.
+        assert!(
+            l1080.series_badge_rect[0] + l1080.series_badge_rect[2] + 64.0
+                < l1080.model_decal_rect[0],
+            "left and right header decals too close"
+        );
 
         let att = l1080.knobs[2];
         assert_eq!(l1080.hit_test_knob(att[0], att[1]), Some(3));

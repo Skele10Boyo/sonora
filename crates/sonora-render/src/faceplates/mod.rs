@@ -1,4 +1,7 @@
+pub mod decal;
 pub mod sony_ta_e2000;
+
+pub use decal::{create_decal_trilinear_sampler, DecalCpuMipChain, DecalTexture};
 
 use sonora_core::SoundfieldVenue;
 

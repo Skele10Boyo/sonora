@@ -21,9 +21,9 @@ pub use faceplate_2d::{
     family_to_id, finish_to_id, Faceplate2dCompositor, Faceplate2dLayout, Faceplate2dUniform,
 };
 pub use faceplates::{
-    has_bespoke_faceplate_2d,
+    create_decal_trilinear_sampler, has_bespoke_faceplate_2d,
     sony_ta_e2000::{SonyTaE2000Faceplate, SonyTaE2000Layout, SonyTaE2000State, E2000_SOURCES},
-    FaceplateButtonCommand,
+    DecalCpuMipChain, DecalTexture, FaceplateButtonCommand,
 };
 pub use displays::{
     CarVfdWave03Pipelines, CarVfdWave03Runtime, CarVfdWave05Pipelines, CarVfdWave05Runtime,

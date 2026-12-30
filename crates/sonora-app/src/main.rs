@@ -21,10 +21,10 @@ use sonora_render::{
     FaceplateButtonCommand, FrameCapMode, SonoraRenderer, E2000_SOURCES,
 };
 use sonora_ui::{
-    audio_dropdown_visible_rows, compute_studio_layout, db_to_gain_norm, dsp_eq_band_rect,
-    dvr_scrub_norm_at, gain_norm_at, gain_norm_to_db, hit_test_studio_ui, tuning_param_slider_rect,
-    DiegeticCalloutState, StudioUiHitTarget, StudioUiOverlay, StudioUiState, VaultTechFilter,
-    WatchmakerTierCallout, DSP_DRAWER_VENUES,
+    audio_dropdown_visible_rows, compute_studio_layout, db_to_gain_norm, dock_faceplate_offset_px,
+    dsp_eq_band_rect, dvr_scrub_norm_at, gain_norm_at, gain_norm_to_db, hit_test_studio_ui,
+    tuning_param_slider_rect_dpi, DiegeticCalloutState, StudioUiHitTarget, StudioUiOverlay,
+    StudioUiState, VaultTechFilter, WatchmakerTierCallout, DSP_DRAWER_VENUES,
 };
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
@@ -145,22 +145,25 @@ impl WindowedState {
         self.ui_state.tuning_params = format_window_params(p, &self.active_param_values);
         self.renderer.apply_preset_params(&self.active_param_values);
         self.renderer.custom_param_norms = arr;
-        self.ui_state.trigger_status_flash("PARAMETERS RESET", 1.0);
+        self.set_input_gain_db_live(0.0);
+        self.ui_state.trigger_status_flash("TUNE RESET", 1.0);
         self.save_studio_visual_config();
     }
 
     fn set_input_gain_db_live(&mut self, gain_db: f32) {
-        let clamped = gain_db.clamp(-12.0, 24.0);
+        let clamped = gain_db.clamp(-24.0, 24.0);
         let clean = if clamped.abs() < 0.08 { 0.0 } else { clamped };
         self.ui_state.input_gain_db = clean;
-        self.audio.set_input_gain_db(clean);
+        self.audio.set_input_gain_db(clean.clamp(-12.0, 24.0));
         self.renderer.input_gain_norm = db_to_gain_norm(clean);
     }
 
     fn toggle_presentation_mode(&mut self) {
         let p = &PRESET_CATALOG[self.preset_index % PRESET_CATALOG.len()];
-        if !p.has_physical_faceplate {
-            self.ui_state.trigger_status_flash("PURE BARE VISUALIZER", 1.0);
+        if !has_bespoke_faceplate_2d(p.id) {
+            self.ui_state.presentation_mode = PresentationMode::BareSpectrum;
+            self.renderer.presentation_mode = PresentationMode::BareSpectrum;
+            self.ui_state.trigger_status_flash("BARE VIEW ONLY", 1.0);
             return;
         }
         let next = match self.ui_state.presentation_mode {
@@ -171,8 +174,8 @@ impl WindowedState {
         self.renderer.presentation_mode = next;
         self.ui_state.trigger_status_flash(
             match next {
-                PresentationMode::FrontFaceplate2D => "2D FACEPLATE",
-                PresentationMode::BareSpectrum => "BARE SPECTRUM",
+                PresentationMode::FrontFaceplate2D => "FACEPLATE",
+                PresentationMode::BareSpectrum => "BARE VIEW",
             },
             1.0,
         );
@@ -321,6 +324,7 @@ impl WindowedState {
         self.ui_state.preset_title = p.title.into();
         self.ui_state.preset_realm = p.realm;
         self.ui_state.has_physical_faceplate = p.has_physical_faceplate;
+        self.ui_state.has_bespoke_faceplate = has_bespoke_faceplate_2d(p.id);
         let def_mode = default_preset_presentation_mode(p);
         self.ui_state.presentation_mode = def_mode;
         self.renderer.presentation_mode = def_mode;
@@ -401,7 +405,7 @@ impl WindowedState {
         let p = &PRESET_CATALOG[self.preset_index % PRESET_CATALOG.len()];
         let layout = compute_studio_layout(self.surface_cfg.width, self.surface_cfg.height, &self.ui_state);
         if let Some(tr) = layout.tuning_drawer_rect {
-            let track = tuning_param_slider_rect(tr, slider_idx);
+            let track = tuning_param_slider_rect_dpi(tr, slider_idx, self.ui_state.eff_dpi());
             let norm = ((cursor_x - track.x) / track.w.max(1.0)).clamp(0.0, 1.0);
             if let Some(desc) = p.params.get(slider_idx) {
                 let val = desc.kind.from_normalized(norm);
@@ -821,6 +825,7 @@ impl ApplicationHandler for SonoraWinitApp {
                 scene.apply_custom_params_kinematics(&renderer.queue, saved, true);
             }
         }
+        let dpi_scale = (window.scale_factor() as f32).clamp(1.0, 3.0);
         let ui_state = StudioUiState {
             preset_id: p0.id.into(),
             preset_index: initial_idx,
@@ -828,7 +833,13 @@ impl ApplicationHandler for SonoraWinitApp {
             preset_realm: p0.realm,
             presentation_mode: initial_mode,
             has_physical_faceplate: p0.has_physical_faceplate,
-            top_bar_pinned: studio_config.top_bar_pinned,
+            has_bespoke_faceplate: has_bespoke_faceplate_2d(p0.id),
+            top_bar_pinned: if !config_existed {
+                false
+            } else {
+                studio_config.top_bar_pinned
+            },
+            dpi_scale,
             input_gain_db: studio_config.input_gain_db,
             test_signal_mode: TestSignalMode::Off,
             studio_plinth: renderer.studio_plinth(),
@@ -887,6 +898,15 @@ impl ApplicationHandler for SonoraWinitApp {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::ModifiersChanged(m) => st.modifiers = m.state(),
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                st.ui_state.dpi_scale = (scale_factor as f32).clamp(1.0, 3.0);
+                let new_size = st.window.inner_size();
+                if new_size.width > 0 && new_size.height > 0 {
+                    st.surface_cfg.width = new_size.width;
+                    st.surface_cfg.height = new_size.height;
+                    st.surface.configure(&st.renderer.device, &st.surface_cfg);
+                }
+            }
             WindowEvent::Resized(new_size) if new_size.width > 0 && new_size.height > 0 => {
                 st.surface_cfg.width = new_size.width;
                 st.surface_cfg.height = new_size.height;
@@ -907,8 +927,9 @@ impl ApplicationHandler for SonoraWinitApp {
                     st.surface_cfg.height,
                     &st.ui_state,
                 );
-                st.ui_state.dvr.hover_datum_zone = ny <= 14.0
-                    || ny >= st.surface_cfg.height as f32 - 44.0
+                let dpi = st.ui_state.eff_dpi();
+                st.ui_state.dvr.hover_datum_zone = ny <= 14.0 * dpi
+                    || ny >= st.surface_cfg.height as f32 - 44.0 * dpi
                     || cur_layout.dvr_track_rect.is_some_and(|r| r.contains(nx, ny));
 
                 if st.dvr_dragging {
@@ -1082,11 +1103,30 @@ impl ApplicationHandler for SonoraWinitApp {
                                     StudioUiHitTarget::ViewModeToggle => {
                                         st.toggle_presentation_mode();
                                     }
+                                    StudioUiHitTarget::ViewFaceplate => {
+                                        if st.ui_state.has_bespoke_faceplate {
+                                            st.ui_state.presentation_mode =
+                                                PresentationMode::FrontFaceplate2D;
+                                            st.renderer.presentation_mode =
+                                                PresentationMode::FrontFaceplate2D;
+                                            st.ui_state.trigger_status_flash("FACEPLATE", 0.9);
+                                            st.save_studio_visual_config();
+                                        }
+                                    }
+                                    StudioUiHitTarget::ViewBare => {
+                                        st.ui_state.presentation_mode =
+                                            PresentationMode::BareSpectrum;
+                                        st.renderer.presentation_mode =
+                                            PresentationMode::BareSpectrum;
+                                        st.ui_state.trigger_status_flash("BARE VIEW", 0.9);
+                                        st.save_studio_visual_config();
+                                    }
                                     StudioUiHitTarget::AudioMenuToggle => {
                                         let next = !st.ui_state.audio_menu_open;
                                         st.ui_state.audio_menu_open = next;
                                         if next {
                                             st.ui_state.test_menu_open = false;
+                                            st.ui_state.tuning_open = false;
                                             st.ui_state.vault_open = false;
                                             st.ui_state.atlas_open = false;
                                             st.audio.request_refresh_sources();
@@ -1124,6 +1164,8 @@ impl ApplicationHandler for SonoraWinitApp {
                                             st.ui_state.dsp_drawer_open = false;
                                             st.ui_state.audio_menu_open = false;
                                             st.ui_state.test_menu_open = false;
+                                            st.ui_state.vault_open = false;
+                                            st.ui_state.atlas_open = false;
                                         }
                                         st.sync_drawer_camera_dolly();
                                     }
@@ -1231,10 +1273,16 @@ impl ApplicationHandler for SonoraWinitApp {
                                 }
                             }
 
-                            // Click outside open dropdowns / Vault closes them cleanly
-                            if !consumed_ui && (st.ui_state.audio_menu_open || st.ui_state.test_menu_open) {
+                            // Click outside open dropdowns / Vault / Tune popover closes them cleanly
+                            if !consumed_ui
+                                && (st.ui_state.audio_menu_open
+                                    || st.ui_state.test_menu_open
+                                    || st.ui_state.tuning_open)
+                            {
                                 st.ui_state.audio_menu_open = false;
                                 st.ui_state.test_menu_open = false;
+                                st.ui_state.tuning_open = false;
+                                st.sync_drawer_camera_dolly();
                                 consumed_ui = true;
                             }
                             if !consumed_ui && st.ui_state.is_vault_open() {
@@ -1499,7 +1547,8 @@ impl ApplicationHandler for SonoraWinitApp {
                         st.ui_state.audio_menu_scroll = (st.ui_state.audio_menu_scroll + 1).min(max_scroll);
                     }
                 } else if st.ui_state.is_vault_open() {
-                    st.ui_state.vault_move_selection(if lines > 0.0 { -1 } else { 1 });
+                    let step = if lines > 0.0 { -3 } else { 3 };
+                    st.ui_state.vault_move_selection(step);
                 } else {
                     st.camera.zoom_wheel(lines);
                 }
@@ -1630,6 +1679,8 @@ impl ApplicationHandler for SonoraWinitApp {
                         st.ui_state.tuning_open = next;
                         if next {
                             st.ui_state.dsp_drawer_open = false;
+                            st.ui_state.vault_open = false;
+                            st.ui_state.atlas_open = false;
                         }
                         st.sync_drawer_camera_dolly();
                     } else if shift && !ctrl && !alt && !meta && code == KeyCode::KeyE {
@@ -1642,6 +1693,20 @@ impl ApplicationHandler for SonoraWinitApp {
                         st.dvr.step_chronological(step);
                     } else {
                         match code {
+                            KeyCode::Tab if !ctrl && !alt && !meta && !shift => {
+                                st.ui_state.top_bar_pinned = !st.ui_state.top_bar_pinned;
+                                st.ui_state.bar_opacity = 1.0;
+                                st.ui_state.pointer_idle_sec = 0.0;
+                                st.ui_state.trigger_status_flash(
+                                    if st.ui_state.top_bar_pinned {
+                                        "DOCK PINNED"
+                                    } else {
+                                        "DOCK AUTO"
+                                    },
+                                    0.9,
+                                );
+                                st.save_studio_visual_config();
+                            }
                             KeyCode::Space if !ctrl && !alt && !meta => st.dvr.toggle_freeze(),
                             KeyCode::Home if !ctrl && !alt && !meta => st.dvr.resume_live(),
                             KeyCode::KeyF if !ctrl && !alt && !meta && !shift => {
@@ -1650,6 +1715,10 @@ impl ApplicationHandler for SonoraWinitApp {
                             }
                             KeyCode::KeyB if !ctrl && !alt && !meta && !shift => {
                                 st.toggle_presentation_mode();
+                            }
+                            KeyCode::KeyP if !ctrl && !alt && !meta && !shift => {
+                                st.ui_state.open_vault();
+                                st.sync_drawer_camera_dolly();
                             }
                             KeyCode::KeyX if !ctrl && !alt && !meta => {
                                 let _ = st.renderer.toggle_exploded();
@@ -1789,20 +1858,40 @@ impl ApplicationHandler for SonoraWinitApp {
                 } else {
                     ((live_dbfs + 60.0) / 60.0).clamp(0.0, 1.0)
                 };
+                let peak_l = raw_snap
+                    .waveform_512_l
+                    .iter()
+                    .fold(0.0_f32, |acc, &v| acc.max(v.abs()));
+                let peak_r = raw_snap
+                    .waveform_512_r
+                    .iter()
+                    .fold(0.0_f32, |acc, &v| acc.max(v.abs()));
+                st.ui_state.audio_live_dbfs_l = if peak_l < 1.0e-5 && live_dbfs <= -90.0 {
+                    -120.0
+                } else {
+                    (20.0 * peak_l.max(1.0e-6).log10()).clamp(-120.0, 12.0)
+                };
+                st.ui_state.audio_live_dbfs_r = if peak_r < 1.0e-5 && live_dbfs <= -90.0 {
+                    -120.0
+                } else {
+                    (20.0 * peak_r.max(1.0e-6).log10()).clamp(-120.0, 12.0)
+                };
                 st.ui_state.audio_live_dbfs = live_dbfs;
                 st.ui_state.audio_live_level_01 = live_level_01;
 
-                let cur_layout = compute_studio_layout(
-                    st.surface_cfg.width,
-                    st.surface_cfg.height,
-                    &st.ui_state,
-                );
-                let strip_bottom = cur_layout.top_bar_bounds.bottom();
-                st.renderer.top_bar_inset_px = if st.ui_state.top_bar_pinned {
-                    strip_bottom
-                } else {
-                    strip_bottom * st.ui_state.bar_opacity
-                };
+                st.renderer.top_bar_inset_px =
+                    if st.ui_state.presentation_mode == PresentationMode::FrontFaceplate2D
+                        && st.ui_state.has_bespoke_faceplate
+                    {
+                        let op = if st.ui_state.top_bar_pinned {
+                            1.0
+                        } else {
+                            st.ui_state.bar_opacity
+                        };
+                        dock_faceplate_offset_px(st.ui_state.eff_dpi(), op)
+                    } else {
+                        0.0
+                    };
                 st.renderer.custom_param_norms = st.current_window_custom_params();
                 st.renderer.input_gain_norm = db_to_gain_norm(st.ui_state.input_gain_db);
                 st.renderer.presentation_mode = st.ui_state.presentation_mode;
@@ -1814,7 +1903,9 @@ impl ApplicationHandler for SonoraWinitApp {
                 st.ui_state.dsp_dbfb_enabled = dsp_state.dbfb_enabled;
                 st.ui_state.dsp_graphic_eq_db = dsp_state.graphic_eq_db;
                 st.ui_state.studio_plinth = st.renderer.studio_plinth();
-                st.renderer.set_backdrop_blur_active(st.ui_state.has_open_drawer());
+                st.renderer.set_backdrop_blur_active(
+                    st.ui_state.has_open_drawer() || st.ui_state.bar_opacity > 0.02,
+                );
 
                 let frame = match st.surface.get_current_texture() {
                     wgpu::CurrentSurfaceTexture::Success(t)

@@ -1,6 +1,6 @@
 // Bespoke Photorealistic 2.5D Light-Transport Shader: Sony ES TA-E2000ESD
 // Physical heightfield normals, studio softbox GGX lighting, multi-radius AO drop shadows,
-// figured Santos rosewood side cheeks, exact 1973 Yasuo Kuroki SONY emblem, gold ES ingot,
+// figured Santos rosewood side cheeks, mipmapped 2K Nano-Banana metallic brand decals,
 // smoked-glass dual-zone VFD cavity, conic-anisotropic lathe knobs & recessed control bay.
 
 struct SonyTaE2000Uniform {
@@ -13,20 +13,25 @@ struct SonyTaE2000Uniform {
     sony_emblem_rect: vec4<f32>,   // [x, y, w, h]
     es_badge_rect: vec4<f32>,      // [x, y, w, h]
     series_badge_rect: vec4<f32>,  // [x, y, w, h]
+    model_decal_rect: vec4<f32>,   // [x, y, w, h]
     phones_jack: vec4<f32>,        // [cx, cy, r, _]
     optics_and_hover: vec4<f32>,   // [vfd_spill_amber, vfd_spill_cyan, dimmer_gain, hover_knob_idx]
     hover_btn_and_audio: vec4<f32>,// [hover_btn_idx, audio_energy, contour_on, air_hx_on]
     knobs: array<vec4<f32>, 3>,    // [SPACE MIX, ROOM SIZE, MASTER ATTENUATOR]
     buttons: array<vec4<f32>, 18>, // [x0, y0, x1, y1]
     btn_states: array<vec4<f32>, 18>, // [lit_01 (-1 = no lens), led_r, led_g, led_b]
-    silk_rects: array<vec4<f32>, 28>, // [x0, y0, w, h]
+    silk_rects: array<vec4<f32>, 24>, // [x0, y0, w, h]
 };
 
 @group(0) @binding(0) var<uniform> u_fp: SonyTaE2000Uniform;
 @group(0) @binding(1) var t_disp: texture_2d<f32>;
 @group(0) @binding(2) var s_lin: sampler;
 @group(0) @binding(3) var t_silk: texture_2d<f32>;
-@group(0) @binding(4) var t_sony: texture_2d<f32>;
+@group(0) @binding(4) var s_decal: sampler;
+@group(0) @binding(5) var t_decal_sony: texture_2d<f32>;
+@group(0) @binding(6) var t_decal_es: texture_2d<f32>;
+@group(0) @binding(7) var t_decal_series: texture_2d<f32>;
+@group(0) @binding(8) var t_decal_model: texture_2d<f32>;
 
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
@@ -142,6 +147,47 @@ fn sample_silk_slot(px: f32, py: f32, rect: vec4<f32>, slot: i32) -> f32 {
         return 0.0;
     }
     return clamp(textureLoad(t_silk, vec2<i32>(ix, slot * 48 + iy), 0).r, 0.0, 1.0);
+}
+
+// Composites a premultiplied-alpha mipmapped sRGB decal with explicit UV gradients (zero halo,
+// exact trilinear mip selection in non-uniform control flow) and optional 1.5 px AO contact shadow.
+fn composite_decal(
+    base_col: vec3<f32>,
+    px: f32,
+    py: f32,
+    rect: vec4<f32>,
+    tex: texture_2d<f32>,
+    cast_ao: bool,
+) -> vec3<f32> {
+    if (rect.z <= 1.0 || rect.w <= 1.0) { return base_col; }
+    let pad_bot = select(0.5, 2.5, cast_ao);
+    if (px < rect.x - 1.0 || px > rect.x + rect.z + 1.0 || py < rect.y - 1.0 || py > rect.y + rect.w + pad_bot) {
+        return base_col;
+    }
+    let duv_dx = vec2<f32>(1.0 / rect.z, 0.0);
+    let duv_dy = vec2<f32>(0.0, 1.0 / rect.w);
+    var col = base_col;
+    if (cast_ao) {
+        let sh_u = (px - rect.x) / rect.z;
+        let sh_v = (py - 1.5 - rect.y) / rect.w;
+        if (sh_u >= 0.0 && sh_u <= 1.0 && sh_v >= 0.0 && sh_v <= 1.0) {
+            let sh_a = textureSampleGrad(tex, s_decal, vec2<f32>(sh_u, sh_v), duv_dx, duv_dy).a;
+            col *= (1.0 - clamp(sh_a * 0.45, 0.0, 0.60));
+        }
+    }
+    let u = (px - rect.x) / rect.z;
+    let v = (py - rect.y) / rect.w;
+    if (u >= 0.0 && u <= 1.0 && v >= 0.0 && v <= 1.0) {
+        let s_pm = textureSampleGrad(tex, s_decal, vec2<f32>(u, v), duv_dx, duv_dy);
+        if (s_pm.a > 1.0e-3) {
+            // Recover straight linear color from premultiplied Rgba8UnormSrgb mip fetch,
+            // clamp non-emissive metal below bloom blowout, and invert ACES for exact match.
+            let lin_rgb = clamp(s_pm.rgb / max(s_pm.a, 1.0e-4), vec3<f32>(0.0), vec3<f32>(0.86));
+            let hdr_rgb = vec3<f32>(aces_inv_ch(lin_rgb.r), aces_inv_ch(lin_rgb.g), aces_inv_ch(lin_rgb.b));
+            col = col * (1.0 - s_pm.a) + hdr_rgb * s_pm.a;
+        }
+    }
+    return col;
 }
 
 // Organic figured Santos rosewood with cylindrical horizontal normal roll-off & glossy clearcoat.
@@ -535,78 +581,12 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         pcol = mix(pcol, srgb_to_aces_hdr(vec3<f32>(0.48, 0.38, 0.21)), rm * 0.48);
     }
 
-    // 5. Exact 1973 Yasuo Kuroki SONY Emblem (raised satin-chrome metallic relief)
-    let sr = u_fp.sony_emblem_rect;
-    if (px >= sr.x - 2.0 && px <= sr.x + sr.z + 2.0 && py >= sr.y - 2.0 && py <= sr.y + sr.w + 3.0) {
-        let su = clamp((px - sr.x) / max(sr.z, 1.0), 0.0, 1.0);
-        let sv = clamp((py - sr.y) / max(sr.w, 1.0), 0.0, 1.0);
-        let em = textureSampleLevel(t_sony, s_lin, vec2<f32>(su, sv), 0.0);
-        let cov = em.r;
-        let up_cov = em.g;
-        let sh_cov = em.b;
-        // 1 px micro-emboss drop shadow below
-        let sh_m = clamp(sh_cov * (1.0 - cov), 0.0, 1.0);
-        pcol *= (1.0 - 0.72 * sh_m);
-        // Satin-chrome vertical metallic gradient + top specular edge highlight
-        let chrome_top = srgb_to_aces_hdr(vec3<f32>(0.95, 0.96, 0.98));
-        let chrome_mid = srgb_to_aces_hdr(vec3<f32>(0.76, 0.79, 0.84));
-        let chrome_bot = srgb_to_aces_hdr(vec3<f32>(0.88, 0.90, 0.94));
-        var chrome = mix(chrome_top, chrome_mid, smoothstep(0.0, 0.52, sv));
-        chrome = mix(chrome, chrome_bot, smoothstep(0.58, 1.0, sv));
-        let edge_hi = clamp(cov - up_cov, 0.0, 1.0);
-        chrome += vec3<f32>(0.36, 0.38, 0.42) * edge_hi * 1.15;
-        pcol = mix(pcol, chrome, cov);
-    }
-
-    // 6. Beveled Dark-Bronze & 24k Gold ES Ingot Badge
-    let eb = u_fp.es_badge_rect;
-    let eb_c = vec2<f32>(eb.x + eb.z * 0.5, eb.y + eb.w * 0.5);
-    let eb_h = vec2<f32>(eb.z * 0.5, eb.w * 0.5);
-    let d_eb_sh = sd_round_box(vec2<f32>(px - 0.8 * s, py - 1.5 * s) - eb_c, eb_h, 2.0 * s);
-    if (d_eb_sh < 3.0 * s) {
-        pcol *= (1.0 - 0.65 * exp(-max(d_eb_sh, 0.0) / max(1.5 * s, 0.8)) * smoothstep(2.8 * s, -0.5, d_eb_sh));
-    }
-    let d_eb = sd_round_box(vec2<f32>(px, py) - eb_c, eb_h, 1.8 * s);
-    if (d_eb < 1.2) {
-        let ev = clamp((py - eb.y) / max(eb.w, 1.0), 0.0, 1.0);
-        let bronze_top = srgb_to_aces_hdr(vec3<f32>(0.24, 0.18, 0.095));
-        let bronze_mid = srgb_to_aces_hdr(vec3<f32>(0.10, 0.075, 0.04));
-        let bronze_bot = srgb_to_aces_hdr(vec3<f32>(0.27, 0.20, 0.105));
-        var plate_c = mix(bronze_top, bronze_mid, smoothstep(0.0, 0.48, ev));
-        plate_c = mix(plate_c, bronze_bot, smoothstep(0.70, 1.0, ev));
-        // Specular 24k gold rim (#f7e6ad -> #9e7828)
-        let gold_hi = srgb_to_aces_hdr(vec3<f32>(0.969, 0.902, 0.678));
-        let gold_lo = srgb_to_aces_hdr(vec3<f32>(0.620, 0.471, 0.157));
-        let gold_rim = mix(gold_hi, gold_lo, ev);
-        let rim_m = exp(-pow((d_eb + 0.7 * s) / max(0.65 * s, 0.5), 2.0));
-        plate_c = mix(plate_c, gold_rim, clamp(rim_m, 0.0, 1.0));
-        // Top bevel catchlight + serif gold ES typography
-        plate_c += vec3<f32>(0.25, 0.22, 0.14) * exp(-pow((ev - 0.04) * 28.0, 2.0));
-        let es_sh = sample_silk_slot(px - 0.6, py - 0.9, u_fp.silk_rects[0], 0);
-        plate_c *= (1.0 - 0.70 * es_sh);
-        let es_m = sample_silk_slot(px, py, u_fp.silk_rects[0], 0);
-        plate_c = mix(plate_c, mix(gold_hi * 1.12, gold_lo, smoothstep(0.22, 0.80, ev)), es_m);
-        pcol = mix(pcol, plate_c, 1.0 - smoothstep(-0.6, 0.6, d_eb));
-    }
-
-    // 7. Hairline Gold-Framed "SERIES 2000 · REFERENCE" Badge & Model Typography
-    let sb = u_fp.series_badge_rect;
-    let sb_c = vec2<f32>(sb.x + sb.z * 0.5, sb.y + sb.w * 0.5);
-    let d_sb = sd_round_box(vec2<f32>(px, py) - sb_c, vec2<f32>(sb.z * 0.5, sb.w * 0.5), 1.8 * s);
-    if (d_sb < 1.2) {
-        let sv = clamp((py - sb.y) / max(sb.w, 1.0), 0.0, 1.0);
-        var sc = srgb_to_aces_hdr(vec3<f32>(0.042, 0.048, 0.062));
-        let rim_s = exp(-pow((d_sb + 0.6 * s) / max(0.55 * s, 0.45), 2.0));
-        sc = mix(sc, srgb_to_aces_hdr(vec3<f32>(0.85, 0.70, 0.40)), rim_s * (0.65 - 0.25 * sv));
-        let txt_s = sample_silk_slot(px, py, u_fp.silk_rects[1], 1);
-        sc = mix(sc, srgb_to_aces_hdr(vec3<f32>(0.90, 0.77, 0.49)), txt_s);
-        pcol = mix(pcol, sc, 1.0 - smoothstep(-0.6, 0.6, d_sb));
-    }
-    // Upper-right: satin-silver description + bold satin-white model number
-    let desc_m = sample_silk_slot(px, py, u_fp.silk_rects[2], 2);
-    pcol = mix(pcol, srgb_to_aces_hdr(vec3<f32>(0.62, 0.66, 0.73)), desc_m * 0.94);
-    let model_m = sample_silk_slot(px, py, u_fp.silk_rects[3], 3);
-    pcol = mix(pcol, srgb_to_aces_hdr(vec3<f32>(0.92, 0.94, 0.98)), model_m);
+    // 5. Purpose-Generated 2K Nano-Banana Metallic Brand Decals (full premultiplied mip chains,
+    //    exact native aspect ratios, 1.5 px downward AO contact shadow on raised SONY & ES only).
+    pcol = composite_decal(pcol, px, py, u_fp.sony_emblem_rect, t_decal_sony, true);
+    pcol = composite_decal(pcol, px, py, u_fp.es_badge_rect, t_decal_es, true);
+    pcol = composite_decal(pcol, px, py, u_fp.series_badge_rect, t_decal_series, false);
+    pcol = composite_decal(pcol, px, py, u_fp.model_decal_rect, t_decal_model, false);
 
     // 8. Deep Recessed Smoked-Amber Dual-Zone VFD Window + 45-deg Chamfered Bezel & Live Amber Spill
     let vr = u_fp.vfd_rect;
@@ -722,7 +702,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let bore_c = srgb_to_aces_hdr(vec3<f32>(0.005, 0.005, 0.008));
         pcol = mix(pcol, bore_c, bore_m);
     }
-    let ph_txt = sample_silk_slot(px, py, u_fp.silk_rects[7], 7);
+    let ph_txt = sample_silk_slot(px, py, u_fp.silk_rects[3], 3);
     pcol = mix(pcol, srgb_to_aces_hdr(vec3<f32>(0.62, 0.66, 0.73)), ph_txt * 0.90);
 
     // 11. 18 Sculpted 2.5D Concave Tactile Pushbuttons + Inset Translucent Acrylic LED Slits
@@ -812,7 +792,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                 }
 
                 // Crisp 1:1 button silkscreen typography
-                let txt_m = sample_silk_slot(px, py, u_fp.silk_rects[10 + bi], 10 + bi);
+                let txt_m = sample_silk_slot(px, py, u_fp.silk_rects[6 + bi], 6 + bi);
                 let ink = select(
                     srgb_to_aces_hdr(vec3<f32>(0.76, 0.80, 0.86)),
                     srgb_to_aces_hdr(vec3<f32>(0.97, 0.98, 1.00)),
@@ -834,11 +814,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 
     // Knob labels & -∞ / 0dB radial markings
     let k_ink = srgb_to_aces_hdr(vec3<f32>(0.68, 0.72, 0.79));
-    pcol = mix(pcol, k_ink, sample_silk_slot(px, py, u_fp.silk_rects[4], 4) * 0.92);
-    pcol = mix(pcol, k_ink, sample_silk_slot(px, py, u_fp.silk_rects[5], 5) * 0.85);
-    pcol = mix(pcol, k_ink, sample_silk_slot(px, py, u_fp.silk_rects[6], 6) * 0.85);
-    pcol = mix(pcol, k_ink, sample_silk_slot(px, py, u_fp.silk_rects[8], 8) * 0.90);
-    pcol = mix(pcol, k_ink, sample_silk_slot(px, py, u_fp.silk_rects[9], 9) * 0.90);
+    pcol = mix(pcol, k_ink, sample_silk_slot(px, py, u_fp.silk_rects[0], 0) * 0.92);
+    pcol = mix(pcol, k_ink, sample_silk_slot(px, py, u_fp.silk_rects[1], 1) * 0.85);
+    pcol = mix(pcol, k_ink, sample_silk_slot(px, py, u_fp.silk_rects[2], 2) * 0.85);
+    pcol = mix(pcol, k_ink, sample_silk_slot(px, py, u_fp.silk_rects[4], 4) * 0.90);
+    pcol = mix(pcol, k_ink, sample_silk_slot(px, py, u_fp.silk_rects[5], 5) * 0.90);
 
     col = mix(col, pcol, fp_mask);
     return vec4<f32>(clamp(col, vec3<f32>(0.0), vec3<f32>(16.0)), 1.0);
