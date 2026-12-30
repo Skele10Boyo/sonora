@@ -21,12 +21,6 @@ pub const BANDS_16_P8600_HZ: [f32; 16] = [
     7000.0, 10_600.0, 16_000.0,
 ];
 
-pub const BANDS_31_ISO_THIRD_OCT_HZ: [f32; 31] = [
-    20.0, 25.0, 31.5, 40.0, 50.0, 63.0, 80.0, 100.0, 125.0, 160.0, 200.0, 250.0, 315.0, 400.0,
-    500.0, 630.0, 800.0, 1000.0, 1250.0, 1600.0, 2000.0, 2500.0, 3150.0, 4000.0, 5000.0, 6300.0,
-    8000.0, 10_000.0, 12_500.0, 16_000.0, 20_000.0,
-];
-
 pub const BANDS_13_M600_HZ: [f32; 13] = [
     40.0, 63.0, 100.0, 160.0, 250.0, 400.0, 630.0, 1000.0, 1600.0, 2500.0, 4000.0, 8000.0,
     16_000.0,
@@ -252,7 +246,6 @@ fn sample_band_energy(
 pub struct CarOelWave04Pipelines {
     bgl: wgpu::BindGroupLayout,
     pipe_p8600: wgpu::ComputePipeline,
-    pipe_p99rs: wgpu::ComputePipeline,
     pipe_blackpanel: wgpu::ComputePipeline,
     pipe_xr_c900: wgpu::ComputePipeline,
 }
@@ -316,10 +309,6 @@ impl CarOelWave04Pipelines {
                 "oel_car_pioneer_p8600",
                 include_str!("../shaders/oel_car_pioneer_p8600.wgsl"),
             ),
-            pipe_p99rs: make(
-                "oel_car_pioneer_p99rs",
-                include_str!("../shaders/oel_car_pioneer_p99rs.wgsl"),
-            ),
             pipe_blackpanel: make(
                 "vfd_car_sony_blackpanel",
                 include_str!("../shaders/vfd_car_sony_blackpanel.wgsl"),
@@ -339,9 +328,6 @@ impl CarOelWave04Pipelines {
         let (width, height, label) = match kind {
             HardwareDisplayKind::OelCarPioneerDehP8600 => {
                 (WAVE04_W, WAVE04_H_1DIN, "sonora_oel_car_pioneer_p8600")
-            }
-            HardwareDisplayKind::OelCarPioneerP99Rs => {
-                (WAVE04_W, WAVE04_H_1DIN, "sonora_oel_car_pioneer_p99rs")
             }
             HardwareDisplayKind::VfdCarSonyBlackPanel => {
                 (WAVE04_W, WAVE04_H_1DIN, "sonora_vfd_car_sony_blackpanel")
@@ -412,8 +398,7 @@ impl CarOelWave04Pipelines {
             r_meter: 0.0,
             anim_time_sec: 0.0,
             tuning: match kind {
-                HardwareDisplayKind::OelCarPioneerDehP8600
-                | HardwareDisplayKind::OelCarPioneerP99Rs => [0.35, 0.55, 0.45],
+                HardwareDisplayKind::OelCarPioneerDehP8600 => [0.35, 0.55, 0.45],
                 _ => [0.38, 0.55, 0.35],
             },
             bounce_energy: 0.0,
@@ -473,7 +458,6 @@ impl CarOelWave04Pipelines {
         rt.update_uniform(queue, snap, dt_sec);
         let pipe = match rt.kind {
             HardwareDisplayKind::OelCarPioneerDehP8600 => &self.pipe_p8600,
-            HardwareDisplayKind::OelCarPioneerP99Rs => &self.pipe_p99rs,
             HardwareDisplayKind::VfdCarSonyBlackPanel => &self.pipe_blackpanel,
             _ => &self.pipe_xr_c900,
         };
@@ -519,10 +503,7 @@ pub struct CarOelWave04Runtime {
 
 impl CarOelWave04Runtime {
     fn is_oel(&self) -> bool {
-        matches!(
-            self.kind,
-            HardwareDisplayKind::OelCarPioneerDehP8600 | HardwareDisplayKind::OelCarPioneerP99Rs
-        )
+        matches!(self.kind, HardwareDisplayKind::OelCarPioneerDehP8600)
     }
 
     pub fn apply_preset_params(&mut self, params: &[(&str, PresetParamValue)]) {
@@ -550,7 +531,6 @@ impl CarOelWave04Runtime {
     pub fn diegetic_bounce(&self) -> DiegeticBounceLight {
         let color = match self.kind {
             HardwareDisplayKind::OelCarPioneerDehP8600 => [0.18, 0.78, 1.00],
-            HardwareDisplayKind::OelCarPioneerP99Rs => [0.76, 0.88, 1.00],
             HardwareDisplayKind::VfdCarSonyBlackPanel => [0.18, 0.94, 0.82],
             _ => [0.22, 0.90, 0.92],
         };
@@ -656,21 +636,6 @@ impl CarOelWave04Runtime {
                     self.step_ballistic(i, lv, dt);
                 }
             }
-            HardwareDisplayKind::OelCarPioneerP99Rs => {
-                for (i, &fc) in BANDS_31_ISO_THIRD_OCT_HZ.iter().enumerate() {
-                    let lv = sample_band_energy(
-                        &snap.bands_512_mid,
-                        Some(&snap.cqt_84),
-                        fc,
-                        i,
-                        31,
-                        tr,
-                        0.88,
-                        1.14,
-                    );
-                    self.step_ballistic(i, lv, dt);
-                }
-            }
             HardwareDisplayKind::VfdCarSonyBlackPanel => {
                 for (i, &fc) in BANDS_13_M600_HZ.iter().enumerate() {
                     let lv = sample_band_energy(
@@ -711,7 +676,6 @@ impl CarOelWave04Runtime {
         }
         let n_active = match self.kind {
             HardwareDisplayKind::OelCarPioneerDehP8600 => 16.0,
-            HardwareDisplayKind::OelCarPioneerP99Rs => 31.0,
             HardwareDisplayKind::VfdCarSonyBlackPanel => 13.0,
             _ => 20.0,
         };

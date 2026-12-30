@@ -1,5 +1,6 @@
 pub mod decal;
 pub mod klark_dn60;
+pub mod pioneer_p99rs;
 pub mod sansui_se_9;
 pub mod sony_seq_711;
 pub mod sony_ta_e2000;
@@ -24,6 +25,7 @@ pub fn has_bespoke_faceplate_2d(preset_id: &str) -> bool {
             | "technics-sh8066-touch"
             | "sansui-se9-servo"
             | "klark-dn60-rt60"
+            | "car-pioneer-p99rs"
     )
 }
 
@@ -83,4 +85,11 @@ pub enum FaceplateButtonCommand {
     SelectDn60Memory(u8),
     ToggleDn60Store,
     CycleDn60Intensity,
+    CycleP99RsSource,
+    CycleP99RsDispMode,
+    CycleP99RsDimmer,
+    ToggleP99RsXover,
+    ToggleP99RsAutoTa,
+    PressP99RsBandEsc,
+    PressP99RsEject,
 }

@@ -21,3 +21,7 @@ Included transparent RGBA PNG decals (un-premultiplied edges, zero background ha
 - assets/branding/technics_direct_touch_badge.png  (1098x167 DIRECT TOUCH EQ · 8-MEMORY copper-gold hairline frame)
 - assets/branding/sansui_se9_model_silk.png        (1099x150 COMPU-EQUALIZER SE-9 / COMPUTERIZED GRAPHIC EQUALIZER / ANALYZER satin-champagne & warm-gold silkscreen)
 - assets/branding/klark_dn60_model_plate.png       (1101x185 Brushed-aluminum DN60 REAL TIME SPECTRUM ANALYSER rack model plate)
+- assets/branding/pioneer_dex_p99rs_silk.png       (1139x144 DEX-P99RS / 4-WAY DIGITAL SIGNAL PROCESSOR · PURE OEL REFERENCE silver-white + copper-gold silkscreen)
+- assets/branding/alpine_cda_9887_biolite_silk.png (847x147 Pre-staged CDA-9887 BioLite silkscreen decal for Pass 8)
+- assets/branding/sony_mobile_es_gold_badge.png    (815x310 Pre-staged Sony Mobile ES gold badge for Pass 9)
+- assets/branding/kenwood_excelon_dsp_badge.png    (1102x308 Pre-staged Kenwood eXcelon DSP badge for Pass 10)

@@ -6904,6 +6904,430 @@ pub fn render_klark_dn60_audit_pngs() -> Result<(), String> {
     Ok(())
 }
 
+/// Renders the 6 mandatory 5K (`5120x1440`) & 1080p visual audit PNGs for `car-pioneer-p99rs`
+/// (`Pioneer DEX-P99RS`) into `artifacts/pioneer_p99rs_audit/`.
+pub fn render_pioneer_p99rs_audit_pngs() -> Result<(), String> {
+    let t0 = Instant::now();
+    let out_dir = Path::new("artifacts/pioneer_p99rs_audit");
+    std::fs::create_dir_all(out_dir)
+        .map_err(|e| format!("create_dir_all {}: {e}", out_dir.display()))?;
+
+    let preset_idx = PRESET_CATALOG
+        .iter()
+        .position(|p| p.id == "car-pioneer-p99rs")
+        .ok_or("missing car-pioneer-p99rs in PRESET_CATALOG")?;
+    let preset = &PRESET_CATALOG[preset_idx];
+
+    let mut renderer = SonoraRenderer::new_headless(
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        Some(Path::new("assets/hdr/studio_softbox_1k.hdr")),
+    )?;
+    renderer.set_quality(QualityProfile::NominalDesktop);
+    renderer.fixed_dt_override = Some(1.0 / 60.0);
+
+    let max_tex_dim = renderer.device.limits().max_texture_dimension_2d;
+    if max_tex_dim < 8192 {
+        return Err(format!(
+            "device max_texture_dimension_2d ({max_tex_dim}) < 8192"
+        ));
+    }
+
+    let mut ui = StudioUiOverlay::new(&renderer.device, &renderer.queue, renderer.output_format());
+
+    let mock_sources = vec![
+        "System Audio (Windows Default Output)".to_string(),
+        "[Loopback] Speakers (Realtek Audio)".to_string(),
+        "[Loopback] Headphones (DAC USB-C)".to_string(),
+    ];
+    let mock_params = vec![
+        ("OEL Mode".to_string(), "31-Band RTA".to_string(), 0.0),
+        ("4-Way X-Over".to_string(), "4-Way LR24".to_string(), 1.0),
+        ("OEL Core".to_string(), "0.42".to_string(), 0.42),
+    ];
+
+    let cam = TripodOrbitCamera::new(preset.tripod, preset.bounds);
+
+    let render_case = |renderer: &mut SonoraRenderer,
+                           ui: &mut StudioUiOverlay,
+                           w: u32,
+                           h: u32,
+                           dpi: f32,
+                           mode: PresentationMode,
+                           show_dock: bool,
+                           tune_open: bool,
+                           silent_case: bool|
+     -> Result<
+        (
+            Vec<u8>,
+            sonora_render::FrameTelemetry,
+            sonora_render::faceplates::pioneer_p99rs::PioneerP99RsLayout,
+        ),
+        String,
+    > {
+        let eff_mode = preset.effective_presentation_mode(mode);
+        let dummy_tex = renderer.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("audit_p99rs_warmup_target"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: renderer.output_format(),
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let dummy_view = dummy_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+        renderer.unload_preset();
+        renderer.presentation_mode = eff_mode;
+        let bar_op = if show_dock { 1.0 } else { 0.0 };
+        let top_inset = sonora_ui::dock_faceplate_offset_px(dpi, bar_op);
+        renderer.top_bar_inset_px = top_inset;
+        renderer.input_gain_norm = sonora_ui::db_to_gain_norm(0.0);
+        renderer.hovered_fp_knob = -1;
+        renderer.hovered_fp_btn = -1;
+        renderer.set_backdrop_blur_active(show_dock || tune_open);
+        renderer.load_preset(preset)?;
+        renderer.pioneer_p99rs_state = sonora_render::PioneerP99RsState::default();
+
+        let (tx, mut rx) = triple_buffer(AudioFrameSnapshot::default());
+        let mut analyzer = AudioAnalyzer::new(SAMPLE_RATE, tx);
+        let mut stereo_buf = vec![[0.0_f32; 2]; 800];
+        let silence_buf = vec![[0.0_f32; 2]; 800];
+        let mut snap = rx.read().clone();
+
+        // Rich multi-band competition car-audio stereo mix exciting all 31 bands,
+        // peak-hold caps, and crisp stereo ribbon oscilloscope separation.
+        let freqs = sonora_render::faceplates::pioneer_p99rs::P99RS_ISO_31_FREQS_HZ;
+        let mut phase_idx = 0usize;
+        let mut rng_state: u32 = 0x99A5_C0DE;
+        let mut lp_l = 0.0_f32;
+        let mut lp_r = 0.0_f32;
+        for frame_i in 0..34usize {
+            let env = if frame_i < 16 {
+                0.92_f32
+            } else if frame_i < 24 {
+                0.70_f32
+            } else {
+                0.56_f32
+            };
+            for f in &mut stereo_buf {
+                let t = phase_idx as f32 / SAMPLE_RATE as f32;
+                let tau = std::f32::consts::TAU;
+                rng_state = rng_state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let n_raw = ((rng_state >> 8) as f32 / 16_777_216.0) * 2.0 - 1.0;
+                lp_l += 0.14 * (n_raw - lp_l);
+                lp_r += 0.14 * (-n_raw * 0.92 - lp_r);
+                let mut l = lp_l * 0.055;
+                let mut r = lp_r * 0.055;
+                for (bi, &hz) in freqs.iter().enumerate() {
+                    if bi % 2 == 0 || bi == 1 || bi == 19 || bi == 25 || bi == 29 {
+                        let tilt = (750.0 / hz.max(32.0)).powf(0.24);
+                        let hf_roll = if hz > 3000.0 {
+                            (3000.0 / hz).powf(0.28)
+                        } else {
+                            1.0
+                        };
+                        let contour = 0.017 + 0.012 * ((bi as f32 * 0.49 + 0.5).sin().abs());
+                        let crest = if bi % 5 == 0 && frame_i >= 16 { 0.45 } else { 1.0 };
+                        let shape = contour * tilt * hf_roll * crest;
+                        let ph = bi as f32 * 0.41;
+                        l += (tau * hz * t + ph).sin() * shape;
+                        r += (tau * hz * t + ph + 0.65).sin() * shape * 0.92;
+                    }
+                }
+                // Crisp musical stereo lead for ribbon oscilloscope clarity
+                l += 0.24 * (tau * 180.0 * t).sin() + 0.16 * (tau * 540.0 * t).sin();
+                r += 0.22 * (tau * 180.0 * t + 0.72).sin() + 0.18 * (tau * 720.0 * t + 1.05).sin();
+                *f = [(l * env).clamp(-0.96, 0.96), (r * env).clamp(-0.96, 0.96)];
+                phase_idx += 1;
+            }
+            analyzer.process_stereo_frames(&stereo_buf);
+            snap = rx.read().clone();
+            let _ = renderer.render_to_view(&dummy_view, w, h, &cam, &snap, |_, _, _, _, _, _| {});
+        }
+
+        if silent_case {
+            for _ in 0..64 {
+                analyzer.process_stereo_frames(&silence_buf);
+                snap = rx.read().clone();
+                let _ = renderer.render_to_view(&dummy_view, w, h, &cam, &snap, |_, _, _, _, _, _| {});
+            }
+            let max_res = max_snapshot_silence_residue(&snap);
+            if max_res >= 1.0e-4 {
+                return Err(format!("p99rs silent audit: snap residue {max_res:.6} >= 1e-4"));
+            }
+        }
+
+        let (dbfs_l, dbfs_r): (f32, f32) = if silent_case {
+            (-120.0, -120.0)
+        } else {
+            (-4.6, -5.1)
+        };
+        let ui_state = StudioUiState {
+            preset_id: preset.id.into(),
+            preset_index: preset_idx,
+            preset_title: preset.title.into(),
+            preset_realm: preset.realm,
+            presentation_mode: eff_mode,
+            has_physical_faceplate: true,
+            has_bespoke_faceplate: true,
+            top_bar_pinned: show_dock,
+            dpi_scale: dpi,
+            audio_device_label: "System Loopback".into(),
+            audio_sources: mock_sources.clone(),
+            audio_active_source_idx: 0,
+            audio_live_dbfs: dbfs_l.max(dbfs_r),
+            audio_live_dbfs_l: dbfs_l,
+            audio_live_dbfs_r: dbfs_r,
+            audio_live_level_01: if silent_case { 0.0 } else { 0.80 },
+            audio_stream_active: !silent_case,
+            tuning_open: tune_open,
+            test_signal_mode: TestSignalMode::Off,
+            input_gain_db: 0.0,
+            bar_opacity: bar_op,
+            dsp_bypass: true,
+            tuning_params: mock_params.clone(),
+            ..StudioUiState::default()
+        };
+
+        let (rgba, tel) = renderer.render_offscreen_rgba_with_backdrop(
+            w,
+            h,
+            &cam,
+            &snap,
+            |dev, q, enc, view, bd, uw, uh| {
+                if show_dock {
+                    ui.render_with_backdrop(dev, q, enc, view, bd, uw, uh, &ui_state, &snap);
+                }
+            },
+        )?;
+        let layout = sonora_render::faceplates::pioneer_p99rs::PioneerP99RsLayout::compute(
+            w,
+            h,
+            top_inset,
+            eff_mode,
+        );
+        Ok((rgba, tel, layout))
+    };
+
+    // 1. 01_p99rs_faceplate_5k_5120x1440.png
+    let (rgba_5k, tel_5k, l5k) = render_case(
+        &mut renderer,
+        &mut ui,
+        5120,
+        1440,
+        1.0,
+        PresentationMode::FrontFaceplate2D,
+        true,
+        false,
+        false,
+    )?;
+    if tel_5k.internal_res != (5120, 1440) || tel_5k.output_res != (5120, 1440) {
+        return Err(format!("p99rs 5K res mismatch: {:?}", tel_5k.internal_res));
+    }
+    let exp_deck_5k = (l5k.deck_rect[2].round() as u32, l5k.deck_rect[3].round() as u32);
+    let got_silk_5k = renderer.pioneer_p99rs_fp.silk_dimensions();
+    if got_silk_5k != exp_deck_5k {
+        return Err(format!(
+            "p99rs 5K silk dimensions mismatch: got={got_silk_5k:?} exp={exp_deck_5k:?}"
+        ));
+    }
+    if tel_5k.resident_vram_bytes > MAX_RESIDENT_VRAM_BYTES {
+        return Err(format!(
+            "p99rs 5K resident VRAM {} > {}",
+            tel_5k.resident_vram_bytes, MAX_RESIDENT_VRAM_BYTES
+        ));
+    }
+    println!(
+        "[PASS] 01 P99RS 5K Faceplate: internal={:?} oel={}x{} silk={got_silk_5k:?} vram={:.1} MB / {:.1} MB",
+        tel_5k.internal_res,
+        l5k.oel_rect[2].round() as u32,
+        l5k.oel_rect[3].round() as u32,
+        tel_5k.resident_vram_bytes as f64 / (1024.0 * 1024.0),
+        MAX_RESIDENT_VRAM_BYTES as f64 / (1024.0 * 1024.0),
+    );
+    SonoraRenderer::save_rgba_png(
+        &out_dir.join("01_p99rs_faceplate_5k_5120x1440.png"),
+        5120,
+        1440,
+        &rgba_5k,
+    )?;
+
+    // 3. 03_crop_1to1_5k_p99rs_knob_and_decals.png (unscaled 1:1 split crop: left + right ears/knobs/decals)
+    let mut crop_kd = vec![0u8; 1000 * 560 * 4];
+    for y in 0..560usize {
+        for x in 498..502usize {
+            let off = (y * 1000 + x) * 4;
+            crop_kd[off] = 178;
+            crop_kd[off + 1] = 104;
+            crop_kd[off + 2] = 62;
+            crop_kd[off + 3] = 255;
+        }
+    }
+    let dy0 = (l5k.deck_rect[1] - 8.0)
+        .round()
+        .clamp(0.0, 1440.0 - 560.0) as u32;
+    let lx0 = (l5k.deck_rect[0] - 10.0)
+        .round()
+        .clamp(0.0, 5120.0 - 498.0) as u32;
+    let rx0 = (l5k.deck_rect[0] + l5k.deck_rect[2] + 10.0 - 498.0)
+        .round()
+        .clamp(0.0, 5120.0 - 498.0) as u32;
+    copy_crop_1to1(&rgba_5k, 5120, 1440, lx0, dy0, 498, 560, &mut crop_kd, 1000, 560, 0, 0)?;
+    copy_crop_1to1(&rgba_5k, 5120, 1440, rx0, dy0, 498, 560, &mut crop_kd, 1000, 560, 502, 0)?;
+    SonoraRenderer::save_rgba_png(
+        &out_dir.join("03_crop_1to1_5k_p99rs_knob_and_decals.png"),
+        1000,
+        560,
+        &crop_kd,
+    )?;
+
+    // 4. 04_crop_1to1_5k_p99rs_oel_detail.png (unbroken 1000x560 1:1 centered on OEL display)
+    let mut crop_oel = vec![0u8; 1000 * 560 * 4];
+    let oel_cx = l5k.oel_rect[0] + l5k.oel_rect[2] * 0.5;
+    let deck_cy = l5k.deck_rect[1] + l5k.deck_rect[3] * 0.5;
+    let ox0 = (oel_cx - 500.0).round().clamp(0.0, 5120.0 - 1000.0) as u32;
+    let oy0 = (deck_cy - 280.0).round().clamp(0.0, 1440.0 - 560.0) as u32;
+    copy_crop_1to1(&rgba_5k, 5120, 1440, ox0, oy0, 1000, 560, &mut crop_oel, 1000, 560, 0, 0)?;
+    SonoraRenderer::save_rgba_png(
+        &out_dir.join("04_crop_1to1_5k_p99rs_oel_detail.png"),
+        1000,
+        560,
+        &crop_oel,
+    )?;
+
+    // 2. 02_p99rs_faceplate_1080p_with_tune.png
+    let (rgba_1080_tune, tel_1080_tune, _) = render_case(
+        &mut renderer,
+        &mut ui,
+        1920,
+        1080,
+        1.0,
+        PresentationMode::FrontFaceplate2D,
+        true,
+        true,
+        false,
+    )?;
+    println!(
+        "[PASS] 02 P99RS 1080p + Tune popover: internal={:?} vram={:.1} MB",
+        tel_1080_tune.internal_res,
+        tel_1080_tune.resident_vram_bytes as f64 / (1024.0 * 1024.0),
+    );
+    SonoraRenderer::save_rgba_png(
+        &out_dir.join("02_p99rs_faceplate_1080p_with_tune.png"),
+        1920,
+        1080,
+        &rgba_1080_tune,
+    )?;
+
+    // 5. 05_p99rs_bare_5k_5120x1440.png
+    let (rgba_bare, tel_bare, _) = render_case(
+        &mut renderer,
+        &mut ui,
+        5120,
+        1440,
+        1.0,
+        PresentationMode::BareSpectrum,
+        false,
+        false,
+        false,
+    )?;
+    if renderer.vram.active_preset_bytes > MAX_PRESET_VRAM_BYTES {
+        return Err(format!(
+            "p99rs 5K bare active_preset_bytes {} > {}",
+            renderer.vram.active_preset_bytes, MAX_PRESET_VRAM_BYTES
+        ));
+    }
+    if tel_bare.resident_vram_bytes > MAX_RESIDENT_VRAM_BYTES {
+        return Err(format!(
+            "p99rs 5K bare resident VRAM {} > {}",
+            tel_bare.resident_vram_bytes, MAX_RESIDENT_VRAM_BYTES
+        ));
+    }
+    println!(
+        "[PASS] 05 P99RS 5K BareSpectrum: internal={:?} silk={:?} active_vram={:.2} MB / {:.1} MB total_vram={:.1} MB / {:.1} MB",
+        tel_bare.internal_res,
+        renderer.pioneer_p99rs_fp.silk_dimensions(),
+        renderer.vram.active_preset_bytes as f64 / (1024.0 * 1024.0),
+        MAX_PRESET_VRAM_BYTES as f64 / (1024.0 * 1024.0),
+        tel_bare.resident_vram_bytes as f64 / (1024.0 * 1024.0),
+        MAX_RESIDENT_VRAM_BYTES as f64 / (1024.0 * 1024.0),
+    );
+    SonoraRenderer::save_rgba_png(
+        &out_dir.join("05_p99rs_bare_5k_5120x1440.png"),
+        5120,
+        1440,
+        &rgba_bare,
+    )?;
+
+    // 6. 06_p99rs_silent_1080p.png (verify 0 lit white/sapphire OEL spectrum/peak/ribbon pixels)
+    let (rgba_silent, tel_silent, ls) = render_case(
+        &mut renderer,
+        &mut ui,
+        1920,
+        1080,
+        1.0,
+        PresentationMode::FrontFaceplate2D,
+        true,
+        false,
+        true,
+    )?;
+    // Turn off crossover overlay strictly in a second silent check? No — verify the
+    // default silent frame has 0 lit pure-white bar/peak or bright ice-sapphire ribbon pixels.
+    let vs_w = ls.oel_rect[2].round() as u32;
+    let vs_h = ls.oel_rect[3].round() as u32;
+    let go_s = sonora_render::displays::oel_pioneer_p99rs::OelPioneerP99RsGeometry::compute(
+        vs_w, vs_h, false,
+    );
+    let mut silent_oel_px = 0usize;
+    let gy0 = ls.oel_rect[1].round() as usize + go_s.plot_y0 as usize + 1;
+    let gy1 = ls.oel_rect[1].round() as usize + go_s.plot_y0 as usize + go_s.plot_h as usize - 1;
+    let gx0 = ls.oel_rect[0].round() as usize + go_s.plot_x0 as usize;
+    let gx1 = gx0 + go_s.plot_w as usize;
+    for y in gy0..gy1 {
+        for x in gx0..gx1 {
+            let off = (y * 1920 + x) * 4;
+            let r = rgba_silent[off];
+            let g = rgba_silent[off + 1];
+            let b = rgba_silent[off + 2];
+            // Lit diamond-white bar / peak cap (r,g,b > 175) or ice-sapphire ribbon scope (b > 170 && b > r + 40)
+            if r > 175 && g > 185 && b > 195 {
+                silent_oel_px += 1;
+            }
+            if b > 170 && b > r.saturating_add(40) && g > 110 {
+                silent_oel_px += 1;
+            }
+        }
+    }
+    if silent_oel_px > 0 {
+        return Err(format!(
+            "p99rs silent audit: found {silent_oel_px} lit white/sapphire bar, peak, or ribbon pixels inside OEL plot (expected 0)"
+        ));
+    }
+    println!(
+        "[PASS] 06 P99RS 1080p Silent Zero-Stop: internal={:?} vram={:.1} MB silent_oel_px=0",
+        tel_silent.internal_res,
+        tel_silent.resident_vram_bytes as f64 / (1024.0 * 1024.0),
+    );
+    SonoraRenderer::save_rgba_png(
+        &out_dir.join("06_p99rs_silent_1080p.png"),
+        1920,
+        1080,
+        &rgba_silent,
+    )?;
+
+    println!(
+        "[PASS] Pioneer DEX-P99RS 6x audit renders completed in {:.2}s",
+        t0.elapsed().as_secs_f64()
+    );
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

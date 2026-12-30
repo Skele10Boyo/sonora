@@ -166,6 +166,10 @@ struct Cli {
     /// Render the 6 mandatory 5K & 1080p Klark Teknik DN60 visual audit PNGs into artifacts/klark_dn60_audit/.
     #[arg(long)]
     klark_dn60_audit_renders: bool,
+
+    /// Render the 6 mandatory 5K & 1080p Pioneer DEX-P99RS visual audit PNGs into artifacts/pioneer_p99rs_audit/.
+    #[arg(long)]
+    pioneer_p99rs_audit_renders: bool,
 }
 
 fn main() {
@@ -468,7 +472,15 @@ fn main() {
         }
     }
 
+    if cli.pioneer_p99rs_audit_renders {
+        ran_any = true;
+        if let Err(err) = sonora_bench::render_pioneer_p99rs_audit_pngs() {
+            eprintln!("[FAIL] {err}");
+            std::process::exit(1);
+        }
+    }
+
     if !ran_any {
-        println!("Run with --fuzz-audio, --verify-f3, --verify-f4 [--soak] [--snapshots], --audit-5k-crispness, --ta-n77es-audit-renders, --seq-711-audit-renders, --sh-8066-audit-renders, --se-9-audit-renders, --klark-dn60-audit-renders, --phase1-audit-renders, --ta-e2000-audit-renders, --ui-decal-audit-renders, --wave01-renders .. --wave16-renders, --wave17a-renders, --wave17b-renders, --wave18a-renders, --wave18b-renders, --wave19-renders, --wave20-renders, --wave21-renders, --wave22-renders, --kinematics-cad-renders.");
+        println!("Run with --fuzz-audio, --verify-f3, --verify-f4 [--soak] [--snapshots], --audit-5k-crispness, --ta-n77es-audit-renders, --seq-711-audit-renders, --sh-8066-audit-renders, --se-9-audit-renders, --klark-dn60-audit-renders, --pioneer-p99rs-audit-renders, --phase1-audit-renders, --ta-e2000-audit-renders, --ui-decal-audit-renders, --wave01-renders .. --wave16-renders, --wave17a-renders, --wave17b-renders, --wave18a-renders, --wave18b-renders, --wave19-renders, --wave20-renders, --wave21-renders, --wave22-renders, --kinematics-cad-renders.");
     }
 }

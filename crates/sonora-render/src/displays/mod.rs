@@ -10,6 +10,7 @@ pub mod led_klark_dn60;
 pub mod mastering_wave09;
 pub mod mastering_wave10;
 pub mod ndsp_wave15;
+pub mod oel_pioneer_p99rs;
 pub mod physical_optics_wave20;
 pub mod rta_wave11;
 pub mod rta_wave12;
@@ -26,6 +27,7 @@ pub mod wave22_caustic_nature;
 
 pub use car_oel_wave04::{CarOelWave04Pipelines, CarOelWave04Runtime, CarWave04OelUniform};
 pub use led_klark_dn60::{LedKlarkDn60Controller, LedKlarkDn60Provider, LedKlarkDn60Uniform};
+pub use oel_pioneer_p99rs::{OelPioneerP99RsController, OelPioneerP99RsProvider, OelPioneerP99RsUniform};
 pub use vfd_se_9::{VfdSe9Controller, VfdSe9Provider, VfdSe9Uniform};
 pub use vfd_seq_711::{VfdSeq711Controller, VfdSeq711Provider, VfdSeq711Uniform};
 pub use vfd_sh_8066::{VfdSh8066Controller, VfdSh8066Provider, VfdSh8066Uniform};
@@ -828,6 +830,14 @@ mod tests {
         ),
     ];
 
+    const PASS7_PIONEER_P99RS_SHADERS: [(&str, &str); 2] = [
+        ("oel_pioneer_p99rs.wgsl", include_str!("../shaders/oel_pioneer_p99rs.wgsl")),
+        (
+            "faceplate_pioneer_p99rs.wgsl",
+            include_str!("../shaders/faceplate_pioneer_p99rs.wgsl"),
+        ),
+    ];
+
     #[test]
     fn wave22_wgsl_has_zero_reserved_word_bindings() {
         assert_no_reserved_word_bindings(&WAVE22_SHADERS);
@@ -851,5 +861,10 @@ mod tests {
     #[test]
     fn pass6_klark_dn60_wgsl_has_zero_reserved_word_bindings() {
         assert_no_reserved_word_bindings(&PASS6_KLARK_DN60_SHADERS);
+    }
+
+    #[test]
+    fn pass7_pioneer_p99rs_wgsl_has_zero_reserved_word_bindings() {
+        assert_no_reserved_word_bindings(&PASS7_PIONEER_P99RS_SHADERS);
     }
 }

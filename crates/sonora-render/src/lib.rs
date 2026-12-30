@@ -26,6 +26,10 @@ pub use faceplates::{
         Dn60DetectorMode, Dn60InputMode, Dn60MemoryOutcome, Dn60ResponseMode, KlarkDn60Faceplate,
         KlarkDn60Layout, KlarkDn60State, KlarkDn60Uniform,
     },
+    pioneer_p99rs::{
+        P99RsDimmerStep, P99RsDisplayMode, P99RsSourceKind, P99RsXoverFocus, PioneerP99RsFaceplate,
+        PioneerP99RsLayout, PioneerP99RsState, PioneerP99RsUniform,
+    },
     sansui_se_9::{
         SansuiSe9Faceplate, SansuiSe9Layout, SansuiSe9State, SansuiSe9Uniform,
         Se9ChannelDisplayMode, Se9MonitorSource,
@@ -49,6 +53,7 @@ pub use displays::{
     CarWave06VfdUniform, CarWave07VfdUniform, CarWave08VfdUniform, DiegeticBounceLight,
     DisplayController, DisplayControllerRegistry, DisplayProvider, HardwareDisplayCompute,
     LedKlarkDn60Controller, LedKlarkDn60Provider, LedKlarkDn60Uniform,
+    OelPioneerP99RsController, OelPioneerP99RsProvider, OelPioneerP99RsUniform,
     MasteringWave10Pipelines, MasteringWave10Runtime, MasteringWave10Uniform, RtaWave11Provider,
     RtaWave12Provider, ScopesWave13Provider, ScopesWave14Provider, NdspWave15Provider,
     VfdSe9Controller, VfdSe9Provider, VfdSe9Uniform,

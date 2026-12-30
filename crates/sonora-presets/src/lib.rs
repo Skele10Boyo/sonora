@@ -974,6 +974,26 @@ const KLARK_DN60_PARAMS: &[PresetParamDescriptor] = &[
     },
 ];
 
+const P99RS_OEL_MODE_OPTS: &[&str] = &["31-Band RTA", "Dual L/R Bars", "Twin Arcs"];
+const P99RS_XOVER_OPTS: &[&str] = &["Off", "4-Way LR24"];
+const PIONEER_P99RS_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "p99rs_oel_mode",
+        label: "OEL Mode",
+        kind: PresetParamKind::ChoiceEnum { options: P99RS_OEL_MODE_OPTS, default_index: 0 },
+    },
+    PresetParamDescriptor {
+        id: "p99rs_xover",
+        label: "4-Way X-Over",
+        kind: PresetParamKind::ChoiceEnum { options: P99RS_XOVER_OPTS, default_index: 1 },
+    },
+    PresetParamDescriptor {
+        id: "phosphor_core",
+        label: "OEL Core",
+        kind: PresetParamKind::FloatSlider { min: 0.0, max: 1.0, default: 0.42, step: 0.02, unit: "" },
+    },
+];
+
 const ROLLY_PALETTE_OPTS: &[&str] = &["Cold White", "Cyan-Violet", "Warm Gold"];
 const SONY_ROLLY_PARAMS: &[PresetParamDescriptor] = &[
     PresetParamDescriptor {
@@ -1751,7 +1771,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
     PresetMetadata {
         id: "car-pioneer-p99rs",
         title: "Pioneer DEX-P99RS Reference",
-        subtitle: "Copper-Shielded 1-DIN Master · 31-Band White OEL RTA · 4-Way DSP",
+        subtitle: "Copper-Chassis 1-DIN Master · 31-Band Pure-White OEL · 4-Way DSP",
         realm: VisualRealm::CarAudioOel,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::OelCarPioneerP99Rs,
@@ -1768,7 +1788,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
             far: 20.0,
         },
         bounds: DECK_BOUNDS,
-        params: COHORT_A_OEL_PARAMS,
+        params: PIONEER_P99RS_PARAMS,
     },
     PresetMetadata {
         id: "car-sony-blackpanel",

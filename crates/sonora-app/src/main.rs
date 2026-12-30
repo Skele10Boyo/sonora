@@ -987,6 +987,28 @@ impl ApplicationHandler for SonoraWinitApp {
                                 0.65,
                             );
                         }
+                    } else if st.renderer.is_active_pioneer_p99rs() {
+                        if k_idx == 0 {
+                            st.renderer.pioneer_p99rs_state.set_vol_norm(next_v);
+                            st.ui_state.trigger_status_flash(
+                                st.renderer.pioneer_p99rs_state.format_vol_readout(),
+                                0.65,
+                            );
+                        } else if k_idx == 1 {
+                            st.renderer.pioneer_p99rs_state.multi_norm = next_v;
+                            let focus = match (next_v * 5.0).floor() as usize {
+                                0 => sonora_render::P99RsXoverFocus::Sub,
+                                1 => sonora_render::P99RsXoverFocus::Low,
+                                2 => sonora_render::P99RsXoverFocus::All4Way,
+                                3 => sonora_render::P99RsXoverFocus::Mid,
+                                _ => sonora_render::P99RsXoverFocus::High,
+                            };
+                            st.renderer.pioneer_p99rs_state.xover_focus = focus;
+                            st.ui_state.trigger_status_flash(
+                                format!("MULTI: {}", focus.label()),
+                                0.65,
+                            );
+                        }
                     } else if k_idx < 3 {
                         let mut arr = st.current_window_custom_params();
                         arr[k_idx] = next_v;
@@ -1426,6 +1448,22 @@ impl ApplicationHandler for SonoraWinitApp {
                                                     0.8,
                                                 );
                                             }
+                                        } else if st.renderer.is_active_pioneer_p99rs() {
+                                            if k_idx == 0 {
+                                                st.renderer.pioneer_p99rs_state.set_vol_norm(50.0 / 62.0);
+                                                st.ui_state.trigger_status_flash(
+                                                    st.renderer.pioneer_p99rs_state.format_vol_readout(),
+                                                    0.8,
+                                                );
+                                            } else if k_idx == 1 {
+                                                st.renderer.pioneer_p99rs_state.xover_focus =
+                                                    sonora_render::P99RsXoverFocus::All4Way;
+                                                st.renderer.pioneer_p99rs_state.multi_norm = 0.50;
+                                                st.ui_state.trigger_status_flash(
+                                                    "MULTI: 4-WAY ALL",
+                                                    0.8,
+                                                );
+                                            }
                                         } else if k_idx < 3 {
                                             let p = &PRESET_CATALOG[st.preset_index % PRESET_CATALOG.len()];
                                             if let Some(desc) = p.params.get(k_idx) {
@@ -1447,6 +1485,17 @@ impl ApplicationHandler for SonoraWinitApp {
                                             }
                                         } else if st.renderer.is_active_klark_dn60() {
                                             st.renderer.klark_dn60_state.ref_level_norm
+                                        } else if st.renderer.is_active_pioneer_p99rs() {
+                                            if k_idx == 0 {
+                                                st.renderer.pioneer_p99rs_state.vol_norm
+                                            } else {
+                                                let focus = st.renderer.pioneer_p99rs_state.cycle_xover_focus();
+                                                st.ui_state.trigger_status_flash(
+                                                    format!("MULTI: {}", focus.label()),
+                                                    0.8,
+                                                );
+                                                st.renderer.pioneer_p99rs_state.multi_norm
+                                            }
                                         } else if k_idx < 3 {
                                             st.current_window_custom_params()[k_idx]
                                         } else {
@@ -1851,6 +1900,83 @@ impl ApplicationHandler for SonoraWinitApp {
                                             let pct = st.renderer.klark_dn60_state.intensity_percent();
                                             st.ui_state.trigger_status_flash(
                                                 format!("LED INTENSITY {pct}%"),
+                                                0.9,
+                                            );
+                                        }
+                                        FaceplateButtonCommand::CycleP99RsSource => {
+                                            let src = st.renderer.pioneer_p99rs_state.cycle_source();
+                                            st.ui_state.trigger_status_flash(
+                                                format!("SOURCE: {}", src.label()),
+                                                0.9,
+                                            );
+                                        }
+                                        FaceplateButtonCommand::CycleP99RsDispMode => {
+                                            let m = st.renderer.pioneer_p99rs_state.cycle_disp_mode();
+                                            let idx = m.as_u8() as usize;
+                                            let p = &PRESET_CATALOG[st.preset_index % PRESET_CATALOG.len()];
+                                            if let Some(slot) = st
+                                                .active_param_values
+                                                .iter_mut()
+                                                .find(|(k, _)| *k == "p99rs_oel_mode")
+                                            {
+                                                slot.1 = sonora_core::PresetParamValue::Choice(idx);
+                                            }
+                                            st.ui_state.tuning_params =
+                                                format_window_params(p, &st.active_param_values);
+                                            st.ui_state.trigger_status_flash(
+                                                format!("OEL: {}", m.label()),
+                                                0.9,
+                                            );
+                                        }
+                                        FaceplateButtonCommand::CycleP99RsDimmer => {
+                                            let d = st.renderer.pioneer_p99rs_state.cycle_dimmer();
+                                            st.ui_state.trigger_status_flash(
+                                                format!("DIMMER: {}", d.label()),
+                                                0.9,
+                                            );
+                                        }
+                                        FaceplateButtonCommand::ToggleP99RsXover => {
+                                            let on = st.renderer.pioneer_p99rs_state.toggle_xover();
+                                            let idx = usize::from(on);
+                                            let p = &PRESET_CATALOG[st.preset_index % PRESET_CATALOG.len()];
+                                            if let Some(slot) = st
+                                                .active_param_values
+                                                .iter_mut()
+                                                .find(|(k, _)| *k == "p99rs_xover")
+                                            {
+                                                slot.1 = sonora_core::PresetParamValue::Choice(idx);
+                                            }
+                                            st.ui_state.tuning_params =
+                                                format_window_params(p, &st.active_param_values);
+                                            st.ui_state.trigger_status_flash(
+                                                if on { "4-WAY X-OVER ON" } else { "4-WAY X-OVER OFF" },
+                                                0.9,
+                                            );
+                                        }
+                                        FaceplateButtonCommand::ToggleP99RsAutoTa => {
+                                            let on = st.renderer.pioneer_p99rs_state.toggle_auto_ta();
+                                            st.ui_state.trigger_status_flash(
+                                                if on { "AUTO TA ON" } else { "AUTO TA OFF" },
+                                                0.9,
+                                            );
+                                        }
+                                        FaceplateButtonCommand::PressP99RsBandEsc => {
+                                            st.renderer.pioneer_p99rs_state.press_band_esc();
+                                            let p = &PRESET_CATALOG[st.preset_index % PRESET_CATALOG.len()];
+                                            if let Some(slot) = st
+                                                .active_param_values
+                                                .iter_mut()
+                                                .find(|(k, _)| *k == "p99rs_oel_mode")
+                                            {
+                                                slot.1 = sonora_core::PresetParamValue::Choice(0);
+                                            }
+                                            st.ui_state.tuning_params =
+                                                format_window_params(p, &st.active_param_values);
+                                            st.ui_state.trigger_status_flash("BAND / ESC: 31-BAND RTA", 0.9);
+                                        }
+                                        FaceplateButtonCommand::PressP99RsEject => {
+                                            st.ui_state.trigger_status_flash(
+                                                "EJECT — NO DISC (LPCM REFERENCE)",
                                                 0.9,
                                             );
                                         }

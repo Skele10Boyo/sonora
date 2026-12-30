@@ -132,6 +132,20 @@ pub trait DisplayController: Send {
         None
     }
 
+    /// Optional front-panel display/crossover/dimmer/volume sync for bespoke `car-pioneer-p99rs`.
+    #[allow(clippy::too_many_arguments)]
+    fn sync_pioneer_p99rs_panel(
+        &mut self,
+        _oel_mode: u8,
+        _xover_on: bool,
+        _xover_focus: u8,
+        _auto_ta_on: bool,
+        _oel_gain: f32,
+        _vol_step: u8,
+        _source_idx: u8,
+        _is_bare_viewport: bool,
+    ) {}
+
     /// Instantaneous colored light spill cast onto adjacent hardware chamfers and troughs.
     fn diegetic_bounce(&self) -> DiegeticBounceLight {
         DiegeticBounceLight::default()

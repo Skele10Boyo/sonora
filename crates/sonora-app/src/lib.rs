@@ -990,6 +990,7 @@ mod tests {
                 p.id,
                 "hw-ta-e2000"
                     | "hw-seq-711"
+                    | "car-pioneer-p99rs"
                     | "sansui-se9-servo"
                     | "technics-sh8066-touch"
                     | "klark-dn60-rt60"

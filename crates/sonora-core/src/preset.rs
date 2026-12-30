@@ -188,7 +188,6 @@ impl HardwareDisplayKind {
         matches!(
             self,
             Self::OelCarPioneerDehP8600
-                | Self::OelCarPioneerP99Rs
                 | Self::VfdCarSonyBlackPanel
                 | Self::VfdCarSonyXrC900
         )
