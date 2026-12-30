@@ -8,6 +8,7 @@ Thumbs.db
 *.exe
 *.blockmap
 *.nsis.7z
-_legacy_web_reference/node_modules/
 __pycache__/
 *.pyc
+.spannercg/
+*.scip

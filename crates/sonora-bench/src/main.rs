@@ -174,6 +174,10 @@ struct Cli {
     /// Render the 6 mandatory 5K & 1080p Alpine CDA-9887 visual audit PNGs into artifacts/alpine_cda9887_audit/.
     #[arg(long)]
     alpine_cda9887_audit_renders: bool,
+
+    /// Render and verify 5K Faceplate, 5K BareSpectrum, 1:1 crops, and 1080p Silent Zero-Stop for all 8 bespoke hardware units.
+    #[arg(long)]
+    audit_all_bespoke_units: bool,
 }
 
 fn main() {
@@ -479,6 +483,14 @@ fn main() {
     if cli.pioneer_p99rs_audit_renders {
         ran_any = true;
         if let Err(err) = sonora_bench::render_pioneer_p99rs_audit_pngs() {
+            eprintln!("[FAIL] {err}");
+            std::process::exit(1);
+        }
+    }
+
+    if cli.audit_all_bespoke_units {
+        ran_any = true;
+        if let Err(err) = sonora_bench::render_all_bespoke_units_audit() {
             eprintln!("[FAIL] {err}");
             std::process::exit(1);
         }

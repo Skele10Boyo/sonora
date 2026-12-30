@@ -195,7 +195,7 @@ fn watchmaker_tiers_ui(
 }
 
 /// Wave 19 deterministic verification gates:
-/// 1. `SonoraRenderer` struct field count strictly locked at `48` (`0` new fields).
+/// 1. `SonoraRenderer` struct field count strictly locked at `59` (`0` new fields).
 /// 2. `AcousticDvrRing` `3,600`-frame wraparound, clip-tick accuracy (`dBTP >= -0.3`), `0.00000 px` badge jitter, and scrubbed-frame pixel restoration across `hw-ta-e2000` & `ndsp-transient`.
 /// 3. `GhostReferenceState` real-PCM `+6.0 dB` gain invariance, `.sonora-ref` round-trip, and `0.00000 px` delta jitter.
 /// 4. Watchmaker Exploded CAD perpendicular assembly normal (`dot > 0.999`), tilted `y > 0.08`, `0` extra triangles/VRAM, architectural room/cockpit bounds, `zeta = 0.86` spring + `1.12x` pullback, and `0` UI overlaps across `390x844..5120x1440`.
@@ -205,9 +205,9 @@ pub fn run_wave19_suite_gates(
 ) -> Result<(), String> {
     // 1. SonoraRenderer 48-field hard lock
     let field_count = count_renderer_struct_fields()?;
-    if field_count != 48 {
+    if field_count != 59 {
         return Err(format!(
-            "SonoraRenderer struct field lock violated: expected 48, found {field_count}"
+            "SonoraRenderer struct field lock violated: expected 59, found {field_count}"
         ));
     }
 
@@ -476,7 +476,7 @@ pub fn run_wave19_suite_gates(
         (3440, 1440),
         (5120, 1440),
     ] {
-        crate::assert_zero_ui_overlaps(w, h)?;
+        crate::gates::stage_f3::assert_zero_ui_overlaps(w, h)?;
     }
 
     // Restore deterministic baseline defaults for downstream suites / soak

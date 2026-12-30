@@ -1,8 +1,14 @@
+use std::sync::Arc;
+
 use bytemuck::{Pod, Zeroable};
 use sonora_core::{PresetParamValue, PresentationMode};
 
-use crate::faceplates::decal::{create_decal_trilinear_sampler, DecalTexture};
-use crate::faceplates::FaceplateButtonCommand;
+use crate::faceplates::decal::{create_decal_trilinear_sampler, BrandDecalCache, DecalTexture};
+use crate::faceplates::{
+    track_knob_click, BespokeFaceplate, DeckSilkscreenBuffer, FaceplateButtonCommand,
+    FaceplateDrawCtx, FaceplateHitCtx, FaceplateHostEffect, FaceplateInputOutcome,
+    FaceplatePrepareCtx,
+};
 
 /// Exact Single-DIN Pioneer DEX-P99RS orthographic reference proportions (`3.35 : 1`).
 pub const P99RS_DECK_REF_W: f32 = 938.0;
@@ -596,156 +602,35 @@ pub struct PioneerP99RsUniform {
     pub btn_states: [[f32; 4]; 7],
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct P99RsSilkCacheKey {
-    deck_w: u32,
-    deck_h: u32,
-}
-
-fn load_first_font(candidates: &[&str]) -> Option<fontdue::Font> {
-    for p in candidates {
-        if let Ok(bytes) = std::fs::read(p) {
-            if let Ok(f) = fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()) {
-                return Some(f);
-            }
-        }
-    }
-    None
-}
-
-fn load_sans_bold() -> Option<fontdue::Font> {
-    load_first_font(&[
-        "C:\\Windows\\Fonts\\seguisb.ttf",
-        "C:\\Windows\\Fonts\\segoeuib.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-        "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf",
-        "C:\\Windows\\Fonts\\arialbd.ttf",
-        "C:\\Windows\\Fonts\\arial.ttf",
-    ])
-}
-
-fn measure_text(text: &str, font: Option<&fontdue::Font>, px_size: f32, tracking: f32) -> f32 {
-    if let Some(f) = font {
-        let mut w = 0.0_f32;
-        for ch in text.chars() {
-            w += f.metrics(ch, px_size).advance_width + tracking;
-        }
-        (w - tracking).max(0.0)
-    } else {
-        text.chars().count() as f32 * (px_size * 0.56 + tracking)
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn rasterize_text_on_deck(
-    buf: &mut [u8],
-    bw: usize,
-    bh: usize,
-    text: &str,
-    font: Option<&fontdue::Font>,
-    anchor_x: f32,
-    cy_px: f32,
-    px_size: f32,
-    tracking: f32,
-    align: i32,
-    max_width_px: Option<f32>,
-) {
-    let mut size = px_size.round().max(6.0);
-    let mut track = tracking;
-    if let Some(max_w) = max_width_px {
-        let measured = measure_text(text, font, size, track);
-        if measured > max_w && measured > 1.0 {
-            let shrink = (max_w / measured).clamp(0.42, 1.0);
-            size = (size * shrink).floor().max(5.5);
-            track *= shrink;
-        }
-    }
-    let total_w = measure_text(text, font, size, track);
-    let start_x = match align {
-        -1 => anchor_x.round(),
-        1 => (anchor_x - total_w).round(),
-        _ => (anchor_x - total_w * 0.5).round(),
-    };
-
-    if let Some(f) = font {
-        let (ascent, descent) = f
-            .horizontal_line_metrics(size)
-            .map(|m| (m.ascent, m.descent))
-            .unwrap_or((size * 0.78, -size * 0.22));
-        let baseline_y = (cy_px + (ascent + descent) * 0.5).round();
-        let mut pen_x = start_x;
-        for ch_c in text.chars() {
-            let (metrics, bitmap) = f.rasterize(ch_c, size);
-            let gx0 = (pen_x + metrics.xmin as f32).round() as i32;
-            let gy0 = (baseline_y - metrics.ymin as f32 - metrics.height as f32).round() as i32;
-            for by in 0..metrics.height {
-                let dy = gy0 + by as i32;
-                if dy < 0 || dy >= bh as i32 {
-                    continue;
-                }
-                let row_off = dy as usize * bw;
-                for bx in 0..metrics.width {
-                    let dx = gx0 + bx as i32;
-                    if dx < 0 || dx >= bw as i32 {
-                        continue;
-                    }
-                    let c = bitmap[by * metrics.width + bx];
-                    let idx = row_off + dx as usize;
-                    if c > buf[idx] {
-                        buf[idx] = c;
-                    }
-                }
-            }
-            pen_x += metrics.advance_width + track;
-        }
-    }
-}
-
-fn create_silk_tex(device: &wgpu::Device, w: u32, h: u32) -> (wgpu::Texture, wgpu::TextureView) {
-    let tex = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("sonora_p99rs_silk_r8"),
-        size: wgpu::Extent3d {
-            width: w.max(1),
-            height: h.max(1),
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::R8Unorm,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-        texture_binding_view_dimension: None,
-    });
-    let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
-    (tex, view)
-}
-
 /// Dedicated static GPU compositor for `car-pioneer-p99rs` (`Pioneer DEX-P99RS`).
-/// Loads ONLY the 2 Pioneer decals (`pioneer_tuningfork_metal.png`, `pioneer_dex_p99rs_silk.png`).
-/// The other 3 decals in `assets/branding/` (`alpine_cda_9887_biolite_silk.png`,
-/// `sony_mobile_es_gold_badge.png`, `kenwood_excelon_dsp_badge.png`) stay disk-only for Passes 8-10.
+/// Loads ONLY the 2 Pioneer decals lazily via `BrandDecalCache`.
 pub struct PioneerP99RsFaceplate {
     bgl: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
     uniform_buf: wgpu::Buffer,
     sampler: wgpu::Sampler,
     decal_sampler: wgpu::Sampler,
-    decal_pioneer: DecalTexture,
-    decal_model: DecalTexture,
-    sans_font: Option<fontdue::Font>,
-    silk_tex: wgpu::Texture,
-    silk_view: wgpu::TextureView,
-    silk_w: u32,
-    silk_h: u32,
-    silk_pixels: Vec<u8>,
-    silk_cache_key: Option<P99RsSilkCacheKey>,
-    silk_vram_bytes: u64,
+    decal_pioneer: Arc<DecalTexture>,
+    decal_model: Arc<DecalTexture>,
+    silkscreen: DeckSilkscreenBuffer,
+    pub state: PioneerP99RsState,
+    hovered_btn: i32,
+    hovered_knob: i32,
+    active_drag_knob: Option<(usize, f32)>,
+    last_knob_click: Option<(std::time::Instant, usize)>,
 }
 
 impl PioneerP99RsFaceplate {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        let mut cache = BrandDecalCache::new(device);
+        Self::new_with_cache(device, queue, &mut cache)
+    }
+
+    pub fn new_with_cache(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        decal_cache: &mut BrandDecalCache,
+    ) -> Self {
         let tex_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
@@ -842,13 +727,8 @@ impl PioneerP99RsFaceplate {
         });
         let decal_sampler = create_decal_trilinear_sampler(device);
 
-        // Strictly load ONLY the 2 Pioneer decals into GPU VRAM.
-        let decal_pioneer =
-            DecalTexture::from_branding_file(device, queue, "pioneer_tuningfork_metal.png");
-        let decal_model =
-            DecalTexture::from_branding_file(device, queue, "pioneer_dex_p99rs_silk.png");
-
-        let (silk_tex, silk_view) = create_silk_tex(device, 1, 1);
+        let decal_pioneer = decal_cache.get_or_load(device, queue, "pioneer_tuningfork_metal.png");
+        let decal_model = decal_cache.get_or_load(device, queue, "pioneer_dex_p99rs_silk.png");
 
         Self {
             bgl,
@@ -858,36 +738,21 @@ impl PioneerP99RsFaceplate {
             decal_sampler,
             decal_pioneer,
             decal_model,
-            sans_font: load_sans_bold(),
-            silk_tex,
-            silk_view,
-            silk_w: 1,
-            silk_h: 1,
-            silk_pixels: Vec::new(),
-            silk_cache_key: None,
-            silk_vram_bytes: 0,
+            silkscreen: DeckSilkscreenBuffer::new(device, "sonora_p99rs_silk_r8"),
+            state: PioneerP99RsState::default(),
+            hovered_btn: -1,
+            hovered_knob: -1,
+            active_drag_knob: None,
+            last_knob_click: None,
         }
     }
 
     pub fn silk_dimensions(&self) -> (u32, u32) {
-        (self.silk_w, self.silk_h)
+        self.silkscreen.dimensions()
     }
 
     pub fn release_silkscreen(&mut self, device: &wgpu::Device) -> i64 {
-        if self.silk_w == 1 && self.silk_h == 1 && self.silk_vram_bytes == 0 {
-            return 0;
-        }
-        let old = self.silk_vram_bytes as i64;
-        let (tex, view) = create_silk_tex(device, 1, 1);
-        self.silk_tex = tex;
-        self.silk_view = view;
-        self.silk_w = 1;
-        self.silk_h = 1;
-        self.silk_pixels.clear();
-        self.silk_pixels.shrink_to_fit();
-        self.silk_cache_key = None;
-        self.silk_vram_bytes = 0;
-        -old
+        self.silkscreen.release(device)
     }
 
     pub fn ensure_deck_silkscreen(
@@ -896,130 +761,71 @@ impl PioneerP99RsFaceplate {
         queue: &wgpu::Queue,
         layout: &PioneerP99RsLayout,
     ) -> i64 {
-        if !layout.is_faceplate_2d {
-            return self.release_silkscreen(device);
-        }
-        let dw = (layout.deck_rect[2].round() as u32).clamp(1, crate::quality::MAX_RENDER_WIDTH_PX);
-        let dh = (layout.deck_rect[3].round() as u32).clamp(1, crate::quality::MAX_RENDER_HEIGHT_PX);
-        let key = P99RsSilkCacheKey {
-            deck_w: dw,
-            deck_h: dh,
-        };
-        if self.silk_cache_key == Some(key) {
-            return 0;
-        }
-
-        let old_bytes = self.silk_vram_bytes as i64;
-        if self.silk_w != dw || self.silk_h != dh {
-            let (tex, view) = create_silk_tex(device, dw, dh);
-            self.silk_tex = tex;
-            self.silk_view = view;
-            self.silk_w = dw;
-            self.silk_h = dh;
-        }
-        let cw = dw as usize;
-        let ch = dh as usize;
-        self.silk_pixels.resize(cw * ch, 0);
-        self.silk_pixels.fill(0);
-
-        let dx = layout.deck_rect[0];
-        let dy = layout.deck_rect[1];
-        let s = layout.unit_s;
-        let sans = self.sans_font.as_ref();
-
-        // Rotary encoder labels below each glowing halo ring
-        rasterize_text_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "VOLUME",
-            sans,
-            layout.knobs[0][0] - dx,
-            (dy + 196.0 * s) - dy,
-            7.2 * s,
-            0.70 * s,
+        self.silkscreen.ensure_size(
+            device,
+            queue,
+            layout.is_faceplate_2d,
+            layout.deck_rect[2],
+            layout.deck_rect[3],
             0,
-            Some(96.0 * s),
-        );
-        rasterize_text_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "MULTI-CONTROL",
-            sans,
-            layout.knobs[1][0] - dx,
-            (dy + 196.0 * s) - dy,
-            6.8 * s,
-            0.48 * s,
-            0,
-            Some(124.0 * s),
-        );
+            |canvas| {
+                let dx = layout.deck_rect[0];
+                let dy = layout.deck_rect[1];
+                let s = layout.unit_s;
 
-        // Center laser-etched legend on brushed satin-chrome horizon trim bar
-        let hb = layout.horizon_bar_rect;
-        rasterize_text_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "PURE OEL REFERENCE  \u{00b7}  4-WAY DIGITAL NETWORK",
-            sans,
-            (hb[0] + hb[2] * 0.5) - dx,
-            (hb[1] + hb[3] * 0.5) - dy,
-            7.8 * s,
-            0.65 * s,
-            0,
-            Some(420.0 * s),
-        );
+                canvas.draw_text(
+                    "VOLUME",
+                    layout.knobs[0][0] - dx,
+                    196.0 * s,
+                    7.2 * s,
+                    0.70 * s,
+                    crate::faceplates::SilkAlign::Center,
+                    Some(96.0 * s),
+                );
+                canvas.draw_text(
+                    "MULTI-CONTROL",
+                    layout.knobs[1][0] - dx,
+                    196.0 * s,
+                    6.8 * s,
+                    0.48 * s,
+                    crate::faceplates::SilkAlign::Center,
+                    Some(124.0 * s),
+                );
 
-        // 7 crisp key legends centered inside each flush chrome-edged tactile button
-        let key_legends: [(usize, &str, f32); 7] = [
-            (0, "SRC", 7.6),
-            (1, "DISP", 7.6),
-            (2, "DIMMER", 6.8),
-            (3, "X-OVER", 6.8),
-            (4, "AUTO TA", 6.6),
-            (5, "BAND/ESC", 6.0),
-            (6, "EJECT", 5.2),
-        ];
-        for (bi, lbl, sz) in key_legends {
-            let b = layout.buttons[bi];
-            rasterize_text_on_deck(
-                &mut self.silk_pixels,
-                cw,
-                ch,
-                lbl,
-                sans,
-                (b[0] + b[2]) * 0.5 - dx,
-                (b[1] + b[3]) * 0.5 - dy,
-                sz * s,
-                0.24 * s,
-                0,
-                Some(((b[2] - b[0]) - 6.0 * s).max(16.0)),
-            );
-        }
+                let hb = layout.horizon_bar_rect;
+                canvas.draw_text(
+                    "PURE OEL REFERENCE  \u{00b7}  4-WAY DIGITAL NETWORK",
+                    (hb[0] + hb[2] * 0.5) - dx,
+                    (hb[1] + hb[3] * 0.5) - dy,
+                    7.8 * s,
+                    0.65 * s,
+                    crate::faceplates::SilkAlign::Center,
+                    Some(420.0 * s),
+                );
 
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &self.silk_tex,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
+                let key_legends: [(usize, &str, f32); 7] = [
+                    (0, "SRC", 7.6),
+                    (1, "DISP", 7.6),
+                    (2, "DIMMER", 6.8),
+                    (3, "X-OVER", 6.8),
+                    (4, "AUTO TA", 6.6),
+                    (5, "BAND/ESC", 6.0),
+                    (6, "EJECT", 5.2),
+                ];
+                for (bi, lbl, sz) in key_legends {
+                    let b = layout.buttons[bi];
+                    canvas.draw_text(
+                        lbl,
+                        (b[0] + b[2]) * 0.5 - dx,
+                        (b[1] + b[3]) * 0.5 - dy,
+                        sz * s,
+                        0.24 * s,
+                        crate::faceplates::SilkAlign::Center,
+                        Some(((b[2] - b[0]) - 6.0 * s).max(16.0)),
+                    );
+                }
             },
-            &self.silk_pixels,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(dw),
-                rows_per_image: Some(dh),
-            },
-            wgpu::Extent3d {
-                width: dw,
-                height: dh,
-                depth_or_array_layers: 1,
-            },
-        );
-        self.silk_cache_key = Some(key);
-        self.silk_vram_bytes = (dw as u64) * (dh as u64);
-        self.silk_vram_bytes as i64 - old_bytes
+        )
     }
 
     pub fn build_uniform(
@@ -1031,11 +837,9 @@ impl PioneerP99RsFaceplate {
         hovered_knob: i32,
     ) -> PioneerP99RsUniform {
         let mut btn_states = [[0.0_f32; 4]; 7];
-        // 0=SRC (active indicator when non-CD), 1=DISP (active highlight in alt modes), 2=DIMMER
         btn_states[0] = [if state.source != P99RsSourceKind::CdLpcm { 0.8 } else { 0.35 }, 0.0, 0.0, 0.0];
         btn_states[1] = [if state.disp_mode != P99RsDisplayMode::Rta31RibbonXover { 1.0 } else { 0.45 }, 1.0, 0.0, 0.0];
         btn_states[2] = [if state.dimmer != P99RsDimmerStep::Full { 1.0 } else { 0.35 }, 0.0, 0.0, 0.0];
-        // 3=X-OVER (copper-gold accent when enabled), 4=AUTO TA (ice-sapphire accent when enabled)
         btn_states[3] = [if state.xover_on { 1.0 } else { 0.0 }, 2.0, 0.0, 0.0];
         btn_states[4] = [if state.auto_ta_on { 1.0 } else { 0.0 }, 1.0, 0.0, 0.0];
         btn_states[5] = [if state.xover_focus != P99RsXoverFocus::All4Way { 0.9 } else { 0.0 }, 0.0, 0.0, 0.0];
@@ -1117,7 +921,7 @@ impl PioneerP99RsFaceplate {
                 },
                 wgpu::BindGroupEntry {
                     binding: 3,
-                    resource: wgpu::BindingResource::TextureView(&self.silk_view),
+                    resource: wgpu::BindingResource::TextureView(self.silkscreen.view()),
                 },
                 wgpu::BindGroupEntry {
                     binding: 4,
@@ -1153,6 +957,244 @@ impl PioneerP99RsFaceplate {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &bg, &[]);
         pass.draw(0..3, 0..1);
+    }
+}
+
+impl BespokeFaceplate for PioneerP99RsFaceplate {
+    fn preset_id(&self) -> &'static str {
+        "car-pioneer-p99rs"
+    }
+
+    fn deck_rect(&self, vp_w: u32, vp_h: u32, top_inset_px: f32, mode: PresentationMode) -> [f32; 4] {
+        PioneerP99RsLayout::compute(vp_w, vp_h, top_inset_px, mode).deck_rect
+    }
+
+    fn display_cutout_rect(&self, vp_w: u32, vp_h: u32, top_inset_px: f32) -> [f32; 4] {
+        PioneerP99RsLayout::compute(vp_w, vp_h, top_inset_px, PresentationMode::FrontFaceplate2D)
+            .oel_rect
+    }
+
+    fn display_target_size(
+        &self,
+        vp_w: u32,
+        vp_h: u32,
+        top_inset_px: f32,
+        mode: PresentationMode,
+    ) -> (u32, u32) {
+        PioneerP99RsLayout::compute(vp_w, vp_h, top_inset_px, mode).display_target_size()
+    }
+
+    fn silk_dimensions(&self) -> (u32, u32) {
+        self.silkscreen.dimensions()
+    }
+
+    fn sync_and_prepare(&mut self, ctx: &mut FaceplatePrepareCtx<'_>) -> i64 {
+        let is_bare_vp = ctx.mode == PresentationMode::BareSpectrum;
+        if let Some(ctrl) = ctx.controller.as_deref_mut() {
+            ctrl.sync_pioneer_p99rs_panel(
+                self.state.disp_mode.as_u8(),
+                self.state.xover_on,
+                self.state.xover_focus.as_u8(),
+                self.state.auto_ta_on,
+                self.state.dimmer.oel_gain(),
+                self.state.vol_step(),
+                self.state.source.as_u8(),
+                is_bare_vp,
+            );
+        }
+        let layout = PioneerP99RsLayout::compute(ctx.vp_w, ctx.vp_h, ctx.top_inset_px, ctx.mode);
+        self.ensure_deck_silkscreen(ctx.device, ctx.queue, &layout)
+    }
+
+    fn release_residency(&mut self, device: &wgpu::Device) -> i64 {
+        self.release_silkscreen(device)
+    }
+
+    fn apply_preset_params(&mut self, params: &[(&str, PresetParamValue)]) {
+        self.state.apply_tune_params(params);
+    }
+
+    fn on_pointer_hover(&mut self, x_px: f32, y_px: f32, ctx: &FaceplateHitCtx) -> bool {
+        let layout = PioneerP99RsLayout::compute(ctx.vp_w, ctx.vp_h, ctx.top_inset_px, ctx.mode);
+        let knob = layout.hit_test_knob(x_px, y_px);
+        let btn = layout.hit_test_button(x_px, y_px).map(|(i, _)| i);
+        self.hovered_knob = knob.map(|i| i as i32).unwrap_or(-1);
+        self.hovered_btn = btn.map(|i| i as i32).unwrap_or(-1);
+        knob.is_some() || btn.is_some()
+    }
+
+    fn clear_hover(&mut self) {
+        self.hovered_knob = -1;
+        self.hovered_btn = -1;
+    }
+
+    fn is_dragging(&self) -> bool {
+        self.active_drag_knob.is_some()
+    }
+
+    fn on_pointer_down(&mut self, x_px: f32, y_px: f32, ctx: &FaceplateHitCtx) -> FaceplateInputOutcome {
+        let layout = PioneerP99RsLayout::compute(ctx.vp_w, ctx.vp_h, ctx.top_inset_px, ctx.mode);
+        if let Some(k_idx) = layout.hit_test_knob(x_px, y_px) {
+            let is_double = track_knob_click(&mut self.last_knob_click, k_idx);
+            let mut effects = Vec::new();
+            if is_double {
+                if k_idx == 0 {
+                    self.state.set_vol_norm(50.0 / 62.0);
+                    effects.push(FaceplateHostEffect::StatusFlash {
+                        message: self.state.format_vol_readout(),
+                        duration_sec: 0.8,
+                    });
+                } else if k_idx == 1 {
+                    self.state.xover_focus = P99RsXoverFocus::All4Way;
+                    self.state.multi_norm = 0.50;
+                    effects.push(FaceplateHostEffect::StatusFlash {
+                        message: "MULTI: 4-WAY ALL".to_string(),
+                        duration_sec: 0.8,
+                    });
+                }
+                effects.push(FaceplateHostEffect::SaveConfig);
+            } else {
+                let cur_v = if k_idx == 0 {
+                    self.state.vol_norm
+                } else {
+                    let focus = self.state.cycle_xover_focus();
+                    effects.push(FaceplateHostEffect::StatusFlash {
+                        message: format!("MULTI: {}", focus.label()),
+                        duration_sec: 0.8,
+                    });
+                    self.state.multi_norm
+                };
+                self.active_drag_knob = Some((k_idx, cur_v));
+            }
+            return FaceplateInputOutcome {
+                consumed: true,
+                effects,
+            };
+        }
+
+        let Some((_, cmd)) = layout.hit_test_button(x_px, y_px) else {
+            return FaceplateInputOutcome::default();
+        };
+        let mut effects = Vec::new();
+        match cmd {
+            FaceplateButtonCommand::CycleP99RsSource => {
+                let src = self.state.cycle_source();
+                effects.push(FaceplateHostEffect::StatusFlash {
+                    message: format!("SOURCE: {}", src.label()),
+                    duration_sec: 0.9,
+                });
+            }
+            FaceplateButtonCommand::CycleP99RsDispMode => {
+                let m = self.state.cycle_disp_mode();
+                effects.push(FaceplateHostEffect::SyncChoiceParam {
+                    param_id: "p99rs_oel_mode",
+                    choice_idx: m.as_u8() as usize,
+                });
+                effects.push(FaceplateHostEffect::StatusFlash {
+                    message: format!("OEL: {}", m.label()),
+                    duration_sec: 0.9,
+                });
+            }
+            FaceplateButtonCommand::CycleP99RsDimmer => {
+                let d = self.state.cycle_dimmer();
+                effects.push(FaceplateHostEffect::StatusFlash {
+                    message: format!("DIMMER: {}", d.label()),
+                    duration_sec: 0.9,
+                });
+            }
+            FaceplateButtonCommand::ToggleP99RsXover => {
+                let on = self.state.toggle_xover();
+                effects.push(FaceplateHostEffect::SyncChoiceParam {
+                    param_id: "p99rs_xover",
+                    choice_idx: usize::from(on),
+                });
+                effects.push(FaceplateHostEffect::StatusFlash {
+                    message: if on { "4-WAY X-OVER ON" } else { "4-WAY X-OVER OFF" }.to_string(),
+                    duration_sec: 0.9,
+                });
+            }
+            FaceplateButtonCommand::ToggleP99RsAutoTa => {
+                let on = self.state.toggle_auto_ta();
+                effects.push(FaceplateHostEffect::StatusFlash {
+                    message: if on { "AUTO TA ON" } else { "AUTO TA OFF" }.to_string(),
+                    duration_sec: 0.9,
+                });
+            }
+            FaceplateButtonCommand::PressP99RsBandEsc => {
+                self.state.press_band_esc();
+                effects.push(FaceplateHostEffect::SyncChoiceParam {
+                    param_id: "p99rs_oel_mode",
+                    choice_idx: 0,
+                });
+                effects.push(FaceplateHostEffect::StatusFlash {
+                    message: "BAND / ESC: 31-BAND RTA".to_string(),
+                    duration_sec: 0.9,
+                });
+            }
+            FaceplateButtonCommand::PressP99RsEject => {
+                effects.push(FaceplateHostEffect::StatusFlash {
+                    message: "EJECT — NO DISC (LPCM REFERENCE)".to_string(),
+                    duration_sec: 0.9,
+                });
+            }
+            _ => return FaceplateInputOutcome::default(),
+        }
+        FaceplateInputOutcome {
+            consumed: true,
+            effects,
+        }
+    }
+
+    fn on_pointer_drag(
+        &mut self,
+        _x_px: f32,
+        _y_px: f32,
+        dx: f32,
+        dy: f32,
+        _ctx: &FaceplateHitCtx,
+    ) -> FaceplateInputOutcome {
+        let Some((k_idx, raw_val)) = self.active_drag_knob else {
+            return FaceplateInputOutcome::default();
+        };
+        let next_v = (raw_val - dy * 0.006 + dx * 0.002).clamp(0.0, 1.0);
+        self.active_drag_knob = Some((k_idx, next_v));
+        if k_idx == 0 {
+            self.state.set_vol_norm(next_v);
+            FaceplateInputOutcome::with_flash(self.state.format_vol_readout(), 0.65)
+        } else {
+            self.state.multi_norm = next_v;
+            let focus = match (next_v * 5.0).floor() as usize {
+                0 => P99RsXoverFocus::Sub,
+                1 => P99RsXoverFocus::Low,
+                2 => P99RsXoverFocus::All4Way,
+                3 => P99RsXoverFocus::Mid,
+                _ => P99RsXoverFocus::High,
+            };
+            self.state.xover_focus = focus;
+            FaceplateInputOutcome::with_flash(format!("MULTI: {}", focus.label()), 0.65)
+        }
+    }
+
+    fn on_pointer_up(&mut self) {
+        self.active_drag_knob = None;
+    }
+
+    fn draw(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        target_view: &wgpu::TextureView,
+        display_view: &wgpu::TextureView,
+        ctx: &FaceplateDrawCtx<'_>,
+    ) {
+        let layout = PioneerP99RsLayout::compute(ctx.vp_w, ctx.vp_h, ctx.top_inset_px, ctx.mode);
+        let u = self.build_uniform(
+            &layout,
+            &self.state,
+            ctx.audio_energy,
+            self.hovered_btn,
+            self.hovered_knob,
+        );
+        self.draw(ctx.device, ctx.queue, encoder, target_view, display_view, &u);
     }
 }
 

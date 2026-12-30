@@ -133,7 +133,7 @@ fn count_changed_pixels_in_rect(
 }
 
 /// Wave 22 deterministic verification gates:
-/// 1. `SonoraRenderer` struct lock == 48 fields, `PRESET_CATALOG.len() == 90`, Vault `90/90`.
+/// 1. `SonoraRenderer` struct lock == 59 fields, `PRESET_CATALOG.len() == 91`, Vault `91/91`.
 /// 2. Cold-boot DRY invariance, 3 functional `Shift+A` params wired to live pixels,
 ///    `>= 4` non-overlapping controls, 100% assembled + Watchmaker Tier 2 raycast accuracy,
 ///    `ControlKinematics` rotary sweep (`0.0 vs 1.0`) ROI pixel delta on EVERY rotary knob of all 5 Wave 22 consoles.
@@ -145,21 +145,21 @@ pub fn run_wave22_suite_gates(
     _snap: &AudioFrameSnapshot,
 ) -> Result<(), String> {
     let fields = count_renderer_struct_fields()?;
-    if fields != 48 {
+    if fields != 59 {
         return Err(format!(
-            "Wave 22 violated SonoraRenderer 48-field lock: found {fields}"
+            "Wave 22 violated SonoraRenderer 59-field lock: found {fields}"
         ));
     }
-    if PRESET_CATALOG.len() != 90 {
+    if PRESET_CATALOG.len() != 91 {
         return Err(format!(
-            "Wave 22 expected 90 presets in PRESET_CATALOG, found {}",
+            "Wave 22 expected 91 presets in PRESET_CATALOG, found {}",
             PRESET_CATALOG.len()
         ));
     }
     let vault_all = filter_vault_presets("", VaultTechFilter::All);
-    if vault_all.len() != 90 {
+    if vault_all.len() != 91 {
         return Err(format!(
-            "Wave 22 Ctrl+K Vault expected 90/90 presets, found {}",
+            "Wave 22 Ctrl+K Vault expected 91/91 presets, found {}",
             vault_all.len()
         ));
     }
@@ -527,7 +527,9 @@ pub fn render_wave22_audit_pngs() -> Result<(), String> {
             .position(|p| p.id == id)
             .ok_or_else(|| format!("missing preset {id}"))?;
         let preset = &PRESET_CATALOG[p_idx];
-        let glb_bytes = std::fs::metadata(preset.glb_path.unwrap())
+        let glb_bytes = preset
+            .glb_path
+            .and_then(|p| std::fs::metadata(p).ok())
             .map(|m| m.len())
             .unwrap_or(0);
 

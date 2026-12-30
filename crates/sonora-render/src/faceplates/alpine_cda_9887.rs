@@ -1,8 +1,14 @@
+use std::sync::Arc;
+
 use bytemuck::{Pod, Zeroable};
 use sonora_core::{PresetParamValue, PresentationMode};
 
-use crate::faceplates::decal::{create_decal_trilinear_sampler, DecalTexture};
-use crate::faceplates::FaceplateButtonCommand;
+use crate::faceplates::decal::{create_decal_trilinear_sampler, BrandDecalCache, DecalTexture};
+use crate::faceplates::{
+    track_knob_click, BespokeFaceplate, DeckSilkscreenBuffer, FaceplateButtonCommand,
+    FaceplateDrawCtx, FaceplateHitCtx, FaceplateHostEffect, FaceplateInputOutcome,
+    FaceplatePrepareCtx,
+};
 
 /// Exact Single-DIN Alpine CDA-9887 orthographic reference proportions (`3.35 : 1`).
 pub const CDA9887_DECK_REF_W: f32 = 944.0;
@@ -685,156 +691,35 @@ pub struct AlpineCda9887Uniform {
     pub btn_states: [[f32; 4]; 14],
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Cda9887SilkCacheKey {
-    deck_w: u32,
-    deck_h: u32,
-}
-
-fn load_first_font(candidates: &[&str]) -> Option<fontdue::Font> {
-    for p in candidates {
-        if let Ok(bytes) = std::fs::read(p) {
-            if let Ok(f) = fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()) {
-                return Some(f);
-            }
-        }
-    }
-    None
-}
-
-fn load_sans_bold() -> Option<fontdue::Font> {
-    load_first_font(&[
-        "C:\\Windows\\Fonts\\seguisb.ttf",
-        "C:\\Windows\\Fonts\\segoeuib.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-        "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf",
-        "C:\\Windows\\Fonts\\arialbd.ttf",
-        "C:\\Windows\\Fonts\\arial.ttf",
-    ])
-}
-
-fn measure_text(text: &str, font: Option<&fontdue::Font>, px_size: f32, tracking: f32) -> f32 {
-    if let Some(f) = font {
-        let mut w = 0.0_f32;
-        for ch in text.chars() {
-            w += f.metrics(ch, px_size).advance_width + tracking;
-        }
-        (w - tracking).max(0.0)
-    } else {
-        text.chars().count() as f32 * (px_size * 0.56 + tracking)
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn rasterize_text_on_deck(
-    buf: &mut [u8],
-    bw: usize,
-    bh: usize,
-    text: &str,
-    font: Option<&fontdue::Font>,
-    anchor_x: f32,
-    cy_px: f32,
-    px_size: f32,
-    tracking: f32,
-    align: i32,
-    max_width_px: Option<f32>,
-) {
-    let mut size = px_size.round().max(6.0);
-    let mut track = tracking;
-    if let Some(max_w) = max_width_px {
-        let measured = measure_text(text, font, size, track);
-        if measured > max_w && measured > 1.0 {
-            let shrink = safe_clamp_f32(max_w / measured, 0.42, 1.0);
-            size = (size * shrink).floor().max(5.5);
-            track *= shrink;
-        }
-    }
-    let total_w = measure_text(text, font, size, track);
-    let start_x = match align {
-        -1 => anchor_x.round(),
-        1 => (anchor_x - total_w).round(),
-        _ => (anchor_x - total_w * 0.5).round(),
-    };
-
-    if let Some(f) = font {
-        let (ascent, descent) = f
-            .horizontal_line_metrics(size)
-            .map(|m| (m.ascent, m.descent))
-            .unwrap_or((size * 0.78, -size * 0.22));
-        let baseline_y = (cy_px + (ascent + descent) * 0.5).round();
-        let mut pen_x = start_x;
-        for ch_c in text.chars() {
-            let (metrics, bitmap) = f.rasterize(ch_c, size);
-            let gx0 = (pen_x + metrics.xmin as f32).round() as i32;
-            let gy0 = (baseline_y - metrics.ymin as f32 - metrics.height as f32).round() as i32;
-            for by in 0..metrics.height {
-                let dy = gy0 + by as i32;
-                if dy < 0 || dy >= bh as i32 {
-                    continue;
-                }
-                let row_off = dy as usize * bw;
-                for bx in 0..metrics.width {
-                    let dx = gx0 + bx as i32;
-                    if dx < 0 || dx >= bw as i32 {
-                        continue;
-                    }
-                    let c = bitmap[by * metrics.width + bx];
-                    let idx = row_off + dx as usize;
-                    if c > buf[idx] {
-                        buf[idx] = c;
-                    }
-                }
-            }
-            pen_x += metrics.advance_width + track;
-        }
-    }
-}
-
-fn create_silk_tex(device: &wgpu::Device, w: u32, h: u32) -> (wgpu::Texture, wgpu::TextureView) {
-    let tex = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("sonora_cda9887_silk_r8"),
-        size: wgpu::Extent3d {
-            width: w.max(1),
-            height: h.max(1),
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::R8Unorm,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-        texture_binding_view_dimension: None,
-    });
-    let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
-    (tex, view)
-}
-
 /// Dedicated static GPU compositor for `car-alpine-cda9887` (`Alpine CDA-9887 BioLite`).
-/// Strictly loads ONLY the 2 Alpine decals (`alpine_five_stripe_metal.png` and
-/// `alpine_cda_9887_biolite_silk.png`). `sony_mobile_es_gold_badge.png` and
-/// `kenwood_excelon_dsp_badge.png` stay on disk only until Passes 9 and 10.
+/// Strictly loads ONLY the 2 Alpine decals lazily via `BrandDecalCache`.
 pub struct AlpineCda9887Faceplate {
     bgl: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
     uniform_buf: wgpu::Buffer,
     sampler: wgpu::Sampler,
     decal_sampler: wgpu::Sampler,
-    decal_alpine: DecalTexture,
-    decal_model: DecalTexture,
-    sans_font: Option<fontdue::Font>,
-    silk_tex: wgpu::Texture,
-    silk_view: wgpu::TextureView,
-    silk_w: u32,
-    silk_h: u32,
-    silk_pixels: Vec<u8>,
-    silk_cache_key: Option<Cda9887SilkCacheKey>,
-    silk_vram_bytes: u64,
+    decal_alpine: Arc<DecalTexture>,
+    decal_model: Arc<DecalTexture>,
+    silkscreen: DeckSilkscreenBuffer,
+    pub state: AlpineCda9887State,
+    hovered_btn: i32,
+    hovered_knob: i32,
+    active_drag_knob: Option<(usize, f32)>,
+    last_knob_click: Option<(std::time::Instant, usize)>,
 }
 
 impl AlpineCda9887Faceplate {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        let mut cache = BrandDecalCache::new(device);
+        Self::new_with_cache(device, queue, &mut cache)
+    }
+
+    pub fn new_with_cache(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        decal_cache: &mut BrandDecalCache,
+    ) -> Self {
         let tex_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
@@ -931,13 +816,9 @@ impl AlpineCda9887Faceplate {
         });
         let decal_sampler = create_decal_trilinear_sampler(device);
 
-        // Strictly load ONLY the 2 Alpine decals into GPU VRAM.
-        let decal_alpine =
-            DecalTexture::from_branding_file(device, queue, "alpine_five_stripe_metal.png");
+        let decal_alpine = decal_cache.get_or_load(device, queue, "alpine_five_stripe_metal.png");
         let decal_model =
-            DecalTexture::from_branding_file(device, queue, "alpine_cda_9887_biolite_silk.png");
-
-        let (silk_tex, silk_view) = create_silk_tex(device, 1, 1);
+            decal_cache.get_or_load(device, queue, "alpine_cda_9887_biolite_silk.png");
 
         Self {
             bgl,
@@ -947,36 +828,21 @@ impl AlpineCda9887Faceplate {
             decal_sampler,
             decal_alpine,
             decal_model,
-            sans_font: load_sans_bold(),
-            silk_tex,
-            silk_view,
-            silk_w: 1,
-            silk_h: 1,
-            silk_pixels: Vec::new(),
-            silk_cache_key: None,
-            silk_vram_bytes: 0,
+            silkscreen: DeckSilkscreenBuffer::new(device, "sonora_cda9887_silk_r8"),
+            state: AlpineCda9887State::default(),
+            hovered_btn: -1,
+            hovered_knob: -1,
+            active_drag_knob: None,
+            last_knob_click: None,
         }
     }
 
     pub fn silk_dimensions(&self) -> (u32, u32) {
-        (self.silk_w, self.silk_h)
+        self.silkscreen.dimensions()
     }
 
     pub fn release_silkscreen(&mut self, device: &wgpu::Device) -> i64 {
-        if self.silk_w == 1 && self.silk_h == 1 && self.silk_vram_bytes == 0 {
-            return 0;
-        }
-        let old = self.silk_vram_bytes as i64;
-        let (tex, view) = create_silk_tex(device, 1, 1);
-        self.silk_tex = tex;
-        self.silk_view = view;
-        self.silk_w = 1;
-        self.silk_h = 1;
-        self.silk_pixels.clear();
-        self.silk_pixels.shrink_to_fit();
-        self.silk_cache_key = None;
-        self.silk_vram_bytes = 0;
-        -old
+        self.silkscreen.release(device)
     }
 
     pub fn ensure_deck_silkscreen(
@@ -985,204 +851,88 @@ impl AlpineCda9887Faceplate {
         queue: &wgpu::Queue,
         layout: &AlpineCda9887Layout,
     ) -> i64 {
-        if !layout.is_faceplate_2d {
-            return self.release_silkscreen(device);
-        }
-        let dw = safe_clamp_u32(
-            layout.deck_rect[2].round() as u32,
-            1,
-            crate::quality::MAX_RENDER_WIDTH_PX,
-        );
-        let dh = safe_clamp_u32(
-            layout.deck_rect[3].round() as u32,
-            1,
-            crate::quality::MAX_RENDER_HEIGHT_PX,
-        );
-        let key = Cda9887SilkCacheKey {
-            deck_w: dw,
-            deck_h: dh,
-        };
-        if self.silk_cache_key == Some(key) {
-            return 0;
-        }
-
-        let old_bytes = self.silk_vram_bytes as i64;
-        if self.silk_w != dw || self.silk_h != dh {
-            let (tex, view) = create_silk_tex(device, dw, dh);
-            self.silk_tex = tex;
-            self.silk_view = view;
-            self.silk_w = dw;
-            self.silk_h = dh;
-        }
-        let cw = dw as usize;
-        let ch = dh as usize;
-        self.silk_pixels.resize(cw * ch, 0);
-        self.silk_pixels.fill(0);
-
-        let dx = layout.deck_rect[0];
-        let dy = layout.deck_rect[1];
-        let s = layout.unit_s;
-        let sans = self.sans_font.as_ref();
-
-        // Dark-etched pod legends on the brushed satin-silver left control pod
-        rasterize_text_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "FUNCTION",
-            sans,
-            101.0 * s,
-            63.0 * s,
-            6.8 * s,
-            0.65 * s,
+        self.silkscreen.ensure_size(
+            device,
+            queue,
+            layout.is_faceplate_2d,
+            layout.deck_rect[2],
+            layout.deck_rect[3],
             0,
-            Some(134.0 * s),
-        );
-        rasterize_text_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "ROTARY COMMAND",
-            sans,
-            250.0 * s,
-            63.0 * s,
-            6.4 * s,
-            0.55 * s,
-            0,
-            Some(138.0 * s),
-        );
-        rasterize_text_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "QUAD ILLUMINATION",
-            sans,
-            101.0 * s,
-            224.0 * s,
-            5.8 * s,
-            0.35 * s,
-            0,
-            Some(134.0 * s),
-        );
-        rasterize_text_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "PUSH ENTER / VOL",
-            sans,
-            250.0 * s,
-            224.0 * s,
-            6.4 * s,
-            0.40 * s,
-            0,
-            Some(134.0 * s),
-        );
+            |canvas| {
+                let dx = layout.deck_rect[0];
+                let dy = layout.deck_rect[1];
+                let s = layout.unit_s;
 
-        // 2x2 Translucent Frosted Chicklet Quad legends
-        let quad_legends: [(usize, &str, f32); 4] = [
-            (0, "SOURCE", 7.4),
-            (1, "BAND", 7.8),
-            (2, "IMPRINT", 7.1),
-            (3, "ILLUM", 7.6),
-        ];
-        for (bi, lbl, sz) in quad_legends {
-            let b = layout.buttons[bi];
-            rasterize_text_on_deck(
-                &mut self.silk_pixels,
-                cw,
-                ch,
-                lbl,
-                sans,
-                (b[0] + b[2]) * 0.5 - dx,
-                (b[1] + b[3]) * 0.5 - dy,
-                sz * s,
-                0.28 * s,
-                0,
-                Some(((b[2] - b[0]) - 14.0 * s).max(16.0)),
-            );
-        }
+                canvas.draw_text("FUNCTION", 101.0 * s, 63.0 * s, 6.8 * s, 0.65 * s, crate::faceplates::SilkAlign::Center, Some(134.0 * s));
+                canvas.draw_text("ROTARY COMMAND", 250.0 * s, 63.0 * s, 6.4 * s, 0.55 * s, crate::faceplates::SilkAlign::Center, Some(138.0 * s));
+                canvas.draw_text("QUAD ILLUMINATION", 101.0 * s, 224.0 * s, 5.8 * s, 0.35 * s, crate::faceplates::SilkAlign::Center, Some(134.0 * s));
+                canvas.draw_text("PUSH ENTER / VOL", 250.0 * s, 224.0 * s, 6.4 * s, 0.40 * s, crate::faceplates::SilkAlign::Center, Some(134.0 * s));
 
-        // Lower 1..6 preset chicklet keys: left primary numeral + right secondary sub-legend
-        for pi in 0..6usize {
-            let b = layout.buttons[4 + pi];
-            let cy = (b[1] + b[3]) * 0.5 - dy + 2.5 * s;
-            let num_txt = format!("{}", pi + 1);
-            rasterize_text_on_deck(
-                &mut self.silk_pixels,
-                cw,
-                ch,
-                &num_txt,
-                sans,
-                (b[0] + 15.0 * s) - dx,
-                cy,
-                11.6 * s,
-                0.0,
-                0,
-                Some(18.0 * s),
-            );
-            let sub_x = ((b[0] + 27.0 * s) + (b[2] - 6.0 * s)) * 0.5 - dx;
-            let sub_max_w = ((b[2] - b[0]) - 32.0 * s).max(14.0);
-            rasterize_text_on_deck(
-                &mut self.silk_pixels,
-                cw,
-                ch,
-                CDA9887_PRESET_NAMES[pi],
-                sans,
-                sub_x,
-                cy,
-                6.8 * s,
-                0.24 * s,
-                0,
-                Some(sub_max_w),
-            );
-        }
+                let quad_legends: [(usize, &str, f32); 4] = [
+                    (0, "SOURCE", 7.4),
+                    (1, "BAND", 7.8),
+                    (2, "IMPRINT", 7.1),
+                    (3, "ILLUM", 7.6),
+                ];
+                for (bi, lbl, sz) in quad_legends {
+                    let b = layout.buttons[bi];
+                    canvas.draw_text(
+                        lbl,
+                        (b[0] + b[2]) * 0.5 - dx,
+                        (b[1] + b[3]) * 0.5 - dy,
+                        sz * s,
+                        0.28 * s,
+                        crate::faceplates::SilkAlign::Center,
+                        Some(((b[2] - b[0]) - 14.0 * s).max(16.0)),
+                    );
+                }
 
-        // Right vertical sculpted control strip (VIEW, MX, DIMMER, EJECT)
-        let right_legends: [(usize, &str, f32); 4] = [
-            (10, "VIEW", 8.0),
-            (11, "MX", 8.8),
-            (12, "DIMMER", 6.8),
-            (13, "EJECT", 5.8),
-        ];
-        for (bi, lbl, sz) in right_legends {
-            let b = layout.buttons[bi];
-            rasterize_text_on_deck(
-                &mut self.silk_pixels,
-                cw,
-                ch,
-                lbl,
-                sans,
-                (b[0] + b[2]) * 0.5 - dx,
-                (b[1] + b[3]) * 0.5 - dy,
-                sz * s,
-                0.28 * s,
-                0,
-                Some(((b[2] - b[0]) - 10.0 * s).max(16.0)),
-            );
-        }
+                for pi in 0..6usize {
+                    let b = layout.buttons[4 + pi];
+                    let cy = (b[1] + b[3]) * 0.5 - dy + 2.5 * s;
+                    let num_txt = format!("{}", pi + 1);
+                    canvas.draw_text(
+                        &num_txt,
+                        (b[0] + 15.0 * s) - dx,
+                        cy,
+                        11.6 * s,
+                        0.0,
+                        crate::faceplates::SilkAlign::Center,
+                        Some(18.0 * s),
+                    );
+                    let sub_x = ((b[0] + 27.0 * s) + (b[2] - 6.0 * s)) * 0.5 - dx;
+                    let sub_max_w = ((b[2] - b[0]) - 32.0 * s).max(14.0);
+                    canvas.draw_text(
+                        CDA9887_PRESET_NAMES[pi],
+                        sub_x,
+                        cy,
+                        6.8 * s,
+                        0.24 * s,
+                        crate::faceplates::SilkAlign::Center,
+                        Some(sub_max_w),
+                    );
+                }
 
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &self.silk_tex,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
+                let right_legends: [(usize, &str, f32); 4] = [
+                    (10, "VIEW", 8.0),
+                    (11, "MX", 8.8),
+                    (12, "DIMMER", 6.8),
+                    (13, "EJECT", 5.8),
+                ];
+                for (bi, lbl, sz) in right_legends {
+                    let b = layout.buttons[bi];
+                    canvas.draw_text(
+                        lbl,
+                        (b[0] + b[2]) * 0.5 - dx,
+                        (b[1] + b[3]) * 0.5 - dy,
+                        sz * s,
+                        0.28 * s,
+                        crate::faceplates::SilkAlign::Center,
+                        Some(((b[2] - b[0]) - 10.0 * s).max(16.0)),
+                    );
+                }
             },
-            &self.silk_pixels,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(dw),
-                rows_per_image: Some(dh),
-            },
-            wgpu::Extent3d {
-                width: dw,
-                height: dh,
-                depth_or_array_layers: 1,
-            },
-        );
-        self.silk_cache_key = Some(key);
-        self.silk_vram_bytes = (dw as u64) * (dh as u64);
-        self.silk_vram_bytes as i64 - old_bytes
+        )
     }
 
     pub fn build_uniform(
@@ -1194,54 +944,27 @@ impl AlpineCda9887Faceplate {
         hovered_knob: i32,
     ) -> AlpineCda9887Uniform {
         let mut btn_states = [[0.0_f32; 4]; 14];
-        // 0..3: 2x2 translucent frosted chicklet quad (primary illumination palette)
         btn_states[0] = [
-            if state.source != Cda9887SourceKind::CdImprint {
-                1.0
-            } else {
-                0.68
-            },
-            1.0,
-            0.0,
-            0.0,
+            if state.source != Cda9887SourceKind::CdImprint { 1.0 } else { 0.68 },
+            1.0, 0.0, 0.0,
         ];
         btn_states[1] = [0.68, 1.0, 0.0, 0.0];
         btn_states[2] = [if state.imprint_on { 1.0 } else { 0.25 }, 1.0, 0.0, 0.0];
         btn_states[3] = [1.0, 1.0, 0.0, 0.0];
-        // 4..9: 1..6 lower preset keys (secondary illumination palette)
         for pi in 0..6usize {
             btn_states[4 + pi] = [
-                if state.preset_idx as usize == pi {
-                    1.0
-                } else {
-                    0.30
-                },
-                0.0,
-                0.0,
-                0.0,
+                if state.preset_idx as usize == pi { 1.0 } else { 0.30 },
+                0.0, 0.0, 0.0,
             ];
         }
-        // 10..13: right vertical control strip (secondary illumination palette)
         btn_states[10] = [
-            if state.view_mode != Cda9887ViewMode::Rta24CabinWavefront {
-                1.0
-            } else {
-                0.42
-            },
-            0.0,
-            0.0,
-            0.0,
+            if state.view_mode != Cda9887ViewMode::Rta24CabinWavefront { 1.0 } else { 0.42 },
+            0.0, 0.0, 0.0,
         ];
         btn_states[11] = [if state.mx_pro_on { 1.0 } else { 0.22 }, 0.0, 0.0, 0.0];
         btn_states[12] = [
-            if state.dimmer != Cda9887DimmerStep::Full {
-                1.0
-            } else {
-                0.36
-            },
-            0.0,
-            0.0,
-            0.0,
+            if state.dimmer != Cda9887DimmerStep::Full { 1.0 } else { 0.36 },
+            0.0, 0.0, 0.0,
         ];
         btn_states[13] = [0.28, 0.0, 0.0, 0.0];
 
@@ -1323,7 +1046,7 @@ impl AlpineCda9887Faceplate {
                 },
                 wgpu::BindGroupEntry {
                     binding: 3,
-                    resource: wgpu::BindingResource::TextureView(&self.silk_view),
+                    resource: wgpu::BindingResource::TextureView(self.silkscreen.view()),
                 },
                 wgpu::BindGroupEntry {
                     binding: 4,
@@ -1359,6 +1082,228 @@ impl AlpineCda9887Faceplate {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &bg, &[]);
         pass.draw(0..3, 0..1);
+    }
+}
+
+impl BespokeFaceplate for AlpineCda9887Faceplate {
+    fn preset_id(&self) -> &'static str {
+        "car-alpine-cda9887"
+    }
+
+    fn deck_rect(&self, vp_w: u32, vp_h: u32, top_inset_px: f32, mode: PresentationMode) -> [f32; 4] {
+        AlpineCda9887Layout::compute(vp_w, vp_h, top_inset_px, mode).deck_rect
+    }
+
+    fn display_cutout_rect(&self, vp_w: u32, vp_h: u32, top_inset_px: f32) -> [f32; 4] {
+        AlpineCda9887Layout::compute(vp_w, vp_h, top_inset_px, PresentationMode::FrontFaceplate2D)
+            .biolite_rect
+    }
+
+    fn display_target_size(
+        &self,
+        vp_w: u32,
+        vp_h: u32,
+        top_inset_px: f32,
+        mode: PresentationMode,
+    ) -> (u32, u32) {
+        AlpineCda9887Layout::compute(vp_w, vp_h, top_inset_px, mode).display_target_size()
+    }
+
+    fn silk_dimensions(&self) -> (u32, u32) {
+        self.silkscreen.dimensions()
+    }
+
+    fn sync_and_prepare(&mut self, ctx: &mut FaceplatePrepareCtx<'_>) -> i64 {
+        let is_bare_vp = ctx.mode == PresentationMode::BareSpectrum;
+        if let Some(ctrl) = ctx.controller.as_deref_mut() {
+            ctrl.sync_alpine_cda9887_panel(
+                self.state.view_mode.as_u8(),
+                self.state.illum.as_u8(),
+                self.state.imprint_on,
+                self.state.mx_pro_on,
+                self.state.preset_idx,
+                self.state.dimmer.biolite_gain(),
+                self.state.vol_step(),
+                self.state.source.as_u8(),
+                is_bare_vp,
+            );
+        }
+        let layout = AlpineCda9887Layout::compute(ctx.vp_w, ctx.vp_h, ctx.top_inset_px, ctx.mode);
+        self.ensure_deck_silkscreen(ctx.device, ctx.queue, &layout)
+    }
+
+    fn release_residency(&mut self, device: &wgpu::Device) -> i64 {
+        self.release_silkscreen(device)
+    }
+
+    fn apply_preset_params(&mut self, params: &[(&str, PresetParamValue)]) {
+        self.state.apply_tune_params(params);
+    }
+
+    fn on_pointer_hover(&mut self, x_px: f32, y_px: f32, ctx: &FaceplateHitCtx) -> bool {
+        let layout = AlpineCda9887Layout::compute(ctx.vp_w, ctx.vp_h, ctx.top_inset_px, ctx.mode);
+        let knob = layout.hit_test_knob(x_px, y_px);
+        let btn = layout.hit_test_button(x_px, y_px).map(|(i, _)| i);
+        self.hovered_knob = knob.map(|i| i as i32).unwrap_or(-1);
+        self.hovered_btn = btn.map(|i| i as i32).unwrap_or(-1);
+        knob.is_some() || btn.is_some()
+    }
+
+    fn clear_hover(&mut self) {
+        self.hovered_knob = -1;
+        self.hovered_btn = -1;
+    }
+
+    fn is_dragging(&self) -> bool {
+        self.active_drag_knob.is_some()
+    }
+
+    fn on_pointer_down(&mut self, x_px: f32, y_px: f32, ctx: &FaceplateHitCtx) -> FaceplateInputOutcome {
+        let layout = AlpineCda9887Layout::compute(ctx.vp_w, ctx.vp_h, ctx.top_inset_px, ctx.mode);
+        if let Some(k_idx) = layout.hit_test_knob(x_px, y_px) {
+            let is_double = track_knob_click(&mut self.last_knob_click, k_idx);
+            let mut effects = Vec::new();
+            if is_double {
+                self.state.set_vol_norm(24.0 / 35.0);
+                effects.push(FaceplateHostEffect::StatusFlash {
+                    message: self.state.format_vol_readout(),
+                    duration_sec: 0.8,
+                });
+                effects.push(FaceplateHostEffect::SaveConfig);
+            } else {
+                self.active_drag_knob = Some((k_idx, self.state.vol_norm));
+            }
+            return FaceplateInputOutcome {
+                consumed: true,
+                effects,
+            };
+        }
+
+        let Some((_, cmd)) = layout.hit_test_button(x_px, y_px) else {
+            return FaceplateInputOutcome::default();
+        };
+        let mut effects = Vec::new();
+        match cmd {
+            FaceplateButtonCommand::CycleCda9887Source => {
+                let src = self.state.cycle_source();
+                effects.push(FaceplateHostEffect::StatusFlash {
+                    message: format!("SOURCE: {}", src.label()),
+                    duration_sec: 0.9,
+                });
+            }
+            FaceplateButtonCommand::PressCda9887Band => {
+                self.state.press_band();
+                effects.push(FaceplateHostEffect::SyncChoiceParam {
+                    param_id: "cda9887_view",
+                    choice_idx: 0,
+                });
+                effects.push(FaceplateHostEffect::StatusFlash {
+                    message: "BAND: 24-BAND RTA + CABIN".to_string(),
+                    duration_sec: 0.9,
+                });
+            }
+            FaceplateButtonCommand::ToggleCda9887Imprint => {
+                let on = self.state.toggle_imprint();
+                effects.push(FaceplateHostEffect::StatusFlash {
+                    message: if on { "IMPRINT MultEQ ON" } else { "IMPRINT MultEQ OFF" }.to_string(),
+                    duration_sec: 0.9,
+                });
+            }
+            FaceplateButtonCommand::CycleCda9887Illum => {
+                let pal = self.state.cycle_illum();
+                effects.push(FaceplateHostEffect::SyncChoiceParam {
+                    param_id: "cda9887_illum",
+                    choice_idx: pal.as_u8() as usize,
+                });
+                effects.push(FaceplateHostEffect::StatusFlash {
+                    message: format!("ILLUM: {}", pal.label()),
+                    duration_sec: 0.9,
+                });
+            }
+            FaceplateButtonCommand::SelectCda9887Preset(pi) => {
+                let sel = self.state.select_preset(pi);
+                let name = CDA9887_PRESET_NAMES[sel.min(5) as usize];
+                effects.push(FaceplateHostEffect::StatusFlash {
+                    message: format!("PEQ {}: {} (VISUAL CURVE)", sel + 1, name),
+                    duration_sec: 0.9,
+                });
+            }
+            FaceplateButtonCommand::CycleCda9887View => {
+                let vm = self.state.cycle_view();
+                effects.push(FaceplateHostEffect::SyncChoiceParam {
+                    param_id: "cda9887_view",
+                    choice_idx: vm.as_u8() as usize,
+                });
+                effects.push(FaceplateHostEffect::StatusFlash {
+                    message: format!("BIOLITE: {}", vm.label()),
+                    duration_sec: 0.9,
+                });
+            }
+            FaceplateButtonCommand::ToggleCda9887Mx => {
+                let on = self.state.toggle_mx_pro();
+                effects.push(FaceplateHostEffect::StatusFlash {
+                    message: if on { "MX PRO ON" } else { "MX PRO OFF" }.to_string(),
+                    duration_sec: 0.9,
+                });
+            }
+            FaceplateButtonCommand::CycleCda9887Dimmer => {
+                let d = self.state.cycle_dimmer();
+                effects.push(FaceplateHostEffect::StatusFlash {
+                    message: format!("DIMMER: {}", d.label()),
+                    duration_sec: 0.9,
+                });
+            }
+            FaceplateButtonCommand::PressCda9887Eject => {
+                effects.push(FaceplateHostEffect::StatusFlash {
+                    message: "EJECT — NO DISC (24-BIT DAC DRY)".to_string(),
+                    duration_sec: 0.9,
+                });
+            }
+            _ => return FaceplateInputOutcome::default(),
+        }
+        FaceplateInputOutcome {
+            consumed: true,
+            effects,
+        }
+    }
+
+    fn on_pointer_drag(
+        &mut self,
+        _x_px: f32,
+        _y_px: f32,
+        dx: f32,
+        dy: f32,
+        _ctx: &FaceplateHitCtx,
+    ) -> FaceplateInputOutcome {
+        let Some((k_idx, raw_val)) = self.active_drag_knob else {
+            return FaceplateInputOutcome::default();
+        };
+        let next_v = (raw_val - dy * 0.006 + dx * 0.002).clamp(0.0, 1.0);
+        self.active_drag_knob = Some((k_idx, next_v));
+        self.state.set_vol_norm(next_v);
+        FaceplateInputOutcome::with_flash(self.state.format_vol_readout(), 0.65)
+    }
+
+    fn on_pointer_up(&mut self) {
+        self.active_drag_knob = None;
+    }
+
+    fn draw(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        target_view: &wgpu::TextureView,
+        display_view: &wgpu::TextureView,
+        ctx: &FaceplateDrawCtx<'_>,
+    ) {
+        let layout = AlpineCda9887Layout::compute(ctx.vp_w, ctx.vp_h, ctx.top_inset_px, ctx.mode);
+        let u = self.build_uniform(
+            &layout,
+            &self.state,
+            ctx.audio_energy,
+            self.hovered_btn,
+            self.hovered_knob,
+        );
+        self.draw(ctx.device, ctx.queue, encoder, target_view, display_view, &u);
     }
 }
 

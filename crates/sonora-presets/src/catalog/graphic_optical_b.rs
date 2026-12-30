@@ -1,0 +1,250 @@
+use glam::Vec3;
+use sonora_core::{
+    TripodPose, HardwareDisplayKind, PresetMetadata, SceneEngineKind, VisualRealm,
+};
+
+#[allow(unused_imports)]
+use crate::params_a::*;
+#[allow(unused_imports)]
+use crate::params_b::*;
+
+pub(crate) const PRESET_VOXEL_NOIR_SHADOWBOX: PresetMetadata = PresetMetadata {
+        id: "voxel-noir-shadowbox",
+        title: "Precision Noir Shadowbox",
+        subtitle: "Staggered Ruby/Ice 3D Voxel Matrix · 22mm Cavity & Floating Staple Brackets",
+        realm: VisualRealm::HarmonicOptics,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::VoxelNoirShadowbox,
+        has_physical_faceplate: false,
+        has_bespoke_faceplate: false,
+        glb_path: None,
+        material_set: "charcoal_stainless_shadowbox",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.0, 0.008),
+            yaw_rad: 0.07,
+            pitch_rad: -0.11,
+            distance: 0.68,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: VOXEL_NOIR_SHADOWBOX_PARAMS,
+    };
+
+pub(crate) const PRESET_VOXEL_HORIZON_MIRROR: PresetMetadata = PresetMetadata {
+        id: "voxel-horizon-mirror",
+        title: "Voxel Horizon Mirror",
+        subtitle: "Bi-Symmetric 3D Point-Cloud Monoliths · Dual Red Laser Datum & Clamps",
+        realm: VisualRealm::OpticalShaders,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::VoxelHorizonMirror,
+        has_physical_faceplate: false,
+        has_bespoke_faceplate: false,
+        glb_path: None,
+        material_set: "obsidian_gunmetal_horizon",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.0, 0.008),
+            yaw_rad: 0.06,
+            pitch_rad: -0.09,
+            distance: 0.69,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: VOXEL_HORIZON_MIRROR_PARAMS,
+    };
+
+pub(crate) const PRESET_VOXEL_CRYSTAL_STRATA: PresetMetadata = PresetMetadata {
+        id: "voxel-crystal-strata",
+        title: "Voxel Crystal Strata",
+        subtitle: "45° Smoked-Borosilicate Monolith · 5-Tier 3D Z-Cascade & Red Reticles",
+        realm: VisualRealm::HarmonicOptics,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::VoxelCrystalStrata,
+        has_physical_faceplate: false,
+        has_bespoke_faceplate: false,
+        glb_path: None,
+        material_set: "smoked_crystal_titanium",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.0, 0.008),
+            yaw_rad: 0.08,
+            pitch_rad: -0.11,
+            distance: 0.67,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: VOXEL_CRYSTAL_STRATA_PARAMS,
+    };
+
+pub(crate) const PRESET_PCB_ENIG_BUS_RTA: PresetMetadata = PresetMetadata {
+        id: "pcb-enig-bus-rta",
+        title: "ENIG-32 Gold Bus PCB RTA",
+        subtitle: "Matte-Black FR-4 · 24k Gold Serpentine Bus, 0402 SMDs & Ceramic ASIC",
+        realm: VisualRealm::LabMastering,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::PcbEnigBusRta,
+        has_physical_faceplate: true,
+        has_bespoke_faceplate: false,
+        glb_path: None,
+        material_set: "obsidian_enig_gold_fr4",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.001, 0.008),
+            yaw_rad: 0.07,
+            pitch_rad: -0.11,
+            distance: 0.69,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: PCB_ENIG_BUS_RTA_PARAMS,
+    };
+
+pub(crate) const PRESET_PCB_KAPTON_FLEX_ASIC: PresetMetadata = PresetMetadata {
+        id: "pcb-kapton-flex-asic",
+        title: "Kapton HN Flex & Ceramic ASIC",
+        subtitle: "Translucent Amber Polyimide · Rolled Copper Bus & Open-Cavity Gold Die",
+        realm: VisualRealm::LabMastering,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::PcbKaptonFlexAsic,
+        has_physical_faceplate: true,
+        has_bespoke_faceplate: false,
+        glb_path: None,
+        material_set: "gunmetal_kapton_alumina",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.001, 0.008),
+            yaw_rad: 0.07,
+            pitch_rad: -0.11,
+            distance: 0.70,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: PCB_KAPTON_FLEX_ASIC_PARAMS,
+    };
+
+pub(crate) const PRESET_CAUSTIC_GRANITE_RIVER: PresetMetadata = PresetMetadata {
+        id: "caustic-granite-river",
+        title: "Water-Lens Caustic River",
+        subtitle: "Clamped Quartz Cylinder · 2700K Copper Cove · 32-Band Granite Caustics",
+        realm: VisualRealm::HarmonicOptics,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::CausticGraniteRiver,
+        has_physical_faceplate: false,
+        has_bespoke_faceplate: false,
+        glb_path: None,
+        material_set: "gunmetal_quartz_copper_granite",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.002, 0.010),
+            yaw_rad: 0.06,
+            pitch_rad: -0.10,
+            distance: 0.69,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: CAUSTIC_GRANITE_RIVER_PARAMS,
+    };
+
+pub(crate) const PRESET_CAUSTIC_BOROSILICATE_ORGAN: PresetMetadata = PresetMetadata {
+        id: "caustic-borosilicate-organ",
+        title: "Borosilicate Pipe Organ",
+        subtitle: "24-Tube Meniscus Organ · Copper Manifold · Emerald Granite Caustics",
+        realm: VisualRealm::HarmonicOptics,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::CausticBorosilicateOrgan,
+        has_physical_faceplate: false,
+        has_bespoke_faceplate: false,
+        glb_path: None,
+        material_set: "emerald_granite_copper_manifold",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.004, 0.014),
+            yaw_rad: 0.07,
+            pitch_rad: -0.12,
+            distance: 0.72,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: CAUSTIC_BOROSILICATE_ORGAN_PARAMS,
+    };
+
+pub(crate) const PRESET_NATURE_BASALT_MAGMA: PresetMetadata = PresetMetadata {
+        id: "nature-basalt-magma",
+        title: "Volcanic Basalt & Magma RTA",
+        subtitle: "Cleaved Basalt Collar · Gunmetal Exo-Cradle · 28 Tectonic Faults",
+        realm: VisualRealm::SoundArt,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::NatureBasaltMagma,
+        has_physical_faceplate: false,
+        has_bespoke_faceplate: false,
+        glb_path: None,
+        material_set: "gunmetal_vesicular_basalt",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.002, 0.012),
+            yaw_rad: 0.07,
+            pitch_rad: -0.10,
+            distance: 0.70,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: NATURE_BASALT_MAGMA_PARAMS,
+    };
+
+pub(crate) const PRESET_NATURE_ONYX_VEIN: PresetMetadata = PresetMetadata {
+        id: "nature-onyx-vein",
+        title: "Bookmatched Smoky Onyx RTA",
+        subtitle: "Oiled-Bronze Monoblock · 24 Quartz/Amber/Ruby Trans-Illuminated Veins",
+        realm: VisualRealm::SoundArt,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::NatureOnyxVein,
+        has_physical_faceplate: false,
+        has_bespoke_faceplate: false,
+        glb_path: None,
+        material_set: "oiled_bronze_smoky_onyx",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.000, 0.008),
+            yaw_rad: 0.07,
+            pitch_rad: -0.10,
+            distance: 0.69,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: NATURE_ONYX_VEIN_PARAMS,
+    };
+
+pub(crate) const PRESET_NATURE_BIOLUM_BARK: PresetMetadata = PresetMetadata {
+        id: "nature-biolum-bark",
+        title: "Bioluminescent Bark Vitrine",
+        subtitle: "Sapphire Vitrine · Redwood Bark Shoulders · 24 Foxfire Mycelium Canyons",
+        realm: VisualRealm::KineticPhysics,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::NatureBiolumBark,
+        has_physical_faceplate: false,
+        has_bespoke_faceplate: false,
+        glb_path: None,
+        material_set: "matte_black_sapphire_sequoia",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.000, 0.008),
+            yaw_rad: 0.07,
+            pitch_rad: -0.11,
+            distance: 0.70,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: NATURE_BIOLUM_BARK_PARAMS,
+    };
+

@@ -279,6 +279,7 @@ pub struct DecalTexture {
     pub width: u32,
     pub height: u32,
     pub mip_level_count: u32,
+    pub vram_bytes: u64,
 }
 
 impl DecalTexture {
@@ -344,7 +345,9 @@ impl DecalTexture {
             texture_binding_view_dimension: None,
         });
 
+        let mut vram_bytes = 0u64;
         for (mip_idx, (mw, mh, bytes)) in chain.levels.iter().enumerate() {
+            vram_bytes = vram_bytes.saturating_add((*mw as u64) * (*mh as u64) * 4);
             queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
                     texture: &texture,
@@ -373,7 +376,64 @@ impl DecalTexture {
             width: chain.width,
             height: chain.height,
             mip_level_count,
+            vram_bytes,
         }
+    }
+}
+
+/// Lazy, `Weak`-refcounted GPU decal cache (`assets/branding/<filename>`).
+///
+/// Pre-staged decals on disk consume `0` bytes of VRAM until requested by an active faceplate.
+/// Shared decals (e.g. `sony_wordmark_chrome.png`, `sony_es_gold_ingot.png`) deduplicate
+/// automatically while strongly referenced; once the active faceplate drops, `Weak` entries
+/// expire and `prune_dead()` drops map slots so Gate D maintains a strict `0-byte` leak.
+pub struct BrandDecalCache {
+    entries: std::collections::HashMap<String, std::sync::Weak<DecalTexture>>,
+    sampler: wgpu::Sampler,
+}
+
+impl BrandDecalCache {
+    pub fn new(device: &wgpu::Device) -> Self {
+        Self {
+            entries: std::collections::HashMap::new(),
+            sampler: create_decal_trilinear_sampler(device),
+        }
+    }
+
+    #[inline]
+    pub fn sampler(&self) -> &wgpu::Sampler {
+        &self.sampler
+    }
+
+    pub fn get_or_load(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        filename: &str,
+    ) -> std::sync::Arc<DecalTexture> {
+        if let Some(existing) = self.entries.get(filename).and_then(|w| w.upgrade()) {
+            return existing;
+        }
+        let tex = std::sync::Arc::new(DecalTexture::from_branding_file(device, queue, filename));
+        self.entries
+            .insert(filename.to_owned(), std::sync::Arc::downgrade(&tex));
+        tex
+    }
+
+    pub fn live_vram_bytes(&self) -> u64 {
+        self.entries
+            .values()
+            .filter_map(|w| w.upgrade())
+            .map(|arc| arc.vram_bytes)
+            .sum()
+    }
+
+    pub fn live_count(&self) -> usize {
+        self.entries.values().filter(|w| w.strong_count() > 0).count()
+    }
+
+    pub fn prune_dead(&mut self) {
+        self.entries.retain(|_, w| w.strong_count() > 0);
     }
 }
 
@@ -397,6 +457,17 @@ impl SonySharedBrandDecals {
                 queue,
                 "sony_es_gold_ingot.png",
             )),
+        }
+    }
+
+    pub fn from_cache(
+        cache: &mut BrandDecalCache,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Self {
+        Self {
+            sony_wordmark: cache.get_or_load(device, queue, "sony_wordmark_chrome.png"),
+            es_ingot: cache.get_or_load(device, queue, "sony_es_gold_ingot.png"),
         }
     }
 }
@@ -550,5 +621,42 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn brand_decal_cache_deduplicates_and_releases_to_zero_bytes() {
+        let instance = wgpu::Instance::default();
+        let Some(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::LowPower,
+            force_fallback_adapter: false,
+            compatible_surface: None,
+            apply_limit_buckets: false,
+        }))
+        .ok() else {
+            return;
+        };
+        let Ok((device, queue)) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
+        else {
+            return;
+        };
+
+        let mut cache = BrandDecalCache::new(&device);
+        assert_eq!(cache.live_count(), 0);
+        assert_eq!(cache.live_vram_bytes(), 0);
+
+        let a = cache.get_or_load(&device, &queue, "sony_wordmark_chrome.png");
+        let b = cache.get_or_load(&device, &queue, "sony_wordmark_chrome.png");
+        assert!(std::sync::Arc::ptr_eq(&a, &b));
+        assert_eq!(cache.live_count(), 1);
+        assert!(cache.live_vram_bytes() > 0);
+
+        drop(a);
+        assert_eq!(cache.live_count(), 1);
+        drop(b);
+        assert_eq!(cache.live_count(), 0);
+        assert_eq!(cache.live_vram_bytes(), 0);
+        cache.prune_dead();
+        assert!(cache.entries.is_empty());
     }
 }

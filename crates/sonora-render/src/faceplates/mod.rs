@@ -3,21 +3,34 @@ pub mod decal;
 pub mod klark_dn60;
 pub mod pioneer_p99rs;
 pub mod sansui_se_9;
+pub mod silkscreen;
 pub mod sony_seq_711;
 pub mod sony_ta_e2000;
 pub mod sony_ta_n77es;
 pub mod technics_sh_8066;
 
 pub use decal::{
-    create_decal_trilinear_sampler, DecalCpuMipChain, DecalTexture, SonySharedBrandDecals,
+    create_decal_trilinear_sampler, BrandDecalCache, DecalCpuMipChain, DecalTexture,
+    SonySharedBrandDecals,
+};
+pub use silkscreen::{
+    fit_aspect_snapped, pack_silk_key, shared_sans_bold, snap_rect_px, DeckSilkscreenBuffer,
+    DeckSilkscreenCanvas, SilkAlign, SilkArrowDir,
 };
 
-use sonora_core::SoundfieldVenue;
+use sonora_core::{DspChainState, PresetParamValue, PresentationMode, SoundfieldVenue};
 
-/// Returns `true` when `preset_id` has a bespoke photorealistic 2.5D faceplate pipeline.
-/// All other presets remain on `BareSpectrum` by default until upgraded.
+use crate::displays::DisplayController;
+
+/// Returns `true` when `preset_id` has a registered bespoke photorealistic 2.5D faceplate.
 #[inline]
 pub fn has_bespoke_faceplate_2d(preset_id: &str) -> bool {
+    is_registered_bespoke_faceplate(preset_id)
+}
+
+/// Returns `true` when `create_bespoke_faceplate` constructs a bespoke faceplate for `preset_id`.
+#[inline]
+pub fn is_registered_bespoke_faceplate(preset_id: &str) -> bool {
     matches!(
         preset_id,
         "hw-ta-e2000"
@@ -29,6 +42,234 @@ pub fn has_bespoke_faceplate_2d(preset_id: &str) -> bool {
             | "car-pioneer-p99rs"
             | "car-alpine-cda9887"
     )
+}
+
+/// Instantiates the polymorphic bespoke faceplate for `preset_id`, lazily pulling brand decals
+/// through `decal_cache` so unused decals consume zero GPU VRAM.
+pub fn create_bespoke_faceplate(
+    preset_id: &str,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    decal_cache: &mut BrandDecalCache,
+) -> Option<Box<dyn BespokeFaceplate>> {
+    match preset_id {
+        "hw-ta-e2000" => Some(Box::new(sony_ta_e2000::SonyTaE2000Faceplate::new_with_cache(
+            device,
+            queue,
+            decal_cache,
+        ))),
+        "hw-ta-n77" => Some(Box::new(sony_ta_n77es::SonyTaN77EsFaceplate::new_with_cache(
+            device,
+            queue,
+            decal_cache,
+        ))),
+        "hw-seq-711" => Some(Box::new(sony_seq_711::SonySeq711Faceplate::new_with_cache(
+            device,
+            queue,
+            decal_cache,
+        ))),
+        "technics-sh8066-touch" => Some(Box::new(
+            technics_sh_8066::TechnicsSh8066Faceplate::new_with_cache(device, queue, decal_cache),
+        )),
+        "sansui-se9-servo" => Some(Box::new(sansui_se_9::SansuiSe9Faceplate::new_with_cache(
+            device,
+            queue,
+            decal_cache,
+        ))),
+        "klark-dn60-rt60" => Some(Box::new(klark_dn60::KlarkDn60Faceplate::new_with_cache(
+            device,
+            queue,
+            decal_cache,
+        ))),
+        "car-pioneer-p99rs" => Some(Box::new(
+            pioneer_p99rs::PioneerP99RsFaceplate::new_with_cache(device, queue, decal_cache),
+        )),
+        "car-alpine-cda9887" => Some(Box::new(
+            alpine_cda_9887::AlpineCda9887Faceplate::new_with_cache(device, queue, decal_cache),
+        )),
+        _ => None,
+    }
+}
+
+/// Geometry and host-state snapshot supplied to pointer hit-testing and drag handlers.
+#[derive(Clone, Copy)]
+pub struct FaceplateHitCtx {
+    pub vp_w: u32,
+    pub vp_h: u32,
+    pub top_inset_px: f32,
+    pub mode: PresentationMode,
+    pub custom_param_norms: [f32; 3],
+    pub input_gain_norm: f32,
+    pub dn60_live_levels: Option<[f32; 31]>,
+}
+
+/// Per-frame context passed to `BespokeFaceplate::sync_and_prepare`.
+pub struct FaceplatePrepareCtx<'a> {
+    pub device: &'a wgpu::Device,
+    pub queue: &'a wgpu::Queue,
+    pub vp_w: u32,
+    pub vp_h: u32,
+    pub top_inset_px: f32,
+    pub mode: PresentationMode,
+    pub dt_sec: f32,
+    pub controller: Option<&'a mut (dyn DisplayController + 'static)>,
+}
+
+/// Per-frame context passed to `BespokeFaceplate::draw`.
+pub struct FaceplateDrawCtx<'a> {
+    pub device: &'a wgpu::Device,
+    pub queue: &'a wgpu::Queue,
+    pub vp_w: u32,
+    pub vp_h: u32,
+    pub top_inset_px: f32,
+    pub mode: PresentationMode,
+    pub dsp: &'a DspChainState,
+    pub custom_param_norms: [f32; 3],
+    pub input_gain_norm: f32,
+    pub audio_energy: f32,
+    pub vfd_bounce_energy: f32,
+}
+
+/// Declarative host-level side effects emitted when interacting with a bespoke 2.5D faceplate.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FaceplateHostEffect {
+    ToggleBareSpectrum,
+    ToggleDbfb,
+    ToggleBypass,
+    ResetParams,
+    FlatSourceDirect,
+    SelectVenue(SoundfieldVenue),
+    SetAirHxEq(bool),
+    SetCustomParam { index: usize, norm: f32 },
+    SetInputGainNorm(f32),
+    ResetCustomParam(usize),
+    ResetInputGain,
+    SyncChoiceParam {
+        param_id: &'static str,
+        choice_idx: usize,
+    },
+    StatusFlash {
+        message: String,
+        duration_sec: f32,
+    },
+    SaveConfig,
+}
+
+/// Result returned by `BespokeFaceplate::on_pointer_down` and `on_pointer_drag`.
+#[derive(Clone, Debug, Default)]
+pub struct FaceplateInputOutcome {
+    pub consumed: bool,
+    pub effects: Vec<FaceplateHostEffect>,
+}
+
+impl FaceplateInputOutcome {
+    pub fn consumed() -> Self {
+        Self {
+            consumed: true,
+            effects: Vec::new(),
+        }
+    }
+
+    pub fn with_flash(message: impl Into<String>, duration_sec: f32) -> Self {
+        Self {
+            consumed: true,
+            effects: vec![FaceplateHostEffect::StatusFlash {
+                message: message.into(),
+                duration_sec,
+            }],
+        }
+    }
+}
+
+/// Unified polymorphic interface implemented by every bespoke photorealistic 2.5D hardware unit.
+pub trait BespokeFaceplate: Send {
+    fn preset_id(&self) -> &'static str;
+
+    /// Exact integer-snapped deck silhouette rectangle `[x, y, w, h]`.
+    fn deck_rect(&self, vp_w: u32, vp_h: u32, top_inset_px: f32, mode: PresentationMode)
+        -> [f32; 4];
+
+    /// Exact integer-snapped physical pixel rect `[x, y, w, h]` for the unit's live display cutout.
+    fn display_cutout_rect(&self, vp_w: u32, vp_h: u32, top_inset_px: f32) -> [f32; 4];
+
+    /// Native pixel target resolution for the unit's live display compute pass.
+    fn display_target_size(
+        &self,
+        vp_w: u32,
+        vp_h: u32,
+        top_inset_px: f32,
+        mode: PresentationMode,
+    ) -> (u32, u32);
+
+    /// Current `1:1` silkscreen texture dimensions `(w, h)`.
+    fn silk_dimensions(&self) -> (u32, u32);
+
+    /// Steps internal panel physics (e.g., motorized servos), syncs panel state to the active
+    /// `DisplayController`, and ensures the `1:1` `DeckSilkscreenBuffer` matches viewport size.
+    /// Returns exact signed VRAM byte delta.
+    fn sync_and_prepare(&mut self, ctx: &mut FaceplatePrepareCtx<'_>) -> i64;
+
+    /// Releases dynamic silkscreen/auxiliary GPU buffers, returning exact signed VRAM byte delta.
+    fn release_residency(&mut self, device: &wgpu::Device) -> i64;
+
+    /// Applies live `Tune ▾` parameter descriptor updates.
+    fn apply_preset_params(&mut self, params: &[(&str, PresetParamValue)]);
+
+    /// Optional legacy Wave 01 VFD coupling `(source_code, air_hx_enabled)` for `hw-ta-e2000`.
+    fn legacy_wave01_vfd_state(&self) -> Option<(f32, bool)> {
+        None
+    }
+
+    /// Optional debug/audit configuration hook (e.g. `range_x01`, `select_memory`, `eq_on`).
+    fn configure_audit_param(&mut self, _key: &str, _value: f32) {}
+
+    /// Updates internal hover highlight state and returns `true` when hovering an interactive control.
+    fn on_pointer_hover(&mut self, x_px: f32, y_px: f32, ctx: &FaceplateHitCtx) -> bool;
+
+    /// Clears all internal hover highlights.
+    fn clear_hover(&mut self);
+
+    /// Returns `true` when an interactive knob/fader/touch drag is currently captured.
+    fn is_dragging(&self) -> bool;
+
+    /// Handles left-button pointer down on the faceplate.
+    fn on_pointer_down(&mut self, x_px: f32, y_px: f32, ctx: &FaceplateHitCtx)
+        -> FaceplateInputOutcome;
+
+    /// Handles pointer motion while `is_dragging()` is `true`.
+    fn on_pointer_drag(
+        &mut self,
+        x_px: f32,
+        y_px: f32,
+        dx: f32,
+        dy: f32,
+        ctx: &FaceplateHitCtx,
+    ) -> FaceplateInputOutcome;
+
+    /// Releases any active knob, fader, or touch-matrix drag capture.
+    fn on_pointer_up(&mut self);
+
+    /// Renders the bespoke hardware chassis + composited `display_view` into `target_view`.
+    fn draw(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        target_view: &wgpu::TextureView,
+        display_view: &wgpu::TextureView,
+        ctx: &FaceplateDrawCtx<'_>,
+    );
+}
+
+/// Helper to check whether a knob click at `knob_idx` is a `< 300ms` double-click.
+#[inline]
+pub(crate) fn track_knob_click(
+    slot: &mut Option<(std::time::Instant, usize)>,
+    knob_idx: usize,
+) -> bool {
+    let now = std::time::Instant::now();
+    let is_double = slot
+        .is_some_and(|(prev, pk)| pk == knob_idx && now.duration_since(prev).as_millis() < 300);
+    *slot = Some((now, knob_idx));
+    is_double
 }
 
 /// Interactive button commands emitted by both generic and bespoke 2.5D hardware faceplates.
@@ -103,4 +344,27 @@ pub enum FaceplateButtonCommand {
     ToggleCda9887Mx,
     CycleCda9887Dimmer,
     PressCda9887Eject,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registry_covers_all_eight_bespoke_units() {
+        for id in [
+            "hw-ta-e2000",
+            "hw-ta-n77",
+            "hw-seq-711",
+            "technics-sh8066-touch",
+            "sansui-se9-servo",
+            "klark-dn60-rt60",
+            "car-pioneer-p99rs",
+            "car-alpine-cda9887",
+        ] {
+            assert!(is_registered_bespoke_faceplate(id), "missing {id}");
+            assert!(has_bespoke_faceplate_2d(id), "missing legacy alias {id}");
+        }
+        assert!(!is_registered_bespoke_faceplate("hw-str-d2020"));
+    }
 }

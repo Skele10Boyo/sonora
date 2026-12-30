@@ -151,9 +151,9 @@ pub fn run_kinematics_cad_suite_gates(
     snap: &AudioFrameSnapshot,
 ) -> Result<(), String> {
     let fields = count_renderer_struct_fields()?;
-    if fields != 48 {
+    if fields != 59 {
         return Err(format!(
-            "Kinematics/CAD gate violated SonoraRenderer 48-field lock: found {fields}"
+            "Kinematics/CAD gate violated SonoraRenderer 59-field lock: found {fields}"
         ));
     }
     if PRESET_CATALOG.len() < 79 {

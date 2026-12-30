@@ -1,0 +1,43 @@
+pub mod bespoke_unit_audit;
+pub mod phase1_and_ui;
+
+pub use bespoke_unit_audit::{
+    render_all_bespoke_units_audit, BespokeAuditSpec, BESPOKE_AUDIT_SPECS,
+};
+pub use phase1_and_ui::{render_phase1_audit_pngs, render_ui_decal_audit_pngs};
+
+pub fn render_ta_e2000_audit_pngs() -> Result<(), String> {
+    bespoke_unit_audit::run_single_spec("hw-ta-e2000")
+}
+
+pub fn render_5k_crispness_audit_pngs() -> Result<(), String> {
+    bespoke_unit_audit::run_single_spec("hw-ta-e2000")
+}
+
+pub fn render_ta_n77es_audit_pngs() -> Result<(), String> {
+    bespoke_unit_audit::run_single_spec("hw-ta-n77")
+}
+
+pub fn render_seq_711_audit_pngs() -> Result<(), String> {
+    bespoke_unit_audit::run_single_spec("hw-seq-711")
+}
+
+pub fn render_sh_8066_audit_pngs() -> Result<(), String> {
+    bespoke_unit_audit::run_single_spec("technics-sh8066-touch")
+}
+
+pub fn render_se_9_audit_pngs() -> Result<(), String> {
+    bespoke_unit_audit::run_single_spec("sansui-se9-servo")
+}
+
+pub fn render_klark_dn60_audit_pngs() -> Result<(), String> {
+    bespoke_unit_audit::run_single_spec("klark-dn60-rt60")
+}
+
+pub fn render_pioneer_p99rs_audit_pngs() -> Result<(), String> {
+    bespoke_unit_audit::run_single_spec("car-pioneer-p99rs")
+}
+
+pub fn render_alpine_cda9887_audit_pngs() -> Result<(), String> {
+    bespoke_unit_audit::run_single_spec("car-alpine-cda9887")
+}

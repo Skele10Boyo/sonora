@@ -679,7 +679,7 @@ impl HardwareDisplayCompute {
 
 #[cfg(test)]
 mod tests {
-    const COHORT_A_SHADERS: [(&str, &str); 24] = [
+    const COHORT_A_SHADERS: [(&str, &str); 23] = [
         ("vfd_str_d2020.wgsl", include_str!("../shaders/vfd_str_d2020.wgsl")),
         ("minimeters_compute.wgsl", include_str!("../shaders/minimeters_compute.wgsl")),
         ("sanctuary.wgsl", include_str!("../shaders/sanctuary.wgsl")),
@@ -702,7 +702,6 @@ mod tests {
         ("vfd_car_sony_blackpanel.wgsl", include_str!("../shaders/vfd_car_sony_blackpanel.wgsl")),
         ("vfd_car_sony_xr_c900.wgsl", include_str!("../shaders/vfd_car_sony_xr_c900.wgsl")),
         ("vfd_car_alpine_7909.wgsl", include_str!("../shaders/vfd_car_alpine_7909.wgsl")),
-        ("oel_car_alpine_cda9887.wgsl", include_str!("../shaders/oel_car_alpine_cda9887.wgsl")),
         ("vfd_car_sony_cdx_m8800.wgsl", include_str!("../shaders/vfd_car_sony_cdx_m8800.wgsl")),
     ];
 

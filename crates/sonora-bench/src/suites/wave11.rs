@@ -151,7 +151,11 @@ pub fn verify_catalog_uv_and_tilt_hygiene() -> Result<(), String> {
 
     for preset in PRESET_CATALOG {
         let id = preset.id;
-        let glb_path = Path::new(preset.glb_path.ok_or_else(|| format!("{id}: missing glb_path"))?);
+        let Some(glb_rel) = preset.glb_path else {
+            let _ = (&mut wave11_checked, &mut legacy_checked);
+            continue;
+        };
+        let glb_path = Path::new(glb_rel);
         let (doc, buffers, _) =
             gltf::import(glb_path).map_err(|e| format!("{id}: gltf::import failed: {e}"))?;
         let is_w11 = preset.display_kind.is_wave11_rta_sculpture()

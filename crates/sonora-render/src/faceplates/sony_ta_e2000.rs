@@ -1,12 +1,14 @@
 use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
-use sonora_core::{DspChainState, PresentationMode, SoundfieldVenue};
+use sonora_core::{DspChainState, PresetParamValue, PresentationMode, SoundfieldVenue};
 
-use crate::faceplates::decal::{
-    create_decal_trilinear_sampler, DecalTexture, SonySharedBrandDecals,
+use crate::faceplates::decal::{create_decal_trilinear_sampler, BrandDecalCache, DecalTexture};
+use crate::faceplates::{
+    pack_silk_key, track_knob_click, BespokeFaceplate, DeckSilkscreenBuffer, FaceplateButtonCommand,
+    FaceplateDrawCtx, FaceplateHitCtx, FaceplateHostEffect, FaceplateInputOutcome,
+    FaceplatePrepareCtx,
 };
-use crate::faceplates::FaceplateButtonCommand;
 
 pub const E2000_DECK_REF_W: f32 = 1120.0;
 pub const E2000_DECK_REF_H: f32 = 462.0;
@@ -359,217 +361,8 @@ impl Default for SonyTaE2000Uniform {
 // High-DPI Native-Pixel Control Silkscreen Font Atlas (knobs, jacks, pushbuttons)
 // -----------------------------------------------------------------------------
 
-fn load_first_font(candidates: &[&str]) -> Option<fontdue::Font> {
-    for p in candidates {
-        if let Ok(bytes) = std::fs::read(p) {
-            if let Ok(f) = fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()) {
-                return Some(f);
-            }
-        }
-    }
-    None
-}
-
-fn load_sans_bold() -> Option<fontdue::Font> {
-    load_first_font(&[
-        "C:\\Windows\\Fonts\\seguisb.ttf",
-        "C:\\Windows\\Fonts\\segoeuib.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-        "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf",
-        "C:\\Windows\\Fonts\\arialbd.ttf",
-        "C:\\Windows\\Fonts\\arial.ttf",
-    ])
-}
-
-/// Analytical anti-aliased infinity symbol (`∞`) when a TTF lacks Unicode U+221E.
-fn stamp_infinity_canvas(
-    pixels: &mut [u8],
-    cw: usize,
-    ch: usize,
-    pen_x: f32,
-    cy: f32,
-    px_size: f32,
-) -> f32 {
-    let r = (px_size * 0.24).max(2.0);
-    let sep = r * 1.02;
-    let stroke = (px_size * 0.11).max(0.95);
-    let w = (sep * 2.0 + r * 2.0 + stroke + 2.0).ceil();
-    let cx = pen_x + w * 0.5;
-    let x0 = (cx - w * 0.5 - 1.0).floor().max(0.0) as usize;
-    let x1 = (cx + w * 0.5 + 1.0).ceil().min(cw as f32) as usize;
-    let y0 = (cy - r - stroke - 1.0).floor().max(0.0) as usize;
-    let y1 = (cy + r + stroke + 1.0).ceil().min(ch as f32) as usize;
-    for ry in y0..y1 {
-        let dy = ry as f32 + 0.5 - cy;
-        let row = ry * cw;
-        for rx in x0..x1 {
-            let fx = rx as f32 + 0.5 - cx;
-            let d1 = ((fx + sep) * (fx + sep) + dy * dy).sqrt() - r;
-            let d2 = ((fx - sep) * (fx - sep) + dy * dy).sqrt() - r;
-            let d = d1.abs().min(d2.abs()) - stroke * 0.5;
-            let cov = (1.0 - ((d + 0.5) / 1.0).clamp(0.0, 1.0)).clamp(0.0, 1.0);
-            let u8c = (cov * 255.0).round() as u8;
-            if u8c > pixels[row + rx] {
-                pixels[row + rx] = u8c;
-            }
-        }
-    }
-    w
-}
-
-fn measure_label_width(
-    text: &str,
-    font: Option<&fontdue::Font>,
-    px_size: f32,
-    tracking_px: f32,
-) -> f32 {
-    if let Some(f) = font {
-        let mut w = 0.0_f32;
-        for ch in text.chars() {
-            if ch == '∞' && f.lookup_glyph_index(ch) == 0 {
-                let r = (px_size * 0.24).max(2.0);
-                let stroke = (px_size * 0.11).max(0.95);
-                w += (r * 4.04 + stroke + 2.0).ceil() + tracking_px;
-            } else {
-                w += f.metrics(ch, px_size).advance_width + tracking_px;
-            }
-        }
-        (w - tracking_px).max(0.0)
-    } else {
-        let ch_w = (px_size * 0.56).round().max(4.0);
-        text.chars().count() as f32 * (ch_w + 2.0)
-    }
-}
-
-/// Rasterizes a silkscreen label centered at deck-local integer pixels `(cx_px, cy_px)`
-/// directly at its live physical pixel font size with zero bilinear scaling.
-#[allow(clippy::too_many_arguments)]
-fn rasterize_centered_on_deck(
-    pixels: &mut [u8],
-    cw: usize,
-    ch: usize,
-    text: &str,
-    font: Option<&fontdue::Font>,
-    cx_px: f32,
-    cy_px: f32,
-    px_size: f32,
-    tracking_px: f32,
-    max_width_px: Option<f32>,
-) {
-    let mut size = px_size.round().max(7.0);
-    let mut track = tracking_px;
-    if let Some(max_w) = max_width_px {
-        let measured = measure_label_width(text, font, size, track);
-        if measured > max_w && measured > 1.0 {
-            let shrink = (max_w / measured).clamp(0.55, 1.0);
-            size = (size * shrink).floor().max(6.5);
-            track *= shrink;
-        }
-    }
-    let total_w = measure_label_width(text, font, size, track);
-    let start_x = (cx_px - total_w * 0.5).round();
-
-    if let Some(f) = font {
-        let (ascent, descent) = f
-            .horizontal_line_metrics(size)
-            .map(|m| (m.ascent, m.descent))
-            .unwrap_or((size * 0.78, -size * 0.22));
-        let cap_mid = (ascent + descent) * 0.5;
-        let baseline_y = (cy_px + cap_mid).round();
-
-        let mut pen_x = start_x;
-        for ch_c in text.chars() {
-            if ch_c == '∞' && f.lookup_glyph_index(ch_c) == 0 {
-                pen_x += stamp_infinity_canvas(pixels, cw, ch, pen_x, cy_px.round(), size) + track;
-                continue;
-            }
-            let (metrics, bitmap) = f.rasterize(ch_c, size);
-            let gx0 = (pen_x + metrics.xmin as f32).round() as i32;
-            let gy0 = (baseline_y - metrics.ymin as f32 - metrics.height as f32).round() as i32;
-            for by in 0..metrics.height {
-                let dst_y = gy0 + by as i32;
-                if dst_y < 0 || dst_y >= ch as i32 {
-                    continue;
-                }
-                let row_off = dst_y as usize * cw;
-                for bx in 0..metrics.width {
-                    let dst_x = gx0 + bx as i32;
-                    if dst_x < 0 || dst_x >= cw as i32 {
-                        continue;
-                    }
-                    let cov = bitmap[by * metrics.width + bx];
-                    let idx = row_off + dst_x as usize;
-                    if cov > pixels[idx] {
-                        pixels[idx] = cov;
-                    }
-                }
-            }
-            pen_x += metrics.advance_width + track;
-        }
-    } else {
-        let ch_w = (size * 0.56).round().max(4.0) as i32;
-        let ch_h = (size * 0.78).round().max(6.0) as i32;
-        let y0 = (cy_px - ch_h as f32 * 0.5).round() as i32;
-        let mut pen_x = start_x.round() as i32;
-        for ch_c in text.chars() {
-            if ch_c != ' ' {
-                for ry in 0..ch_h {
-                    let dy = y0 + ry;
-                    if dy < 0 || dy >= ch as i32 {
-                        continue;
-                    }
-                    let row_off = dy as usize * cw;
-                    for rx in 0..ch_w {
-                        let dx = pen_x + rx;
-                        if dx < 0 || dx >= cw as i32 {
-                            continue;
-                        }
-                        if rx == 0 || rx + 1 == ch_w || ry == 0 || ry + 1 == ch_h {
-                            pixels[row_off + dx as usize] = 220;
-                        }
-                    }
-                }
-            }
-            pen_x += ch_w + 2;
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct DeckSilkCacheKey {
-    deck_w: u32,
-    deck_h: u32,
-    fascia_rel_x: i32,
-    fascia_rel_y: i32,
-    fascia_w: u32,
-    fascia_h: u32,
-}
-
-fn create_silk_tex(device: &wgpu::Device, w: u32, h: u32) -> (wgpu::Texture, wgpu::TextureView) {
-    let tex = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("sonora_ta_e2000_silk_deck_1to1"),
-        size: wgpu::Extent3d {
-            width: w.max(1),
-            height: h.max(1),
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::R8Unorm,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-        texture_binding_view_dimension: None,
-    });
-    let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
-    (tex, view)
-}
-
 /// Dedicated static GPU compositor for `hw-ta-e2000` (`Sony ES TA-E2000ESD`).
-/// Brand decals & pipelines live globally; the `R8Unorm` control silkscreen overlay scales
-/// dynamically to exact integer `(deck_w, deck_h)` physical pixels (up to `8192x4320`)
-/// and releases back to a `1x1` placeholder when unloaded.
+/// Reuses shared `SONY` + `ES` GPU decals via `BrandDecalCache`.
 pub struct SonyTaE2000Faceplate {
     bgl: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
@@ -578,28 +371,26 @@ pub struct SonyTaE2000Faceplate {
     decal_sampler: wgpu::Sampler,
     decal_sony: Arc<DecalTexture>,
     decal_es: Arc<DecalTexture>,
-    decal_series: DecalTexture,
-    decal_model: DecalTexture,
-    sans_font: Option<fontdue::Font>,
-    silk_tex: wgpu::Texture,
-    silk_view: wgpu::TextureView,
-    silk_w: u32,
-    silk_h: u32,
-    silk_pixels: Vec<u8>,
-    silk_cache_key: Option<DeckSilkCacheKey>,
-    silk_vram_bytes: u64,
+    decal_series: Arc<DecalTexture>,
+    decal_model: Arc<DecalTexture>,
+    silkscreen: DeckSilkscreenBuffer,
+    pub state: SonyTaE2000State,
+    hovered_btn: i32,
+    hovered_knob: i32,
+    active_drag_knob: Option<(usize, f32)>,
+    last_knob_click: Option<(std::time::Instant, usize)>,
 }
 
 impl SonyTaE2000Faceplate {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
-        let shared = SonySharedBrandDecals::new(device, queue);
-        Self::new_with_shared(device, queue, shared)
+        let mut cache = BrandDecalCache::new(device);
+        Self::new_with_cache(device, queue, &mut cache)
     }
 
-    pub fn new_with_shared(
+    pub fn new_with_cache(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        shared: SonySharedBrandDecals,
+        decal_cache: &mut BrandDecalCache,
     ) -> Self {
         let tex_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
             binding,
@@ -699,15 +490,13 @@ impl SonyTaE2000Faceplate {
         });
         let decal_sampler = create_decal_trilinear_sampler(device);
 
-        // Reuse shared SONY + ES decals and load TA-E2000ESD-specific decals with Lanczos-3 mip chains.
-        let decal_sony = shared.sony_wordmark;
-        let decal_es = shared.es_ingot;
+        // Reuse shared SONY + ES decals and load TA-E2000ESD-specific decals via BrandDecalCache.
+        let decal_sony = decal_cache.get_or_load(device, queue, "sony_wordmark_chrome.png");
+        let decal_es = decal_cache.get_or_load(device, queue, "sony_es_gold_ingot.png");
         let decal_series =
-            DecalTexture::from_branding_file(device, queue, "sony_series2000_reference.png");
+            decal_cache.get_or_load(device, queue, "sony_series2000_reference.png");
         let decal_model =
-            DecalTexture::from_branding_file(device, queue, "sony_ta_e2000esd_model_silk.png");
-
-        let (silk_tex, silk_view) = create_silk_tex(device, 1, 1);
+            decal_cache.get_or_load(device, queue, "sony_ta_e2000esd_model_silk.png");
 
         Self {
             bgl,
@@ -719,14 +508,12 @@ impl SonyTaE2000Faceplate {
             decal_es,
             decal_series,
             decal_model,
-            sans_font: load_sans_bold(),
-            silk_tex,
-            silk_view,
-            silk_w: 1,
-            silk_h: 1,
-            silk_pixels: Vec::new(),
-            silk_cache_key: None,
-            silk_vram_bytes: 0,
+            silkscreen: DeckSilkscreenBuffer::new(device, "sonora_ta_e2000_silk"),
+            state: SonyTaE2000State::default(),
+            hovered_btn: -1,
+            hovered_knob: -1,
+            active_drag_knob: None,
+            last_knob_click: None,
         }
     }
 
@@ -740,24 +527,11 @@ impl SonyTaE2000Faceplate {
     }
 
     pub fn silk_dimensions(&self) -> (u32, u32) {
-        (self.silk_w, self.silk_h)
+        self.silkscreen.dimensions()
     }
 
     pub fn release_silkscreen(&mut self, device: &wgpu::Device) -> i64 {
-        if self.silk_w == 1 && self.silk_h == 1 && self.silk_vram_bytes == 0 {
-            return 0;
-        }
-        let old = self.silk_vram_bytes as i64;
-        let (tex, view) = create_silk_tex(device, 1, 1);
-        self.silk_tex = tex;
-        self.silk_view = view;
-        self.silk_w = 1;
-        self.silk_h = 1;
-        self.silk_pixels.clear();
-        self.silk_pixels.shrink_to_fit();
-        self.silk_cache_key = None;
-        self.silk_vram_bytes = 0;
-        -old
+        self.silkscreen.release(device)
     }
 
     /// Dynamically rebuilds the `R8Unorm` silkscreen overlay at exact integer `(deck_w, deck_h)`
@@ -768,163 +542,97 @@ impl SonyTaE2000Faceplate {
         queue: &wgpu::Queue,
         layout: &SonyTaE2000Layout,
     ) -> i64 {
-        if !layout.is_faceplate_2d {
-            return self.release_silkscreen(device);
-        }
-        let dw = (layout.deck_rect[2].round() as u32).clamp(1, crate::quality::MAX_RENDER_WIDTH_PX);
-        let dh = (layout.deck_rect[3].round() as u32).clamp(1, crate::quality::MAX_RENDER_HEIGHT_PX);
-        let key = DeckSilkCacheKey {
-            deck_w: dw,
-            deck_h: dh,
-            fascia_rel_x: (layout.fascia_rect[0] - layout.deck_rect[0]).round() as i32,
-            fascia_rel_y: (layout.fascia_rect[1] - layout.deck_rect[1]).round() as i32,
-            fascia_w: layout.fascia_rect[2].round() as u32,
-            fascia_h: layout.fascia_rect[3].round() as u32,
-        };
-        if self.silk_cache_key == Some(key) {
-            return 0;
-        }
-
-        let old_bytes = self.silk_vram_bytes as i64;
-        if self.silk_w != dw || self.silk_h != dh {
-            let (tex, view) = create_silk_tex(device, dw, dh);
-            self.silk_tex = tex;
-            self.silk_view = view;
-            self.silk_w = dw;
-            self.silk_h = dh;
-        }
-        let cw = dw as usize;
-        let ch = dh as usize;
-        self.silk_pixels.resize(cw * ch, 0);
-        self.silk_pixels.fill(0);
-
-        let dx = layout.deck_rect[0];
-        let dy = layout.deck_rect[1];
-        let s = layout.unit_s;
-        let sans = self.sans_font.as_ref();
-
-        // MASTER ATTENUATOR + -∞ / 0dB radial markings
-        let att = layout.knobs[2];
-        rasterize_centered_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "MASTER ATTENUATOR",
-            sans,
-            att[0] - dx,
-            att[1] + att[2] + 19.0 * s - dy,
-            9.0 * s,
-            0.55 * s,
-            None,
+        let extra = pack_silk_key(
+            (layout.fascia_rect[0] - layout.deck_rect[0]).round() as i32,
+            (layout.fascia_rect[1] - layout.deck_rect[1]).round() as i32,
         );
-        let start_a = -1.25 * std::f32::consts::PI;
-        let end_a = 0.25 * std::f32::consts::PI;
-        let mark_r = att[2] + 14.5 * s;
-        rasterize_centered_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "-∞",
-            sans,
-            att[0] + start_a.cos() * mark_r - dx,
-            att[1] + start_a.sin() * mark_r + 1.0 * s - dy,
-            9.2 * s,
-            0.2 * s,
-            None,
-        );
-        rasterize_centered_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "0dB",
-            sans,
-            att[0] + end_a.cos() * (mark_r + 2.5 * s) - dx,
-            att[1] + end_a.sin() * (mark_r + 2.5 * s) + 1.0 * s - dy,
-            8.2 * s,
-            0.2 * s,
-            None,
-        );
+        self.silkscreen.ensure_size(
+            device,
+            queue,
+            layout.is_faceplate_2d,
+            layout.deck_rect[2],
+            layout.deck_rect[3],
+            extra,
+            |canvas| {
+                let dx = layout.deck_rect[0];
+                let dy = layout.deck_rect[1];
+                let s = layout.unit_s;
 
-        // PHONES below 1/4" gold stereo jack
-        rasterize_centered_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "PHONES",
-            sans,
-            layout.phones_jack[0] - dx,
-            layout.phones_jack[1] + layout.phones_jack[2] + 11.0 * s - dy,
-            8.2 * s,
-            0.40 * s,
-            None,
-        );
+                // MASTER ATTENUATOR + -∞ / 0dB radial markings
+                let att = layout.knobs[2];
+                canvas.draw_centered(
+                    "MASTER ATTENUATOR",
+                    att[0] - dx,
+                    att[1] + att[2] + 19.0 * s - dy,
+                    9.0 * s,
+                    0.55 * s,
+                    None,
+                );
+                let start_a = -1.25 * std::f32::consts::PI;
+                let end_a = 0.25 * std::f32::consts::PI;
+                let mark_r = att[2] + 14.5 * s;
+                canvas.draw_centered(
+                    "-∞",
+                    att[0] + start_a.cos() * mark_r - dx,
+                    att[1] + start_a.sin() * mark_r + 1.0 * s - dy,
+                    9.2 * s,
+                    0.2 * s,
+                    None,
+                );
+                canvas.draw_centered(
+                    "0dB",
+                    att[0] + end_a.cos() * (mark_r + 2.5 * s) - dx,
+                    att[1] + end_a.sin() * (mark_r + 2.5 * s) + 1.0 * s - dy,
+                    8.2 * s,
+                    0.2 * s,
+                    None,
+                );
 
-        // Twin rotary sub-knobs (SPACE MIX / ROOM SIZE)
-        for (ki, lbl) in ["SPACE MIX", "ROOM SIZE"].iter().enumerate() {
-            let k = layout.knobs[ki];
-            rasterize_centered_on_deck(
-                &mut self.silk_pixels,
-                cw,
-                ch,
-                lbl,
-                sans,
-                k[0] - dx,
-                k[1] + k[2] + 14.5 * s - dy,
-                8.0 * s,
-                0.40 * s,
-                None,
-            );
-        }
+                // PHONES below 1/4" gold stereo jack
+                canvas.draw_centered(
+                    "PHONES",
+                    layout.phones_jack[0] - dx,
+                    layout.phones_jack[1] + layout.phones_jack[2] + 11.0 * s - dy,
+                    8.2 * s,
+                    0.40 * s,
+                    None,
+                );
 
-        // All 18 tactile pushbutton silkscreen labels centered at exact button pixel centers
-        for (i, label) in E2000_BTN_LABELS.iter().enumerate() {
-            let b = layout.buttons[i];
-            let px = if i == 0 {
-                7.8 * s
-            } else if i <= 8 {
-                7.6 * s
-            } else {
-                7.2 * s
-            };
-            let max_bw = ((b[2] - b[0]) - 4.0 * s.max(1.0)).max(12.0);
-            rasterize_centered_on_deck(
-                &mut self.silk_pixels,
-                cw,
-                ch,
-                label,
-                sans,
-                (b[0] + b[2]) * 0.5 - dx,
-                (b[1] + b[3]) * 0.5 - dy,
-                px,
-                0.30 * s,
-                Some(max_bw),
-            );
-        }
+                // Twin rotary sub-knobs (SPACE MIX / ROOM SIZE)
+                for (ki, lbl) in ["SPACE MIX", "ROOM SIZE"].iter().enumerate() {
+                    let k = layout.knobs[ki];
+                    canvas.draw_centered(
+                        lbl,
+                        k[0] - dx,
+                        k[1] + k[2] + 14.5 * s - dy,
+                        8.0 * s,
+                        0.40 * s,
+                        None,
+                    );
+                }
 
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &self.silk_tex,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
+                // All 18 tactile pushbutton silkscreen labels centered at exact button pixel centers
+                for (i, label) in E2000_BTN_LABELS.iter().enumerate() {
+                    let b = layout.buttons[i];
+                    let px = if i == 0 {
+                        7.8 * s
+                    } else if i <= 8 {
+                        7.6 * s
+                    } else {
+                        7.2 * s
+                    };
+                    let max_bw = ((b[2] - b[0]) - 4.0 * s.max(1.0)).max(12.0);
+                    canvas.draw_centered(
+                        label,
+                        (b[0] + b[2]) * 0.5 - dx,
+                        (b[1] + b[3]) * 0.5 - dy,
+                        px,
+                        0.30 * s,
+                        Some(max_bw),
+                    );
+                }
             },
-            &self.silk_pixels,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(dw),
-                rows_per_image: Some(dh),
-            },
-            wgpu::Extent3d {
-                width: dw,
-                height: dh,
-                depth_or_array_layers: 1,
-            },
-        );
-
-        self.silk_cache_key = Some(key);
-        let new_bytes = (cw as u64) * (ch as u64);
-        self.silk_vram_bytes = new_bytes;
-        new_bytes as i64 - old_bytes
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1040,7 +748,7 @@ impl SonyTaE2000Faceplate {
                 },
                 wgpu::BindGroupEntry {
                     binding: 3,
-                    resource: wgpu::BindingResource::TextureView(&self.silk_view),
+                    resource: wgpu::BindingResource::TextureView(self.silkscreen.view()),
                 },
                 wgpu::BindGroupEntry {
                     binding: 4,
@@ -1088,6 +796,209 @@ impl SonyTaE2000Faceplate {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &bg, &[]);
         pass.draw(0..3, 0..1);
+    }
+}
+
+impl BespokeFaceplate for SonyTaE2000Faceplate {
+    fn preset_id(&self) -> &'static str {
+        "hw-ta-e2000"
+    }
+
+    fn deck_rect(&self, vp_w: u32, vp_h: u32, top_inset_px: f32, mode: PresentationMode) -> [f32; 4] {
+        SonyTaE2000Layout::compute(vp_w, vp_h, top_inset_px, mode).deck_rect
+    }
+
+    fn display_cutout_rect(&self, vp_w: u32, vp_h: u32, top_inset_px: f32) -> [f32; 4] {
+        SonyTaE2000Layout::compute(vp_w, vp_h, top_inset_px, PresentationMode::FrontFaceplate2D)
+            .vfd_rect
+    }
+
+    fn display_target_size(
+        &self,
+        vp_w: u32,
+        vp_h: u32,
+        top_inset_px: f32,
+        mode: PresentationMode,
+    ) -> (u32, u32) {
+        SonyTaE2000Layout::compute(vp_w, vp_h, top_inset_px, mode).display_target_size()
+    }
+
+    fn silk_dimensions(&self) -> (u32, u32) {
+        self.silkscreen.dimensions()
+    }
+
+    fn sync_and_prepare(&mut self, ctx: &mut FaceplatePrepareCtx<'_>) -> i64 {
+        let layout = SonyTaE2000Layout::compute(ctx.vp_w, ctx.vp_h, ctx.top_inset_px, ctx.mode);
+        self.ensure_deck_silkscreen(ctx.device, ctx.queue, &layout)
+    }
+
+    fn release_residency(&mut self, device: &wgpu::Device) -> i64 {
+        self.release_silkscreen(device)
+    }
+
+    fn apply_preset_params(&mut self, _params: &[(&str, PresetParamValue)]) {}
+
+    fn legacy_wave01_vfd_state(&self) -> Option<(f32, bool)> {
+        Some((self.state.vfd_source_code(), self.state.air_hx_enabled))
+    }
+
+    fn configure_audit_param(&mut self, key: &str, value: f32) {
+        match key {
+            "active_source" => self.state.select_source(value.round().clamp(0.0, 8.0) as u8),
+            "air_hx" => self.state.air_hx_enabled = value >= 0.5,
+            "dimmer_idx" => self.state.dimmer_idx = value.round().clamp(0.0, 2.0) as u8,
+            _ => {}
+        }
+    }
+
+    fn on_pointer_hover(&mut self, x_px: f32, y_px: f32, ctx: &FaceplateHitCtx) -> bool {
+        let layout = SonyTaE2000Layout::compute(ctx.vp_w, ctx.vp_h, ctx.top_inset_px, ctx.mode);
+        let knob = layout.hit_test_knob(x_px, y_px);
+        let btn = layout.hit_test_button(x_px, y_px).map(|(i, _)| i);
+        self.hovered_knob = knob.map(|i| i as i32).unwrap_or(-1);
+        self.hovered_btn = btn.map(|i| i as i32).unwrap_or(-1);
+        knob.is_some() || btn.is_some()
+    }
+
+    fn clear_hover(&mut self) {
+        self.hovered_knob = -1;
+        self.hovered_btn = -1;
+    }
+
+    fn is_dragging(&self) -> bool {
+        self.active_drag_knob.is_some()
+    }
+
+    fn on_pointer_down(&mut self, x_px: f32, y_px: f32, ctx: &FaceplateHitCtx) -> FaceplateInputOutcome {
+        let layout = SonyTaE2000Layout::compute(ctx.vp_w, ctx.vp_h, ctx.top_inset_px, ctx.mode);
+        if let Some(k_idx) = layout.hit_test_knob(x_px, y_px) {
+            let is_double = track_knob_click(&mut self.last_knob_click, k_idx);
+            let mut effects = Vec::new();
+            if is_double {
+                if k_idx < 3 {
+                    effects.push(FaceplateHostEffect::ResetCustomParam(k_idx));
+                } else {
+                    effects.push(FaceplateHostEffect::ResetInputGain);
+                }
+                effects.push(FaceplateHostEffect::SaveConfig);
+            } else {
+                let cur_v = if k_idx < 3 {
+                    ctx.custom_param_norms[k_idx]
+                } else {
+                    ctx.input_gain_norm
+                };
+                self.active_drag_knob = Some((k_idx, cur_v));
+            }
+            return FaceplateInputOutcome {
+                consumed: true,
+                effects,
+            };
+        }
+
+        let Some((_, cmd)) = layout.hit_test_button(x_px, y_px) else {
+            return FaceplateInputOutcome::default();
+        };
+        let effects = match cmd {
+            FaceplateButtonCommand::SwitchBareSpectrum => {
+                vec![FaceplateHostEffect::ToggleBareSpectrum]
+            }
+            FaceplateButtonCommand::ToggleDbfb => vec![FaceplateHostEffect::ToggleDbfb],
+            FaceplateButtonCommand::ToggleBypass => vec![FaceplateHostEffect::ToggleBypass],
+            FaceplateButtonCommand::ResetParams => vec![FaceplateHostEffect::ResetParams],
+            FaceplateButtonCommand::FlatSourceDirect => {
+                self.state.air_hx_enabled = false;
+                vec![FaceplateHostEffect::FlatSourceDirect]
+            }
+            FaceplateButtonCommand::SelectVenue(v) => vec![FaceplateHostEffect::SelectVenue(v)],
+            FaceplateButtonCommand::SelectSource(src) => {
+                self.state.select_source(src);
+                let name = E2000_SOURCES.get(src as usize).copied().unwrap_or("INPUT");
+                vec![FaceplateHostEffect::StatusFlash {
+                    message: format!("INPUT: {name}"),
+                    duration_sec: 0.9,
+                }]
+            }
+            FaceplateButtonCommand::ToggleAirHx => {
+                let next = !self.state.air_hx_enabled;
+                self.state.air_hx_enabled = next;
+                vec![
+                    FaceplateHostEffect::SetAirHxEq(next),
+                    FaceplateHostEffect::StatusFlash {
+                        message: if next { "AIR HX ON" } else { "AIR HX OFF" }.to_string(),
+                        duration_sec: 0.9,
+                    },
+                ]
+            }
+            FaceplateButtonCommand::CycleVfdDimmer => {
+                let pct = match self.state.cycle_dimmer() {
+                    1 => "76%",
+                    2 => "54%",
+                    _ => "100%",
+                };
+                vec![FaceplateHostEffect::StatusFlash {
+                    message: format!("VFD DIMMER {pct}"),
+                    duration_sec: 0.9,
+                }]
+            }
+            _ => return FaceplateInputOutcome::default(),
+        };
+        FaceplateInputOutcome {
+            consumed: true,
+            effects,
+        }
+    }
+
+    fn on_pointer_drag(
+        &mut self,
+        _x_px: f32,
+        _y_px: f32,
+        dx: f32,
+        dy: f32,
+        _ctx: &FaceplateHitCtx,
+    ) -> FaceplateInputOutcome {
+        let Some((k_idx, raw_val)) = self.active_drag_knob else {
+            return FaceplateInputOutcome::default();
+        };
+        let next_v = (raw_val - dy * 0.006 + dx * 0.002).clamp(0.0, 1.0);
+        self.active_drag_knob = Some((k_idx, next_v));
+        let effect = if k_idx < 3 {
+            FaceplateHostEffect::SetCustomParam {
+                index: k_idx,
+                norm: next_v,
+            }
+        } else {
+            FaceplateHostEffect::SetInputGainNorm(next_v)
+        };
+        FaceplateInputOutcome {
+            consumed: true,
+            effects: vec![effect],
+        }
+    }
+
+    fn on_pointer_up(&mut self) {
+        self.active_drag_knob = None;
+    }
+
+    fn draw(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        target_view: &wgpu::TextureView,
+        display_view: &wgpu::TextureView,
+        ctx: &FaceplateDrawCtx<'_>,
+    ) {
+        let layout = SonyTaE2000Layout::compute(ctx.vp_w, ctx.vp_h, ctx.top_inset_px, ctx.mode);
+        let u = self.build_uniform(
+            &layout,
+            &self.state,
+            ctx.dsp,
+            ctx.custom_param_norms,
+            ctx.input_gain_norm,
+            ctx.audio_energy,
+            ctx.vfd_bounce_energy,
+            self.hovered_knob,
+            self.hovered_btn,
+        );
+        self.draw(ctx.device, ctx.queue, encoder, target_view, display_view, &u);
     }
 }
 

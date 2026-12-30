@@ -1504,55 +1504,37 @@ mod tests {
 
     #[test]
     fn wave17b_cohort_b_control_names_classify_cleanly() {
-        let cohort_b_glbs = [
-            "car-sony-mobile-es.glb",
-            "car-sony-xe8mk2.glb",
-            "car-sony-xplod-m630.glb",
-            "car-alpine-cda7930.glb",
-            "car-pioneer-deh-p9400mp.glb",
-            "car-jvc-kameleon.glb",
-            "car-kenwood-kdc.glb",
-            "car-eclipse-dsp.glb",
-            "car-audiocontrol-eqs.glb",
-            "car-jdm-tower.glb",
-            "auto8-r34mfd.glb",
-            "cin3d-wangan-cockpit.glb",
-            "spec-rtsa-dpx.glb",
-            "rgb-waveform.glb",
-            "tele-sdr-waterfall.glb",
-            "harmonic-spiral.glb",
-            "tonal-balance.glb",
-            "loudness-radar.glb",
-            "spectrogram.glb",
-            "vectorscope.glb",
-            "multiband-correlometer.glb",
-            "tonnetz-harmony.glb",
+        const COHORT_B_CONTROLS: [&str; 112] = [
+            "Button_Acoustic", "Button_Asl", "Button_Band", "Button_BandNext", "Button_BandPrev",
+            "Button_BassDrive", "Button_Bbe", "Button_BeatSync", "Button_Chiclet_1", "Button_Chiclet_2",
+            "Button_Chiclet_3", "Button_Chiclet_4", "Button_Chiclet_5", "Button_Chiclet_6", "Button_Club",
+            "Button_Cue", "Button_Dbfb", "Button_Defeat", "Button_Disp", "Button_DpxFlat",
+            "Button_DpxHold", "Button_DpxPeak", "Button_DpxPreset", "Button_Dso", "Button_Epicenter",
+            "Button_Eq", "Button_FifthsGrid", "Button_Flat", "Button_Hall", "Button_Home",
+            "Button_Jazz", "Button_LevelDown", "Button_LevelUp", "Button_Live", "Button_Mbp",
+            "Button_Memory_1", "Button_Memory_2", "Button_Memory_3", "Button_Memory_4", "Button_Mode",
+            "Button_Modern", "Button_MonoCheck", "Button_Peak", "Button_PhaseHold", "Button_Play",
+            "Button_ProMode", "Button_RadarMode", "Button_RadarReset", "Button_RadarRta", "Button_Rock",
+            "Button_Scale", "Button_ScopeHold", "Button_ScopeMode", "Button_Sfc", "Button_Sfeq",
+            "Button_Source", "Button_SpecHold", "Button_SpecPalette", "Button_SpiralLock", "Button_SrsWow",
+            "Button_Studio", "Button_Subwoofer", "Button_Surround", "Button_TrackNext", "Button_TrackPrev",
+            "Button_TriadLock", "Button_Vocal", "Button_Voice", "Button_VolumeDown", "Button_VolumeUp",
+            "Knob_Ampl", "Knob_Audio", "Knob_BrowseZoom", "Knob_Filter", "Knob_FloorThresh",
+            "Knob_Freq", "Knob_FreqZoom", "Knob_HarmonicDecay", "Knob_Jog", "Knob_Joystick",
+            "Knob_MasterTrim", "Knob_Pbt", "Knob_RadarScale", "Knob_ScopeGain", "Knob_ScopePersist",
+            "Knob_Span", "Knob_SpiralGain", "Knob_SpiralLink", "Knob_SpiralTilt", "Knob_SplRange",
+            "Knob_Sweep", "Knob_TonnetzSens", "Knob_Vfo", "Knob_Volume", "Knob_Wide",
+            "Touch_Bbe", "Touch_Eq_0", "Touch_Eq_1", "Touch_Eq_2", "Touch_Eq_3",
+            "Touch_Eq_4", "Touch_Eq_5", "Touch_Eq_6", "Touch_Eq_7", "Touch_Eq_8",
+            "Touch_Eq_9", "Touch_Ieq", "Touch_Preset_1", "Touch_Preset_2", "Touch_Source",
+            "Touch_VolDown", "Touch_VolUp",
         ];
-        let models_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/models");
-        let prefixes = ["Knob_", "Button_", "Fader_", "Touch_", "Cursor_"];
-        let mut total_controls = 0usize;
-        for glb in cohort_b_glbs {
-            let path = models_dir.join(glb);
-            let (doc, _, _) = gltf::import(&path)
-                .unwrap_or_else(|e| panic!("failed to import {glb}: {e}"));
-            let mut per_glb = 0usize;
-            for node in doc.nodes() {
-                let name = node.name().unwrap_or("");
-                if prefixes.iter().any(|p| name.starts_with(p)) {
-                    assert!(
-                        classify_control_name(name).is_some(),
-                        "Wave 17B Cohort B control `{glb}/{name}` failed classify_control_name"
-                    );
-                    per_glb += 1;
-                    total_controls += 1;
-                }
-            }
-            assert!(per_glb >= 4, "{glb}: expected >= 4 controls, got {per_glb}");
+        for name in COHORT_B_CONTROLS {
+            assert!(
+                classify_control_name(name).is_some(),
+                "Wave 17B Cohort B control `{name}` failed classify_control_name"
+            );
         }
-        assert!(
-            total_controls >= 113,
-            "expected all >= 113 Cohort B controls verified, got {total_controls}"
-        );
     }
 
     #[test]

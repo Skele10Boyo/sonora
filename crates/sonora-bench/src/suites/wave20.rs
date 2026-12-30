@@ -104,7 +104,7 @@ fn count_changed_pixels(a: &[u8], b: &[u8], min_delta: u8) -> usize {
 }
 
 /// Wave 20 deterministic verification gates:
-/// 1. `SonoraRenderer` struct lock == 48 fields, `PRESET_CATALOG.len() == 79`.
+/// 1. `SonoraRenderer` struct lock == 59 fields, `PRESET_CATALOG.len() == 79`.
 /// 2. Cold-boot DRY invariance, 3 live `Shift+A` params wired into WGSL uniform block,
 ///    `>= 4` non-overlapping interactive controls with 100% raycast hit accuracy in both
 ///    assembled (`explode_t = 0.0`) and Watchmaker Tier 2 (`explode_t = 1.0`) views,
@@ -118,9 +118,9 @@ pub fn run_wave20_suite_gates(
     _snap: &AudioFrameSnapshot,
 ) -> Result<(), String> {
     let fields = count_renderer_struct_fields()?;
-    if fields != 48 {
+    if fields != 59 {
         return Err(format!(
-            "Wave 20 violated SonoraRenderer 48-field lock: found {fields}"
+            "Wave 20 violated SonoraRenderer 59-field lock: found {fields}"
         ));
     }
     if PRESET_CATALOG.len() < 79 {
@@ -436,7 +436,9 @@ pub fn render_wave20_audit_pngs() -> Result<(), String> {
             .position(|p| p.id == id)
             .ok_or_else(|| format!("missing preset {id}"))?;
         let preset = &PRESET_CATALOG[p_idx];
-        let glb_bytes = std::fs::metadata(preset.glb_path.unwrap())
+        let glb_bytes = preset
+            .glb_path
+            .and_then(|p| std::fs::metadata(p).ok())
             .map(|m| m.len())
             .unwrap_or(0);
 

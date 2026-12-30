@@ -3,13 +3,19 @@ pub mod controllers;
 pub mod displays;
 pub mod faceplate_2d;
 pub mod faceplates;
+mod glb_loader;
 pub mod glb_scene;
+pub mod kinematics;
 pub mod ibl;
 pub mod minimeters;
 pub mod picking;
 pub mod post;
 pub mod quality;
 pub mod renderer;
+mod renderer_frame;
+mod renderer_lifecycle;
+mod renderer_readback;
+pub mod stage_optics;
 pub mod sanctuary;
 pub mod wangan;
 
@@ -25,7 +31,8 @@ pub use faceplates::{
         AlpineCda9887Faceplate, AlpineCda9887Layout, AlpineCda9887State, AlpineCda9887Uniform,
         Cda9887DimmerStep, Cda9887IllumPalette, Cda9887SourceKind, Cda9887ViewMode,
     },
-    create_decal_trilinear_sampler, has_bespoke_faceplate_2d,
+    create_bespoke_faceplate, create_decal_trilinear_sampler, has_bespoke_faceplate_2d,
+    is_registered_bespoke_faceplate,
     klark_dn60::{
         Dn60DetectorMode, Dn60InputMode, Dn60MemoryOutcome, Dn60ResponseMode, KlarkDn60Faceplate,
         KlarkDn60Layout, KlarkDn60State, KlarkDn60Uniform,
@@ -48,7 +55,10 @@ pub use faceplates::{
         Sh8066ChannelMode, Sh8066DisplayMode, TechnicsSh8066Faceplate, TechnicsSh8066Layout,
         TechnicsSh8066State, TechnicsSh8066Uniform,
     },
-    DecalCpuMipChain, DecalTexture, FaceplateButtonCommand, SonySharedBrandDecals,
+    BespokeFaceplate, BrandDecalCache, DecalCpuMipChain, DecalTexture, DeckSilkscreenBuffer,
+    DeckSilkscreenCanvas, FaceplateButtonCommand, FaceplateDrawCtx, FaceplateHitCtx,
+    FaceplateHostEffect, FaceplateInputOutcome, FaceplatePrepareCtx, SilkAlign, SilkArrowDir,
+    SonySharedBrandDecals,
 };
 pub use displays::{
     BioliteAlpineCda9887Controller, BioliteAlpineCda9887Provider, BioliteAlpineCda9887Uniform,
@@ -219,40 +229,26 @@ mod tests {
 
     #[test]
     fn glb_named_node_articulation_updates_instance_matrix_o1() {
-        use glam::{Quat, Vec3};
-        let mut renderer = SonoraRenderer::new_headless(
-            wgpu::TextureFormat::Rgba8UnormSrgb,
-            None,
-        )
-        .expect("headless renderer");
-        renderer
-            .load_preset_glb(
-                std::path::Path::new("../../assets/models/hw-str-d2020.glb"),
-                sonora_core::HardwareDisplayKind::VfdStrD2020,
-            )
-            .expect("load hw-str-d2020.glb");
-        let scene = renderer.active_scene.as_mut().unwrap();
-        assert!(scene.has_node("Knob_Volume"));
-        let base_mat = scene.node_model_matrix("Knob_Volume").unwrap();
-
-        assert!(scene.set_node_rotation(
-            &renderer.queue,
-            "Knob_Volume",
-            Quat::from_rotation_z(0.75)
-        ));
-        assert!(scene.set_node_translation(
-            &renderer.queue,
-            "Knob_Volume",
-            Vec3::new(0.0, 0.012, -0.004)
-        ));
-        assert!(scene.set_node_scale(
-            &renderer.queue,
-            "Knob_Volume",
-            Vec3::new(1.1, 1.1, 1.0)
-        ));
-        assert!(!scene.set_node_rotation(&renderer.queue, "DoesNotExist", Quat::IDENTITY));
-
-        let updated = scene.node_model_matrix("Knob_Volume").unwrap();
+        use glam::{Mat4, Quat, Vec3};
+        let base_t = Vec3::new(0.16, 0.01, 0.02);
+        let mut rec = NodeInstanceRecord {
+            batch_index: 0,
+            instance_index: 0,
+            parent_world: Mat4::IDENTITY,
+            base_translation: base_t,
+            base_rotation: Quat::IDENTITY,
+            base_scale: Vec3::ONE,
+            local_translation: Vec3::ZERO,
+            local_rotation: Quat::IDENTITY,
+            local_scale: Vec3::ONE,
+            local_aabb: (Vec3::splat(-0.01), Vec3::splat(0.01)),
+            control_index: None,
+        };
+        let base_mat = rec.effective_matrix();
+        rec.local_rotation = Quat::from_rotation_z(0.75);
+        rec.local_translation = Vec3::new(0.0, 0.012, -0.004);
+        rec.local_scale = Vec3::new(1.1, 1.1, 1.0);
+        let updated = rec.effective_matrix();
         assert_ne!(base_mat, updated);
         let base_p = base_mat.w_axis.truncate();
         let upd_p = updated.w_axis.truncate();

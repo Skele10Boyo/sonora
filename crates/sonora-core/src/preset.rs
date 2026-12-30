@@ -616,6 +616,9 @@ pub struct PresetMetadata {
     pub engine: SceneEngineKind,
     pub display_kind: HardwareDisplayKind,
     pub has_physical_faceplate: bool,
+    /// `true` iff this preset has a bespoke photorealistic 2.5D faceplate compositor.
+    /// Single source of truth for default presentation mode and `[ Faceplate | Bare ]` pill enabling.
+    pub has_bespoke_faceplate: bool,
     pub glb_path: Option<&'static str>,
     pub material_set: &'static str,
     pub tripod: TripodPose,
@@ -624,6 +627,14 @@ pub struct PresetMetadata {
 }
 
 impl PresetMetadata {
+    pub const fn default_presentation_mode(&self) -> PresentationMode {
+        if self.has_bespoke_faceplate {
+            PresentationMode::FrontFaceplate2D
+        } else {
+            PresentationMode::BareSpectrum
+        }
+    }
+
     pub const fn effective_presentation_mode(
         &self,
         requested: PresentationMode,

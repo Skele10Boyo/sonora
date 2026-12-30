@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT_DIR="${ROOT_DIR}/dist/windows"
 
-echo "[1/4] Baking shared HDR, 2-texture PBR, and .glb assets..."
+echo "[1/4] Baking shared HDR and 2-texture PBR assets..."
 python3 "${ROOT_DIR}/tools/forge/build_shared_pbr.py"
 
 echo "[2/4] Cross-compiling sonora.exe (x86_64-pc-windows-gnu release)..."

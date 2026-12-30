@@ -1,0 +1,250 @@
+use glam::Vec3;
+use sonora_core::{
+    TripodPose, HardwareDisplayKind, PresetMetadata, SceneEngineKind, VisualRealm,
+};
+
+#[allow(unused_imports)]
+use crate::params_a::*;
+#[allow(unused_imports)]
+use crate::params_b::*;
+
+pub(crate) const PRESET_SONY_UP897_THERMAL: PresetMetadata = PresetMetadata {
+        id: "sony-up897-thermal",
+        title: "Sony UP-897MD Thermal",
+        subtitle: "Medical Thermal Sonogram Printer · 64-Band CQT Paper & Live RTA",
+        realm: VisualRealm::LabMastering,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::SonyUp897Thermal,
+        has_physical_faceplate: true,
+        has_bespoke_faceplate: false,
+        glb_path: None,
+        material_set: "medical_offwhite_charcoal",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.004, 0.008),
+            yaw_rad: 0.07,
+            pitch_rad: -0.11,
+            distance: 0.58,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: SONY_UP897_PARAMS,
+    };
+
+pub(crate) const PRESET_SANSUI_SE9_SERVO: PresetMetadata = PresetMetadata {
+        id: "sansui-se9-servo",
+        title: "Sansui SE-9 Compu-EQ",
+        subtitle: "1983 Charcoal-Graphite 3U · 16 Motorized L/R Faders & 8-Octave + Level Blue-Aqua VFD",
+        realm: VisualRealm::SonyEsHeritage,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::SansuiSe9Servo,
+        has_physical_faceplate: true,
+        has_bespoke_faceplate: true,
+        glb_path: None,
+        material_set: "brushed_silver_jdm",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.002, 0.008),
+            yaw_rad: 0.07,
+            pitch_rad: -0.10,
+            distance: 0.68,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: SANSUI_SE9_PARAMS,
+    };
+
+pub(crate) const PRESET_TECHNICS_SH8066_TOUCH: PresetMetadata = PresetMetadata {
+        id: "technics-sh8066-touch",
+        title: "Technics SH-8066 Touch",
+        subtitle: "1985 Technics Brown 2U · 12-Band + Full-Range Aqua/Coral VFD · 12×13 Direct-Touch EQ",
+        realm: VisualRealm::LabMastering,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::TechnicsSh8066Touch,
+        has_physical_faceplate: true,
+        has_bespoke_faceplate: true,
+        glb_path: None,
+        material_set: "satin_gunmetal_champagne",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.002, 0.008),
+            yaw_rad: 0.07,
+            pitch_rad: -0.10,
+            distance: 0.68,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: TECHNICS_SH8066_PARAMS,
+    };
+
+pub(crate) const PRESET_KLARK_DN60_RT60: PresetMetadata = PresetMetadata {
+        id: "klark-dn60-rt60",
+        title: "Klark Teknik DN60 RT60",
+        subtitle: "Brushed-Silver 19\" 3U Rack · 30-Band ISO + O/L GaAsP Ruby LED RTA",
+        realm: VisualRealm::LabMastering,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::KlarkDn60Rt60,
+        has_physical_faceplate: true,
+        has_bespoke_faceplate: true,
+        glb_path: None,
+        material_set: "british_creme_silver_ruby",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.002, 0.008),
+            yaw_rad: 0.07,
+            pitch_rad: -0.10,
+            distance: 0.68,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: KLARK_DN60_PARAMS,
+    };
+
+pub(crate) const PRESET_SONY_ROLLY_KINETIC: PresetMetadata = PresetMetadata {
+        id: "sony-rolly-kinetic",
+        title: "Sony Rolly SEP-10BT OEL",
+        subtitle: "Kinetic Pearl Ovoid · Opposing Servo Wings & 360° Polar Orrery",
+        realm: VisualRealm::KineticPhysics,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::SonyRollyKinetic,
+        has_physical_faceplate: true,
+        has_bespoke_faceplate: false,
+        glb_path: None,
+        material_set: "obsidian_titanium_pearl",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.004, 0.008),
+            yaw_rad: 0.07,
+            pitch_rad: -0.12,
+            distance: 0.58,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: SONY_ROLLY_PARAMS,
+    };
+
+pub(crate) const PRESET_FLUID_MATRIX_RTA: PresetMetadata = PresetMetadata {
+        id: "fluid-matrix-rta",
+        title: "Ferrofluid Matrix Cell RTA",
+        subtitle: "24-Coil Magnetic Ferrofluid · 2700K Alabaster Cell & Walnut Cheeks",
+        realm: VisualRealm::KineticPhysics,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::FluidMatrixRta,
+        has_physical_faceplate: false,
+        has_bespoke_faceplate: false,
+        glb_path: None,
+        material_set: "obsidian_walnut_ferrofluid",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.002, 0.008),
+            yaw_rad: 0.07,
+            pitch_rad: -0.11,
+            distance: 0.64,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: FLUID_MATRIX_RTA_PARAMS,
+    };
+
+pub(crate) const PRESET_KINETIC_FLIPDOT_RTA: PresetMetadata = PresetMetadata {
+        id: "kinetic-flipdot-rta",
+        title: "AlfaZeta Flip-Dot Console",
+        subtitle: "48x20 Bistable 24k Gold & Vermilion Discs · 3400K Grazing Shadow-Box",
+        realm: VisualRealm::KineticPhysics,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::KineticFlipdotRta,
+        has_physical_faceplate: false,
+        has_bespoke_faceplate: false,
+        glb_path: None,
+        material_set: "charcoal_titanium_flipdot",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.002, 0.008),
+            yaw_rad: 0.07,
+            pitch_rad: -0.11,
+            distance: 0.68,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: KINETIC_FLIPDOT_RTA_PARAMS,
+    };
+
+pub(crate) const PRESET_PHYS_ULTRASONIC_LEVITATOR: PresetMetadata = PresetMetadata {
+        id: "phys-ultrasonic-levitator",
+        title: "40 kHz Ultrasonic Levitator",
+        subtitle: "Phased Piezo Towers · Levitating Microspheres & 488/594nm Laser Sheets",
+        realm: VisualRealm::HarmonicOptics,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::PhysUltrasonicLevitator,
+        has_physical_faceplate: false,
+        has_bespoke_faceplate: false,
+        glb_path: None,
+        material_set: "noir_titanium_brass_optics",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.002, 0.006),
+            yaw_rad: 0.07,
+            pitch_rad: -0.12,
+            distance: 0.68,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: PHYS_ULTRASONIC_LEVITATOR_PARAMS,
+    };
+
+pub(crate) const PRESET_OPTICS_FIBER_MAGICEYE: PresetMetadata = PresetMetadata {
+        id: "optics-fiber-magiceye",
+        title: "Schott Fiber & EM84 Bridge",
+        subtitle: "Coherent Hex Fiber Taper · Quad P31 Magic-Eye Tubes & Santos Rosewood",
+        realm: VisualRealm::OpticalShaders,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::OpticsFiberMagiceye,
+        has_physical_faceplate: false,
+        has_bespoke_faceplate: false,
+        glb_path: None,
+        material_set: "champagne_rosewood_schott",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.002, 0.008),
+            yaw_rad: 0.07,
+            pitch_rad: -0.11,
+            distance: 0.70,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: OPTICS_FIBER_MAGICEYE_PARAMS,
+    };
+
+pub(crate) const PRESET_VOXEL_PULSE_VOID: PresetMetadata = PresetMetadata {
+        id: "voxel-pulse-void",
+        title: "Voxel Pulse Void",
+        subtitle: "3D Perspective Micro-LED Point Cloud · Seam Vector Rails & Obsidian Frame",
+        realm: VisualRealm::HarmonicOptics,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::VoxelPulseVoid,
+        has_physical_faceplate: false,
+        has_bespoke_faceplate: false,
+        glb_path: None,
+        material_set: "obsidian_titanium_voxel_void",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, 0.0, 0.008),
+            yaw_rad: 0.07,
+            pitch_rad: -0.10,
+            distance: 0.66,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 20.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: VOXEL_PULSE_VOID_PARAMS,
+    };
+

@@ -1,8 +1,14 @@
-use bytemuck::{Pod, Zeroable};
-use sonora_core::PresentationMode;
+use std::sync::Arc;
 
-use crate::faceplates::decal::{create_decal_trilinear_sampler, DecalTexture};
-use crate::faceplates::FaceplateButtonCommand;
+use bytemuck::{Pod, Zeroable};
+use sonora_core::{PresetParamValue, PresentationMode};
+
+use crate::faceplates::decal::{create_decal_trilinear_sampler, BrandDecalCache, DecalTexture};
+use crate::faceplates::{
+    track_knob_click, BespokeFaceplate, DeckSilkscreenBuffer, FaceplateButtonCommand,
+    FaceplateDrawCtx, FaceplateHitCtx, FaceplateHostEffect, FaceplateInputOutcome,
+    FaceplatePrepareCtx, SilkAlign,
+};
 
 /// Exact real-world Sansui SE-9 tall chassis proportions (`430 mm x 148 mm ~ 2.905 : 1`).
 pub const SE9_DECK_REF_W: f32 = 950.0;
@@ -649,162 +655,37 @@ impl Default for SansuiSe9Uniform {
     }
 }
 
-fn load_first_font(candidates: &[&str]) -> Option<fontdue::Font> {
-    for p in candidates {
-        if let Ok(bytes) = std::fs::read(p) {
-            if let Ok(f) = fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()) {
-                return Some(f);
-            }
-        }
-    }
-    None
-}
-
-fn load_sans_bold() -> Option<fontdue::Font> {
-    load_first_font(&[
-        "C:\\Windows\\Fonts\\seguisb.ttf",
-        "C:\\Windows\\Fonts\\segoeuib.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-        "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf",
-        "C:\\Windows\\Fonts\\arialbd.ttf",
-        "C:\\Windows\\Fonts\\arial.ttf",
-    ])
-}
-
-fn measure_label_width(
-    text: &str,
-    font: Option<&fontdue::Font>,
-    px_size: f32,
-    tracking_px: f32,
-) -> f32 {
-    if let Some(f) = font {
-        let mut w = 0.0_f32;
-        for ch in text.chars() {
-            w += f.metrics(ch, px_size).advance_width + tracking_px;
-        }
-        (w - tracking_px).max(0.0)
-    } else {
-        let ch_w = (px_size * 0.56).round().max(4.0);
-        text.chars().count() as f32 * (ch_w + 1.5)
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn rasterize_text_on_deck(
-    pixels: &mut [u8],
-    cw: usize,
-    ch: usize,
-    text: &str,
-    font: Option<&fontdue::Font>,
-    anchor_x: f32,
-    cy_px: f32,
-    px_size: f32,
-    tracking_px: f32,
-    align: i32, // -1 left, 0 center, +1 right
-    max_width_px: Option<f32>,
-) {
-    let mut size = px_size.round().max(6.5);
-    let mut track = tracking_px;
-    if let Some(max_w) = max_width_px {
-        let measured = measure_label_width(text, font, size, track);
-        if measured > max_w && measured > 1.0 {
-            let shrink = (max_w / measured).clamp(0.50, 1.0);
-            size = (size * shrink).floor().max(6.0);
-            track *= shrink;
-        }
-    }
-    let total_w = measure_label_width(text, font, size, track);
-    let start_x = match align {
-        -1 => anchor_x.round(),
-        1 => (anchor_x - total_w).round(),
-        _ => (anchor_x - total_w * 0.5).round(),
-    };
-
-    if let Some(f) = font {
-        let (ascent, descent) = f
-            .horizontal_line_metrics(size)
-            .map(|m| (m.ascent, m.descent))
-            .unwrap_or((size * 0.78, -size * 0.22));
-        let baseline_y = (cy_px + (ascent + descent) * 0.5).round();
-
-        let mut pen_x = start_x;
-        for ch_c in text.chars() {
-            let (metrics, bitmap) = f.rasterize(ch_c, size);
-            let gx0 = (pen_x + metrics.xmin as f32).round() as i32;
-            let gy0 = (baseline_y - metrics.ymin as f32 - metrics.height as f32).round() as i32;
-            for by in 0..metrics.height {
-                let dst_y = gy0 + by as i32;
-                if dst_y < 0 || dst_y >= ch as i32 {
-                    continue;
-                }
-                let row_off = dst_y as usize * cw;
-                for bx in 0..metrics.width {
-                    let dst_x = gx0 + bx as i32;
-                    if dst_x < 0 || dst_x >= cw as i32 {
-                        continue;
-                    }
-                    let cov = bitmap[by * metrics.width + bx];
-                    let idx = row_off + dst_x as usize;
-                    if cov > pixels[idx] {
-                        pixels[idx] = cov;
-                    }
-                }
-            }
-            pen_x += metrics.advance_width + track;
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Se9SilkCacheKey {
-    deck_w: u32,
-    deck_h: u32,
-}
-
-fn create_silk_tex(device: &wgpu::Device, w: u32, h: u32) -> (wgpu::Texture, wgpu::TextureView) {
-    let tex = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("sonora_se_9_silk_deck_1to1"),
-        size: wgpu::Extent3d {
-            width: w.max(1),
-            height: h.max(1),
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::R8Unorm,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-        texture_binding_view_dimension: None,
-    });
-    let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
-    (tex, view)
-}
-
 /// Dedicated static GPU compositor for `sansui-se9-servo` (`Sansui SE-9`).
-/// Loads ONLY the 2 Sansui decals (`sansui_emblem_gold.png`, `sansui_se9_model_silk.png`).
-/// `klark_dn60_model_plate.png` stays untouched on disk until Pass 6!
+/// Loads ONLY the 2 Sansui decals lazily via `BrandDecalCache`.
 pub struct SansuiSe9Faceplate {
     bgl: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
     uniform_buf: wgpu::Buffer,
     sampler: wgpu::Sampler,
     decal_sampler: wgpu::Sampler,
-    decal_emblem: DecalTexture,
-    decal_model: DecalTexture,
-    sans_font: Option<fontdue::Font>,
-    silk_tex: wgpu::Texture,
-    silk_view: wgpu::TextureView,
-    silk_w: u32,
-    silk_h: u32,
-    silk_pixels: Vec<u8>,
-    silk_cache_key: Option<Se9SilkCacheKey>,
-    silk_vram_bytes: u64,
+    decal_emblem: Arc<DecalTexture>,
+    decal_model: Arc<DecalTexture>,
+    silkscreen: DeckSilkscreenBuffer,
+    pub state: SansuiSe9State,
+    hovered_btn: i32,
+    hovered_knob: i32,
+    hovered_fader: i32,
+    active_drag_knob: Option<(usize, f32)>,
+    dragging_fader: Option<usize>,
+    last_knob_click: Option<(std::time::Instant, usize)>,
 }
 
 impl SansuiSe9Faceplate {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        let mut cache = BrandDecalCache::new(device);
+        Self::new_with_cache(device, queue, &mut cache)
+    }
+
+    pub fn new_with_cache(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        decal_cache: &mut BrandDecalCache,
+    ) -> Self {
         let tex_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
@@ -901,13 +782,11 @@ impl SansuiSe9Faceplate {
         });
         let decal_sampler = create_decal_trilinear_sampler(device);
 
-        // Load ONLY the 2 Sansui SE-9 decals; keep klark_dn60_model_plate.png on disk until Pass 6.
+        // Load ONLY the 2 Sansui SE-9 decals lazily via BrandDecalCache.
         let decal_emblem =
-            DecalTexture::from_branding_file(device, queue, "sansui_emblem_gold.png");
+            decal_cache.get_or_load(device, queue, "sansui_emblem_gold.png");
         let decal_model =
-            DecalTexture::from_branding_file(device, queue, "sansui_se9_model_silk.png");
-
-        let (silk_tex, silk_view) = create_silk_tex(device, 1, 1);
+            decal_cache.get_or_load(device, queue, "sansui_se9_model_silk.png");
 
         Self {
             bgl,
@@ -917,36 +796,23 @@ impl SansuiSe9Faceplate {
             decal_sampler,
             decal_emblem,
             decal_model,
-            sans_font: load_sans_bold(),
-            silk_tex,
-            silk_view,
-            silk_w: 1,
-            silk_h: 1,
-            silk_pixels: Vec::new(),
-            silk_cache_key: None,
-            silk_vram_bytes: 0,
+            silkscreen: DeckSilkscreenBuffer::new(device, "sonora_se_9_silk"),
+            state: SansuiSe9State::default(),
+            hovered_btn: -1,
+            hovered_knob: -1,
+            hovered_fader: -1,
+            active_drag_knob: None,
+            dragging_fader: None,
+            last_knob_click: None,
         }
     }
 
     pub fn silk_dimensions(&self) -> (u32, u32) {
-        (self.silk_w, self.silk_h)
+        self.silkscreen.dimensions()
     }
 
     pub fn release_silkscreen(&mut self, device: &wgpu::Device) -> i64 {
-        if self.silk_w == 1 && self.silk_h == 1 && self.silk_vram_bytes == 0 {
-            return 0;
-        }
-        let old = self.silk_vram_bytes as i64;
-        let (tex, view) = create_silk_tex(device, 1, 1);
-        self.silk_tex = tex;
-        self.silk_view = view;
-        self.silk_w = 1;
-        self.silk_h = 1;
-        self.silk_pixels.clear();
-        self.silk_pixels.shrink_to_fit();
-        self.silk_cache_key = None;
-        self.silk_vram_bytes = 0;
-        -old
+        self.silkscreen.release(device)
     }
 
     pub fn ensure_deck_silkscreen(
@@ -955,376 +821,261 @@ impl SansuiSe9Faceplate {
         queue: &wgpu::Queue,
         layout: &SansuiSe9Layout,
     ) -> i64 {
-        if !layout.is_faceplate_2d {
-            return self.release_silkscreen(device);
-        }
-        let dw = (layout.deck_rect[2].round() as u32).clamp(1, crate::quality::MAX_RENDER_WIDTH_PX);
-        let dh = (layout.deck_rect[3].round() as u32).clamp(1, crate::quality::MAX_RENDER_HEIGHT_PX);
-        let key = Se9SilkCacheKey {
-            deck_w: dw,
-            deck_h: dh,
-        };
-        if self.silk_cache_key == Some(key) {
-            return 0;
-        }
-
-        let old_bytes = self.silk_vram_bytes as i64;
-        if self.silk_w != dw || self.silk_h != dh {
-            let (tex, view) = create_silk_tex(device, dw, dh);
-            self.silk_tex = tex;
-            self.silk_view = view;
-            self.silk_w = dw;
-            self.silk_h = dh;
-        }
-        let cw = dw as usize;
-        let ch = dh as usize;
-        self.silk_pixels.resize(cw * ch, 0);
-        self.silk_pixels.fill(0);
-
-        let dx = layout.deck_rect[0];
-        let dy = layout.deck_rect[1];
-        let s = layout.unit_s;
-        let sans = self.sans_font.as_ref();
-
-        // 0. Right header heritage caption
-        rasterize_text_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "X-Y MOTORIZED SERVO · 8-OCTAVE ANALYZER",
-            sans,
-            (layout.fascia_rect[0] + layout.fascia_rect[2] - 20.0 * s) - dx,
-            (layout.fascia_rect[1] + 29.0 * s) - dy,
-            6.2 * s,
-            0.55 * s,
-            1,
-            Some(280.0 * s),
-        );
-
-        // 1. Left utility column: POWER + MIC jack
-        let pwr = layout.buttons[0];
-        rasterize_text_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "ON / STAND-BY",
-            sans,
-            (pwr[0] + pwr[2]) * 0.5 - dx,
-            (pwr[1] - 15.0 * s) - dy,
-            5.0 * s,
-            0.18 * s,
+        self.silkscreen.ensure_size(
+            device,
+            queue,
+            layout.is_faceplate_2d,
+            layout.deck_rect[2],
+            layout.deck_rect[3],
             0,
-            Some(66.0 * s),
-        );
-        rasterize_text_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "POWER",
-            sans,
-            (pwr[0] + pwr[2]) * 0.5 - dx,
-            (pwr[1] + pwr[3]) * 0.5 - dy,
-            7.2 * s,
-            0.40 * s,
-            0,
-            Some((pwr[2] - pwr[0]) - 6.0 * s),
-        );
-        let mic_cx = layout.mic_jack[0] - dx;
-        let mic_cy = layout.mic_jack[1] - dy;
-        let mic_r = layout.mic_jack[2];
-        rasterize_text_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "MIC",
-            sans,
-            mic_cx,
-            mic_cy - mic_r - 9.0 * s,
-            6.8 * s,
-            0.40 * s,
-            0,
-            None,
-        );
-        rasterize_text_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "CALIBRATION",
-            sans,
-            mic_cx,
-            mic_cy + mic_r + 9.0 * s,
-            5.0 * s,
-            0.18 * s,
-            0,
-            Some(66.0 * s),
-        );
+            |canvas| {
+                let dx = layout.deck_rect[0];
+                let dy = layout.deck_rect[1];
+                let s = layout.unit_s;
 
-        // 2. Left & Right Motorized Equalizer Escutcheon Bays (headers, +12..-12 dB, 80..10k Hz)
-        let bay_specs = [
-            (layout.left_bay_rect, 0usize, "LEFT EQUALIZER"),
-            (layout.right_bay_rect, SE9_NUM_BANDS, "RIGHT EQUALIZER"),
-        ];
-        for (bay, f_off, title) in bay_specs {
-            rasterize_text_on_deck(
-                &mut self.silk_pixels,
-                cw,
-                ch,
-                title,
-                sans,
-                bay[0] + bay[2] * 0.5 - dx,
-                (bay[1] + 10.0 * s) - dy,
-                6.2 * s,
-                0.70 * s,
-                0,
-                Some(bay[2] - 14.0 * s),
-            );
-            let scale_x = (bay[0] + 21.0 * s) - dx;
-            for &(db, lbl) in &[
-                (12.0_f32, "+12"),
-                (6.0, "+6"),
-                (0.0, "0"),
-                (-6.0, "-6"),
-                (-12.0, "-12"),
-            ] {
-                rasterize_text_on_deck(
-                    &mut self.silk_pixels,
-                    cw,
-                    ch,
-                    lbl,
-                    sans,
-                    scale_x,
-                    layout.fader_y_for_db(db) - dy,
-                    5.6 * s,
-                    0.05 * s,
-                    1,
-                    Some(18.0 * s),
+                // 0. Right header heritage caption
+                canvas.draw_text(
+                    "X-Y MOTORIZED SERVO · 8-OCTAVE ANALYZER",
+                    (layout.fascia_rect[0] + layout.fascia_rect[2] - 20.0 * s) - dx,
+                    (layout.fascia_rect[1] + 29.0 * s) - dy,
+                    6.2 * s,
+                    0.55 * s,
+                    SilkAlign::Right,
+                    Some(280.0 * s),
                 );
-            }
-            rasterize_text_on_deck(
-                &mut self.silk_pixels,
-                cw,
-                ch,
-                "dB",
-                sans,
-                scale_x,
-                layout.fader_y_for_db(9.0) - dy,
-                4.9 * s,
-                0.05 * s,
-                1,
-                Some(16.0 * s),
-            );
-            rasterize_text_on_deck(
-                &mut self.silk_pixels,
-                cw,
-                ch,
-                "Hz",
-                sans,
-                scale_x,
-                (bay[1] + bay[3] - 12.0 * s) - dy,
-                5.0 * s,
-                0.05 * s,
-                1,
-                Some(16.0 * s),
-            );
-            for (bi, lbl) in SE9_BAND_LABELS.iter().enumerate() {
-                rasterize_text_on_deck(
-                    &mut self.silk_pixels,
-                    cw,
-                    ch,
-                    lbl,
-                    sans,
-                    layout.fader_x_centers[f_off + bi] - dx,
-                    (bay[1] + bay[3] - 12.0 * s) - dy,
-                    5.5 * s,
-                    0.05 * s,
-                    0,
-                    Some(21.5 * s),
+
+                // 1. Left utility column: POWER + MIC jack
+                let pwr = layout.buttons[0];
+                canvas.draw_text(
+                    "ON / STAND-BY",
+                    (pwr[0] + pwr[2]) * 0.5 - dx,
+                    (pwr[1] - 15.0 * s) - dy,
+                    5.0 * s,
+                    0.18 * s,
+                    SilkAlign::Center,
+                    Some(66.0 * s),
                 );
-            }
-        }
+                canvas.draw_text(
+                    "POWER",
+                    (pwr[0] + pwr[2]) * 0.5 - dx,
+                    (pwr[1] + pwr[3]) * 0.5 - dy,
+                    7.2 * s,
+                    0.40 * s,
+                    SilkAlign::Center,
+                    Some((pwr[2] - pwr[0]) - 6.0 * s),
+                );
+                let mic_cx = layout.mic_jack[0] - dx;
+                let mic_cy = layout.mic_jack[1] - dy;
+                let mic_r = layout.mic_jack[2];
+                canvas.draw_text(
+                    "MIC",
+                    mic_cx,
+                    mic_cy - mic_r - 9.0 * s,
+                    6.8 * s,
+                    0.40 * s,
+                    SilkAlign::Center,
+                    None,
+                );
+                canvas.draw_text(
+                    "CALIBRATION",
+                    mic_cx,
+                    mic_cy + mic_r + 9.0 * s,
+                    5.0 * s,
+                    0.18 * s,
+                    SilkAlign::Center,
+                    Some(66.0 * s),
+                );
 
-        // Architectural lower bay sub-captions
-        let sub_y = (layout.fascia_rect[1] + 297.0 * s) - dy;
-        rasterize_text_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "COMPUTERIZED X-Y SERVO MOTORIZED SLIDE CONTROLS",
-            sans,
-            layout.left_bay_rect[0] + layout.left_bay_rect[2] * 0.5 - dx,
-            sub_y,
-            4.8 * s,
-            0.30 * s,
-            0,
-            Some(layout.left_bay_rect[2] - 4.0 * s),
-        );
-        rasterize_text_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "INDEPENDENT RIGHT-CHANNEL EQUALIZATION BANK",
-            sans,
-            layout.right_bay_rect[0] + layout.right_bay_rect[2] * 0.5 - dx,
-            sub_y,
-            4.8 * s,
-            0.30 * s,
-            0,
-            Some(layout.right_bay_rect[2] - 4.0 * s),
-        );
+                // 2. Left & Right Motorized Equalizer Escutcheon Bays (headers, +12..-12 dB, 80..10k Hz)
+                let bay_specs = [
+                    (layout.left_bay_rect, 0usize, "LEFT EQUALIZER"),
+                    (layout.right_bay_rect, SE9_NUM_BANDS, "RIGHT EQUALIZER"),
+                ];
+                for (bay, f_off, title) in bay_specs {
+                    canvas.draw_text(
+                        title,
+                        bay[0] + bay[2] * 0.5 - dx,
+                        (bay[1] + 10.0 * s) - dy,
+                        6.2 * s,
+                        0.70 * s,
+                        SilkAlign::Center,
+                        Some(bay[2] - 14.0 * s),
+                    );
+                    let scale_x = (bay[0] + 21.0 * s) - dx;
+                    for &(db, lbl) in &[
+                        (12.0_f32, "+12"),
+                        (6.0, "+6"),
+                        (0.0, "0"),
+                        (-6.0, "-6"),
+                        (-12.0, "-12"),
+                    ] {
+                        canvas.draw_text(
+                            lbl,
+                            scale_x,
+                            layout.fader_y_for_db(db) - dy,
+                            5.6 * s,
+                            0.05 * s,
+                            SilkAlign::Right,
+                            Some(18.0 * s),
+                        );
+                    }
+                    canvas.draw_text(
+                        "dB",
+                        scale_x,
+                        layout.fader_y_for_db(9.0) - dy,
+                        4.9 * s,
+                        0.05 * s,
+                        SilkAlign::Right,
+                        Some(16.0 * s),
+                    );
+                    canvas.draw_text(
+                        "Hz",
+                        scale_x,
+                        (bay[1] + bay[3] - 12.0 * s) - dy,
+                        5.0 * s,
+                        0.05 * s,
+                        SilkAlign::Right,
+                        Some(16.0 * s),
+                    );
+                    for (bi, lbl) in SE9_BAND_LABELS.iter().enumerate() {
+                        canvas.draw_text(
+                            lbl,
+                            layout.fader_x_centers[f_off + bi] - dx,
+                            (bay[1] + bay[3] - 12.0 * s) - dy,
+                            5.5 * s,
+                            0.05 * s,
+                            SilkAlign::Center,
+                            Some(21.5 * s),
+                        );
+                    }
+                }
 
-        // 3. Central Computer Console Group Headers
-        let up_hdr_y = (layout.fascia_rect[1] + 217.5 * s) - dy;
-        let lo_hdr_y = (layout.fascia_rect[1] + 262.5 * s) - dy;
-        let grp_specs: [(usize, usize, f32, &str); 4] = [
-            (1, 5, up_hdr_y, "COMPUTER MEMORY"),
-            (6, 7, up_hdr_y, "DISPLAY"),
-            (8, 9, lo_hdr_y, "EQUALIZER"),
-            (10, 12, lo_hdr_y, "MONITOR / SOURCE"),
-        ];
-        for (i0, i1, hy, lbl) in grp_specs {
-            let x0 = layout.buttons[i0][0];
-            let x1 = layout.buttons[i1][2];
-            rasterize_text_on_deck(
-                &mut self.silk_pixels,
-                cw,
-                ch,
-                lbl,
-                sans,
-                (x0 + x1) * 0.5 - dx,
-                hy,
-                5.1 * s,
-                0.42 * s,
-                0,
-                Some((x1 - x0 + 6.0 * s).max(28.0)),
-            );
-        }
+                // Architectural lower bay sub-captions
+                let sub_y = (layout.fascia_rect[1] + 297.0 * s) - dy;
+                canvas.draw_text(
+                    "COMPUTERIZED X-Y SERVO MOTORIZED SLIDE CONTROLS",
+                    layout.left_bay_rect[0] + layout.left_bay_rect[2] * 0.5 - dx,
+                    sub_y,
+                    4.8 * s,
+                    0.30 * s,
+                    SilkAlign::Center,
+                    Some(layout.left_bay_rect[2] - 4.0 * s),
+                );
+                canvas.draw_text(
+                    "INDEPENDENT RIGHT-CHANNEL EQUALIZATION BANK",
+                    layout.right_bay_rect[0] + layout.right_bay_rect[2] * 0.5 - dx,
+                    sub_y,
+                    4.8 * s,
+                    0.30 * s,
+                    SilkAlign::Center,
+                    Some(layout.right_bay_rect[2] - 4.0 * s),
+                );
 
-        // 4. Console Button Keycap Legends (1..=12)
-        let btn_labels: [(usize, &str, f32); 12] = [
-            (1, "1", 7.6),
-            (2, "2", 7.6),
-            (3, "3", 7.6),
-            (4, "4", 7.6),
-            (5, "FLAT", 6.2),
-            (6, "L", 7.2),
-            (7, "R", 7.2),
-            (8, "EQ ON", 6.0),
-            (9, "DEFEAT", 5.8),
-            (10, "SOURCE", 5.7),
-            (11, "TAPE 1", 5.8),
-            (12, "TAPE 2", 5.8),
-        ];
-        for (bi, lbl, sz) in btn_labels {
-            let b = layout.buttons[bi];
-            rasterize_text_on_deck(
-                &mut self.silk_pixels,
-                cw,
-                ch,
-                lbl,
-                sans,
-                (b[0] + b[2]) * 0.5 - dx,
-                (b[1] + b[3]) * 0.5 - dy,
-                sz * s,
-                0.22 * s,
-                0,
-                Some(((b[2] - b[0]) - 4.0 * s).max(10.0)),
-            );
-        }
+                // 3. Central Computer Console Group Headers
+                let up_hdr_y = (layout.fascia_rect[1] + 217.5 * s) - dy;
+                let lo_hdr_y = (layout.fascia_rect[1] + 262.5 * s) - dy;
+                let grp_specs: [(usize, usize, f32, &str); 4] = [
+                    (1, 5, up_hdr_y, "COMPUTER MEMORY"),
+                    (6, 7, up_hdr_y, "DISPLAY"),
+                    (8, 9, lo_hdr_y, "EQUALIZER"),
+                    (10, 12, lo_hdr_y, "MONITOR / SOURCE"),
+                ];
+                for (i0, i1, hy, lbl) in grp_specs {
+                    let x0 = layout.buttons[i0][0];
+                    let x1 = layout.buttons[i1][2];
+                    canvas.draw_text(
+                        lbl,
+                        (x0 + x1) * 0.5 - dx,
+                        hy,
+                        5.1 * s,
+                        0.42 * s,
+                        SilkAlign::Center,
+                        Some((x1 - x0 + 6.0 * s).max(28.0)),
+                    );
+                }
 
-        // 5. Twin Rotary Trim Knob Sub-Bay Legends
-        let k_bay_cx = (layout.console_knob_sep_x + (layout.console_rect[0] + layout.console_rect[2])) * 0.5 - dx;
-        rasterize_text_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "LEVEL CONTROL",
-            sans,
-            k_bay_cx,
-            up_hdr_y,
-            5.0 * s,
-            0.35 * s,
-            0,
-            Some(92.0 * s),
-        );
-        let k0 = layout.knobs[0];
-        let k1 = layout.knobs[1];
-        rasterize_text_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "OUTPUT",
-            sans,
-            k0[0] - dx,
-            (k0[1] + k0[2] + 10.5 * s) - dy,
-            5.1 * s,
-            0.22 * s,
-            0,
-            Some(44.0 * s),
-        );
-        rasterize_text_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "LEVEL",
-            sans,
-            k0[0] - dx,
-            (k0[1] + k0[2] + 17.8 * s) - dy,
-            4.8 * s,
-            0.22 * s,
-            0,
-            Some(44.0 * s),
-        );
-        rasterize_text_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "PINK NOISE",
-            sans,
-            k1[0] - dx,
-            (k1[1] + k1[2] + 10.5 * s) - dy,
-            4.8 * s,
-            0.16 * s,
-            0,
-            Some(46.0 * s),
-        );
-        rasterize_text_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "LEVEL",
-            sans,
-            k1[0] - dx,
-            (k1[1] + k1[2] + 17.8 * s) - dy,
-            4.8 * s,
-            0.22 * s,
-            0,
-            Some(46.0 * s),
-        );
+                // 4. Console Button Keycap Legends (1..=12)
+                let btn_labels: [(usize, &str, f32); 12] = [
+                    (1, "1", 7.6),
+                    (2, "2", 7.6),
+                    (3, "3", 7.6),
+                    (4, "4", 7.6),
+                    (5, "FLAT", 6.2),
+                    (6, "L", 7.2),
+                    (7, "R", 7.2),
+                    (8, "EQ ON", 6.0),
+                    (9, "DEFEAT", 5.8),
+                    (10, "SOURCE", 5.7),
+                    (11, "TAPE 1", 5.8),
+                    (12, "TAPE 2", 5.8),
+                ];
+                for (bi, lbl, sz) in btn_labels {
+                    let b = layout.buttons[bi];
+                    canvas.draw_text(
+                        lbl,
+                        (b[0] + b[2]) * 0.5 - dx,
+                        (b[1] + b[3]) * 0.5 - dy,
+                        sz * s,
+                        0.22 * s,
+                        SilkAlign::Center,
+                        Some(((b[2] - b[0]) - 4.0 * s).max(10.0)),
+                    );
+                }
 
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &self.silk_tex,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
+                // 5. Twin Rotary Trim Knob Sub-Bay Legends
+                let k_bay_cx =
+                    (layout.console_knob_sep_x + (layout.console_rect[0] + layout.console_rect[2]))
+                        * 0.5
+                        - dx;
+                canvas.draw_text(
+                    "LEVEL CONTROL",
+                    k_bay_cx,
+                    up_hdr_y,
+                    5.0 * s,
+                    0.35 * s,
+                    SilkAlign::Center,
+                    Some(92.0 * s),
+                );
+                let k0 = layout.knobs[0];
+                let k1 = layout.knobs[1];
+                canvas.draw_text(
+                    "OUTPUT",
+                    k0[0] - dx,
+                    (k0[1] + k0[2] + 10.5 * s) - dy,
+                    5.1 * s,
+                    0.22 * s,
+                    SilkAlign::Center,
+                    Some(44.0 * s),
+                );
+                canvas.draw_text(
+                    "LEVEL",
+                    k0[0] - dx,
+                    (k0[1] + k0[2] + 17.8 * s) - dy,
+                    4.8 * s,
+                    0.22 * s,
+                    SilkAlign::Center,
+                    Some(44.0 * s),
+                );
+                canvas.draw_text(
+                    "PINK NOISE",
+                    k1[0] - dx,
+                    (k1[1] + k1[2] + 10.5 * s) - dy,
+                    4.8 * s,
+                    0.16 * s,
+                    SilkAlign::Center,
+                    Some(46.0 * s),
+                );
+                canvas.draw_text(
+                    "LEVEL",
+                    k1[0] - dx,
+                    (k1[1] + k1[2] + 17.8 * s) - dy,
+                    4.8 * s,
+                    0.22 * s,
+                    SilkAlign::Center,
+                    Some(46.0 * s),
+                );
             },
-            &self.silk_pixels,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(dw),
-                rows_per_image: Some(dh),
-            },
-            wgpu::Extent3d {
-                width: dw,
-                height: dh,
-                depth_or_array_layers: 1,
-            },
-        );
-
-        self.silk_cache_key = Some(key);
-        let new_bytes = (cw as u64) * (ch as u64);
-        self.silk_vram_bytes = new_bytes;
-        new_bytes as i64 - old_bytes
+        )
     }
 
     pub fn build_uniform(
@@ -1472,7 +1223,7 @@ impl SansuiSe9Faceplate {
                 },
                 wgpu::BindGroupEntry {
                     binding: 3,
-                    resource: wgpu::BindingResource::TextureView(&self.silk_view),
+                    resource: wgpu::BindingResource::TextureView(self.silkscreen.view()),
                 },
                 wgpu::BindGroupEntry {
                     binding: 4,
@@ -1512,6 +1263,250 @@ impl SansuiSe9Faceplate {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &bg, &[]);
         pass.draw(0..3, 0..1);
+    }
+}
+
+impl BespokeFaceplate for SansuiSe9Faceplate {
+    fn preset_id(&self) -> &'static str {
+        "sansui-se9-servo"
+    }
+
+    fn deck_rect(&self, vp_w: u32, vp_h: u32, top_inset_px: f32, mode: PresentationMode) -> [f32; 4] {
+        SansuiSe9Layout::compute(vp_w, vp_h, top_inset_px, mode).deck_rect
+    }
+
+    fn display_cutout_rect(&self, vp_w: u32, vp_h: u32, top_inset_px: f32) -> [f32; 4] {
+        SansuiSe9Layout::compute(vp_w, vp_h, top_inset_px, PresentationMode::FrontFaceplate2D)
+            .vfd_rect
+    }
+
+    fn display_target_size(
+        &self,
+        vp_w: u32,
+        vp_h: u32,
+        top_inset_px: f32,
+        mode: PresentationMode,
+    ) -> (u32, u32) {
+        SansuiSe9Layout::compute(vp_w, vp_h, top_inset_px, mode).display_target_size()
+    }
+
+    fn silk_dimensions(&self) -> (u32, u32) {
+        self.silkscreen.dimensions()
+    }
+
+    fn sync_and_prepare(&mut self, ctx: &mut FaceplatePrepareCtx<'_>) -> i64 {
+        let _ = self.state.step_servo(ctx.dt_sec);
+        let is_bare_vp = ctx.mode == PresentationMode::BareSpectrum;
+        if let Some(ctrl) = ctx.controller.as_deref_mut() {
+            ctrl.sync_se_9_panel(
+                self.state.current_l_db,
+                self.state.current_r_db,
+                self.state.active_memory_i32(),
+                self.state.channel_mode.as_u8(),
+                self.state.eq_on,
+                is_bare_vp,
+            );
+        }
+        let layout = SansuiSe9Layout::compute(ctx.vp_w, ctx.vp_h, ctx.top_inset_px, ctx.mode);
+        self.ensure_deck_silkscreen(ctx.device, ctx.queue, &layout)
+    }
+
+    fn release_residency(&mut self, device: &wgpu::Device) -> i64 {
+        self.release_silkscreen(device)
+    }
+
+    fn apply_preset_params(&mut self, params: &[(&str, PresetParamValue)]) {
+        for &(id, val) in params {
+            if let ("se9_curve_mode", PresetParamValue::Choice(idx)) = (id, val) {
+                self.state.apply_tune_curve_choice(idx);
+            }
+        }
+    }
+
+    fn configure_audit_param(&mut self, key: &str, value: f32) {
+        match key {
+            "select_memory" => {
+                let slot = value.round().clamp(0.0, 3.0) as u8;
+                self.state.select_memory(slot);
+                for _ in 0..90 {
+                    if !self.state.step_servo(1.0 / 60.0) {
+                        break;
+                    }
+                }
+            }
+            "flat" => {
+                if value >= 0.5 {
+                    self.state.trigger_flat();
+                    for _ in 0..90 {
+                        if !self.state.step_servo(1.0 / 60.0) {
+                            break;
+                        }
+                    }
+                }
+            }
+            "channel_mode" => {
+                self.state.channel_mode =
+                    Se9ChannelDisplayMode::from_u8(value.round().clamp(0.0, 2.0) as u8);
+            }
+            "eq_on" => self.state.eq_on = value >= 0.5,
+            _ => {}
+        }
+    }
+
+    fn on_pointer_hover(&mut self, x_px: f32, y_px: f32, ctx: &FaceplateHitCtx) -> bool {
+        let layout = SansuiSe9Layout::compute(ctx.vp_w, ctx.vp_h, ctx.top_inset_px, ctx.mode);
+        let knob = layout.hit_test_knob(x_px, y_px);
+        let btn = layout.hit_test_button(x_px, y_px).map(|(i, _)| i);
+        let fader = if knob.is_none() && btn.is_none() {
+            layout.hit_test_fader(x_px, y_px, None).map(|(fi, _)| fi)
+        } else {
+            None
+        };
+        self.hovered_knob = knob.map(|i| i as i32).unwrap_or(-1);
+        self.hovered_btn = btn.map(|i| i as i32).unwrap_or(-1);
+        self.hovered_fader = fader.map(|i| i as i32).unwrap_or(-1);
+        knob.is_some() || btn.is_some() || fader.is_some()
+    }
+
+    fn clear_hover(&mut self) {
+        self.hovered_knob = -1;
+        self.hovered_btn = -1;
+        self.hovered_fader = -1;
+    }
+
+    fn is_dragging(&self) -> bool {
+        self.active_drag_knob.is_some() || self.dragging_fader.is_some()
+    }
+
+    fn on_pointer_down(&mut self, x_px: f32, y_px: f32, ctx: &FaceplateHitCtx) -> FaceplateInputOutcome {
+        let layout = SansuiSe9Layout::compute(ctx.vp_w, ctx.vp_h, ctx.top_inset_px, ctx.mode);
+        if let Some(k_idx) = layout.hit_test_knob(x_px, y_px) {
+            let is_double = track_knob_click(&mut self.last_knob_click, k_idx);
+            if is_double {
+                if k_idx == 0 {
+                    self.state.output_level_norm = 0.75;
+                } else if k_idx == 1 {
+                    self.state.pink_noise_norm = 0.35;
+                }
+                return FaceplateInputOutcome {
+                    consumed: true,
+                    effects: vec![FaceplateHostEffect::SaveConfig],
+                };
+            }
+            let cur_v = if k_idx == 0 {
+                self.state.output_level_norm
+            } else {
+                self.state.pink_noise_norm
+            };
+            self.active_drag_knob = Some((k_idx, cur_v));
+            return FaceplateInputOutcome::consumed();
+        }
+
+        if let Some((_, cmd)) = layout.hit_test_button(x_px, y_px) {
+            let msg = match cmd {
+                FaceplateButtonCommand::Se9PowerStatus => "SE-9 POWER ON".to_string(),
+                FaceplateButtonCommand::SelectSe9Memory(slot) => {
+                    let m = self.state.select_memory(slot);
+                    format!("MEMORY {} (SERVO GLIDE)", m + 1)
+                }
+                FaceplateButtonCommand::FlatSe9Curve => {
+                    self.state.trigger_flat();
+                    "FLAT 0 dB (SERVO GLIDE)".to_string()
+                }
+                FaceplateButtonCommand::ToggleSe9DisplayLeft => {
+                    let mode = self.state.toggle_display_left();
+                    format!("DISPLAY: {}", mode.label())
+                }
+                FaceplateButtonCommand::ToggleSe9DisplayRight => {
+                    let mode = self.state.toggle_display_right();
+                    format!("DISPLAY: {}", mode.label())
+                }
+                FaceplateButtonCommand::SetSe9EqOn(on) => {
+                    self.state.eq_on = on;
+                    if on { "EQUALIZER ON" } else { "EQUALIZER DEFEAT" }.to_string()
+                }
+                FaceplateButtonCommand::SelectSe9Monitor(src) => {
+                    let mon = Se9MonitorSource::from_u8(src);
+                    self.state.monitor_source = mon;
+                    format!("MONITOR: {}", mon.label())
+                }
+                _ => return FaceplateInputOutcome::default(),
+            };
+            return FaceplateInputOutcome::with_flash(msg, 0.9);
+        }
+
+        if let Some((f_idx, db)) = layout.hit_test_fader(x_px, y_px, None) {
+            self.dragging_fader = Some(f_idx);
+            self.state.set_fader_manual_db(f_idx, db);
+            let ch_lbl = if f_idx < 8 { "L" } else { "R" };
+            let b_lbl = SE9_BAND_LABELS.get(f_idx % 8).copied().unwrap_or("1k");
+            return FaceplateInputOutcome::with_flash(
+                format!("SE-9 {ch_lbl} {b_lbl}Hz {db:+.1}dB"),
+                0.8,
+            );
+        }
+
+        FaceplateInputOutcome::default()
+    }
+
+    fn on_pointer_drag(
+        &mut self,
+        x_px: f32,
+        y_px: f32,
+        dx: f32,
+        dy: f32,
+        ctx: &FaceplateHitCtx,
+    ) -> FaceplateInputOutcome {
+        if let Some((k_idx, raw_val)) = self.active_drag_knob {
+            let next_v = (raw_val - dy * 0.006 + dx * 0.002).clamp(0.0, 1.0);
+            self.active_drag_knob = Some((k_idx, next_v));
+            if k_idx == 0 {
+                self.state.output_level_norm = next_v;
+            } else if k_idx == 1 {
+                self.state.pink_noise_norm = next_v;
+            }
+            return FaceplateInputOutcome::consumed();
+        }
+
+        if let Some(fi) = self.dragging_fader {
+            let layout = SansuiSe9Layout::compute(ctx.vp_w, ctx.vp_h, ctx.top_inset_px, ctx.mode);
+            if let Some((f_idx, db)) = layout.hit_test_fader(x_px, y_px, Some(fi)) {
+                self.state.set_fader_manual_db(f_idx, db);
+                let ch_lbl = if f_idx < 8 { "L" } else { "R" };
+                let b_lbl = SE9_BAND_LABELS.get(f_idx % 8).copied().unwrap_or("1k");
+                return FaceplateInputOutcome::with_flash(
+                    format!("SE-9 {ch_lbl} {b_lbl}Hz {db:+.1}dB"),
+                    0.65,
+                );
+            }
+            return FaceplateInputOutcome::consumed();
+        }
+
+        FaceplateInputOutcome::default()
+    }
+
+    fn on_pointer_up(&mut self) {
+        self.active_drag_knob = None;
+        self.dragging_fader = None;
+    }
+
+    fn draw(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        target_view: &wgpu::TextureView,
+        display_view: &wgpu::TextureView,
+        ctx: &FaceplateDrawCtx<'_>,
+    ) {
+        let layout = SansuiSe9Layout::compute(ctx.vp_w, ctx.vp_h, ctx.top_inset_px, ctx.mode);
+        let u = self.build_uniform(
+            &layout,
+            &self.state,
+            ctx.audio_energy,
+            self.hovered_btn,
+            self.hovered_knob,
+            self.hovered_fader,
+        );
+        self.draw(ctx.device, ctx.queue, encoder, target_view, display_view, &u);
     }
 }
 

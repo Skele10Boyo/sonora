@@ -1,6 +1,14 @@
+pub mod dock;
+pub mod dock_layout;
 pub mod glyph_atlas;
 pub mod layout;
+mod overlay_dock;
+mod overlay_popovers;
 pub mod overlay_render;
+mod overlay_shader;
+pub mod popovers;
+pub mod preset_browser;
+pub mod primitives;
 
 pub use glyph_atlas::{
     is_tabular_fixed_punct, is_tabular_slot_char, GlyphAtlas, GlyphInfo, TierAtlas, UiFontFaces,

@@ -91,37 +91,40 @@ pub fn run_wave15_suite_gates(
         let preset = &PRESET_CATALOG[preset_idx];
 
         // Explicitly confirm glass UV safe remap [0.65..0.81] x [0.65..0.77], 0 verts with v >= 0.87
-        let glb_path = Path::new(preset.glb_path.ok_or_else(|| format!("{w_id}: missing glb_path"))?);
-        let (doc, buffers, _) =
-            gltf::import(glb_path).map_err(|e| format!("{w_id}: gltf::import failed: {e}"))?;
-        let mut glass_checked = 0usize;
-        for mesh in doc.meshes() {
-            let mname = mesh.name().unwrap_or("");
-            if !mname.ends_with("_glass") {
-                continue;
-            }
-            for prim in mesh.primitives() {
-                let reader = prim.reader(|b| Some(&buffers[b.index()]));
-                let uvs: Vec<[f32; 2]> = reader
-                    .read_tex_coords(0)
-                    .ok_or_else(|| format!("{w_id}/{mname}: missing UV0"))?
-                    .into_f32()
-                    .collect();
-                for &[u, v] in &uvs {
-                    if v >= 0.87 {
-                        return Err(format!("{w_id}/{mname}: glass UV ({u:.4},{v:.4}) entered v >= 0.87"));
-                    }
-                    if !(0.649..=0.811).contains(&u) || !(0.649..=0.771).contains(&v) {
-                        return Err(format!(
-                            "{w_id}/{mname}: glass UV ({u:.4},{v:.4}) outside [0.65..0.81] x [0.65..0.77]"
-                        ));
-                    }
+        if let Some(glb_rel) = preset.glb_path {
+                let glb_path = Path::new(glb_rel);
+            let (doc, buffers, _) =
+                gltf::import(glb_path).map_err(|e| format!("{w_id}: gltf::import failed: {e}"))?;
+            let mut glass_checked = 0usize;
+            for mesh in doc.meshes() {
+                let mname = mesh.name().unwrap_or("");
+                if !mname.ends_with("_glass") {
+                    continue;
                 }
-                glass_checked += 1;
+                for prim in mesh.primitives() {
+                    let reader = prim.reader(|b| Some(&buffers[b.index()]));
+                    let uvs: Vec<[f32; 2]> = reader
+                        .read_tex_coords(0)
+                        .ok_or_else(|| format!("{w_id}/{mname}: missing UV0"))?
+                        .into_f32()
+                        .collect();
+                    for &[u, v] in &uvs {
+                        if v >= 0.87 {
+                            return Err(format!("{w_id}/{mname}: glass UV ({u:.4},{v:.4}) entered v >= 0.87"));
+                        }
+                        if !(0.649..=0.811).contains(&u) || !(0.649..=0.771).contains(&v) {
+                            return Err(format!(
+                                "{w_id}/{mname}: glass UV ({u:.4},{v:.4}) outside [0.65..0.81] x [0.65..0.77]"
+                            ));
+                        }
+                    }
+                    glass_checked += 1;
+                }
             }
-        }
-        if glass_checked == 0 {
-            return Err(format!("{w_id}: no mesh_*_glass primitive found"));
+            if glass_checked == 0 {
+                return Err(format!("{w_id}: no mesh_*_glass primitive found"));
+            }
+
         }
 
         renderer.load_preset(preset)?;

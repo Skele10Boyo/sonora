@@ -1,8 +1,11 @@
 use bytemuck::{Pod, Zeroable};
-use sonora_core::PresentationMode;
+use sonora_core::{PresetParamValue, PresentationMode};
 
-use crate::faceplates::decal::{create_decal_trilinear_sampler, DecalTexture};
-use crate::faceplates::FaceplateButtonCommand;
+use crate::faceplates::decal::{create_decal_trilinear_sampler, BrandDecalCache, DecalTexture};
+use crate::faceplates::{
+    pack_silk_key, BespokeFaceplate, DeckSilkscreenBuffer, FaceplateButtonCommand,
+    FaceplateDrawCtx, FaceplateHitCtx, FaceplateInputOutcome, FaceplatePrepareCtx, SilkAlign,
+};
 
 /// Exact real-world Technics SH-8066 slim chassis ratio (`430 mm x 105 mm ~ 4.09 : 1`).
 pub const SH8066_DECK_REF_W: f32 = 950.0;
@@ -572,164 +575,35 @@ impl Default for TechnicsSh8066Uniform {
     }
 }
 
-fn load_first_font(candidates: &[&str]) -> Option<fontdue::Font> {
-    for p in candidates {
-        if let Ok(bytes) = std::fs::read(p) {
-            if let Ok(f) = fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()) {
-                return Some(f);
-            }
-        }
-    }
-    None
-}
-
-fn load_sans_bold() -> Option<fontdue::Font> {
-    load_first_font(&[
-        "C:\\Windows\\Fonts\\seguisb.ttf",
-        "C:\\Windows\\Fonts\\segoeuib.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-        "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf",
-        "C:\\Windows\\Fonts\\arialbd.ttf",
-        "C:\\Windows\\Fonts\\arial.ttf",
-    ])
-}
-
-fn measure_label_width(
-    text: &str,
-    font: Option<&fontdue::Font>,
-    px_size: f32,
-    tracking_px: f32,
-) -> f32 {
-    if let Some(f) = font {
-        let mut w = 0.0_f32;
-        for ch in text.chars() {
-            w += f.metrics(ch, px_size).advance_width + tracking_px;
-        }
-        (w - tracking_px).max(0.0)
-    } else {
-        let ch_w = (px_size * 0.56).round().max(4.0);
-        text.chars().count() as f32 * (ch_w + 1.5)
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn rasterize_text_on_deck(
-    pixels: &mut [u8],
-    cw: usize,
-    ch: usize,
-    text: &str,
-    font: Option<&fontdue::Font>,
-    anchor_x: f32,
-    cy_px: f32,
-    px_size: f32,
-    tracking_px: f32,
-    align: i32, // -1 left, 0 center, +1 right
-    max_width_px: Option<f32>,
-) {
-    let mut size = px_size.round().max(6.5);
-    let mut track = tracking_px;
-    if let Some(max_w) = max_width_px {
-        let measured = measure_label_width(text, font, size, track);
-        if measured > max_w && measured > 1.0 {
-            let shrink = (max_w / measured).clamp(0.50, 1.0);
-            size = (size * shrink).floor().max(6.0);
-            track *= shrink;
-        }
-    }
-    let total_w = measure_label_width(text, font, size, track);
-    let start_x = match align {
-        -1 => anchor_x.round(),
-        1 => (anchor_x - total_w).round(),
-        _ => (anchor_x - total_w * 0.5).round(),
-    };
-
-    if let Some(f) = font {
-        let (ascent, descent) = f
-            .horizontal_line_metrics(size)
-            .map(|m| (m.ascent, m.descent))
-            .unwrap_or((size * 0.78, -size * 0.22));
-        let baseline_y = (cy_px + (ascent + descent) * 0.5).round();
-
-        let mut pen_x = start_x;
-        for ch_c in text.chars() {
-            let (metrics, bitmap) = f.rasterize(ch_c, size);
-            let gx0 = (pen_x + metrics.xmin as f32).round() as i32;
-            let gy0 = (baseline_y - metrics.ymin as f32 - metrics.height as f32).round() as i32;
-            for by in 0..metrics.height {
-                let dst_y = gy0 + by as i32;
-                if dst_y < 0 || dst_y >= ch as i32 {
-                    continue;
-                }
-                let row_off = dst_y as usize * cw;
-                for bx in 0..metrics.width {
-                    let dst_x = gx0 + bx as i32;
-                    if dst_x < 0 || dst_x >= cw as i32 {
-                        continue;
-                    }
-                    let cov = bitmap[by * metrics.width + bx];
-                    let idx = row_off + dst_x as usize;
-                    if cov > pixels[idx] {
-                        pixels[idx] = cov;
-                    }
-                }
-            }
-            pen_x += metrics.advance_width + track;
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Sh8066SilkCacheKey {
-    deck_w: u32,
-    deck_h: u32,
-    bay_seam_rel_x: i32,
-}
-
-fn create_silk_tex(device: &wgpu::Device, w: u32, h: u32) -> (wgpu::Texture, wgpu::TextureView) {
-    let tex = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("sonora_sh_8066_silk_deck_1to1"),
-        size: wgpu::Extent3d {
-            width: w.max(1),
-            height: h.max(1),
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::R8Unorm,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-        texture_binding_view_dimension: None,
-    });
-    let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
-    (tex, view)
-}
-
 /// Dedicated static GPU compositor for `technics-sh8066-touch` (`Technics SH-8066`).
-/// Loads ONLY the 3 Technics decals (`technics_wordmark_metal.png`, `technics_sh8066_model_silk.png`,
-/// `technics_direct_touch_badge.png`). Pass 5/6 decals remain untouched on disk.
+/// Loads ONLY the 3 Technics decals lazily via `BrandDecalCache`.
 pub struct TechnicsSh8066Faceplate {
     bgl: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
     uniform_buf: wgpu::Buffer,
     sampler: wgpu::Sampler,
     decal_sampler: wgpu::Sampler,
-    decal_technics: DecalTexture,
-    decal_model: DecalTexture,
-    decal_touch: DecalTexture,
-    sans_font: Option<fontdue::Font>,
-    silk_tex: wgpu::Texture,
-    silk_view: wgpu::TextureView,
-    silk_w: u32,
-    silk_h: u32,
-    silk_pixels: Vec<u8>,
-    silk_cache_key: Option<Sh8066SilkCacheKey>,
-    silk_vram_bytes: u64,
+    decal_technics: std::sync::Arc<DecalTexture>,
+    decal_model: std::sync::Arc<DecalTexture>,
+    decal_touch: std::sync::Arc<DecalTexture>,
+    silkscreen: DeckSilkscreenBuffer,
+    pub state: TechnicsSh8066State,
+    hovered_btn: i32,
+    hovered_touch: bool,
+    dragging_touch: bool,
 }
 
 impl TechnicsSh8066Faceplate {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        let mut cache = BrandDecalCache::new(device);
+        Self::new_with_cache(device, queue, &mut cache)
+    }
+
+    pub fn new_with_cache(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        decal_cache: &mut BrandDecalCache,
+    ) -> Self {
         let tex_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
@@ -827,15 +701,13 @@ impl TechnicsSh8066Faceplate {
         });
         let decal_sampler = create_decal_trilinear_sampler(device);
 
-        // Load exclusively the 3 Technics SH-8066 decals (Pass 5/6 decals stay on disk only).
+        // Load exclusively the 3 Technics SH-8066 decals lazily via BrandDecalCache.
         let decal_technics =
-            DecalTexture::from_branding_file(device, queue, "technics_wordmark_metal.png");
+            decal_cache.get_or_load(device, queue, "technics_wordmark_metal.png");
         let decal_model =
-            DecalTexture::from_branding_file(device, queue, "technics_sh8066_model_silk.png");
+            decal_cache.get_or_load(device, queue, "technics_sh8066_model_silk.png");
         let decal_touch =
-            DecalTexture::from_branding_file(device, queue, "technics_direct_touch_badge.png");
-
-        let (silk_tex, silk_view) = create_silk_tex(device, 1, 1);
+            decal_cache.get_or_load(device, queue, "technics_direct_touch_badge.png");
 
         Self {
             bgl,
@@ -846,36 +718,20 @@ impl TechnicsSh8066Faceplate {
             decal_technics,
             decal_model,
             decal_touch,
-            sans_font: load_sans_bold(),
-            silk_tex,
-            silk_view,
-            silk_w: 1,
-            silk_h: 1,
-            silk_pixels: Vec::new(),
-            silk_cache_key: None,
-            silk_vram_bytes: 0,
+            silkscreen: DeckSilkscreenBuffer::new(device, "sonora_sh_8066_silk"),
+            state: TechnicsSh8066State::default(),
+            hovered_btn: -1,
+            hovered_touch: false,
+            dragging_touch: false,
         }
     }
 
     pub fn silk_dimensions(&self) -> (u32, u32) {
-        (self.silk_w, self.silk_h)
+        self.silkscreen.dimensions()
     }
 
     pub fn release_silkscreen(&mut self, device: &wgpu::Device) -> i64 {
-        if self.silk_w == 1 && self.silk_h == 1 && self.silk_vram_bytes == 0 {
-            return 0;
-        }
-        let old = self.silk_vram_bytes as i64;
-        let (tex, view) = create_silk_tex(device, 1, 1);
-        self.silk_tex = tex;
-        self.silk_view = view;
-        self.silk_w = 1;
-        self.silk_h = 1;
-        self.silk_pixels.clear();
-        self.silk_pixels.shrink_to_fit();
-        self.silk_cache_key = None;
-        self.silk_vram_bytes = 0;
-        -old
+        self.silkscreen.release(device)
     }
 
     pub fn ensure_deck_silkscreen(
@@ -884,258 +740,172 @@ impl TechnicsSh8066Faceplate {
         queue: &wgpu::Queue,
         layout: &TechnicsSh8066Layout,
     ) -> i64 {
-        if !layout.is_faceplate_2d {
-            return self.release_silkscreen(device);
-        }
-        let dw = (layout.deck_rect[2].round() as u32).clamp(1, crate::quality::MAX_RENDER_WIDTH_PX);
-        let dh = (layout.deck_rect[3].round() as u32).clamp(1, crate::quality::MAX_RENDER_HEIGHT_PX);
-        let key = Sh8066SilkCacheKey {
-            deck_w: dw,
-            deck_h: dh,
-            bay_seam_rel_x: (layout.bay_seam_x - layout.deck_rect[0]).round() as i32,
-        };
-        if self.silk_cache_key == Some(key) {
-            return 0;
-        }
+        let extra = pack_silk_key((layout.bay_seam_x - layout.deck_rect[0]).round() as i32, 0);
+        self.silkscreen.ensure_size(
+            device,
+            queue,
+            layout.is_faceplate_2d,
+            layout.deck_rect[2],
+            layout.deck_rect[3],
+            extra,
+            |canvas| {
+                let dx = layout.deck_rect[0];
+                let dy = layout.deck_rect[1];
+                let s = layout.unit_s;
 
-        let old_bytes = self.silk_vram_bytes as i64;
-        if self.silk_w != dw || self.silk_h != dh {
-            let (tex, view) = create_silk_tex(device, dw, dh);
-            self.silk_tex = tex;
-            self.silk_view = view;
-            self.silk_w = dw;
-            self.silk_h = dh;
-        }
-        let cw = dw as usize;
-        let ch = dh as usize;
-        self.silk_pixels.resize(cw * ch, 0);
-        self.silk_pixels.fill(0);
+                // 1. Left utility column captions (POWER stand-by / on, MIC RP-3800E)
+                let pwr = layout.buttons[0];
+                canvas.draw_text(
+                    "stand-by / on",
+                    (pwr[0] + pwr[2]) * 0.5 - dx,
+                    (pwr[1] - 15.0 * s) - dy,
+                    5.8 * s,
+                    0.25 * s,
+                    SilkAlign::Center,
+                    Some(70.0 * s),
+                );
+                canvas.draw_text(
+                    "POWER",
+                    (pwr[0] + pwr[2]) * 0.5 - dx,
+                    (pwr[1] + pwr[3]) * 0.5 - dy,
+                    7.4 * s,
+                    0.40 * s,
+                    SilkAlign::Center,
+                    Some((pwr[2] - pwr[0]) - 6.0 * s),
+                );
+                let mic_cx = layout.mic_jack[0] - dx;
+                let mic_cy = layout.mic_jack[1] - dy;
+                let mic_r = layout.mic_jack[2];
+                canvas.draw_text(
+                    "MIC",
+                    mic_cx,
+                    mic_cy - mic_r - 9.0 * s,
+                    6.8 * s,
+                    0.45 * s,
+                    SilkAlign::Center,
+                    None,
+                );
+                canvas.draw_text(
+                    "RP-3800E",
+                    mic_cx,
+                    mic_cy + mic_r + 8.5 * s,
+                    5.5 * s,
+                    0.25 * s,
+                    SilkAlign::Center,
+                    Some(68.0 * s),
+                );
 
-        let dx = layout.deck_rect[0];
-        let dy = layout.deck_rect[1];
-        let s = layout.unit_s;
-        let sans = self.sans_font.as_ref();
+                // 2. Direct-Touch 12x13 coordinate matrix legends (dB scale on left, 25..16k Hz on bottom)
+                let tg = layout.touch_grid_rect;
+                let col_w = tg[2] / SH8066_NUM_BANDS as f32;
+                let row_h = tg[3] / SH8066_NUM_ROWS as f32;
+                for &(row_idx, lbl) in &[
+                    (0usize, "+12"),
+                    (3, "+6"),
+                    (6, "0"),
+                    (9, "-6"),
+                    (12, "-12"),
+                ] {
+                    let ry_c = tg[1] + (row_idx as f32 + 0.5) * row_h - dy;
+                    canvas.draw_text(
+                        lbl,
+                        (tg[0] - 4.5 * s) - dx,
+                        ry_c,
+                        5.8 * s,
+                        0.15 * s,
+                        SilkAlign::Right,
+                        Some(22.0 * s),
+                    );
+                }
+                canvas.draw_text(
+                    "dB",
+                    (tg[0] - 4.5 * s) - dx,
+                    tg[1] + 1.5 * row_h - dy,
+                    5.0 * s,
+                    0.1,
+                    SilkAlign::Right,
+                    None,
+                );
+                let freq_cy = (tg[1] + tg[3] + 8.0 * s) - dy;
+                for (bi, lbl) in SH8066_BAND_LABELS.iter().enumerate() {
+                    let bx_c = tg[0] + (bi as f32 + 0.5) * col_w - dx;
+                    canvas.draw_text(
+                        lbl,
+                        bx_c,
+                        freq_cy,
+                        5.8 * s,
+                        0.1,
+                        SilkAlign::Center,
+                        Some((col_w - 2.0).max(10.0)),
+                    );
+                }
 
-        // 1. Left utility column captions (POWER stand-by / on, MIC RP-3800E)
-        let pwr = layout.buttons[0];
-        rasterize_text_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "stand-by / on",
-            sans,
-            (pwr[0] + pwr[2]) * 0.5 - dx,
-            (pwr[1] - 15.0 * s) - dy,
-            5.8 * s,
-            0.25 * s,
-            0,
-            Some(70.0 * s),
-        );
-        rasterize_text_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "POWER",
-            sans,
-            (pwr[0] + pwr[2]) * 0.5 - dx,
-            (pwr[1] + pwr[3]) * 0.5 - dy,
-            7.4 * s,
-            0.40 * s,
-            0,
-            Some((pwr[2] - pwr[0]) - 6.0 * s),
-        );
-        let mic_cx = layout.mic_jack[0] - dx;
-        let mic_cy = layout.mic_jack[1] - dy;
-        let mic_r = layout.mic_jack[2];
-        rasterize_text_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "MIC",
-            sans,
-            mic_cx,
-            mic_cy - mic_r - 9.0 * s,
-            6.8 * s,
-            0.45 * s,
-            0,
-            None,
-        );
-        rasterize_text_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "RP-3800E",
-            sans,
-            mic_cx,
-            mic_cy + mic_r + 8.5 * s,
-            5.5 * s,
-            0.25 * s,
-            0,
-            Some(68.0 * s),
-        );
+                // 3. Lower switch strip group headers (y = 183.5 * s)
+                let grp_y = (layout.fascia_rect[1] + 183.5 * s) - dy;
+                let grp_specs: [(usize, usize, &str); 6] = [
+                    (1, 3, "CHANNEL"),
+                    (4, 5, "DISPLAY MODE"),
+                    (6, 7, "CONTROL"),
+                    (8, 10, "1–3 PRESET"),
+                    (11, 15, "4–8 USER MEMORY"),
+                    (16, 16, "RESET"),
+                ];
+                for (i0, i1, lbl) in grp_specs {
+                    let x0 = layout.buttons[i0][0];
+                    let x1 = layout.buttons[i1][2];
+                    canvas.draw_text(
+                        lbl,
+                        (x0 + x1) * 0.5 - dx,
+                        grp_y,
+                        5.2 * s,
+                        0.45 * s,
+                        SilkAlign::Center,
+                        Some((x1 - x0 + 6.0 * s).max(28.0)),
+                    );
+                }
 
-        // 2. Direct-Touch 12x13 coordinate matrix legends (dB scale on left, 25..16k Hz on bottom)
-        let tg = layout.touch_grid_rect;
-        let col_w = tg[2] / SH8066_NUM_BANDS as f32;
-        let row_h = tg[3] / SH8066_NUM_ROWS as f32;
-        for &(row_idx, lbl) in &[
-            (0usize, "+12"),
-            (3, "+6"),
-            (6, "0"),
-            (9, "-6"),
-            (12, "-12"),
-        ] {
-            let ry_c = tg[1] + (row_idx as f32 + 0.5) * row_h - dy;
-            rasterize_text_on_deck(
-                &mut self.silk_pixels,
-                cw,
-                ch,
-                lbl,
-                sans,
-                (tg[0] - 4.5 * s) - dx,
-                ry_c,
-                5.8 * s,
-                0.15 * s,
-                1,
-                Some(22.0 * s),
-            );
-        }
-        rasterize_text_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "dB",
-            sans,
-            (tg[0] - 4.5 * s) - dx,
-            tg[1] + 1.5 * row_h - dy,
-            5.0 * s,
-            0.1,
-            1,
-            None,
-        );
-        let freq_cy = (tg[1] + tg[3] + 8.0 * s) - dy;
-        for (bi, lbl) in SH8066_BAND_LABELS.iter().enumerate() {
-            let bx_c = tg[0] + (bi as f32 + 0.5) * col_w - dx;
-            rasterize_text_on_deck(
-                &mut self.silk_pixels,
-                cw,
-                ch,
-                lbl,
-                sans,
-                bx_c,
-                freq_cy,
-                5.8 * s,
-                0.1,
-                0,
-                Some((col_w - 2.0).max(10.0)),
-            );
-        }
+                // 4. Lower left micro-switch keycap legends (1..=7)
+                for (i, label) in SH8066_LEFT_BTNS.iter().enumerate() {
+                    let b = layout.buttons[1 + i];
+                    let max_bw = ((b[2] - b[0]) - 5.0 * s.max(1.0)).max(10.0);
+                    let px_sz = if label.len() <= 3 { 7.0 * s } else { 6.2 * s };
+                    canvas.draw_text(
+                        label,
+                        (b[0] + b[2]) * 0.5 - dx,
+                        (b[1] + b[3]) * 0.5 - dy,
+                        px_sz,
+                        0.20 * s,
+                        SilkAlign::Center,
+                        Some(max_bw),
+                    );
+                }
 
-        // 3. Lower switch strip group headers (y = 183.5 * s)
-        let grp_y = (layout.fascia_rect[1] + 183.5 * s) - dy;
-        let grp_specs: [(usize, usize, &str); 6] = [
-            (1, 3, "CHANNEL"),
-            (4, 5, "DISPLAY MODE"),
-            (6, 7, "CONTROL"),
-            (8, 10, "1–3 PRESET"),
-            (11, 15, "4–8 USER MEMORY"),
-            (16, 16, "RESET"),
-        ];
-        for (i0, i1, lbl) in grp_specs {
-            let x0 = layout.buttons[i0][0];
-            let x1 = layout.buttons[i1][2];
-            rasterize_text_on_deck(
-                &mut self.silk_pixels,
-                cw,
-                ch,
-                lbl,
-                sans,
-                (x0 + x1) * 0.5 - dx,
-                grp_y,
-                5.2 * s,
-                0.45 * s,
-                0,
-                Some((x1 - x0 + 6.0 * s).max(28.0)),
-            );
-        }
-
-        // 4. Lower left micro-switch keycap legends (1..=7)
-        for (i, label) in SH8066_LEFT_BTNS.iter().enumerate() {
-            let b = layout.buttons[1 + i];
-            let max_bw = ((b[2] - b[0]) - 5.0 * s.max(1.0)).max(10.0);
-            let px_sz = if label.len() <= 3 { 7.0 * s } else { 6.2 * s };
-            rasterize_text_on_deck(
-                &mut self.silk_pixels,
-                cw,
-                ch,
-                label,
-                sans,
-                (b[0] + b[2]) * 0.5 - dx,
-                (b[1] + b[3]) * 0.5 - dy,
-                px_sz,
-                0.20 * s,
-                0,
-                Some(max_bw),
-            );
-        }
-
-        // 5. Lower right MEMORY 1..8 and FLAT legends (8..=16)
-        for (i, label) in SH8066_MEM_BTNS.iter().enumerate() {
-            let b = layout.buttons[8 + i];
-            let max_bw = ((b[2] - b[0]) - 4.0 * s.max(1.0)).max(10.0);
-            rasterize_text_on_deck(
-                &mut self.silk_pixels,
-                cw,
-                ch,
-                label,
-                sans,
-                (b[0] + b[2]) * 0.5 - dx,
-                (b[1] + b[3]) * 0.5 - dy,
-                7.2 * s,
-                0.15 * s,
-                0,
-                Some(max_bw),
-            );
-        }
-        let fb = layout.buttons[16];
-        rasterize_text_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "FLAT",
-            sans,
-            (fb[0] + fb[2]) * 0.5 - dx,
-            (fb[1] + fb[3]) * 0.5 - dy,
-            6.5 * s,
-            0.25 * s,
-            0,
-            Some(((fb[2] - fb[0]) - 5.0 * s).max(12.0)),
-        );
-
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &self.silk_tex,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
+                // 5. Lower right MEMORY 1..8 and FLAT legends (8..=16)
+                for (i, label) in SH8066_MEM_BTNS.iter().enumerate() {
+                    let b = layout.buttons[8 + i];
+                    let max_bw = ((b[2] - b[0]) - 4.0 * s.max(1.0)).max(10.0);
+                    canvas.draw_text(
+                        label,
+                        (b[0] + b[2]) * 0.5 - dx,
+                        (b[1] + b[3]) * 0.5 - dy,
+                        7.2 * s,
+                        0.15 * s,
+                        SilkAlign::Center,
+                        Some(max_bw),
+                    );
+                }
+                let fb = layout.buttons[16];
+                canvas.draw_text(
+                    "FLAT",
+                    (fb[0] + fb[2]) * 0.5 - dx,
+                    (fb[1] + fb[3]) * 0.5 - dy,
+                    6.5 * s,
+                    0.25 * s,
+                    SilkAlign::Center,
+                    Some(((fb[2] - fb[0]) - 5.0 * s).max(12.0)),
+                );
             },
-            &self.silk_pixels,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(dw),
-                rows_per_image: Some(dh),
-            },
-            wgpu::Extent3d {
-                width: dw,
-                height: dh,
-                depth_or_array_layers: 1,
-            },
-        );
-
-        self.silk_cache_key = Some(key);
-        let new_bytes = (cw as u64) * (ch as u64);
-        self.silk_vram_bytes = new_bytes;
-        new_bytes as i64 - old_bytes
+        )
     }
 
     pub fn build_uniform(
@@ -1266,7 +1036,7 @@ impl TechnicsSh8066Faceplate {
                 },
                 wgpu::BindGroupEntry {
                     binding: 3,
-                    resource: wgpu::BindingResource::TextureView(&self.silk_view),
+                    resource: wgpu::BindingResource::TextureView(self.silkscreen.view()),
                 },
                 wgpu::BindGroupEntry {
                     binding: 4,
@@ -1310,6 +1080,218 @@ impl TechnicsSh8066Faceplate {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &bg, &[]);
         pass.draw(0..3, 0..1);
+    }
+}
+
+impl BespokeFaceplate for TechnicsSh8066Faceplate {
+    fn preset_id(&self) -> &'static str {
+        "technics-sh8066-touch"
+    }
+
+    fn deck_rect(&self, vp_w: u32, vp_h: u32, top_inset_px: f32, mode: PresentationMode) -> [f32; 4] {
+        TechnicsSh8066Layout::compute(vp_w, vp_h, top_inset_px, mode).deck_rect
+    }
+
+    fn display_cutout_rect(&self, vp_w: u32, vp_h: u32, top_inset_px: f32) -> [f32; 4] {
+        TechnicsSh8066Layout::compute(vp_w, vp_h, top_inset_px, PresentationMode::FrontFaceplate2D)
+            .vfd_rect
+    }
+
+    fn display_target_size(
+        &self,
+        vp_w: u32,
+        vp_h: u32,
+        top_inset_px: f32,
+        mode: PresentationMode,
+    ) -> (u32, u32) {
+        TechnicsSh8066Layout::compute(vp_w, vp_h, top_inset_px, mode).display_target_size()
+    }
+
+    fn silk_dimensions(&self) -> (u32, u32) {
+        self.silkscreen.dimensions()
+    }
+
+    fn sync_and_prepare(&mut self, ctx: &mut FaceplatePrepareCtx<'_>) -> i64 {
+        let is_bare_vp = ctx.mode == PresentationMode::BareSpectrum;
+        if let Some(ctrl) = ctx.controller.as_deref_mut() {
+            ctrl.sync_sh_8066_panel(
+                self.state.live_l_db,
+                self.state.live_r_db,
+                self.state.active_memory,
+                self.state.channel_mode.as_u8(),
+                self.state.display_mode.as_u8(),
+                self.state.eq_on,
+                self.state.locked,
+                is_bare_vp,
+            );
+        }
+        let layout = TechnicsSh8066Layout::compute(ctx.vp_w, ctx.vp_h, ctx.top_inset_px, ctx.mode);
+        self.ensure_deck_silkscreen(ctx.device, ctx.queue, &layout)
+    }
+
+    fn release_residency(&mut self, device: &wgpu::Device) -> i64 {
+        self.release_silkscreen(device)
+    }
+
+    fn apply_preset_params(&mut self, _params: &[(&str, PresetParamValue)]) {}
+
+    fn configure_audit_param(&mut self, key: &str, value: f32) {
+        match key {
+            "select_memory" => {
+                self.state.select_memory(value.round().clamp(0.0, 7.0) as u8);
+            }
+            "channel_mode" => {
+                self.state.select_channel(Sh8066ChannelMode::from_u8(
+                    value.round().clamp(0.0, 2.0) as u8,
+                ));
+            }
+            "display_mode" => {
+                self.state.display_mode =
+                    Sh8066DisplayMode::from_u8(value.round().clamp(0.0, 2.0) as u8);
+            }
+            "eq_on" => self.state.eq_on = value >= 0.5,
+            "locked" => self.state.locked = value >= 0.5,
+            _ => {}
+        }
+    }
+
+    fn on_pointer_hover(&mut self, x_px: f32, y_px: f32, ctx: &FaceplateHitCtx) -> bool {
+        let layout = TechnicsSh8066Layout::compute(ctx.vp_w, ctx.vp_h, ctx.top_inset_px, ctx.mode);
+        let btn = layout.hit_test_button(x_px, y_px).map(|(i, _)| i);
+        let touch = btn.is_none() && layout.hit_test_touch_matrix(x_px, y_px).is_some();
+        self.hovered_btn = btn.map(|i| i as i32).unwrap_or(-1);
+        self.hovered_touch = touch;
+        btn.is_some() || touch
+    }
+
+    fn clear_hover(&mut self) {
+        self.hovered_btn = -1;
+        self.hovered_touch = false;
+    }
+
+    fn is_dragging(&self) -> bool {
+        self.dragging_touch
+    }
+
+    fn on_pointer_down(&mut self, x_px: f32, y_px: f32, ctx: &FaceplateHitCtx) -> FaceplateInputOutcome {
+        let layout = TechnicsSh8066Layout::compute(ctx.vp_w, ctx.vp_h, ctx.top_inset_px, ctx.mode);
+        if let Some((_, cmd)) = layout.hit_test_button(x_px, y_px) {
+            let msg = match cmd {
+                FaceplateButtonCommand::Sh8066PowerStatus => "SH-8066 POWER ON".to_string(),
+                FaceplateButtonCommand::SelectSh8066Channel(ch) => {
+                    let mode = Sh8066ChannelMode::from_u8(ch);
+                    self.state.select_channel(mode);
+                    format!("CHANNEL: {}", mode.label())
+                }
+                FaceplateButtonCommand::SelectSh8066SpectrumMode => {
+                    let next = if self.state.display_mode == Sh8066DisplayMode::SpectrumPlusEq {
+                        Sh8066DisplayMode::SpectrumOnly
+                    } else {
+                        Sh8066DisplayMode::SpectrumPlusEq
+                    };
+                    self.state.display_mode = next;
+                    format!("MODE: {}", next.short_label())
+                }
+                FaceplateButtonCommand::SelectSh8066EqLevelMode => {
+                    self.state.display_mode = Sh8066DisplayMode::EqLevelOnly;
+                    "MODE: EQ LEVEL".to_string()
+                }
+                FaceplateButtonCommand::ToggleSh8066EqOn => {
+                    let next = !self.state.eq_on;
+                    self.state.eq_on = next;
+                    if next { "EQ OVERLAY ON" } else { "EQ OVERLAY OFF" }.to_string()
+                }
+                FaceplateButtonCommand::ToggleSh8066Lock => {
+                    let next = !self.state.locked;
+                    self.state.locked = next;
+                    self.dragging_touch = false;
+                    if next { "DIRECT TOUCH LOCKED" } else { "DIRECT TOUCH UNLOCKED" }.to_string()
+                }
+                FaceplateButtonCommand::SelectSh8066Memory(slot) => {
+                    let m = self.state.select_memory(slot);
+                    let kind = if m < 3 { "PRESET" } else { "USER" };
+                    format!("MEMORY {} ({kind})", m + 1)
+                }
+                FaceplateButtonCommand::FlatSh8066Curve => {
+                    if self.state.flatten_active_curve() {
+                        format!("M{} FLAT (0 dB)", self.state.active_memory + 1)
+                    } else {
+                        "DIRECT TOUCH LOCKED".to_string()
+                    }
+                }
+                _ => return FaceplateInputOutcome::default(),
+            };
+            return FaceplateInputOutcome::with_flash(msg, 0.9);
+        }
+
+        if let Some((band, db)) = layout.hit_test_touch_matrix(x_px, y_px) {
+            if self.state.locked {
+                return FaceplateInputOutcome::with_flash("DIRECT TOUCH LOCKED", 0.9);
+            }
+            self.dragging_touch = true;
+            self.state.last_touch_band = None;
+            if self.state.apply_touch_stroke(band, db) {
+                let b_lbl = SH8066_BAND_LABELS.get(band).copied().unwrap_or("1k");
+                let ch_lbl = self.state.channel_mode.label();
+                let mem = self.state.active_memory + 1;
+                return FaceplateInputOutcome::with_flash(
+                    format!("TOUCH M{mem} {ch_lbl} {b_lbl}Hz {db:+}dB"),
+                    0.8,
+                );
+            }
+            return FaceplateInputOutcome::consumed();
+        }
+
+        FaceplateInputOutcome::default()
+    }
+
+    fn on_pointer_drag(
+        &mut self,
+        x_px: f32,
+        y_px: f32,
+        _dx: f32,
+        _dy: f32,
+        ctx: &FaceplateHitCtx,
+    ) -> FaceplateInputOutcome {
+        if !self.dragging_touch {
+            return FaceplateInputOutcome::default();
+        }
+        let layout = TechnicsSh8066Layout::compute(ctx.vp_w, ctx.vp_h, ctx.top_inset_px, ctx.mode);
+        if let Some((band, db)) = layout.trace_touch_clamped(x_px, y_px) {
+            if self.state.apply_touch_stroke(band, db) {
+                let b_lbl = SH8066_BAND_LABELS.get(band).copied().unwrap_or("1k");
+                let ch_lbl = self.state.channel_mode.label();
+                let mem = self.state.active_memory + 1;
+                return FaceplateInputOutcome::with_flash(
+                    format!("TOUCH M{mem} {ch_lbl} {b_lbl}Hz {db:+}dB"),
+                    0.65,
+                );
+            }
+        }
+        FaceplateInputOutcome::consumed()
+    }
+
+    fn on_pointer_up(&mut self) {
+        self.dragging_touch = false;
+        self.state.last_touch_band = None;
+    }
+
+    fn draw(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        target_view: &wgpu::TextureView,
+        display_view: &wgpu::TextureView,
+        ctx: &FaceplateDrawCtx<'_>,
+    ) {
+        let layout = TechnicsSh8066Layout::compute(ctx.vp_w, ctx.vp_h, ctx.top_inset_px, ctx.mode);
+        let u = self.build_uniform(
+            &layout,
+            &self.state,
+            ctx.audio_energy,
+            self.hovered_btn,
+            self.hovered_touch,
+        );
+        self.draw(ctx.device, ctx.queue, encoder, target_view, display_view, &u);
     }
 }
 

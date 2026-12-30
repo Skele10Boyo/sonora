@@ -1,8 +1,14 @@
+use std::sync::Arc;
+
 use bytemuck::{Pod, Zeroable};
 use sonora_core::{PresetParamValue, PresentationMode};
 
-use crate::faceplates::decal::{create_decal_trilinear_sampler, DecalTexture};
-use crate::faceplates::FaceplateButtonCommand;
+use crate::faceplates::decal::{create_decal_trilinear_sampler, BrandDecalCache, DecalTexture};
+use crate::faceplates::{
+    track_knob_click, BespokeFaceplate, DeckSilkscreenBuffer, FaceplateButtonCommand,
+    FaceplateDrawCtx, FaceplateHitCtx, FaceplateHostEffect, FaceplateInputOutcome,
+    FaceplatePrepareCtx, SilkAlign,
+};
 
 /// Exact EIA 19-inch 3U studio rack proportions (`482.6 mm x 133.35 mm ~ 3.62 : 1`).
 pub const DN60_DECK_REF_W: f32 = 964.0;
@@ -621,160 +627,35 @@ impl Default for KlarkDn60Uniform {
     }
 }
 
-fn load_first_font(candidates: &[&str]) -> Option<fontdue::Font> {
-    for p in candidates {
-        if let Ok(bytes) = std::fs::read(p) {
-            if let Ok(f) = fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()) {
-                return Some(f);
-            }
-        }
-    }
-    None
-}
-
-fn load_sans_bold() -> Option<fontdue::Font> {
-    load_first_font(&[
-        "C:\\Windows\\Fonts\\seguisb.ttf",
-        "C:\\Windows\\Fonts\\segoeuib.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-        "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf",
-        "C:\\Windows\\Fonts\\arialbd.ttf",
-        "C:\\Windows\\Fonts\\arial.ttf",
-    ])
-}
-
-fn measure_label_width(
-    text: &str,
-    font: Option<&fontdue::Font>,
-    px_size: f32,
-    tracking_px: f32,
-) -> f32 {
-    if let Some(f) = font {
-        let mut w = 0.0_f32;
-        for ch in text.chars() {
-            w += f.metrics(ch, px_size).advance_width + tracking_px;
-        }
-        (w - tracking_px).max(0.0)
-    } else {
-        let ch_w = (px_size * 0.56).round().max(4.0);
-        text.chars().count() as f32 * (ch_w + 1.5)
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn rasterize_text_on_deck(
-    pixels: &mut [u8],
-    cw: usize,
-    ch: usize,
-    text: &str,
-    font: Option<&fontdue::Font>,
-    anchor_x: f32,
-    cy_px: f32,
-    px_size: f32,
-    tracking_px: f32,
-    align: i32,
-    max_width_px: Option<f32>,
-) {
-    let mut size = px_size.round().max(6.5);
-    let mut track = tracking_px;
-    if let Some(max_w) = max_width_px {
-        let measured = measure_label_width(text, font, size, track);
-        if measured > max_w && measured > 1.0 {
-            let shrink = (max_w / measured).clamp(0.45, 1.0);
-            size = (size * shrink).floor().max(6.0);
-            track *= shrink;
-        }
-    }
-    let total_w = measure_label_width(text, font, size, track);
-    let start_x = match align {
-        -1 => anchor_x.round(),
-        1 => (anchor_x - total_w).round(),
-        _ => (anchor_x - total_w * 0.5).round(),
-    };
-
-    if let Some(f) = font {
-        let (ascent, descent) = f
-            .horizontal_line_metrics(size)
-            .map(|m| (m.ascent, m.descent))
-            .unwrap_or((size * 0.78, -size * 0.22));
-        let baseline_y = (cy_px + (ascent + descent) * 0.5).round();
-        let mut pen_x = start_x;
-        for ch_c in text.chars() {
-            let (metrics, bitmap) = f.rasterize(ch_c, size);
-            let gx0 = (pen_x + metrics.xmin as f32).round() as i32;
-            let gy0 = (baseline_y - metrics.ymin as f32 - metrics.height as f32).round() as i32;
-            for by in 0..metrics.height {
-                let dst_y = gy0 + by as i32;
-                if dst_y < 0 || dst_y >= ch as i32 {
-                    continue;
-                }
-                let row_off = dst_y as usize * cw;
-                for bx in 0..metrics.width {
-                    let dst_x = gx0 + bx as i32;
-                    if dst_x < 0 || dst_x >= cw as i32 {
-                        continue;
-                    }
-                    let cov = bitmap[by * metrics.width + bx];
-                    let idx = row_off + dst_x as usize;
-                    if cov > pixels[idx] {
-                        pixels[idx] = cov;
-                    }
-                }
-            }
-            pen_x += metrics.advance_width + track;
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Dn60SilkCacheKey {
-    deck_w: u32,
-    deck_h: u32,
-}
-
-fn create_silk_tex(device: &wgpu::Device, w: u32, h: u32) -> (wgpu::Texture, wgpu::TextureView) {
-    let tex = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("sonora_dn60_silk_deck_1to1"),
-        size: wgpu::Extent3d {
-            width: w.max(1),
-            height: h.max(1),
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::R8Unorm,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-        texture_binding_view_dimension: None,
-    });
-    let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
-    (tex, view)
-}
-
 /// Dedicated static GPU compositor for `klark-dn60-rt60` (`Klark Teknik DN60`).
-/// Loads ONLY the 2 Klark Teknik decals (`klark_teknik_nameplate.png`, `klark_dn60_model_plate.png`).
+/// Loads ONLY the 2 Klark Teknik decals lazily via `BrandDecalCache`.
 pub struct KlarkDn60Faceplate {
     bgl: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
     uniform_buf: wgpu::Buffer,
     sampler: wgpu::Sampler,
     decal_sampler: wgpu::Sampler,
-    decal_nameplate: DecalTexture,
-    decal_model: DecalTexture,
-    sans_font: Option<fontdue::Font>,
-    silk_tex: wgpu::Texture,
-    silk_view: wgpu::TextureView,
-    silk_w: u32,
-    silk_h: u32,
-    silk_pixels: Vec<u8>,
-    silk_cache_key: Option<Dn60SilkCacheKey>,
-    silk_vram_bytes: u64,
+    decal_nameplate: Arc<DecalTexture>,
+    decal_model: Arc<DecalTexture>,
+    silkscreen: DeckSilkscreenBuffer,
+    pub state: KlarkDn60State,
+    hovered_btn: i32,
+    hovered_knob: i32,
+    active_drag_knob: Option<(usize, f32)>,
+    last_knob_click: Option<(std::time::Instant, usize)>,
 }
 
 impl KlarkDn60Faceplate {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        let mut cache = BrandDecalCache::new(device);
+        Self::new_with_cache(device, queue, &mut cache)
+    }
+
+    pub fn new_with_cache(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        decal_cache: &mut BrandDecalCache,
+    ) -> Self {
         let tex_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
@@ -872,11 +753,9 @@ impl KlarkDn60Faceplate {
         let decal_sampler = create_decal_trilinear_sampler(device);
 
         let decal_nameplate =
-            DecalTexture::from_branding_file(device, queue, "klark_teknik_nameplate.png");
+            decal_cache.get_or_load(device, queue, "klark_teknik_nameplate.png");
         let decal_model =
-            DecalTexture::from_branding_file(device, queue, "klark_dn60_model_plate.png");
-
-        let (silk_tex, silk_view) = create_silk_tex(device, 1, 1);
+            decal_cache.get_or_load(device, queue, "klark_dn60_model_plate.png");
 
         Self {
             bgl,
@@ -886,36 +765,21 @@ impl KlarkDn60Faceplate {
             decal_sampler,
             decal_nameplate,
             decal_model,
-            sans_font: load_sans_bold(),
-            silk_tex,
-            silk_view,
-            silk_w: 1,
-            silk_h: 1,
-            silk_pixels: Vec::new(),
-            silk_cache_key: None,
-            silk_vram_bytes: 0,
+            silkscreen: DeckSilkscreenBuffer::new(device, "sonora_dn60_silk"),
+            state: KlarkDn60State::default(),
+            hovered_btn: -1,
+            hovered_knob: -1,
+            active_drag_knob: None,
+            last_knob_click: None,
         }
     }
 
     pub fn silk_dimensions(&self) -> (u32, u32) {
-        (self.silk_w, self.silk_h)
+        self.silkscreen.dimensions()
     }
 
     pub fn release_silkscreen(&mut self, device: &wgpu::Device) -> i64 {
-        if self.silk_w == 1 && self.silk_h == 1 && self.silk_vram_bytes == 0 {
-            return 0;
-        }
-        let old = self.silk_vram_bytes as i64;
-        let (tex, view) = create_silk_tex(device, 1, 1);
-        self.silk_tex = tex;
-        self.silk_view = view;
-        self.silk_w = 1;
-        self.silk_h = 1;
-        self.silk_pixels.clear();
-        self.silk_pixels.shrink_to_fit();
-        self.silk_cache_key = None;
-        self.silk_vram_bytes = 0;
-        -old
+        self.silkscreen.release(device)
     }
 
     pub fn ensure_deck_silkscreen(
@@ -924,458 +788,312 @@ impl KlarkDn60Faceplate {
         queue: &wgpu::Queue,
         layout: &KlarkDn60Layout,
     ) -> i64 {
-        if !layout.is_faceplate_2d {
-            return self.release_silkscreen(device);
-        }
-        let dw = (layout.deck_rect[2].round() as u32).clamp(1, crate::quality::MAX_RENDER_WIDTH_PX);
-        let dh = (layout.deck_rect[3].round() as u32).clamp(1, crate::quality::MAX_RENDER_HEIGHT_PX);
-        let key = Dn60SilkCacheKey {
-            deck_w: dw,
-            deck_h: dh,
-        };
-        if self.silk_cache_key == Some(key) {
-            return 0;
-        }
+        self.silkscreen.ensure_size(
+            device,
+            queue,
+            layout.is_faceplate_2d,
+            layout.deck_rect[2],
+            layout.deck_rect[3],
+            0,
+            |canvas| {
+                let dx = layout.deck_rect[0];
+                let dy = layout.deck_rect[1];
+                let ry = layout.fascia_rect[1];
+                let s = layout.unit_s;
 
-        let old_bytes = self.silk_vram_bytes as i64;
-        if self.silk_w != dw || self.silk_h != dh {
-            let (tex, view) = create_silk_tex(device, dw, dh);
-            self.silk_tex = tex;
-            self.silk_view = view;
-            self.silk_w = dw;
-            self.silk_h = dh;
-        }
-        let cw = dw as usize;
-        let ch = dh as usize;
-        self.silk_pixels.resize(cw * ch, 0);
-        self.silk_pixels.fill(0);
+                // 0. Upper header right-side studio badge text
+                canvas.draw_text(
+                    "1/3 OCTAVE ISO",
+                    (layout.fascia_rect[0] + layout.fascia_rect[2] - 58.0 * s) - dx,
+                    (ry + 25.0 * s) - dy,
+                    5.8 * s,
+                    0.35 * s,
+                    SilkAlign::Right,
+                    Some(92.0 * s),
+                );
 
-        let dx = layout.deck_rect[0];
-        let dy = layout.deck_rect[1];
-        let ry = layout.fascia_rect[1];
-        let s = layout.unit_s;
-        let sans = self.sans_font.as_ref();
+                // 1. Left Bay: XLR MIC INPUT + REF LEVEL radial scale + lower switch legends
+                let xlr_cx = layout.xlr_socket[0] - dx;
+                let xlr_cy = layout.xlr_socket[1] - dy;
+                canvas.draw_text(
+                    "MIC INPUT",
+                    xlr_cx,
+                    (ry + 74.0 * s) - dy,
+                    6.5 * s,
+                    0.45 * s,
+                    SilkAlign::Center,
+                    Some(90.0 * s),
+                );
+                canvas.draw_text(
+                    "PUSH",
+                    xlr_cx,
+                    xlr_cy - layout.xlr_socket[2] + 3.2 * s,
+                    3.9 * s,
+                    0.15 * s,
+                    SilkAlign::Center,
+                    Some(22.0 * s),
+                );
+                canvas.draw_text(
+                    "BALANCED",
+                    xlr_cx,
+                    (ry + 168.0 * s) - dy,
+                    5.2 * s,
+                    0.30 * s,
+                    SilkAlign::Center,
+                    Some(86.0 * s),
+                );
 
-        // 0. Upper header right-side studio badge text
-        rasterize_text_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "1/3 OCTAVE ISO",
-            sans,
-            (layout.fascia_rect[0] + layout.fascia_rect[2] - 58.0 * s) - dx,
-            (ry + 25.0 * s) - dy,
-            5.8 * s,
-            0.35 * s,
-            1,
-            Some(92.0 * s),
-        );
+                let k_cx = layout.knobs[0][0] - dx;
+                let k_cy = layout.knobs[0][1] - dy;
+                let k_r = layout.knobs[0][2];
+                canvas.draw_text(
+                    "REF LEVEL",
+                    k_cx,
+                    (ry + 74.0 * s) - dy,
+                    6.5 * s,
+                    0.45 * s,
+                    SilkAlign::Center,
+                    Some(90.0 * s),
+                );
+                let rad_lbl_r = k_r + 14.5 * s;
+                for &(deg, lbl) in &[
+                    (-135.0_f32, "-30"),
+                    (-67.5, "-20"),
+                    (0.0, "-10"),
+                    (67.5, "0"),
+                    (135.0, "+10"),
+                ] {
+                    let rad = deg.to_radians();
+                    let lx = k_cx + rad.sin() * rad_lbl_r;
+                    let ly = k_cy - rad.cos() * rad_lbl_r;
+                    canvas.draw_text(
+                        lbl,
+                        lx,
+                        ly,
+                        5.0 * s,
+                        0.05 * s,
+                        SilkAlign::Center,
+                        Some(22.0 * s),
+                    );
+                }
+                canvas.draw_text(
+                    "dBu / dB SPL",
+                    k_cx,
+                    (ry + 168.0 * s) - dy,
+                    5.0 * s,
+                    0.22 * s,
+                    SilkAlign::Center,
+                    Some(88.0 * s),
+                );
 
-        // 1. Left Bay: XLR MIC INPUT + REF LEVEL radial scale + lower switch legends
-        let xlr_cx = layout.xlr_socket[0] - dx;
-        let xlr_cy = layout.xlr_socket[1] - dy;
-        rasterize_text_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "MIC INPUT",
-            sans,
-            xlr_cx,
-            (ry + 74.0 * s) - dy,
-            6.5 * s,
-            0.45 * s,
-            0,
-            Some(90.0 * s),
-        );
-        rasterize_text_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "PUSH",
-            sans,
-            xlr_cx,
-            xlr_cy - layout.xlr_socket[2] + 3.2 * s,
-            3.9 * s,
-            0.15 * s,
-            0,
-            Some(22.0 * s),
-        );
-        rasterize_text_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "BALANCED",
-            sans,
-            xlr_cx,
-            (ry + 168.0 * s) - dy,
-            5.2 * s,
-            0.30 * s,
-            0,
-            Some(86.0 * s),
-        );
+                // Button face legends (0..=10) + bottom group labels
+                let btn_legends: [(usize, &str, f32); 11] = [
+                    (0, "LINE / MIC", 5.2),
+                    (1, "A-WTG", 5.6),
+                    (2, "RESLN", 5.4),
+                    (3, "RESP", 5.6),
+                    (4, "AVG / PK", 5.1),
+                    (5, "MAX HOLD", 5.0),
+                    (6, "CLEAR", 5.2),
+                    (7, "MEM 1", 5.0),
+                    (8, "MEM 2", 5.0),
+                    (9, "MEM 3", 5.0),
+                    (10, "STORE", 5.0),
+                ];
+                for (bi, lbl, sz) in btn_legends {
+                    let b = layout.buttons[bi];
+                    canvas.draw_text(
+                        lbl,
+                        (b[0] + b[2]) * 0.5 - dx,
+                        (b[1] + b[3]) * 0.5 - dy,
+                        sz * s,
+                        0.15 * s,
+                        SilkAlign::Center,
+                        Some(((b[2] - b[0]) - 5.0 * s).max(12.0)),
+                    );
+                }
 
-        let k_cx = layout.knobs[0][0] - dx;
-        let k_cy = layout.knobs[0][1] - dy;
-        let k_r = layout.knobs[0][2];
-        rasterize_text_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "REF LEVEL",
-            sans,
-            k_cx,
-            (ry + 74.0 * s) - dy,
-            6.5 * s,
-            0.45 * s,
-            0,
-            Some(90.0 * s),
-        );
-        let rad_lbl_r = k_r + 14.5 * s;
-        for &(deg, lbl) in &[
-            (-135.0_f32, "-30"),
-            (-67.5, "-20"),
-            (0.0, "-10"),
-            (67.5, "0"),
-            (135.0, "+10"),
-        ] {
-            let rad = deg.to_radians();
-            let lx = k_cx + rad.sin() * rad_lbl_r;
-            let ly = k_cy - rad.cos() * rad_lbl_r;
-            rasterize_text_on_deck(
-                &mut self.silk_pixels,
-                cw,
-                ch,
-                lbl,
-                sans,
-                lx,
-                ly,
-                5.0 * s,
-                0.05 * s,
-                0,
-                Some(22.0 * s),
-            );
-        }
-        rasterize_text_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "dBu / dB SPL",
-            sans,
-            k_cx,
-            (ry + 168.0 * s) - dy,
-            5.0 * s,
-            0.22 * s,
-            0,
-            Some(88.0 * s),
-        );
+                // Above-switch micro-legends for clarity
+                let b0 = layout.buttons[0];
+                let b1 = layout.buttons[1];
+                let b2 = layout.buttons[2];
+                let b3 = layout.buttons[3];
+                let b4 = layout.buttons[4];
+                canvas.draw_text(
+                    "MIC",
+                    (b0[0] + b0[2]) * 0.5 - dx,
+                    (b0[1] - 18.0 * s) - dy,
+                    4.5 * s,
+                    0.15 * s,
+                    SilkAlign::Center,
+                    Some(46.0 * s),
+                );
+                canvas.draw_text(
+                    "A-WT",
+                    (b1[0] + b1[2]) * 0.5 - dx,
+                    (b1[1] - 18.0 * s) - dy,
+                    4.5 * s,
+                    0.15 * s,
+                    SilkAlign::Center,
+                    Some(46.0 * s),
+                );
+                canvas.draw_text(
+                    "1dB / 2dB",
+                    (b2[0] + b2[2]) * 0.5 - dx,
+                    (b2[1] - 18.0 * s) - dy,
+                    4.4 * s,
+                    0.10 * s,
+                    SilkAlign::Center,
+                    Some(48.0 * s),
+                );
+                // 3-LED RESP triad numbering (1 = FAST, 2 = MED, 3 = SLOW)
+                let r_cx = (b3[0] + b3[2]) * 0.5 - dx;
+                let r_num_y = (b3[1] - 18.0 * s) - dy;
+                for (i, num) in ["1", "2", "3"].iter().enumerate() {
+                    let off_x = (i as f32 - 1.0) * 12.0 * s;
+                    canvas.draw_text(
+                        num,
+                        r_cx + off_x,
+                        r_num_y,
+                        4.5 * s,
+                        0.05 * s,
+                        SilkAlign::Center,
+                        Some(10.0 * s),
+                    );
+                }
+                canvas.draw_text(
+                    "PK",
+                    (b4[0] + b4[2]) * 0.5 - dx,
+                    (b4[1] - 18.0 * s) - dy,
+                    4.5 * s,
+                    0.15 * s,
+                    SilkAlign::Center,
+                    Some(44.0 * s),
+                );
+                canvas.draw_text(
+                    "TRIM",
+                    layout.trim_pot[0] - dx,
+                    (b0[1] - 10.0 * s) - dy,
+                    4.4 * s,
+                    0.15 * s,
+                    SilkAlign::Center,
+                    Some(44.0 * s),
+                );
 
-        // Button face legends (0..=10) + bottom group labels
-        let btn_legends: [(usize, &str, f32); 11] = [
-            (0, "LINE / MIC", 5.2),
-            (1, "A-WTG", 5.6),
-            (2, "RESLN", 5.4),
-            (3, "RESP", 5.6),
-            (4, "AVG / PK", 5.1),
-            (5, "MAX HOLD", 5.0),
-            (6, "CLEAR", 5.2),
-            (7, "MEM 1", 5.0),
-            (8, "MEM 2", 5.0),
-            (9, "MEM 3", 5.0),
-            (10, "STORE", 5.0),
-        ];
-        for (bi, lbl, sz) in btn_legends {
-            let b = layout.buttons[bi];
-            rasterize_text_on_deck(
-                &mut self.silk_pixels,
-                cw,
-                ch,
-                lbl,
-                sans,
-                (b[0] + b[2]) * 0.5 - dx,
-                (b[1] + b[3]) * 0.5 - dy,
-                sz * s,
-                0.15 * s,
-                0,
-                Some(((b[2] - b[0]) - 5.0 * s).max(12.0)),
-            );
-        }
+                let sub_y = (ry + 248.0 * s) - dy;
+                canvas.draw_text(
+                    "INPUT",
+                    (b0[0] + b0[2]) * 0.5 - dx,
+                    sub_y,
+                    5.0 * s,
+                    0.35 * s,
+                    SilkAlign::Center,
+                    Some(52.0 * s),
+                );
+                canvas.draw_text(
+                    "WEIGHTING",
+                    (b1[0] + b1[2]) * 0.5 - dx,
+                    sub_y,
+                    5.0 * s,
+                    0.25 * s,
+                    SilkAlign::Center,
+                    Some(58.0 * s),
+                );
+                canvas.draw_text(
+                    "INTENSITY",
+                    layout.trim_pot[0] - dx,
+                    sub_y,
+                    5.0 * s,
+                    0.25 * s,
+                    SilkAlign::Center,
+                    Some(62.0 * s),
+                );
+                canvas.draw_text(
+                    "SCALE",
+                    (b2[0] + b2[2]) * 0.5 - dx,
+                    sub_y,
+                    5.0 * s,
+                    0.30 * s,
+                    SilkAlign::Center,
+                    Some(48.0 * s),
+                );
+                canvas.draw_text(
+                    "RESPONSE",
+                    (b3[0] + b3[2]) * 0.5 - dx,
+                    sub_y,
+                    5.0 * s,
+                    0.22 * s,
+                    SilkAlign::Center,
+                    Some(50.0 * s),
+                );
+                canvas.draw_text(
+                    "DETECTOR",
+                    (b4[0] + b4[2]) * 0.5 - dx,
+                    sub_y,
+                    5.0 * s,
+                    0.22 * s,
+                    SilkAlign::Center,
+                    Some(50.0 * s),
+                );
+                canvas.draw_text(
+                    "PEAK HOLD",
+                    (layout.buttons[5][0] + layout.buttons[6][2]) * 0.5 - dx,
+                    sub_y,
+                    5.0 * s,
+                    0.35 * s,
+                    SilkAlign::Center,
+                    Some(96.0 * s),
+                );
+                canvas.draw_text(
+                    "SPECTRUM MEMORY",
+                    (layout.buttons[7][0] + layout.buttons[10][2]) * 0.5 - dx,
+                    sub_y,
+                    5.0 * s,
+                    0.40 * s,
+                    SilkAlign::Center,
+                    Some(180.0 * s),
+                );
 
-        // Above-switch micro-legends for clarity
-        let b0 = layout.buttons[0];
-        let b1 = layout.buttons[1];
-        let b2 = layout.buttons[2];
-        let b3 = layout.buttons[3];
-        let b4 = layout.buttons[4];
-        rasterize_text_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "MIC",
-            sans,
-            (b0[0] + b0[2]) * 0.5 - dx,
-            (b0[1] - 18.0 * s) - dy,
-            4.5 * s,
-            0.15 * s,
-            0,
-            Some(46.0 * s),
-        );
-        rasterize_text_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "A-WT",
-            sans,
-            (b1[0] + b1[2]) * 0.5 - dx,
-            (b1[1] - 18.0 * s) - dy,
-            4.5 * s,
-            0.15 * s,
-            0,
-            Some(46.0 * s),
-        );
-        rasterize_text_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "1dB / 2dB",
-            sans,
-            (b2[0] + b2[2]) * 0.5 - dx,
-            (b2[1] - 18.0 * s) - dy,
-            4.4 * s,
-            0.10 * s,
-            0,
-            Some(48.0 * s),
-        );
-        // 3-LED RESP triad numbering (1 = FAST, 2 = MED, 3 = SLOW)
-        let r_cx = (b3[0] + b3[2]) * 0.5 - dx;
-        let r_num_y = (b3[1] - 18.0 * s) - dy;
-        for (i, num) in ["1", "2", "3"].iter().enumerate() {
-            let off_x = (i as f32 - 1.0) * 12.0 * s;
-            rasterize_text_on_deck(
-                &mut self.silk_pixels,
-                cw,
-                ch,
-                num,
-                sans,
-                r_cx + off_x,
-                r_num_y,
-                4.5 * s,
-                0.05 * s,
-                0,
-                Some(10.0 * s),
-            );
-        }
-        rasterize_text_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "PK",
-            sans,
-            (b4[0] + b4[2]) * 0.5 - dx,
-            (b4[1] - 18.0 * s) - dy,
-            4.5 * s,
-            0.15 * s,
-            0,
-            Some(44.0 * s),
-        );
-        rasterize_text_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "TRIM",
-            sans,
-            layout.trim_pot[0] - dx,
-            (b0[1] - 10.0 * s) - dy,
-            4.4 * s,
-            0.15 * s,
-            0,
-            Some(44.0 * s),
-        );
-
-        let sub_y = (ry + 248.0 * s) - dy;
-        rasterize_text_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "INPUT",
-            sans,
-            (b0[0] + b0[2]) * 0.5 - dx,
-            sub_y,
-            5.0 * s,
-            0.35 * s,
-            0,
-            Some(52.0 * s),
-        );
-        rasterize_text_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "WEIGHTING",
-            sans,
-            (b1[0] + b1[2]) * 0.5 - dx,
-            sub_y,
-            5.0 * s,
-            0.25 * s,
-            0,
-            Some(58.0 * s),
-        );
-        rasterize_text_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "INTENSITY",
-            sans,
-            layout.trim_pot[0] - dx,
-            sub_y,
-            5.0 * s,
-            0.25 * s,
-            0,
-            Some(62.0 * s),
-        );
-        rasterize_text_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "SCALE",
-            sans,
-            (b2[0] + b2[2]) * 0.5 - dx,
-            sub_y,
-            5.0 * s,
-            0.30 * s,
-            0,
-            Some(48.0 * s),
-        );
-        rasterize_text_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "RESPONSE",
-            sans,
-            (b3[0] + b3[2]) * 0.5 - dx,
-            sub_y,
-            5.0 * s,
-            0.22 * s,
-            0,
-            Some(50.0 * s),
-        );
-        rasterize_text_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "DETECTOR",
-            sans,
-            (b4[0] + b4[2]) * 0.5 - dx,
-            sub_y,
-            5.0 * s,
-            0.22 * s,
-            0,
-            Some(50.0 * s),
-        );
-        rasterize_text_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "PEAK HOLD",
-            sans,
-            (layout.buttons[5][0] + layout.buttons[6][2]) * 0.5 - dx,
-            sub_y,
-            5.0 * s,
-            0.35 * s,
-            0,
-            Some(96.0 * s),
-        );
-        rasterize_text_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "SPECTRUM MEMORY",
-            sans,
-            (layout.buttons[7][0] + layout.buttons[10][2]) * 0.5 - dx,
-            sub_y,
-            5.0 * s,
-            0.40 * s,
-            0,
-            Some(180.0 * s),
-        );
-
-        // Right Mains Bay legends
-        let pwr_cx = layout.power_jewel[0] - dx;
-        rasterize_text_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "MAINS",
-            sans,
-            pwr_cx,
-            (ry + 74.0 * s) - dy,
-            6.5 * s,
-            0.45 * s,
-            0,
-            Some(70.0 * s),
-        );
-        rasterize_text_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "ON",
-            sans,
-            pwr_cx,
-            (ry + 127.0 * s) - dy,
-            5.2 * s,
-            0.35 * s,
-            0,
-            Some(40.0 * s),
-        );
-        rasterize_text_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "POWER",
-            sans,
-            pwr_cx,
-            (ry + 206.0 * s) - dy,
-            6.0 * s,
-            0.45 * s,
-            0,
-            Some(66.0 * s),
-        );
-        rasterize_text_on_deck(
-            &mut self.silk_pixels,
-            cw,
-            ch,
-            "230V / 115V ~",
-            sans,
-            pwr_cx,
-            sub_y,
-            4.8 * s,
-            0.20 * s,
-            0,
-            Some(82.0 * s),
-        );
-
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &self.silk_tex,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
+                // Right Mains Bay legends
+                let pwr_cx = layout.power_jewel[0] - dx;
+                canvas.draw_text(
+                    "MAINS",
+                    pwr_cx,
+                    (ry + 74.0 * s) - dy,
+                    6.5 * s,
+                    0.45 * s,
+                    SilkAlign::Center,
+                    Some(70.0 * s),
+                );
+                canvas.draw_text(
+                    "ON",
+                    pwr_cx,
+                    (ry + 127.0 * s) - dy,
+                    5.2 * s,
+                    0.35 * s,
+                    SilkAlign::Center,
+                    Some(40.0 * s),
+                );
+                canvas.draw_text(
+                    "POWER",
+                    pwr_cx,
+                    (ry + 206.0 * s) - dy,
+                    6.0 * s,
+                    0.45 * s,
+                    SilkAlign::Center,
+                    Some(66.0 * s),
+                );
+                canvas.draw_text(
+                    "230V / 115V ~",
+                    pwr_cx,
+                    sub_y,
+                    4.8 * s,
+                    0.20 * s,
+                    SilkAlign::Center,
+                    Some(82.0 * s),
+                );
             },
-            &self.silk_pixels,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(dw),
-                rows_per_image: Some(dh),
-            },
-            wgpu::Extent3d {
-                width: dw,
-                height: dh,
-                depth_or_array_layers: 1,
-            },
-        );
-
-        self.silk_cache_key = Some(key);
-        let new_bytes = (cw as u64) * (ch as u64);
-        self.silk_vram_bytes = new_bytes;
-        new_bytes as i64 - old_bytes
+        )
     }
 
     pub fn build_uniform(
@@ -1503,7 +1221,7 @@ impl KlarkDn60Faceplate {
                 },
                 wgpu::BindGroupEntry {
                     binding: 3,
-                    resource: wgpu::BindingResource::TextureView(&self.silk_view),
+                    resource: wgpu::BindingResource::TextureView(self.silkscreen.view()),
                 },
                 wgpu::BindGroupEntry {
                     binding: 4,
@@ -1543,6 +1261,286 @@ impl KlarkDn60Faceplate {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &bg, &[]);
         pass.draw(0..3, 0..1);
+    }
+}
+
+impl BespokeFaceplate for KlarkDn60Faceplate {
+    fn preset_id(&self) -> &'static str {
+        "klark-dn60-rt60"
+    }
+
+    fn deck_rect(&self, vp_w: u32, vp_h: u32, top_inset_px: f32, mode: PresentationMode) -> [f32; 4] {
+        KlarkDn60Layout::compute(vp_w, vp_h, top_inset_px, mode).deck_rect
+    }
+
+    fn display_cutout_rect(&self, vp_w: u32, vp_h: u32, top_inset_px: f32) -> [f32; 4] {
+        KlarkDn60Layout::compute(vp_w, vp_h, top_inset_px, PresentationMode::FrontFaceplate2D)
+            .led_window_rect
+    }
+
+    fn display_target_size(
+        &self,
+        vp_w: u32,
+        vp_h: u32,
+        top_inset_px: f32,
+        mode: PresentationMode,
+    ) -> (u32, u32) {
+        KlarkDn60Layout::compute(vp_w, vp_h, top_inset_px, mode).display_target_size()
+    }
+
+    fn silk_dimensions(&self) -> (u32, u32) {
+        self.silkscreen.dimensions()
+    }
+
+    fn sync_and_prepare(&mut self, ctx: &mut FaceplatePrepareCtx<'_>) -> i64 {
+        let is_bare_vp = ctx.mode == PresentationMode::BareSpectrum;
+        if let Some(ctrl) = ctx.controller.as_deref_mut() {
+            ctrl.sync_klark_dn60_panel(
+                self.state.input_mode == Dn60InputMode::Mic,
+                self.state.a_weighting,
+                self.state.res_2db,
+                self.state.resp_mode.as_u8(),
+                self.state.detector_mode == Dn60DetectorMode::Peak,
+                self.state.max_hold_on,
+                self.state.clear_peaks_epoch,
+                self.state.active_memory_i32(),
+                self.state.active_memory_curve(),
+                self.state.ref_offset_db(),
+                self.state.intensity_gain(),
+                is_bare_vp,
+            );
+        }
+        let layout = KlarkDn60Layout::compute(ctx.vp_w, ctx.vp_h, ctx.top_inset_px, ctx.mode);
+        self.ensure_deck_silkscreen(ctx.device, ctx.queue, &layout)
+    }
+
+    fn release_residency(&mut self, device: &wgpu::Device) -> i64 {
+        self.release_silkscreen(device)
+    }
+
+    fn apply_preset_params(&mut self, params: &[(&str, PresetParamValue)]) {
+        self.state.apply_tune_params(params);
+    }
+
+    fn configure_audit_param(&mut self, key: &str, value: f32) {
+        match key {
+            "res_2db" => self.state.res_2db = value >= 0.5,
+            "a_weighting" => self.state.a_weighting = value >= 0.5,
+            "active_memory" => {
+                self.state.active_memory = if value < 0.0 {
+                    None
+                } else {
+                    Some(value.round().clamp(0.0, 2.0) as u8)
+                };
+            }
+            "max_hold_on" => self.state.max_hold_on = value >= 0.5,
+            "intensity_step" => {
+                self.state.intensity_step = value.round().clamp(0.0, 2.0) as u8;
+            }
+            _ => {}
+        }
+    }
+
+    fn on_pointer_hover(&mut self, x_px: f32, y_px: f32, ctx: &FaceplateHitCtx) -> bool {
+        let layout = KlarkDn60Layout::compute(ctx.vp_w, ctx.vp_h, ctx.top_inset_px, ctx.mode);
+        let knob = layout.hit_test_knob(x_px, y_px);
+        let btn = layout.hit_test_button(x_px, y_px).map(|(i, _)| i);
+        self.hovered_knob = knob.map(|i| i as i32).unwrap_or(-1);
+        self.hovered_btn = btn.map(|i| i as i32).unwrap_or(-1);
+        knob.is_some() || btn.is_some()
+    }
+
+    fn clear_hover(&mut self) {
+        self.hovered_knob = -1;
+        self.hovered_btn = -1;
+    }
+
+    fn is_dragging(&self) -> bool {
+        self.active_drag_knob.is_some()
+    }
+
+    fn on_pointer_down(&mut self, x_px: f32, y_px: f32, ctx: &FaceplateHitCtx) -> FaceplateInputOutcome {
+        let layout = KlarkDn60Layout::compute(ctx.vp_w, ctx.vp_h, ctx.top_inset_px, ctx.mode);
+        if let Some(k_idx) = layout.hit_test_knob(x_px, y_px) {
+            let is_double = track_knob_click(&mut self.last_knob_click, k_idx);
+            if is_double && k_idx == 0 {
+                self.state.ref_level_norm = 0.75;
+                return FaceplateInputOutcome {
+                    consumed: true,
+                    effects: vec![
+                        FaceplateHostEffect::StatusFlash {
+                            message: "DN60 REF LEVEL 0.0 dBu".to_string(),
+                            duration_sec: 0.8,
+                        },
+                        FaceplateHostEffect::SaveConfig,
+                    ],
+                };
+            }
+            self.active_drag_knob = Some((k_idx, self.state.ref_level_norm));
+            return FaceplateInputOutcome::consumed();
+        }
+
+        let Some((_, cmd)) = layout.hit_test_button(x_px, y_px) else {
+            return FaceplateInputOutcome::default();
+        };
+        let mut effects = Vec::new();
+        match cmd {
+            FaceplateButtonCommand::Dn60PowerStatus => {
+                effects.push(FaceplateHostEffect::StatusFlash {
+                    message: "DN60 POWER ON".to_string(),
+                    duration_sec: 0.9,
+                });
+            }
+            FaceplateButtonCommand::ToggleDn60InputMic => {
+                let m = self.state.toggle_input_mode();
+                effects.push(FaceplateHostEffect::StatusFlash {
+                    message: format!("INPUT: {}", m.label()),
+                    duration_sec: 0.9,
+                });
+            }
+            FaceplateButtonCommand::ToggleDn60AWeight => {
+                let on = self.state.toggle_a_weighting();
+                effects.push(FaceplateHostEffect::SyncChoiceParam {
+                    param_id: "dn60_a_weight",
+                    choice_idx: usize::from(on),
+                });
+                effects.push(FaceplateHostEffect::StatusFlash {
+                    message: if on { "WEIGHTING: A-WTG" } else { "WEIGHTING: FLAT" }.to_string(),
+                    duration_sec: 0.9,
+                });
+            }
+            FaceplateButtonCommand::ToggleDn60Resln => {
+                let two_db = self.state.toggle_resln();
+                effects.push(FaceplateHostEffect::SyncChoiceParam {
+                    param_id: "dn60_scale_div",
+                    choice_idx: usize::from(two_db),
+                });
+                effects.push(FaceplateHostEffect::StatusFlash {
+                    message: if two_db {
+                        "RESLN: 2 dB/DIV"
+                    } else {
+                        "RESLN: 1 dB/DIV"
+                    }
+                    .to_string(),
+                    duration_sec: 0.9,
+                });
+            }
+            FaceplateButtonCommand::CycleDn60Resp => {
+                let r = self.state.cycle_resp();
+                effects.push(FaceplateHostEffect::SyncChoiceParam {
+                    param_id: "dn60_ballistics",
+                    choice_idx: r.as_u8() as usize,
+                });
+                effects.push(FaceplateHostEffect::StatusFlash {
+                    message: format!("RESPONSE: {}", r.label()),
+                    duration_sec: 0.9,
+                });
+            }
+            FaceplateButtonCommand::ToggleDn60DetectorPeak => {
+                let d = self.state.toggle_detector();
+                effects.push(FaceplateHostEffect::StatusFlash {
+                    message: format!("DETECTOR: {}", d.label()),
+                    duration_sec: 0.9,
+                });
+            }
+            FaceplateButtonCommand::ToggleDn60MaxHold => {
+                let on = self.state.toggle_max_hold();
+                effects.push(FaceplateHostEffect::StatusFlash {
+                    message: if on { "MAX HOLD ON" } else { "MAX HOLD OFF" }.to_string(),
+                    duration_sec: 0.9,
+                });
+            }
+            FaceplateButtonCommand::ClearDn60Peaks => {
+                self.state.trigger_clear_peaks();
+                effects.push(FaceplateHostEffect::StatusFlash {
+                    message: "PEAKS CLEARED".to_string(),
+                    duration_sec: 0.9,
+                });
+            }
+            FaceplateButtonCommand::SelectDn60Memory(slot) => {
+                let live_31 = ctx.dn60_live_levels.unwrap_or([0.0; DN60_TOTAL_COLS]);
+                let msg = match self.state.press_memory_slot(slot, &live_31) {
+                    Dn60MemoryOutcome::Stored(m) => format!("STORED MEM {}", m + 1),
+                    Dn60MemoryOutcome::Recalled(m) => format!("OVERLAY MEM {}", m + 1),
+                    Dn60MemoryOutcome::Cleared(m) => format!("MEM {} OFF", m + 1),
+                };
+                effects.push(FaceplateHostEffect::StatusFlash {
+                    message: msg,
+                    duration_sec: 0.9,
+                });
+            }
+            FaceplateButtonCommand::ToggleDn60Store => {
+                let armed = self.state.toggle_store_armed();
+                effects.push(FaceplateHostEffect::StatusFlash {
+                    message: if armed {
+                        "STORE ARMED — PRESS MEM 1..3"
+                    } else {
+                        "STORE CANCELLED"
+                    }
+                    .to_string(),
+                    duration_sec: 0.9,
+                });
+            }
+            FaceplateButtonCommand::CycleDn60Intensity => {
+                self.state.cycle_intensity();
+                let pct = self.state.intensity_percent();
+                effects.push(FaceplateHostEffect::StatusFlash {
+                    message: format!("LED INTENSITY {pct}%"),
+                    duration_sec: 0.9,
+                });
+            }
+            _ => return FaceplateInputOutcome::default(),
+        }
+        FaceplateInputOutcome {
+            consumed: true,
+            effects,
+        }
+    }
+
+    fn on_pointer_drag(
+        &mut self,
+        _x_px: f32,
+        _y_px: f32,
+        dx: f32,
+        dy: f32,
+        _ctx: &FaceplateHitCtx,
+    ) -> FaceplateInputOutcome {
+        let Some((k_idx, raw_val)) = self.active_drag_knob else {
+            return FaceplateInputOutcome::default();
+        };
+        let next_v = (raw_val - dy * 0.006 + dx * 0.002).clamp(0.0, 1.0);
+        self.active_drag_knob = Some((k_idx, next_v));
+        if k_idx == 0 {
+            self.state.ref_level_norm = next_v;
+            let dbu = self.state.ref_level_dbu();
+            return FaceplateInputOutcome::with_flash(
+                format!("DN60 REF LEVEL {dbu:+.1} dBu"),
+                0.65,
+            );
+        }
+        FaceplateInputOutcome::consumed()
+    }
+
+    fn on_pointer_up(&mut self) {
+        self.active_drag_knob = None;
+    }
+
+    fn draw(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        target_view: &wgpu::TextureView,
+        display_view: &wgpu::TextureView,
+        ctx: &FaceplateDrawCtx<'_>,
+    ) {
+        let layout = KlarkDn60Layout::compute(ctx.vp_w, ctx.vp_h, ctx.top_inset_px, ctx.mode);
+        let u = self.build_uniform(
+            &layout,
+            &self.state,
+            ctx.audio_energy,
+            self.hovered_btn,
+            self.hovered_knob,
+        );
+        self.draw(ctx.device, ctx.queue, encoder, target_view, display_view, &u);
     }
 }
 

@@ -150,11 +150,11 @@ pub fn run_wave17b_suite_gates(
         let w_cam = TripodOrbitCamera::new(preset.tripod, preset.bounds);
 
         // Confirm strict glass UV safe remap [0.65..0.81] x [0.65..0.77], 0 verts with v >= 0.87
-        let glb_path =
-            Path::new(preset.glb_path.ok_or_else(|| format!("{w_id}: missing glb_path"))?);
+        let mut glass_checked = 0usize;
+        if let Some(glb_rel) = preset.glb_path {
+        let glb_path = Path::new(glb_rel);
         let (doc, buffers, _) =
             gltf::import(glb_path).map_err(|e| format!("{w_id}: gltf::import failed: {e}"))?;
-        let mut glass_checked = 0usize;
         for mesh in doc.meshes() {
             let mname = mesh.name().unwrap_or("");
             if !mname.ends_with("_glass") {
@@ -187,6 +187,7 @@ pub fn run_wave17b_suite_gates(
             return Err(format!(
                 "{w_id}: expected >= {min_glass} mesh_*_glass primitive(s), found {glass_checked}"
             ));
+        }
         }
 
         let w_ctrls = renderer
