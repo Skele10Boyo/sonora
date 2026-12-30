@@ -1,4 +1,5 @@
 pub mod decal;
+pub mod sony_seq_711;
 pub mod sony_ta_e2000;
 pub mod sony_ta_n77es;
 
@@ -12,7 +13,7 @@ use sonora_core::SoundfieldVenue;
 /// All other presets remain on `BareSpectrum` by default until upgraded.
 #[inline]
 pub fn has_bespoke_faceplate_2d(preset_id: &str) -> bool {
-    matches!(preset_id, "hw-ta-e2000" | "hw-ta-n77")
+    matches!(preset_id, "hw-ta-e2000" | "hw-ta-n77" | "hw-seq-711")
 }
 
 /// Interactive button commands emitted by both generic and bespoke 2.5D hardware faceplates.
@@ -32,4 +33,17 @@ pub enum FaceplateButtonCommand {
     CycleN77LampDim,
     ToggleN77RangeX01,
     ToggleN77PeakHold,
+    Seq711PowerStatus,
+    ToggleSeq711EqOn,
+    SelectSeq711Line,
+    ToggleSeq711Tape,
+    CycleSeq711Dimmer,
+    Seq711CursorGainUp,
+    Seq711CursorGainDown,
+    Seq711CursorBandPrev,
+    Seq711CursorBandNext,
+    SelectSeq711Memory(u8),
+    ToggleSeq711Character,
+    FlatSeq711Curve,
+    CycleSeq711Display,
 }

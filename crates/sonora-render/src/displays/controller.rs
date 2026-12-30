@@ -68,6 +68,21 @@ pub trait DisplayController: Send {
         _is_bare_viewport: bool,
     ) {}
 
+    /// Optional front-panel cursor/memory/display sync for bespoke dual-stereo EQ VFD (`hw-seq-711`).
+    #[allow(clippy::too_many_arguments)]
+    fn sync_seq_711_panel(
+        &mut self,
+        _eq_db: [i8; 7],
+        _active_memory: u8,
+        _selected_band: u8,
+        _cursor_highlight: bool,
+        _display_mode: u8,
+        _eq_on: bool,
+        _peak_hold_on: bool,
+        _dimmer_gain: f32,
+        _is_bare_viewport: bool,
+    ) {}
+
     /// Instantaneous colored light spill cast onto adjacent hardware chamfers and troughs.
     fn diegetic_bounce(&self) -> DiegeticBounceLight {
         DiegeticBounceLight::default()

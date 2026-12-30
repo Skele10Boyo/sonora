@@ -1553,7 +1553,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
     PresetMetadata {
         id: "hw-seq-711",
         title: "Sony SEQ-711 Graphic EQ",
-        subtitle: "1991 Slim 2U · 7-Band Curve-on-Spectrum VFD · Rocker Matrix",
+        subtitle: "1991 Black-Anodized 2U · Dual-Stereo 7-Band Cyan/Vermilion VFD · 4-Way Cursor Pad",
         realm: VisualRealm::SonyEsHeritage,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::VfdSeq711,

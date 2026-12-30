@@ -150,6 +150,10 @@ struct Cli {
     /// Render the 6 mandatory 5K & 1080p TA-N77ES visual audit PNGs into artifacts/ta_n77es_audit/.
     #[arg(long)]
     ta_n77es_audit_renders: bool,
+
+    /// Render the 6 mandatory 5K & 1080p SEQ-711 visual audit PNGs into artifacts/seq_711_audit/.
+    #[arg(long)]
+    seq_711_audit_renders: bool,
 }
 
 fn main() {
@@ -420,7 +424,15 @@ fn main() {
         }
     }
 
+    if cli.seq_711_audit_renders {
+        ran_any = true;
+        if let Err(err) = sonora_bench::render_seq_711_audit_pngs() {
+            eprintln!("[FAIL] {err}");
+            std::process::exit(1);
+        }
+    }
+
     if !ran_any {
-        println!("Run with --fuzz-audio, --verify-f3, --verify-f4 [--soak] [--snapshots], --audit-5k-crispness, --ta-n77es-audit-renders, --phase1-audit-renders, --ta-e2000-audit-renders, --ui-decal-audit-renders, --wave01-renders .. --wave16-renders, --wave17a-renders, --wave17b-renders, --wave18a-renders, --wave18b-renders, --wave19-renders, --wave20-renders, --wave21-renders, --wave22-renders, --kinematics-cad-renders.");
+        println!("Run with --fuzz-audio, --verify-f3, --verify-f4 [--soak] [--snapshots], --audit-5k-crispness, --ta-n77es-audit-renders, --seq-711-audit-renders, --phase1-audit-renders, --ta-e2000-audit-renders, --ui-decal-audit-renders, --wave01-renders .. --wave16-renders, --wave17a-renders, --wave17b-renders, --wave18a-renders, --wave18b-renders, --wave19-renders, --wave20-renders, --wave21-renders, --wave22-renders, --kinematics-cad-renders.");
     }
 }

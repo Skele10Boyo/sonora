@@ -1462,6 +1462,96 @@ impl ApplicationHandler for SonoraWinitApp {
                                                 0.9,
                                             );
                                         }
+                                        FaceplateButtonCommand::Seq711PowerStatus => {
+                                            st.ui_state.trigger_status_flash("SEQ-711 POWER ON", 0.9);
+                                        }
+                                        FaceplateButtonCommand::ToggleSeq711EqOn => {
+                                            let next = !st.renderer.seq_711_state.eq_on;
+                                            st.renderer.seq_711_state.eq_on = next;
+                                            st.ui_state.trigger_status_flash(
+                                                if next { "EQ OVERLAY ON" } else { "EQ OVERLAY OFF" },
+                                                0.9,
+                                            );
+                                        }
+                                        FaceplateButtonCommand::SelectSeq711Line => {
+                                            st.renderer.seq_711_state.tape_monitor = false;
+                                            st.ui_state.trigger_status_flash("INPUT: LINE", 0.9);
+                                        }
+                                        FaceplateButtonCommand::ToggleSeq711Tape => {
+                                            let next = !st.renderer.seq_711_state.tape_monitor;
+                                            st.renderer.seq_711_state.tape_monitor = next;
+                                            st.ui_state.trigger_status_flash(
+                                                if next { "TAPE MONITOR ON" } else { "INPUT: LINE" },
+                                                0.9,
+                                            );
+                                        }
+                                        FaceplateButtonCommand::CycleSeq711Dimmer => {
+                                            let idx = st.renderer.seq_711_state.cycle_dimmer();
+                                            let lbl = match idx {
+                                                1 => "VFD DIMMER: MID (70%)",
+                                                2 => "VFD DIMMER: NIGHT (44%)",
+                                                _ => "VFD DIMMER: FULL (100%)",
+                                            };
+                                            st.ui_state.trigger_status_flash(lbl, 0.9);
+                                        }
+                                        FaceplateButtonCommand::Seq711CursorGainUp => {
+                                            let db = st.renderer.seq_711_state.step_gain_db(2);
+                                            let band = st.renderer.seq_711_state.selected_band as usize;
+                                            let b_lbl = sonora_render::faceplates::sony_seq_711::SEQ711_BAND_LABELS
+                                                .get(band)
+                                                .copied()
+                                                .unwrap_or("1k");
+                                            st.ui_state.trigger_status_flash(format!("{b_lbl} Hz: {db:+} dB"), 0.9);
+                                        }
+                                        FaceplateButtonCommand::Seq711CursorGainDown => {
+                                            let db = st.renderer.seq_711_state.step_gain_db(-2);
+                                            let band = st.renderer.seq_711_state.selected_band as usize;
+                                            let b_lbl = sonora_render::faceplates::sony_seq_711::SEQ711_BAND_LABELS
+                                                .get(band)
+                                                .copied()
+                                                .unwrap_or("1k");
+                                            st.ui_state.trigger_status_flash(format!("{b_lbl} Hz: {db:+} dB"), 0.9);
+                                        }
+                                        FaceplateButtonCommand::Seq711CursorBandPrev => {
+                                            let band = st.renderer.seq_711_state.step_band_prev() as usize;
+                                            let b_lbl = sonora_render::faceplates::sony_seq_711::SEQ711_BAND_LABELS
+                                                .get(band)
+                                                .copied()
+                                                .unwrap_or("1k");
+                                            st.ui_state.trigger_status_flash(format!("BAND: {b_lbl} Hz"), 0.9);
+                                        }
+                                        FaceplateButtonCommand::Seq711CursorBandNext => {
+                                            let band = st.renderer.seq_711_state.step_band_next() as usize;
+                                            let b_lbl = sonora_render::faceplates::sony_seq_711::SEQ711_BAND_LABELS
+                                                .get(band)
+                                                .copied()
+                                                .unwrap_or("1k");
+                                            st.ui_state.trigger_status_flash(format!("BAND: {b_lbl} Hz"), 0.9);
+                                        }
+                                        FaceplateButtonCommand::SelectSeq711Memory(slot) => {
+                                            let m = st.renderer.seq_711_state.select_memory(slot);
+                                            st.ui_state.trigger_status_flash(format!("MEMORY M{}", m + 1), 0.9);
+                                        }
+                                        FaceplateButtonCommand::ToggleSeq711Character => {
+                                            let next = !st.renderer.seq_711_state.peak_hold_on;
+                                            st.renderer.seq_711_state.peak_hold_on = next;
+                                            st.ui_state.trigger_status_flash(
+                                                if next { "PEAK HOLD ON" } else { "PEAK HOLD OFF" },
+                                                0.9,
+                                            );
+                                        }
+                                        FaceplateButtonCommand::FlatSeq711Curve => {
+                                            st.renderer.seq_711_state.flatten_active_curve();
+                                            let m = st.renderer.seq_711_state.active_memory;
+                                            st.ui_state.trigger_status_flash(format!("M{} FLAT (0 dB)", m + 1), 0.9);
+                                        }
+                                        FaceplateButtonCommand::CycleSeq711Display => {
+                                            let mode = st.renderer.seq_711_state.cycle_display_mode();
+                                            st.ui_state.trigger_status_flash(
+                                                format!("DISPLAY: {}", mode.short_label()),
+                                                0.9,
+                                            );
+                                        }
                                     }
                                 }
                             }

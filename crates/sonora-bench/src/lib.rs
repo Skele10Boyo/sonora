@@ -5190,6 +5190,438 @@ pub fn render_ta_n77es_audit_pngs() -> Result<(), String> {
     Ok(())
 }
 
+/// Renders the 6 mandatory 5K & 1080p visual audit PNGs for `hw-seq-711` (`Sony SEQ-711`)
+/// into `artifacts/seq_711_audit/` (including exact unscaled `1000x560` 1:1 5K pixel crops).
+pub fn render_seq_711_audit_pngs() -> Result<(), String> {
+    let t0 = Instant::now();
+    let out_dir = Path::new("artifacts/seq_711_audit");
+    std::fs::create_dir_all(out_dir)
+        .map_err(|e| format!("create {} failed: {e}", out_dir.display()))?;
+
+    let preset_idx = PRESET_CATALOG
+        .iter()
+        .position(|p| p.id == "hw-seq-711")
+        .ok_or("missing hw-seq-711 in PRESET_CATALOG")?;
+    let preset = &PRESET_CATALOG[preset_idx];
+
+    let mut renderer = SonoraRenderer::new_headless(
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        Some(Path::new("assets/hdr/studio_softbox_1k.hdr")),
+    )?;
+    renderer.set_quality(QualityProfile::NominalDesktop);
+    renderer.fixed_dt_override = Some(1.0 / 60.0);
+
+    let max_tex_dim = renderer.device.limits().max_texture_dimension_2d;
+    if max_tex_dim < 8192 {
+        return Err(format!(
+            "device max_texture_dimension_2d ({max_tex_dim}) < 8192"
+        ));
+    }
+
+    let mut ui = StudioUiOverlay::new(&renderer.device, &renderer.queue, renderer.output_format());
+
+    let mock_sources = vec![
+        "System Audio (Windows Default Output)".to_string(),
+        "[Loopback] Speakers (Realtek Audio)".to_string(),
+        "[Loopback] Headphones (DAC USB-C)".to_string(),
+    ];
+    let mock_params = vec![
+        ("Core Glow".to_string(), "0.38".to_string(), 0.38),
+        ("Etched Grid".to_string(), "0.55".to_string(), 0.55),
+        ("Anode Mesh".to_string(), "0.35".to_string(), 0.35),
+    ];
+
+    let cam = TripodOrbitCamera::new(preset.tripod, preset.bounds);
+
+    let render_case = |renderer: &mut SonoraRenderer,
+                           ui: &mut StudioUiOverlay,
+                           w: u32,
+                           h: u32,
+                           dpi: f32,
+                           mode: PresentationMode,
+                           show_dock: bool,
+                           tune_open: bool,
+                           silent_case: bool|
+     -> Result<
+        (
+            Vec<u8>,
+            sonora_render::FrameTelemetry,
+            sonora_render::faceplates::sony_seq_711::SonySeq711Layout,
+        ),
+        String,
+    > {
+        let eff_mode = preset.effective_presentation_mode(mode);
+        let dummy_tex = renderer.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("audit_seq_711_warmup_target"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: renderer.output_format(),
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let dummy_view = dummy_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+        renderer.unload_preset();
+        renderer.presentation_mode = eff_mode;
+        let bar_op = if show_dock { 1.0 } else { 0.0 };
+        let top_inset = sonora_ui::dock_faceplate_offset_px(dpi, bar_op);
+        renderer.top_bar_inset_px = top_inset;
+        renderer.input_gain_norm = sonora_ui::db_to_gain_norm(0.0);
+        renderer.hovered_fp_knob = -1;
+        renderer.hovered_fp_btn = -1;
+        renderer.set_backdrop_blur_active(show_dock || tune_open);
+        renderer.load_preset(preset)?;
+        // Default M1 gentle smile + EQ ON + Spectrum+EQ overlay so both phosphors shine clearly
+        renderer.seq_711_state.select_memory(0);
+        renderer.seq_711_state.selected_band = 3; // 1 kHz highlighted cursor bracket
+        renderer.seq_711_state.eq_on = true;
+        renderer.seq_711_state.peak_hold_on = true;
+        renderer.seq_711_state.dimmer_idx = 0;
+
+        let (tx, mut rx) = triple_buffer(AudioFrameSnapshot::default());
+        let mut analyzer = AudioAnalyzer::new(SAMPLE_RATE, tx);
+        let mut stereo_buf = vec![[0.0_f32; 2]; 800];
+        let silence_buf = vec![[0.0_f32; 2]; 800];
+        let mut snap = rx.read().clone();
+
+        // Asymmetric stereo spectrum with musical contour (rows 5..19, no flat-top clipping at 21/21):
+        // L emphasizes 63..400 Hz & 2.5 kHz, R emphasizes 400..16 kHz.
+        let mut phase_idx = 0usize;
+        for _ in 0..32 {
+            for f in &mut stereo_buf {
+                let t = phase_idx as f32 / SAMPLE_RATE as f32;
+                let tau = std::f32::consts::TAU;
+                let env_l = 0.78 + 0.22 * (t * 3.1).sin();
+                let env_r = 0.76 + 0.24 * (t * 2.7 + 0.8).cos();
+                let l = (0.28 * (tau * 68.0 * t).sin()
+                    + 0.22 * (tau * 165.0 * t).sin()
+                    + 0.11 * (tau * 405.0 * t).sin()
+                    + 0.06 * (tau * 1040.0 * t).sin()
+                    + 0.09 * (tau * 2550.0 * t).sin()
+                    + 0.03 * (tau * 6350.0 * t).sin()
+                    + 0.055 * (tau * 14900.0 * t).sin())
+                    * env_l;
+                let r = (0.07 * (tau * 72.0 * t).sin()
+                    + 0.05 * (tau * 168.0 * t).sin()
+                    + 0.16 * (tau * 415.0 * t).sin()
+                    + 0.14 * (tau * 1020.0 * t).sin()
+                    + 0.08 * (tau * 2520.0 * t).sin()
+                    + 0.12 * (tau * 6320.0 * t).sin()
+                    + 0.14 * (tau * 14800.0 * t).sin())
+                    * env_r;
+                *f = [l.clamp(-0.95, 0.95), r.clamp(-0.95, 0.95)];
+                phase_idx += 1;
+            }
+            analyzer.process_stereo_frames(&stereo_buf);
+            snap = rx.read().clone();
+            let _ = renderer.render_to_view(&dummy_view, w, h, &cam, &snap, |_, _, _, _, _, _| {});
+        }
+
+        if silent_case {
+            for _ in 0..60 {
+                analyzer.process_stereo_frames(&silence_buf);
+                snap = rx.read().clone();
+                let _ = renderer.render_to_view(&dummy_view, w, h, &cam, &snap, |_, _, _, _, _, _| {});
+            }
+            let max_res = max_snapshot_silence_residue(&snap);
+            if max_res >= 1.0e-4 {
+                return Err(format!("seq-711 silent audit: snap residue {max_res:.6} >= 1e-4"));
+            }
+        }
+
+        let (dbfs_l, dbfs_r): (f32, f32) = if silent_case {
+            (-120.0, -120.0)
+        } else {
+            (-6.4, -8.8)
+        };
+        let ui_state = StudioUiState {
+            preset_id: preset.id.into(),
+            preset_index: preset_idx,
+            preset_title: preset.title.into(),
+            preset_realm: preset.realm,
+            presentation_mode: eff_mode,
+            has_physical_faceplate: true,
+            has_bespoke_faceplate: true,
+            top_bar_pinned: show_dock,
+            dpi_scale: dpi,
+            audio_device_label: "System Loopback".into(),
+            audio_sources: mock_sources.clone(),
+            audio_active_source_idx: 0,
+            audio_live_dbfs: dbfs_l.max(dbfs_r),
+            audio_live_dbfs_l: dbfs_l,
+            audio_live_dbfs_r: dbfs_r,
+            audio_live_level_01: if silent_case { 0.0 } else { 0.72 },
+            audio_stream_active: !silent_case,
+            tuning_open: tune_open,
+            test_signal_mode: TestSignalMode::Off,
+            input_gain_db: 0.0,
+            bar_opacity: bar_op,
+            dsp_bypass: true,
+            tuning_params: mock_params.clone(),
+            ..StudioUiState::default()
+        };
+
+        let (rgba, tel) = renderer.render_offscreen_rgba_with_backdrop(
+            w,
+            h,
+            &cam,
+            &snap,
+            |dev, q, enc, view, bd, uw, uh| {
+                if show_dock {
+                    ui.render_with_backdrop(dev, q, enc, view, bd, uw, uh, &ui_state, &snap);
+                }
+            },
+        )?;
+        let layout = sonora_render::faceplates::sony_seq_711::SonySeq711Layout::compute(
+            w,
+            h,
+            top_inset,
+            eff_mode,
+        );
+        Ok((rgba, tel, layout))
+    };
+
+    // 1. 01_seq_711_faceplate_5k_5120x1440.png
+    let (rgba_5k, tel_5k, l5k) = render_case(
+        &mut renderer,
+        &mut ui,
+        5120,
+        1440,
+        1.0,
+        PresentationMode::FrontFaceplate2D,
+        true,
+        false,
+        false,
+    )?;
+    if tel_5k.internal_res != (5120, 1440) || tel_5k.output_res != (5120, 1440) {
+        return Err(format!("seq-711 5K res mismatch: {:?}", tel_5k.internal_res));
+    }
+    let exp_deck_5k = (l5k.deck_rect[2].round() as u32, l5k.deck_rect[3].round() as u32);
+    let got_silk_5k = renderer.sony_seq_711_fp.silk_dimensions();
+    if got_silk_5k != exp_deck_5k {
+        return Err(format!(
+            "seq-711 5K silk dimensions mismatch: got={got_silk_5k:?} exp={exp_deck_5k:?}"
+        ));
+    }
+    if tel_5k.resident_vram_bytes > MAX_RESIDENT_VRAM_BYTES {
+        return Err(format!(
+            "seq-711 5K resident VRAM {} > {}",
+            tel_5k.resident_vram_bytes, MAX_RESIDENT_VRAM_BYTES
+        ));
+    }
+    println!(
+        "[PASS] 01 SEQ-711 5K Faceplate: internal={:?} vfd={}x{} silk={got_silk_5k:?} vram={:.1} MB / {:.1} MB",
+        tel_5k.internal_res,
+        l5k.vfd_rect[2].round() as u32,
+        l5k.vfd_rect[3].round() as u32,
+        tel_5k.resident_vram_bytes as f64 / (1024.0 * 1024.0),
+        MAX_RESIDENT_VRAM_BYTES as f64 / (1024.0 * 1024.0),
+    );
+    SonoraRenderer::save_rgba_png(
+        &out_dir.join("01_seq_711_faceplate_5k_5120x1440.png"),
+        5120,
+        1440,
+        &rgba_5k,
+    )?;
+
+    // 3. 03_crop_1to1_5k_seq711_decals_and_cursor.png (1000x560 unscaled 1:1 from 5K)
+    // Band 1 (0..86): SONY chrome wordmark (left 0..498) | SEQ-711 model decal (right 502..1000)
+    // Band 2 (90..560): ELECTRONIC CURSOR CONTROL + 4-way cursor pad + MEMORY M1..M5 + cyan LEDs
+    let mut crop_ctrl = vec![0u8; 1000 * 560 * 4];
+    for y in 86..90 {
+        for x in 0..1000 {
+            let off = (y * 1000 + x) * 4;
+            crop_ctrl[off] = 36;
+            crop_ctrl[off + 1] = 88;
+            crop_ctrl[off + 2] = 98;
+            crop_ctrl[off + 3] = 255;
+        }
+    }
+    for y in 0..86 {
+        for x in 498..502 {
+            let off = (y * 1000 + x) * 4;
+            crop_ctrl[off] = 36;
+            crop_ctrl[off + 1] = 88;
+            crop_ctrl[off + 2] = 98;
+            crop_ctrl[off + 3] = 255;
+        }
+    }
+    let sx0 = (l5k.sony_emblem_rect[0] - 24.0).round().clamp(0.0, 5120.0 - 498.0) as u32;
+    let sy0 = (l5k.sony_emblem_rect[1] + l5k.sony_emblem_rect[3] * 0.5 - 43.0)
+        .round()
+        .clamp(0.0, 1440.0 - 86.0) as u32;
+    copy_crop_1to1(&rgba_5k, 5120, 1440, sx0, sy0, 498, 86, &mut crop_ctrl, 1000, 560, 0, 0)?;
+
+    let mx0 = (l5k.model_decal_rect[0] - 24.0).round().clamp(0.0, 5120.0 - 498.0) as u32;
+    let my0 = (l5k.model_decal_rect[1] + l5k.model_decal_rect[3] * 0.5 - 43.0)
+        .round()
+        .clamp(0.0, 1440.0 - 86.0) as u32;
+    copy_crop_1to1(&rgba_5k, 5120, 1440, mx0, my0, 498, 86, &mut crop_ctrl, 1000, 560, 502, 0)?;
+
+    let cx0 = (l5k.cursor_center_xy[0] - 500.0).round().clamp(0.0, 5120.0 - 1000.0) as u32;
+    let cy0 = (l5k.cursor_header_xy[1] - 18.0).round().clamp(0.0, 1440.0 - 470.0) as u32;
+    copy_crop_1to1(&rgba_5k, 5120, 1440, cx0, cy0, 1000, 470, &mut crop_ctrl, 1000, 560, 0, 90)?;
+    SonoraRenderer::save_rgba_png(
+        &out_dir.join("03_crop_1to1_5k_seq711_decals_and_cursor.png"),
+        1000,
+        560,
+        &crop_ctrl,
+    )?;
+
+    // 4. 04_crop_1to1_5k_seq711_vfd_detail.png (1000x560 unbroken 1:1 from 5K VFD window)
+    let mut crop_vfd = vec![0u8; 1000 * 560 * 4];
+    let vw5 = l5k.vfd_rect[2].round() as u32;
+    let vh5 = l5k.vfd_rect[3].round() as u32;
+    let gv5 = sonora_render::displays::vfd_seq_711::VfdSeq711Geometry::compute(vw5, vh5, false);
+    let vx0 = (l5k.vfd_rect[0] + gv5.ladder_x0.saturating_sub(110) as f32)
+        .round()
+        .clamp(0.0, 5120.0 - 1000.0) as u32;
+    let vy0 = (l5k.vfd_rect[1] + 4.0)
+        .round()
+        .clamp(0.0, 1440.0 - 560.0) as u32;
+    copy_crop_1to1(&rgba_5k, 5120, 1440, vx0, vy0, 1000, 560, &mut crop_vfd, 1000, 560, 0, 0)?;
+    SonoraRenderer::save_rgba_png(
+        &out_dir.join("04_crop_1to1_5k_seq711_vfd_detail.png"),
+        1000,
+        560,
+        &crop_vfd,
+    )?;
+
+    // 2. 02_seq_711_faceplate_1080p_with_tune.png
+    let (rgba_1080_tune, tel_1080_tune, _) = render_case(
+        &mut renderer,
+        &mut ui,
+        1920,
+        1080,
+        1.0,
+        PresentationMode::FrontFaceplate2D,
+        true,
+        true,
+        false,
+    )?;
+    println!(
+        "[PASS] 02 SEQ-711 1080p + Tune popover: internal={:?} vram={:.1} MB",
+        tel_1080_tune.internal_res,
+        tel_1080_tune.resident_vram_bytes as f64 / (1024.0 * 1024.0),
+    );
+    SonoraRenderer::save_rgba_png(
+        &out_dir.join("02_seq_711_faceplate_1080p_with_tune.png"),
+        1920,
+        1080,
+        &rgba_1080_tune,
+    )?;
+
+    // 5. 05_seq_711_bare_5k_5120x1440.png
+    let (rgba_bare, tel_bare, _) = render_case(
+        &mut renderer,
+        &mut ui,
+        5120,
+        1440,
+        1.0,
+        PresentationMode::BareSpectrum,
+        false,
+        false,
+        false,
+    )?;
+    if renderer.vram.active_preset_bytes > MAX_PRESET_VRAM_BYTES {
+        return Err(format!(
+            "seq-711 5K bare active_preset_bytes {} > {}",
+            renderer.vram.active_preset_bytes, MAX_PRESET_VRAM_BYTES
+        ));
+    }
+    if tel_bare.resident_vram_bytes > MAX_RESIDENT_VRAM_BYTES {
+        return Err(format!(
+            "seq-711 5K bare resident VRAM {} > {}",
+            tel_bare.resident_vram_bytes, MAX_RESIDENT_VRAM_BYTES
+        ));
+    }
+    println!(
+        "[PASS] 05 SEQ-711 5K BareSpectrum: internal={:?} silk={:?} active_vram={:.2} MB / {:.1} MB total_vram={:.1} MB / {:.1} MB",
+        tel_bare.internal_res,
+        renderer.sony_seq_711_fp.silk_dimensions(),
+        renderer.vram.active_preset_bytes as f64 / (1024.0 * 1024.0),
+        MAX_PRESET_VRAM_BYTES as f64 / (1024.0 * 1024.0),
+        tel_bare.resident_vram_bytes as f64 / (1024.0 * 1024.0),
+        MAX_RESIDENT_VRAM_BYTES as f64 / (1024.0 * 1024.0),
+    );
+    SonoraRenderer::save_rgba_png(
+        &out_dir.join("05_seq_711_bare_5k_5120x1440.png"),
+        5120,
+        1440,
+        &rgba_bare,
+    )?;
+
+    // 6. 06_seq_711_silent_1080p.png (verify 0 lit ice-cyan spectrum bars & 0 peak caps)
+    let (rgba_silent, tel_silent, ls) = render_case(
+        &mut renderer,
+        &mut ui,
+        1920,
+        1080,
+        1.0,
+        PresentationMode::FrontFaceplate2D,
+        true,
+        false,
+        true,
+    )?;
+    let vs_w = ls.vfd_rect[2].round() as u32;
+    let vs_h = ls.vfd_rect[3].round() as u32;
+    let gv_s = sonora_render::displays::vfd_seq_711::VfdSeq711Geometry::compute(vs_w, vs_h, false);
+    let mut silent_cyan_px = 0usize;
+    let gy0 = ls.vfd_rect[1].round() as usize + gv_s.grid_y0 as usize;
+    let gy1 = gy0 + gv_s.grid_h as usize;
+    for &(gx_rel, gw_rel) in &[
+        (gv_s.left_grid_x0, gv_s.left_grid_w),
+        (gv_s.right_grid_x0, gv_s.right_grid_w),
+    ] {
+        let x0 = ls.vfd_rect[0].round() as usize + gx_rel as usize;
+        let x1 = x0 + gw_rel as usize;
+        for y in gy0..gy1 {
+            for x in x0..x1 {
+                let off = (y * 1920 + x) * 4;
+                let r = rgba_silent[off];
+                let g = rgba_silent[off + 1];
+                let b = rgba_silent[off + 2];
+                // Lit ice-cyan bar or ice-white peak cap check inside matrix grids
+                if g > 140 && b > 150 && g > r.saturating_add(30) {
+                    silent_cyan_px += 1;
+                }
+                if r > 200 && g > 215 && b > 225 {
+                    silent_cyan_px += 1;
+                }
+            }
+        }
+    }
+    if silent_cyan_px > 0 {
+        return Err(format!(
+            "seq-711 silent audit: found {silent_cyan_px} lit cyan/white spectrum pixels inside VFD grids (expected 0)"
+        ));
+    }
+    println!(
+        "[PASS] 06 SEQ-711 1080p Silent Zero-Stop: internal={:?} vram={:.1} MB silent_cyan_px=0",
+        tel_silent.internal_res,
+        tel_silent.resident_vram_bytes as f64 / (1024.0 * 1024.0),
+    );
+    SonoraRenderer::save_rgba_png(
+        &out_dir.join("06_seq_711_silent_1080p.png"),
+        1920,
+        1080,
+        &rgba_silent,
+    )?;
+
+    println!(
+        "[PASS] SEQ-711 6x audit renders completed in {:.2}s",
+        t0.elapsed().as_secs_f64()
+    );
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

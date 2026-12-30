@@ -984,9 +984,9 @@ mod tests {
     }
 
     #[test]
-    fn default_presentation_mode_enables_only_ta_e2000_and_ta_n77() {
+    fn default_presentation_mode_enables_only_bespoke_units() {
         for p in PRESET_CATALOG {
-            let expected = if matches!(p.id, "hw-ta-e2000" | "hw-ta-n77") {
+            let expected = if matches!(p.id, "hw-ta-e2000" | "hw-seq-711" | "hw-ta-n77") {
                 PresentationMode::FrontFaceplate2D
             } else {
                 PresentationMode::BareSpectrum

@@ -194,7 +194,7 @@ pub fn preset_wave_tag(index: usize) -> &'static str {
     let dk = p.display_kind;
     if dk.is_sony_wave01() {
         "W01"
-    } else if dk.is_wave02_vfd() {
+    } else if dk.is_wave02_vfd() || dk == HardwareDisplayKind::VfdSeq711 {
         "W02"
     } else if dk.is_wave03_car_vfd() {
         "W03"
@@ -2132,12 +2132,12 @@ mod tests {
     }
 
     #[test]
-    fn bespoke_faceplate_pill_unlocks_only_ta_e2000_and_ta_n77() {
+    fn bespoke_faceplate_pill_unlocks_only_three_bespoke_units() {
         let unlocked: Vec<&str> = PRESET_CATALOG
             .iter()
             .filter(|p| sonora_render::has_bespoke_faceplate_2d(p.id))
             .map(|p| p.id)
             .collect();
-        assert_eq!(unlocked, vec!["hw-ta-e2000", "hw-ta-n77"]);
+        assert_eq!(unlocked, vec!["hw-ta-e2000", "hw-seq-711", "hw-ta-n77"]);
     }
 }
