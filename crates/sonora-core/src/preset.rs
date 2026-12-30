@@ -687,7 +687,7 @@ impl PresetMetadata {
                 (FaceplateFinish::MatteObsidianBlack, [0.24, 0.95, 0.82])
             }
             "sansui-se9-servo" => {
-                (FaceplateFinish::MatteObsidianBlack, [1.00, 0.56, 0.16])
+                (FaceplateFinish::DarkAnodizedTitanium, [0.17, 0.90, 1.00])
             }
             _ => (FaceplateFinish::MatteObsidianBlack, [0.14, 0.94, 0.72]),
         };

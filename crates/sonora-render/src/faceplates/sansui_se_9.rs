@@ -106,6 +106,7 @@ pub struct SansuiSe9State {
     pub monitor_source: Se9MonitorSource,
     pub output_level_norm: f32,
     pub pink_noise_norm: f32,
+    pub last_tune_curve_choice: usize,
 }
 
 impl Default for SansuiSe9State {
@@ -125,6 +126,7 @@ impl Default for SansuiSe9State {
             monitor_source: Se9MonitorSource::Source,
             output_level_norm: 0.75,
             pink_noise_norm: 0.35,
+            last_tune_curve_choice: 2,
         }
     }
 }
@@ -229,6 +231,29 @@ impl SansuiSe9State {
             m as i32
         } else {
             -1
+        }
+    }
+
+    /// Maps `Tune ▾` `Compu Target` (`SE9_CURVE_OPTS`: `0=Flat`, `1=Room-Comp`, `2=Loudness`, `3=JDM`)
+    /// to smooth motorized servo glide across all 16 faders. No-op when unchanged so Gate C cold load
+    /// stays completely settled with zero idle servo motion.
+    pub fn apply_tune_curve_choice(&mut self, choice: usize) {
+        let idx = choice.min(3);
+        if idx == self.last_tune_curve_choice {
+            return;
+        }
+        self.last_tune_curve_choice = idx;
+        match idx {
+            0 => self.trigger_flat(),
+            1 => {
+                self.select_memory(1);
+            }
+            2 => {
+                self.select_memory(0);
+            }
+            _ => {
+                self.select_memory(3);
+            }
         }
     }
 }
@@ -1253,27 +1278,27 @@ impl SansuiSe9Faceplate {
             &mut self.silk_pixels,
             cw,
             ch,
-            "PINK",
+            "PINK NOISE",
             sans,
             k1[0] - dx,
             (k1[1] + k1[2] + 10.5 * s) - dy,
-            5.1 * s,
-            0.22 * s,
+            4.8 * s,
+            0.16 * s,
             0,
-            Some(44.0 * s),
+            Some(46.0 * s),
         );
         rasterize_text_on_deck(
             &mut self.silk_pixels,
             cw,
             ch,
-            "NOISE",
+            "LEVEL",
             sans,
             k1[0] - dx,
             (k1[1] + k1[2] + 17.8 * s) - dy,
             4.8 * s,
             0.22 * s,
             0,
-            Some(44.0 * s),
+            Some(46.0 * s),
         );
 
         queue.write_texture(
@@ -1596,6 +1621,45 @@ mod tests {
         assert_eq!(state.current_l_db, [0.0; SE9_NUM_BANDS]);
         assert_eq!(state.current_r_db, [0.0; SE9_NUM_BANDS]);
         assert!(!state.step_servo(1.0 / 60.0));
+    }
+
+    #[test]
+    fn se9_tune_curve_choice_is_noop_initially_and_glides_on_change() {
+        let mut state = SansuiSe9State::default();
+        assert_eq!(state.last_tune_curve_choice, 2);
+        // No-op on initial choice 2 (Loudness) preserves Gate C settled state even after manual tweak
+        state.set_fader_manual_db(0, -3.0);
+        state.apply_tune_curve_choice(2);
+        assert_eq!(state.current_l_db[0], -3.0);
+        assert_eq!(state.target_l_db[0], -3.0);
+        assert!(!state.step_servo(1.0 / 60.0));
+
+        // 0 = Flat triggers motorized servo glide to 0.0 dB
+        state.apply_tune_curve_choice(0);
+        assert_eq!(state.last_tune_curve_choice, 0);
+        assert!(state.is_flat_mode);
+        assert!(state.step_servo(1.0 / 60.0));
+        for _ in 0..60 {
+            state.step_servo(1.0 / 60.0);
+        }
+        assert_eq!(state.current_l_db, [0.0; SE9_NUM_BANDS]);
+        assert_eq!(state.current_r_db, [0.0; SE9_NUM_BANDS]);
+
+        // 1 = Room-Comp -> MEMORY 2, 3 = JDM -> MEMORY 4, 2 = Loudness -> MEMORY 1
+        for (choice, mem_slot) in [(1usize, 1u8), (3, 3), (2, 0)] {
+            state.apply_tune_curve_choice(choice);
+            assert_eq!(state.active_memory, Some(mem_slot));
+            assert!(!state.is_flat_mode);
+            let exp = SE9_MEMORY_CURVES_DB[mem_slot as usize];
+            assert_eq!(state.target_l_db, exp);
+            assert!(state.step_servo(1.0 / 60.0));
+            for _ in 0..60 {
+                state.step_servo(1.0 / 60.0);
+            }
+            assert_eq!(state.current_l_db, exp);
+            assert_eq!(state.current_r_db, exp);
+            assert!(!state.step_servo(1.0 / 60.0));
+        }
     }
 
     #[test]

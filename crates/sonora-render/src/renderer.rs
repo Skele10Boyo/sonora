@@ -827,6 +827,13 @@ impl SonoraRenderer {
                 }
             }
         }
+        if self.is_active_se_9() {
+            for &(id, val) in params {
+                if let ("se9_curve_mode", PresetParamValue::Choice(idx)) = (id, val) {
+                    self.se_9_state.apply_tune_curve_choice(idx);
+                }
+            }
+        }
         if let Some(ref mut ctrl) = self.active_controller {
             ctrl.apply_preset_params(params);
             return;

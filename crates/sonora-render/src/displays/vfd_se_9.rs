@@ -734,6 +734,8 @@ impl VfdSe9Controller {
         let lad_px = (seg_h * 1.15).clamp(7.0, 25.0).min(geom.ladder_w as f32 * 0.36);
         let lad_x = (geom.ladder_w as f32 - 10.0).max(10.0);
         let row_cy = |row_idx: i32| -> f32 { grid_h_f - (row_idx as f32 + 0.5) * seg_h };
+        let min_cy = lad_px * 0.56;
+        let max_cy = (grid_h_f - lad_px * 0.56).max(min_cy);
         for &(row_idx, lbl) in &[
             (24, "+12"),
             (20, "+8"),
@@ -750,7 +752,7 @@ impl VfdSe9Controller {
                 lbl,
                 font,
                 lad_x,
-                row_cy(row_idx),
+                row_cy(row_idx).clamp(min_cy, max_cy),
                 lad_px,
                 0.10,
                 1,

@@ -6340,10 +6340,10 @@ pub fn render_se_9_audit_pngs() -> Result<(), String> {
 
     // 3. 03_crop_1to1_5k_se9_decals_and_faders.png (unbroken 1000x560 1:1 from 5K)
     let mut crop_df = vec![0u8; 1000 * 560 * 4];
-    let dx0 = (l5k.deck_rect[0] + 6.0)
+    let dx0 = (l5k.deck_rect[0] - 2.0)
         .round()
         .clamp(0.0, 5120.0 - 1000.0) as u32;
-    let dy0 = (l5k.deck_rect[1] + 8.0)
+    let dy0 = (l5k.deck_rect[1] - 1.0)
         .round()
         .clamp(0.0, 1440.0 - 560.0) as u32;
     copy_crop_1to1(&rgba_5k, 5120, 1440, dx0, dy0, 1000, 560, &mut crop_df, 1000, 560, 0, 0)?;
