@@ -778,6 +778,10 @@ impl ApplicationHandler for SonoraWinitApp {
             event_loop.exit();
             return;
         };
+        let (init_w, init_h) = renderer.clamp_physical_dimensions(size.width, size.height);
+        let mut surface_cfg = surface_cfg;
+        surface_cfg.width = init_w;
+        surface_cfg.height = init_h;
         surface.configure(&renderer.device, &surface_cfg);
 
         let cfg_path_opt = default_studio_config_path();
@@ -825,7 +829,7 @@ impl ApplicationHandler for SonoraWinitApp {
                 scene.apply_custom_params_kinematics(&renderer.queue, saved, true);
             }
         }
-        let dpi_scale = (window.scale_factor() as f32).clamp(1.0, 3.0);
+        let dpi_scale = (window.scale_factor() as f32).clamp(1.0, 4.0);
         let ui_state = StudioUiState {
             preset_id: p0.id.into(),
             preset_index: initial_idx,
@@ -899,17 +903,23 @@ impl ApplicationHandler for SonoraWinitApp {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::ModifiersChanged(m) => st.modifiers = m.state(),
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
-                st.ui_state.dpi_scale = (scale_factor as f32).clamp(1.0, 3.0);
+                st.ui_state.dpi_scale = (scale_factor as f32).clamp(1.0, 4.0);
                 let new_size = st.window.inner_size();
                 if new_size.width > 0 && new_size.height > 0 {
-                    st.surface_cfg.width = new_size.width;
-                    st.surface_cfg.height = new_size.height;
+                    let (cw, ch) = st
+                        .renderer
+                        .clamp_physical_dimensions(new_size.width, new_size.height);
+                    st.surface_cfg.width = cw;
+                    st.surface_cfg.height = ch;
                     st.surface.configure(&st.renderer.device, &st.surface_cfg);
                 }
             }
             WindowEvent::Resized(new_size) if new_size.width > 0 && new_size.height > 0 => {
-                st.surface_cfg.width = new_size.width;
-                st.surface_cfg.height = new_size.height;
+                let (cw, ch) = st
+                    .renderer
+                    .clamp_physical_dimensions(new_size.width, new_size.height);
+                st.surface_cfg.width = cw;
+                st.surface_cfg.height = ch;
                 st.surface.configure(&st.renderer.device, &st.surface_cfg);
             }
             WindowEvent::CursorMoved { position, .. } => {

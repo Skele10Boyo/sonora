@@ -4412,6 +4412,398 @@ pub fn render_ui_decal_audit_pngs() -> Result<(), String> {
     Ok(())
 }
 
+/// Copies an exact unscaled `1:1` rectangle from `src` (`src_w x src_h` RGBA8) into `dst`
+/// (`dst_w x dst_h` RGBA8) at destination offset `(dst_x, dst_y)`. Zero resampling.
+fn copy_crop_1to1(
+    src: &[u8],
+    src_w: u32,
+    src_h: u32,
+    src_x: u32,
+    src_y: u32,
+    crop_w: u32,
+    crop_h: u32,
+    dst: &mut [u8],
+    dst_w: u32,
+    dst_h: u32,
+    dst_x: u32,
+    dst_y: u32,
+) -> Result<(), String> {
+    if src_x + crop_w > src_w || src_y + crop_h > src_h {
+        return Err(format!(
+            "source crop ({src_x},{src_y} {crop_w}x{crop_h}) out of bounds for {src_w}x{src_h}"
+        ));
+    }
+    if dst_x + crop_w > dst_w || dst_y + crop_h > dst_h {
+        return Err(format!(
+            "destination blit ({dst_x},{dst_y} {crop_w}x{crop_h}) out of bounds for {dst_w}x{dst_h}"
+        ));
+    }
+    let row_bytes = (crop_w as usize) * 4;
+    for row in 0..crop_h {
+        let s_off = (((src_y + row) * src_w + src_x) as usize) * 4;
+        let d_off = (((dst_y + row) * dst_w + dst_x) as usize) * 4;
+        dst[d_off..d_off + row_bytes].copy_from_slice(&src[s_off..s_off + row_bytes]);
+    }
+    Ok(())
+}
+
+/// Renders the 5 mandatory 5K / 5K2K native-pixel crispness audit PNGs and exact unscaled
+/// `1000x560` `1:1` pixel crops into `artifacts/5k_crispness_audit/`.
+pub fn render_5k_crispness_audit_pngs() -> Result<(), String> {
+    let t0 = Instant::now();
+    let out_dir = Path::new("artifacts/5k_crispness_audit");
+    std::fs::create_dir_all(out_dir)
+        .map_err(|e| format!("create {} failed: {e}", out_dir.display()))?;
+
+    let preset_idx = PRESET_CATALOG
+        .iter()
+        .position(|p| p.id == "hw-ta-e2000")
+        .ok_or("missing hw-ta-e2000 in PRESET_CATALOG")?;
+    let preset = &PRESET_CATALOG[preset_idx];
+
+    let mut renderer = SonoraRenderer::new_headless(
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        Some(Path::new("assets/hdr/studio_softbox_1k.hdr")),
+    )?;
+    renderer.set_quality(QualityProfile::NominalDesktop);
+    renderer.fixed_dt_override = Some(1.0 / 60.0);
+
+    let max_tex_dim = renderer.device.limits().max_texture_dimension_2d;
+    println!("[INFO] adapter device max_texture_dimension_2d = {max_tex_dim}");
+    if max_tex_dim < 8192 {
+        return Err(format!(
+            "device max_texture_dimension_2d ({max_tex_dim}) < 8192"
+        ));
+    }
+
+    let mut ui = StudioUiOverlay::new(&renderer.device, &renderer.queue, renderer.output_format());
+
+    let mut active_dsp = DspChainState::default();
+    active_dsp.dsp_bypass = false;
+    active_dsp.dbfb_enabled = true;
+    active_dsp.dbfb_gain_db = 6.5;
+    active_dsp.soundfield = SoundfieldVenue::Hall1.default_params();
+    active_dsp.reverb_wet = 0.28;
+    let eq_gains = [5.5_f32, -1.8, -4.2, 3.2, 5.8];
+    for i in 0..5 {
+        active_dsp.parametric_eq_l[i].freq_hz = DEFAULT_PARAMETRIC_5_FREQS_HZ[i];
+        active_dsp.parametric_eq_l[i].gain_db = eq_gains[i];
+        active_dsp.parametric_eq_l[i].q = 0.90;
+    }
+
+    let mock_sources = vec![
+        "System Audio (Windows Default Output)".to_string(),
+        "[Loopback] Speakers (Realtek Audio)".to_string(),
+        "[Loopback] Headphones (DAC USB-C)".to_string(),
+    ];
+    let mock_params = vec![
+        ("Space Mix".to_string(), "55%".to_string(), 0.55),
+        ("Room Size".to_string(), "68%".to_string(), 0.68),
+        ("Air Sheen".to_string(), "42%".to_string(), 0.42),
+    ];
+
+    let mut step_buf = vec![[0.0_f32; 2]; 800];
+    let cam = TripodOrbitCamera::new(preset.tripod, preset.bounds);
+
+    let mut render_case = |renderer: &mut SonoraRenderer,
+                       ui: &mut StudioUiOverlay,
+                       w: u32,
+                       h: u32,
+                       dpi: f32,
+                       mode: PresentationMode,
+                       show_dock: bool|
+     -> Result<(Vec<u8>, sonora_render::FrameTelemetry, sonora_render::faceplates::sony_ta_e2000::SonyTaE2000Layout), String> {
+        let eff_mode = preset.effective_presentation_mode(mode);
+        let dummy_tex = renderer.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("audit_5k_warmup_target"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: renderer.output_format(),
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let dummy_view = dummy_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+        renderer.unload_preset();
+        renderer.presentation_mode = eff_mode;
+        let bar_op = if show_dock { 1.0 } else { 0.0 };
+        let top_inset = sonora_ui::dock_faceplate_offset_px(dpi, bar_op);
+        renderer.top_bar_inset_px = top_inset;
+        renderer.input_gain_norm = sonora_ui::db_to_gain_norm(0.0);
+        renderer.custom_param_norms = [0.55, 0.68, 0.42];
+        renderer.hovered_fp_knob = -1;
+        renderer.hovered_fp_btn = -1;
+        renderer.set_backdrop_blur_active(show_dock);
+        renderer.load_preset(preset)?;
+        renderer.sync_dsp_state(&active_dsp);
+
+        let (tx, mut rx) = triple_buffer(AudioFrameSnapshot::default());
+        let mut analyzer = AudioAnalyzer::new(SAMPLE_RATE, tx);
+        let mut gen = TestSignalGenerator::new(SAMPLE_RATE, TestSignalMode::MusicPulse);
+        let mut snap = rx.read().clone();
+        for _ in 0..36 {
+            gen.fill_stereo(&mut step_buf);
+            analyzer.process_stereo_frames(&step_buf);
+            snap = rx.read().clone();
+            let _ = renderer.render_to_view(&dummy_view, w, h, &cam, &snap, |_, _, _, _, _, _| {});
+        }
+
+        let ui_state = StudioUiState {
+            preset_id: preset.id.into(),
+            preset_index: preset_idx,
+            preset_title: preset.title.into(),
+            preset_realm: preset.realm,
+            presentation_mode: eff_mode,
+            has_physical_faceplate: true,
+            has_bespoke_faceplate: true,
+            top_bar_pinned: show_dock,
+            dpi_scale: dpi,
+            audio_device_label: "System Loopback".into(),
+            audio_sources: mock_sources.clone(),
+            audio_active_source_idx: 0,
+            audio_live_dbfs: -8.5,
+            audio_live_dbfs_l: -8.5,
+            audio_live_dbfs_r: -10.8,
+            audio_live_level_01: 0.72,
+            audio_stream_active: true,
+            test_signal_mode: TestSignalMode::Off,
+            input_gain_db: 0.0,
+            bar_opacity: bar_op,
+            dsp_bypass: false,
+            dsp_dbfb_enabled: true,
+            tuning_params: mock_params.clone(),
+            ..StudioUiState::default()
+        };
+
+        let (rgba, tel) = renderer.render_offscreen_rgba_with_backdrop(
+            w,
+            h,
+            &cam,
+            &snap,
+            |dev, q, enc, view, bd, uw, uh| {
+                if show_dock {
+                    ui.render_with_backdrop(dev, q, enc, view, bd, uw, uh, &ui_state, &snap);
+                }
+            },
+        )?;
+
+        let layout = sonora_render::faceplates::sony_ta_e2000::SonyTaE2000Layout::compute(
+            w,
+            h,
+            top_inset,
+            eff_mode,
+        );
+        Ok((rgba, tel, layout))
+    };
+
+    // 1. 5120x1440 (32:9 5K Super-Ultrawide, dpi = 1.0, FrontFaceplate2D)
+    let (rgba_5k, tel_5k, layout_5k) = render_case(
+        &mut renderer,
+        &mut ui,
+        5120,
+        1440,
+        1.0,
+        PresentationMode::FrontFaceplate2D,
+        true,
+    )?;
+    if tel_5k.internal_res != (5120, 1440) || tel_5k.output_res != (5120, 1440) {
+        return Err(format!(
+            "5K res mismatch: internal={:?} output={:?}",
+            tel_5k.internal_res, tel_5k.output_res
+        ));
+    }
+    let exp_vfd_5k = (
+        layout_5k.vfd_rect[2].round() as u32,
+        layout_5k.vfd_rect[3].round() as u32,
+    );
+    let exp_deck_5k = (
+        layout_5k.deck_rect[2].round() as u32,
+        layout_5k.deck_rect[3].round() as u32,
+    );
+    let got_vfd_5k = renderer
+        .wave01_vfd_rt
+        .as_ref()
+        .map(|rt| (rt.width, rt.height))
+        .ok_or("missing wave01_vfd_rt for hw-ta-e2000")?;
+    let got_silk_5k = renderer.sony_ta_e2000_fp.silk_dimensions();
+    if got_vfd_5k != exp_vfd_5k {
+        return Err(format!(
+            "5K VFD target mismatch: got={got_vfd_5k:?} expected={exp_vfd_5k:?}"
+        ));
+    }
+    if got_silk_5k != exp_deck_5k {
+        return Err(format!(
+            "5K silkscreen size mismatch: got={got_silk_5k:?} expected={exp_deck_5k:?}"
+        ));
+    }
+    println!(
+        "[PASS] 5120x1440 Faceplate: internal={:?} vfd={got_vfd_5k:?} silk={got_silk_5k:?} vram={:.1} MB / {:.1} MB",
+        tel_5k.internal_res,
+        tel_5k.resident_vram_bytes as f64 / (1024.0 * 1024.0),
+        MAX_RESIDENT_VRAM_BYTES as f64 / (1024.0 * 1024.0),
+    );
+    if tel_5k.resident_vram_bytes > MAX_RESIDENT_VRAM_BYTES {
+        return Err(format!(
+            "5K resident VRAM {} exceeds budget {}",
+            tel_5k.resident_vram_bytes, MAX_RESIDENT_VRAM_BYTES
+        ));
+    }
+    SonoraRenderer::save_rgba_png(&out_dir.join("01_5k_5120x1440_full.png"), 5120, 1440, &rgba_5k)?;
+
+    // 3. Unscaled 1:1 crop of SONY, ES ingot, SERIES 2000 REFERENCE (1000x560)
+    let mut crop_decals = vec![0u8; 1000 * 560 * 4];
+    let dx0 = (layout_5k.fascia_rect[0] + 10.0)
+        .round()
+        .clamp(0.0, 5120.0 - 1000.0) as u32;
+    let dy0 = (layout_5k.fascia_rect[1] - 48.0)
+        .round()
+        .clamp(0.0, 1440.0 - 560.0) as u32;
+    copy_crop_1to1(&rgba_5k, 5120, 1440, dx0, dy0, 1000, 560, &mut crop_decals, 1000, 560, 0, 0)?;
+    SonoraRenderer::save_rgba_png(
+        &out_dir.join("03_crop_1to1_5k_header_decals.png"),
+        1000,
+        560,
+        &crop_decals,
+    )?;
+
+    // 4. Unscaled 1:1 stacked crop of VFD parametric plot/spectrum/telemetry + button silkscreen (1000x560)
+    let mut crop_vfd_btns = vec![0u8; 1000 * 560 * 4];
+    // Dark 2 px horizontal separator across rows 338..340
+    for y in 338..340 {
+        for x in 0..1000 {
+            let off = (y * 1000 + x) * 4;
+            crop_vfd_btns[off] = 60;
+            crop_vfd_btns[off + 1] = 68;
+            crop_vfd_btns[off + 2] = 82;
+            crop_vfd_btns[off + 3] = 255;
+        }
+    }
+    let vx0 = layout_5k.vfd_rect[0].round().clamp(0.0, 5120.0 - 1000.0) as u32;
+    let vy0 = layout_5k.vfd_rect[1].round().clamp(0.0, 1440.0 - 338.0) as u32;
+    copy_crop_1to1(&rgba_5k, 5120, 1440, vx0, vy0, 1000, 338, &mut crop_vfd_btns, 1000, 560, 0, 0)?;
+    let bx0 = (layout_5k.buttons[1][0] - 24.0)
+        .round()
+        .clamp(0.0, 5120.0 - 1000.0) as u32;
+    let by0 = (layout_5k.bay_rect[1] + 8.0)
+        .round()
+        .clamp(0.0, 1440.0 - 220.0) as u32;
+    copy_crop_1to1(&rgba_5k, 5120, 1440, bx0, by0, 1000, 220, &mut crop_vfd_btns, 1000, 560, 0, 340)?;
+    SonoraRenderer::save_rgba_png(
+        &out_dir.join("04_crop_1to1_5k_vfd_and_buttons.png"),
+        1000,
+        560,
+        &crop_vfd_btns,
+    )?;
+
+    // 2. 5120x2160 (21:9 5K2K Ultrawide, dpi = 1.25, FrontFaceplate2D)
+    let (rgba_5k2k, tel_5k2k, layout_5k2k) = render_case(
+        &mut renderer,
+        &mut ui,
+        5120,
+        2160,
+        1.25,
+        PresentationMode::FrontFaceplate2D,
+        true,
+    )?;
+    if tel_5k2k.internal_res != (5120, 2160) || tel_5k2k.output_res != (5120, 2160) {
+        return Err(format!(
+            "5K2K res mismatch: internal={:?} output={:?}",
+            tel_5k2k.internal_res, tel_5k2k.output_res
+        ));
+    }
+    let exp_vfd_5k2k = (
+        layout_5k2k.vfd_rect[2].round() as u32,
+        layout_5k2k.vfd_rect[3].round() as u32,
+    );
+    let exp_deck_5k2k = (
+        layout_5k2k.deck_rect[2].round() as u32,
+        layout_5k2k.deck_rect[3].round() as u32,
+    );
+    let got_vfd_5k2k = renderer
+        .wave01_vfd_rt
+        .as_ref()
+        .map(|rt| (rt.width, rt.height))
+        .ok_or("missing wave01_vfd_rt for 5K2K")?;
+    let got_silk_5k2k = renderer.sony_ta_e2000_fp.silk_dimensions();
+    if got_vfd_5k2k != exp_vfd_5k2k {
+        return Err(format!(
+            "5K2K VFD target mismatch: got={got_vfd_5k2k:?} expected={exp_vfd_5k2k:?}"
+        ));
+    }
+    if got_silk_5k2k != exp_deck_5k2k {
+        return Err(format!(
+            "5K2K silkscreen size mismatch: got={got_silk_5k2k:?} expected={exp_deck_5k2k:?}"
+        ));
+    }
+    println!(
+        "[PASS] 5120x2160 Faceplate @1.25x: internal={:?} vfd={got_vfd_5k2k:?} silk={got_silk_5k2k:?} vram={:.1} MB / {:.1} MB",
+        tel_5k2k.internal_res,
+        tel_5k2k.resident_vram_bytes as f64 / (1024.0 * 1024.0),
+        MAX_RESIDENT_VRAM_BYTES as f64 / (1024.0 * 1024.0),
+    );
+    if tel_5k2k.resident_vram_bytes > MAX_RESIDENT_VRAM_BYTES {
+        return Err(format!(
+            "5K2K resident VRAM {} exceeds budget {}",
+            tel_5k2k.resident_vram_bytes, MAX_RESIDENT_VRAM_BYTES
+        ));
+    }
+    SonoraRenderer::save_rgba_png(
+        &out_dir.join("02_5k2k_5120x2160_full.png"),
+        5120,
+        2160,
+        &rgba_5k2k,
+    )?;
+
+    // 5. BareSpectrum at 5120x1440 — verify full 5120 px native display buffer & crop right edge
+    let (rgba_bare, tel_bare, _) = render_case(
+        &mut renderer,
+        &mut ui,
+        5120,
+        1440,
+        1.0,
+        PresentationMode::BareSpectrum,
+        false,
+    )?;
+    let got_vfd_bare = renderer
+        .wave01_vfd_rt
+        .as_ref()
+        .map(|rt| (rt.width, rt.height))
+        .ok_or("missing wave01_vfd_rt for BareSpectrum")?;
+    if got_vfd_bare != (5120, 1440) {
+        return Err(format!(
+            "BareSpectrum 5K VFD target mismatch: got={got_vfd_bare:?} expected=(5120, 1440)"
+        ));
+    }
+    println!(
+        "[PASS] 5120x1440 BareSpectrum: internal={:?} vfd={got_vfd_bare:?} silk={:?} vram={:.1} MB / {:.1} MB",
+        tel_bare.internal_res,
+        renderer.sony_ta_e2000_fp.silk_dimensions(),
+        tel_bare.resident_vram_bytes as f64 / (1024.0 * 1024.0),
+        MAX_RESIDENT_VRAM_BYTES as f64 / (1024.0 * 1024.0),
+    );
+    let mut crop_bare = vec![0u8; 1000 * 560 * 4];
+    copy_crop_1to1(&rgba_bare, 5120, 1440, 4120, 20, 1000, 560, &mut crop_bare, 1000, 560, 0, 0)?;
+    SonoraRenderer::save_rgba_png(
+        &out_dir.join("05_crop_1to1_5k_bare_spectrum.png"),
+        1000,
+        560,
+        &crop_bare,
+    )?;
+
+    println!(
+        "[PASS] 5K/5K2K crispness audit completed in {:.2}s",
+        t0.elapsed().as_secs_f64()
+    );
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

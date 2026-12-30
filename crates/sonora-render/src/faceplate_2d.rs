@@ -16,8 +16,8 @@ pub struct Faceplate2dLayout {
 
 impl Faceplate2dLayout {
     pub fn compute(vp_w: u32, vp_h: u32, top_inset_px: f32, mode: PresentationMode) -> Self {
-        let w = vp_w.max(320) as f32;
-        let h = vp_h.max(200) as f32;
+        let w = vp_w.clamp(320, crate::quality::MAX_RENDER_WIDTH_PX) as f32;
+        let h = vp_h.clamp(200, crate::quality::MAX_RENDER_HEIGHT_PX) as f32;
         let inset = top_inset_px.clamp(0.0, h * 0.25).round();
         let canvas_h = (h - inset).max(160.0);
 
@@ -25,10 +25,10 @@ impl Faceplate2dLayout {
             return Self {
                 vp_w: w,
                 vp_h: h,
-                top_inset_px: inset,
+                top_inset_px: 0.0,
                 is_faceplate_2d: false,
-                fp_rect: [0.0, inset, w, canvas_h],
-                ap_rect: [0.0, inset, w, canvas_h],
+                fp_rect: [0.0, 0.0, w, h],
+                ap_rect: [0.0, 0.0, w, h],
                 knobs: [[0.0; 4]; 4],
                 buttons: [[0.0; 4]; 4],
             };
@@ -141,9 +141,9 @@ pub struct Faceplate2dUniform {
     pub btn_label_rects: [[f32; 4]; 4],
 }
 
-pub const SILK_W: u32 = 1024;
-pub const SILK_H: u32 = 256;
-pub const SILK_SLOT_H: u32 = 28;
+pub const SILK_W: u32 = 2048;
+pub const SILK_H: u32 = 512;
+pub const SILK_SLOT_H: u32 = 56;
 pub const SILK_SLOTS: usize = 9;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -514,7 +514,7 @@ impl Faceplate2dCompositor {
         btns: [&str; 4],
         header_px: f32,
     ) -> [(f32, f32); SILK_SLOTS] {
-        let clamped_hdr_px = header_px.clamp(13.0, 18.0).round();
+        let clamped_hdr_px = header_px.clamp(13.0, 44.0).round();
         let hdr_tenths = (clamped_hdr_px * 10.0).round() as u32;
         let unchanged = self.silk_cache_key.as_ref().is_some_and(|k| {
             k.header_px_tenths == hdr_tenths
@@ -533,10 +533,11 @@ impl Faceplate2dCompositor {
         }
 
         let font = self.silk_font.as_ref();
-        self.silk_dims[0] = rasterize_silk_slot(&mut self.silk_pixels, 0, header, font, clamped_hdr_px, 1.2);
+        let scale = (clamped_hdr_px / 16.0).clamp(1.0, 2.5);
+        self.silk_dims[0] = rasterize_silk_slot(&mut self.silk_pixels, 0, header, font, clamped_hdr_px, (1.2 * scale).round());
         for i in 0..4 {
-            self.silk_dims[1 + i] = rasterize_silk_slot(&mut self.silk_pixels, 1 + i, knobs[i], font, 11.5, 0.7);
-            self.silk_dims[5 + i] = rasterize_silk_slot(&mut self.silk_pixels, 5 + i, btns[i], font, 11.0, 0.7);
+            self.silk_dims[1 + i] = rasterize_silk_slot(&mut self.silk_pixels, 1 + i, knobs[i], font, (11.5 * scale).round(), (0.7 * scale).max(0.7));
+            self.silk_dims[5 + i] = rasterize_silk_slot(&mut self.silk_pixels, 5 + i, btns[i], font, (11.0 * scale).round(), (0.7 * scale).max(0.7));
         }
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {

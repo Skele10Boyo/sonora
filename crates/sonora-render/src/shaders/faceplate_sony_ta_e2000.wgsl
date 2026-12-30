@@ -137,60 +137,73 @@ fn sample_display_crisp(px: f32, py: f32, rect: vec4<f32>) -> vec3<f32> {
     return max(textureSampleLevel(t_disp, s_lin, vec2<f32>(u, v), 0.0).rgb, vec3<f32>(0.0));
 }
 
-fn sample_silk_slot(px: f32, py: f32, rect: vec4<f32>, slot: i32) -> f32 {
-    if (rect.z <= 0.5 || rect.w <= 0.5) { return 0.0; }
-    let ix = i32(floor(px - rect.x));
-    let iy = i32(floor(py - rect.y));
-    let rw = i32(ceil(rect.z));
-    let rh = i32(ceil(rect.w));
-    if (ix < 0 || ix >= rw || iy < 0 || iy >= rh || ix >= 1024 || iy >= 48) {
+fn sample_deck_silk(px: f32, py: f32, deck: vec4<f32>) -> f32 {
+    let dims = textureDimensions(t_silk);
+    let ix = i32(floor(px - deck.x));
+    let iy = i32(floor(py - deck.y));
+    if (ix < 0 || ix >= i32(dims.x) || iy < 0 || iy >= i32(dims.y)) {
         return 0.0;
     }
-    return clamp(textureLoad(t_silk, vec2<i32>(ix, slot * 48 + iy), 0).r, 0.0, 1.0);
+    return clamp(textureLoad(t_silk, vec2<i32>(ix, iy), 0).r, 0.0, 1.0);
 }
 
-// Composites a premultiplied-alpha mipmapped sRGB decal with explicit UV gradients (zero halo,
-// exact trilinear mip selection in non-uniform control flow) and optional 1.5 px AO contact shadow.
-fn composite_decal(
+// Snaps decal origin & height to exact integer physical pixels while preserving native pixel AR.
+fn snap_decal_rect(rect: vec4<f32>, tex: texture_2d<f32>) -> vec4<f32> {
+    if (rect.z <= 1.0 || rect.w <= 1.0) {
+        return vec4<f32>(0.0);
+    }
+    let dims = textureDimensions(tex);
+    let ar = f32(dims.x) / max(f32(dims.y), 1.0);
+    let dh = max(round(rect.w), 1.0);
+    let dw = max(dh * ar, 1.0);
+    return vec4<f32>(round(rect.x), round(rect.y), dw, dh);
+}
+
+fn decal_uv(px: f32, py: f32, srect: vec4<f32>) -> vec2<f32> {
+    return vec2<f32>(
+        (px - srect.x) / max(srect.z, 1.0),
+        (py - srect.y) / max(srect.w, 1.0),
+    );
+}
+
+// Composites a decal already sampled in uniform control flow via `textureSampleBias(..., -0.45)`.
+fn blend_decal_sampled(
     base_col: vec3<f32>,
     px: f32,
     py: f32,
-    rect: vec4<f32>,
-    tex: texture_2d<f32>,
+    srect: vec4<f32>,
+    s_pm: vec4<f32>,
+    sh_a: f32,
     cast_ao: bool,
 ) -> vec3<f32> {
-    if (rect.z <= 1.0 || rect.w <= 1.0) { return base_col; }
-    let pad_bot = select(0.5, 2.5, cast_ao);
-    if (px < rect.x - 1.0 || px > rect.x + rect.z + 1.0 || py < rect.y - 1.0 || py > rect.y + rect.w + pad_bot) {
+    if (srect.z <= 1.0 || srect.w <= 1.0) {
         return base_col;
     }
-    let duv_dx = vec2<f32>(1.0 / rect.z, 0.0);
-    let duv_dy = vec2<f32>(0.0, 1.0 / rect.w);
     var col = base_col;
     if (cast_ao) {
-        let sh_u = (px - rect.x) / rect.z;
-        let sh_v = (py - 1.5 - rect.y) / rect.w;
+        let sh_u = (px - srect.x) / srect.z;
+        let sh_v = (py - 1.5 - srect.y) / srect.w;
         if (sh_u >= 0.0 && sh_u <= 1.0 && sh_v >= 0.0 && sh_v <= 1.0) {
-            let sh_a = textureSampleGrad(tex, s_decal, vec2<f32>(sh_u, sh_v), duv_dx, duv_dy).a;
             col *= (1.0 - clamp(sh_a * 0.45, 0.0, 0.60));
         }
     }
-    let u = (px - rect.x) / rect.z;
-    let v = (py - rect.y) / rect.w;
-    if (u >= 0.0 && u <= 1.0 && v >= 0.0 && v <= 1.0) {
-        let s_pm = textureSampleGrad(tex, s_decal, vec2<f32>(u, v), duv_dx, duv_dy);
-        if (s_pm.a > 1.0e-3) {
-            // Recover straight linear color from premultiplied Rgba8UnormSrgb mip fetch,
-            // clamp non-emissive metal below bloom blowout, and invert ACES for exact match.
-            let lin_rgb = clamp(s_pm.rgb / max(s_pm.a, 1.0e-4), vec3<f32>(0.0), vec3<f32>(0.86));
-            let hdr_rgb = vec3<f32>(aces_inv_ch(lin_rgb.r), aces_inv_ch(lin_rgb.g), aces_inv_ch(lin_rgb.b));
-            col = col * (1.0 - s_pm.a) + hdr_rgb * s_pm.a;
-        }
+    let u = (px - srect.x) / srect.z;
+    let v = (py - srect.y) / srect.w;
+    if (u >= 0.0 && u <= 1.0 && v >= 0.0 && v <= 1.0 && s_pm.a > 1.0e-3) {
+        // Recover straight linear color from premultiplied Rgba8UnormSrgb mip fetch,
+        // invert ACES for perceptual parity, then cap strictly <= 0.98 so zero bloom bleeds.
+        let lin_rgb = clamp(s_pm.rgb / max(s_pm.a, 1.0e-4), vec3<f32>(0.0), vec3<f32>(0.86));
+        let hdr_rgb = clamp(
+            vec3<f32>(aces_inv_ch(lin_rgb.r), aces_inv_ch(lin_rgb.g), aces_inv_ch(lin_rgb.b)),
+            vec3<f32>(0.0),
+            vec3<f32>(0.98),
+        );
+        col = col * (1.0 - s_pm.a) + hdr_rgb * s_pm.a;
     }
-    return col;
+    return min(col, vec3<f32>(0.98));
 }
 
-// Organic figured Santos rosewood with cylindrical horizontal normal roll-off & glossy clearcoat.
+// Organic figured Santos rosewood with physical-pixel pore micro-detail & glossy clearcoat.
 fn shade_santos_rosewood(
     px: f32,
     py: f32,
@@ -199,23 +212,24 @@ fn shade_santos_rosewood(
     cw: f32,
     ch: f32,
     is_left: bool,
-    s: f32,
 ) -> vec3<f32> {
     let u = clamp((px - cx0) / max(cw, 1.0), 0.0, 1.0);
     let v = clamp((py - cy0) / max(ch, 1.0), 0.0, 1.0);
     let seed = select(41.7, 13.3, is_left);
 
-    // Multi-octave domain-warped cathedral wood figure (zero uniform sine stripes)
+    // Multi-octave domain-warped cathedral wood figure + crisp physical-pixel grain fibers
     let warp_a = fbm4(vec2<f32>(u * 2.8 + seed, v * 3.1));
     let warp_b = fbm4(vec2<f32>(u * 5.6 - seed * 0.4, v * 1.9 + warp_a * 1.4));
     let cathedral_ring = fbm4(vec2<f32>(u * 8.5 + warp_a * 2.8 + warp_b * 1.5, v * 2.4 + warp_a * 1.6));
-    let fine_grain = fbm4(vec2<f32>(u * 30.0 + warp_b * 2.2, v * 6.5));
-    let figure = clamp(cathedral_ring * 0.72 + fine_grain * 0.28, 0.0, 1.0);
+    let fine_grain = value_noise(vec2<f32>(px * 0.14 + warp_b * 3.0 + seed * 3.0, py * 0.024));
+    let micro_fiber = value_noise(vec2<f32>(px * 0.46 + warp_a * 2.0, py * 0.038));
+    let figure = clamp(cathedral_ring * 0.62 + fine_grain * 0.26 + micro_fiber * 0.12, 0.0, 1.0);
     let heart_band = smoothstep(0.24, 0.72, figure);
 
-    // Vertical open-pore dark resin vessels
-    let pore_raw = value_noise(vec2<f32>(u * 58.0 + seed * 2.0 + warp_a * 2.0, v * 9.0));
-    let pore = smoothstep(0.76, 0.94, pore_raw) * smoothstep(0.22, 0.72, value_noise(vec2<f32>(u * 14.0, v * 48.0)));
+    // Physical-pixel open-pore dark resin vessels (get finer at 5K width!)
+    let pore_raw = value_noise(vec2<f32>(px * 0.26 + seed * 5.0 + warp_a * 4.0, py * 0.030));
+    let pore = smoothstep(0.75, 0.93, pore_raw)
+        * smoothstep(0.20, 0.72, value_noise(vec2<f32>(px * 0.08, py * 0.11)));
 
     let c_pore = srgb_to_aces_hdr(vec3<f32>(0.105, 0.036, 0.020));  // #1c0a06
     let c_body = srgb_to_aces_hdr(vec3<f32>(0.310, 0.128, 0.076));  // #4f2013
@@ -250,26 +264,26 @@ fn shade_santos_rosewood(
     var col = albedo * diff;
     col += vec3<f32>(1.0, 0.90, 0.78) * (spec_broad + spec_coat * 0.55 + spec_ribbon * 0.22);
 
-    // Subtle dark vignette hugging outer edge & machined seam + top chamfer catchlight
+    // Subtle dark vignette hugging outer edge & machined seam + physical 1.1 px top chamfer catchlight
     let seam_ao = 1.0 - 0.48 * pow(1.0 - t_outer, 6.0);
     let outer_ao = 1.0 - 0.34 * pow(t_outer, 5.0);
     col *= seam_ao * outer_ao;
-    col += vec3<f32>(0.85, 0.66, 0.48) * exp(-pow(v * 95.0 * max(s, 0.6), 2.0)) * 0.18;
-    col *= (1.0 - 0.45 * smoothstep(0.990, 1.0, v));
-    return col;
+    col += vec3<f32>(0.85, 0.66, 0.48) * exp(-pow((py - cy0) / 1.1, 2.0)) * 0.18;
+    col *= (1.0 - 0.45 * smoothstep(ch - 2.0, ch, py - cy0));
+    return min(col, vec3<f32>(0.98));
 }
 
-// Brushed black-anodized aluminum fascia surface (#13161c) with Nyquist-clamped micro-grain.
-fn shade_brushed_aluminum(px: f32, py: f32, rect: vec4<f32>, s: f32) -> vec3<f32> {
+// Brushed black-anodized aluminum fascia (#13161c) with true physical-pixel horizontal brush streaks.
+fn shade_brushed_aluminum(px: f32, py: f32, rect: vec4<f32>) -> vec3<f32> {
     let u = clamp((px - rect.x) / max(rect.z, 1.0), 0.0, 1.0);
     let v = clamp((py - rect.y) / max(rect.w, 1.0), 0.0, 1.0);
     let base = srgb_to_aces_hdr(vec3<f32>(0.0745, 0.0863, 0.1098)); // #13161c
 
-    // Multi-octave Nyquist-safe horizontal brush lines (zero vertical moire)
-    let r1 = hash21(vec2<f32>(floor(u * 24.0), floor(py * 0.50)));
-    let r2 = value_noise(vec2<f32>(u * 6.5, py * 0.38));
-    let r3 = value_noise(vec2<f32>(u * 1.8 + 4.2, py * 0.11));
-    let scratch = (r1 - 0.5) * 0.055 + (r2 - 0.5) * 0.085 + (r3 - 0.5) * 0.045;
+    // True 1-physical-pixel-tall horizontal brushed streaks (finer and crisper at 5K width!)
+    let r1 = hash21(vec2<f32>(floor(px * 0.012), floor(py)));
+    let r2 = value_noise(vec2<f32>(px * 0.008, py * 0.48));
+    let r3 = value_noise(vec2<f32>(px * 0.002 + 4.2, py * 0.14));
+    let scratch = (r1 - 0.5) * 0.068 + (r2 - 0.5) * 0.075 + (r3 - 0.5) * 0.042;
 
     // Overhead studio softbox vertical sheen across anodized panel
     let softbox = 0.80 + 0.34 * exp(-pow((v - 0.16) * 2.1, 2.0))
@@ -277,18 +291,18 @@ fn shade_brushed_aluminum(px: f32, py: f32, rect: vec4<f32>, s: f32) -> vec3<f32
         - 0.22 * pow(v, 1.85);
     var col = base * (softbox * (1.0 + scratch));
 
-    // Faint warm ambient lift near outer edge-rub patina
-    let edge_wear = smoothstep(0.012, 0.0, v) + smoothstep(0.992, 1.0, v) * 0.45;
+    // Faint warm ambient lift near outer edge-rub patina (physical pixels)
+    let edge_wear = smoothstep(3.0, 0.0, py - rect.y) + smoothstep(3.0, 0.0, rect.y + rect.w - py) * 0.45;
     col += vec3<f32>(0.08, 0.085, 0.098) * edge_wear * (0.25 + 0.20 * r2);
 
-    // Subtle brushed highlight streaks
-    let fine_hi = smoothstep(0.84, 0.99, value_noise(vec2<f32>(u * 9.0, py * 0.95)));
-    col += vec3<f32>(0.018, 0.020, 0.026) * fine_hi * smoothstep(0.75, 0.0, v) * clamp(s, 0.6, 1.4);
-    return col;
+    // Fine single-pixel specular brush filaments
+    let fine_hi = smoothstep(0.86, 0.99, value_noise(vec2<f32>(px * 0.016, py * 1.0)));
+    col += vec3<f32>(0.020, 0.022, 0.028) * fine_hi * smoothstep(0.75, 0.0, v);
+    return min(col, vec3<f32>(0.98));
 }
 
 // 2.5D ray-shaded lathe-turned rotary knob with diamond knurling, 4-lobe conic-anisotropic top disc,
-// directional cast AO drop shadow, radial tick collar, and glowing fiber-optic LED pointer pip.
+// physical-pixel concentric lathe grooves, cast AO drop shadow, tick collar, and emissive LED pip.
 fn shade_es_rotary_knob(
     base_col: vec3<f32>,
     px: f32,
@@ -313,7 +327,7 @@ fn shade_es_rotary_knob(
     let span_a = 1.50 * PI;   // +270 deg sweep
     let val_ang = start_a + kv * span_a;
 
-    // 1. Radial silkscreened attenuator tick ring (-135 deg .. +135 deg)
+    // 1. Radial silkscreened attenuator tick ring (-135 deg .. +135 deg) with 1.0 px AA
     let ang_top = atan2(p.x, -p.y);
     let tick_count = select(13, 21, is_master);
     let major_step = select(3, 5, is_master);
@@ -327,17 +341,20 @@ fn shade_es_rotary_knob(
         let da_px = abs(idx_f - f32(idx_i)) * (span_a / f32(tick_count - 1)) * d;
         let is_maj = (idx_i % major_step) == 0;
         let r_end = select(t_r_out_min, t_r_out_maj, is_maj);
-        let t_w = select(0.55 * s, 0.90 * s, is_maj);
-        if (d <= r_end + 0.6 && da_px < t_w + 0.8) {
-            let tm = (1.0 - smoothstep(t_w * 0.4, t_w + 0.55, da_px))
-                * smoothstep(t_r_in - 0.5, t_r_in + 0.5, d)
-                * (1.0 - smoothstep(r_end - 0.5, r_end + 0.5, d));
-            let tick_ink = select(
-                srgb_to_aces_hdr(vec3<f32>(0.50, 0.54, 0.60)),
-                srgb_to_aces_hdr(vec3<f32>(0.78, 0.82, 0.88)),
-                is_maj,
+        let t_hw = select(0.55, 0.90, is_maj) * max(s * 0.45, 0.75);
+        if (d <= r_end + 0.8 && da_px < t_hw + 0.8) {
+            let tm = (1.0 - smoothstep(-0.5, 0.5, da_px - t_hw))
+                * smoothstep(-0.5, 0.5, d - t_r_in)
+                * (1.0 - smoothstep(-0.5, 0.5, d - r_end));
+            let tick_ink = min(
+                select(
+                    srgb_to_aces_hdr(vec3<f32>(0.50, 0.54, 0.60)),
+                    srgb_to_aces_hdr(vec3<f32>(0.78, 0.82, 0.88)),
+                    is_maj,
+                ),
+                vec3<f32>(0.98),
             );
-            col = mix(col, tick_ink, tm * select(0.62, 0.86, is_maj));
+            col = mix(col, tick_ink, tm * select(0.66, 0.88, is_maj));
         }
     }
 
@@ -356,7 +373,7 @@ fn shade_es_rotary_knob(
     }
 
     // 3. Knob body: diamond-knurled cylinder sidewall + 45-deg bevel + 4-lobe spun conic-anisotropic disc
-    let body_m = 1.0 - smoothstep(r - 0.65, r + 0.65, d);
+    let body_m = 1.0 - smoothstep(-0.5, 0.5, d - r);
     if (body_m > 0.001) {
         let skirt_w = select(2.8, 5.2, is_master) * s;
         let face_r = max(r - skirt_w, 2.0);
@@ -367,7 +384,7 @@ fn shade_es_rotary_knob(
         // Sidewall: 72-tooth diamond knurl on master (40 on sub-knobs) catching rim light
         let teeth = select(40.0, 72.0, is_master);
         let knurl_wave = cos(ang_cyl * teeth);
-        let knurl_cross = cos(ang_cyl * teeth * 0.5 + (d - face_r) * 1.15 / max(s, 0.5));
+        let knurl_cross = cos(ang_cyl * teeth * 0.5 + (d - face_r) * 1.15);
         let knurl_h = knurl_wave * 0.70 + knurl_cross * 0.30;
         let rad_dir = normalize(select(vec2<f32>(1.0, 0.0), p, d > 1.0e-3));
         let tang_dir = vec2<f32>(-rad_dir.y, rad_dir.x);
@@ -376,17 +393,17 @@ fn shade_es_rotary_knob(
         let skirt_diff = 0.22 + 0.78 * max(dot(n_skirt, l_key), 0.0);
         let skirt_spec = ggx_spec(n_skirt, v_dir, l_key, 0.24) * 0.85;
         let tooth_ao = 0.54 + 0.46 * smoothstep(-0.65, 0.65, knurl_h);
-        var knob_c = (skirt_albedo * skirt_diff + vec3<f32>(0.90, 0.94, 1.0) * skirt_spec) * tooth_ao;
+        var knob_c = min((skirt_albedo * skirt_diff + vec3<f32>(0.90, 0.94, 1.0) * skirt_spec) * tooth_ao, vec3<f32>(0.98));
 
         // Top spun dark-gunmetal 4-lobe conic-anisotropic disc (rotates live with knob angle!)
-        let face_m = 1.0 - smoothstep(face_r - 0.6, face_r + 0.6, d);
+        let face_m = 1.0 - smoothstep(-0.5, 0.5, d - face_r);
         if (face_m > 0.001) {
             let rn = d / max(face_r, 1.0);
             let rel_ang = ang_top - val_ang;
-            // 4-lobe conic anisotropic sheen rotating subtly with knob + stationary softbox bias
             let lobe4 = pow(abs(cos(2.0 * rel_ang - 0.55)), 1.5);
             let lobe_box = pow(abs(cos(2.0 * (ang_top + 0.72))), 2.2);
-            let lathe_rings = 0.965 + 0.035 * sin(rn * 48.0 * clamp(s, 0.6, 1.4));
+            // Physical-pixel concentric spun-aluminum lathe micro-grooves
+            let lathe_rings = 0.962 + 0.038 * sin(d * 1.85);
             let dome_n = normalize(vec3<f32>(-p.x / max(face_r * 6.5, 1.0), -p.y / max(face_r * 6.5, 1.0), 1.0));
             let face_diff = 0.76 + 0.36 * max(dot(dome_n, l_key), 0.0);
 
@@ -394,39 +411,42 @@ fn shade_es_rotary_knob(
             let gun_hi = srgb_to_aces_hdr(vec3<f32>(0.245, 0.268, 0.310));
             var face_c = mix(gun_dark, gun_hi, clamp(lobe4 * 0.55 + lobe_box * 0.45, 0.0, 1.0)) * lathe_rings * face_diff;
 
-            // Fine machined concentric groove accents
-            let g1 = exp(-pow((rn - 0.42) * 55.0, 2.0));
-            let g2 = exp(-pow((rn - 0.70) * 65.0, 2.0));
-            face_c *= (1.0 - 0.18 * (g1 + g2));
+            // Fine physical-pixel machined concentric groove accents
+            let g1 = exp(-pow((d - face_r * 0.42) / 0.85, 2.0));
+            let g2 = exp(-pow((d - face_r * 0.70) / 0.85, 2.0));
+            face_c *= (1.0 - 0.20 * (g1 + g2));
             // Subtle center lathe dimple shading
             face_c *= (0.86 + 0.14 * smoothstep(0.0, 0.24, rn));
 
-            // 45-degree diamond-cut bright rim bevel around top face edge
-            let cham_m = exp(-pow((d - face_r + 0.8 * s) / max(0.95 * s, 0.7), 2.0));
+            // 45-degree diamond-cut bright rim bevel around top face edge (physical pixel crispness)
+            let cham_m = exp(-pow((d - face_r + 0.9) / 0.85, 2.0));
             let cham_lit = 0.28 + 0.72 * clamp(dot(rad_dir, normalize(vec2<f32>(-0.6, -0.8))) * 0.5 + 0.5, 0.0, 1.0);
             face_c += vec3<f32>(0.42, 0.46, 0.54) * cham_m * cham_lit;
 
-            // Machined dark index groove along pointer angle
+            // Machined dark index groove along pointer angle (1.0 px AA edges)
             let dir = vec2<f32>(sin(val_ang), -cos(val_ang));
             let perp = vec2<f32>(dir.y, -dir.x);
             let along = dot(p, dir);
             let side = abs(dot(p, perp));
-            if (along >= face_r * 0.36 && along <= face_r * 0.90 && side < 1.8 * s) {
-                let groove_m = 1.0 - smoothstep(0.5 * s, 1.15 * s, side);
-                face_c = mix(face_c, srgb_to_aces_hdr(vec3<f32>(0.02, 0.022, 0.028)), groove_m * 0.85);
+            let groove_hw = max(0.75, 0.65 * s);
+            if (along >= face_r * 0.36 && along <= face_r * 0.90 && side < groove_hw + 1.0) {
+                let groove_m = 1.0 - smoothstep(-0.5, 0.5, side - groove_hw);
+                face_c = mix(face_c, srgb_to_aces_hdr(vec3<f32>(0.02, 0.022, 0.028)), groove_m * 0.88);
             }
+            // Clamp non-emissive spun aluminum face strictly <= 0.98 before emissive LED pip.
+            face_c = min(face_c, vec3<f32>(0.98));
 
-            // Glowing inset fiber-optic LED pointer pip
+            // Glowing inset fiber-optic LED pointer pip (self-emissive HDR 1.95..2.4)
             let pip_pos = dir * (face_r * select(0.68, 0.74, is_master));
             let pip_d = length(p - pip_pos);
             let pip_r = select(1.9, 2.5, is_master) * s;
             let pip_hdr = led_rgb * 1.95;
             if (pip_d < pip_r * 4.5) {
-                let pip_halo = exp(-pow(pip_d / max(pip_r * 1.9, 0.8), 2.0)) * 0.42;
+                let pip_halo = exp(-pow(pip_d / max(pip_r * 1.9, 0.8), 2.0)) * 0.36;
                 face_c += led_rgb * pip_halo;
-                let well_p = 1.0 - smoothstep(pip_r * 0.9, pip_r * 1.35, pip_d);
+                let well_p = 1.0 - smoothstep(-0.5, 0.5, pip_d - pip_r * 1.15);
                 face_c = mix(face_c, srgb_to_aces_hdr(vec3<f32>(0.03, 0.015, 0.012)), well_p);
-                let jewel = 1.0 - smoothstep(pip_r * 0.52, pip_r * 0.86, pip_d);
+                let jewel = 1.0 - smoothstep(-0.5, 0.5, pip_d - pip_r * 0.72);
                 let hot_pip = mix(pip_hdr, vec3<f32>(2.4, 2.2, 2.1), exp(-pow(pip_d / max(pip_r * 0.42, 0.5), 2.0)) * 0.70);
                 face_c = mix(face_c, hot_pip, jewel);
             }
@@ -435,8 +455,8 @@ fn shade_es_rotary_knob(
         }
 
         if (is_hov) {
-            let h_rim = exp(-pow((d - r + 0.5 * s) / max(1.0 * s, 0.7), 2.0));
-            knob_c += vec3<f32>(0.95, 0.65, 0.25) * h_rim * 0.55;
+            let h_rim = exp(-pow((d - r + 0.6) / 0.9, 2.0));
+            knob_c = mix(knob_c, min(knob_c + vec3<f32>(0.72, 0.48, 0.18), vec3<f32>(0.98)), h_rim * 0.70);
         }
         col = mix(col, knob_c, body_m);
     }
@@ -448,20 +468,30 @@ fn shade_es_rotary_knob(
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let vp_w = max(u_fp.canvas_and_mode.x, 1.0);
     let vp_h = max(u_fp.canvas_and_mode.y, 1.0);
-    let top_inset = u_fp.canvas_and_mode.z;
     let is_fp = u_fp.canvas_and_mode.w > 0.5;
     let px = in.pos.x;
     let py = in.pos.y;
 
-    // BareSpectrum Mode: 100% edge-to-edge native-DPI TA-E2000ESD VFD display
+    // BareSpectrum Mode: 100% edge-to-edge 1:1 native physical-pixel TA-E2000ESD VFD display
     if (!is_fp) {
-        let active_rect = vec4<f32>(0.0, top_inset, vp_w, max(vp_h - top_inset, 1.0));
-        if (py >= active_rect.y) {
-            let c = sample_display_crisp(px, py, active_rect) * u_fp.optics_and_hover.z;
-            return vec4<f32>(clamp(c, vec3<f32>(0.0), vec3<f32>(16.0)), 1.0);
-        }
-        return vec4<f32>(srgb_to_aces_hdr(vec3<f32>(0.018, 0.018, 0.024)), 1.0);
+        let active_rect = vec4<f32>(0.0, 0.0, vp_w, vp_h);
+        let c = sample_display_crisp(px, py, active_rect) * u_fp.optics_and_hover.z;
+        return vec4<f32>(clamp(c, vec3<f32>(0.0), vec3<f32>(16.0)), 1.0);
     }
+
+    // Sample all 4 Lanczos-3 mipmapped brand decals unconditionally in uniform control flow
+    // with `textureSampleBias(..., -0.45)` so brushed chrome & micro-silkscreen stay tack-sharp.
+    let srect_sony = snap_decal_rect(u_fp.sony_emblem_rect, t_decal_sony);
+    let srect_es = snap_decal_rect(u_fp.es_badge_rect, t_decal_es);
+    let srect_ser = snap_decal_rect(u_fp.series_badge_rect, t_decal_series);
+    let srect_mod = snap_decal_rect(u_fp.model_decal_rect, t_decal_model);
+
+    let smp_sony = textureSampleBias(t_decal_sony, s_decal, decal_uv(px, py, srect_sony), -0.45);
+    let smp_sony_sh = textureSampleBias(t_decal_sony, s_decal, decal_uv(px, py - 1.5, srect_sony), -0.45).a;
+    let smp_es = textureSampleBias(t_decal_es, s_decal, decal_uv(px, py, srect_es), -0.45);
+    let smp_es_sh = textureSampleBias(t_decal_es, s_decal, decal_uv(px, py - 1.5, srect_es), -0.45).a;
+    let smp_ser = textureSampleBias(t_decal_series, s_decal, decal_uv(px, py, srect_ser), -0.45);
+    let smp_mod = textureSampleBias(t_decal_model, s_decal, decal_uv(px, py, srect_mod), -0.45);
 
     let deck = u_fp.deck_rect;
     let rx = u_fp.fascia_rect.x;
@@ -471,7 +501,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let cheek_w = u_fp.cheek_and_scale.x;
     let seam_w = u_fp.cheek_and_scale.y;
     let s = max(u_fp.cheek_and_scale.z, 0.4);
-    let header_rule_y = u_fp.cheek_and_scale.w;
+    let header_rule_y = floor(u_fp.cheek_and_scale.w) + 0.5;
     let hover_knob = i32(round(u_fp.optics_and_hover.w));
     let hover_btn = i32(round(u_fp.hover_btn_and_audio.x));
     let vfd_spill_amber = u_fp.optics_and_hover.x;
@@ -487,7 +517,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let rib_shade = 0.56 + 0.86 * max(dot(rib_n, bg_light), 0.0);
     let wall_spot = 0.80 + 0.62 * exp(-pow((in.uv.x - 0.5) * 1.55, 2.0) - pow((in.uv.y - 0.42) * 1.7, 2.0));
     let vig = clamp(1.0 - 0.44 * pow(length((in.uv - vec2<f32>(0.5, 0.50)) * vec2<f32>(1.1, 1.35)), 1.6), 0.28, 1.0);
-    var col = bg_base * rib_shade * wall_spot * vig;
+    var col = min(bg_base * rib_shade * wall_spot * vig, vec3<f32>(0.98));
 
     // 2. Soft Multi-Layered AO & Directional Cast Drop Shadow behind Chassis
     let deck_c = vec2<f32>(deck.x + deck.z * 0.5, deck.y + deck.w * 0.5);
@@ -514,11 +544,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let foot_c = srgb_to_aces_hdr(vec3<f32>(0.055, 0.060, 0.072)) * (0.65 + 0.45 * (1.0 - fnx * fnx));
             let lip = smoothstep(deck.y + deck.w + foot_h - 2.2 * s, deck.y + deck.w + foot_h - 0.6 * s, py);
             let foot_lip = srgb_to_aces_hdr(vec3<f32>(0.22, 0.23, 0.26)) * lip * (1.0 - 0.4 * abs(fnx));
-            col = mix(col, foot_c + foot_lip, 0.96);
+            col = mix(col, min(foot_c + foot_lip, vec3<f32>(0.98)), 0.96);
         }
     }
 
-    // 3. Figured Santos Rosewood Side Cheeks (2.5% deck width each) + 2 px Reveal Shadow Groove
+    // 3. Figured Santos Rosewood Side Cheeks (2.5% deck width each) + crisp Reveal Shadow Groove
     let lc_rect = vec4<f32>(deck.x, deck.y, cheek_w, deck.w);
     let rc_rect = vec4<f32>(deck.x + deck.z - cheek_w, deck.y, cheek_w, deck.w);
     let d_lc = sd_round_box(
@@ -527,8 +557,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         2.5 * s,
     );
     if (d_lc < 1.0) {
-        let m = 1.0 - smoothstep(-0.6, 0.6, d_lc);
-        let wc = shade_santos_rosewood(px, py, lc_rect.x, lc_rect.y, lc_rect.z, lc_rect.w, true, s);
+        let m = 1.0 - smoothstep(-0.5, 0.5, d_lc);
+        let wc = shade_santos_rosewood(px, py, lc_rect.x, lc_rect.y, lc_rect.z, lc_rect.w, true);
         col = mix(col, wc, m);
     }
     let d_rc = sd_round_box(
@@ -537,11 +567,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         2.5 * s,
     );
     if (d_rc < 1.0) {
-        let m = 1.0 - smoothstep(-0.6, 0.6, d_rc);
-        let wc = shade_santos_rosewood(px, py, rc_rect.x, rc_rect.y, rc_rect.z, rc_rect.w, false, s);
+        let m = 1.0 - smoothstep(-0.5, 0.5, d_rc);
+        let wc = shade_santos_rosewood(px, py, rc_rect.x, rc_rect.y, rc_rect.z, rc_rect.w, false);
         col = mix(col, wc, m);
     }
-    // 2 px dark shadow reveal seam between rosewood cheeks and brushed aluminum fascia
+    // Crisp dark shadow reveal seam between rosewood cheeks and brushed aluminum fascia
     let in_seam_l = px >= lc_rect.x + lc_rect.z - 0.5 && px <= rx + 0.5;
     let in_seam_r = px >= rx + rw - 0.5 && px <= rc_rect.x + 0.5;
     if ((in_seam_l || in_seam_r) && py >= ry - 1.0 && py <= ry + rh + 1.0 && seam_w > 0.5) {
@@ -553,40 +583,39 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let f_half = vec2<f32>(rw * 0.5, rh * 0.5);
     let d_fas = sd_round_box(vec2<f32>(px, py) - f_center, f_half, 3.0 * s);
     if (d_fas >= 1.0) {
-        return vec4<f32>(clamp(col, vec3<f32>(0.0), vec3<f32>(16.0)), 1.0);
+        return vec4<f32>(clamp(col, vec3<f32>(0.0), vec3<f32>(0.98)), 1.0);
     }
 
-    let fp_mask = 1.0 - smoothstep(-0.65, 0.65, d_fas);
-    var pcol = shade_brushed_aluminum(px, py, u_fp.fascia_rect, s);
+    let fp_mask = 1.0 - smoothstep(-0.5, 0.5, d_fas);
+    var pcol = shade_brushed_aluminum(px, py, u_fp.fascia_rect);
 
-    // 1.5 px diamond-chamfered top specular catchlight & dark recessed perimeter bevel
+    // Physical-pixel diamond-chamfered top specular catchlight & dark recessed perimeter bevel
     let top_dist = py - ry;
     let bot_dist = (ry + rh) - py;
     let left_dist = px - rx;
     let right_dist = (rx + rw) - px;
-    let top_cham = exp(-pow(top_dist / 1.15, 2.0));
-    let bot_edge = exp(-pow(bot_dist / 1.55, 2.0));
-    let side_cham = exp(-pow(min(left_dist, right_dist) / 1.0, 2.0));
+    let top_cham = exp(-pow(top_dist / 1.0, 2.0));
+    let bot_edge = exp(-pow(bot_dist / 1.35, 2.0));
+    let side_cham = exp(-pow(min(left_dist, right_dist) / 0.9, 2.0));
     pcol += vec3<f32>(0.32, 0.35, 0.42) * top_cham * 0.65;
     pcol += vec3<f32>(0.10, 0.11, 0.13) * side_cham * 0.42;
     pcol *= (1.0 - 0.55 * bot_edge);
-    // Subtle corner bare-aluminum edge-wear catchlight
-    let wear_bot = exp(-pow((bot_dist - 2.2) / 0.85, 2.0)) * (0.28 + 0.30 * exp(-pow((min(left_dist, right_dist) - 8.0) / 18.0, 2.0)));
-    pcol += vec3<f32>(0.14, 0.15, 0.17) * wear_bot;
+    let wear_bot = exp(-pow((bot_dist - 2.0) / 0.8, 2.0)) * (0.28 + 0.30 * exp(-pow((min(left_dist, right_dist) - 8.0) / 18.0, 2.0)));
+    pcol = min(pcol + vec3<f32>(0.14, 0.15, 0.17) * wear_bot, vec3<f32>(0.98));
 
-    // Laser-etched bronze-gold header divider hairline
+    // Laser-etched bronze-gold header divider hairline (snapped to pixel center, 1.0 px AA)
     let d_hrule = abs(py - header_rule_y);
-    if (d_hrule < 1.2 && px >= u_fp.vfd_rect.x && px <= rx + rw - 0.025 * rw) {
-        let rm = 1.0 - smoothstep(0.3, 1.05, d_hrule);
-        pcol = mix(pcol, srgb_to_aces_hdr(vec3<f32>(0.48, 0.38, 0.21)), rm * 0.48);
+    if (d_hrule < 1.0 && px >= u_fp.vfd_rect.x && px <= rx + rw - 0.025 * rw) {
+        let rm = 1.0 - smoothstep(0.0, 0.85, d_hrule);
+        pcol = mix(pcol, min(srgb_to_aces_hdr(vec3<f32>(0.48, 0.38, 0.21)), vec3<f32>(0.98)), rm * 0.52);
     }
 
-    // 5. Purpose-Generated 2K Nano-Banana Metallic Brand Decals (full premultiplied mip chains,
-    //    exact native aspect ratios, 1.5 px downward AO contact shadow on raised SONY & ES only).
-    pcol = composite_decal(pcol, px, py, u_fp.sony_emblem_rect, t_decal_sony, true);
-    pcol = composite_decal(pcol, px, py, u_fp.es_badge_rect, t_decal_es, true);
-    pcol = composite_decal(pcol, px, py, u_fp.series_badge_rect, t_decal_series, false);
-    pcol = composite_decal(pcol, px, py, u_fp.model_decal_rect, t_decal_model, false);
+    // 5. Purpose-Generated 2K Nano-Banana Metallic Brand Decals (Lanczos-3 + unsharp mip chain,
+    //    16x anisotropy, bias -0.45, snapped integer rects, <= 0.98 linear HDR cap = 0.0 bloom).
+    pcol = blend_decal_sampled(pcol, px, py, srect_sony, smp_sony, smp_sony_sh, true);
+    pcol = blend_decal_sampled(pcol, px, py, srect_es, smp_es, smp_es_sh, true);
+    pcol = blend_decal_sampled(pcol, px, py, srect_ser, smp_ser, 0.0, false);
+    pcol = blend_decal_sampled(pcol, px, py, srect_mod, smp_mod, 0.0, false);
 
     // 8. Deep Recessed Smoked-Amber Dual-Zone VFD Window + 45-deg Chamfered Bezel & Live Amber Spill
     let vr = u_fp.vfd_rect;
@@ -596,17 +625,15 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let d_vfd = sd_round_box(vec2<f32>(px, py) - vr_c, vr_h, 2.0 * s);
     if (d_vfd < bev + 4.0 * s) {
         if (d_vfd > -0.6) {
-            // 4-sided 45-deg machined dark-chamfered aluminum mitered bevel
-            let in_bev = smoothstep(-0.6, 0.6, d_vfd) * (1.0 - smoothstep(bev - 0.6, bev + 0.6, d_vfd));
+            let in_bev = smoothstep(-0.5, 0.5, d_vfd) * (1.0 - smoothstep(-0.5, 0.5, d_vfd - bev));
             let rel = vec2<f32>(px - vr_c.x, py - vr_c.y);
             let dx_edge = abs(rel.x) - vr_h.x;
             let dy_edge = abs(rel.y) - vr_h.y;
             let is_top = dy_edge >= dx_edge && rel.y < 0.0;
             let is_bot = dy_edge >= dx_edge && rel.y > 0.0;
             let is_left = dx_edge > dy_edge && rel.x < 0.0;
-            var bev_c = srgb_to_aces_hdr(vec3<f32>(0.024, 0.028, 0.036)); // dark top bevel
+            var bev_c = srgb_to_aces_hdr(vec3<f32>(0.024, 0.028, 0.036));
             if (is_bot) {
-                // Bright upward-facing bottom catchlight bevel lit by spilled VFD amber + cyan light!
                 let u_v = clamp((px - vr.x) / max(vr.z, 1.0), 0.0, 1.0);
                 let base_catch = srgb_to_aces_hdr(vec3<f32>(0.21, 0.23, 0.28));
                 let amber_bounce = vec3<f32>(0.22, 0.09, 0.015) * vfd_spill_amber;
@@ -617,24 +644,23 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             } else if (!is_top) {
                 bev_c = srgb_to_aces_hdr(vec3<f32>(0.085, 0.096, 0.118)) + vec3<f32>(0.03, 0.016, 0.004) * vfd_spill_amber;
             }
-            // Crisp outer chamfer step shadow
+            bev_c = min(bev_c, vec3<f32>(0.98));
             let out_ao = smoothstep(bev, bev + 3.5 * s, d_vfd);
             pcol = mix(pcol, bev_c, in_bev);
             pcol *= mix(0.84, 1.0, select(1.0, out_ao, d_vfd >= bev));
         }
 
         if (d_vfd < 0.7) {
-            let vfd_mask = 1.0 - smoothstep(-0.65, 0.65, d_vfd);
+            let vfd_mask = 1.0 - smoothstep(-0.5, 0.5, d_vfd);
+            // Active self-emissive VFD pixels stay unclamped (1.35..2.6 HDR triggers selective bloom!).
             var disp_c = sample_display_crisp(px, py, vr) * dimmer_gain;
 
-            // Deep cavity overhang cast shadows: 18 px soft top shadow + 8 px left/right side shadows
             let from_top = py - vr.y;
             let from_side = min(px - vr.x, (vr.x + vr.z) - px);
             let top_sh = 1.0 - 0.74 * exp(-max(from_top, 0.0) / max(7.2 * s, 1.0)) * smoothstep(20.0 * s, 0.0, from_top);
             let side_sh = 1.0 - 0.40 * exp(-max(from_side, 0.0) / max(3.8 * s, 1.0)) * smoothstep(9.0 * s, 0.0, from_side);
             disp_c *= top_sh * side_sh;
 
-            // Subtle curved smoked-glass diagonal studio reflection overlay
             let gu = (px - vr.x) / max(vr.z, 1.0);
             let gv = (py - vr.y) / max(vr.w, 1.0);
             let diag = (gu * 0.72 + gv * 0.58) - 0.42;
@@ -642,8 +668,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let streak_thin = exp(-pow(diag + 0.16, 2.0) * 62.0) * 0.017 * (1.0 - gv * 0.42);
             disp_c += vec3<f32>(0.95, 0.92, 0.88) * (streak_wide + streak_thin);
 
-            // Crisp 1 px warm-amber inner glass gasket seal
-            let seal = exp(-pow((d_vfd + 0.9) / 0.75, 2.0));
+            let seal = exp(-pow((d_vfd + 0.9) / 0.7, 2.0));
             disp_c += vec3<f32>(0.18, 0.085, 0.018) * seal * 0.48;
 
             pcol = mix(pcol, disp_c, vfd_mask);
@@ -656,21 +681,19 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let d_bay = sd_round_box(vec2<f32>(px, py) - bay_c, vec2<f32>(bay.z * 0.5, bay.w * 0.5), 3.0 * s);
     if (d_bay < 2.2) {
         if (d_bay > -0.6) {
-            // Sunken pocket rim: dark top overhang, bright bottom machined aluminum catchlight lip
-            let b_bot = smoothstep(bay.y + bay.w - 2.0 * s, bay.y + bay.w + 1.5 * s, py);
-            let b_top = smoothstep(bay.y + 1.5 * s, bay.y - 1.5 * s, py);
-            pcol += vec3<f32>(0.22, 0.24, 0.29) * b_bot * exp(-pow(d_bay / max(1.1 * s, 0.7), 2.0)) * 0.85;
-            pcol *= (1.0 - 0.52 * b_top * exp(-pow(d_bay / max(1.2 * s, 0.7), 2.0)));
+            let b_bot = smoothstep(bay.y + bay.w - 2.0, bay.y + bay.w + 1.0, py);
+            let b_top = smoothstep(bay.y + 1.5, bay.y - 1.5, py);
+            pcol = min(pcol + vec3<f32>(0.22, 0.24, 0.29) * b_bot * exp(-pow(d_bay / 0.95, 2.0)) * 0.85, vec3<f32>(0.98));
+            pcol *= (1.0 - 0.52 * b_top * exp(-pow(d_bay / 1.05, 2.0)));
         }
         if (d_bay < 0.7) {
-            let bm = 1.0 - smoothstep(-0.6, 0.6, d_bay);
+            let bm = 1.0 - smoothstep(-0.5, 0.5, d_bay);
             let bv = clamp((py - bay.y) / max(bay.w, 1.0), 0.0, 1.0);
-            var bay_c_col = srgb_to_aces_hdr(vec3<f32>(0.0314, 0.0392, 0.0549)); // #080a0e
-            // Inner top/left cast shadow from upper fascia overhang
+            var bay_c_col = srgb_to_aces_hdr(vec3<f32>(0.0314, 0.0392, 0.0549));
             let in_top_sh = 1.0 - 0.68 * exp(-max(py - bay.y, 0.0) / max(5.5 * s, 1.0));
             let in_left_sh = 1.0 - 0.42 * exp(-max(px - bay.x, 0.0) / max(4.5 * s, 1.0));
             bay_c_col *= in_top_sh * in_left_sh * (0.94 + 0.14 * bv);
-            pcol = mix(pcol, bay_c_col, bm);
+            pcol = mix(pcol, min(bay_c_col, vec3<f32>(0.98)), bm);
         }
     }
 
@@ -681,31 +704,26 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     if (jr > 2.0 && dpj < jr + 3.5 * s) {
         let p_j = vec2<f32>(px - pj.x, py - pj.y);
         let jv = clamp(0.5 + (p_j.y + p_j.x * 0.35) / max(jr * 2.0, 1.0), 0.0, 1.0);
-        // Dark mounting collar recess
-        let collar_m = 1.0 - smoothstep(jr + 1.4 * s, jr + 2.4 * s, dpj);
+        let collar_m = 1.0 - smoothstep(-0.5, 0.5, dpj - (jr + 1.8 * s));
         pcol = mix(pcol, srgb_to_aces_hdr(vec3<f32>(0.014, 0.014, 0.018)), collar_m);
-        // Stepped concentric specular 24k gold bezel ring (#f6e29c -> #8c641e)
-        let ring_m = 1.0 - smoothstep(jr - 0.5, jr + 0.5, dpj);
+        let ring_m = 1.0 - smoothstep(-0.5, 0.5, dpj - jr);
         let g_hi = srgb_to_aces_hdr(vec3<f32>(0.965, 0.886, 0.612));
         let g_mid = srgb_to_aces_hdr(vec3<f32>(0.800, 0.620, 0.290));
         let g_lo = srgb_to_aces_hdr(vec3<f32>(0.549, 0.392, 0.118));
         var gold_c = mix(g_hi, g_mid, smoothstep(0.0, 0.52, jv));
         gold_c = mix(gold_c, g_lo, smoothstep(0.58, 1.0, jv));
-        // Stepped machined bevel ring groove
-        let step_g = exp(-pow((dpj - jr * 0.72) / max(0.55 * s, 0.45), 2.0));
+        let step_g = exp(-pow((dpj - jr * 0.72) / 0.75, 2.0));
         gold_c *= (1.0 - 0.38 * step_g);
-        gold_c += vec3<f32>(0.40, 0.34, 0.18) * exp(-pow((dpj - jr * 0.58) / max(0.55 * s, 0.45), 2.0)) * (1.0 - jv);
-        pcol = mix(pcol, gold_c, ring_m);
-        // Deep pitch-black circular 6.35mm bore with subtle internal lip shadow
+        gold_c += vec3<f32>(0.40, 0.34, 0.18) * exp(-pow((dpj - jr * 0.58) / 0.75, 2.0)) * (1.0 - jv);
+        pcol = mix(pcol, min(gold_c, vec3<f32>(0.98)), ring_m);
         let bore_r = jr * 0.52;
-        let bore_m = 1.0 - smoothstep(bore_r - 0.5, bore_r + 0.5, dpj);
-        let bore_c = srgb_to_aces_hdr(vec3<f32>(0.005, 0.005, 0.008));
-        pcol = mix(pcol, bore_c, bore_m);
+        let bore_m = 1.0 - smoothstep(-0.5, 0.5, dpj - bore_r);
+        pcol = mix(pcol, srgb_to_aces_hdr(vec3<f32>(0.005, 0.005, 0.008)), bore_m);
     }
-    let ph_txt = sample_silk_slot(px, py, u_fp.silk_rects[3], 3);
-    pcol = mix(pcol, srgb_to_aces_hdr(vec3<f32>(0.62, 0.66, 0.73)), ph_txt * 0.90);
 
     // 11. 18 Sculpted 2.5D Concave Tactile Pushbuttons + Inset Translucent Acrylic LED Slits
+    let deck_silk_cov = sample_deck_silk(px, py, deck);
+    var btn_cap_mask = 0.0;
     for (var bi = 0; bi < 18; bi = bi + 1) {
         let b = u_fp.buttons[bi];
         if (b.z <= b.x) { continue; }
@@ -719,7 +737,6 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let led_col = led_st.yzw;
         let is_hov = bi == hover_btn;
 
-        // Early bounding box reject (covers LED slit above button too)
         if (px < b.x - 4.0 * s || px > b.z + 4.0 * s || py < b.y - 11.0 * s || py > b.w + 4.0 * s) {
             continue;
         }
@@ -732,40 +749,38 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let ly = b.y - 5.2 * s;
             let d_lens = sd_round_box(vec2<f32>(px - lx, py - ly), vec2<f32>(lw * 0.5, lh * 0.5), 0.7 * s);
             if (is_lit) {
-                // Soft localized acrylic halo onto bezel & downward onto button top chamfer
                 let dx_l = (px - lx) / max(lw * 0.9, 1.0);
                 let dy_l = (py - ly) / max(lh * 2.8, 1.0);
-                pcol += led_col * exp(-(dx_l * dx_l * 1.1 + dy_l * dy_l * 0.9)) * 0.34;
+                pcol = min(pcol + led_col * exp(-(dx_l * dx_l * 1.1 + dy_l * dy_l * 0.9)) * 0.30, vec3<f32>(0.98));
             }
             if (d_lens < 1.4 * s) {
-                let housing_m = 1.0 - smoothstep(0.4 * s, 1.1 * s, d_lens);
+                let housing_m = 1.0 - smoothstep(-0.5, 0.5, d_lens - 0.8 * s);
                 pcol = mix(pcol, srgb_to_aces_hdr(vec3<f32>(0.012, 0.014, 0.018)), housing_m);
-                let lens_m = 1.0 - smoothstep(-0.45, 0.45, d_lens);
+                let lens_m = 1.0 - smoothstep(-0.5, 0.5, d_lens);
                 if (is_lit) {
+                    // Emissive tally LED core stays HDR 1.65..2.4
                     let core = exp(-pow((py - ly) / max(lh * 0.32, 0.4), 2.0));
                     let c_on = mix(led_col * 1.65, vec3<f32>(2.4, 2.35, 2.25), core * 0.52);
                     pcol = mix(pcol, c_on, lens_m);
                 } else {
-                    // Authentic unlit dark ruby/emerald/amber smoked acrylic lens
                     let c_off = srgb_to_aces_hdr(max(led_col * 0.16, vec3<f32>(0.04, 0.02, 0.02)));
                     pcol = mix(pcol, c_off, lens_m);
                 }
             }
         }
 
-        // 0.8 mm dark recessed gap channel + subtle drop shadow behind button cap
+        // Recessed gap channel + concave tactile cap (1.0 px AA edges + physical chamfer)
         let d_btn = sd_round_box(vec2<f32>(px - b_cx, py - b_cy), vec2<f32>(b_hw, b_hh), 1.8 * s);
         if (d_btn < 2.2 * s) {
             if (d_btn > -0.5) {
-                let well_m = 1.0 - smoothstep(0.2 * s, 1.5 * s, d_btn);
+                let well_m = 1.0 - smoothstep(-0.5, 0.5, d_btn - 1.0 * s);
                 pcol = mix(pcol, srgb_to_aces_hdr(vec3<f32>(0.010, 0.011, 0.015)), well_m * 0.92);
             }
-            if (d_btn < 0.7) {
-                let bm = 1.0 - smoothstep(-0.55, 0.55, d_btn);
+            if (d_btn < 0.6) {
+                let bm = 1.0 - smoothstep(-0.5, 0.5, d_btn);
                 let bu = clamp((px - b.x) / max(b.z - b.x, 1.0), 0.0, 1.0);
                 let bv = clamp((py - b.y) / max(b.w - b.y, 1.0), 0.0, 1.0);
 
-                // Concave finger-dish 2.5D normal shading across button top surface
                 let dish_nx = (bu - 0.5) * 0.22;
                 let dish_ny = (bv - 0.5) * -0.45 + 0.08 * sin((bv - 0.5) * PI);
                 let n_btn = normalize(vec3<f32>(dish_nx, dish_ny, 1.0));
@@ -777,29 +792,34 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                     srgb_to_aces_hdr(vec3<f32>(0.175, 0.194, 0.232)),
                     is_hov,
                 );
+                // Physical-pixel fine horizontal anodized cap texture
+                let cap_grain = 1.0 + (hash21(vec2<f32>(floor(px * 0.03), floor(py))) - 0.5) * 0.04;
                 let grad_v = mix(1.22, 0.74, bv);
-                var bc = cap_base * grad_v * ndl_b;
+                var bc = cap_base * grad_v * ndl_b * cap_grain;
 
-                // Subtle colored spill onto button top edge from lit tally LED above
                 if (is_lit) {
-                    bc += led_col * exp(-bv * 4.5) * 0.26 * exp(-pow((bu - 0.5) * 2.2, 2.0));
+                    bc += led_col * exp(-bv * 4.5) * 0.24 * exp(-pow((bu - 0.5) * 2.2, 2.0));
                 }
-                // Crisp top chamfer specular rim & bottom shadow lip
-                bc += vec3<f32>(0.28, 0.31, 0.37) * exp(-pow(bv * 18.0 * max(s, 0.6), 2.0)) * 0.58;
-                bc *= (1.0 - 0.42 * smoothstep(0.88, 1.0, bv));
+                // Crisp physical-pixel top chamfer specular rim & bottom shadow lip
+                bc += vec3<f32>(0.28, 0.31, 0.37) * exp(-pow((py - b.y) / 0.95, 2.0)) * 0.58;
+                bc *= (1.0 - 0.42 * smoothstep(b.w - 2.0, b.w, py));
                 if (is_hov) {
-                    bc += vec3<f32>(0.24, 0.18, 0.08) * exp(-pow((d_btn + 0.6) / 0.8, 2.0));
+                    bc += vec3<f32>(0.24, 0.18, 0.08) * exp(-pow((d_btn + 0.6) / 0.75, 2.0));
                 }
+                bc = min(bc, vec3<f32>(0.98));
 
-                // Crisp 1:1 button silkscreen typography
-                let txt_m = sample_silk_slot(px, py, u_fp.silk_rects[6 + bi], 6 + bi);
-                let ink = select(
-                    srgb_to_aces_hdr(vec3<f32>(0.76, 0.80, 0.86)),
-                    srgb_to_aces_hdr(vec3<f32>(0.97, 0.98, 1.00)),
-                    is_lit || is_hov,
+                // 1:1 live deck-space button silkscreen typography (strictly <= 0.98 HDR -> zero bloom)
+                let ink = min(
+                    select(
+                        srgb_to_aces_hdr(vec3<f32>(0.76, 0.80, 0.86)),
+                        srgb_to_aces_hdr(vec3<f32>(0.97, 0.98, 1.00)),
+                        is_lit || is_hov,
+                    ),
+                    vec3<f32>(0.98),
                 );
-                bc = mix(bc, ink, txt_m * 0.96);
+                bc = mix(bc, ink, deck_silk_cov * 0.96);
                 pcol = mix(pcol, bc, bm);
+                btn_cap_mask = max(btn_cap_mask, bm);
             }
         }
     }
@@ -812,13 +832,19 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     pcol = shade_es_rotary_knob(pcol, px, py, u_fp.knobs[1], s, false, hover_knob == 1, cyan_led);
     pcol = shade_es_rotary_knob(pcol, px, py, u_fp.knobs[2], s, true, hover_knob == 3, red_led);
 
-    // Knob labels & -∞ / 0dB radial markings
-    let k_ink = srgb_to_aces_hdr(vec3<f32>(0.68, 0.72, 0.79));
-    pcol = mix(pcol, k_ink, sample_silk_slot(px, py, u_fp.silk_rects[0], 0) * 0.92);
-    pcol = mix(pcol, k_ink, sample_silk_slot(px, py, u_fp.silk_rects[1], 1) * 0.85);
-    pcol = mix(pcol, k_ink, sample_silk_slot(px, py, u_fp.silk_rects[2], 2) * 0.85);
-    pcol = mix(pcol, k_ink, sample_silk_slot(px, py, u_fp.silk_rects[4], 4) * 0.90);
-    pcol = mix(pcol, k_ink, sample_silk_slot(px, py, u_fp.silk_rects[5], 5) * 0.90);
+    var knob_body_mask = 0.0;
+    for (var ki = 0; ki < 3; ki = ki + 1) {
+        let kn = u_fp.knobs[ki];
+        if (kn.z >= 4.0) {
+            let dk = length(vec2<f32>(px - kn.x, py - kn.y));
+            knob_body_mask = max(knob_body_mask, 1.0 - smoothstep(-0.5, 0.5, dk - kn.z));
+        }
+    }
+
+    // 13. 1:1 live deck-space panel/jack/knob silkscreen labels (`<= 0.98` HDR, zero bloom)
+    let panel_silk = deck_silk_cov * (1.0 - btn_cap_mask) * (1.0 - knob_body_mask);
+    let k_ink = min(srgb_to_aces_hdr(vec3<f32>(0.74, 0.78, 0.85)), vec3<f32>(0.98));
+    pcol = mix(pcol, k_ink, panel_silk * 0.92);
 
     col = mix(col, pcol, fp_mask);
     return vec4<f32>(clamp(col, vec3<f32>(0.0), vec3<f32>(16.0)), 1.0);

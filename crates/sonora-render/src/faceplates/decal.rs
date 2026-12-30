@@ -30,6 +30,164 @@ fn linear_to_srgb_u8(v: f32) -> u8 {
     (s.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
+#[inline]
+fn sinc_pi(x: f32) -> f32 {
+    if x.abs() < 1.0e-6 {
+        1.0
+    } else {
+        let px = std::f32::consts::PI * x;
+        px.sin() / px
+    }
+}
+
+#[inline]
+fn lanczos3_weight(x: f32) -> f32 {
+    let ax = x.abs();
+    if ax < 1.0e-6 {
+        1.0
+    } else if ax >= 3.0 {
+        0.0
+    } else {
+        sinc_pi(ax) * sinc_pi(ax / 3.0)
+    }
+}
+
+/// Separable 2-pass Lanczos-3 downsampler operating in linear premultiplied RGBA space.
+/// Clamps `a` to `[0, 1]` and `rgb` strictly to `[0, a]` to prevent overshoot ringing halos.
+fn downsample_lanczos3_pm(src: &[[f32; 4]], src_w: u32, src_h: u32, dst_w: u32, dst_h: u32) -> Vec<[f32; 4]> {
+    let sw = src_w as usize;
+    let sh = src_h as usize;
+    let dw = dst_w as usize;
+    let dh = dst_h as usize;
+
+    // Horizontal pass: `(src_w, src_h) -> (dst_w, src_h)`
+    let scale_x = src_w as f32 / dst_w as f32;
+    let support_x = scale_x.max(1.0);
+    let radius_x = 3.0 * support_x;
+    let mut temp = vec![[0.0_f32; 4]; dw * sh];
+
+    for dx in 0..dw {
+        let center = (dx as f32 + 0.5) * scale_x - 0.5;
+        let x0 = (center - radius_x).floor() as isize;
+        let x1 = (center + radius_x).ceil() as isize;
+        let mut weights = Vec::with_capacity((x1 - x0 + 1).max(1) as usize);
+        let mut w_sum = 0.0_f32;
+        for sx_i in x0..=x1 {
+            let wt = lanczos3_weight((sx_i as f32 - center) / support_x);
+            if wt.abs() > 1.0e-6 {
+                let cx = sx_i.clamp(0, sw as isize - 1) as usize;
+                weights.push((cx, wt));
+                w_sum += wt;
+            }
+        }
+        let inv_w = if w_sum.abs() > 1.0e-6 { 1.0 / w_sum } else { 0.0 };
+        for sy in 0..sh {
+            let row_off = sy * sw;
+            let mut acc = [0.0_f32; 4];
+            for &(cx, wt) in &weights {
+                let p = src[row_off + cx];
+                acc[0] += p[0] * wt;
+                acc[1] += p[1] * wt;
+                acc[2] += p[2] * wt;
+                acc[3] += p[3] * wt;
+            }
+            let a = (acc[3] * inv_w).clamp(0.0, 1.0);
+            temp[sy * dw + dx] = [
+                (acc[0] * inv_w).clamp(0.0, a),
+                (acc[1] * inv_w).clamp(0.0, a),
+                (acc[2] * inv_w).clamp(0.0, a),
+                a,
+            ];
+        }
+    }
+
+    // Vertical pass: `(dst_w, src_h) -> (dst_w, dst_h)`
+    let scale_y = src_h as f32 / dst_h as f32;
+    let support_y = scale_y.max(1.0);
+    let radius_y = 3.0 * support_y;
+    let mut dst = vec![[0.0_f32; 4]; dw * dh];
+
+    for dy in 0..dh {
+        let center = (dy as f32 + 0.5) * scale_y - 0.5;
+        let y0 = (center - radius_y).floor() as isize;
+        let y1 = (center + radius_y).ceil() as isize;
+        let mut weights = Vec::with_capacity((y1 - y0 + 1).max(1) as usize);
+        let mut w_sum = 0.0_f32;
+        for sy_i in y0..=y1 {
+            let wt = lanczos3_weight((sy_i as f32 - center) / support_y);
+            if wt.abs() > 1.0e-6 {
+                let cy = sy_i.clamp(0, sh as isize - 1) as usize;
+                weights.push((cy, wt));
+                w_sum += wt;
+            }
+        }
+        let inv_w = if w_sum.abs() > 1.0e-6 { 1.0 / w_sum } else { 0.0 };
+        for dx in 0..dw {
+            let mut acc = [0.0_f32; 4];
+            for &(cy, wt) in &weights {
+                let p = temp[cy * dw + dx];
+                acc[0] += p[0] * wt;
+                acc[1] += p[1] * wt;
+                acc[2] += p[2] * wt;
+                acc[3] += p[3] * wt;
+            }
+            let a = (acc[3] * inv_w).clamp(0.0, 1.0);
+            dst[dy * dw + dx] = [
+                (acc[0] * inv_w).clamp(0.0, a),
+                (acc[1] * inv_w).clamp(0.0, a),
+                (acc[2] * inv_w).clamp(0.0, a),
+                a,
+            ];
+        }
+    }
+
+    dst
+}
+
+/// Applies a subtle `amount` unsharp-mask pass in linear premultiplied space using a 3x3
+/// `[1,2,1;2,4,2;1,2,1]/16` Gaussian kernel. Alpha stays untouched and RGB is strictly
+/// clamped to `[0.0, premult_alpha]` so zero halo ringing can occur.
+fn apply_unsharp_pm(buf: &mut [[f32; 4]], width: u32, height: u32, amount: f32) {
+    let w = width as usize;
+    let h = height as usize;
+    if w <= 1 && h <= 1 {
+        return;
+    }
+    let src = buf.to_vec();
+    let max_x = w as isize - 1;
+    let max_y = h as isize - 1;
+    const K: [f32; 3] = [1.0 / 4.0, 2.0 / 4.0, 1.0 / 4.0];
+
+    for y in 0..h {
+        let yi = y as isize;
+        for x in 0..w {
+            let xi = x as isize;
+            let mut blur = [0.0_f32; 3];
+            for ky in -1..=1 {
+                let cy = (yi + ky).clamp(0, max_y) as usize;
+                let wy = K[(ky + 1) as usize];
+                let row_off = cy * w;
+                for kx in -1..=1 {
+                    let cx = (xi + kx).clamp(0, max_x) as usize;
+                    let wt = wy * K[(kx + 1) as usize];
+                    let sp = src[row_off + cx];
+                    blur[0] += sp[0] * wt;
+                    blur[1] += sp[1] * wt;
+                    blur[2] += sp[2] * wt;
+                }
+            }
+            let p = src[y * w + x];
+            let a_sharp = p[3].clamp(0.0, 1.0);
+            buf[y * w + x] = [
+                (p[0] + amount * (p[0] - blur[0])).clamp(0.0, a_sharp),
+                (p[1] + amount * (p[1] - blur[1])).clamp(0.0, a_sharp),
+                (p[2] + amount * (p[2] - blur[2])).clamp(0.0, a_sharp),
+                a_sharp,
+            ];
+        }
+    }
+}
+
 impl DecalCpuMipChain {
     pub fn mip_level_count(&self) -> u32 {
         self.levels.len() as u32
@@ -43,7 +201,8 @@ impl DecalCpuMipChain {
     }
 
     /// Converts straight `RGBA8` (`sRGB` color + linear alpha) to linear premultiplied space
-    /// and generates a complete area-weighted polyphase box-filtered mip chain down to `1x1`.
+    /// and generates a Lanczos-3 mip chain down to `1x1`, with a clamped `0.22` unsharp-mask
+    /// pass on mip levels `1..=3` for crisp metallic grain and fine silkscreen typography.
     pub fn from_rgba8(width: u32, height: u32, straight_rgba: &[u8]) -> Self {
         let w0 = width.max(1);
         let h0 = height.max(1);
@@ -70,17 +229,20 @@ impl DecalCpuMipChain {
 
         let mip_count = (32 - w0.max(h0).leading_zeros()).max(1);
         let mut levels = Vec::with_capacity(mip_count as usize);
+        let mut mip_idx: u32 = 0;
 
         loop {
             let mut encoded = Vec::with_capacity((cur_w as usize) * (cur_h as usize) * 4);
             for p in &cur_pm {
-                let a_u8 = (p[3].clamp(0.0, 1.0) * 255.0).round() as u8;
+                let a = p[3].clamp(0.0, 1.0);
+                let a_u8 = (a * 255.0).round() as u8;
                 if a_u8 == 0 {
                     encoded.extend_from_slice(&[0, 0, 0, 0]);
                 } else {
-                    encoded.push(linear_to_srgb_u8(p[0]));
-                    encoded.push(linear_to_srgb_u8(p[1]));
-                    encoded.push(linear_to_srgb_u8(p[2]));
+                    let a_quant = a_u8 as f32 / 255.0;
+                    encoded.push(linear_to_srgb_u8(p[0].clamp(0.0, a_quant)));
+                    encoded.push(linear_to_srgb_u8(p[1].clamp(0.0, a_quant)));
+                    encoded.push(linear_to_srgb_u8(p[2].clamp(0.0, a_quant)));
                     encoded.push(a_u8);
                 }
             }
@@ -91,59 +253,10 @@ impl DecalCpuMipChain {
             }
             let next_w = (cur_w / 2).max(1);
             let next_h = (cur_h / 2).max(1);
-            let mut next_pm = vec![[0.0_f32; 4]; (next_w as usize) * (next_h as usize)];
-
-            // Area-weighted polyphase box filter keeps odd widths (1537, 667, 967, 1313) centered
-            // and energy-conserving with zero dark fringes or sub-texel shift.
-            let sx = cur_w as f32 / next_w as f32;
-            let sy = cur_h as f32 / next_h as f32;
-
-            for dy in 0..next_h {
-                let y_lo = dy as f32 * sy;
-                let y_hi = (dy + 1) as f32 * sy;
-                let iy0 = y_lo.floor() as u32;
-                let iy1 = (y_hi.ceil() as u32).min(cur_h);
-
-                for dx in 0..next_w {
-                    let x_lo = dx as f32 * sx;
-                    let x_hi = (dx + 1) as f32 * sx;
-                    let ix0 = x_lo.floor() as u32;
-                    let ix1 = (x_hi.ceil() as u32).min(cur_w);
-
-                    let mut acc = [0.0_f32; 4];
-                    let mut w_sum = 0.0_f32;
-
-                    for sy_i in iy0..iy1 {
-                        let oy = ((sy_i + 1) as f32).min(y_hi) - (sy_i as f32).max(y_lo);
-                        if oy <= 0.0 {
-                            continue;
-                        }
-                        let row_off = (sy_i * cur_w) as usize;
-                        for sx_i in ix0..ix1 {
-                            let ox = ((sx_i + 1) as f32).min(x_hi) - (sx_i as f32).max(x_lo);
-                            if ox <= 0.0 {
-                                continue;
-                            }
-                            let wt = ox * oy;
-                            let sp = cur_pm[row_off + sx_i as usize];
-                            acc[0] += sp[0] * wt;
-                            acc[1] += sp[1] * wt;
-                            acc[2] += sp[2] * wt;
-                            acc[3] += sp[3] * wt;
-                            w_sum += wt;
-                        }
-                    }
-
-                    if w_sum > 0.0 {
-                        let inv = 1.0 / w_sum;
-                        next_pm[(dy * next_w + dx) as usize] = [
-                            acc[0] * inv,
-                            acc[1] * inv,
-                            acc[2] * inv,
-                            acc[3] * inv,
-                        ];
-                    }
-                }
+            let mut next_pm = downsample_lanczos3_pm(&cur_pm, cur_w, cur_h, next_w, next_h);
+            mip_idx += 1;
+            if (1..=3).contains(&mip_idx) && (next_w > 1 || next_h > 1) {
+                apply_unsharp_pm(&mut next_pm, next_w, next_h, 0.22);
             }
 
             cur_w = next_w;
@@ -274,7 +387,7 @@ pub fn create_decal_trilinear_sampler(device: &wgpu::Device) -> wgpu::Sampler {
         address_mode_u: wgpu::AddressMode::ClampToEdge,
         address_mode_v: wgpu::AddressMode::ClampToEdge,
         address_mode_w: wgpu::AddressMode::ClampToEdge,
-        anisotropy_clamp: 4,
+        anisotropy_clamp: 16,
         ..Default::default()
     })
 }
@@ -317,6 +430,11 @@ mod tests {
                             "{file} mip {mip_i} leaked non-zero RGB into transparent pixel"
                         );
                     }
+                    let max_srgb = linear_to_srgb_u8(px[3] as f32 / 255.0);
+                    assert!(
+                        px[0] <= max_srgb && px[1] <= max_srgb && px[2] <= max_srgb,
+                        "{file} mip {mip_i} exceeded premultiplied alpha bound (max_srgb={max_srgb}): {px:?}"
+                    );
                 }
             }
         }
@@ -338,5 +456,63 @@ mod tests {
         assert_eq!(l1[0], l1[1]);
         assert_eq!(l1[1], l1[2]);
         assert_eq!(l1[3], 64);
+    }
+
+    #[test]
+    fn lanczos3_mip_pyramid_stays_in_premult_bounds_and_sharpens() {
+        // Mid-band decal stroke/grain signal below mip-1 Nyquist (period = 6 src px -> 3 mip-1 px).
+        let w = 24usize;
+        let h = 16usize;
+        let mut src = vec![0u8; w * h * 4];
+        for y in 0..h {
+            for x in 0..w {
+                let lin = 0.50
+                    + 0.35 * (2.0 * std::f32::consts::PI * (x as f32 + 0.5) / 6.0).cos();
+                let v = linear_to_srgb_u8(lin);
+                let off = (y * w + x) * 4;
+                src[off] = v;
+                src[off + 1] = v;
+                src[off + 2] = v;
+                src[off + 3] = 255;
+            }
+        }
+        let chain = DecalCpuMipChain::from_rgba8(w as u32, h as u32, &src);
+        assert!(chain.mip_level_count() >= 4);
+        let (m1w, m1h, m1) = &chain.levels[1];
+        assert_eq!((*m1w, *m1h), (12, 8));
+
+        // Compare mip-1 horizontal contrast against plain 2x2 box averaging.
+        let mut box_vals = Vec::with_capacity(12);
+        for dx in 0..12 {
+            let x0 = dx * 2;
+            let avg_lin = 0.5
+                * (srgb_u8_to_linear(src[x0 * 4]) + srgb_u8_to_linear(src[(x0 + 1) * 4]));
+            box_vals.push(avg_lin);
+        }
+        let box_contrast = box_vals.iter().copied().fold(0.0_f32, f32::max)
+            - box_vals.iter().copied().fold(1.0_f32, f32::min);
+        let mut l3_min = 1.0_f32;
+        let mut l3_max = 0.0_f32;
+        for dx in 2..10 {
+            let px = &m1[(4 * 12 + dx) * 4..(4 * 12 + dx) * 4 + 4];
+            let v = srgb_u8_to_linear(px[0]);
+            l3_min = l3_min.min(v);
+            l3_max = l3_max.max(v);
+        }
+        let l3_contrast = l3_max - l3_min;
+        assert!(
+            l3_contrast > box_contrast,
+            "Lanczos-3 + unsharp mip 1 contrast ({l3_contrast:.4}) should exceed box filter ({box_contrast:.4})"
+        );
+        // Zero overshoot beyond source `[0, premult_alpha]` in sRGB-encoded premult space across all levels.
+        for (mip_i, (_mw, _mh, bytes)) in chain.levels.iter().enumerate() {
+            for px in bytes.chunks_exact(4) {
+                let max_srgb = linear_to_srgb_u8(px[3] as f32 / 255.0);
+                assert!(
+                    px[0] <= max_srgb && px[1] <= max_srgb && px[2] <= max_srgb,
+                    "mip {mip_i} violated premultiplied alpha bound (max_srgb={max_srgb}): {px:?}"
+                );
+            }
+        }
     }
 }

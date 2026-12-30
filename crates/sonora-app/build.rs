@@ -10,6 +10,18 @@ fn main() {
     res.set_icon_with_id("../../assets/icon/sonora.ico", "1");
     res.set("ProductName", "Sonora");
     res.set("FileDescription", "Sonora Precision Audio Visualizer & Mastering Studio");
+    res.set_manifest(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
+      <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2, PerMonitor</dpiAwareness>
+    </windowsSettings>
+  </application>
+</assembly>
+"#,
+    );
 
     let target_env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
     if !cfg!(windows) && target_env == "gnu" {

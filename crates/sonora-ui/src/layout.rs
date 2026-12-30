@@ -21,7 +21,7 @@ pub const AUDIO_MENU_MAX_ROWS: usize = 10;
 /// Smoked-Glass Command Dock is visible, shifting the chassis center down by `~28 * dpi` px.
 #[inline]
 pub fn dock_faceplate_offset_px(dpi_scale: f32, bar_opacity: f32) -> f32 {
-    56.0 * dpi_scale.clamp(1.0, 3.0) * bar_opacity.clamp(0.0, 1.0)
+    56.0 * dpi_scale.clamp(1.0, 4.0) * bar_opacity.clamp(0.0, 1.0)
 }
 
 /// Single semantic tally jewel state enforcing crisp status signaling.
@@ -391,7 +391,7 @@ pub fn audio_popover_entries(
     scroll: usize,
     dpi: f32,
 ) -> Vec<AudioMenuEntry> {
-    let d = dpi.clamp(1.0, 3.0);
+    let d = dpi.clamp(1.0, 4.0);
     let vis = audio_dropdown_visible_rows(sources.len());
     let max_scroll = sources.len().saturating_sub(vis);
     let start = scroll.min(max_scroll);
@@ -767,7 +767,7 @@ impl Default for StudioUiState {
 impl StudioUiState {
     #[inline]
     pub fn eff_dpi(&self) -> f32 {
-        fin0(self.dpi_scale).clamp(1.0, 3.0)
+        fin0(self.dpi_scale).clamp(1.0, 4.0)
     }
 
     pub fn is_vault_open(&self) -> bool {
@@ -1655,14 +1655,14 @@ pub fn dvr_scrub_norm_at(dvr_rect: UiRect, viewport_w: f32, px: f32) -> f32 {
 #[inline]
 fn infer_vault_dpi(vault: UiRect) -> f32 {
     if vault.w > 900.0 {
-        (vault.w / 860.0).clamp(1.0, 3.0)
+        (vault.w / 860.0).clamp(1.0, 4.0)
     } else {
         1.0
     }
 }
 
 pub fn vault_search_rect_dpi(vault: UiRect, dpi: f32) -> UiRect {
-    let d = dpi.clamp(1.0, 3.0);
+    let d = dpi.clamp(1.0, 4.0);
     let pad_x = (20.0 * d).round().min(vault.w * 0.05);
     UiRect::new(
         vault.x + pad_x,
@@ -1677,7 +1677,7 @@ pub fn vault_search_rect(vault: UiRect) -> UiRect {
 }
 
 pub fn vault_scene_slot_rect_dpi(vault: UiRect, slot_idx: usize, dpi: f32) -> UiRect {
-    let d = dpi.clamp(1.0, 3.0);
+    let d = dpi.clamp(1.0, 4.0);
     let i = slot_idx.min(STUDIO_SCENE_SLOT_COUNT.saturating_sub(1));
     let pad_x = (20.0 * d).round().min(vault.w * 0.05);
     let gap = (5.0 * d).round();
@@ -1696,7 +1696,7 @@ pub fn vault_scene_slot_rect(vault: UiRect, slot_idx: usize) -> UiRect {
 }
 
 pub fn vault_row_rect_dpi(vault: UiRect, visible_row: usize, dpi: f32) -> UiRect {
-    let d = dpi.clamp(1.0, 3.0);
+    let d = dpi.clamp(1.0, 4.0);
     let pad_x = (20.0 * d).round().min(vault.w * 0.05);
     let pitch = (40.0 * d).round();
     UiRect::new(
@@ -1717,7 +1717,7 @@ pub fn vault_row_star_rect(row: UiRect) -> UiRect {
 }
 
 pub fn vault_visible_row_count_dpi(vault: UiRect, dpi: f32) -> usize {
-    let d = dpi.clamp(1.0, 3.0);
+    let d = dpi.clamp(1.0, 4.0);
     let pitch = (40.0 * d).round();
     let footer_h = (34.0 * d).round();
     let avail = (vault.bottom() - footer_h) - (vault.y + (168.0 * d).round());
@@ -1729,7 +1729,7 @@ pub fn vault_visible_row_count(vault: UiRect) -> usize {
 }
 
 pub fn tuning_param_slider_rect_dpi(drawer: UiRect, index: usize, dpi: f32) -> UiRect {
-    let d = dpi.clamp(1.0, 3.0);
+    let d = dpi.clamp(1.0, 4.0);
     let pad_x = (18.0 * d).round();
     let y = drawer.y + ((102.0 + index as f32 * 50.0) * d).round();
     UiRect::new(
@@ -1742,7 +1742,7 @@ pub fn tuning_param_slider_rect_dpi(drawer: UiRect, index: usize, dpi: f32) -> U
 
 pub fn tuning_param_slider_rect(drawer: UiRect, index: usize) -> UiRect {
     let dpi = if drawer.w > 400.0 && drawer.h > 420.0 {
-        (drawer.w / 340.0).clamp(1.0, 3.0)
+        (drawer.w / 340.0).clamp(1.0, 4.0)
     } else {
         1.0
     };

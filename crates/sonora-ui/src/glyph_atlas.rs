@@ -34,7 +34,7 @@ impl UiFontRole {
 
     #[inline]
     pub fn physical_px(self, dpi_scale: f32) -> f32 {
-        let d = dpi_scale.clamp(1.0, 3.0);
+        let d = dpi_scale.clamp(1.0, 4.0);
         (self.logical_px() * d).round().max(9.0)
     }
 }
@@ -141,12 +141,12 @@ impl GlyphAtlas {
     /// Backwards-compatible builder mapping a target pixel size to an approximate DPI scale.
     pub fn build(px_size: f32) -> Self {
         let faces = UiFontFaces::load_system();
-        let dpi = (px_size / 14.0).clamp(1.0, 3.0);
+        let dpi = (px_size / 14.0).clamp(1.0, 4.0);
         Self::build_for_dpi(&faces, dpi)
     }
 
     pub fn build_for_dpi(faces: &UiFontFaces, dpi_scale: f32) -> Self {
-        let dpi = dpi_scale.clamp(1.0, 3.0);
+        let dpi = dpi_scale.clamp(1.0, 4.0);
         let mut pixels = vec![0u8; ATLAS_SIZE * ATLAS_SIZE];
         // Reserve top-left 8x8 solid white block for flat rectangles/untextured primitives.
         for y in 0..8 {

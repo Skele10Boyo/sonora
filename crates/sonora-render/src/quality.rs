@@ -1,6 +1,9 @@
 pub const MAX_RESIDENT_VRAM_BYTES: u64 = 250 * 1024 * 1024; // 250 MB budget
 pub const MAX_PRESET_VRAM_BYTES: u64 = 64 * 1024 * 1024; // 64 MB per active preset (fits 1:1 5120x1440 Rgba16Float)
-pub const MAX_NOMINAL_PIXELS: u64 = 2560 * 1440; // 3_686_400 QHD pixel area cap
+pub const MAX_RENDER_WIDTH_PX: u32 = 8192;
+pub const MAX_RENDER_HEIGHT_PX: u32 = 4320;
+pub const MAX_NOMINAL_PIXELS: u64 =
+    (MAX_RENDER_WIDTH_PX as u64) * (MAX_RENDER_HEIGHT_PX as u64); // 8192x4320 native ceiling
 const MAX_ECO_PIXELS: u64 = 1920 * 1080;
 
 #[inline]
@@ -53,10 +56,10 @@ impl QualityProfile {
         }
     }
 
-    /// Computes internal 3D scene render resolution for a given output viewport size.
+    /// Computes internal render resolution for a given output viewport size.
     /// - `EcoLaptop`: `0.65x` linear scale capped by `1920x1080` pixel area (even ints >= 2)
-    /// - `NominalDesktop`: `1.0x` capped by QHD pixel area (`3_686_400`, `5120x1440 -> 3620x1018`)
-    /// - `UltraStudio`: uncapped native (`1.0x`)
+    /// - `NominalDesktop`: exact `1:1` physical pixels clamped to `8192x4320`
+    /// - `UltraStudio`: exact `1:1` physical pixels clamped to `8192x4320`
     pub fn internal_render_resolution(self, output_w: u32, output_h: u32) -> (u32, u32) {
         let w = output_w.max(1) as f64;
         let h = output_h.max(1) as f64;
@@ -67,11 +70,10 @@ impl QualityProfile {
                 let scale = ((MAX_ECO_PIXELS as f64 / (sw * sh)).sqrt()).min(1.0);
                 (round_even_min2(sw * scale), round_even_min2(sh * scale))
             }
-            Self::NominalDesktop => {
-                let scale = ((MAX_NOMINAL_PIXELS as f64 / (w * h)).sqrt()).min(1.0);
-                (round_even_min2(w * scale), round_even_min2(h * scale))
-            }
-            Self::UltraStudio => (output_w.max(2), output_h.max(2)),
+            Self::NominalDesktop | Self::UltraStudio => (
+                output_w.clamp(2, MAX_RENDER_WIDTH_PX),
+                output_h.clamp(2, MAX_RENDER_HEIGHT_PX),
+            ),
         }
     }
 }

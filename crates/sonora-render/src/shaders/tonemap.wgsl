@@ -1,8 +1,8 @@
 struct ToneParams {
     bloom_strength: f32,
     exposure: f32,
-    _p0: f32,
-    _p1: f32,
+    out_w: f32,
+    out_h: f32,
 };
 
 @group(0) @binding(0) var<uniform> u_tone: ToneParams;
@@ -58,7 +58,16 @@ fn tri_dither(px: vec2<f32>) -> f32 {
 
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    let hdr = textureSampleLevel(t_hdr, s_lin, in.uv, 0.0).rgb;
+    let hdr_dims = vec2<i32>(textureDimensions(t_hdr));
+    let exact_1to1 = abs(f32(hdr_dims.x) - u_tone.out_w) < 0.5
+        && abs(f32(hdr_dims.y) - u_tone.out_h) < 0.5;
+    var hdr: vec3<f32>;
+    if (exact_1to1) {
+        let px = clamp(vec2<i32>(in.pos.xy), vec2<i32>(0), hdr_dims - vec2<i32>(1));
+        hdr = textureLoad(t_hdr, px, 0).rgb;
+    } else {
+        hdr = textureSampleLevel(t_hdr, s_lin, in.uv, 0.0).rgb;
+    }
     let bloom = textureSampleLevel(t_bloom, s_lin, in.uv, 0.0).rgb;
     let combined = max((hdr + bloom * u_tone.bloom_strength) * u_tone.exposure, vec3<f32>(0.0));
     var mapped = agx_filmic_chroma_preserving(combined);

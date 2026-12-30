@@ -10,7 +10,7 @@ struct BloomParams {
     mode: u32,
     threshold: f32,
     intensity: f32,
-    _pad: f32,
+    knee_width: f32,
 }
 
 #[repr(C)]
@@ -18,13 +18,13 @@ struct BloomParams {
 struct ToneParams {
     bloom_strength: f32,
     exposure: f32,
-    _p0: f32,
-    _p1: f32,
+    out_w: f32,
+    out_h: f32,
 }
 
 /// HDR post-processing pipeline:
 /// 1. IEEE-754 bit-level `hdr_sanitize.wgsl` (`NaN`/`±Inf`/subnormal -> `0.0`, clamp `[0, 64]`)
-/// 2. Half-res multi-mip selective HDR bloom (`threshold > 1.0`, 4 mips in `NominalDesktop`)
+/// 2. Half-res selective HDR bloom (`threshold = 1.15`, tight knee `1.15..1.45`)
 /// 3. ACES Filmic tone mapping + triangular blue-noise dithering to output target format
 /// 4. Optional 2-pass Dual-Kawase optical bokeh backdrop (`kawase.wgsl`, active only when a drawer is open)
 pub struct PostChain {
@@ -48,6 +48,7 @@ pub struct PostTargets {
     pub width: u32,
     pub height: u32,
     pub msaa_samples: u32,
+    pub need_depth: bool,
     pub hdr_raw_tex: wgpu::Texture,
     pub hdr_raw_view: wgpu::TextureView,
     pub hdr_msaa_view: Option<wgpu::TextureView>,
@@ -316,10 +317,10 @@ impl PostChain {
         let tone_uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("sonora_tone_uniform"),
             contents: bytemuck::bytes_of(&ToneParams {
-                bloom_strength: 0.42,
+                bloom_strength: 0.34,
                 exposure: 1.0,
-                _p0: 0.0,
-                _p1: 0.0,
+                out_w: 0.0,
+                out_h: 0.0,
             }),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
@@ -360,6 +361,18 @@ impl PostChain {
         height: u32,
         msaa_samples: u32,
         bloom_mips: usize,
+    ) -> PostTargets {
+        self.create_targets_with_depth(device, width, height, msaa_samples, bloom_mips, true)
+    }
+
+    pub fn create_targets_with_depth(
+        &self,
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+        msaa_samples: u32,
+        bloom_mips: usize,
+        need_depth: bool,
     ) -> PostTargets {
         let w = width.max(16);
         let h = height.max(16);
@@ -405,11 +418,12 @@ impl PostChain {
             None
         };
 
+        let (depth_w, depth_h) = if need_depth { (w, h) } else { (1, 1) };
         let depth_tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("sonora_hdr_depth"),
             size: wgpu::Extent3d {
-                width: w,
-                height: h,
+                width: depth_w,
+                height: depth_h,
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
@@ -421,7 +435,7 @@ impl PostChain {
             texture_binding_view_dimension: None,
         });
         let depth_view = depth_tex.create_view(&wgpu::TextureViewDescriptor::default());
-        vram_bytes += (w * h) as u64 * 4 * msaa_samples as u64;
+        vram_bytes += (depth_w * depth_h) as u64 * 4 * msaa_samples as u64;
 
         let hdr_clean_tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("sonora_hdr_clean"),
@@ -458,13 +472,20 @@ impl PostChain {
             ],
         });
 
-        let mut bloom_views = Vec::with_capacity(bloom_mips);
-        let mut bloom_bgs = Vec::with_capacity(bloom_mips);
-        let mut bloom_uniforms = Vec::with_capacity(bloom_mips);
+        // In 2D mode tonemap.wgsl only samples bloom_views[0] (half-res tight phosphor halo),
+        // saving unused mip VRAM and eliminating dead compute dispatches at 5K/8K.
+        let eff_bloom_mips = if need_depth {
+            bloom_mips
+        } else {
+            bloom_mips.min(1)
+        };
+        let mut bloom_views = Vec::with_capacity(eff_bloom_mips);
+        let mut bloom_bgs = Vec::with_capacity(eff_bloom_mips);
+        let mut bloom_uniforms = Vec::with_capacity(eff_bloom_mips);
         let mut bw = (w / 2).max(16);
         let mut bh = (h / 2).max(16);
 
-        for mip in 0..bloom_mips {
+        for mip in 0..eff_bloom_mips {
             let tex = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("sonora_bloom_mip"),
                 size: wgpu::Extent3d {
@@ -486,9 +507,9 @@ impl PostChain {
                 label: Some("sonora_bloom_uniform"),
                 contents: bytemuck::bytes_of(&BloomParams {
                     mode: if mip == 0 { 0 } else { 1 },
-                    threshold: 1.0,
-                    intensity: if mip == 0 { 0.85 } else { 1.0 },
-                    _pad: 0.0,
+                    threshold: 1.15,
+                    intensity: if mip == 0 { 0.72 } else { 1.0 },
+                    knee_width: 0.30,
                 }),
                 usage: wgpu::BufferUsages::UNIFORM,
             });
@@ -624,6 +645,7 @@ impl PostChain {
             width: w,
             height: h,
             msaa_samples,
+            need_depth,
             hdr_raw_tex,
             hdr_raw_view,
             hdr_msaa_view,
@@ -642,6 +664,19 @@ impl PostChain {
             kawase_up_bg,
             vram_bytes,
         }
+    }
+
+    pub fn update_output_dims(&self, queue: &wgpu::Queue, output_w: u32, output_h: u32) {
+        queue.write_buffer(
+            &self.tone_uniform,
+            0,
+            bytemuck::bytes_of(&ToneParams {
+                bloom_strength: 0.34,
+                exposure: 1.0,
+                out_w: output_w as f32,
+                out_h: output_h as f32,
+            }),
+        );
     }
 
     pub fn dispatch_post(

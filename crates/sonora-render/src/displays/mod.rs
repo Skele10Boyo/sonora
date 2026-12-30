@@ -69,9 +69,9 @@ use sonora_core::{
 
 use crate::audio_gpu::AudioGroup0Resources;
 
-pub const DISP_W_VFD: u32 = 1024;
-pub const DISP_H_VFD: u32 = 256;
-pub const DISP_H_CRT: u32 = 512;
+pub const DISP_W_VFD: u32 = 64;
+pub const DISP_H_VFD: u32 = 64;
+pub const DISP_H_CRT: u32 = 64;
 
 /// 16-byte-aligned overlay uniform fed to `vfd_str_d2020.wgsl`.
 #[repr(C)]

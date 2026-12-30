@@ -139,6 +139,7 @@ impl SonoraRenderer {
         let adapter_name = adapter.get_info().name;
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("sonora_renderer_device"),
+            required_limits: crate::audio_gpu::requested_device_limits(adapter),
             ..Default::default()
         }))
         .map_err(|e| format!("request_device failed: {e}"))?;
@@ -641,6 +642,7 @@ impl SonoraRenderer {
             ctrl.unmount();
         }
         let _ = self.faceplate_2d.release_sanctuary_target();
+        let _ = self.sony_ta_e2000_fp.release_silkscreen(&self.device);
         self.displays.reset_state();
         let disp_delta = self.displays.reset_default_resolutions(&self.device);
         self.vram.shared_bytes = (self.vram.shared_bytes as i64 + disp_delta).max(0) as u64;
@@ -876,15 +878,29 @@ impl SonoraRenderer {
         }
     }
 
+    pub fn clamp_physical_dimensions(&self, width: u32, height: u32) -> (u32, u32) {
+        let max_2d = self
+            .device
+            .limits()
+            .max_texture_dimension_2d
+            .min(crate::quality::MAX_RENDER_WIDTH_PX);
+        let max_h = max_2d.min(crate::quality::MAX_RENDER_HEIGHT_PX);
+        (width.clamp(1, max_2d), height.clamp(1, max_h))
+    }
+
     fn ensure_targets(&mut self, output_w: u32, output_h: u32) -> (u32, u32) {
-        let (iw, ih, msaa) = if self.active_scene.is_none() {
-            (output_w.max(2), output_h.max(2), 1)
+        let (ow, oh) = self.clamp_physical_dimensions(output_w, output_h);
+        let need_depth = self.active_scene.is_some();
+        let (iw, ih, msaa) = if !need_depth {
+            (ow.max(2), oh.max(2), 1)
         } else {
-            let (w, h) = self.quality.internal_render_resolution(output_w, output_h);
+            let (w, h) = self.quality.internal_render_resolution(ow, oh);
             (w, h, self.quality.msaa_samples())
         };
         let needs_new = match &self.targets {
-            Some(t) => t.width != iw || t.height != ih || t.msaa_samples != msaa,
+            Some(t) => {
+                t.width != iw || t.height != ih || t.msaa_samples != msaa || t.need_depth != need_depth
+            }
             None => true,
         };
         if needs_new {
@@ -893,9 +909,14 @@ impl SonoraRenderer {
                 self.sanctuary_pipe.ensure_4x_pipelines(&self.device);
                 self.wangan_pipe.ensure_4x_pipelines(&self.device);
             }
-            let targets =
-                self.post
-                    .create_targets(&self.device, iw, ih, msaa, self.quality.bloom_mip_count());
+            let targets = self.post.create_targets_with_depth(
+                &self.device,
+                iw,
+                ih,
+                msaa,
+                self.quality.bloom_mip_count(),
+                need_depth,
+            );
             self.vram.post_target_bytes = targets.vram_bytes;
             self.targets = Some(targets);
         }
@@ -1019,6 +1040,23 @@ impl SonoraRenderer {
                 let d = self.displays.ensure_resolution_for_kind(&self.device, self.active_display, disp_w, disp_h);
                 self.vram.shared_bytes = (self.vram.shared_bytes as i64 + d).max(0) as u64;
             }
+        }
+        if is_2d_mode && self.is_active_ta_e2000() {
+            let ta_layout = SonyTaE2000Layout::compute(
+                iw,
+                ih,
+                self.top_bar_inset_px,
+                self.effective_presentation_mode(),
+            );
+            let sd = self
+                .sony_ta_e2000_fp
+                .ensure_deck_silkscreen(&self.device, &self.queue, &ta_layout);
+            self.vram.active_preset_bytes =
+                (self.vram.active_preset_bytes as i64 + sd).max(0) as u64;
+        } else {
+            let sd = self.sony_ta_e2000_fp.release_silkscreen(&self.device);
+            self.vram.active_preset_bytes =
+                (self.vram.active_preset_bytes as i64 + sd).max(0) as u64;
         }
 
         // 1a. Modular Wave 11+ DisplayController dispatch (stages 3D articulation + bounce spill)
@@ -1363,7 +1401,6 @@ impl SonoraRenderer {
                     .map(|rt| rt.bounce_energy)
                     .unwrap_or(0.0);
                 let ta_u = self.sony_ta_e2000_fp.build_uniform(
-                    &self.queue,
                     &ta_layout,
                     &self.ta_e2000_state,
                     &self.last_dsp_state,
@@ -1415,7 +1452,7 @@ impl SonoraRenderer {
                     "INPUT GAIN",
                 ];
                 let btn_strs: [&str; 4] = ["BARE VIEW", "DBFB BASS", "DIRECT DRY", "RESET TUNE"];
-                let header_px = (fp_layout.fp_rect[2] * 0.0095).clamp(13.0, 18.0).round();
+                let header_px = (fp_layout.fp_rect[2] * 0.0095).clamp(13.0, 44.0).round();
                 let silk_dims = self.faceplate_2d.prepare_silkscreen(
                     &self.queue,
                     title_str,
@@ -1642,6 +1679,7 @@ impl SonoraRenderer {
         }
 
         // 3. HDR Sanitize -> Selective Bloom -> ACES Filmic Tonemap + Dither (+ optional Dual-Kawase)
+        self.post.update_output_dims(&self.queue, output_w, output_h);
         self.post.dispatch_post(&mut enc, targets, output_view);
 
         // 4. Native-resolution UI overlay pass (receives half-res Kawase bokeh view when active)

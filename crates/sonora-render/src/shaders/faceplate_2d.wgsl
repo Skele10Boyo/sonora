@@ -89,17 +89,16 @@ fn sample_silk_slot(px: f32, py: f32, rect: vec4<f32>, slot: i32) -> f32 {
     let iy = i32(floor(py - rect.y));
     let rw = i32(ceil(rect.z));
     let rh = i32(ceil(rect.w));
-    if (ix < 0 || ix >= rw || iy < 0 || iy >= rh || ix >= 1024 || iy >= 28) {
+    if (ix < 0 || ix >= rw || iy < 0 || iy >= rh || ix >= 2048 || iy >= 56) {
         return 0.0;
     }
-    return clamp(textureLoad(t_silk, vec2<i32>(ix, slot * 28 + iy), 0).r, 0.0, 1.0);
+    return clamp(textureLoad(t_silk, vec2<i32>(ix, slot * 56 + iy), 0).r, 0.0, 1.0);
 }
 
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let vp_w = max(u_fp.canvas_and_mode.x, 1.0);
     let vp_h = max(u_fp.canvas_and_mode.y, 1.0);
-    let top_inset = u_fp.canvas_and_mode.z;
     let is_fp = u_fp.canvas_and_mode.w > 0.5;
     let px = in.pos.x;
     let py = in.pos.y;
@@ -109,13 +108,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     var col = vec3<f32>(0.0018, 0.0022, 0.0032) * max(vig, 0.35);
 
     if (!is_fp) {
-        // BareSpectrum Mode: 100% full-canvas edge-to-edge native-DPI 2D visualizer
-        let active_rect = vec4<f32>(0.0, top_inset, vp_w, max(vp_h - top_inset, 1.0));
-        if (py >= active_rect.y) {
-            col = sample_display_crisp(px, py, active_rect);
-        } else {
-            col = vec3<f32>(0.0015, 0.0018, 0.0025);
-        }
+        // BareSpectrum Mode: 100% full-canvas 1:1 edge-to-edge native-DPI 2D visualizer
+        let active_rect = vec4<f32>(0.0, 0.0, vp_w, vp_h);
+        col = sample_display_crisp(px, py, active_rect);
         return vec4<f32>(clamp(col, vec3<f32>(0.0), vec3<f32>(16.0)), 1.0);
     }
 
@@ -307,10 +302,13 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         }
 
         // Crisp 1:1 TrueType LiberationSans silkscreen typography on header, knobs, and tactile buttons
-        let ink_col = select(
-            vec3<f32>(0.76, 0.80, 0.86),
-            vec3<f32>(0.025, 0.028, 0.036),
-            finish_id == 1 || finish_id == 2,
+        let ink_col = min(
+            select(
+                vec3<f32>(0.76, 0.80, 0.86),
+                vec3<f32>(0.025, 0.028, 0.036),
+                finish_id == 1 || finish_id == 2,
+            ),
+            vec3<f32>(0.98),
         );
         let h_mask = sample_silk_slot(px, py, u_fp.header_label_rect, 0);
         panel_col = mix(panel_col, ink_col * select(0.95, 1.0, finish_id == 1 || finish_id == 2), h_mask * 0.92);
@@ -325,7 +323,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         for (var bi: i32 = 0; bi < 4; bi = bi + 1) {
             let b = u_fp.buttons[bi];
             if (b.z <= b.x) { continue; }
-            let b_ink = select(vec3<f32>(0.76, 0.80, 0.88), mix(accent, vec3<f32>(1.0), 0.35), bi == 0 && u_fp.btn_states.x > 0.5);
+            let b_ink = min(
+                select(vec3<f32>(0.76, 0.80, 0.88), mix(accent, vec3<f32>(1.0), 0.35), bi == 0 && u_fp.btn_states.x > 0.5),
+                vec3<f32>(0.98),
+            );
             let bm_txt = sample_silk_slot(px, py, u_fp.btn_label_rects[bi], 5 + bi);
             panel_col = mix(panel_col, b_ink, bm_txt * 0.94);
         }

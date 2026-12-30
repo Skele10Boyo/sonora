@@ -489,7 +489,7 @@ impl StudioUiOverlay {
     }
 
     fn ensure_dpi_atlas(&mut self, queue: &wgpu::Queue, dpi_scale: f32) {
-        let target = dpi_scale.clamp(1.0, 3.0);
+        let target = dpi_scale.clamp(1.0, 4.0);
         if (target - self.atlas.dpi_scale).abs() > 0.01 {
             self.atlas = GlyphAtlas::build_for_dpi(&self.fonts, target);
             Self::upload_atlas(&self.atlas_tex, queue, &self.atlas.pixels);

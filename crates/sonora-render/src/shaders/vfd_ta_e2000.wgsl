@@ -412,8 +412,8 @@ fn band13_char(b: i32, i: i32) -> u32 {
 fn eval_text_cov(
     px: f32,
     py: f32,
-    ox: f32,
-    oy: f32,
+    ox_in: f32,
+    oy_in: f32,
     cell: f32,
     gap: f32,
     count: i32,
@@ -421,6 +421,8 @@ fn eval_text_cov(
     arg_a: i32,
     arg_b: i32,
 ) -> f32 {
+    let ox = round(ox_in);
+    let oy = round(oy_in);
     let pitch = cell * 5.0 + gap;
     let lx = px - ox;
     let ly = py - oy;
@@ -445,21 +447,31 @@ fn eval_text_cov(
     let lit = dot_bit(ch, col_i, row_i);
     if (lit < 0.5) { return 0.0; }
 
-    let fx = fract(max(cx, 0.0) / cell);
-    let fy = fract(max(ly, 0.0) / cell);
-    // Crisp sub-pixel anti-aliased phosphor dot with gentle horizontal/vertical bridging
-    let d_dot = length((vec2<f32>(fx, fy) - vec2<f32>(0.5)) * cell) - cell * 0.45;
-    let aa = max(0.45, cell * 0.28);
-    let dot_cov = 1.0 - smoothstep(-aa, aa, d_dot);
-    let br_l = select(0.0, dot_bit(ch, col_i - 1, row_i), fx < 0.30);
-    let br_r = select(0.0, dot_bit(ch, col_i + 1, row_i), fx > 0.70);
-    let br_u = select(0.0, dot_bit(ch, col_i, row_i - 1), fy < 0.30);
-    let br_d = select(0.0, dot_bit(ch, col_i, row_i + 1), fy > 0.70);
-    let bridge = max(
-        max(br_l * (1.0 - fx / 0.30), br_r * ((fx - 0.70) / 0.30)),
-        max(br_u * (1.0 - fy / 0.30), br_d * ((fy - 0.70) / 0.30)),
-    ) * 0.48;
-    return clamp(max(dot_cov, bridge * (1.0 - smoothstep(0.32, 0.52, abs(fy - 0.5)))), 0.0, 1.0);
+    let cell_px = vec2<f32>(cx - (f32(col_i) + 0.5) * cell, ly - (f32(row_i) + 0.5) * cell);
+    let r_px = cell * 0.44;
+    var dist_px = length(cell_px) - r_px;
+
+    let half_w = cell * 0.52;
+    let bridge_t = cell * 0.28;
+    if (dot_bit(ch, col_i - 1, row_i) > 0.5 && cell_px.x < 0.0) {
+        let d_bar = max(abs(cell_px.x + half_w * 0.5) - half_w * 0.5, abs(cell_px.y) - bridge_t);
+        dist_px = min(dist_px, d_bar);
+    }
+    if (dot_bit(ch, col_i + 1, row_i) > 0.5 && cell_px.x > 0.0) {
+        let d_bar = max(abs(cell_px.x - half_w * 0.5) - half_w * 0.5, abs(cell_px.y) - bridge_t);
+        dist_px = min(dist_px, d_bar);
+    }
+    if (dot_bit(ch, col_i, row_i - 1) > 0.5 && cell_px.y < 0.0) {
+        let d_bar = max(abs(cell_px.x) - bridge_t, abs(cell_px.y + half_w * 0.5) - half_w * 0.5);
+        dist_px = min(dist_px, d_bar);
+    }
+    if (dot_bit(ch, col_i, row_i + 1) > 0.5 && cell_px.y > 0.0) {
+        let d_bar = max(abs(cell_px.x) - bridge_t, abs(cell_px.y - half_w * 0.5) - half_w * 0.5);
+        dist_px = min(dist_px, d_bar);
+    }
+
+    // Strict 1.0 physical-pixel AA ramp across all resolutions up to 8192x4320.
+    return 1.0 - smoothstep(-0.5, 0.5, dist_px);
 }
 
 @compute @workgroup_size(16, 16)
@@ -473,8 +485,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let py = f32(gid.y) + 0.5;
     let uv = vec2<f32>(px / fw, py / fh);
 
-    // Uniform scale factor keeps every character, dot, and segment crisp and 1:1 square
-    let u_sc = clamp(min(fw / 1000.0, fh / 340.0), 0.58, 2.8);
+    // Uniform scale factor scales cleanly up to 8192x4320 with zero virtual-grid clamping.
+    let u_sc = clamp(min(fw / 1000.0, fh / 340.0), 0.58, 9.0);
     let core_ctrl = clamp(safe_fin(u_vfd.tuning.x), 0.0, 1.0);
     let grid_ctrl = clamp(safe_fin(u_vfd.tuning.y), 0.0, 1.0);
     let mesh_ctrl = clamp(safe_fin(u_vfd.tuning.z), 0.0, 1.0);
@@ -482,20 +494,18 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // ACES-calibrated smoked vacuum cavity (#050302) & unlit ghost phosphor pads (#130d08)
     let bg_base = srgb_to_aces_hdr(vec3<f32>(0.0196, 0.0118, 0.0078));
     let ghost_pad = srgb_to_aces_hdr(vec3<f32>(0.0745, 0.0510, 0.0314));
-    let amber_srgb = vec3<f32>(1.000, 0.635, 0.220);       // #ffa238
-    let amber_hdr = vec3<f32>(1.38, 0.43, 0.026);
-    let amber_core = vec3<f32>(1.92, 0.88, 0.14);
-    let vermilion_hdr = vec3<f32>(1.72, 0.088, 0.018);     // #ff4e32 hot red
-    let vermilion_core = vec3<f32>(2.22, 0.26, 0.065);
-    let cyan_hdr = vec3<f32>(0.06, 1.44, 1.12);            // #58f2dc peak/telemetry
-    let cyan_core = vec3<f32>(0.34, 1.98, 1.66);
-    let reticle_amber = srgb_to_aces_hdr(amber_srgb * 0.34);
+    let amber_hdr = vec3<f32>(1.42, 0.45, 0.028);          // self-emissive VFD amber > 1.15
+    let amber_core = vec3<f32>(2.02, 0.92, 0.15);
+    let vermilion_hdr = vec3<f32>(1.78, 0.095, 0.020);     // #ff4e32 hot red
+    let vermilion_core = vec3<f32>(2.32, 0.28, 0.070);
+    let cyan_hdr = vec3<f32>(0.07, 1.50, 1.18);            // #58f2dc peak/telemetry
+    let cyan_core = vec3<f32>(0.36, 2.08, 1.72);
+    let reticle_amber = srgb_to_aces_hdr(vec3<f32>(1.000, 0.635, 0.220) * 0.34);
 
-    // Microscopic hexagonal VFD wire anode mesh across the vacuum plane
-    let hex_pitch = clamp(5.2 * u_sc, 4.0, 10.0);
-    let hd = hex_mesh_edge_dist(vec2<f32>(px, py) / hex_pitch);
-    let wire_aa = 0.095;
-    let hex_wire = 1.0 - smoothstep(0.0, wire_aa, hd);
+    // Physical-pixel hexagonal VFD wire anode mesh (~0.9 px wire at every resolution)
+    let hex_pitch = clamp(5.2 * u_sc, 4.0, 44.0);
+    let hd_px = hex_mesh_edge_dist(vec2<f32>(px, py) / hex_pitch) * hex_pitch;
+    let hex_wire = 1.0 - smoothstep(-0.5, 0.5, hd_px - 0.45);
     let mesh_mul = 1.0 - hex_wire * (0.09 + 0.10 * mesh_ctrl);
 
     var col = bg_base;
@@ -511,24 +521,24 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let inner_vig = 1.0 - 0.22 * pow(length((uv - vec2<f32>(0.5, 0.52)) * vec2<f32>(1.1, 1.3)), 2.0);
     col *= clamp(inner_vig, 0.72, 1.0);
 
-    // Layout coordinates (strictly proportional & non-overlapping across 640x360 .. 2560x1440)
-    let pad_x = clamp(fw * 0.022, 14.0, 44.0);
-    let pad_t = clamp(fh * 0.032, 10.0, 28.0);
-    let pad_b = clamp(fh * 0.028, 8.0, 24.0);
+    // Layout coordinates scaled natively across 640x360 .. 8192x4320
+    let pad_x = round(clamp(fw * 0.022, 14.0, 180.0));
+    let pad_t = round(clamp(fh * 0.032, 10.0, 130.0));
+    let pad_b = round(clamp(fh * 0.028, 8.0, 110.0));
     let inner_x0 = pad_x;
     let inner_x1 = fw - pad_x;
     let inner_w = max(inner_x1 - inner_x0, 200.0);
 
-    let top_h = clamp(24.0 * u_sc, 16.0, fh * 0.12);
-    let top_rule_y = pad_t + top_h;
-    let footer_h = clamp(18.0 * u_sc, 12.0, fh * 0.085);
-    let footer_y = fh - pad_b - footer_h;
+    let top_h = round(clamp(24.0 * u_sc, 16.0, fh * 0.12));
+    let top_rule_y = floor(pad_t + top_h) + 0.5;
+    let footer_h = round(clamp(18.0 * u_sc, 12.0, fh * 0.085));
+    let footer_y = round(fh - pad_b - footer_h);
 
-    let body_y0 = top_rule_y + clamp(10.0 * u_sc, 6.0, 20.0);
-    let body_y1 = footer_y - clamp(6.0 * u_sc, 4.0, 14.0);
+    let body_y0 = round(top_rule_y + clamp(10.0 * u_sc, 6.0, 90.0));
+    let body_y1 = round(footer_y - clamp(6.0 * u_sc, 4.0, 60.0));
     let body_h = max(body_y1 - body_y0, 80.0);
 
-    let split_x = floor(inner_x0 + inner_w * 0.46);
+    let split_x = floor(inner_x0 + inner_w * 0.46) + 0.5;
 
     // Decode live DSP/input state from uniform
     let src_code = i32(round(safe_fin(u_vfd.eq_band_markers_12[0].z)));
@@ -537,6 +547,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let dsp_bypass = u_vfd.status_b.y > 0.5;
     let raw_venue = i32(round(safe_fin(u_vfd.status_a.w)));
     let venue_code = select(raw_venue, 0, dsp_bypass);
+    let force_flat = dsp_bypass && !dbfb_on;
 
     // -------------------------------------------------------------------------
     // 1. Top Telemetry Row
@@ -548,10 +559,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let tr_max_w = inner_w * 0.36;
     let tl_cell = min(2.05 * u_sc, tl_max_w / max(f32(tl_count) * (5.0 + hdr_gap_r), 1.0));
     let tr_cell = min(2.05 * u_sc, tr_max_w / max(f32(tr_count) * (5.0 + hdr_gap_r), 1.0));
-    let hdr_cell = clamp(min(tl_cell, tr_cell), 0.85, 3.8);
+    let hdr_cell = clamp(min(tl_cell, tr_cell), 0.85, 16.0);
     let hdr_gap = hdr_cell * hdr_gap_r;
     let hdr_pitch = hdr_cell * 5.0 + hdr_gap;
-    let hdr_y = pad_t + (top_h - hdr_cell * 7.0) * 0.42;
+    let hdr_y = round(pad_t + (top_h - hdr_cell * 7.0) * 0.42);
 
     if (py >= pad_t - 4.0 && py <= top_rule_y + 4.0) {
         let tl_cov = eval_text_cov(px, py, inner_x0, hdr_y, hdr_cell, hdr_gap, tl_count, 0, src_code, venue_code);
@@ -560,49 +571,49 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             col = mix(col, bg_base + tint * mesh_mul, tl_cov);
         }
         let tr_w = f32(tr_count) * hdr_pitch - hdr_gap;
-        let tr_x = inner_x1 - tr_w;
+        let tr_x = round(inner_x1 - tr_w);
         let tr_cov = eval_text_cov(px, py, tr_x, hdr_y, hdr_cell, hdr_gap, tr_count, 1, select(0, 1, dbfb_on), select(0, 1, air_hx));
         if (tr_cov > 0.001) {
             col = mix(col, bg_base + cyan_hdr * mesh_mul, tr_cov);
         }
     }
 
-    // Subtle amber hairline rule beneath telemetry header
+    // Crisp 1.0 px physical amber hairline rule beneath telemetry header
     let d_hdr_rule = abs(py - top_rule_y);
-    if (d_hdr_rule < 1.2 && px >= inner_x0 && px <= inner_x1) {
-        let rm = 1.0 - smoothstep(0.3, 1.1, d_hdr_rule);
+    if (d_hdr_rule <= 1.0 && px >= inner_x0 && px <= inner_x1) {
+        let rm = 1.0 - smoothstep(-0.5, 0.5, d_hdr_rule - 0.5);
         col += reticle_amber * (0.85 + 0.35 * grid_ctrl) * rm;
     }
 
-    // Vertical 1 px amber zone divider separating Parametric EQ (46%) & Spectrum Analyzer (54%)
+    // Crisp 1.0 px physical vertical amber zone divider (Parametric EQ 46% | Spectrum 54%)
     let d_split = abs(px - split_x);
-    if (d_split < 1.3 && py >= body_y0 - 4.0 && py <= body_y1 + 2.0) {
-        let sm = 1.0 - smoothstep(0.35, 1.15, d_split);
+    if (d_split <= 1.0 && py >= body_y0 - 4.0 && py <= body_y1 + 2.0) {
+        let sm = 1.0 - smoothstep(-0.5, 0.5, d_split - 0.5);
         col += reticle_amber * (1.25 + 0.35 * grid_ctrl) * sm;
     }
 
     // -------------------------------------------------------------------------
     // 2. Left Zone (46%): 5-Band Parametric Response (±12 dB), 46 discrete dot columns
     // -------------------------------------------------------------------------
-    let eq_lbl_w = clamp(32.0 * u_sc, 20.0, 62.0);
-    let eq_x0 = inner_x0 + eq_lbl_w;
-    let eq_x1 = split_x - clamp(16.0 * u_sc, 10.0, 34.0);
+    let eq_lbl_w = round(clamp(32.0 * u_sc, 20.0, 260.0));
+    let eq_x0 = round(inner_x0 + eq_lbl_w);
+    let eq_x1 = round(split_x - clamp(16.0 * u_sc, 10.0, 140.0));
     let eq_w = max(eq_x1 - eq_x0, 80.0);
-    let eq_y0 = body_y0 + clamp(6.0 * u_sc, 4.0, 12.0);
-    let eq_y1 = body_y1 - clamp(18.0 * u_sc, 12.0, 34.0);
+    let eq_y0 = round(body_y0 + clamp(6.0 * u_sc, 4.0, 52.0));
+    let eq_y1 = round(body_y1 - clamp(18.0 * u_sc, 12.0, 150.0));
     let eq_h = max(eq_y1 - eq_y0, 48.0);
 
     // Left dB tick labels (+12, +6, 0, -6, -12)
-    let tick_cell = clamp(1.38 * u_sc, 0.72, 2.5);
+    let tick_cell = clamp(1.38 * u_sc, 0.72, 11.0);
     let tick_gap = tick_cell * 0.65;
     let tick_pitch = tick_cell * 5.0 + tick_gap;
-    if (px >= inner_x0 - 2.0 && px <= eq_x0 + 2.0 && py >= eq_y0 - 10.0 && py <= eq_y1 + 10.0) {
+    if (px >= inner_x0 - 2.0 && px <= eq_x0 + 2.0 && py >= eq_y0 - 12.0 * u_sc && py <= eq_y1 + 12.0 * u_sc) {
         for (var r = 0; r < 5; r = r + 1) {
-            let gy = eq_y0 + (f32(r) / 4.0) * eq_h;
+            let gy = floor(eq_y0 + (f32(r) / 4.0) * eq_h) + 0.5;
             let cnt = eq_db_tick_len(r);
             let tw = f32(cnt) * tick_pitch - tick_gap;
-            let tx = eq_x0 - tw - clamp(8.5 * u_sc, 5.0, 14.0);
-            let ty = gy - tick_cell * 3.5;
+            let tx = round(eq_x0 - tw - clamp(8.5 * u_sc, 5.0, 64.0));
+            let ty = round(gy - tick_cell * 3.5);
             let tc = eval_text_cov(px, py, tx, ty, tick_cell, tick_gap, cnt, 4, r, 0);
             if (tc > 0.001) {
                 col = mix(col, bg_base + amber_hdr * 0.66 * mesh_mul, tc);
@@ -610,24 +621,24 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
     }
 
-    if (px >= eq_x0 - 8.0 && px <= eq_x1 + 8.0 && py >= eq_y0 - 8.0 && py <= eq_y1 + 8.0) {
-        // Warm-amber hairline reticle (+12, +6, 0, -6, -12 horizontal + 5 log vertical)
+    if (px >= eq_x0 - 12.0 * u_sc && px <= eq_x1 + 12.0 * u_sc && py >= eq_y0 - 12.0 * u_sc && py <= eq_y1 + 12.0 * u_sc) {
+        // Strict 1.0 px physical warm-amber hairline reticle (+12, +6, 0, -6, -12 horizontal + 5 log vertical)
         if (px >= eq_x0 && px <= eq_x1 && py >= eq_y0 - 1.0 && py <= eq_y1 + 1.0) {
             for (var r = 0; r < 5; r = r + 1) {
-                let gy = eq_y0 + (f32(r) / 4.0) * eq_h;
+                let gy = floor(eq_y0 + (f32(r) / 4.0) * eq_h) + 0.5;
                 let dy = abs(py - gy);
-                if (dy < 1.1) {
-                    let lm = 1.0 - smoothstep(0.3, 1.0, dy);
-                    let boost = select(0.55, 1.15, r == 2);
+                if (dy <= 1.0) {
+                    let lm = 1.0 - smoothstep(-0.5, 0.5, dy - 0.5);
+                    let boost = select(0.58, 1.20, r == 2);
                     col += reticle_amber * boost * (0.7 + 0.5 * grid_ctrl) * lm;
                 }
             }
             for (var v = 0; v <= 5; v = v + 1) {
-                let gx = eq_x0 + (f32(v) / 5.0) * eq_w;
+                let gx = floor(eq_x0 + (f32(v) / 5.0) * eq_w) + 0.5;
                 let dx = abs(px - gx);
-                if (dx < 1.05 && py >= eq_y0 && py <= eq_y1) {
-                    let lm = 1.0 - smoothstep(0.3, 0.95, dx);
-                    col += reticle_amber * 0.42 * (0.7 + 0.5 * grid_ctrl) * lm;
+                if (dx <= 1.0 && py >= eq_y0 && py <= eq_y1) {
+                    let lm = 1.0 - smoothstep(-0.5, 0.5, dx - 0.5);
+                    col += reticle_amber * 0.45 * (0.7 + 0.5 * grid_ctrl) * lm;
                 }
             }
         }
@@ -637,35 +648,34 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let n_rows = 17;
         let col_step = eq_w / f32(n_cols);
         let row_step = eq_h / f32(n_rows - 1);
-        let dot_rx = clamp(col_step * 0.34, 1.2, 6.0);
-        let dot_ry = clamp(min(row_step * 0.28, col_step * 0.34), 1.1, 4.4);
+        let dot_rx = clamp(col_step * 0.34, 1.2, 26.0);
+        let dot_ry = clamp(min(row_step * 0.28, col_step * 0.34), 1.1, 20.0);
         let dot_rad = min(dot_rx, dot_ry) * 0.65;
 
         let ci = i32(floor((px - eq_x0) / col_step));
         if (ci >= 0 && ci < n_cols) {
-            let col_cx = eq_x0 + (f32(ci) + 0.5) * col_step;
+            let col_cx = floor(eq_x0 + (f32(ci) + 0.5) * col_step) + 0.5;
             let hz = 25.0 * pow(720.0, f32(ci) / 45.0);
             let u_eq = clamp(log(hz / 20.0) / log(1000.0), 0.0, 1.0);
-            let force_flat = dsp_bypass && !dbfb_on;
             let eq_norm = select(clamp(catmull_eq(u_eq), -1.0, 1.0), 0.0, force_flat);
             let zero_r = 8; // exact 0 dB center row in 0..16
             let active_r = clamp(i32(round(f32(zero_r) - eq_norm * 8.0)), 0, n_rows - 1);
-            let active_cy = eq_y0 + f32(active_r) * row_step;
+            let active_cy = floor(eq_y0 + f32(active_r) * row_step) + 0.5;
 
             // Localized soft glass halation behind the active dot column
-            let d_glow = length(vec2<f32>((px - col_cx) / max(dot_rx * 2.2, 1.0), (py - active_cy) / max(dot_ry * 2.6, 1.0)));
-            let halo = exp(-d_glow * d_glow * 1.45) * 0.068;
+            let d_glow = length(vec2<f32>((px - col_cx) / max(dot_rx * 2.0, 1.0), (py - active_cy) / max(dot_ry * 2.4, 1.0)));
+            let halo = exp(-d_glow * d_glow * 1.65) * 0.055;
             col += amber_hdr * halo;
 
             let ri = i32(round((py - eq_y0) / row_step));
             if (ri >= 0 && ri < n_rows) {
-                let row_cy = eq_y0 + f32(ri) * row_step;
+                let row_cy = floor(eq_y0 + f32(ri) * row_step) + 0.5;
                 let d_pad = sd_round_box_2d(
                     vec2<f32>(px - col_cx, py - row_cy),
                     vec2<f32>(dot_rx, dot_ry),
                     dot_rad,
                 );
-                let pad_cov = 1.0 - smoothstep(-0.55, 0.55, d_pad);
+                let pad_cov = 1.0 - smoothstep(-0.5, 0.5, d_pad);
                 if (pad_cov > 0.001) {
                     let is_curve = ri == active_r;
                     let is_stem = !is_curve && (abs(active_r - zero_r) > 0)
@@ -676,7 +686,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                             vec2<f32>(dot_rx * 0.52, dot_ry * 0.42),
                             dot_rad * 0.45,
                         );
-                        let core_m = (1.0 - smoothstep(-0.6, 0.6, d_core)) * (0.45 + 0.55 * core_ctrl);
+                        let core_m = (1.0 - smoothstep(-0.5, 0.5, d_core)) * (0.45 + 0.55 * core_ctrl);
                         let dot_col = mix(amber_hdr * 1.18, amber_core, core_m * 0.72);
                         col = mix(col, bg_base + dot_col * mesh_mul, pad_cov);
                     } else if (is_stem) {
@@ -687,15 +697,43 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 }
             }
         }
+
+        // Crisp 1.0 px AA SDF Diamond Parametric EQ Anchor Nodes (time-invariant: 0.000 silence jitter)
+        let d_outer_r = clamp(5.8 * u_sc, 4.0, 26.0);
+        let d_ring_t = clamp(1.35 * u_sc, 1.1, 4.2);
+        for (var ni = 0; ni < 3; ni = ni + 1) {
+            let node = u_vfd.para_nodes_3[ni];
+            let node_active = node.w > 0.5;
+            if (!node_active) { continue; }
+            let nu = clamp(safe_fin(node.x), 0.0, 1.0);
+            let ng = select(clamp(safe_fin(node.y), -1.0, 1.0), 0.0, force_flat);
+            let nx = floor(eq_x0 + nu * eq_w) + 0.5;
+            let ny = floor(eq_y0 + (0.5 - 0.5 * ng) * eq_h) + 0.5;
+            let nd_px = (abs(px - nx) + abs(py - ny)) * 0.70710678 - d_outer_r;
+            if (nd_px < 2.0) {
+                let outer_m = 1.0 - smoothstep(-0.5, 0.5, nd_px);
+                let inner_m = 1.0 - smoothstep(-0.5, 0.5, nd_px + d_ring_t);
+                let ring_m = clamp(outer_m - inner_m, 0.0, 1.0);
+                let core_m = 1.0 - smoothstep(-0.5, 0.5, nd_px + d_outer_r * 0.62);
+                if (inner_m > 0.001) {
+                    col = mix(col, bg_base * 0.85, inner_m * 0.78);
+                }
+                if (ring_m > 0.001) {
+                    col = mix(col, bg_base + cyan_hdr * 1.15 * mesh_mul, ring_m);
+                }
+                if (core_m > 0.001) {
+                    col = mix(col, bg_base + cyan_core * mesh_mul, core_m);
+                }
+            }
+        }
     }
 
     // Bottom-left footer label: "5-BAND PARAMETRIC RESPONSE (±12 dB)"
-    let foot_cell = clamp(1.48 * u_sc, 0.78, 2.55);
-    let foot_gap = foot_cell * 0.68;
+    let foot_cell = clamp(1.48 * u_sc, 0.78, 11.5);
     let eq_foot_max = (split_x - inner_x0 - 16.0 * u_sc) / (35.0 * (5.0 + 0.68));
-    let eq_foot_c = clamp(min(foot_cell, eq_foot_max), 0.70, 2.55);
+    let eq_foot_c = clamp(min(foot_cell, eq_foot_max), 0.70, 11.5);
     let eq_foot_g = eq_foot_c * 0.68;
-    let foot_y = footer_y + (footer_h - eq_foot_c * 7.0) * 0.45;
+    let foot_y = round(footer_y + (footer_h - eq_foot_c * 7.0) * 0.45);
     if (py >= footer_y - 3.0 && py <= fh && px <= split_x) {
         let fc = eval_text_cov(px, py, inner_x0, foot_y, eq_foot_c, eq_foot_g, 35, 2, 0, 0);
         if (fc > 0.001) {
@@ -706,20 +744,20 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // -------------------------------------------------------------------------
     // 3. Right Zone (54%): 13-Band x 22-Row Sony ES VFD Spectrum Analyzer
     // -------------------------------------------------------------------------
-    let sp_lbl_w = clamp(30.0 * u_sc, 20.0, 58.0);
-    let sp_x0 = split_x + clamp(14.0 * u_sc, 8.0, 28.0) + sp_lbl_w;
-    let sp_x1 = inner_x1 - clamp(4.0 * u_sc, 2.0, 10.0);
+    let sp_lbl_w = round(clamp(30.0 * u_sc, 20.0, 240.0));
+    let sp_x0 = round(split_x + clamp(14.0 * u_sc, 8.0, 120.0) + sp_lbl_w);
+    let sp_x1 = round(inner_x1 - clamp(4.0 * u_sc, 2.0, 40.0));
     let sp_w = max(sp_x1 - sp_x0, 120.0);
     let sp_y0 = eq_y0;
     let sp_y1 = eq_y1;
     let sp_h = max(sp_y1 - sp_y0, 48.0);
 
     // Spectrum dB scale ticks (0, -6, -12, -24, -40)
-    let sp_tick_x1 = sp_x0 - clamp(6.0 * u_sc, 4.0, 10.0);
-    if (px >= split_x && px <= sp_x1 && py >= sp_y0 - 8.0 && py <= sp_y1 + 8.0) {
+    let sp_tick_x1 = round(sp_x0 - clamp(6.0 * u_sc, 4.0, 48.0));
+    if (px >= split_x && px <= sp_x1 && py >= sp_y0 - 12.0 * u_sc && py <= sp_y1 + 12.0 * u_sc) {
         var marks = array<f32, 5>(0.04, 0.25, 0.48, 0.72, 0.95);
         for (var m = 0; m < 5; m = m + 1) {
-            let my = sp_y0 + marks[m] * sp_h;
+            let my = floor(sp_y0 + marks[m] * sp_h) + 0.5;
             if (px <= sp_x0 + 2.0) {
                 let cnt = sp_db_tick_len(m);
                 let tw = f32(cnt) * tick_pitch - tick_gap;
@@ -729,9 +767,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 }
             }
             let dy = abs(py - my);
-            if (px >= sp_x0 && px <= sp_x1 && dy < 0.95) {
-                let gm = 1.0 - smoothstep(0.25, 0.90, dy);
-                col += reticle_amber * 0.34 * (0.65 + 0.5 * grid_ctrl) * gm;
+            if (px >= sp_x0 && px <= sp_x1 && dy <= 1.0) {
+                let gm = 1.0 - smoothstep(-0.5, 0.5, dy - 0.5);
+                col += reticle_amber * 0.36 * (0.65 + 0.5 * grid_ctrl) * gm;
             }
         }
     }
@@ -740,16 +778,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let n_bands = 13;
     let n_rows_sp = 22;
     let col_w = sp_w / f32(n_bands);
-    let bar_w = clamp(col_w * 0.70, 5.0, 48.0 * u_sc);
+    let bar_w = max(floor(col_w * 0.70), 5.0);
     let row_step_sp = sp_h / f32(n_rows_sp);
-    let gap_y = clamp(row_step_sp * 0.26, 1.35, 3.6 * u_sc);
+    let gap_y = max(2.0, round(row_step_sp * 0.24));
     let seg_h = max(row_step_sp - gap_y, 1.4);
-    let seg_rad = min(seg_h * 0.20, 1.6);
+    let seg_rad = min(seg_h * 0.16, max(1.2, 0.9 * u_sc));
 
     if (px >= sp_x0 - 12.0 && px <= sp_x1 + 12.0 && py >= sp_y0 - 10.0 && py <= sp_y1 + 10.0) {
         let bi = i32(floor((px - sp_x0) / col_w));
         if (bi >= 0 && bi < n_bands) {
-            let b_cx = sp_x0 + (f32(bi) + 0.5) * col_w;
+            let b_cx = floor(sp_x0 + (f32(bi) + 0.5) * col_w) + 0.5;
             let level = read13_level(bi);
             let peak = max(read13_peak(bi), level);
 
@@ -762,36 +800,36 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 let top_lit_y = sp_y1 - f32(lit_rows) * row_step_sp;
                 let dx_g = (px - b_cx) / max(bar_w * 0.68, 1.0);
                 if (lit_rows > 0) {
-                    let dy_bar = max(top_lit_y - py, max(py - sp_y1, 0.0)) / max(row_step_sp * 1.6, 1.0);
-                    let bar_halo = exp(-(dx_g * dx_g * 1.35 + dy_bar * dy_bar * 1.65)) * (0.022 + 0.018 * level);
+                    let dy_bar = max(top_lit_y - py, max(py - sp_y1, 0.0)) / max(row_step_sp * 1.5, 1.0);
+                    let bar_halo = exp(-(dx_g * dx_g * 1.45 + dy_bar * dy_bar * 1.75)) * (0.020 + 0.016 * level);
                     let is_hot_zone = py < sp_y1 - 17.5 * row_step_sp;
                     let halo_c = select(amber_hdr, vermilion_hdr, is_hot_zone);
                     col += halo_c * bar_halo;
                 }
                 if (peak_row >= 0) {
-                    let pk_cy = sp_y1 - (f32(peak_row) + 0.5) * row_step_sp;
+                    let pk_cy = floor(sp_y1 - (f32(peak_row) + 0.5) * row_step_sp) + 0.5;
                     let dx_p = (px - b_cx) / max(bar_w * 0.62, 1.0);
-                    let dy_pk = (py - pk_cy) / max(row_step_sp * 1.25, 1.0);
-                    col += cyan_hdr * exp(-(dx_p * dx_p * 1.2 + dy_pk * dy_pk * 1.8)) * 0.065;
+                    let dy_pk = (py - pk_cy) / max(row_step_sp * 1.2, 1.0);
+                    col += cyan_hdr * exp(-(dx_p * dx_p * 1.3 + dy_pk * dy_pk * 1.9)) * 0.055;
                 }
             }
 
-            // Discrete segment SDF (rows 0..21 bottom-to-top)
+            // Discrete segment SDF (rows 0..21 bottom-to-top) with 1.0 px physical AA & dark vacuum gaps
             let from_bot = sp_y1 - py;
             if (from_bot >= -0.5 && from_bot <= sp_h + 0.5) {
                 let r_idx = i32(floor(clamp(from_bot, 0.0, sp_h - 0.001) / row_step_sp));
-                let seg_cy = sp_y1 - (f32(r_idx) + 0.5) * row_step_sp;
+                let seg_cy = floor(sp_y1 - (f32(r_idx) + 0.5) * row_step_sp) + 0.5;
                 let d_seg = sd_round_box_2d(
                     vec2<f32>(px - b_cx, py - seg_cy),
                     vec2<f32>(bar_w * 0.5, seg_h * 0.5),
                     seg_rad,
                 );
-                let seg_cov = 1.0 - smoothstep(-0.55, 0.55, d_seg);
+                let seg_cov = 1.0 - smoothstep(-0.5, 0.5, d_seg);
                 if (seg_cov > 0.001) {
-                    // Authentic split-anode center hairline on wider bars
+                    // Crisp physical split-anode center hairline on wider bars
                     let split_atten = select(
                         1.0,
-                        1.0 - 0.42 * (1.0 - smoothstep(0.35, 0.95, abs(px - b_cx))),
+                        1.0 - 0.45 * (1.0 - smoothstep(-0.5, 0.5, abs(px - b_cx) - 0.5)),
                         bar_w >= 14.0,
                     );
 
@@ -804,7 +842,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                         vec2<f32>(bar_w * 0.36, seg_h * 0.24),
                         seg_rad * 0.5,
                     );
-                    let core_m = (1.0 - smoothstep(-0.6, 0.6, d_core)) * (0.40 + 0.60 * core_ctrl);
+                    let core_m = (1.0 - smoothstep(-0.5, 0.5, d_core)) * (0.40 + 0.60 * core_ctrl);
 
                     var seg_col = ghost_pad;
                     if (is_peak_cap) {
@@ -830,16 +868,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     // Dedicated frequency legend row beneath the 13 spectrum columns (40 .. 16k)
-    let fl_cell = clamp(min(1.42 * u_sc, (col_w - 4.0) / 23.0), 0.72, 2.3);
+    let fl_cell = clamp(min(1.42 * u_sc, (col_w - 4.0) / 23.0), 0.72, 10.5);
     let fl_gap = fl_cell * 0.60;
     let fl_pitch = fl_cell * 5.0 + fl_gap;
-    let fl_y = sp_y1 + clamp(6.0 * u_sc, 4.0, 12.0);
+    let fl_y = round(sp_y1 + clamp(6.0 * u_sc, 4.0, 52.0));
     if (py >= sp_y1 + 1.0 && py <= footer_y + 1.0 && px >= sp_x0 - 12.0 && px <= sp_x1 + 12.0) {
         let bi = i32(floor((px - sp_x0) / col_w));
         if (bi >= 0 && bi < n_bands) {
             let cnt = band13_len(bi);
             let tw = f32(cnt) * fl_pitch - fl_gap;
-            let bx = sp_x0 + (f32(bi) + 0.5) * col_w - tw * 0.5;
+            let bx = round(sp_x0 + (f32(bi) + 0.5) * col_w - tw * 0.5);
             let cov = eval_text_cov(px, py, bx, fl_y, fl_cell, fl_gap, cnt, 6, bi, 0);
             if (cov > 0.001) {
                 col = mix(col, bg_base + amber_hdr * 0.78 * mesh_mul, cov);
@@ -848,12 +886,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     // Dedicated bottom-right cyan-mint footer: "STUDIO MONITOR" (strictly separated from 4k/8k/16k)
-    let sm_cell = clamp(1.52 * u_sc, 0.78, 2.55);
+    let sm_cell = clamp(1.52 * u_sc, 0.78, 11.5);
     let sm_gap = sm_cell * 0.70;
     let sm_pitch = sm_cell * 5.0 + sm_gap;
     let sm_w = 14.0 * sm_pitch - sm_gap;
-    let sm_x = inner_x1 - sm_w;
-    let sm_y = footer_y + (footer_h - sm_cell * 7.0) * 0.45;
+    let sm_x = round(inner_x1 - sm_w);
+    let sm_y = round(footer_y + (footer_h - sm_cell * 7.0) * 0.45);
     if (py >= footer_y - 3.0 && py <= fh && px >= split_x) {
         let smc = eval_text_cov(px, py, sm_x, sm_y, sm_cell, sm_gap, 14, 3, 0, 0);
         if (smc > 0.001) {

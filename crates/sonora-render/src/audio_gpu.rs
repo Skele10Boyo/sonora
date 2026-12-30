@@ -446,6 +446,17 @@ pub struct HeadlessRenderContext {
     pub adapter_name: String,
 }
 
+pub fn requested_device_limits(adapter: &wgpu::Adapter) -> wgpu::Limits {
+    let hw = adapter.limits();
+    let mut lim = wgpu::Limits::default()
+        .using_resolution(hw.clone())
+        .using_alignment(hw.clone());
+    lim.max_texture_dimension_2d = hw.max_texture_dimension_2d;
+    lim.max_storage_buffer_binding_size = hw.max_storage_buffer_binding_size;
+    lim.max_buffer_size = hw.max_buffer_size;
+    lim
+}
+
 impl HeadlessRenderContext {
     pub fn new_headless() -> Result<Self, String> {
         let instance = wgpu::Instance::default();
@@ -468,6 +479,7 @@ impl HeadlessRenderContext {
         let adapter_name = adapter.get_info().name;
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("sonora_headless_device"),
+            required_limits: requested_device_limits(&adapter),
             ..Default::default()
         }))
         .map_err(|e| format!("request_device failed: {e}"))?;

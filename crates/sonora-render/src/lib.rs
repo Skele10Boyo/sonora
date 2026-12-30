@@ -14,8 +14,8 @@ pub mod sanctuary;
 pub mod wangan;
 
 pub use audio_gpu::{
-    AudioGroup0Resources, AudioTexturePacker, AudioUniformBlock, HeadlessRenderContext,
-    AUDIO_TEX_HEIGHT, AUDIO_TEX_TEXELS, AUDIO_TEX_WIDTH, GROUP0_WGSL_HEADER,
+    requested_device_limits, AudioGroup0Resources, AudioTexturePacker, AudioUniformBlock,
+    HeadlessRenderContext, AUDIO_TEX_HEIGHT, AUDIO_TEX_TEXELS, AUDIO_TEX_WIDTH, GROUP0_WGSL_HEADER,
 };
 pub use faceplate_2d::{
     family_to_id, finish_to_id, Faceplate2dCompositor, Faceplate2dLayout, Faceplate2dUniform,
@@ -61,7 +61,7 @@ pub use picking::{
 pub use post::{verify_ieee754_hdr_sanitize_gpu, PostChain, PostTargets};
 pub use quality::{
     FrameCapMode, QualityProfile, VramResidencyBudget, MAX_NOMINAL_PIXELS, MAX_PRESET_VRAM_BYTES,
-    MAX_RESIDENT_VRAM_BYTES,
+    MAX_RENDER_HEIGHT_PX, MAX_RENDER_WIDTH_PX, MAX_RESIDENT_VRAM_BYTES,
 };
 pub use renderer::{
     format_utc_compact_timestamp, resolve_gallery_capture_dir, FrameTelemetry, SonoraRenderer,
@@ -93,14 +93,14 @@ mod tests {
     }
 
     #[test]
-    fn quality_profile_defaults_to_nominal_and_caps_5k() {
+    fn quality_profile_defaults_to_nominal_and_unlocks_8k_1to1() {
         assert_eq!(QualityProfile::default(), QualityProfile::NominalDesktop);
         assert_eq!(FrameCapMode::default(), FrameCapMode::Vsync60);
         assert_eq!(FrameCapMode::Vsync60.present_mode(), wgpu::PresentMode::Fifo);
         assert_eq!(QualityProfile::NominalDesktop.msaa_samples(), 1);
         assert!(!QualityProfile::NominalDesktop.gtao_enabled());
         assert!(!QualityProfile::NominalDesktop.planar_reflections_enabled());
-        assert_eq!(MAX_NOMINAL_PIXELS, 2560 * 1440);
+        assert_eq!(MAX_NOMINAL_PIXELS, 8192 * 4320);
         assert_eq!(MAX_PRESET_VRAM_BYTES, 64 * 1024 * 1024);
         assert_eq!(
             QualityProfile::NominalDesktop.internal_render_resolution(1920, 1080),
@@ -112,7 +112,19 @@ mod tests {
         );
         assert_eq!(
             QualityProfile::NominalDesktop.internal_render_resolution(5120, 1440),
-            (3620, 1018)
+            (5120, 1440)
+        );
+        assert_eq!(
+            QualityProfile::NominalDesktop.internal_render_resolution(5120, 2160),
+            (5120, 2160)
+        );
+        assert_eq!(
+            QualityProfile::NominalDesktop.internal_render_resolution(8192, 4320),
+            (8192, 4320)
+        );
+        assert_eq!(
+            QualityProfile::NominalDesktop.internal_render_resolution(9000, 5000),
+            (8192, 4320)
         );
         assert_eq!(
             QualityProfile::NominalDesktop.internal_render_resolution(390, 844),
@@ -127,6 +139,13 @@ mod tests {
         assert_eq!(
             QualityProfile::UltraStudio.internal_render_resolution(5120, 1440),
             (5120, 1440)
+        );
+        let renderer = SonoraRenderer::new_headless(wgpu::TextureFormat::Rgba8UnormSrgb, None)
+            .expect("headless renderer");
+        assert!(
+            renderer.device.limits().max_texture_dimension_2d >= 8192,
+            "expected max_texture_dimension_2d >= 8192, got {}",
+            renderer.device.limits().max_texture_dimension_2d
         );
     }
 
