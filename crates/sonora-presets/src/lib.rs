@@ -3354,6 +3354,64 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
         bounds: DECK_BOUNDS,
         params: NATURE_BIOLUM_BARK_PARAMS,
     },
+    PresetMetadata {
+        id: "hw-ta-n77",
+        title: "Sony TA-N77ES Power Amp",
+        subtitle: "1989 Gibraltar Chassis + Santos Rosewood · Twin 270W Panoramic Analog Meters",
+        realm: VisualRealm::SonyEsHeritage,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::VuTaN77Es,
+        has_physical_faceplate: true,
+        glb_path: None,
+        material_set: "satin_black_hairline_aluminum",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.004, -0.012),
+            yaw_rad: 0.18,
+            pitch_rad: -0.12,
+            distance: 0.76,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 40.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: TA_N77ES_PARAMS,
+    },
+];
+
+const TA_N77ES_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "atten_left",
+        label: "Attenuator L",
+        kind: PresetParamKind::FloatSlider {
+            min: 0.0,
+            max: 1.0,
+            default: 0.86,
+            step: 0.01,
+            unit: "",
+        },
+    },
+    PresetParamDescriptor {
+        id: "atten_right",
+        label: "Attenuator R",
+        kind: PresetParamKind::FloatSlider {
+            min: 0.0,
+            max: 1.0,
+            default: 0.86,
+            step: 0.01,
+            unit: "",
+        },
+    },
+    PresetParamDescriptor {
+        id: "lamp_warmth",
+        label: "Lamp Trim",
+        kind: PresetParamKind::FloatSlider {
+            min: 0.45,
+            max: 1.12,
+            default: 0.94,
+            step: 0.02,
+            unit: "",
+        },
+    },
 ];
 
 pub fn presets_in_realm(realm: VisualRealm) -> Vec<&'static PresetMetadata> {
@@ -3379,7 +3437,7 @@ mod tests {
 
     #[test]
     fn catalog_exposes_seventy_five_bespoke_presets_without_diagnostic_placeholders() {
-        assert_eq!(PRESET_CATALOG.len(), 90, "expected 90 active bespoke presets");
+        assert_eq!(PRESET_CATALOG.len(), 91, "expected 91 active bespoke presets");
         for id in F4_GOLDEN_IDS {
             assert!(
                 find_preset_by_id(id).is_some(),
@@ -3582,6 +3640,10 @@ mod tests {
 
         let mut unique_glbs = HashSet::new();
         for p in PRESET_CATALOG {
+            if p.id == "hw-ta-n77" {
+                assert!(p.glb_path.is_none(), "hw-ta-n77 is 2.5D-only without a GLB");
+                continue;
+            }
             let glb = p.glb_path.expect("bespoke preset must reference a GLB");
             assert!(
                 unique_glbs.insert(glb),
@@ -3598,8 +3660,8 @@ mod tests {
 
         let fp_true = PRESET_CATALOG.iter().filter(|p| p.has_physical_faceplate).count();
         let fp_false = PRESET_CATALOG.iter().filter(|p| !p.has_physical_faceplate).count();
-        assert_eq!(PRESET_CATALOG.len(), 90);
-        assert_eq!(fp_true, 38, "expected exactly 38 physical-faceplate presets");
+        assert_eq!(PRESET_CATALOG.len(), 91);
+        assert_eq!(fp_true, 39, "expected exactly 39 physical-faceplate presets");
         assert_eq!(fp_false, 52, "expected exactly 52 bare-spectrum presets");
         for p in PRESET_CATALOG {
             if p.has_physical_faceplate {

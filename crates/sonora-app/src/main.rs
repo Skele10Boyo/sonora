@@ -1426,6 +1426,42 @@ impl ApplicationHandler for SonoraWinitApp {
                                             };
                                             st.ui_state.trigger_status_flash(format!("VFD DIMMER {pct}"), 0.9);
                                         }
+                                        FaceplateButtonCommand::N77PowerStatus => {
+                                            st.ui_state.trigger_status_flash("TA-N77ES POWER ON", 0.9);
+                                        }
+                                        FaceplateButtonCommand::ToggleN77MeterLamp => {
+                                            let next = !st.renderer.ta_n77_state.meter_lamp_on;
+                                            st.renderer.ta_n77_state.meter_lamp_on = next;
+                                            st.ui_state.trigger_status_flash(
+                                                if next { "METER LAMP ON" } else { "METER LAMP OFF" },
+                                                0.9,
+                                            );
+                                        }
+                                        FaceplateButtonCommand::CycleN77LampDim => {
+                                            let idx = st.renderer.ta_n77_state.cycle_lamp_dim();
+                                            let lbl = match idx {
+                                                1 => "LAMP DIM: MID (68%)",
+                                                2 => "LAMP DIM: NIGHT (40%)",
+                                                _ => "LAMP DIM: FULL (100%)",
+                                            };
+                                            st.ui_state.trigger_status_flash(lbl, 0.9);
+                                        }
+                                        FaceplateButtonCommand::ToggleN77RangeX01 => {
+                                            let next = !st.renderer.ta_n77_state.range_x01;
+                                            st.renderer.ta_n77_state.range_x01 = next;
+                                            st.ui_state.trigger_status_flash(
+                                                if next { "RANGE ×0.1 (27W)" } else { "RANGE ×1 (270W)" },
+                                                0.9,
+                                            );
+                                        }
+                                        FaceplateButtonCommand::ToggleN77PeakHold => {
+                                            let next = !st.renderer.ta_n77_state.peak_hold_on;
+                                            st.renderer.ta_n77_state.peak_hold_on = next;
+                                            st.ui_state.trigger_status_flash(
+                                                if next { "PEAK HOLD ON" } else { "PEAK HOLD OFF" },
+                                                0.9,
+                                            );
+                                        }
                                     }
                                 }
                             }

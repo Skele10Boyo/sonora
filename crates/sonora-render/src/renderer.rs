@@ -16,15 +16,15 @@ use crate::displays::{
     MasteringWave09Pipelines, MasteringWave09Runtime, MasteringWave10Pipelines,
     MasteringWave10Runtime, NdspWave15Provider, RtaWave11Provider, RtaWave12Provider,
     ScopesWave13Provider, ScopesWave14Provider, SonyVfdWave01Pipelines, SonyVfdWave01Runtime,
-    SonyVfdWave02Pipelines, SonyVfdWave02Runtime, Wave16FlagshipProvider,
+    SonyVfdWave02Pipelines, SonyVfdWave02Runtime, VuTaN77EsProvider, Wave16FlagshipProvider,
 };
 use crate::faceplate_2d::{
     family_to_id, finish_to_id, Faceplate2dCompositor, Faceplate2dLayout, Faceplate2dUniform,
 };
 use crate::faceplates::{
-    has_bespoke_faceplate_2d,
     sony_ta_e2000::{SonyTaE2000Faceplate, SonyTaE2000Layout, SonyTaE2000State},
-    FaceplateButtonCommand,
+    sony_ta_n77es::{SonyTaN77EsFaceplate, SonyTaN77EsLayout, SonyTaN77EsState},
+    FaceplateButtonCommand, SonySharedBrandDecals,
 };
 use crate::glb_scene::{CameraUniform, GlbScene, PbrSharedPipeline};
 use crate::ibl::StudioIblResources;
@@ -69,6 +69,8 @@ pub struct SonoraRenderer {
     pub faceplate_2d: Faceplate2dCompositor,
     pub sony_ta_e2000_fp: SonyTaE2000Faceplate,
     pub ta_e2000_state: SonyTaE2000State,
+    pub sony_ta_n77_fp: SonyTaN77EsFaceplate,
+    pub ta_n77_state: SonyTaN77EsState,
     pub active_preset_meta: Option<PresetMetadata>,
     pub presentation_mode: PresentationMode,
     pub top_bar_inset_px: f32,
@@ -176,8 +178,13 @@ impl SonoraRenderer {
             &device,
             &audio_group0,
         ));
+        controller_registry.register(VuTaN77EsProvider::new(&device, &audio_group0));
         let faceplate_2d = Faceplate2dCompositor::new(&device, &audio_group0);
-        let sony_ta_e2000_fp = SonyTaE2000Faceplate::new(&device, &queue);
+        let shared_sony_decals = SonySharedBrandDecals::new(&device, &queue);
+        let sony_ta_e2000_fp =
+            SonyTaE2000Faceplate::new_with_shared(&device, &queue, shared_sony_decals.clone());
+        let sony_ta_n77_fp =
+            SonyTaN77EsFaceplate::new_with_shared(&device, &queue, shared_sony_decals);
         let pbr = PbrSharedPipeline::new(&device, &audio_group0, &ibl);
         let sanctuary_pipe = SanctuaryPipeline::new(&device, &audio_group0, &pbr);
         let wangan_pipe = WanganPipeline::new(&device, &audio_group0, &pbr);
@@ -208,6 +215,8 @@ impl SonoraRenderer {
             faceplate_2d,
             sony_ta_e2000_fp,
             ta_e2000_state: SonyTaE2000State::default(),
+            sony_ta_n77_fp,
+            ta_n77_state: SonyTaN77EsState::default(),
             active_preset_meta: None,
             presentation_mode: PresentationMode::BareSpectrum,
             top_bar_inset_px: 0.0,
@@ -271,12 +280,22 @@ impl SonoraRenderer {
     pub fn is_active_ta_e2000(&self) -> bool {
         self.active_preset_meta
             .as_ref()
-            .is_some_and(|m| has_bespoke_faceplate_2d(m.id))
+            .is_some_and(|m| m.id == "hw-ta-e2000")
             || self.active_display == HardwareDisplayKind::VfdTaE2000Esd
     }
 
+    pub fn is_active_ta_n77(&self) -> bool {
+        self.active_preset_meta
+            .as_ref()
+            .is_some_and(|m| m.id == "hw-ta-n77")
+            || self.active_display == HardwareDisplayKind::VuTaN77Es
+    }
+
     pub fn current_display_target_size(&self, w: u32, h: u32) -> (u32, u32) {
-        if self.is_active_ta_e2000() {
+        if self.is_active_ta_n77() {
+            SonyTaN77EsLayout::compute(w, h, self.top_bar_inset_px, self.effective_presentation_mode())
+                .display_target_size()
+        } else if self.is_active_ta_e2000() {
             SonyTaE2000Layout::compute(w, h, self.top_bar_inset_px, self.effective_presentation_mode())
                 .display_target_size()
         } else {
@@ -285,7 +304,10 @@ impl SonoraRenderer {
     }
 
     pub fn hit_test_faceplate_knob(&self, w: u32, h: u32, px: f32, py: f32) -> Option<usize> {
-        if self.is_active_ta_e2000() {
+        if self.is_active_ta_n77() {
+            SonyTaN77EsLayout::compute(w, h, self.top_bar_inset_px, self.effective_presentation_mode())
+                .hit_test_knob(px, py)
+        } else if self.is_active_ta_e2000() {
             SonyTaE2000Layout::compute(w, h, self.top_bar_inset_px, self.effective_presentation_mode())
                 .hit_test_knob(px, py)
         } else {
@@ -300,7 +322,10 @@ impl SonoraRenderer {
         px: f32,
         py: f32,
     ) -> Option<(usize, FaceplateButtonCommand)> {
-        if self.is_active_ta_e2000() {
+        if self.is_active_ta_n77() {
+            SonyTaN77EsLayout::compute(w, h, self.top_bar_inset_px, self.effective_presentation_mode())
+                .hit_test_button(px, py)
+        } else if self.is_active_ta_e2000() {
             SonyTaE2000Layout::compute(w, h, self.top_bar_inset_px, self.effective_presentation_mode())
                 .hit_test_button(px, py)
         } else {
@@ -404,8 +429,10 @@ impl SonoraRenderer {
         if preset.display_kind == HardwareDisplayKind::VfdStrD2020 {
             self.displays.reset_vfd_str_params();
         }
-        if has_bespoke_faceplate_2d(preset.id) {
+        if preset.id == "hw-ta-e2000" {
             self.ta_e2000_state = SonyTaE2000State::default();
+        } else if preset.id == "hw-ta-n77" {
+            self.ta_n77_state = SonyTaN77EsState::default();
         }
         if preset.display_kind == HardwareDisplayKind::MiniMetersQuad {
             let mut mm = self.minimeters_pipe.create_runtime(&self.device);
@@ -643,6 +670,7 @@ impl SonoraRenderer {
         }
         let _ = self.faceplate_2d.release_sanctuary_target();
         let _ = self.sony_ta_e2000_fp.release_silkscreen(&self.device);
+        let _ = self.sony_ta_n77_fp.release_silkscreen(&self.device);
         self.displays.reset_state();
         let disp_delta = self.displays.reset_default_resolutions(&self.device);
         self.vram.shared_bytes = (self.vram.shared_bytes as i64 + disp_delta).max(0) as u64;
@@ -997,10 +1025,25 @@ impl SonoraRenderer {
 
         // 0. Native-DPI 2D layout & dynamic display target sizing
         let is_2d_mode = self.active_scene.is_none();
+        let is_bare_vp = self.effective_presentation_mode() == PresentationMode::BareSpectrum;
+        let is_ta_n77 = self.is_active_ta_n77();
+        let n77_lamp_on = self.ta_n77_state.meter_lamp_on;
+        let n77_dim_gain = self.ta_n77_state.lamp_dim_gain();
+        let n77_range_x01 = self.ta_n77_state.range_x01;
+        let n77_peak_hold = self.ta_n77_state.peak_hold_on;
         let fp_layout = self.current_faceplate_layout(iw, ih);
         let (disp_w, disp_h) = self.current_display_target_size(iw, ih);
         if is_2d_mode {
             if let Some(ref mut ctrl) = self.active_controller {
+                if is_ta_n77 {
+                    ctrl.sync_ta_n77es_panel(
+                        n77_lamp_on,
+                        n77_dim_gain,
+                        n77_range_x01,
+                        n77_peak_hold,
+                        is_bare_vp,
+                    );
+                }
                 let d = ctrl.ensure_resolution(&self.device, disp_w, disp_h);
                 self.vram.active_preset_bytes = (self.vram.active_preset_bytes as i64 + d).max(0) as u64;
             } else if let Some(ref mut mm_rt) = self.minimeters_rt {
@@ -1055,6 +1098,23 @@ impl SonoraRenderer {
                 (self.vram.active_preset_bytes as i64 + sd).max(0) as u64;
         } else {
             let sd = self.sony_ta_e2000_fp.release_silkscreen(&self.device);
+            self.vram.active_preset_bytes =
+                (self.vram.active_preset_bytes as i64 + sd).max(0) as u64;
+        }
+        if is_2d_mode && is_ta_n77 {
+            let n77_layout = SonyTaN77EsLayout::compute(
+                iw,
+                ih,
+                self.top_bar_inset_px,
+                self.effective_presentation_mode(),
+            );
+            let sd = self
+                .sony_ta_n77_fp
+                .ensure_deck_silkscreen(&self.device, &self.queue, &n77_layout);
+            self.vram.active_preset_bytes =
+                (self.vram.active_preset_bytes as i64 + sd).max(0) as u64;
+        } else {
+            let sd = self.sony_ta_n77_fp.release_silkscreen(&self.device);
             self.vram.active_preset_bytes =
                 (self.vram.active_preset_bytes as i64 + sd).max(0) as u64;
         }
@@ -1418,6 +1478,34 @@ impl SonoraRenderer {
                     &targets.hdr_raw_view,
                     ta_disp_view,
                     &ta_u,
+                );
+            } else if self.is_active_ta_n77() {
+                let n77_disp_view = self
+                    .active_controller
+                    .as_ref()
+                    .map(|c| c.display_view())
+                    .unwrap_or_else(|| self.faceplate_2d.fallback_view());
+                let n77_layout = SonyTaN77EsLayout::compute(
+                    iw,
+                    ih,
+                    self.top_bar_inset_px,
+                    self.effective_presentation_mode(),
+                );
+                let n77_u = self.sony_ta_n77_fp.build_uniform(
+                    &n77_layout,
+                    &self.ta_n77_state,
+                    self.custom_param_norms,
+                    snap.macro_envelope,
+                    self.hovered_fp_knob,
+                    self.hovered_fp_btn,
+                );
+                self.sony_ta_n77_fp.draw(
+                    &self.device,
+                    &self.queue,
+                    &mut enc,
+                    &targets.hdr_raw_view,
+                    n77_disp_view,
+                    &n77_u,
                 );
             } else {
                 let (family, finish, accent) = match self.active_preset_meta.as_ref() {

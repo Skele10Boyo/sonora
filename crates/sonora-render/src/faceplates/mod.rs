@@ -1,7 +1,10 @@
 pub mod decal;
 pub mod sony_ta_e2000;
+pub mod sony_ta_n77es;
 
-pub use decal::{create_decal_trilinear_sampler, DecalCpuMipChain, DecalTexture};
+pub use decal::{
+    create_decal_trilinear_sampler, DecalCpuMipChain, DecalTexture, SonySharedBrandDecals,
+};
 
 use sonora_core::SoundfieldVenue;
 
@@ -9,7 +12,7 @@ use sonora_core::SoundfieldVenue;
 /// All other presets remain on `BareSpectrum` by default until upgraded.
 #[inline]
 pub fn has_bespoke_faceplate_2d(preset_id: &str) -> bool {
-    preset_id == "hw-ta-e2000"
+    matches!(preset_id, "hw-ta-e2000" | "hw-ta-n77")
 }
 
 /// Interactive button commands emitted by both generic and bespoke 2.5D hardware faceplates.
@@ -24,4 +27,9 @@ pub enum FaceplateButtonCommand {
     ToggleAirHx,
     CycleVfdDimmer,
     FlatSourceDirect,
+    N77PowerStatus,
+    ToggleN77MeterLamp,
+    CycleN77LampDim,
+    ToggleN77RangeX01,
+    ToggleN77PeakHold,
 }

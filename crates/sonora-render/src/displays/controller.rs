@@ -58,6 +58,16 @@ pub trait DisplayController: Send {
     /// Optional master volume / attenuator normalization (`[0..1]`).
     fn set_master_volume_norm(&mut self, _norm: f32) {}
 
+    /// Optional front-panel switch state sync for bespoke analog meter consoles (`hw-ta-n77`).
+    fn sync_ta_n77es_panel(
+        &mut self,
+        _meter_lamp_on: bool,
+        _lamp_dim_gain: f32,
+        _range_x01: bool,
+        _peak_hold_on: bool,
+        _is_bare_viewport: bool,
+    ) {}
+
     /// Instantaneous colored light spill cast onto adjacent hardware chamfers and troughs.
     fn diegetic_bounce(&self) -> DiegeticBounceLight {
         DiegeticBounceLight::default()

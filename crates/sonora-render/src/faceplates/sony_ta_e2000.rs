@@ -1,7 +1,11 @@
+use std::sync::Arc;
+
 use bytemuck::{Pod, Zeroable};
 use sonora_core::{DspChainState, PresentationMode, SoundfieldVenue};
 
-use crate::faceplates::decal::{create_decal_trilinear_sampler, DecalTexture};
+use crate::faceplates::decal::{
+    create_decal_trilinear_sampler, DecalTexture, SonySharedBrandDecals,
+};
 use crate::faceplates::FaceplateButtonCommand;
 
 pub const E2000_DECK_REF_W: f32 = 1120.0;
@@ -572,8 +576,8 @@ pub struct SonyTaE2000Faceplate {
     uniform_buf: wgpu::Buffer,
     sampler: wgpu::Sampler,
     decal_sampler: wgpu::Sampler,
-    decal_sony: DecalTexture,
-    decal_es: DecalTexture,
+    decal_sony: Arc<DecalTexture>,
+    decal_es: Arc<DecalTexture>,
     decal_series: DecalTexture,
     decal_model: DecalTexture,
     sans_font: Option<fontdue::Font>,
@@ -588,6 +592,15 @@ pub struct SonyTaE2000Faceplate {
 
 impl SonyTaE2000Faceplate {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        let shared = SonySharedBrandDecals::new(device, queue);
+        Self::new_with_shared(device, queue, shared)
+    }
+
+    pub fn new_with_shared(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        shared: SonySharedBrandDecals,
+    ) -> Self {
         let tex_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
@@ -686,9 +699,9 @@ impl SonyTaE2000Faceplate {
         });
         let decal_sampler = create_decal_trilinear_sampler(device);
 
-        // Load all 4 purpose-generated 2K Nano-Banana transparent RGBA header decals with Lanczos-3 mip chains.
-        let decal_sony = DecalTexture::from_branding_file(device, queue, "sony_wordmark_chrome.png");
-        let decal_es = DecalTexture::from_branding_file(device, queue, "sony_es_gold_ingot.png");
+        // Reuse shared SONY + ES decals and load TA-E2000ESD-specific decals with Lanczos-3 mip chains.
+        let decal_sony = shared.sony_wordmark;
+        let decal_es = shared.es_ingot;
         let decal_series =
             DecalTexture::from_branding_file(device, queue, "sony_series2000_reference.png");
         let decal_model =

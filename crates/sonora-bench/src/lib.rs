@@ -1436,10 +1436,10 @@ pub fn run_stage_f4_verification_gate(soak: bool, snapshots: bool) -> Result<(),
     let mut ui =
         StudioUiOverlay::new(&renderer.device, &renderer.queue, renderer.output_format());
 
-    // 1. Gate A: Catalog classification (90 total: 38 physical faceplates / 52 bare) & native-DPI 2D rendering
-    if PRESET_CATALOG.len() != 90 {
+    // 1. Gate A: Catalog classification (91 total: 39 physical faceplates / 52 bare) & native-DPI 2D rendering
+    if PRESET_CATALOG.len() != 91 {
         return Err(format!(
-            "expected exactly 90 active presets in PRESET_CATALOG, found {}",
+            "expected exactly 91 active presets in PRESET_CATALOG, found {}",
             PRESET_CATALOG.len()
         ));
     }
@@ -1448,9 +1448,9 @@ pub fn run_stage_f4_verification_gate(soak: bool, snapshots: bool) -> Result<(),
         .filter(|p| p.has_physical_faceplate)
         .count();
     let bare_count = PRESET_CATALOG.len() - fp_count;
-    if fp_count != 38 || bare_count != 52 {
+    if fp_count != 39 || bare_count != 52 {
         return Err(format!(
-            "expected 38 faceplate / 52 bare presets, got {fp_count} faceplate / {bare_count} bare"
+            "expected 39 faceplate / 52 bare presets, got {fp_count} faceplate / {bare_count} bare"
         ));
     }
 
@@ -4799,6 +4799,392 @@ pub fn render_5k_crispness_audit_pngs() -> Result<(), String> {
 
     println!(
         "[PASS] 5K/5K2K crispness audit completed in {:.2}s",
+        t0.elapsed().as_secs_f64()
+    );
+    Ok(())
+}
+
+/// Renders the 6 mandatory 5K & 1080p visual audit PNGs for `hw-ta-n77` (`Sony ES TA-N77ES`)
+/// into `artifacts/ta_n77es_audit/` (including exact unscaled `1000x560` 1:1 5K pixel crops).
+pub fn render_ta_n77es_audit_pngs() -> Result<(), String> {
+    let t0 = Instant::now();
+    let out_dir = Path::new("artifacts/ta_n77es_audit");
+    std::fs::create_dir_all(out_dir)
+        .map_err(|e| format!("create {} failed: {e}", out_dir.display()))?;
+
+    let preset_idx = PRESET_CATALOG
+        .iter()
+        .position(|p| p.id == "hw-ta-n77")
+        .ok_or("missing hw-ta-n77 in PRESET_CATALOG")?;
+    let preset = &PRESET_CATALOG[preset_idx];
+
+    let mut renderer = SonoraRenderer::new_headless(
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        Some(Path::new("assets/hdr/studio_softbox_1k.hdr")),
+    )?;
+    renderer.set_quality(QualityProfile::NominalDesktop);
+    renderer.fixed_dt_override = Some(1.0 / 60.0);
+
+    let max_tex_dim = renderer.device.limits().max_texture_dimension_2d;
+    if max_tex_dim < 8192 {
+        return Err(format!(
+            "device max_texture_dimension_2d ({max_tex_dim}) < 8192"
+        ));
+    }
+
+    let mut ui = StudioUiOverlay::new(&renderer.device, &renderer.queue, renderer.output_format());
+
+    let mock_sources = vec![
+        "System Audio (Windows Default Output)".to_string(),
+        "[Loopback] Speakers (Realtek Audio)".to_string(),
+        "[Loopback] Headphones (DAC USB-C)".to_string(),
+    ];
+    let mock_params = vec![
+        ("Attenuator L".to_string(), "86%".to_string(), 0.86),
+        ("Attenuator R".to_string(), "80%".to_string(), 0.80),
+        ("Lamp Trim".to_string(), "94%".to_string(), 0.94),
+    ];
+
+    let cam = TripodOrbitCamera::new(preset.tripod, preset.bounds);
+
+    let render_case = |renderer: &mut SonoraRenderer,
+                           ui: &mut StudioUiOverlay,
+                           w: u32,
+                           h: u32,
+                           dpi: f32,
+                           mode: PresentationMode,
+                           show_dock: bool,
+                           tune_open: bool,
+                           silent_case: bool,
+                           range_x01: bool|
+     -> Result<
+        (
+            Vec<u8>,
+            sonora_render::FrameTelemetry,
+            sonora_render::faceplates::sony_ta_n77es::SonyTaN77EsLayout,
+        ),
+        String,
+    > {
+        let eff_mode = preset.effective_presentation_mode(mode);
+        let dummy_tex = renderer.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("audit_ta_n77_warmup_target"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: renderer.output_format(),
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let dummy_view = dummy_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+        renderer.unload_preset();
+        renderer.presentation_mode = eff_mode;
+        let bar_op = if show_dock { 1.0 } else { 0.0 };
+        let top_inset = sonora_ui::dock_faceplate_offset_px(dpi, bar_op);
+        renderer.top_bar_inset_px = top_inset;
+        renderer.input_gain_norm = sonora_ui::db_to_gain_norm(0.0);
+        renderer.hovered_fp_knob = -1;
+        renderer.hovered_fp_btn = -1;
+        renderer.set_backdrop_blur_active(show_dock || tune_open);
+        renderer.load_preset(preset)?;
+        renderer.ta_n77_state.range_x01 = range_x01;
+        renderer.apply_preset_params(&[
+            ("atten_left", sonora_core::PresetParamValue::Float(0.86)),
+            ("atten_right", sonora_core::PresetParamValue::Float(0.80)),
+            ("lamp_warmth", sonora_core::PresetParamValue::Float(0.94)),
+        ]);
+
+        let (tx, mut rx) = triple_buffer(AudioFrameSnapshot::default());
+        let mut analyzer = AudioAnalyzer::new(SAMPLE_RATE, tx);
+        let mut stereo_buf = vec![[0.0_f32; 2]; 800];
+        let silence_buf = vec![[0.0_f32; 2]; 800];
+        let mut snap = rx.read().clone();
+
+        // Drive distinct asymmetric stereo L/R signal (strong L chord/bass, moderate R melody)
+        // so both panoramic needles rest at unmistakably distinct angles on excited renders.
+        let sig_gain = if range_x01 { 0.24_f32 } else { 1.0_f32 };
+        let mut phase_idx = 0usize;
+        for _ in 0..38 {
+            for f in &mut stereo_buf {
+                let t = phase_idx as f32 / SAMPLE_RATE as f32;
+                let beat = (t * 2.0).sin().abs();
+                let l = (0.62 * (2.0 * std::f32::consts::PI * 92.0 * t).sin() * (0.68 + 0.32 * beat)
+                    + 0.24 * (2.0 * std::f32::consts::PI * 330.0 * t).sin())
+                    * sig_gain;
+                let r = (0.28 * (2.0 * std::f32::consts::PI * 196.0 * t).sin() * (0.60 + 0.40 * beat)
+                    + 0.14 * (2.0 * std::f32::consts::PI * 880.0 * t).sin())
+                    * sig_gain;
+                *f = [l.clamp(-0.98, 0.98), r.clamp(-0.98, 0.98)];
+                phase_idx += 1;
+            }
+            analyzer.process_stereo_frames(&stereo_buf);
+            snap = rx.read().clone();
+            let _ = renderer.render_to_view(&dummy_view, w, h, &cam, &snap, |_, _, _, _, _, _| {});
+        }
+
+        if silent_case {
+            for _ in 0..60 {
+                analyzer.process_stereo_frames(&silence_buf);
+                snap = rx.read().clone();
+                let _ = renderer.render_to_view(&dummy_view, w, h, &cam, &snap, |_, _, _, _, _, _| {});
+            }
+            let max_res = max_snapshot_silence_residue(&snap);
+            if max_res >= 1.0e-4 {
+                return Err(format!("ta-n77es silent audit: snap residue {max_res:.6} >= 1e-4"));
+            }
+            let params_dbg = renderer.active_controller_params();
+            for (k, v) in &params_dbg {
+                if (k == "vu_pos_l" || k == "vu_pos_r" || k == "peak_led_l" || k == "peak_led_r")
+                    && *v != 0.0
+                {
+                    return Err(format!("ta-n77es silent audit: {k} = {v:.8} (must be exact 0.0)"));
+                }
+            }
+        }
+
+        let (dbfs_l, dbfs_r): (f32, f32) = if silent_case {
+            (-120.0, -120.0)
+        } else {
+            (-3.6, -11.4)
+        };
+        let ui_state = StudioUiState {
+            preset_id: preset.id.into(),
+            preset_index: preset_idx,
+            preset_title: preset.title.into(),
+            preset_realm: preset.realm,
+            presentation_mode: eff_mode,
+            has_physical_faceplate: true,
+            has_bespoke_faceplate: true,
+            top_bar_pinned: show_dock,
+            dpi_scale: dpi,
+            audio_device_label: "System Loopback".into(),
+            audio_sources: mock_sources.clone(),
+            audio_active_source_idx: 0,
+            audio_live_dbfs: dbfs_l.max(dbfs_r),
+            audio_live_dbfs_l: dbfs_l,
+            audio_live_dbfs_r: dbfs_r,
+            audio_live_level_01: if silent_case { 0.0 } else { 0.80 },
+            audio_stream_active: !silent_case,
+            tuning_open: tune_open,
+            test_signal_mode: TestSignalMode::Off,
+            input_gain_db: 0.0,
+            bar_opacity: bar_op,
+            dsp_bypass: true,
+            tuning_params: mock_params.clone(),
+            ..StudioUiState::default()
+        };
+
+        let (rgba, tel) = renderer.render_offscreen_rgba_with_backdrop(
+            w,
+            h,
+            &cam,
+            &snap,
+            |dev, q, enc, view, bd, uw, uh| {
+                if show_dock {
+                    ui.render_with_backdrop(dev, q, enc, view, bd, uw, uh, &ui_state, &snap);
+                }
+            },
+        )?;
+        let layout = sonora_render::faceplates::sony_ta_n77es::SonyTaN77EsLayout::compute(
+            w,
+            h,
+            top_inset,
+            eff_mode,
+        );
+        Ok((rgba, tel, layout))
+    };
+
+    // 1. 01_ta_n77es_faceplate_5k_5120x1440.png
+    let (rgba_5k, tel_5k, l5k) = render_case(
+        &mut renderer,
+        &mut ui,
+        5120,
+        1440,
+        1.0,
+        PresentationMode::FrontFaceplate2D,
+        true,
+        false,
+        false,
+        false,
+    )?;
+    if tel_5k.internal_res != (5120, 1440) || tel_5k.output_res != (5120, 1440) {
+        return Err(format!("ta-n77es 5K res mismatch: {:?}", tel_5k.internal_res));
+    }
+    let exp_deck_5k = (l5k.deck_rect[2].round() as u32, l5k.deck_rect[3].round() as u32);
+    let got_silk_5k = renderer.sony_ta_n77_fp.silk_dimensions();
+    if got_silk_5k != exp_deck_5k {
+        return Err(format!(
+            "ta-n77es 5K silk dimensions mismatch: got={got_silk_5k:?} exp={exp_deck_5k:?}"
+        ));
+    }
+    if tel_5k.resident_vram_bytes > MAX_RESIDENT_VRAM_BYTES {
+        return Err(format!(
+            "ta-n77es 5K resident VRAM {} > {}",
+            tel_5k.resident_vram_bytes, MAX_RESIDENT_VRAM_BYTES
+        ));
+    }
+    println!(
+        "[PASS] 01 TA-N77ES 5K Faceplate: internal={:?} silk={got_silk_5k:?} vram={:.1} MB / {:.1} MB params={:?}",
+        tel_5k.internal_res,
+        tel_5k.resident_vram_bytes as f64 / (1024.0 * 1024.0),
+        MAX_RESIDENT_VRAM_BYTES as f64 / (1024.0 * 1024.0),
+        renderer.active_controller_params(),
+    );
+    SonoraRenderer::save_rgba_png(
+        &out_dir.join("01_ta_n77es_faceplate_5k_5120x1440.png"),
+        5120,
+        1440,
+        &rgba_5k,
+    )?;
+
+    // 3. 03_crop_1to1_5k_n77_header_and_plaque.png (1000x560 unscaled 1:1 from 5K)
+    // Band 1 (0..112): full-width upper-left SONY + ES + SPONTANEOUS TWIN DRIVE
+    // Band 2 (116..226): full-width upper-right STEREO POWER AMPLIFIER / TA-N77ES
+    // Band 3 (230..560): centered GIBRALTAR CHASSIS gold/bronze plaque + adjacent fascia
+    let mut crop_hdr = vec![0u8; 1000 * 560 * 4];
+    for &div_y0 in &[112usize, 226usize] {
+        for y in div_y0..(div_y0 + 4) {
+            for x in 0..1000 {
+                let off = (y * 1000 + x) * 4;
+                crop_hdr[off] = 68;
+                crop_hdr[off + 1] = 56;
+                crop_hdr[off + 2] = 36;
+                crop_hdr[off + 3] = 255;
+            }
+        }
+    }
+    let lx0 = (l5k.sony_emblem_rect[0] - 28.0).round().clamp(0.0, 5120.0 - 1000.0) as u32;
+    let ly0 = (l5k.es_badge_rect[1] + l5k.es_badge_rect[3] * 0.5 - 56.0)
+        .round()
+        .clamp(0.0, 1440.0 - 112.0) as u32;
+    copy_crop_1to1(&rgba_5k, 5120, 1440, lx0, ly0, 1000, 112, &mut crop_hdr, 1000, 560, 0, 0)?;
+
+    let rx0 = (l5k.model_decal_rect[0] + l5k.model_decal_rect[2] - 972.0)
+        .round()
+        .clamp(0.0, 5120.0 - 1000.0) as u32;
+    let ry0 = (l5k.model_decal_rect[1] + l5k.model_decal_rect[3] * 0.5 - 55.0)
+        .round()
+        .clamp(0.0, 1440.0 - 110.0) as u32;
+    copy_crop_1to1(&rgba_5k, 5120, 1440, rx0, ry0, 1000, 110, &mut crop_hdr, 1000, 560, 0, 116)?;
+
+    let gcx = l5k.gibraltar_plaque_rect[0] + l5k.gibraltar_plaque_rect[2] * 0.5;
+    let gcy = l5k.gibraltar_plaque_rect[1] + l5k.gibraltar_plaque_rect[3] * 0.5;
+    let gx0 = (gcx - 500.0).round().clamp(0.0, 5120.0 - 1000.0) as u32;
+    let gy0 = (gcy - 165.0).round().clamp(0.0, 1440.0 - 330.0) as u32;
+    copy_crop_1to1(&rgba_5k, 5120, 1440, gx0, gy0, 1000, 330, &mut crop_hdr, 1000, 560, 0, 230)?;
+    SonoraRenderer::save_rgba_png(
+        &out_dir.join("03_crop_1to1_5k_n77_header_and_plaque.png"),
+        1000,
+        560,
+        &crop_hdr,
+    )?;
+
+    // 4. 04_crop_1to1_5k_n77_dial_and_needle.png (1000x560 unscaled 1:1 from LEFT wattmeter at 5K)
+    let mut crop_dial = vec![0u8; 1000 * 560 * 4];
+    let lw = l5k.left_meter_rect;
+    let dx0 = (lw[0] + lw[2] * 0.5 - 500.0).round().clamp(0.0, 5120.0 - 1000.0) as u32;
+    let dy0 = (lw[1] + lw[3] - 564.0).round().clamp(0.0, 1440.0 - 560.0) as u32;
+    copy_crop_1to1(&rgba_5k, 5120, 1440, dx0, dy0, 1000, 560, &mut crop_dial, 1000, 560, 0, 0)?;
+    SonoraRenderer::save_rgba_png(
+        &out_dir.join("04_crop_1to1_5k_n77_dial_and_needle.png"),
+        1000,
+        560,
+        &crop_dial,
+    )?;
+
+    // 2. 02_ta_n77es_faceplate_1080p_with_tune.png
+    let (rgba_1080_tune, tel_1080_tune, _) = render_case(
+        &mut renderer,
+        &mut ui,
+        1920,
+        1080,
+        1.0,
+        PresentationMode::FrontFaceplate2D,
+        true,
+        true,
+        false,
+        false,
+    )?;
+    println!(
+        "[PASS] 02 TA-N77ES 1080p + Tune popover: internal={:?} vram={:.1} MB",
+        tel_1080_tune.internal_res,
+        tel_1080_tune.resident_vram_bytes as f64 / (1024.0 * 1024.0),
+    );
+    SonoraRenderer::save_rgba_png(
+        &out_dir.join("02_ta_n77es_faceplate_1080p_with_tune.png"),
+        1920,
+        1080,
+        &rgba_1080_tune,
+    )?;
+
+    // 5. 05_ta_n77es_bare_5k_5120x1440.png
+    let (rgba_bare, tel_bare, _) = render_case(
+        &mut renderer,
+        &mut ui,
+        5120,
+        1440,
+        1.0,
+        PresentationMode::BareSpectrum,
+        false,
+        false,
+        false,
+        true,
+    )?;
+    if tel_bare.resident_vram_bytes > MAX_RESIDENT_VRAM_BYTES {
+        return Err(format!(
+            "ta-n77es 5K bare resident VRAM {} > {}",
+            tel_bare.resident_vram_bytes, MAX_RESIDENT_VRAM_BYTES
+        ));
+    }
+    println!(
+        "[PASS] 05 TA-N77ES 5K BareSpectrum: internal={:?} silk={:?} active_vram={:.2} MB total_vram={:.1} MB / {:.1} MB",
+        tel_bare.internal_res,
+        renderer.sony_ta_n77_fp.silk_dimensions(),
+        renderer.vram.active_preset_bytes as f64 / (1024.0 * 1024.0),
+        tel_bare.resident_vram_bytes as f64 / (1024.0 * 1024.0),
+        MAX_RESIDENT_VRAM_BYTES as f64 / (1024.0 * 1024.0),
+    );
+    SonoraRenderer::save_rgba_png(
+        &out_dir.join("05_ta_n77es_bare_5k_5120x1440.png"),
+        5120,
+        1440,
+        &rgba_bare,
+    )?;
+
+    // 6. 06_ta_n77es_silent_1080p.png
+    let (rgba_silent, tel_silent, _) = render_case(
+        &mut renderer,
+        &mut ui,
+        1920,
+        1080,
+        1.0,
+        PresentationMode::FrontFaceplate2D,
+        true,
+        false,
+        true,
+        false,
+    )?;
+    println!(
+        "[PASS] 06 TA-N77ES 1080p Silent Zero-Stop: internal={:?} vram={:.1} MB params={:?}",
+        tel_silent.internal_res,
+        tel_silent.resident_vram_bytes as f64 / (1024.0 * 1024.0),
+        renderer.active_controller_params(),
+    );
+    SonoraRenderer::save_rgba_png(
+        &out_dir.join("06_ta_n77es_silent_1080p.png"),
+        1920,
+        1080,
+        &rgba_silent,
+    )?;
+
+    println!(
+        "[PASS] TA-N77ES 6x audit renders completed in {:.2}s",
         t0.elapsed().as_secs_f64()
     );
     Ok(())

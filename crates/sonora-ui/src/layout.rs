@@ -2130,4 +2130,14 @@ mod tests {
         assert!(!thermal.is_empty());
         assert_eq!(PRESET_CATALOG[thermal[0]].id, "sony-up897-thermal");
     }
+
+    #[test]
+    fn bespoke_faceplate_pill_unlocks_only_ta_e2000_and_ta_n77() {
+        let unlocked: Vec<&str> = PRESET_CATALOG
+            .iter()
+            .filter(|p| sonora_render::has_bespoke_faceplate_2d(p.id))
+            .map(|p| p.id)
+            .collect();
+        assert_eq!(unlocked, vec!["hw-ta-e2000", "hw-ta-n77"]);
+    }
 }

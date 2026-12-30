@@ -105,6 +105,7 @@ impl SonoraApp {
             preset_realm: preset.realm,
             presentation_mode: studio_config.presentation_mode,
             has_physical_faceplate: preset.has_physical_faceplate,
+            has_bespoke_faceplate: has_bespoke_faceplate_2d(preset.id),
             top_bar_pinned: studio_config.top_bar_pinned,
             input_gain_db: studio_config.input_gain_db,
             studio_plinth: sonora_core::StudioPlinthProfile::ObsidianSlate,
@@ -149,6 +150,7 @@ impl SonoraApp {
         self.ui_state.preset_title = p.title.into();
         self.ui_state.preset_realm = p.realm;
         self.ui_state.has_physical_faceplate = p.has_physical_faceplate;
+        self.ui_state.has_bespoke_faceplate = has_bespoke_faceplate_2d(p.id);
         self.ui_state.presentation_mode = default_preset_presentation_mode(p);
         self.ui_state.tuning_params = format_ui_params(p, &self.active_param_values);
         p
@@ -979,5 +981,17 @@ mod tests {
         }
         assert!(app.state.is_source_direct_dry());
         assert!(app.dsp_command().is_dsp_bypassed());
+    }
+
+    #[test]
+    fn default_presentation_mode_enables_only_ta_e2000_and_ta_n77() {
+        for p in PRESET_CATALOG {
+            let expected = if matches!(p.id, "hw-ta-e2000" | "hw-ta-n77") {
+                PresentationMode::FrontFaceplate2D
+            } else {
+                PresentationMode::BareSpectrum
+            };
+            assert_eq!(default_preset_presentation_mode(p), expected, "preset {}", p.id);
+        }
     }
 }

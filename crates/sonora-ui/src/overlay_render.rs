@@ -1078,7 +1078,8 @@ impl StudioUiOverlay {
             // Right Zone: Segmented [ Faceplate | Bare ] + [ Tune ▾ ]
             let rv = layout.view_mode_btn_rect;
             self.push_bordered_rounded(rv, r_pill, self.col(10, 12, 16, 0.72 * a), self.col(0xff, 0xff, 0xff, 0.09 * a));
-            let fp_allowed = state.has_bespoke_faceplate;
+            let fp_allowed = state.has_bespoke_faceplate
+                && sonora_render::has_bespoke_faceplate_2d(&state.preset_id);
             let eff_fp = fp_allowed && state.presentation_mode == PresentationMode::FrontFaceplate2D;
             let inner_r = (r_pill - (2.5 * dpi).round()).max(4.0);
             if eff_fp {

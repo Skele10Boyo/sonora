@@ -377,6 +377,30 @@ impl DecalTexture {
     }
 }
 
+/// Shared GPU handles for Sony ES decals reused across multiple bespoke units (`TA-E2000ESD`, `TA-N77ES`, etc.).
+#[derive(Clone)]
+pub struct SonySharedBrandDecals {
+    pub sony_wordmark: std::sync::Arc<DecalTexture>,
+    pub es_ingot: std::sync::Arc<DecalTexture>,
+}
+
+impl SonySharedBrandDecals {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        Self {
+            sony_wordmark: std::sync::Arc::new(DecalTexture::from_branding_file(
+                device,
+                queue,
+                "sony_wordmark_chrome.png",
+            )),
+            es_ingot: std::sync::Arc::new(DecalTexture::from_branding_file(
+                device,
+                queue,
+                "sony_es_gold_ingot.png",
+            )),
+        }
+    }
+}
+
 /// Dedicated trilinear `ClampToEdge` sampler for high-DPI metallic brand decals.
 pub fn create_decal_trilinear_sampler(device: &wgpu::Device) -> wgpu::Sampler {
     device.create_sampler(&wgpu::SamplerDescriptor {
@@ -397,12 +421,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn all_ten_branding_decals_decode_cleanly() {
-        let expected: [(&str, u32, u32); 10] = [
+    fn all_fourteen_branding_decals_decode_cleanly() {
+        let expected: [(&str, u32, u32); 14] = [
             ("sony_wordmark_chrome.png", 1537, 304),
             ("sony_es_gold_ingot.png", 667, 418),
             ("sony_series2000_reference.png", 967, 159),
             ("sony_ta_e2000esd_model_silk.png", 1313, 139),
+            ("sony_spontaneous_twin_drive.png", 1156, 182),
+            ("sony_ta_n77es_model_silk.png", 941, 158),
+            ("sony_gibraltar_chassis_plaque.png", 1160, 322),
+            ("sony_seq_711_model_silk.png", 1019, 167),
             ("technics_wordmark_metal.png", 791, 166),
             ("sansui_emblem_gold.png", 447, 380),
             ("pioneer_tuningfork_metal.png", 796, 157),

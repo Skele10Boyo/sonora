@@ -23,7 +23,8 @@ pub use faceplate_2d::{
 pub use faceplates::{
     create_decal_trilinear_sampler, has_bespoke_faceplate_2d,
     sony_ta_e2000::{SonyTaE2000Faceplate, SonyTaE2000Layout, SonyTaE2000State, E2000_SOURCES},
-    DecalCpuMipChain, DecalTexture, FaceplateButtonCommand,
+    sony_ta_n77es::{SonyTaN77EsFaceplate, SonyTaN77EsLayout, SonyTaN77EsState},
+    DecalCpuMipChain, DecalTexture, FaceplateButtonCommand, SonySharedBrandDecals,
 };
 pub use displays::{
     CarVfdWave03Pipelines, CarVfdWave03Runtime, CarVfdWave05Pipelines, CarVfdWave05Runtime,
@@ -33,6 +34,7 @@ pub use displays::{
     DisplayController, DisplayControllerRegistry, DisplayProvider, HardwareDisplayCompute,
     MasteringWave10Pipelines, MasteringWave10Runtime, MasteringWave10Uniform, RtaWave11Provider,
     RtaWave12Provider, ScopesWave13Provider, ScopesWave14Provider, NdspWave15Provider,
+    VuTaN77EsController, VuTaN77EsProvider, VuTaN77EsUniform,
     Wave16FlagshipProvider, Wave20PhysicalOpticsController, Wave20PhysicalOpticsProvider,
     Wave21VoxelPcbController, Wave21VoxelPcbProvider,
     Wave22CausticNatureController, Wave22CausticNatureProvider,
