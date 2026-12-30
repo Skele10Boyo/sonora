@@ -22,6 +22,10 @@ pub use faceplate_2d::{
 };
 pub use faceplates::{
     create_decal_trilinear_sampler, has_bespoke_faceplate_2d,
+    sansui_se_9::{
+        SansuiSe9Faceplate, SansuiSe9Layout, SansuiSe9State, SansuiSe9Uniform,
+        Se9ChannelDisplayMode, Se9MonitorSource,
+    },
     sony_seq_711::{
         Seq711DisplayMode, SonySeq711Faceplate, SonySeq711Layout, SonySeq711State,
         SonySeq711Uniform,
@@ -42,6 +46,7 @@ pub use displays::{
     DisplayController, DisplayControllerRegistry, DisplayProvider, HardwareDisplayCompute,
     MasteringWave10Pipelines, MasteringWave10Runtime, MasteringWave10Uniform, RtaWave11Provider,
     RtaWave12Provider, ScopesWave13Provider, ScopesWave14Provider, NdspWave15Provider,
+    VfdSe9Controller, VfdSe9Provider, VfdSe9Uniform,
     VfdSeq711Controller, VfdSeq711Provider, VfdSeq711Uniform,
     VfdSh8066Controller, VfdSh8066Provider, VfdSh8066Uniform,
     VuTaN77EsController, VuTaN77EsProvider, VuTaN77EsUniform,

@@ -300,7 +300,9 @@ impl Wave16FlagshipProvider {
 
 impl DisplayProvider for Wave16FlagshipProvider {
     fn supports(&self, kind: HardwareDisplayKind) -> bool {
-        kind.is_wave16_flagship_console() && kind != HardwareDisplayKind::TechnicsSh8066Touch
+        kind.is_wave16_flagship_console()
+            && kind != HardwareDisplayKind::TechnicsSh8066Touch
+            && kind != HardwareDisplayKind::SansuiSe9Servo
     }
 
     fn create_controller(

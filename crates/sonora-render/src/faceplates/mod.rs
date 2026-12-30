@@ -1,4 +1,5 @@
 pub mod decal;
+pub mod sansui_se_9;
 pub mod sony_seq_711;
 pub mod sony_ta_e2000;
 pub mod sony_ta_n77es;
@@ -16,7 +17,7 @@ use sonora_core::SoundfieldVenue;
 pub fn has_bespoke_faceplate_2d(preset_id: &str) -> bool {
     matches!(
         preset_id,
-        "hw-ta-e2000" | "hw-ta-n77" | "hw-seq-711" | "technics-sh8066-touch"
+        "hw-ta-e2000" | "hw-ta-n77" | "hw-seq-711" | "technics-sh8066-touch" | "sansui-se9-servo"
     )
 }
 
@@ -58,4 +59,11 @@ pub enum FaceplateButtonCommand {
     ToggleSh8066Lock,
     SelectSh8066Memory(u8),
     FlatSh8066Curve,
+    Se9PowerStatus,
+    SelectSe9Memory(u8),
+    FlatSe9Curve,
+    ToggleSe9DisplayLeft,
+    ToggleSe9DisplayRight,
+    SetSe9EqOn(bool),
+    SelectSe9Monitor(u8),
 }

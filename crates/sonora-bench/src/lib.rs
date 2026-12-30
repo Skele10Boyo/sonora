@@ -1557,7 +1557,8 @@ pub fn run_stage_f4_verification_gate(soak: bool, snapshots: bool) -> Result<(),
         }
     }
     println!(
-        "[PASS] Gate A: All 90 presets ({fp_count} faceplate / {bare_count} bare) native-DPI 1920x1080, active_scene=None, dc=1, tris=2, VRAM within budgets"
+        "[PASS] Gate A: All {} presets ({fp_count} faceplate / {bare_count} bare) native-DPI 1920x1080, active_scene=None, dc=1, tris=2, VRAM within budgets",
+        PRESET_CATALOG.len()
     );
 
     // 2. Gate B: SonoraApp cold-boot SOURCE DIRECT, ControlAction -> DSP coupling, persistence, gallery capture
@@ -6084,6 +6085,412 @@ pub fn render_sh_8066_audit_pngs() -> Result<(), String> {
 
     println!(
         "[PASS] SH-8066 6x audit renders completed in {:.2}s",
+        t0.elapsed().as_secs_f64()
+    );
+    Ok(())
+}
+
+/// Renders the 6 mandatory 5K & 1080p Sansui SE-9 visual audit PNGs into `artifacts/se_9_audit/`.
+pub fn render_se_9_audit_pngs() -> Result<(), String> {
+    let t0 = Instant::now();
+    let out_dir = Path::new("artifacts/se_9_audit");
+    std::fs::create_dir_all(out_dir)
+        .map_err(|e| format!("create {}: {e}", out_dir.display()))?;
+
+    let preset_idx = PRESET_CATALOG
+        .iter()
+        .position(|p| p.id == "sansui-se9-servo")
+        .ok_or("missing sansui-se9-servo in PRESET_CATALOG")?;
+    let preset = &PRESET_CATALOG[preset_idx];
+
+    let mut renderer = SonoraRenderer::new_headless(
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        Some(Path::new("assets/hdr/studio_softbox_1k.hdr")),
+    )?;
+    renderer.set_quality(QualityProfile::NominalDesktop);
+    renderer.fixed_dt_override = Some(1.0 / 60.0);
+
+    let max_tex_dim = renderer.device.limits().max_texture_dimension_2d;
+    if max_tex_dim < 8192 {
+        return Err(format!(
+            "device max_texture_dimension_2d ({max_tex_dim}) < 8192"
+        ));
+    }
+
+    let mut ui = StudioUiOverlay::new(&renderer.device, &renderer.queue, renderer.output_format());
+
+    let mock_sources = vec![
+        "System Audio (Windows Default Output)".to_string(),
+        "[Loopback] Speakers (Realtek Audio)".to_string(),
+        "[Loopback] Headphones (DAC USB-C)".to_string(),
+    ];
+    let mock_params = vec![
+        ("Compu Target".to_string(), "Loudness".to_string(), 2.0 / 3.0),
+        ("RTA Step".to_string(), "1 dB".to_string(), 0.0),
+        ("Mesh Glow".to_string(), "1.00x".to_string(), (1.0 - 0.4) / 1.4),
+    ];
+
+    let cam = TripodOrbitCamera::new(preset.tripod, preset.bounds);
+
+    let render_case = |renderer: &mut SonoraRenderer,
+                           ui: &mut StudioUiOverlay,
+                           w: u32,
+                           h: u32,
+                           dpi: f32,
+                           mode: PresentationMode,
+                           show_dock: bool,
+                           tune_open: bool,
+                           silent_case: bool|
+     -> Result<
+        (
+            Vec<u8>,
+            sonora_render::FrameTelemetry,
+            sonora_render::faceplates::sansui_se_9::SansuiSe9Layout,
+        ),
+        String,
+    > {
+        let eff_mode = preset.effective_presentation_mode(mode);
+        let dummy_tex = renderer.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("audit_se_9_warmup_target"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: renderer.output_format(),
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let dummy_view = dummy_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+        renderer.unload_preset();
+        renderer.presentation_mode = eff_mode;
+        let bar_op = if show_dock { 1.0 } else { 0.0 };
+        let top_inset = sonora_ui::dock_faceplate_offset_px(dpi, bar_op);
+        renderer.top_bar_inset_px = top_inset;
+        renderer.input_gain_norm = sonora_ui::db_to_gain_norm(0.0);
+        renderer.hovered_fp_knob = -1;
+        renderer.hovered_fp_btn = -1;
+        renderer.hovered_fp_fader = -1;
+        renderer.set_backdrop_blur_active(show_dock || tune_open);
+        renderer.load_preset(preset)?;
+        // MEMORY 1 Hi-Fi Loudness Smile settled across all 16 motorized faders
+        renderer.se_9_state = sonora_render::SansuiSe9State::default();
+        renderer.se_9_state.channel_mode = sonora_render::Se9ChannelDisplayMode::StereoLR;
+        renderer.se_9_state.eq_on = true;
+
+        let (tx, mut rx) = triple_buffer(AudioFrameSnapshot::default());
+        let mut analyzer = AudioAnalyzer::new(SAMPLE_RATE, tx);
+        let mut stereo_buf = vec![[0.0_f32; 2]; 800];
+        let silence_buf = vec![[0.0_f32; 2]; 800];
+        let mut snap = rx.read().clone();
+
+        // Sculpted stereo signal across all 8 official Sansui SE-9 octave bands (80..10k Hz)
+        // with clear L/R channel asymmetry and brief crest decay so electric blue-aqua bars,
+        // frost-white peak-hold caps, and +10/+12 dB coral overload caps are all visible.
+        let mut phase_idx = 0usize;
+        for frame_i in 0..32usize {
+            let burst = if frame_i < 16 {
+                1.0_f32
+            } else if frame_i < 22 {
+                0.76_f32
+            } else {
+                0.46_f32
+            };
+            let dip_mid = if frame_i >= 18 { 0.36_f32 } else { 1.0_f32 };
+            for f in &mut stereo_buf {
+                let t = phase_idx as f32 / SAMPLE_RATE as f32;
+                let tau = std::f32::consts::TAU;
+                let l = (0.165 * (tau * 80.0 * t).sin()
+                    + 0.140 * (tau * 160.0 * t).sin()
+                    + 0.085 * (tau * 315.0 * t).sin() * dip_mid
+                    + 0.125 * (tau * 630.0 * t).sin()
+                    + 0.072 * (tau * 1250.0 * t).sin() * dip_mid
+                    + 0.115 * (tau * 2500.0 * t).sin()
+                    + 0.068 * (tau * 5000.0 * t).sin() * dip_mid
+                    + 0.048 * (tau * 10000.0 * t).sin())
+                    * burst;
+                let r = (0.128 * (tau * 82.0 * t + 0.4).sin()
+                    + 0.172 * (tau * 162.0 * t + 0.7).sin()
+                    + 0.112 * (tau * 318.0 * t + 0.2).sin() * dip_mid
+                    + 0.078 * (tau * 625.0 * t + 0.5).sin()
+                    + 0.118 * (tau * 1245.0 * t + 0.3).sin() * dip_mid
+                    + 0.076 * (tau * 2490.0 * t + 0.6).sin()
+                    + 0.095 * (tau * 5020.0 * t + 0.8).sin() * dip_mid
+                    + 0.036 * (tau * 9950.0 * t + 0.1).sin())
+                    * burst;
+                *f = [l.clamp(-0.96, 0.96), r.clamp(-0.96, 0.96)];
+                phase_idx += 1;
+            }
+            analyzer.process_stereo_frames(&stereo_buf);
+            snap = rx.read().clone();
+            let _ = renderer.render_to_view(&dummy_view, w, h, &cam, &snap, |_, _, _, _, _, _| {});
+        }
+
+        if silent_case {
+            for _ in 0..60 {
+                analyzer.process_stereo_frames(&silence_buf);
+                snap = rx.read().clone();
+                let _ = renderer.render_to_view(&dummy_view, w, h, &cam, &snap, |_, _, _, _, _, _| {});
+            }
+            let max_res = max_snapshot_silence_residue(&snap);
+            if max_res >= 1.0e-4 {
+                return Err(format!("se-9 silent audit: snap residue {max_res:.6} >= 1e-4"));
+            }
+        }
+
+        let (dbfs_l, dbfs_r): (f32, f32) = if silent_case {
+            (-120.0, -120.0)
+        } else {
+            (-4.6, -6.2)
+        };
+        let ui_state = StudioUiState {
+            preset_id: preset.id.into(),
+            preset_index: preset_idx,
+            preset_title: preset.title.into(),
+            preset_realm: preset.realm,
+            presentation_mode: eff_mode,
+            has_physical_faceplate: true,
+            has_bespoke_faceplate: true,
+            top_bar_pinned: show_dock,
+            dpi_scale: dpi,
+            audio_device_label: "System Loopback".into(),
+            audio_sources: mock_sources.clone(),
+            audio_active_source_idx: 0,
+            audio_live_dbfs: dbfs_l.max(dbfs_r),
+            audio_live_dbfs_l: dbfs_l,
+            audio_live_dbfs_r: dbfs_r,
+            audio_live_level_01: if silent_case { 0.0 } else { 0.80 },
+            audio_stream_active: !silent_case,
+            tuning_open: tune_open,
+            test_signal_mode: TestSignalMode::Off,
+            input_gain_db: 0.0,
+            bar_opacity: bar_op,
+            dsp_bypass: true,
+            tuning_params: mock_params.clone(),
+            ..StudioUiState::default()
+        };
+
+        let (rgba, tel) = renderer.render_offscreen_rgba_with_backdrop(
+            w,
+            h,
+            &cam,
+            &snap,
+            |dev, q, enc, view, bd, uw, uh| {
+                if show_dock {
+                    ui.render_with_backdrop(dev, q, enc, view, bd, uw, uh, &ui_state, &snap);
+                }
+            },
+        )?;
+        let layout = sonora_render::faceplates::sansui_se_9::SansuiSe9Layout::compute(
+            w,
+            h,
+            top_inset,
+            eff_mode,
+        );
+        Ok((rgba, tel, layout))
+    };
+
+    // 1. 01_se_9_faceplate_5k_5120x1440.png
+    let (rgba_5k, tel_5k, l5k) = render_case(
+        &mut renderer,
+        &mut ui,
+        5120,
+        1440,
+        1.0,
+        PresentationMode::FrontFaceplate2D,
+        true,
+        false,
+        false,
+    )?;
+    if tel_5k.internal_res != (5120, 1440) || tel_5k.output_res != (5120, 1440) {
+        return Err(format!("se-9 5K res mismatch: {:?}", tel_5k.internal_res));
+    }
+    let exp_deck_5k = (l5k.deck_rect[2].round() as u32, l5k.deck_rect[3].round() as u32);
+    let got_silk_5k = renderer.sansui_se_9_fp.silk_dimensions();
+    if got_silk_5k != exp_deck_5k {
+        return Err(format!(
+            "se-9 5K silk dimensions mismatch: got={got_silk_5k:?} exp={exp_deck_5k:?}"
+        ));
+    }
+    if tel_5k.resident_vram_bytes > MAX_RESIDENT_VRAM_BYTES {
+        return Err(format!(
+            "se-9 5K resident VRAM {} > {}",
+            tel_5k.resident_vram_bytes, MAX_RESIDENT_VRAM_BYTES
+        ));
+    }
+    println!(
+        "[PASS] 01 SE-9 5K Faceplate: internal={:?} vfd={}x{} silk={got_silk_5k:?} vram={:.1} MB / {:.1} MB",
+        tel_5k.internal_res,
+        l5k.vfd_rect[2].round() as u32,
+        l5k.vfd_rect[3].round() as u32,
+        tel_5k.resident_vram_bytes as f64 / (1024.0 * 1024.0),
+        MAX_RESIDENT_VRAM_BYTES as f64 / (1024.0 * 1024.0),
+    );
+    SonoraRenderer::save_rgba_png(
+        &out_dir.join("01_se_9_faceplate_5k_5120x1440.png"),
+        5120,
+        1440,
+        &rgba_5k,
+    )?;
+
+    // 3. 03_crop_1to1_5k_se9_decals_and_faders.png (unbroken 1000x560 1:1 from 5K)
+    let mut crop_df = vec![0u8; 1000 * 560 * 4];
+    let dx0 = (l5k.deck_rect[0] + 6.0)
+        .round()
+        .clamp(0.0, 5120.0 - 1000.0) as u32;
+    let dy0 = (l5k.deck_rect[1] + 8.0)
+        .round()
+        .clamp(0.0, 1440.0 - 560.0) as u32;
+    copy_crop_1to1(&rgba_5k, 5120, 1440, dx0, dy0, 1000, 560, &mut crop_df, 1000, 560, 0, 0)?;
+    SonoraRenderer::save_rgba_png(
+        &out_dir.join("03_crop_1to1_5k_se9_decals_and_faders.png"),
+        1000,
+        560,
+        &crop_df,
+    )?;
+
+    // 4. 04_crop_1to1_5k_se9_vfd_and_console.png (unbroken 1000x560 1:1 centered on VFD + Console)
+    let mut crop_vc = vec![0u8; 1000 * 560 * 4];
+    let vc_cx = l5k.vfd_rect[0] + l5k.vfd_rect[2] * 0.5;
+    let vc_cy = 0.5 * (l5k.vfd_rect[1] + (l5k.console_rect[1] + l5k.console_rect[3]));
+    let vx0 = (vc_cx - 500.0).round().clamp(0.0, 5120.0 - 1000.0) as u32;
+    let vy0 = (vc_cy - 280.0).round().clamp(0.0, 1440.0 - 560.0) as u32;
+    copy_crop_1to1(&rgba_5k, 5120, 1440, vx0, vy0, 1000, 560, &mut crop_vc, 1000, 560, 0, 0)?;
+    SonoraRenderer::save_rgba_png(
+        &out_dir.join("04_crop_1to1_5k_se9_vfd_and_console.png"),
+        1000,
+        560,
+        &crop_vc,
+    )?;
+
+    // 2. 02_se_9_faceplate_1080p_with_tune.png
+    let (rgba_1080_tune, tel_1080_tune, _) = render_case(
+        &mut renderer,
+        &mut ui,
+        1920,
+        1080,
+        1.0,
+        PresentationMode::FrontFaceplate2D,
+        true,
+        true,
+        false,
+    )?;
+    println!(
+        "[PASS] 02 SE-9 1080p + Tune popover: internal={:?} vram={:.1} MB",
+        tel_1080_tune.internal_res,
+        tel_1080_tune.resident_vram_bytes as f64 / (1024.0 * 1024.0),
+    );
+    SonoraRenderer::save_rgba_png(
+        &out_dir.join("02_se_9_faceplate_1080p_with_tune.png"),
+        1920,
+        1080,
+        &rgba_1080_tune,
+    )?;
+
+    // 5. 05_se_9_bare_5k_5120x1440.png
+    let (rgba_bare, tel_bare, _) = render_case(
+        &mut renderer,
+        &mut ui,
+        5120,
+        1440,
+        1.0,
+        PresentationMode::BareSpectrum,
+        false,
+        false,
+        false,
+    )?;
+    if renderer.vram.active_preset_bytes > MAX_PRESET_VRAM_BYTES {
+        return Err(format!(
+            "se-9 5K bare active_preset_bytes {} > {}",
+            renderer.vram.active_preset_bytes, MAX_PRESET_VRAM_BYTES
+        ));
+    }
+    if tel_bare.resident_vram_bytes > MAX_RESIDENT_VRAM_BYTES {
+        return Err(format!(
+            "se-9 5K bare resident VRAM {} > {}",
+            tel_bare.resident_vram_bytes, MAX_RESIDENT_VRAM_BYTES
+        ));
+    }
+    println!(
+        "[PASS] 05 SE-9 5K BareSpectrum: internal={:?} silk={:?} active_vram={:.2} MB / {:.1} MB total_vram={:.1} MB / {:.1} MB",
+        tel_bare.internal_res,
+        renderer.sansui_se_9_fp.silk_dimensions(),
+        renderer.vram.active_preset_bytes as f64 / (1024.0 * 1024.0),
+        MAX_PRESET_VRAM_BYTES as f64 / (1024.0 * 1024.0),
+        tel_bare.resident_vram_bytes as f64 / (1024.0 * 1024.0),
+        MAX_RESIDENT_VRAM_BYTES as f64 / (1024.0 * 1024.0),
+    );
+    SonoraRenderer::save_rgba_png(
+        &out_dir.join("05_se_9_bare_5k_5120x1440.png"),
+        5120,
+        1440,
+        &rgba_bare,
+    )?;
+
+    // 6. 06_se_9_silent_1080p.png (verify 0 lit electric blue-aqua spectrum bars across 8 bands + LEVEL)
+    let (rgba_silent, tel_silent, ls) = render_case(
+        &mut renderer,
+        &mut ui,
+        1920,
+        1080,
+        1.0,
+        PresentationMode::FrontFaceplate2D,
+        true,
+        false,
+        true,
+    )?;
+    let vs_w = ls.vfd_rect[2].round() as u32;
+    let vs_h = ls.vfd_rect[3].round() as u32;
+    let gv_s = sonora_render::displays::vfd_se_9::VfdSe9Geometry::compute(vs_w, vs_h, false);
+    let mut silent_bar_px = 0usize;
+    let gy0 = ls.vfd_rect[1].round() as usize + gv_s.grid_y0 as usize;
+    let gy1 = gy0 + gv_s.grid_h as usize;
+    for &(gx_rel, gw_rel) in &[
+        (gv_s.grid_x0, gv_s.grid_w),
+        (gv_s.level_x0, gv_s.level_w),
+    ] {
+        let x0 = ls.vfd_rect[0].round() as usize + gx_rel as usize;
+        let x1 = x0 + gw_rel as usize;
+        for y in gy0..gy1 {
+            for x in x0..x1 {
+                let off = (y * 1920 + x) * 4;
+                let r = rgba_silent[off];
+                let g = rgba_silent[off + 1];
+                let b = rgba_silent[off + 2];
+                // Lit Sansui electric blue-aqua / frost-white bar or peak cap pixel
+                // (strictly excludes warm-amber EQ target markers where r > b).
+                if (b > 145 && g > 130 && b > r.saturating_add(45))
+                    || (r > 220 && g > 235 && b > 240)
+                {
+                    silent_bar_px += 1;
+                }
+            }
+        }
+    }
+    if silent_bar_px > 0 {
+        return Err(format!(
+            "se-9 silent audit: found {silent_bar_px} lit electric blue-aqua spectrum/peak pixels inside VFD grids (expected 0)"
+        ));
+    }
+    println!(
+        "[PASS] 06 SE-9 1080p Silent Zero-Stop: internal={:?} vram={:.1} MB silent_bar_px=0",
+        tel_silent.internal_res,
+        tel_silent.resident_vram_bytes as f64 / (1024.0 * 1024.0),
+    );
+    SonoraRenderer::save_rgba_png(
+        &out_dir.join("06_se_9_silent_1080p.png"),
+        1920,
+        1080,
+        &rgba_silent,
+    )?;
+
+    println!(
+        "[PASS] SE-9 6x audit renders completed in {:.2}s",
         t0.elapsed().as_secs_f64()
     );
     Ok(())

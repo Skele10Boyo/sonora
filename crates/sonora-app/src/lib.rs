@@ -988,7 +988,11 @@ mod tests {
         for p in PRESET_CATALOG {
             let expected = if matches!(
                 p.id,
-                "hw-ta-e2000" | "hw-seq-711" | "technics-sh8066-touch" | "hw-ta-n77"
+                "hw-ta-e2000"
+                    | "hw-seq-711"
+                    | "sansui-se9-servo"
+                    | "technics-sh8066-touch"
+                    | "hw-ta-n77"
             ) {
                 PresentationMode::FrontFaceplate2D
             } else {

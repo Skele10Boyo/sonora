@@ -97,6 +97,18 @@ pub trait DisplayController: Send {
         _is_bare_viewport: bool,
     ) {}
 
+    /// Optional front-panel fader/memory/display/eq sync for bespoke `sansui-se9-servo`.
+    #[allow(clippy::too_many_arguments)]
+    fn sync_se_9_panel(
+        &mut self,
+        _eq_l_db: [f32; 8],
+        _eq_r_db: [f32; 8],
+        _active_memory: i32,
+        _channel_mode: u8,
+        _eq_on: bool,
+        _is_bare_viewport: bool,
+    ) {}
+
     /// Instantaneous colored light spill cast onto adjacent hardware chamfers and troughs.
     fn diegetic_bounce(&self) -> DiegeticBounceLight {
         DiegeticBounceLight::default()

@@ -73,6 +73,7 @@ struct WindowedState {
     dragging_gain: bool,
     active_fp2d_knob: Option<(usize, f32)>,
     dragging_sh8066_touch: bool,
+    dragging_se9_fader: Option<usize>,
     master_volume_norm: f32,
     eq_cursor_band: usize,
     eq_cursor_channel: EqChannel,
@@ -318,6 +319,8 @@ impl WindowedState {
         self.active_fp2d_knob = None;
         self.dragging_sh8066_touch = false;
         self.renderer.sh_8066_state.last_touch_band = None;
+        self.dragging_se9_fader = None;
+        self.renderer.hovered_fp_fader = -1;
         self.active_control = None;
         self.hovered_control_idx = None;
         self.pressed_button_idx = None;
@@ -876,6 +879,7 @@ impl ApplicationHandler for SonoraWinitApp {
             dragging_gain: false,
             active_fp2d_knob: None,
             dragging_sh8066_touch: false,
+            dragging_se9_fader: None,
             master_volume_norm: 0.72,
             eq_cursor_band: 4,
             eq_cursor_channel: EqChannel::StereoLinked,
@@ -968,12 +972,38 @@ impl ApplicationHandler for SonoraWinitApp {
                 } else if let Some((k_idx, raw_val)) = st.active_fp2d_knob {
                     let next_v = (raw_val - dy * 0.006 + dx * 0.002).clamp(0.0, 1.0);
                     st.active_fp2d_knob = Some((k_idx, next_v));
-                    if k_idx < 3 {
+                    if st.renderer.is_active_se_9() {
+                        if k_idx == 0 {
+                            st.renderer.se_9_state.output_level_norm = next_v;
+                        } else if k_idx == 1 {
+                            st.renderer.se_9_state.pink_noise_norm = next_v;
+                        }
+                    } else if k_idx < 3 {
                         let mut arr = st.current_window_custom_params();
                         arr[k_idx] = next_v;
                         st.apply_window_custom_params(arr, true);
                     } else {
                         st.set_input_gain_db_live(gain_norm_to_db(next_v));
+                    }
+                    st.window.set_cursor(CursorIcon::Pointer);
+                } else if let Some(fi) = st.dragging_se9_fader {
+                    if let Some((f_idx, db)) = st.renderer.hit_test_faceplate_fader(
+                        st.surface_cfg.width,
+                        st.surface_cfg.height,
+                        nx,
+                        ny,
+                        Some(fi),
+                    ) {
+                        st.renderer.se_9_state.set_fader_manual_db(f_idx, db);
+                        let ch_lbl = if f_idx < 8 { "L" } else { "R" };
+                        let b_lbl = sonora_render::faceplates::sansui_se_9::SE9_BAND_LABELS
+                            .get(f_idx % 8)
+                            .copied()
+                            .unwrap_or("1k");
+                        st.ui_state.trigger_status_flash(
+                            format!("SE-9 {ch_lbl} {b_lbl}Hz {db:+.1}dB"),
+                            0.65,
+                        );
                     }
                     st.window.set_cursor(CursorIcon::Pointer);
                 } else if st.dragging_sh8066_touch {
@@ -1033,7 +1063,7 @@ impl ApplicationHandler for SonoraWinitApp {
                     );
                     st.ui_state.hovered_target = ui_hit;
 
-                    let (fp_knob, fp_btn, fp_touch) = if ui_hit.is_none() && !st.ui_state.has_open_drawer() {
+                    let (fp_knob, fp_btn, fp_touch, fp_fader) = if ui_hit.is_none() && !st.ui_state.has_open_drawer() {
                         (
                             st.renderer
                                 .hit_test_faceplate_knob(st.surface_cfg.width, st.surface_cfg.height, nx, ny),
@@ -1043,15 +1073,23 @@ impl ApplicationHandler for SonoraWinitApp {
                             st.renderer
                                 .hit_test_faceplate_touch_eq(st.surface_cfg.width, st.surface_cfg.height, nx, ny, false)
                                 .is_some(),
+                            st.renderer
+                                .hit_test_faceplate_fader(st.surface_cfg.width, st.surface_cfg.height, nx, ny, None)
+                                .map(|(fi, _)| fi),
                         )
                     } else {
-                        (None, None, false)
+                        (None, None, false, None)
                     };
                     st.renderer.hovered_fp_knob = fp_knob.map(|i| i as i32).unwrap_or(-1);
                     st.renderer.hovered_fp_btn = fp_btn.map(|i| i as i32).unwrap_or(-1);
                     st.renderer.hovered_fp_touch = fp_touch;
+                    st.renderer.hovered_fp_fader = fp_fader.map(|i| i as i32).unwrap_or(-1);
 
-                    let over_interactive = ui_hit.is_some() || fp_knob.is_some() || fp_btn.is_some() || fp_touch;
+                    let over_interactive = ui_hit.is_some()
+                        || fp_knob.is_some()
+                        || fp_btn.is_some()
+                        || fp_touch
+                        || fp_fader.is_some();
                     st.ui_state.control_hovered_or_dragged = over_interactive;
                     st.window.set_cursor(if over_interactive {
                         CursorIcon::Pointer
@@ -1365,7 +1403,13 @@ impl ApplicationHandler for SonoraWinitApp {
                                     });
                                     st.last_fp_knob_click = Some((now, k_idx));
                                     if is_double {
-                                        if k_idx < 3 {
+                                        if st.renderer.is_active_se_9() {
+                                            if k_idx == 0 {
+                                                st.renderer.se_9_state.output_level_norm = 0.75;
+                                            } else if k_idx == 1 {
+                                                st.renderer.se_9_state.pink_noise_norm = 0.35;
+                                            }
+                                        } else if k_idx < 3 {
                                             let p = &PRESET_CATALOG[st.preset_index % PRESET_CATALOG.len()];
                                             if let Some(desc) = p.params.get(k_idx) {
                                                 let def_n = desc.kind.to_normalized(desc.kind.default_value());
@@ -1378,7 +1422,13 @@ impl ApplicationHandler for SonoraWinitApp {
                                         }
                                         st.save_studio_visual_config();
                                     } else {
-                                        let cur_v = if k_idx < 3 {
+                                        let cur_v = if st.renderer.is_active_se_9() {
+                                            if k_idx == 0 {
+                                                st.renderer.se_9_state.output_level_norm
+                                            } else {
+                                                st.renderer.se_9_state.pink_noise_norm
+                                            }
+                                        } else if k_idx < 3 {
                                             st.current_window_custom_params()[k_idx]
                                         } else {
                                             db_to_gain_norm(st.ui_state.input_gain_db)
@@ -1650,7 +1700,69 @@ impl ApplicationHandler for SonoraWinitApp {
                                                 );
                                             }
                                         }
+                                        FaceplateButtonCommand::Se9PowerStatus => {
+                                            st.ui_state.trigger_status_flash("SE-9 POWER ON", 0.9);
+                                        }
+                                        FaceplateButtonCommand::SelectSe9Memory(slot) => {
+                                            let m = st.renderer.se_9_state.select_memory(slot);
+                                            st.ui_state.trigger_status_flash(
+                                                format!("MEMORY {} (SERVO GLIDE)", m + 1),
+                                                0.9,
+                                            );
+                                        }
+                                        FaceplateButtonCommand::FlatSe9Curve => {
+                                            st.renderer.se_9_state.trigger_flat();
+                                            st.ui_state.trigger_status_flash("FLAT 0 dB (SERVO GLIDE)", 0.9);
+                                        }
+                                        FaceplateButtonCommand::ToggleSe9DisplayLeft => {
+                                            let mode = st.renderer.se_9_state.toggle_display_left();
+                                            st.ui_state.trigger_status_flash(
+                                                format!("DISPLAY: {}", mode.label()),
+                                                0.9,
+                                            );
+                                        }
+                                        FaceplateButtonCommand::ToggleSe9DisplayRight => {
+                                            let mode = st.renderer.se_9_state.toggle_display_right();
+                                            st.ui_state.trigger_status_flash(
+                                                format!("DISPLAY: {}", mode.label()),
+                                                0.9,
+                                            );
+                                        }
+                                        FaceplateButtonCommand::SetSe9EqOn(on) => {
+                                            st.renderer.se_9_state.eq_on = on;
+                                            st.ui_state.trigger_status_flash(
+                                                if on { "EQUALIZER ON" } else { "EQUALIZER DEFEAT" },
+                                                0.9,
+                                            );
+                                        }
+                                        FaceplateButtonCommand::SelectSe9Monitor(src) => {
+                                            let mon = sonora_render::Se9MonitorSource::from_u8(src);
+                                            st.renderer.se_9_state.monitor_source = mon;
+                                            st.ui_state.trigger_status_flash(
+                                                format!("MONITOR: {}", mon.label()),
+                                                0.9,
+                                            );
+                                        }
                                     }
+                                } else if let Some((f_idx, db)) = st.renderer.hit_test_faceplate_fader(
+                                    st.surface_cfg.width,
+                                    st.surface_cfg.height,
+                                    px,
+                                    py,
+                                    None,
+                                ) {
+                                    consumed_ui = true;
+                                    st.dragging_se9_fader = Some(f_idx);
+                                    st.renderer.se_9_state.set_fader_manual_db(f_idx, db);
+                                    let ch_lbl = if f_idx < 8 { "L" } else { "R" };
+                                    let b_lbl = sonora_render::faceplates::sansui_se_9::SE9_BAND_LABELS
+                                        .get(f_idx % 8)
+                                        .copied()
+                                        .unwrap_or("1k");
+                                    st.ui_state.trigger_status_flash(
+                                        format!("SE-9 {ch_lbl} {b_lbl}Hz {db:+.1}dB"),
+                                        0.8,
+                                    );
                                 } else if let Some((band, db)) = st.renderer.hit_test_faceplate_touch_eq(
                                     st.surface_cfg.width,
                                     st.surface_cfg.height,
@@ -1775,6 +1887,7 @@ impl ApplicationHandler for SonoraWinitApp {
                             st.active_fp2d_knob = None;
                             st.dragging_sh8066_touch = false;
                             st.renderer.sh_8066_state.last_touch_band = None;
+                            st.dragging_se9_fader = None;
                             st.active_param_slider = None;
                             st.active_eq_band_drag = None;
                             if let Some(btn_idx) = st.pressed_button_idx.take() {

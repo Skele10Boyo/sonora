@@ -16,13 +16,14 @@ use crate::displays::{
     MasteringWave09Pipelines, MasteringWave09Runtime, MasteringWave10Pipelines,
     MasteringWave10Runtime, NdspWave15Provider, RtaWave11Provider, RtaWave12Provider,
     ScopesWave13Provider, ScopesWave14Provider, SonyVfdWave01Pipelines, SonyVfdWave01Runtime,
-    SonyVfdWave02Pipelines, SonyVfdWave02Runtime, VfdSeq711Provider, VfdSh8066Provider,
-    VuTaN77EsProvider, Wave16FlagshipProvider,
+    SonyVfdWave02Pipelines, SonyVfdWave02Runtime, VfdSe9Provider, VfdSeq711Provider,
+    VfdSh8066Provider, VuTaN77EsProvider, Wave16FlagshipProvider,
 };
 use crate::faceplate_2d::{
     family_to_id, finish_to_id, Faceplate2dCompositor, Faceplate2dLayout, Faceplate2dUniform,
 };
 use crate::faceplates::{
+    sansui_se_9::{SansuiSe9Faceplate, SansuiSe9Layout, SansuiSe9State},
     sony_seq_711::{SonySeq711Faceplate, SonySeq711Layout, SonySeq711State},
     sony_ta_e2000::{SonyTaE2000Faceplate, SonyTaE2000Layout, SonyTaE2000State},
     sony_ta_n77es::{SonyTaN77EsFaceplate, SonyTaN77EsLayout, SonyTaN77EsState},
@@ -79,6 +80,9 @@ pub struct SonoraRenderer {
     pub technics_sh_8066_fp: TechnicsSh8066Faceplate,
     pub sh_8066_state: TechnicsSh8066State,
     pub hovered_fp_touch: bool,
+    pub sansui_se_9_fp: SansuiSe9Faceplate,
+    pub se_9_state: SansuiSe9State,
+    pub hovered_fp_fader: i32,
     pub active_preset_meta: Option<PresetMetadata>,
     pub presentation_mode: PresentationMode,
     pub top_bar_inset_px: f32,
@@ -189,6 +193,7 @@ impl SonoraRenderer {
         controller_registry.register(VuTaN77EsProvider::new(&device, &audio_group0));
         controller_registry.register(VfdSeq711Provider::new(&device, &audio_group0));
         controller_registry.register(VfdSh8066Provider::new(&device, &audio_group0));
+        controller_registry.register(VfdSe9Provider::new(&device, &audio_group0));
         let faceplate_2d = Faceplate2dCompositor::new(&device, &audio_group0);
         let shared_sony_decals = SonySharedBrandDecals::new(&device, &queue);
         let sony_ta_e2000_fp =
@@ -198,6 +203,7 @@ impl SonoraRenderer {
         let sony_seq_711_fp =
             SonySeq711Faceplate::new_with_shared(&device, &queue, shared_sony_decals);
         let technics_sh_8066_fp = TechnicsSh8066Faceplate::new(&device, &queue);
+        let sansui_se_9_fp = SansuiSe9Faceplate::new(&device, &queue);
         let pbr = PbrSharedPipeline::new(&device, &audio_group0, &ibl);
         let sanctuary_pipe = SanctuaryPipeline::new(&device, &audio_group0, &pbr);
         let wangan_pipe = WanganPipeline::new(&device, &audio_group0, &pbr);
@@ -235,6 +241,9 @@ impl SonoraRenderer {
             technics_sh_8066_fp,
             sh_8066_state: TechnicsSh8066State::default(),
             hovered_fp_touch: false,
+            sansui_se_9_fp,
+            se_9_state: SansuiSe9State::default(),
+            hovered_fp_fader: -1,
             active_preset_meta: None,
             presentation_mode: PresentationMode::BareSpectrum,
             top_bar_inset_px: 0.0,
@@ -323,6 +332,13 @@ impl SonoraRenderer {
             || self.active_display == HardwareDisplayKind::TechnicsSh8066Touch
     }
 
+    pub fn is_active_se_9(&self) -> bool {
+        self.active_preset_meta
+            .as_ref()
+            .is_some_and(|m| m.id == "sansui-se9-servo")
+            || self.active_display == HardwareDisplayKind::SansuiSe9Servo
+    }
+
     pub fn current_display_target_size(&self, w: u32, h: u32) -> (u32, u32) {
         if self.is_active_ta_n77() {
             SonyTaN77EsLayout::compute(w, h, self.top_bar_inset_px, self.effective_presentation_mode())
@@ -332,6 +348,9 @@ impl SonoraRenderer {
                 .display_target_size()
         } else if self.is_active_sh_8066() {
             TechnicsSh8066Layout::compute(w, h, self.top_bar_inset_px, self.effective_presentation_mode())
+                .display_target_size()
+        } else if self.is_active_se_9() {
+            SansuiSe9Layout::compute(w, h, self.top_bar_inset_px, self.effective_presentation_mode())
                 .display_target_size()
         } else if self.is_active_ta_e2000() {
             SonyTaE2000Layout::compute(w, h, self.top_bar_inset_px, self.effective_presentation_mode())
@@ -351,12 +370,30 @@ impl SonoraRenderer {
         } else if self.is_active_sh_8066() {
             TechnicsSh8066Layout::compute(w, h, self.top_bar_inset_px, self.effective_presentation_mode())
                 .hit_test_knob(px, py)
+        } else if self.is_active_se_9() {
+            SansuiSe9Layout::compute(w, h, self.top_bar_inset_px, self.effective_presentation_mode())
+                .hit_test_knob(px, py)
         } else if self.is_active_ta_e2000() {
             SonyTaE2000Layout::compute(w, h, self.top_bar_inset_px, self.effective_presentation_mode())
                 .hit_test_knob(px, py)
         } else {
             self.current_faceplate_layout(w, h).hit_test_knob(px, py)
         }
+    }
+
+    pub fn hit_test_faceplate_fader(
+        &self,
+        w: u32,
+        h: u32,
+        px: f32,
+        py: f32,
+        clamped_fader: Option<usize>,
+    ) -> Option<(usize, f32)> {
+        if !self.is_active_se_9() {
+            return None;
+        }
+        SansuiSe9Layout::compute(w, h, self.top_bar_inset_px, self.effective_presentation_mode())
+            .hit_test_fader(px, py, clamped_fader)
     }
 
     pub fn hit_test_faceplate_touch_eq(
@@ -398,6 +435,9 @@ impl SonoraRenderer {
                 .hit_test_button(px, py)
         } else if self.is_active_sh_8066() {
             TechnicsSh8066Layout::compute(w, h, self.top_bar_inset_px, self.effective_presentation_mode())
+                .hit_test_button(px, py)
+        } else if self.is_active_se_9() {
+            SansuiSe9Layout::compute(w, h, self.top_bar_inset_px, self.effective_presentation_mode())
                 .hit_test_button(px, py)
         } else if self.is_active_ta_e2000() {
             SonyTaE2000Layout::compute(w, h, self.top_bar_inset_px, self.effective_presentation_mode())
@@ -512,6 +552,9 @@ impl SonoraRenderer {
         } else if preset.id == "technics-sh8066-touch" {
             self.sh_8066_state = TechnicsSh8066State::default();
             self.hovered_fp_touch = false;
+        } else if preset.id == "sansui-se9-servo" {
+            self.se_9_state = SansuiSe9State::default();
+            self.hovered_fp_fader = -1;
         }
         if preset.display_kind == HardwareDisplayKind::MiniMetersQuad {
             let mut mm = self.minimeters_pipe.create_runtime(&self.device);
@@ -753,6 +796,8 @@ impl SonoraRenderer {
         let _ = self.sony_seq_711_fp.release_silkscreen(&self.device);
         let _ = self.technics_sh_8066_fp.release_silkscreen(&self.device);
         self.hovered_fp_touch = false;
+        let _ = self.sansui_se_9_fp.release_silkscreen(&self.device);
+        self.hovered_fp_fader = -1;
         self.displays.reset_state();
         let disp_delta = self.displays.reset_default_resolutions(&self.device);
         self.vram.shared_bytes = (self.vram.shared_bytes as i64 + disp_delta).max(0) as u64;
@@ -1111,6 +1156,10 @@ impl SonoraRenderer {
         let is_ta_n77 = self.is_active_ta_n77();
         let is_seq_711 = self.is_active_seq_711();
         let is_sh_8066 = self.is_active_sh_8066();
+        let is_se_9 = self.is_active_se_9();
+        if is_2d_mode && is_se_9 {
+            let _ = self.se_9_state.step_servo(dt);
+        }
         let n77_lamp_on = self.ta_n77_state.meter_lamp_on;
         let n77_dim_gain = self.ta_n77_state.lamp_dim_gain();
         let n77_range_x01 = self.ta_n77_state.range_x01;
@@ -1130,6 +1179,11 @@ impl SonoraRenderer {
         let sh_disp_mode = self.sh_8066_state.display_mode.as_u8();
         let sh_eq_on = self.sh_8066_state.eq_on;
         let sh_locked = self.sh_8066_state.locked;
+        let se9_eq_l_db = self.se_9_state.current_l_db;
+        let se9_eq_r_db = self.se_9_state.current_r_db;
+        let se9_active_mem = self.se_9_state.active_memory_i32();
+        let se9_ch_mode = self.se_9_state.channel_mode.as_u8();
+        let se9_eq_on = self.se_9_state.eq_on;
         let fp_layout = self.current_faceplate_layout(iw, ih);
         let (disp_w, disp_h) = self.current_display_target_size(iw, ih);
         if is_2d_mode {
@@ -1163,6 +1217,15 @@ impl SonoraRenderer {
                         sh_disp_mode,
                         sh_eq_on,
                         sh_locked,
+                        is_bare_vp,
+                    );
+                } else if is_se_9 {
+                    ctrl.sync_se_9_panel(
+                        se9_eq_l_db,
+                        se9_eq_r_db,
+                        se9_active_mem,
+                        se9_ch_mode,
+                        se9_eq_on,
                         is_bare_vp,
                     );
                 }
@@ -1271,6 +1334,23 @@ impl SonoraRenderer {
                 (self.vram.active_preset_bytes as i64 + sd).max(0) as u64;
         } else {
             let sd = self.technics_sh_8066_fp.release_silkscreen(&self.device);
+            self.vram.active_preset_bytes =
+                (self.vram.active_preset_bytes as i64 + sd).max(0) as u64;
+        }
+        if is_2d_mode && is_se_9 {
+            let se9_layout = SansuiSe9Layout::compute(
+                iw,
+                ih,
+                self.top_bar_inset_px,
+                self.effective_presentation_mode(),
+            );
+            let sd = self
+                .sansui_se_9_fp
+                .ensure_deck_silkscreen(&self.device, &self.queue, &se9_layout);
+            self.vram.active_preset_bytes =
+                (self.vram.active_preset_bytes as i64 + sd).max(0) as u64;
+        } else {
+            let sd = self.sansui_se_9_fp.release_silkscreen(&self.device);
             self.vram.active_preset_bytes =
                 (self.vram.active_preset_bytes as i64 + sd).max(0) as u64;
         }
@@ -1715,6 +1795,34 @@ impl SonoraRenderer {
                     &targets.hdr_raw_view,
                     sh_disp_view,
                     &sh_u,
+                );
+            } else if self.is_active_se_9() {
+                let se9_disp_view = self
+                    .active_controller
+                    .as_ref()
+                    .map(|c| c.display_view())
+                    .unwrap_or_else(|| self.faceplate_2d.fallback_view());
+                let se9_layout = SansuiSe9Layout::compute(
+                    iw,
+                    ih,
+                    self.top_bar_inset_px,
+                    self.effective_presentation_mode(),
+                );
+                let se9_u = self.sansui_se_9_fp.build_uniform(
+                    &se9_layout,
+                    &self.se_9_state,
+                    snap.macro_envelope,
+                    self.hovered_fp_btn,
+                    self.hovered_fp_knob,
+                    self.hovered_fp_fader,
+                );
+                self.sansui_se_9_fp.draw(
+                    &self.device,
+                    &self.queue,
+                    &mut enc,
+                    &targets.hdr_raw_view,
+                    se9_disp_view,
+                    &se9_u,
                 );
             } else {
                 let (family, finish, accent) = match self.active_preset_meta.as_ref() {

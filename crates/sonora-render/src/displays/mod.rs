@@ -16,6 +16,7 @@ pub mod scopes_wave13;
 pub mod scopes_wave14;
 pub mod sony_vfd_wave01;
 pub mod sony_vfd_wave02;
+pub mod vfd_se_9;
 pub mod vfd_seq_711;
 pub mod vfd_sh_8066;
 pub mod vu_ta_n77es;
@@ -23,6 +24,7 @@ pub mod wave21_voxel_pcb;
 pub mod wave22_caustic_nature;
 
 pub use car_oel_wave04::{CarOelWave04Pipelines, CarOelWave04Runtime, CarWave04OelUniform};
+pub use vfd_se_9::{VfdSe9Controller, VfdSe9Provider, VfdSe9Uniform};
 pub use vfd_seq_711::{VfdSeq711Controller, VfdSeq711Provider, VfdSeq711Uniform};
 pub use vfd_sh_8066::{VfdSh8066Controller, VfdSh8066Provider, VfdSh8066Uniform};
 pub use vu_ta_n77es::{VuTaN77EsController, VuTaN77EsProvider, VuTaN77EsUniform};

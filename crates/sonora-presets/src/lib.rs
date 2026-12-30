@@ -2939,7 +2939,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
     PresetMetadata {
         id: "sansui-se9-servo",
         title: "Sansui SE-9 Compu-EQ",
-        subtitle: "Brushed Silver JDM · 16 Motorized L/R Faders & ZnO VFD Analyzer",
+        subtitle: "1983 Charcoal-Graphite 3U · 16 Motorized L/R Faders & 8-Octave + Level Blue-Aqua VFD",
         realm: VisualRealm::SonyEsHeritage,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::SansuiSe9Servo,
