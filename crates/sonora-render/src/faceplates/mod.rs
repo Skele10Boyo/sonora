@@ -1,4 +1,5 @@
 pub mod decal;
+pub mod klark_dn60;
 pub mod sansui_se_9;
 pub mod sony_seq_711;
 pub mod sony_ta_e2000;
@@ -17,7 +18,12 @@ use sonora_core::SoundfieldVenue;
 pub fn has_bespoke_faceplate_2d(preset_id: &str) -> bool {
     matches!(
         preset_id,
-        "hw-ta-e2000" | "hw-ta-n77" | "hw-seq-711" | "technics-sh8066-touch" | "sansui-se9-servo"
+        "hw-ta-e2000"
+            | "hw-ta-n77"
+            | "hw-seq-711"
+            | "technics-sh8066-touch"
+            | "sansui-se9-servo"
+            | "klark-dn60-rt60"
     )
 }
 
@@ -66,4 +72,15 @@ pub enum FaceplateButtonCommand {
     ToggleSe9DisplayRight,
     SetSe9EqOn(bool),
     SelectSe9Monitor(u8),
+    Dn60PowerStatus,
+    ToggleDn60InputMic,
+    ToggleDn60AWeight,
+    ToggleDn60Resln,
+    CycleDn60Resp,
+    ToggleDn60DetectorPeak,
+    ToggleDn60MaxHold,
+    ClearDn60Peaks,
+    SelectDn60Memory(u8),
+    ToggleDn60Store,
+    CycleDn60Intensity,
 }

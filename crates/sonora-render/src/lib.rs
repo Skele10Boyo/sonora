@@ -22,6 +22,10 @@ pub use faceplate_2d::{
 };
 pub use faceplates::{
     create_decal_trilinear_sampler, has_bespoke_faceplate_2d,
+    klark_dn60::{
+        Dn60DetectorMode, Dn60InputMode, Dn60MemoryOutcome, Dn60ResponseMode, KlarkDn60Faceplate,
+        KlarkDn60Layout, KlarkDn60State, KlarkDn60Uniform,
+    },
     sansui_se_9::{
         SansuiSe9Faceplate, SansuiSe9Layout, SansuiSe9State, SansuiSe9Uniform,
         Se9ChannelDisplayMode, Se9MonitorSource,
@@ -44,6 +48,7 @@ pub use displays::{
     CarVfdWave08Pipelines, CarVfdWave08Runtime, CarWave03VfdUniform, CarWave05VfdUniform,
     CarWave06VfdUniform, CarWave07VfdUniform, CarWave08VfdUniform, DiegeticBounceLight,
     DisplayController, DisplayControllerRegistry, DisplayProvider, HardwareDisplayCompute,
+    LedKlarkDn60Controller, LedKlarkDn60Provider, LedKlarkDn60Uniform,
     MasteringWave10Pipelines, MasteringWave10Runtime, MasteringWave10Uniform, RtaWave11Provider,
     RtaWave12Provider, ScopesWave13Provider, ScopesWave14Provider, NdspWave15Provider,
     VfdSe9Controller, VfdSe9Provider, VfdSe9Uniform,

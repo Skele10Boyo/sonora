@@ -953,7 +953,7 @@ const TECHNICS_SH8066_PARAMS: &[PresetParamDescriptor] = &[
     },
 ];
 
-const DN60_BALL_OPTS: &[&str] = &["Fast", "RMS Slow", "RT60 Audit"];
+const DN60_BALL_OPTS: &[&str] = &["1 Fast", "2 Med", "3 Slow"];
 const DN60_SCALE_OPTS: &[&str] = &["1 dB/div", "2 dB/div"];
 const DN60_WEIGHT_OPTS: &[&str] = &["Flat", "A-Weight"];
 const KLARK_DN60_PARAMS: &[PresetParamDescriptor] = &[
@@ -2983,7 +2983,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
     PresetMetadata {
         id: "klark-dn60-rt60",
         title: "Klark Teknik DN60 RT60",
-        subtitle: "Creme-Silver 2U Rack · 30-Band ISO Ruby LED Matrix & RT60 Decay",
+        subtitle: "Brushed-Silver 19\" 3U Rack · 30-Band ISO + O/L GaAsP Ruby LED RTA",
         realm: VisualRealm::LabMastering,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::KlarkDn60Rt60,

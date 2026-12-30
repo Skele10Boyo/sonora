@@ -16,13 +16,14 @@ use crate::displays::{
     MasteringWave09Pipelines, MasteringWave09Runtime, MasteringWave10Pipelines,
     MasteringWave10Runtime, NdspWave15Provider, RtaWave11Provider, RtaWave12Provider,
     ScopesWave13Provider, ScopesWave14Provider, SonyVfdWave01Pipelines, SonyVfdWave01Runtime,
-    SonyVfdWave02Pipelines, SonyVfdWave02Runtime, VfdSe9Provider, VfdSeq711Provider,
-    VfdSh8066Provider, VuTaN77EsProvider, Wave16FlagshipProvider,
+    SonyVfdWave02Pipelines, SonyVfdWave02Runtime, LedKlarkDn60Provider, VfdSe9Provider,
+    VfdSeq711Provider, VfdSh8066Provider, VuTaN77EsProvider, Wave16FlagshipProvider,
 };
 use crate::faceplate_2d::{
     family_to_id, finish_to_id, Faceplate2dCompositor, Faceplate2dLayout, Faceplate2dUniform,
 };
 use crate::faceplates::{
+    klark_dn60::{KlarkDn60Faceplate, KlarkDn60Layout, KlarkDn60State},
     sansui_se_9::{SansuiSe9Faceplate, SansuiSe9Layout, SansuiSe9State},
     sony_seq_711::{SonySeq711Faceplate, SonySeq711Layout, SonySeq711State},
     sony_ta_e2000::{SonyTaE2000Faceplate, SonyTaE2000Layout, SonyTaE2000State},
@@ -83,6 +84,8 @@ pub struct SonoraRenderer {
     pub sansui_se_9_fp: SansuiSe9Faceplate,
     pub se_9_state: SansuiSe9State,
     pub hovered_fp_fader: i32,
+    pub klark_dn60_fp: KlarkDn60Faceplate,
+    pub klark_dn60_state: KlarkDn60State,
     pub active_preset_meta: Option<PresetMetadata>,
     pub presentation_mode: PresentationMode,
     pub top_bar_inset_px: f32,
@@ -194,6 +197,7 @@ impl SonoraRenderer {
         controller_registry.register(VfdSeq711Provider::new(&device, &audio_group0));
         controller_registry.register(VfdSh8066Provider::new(&device, &audio_group0));
         controller_registry.register(VfdSe9Provider::new(&device, &audio_group0));
+        controller_registry.register(LedKlarkDn60Provider::new(&device, &audio_group0));
         let faceplate_2d = Faceplate2dCompositor::new(&device, &audio_group0);
         let shared_sony_decals = SonySharedBrandDecals::new(&device, &queue);
         let sony_ta_e2000_fp =
@@ -204,6 +208,7 @@ impl SonoraRenderer {
             SonySeq711Faceplate::new_with_shared(&device, &queue, shared_sony_decals);
         let technics_sh_8066_fp = TechnicsSh8066Faceplate::new(&device, &queue);
         let sansui_se_9_fp = SansuiSe9Faceplate::new(&device, &queue);
+        let klark_dn60_fp = KlarkDn60Faceplate::new(&device, &queue);
         let pbr = PbrSharedPipeline::new(&device, &audio_group0, &ibl);
         let sanctuary_pipe = SanctuaryPipeline::new(&device, &audio_group0, &pbr);
         let wangan_pipe = WanganPipeline::new(&device, &audio_group0, &pbr);
@@ -244,6 +249,8 @@ impl SonoraRenderer {
             sansui_se_9_fp,
             se_9_state: SansuiSe9State::default(),
             hovered_fp_fader: -1,
+            klark_dn60_fp,
+            klark_dn60_state: KlarkDn60State::default(),
             active_preset_meta: None,
             presentation_mode: PresentationMode::BareSpectrum,
             top_bar_inset_px: 0.0,
@@ -339,6 +346,13 @@ impl SonoraRenderer {
             || self.active_display == HardwareDisplayKind::SansuiSe9Servo
     }
 
+    pub fn is_active_klark_dn60(&self) -> bool {
+        self.active_preset_meta
+            .as_ref()
+            .is_some_and(|m| m.id == "klark-dn60-rt60")
+            || self.active_display == HardwareDisplayKind::KlarkDn60Rt60
+    }
+
     pub fn current_display_target_size(&self, w: u32, h: u32) -> (u32, u32) {
         if self.is_active_ta_n77() {
             SonyTaN77EsLayout::compute(w, h, self.top_bar_inset_px, self.effective_presentation_mode())
@@ -351,6 +365,9 @@ impl SonoraRenderer {
                 .display_target_size()
         } else if self.is_active_se_9() {
             SansuiSe9Layout::compute(w, h, self.top_bar_inset_px, self.effective_presentation_mode())
+                .display_target_size()
+        } else if self.is_active_klark_dn60() {
+            KlarkDn60Layout::compute(w, h, self.top_bar_inset_px, self.effective_presentation_mode())
                 .display_target_size()
         } else if self.is_active_ta_e2000() {
             SonyTaE2000Layout::compute(w, h, self.top_bar_inset_px, self.effective_presentation_mode())
@@ -372,6 +389,9 @@ impl SonoraRenderer {
                 .hit_test_knob(px, py)
         } else if self.is_active_se_9() {
             SansuiSe9Layout::compute(w, h, self.top_bar_inset_px, self.effective_presentation_mode())
+                .hit_test_knob(px, py)
+        } else if self.is_active_klark_dn60() {
+            KlarkDn60Layout::compute(w, h, self.top_bar_inset_px, self.effective_presentation_mode())
                 .hit_test_knob(px, py)
         } else if self.is_active_ta_e2000() {
             SonyTaE2000Layout::compute(w, h, self.top_bar_inset_px, self.effective_presentation_mode())
@@ -438,6 +458,9 @@ impl SonoraRenderer {
                 .hit_test_button(px, py)
         } else if self.is_active_se_9() {
             SansuiSe9Layout::compute(w, h, self.top_bar_inset_px, self.effective_presentation_mode())
+                .hit_test_button(px, py)
+        } else if self.is_active_klark_dn60() {
+            KlarkDn60Layout::compute(w, h, self.top_bar_inset_px, self.effective_presentation_mode())
                 .hit_test_button(px, py)
         } else if self.is_active_ta_e2000() {
             SonyTaE2000Layout::compute(w, h, self.top_bar_inset_px, self.effective_presentation_mode())
@@ -555,6 +578,8 @@ impl SonoraRenderer {
         } else if preset.id == "sansui-se9-servo" {
             self.se_9_state = SansuiSe9State::default();
             self.hovered_fp_fader = -1;
+        } else if preset.id == "klark-dn60-rt60" {
+            self.klark_dn60_state = KlarkDn60State::default();
         }
         if preset.display_kind == HardwareDisplayKind::MiniMetersQuad {
             let mut mm = self.minimeters_pipe.create_runtime(&self.device);
@@ -798,6 +823,7 @@ impl SonoraRenderer {
         self.hovered_fp_touch = false;
         let _ = self.sansui_se_9_fp.release_silkscreen(&self.device);
         self.hovered_fp_fader = -1;
+        let _ = self.klark_dn60_fp.release_silkscreen(&self.device);
         self.displays.reset_state();
         let disp_delta = self.displays.reset_default_resolutions(&self.device);
         self.vram.shared_bytes = (self.vram.shared_bytes as i64 + disp_delta).max(0) as u64;
@@ -833,6 +859,9 @@ impl SonoraRenderer {
                     self.se_9_state.apply_tune_curve_choice(idx);
                 }
             }
+        }
+        if self.is_active_klark_dn60() {
+            self.klark_dn60_state.apply_tune_params(params);
         }
         if let Some(ref mut ctrl) = self.active_controller {
             ctrl.apply_preset_params(params);
@@ -1164,6 +1193,7 @@ impl SonoraRenderer {
         let is_seq_711 = self.is_active_seq_711();
         let is_sh_8066 = self.is_active_sh_8066();
         let is_se_9 = self.is_active_se_9();
+        let is_klark_dn60 = self.is_active_klark_dn60();
         if is_2d_mode && is_se_9 {
             let _ = self.se_9_state.step_servo(dt);
         }
@@ -1191,6 +1221,17 @@ impl SonoraRenderer {
         let se9_active_mem = self.se_9_state.active_memory_i32();
         let se9_ch_mode = self.se_9_state.channel_mode.as_u8();
         let se9_eq_on = self.se_9_state.eq_on;
+        let dn_input_mic = self.klark_dn60_state.input_mode == crate::Dn60InputMode::Mic;
+        let dn_a_wtg = self.klark_dn60_state.a_weighting;
+        let dn_res_2db = self.klark_dn60_state.res_2db;
+        let dn_resp_mode = self.klark_dn60_state.resp_mode.as_u8();
+        let dn_peak_det = self.klark_dn60_state.detector_mode == crate::Dn60DetectorMode::Peak;
+        let dn_max_hold = self.klark_dn60_state.max_hold_on;
+        let dn_clear_epoch = self.klark_dn60_state.clear_peaks_epoch;
+        let dn_active_mem = self.klark_dn60_state.active_memory_i32();
+        let dn_mem_curve = self.klark_dn60_state.active_memory_curve();
+        let dn_ref_off_db = self.klark_dn60_state.ref_offset_db();
+        let dn_intensity_gain = self.klark_dn60_state.intensity_gain();
         let fp_layout = self.current_faceplate_layout(iw, ih);
         let (disp_w, disp_h) = self.current_display_target_size(iw, ih);
         if is_2d_mode {
@@ -1233,6 +1274,21 @@ impl SonoraRenderer {
                         se9_active_mem,
                         se9_ch_mode,
                         se9_eq_on,
+                        is_bare_vp,
+                    );
+                } else if is_klark_dn60 {
+                    ctrl.sync_klark_dn60_panel(
+                        dn_input_mic,
+                        dn_a_wtg,
+                        dn_res_2db,
+                        dn_resp_mode,
+                        dn_peak_det,
+                        dn_max_hold,
+                        dn_clear_epoch,
+                        dn_active_mem,
+                        dn_mem_curve,
+                        dn_ref_off_db,
+                        dn_intensity_gain,
                         is_bare_vp,
                     );
                 }
@@ -1358,6 +1414,23 @@ impl SonoraRenderer {
                 (self.vram.active_preset_bytes as i64 + sd).max(0) as u64;
         } else {
             let sd = self.sansui_se_9_fp.release_silkscreen(&self.device);
+            self.vram.active_preset_bytes =
+                (self.vram.active_preset_bytes as i64 + sd).max(0) as u64;
+        }
+        if is_2d_mode && is_klark_dn60 {
+            let dn_layout = KlarkDn60Layout::compute(
+                iw,
+                ih,
+                self.top_bar_inset_px,
+                self.effective_presentation_mode(),
+            );
+            let sd = self
+                .klark_dn60_fp
+                .ensure_deck_silkscreen(&self.device, &self.queue, &dn_layout);
+            self.vram.active_preset_bytes =
+                (self.vram.active_preset_bytes as i64 + sd).max(0) as u64;
+        } else {
+            let sd = self.klark_dn60_fp.release_silkscreen(&self.device);
             self.vram.active_preset_bytes =
                 (self.vram.active_preset_bytes as i64 + sd).max(0) as u64;
         }
@@ -1830,6 +1903,33 @@ impl SonoraRenderer {
                     &targets.hdr_raw_view,
                     se9_disp_view,
                     &se9_u,
+                );
+            } else if self.is_active_klark_dn60() {
+                let dn_disp_view = self
+                    .active_controller
+                    .as_ref()
+                    .map(|c| c.display_view())
+                    .unwrap_or_else(|| self.faceplate_2d.fallback_view());
+                let dn_layout = KlarkDn60Layout::compute(
+                    iw,
+                    ih,
+                    self.top_bar_inset_px,
+                    self.effective_presentation_mode(),
+                );
+                let dn_u = self.klark_dn60_fp.build_uniform(
+                    &dn_layout,
+                    &self.klark_dn60_state,
+                    snap.macro_envelope,
+                    self.hovered_fp_btn,
+                    self.hovered_fp_knob,
+                );
+                self.klark_dn60_fp.draw(
+                    &self.device,
+                    &self.queue,
+                    &mut enc,
+                    &targets.hdr_raw_view,
+                    dn_disp_view,
+                    &dn_u,
                 );
             } else {
                 let (family, finish, accent) = match self.active_preset_meta.as_ref() {

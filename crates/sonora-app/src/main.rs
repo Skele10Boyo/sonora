@@ -978,6 +978,15 @@ impl ApplicationHandler for SonoraWinitApp {
                         } else if k_idx == 1 {
                             st.renderer.se_9_state.pink_noise_norm = next_v;
                         }
+                    } else if st.renderer.is_active_klark_dn60() {
+                        if k_idx == 0 {
+                            st.renderer.klark_dn60_state.ref_level_norm = next_v;
+                            let dbu = st.renderer.klark_dn60_state.ref_level_dbu();
+                            st.ui_state.trigger_status_flash(
+                                format!("DN60 REF LEVEL {dbu:+.1} dBu"),
+                                0.65,
+                            );
+                        }
                     } else if k_idx < 3 {
                         let mut arr = st.current_window_custom_params();
                         arr[k_idx] = next_v;
@@ -1409,6 +1418,14 @@ impl ApplicationHandler for SonoraWinitApp {
                                             } else if k_idx == 1 {
                                                 st.renderer.se_9_state.pink_noise_norm = 0.35;
                                             }
+                                        } else if st.renderer.is_active_klark_dn60() {
+                                            if k_idx == 0 {
+                                                st.renderer.klark_dn60_state.ref_level_norm = 0.75;
+                                                st.ui_state.trigger_status_flash(
+                                                    "DN60 REF LEVEL 0.0 dBu",
+                                                    0.8,
+                                                );
+                                            }
                                         } else if k_idx < 3 {
                                             let p = &PRESET_CATALOG[st.preset_index % PRESET_CATALOG.len()];
                                             if let Some(desc) = p.params.get(k_idx) {
@@ -1428,6 +1445,8 @@ impl ApplicationHandler for SonoraWinitApp {
                                             } else {
                                                 st.renderer.se_9_state.pink_noise_norm
                                             }
+                                        } else if st.renderer.is_active_klark_dn60() {
+                                            st.renderer.klark_dn60_state.ref_level_norm
                                         } else if k_idx < 3 {
                                             st.current_window_custom_params()[k_idx]
                                         } else {
@@ -1740,6 +1759,98 @@ impl ApplicationHandler for SonoraWinitApp {
                                             st.renderer.se_9_state.monitor_source = mon;
                                             st.ui_state.trigger_status_flash(
                                                 format!("MONITOR: {}", mon.label()),
+                                                0.9,
+                                            );
+                                        }
+                                        FaceplateButtonCommand::Dn60PowerStatus => {
+                                            st.ui_state.trigger_status_flash("DN60 POWER ON", 0.9);
+                                        }
+                                        FaceplateButtonCommand::ToggleDn60InputMic => {
+                                            let m = st.renderer.klark_dn60_state.toggle_input_mode();
+                                            st.ui_state.trigger_status_flash(
+                                                format!("INPUT: {}", m.label()),
+                                                0.9,
+                                            );
+                                        }
+                                        FaceplateButtonCommand::ToggleDn60AWeight => {
+                                            let on = st.renderer.klark_dn60_state.toggle_a_weighting();
+                                            st.ui_state.trigger_status_flash(
+                                                if on { "WEIGHTING: A-WTG" } else { "WEIGHTING: FLAT" },
+                                                0.9,
+                                            );
+                                        }
+                                        FaceplateButtonCommand::ToggleDn60Resln => {
+                                            let two_db = st.renderer.klark_dn60_state.toggle_resln();
+                                            st.ui_state.trigger_status_flash(
+                                                if two_db { "RESLN: 2 dB/DIV" } else { "RESLN: 1 dB/DIV" },
+                                                0.9,
+                                            );
+                                        }
+                                        FaceplateButtonCommand::CycleDn60Resp => {
+                                            let r = st.renderer.klark_dn60_state.cycle_resp();
+                                            st.ui_state.trigger_status_flash(
+                                                format!("RESPONSE: {}", r.label()),
+                                                0.9,
+                                            );
+                                        }
+                                        FaceplateButtonCommand::ToggleDn60DetectorPeak => {
+                                            let d = st.renderer.klark_dn60_state.toggle_detector();
+                                            st.ui_state.trigger_status_flash(
+                                                format!("DETECTOR: {}", d.label()),
+                                                0.9,
+                                            );
+                                        }
+                                        FaceplateButtonCommand::ToggleDn60MaxHold => {
+                                            let on = st.renderer.klark_dn60_state.toggle_max_hold();
+                                            st.ui_state.trigger_status_flash(
+                                                if on { "MAX HOLD ON" } else { "MAX HOLD OFF" },
+                                                0.9,
+                                            );
+                                        }
+                                        FaceplateButtonCommand::ClearDn60Peaks => {
+                                            st.renderer.klark_dn60_state.trigger_clear_peaks();
+                                            st.ui_state.trigger_status_flash("PEAKS CLEARED", 0.9);
+                                        }
+                                        FaceplateButtonCommand::SelectDn60Memory(slot) => {
+                                            let live_31 = st
+                                                .renderer
+                                                .active_controller
+                                                .as_ref()
+                                                .and_then(|c| c.dn60_live_levels())
+                                                .unwrap_or([0.0; 31]);
+                                            let outcome = st
+                                                .renderer
+                                                .klark_dn60_state
+                                                .press_memory_slot(slot, &live_31);
+                                            let msg = match outcome {
+                                                sonora_render::Dn60MemoryOutcome::Stored(m) => {
+                                                    format!("STORED MEM {}", m + 1)
+                                                }
+                                                sonora_render::Dn60MemoryOutcome::Recalled(m) => {
+                                                    format!("OVERLAY MEM {}", m + 1)
+                                                }
+                                                sonora_render::Dn60MemoryOutcome::Cleared(m) => {
+                                                    format!("MEM {} OFF", m + 1)
+                                                }
+                                            };
+                                            st.ui_state.trigger_status_flash(msg, 0.9);
+                                        }
+                                        FaceplateButtonCommand::ToggleDn60Store => {
+                                            let armed = st.renderer.klark_dn60_state.toggle_store_armed();
+                                            st.ui_state.trigger_status_flash(
+                                                if armed {
+                                                    "STORE ARMED — PRESS MEM 1..3"
+                                                } else {
+                                                    "STORE CANCELLED"
+                                                },
+                                                0.9,
+                                            );
+                                        }
+                                        FaceplateButtonCommand::CycleDn60Intensity => {
+                                            st.renderer.klark_dn60_state.cycle_intensity();
+                                            let pct = st.renderer.klark_dn60_state.intensity_percent();
+                                            st.ui_state.trigger_status_flash(
+                                                format!("LED INTENSITY {pct}%"),
                                                 0.9,
                                             );
                                         }

@@ -20,4 +20,4 @@ Included transparent RGBA PNG decals (un-premultiplied edges, zero background ha
 - assets/branding/technics_sh8066_model_silk.png   (1125x134 STEREO GRAPHIC EQUALIZER SH-8066 / TOUCH-SENSITIVE · SPECTRUM ANALYZER white + champagne-gold silkscreen)
 - assets/branding/technics_direct_touch_badge.png  (1098x167 DIRECT TOUCH EQ · 8-MEMORY copper-gold hairline frame)
 - assets/branding/sansui_se9_model_silk.png        (1099x150 COMPU-EQUALIZER SE-9 / COMPUTERIZED GRAPHIC EQUALIZER / ANALYZER satin-champagne & warm-gold silkscreen)
-- assets/branding/klark_dn60_model_plate.png       (1101x185 Pre-staged Klark Teknik DN60 model plate for Pass 6; do not load into GPU VRAM in Pass 5)
+- assets/branding/klark_dn60_model_plate.png       (1101x185 Brushed-aluminum DN60 REAL TIME SPECTRUM ANALYSER rack model plate)

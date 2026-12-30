@@ -109,6 +109,29 @@ pub trait DisplayController: Send {
         _is_bare_viewport: bool,
     ) {}
 
+    /// Optional front-panel control/memory/trim sync for bespoke `klark-dn60-rt60`.
+    #[allow(clippy::too_many_arguments)]
+    fn sync_klark_dn60_panel(
+        &mut self,
+        _input_mic: bool,
+        _a_weighting: bool,
+        _res_2db: bool,
+        _resp_mode: u8,
+        _peak_detector: bool,
+        _max_hold_on: bool,
+        _clear_peaks_epoch: u32,
+        _active_memory: i32,
+        _mem_curve_31: [f32; 31],
+        _ref_offset_db: f32,
+        _intensity_gain: f32,
+        _is_bare_viewport: bool,
+    ) {}
+
+    /// Snapshot of live 31-column normalized levels (`30` ISO + `OVERALL`) for `STORE -> MEM 1..3`.
+    fn dn60_live_levels(&self) -> Option<[f32; 31]> {
+        None
+    }
+
     /// Instantaneous colored light spill cast onto adjacent hardware chamfers and troughs.
     fn diegetic_bounce(&self) -> DiegeticBounceLight {
         DiegeticBounceLight::default()

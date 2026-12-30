@@ -992,6 +992,7 @@ mod tests {
                     | "hw-seq-711"
                     | "sansui-se9-servo"
                     | "technics-sh8066-touch"
+                    | "klark-dn60-rt60"
                     | "hw-ta-n77"
             ) {
                 PresentationMode::FrontFaceplate2D

@@ -303,6 +303,7 @@ impl DisplayProvider for Wave16FlagshipProvider {
         kind.is_wave16_flagship_console()
             && kind != HardwareDisplayKind::TechnicsSh8066Touch
             && kind != HardwareDisplayKind::SansuiSe9Servo
+            && kind != HardwareDisplayKind::KlarkDn60Rt60
     }
 
     fn create_controller(
