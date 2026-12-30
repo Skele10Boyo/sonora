@@ -684,7 +684,7 @@ impl PresetMetadata {
                 (FaceplateFinish::DarkAnodizedTitanium, [0.14, 0.96, 0.72])
             }
             "technics-sh8066-touch" => {
-                (FaceplateFinish::MatteObsidianBlack, [0.14, 0.94, 0.64])
+                (FaceplateFinish::MatteObsidianBlack, [0.24, 0.95, 0.82])
             }
             "sansui-se9-servo" => {
                 (FaceplateFinish::MatteObsidianBlack, [1.00, 0.56, 0.16])

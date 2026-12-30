@@ -2,6 +2,7 @@ pub mod decal;
 pub mod sony_seq_711;
 pub mod sony_ta_e2000;
 pub mod sony_ta_n77es;
+pub mod technics_sh_8066;
 
 pub use decal::{
     create_decal_trilinear_sampler, DecalCpuMipChain, DecalTexture, SonySharedBrandDecals,
@@ -13,7 +14,10 @@ use sonora_core::SoundfieldVenue;
 /// All other presets remain on `BareSpectrum` by default until upgraded.
 #[inline]
 pub fn has_bespoke_faceplate_2d(preset_id: &str) -> bool {
-    matches!(preset_id, "hw-ta-e2000" | "hw-ta-n77" | "hw-seq-711")
+    matches!(
+        preset_id,
+        "hw-ta-e2000" | "hw-ta-n77" | "hw-seq-711" | "technics-sh8066-touch"
+    )
 }
 
 /// Interactive button commands emitted by both generic and bespoke 2.5D hardware faceplates.
@@ -46,4 +50,12 @@ pub enum FaceplateButtonCommand {
     ToggleSeq711Character,
     FlatSeq711Curve,
     CycleSeq711Display,
+    Sh8066PowerStatus,
+    SelectSh8066Channel(u8),
+    SelectSh8066SpectrumMode,
+    SelectSh8066EqLevelMode,
+    ToggleSh8066EqOn,
+    ToggleSh8066Lock,
+    SelectSh8066Memory(u8),
+    FlatSh8066Curve,
 }

@@ -83,6 +83,20 @@ pub trait DisplayController: Send {
         _is_bare_viewport: bool,
     ) {}
 
+    /// Optional front-panel channel/mode/memory/lock sync for bespoke `technics-sh8066-touch`.
+    #[allow(clippy::too_many_arguments)]
+    fn sync_sh_8066_panel(
+        &mut self,
+        _eq_l_db: [i8; 12],
+        _eq_r_db: [i8; 12],
+        _active_memory: u8,
+        _channel_mode: u8,
+        _display_mode: u8,
+        _eq_on: bool,
+        _locked: bool,
+        _is_bare_viewport: bool,
+    ) {}
+
     /// Instantaneous colored light spill cast onto adjacent hardware chamfers and troughs.
     fn diegetic_bounce(&self) -> DiegeticBounceLight {
         DiegeticBounceLight::default()

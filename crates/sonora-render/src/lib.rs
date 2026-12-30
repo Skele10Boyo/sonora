@@ -28,6 +28,10 @@ pub use faceplates::{
     },
     sony_ta_e2000::{SonyTaE2000Faceplate, SonyTaE2000Layout, SonyTaE2000State, E2000_SOURCES},
     sony_ta_n77es::{SonyTaN77EsFaceplate, SonyTaN77EsLayout, SonyTaN77EsState},
+    technics_sh_8066::{
+        Sh8066ChannelMode, Sh8066DisplayMode, TechnicsSh8066Faceplate, TechnicsSh8066Layout,
+        TechnicsSh8066State, TechnicsSh8066Uniform,
+    },
     DecalCpuMipChain, DecalTexture, FaceplateButtonCommand, SonySharedBrandDecals,
 };
 pub use displays::{
@@ -39,6 +43,7 @@ pub use displays::{
     MasteringWave10Pipelines, MasteringWave10Runtime, MasteringWave10Uniform, RtaWave11Provider,
     RtaWave12Provider, ScopesWave13Provider, ScopesWave14Provider, NdspWave15Provider,
     VfdSeq711Controller, VfdSeq711Provider, VfdSeq711Uniform,
+    VfdSh8066Controller, VfdSh8066Provider, VfdSh8066Uniform,
     VuTaN77EsController, VuTaN77EsProvider, VuTaN77EsUniform,
     Wave16FlagshipProvider, Wave20PhysicalOpticsController, Wave20PhysicalOpticsProvider,
     Wave21VoxelPcbController, Wave21VoxelPcbProvider,

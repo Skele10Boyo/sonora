@@ -421,8 +421,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn all_fourteen_branding_decals_decode_cleanly() {
-        let expected: [(&str, u32, u32); 14] = [
+    fn all_eighteen_branding_decals_decode_cleanly() {
+        let expected: [(&str, u32, u32); 18] = [
             ("sony_wordmark_chrome.png", 1537, 304),
             ("sony_es_gold_ingot.png", 667, 418),
             ("sony_series2000_reference.png", 967, 159),
@@ -432,11 +432,15 @@ mod tests {
             ("sony_gibraltar_chassis_plaque.png", 1160, 322),
             ("sony_seq_711_model_silk.png", 1019, 167),
             ("technics_wordmark_metal.png", 791, 166),
+            ("technics_sh8066_model_silk.png", 1125, 134),
+            ("technics_direct_touch_badge.png", 1098, 167),
             ("sansui_emblem_gold.png", 447, 380),
+            ("sansui_se9_model_silk.png", 1099, 150),
             ("pioneer_tuningfork_metal.png", 796, 157),
             ("alpine_five_stripe_metal.png", 795, 142),
             ("kenwood_red_triangle_metal.png", 748, 146),
             ("klark_teknik_nameplate.png", 788, 240),
+            ("klark_dn60_model_plate.png", 1101, 185),
         ];
 
         for (file, exp_w, exp_h) in expected {

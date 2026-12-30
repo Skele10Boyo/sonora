@@ -2961,7 +2961,7 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
     PresetMetadata {
         id: "technics-sh8066-touch",
         title: "Technics SH-8066 Touch",
-        subtitle: "Satin Gunmetal JDM · 24-Band FL & 12×13 Direct-Touch EQ Matrix",
+        subtitle: "1985 Technics Brown 2U · 12-Band + Full-Range Aqua/Coral VFD · 12×13 Direct-Touch EQ",
         realm: VisualRealm::LabMastering,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::TechnicsSh8066Touch,

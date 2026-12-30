@@ -17,12 +17,14 @@ pub mod scopes_wave14;
 pub mod sony_vfd_wave01;
 pub mod sony_vfd_wave02;
 pub mod vfd_seq_711;
+pub mod vfd_sh_8066;
 pub mod vu_ta_n77es;
 pub mod wave21_voxel_pcb;
 pub mod wave22_caustic_nature;
 
 pub use car_oel_wave04::{CarOelWave04Pipelines, CarOelWave04Runtime, CarWave04OelUniform};
 pub use vfd_seq_711::{VfdSeq711Controller, VfdSeq711Provider, VfdSeq711Uniform};
+pub use vfd_sh_8066::{VfdSh8066Controller, VfdSh8066Provider, VfdSh8066Uniform};
 pub use vu_ta_n77es::{VuTaN77EsController, VuTaN77EsProvider, VuTaN77EsUniform};
 pub use car_vfd_wave03::{CarVfdWave03Pipelines, CarVfdWave03Runtime, CarWave03VfdUniform};
 pub use car_vfd_wave05::{CarVfdWave05Pipelines, CarVfdWave05Runtime, CarWave05VfdUniform};
@@ -806,6 +808,14 @@ mod tests {
         ),
     ];
 
+    const PASS4_SH_8066_SHADERS: [(&str, &str); 2] = [
+        ("vfd_sh_8066.wgsl", include_str!("../shaders/vfd_sh_8066.wgsl")),
+        (
+            "faceplate_technics_sh_8066.wgsl",
+            include_str!("../shaders/faceplate_technics_sh_8066.wgsl"),
+        ),
+    ];
+
     #[test]
     fn wave22_wgsl_has_zero_reserved_word_bindings() {
         assert_no_reserved_word_bindings(&WAVE22_SHADERS);
@@ -819,5 +829,10 @@ mod tests {
     #[test]
     fn pass3_seq_711_wgsl_has_zero_reserved_word_bindings() {
         assert_no_reserved_word_bindings(&PASS3_SEQ_711_SHADERS);
+    }
+
+    #[test]
+    fn pass4_sh_8066_wgsl_has_zero_reserved_word_bindings() {
+        assert_no_reserved_word_bindings(&PASS4_SH_8066_SHADERS);
     }
 }

@@ -72,6 +72,7 @@ struct WindowedState {
     active_eq_band_drag: Option<usize>,
     dragging_gain: bool,
     active_fp2d_knob: Option<(usize, f32)>,
+    dragging_sh8066_touch: bool,
     master_volume_norm: f32,
     eq_cursor_band: usize,
     eq_cursor_channel: EqChannel,
@@ -315,6 +316,8 @@ impl WindowedState {
         self.active_eq_band_drag = None;
         self.dragging_gain = false;
         self.active_fp2d_knob = None;
+        self.dragging_sh8066_touch = false;
+        self.renderer.sh_8066_state.last_touch_band = None;
         self.active_control = None;
         self.hovered_control_idx = None;
         self.pressed_button_idx = None;
@@ -872,6 +875,7 @@ impl ApplicationHandler for SonoraWinitApp {
             active_eq_band_drag: None,
             dragging_gain: false,
             active_fp2d_knob: None,
+            dragging_sh8066_touch: false,
             master_volume_norm: 0.72,
             eq_cursor_band: 4,
             eq_cursor_channel: EqChannel::StereoLinked,
@@ -972,6 +976,28 @@ impl ApplicationHandler for SonoraWinitApp {
                         st.set_input_gain_db_live(gain_norm_to_db(next_v));
                     }
                     st.window.set_cursor(CursorIcon::Pointer);
+                } else if st.dragging_sh8066_touch {
+                    if let Some((band, db)) = st.renderer.hit_test_faceplate_touch_eq(
+                        st.surface_cfg.width,
+                        st.surface_cfg.height,
+                        nx,
+                        ny,
+                        true,
+                    ) {
+                        if st.renderer.sh_8066_state.apply_touch_stroke(band, db) {
+                            let b_lbl = sonora_render::faceplates::technics_sh_8066::SH8066_BAND_LABELS
+                                .get(band)
+                                .copied()
+                                .unwrap_or("1k");
+                            let ch_lbl = st.renderer.sh_8066_state.channel_mode.label();
+                            let mem = st.renderer.sh_8066_state.active_memory + 1;
+                            st.ui_state.trigger_status_flash(
+                                format!("TOUCH M{mem} {ch_lbl} {b_lbl}Hz {db:+}dB"),
+                                0.65,
+                            );
+                        }
+                    }
+                    st.window.set_cursor(CursorIcon::Pointer);
                 } else if let Some((idx, action, raw_val)) = st.active_control {
                     let next_raw = if action == ControlAction::CursorRule {
                         (raw_val + dx * 0.0045 - dy * 0.002).clamp(0.0, 1.0)
@@ -1007,21 +1033,25 @@ impl ApplicationHandler for SonoraWinitApp {
                     );
                     st.ui_state.hovered_target = ui_hit;
 
-                    let (fp_knob, fp_btn) = if ui_hit.is_none() && !st.ui_state.has_open_drawer() {
+                    let (fp_knob, fp_btn, fp_touch) = if ui_hit.is_none() && !st.ui_state.has_open_drawer() {
                         (
                             st.renderer
                                 .hit_test_faceplate_knob(st.surface_cfg.width, st.surface_cfg.height, nx, ny),
                             st.renderer
                                 .hit_test_faceplate_button(st.surface_cfg.width, st.surface_cfg.height, nx, ny)
                                 .map(|(idx, _)| idx),
+                            st.renderer
+                                .hit_test_faceplate_touch_eq(st.surface_cfg.width, st.surface_cfg.height, nx, ny, false)
+                                .is_some(),
                         )
                     } else {
-                        (None, None)
+                        (None, None, false)
                     };
                     st.renderer.hovered_fp_knob = fp_knob.map(|i| i as i32).unwrap_or(-1);
                     st.renderer.hovered_fp_btn = fp_btn.map(|i| i as i32).unwrap_or(-1);
+                    st.renderer.hovered_fp_touch = fp_touch;
 
-                    let over_interactive = ui_hit.is_some() || fp_knob.is_some() || fp_btn.is_some();
+                    let over_interactive = ui_hit.is_some() || fp_knob.is_some() || fp_btn.is_some() || fp_touch;
                     st.ui_state.control_hovered_or_dragged = over_interactive;
                     st.window.set_cursor(if over_interactive {
                         CursorIcon::Pointer
@@ -1552,6 +1582,100 @@ impl ApplicationHandler for SonoraWinitApp {
                                                 0.9,
                                             );
                                         }
+                                        FaceplateButtonCommand::Sh8066PowerStatus => {
+                                            st.ui_state.trigger_status_flash("SH-8066 POWER ON", 0.9);
+                                        }
+                                        FaceplateButtonCommand::SelectSh8066Channel(ch) => {
+                                            let mode = sonora_render::Sh8066ChannelMode::from_u8(ch);
+                                            st.renderer.sh_8066_state.select_channel(mode);
+                                            st.ui_state.trigger_status_flash(
+                                                format!("CHANNEL: {}", mode.label()),
+                                                0.9,
+                                            );
+                                        }
+                                        FaceplateButtonCommand::SelectSh8066SpectrumMode => {
+                                            let cur = st.renderer.sh_8066_state.display_mode;
+                                            let next = if cur == sonora_render::Sh8066DisplayMode::SpectrumPlusEq {
+                                                sonora_render::Sh8066DisplayMode::SpectrumOnly
+                                            } else {
+                                                sonora_render::Sh8066DisplayMode::SpectrumPlusEq
+                                            };
+                                            st.renderer.sh_8066_state.display_mode = next;
+                                            st.ui_state.trigger_status_flash(
+                                                format!("MODE: {}", next.short_label()),
+                                                0.9,
+                                            );
+                                        }
+                                        FaceplateButtonCommand::SelectSh8066EqLevelMode => {
+                                            st.renderer.sh_8066_state.display_mode =
+                                                sonora_render::Sh8066DisplayMode::EqLevelOnly;
+                                            st.ui_state.trigger_status_flash("MODE: EQ LEVEL", 0.9);
+                                        }
+                                        FaceplateButtonCommand::ToggleSh8066EqOn => {
+                                            let next = !st.renderer.sh_8066_state.eq_on;
+                                            st.renderer.sh_8066_state.eq_on = next;
+                                            st.ui_state.trigger_status_flash(
+                                                if next { "EQ OVERLAY ON" } else { "EQ OVERLAY OFF" },
+                                                0.9,
+                                            );
+                                        }
+                                        FaceplateButtonCommand::ToggleSh8066Lock => {
+                                            let next = !st.renderer.sh_8066_state.locked;
+                                            st.renderer.sh_8066_state.locked = next;
+                                            st.dragging_sh8066_touch = false;
+                                            st.ui_state.trigger_status_flash(
+                                                if next { "DIRECT TOUCH LOCKED" } else { "DIRECT TOUCH UNLOCKED" },
+                                                0.9,
+                                            );
+                                        }
+                                        FaceplateButtonCommand::SelectSh8066Memory(slot) => {
+                                            let m = st.renderer.sh_8066_state.select_memory(slot);
+                                            let kind = if m < 3 { "PRESET" } else { "USER" };
+                                            st.ui_state.trigger_status_flash(
+                                                format!("MEMORY {} ({kind})", m + 1),
+                                                0.9,
+                                            );
+                                        }
+                                        FaceplateButtonCommand::FlatSh8066Curve => {
+                                            if st.renderer.sh_8066_state.flatten_active_curve() {
+                                                let m = st.renderer.sh_8066_state.active_memory + 1;
+                                                st.ui_state.trigger_status_flash(
+                                                    format!("M{m} FLAT (0 dB)"),
+                                                    0.9,
+                                                );
+                                            } else {
+                                                st.ui_state.trigger_status_flash(
+                                                    "DIRECT TOUCH LOCKED",
+                                                    0.9,
+                                                );
+                                            }
+                                        }
+                                    }
+                                } else if let Some((band, db)) = st.renderer.hit_test_faceplate_touch_eq(
+                                    st.surface_cfg.width,
+                                    st.surface_cfg.height,
+                                    px,
+                                    py,
+                                    false,
+                                ) {
+                                    consumed_ui = true;
+                                    if st.renderer.sh_8066_state.locked {
+                                        st.ui_state.trigger_status_flash("DIRECT TOUCH LOCKED", 0.9);
+                                    } else {
+                                        st.dragging_sh8066_touch = true;
+                                        st.renderer.sh_8066_state.last_touch_band = None;
+                                        if st.renderer.sh_8066_state.apply_touch_stroke(band, db) {
+                                            let b_lbl = sonora_render::faceplates::technics_sh_8066::SH8066_BAND_LABELS
+                                                .get(band)
+                                                .copied()
+                                                .unwrap_or("1k");
+                                            let ch_lbl = st.renderer.sh_8066_state.channel_mode.label();
+                                            let mem = st.renderer.sh_8066_state.active_memory + 1;
+                                            st.ui_state.trigger_status_flash(
+                                                format!("TOUCH M{mem} {ch_lbl} {b_lbl}Hz {db:+}dB"),
+                                                0.8,
+                                            );
+                                        }
                                     }
                                 }
                             }
@@ -1649,6 +1773,8 @@ impl ApplicationHandler for SonoraWinitApp {
                             st.dvr_dragging = false;
                             st.dragging_gain = false;
                             st.active_fp2d_knob = None;
+                            st.dragging_sh8066_touch = false;
+                            st.renderer.sh_8066_state.last_touch_band = None;
                             st.active_param_slider = None;
                             st.active_eq_band_drag = None;
                             if let Some(btn_idx) = st.pressed_button_idx.take() {
