@@ -17,6 +17,7 @@ pub use crate::analyzer_meters::{cqt_bin_freq_hz, freq_to_cqt_bin};
 use crate::analyzer_meters::AlignedCqtBank;
 use crate::loudness_metrology::LoudnessMasteringMeter;
 use crate::multirate_iec61260::MultirateIec61260Bank;
+use crate::scope_trigger::ScopeTriggerEngine;
 use crate::spectral_reassignment::SpectralReassignmentAnalyzer;
 use crate::stereo_metrology::StereoMasteringMeter;
 
@@ -118,6 +119,7 @@ pub struct AudioAnalyzer {
 
     // Zero-allocation 3-tier Auger-Flandrin frequency-reassigned 512-bin spectrogram analyzer
     spectral_reassignment: Box<SpectralReassignmentAnalyzer>,
+    scope_trigger: Box<ScopeTriggerEngine>,
 
     // Live hardware stream format telemetry & optional lock-free Now-Playing slot
     stream_sample_rate_hz: u32,
@@ -208,6 +210,7 @@ impl AudioAnalyzer {
             iec31: Box::new(MultirateIec61260Bank::new(sr_u32)),
             stereo_meter: Box::new(StereoMasteringMeter::new(sr_u32)),
             spectral_reassignment: Box::new(SpectralReassignmentAnalyzer::new(sr_u32)),
+            scope_trigger: Box::new(ScopeTriggerEngine::new(sr_u32)),
             stream_sample_rate_hz: sr_u32,
             stream_bits_per_sample: 32,
             stream_is_float: true,
@@ -251,6 +254,7 @@ impl AudioAnalyzer {
         self.stereo_meter.ensure_sample_rate(sr_u32);
         self.spectral_reassignment.ensure_sample_rate(sr_u32);
         self.loudness_meter.ensure_sample_rate(sr_u32);
+        self.scope_trigger.ensure_sample_rate(sr_u32);
     }
 
     /// Immediately zeroes the latest 1024-sample stereo capture window, SVF crossover states,
@@ -265,6 +269,7 @@ impl AudioAnalyzer {
         self.stereo_meter.reset_immediate_zero();
         self.spectral_reassignment.reset_immediate_zero();
         self.loudness_meter.reset_immediate_zero();
+        self.scope_trigger.reset_immediate_zero();
         self.silent_samples = self.silent_samples.max(4096);
     }
 
@@ -292,6 +297,7 @@ impl AudioAnalyzer {
             self.iec31.step_sample(xl as f64, xr as f64);
             self.stereo_meter.step_sample(xl as f64, xr as f64);
             self.loudness_meter.step_sample(xl as f64, xr as f64);
+            self.scope_trigger.step_sample(xl, xr);
 
             self.samples_since_hop += 1;
             if self.samples_since_hop >= ANALYSIS_HOP {
@@ -705,6 +711,7 @@ impl AudioAnalyzer {
         snap.spectral_crest_db = rs.spectral_crest_db;
         snap.reassigned_peak_hz = rs.reassigned_peak_hz;
         snap.reassigned_ms_width = rs.reassigned_ms_width;
+        self.scope_trigger.commit_hop_into(self.silent_samples, snap);
 
         snap.stream_sample_rate_hz = self.stream_sample_rate_hz;
         snap.stream_bits_per_sample = self.stream_bits_per_sample;

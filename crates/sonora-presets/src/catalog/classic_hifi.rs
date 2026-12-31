@@ -7,6 +7,8 @@ use sonora_core::{
 use crate::params_a::*;
 #[allow(unused_imports)]
 use crate::params_b::*;
+#[allow(unused_imports)]
+use crate::params_mastering_e::*;
 
 pub(crate) const PRESET_CLASSIC_HIFI: PresetMetadata = PresetMetadata {
         id: "classic-hifi",
@@ -227,7 +229,7 @@ pub(crate) const PRESET_STEREO_CASCADE: PresetMetadata = PresetMetadata {
 pub(crate) const PRESET_PHOSPHOR_SCOPE: PresetMetadata = PresetMetadata {
         id: "phosphor-scope",
         title: "Phosphor Scope P31 CRO",
-        subtitle: "Domed Borosilicate CRT · Triggered sonora_pcm_lr · 128-Band FFT & XY",
+        subtitle: "65,536-pt McLeod NSDF sub-sample pitch-locked DPO CRT oscilloscope · L/R & M/S dual beam · f0 & Haas counter",
         realm: VisualRealm::LabMastering,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::ScopePhosphorP31,

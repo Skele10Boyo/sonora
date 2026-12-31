@@ -171,4 +171,28 @@ fn audio_thread_hot_paths_perform_zero_heap_allocations() {
     TRACKING.store(false, Ordering::SeqCst);
     let allocs4 = ALLOC_COUNT.load(Ordering::SeqCst);
     assert_eq!(allocs4, 0, "expected 0 LoudnessMasteringMeter heap allocations, observed {allocs4}");
+
+    // Explicitly verify standalone ScopeTriggerEngine + sample-rate-adaptive path
+    let mut scope = sonora_audio::ScopeTriggerEngine::new(48_000);
+    let mut scope_snap = AudioFrameSnapshot::default();
+    for &[l, r] in &block {
+        scope.step_sample(l, r);
+    }
+    scope.commit_hop_into(0, &mut scope_snap);
+    ALLOC_COUNT.store(0, Ordering::SeqCst);
+    TRACKING.store(true, Ordering::SeqCst);
+    for _ in 0..16 {
+        for &[l, r] in &block {
+            scope.step_sample(l, r);
+        }
+        scope.commit_hop_into(0, &mut scope_snap);
+    }
+    scope.ensure_sample_rate(96_000);
+    for &[l, r] in &block {
+        scope.step_sample(l, r);
+    }
+    scope.commit_hop_into(0, &mut scope_snap);
+    TRACKING.store(false, Ordering::SeqCst);
+    let allocs5 = ALLOC_COUNT.load(Ordering::SeqCst);
+    assert_eq!(allocs5, 0, "expected 0 ScopeTriggerEngine heap allocations, observed {allocs5}");
 }

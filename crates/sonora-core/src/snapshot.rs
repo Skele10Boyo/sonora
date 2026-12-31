@@ -18,6 +18,7 @@ pub const LOUDNESS_DIST_BINS: usize = 64;
 pub const REASSIGNED_SPEC_BINS: usize = 512;
 pub const REASSIGNED_F_MIN_HZ: f32 = 20.0;
 pub const REASSIGNED_F_MAX_HZ: f32 = 20_000.0;
+pub const SCOPE_PCM_2048: usize = 2048;
 
 #[inline]
 pub fn reassigned_bin_freq_hz(bin: usize) -> f32 {
@@ -174,6 +175,17 @@ pub struct AudioFrameSnapshot {
     pub spectral_crest_db: f32,
     pub reassigned_peak_hz: f32,
     pub reassigned_ms_width: f32,
+
+    // Sub-sample McLeod NSDF pitch-locked oscilloscope window & telemetry (Pass E4)
+    pub scope_pcm_2048: [[f32; 2]; SCOPE_PCM_2048],
+    pub scope_f0_hz: f32,
+    pub scope_period_samples: f32,
+    pub scope_pitch_conf: f32,
+    pub scope_frac_trig: f32,
+    pub scope_trig_locked: bool,
+    pub scope_crest_l_db: f32,
+    pub scope_crest_r_db: f32,
+    pub scope_lr_delay_samples: f32,
 }
 
 impl Default for AudioFrameSnapshot {
@@ -282,6 +294,16 @@ impl Default for AudioFrameSnapshot {
             spectral_crest_db: 0.0,
             reassigned_peak_hz: 0.0,
             reassigned_ms_width: 0.0,
+
+            scope_pcm_2048: [[0.0; 2]; SCOPE_PCM_2048],
+            scope_f0_hz: 0.0,
+            scope_period_samples: 0.0,
+            scope_pitch_conf: 0.0,
+            scope_frac_trig: 0.0,
+            scope_trig_locked: false,
+            scope_crest_l_db: 0.0,
+            scope_crest_r_db: 0.0,
+            scope_lr_delay_samples: 0.0,
         }
     }
 }
@@ -448,6 +470,18 @@ impl AudioFrameSnapshot {
         self.spectral_crest_db = fin0(self.spectral_crest_db).clamp(0.0, 60.0);
         self.reassigned_peak_hz = fin0(self.reassigned_peak_hz).clamp(0.0, 24_000.0);
         self.reassigned_ms_width = fin0(self.reassigned_ms_width).clamp(0.0, 1.0);
+
+        for pair in &mut self.scope_pcm_2048 {
+            pair[0] = fin0(pair[0]).clamp(-4.0, 4.0);
+            pair[1] = fin0(pair[1]).clamp(-4.0, 4.0);
+        }
+        self.scope_f0_hz = fin0(self.scope_f0_hz).clamp(0.0, 24_000.0);
+        self.scope_period_samples = fin0(self.scope_period_samples).clamp(0.0, 4096.0);
+        self.scope_pitch_conf = fin0(self.scope_pitch_conf).clamp(0.0, 1.0);
+        self.scope_frac_trig = fin0(self.scope_frac_trig).clamp(0.0, 0.9999);
+        self.scope_crest_l_db = fin0(self.scope_crest_l_db).clamp(0.0, 60.0);
+        self.scope_crest_r_db = fin0(self.scope_crest_r_db).clamp(0.0, 60.0);
+        self.scope_lr_delay_samples = fin0(self.scope_lr_delay_samples).clamp(-64.0, 64.0);
     }
 
     /// Returns `true` iff every single float scalar and array element is finite.
@@ -500,6 +534,13 @@ impl AudioFrameSnapshot {
         {
             return false;
         }
+        if !self
+            .scope_pcm_2048
+            .iter()
+            .all(|p| p[0].is_finite() && p[1].is_finite())
+        {
+            return false;
+        }
         let scalars = [
             self.rms_l,
             self.rms_r,
@@ -540,6 +581,13 @@ impl AudioFrameSnapshot {
             self.spectral_crest_db,
             self.reassigned_peak_hz,
             self.reassigned_ms_width,
+            self.scope_f0_hz,
+            self.scope_period_samples,
+            self.scope_pitch_conf,
+            self.scope_frac_trig,
+            self.scope_crest_l_db,
+            self.scope_crest_r_db,
+            self.scope_lr_delay_samples,
         ];
         scalars.iter().all(|v| v.is_finite())
     }

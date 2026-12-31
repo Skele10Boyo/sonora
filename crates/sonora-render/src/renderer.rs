@@ -195,6 +195,7 @@ impl SonoraRenderer {
         controller_registry.register(crate::displays::GoniometerProvider::new(&device, &audio_group0));
         controller_registry.register(crate::displays::SpectrogramProvider::new(&device, &audio_group0));
         controller_registry.register(crate::displays::LoudnessProvider::new(&device, &audio_group0));
+        controller_registry.register(crate::displays::ScopeProvider::new(&device, &audio_group0));
         let faceplate_2d = Faceplate2dCompositor::new(&device, &audio_group0);
         let decal_cache = BrandDecalCache::new(&device);
         let pbr = PbrSharedPipeline::new(&device, &audio_group0, &ibl);

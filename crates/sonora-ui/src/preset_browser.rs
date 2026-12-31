@@ -140,7 +140,7 @@ pub fn preset_wave_tag(index: usize) -> &'static str {
         "W11"
     } else if dk.is_wave12_rta_sculpture() {
         "W12"
-    } else if dk.is_wave13_stereo_scope() {
+    } else if dk.is_wave13_stereo_scope() || dk == HardwareDisplayKind::ScopePhosphorP31 {
         "W13"
     } else if dk.is_wave14_stereo_cqt_scope() {
         "W14"

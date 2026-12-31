@@ -273,7 +273,6 @@ impl HardwareDisplayKind {
             Self::ScopePolarStereo
                 | Self::ScopeBifrostPrism
                 | Self::ScopeStereoCascade
-                | Self::ScopePhosphorP31
                 | Self::ScopeSolarisCorona
         )
     }

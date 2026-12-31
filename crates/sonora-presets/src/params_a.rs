@@ -538,24 +538,6 @@ pub(crate) const STEREO_CASCADE_PARAMS: &[PresetParamDescriptor] = &[
     },
 ];
 
-pub(crate) const PHOSPHOR_SCOPE_PARAMS: &[PresetParamDescriptor] = &[
-    PresetParamDescriptor {
-        id: "time_div_ms",
-        label: "Time/Div",
-        kind: PresetParamKind::FloatSlider { min: 0.5, max: 8.0, default: 2.0, step: 0.25, unit: "ms" },
-    },
-    PresetParamDescriptor {
-        id: "volts_gain",
-        label: "Volts Gain",
-        kind: PresetParamKind::FloatSlider { min: 0.40, max: 2.40, default: 1.05, step: 0.05, unit: "x" },
-    },
-    PresetParamDescriptor {
-        id: "xy_vector_mix",
-        label: "XY Vector Mode",
-        kind: PresetParamKind::FloatSlider { min: 0.0, max: 1.0, default: 0.0, step: 0.05, unit: "" },
-    },
-];
-
 pub(crate) const SOLARIS_PARAMS: &[PresetParamDescriptor] = &[
     PresetParamDescriptor {
         id: "flare_gain",

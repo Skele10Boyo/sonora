@@ -38,7 +38,7 @@ pub use snapshot::{
     AZIMUTH_BANDS, AZIMUTH_HIST_BINS, CHROMA_BINS, CQT_BINS, ISO_31_BANDS, ISO_31_CENTERS_HZ,
     LOUDNESS_DIST_BINS, LOUDNESS_FLOOR_LUFS, NOW_PLAYING_CAP, PCM_RING_FRAMES,
     PHASE_CORR_4_BANDS, PHASE_CORR_BANDS, REASSIGNED_F_MAX_HZ, REASSIGNED_F_MIN_HZ,
-    REASSIGNED_SPEC_BINS, SILENCE_FLOOR_DB, STEREO_PCM_1024,
+    REASSIGNED_SPEC_BINS, SCOPE_PCM_2048, SILENCE_FLOOR_DB, STEREO_PCM_1024,
 };
 pub use state::{
     default_parametric_eq_5, BiquadFilterType, DspChainState, EqChannel, GlobalCommand,
@@ -129,6 +129,14 @@ mod tests {
         snap.phase_corr_8[0] = f32::NEG_INFINITY;
         snap.momentary_lufs = f32::NAN;
         snap.true_peak_dbfs = f32::INFINITY;
+        snap.scope_pcm_2048[7] = [f32::NAN, 9.0];
+        snap.scope_f0_hz = f32::INFINITY;
+        snap.scope_period_samples = -5.0;
+        snap.scope_pitch_conf = 2.5;
+        snap.scope_frac_trig = 1.5;
+        snap.scope_crest_l_db = f32::NEG_INFINITY;
+        snap.scope_crest_r_db = 99.0;
+        snap.scope_lr_delay_samples = -120.0;
         assert!(!snap.all_floats_finite());
 
         snap.sanitize_in_place();
@@ -136,6 +144,14 @@ mod tests {
         assert_eq!(snap.momentary_lufs, SILENCE_FLOOR_DB);
         assert_eq!(snap.true_peak_dbfs, SILENCE_FLOOR_DB);
         assert_eq!(snap.transient_punch, 0.0);
+        assert_eq!(snap.scope_pcm_2048[7], [0.0, 4.0]);
+        assert_eq!(snap.scope_f0_hz, 0.0);
+        assert_eq!(snap.scope_period_samples, 0.0);
+        assert_eq!(snap.scope_pitch_conf, 1.0);
+        assert_eq!(snap.scope_frac_trig, 0.9999);
+        assert_eq!(snap.scope_crest_l_db, 0.0);
+        assert_eq!(snap.scope_crest_r_db, 60.0);
+        assert_eq!(snap.scope_lr_delay_samples, -64.0);
     }
 
     #[test]

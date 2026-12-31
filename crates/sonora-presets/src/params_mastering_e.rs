@@ -134,3 +134,47 @@ pub(crate) const LOUDNESS_PARAMS: &[PresetParamDescriptor] = &[
         },
     },
 ];
+
+pub(crate) const PHOSPHOR_SCOPE_TRACE_OPTS: &[&str] = &[
+    "Dual Overlay L + R",
+    "Split Dual-Beam L / R",
+    "Mid / Side Mastering Overlay",
+    "Tektronix 2465B Monochrome P31",
+];
+pub(crate) const PHOSPHOR_SCOPE_TIMEBASE_OPTS: &[&str] = &[
+    "Auto 1.0 Cycle",
+    "Auto 2.0 Cycles",
+    "Auto 4.0 Cycles",
+    "Fixed 0.50 ms/div",
+    "Fixed 1.50 ms/div",
+    "Fixed 4.00 ms/div",
+];
+pub(crate) const PHOSPHOR_SCOPE_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "trace_mode",
+        label: "Trace & Phosphor",
+        kind: PresetParamKind::ChoiceEnum {
+            options: PHOSPHOR_SCOPE_TRACE_OPTS,
+            default_index: 0,
+        },
+    },
+    PresetParamDescriptor {
+        id: "timebase_mode",
+        label: "Timebase / Cycles",
+        kind: PresetParamKind::ChoiceEnum {
+            options: PHOSPHOR_SCOPE_TIMEBASE_OPTS,
+            default_index: 1,
+        },
+    },
+    PresetParamDescriptor {
+        id: "persistence",
+        label: "Persistence",
+        kind: PresetParamKind::FloatSlider {
+            min: 0.025,
+            max: 0.240,
+            default: 0.085,
+            step: 0.005,
+            unit: "s",
+        },
+    },
+];

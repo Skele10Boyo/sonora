@@ -197,6 +197,21 @@ pub fn max_snapshot_silence_residue(snap: &AudioFrameSnapshot) -> f32 {
     for &v in &snap.loudness_dist_64 {
         m = m.max(v.abs());
     }
+    for &[l, r] in &snap.scope_pcm_2048 {
+        m = m.max(l.abs()).max(r.abs());
+    }
+    for v in [
+        snap.scope_f0_hz,
+        snap.scope_period_samples,
+        snap.scope_pitch_conf,
+        snap.scope_frac_trig,
+        snap.scope_crest_l_db,
+        snap.scope_crest_r_db,
+        snap.scope_lr_delay_samples,
+        if snap.scope_trig_locked { 1.0 } else { 0.0 },
+    ] {
+        m = m.max(v.abs());
+    }
     m
 }
 

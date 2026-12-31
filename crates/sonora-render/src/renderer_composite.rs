@@ -33,6 +33,7 @@ fn is_direct_hdr_display(kind: HardwareDisplayKind) -> bool {
         HardwareDisplayKind::MasteringMsVectorscope
             | HardwareDisplayKind::MasteringLogSpectrogram
             | HardwareDisplayKind::MasteringLoudnessRadar
+            | HardwareDisplayKind::ScopePhosphorP31
     )
 }
 

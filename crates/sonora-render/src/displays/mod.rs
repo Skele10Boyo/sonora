@@ -25,7 +25,12 @@ pub mod physical_optics_wave20;
 pub mod rta_wave11;
 pub mod rta_wave12;
 pub mod scopes_wave13;
+pub mod scopes_wave13_helpers;
 pub mod scopes_wave14;
+pub mod scope_compute;
+pub mod scope_view;
+#[cfg(test)]
+mod scope_tests;
 pub mod sony_vfd_wave01;
 pub mod sony_vfd_wave02;
 pub mod spectrogram_compute;
@@ -96,6 +101,7 @@ pub use rta_wave11::{RtaWave11Controller, RtaWave11Provider, RtaWave11Uniform};
 pub use rta_wave12::{RtaWave12Controller, RtaWave12Provider, RtaWave12Uniform};
 pub use scopes_wave13::{ScopesWave13Controller, ScopesWave13Provider, ScopesWave13Uniform};
 pub use scopes_wave14::{ScopesWave14Controller, ScopesWave14Provider, ScopesWave14Uniform};
+pub use scope_compute::{ScopeController, ScopePipelines, ScopeProvider};
 pub use sony_vfd_wave01::{
     SonyVfdWave01Pipelines, SonyVfdWave01Runtime, SonyWave01VfdUniform,
 };

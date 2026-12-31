@@ -2,11 +2,11 @@ use bytemuck::{Pod, Zeroable};
 use half::f16;
 use sonora_core::{
     clamp_f16_finite, fin0, AudioFrameSnapshot, AZIMUTH_BANDS, AZIMUTH_HIST_BINS, CHROMA_BINS,
-    CQT_BINS, PHASE_CORR_BANDS, REASSIGNED_SPEC_BINS, STEREO_PCM_1024,
+    CQT_BINS, PHASE_CORR_BANDS, REASSIGNED_SPEC_BINS, SCOPE_PCM_2048, STEREO_PCM_1024,
 };
 
 pub const AUDIO_TEX_WIDTH: u32 = 512;
-pub const AUDIO_TEX_HEIGHT: u32 = 9;
+pub const AUDIO_TEX_HEIGHT: u32 = 13;
 pub const AUDIO_TEX_TEXELS: usize = (AUDIO_TEX_WIDTH * AUDIO_TEX_HEIGHT) as usize;
 
 /// 16-byte-aligned global `@group(0) @binding(0)` uniform block automatically bound
@@ -104,8 +104,8 @@ fn pack_f16(v: f32) -> u16 {
     f16::from_f32(clamp_f16_finite(v)).to_bits()
 }
 
-/// CPU-side staging packer converting `AudioFrameSnapshot` into a `512 x 9` `Rgba16Float`
-/// texture (`[[u16; 4]; 4608]`) + `AudioUniformBlock` with zero heap allocations.
+/// CPU-side staging packer converting `AudioFrameSnapshot` into a `512 x 13` `Rgba16Float`
+/// texture (`[[u16; 4]; 6656]`) + `AudioUniformBlock` with zero heap allocations.
 pub struct AudioTexturePacker {
     pub texels: Box<[[u16; 4]; AUDIO_TEX_TEXELS]>,
     pub uniform: AudioUniformBlock,
@@ -365,7 +365,20 @@ impl AudioTexturePacker {
             pack_f16(snap.crest_factor_db),
             0,
         ];
-        for x in 4..16 {
+        // Row 8 texels [4..=5]: McLeod NSDF oscilloscope telemetry
+        self.texels[r8 + 4] = [
+            pack_f16(snap.scope_f0_hz * 0.001),
+            pack_f16(snap.scope_period_samples),
+            pack_f16(snap.scope_pitch_conf),
+            pack_f16(snap.scope_frac_trig),
+        ];
+        self.texels[r8 + 5] = [
+            pack_f16(if snap.scope_trig_locked { 1.0 } else { 0.0 }),
+            pack_f16(snap.scope_crest_l_db),
+            pack_f16(snap.scope_crest_r_db),
+            pack_f16(snap.scope_lr_delay_samples),
+        ];
+        for x in 6..16 {
             self.texels[r8 + x] = [0; 4];
         }
         for i in 0..sonora_core::LOUDNESS_DIST_BINS {
@@ -373,6 +386,20 @@ impl AudioTexturePacker {
         }
         for x in (16 + sonora_core::LOUDNESS_DIST_BINS)..w {
             self.texels[r8 + x] = [0; 4];
+        }
+
+        // Rows 9..=12: 2048 pitch-locked unblurred stereo PCM pairs [L, R, M, S]
+        let r9 = w * 9;
+        for i in 0..SCOPE_PCM_2048 {
+            let [rl, rr] = snap.scope_pcm_2048[i];
+            let l = fin0(rl).clamp(-4.0, 4.0);
+            let r = fin0(rr).clamp(-4.0, 4.0);
+            self.texels[r9 + i] = [
+                pack_f16(l),
+                pack_f16(r),
+                pack_f16(0.5 * (l + r)),
+                pack_f16(0.5 * (l - r)),
+            ];
         }
     }
 
@@ -640,6 +667,22 @@ fn sonora_loudness_clip_meta() -> vec4<f32> {
 
 fn sonora_loudness_dist64(bin: i32) -> f32 {
     return textureLoad(t_audio_data, vec2<i32>(16 + clamp(bin, 0, 63), 8), 0).x;
+}
+
+fn sonora_scope_pcm2048_lr(idx: i32) -> vec2<f32> {
+    let i = clamp(idx, 0, 2047);
+    let row = 9 + i32(u32(i) >> 9u);
+    let col = i & 511;
+    return textureLoad(t_audio_data, vec2<i32>(col, row), 0).rg;
+}
+
+fn sonora_scope_pitch_telemetry() -> vec4<f32> {
+    let t = textureLoad(t_audio_data, vec2<i32>(4, 8), 0);
+    return vec4<f32>(t.x * 1000.0, t.y, t.z, t.w);
+}
+
+fn sonora_scope_crest_delay_telemetry() -> vec4<f32> {
+    return textureLoad(t_audio_data, vec2<i32>(5, 8), 0);
 }
 "#;
 

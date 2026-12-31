@@ -7,6 +7,7 @@ pub mod io;
 pub mod loudness_metrology;
 pub mod multirate_iec61260;
 pub mod reverb;
+pub mod scope_trigger;
 pub mod spectral_reassignment;
 pub mod stereo_metrology;
 pub mod wav_ir;
@@ -32,6 +33,7 @@ pub use reverb::{
     synthesize_sony_es_true_stereo_ir, AcousticReverbKernel, EarlyReflectionNetwork,
     PartitionedIrBank, UniformPartitionedConvolver,
 };
+pub use scope_trigger::{ScopeTriggerEngine, SCOPE_RING_CAP};
 pub use spectral_reassignment::{ReassignedSpectralFrame, SpectralReassignmentAnalyzer};
 pub use stereo_metrology::{StereoMasteringMeter, StereoMetrologyFrame};
 pub use wav_ir::{TrueStereoIr, WavIrError, WavIrLoader};

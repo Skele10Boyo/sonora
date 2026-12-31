@@ -211,3 +211,13 @@ const PASS_E3_LOUDNESS_SHADERS: [(&str, &str); 2] = [
 fn pass_e3_loudness_wgsl_has_zero_reserved_word_bindings() {
     assert_no_reserved_word_bindings(&PASS_E3_LOUDNESS_SHADERS);
 }
+
+const PASS_E4_SCOPE_SHADERS: [(&str, &str); 2] = [
+    ("scope_compute.wgsl", include_str!("../shaders/scope_compute.wgsl")),
+    ("scope_view.wgsl", include_str!("../shaders/scope_view.wgsl")),
+];
+
+#[test]
+fn pass_e4_scope_wgsl_has_zero_reserved_word_bindings() {
+    assert_no_reserved_word_bindings(&PASS_E4_SCOPE_SHADERS);
+}

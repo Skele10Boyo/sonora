@@ -326,7 +326,8 @@ pub fn default_companion_preset_id(left_id: &str) -> &'static str {
         "car-sony-xr-c900" => "car-pioneer-p99rs",
         "car-alpine-cda9887" => "car-pioneer-p99rs",
         "car-kenwood-kdc" => "car-alpine-cda9887",
-        "vectorscope" => "spectrogram",
+        "vectorscope" => "phosphor-scope",
+        "phosphor-scope" => "vectorscope",
         "spectrogram" => "loudness-radar",
         "loudness-radar" => "spectrogram",
         _ => "hw-ta-n77",
@@ -706,7 +707,8 @@ mod tests {
             default_companion_preset_id("car-kenwood-kdc"),
             "car-alpine-cda9887"
         );
-        assert_eq!(default_companion_preset_id("vectorscope"), "spectrogram");
+        assert_eq!(default_companion_preset_id("vectorscope"), "phosphor-scope");
+        assert_eq!(default_companion_preset_id("phosphor-scope"), "vectorscope");
         assert_eq!(default_companion_preset_id("spectrogram"), "loudness-radar");
         assert_eq!(default_companion_preset_id("loudness-radar"), "spectrogram");
         assert_eq!(default_companion_preset_id("glacier"), "hw-ta-n77");

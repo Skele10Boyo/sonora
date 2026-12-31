@@ -85,7 +85,8 @@ pub use displays::{
     LoudnessController, LoudnessPipelines, LoudnessProvider,
     OelPioneerP99RsController, OelPioneerP99RsProvider, OelPioneerP99RsUniform,
     MasteringWave10Pipelines, MasteringWave10Runtime, MasteringWave10Uniform, RtaWave11Provider,
-    RtaWave12Provider, ScopesWave13Provider, ScopesWave14Provider, NdspWave15Provider,
+    RtaWave12Provider, ScopeController, ScopePipelines, ScopeProvider, ScopesWave13Provider,
+    ScopesWave14Provider, NdspWave15Provider,
     VfdKenwoodKdcController, VfdKenwoodKdcGeometry, VfdKenwoodKdcProvider, VfdKenwoodKdcUniform,
     VfdSe9Controller, VfdSe9Provider, VfdSe9Uniform,
     VfdSeq711Controller, VfdSeq711Provider, VfdSeq711Uniform,
@@ -385,5 +386,36 @@ mod tests {
         assert!((out[5] - 16.75).abs() < 0.05, "plr_lu={}", out[5]);
         assert!((out[6] - 42.0).abs() < 0.5, "isp_over_count={}", out[6]);
         assert!((out[7] - 0.875).abs() < 0.01, "dist_12={}", out[7]);
+    }
+
+    #[test]
+    fn headless_wgpu_group0_scope2048_and_pitch_telemetry_readback() {
+        let mut ctx = HeadlessRenderContext::new_headless()
+            .expect("expected headless Vulkan/Lavapipe wgpu adapter");
+        let mut snap = AudioFrameSnapshot::default();
+        snap.scope_pcm_2048[0] = [0.625, -0.25];
+        snap.scope_pcm_2048[1024] = [-0.5, 0.75];
+        snap.scope_pcm_2048[2047] = [-0.375, 0.125];
+        snap.scope_f0_hz = 440.0;
+        snap.scope_period_samples = 109.09;
+        snap.scope_pitch_conf = 0.98;
+        snap.scope_frac_trig = 0.375;
+        snap.scope_trig_locked = true;
+        snap.scope_crest_l_db = 3.01;
+        snap.scope_crest_r_db = 6.02;
+        snap.scope_lr_delay_samples = 12.0;
+
+        let out = ctx
+            .verify_group0_scope2048_sampling(&snap)
+            .expect("WGSL Group 0 scope2048 readback should succeed");
+        assert!(out.iter().all(|v| v.is_finite()), "non-finite scope2048 readback: {out:?}");
+        assert!((out[0] - 0.625).abs() < 0.002);
+        assert!((out[1] - 0.75).abs() < 0.002);
+        assert!((out[2] - (-0.375)).abs() < 0.002);
+        assert!((out[3] - 440.0).abs() < 1.0, "f0_hz={}", out[3]);
+        assert!((out[4] - 109.09).abs() < 0.25, "period={}", out[4]);
+        assert!((out[5] - 0.98).abs() < 0.01, "pitch_conf={}", out[5]);
+        assert_eq!(out[6], 1.0, "trig_locked={}", out[6]);
+        assert!((out[7] - 12.0).abs() < 0.05, "lr_delay={}", out[7]);
     }
 }

@@ -224,6 +224,39 @@ fn main() {{
         self.run_group0_readback(&wgsl)
     }
 
+    /// Verifies Rows 9..=12 triggered 2048-pair stereo PCM (`sonora_scope_pcm2048_lr`) and Row 8
+    /// texels `4..=5` scope pitch/crest/Haas telemetry helpers on the GPU.
+    /// Returns `[pcm0_l, pcm1024_r, pcm2047_l, f0_hz, period_samples, pitch_conf, locked, lr_delay]`.
+    pub fn verify_group0_scope2048_sampling(
+        &mut self,
+        snap: &AudioFrameSnapshot,
+    ) -> Result<[f32; 8], String> {
+        self.upload_snapshot(snap);
+        let wgsl = format!(
+            r#"{GROUP0_WGSL_HEADER}
+@group(1) @binding(0) var<storage, read_write> out_vals: array<f32, 8>;
+
+@compute @workgroup_size(1)
+fn main() {{
+    let p0 = sonora_scope_pcm2048_lr(0);
+    let p1024 = sonora_scope_pcm2048_lr(1024);
+    let p2047 = sonora_scope_pcm2048_lr(2047);
+    let pitch = sonora_scope_pitch_telemetry();
+    let crest_dt = sonora_scope_crest_delay_telemetry();
+    out_vals[0] = p0.x;
+    out_vals[1] = p1024.y;
+    out_vals[2] = p2047.x;
+    out_vals[3] = pitch.x;
+    out_vals[4] = pitch.y;
+    out_vals[5] = pitch.z;
+    out_vals[6] = crest_dt.x;
+    out_vals[7] = crest_dt.w;
+}}
+"#
+        );
+        self.run_group0_readback(&wgsl)
+    }
+
     fn run_group0_readback(&self, wgsl: &str) -> Result<[f32; 8], String> {
         let shader = self
             .device
