@@ -131,7 +131,7 @@ pub(crate) const PRESET_SPECTROGRAM: PresetMetadata = PresetMetadata {
 pub(crate) const PRESET_VECTORSCOPE: PresetMetadata = PresetMetadata {
         id: "vectorscope",
         title: "Hooded M/S Lissajous Vectorscope",
-        subtitle: "Dark-Nextel Glare-Hood Goniometer · 512x512 P31 Phosphor Cloud · 24-Band M/S RTA",
+        subtitle: "65,536-pt cubic-spline phosphor M/S goniometer · 64-spoke azimuth fan · 4-band phase correlometer",
         realm: VisualRealm::LabMastering,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::MasteringMsVectorscope,
@@ -149,7 +149,7 @@ pub(crate) const PRESET_VECTORSCOPE: PresetMetadata = PresetMetadata {
             far: 20.0,
         },
         bounds: DECK_BOUNDS,
-        params: METER_PARAMS,
+        params: VECTORSCOPE_PARAMS,
     };
 
 pub(crate) const PRESET_MULTIBAND_CORRELOMETER: PresetMetadata = PresetMetadata {

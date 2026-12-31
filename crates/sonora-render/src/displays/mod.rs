@@ -7,6 +7,10 @@ pub mod car_vfd_wave07;
 pub mod car_vfd_wave08;
 pub mod controller;
 pub mod flagship_wave16;
+pub mod goniometer_compute;
+pub mod goniometer_view;
+#[cfg(test)]
+mod goniometer_tests;
 pub mod led_klark_dn60;
 pub mod mastering_wave09;
 pub mod mastering_wave10;
@@ -57,6 +61,7 @@ pub use controller::{
 pub use flagship_wave16::{
     Wave16FlagshipController, Wave16FlagshipProvider, Wave16FlagshipUniform,
 };
+pub use goniometer_compute::{GoniometerController, GoniometerPipelines, GoniometerProvider};
 pub use mastering_wave09::{
     MasteringWave09Pipelines, MasteringWave09Runtime, MasteringWave09Uniform,
 };
@@ -714,7 +719,7 @@ mod tests {
         ("vfd_car_sony_cdx_m8800.wgsl", include_str!("../shaders/vfd_car_sony_cdx_m8800.wgsl")),
     ];
 
-    const COHORT_B_SHADERS: [(&str, &str); 23] = [
+    const COHORT_B_SHADERS: [(&str, &str); 22] = [
         ("oled_car_sony_xav9500es.wgsl", include_str!("../shaders/oled_car_sony_xav9500es.wgsl")),
         ("vfd_car_sony_xe8mk2.wgsl", include_str!("../shaders/vfd_car_sony_xe8mk2.wgsl")),
         ("vfd_car_sony_xplod_m630.wgsl", include_str!("../shaders/vfd_car_sony_xplod_m630.wgsl")),
@@ -735,7 +740,6 @@ mod tests {
         ("mastering_tonal_balance.wgsl", include_str!("../shaders/mastering_tonal_balance.wgsl")),
         ("mastering_loudness_radar.wgsl", include_str!("../shaders/mastering_loudness_radar.wgsl")),
         ("mastering_log_spectrogram.wgsl", include_str!("../shaders/mastering_log_spectrogram.wgsl")),
-        ("mastering_ms_vectorscope.wgsl", include_str!("../shaders/mastering_ms_vectorscope.wgsl")),
         ("mastering_multiband_correlometer.wgsl", include_str!("../shaders/mastering_multiband_correlometer.wgsl")),
         ("harmonic_euler_tonnetz.wgsl", include_str!("../shaders/harmonic_euler_tonnetz.wgsl")),
     ];
@@ -894,5 +898,15 @@ mod tests {
     #[test]
     fn pass8_alpine_cda9887_wgsl_has_zero_reserved_word_bindings() {
         assert_no_reserved_word_bindings(&PASS8_ALPINE_CDA9887_SHADERS);
+    }
+
+    const PASS_E1_GONIOMETER_SHADERS: [(&str, &str); 2] = [
+        ("goniometer_compute.wgsl", include_str!("../shaders/goniometer_compute.wgsl")),
+        ("goniometer_view.wgsl", include_str!("../shaders/goniometer_view.wgsl")),
+    ];
+
+    #[test]
+    fn pass_e1_goniometer_wgsl_has_zero_reserved_word_bindings() {
+        assert_no_reserved_word_bindings(&PASS_E1_GONIOMETER_SHADERS);
     }
 }

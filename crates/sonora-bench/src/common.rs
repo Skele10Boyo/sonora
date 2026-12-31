@@ -145,6 +145,20 @@ pub fn max_snapshot_silence_residue(snap: &AudioFrameSnapshot) -> f32 {
     m = m.max(snap.fast_transient.abs());
     m = m.max(snap.punch_groove.abs());
     m = m.max(snap.macro_envelope.abs());
+    m = m.max(snap.rms_l.abs());
+    m = m.max(snap.rms_r.abs());
+    m = m.max(snap.rms_mid.abs());
+    m = m.max(snap.rms_side.abs());
+    m = m.max(snap.peak_l.abs());
+    m = m.max(snap.peak_r.abs());
+    m = m.max(snap.peak_mid.abs());
+    m = m.max(snap.peak_side.abs());
+    for &v in snap.phase_corr_4.iter().chain(snap.azimuth_64.iter()) {
+        m = m.max(v.abs());
+    }
+    for &[l, r] in &snap.stereo_pcm_1024 {
+        m = m.max(l.abs()).max(r.abs());
+    }
     m
 }
 

@@ -203,6 +203,30 @@ pub trait DisplayController: Send {
         0
     }
 
+    /// Prepares a direct-to-HDR fullscreen view (e.g. `vectorscope` phosphor goniometer)
+    /// bypassing any intermediate `5120x1440` display texture. Returns signed VRAM delta.
+    fn prepare_direct_view(
+        &mut self,
+        _device: &wgpu::Device,
+        _queue: &wgpu::Queue,
+        _vp_w: u32,
+        _vp_h: u32,
+        _top_inset_px: f32,
+    ) -> i64 {
+        0
+    }
+
+    /// Draws directly into the bay's `Rgba16Float` HDR render target in a single `dc = 1, tris = 2`
+    /// fullscreen pass. Returns `true` if handled (skipping `Faceplate2dCompositor::draw`).
+    fn draw_direct_hdr(
+        &self,
+        _queue: &wgpu::Queue,
+        _encoder: &mut wgpu::CommandEncoder,
+        _target_hdr_view: &wgpu::TextureView,
+    ) -> bool {
+        false
+    }
+
     /// Read-only snapshot of live parameter values for diagnostics and automated bench audits.
     fn debug_param_summary(&self) -> Vec<(String, f32)> {
         Vec::new()
@@ -277,6 +301,26 @@ pub fn is_snapshot_silent(snap: &AudioFrameSnapshot) -> bool {
         }
     }
     for &v in &snap.waveform_512_r {
+        if v.abs() > 5.0e-4 {
+            return false;
+        }
+    }
+    if snap
+        .peak_l
+        .abs()
+        .max(snap.peak_r.abs())
+        .max(snap.rms_l.abs())
+        .max(snap.rms_r.abs())
+        > 5.0e-4
+    {
+        return false;
+    }
+    for &[l, r] in &snap.stereo_pcm_1024 {
+        if l.abs() > 5.0e-4 || r.abs() > 5.0e-4 {
+            return false;
+        }
+    }
+    for &v in &snap.azimuth_64 {
         if v.abs() > 5.0e-4 {
             return false;
         }

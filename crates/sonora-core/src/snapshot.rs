@@ -7,6 +7,9 @@ pub const CHROMA_BINS: usize = 12;
 pub const PHASE_CORR_BANDS: usize = 8;
 pub const AZIMUTH_BANDS: usize = 16;
 pub const PCM_RING_FRAMES: usize = 512;
+pub const STEREO_PCM_1024: usize = 1024;
+pub const PHASE_CORR_4_BANDS: usize = 4;
+pub const AZIMUTH_HIST_BINS: usize = 64;
 pub const ISO_31_BANDS: usize = 31;
 pub const NOW_PLAYING_CAP: usize = 64;
 pub const SILENCE_FLOOR_DB: f32 = -120.0;
@@ -59,6 +62,19 @@ pub struct AudioFrameSnapshot {
     // Sample-accurate unwindowed stereo PCM ring & rising-edge zero-crossing trigger index
     pub pcm_lr: [[f32; 2]; PCM_RING_FRAMES],
     pub trigger_offset: u32,
+
+    // 1024-pair unmixed stereo PCM window & mastering goniometer metrology
+    pub stereo_pcm_1024: [[f32; 2]; STEREO_PCM_1024],
+    pub phase_corr_4: [f32; PHASE_CORR_4_BANDS],
+    pub rms_l: f32,
+    pub rms_r: f32,
+    pub rms_mid: f32,
+    pub rms_side: f32,
+    pub peak_l: f32,
+    pub peak_r: f32,
+    pub peak_mid: f32,
+    pub peak_side: f32,
+    pub azimuth_64: [f32; AZIMUTH_HIST_BINS],
 
     // 84-bin Constant-Q Transform (C1 32.70 Hz .. B7 3951.07 Hz, 12 bins/oct)
     pub cqt_84: [f32; CQT_BINS],
@@ -143,6 +159,18 @@ impl Default for AudioFrameSnapshot {
 
             pcm_lr: [[0.0; 2]; PCM_RING_FRAMES],
             trigger_offset: 0,
+
+            stereo_pcm_1024: [[0.0; 2]; STEREO_PCM_1024],
+            phase_corr_4: [0.0; PHASE_CORR_4_BANDS],
+            rms_l: 0.0,
+            rms_r: 0.0,
+            rms_mid: 0.0,
+            rms_side: 0.0,
+            peak_l: 0.0,
+            peak_r: 0.0,
+            peak_mid: 0.0,
+            peak_side: 0.0,
+            azimuth_64: [0.0; AZIMUTH_HIST_BINS],
 
             cqt_84: [0.0; CQT_BINS],
             cqt_harmonic_84: [0.0; CQT_BINS],
@@ -248,6 +276,21 @@ impl AudioFrameSnapshot {
         }
         self.trigger_offset = self.trigger_offset.min((PCM_RING_FRAMES - 1) as u32);
 
+        for pair in &mut self.stereo_pcm_1024 {
+            pair[0] = fin0(pair[0]).clamp(-4.0, 4.0);
+            pair[1] = fin0(pair[1]).clamp(-4.0, 4.0);
+        }
+        sanitize_slice(&mut self.phase_corr_4, -1.0, 1.0);
+        self.rms_l = fin0(self.rms_l).clamp(0.0, 4.0);
+        self.rms_r = fin0(self.rms_r).clamp(0.0, 4.0);
+        self.rms_mid = fin0(self.rms_mid).clamp(0.0, 4.0);
+        self.rms_side = fin0(self.rms_side).clamp(0.0, 4.0);
+        self.peak_l = fin0(self.peak_l).clamp(0.0, 4.0);
+        self.peak_r = fin0(self.peak_r).clamp(0.0, 4.0);
+        self.peak_mid = fin0(self.peak_mid).clamp(0.0, 4.0);
+        self.peak_side = fin0(self.peak_side).clamp(0.0, 4.0);
+        sanitize_slice(&mut self.azimuth_64, 0.0, 1.0);
+
         sanitize_slice(&mut self.cqt_84, 0.0, 1.0);
         sanitize_slice(&mut self.cqt_harmonic_84, 0.0, 1.0);
         sanitize_slice(&mut self.cqt_percussive_84, 0.0, 1.0);
@@ -352,6 +395,8 @@ impl AudioFrameSnapshot {
             &self.azimuth_16,
             &self.side_ratio_16,
             &self.phase_corr_8,
+            &self.phase_corr_4,
+            &self.azimuth_64,
         ];
         if !slices.iter().all(|s| s.iter().all(|v| v.is_finite())) {
             return false;
@@ -359,7 +404,22 @@ impl AudioFrameSnapshot {
         if !self.pcm_lr.iter().all(|p| p[0].is_finite() && p[1].is_finite()) {
             return false;
         }
+        if !self
+            .stereo_pcm_1024
+            .iter()
+            .all(|p| p[0].is_finite() && p[1].is_finite())
+        {
+            return false;
+        }
         let scalars = [
+            self.rms_l,
+            self.rms_r,
+            self.rms_mid,
+            self.rms_side,
+            self.peak_l,
+            self.peak_r,
+            self.peak_mid,
+            self.peak_side,
             self.transient_punch,
             self.key_confidence,
             self.chord_confidence,

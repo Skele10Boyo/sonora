@@ -12,8 +12,6 @@ pub const W10_RADAR_W: u32 = 1280;
 pub const W10_RADAR_H: u32 = 512;
 pub const W10_SPEC_W: u32 = 1536;
 pub const W10_SPEC_H: u32 = 512;
-pub const W10_VEC_W: u32 = 1024;
-pub const W10_VEC_H: u32 = 1024;
 pub const W10_CORR_W: u32 = 1280;
 pub const W10_CORR_H: u32 = 512;
 pub const W10_TONN_W: u32 = 1280;
@@ -25,9 +23,6 @@ const RADAR_RTA_BANDS: usize = 32;
 const SPEC_WF_COLS: usize = 512;
 const SPEC_WF_BINS: usize = 256;
 const SPEC_RTA_BANDS: usize = 64;
-
-const VEC_PH_DIM: u32 = 512;
-const VEC_RTA_BANDS: usize = 24;
 
 const CORR_BANDS: usize = 8;
 const CORR_HIST_COLS: usize = 256;
@@ -115,19 +110,6 @@ fn bgl_tex_out(binding: u32) -> wgpu::BindGroupLayoutEntry {
     }
 }
 
-fn bgl_tex_read(binding: u32) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: wgpu::ShaderStages::COMPUTE,
-        ty: wgpu::BindingType::Texture {
-            sample_type: wgpu::TextureSampleType::Float { filterable: false },
-            view_dimension: wgpu::TextureViewDimension::D2,
-            multisampled: false,
-        },
-        count: None,
-    }
-}
-
 fn bgl_uniform(binding: u32) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
@@ -182,41 +164,13 @@ fn create_zero_storage(device: &wgpu::Device, label: &str, size_bytes: usize) ->
     })
 }
 
-fn clear_rgba16_texture(queue: &wgpu::Queue, tex: &wgpu::Texture, w: u32, h: u32) {
-    let zeros = vec![0_u8; (w * h * 8) as usize];
-    queue.write_texture(
-        wgpu::TexelCopyTextureInfo {
-            texture: tex,
-            mip_level: 0,
-            origin: wgpu::Origin3d::ZERO,
-            aspect: wgpu::TextureAspect::All,
-        },
-        &zeros,
-        wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(w * 8),
-            rows_per_image: Some(h),
-        },
-        wgpu::Extent3d {
-            width: w,
-            height: h,
-            depth_or_array_layers: 1,
-        },
-    );
-}
-
 pub struct MasteringWave10Pipelines {
     bgl_radar: wgpu::BindGroupLayout,
     bgl_spec: wgpu::BindGroupLayout,
-    bgl_vec: wgpu::BindGroupLayout,
     bgl_corr: wgpu::BindGroupLayout,
     bgl_tonn: wgpu::BindGroupLayout,
     pipe_radar: wgpu::ComputePipeline,
     pipe_spec: wgpu::ComputePipeline,
-    pipe_vec_decay: wgpu::ComputePipeline,
-    pipe_vec_splat: wgpu::ComputePipeline,
-    pipe_vec_commit: wgpu::ComputePipeline,
-    pipe_vec_render: wgpu::ComputePipeline,
     pipe_corr: wgpu::ComputePipeline,
     pipe_tonn: wgpu::ComputePipeline,
 }
@@ -232,18 +186,6 @@ impl MasteringWave10Pipelines {
             device,
             "sonora_w10_spec_bgl",
             &[bgl_tex_out(0), bgl_uniform(1), bgl_storage(2, true), bgl_storage(3, true)],
-        );
-        let bgl_vec = make_bgl(
-            device,
-            "sonora_w10_vec_bgl",
-            &[
-                bgl_tex_out(0),
-                bgl_uniform(1),
-                bgl_tex_read(2),
-                bgl_tex_out(3),
-                bgl_storage(4, false),
-                bgl_storage(5, true),
-            ],
         );
         let bgl_corr = make_bgl(
             device,
@@ -268,12 +210,6 @@ impl MasteringWave10Pipelines {
                 include_str!("../shaders/mastering_log_spectrogram.wgsl").into(),
             ),
         });
-        let sh_vec = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("w10_vec_wgsl"),
-            source: wgpu::ShaderSource::Wgsl(
-                include_str!("../shaders/mastering_ms_vectorscope.wgsl").into(),
-            ),
-        });
         let sh_corr = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("w10_corr_wgsl"),
             source: wgpu::ShaderSource::Wgsl(
@@ -290,15 +226,10 @@ impl MasteringWave10Pipelines {
         Self {
             pipe_radar: build_compute_pipe(device, audio_group0, &bgl_radar, &sh_radar, "main", "pipe_w10_radar"),
             pipe_spec: build_compute_pipe(device, audio_group0, &bgl_spec, &sh_spec, "main", "pipe_w10_spec"),
-            pipe_vec_decay: build_compute_pipe(device, audio_group0, &bgl_vec, &sh_vec, "vec_decay", "pipe_w10_vec_decay"),
-            pipe_vec_splat: build_compute_pipe(device, audio_group0, &bgl_vec, &sh_vec, "vec_splat", "pipe_w10_vec_splat"),
-            pipe_vec_commit: build_compute_pipe(device, audio_group0, &bgl_vec, &sh_vec, "vec_commit", "pipe_w10_vec_commit"),
-            pipe_vec_render: build_compute_pipe(device, audio_group0, &bgl_vec, &sh_vec, "main", "pipe_w10_vec_render"),
             pipe_corr: build_compute_pipe(device, audio_group0, &bgl_corr, &sh_corr, "main", "pipe_w10_corr"),
             pipe_tonn: build_compute_pipe(device, audio_group0, &bgl_tonn, &sh_tonn, "main", "pipe_w10_tonn"),
             bgl_radar,
             bgl_spec,
-            bgl_vec,
             bgl_corr,
             bgl_tonn,
         }
@@ -307,17 +238,16 @@ impl MasteringWave10Pipelines {
     pub fn create_runtime(
         &self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        _queue: &wgpu::Queue,
         kind: HardwareDisplayKind,
     ) -> MasteringWave10Runtime {
-        let (w, h, bgl, buf_a_sz, buf_b_sz, has_ping_pong) = match kind {
+        let (w, h, bgl, buf_a_sz, buf_b_sz) = match kind {
             HardwareDisplayKind::MasteringLoudnessRadar => (
                 W10_RADAR_W,
                 W10_RADAR_H,
                 &self.bgl_radar,
                 RADAR_SECTORS * 8,
                 RADAR_RTA_BANDS * 8,
-                false,
             ),
             HardwareDisplayKind::MasteringLogSpectrogram => (
                 W10_SPEC_W,
@@ -325,15 +255,6 @@ impl MasteringWave10Pipelines {
                 &self.bgl_spec,
                 SPEC_WF_COLS * SPEC_WF_BINS * 4,
                 SPEC_RTA_BANDS * 8,
-                false,
-            ),
-            HardwareDisplayKind::MasteringMsVectorscope => (
-                W10_VEC_W,
-                W10_VEC_H,
-                &self.bgl_vec,
-                (VEC_PH_DIM * VEC_PH_DIM * 4) as usize,
-                VEC_RTA_BANDS * 16,
-                true,
             ),
             HardwareDisplayKind::MasteringMultibandCorrelometer => (
                 W10_CORR_W,
@@ -341,7 +262,6 @@ impl MasteringWave10Pipelines {
                 &self.bgl_corr,
                 CORR_BANDS * 16,
                 CORR_HIST_COLS * CORR_BANDS * 4,
-                false,
             ),
             _ => (
                 W10_TONN_W,
@@ -349,7 +269,6 @@ impl MasteringWave10Pipelines {
                 &self.bgl_tonn,
                 12 * 8,
                 CQT_BINS * 8,
-                false,
             ),
         };
 
@@ -380,72 +299,18 @@ impl MasteringWave10Pipelines {
         let buf_a = create_zero_storage(device, "sonora_w10_storage_a", buf_a_sz);
         let buf_b = create_zero_storage(device, "sonora_w10_storage_b", buf_b_sz);
 
-        let mut vram_bytes = (w * h * 8) as u64 + uniform_size + buf_a_sz as u64 + buf_b_sz as u64;
+        let vram_bytes = (w * h * 8) as u64 + uniform_size + buf_a_sz as u64 + buf_b_sz as u64;
 
-        let (ph_tex_a, ph_tex_b, bg_a, bg_b) = if has_ping_pong {
-            let desc = wgpu::TextureDescriptor {
-                label: Some("sonora_w10_phosphor_pp"),
-                size: wgpu::Extent3d {
-                    width: VEC_PH_DIM,
-                    height: VEC_PH_DIM,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba16Float,
-                usage: wgpu::TextureUsages::STORAGE_BINDING
-                    | wgpu::TextureUsages::TEXTURE_BINDING
-                    | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
-            };
-            let ta = device.create_texture(&desc);
-            let tb = device.create_texture(&desc);
-            clear_rgba16_texture(queue, &ta, VEC_PH_DIM, VEC_PH_DIM);
-            clear_rgba16_texture(queue, &tb, VEC_PH_DIM, VEC_PH_DIM);
-            let va = ta.create_view(&wgpu::TextureViewDescriptor::default());
-            let vb = tb.create_view(&wgpu::TextureViewDescriptor::default());
-            vram_bytes += (VEC_PH_DIM * VEC_PH_DIM * 8 * 2) as u64;
-
-            let bga = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("sonora_w10_vec_bg_a"),
-                layout: bgl,
-                entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
-                    wgpu::BindGroupEntry { binding: 1, resource: uniform_buf.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&va) },
-                    wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&vb) },
-                    wgpu::BindGroupEntry { binding: 4, resource: buf_a.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 5, resource: buf_b.as_entire_binding() },
-                ],
-            });
-            let bgb = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("sonora_w10_vec_bg_b"),
-                layout: bgl,
-                entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
-                    wgpu::BindGroupEntry { binding: 1, resource: uniform_buf.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&vb) },
-                    wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&va) },
-                    wgpu::BindGroupEntry { binding: 4, resource: buf_a.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 5, resource: buf_b.as_entire_binding() },
-                ],
-            });
-            (Some(ta), Some(tb), bga, Some(bgb))
-        } else {
-            let bga = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("sonora_w10_bg"),
-                layout: bgl,
-                entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
-                    wgpu::BindGroupEntry { binding: 1, resource: uniform_buf.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 2, resource: buf_a.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 3, resource: buf_b.as_entire_binding() },
-                ],
-            });
-            (None, None, bga, None)
-        };
+        let bg_a = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("sonora_w10_bg"),
+            layout: bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
+                wgpu::BindGroupEntry { binding: 1, resource: uniform_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: buf_a.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: buf_b.as_entire_binding() },
+            ],
+        });
 
         MasteringWave10Runtime {
             kind,
@@ -454,10 +319,6 @@ impl MasteringWave10Pipelines {
             _tex: tex,
             view,
             bg_a,
-            bg_b,
-            ph_tex_a,
-            ph_tex_b,
-            ph_toggle: 0,
             uniform_buf,
             buf_a,
             buf_b,
@@ -482,13 +343,6 @@ impl MasteringWave10Pipelines {
             spec_wf: vec![0.0; SPEC_WF_COLS * SPEC_WF_BINS],
             spec_rta: [0.0; SPEC_RTA_BANDS],
             spec_rta_peak: [0.0; SPEC_RTA_BANDS],
-            // Vectorscope
-            scope_gain: 1.25,
-            scope_persist: 0.91,
-            ms_mid: [0.0; VEC_RTA_BANDS],
-            ms_side: [0.0; VEC_RTA_BANDS],
-            ms_mid_peak: [0.0; VEC_RTA_BANDS],
-            ms_side_peak: [0.0; VEC_RTA_BANDS],
             // Multiband Correlometer
             corr_seeded: false,
             corr_head: 0,
@@ -527,50 +381,19 @@ impl MasteringWave10Pipelines {
         let bgl = match rt.kind {
             HardwareDisplayKind::MasteringLoudnessRadar => &self.bgl_radar,
             HardwareDisplayKind::MasteringLogSpectrogram => &self.bgl_spec,
-            HardwareDisplayKind::MasteringMsVectorscope => &self.bgl_vec,
             HardwareDisplayKind::MasteringMultibandCorrelometer => &self.bgl_corr,
             _ => &self.bgl_tonn,
         };
-        if let (Some(ref ta), Some(ref tb)) = (&rt.ph_tex_a, &rt.ph_tex_b) {
-            let va = ta.create_view(&wgpu::TextureViewDescriptor::default());
-            let vb = tb.create_view(&wgpu::TextureViewDescriptor::default());
-            rt.bg_a = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("sonora_w10_vec_bg_a_native"),
-                layout: bgl,
-                entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
-                    wgpu::BindGroupEntry { binding: 1, resource: rt.uniform_buf.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&va) },
-                    wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&vb) },
-                    wgpu::BindGroupEntry { binding: 4, resource: rt.buf_a.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 5, resource: rt.buf_b.as_entire_binding() },
-                ],
-            });
-            rt.bg_b = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("sonora_w10_vec_bg_b_native"),
-                layout: bgl,
-                entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
-                    wgpu::BindGroupEntry { binding: 1, resource: rt.uniform_buf.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&vb) },
-                    wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&va) },
-                    wgpu::BindGroupEntry { binding: 4, resource: rt.buf_a.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 5, resource: rt.buf_b.as_entire_binding() },
-                ],
-            }));
-        } else {
-            rt.bg_a = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("sonora_w10_bg_native"),
-                layout: bgl,
-                entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
-                    wgpu::BindGroupEntry { binding: 1, resource: rt.uniform_buf.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 2, resource: rt.buf_a.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 3, resource: rt.buf_b.as_entire_binding() },
-                ],
-            });
-            rt.bg_b = None;
-        }
+        rt.bg_a = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("sonora_w10_bg_native"),
+            layout: bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
+                wgpu::BindGroupEntry { binding: 1, resource: rt.uniform_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: rt.buf_a.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: rt.buf_b.as_entire_binding() },
+            ],
+        });
         rt._tex = tex;
         rt.view = view;
         rt.width = w;
@@ -592,61 +415,20 @@ impl MasteringWave10Pipelines {
         let u = rt.step_and_upload(queue, snap, dt_sec);
         queue.write_buffer(&rt.uniform_buf, 0, bytemuck::bytes_of(&u));
 
-        match rt.kind {
-            HardwareDisplayKind::MasteringMsVectorscope => {
-                // Separate ping-pong pass steps ensure fresh Rgba16Float phosphor read on Pass 4
-                let cur_bg = if rt.ph_toggle == 0 {
-                    &rt.bg_a
-                } else {
-                    rt.bg_b.as_ref().unwrap_or(&rt.bg_a)
-                };
-                {
-                    let mut p = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                        label: Some("w10_vec_accum_pass"),
-                        timestamp_writes: None,
-                    });
-                    p.set_bind_group(0, &audio_group0.bind_group, &[]);
-                    p.set_bind_group(1, cur_bg, &[]);
-                    p.set_pipeline(&self.pipe_vec_decay);
-                    p.dispatch_workgroups(VEC_PH_DIM.div_ceil(16), VEC_PH_DIM.div_ceil(16), 1);
-                    p.set_pipeline(&self.pipe_vec_splat);
-                    p.dispatch_workgroups(512u32.div_ceil(64), 1, 1);
-                    p.set_pipeline(&self.pipe_vec_commit);
-                    p.dispatch_workgroups(VEC_PH_DIM.div_ceil(16), VEC_PH_DIM.div_ceil(16), 1);
-                }
-                // Flip ping-pong so main() samples the texture written by vec_commit immediately
-                rt.ph_toggle ^= 1;
-                let render_bg = if rt.ph_toggle == 0 {
-                    &rt.bg_a
-                } else {
-                    rt.bg_b.as_ref().unwrap_or(&rt.bg_a)
-                };
-                let mut p2 = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("w10_vec_render_pass"),
-                    timestamp_writes: None,
-                });
-                p2.set_bind_group(0, &audio_group0.bind_group, &[]);
-                p2.set_bind_group(1, render_bg, &[]);
-                p2.set_pipeline(&self.pipe_vec_render);
-                p2.dispatch_workgroups(rt.width.div_ceil(16), rt.height.div_ceil(16), 1);
-            }
-            _ => {
-                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("sonora_w10_compute_pass"),
-                    timestamp_writes: None,
-                });
-                pass.set_bind_group(0, &audio_group0.bind_group, &[]);
-                pass.set_bind_group(1, &rt.bg_a, &[]);
-                let pipe = match rt.kind {
-                    HardwareDisplayKind::MasteringLoudnessRadar => &self.pipe_radar,
-                    HardwareDisplayKind::MasteringLogSpectrogram => &self.pipe_spec,
-                    HardwareDisplayKind::MasteringMultibandCorrelometer => &self.pipe_corr,
-                    _ => &self.pipe_tonn,
-                };
-                pass.set_pipeline(pipe);
-                pass.dispatch_workgroups(rt.width.div_ceil(16), rt.height.div_ceil(16), 1);
-            }
-        }
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("sonora_w10_compute_pass"),
+            timestamp_writes: None,
+        });
+        pass.set_bind_group(0, &audio_group0.bind_group, &[]);
+        pass.set_bind_group(1, &rt.bg_a, &[]);
+        let pipe = match rt.kind {
+            HardwareDisplayKind::MasteringLoudnessRadar => &self.pipe_radar,
+            HardwareDisplayKind::MasteringLogSpectrogram => &self.pipe_spec,
+            HardwareDisplayKind::MasteringMultibandCorrelometer => &self.pipe_corr,
+            _ => &self.pipe_tonn,
+        };
+        pass.set_pipeline(pipe);
+        pass.dispatch_workgroups(rt.width.div_ceil(16), rt.height.div_ceil(16), 1);
     }
 }
 
@@ -657,10 +439,6 @@ pub struct MasteringWave10Runtime {
     _tex: wgpu::Texture,
     pub view: wgpu::TextureView,
     bg_a: wgpu::BindGroup,
-    bg_b: Option<wgpu::BindGroup>,
-    ph_tex_a: Option<wgpu::Texture>,
-    ph_tex_b: Option<wgpu::Texture>,
-    ph_toggle: usize,
     uniform_buf: wgpu::Buffer,
     buf_a: wgpu::Buffer,
     buf_b: wgpu::Buffer,
@@ -684,13 +462,6 @@ pub struct MasteringWave10Runtime {
     spec_wf: Vec<f32>,
     spec_rta: [f32; SPEC_RTA_BANDS],
     spec_rta_peak: [f32; SPEC_RTA_BANDS],
-    // Vectorscope
-    scope_gain: f32,
-    scope_persist: f32,
-    ms_mid: [f32; VEC_RTA_BANDS],
-    ms_side: [f32; VEC_RTA_BANDS],
-    ms_mid_peak: [f32; VEC_RTA_BANDS],
-    ms_side_peak: [f32; VEC_RTA_BANDS],
     // Correlometer
     corr_seeded: bool,
     corr_head: usize,
@@ -740,7 +511,6 @@ impl MasteringWave10Runtime {
         let color = match self.kind {
             HardwareDisplayKind::MasteringLoudnessRadar => [0.20, 0.88, 0.98],
             HardwareDisplayKind::MasteringLogSpectrogram => [0.98, 0.44, 0.22],
-            HardwareDisplayKind::MasteringMsVectorscope => [0.16, 0.96, 0.62],
             HardwareDisplayKind::MasteringMultibandCorrelometer => [0.22, 0.90, 0.84],
             _ => [0.30, 0.72, 1.00],
         };
@@ -753,16 +523,11 @@ impl MasteringWave10Runtime {
     pub fn set_master_volume_norm(&mut self, norm: f32) {
         self.master_volume_norm = fin0(norm).clamp(0.0, 1.0);
         self.spec_floor_db = -100.0 + self.master_volume_norm * 40.0;
-        self.scope_gain = 0.75 + self.master_volume_norm * 1.65;
         self.tonnetz_sens = 0.75 + self.master_volume_norm * 1.35;
     }
 
     pub fn spec_freq_zoom(&self) -> f32 {
         self.spec_freq_zoom
-    }
-
-    pub fn scope_persist(&self) -> f32 {
-        self.scope_persist
     }
 
     pub fn tonnetz_decay(&self) -> f32 {
@@ -780,10 +545,6 @@ impl MasteringWave10Runtime {
         self.spec_wf.fill(0.0);
         self.spec_rta = [0.0; SPEC_RTA_BANDS];
         self.spec_rta_peak = [0.0; SPEC_RTA_BANDS];
-        self.ms_mid = [0.0; VEC_RTA_BANDS];
-        self.ms_side = [0.0; VEC_RTA_BANDS];
-        self.ms_mid_peak = [0.0; VEC_RTA_BANDS];
-        self.ms_side_peak = [0.0; VEC_RTA_BANDS];
         self.corr_seeded = false;
         self.corr_head = 0;
         self.corr_amp = [0.0; CORR_BANDS];
@@ -796,7 +557,6 @@ impl MasteringWave10Runtime {
         let (a_sz, b_sz) = match self.kind {
             HardwareDisplayKind::MasteringLoudnessRadar => (RADAR_SECTORS * 8, RADAR_RTA_BANDS * 8),
             HardwareDisplayKind::MasteringLogSpectrogram => (SPEC_WF_COLS * SPEC_WF_BINS * 4, SPEC_RTA_BANDS * 8),
-            HardwareDisplayKind::MasteringMsVectorscope => ((VEC_PH_DIM * VEC_PH_DIM * 4) as usize, VEC_RTA_BANDS * 16),
             HardwareDisplayKind::MasteringMultibandCorrelometer => (CORR_BANDS * 16, CORR_HIST_COLS * CORR_BANDS * 4),
             _ => (12 * 8, CQT_BINS * 8),
         };
@@ -804,10 +564,6 @@ impl MasteringWave10Runtime {
         let zeros_b = vec![0_u8; b_sz];
         queue.write_buffer(&self.buf_a, 0, &zeros_a);
         queue.write_buffer(&self.buf_b, 0, &zeros_b);
-        if let (Some(ref ta), Some(ref tb)) = (&self.ph_tex_a, &self.ph_tex_b) {
-            clear_rgba16_texture(queue, ta, VEC_PH_DIM, VEC_PH_DIM);
-            clear_rgba16_texture(queue, tb, VEC_PH_DIM, VEC_PH_DIM);
-        }
     }
 
     pub fn sync_dsp_state(&mut self, state: &DspChainState) {
@@ -817,10 +573,8 @@ impl MasteringWave10Runtime {
 
         let g1 = fin0(state.parametric_eq_l[1].gain_db).clamp(-12.0, 12.0);
         let g2 = fin0(state.parametric_eq_l[2].gain_db).clamp(-12.0, 12.0);
-        let g3 = fin0(state.parametric_eq_l[3].gain_db).clamp(-12.0, 12.0);
 
         self.spec_freq_zoom = (1.0 + g2 / 24.0).clamp(0.60, 1.75);
-        self.scope_persist = (0.91 + (g3 / 12.0) * 0.05).clamp(0.78, 0.96);
         self.tonnetz_decay = (0.78 + (g1 / 12.0) * 0.14).clamp(0.55, 0.94);
 
         for b in 0..CORR_BANDS {
@@ -851,10 +605,6 @@ impl MasteringWave10Runtime {
             crate::displays::controller::damp_slice_f32(&mut self.spec_wf, damp);
             crate::displays::controller::damp_slice_f32(&mut self.spec_rta, damp);
             crate::displays::controller::damp_slice_f32(&mut self.spec_rta_peak, damp);
-            crate::displays::controller::damp_slice_f32(&mut self.ms_mid, damp);
-            crate::displays::controller::damp_slice_f32(&mut self.ms_side, damp);
-            crate::displays::controller::damp_slice_f32(&mut self.ms_mid_peak, damp);
-            crate::displays::controller::damp_slice_f32(&mut self.ms_side_peak, damp);
             crate::displays::controller::damp_slice_f32(&mut self.corr_amp, damp);
             crate::displays::controller::damp_slice_f32(&mut self.corr_peak, damp);
             crate::displays::controller::damp_slice_f32(&mut self.corr_hist, damp);
@@ -1016,59 +766,6 @@ impl MasteringWave10Runtime {
                     label_a: pack_ascii8(&format!("{:5.0}Hz", sanitize_signed_zero_eps(peak_hz, 0.5))),
                     label_b: pack_ascii8(&format!("{:4.0}dB", sanitize_signed_zero_eps(self.spec_floor_db, 0.5))),
                     label_c: pack_ascii8(pal_name),
-                    label_d: [0; 4],
-                    tuning: [self.tuning[0], self.tuning[1], self.tuning[2], 0.0],
-                }
-            }
-            HardwareDisplayKind::MasteringMsVectorscope => {
-                let mut ms_packed = [[0.0_f32; 4]; VEC_RTA_BANDS];
-                for b in 0..VEC_RTA_BANDS {
-                    let i0 = (b * 64) / VEC_RTA_BANDS;
-                    let i1 = (((b + 1) * 64) / VEC_RTA_BANDS).max(i0 + 1).min(64);
-                    let mut m_max = 0.0_f32;
-                    let mut s_max = 0.0_f32;
-                    for i in i0..i1 {
-                        m_max = m_max.max(fin0(snap.bands_64_mid[i]));
-                        s_max = s_max.max(fin0(snap.bands_64_side[i]));
-                    }
-                    let tg = tilt_gain(b as f32 / (VEC_RTA_BANDS - 1) as f32);
-                    self.ms_mid[b] = self.ms_mid[b] * 0.45 + (m_max * tg).clamp(0.0, 1.0) * 0.55;
-                    self.ms_side[b] = self.ms_side[b] * 0.45 + (s_max * 1.35 * tg).clamp(0.0, 1.0) * 0.55;
-                    self.ms_mid_peak[b] = self.ms_mid[b].max(self.ms_mid_peak[b] - 0.30 * dt);
-                    self.ms_side_peak[b] = self.ms_side[b].max(self.ms_side_peak[b] - 0.30 * dt);
-                    ms_packed[b] = [
-                        self.ms_mid[b],
-                        self.ms_side[b],
-                        self.ms_mid_peak[b],
-                        self.ms_side_peak[b],
-                    ];
-                }
-                queue.write_buffer(&self.buf_b, 0, bytemuck::cast_slice(&ms_packed));
-
-                let mut corr_sum = 0.0_f32;
-                for &c in &snap.phase_corr_8 {
-                    corr_sum += fin0(c).clamp(-1.0, 1.0);
-                }
-                let avg_corr = (corr_sum / 8.0).clamp(-1.0, 1.0);
-
-                MasteringWave10Uniform {
-                    params_a: [
-                        fin0(self.scope_gain),
-                        if self.silence_sec > 0.45 { 0.0 } else if self.silence_sec > 0.10 { fin0(self.scope_persist).min(0.68) } else { fin0(self.scope_persist) },
-                        if self.dbfb_active { 1.0 } else { 0.0 },
-                        if self.surround_active { 1.0 } else { 0.0 },
-                    ],
-                    params_b: [
-                        fin0(self.anim_time_sec),
-                        avg_corr,
-                        fin0(snap.momentary_lufs).clamp(-70.0, 9.0),
-                        if self.dsp_bypass { 1.0 } else { 0.0 },
-                    ],
-                    aux_a: [fin0(snap.haas_azimuth_rad), fin0(snap.side_ratio_16[4]), fin0(snap.fast_transient), 0.0],
-                    aux_b: [0.0; 4],
-                    label_a: pack_ascii8(&format!("{:+4.2}", sanitize_signed_zero_eps(avg_corr, 0.005))),
-                    label_b: pack_ascii8(if self.dbfb_active { "XY MODE" } else { "M/S P31" }),
-                    label_c: pack_ascii8(&format!("D:{:4.2}", sanitize_signed_zero_eps(self.scope_persist, 0.005))),
                     label_d: [0; 4],
                     tuning: [self.tuning[0], self.tuning[1], self.tuning[2], 0.0],
                 }
@@ -1262,12 +959,10 @@ mod tests {
         rt.set_master_volume_norm(0.85);
 
         assert!(rt.spec_freq_zoom() > 1.35);
-        assert!(rt.scope_persist() < 0.88);
         assert!(rt.tonnetz_decay() > 0.85);
         assert!(rt.corr_trims[0] > 0.85);
         assert!(rt.corr_trims[7] < 0.15);
         assert!(rt.spec_floor_db > -70.0);
-        assert!(rt.scope_gain > 2.0);
         assert!(rt.tonnetz_sens > 1.8);
     }
 
@@ -1292,7 +987,6 @@ mod tests {
         for kind in [
             HardwareDisplayKind::MasteringLoudnessRadar,
             HardwareDisplayKind::MasteringLogSpectrogram,
-            HardwareDisplayKind::MasteringMsVectorscope,
             HardwareDisplayKind::MasteringMultibandCorrelometer,
             HardwareDisplayKind::HarmonicEulerTonnetz,
         ] {

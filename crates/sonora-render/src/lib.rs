@@ -77,7 +77,8 @@ pub use displays::{
     CarVfdWave06Pipelines, CarVfdWave06Runtime, CarVfdWave07Pipelines, CarVfdWave07Runtime,
     CarVfdWave08Pipelines, CarVfdWave08Runtime, CarWave03VfdUniform, CarWave05VfdUniform,
     CarWave06VfdUniform, CarWave07VfdUniform, CarWave08VfdUniform, DiegeticBounceLight,
-    DisplayController, DisplayControllerRegistry, DisplayProvider, HardwareDisplayCompute,
+    DisplayController, DisplayControllerRegistry, DisplayProvider, GoniometerController,
+    GoniometerProvider, HardwareDisplayCompute,
     KenwoodKdcVfdDisplay, LedKlarkDn60Controller, LedKlarkDn60Provider, LedKlarkDn60Uniform,
     OelPioneerP99RsController, OelPioneerP99RsProvider, OelPioneerP99RsUniform,
     MasteringWave10Pipelines, MasteringWave10Runtime, MasteringWave10Uniform, RtaWave11Provider,
@@ -289,5 +290,33 @@ mod tests {
         assert!((out[4] - 0.625).abs() < 0.002);
         assert_eq!(out[5] as u32, 512);
         assert!(out[6] > 0.0 && out[7] > 0.0);
+    }
+
+    #[test]
+    fn headless_wgpu_group0_stereo1024_and_telemetry_readback() {
+        let mut ctx = HeadlessRenderContext::new_headless()
+            .expect("expected headless Vulkan/Lavapipe wgpu adapter");
+        let mut snap = AudioFrameSnapshot::default();
+        snap.stereo_pcm_1024[0] = [0.625, -0.5];
+        snap.stereo_pcm_1024[512] = [-0.25, 0.75];
+        snap.stereo_pcm_1024[1023] = [-0.375, 0.125];
+        snap.phase_corr_4 = [0.5, 0.92, -0.35, 0.1];
+        snap.rms_mid = 0.44;
+        snap.peak_side = 0.81;
+        snap.azimuth_64[10] = 0.33;
+        snap.azimuth_64[63] = 0.77;
+
+        let out = ctx
+            .verify_group0_stereo1024_sampling(&snap)
+            .expect("WGSL Group 0 stereo 1024 readback should succeed");
+        assert!(out.iter().all(|v| v.is_finite()), "non-finite stereo1024 readback: {out:?}");
+        assert!((out[0] - 0.625).abs() < 0.002);
+        assert!((out[1] - 0.75).abs() < 0.002);
+        assert!((out[2] - (-0.375)).abs() < 0.002);
+        assert!((out[3] - 0.92).abs() < 0.002);
+        assert!((out[4] - 0.44).abs() < 0.002);
+        assert!((out[5] - 0.81).abs() < 0.002);
+        assert!((out[6] - 0.33).abs() < 0.002);
+        assert!((out[7] - 0.77).abs() < 0.002);
     }
 }

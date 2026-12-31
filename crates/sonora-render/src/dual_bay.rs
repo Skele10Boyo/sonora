@@ -689,4 +689,48 @@ mod tests {
         assert_eq!(tel_after.resident_vram_bytes, single_vram);
         assert_eq!(renderer.vram.total_bytes(), single_vram);
     }
+
+    #[test]
+    fn dual_bay_ta_e2000_and_vectorscope_5k_zero_vram_leak() {
+        let mut renderer =
+            SonoraRenderer::new_headless(wgpu::TextureFormat::Rgba8UnormSrgb, None)
+                .expect("headless renderer");
+        let e2000 = find_preset_by_id("hw-ta-e2000").expect("hw-ta-e2000");
+        let vec_p = find_preset_by_id("vectorscope").expect("vectorscope");
+        let cam = TripodOrbitCamera::new(e2000.tripod, e2000.bounds);
+        let snap = AudioFrameSnapshot::default();
+        let tex = renderer.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dual_bay_vec_test_out"),
+            size: wgpu::Extent3d { width: 5120, height: 1440, depth_or_array_layers: 1 },
+            mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[], texture_binding_view_dimension: None,
+        });
+        let out_view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+        renderer.presentation_mode = PresentationMode::FrontFaceplate2D;
+        renderer.load_preset(e2000).expect("load e2000");
+        let tel_single = renderer.render_to_view(&out_view, 5120, 1440, &cam, &snap, |_, _, _, _, _, _| {});
+        let single_vram = tel_single.resident_vram_bytes;
+        assert!(single_vram <= MAX_RESIDENT_VRAM_BYTES);
+
+        renderer.set_dual_bay_enabled(true);
+        renderer.set_right_presentation_mode(PresentationMode::BareSpectrum);
+        renderer.load_right_preset(vec_p).expect("load vectorscope right");
+        let tel_dual = renderer.render_to_view(&out_view, 5120, 1440, &cam, &snap, |_, _, _, _, _, _| {});
+        assert!(
+            tel_dual.resident_vram_bytes <= MAX_RESIDENT_VRAM_BYTES,
+            "Dual-Bay vectorscope 5K VRAM {} exceeded budget {}",
+            tel_dual.resident_vram_bytes,
+            MAX_RESIDENT_VRAM_BYTES
+        );
+        assert_eq!(tel_dual.draw_calls, 3);
+        assert_eq!(tel_dual.triangles, 6);
+
+        renderer.set_dual_bay_enabled(false);
+        let tel_after = renderer.render_to_view(&out_view, 5120, 1440, &cam, &snap, |_, _, _, _, _, _| {});
+        assert_eq!(tel_after.resident_vram_bytes, single_vram);
+        assert_eq!(renderer.vram.total_bytes(), single_vram);
+    }
 }

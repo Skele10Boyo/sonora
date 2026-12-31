@@ -242,7 +242,6 @@ impl HardwareDisplayKind {
             self,
             Self::MasteringLoudnessRadar
                 | Self::MasteringLogSpectrogram
-                | Self::MasteringMsVectorscope
                 | Self::MasteringMultibandCorrelometer
                 | Self::HarmonicEulerTonnetz
         )

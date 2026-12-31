@@ -32,8 +32,9 @@ pub use preset::{
 };
 pub use snapshot::{
     format_artist_title_hardware, sanitize_hardware_track_label, AudioFrameSnapshot, ChordQuality,
-    NowPlayingSlot, AZIMUTH_BANDS, CHROMA_BINS, CQT_BINS, ISO_31_BANDS, ISO_31_CENTERS_HZ,
-    NOW_PLAYING_CAP, PCM_RING_FRAMES, PHASE_CORR_BANDS, SILENCE_FLOOR_DB,
+    NowPlayingSlot, AZIMUTH_BANDS, AZIMUTH_HIST_BINS, CHROMA_BINS, CQT_BINS, ISO_31_BANDS,
+    ISO_31_CENTERS_HZ, NOW_PLAYING_CAP, PCM_RING_FRAMES, PHASE_CORR_4_BANDS, PHASE_CORR_BANDS,
+    SILENCE_FLOOR_DB, STEREO_PCM_1024,
 };
 pub use state::{
     default_parametric_eq_5, BiquadFilterType, DspChainState, EqChannel, GlobalCommand,

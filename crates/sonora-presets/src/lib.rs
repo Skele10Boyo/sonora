@@ -325,6 +325,7 @@ pub fn default_companion_preset_id(left_id: &str) -> &'static str {
         "car-sony-xr-c900" => "car-pioneer-p99rs",
         "car-alpine-cda9887" => "car-pioneer-p99rs",
         "car-kenwood-kdc" => "car-alpine-cda9887",
+        "vectorscope" => "spectrogram",
         _ => "hw-ta-n77",
     }
 }
@@ -702,6 +703,7 @@ mod tests {
             default_companion_preset_id("car-kenwood-kdc"),
             "car-alpine-cda9887"
         );
+        assert_eq!(default_companion_preset_id("vectorscope"), "spectrogram");
         assert_eq!(default_companion_preset_id("glacier"), "hw-ta-n77");
         for p in PRESET_CATALOG {
             let comp = default_companion_preset_id(p.id);

@@ -1,12 +1,12 @@
 use bytemuck::{Pod, Zeroable};
 use half::f16;
 use sonora_core::{
-    clamp_f16_finite, fin0, AudioFrameSnapshot, AZIMUTH_BANDS, CHROMA_BINS, CQT_BINS,
-    PHASE_CORR_BANDS,
+    clamp_f16_finite, fin0, AudioFrameSnapshot, AZIMUTH_BANDS, AZIMUTH_HIST_BINS, CHROMA_BINS,
+    CQT_BINS, PHASE_CORR_BANDS, STEREO_PCM_1024,
 };
 
 pub const AUDIO_TEX_WIDTH: u32 = 512;
-pub const AUDIO_TEX_HEIGHT: u32 = 5;
+pub const AUDIO_TEX_HEIGHT: u32 = 7;
 pub const AUDIO_TEX_TEXELS: usize = (AUDIO_TEX_WIDTH * AUDIO_TEX_HEIGHT) as usize;
 
 /// 16-byte-aligned global `@group(0) @binding(0)` uniform block automatically bound
@@ -104,8 +104,8 @@ fn pack_f16(v: f32) -> u16 {
     f16::from_f32(clamp_f16_finite(v)).to_bits()
 }
 
-/// CPU-side staging packer converting `AudioFrameSnapshot` into a `512 x 4` `Rgba16Float`
-/// texture (`[[u16; 4]; 2048]`) + `AudioUniformBlock` with zero heap allocations.
+/// CPU-side staging packer converting `AudioFrameSnapshot` into a `512 x 7` `Rgba16Float`
+/// texture (`[[u16; 4]; 3584]`) + `AudioUniformBlock` with zero heap allocations.
 pub struct AudioTexturePacker {
     pub texels: Box<[[u16; 4]; AUDIO_TEX_TEXELS]>,
     pub uniform: AudioUniformBlock,
@@ -256,6 +256,67 @@ impl AudioTexturePacker {
                 pack_f16(snap.iso31_r[i]),
                 pack_f16(snap.harmonic_energy_31[i]),
                 pack_f16(snap.percussive_energy_31[i]),
+            ];
+        }
+        // Row 1 [328..330]: 4-band phase correlation, stereo RMS [L,R,M,S], stereo Peak [L,R,M,S]
+        self.texels[r1 + 328] = [
+            pack_f16(snap.phase_corr_4[0]),
+            pack_f16(snap.phase_corr_4[1]),
+            pack_f16(snap.phase_corr_4[2]),
+            pack_f16(snap.phase_corr_4[3]),
+        ];
+        self.texels[r1 + 329] = [
+            pack_f16(snap.rms_l),
+            pack_f16(snap.rms_r),
+            pack_f16(snap.rms_mid),
+            pack_f16(snap.rms_side),
+        ];
+        self.texels[r1 + 330] = [
+            pack_f16(snap.peak_l),
+            pack_f16(snap.peak_r),
+            pack_f16(snap.peak_mid),
+            pack_f16(snap.peak_side),
+        ];
+        // Row 1 [332..348]: 64-bin 180-degree stereo azimuth histogram (4 bins per texel)
+        for g in 0..(AZIMUTH_HIST_BINS / 4) {
+            let b = g * 4;
+            self.texels[r1 + 332 + g] = [
+                pack_f16(snap.azimuth_64[b]),
+                pack_f16(snap.azimuth_64[b + 1]),
+                pack_f16(snap.azimuth_64[b + 2]),
+                pack_f16(snap.azimuth_64[b + 3]),
+            ];
+        }
+
+        // Rows 5..=6: 1024 contiguous unmixed stereo PCM pairs [L, R, M, S]
+        let has_stereo_1024 = snap
+            .stereo_pcm_1024
+            .iter()
+            .any(|p| fin0(p[0]).abs() > 0.0 || fin0(p[1]).abs() > 0.0);
+        let has_pcm512 = !has_stereo_1024
+            && snap
+                .pcm_lr
+                .iter()
+                .any(|p| fin0(p[0]).abs() > 0.0 || fin0(p[1]).abs() > 0.0);
+        let half = STEREO_PCM_1024 / 2;
+        let r5 = w * 5;
+        let r6 = w * 6;
+        for i in 0..STEREO_PCM_1024 {
+            let [raw_l, raw_r] = if has_stereo_1024 {
+                snap.stereo_pcm_1024[i]
+            } else if has_pcm512 {
+                snap.pcm_lr[i & 511]
+            } else {
+                [0.0, 0.0]
+            };
+            let l = fin0(raw_l).clamp(-4.0, 4.0);
+            let r = fin0(raw_r).clamp(-4.0, 4.0);
+            let idx = if i < half { r5 + i } else { r6 + (i - half) };
+            self.texels[idx] = [
+                pack_f16(l),
+                pack_f16(r),
+                pack_f16(0.5 * (l + r)),
+                pack_f16(0.5 * (r - l)),
             ];
         }
     }
@@ -459,6 +520,43 @@ fn sonora_iso31_lrhp(band: i32) -> vec4<f32> {
 fn sonora_transient_punch() -> f32 {
     return textureLoad(t_audio_data, vec2<i32>(293, 1), 0).r;
 }
+
+fn sonora_pcm1024_lr(idx: i32) -> vec2<f32> {
+    let i = clamp(idx, 0, 1023);
+    let row = select(5, 6, i >= 512);
+    let col = i - row_offset_pcm1024(row);
+    return textureLoad(t_audio_data, vec2<i32>(col, row), 0).rg;
+}
+
+fn row_offset_pcm1024(row: i32) -> i32 {
+    return select(0, 512, row == 6);
+}
+
+fn sonora_phase_corr4() -> vec4<f32> {
+    return textureLoad(t_audio_data, vec2<i32>(328, 1), 0);
+}
+
+fn sonora_stereo_rms_lrms() -> vec4<f32> {
+    return textureLoad(t_audio_data, vec2<i32>(329, 1), 0);
+}
+
+fn sonora_stereo_peak_lrms() -> vec4<f32> {
+    return textureLoad(t_audio_data, vec2<i32>(330, 1), 0);
+}
+
+fn sonora_azimuth64(bin: i32) -> f32 {
+    let b = clamp(bin, 0, 63);
+    let texel = textureLoad(t_audio_data, vec2<i32>(332 + i32(u32(b) >> 2u), 1), 0);
+    let lane = u32(b) & 3u;
+    if (lane == 0u) {
+        return texel.x;
+    } else if (lane == 1u) {
+        return texel.y;
+    } else if (lane == 2u) {
+        return texel.z;
+    }
+    return texel.w;
+}
 "#;
 
 /// Headless `wgpu` rendering context executing on Vulkan (Lavapipe) or any available adapter
@@ -580,6 +678,40 @@ fn main() {{
     out_vals[5] = pcm_meta.y;
     out_vals[6] = pcm_meta.z;
     out_vals[7] = pcm_meta.w;
+}}
+"#
+        );
+        self.run_group0_readback(&wgsl)
+    }
+
+    /// Verifies Rows 5..=6 unmixed 1024-pair stereo PCM (`sonora_pcm1024_lr`) and Row 1
+    /// `[328..348]` 4-band phase correlation, stereo RMS/Peak, and 64-bin azimuth on the GPU.
+    /// Returns `[pcm0_l, pcm512_r, pcm1023_l, corr_low, rms_mid, peak_side, az_10, az_63]`.
+    pub fn verify_group0_stereo1024_sampling(
+        &mut self,
+        snap: &AudioFrameSnapshot,
+    ) -> Result<[f32; 8], String> {
+        self.upload_snapshot(snap);
+        let wgsl = format!(
+            r#"{GROUP0_WGSL_HEADER}
+@group(1) @binding(0) var<storage, read_write> out_vals: array<f32, 8>;
+
+@compute @workgroup_size(1)
+fn main() {{
+    let p0 = sonora_pcm1024_lr(0);
+    let p512 = sonora_pcm1024_lr(512);
+    let p1023 = sonora_pcm1024_lr(1023);
+    let c4 = sonora_phase_corr4();
+    let rms = sonora_stereo_rms_lrms();
+    let pk = sonora_stereo_peak_lrms();
+    out_vals[0] = p0.x;
+    out_vals[1] = p512.y;
+    out_vals[2] = p1023.x;
+    out_vals[3] = c4.y;
+    out_vals[4] = rms.z;
+    out_vals[5] = pk.w;
+    out_vals[6] = sonora_azimuth64(10);
+    out_vals[7] = sonora_azimuth64(63);
 }}
 "#
         );

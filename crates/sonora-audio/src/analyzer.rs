@@ -6,10 +6,11 @@ use realfft::{RealFftPlanner, RealToComplex};
 use sonora_core::{
     fin0, fin0_f64, flush_denorm_f64, lin_to_db_floor, AudioFrameSnapshot, ChordQuality,
     NowPlayingSlot, TripleBufferWriter, AZIMUTH_BANDS, CHROMA_BINS, CQT_BINS, PHASE_CORR_BANDS,
-    SILENCE_FLOOR_DB,
+    SILENCE_FLOOR_DB, STEREO_PCM_1024,
 };
 
 use crate::multirate_iec61260::MultirateIec61260Bank;
+use crate::stereo_metrology::StereoMasteringMeter;
 
 pub const FFT_FAST_SIZE: usize = 1024;
 pub const FFT_FAST_BINS: usize = FFT_FAST_SIZE / 2 + 1;
@@ -604,6 +605,9 @@ pub struct AudioAnalyzer {
     // 4-tier octave-decimated IEC 61260 Class-1 1/3-octave filterbank + HPSS
     iec31: Box<MultirateIec61260Bank>,
 
+    // Zero-allocation 4-band TPT SVF phase correlometer, M/S level meter & 64-bin azimuth histogram
+    stereo_meter: Box<StereoMasteringMeter>,
+
     // Live hardware stream format telemetry & optional lock-free Now-Playing slot
     stream_sample_rate_hz: u32,
     stream_bits_per_sample: u8,
@@ -709,6 +713,7 @@ impl AudioAnalyzer {
             r128: Bs1770Meter::new(sr),
             silent_samples: 0,
             iec31: Box::new(MultirateIec61260Bank::new(sr_u32)),
+            stereo_meter: Box::new(StereoMasteringMeter::new(sr_u32)),
             stream_sample_rate_hz: sr_u32,
             stream_bits_per_sample: 32,
             stream_is_float: true,
@@ -749,6 +754,20 @@ impl AudioAnalyzer {
         self.bands_128_range = build_log_band_ranges::<128>(sr, f_max);
         self.bands_512_range = build_log_band_ranges::<512>(sr, f_max);
         self.iec31.ensure_sample_rate(sr_u32);
+        self.stereo_meter.ensure_sample_rate(sr_u32);
+    }
+
+    /// Immediately zeroes the latest 1024-sample stereo capture window and SVF crossover
+    /// states when the 35 ms WASAPI idle stall watchdog triggers.
+    pub fn notify_watchdog_stall(&mut self) {
+        let start_1024 = self.hist_pos.wrapping_sub(STEREO_PCM_1024) & HIST_MASK;
+        for i in 0..STEREO_PCM_1024 {
+            let idx = (start_1024 + i) & HIST_MASK;
+            self.hist_l[idx] = 0.0;
+            self.hist_r[idx] = 0.0;
+        }
+        self.stereo_meter.reset_immediate_zero();
+        self.silent_samples = self.silent_samples.max(STEREO_PCM_1024 as u64);
     }
 
     /// Processes a block of stereo frames with zero heap allocations and publishes fresh
@@ -773,6 +792,7 @@ impl AudioAnalyzer {
 
             self.cqt.step_sample(xl as f64, xr as f64);
             self.iec31.step_sample(xl as f64, xr as f64);
+            self.stereo_meter.step_sample(xl as f64, xr as f64);
             self.r128.step_sample(xl as f64, xr as f64);
 
             self.samples_since_hop += 1;
@@ -1041,6 +1061,7 @@ impl AudioAnalyzer {
             let damp = (-dt / 0.040).exp();
             self.cqt.scale_and_flush(damp);
             self.iec31.apply_silence_damp(damp);
+            self.stereo_meter.apply_silence_damp(damp);
             self.r128.apply_silence_damp(damp);
             for v in &mut self.cqt_h_ema {
                 *v *= damp as f32;
@@ -1209,6 +1230,24 @@ impl AudioAnalyzer {
             snap.waveform_512_r[i] = r;
             snap.pcm_lr[i] = [l, r];
         }
+        let start_1024 = self.hist_pos.wrapping_sub(STEREO_PCM_1024) & HIST_MASK;
+        for i in 0..STEREO_PCM_1024 {
+            let idx = (start_1024 + i) & HIST_MASK;
+            snap.stereo_pcm_1024[i] = [self.hist_l[idx], self.hist_r[idx]];
+        }
+        let sm = self
+            .stereo_meter
+            .compute_hop_metrics(&snap.stereo_pcm_1024, self.silent_samples);
+        snap.phase_corr_4 = sm.phase_corr_4;
+        snap.rms_l = sm.rms_l;
+        snap.rms_r = sm.rms_r;
+        snap.rms_mid = sm.rms_mid;
+        snap.rms_side = sm.rms_side;
+        snap.peak_l = sm.peak_l;
+        snap.peak_r = sm.peak_r;
+        snap.peak_mid = sm.peak_mid;
+        snap.peak_side = sm.peak_side;
+        snap.azimuth_64 = sm.azimuth_64;
         // Rising-edge zero-crossing trigger over first half of the 512-frame unwindowed stereo ring.
         let mut best_trig: u32 = 0;
         let mut best_slope: f32 = 0.0;

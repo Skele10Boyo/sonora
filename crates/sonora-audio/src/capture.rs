@@ -613,6 +613,7 @@ impl AudioWorkerCore {
                 // Windows WASAPI loopback stops firing callbacks when zero apps emit audio.
                 // Inject zero-filled silence frames so spectrum bars decay cleanly to 0.0.
                 self.callback_stalled = true;
+                self.analyzer.notify_watchdog_stall();
                 let silent_n =
                     ((dt_clamped * self.analyzer_sr as f32).round() as usize).clamp(64, 2048);
                 for f in &mut self.dec_scratch[..silent_n] {

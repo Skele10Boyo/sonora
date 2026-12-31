@@ -125,7 +125,9 @@ pub fn preset_wave_tag(index: usize) -> &'static str {
         "W08"
     } else if dk.is_wave09_mastering_display() {
         "W09"
-    } else if dk.is_wave10_mastering_display() {
+    } else if dk.is_wave10_mastering_display()
+        || dk == HardwareDisplayKind::MasteringMsVectorscope
+    {
         "W10"
     } else if dk.is_wave11_rta_sculpture() {
         "W11"

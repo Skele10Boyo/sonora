@@ -285,6 +285,17 @@ impl SonoraRenderer {
                 snap,
                 dt,
             );
+            if is_2d_mode && self.active_faceplate.is_none() {
+                let d = ctrl.prepare_direct_view(
+                    &self.device,
+                    &self.queue,
+                    left_bay_w,
+                    ih,
+                    self.top_bar_inset_px,
+                );
+                self.vram.active_preset_bytes =
+                    (self.vram.active_preset_bytes as i64 + d).max(0) as u64;
+            }
         }
 
         // 1b. Legacy Waves 01-10 hardware display & sanctuary compute kernels
@@ -444,7 +455,6 @@ impl SonoraRenderer {
                 }
                 HardwareDisplayKind::MasteringLoudnessRadar
                 | HardwareDisplayKind::MasteringLogSpectrogram
-                | HardwareDisplayKind::MasteringMsVectorscope
                 | HardwareDisplayKind::MasteringMultibandCorrelometer
                 | HardwareDisplayKind::HarmonicEulerTonnetz => {
                     if let Some(ref mut wv10_rt) = self.wave10_mastering_rt {
@@ -710,6 +720,15 @@ impl SonoraRenderer {
                     SecondaryDisplayRuntime::Controller(ref mut ctrl) => {
                         let _ = ctrl.ensure_resolution(&self.device, r_disp_w, r_disp_h);
                         ctrl.dispatch_compute(&self.queue, &mut enc, &self.audio_group0, None, snap, dt);
+                        if sb.active_faceplate.is_none() {
+                            let _ = ctrl.prepare_direct_view(
+                                &self.device,
+                                &self.queue,
+                                right_bay_w,
+                                ih,
+                                self.top_bar_inset_px,
+                            );
+                        }
                     }
                     SecondaryDisplayRuntime::MiniMeters(ref mut rt) => {
                         let _ = self
@@ -926,6 +945,11 @@ impl SonoraRenderer {
                         cavity_radiance,
                     };
                     fp.draw(&mut enc, scratch_left_view, left_disp_view, &draw_ctx);
+                } else if self
+                    .active_controller
+                    .as_ref()
+                    .is_some_and(|c| c.draw_direct_hdr(&self.queue, &mut enc, scratch_left_view))
+                {
                 } else if let Some(ref fp_u) = left_f2d_uniform {
                     self.faceplate_2d.draw(
                         &self.device,
@@ -960,8 +984,10 @@ impl SonoraRenderer {
                     );
                 }
 
-                // Prepare Right Bay 2D uniform (if not bespoke) before borrowing views
-                let right_f2d_uniform = if sb.active_faceplate.is_none() {
+                // Prepare Right Bay 2D uniform (if not bespoke and not direct-HDR controller)
+                let right_is_direct_hdr = sb.active_faceplate.is_none()
+                    && sb.active_display == HardwareDisplayKind::MasteringMsVectorscope;
+                let right_f2d_uniform = if sb.active_faceplate.is_none() && !right_is_direct_hdr {
                     let meta_copy = sb.active_preset_meta;
                     let params = sb.custom_param_norms;
                     let h_knob = sb.hovered_fp_knob;
@@ -1028,6 +1054,11 @@ impl SonoraRenderer {
                         cavity_radiance: right_cavity_radiance,
                     };
                     fp.draw(&mut enc, scratch_right_view, right_disp_view, &r_draw_ctx);
+                } else if matches!(
+                    sb.display_rt,
+                    SecondaryDisplayRuntime::Controller(ref c)
+                        if c.draw_direct_hdr(&self.queue, &mut enc, scratch_right_view)
+                ) {
                 } else if let (Some(ref f2d), Some(ref r_fp_u)) =
                     (sb.faceplate_2d.as_ref(), right_f2d_uniform.as_ref())
                 {
@@ -1095,6 +1126,11 @@ impl SonoraRenderer {
                         cavity_radiance,
                     };
                     fp.draw(&mut enc, &targets.hdr_raw_view, left_disp_view, &draw_ctx);
+                } else if self
+                    .active_controller
+                    .as_ref()
+                    .is_some_and(|c| c.draw_direct_hdr(&self.queue, &mut enc, &targets.hdr_raw_view))
+                {
                 } else if let Some(ref fp_u) = left_f2d_uniform {
                     self.faceplate_2d.draw(
                         &self.device,
