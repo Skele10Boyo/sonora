@@ -107,7 +107,7 @@ pub(crate) const PRESET_LOUDNESS_RADAR: PresetMetadata = PresetMetadata {
 pub(crate) const PRESET_SPECTROGRAM: PresetMetadata = PresetMetadata {
         id: "spectrogram",
         title: "Logarithmic Mastering Spectrogram",
-        subtitle: "Panoramic Titanium Bridge · 20 Hz–20 kHz 90 dB Magma Waterfall · 64-Band RTA Slice",
+        subtitle: "5K Multi-Resolution Reassigned Spectrogram · 512 Log Bins · M/S Stereo Diff · Peak-Hold RTA",
         realm: VisualRealm::LabMastering,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::MasteringLogSpectrogram,
@@ -125,7 +125,7 @@ pub(crate) const PRESET_SPECTROGRAM: PresetMetadata = PresetMetadata {
             far: 20.0,
         },
         bounds: DECK_BOUNDS,
-        params: METER_PARAMS,
+        params: SPECTROGRAM_PARAMS,
     };
 
 pub(crate) const PRESET_VECTORSCOPE: PresetMetadata = PresetMetadata {

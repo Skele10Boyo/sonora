@@ -68,6 +68,7 @@ pub fn classify_preset_display_tech(preset: &PresetMetadata) -> VaultTechFilter 
         | HardwareDisplayKind::ScopeStereoCascade
         | HardwareDisplayKind::DpxTektronixRsa5126B
         | HardwareDisplayKind::MasteringMsVectorscope
+        | HardwareDisplayKind::MasteringLogSpectrogram
         | HardwareDisplayKind::RtaBlueprint => VaultTechFilter::Crt,
 
         HardwareDisplayKind::LedCarAudioControlEqs
@@ -126,7 +127,11 @@ pub fn preset_wave_tag(index: usize) -> &'static str {
     } else if dk.is_wave09_mastering_display() {
         "W09"
     } else if dk.is_wave10_mastering_display()
-        || dk == HardwareDisplayKind::MasteringMsVectorscope
+        || matches!(
+            dk,
+            HardwareDisplayKind::MasteringMsVectorscope
+                | HardwareDisplayKind::MasteringLogSpectrogram
+        )
     {
         "W10"
     } else if dk.is_wave11_rta_sculpture() {

@@ -325,6 +325,11 @@ pub fn is_snapshot_silent(snap: &AudioFrameSnapshot) -> bool {
             return false;
         }
     }
+    for &db in &snap.spec_reassigned_dbfs {
+        if db > -115.0 {
+            return false;
+        }
+    }
     true
 }
 

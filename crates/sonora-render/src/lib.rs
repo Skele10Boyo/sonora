@@ -1,4 +1,5 @@
 pub mod audio_gpu;
+pub mod audio_gpu_headless;
 pub mod controllers;
 pub mod displays;
 pub mod dual_bay;
@@ -13,6 +14,7 @@ pub mod picking;
 pub mod post;
 pub mod quality;
 pub mod renderer;
+mod renderer_composite;
 mod renderer_frame;
 mod renderer_lifecycle;
 mod renderer_readback;
@@ -93,7 +95,8 @@ pub use displays::{
     Wave21VoxelPcbController, Wave21VoxelPcbProvider,
     Wave22CausticNatureController, Wave22CausticNatureProvider,
     SonyVfdWave01Pipelines, SonyVfdWave01Runtime,
-    SonyVfdWave02Pipelines, SonyVfdWave02Runtime, SonyWave01VfdUniform, SonyWave02VfdUniform, VfdOverlayUniform,
+    SonyVfdWave02Pipelines, SonyVfdWave02Runtime, SonyWave01VfdUniform, SonyWave02VfdUniform,
+    SpectrogramController, SpectrogramPipelines, SpectrogramProvider, VfdOverlayUniform,
     BEZEL_SAFE_INSET_PX,
 };
 pub use glb_scene::{
@@ -318,5 +321,33 @@ mod tests {
         assert!((out[5] - 0.81).abs() < 0.002);
         assert!((out[6] - 0.33).abs() < 0.002);
         assert!((out[7] - 0.77).abs() < 0.002);
+    }
+
+    #[test]
+    fn headless_wgpu_group0_reassigned_spec512_readback() {
+        let mut ctx = HeadlessRenderContext::new_headless()
+            .expect("expected headless Vulkan/Lavapipe wgpu adapter");
+        let mut snap = AudioFrameSnapshot::default();
+        snap.spec_reassigned_dbfs[0] = -24.5;
+        snap.spec_raw_dbfs[0] = -31.25;
+        snap.spec_ms_balance[255] = 0.625;
+        snap.spec_peak_hold_dbfs[511] = -12.75;
+        snap.reassigned_centroid_hz = 2450.0;
+        snap.spectral_crest_db = 18.5;
+        snap.reassigned_peak_hz = 1000.0;
+        snap.reassigned_ms_width = 0.375;
+
+        let out = ctx
+            .verify_group0_reassigned_spec_sampling(&snap)
+            .expect("WGSL Group 0 reassigned spec512 readback should succeed");
+        assert!(out.iter().all(|v| v.is_finite()), "non-finite reassigned spec readback: {out:?}");
+        assert!((out[0] - (-24.5)).abs() < 0.1, "reassigned_0={}", out[0]);
+        assert!((out[1] - (-31.25)).abs() < 0.1, "raw_0={}", out[1]);
+        assert!((out[2] - 0.625).abs() < 0.01, "ms_255={}", out[2]);
+        assert!((out[3] - (-12.75)).abs() < 0.1, "peak_511={}", out[3]);
+        assert!((out[4] - 2450.0).abs() < 4.0, "centroid_hz={}", out[4]);
+        assert!((out[5] - 18.5).abs() < 0.1, "crest_db={}", out[5]);
+        assert!((out[6] - 1000.0).abs() < 4.0, "peak_hz={}", out[6]);
+        assert!((out[7] - 0.375).abs() < 0.01, "ms_width={}", out[7]);
     }
 }

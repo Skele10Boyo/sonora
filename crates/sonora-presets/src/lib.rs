@@ -1,6 +1,7 @@
 mod catalog;
 mod params_a;
 mod params_b;
+mod params_mastering_e;
 
 pub use catalog::PRESET_CATALOG;
 

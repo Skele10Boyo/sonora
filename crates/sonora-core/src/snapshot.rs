@@ -13,6 +13,28 @@ pub const AZIMUTH_HIST_BINS: usize = 64;
 pub const ISO_31_BANDS: usize = 31;
 pub const NOW_PLAYING_CAP: usize = 64;
 pub const SILENCE_FLOOR_DB: f32 = -120.0;
+pub const REASSIGNED_SPEC_BINS: usize = 512;
+pub const REASSIGNED_F_MIN_HZ: f32 = 20.0;
+pub const REASSIGNED_F_MAX_HZ: f32 = 20_000.0;
+
+#[inline]
+pub fn reassigned_bin_freq_hz(bin: usize) -> f32 {
+    let idx = bin.min(REASSIGNED_SPEC_BINS - 1) as f32;
+    REASSIGNED_F_MIN_HZ
+        * (REASSIGNED_F_MAX_HZ / REASSIGNED_F_MIN_HZ).powf(idx / (REASSIGNED_SPEC_BINS - 1) as f32)
+}
+
+#[inline]
+pub fn freq_to_reassigned_bin_f32(freq_hz: f32) -> f32 {
+    if !freq_hz.is_finite() || freq_hz <= REASSIGNED_F_MIN_HZ {
+        0.0
+    } else {
+        let ratio = (REASSIGNED_F_MAX_HZ / REASSIGNED_F_MIN_HZ).ln();
+        (((freq_hz.min(REASSIGNED_F_MAX_HZ) / REASSIGNED_F_MIN_HZ).ln() / ratio)
+            * (REASSIGNED_SPEC_BINS - 1) as f32)
+            .clamp(0.0, (REASSIGNED_SPEC_BINS - 1) as f32)
+    }
+}
 
 pub const ISO_31_CENTERS_HZ: [f32; ISO_31_BANDS] = [
     20.0, 25.0, 31.5, 40.0, 50.0, 63.0, 80.0, 100.0, 125.0,
@@ -130,6 +152,16 @@ pub struct AudioFrameSnapshot {
     pub integrated_lufs: f32,
     pub lra_lu: f32,
     pub true_peak_dbfs: f32,
+
+    // Multi-resolution frequency-reassigned 512-bin log spectrogram (20 Hz .. 20 kHz)
+    pub spec_reassigned_dbfs: [f32; REASSIGNED_SPEC_BINS],
+    pub spec_raw_dbfs: [f32; REASSIGNED_SPEC_BINS],
+    pub spec_ms_balance: [f32; REASSIGNED_SPEC_BINS],
+    pub spec_peak_hold_dbfs: [f32; REASSIGNED_SPEC_BINS],
+    pub reassigned_centroid_hz: f32,
+    pub spectral_crest_db: f32,
+    pub reassigned_peak_hz: f32,
+    pub reassigned_ms_width: f32,
 }
 
 impl Default for AudioFrameSnapshot {
@@ -219,6 +251,15 @@ impl Default for AudioFrameSnapshot {
             integrated_lufs: SILENCE_FLOOR_DB,
             lra_lu: 0.0,
             true_peak_dbfs: SILENCE_FLOOR_DB,
+
+            spec_reassigned_dbfs: [SILENCE_FLOOR_DB; REASSIGNED_SPEC_BINS],
+            spec_raw_dbfs: [SILENCE_FLOOR_DB; REASSIGNED_SPEC_BINS],
+            spec_ms_balance: [0.0; REASSIGNED_SPEC_BINS],
+            spec_peak_hold_dbfs: [SILENCE_FLOOR_DB; REASSIGNED_SPEC_BINS],
+            reassigned_centroid_hz: 0.0,
+            spectral_crest_db: 0.0,
+            reassigned_peak_hz: 0.0,
+            reassigned_ms_width: 0.0,
         }
     }
 }
@@ -364,6 +405,25 @@ impl AudioFrameSnapshot {
         } else {
             SILENCE_FLOOR_DB
         };
+
+        for slice in [
+            &mut self.spec_reassigned_dbfs,
+            &mut self.spec_raw_dbfs,
+            &mut self.spec_peak_hold_dbfs,
+        ] {
+            for v in slice.iter_mut() {
+                *v = if v.is_finite() {
+                    v.clamp(SILENCE_FLOOR_DB, 0.0)
+                } else {
+                    SILENCE_FLOOR_DB
+                };
+            }
+        }
+        sanitize_slice(&mut self.spec_ms_balance, 0.0, 1.0);
+        self.reassigned_centroid_hz = fin0(self.reassigned_centroid_hz).clamp(0.0, 24_000.0);
+        self.spectral_crest_db = fin0(self.spectral_crest_db).clamp(0.0, 60.0);
+        self.reassigned_peak_hz = fin0(self.reassigned_peak_hz).clamp(0.0, 24_000.0);
+        self.reassigned_ms_width = fin0(self.reassigned_ms_width).clamp(0.0, 1.0);
     }
 
     /// Returns `true` iff every single float scalar and array element is finite.
@@ -397,6 +457,10 @@ impl AudioFrameSnapshot {
             &self.phase_corr_8,
             &self.phase_corr_4,
             &self.azimuth_64,
+            &self.spec_reassigned_dbfs,
+            &self.spec_raw_dbfs,
+            &self.spec_ms_balance,
+            &self.spec_peak_hold_dbfs,
         ];
         if !slices.iter().all(|s| s.iter().all(|v| v.is_finite())) {
             return false;
@@ -439,6 +503,10 @@ impl AudioFrameSnapshot {
             self.integrated_lufs,
             self.lra_lu,
             self.true_peak_dbfs,
+            self.reassigned_centroid_hz,
+            self.spectral_crest_db,
+            self.reassigned_peak_hz,
+            self.reassigned_ms_width,
         ];
         scalars.iter().all(|v| v.is_finite())
     }

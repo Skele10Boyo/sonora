@@ -194,6 +194,10 @@ struct Cli {
     /// Render the Breakthrough Pass E1 5K vectorscope goniometer audit PNGs into artifacts/vectorscope_audit/.
     #[arg(long)]
     vectorscope_5k_audit: bool,
+
+    /// Render the Breakthrough Pass E2 5K reassigned spectrogram audit PNGs into artifacts/spectrogram_audit/.
+    #[arg(long)]
+    spectrogram_5k_audit: bool,
 }
 
 fn main() {
@@ -552,7 +556,15 @@ fn main() {
         }
     }
 
+    if cli.spectrogram_5k_audit {
+        ran_any = true;
+        if let Err(err) = sonora_bench::render_spectrogram_5k_audit_pngs() {
+            eprintln!("[FAIL] {err}");
+            std::process::exit(1);
+        }
+    }
+
     if !ran_any {
-        println!("Run with --fuzz-audio, --verify-f3, --verify-f4 [--soak] [--snapshots], --dual-bay-5k-audit, --vectorscope-5k-audit, --audit-5k-crispness, --ta-n77es-audit-renders, --seq-711-audit-renders, --sh-8066-audit-renders, --se-9-audit-renders, --klark-dn60-audit-renders, --pioneer-p99rs-audit-renders, --alpine-cda9887-audit-renders, --sony-xrc900-audit-renders, --kenwood-kdc-audit-renders, --audit-all-bespoke-units, --phase1-audit-renders, --ta-e2000-audit-renders, --ui-decal-audit-renders, --wave01-renders .. --wave16-renders, --wave17a-renders, --wave17b-renders, --wave18a-renders, --wave18b-renders, --wave19-renders, --wave20-renders, --wave21-renders, --wave22-renders, --kinematics-cad-renders.");
+        println!("Run with --fuzz-audio, --verify-f3, --verify-f4 [--soak] [--snapshots], --dual-bay-5k-audit, --vectorscope-5k-audit, --spectrogram-5k-audit, --audit-5k-crispness, --ta-n77es-audit-renders, --seq-711-audit-renders, --sh-8066-audit-renders, --se-9-audit-renders, --klark-dn60-audit-renders, --pioneer-p99rs-audit-renders, --alpine-cda9887-audit-renders, --sony-xrc900-audit-renders, --kenwood-kdc-audit-renders, --audit-all-bespoke-units, --phase1-audit-renders, --ta-e2000-audit-renders, --ui-decal-audit-renders, --wave01-renders .. --wave16-renders, --wave17a-renders, --wave17b-renders, --wave18a-renders, --wave18b-renders, --wave19-renders, --wave20-renders, --wave21-renders, --wave22-renders, --kinematics-cad-renders.");
     }
 }

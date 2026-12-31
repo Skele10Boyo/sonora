@@ -17,3 +17,4 @@ fontdue.workspace = true
 
 [dev-dependencies]
 sonora-presets.workspace = true
+sonora-audio.workspace = true

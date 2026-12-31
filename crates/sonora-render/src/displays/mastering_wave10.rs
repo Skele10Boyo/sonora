@@ -3,15 +3,16 @@ use sonora_core::{
     fin0, sanitize_signed_zero_eps, AudioFrameSnapshot, ChordQuality, DspChainState,
     HardwareDisplayKind, PresetParamValue, SoundfieldVenue, CQT_BINS,
 };
-use wgpu::util::DeviceExt;
 
 use crate::audio_gpu::AudioGroup0Resources;
+use crate::displays::mastering_wave10_helpers::{
+    bgl_storage, bgl_tex_out, bgl_uniform, build_compute_pipe, chord_suffix, create_zero_storage,
+    k_weight_gain, make_bgl, note_name, pack_ascii8,
+};
 use crate::displays::DiegeticBounceLight;
 
 pub const W10_RADAR_W: u32 = 1280;
 pub const W10_RADAR_H: u32 = 512;
-pub const W10_SPEC_W: u32 = 1536;
-pub const W10_SPEC_H: u32 = 512;
 pub const W10_CORR_W: u32 = 1280;
 pub const W10_CORR_H: u32 = 512;
 pub const W10_TONN_W: u32 = 1280;
@@ -20,14 +21,10 @@ pub const W10_TONN_H: u32 = 512;
 const RADAR_SECTORS: usize = 120;
 const RADAR_RTA_BANDS: usize = 32;
 
-const SPEC_WF_COLS: usize = 512;
-const SPEC_WF_BINS: usize = 256;
-const SPEC_RTA_BANDS: usize = 64;
-
 const CORR_BANDS: usize = 8;
 const CORR_HIST_COLS: usize = 256;
 
-/// 144-byte 16-byte-aligned uniform shared by all 5 Wave 10 mastering & harmonic display shaders.
+/// 144-byte 16-byte-aligned uniform shared by legacy Wave 10 mastering & harmonic display shaders.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 pub struct MasteringWave10Uniform {
@@ -43,171 +40,26 @@ pub struct MasteringWave10Uniform {
     pub tuning: [f32; 4],
 }
 
-fn pack_ascii8(text: &str) -> [u32; 4] {
-    let mut b = [b' '; 8];
-    for (i, ch) in text.bytes().take(8).enumerate() {
-        b[i] = ch;
-    }
-    [
-        (b[0] as u32) | ((b[1] as u32) << 16),
-        (b[2] as u32) | ((b[3] as u32) << 16),
-        (b[4] as u32) | ((b[5] as u32) << 16),
-        (b[6] as u32) | ((b[7] as u32) << 16),
-    ]
-}
-
-fn note_name(root: u8) -> &'static str {
-    match root % 12 {
-        0 => "C",
-        1 => "C#",
-        2 => "D",
-        3 => "D#",
-        4 => "E",
-        5 => "F",
-        6 => "F#",
-        7 => "G",
-        8 => "G#",
-        9 => "A",
-        10 => "A#",
-        _ => "B",
-    }
-}
-
-fn chord_suffix(q: ChordQuality) -> &'static str {
-    match q {
-        ChordQuality::Major => "MAJOR",
-        ChordQuality::Minor => "MINOR",
-        ChordQuality::Diminished => "DIM",
-        ChordQuality::Augmented => "AUG",
-        ChordQuality::None => "",
-    }
-}
-
-/// ITU-R BS.1770-4 K-weighting approximation factor across log-spaced frequencies (20 Hz..20 kHz).
-fn k_weight_gain(freq_hz: f32) -> f32 {
-    let rlb = freq_hz * freq_hz / (freq_hz * freq_hz + 38.0 * 38.0);
-    let hi_shelf = 1.0 + 0.58 * ((freq_hz / 1681.0).powi(2) / (1.0 + (freq_hz / 1681.0).powi(2)));
-    (rlb * hi_shelf).clamp(0.18, 1.58)
-}
-
-fn make_bgl(device: &wgpu::Device, label: &str, entries: &[wgpu::BindGroupLayoutEntry]) -> wgpu::BindGroupLayout {
-    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some(label),
-        entries,
-    })
-}
-
-fn bgl_tex_out(binding: u32) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: wgpu::ShaderStages::COMPUTE,
-        ty: wgpu::BindingType::StorageTexture {
-            access: wgpu::StorageTextureAccess::WriteOnly,
-            format: wgpu::TextureFormat::Rgba16Float,
-            view_dimension: wgpu::TextureViewDimension::D2,
-        },
-        count: None,
-    }
-}
-
-fn bgl_uniform(binding: u32) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: wgpu::ShaderStages::COMPUTE,
-        ty: wgpu::BindingType::Buffer {
-            ty: wgpu::BufferBindingType::Uniform,
-            has_dynamic_offset: false,
-            min_binding_size: None,
-        },
-        count: None,
-    }
-}
-
-fn bgl_storage(binding: u32, read_only: bool) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: wgpu::ShaderStages::COMPUTE,
-        ty: wgpu::BindingType::Buffer {
-            ty: wgpu::BufferBindingType::Storage { read_only },
-            has_dynamic_offset: false,
-            min_binding_size: None,
-        },
-        count: None,
-    }
-}
-
-fn build_compute_pipe(
-    device: &wgpu::Device,
-    audio_group0: &AudioGroup0Resources,
-    bgl1: &wgpu::BindGroupLayout,
-    shader: &wgpu::ShaderModule,
-    entry: &str,
-    label: &str,
-) -> wgpu::ComputePipeline {
-    let layout = audio_group0.create_preset_pipeline_layout(device, &[bgl1]);
-    device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-        label: Some(label),
-        layout: Some(&layout),
-        module: shader,
-        entry_point: Some(entry),
-        compilation_options: Default::default(),
-        cache: None,
-    })
-}
-
-fn create_zero_storage(device: &wgpu::Device, label: &str, size_bytes: usize) -> wgpu::Buffer {
-    let zeros = vec![0_u8; size_bytes];
-    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some(label),
-        contents: &zeros,
-        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-    })
-}
-
 pub struct MasteringWave10Pipelines {
     bgl_radar: wgpu::BindGroupLayout,
-    bgl_spec: wgpu::BindGroupLayout,
     bgl_corr: wgpu::BindGroupLayout,
     bgl_tonn: wgpu::BindGroupLayout,
     pipe_radar: wgpu::ComputePipeline,
-    pipe_spec: wgpu::ComputePipeline,
     pipe_corr: wgpu::ComputePipeline,
     pipe_tonn: wgpu::ComputePipeline,
 }
 
 impl MasteringWave10Pipelines {
     pub fn new(device: &wgpu::Device, audio_group0: &AudioGroup0Resources) -> Self {
-        let bgl_radar = make_bgl(
-            device,
-            "sonora_w10_radar_bgl",
-            &[bgl_tex_out(0), bgl_uniform(1), bgl_storage(2, true), bgl_storage(3, true)],
-        );
-        let bgl_spec = make_bgl(
-            device,
-            "sonora_w10_spec_bgl",
-            &[bgl_tex_out(0), bgl_uniform(1), bgl_storage(2, true), bgl_storage(3, true)],
-        );
-        let bgl_corr = make_bgl(
-            device,
-            "sonora_w10_corr_bgl",
-            &[bgl_tex_out(0), bgl_uniform(1), bgl_storage(2, true), bgl_storage(3, true)],
-        );
-        let bgl_tonn = make_bgl(
-            device,
-            "sonora_w10_tonn_bgl",
-            &[bgl_tex_out(0), bgl_uniform(1), bgl_storage(2, true), bgl_storage(3, true)],
-        );
+        let entries = [bgl_tex_out(0), bgl_uniform(1), bgl_storage(2, true), bgl_storage(3, true)];
+        let bgl_radar = make_bgl(device, "sonora_w10_radar_bgl", &entries);
+        let bgl_corr = make_bgl(device, "sonora_w10_corr_bgl", &entries);
+        let bgl_tonn = make_bgl(device, "sonora_w10_tonn_bgl", &entries);
 
         let sh_radar = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("w10_radar_wgsl"),
             source: wgpu::ShaderSource::Wgsl(
                 include_str!("../shaders/mastering_loudness_radar.wgsl").into(),
-            ),
-        });
-        let sh_spec = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("w10_spec_wgsl"),
-            source: wgpu::ShaderSource::Wgsl(
-                include_str!("../shaders/mastering_log_spectrogram.wgsl").into(),
             ),
         });
         let sh_corr = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -225,11 +77,9 @@ impl MasteringWave10Pipelines {
 
         Self {
             pipe_radar: build_compute_pipe(device, audio_group0, &bgl_radar, &sh_radar, "main", "pipe_w10_radar"),
-            pipe_spec: build_compute_pipe(device, audio_group0, &bgl_spec, &sh_spec, "main", "pipe_w10_spec"),
             pipe_corr: build_compute_pipe(device, audio_group0, &bgl_corr, &sh_corr, "main", "pipe_w10_corr"),
             pipe_tonn: build_compute_pipe(device, audio_group0, &bgl_tonn, &sh_tonn, "main", "pipe_w10_tonn"),
             bgl_radar,
-            bgl_spec,
             bgl_corr,
             bgl_tonn,
         }
@@ -248,13 +98,6 @@ impl MasteringWave10Pipelines {
                 &self.bgl_radar,
                 RADAR_SECTORS * 8,
                 RADAR_RTA_BANDS * 8,
-            ),
-            HardwareDisplayKind::MasteringLogSpectrogram => (
-                W10_SPEC_W,
-                W10_SPEC_H,
-                &self.bgl_spec,
-                SPEC_WF_COLS * SPEC_WF_BINS * 4,
-                SPEC_RTA_BANDS * 8,
             ),
             HardwareDisplayKind::MasteringMultibandCorrelometer => (
                 W10_CORR_W,
@@ -329,28 +172,17 @@ impl MasteringWave10Pipelines {
             dbfb_active: false,
             surround_active: false,
             anim_time_sec: 0.0,
-            // Loudness Radar
             radar_seeded: false,
             radar_head: 0,
             radar_ring: [[0.0; 2]; RADAR_SECTORS],
             radar_rta: [0.0; RADAR_RTA_BANDS],
             radar_rta_peak: [0.0; RADAR_RTA_BANDS],
-            // Log Spectrogram
-            spec_seeded: false,
-            spec_wf_head: 0,
-            spec_freq_zoom: 1.0,
-            spec_floor_db: -90.0,
-            spec_wf: vec![0.0; SPEC_WF_COLS * SPEC_WF_BINS],
-            spec_rta: [0.0; SPEC_RTA_BANDS],
-            spec_rta_peak: [0.0; SPEC_RTA_BANDS],
-            // Multiband Correlometer
             corr_seeded: false,
             corr_head: 0,
             corr_trims: [0.5; CORR_BANDS],
             corr_amp: [0.0; CORR_BANDS],
             corr_peak: [0.0; CORR_BANDS],
             corr_hist: vec![0.0; CORR_HIST_COLS * CORR_BANDS],
-            // Tonnetz Harmony
             tonnetz_decay: 0.80,
             tonnetz_sens: 1.25,
             chroma_smooth: [0.0; 12],
@@ -380,7 +212,6 @@ impl MasteringWave10Pipelines {
             crate::displays::controller::create_display_target(device, "sonora_w10_native", w, h);
         let bgl = match rt.kind {
             HardwareDisplayKind::MasteringLoudnessRadar => &self.bgl_radar,
-            HardwareDisplayKind::MasteringLogSpectrogram => &self.bgl_spec,
             HardwareDisplayKind::MasteringMultibandCorrelometer => &self.bgl_corr,
             _ => &self.bgl_tonn,
         };
@@ -423,7 +254,6 @@ impl MasteringWave10Pipelines {
         pass.set_bind_group(1, &rt.bg_a, &[]);
         let pipe = match rt.kind {
             HardwareDisplayKind::MasteringLoudnessRadar => &self.pipe_radar,
-            HardwareDisplayKind::MasteringLogSpectrogram => &self.pipe_spec,
             HardwareDisplayKind::MasteringMultibandCorrelometer => &self.pipe_corr,
             _ => &self.pipe_tonn,
         };
@@ -448,28 +278,17 @@ pub struct MasteringWave10Runtime {
     dbfb_active: bool,
     surround_active: bool,
     anim_time_sec: f32,
-    // Loudness Radar
     radar_seeded: bool,
     radar_head: usize,
     radar_ring: [[f32; 2]; RADAR_SECTORS],
     radar_rta: [f32; RADAR_RTA_BANDS],
     radar_rta_peak: [f32; RADAR_RTA_BANDS],
-    // Log Spectrogram
-    spec_seeded: bool,
-    spec_wf_head: usize,
-    spec_freq_zoom: f32,
-    spec_floor_db: f32,
-    spec_wf: Vec<f32>,
-    spec_rta: [f32; SPEC_RTA_BANDS],
-    spec_rta_peak: [f32; SPEC_RTA_BANDS],
-    // Correlometer
     corr_seeded: bool,
     corr_head: usize,
     corr_trims: [f32; CORR_BANDS],
     corr_amp: [f32; CORR_BANDS],
     corr_peak: [f32; CORR_BANDS],
     corr_hist: Vec<f32>,
-    // Tonnetz Harmony
     tonnetz_decay: f32,
     tonnetz_sens: f32,
     chroma_smooth: [f32; 12],
@@ -510,7 +329,6 @@ impl MasteringWave10Runtime {
     pub fn diegetic_bounce(&self) -> DiegeticBounceLight {
         let color = match self.kind {
             HardwareDisplayKind::MasteringLoudnessRadar => [0.20, 0.88, 0.98],
-            HardwareDisplayKind::MasteringLogSpectrogram => [0.98, 0.44, 0.22],
             HardwareDisplayKind::MasteringMultibandCorrelometer => [0.22, 0.90, 0.84],
             _ => [0.30, 0.72, 1.00],
         };
@@ -522,12 +340,7 @@ impl MasteringWave10Runtime {
 
     pub fn set_master_volume_norm(&mut self, norm: f32) {
         self.master_volume_norm = fin0(norm).clamp(0.0, 1.0);
-        self.spec_floor_db = -100.0 + self.master_volume_norm * 40.0;
         self.tonnetz_sens = 0.75 + self.master_volume_norm * 1.35;
-    }
-
-    pub fn spec_freq_zoom(&self) -> f32 {
-        self.spec_freq_zoom
     }
 
     pub fn tonnetz_decay(&self) -> f32 {
@@ -540,11 +353,6 @@ impl MasteringWave10Runtime {
         self.radar_ring = [[0.0; 2]; RADAR_SECTORS];
         self.radar_rta = [0.0; RADAR_RTA_BANDS];
         self.radar_rta_peak = [0.0; RADAR_RTA_BANDS];
-        self.spec_seeded = false;
-        self.spec_wf_head = 0;
-        self.spec_wf.fill(0.0);
-        self.spec_rta = [0.0; SPEC_RTA_BANDS];
-        self.spec_rta_peak = [0.0; SPEC_RTA_BANDS];
         self.corr_seeded = false;
         self.corr_head = 0;
         self.corr_amp = [0.0; CORR_BANDS];
@@ -556,7 +364,6 @@ impl MasteringWave10Runtime {
         self.cqt_peak = [0.0; CQT_BINS];
         let (a_sz, b_sz) = match self.kind {
             HardwareDisplayKind::MasteringLoudnessRadar => (RADAR_SECTORS * 8, RADAR_RTA_BANDS * 8),
-            HardwareDisplayKind::MasteringLogSpectrogram => (SPEC_WF_COLS * SPEC_WF_BINS * 4, SPEC_RTA_BANDS * 8),
             HardwareDisplayKind::MasteringMultibandCorrelometer => (CORR_BANDS * 16, CORR_HIST_COLS * CORR_BANDS * 4),
             _ => (12 * 8, CQT_BINS * 8),
         };
@@ -570,13 +377,8 @@ impl MasteringWave10Runtime {
         self.dsp_bypass = state.dsp_bypass;
         self.dbfb_active = state.dbfb_enabled;
         self.surround_active = state.soundfield.venue != SoundfieldVenue::Bypass;
-
         let g1 = fin0(state.parametric_eq_l[1].gain_db).clamp(-12.0, 12.0);
-        let g2 = fin0(state.parametric_eq_l[2].gain_db).clamp(-12.0, 12.0);
-
-        self.spec_freq_zoom = (1.0 + g2 / 24.0).clamp(0.60, 1.75);
         self.tonnetz_decay = (0.78 + (g1 / 12.0) * 0.14).clamp(0.55, 0.94);
-
         for b in 0..CORR_BANDS {
             let g = fin0(state.graphic_eq_db[b.min(9)]).clamp(-12.0, 12.0);
             self.corr_trims[b] = (g / 24.0 + 0.5).clamp(0.05, 0.95);
@@ -602,9 +404,6 @@ impl MasteringWave10Runtime {
             }
             crate::displays::controller::damp_slice_f32(&mut self.radar_rta, damp);
             crate::displays::controller::damp_slice_f32(&mut self.radar_rta_peak, damp);
-            crate::displays::controller::damp_slice_f32(&mut self.spec_wf, damp);
-            crate::displays::controller::damp_slice_f32(&mut self.spec_rta, damp);
-            crate::displays::controller::damp_slice_f32(&mut self.spec_rta_peak, damp);
             crate::displays::controller::damp_slice_f32(&mut self.corr_amp, damp);
             crate::displays::controller::damp_slice_f32(&mut self.corr_peak, damp);
             crate::displays::controller::damp_slice_f32(&mut self.corr_hist, damp);
@@ -615,59 +414,44 @@ impl MasteringWave10Runtime {
             self.bounce_energy *= damp;
             if self.bounce_energy < 1.0e-4 { self.bounce_energy = 0.0; }
         }
-        let _t_scale = 1.0 - ((self.silence_sec - 0.08) / 0.18).clamp(0.0, 1.0);
-        self.anim_time_sec += dt * _t_scale;
+        let t_scale = 1.0 - ((self.silence_sec - 0.08) / 0.18).clamp(0.0, 1.0);
+        self.anim_time_sec += dt * t_scale;
         let has_signal = snap.bands_64_mid.iter().any(|&v| fin0(v) > 0.02);
         let tilt_delta_db = self.rta_tilt_db - 3.0;
         let tilt_gain = |u01: f32| -> f32 {
             10.0_f32.powf((tilt_delta_db * (u01 - 0.5) * 2.0) / 20.0)
         };
-        let e_mid: f32 = snap
-            .bands_64_mid
-            .iter()
-            .enumerate()
+        let e_mid: f32 = snap.bands_64_mid.iter().enumerate()
             .map(|(i, &v)| (fin0(v) * tilt_gain(i as f32 / 63.0)).clamp(0.0, 1.0))
-            .sum::<f32>()
-            / 64.0;
-        let e_cqt: f32 = snap
-            .cqt_84
-            .iter()
-            .map(|&v| fin0(v).clamp(0.0, 1.0))
-            .sum::<f32>()
-            / 84.0;
-        let tr10 = fin0(snap.fast_transient).clamp(0.0, 1.0);
-        let e_target = (0.65 * e_mid + 0.35 * e_cqt + 0.18 * tr10).clamp(0.0, 1.0);
+            .sum::<f32>() / 64.0;
+        let e_cqt: f32 = snap.cqt_84.iter().map(|&v| fin0(v).clamp(0.0, 1.0)).sum::<f32>() / 84.0;
+        let e_target = (0.65 * e_mid + 0.35 * e_cqt + 0.18 * fin0(snap.fast_transient).clamp(0.0, 1.0)).clamp(0.0, 1.0);
         self.bounce_energy = (self.bounce_energy + (e_target - self.bounce_energy) * 0.28).clamp(0.0, 1.0);
 
         match self.kind {
             HardwareDisplayKind::MasteringLoudnessRadar => {
-                // Normalize LUFS (-36..+9 LU around -14 LUFS -> 0.62)
                 let silent_rest = self.silence_sec > 0.45;
                 let mom = if silent_rest { -70.0 } else { fin0(snap.momentary_lufs).clamp(-70.0, 9.0) };
                 let st = if silent_rest { -70.0 } else { fin0(snap.short_term_lufs).clamp(-70.0, 9.0) };
                 let int_l = if silent_rest { -70.0 } else { fin0(snap.integrated_lufs).clamp(-70.0, 9.0) };
                 let lra = if silent_rest { 0.0 } else { fin0(snap.lra_lu).clamp(0.0, 30.0) };
                 let tp = if silent_rest { -70.0 } else { fin0(snap.true_peak_dbfs).clamp(-70.0, 6.0) };
-
                 let st_n = ((st + 42.0) / 45.0).clamp(0.0, 0.98);
                 let mom_n = ((mom + 42.0) / 45.0).clamp(0.0, 0.98);
                 self.radar_head = (self.radar_head + 1) % RADAR_SECTORS;
                 if self.silence_sec > 0.10 {
                     self.radar_ring[self.radar_head] = [0.0, 0.0];
-                } else if !self.radar_seeded && has_signal {
-                    self.radar_ring[self.radar_head] = [st_n, mom_n];
-                    self.radar_seeded = true;
                 } else {
                     self.radar_ring[self.radar_head] = [st_n, mom_n];
+                    if has_signal { self.radar_seeded = true; }
                 }
                 queue.write_buffer(&self.buf_a, 0, bytemuck::cast_slice(&self.radar_ring));
 
                 let mut rta_packed = [[0.0_f32; 2]; RADAR_RTA_BANDS];
                 for b in 0..RADAR_RTA_BANDS {
                     let freq = 20.0 * (1000.0_f32).powf((b as f32 + 0.5) / RADAR_RTA_BANDS as f32);
-                    let kw = k_weight_gain(freq);
                     let i0 = (b * 64) / RADAR_RTA_BANDS;
-                    let lv = (fin0(snap.bands_64_mid[i0.min(63)]) * kw * tilt_gain(b as f32 / (RADAR_RTA_BANDS - 1) as f32)).clamp(0.0, 0.98);
+                    let lv = (fin0(snap.bands_64_mid[i0.min(63)]) * k_weight_gain(freq) * tilt_gain(b as f32 / (RADAR_RTA_BANDS - 1) as f32)).clamp(0.0, 0.98);
                     self.radar_rta[b] = self.radar_rta[b] * 0.45 + lv * 0.55;
                     if self.radar_rta[b] >= self.radar_rta_peak[b] {
                         self.radar_rta_peak[b] = self.radar_rta[b];
@@ -679,19 +463,9 @@ impl MasteringWave10Runtime {
                 queue.write_buffer(&self.buf_b, 0, bytemuck::cast_slice(&rta_packed));
 
                 MasteringWave10Uniform {
-                    params_a: [
-                        self.radar_head as f32,
-                        45.0,
-                        if self.dbfb_active { 1.0 } else { 0.0 },
-                        if self.dsp_bypass { 1.0 } else { 0.0 },
-                    ],
+                    params_a: [self.radar_head as f32, 45.0, if self.dbfb_active { 1.0 } else { 0.0 }, if self.dsp_bypass { 1.0 } else { 0.0 }],
                     params_b: [fin0(self.anim_time_sec), int_l, st, lra],
-                    aux_a: [
-                        tp,
-                        mom,
-                        0.75 + self.master_volume_norm * 0.75,
-                        if self.surround_active { 1.0 } else { 0.0 },
-                    ],
+                    aux_a: [tp, mom, 0.75 + self.master_volume_norm * 0.75, if self.surround_active { 1.0 } else { 0.0 }],
                     aux_b: [0.0; 4],
                     label_a: pack_ascii8(&format!("{:+5.1}LU", sanitize_signed_zero_eps(int_l, 0.05))),
                     label_b: pack_ascii8(&format!("{:+5.1}LU", sanitize_signed_zero_eps(st, 0.05))),
@@ -700,87 +474,9 @@ impl MasteringWave10Runtime {
                     tuning: [self.tuning[0], self.tuning[1], self.tuning[2], 0.0],
                 }
             }
-            HardwareDisplayKind::MasteringLogSpectrogram => {
-                if !self.spec_seeded && has_signal {
-                    for col in 0..SPEC_WF_COLS {
-                        let ph = col as f32 * 0.08;
-                        let mod_env = 0.88 + 0.12 * ph.sin();
-                        let base = col * SPEC_WF_BINS;
-                        for bin in 0..SPEC_WF_BINS {
-                            let s0 = fin0(snap.bands_512_mid[bin * 2]);
-                            let s1 = fin0(snap.bands_512_mid[bin * 2 + 1]);
-                            let live = (s0.max(s1) * 1.15).clamp(0.0, 1.0);
-                            self.spec_wf[base + bin] = (live * mod_env).clamp(0.0, 1.0);
-                        }
-                    }
-                    self.spec_wf_head = SPEC_WF_COLS - 1;
-                    self.spec_seeded = true;
-                } else {
-                    self.spec_wf_head = (self.spec_wf_head + 1) % SPEC_WF_COLS;
-                    let base = self.spec_wf_head * SPEC_WF_BINS;
-                    for bin in 0..SPEC_WF_BINS {
-                        let s0 = fin0(snap.bands_512_mid[bin * 2]);
-                        let s1 = fin0(snap.bands_512_mid[bin * 2 + 1]);
-                        let v = (s0.max(s1) * 1.15).clamp(0.0, 1.0);
-                        self.spec_wf[base + bin] = v;
-                    }
-                }
-                queue.write_buffer(&self.buf_a, 0, bytemuck::cast_slice(&self.spec_wf));
-
-                let mut peak_bin = 0usize;
-                let mut peak_val = 0.0_f32;
-                let mut rta_packed = [[0.0_f32; 2]; SPEC_RTA_BANDS];
-                for b in 0..SPEC_RTA_BANDS {
-                    let lv = (fin0(snap.bands_64_mid[b]) * tilt_gain(b as f32 / (SPEC_RTA_BANDS - 1) as f32)).clamp(0.0, 0.99);
-                    if lv > peak_val {
-                        peak_val = lv;
-                        peak_bin = b;
-                    }
-                    self.spec_rta[b] = self.spec_rta[b] * 0.45 + lv * 0.55;
-                    if self.spec_rta[b] >= self.spec_rta_peak[b] {
-                        self.spec_rta_peak[b] = self.spec_rta[b];
-                    } else {
-                        self.spec_rta_peak[b] = (self.spec_rta_peak[b] - 0.28 * dt).max(self.spec_rta[b]);
-                    }
-                    rta_packed[b] = [self.spec_rta[b], self.spec_rta_peak[b]];
-                }
-                queue.write_buffer(&self.buf_b, 0, bytemuck::cast_slice(&rta_packed));
-
-                let peak_hz = 20.0 * (1000.0_f32).powf(peak_bin as f32 / 63.0);
-                let pal_name = if self.dbfb_active { "INFERNO" } else { "MAGMA" };
-                MasteringWave10Uniform {
-                    params_a: [
-                        self.spec_wf_head as f32,
-                        fin0(self.spec_freq_zoom),
-                        fin0(self.spec_floor_db),
-                        if self.dbfb_active { 1.0 } else { 0.0 },
-                    ],
-                    params_b: [
-                        fin0(self.anim_time_sec),
-                        if self.surround_active { 1.0 } else { 0.0 },
-                        if self.dsp_bypass { 1.0 } else { 0.0 },
-                        fin0(snap.short_term_lufs).clamp(-70.0, 6.0),
-                    ],
-                    aux_a: [fin0(peak_hz), fin0(snap.crest_factor_db), fin0(snap.fast_transient), 0.0],
-                    aux_b: [0.0; 4],
-                    label_a: pack_ascii8(&format!("{:5.0}Hz", sanitize_signed_zero_eps(peak_hz, 0.5))),
-                    label_b: pack_ascii8(&format!("{:4.0}dB", sanitize_signed_zero_eps(self.spec_floor_db, 0.5))),
-                    label_c: pack_ascii8(pal_name),
-                    label_d: [0; 4],
-                    tuning: [self.tuning[0], self.tuning[1], self.tuning[2], 0.0],
-                }
-            }
             HardwareDisplayKind::MasteringMultibandCorrelometer => {
-                // 8 log crossover bands mapped onto 64 log-spaced FFT bins
                 const RANGES: [(usize, usize); CORR_BANDS] = [
-                    (0, 9),
-                    (10, 18),
-                    (19, 27),
-                    (28, 36),
-                    (37, 45),
-                    (46, 52),
-                    (53, 58),
-                    (59, 63),
+                    (0, 9), (10, 18), (19, 27), (28, 36), (37, 45), (46, 52), (53, 58), (59, 63),
                 ];
                 let mut band_packed = [[0.0_f32; 4]; CORR_BANDS];
                 let mut worst_r = 1.0_f32;
@@ -790,8 +486,7 @@ impl MasteringWave10Runtime {
                         let base = col * CORR_BANDS;
                         for b in 0..CORR_BANDS {
                             let rk_base = fin0(snap.phase_corr_8[b]).clamp(-1.0, 1.0);
-                            self.corr_hist[base + b] =
-                                (rk_base + 0.12 * (col as f32 * 0.06 + b as f32 * 0.8).sin()).clamp(-1.0, 1.0);
+                            self.corr_hist[base + b] = (rk_base + 0.12 * (col as f32 * 0.06 + b as f32 * 0.8).sin()).clamp(-1.0, 1.0);
                         }
                     }
                     self.corr_head = CORR_HIST_COLS - 1;
@@ -800,7 +495,6 @@ impl MasteringWave10Runtime {
                     self.corr_head = (self.corr_head + 1) % CORR_HIST_COLS;
                 }
                 let h_base = self.corr_head * CORR_BANDS;
-
                 for b in 0..CORR_BANDS {
                     let rk = if self.silence_sec > 0.10 { 0.0 } else { fin0(snap.phase_corr_8[b]).clamp(-1.0, 1.0) };
                     if rk < worst_r { worst_r = rk; }
@@ -808,9 +502,7 @@ impl MasteringWave10Runtime {
                     self.corr_hist[h_base + b] = rk;
                     let (lo, hi) = RANGES[b];
                     let mut pk_a = 0.0_f32;
-                    for i in lo..=hi {
-                        pk_a = pk_a.max(fin0(snap.bands_64_mid[i]));
-                    }
+                    for i in lo..=hi { pk_a = pk_a.max(fin0(snap.bands_64_mid[i])); }
                     let trimmed = (pk_a * tilt_gain(b as f32 / (CORR_BANDS - 1) as f32) * (0.55 + self.corr_trims[b] * 0.90)).clamp(0.0, 0.98);
                     self.corr_amp[b] = self.corr_amp[b] * 0.42 + trimmed * 0.58;
                     self.corr_peak[b] = self.corr_amp[b].max(self.corr_peak[b] - 0.25 * dt);
@@ -818,23 +510,12 @@ impl MasteringWave10Runtime {
                 }
                 queue.write_buffer(&self.buf_a, 0, bytemuck::cast_slice(&band_packed));
                 queue.write_buffer(&self.buf_b, 0, bytemuck::cast_slice(&self.corr_hist));
-
                 let avg_r = if self.silence_sec > 0.45 { 0.0 } else { (sum_r / 8.0).clamp(-1.0, 1.0) };
                 if self.silence_sec > 0.45 { worst_r = 0.0; }
                 let cancel = worst_r < -0.10;
                 MasteringWave10Uniform {
-                    params_a: [
-                        self.corr_head as f32,
-                        if self.dbfb_active { 1.0 } else { 0.0 },
-                        if self.surround_active { 1.0 } else { 0.0 },
-                        0.65 + self.master_volume_norm * 0.70,
-                    ],
-                    params_b: [
-                        fin0(self.anim_time_sec),
-                        worst_r,
-                        avg_r,
-                        if cancel { 1.0 } else { 0.0 },
-                    ],
+                    params_a: [self.corr_head as f32, if self.dbfb_active { 1.0 } else { 0.0 }, if self.surround_active { 1.0 } else { 0.0 }, 0.65 + self.master_volume_norm * 0.70],
+                    params_b: [fin0(self.anim_time_sec), worst_r, avg_r, if cancel { 1.0 } else { 0.0 }],
                     aux_a: [0.0; 4],
                     aux_b: [0.0; 4],
                     label_a: pack_ascii8(&format!("{:+4.2}", sanitize_signed_zero_eps(avg_r, 0.005))),
@@ -845,76 +526,36 @@ impl MasteringWave10Runtime {
                 }
             }
             _ => {
-                // HarmonicEulerTonnetz
                 let mut ch_packed = [[0.0_f32; 2]; 12];
                 for c in 0..12 {
                     let v = fin0(snap.chroma_12[c]).clamp(0.0, 1.0);
-                    let prev = self.chroma_smooth[c] * self.tonnetz_decay;
-                    self.chroma_smooth[c] = v.max(prev).clamp(0.0, 1.0);
+                    self.chroma_smooth[c] = v.max(self.chroma_smooth[c] * self.tonnetz_decay).clamp(0.0, 1.0);
                     self.chroma_peak[c] = self.chroma_smooth[c].max(self.chroma_peak[c] - 0.18 * dt);
                     ch_packed[c] = [self.chroma_smooth[c], self.chroma_peak[c]];
                 }
                 queue.write_buffer(&self.buf_a, 0, bytemuck::cast_slice(&ch_packed));
-
                 let mut peak_bin = 0usize;
                 let mut peak_val = 0.0_f32;
                 let mut cqt_packed = [[0.0_f32; 2]; CQT_BINS];
                 for b in 0..CQT_BINS {
                     let v = (fin0(snap.cqt_84[b]).max(0.0).sqrt() * 1.18 * tilt_gain(b as f32 / (CQT_BINS - 1) as f32)).clamp(0.0, 1.0);
-                    if v > peak_val {
-                        peak_val = v;
-                        peak_bin = b;
-                    }
-                    let prev = self.cqt_smooth[b] * self.tonnetz_decay;
-                    self.cqt_smooth[b] = v.max(prev).clamp(0.0, 1.0);
+                    if v > peak_val { peak_val = v; peak_bin = b; }
+                    self.cqt_smooth[b] = v.max(self.cqt_smooth[b] * self.tonnetz_decay).clamp(0.0, 1.0);
                     self.cqt_peak[b] = self.cqt_smooth[b].max(self.cqt_peak[b] - 0.22 * dt);
                     cqt_packed[b] = [self.cqt_smooth[b], self.cqt_peak[b]];
                 }
                 queue.write_buffer(&self.buf_b, 0, bytemuck::cast_slice(&cqt_packed));
-
                 let peak_hz = 32.703_f32 * 2.0_f32.powf(peak_bin as f32 / 12.0);
-                let key_lbl = format!(
-                    "{} {}",
-                    note_name(snap.dominant_key_root),
-                    if snap.dominant_key_minor { "MINOR" } else { "MAJOR" }
-                );
+                let key_lbl = format!("{} {}", note_name(snap.dominant_key_root), if snap.dominant_key_minor { "MINOR" } else { "MAJOR" });
                 let (eff_root, eff_q, chord_lbl) = if snap.dominant_chord_quality == ChordQuality::None {
-                    (
-                        snap.dominant_key_root,
-                        if snap.dominant_key_minor { 2.0 } else { 1.0 },
-                        key_lbl.clone(),
-                    )
+                    (snap.dominant_key_root, if snap.dominant_key_minor { 2.0 } else { 1.0 }, key_lbl.clone())
                 } else {
-                    (
-                        snap.dominant_chord_root,
-                        snap.dominant_chord_quality as u8 as f32,
-                        format!(
-                            "{} {}",
-                            note_name(snap.dominant_chord_root),
-                            chord_suffix(snap.dominant_chord_quality)
-                        ),
-                    )
+                    (snap.dominant_chord_root, snap.dominant_chord_quality as u8 as f32, format!("{} {}", note_name(snap.dominant_chord_root), chord_suffix(snap.dominant_chord_quality)))
                 };
-
                 MasteringWave10Uniform {
-                    params_a: [
-                        fin0(self.tonnetz_decay),
-                        fin0(self.tonnetz_sens),
-                        if self.dbfb_active { 1.0 } else { 0.0 },
-                        if self.surround_active { 1.0 } else { 0.0 },
-                    ],
-                    params_b: [
-                        fin0(self.anim_time_sec),
-                        snap.dominant_key_root as f32,
-                        if snap.dominant_key_minor { 1.0 } else { 0.0 },
-                        eff_root as f32,
-                    ],
-                    aux_a: [
-                        eff_q,
-                        fin0(snap.chord_confidence),
-                        fin0(snap.key_confidence),
-                        fin0(peak_hz),
-                    ],
+                    params_a: [fin0(self.tonnetz_decay), fin0(self.tonnetz_sens), if self.dbfb_active { 1.0 } else { 0.0 }, if self.surround_active { 1.0 } else { 0.0 }],
+                    params_b: [fin0(self.anim_time_sec), snap.dominant_key_root as f32, if snap.dominant_key_minor { 1.0 } else { 0.0 }, eff_root as f32],
+                    aux_a: [eff_q, fin0(snap.chord_confidence), fin0(snap.key_confidence), fin0(peak_hz)],
                     aux_b: [0.0; 4],
                     label_a: pack_ascii8(&key_lbl),
                     label_b: pack_ascii8(&chord_lbl),
@@ -928,94 +569,5 @@ impl MasteringWave10Runtime {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::audio_gpu::HeadlessRenderContext;
-
-    #[test]
-    fn wave10_uniform_is_144_bytes() {
-        assert_eq!(std::mem::size_of::<MasteringWave10Uniform>(), 144);
-    }
-
-    #[test]
-    fn wave10_interactive_dsp_state_couples_cleanly() {
-        let ctx = HeadlessRenderContext::new_headless()
-            .expect("expected headless Vulkan/Lavapipe adapter");
-        let group0 = AudioGroup0Resources::new(&ctx.device);
-        let pipes = MasteringWave10Pipelines::new(&ctx.device, &group0);
-        let mut rt = pipes.create_runtime(
-            &ctx.device,
-            &ctx.queue,
-            HardwareDisplayKind::MasteringLogSpectrogram,
-        );
-
-        let mut dsp = DspChainState::default();
-        dsp.parametric_eq_l[1].gain_db = 9.0;
-        dsp.parametric_eq_l[2].gain_db = 10.0;
-        dsp.parametric_eq_l[3].gain_db = -9.0;
-        dsp.graphic_eq_db[0] = 10.0;
-        dsp.graphic_eq_db[7] = -10.0;
-        rt.sync_dsp_state(&dsp);
-        rt.set_master_volume_norm(0.85);
-
-        assert!(rt.spec_freq_zoom() > 1.35);
-        assert!(rt.tonnetz_decay() > 0.85);
-        assert!(rt.corr_trims[0] > 0.85);
-        assert!(rt.corr_trims[7] < 0.15);
-        assert!(rt.spec_floor_db > -70.0);
-        assert!(rt.tonnetz_sens > 1.8);
-    }
-
-    #[test]
-    fn wave10_shaders_compile_under_naga_and_scrub_non_finite_inputs() {
-        let ctx = HeadlessRenderContext::new_headless()
-            .expect("expected headless Vulkan/Lavapipe adapter");
-        let group0 = AudioGroup0Resources::new(&ctx.device);
-        let pipes = MasteringWave10Pipelines::new(&ctx.device, &group0);
-
-        let mut bad_snap = AudioFrameSnapshot::default();
-        bad_snap.momentary_lufs = f32::NAN;
-        bad_snap.short_term_lufs = f32::INFINITY;
-        bad_snap.integrated_lufs = f32::NEG_INFINITY;
-        bad_snap.true_peak_dbfs = f32::NAN;
-        bad_snap.phase_corr_8[0] = f32::NAN;
-        bad_snap.bands_512_mid[0] = f32::INFINITY;
-        bad_snap.bands_64_mid[2] = f32::NAN;
-        bad_snap.chroma_12[0] = f32::NAN;
-        bad_snap.cqt_84[5] = f32::INFINITY;
-
-        for kind in [
-            HardwareDisplayKind::MasteringLoudnessRadar,
-            HardwareDisplayKind::MasteringLogSpectrogram,
-            HardwareDisplayKind::MasteringMultibandCorrelometer,
-            HardwareDisplayKind::HarmonicEulerTonnetz,
-        ] {
-            let mut rt = pipes.create_runtime(&ctx.device, &ctx.queue, kind);
-            assert!(
-                rt.vram_bytes < 16 * 1024 * 1024,
-                "{kind:?} runtime VRAM too high: {}",
-                rt.vram_bytes
-            );
-            let mut dsp = DspChainState::default();
-            dsp.dbfb_enabled = true;
-            dsp.parametric_eq_l[2].gain_db = f32::NAN;
-            dsp.graphic_eq_db[3] = f32::INFINITY;
-            rt.sync_dsp_state(&dsp);
-
-            let u = rt.step_and_upload(&ctx.queue, &bad_snap, 0.016);
-            let words: &[f32] = bytemuck::cast_slice(std::slice::from_ref(&u));
-            for (idx, &v) in words[..16].iter().chain(words[32..36].iter()).enumerate() {
-                assert!(v.is_finite(), "non-finite f32 field {idx} on {kind:?}: {v}");
-            }
-
-            // Exercise real GPU compute dispatch + ping-pong swap + persistence zero-clear
-            let mut enc = ctx.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("w10_test_enc"),
-            });
-            pipes.update_and_dispatch(&ctx.queue, &mut enc, &group0, &mut rt, &bad_snap, 0.016);
-            ctx.queue.submit(Some(enc.finish()));
-            let _ = ctx.device.poll(wgpu::PollType::wait_indefinitely());
-            rt.clear_persistence(&ctx.queue);
-        }
-    }
-}
+#[path = "mastering_wave10_tests.rs"]
+mod tests;

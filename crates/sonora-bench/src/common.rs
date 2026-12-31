@@ -159,6 +159,22 @@ pub fn max_snapshot_silence_residue(snap: &AudioFrameSnapshot) -> f32 {
     for &[l, r] in &snap.stereo_pcm_1024 {
         m = m.max(l.abs()).max(r.abs());
     }
+    let floor = sonora_core::SILENCE_FLOOR_DB;
+    for &db in snap
+        .spec_reassigned_dbfs
+        .iter()
+        .chain(snap.spec_raw_dbfs.iter())
+        .chain(snap.spec_peak_hold_dbfs.iter())
+    {
+        m = m.max((db - floor).max(0.0));
+    }
+    for &v in &snap.spec_ms_balance {
+        m = m.max(v.abs());
+    }
+    m = m.max(snap.reassigned_centroid_hz.abs());
+    m = m.max(snap.spectral_crest_db.abs());
+    m = m.max(snap.reassigned_peak_hz.abs());
+    m = m.max(snap.reassigned_ms_width.abs());
     m
 }
 
