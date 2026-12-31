@@ -1,17 +1,14 @@
 use std::path::Path;
 
 use sonora_core::{
-    DspChainState, HardwareDisplayKind, PresetMetadata, PresetParamValue, SceneEngineKind,
+    DspChainState, HardwareDisplayKind, PresetMetadata, PresetParamValue, PresentationMode,
+    SceneEngineKind,
 };
 
-use crate::displays::{
-    DiegeticBounceLight,
-};
-use crate::faceplates::{
-    create_bespoke_faceplate,
-};
+use crate::displays::{DiegeticBounceLight, HardwareDisplayCompute};
+use crate::dual_bay::{SecondaryDisplayRuntime, SecondaryRenderBay};
+use crate::faceplates::create_bespoke_faceplate;
 use crate::quality::QualityProfile;
-
 
 use crate::renderer::SonoraRenderer;
 
@@ -146,6 +143,7 @@ impl SonoraRenderer {
         }
 
         self.vram.active_preset_bytes = preset_bytes;
+        self.recompute_vram_budget();
         Ok(())
     }
 
@@ -269,6 +267,7 @@ impl SonoraRenderer {
         preset_bytes = preset_bytes.saturating_add(scene.vram_bytes);
         self.vram.active_preset_bytes = preset_bytes;
         self.active_scene = Some(scene);
+        self.recompute_vram_budget();
         Ok(())
     }
 
@@ -300,6 +299,7 @@ impl SonoraRenderer {
         self.wave09_mastering_rt = None;
         self.wave10_mastering_rt = None;
         self.vram.active_preset_bytes = 0;
+        self.recompute_vram_budget();
     }
 
     pub fn apply_preset_params(&mut self, params: &[(&str, PresetParamValue)]) {
@@ -458,12 +458,18 @@ impl SonoraRenderer {
         if let Some(ref mut ctrl) = self.active_controller {
             ctrl.sync_dsp_state(state);
         }
+        if let Some(ref mut sb) = self.secondary_bay {
+            sb.sync_dsp_state(state);
+        }
     }
 
     pub fn sync_ghost_reference(&mut self, ghost: &sonora_core::GhostTonalComparison) {
         self.controller_registry.set_ghost_reference(*ghost);
         if let Some(ref mut ctrl) = self.active_controller {
             ctrl.sync_ghost_reference(ghost);
+        }
+        if let Some(ref mut sb) = self.secondary_bay {
+            sb.sync_ghost_reference(ghost);
         }
     }
 
@@ -504,6 +510,242 @@ impl SonoraRenderer {
         if let Some(ref mut ctrl) = self.active_controller {
             ctrl.set_master_volume_norm(clamped);
         }
+        if let Some(ref mut sb) = self.secondary_bay {
+            sb.set_master_volume_norm(clamped);
+        }
+    }
+
+    pub fn is_dual_bay_enabled(&self) -> bool {
+        self.secondary_bay.is_some()
+    }
+
+    pub fn set_dual_bay_enabled(&mut self, enabled: bool) {
+        if enabled {
+            if self.secondary_bay.is_none() {
+                self.secondary_bay = Some(Box::new(SecondaryRenderBay::new(&self.device)));
+            }
+        } else if let Some(mut sb) = self.secondary_bay.take() {
+            sb.unload(&self.device);
+            drop(sb);
+            self.decal_cache.prune_dead();
+        }
+        self.recompute_vram_budget();
+    }
+
+    pub fn right_presentation_mode(&self) -> PresentationMode {
+        self.secondary_bay
+            .as_ref()
+            .map(|sb| sb.presentation_mode)
+            .unwrap_or(PresentationMode::BareSpectrum)
+    }
+
+    pub fn set_right_presentation_mode(&mut self, mode: PresentationMode) {
+        if let Some(ref mut sb) = self.secondary_bay {
+            sb.presentation_mode = mode;
+        }
+    }
+
+    pub fn set_right_custom_param_norms(&mut self, norms: [f32; 3]) {
+        if let Some(ref mut sb) = self.secondary_bay {
+            sb.custom_param_norms = norms.map(|v| v.clamp(0.0, 1.0));
+        }
+    }
+
+    pub fn apply_right_preset_params(&mut self, params: &[(&str, PresetParamValue)]) {
+        if let Some(ref mut sb) = self.secondary_bay {
+            sb.apply_preset_params(params);
+        }
+    }
+
+    pub fn right_faceplate_mut(
+        &mut self,
+    ) -> Option<&mut (dyn crate::faceplates::BespokeFaceplate + 'static)> {
+        self.secondary_bay
+            .as_mut()
+            .and_then(|sb| sb.active_faceplate.as_deref_mut())
+    }
+
+    pub fn load_right_preset(&mut self, preset: &PresetMetadata) -> Result<(), String> {
+        if self.secondary_bay.is_none() {
+            self.secondary_bay = Some(Box::new(SecondaryRenderBay::new(&self.device)));
+        }
+        let mut sb = self.secondary_bay.take().unwrap();
+        sb.unload(&self.device);
+        self.decal_cache.prune_dead();
+
+        sb.active_preset_meta = Some(*preset);
+        sb.active_engine = preset.engine;
+        sb.active_display = preset.display_kind;
+        sb.custom_param_norms = [0.5; 3];
+        for (i, desc) in preset.params.iter().take(3).enumerate() {
+            sb.custom_param_norms[i] = desc
+                .kind
+                .to_normalized(desc.kind.default_value())
+                .clamp(0.0, 1.0);
+        }
+
+        if let Some(fp) = create_bespoke_faceplate(
+            preset.id,
+            &self.device,
+            &self.queue,
+            &mut self.decal_cache,
+            &self.materials,
+        ) {
+            sb.active_faceplate = Some(fp);
+            sb.faceplate_2d = None;
+        } else {
+            sb.ensure_faceplate_2d(&self.device, &self.audio_group0);
+        }
+
+        let dk = preset.display_kind;
+        sb.display_rt = if dk == HardwareDisplayKind::MiniMetersQuad {
+            let mut mm = self.minimeters_pipe.create_runtime(&self.device);
+            mm.sync_dsp_state(&self.last_dsp_state);
+            SecondaryDisplayRuntime::MiniMeters(mm)
+        } else if dk.is_sony_wave01() {
+            let mut rt = self.wave01_vfd_pipes.create_runtime(&self.device, dk);
+            rt.master_volume_norm = self.master_volume_norm;
+            rt.sync_dsp_state(&self.last_dsp_state);
+            SecondaryDisplayRuntime::Wave01(rt)
+        } else if dk.is_wave02_vfd() {
+            let mut rt = self.wave02_vfd_pipes.create_runtime(&self.device, dk);
+            rt.master_volume_norm = self.master_volume_norm;
+            rt.sync_dsp_state(&self.last_dsp_state);
+            SecondaryDisplayRuntime::Wave02(rt)
+        } else if dk.is_wave03_car_vfd() {
+            let mut rt = self.wave03_car_pipes.create_runtime(&self.device, dk);
+            rt.master_volume_norm = self.master_volume_norm;
+            rt.sync_dsp_state(&self.last_dsp_state);
+            SecondaryDisplayRuntime::Wave03(rt)
+        } else if dk.is_wave04_car_oel() {
+            let mut rt = self.wave04_car_pipes.create_runtime(&self.device, dk);
+            rt.master_volume_norm = self.master_volume_norm;
+            rt.sync_dsp_state(&self.last_dsp_state);
+            SecondaryDisplayRuntime::Wave04(rt)
+        } else if dk.is_wave05_car_vfd() {
+            let mut rt = self.wave05_car_pipes.create_runtime(&self.device, dk);
+            rt.master_volume_norm = self.master_volume_norm;
+            rt.sync_dsp_state(&self.last_dsp_state);
+            SecondaryDisplayRuntime::Wave05(rt)
+        } else if dk.is_wave06_car_vfd() {
+            let mut rt = self.wave06_car_pipes.create_runtime(&self.device, dk);
+            rt.master_volume_norm = self.master_volume_norm;
+            rt.sync_dsp_state(&self.last_dsp_state);
+            SecondaryDisplayRuntime::Wave06(rt)
+        } else if dk.is_wave07_car_vfd() {
+            let mut rt = self.wave07_car_pipes.create_runtime(&self.device, dk);
+            rt.master_volume_norm = self.master_volume_norm;
+            rt.sync_dsp_state(&self.last_dsp_state);
+            SecondaryDisplayRuntime::Wave07(rt)
+        } else if dk.is_wave08_car_display() {
+            let mut rt = self.wave08_car_pipes.create_runtime(&self.device, dk);
+            rt.master_volume_norm = self.master_volume_norm;
+            rt.sync_dsp_state(&self.last_dsp_state);
+            SecondaryDisplayRuntime::Wave08(rt)
+        } else if dk.is_wave09_mastering_display() {
+            let mut rt = self.wave09_mastering_pipes.create_runtime(&self.device, dk);
+            rt.set_master_volume_norm(self.master_volume_norm);
+            rt.sync_dsp_state(&self.last_dsp_state);
+            SecondaryDisplayRuntime::Wave09(rt)
+        } else if dk.is_wave10_mastering_display() {
+            let mut rt = self
+                .wave10_mastering_pipes
+                .create_runtime(&self.device, &self.queue, dk);
+            rt.set_master_volume_norm(self.master_volume_norm);
+            rt.sync_dsp_state(&self.last_dsp_state);
+            SecondaryDisplayRuntime::Wave10(rt)
+        } else if let Some(mut ctrl) =
+            self.controller_registry
+                .create(&self.device, &self.queue, &self.audio_group0, dk)
+        {
+            ctrl.set_master_volume_norm(self.master_volume_norm);
+            ctrl.sync_dsp_state(&self.last_dsp_state);
+            ctrl.mount(&self.device, &self.queue, None);
+            SecondaryDisplayRuntime::Controller(ctrl)
+        } else if dk != HardwareDisplayKind::None {
+            let mut legacy = Box::new(HardwareDisplayCompute::new(&self.device, &self.audio_group0));
+            legacy.master_volume_norm = self.master_volume_norm;
+            legacy.sync_dsp_state(&self.last_dsp_state);
+            if dk == HardwareDisplayKind::VfdStrD2020 {
+                legacy.reset_vfd_str_params();
+            }
+            SecondaryDisplayRuntime::LegacyDisplay(legacy)
+        } else {
+            SecondaryDisplayRuntime::None
+        };
+
+        self.secondary_bay = Some(sb);
+        self.recompute_vram_budget();
+        Ok(())
+    }
+
+    pub(crate) fn recompute_vram_budget(&mut self) {
+        let mut left_non_decal = 0u64;
+        if let Some(ref fp) = self.active_faceplate {
+            left_non_decal = left_non_decal.saturating_add(fp.silk_vram_bytes());
+        }
+        left_non_decal = left_non_decal.saturating_add(self.faceplate_2d.sanctuary_vram_bytes);
+        if let Some(ref scene) = self.active_scene {
+            left_non_decal = left_non_decal.saturating_add(scene.vram_bytes);
+        }
+        if let Some(ref ctrl) = self.active_controller {
+            left_non_decal = left_non_decal.saturating_add(ctrl.active_vram_bytes());
+        }
+        if let Some(ref rt) = self.minimeters_rt {
+            left_non_decal = left_non_decal.saturating_add(rt.vram_bytes);
+        }
+        if let Some(ref rt) = self.wave01_vfd_rt {
+            left_non_decal = left_non_decal.saturating_add(rt.vram_bytes);
+        }
+        if let Some(ref rt) = self.wave02_vfd_rt {
+            left_non_decal = left_non_decal.saturating_add(rt.vram_bytes);
+        }
+        if let Some(ref rt) = self.wave03_car_rt {
+            left_non_decal = left_non_decal.saturating_add(rt.vram_bytes);
+        }
+        if let Some(ref rt) = self.wave04_car_rt {
+            left_non_decal = left_non_decal.saturating_add(rt.vram_bytes);
+        }
+        if let Some(ref rt) = self.wave05_car_rt {
+            left_non_decal = left_non_decal.saturating_add(rt.vram_bytes);
+        }
+        if let Some(ref rt) = self.wave06_car_rt {
+            left_non_decal = left_non_decal.saturating_add(rt.vram_bytes);
+        }
+        if let Some(ref rt) = self.wave07_car_rt {
+            left_non_decal = left_non_decal.saturating_add(rt.vram_bytes);
+        }
+        if let Some(ref rt) = self.wave08_car_rt {
+            left_non_decal = left_non_decal.saturating_add(rt.vram_bytes);
+        }
+        if let Some(ref rt) = self.wave09_mastering_rt {
+            left_non_decal = left_non_decal.saturating_add(rt.vram_bytes);
+        }
+        if let Some(ref rt) = self.wave10_mastering_rt {
+            left_non_decal = left_non_decal.saturating_add(rt.vram_bytes);
+        }
+        if let Some(ref rt) = self.sanctuary_rt {
+            left_non_decal = left_non_decal.saturating_add(rt.vram_bytes);
+        }
+        if let Some(ref rt) = self.wangan_rt {
+            left_non_decal = left_non_decal.saturating_add(rt.vram_bytes);
+        }
+
+        let right_non_decal = self
+            .secondary_bay
+            .as_ref()
+            .map_or(0, |sb| sb.preset_vram_bytes_no_decals());
+
+        self.vram.active_preset_bytes = left_non_decal
+            .saturating_add(right_non_decal)
+            .saturating_add(self.decal_cache.live_vram_bytes());
+
+        let base_post = self.targets.as_ref().map_or(0, |t| t.vram_bytes);
+        let scratch = self
+            .secondary_bay
+            .as_ref()
+            .map_or(0, |sb| sb.scratch_vram_bytes());
+        self.vram.post_target_bytes = base_post.saturating_add(scratch);
     }
 
     pub fn set_quality(&mut self, quality: QualityProfile) {
@@ -515,7 +757,7 @@ impl SonoraRenderer {
                 self.wangan_pipe.ensure_4x_pipelines(&self.device);
             }
             self.targets = None;
-            self.vram.post_target_bytes = 0;
+            self.recompute_vram_budget();
         }
     }
 
@@ -558,8 +800,8 @@ impl SonoraRenderer {
                 self.quality.bloom_mip_count(),
                 need_depth,
             );
-            self.vram.post_target_bytes = targets.vram_bytes;
             self.targets = Some(targets);
+            self.recompute_vram_budget();
         }
         (iw, ih)
     }

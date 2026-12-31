@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use sonora_core::{
-    fin0, DvrTimelineView, EqOverlayMode, GhostTonalComparison, PresentationMode,
+    fin0, BayFocus, DvrTimelineView, EqOverlayMode, GhostTonalComparison, PresentationMode,
     SoundfieldVenue, StudioPlinthProfile, StudioSceneSlot, TestSignalMode, VisualRealm, STUDIO_SCENE_SLOT_COUNT,
 };
 use sonora_render::QualityProfile;
@@ -18,6 +18,10 @@ pub enum StudioUiHitTarget {
     PresetPicker,
     FavoriteToggle,
     NextPreset,
+    BayFocusLeft,
+    BayFocusRight,
+    DualBayToggle,
+    StripModeToggle,
     ViewModeToggle,
     ViewFaceplate,
     ViewBare,
@@ -52,6 +56,10 @@ pub struct StudioUiState {
     pub presentation_mode: PresentationMode,
     pub has_physical_faceplate: bool,
     pub has_bespoke_faceplate: bool,
+    pub dual_bay_enabled: bool,
+    pub active_bay_focus: BayFocus,
+    pub strip_mode_active: bool,
+    pub compact_strip_auto_hide: bool,
     pub top_bar_pinned: bool,
     pub dpi_scale: f32,
     pub audio_device_label: String,
@@ -112,6 +120,10 @@ impl Default for StudioUiState {
             presentation_mode: PresentationMode::BareSpectrum,
             has_physical_faceplate: true,
             has_bespoke_faceplate: true,
+            dual_bay_enabled: false,
+            active_bay_focus: BayFocus::Left,
+            strip_mode_active: false,
+            compact_strip_auto_hide: false,
             top_bar_pinned: true,
             dpi_scale: 1.0,
             audio_device_label: "System Loopback".into(),
@@ -264,15 +276,21 @@ impl StudioUiState {
             }
         }
 
-        if self.top_bar_pinned
+        let idle_hide_sec = if self.compact_strip_auto_hide {
+            1.6_f32
+        } else {
+            GALLERY_IDLE_HIDE_SEC
+        };
+        let force_visible = (self.top_bar_pinned && !self.compact_strip_auto_hide)
             || self.has_open_drawer()
             || self.control_hovered_or_dragged
             || !self.dvr.is_live
             || self.dvr.hover_datum_zone
-            || self.status_flash.is_some()
-        {
+            || self.status_flash.is_some();
+
+        if force_visible {
             self.pointer_idle_sec = 0.0;
-            if self.status_flash.is_some() || self.top_bar_pinned {
+            if self.status_flash.is_some() || (self.top_bar_pinned && !self.compact_strip_auto_hide) {
                 self.bar_opacity = 1.0;
             } else {
                 let wake_alpha = 1.0 - (-dt * 52.0).exp();
@@ -280,7 +298,7 @@ impl StudioUiState {
             }
         } else {
             self.pointer_idle_sec += dt;
-            if self.pointer_idle_sec >= GALLERY_IDLE_HIDE_SEC {
+            if self.pointer_idle_sec >= idle_hide_sec {
                 let hide_alpha = 1.0 - (-dt * 9.5).exp();
                 self.bar_opacity = (self.bar_opacity * (1.0 - hide_alpha)).clamp(0.0, 1.0);
                 if self.bar_opacity < 0.004 {
@@ -341,6 +359,11 @@ pub struct StudioLayout {
     pub preset_selector_rect: UiRect,
     pub fav_btn_rect: UiRect,
     pub next_btn_rect: UiRect,
+    pub bay_focus_group_rect: Option<UiRect>,
+    pub bay_focus_left_rect: Option<UiRect>,
+    pub bay_focus_right_rect: Option<UiRect>,
+    pub dual_bay_btn_rect: UiRect,
+    pub strip_mode_btn_rect: UiRect,
     pub view_mode_btn_rect: UiRect,
     pub view_faceplate_rect: UiRect,
     pub view_bare_rect: UiRect,

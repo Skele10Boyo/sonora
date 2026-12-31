@@ -305,6 +305,28 @@ pub fn preset_faceplate_profile(preset: &PresetMetadata) -> (FaceplateFamily, Fa
     (family, finish)
 }
 
+/// Selects an authentic companion preset for the Right Bay when Dual-Bay is enabled
+/// for the first time or when no right-bay preset has been saved yet.
+pub fn default_companion_preset_id(left_id: &str) -> &'static str {
+    match left_id {
+        "hw-ta-e2000" => "hw-ta-n77",
+        "hw-ta-n77" => "hw-ta-e2000",
+        "hw-seq-711" => "hw-ta-n77",
+        "technics-sh8066-touch" => "sansui-se9-servo",
+        "sansui-se9-servo" => "technics-sh8066-touch",
+        "klark-dn60-rt60" => {
+            if find_preset_by_id("vectorscope").is_some() {
+                "vectorscope"
+            } else {
+                "hw-ta-n77"
+            }
+        }
+        "car-pioneer-p99rs" => "car-alpine-cda9887",
+        "car-alpine-cda9887" => "car-pioneer-p99rs",
+        _ => "hw-ta-n77",
+    }
+}
+
 
 #[cfg(test)]
 mod tests {
@@ -646,5 +668,40 @@ mod tests {
         let bespoke = PRESET_CATALOG.iter().filter(|p| p.has_bespoke_faceplate).count();
         assert_eq!(phys, 39);
         assert_eq!(bespoke, 8);
+    }
+
+    #[test]
+    fn default_companion_preset_pairs_matched_units_cleanly() {
+        assert_eq!(default_companion_preset_id("hw-ta-e2000"), "hw-ta-n77");
+        assert_eq!(default_companion_preset_id("hw-ta-n77"), "hw-ta-e2000");
+        assert_eq!(default_companion_preset_id("hw-seq-711"), "hw-ta-n77");
+        assert_eq!(
+            default_companion_preset_id("technics-sh8066-touch"),
+            "sansui-se9-servo"
+        );
+        assert_eq!(
+            default_companion_preset_id("sansui-se9-servo"),
+            "technics-sh8066-touch"
+        );
+        assert_eq!(default_companion_preset_id("klark-dn60-rt60"), "vectorscope");
+        assert_eq!(
+            default_companion_preset_id("car-pioneer-p99rs"),
+            "car-alpine-cda9887"
+        );
+        assert_eq!(
+            default_companion_preset_id("car-alpine-cda9887"),
+            "car-pioneer-p99rs"
+        );
+        assert_eq!(default_companion_preset_id("glacier"), "hw-ta-n77");
+        for p in PRESET_CATALOG {
+            let comp = default_companion_preset_id(p.id);
+            assert_ne!(comp, p.id, "companion for {} must differ from itself", p.id);
+            assert!(
+                find_preset_by_id(comp).is_some(),
+                "companion {} for {} missing from PRESET_CATALOG",
+                comp,
+                p.id
+            );
+        }
     }
 }

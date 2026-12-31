@@ -1,6 +1,7 @@
 pub mod audio_gpu;
 pub mod controllers;
 pub mod displays;
+pub mod dual_bay;
 pub mod faceplate_2d;
 pub mod faceplates;
 mod glb_loader;
@@ -22,6 +23,9 @@ pub mod wangan;
 pub use audio_gpu::{
     requested_device_limits, AudioGroup0Resources, AudioTexturePacker, AudioUniformBlock,
     HeadlessRenderContext, AUDIO_TEX_HEIGHT, AUDIO_TEX_TEXELS, AUDIO_TEX_WIDTH, GROUP0_WGSL_HEADER,
+};
+pub use dual_bay::{
+    compute_dual_bay_split, DualBaySplit, SecondaryDisplayRuntime, SecondaryRenderBay,
 };
 pub use faceplate_2d::{
     family_to_id, finish_to_id, Faceplate2dCompositor, Faceplate2dLayout, Faceplate2dUniform,

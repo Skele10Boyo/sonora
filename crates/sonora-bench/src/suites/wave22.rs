@@ -145,9 +145,9 @@ pub fn run_wave22_suite_gates(
     _snap: &AudioFrameSnapshot,
 ) -> Result<(), String> {
     let fields = count_renderer_struct_fields()?;
-    if fields != 59 {
+    if fields != 60 {
         return Err(format!(
-            "Wave 22 violated SonoraRenderer 59-field lock: found {fields}"
+            "Wave 22 violated SonoraRenderer 60-field lock: found {fields}"
         ));
     }
     if PRESET_CATALOG.len() != 91 {

@@ -2,11 +2,12 @@ use std::path::Path;
 use std::time::Instant;
 
 use sonora_core::{
-    DspChainState, HardwareDisplayKind, PresetMetadata,
+    BayFocus, DspChainState, HardwareDisplayKind, PresetMetadata,
     PresentationMode, SceneEngineKind,
 };
 
 use crate::audio_gpu::{AudioGroup0Resources, AUDIO_TEX_TEXELS};
+use crate::dual_bay::{compute_dual_bay_split, SecondaryRenderBay};
 use crate::displays::{
     CarOelWave04Pipelines, CarOelWave04Runtime, CarVfdWave03Pipelines, CarVfdWave03Runtime,
     CarVfdWave05Pipelines, CarVfdWave05Runtime, CarVfdWave06Pipelines, CarVfdWave06Runtime,
@@ -72,6 +73,7 @@ pub struct SonoraRenderer {
     pub decal_cache: BrandDecalCache,
     pub materials: std::sync::Arc<OpticalMaterialPack>,
     pub active_faceplate: Option<Box<dyn BespokeFaceplate>>,
+    pub secondary_bay: Option<Box<SecondaryRenderBay>>,
     pub active_preset_meta: Option<PresetMetadata>,
     pub presentation_mode: PresentationMode,
     pub top_bar_inset_px: f32,
@@ -223,6 +225,7 @@ impl SonoraRenderer {
             decal_cache,
             materials,
             active_faceplate: None,
+            secondary_bay: None,
             active_preset_meta: None,
             presentation_mode: PresentationMode::BareSpectrum,
             top_bar_inset_px: 0.0,
@@ -291,6 +294,41 @@ impl SonoraRenderer {
         }
     }
 
+    pub fn resolve_pointer_bay(&self, vp_w: u32, px: f32) -> Option<(BayFocus, f32, u32)> {
+        if self.secondary_bay.is_none() {
+            return Some((BayFocus::Left, px, vp_w));
+        }
+        let split = compute_dual_bay_split(vp_w);
+        if px < split.left_w as f32 {
+            Some((BayFocus::Left, px, split.left_w))
+        } else if px >= split.right_x0 as f32 {
+            Some((BayFocus::Right, px - split.right_x0 as f32, split.right_w))
+        } else {
+            None
+        }
+    }
+
+    pub fn bay_viewport_and_local_x(&self, bay: BayFocus, vp_w: u32, px: f32) -> (f32, u32) {
+        if self.secondary_bay.is_none() {
+            return (px, vp_w);
+        }
+        let split = compute_dual_bay_split(vp_w);
+        match bay {
+            BayFocus::Left => (px, split.left_w),
+            BayFocus::Right => (px - split.right_x0 as f32, split.right_w),
+        }
+    }
+
+    pub fn bay_has_active_faceplate(&self, bay: BayFocus) -> bool {
+        match bay {
+            BayFocus::Left => self.active_faceplate.is_some(),
+            BayFocus::Right => self
+                .secondary_bay
+                .as_ref()
+                .is_some_and(|b| b.active_faceplate.is_some()),
+        }
+    }
+
     pub fn faceplate_hit_ctx(&self, w: u32, h: u32) -> FaceplateHitCtx {
         FaceplateHitCtx {
             vp_w: w,
@@ -303,21 +341,80 @@ impl SonoraRenderer {
         }
     }
 
+    pub fn right_faceplate_hit_ctx(&self, bay_w: u32, h: u32) -> Option<FaceplateHitCtx> {
+        let bay = self.secondary_bay.as_ref()?;
+        Some(FaceplateHitCtx {
+            vp_w: bay_w,
+            vp_h: h,
+            top_inset_px: self.top_bar_inset_px,
+            mode: bay.effective_presentation_mode(),
+            custom_param_norms: bay.custom_param_norms,
+            input_gain_norm: self.input_gain_norm,
+            dn60_live_levels: match &bay.display_rt {
+                crate::dual_bay::SecondaryDisplayRuntime::Controller(c) => c.dn60_live_levels(),
+                _ => None,
+            },
+        })
+    }
+
     pub fn on_faceplate_hover(&mut self, w: u32, h: u32, px: f32, py: f32) -> bool {
-        if self.active_faceplate.is_some() {
-            let ctx = self.faceplate_hit_ctx(w, h);
-            self.hovered_fp_knob = -1;
-            self.hovered_fp_btn = -1;
-            self.active_faceplate
-                .as_mut()
-                .is_some_and(|fp| fp.on_pointer_hover(px, py, &ctx))
-        } else {
-            let layout = self.current_faceplate_layout(w, h);
-            let k = layout.hit_test_knob(px, py);
-            let b = layout.hit_test_button(px, py);
-            self.hovered_fp_knob = k.map(|i| i as i32).unwrap_or(-1);
-            self.hovered_fp_btn = b.map(|i| i as i32).unwrap_or(-1);
-            k.is_some() || b.is_some()
+        let Some((bay, local_x, bay_w)) = self.resolve_pointer_bay(w, px) else {
+            self.clear_faceplate_hover();
+            return false;
+        };
+        match bay {
+            BayFocus::Left => {
+                if let Some(ref mut sb) = self.secondary_bay {
+                    sb.hovered_fp_knob = -1;
+                    sb.hovered_fp_btn = -1;
+                    if let Some(ref mut fp) = sb.active_faceplate {
+                        fp.clear_hover();
+                    }
+                }
+                if self.active_faceplate.is_some() {
+                    let ctx = self.faceplate_hit_ctx(bay_w, h);
+                    self.hovered_fp_knob = -1;
+                    self.hovered_fp_btn = -1;
+                    self.active_faceplate
+                        .as_mut()
+                        .is_some_and(|fp| fp.on_pointer_hover(local_x, py, &ctx))
+                } else {
+                    let layout = self.current_faceplate_layout(bay_w, h);
+                    let k = layout.hit_test_knob(local_x, py);
+                    let b = layout.hit_test_button(local_x, py);
+                    self.hovered_fp_knob = k.map(|i| i as i32).unwrap_or(-1);
+                    self.hovered_fp_btn = b.map(|i| i as i32).unwrap_or(-1);
+                    k.is_some() || b.is_some()
+                }
+            }
+            BayFocus::Right => {
+                self.hovered_fp_knob = -1;
+                self.hovered_fp_btn = -1;
+                if let Some(ref mut fp) = self.active_faceplate {
+                    fp.clear_hover();
+                }
+                let Some(ctx) = self.right_faceplate_hit_ctx(bay_w, h) else {
+                    return false;
+                };
+                let top_inset = self.top_bar_inset_px;
+                let Some(ref mut sb) = self.secondary_bay else {
+                    return false;
+                };
+                if sb.active_faceplate.is_some() {
+                    sb.hovered_fp_knob = -1;
+                    sb.hovered_fp_btn = -1;
+                    sb.active_faceplate
+                        .as_mut()
+                        .is_some_and(|fp| fp.on_pointer_hover(local_x, py, &ctx))
+                } else {
+                    let layout = sb.current_faceplate_layout(bay_w, h, top_inset);
+                    let k = layout.hit_test_knob(local_x, py);
+                    let b = layout.hit_test_button(local_x, py);
+                    sb.hovered_fp_knob = k.map(|i| i as i32).unwrap_or(-1);
+                    sb.hovered_fp_btn = b.map(|i| i as i32).unwrap_or(-1);
+                    k.is_some() || b.is_some()
+                }
+            }
         }
     }
 
@@ -327,12 +424,32 @@ impl SonoraRenderer {
         if let Some(ref mut fp) = self.active_faceplate {
             fp.clear_hover();
         }
+        if let Some(ref mut sb) = self.secondary_bay {
+            sb.hovered_fp_knob = -1;
+            sb.hovered_fp_btn = -1;
+            if let Some(ref mut fp) = sb.active_faceplate {
+                fp.clear_hover();
+            }
+        }
     }
 
     pub fn is_faceplate_dragging(&self) -> bool {
-        self.active_faceplate
-            .as_ref()
-            .is_some_and(|fp| fp.is_dragging())
+        self.is_bay_faceplate_dragging(BayFocus::Left)
+            || self.is_bay_faceplate_dragging(BayFocus::Right)
+    }
+
+    pub fn is_bay_faceplate_dragging(&self, bay: BayFocus) -> bool {
+        match bay {
+            BayFocus::Left => self
+                .active_faceplate
+                .as_ref()
+                .is_some_and(|fp| fp.is_dragging()),
+            BayFocus::Right => self
+                .secondary_bay
+                .as_ref()
+                .and_then(|sb| sb.active_faceplate.as_ref())
+                .is_some_and(|fp| fp.is_dragging()),
+        }
     }
 
     pub fn on_faceplate_pointer_down(
@@ -342,9 +459,39 @@ impl SonoraRenderer {
         px: f32,
         py: f32,
     ) -> FaceplateInputOutcome {
-        let ctx = self.faceplate_hit_ctx(w, h);
-        if let Some(ref mut fp) = self.active_faceplate {
-            return fp.on_pointer_down(px, py, &ctx);
+        let Some((bay, local_x, bay_w)) = self.resolve_pointer_bay(w, px) else {
+            return FaceplateInputOutcome::default();
+        };
+        self.on_bay_faceplate_pointer_down(bay, bay_w, h, local_x, py)
+    }
+
+    pub fn on_bay_faceplate_pointer_down(
+        &mut self,
+        bay: BayFocus,
+        bay_w: u32,
+        h: u32,
+        local_x: f32,
+        py: f32,
+    ) -> FaceplateInputOutcome {
+        match bay {
+            BayFocus::Left => {
+                let ctx = self.faceplate_hit_ctx(bay_w, h);
+                if let Some(ref mut fp) = self.active_faceplate {
+                    return fp.on_pointer_down(local_x, py, &ctx);
+                }
+            }
+            BayFocus::Right => {
+                let Some(ctx) = self.right_faceplate_hit_ctx(bay_w, h) else {
+                    return FaceplateInputOutcome::default();
+                };
+                if let Some(ref mut fp) = self
+                    .secondary_bay
+                    .as_mut()
+                    .and_then(|sb| sb.active_faceplate.as_mut())
+                {
+                    return fp.on_pointer_down(local_x, py, &ctx);
+                }
+            }
         }
         FaceplateInputOutcome::default()
     }
@@ -358,9 +505,45 @@ impl SonoraRenderer {
         dx: f32,
         dy: f32,
     ) -> FaceplateInputOutcome {
-        let ctx = self.faceplate_hit_ctx(w, h);
-        if let Some(ref mut fp) = self.active_faceplate {
-            return fp.on_pointer_drag(px, py, dx, dy, &ctx);
+        let bay = if self.is_bay_faceplate_dragging(BayFocus::Right) {
+            BayFocus::Right
+        } else {
+            BayFocus::Left
+        };
+        let (local_x, bay_w) = self.bay_viewport_and_local_x(bay, w, px);
+        self.on_bay_faceplate_pointer_drag(bay, bay_w, h, local_x, py, dx, dy)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn on_bay_faceplate_pointer_drag(
+        &mut self,
+        bay: BayFocus,
+        bay_w: u32,
+        h: u32,
+        local_x: f32,
+        py: f32,
+        dx: f32,
+        dy: f32,
+    ) -> FaceplateInputOutcome {
+        match bay {
+            BayFocus::Left => {
+                let ctx = self.faceplate_hit_ctx(bay_w, h);
+                if let Some(ref mut fp) = self.active_faceplate {
+                    return fp.on_pointer_drag(local_x, py, dx, dy, &ctx);
+                }
+            }
+            BayFocus::Right => {
+                let Some(ctx) = self.right_faceplate_hit_ctx(bay_w, h) else {
+                    return FaceplateInputOutcome::default();
+                };
+                if let Some(ref mut fp) = self
+                    .secondary_bay
+                    .as_mut()
+                    .and_then(|sb| sb.active_faceplate.as_mut())
+                {
+                    return fp.on_pointer_drag(local_x, py, dx, dy, &ctx);
+                }
+            }
         }
         FaceplateInputOutcome::default()
     }
@@ -369,15 +552,47 @@ impl SonoraRenderer {
         if let Some(ref mut fp) = self.active_faceplate {
             fp.on_pointer_up();
         }
+        if let Some(ref mut fp) = self
+            .secondary_bay
+            .as_mut()
+            .and_then(|sb| sb.active_faceplate.as_mut())
+        {
+            fp.on_pointer_up();
+        }
     }
 
     /// Hit-tests generic `Faceplate2dCompositor` rotary knobs (returns `None` when a bespoke
     /// `BespokeFaceplate` handles pointer routing via `on_faceplate_pointer_down`).
     pub fn hit_test_faceplate_knob(&self, w: u32, h: u32, px: f32, py: f32) -> Option<usize> {
-        if self.active_faceplate.is_some() {
-            return None;
+        let (bay, local_x, bay_w) = self.resolve_pointer_bay(w, px)?;
+        self.hit_test_bay_faceplate_knob(bay, bay_w, h, local_x, py)
+    }
+
+    pub fn hit_test_bay_faceplate_knob(
+        &self,
+        bay: BayFocus,
+        bay_w: u32,
+        h: u32,
+        local_x: f32,
+        py: f32,
+    ) -> Option<usize> {
+        match bay {
+            BayFocus::Left => {
+                if self.active_faceplate.is_some() {
+                    return None;
+                }
+                self.current_faceplate_layout(bay_w, h)
+                    .hit_test_knob(local_x, py)
+            }
+            BayFocus::Right => {
+                let sb = self.secondary_bay.as_ref()?;
+                if sb.active_faceplate.is_some() {
+                    return None;
+                }
+                sb.current_faceplate_layout(bay_w, h, self.top_bar_inset_px)
+                    .hit_test_knob(local_x, py)
+            }
         }
-        self.current_faceplate_layout(w, h).hit_test_knob(px, py)
     }
 
     /// Hit-tests generic `Faceplate2dCompositor` tactile buttons (returns `None` when a bespoke
@@ -389,21 +604,43 @@ impl SonoraRenderer {
         px: f32,
         py: f32,
     ) -> Option<(usize, FaceplateButtonCommand)> {
-        if self.active_faceplate.is_some() {
-            return None;
-        }
-        self.current_faceplate_layout(w, h)
-            .hit_test_button(px, py)
-            .and_then(|idx| {
-                let cmd = match idx {
-                    0 => FaceplateButtonCommand::SwitchBareSpectrum,
-                    1 => FaceplateButtonCommand::ToggleDbfb,
-                    2 => FaceplateButtonCommand::ToggleBypass,
-                    3 => FaceplateButtonCommand::ResetParams,
-                    _ => return None,
-                };
-                Some((idx, cmd))
-            })
+        let (bay, local_x, bay_w) = self.resolve_pointer_bay(w, px)?;
+        self.hit_test_bay_faceplate_button(bay, bay_w, h, local_x, py)
+    }
+
+    pub fn hit_test_bay_faceplate_button(
+        &self,
+        bay: BayFocus,
+        bay_w: u32,
+        h: u32,
+        local_x: f32,
+        py: f32,
+    ) -> Option<(usize, FaceplateButtonCommand)> {
+        let layout = match bay {
+            BayFocus::Left => {
+                if self.active_faceplate.is_some() {
+                    return None;
+                }
+                self.current_faceplate_layout(bay_w, h)
+            }
+            BayFocus::Right => {
+                let sb = self.secondary_bay.as_ref()?;
+                if sb.active_faceplate.is_some() {
+                    return None;
+                }
+                sb.current_faceplate_layout(bay_w, h, self.top_bar_inset_px)
+            }
+        };
+        layout.hit_test_button(local_x, py).and_then(|idx| {
+            let cmd = match idx {
+                0 => FaceplateButtonCommand::SwitchBareSpectrum,
+                1 => FaceplateButtonCommand::ToggleDbfb,
+                2 => FaceplateButtonCommand::ToggleBypass,
+                3 => FaceplateButtonCommand::ResetParams,
+                _ => return None,
+            };
+            Some((idx, cmd))
+        })
     }
 
     pub fn studio_plinth(&self) -> sonora_core::StudioPlinthProfile {

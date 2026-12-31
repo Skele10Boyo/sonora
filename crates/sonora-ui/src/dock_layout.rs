@@ -32,6 +32,11 @@ pub fn compute_studio_layout(width: u32, height: u32, state: &StudioUiState) -> 
         preset_selector_rect,
         fav_btn_rect,
         next_btn_rect,
+        bay_focus_group_rect,
+        bay_focus_left_rect,
+        bay_focus_right_rect,
+        dual_bay_btn_rect,
+        strip_mode_btn_rect,
         view_mode_btn_rect,
         view_faceplate_rect,
         view_bare_rect,
@@ -41,8 +46,8 @@ pub fn compute_studio_layout(width: u32, height: u32, state: &StudioUiState) -> 
         dvr_badge_rect,
         ghost_ref_badge_rect,
         visible_bar_cells,
-    ) = if w < 660.0 * dpi {
-        // Compact 2-row floating capsule for narrow portrait panes (e.g. 390x844)
+    ) = if w < 960.0 * dpi {
+        // Compact 2-row floating capsule for narrow panes / phones (e.g. 390x844)
         let pad_x = 6.0_f32;
         let gap = 4.0_f32;
         let dock_x = 8.0_f32;
@@ -54,7 +59,9 @@ pub fn compute_studio_layout(width: u32, height: u32, state: &StudioUiState) -> 
         let y1 = y0 + row_h + gap;
 
         let nav_w = 28.0_f32;
-        let w_preset = (inner_w - nav_w * 3.0 - gap * 3.0).max(88.0);
+        let bay_w = if state.dual_bay_enabled { 54.0_f32 } else { 0.0_f32 };
+        let bay_gap = if state.dual_bay_enabled { gap } else { 0.0_f32 };
+        let w_preset = (inner_w - nav_w * 3.0 - bay_w - bay_gap - gap * 3.0).max(68.0);
         let mut x = dock_x + pad_x;
         let r_prev = UiRect::new(x, y0, nav_w, row_h);
         x = r_prev.right() + gap;
@@ -63,13 +70,36 @@ pub fn compute_studio_layout(width: u32, height: u32, state: &StudioUiState) -> 
         let r_fav = UiRect::new(x, y0, nav_w, row_h);
         x = r_fav.right() + gap;
         let r_next = UiRect::new(x, y0, nav_w, row_h);
+        x = r_next.right();
+        let (r_bay_group, r_bay_l, r_bay_r) = if state.dual_bay_enabled {
+            let rg = UiRect::new(x + gap, y0, bay_w, row_h);
+            let seg_pad = 2.0_f32;
+            let seg_gap = 2.0_f32;
+            let sw = ((rg.w - seg_pad * 2.0 - seg_gap) * 0.5).floor();
+            let rl = UiRect::new(rg.x + seg_pad, rg.y + seg_pad, sw, rg.h - seg_pad * 2.0);
+            let rr = UiRect::new(
+                rl.right() + seg_gap,
+                rg.y + seg_pad,
+                rg.right() - seg_pad - (rl.right() + seg_gap),
+                rg.h - seg_pad * 2.0,
+            );
+            (Some(rg), Some(rl), Some(rr))
+        } else {
+            (None, None, None)
+        };
 
-        let w_tune = 72.0_f32;
-        let w_view = 128.0_f32;
-        let w_audio = (inner_w - w_view - w_tune - gap * 2.0).max(96.0);
+        let w_dual = 42.0_f32;
+        let w_strip = 44.0_f32;
+        let w_view = 98.0_f32;
+        let w_tune = 56.0_f32;
+        let w_audio = (inner_w - w_dual - w_strip - w_view - w_tune - gap * 4.0).max(72.0);
         let mut x1 = dock_x + pad_x;
         let r_audio = UiRect::new(x1, y1, w_audio, row_h);
         x1 = r_audio.right() + gap;
+        let r_dual = UiRect::new(x1, y1, w_dual, row_h);
+        x1 = r_dual.right() + gap;
+        let r_strip = UiRect::new(x1, y1, w_strip, row_h);
+        x1 = r_strip.right() + gap;
         let r_view = UiRect::new(x1, y1, w_view, row_h);
         x1 = r_view.right() + gap;
         let r_tune = UiRect::new(x1, y1, w_tune, row_h);
@@ -79,10 +109,14 @@ pub fn compute_studio_layout(width: u32, height: u32, state: &StudioUiState) -> 
         let r_fp = UiRect::new(r_view.x + seg_pad, r_view.y + seg_pad, seg_w, r_view.h - seg_pad * 2.0);
         let r_bare = UiRect::new(r_fp.right() + 2.0, r_view.y + seg_pad, r_view.right() - seg_pad - (r_fp.right() + 2.0), r_view.h - seg_pad * 2.0);
 
-        let meter_w = 48.0_f32.min((r_audio.w * 0.42).max(24.0));
-        let r_meter = UiRect::new(r_audio.right() - 22.0 - meter_w, r_audio.y + (r_audio.h - 12.0) * 0.5, meter_w, 12.0);
+        let meter_w = 48.0_f32.min((r_audio.w * 0.42).max(20.0));
+        let r_meter = UiRect::new(r_audio.right() - 18.0 - meter_w, r_audio.y + (r_audio.h - 12.0) * 0.5, meter_w, 12.0);
 
-        let mut cells = vec![r_prev, r_preset, r_fav, r_next, r_audio, r_view, r_tune];
+        let mut cells = vec![r_prev, r_preset, r_fav, r_next];
+        if let Some(rg) = r_bay_group {
+            cells.push(rg);
+        }
+        cells.extend([r_audio, r_dual, r_strip, r_view, r_tune]);
         let mut r_dvr_b = None;
         let mut r_ref_b = None;
         let dock_h = if show_dvr_badge || show_ref_badge {
@@ -116,6 +150,11 @@ pub fn compute_studio_layout(width: u32, height: u32, state: &StudioUiState) -> 
             r_preset,
             r_fav,
             r_next,
+            r_bay_group,
+            r_bay_l,
+            r_bay_r,
+            r_dual,
+            r_strip,
             r_view,
             r_fp,
             r_bare,
@@ -134,7 +173,7 @@ pub fn compute_studio_layout(width: u32, height: u32, state: &StudioUiState) -> 
             (14.0 * dpi).round()
         };
         let dock_h = (52.0 * dpi).round();
-        let dock_w = (w - 40.0 * dpi).clamp(640.0 * dpi, 1120.0 * dpi).round();
+        let dock_w = (w - 40.0 * dpi).clamp(880.0 * dpi, 1240.0 * dpi).round();
         let dock_x = ((w - dock_w) * 0.5).round();
 
         let pad_x = (10.0 * dpi).round();
@@ -144,30 +183,38 @@ pub fn compute_studio_layout(width: u32, height: u32, state: &StudioUiState) -> 
         let nav_y = dock_top + ((dock_h - nav_sz) * 0.5).round();
         let pill_y = dock_top + ((dock_h - pill_h) * 0.5).round();
 
-        let compact = dock_w < 900.0 * dpi;
+        let compact = dock_w < 1100.0 * dpi;
+        let w_bay = if state.dual_bay_enabled {
+            (if compact { 58.0 } else { 66.0 } * dpi).round()
+        } else {
+            0.0
+        };
+        let w_dual = (if compact { 52.0 } else { 60.0 } * dpi).round();
+        let w_strip = (if compact { 52.0 } else { 60.0 } * dpi).round();
         let w_view = (if compact { 142.0 } else { 172.0 } * dpi).round();
         let w_tune = (if compact { 76.0 } else { 88.0 } * dpi).round();
         let w_dvr = if show_dvr_badge { (82.0 * dpi).round() } else { 0.0 };
         let w_ref = if show_ref_badge { (62.0 * dpi).round() } else { 0.0 };
-        let extra_left = (if show_dvr_badge { w_dvr + gap } else { 0.0 })
+        let extra_left = (if state.dual_bay_enabled { w_bay + gap } else { 0.0 })
+            + (if show_dvr_badge { w_dvr + gap } else { 0.0 })
             + (if show_ref_badge { w_ref + gap } else { 0.0 });
 
         let left_fixed = nav_sz * 3.0 + gap * 3.0 + extra_left;
-        let right_total = w_view + gap + w_tune;
+        let right_total = w_dual + gap + w_strip + gap + w_view + gap + w_tune;
         let zone_gap = (12.0 * dpi).round();
         let inner_w = dock_w - pad_x * 2.0;
-        let mid_budget = (inner_w - left_fixed - right_total - zone_gap * 2.0).max(200.0 * dpi);
+        let mid_budget = (inner_w - left_fixed - right_total - zone_gap * 2.0).max(160.0 * dpi);
 
         let w_preset = (mid_budget * 0.44)
             .clamp(116.0 * dpi, 280.0 * dpi)
             .round()
             .min((mid_budget - 196.0 * dpi).max(96.0 * dpi));
-        let max_audio_w = (mid_budget - w_preset).max(168.0 * dpi);
-        let w_audio = max_audio_w.clamp(180.0 * dpi, 356.0 * dpi).round();
+        let max_audio_w = (mid_budget - w_preset).max(96.0 * dpi);
+        let w_audio = max_audio_w.clamp(96.0 * dpi, 356.0 * dpi).round();
 
-        let mut cells = Vec::with_capacity(9);
+        let mut cells = Vec::with_capacity(12);
 
-        // Left Zone: [ ‹ ] [ Preset Title Pill ] [ ★ ] [ › ] (+ optional DVR/REF badges)
+        // Left Zone: [ ‹ ] [ Preset Title Pill ] [ ★ ] [ › ] ([ L | R ]) (+ optional DVR/REF badges)
         let mut lx = dock_x + pad_x;
         let r_prev = UiRect::new(lx, nav_y, nav_sz, nav_sz);
         cells.push(r_prev);
@@ -185,6 +232,25 @@ pub fn compute_studio_layout(width: u32, height: u32, state: &StudioUiState) -> 
         cells.push(r_next);
         lx = r_next.right();
 
+        let (r_bay_group, r_bay_l, r_bay_r) = if state.dual_bay_enabled {
+            let rg = UiRect::new(lx + gap, pill_y, w_bay, pill_h);
+            let seg_pad = (3.0 * dpi).round();
+            let seg_gap = (2.0 * dpi).round();
+            let sw = ((rg.w - seg_pad * 2.0 - seg_gap) * 0.5).floor();
+            let rl = UiRect::new(rg.x + seg_pad, rg.y + seg_pad, sw, rg.h - seg_pad * 2.0);
+            let rr = UiRect::new(
+                rl.right() + seg_gap,
+                rg.y + seg_pad,
+                (rg.right() - seg_pad - (rl.right() + seg_gap)).max(16.0),
+                rg.h - seg_pad * 2.0,
+            );
+            cells.push(rg);
+            lx = rg.right();
+            (Some(rg), Some(rl), Some(rr))
+        } else {
+            (None, None, None)
+        };
+
         let r_dvr_b = show_dvr_badge.then(|| {
             let r = UiRect::new(lx + gap, pill_y, w_dvr, pill_h);
             cells.push(r);
@@ -198,10 +264,12 @@ pub fn compute_studio_layout(width: u32, height: u32, state: &StudioUiState) -> 
             r
         });
 
-        // Right Zone: [ Faceplate | Bare ] [ Tune ▾ ]
+        // Right Zone: [ Dual ] [ Strip ] [ Faceplate | Bare ] [ Tune ▾ ]
         let right_end = dock_x + dock_w - pad_x;
         let r_tune = UiRect::new(right_end - w_tune, pill_y, w_tune, pill_h);
         let r_view = UiRect::new(r_tune.x - gap - w_view, pill_y, w_view, pill_h);
+        let r_strip = UiRect::new(r_view.x - gap - w_strip, pill_y, w_strip, pill_h);
+        let r_dual = UiRect::new(r_strip.x - gap - w_dual, pill_y, w_dual, pill_h);
         let seg_pad = (3.0 * dpi).round();
         let seg_gap = (2.0 * dpi).round();
         let seg_fp_w = ((r_view.w - seg_pad * 2.0 - seg_gap) * 0.56).round();
@@ -220,11 +288,13 @@ pub fn compute_studio_layout(width: u32, height: u32, state: &StudioUiState) -> 
 
         // Center Zone: Audio capsule + inline 18-segment dual-row L/R LED micro-meter
         let avail_center_x0 = lx + zone_gap;
-        let avail_center_x1 = r_view.x - zone_gap;
-        let actual_audio_w = w_audio.min((avail_center_x1 - avail_center_x0).max(140.0 * dpi)).round();
+        let avail_center_x1 = r_dual.x - zone_gap;
+        let actual_audio_w = w_audio
+            .min((avail_center_x1 - avail_center_x0).max(80.0 * dpi))
+            .round();
         let cx_audio = (avail_center_x0 + ((avail_center_x1 - avail_center_x0) - actual_audio_w) * 0.5).round();
         let r_audio = UiRect::new(cx_audio, pill_y, actual_audio_w, pill_h);
-        let meter_w = (110.0 * dpi).round().min((r_audio.w * 0.42).round().max(48.0 * dpi));
+        let meter_w = (110.0 * dpi).round().min((r_audio.w * 0.42).round().max(40.0 * dpi));
         let meter_h = (12.0 * dpi).round();
         let r_meter = UiRect::new(
             r_audio.right() - (10.0 * dpi).round() - meter_w,
@@ -234,6 +304,8 @@ pub fn compute_studio_layout(width: u32, height: u32, state: &StudioUiState) -> 
         );
 
         cells.push(r_audio);
+        cells.push(r_dual);
+        cells.push(r_strip);
         cells.push(r_view);
         cells.push(r_tune);
 
@@ -243,6 +315,11 @@ pub fn compute_studio_layout(width: u32, height: u32, state: &StudioUiState) -> 
             r_preset,
             r_fav,
             r_next,
+            r_bay_group,
+            r_bay_l,
+            r_bay_r,
+            r_dual,
+            r_strip,
             r_view,
             r_fp,
             r_bare,
@@ -413,6 +490,11 @@ pub fn compute_studio_layout(width: u32, height: u32, state: &StudioUiState) -> 
         preset_selector_rect,
         fav_btn_rect,
         next_btn_rect,
+        bay_focus_group_rect,
+        bay_focus_left_rect,
+        bay_focus_right_rect,
+        dual_bay_btn_rect,
+        strip_mode_btn_rect,
         view_mode_btn_rect,
         view_faceplate_rect,
         view_bare_rect,
@@ -508,6 +590,18 @@ pub fn hit_test_studio_ui(
             }
             if layout.next_btn_rect.contains(px, py) {
                 return Some(StudioUiHitTarget::NextPreset);
+            }
+            if layout.bay_focus_left_rect.is_some_and(|r| r.contains(px, py)) {
+                return Some(StudioUiHitTarget::BayFocusLeft);
+            }
+            if layout.bay_focus_right_rect.is_some_and(|r| r.contains(px, py)) {
+                return Some(StudioUiHitTarget::BayFocusRight);
+            }
+            if layout.dual_bay_btn_rect.contains(px, py) {
+                return Some(StudioUiHitTarget::DualBayToggle);
+            }
+            if layout.strip_mode_btn_rect.contains(px, py) {
+                return Some(StudioUiHitTarget::StripModeToggle);
             }
             if layout.view_faceplate_rect.contains(px, py) {
                 return Some(StudioUiHitTarget::ViewFaceplate);

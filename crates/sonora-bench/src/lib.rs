@@ -5,7 +5,7 @@ pub mod suites;
 
 pub use audits::{
     render_5k_crispness_audit_pngs, render_all_bespoke_units_audit,
-    render_alpine_cda9887_audit_pngs, render_klark_dn60_audit_pngs,
+    render_alpine_cda9887_audit_pngs, render_dual_bay_5k_audit_pngs, render_klark_dn60_audit_pngs,
     render_phase1_audit_pngs, render_pioneer_p99rs_audit_pngs, render_se_9_audit_pngs,
     render_seq_711_audit_pngs, render_sh_8066_audit_pngs, render_ta_e2000_audit_pngs,
     render_ta_n77es_audit_pngs, render_ui_decal_audit_pngs, BespokeAuditSpec, BESPOKE_AUDIT_SPECS,

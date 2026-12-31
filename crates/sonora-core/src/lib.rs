@@ -26,9 +26,9 @@ pub use math::{
     SPRING_ZETA_DEFAULT,
 };
 pub use preset::{
-    EqOverlayMode, FaceplateFamily, FaceplateFinish, HardwareDisplayKind, PresentationMode,
-    PresetMetadata, PresetParamDescriptor, PresetParamKind, PresetParamValue, SceneEngineKind,
-    TestSignalMode, VisualRealm,
+    BayFocus, EqOverlayMode, FaceplateFamily, FaceplateFinish, HardwareDisplayKind,
+    PresentationMode, PresetMetadata, PresetParamDescriptor, PresetParamKind, PresetParamValue,
+    SceneEngineKind, TestSignalMode, VisualRealm,
 };
 pub use snapshot::{
     format_artist_title_hardware, sanitize_hardware_track_label, AudioFrameSnapshot, ChordQuality,

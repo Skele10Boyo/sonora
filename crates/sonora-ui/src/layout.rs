@@ -216,5 +216,109 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn ui_dock_with_dual_and_strip_pills_has_zero_overlaps_720p_to_5k() {
+        let viewports = [
+            (390, 844, 1.0_f32),
+            (1120, 320, 1.0),
+            (1280, 720, 1.0),
+            (1920, 1080, 1.0),
+            (2560, 1440, 1.5),
+            (3440, 1440, 1.0),
+            (5120, 420, 1.0),
+            (5120, 1440, 1.0),
+        ];
+        for (w, h, dpi) in viewports {
+            for dual in [false, true] {
+                for strip in [false, true] {
+                    for badges in [false, true] {
+                        let mut st = StudioUiState {
+                            dpi_scale: dpi,
+                            dual_bay_enabled: dual,
+                            active_bay_focus: sonora_core::BayFocus::Right,
+                            strip_mode_active: strip,
+                            tuning_open: badges && h >= 500,
+                            ..StudioUiState::default()
+                        };
+                        if badges {
+                            st.dvr.is_live = false;
+                            st.ghost_ref.mode = sonora_core::GhostReferenceMode::HarmanNeutralMaster;
+                        }
+                        let layout = compute_studio_layout(w, h, &st);
+                        let ctrls = layout.top_bar_controls();
+                        for (i, a) in ctrls.iter().enumerate() {
+                            assert!(
+                                a.x >= 0.0
+                                    && a.y >= 0.0
+                                    && a.right() <= w as f32 + 0.01
+                                    && a.bottom() <= h as f32 + 0.01,
+                                "control {i} OOB at {w}x{h}@{dpi}x dual={dual} strip={strip}: {a:?}"
+                            );
+                            assert!(
+                                a.w >= 24.0 && a.h >= 20.0,
+                                "control {i} too small at {w}x{h}@{dpi}x dual={dual}: {a:?}"
+                            );
+                            for (j, b) in ctrls.iter().enumerate().skip(i + 1) {
+                                assert!(
+                                    !a.intersects(*b),
+                                    "controls {i} & {j} overlap at {w}x{h}@{dpi}x dual={dual} badges={badges}: {a:?} vs {b:?}"
+                                );
+                            }
+                        }
+                        assert_eq!(
+                            hit_test_studio_ui(
+                                w,
+                                h,
+                                &st,
+                                layout.dual_bay_btn_rect.x + 6.0,
+                                layout.dual_bay_btn_rect.y + 6.0,
+                            ),
+                            Some(StudioUiHitTarget::DualBayToggle)
+                        );
+                        assert_eq!(
+                            hit_test_studio_ui(
+                                w,
+                                h,
+                                &st,
+                                layout.strip_mode_btn_rect.x + 6.0,
+                                layout.strip_mode_btn_rect.y + 6.0,
+                            ),
+                            Some(StudioUiHitTarget::StripModeToggle)
+                        );
+                        if dual {
+                            let rbl = layout.bay_focus_left_rect.expect("left bay pill");
+                            let rbr = layout.bay_focus_right_rect.expect("right bay pill");
+                            assert!(!rbl.intersects(rbr));
+                            assert_eq!(
+                                hit_test_studio_ui(w, h, &st, rbl.x + 4.0, rbl.y + 4.0),
+                                Some(StudioUiHitTarget::BayFocusLeft)
+                            );
+                            assert_eq!(
+                                hit_test_studio_ui(w, h, &st, rbr.x + 4.0, rbr.y + 4.0),
+                                Some(StudioUiHitTarget::BayFocusRight)
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        // Verify compact strip mode uses 1.6s auto-hide even while pinned.
+        let mut st = StudioUiState {
+            top_bar_pinned: true,
+            compact_strip_auto_hide: true,
+            ..StudioUiState::default()
+        };
+        for _ in 0..90 {
+            st.tick_ui(1.0 / 60.0); // 1.5s < 1.6s
+        }
+        assert!(st.bar_opacity > 0.99, "strip hid before 1.6s: {}", st.bar_opacity);
+        for _ in 0..60 {
+            st.tick_ui(1.0 / 60.0);
+        }
+        assert_eq!(st.bar_opacity, 0.0, "strip did not auto-hide to 0%");
+    }
 }
+
 

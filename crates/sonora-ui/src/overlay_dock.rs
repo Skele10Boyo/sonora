@@ -144,6 +144,45 @@ impl StudioUiOverlay {
             self.push_bordered_rounded(layout.next_btn_rect, r_btn, nf, nb);
             self.push_role_text_centered(UiFontRole::Primary, layout.next_btn_rect, "›", 0.0, txt_pri, false);
 
+            // Optional [ L | R ] Bay Focus segmented pill (visible when Dual-Bay is active)
+            if let (Some(rbg), Some(rbl), Some(rbr)) = (
+                layout.bay_focus_group_rect,
+                layout.bay_focus_left_rect,
+                layout.bay_focus_right_rect,
+            ) {
+                self.push_bordered_rounded(
+                    rbg,
+                    r_pill,
+                    self.col(10, 12, 16, 0.78 * a),
+                    self.col(0x2e, 0xe5, 0x85, 0.36 * a),
+                );
+                let inner_r = (r_pill - (2.5 * dpi).round()).max(4.0);
+                let left_active = state.active_bay_focus == sonora_core::BayFocus::Left;
+                let active_r = if left_active { rbl } else { rbr };
+                self.push_bordered_rounded(
+                    active_r,
+                    inner_r,
+                    self.col(0x13, 0x35, 0x26, 0.96 * a),
+                    self.col(0x2e, 0xe5, 0x85, 0.68 * a),
+                );
+                self.push_role_text_centered(
+                    if left_active { UiFontRole::Primary } else { UiFontRole::Body },
+                    rbl,
+                    "L",
+                    0.0,
+                    if left_active { emerald } else { txt_sec },
+                    false,
+                );
+                self.push_role_text_centered(
+                    if !left_active { UiFontRole::Primary } else { UiFontRole::Body },
+                    rbr,
+                    "R",
+                    0.0,
+                    if !left_active { emerald } else { txt_sec },
+                    false,
+                );
+            }
+
             // Optional DVR / Ghost Reference pills
             if let Some(rdvr) = layout.dvr_badge_rect {
                 self.push_bordered_rounded(rdvr, r_btn, self.col(0x24, 0x11, 0x11, 0.95 * a), self.col(0xff, 0x4d, 0x4f, 0.65 * a));
@@ -234,7 +273,46 @@ impl StudioUiOverlay {
                 false,
             );
 
-            // Right Zone: Segmented [ Faceplate | Bare ] + [ Tune ▾ ]
+            // Right Zone: [ Dual ] [ Strip ] [ Faceplate | Bare ] [ Tune ▾ ]
+            let ice_cyan = self.col(0x5c, 0xc8, 0xff, a);
+            let rd = layout.dual_bay_btn_rect;
+            let (df, db) = if state.dual_bay_enabled {
+                (
+                    self.col(0x13, 0x35, 0x26, 0.96 * a),
+                    self.col(0x2e, 0xe5, 0x85, 0.65 * a),
+                )
+            } else {
+                btn_style(self, StudioUiHitTarget::DualBayToggle, false)
+            };
+            self.push_bordered_rounded(rd, r_pill, df, db);
+            self.push_role_text_centered(
+                if state.dual_bay_enabled { UiFontRole::Primary } else { UiFontRole::Body },
+                rd,
+                "Dual",
+                0.0,
+                if state.dual_bay_enabled { emerald } else { txt_sec },
+                false,
+            );
+
+            let rs = layout.strip_mode_btn_rect;
+            let (sf, sb) = if state.strip_mode_active {
+                (
+                    self.col(0x12, 0x28, 0x38, 0.96 * a),
+                    self.col(0x5c, 0xc8, 0xff, 0.68 * a),
+                )
+            } else {
+                btn_style(self, StudioUiHitTarget::StripModeToggle, false)
+            };
+            self.push_bordered_rounded(rs, r_pill, sf, sb);
+            self.push_role_text_centered(
+                if state.strip_mode_active { UiFontRole::Primary } else { UiFontRole::Body },
+                rs,
+                "Strip",
+                0.0,
+                if state.strip_mode_active { ice_cyan } else { txt_sec },
+                false,
+            );
+
             let rv = layout.view_mode_btn_rect;
             self.push_bordered_rounded(rv, r_pill, self.col(10, 12, 16, 0.72 * a), self.col(0xff, 0xff, 0xff, 0.09 * a));
             let fp_allowed = state.has_bespoke_faceplate;

@@ -36,21 +36,28 @@ impl WindowedState {
     }
 
     pub(crate) fn update_slider_at(&mut self, slider_idx: usize, cursor_x: f32) {
-        let p = &PRESET_CATALOG[self.preset_index % PRESET_CATALOG.len()];
+        let bay = self.effective_bay_focus();
+        let p = &PRESET_CATALOG[self.preset_index_for_bay(bay)];
         let layout = compute_studio_layout(self.surface_cfg.width, self.surface_cfg.height, &self.ui_state);
         if let Some(tr) = layout.tuning_drawer_rect {
             let track = tuning_param_slider_rect_dpi(tr, slider_idx, self.ui_state.eff_dpi());
             let norm = ((cursor_x - track.x) / track.w.max(1.0)).clamp(0.0, 1.0);
-            if let Some(desc) = p.params.get(slider_idx) {
-                let val = desc.kind.from_normalized(norm);
-                if let Some(slot) = self.active_param_values.iter_mut().find(|(k, _)| *k == desc.id) {
-                    slot.1 = val;
-                }
-                self.ui_state.tuning_params = format_window_params(p, &self.active_param_values);
-                self.renderer.apply_preset_params(&self.active_param_values);
-                let arr = self.current_window_custom_params();
-                if let Some(scene) = self.renderer.active_scene.as_mut() {
-                    scene.apply_custom_params_kinematics(&self.renderer.queue, arr, false);
+            if p.params.get(slider_idx).is_some() {
+                let mut arr = self.current_window_custom_params_for_bay(bay);
+                if slider_idx < 3 {
+                    arr[slider_idx] = norm;
+                    self.apply_window_custom_params_for_bay(bay, arr, false);
+                } else {
+                    let desc = &p.params[slider_idx];
+                    let val = desc.kind.from_normalized(norm);
+                    let vals = match bay {
+                        sonora_core::BayFocus::Left => &mut self.active_param_values,
+                        sonora_core::BayFocus::Right => &mut self.right_param_values,
+                    };
+                    if let Some(slot) = vals.iter_mut().find(|(k, _)| *k == desc.id) {
+                        slot.1 = val;
+                    }
+                    self.ui_state.tuning_params = format_window_params(p, vals);
                 }
             }
         }

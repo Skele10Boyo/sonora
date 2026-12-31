@@ -23,6 +23,57 @@ pub fn default_preset_presentation_mode(preset: &PresetMetadata) -> Presentation
     preset.default_presentation_mode()
 }
 
+/// Chromeless always-on-top desktop `"Hardware Strip"` docking edge (`F10` / `Shift+F10`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StripDockMode {
+    #[default]
+    Off,
+    BottomStrip,
+    TopStrip,
+}
+
+/// Saved normal window geometry restored 1:1 upon exiting `F10` Hardware Strip Mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SavedWindowGeometry {
+    pub outer_position: Option<(i32, i32)>,
+    pub inner_size: (u32, u32),
+    pub maximized: bool,
+}
+
+/// Computes `(outer_x, outer_y, inner_w, inner_h)` for `F10` chromeless Hardware Strip docking.
+pub fn compute_strip_window_geometry(
+    mon_pos: (i32, i32),
+    mon_size: (u32, u32),
+    dual_bay: bool,
+    mode: StripDockMode,
+) -> (i32, i32, u32, u32) {
+    let mon_w = mon_size.0.max(640);
+    let mon_h = mon_size.1.max(320);
+    let strip_h = (mon_h as f32 * 0.27)
+        .round()
+        .clamp(320.0, 460.0)
+        .min(mon_h as f32) as u32;
+    let strip_w = if dual_bay {
+        (mon_w as f32 * 0.88)
+            .round()
+            .clamp(2200.0, 4800.0)
+            .min(mon_w as f32) as u32
+    } else {
+        (mon_w as f32 * 0.46)
+            .round()
+            .clamp(1120.0, 2360.0)
+            .min(mon_w as f32) as u32
+    };
+    let x = mon_pos.0 + (mon_w.saturating_sub(strip_w) / 2) as i32;
+    let y = match mode {
+        StripDockMode::TopStrip => mon_pos.1 + 8,
+        StripDockMode::BottomStrip | StripDockMode::Off => {
+            (mon_pos.1 + mon_h as i32 - strip_h as i32 - 48).max(mon_pos.1)
+        }
+    };
+    (x, y, strip_w, strip_h)
+}
+
 fn default_param_values(preset: &PresetMetadata) -> Vec<(&'static str, PresetParamValue)> {
     preset
         .params

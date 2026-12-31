@@ -527,6 +527,14 @@ impl PresentationMode {
     }
 }
 
+/// Active bay focus selector for Dual-Bay side-by-side reference stacking.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum BayFocus {
+    #[default]
+    Left,
+    Right,
+}
+
 /// Visual faceplate chassis family used by `FrontFaceplate2D`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FaceplateFamily {

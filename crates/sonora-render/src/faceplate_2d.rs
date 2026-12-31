@@ -582,6 +582,13 @@ impl Faceplate2dCompositor {
         &self.fallback_view
     }
 
+    pub fn static_vram_bytes(&self) -> u64 {
+        (std::mem::size_of::<Faceplate2dUniform>() as u64)
+            + (4 * 4 * 8)
+            + 16
+            + (SILK_W as u64 * SILK_H as u64)
+    }
+
     pub fn release_sanctuary_target(&mut self) -> i64 {
         if self.sanctuary_tex.take().is_some() {
             let old = self.sanctuary_vram_bytes as i64;

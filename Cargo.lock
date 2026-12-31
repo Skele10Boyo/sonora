@@ -2206,6 +2206,7 @@ dependencies = [
  "image",
  "pollster",
  "sonora-core",
+ "sonora-presets",
  "wgpu",
 ]
 

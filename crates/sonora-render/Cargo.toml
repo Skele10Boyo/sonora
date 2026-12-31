@@ -14,3 +14,6 @@ glam.workspace = true
 gltf.workspace = true
 image.workspace = true
 fontdue.workspace = true
+
+[dev-dependencies]
+sonora-presets.workspace = true

@@ -203,11 +203,11 @@ pub fn run_wave19_suite_gates(
     renderer: &mut SonoraRenderer,
     snap: &AudioFrameSnapshot,
 ) -> Result<(), String> {
-    // 1. SonoraRenderer 48-field hard lock
+    // 1. SonoraRenderer 60-field hard lock (includes optional Dual-Bay secondary_bay)
     let field_count = count_renderer_struct_fields()?;
-    if field_count != 59 {
+    if field_count != 60 {
         return Err(format!(
-            "SonoraRenderer struct field lock violated: expected 59, found {field_count}"
+            "SonoraRenderer struct field lock violated: expected 60, found {field_count}"
         ));
     }
 

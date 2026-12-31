@@ -253,3 +253,37 @@ use super::*;
         assert_eq!(true_count, 8);
         assert_eq!(false_count, 83);
     }
+
+    #[test]
+    fn strip_window_geometry_docks_cleanly_at_1080p_and_5k() {
+        // 5120x1440 primary monitor
+        let (sx, sy, sw, sh) =
+            compute_strip_window_geometry((0, 0), (5120, 1440), false, StripDockMode::BottomStrip);
+        assert_eq!(sh, 389);
+        assert_eq!(sw, 2355);
+        assert_eq!(sx, (5120 - 2355) / 2);
+        assert_eq!(sy, 1440 - 389 - 48);
+
+        let (dx, dy, dw, dh) =
+            compute_strip_window_geometry((0, 0), (5120, 1440), true, StripDockMode::TopStrip);
+        assert_eq!(dh, 389);
+        assert_eq!(dw, 4506);
+        assert_eq!(dx, (5120 - 4506) / 2);
+        assert_eq!(dy, 8);
+
+        // 1920x1080 monitor clamps height to >= 320 and width to <= monitor width
+        let (lx, ly, lw, lh) =
+            compute_strip_window_geometry((100, 50), (1920, 1080), false, StripDockMode::BottomStrip);
+        assert_eq!(lh, 320);
+        assert_eq!(lw, 1120);
+        assert_eq!(lx, 100 + (1920 - 1120) / 2);
+        assert_eq!(ly, 50 + 1080 - 320 - 48);
+
+        let (ldx, ldy, ldw, ldh) =
+            compute_strip_window_geometry((-1920, 0), (1920, 1080), true, StripDockMode::TopStrip);
+        assert_eq!(ldh, 320);
+        assert_eq!(ldw, 1920);
+        assert_eq!(ldx, -1920);
+        assert_eq!(ldy, 8);
+    }
+

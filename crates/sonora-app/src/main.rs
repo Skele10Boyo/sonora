@@ -156,6 +156,44 @@ impl ApplicationHandler for SonoraWinitApp {
                 scene.apply_custom_params_kinematics(&renderer.queue, saved, true);
             }
         }
+        let right_preset_configured = studio_config.right_preset_id.is_some();
+        let right_target_id = studio_config
+            .right_preset_id
+            .as_deref()
+            .unwrap_or_else(|| sonora_presets::default_companion_preset_id(p0.id));
+        let right_preset_index = PRESET_CATALOG
+            .iter()
+            .position(|p| p.id == right_target_id)
+            .unwrap_or(0);
+        let rp0 = &PRESET_CATALOG[right_preset_index];
+        let right_presentation_mode = studio_config
+            .right_presentation_mode
+            .unwrap_or_else(|| default_preset_presentation_mode(rp0));
+        let mut right_param_values = default_window_params(rp0);
+        let saved_right_arr = studio_config
+            .right_custom_params
+            .or_else(|| studio_config.per_preset_params.get(rp0.id).copied());
+        if let Some(saved_r) = saved_right_arr {
+            for (i, &norm) in saved_r.iter().enumerate() {
+                if let Some(desc) = rp0.params.get(i) {
+                    let val = desc.kind.from_normalized(norm.clamp(0.0, 1.0));
+                    if let Some(slot) = right_param_values.iter_mut().find(|(k, _)| *k == desc.id) {
+                        slot.1 = val;
+                    }
+                }
+            }
+        }
+        let dual_bay_enabled = studio_config.dual_bay_enabled;
+        if dual_bay_enabled {
+            renderer.set_dual_bay_enabled(true);
+            renderer.set_right_presentation_mode(right_presentation_mode);
+            let _ = renderer.load_right_preset(rp0);
+            renderer.apply_right_preset_params(&right_param_values);
+            if let Some(saved_r) = saved_right_arr {
+                renderer.set_right_custom_param_norms(saved_r);
+            }
+        }
+
         let dpi_scale = (window.scale_factor() as f32).clamp(1.0, 4.0);
         let ui_state = StudioUiState {
             preset_id: p0.id.into(),
@@ -165,6 +203,10 @@ impl ApplicationHandler for SonoraWinitApp {
             presentation_mode: initial_mode,
             has_physical_faceplate: p0.has_physical_faceplate,
             has_bespoke_faceplate: p0.has_bespoke_faceplate,
+            dual_bay_enabled,
+            active_bay_focus: sonora_core::BayFocus::Left,
+            strip_mode_active: false,
+            compact_strip_auto_hide: surface_cfg.height < 500,
             top_bar_pinned: if !config_existed {
                 false
             } else {
@@ -195,7 +237,15 @@ impl ApplicationHandler for SonoraWinitApp {
             gsmtc_reader,
             cached_capture_sources: vec![AudioCaptureSource::default_for_platform()],
             preset_index: initial_idx,
+            left_presentation_mode: initial_mode,
             active_param_values,
+            dual_bay_enabled,
+            active_bay_focus: sonora_core::BayFocus::Left,
+            right_preset_index,
+            right_presentation_mode,
+            right_param_values,
+            right_preset_configured,
+            dragging_faceplate_bay: None,
             active_param_slider: None,
             active_eq_band_drag: None,
             dragging_gain: false,
@@ -220,6 +270,9 @@ impl ApplicationHandler for SonoraWinitApp {
             studio_config,
             studio_store,
             pressed_button_idx: None,
+            strip_mode: sonora_app::StripDockMode::Off,
+            saved_normal_window: None,
+            strip_click_through_locked: false,
         });
     }
 

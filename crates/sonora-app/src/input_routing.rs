@@ -56,24 +56,34 @@ pub(crate) fn handle_cursor_moved(st: &mut WindowedState, nx: f32, ny: f32) {
                 } else if let Some(band) = st.active_eq_band_drag {
                     st.update_eq_band_at(band, ny);
                     st.window.set_cursor(CursorIcon::Pointer);
-                } else if st.renderer.is_faceplate_dragging() {
-                    let out = st.renderer.on_faceplate_pointer_drag(
-                        st.surface_cfg.width,
-                        st.surface_cfg.height,
-                        nx,
-                        ny,
-                        dx,
-                        dy,
-                    );
-                    st.apply_faceplate_effects(out.effects);
-                    st.window.set_cursor(CursorIcon::Pointer);
-                } else if let Some((k_idx, raw_val)) = st.active_fp2d_knob {
+                } else if let Some(bay) = st.dragging_faceplate_bay {
+                    if st.renderer.is_bay_faceplate_dragging(bay) {
+                        let (local_x, bay_w) = st.renderer.bay_viewport_and_local_x(
+                            bay,
+                            st.surface_cfg.width,
+                            nx,
+                        );
+                        let out = st.renderer.on_bay_faceplate_pointer_drag(
+                            bay,
+                            bay_w,
+                            st.surface_cfg.height,
+                            local_x,
+                            ny,
+                            dx,
+                            dy,
+                        );
+                        st.apply_faceplate_effects_for_bay(bay, out.effects);
+                        st.window.set_cursor(CursorIcon::Pointer);
+                    } else {
+                        st.dragging_faceplate_bay = None;
+                    }
+                } else if let Some((bay, k_idx, raw_val)) = st.active_fp2d_knob {
                     let next_v = (raw_val - dy * 0.006 + dx * 0.002).clamp(0.0, 1.0);
-                    st.active_fp2d_knob = Some((k_idx, next_v));
+                    st.active_fp2d_knob = Some((bay, k_idx, next_v));
                     if k_idx < 3 {
-                        let mut arr = st.current_window_custom_params();
+                        let mut arr = st.current_window_custom_params_for_bay(bay);
                         arr[k_idx] = next_v;
-                        st.apply_window_custom_params(arr, true);
+                        st.apply_window_custom_params_for_bay(bay, arr, true);
                     } else {
                         st.set_input_gain_db_live(gain_norm_to_db(next_v));
                     }
@@ -117,41 +127,88 @@ pub(crate) fn handle_cursor_moved(st: &mut WindowedState, nx: f32, ny: f32) {
                         st.renderer.clear_faceplate_hover();
                         st.renderer.hovered_fp_knob = -1;
                         st.renderer.hovered_fp_btn = -1;
+                        if let Some(ref mut sb) = st.renderer.secondary_bay {
+                            sb.hovered_fp_knob = -1;
+                            sb.hovered_fp_btn = -1;
+                        }
                         true
                     } else if !st.ui_state.has_open_drawer() {
-                        if st.renderer.active_faceplate.is_some() {
-                            st.renderer.hovered_fp_knob = -1;
-                            st.renderer.hovered_fp_btn = -1;
-                            st.renderer.on_faceplate_hover(
-                                st.surface_cfg.width,
-                                st.surface_cfg.height,
-                                nx,
-                                ny,
-                            )
-                        } else {
-                            let fp_knob = st.renderer.hit_test_faceplate_knob(
-                                st.surface_cfg.width,
-                                st.surface_cfg.height,
-                                nx,
-                                ny,
-                            );
-                            let fp_btn = st
-                                .renderer
-                                .hit_test_faceplate_button(
+                        if let Some((bay, local_x, bay_w)) =
+                            st.renderer.resolve_pointer_bay(st.surface_cfg.width, nx)
+                        {
+                            if st.renderer.bay_has_active_faceplate(bay) {
+                                st.renderer.hovered_fp_knob = -1;
+                                st.renderer.hovered_fp_btn = -1;
+                                if let Some(ref mut sb) = st.renderer.secondary_bay {
+                                    sb.hovered_fp_knob = -1;
+                                    sb.hovered_fp_btn = -1;
+                                }
+                                st.renderer.on_faceplate_hover(
                                     st.surface_cfg.width,
                                     st.surface_cfg.height,
                                     nx,
                                     ny,
                                 )
-                                .map(|(idx, _)| idx);
-                            st.renderer.hovered_fp_knob = fp_knob.map(|i| i as i32).unwrap_or(-1);
-                            st.renderer.hovered_fp_btn = fp_btn.map(|i| i as i32).unwrap_or(-1);
-                            fp_knob.is_some() || fp_btn.is_some()
+                            } else {
+                                let fp_knob = st.renderer.hit_test_bay_faceplate_knob(
+                                    bay,
+                                    bay_w,
+                                    st.surface_cfg.height,
+                                    local_x,
+                                    ny,
+                                );
+                                let fp_btn = st
+                                    .renderer
+                                    .hit_test_bay_faceplate_button(
+                                        bay,
+                                        bay_w,
+                                        st.surface_cfg.height,
+                                        local_x,
+                                        ny,
+                                    )
+                                    .map(|(idx, _)| idx);
+                                match bay {
+                                    sonora_core::BayFocus::Left => {
+                                        st.renderer.hovered_fp_knob =
+                                            fp_knob.map(|i| i as i32).unwrap_or(-1);
+                                        st.renderer.hovered_fp_btn =
+                                            fp_btn.map(|i| i as i32).unwrap_or(-1);
+                                        if let Some(ref mut sb) = st.renderer.secondary_bay {
+                                            sb.hovered_fp_knob = -1;
+                                            sb.hovered_fp_btn = -1;
+                                        }
+                                    }
+                                    sonora_core::BayFocus::Right => {
+                                        st.renderer.hovered_fp_knob = -1;
+                                        st.renderer.hovered_fp_btn = -1;
+                                        if let Some(ref mut sb) = st.renderer.secondary_bay {
+                                            sb.hovered_fp_knob =
+                                                fp_knob.map(|i| i as i32).unwrap_or(-1);
+                                            sb.hovered_fp_btn =
+                                                fp_btn.map(|i| i as i32).unwrap_or(-1);
+                                        }
+                                    }
+                                }
+                                fp_knob.is_some() || fp_btn.is_some()
+                            }
+                        } else {
+                            st.renderer.clear_faceplate_hover();
+                            st.renderer.hovered_fp_knob = -1;
+                            st.renderer.hovered_fp_btn = -1;
+                            if let Some(ref mut sb) = st.renderer.secondary_bay {
+                                sb.hovered_fp_knob = -1;
+                                sb.hovered_fp_btn = -1;
+                            }
+                            false
                         }
                     } else {
                         st.renderer.clear_faceplate_hover();
                         st.renderer.hovered_fp_knob = -1;
                         st.renderer.hovered_fp_btn = -1;
+                        if let Some(ref mut sb) = st.renderer.secondary_bay {
+                            sb.hovered_fp_knob = -1;
+                            sb.hovered_fp_btn = -1;
+                        }
                         false
                     };
                     st.ui_state.control_hovered_or_dragged = over_interactive;
@@ -225,14 +282,14 @@ pub(crate) fn handle_mouse_input(
                                         }
                                     }
                                     StudioUiHitTarget::PrevPreset => {
-                                        let next = st
-                                            .preset_index
+                                        let cur = st.focused_preset_index();
+                                        let next = cur
                                             .checked_sub(1)
                                             .unwrap_or(PRESET_CATALOG.len() - 1);
                                         st.switch_preset(next);
                                     }
                                     StudioUiHitTarget::NextPreset => {
-                                        st.switch_preset(st.preset_index + 1);
+                                        st.switch_preset(st.focused_preset_index() + 1);
                                     }
                                     StudioUiHitTarget::PresetPicker => {
                                         if st.ui_state.is_vault_open() {
@@ -244,29 +301,35 @@ pub(crate) fn handle_mouse_input(
                                         st.sync_drawer_camera_dolly();
                                     }
                                     StudioUiHitTarget::FavoriteToggle => {
-                                        let pid = PRESET_CATALOG[st.preset_index % PRESET_CATALOG.len()].id;
+                                        let pid = PRESET_CATALOG[st.focused_preset_index()].id;
                                         st.toggle_favorite_by_id(pid);
+                                    }
+                                    StudioUiHitTarget::BayFocusLeft => {
+                                        st.set_bay_focus(sonora_core::BayFocus::Left);
+                                    }
+                                    StudioUiHitTarget::BayFocusRight => {
+                                        st.set_bay_focus(sonora_core::BayFocus::Right);
+                                    }
+                                    StudioUiHitTarget::DualBayToggle => {
+                                        st.toggle_dual_bay();
+                                    }
+                                    StudioUiHitTarget::StripModeToggle => {
+                                        st.toggle_strip_mode();
                                     }
                                     StudioUiHitTarget::ViewModeToggle => {
                                         st.toggle_presentation_mode();
                                     }
                                     StudioUiHitTarget::ViewFaceplate => {
-                                        if st.ui_state.has_bespoke_faceplate {
-                                            st.ui_state.presentation_mode =
-                                                PresentationMode::FrontFaceplate2D;
-                                            st.renderer.presentation_mode =
-                                                PresentationMode::FrontFaceplate2D;
-                                            st.ui_state.trigger_status_flash("FACEPLATE", 0.9);
-                                            st.save_studio_visual_config();
-                                        }
+                                        st.set_presentation_mode_for_bay(
+                                            st.effective_bay_focus(),
+                                            PresentationMode::FrontFaceplate2D,
+                                        );
                                     }
                                     StudioUiHitTarget::ViewBare => {
-                                        st.ui_state.presentation_mode =
-                                            PresentationMode::BareSpectrum;
-                                        st.renderer.presentation_mode =
-                                            PresentationMode::BareSpectrum;
-                                        st.ui_state.trigger_status_flash("BARE VIEW", 0.9);
-                                        st.save_studio_visual_config();
+                                        st.set_presentation_mode_for_bay(
+                                            st.effective_bay_focus(),
+                                            PresentationMode::BareSpectrum,
+                                        );
                                     }
                                     StudioUiHitTarget::AudioMenuToggle => {
                                         let next = !st.ui_state.audio_menu_open;
@@ -457,73 +520,101 @@ pub(crate) fn handle_mouse_input(
                                 }
                             }
 
-                            // 2D Front Faceplate rotary knobs & tactile buttons
+                            // 2D Front Faceplate rotary knobs & tactile buttons (simultaneous Left & Right bays)
                             if !consumed_ui {
-                                if st.renderer.active_faceplate.is_some() {
-                                    let out = st.renderer.on_faceplate_pointer_down(
-                                        st.surface_cfg.width,
+                                if let Some((bay, local_x, bay_w)) =
+                                    st.renderer.resolve_pointer_bay(st.surface_cfg.width, px)
+                                {
+                                    if st.dual_bay_enabled && st.renderer.active_scene.is_none() {
+                                        st.set_bay_focus(bay);
+                                    }
+                                    if st.renderer.bay_has_active_faceplate(bay) {
+                                        let out = st.renderer.on_bay_faceplate_pointer_down(
+                                            bay,
+                                            bay_w,
+                                            st.surface_cfg.height,
+                                            local_x,
+                                            py,
+                                        );
+                                        if out.consumed {
+                                            consumed_ui = true;
+                                            st.dragging_faceplate_bay = st
+                                                .renderer
+                                                .is_bay_faceplate_dragging(bay)
+                                                .then_some(bay);
+                                            st.apply_faceplate_effects_for_bay(bay, out.effects);
+                                        }
+                                    } else if let Some(k_idx) = st.renderer.hit_test_bay_faceplate_knob(
+                                        bay,
+                                        bay_w,
                                         st.surface_cfg.height,
-                                        px,
+                                        local_x,
                                         py,
-                                    );
-                                    if out.consumed {
+                                    ) {
                                         consumed_ui = true;
-                                        st.apply_faceplate_effects(out.effects);
-                                    }
-                                } else if let Some(k_idx) = st.renderer.hit_test_faceplate_knob(
-                                    st.surface_cfg.width,
-                                    st.surface_cfg.height,
-                                    px,
-                                    py,
-                                ) {
-                                    consumed_ui = true;
-                                    let now = Instant::now();
-                                    let is_double = st.last_fp_knob_click.is_some_and(|(prev, pk)| {
-                                        pk == k_idx && now.duration_since(prev).as_millis() < 300
-                                    });
-                                    st.last_fp_knob_click = Some((now, k_idx));
-                                    if is_double {
-                                        if k_idx < 3 {
-                                            let p = &PRESET_CATALOG[st.preset_index % PRESET_CATALOG.len()];
-                                            if let Some(desc) = p.params.get(k_idx) {
-                                                let def_n = desc.kind.to_normalized(desc.kind.default_value());
-                                                let mut arr = st.current_window_custom_params();
-                                                arr[k_idx] = def_n;
-                                                st.apply_window_custom_params(arr, true);
+                                        let now = Instant::now();
+                                        let is_double =
+                                            st.last_fp_knob_click.is_some_and(|(prev, pb, pk)| {
+                                                pb == bay
+                                                    && pk == k_idx
+                                                    && now.duration_since(prev).as_millis() < 300
+                                            });
+                                        st.last_fp_knob_click = Some((now, bay, k_idx));
+                                        if is_double {
+                                            if k_idx < 3 {
+                                                let p = &PRESET_CATALOG[st.preset_index_for_bay(bay)];
+                                                if let Some(desc) = p.params.get(k_idx) {
+                                                    let def_n = desc
+                                                        .kind
+                                                        .to_normalized(desc.kind.default_value());
+                                                    let mut arr =
+                                                        st.current_window_custom_params_for_bay(bay);
+                                                    arr[k_idx] = def_n;
+                                                    st.apply_window_custom_params_for_bay(
+                                                        bay, arr, true,
+                                                    );
+                                                }
+                                            } else {
+                                                st.set_input_gain_db_live(0.0);
                                             }
+                                            st.save_studio_visual_config();
                                         } else {
-                                            st.set_input_gain_db_live(0.0);
+                                            let cur_v = if k_idx < 3 {
+                                                st.current_window_custom_params_for_bay(bay)[k_idx]
+                                            } else {
+                                                db_to_gain_norm(st.ui_state.input_gain_db)
+                                            };
+                                            st.active_fp2d_knob = Some((bay, k_idx, cur_v));
                                         }
-                                        st.save_studio_visual_config();
-                                    } else {
-                                        let cur_v = if k_idx < 3 {
-                                            st.current_window_custom_params()[k_idx]
-                                        } else {
-                                            db_to_gain_norm(st.ui_state.input_gain_db)
-                                        };
-                                        st.active_fp2d_knob = Some((k_idx, cur_v));
-                                    }
-                                } else if let Some((_b_idx, btn_cmd)) = st.renderer.hit_test_faceplate_button(
-                                    st.surface_cfg.width,
-                                    st.surface_cfg.height,
-                                    px,
-                                    py,
-                                ) {
-                                    consumed_ui = true;
-                                    match btn_cmd {
-                                        FaceplateButtonCommand::SwitchBareSpectrum => {
-                                            st.toggle_presentation_mode();
+                                    } else if let Some((_b_idx, btn_cmd)) =
+                                        st.renderer.hit_test_bay_faceplate_button(
+                                            bay,
+                                            bay_w,
+                                            st.surface_cfg.height,
+                                            local_x,
+                                            py,
+                                        )
+                                    {
+                                        consumed_ui = true;
+                                        match btn_cmd {
+                                            FaceplateButtonCommand::SwitchBareSpectrum => {
+                                                st.toggle_presentation_mode_for_bay(bay);
+                                            }
+                                            FaceplateButtonCommand::ToggleDbfb => {
+                                                st.apply_control(ControlAction::ToggleDbfb, 1.0);
+                                            }
+                                            FaceplateButtonCommand::ToggleBypass => {
+                                                st.apply_control(ControlAction::ToggleBypass, 1.0);
+                                            }
+                                            FaceplateButtonCommand::ResetParams => {
+                                                let prev_focus = st.active_bay_focus;
+                                                st.active_bay_focus = bay;
+                                                st.reset_active_preset_params();
+                                                st.active_bay_focus = prev_focus;
+                                                st.sync_focused_bay_to_ui_state();
+                                            }
+                                            _ => {}
                                         }
-                                        FaceplateButtonCommand::ToggleDbfb => {
-                                            st.apply_control(ControlAction::ToggleDbfb, 1.0);
-                                        }
-                                        FaceplateButtonCommand::ToggleBypass => {
-                                            st.apply_control(ControlAction::ToggleBypass, 1.0);
-                                        }
-                                        FaceplateButtonCommand::ResetParams => {
-                                            st.reset_active_preset_params();
-                                        }
-                                        _ => {}
                                     }
                                 }
                             }
@@ -614,10 +705,26 @@ pub(crate) fn handle_mouse_input(
                                     st.camera.reset_to_tripod();
                                 }
                             }
+
+                            // Effortless drag-to-move on any bare bezel/margin area in F10 Strip Mode
+                            if !consumed_ui
+                                && st.strip_mode != sonora_app::StripDockMode::Off
+                                && st.active_control.is_none()
+                                && st.active_spring_reset.is_none()
+                            {
+                                if st.window.drag_window().is_ok() {
+                                    st.left_down = false;
+                                }
+                            }
                         } else {
                             let was_fp_drag = st.renderer.is_faceplate_dragging();
+                            let was_bay_drag = st.dragging_faceplate_bay.take().is_some();
                             st.renderer.on_faceplate_pointer_up();
-                            if st.dragging_gain || st.active_fp2d_knob.is_some() || was_fp_drag {
+                            if st.dragging_gain
+                                || st.active_fp2d_knob.is_some()
+                                || was_fp_drag
+                                || was_bay_drag
+                            {
                                 st.save_studio_visual_config();
                             }
                             st.dvr_dragging = false;

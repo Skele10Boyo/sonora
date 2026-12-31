@@ -32,6 +32,17 @@ pub(crate) fn handle_keyboard_pressed(
                         st.trigger_f12_capture();
                         return;
                     }
+                    // F10 / Shift+F10 / Ctrl+F10 chromeless always-on-top Hardware Strip Mode
+                    if code == KeyCode::F10 {
+                        if ctrl && !shift && !alt && !meta {
+                            st.toggle_strip_click_through();
+                        } else if shift && !ctrl && !alt && !meta {
+                            st.flip_strip_edge();
+                        } else if !ctrl && !shift && !alt && !meta {
+                            st.toggle_strip_mode();
+                        }
+                        return;
+                    }
                     // Global panic bypass fires everywhere, even inside the Vault search field
                     if shift && !ctrl && !alt && !meta && code == KeyCode::KeyB {
                         let _ = sonora_core::GlobalShortcutRouter::classify(CoreKeyEvent::shift_b());
@@ -175,11 +186,14 @@ pub(crate) fn handle_keyboard_pressed(
                             KeyCode::Space if !ctrl && !alt && !meta => st.dvr.toggle_freeze(),
                             KeyCode::Home if !ctrl && !alt && !meta => st.dvr.resume_live(),
                             KeyCode::KeyF if !ctrl && !alt && !meta && !shift => {
-                                let pid = PRESET_CATALOG[st.preset_index % PRESET_CATALOG.len()].id;
+                                let pid = PRESET_CATALOG[st.focused_preset_index()].id;
                                 st.toggle_favorite_by_id(pid);
                             }
                             KeyCode::KeyB if !ctrl && !alt && !meta && !shift => {
                                 st.toggle_presentation_mode();
+                            }
+                            KeyCode::KeyS if !ctrl && !alt && !meta && !shift => {
+                                st.toggle_dual_bay();
                             }
                             KeyCode::KeyP if !ctrl && !alt && !meta && !shift => {
                                 st.ui_state.open_vault();
@@ -213,9 +227,10 @@ pub(crate) fn handle_keyboard_pressed(
                                 }
                                 st.sync_drawer_camera_dolly();
                             }
-                            KeyCode::BracketRight => st.switch_preset(st.preset_index + 1),
+                            KeyCode::BracketRight => st.switch_preset(st.focused_preset_index() + 1),
                             KeyCode::BracketLeft => {
-                                let next = st.preset_index.checked_sub(1).unwrap_or(PRESET_CATALOG.len() - 1);
+                                let cur = st.focused_preset_index();
+                                let next = cur.checked_sub(1).unwrap_or(PRESET_CATALOG.len() - 1);
                                 st.switch_preset(next);
                             }
                             _ => {}
@@ -308,6 +323,13 @@ pub(crate) fn handle_redraw(st: &mut WindowedState) {
                 st.ui_state.ghost_ref = st.ghost_ref.evaluate(&active_snap);
                 st.renderer.sync_ghost_reference(&st.ui_state.ghost_ref);
 
+                let compact_strip =
+                    st.strip_mode != sonora_app::StripDockMode::Off || st.surface_cfg.height < 500;
+                st.ui_state.strip_mode_active = st.strip_mode != sonora_app::StripDockMode::Off;
+                st.ui_state.compact_strip_auto_hide = compact_strip;
+                st.ui_state.dual_bay_enabled = st.dual_bay_enabled;
+                st.ui_state.active_bay_focus = st.effective_bay_focus();
+
                 st.ui_state.tick_ui(dt);
 
                 // Sync live Windows WASAPI / input capture telemetry and dropdown list
@@ -353,22 +375,35 @@ pub(crate) fn handle_redraw(st: &mut WindowedState) {
                 st.ui_state.audio_live_dbfs = live_dbfs;
                 st.ui_state.audio_live_level_01 = live_level_01;
 
-                st.renderer.top_bar_inset_px =
-                    if st.ui_state.presentation_mode == PresentationMode::FrontFaceplate2D
-                        && st.ui_state.has_bespoke_faceplate
-                    {
-                        let op = if st.ui_state.top_bar_pinned {
-                            1.0
-                        } else {
-                            st.ui_state.bar_opacity
-                        };
-                        dock_faceplate_offset_px(st.ui_state.eff_dpi(), op)
+                let left_bespoke_fp = st.left_presentation_mode == PresentationMode::FrontFaceplate2D
+                    && PRESET_CATALOG[st.preset_index % PRESET_CATALOG.len()].has_bespoke_faceplate;
+                let right_bespoke_fp = st.dual_bay_enabled
+                    && st.right_presentation_mode == PresentationMode::FrontFaceplate2D
+                    && PRESET_CATALOG[st.right_preset_index % PRESET_CATALOG.len()]
+                        .has_bespoke_faceplate;
+                st.renderer.top_bar_inset_px = if compact_strip {
+                    0.0
+                } else if left_bespoke_fp || right_bespoke_fp {
+                    let op = if st.ui_state.top_bar_pinned {
+                        1.0
                     } else {
-                        0.0
+                        st.ui_state.bar_opacity
                     };
-                st.renderer.custom_param_norms = st.current_window_custom_params();
+                    dock_faceplate_offset_px(st.ui_state.eff_dpi(), op)
+                } else {
+                    0.0
+                };
+                st.renderer.custom_param_norms =
+                    st.current_window_custom_params_for_bay(sonora_core::BayFocus::Left);
                 st.renderer.input_gain_norm = db_to_gain_norm(st.ui_state.input_gain_db);
-                st.renderer.presentation_mode = st.ui_state.presentation_mode;
+                st.renderer.presentation_mode = st.left_presentation_mode;
+                if st.dual_bay_enabled {
+                    st.renderer
+                        .set_right_presentation_mode(st.right_presentation_mode);
+                    st.renderer.set_right_custom_param_norms(
+                        st.current_window_custom_params_for_bay(sonora_core::BayFocus::Right),
+                    );
+                }
 
                 let dsp_state = st.audio.dsp_command().snapshot_state();
                 st.renderer.sync_dsp_state(&dsp_state);

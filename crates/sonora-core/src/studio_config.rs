@@ -52,6 +52,10 @@ pub struct StudioVisualConfig {
     pub presentation_mode: PresentationMode,
     pub top_bar_pinned: bool,
     pub input_gain_db: f32,
+    pub dual_bay_enabled: bool,
+    pub right_preset_id: Option<String>,
+    pub right_presentation_mode: Option<PresentationMode>,
+    pub right_custom_params: Option<[f32; 3]>,
     pub favorites: Vec<String>,
     pub per_preset_params: BTreeMap<String, [f32; 3]>,
     pub scenes: [Option<StudioSceneSlot>; STUDIO_SCENE_SLOT_COUNT],
@@ -65,6 +69,10 @@ impl Default for StudioVisualConfig {
             presentation_mode: PresentationMode::BareSpectrum,
             top_bar_pinned: true,
             input_gain_db: 0.0,
+            dual_bay_enabled: false,
+            right_preset_id: None,
+            right_presentation_mode: None,
+            right_custom_params: None,
             favorites: Vec::new(),
             per_preset_params: BTreeMap::new(),
             scenes: std::array::from_fn(|_| None),
@@ -211,6 +219,18 @@ impl StudioVisualConfig {
 
     pub fn sanitize_in_place(&mut self) {
         self.input_gain_db = fin0(self.input_gain_db).clamp(-12.0, 24.0);
+        if self
+            .right_preset_id
+            .as_ref()
+            .is_some_and(|s| s.trim().is_empty())
+        {
+            self.right_preset_id = None;
+        }
+        if let Some(ref mut arr) = self.right_custom_params {
+            for v in arr.iter_mut() {
+                *v = fin0(*v).clamp(0.0, 1.0);
+            }
+        }
         self.favorites.retain(|s| !s.is_empty());
         self.favorites.sort();
         self.favorites.dedup();
@@ -242,6 +262,41 @@ impl StudioVisualConfig {
         out.push_str(",\n");
         out.push_str("  \"input_gain_db\": ");
         write_json_f32(&mut out, fin0(self.input_gain_db).clamp(-12.0, 24.0));
+        out.push_str(",\n");
+        out.push_str("  \"dual_bay_enabled\": ");
+        out.push_str(if self.dual_bay_enabled { "true" } else { "false" });
+        out.push_str(",\n");
+        out.push_str("  \"right_preset_id\": ");
+        if let Some(ref rid) = self.right_preset_id {
+            if !rid.trim().is_empty() {
+                write_json_string(&mut out, rid);
+            } else {
+                out.push_str("null");
+            }
+        } else {
+            out.push_str("null");
+        }
+        out.push_str(",\n");
+        out.push_str("  \"right_presentation_mode\": ");
+        if let Some(mode) = self.right_presentation_mode {
+            write_json_string(&mut out, mode.slug());
+        } else {
+            out.push_str("null");
+        }
+        out.push_str(",\n");
+        out.push_str("  \"right_custom_params\": ");
+        if let Some(arr) = self.right_custom_params {
+            out.push('[');
+            for (j, &v) in arr.iter().enumerate() {
+                if j > 0 {
+                    out.push_str(", ");
+                }
+                write_json_f32(&mut out, fin0(v).clamp(0.0, 1.0));
+            }
+            out.push(']');
+        } else {
+            out.push_str("null");
+        }
         out.push_str(",\n");
 
         out.push_str("  \"favorites\": [");
@@ -354,6 +409,26 @@ impl StudioVisualConfig {
         }
         if let Some(JsonValue::Number(n)) = map.get("input_gain_db") {
             cfg.input_gain_db = fin0(*n as f32).clamp(-12.0, 24.0);
+        }
+        if let Some(JsonValue::Bool(b)) = map.get("dual_bay_enabled") {
+            cfg.dual_bay_enabled = *b;
+        }
+        if let Some(JsonValue::String(s)) = map.get("right_preset_id") {
+            if !s.trim().is_empty() {
+                cfg.right_preset_id = Some(s.clone());
+            }
+        }
+        if let Some(JsonValue::String(s)) = map.get("right_presentation_mode") {
+            cfg.right_presentation_mode = PresentationMode::from_slug(s);
+        }
+        if let Some(JsonValue::Array(arr)) = map.get("right_custom_params") {
+            let mut p = [0.5_f32; 3];
+            for (idx, dst) in p.iter_mut().enumerate() {
+                if let Some(JsonValue::Number(n)) = arr.get(idx) {
+                    *dst = fin0(*n as f32).clamp(0.0, 1.0);
+                }
+            }
+            cfg.right_custom_params = Some(p);
         }
         if let Some(JsonValue::Array(arr)) = map.get("favorites") {
             for item in arr {
@@ -875,5 +950,43 @@ mod tests {
         assert!(dsp.dsp_bypass);
         assert!(dsp.is_source_direct_dry());
         assert_eq!(dsp.operating_label(), "SOURCE DIRECT (DRY)");
+    }
+
+    #[test]
+    fn studio_config_roundtrips_dual_bay_and_loads_legacy_json_cleanly() {
+        let mut cfg = StudioVisualConfig::default();
+        cfg.dual_bay_enabled = true;
+        cfg.right_preset_id = Some("hw-ta-n77".to_string());
+        cfg.right_presentation_mode = Some(PresentationMode::FrontFaceplate2D);
+        cfg.right_custom_params = Some([f32::NAN, 0.75, 2.5]);
+        cfg.sanitize_in_place();
+        assert_eq!(cfg.right_custom_params, Some([0.0, 0.75, 1.0]));
+
+        let json = cfg.to_json_pretty();
+        let decoded = StudioVisualConfig::from_json_str(&json).expect("roundtrip Dual-Bay JSON");
+        assert!(decoded.dual_bay_enabled);
+        assert_eq!(decoded.right_preset_id.as_deref(), Some("hw-ta-n77"));
+        assert_eq!(
+            decoded.right_presentation_mode,
+            Some(PresentationMode::FrontFaceplate2D)
+        );
+        assert_eq!(decoded.right_custom_params, Some([0.0, 0.75, 1.0]));
+
+        let legacy_json = r#"{
+            "last_preset_id": "hw-ta-e2000",
+            "last_plinth_kind": "obsidian_slate",
+            "presentation_mode": "faceplate2d",
+            "top_bar_pinned": false,
+            "input_gain_db": 0.0,
+            "favorites": [],
+            "per_preset_params": {},
+            "scenes": []
+        }"#;
+        let legacy =
+            StudioVisualConfig::from_json_str(legacy_json).expect("parse legacy JSON cleanly");
+        assert!(!legacy.dual_bay_enabled);
+        assert_eq!(legacy.right_preset_id, None);
+        assert_eq!(legacy.right_presentation_mode, None);
+        assert_eq!(legacy.right_custom_params, None);
     }
 }

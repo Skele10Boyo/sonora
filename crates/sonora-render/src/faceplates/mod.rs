@@ -376,6 +376,16 @@ pub trait BespokeFaceplate: Send {
     /// Current `1:1` silkscreen texture dimensions `(w, h)`.
     fn silk_dimensions(&self) -> (u32, u32);
 
+    /// Exact dynamic `R8Unorm` silkscreen VRAM residency in bytes (`0` when released to `1x1`).
+    fn silk_vram_bytes(&self) -> u64 {
+        let (w, h) = self.silk_dimensions();
+        if w <= 1 && h <= 1 {
+            0
+        } else {
+            (w as u64) * (h as u64)
+        }
+    }
+
     /// Steps internal panel physics (e.g., motorized servos), syncs panel state to the active
     /// `DisplayController`, and ensures the `1:1` `DeckSilkscreenBuffer` matches viewport size.
     /// Returns exact signed VRAM byte delta.
