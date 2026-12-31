@@ -35,6 +35,9 @@ pub use faceplates::{
         AlpineCda9887Faceplate, AlpineCda9887Layout, AlpineCda9887State, AlpineCda9887Uniform,
         Cda9887DimmerStep, Cda9887IllumPalette, Cda9887SourceKind, Cda9887ViewMode,
     },
+    faceplate_kenwood_kdc::{
+        KenwoodKdcFaceplate, KenwoodKdcLayout, KenwoodKdcState, KenwoodKdcUniform,
+    },
     faceplate_sony_xrc900::{
         SonyXrC900Faceplate, SonyXrC900Layout, SonyXrC900State, SonyXrC900Uniform,
     },
@@ -75,10 +78,11 @@ pub use displays::{
     CarVfdWave08Pipelines, CarVfdWave08Runtime, CarWave03VfdUniform, CarWave05VfdUniform,
     CarWave06VfdUniform, CarWave07VfdUniform, CarWave08VfdUniform, DiegeticBounceLight,
     DisplayController, DisplayControllerRegistry, DisplayProvider, HardwareDisplayCompute,
-    LedKlarkDn60Controller, LedKlarkDn60Provider, LedKlarkDn60Uniform,
+    KenwoodKdcVfdDisplay, LedKlarkDn60Controller, LedKlarkDn60Provider, LedKlarkDn60Uniform,
     OelPioneerP99RsController, OelPioneerP99RsProvider, OelPioneerP99RsUniform,
     MasteringWave10Pipelines, MasteringWave10Runtime, MasteringWave10Uniform, RtaWave11Provider,
     RtaWave12Provider, ScopesWave13Provider, ScopesWave14Provider, NdspWave15Provider,
+    VfdKenwoodKdcController, VfdKenwoodKdcGeometry, VfdKenwoodKdcProvider, VfdKenwoodKdcUniform,
     VfdSe9Controller, VfdSe9Provider, VfdSe9Uniform,
     VfdSeq711Controller, VfdSeq711Provider, VfdSeq711Uniform,
     VfdSh8066Controller, VfdSh8066Provider, VfdSh8066Uniform,

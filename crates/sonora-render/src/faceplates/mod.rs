@@ -1,5 +1,6 @@
 pub mod alpine_cda_9887;
 pub mod decal;
+pub mod faceplate_kenwood_kdc;
 pub mod faceplate_sony_xrc900;
 pub mod klark_dn60;
 pub mod materials;
@@ -171,6 +172,15 @@ pub fn compute_cavity_radiance_4zone(
                     base
                 }
             }
+            "car-kenwood-kdc" => {
+                // Blend electric cyan (#38BDF8), emerald (#34D399), gold (#FBBF24), and crimson (#F43F5E)
+                match z {
+                    0 => mix3([0.22, 0.74, 0.97], [0.20, 0.83, 0.60], crest * 0.45),
+                    1 => mix3([0.20, 0.83, 0.60], [0.98, 0.75, 0.14], crest * 0.55),
+                    2 => mix3([0.98, 0.75, 0.14], [0.96, 0.25, 0.37], crest * 0.55),
+                    _ => mix3([0.22, 0.74, 0.97], [0.96, 0.25, 0.37], 0.45 + 0.40 * crest),
+                }
+            }
             _ => [0.22, 0.88, 0.84],
         };
         out[z] = [rgb[0], rgb[1], rgb[2], intensity];
@@ -198,6 +208,7 @@ pub fn is_registered_bespoke_faceplate(preset_id: &str) -> bool {
             | "car-pioneer-p99rs"
             | "car-sony-xr-c900"
             | "car-alpine-cda9887"
+            | "car-kenwood-kdc"
     )
 }
 
@@ -267,6 +278,14 @@ pub fn create_bespoke_faceplate(
         )),
         "car-alpine-cda9887" => Some(Box::new(
             alpine_cda_9887::AlpineCda9887Faceplate::new_with_cache(
+                device,
+                queue,
+                decal_cache,
+                materials,
+            ),
+        )),
+        "car-kenwood-kdc" => Some(Box::new(
+            faceplate_kenwood_kdc::KenwoodKdcFaceplate::new_with_cache(
                 device,
                 queue,
                 decal_cache,
@@ -556,7 +575,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn registry_covers_all_nine_bespoke_units() {
+    fn registry_covers_all_ten_bespoke_units() {
         for id in [
             "hw-ta-e2000",
             "hw-ta-n77",
@@ -567,6 +586,7 @@ mod tests {
             "car-pioneer-p99rs",
             "car-sony-xr-c900",
             "car-alpine-cda9887",
+            "car-kenwood-kdc",
         ] {
             assert!(is_registered_bespoke_faceplate(id), "missing {id}");
             assert!(has_bespoke_faceplate_2d(id), "missing legacy alias {id}");
@@ -587,6 +607,7 @@ mod tests {
             "car-pioneer-p99rs",
             "car-sony-xr-c900",
             "car-alpine-cda9887",
+            "car-kenwood-kdc",
         ];
         for id in all_ids {
             assert_eq!(
@@ -616,6 +637,7 @@ mod tests {
             "car-pioneer-p99rs",
             "car-sony-xr-c900",
             "car-alpine-cda9887",
+            "car-kenwood-kdc",
         ] {
             let rad_bass = compute_cavity_radiance_4zone(id, &bass, 1.0, None);
             assert!(

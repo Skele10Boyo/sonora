@@ -24,6 +24,7 @@ pub enum SilentAuditCheck {
     P99RsOel,
     SonyXrC900Vfd,
     Cda9887BioLite,
+    KenwoodKdcFl,
     TaE2000Vfd,
 }
 
@@ -227,6 +228,25 @@ pub const BESPOKE_AUDIT_SPECS: &[BespokeAuditSpec] = &[
         ],
         silent_check: SilentAuditCheck::Cda9887BioLite,
         rng_seed: 0xCDA9_8870,
+    },
+    BespokeAuditSpec {
+        preset_id: "car-kenwood-kdc",
+        label: "Kenwood eXcelon KDC-X969",
+        out_dir: "artifacts/kenwood_kdc_audit",
+        file_5k: "01_kdc_faceplate_5k_5120x1440.png",
+        file_1080_tune: "02_kdc_faceplate_1080p_with_tune.png",
+        file_crop_header: "03_crop_1to1_5k_kdc_decals_and_encoder.png",
+        file_crop_display: "04_crop_1to1_5k_kdc_fl_and_softkeys.png",
+        file_bare_5k: "05_kdc_bare_5k_5120x1440.png",
+        file_silent_1080: "06_kdc_silent_1080p.png",
+        audit_params: &[],
+        mock_params: &[
+            ("FL Mode", "3D Waterfall", 0.0),
+            ("Illumination", "eXcelon Crimson", 0.0),
+            ("FL Core", "0.45", 0.45),
+        ],
+        silent_check: SilentAuditCheck::KenwoodKdcFl,
+        rng_seed: 0xEDC9_6900,
     },
 ];
 
@@ -480,6 +500,32 @@ fn verify_silent_cutout_pixels(
                     let (r, g, b) = (rgba_silent[off], rgba_silent[off + 1], rgba_silent[off + 2]);
                     if g > 140 && g > r.saturating_add(55) && g > b.saturating_add(25) {
                         bad += 1;
+                    }
+                }
+            }
+        }
+        SilentAuditCheck::KenwoodKdcFl => {
+            let gk = sonora_render::displays::vfd_kenwood_kdc::VfdKenwoodKdcGeometry::compute(vw, vh, false);
+            let regions = [
+                (gk.sub_x0, gk.sub_y0, gk.sub_w, gk.sub_h),
+                (gk.plot_x0, gk.plot_y0, gk.plot_w, gk.plot_h),
+            ];
+            for (rx, ry, rw, rh) in regions {
+                let x0 = (vx0 + rx.round() as usize + 1).min(ws);
+                let x1 = (vx0 + (rx + rw).round() as usize).saturating_sub(1).min(ws);
+                let y0 = (vy0 + ry.round() as usize + 1).min(h as usize);
+                let y1 = (vy0 + (ry + rh).round() as usize).saturating_sub(1).min(h as usize);
+                for y in y0..y1 {
+                    for x in x0..x1 {
+                        let off = (y * ws + x) * 4;
+                        let (r, g, b) = (rgba_silent[off], rgba_silent[off + 1], rgba_silent[off + 2]);
+                        if (g > 150 && b > 165 && g > r.saturating_add(45))
+                            || (g > 165 && g > r.saturating_add(55))
+                            || (r > 185 && g > 130 && b < 100)
+                            || (r > 190 && g < 110 && b < 110)
+                        {
+                            bad += 1;
+                        }
                     }
                 }
             }
@@ -815,5 +861,43 @@ pub fn render_all_bespoke_units_audit() -> Result<(), String> {
         BESPOKE_AUDIT_SPECS.len(),
         t0.elapsed().as_secs_f64()
     );
+    Ok(())
+}
+
+pub(super) fn render_kenwood_kdc_full_audit() -> Result<(), String> {
+    let spec = BESPOKE_AUDIT_SPECS
+        .iter()
+        .find(|s| s.preset_id == "car-kenwood-kdc")
+        .ok_or_else(|| "missing BespokeAuditSpec for car-kenwood-kdc".to_string())?;
+    let mut renderer = SonoraRenderer::new_headless(
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        Some(Path::new("assets/hdr/studio_softbox_1k.hdr")),
+    )?;
+    renderer.set_quality(QualityProfile::NominalDesktop);
+    renderer.fixed_dt_override = Some(1.0 / 60.0);
+    let mut ui = StudioUiOverlay::new(&renderer.device, &renderer.queue, renderer.output_format());
+    render_bespoke_unit_audit_with_renderer(&mut renderer, &mut ui, spec)?;
+
+    let preset_idx = PRESET_CATALOG
+        .iter()
+        .position(|p| p.id == "car-kenwood-kdc")
+        .ok_or_else(|| "missing car-kenwood-kdc in PRESET_CATALOG".to_string())?;
+    let out_dir = Path::new(spec.out_dir);
+    let variants: [(&str, &[(&str, f32)]); 4] = [
+        ("07_kdc_mode1_g_analyzer.png", &[("disp_mode", 1.0), ("bms_boost_step", 1.0)]),
+        ("08_kdc_mode2_prism_skyline.png", &[("disp_mode", 2.0), ("srs_wow_mode", 1.0)]),
+        ("09_kdc_mode3_sys_qex_es_xover.png", &[("disp_mode", 3.0), ("sys_q_preset", 4.0), ("srs_wow_mode", 2.0), ("bms_boost_step", 2.0), ("es_xover_mode", 1.0)]),
+        ("10_kdc_emerald_illum.png", &[("disp_mode", 0.0), ("illum_mode", 1.0), ("sys_q_preset", 1.0), ("srs_wow_mode", 1.0), ("att_active", 1.0)]),
+    ];
+    for (fname, params) in variants {
+        let mut s_copy = *spec;
+        s_copy.audit_params = params;
+        let (rgba, _, _, _, _) = render_bespoke_case(
+            &mut renderer, &mut ui, &s_copy, preset_idx, 1920, 1080, 1.0,
+            PresentationMode::FrontFaceplate2D, true, false, false,
+        )?;
+        SonoraRenderer::save_rgba_png(&out_dir.join(fname), 1920, 1080, &rgba)?;
+        println!("[PASS] Showcase render {}/{fname}", spec.out_dir);
+    }
     Ok(())
 }

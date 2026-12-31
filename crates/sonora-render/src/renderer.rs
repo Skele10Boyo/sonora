@@ -17,8 +17,8 @@ use crate::displays::{
     ScopesWave13Provider, ScopesWave14Provider, SonyVfdWave01Pipelines, SonyVfdWave01Runtime,
     SonyVfdWave02Pipelines, SonyVfdWave02Runtime, BioliteAlpineCda9887Provider, LedKlarkDn60Provider,
     OelPioneerP99RsProvider,
-    VfdSe9Provider, VfdSeq711Provider, VfdSh8066Provider, VfdSonyXrC900Provider, VuTaN77EsProvider,
-    Wave16FlagshipProvider,
+    VfdKenwoodKdcProvider, VfdSe9Provider, VfdSeq711Provider, VfdSh8066Provider,
+    VfdSonyXrC900Provider, VuTaN77EsProvider, Wave16FlagshipProvider,
 };
 use crate::faceplate_2d::{
     Faceplate2dCompositor, Faceplate2dLayout,
@@ -191,6 +191,7 @@ impl SonoraRenderer {
         controller_registry.register(OelPioneerP99RsProvider::new(&device, &audio_group0));
         controller_registry.register(BioliteAlpineCda9887Provider::new(&device, &audio_group0));
         controller_registry.register(VfdSonyXrC900Provider::new(&device, &audio_group0));
+        controller_registry.register(VfdKenwoodKdcProvider::new(&device, &audio_group0));
         let faceplate_2d = Faceplate2dCompositor::new(&device, &audio_group0);
         let decal_cache = BrandDecalCache::new(&device);
         let pbr = PbrSharedPipeline::new(&device, &audio_group0, &ibl);

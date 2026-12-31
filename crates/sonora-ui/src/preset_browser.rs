@@ -119,7 +119,7 @@ pub fn preset_wave_tag(index: usize) -> &'static str {
         "W05"
     } else if dk.is_wave06_car_vfd() {
         "W06"
-    } else if dk.is_wave07_car_vfd() {
+    } else if dk.is_wave07_car_vfd() || dk == HardwareDisplayKind::FlCarKenwoodKdcX969 {
         "W07"
     } else if dk.is_wave08_car_display() {
         "W08"

@@ -214,7 +214,6 @@ impl HardwareDisplayKind {
         matches!(
             self,
             Self::PictCarJvcKameleon
-                | Self::FlCarKenwoodKdcX969
                 | Self::VfdCarEclipseCd8455
                 | Self::LedCarAudioControlEqs
         )

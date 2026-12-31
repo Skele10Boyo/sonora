@@ -179,7 +179,11 @@ struct Cli {
     #[arg(long)]
     sony_xrc900_audit_renders: bool,
 
-    /// Render and verify 5K Faceplate, 5K BareSpectrum, 1:1 crops, and 1080p Silent Zero-Stop for all 9 bespoke hardware units.
+    /// Render the 5K & 1080p Kenwood eXcelon KDC-X969 visual audit PNGs (incl. all 4 FL modes & Emerald illum) into artifacts/kenwood_kdc_audit/.
+    #[arg(long)]
+    kenwood_kdc_audit_renders: bool,
+
+    /// Render and verify 5K Faceplate, 5K BareSpectrum, 1:1 crops, and 1080p Silent Zero-Stop for all 10 bespoke hardware units.
     #[arg(long)]
     audit_all_bespoke_units: bool,
 
@@ -520,6 +524,14 @@ fn main() {
         }
     }
 
+    if cli.kenwood_kdc_audit_renders {
+        ran_any = true;
+        if let Err(err) = sonora_bench::render_kenwood_kdc_audit_pngs() {
+            eprintln!("[FAIL] {err}");
+            std::process::exit(1);
+        }
+    }
+
     if cli.dual_bay_5k_audit {
         ran_any = true;
         if let Err(err) = sonora_bench::render_dual_bay_5k_audit_pngs() {
@@ -529,6 +541,6 @@ fn main() {
     }
 
     if !ran_any {
-        println!("Run with --fuzz-audio, --verify-f3, --verify-f4 [--soak] [--snapshots], --dual-bay-5k-audit, --audit-5k-crispness, --ta-n77es-audit-renders, --seq-711-audit-renders, --sh-8066-audit-renders, --se-9-audit-renders, --klark-dn60-audit-renders, --pioneer-p99rs-audit-renders, --alpine-cda9887-audit-renders, --sony-xrc900-audit-renders, --audit-all-bespoke-units, --phase1-audit-renders, --ta-e2000-audit-renders, --ui-decal-audit-renders, --wave01-renders .. --wave16-renders, --wave17a-renders, --wave17b-renders, --wave18a-renders, --wave18b-renders, --wave19-renders, --wave20-renders, --wave21-renders, --wave22-renders, --kinematics-cad-renders.");
+        println!("Run with --fuzz-audio, --verify-f3, --verify-f4 [--soak] [--snapshots], --dual-bay-5k-audit, --audit-5k-crispness, --ta-n77es-audit-renders, --seq-711-audit-renders, --sh-8066-audit-renders, --se-9-audit-renders, --klark-dn60-audit-renders, --pioneer-p99rs-audit-renders, --alpine-cda9887-audit-renders, --sony-xrc900-audit-renders, --kenwood-kdc-audit-renders, --audit-all-bespoke-units, --phase1-audit-renders, --ta-e2000-audit-renders, --ui-decal-audit-renders, --wave01-renders .. --wave16-renders, --wave17a-renders, --wave17b-renders, --wave18a-renders, --wave18b-renders, --wave19-renders, --wave20-renders, --wave21-renders, --wave22-renders, --kinematics-cad-renders.");
     }
 }

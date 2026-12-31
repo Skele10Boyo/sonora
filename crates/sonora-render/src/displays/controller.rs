@@ -174,6 +174,24 @@ pub trait DisplayController: Send {
         _is_bare_viewport: bool,
     ) {}
 
+    /// Optional front-panel FL/illum/DSP/att/dimmer/volume sync for bespoke `car-kenwood-kdc`.
+    #[allow(clippy::too_many_arguments)]
+    fn sync_kenwood_kdc_panel(
+        &mut self,
+        _disp_mode: u8,
+        _illum_mode: u8,
+        _att_active: bool,
+        _dimmer_on: bool,
+        _sys_q_preset: u8,
+        _user_q_active: bool,
+        _effective_tone_db: [f32; 3],
+        _srs_wow_mode: u8,
+        _bms_boost_step: u8,
+        _es_xover_mode: u8,
+        _vol_step: u8,
+        _is_bare_viewport: bool,
+    ) {}
+
     /// Instantaneous colored light spill cast onto adjacent hardware chamfers and troughs.
     fn diegetic_bounce(&self) -> DiegeticBounceLight {
         DiegeticBounceLight::default()

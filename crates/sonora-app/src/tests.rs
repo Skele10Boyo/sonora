@@ -221,6 +221,7 @@ use super::*;
                     | "car-pioneer-p99rs"
                     | "car-sony-xr-c900"
                     | "car-alpine-cda9887"
+                    | "car-kenwood-kdc"
                     | "sansui-se9-servo"
                     | "technics-sh8066-touch"
                     | "klark-dn60-rt60"
@@ -251,8 +252,8 @@ use super::*;
                 false_count += 1;
             }
         }
-        assert_eq!(true_count, 9);
-        assert_eq!(false_count, 82);
+        assert_eq!(true_count, 10);
+        assert_eq!(false_count, 81);
     }
 
     #[test]

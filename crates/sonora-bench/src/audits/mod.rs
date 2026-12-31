@@ -47,3 +47,7 @@ pub fn render_alpine_cda9887_audit_pngs() -> Result<(), String> {
 pub fn render_sony_xrc900_audit_pngs() -> Result<(), String> {
     bespoke_unit_audit::run_single_spec("car-sony-xr-c900")
 }
+
+pub fn render_kenwood_kdc_audit_pngs() -> Result<(), String> {
+    bespoke_unit_audit::render_kenwood_kdc_full_audit()
+}

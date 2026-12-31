@@ -324,6 +324,7 @@ pub fn default_companion_preset_id(left_id: &str) -> &'static str {
         "car-pioneer-p99rs" => "car-alpine-cda9887",
         "car-sony-xr-c900" => "car-pioneer-p99rs",
         "car-alpine-cda9887" => "car-pioneer-p99rs",
+        "car-kenwood-kdc" => "car-alpine-cda9887",
         _ => "hw-ta-n77",
     }
 }
@@ -668,7 +669,7 @@ mod tests {
         let phys = PRESET_CATALOG.iter().filter(|p| p.has_physical_faceplate).count();
         let bespoke = PRESET_CATALOG.iter().filter(|p| p.has_bespoke_faceplate).count();
         assert_eq!(phys, 39);
-        assert_eq!(bespoke, 9);
+        assert_eq!(bespoke, 10);
     }
 
     #[test]
@@ -696,6 +697,10 @@ mod tests {
         assert_eq!(
             default_companion_preset_id("car-alpine-cda9887"),
             "car-pioneer-p99rs"
+        );
+        assert_eq!(
+            default_companion_preset_id("car-kenwood-kdc"),
+            "car-alpine-cda9887"
         );
         assert_eq!(default_companion_preset_id("glacier"), "hw-ta-n77");
         for p in PRESET_CATALOG {

@@ -648,4 +648,45 @@ mod tests {
         assert_eq!(tel_after.resident_vram_bytes, single_vram);
         assert_eq!(renderer.vram.total_bytes(), single_vram);
     }
+
+    #[test]
+    fn dual_bay_kenwood_kdc_and_alpine_align_and_zero_vram_leak() {
+        let mut renderer =
+            SonoraRenderer::new_headless(wgpu::TextureFormat::Rgba8UnormSrgb, None)
+                .expect("headless renderer");
+        let kdc = find_preset_by_id("car-kenwood-kdc").expect("car-kenwood-kdc");
+        let cda = find_preset_by_id("car-alpine-cda9887").expect("car-alpine-cda9887");
+        let cam = TripodOrbitCamera::new(kdc.tripod, kdc.bounds);
+        let snap = AudioFrameSnapshot::default();
+        let tex = renderer.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dual_bay_kdc_test_out"),
+            size: wgpu::Extent3d { width: 5120, height: 1440, depth_or_array_layers: 1 },
+            mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[], texture_binding_view_dimension: None,
+        });
+        let out_view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+        renderer.presentation_mode = PresentationMode::FrontFaceplate2D;
+        renderer.load_preset(kdc).expect("load kdc");
+        let tel_single = renderer.render_to_view(&out_view, 5120, 1440, &cam, &snap, |_, _, _, _, _, _| {});
+        let single_vram = tel_single.resident_vram_bytes;
+        assert!(single_vram <= MAX_RESIDENT_VRAM_BYTES);
+
+        renderer.set_dual_bay_enabled(true);
+        renderer.set_right_presentation_mode(PresentationMode::FrontFaceplate2D);
+        renderer.load_right_preset(cda).expect("load alpine right");
+        let tel_dual = renderer.render_to_view(&out_view, 5120, 1440, &cam, &snap, |_, _, _, _, _, _| {});
+        assert!(tel_dual.resident_vram_bytes <= MAX_RESIDENT_VRAM_BYTES);
+        let split = compute_dual_bay_split(5120);
+        let l_rect = renderer.active_faceplate.as_ref().unwrap().deck_rect(split.left_w, 1440, renderer.top_bar_inset_px, PresentationMode::FrontFaceplate2D);
+        let r_rect = renderer.secondary_bay.as_ref().unwrap().active_faceplate.as_ref().unwrap().deck_rect(split.right_w, 1440, renderer.top_bar_inset_px, PresentationMode::FrontFaceplate2D);
+        assert_eq!(l_rect, r_rect, "Single-DIN Dual-Bay parity mismatch");
+
+        renderer.set_dual_bay_enabled(false);
+        let tel_after = renderer.render_to_view(&out_view, 5120, 1440, &cam, &snap, |_, _, _, _, _, _| {});
+        assert_eq!(tel_after.resident_vram_bytes, single_vram);
+        assert_eq!(renderer.vram.total_bytes(), single_vram);
+    }
 }

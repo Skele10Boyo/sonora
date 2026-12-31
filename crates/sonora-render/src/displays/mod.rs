@@ -19,6 +19,7 @@ pub mod scopes_wave13;
 pub mod scopes_wave14;
 pub mod sony_vfd_wave01;
 pub mod sony_vfd_wave02;
+pub mod vfd_kenwood_kdc;
 pub mod vfd_se_9;
 pub mod vfd_seq_711;
 pub mod vfd_sh_8066;
@@ -33,6 +34,10 @@ pub use biolite_alpine_cda9887::{
 pub use car_oel_wave04::{CarOelWave04Pipelines, CarOelWave04Runtime, CarWave04OelUniform};
 pub use led_klark_dn60::{LedKlarkDn60Controller, LedKlarkDn60Provider, LedKlarkDn60Uniform};
 pub use oel_pioneer_p99rs::{OelPioneerP99RsController, OelPioneerP99RsProvider, OelPioneerP99RsUniform};
+pub use vfd_kenwood_kdc::{
+    KenwoodKdcVfdDisplay, VfdKenwoodKdcController, VfdKenwoodKdcGeometry, VfdKenwoodKdcProvider,
+    VfdKenwoodKdcUniform,
+};
 pub use vfd_se_9::{VfdSe9Controller, VfdSe9Provider, VfdSe9Uniform};
 pub use vfd_seq_711::{VfdSeq711Controller, VfdSeq711Provider, VfdSeq711Uniform};
 pub use vfd_sh_8066::{VfdSh8066Controller, VfdSh8066Provider, VfdSh8066Uniform};

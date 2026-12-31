@@ -83,12 +83,12 @@ pub(crate) const PRESET_CAR_JVC_KAMELEON: PresetMetadata = PresetMetadata {
 pub(crate) const PRESET_CAR_KENWOOD_KDC: PresetMetadata = PresetMetadata {
         id: "car-kenwood-kdc",
         title: "Kenwood eXcelon KDC-X969",
-        subtitle: "Motorized Gunmetal & Chrome 1-DIN · 12-Band 4-Tone FL + Stereo G-Analyzer · SRS WOW",
+        subtitle: "Dual-zone 64-color FL \u{00b7} 3D Waterfall & G-Analyzer \u{00b7} System Q-EX & SRS WOW",
         realm: VisualRealm::CarAudioOel,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::FlCarKenwoodKdcX969,
         has_physical_faceplate: true,
-        has_bespoke_faceplate: false,
+        has_bespoke_faceplate: true,
         glb_path: None,
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -101,7 +101,7 @@ pub(crate) const PRESET_CAR_KENWOOD_KDC: PresetMetadata = PresetMetadata {
             far: 20.0,
         },
         bounds: DECK_BOUNDS,
-        params: COHORT_A_VFD_PARAMS,
+        params: KENWOOD_KDC_PARAMS,
     };
 
 pub(crate) const PRESET_CAR_ECLIPSE_DSP: PresetMetadata = PresetMetadata {

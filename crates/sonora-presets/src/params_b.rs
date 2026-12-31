@@ -309,6 +309,31 @@ pub(crate) const SONY_XRC900_PARAMS: &[PresetParamDescriptor] = &[
     },
 ];
 
+pub(crate) const KDC_DISP_MODE_OPTS: &[&str] = &[
+    "3D Waterfall",
+    "G-Analyzer Twin",
+    "64-Color Skyline",
+    "System Q-EX / E's+",
+];
+pub(crate) const KDC_ILLUM_OPTS: &[&str] = &["eXcelon Crimson", "Kenwood Emerald"];
+pub(crate) const KENWOOD_KDC_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "kdc_disp_mode",
+        label: "FL Mode",
+        kind: PresetParamKind::ChoiceEnum { options: KDC_DISP_MODE_OPTS, default_index: 0 },
+    },
+    PresetParamDescriptor {
+        id: "kdc_illum",
+        label: "Illumination",
+        kind: PresetParamKind::ChoiceEnum { options: KDC_ILLUM_OPTS, default_index: 0 },
+    },
+    PresetParamDescriptor {
+        id: "phosphor_core",
+        label: "FL Core",
+        kind: PresetParamKind::FloatSlider { min: 0.0, max: 1.0, default: 0.45, step: 0.02, unit: "" },
+    },
+];
+
 pub(crate) const ROLLY_PALETTE_OPTS: &[&str] = &["Cold White", "Cyan-Violet", "Warm Gold"];
 pub(crate) const SONY_ROLLY_PARAMS: &[PresetParamDescriptor] = &[
     PresetParamDescriptor {
