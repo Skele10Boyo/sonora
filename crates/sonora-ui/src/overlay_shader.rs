@@ -21,7 +21,8 @@ pub(crate) struct UiVertex {
 pub(crate) const UI_WGSL: &str = r#"
 struct ScreenUniform {
     size: vec2<f32>,
-    _pad: vec2<f32>,
+    hdr_scale: f32,
+    _pad: f32,
 };
 @group(0) @binding(0) var<uniform> u_screen: ScreenUniform;
 @group(0) @binding(1) var t_atlas: texture_2d<f32>;
@@ -61,12 +62,14 @@ fn sdf_round_box(p: vec2<f32>, b: vec2<f32>, r: f32) -> f32 {
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let mode = i32(in.params.x + 0.5);
+    let hs = max(u_screen.hdr_scale, 1.0);
+    let hi_cap = select(1.0, 1.15 * hs, hs > 1.01);
 
     if (mode == 0) {
         let cov = textureSample(t_atlas, s_atlas, in.uv).r;
         // Subtle perceptual stem gamma lift keeps light sans text razor-sharp on dark smoked glass.
         let aa = pow(clamp(cov, 0.0, 1.0), 0.80);
-        return vec4<f32>(in.color.rgb, in.color.a * aa);
+        return vec4<f32>(in.color.rgb * hs, in.color.a * aa);
     }
 
     if (mode == 1) {
@@ -74,7 +77,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let r = min(in.params.w, min(half_sz.x, half_sz.y));
         let d = sdf_round_box(in.uv - half_sz, half_sz, r);
         let alpha = 1.0 - smoothstep(-0.70, 0.70, d);
-        return vec4<f32>(in.color.rgb, in.color.a * alpha);
+        return vec4<f32>(in.color.rgb * hs, in.color.a * alpha);
     }
 
     if (mode == 2) {
@@ -87,10 +90,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let bokeh = textureSampleLevel(t_backdrop, s_atlas, screen_uv, 0.0).rgb;
         let density = clamp(in.color.a, 0.0, 1.0);
         let v_frac = clamp(in.uv.y / max(in.params.z, 1.0), 0.0, 1.0);
-        let glass_rgb = mix(bokeh * 1.10, in.color.rgb, density);
+        let glass_rgb = mix(bokeh * 1.10, in.color.rgb * hs, density);
         let outer_bdr = clamp((1.0 - smoothstep(-0.5, 0.7, d)) - (1.0 - smoothstep(-1.6, -0.5, d)), 0.0, 1.0);
-        let top_hi = outer_bdr * mix(0.22, 0.10, smoothstep(0.0, 0.30, v_frac));
-        return vec4<f32>(clamp(glass_rgb + vec3<f32>(top_hi), vec3<f32>(0.0), vec3<f32>(1.0)), mask);
+        let top_hi = outer_bdr * mix(0.22, 0.10, smoothstep(0.0, 0.30, v_frac)) * hs;
+        return vec4<f32>(clamp(glass_rgb + vec3<f32>(top_hi), vec3<f32>(0.0), vec3<f32>(hi_cap)), mask);
     }
 
     if (mode == 3) {
@@ -99,7 +102,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let core = 1.0 - smoothstep(core_r - 0.10, core_r + 0.08, dist);
         let halo = exp(-dist * dist * 5.2) * 0.42;
         let alpha = clamp((core + halo) * in.color.a, 0.0, 1.0);
-        let bright = in.color.rgb * (1.0 + core * 0.22);
+        let bright = in.color.rgb * (1.0 + core * 0.22) * hs;
         return vec4<f32>(bright, alpha);
     }
 
@@ -127,7 +130,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let active_a = ring * in_val * 0.88 * in.color.a;
         let detent_a = detent_tick * 0.55 * in.color.a;
         let tip_a = tip_dot * 0.98 * in.color.a;
-        return vec4<f32>(in.color.rgb, clamp(max(max(track_a, active_a), max(detent_a, tip_a)), 0.0, 1.0));
+        return vec4<f32>(in.color.rgb * hs, clamp(max(max(track_a, active_a), max(detent_a, tip_a)), 0.0, 1.0));
     }
 
     if (mode == 6) {
@@ -137,7 +140,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let d = sdf_round_box(in.uv, half_sz, min(blur * 0.55, min(half_sz.x, half_sz.y)));
         let soft = exp(-max(d, 0.0) * max(d, 0.0) / max(blur * blur * 0.36, 1.0));
         let alpha = in.color.a * soft * smoothstep(blur * 1.4, -1.0, d);
-        return vec4<f32>(in.color.rgb, alpha);
+        return vec4<f32>(in.color.rgb * hs, alpha);
     }
 
     if (mode == 7) {
@@ -151,15 +154,15 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let screen_uv = clamp(in.clip.xy / max(u_screen.size, vec2<f32>(1.0)), vec2<f32>(0.0), vec2<f32>(1.0));
         let bokeh = textureSampleLevel(t_backdrop, s_atlas, screen_uv, 0.0).rgb;
         let density = clamp(in.color.a, 0.0, 1.0);
-        let rgb_fill = mix(bokeh * 0.90, in.color.rgb, density);
+        let rgb_fill = mix(bokeh * 0.90, in.color.rgb * hs, density);
         // Subtle 1 px outer hairline border (#ffffff1c ~ 0.11 alpha)
         let outer_bdr = clamp((1.0 - smoothstep(-0.35, 0.70, d)) - (1.0 - smoothstep(-1.45, -0.35, d)), 0.0, 1.0);
         // Top-edge inner specular highlight (#ffffff26 ~ 0.15 alpha)
         let is_top = smoothstep(2.2, 0.0, in.uv.y) * smoothstep(-3.0, -0.5, d);
         let top_spec = is_top * 0.15;
         let sheen = 0.015 * (1.0 - smoothstep(0.0, half_sz.y * 1.1, in.uv.y));
-        let final_rgb = rgb_fill + vec3<f32>(outer_bdr * 0.11 + top_spec + sheen);
-        return vec4<f32>(clamp(final_rgb, vec3<f32>(0.0), vec3<f32>(1.0)), mask * clamp(density + 0.08, 0.0, 1.0));
+        let final_rgb = rgb_fill + vec3<f32>(outer_bdr * 0.11 + top_spec + sheen) * hs;
+        return vec4<f32>(clamp(final_rgb, vec3<f32>(0.0), vec3<f32>(hi_cap)), mask * clamp(density + 0.08, 0.0, 1.0));
     }
 
     if (mode == 8) {
@@ -169,14 +172,14 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let outer_a = 1.0 - smoothstep(-0.55, 0.55, d);
         let inner_a = 1.0 - smoothstep(-1.60, -0.50, d);
         let ring = clamp(outer_a - inner_a, 0.0, 1.0);
-        return vec4<f32>(in.color.rgb, in.color.a * ring);
+        return vec4<f32>(in.color.rgb * hs, in.color.a * ring);
     }
 
     // mode == 5: Anti-aliased line segment
     let hw = max(in.params.y, 0.5);
     let d_px = abs(in.uv.y) * (hw + 1.0);
     let cov = 1.0 - smoothstep(max(hw - 0.55, 0.0), hw + 0.55, d_px);
-    return vec4<f32>(in.color.rgb, in.color.a * cov);
+    return vec4<f32>(in.color.rgb * hs, in.color.a * cov);
 }
 "#;
 

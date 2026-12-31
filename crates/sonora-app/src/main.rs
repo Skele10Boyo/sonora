@@ -75,18 +75,19 @@ impl ApplicationHandler for SonoraWinitApp {
             return;
         };
         let caps = surface.get_capabilities(&adapter);
-        let fmt = caps
-            .formats
-            .iter()
-            .copied()
-            .find(|f| {
-                matches!(
-                    f,
-                    wgpu::TextureFormat::Bgra8UnormSrgb | wgpu::TextureFormat::Rgba8UnormSrgb
-                )
-            })
-            .or_else(|| caps.formats.first().copied())
-            .unwrap_or(wgpu::TextureFormat::Bgra8UnormSrgb);
+        #[cfg(target_os = "windows")]
+        let target_hmon = {
+            use winit::platform::windows::MonitorHandleExtWindows;
+            window
+                .current_monitor()
+                .or_else(|| window.primary_monitor())
+                .map(|m| m.hmonitor())
+        };
+        #[cfg(not(target_os = "windows"))]
+        let target_hmon: Option<isize> = None;
+        let hdr_active =
+            sonora_app::is_windows_hdr_display_active_for_monitor(target_hmon);
+        let fmt = sonora_app::select_swapchain_surface_format(&caps.formats, hdr_active);
         let surface_cfg = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format: fmt,

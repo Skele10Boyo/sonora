@@ -4,8 +4,9 @@ use bytemuck::{Pod, Zeroable};
 use sonora_core::{PresetParamValue, PresentationMode};
 
 use crate::faceplates::decal::{create_decal_trilinear_sampler, BrandDecalCache, DecalTexture};
+use crate::faceplates::materials::OpticalMaterialPack;
 use crate::faceplates::{
-    pack_silk_key, BespokeFaceplate, DeckSilkscreenBuffer, FaceplateButtonCommand,
+    pack_silk_key, BespokeFaceplate, CavityRadiance4, DeckSilkscreenBuffer, FaceplateButtonCommand,
     FaceplateDrawCtx, FaceplateHitCtx, FaceplateInputOutcome, FaceplatePrepareCtx, SilkArrowDir,
 };
 
@@ -431,6 +432,7 @@ pub struct SonySeq711Uniform {
     pub cursor_center: [f32; 4],     // [cx, cy, dish_r, hover_btn_idx]
     pub buttons: [[f32; 4]; 17],
     pub btn_states: [[f32; 4]; 17],  // [led_amt, led_r, led_g, led_b]
+    pub cavity_radiance: [[f32; 4]; 4],
 }
 
 impl Default for SonySeq711Uniform {
@@ -440,7 +442,7 @@ impl Default for SonySeq711Uniform {
 }
 
 /// Dedicated static GPU compositor for `hw-seq-711` (`Sony SEQ-711`).
-/// Reuses shared `SONY` chrome wordmark GPU texture via `BrandDecalCache`.
+/// Reuses shared `SONY` chrome wordmark GPU texture via `BrandDecalCache` and seamless optical materials.
 pub struct SonySeq711Faceplate {
     bgl: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
@@ -449,6 +451,7 @@ pub struct SonySeq711Faceplate {
     decal_sampler: wgpu::Sampler,
     decal_sony: Arc<DecalTexture>,
     decal_model: Arc<DecalTexture>,
+    materials: Arc<OpticalMaterialPack>,
     silkscreen: DeckSilkscreenBuffer,
     pub state: SonySeq711State,
     hovered_btn: i32,
@@ -457,13 +460,15 @@ pub struct SonySeq711Faceplate {
 impl SonySeq711Faceplate {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
         let mut cache = BrandDecalCache::new(device);
-        Self::new_with_cache(device, queue, &mut cache)
+        let materials = Arc::new(OpticalMaterialPack::load(device, queue));
+        Self::new_with_cache(device, queue, &mut cache, &materials)
     }
 
     pub fn new_with_cache(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         decal_cache: &mut BrandDecalCache,
+        materials: &Arc<OpticalMaterialPack>,
     ) -> Self {
         let tex_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
             binding,
@@ -504,6 +509,13 @@ impl SonySeq711Faceplate {
                 },
                 tex_entry(5), // t_decal_sony (shared)
                 tex_entry(6), // t_decal_model (sony_seq_711_model_silk.png)
+                wgpu::BindGroupLayoutEntry {
+                    binding: 7,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                tex_entry(8), // t_mat_al_black
             ],
         });
 
@@ -572,6 +584,7 @@ impl SonySeq711Faceplate {
             decal_sampler,
             decal_sony,
             decal_model,
+            materials: Arc::clone(materials),
             silkscreen: DeckSilkscreenBuffer::new(device, "sonora_seq_711_silk_deck_1to1"),
             state: SonySeq711State::default(),
             hovered_btn: -1,
@@ -699,6 +712,7 @@ impl SonySeq711Faceplate {
         state: &SonySeq711State,
         audio_energy: f32,
         hovered_btn: i32,
+        cavity_radiance: CavityRadiance4,
     ) -> SonySeq711Uniform {
         let emerald = [0.220, 0.949, 0.596];
         let vermilion = [1.000, 0.369, 0.227]; // #FF5E3A
@@ -769,6 +783,7 @@ impl SonySeq711Faceplate {
             ],
             buttons: layout.buttons,
             btn_states,
+            cavity_radiance,
         }
     }
 
@@ -813,6 +828,14 @@ impl SonySeq711Faceplate {
                 wgpu::BindGroupEntry {
                     binding: 6,
                     resource: wgpu::BindingResource::TextureView(&self.decal_model.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: wgpu::BindingResource::Sampler(&self.materials.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: wgpu::BindingResource::TextureView(&self.materials.anodized_black_al.view),
                 },
             ],
         });
@@ -894,6 +917,10 @@ impl BespokeFaceplate for SonySeq711Faceplate {
     }
 
     fn apply_preset_params(&mut self, _params: &[(&str, PresetParamValue)]) {}
+
+    fn cavity_radiance_params(&self) -> (f32, Option<[f32; 3]>) {
+        (self.state.dimmer_gain(), None)
+    }
 
     fn configure_audit_param(&mut self, key: &str, value: f32) {
         match key {
@@ -1021,7 +1048,13 @@ impl BespokeFaceplate for SonySeq711Faceplate {
         ctx: &FaceplateDrawCtx<'_>,
     ) {
         let layout = SonySeq711Layout::compute(ctx.vp_w, ctx.vp_h, ctx.top_inset_px, ctx.mode);
-        let u = self.build_uniform(&layout, &self.state, ctx.audio_energy, self.hovered_btn);
+        let u = self.build_uniform(
+            &layout,
+            &self.state,
+            ctx.audio_energy,
+            self.hovered_btn,
+            ctx.cavity_radiance,
+        );
         self.draw(ctx.device, ctx.queue, encoder, target_view, display_view, &u);
     }
 }

@@ -3,6 +3,10 @@ struct ToneParams {
     exposure: f32,
     out_w: f32,
     out_h: f32,
+    hdr_output_mode: u32,
+    sdr_white_scale: f32,
+    _pad0: u32,
+    _pad1: u32,
 };
 
 @group(0) @binding(0) var<uniform> u_tone: ToneParams;
@@ -50,6 +54,18 @@ fn agx_filmic_chroma_preserving(x: vec3<f32>) -> vec3<f32> {
     return clamp(mix(mapped, vec3<f32>(mlum), 0.14 * t2), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
+fn scrgb_extended_linear_hdr(x: vec3<f32>, sdr_white_scale: f32) -> vec3<f32> {
+    let safe_x = max(x, vec3<f32>(0.0));
+    let mx = max(safe_x.r, max(safe_x.g, safe_x.b));
+    if (mx <= 1.15) {
+        return safe_x * sdr_white_scale;
+    }
+    let base = 1.15 * sdr_white_scale;
+    let peak_cap = 4.20 * sdr_white_scale;
+    let mapped_mx = base + (peak_cap - base) * (1.0 - exp(-(mx - 1.15) * 1.10));
+    return safe_x * (mapped_mx / mx);
+}
+
 fn tri_dither(px: vec2<f32>) -> f32 {
     let h1 = fract(sin(dot(px, vec2<f32>(12.9898, 78.233))) * 43758.5453);
     let h2 = fract(sin(dot(px + vec2<f32>(19.19, 73.73), vec2<f32>(39.346, 11.135))) * 24634.6345);
@@ -70,6 +86,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     }
     let bloom = textureSampleLevel(t_bloom, s_lin, in.uv, 0.0).rgb;
     let combined = max((hdr + bloom * u_tone.bloom_strength) * u_tone.exposure, vec3<f32>(0.0));
+    if (u_tone.hdr_output_mode == 1u) {
+        return vec4<f32>(scrgb_extended_linear_hdr(combined, u_tone.sdr_white_scale), 1.0);
+    }
     var mapped = agx_filmic_chroma_preserving(combined);
     mapped = clamp(mapped + vec3<f32>(tri_dither(in.pos.xy)), vec3<f32>(0.0), vec3<f32>(1.0));
     return vec4<f32>(mapped, 1.0);

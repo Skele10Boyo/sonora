@@ -22,7 +22,8 @@ use crate::faceplate_2d::{
     Faceplate2dCompositor, Faceplate2dLayout,
 };
 use crate::faceplates::{
-    BespokeFaceplate, BrandDecalCache, FaceplateButtonCommand, FaceplateHitCtx, FaceplateInputOutcome,
+    BespokeFaceplate, BrandDecalCache, FaceplateButtonCommand, FaceplateHitCtx,
+    FaceplateInputOutcome, OpticalMaterialPack,
 };
 use crate::glb_scene::{GlbScene, PbrSharedPipeline};
 use crate::ibl::StudioIblResources;
@@ -69,6 +70,7 @@ pub struct SonoraRenderer {
     pub active_controller: Option<Box<dyn DisplayController>>,
     pub faceplate_2d: Faceplate2dCompositor,
     pub decal_cache: BrandDecalCache,
+    pub materials: std::sync::Arc<OpticalMaterialPack>,
     pub active_faceplate: Option<Box<dyn BespokeFaceplate>>,
     pub active_preset_meta: Option<PresetMetadata>,
     pub presentation_mode: PresentationMode,
@@ -147,6 +149,7 @@ impl SonoraRenderer {
 
         let audio_group0 = AudioGroup0Resources::new(&device);
         let ibl = StudioIblResources::load_or_fallback(&device, &queue, hdr_path);
+        let materials = std::sync::Arc::new(OpticalMaterialPack::load(&device, &queue));
         let displays = HardwareDisplayCompute::new(&device, &audio_group0);
         let wave01_vfd_pipes = SonyVfdWave01Pipelines::new(&device, &audio_group0);
         let wave02_vfd_pipes = SonyVfdWave02Pipelines::new(&device, &audio_group0);
@@ -177,7 +180,7 @@ impl SonoraRenderer {
             &device,
             &audio_group0,
         ));
-        controller_registry.register(VuTaN77EsProvider::new(&device, &audio_group0));
+        controller_registry.register(VuTaN77EsProvider::new(&device, &audio_group0, &materials));
         controller_registry.register(VfdSeq711Provider::new(&device, &audio_group0));
         controller_registry.register(VfdSh8066Provider::new(&device, &audio_group0));
         controller_registry.register(VfdSe9Provider::new(&device, &audio_group0));
@@ -191,7 +194,10 @@ impl SonoraRenderer {
         let wangan_pipe = WanganPipeline::new(&device, &audio_group0, &pbr);
         let minimeters_pipe = MiniMetersPipeline::new(&device, &audio_group0);
         let post = PostChain::new(&device, output_format);
-        let shared_bytes = ibl.vram_bytes + displays.vram_bytes + (AUDIO_TEX_TEXELS as u64 * 8);
+        let shared_bytes = ibl.vram_bytes
+            + displays.vram_bytes
+            + materials.vram_bytes
+            + (AUDIO_TEX_TEXELS as u64 * 8);
         let now = Instant::now();
 
         Ok(Self {
@@ -215,6 +221,7 @@ impl SonoraRenderer {
             active_controller: None,
             faceplate_2d,
             decal_cache,
+            materials,
             active_faceplate: None,
             active_preset_meta: None,
             presentation_mode: PresentationMode::BareSpectrum,

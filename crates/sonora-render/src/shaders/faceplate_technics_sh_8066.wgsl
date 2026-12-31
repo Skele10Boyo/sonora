@@ -24,6 +24,7 @@ struct TechnicsSh8066Uniform {
     eq_r_db: array<vec4<f32>, 3>,
     buttons: array<vec4<f32>, 17>,
     btn_states: array<vec4<f32>, 17>,
+    cavity_radiance: array<vec4<f32>, 4>,
 };
 
 @group(0) @binding(0) var<uniform> u_fp: TechnicsSh8066Uniform;
@@ -34,6 +35,8 @@ struct TechnicsSh8066Uniform {
 @group(0) @binding(5) var t_decal_technics: texture_2d<f32>;
 @group(0) @binding(6) var t_decal_model: texture_2d<f32>;
 @group(0) @binding(7) var t_decal_touch: texture_2d<f32>;
+@group(0) @binding(8) var s_mat: sampler;
+@group(0) @binding(9) var t_mat_al_black: texture_2d<f32>;
 
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
@@ -206,27 +209,49 @@ fn blend_decal_sampled(
     return min(col, vec3<f32>(0.98));
 }
 
-// 1985 "Technics Brown" dark quartz umber-bronze brushed aluminum fascia (~#26201D base sRGB).
-fn shade_technics_brown(px: f32, py: f32, rect: vec4<f32>) -> vec3<f32> {
+fn sample_cavity_radiance(u_norm: f32) -> vec3<f32> {
+    let z = clamp(u_norm, 0.0, 1.0) * 3.0;
+    let i0 = u32(floor(z));
+    let i1 = min(i0 + 1u, 3u);
+    let f = fract(z);
+    let c0 = u_fp.cavity_radiance[i0];
+    let c1 = u_fp.cavity_radiance[i1];
+    return mix(c0.rgb * c0.w, c1.rgb * c1.w, f);
+}
+
+// 1985 "Technics Brown" dark quartz umber-bronze brushed aluminum fascia (~#26201D base sRGB)
+// detail-modulated by the seamless brushed-aluminum optical tile and micro-height gradient.
+fn shade_technics_brown(
+    px: f32,
+    py: f32,
+    rect: vec4<f32>,
+    al_tex: vec4<f32>,
+    al_grad: vec2<f32>,
+) -> vec3<f32> {
     let u = clamp((px - rect.x) / max(rect.z, 1.0), 0.0, 1.0);
     let v = clamp((py - rect.y) / max(rect.w, 1.0), 0.0, 1.0);
     let base = srgb_to_aces_hdr(vec3<f32>(0.150, 0.125, 0.112));
 
-    let r1 = hash21(vec2<f32>(floor(px * 0.010), floor(py)));
-    let r2 = value_noise(vec2<f32>(px * 0.0065, py * 0.58));
+    let al_lum = dot(al_tex.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let tile_ratio = clamp(al_lum / 0.0162, 0.64, 1.44);
+    let groove_ao = 0.88 + 0.24 * al_tex.a;
     let r3 = value_noise(vec2<f32>(px * 0.0022 + 5.7, py * 0.14));
-    let streak = (r1 - 0.5) * 0.11 + (r2 - 0.5) * 0.10 + (r3 - 0.5) * 0.055;
+    let streak = (tile_ratio - 1.0) * 0.42 + (r3 - 0.5) * 0.038;
 
     let softbox = 0.84 + 0.36 * exp(-sq((v - 0.14) * 2.15))
         + 0.18 * exp(-sq((u - 0.38) * 1.9))
         + 0.10 * exp(-sq((u - 0.82) * 2.4))
         - 0.22 * pow(v, 1.85);
-    var col = base * (softbox * (1.0 + streak));
+    var col = base * (softbox * (1.0 + streak) * groove_ao);
+
+    let n_al = normalize(vec3<f32>(-al_grad.x * 0.32, -al_grad.y * 2.10, 1.0));
+    let ndh_g = max(dot(n_al, normalize(vec3<f32>(-0.20, -0.58, 1.79))), 0.0);
+    col += vec3<f32>(0.018, 0.015, 0.011) * pow(ndh_g, 24.0) * smoothstep(0.86, 0.05, v);
 
     // Warm bronze-champagne anodized horizontal specular micro-filaments
-    let fine_hi = smoothstep(0.80, 0.99, value_noise(vec2<f32>(px * 0.016, py * 1.0)));
-    col += vec3<f32>(0.036, 0.028, 0.022) * fine_hi * smoothstep(0.82, 0.0, v);
-    return min(col, vec3<f32>(0.98));
+    let fine_hi = smoothstep(0.58, 0.96, al_tex.a);
+    col += vec3<f32>(0.0068, 0.0055, 0.0040) * fine_hi * smoothstep(0.82, 0.0, v);
+    return min(col, vec3<f32>(0.96));
 }
 
 @fragment
@@ -236,6 +261,13 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let is_fp = u_fp.canvas_and_mode.w > 0.5;
     let px = in.pos.x;
     let py = in.pos.y;
+    let s = max(u_fp.seams_and_scale.w, 0.4);
+
+    // Sample seamless optical material tile & micro-height gradient in uniform control flow.
+    let mat_scale = max(s, 0.75);
+    let al_uv = vec2<f32>(px, py) / (320.0 * mat_scale);
+    let al_tex = textureSampleBias(t_mat_al_black, s_mat, al_uv, -0.25);
+    let al_grad = vec2<f32>(dpdx(al_tex.a), dpdy(al_tex.a));
 
     // BareSpectrum Mode: edge-to-edge 1:1 native physical-pixel Technics VFD
     if (!is_fp) {
@@ -266,11 +298,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let util_seam_x = floor(u_fp.seams_and_scale.x) + 0.5;
     let bay_seam_x = floor(u_fp.seams_and_scale.y) + 0.5;
     let header_rule_y = floor(u_fp.seams_and_scale.z) + 0.5;
-    let s = max(u_fp.seams_and_scale.w, 0.4);
 
     let lower_groove_y = floor(u_fp.groove_and_flags.x) + 0.5;
     let end_bevel_w = max(u_fp.groove_and_flags.y, 2.0);
-    let audio_e = clamp(u_fp.groove_and_flags.z, 0.0, 1.0);
     let locked = u_fp.groove_and_flags.w > 0.5;
 
     let ch_mode = i32(round(u_fp.flags_b.x));
@@ -324,7 +354,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 
     // 3. Brushed "Technics Brown" umber-bronze aluminum fascia
     let fp_mask = 1.0 - smoothstep(-0.5, 0.5, d_deck);
-    var pcol = shade_technics_brown(px, py, u_fp.fascia_rect);
+    var pcol = shade_technics_brown(px, py, u_fp.fascia_rect, al_tex, al_grad);
 
     let top_dist = py - ry;
     let bot_dist = (ry + rh) - py;
@@ -418,30 +448,41 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         }
     }
 
-    // 6. Recessed Silver-Rimmed Smoked-Glass Fluorescent VFD Window + Aqua/Coral Bounce Spill
+    // 6. Recessed Silver-Rimmed Smoked-Glass Fluorescent VFD Window + Live 4-Zone Cavity Radiosity
     let vc = vec2<f32>(vfd.x + vfd.z * 0.5, vfd.y + vfd.w * 0.5);
     let vh = vec2<f32>(vfd.z * 0.5, vfd.w * 0.5);
     let bev = 5.0 * s;
     let d_vfd = sd_round_box(vec2<f32>(px, py) - vc, vh, 2.0 * s);
+    let u_disp = clamp((px - vfd.x) / max(vfd.z, 1.0), 0.0, 1.0);
+    let cav_rad = sample_cavity_radiance(u_disp);
+
+    if (d_vfd > 0.0 && d_vfd < 28.0 * s) {
+        let aniso = 0.75 + 0.50 * al_tex.a;
+        let graze = exp(-d_vfd / max(10.5 * s, 1.0)) * smoothstep(28.0 * s, 0.0, d_vfd) * aniso;
+        pcol = min(pcol + min(cav_rad * (0.032 * graze), vec3<f32>(0.035)), vec3<f32>(0.96));
+    }
+
     if (d_vfd < bev + 5.0 * s) {
-        let spill = 0.08 + 0.44 * audio_e;
         if (d_vfd > -0.6) {
             let in_bev = smoothstep(-0.5, 0.5, d_vfd) * (1.0 - smoothstep(-0.5, 0.5, d_vfd - bev));
             let rel = vec2<f32>(px - vc.x, py - vc.y);
             let is_top = (abs(rel.y) - vh.y) >= (abs(rel.x) - vh.x) && rel.y < 0.0;
             let is_bot = (abs(rel.y) - vh.y) >= (abs(rel.x) - vh.x) && rel.y > 0.0;
+            let t_wall = 1.0 - clamp(d_vfd / max(bev, 1.0), 0.0, 1.0);
             var bc = srgb_to_aces_hdr(vec3<f32>(0.11, 0.10, 0.095));
             if (is_bot) {
                 bc = srgb_to_aces_hdr(vec3<f32>(0.28, 0.26, 0.24))
-                    + vec3<f32>(0.04, 0.22, 0.20) * spill;
+                    + min(cav_rad * (0.16 * (0.45 + 0.55 * t_wall)), vec3<f32>(0.16));
             } else if (!is_top) {
                 bc = srgb_to_aces_hdr(vec3<f32>(0.17, 0.155, 0.145))
-                    + vec3<f32>(0.02, 0.10, 0.09) * spill;
+                    + min(cav_rad * (0.11 * (0.40 + 0.60 * t_wall)), vec3<f32>(0.16));
+            } else {
+                bc += min(cav_rad * (0.065 * (0.35 + 0.65 * t_wall)), vec3<f32>(0.12));
             }
             // Crisp 1.0 px silver-rimmed inner window trim
             let rim = 1.0 - smoothstep(0.0, 1.0, abs(d_vfd - 0.8));
             bc = mix(bc, srgb_to_aces_hdr(vec3<f32>(0.68, 0.65, 0.60)), rim * 0.72);
-            bc = min(bc, vec3<f32>(0.98));
+            bc = min(bc, vec3<f32>(0.96));
             pcol = mix(pcol, bc, in_bev);
             let out_ao = smoothstep(bev, bev + 4.0 * s, d_vfd);
             pcol *= mix(0.84, 1.0, select(1.0, out_ao, d_vfd >= bev));

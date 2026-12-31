@@ -35,6 +35,8 @@ struct VuTaN77EsUniform {
 @group(1) @binding(1) var<uniform> u_vu: VuTaN77EsUniform;
 @group(1) @binding(2) var t_dial_cov: texture_2d<f32>;
 @group(1) @binding(3) var t_dial_tag: texture_2d<f32>;
+@group(1) @binding(4) var s_mat: sampler;
+@group(1) @binding(5) var t_mat_cotton: texture_2d<f32>;
 
 const PI: f32 = 3.14159265;
 const ARC_START: f32 = -0.745 * 3.14159265;
@@ -229,11 +231,18 @@ fn shade_meter_window(
     card = mix(card, c_amber, smoothstep(0.28, 0.68, heat));
     card = mix(card, c_gold, smoothstep(0.60, 0.96, heat));
 
-    // Physical-pixel cotton-fiber cardstock grain (fine organic fibers crisp at 5K!)
-    let fiber_h = value_noise(vec2<f32>(lx * 0.22, ly * 1.35)) - 0.5;
-    let fiber_v = value_noise(vec2<f32>(lx * 1.25 + 11.7, ly * 0.20)) - 0.5;
-    let pulp = (hash21(vec2<f32>(floor(lx * 0.5), floor(ly * 0.5))) - 0.5) * 0.028;
-    let cotton = 1.0 + (fiber_h * 0.030 + fiber_v * 0.026 + pulp);
+    // Real cotton-rag VU cardstock fiber density + subtle subsurface paper-pulp transmission
+    // variation under the twin 2700K tungsten bulbs (strictly <= 1.06 linear so ink stays sharp!).
+    let cotton_uv = vec2<f32>(lx, ly) / (240.0 * max(dial_s, 0.75));
+    let cotton_lod = clamp(log2(1.0 / max(dial_s, 0.5)), 0.0, 4.0);
+    let cotton_tex = textureSampleLevel(t_mat_cotton, s_mat, cotton_uv, cotton_lod);
+    let c_du = 1.0 / 512.0;
+    let c_hx = textureSampleLevel(t_mat_cotton, s_mat, cotton_uv + vec2<f32>(c_du, 0.0), cotton_lod).a - cotton_tex.a;
+    let c_hy = textureSampleLevel(t_mat_cotton, s_mat, cotton_uv + vec2<f32>(0.0, c_du), cotton_lod).a - cotton_tex.a;
+    let cotton_rgb_norm = clamp(cotton_tex.rgb / vec3<f32>(0.8135, 0.7150, 0.5507), vec3<f32>(0.78), vec3<f32>(1.20));
+    let cotton_pulp_trans = mix(0.91, 1.09, cotton_tex.a);
+    let cotton_relief = 1.0 + clamp((-c_hy * 0.48 - c_hx * 0.16), -0.055, 0.055);
+    let cotton = mix(vec3<f32>(1.0), cotton_rgb_norm, 0.65) * cotton_pulp_trans * cotton_relief;
 
     // Dark unlit cardstock base when METER lamps are switched off
     let unlit_card = srgb_to_aces_hdr(vec3<f32>(0.055, 0.044, 0.032)) * (0.72 + 0.28 * (1.0 - v));

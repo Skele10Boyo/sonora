@@ -75,6 +75,19 @@ impl SonoraRenderer {
         let eff_mode = self.effective_presentation_mode();
         let fp_layout = self.current_faceplate_layout(iw, ih);
         let (disp_w, disp_h) = self.current_display_target_size(iw, ih);
+        let cavity_radiance = self
+            .active_faceplate
+            .as_ref()
+            .map(|fp| {
+                let (dim_gain, accent_override) = fp.cavity_radiance_params();
+                crate::faceplates::compute_cavity_radiance_4zone(
+                    fp.preset_id(),
+                    snap,
+                    dim_gain,
+                    accent_override,
+                )
+            })
+            .unwrap_or([[0.0; 4]; 4]);
         if is_2d_mode {
             if let Some(ref mut fp) = self.active_faceplate {
                 let mut prep_ctx = FaceplatePrepareCtx {
@@ -85,6 +98,8 @@ impl SonoraRenderer {
                     top_inset_px: self.top_bar_inset_px,
                     mode: eff_mode,
                     dt_sec: dt,
+                    snap,
+                    cavity_radiance,
                     controller: self.active_controller.as_deref_mut(),
                 };
                 let sd = fp.sync_and_prepare(&mut prep_ctx);
@@ -480,6 +495,7 @@ impl SonoraRenderer {
                     top_inset_px: self.top_bar_inset_px,
                     mode: eff_mode,
                     dsp: &self.last_dsp_state,
+                    snap,
                     custom_param_norms: self.custom_param_norms,
                     input_gain_norm: self.input_gain_norm,
                     audio_energy: snap.macro_envelope,
@@ -488,6 +504,7 @@ impl SonoraRenderer {
                         .as_ref()
                         .map(|rt| rt.bounce_energy)
                         .unwrap_or(0.0),
+                    cavity_radiance,
                 };
                 fp.draw(&mut enc, &targets.hdr_raw_view, disp_view, &draw_ctx);
             } else {

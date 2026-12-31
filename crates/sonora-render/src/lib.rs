@@ -31,8 +31,8 @@ pub use faceplates::{
         AlpineCda9887Faceplate, AlpineCda9887Layout, AlpineCda9887State, AlpineCda9887Uniform,
         Cda9887DimmerStep, Cda9887IllumPalette, Cda9887SourceKind, Cda9887ViewMode,
     },
-    create_bespoke_faceplate, create_decal_trilinear_sampler, has_bespoke_faceplate_2d,
-    is_registered_bespoke_faceplate,
+    create_bespoke_faceplate, create_decal_trilinear_sampler, create_material_periodic_sampler,
+    compute_cavity_radiance_4zone, has_bespoke_faceplate_2d, is_registered_bespoke_faceplate,
     klark_dn60::{
         Dn60DetectorMode, Dn60InputMode, Dn60MemoryOutcome, Dn60ResponseMode, KlarkDn60Faceplate,
         KlarkDn60Layout, KlarkDn60State, KlarkDn60Uniform,
@@ -55,10 +55,11 @@ pub use faceplates::{
         Sh8066ChannelMode, Sh8066DisplayMode, TechnicsSh8066Faceplate, TechnicsSh8066Layout,
         TechnicsSh8066State, TechnicsSh8066Uniform,
     },
-    BespokeFaceplate, BrandDecalCache, DecalCpuMipChain, DecalTexture, DeckSilkscreenBuffer,
-    DeckSilkscreenCanvas, FaceplateButtonCommand, FaceplateDrawCtx, FaceplateHitCtx,
-    FaceplateHostEffect, FaceplateInputOutcome, FaceplatePrepareCtx, SilkAlign, SilkArrowDir,
-    SonySharedBrandDecals,
+    BespokeFaceplate, BrandDecalCache, CavityRadiance4, DecalCpuMipChain, DecalTexture,
+    DeckSilkscreenBuffer, DeckSilkscreenCanvas, FaceplateButtonCommand, FaceplateDrawCtx,
+    FaceplateHitCtx, FaceplateHostEffect, FaceplateInputOutcome, FaceplatePrepareCtx,
+    OpticalMaterialCpuMipChain, OpticalMaterialPack, OpticalMaterialTexture, SilkAlign,
+    SilkArrowDir, SonySharedBrandDecals,
 };
 pub use displays::{
     BioliteAlpineCda9887Controller, BioliteAlpineCda9887Provider, BioliteAlpineCda9887Uniform,

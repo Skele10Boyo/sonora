@@ -6,9 +6,9 @@ use sonora_core::{PresetParamValue, PresentationMode};
 use crate::displays::vu_ta_n77es::compute_meter_pair_geometry;
 use crate::faceplates::decal::{create_decal_trilinear_sampler, BrandDecalCache, DecalTexture};
 use crate::faceplates::{
-    pack_silk_key, track_knob_click, BespokeFaceplate, DeckSilkscreenBuffer, FaceplateButtonCommand,
-    FaceplateDrawCtx, FaceplateHitCtx, FaceplateHostEffect, FaceplateInputOutcome,
-    FaceplatePrepareCtx,
+    pack_silk_key, track_knob_click, BespokeFaceplate, CavityRadiance4, DeckSilkscreenBuffer,
+    FaceplateButtonCommand, FaceplateDrawCtx, FaceplateHitCtx, FaceplateHostEffect,
+    FaceplateInputOutcome, FaceplatePrepareCtx, OpticalMaterialPack,
 };
 
 pub const N77_DECK_REF_W: f32 = 1120.0;
@@ -312,6 +312,7 @@ pub struct SonyTaN77EsUniform {
     pub knobs: [[f32; 4]; 2],
     pub buttons: [[f32; 4]; 5],
     pub btn_states: [[f32; 4]; 5],
+    pub cavity_radiance: [[f32; 4]; 4],
 }
 
 impl Default for SonyTaN77EsUniform {
@@ -321,7 +322,7 @@ impl Default for SonyTaN77EsUniform {
 }
 
 /// Dedicated static GPU compositor for `hw-ta-n77` (`Sony ES TA-N77ES`).
-/// Reuses shared `SONY` and `ES` GPU decal textures via `BrandDecalCache`.
+/// Reuses shared `SONY` and `ES` GPU decal textures via `BrandDecalCache` and seamless optical materials.
 pub struct SonyTaN77EsFaceplate {
     bgl: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
@@ -333,6 +334,7 @@ pub struct SonyTaN77EsFaceplate {
     decal_std: Arc<DecalTexture>,
     decal_model: Arc<DecalTexture>,
     decal_gibraltar: Arc<DecalTexture>,
+    materials: Arc<OpticalMaterialPack>,
     silkscreen: DeckSilkscreenBuffer,
     pub state: SonyTaN77EsState,
     hovered_btn: i32,
@@ -344,13 +346,15 @@ pub struct SonyTaN77EsFaceplate {
 impl SonyTaN77EsFaceplate {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
         let mut cache = BrandDecalCache::new(device);
-        Self::new_with_cache(device, queue, &mut cache)
+        let materials = Arc::new(OpticalMaterialPack::load(device, queue));
+        Self::new_with_cache(device, queue, &mut cache, &materials)
     }
 
     pub fn new_with_cache(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         decal_cache: &mut BrandDecalCache,
+        materials: &Arc<OpticalMaterialPack>,
     ) -> Self {
         let tex_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
             binding,
@@ -394,6 +398,14 @@ impl SonyTaN77EsFaceplate {
                 tex_entry(7), // t_decal_std (SPONTANEOUS TWIN DRIVE)
                 tex_entry(8), // t_decal_model (TA-N77ES)
                 tex_entry(9), // t_decal_gibraltar (GIBRALTAR CHASSIS plaque)
+                wgpu::BindGroupLayoutEntry {
+                    binding: 10,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                tex_entry(11), // t_mat_wood
+                tex_entry(12), // t_mat_al_black
             ],
         });
 
@@ -472,6 +484,7 @@ impl SonyTaN77EsFaceplate {
             decal_std,
             decal_model,
             decal_gibraltar,
+            materials: Arc::clone(materials),
             silkscreen: DeckSilkscreenBuffer::new(device, "sonora_ta_n77es_silk"),
             state: SonyTaN77EsState::default(),
             hovered_btn: -1,
@@ -581,6 +594,7 @@ impl SonyTaN77EsFaceplate {
         audio_energy: f32,
         hovered_knob: i32,
         hovered_btn: i32,
+        cavity_radiance: CavityRadiance4,
     ) -> SonyTaN77EsUniform {
         let emerald = [0.220, 0.949, 0.596];
         let amber = [1.00, 0.62, 0.20];
@@ -600,7 +614,7 @@ impl SonyTaN77EsFaceplate {
         knobs[1][3] = custom_params[1].clamp(0.0, 1.0);
 
         let lamp_spill = if state.meter_lamp_on {
-            (0.42 + 0.58 * audio_energy.clamp(0.0, 1.0)) * dim_g * lamp_trim
+            audio_energy.clamp(0.0, 1.0) * dim_g * lamp_trim
         } else {
             0.0
         };
@@ -636,6 +650,7 @@ impl SonyTaN77EsFaceplate {
             knobs,
             buttons: layout.buttons,
             btn_states,
+            cavity_radiance,
         }
     }
 
@@ -692,6 +707,18 @@ impl SonyTaN77EsFaceplate {
                 wgpu::BindGroupEntry {
                     binding: 9,
                     resource: wgpu::BindingResource::TextureView(&self.decal_gibraltar.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 10,
+                    resource: wgpu::BindingResource::Sampler(&self.materials.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 11,
+                    resource: wgpu::BindingResource::TextureView(&self.materials.santos_rosewood.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 12,
+                    resource: wgpu::BindingResource::TextureView(&self.materials.anodized_black_al.view),
                 },
             ],
         });
@@ -770,6 +797,10 @@ impl BespokeFaceplate for SonyTaN77EsFaceplate {
     }
 
     fn apply_preset_params(&mut self, _params: &[(&str, PresetParamValue)]) {}
+
+    fn cavity_radiance_params(&self) -> (f32, Option<[f32; 3]>) {
+        (if self.state.meter_lamp_on { self.state.lamp_dim_gain() } else { 0.0 }, None)
+    }
 
     fn configure_audit_param(&mut self, key: &str, value: f32) {
         match key {
@@ -887,6 +918,7 @@ impl BespokeFaceplate for SonyTaN77EsFaceplate {
             ctx.audio_energy,
             self.hovered_knob,
             self.hovered_btn,
+            ctx.cavity_radiance,
         );
         self.draw(ctx.device, ctx.queue, encoder, target_view, display_view, &u);
     }

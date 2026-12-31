@@ -37,6 +37,7 @@ impl SonoraRenderer {
             &self.device,
             &self.queue,
             &mut self.decal_cache,
+            &self.materials,
         ) {
             preset_bytes = preset_bytes.saturating_add(self.decal_cache.live_vram_bytes());
             self.active_faceplate = Some(fp);

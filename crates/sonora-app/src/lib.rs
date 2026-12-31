@@ -12,7 +12,12 @@ use sonora_render::{ControlAction, HeadlessRenderContext, SonoraRenderer};
 use sonora_ui::StudioUiState;
 
 pub mod gsmtc;
+pub mod hdr_display;
 pub use gsmtc::GsmtcMetadataReader;
+pub use hdr_display::{
+    is_windows_hdr_display_active, is_windows_hdr_display_active_for_monitor,
+    select_swapchain_surface_format,
+};
 
 pub fn default_preset_presentation_mode(preset: &PresetMetadata) -> PresentationMode {
     preset.default_presentation_mode()

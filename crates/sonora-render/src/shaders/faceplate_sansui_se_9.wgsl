@@ -27,6 +27,7 @@ struct SansuiSe9Uniform {
     knobs: array<vec4<f32>, 2>,  // [cx, cy, r, norm_01]
     buttons: array<vec4<f32>, 13>,
     btn_states: array<vec4<f32>, 13>,
+    cavity_radiance: array<vec4<f32>, 4>,
 };
 
 @group(0) @binding(0) var<uniform> u_fp: SansuiSe9Uniform;
@@ -36,6 +37,9 @@ struct SansuiSe9Uniform {
 @group(0) @binding(4) var s_decal: sampler;
 @group(0) @binding(5) var t_decal_emblem: texture_2d<f32>;
 @group(0) @binding(6) var t_decal_model: texture_2d<f32>;
+@group(0) @binding(7) var s_mat: sampler;
+@group(0) @binding(8) var t_mat_al_black: texture_2d<f32>;
+@group(0) @binding(9) var t_mat_al_silver: texture_2d<f32>;
 
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
@@ -216,26 +220,48 @@ fn blend_decal_sampled(
     return min(col, vec3<f32>(0.98));
 }
 
-// 1983 Sansui matte charcoal-graphite brushed aluminum (~#1B1E24 base sRGB).
-fn shade_sansui_charcoal(px: f32, py: f32, rect: vec4<f32>) -> vec3<f32> {
+fn sample_cavity_radiance(u_norm: f32) -> vec3<f32> {
+    let z = clamp(u_norm, 0.0, 1.0) * 3.0;
+    let i0 = u32(floor(z));
+    let i1 = min(i0 + 1u, 3u);
+    let f = fract(z);
+    let c0 = u_fp.cavity_radiance[i0];
+    let c1 = u_fp.cavity_radiance[i1];
+    return mix(c0.rgb * c0.w, c1.rgb * c1.w, f);
+}
+
+// 1983 Sansui matte charcoal-graphite brushed aluminum (~#1B1E24 base sRGB)
+// modulated by the seamless black-anodized brushed aluminum optical tile.
+fn shade_sansui_charcoal(
+    px: f32,
+    py: f32,
+    rect: vec4<f32>,
+    al_tex: vec4<f32>,
+    al_grad: vec2<f32>,
+) -> vec3<f32> {
     let u = clamp((px - rect.x) / max(rect.z, 1.0), 0.0, 1.0);
     let v = clamp((py - rect.y) / max(rect.w, 1.0), 0.0, 1.0);
     let base = srgb_to_aces_hdr(vec3<f32>(0.106, 0.118, 0.141));
 
-    let r1 = hash21(vec2<f32>(floor(px * 0.011), floor(py)));
-    let r2 = value_noise(vec2<f32>(px * 0.0072, py * 0.62));
+    let al_lum = dot(al_tex.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let tile_ratio = clamp(al_lum / 0.0162, 0.64, 1.44);
+    let groove_ao = 0.88 + 0.24 * al_tex.a;
     let r3 = value_noise(vec2<f32>(px * 0.0024 + 3.1, py * 0.16));
-    let streak = (r1 - 0.5) * 0.11 + (r2 - 0.5) * 0.095 + (r3 - 0.5) * 0.055;
+    let streak = (tile_ratio - 1.0) * 0.44 + (r3 - 0.5) * 0.036;
 
     let softbox = 0.85 + 0.34 * exp(-sq((v - 0.13) * 2.1))
         + 0.16 * exp(-sq((u - 0.36) * 1.9))
         + 0.11 * exp(-sq((u - 0.78) * 2.3))
         - 0.22 * pow(v, 1.80);
-    var col = base * (softbox * (1.0 + streak));
+    var col = base * (softbox * (1.0 + streak) * groove_ao);
 
-    let fine_hi = smoothstep(0.80, 0.99, value_noise(vec2<f32>(px * 0.018, py * 1.0)));
-    col += vec3<f32>(0.032, 0.035, 0.042) * fine_hi * smoothstep(0.85, 0.0, v);
-    return min(col, vec3<f32>(0.98));
+    let n_al = normalize(vec3<f32>(-al_grad.x * 0.32, -al_grad.y * 2.10, 1.0));
+    let ndh_g = max(dot(n_al, normalize(vec3<f32>(-0.20, -0.58, 1.79))), 0.0);
+    col += vec3<f32>(0.015, 0.017, 0.021) * pow(ndh_g, 24.0) * smoothstep(0.86, 0.05, v);
+
+    let fine_hi = smoothstep(0.58, 0.96, al_tex.a);
+    col += vec3<f32>(0.0050, 0.0056, 0.0072) * fine_hi * smoothstep(0.85, 0.0, v);
+    return min(col, vec3<f32>(0.96));
 }
 
 // Brushed champagne-silver / satin-pewter recessed fader-bay escutcheon plate.
@@ -248,6 +274,8 @@ fn shade_fader_bay(
     s: f32,
     eq_on: bool,
     hover_fader: i32,
+    sil_tex: vec4<f32>,
+    sil_grad: vec2<f32>,
     out_cap_mask: ptr<function, f32>,
 ) -> vec3<f32> {
     let bc = vec2<f32>(bay.x + bay.z * 0.5, bay.y + bay.w * 0.5);
@@ -261,7 +289,7 @@ fn shade_fader_bay(
     // Recessed milled bezel perimeter lip around escutcheon plate
     if (d_bay > -0.6) {
         let rim = 1.0 - smoothstep(0.0, 1.1 * s, abs(d_bay - 1.0 * s));
-        col = mix(col, min(srgb_to_aces_hdr(vec3<f32>(0.42, 0.41, 0.39)), vec3<f32>(0.98)), rim * 0.65);
+        col = mix(col, min(srgb_to_aces_hdr(vec3<f32>(0.42, 0.41, 0.39)), vec3<f32>(0.96)), rim * 0.65);
         let outer_ao = exp(-max(d_bay, 0.0) / max(2.2 * s, 1.0)) * 0.35;
         col *= (1.0 - outer_ao);
     }
@@ -273,12 +301,15 @@ fn shade_fader_bay(
     let u = clamp((px - bay.x) / max(bay.z, 1.0), 0.0, 1.0);
     let v = clamp((py - bay.y) / max(bay.w, 1.0), 0.0, 1.0);
 
-    // Satin brushed pewter / champagne-silver dark anodized plate (<= 0.98 linear)
+    // Satin brushed pewter / champagne-silver dark anodized plate (<= 0.96 linear)
     let pewter_base = srgb_to_aces_hdr(vec3<f32>(0.182, 0.180, 0.175));
-    let br = (hash21(vec2<f32>(floor(px * 0.015), floor(py))) - 0.5) * 0.08
-        + (value_noise(vec2<f32>(px * 0.01, py * 0.72)) - 0.5) * 0.06;
+    let sil_lum = dot(sil_tex.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let sil_ratio = clamp(sil_lum / 0.4958, 0.72, 1.28);
+    let br = (sil_ratio - 1.0) * 0.45 + (sil_tex.a - 0.5) * 0.14;
     let light_env = 0.88 + 0.24 * exp(-sq((v - 0.20) * 1.8)) - 0.16 * v;
     var ec = pewter_base * (light_env * (1.0 + br));
+    let n_sil = normalize(vec3<f32>(-sil_grad.x * 0.35, -sil_grad.y * 2.1, 1.0));
+    ec += vec3<f32>(0.024, 0.023, 0.022) * pow(max(dot(n_sil, normalize(vec3<f32>(-0.20, -0.58, 1.79))), 0.0), 22.0);
 
     // Recessed inner bevel shadows (top/left dark, bottom/right highlight catch)
     let top_in = exp(-sq((py - bay.y) / max(1.8 * s, 1.0))) * 0.55;
@@ -565,6 +596,15 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let is_fp = u_fp.canvas_and_mode.w > 0.5;
     let px = in.pos.x;
     let py = in.pos.y;
+    let s = max(u_fp.seams_and_scale.w, 0.4);
+
+    // Sample seamless optical material tiles & micro-height gradients in uniform control flow.
+    let mat_scale = max(s, 0.75);
+    let mat_uv = vec2<f32>(px, py) / (320.0 * mat_scale);
+    let al_tex = textureSampleBias(t_mat_al_black, s_mat, mat_uv, -0.25);
+    let al_grad = vec2<f32>(dpdx(al_tex.a), dpdy(al_tex.a));
+    let sil_tex = textureSampleBias(t_mat_al_silver, s_mat, mat_uv, -0.25);
+    let sil_grad = vec2<f32>(dpdx(sil_tex.a), dpdy(sil_tex.a));
 
     // BareSpectrum Mode: edge-to-edge 1:1 native physical-pixel electric blue-aqua VFD
     if (!is_fp) {
@@ -592,10 +632,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let header_rule_y = floor(u_fp.seams_and_scale.x) + 0.5;
     let util_seam_x = floor(u_fp.seams_and_scale.y) + 0.5;
     let knob_sep_x = floor(u_fp.seams_and_scale.z) + 0.5;
-    let s = max(u_fp.seams_and_scale.w, 0.4);
 
     let end_bevel_w = max(u_fp.flags_a.x, 2.0);
-    let audio_e = clamp(u_fp.flags_a.y, 0.0, 1.0);
     let eq_on = u_fp.flags_a.z > 0.5;
     let hover_fader = i32(round(u_fp.flags_a.w));
     let hover_btn = i32(round(u_fp.flags_b.x));
@@ -647,7 +685,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 
     // 3. Matte Charcoal-Graphite Brushed Aluminum Fascia (~#1B1E24)
     let fp_mask = 1.0 - smoothstep(-0.5, 0.5, d_deck);
-    var pcol = shade_sansui_charcoal(px, py, u_fp.fascia_rect);
+    var pcol = shade_sansui_charcoal(px, py, u_fp.fascia_rect, al_tex, al_grad);
 
     let top_dist = py - ry;
     let bot_dist = (ry + rh) - py;
@@ -687,7 +725,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         pcol *= (1.0 - 0.62 * gm);
         pcol += vec3<f32>(0.20, 0.21, 0.25) * rm * 0.42;
     }
-    pcol = min(pcol, vec3<f32>(0.98));
+    pcol = min(pcol, vec3<f32>(0.96));
 
     // 4. Both Nano-Banana Sansui Decals (<= 0.98 linear HDR, 1.5 px AO shadow on gold crest)
     pcol = blend_decal_sampled(pcol, px, py, srect_emb, smp_emb, smp_emb_sh, true);
@@ -716,39 +754,50 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                 jc = srgb_to_aces_hdr(vec3<f32>(0.015, 0.015, 0.018)) * (0.4 + 0.6 * bd * bd);
             }
             let edge_spec = exp(-sq((rn - 0.94) / 0.06)) * 0.24;
-            jc = min(jc + vec3<f32>(edge_spec), vec3<f32>(0.98));
+            jc = min(jc + vec3<f32>(edge_spec), vec3<f32>(0.96));
             pcol = mix(pcol, jc, mm);
         }
     }
 
     // 6. Dual 8+8 Motorized Fader Bays (LEFT EQUALIZER & RIGHT EQUALIZER)
     var fader_cap_mask = 0.0;
-    pcol = shade_fader_bay(pcol, px, py, u_fp.left_bay_rect, 0, s, eq_on, hover_fader, &fader_cap_mask);
-    pcol = shade_fader_bay(pcol, px, py, u_fp.right_bay_rect, 8, s, eq_on, hover_fader, &fader_cap_mask);
+    pcol = shade_fader_bay(pcol, px, py, u_fp.left_bay_rect, 0, s, eq_on, hover_fader, sil_tex, sil_grad, &fader_cap_mask);
+    pcol = shade_fader_bay(pcol, px, py, u_fp.right_bay_rect, 8, s, eq_on, hover_fader, sil_tex, sil_grad, &fader_cap_mask);
 
-    // 7. Recessed Central Smoked-Glass VFD Window + Electric Blue-Aqua Bounce Spill
+    // 7. Recessed Central Smoked-Glass VFD Window + Live 4-Zone Cavity Radiosity
     let vc = vec2<f32>(vfd.x + vfd.z * 0.5, vfd.y + vfd.w * 0.5);
     let vh = vec2<f32>(vfd.z * 0.5, vfd.w * 0.5);
     let bev = 5.0 * s;
     let d_vfd = sd_round_box(vec2<f32>(px, py) - vc, vh, 2.0 * s);
+    let u_disp = clamp((px - vfd.x) / max(vfd.z, 1.0), 0.0, 1.0);
+    let cav_rad = sample_cavity_radiance(u_disp);
+
+    if (d_vfd > 0.0 && d_vfd < 28.0 * s) {
+        let aniso = 0.75 + 0.50 * al_tex.a;
+        let graze = exp(-d_vfd / max(10.5 * s, 1.0)) * smoothstep(28.0 * s, 0.0, d_vfd) * aniso;
+        pcol = min(pcol + min(cav_rad * (0.032 * graze), vec3<f32>(0.035)), vec3<f32>(0.96));
+    }
+
     if (d_vfd < bev + 5.0 * s) {
-        let spill = 0.06 + 0.42 * audio_e;
         if (d_vfd > -0.6) {
             let in_bev = smoothstep(-0.5, 0.5, d_vfd) * (1.0 - smoothstep(-0.5, 0.5, d_vfd - bev));
             let rel = vec2<f32>(px - vc.x, py - vc.y);
             let is_top = (abs(rel.y) - vh.y) >= (abs(rel.x) - vh.x) && rel.y < 0.0;
             let is_bot = (abs(rel.y) - vh.y) >= (abs(rel.x) - vh.x) && rel.y > 0.0;
+            let t_wall = 1.0 - clamp(d_vfd / max(bev, 1.0), 0.0, 1.0);
             var bc = srgb_to_aces_hdr(vec3<f32>(0.08, 0.09, 0.11));
             if (is_bot) {
                 bc = srgb_to_aces_hdr(vec3<f32>(0.22, 0.24, 0.28))
-                    + vec3<f32>(0.03, 0.18, 0.24) * spill;
+                    + min(cav_rad * (0.16 * (0.45 + 0.55 * t_wall)), vec3<f32>(0.16));
             } else if (!is_top) {
                 bc = srgb_to_aces_hdr(vec3<f32>(0.13, 0.14, 0.17))
-                    + vec3<f32>(0.015, 0.08, 0.12) * spill;
+                    + min(cav_rad * (0.11 * (0.40 + 0.60 * t_wall)), vec3<f32>(0.16));
+            } else {
+                bc += min(cav_rad * (0.065 * (0.35 + 0.65 * t_wall)), vec3<f32>(0.12));
             }
             let rim = 1.0 - smoothstep(0.0, 1.0, abs(d_vfd - 0.8));
             bc = mix(bc, srgb_to_aces_hdr(vec3<f32>(0.64, 0.62, 0.58)), rim * 0.68);
-            bc = min(bc, vec3<f32>(0.98));
+            bc = min(bc, vec3<f32>(0.96));
             pcol = mix(pcol, bc, in_bev);
             let out_ao = smoothstep(bev, bev + 4.0 * s, d_vfd);
             pcol *= mix(0.84, 1.0, select(1.0, out_ao, d_vfd >= bev));

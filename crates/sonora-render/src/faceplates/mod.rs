@@ -1,6 +1,7 @@
 pub mod alpine_cda_9887;
 pub mod decal;
 pub mod klark_dn60;
+pub mod materials;
 pub mod pioneer_p99rs;
 pub mod sansui_se_9;
 pub mod silkscreen;
@@ -13,14 +14,160 @@ pub use decal::{
     create_decal_trilinear_sampler, BrandDecalCache, DecalCpuMipChain, DecalTexture,
     SonySharedBrandDecals,
 };
+pub use materials::{
+    create_material_periodic_sampler, OpticalMaterialCpuMipChain, OpticalMaterialPack,
+    OpticalMaterialTexture,
+};
 pub use silkscreen::{
     fit_aspect_snapped, pack_silk_key, shared_sans_bold, snap_rect_px, DeckSilkscreenBuffer,
     DeckSilkscreenCanvas, SilkAlign, SilkArrowDir,
 };
 
-use sonora_core::{DspChainState, PresetParamValue, PresentationMode, SoundfieldVenue};
+use std::sync::Arc;
 
+use sonora_core::{
+    fin0, AudioFrameSnapshot, DspChainState, PresetParamValue, PresentationMode, SoundfieldVenue,
+};
+
+use crate::displays::controller::{is_snapshot_silent, snapshot_has_iso31};
 use crate::displays::DisplayController;
+
+/// Live 4-zone horizontal display-to-bezel cavity radiosity probe.
+/// Each zone stores `[r, g, b, intensity]` in linear space; `radiance_rgb = zone.rgb * zone.w`.
+/// Strictly `[[0.0; 4]; 4]` whenever `AudioFrameSnapshot` is silent.
+pub type CavityRadiance4 = [[f32; 4]; 4];
+
+/// Computes deterministic 4-zone horizontal cavity bounce light directly from `AudioFrameSnapshot`
+/// on the CPU (zero GPU stall) colored by each bespoke unit's active display emission palette.
+pub fn compute_cavity_radiance_4zone(
+    preset_id: &str,
+    snap: &AudioFrameSnapshot,
+    dimmer_gain: f32,
+    accent_override: Option<[f32; 3]>,
+) -> CavityRadiance4 {
+    let gain = fin0(dimmer_gain).clamp(0.0, 1.25);
+    let pcm_silent = snap
+        .pcm_lr
+        .iter()
+        .all(|lr| fin0(lr[0]).abs() <= 5.0e-4 && fin0(lr[1]).abs() <= 5.0e-4);
+    if gain <= 1.0e-5 || (is_snapshot_silent(snap) && pcm_silent) {
+        return [[0.0; 4]; 4];
+    }
+
+    let mix3 = |a: [f32; 3], b: [f32; 3], t: f32| -> [f32; 3] {
+        let u = t.clamp(0.0, 1.0);
+        [
+            a[0] + (b[0] - a[0]) * u,
+            a[1] + (b[1] - a[1]) * u,
+            a[2] + (b[2] - a[2]) * u,
+        ]
+    };
+
+    // 4 horizontal spectral quarters across the display cutout (Left -> Right):
+    // Zone 0: Sub-bass/Bass (iso31[0..=7]), Zone 1: Low-Mid (8..=15),
+    // Zone 2: Presence (16..=22), Zone 3: Brilliance (23..=30).
+    let has_iso = snapshot_has_iso31(snap);
+    let mut e = [0.0_f32; 4];
+    if preset_id == "hw-ta-n77" {
+        let mut sq_l = 0.0_f32;
+        let mut sq_r = 0.0_f32;
+        let mut pk_l = 0.0_f32;
+        let mut pk_r = 0.0_f32;
+        for i in 0..512 {
+            let l = fin0(snap.pcm_lr[i][0]).abs().max(fin0(snap.waveform_512_l[i]).abs());
+            let r = fin0(snap.pcm_lr[i][1]).abs().max(fin0(snap.waveform_512_r[i]).abs());
+            sq_l += l * l;
+            sq_r += r * r;
+            pk_l = pk_l.max(l);
+            pk_r = pk_r.max(r);
+        }
+        let mut iso_sq_l = 0.0_f32;
+        let mut iso_sq_r = 0.0_f32;
+        for i in 0..31 {
+            let bl = fin0(snap.iso31_l[i]).max(0.0);
+            let br = fin0(snap.iso31_r[i]).max(0.0);
+            iso_sq_l += bl * bl;
+            iso_sq_r += br * br;
+        }
+        let rms_l = (sq_l / 512.0).sqrt().max((iso_sq_l / 31.0).sqrt());
+        let rms_r = (sq_r / 512.0).sqrt().max((iso_sq_r / 31.0).sqrt());
+        let lvl_l = (rms_l * 1.45).max(pk_l * 0.72).clamp(0.0, 1.0);
+        let lvl_r = (rms_r * 1.45).max(pk_r * 0.72).clamp(0.0, 1.0);
+        e = [lvl_l, lvl_l * 0.92, lvl_r * 0.92, lvl_r];
+    } else if has_iso {
+        const RANGES: [(usize, usize); 4] = [(0, 8), (8, 16), (16, 23), (23, 31)];
+        for (zi, &(lo, hi)) in RANGES.iter().enumerate() {
+            let mut sum_sq = 0.0_f32;
+            let mut mx = 0.0_f32;
+            for b in lo..hi {
+                let v = fin0(snap.iso31_l[b])
+                    .max(fin0(snap.iso31_r[b]))
+                    .max(fin0(snap.iso31_mid[b]))
+                    .max(0.0);
+                sum_sq += v * v;
+                mx = mx.max(v);
+            }
+            let rms = (sum_sq / (hi - lo) as f32).sqrt();
+            e[zi] = (0.65 * rms + 0.35 * mx).clamp(0.0, 1.0);
+        }
+    } else {
+        for zi in 0..4 {
+            let lo = zi * 16;
+            let hi = lo + 16;
+            let mut sum_sq = 0.0_f32;
+            let mut mx = 0.0_f32;
+            for b in lo..hi {
+                let v = fin0(snap.bands_64_l[b]).max(fin0(snap.bands_64_r[b])).max(0.0);
+                sum_sq += v * v;
+                mx = mx.max(v);
+            }
+            let rms = (sum_sq / 16.0).sqrt();
+            e[zi] = (0.65 * rms + 0.35 * mx).clamp(0.0, 1.0);
+        }
+    }
+
+    let mut out = [[0.0_f32; 4]; 4];
+    for z in 0..4 {
+        let energy = e[z];
+        if energy <= 1.0e-5 {
+            continue;
+        }
+        let intensity = (energy * gain).clamp(0.0, 1.0);
+        let crest = ((energy - 0.68) / 0.32).clamp(0.0, 1.0);
+        let rgb = match preset_id {
+            "hw-ta-e2000" => {
+                if z < 2 {
+                    mix3([1.00, 0.46, 0.09], [0.95, 0.62, 0.24], crest * 0.45)
+                } else {
+                    mix3([0.16, 0.95, 0.80], [1.00, 0.32, 0.12], crest * 0.65)
+                }
+            }
+            "hw-ta-n77" => mix3([1.00, 0.48, 0.11], [1.00, 0.14, 0.05], crest * 0.85),
+            "hw-seq-711" => {
+                if z == 0 || z == 3 {
+                    mix3([0.16, 0.90, 0.98], [1.00, 0.34, 0.16], crest * 0.35)
+                } else {
+                    mix3([0.42, 0.68, 0.74], [1.00, 0.30, 0.14], crest * 0.55)
+                }
+            }
+            "technics-sh8066-touch" => mix3([0.14, 0.95, 0.78], [1.00, 0.38, 0.12], crest * 0.70),
+            "sansui-se9-servo" => mix3([0.12, 0.84, 1.00], [0.92, 0.56, 0.38], crest * 0.55),
+            "klark-dn60-rt60" => [1.00, 0.11, 0.07],
+            "car-pioneer-p99rs" => mix3([0.62, 0.84, 1.00], [0.92, 0.96, 1.00], crest * 0.45),
+            "car-alpine-cda9887" => {
+                let base = accent_override.unwrap_or([0.16, 0.78, 1.00]);
+                if z == 3 {
+                    mix3(base, [0.18, 0.92, 0.54], 0.42)
+                } else {
+                    base
+                }
+            }
+            _ => [0.22, 0.88, 0.84],
+        };
+        out[z] = [rgb[0], rgb[1], rgb[2], intensity];
+    }
+    out
+}
 
 /// Returns `true` when `preset_id` has a registered bespoke photorealistic 2.5D faceplate.
 #[inline]
@@ -45,47 +192,68 @@ pub fn is_registered_bespoke_faceplate(preset_id: &str) -> bool {
 }
 
 /// Instantiates the polymorphic bespoke faceplate for `preset_id`, lazily pulling brand decals
-/// through `decal_cache` so unused decals consume zero GPU VRAM.
+/// through `decal_cache` and binding shared seamless optical material tiles from `materials`.
 pub fn create_bespoke_faceplate(
     preset_id: &str,
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     decal_cache: &mut BrandDecalCache,
+    materials: &Arc<OpticalMaterialPack>,
 ) -> Option<Box<dyn BespokeFaceplate>> {
     match preset_id {
         "hw-ta-e2000" => Some(Box::new(sony_ta_e2000::SonyTaE2000Faceplate::new_with_cache(
             device,
             queue,
             decal_cache,
+            materials,
         ))),
         "hw-ta-n77" => Some(Box::new(sony_ta_n77es::SonyTaN77EsFaceplate::new_with_cache(
             device,
             queue,
             decal_cache,
+            materials,
         ))),
         "hw-seq-711" => Some(Box::new(sony_seq_711::SonySeq711Faceplate::new_with_cache(
             device,
             queue,
             decal_cache,
+            materials,
         ))),
         "technics-sh8066-touch" => Some(Box::new(
-            technics_sh_8066::TechnicsSh8066Faceplate::new_with_cache(device, queue, decal_cache),
+            technics_sh_8066::TechnicsSh8066Faceplate::new_with_cache(
+                device,
+                queue,
+                decal_cache,
+                materials,
+            ),
         )),
         "sansui-se9-servo" => Some(Box::new(sansui_se_9::SansuiSe9Faceplate::new_with_cache(
             device,
             queue,
             decal_cache,
+            materials,
         ))),
         "klark-dn60-rt60" => Some(Box::new(klark_dn60::KlarkDn60Faceplate::new_with_cache(
             device,
             queue,
             decal_cache,
+            materials,
         ))),
         "car-pioneer-p99rs" => Some(Box::new(
-            pioneer_p99rs::PioneerP99RsFaceplate::new_with_cache(device, queue, decal_cache),
+            pioneer_p99rs::PioneerP99RsFaceplate::new_with_cache(
+                device,
+                queue,
+                decal_cache,
+                materials,
+            ),
         )),
         "car-alpine-cda9887" => Some(Box::new(
-            alpine_cda_9887::AlpineCda9887Faceplate::new_with_cache(device, queue, decal_cache),
+            alpine_cda_9887::AlpineCda9887Faceplate::new_with_cache(
+                device,
+                queue,
+                decal_cache,
+                materials,
+            ),
         )),
         _ => None,
     }
@@ -112,6 +280,8 @@ pub struct FaceplatePrepareCtx<'a> {
     pub top_inset_px: f32,
     pub mode: PresentationMode,
     pub dt_sec: f32,
+    pub snap: &'a AudioFrameSnapshot,
+    pub cavity_radiance: CavityRadiance4,
     pub controller: Option<&'a mut (dyn DisplayController + 'static)>,
 }
 
@@ -124,10 +294,12 @@ pub struct FaceplateDrawCtx<'a> {
     pub top_inset_px: f32,
     pub mode: PresentationMode,
     pub dsp: &'a DspChainState,
+    pub snap: &'a AudioFrameSnapshot,
     pub custom_param_norms: [f32; 3],
     pub input_gain_norm: f32,
     pub audio_energy: f32,
     pub vfd_bounce_energy: f32,
+    pub cavity_radiance: CavityRadiance4,
 }
 
 /// Declarative host-level side effects emitted when interacting with a bespoke 2.5D faceplate.
@@ -218,6 +390,11 @@ pub trait BespokeFaceplate: Send {
     /// Optional legacy Wave 01 VFD coupling `(source_code, air_hx_enabled)` for `hw-ta-e2000`.
     fn legacy_wave01_vfd_state(&self) -> Option<(f32, bool)> {
         None
+    }
+
+    /// Optional live display dimmer/lamp gain and accent RGB override for 4-zone cavity radiosity.
+    fn cavity_radiance_params(&self) -> (f32, Option<[f32; 3]>) {
+        (1.0, None)
     }
 
     /// Optional debug/audit configuration hook (e.g. `range_x01`, `select_memory`, `eq_on`).
@@ -366,5 +543,78 @@ mod tests {
             assert!(has_bespoke_faceplate_2d(id), "missing legacy alias {id}");
         }
         assert!(!is_registered_bespoke_faceplate("hw-str-d2020"));
+    }
+
+    #[test]
+    fn cavity_radiance_is_strictly_zero_in_silence_and_spatially_tracks_bands() {
+        let silent = AudioFrameSnapshot::default();
+        let all_ids = [
+            "hw-ta-e2000",
+            "hw-ta-n77",
+            "hw-seq-711",
+            "technics-sh8066-touch",
+            "sansui-se9-servo",
+            "klark-dn60-rt60",
+            "car-pioneer-p99rs",
+            "car-alpine-cda9887",
+        ];
+        for id in all_ids {
+            assert_eq!(
+                compute_cavity_radiance_4zone(id, &silent, 1.0, None),
+                [[0.0; 4]; 4],
+                "{id} must emit exact zero cavity radiance in silence"
+            );
+        }
+
+        let mut bass = AudioFrameSnapshot::default();
+        for b in 0..6 {
+            bass.iso31_l[b] = 0.85;
+            bass.iso31_r[b] = 0.85;
+        }
+        let mut treble = AudioFrameSnapshot::default();
+        for b in 25..31 {
+            treble.iso31_l[b] = 0.85;
+            treble.iso31_r[b] = 0.85;
+        }
+
+        for id in [
+            "hw-ta-e2000",
+            "hw-seq-711",
+            "technics-sh8066-touch",
+            "sansui-se9-servo",
+            "klark-dn60-rt60",
+            "car-pioneer-p99rs",
+            "car-alpine-cda9887",
+        ] {
+            let rad_bass = compute_cavity_radiance_4zone(id, &bass, 1.0, None);
+            assert!(
+                rad_bass[0][3] > 0.35 && rad_bass[3][3] == 0.0 && rad_bass[0][3] > rad_bass[3][3] * 4.0,
+                "{id} bass zone tracking failed: {rad_bass:?}"
+            );
+            let rad_treble = compute_cavity_radiance_4zone(id, &treble, 1.0, None);
+            assert!(
+                rad_treble[3][3] > 0.35
+                    && rad_treble[0][3] == 0.0
+                    && rad_treble[3][3] > rad_treble[0][3] * 4.0,
+                "{id} treble zone tracking failed: {rad_treble:?}"
+            );
+        }
+
+        // On TA-N77ES, left-only vs right-only stereo signal tracks left vs right wattmeter zones.
+        let mut left_only = AudioFrameSnapshot::default();
+        let mut right_only = AudioFrameSnapshot::default();
+        for i in 0..512 {
+            left_only.pcm_lr[i][0] = 0.72;
+            right_only.pcm_lr[i][1] = 0.72;
+        }
+        let n77_l = compute_cavity_radiance_4zone("hw-ta-n77", &left_only, 1.0, None);
+        let n77_r = compute_cavity_radiance_4zone("hw-ta-n77", &right_only, 1.0, None);
+        assert!(n77_l[0][3] > 0.5 && n77_l[3][3] == 0.0, "n77 L failed: {n77_l:?}");
+        assert!(n77_r[3][3] > 0.5 && n77_r[0][3] == 0.0, "n77 R failed: {n77_r:?}");
+        assert_eq!(
+            compute_cavity_radiance_4zone("hw-ta-n77", &left_only, 0.0, None),
+            [[0.0; 4]; 4],
+            "n77 lamp off must emit zero cavity radiance"
+        );
     }
 }

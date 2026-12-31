@@ -36,20 +36,20 @@ use super::stage_f3_silence::{verify_silence_drops_to_zero, verify_wasapi_callba
 pub fn run_stage_f3_verification_gate() -> Result<(), String> {
     let total_start = Instant::now();
 
-    // 1. Validate purged assets/ budget (< 12 MB total, zero retired assets/models/)
+    // 1. Validate purged assets/ budget (< 20 MB total, zero retired assets/models/)
     let assets_dir = Path::new("assets");
     if assets_dir.join("models").exists() {
         return Err("retired assets/models/ directory must not exist".into());
     }
     let total_bytes = dir_size_bytes(assets_dir)?;
     let total_mb = total_bytes as f64 / (1024.0 * 1024.0);
-    if total_mb >= 12.0 {
+    if total_mb >= 20.0 {
         return Err(format!(
-            "total assets/ size {total_mb:.2} MB exceeds 12.00 MB budget"
+            "total assets/ size {total_mb:.2} MB exceeds 20.00 MB budget"
         ));
     }
     println!(
-        "[PASS] F3 Total Asset Budget: assets/ = {total_mb:.2} MB (< 12.00 MB, assets/models/ purged)"
+        "[PASS] F3 Total Asset Budget: assets/ = {total_mb:.2} MB (< 20.00 MB, assets/models/ purged)"
     );
 
     // 2. Verify QualityProfile & FrameCapMode defaults

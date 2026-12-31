@@ -251,33 +251,37 @@ fn eval_bar_pixel(
     if (d_seg < 0.75) {
         let sm = 1.0 - smoothstep(-0.5, 0.5, d_seg);
         let row_t = f32(row) / f32(NUM_SEGS - 1);
+        let p_f = floor(vec2<f32>(px, py));
+        let h1 = fract(sin(dot(p_f, vec2<f32>(12.9898, 78.233))) * 43758.5453);
+        let h2 = fract(sin(dot(floor(p_f * 0.5), vec2<f32>(39.346, 11.135))) * 24634.6345);
+        let zno = 0.94 + 0.12 * (0.65 * h1 + 0.35 * h2);
         var seg_c = unlit_seg;
 
         if (is_lit) {
             let v_core = 1.0 + 0.14 * smoothstep(0.0, 1.0, 1.0 - abs(p_seg.y) / max(seg_hh, 1.0));
             if (is_overload) {
                 let over_t = f32(row - 22) / 2.0;
-                seg_c = coral_red * mix(1.58, 1.76, over_t) * v_core;
+                seg_c = coral_red * mix(1.58, 1.76, over_t) * v_core * zno;
             } else {
                 // Electric ice-blue -> cyan-aqua (linear HDR 1.48..1.74, bloom-gated > 1.15)
                 let base_g = mix(1.48, 1.74, clamp(row_t / 0.88, 0.0, 1.0));
                 let tint = mix(ice_blue, cyan_aqua, clamp(row_t * 0.92, 0.0, 1.0));
                 let lvl_shift = select(tint, mix(tint, frost_white, 0.16), is_level);
-                seg_c = lvl_shift * base_g * v_core;
+                seg_c = lvl_shift * base_g * v_core * zno;
             }
         }
         if (is_peak) {
             // Crisp bright frost-white peak cap, switching to coral-red at +10/+12 dB overload!
-            seg_c = select(frost_white * 1.76, coral_red * 1.76, peak_row >= 22);
+            seg_c = select(frost_white * 1.76, coral_red * 1.76, peak_row >= 22) * zno;
         }
 
         // Subtle glowing warm-amber target marker overlay (motorized fader position)
         if (has_eq_marker) {
             let marker_band = abs(p_seg.y) <= max(seg_hh * 0.62, 1.05);
             if (!is_lit) {
-                seg_c = select(seg_c, warm_amber * 1.48, marker_band);
+                seg_c = select(seg_c, warm_amber * 1.48 * zno, marker_band);
             } else if (abs(p_seg.y) <= max(seg_hh * 0.36, 0.9)) {
-                seg_c = warm_amber * 1.48;
+                seg_c = warm_amber * 1.48 * zno;
             }
         }
 
@@ -340,12 +344,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let vig = 1.0 - 0.18 * sq(length((uv - vec2<f32>(0.5, 0.5)) * vec2<f32>(1.25, 1.5)));
     var col = bg_base * clamp(vig, 0.72, 1.0);
 
-    // Subtle static horizontal cathode heater filament lines (zero flicker)
-    let fil_tint = vec3<f32>(0.24, 0.14, 0.08);
-    let fil_sig = (exp(-sq((py - (gy0 + gh * 0.25)) / 1.3))
-        + exp(-sq((py - (gy0 + gh * 0.55)) / 1.3))
-        + exp(-sq((py - (gy0 + gh * 0.82)) / 1.3))) * 0.014;
-    col += fil_tint * fil_sig;
+    // Plane 2: 5 static 680 nm tungsten cathode filament hairlines (zero temporal flicker)
+    var fil_sum = 0.0;
+    for (var fk = 0; fk < 5; fk = fk + 1) {
+        let fy = gy0 + gh * (f32(fk) + 1.0) / 6.0;
+        let fd = (py - fy) / 0.95;
+        fil_sum += exp(-fd * fd);
+    }
+    col += min(vec3<f32>(0.012, 0.002, 0.001) * fil_sum, vec3<f32>(0.012, 0.002, 0.001));
 
     // Outer vacuum glass hairline border
     let tube_bdr = min(min(px, tw - px), min(py, th - py));
@@ -453,10 +459,20 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         } else if (px >= gx0 && px < gx0 + gw) {
             let bi = clamp(i32(floor((px - gx0) / bw)), 0, 7);
             let col_x0 = gx0 + f32(bi) * bw;
+            let bg_bar = col;
             col = eval_bar_pixel(
                 px, py, col_x0, bw, gy0, gh, bi, false,
-                ch_mode, eq_on, step_db, col,
+                ch_mode, eq_on, step_db, bg_bar,
             );
+            if (py - 1.5 >= gy0) {
+                let ghost_src = eval_bar_pixel(
+                    px, py - 1.5, col_x0, bw, gy0, gh, bi, false,
+                    ch_mode, eq_on, step_db, bg_bar,
+                );
+                let lit_d = max(ghost_src - bg_bar, vec3<f32>(0.0));
+                let lit_mx = max(lit_d.r, max(lit_d.g, lit_d.b));
+                col += 0.045 * lit_d * step(0.30, lit_mx);
+            }
         } else if (px >= div_x0 && px < div_x0 + div_w) {
             let d_cx = div_x0 + div_w * 0.5;
             if (abs(px - d_cx) < 0.75) {
@@ -470,10 +486,20 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 col = max(col, select(ice_blue * 0.90, coral_red * 1.25, row >= 22));
             }
         } else if (px >= lvl_x0 && px < lvl_x0 + lvl_w) {
+            let bg_bar = col;
             col = eval_bar_pixel(
                 px, py, lvl_x0, lvl_w, gy0, gh, 8, true,
-                ch_mode, false, step_db, col,
+                ch_mode, false, step_db, bg_bar,
             );
+            if (py - 1.5 >= gy0) {
+                let ghost_src = eval_bar_pixel(
+                    px, py - 1.5, lvl_x0, lvl_w, gy0, gh, 8, true,
+                    ch_mode, false, step_db, bg_bar,
+                );
+                let lit_d = max(ghost_src - bg_bar, vec3<f32>(0.0));
+                let lit_mx = max(lit_d.r, max(lit_d.g, lit_d.b));
+                col += 0.045 * lit_d * step(0.30, lit_mx);
+            }
         }
     }
 
@@ -496,7 +522,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // 5. 1:1 physical-pixel hexagonal wire anode mesh across the vacuum glass
     let hex_d = hex_mesh_edge_dist(vec2<f32>(px * 0.28, py * 0.28));
     let wire = 1.0 - smoothstep(0.0, 0.11, hex_d);
-    col *= (1.0 - wire * clamp(0.085 * mesh_glow, 0.03, 0.16));
+    col *= (1.0 - wire * clamp(0.12 * mesh_glow, 0.10, 0.14));
 
     // Smoked sapphire glass brow shadow
     let brow = smoothstep(0.0, max(top_h * 0.35, 8.0), py);

@@ -1,9 +1,12 @@
+use std::sync::Arc;
+
 use bytemuck::{Pod, Zeroable};
 use sonora_core::{PresetParamValue, PresentationMode};
 
 use crate::faceplates::decal::{create_decal_trilinear_sampler, BrandDecalCache, DecalTexture};
+use crate::faceplates::materials::OpticalMaterialPack;
 use crate::faceplates::{
-    pack_silk_key, BespokeFaceplate, DeckSilkscreenBuffer, FaceplateButtonCommand,
+    pack_silk_key, BespokeFaceplate, CavityRadiance4, DeckSilkscreenBuffer, FaceplateButtonCommand,
     FaceplateDrawCtx, FaceplateHitCtx, FaceplateInputOutcome, FaceplatePrepareCtx, SilkAlign,
 };
 
@@ -567,6 +570,7 @@ pub struct TechnicsSh8066Uniform {
     pub eq_r_db: [[f32; 4]; 3],        // 12 bands Right EQ dB (-12..+12)
     pub buttons: [[f32; 4]; 17],
     pub btn_states: [[f32; 4]; 17],    // [led_amt, led_r, led_g, led_b]
+    pub cavity_radiance: [[f32; 4]; 4],
 }
 
 impl Default for TechnicsSh8066Uniform {
@@ -576,7 +580,7 @@ impl Default for TechnicsSh8066Uniform {
 }
 
 /// Dedicated static GPU compositor for `technics-sh8066-touch` (`Technics SH-8066`).
-/// Loads ONLY the 3 Technics decals lazily via `BrandDecalCache`.
+/// Loads ONLY the 3 Technics decals lazily via `BrandDecalCache` and binds shared optical materials.
 pub struct TechnicsSh8066Faceplate {
     bgl: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
@@ -586,6 +590,7 @@ pub struct TechnicsSh8066Faceplate {
     decal_technics: std::sync::Arc<DecalTexture>,
     decal_model: std::sync::Arc<DecalTexture>,
     decal_touch: std::sync::Arc<DecalTexture>,
+    materials: Arc<OpticalMaterialPack>,
     silkscreen: DeckSilkscreenBuffer,
     pub state: TechnicsSh8066State,
     hovered_btn: i32,
@@ -596,13 +601,15 @@ pub struct TechnicsSh8066Faceplate {
 impl TechnicsSh8066Faceplate {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
         let mut cache = BrandDecalCache::new(device);
-        Self::new_with_cache(device, queue, &mut cache)
+        let materials = Arc::new(OpticalMaterialPack::load(device, queue));
+        Self::new_with_cache(device, queue, &mut cache, &materials)
     }
 
     pub fn new_with_cache(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         decal_cache: &mut BrandDecalCache,
+        materials: &Arc<OpticalMaterialPack>,
     ) -> Self {
         let tex_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
             binding,
@@ -644,6 +651,13 @@ impl TechnicsSh8066Faceplate {
                 tex_entry(5), // t_decal_technics
                 tex_entry(6), // t_decal_model
                 tex_entry(7), // t_decal_touch
+                wgpu::BindGroupLayoutEntry {
+                    binding: 8,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                tex_entry(9), // t_mat_al_black
             ],
         });
 
@@ -718,6 +732,7 @@ impl TechnicsSh8066Faceplate {
             decal_technics,
             decal_model,
             decal_touch,
+            materials: Arc::clone(materials),
             silkscreen: DeckSilkscreenBuffer::new(device, "sonora_sh_8066_silk"),
             state: TechnicsSh8066State::default(),
             hovered_btn: -1,
@@ -915,6 +930,7 @@ impl TechnicsSh8066Faceplate {
         audio_energy: f32,
         hovered_btn: i32,
         hovered_touch: bool,
+        cavity_radiance: CavityRadiance4,
     ) -> TechnicsSh8066Uniform {
         let aqua = [0.235, 0.949, 0.824];       // #3CF2D2 Technics fluorescent mint-aqua
         let coral_amber = [1.000, 0.440, 0.220]; // #FF7038
@@ -1005,6 +1021,7 @@ impl TechnicsSh8066Faceplate {
             eq_r_db: pack12(&state.live_r_db),
             buttons: layout.buttons,
             btn_states,
+            cavity_radiance,
         }
     }
 
@@ -1053,6 +1070,14 @@ impl TechnicsSh8066Faceplate {
                 wgpu::BindGroupEntry {
                     binding: 7,
                     resource: wgpu::BindingResource::TextureView(&self.decal_touch.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: wgpu::BindingResource::Sampler(&self.materials.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 9,
+                    resource: wgpu::BindingResource::TextureView(&self.materials.anodized_black_al.view),
                 },
             ],
         });
@@ -1290,6 +1315,7 @@ impl BespokeFaceplate for TechnicsSh8066Faceplate {
             ctx.audio_energy,
             self.hovered_btn,
             self.hovered_touch,
+            ctx.cavity_radiance,
         );
         self.draw(ctx.device, ctx.queue, encoder, target_view, display_view, &u);
     }

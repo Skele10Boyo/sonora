@@ -22,6 +22,7 @@ struct PioneerP99RsUniform {
     interact: vec4<f32>,           // [hover_btn, hover_knob, disp_mode, xover_focus]
     buttons: array<vec4<f32>, 7>,
     btn_states: array<vec4<f32>, 7>,
+    cavity_radiance: array<vec4<f32>, 4>,
 };
 
 @group(0) @binding(0) var<uniform> u_fp: PioneerP99RsUniform;
@@ -31,6 +32,9 @@ struct PioneerP99RsUniform {
 @group(0) @binding(4) var s_decal: sampler;
 @group(0) @binding(5) var t_decal_pioneer: texture_2d<f32>;
 @group(0) @binding(6) var t_decal_model: texture_2d<f32>;
+@group(0) @binding(7) var s_mat: sampler;
+@group(0) @binding(8) var t_mat_al_silver: texture_2d<f32>;
+@group(0) @binding(9) var t_mat_al_black: texture_2d<f32>;
 
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
@@ -196,8 +200,26 @@ fn blend_decal_sampled(
     return min(col, vec3<f32>(CHROME_CAP));
 }
 
+fn sample_cavity_radiance(u_norm: f32) -> vec3<f32> {
+    let z = clamp(u_norm, 0.0, 1.0) * 3.0;
+    let i0 = u32(floor(z));
+    let i1 = min(i0 + 1u, 3u);
+    let f = fract(z);
+    let c0 = u_fp.cavity_radiance[i0];
+    let c1 = u_fp.cavity_radiance[i1];
+    return mix(c0.rgb * c0.w, c1.rgb * c1.w, f);
+}
+
 // Electrolytic brushed copper-plated reference outer DIN chassis sleeve (#A85D38..#CE8158, <= 0.90 linear).
-fn shade_brushed_copper(px: f32, py: f32, deck: vec4<f32>, fascia: vec4<f32>, s: f32) -> vec3<f32> {
+fn shade_brushed_copper(
+    px: f32,
+    py: f32,
+    deck: vec4<f32>,
+    fascia: vec4<f32>,
+    s: f32,
+    al_tex: vec4<f32>,
+    al_grad: vec2<f32>,
+) -> vec3<f32> {
     let u = clamp((px - deck.x) / max(deck.z, 1.0), 0.0, 1.0);
     let v = clamp((py - deck.y) / max(deck.w, 1.0), 0.0, 1.0);
     let c_dark = srgb_to_hdr_cap(vec3<f32>(0.54, 0.28, 0.16), COPPER_CAP);
@@ -212,10 +234,10 @@ fn shade_brushed_copper(px: f32, py: f32, deck: vec4<f32>, fascia: vec4<f32>, s:
         vec2<f32>(py * 0.016, px * 0.95),
         in_side,
     );
-    let r1 = hash21(vec2<f32>(floor(gp.x * 1.4), floor(gp.y)));
+    let al_lum = dot(al_tex.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let al_ratio = clamp(al_lum / 0.0162, 0.72, 1.28);
     let r2 = value_noise(vec2<f32>(gp.x * 0.75, gp.y * 0.52));
-    let r3 = value_noise(vec2<f32>(px * 0.004 + 3.1, py * 0.004 + 1.7));
-    let grain = (r1 - 0.5) * 0.11 + (r2 - 0.5) * 0.09 + (r3 - 0.5) * 0.05;
+    let grain = (al_ratio - 1.0) * 0.34 + (al_tex.a - 0.5) * 0.12 + (r2 - 0.5) * 0.045;
 
     // Anisotropic softbox sweep echoing real electroplated Pioneer copper chassis
     let sheen = 0.72
@@ -227,6 +249,8 @@ fn shade_brushed_copper(px: f32, py: f32, deck: vec4<f32>, fascia: vec4<f32>, s:
     var base = mix(c_dark, c_mid, clamp(sheen, 0.0, 1.0));
     base = mix(base, c_hi, clamp((sheen - 0.78) * 2.1, 0.0, 1.0));
     var col = base * (1.0 + grain);
+    let n_cu = normalize(vec3<f32>(-al_grad.x * 0.32, -al_grad.y * 1.95, 1.0));
+    col += c_hi * (pow(max(dot(n_cu, normalize(vec3<f32>(-0.22, -0.58, 1.78))), 0.0), 22.0) * 0.08);
 
     // Outer 45-deg machined copper chamfer catchlights (strictly <= 0.90 linear)
     let top_d = py - deck.y;
@@ -252,19 +276,28 @@ fn shade_brushed_copper(px: f32, py: f32, deck: vec4<f32>, fascia: vec4<f32>, s:
 }
 
 // Brushed satin-chrome trim metal (#C6CED8..#E0E6EE, strictly clamped <= 0.95 linear HDR).
-fn shade_satin_chrome(px: f32, py: f32, rect: vec4<f32>, s: f32) -> vec3<f32> {
+fn shade_satin_chrome(
+    px: f32,
+    py: f32,
+    rect: vec4<f32>,
+    s: f32,
+    sil_tex: vec4<f32>,
+    sil_grad: vec2<f32>,
+) -> vec3<f32> {
     let u = clamp((px - rect.x) / max(rect.z, 1.0), 0.0, 1.0);
     let v = clamp((py - rect.y) / max(rect.w, 1.0), 0.0, 1.0);
     let base = srgb_to_hdr_cap(mix(vec3<f32>(0.73, 0.76, 0.80), vec3<f32>(0.86, 0.89, 0.92), 0.45), CHROME_CAP);
 
-    let r1 = hash21(vec2<f32>(floor(px * 0.014), floor(py)));
-    let r2 = value_noise(vec2<f32>(px * 0.008, py * 0.78));
-    let grain = (r1 - 0.5) * 0.068 + (r2 - 0.5) * 0.055;
+    let sil_lum = dot(sil_tex.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let sil_ratio = clamp(sil_lum / 0.4958, 0.78, 1.22);
+    let grain = (sil_ratio - 1.0) * 0.52 + (sil_tex.a - 0.5) * 0.14;
 
     // Gentle cylindrical vertical specular band along Pioneer's iconic chrome horizon bar
     let cyl = 0.78 + 0.24 * exp(-sq((v - 0.24) * 2.6)) - 0.16 * pow(v, 1.45);
     let horiz_hi = 0.08 * exp(-sq((u - 0.50) * 1.9));
     var col = base * ((cyl + horiz_hi) * (1.0 + grain));
+    let n_sil = normalize(vec3<f32>(-sil_grad.x * 0.30, -sil_grad.y * 2.0, 1.0));
+    col += vec3<f32>(0.038, 0.041, 0.046) * pow(max(dot(n_sil, normalize(vec3<f32>(-0.20, -0.58, 1.79))), 0.0), 22.0);
 
     // Crisp 1-px top & bottom chamfered bevel edges
     let top_hi = exp(-sq((py - rect.y - 0.9) / max(0.75 * s * 0.55, 0.7)));
@@ -436,12 +469,17 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let dslot = u_fp.disc_slot_rect;
     let s = max(u_fp.optics.x, 0.35);
     let halo_gain = clamp(u_fp.optics.y, 0.15, 1.25);
-    let oel_gain = clamp(u_fp.optics.z, 0.15, 1.25);
-    let audio_e = clamp(u_fp.optics.w, 0.0, 1.0);
     let hov_btn = i32(round(u_fp.interact.x));
     let hov_knob = i32(round(u_fp.interact.y));
 
-    // Uniform control flow: sample both Nano-Banana decals and their +1.5 px AO shadow taps first!
+    // Uniform control flow: sample optical material tiles, gradients, and both Nano-Banana decals first!
+    let mat_scale = max(s, 0.75);
+    let mat_uv = vec2<f32>(px, py) / (300.0 * mat_scale);
+    let sil_tex = textureSampleBias(t_mat_al_silver, s_mat, mat_uv, -0.25);
+    let sil_grad = vec2<f32>(dpdx(sil_tex.a), dpdy(sil_tex.a));
+    let al_tex = textureSampleBias(t_mat_al_black, s_mat, mat_uv, -0.25);
+    let al_grad = vec2<f32>(dpdx(al_tex.a), dpdy(al_tex.a));
+
     let srect_p = snap_decal_rect(u_fp.pioneer_badge_rect, t_decal_pioneer);
     let uv_p = decal_uv(px, py, srect_p);
     let uv_p_sh = decal_uv(px, py - 1.5, srect_p);
@@ -482,7 +520,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 
     // 1. Electrolytic Brushed Copper Outer Reference Chassis Sleeve
     let deck_m = 1.0 - smoothstep(-0.5, 0.5, d_deck);
-    var chassis = shade_brushed_copper(px, py, deck, fascia, s);
+    var chassis = shade_brushed_copper(px, py, deck, fascia, s, al_tex, al_grad);
 
     // 2. Inner Detachable Mirror Piano-Black Optical Acrylic Fascia
     let d_fascia = sd_round_box(vec2<f32>(px, py) - (fascia.xy + fascia.zw * 0.5), fascia.zw * 0.5, 3.8 * s);
@@ -527,7 +565,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             fp_col *= (1.0 - 0.45 * hb_sh);
             if (d_hb < 0.75) {
                 let hbm = 1.0 - smoothstep(-0.5, 0.5, d_hb);
-                var chrome = shade_satin_chrome(px, py, hbar, s);
+                var chrome = shade_satin_chrome(px, py, hbar, s, sil_tex, sil_grad);
                 // Laser-etched dark gunmetal center legend on brushed chrome horizon bridge
                 if (px > hbar.x + 225.0 * s && px < hbar.x + hbar.z - 225.0 * s) {
                     let s_cov = sample_deck_silk(px, py, deck);
@@ -538,12 +576,24 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             }
         }
 
-        // 5. Recessed Central Optical OEL Glass Bezel + 1:1 Live Pure-White OEL Display
+        // 5. Recessed Central Optical OEL Glass Bezel + Live 4-Zone Cavity Radiosity
         let d_bez = sd_round_box(
             vec2<f32>(px, py) - (oel_bez.xy + oel_bez.zw * 0.5),
             oel_bez.zw * 0.5,
             5.0 * s,
         );
+        let d_oel = sd_round_box(
+            vec2<f32>(px, py) - (oel.xy + oel.zw * 0.5),
+            oel.zw * 0.5,
+            1.5 * s,
+        );
+        let u_disp = clamp((px - oel.x) / max(oel.z, 1.0), 0.0, 1.0);
+        let cav_rad = sample_cavity_radiance(u_disp);
+
+        if (d_bez > 0.0 && d_bez < 28.0 * s) {
+            let graze = exp(-d_bez / max(10.5 * s, 1.0)) * smoothstep(28.0 * s, 0.0, d_bez);
+            fp_col = min(fp_col + min(cav_rad * (0.028 * graze), vec3<f32>(0.030)), vec3<f32>(CHROME_CAP));
+        }
         if (d_bez < 2.4 * s) {
             let rim_hi = exp(-sq(d_bez / max(1.0 * s * 0.65, 0.8)));
             fp_col += vec3<f32>(0.24, 0.27, 0.32) * rim_hi * 0.35;
@@ -554,9 +604,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                     vec3<f32>(0.009, 0.011, 0.016),
                     clamp((oel_bez.y + oel_bez.w - py) / max(oel_bez.w, 1.0), 0.0, 1.0),
                 );
-                // Subtle live OEL light spill reflecting onto inner dark bezel walls (exact zero in silence)
-                let spill_col = vec3<f32>(0.28, 0.56, 0.90) * audio_e * oel_gain * 0.075;
-                fp_col = mix(fp_col, inner_frame + spill_col, bm);
+                let t_wall = 1.0 - clamp(max(d_oel, 0.0) / max(oel_bez.w - oel.w, 6.0 * s), 0.0, 1.0);
+                let spill_col = min(cav_rad * (0.16 * (0.42 + 0.58 * t_wall)), vec3<f32>(0.16));
+                fp_col = mix(fp_col, min(inner_frame + spill_col, vec3<f32>(CHROME_CAP)), bm);
             }
         }
 

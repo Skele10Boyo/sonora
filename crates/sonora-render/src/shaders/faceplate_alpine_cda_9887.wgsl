@@ -25,6 +25,7 @@ struct AlpineCda9887Uniform {
     biolite_accent: vec4<f32>,     // BioLite OLED bezel bounce accent linear RGB
     buttons: array<vec4<f32>, 14>,
     btn_states: array<vec4<f32>, 14>,
+    cavity_radiance: array<vec4<f32>, 4>,
 };
 
 @group(0) @binding(0) var<uniform> u_fp: AlpineCda9887Uniform;
@@ -34,6 +35,9 @@ struct AlpineCda9887Uniform {
 @group(0) @binding(4) var s_decal: sampler;
 @group(0) @binding(5) var t_decal_alpine: texture_2d<f32>;
 @group(0) @binding(6) var t_decal_model: texture_2d<f32>;
+@group(0) @binding(7) var s_mat: sampler;
+@group(0) @binding(8) var t_mat_al_black: texture_2d<f32>;
+@group(0) @binding(9) var t_mat_al_silver: texture_2d<f32>;
 
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
@@ -199,8 +203,26 @@ fn blend_decal_sampled(
     return min(col, vec3<f32>(SILVER_CAP));
 }
 
+fn sample_cavity_radiance(u_norm: f32) -> vec3<f32> {
+    let z = clamp(u_norm, 0.0, 1.0) * 3.0;
+    let i0 = u32(floor(z));
+    let i1 = min(i0 + 1u, 3u);
+    let f = fract(z);
+    let c0 = u_fp.cavity_radiance[i0];
+    let c1 = u_fp.cavity_radiance[i1];
+    return mix(c0.rgb * c0.w, c1.rgb * c1.w, f);
+}
+
 // Brushed dark gunmetal-titanium DIN trim collar (#22262E, clamped <= 0.45 linear RGB).
-fn shade_gunmetal_collar(px: f32, py: f32, deck: vec4<f32>, fascia: vec4<f32>, s: f32) -> vec3<f32> {
+fn shade_gunmetal_collar(
+    px: f32,
+    py: f32,
+    deck: vec4<f32>,
+    fascia: vec4<f32>,
+    s: f32,
+    al_tex: vec4<f32>,
+    al_grad: vec2<f32>,
+) -> vec3<f32> {
     let u = clamp((px - deck.x) / max(deck.z, 1.0), 0.0, 1.0);
     let v = clamp((py - deck.y) / max(deck.w, 1.0), 0.0, 1.0);
     let c_dark = srgb_to_hdr_cap(vec3<f32>(0.095, 0.106, 0.128), GUNMETAL_CAP);
@@ -214,9 +236,10 @@ fn shade_gunmetal_collar(px: f32, py: f32, deck: vec4<f32>, fascia: vec4<f32>, s
         vec2<f32>(py * 0.006, px * 0.96),
         in_side,
     );
-    let r1 = value_noise(vec2<f32>(gp.x * 1.2, gp.y * 1.35));
+    let al_lum = dot(al_tex.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let al_ratio = clamp(al_lum / 0.0162, 0.66, 1.40);
     let r2 = value_noise(vec2<f32>(gp.x * 0.45 + 5.1, gp.y * 0.72));
-    let grain = (r1 - 0.5) * 0.11 + (r2 - 0.5) * 0.08;
+    let grain = (al_ratio - 1.0) * 0.42 + (al_tex.a - 0.5) * 0.16 + (r2 - 0.5) * 0.04;
 
     let sheen = 0.68
         + 0.34 * exp(-sq((v - 0.14) * 2.4))
@@ -227,6 +250,8 @@ fn shade_gunmetal_collar(px: f32, py: f32, deck: vec4<f32>, fascia: vec4<f32>, s
     var base = mix(c_dark, c_mid, clamp(sheen, 0.0, 1.0));
     base = mix(base, c_hi, clamp((sheen - 0.72) * 1.8, 0.0, 1.0));
     var col = base * (1.0 + grain);
+    let n_al = normalize(vec3<f32>(-al_grad.x * 0.35, -al_grad.y * 2.25, 1.0));
+    col += vec3<f32>(0.024, 0.027, 0.033) * pow(max(dot(n_al, normalize(vec3<f32>(-0.20, -0.58, 1.79))), 0.0), 22.0);
 
     let top_d = py - deck.y;
     let bot_d = (deck.y + deck.w) - py;
@@ -250,33 +275,50 @@ fn shade_gunmetal_collar(px: f32, py: f32, deck: vec4<f32>, fascia: vec4<f32>, s
 }
 
 // Charcoal-slate inner detachable fascia (#14171D, clamped <= 0.24 linear RGB).
-fn shade_charcoal_fascia(px: f32, py: f32, rect: vec4<f32>, s: f32) -> vec3<f32> {
+fn shade_charcoal_fascia(
+    px: f32,
+    py: f32,
+    rect: vec4<f32>,
+    s: f32,
+    al_tex: vec4<f32>,
+    al_grad: vec2<f32>,
+) -> vec3<f32> {
     let u = clamp((px - rect.x) / max(rect.z, 1.0), 0.0, 1.0);
     let v = clamp((py - rect.y) / max(rect.w, 1.0), 0.0, 1.0);
     let base = srgb_to_hdr_cap(vec3<f32>(0.078, 0.090, 0.114), SLATE_CAP); // #14171D
-    let r1 = value_noise(vec2<f32>(px * 0.008, py * 1.15));
+    let al_lum = dot(al_tex.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let al_ratio = clamp(al_lum / 0.0162, 0.68, 1.36);
     let r2 = value_noise(vec2<f32>(px * 0.03 + 2.7, py * 0.12));
-    let grain = (r1 - 0.5) * 0.068 + (r2 - 0.5) * 0.042;
+    let grain = (al_ratio - 1.0) * 0.36 + (al_tex.a - 0.5) * 0.12 + (r2 - 0.5) * 0.025;
     let diag = (u * 0.65 + v * 0.45) - 0.40;
     let sheen = 0.016 * exp(-sq(diag * 3.0)) + 0.012 * exp(-sq((v - 0.10) * 4.2));
     var col = base * (1.0 + grain) + vec3<f32>(0.68, 0.78, 0.92) * sheen;
+    let n_al = normalize(vec3<f32>(-al_grad.x * 0.32, -al_grad.y * 2.1, 1.0));
+    col += vec3<f32>(0.015, 0.017, 0.022) * pow(max(dot(n_al, normalize(vec3<f32>(-0.20, -0.58, 1.79))), 0.0), 24.0);
     col *= (1.0 - 0.26 * smoothstep(4.5 * s, 0.0, (rect.y + rect.w) - py));
     return clamp(col, vec3<f32>(0.0), vec3<f32>(SLATE_CAP));
 }
 
 // Sculpted brushed satin-silver left driver control pod (#9AA2B0, strictly clamped <= 0.88 linear RGB).
-fn shade_satin_silver_pod(px: f32, py: f32, rect: vec4<f32>, s: f32) -> vec3<f32> {
+fn shade_satin_silver_pod(
+    px: f32,
+    py: f32,
+    rect: vec4<f32>,
+    s: f32,
+    sil_tex: vec4<f32>,
+    sil_grad: vec2<f32>,
+) -> vec3<f32> {
     let u = clamp((px - rect.x) / max(rect.z, 1.0), 0.0, 1.0);
     let v = clamp((py - rect.y) / max(rect.w, 1.0), 0.0, 1.0);
     let c_lo = srgb_to_hdr_cap(vec3<f32>(0.455, 0.482, 0.530), SILVER_CAP);
     let c_mid = srgb_to_hdr_cap(vec3<f32>(0.604, 0.635, 0.690), SILVER_CAP); // #9AA2B0
     let c_hi = srgb_to_hdr_cap(vec3<f32>(0.735, 0.768, 0.820), SILVER_CAP);
 
-    // Continuous anisotropic horizontal hairline grain (zero vertical block seams!)
-    let r1 = value_noise(vec2<f32>(px * 0.0055, py * 1.25));
-    let r2 = value_noise(vec2<f32>(px * 0.0032 + 7.4, py * 0.72));
+    // Seamless periodic brushed-silver optical tile normalized around measured linear mean (0.4958).
+    let sil_lum = dot(sil_tex.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let sil_ratio = clamp(sil_lum / 0.4958, 0.78, 1.22);
     let r3 = value_noise(vec2<f32>(px * 0.004 + 2.3, py * 0.006 + 1.1));
-    let grain = (r1 - 0.5) * 0.088 + (r2 - 0.5) * 0.068 + (r3 - 0.5) * 0.028;
+    let grain = (sil_ratio - 1.0) * 0.54 + (sil_tex.a - 0.5) * 0.14 + (r3 - 0.5) * 0.022;
 
     // Gentle driver-oriented cylindrical crown shading across the sculpted pod
     let crown = 0.64
@@ -286,6 +328,8 @@ fn shade_satin_silver_pod(px: f32, py: f32, rect: vec4<f32>, s: f32) -> vec3<f32
     var col = mix(c_lo, c_mid, clamp(crown, 0.0, 1.0));
     col = mix(col, c_hi, clamp((crown - 0.74) * 2.0, 0.0, 1.0));
     col *= (1.0 + grain);
+    let n_sil = normalize(vec3<f32>(-sil_grad.x * 0.30, -sil_grad.y * 2.1, 1.0));
+    col += vec3<f32>(0.026, 0.028, 0.032) * pow(max(dot(n_sil, normalize(vec3<f32>(-0.20, -0.58, 1.79))), 0.0), 22.0);
 
     // 45-degree perimeter chamfer catchlight + lower/right drop shadow
     let top_hi = exp(-sq((py - rect.y - 1.4 * s) / max(1.0 * s * 0.6, 0.8)));
@@ -447,15 +491,19 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let dslot = u_fp.disc_slot_rect;
     let s = max(u_fp.optics.x, 0.35);
     let halo_gain = clamp(u_fp.optics.y, 0.15, 1.25);
-    let bio_gain = clamp(u_fp.optics.z, 0.15, 1.25);
-    let audio_e = clamp(u_fp.optics.w, 0.0, 1.0);
     let hov_btn = i32(round(u_fp.interact.x));
     let hov_knob = i32(round(u_fp.interact.y));
     let pal_pri = u_fp.illum_primary.rgb;
     let pal_sec = u_fp.illum_secondary.rgb;
-    let pal_bio = u_fp.biolite_accent.rgb;
 
-    // Uniform control flow: sample both Nano-Banana decals and their +1.5 px AO shadow taps first!
+    // Uniform control flow: sample optical material tiles, gradients, and both Nano-Banana decals first!
+    let mat_scale = max(s, 0.75);
+    let mat_uv = vec2<f32>(px, py) / (300.0 * mat_scale);
+    let al_tex = textureSampleBias(t_mat_al_black, s_mat, mat_uv, -0.25);
+    let al_grad = vec2<f32>(dpdx(al_tex.a), dpdy(al_tex.a));
+    let sil_tex = textureSampleBias(t_mat_al_silver, s_mat, mat_uv, -0.25);
+    let sil_grad = vec2<f32>(dpdx(sil_tex.a), dpdy(sil_tex.a));
+
     let srect_a = snap_decal_rect(u_fp.alpine_badge_rect, t_decal_alpine);
     let uv_a = decal_uv(px, py, srect_a);
     let uv_a_sh = decal_uv(px, py - 1.5, srect_a);
@@ -496,13 +544,13 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 
     // 1. Outer Brushed Dark Gunmetal-Titanium DIN Trim Collar
     let deck_m = 1.0 - smoothstep(-0.5, 0.5, d_deck);
-    var chassis = shade_gunmetal_collar(px, py, deck, fascia, s);
+    var chassis = shade_gunmetal_collar(px, py, deck, fascia, s, al_tex, al_grad);
 
     // 2. Inner Detachable Charcoal-Slate Fascia (#14171D)
     let d_fascia = sd_round_box(vec2<f32>(px, py) - (fascia.xy + fascia.zw * 0.5), fascia.zw * 0.5, 3.8 * s);
     if (d_fascia < 0.75) {
         let fm = 1.0 - smoothstep(-0.5, 0.5, d_fascia);
-        var fp_col = shade_charcoal_fascia(px, py, fascia, s);
+        var fp_col = shade_charcoal_fascia(px, py, fascia, s, al_tex, al_grad);
 
         // Stealth upper felt-lined CD slot
         let d_slot = sd_round_box(vec2<f32>(px, py) - (dslot.xy + dslot.zw * 0.5), dslot.zw * 0.5, dslot.w * 0.45);
@@ -534,7 +582,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             fp_col *= (1.0 - 0.52 * pod_sh);
             if (d_pod < 0.75) {
                 let pm = 1.0 - smoothstep(-0.5, 0.5, d_pod);
-                var pod_col = shade_satin_silver_pod(px, py, pod, s);
+                var pod_col = shade_satin_silver_pod(px, py, pod, s, sil_tex, sil_grad);
 
                 // Dark laser-etched silkscreen labels on satin-silver pod
                 let s_cov = load_deck_silk(px, py, deck);
@@ -560,8 +608,17 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             }
         }
 
-        // 5. Recessed Chamfered Smoked BioLite Display Lens + Live 1:1 Polymer-OLED Output
+        // 5. Recessed Chamfered Smoked BioLite Display Lens + Live 4-Zone Cavity Radiosity
         let d_bez = sd_round_box(vec2<f32>(px, py) - (bio_bez.xy + bio_bez.zw * 0.5), bio_bez.zw * 0.5, 5.0 * s);
+        let d_bio = sd_round_box(vec2<f32>(px, py) - (bio.xy + bio.zw * 0.5), bio.zw * 0.5, 1.5 * s);
+        let u_disp = clamp((px - bio.x) / max(bio.z, 1.0), 0.0, 1.0);
+        let cav_rad = sample_cavity_radiance(u_disp);
+
+        if (d_bez > 0.0 && d_bez < 28.0 * s) {
+            let aniso = 0.78 + 0.44 * al_tex.a;
+            let graze = exp(-d_bez / max(10.5 * s, 1.0)) * smoothstep(28.0 * s, 0.0, d_bez) * aniso;
+            fp_col = min(fp_col + min(cav_rad * (0.030 * graze), vec3<f32>(0.032)), vec3<f32>(SILVER_CAP));
+        }
         if (d_bez < 2.8 * s) {
             let rim_hi = exp(-sq(d_bez / max(1.0 * s * 0.65, 0.8)));
             fp_col += vec3<f32>(0.24, 0.28, 0.34) * rim_hi * 0.36;
@@ -572,9 +629,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                     vec3<f32>(0.008, 0.011, 0.017),
                     clamp((bio_bez.y + bio_bez.w - py) / max(bio_bez.w, 1.0), 0.0, 1.0),
                 );
-                // Audio-gated BioLite bezel bounce (exact 0.0 in silence!)
-                let spill = mix(vec3<f32>(0.75, 0.90, 1.00), pal_bio, 0.55) * audio_e * bio_gain * 0.085;
-                fp_col = mix(fp_col, inner_frame + spill, bm);
+                let t_wall = 1.0 - clamp(max(d_bio, 0.0) / max(bio_bez.w - bio.w, 6.0 * s), 0.0, 1.0);
+                let spill = min(cav_rad * (0.16 * (0.42 + 0.58 * t_wall)), vec3<f32>(0.16));
+                fp_col = mix(fp_col, min(inner_frame + spill, vec3<f32>(SILVER_CAP)), bm);
             }
         }
 

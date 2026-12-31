@@ -4,10 +4,11 @@ use bytemuck::{Pod, Zeroable};
 use sonora_core::{DspChainState, PresetParamValue, PresentationMode, SoundfieldVenue};
 
 use crate::faceplates::decal::{create_decal_trilinear_sampler, BrandDecalCache, DecalTexture};
+use crate::faceplates::materials::OpticalMaterialPack;
 use crate::faceplates::{
-    pack_silk_key, track_knob_click, BespokeFaceplate, DeckSilkscreenBuffer, FaceplateButtonCommand,
-    FaceplateDrawCtx, FaceplateHitCtx, FaceplateHostEffect, FaceplateInputOutcome,
-    FaceplatePrepareCtx,
+    pack_silk_key, track_knob_click, BespokeFaceplate, CavityRadiance4, DeckSilkscreenBuffer,
+    FaceplateButtonCommand, FaceplateDrawCtx, FaceplateHitCtx, FaceplateHostEffect,
+    FaceplateInputOutcome, FaceplatePrepareCtx,
 };
 
 pub const E2000_DECK_REF_W: f32 = 1120.0;
@@ -349,6 +350,7 @@ pub struct SonyTaE2000Uniform {
     pub buttons: [[f32; 4]; 18],
     pub btn_states: [[f32; 4]; 18],
     pub silk_rects: [[f32; 4]; E2000_SILK_SLOTS],
+    pub cavity_radiance: [[f32; 4]; 4],
 }
 
 impl Default for SonyTaE2000Uniform {
@@ -362,7 +364,7 @@ impl Default for SonyTaE2000Uniform {
 // -----------------------------------------------------------------------------
 
 /// Dedicated static GPU compositor for `hw-ta-e2000` (`Sony ES TA-E2000ESD`).
-/// Reuses shared `SONY` + `ES` GPU decals via `BrandDecalCache`.
+/// Reuses shared `SONY` + `ES` GPU decals via `BrandDecalCache` and seamless optical materials.
 pub struct SonyTaE2000Faceplate {
     bgl: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
@@ -373,6 +375,7 @@ pub struct SonyTaE2000Faceplate {
     decal_es: Arc<DecalTexture>,
     decal_series: Arc<DecalTexture>,
     decal_model: Arc<DecalTexture>,
+    materials: Arc<OpticalMaterialPack>,
     silkscreen: DeckSilkscreenBuffer,
     pub state: SonyTaE2000State,
     hovered_btn: i32,
@@ -384,13 +387,15 @@ pub struct SonyTaE2000Faceplate {
 impl SonyTaE2000Faceplate {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
         let mut cache = BrandDecalCache::new(device);
-        Self::new_with_cache(device, queue, &mut cache)
+        let materials = Arc::new(OpticalMaterialPack::load(device, queue));
+        Self::new_with_cache(device, queue, &mut cache, &materials)
     }
 
     pub fn new_with_cache(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         decal_cache: &mut BrandDecalCache,
+        materials: &Arc<OpticalMaterialPack>,
     ) -> Self {
         let tex_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
             binding,
@@ -433,6 +438,14 @@ impl SonyTaE2000Faceplate {
                 tex_entry(6), // t_decal_es
                 tex_entry(7), // t_decal_series
                 tex_entry(8), // t_decal_model
+                wgpu::BindGroupLayoutEntry {
+                    binding: 9,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                tex_entry(10), // t_mat_wood
+                tex_entry(11), // t_mat_al_black
             ],
         });
 
@@ -508,6 +521,7 @@ impl SonyTaE2000Faceplate {
             decal_es,
             decal_series,
             decal_model,
+            materials: Arc::clone(materials),
             silkscreen: DeckSilkscreenBuffer::new(device, "sonora_ta_e2000_silk"),
             state: SonyTaE2000State::default(),
             hovered_btn: -1,
@@ -647,6 +661,7 @@ impl SonyTaE2000Faceplate {
         vfd_bounce_energy: f32,
         hovered_knob: i32,
         hovered_btn: i32,
+        cavity_radiance: CavityRadiance4,
     ) -> SonyTaE2000Uniform {
         let silk_rects = [[0.0_f32; 4]; E2000_SILK_SLOTS];
 
@@ -681,8 +696,10 @@ impl SonyTaE2000Faceplate {
         knobs[1][3] = custom_params[1].clamp(0.0, 1.0);
         knobs[2][3] = input_gain_norm.clamp(0.0, 1.0);
 
-        let vfd_spill_amber = (0.18 + 0.82 * vfd_bounce_energy.clamp(0.0, 1.0)) * state.dimmer_gain();
-        let vfd_spill_cyan = (0.14 + 0.55 * vfd_bounce_energy.clamp(0.0, 1.0)) * state.dimmer_gain();
+        // Strictly zero in silence so bezel cavity bounce drops to 0.0 when audio stops.
+        let bounce_e = vfd_bounce_energy.clamp(0.0, 1.0);
+        let vfd_spill_amber = bounce_e * state.dimmer_gain();
+        let vfd_spill_cyan = bounce_e * 0.72 * state.dimmer_gain();
 
         SonyTaE2000Uniform {
             canvas_and_mode: [
@@ -717,6 +734,7 @@ impl SonyTaE2000Faceplate {
             buttons: layout.buttons,
             btn_states,
             silk_rects,
+            cavity_radiance,
         }
     }
 
@@ -769,6 +787,18 @@ impl SonyTaE2000Faceplate {
                 wgpu::BindGroupEntry {
                     binding: 8,
                     resource: wgpu::BindingResource::TextureView(&self.decal_model.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 9,
+                    resource: wgpu::BindingResource::Sampler(&self.materials.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 10,
+                    resource: wgpu::BindingResource::TextureView(&self.materials.santos_rosewood.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 11,
+                    resource: wgpu::BindingResource::TextureView(&self.materials.anodized_black_al.view),
                 },
             ],
         });
@@ -840,6 +870,10 @@ impl BespokeFaceplate for SonyTaE2000Faceplate {
 
     fn legacy_wave01_vfd_state(&self) -> Option<(f32, bool)> {
         Some((self.state.vfd_source_code(), self.state.air_hx_enabled))
+    }
+
+    fn cavity_radiance_params(&self) -> (f32, Option<[f32; 3]>) {
+        (self.state.dimmer_gain(), None)
     }
 
     fn configure_audit_param(&mut self, key: &str, value: f32) {
@@ -997,6 +1031,7 @@ impl BespokeFaceplate for SonyTaE2000Faceplate {
             ctx.vfd_bounce_energy,
             self.hovered_knob,
             self.hovered_btn,
+            ctx.cavity_radiance,
         );
         self.draw(ctx.device, ctx.queue, encoder, target_view, display_view, &u);
     }

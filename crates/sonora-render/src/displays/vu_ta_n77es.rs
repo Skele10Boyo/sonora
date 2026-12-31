@@ -391,10 +391,16 @@ struct DialCacheKey {
 pub struct VuTaN77EsProvider {
     bgl: wgpu::BindGroupLayout,
     pipeline: wgpu::ComputePipeline,
+    mat_sampler: wgpu::Sampler,
+    cotton_view: wgpu::TextureView,
 }
 
 impl VuTaN77EsProvider {
-    pub fn new(device: &wgpu::Device, audio_group0: &AudioGroup0Resources) -> Self {
+    pub fn new(
+        device: &wgpu::Device,
+        audio_group0: &AudioGroup0Resources,
+        materials: &crate::faceplates::materials::OpticalMaterialPack,
+    ) -> Self {
         let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("sonora_vu_ta_n77es_bgl"),
             entries: &[
@@ -438,6 +444,22 @@ impl VuTaN77EsProvider {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -453,7 +475,12 @@ impl VuTaN77EsProvider {
             compilation_options: Default::default(),
             cache: None,
         });
-        Self { bgl, pipeline }
+        Self {
+            bgl,
+            pipeline,
+            mat_sampler: materials.sampler.clone(),
+            cotton_view: materials.warm_cotton_cardstock.view.clone(),
+        }
     }
 }
 
@@ -473,6 +500,8 @@ impl DisplayProvider for VuTaN77EsProvider {
             device,
             self.bgl.clone(),
             self.pipeline.clone(),
+            self.mat_sampler.clone(),
+            self.cotton_view.clone(),
         ))
     }
 }
@@ -502,6 +531,8 @@ pub struct VuTaN77EsController {
     dial_tag_cpu: Vec<u8>,
     dial_upload_dirty: bool,
     dial_key: Option<DialCacheKey>,
+    mat_sampler: wgpu::Sampler,
+    cotton_view: wgpu::TextureView,
     bg: wgpu::BindGroup,
 
     geom: MeterPairGeometry,
@@ -532,7 +563,13 @@ pub struct VuTaN77EsController {
 }
 
 impl VuTaN77EsController {
-    fn new(device: &wgpu::Device, bgl: wgpu::BindGroupLayout, pipeline: wgpu::ComputePipeline) -> Self {
+    fn new(
+        device: &wgpu::Device,
+        bgl: wgpu::BindGroupLayout,
+        pipeline: wgpu::ComputePipeline,
+        mat_sampler: wgpu::Sampler,
+        cotton_view: wgpu::TextureView,
+    ) -> Self {
         let init_w = 640_u32;
         let init_h = 360_u32;
         let (tex, view, out_bytes) =
@@ -554,6 +591,8 @@ impl VuTaN77EsController {
             &uniform_buf,
             &dial_cov_view,
             &dial_tag_view,
+            &mat_sampler,
+            &cotton_view,
         );
         let geom = compute_meter_pair_geometry(init_w, init_h, false);
 
@@ -580,6 +619,8 @@ impl VuTaN77EsController {
             dial_tag_cpu: Vec::new(),
             dial_upload_dirty: false,
             dial_key: None,
+            mat_sampler,
+            cotton_view,
             bg,
             geom,
             atten_left: 0.86,
@@ -605,6 +646,7 @@ impl VuTaN77EsController {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn build_bg(
         device: &wgpu::Device,
         bgl: &wgpu::BindGroupLayout,
@@ -612,6 +654,8 @@ impl VuTaN77EsController {
         uniform_buf: &wgpu::Buffer,
         cov_view: &wgpu::TextureView,
         tag_view: &wgpu::TextureView,
+        mat_sampler: &wgpu::Sampler,
+        cotton_view: &wgpu::TextureView,
     ) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("sonora_vu_ta_n77es_bg"),
@@ -632,6 +676,14 @@ impl VuTaN77EsController {
                 wgpu::BindGroupEntry {
                     binding: 3,
                     resource: wgpu::BindingResource::TextureView(tag_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::Sampler(mat_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(cotton_view),
                 },
             ],
         })
@@ -1205,6 +1257,8 @@ impl DisplayController for VuTaN77EsController {
             &self.uniform_buf,
             &self.dial_cov_view,
             &self.dial_tag_view,
+            &self.mat_sampler,
+            &self.cotton_view,
         );
         delta
     }

@@ -13,6 +13,9 @@ struct BloomParams {
     knee_width: f32,
 }
 
+/// Paper-white multiplier for Windows 11 scRGB linear output (`1.0 scRGB = 80 nits`, `2.5 = 200 nits`).
+pub const SCRGB_SDR_WHITE_SCALE: f32 = 2.5;
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 struct ToneParams {
@@ -20,6 +23,26 @@ struct ToneParams {
     exposure: f32,
     out_w: f32,
     out_h: f32,
+    hdr_output_mode: u32,
+    sdr_white_scale: f32,
+    _pad0: u32,
+    _pad1: u32,
+}
+
+/// CPU mirror of `scrgb_extended_linear_hdr` in `tonemap.wgsl` / `kawase.wgsl`.
+pub fn scrgb_tonemap_cpu(x: [f32; 3], sdr_white_scale: f32) -> [f32; 3] {
+    let sx = x[0].max(0.0);
+    let sy = x[1].max(0.0);
+    let sz = x[2].max(0.0);
+    let mx = sx.max(sy).max(sz);
+    if mx <= 1.15 {
+        return [sx * sdr_white_scale, sy * sdr_white_scale, sz * sdr_white_scale];
+    }
+    let base = 1.15 * sdr_white_scale;
+    let peak_cap = 4.20 * sdr_white_scale;
+    let mapped_mx = base + (peak_cap - base) * (1.0 - (-(mx - 1.15) * 1.10).exp());
+    let scale = mapped_mx / mx;
+    [sx * scale, sy * scale, sz * scale]
 }
 
 /// HDR post-processing pipeline:
@@ -314,6 +337,7 @@ impl PostChain {
             ..Default::default()
         });
 
+        let is_scrgb_hdr = output_format == wgpu::TextureFormat::Rgba16Float;
         let tone_uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("sonora_tone_uniform"),
             contents: bytemuck::bytes_of(&ToneParams {
@@ -321,6 +345,10 @@ impl PostChain {
                 exposure: 1.0,
                 out_w: 0.0,
                 out_h: 0.0,
+                hdr_output_mode: u32::from(is_scrgb_hdr),
+                sdr_white_scale: if is_scrgb_hdr { SCRGB_SDR_WHITE_SCALE } else { 1.0 },
+                _pad0: 0,
+                _pad1: 0,
             }),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
@@ -592,7 +620,12 @@ impl PostChain {
         });
         let kawase_half_view =
             kawase_half_tex.create_view(&wgpu::TextureViewDescriptor::default());
-        vram_bytes += (kw_half_w * kw_half_h) as u64 * 4;
+        let out_bpp: u64 = if self.output_format == wgpu::TextureFormat::Rgba16Float {
+            8
+        } else {
+            4
+        };
+        vram_bytes += (kw_half_w * kw_half_h) as u64 * out_bpp;
 
         let kw_q_w = (w / 4).max(4);
         let kw_q_h = (h / 4).max(4);
@@ -613,7 +646,7 @@ impl PostChain {
         });
         let kawase_quarter_view =
             kawase_quarter_tex.create_view(&wgpu::TextureViewDescriptor::default());
-        vram_bytes += (kw_q_w * kw_q_h) as u64 * 4;
+        vram_bytes += (kw_q_w * kw_q_h) as u64 * out_bpp;
 
         let kawase_up_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("sonora_kawase_up_bg"),
@@ -667,6 +700,7 @@ impl PostChain {
     }
 
     pub fn update_output_dims(&self, queue: &wgpu::Queue, output_w: u32, output_h: u32) {
+        let is_scrgb_hdr = self.output_format == wgpu::TextureFormat::Rgba16Float;
         queue.write_buffer(
             &self.tone_uniform,
             0,
@@ -675,6 +709,10 @@ impl PostChain {
                 exposure: 1.0,
                 out_w: output_w as f32,
                 out_h: output_h as f32,
+                hdr_output_mode: u32::from(is_scrgb_hdr),
+                sdr_white_scale: if is_scrgb_hdr { SCRGB_SDR_WHITE_SCALE } else { 1.0 },
+                _pad0: 0,
+                _pad1: 0,
             }),
         );
     }
@@ -962,4 +1000,186 @@ pub fn verify_ieee754_hdr_sanitize_gpu(
     drop(mapped);
     read_buf.unmap();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scrgb_hdr_tonemap_preserves_chromaticity_and_paper_white_scale() {
+        // Non-emissive paper white (1.0) maps strictly to 2.5 scRGB (200 nits)
+        let white = scrgb_tonemap_cpu([1.0, 1.0, 1.0], SCRGB_SDR_WHITE_SCALE);
+        assert!((white[0] - 2.5).abs() < 1e-4);
+        assert!((white[1] - 2.5).abs() < 1e-4);
+        assert!((white[2] - 2.5).abs() < 1e-4);
+
+        // Silence stays exact 0.0
+        assert_eq!(scrgb_tonemap_cpu([0.0, 0.0, 0.0], SCRGB_SDR_WHITE_SCALE), [0.0; 3]);
+
+        // Emissive HDR highlight (> 1.15) maps into 7.5..10.5 scRGB while preserving exact R:G:B ratio
+        let ruby = [4.0_f32, 0.4, 0.2];
+        let mapped = scrgb_tonemap_cpu(ruby, SCRGB_SDR_WHITE_SCALE);
+        assert!(mapped[0] > 7.5 && mapped[0] <= 10.51, "unexpected ruby R={}", mapped[0]);
+        assert!((mapped[1] / mapped[0] - 0.1).abs() < 1e-4, "chroma shifted G/R");
+        assert!((mapped[2] / mapped[0] - 0.05).abs() < 1e-4, "chroma shifted B/R");
+
+        // Verify live GPU Rgba16Float tonemap shader matches CPU curve
+        let instance = wgpu::Instance::default();
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::LowPower,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            apply_limit_buckets: false,
+        })) else {
+            return;
+        };
+        let Ok((device, queue)) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())) else {
+            return;
+        };
+
+        let chain = PostChain::new(&device, wgpu::TextureFormat::Rgba16Float);
+        chain.update_output_dims(&queue, 4, 1);
+
+        let src_hdr = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("scrgb_test_src"),
+            size: wgpu::Extent3d { width: 4, height: 1, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let zero_bloom = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("scrgb_test_bloom"),
+            size: wgpu::Extent3d { width: 4, height: 1, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let dst_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("scrgb_test_dst"),
+            size: wgpu::Extent3d { width: 4, height: 1, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+
+        let inputs: [[f32; 4]; 4] = [
+            [0.0, 0.0, 0.0, 1.0],
+            [1.0, 1.0, 1.0, 1.0],
+            [4.0, 0.4, 0.2, 1.0],
+            [0.2, 0.8, 0.6, 1.0],
+        ];
+        let mut src_bytes = vec![0u8; 256];
+        for (i, px) in inputs.iter().enumerate() {
+            for c in 0..4 {
+                let bits = f16::from_f32(px[c]).to_bits().to_le_bytes();
+                src_bytes[(i * 4 + c) * 2] = bits[0];
+                src_bytes[(i * 4 + c) * 2 + 1] = bits[1];
+            }
+        }
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &src_hdr,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &src_bytes,
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(256), rows_per_image: Some(1) },
+            wgpu::Extent3d { width: 4, height: 1, depth_or_array_layers: 1 },
+        );
+        let zeros = vec![0u8; 256];
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &zero_bloom,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &zeros,
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(256), rows_per_image: Some(1) },
+            wgpu::Extent3d { width: 4, height: 1, depth_or_array_layers: 1 },
+        );
+
+        let src_view = src_hdr.create_view(&wgpu::TextureViewDescriptor::default());
+        let bloom_view = zero_bloom.create_view(&wgpu::TextureViewDescriptor::default());
+        let dst_view = dst_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("scrgb_test_bg"),
+            layout: &chain.tone_bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: chain.tone_uniform.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&src_view) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&bloom_view) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&chain.lin_sampler) },
+            ],
+        });
+        let read_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("scrgb_test_read"),
+            size: 256,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        {
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("scrgb_test_pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &dst_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&chain.tone_pipe);
+            pass.set_bind_group(0, &bg, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        enc.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &dst_tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &read_buf,
+                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(256), rows_per_image: Some(1) },
+            },
+            wgpu::Extent3d { width: 4, height: 1, depth_or_array_layers: 1 },
+        );
+        queue.submit(Some(enc.finish()));
+        let slice = read_buf.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |r| { let _ = tx.send(r); });
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        rx.recv().unwrap().unwrap();
+        let data = slice.get_mapped_range().unwrap();
+        let words: &[u16] = bytemuck::cast_slice(&data[..32]);
+        for (i, inp) in inputs.iter().enumerate() {
+            let exp = scrgb_tonemap_cpu([inp[0], inp[1], inp[2]], SCRGB_SDR_WHITE_SCALE);
+            for c in 0..3 {
+                let got = f16::from_bits(words[i * 4 + c]).to_f32();
+                assert!((got - exp[c]).abs() < 0.03, "px {i} ch {c}: got {got}, exp {}", exp[c]);
+            }
+        }
+        drop(data);
+        read_buf.unmap();
+    }
 }

@@ -22,6 +22,7 @@ pub struct StudioUiOverlay {
     cached_backdrop_bg: Option<wgpu::BindGroup>,
     pipeline: wgpu::RenderPipeline,
     is_srgb_target: bool,
+    hdr_white_scale: f32,
     verts: Vec<UiVertex>,
     indices: Vec<u32>,
 }
@@ -58,7 +59,7 @@ impl StudioUiOverlay {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: target_format,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
             texture_binding_view_dimension: None,
@@ -237,8 +238,15 @@ impl StudioUiOverlay {
             pipeline,
             is_srgb_target: matches!(
                 target_format,
-                wgpu::TextureFormat::Rgba8UnormSrgb | wgpu::TextureFormat::Bgra8UnormSrgb
+                wgpu::TextureFormat::Rgba8UnormSrgb
+                    | wgpu::TextureFormat::Bgra8UnormSrgb
+                    | wgpu::TextureFormat::Rgba16Float
             ),
+            hdr_white_scale: if target_format == wgpu::TextureFormat::Rgba16Float {
+                2.5
+            } else {
+                1.0
+            },
             verts: Vec::with_capacity(8192),
             indices: Vec::with_capacity(12288),
         }
@@ -674,7 +682,7 @@ impl StudioUiOverlay {
         };
 
         let _ = &self.fallback_backdrop_view;
-        let screen_u = [width as f32, height as f32, 0.0, 0.0];
+        let screen_u = [width as f32, height as f32, self.hdr_white_scale, 0.0];
         queue.write_buffer(&self.screen_buf, 0, bytemuck::cast_slice(&screen_u));
         queue.write_buffer(&self.vert_buf, 0, bytemuck::cast_slice(&self.verts));
         queue.write_buffer(&self.idx_buf, 0, bytemuck::cast_slice(&self.indices));

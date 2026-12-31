@@ -4,10 +4,11 @@ use bytemuck::{Pod, Zeroable};
 use sonora_core::{PresetParamValue, PresentationMode};
 
 use crate::faceplates::decal::{create_decal_trilinear_sampler, BrandDecalCache, DecalTexture};
+use crate::faceplates::materials::OpticalMaterialPack;
 use crate::faceplates::{
-    track_knob_click, BespokeFaceplate, DeckSilkscreenBuffer, FaceplateButtonCommand,
-    FaceplateDrawCtx, FaceplateHitCtx, FaceplateHostEffect, FaceplateInputOutcome,
-    FaceplatePrepareCtx,
+    track_knob_click, BespokeFaceplate, CavityRadiance4, DeckSilkscreenBuffer,
+    FaceplateButtonCommand, FaceplateDrawCtx, FaceplateHitCtx, FaceplateHostEffect,
+    FaceplateInputOutcome, FaceplatePrepareCtx,
 };
 
 /// Exact Single-DIN Pioneer DEX-P99RS orthographic reference proportions (`3.35 : 1`).
@@ -600,6 +601,7 @@ pub struct PioneerP99RsUniform {
     pub buttons: [[f32; 4]; 7],
     /// Per-button state `[active_01, accent_code, 0.0, 0.0]`
     pub btn_states: [[f32; 4]; 7],
+    pub cavity_radiance: [[f32; 4]; 4],
 }
 
 /// Dedicated static GPU compositor for `car-pioneer-p99rs` (`Pioneer DEX-P99RS`).
@@ -612,6 +614,7 @@ pub struct PioneerP99RsFaceplate {
     decal_sampler: wgpu::Sampler,
     decal_pioneer: Arc<DecalTexture>,
     decal_model: Arc<DecalTexture>,
+    materials: Arc<OpticalMaterialPack>,
     silkscreen: DeckSilkscreenBuffer,
     pub state: PioneerP99RsState,
     hovered_btn: i32,
@@ -621,15 +624,20 @@ pub struct PioneerP99RsFaceplate {
 }
 
 impl PioneerP99RsFaceplate {
-    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+    pub fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        materials: &Arc<OpticalMaterialPack>,
+    ) -> Self {
         let mut cache = BrandDecalCache::new(device);
-        Self::new_with_cache(device, queue, &mut cache)
+        Self::new_with_cache(device, queue, &mut cache, materials)
     }
 
     pub fn new_with_cache(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         decal_cache: &mut BrandDecalCache,
+        materials: &Arc<OpticalMaterialPack>,
     ) -> Self {
         let tex_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
             binding,
@@ -670,6 +678,14 @@ impl PioneerP99RsFaceplate {
                 },
                 tex_entry(5), // t_decal_pioneer (pioneer_tuningfork_metal.png)
                 tex_entry(6), // t_decal_model   (pioneer_dex_p99rs_silk.png)
+                wgpu::BindGroupLayoutEntry {
+                    binding: 7,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                tex_entry(8), // t_mat_al_silver
+                tex_entry(9), // t_mat_al_black
             ],
         });
 
@@ -738,6 +754,7 @@ impl PioneerP99RsFaceplate {
             decal_sampler,
             decal_pioneer,
             decal_model,
+            materials: Arc::clone(materials),
             silkscreen: DeckSilkscreenBuffer::new(device, "sonora_p99rs_silk_r8"),
             state: PioneerP99RsState::default(),
             hovered_btn: -1,
@@ -835,6 +852,7 @@ impl PioneerP99RsFaceplate {
         audio_energy: f32,
         hovered_btn: i32,
         hovered_knob: i32,
+        cavity_radiance: CavityRadiance4,
     ) -> PioneerP99RsUniform {
         let mut btn_states = [[0.0_f32; 4]; 7];
         btn_states[0] = [if state.source != P99RsSourceKind::CdLpcm { 0.8 } else { 0.35 }, 0.0, 0.0, 0.0];
@@ -890,6 +908,7 @@ impl PioneerP99RsFaceplate {
             ],
             buttons: layout.buttons,
             btn_states,
+            cavity_radiance,
         }
     }
 
@@ -934,6 +953,18 @@ impl PioneerP99RsFaceplate {
                 wgpu::BindGroupEntry {
                     binding: 6,
                     resource: wgpu::BindingResource::TextureView(&self.decal_model.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: wgpu::BindingResource::Sampler(&self.materials.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: wgpu::BindingResource::TextureView(&self.materials.clear_silver_al.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 9,
+                    resource: wgpu::BindingResource::TextureView(&self.materials.anodized_black_al.view),
                 },
             ],
         });
@@ -1179,6 +1210,10 @@ impl BespokeFaceplate for PioneerP99RsFaceplate {
         self.active_drag_knob = None;
     }
 
+    fn cavity_radiance_params(&self) -> (f32, Option<[f32; 3]>) {
+        (self.state.dimmer.oel_gain(), None)
+    }
+
     fn draw(
         &self,
         encoder: &mut wgpu::CommandEncoder,
@@ -1193,6 +1228,7 @@ impl BespokeFaceplate for PioneerP99RsFaceplate {
             ctx.audio_energy,
             self.hovered_btn,
             self.hovered_knob,
+            ctx.cavity_radiance,
         );
         self.draw(ctx.device, ctx.queue, encoder, target_view, display_view, &u);
     }

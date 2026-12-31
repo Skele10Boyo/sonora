@@ -21,6 +21,7 @@ struct SonyTaE2000Uniform {
     buttons: array<vec4<f32>, 18>, // [x0, y0, x1, y1]
     btn_states: array<vec4<f32>, 18>, // [lit_01 (-1 = no lens), led_r, led_g, led_b]
     silk_rects: array<vec4<f32>, 24>, // [x0, y0, w, h]
+    cavity_radiance: array<vec4<f32>, 4>, // [r, g, b, intensity] live 4-zone bounce
 };
 
 @group(0) @binding(0) var<uniform> u_fp: SonyTaE2000Uniform;
@@ -32,6 +33,9 @@ struct SonyTaE2000Uniform {
 @group(0) @binding(6) var t_decal_es: texture_2d<f32>;
 @group(0) @binding(7) var t_decal_series: texture_2d<f32>;
 @group(0) @binding(8) var t_decal_model: texture_2d<f32>;
+@group(0) @binding(9) var s_mat: sampler;
+@group(0) @binding(10) var t_mat_wood: texture_2d<f32>;
+@group(0) @binding(11) var t_mat_al_black: texture_2d<f32>;
 
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
@@ -203,7 +207,17 @@ fn blend_decal_sampled(
     return min(col, vec3<f32>(0.98));
 }
 
-// Organic figured Santos rosewood with physical-pixel pore micro-detail & glossy clearcoat.
+fn sample_cavity_radiance(u_norm: f32) -> vec3<f32> {
+    let z = clamp(u_norm, 0.0, 1.0) * 3.0;
+    let i0 = u32(floor(z));
+    let i1 = min(i0 + 1u, 3u);
+    let f = fract(z);
+    let c0 = u_fp.cavity_radiance[i0];
+    let c1 = u_fp.cavity_radiance[i1];
+    return mix(c0.rgb * c0.w, c1.rgb * c1.w, f);
+}
+
+// Organic figured Santos rosewood with real macro veneer tile, recessed pore micro-height & glossy clearcoat.
 fn shade_santos_rosewood(
     px: f32,
     py: f32,
@@ -212,57 +226,52 @@ fn shade_santos_rosewood(
     cw: f32,
     ch: f32,
     is_left: bool,
+    wood_tex: vec4<f32>,
+    wood_grad: vec2<f32>,
 ) -> vec3<f32> {
     let u = clamp((px - cx0) / max(cw, 1.0), 0.0, 1.0);
     let v = clamp((py - cy0) / max(ch, 1.0), 0.0, 1.0);
     let seed = select(41.7, 13.3, is_left);
 
-    // Multi-octave domain-warped cathedral wood figure + crisp physical-pixel grain fibers
     let warp_a = fbm4(vec2<f32>(u * 2.8 + seed, v * 3.1));
-    let warp_b = fbm4(vec2<f32>(u * 5.6 - seed * 0.4, v * 1.9 + warp_a * 1.4));
-    let cathedral_ring = fbm4(vec2<f32>(u * 8.5 + warp_a * 2.8 + warp_b * 1.5, v * 2.4 + warp_a * 1.6));
-    let fine_grain = value_noise(vec2<f32>(px * 0.14 + warp_b * 3.0 + seed * 3.0, py * 0.024));
-    let micro_fiber = value_noise(vec2<f32>(px * 0.46 + warp_a * 2.0, py * 0.038));
-    let figure = clamp(cathedral_ring * 0.62 + fine_grain * 0.26 + micro_fiber * 0.12, 0.0, 1.0);
-    let heart_band = smoothstep(0.24, 0.72, figure);
+    let fine_grain = value_noise(vec2<f32>(px * 0.14 + seed * 3.0, py * 0.024));
+    let figure = clamp(warp_a * 0.65 + fine_grain * 0.35, 0.0, 1.0);
 
-    // Physical-pixel open-pore dark resin vessels (get finer at 5K width!)
-    let pore_raw = value_noise(vec2<f32>(px * 0.26 + seed * 5.0 + warp_a * 4.0, py * 0.030));
-    let pore = smoothstep(0.75, 0.93, pore_raw)
-        * smoothstep(0.20, 0.72, value_noise(vec2<f32>(px * 0.08, py * 0.11)));
+    // Real de-lit Santos rosewood cathedral veneer + recessed pore shadow from micro-height alpha.
+    let pore_ao = mix(0.42, 1.08, smoothstep(0.08, 0.88, wood_tex.a));
+    let c_body = srgb_to_aces_hdr(vec3<f32>(0.310, 0.128, 0.076));
+    let c_swirl = srgb_to_aces_hdr(vec3<f32>(0.518, 0.235, 0.133));
+    let proc_albedo = mix(c_body, c_swirl, smoothstep(0.24, 0.72, figure));
+    let tile_albedo = clamp(wood_tex.rgb * 1.48, vec3<f32>(0.008, 0.002, 0.001), vec3<f32>(0.42, 0.16, 0.08));
+    let albedo = mix(proc_albedo, tile_albedo, 0.84) * pore_ao;
 
-    let c_pore = srgb_to_aces_hdr(vec3<f32>(0.105, 0.036, 0.020));  // #1c0a06
-    let c_body = srgb_to_aces_hdr(vec3<f32>(0.310, 0.128, 0.076));  // #4f2013
-    let c_swirl = srgb_to_aces_hdr(vec3<f32>(0.518, 0.235, 0.133)); // #843c22
-    var albedo = mix(c_body, c_swirl, heart_band);
-    albedo = mix(albedo, c_pore, clamp(pore * 0.88 + (1.0 - smoothstep(0.18, 0.56, figure)) * 0.48, 0.0, 0.92));
-
-    // True 3D cylindrical horizontal normal roll-off + top/bottom end-grain chamfer
+    // Macro smooth clearcoat normal stays liquid-glossy; underlying substrate diffuse receives pore relief.
     let t_outer = select(u, 1.0 - u, is_left);
     let nx_base = (u - 0.5) * 1.45;
     let nx_curve = nx_base + select(0.45, -0.45, is_left) * pow(t_outer, 2.2);
     let nx_inner = select(-0.42, 0.42, is_left) * pow(1.0 - t_outer, 4.0);
     let top_bevel = smoothstep(0.018, 0.0, v);
     let bot_bevel = smoothstep(0.982, 1.0, v);
-    let ny = -top_bevel * 0.65 + bot_bevel * 0.65 + (fine_grain - 0.5) * 0.04;
-    let n = normalize(vec3<f32>(nx_curve + nx_inner + (warp_b - 0.5) * 0.05, ny, 0.88));
+    let ny = -top_bevel * 0.65 + bot_bevel * 0.65;
+    let n_coat = normalize(vec3<f32>(nx_curve + nx_inner, ny, 0.88));
+    let n_sub = normalize(n_coat + vec3<f32>(-wood_grad.x * 1.65, -wood_grad.y * 1.65, 0.0));
 
     let v_dir = vec3<f32>(0.0, 0.0, 1.0);
     let l_key = normalize(vec3<f32>(-0.24, -0.52, 0.82));
     let l_fill = normalize(vec3<f32>(0.55, -0.18, 0.81));
 
-    let ndl = max(dot(n, l_key), 0.0);
-    let ndl_f = max(dot(n, l_fill), 0.0);
+    let ndl = max(dot(n_sub, l_key), 0.0);
+    let ndl_f = max(dot(n_sub, l_fill), 0.0);
     let diff = 0.24 + 0.72 * ndl + 0.16 * ndl_f;
 
     // Glossy polyurethane clearcoat Fresnel + overhead studio softbox ribbon highlight
-    let fres = 0.04 + 0.96 * pow(1.0 - max(n.z, 0.0), 4.0);
-    let spec_broad = ggx_spec(n, v_dir, l_key, 0.26) * 0.28;
-    let spec_coat = ggx_spec(n, v_dir, l_key, 0.09) * (0.20 + 0.48 * fres);
+    let fres = 0.04 + 0.96 * pow(1.0 - max(n_coat.z, 0.0), 4.0);
+    let spec_broad = ggx_spec(n_sub, v_dir, l_key, 0.26) * 0.26;
+    let spec_coat = ggx_spec(n_coat, v_dir, l_key, 0.085) * (0.22 + 0.50 * fres);
     let spec_ribbon = exp(-pow((t_outer - 0.68) * 5.2, 2.0)) * (0.14 + 0.18 * (1.0 - v));
 
     var col = albedo * diff;
-    col += vec3<f32>(1.0, 0.90, 0.78) * (spec_broad + spec_coat * 0.55 + spec_ribbon * 0.22);
+    col += vec3<f32>(1.0, 0.90, 0.78) * (spec_broad + spec_coat * 0.58 + spec_ribbon * 0.22);
 
     // Subtle dark vignette hugging outer edge & machined seam + physical 1.1 px top chamfer catchlight
     let seam_ao = 1.0 - 0.48 * pow(1.0 - t_outer, 6.0);
@@ -273,32 +282,45 @@ fn shade_santos_rosewood(
     return min(col, vec3<f32>(0.98));
 }
 
-// Brushed black-anodized aluminum fascia (#13161c) with true physical-pixel horizontal brush streaks.
-fn shade_brushed_aluminum(px: f32, py: f32, rect: vec4<f32>) -> vec3<f32> {
+// Brushed black-anodized aluminum fascia (#13161c) modulated by seamless optical material tile & micro-grooves.
+fn shade_brushed_aluminum(
+    px: f32,
+    py: f32,
+    rect: vec4<f32>,
+    al_tex: vec4<f32>,
+    al_grad: vec2<f32>,
+) -> vec3<f32> {
     let u = clamp((px - rect.x) / max(rect.z, 1.0), 0.0, 1.0);
     let v = clamp((py - rect.y) / max(rect.w, 1.0), 0.0, 1.0);
     let base = srgb_to_aces_hdr(vec3<f32>(0.0745, 0.0863, 0.1098)); // #13161c
 
-    // True 1-physical-pixel-tall horizontal brushed streaks (finer and crisper at 5K width!)
-    let r1 = hash21(vec2<f32>(floor(px * 0.012), floor(py)));
+    // Normalized optical abrasive streak ratio preserves authentic obsidian tint.
+    let al_lum = dot(al_tex.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let tile_ratio = clamp(al_lum / 0.0162, 0.62, 1.48);
+    let groove_ao = 0.88 + 0.24 * al_tex.a;
     let r2 = value_noise(vec2<f32>(px * 0.008, py * 0.48));
     let r3 = value_noise(vec2<f32>(px * 0.002 + 4.2, py * 0.14));
-    let scratch = (r1 - 0.5) * 0.068 + (r2 - 0.5) * 0.075 + (r3 - 0.5) * 0.042;
+    let scratch = (tile_ratio - 1.0) * 0.42 + (r3 - 0.5) * 0.032;
 
     // Overhead studio softbox vertical sheen across anodized panel
     let softbox = 0.80 + 0.34 * exp(-pow((v - 0.16) * 2.1, 2.0))
         + 0.12 * exp(-pow((u - 0.36) * 1.9, 2.0))
         - 0.22 * pow(v, 1.85);
-    var col = base * (softbox * (1.0 + scratch));
+    var col = base * (softbox * (1.0 + scratch) * groove_ao);
+
+    // Anisotropic micro-groove normal specular highlight driven by .a height derivative
+    let n_al = normalize(vec3<f32>(-al_grad.x * 0.32, -al_grad.y * 2.10, 1.0));
+    let ndh_g = max(dot(n_al, normalize(vec3<f32>(-0.20, -0.58, 1.79))), 0.0);
+    col += vec3<f32>(0.013, 0.015, 0.019) * pow(ndh_g, 24.0) * smoothstep(0.90, 0.05, v);
 
     // Faint warm ambient lift near outer edge-rub patina (physical pixels)
     let edge_wear = smoothstep(3.0, 0.0, py - rect.y) + smoothstep(3.0, 0.0, rect.y + rect.w - py) * 0.45;
     col += vec3<f32>(0.08, 0.085, 0.098) * edge_wear * (0.25 + 0.20 * r2);
 
-    // Fine single-pixel specular brush filaments
-    let fine_hi = smoothstep(0.86, 0.99, value_noise(vec2<f32>(px * 0.016, py * 1.0)));
-    col += vec3<f32>(0.020, 0.022, 0.028) * fine_hi * smoothstep(0.75, 0.0, v);
-    return min(col, vec3<f32>(0.98));
+    // Fine micro-groove specular highlight streaks
+    let fine_hi = smoothstep(0.58, 0.96, al_tex.a);
+    col += vec3<f32>(0.0038, 0.0044, 0.0056) * fine_hi * smoothstep(0.78, 0.0, v);
+    return min(col, vec3<f32>(0.96));
 }
 
 // 2.5D ray-shaded lathe-turned rotary knob with diamond knurling, 4-lobe conic-anisotropic top disc,
@@ -471,6 +493,21 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let is_fp = u_fp.canvas_and_mode.w > 0.5;
     let px = in.pos.x;
     let py = in.pos.y;
+    let s = max(u_fp.cheek_and_scale.z, 0.4);
+    let deck = u_fp.deck_rect;
+
+    // Sample seamless optical material tiles & micro-height gradients unconditionally
+    // in uniform control flow before any early return (`textureSampleBias(..., -0.25)`).
+    let mat_scale = max(s, 0.75);
+    let wood_uv_l = vec2<f32>(px - deck.x, py - deck.y) / (256.0 * mat_scale);
+    let wood_uv_r = wood_uv_l + vec2<f32>(0.37, 0.61);
+    let wood_tex_l = textureSampleBias(t_mat_wood, s_mat, wood_uv_l, -0.25);
+    let wood_grad_l = vec2<f32>(dpdx(wood_tex_l.a), dpdy(wood_tex_l.a));
+    let wood_tex_r = textureSampleBias(t_mat_wood, s_mat, wood_uv_r, -0.25);
+    let wood_grad_r = vec2<f32>(dpdx(wood_tex_r.a), dpdy(wood_tex_r.a));
+    let al_uv = vec2<f32>(px, py) / (320.0 * mat_scale);
+    let al_tex = textureSampleBias(t_mat_al_black, s_mat, al_uv, -0.25);
+    let al_grad = vec2<f32>(dpdx(al_tex.a), dpdy(al_tex.a));
 
     // BareSpectrum Mode: 100% edge-to-edge 1:1 native physical-pixel TA-E2000ESD VFD display
     if (!is_fp) {
@@ -493,19 +530,15 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let smp_ser = textureSampleBias(t_decal_series, s_decal, decal_uv(px, py, srect_ser), -0.45);
     let smp_mod = textureSampleBias(t_decal_model, s_decal, decal_uv(px, py, srect_mod), -0.45);
 
-    let deck = u_fp.deck_rect;
     let rx = u_fp.fascia_rect.x;
     let ry = u_fp.fascia_rect.y;
     let rw = u_fp.fascia_rect.z;
     let rh = u_fp.fascia_rect.w;
     let cheek_w = u_fp.cheek_and_scale.x;
     let seam_w = u_fp.cheek_and_scale.y;
-    let s = max(u_fp.cheek_and_scale.z, 0.4);
     let header_rule_y = floor(u_fp.cheek_and_scale.w) + 0.5;
     let hover_knob = i32(round(u_fp.optics_and_hover.w));
     let hover_btn = i32(round(u_fp.hover_btn_and_audio.x));
-    let vfd_spill_amber = u_fp.optics_and_hover.x;
-    let vfd_spill_cyan = u_fp.optics_and_hover.y;
     let dimmer_gain = u_fp.optics_and_hover.z;
 
     // 1. Acoustic #060608 Vertical-Ribbed Studio Backdrop (ZERO 3D table or plinth!)
@@ -558,7 +591,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     );
     if (d_lc < 1.0) {
         let m = 1.0 - smoothstep(-0.5, 0.5, d_lc);
-        let wc = shade_santos_rosewood(px, py, lc_rect.x, lc_rect.y, lc_rect.z, lc_rect.w, true);
+        let wc = shade_santos_rosewood(px, py, lc_rect.x, lc_rect.y, lc_rect.z, lc_rect.w, true, wood_tex_l, wood_grad_l);
         col = mix(col, wc, m);
     }
     let d_rc = sd_round_box(
@@ -568,7 +601,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     );
     if (d_rc < 1.0) {
         let m = 1.0 - smoothstep(-0.5, 0.5, d_rc);
-        let wc = shade_santos_rosewood(px, py, rc_rect.x, rc_rect.y, rc_rect.z, rc_rect.w, false);
+        let wc = shade_santos_rosewood(px, py, rc_rect.x, rc_rect.y, rc_rect.z, rc_rect.w, false, wood_tex_r, wood_grad_r);
         col = mix(col, wc, m);
     }
     // Crisp dark shadow reveal seam between rosewood cheeks and brushed aluminum fascia
@@ -587,7 +620,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     }
 
     let fp_mask = 1.0 - smoothstep(-0.5, 0.5, d_fas);
-    var pcol = shade_brushed_aluminum(px, py, u_fp.fascia_rect);
+    var pcol = shade_brushed_aluminum(px, py, u_fp.fascia_rect, al_tex, al_grad);
 
     // Physical-pixel diamond-chamfered top specular catchlight & dark recessed perimeter bevel
     let top_dist = py - ry;
@@ -617,12 +650,22 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     pcol = blend_decal_sampled(pcol, px, py, srect_ser, smp_ser, 0.0, false);
     pcol = blend_decal_sampled(pcol, px, py, srect_mod, smp_mod, 0.0, false);
 
-    // 8. Deep Recessed Smoked-Amber Dual-Zone VFD Window + 45-deg Chamfered Bezel & Live Amber Spill
+    // 8. Deep Recessed Smoked-Amber Dual-Zone VFD Window + 45-deg Chamfered Bezel & Live 4-Zone Cavity Radiosity
     let vr = u_fp.vfd_rect;
     let vr_c = vec2<f32>(vr.x + vr.z * 0.5, vr.y + vr.w * 0.5);
     let vr_h = vec2<f32>(vr.z * 0.5, vr.w * 0.5);
     let bev = 6.0 * s;
     let d_vfd = sd_round_box(vec2<f32>(px, py) - vr_c, vr_h, 2.0 * s);
+    let u_disp = clamp((px - vr.x) / max(vr.z, 1.0), 0.0, 1.0);
+    let cav_rad = sample_cavity_radiance(u_disp);
+
+    // Subtle grazing anisotropic cavity bounce on brushed metal within 28*s px outside cutout rim (<= 0.035).
+    if (d_vfd > 0.0 && d_vfd < 28.0 * s) {
+        let aniso = 0.75 + 0.50 * al_tex.a;
+        let graze = exp(-d_vfd / max(10.5 * s, 1.0)) * smoothstep(28.0 * s, 0.0, d_vfd) * aniso;
+        pcol = min(pcol + min(cav_rad * (0.032 * graze), vec3<f32>(0.035)), vec3<f32>(0.96));
+    }
+
     if (d_vfd < bev + 4.0 * s) {
         if (d_vfd > -0.6) {
             let in_bev = smoothstep(-0.5, 0.5, d_vfd) * (1.0 - smoothstep(-0.5, 0.5, d_vfd - bev));
@@ -632,19 +675,22 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let is_top = dy_edge >= dx_edge && rel.y < 0.0;
             let is_bot = dy_edge >= dx_edge && rel.y > 0.0;
             let is_left = dx_edge > dy_edge && rel.x < 0.0;
+            let t_wall = 1.0 - clamp(d_vfd / max(bev, 1.0), 0.0, 1.0);
             var bev_c = srgb_to_aces_hdr(vec3<f32>(0.024, 0.028, 0.036));
             if (is_bot) {
-                let u_v = clamp((px - vr.x) / max(vr.z, 1.0), 0.0, 1.0);
                 let base_catch = srgb_to_aces_hdr(vec3<f32>(0.21, 0.23, 0.28));
-                let amber_bounce = vec3<f32>(0.22, 0.09, 0.015) * vfd_spill_amber;
-                let cyan_bounce = vec3<f32>(0.018, 0.14, 0.12) * vfd_spill_cyan * smoothstep(0.45, 0.90, u_v);
-                bev_c = base_catch + amber_bounce + cyan_bounce;
+                let bounce = min(cav_rad * (0.16 * (0.45 + 0.55 * t_wall)), vec3<f32>(0.16));
+                bev_c = base_catch + bounce;
             } else if (is_left) {
-                bev_c = srgb_to_aces_hdr(vec3<f32>(0.055, 0.062, 0.078)) + vec3<f32>(0.04, 0.016, 0.003) * vfd_spill_amber;
+                bev_c = srgb_to_aces_hdr(vec3<f32>(0.055, 0.062, 0.078))
+                    + min(cav_rad * (0.11 * (0.40 + 0.60 * t_wall)), vec3<f32>(0.16));
             } else if (!is_top) {
-                bev_c = srgb_to_aces_hdr(vec3<f32>(0.085, 0.096, 0.118)) + vec3<f32>(0.03, 0.016, 0.004) * vfd_spill_amber;
+                bev_c = srgb_to_aces_hdr(vec3<f32>(0.085, 0.096, 0.118))
+                    + min(cav_rad * (0.11 * (0.40 + 0.60 * t_wall)), vec3<f32>(0.16));
+            } else {
+                bev_c += min(cav_rad * (0.065 * (0.35 + 0.65 * t_wall)), vec3<f32>(0.12));
             }
-            bev_c = min(bev_c, vec3<f32>(0.98));
+            bev_c = min(bev_c, vec3<f32>(0.96));
             let out_ao = smoothstep(bev, bev + 3.5 * s, d_vfd);
             pcol = mix(pcol, bev_c, in_bev);
             pcol *= mix(0.84, 1.0, select(1.0, out_ao, d_vfd >= bev));
@@ -669,7 +715,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             disp_c += vec3<f32>(0.95, 0.92, 0.88) * (streak_wide + streak_thin);
 
             let seal = exp(-pow((d_vfd + 0.9) / 0.7, 2.0));
-            disp_c += vec3<f32>(0.18, 0.085, 0.018) * seal * 0.48;
+            disp_c += min(cav_rad * (0.14 * seal), vec3<f32>(0.16));
 
             pcol = mix(pcol, disp_c, vfd_mask);
         }

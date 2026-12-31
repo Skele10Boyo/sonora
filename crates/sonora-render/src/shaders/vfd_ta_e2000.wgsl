@@ -110,6 +110,20 @@ fn hex_mesh_edge_dist(p: vec2<f32>) -> f32 {
     return 0.5 - max(dot(ag, normalize(r)), ag.x);
 }
 
+fn vfd_hash21(p_in: vec2<f32>) -> f32 {
+    var p = fract(p_in * vec2<f32>(127.1, 311.7));
+    p += dot(p, p + vec2<f32>(34.23, 34.23));
+    return fract(p.x * p.y);
+}
+
+// Plane 3: Static micro-crystalline ZnO ceramic phosphor grain inside lit anodes only.
+fn zno_phosphor_grain(px: f32, py: f32) -> f32 {
+    let p = floor(vec2<f32>(px, py));
+    let h1 = vfd_hash21(p * 0.73 + vec2<f32>(11.3, 47.7));
+    let h2 = vfd_hash21(floor(p * 0.5) * 1.19 + vec2<f32>(5.1, 29.3));
+    return 0.94 + 0.12 * (0.65 * h1 + 0.35 * h2);
+}
+
 // Crisp 5x7 dot-matrix vacuum fluorescent glyph table (row 0..3 in .x bytes, row 4..6 in .y bytes).
 fn glyph_bits(code: u32) -> vec2<u32> {
     switch (code) {
@@ -540,16 +554,18 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let hex_pitch = clamp(5.2 * u_sc, 4.0, 44.0);
     let hd_px = hex_mesh_edge_dist(vec2<f32>(px, py) / hex_pitch) * hex_pitch;
     let hex_wire = 1.0 - smoothstep(-0.5, 0.5, hd_px - 0.45);
-    let mesh_mul = 1.0 - hex_wire * (0.09 + 0.10 * mesh_ctrl);
+    let mesh_mul = 1.0 - hex_wire * (0.10 + 0.04 * mesh_ctrl);
 
     var col = bg_base;
-    // Ultra-subtle ambient wire anode & warm tungsten cathode filament structure (time-invariant)
+    // Ultra-subtle ambient wire anode & 5 static 680 nm tungsten cathode filament hairlines (time-invariant)
     col += srgb_to_aces_hdr(vec3<f32>(0.055, 0.038, 0.025)) * hex_wire * (0.14 + 0.18 * mesh_ctrl);
-    let fil_period = fh / 6.0;
-    let fil_d = abs(fract((py + fil_period * 0.5) / fil_period) - 0.5) * fil_period;
-    let fil_line = exp(-fil_d * fil_d * 2.2) * (1.0 - 0.25 * hex_wire);
-    let end_post = smoothstep(10.0 * u_sc, 0.0, min(px, fw - px));
-    col += vec3<f32>(0.055, 0.015, 0.004) * fil_line * (0.18 + 0.70 * end_post);
+    var fil_sum = 0.0;
+    for (var fk = 0; fk < 5; fk = fk + 1) {
+        let fy = fh * (f32(fk) + 1.0) / 6.0;
+        let fd = (py - fy) / 0.95;
+        fil_sum += exp(-fd * fd);
+    }
+    col += min(vec3<f32>(0.012, 0.002, 0.001) * fil_sum, vec3<f32>(0.012, 0.002, 0.001));
 
     // Subtle interior smoked-glass edge vignette
     let inner_vig = 1.0 - 0.22 * pow(length((uv - vec2<f32>(0.5, 0.52)) * vec2<f32>(1.1, 1.3)), 2.0);
@@ -721,13 +737,29 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                             dot_rad * 0.45,
                         );
                         let core_m = (1.0 - smoothstep(-0.5, 0.5, d_core)) * (0.45 + 0.55 * core_ctrl);
-                        let dot_col = mix(amber_hdr * 1.18, amber_core, core_m * 0.72);
+                        let zno = zno_phosphor_grain(px, py);
+                        let dot_col = mix(amber_hdr * 1.18, amber_core, core_m * 0.72) * zno;
                         col = mix(col, bg_base + dot_col * mesh_mul, pad_cov);
                     } else if (is_stem) {
                         col = mix(col, bg_base + amber_hdr * 0.24 * mesh_mul, pad_cov);
                     } else {
                         col = mix(col, ghost_pad * (1.0 - 0.10 * hex_wire), pad_cov * 0.90);
                     }
+                }
+            }
+            // Plane 1: 1.5 px downward 4.5% internal mineral-glass double reflection of active EQ dot
+            let py_g = py - 1.5;
+            if (py_g >= eq_y0 - row_step) {
+                let ri_g = i32(round((py_g - eq_y0) / row_step));
+                if (ri_g == active_r) {
+                    let row_cy_g = floor(eq_y0 + f32(ri_g) * row_step) + 0.5;
+                    let d_pad_g = sd_round_box_2d(
+                        vec2<f32>(px - col_cx, py_g - row_cy_g),
+                        vec2<f32>(dot_rx, dot_ry),
+                        dot_rad,
+                    );
+                    let cov_g = 1.0 - smoothstep(-0.5, 0.5, d_pad_g);
+                    col += 0.045 * amber_hdr * 1.18 * cov_g;
                 }
             }
         }
@@ -878,24 +910,54 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                     );
                     let core_m = (1.0 - smoothstep(-0.5, 0.5, d_core)) * (0.40 + 0.60 * core_ctrl);
 
+                    let zno = zno_phosphor_grain(px, py);
                     var seg_col = ghost_pad;
                     if (is_peak_cap) {
-                        seg_col = mix(cyan_hdr * 1.12, cyan_core, core_m * 0.56) * split_atten;
+                        seg_col = mix(cyan_hdr * 1.12, cyan_core, core_m * 0.56) * split_atten * zno;
                     } else if (is_lit) {
                         let r_frac = f32(r_idx) / f32(n_rows_sp - 1);
                         if (r_idx >= 18) {
                             // Rows 19..22 (1-indexed): Sony ES hot vermilion-red (#ff4e32)
                             let hot_gain = 1.00 + 0.22 * (f32(r_idx - 18) / 3.0);
-                            seg_col = mix(vermilion_hdr * hot_gain, vermilion_core, core_m * 0.48) * split_atten;
+                            seg_col = mix(vermilion_hdr * hot_gain, vermilion_core, core_m * 0.48) * split_atten * zno;
                         } else {
                             // Rows 1..18 (1-indexed): Sony ES warm amber (#ffa238)
                             let row_gain = 0.92 + 0.26 * r_frac;
-                            seg_col = mix(amber_hdr * row_gain, amber_core, core_m * 0.44) * split_atten;
+                            seg_col = mix(amber_hdr * row_gain, amber_core, core_m * 0.44) * split_atten * zno;
                         }
                     } else {
                         seg_col = ghost_pad * (1.0 - 0.14 * hex_wire);
                     }
                     col = mix(col, bg_base + seg_col * mesh_mul, seg_cov);
+                }
+            }
+            // Plane 1: 1.5 px downward 4.5% internal mineral-glass double reflection of lit spectrum segments (0.0 in silence)
+            if (lit_rows > 0 || peak_row >= 0) {
+                let from_bot_g = sp_y1 - (py - 1.5);
+                if (from_bot_g >= -0.5 && from_bot_g <= sp_h + 0.5) {
+                    let r_idx_g = i32(floor(clamp(from_bot_g, 0.0, sp_h - 0.001) / row_step_sp));
+                    let seg_cy_g = floor(sp_y1 - (f32(r_idx_g) + 0.5) * row_step_sp) + 0.5;
+                    let d_seg_g = sd_round_box_2d(
+                        vec2<f32>(px - b_cx, (py - 1.5) - seg_cy_g),
+                        vec2<f32>(bar_w * 0.5, seg_h * 0.5),
+                        seg_rad,
+                    );
+                    let cov_g = 1.0 - smoothstep(-0.5, 0.5, d_seg_g);
+                    if (cov_g > 0.001) {
+                        let is_pk_g = (r_idx_g == peak_row)
+                            && (peak_row >= lit_rows || (peak_row == lit_rows - 1 && peak > level + 0.012));
+                        if (is_pk_g) {
+                            col += 0.045 * cyan_hdr * 1.12 * cov_g;
+                        } else if (r_idx_g < lit_rows) {
+                            let r_frac_g = f32(r_idx_g) / f32(n_rows_sp - 1);
+                            let g_col = select(
+                                amber_hdr * (0.92 + 0.26 * r_frac_g),
+                                vermilion_hdr * (1.00 + 0.22 * (f32(r_idx_g - 18) / 3.0)),
+                                r_idx_g >= 18,
+                            );
+                            col += 0.045 * g_col * cov_g;
+                        }
+                    }
                 }
             }
         }

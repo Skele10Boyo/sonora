@@ -25,6 +25,7 @@ struct KlarkDn60Uniform {
     rack_slots: array<vec4<f32>, 4>,
     buttons: array<vec4<f32>, 13>,
     btn_states: array<vec4<f32>, 13>,
+    cavity_radiance: array<vec4<f32>, 4>,
 };
 
 @group(0) @binding(0) var<uniform> u_fp: KlarkDn60Uniform;
@@ -34,6 +35,8 @@ struct KlarkDn60Uniform {
 @group(0) @binding(4) var s_decal: sampler;
 @group(0) @binding(5) var t_decal_np: texture_2d<f32>;
 @group(0) @binding(6) var t_decal_mp: texture_2d<f32>;
+@group(0) @binding(7) var s_mat: sampler;
+@group(0) @binding(8) var t_mat_al_silver: texture_2d<f32>;
 
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
@@ -200,8 +203,25 @@ fn blend_decal_sampled(
     return min(col, vec3<f32>(SILVER_CAP));
 }
 
-// Natural clear-anodized brushed silver-aluminum (~#C4C9D1..#D5DAE2 sRGB, clamped <= 0.92 linear HDR).
-fn shade_silver_aluminum(px: f32, py: f32, rect: vec4<f32>) -> vec3<f32> {
+fn sample_cavity_radiance(u_norm: f32) -> vec3<f32> {
+    let z = clamp(u_norm, 0.0, 1.0) * 3.0;
+    let i0 = u32(floor(z));
+    let i1 = min(i0 + 1u, 3u);
+    let f = fract(z);
+    let c0 = u_fp.cavity_radiance[i0];
+    let c1 = u_fp.cavity_radiance[i1];
+    return mix(c0.rgb * c0.w, c1.rgb * c1.w, f);
+}
+
+// Natural clear-anodized brushed silver-aluminum (~#C4C9D1..#D5DAE2 sRGB, clamped <= 0.84 / 0.92 linear HDR)
+// detail-modulated by the seamless clear-silver rack aluminum optical tile.
+fn shade_silver_aluminum(
+    px: f32,
+    py: f32,
+    rect: vec4<f32>,
+    sil_tex: vec4<f32>,
+    sil_grad: vec2<f32>,
+) -> vec3<f32> {
     let u = clamp((px - rect.x) / max(rect.z, 1.0), 0.0, 1.0);
     let v = clamp((py - rect.y) / max(rect.w, 1.0), 0.0, 1.0);
 
@@ -209,11 +229,12 @@ fn shade_silver_aluminum(px: f32, py: f32, rect: vec4<f32>) -> vec3<f32> {
     let base_srgb = mix(vec3<f32>(0.768, 0.788, 0.820), vec3<f32>(0.835, 0.855, 0.886), 0.45);
     let base = srgb_to_panel_hdr(base_srgb);
 
-    // 1:1 physical-pixel horizontal brush micro-grain
-    let r1 = hash21(vec2<f32>(floor(px * 0.015), floor(py)));
-    let r2 = value_noise(vec2<f32>(px * 0.0085, py * 0.85));
+    // Seamless periodic brushed-silver optical tile normalized around measured linear mean (0.4958).
+    let sil_lum = dot(sil_tex.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let tile_ratio = clamp(sil_lum / 0.4958, 0.78, 1.22);
+    let groove_ao = 0.93 + 0.14 * sil_tex.a;
     let r3 = value_noise(vec2<f32>(px * 0.003 + 7.2, py * 0.22));
-    let grain = (r1 - 0.5) * 0.068 + (r2 - 0.5) * 0.056 + (r3 - 0.5) * 0.032;
+    let grain = (tile_ratio - 1.0) * 0.55 + (r3 - 0.5) * 0.024;
 
     // Gentle overhead studio softbox sheen (never blows out into bloom > 1.15!)
     let softbox = 0.90 + 0.14 * exp(-sq((v - 0.18) * 2.0))
@@ -221,9 +242,12 @@ fn shade_silver_aluminum(px: f32, py: f32, rect: vec4<f32>) -> vec3<f32> {
         + 0.05 * exp(-sq((u - 0.76) * 2.3))
         - 0.11 * pow(v, 1.55);
 
-    var col = base * (softbox * (1.0 + grain));
-    let micro_hi = smoothstep(0.76, 0.98, value_noise(vec2<f32>(px * 0.02, py * 1.0)));
-    col += vec3<f32>(0.025, 0.027, 0.030) * micro_hi * (1.0 - 0.4 * v);
+    var col = base * (softbox * (1.0 + grain) * groove_ao);
+    let n_sil = normalize(vec3<f32>(-sil_grad.x * 0.30, -sil_grad.y * 2.10, 1.0));
+    let ndh_g = max(dot(n_sil, normalize(vec3<f32>(-0.20, -0.58, 1.79))), 0.0);
+    col += vec3<f32>(0.028, 0.030, 0.034) * pow(ndh_g, 20.0) * (1.0 - 0.35 * v);
+    let micro_hi = smoothstep(0.60, 0.96, sil_tex.a);
+    col += vec3<f32>(0.020, 0.022, 0.025) * micro_hi * (1.0 - 0.4 * v);
     return clamp(col, vec3<f32>(0.0), vec3<f32>(0.84));
 }
 
@@ -561,6 +585,13 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let is_fp = u_fp.canvas_and_mode.w > 0.5;
     let px = in.pos.x;
     let py = in.pos.y;
+    let s = max(u_fp.seams.w, 0.4);
+
+    // Sample seamless clear-silver rack aluminum tile & micro-height gradient in uniform control flow.
+    let mat_scale = max(s, 0.75);
+    let sil_uv = vec2<f32>(px, py) / (300.0 * mat_scale);
+    let sil_tex = textureSampleBias(t_mat_al_silver, s_mat, sil_uv, -0.25);
+    let sil_grad = vec2<f32>(dpdx(sil_tex.a), dpdy(sil_tex.a));
 
     // BareSpectrum Mode: edge-to-edge 1:1 native physical-pixel ruby-crimson LED matrix
     if (!is_fp) {
@@ -586,13 +617,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let ear_l = floor(u_fp.seams.x) + 0.5;
     let ear_r = floor(u_fp.seams.y) + 0.5;
     let header_rule_y = floor(u_fp.seams.z) + 0.5;
-    let s = max(u_fp.seams.w, 0.4);
     let left_seam = floor(u_fp.bay_seams.x) + 0.5;
     let right_seam = floor(u_fp.bay_seams.y) + 0.5;
     let hover_btn = i32(round(u_fp.bay_seams.z));
     let hover_knob = i32(round(u_fp.bay_seams.w));
     let led_rect = u_fp.led_window_rect;
-    let audio_e = clamp(u_fp.power_jewel.w, 0.0, 1.0);
     let resp_mode = i32(round(u_fp.flags.x));
 
     // 1. Dark graphite studio rack backdrop (#0A0C10)
@@ -620,7 +649,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 
     // 3. Natural clear-anodized brushed silver-aluminum 19-inch 3U rack panel (<= 0.92 linear HDR)
     let fp_mask = 1.0 - smoothstep(-0.5, 0.5, d_deck);
-    var pcol = shade_silver_aluminum(px, py, u_fp.fascia_rect);
+    var pcol = shade_silver_aluminum(px, py, u_fp.fascia_rect, sil_tex, sil_grad);
 
     // Subtle dark satin edge bevels + machined top/bottom chamfer lips
     let top_d = py - ry;
@@ -685,25 +714,36 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     pcol = shade_xlr_socket(pcol, px, py, u_fp.xlr_socket, s);
     pcol = shade_collet_knob(pcol, px, py, u_fp.knob_ref, s, hover_knob == 0);
 
-    // 6. Central Smoked Burgundy LED Window + Dark Anodized Aluminum Bezel Frame
+    // 6. Central Smoked Burgundy LED Window + Live 4-Zone Cavity Radiosity
     let lc = vec2<f32>(led_rect.x + led_rect.z * 0.5, led_rect.y + led_rect.w * 0.5);
     let lh = vec2<f32>(led_rect.z * 0.5, led_rect.w * 0.5);
     let bev = 4.6 * s;
     let d_led = sd_round_box(vec2<f32>(px, py) - lc, lh, 1.8 * s);
+    let u_disp = clamp((px - led_rect.x) / max(led_rect.z, 1.0), 0.0, 1.0);
+    let cav_rad = sample_cavity_radiance(u_disp);
+
+    if (d_led > 0.0 && d_led < 28.0 * s) {
+        let aniso = 0.78 + 0.44 * sil_tex.a;
+        let graze = exp(-d_led / max(10.5 * s, 1.0)) * smoothstep(28.0 * s, 0.0, d_led) * aniso;
+        pcol = min(pcol + min(cav_rad * (0.030 * graze), vec3<f32>(0.032)), vec3<f32>(SILVER_CAP));
+    }
+
     if (d_led < bev + 4.5 * s) {
-        let spill = 0.04 + 0.36 * audio_e;
         if (d_led > -0.6) {
             let in_bev = smoothstep(-0.5, 0.5, d_led) * (1.0 - smoothstep(-0.5, 0.5, d_led - bev));
             let rel = vec2<f32>(px - lc.x, py - lc.y);
             let is_top = (abs(rel.y) - lh.y) >= (abs(rel.x) - lh.x) && rel.y < 0.0;
             let is_bot = (abs(rel.y) - lh.y) >= (abs(rel.x) - lh.x) && rel.y > 0.0;
+            let t_wall = 1.0 - clamp(d_led / max(bev, 1.0), 0.0, 1.0);
             var bc = srgb_to_panel_hdr(vec3<f32>(0.08, 0.075, 0.082));
             if (is_bot) {
                 bc = srgb_to_panel_hdr(vec3<f32>(0.18, 0.14, 0.15))
-                    + vec3<f32>(0.22, 0.025, 0.025) * spill;
+                    + min(cav_rad * (0.16 * (0.45 + 0.55 * t_wall)), vec3<f32>(0.16));
             } else if (!is_top) {
                 bc = srgb_to_panel_hdr(vec3<f32>(0.12, 0.10, 0.11))
-                    + vec3<f32>(0.12, 0.015, 0.015) * spill;
+                    + min(cav_rad * (0.11 * (0.40 + 0.60 * t_wall)), vec3<f32>(0.16));
+            } else {
+                bc += min(cav_rad * (0.065 * (0.35 + 0.65 * t_wall)), vec3<f32>(0.12));
             }
             let rim = 1.0 - smoothstep(0.0, 1.0, abs(d_led - 0.7));
             bc = mix(bc, srgb_to_panel_hdr(vec3<f32>(0.28, 0.12, 0.14)), rim * 0.55);
