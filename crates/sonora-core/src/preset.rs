@@ -240,9 +240,7 @@ impl HardwareDisplayKind {
     pub const fn is_wave10_mastering_display(self) -> bool {
         matches!(
             self,
-            Self::MasteringLoudnessRadar
-                | Self::MasteringMultibandCorrelometer
-                | Self::HarmonicEulerTonnetz
+            Self::MasteringMultibandCorrelometer | Self::HarmonicEulerTonnetz
         )
     }
 

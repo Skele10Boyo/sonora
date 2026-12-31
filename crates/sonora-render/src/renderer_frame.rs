@@ -453,8 +453,7 @@ impl SonoraRenderer {
                         );
                     }
                 }
-                HardwareDisplayKind::MasteringLoudnessRadar
-                | HardwareDisplayKind::MasteringMultibandCorrelometer
+                HardwareDisplayKind::MasteringMultibandCorrelometer
                 | HardwareDisplayKind::HarmonicEulerTonnetz => {
                     if let Some(ref mut wv10_rt) = self.wave10_mastering_rt {
                         self.wave10_mastering_pipes.update_and_dispatch(

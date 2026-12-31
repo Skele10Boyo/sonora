@@ -6,7 +6,7 @@ use sonora_core::{
 };
 
 pub const AUDIO_TEX_WIDTH: u32 = 512;
-pub const AUDIO_TEX_HEIGHT: u32 = 8;
+pub const AUDIO_TEX_HEIGHT: u32 = 9;
 pub const AUDIO_TEX_TEXELS: usize = (AUDIO_TEX_WIDTH * AUDIO_TEX_HEIGHT) as usize;
 
 /// 16-byte-aligned global `@group(0) @binding(0)` uniform block automatically bound
@@ -104,8 +104,8 @@ fn pack_f16(v: f32) -> u16 {
     f16::from_f32(clamp_f16_finite(v)).to_bits()
 }
 
-/// CPU-side staging packer converting `AudioFrameSnapshot` into a `512 x 8` `Rgba16Float`
-/// texture (`[[u16; 4]; 4096]`) + `AudioUniformBlock` with zero heap allocations.
+/// CPU-side staging packer converting `AudioFrameSnapshot` into a `512 x 9` `Rgba16Float`
+/// texture (`[[u16; 4]; 4608]`) + `AudioUniformBlock` with zero heap allocations.
 pub struct AudioTexturePacker {
     pub texels: Box<[[u16; 4]; AUDIO_TEX_TEXELS]>,
     pub uniform: AudioUniformBlock,
@@ -337,6 +337,42 @@ impl AudioTexturePacker {
                 pack_f16(snap.spec_ms_balance[x]),
                 pack_f16(snap.spec_peak_hold_dbfs[x]),
             ];
+        }
+
+        // Row 8: BS.1770-4 loudness, 4x true-peak dBTP, PLR, ISP, and 64-bin distribution
+        let r8 = w * 8;
+        self.texels[r8] = [
+            pack_f16(snap.momentary_lufs),
+            pack_f16(snap.short_term_lufs),
+            pack_f16(snap.integrated_lufs),
+            pack_f16(snap.lra_lu),
+        ];
+        self.texels[r8 + 1] = [
+            pack_f16(snap.true_peak_l_dbtp),
+            pack_f16(snap.true_peak_r_dbtp),
+            pack_f16(snap.true_peak_hold_l_dbtp),
+            pack_f16(snap.true_peak_hold_r_dbtp),
+        ];
+        self.texels[r8 + 2] = [
+            pack_f16(snap.true_peak_dbfs),
+            pack_f16(snap.sample_peak_dbfs),
+            pack_f16(snap.plr_lu),
+            pack_f16(snap.isp_warn_flag),
+        ];
+        self.texels[r8 + 3] = [
+            pack_f16(snap.isp_clip_flag),
+            pack_f16(snap.isp_over_count.min(60_000) as f32),
+            pack_f16(snap.crest_factor_db),
+            0,
+        ];
+        for x in 4..16 {
+            self.texels[r8 + x] = [0; 4];
+        }
+        for i in 0..sonora_core::LOUDNESS_DIST_BINS {
+            self.texels[r8 + 16 + i] = [pack_f16(snap.loudness_dist_64[i]), 0, 0, 0];
+        }
+        for x in (16 + sonora_core::LOUDNESS_DIST_BINS)..w {
+            self.texels[r8 + x] = [0; 4];
         }
     }
 
@@ -584,6 +620,26 @@ fn sonora_reassigned_spec512(bin: i32) -> vec4<f32> {
 fn sonora_reassigned_telemetry() -> vec4<f32> {
     let t = textureLoad(t_audio_data, vec2<i32>(349, 1), 0);
     return vec4<f32>(t.x * 1000.0, t.y, t.z * 1000.0, t.w);
+}
+
+fn sonora_loudness_lufs_lra() -> vec4<f32> {
+    return textureLoad(t_audio_data, vec2<i32>(0, 8), 0);
+}
+
+fn sonora_true_peak_lr_hold() -> vec4<f32> {
+    return textureLoad(t_audio_data, vec2<i32>(1, 8), 0);
+}
+
+fn sonora_loudness_plr_isp() -> vec4<f32> {
+    return textureLoad(t_audio_data, vec2<i32>(2, 8), 0);
+}
+
+fn sonora_loudness_clip_meta() -> vec4<f32> {
+    return textureLoad(t_audio_data, vec2<i32>(3, 8), 0);
+}
+
+fn sonora_loudness_dist64(bin: i32) -> f32 {
+    return textureLoad(t_audio_data, vec2<i32>(16 + clamp(bin, 0, 63), 8), 0).x;
 }
 "#;
 

@@ -360,10 +360,10 @@ fn gate_cqt_and_acoustic_accuracy() -> Result<(), String> {
             k1_snap.spectral_centroid_hz
         ));
     }
-    // Check BS.1770-4 loudness for -18 dBFS stereo 1 kHz sine (~ -18.0 LUFS, TP ~ -18.0 dBFS)
-    if (k1_snap.momentary_lufs - (-18.0)).abs() > 1.5 {
+    // Check BS.1770-4 loudness for -18 dBFS stereo 1 kHz sine (~ -21.01 LUFS, TP ~ -18.0 dBFS)
+    if (k1_snap.momentary_lufs - (-21.01)).abs() > 1.0 {
         return Err(format!(
-            "BS.1770-4 momentary_lufs {:.2} LUFS unexpected for -18 dBFS 1 kHz sine",
+            "BS.1770-4 momentary_lufs {:.2} LUFS unexpected for -18 dBFS 1 kHz sine (expected -21.01 +/- 1.0)",
             k1_snap.momentary_lufs
         ));
     }

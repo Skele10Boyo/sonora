@@ -69,6 +69,7 @@ pub fn classify_preset_display_tech(preset: &PresetMetadata) -> VaultTechFilter 
         | HardwareDisplayKind::DpxTektronixRsa5126B
         | HardwareDisplayKind::MasteringMsVectorscope
         | HardwareDisplayKind::MasteringLogSpectrogram
+        | HardwareDisplayKind::MasteringLoudnessRadar
         | HardwareDisplayKind::RtaBlueprint => VaultTechFilter::Crt,
 
         HardwareDisplayKind::LedCarAudioControlEqs
@@ -131,6 +132,7 @@ pub fn preset_wave_tag(index: usize) -> &'static str {
             dk,
             HardwareDisplayKind::MasteringMsVectorscope
                 | HardwareDisplayKind::MasteringLogSpectrogram
+                | HardwareDisplayKind::MasteringLoudnessRadar
         )
     {
         "W10"

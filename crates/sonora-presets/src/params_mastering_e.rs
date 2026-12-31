@@ -85,3 +85,52 @@ pub(crate) const SPECTROGRAM_PARAMS: &[PresetParamDescriptor] = &[
         },
     },
 ];
+
+pub(crate) const LOUDNESS_STANDARD_OPTS: &[&str] = &[
+    "Streaming -14 LUFS / -1 dBTP",
+    "Apple/Atmos -16 LUFS / -1 dBTP",
+    "Broadcast EBU R128 -23 LUFS / -1 dBTP",
+    "Club/Master -9 LUFS / -0.3 dBTP",
+];
+pub(crate) const LOUDNESS_HISTORY_SCALE_OPTS: &[&str] = &[
+    "30s · Absolute LUFS",
+    "15s · Absolute LUFS",
+    "60s · Absolute LUFS",
+    "120s · Absolute LUFS",
+    "30s · Relative LU",
+    "15s · Relative LU",
+    "60s · Relative LU",
+    "120s · Relative LU",
+];
+pub(crate) const LOUDNESS_PALETTE_OPTS: &[&str] = &[
+    "Mastering Emerald / Amber / Ruby",
+    "Broadcast Ice / Cyan",
+    "Amber Phosphor",
+    "Monochrome Studio",
+];
+pub(crate) const LOUDNESS_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "target_standard",
+        label: "Target Standard",
+        kind: PresetParamKind::ChoiceEnum {
+            options: LOUDNESS_STANDARD_OPTS,
+            default_index: 0,
+        },
+    },
+    PresetParamDescriptor {
+        id: "history_scale_mode",
+        label: "History / Scale",
+        kind: PresetParamKind::ChoiceEnum {
+            options: LOUDNESS_HISTORY_SCALE_OPTS,
+            default_index: 0,
+        },
+    },
+    PresetParamDescriptor {
+        id: "loudness_palette",
+        label: "Palette",
+        kind: PresetParamKind::ChoiceEnum {
+            options: LOUDNESS_PALETTE_OPTS,
+            default_index: 0,
+        },
+    },
+];

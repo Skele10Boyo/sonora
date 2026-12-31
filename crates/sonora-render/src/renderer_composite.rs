@@ -30,7 +30,9 @@ pub(crate) struct FrameCompositeArgs<'a> {
 fn is_direct_hdr_display(kind: HardwareDisplayKind) -> bool {
     matches!(
         kind,
-        HardwareDisplayKind::MasteringMsVectorscope | HardwareDisplayKind::MasteringLogSpectrogram
+        HardwareDisplayKind::MasteringMsVectorscope
+            | HardwareDisplayKind::MasteringLogSpectrogram
+            | HardwareDisplayKind::MasteringLoudnessRadar
     )
 }
 

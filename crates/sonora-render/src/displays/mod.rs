@@ -12,6 +12,10 @@ pub mod goniometer_view;
 #[cfg(test)]
 mod goniometer_tests;
 pub mod led_klark_dn60;
+pub mod loudness_compute;
+pub mod loudness_view;
+#[cfg(test)]
+mod loudness_tests;
 pub mod mastering_wave09;
 pub mod mastering_wave10;
 pub mod mastering_wave10_helpers;
@@ -69,6 +73,7 @@ pub use flagship_wave16::{
     Wave16FlagshipController, Wave16FlagshipProvider, Wave16FlagshipUniform,
 };
 pub use goniometer_compute::{GoniometerController, GoniometerPipelines, GoniometerProvider};
+pub use loudness_compute::{LoudnessController, LoudnessPipelines, LoudnessProvider};
 pub use mastering_wave09::{
     MasteringWave09Pipelines, MasteringWave09Runtime, MasteringWave09Uniform,
 };

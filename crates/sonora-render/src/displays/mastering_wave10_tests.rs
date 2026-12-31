@@ -52,7 +52,6 @@ fn wave10_shaders_compile_under_naga_and_scrub_non_finite_inputs() {
     bad_snap.cqt_84[5] = f32::INFINITY;
 
     for kind in [
-        HardwareDisplayKind::MasteringLoudnessRadar,
         HardwareDisplayKind::MasteringMultibandCorrelometer,
         HardwareDisplayKind::HarmonicEulerTonnetz,
     ] {

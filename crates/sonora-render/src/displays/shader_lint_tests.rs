@@ -24,7 +24,7 @@ const COHORT_A_SHADERS: [(&str, &str); 23] = [
     ("vfd_car_sony_cdx_m8800.wgsl", include_str!("../shaders/vfd_car_sony_cdx_m8800.wgsl")),
 ];
 
-const COHORT_B_SHADERS: [(&str, &str); 21] = [
+const COHORT_B_SHADERS: [(&str, &str); 20] = [
     ("oled_car_sony_xav9500es.wgsl", include_str!("../shaders/oled_car_sony_xav9500es.wgsl")),
     ("vfd_car_sony_xe8mk2.wgsl", include_str!("../shaders/vfd_car_sony_xe8mk2.wgsl")),
     ("vfd_car_sony_xplod_m630.wgsl", include_str!("../shaders/vfd_car_sony_xplod_m630.wgsl")),
@@ -43,7 +43,6 @@ const COHORT_B_SHADERS: [(&str, &str); 21] = [
     ("sdr_panadapter_waterfall.wgsl", include_str!("../shaders/sdr_panadapter_waterfall.wgsl")),
     ("optic_harmonic_spiral.wgsl", include_str!("../shaders/optic_harmonic_spiral.wgsl")),
     ("mastering_tonal_balance.wgsl", include_str!("../shaders/mastering_tonal_balance.wgsl")),
-    ("mastering_loudness_radar.wgsl", include_str!("../shaders/mastering_loudness_radar.wgsl")),
     ("mastering_multiband_correlometer.wgsl", include_str!("../shaders/mastering_multiband_correlometer.wgsl")),
     ("harmonic_euler_tonnetz.wgsl", include_str!("../shaders/harmonic_euler_tonnetz.wgsl")),
 ];
@@ -201,4 +200,14 @@ fn pass_e1_goniometer_wgsl_has_zero_reserved_word_bindings() {
 #[test]
 fn pass_e2_spectrogram_wgsl_has_zero_reserved_word_bindings() {
     assert_no_reserved_word_bindings(&PASS_E2_SPECTROGRAM_SHADERS);
+}
+
+const PASS_E3_LOUDNESS_SHADERS: [(&str, &str); 2] = [
+    ("loudness_compute.wgsl", include_str!("../shaders/loudness_compute.wgsl")),
+    ("loudness_view.wgsl", include_str!("../shaders/loudness_view.wgsl")),
+];
+
+#[test]
+fn pass_e3_loudness_wgsl_has_zero_reserved_word_bindings() {
+    assert_no_reserved_word_bindings(&PASS_E3_LOUDNESS_SHADERS);
 }

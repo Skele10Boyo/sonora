@@ -7,19 +7,14 @@ use sonora_core::{
 use crate::audio_gpu::AudioGroup0Resources;
 use crate::displays::mastering_wave10_helpers::{
     bgl_storage, bgl_tex_out, bgl_uniform, build_compute_pipe, chord_suffix, create_zero_storage,
-    k_weight_gain, make_bgl, note_name, pack_ascii8,
+    make_bgl, note_name, pack_ascii8,
 };
 use crate::displays::DiegeticBounceLight;
 
-pub const W10_RADAR_W: u32 = 1280;
-pub const W10_RADAR_H: u32 = 512;
 pub const W10_CORR_W: u32 = 1280;
 pub const W10_CORR_H: u32 = 512;
 pub const W10_TONN_W: u32 = 1280;
 pub const W10_TONN_H: u32 = 512;
-
-const RADAR_SECTORS: usize = 120;
-const RADAR_RTA_BANDS: usize = 32;
 
 const CORR_BANDS: usize = 8;
 const CORR_HIST_COLS: usize = 256;
@@ -41,10 +36,8 @@ pub struct MasteringWave10Uniform {
 }
 
 pub struct MasteringWave10Pipelines {
-    bgl_radar: wgpu::BindGroupLayout,
     bgl_corr: wgpu::BindGroupLayout,
     bgl_tonn: wgpu::BindGroupLayout,
-    pipe_radar: wgpu::ComputePipeline,
     pipe_corr: wgpu::ComputePipeline,
     pipe_tonn: wgpu::ComputePipeline,
 }
@@ -52,16 +45,9 @@ pub struct MasteringWave10Pipelines {
 impl MasteringWave10Pipelines {
     pub fn new(device: &wgpu::Device, audio_group0: &AudioGroup0Resources) -> Self {
         let entries = [bgl_tex_out(0), bgl_uniform(1), bgl_storage(2, true), bgl_storage(3, true)];
-        let bgl_radar = make_bgl(device, "sonora_w10_radar_bgl", &entries);
         let bgl_corr = make_bgl(device, "sonora_w10_corr_bgl", &entries);
         let bgl_tonn = make_bgl(device, "sonora_w10_tonn_bgl", &entries);
 
-        let sh_radar = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("w10_radar_wgsl"),
-            source: wgpu::ShaderSource::Wgsl(
-                include_str!("../shaders/mastering_loudness_radar.wgsl").into(),
-            ),
-        });
         let sh_corr = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("w10_corr_wgsl"),
             source: wgpu::ShaderSource::Wgsl(
@@ -76,10 +62,8 @@ impl MasteringWave10Pipelines {
         });
 
         Self {
-            pipe_radar: build_compute_pipe(device, audio_group0, &bgl_radar, &sh_radar, "main", "pipe_w10_radar"),
             pipe_corr: build_compute_pipe(device, audio_group0, &bgl_corr, &sh_corr, "main", "pipe_w10_corr"),
             pipe_tonn: build_compute_pipe(device, audio_group0, &bgl_tonn, &sh_tonn, "main", "pipe_w10_tonn"),
-            bgl_radar,
             bgl_corr,
             bgl_tonn,
         }
@@ -92,13 +76,6 @@ impl MasteringWave10Pipelines {
         kind: HardwareDisplayKind,
     ) -> MasteringWave10Runtime {
         let (w, h, bgl, buf_a_sz, buf_b_sz) = match kind {
-            HardwareDisplayKind::MasteringLoudnessRadar => (
-                W10_RADAR_W,
-                W10_RADAR_H,
-                &self.bgl_radar,
-                RADAR_SECTORS * 8,
-                RADAR_RTA_BANDS * 8,
-            ),
             HardwareDisplayKind::MasteringMultibandCorrelometer => (
                 W10_CORR_W,
                 W10_CORR_H,
@@ -172,11 +149,6 @@ impl MasteringWave10Pipelines {
             dbfb_active: false,
             surround_active: false,
             anim_time_sec: 0.0,
-            radar_seeded: false,
-            radar_head: 0,
-            radar_ring: [[0.0; 2]; RADAR_SECTORS],
-            radar_rta: [0.0; RADAR_RTA_BANDS],
-            radar_rta_peak: [0.0; RADAR_RTA_BANDS],
             corr_seeded: false,
             corr_head: 0,
             corr_trims: [0.5; CORR_BANDS],
@@ -211,7 +183,6 @@ impl MasteringWave10Pipelines {
         let (tex, view, new_bytes) =
             crate::displays::controller::create_display_target(device, "sonora_w10_native", w, h);
         let bgl = match rt.kind {
-            HardwareDisplayKind::MasteringLoudnessRadar => &self.bgl_radar,
             HardwareDisplayKind::MasteringMultibandCorrelometer => &self.bgl_corr,
             _ => &self.bgl_tonn,
         };
@@ -253,7 +224,6 @@ impl MasteringWave10Pipelines {
         pass.set_bind_group(0, &audio_group0.bind_group, &[]);
         pass.set_bind_group(1, &rt.bg_a, &[]);
         let pipe = match rt.kind {
-            HardwareDisplayKind::MasteringLoudnessRadar => &self.pipe_radar,
             HardwareDisplayKind::MasteringMultibandCorrelometer => &self.pipe_corr,
             _ => &self.pipe_tonn,
         };
@@ -278,11 +248,6 @@ pub struct MasteringWave10Runtime {
     dbfb_active: bool,
     surround_active: bool,
     anim_time_sec: f32,
-    radar_seeded: bool,
-    radar_head: usize,
-    radar_ring: [[f32; 2]; RADAR_SECTORS],
-    radar_rta: [f32; RADAR_RTA_BANDS],
-    radar_rta_peak: [f32; RADAR_RTA_BANDS],
     corr_seeded: bool,
     corr_head: usize,
     corr_trims: [f32; CORR_BANDS],
@@ -328,7 +293,6 @@ impl MasteringWave10Runtime {
 
     pub fn diegetic_bounce(&self) -> DiegeticBounceLight {
         let color = match self.kind {
-            HardwareDisplayKind::MasteringLoudnessRadar => [0.20, 0.88, 0.98],
             HardwareDisplayKind::MasteringMultibandCorrelometer => [0.22, 0.90, 0.84],
             _ => [0.30, 0.72, 1.00],
         };
@@ -348,11 +312,6 @@ impl MasteringWave10Runtime {
     }
 
     pub fn clear_persistence(&mut self, queue: &wgpu::Queue) {
-        self.radar_seeded = false;
-        self.radar_head = 0;
-        self.radar_ring = [[0.0; 2]; RADAR_SECTORS];
-        self.radar_rta = [0.0; RADAR_RTA_BANDS];
-        self.radar_rta_peak = [0.0; RADAR_RTA_BANDS];
         self.corr_seeded = false;
         self.corr_head = 0;
         self.corr_amp = [0.0; CORR_BANDS];
@@ -363,7 +322,6 @@ impl MasteringWave10Runtime {
         self.cqt_smooth = [0.0; CQT_BINS];
         self.cqt_peak = [0.0; CQT_BINS];
         let (a_sz, b_sz) = match self.kind {
-            HardwareDisplayKind::MasteringLoudnessRadar => (RADAR_SECTORS * 8, RADAR_RTA_BANDS * 8),
             HardwareDisplayKind::MasteringMultibandCorrelometer => (CORR_BANDS * 16, CORR_HIST_COLS * CORR_BANDS * 4),
             _ => (12 * 8, CQT_BINS * 8),
         };
@@ -399,11 +357,6 @@ impl MasteringWave10Runtime {
         }
         if self.silence_sec > 0.10 {
             let damp = (-dt / 0.040).exp();
-            for slot in &mut self.radar_ring {
-                crate::displays::controller::damp_slice_f32(slot, damp);
-            }
-            crate::displays::controller::damp_slice_f32(&mut self.radar_rta, damp);
-            crate::displays::controller::damp_slice_f32(&mut self.radar_rta_peak, damp);
             crate::displays::controller::damp_slice_f32(&mut self.corr_amp, damp);
             crate::displays::controller::damp_slice_f32(&mut self.corr_peak, damp);
             crate::displays::controller::damp_slice_f32(&mut self.corr_hist, damp);
@@ -429,51 +382,6 @@ impl MasteringWave10Runtime {
         self.bounce_energy = (self.bounce_energy + (e_target - self.bounce_energy) * 0.28).clamp(0.0, 1.0);
 
         match self.kind {
-            HardwareDisplayKind::MasteringLoudnessRadar => {
-                let silent_rest = self.silence_sec > 0.45;
-                let mom = if silent_rest { -70.0 } else { fin0(snap.momentary_lufs).clamp(-70.0, 9.0) };
-                let st = if silent_rest { -70.0 } else { fin0(snap.short_term_lufs).clamp(-70.0, 9.0) };
-                let int_l = if silent_rest { -70.0 } else { fin0(snap.integrated_lufs).clamp(-70.0, 9.0) };
-                let lra = if silent_rest { 0.0 } else { fin0(snap.lra_lu).clamp(0.0, 30.0) };
-                let tp = if silent_rest { -70.0 } else { fin0(snap.true_peak_dbfs).clamp(-70.0, 6.0) };
-                let st_n = ((st + 42.0) / 45.0).clamp(0.0, 0.98);
-                let mom_n = ((mom + 42.0) / 45.0).clamp(0.0, 0.98);
-                self.radar_head = (self.radar_head + 1) % RADAR_SECTORS;
-                if self.silence_sec > 0.10 {
-                    self.radar_ring[self.radar_head] = [0.0, 0.0];
-                } else {
-                    self.radar_ring[self.radar_head] = [st_n, mom_n];
-                    if has_signal { self.radar_seeded = true; }
-                }
-                queue.write_buffer(&self.buf_a, 0, bytemuck::cast_slice(&self.radar_ring));
-
-                let mut rta_packed = [[0.0_f32; 2]; RADAR_RTA_BANDS];
-                for b in 0..RADAR_RTA_BANDS {
-                    let freq = 20.0 * (1000.0_f32).powf((b as f32 + 0.5) / RADAR_RTA_BANDS as f32);
-                    let i0 = (b * 64) / RADAR_RTA_BANDS;
-                    let lv = (fin0(snap.bands_64_mid[i0.min(63)]) * k_weight_gain(freq) * tilt_gain(b as f32 / (RADAR_RTA_BANDS - 1) as f32)).clamp(0.0, 0.98);
-                    self.radar_rta[b] = self.radar_rta[b] * 0.45 + lv * 0.55;
-                    if self.radar_rta[b] >= self.radar_rta_peak[b] {
-                        self.radar_rta_peak[b] = self.radar_rta[b];
-                    } else {
-                        self.radar_rta_peak[b] = (self.radar_rta_peak[b] - 0.30 * dt).max(self.radar_rta[b]);
-                    }
-                    rta_packed[b] = [self.radar_rta[b], self.radar_rta_peak[b]];
-                }
-                queue.write_buffer(&self.buf_b, 0, bytemuck::cast_slice(&rta_packed));
-
-                MasteringWave10Uniform {
-                    params_a: [self.radar_head as f32, 45.0, if self.dbfb_active { 1.0 } else { 0.0 }, if self.dsp_bypass { 1.0 } else { 0.0 }],
-                    params_b: [fin0(self.anim_time_sec), int_l, st, lra],
-                    aux_a: [tp, mom, 0.75 + self.master_volume_norm * 0.75, if self.surround_active { 1.0 } else { 0.0 }],
-                    aux_b: [0.0; 4],
-                    label_a: pack_ascii8(&format!("{:+5.1}LU", sanitize_signed_zero_eps(int_l, 0.05))),
-                    label_b: pack_ascii8(&format!("{:+5.1}LU", sanitize_signed_zero_eps(st, 0.05))),
-                    label_c: pack_ascii8(&format!("{:5.1}LU", sanitize_signed_zero_eps(lra, 0.05))),
-                    label_d: pack_ascii8(&format!("{:+5.1}dB", sanitize_signed_zero_eps(tp, 0.05))),
-                    tuning: [self.tuning[0], self.tuning[1], self.tuning[2], 0.0],
-                }
-            }
             HardwareDisplayKind::MasteringMultibandCorrelometer => {
                 const RANGES: [(usize, usize); CORR_BANDS] = [
                     (0, 9), (10, 18), (19, 27), (28, 36), (37, 45), (46, 52), (53, 58), (59, 63),

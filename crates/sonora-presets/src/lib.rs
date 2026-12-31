@@ -327,6 +327,8 @@ pub fn default_companion_preset_id(left_id: &str) -> &'static str {
         "car-alpine-cda9887" => "car-pioneer-p99rs",
         "car-kenwood-kdc" => "car-alpine-cda9887",
         "vectorscope" => "spectrogram",
+        "spectrogram" => "loudness-radar",
+        "loudness-radar" => "spectrogram",
         _ => "hw-ta-n77",
     }
 }
@@ -705,6 +707,8 @@ mod tests {
             "car-alpine-cda9887"
         );
         assert_eq!(default_companion_preset_id("vectorscope"), "spectrogram");
+        assert_eq!(default_companion_preset_id("spectrogram"), "loudness-radar");
+        assert_eq!(default_companion_preset_id("loudness-radar"), "spectrogram");
         assert_eq!(default_companion_preset_id("glacier"), "hw-ta-n77");
         for p in PRESET_CATALOG {
             let comp = default_companion_preset_id(p.id);

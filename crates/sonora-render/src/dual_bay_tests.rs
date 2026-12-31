@@ -312,3 +312,89 @@ fn dual_bay_vectorscope_and_spectrogram_5k_zero_vram_leak() {
     );
     assert_eq!(renderer.vram.total_bytes(), single_vram);
 }
+
+#[test]
+fn dual_bay_spectrogram_and_loudness_5k_zero_vram_leak() {
+    assert_eq!(
+        sonora_presets::default_companion_preset_id("spectrogram"),
+        "loudness-radar"
+    );
+    assert_eq!(
+        sonora_presets::default_companion_preset_id("loudness-radar"),
+        "spectrogram"
+    );
+    let mut renderer =
+        SonoraRenderer::new_headless(wgpu::TextureFormat::Rgba8UnormSrgb, None)
+            .expect("headless renderer");
+    let spec_p = find_preset_by_id("spectrogram").expect("spectrogram");
+    let vec_p = find_preset_by_id("vectorscope").expect("vectorscope");
+    let loud_p = find_preset_by_id("loudness-radar").expect("loudness-radar");
+    let cam = TripodOrbitCamera::new(loud_p.tripod, loud_p.bounds);
+    let snap = AudioFrameSnapshot::default();
+    let tex = renderer.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("dual_bay_loud_test_out"),
+        size: wgpu::Extent3d { width: 5120, height: 1440, depth_or_array_layers: 1 },
+        mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[], texture_binding_view_dimension: None,
+    });
+    let out_view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+    // Single-bay loudness-radar 5K check (dc=1, tris=2, <= 64 MB)
+    renderer.presentation_mode = PresentationMode::BareSpectrum;
+    renderer.load_preset(loud_p).expect("load loudness-radar");
+    let tel_loud = renderer.render_to_view(&out_view, 5120, 1440, &cam, &snap, |_, _, _, _, _, _| {});
+    assert!(renderer.active_scene.is_none());
+    assert_eq!(tel_loud.draw_calls, 1);
+    assert_eq!(tel_loud.triangles, 2);
+    assert!(
+        renderer.vram.active_preset_bytes <= MAX_PRESET_VRAM_BYTES,
+        "loudness-radar 5K active_preset_bytes {} > {}",
+        renderer.vram.active_preset_bytes,
+        MAX_PRESET_VRAM_BYTES
+    );
+
+    // Single-bay spectrogram baseline
+    renderer.load_preset(spec_p).expect("load spectrogram");
+    let tel_single = renderer.render_to_view(&out_view, 5120, 1440, &cam, &snap, |_, _, _, _, _, _| {});
+    let single_vram = tel_single.resident_vram_bytes;
+    assert!(single_vram <= MAX_RESIDENT_VRAM_BYTES);
+
+    // Dual-Bay spectrogram | loudness-radar
+    renderer.set_dual_bay_enabled(true);
+    renderer.set_right_presentation_mode(PresentationMode::BareSpectrum);
+    renderer.load_right_preset(loud_p).expect("load loudness-radar right");
+    let tel_dual_sl = renderer.render_to_view(&out_view, 5120, 1440, &cam, &snap, |_, _, _, _, _, _| {});
+    assert!(
+        tel_dual_sl.resident_vram_bytes <= MAX_RESIDENT_VRAM_BYTES,
+        "Dual-Bay spectrogram|loudness-radar 5K VRAM {} exceeded budget {}",
+        tel_dual_sl.resident_vram_bytes,
+        MAX_RESIDENT_VRAM_BYTES
+    );
+    assert_eq!(tel_dual_sl.draw_calls, 3);
+    assert_eq!(tel_dual_sl.triangles, 6);
+
+    // Dual-Bay vectorscope | loudness-radar
+    renderer.load_preset(vec_p).expect("load vectorscope left");
+    let tel_dual_vl = renderer.render_to_view(&out_view, 5120, 1440, &cam, &snap, |_, _, _, _, _, _| {});
+    assert!(
+        tel_dual_vl.resident_vram_bytes <= MAX_RESIDENT_VRAM_BYTES,
+        "Dual-Bay vectorscope|loudness-radar 5K VRAM {} exceeded budget {}",
+        tel_dual_vl.resident_vram_bytes,
+        MAX_RESIDENT_VRAM_BYTES
+    );
+    assert_eq!(tel_dual_vl.draw_calls, 3);
+    assert_eq!(tel_dual_vl.triangles, 6);
+
+    // Restore spectrogram left, toggle Dual-Bay off, assert exact 0-byte delta
+    renderer.load_preset(spec_p).expect("restore spectrogram left");
+    renderer.set_dual_bay_enabled(false);
+    let tel_after = renderer.render_to_view(&out_view, 5120, 1440, &cam, &snap, |_, _, _, _, _, _| {});
+    assert_eq!(
+        tel_after.resident_vram_bytes, single_vram,
+        "Dual-Bay spectrogram|loudness-radar toggle-off leaked VRAM: before={single_vram}, after={}",
+        tel_after.resident_vram_bytes
+    );
+    assert_eq!(renderer.vram.total_bytes(), single_vram);
+}

@@ -82,8 +82,8 @@ pub(crate) const PRESET_TONAL_BALANCE: PresetMetadata = PresetMetadata {
 
 pub(crate) const PRESET_LOUDNESS_RADAR: PresetMetadata = PresetMetadata {
         id: "loudness-radar",
-        title: "TC Clarity-M BS.1770 Loudness Radar",
-        subtitle: "Tilted Broadcast Meter Pod · 120-Segment Polar Radar · 32-Band K-Weighted RTA",
+        title: "BS.1770-4 / EBU R128 Loudness Console",
+        subtitle: "5K Scrolling Loudness History · LRA & PLR · 4x Polyphase True-Peak dBTP & ISP Meter",
         realm: VisualRealm::LabMastering,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::MasteringLoudnessRadar,
@@ -101,7 +101,7 @@ pub(crate) const PRESET_LOUDNESS_RADAR: PresetMetadata = PresetMetadata {
             far: 20.0,
         },
         bounds: DECK_BOUNDS,
-        params: METER_PARAMS,
+        params: LOUDNESS_PARAMS,
     };
 
 pub(crate) const PRESET_SPECTROGRAM: PresetMetadata = PresetMetadata {

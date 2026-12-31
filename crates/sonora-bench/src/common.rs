@@ -175,6 +175,28 @@ pub fn max_snapshot_silence_residue(snap: &AudioFrameSnapshot) -> f32 {
     m = m.max(snap.spectral_crest_db.abs());
     m = m.max(snap.reassigned_peak_hz.abs());
     m = m.max(snap.reassigned_ms_width.abs());
+    let lu_floor = sonora_core::LOUDNESS_FLOOR_LUFS;
+    for lu in [snap.momentary_lufs, snap.short_term_lufs, snap.integrated_lufs] {
+        m = m.max((lu - lu_floor).max(0.0));
+    }
+    for tp in [
+        snap.true_peak_dbfs,
+        snap.true_peak_l_dbtp,
+        snap.true_peak_r_dbtp,
+        snap.true_peak_hold_l_dbtp,
+        snap.true_peak_hold_r_dbtp,
+        snap.sample_peak_dbfs,
+    ] {
+        m = m.max((tp - floor).max(0.0));
+    }
+    m = m.max(snap.lra_lu.abs());
+    m = m.max(snap.plr_lu.abs());
+    m = m.max(snap.isp_warn_flag.abs());
+    m = m.max(snap.isp_clip_flag.abs());
+    m = m.max(snap.isp_over_count as f32);
+    for &v in &snap.loudness_dist_64 {
+        m = m.max(v.abs());
+    }
     m
 }
 

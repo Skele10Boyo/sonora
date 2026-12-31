@@ -43,13 +43,6 @@ pub(crate) fn chord_suffix(q: ChordQuality) -> &'static str {
     }
 }
 
-/// ITU-R BS.1770-4 K-weighting approximation factor across log-spaced frequencies (20 Hz..20 kHz).
-pub(crate) fn k_weight_gain(freq_hz: f32) -> f32 {
-    let rlb = freq_hz * freq_hz / (freq_hz * freq_hz + 38.0 * 38.0);
-    let hi_shelf = 1.0 + 0.58 * ((freq_hz / 1681.0).powi(2) / (1.0 + (freq_hz / 1681.0).powi(2)));
-    (rlb * hi_shelf).clamp(0.18, 1.58)
-}
-
 pub(crate) fn make_bgl(
     device: &wgpu::Device,
     label: &str,

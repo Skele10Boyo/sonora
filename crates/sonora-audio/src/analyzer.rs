@@ -14,7 +14,8 @@ use crate::analyzer_helpers::{
     estimate_haas_itd_rad, estimate_tempo_bpm, map_log_bands, LogBandMap,
 };
 pub use crate::analyzer_meters::{cqt_bin_freq_hz, freq_to_cqt_bin};
-use crate::analyzer_meters::{AlignedCqtBank, Bs1770Meter};
+use crate::analyzer_meters::AlignedCqtBank;
+use crate::loudness_metrology::LoudnessMasteringMeter;
 use crate::multirate_iec61260::MultirateIec61260Bank;
 use crate::spectral_reassignment::SpectralReassignmentAnalyzer;
 use crate::stereo_metrology::StereoMasteringMeter;
@@ -103,8 +104,8 @@ pub struct AudioAnalyzer {
     phase_rr: [f64; PHASE_CORR_BANDS],
     phase_lr: [f64; PHASE_CORR_BANDS],
 
-    // BS.1770-4 K-weighted loudness & true-peak meter
-    r128: Bs1770Meter,
+    // BS.1770-4 K-weighted loudness, LRA, PLR & 4x polyphase true-peak meter
+    loudness_meter: Box<LoudnessMasteringMeter>,
 
     // Continuous digital-silence sample counter for true-zero decay after 80 ms
     silent_samples: u64,
@@ -202,7 +203,7 @@ impl AudioAnalyzer {
             phase_ll: [0.0; PHASE_CORR_BANDS],
             phase_rr: [0.0; PHASE_CORR_BANDS],
             phase_lr: [0.0; PHASE_CORR_BANDS],
-            r128: Bs1770Meter::new(sr),
+            loudness_meter: Box::new(LoudnessMasteringMeter::new(sr_u32)),
             silent_samples: 0,
             iec31: Box::new(MultirateIec61260Bank::new(sr_u32)),
             stereo_meter: Box::new(StereoMasteringMeter::new(sr_u32)),
@@ -249,10 +250,11 @@ impl AudioAnalyzer {
         self.iec31.ensure_sample_rate(sr_u32);
         self.stereo_meter.ensure_sample_rate(sr_u32);
         self.spectral_reassignment.ensure_sample_rate(sr_u32);
+        self.loudness_meter.ensure_sample_rate(sr_u32);
     }
 
     /// Immediately zeroes the latest 1024-sample stereo capture window, SVF crossover states,
-    /// and reassigned peak-hold state when the 35 ms WASAPI idle stall watchdog triggers.
+    /// loudness/true-peak metrology, and reassigned peak-hold state on 35 ms stall watchdog.
     pub fn notify_watchdog_stall(&mut self) {
         let start_1024 = self.hist_pos.wrapping_sub(STEREO_PCM_1024) & HIST_MASK;
         for i in 0..STEREO_PCM_1024 {
@@ -262,6 +264,7 @@ impl AudioAnalyzer {
         }
         self.stereo_meter.reset_immediate_zero();
         self.spectral_reassignment.reset_immediate_zero();
+        self.loudness_meter.reset_immediate_zero();
         self.silent_samples = self.silent_samples.max(4096);
     }
 
@@ -288,7 +291,7 @@ impl AudioAnalyzer {
             self.cqt.step_sample(xl as f64, xr as f64);
             self.iec31.step_sample(xl as f64, xr as f64);
             self.stereo_meter.step_sample(xl as f64, xr as f64);
-            self.r128.step_sample(xl as f64, xr as f64);
+            self.loudness_meter.step_sample(xl as f64, xr as f64);
 
             self.samples_since_hop += 1;
             if self.samples_since_hop >= ANALYSIS_HOP {
@@ -508,7 +511,7 @@ impl AudioAnalyzer {
             self.cqt.scale_and_flush(damp);
             self.iec31.apply_silence_damp(damp);
             self.stereo_meter.apply_silence_damp(damp);
-            self.r128.apply_silence_damp(damp);
+            self.loudness_meter.apply_silence_damp(damp);
             for v in &mut self.cqt_h_ema {
                 *v *= damp as f32;
                 if *v < 1.0e-7 { *v = 0.0; }
@@ -600,8 +603,8 @@ impl AudioAnalyzer {
             self.macro_envelope += mc * (h_energy as f64 - self.macro_envelope);
         }
 
-        // 9. Update BS.1770-4 scalars & multi-resolution reassigned spectrogram
-        self.r128.update_frame_scalars();
+        // 9. Update BS.1770-4 loudness/true-peak metrology & multi-resolution reassigned spectrogram
+        let lm = self.loudness_meter.commit_hop(self.silent_samples, ANALYSIS_HOP);
         let rs = self.spectral_reassignment.compute_hop(
             &self.hist_l,
             &self.hist_r,
@@ -682,16 +685,11 @@ impl AudioAnalyzer {
         snap.harmonic_energy = h_energy;
         snap.percussive_energy = p_energy;
         snap.spectral_centroid_hz = self.spectral_centroid_hz;
-        snap.crest_factor_db = self.r128.crest_factor_db;
         snap.haas_azimuth_rad = self.haas_azimuth_rad as f32;
         snap.azimuth_16 = azimuth_16;
         snap.side_ratio_16 = side_ratio_16;
         snap.phase_corr_8 = phase_corr_8;
-        snap.momentary_lufs = self.r128.momentary_lufs;
-        snap.short_term_lufs = self.r128.short_term_lufs;
-        snap.integrated_lufs = self.r128.integrated_lufs;
-        snap.lra_lu = self.r128.lra_lu;
-        snap.true_peak_dbfs = self.r128.true_peak_dbfs;
+        lm.write_to_snapshot(snap);
         snap.iso31_l = self.iec31.iso31_l;
         snap.iso31_r = self.iec31.iso31_r;
         snap.iso31_mid = self.iec31.iso31_mid;

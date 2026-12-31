@@ -2,6 +2,7 @@ pub mod camera;
 pub mod dvr;
 pub mod ghost_ref;
 pub mod math;
+pub mod now_playing;
 pub mod preset;
 pub mod preset_modes;
 pub mod snapshot;
@@ -35,8 +36,9 @@ pub use snapshot::{
     format_artist_title_hardware, freq_to_reassigned_bin_f32, reassigned_bin_freq_hz,
     sanitize_hardware_track_label, AudioFrameSnapshot, ChordQuality, NowPlayingSlot,
     AZIMUTH_BANDS, AZIMUTH_HIST_BINS, CHROMA_BINS, CQT_BINS, ISO_31_BANDS, ISO_31_CENTERS_HZ,
-    NOW_PLAYING_CAP, PCM_RING_FRAMES, PHASE_CORR_4_BANDS, PHASE_CORR_BANDS, REASSIGNED_F_MAX_HZ,
-    REASSIGNED_F_MIN_HZ, REASSIGNED_SPEC_BINS, SILENCE_FLOOR_DB, STEREO_PCM_1024,
+    LOUDNESS_DIST_BINS, LOUDNESS_FLOOR_LUFS, NOW_PLAYING_CAP, PCM_RING_FRAMES,
+    PHASE_CORR_4_BANDS, PHASE_CORR_BANDS, REASSIGNED_F_MAX_HZ, REASSIGNED_F_MIN_HZ,
+    REASSIGNED_SPEC_BINS, SILENCE_FLOOR_DB, STEREO_PCM_1024,
 };
 pub use state::{
     default_parametric_eq_5, BiquadFilterType, DspChainState, EqChannel, GlobalCommand,

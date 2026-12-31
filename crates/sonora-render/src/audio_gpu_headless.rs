@@ -192,6 +192,38 @@ fn main() {{
         self.run_group0_readback(&wgsl)
     }
 
+    /// Verifies Row 8 BS.1770-4 loudness, 4x true-peak (`dBTP`), PLR, ISP, and 64-bin distribution
+    /// sampling helpers on the GPU.
+    /// Returns `[M_lufs, I_lufs, lra_lu, tp_l_dbtp, hold_r_dbtp, plr_lu, isp_over_count, dist_12]`.
+    pub fn verify_group0_loudness_metrology_sampling(
+        &mut self,
+        snap: &AudioFrameSnapshot,
+    ) -> Result<[f32; 8], String> {
+        self.upload_snapshot(snap);
+        let wgsl = format!(
+            r#"{GROUP0_WGSL_HEADER}
+@group(1) @binding(0) var<storage, read_write> out_vals: array<f32, 8>;
+
+@compute @workgroup_size(1)
+fn main() {{
+    let lufs = sonora_loudness_lufs_lra();
+    let tp_lr = sonora_true_peak_lr_hold();
+    let plr_isp = sonora_loudness_plr_isp();
+    let clip = sonora_loudness_clip_meta();
+    out_vals[0] = lufs.x;
+    out_vals[1] = lufs.z;
+    out_vals[2] = lufs.w;
+    out_vals[3] = tp_lr.x;
+    out_vals[4] = tp_lr.w;
+    out_vals[5] = plr_isp.z;
+    out_vals[6] = clip.y;
+    out_vals[7] = sonora_loudness_dist64(12);
+}}
+"#
+        );
+        self.run_group0_readback(&wgsl)
+    }
+
     fn run_group0_readback(&self, wgsl: &str) -> Result<[f32; 8], String> {
         let shader = self
             .device

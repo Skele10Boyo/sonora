@@ -1,6 +1,7 @@
-use std::sync::atomic::{fence, AtomicU64, Ordering};
-
 use crate::math::fin0;
+pub use crate::now_playing::{
+    format_artist_title_hardware, sanitize_hardware_track_label, NowPlayingSlot, NOW_PLAYING_CAP,
+};
 
 pub const CQT_BINS: usize = 84;
 pub const CHROMA_BINS: usize = 12;
@@ -11,8 +12,9 @@ pub const STEREO_PCM_1024: usize = 1024;
 pub const PHASE_CORR_4_BANDS: usize = 4;
 pub const AZIMUTH_HIST_BINS: usize = 64;
 pub const ISO_31_BANDS: usize = 31;
-pub const NOW_PLAYING_CAP: usize = 64;
 pub const SILENCE_FLOOR_DB: f32 = -120.0;
+pub const LOUDNESS_FLOOR_LUFS: f32 = -70.0;
+pub const LOUDNESS_DIST_BINS: usize = 64;
 pub const REASSIGNED_SPEC_BINS: usize = 512;
 pub const REASSIGNED_F_MIN_HZ: f32 = 20.0;
 pub const REASSIGNED_F_MAX_HZ: f32 = 20_000.0;
@@ -146,12 +148,22 @@ pub struct AudioFrameSnapshot {
     pub side_ratio_16: [f32; AZIMUTH_BANDS],
     pub phase_corr_8: [f32; PHASE_CORR_BANDS],
 
-    // ITU-R BS.1770-4 K-weighted Loudness & True Peak
+    // ITU-R BS.1770-4 / EBU R128 K-weighted Loudness, LRA, PLR & 4x True Peak (dBTP)
     pub momentary_lufs: f32,
     pub short_term_lufs: f32,
     pub integrated_lufs: f32,
     pub lra_lu: f32,
     pub true_peak_dbfs: f32,
+    pub true_peak_l_dbtp: f32,
+    pub true_peak_r_dbtp: f32,
+    pub true_peak_hold_l_dbtp: f32,
+    pub true_peak_hold_r_dbtp: f32,
+    pub sample_peak_dbfs: f32,
+    pub plr_lu: f32,
+    pub isp_warn_flag: f32,
+    pub isp_clip_flag: f32,
+    pub isp_over_count: u32,
+    pub loudness_dist_64: [f32; LOUDNESS_DIST_BINS],
 
     // Multi-resolution frequency-reassigned 512-bin log spectrogram (20 Hz .. 20 kHz)
     pub spec_reassigned_dbfs: [f32; REASSIGNED_SPEC_BINS],
@@ -251,6 +263,16 @@ impl Default for AudioFrameSnapshot {
             integrated_lufs: SILENCE_FLOOR_DB,
             lra_lu: 0.0,
             true_peak_dbfs: SILENCE_FLOOR_DB,
+            true_peak_l_dbtp: SILENCE_FLOOR_DB,
+            true_peak_r_dbtp: SILENCE_FLOOR_DB,
+            true_peak_hold_l_dbtp: SILENCE_FLOOR_DB,
+            true_peak_hold_r_dbtp: SILENCE_FLOOR_DB,
+            sample_peak_dbfs: SILENCE_FLOOR_DB,
+            plr_lu: 0.0,
+            isp_warn_flag: 0.0,
+            isp_clip_flag: 0.0,
+            isp_over_count: 0,
+            loudness_dist_64: [0.0; LOUDNESS_DIST_BINS],
 
             spec_reassigned_dbfs: [SILENCE_FLOOR_DB; REASSIGNED_SPEC_BINS],
             spec_raw_dbfs: [SILENCE_FLOOR_DB; REASSIGNED_SPEC_BINS],
@@ -268,6 +290,15 @@ impl Default for AudioFrameSnapshot {
 fn sanitize_slice(slice: &mut [f32], min: f32, max: f32) {
     for v in slice.iter_mut() {
         *v = fin0(*v).clamp(min, max);
+    }
+}
+
+#[inline]
+fn sanitize_db(v: f32) -> f32 {
+    if v.is_finite() {
+        v.clamp(SILENCE_FLOOR_DB, 36.0)
+    } else {
+        SILENCE_FLOOR_DB
     }
 }
 
@@ -384,27 +415,20 @@ impl AudioFrameSnapshot {
         sanitize_slice(&mut self.side_ratio_16, 0.0, 1.0);
         sanitize_slice(&mut self.phase_corr_8, -1.0, 1.0);
 
-        self.momentary_lufs = if self.momentary_lufs.is_finite() {
-            self.momentary_lufs.clamp(SILENCE_FLOOR_DB, 36.0)
-        } else {
-            SILENCE_FLOOR_DB
-        };
-        self.short_term_lufs = if self.short_term_lufs.is_finite() {
-            self.short_term_lufs.clamp(SILENCE_FLOOR_DB, 36.0)
-        } else {
-            SILENCE_FLOOR_DB
-        };
-        self.integrated_lufs = if self.integrated_lufs.is_finite() {
-            self.integrated_lufs.clamp(SILENCE_FLOOR_DB, 36.0)
-        } else {
-            SILENCE_FLOOR_DB
-        };
+        self.momentary_lufs = sanitize_db(self.momentary_lufs);
+        self.short_term_lufs = sanitize_db(self.short_term_lufs);
+        self.integrated_lufs = sanitize_db(self.integrated_lufs);
         self.lra_lu = fin0(self.lra_lu).clamp(0.0, 60.0);
-        self.true_peak_dbfs = if self.true_peak_dbfs.is_finite() {
-            self.true_peak_dbfs.clamp(SILENCE_FLOOR_DB, 36.0)
-        } else {
-            SILENCE_FLOOR_DB
-        };
+        self.true_peak_dbfs = sanitize_db(self.true_peak_dbfs);
+        self.true_peak_l_dbtp = sanitize_db(self.true_peak_l_dbtp);
+        self.true_peak_r_dbtp = sanitize_db(self.true_peak_r_dbtp);
+        self.true_peak_hold_l_dbtp = sanitize_db(self.true_peak_hold_l_dbtp);
+        self.true_peak_hold_r_dbtp = sanitize_db(self.true_peak_hold_r_dbtp);
+        self.sample_peak_dbfs = sanitize_db(self.sample_peak_dbfs);
+        self.plr_lu = fin0(self.plr_lu).clamp(0.0, 60.0);
+        self.isp_warn_flag = fin0(self.isp_warn_flag).clamp(0.0, 1.0);
+        self.isp_clip_flag = fin0(self.isp_clip_flag).clamp(0.0, 1.0);
+        sanitize_slice(&mut self.loudness_dist_64, 0.0, 1.0);
 
         for slice in [
             &mut self.spec_reassigned_dbfs,
@@ -457,6 +481,7 @@ impl AudioFrameSnapshot {
             &self.phase_corr_8,
             &self.phase_corr_4,
             &self.azimuth_64,
+            &self.loudness_dist_64,
             &self.spec_reassigned_dbfs,
             &self.spec_raw_dbfs,
             &self.spec_ms_balance,
@@ -503,202 +528,19 @@ impl AudioFrameSnapshot {
             self.integrated_lufs,
             self.lra_lu,
             self.true_peak_dbfs,
+            self.true_peak_l_dbtp,
+            self.true_peak_r_dbtp,
+            self.true_peak_hold_l_dbtp,
+            self.true_peak_hold_r_dbtp,
+            self.sample_peak_dbfs,
+            self.plr_lu,
+            self.isp_warn_flag,
+            self.isp_clip_flag,
             self.reassigned_centroid_hz,
             self.spectral_crest_db,
             self.reassigned_peak_hz,
             self.reassigned_ms_width,
         ];
         scalars.iter().all(|v| v.is_finite())
-    }
-}
-
-fn fold_char_to_hw_ascii(ch: char) -> Option<u8> {
-    match ch {
-        'a'..='z' => Some((ch as u8).to_ascii_uppercase()),
-        ' ' | '\t' | '\n' | '\r' => Some(b' '),
-        '!' | '"' | '#' | '$' | '%' | '&' | '\'' | '(' | ')' | '*' | '+' | ',' | '-' | '.'
-        | '/' | '0'..='9' | ':' | ';' | '<' | '=' | '>' | '?' | '@' | 'A'..='Z' | '[' | '\\'
-        | ']' | '^' | '_' => Some(ch as u8),
-        'À'..='Å' | 'à'..='å' => Some(b'A'),
-        'Ç' | 'ç' => Some(b'C'),
-        'È'..='Ë' | 'è'..='ë' => Some(b'E'),
-        'Ì'..='Ï' | 'ì'..='ï' => Some(b'I'),
-        'Ñ' | 'ñ' => Some(b'N'),
-        'Ò'..='Ö' | 'Ø' | 'ò'..='ö' | 'ø' => Some(b'O'),
-        'Ù'..='Ü' | 'ù'..='ü' => Some(b'U'),
-        'Ý' | 'ý' | 'ÿ' => Some(b'Y'),
-        '–' | '—' | '−' | '·' | '•' => Some(b'-'),
-        '’' | '‘' => Some(b'\''),
-        '“' | '”' => Some(b'"'),
-        _ => None,
-    }
-}
-
-struct HwLabelWriter {
-    buf: [u8; NOW_PLAYING_CAP],
-    len: usize,
-    pending_space: bool,
-}
-
-impl Default for HwLabelWriter {
-    fn default() -> Self {
-        Self {
-            buf: [0; NOW_PLAYING_CAP],
-            len: 0,
-            pending_space: false,
-        }
-    }
-}
-
-impl HwLabelWriter {
-    fn push_str(&mut self, s: &str) {
-        for ch in s.chars() {
-            if self.len >= NOW_PLAYING_CAP {
-                break;
-            }
-            let Some(b) = fold_char_to_hw_ascii(ch) else {
-                continue;
-            };
-            if b == b' ' {
-                if self.len > 0 {
-                    self.pending_space = true;
-                }
-                continue;
-            }
-            if self.pending_space {
-                if self.len + 1 >= NOW_PLAYING_CAP {
-                    break;
-                }
-                self.buf[self.len] = b' ';
-                self.len += 1;
-                self.pending_space = false;
-            }
-            self.buf[self.len] = b;
-            self.len += 1;
-        }
-    }
-
-    fn finish(mut self) -> ([u8; NOW_PLAYING_CAP], u8) {
-        while self.len > 0 && matches!(self.buf[self.len - 1], b' ' | b'-') {
-            self.len -= 1;
-        }
-        let mut start = 0usize;
-        while start < self.len && matches!(self.buf[start], b' ' | b'-') {
-            start += 1;
-        }
-        if start > 0 {
-            let n = self.len - start;
-            self.buf.copy_within(start..self.len, 0);
-            self.len = n;
-        }
-        self.buf[self.len..].fill(0);
-        (self.buf, self.len as u8)
-    }
-}
-
-/// Sanitizes an arbitrary track label to uppercase hardware-safe printable ASCII (<= 64 bytes)
-/// with zero heap allocations.
-pub fn sanitize_hardware_track_label(raw: &str) -> ([u8; NOW_PLAYING_CAP], u8) {
-    let mut w = HwLabelWriter::default();
-    w.push_str(raw);
-    w.finish()
-}
-
-/// Formats `"ARTIST - TITLE"` (or whichever field is non-empty) directly into a fixed 64-byte
-/// uppercase hardware-safe ASCII buffer with zero heap allocations.
-pub fn format_artist_title_hardware(artist: &str, title: &str) -> ([u8; NOW_PLAYING_CAP], u8) {
-    let a = artist.trim();
-    let t = title.trim();
-    if a.is_empty() && t.is_empty() {
-        return ([0; NOW_PLAYING_CAP], 0);
-    }
-    let mut w = HwLabelWriter::default();
-    if !a.is_empty() && !t.is_empty() {
-        w.push_str(a);
-        w.push_str(" - ");
-        w.push_str(t);
-    } else if !a.is_empty() {
-        w.push_str(a);
-    } else {
-        w.push_str(t);
-    }
-    w.finish()
-}
-
-/// Wait-free, lock-free fixed-capacity seqlock slot transferring the active track label
-/// from the background metadata reader thread to audio and render loops with zero allocations.
-pub struct NowPlayingSlot {
-    seq: AtomicU64,
-    words: [AtomicU64; 8],
-    len: AtomicU64,
-}
-
-impl Default for NowPlayingSlot {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl NowPlayingSlot {
-    pub const fn new() -> Self {
-        Self {
-            seq: AtomicU64::new(0),
-            words: [
-                AtomicU64::new(0),
-                AtomicU64::new(0),
-                AtomicU64::new(0),
-                AtomicU64::new(0),
-                AtomicU64::new(0),
-                AtomicU64::new(0),
-                AtomicU64::new(0),
-                AtomicU64::new(0),
-            ],
-            len: AtomicU64::new(0),
-        }
-    }
-
-    pub fn write(&self, bytes: [u8; NOW_PLAYING_CAP], len: u8) {
-        let clamped_len = (len as usize).min(NOW_PLAYING_CAP);
-        let mut clean = [0_u8; NOW_PLAYING_CAP];
-        clean[..clamped_len].copy_from_slice(&bytes[..clamped_len]);
-
-        let s = self.seq.load(Ordering::Relaxed);
-        self.seq.store(s.wrapping_add(1), Ordering::Release);
-        fence(Ordering::Release);
-        for (i, word) in self.words.iter().enumerate() {
-            let off = i * 8;
-            let mut chunk = [0_u8; 8];
-            chunk.copy_from_slice(&clean[off..off + 8]);
-            word.store(u64::from_le_bytes(chunk), Ordering::Relaxed);
-        }
-        self.len.store(clamped_len as u64, Ordering::Relaxed);
-        fence(Ordering::Release);
-        self.seq.store(s.wrapping_add(2), Ordering::Release);
-    }
-
-    pub fn clear(&self) {
-        self.write([0_u8; NOW_PLAYING_CAP], 0);
-    }
-
-    pub fn read(&self) -> ([u8; NOW_PLAYING_CAP], u8) {
-        for _ in 0..8 {
-            let s1 = self.seq.load(Ordering::Acquire);
-            if s1 & 1 != 0 {
-                continue;
-            }
-            let mut out = [0_u8; NOW_PLAYING_CAP];
-            for (i, word) in self.words.iter().enumerate() {
-                let off = i * 8;
-                out[off..off + 8].copy_from_slice(&word.load(Ordering::Relaxed).to_le_bytes());
-            }
-            let len = (self.len.load(Ordering::Relaxed) as usize).min(NOW_PLAYING_CAP);
-            fence(Ordering::Acquire);
-            let s2 = self.seq.load(Ordering::Acquire);
-            if s1 == s2 {
-                out[len..].fill(0);
-                return (out, len as u8);
-            }
-        }
-        ([0_u8; NOW_PLAYING_CAP], 0)
     }
 }

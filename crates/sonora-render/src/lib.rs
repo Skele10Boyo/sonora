@@ -82,6 +82,7 @@ pub use displays::{
     DisplayController, DisplayControllerRegistry, DisplayProvider, GoniometerController,
     GoniometerProvider, HardwareDisplayCompute,
     KenwoodKdcVfdDisplay, LedKlarkDn60Controller, LedKlarkDn60Provider, LedKlarkDn60Uniform,
+    LoudnessController, LoudnessPipelines, LoudnessProvider,
     OelPioneerP99RsController, OelPioneerP99RsProvider, OelPioneerP99RsUniform,
     MasteringWave10Pipelines, MasteringWave10Runtime, MasteringWave10Uniform, RtaWave11Provider,
     RtaWave12Provider, ScopesWave13Provider, ScopesWave14Provider, NdspWave15Provider,
@@ -349,5 +350,40 @@ mod tests {
         assert!((out[5] - 18.5).abs() < 0.1, "crest_db={}", out[5]);
         assert!((out[6] - 1000.0).abs() < 4.0, "peak_hz={}", out[6]);
         assert!((out[7] - 0.375).abs() < 0.01, "ms_width={}", out[7]);
+    }
+
+    #[test]
+    fn headless_wgpu_group0_loudness_metrology_readback() {
+        let mut ctx = HeadlessRenderContext::new_headless()
+            .expect("expected headless Vulkan/Lavapipe wgpu adapter");
+        let mut snap = AudioFrameSnapshot::default();
+        snap.momentary_lufs = -13.5;
+        snap.short_term_lufs = -14.25;
+        snap.integrated_lufs = -14.0;
+        snap.lra_lu = 6.5;
+        snap.true_peak_l_dbtp = -1.25;
+        snap.true_peak_r_dbtp = 2.5;
+        snap.true_peak_hold_l_dbtp = -0.5;
+        snap.true_peak_hold_r_dbtp = 2.75;
+        snap.true_peak_dbfs = 2.75;
+        snap.sample_peak_dbfs = -0.1;
+        snap.plr_lu = 16.75;
+        snap.isp_warn_flag = 1.0;
+        snap.isp_clip_flag = 1.0;
+        snap.isp_over_count = 42;
+        snap.loudness_dist_64[12] = 0.875;
+
+        let out = ctx
+            .verify_group0_loudness_metrology_sampling(&snap)
+            .expect("WGSL Group 0 loudness metrology readback should succeed");
+        assert!(out.iter().all(|v| v.is_finite()), "non-finite loudness readback: {out:?}");
+        assert!((out[0] - (-13.5)).abs() < 0.05, "M_lufs={}", out[0]);
+        assert!((out[1] - (-14.0)).abs() < 0.05, "I_lufs={}", out[1]);
+        assert!((out[2] - 6.5).abs() < 0.05, "lra_lu={}", out[2]);
+        assert!((out[3] - (-1.25)).abs() < 0.05, "tp_l_dbtp={}", out[3]);
+        assert!((out[4] - 2.75).abs() < 0.05, "hold_r_dbtp={}", out[4]);
+        assert!((out[5] - 16.75).abs() < 0.05, "plr_lu={}", out[5]);
+        assert!((out[6] - 42.0).abs() < 0.5, "isp_over_count={}", out[6]);
+        assert!((out[7] - 0.875).abs() < 0.01, "dist_12={}", out[7]);
     }
 }

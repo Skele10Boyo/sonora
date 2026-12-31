@@ -148,4 +148,27 @@ fn audio_thread_hot_paths_perform_zero_heap_allocations() {
     TRACKING.store(false, Ordering::SeqCst);
     let allocs3 = ALLOC_COUNT.load(Ordering::SeqCst);
     assert_eq!(allocs3, 0, "expected 0 IEC 61260 / HPSS heap allocations, observed {allocs3}");
+
+    // Explicitly verify standalone LoudnessMasteringMeter + sample-rate-adaptive path
+    let mut loud = sonora_audio::LoudnessMasteringMeter::new(48_000);
+    for &[l, r] in &block {
+        loud.step_sample(l as f64, r as f64);
+    }
+    let _ = loud.commit_hop(0, block.len());
+    ALLOC_COUNT.store(0, Ordering::SeqCst);
+    TRACKING.store(true, Ordering::SeqCst);
+    for _ in 0..16 {
+        for &[l, r] in &block {
+            loud.step_sample(l as f64, r as f64);
+        }
+        let _ = loud.commit_hop(0, block.len());
+    }
+    loud.ensure_sample_rate(96_000);
+    for &[l, r] in &block {
+        loud.step_sample(l as f64, r as f64);
+    }
+    let _ = loud.commit_hop(0, block.len());
+    TRACKING.store(false, Ordering::SeqCst);
+    let allocs4 = ALLOC_COUNT.load(Ordering::SeqCst);
+    assert_eq!(allocs4, 0, "expected 0 LoudnessMasteringMeter heap allocations, observed {allocs4}");
 }
