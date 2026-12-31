@@ -1,5 +1,6 @@
 pub mod alpine_cda_9887;
 pub mod decal;
+pub mod faceplate_sony_xrc900;
 pub mod klark_dn60;
 pub mod materials;
 pub mod pioneer_p99rs;
@@ -154,6 +155,14 @@ pub fn compute_cavity_radiance_4zone(
             "sansui-se9-servo" => mix3([0.12, 0.84, 1.00], [0.92, 0.56, 0.38], crest * 0.55),
             "klark-dn60-rt60" => [1.00, 0.11, 0.07],
             "car-pioneer-p99rs" => mix3([0.62, 0.84, 1.00], [0.92, 0.96, 1.00], crest * 0.45),
+            "car-sony-xr-c900" => {
+                let accent = accent_override.unwrap_or([1.00, 0.62, 0.17]);
+                if z >= 2 {
+                    mix3([0.30, 0.91, 1.00], accent, 0.50 + 0.35 * crest)
+                } else {
+                    mix3([0.30, 0.91, 1.00], accent, 0.25 + 0.30 * crest)
+                }
+            }
             "car-alpine-cda9887" => {
                 let base = accent_override.unwrap_or([0.16, 0.78, 1.00]);
                 if z == 3 {
@@ -187,6 +196,7 @@ pub fn is_registered_bespoke_faceplate(preset_id: &str) -> bool {
             | "sansui-se9-servo"
             | "klark-dn60-rt60"
             | "car-pioneer-p99rs"
+            | "car-sony-xr-c900"
             | "car-alpine-cda9887"
     )
 }
@@ -241,6 +251,14 @@ pub fn create_bespoke_faceplate(
         ))),
         "car-pioneer-p99rs" => Some(Box::new(
             pioneer_p99rs::PioneerP99RsFaceplate::new_with_cache(
+                device,
+                queue,
+                decal_cache,
+                materials,
+            ),
+        )),
+        "car-sony-xr-c900" => Some(Box::new(
+            faceplate_sony_xrc900::SonyXrC900Faceplate::new_with_cache(
                 device,
                 queue,
                 decal_cache,
@@ -538,7 +556,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn registry_covers_all_eight_bespoke_units() {
+    fn registry_covers_all_nine_bespoke_units() {
         for id in [
             "hw-ta-e2000",
             "hw-ta-n77",
@@ -547,6 +565,7 @@ mod tests {
             "sansui-se9-servo",
             "klark-dn60-rt60",
             "car-pioneer-p99rs",
+            "car-sony-xr-c900",
             "car-alpine-cda9887",
         ] {
             assert!(is_registered_bespoke_faceplate(id), "missing {id}");
@@ -566,6 +585,7 @@ mod tests {
             "sansui-se9-servo",
             "klark-dn60-rt60",
             "car-pioneer-p99rs",
+            "car-sony-xr-c900",
             "car-alpine-cda9887",
         ];
         for id in all_ids {
@@ -594,6 +614,7 @@ mod tests {
             "sansui-se9-servo",
             "klark-dn60-rt60",
             "car-pioneer-p99rs",
+            "car-sony-xr-c900",
             "car-alpine-cda9887",
         ] {
             let rad_bass = compute_cavity_radiance_4zone(id, &bass, 1.0, None);

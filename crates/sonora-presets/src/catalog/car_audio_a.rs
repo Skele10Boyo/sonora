@@ -179,12 +179,12 @@ pub(crate) const PRESET_CAR_SONY_BLACKPANEL: PresetMetadata = PresetMetadata {
 pub(crate) const PRESET_CAR_SONY_XR_C900: PresetMetadata = PresetMetadata {
         id: "car-sony-xr-c900",
         title: "Sony Mobile ES XR-C900 + XDP-4000X",
-        subtitle: "Twin-DIN Satin-Black & Gold Stack · 20-Band RTA + 10-Band PEQ VFD",
+        subtitle: "Copper-Chassis 2-DIN Optical Stack \u{00b7} Amber/Emerald \u{00b7} 3-Mode FFT-FIR VFD \u{00b7} 10 Interactive Faders",
         realm: VisualRealm::CarAudioOel,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::VfdCarSonyXrC900,
         has_physical_faceplate: true,
-        has_bespoke_faceplate: false,
+        has_bespoke_faceplate: true,
         glb_path: None,
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -197,7 +197,7 @@ pub(crate) const PRESET_CAR_SONY_XR_C900: PresetMetadata = PresetMetadata {
             far: 20.0,
         },
         bounds: DECK_BOUNDS,
-        params: COHORT_A_VFD_PARAMS,
+        params: SONY_XRC900_PARAMS,
     };
 
 pub(crate) const PRESET_CAR_ALPINE_7909: PresetMetadata = PresetMetadata {

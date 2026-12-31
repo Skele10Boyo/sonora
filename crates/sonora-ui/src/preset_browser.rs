@@ -110,7 +110,10 @@ pub fn preset_wave_tag(index: usize) -> &'static str {
         "W02"
     } else if dk.is_wave03_car_vfd() {
         "W03"
-    } else if dk.is_wave04_car_oel() || dk == HardwareDisplayKind::OelCarPioneerP99Rs {
+    } else if dk.is_wave04_car_oel()
+        || dk == HardwareDisplayKind::OelCarPioneerP99Rs
+        || dk == HardwareDisplayKind::VfdCarSonyXrC900
+    {
         "W04"
     } else if dk.is_wave05_car_vfd() || dk == HardwareDisplayKind::OelCarAlpineCda9887 {
         "W05"

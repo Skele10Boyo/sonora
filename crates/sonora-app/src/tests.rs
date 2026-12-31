@@ -219,6 +219,7 @@ use super::*;
                 "hw-ta-e2000"
                     | "hw-seq-711"
                     | "car-pioneer-p99rs"
+                    | "car-sony-xr-c900"
                     | "car-alpine-cda9887"
                     | "sansui-se9-servo"
                     | "technics-sh8066-touch"
@@ -250,8 +251,8 @@ use super::*;
                 false_count += 1;
             }
         }
-        assert_eq!(true_count, 8);
-        assert_eq!(false_count, 83);
+        assert_eq!(true_count, 9);
+        assert_eq!(false_count, 82);
     }
 
     #[test]

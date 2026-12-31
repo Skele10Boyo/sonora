@@ -187,9 +187,7 @@ impl HardwareDisplayKind {
     pub const fn is_wave04_car_oel(self) -> bool {
         matches!(
             self,
-            Self::OelCarPioneerDehP8600
-                | Self::VfdCarSonyBlackPanel
-                | Self::VfdCarSonyXrC900
+            Self::OelCarPioneerDehP8600 | Self::VfdCarSonyBlackPanel
         )
     }
 
@@ -665,7 +663,7 @@ impl PresetMetadata {
         }
         if id.starts_with("car-") {
             let (finish, accent) = match id {
-                "car-sony-mobile-es" | "car-pioneer-p99rs" => {
+                "car-sony-mobile-es" | "car-pioneer-p99rs" | "car-sony-xr-c900" => {
                     (FaceplateFinish::ChampagneGold, [0.16, 0.92, 0.72])
                 }
                 "car-alpine-7909" | "car-jvc-kameleon" | "car-pioneer-deh-p9400mp" => {

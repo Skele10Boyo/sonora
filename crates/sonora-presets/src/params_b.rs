@@ -288,6 +288,27 @@ pub(crate) const ALPINE_CDA9887_PARAMS: &[PresetParamDescriptor] = &[
     },
 ];
 
+pub(crate) const XRC900_DSP_MODE_OPTS: &[&str] =
+    &["FIR RTA + PEQ", "4-Way FIR X-Over", "Cabin Align + Peak"];
+pub(crate) const XRC900_ILLUM_OPTS: &[&str] = &["Mobile ES Amber", "Mobile ES Emerald"];
+pub(crate) const SONY_XRC900_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "xrc900_dsp_mode",
+        label: "DSP Mode",
+        kind: PresetParamKind::ChoiceEnum { options: XRC900_DSP_MODE_OPTS, default_index: 0 },
+    },
+    PresetParamDescriptor {
+        id: "xrc900_illum",
+        label: "Illumination",
+        kind: PresetParamKind::ChoiceEnum { options: XRC900_ILLUM_OPTS, default_index: 0 },
+    },
+    PresetParamDescriptor {
+        id: "phosphor_core",
+        label: "VFD Core",
+        kind: PresetParamKind::FloatSlider { min: 0.0, max: 1.0, default: 0.42, step: 0.02, unit: "" },
+    },
+];
+
 pub(crate) const ROLLY_PALETTE_OPTS: &[&str] = &["Cold White", "Cyan-Violet", "Warm Gold"];
 pub(crate) const SONY_ROLLY_PARAMS: &[PresetParamDescriptor] = &[
     PresetParamDescriptor {

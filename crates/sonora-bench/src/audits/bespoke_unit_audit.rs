@@ -22,6 +22,7 @@ pub enum SilentAuditCheck {
     Se9Vfd,
     Dn60Led,
     P99RsOel,
+    SonyXrC900Vfd,
     Cda9887BioLite,
     TaE2000Vfd,
 }
@@ -188,6 +189,25 @@ pub const BESPOKE_AUDIT_SPECS: &[BespokeAuditSpec] = &[
         ],
         silent_check: SilentAuditCheck::P99RsOel,
         rng_seed: 0x9985_2010,
+    },
+    BespokeAuditSpec {
+        preset_id: "car-sony-xr-c900",
+        label: "Sony Mobile ES XR-C900 + XDP-4000X",
+        out_dir: "artifacts/sony_xrc900_audit",
+        file_5k: "01_xrc900_faceplate_5k_5120x1440.png",
+        file_1080_tune: "02_xrc900_faceplate_1080p_with_tune.png",
+        file_crop_header: "03_crop_1to1_5k_xrc900_decals_and_cassette.png",
+        file_crop_display: "04_crop_1to1_5k_xrc900_vfd_and_faders.png",
+        file_bare_5k: "05_xrc900_bare_5k_5120x1440.png",
+        file_silent_1080: "06_xrc900_silent_1080p.png",
+        audit_params: &[],
+        mock_params: &[
+            ("DSP Mode", "FIR RTA + PEQ", 0.0),
+            ("Illumination", "Mobile ES Amber", 0.0),
+            ("VFD Core", "0.42", 0.42),
+        ],
+        silent_check: SilentAuditCheck::SonyXrC900Vfd,
+        rng_seed: 0xC900_4000,
     },
     BespokeAuditSpec {
         preset_id: "car-alpine-cda9887",
@@ -402,6 +422,30 @@ fn verify_silent_cutout_pixels(
                 }
             }
         }
+        SilentAuditCheck::SonyXrC900Vfd => {
+            let gv = sonora_render::displays::vfd_sony_xrc900::VfdSonyXrC900Geometry::compute(vw, vh, false);
+            let gy0 = (vy0 + gv.plot_y0.round() as usize + 1).min(h as usize);
+            let gy1 = (vy0 + (gv.plot_y0 + gv.plot_h).round() as usize).saturating_sub(1).min(h as usize);
+            let gx0 = (vx0 + gv.plot_x0.round() as usize).min(ws);
+            let gx1 = (vx0 + (gv.plot_x0 + gv.plot_w).round() as usize).min(ws);
+            let eq0_y = vy0 + (gv.plot_y0 + gv.plot_h * 0.5).round() as usize;
+            for y in gy0..gy1 {
+                // Exclude +/-4 px stationary 0.0 dB flat EQ reference centerline and diamonds.
+                if y.abs_diff(eq0_y) <= 4 {
+                    continue;
+                }
+                for x in gx0..gx1 {
+                    let off = (y * ws + x) * 4;
+                    let (r, g, b) = (rgba_silent[off], rgba_silent[off + 1], rgba_silent[off + 2]);
+                    if (g > 150 && b > 155 && g > r.saturating_add(45))
+                        || (r > 180 && g > 100 && b < 90)
+                        || (r > 190 && g < 110 && b < 110)
+                    {
+                        bad += 1;
+                    }
+                }
+            }
+        }
         SilentAuditCheck::Cda9887BioLite => {
             let gs = sonora_render::displays::biolite_alpine_cda9887::BioliteAlpineCda9887Geometry::compute(vw, vh, false);
             let gy0 = vy0 + gs.plot_y0 as usize + 1;
@@ -467,11 +511,12 @@ fn render_bespoke_case(
     let preset = &PRESET_CATALOG[preset_idx];
     let eff_mode = preset.effective_presentation_mode(mode);
     let cam = TripodOrbitCamera::new(preset.tripod, preset.bounds);
+    let (warm_w, warm_h) = (w.min(640), h.min(360));
     let dummy_tex = renderer.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("audit_bespoke_warmup_target"),
         size: wgpu::Extent3d {
-            width: w,
-            height: h,
+            width: warm_w,
+            height: warm_h,
             depth_or_array_layers: 1,
         },
         mip_level_count: 1,
@@ -500,7 +545,7 @@ fn render_bespoke_case(
         }
     }
 
-    let snap = pump_audit_audio(renderer, &dummy_view, w, h, &cam, spec.rng_seed, silent_case);
+    let snap = pump_audit_audio(renderer, &dummy_view, warm_w, warm_h, &cam, spec.rng_seed, silent_case);
     if silent_case {
         let max_res = max_snapshot_silence_residue(&snap);
         if max_res >= 1.0e-4 {

@@ -35,6 +35,9 @@ pub use faceplates::{
         AlpineCda9887Faceplate, AlpineCda9887Layout, AlpineCda9887State, AlpineCda9887Uniform,
         Cda9887DimmerStep, Cda9887IllumPalette, Cda9887SourceKind, Cda9887ViewMode,
     },
+    faceplate_sony_xrc900::{
+        SonyXrC900Faceplate, SonyXrC900Layout, SonyXrC900State, SonyXrC900Uniform,
+    },
     create_bespoke_faceplate, create_decal_trilinear_sampler, create_material_periodic_sampler,
     compute_cavity_radiance_4zone, has_bespoke_faceplate_2d, is_registered_bespoke_faceplate,
     klark_dn60::{
@@ -79,6 +82,7 @@ pub use displays::{
     VfdSe9Controller, VfdSe9Provider, VfdSe9Uniform,
     VfdSeq711Controller, VfdSeq711Provider, VfdSeq711Uniform,
     VfdSh8066Controller, VfdSh8066Provider, VfdSh8066Uniform,
+    VfdSonyXrC900Controller, VfdSonyXrC900Geometry, VfdSonyXrC900Provider, VfdSonyXrC900Uniform,
     VuTaN77EsController, VuTaN77EsProvider, VuTaN77EsUniform,
     Wave16FlagshipProvider, Wave20PhysicalOpticsController, Wave20PhysicalOpticsProvider,
     Wave21VoxelPcbController, Wave21VoxelPcbProvider,

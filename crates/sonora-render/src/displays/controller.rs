@@ -161,6 +161,19 @@ pub trait DisplayController: Send {
         _is_bare_viewport: bool,
     ) {}
 
+    /// Optional front-panel DSP/illum/bypass/memory/fader sync for bespoke `car-sony-xr-c900`.
+    #[allow(clippy::too_many_arguments)]
+    fn sync_sony_xrc900_panel(
+        &mut self,
+        _dsp_mode: u8,
+        _illum_mode: u8,
+        _direct_vol: bool,
+        _mem_code: u8,
+        _vol_step: u8,
+        _eq_gains_db: [f32; 10],
+        _is_bare_viewport: bool,
+    ) {}
+
     /// Instantaneous colored light spill cast onto adjacent hardware chamfers and troughs.
     fn diegetic_bounce(&self) -> DiegeticBounceLight {
         DiegeticBounceLight::default()

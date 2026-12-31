@@ -22,6 +22,7 @@ pub mod sony_vfd_wave02;
 pub mod vfd_se_9;
 pub mod vfd_seq_711;
 pub mod vfd_sh_8066;
+pub mod vfd_sony_xrc900;
 pub mod vu_ta_n77es;
 pub mod wave21_voxel_pcb;
 pub mod wave22_caustic_nature;
@@ -35,6 +36,9 @@ pub use oel_pioneer_p99rs::{OelPioneerP99RsController, OelPioneerP99RsProvider, 
 pub use vfd_se_9::{VfdSe9Controller, VfdSe9Provider, VfdSe9Uniform};
 pub use vfd_seq_711::{VfdSeq711Controller, VfdSeq711Provider, VfdSeq711Uniform};
 pub use vfd_sh_8066::{VfdSh8066Controller, VfdSh8066Provider, VfdSh8066Uniform};
+pub use vfd_sony_xrc900::{
+    VfdSonyXrC900Controller, VfdSonyXrC900Geometry, VfdSonyXrC900Provider, VfdSonyXrC900Uniform,
+};
 pub use vu_ta_n77es::{VuTaN77EsController, VuTaN77EsProvider, VuTaN77EsUniform};
 pub use car_vfd_wave03::{CarVfdWave03Pipelines, CarVfdWave03Runtime, CarWave03VfdUniform};
 pub use car_vfd_wave05::{CarVfdWave05Pipelines, CarVfdWave05Runtime, CarWave05VfdUniform};
