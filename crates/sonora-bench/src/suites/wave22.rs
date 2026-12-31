@@ -133,7 +133,7 @@ fn count_changed_pixels_in_rect(
 }
 
 /// Wave 22 deterministic verification gates:
-/// 1. `SonoraRenderer` struct lock == 59 fields, `PRESET_CATALOG.len() == 91`, Vault `91/91`.
+/// 1. `SonoraRenderer` struct lock == 60 fields, `PRESET_CATALOG.len() == 92`, Vault `92/92`.
 /// 2. Cold-boot DRY invariance, 3 functional `Shift+A` params wired to live pixels,
 ///    `>= 4` non-overlapping controls, 100% assembled + Watchmaker Tier 2 raycast accuracy,
 ///    `ControlKinematics` rotary sweep (`0.0 vs 1.0`) ROI pixel delta on EVERY rotary knob of all 5 Wave 22 consoles.
@@ -150,16 +150,16 @@ pub fn run_wave22_suite_gates(
             "Wave 22 violated SonoraRenderer 60-field lock: found {fields}"
         ));
     }
-    if PRESET_CATALOG.len() != 91 {
+    if PRESET_CATALOG.len() != 92 {
         return Err(format!(
-            "Wave 22 expected 91 presets in PRESET_CATALOG, found {}",
+            "Wave 22 expected 92 presets in PRESET_CATALOG, found {}",
             PRESET_CATALOG.len()
         ));
     }
     let vault_all = filter_vault_presets("", VaultTechFilter::All);
-    if vault_all.len() != 91 {
+    if vault_all.len() != 92 {
         return Err(format!(
-            "Wave 22 Ctrl+K Vault expected 91/91 presets, found {}",
+            "Wave 22 Ctrl+K Vault expected 92/92 presets, found {}",
             vault_all.len()
         ));
     }

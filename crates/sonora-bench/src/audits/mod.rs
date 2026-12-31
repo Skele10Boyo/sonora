@@ -1,3 +1,4 @@
+pub mod bespoke_audit_specs;
 pub mod bespoke_unit_audit;
 pub mod dual_bay_audit;
 pub mod loudness_audit;
@@ -26,6 +27,10 @@ pub fn render_5k_crispness_audit_pngs() -> Result<(), String> {
 
 pub fn render_ta_n77es_audit_pngs() -> Result<(), String> {
     bespoke_unit_audit::run_single_spec("hw-ta-n77")
+}
+
+pub fn render_ta_e9000_audit_pngs() -> Result<(), String> {
+    bespoke_unit_audit::render_ta_e9000_full_audit()
 }
 
 pub fn render_seq_711_audit_pngs() -> Result<(), String> {

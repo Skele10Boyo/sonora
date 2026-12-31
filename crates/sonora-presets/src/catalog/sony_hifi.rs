@@ -320,3 +320,27 @@ pub(crate) const PRESET_HW_TA_N77: PresetMetadata = PresetMetadata {
         params: TA_N77ES_PARAMS,
     };
 
+pub(crate) const PRESET_HW_TA_E9000: PresetMetadata = PresetMetadata {
+        id: "hw-ta-e9000",
+        title: "Sony ES TA-E9000ES Preamp",
+        subtitle: "Monolithic brushed champagne gold \u{00b7} 3-mode warm-amber VFD & 5.1 matrix \u{00b7} flip-down DSP bar",
+        realm: VisualRealm::SonyEsHeritage,
+        engine: SceneEngineKind::GlbHardwareDeck,
+        display_kind: HardwareDisplayKind::VfdTaE9000Es,
+        has_physical_faceplate: true,
+        has_bespoke_faceplate: true,
+        glb_path: None,
+        material_set: "champagne_es_aluminum",
+        tripod: TripodPose {
+            target: Vec3::new(0.0, -0.006, -0.012),
+            yaw_rad: 0.20,
+            pitch_rad: -0.13,
+            distance: 0.74,
+            fov_y_rad: 0.628_318_55,
+            near: 0.02,
+            far: 40.0,
+        },
+        bounds: DECK_BOUNDS,
+        params: TA_E9000ES_PARAMS,
+    };
+

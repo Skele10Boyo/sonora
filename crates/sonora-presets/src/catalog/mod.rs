@@ -107,4 +107,5 @@ pub const PRESET_CATALOG: &[PresetMetadata] = &[
     PRESET_NATURE_ONYX_VEIN, // nature-onyx-vein
     PRESET_NATURE_BIOLUM_BARK, // nature-biolum-bark
     PRESET_HW_TA_N77, // hw-ta-n77
+    PRESET_HW_TA_E9000, // hw-ta-e9000
 ];

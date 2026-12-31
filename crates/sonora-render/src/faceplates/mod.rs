@@ -2,6 +2,7 @@ pub mod alpine_cda_9887;
 pub mod decal;
 pub mod faceplate_kenwood_kdc;
 pub mod faceplate_sony_xrc900;
+pub mod faceplate_ta_e9000;
 pub mod klark_dn60;
 pub mod materials;
 pub mod pioneer_p99rs;
@@ -181,6 +182,13 @@ pub fn compute_cavity_radiance_4zone(
                     _ => mix3([0.22, 0.74, 0.97], [0.96, 0.25, 0.37], 0.45 + 0.40 * crest),
                 }
             }
+            "hw-ta-e9000" => {
+                if z < 2 {
+                    mix3([1.00, 0.72, 0.30], [1.00, 0.91, 0.68], crest * 0.50)
+                } else {
+                    mix3([0.37, 0.97, 0.87], [1.00, 0.34, 0.22], crest * 0.55)
+                }
+            }
             _ => [0.22, 0.88, 0.84],
         };
         out[z] = [rgb[0], rgb[1], rgb[2], intensity];
@@ -201,6 +209,7 @@ pub fn is_registered_bespoke_faceplate(preset_id: &str) -> bool {
         preset_id,
         "hw-ta-e2000"
             | "hw-ta-n77"
+            | "hw-ta-e9000"
             | "hw-seq-711"
             | "technics-sh8066-touch"
             | "sansui-se9-servo"
@@ -234,6 +243,14 @@ pub fn create_bespoke_faceplate(
             decal_cache,
             materials,
         ))),
+        "hw-ta-e9000" => Some(Box::new(
+            faceplate_ta_e9000::SonyTaE9000Faceplate::new_with_cache(
+                device,
+                queue,
+                decal_cache,
+                materials,
+            ),
+        )),
         "hw-seq-711" => Some(Box::new(sony_seq_711::SonySeq711Faceplate::new_with_cache(
             device,
             queue,
@@ -575,10 +592,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn registry_covers_all_ten_bespoke_units() {
+    fn registry_covers_all_eleven_bespoke_units() {
         for id in [
             "hw-ta-e2000",
             "hw-ta-n77",
+            "hw-ta-e9000",
             "hw-seq-711",
             "technics-sh8066-touch",
             "sansui-se9-servo",
@@ -600,6 +618,7 @@ mod tests {
         let all_ids = [
             "hw-ta-e2000",
             "hw-ta-n77",
+            "hw-ta-e9000",
             "hw-seq-711",
             "technics-sh8066-touch",
             "sansui-se9-servo",
@@ -630,6 +649,7 @@ mod tests {
 
         for id in [
             "hw-ta-e2000",
+            "hw-ta-e9000",
             "hw-seq-711",
             "technics-sh8066-touch",
             "sansui-se9-servo",

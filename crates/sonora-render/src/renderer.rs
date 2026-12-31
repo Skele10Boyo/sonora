@@ -18,7 +18,7 @@ use crate::displays::{
     SonyVfdWave02Pipelines, SonyVfdWave02Runtime, BioliteAlpineCda9887Provider, LedKlarkDn60Provider,
     OelPioneerP99RsProvider,
     VfdKenwoodKdcProvider, VfdSe9Provider, VfdSeq711Provider, VfdSh8066Provider,
-    VfdSonyXrC900Provider, VuTaN77EsProvider, Wave16FlagshipProvider,
+    VfdSonyXrC900Provider, VfdTaE9000Provider, VuTaN77EsProvider, Wave16FlagshipProvider,
 };
 use crate::faceplate_2d::{
     Faceplate2dCompositor, Faceplate2dLayout,
@@ -192,6 +192,7 @@ impl SonoraRenderer {
         controller_registry.register(BioliteAlpineCda9887Provider::new(&device, &audio_group0));
         controller_registry.register(VfdSonyXrC900Provider::new(&device, &audio_group0));
         controller_registry.register(VfdKenwoodKdcProvider::new(&device, &audio_group0));
+        controller_registry.register(VfdTaE9000Provider::new(&device, &audio_group0));
         controller_registry.register(crate::displays::GoniometerProvider::new(&device, &audio_group0));
         controller_registry.register(crate::displays::SpectrogramProvider::new(&device, &audio_group0));
         controller_registry.register(crate::displays::LoudnessProvider::new(&device, &audio_group0));

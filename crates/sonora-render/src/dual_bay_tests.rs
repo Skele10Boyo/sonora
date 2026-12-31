@@ -470,3 +470,47 @@ fn dual_bay_spectrogram_and_loudness_5k_zero_vram_leak() {
     );
     assert_eq!(renderer.vram.total_bytes(), single_vram);
 }
+
+#[test]
+fn dual_bay_ta_e9000_and_ta_e2000_match_aspect_and_release_zero_leak() {
+    assert_eq!(sonora_presets::default_companion_preset_id("hw-ta-e9000"), "hw-ta-e2000");
+    let mut renderer = SonoraRenderer::new_headless(wgpu::TextureFormat::Rgba8UnormSrgb, None)
+        .expect("headless renderer");
+    let e9_p = find_preset_by_id("hw-ta-e9000").expect("hw-ta-e9000");
+    let e2_p = find_preset_by_id("hw-ta-e2000").expect("hw-ta-e2000");
+    let cam = TripodOrbitCamera::new(e9_p.tripod, e9_p.bounds);
+    let snap = AudioFrameSnapshot::default();
+    let tex = renderer.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("dual_bay_e9000_test_out"),
+        size: wgpu::Extent3d { width: 5120, height: 1440, depth_or_array_layers: 1 },
+        mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[], texture_binding_view_dimension: None,
+    });
+    let out_view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+    renderer.presentation_mode = PresentationMode::FrontFaceplate2D;
+    renderer.top_bar_inset_px = 48.0;
+    renderer.load_preset(e9_p).expect("load hw-ta-e9000");
+    let tel_single = renderer.render_to_view(&out_view, 5120, 1440, &cam, &snap, |_, _, _, _, _, _| {});
+    let single_vram = tel_single.resident_vram_bytes;
+    assert!(renderer.vram.active_preset_bytes <= MAX_PRESET_VRAM_BYTES);
+    assert!(single_vram <= MAX_RESIDENT_VRAM_BYTES);
+
+    renderer.set_dual_bay_enabled(true);
+    renderer.set_right_presentation_mode(PresentationMode::FrontFaceplate2D);
+    renderer.load_right_preset(e2_p).expect("load hw-ta-e2000 right");
+    let tel_dual = renderer.render_to_view(&out_view, 5120, 1440, &cam, &snap, |_, _, _, _, _, _| {});
+    assert!(tel_dual.resident_vram_bytes <= MAX_RESIDENT_VRAM_BYTES);
+    let split = compute_dual_bay_split(5120);
+    let l_rect = renderer.active_faceplate.as_ref().unwrap().deck_rect(split.left_w, 1440, 48.0, PresentationMode::FrontFaceplate2D);
+    let r_rect = renderer.secondary_bay.as_ref().unwrap().active_faceplate.as_ref().unwrap().deck_rect(split.right_w, 1440, 48.0, PresentationMode::FrontFaceplate2D);
+    assert_eq!(l_rect[3], r_rect[3], "ES preamp showdown deck heights must match 1:1");
+    assert!((l_rect[2] / l_rect[3] - r_rect[2] / r_rect[3]).abs() < 0.01);
+
+    renderer.set_dual_bay_enabled(false);
+    let tel_after = renderer.render_to_view(&out_view, 5120, 1440, &cam, &snap, |_, _, _, _, _, _| {});
+    assert_eq!(tel_after.resident_vram_bytes, single_vram, "Dual-Bay e9000|e2000 leaked VRAM");
+    assert_eq!(renderer.vram.total_bytes(), single_vram);
+}

@@ -312,6 +312,7 @@ pub fn default_companion_preset_id(left_id: &str) -> &'static str {
     match left_id {
         "hw-ta-e2000" => "hw-ta-n77",
         "hw-ta-n77" => "hw-ta-e2000",
+        "hw-ta-e9000" => "hw-ta-e2000",
         "hw-seq-711" => "hw-ta-n77",
         "technics-sh8066-touch" => "sansui-se9-servo",
         "sansui-se9-servo" => "technics-sh8066-touch",
@@ -342,7 +343,7 @@ mod tests {
 
     #[test]
     fn catalog_exposes_seventy_five_bespoke_presets_without_diagnostic_placeholders() {
-        assert_eq!(PRESET_CATALOG.len(), 91, "expected 91 active bespoke presets");
+        assert_eq!(PRESET_CATALOG.len(), 92, "expected 92 active bespoke presets");
         for id in F4_GOLDEN_IDS {
             assert!(
                 find_preset_by_id(id).is_some(),
@@ -551,8 +552,8 @@ mod tests {
 
         let fp_true = PRESET_CATALOG.iter().filter(|p| p.has_physical_faceplate).count();
         let fp_false = PRESET_CATALOG.iter().filter(|p| !p.has_physical_faceplate).count();
-        assert_eq!(PRESET_CATALOG.len(), 91);
-        assert_eq!(fp_true, 39, "expected exactly 39 physical-faceplate presets");
+        assert_eq!(PRESET_CATALOG.len(), 92);
+        assert_eq!(fp_true, 40, "expected exactly 40 physical-faceplate presets");
         assert_eq!(fp_false, 52, "expected exactly 52 bare-spectrum presets");
         for p in PRESET_CATALOG {
             if p.has_physical_faceplate {
@@ -575,138 +576,51 @@ mod tests {
     }
 
     #[test]
-    fn preset_catalog_preserves_exact_91_index_order() {
-        let expected: [&str; 91] = [
-            "hw-str-d2020",
-            "cin3d-brutalist-sanctuary",
-            "minimeters-quad",
-            "hw-ta-e1000",
-            "hw-ta-e2000",
-            "hw-sony-str-d1011s",
-            "hw-str-av850",
-            "hw-seq-333",
-            "hw-seq-711",
-            "hw-seq-411",
-            "hw-sony-mhc-99es",
-            "technics-vfd",
-            "car-sony-xe744",
-            "car-sony-xe90mk2",
-            "car-alpine-3331",
-            "car-pioneer-carrozzeria",
-            "car-pioneer-oel",
-            "car-pioneer-p99rs",
-            "car-sony-blackpanel",
-            "car-sony-xr-c900",
-            "car-alpine-7909",
-            "car-alpine-cda9887",
-            "car-sony-cdx-m8800",
-            "car-sony-mobile-es",
-            "car-sony-xe8mk2",
-            "car-sony-xplod-m630",
-            "car-alpine-cda7930",
-            "car-pioneer-deh-p9400mp",
-            "car-jvc-kameleon",
-            "car-kenwood-kdc",
-            "car-eclipse-dsp",
-            "car-audiocontrol-eqs",
-            "car-jdm-tower",
-            "auto8-r34mfd",
-            "cin3d-wangan-cockpit",
-            "spec-rtsa-dpx",
-            "rgb-waveform",
-            "tele-sdr-waterfall",
-            "harmonic-spiral",
-            "tonal-balance",
-            "loudness-radar",
-            "spectrogram",
-            "vectorscope",
-            "multiband-correlometer",
-            "tonnetz-harmony",
-            "glacier",
-            "tungsten",
-            "obsidian",
-            "prism-silk",
-            "dieter",
-            "classic-hifi",
-            "horizon-line",
-            "velvet-pulse",
-            "blueprint",
-            "liquid-silk",
-            "ridge-horizon",
-            "polar-stereo",
-            "bifrost",
-            "stereo-cascade",
-            "phosphor-scope",
-            "solaris",
-            "deep-current",
-            "orbital-halo",
-            "ember-glow",
-            "melodic-bloom",
-            "ndsp-stems",
-            "ndsp-waterfall",
-            "ndsp-overtones",
-            "ndsp-iso226",
-            "ndsp-transient",
-            "sony-up897-thermal",
-            "sansui-se9-servo",
-            "technics-sh8066-touch",
-            "klark-dn60-rt60",
-            "sony-rolly-kinetic",
-            "fluid-matrix-rta",
-            "kinetic-flipdot-rta",
-            "phys-ultrasonic-levitator",
-            "optics-fiber-magiceye",
-            "voxel-pulse-void",
-            "voxel-noir-shadowbox",
-            "voxel-horizon-mirror",
-            "voxel-crystal-strata",
-            "pcb-enig-bus-rta",
-            "pcb-kapton-flex-asic",
-            "caustic-granite-river",
-            "caustic-borosilicate-organ",
-            "nature-basalt-magma",
-            "nature-onyx-vein",
-            "nature-biolum-bark",
-            "hw-ta-n77",
+    fn preset_catalog_preserves_exact_92_index_order() {
+        let expected: [&str; 92] = [
+            "hw-str-d2020", "cin3d-brutalist-sanctuary", "minimeters-quad", "hw-ta-e1000",
+            "hw-ta-e2000", "hw-sony-str-d1011s", "hw-str-av850", "hw-seq-333",
+            "hw-seq-711", "hw-seq-411", "hw-sony-mhc-99es", "technics-vfd",
+            "car-sony-xe744", "car-sony-xe90mk2", "car-alpine-3331", "car-pioneer-carrozzeria",
+            "car-pioneer-oel", "car-pioneer-p99rs", "car-sony-blackpanel", "car-sony-xr-c900",
+            "car-alpine-7909", "car-alpine-cda9887", "car-sony-cdx-m8800", "car-sony-mobile-es",
+            "car-sony-xe8mk2", "car-sony-xplod-m630", "car-alpine-cda7930", "car-pioneer-deh-p9400mp",
+            "car-jvc-kameleon", "car-kenwood-kdc", "car-eclipse-dsp", "car-audiocontrol-eqs",
+            "car-jdm-tower", "auto8-r34mfd", "cin3d-wangan-cockpit", "spec-rtsa-dpx",
+            "rgb-waveform", "tele-sdr-waterfall", "harmonic-spiral", "tonal-balance",
+            "loudness-radar", "spectrogram", "vectorscope", "multiband-correlometer",
+            "tonnetz-harmony", "glacier", "tungsten", "obsidian",
+            "prism-silk", "dieter", "classic-hifi", "horizon-line",
+            "velvet-pulse", "blueprint", "liquid-silk", "ridge-horizon",
+            "polar-stereo", "bifrost", "stereo-cascade", "phosphor-scope",
+            "solaris", "deep-current", "orbital-halo", "ember-glow",
+            "melodic-bloom", "ndsp-stems", "ndsp-waterfall", "ndsp-overtones",
+            "ndsp-iso226", "ndsp-transient", "sony-up897-thermal", "sansui-se9-servo",
+            "technics-sh8066-touch", "klark-dn60-rt60", "sony-rolly-kinetic", "fluid-matrix-rta",
+            "kinetic-flipdot-rta", "phys-ultrasonic-levitator", "optics-fiber-magiceye", "voxel-pulse-void",
+            "voxel-noir-shadowbox", "voxel-horizon-mirror", "voxel-crystal-strata", "pcb-enig-bus-rta",
+            "pcb-kapton-flex-asic", "caustic-granite-river", "caustic-borosilicate-organ", "nature-basalt-magma",
+            "nature-onyx-vein", "nature-biolum-bark", "hw-ta-n77", "hw-ta-e9000",
         ];
         let actual: Vec<&str> = PRESET_CATALOG.iter().map(|p| p.id).collect();
         assert_eq!(actual.as_slice(), &expected);
-        let phys = PRESET_CATALOG.iter().filter(|p| p.has_physical_faceplate).count();
-        let bespoke = PRESET_CATALOG.iter().filter(|p| p.has_bespoke_faceplate).count();
-        assert_eq!(phys, 39);
-        assert_eq!(bespoke, 10);
+        assert_eq!(PRESET_CATALOG.iter().filter(|p| p.has_physical_faceplate).count(), 40);
+        assert_eq!(PRESET_CATALOG.iter().filter(|p| p.has_bespoke_faceplate).count(), 11);
     }
 
     #[test]
     fn default_companion_preset_pairs_matched_units_cleanly() {
         assert_eq!(default_companion_preset_id("hw-ta-e2000"), "hw-ta-n77");
         assert_eq!(default_companion_preset_id("hw-ta-n77"), "hw-ta-e2000");
+        assert_eq!(default_companion_preset_id("hw-ta-e9000"), "hw-ta-e2000");
         assert_eq!(default_companion_preset_id("hw-seq-711"), "hw-ta-n77");
-        assert_eq!(
-            default_companion_preset_id("technics-sh8066-touch"),
-            "sansui-se9-servo"
-        );
-        assert_eq!(
-            default_companion_preset_id("sansui-se9-servo"),
-            "technics-sh8066-touch"
-        );
+        assert_eq!(default_companion_preset_id("technics-sh8066-touch"), "sansui-se9-servo");
+        assert_eq!(default_companion_preset_id("sansui-se9-servo"), "technics-sh8066-touch");
         assert_eq!(default_companion_preset_id("klark-dn60-rt60"), "vectorscope");
-        assert_eq!(
-            default_companion_preset_id("car-pioneer-p99rs"),
-            "car-alpine-cda9887"
-        );
-        assert_eq!(
-            default_companion_preset_id("car-sony-xr-c900"),
-            "car-pioneer-p99rs"
-        );
-        assert_eq!(
-            default_companion_preset_id("car-alpine-cda9887"),
-            "car-pioneer-p99rs"
-        );
-        assert_eq!(
-            default_companion_preset_id("car-kenwood-kdc"),
-            "car-alpine-cda9887"
-        );
+        assert_eq!(default_companion_preset_id("car-pioneer-p99rs"), "car-alpine-cda9887");
+        assert_eq!(default_companion_preset_id("car-sony-xr-c900"), "car-pioneer-p99rs");
+        assert_eq!(default_companion_preset_id("car-alpine-cda9887"), "car-pioneer-p99rs");
+        assert_eq!(default_companion_preset_id("car-kenwood-kdc"), "car-alpine-cda9887");
         assert_eq!(default_companion_preset_id("vectorscope"), "phosphor-scope");
         assert_eq!(default_companion_preset_id("phosphor-scope"), "vectorscope");
         assert_eq!(default_companion_preset_id("spectrogram"), "loudness-radar");
@@ -715,12 +629,7 @@ mod tests {
         for p in PRESET_CATALOG {
             let comp = default_companion_preset_id(p.id);
             assert_ne!(comp, p.id, "companion for {} must differ from itself", p.id);
-            assert!(
-                find_preset_by_id(comp).is_some(),
-                "companion {} for {} missing from PRESET_CATALOG",
-                comp,
-                p.id
-            );
+            assert!(find_preset_by_id(comp).is_some(), "companion {comp} missing for {}", p.id);
         }
     }
 }

@@ -45,10 +45,10 @@ pub fn run_stage_f4_verification_gate(soak: bool, snapshots: bool) -> Result<(),
     let mut ui =
         StudioUiOverlay::new(&renderer.device, &renderer.queue, renderer.output_format());
 
-    // 1. Gate A: Catalog classification (91 total: 39 physical faceplates / 52 bare) & native-DPI 2D rendering
-    if PRESET_CATALOG.len() != 91 {
+    // 1. Gate A: Catalog classification (92 total: 40 physical faceplates / 52 bare) & native-DPI 2D rendering
+    if PRESET_CATALOG.len() != 92 {
         return Err(format!(
-            "expected exactly 91 active presets in PRESET_CATALOG, found {}",
+            "expected exactly 92 active presets in PRESET_CATALOG, found {}",
             PRESET_CATALOG.len()
         ));
     }
@@ -57,9 +57,9 @@ pub fn run_stage_f4_verification_gate(soak: bool, snapshots: bool) -> Result<(),
         .filter(|p| p.has_physical_faceplate)
         .count();
     let bare_count = PRESET_CATALOG.len() - fp_count;
-    if fp_count != 39 || bare_count != 52 {
+    if fp_count != 40 || bare_count != 52 {
         return Err(format!(
-            "expected 39 faceplate / 52 bare presets, got {fp_count} faceplate / {bare_count} bare"
+            "expected 40 faceplate / 52 bare presets, got {fp_count} faceplate / {bare_count} bare"
         ));
     }
 

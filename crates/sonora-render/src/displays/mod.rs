@@ -44,6 +44,7 @@ pub mod vfd_se_9;
 pub mod vfd_seq_711;
 pub mod vfd_sh_8066;
 pub mod vfd_sony_xrc900;
+pub mod vfd_ta_e9000;
 pub mod vu_ta_n77es;
 pub mod wave21_voxel_pcb;
 pub mod wave22_caustic_nature;
@@ -63,6 +64,9 @@ pub use vfd_seq_711::{VfdSeq711Controller, VfdSeq711Provider, VfdSeq711Uniform};
 pub use vfd_sh_8066::{VfdSh8066Controller, VfdSh8066Provider, VfdSh8066Uniform};
 pub use vfd_sony_xrc900::{
     VfdSonyXrC900Controller, VfdSonyXrC900Geometry, VfdSonyXrC900Provider, VfdSonyXrC900Uniform,
+};
+pub use vfd_ta_e9000::{
+    TaE9000VfdDisplay, VfdTaE9000Geometry, VfdTaE9000Provider, VfdTaE9000Uniform,
 };
 pub use vu_ta_n77es::{VuTaN77EsController, VuTaN77EsProvider, VuTaN77EsUniform};
 pub use car_vfd_wave03::{CarVfdWave03Pipelines, CarVfdWave03Runtime, CarWave03VfdUniform};
@@ -684,7 +688,8 @@ impl HardwareDisplayCompute {
             | HardwareDisplayKind::NatureBasaltMagma
             | HardwareDisplayKind::NatureOnyxVein
             | HardwareDisplayKind::NatureBiolumBark
-            | HardwareDisplayKind::VuTaN77Es => return,
+            | HardwareDisplayKind::VuTaN77Es
+            | HardwareDisplayKind::VfdTaE9000Es => return,
             HardwareDisplayKind::VfdCyanCoral => {
                 (&self.vfd_pipeline, &self.bg_vfd, self.vfd_w, self.vfd_h)
             }

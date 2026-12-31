@@ -669,4 +669,48 @@ pub(crate) const TA_N77ES_PARAMS: &[PresetParamDescriptor] = &[
     },
 ];
 
+pub(crate) const TA_E9000_VFD_MODE_OPTS: &[&str] = &[
+    "18-Band Cinema RTA",
+    "DCS 5.1 Reflection Stage",
+    "3-Band PEQ + RTA",
+];
+
+pub(crate) const TA_E9000_SF_OPTS: &[&str] = &[
+    "2CH DIRECT",
+    "CINEMA EX-A",
+    "VIRTUAL M.D.",
+    "HALL A",
+    "JAZZ CLUB",
+];
+
+pub(crate) const TA_E9000ES_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "e9000_vfd_mode",
+        label: "VFD Mode",
+        kind: PresetParamKind::ChoiceEnum {
+            options: TA_E9000_VFD_MODE_OPTS,
+            default_index: 0,
+        },
+    },
+    PresetParamDescriptor {
+        id: "e9000_sound_field",
+        label: "Sound Field",
+        kind: PresetParamKind::ChoiceEnum {
+            options: TA_E9000_SF_OPTS,
+            default_index: 0,
+        },
+    },
+    PresetParamDescriptor {
+        id: "phosphor_core",
+        label: "VFD Core",
+        kind: PresetParamKind::FloatSlider {
+            min: 0.0,
+            max: 1.0,
+            default: 0.46,
+            step: 0.02,
+            unit: "",
+        },
+    },
+];
+
 pub(crate) use crate::params_mastering_e::*;

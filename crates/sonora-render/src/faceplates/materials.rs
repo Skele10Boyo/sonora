@@ -364,7 +364,7 @@ impl OpticalMaterialTexture {
     }
 }
 
-/// Shared resident pack of all 4 seamless `512x512` optical macro material tiles (`~5.33 MB` VRAM).
+/// Shared resident pack of all 6 seamless `512x512` optical macro material tiles (`~8.00 MB` VRAM).
 /// Allocated once on `SonoraRenderer` and accounted in `shared_bytes` so preset switches incur
 /// `0` bytes of dynamic allocation or churn.
 pub struct OpticalMaterialPack {
@@ -373,6 +373,8 @@ pub struct OpticalMaterialPack {
     pub anodized_black_al: OpticalMaterialTexture,
     pub clear_silver_al: OpticalMaterialTexture,
     pub warm_cotton_cardstock: OpticalMaterialTexture,
+    pub satin_champagne_gold_al: OpticalMaterialTexture,
+    pub sapphire_cerulean_meter_card: OpticalMaterialTexture,
     pub vram_bytes: u64,
 }
 
@@ -403,16 +405,32 @@ impl OpticalMaterialPack {
             "warm_cotton_vu_cardstock.png",
             [233, 220, 196],
         );
+        let satin_champagne_gold_al = OpticalMaterialTexture::from_material_file(
+            device,
+            queue,
+            "satin_champagne_gold_al.png",
+            [207, 193, 168],
+        );
+        let sapphire_cerulean_meter_card = OpticalMaterialTexture::from_material_file(
+            device,
+            queue,
+            "sapphire_cerulean_meter_card.png",
+            [18, 106, 226],
+        );
         let vram_bytes = santos_rosewood.vram_bytes
             + anodized_black_al.vram_bytes
             + clear_silver_al.vram_bytes
-            + warm_cotton_cardstock.vram_bytes;
+            + warm_cotton_cardstock.vram_bytes
+            + satin_champagne_gold_al.vram_bytes
+            + sapphire_cerulean_meter_card.vram_bytes;
         Self {
             sampler,
             santos_rosewood,
             anodized_black_al,
             clear_silver_al,
             warm_cotton_cardstock,
+            satin_champagne_gold_al,
+            sapphire_cerulean_meter_card,
             vram_bytes,
         }
     }
@@ -423,7 +441,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn all_four_optical_materials_decode_and_wrap_seamlessly() {
+    fn all_six_optical_materials_decode_and_wrap_seamlessly() {
         // 1. Explicit non-premultiplied preservation check: RGB must NOT be scaled by Alpha.
         let mut synth = Vec::with_capacity(4 * 4 * 4);
         for _ in 0..16 {
@@ -440,6 +458,8 @@ mod tests {
             "anodized_black_brushed_al.png",
             "clear_silver_rack_al.png",
             "warm_cotton_vu_cardstock.png",
+            "satin_champagne_gold_al.png",
+            "sapphire_cerulean_meter_card.png",
         ];
         for fname in files {
             let path = OpticalMaterialTexture::resolve_material_path(fname);

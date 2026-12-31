@@ -196,7 +196,7 @@ mod tests {
     }
 
     #[test]
-    fn bespoke_faceplate_pill_unlocks_only_ten_bespoke_units() {
+    fn bespoke_faceplate_pill_unlocks_only_eleven_bespoke_units() {
         let unlocked: Vec<&str> = PRESET_CATALOG
             .iter()
             .filter(|p| p.has_bespoke_faceplate)
@@ -215,6 +215,7 @@ mod tests {
                 "technics-sh8066-touch",
                 "klark-dn60-rt60",
                 "hw-ta-n77",
+                "hw-ta-e9000",
             ]
         );
     }

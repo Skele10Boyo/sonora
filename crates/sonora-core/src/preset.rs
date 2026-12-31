@@ -154,6 +154,7 @@ pub enum HardwareDisplayKind {
     NatureOnyxVein,
     NatureBiolumBark,
     VuTaN77Es,
+    VfdTaE9000Es,
 }
 
 impl HardwareDisplayKind {
@@ -564,6 +565,7 @@ impl PresetMetadata {
                 (FaceplateFinish::ChampagneGold, [0.12, 0.95, 0.70])
             }
             "hw-ta-n77" => (FaceplateFinish::DarkAnodizedTitanium, [1.00, 0.62, 0.20]),
+            "hw-ta-e9000" => (FaceplateFinish::ChampagneGold, [1.00, 0.72, 0.30]),
             "hw-seq-711" => (FaceplateFinish::MatteObsidianBlack, [0.30, 0.95, 1.00]),
             "hw-ta-e2000" | "hw-ta-e1000" | "hw-str-d2020" | "sony-rolly-kinetic" => {
                 (FaceplateFinish::DarkAnodizedTitanium, [0.14, 0.96, 0.72])

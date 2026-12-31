@@ -221,3 +221,13 @@ const PASS_E4_SCOPE_SHADERS: [(&str, &str); 2] = [
 fn pass_e4_scope_wgsl_has_zero_reserved_word_bindings() {
     assert_no_reserved_word_bindings(&PASS_E4_SCOPE_SHADERS);
 }
+
+const PASS_F1_TA_E9000_SHADERS: [(&str, &str); 2] = [
+    ("vfd_ta_e9000.wgsl", include_str!("../shaders/vfd_ta_e9000.wgsl")),
+    ("faceplate_ta_e9000.wgsl", include_str!("../shaders/faceplate_ta_e9000.wgsl")),
+];
+
+#[test]
+fn pass_f1_ta_e9000_wgsl_has_zero_reserved_word_bindings() {
+    assert_no_reserved_word_bindings(&PASS_F1_TA_E9000_SHADERS);
+}

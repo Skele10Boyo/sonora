@@ -192,6 +192,21 @@ pub trait DisplayController: Send {
         _is_bare_viewport: bool,
     ) {}
 
+    /// Optional front-panel VFD/DSP/input/stream/dimmer/mute/volume sync for bespoke `hw-ta-e9000`.
+    #[allow(clippy::too_many_arguments)]
+    fn sync_ta_e9000_panel(
+        &mut self,
+        _vfd_mode: u8,
+        _sf_mode: u8,
+        _eq_preset: u8,
+        _input_idx: u8,
+        _stream_diag: bool,
+        _dimmer_gain: f32,
+        _muted: bool,
+        _volume_norm: f32,
+        _is_bare_viewport: bool,
+    ) {}
+
     /// Instantaneous colored light spill cast onto adjacent hardware chamfers and troughs.
     fn diegetic_bounce(&self) -> DiegeticBounceLight {
         DiegeticBounceLight::default()

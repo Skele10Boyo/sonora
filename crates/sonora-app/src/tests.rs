@@ -226,6 +226,7 @@ use super::*;
                     | "technics-sh8066-touch"
                     | "klark-dn60-rt60"
                     | "hw-ta-n77"
+                    | "hw-ta-e9000"
             ) {
                 PresentationMode::FrontFaceplate2D
             } else {
@@ -252,7 +253,7 @@ use super::*;
                 false_count += 1;
             }
         }
-        assert_eq!(true_count, 10);
+        assert_eq!(true_count, 11);
         assert_eq!(false_count, 81);
     }
 
