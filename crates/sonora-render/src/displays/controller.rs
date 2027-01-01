@@ -117,6 +117,24 @@ pub trait DisplayController: Send {
         _is_bare_viewport: bool,
     ) {}
 
+    /// Optional front-panel DSP/EQ/PEQ/Jog sync for bespoke 24-band VFD (`technics-vfd`).
+    #[allow(clippy::too_many_arguments)]
+    fn sync_ge90_panel(
+        &mut self,
+        _dsp_mode: u8,
+        _eq_preset: u8,
+        _user_slot: i8,
+        _eq_on: bool,
+        _spectrum_mode: u8,
+        _selected_band: u8,
+        _peq_band_idx: [u8; 3],
+        _peq_gains_db: [f32; 3],
+        _q_narrow: bool,
+        _jog_freq_mode: bool,
+        _dimmer_gain: f32,
+        _is_bare_viewport: bool,
+    ) {}
+
     /// Optional front-panel channel/mode/memory/lock sync for bespoke `technics-sh8066-touch`.
     #[allow(clippy::too_many_arguments)]
     fn sync_sh_8066_panel(
@@ -569,7 +587,8 @@ pub(crate) fn build_default_controller_registry(
         ScopeProvider, ScopesWave13Provider, ScopesWave14Provider, SpectrogramProvider,
         VfdKenwoodKdcProvider, VfdSe9Provider, VfdSeq333Provider, VfdSeq411Provider,
         VfdSeq711Provider, VfdSh8066Provider, VfdSonyXrC900Provider, VfdStrD2020Provider,
-        VfdTaE1000Provider, VfdTaE9000Provider, VuTaN77EsProvider, Wave16FlagshipProvider,
+        VfdTaE1000Provider, VfdTaE9000Provider, VfdTechnicsGe90Provider, VuTaN77EsProvider,
+        Wave16FlagshipProvider,
     };
     let mut reg = DisplayControllerRegistry::new();
     reg.register(RtaWave11Provider::new(device, audio_group0));
@@ -588,6 +607,7 @@ pub(crate) fn build_default_controller_registry(
     reg.register(VfdSeq711Provider::new(device, audio_group0));
     reg.register(VfdSh8066Provider::new(device, audio_group0));
     reg.register(VfdSe9Provider::new(device, audio_group0));
+    reg.register(VfdTechnicsGe90Provider::new(device, audio_group0));
     reg.register(LedKlarkDn60Provider::new(device, audio_group0));
     reg.register(OelPioneerP99RsProvider::new(device, audio_group0));
     reg.register(BioliteAlpineCda9887Provider::new(device, audio_group0));

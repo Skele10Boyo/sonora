@@ -319,6 +319,7 @@ pub fn default_companion_preset_id(left_id: &str) -> &'static str {
         "hw-seq-333" => "hw-ta-n77",
         "hw-seq-711" => "hw-ta-n77",
         "hw-seq-411" => "hw-str-d2020",
+        "technics-vfd" => "technics-sh8066-touch",
         "technics-sh8066-touch" => "sansui-se9-servo",
         "sansui-se9-servo" => "technics-sh8066-touch",
         "klark-dn60-rt60" => {
@@ -610,7 +611,7 @@ mod tests {
         let actual: Vec<&str> = PRESET_CATALOG.iter().map(|p| p.id).collect();
         assert_eq!(actual.as_slice(), &expected);
         assert_eq!(PRESET_CATALOG.iter().filter(|p| p.has_physical_faceplate).count(), 40);
-        assert_eq!(PRESET_CATALOG.iter().filter(|p| p.has_bespoke_faceplate).count(), 15);
+        assert_eq!(PRESET_CATALOG.iter().filter(|p| p.has_bespoke_faceplate).count(), 16);
     }
 
     #[test]
@@ -623,6 +624,7 @@ mod tests {
         assert_eq!(default_companion_preset_id("hw-seq-333"), "hw-ta-n77");
         assert_eq!(default_companion_preset_id("hw-seq-711"), "hw-ta-n77");
         assert_eq!(default_companion_preset_id("hw-seq-411"), "hw-str-d2020");
+        assert_eq!(default_companion_preset_id("technics-vfd"), "technics-sh8066-touch");
         assert_eq!(default_companion_preset_id("technics-sh8066-touch"), "sansui-se9-servo");
         assert_eq!(default_companion_preset_id("sansui-se9-servo"), "technics-sh8066-touch");
         assert_eq!(default_companion_preset_id("klark-dn60-rt60"), "vectorscope");

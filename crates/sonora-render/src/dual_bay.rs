@@ -665,3 +665,7 @@ impl crate::renderer::SonoraRenderer {
 #[cfg(test)]
 #[path = "dual_bay_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "dual_bay_wave_g_tests.rs"]
+mod wave_g_tests;

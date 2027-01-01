@@ -15,6 +15,7 @@ pub enum SilentAuditCheck {
     TaE2000Vfd,
     TaE9000Vfd,
     StrD2020Vfd,
+    Ge90Vfd,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -162,6 +163,33 @@ pub const BESPOKE_AUDIT_SPECS: &[BespokeAuditSpec] = &[
         mock_params: &[("VFD Glow", "1.10", 0.55), ("Curve Slot", "M1", 0.0), ("Dimmer", "100%", 0.0)],
         silent_check: SilentAuditCheck::Seq711Vfd,
         rng_seed: 0x5E00_0711,
+    },
+    BespokeAuditSpec {
+        preset_id: "technics-vfd",
+        label: "Technics SH-GE90",
+        out_dir: "artifacts/ge90_audit",
+        file_5k: "01_ge90_faceplate_5k_5120x1440.png",
+        file_1080_tune: "02_ge90_faceplate_1080p_with_tune.png",
+        file_crop_header: "03_crop_1to1_5k_ge90_header_and_left_controls.png",
+        file_crop_display: "04_crop_1to1_5k_ge90_vfd_detail.png",
+        file_bare_5k: "05_ge90_bare_5k_5120x1440.png",
+        file_silent_1080: "06_ge90_silent_1080p.png",
+        audit_params: &[
+            ("dsp_mode", 1.0),
+            ("eq_preset", 1.0),
+            ("eq_on", 1.0),
+            ("spectrum_mode", 0.0),
+            ("peq_low_db", 5.5),
+            ("peq_mid_db", -2.5),
+            ("peq_high_db", 6.5),
+        ],
+        mock_params: &[
+            ("Sound Field", "HALL", 1.0 / 6.0),
+            ("Fixed EQ", "CLEAR", 0.20),
+            ("Spectrum Mode", "24-BAND BAR + PEAK", 0.0),
+        ],
+        silent_check: SilentAuditCheck::Ge90Vfd,
+        rng_seed: 0x6E90_1992,
     },
     BespokeAuditSpec {
         preset_id: "technics-sh8066-touch",

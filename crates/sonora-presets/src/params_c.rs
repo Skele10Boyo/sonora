@@ -104,3 +104,43 @@ pub(crate) const SEQ_411_PARAMS: &[PresetParamDescriptor] = &[
     },
 ];
 
+pub(crate) const GE90_DSP_OPTS: &[&str] = &[
+    "FLAT / BYPASS",
+    "HALL",
+    "LIVE",
+    "DISCO",
+    "CHURCH",
+    "STADIUM",
+    "THEATER",
+];
+pub(crate) const GE90_EQ_OPTS: &[&str] =
+    &["HEAVY", "CLEAR", "SOFT", "VOCAL", "HEADPHONE", "CAR"];
+pub(crate) const GE90_SPEC_OPTS: &[&str] =
+    &["24-BAND BAR + PEAK", "EQ CURVE + RTA", "AURORA HOLD"];
+
+pub(crate) const TECHNICS_GE90_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "ge90_dsp_mode",
+        label: "Sound Field",
+        kind: PresetParamKind::ChoiceEnum {
+            options: GE90_DSP_OPTS,
+            default_index: 1,
+        },
+    },
+    PresetParamDescriptor {
+        id: "ge90_eq_preset",
+        label: "Fixed EQ",
+        kind: PresetParamKind::ChoiceEnum {
+            options: GE90_EQ_OPTS,
+            default_index: 1,
+        },
+    },
+    PresetParamDescriptor {
+        id: "ge90_spectrum_mode",
+        label: "Spectrum Mode",
+        kind: PresetParamKind::ChoiceEnum {
+            options: GE90_SPEC_OPTS,
+            default_index: 0,
+        },
+    },
+];

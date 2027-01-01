@@ -9,8 +9,6 @@ use sonora_core::{
 use crate::audio_gpu::AudioGroup0Resources;
 use crate::displays::DiegeticBounceLight;
 
-pub const WAVE02_W_WIDE: u32 = 1280;
-pub const WAVE02_H_STD: u32 = 256;
 pub const WAVE02_W_STD: u32 = 1024;
 pub const WAVE02_H_MHC: u32 = 384;
 
@@ -20,10 +18,6 @@ const PEAK_DECAY_PER_SEC: f32 = 0.62;
 pub const BANDS_15_MHC_HZ: [f32; 15] = [
     31.5, 50.0, 80.0, 125.0, 200.0, 315.0, 500.0, 800.0, 1250.0, 2000.0, 3150.0, 5000.0, 8000.0,
     12500.0, 16000.0,
-];
-pub const BANDS_24_GE90_HZ: [f32; 24] = [
-    31.5, 40.0, 53.0, 70.0, 92.0, 120.0, 160.0, 210.0, 275.0, 360.0, 475.0, 625.0, 825.0, 1090.0,
-    1430.0, 1890.0, 2490.0, 3280.0, 4320.0, 5700.0, 7510.0, 9900.0, 12800.0, 16000.0,
 ];
 
 /// 16-byte-aligned uniform buffer shared by all 5 Wave 02 multi-band VFD compute shaders.
@@ -214,7 +208,6 @@ fn sample_band_energy(
 pub struct SonyVfdWave02Pipelines {
     bgl: wgpu::BindGroupLayout,
     pipe_mhc99es: wgpu::ComputePipeline,
-    pipe_ge90: wgpu::ComputePipeline,
 }
 
 impl SonyVfdWave02Pipelines {
@@ -264,10 +257,6 @@ impl SonyVfdWave02Pipelines {
         Self {
             bgl,
             pipe_mhc99es: make("vfd_mhc_99es", include_str!("../shaders/vfd_mhc_99es.wgsl")),
-            pipe_ge90: make(
-                "vfd_technics_ge90",
-                include_str!("../shaders/vfd_technics_ge90.wgsl"),
-            ),
         }
     }
 
@@ -276,10 +265,7 @@ impl SonyVfdWave02Pipelines {
         device: &wgpu::Device,
         kind: HardwareDisplayKind,
     ) -> SonyVfdWave02Runtime {
-        let (width, height, label) = match kind {
-            HardwareDisplayKind::VfdMhc99Es => (WAVE02_W_STD, WAVE02_H_MHC, "sonora_vfd_mhc_99es"),
-            _ => (WAVE02_W_WIDE, WAVE02_H_STD, "sonora_vfd_technics_ge90"),
-        };
+        let (width, height, label) = (WAVE02_W_STD, WAVE02_H_MHC, "sonora_vfd_mhc_99es");
 
         let tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some(label),
@@ -398,10 +384,7 @@ impl SonyVfdWave02Pipelines {
         dt_sec: f32,
     ) {
         rt.update_uniform(queue, snap, dt_sec);
-        let pipe = match rt.kind {
-            HardwareDisplayKind::VfdMhc99Es => &self.pipe_mhc99es,
-            _ => &self.pipe_ge90,
-        };
+        let pipe = &self.pipe_mhc99es;
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("sonora_wave02_vfd_pass"),
             timestamp_writes: None,
@@ -464,11 +447,7 @@ impl SonyVfdWave02Runtime {
     }
 
     pub fn diegetic_bounce(&self) -> DiegeticBounceLight {
-        let color = match self.kind {
-            HardwareDisplayKind::VfdTechnicsGe90 => [0.22, 0.90, 0.84],
-            HardwareDisplayKind::VfdMhc99Es => [0.24, 0.88, 0.94],
-            _ => [0.16, 0.92, 0.78],
-        };
+        let color = [0.24, 0.88, 0.94];
         DiegeticBounceLight {
             pos_radius: [0.0, 0.06, 0.16, 0.55],
             color_power: [color[0], color[1], color[2], 0.06 + 0.58 * self.bounce_energy.clamp(0.0, 1.0)],
@@ -508,17 +487,8 @@ impl SonyVfdWave02Runtime {
         }
 
         self.eq_markers = [0.0; 24];
-        match self.kind {
-            HardwareDisplayKind::VfdMhc99Es => {
-                for (i, &hz) in BANDS_15_MHC_HZ.iter().enumerate() {
-                    self.eq_markers[i] = (eval_channel_eq_db(state, hz, false) / 12.0).clamp(-1.0, 1.0);
-                }
-            }
-            _ => {
-                for (i, &hz) in BANDS_24_GE90_HZ.iter().enumerate() {
-                    self.eq_markers[i] = (eval_channel_eq_db(state, hz, false) / 12.0).clamp(-1.0, 1.0);
-                }
-            }
+        for (i, &hz) in BANDS_15_MHC_HZ.iter().enumerate() {
+            self.eq_markers[i] = (eval_channel_eq_db(state, hz, false) / 12.0).clamp(-1.0, 1.0);
         }
     }
 
@@ -552,37 +522,18 @@ impl SonyVfdWave02Runtime {
             (self.r_meter - 1.6 * dt).max(target_r)
         };
 
-        match self.kind {
-            HardwareDisplayKind::VfdMhc99Es => {
-                for (i, &fc) in BANDS_15_MHC_HZ.iter().enumerate() {
-                    let lv = sample_band_energy(
-                        &snap.bands_512_mid,
-                        Some(&snap.cqt_84),
-                        fc,
-                        i,
-                        15,
-                        tr,
-                        0.78,
-                        1.28,
-                    );
-                    self.step_ballistic(i, lv, dt);
-                }
-            }
-            _ => {
-                for (i, &fc) in BANDS_24_GE90_HZ.iter().enumerate() {
-                    let lv = sample_band_energy(
-                        &snap.bands_512_mid,
-                        Some(&snap.cqt_84),
-                        fc,
-                        i,
-                        24,
-                        tr,
-                        0.84,
-                        1.19,
-                    );
-                    self.step_ballistic(i, lv, dt);
-                }
-            }
+        for (i, &fc) in BANDS_15_MHC_HZ.iter().enumerate() {
+            let lv = sample_band_energy(
+                &snap.bands_512_mid,
+                Some(&snap.cqt_84),
+                fc,
+                i,
+                15,
+                tr,
+                0.78,
+                1.28,
+            );
+            self.step_ballistic(i, lv, dt);
         }
 
         let mut e_sum = 0.0_f32;
@@ -591,10 +542,7 @@ impl SonyVfdWave02Runtime {
                 e_sum += v.clamp(0.0, 1.0);
             }
         }
-        let n_active = match self.kind {
-            HardwareDisplayKind::VfdMhc99Es => 15.0,
-            _ => 24.0,
-        };
+        let n_active = 15.0;
         let e_target = (e_sum / n_active).clamp(0.0, 1.0);
         self.bounce_energy = (self.bounce_energy + (e_target - self.bounce_energy) * 0.28).clamp(0.0, 1.0);
 

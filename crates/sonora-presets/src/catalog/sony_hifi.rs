@@ -277,12 +277,12 @@ pub(crate) const PRESET_HW_SONY_MHC_99ES: PresetMetadata = PresetMetadata {
 pub(crate) const PRESET_TECHNICS_VFD: PresetMetadata = PresetMetadata {
         id: "technics-vfd",
         title: "Technics SH-GE90 DSP/EQ",
-        subtitle: "1992 Curved-Top Charcoal-Umber · 24-Band Cyan/Coral VFD · Jog",
+        subtitle: "1992 Curved-Top Charcoal-Umber \u{00b7} 24-Band Cyan/Amber VFD & 3-Band PEQ \u{00b7} Jog Shuttle",
         realm: VisualRealm::LabMastering,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::VfdTechnicsGe90,
         has_physical_faceplate: true,
-        has_bespoke_faceplate: false,
+        has_bespoke_faceplate: true,
         glb_path: None,
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -295,7 +295,7 @@ pub(crate) const PRESET_TECHNICS_VFD: PresetMetadata = PresetMetadata {
             far: 40.0,
         },
         bounds: DECK_BOUNDS,
-        params: COHORT_A_VFD_PARAMS,
+        params: TECHNICS_GE90_PARAMS,
     };
 
 pub(crate) const PRESET_HW_TA_N77: PresetMetadata = PresetMetadata {

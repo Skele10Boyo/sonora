@@ -196,7 +196,7 @@ mod tests {
     }
 
     #[test]
-    fn bespoke_faceplate_pill_unlocks_only_fifteen_bespoke_units() {
+    fn bespoke_faceplate_pill_unlocks_only_sixteen_bespoke_units() {
         let unlocked: Vec<&str> = PRESET_CATALOG
             .iter()
             .filter(|p| p.has_bespoke_faceplate)
@@ -211,6 +211,7 @@ mod tests {
                 "hw-seq-333",
                 "hw-seq-711",
                 "hw-seq-411",
+                "technics-vfd",
                 "car-pioneer-p99rs",
                 "car-sony-xr-c900",
                 "car-alpine-cda9887",

@@ -222,6 +222,7 @@ use super::*;
                     | "hw-seq-333"
                     | "hw-seq-711"
                     | "hw-seq-411"
+                    | "technics-vfd"
                     | "car-pioneer-p99rs"
                     | "car-sony-xr-c900"
                     | "car-alpine-cda9887"
@@ -257,8 +258,8 @@ use super::*;
                 false_count += 1;
             }
         }
-        assert_eq!(true_count, 15);
-        assert_eq!(false_count, 77);
+        assert_eq!(true_count, 16);
+        assert_eq!(false_count, 76);
     }
 
     #[test]

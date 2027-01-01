@@ -114,6 +114,7 @@ pub fn preset_wave_tag(index: usize) -> &'static str {
             HardwareDisplayKind::VfdSeq333Es
                 | HardwareDisplayKind::VfdSeq711
                 | HardwareDisplayKind::VfdSeq411
+                | HardwareDisplayKind::VfdTechnicsGe90
         )
     {
         "W02"

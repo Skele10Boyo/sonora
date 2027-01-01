@@ -49,6 +49,9 @@ pub use faceplates::{
     faceplate_ta_e9000::{
         SonyTaE9000Faceplate, TaE9000Layout, TaE9000State, TaE9000Uniform,
     },
+    faceplate_technics_ge90::{
+        TechnicsGe90Faceplate, TechnicsGe90Layout, TechnicsGe90State, TechnicsGe90Uniform,
+    },
     create_bespoke_faceplate, create_decal_trilinear_sampler, create_material_periodic_sampler,
     compute_cavity_radiance_4zone, has_bespoke_faceplate_2d, is_registered_bespoke_faceplate,
     klark_dn60::{
@@ -102,6 +105,8 @@ pub use displays::{
     VfdSonyXrC900Controller, VfdSonyXrC900Geometry, VfdSonyXrC900Provider, VfdSonyXrC900Uniform,
     VfdStrD2020Controller, VfdStrD2020Geometry, VfdStrD2020Provider, VfdStrD2020Uniform,
     VfdTaE9000Geometry, VfdTaE9000Provider, VfdTaE9000Uniform,
+    VfdTechnicsGe90Controller, VfdTechnicsGe90Geometry, VfdTechnicsGe90Provider,
+    VfdTechnicsGe90Uniform,
     VuTaN77EsController, VuTaN77EsProvider, VuTaN77EsUniform,
     Wave16FlagshipProvider, Wave20PhysicalOpticsController, Wave20PhysicalOpticsProvider,
     Wave21VoxelPcbController, Wave21VoxelPcbProvider,

@@ -136,6 +136,7 @@ pub fn compute_cavity_radiance_4zone(
                     mix3([0.42, 0.68, 0.74], [1.00, 0.30, 0.14], crest * 0.55)
                 }
             }
+            "technics-vfd" => mix3([0.267, 0.949, 0.847], [1.000, 0.471, 0.220], 0.18 + 0.56 * crest),
             "technics-sh8066-touch" => mix3([0.14, 0.95, 0.78], [1.00, 0.38, 0.12], crest * 0.70),
             "sansui-se9-servo" => mix3([0.12, 0.84, 1.00], [0.92, 0.56, 0.38], crest * 0.55),
             "klark-dn60-rt60" => [1.00, 0.11, 0.07],
@@ -195,6 +196,7 @@ mod tests {
             "hw-seq-333",
             "hw-seq-411",
             "hw-seq-711",
+            "technics-vfd",
             "technics-sh8066-touch",
             "sansui-se9-servo",
             "klark-dn60-rt60",
@@ -230,6 +232,7 @@ mod tests {
             "hw-seq-333",
             "hw-seq-411",
             "hw-seq-711",
+            "technics-vfd",
             "technics-sh8066-touch",
             "sansui-se9-servo",
             "klark-dn60-rt60",

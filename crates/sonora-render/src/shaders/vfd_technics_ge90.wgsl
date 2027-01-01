@@ -1,310 +1,421 @@
-// Bespoke 24-Band Narrowband Dual-Color Dot-Matrix VFD Compute Shader
-// Target: 1280x256 Rgba16Float — 1992 Technics SH-GE90 Digital Sound Processor
+// Bespoke 3-Plane 24-Band Cyan/Amber VFD + 3-Band PEQ Spline Compute Shader
+// 1992 Technics SH-GE90 Digital Sound Processor / 24-Band Parametric Equalizer
+// Compiled with GROUP0_WGSL_HEADER prepended (uses sonora_iso31_lrhp & sonora_transient_punch).
+//   Mode 0: 24-BAND BAR + PEAK (+ subtle 3-band PEQ spline overlay)
+//   Mode 1: EQ CURVE + RTA (prominent 3-band PEQ spline + dimmed 24-band RTA floor)
+//   Mode 2: AURORA HOLD (glowing cyan-to-amber persistence trails above live bars)
 
-struct SonoraAudioUniform {
-    tempo_and_pulse: vec4<f32>,
-    ballistics: vec4<f32>,
-    spectral_energy: vec4<f32>,
-    loudness_a: vec4<f32>,
-    loudness_key: vec4<f32>,
-    phase_corr_8: array<vec4<f32>, 2>,
-    chroma_12: array<vec4<f32>, 3>,
-};
-
-struct SonyWave02VfdUniform {
+struct VfdTechnicsGe90Uniform {
+    canvas: vec4<f32>,      // [total_w, total_h, top_strip_h, bot_strip_h]
+    grid: vec4<f32>,        // [grid_x0, grid_w, grid_y0, grid_h]
+    scale_box: vec4<f32>,   // [scale_x0, scale_w, header_rule_y, is_bare_01]
+    state_a: vec4<f32>,     // [spectrum_mode, dsp_mode, eq_on_01, q_narrow_01]
+    state_b: vec4<f32>,     // [dimmer_gain, phosphor_gain, silent_gate, punch]
+    peq_bands: vec4<f32>,   // [low_band_idx, mid_band_idx, high_band_idx, selected_band]
+    peq_gains_q: vec4<f32>, // [low_db, mid_db, high_db, peq_q_val]
+    pill_boxes: array<vec4<f32>, 4>,
     levels_24: array<vec4<f32>, 6>,
     peaks_24: array<vec4<f32>, 6>,
-    eq_markers_24: array<vec4<f32>, 6>,
-    eq_curve_32: array<vec4<f32>, 8>,
-    status_a: vec4<f32>, // [dbfb_active, dbfb_gain_norm, surround_active, venue_code]
-    status_b: vec4<f32>,
-    tuning: vec4<f32>, // [phosphor_core, graticule_exc, anode_mesh_or_scan_contrast, 0.0]
+    trails_24: array<vec4<f32>, 6>,
 };
 
-@group(0) @binding(0) var<uniform> u_audio: SonoraAudioUniform;
-@group(0) @binding(1) var t_audio_data: texture_2d<f32>;
-@group(0) @binding(2) var s_audio_sampler: sampler;
-
 @group(1) @binding(0) var t_out: texture_storage_2d<rgba16float, write>;
-@group(1) @binding(1) var<uniform> u_vfd: SonyWave02VfdUniform;
+@group(1) @binding(1) var<uniform> u_vfd: VfdTechnicsGe90Uniform;
+@group(1) @binding(2) var t_top_bot_ink: texture_2d<f32>;
+@group(1) @binding(3) var t_scale_ink: texture_2d<f32>;
 
-const BEZEL_SAFE_INSET_PX: f32 = 24.0;
-const PLOT_HEADROOM_CAP: f32 = 0.84;
+const NUM_BANDS: i32 = 24;
+const NUM_SEGS: i32 = 16;
+
+fn sq(x: f32) -> f32 { return x * x; }
 
 fn safe_fin(v: f32) -> f32 {
     if (!(v == v) || abs(v) > 1.0e4) { return 0.0; }
     return v;
 }
 
-fn safe_fin3(v: vec3<f32>) -> vec3<f32> {
-    return vec3<f32>(safe_fin(v.x), safe_fin(v.y), safe_fin(v.z));
+fn srgb_ch_to_lin(c: f32) -> f32 {
+    let v = clamp(c, 0.0, 1.0);
+    return select(pow((v + 0.055) / 1.055, 2.4), v / 12.92, v <= 0.04045);
 }
 
-fn apply_cohort_a_optics(raw_in: vec3<f32>, gid: vec3<u32>, dims: vec2<u32>, tuning: vec4<f32>, is_oel: bool) -> vec3<f32> {
-    var col = max(safe_fin3(raw_in), vec3<f32>(0.0));
-    let core_ctrl = clamp(safe_fin(tuning.x), 0.0, 1.0);
-    let grid_ctrl = clamp(safe_fin(tuning.y), 0.0, 1.0);
-    let mesh_ctrl = clamp(safe_fin(tuning.z), 0.0, 1.0);
-
-    let px = f32(gid.x);
-    let py = f32(gid.y);
-    let fw = max(f32(dims.x), 1.0);
-    let fh = max(f32(dims.y), 1.0);
-    let inset_x = min(BEZEL_SAFE_INSET_PX, fw * 0.06);
-    let inset_y = min(BEZEL_SAFE_INSET_PX, fh * 0.11);
-    let in_safe = px >= inset_x && px <= fw - inset_x && py >= inset_y && py <= fh - inset_y;
-
-    // Signal-excited etched-glass graticule resting at 6% and brightening to 24%..28% near active energy
-    if (in_safe) {
-        let ux = (px - inset_x) / max(fw - 2.0 * inset_x, 1.0);
-        let uy = (fh - inset_y - py) / max(fh - 2.0 * inset_y, 1.0);
-        let bin_x = i32(clamp(ux * 108.0, 0.0, 127.0));
-        let band_e = clamp(safe_fin(textureLoad(t_audio_data, vec2<i32>(bin_x, 1), 0).b), 0.0, 1.0) * PLOT_HEADROOM_CAP;
-        let h_line = abs(fract(uy * 4.0) - 0.5) < 0.012;
-        let v_line = abs(fract(ux * 8.0) - 0.5) < 0.008;
-        if ((h_line || v_line) && uy >= 0.08 && uy <= PLOT_HEADROOM_CAP && max(col.r, max(col.g, col.b)) < 0.18) {
-            let near_e = exp(-abs(uy - band_e) * 5.5) * band_e;
-            let grat_i = mix(0.06, 0.27, clamp(near_e * (0.45 + 1.05 * grid_ctrl), 0.0, 1.0));
-            let grat_tint = select(vec3<f32>(0.24, 0.72, 0.68), vec3<f32>(0.30, 0.68, 0.96), is_oel);
-            col += grat_tint * grat_i * 0.35;
-        }
-    }
-
-    // Incandescent core desaturation toward crisp white while preserving saturated phosphor envelope
-    let peak_c = max(col.r, max(col.g, col.b));
-    let hot_drive = smoothstep(0.65, 2.20, peak_c);
-    let desat = clamp(core_ctrl * hot_drive * 0.62, 0.0, 0.46);
-    let hot_white = vec3<f32>(1.00, 0.98, 0.95) * peak_c;
-    col = mix(col, hot_white, desat);
-
-    // Subtle hexagonal anode micro-mesh (VFD/FL) or fine dot-pitch pixel matrix (OEL)
-    if (is_oel) {
-        let px_g = (gid.x & 1u) == 0u;
-        let py_g = (gid.y & 1u) == 0u;
-        let pitch_atten = select(1.0, 1.0 - 0.14 * (0.35 + 0.65 * mesh_ctrl), px_g || py_g);
-        col *= pitch_atten;
-    } else {
-        let hx = (gid.x + (gid.y & 2u)) & 3u;
-        let hy = gid.y & 3u;
-        let hex_atten = select(1.0, 1.0 - 0.13 * (0.35 + 0.65 * mesh_ctrl), hx == 0u || hy == 0u);
-        col *= hex_atten;
-    }
-
-    // Soft outer bezel lip safety attenuation keeping edge text/ticks clear of recessed frames
-    let safe_lip = select(0.28, 1.0, px >= inset_x * 0.45 && px <= fw - inset_x * 0.45 && py >= inset_y * 0.40 && py <= fh - inset_y * 0.40);
-    return clamp(col * safe_lip, vec3<f32>(0.0), vec3<f32>(16.0));
+fn aces_inv_ch(y_in: f32) -> f32 {
+    let y = clamp(y_in, 0.0, 0.96);
+    let a = 2.51 - 2.43 * y;
+    let b = 0.03 - 0.59 * y;
+    let c = -0.14 * y;
+    return max((-b + sqrt(max(b * b - 4.0 * a * c, 0.0))) / max(2.0 * a, 1.0e-5), 0.0);
 }
 
+fn srgb_to_hdr(c: vec3<f32>) -> vec3<f32> {
+    let lin = vec3<f32>(srgb_ch_to_lin(c.r), srgb_ch_to_lin(c.g), srgb_ch_to_lin(c.b));
+    return vec3<f32>(aces_inv_ch(lin.r), aces_inv_ch(lin.g), aces_inv_ch(lin.b));
+}
+
+fn phosphor_hdr(c_srgb: vec3<f32>, gain: f32) -> vec3<f32> {
+    return vec3<f32>(srgb_ch_to_lin(c_srgb.r), srgb_ch_to_lin(c_srgb.g), srgb_ch_to_lin(c_srgb.b)) * gain;
+}
 
 fn read24(arr: array<vec4<f32>, 6>, i: i32) -> f32 {
     let idx = clamp(i, 0, 23);
-    return arr[idx / 4][idx % 4];
+    let grp = arr[idx / 4];
+    let lane = idx % 4;
+    if (lane == 0) { return safe_fin(grp.x); }
+    if (lane == 1) { return safe_fin(grp.y); }
+    if (lane == 2) { return safe_fin(grp.z); }
+    return safe_fin(grp.w);
 }
 
-fn glyph_bits(code: u32) -> vec2<u32> {
-    switch (code) {
-        case 45u: { return vec2<u32>(0x1F000000u, 0x000000u); } // -
-        case 48u: { return vec2<u32>(0x1B19110Eu, 0x0E1113u); } // 0
-        case 49u: { return vec2<u32>(0x04040C04u, 0x0E0404u); } // 1
-        case 50u: { return vec2<u32>(0x0201110Eu, 0x1F0804u); } // 2
-        case 52u: { return vec2<u32>(0x120A0602u, 0x02021Fu); } // 4
-        case 57u: { return vec2<u32>(0x0F11110Eu, 0x0C0201u); } // 9
-        case 65u: { return vec2<u32>(0x1F110A04u, 0x111111u); } // A
-        case 66u: { return vec2<u32>(0x1E11111Eu, 0x1E1111u); } // B
-        case 67u: { return vec2<u32>(0x1010110Eu, 0x0E1110u); } // C
-        case 68u: { return vec2<u32>(0x1111121Cu, 0x1C1211u); } // D
-        case 69u: { return vec2<u32>(0x1E10101Fu, 0x1F1010u); } // E
-        case 71u: { return vec2<u32>(0x1710110Eu, 0x0F1111u); } // G
-        case 72u: { return vec2<u32>(0x1F111111u, 0x111111u); } // H
-        case 73u: { return vec2<u32>(0x0404040Eu, 0x0E0404u); } // I
-        case 76u: { return vec2<u32>(0x10101010u, 0x1F1010u); } // L
-        case 78u: { return vec2<u32>(0x15191111u, 0x111113u); } // N
-        case 80u: { return vec2<u32>(0x1E11111Eu, 0x101010u); } // P
-        case 81u: { return vec2<u32>(0x1111110Eu, 0x0D1215u); } // Q
-        case 83u: { return vec2<u32>(0x0E10110Fu, 0x1E1101u); } // S
-        case 85u: { return vec2<u32>(0x11111111u, 0x0E1111u); } // U
-        case 86u: { return vec2<u32>(0x11111111u, 0x040A0Au); } // V
-        case 183u: { return vec2<u32>(0x0C0C0000u, 0x000000u); } // ·
-        default: { return vec2<u32>(0u, 0u); }
+fn sd_round_box(p: vec2<f32>, b: vec2<f32>, r: f32) -> f32 {
+    let q = abs(p) - b + vec2<f32>(r, r);
+    return length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - r;
+}
+
+fn hex_mesh_edge_dist(p_in: vec2<f32>) -> f32 {
+    let r = vec2<f32>(1.0, 1.7320508);
+    let h = r * 0.5;
+    let a = p_in - r * floor(p_in / r + vec2<f32>(0.5));
+    let b = (p_in - h) - r * floor((p_in - h) / r + vec2<f32>(0.5));
+    let gv = select(b, a, dot(a, a) < dot(b, b));
+    let ag = abs(gv);
+    return 0.5 - max(dot(ag, normalize(r)), ag.x);
+}
+
+fn load_top_bot_ink(ix: i32, iy: i32) -> f32 {
+    let d = textureDimensions(t_top_bot_ink);
+    if (ix < 0 || ix >= i32(d.x) || iy < 0 || iy >= i32(d.y)) { return 0.0; }
+    return clamp(textureLoad(t_top_bot_ink, vec2<i32>(ix, iy), 0).r, 0.0, 1.0);
+}
+
+fn load_scale_ink(ix: i32, iy: i32) -> f32 {
+    let d = textureDimensions(t_scale_ink);
+    if (ix < 0 || ix >= i32(d.x) || iy < 0 || iy >= i32(d.y)) { return 0.0; }
+    return clamp(textureLoad(t_scale_ink, vec2<i32>(ix, iy), 0).r, 0.0, 1.0);
+}
+
+fn ge90_iso_idx(bi: i32) -> f32 {
+    switch (bi) {
+        case 0: { return 2.00; }   // 31.5
+        case 1: { return 3.00; }   // 40
+        case 2: { return 4.00; }   // 50
+        case 3: { return 5.00; }   // 63
+        case 4: { return 6.00; }   // 80
+        case 5: { return 7.00; }   // 100
+        case 6: { return 8.00; }   // 125
+        case 7: { return 9.00; }   // 160
+        case 8: { return 10.41; }  // 220
+        case 9: { return 12.00; }  // 315
+        case 10: { return 13.52; } // 450
+        case 11: { return 15.00; } // 630
+        case 12: { return 16.00; } // 800
+        case 13: { return 17.00; } // 1k
+        case 14: { return 18.00; } // 1.25k
+        case 15: { return 19.00; } // 1.6k
+        case 16: { return 20.41; } // 2.2k
+        case 17: { return 22.00; } // 3.15k
+        case 18: { return 23.52; } // 4.5k
+        case 19: { return 25.00; } // 6.3k
+        case 20: { return 26.00; } // 8k
+        case 21: { return 27.00; } // 10k
+        case 22: { return 28.00; } // 12.5k
+        default: { return 29.00; } // 16k
     }
 }
 
-fn sample_dot(code: u32, col: i32, row: i32) -> f32 {
-    if (col < 0 || col > 4 || row < 0 || row > 6) { return 0.0; }
-    let bits = glyph_bits(code);
-    let byte = select((bits.y >> (u32(row - 4) * 8u)) & 0xFFu, (bits.x >> (u32(row) * 8u)) & 0xFFu, row < 4);
-    return select(0.0, 1.0, ((byte >> u32(4 - col)) & 1u) == 1u);
+fn live_band_iso_cqt(bi: i32, gate: f32) -> f32 {
+    if (gate <= 1.0e-4) { return 0.0; }
+    let fi = ge90_iso_idx(bi);
+    let i0 = clamp(i32(floor(fi)), 0, 30);
+    let i1 = min(i0 + 1, 30);
+    let lr0 = sonora_iso31_lrhp(i0);
+    let lr1 = sonora_iso31_lrhp(i1);
+    let raw = mix(max(lr0.r, lr0.g), max(lr1.r, lr1.g), fract(fi));
+    var iso01 = 0.0;
+    if (raw > 1.0e-5) {
+        let db = 20.0 * log(raw) / log(10.0);
+        iso01 = clamp((db + 64.0) / 58.0, 0.0, 1.0);
+    }
+    let cqt_x = i32(clamp(f32(bi) / 23.0 * 511.0, 0.0, 511.0));
+    let cqt_v = safe_fin(textureLoad(t_audio_data, vec2<i32>(cqt_x, 3), 0).r);
+    return max(iso01, cqt_v * 0.72) * gate;
 }
 
-fn draw_badge(px: f32, py: f32, ox: f32, oy: f32, cell: f32, gap: f32, count: i32, kind: i32) -> vec2<f32> {
-    let pitch = cell * 5.0 + gap;
-    let lx = px - ox;
-    let ly = py - oy;
-    if (lx < 0.0 || ly < 0.0 || ly >= cell * 7.0) { return vec2<f32>(0.0); }
-    let ci = i32(floor(lx / pitch));
-    if (ci < 0 || ci >= count) { return vec2<f32>(0.0); }
-    let cx = lx - f32(ci) * pitch;
-    if (cx >= cell * 5.0) { return vec2<f32>(0.0); }
-    let fx = fract(cx / cell);
-    let fy = fract(ly / cell);
-    let in_dot = select(0.0, 1.0, fx > 0.08 && fx < 0.92 && fy > 0.08 && fy < 0.92);
-    var ch = 32u;
-    if (kind == 0) {
-        // "SH-GE90 · 24-BAND DSP" (21)
-        switch (ci) {
-            case 0: { ch = 83u; } case 1: { ch = 72u; } case 2: { ch = 45u; } case 3: { ch = 71u; }
-            case 4: { ch = 69u; } case 5: { ch = 57u; } case 6: { ch = 48u; } case 7: { ch = 32u; }
-            case 8: { ch = 183u; } case 9: { ch = 32u; } case 10: { ch = 50u; } case 11: { ch = 52u; }
-            case 12: { ch = 45u; } case 13: { ch = 66u; } case 14: { ch = 65u; } case 15: { ch = 78u; }
-            case 16: { ch = 68u; } case 17: { ch = 32u; } case 18: { ch = 68u; } case 19: { ch = 83u; }
-            case 20: { ch = 80u; } default: {}
+fn eval_peq_curve_db(x_band: f32) -> f32 {
+    let q_val = clamp(u_vfd.peq_gains_q.w, 0.6, 4.0);
+    let sharp = 0.14 * q_val * q_val;
+    let d0 = x_band - (u_vfd.peq_bands.x + 0.5);
+    let d1 = x_band - (u_vfd.peq_bands.y + 0.5);
+    let d2 = x_band - (u_vfd.peq_bands.z + 0.5);
+    let sum_db = u_vfd.peq_gains_q.x * exp(-d0 * d0 * sharp)
+        + u_vfd.peq_gains_q.y * exp(-d1 * d1 * sharp)
+        + u_vfd.peq_gains_q.z * exp(-d2 * d2 * sharp);
+    return clamp(sum_db, -12.0, 12.0);
+}
+
+fn shade_pill_border(px: f32, py: f32, rect: vec4<f32>, tint: vec3<f32>, is_active: bool, dim_g: f32) -> vec3<f32> {
+    if (rect.z <= rect.x + 4.0 || rect.w <= rect.y + 4.0) { return vec3<f32>(0.0); }
+    let bc = (rect.xy + rect.zw) * 0.5;
+    let bh = (rect.zw - rect.xy) * 0.5;
+    let d = sd_round_box(vec2<f32>(px - bc.x, py - bc.y), bh, min(bh.y * 0.35, 3.0));
+    if (d < -1.8 || d > 2.2) { return vec3<f32>(0.0); }
+    let edge = 1.0 - smoothstep(0.0, 1.15, abs(d));
+    let fill = select(0.0, 0.06, d < 0.0 && is_active);
+    return tint * (edge * select(0.24, 0.92, is_active) + fill) * dim_g;
+}
+
+fn eval_grid_pixel(
+    px: f32,
+    py: f32,
+    gx0: f32,
+    gw: f32,
+    gy0: f32,
+    gh: f32,
+    spec_mode: i32,
+    eq_on: bool,
+    dim_g: f32,
+    phos_g: f32,
+    gate: f32,
+    punch: f32,
+    bg_base: vec3<f32>,
+) -> vec3<f32> {
+    let cyan = phosphor_hdr(vec3<f32>(0.267, 0.949, 0.847), 1.54);      // #44F2D8
+    let cyan_hot = phosphor_hdr(vec3<f32>(0.780, 1.000, 0.960), 1.88);
+    let amber = phosphor_hdr(vec3<f32>(1.000, 0.471, 0.220), 1.66);     // #FF7838
+    let amber_hot = phosphor_hdr(vec3<f32>(1.000, 0.720, 0.460), 1.96);
+    let unlit_seg = vec3<f32>(0.0012, 0.0072, 0.0080);
+
+    let lx = px - gx0;
+    let ly = py - gy0;
+    let band_w = gw / f32(NUM_BANDS);
+    let seg_h = gh / f32(NUM_SEGS);
+
+    let bi = clamp(i32(floor(lx / band_w)), 0, NUM_BANDS - 1);
+    let col_lx = lx - f32(bi) * band_w;
+
+    let row_from_top = i32(floor(ly / seg_h));
+    let row = clamp(NUM_SEGS - 1 - row_from_top, 0, NUM_SEGS - 1);
+    let seg_ly = ly - f32(row_from_top) * seg_h;
+
+    let lvl_cpu = clamp(read24(u_vfd.levels_24, bi), 0.0, 1.0);
+    let iso_snap = live_band_iso_cqt(bi, gate) * 0.14;
+    let level = select(0.0, clamp(max(lvl_cpu, iso_snap), 0.0, 1.0), gate > 1.0e-4 && lvl_cpu >= 0.006);
+    let pk_cpu = clamp(read24(u_vfd.peaks_24, bi), level, 1.0);
+    let peak = select(0.0, pk_cpu, gate > 1.0e-4 && pk_cpu >= 0.02);
+    let tr_cpu = clamp(read24(u_vfd.trails_24, bi), level, 1.0);
+    let trail = select(0.0, tr_cpu, gate > 1.0e-4 && tr_cpu >= 0.02);
+
+    let rta_scale = select(1.0, 0.40, spec_mode == 1);
+    var lit_rows = i32(floor(level * f32(NUM_SEGS) + 0.05));
+    if (level < 0.02) { lit_rows = 0; }
+    var peak_row = -1;
+    let pk_cnt = i32(floor(peak * f32(NUM_SEGS) + 0.05));
+    if (peak >= 0.02 && pk_cnt > 0) {
+        peak_row = min(pk_cnt - 1, NUM_SEGS - 1);
+    }
+    var trail_rows = 0;
+    if (spec_mode == 2 && trail >= 0.02) {
+        trail_rows = min(i32(floor(trail * f32(NUM_SEGS) + 0.05)), NUM_SEGS);
+    }
+
+    var out_c = bg_base;
+
+    // Subtle static 0 dB center hairline & etched faint horizontal ticks.
+    let y_zero = gy0 + gh * 0.5;
+    if (abs(py - y_zero) < 0.72 && ((i32(px) & 7) < 5)) {
+        out_c += cyan * 0.028 * dim_g;
+    }
+    if (col_lx < 0.65 || col_lx > band_w - 0.65) {
+        out_c += cyan * (0.008 + 0.040 * level * gate) * dim_g;
+    }
+
+    let gap_x = clamp(band_w * 0.14, 1.2, 5.5);
+    let seg_hw = max((band_w - 2.0 * gap_x) * 0.5, 1.2);
+    let gap_y = max(seg_h * 0.21, 1.0);
+    let seg_hh = max(seg_h * 0.5 - gap_y, 0.85);
+    let seg_r = clamp(min(seg_hw, seg_hh) * 0.26, 0.4, 2.2);
+    let p_seg = vec2<f32>(col_lx - band_w * 0.5, seg_ly - seg_h * 0.5);
+    let d_seg = sd_round_box(p_seg, vec2<f32>(seg_hw, seg_hh), seg_r);
+
+    if (d_seg < 0.75) {
+        let sm = 1.0 - smoothstep(-0.5, 0.5, d_seg);
+        let row_t = f32(row) / f32(NUM_SEGS - 1);
+        let p_f = floor(vec2<f32>(px, py));
+        let h1 = fract(sin(dot(p_f, vec2<f32>(12.9898, 78.233))) * 43758.5453);
+        let h2 = fract(sin(dot(floor(p_f * 0.5), vec2<f32>(39.346, 11.135))) * 24634.6345);
+        let zno = 0.94 + 0.12 * (0.65 * h1 + 0.35 * h2);
+
+        let is_lit = row < lit_rows;
+        let is_peak = (row == peak_row) && peak_row >= 0;
+        let is_hot_zone = row >= 12; // +6 .. +12 dB upper amber-coral zone
+
+        var seg_c = unlit_seg;
+        if (is_lit) {
+            let core = smoothstep(0.0, 1.0, 1.0 - abs(p_seg.y) / max(seg_hh, 1.0));
+            let g_hdr = mix(0.84, 1.28, row_t) * (1.0 + 0.16 * punch) * rta_scale * dim_g * phos_g;
+            if (is_hot_zone) {
+                let amt = f32(row - 11) / 4.0;
+                seg_c = mix(amber, amber_hot, 0.28 * amt * core) * g_hdr * zno;
+            } else {
+                let c_mix = mix(cyan, cyan_hot, 0.22 * row_t * core);
+                let top_warm = smoothstep(9.0, 12.0, f32(row)) * 0.18;
+                seg_c = mix(c_mix, amber, top_warm) * g_hdr * zno;
+            }
+        } else if (spec_mode == 2 && row < trail_rows && gate > 1.0e-4) {
+            let t_frac = f32(row - lit_rows + 1) / max(f32(trail_rows - lit_rows + 1), 1.0);
+            let aurora_col = mix(cyan, amber, clamp(0.25 + 0.75 * row_t, 0.0, 1.0));
+            seg_c = aurora_col * (0.48 * (1.0 - 0.55 * t_frac) * gate * dim_g * phos_g) * zno;
         }
-    } else if (kind == 1) {
-        // "HALL" (4)
-        switch (ci) { case 0: { ch = 72u; } case 1: { ch = 65u; } case 2: { ch = 76u; } case 3: { ch = 76u; } default: {} }
-    } else if (kind == 2) {
-        // "LIVE" (4)
-        switch (ci) { case 0: { ch = 76u; } case 1: { ch = 73u; } case 2: { ch = 86u; } case 3: { ch = 69u; } default: {} }
-    } else if (kind == 3) {
-        // "CLUB" (4)
-        switch (ci) { case 0: { ch = 67u; } case 1: { ch = 76u; } case 2: { ch = 85u; } case 3: { ch = 66u; } default: {} }
-    } else if (kind == 4) {
-        // "DSP" (3)
-        switch (ci) { case 0: { ch = 68u; } case 1: { ch = 83u; } case 2: { ch = 80u; } default: {} }
-    } else {
-        // "EQ" (2)
-        switch (ci) { case 0: { ch = 69u; } case 1: { ch = 81u; } default: {} }
+        if (is_peak) {
+            let pk_col = select(amber, amber_hot, peak > 0.74);
+            seg_c = pk_col * (1.28 * dim_g * phos_g) * zno;
+        }
+        out_c = mix(out_c, seg_c, sm);
     }
-    if (ch == 73u) {
-        let c_i = i32(floor(cx / cell));
-        let r_i = i32(floor(ly / cell));
-        return vec2<f32>(in_dot, select(0.0, in_dot, r_i == 0 || r_i == 6 || c_i == 2));
+
+    // 3-Band Parametric EQ Spline Curve Overlay + Anchor Nodes (strictly gated to 0 on silence!).
+    if (eq_on && gate > 1.0e-4) {
+        let xb = clamp(lx / max(band_w, 1.0), 0.0, f32(NUM_BANDS));
+        let sel_i = i32(round(u_vfd.peq_bands.w));
+        let r_n = max(gh * 0.044, 3.2);
+        var node_mask = 0.0;
+        for (var ni = 0; ni < 3; ni = ni + 1) {
+            let nb = select(select(u_vfd.peq_bands.x, u_vfd.peq_bands.y, ni == 1), u_vfd.peq_bands.z, ni == 2);
+            let nx = (nb + 0.5) * band_w;
+            let ny = y_zero - gy0 - (eval_peq_curve_db(nb + 0.5) / 12.0) * (gh * 0.42);
+            let nd = length(vec2<f32>(lx - nx, ly - ny));
+            node_mask = max(node_mask, 1.0 - smoothstep(r_n * 0.65, r_n * 1.15, nd));
+        }
+
+        let eps = 0.10;
+        let cy = y_zero - gy0 - (eval_peq_curve_db(xb) / 12.0) * (gh * 0.42);
+        let slope = (eval_peq_curve_db(xb + eps) - eval_peq_curve_db(xb - eps)) * (gh * 0.42 / 12.0)
+            / max(2.0 * eps * band_w, 1.0);
+        let cd = abs(ly - cy) / sqrt(1.0 + slope * slope);
+        let lw = select(max(1.2, gh * 0.011), max(1.8, gh * 0.017), spec_mode == 1);
+        let curve_str = select(0.76, 1.24, spec_mode == 1) * gate * dim_g * phos_g;
+        let curve_col = select(cyan_hot, amber_hot, spec_mode == 1);
+        let curve_hit = (exp(-sq(cd / lw)) * 0.92 + exp(-sq(cd / (lw * 3.2))) * 0.24) * (1.0 - node_mask);
+        out_c += curve_col * curve_hit * curve_str;
+
+        for (var ni = 0; ni < 3; ni = ni + 1) {
+            let nb = select(select(u_vfd.peq_bands.x, u_vfd.peq_bands.y, ni == 1), u_vfd.peq_bands.z, ni == 2);
+            let nx = (nb + 0.5) * band_w;
+            let ny = y_zero - gy0 - (eval_peq_curve_db(nb + 0.5) / 12.0) * (gh * 0.42);
+            let nd = length(vec2<f32>(lx - nx, ly - ny));
+            let is_sel = ni == sel_i;
+            let nm = 1.0 - smoothstep(r_n * 0.60, r_n * 1.15, nd);
+            let nc = select(cyan * 1.05, amber_hot * 1.28, is_sel);
+            out_c += nc * nm * gate * dim_g * phos_g;
+        }
     }
-    if (ch == 85u) {
-        let c_i = i32(floor(cx / cell));
-        let r_i = i32(floor(ly / cell));
-        return vec2<f32>(in_dot, select(0.0, in_dot, ((c_i == 0 || c_i == 4) && r_i < 6) || (r_i == 6 && c_i > 0 && c_i < 4)));
-    }
-    return vec2<f32>(in_dot, sample_dot(ch, i32(floor(cx / cell)), i32(floor(ly / cell))) * in_dot);
+
+    return out_c;
 }
 
 @compute @workgroup_size(16, 16)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let dims = textureDimensions(t_out);
     if (gid.x >= dims.x || gid.y >= dims.y) { return; }
+    let ix = i32(gid.x);
+    let iy = i32(gid.y);
+    let px = f32(gid.x) + 0.5;
+    let py = f32(gid.y) + 0.5;
 
-    let _fw = max(f32(dims.x), 1.0);
-    let _fh = max(f32(dims.y), 1.0);
-    let _u_sc = min(_fw / 1280.0, _fh / 256.0);
-    let px = (f32(gid.x) + 0.5 - 0.5 * _fw) / _u_sc + 640.0;
-    let py = (f32(gid.y) + 0.5 - 0.5 * _fh) / _u_sc + 128.0;
-    if (px < 0.0 || px >= 1280.0 || py < 0.0 || py >= 256.0) {
-        let _mg = select(1.0, 0.92, ((gid.x + (gid.y & 2u)) & 3u) == 0u || (gid.y & 3u) == 0u);
-        textureStore(t_out, vec2<i32>(gid.xy), vec4<f32>(vec3<f32>(0.003, 0.006, 0.009) * _mg, 1.0));
-        return;
+    let tw = max(u_vfd.canvas.x, 1.0);
+    let th = max(u_vfd.canvas.y, 1.0);
+    let top_h = u_vfd.canvas.z;
+    let bot_h = u_vfd.canvas.w;
+    let gx0 = u_vfd.grid.x;
+    let gw = max(u_vfd.grid.y, 1.0);
+    let gy0 = u_vfd.grid.z;
+    let gh = max(u_vfd.grid.w, 1.0);
+    let sc_x0 = u_vfd.scale_box.x;
+    let sc_w = u_vfd.scale_box.y;
+    let hrule_y = floor(u_vfd.scale_box.z) + 0.5;
+
+    let spec_mode = i32(round(u_vfd.state_a.x));
+    let dsp_mode = i32(round(u_vfd.state_a.y));
+    let eq_on = u_vfd.state_a.z > 0.5;
+    let q_narrow = u_vfd.state_a.w > 0.5;
+    let dim_g = clamp(u_vfd.state_b.x, 0.35, 1.15);
+    let phos_g = clamp(u_vfd.state_b.y, 0.40, 1.75);
+    let gate = clamp(u_vfd.state_b.z, 0.0, 1.0);
+    let punch = clamp(max(u_vfd.state_b.w, sonora_transient_punch()), 0.0, 1.0) * gate;
+
+    // Plane 1: Deep smoked dark mineral-glass VFD cavity (#040709).
+    let bg_base = srgb_to_hdr(vec3<f32>(0.0157, 0.0275, 0.0353));
+    let uv = vec2<f32>(px / tw, py / th);
+    let vig = 1.0 - 0.22 * pow(length((uv - vec2<f32>(0.5, 0.5)) * vec2<f32>(1.20, 1.38)), 2.0);
+    var col = bg_base * clamp(vig, 0.68, 1.0);
+
+    // Plane 2: 3 static 680 nm ultra-faint horizontal tungsten cathode filaments (zero flicker).
+    var fil_sum = 0.0;
+    for (var fk = 0; fk < 3; fk = fk + 1) {
+        let fy = gy0 + gh * (f32(fk) + 1.0) / 4.0;
+        let fd = (py - fy) / 0.85;
+        fil_sum += exp(-fd * fd);
     }
-    let uv = (vec2<f32>(gid.xy) + 0.5) / vec2<f32>(dims);
+    col += min(vec3<f32>(0.008, 0.0016, 0.0008) * fil_sum, vec3<f32>(0.008, 0.0016, 0.0008));
 
-    let bg = vec3<f32>(0.0028, 0.0052, 0.0092);
-    let cyan_blue = vec3<f32>(0.208, 0.910, 1.000); // #35e8ff
-    let coral = vec3<f32>(1.000, 0.290, 0.149);     // #ff4a26
-    let filament = vec3<f32>(0.88, 0.34, 0.10);
+    let tube_bdr = min(min(px, tw - px), min(py, th - py));
+    if (tube_bdr < 1.5) {
+        col += vec3<f32>(0.016, 0.064, 0.058) * dim_g * (1.0 - smoothstep(0.0, 1.5, tube_bdr));
+    }
 
-    let gx = (gid.x + (gid.y & 2u)) & 3u;
-    let gy = gid.y & 3u;
-    let mesh_mask = select(1.0, 0.90, gx == 0u || gy == 0u);
-    let fil = filament * (
-        exp(-pow((uv.y - 0.18) * 155.0, 2.0))
-        + exp(-pow((uv.y - 0.50) * 155.0, 2.0))
-        + exp(-pow((uv.y - 0.82) * 155.0, 2.0))
-    ) * 0.20;
+    let cyan = phosphor_hdr(vec3<f32>(0.267, 0.949, 0.847), 1.36);
+    let amber = phosphor_hdr(vec3<f32>(1.000, 0.471, 0.220), 1.44);
 
-    var col = bg;
+    // Top VFD Annunciator Strip: boxed [DSP], [EQ], [Q], and live WASAPI/GSMTC stream header.
+    if (py < top_h) {
+        let dsp_c = select(cyan * 0.55, amber, dsp_mode > 0);
+        let eq_c = select(cyan * 0.48, cyan, eq_on);
+        let q_c = select(cyan * 0.88, amber * 0.96, q_narrow);
+        col += shade_pill_border(px, py, u_vfd.pill_boxes[0], dsp_c, dsp_mode > 0, dim_g);
+        col += shade_pill_border(px, py, u_vfd.pill_boxes[1], eq_c, eq_on, dim_g);
+        col += shade_pill_border(px, py, u_vfd.pill_boxes[2], q_c, q_narrow, dim_g);
 
-    // Header + Technics HALL / LIVE / CLUB / DSP / EQ phosphor badges
-    let th = draw_badge(px, py, 28.0, 14.0, 2.4, 3.6, 21, 0);
-    if (th.x > 0.5) { col = mix(bg + cyan_blue * 0.06, cyan_blue * 2.05, th.y) * mesh_mask; }
-
-    let venue = i32(round(u_vfd.status_a.w));
-    let hall_on = venue == 1;
-    let live_on = venue == 5 || venue == 2;
-    let club_on = venue == 3;
-    let dsp_on = u_vfd.status_b.y < 0.5;
-
-    for (var i = 0; i < 5; i = i + 1) {
-        var bx0 = 688.0;
-        var bw = 106.0;
-        var blen = 4;
-        var is_active = hall_on;
-        switch (i) {
-            case 1: { bx0 = 814.0; bw = 106.0; blen = 4; is_active = live_on; }
-            case 2: { bx0 = 940.0; bw = 106.0; blen = 4; is_active = club_on; }
-            case 3: { bx0 = 1068.0; bw = 84.0; blen = 3; is_active = dsp_on; }
-            case 4: { bx0 = 1172.0; bw = 74.0; blen = 2; is_active = true; }
-            default: {}
-        }
-        let bx1 = bx0 + bw;
-        if (px >= bx0 && px <= bx1 && py >= 12.0 && py <= 36.0) {
-            let on_bdr = px < bx0 + 2.0 || px > bx1 - 2.0 || py < 14.0 || py > 34.0;
-            let bc = select(cyan_blue * 0.22, select(coral * 2.4, cyan_blue * 2.2, i >= 3), is_active);
-            if (on_bdr) { col += bc; }
-            let tx_w = f32(blen) * 10.0 + f32(blen - 1) * 2.8;
-            let bt = draw_badge(px, py, bx0 + (bw - tx_w) * 0.5, 17.0, 2.0, 2.8, blen, i + 1);
-            if (bt.x > 0.5) {
-                col = mix(bg + cyan_blue * 0.04, select(cyan_blue * 1.05, select(coral * 2.65, cyan_blue * 2.45, i >= 3), is_active), bt.y) * mesh_mask;
+        let tb_cov = load_top_bot_ink(ix, iy);
+        if (tb_cov > 0.01) {
+            var ink_c = cyan * (0.68 + 0.34 * gate) * dim_g;
+            if (px <= u_vfd.pill_boxes[0].z + 1.0) {
+                ink_c = dsp_c * dim_g;
+            } else if (px <= u_vfd.pill_boxes[1].z + 1.0) {
+                ink_c = eq_c * dim_g;
+            } else if (px <= u_vfd.pill_boxes[2].z + 1.0) {
+                ink_c = q_c * dim_g;
             }
+            col = mix(col, ink_c, tb_cov);
+        }
+        if (abs(py - hrule_y) < 0.72 && px >= sc_x0 && px <= gx0 + gw) {
+            col += cyan * 0.16 * dim_g;
         }
     }
 
-    if (py >= 42.0 && py < 44.0 && px >= 22.0 && px <= 1258.0) { col += cyan_blue * 0.22; }
-
-    // 24-Band Narrowband FFT/CQT Dot-Matrix Spectrum Analyzer + Glowing Coral EQ Target Curve Dots
-    let rx0 = 28.0;
-    let rw = 1224.0;
-    let ry0 = 54.0;
-    let ry1 = 228.0;
-    if (px >= rx0 && px < rx0 + rw && py >= ry0 && py <= ry1) {
-        let lx = (px - rx0) / rw;
-        let bi_f = floor(lx * 24.0);
-        let bi = i32(clamp(bi_f, 0.0, 23.0));
-        let bx = fract(lx * 24.0);
-
-        let s_bin = i32(clamp((bi_f + 0.5) / 24.0 * 490.0, 0.0, 511.0));
-        let fft_mid = safe_fin(textureLoad(t_audio_data, vec2<i32>(s_bin, 0), 0).b);
-        let cqt_v = textureLoad(t_audio_data, vec2<i32>(i32(clamp(lx * 511.0, 0.0, 511.0)), 3), 0).r;
-        let level = clamp(max(read24(u_vfd.levels_24, bi) * 0.88, max(fft_mid, cqt_v) * 0.78), 0.0, 0.90);
-        let peak = clamp(max(read24(u_vfd.peaks_24, bi), select(0.0, level + 0.05, level > 0.004)), level, 0.97);
-        let eq_norm = clamp(read24(u_vfd.eq_markers_24, bi), -1.0, 1.0);
-        let eq_y = 0.5 + eq_norm * 0.42;
-
-        let ny = (ry1 - py) / (ry1 - ry0);
-        let segs = 18.0;
-        let seg_y = fract(ny * segs);
-        let seg_thr = (floor(ny * segs) + 0.5) / segs;
-
-        if (bx > 0.16 && bx < 0.84 && seg_y > 0.22 && seg_y < 0.84) {
-            let lit = seg_thr <= level;
-            let is_pk = (peak > 0.004) && abs(seg_thr - peak) < (0.55 / segs);
-            var seg_col = select(cyan_blue * 0.05, cyan_blue * (1.85 + 0.50 * seg_thr), lit);
-            if (is_pk) { seg_col = coral * 2.55; }
-            col = bg + seg_col * mesh_mask;
-        }
-
-        // Signature Technics SH-GE90 glowing coral-red round EQ target dot along the 24 columns
-        let d_dot = length(vec2<f32>((bx - 0.5) * 0.65, ny - eq_y));
-        if (d_dot < 0.046) {
-            let glow = exp(-d_dot * d_dot * 900.0);
-            col += coral * (1.55 + 1.85 * glow) * mesh_mask;
-        }
-
-        if (abs(ny - 0.5) < 0.006 && (i32(px) & 7) < 4) {
-            col += cyan_blue * 0.22;
+    // Bottom 24-band frequency labels.
+    if (py >= gy0 + gh) {
+        let by = iy - i32(round(gy0 + gh)) + i32(round(top_h));
+        let b_cov = load_top_bot_ink(ix, by);
+        if (b_cov > 0.01) {
+            col = mix(col, cyan * 0.84 * dim_g, b_cov);
         }
     }
 
-    let bdr = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
-    if (bdr < 0.012) { col += cyan_blue * 0.16; }
+    // Left dB legend (+12, +6, 0, -6, -12).
+    if (py >= gy0 && py < gy0 + gh && px >= sc_x0 && px < gx0) {
+        let s_cov = load_scale_ink(ix - i32(round(sc_x0)), iy - i32(round(gy0)));
+        if (s_cov > 0.01) {
+            col = mix(col, cyan * 0.82 * dim_g, s_cov);
+        }
+    }
 
-    col += fil;
-    textureStore(t_out, vec2<i32>(gid.xy), vec4<f32>(apply_cohort_a_optics(clamp(col, vec3<f32>(0.0), vec3<f32>(16.0)), gid, dims, u_vfd.tuning, false), 1.0));
+    // Main 24-band 16-segment VFD matrix + 3-band PEQ spline curve overlay.
+    if (px >= gx0 && px < gx0 + gw && py >= gy0 && py < gy0 + gh) {
+        col = eval_grid_pixel(px, py, gx0, gw, gy0, gh, spec_mode, eq_on, dim_g, phos_g, gate, punch, col);
+    }
+
+    // Plane 3: Subtle hexagonal anode micro-mesh overlay across glowing glass.
+    let hx = hex_mesh_edge_dist(vec2<f32>(px, py) / 3.8);
+    col *= (1.0 - 0.08 * (1.0 - smoothstep(0.02, 0.12, hx)));
+
+    textureStore(t_out, vec2<i32>(ix, iy), vec4<f32>(clamp(col, vec3<f32>(0.0), vec3<f32>(16.0)), 1.0));
 }

@@ -7,6 +7,7 @@ pub mod faceplate_sony_xrc900;
 pub mod faceplate_str_d2020;
 pub mod faceplate_ta_e1000;
 pub mod faceplate_ta_e9000;
+pub mod faceplate_technics_ge90;
 pub mod klark_dn60;
 pub mod materials;
 pub mod pioneer_p99rs;
@@ -57,6 +58,7 @@ pub fn is_registered_bespoke_faceplate(preset_id: &str) -> bool {
             | "hw-seq-333"
             | "hw-seq-411"
             | "hw-seq-711"
+            | "technics-vfd"
             | "technics-sh8066-touch"
             | "sansui-se9-servo"
             | "klark-dn60-rt60"
@@ -131,6 +133,14 @@ pub fn create_bespoke_faceplate(
             decal_cache,
             materials,
         ))),
+        "technics-vfd" => Some(Box::new(
+            faceplate_technics_ge90::TechnicsGe90Faceplate::new_with_cache(
+                device,
+                queue,
+                decal_cache,
+                materials,
+            ),
+        )),
         "technics-sh8066-touch" => Some(Box::new(
             technics_sh_8066::TechnicsSh8066Faceplate::new_with_cache(
                 device,
@@ -480,7 +490,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn registry_covers_all_fifteen_bespoke_units() {
+    fn registry_covers_all_sixteen_bespoke_units() {
         for id in [
             "hw-str-d2020",
             "hw-ta-e1000",
@@ -490,6 +500,7 @@ mod tests {
             "hw-seq-333",
             "hw-seq-411",
             "hw-seq-711",
+            "technics-vfd",
             "technics-sh8066-touch",
             "sansui-se9-servo",
             "klark-dn60-rt60",

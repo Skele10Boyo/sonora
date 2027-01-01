@@ -272,3 +272,12 @@ fn pass_f5_seq_411_wgsl_has_zero_reserved_word_bindings() {
     assert_no_reserved_word_bindings(&PASS_F5_SEQ_411_SHADERS);
 }
 
+const PASS_G1_TECHNICS_GE90_SHADERS: [(&str, &str); 2] = [
+    ("vfd_technics_ge90.wgsl", include_str!("../shaders/vfd_technics_ge90.wgsl")),
+    ("faceplate_technics_ge90.wgsl", include_str!("../shaders/faceplate_technics_ge90.wgsl")),
+];
+
+#[test]
+fn pass_g1_technics_ge90_wgsl_has_zero_reserved_word_bindings() {
+    assert_no_reserved_word_bindings(&PASS_G1_TECHNICS_GE90_SHADERS);
+}

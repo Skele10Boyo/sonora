@@ -203,7 +203,11 @@ struct Cli {
     #[arg(long)]
     seq_411_audit_renders: bool,
 
-    /// Render and verify 5K Faceplate, 5K BareSpectrum, 1:1 crops, and 1080p Silent Zero-Stop for all 15 bespoke hardware units.
+    /// Render the 5K21, 1:1 crop, Dual-Bay Technics stack, F10 Strip, and silent zero-stop audit PNGs for 1992 Technics SH-GE90 into artifacts/ge90_audit/.
+    #[arg(long)]
+    ge90_audit_renders: bool,
+
+    /// Render and verify 5K Faceplate, 5K BareSpectrum, 1:1 crops, and 1080p Silent Zero-Stop for all 16 bespoke hardware units.
     #[arg(long)]
     audit_all_bespoke_units: bool,
 
@@ -528,6 +532,14 @@ fn main() {
         }
     }
 
+    if cli.ge90_audit_renders {
+        ran_any = true;
+        if let Err(err) = sonora_bench::render_ge90_audit_pngs() {
+            eprintln!("[FAIL] {err}");
+            std::process::exit(1);
+        }
+    }
+
     if cli.seq_711_audit_renders {
         ran_any = true;
         if let Err(err) = sonora_bench::render_seq_711_audit_pngs() {
@@ -649,6 +661,6 @@ fn main() {
     }
 
     if !ran_any {
-        println!("Run with --fuzz-audio, --verify-f3, --verify-f4 [--soak] [--snapshots], --dual-bay-5k-audit, --vectorscope-5k-audit, --spectrogram-5k-audit, --loudness-5k-audit, --scope-5k-audit, --audit-5k-crispness, --str-d2020-audit-renders, --ta-n77es-audit-renders, --ta-e1000-audit-renders, --seq-333-audit-renders, --seq-411-audit-renders, --seq-711-audit-renders, --sh-8066-audit-renders, --se-9-audit-renders, --klark-dn60-audit-renders, --pioneer-p99rs-audit-renders, --alpine-cda9887-audit-renders, --sony-xrc900-audit-renders, --kenwood-kdc-audit-renders, --ta-e9000-audit-renders, --audit-all-bespoke-units, --phase1-audit-renders, --ta-e2000-audit-renders, --ui-decal-audit-renders, --wave01-renders .. --wave16-renders, --wave17a-renders, --wave17b-renders, --wave18a-renders, --wave18b-renders, --wave19-renders, --wave20-renders, --wave21-renders, --wave22-renders, --kinematics-cad-renders.");
+        println!("Run with --fuzz-audio, --verify-f3, --verify-f4 [--soak] [--snapshots], --dual-bay-5k-audit, --vectorscope-5k-audit, --spectrogram-5k-audit, --loudness-5k-audit, --scope-5k-audit, --audit-5k-crispness, --str-d2020-audit-renders, --ta-n77es-audit-renders, --ta-e1000-audit-renders, --seq-333-audit-renders, --seq-411-audit-renders, --seq-711-audit-renders, --sh-8066-audit-renders, --se-9-audit-renders, --klark-dn60-audit-renders, --pioneer-p99rs-audit-renders, --alpine-cda9887-audit-renders, --sony-xrc900-audit-renders, --kenwood-kdc-audit-renders, --ta-e9000-audit-renders, --ge90-audit-renders, --audit-all-bespoke-units, --phase1-audit-renders, --ta-e2000-audit-renders, --ui-decal-audit-renders, --wave01-renders .. --wave16-renders, --wave17a-renders, --wave17b-renders, --wave18a-renders, --wave18b-renders, --wave19-renders, --wave20-renders, --wave21-renders, --wave22-renders, --kinematics-cad-renders.");
     }
 }

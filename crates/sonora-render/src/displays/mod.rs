@@ -51,6 +51,7 @@ pub mod vfd_str_d2020;
 pub mod vfd_str_d2020_dsp;
 pub mod vfd_ta_e1000;
 pub mod vfd_ta_e9000;
+pub mod vfd_technics_ge90;
 pub mod vu_ta_n77es;
 pub mod wave21_voxel_pcb;
 pub mod wave22_caustic_nature;
@@ -86,6 +87,10 @@ pub use vfd_ta_e1000::{
 };
 pub use vfd_ta_e9000::{
     TaE9000VfdDisplay, VfdTaE9000Geometry, VfdTaE9000Provider, VfdTaE9000Uniform,
+};
+pub use vfd_technics_ge90::{
+    VfdTechnicsGe90Controller, VfdTechnicsGe90Geometry, VfdTechnicsGe90Provider,
+    VfdTechnicsGe90Uniform,
 };
 pub use vu_ta_n77es::{VuTaN77EsController, VuTaN77EsProvider, VuTaN77EsUniform};
 pub use car_vfd_wave03::{CarVfdWave03Pipelines, CarVfdWave03Runtime, CarWave03VfdUniform};
