@@ -1,6 +1,7 @@
 pub mod alpine_cda_9887;
 pub mod decal;
 pub mod faceplate_kenwood_kdc;
+pub mod faceplate_seq_333;
 pub mod faceplate_sony_xrc900;
 pub mod faceplate_ta_e9000;
 pub mod klark_dn60;
@@ -146,6 +147,7 @@ pub fn compute_cavity_radiance_4zone(
                 }
             }
             "hw-ta-n77" => mix3([1.00, 0.48, 0.11], [1.00, 0.14, 0.05], crest * 0.85),
+            "hw-seq-333" => mix3([0.306, 0.949, 0.894], [1.000, 0.392, 0.220], 0.25 + 0.50 * crest),
             "hw-seq-711" => {
                 if z == 0 || z == 3 {
                     mix3([0.16, 0.90, 0.98], [1.00, 0.34, 0.16], crest * 0.35)
@@ -210,6 +212,7 @@ pub fn is_registered_bespoke_faceplate(preset_id: &str) -> bool {
         "hw-ta-e2000"
             | "hw-ta-n77"
             | "hw-ta-e9000"
+            | "hw-seq-333"
             | "hw-seq-711"
             | "technics-sh8066-touch"
             | "sansui-se9-servo"
@@ -251,6 +254,12 @@ pub fn create_bespoke_faceplate(
                 materials,
             ),
         )),
+        "hw-seq-333" => Some(Box::new(faceplate_seq_333::SonySeq333Faceplate::new_with_cache(
+            device,
+            queue,
+            decal_cache,
+            materials,
+        ))),
         "hw-seq-711" => Some(Box::new(sony_seq_711::SonySeq711Faceplate::new_with_cache(
             device,
             queue,
@@ -530,6 +539,20 @@ pub enum FaceplateButtonCommand {
     CycleN77LampDim,
     ToggleN77RangeX01,
     ToggleN77PeakHold,
+    Seq333PowerStatus,
+    CycleSeq333Routing,
+    SelectSeq333Input(u8),
+    ToggleSeq333MicCal,
+    ToggleSeq333Character,
+    CycleSeq333Display,
+    CycleSeq333Dimmer,
+    CycleSeq333EqMode,
+    Seq333CursorLevelUp,
+    Seq333CursorLevelDown,
+    Seq333CursorBandPrev,
+    Seq333CursorBandNext,
+    SelectSeq333Memory(u8),
+    FlatSeq333Curve,
     Seq711PowerStatus,
     ToggleSeq711EqOn,
     SelectSeq711Line,
@@ -592,11 +615,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn registry_covers_all_eleven_bespoke_units() {
+    fn registry_covers_all_twelve_bespoke_units() {
         for id in [
             "hw-ta-e2000",
             "hw-ta-n77",
             "hw-ta-e9000",
+            "hw-seq-333",
             "hw-seq-711",
             "technics-sh8066-touch",
             "sansui-se9-servo",
@@ -619,6 +643,7 @@ mod tests {
             "hw-ta-e2000",
             "hw-ta-n77",
             "hw-ta-e9000",
+            "hw-seq-333",
             "hw-seq-711",
             "technics-sh8066-touch",
             "sansui-se9-servo",
@@ -650,6 +675,7 @@ mod tests {
         for id in [
             "hw-ta-e2000",
             "hw-ta-e9000",
+            "hw-seq-333",
             "hw-seq-711",
             "technics-sh8066-touch",
             "sansui-se9-servo",

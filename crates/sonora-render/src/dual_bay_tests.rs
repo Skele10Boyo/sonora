@@ -514,3 +514,45 @@ fn dual_bay_ta_e9000_and_ta_e2000_match_aspect_and_release_zero_leak() {
     assert_eq!(tel_after.resident_vram_bytes, single_vram, "Dual-Bay e9000|e2000 leaked VRAM");
     assert_eq!(renderer.vram.total_bytes(), single_vram);
 }
+
+#[test]
+fn dual_bay_seq333_and_tan77es_5k_zero_vram_leak() {
+    assert_eq!(sonora_presets::default_companion_preset_id("hw-seq-333"), "hw-ta-n77");
+    let mut renderer = SonoraRenderer::new_headless(wgpu::TextureFormat::Rgba8UnormSrgb, None)
+        .expect("headless renderer");
+    let s333 = find_preset_by_id("hw-seq-333").expect("hw-seq-333");
+    let n77 = find_preset_by_id("hw-ta-n77").expect("hw-ta-n77");
+    let cam = TripodOrbitCamera::new(s333.tripod, s333.bounds);
+    let snap = AudioFrameSnapshot::default();
+    let tex = renderer.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("dual_bay_seq333_test_out"),
+        size: wgpu::Extent3d { width: 5120, height: 1440, depth_or_array_layers: 1 },
+        mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[], texture_binding_view_dimension: None,
+    });
+    let out_view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+    renderer.presentation_mode = PresentationMode::FrontFaceplate2D;
+    renderer.top_bar_inset_px = 48.0;
+    renderer.load_preset(s333).expect("load hw-seq-333");
+    let tel_single = renderer.render_to_view(&out_view, 5120, 1440, &cam, &snap, |_, _, _, _, _, _| {});
+    let single_vram = tel_single.resident_vram_bytes;
+    assert!(renderer.vram.active_preset_bytes <= MAX_PRESET_VRAM_BYTES);
+    assert!(single_vram <= MAX_RESIDENT_VRAM_BYTES);
+
+    renderer.set_dual_bay_enabled(true);
+    renderer.set_right_presentation_mode(PresentationMode::FrontFaceplate2D);
+    renderer.load_right_preset(n77).expect("load hw-ta-n77 right");
+    let tel_dual = renderer.render_to_view(&out_view, 5120, 1440, &cam, &snap, |_, _, _, _, _, _| {});
+    assert!(tel_dual.resident_vram_bytes <= MAX_RESIDENT_VRAM_BYTES);
+    // SEQ-333ES (3 decals) + TA-N77ES (5 decals) share SONY wordmark & ES ingot -> exactly 6 live!
+    assert_eq!(renderer.decal_cache.live_count(), 6);
+
+    renderer.set_dual_bay_enabled(false);
+    let tel_after = renderer.render_to_view(&out_view, 5120, 1440, &cam, &snap, |_, _, _, _, _, _| {});
+    assert_eq!(tel_after.resident_vram_bytes, single_vram, "Dual-Bay seq333|n77 leaked VRAM");
+    assert_eq!(renderer.vram.total_bytes(), single_vram);
+}
+

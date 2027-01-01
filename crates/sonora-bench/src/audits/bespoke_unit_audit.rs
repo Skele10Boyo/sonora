@@ -122,6 +122,20 @@ fn verify_silent_cutout_pixels(
                 }
             }
         }
+        SilentAuditCheck::Seq333Vfd => {
+            let gv = sonora_render::displays::vfd_seq_333::VfdSeq333Geometry::compute(vw, vh, false);
+            let (gy0, gy1) = (vy0 + gv.grid_y0 as usize + 1, (vy0 + gv.grid_y0 as usize + gv.grid_h as usize).saturating_sub(1).min(h as usize));
+            for &(gx_rel, gw_rel) in &[(gv.left_grid_x0, gv.left_grid_w), (gv.right_grid_x0, gv.right_grid_w)] {
+                let (x0, x1) = (vx0 + gx_rel as usize, (vx0 + gx_rel as usize + gw_rel as usize).min(ws));
+                for y in gy0..gy1 {
+                    for x in x0..x1 {
+                        let off = (y * ws + x) * 4;
+                        let (r, g, b) = (rgba_silent[off], rgba_silent[off + 1], rgba_silent[off + 2]);
+                        if (g > 140 && b > 140 && g > r.saturating_add(30)) || (r > 200 && g > 215 && b > 220) { bad += 1; }
+                    }
+                }
+            }
+        }
         SilentAuditCheck::Seq711Vfd => {
             let gv = sonora_render::displays::vfd_seq_711::VfdSeq711Geometry::compute(vw, vh, false);
             let (gy0, gy1) = (vy0 + gv.grid_y0 as usize, (vy0 + gv.grid_y0 as usize + gv.grid_h as usize).min(h as usize));
@@ -532,3 +546,84 @@ pub(super) fn render_ta_e9000_full_audit() -> Result<(), String> {
     );
     Ok(())
 }
+
+pub(super) fn render_seq_333_full_audit() -> Result<(), String> {
+    let spec = BESPOKE_AUDIT_SPECS.iter().find(|s| s.preset_id == "hw-seq-333")
+        .ok_or_else(|| "missing BespokeAuditSpec for hw-seq-333".to_string())?;
+    let (mut renderer, mut ui) = new_audit_renderer()?;
+    render_bespoke_unit_audit_with_renderer(&mut renderer, &mut ui, spec)?;
+    let preset_idx = PRESET_CATALOG.iter().position(|p| p.id == "hw-seq-333")
+        .ok_or_else(|| "missing hw-seq-333 in PRESET_CATALOG".to_string())?;
+    let n77_p = PRESET_CATALOG.iter().find(|p| p.id == "hw-ta-n77")
+        .ok_or_else(|| "missing hw-ta-n77 in PRESET_CATALOG".to_string())?;
+    let out_dir = Path::new(spec.out_dir);
+
+    // Extra 5K 1:1 crop of right-hand SEQ-333ES silkscreen + CHARACTER/cursor/memory bank.
+    let (rgba_5k, _, deck_5k, _, _) = render_bespoke_case(&mut renderer, &mut ui, spec, preset_idx, 5120, 1440, 1.0, PresentationMode::FrontFaceplate2D, true, false, false)?;
+    let (cw, ch) = (1020u32, (deck_5k[3].round() as u32).clamp(400, 1200));
+    let rx = ((deck_5k[0] + deck_5k[2] - cw as f32).round() as i32).clamp(0, (5120 - cw) as i32) as u32;
+    let ry = (deck_5k[1].round() as i32).clamp(0, (1440 - ch) as i32) as u32;
+    let mut crop_r = vec![0u8; (cw * ch * 4) as usize];
+    copy_crop_1to1(&rgba_5k, 5120, 1440, rx, ry, cw, ch, &mut crop_r, cw, ch, 0, 0)?;
+    SonoraRenderer::save_rgba_png(&out_dir.join("07_crop_1to1_5k_seq333_model_silk_and_controls.png"), cw, ch, &crop_r)?;
+
+    // Showcase 08: 5K 1:1 VFD + CHARACTER reverse active with Preset B inverted.
+    let mut s_rev = *spec;
+    s_rev.audit_params = &[("select_memory", 5.0), ("character_reverse", 1.0), ("selected_band", 0.0), ("eq_routing", 0.0)];
+    let (rgba_rev, _, deck_rev, _, _) = render_bespoke_case(&mut renderer, &mut ui, &s_rev, preset_idx, 5120, 1440, 1.0, PresentationMode::FrontFaceplate2D, true, false, false)?;
+    let (vcw, vch) = (2100u32, (deck_rev[3].round() as u32).clamp(400, 1140));
+    let vcx = ((deck_rev[0] + (deck_rev[2] - vcw as f32) * 0.5).round() as i32).clamp(0, (5120 - vcw) as i32) as u32;
+    let vcy = (deck_rev[1].round() as i32).clamp(0, (1440 - vch) as i32) as u32;
+    let mut crop_rev = vec![0u8; (vcw * vch * 4) as usize];
+    copy_crop_1to1(&rgba_rev, 5120, 1440, vcx, vcy, vcw, vch, &mut crop_rev, vcw, vch, 0, 0)?;
+    SonoraRenderer::save_rgba_png(&out_dir.join("08_seq_333_character_reverse_5k_crop.png"), vcw, vch, &crop_rev)?;
+
+    // Dual-Bay 5120x1440 Rosewood ES Golden-Era Stack: hw-seq-333 | hw-ta-n77 + 0-byte leak check.
+    let s3_p = &PRESET_CATALOG[preset_idx];
+    let cam = TripodOrbitCamera::new(s3_p.tripod, s3_p.bounds);
+    renderer.presentation_mode = PresentationMode::FrontFaceplate2D;
+    renderer.top_bar_inset_px = dock_faceplate_offset_px(1.0, 1.0);
+    renderer.set_dual_bay_enabled(false);
+    renderer.load_preset(s3_p)?;
+    if let Some(ref mut fp) = renderer.active_faceplate {
+        fp.configure_audit_param("select_memory", 5.0);
+        fp.configure_audit_param("character_reverse", 1.0);
+    }
+    let warm_tex = renderer.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("seq333_dual_warm"), size: wgpu::Extent3d { width: 640, height: 360, depth_or_array_layers: 1 },
+        mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
+        format: renderer.output_format(), usage: wgpu::TextureUsages::RENDER_ATTACHMENT, view_formats: &[], texture_binding_view_dimension: None,
+    });
+    let warm_v = warm_tex.create_view(&wgpu::TextureViewDescriptor::default());
+    let snap = pump_audit_audio(&mut renderer, &warm_v, 640, 360, &cam, spec.rng_seed, false);
+    let (_, tel_single) = renderer.render_offscreen_rgba_with_backdrop(5120, 1440, &cam, &snap, |_, _, _, _, _, _, _| {})?;
+
+    renderer.set_dual_bay_enabled(true);
+    renderer.set_right_presentation_mode(PresentationMode::FrontFaceplate2D);
+    renderer.load_right_preset(n77_p)?;
+    let _ = pump_audit_audio(&mut renderer, &warm_v, 640, 360, &cam, spec.rng_seed, false);
+    let ui_st = StudioUiState {
+        preset_id: s3_p.id.into(), preset_index: preset_idx, preset_title: s3_p.title.into(),
+        preset_realm: s3_p.realm, presentation_mode: PresentationMode::FrontFaceplate2D,
+        has_physical_faceplate: true, has_bespoke_faceplate: true, dual_bay_enabled: true,
+        top_bar_pinned: true, bar_opacity: 1.0, dpi_scale: 1.0, audio_stream_active: true,
+        audio_device_label: "System Audio".into(), audio_sources: vec!["System Audio".into()],
+        dsp_bypass: true, ..StudioUiState::default()
+    };
+    let (dual_rgba, tel_dual) = renderer.render_offscreen_rgba_with_backdrop(5120, 1440, &cam, &snap, |dev, q, enc, tgt, bg, tw, th| {
+        ui.render_with_backdrop(dev, q, enc, tgt, bg, tw, th, &ui_st, &snap);
+    })?;
+    SonoraRenderer::save_rgba_png(&out_dir.join("09_dual_bay_5k_seq333_vs_tan77es.png"), 5120, 1440, &dual_rgba)?;
+    renderer.set_dual_bay_enabled(false);
+    let (_, tel_after) = renderer.render_offscreen_rgba_with_backdrop(5120, 1440, &cam, &snap, |_, _, _, _, _, _, _| {})?;
+    if tel_after.resident_vram_bytes != tel_single.resident_vram_bytes {
+        return Err(format!("Dual-Bay seq333|n77 leaked VRAM: before={} after={}", tel_single.resident_vram_bytes, tel_after.resident_vram_bytes));
+    }
+    println!(
+        "[PASS] Dual-Bay 5K rosewood stack seq333|n77 | dual_vram={:.1}/{:.1}MB leak=0B",
+        tel_dual.resident_vram_bytes as f64 / (1024.0 * 1024.0),
+        MAX_RESIDENT_VRAM_BYTES as f64 / (1024.0 * 1024.0),
+    );
+    Ok(())
+}
+

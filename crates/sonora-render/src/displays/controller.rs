@@ -83,6 +83,25 @@ pub trait DisplayController: Send {
         _is_bare_viewport: bool,
     ) {}
 
+    /// Optional front-panel state sync for bespoke dual `10+10` true-stereo EQ VFD (`hw-seq-333`).
+    #[allow(clippy::too_many_arguments)]
+    fn sync_seq_333_panel(
+        &mut self,
+        _eq_l_db: [i8; 10],
+        _eq_r_db: [i8; 10],
+        _input_sel: u8,
+        _mic_cal: bool,
+        _eq_routing: u8,
+        _character_rev: bool,
+        _eq_ch_mode: u8,
+        _active_mem: u8,
+        _selected_band: u8,
+        _display_mode: u8,
+        _dimmer_gain: f32,
+        _phosphor_gain: f32,
+        _is_bare_viewport: bool,
+    ) {}
+
     /// Optional front-panel channel/mode/memory/lock sync for bespoke `technics-sh8066-touch`.
     #[allow(clippy::too_many_arguments)]
     fn sync_sh_8066_panel(
@@ -476,4 +495,47 @@ impl DisplayControllerRegistry {
         ctrl.sync_ghost_reference(&self.last_ghost_ref);
         Some(ctrl)
     }
+}
+
+/// Builds the default `DisplayControllerRegistry` with every modular display/sculpture provider
+/// (including Wave F / Pass F2 `VfdSeq333Provider`).
+pub(crate) fn build_default_controller_registry(
+    device: &wgpu::Device,
+    audio_group0: &AudioGroup0Resources,
+    materials: &Arc<crate::faceplates::OpticalMaterialPack>,
+) -> DisplayControllerRegistry {
+    use crate::displays::{
+        BioliteAlpineCda9887Provider, GoniometerProvider, LedKlarkDn60Provider, LoudnessProvider,
+        NdspWave15Provider, OelPioneerP99RsProvider, RtaWave11Provider, RtaWave12Provider,
+        ScopeProvider, ScopesWave13Provider, ScopesWave14Provider, SpectrogramProvider,
+        VfdKenwoodKdcProvider, VfdSe9Provider, VfdSeq333Provider, VfdSeq711Provider,
+        VfdSh8066Provider, VfdSonyXrC900Provider, VfdTaE9000Provider, VuTaN77EsProvider,
+        Wave16FlagshipProvider,
+    };
+    let mut reg = DisplayControllerRegistry::new();
+    reg.register(RtaWave11Provider::new(device, audio_group0));
+    reg.register(RtaWave12Provider::new(device, audio_group0));
+    reg.register(ScopesWave13Provider::new(device, audio_group0));
+    reg.register(ScopesWave14Provider::new(device, audio_group0));
+    reg.register(NdspWave15Provider::new(device, audio_group0));
+    reg.register(Wave16FlagshipProvider::new(device, audio_group0));
+    reg.register(crate::controllers::Wave20PhysicalOpticsProvider::new(device, audio_group0));
+    reg.register(crate::controllers::Wave21VoxelPcbProvider::new(device, audio_group0));
+    reg.register(crate::controllers::Wave22CausticNatureProvider::new(device, audio_group0));
+    reg.register(VuTaN77EsProvider::new(device, audio_group0, materials));
+    reg.register(VfdSeq333Provider::new(device, audio_group0));
+    reg.register(VfdSeq711Provider::new(device, audio_group0));
+    reg.register(VfdSh8066Provider::new(device, audio_group0));
+    reg.register(VfdSe9Provider::new(device, audio_group0));
+    reg.register(LedKlarkDn60Provider::new(device, audio_group0));
+    reg.register(OelPioneerP99RsProvider::new(device, audio_group0));
+    reg.register(BioliteAlpineCda9887Provider::new(device, audio_group0));
+    reg.register(VfdSonyXrC900Provider::new(device, audio_group0));
+    reg.register(VfdKenwoodKdcProvider::new(device, audio_group0));
+    reg.register(VfdTaE9000Provider::new(device, audio_group0));
+    reg.register(GoniometerProvider::new(device, audio_group0));
+    reg.register(SpectrogramProvider::new(device, audio_group0));
+    reg.register(LoudnessProvider::new(device, audio_group0));
+    reg.register(ScopeProvider::new(device, audio_group0));
+    reg
 }

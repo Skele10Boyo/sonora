@@ -168,10 +168,7 @@ impl HardwareDisplayKind {
     pub const fn is_wave02_vfd(self) -> bool {
         matches!(
             self,
-            Self::VfdSeq333Es
-                | Self::VfdSeq411
-                | Self::VfdMhc99Es
-                | Self::VfdTechnicsGe90
+            Self::VfdSeq411 | Self::VfdMhc99Es | Self::VfdTechnicsGe90
         )
     }
 

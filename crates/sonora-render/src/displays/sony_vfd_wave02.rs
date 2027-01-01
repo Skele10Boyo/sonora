@@ -17,9 +17,6 @@ pub const WAVE02_H_MHC: u32 = 384;
 const PEAK_HOLD_SEC: f32 = 0.650;
 const PEAK_DECAY_PER_SEC: f32 = 0.62;
 
-pub const BANDS_10_HZ: [f32; 10] = [
-    31.5, 63.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0,
-];
 pub const BANDS_15_MHC_HZ: [f32; 15] = [
     31.5, 50.0, 80.0, 125.0, 200.0, 315.0, 500.0, 800.0, 1250.0, 2000.0, 3150.0, 5000.0, 8000.0,
     12500.0, 16000.0,
@@ -216,7 +213,6 @@ fn sample_band_energy(
 /// Shared Wave 02 multi-band VFD compute pipelines compiled once globally.
 pub struct SonyVfdWave02Pipelines {
     bgl: wgpu::BindGroupLayout,
-    pipe_seq333: wgpu::ComputePipeline,
     pipe_seq411: wgpu::ComputePipeline,
     pipe_mhc99es: wgpu::ComputePipeline,
     pipe_ge90: wgpu::ComputePipeline,
@@ -268,7 +264,6 @@ impl SonyVfdWave02Pipelines {
 
         Self {
             bgl,
-            pipe_seq333: make("vfd_seq_333", include_str!("../shaders/vfd_seq_333.wgsl")),
             pipe_seq411: make("vfd_seq_411", include_str!("../shaders/vfd_seq_411.wgsl")),
             pipe_mhc99es: make("vfd_mhc_99es", include_str!("../shaders/vfd_mhc_99es.wgsl")),
             pipe_ge90: make(
@@ -284,7 +279,6 @@ impl SonyVfdWave02Pipelines {
         kind: HardwareDisplayKind,
     ) -> SonyVfdWave02Runtime {
         let (width, height, label) = match kind {
-            HardwareDisplayKind::VfdSeq333Es => (WAVE02_W_WIDE, WAVE02_H_STD, "sonora_vfd_seq_333"),
             HardwareDisplayKind::VfdSeq411 => (WAVE02_W_STD, WAVE02_H_STD, "sonora_vfd_seq_411"),
             HardwareDisplayKind::VfdMhc99Es => (WAVE02_W_STD, WAVE02_H_MHC, "sonora_vfd_mhc_99es"),
             _ => (WAVE02_W_WIDE, WAVE02_H_STD, "sonora_vfd_technics_ge90"),
@@ -408,7 +402,6 @@ impl SonyVfdWave02Pipelines {
     ) {
         rt.update_uniform(queue, snap, dt_sec);
         let pipe = match rt.kind {
-            HardwareDisplayKind::VfdSeq333Es => &self.pipe_seq333,
             HardwareDisplayKind::VfdSeq411 => &self.pipe_seq411,
             HardwareDisplayKind::VfdMhc99Es => &self.pipe_mhc99es,
             _ => &self.pipe_ge90,
@@ -520,13 +513,6 @@ impl SonyVfdWave02Runtime {
 
         self.eq_markers = [0.0; 24];
         match self.kind {
-            HardwareDisplayKind::VfdSeq333Es => {
-                for (i, &hz) in BANDS_10_HZ.iter().enumerate() {
-                    self.eq_markers[i] = (eval_channel_eq_db(state, hz, false) / 12.0).clamp(-1.0, 1.0);
-                    self.eq_markers[10 + i] =
-                        (eval_channel_eq_db(state, hz, true) / 12.0).clamp(-1.0, 1.0);
-                }
-            }
             HardwareDisplayKind::VfdSeq411 => {
                 for (i, &hz) in SEQ_7_BANDS_HZ.iter().enumerate() {
                     let l_db = eval_channel_eq_db(state, hz, false);
@@ -580,17 +566,6 @@ impl SonyVfdWave02Runtime {
         };
 
         match self.kind {
-            HardwareDisplayKind::VfdSeq333Es => {
-                // Strictly independent Left [0..10] and Right [10..20] true-stereo spectrum analyzers
-                for (i, &fc) in BANDS_10_HZ.iter().enumerate() {
-                    let lv_l =
-                        sample_band_energy(&snap.bands_512_l, None, fc, i, 10, tr, 0.72, 1.38);
-                    let lv_r =
-                        sample_band_energy(&snap.bands_512_r, None, fc, i, 10, tr, 0.72, 1.38);
-                    self.step_ballistic(i, lv_l, dt);
-                    self.step_ballistic(10 + i, lv_r, dt);
-                }
-            }
             HardwareDisplayKind::VfdSeq411 => {
                 for (i, &fc) in SEQ_7_BANDS_HZ.iter().enumerate() {
                     let lv_m = sample_band_energy(
@@ -651,7 +626,6 @@ impl SonyVfdWave02Runtime {
             }
         }
         let n_active = match self.kind {
-            HardwareDisplayKind::VfdSeq333Es => 20.0,
             HardwareDisplayKind::VfdSeq411 => 21.0,
             HardwareDisplayKind::VfdMhc99Es => 15.0,
             _ => 24.0,

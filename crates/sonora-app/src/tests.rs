@@ -217,6 +217,7 @@ use super::*;
             let expected = if matches!(
                 p.id,
                 "hw-ta-e2000"
+                    | "hw-seq-333"
                     | "hw-seq-711"
                     | "car-pioneer-p99rs"
                     | "car-sony-xr-c900"
@@ -253,8 +254,8 @@ use super::*;
                 false_count += 1;
             }
         }
-        assert_eq!(true_count, 11);
-        assert_eq!(false_count, 81);
+        assert_eq!(true_count, 12);
+        assert_eq!(false_count, 80);
     }
 
     #[test]

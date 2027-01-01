@@ -33,6 +33,10 @@ pub fn render_ta_e9000_audit_pngs() -> Result<(), String> {
     bespoke_unit_audit::render_ta_e9000_full_audit()
 }
 
+pub fn render_seq_333_audit_pngs() -> Result<(), String> {
+    bespoke_unit_audit::render_seq_333_full_audit()
+}
+
 pub fn render_seq_711_audit_pngs() -> Result<(), String> {
     bespoke_unit_audit::run_single_spec("hw-seq-711")
 }

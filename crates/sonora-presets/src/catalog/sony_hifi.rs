@@ -179,12 +179,12 @@ pub(crate) const PRESET_HW_STR_AV850: PresetMetadata = PresetMetadata {
 pub(crate) const PRESET_HW_SEQ_333: PresetMetadata = PresetMetadata {
         id: "hw-seq-333",
         title: "Sony SEQ-333ES Dual RTA/EQ",
-        subtitle: "1989 Satin-Black ES + Rosewood · Dual 10+10 True-Stereo VFD",
+        subtitle: "1989 Rosewood & Brushed-Black ES \u{00b7} Dual 10+10 True-Stereo VFD & Character Reverse AEQ",
         realm: VisualRealm::SonyEsHeritage,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::VfdSeq333Es,
         has_physical_faceplate: true,
-        has_bespoke_faceplate: false,
+        has_bespoke_faceplate: true,
         glb_path: None,
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -197,7 +197,7 @@ pub(crate) const PRESET_HW_SEQ_333: PresetMetadata = PresetMetadata {
             far: 40.0,
         },
         bounds: DECK_BOUNDS,
-        params: COHORT_A_VFD_PARAMS,
+        params: SEQ_333ES_PARAMS,
     };
 
 pub(crate) const PRESET_HW_SEQ_711: PresetMetadata = PresetMetadata {

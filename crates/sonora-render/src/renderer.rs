@@ -11,14 +11,11 @@ use crate::dual_bay::{compute_dual_bay_split, SecondaryRenderBay};
 use crate::displays::{
     CarOelWave04Pipelines, CarOelWave04Runtime, CarVfdWave03Pipelines, CarVfdWave03Runtime,
     CarVfdWave05Pipelines, CarVfdWave05Runtime, CarVfdWave06Pipelines, CarVfdWave06Runtime,
-    CarVfdWave07Pipelines, CarVfdWave07Runtime, CarVfdWave08Pipelines, CarVfdWave08Runtime, DisplayController, DisplayControllerRegistry, HardwareDisplayCompute,
+    CarVfdWave07Pipelines, CarVfdWave07Runtime, CarVfdWave08Pipelines, CarVfdWave08Runtime,
+    DisplayController, DisplayControllerRegistry, HardwareDisplayCompute,
     MasteringWave09Pipelines, MasteringWave09Runtime, MasteringWave10Pipelines,
-    MasteringWave10Runtime, NdspWave15Provider, RtaWave11Provider, RtaWave12Provider,
-    ScopesWave13Provider, ScopesWave14Provider, SonyVfdWave01Pipelines, SonyVfdWave01Runtime,
-    SonyVfdWave02Pipelines, SonyVfdWave02Runtime, BioliteAlpineCda9887Provider, LedKlarkDn60Provider,
-    OelPioneerP99RsProvider,
-    VfdKenwoodKdcProvider, VfdSe9Provider, VfdSeq711Provider, VfdSh8066Provider,
-    VfdSonyXrC900Provider, VfdTaE9000Provider, VuTaN77EsProvider, Wave16FlagshipProvider,
+    MasteringWave10Runtime, SonyVfdWave01Pipelines, SonyVfdWave01Runtime,
+    SonyVfdWave02Pipelines, SonyVfdWave02Runtime,
 };
 use crate::faceplate_2d::{
     Faceplate2dCompositor, Faceplate2dLayout,
@@ -164,39 +161,11 @@ impl SonoraRenderer {
         let wave08_car_pipes = CarVfdWave08Pipelines::new(&device, &audio_group0);
         let wave09_mastering_pipes = MasteringWave09Pipelines::new(&device, &audio_group0);
         let wave10_mastering_pipes = MasteringWave10Pipelines::new(&device, &audio_group0);
-        let mut controller_registry = DisplayControllerRegistry::new();
-        controller_registry.register(RtaWave11Provider::new(&device, &audio_group0));
-        controller_registry.register(RtaWave12Provider::new(&device, &audio_group0));
-        controller_registry.register(ScopesWave13Provider::new(&device, &audio_group0));
-        controller_registry.register(ScopesWave14Provider::new(&device, &audio_group0));
-        controller_registry.register(NdspWave15Provider::new(&device, &audio_group0));
-        controller_registry.register(Wave16FlagshipProvider::new(&device, &audio_group0));
-        controller_registry.register(crate::controllers::Wave20PhysicalOpticsProvider::new(
+        let controller_registry = crate::displays::controller::build_default_controller_registry(
             &device,
             &audio_group0,
-        ));
-        controller_registry.register(crate::controllers::Wave21VoxelPcbProvider::new(
-            &device,
-            &audio_group0,
-        ));
-        controller_registry.register(crate::controllers::Wave22CausticNatureProvider::new(
-            &device,
-            &audio_group0,
-        ));
-        controller_registry.register(VuTaN77EsProvider::new(&device, &audio_group0, &materials));
-        controller_registry.register(VfdSeq711Provider::new(&device, &audio_group0));
-        controller_registry.register(VfdSh8066Provider::new(&device, &audio_group0));
-        controller_registry.register(VfdSe9Provider::new(&device, &audio_group0));
-        controller_registry.register(LedKlarkDn60Provider::new(&device, &audio_group0));
-        controller_registry.register(OelPioneerP99RsProvider::new(&device, &audio_group0));
-        controller_registry.register(BioliteAlpineCda9887Provider::new(&device, &audio_group0));
-        controller_registry.register(VfdSonyXrC900Provider::new(&device, &audio_group0));
-        controller_registry.register(VfdKenwoodKdcProvider::new(&device, &audio_group0));
-        controller_registry.register(VfdTaE9000Provider::new(&device, &audio_group0));
-        controller_registry.register(crate::displays::GoniometerProvider::new(&device, &audio_group0));
-        controller_registry.register(crate::displays::SpectrogramProvider::new(&device, &audio_group0));
-        controller_registry.register(crate::displays::LoudnessProvider::new(&device, &audio_group0));
-        controller_registry.register(crate::displays::ScopeProvider::new(&device, &audio_group0));
+            &materials,
+        );
         let faceplate_2d = Faceplate2dCompositor::new(&device, &audio_group0);
         let decal_cache = BrandDecalCache::new(&device);
         let pbr = PbrSharedPipeline::new(&device, &audio_group0, &ibl);

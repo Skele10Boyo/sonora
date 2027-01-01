@@ -41,6 +41,7 @@ mod spectrogram_tests;
 mod shader_lint_tests;
 pub mod vfd_kenwood_kdc;
 pub mod vfd_se_9;
+pub mod vfd_seq_333;
 pub mod vfd_seq_711;
 pub mod vfd_sh_8066;
 pub mod vfd_sony_xrc900;
@@ -60,6 +61,9 @@ pub use vfd_kenwood_kdc::{
     VfdKenwoodKdcUniform,
 };
 pub use vfd_se_9::{VfdSe9Controller, VfdSe9Provider, VfdSe9Uniform};
+pub use vfd_seq_333::{
+    VfdSeq333Controller, VfdSeq333Geometry, VfdSeq333Provider, VfdSeq333Uniform,
+};
 pub use vfd_seq_711::{VfdSeq711Controller, VfdSeq711Provider, VfdSeq711Uniform};
 pub use vfd_sh_8066::{VfdSh8066Controller, VfdSh8066Provider, VfdSh8066Uniform};
 pub use vfd_sony_xrc900::{

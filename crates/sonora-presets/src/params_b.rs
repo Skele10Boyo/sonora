@@ -713,4 +713,24 @@ pub(crate) const TA_E9000ES_PARAMS: &[PresetParamDescriptor] = &[
     },
 ];
 
+pub(crate) const SEQ_333_OVERLAY_OPTS: &[&str] = &["RTA + EQ Curve", "RTA Only", "EQ Curve + Peak"];
+pub(crate) const SEQ_333_DIMMER_OPTS: &[&str] = &["100%", "72%", "48%"];
+pub(crate) const SEQ_333ES_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "seq333_phosphor_gain",
+        label: "VFD Phosphor Gain",
+        kind: PresetParamKind::FloatSlider { min: 0.45, max: 1.65, default: 1.00, step: 0.05, unit: "x" },
+    },
+    PresetParamDescriptor {
+        id: "seq333_eq_overlay",
+        label: "EQ Curve Overlay",
+        kind: PresetParamKind::ChoiceEnum { options: SEQ_333_OVERLAY_OPTS, default_index: 0 },
+    },
+    PresetParamDescriptor {
+        id: "seq333_dimmer",
+        label: "Dimmer",
+        kind: PresetParamKind::ChoiceEnum { options: SEQ_333_DIMMER_OPTS, default_index: 0 },
+    },
+];
+
 pub(crate) use crate::params_mastering_e::*;

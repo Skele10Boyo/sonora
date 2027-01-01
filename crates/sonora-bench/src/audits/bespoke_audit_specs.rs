@@ -1,6 +1,7 @@
 #[derive(Clone, Copy, Debug)]
 pub enum SilentAuditCheck {
     SnapshotOnly,
+    Seq333Vfd,
     Seq711Vfd,
     Sh8066Vfd,
     Se9Vfd,
@@ -75,6 +76,21 @@ pub const BESPOKE_AUDIT_SPECS: &[BespokeAuditSpec] = &[
         mock_params: &[("VFD Mode", "18-Band Cinema RTA", 0.0), ("Sound Field", "2CH DIRECT", 0.0), ("VFD Core", "0.46", 0.46)],
         silent_check: SilentAuditCheck::TaE9000Vfd,
         rng_seed: 0xE900_0E50,
+    },
+    BespokeAuditSpec {
+        preset_id: "hw-seq-333",
+        label: "Sony SEQ-333ES",
+        out_dir: "artifacts/seq_333_audit",
+        file_5k: "01_seq_333_faceplate_5k_5120x1440.png",
+        file_1080_tune: "02_seq_333_faceplate_1080p_with_tune.png",
+        file_crop_header: "03_crop_1to1_5k_seq333_header_and_rosewood.png",
+        file_crop_display: "04_crop_1to1_5k_seq333_vfd_detail.png",
+        file_bare_5k: "05_seq_333_bare_5k_5120x1440.png",
+        file_silent_1080: "06_seq_333_silent_1080p.png",
+        audit_params: &[("select_memory", 4.0), ("selected_band", 5.0), ("eq_routing", 0.0), ("dimmer_idx", 0.0)],
+        mock_params: &[("VFD Phosphor Gain", "1.00", 0.46), ("EQ Curve Overlay", "RTA + L/R EQ", 0.0), ("Dimmer", "100%", 0.0)],
+        silent_check: SilentAuditCheck::Seq333Vfd,
+        rng_seed: 0x5E33_3E50,
     },
     BespokeAuditSpec {
         preset_id: "hw-seq-711",
