@@ -6,6 +6,7 @@ pub mod d1011s_audit;
 pub mod dual_bay_audit;
 pub mod ge90_audit;
 pub mod loudness_audit;
+pub mod mhc99es_audit;
 pub mod phase1_and_ui;
 pub mod scope_audit;
 pub mod seq_411_audit;
@@ -16,6 +17,7 @@ pub mod vectorscope_audit;
 
 pub use av850_audit::render_av850_full_audit as render_av850_audit_pngs;
 pub use d1011s_audit::render_d1011s_full_audit as render_d1011s_audit_pngs;
+pub use mhc99es_audit::render_mhc99es_full_audit as render_mhc99es_audit_pngs;
 pub use bespoke_unit_audit::{
     render_all_bespoke_units_audit, BespokeAuditSpec, BESPOKE_AUDIT_SPECS,
 };

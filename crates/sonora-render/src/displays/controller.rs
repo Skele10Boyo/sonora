@@ -350,6 +350,29 @@ pub trait DisplayController: Send {
         _is_bare_viewport: bool,
     ) {}
 
+    /// Optional front-panel 15-band 3D waterfall / Bi-Amp / Groove / Jog sync for `hw-sony-mhc-99es`.
+    #[allow(clippy::too_many_arguments)]
+    fn sync_mhc_99es_panel(
+        &mut self,
+        _vfd_view: u8,
+        _groove_dbfb_mode: u8,
+        _vfd_dimmer: f32,
+        _input_idx: u8,
+        _surround_mode: u8,
+        _geq_on: bool,
+        _geq_15_db: [f32; 15],
+        _pfile_idx: u8,
+        _selected_band: u8,
+        _bass_db: f32,
+        _treble_db: f32,
+        _muted: bool,
+        _timer_on: bool,
+        _volume_norm: f32,
+        _tuner_is_am: bool,
+        _tuner_freq_khz: u32,
+        _is_bare_viewport: bool,
+    ) {}
+
     /// Instantaneous colored light spill cast onto adjacent hardware chamfers and troughs.
     fn diegetic_bounce(&self) -> DiegeticBounceLight {
         DiegeticBounceLight::default()
@@ -632,7 +655,7 @@ pub(crate) fn build_default_controller_registry(
         BioliteAlpineCda9887Provider, GoniometerProvider, LedKlarkDn60Provider, LoudnessProvider,
         NdspWave15Provider, OelPioneerP99RsProvider, RtaWave11Provider, RtaWave12Provider,
         ScopeProvider, ScopesWave13Provider, ScopesWave14Provider, SpectrogramProvider,
-        VfdKenwoodKdcProvider, VfdSe9Provider, VfdSeq333Provider, VfdSeq411Provider,
+        VfdKenwoodKdcProvider, VfdMhc99EsProvider, VfdSe9Provider, VfdSeq333Provider, VfdSeq411Provider,
         VfdSeq711Provider, VfdSh8066Provider, VfdSonyXrC900Provider, VfdStrAv850Provider,
         VfdStrD1011SProvider, VfdStrD2020Provider, VfdTaE1000Provider, VfdTaE9000Provider,
         VfdTechnicsGe90Provider, VuTaN77EsProvider, Wave16FlagshipProvider,
@@ -648,6 +671,7 @@ pub(crate) fn build_default_controller_registry(
     reg.register(crate::controllers::Wave21VoxelPcbProvider::new(device, audio_group0));
     reg.register(crate::controllers::Wave22CausticNatureProvider::new(device, audio_group0));
     reg.register(VuTaN77EsProvider::new(device, audio_group0, materials));
+    reg.register(VfdMhc99EsProvider::new(device, audio_group0));
     reg.register(VfdStrAv850Provider::new(device, audio_group0));
     reg.register(VfdStrD1011SProvider::new(device, audio_group0));
     reg.register(VfdStrD2020Provider::new(device, audio_group0));

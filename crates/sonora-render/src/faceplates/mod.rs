@@ -1,6 +1,7 @@
 pub mod alpine_cda_9887;
 pub mod decal;
 pub mod faceplate_kenwood_kdc;
+pub mod faceplate_mhc_99es;
 pub mod faceplate_seq_333;
 pub mod faceplate_seq_411;
 pub mod faceplate_sony_xrc900;
@@ -53,6 +54,7 @@ pub fn is_registered_bespoke_faceplate(preset_id: &str) -> bool {
     matches!(
         preset_id,
         "hw-sony-str-d1011s"
+            | "hw-sony-mhc-99es"
             | "hw-str-av850"
             | "hw-str-d2020"
             | "hw-ta-e1000"
@@ -83,6 +85,14 @@ pub fn create_bespoke_faceplate(
     materials: &Arc<OpticalMaterialPack>,
 ) -> Option<Box<dyn BespokeFaceplate>> {
     match preset_id {
+        "hw-sony-mhc-99es" => Some(Box::new(
+            faceplate_mhc_99es::SonyMhc99EsFaceplate::new_with_cache(
+                device,
+                queue,
+                decal_cache,
+                materials,
+            ),
+        )),
         "hw-sony-str-d1011s" => Some(Box::new(
             faceplate_str_d1011s::SonyStrD1011SFaceplate::new_with_cache(
                 device,
@@ -511,8 +521,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn registry_covers_all_eighteen_bespoke_units() {
+    fn registry_covers_all_nineteen_bespoke_units() {
         for id in [
+            "hw-sony-mhc-99es",
             "hw-sony-str-d1011s",
             "hw-str-av850",
             "hw-str-d2020",
@@ -535,6 +546,5 @@ mod tests {
             assert!(is_registered_bespoke_faceplate(id), "missing {id}");
             assert!(has_bespoke_faceplate_2d(id), "missing legacy alias {id}");
         }
-        assert!(!is_registered_bespoke_faceplate("hw-sony-mhc-99es"));
     }
 }

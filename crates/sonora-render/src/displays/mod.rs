@@ -41,6 +41,7 @@ mod spectrogram_tests;
 #[cfg(test)]
 mod shader_lint_tests;
 pub mod vfd_kenwood_kdc;
+pub mod vfd_mhc_99es;
 pub mod vfd_se_9;
 pub mod vfd_seq_333;
 pub mod vfd_seq_411;
@@ -68,6 +69,9 @@ pub use oel_pioneer_p99rs::{OelPioneerP99RsController, OelPioneerP99RsProvider, 
 pub use vfd_kenwood_kdc::{
     KenwoodKdcVfdDisplay, VfdKenwoodKdcController, VfdKenwoodKdcGeometry, VfdKenwoodKdcProvider,
     VfdKenwoodKdcUniform,
+};
+pub use vfd_mhc_99es::{
+    VfdMhc99EsController, VfdMhc99EsGeometry, VfdMhc99EsProvider, VfdMhc99EsUniform,
 };
 pub use vfd_se_9::{VfdSe9Controller, VfdSe9Provider, VfdSe9Uniform};
 pub use vfd_seq_333::{

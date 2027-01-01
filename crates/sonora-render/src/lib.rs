@@ -40,6 +40,9 @@ pub use faceplates::{
     faceplate_kenwood_kdc::{
         KenwoodKdcFaceplate, KenwoodKdcLayout, KenwoodKdcState, KenwoodKdcUniform,
     },
+    faceplate_mhc_99es::{
+        SonyMhc99EsFaceplate, SonyMhc99EsLayout, SonyMhc99EsState, SonyMhc99EsUniform,
+    },
     faceplate_seq_411::{
         SonySeq411Faceplate, SonySeq411Layout, SonySeq411State, SonySeq411Uniform,
     },
@@ -104,6 +107,7 @@ pub use displays::{
     ScopesWave14Provider, NdspWave15Provider,
     TaE9000VfdDisplay,
     VfdKenwoodKdcController, VfdKenwoodKdcGeometry, VfdKenwoodKdcProvider, VfdKenwoodKdcUniform,
+    VfdMhc99EsController, VfdMhc99EsGeometry, VfdMhc99EsProvider, VfdMhc99EsUniform,
     VfdSe9Controller, VfdSe9Provider, VfdSe9Uniform,
     VfdSeq411Controller, VfdSeq411Geometry, VfdSeq411Provider, VfdSeq411Uniform,
     VfdSeq711Controller, VfdSeq711Provider, VfdSeq711Uniform,

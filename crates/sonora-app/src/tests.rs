@@ -224,6 +224,7 @@ use super::*;
                     | "hw-seq-333"
                     | "hw-seq-711"
                     | "hw-seq-411"
+                    | "hw-sony-mhc-99es"
                     | "technics-vfd"
                     | "car-pioneer-p99rs"
                     | "car-sony-xr-c900"
@@ -260,8 +261,8 @@ use super::*;
                 false_count += 1;
             }
         }
-        assert_eq!(true_count, 18);
-        assert_eq!(false_count, 74);
+        assert_eq!(true_count, 19);
+        assert_eq!(false_count, 73);
     }
 
     #[test]

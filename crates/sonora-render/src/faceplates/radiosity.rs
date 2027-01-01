@@ -151,6 +151,13 @@ pub fn compute_cavity_radiance_4zone(
                 }
             }
             "technics-vfd" => mix3([0.267, 0.949, 0.847], [1.000, 0.471, 0.220], 0.18 + 0.56 * crest),
+            "hw-sony-mhc-99es" => {
+                if z < 2 {
+                    mix3([0.180, 0.968, 0.855], [1.000, 0.580, 0.165], 0.20 + 0.52 * crest)
+                } else {
+                    mix3([0.180, 0.968, 0.855], [1.000, 0.285, 0.140], 0.22 + 0.56 * crest)
+                }
+            }
             "technics-sh8066-touch" => mix3([0.14, 0.95, 0.78], [1.00, 0.38, 0.12], crest * 0.70),
             "sansui-se9-servo" => mix3([0.12, 0.84, 1.00], [0.92, 0.56, 0.38], crest * 0.55),
             "klark-dn60-rt60" => [1.00, 0.11, 0.07],
@@ -202,6 +209,7 @@ mod tests {
     fn cavity_radiance_is_strictly_zero_in_silence_and_spatially_tracks_bands() {
         let silent = AudioFrameSnapshot::default();
         let all_ids = [
+            "hw-sony-mhc-99es",
             "hw-sony-str-d1011s",
             "hw-str-av850",
             "hw-str-d2020",
@@ -241,6 +249,7 @@ mod tests {
         }
 
         for id in [
+            "hw-sony-mhc-99es",
             "hw-sony-str-d1011s",
             "hw-str-av850",
             "hw-str-d2020",

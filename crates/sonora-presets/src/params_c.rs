@@ -228,3 +228,45 @@ pub(crate) const STR_D1011S_PARAMS: &[PresetParamDescriptor] = &[
     },
 ];
 
+pub(crate) const MHC99_VFD_VIEW_OPTS: &[&str] = &[
+    "3D WATERFALL + RTA",
+    "15-BAND PEAK HOLD",
+    "BI-AMP CROSSOVER MATRIX",
+];
+
+pub(crate) const MHC99_GROOVE_DBFB_OPTS: &[&str] = &[
+    "FLAT / SOURCE DIRECT",
+    "DBFB NORMAL",
+    "DBFB HIGH",
+    "GROOVE EXTREME",
+];
+
+pub(crate) const SONY_MHC_99ES_PARAMS: &[PresetParamDescriptor] = &[
+    PresetParamDescriptor {
+        id: "mhc99_vfd_view",
+        label: "VFD Display View",
+        kind: PresetParamKind::ChoiceEnum {
+            options: MHC99_VFD_VIEW_OPTS,
+            default_index: 0,
+        },
+    },
+    PresetParamDescriptor {
+        id: "mhc99_groove_dbfb",
+        label: "DBFB / Groove",
+        kind: PresetParamKind::ChoiceEnum {
+            options: MHC99_GROOVE_DBFB_OPTS,
+            default_index: 1,
+        },
+    },
+    PresetParamDescriptor {
+        id: "mhc99_vfd_dimmer",
+        label: "VFD Dimmer",
+        kind: PresetParamKind::FloatSlider {
+            min: 0.25,
+            max: 1.0,
+            default: 0.92,
+            step: 0.01,
+            unit: "",
+        },
+    },
+];

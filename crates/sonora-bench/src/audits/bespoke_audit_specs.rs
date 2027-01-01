@@ -18,6 +18,7 @@ pub enum SilentAuditCheck {
     StrAv850Vfd,
     StrD1011SVfd,
     Ge90Vfd,
+    Mhc99EsVfd,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -38,6 +39,33 @@ pub struct BespokeAuditSpec {
 }
 
 pub const BESPOKE_AUDIT_SPECS: &[BespokeAuditSpec] = &[
+    BespokeAuditSpec {
+        preset_id: "hw-sony-mhc-99es",
+        label: "Sony MHC-99ES",
+        out_dir: "artifacts/mhc_99es_audit",
+        file_5k: "01_mhc_99es_faceplate_5k_5120x1440.png",
+        file_1080_tune: "02_mhc_99es_faceplate_1080p_with_tune.png",
+        file_crop_header: "03_crop_1to1_5k_mhc_99es_header_and_trim.png",
+        file_crop_display: "04_crop_1to1_5k_mhc_99es_15band_waterfall_vfd.png",
+        file_bare_5k: "05_mhc_99es_bare_5k_5120x1440.png",
+        file_silent_1080: "06_mhc_99es_silent_1080p.png",
+        audit_params: &[
+            ("vfd_view", 0.0),
+            ("groove_dbfb_mode", 2.0),
+            ("vfd_dimmer", 0.92),
+            ("input_idx", 0.0),
+            ("surround_mode", 1.0),
+            ("pfile_idx", 0.0),
+            ("volume_norm", 0.72),
+        ],
+        mock_params: &[
+            ("VFD Display View", "3D WATERFALL + RTA", 0.0),
+            ("DBFB / Groove", "DBFB HIGH", 2.0 / 3.0),
+            ("VFD Dimmer", "92%", 0.893),
+        ],
+        silent_check: SilentAuditCheck::Mhc99EsVfd,
+        rng_seed: 0x099E_1995,
+    },
     BespokeAuditSpec {
         preset_id: "hw-sony-str-d1011s",
         label: "Sony STR-D1011S",

@@ -253,12 +253,12 @@ pub(crate) const PRESET_HW_SEQ_411: PresetMetadata = PresetMetadata {
 pub(crate) const PRESET_HW_SONY_MHC_99ES: PresetMetadata = PresetMetadata {
         id: "hw-sony-mhc-99es",
         title: "Sony MHC-99ES Mini-Stack",
-        subtitle: "Twin-Chassis Titanium ES · 15-Band 3D-Stepped Waterfall VFD",
+        subtitle: "Twin-Chassis Champagne-Titanium Mini-ES \u{00b7} 15-Band 3D-Stepped Waterfall VFD \u{00b7} Bi-Amp",
         realm: VisualRealm::SonyEsHeritage,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::VfdMhc99Es,
         has_physical_faceplate: true,
-        has_bespoke_faceplate: false,
+        has_bespoke_faceplate: true,
         glb_path: None,
         material_set: "champagne_es_aluminum",
         tripod: TripodPose {
@@ -271,7 +271,7 @@ pub(crate) const PRESET_HW_SONY_MHC_99ES: PresetMetadata = PresetMetadata {
             far: 40.0,
         },
         bounds: DECK_BOUNDS,
-        params: COHORT_A_VFD_PARAMS,
+        params: SONY_MHC_99ES_PARAMS,
     };
 
 pub(crate) const PRESET_TECHNICS_VFD: PresetMetadata = PresetMetadata {

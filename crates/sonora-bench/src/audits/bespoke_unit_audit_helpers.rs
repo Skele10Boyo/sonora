@@ -85,6 +85,27 @@ pub(super) fn verify_silent_cutout_pixels(
 
     match spec.silent_check {
         SilentAuditCheck::SnapshotOnly => return Ok(0),
+        SilentAuditCheck::Mhc99EsVfd => {
+            let gv = sonora_render::displays::vfd_mhc_99es::VfdMhc99EsGeometry::compute(vw, vh, false);
+            for rect in [gv.main_rect, gv.side_rect] {
+                let x0 = (vx0 + rect[0].round() as usize + 1).min(ws);
+                let x1 = (vx0 + (rect[0] + rect[2]).round() as usize).saturating_sub(1).min(ws);
+                let y0 = (vy0 + rect[1].round() as usize + 1).min(h as usize);
+                let y1 = (vy0 + (rect[1] + rect[3]).round() as usize).saturating_sub(1).min(h as usize);
+                for y in y0..y1 {
+                    for x in x0..x1 {
+                        let off = (y * ws + x) * 4;
+                        let (r, g, b) = (rgba_silent[off], rgba_silent[off + 1], rgba_silent[off + 2]);
+                        if (g > 135 && b > 120 && g > r.saturating_add(28))
+                            || (r > 140 && r > g.saturating_add(25) && r > b.saturating_add(35))
+                            || (r > 205 && g > 210 && b > 210)
+                        {
+                            bad += 1;
+                        }
+                    }
+                }
+            }
+        }
         SilentAuditCheck::Ge90Vfd => {
             let gv = sonora_render::displays::vfd_technics_ge90::VfdTechnicsGe90Geometry::compute(vw, vh, false);
             let (gy0, gy1) = (

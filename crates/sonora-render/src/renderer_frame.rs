@@ -305,7 +305,8 @@ impl SonoraRenderer {
                 HardwareDisplayKind::None
                 | HardwareDisplayKind::VfdStrD2020
                 | HardwareDisplayKind::VfdStrAv850
-                | HardwareDisplayKind::VfdStrD1011S => {}
+                | HardwareDisplayKind::VfdStrD1011S
+                | HardwareDisplayKind::VfdMhc99Es => {}
                 HardwareDisplayKind::VfdTaE2000Esd => {
                     if let Some(ref mut wv_rt) = self.wave01_vfd_rt {
                         if wv_rt.kind == HardwareDisplayKind::VfdTaE2000Esd {
@@ -326,18 +327,6 @@ impl SonoraRenderer {
                             &mut enc,
                             &self.audio_group0,
                             wv_rt,
-                            snap,
-                            dt,
-                        );
-                    }
-                }
-                HardwareDisplayKind::VfdMhc99Es => {
-                    if let Some(ref mut wv2_rt) = self.wave02_vfd_rt {
-                        self.wave02_vfd_pipes.update_and_dispatch(
-                            &self.queue,
-                            &mut enc,
-                            &self.audio_group0,
-                            wv2_rt,
                             snap,
                             dt,
                         );
