@@ -224,6 +224,7 @@ mod tests {
                 "technics-sh8066-touch",
                 "klark-dn60-rt60",
                 "sony-rolly-kinetic",
+                "pcb-enig-bus-rta",
                 "hw-ta-n77",
                 "hw-ta-e9000",
             ]

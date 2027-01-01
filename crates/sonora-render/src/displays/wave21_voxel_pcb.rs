@@ -124,7 +124,6 @@ pub struct Wave21VoxelPcbProvider {
     pipe_shadowbox: wgpu::ComputePipeline,
     pipe_horizon: wgpu::ComputePipeline,
     pipe_crystal: wgpu::ComputePipeline,
-    pipe_enig: wgpu::ComputePipeline,
     pipe_kapton: wgpu::ComputePipeline,
 }
 
@@ -194,13 +193,6 @@ impl Wave21VoxelPcbProvider {
             "voxel_crystal_strata",
             include_str!("../shaders/voxel_crystal_strata.wgsl"),
         );
-        let pipe_enig = make_compute_pipe(
-            device,
-            audio_group0,
-            &bgl,
-            "pcb_enig_bus_rta",
-            include_str!("../shaders/pcb_enig_bus_rta.wgsl"),
-        );
         let pipe_kapton = make_compute_pipe(
             device,
             audio_group0,
@@ -215,7 +207,6 @@ impl Wave21VoxelPcbProvider {
             pipe_shadowbox,
             pipe_horizon,
             pipe_crystal,
-            pipe_enig,
             pipe_kapton,
         }
     }
@@ -223,7 +214,7 @@ impl Wave21VoxelPcbProvider {
 
 impl DisplayProvider for Wave21VoxelPcbProvider {
     fn supports(&self, kind: HardwareDisplayKind) -> bool {
-        kind.is_wave21_voxel_pcb()
+        kind.is_wave21_voxel_pcb() && kind != HardwareDisplayKind::PcbEnigBusRta
     }
 
     fn create_controller(
@@ -238,7 +229,6 @@ impl DisplayProvider for Wave21VoxelPcbProvider {
             HardwareDisplayKind::VoxelNoirShadowbox => self.pipe_shadowbox.clone(),
             HardwareDisplayKind::VoxelHorizonMirror => self.pipe_horizon.clone(),
             HardwareDisplayKind::VoxelCrystalStrata => self.pipe_crystal.clone(),
-            HardwareDisplayKind::PcbEnigBusRta => self.pipe_enig.clone(),
             HardwareDisplayKind::PcbKaptonFlexAsic => self.pipe_kapton.clone(),
             _ => self.pipe_void.clone(),
         };
@@ -285,7 +275,6 @@ impl Wave21VoxelPcbController {
             HardwareDisplayKind::VoxelNoirShadowbox => [1.00, 1.00, 0.50],
             HardwareDisplayKind::VoxelHorizonMirror => [1.10, 0.95, 1.00],
             HardwareDisplayKind::VoxelCrystalStrata => [1.00, 1.05, 0.80],
-            HardwareDisplayKind::PcbEnigBusRta => [1.10, 1.05, 0.85],
             HardwareDisplayKind::PcbKaptonFlexAsic => [1.05, 1.05, 0.62],
             _ => [1.0, 1.0, 0.8],
         }
@@ -297,7 +286,6 @@ impl Wave21VoxelPcbController {
             HardwareDisplayKind::VoxelNoirShadowbox => 16,
             HardwareDisplayKind::VoxelHorizonMirror => 20,
             HardwareDisplayKind::VoxelCrystalStrata => 24,
-            HardwareDisplayKind::PcbEnigBusRta => 32,
             HardwareDisplayKind::PcbKaptonFlexAsic => 24,
             _ => 24,
         }
@@ -344,18 +332,9 @@ impl Wave21VoxelPcbController {
             label: Some("sonora_wave21_bg"),
             layout: bgl,
             entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: uniform_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: state_buf.as_entire_binding(),
-                },
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
+                wgpu::BindGroupEntry { binding: 1, resource: uniform_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: state_buf.as_entire_binding() },
             ],
         });
 
@@ -646,15 +625,6 @@ impl DisplayController for Wave21VoxelPcbController {
                     (HardwareDisplayKind::VoxelCrystalStrata, "crystal_bevel_tir") => {
                         self.params[2] = fv.clamp(0.0, 1.50);
                     }
-                    (HardwareDisplayKind::PcbEnigBusRta, "trace_pulse") => {
-                        self.params[0] = fv.clamp(0.15, 1.85);
-                    }
-                    (HardwareDisplayKind::PcbEnigBusRta, "enig_specular") => {
-                        self.params[1] = fv.clamp(0.25, 1.80);
-                    }
-                    (HardwareDisplayKind::PcbEnigBusRta, "via_halo") => {
-                        self.params[2] = fv.clamp(0.10, 1.60);
-                    }
                     (HardwareDisplayKind::PcbKaptonFlexAsic, "kapton_scatter") => {
                         self.params[0] = fv.clamp(0.25, 1.85);
                     }
@@ -701,10 +671,6 @@ impl DisplayController for Wave21VoxelPcbController {
                 pos_radius: [0.0, 0.02, 0.14, 0.60],
                 color_power: [1.00, 0.48, 0.22, 0.08 + 0.68 * e],
             },
-            HardwareDisplayKind::PcbEnigBusRta => DiegeticBounceLight {
-                pos_radius: [-0.02, 0.02, 0.14, 0.56],
-                color_power: [0.32, 0.90, 0.48, 0.07 + 0.64 * e],
-            },
             HardwareDisplayKind::PcbKaptonFlexAsic => DiegeticBounceLight {
                 pos_radius: [-0.03, 0.02, 0.14, 0.58],
                 color_power: [0.98, 0.62, 0.22, 0.08 + 0.68 * e],
@@ -738,12 +704,6 @@ impl DisplayController for Wave21VoxelPcbController {
                 ("strata_cascade".into(), self.params[0]),
                 ("threshold_frame".into(), self.params[1]),
                 ("crystal_bevel_tir".into(), self.params[2]),
-                ("ghost_active".into(), g),
-            ],
-            HardwareDisplayKind::PcbEnigBusRta => vec![
-                ("trace_pulse".into(), self.params[0]),
-                ("enig_specular".into(), self.params[1]),
-                ("via_halo".into(), self.params[2]),
                 ("ghost_active".into(), g),
             ],
             HardwareDisplayKind::PcbKaptonFlexAsic => vec![

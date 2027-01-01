@@ -83,12 +83,12 @@ pub(crate) const PRESET_VOXEL_CRYSTAL_STRATA: PresetMetadata = PresetMetadata {
 pub(crate) const PRESET_PCB_ENIG_BUS_RTA: PresetMetadata = PresetMetadata {
         id: "pcb-enig-bus-rta",
         title: "ENIG-32 Gold Bus PCB RTA",
-        subtitle: "Matte-Black FR-4 · 24k Gold Serpentine Bus, 0402 SMDs & Ceramic ASIC",
+        subtitle: "CNC Metrology Test Jig & Matte-Black FR-4 \u{00b7} 24k ENIG Serpentine Bus, QFP-64 ASIC & 32\u{00d7}22 0402 SMD RTA",
         realm: VisualRealm::LabMastering,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::PcbEnigBusRta,
         has_physical_faceplate: true,
-        has_bespoke_faceplate: false,
+        has_bespoke_faceplate: true,
         glb_path: None,
         material_set: "obsidian_enig_gold_fr4",
         tripod: TripodPose {

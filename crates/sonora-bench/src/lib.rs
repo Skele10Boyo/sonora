@@ -8,7 +8,7 @@ pub use audits::{
     render_alpine_cda9887_audit_pngs, render_av850_audit_pngs, render_d1011s_audit_pngs,
     render_dual_bay_5k_audit_pngs,
     render_ge90_audit_pngs, render_kenwood_kdc_audit_pngs, render_klark_dn60_audit_pngs,
-    render_loudness_5k_audit_pngs, render_mhc99es_audit_pngs,
+    render_loudness_5k_audit_pngs, render_mhc99es_audit_pngs, render_pcb_enig_audit_pngs,
     render_phase1_audit_pngs, render_pioneer_p99rs_audit_pngs, render_rolly_audit_pngs,
     render_scope_5k_audit_pngs,
     render_se_9_audit_pngs, render_seq_333_audit_pngs, render_seq_411_audit_pngs,

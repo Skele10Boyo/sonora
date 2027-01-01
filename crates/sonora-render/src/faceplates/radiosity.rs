@@ -206,6 +206,10 @@ pub fn compute_cavity_radiance_4zone(
                 let base = accent_override.unwrap_or([0.80, 0.92, 1.00]);
                 mix3(base, [0.96, 0.98, 1.00], 0.18 + 0.52 * crest)
             }
+            "pcb-enig-bus-rta" => {
+                let base = accent_override.unwrap_or([0.14, 0.94, 0.48]);
+                mix3(base, [1.00, 0.68, 0.18], 0.16 + 0.62 * crest)
+            }
             _ => [0.22, 0.88, 0.84],
         };
         out[z] = [rgb[0], rgb[1], rgb[2], intensity];
@@ -223,6 +227,7 @@ mod tests {
         let all_ids = [
             "sony-up897-thermal",
             "sony-rolly-kinetic",
+            "pcb-enig-bus-rta",
             "hw-sony-mhc-99es",
             "hw-sony-str-d1011s",
             "hw-str-av850",
@@ -265,6 +270,7 @@ mod tests {
         for id in [
             "sony-up897-thermal",
             "sony-rolly-kinetic",
+            "pcb-enig-bus-rta",
             "hw-sony-mhc-99es",
             "hw-sony-str-d1011s",
             "hw-str-av850",

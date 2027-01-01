@@ -13,6 +13,30 @@ pub(super) fn verify_silent_cutout_pixels(
 
     match spec.silent_check {
         SilentAuditCheck::SnapshotOnly => return Ok(0),
+        SilentAuditCheck::PcbEnigBus => {
+            let gp = sonora_render::displays::pcb_enig_bus::PcbEnigBusGeometry::compute(
+                vw, vh, false,
+            );
+            let x0 = (vx0 + gp.matrix_rect[0].round() as usize + 1).min(ws);
+            let x1 = (vx0 + (gp.matrix_rect[0] + gp.matrix_rect[2]).round() as usize)
+                .saturating_sub(1)
+                .min(ws);
+            let y0 = (vy0 + gp.matrix_rect[1].round() as usize + 1).min(h as usize);
+            let y1 = (vy0 + (gp.matrix_rect[1] + gp.matrix_rect[3]).round() as usize)
+                .saturating_sub(1)
+                .min(h as usize);
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let off = (y * ws + x) * 4;
+                    let (r, g, b) = (rgba_silent[off], rgba_silent[off + 1], rgba_silent[off + 2]);
+                    let lit_emerald = g > 130 && g > r.saturating_add(40);
+                    let lit_vermilion = r > 150 && g < 85 && b < 75;
+                    if lit_emerald || lit_vermilion {
+                        bad += 1;
+                    }
+                }
+            }
+        }
         SilentAuditCheck::SonyRollyOel => {
             let x0 = (vx0 + 3).min(ws);
             let x1 = (vx0 + vw as usize).saturating_sub(3).min(ws);

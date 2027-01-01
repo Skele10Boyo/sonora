@@ -235,6 +235,7 @@ use super::*;
                     | "technics-sh8066-touch"
                     | "klark-dn60-rt60"
                     | "sony-rolly-kinetic"
+                    | "pcb-enig-bus-rta"
                     | "hw-ta-n77"
                     | "hw-ta-e9000"
             ) {
@@ -263,8 +264,8 @@ use super::*;
                 false_count += 1;
             }
         }
-        assert_eq!(true_count, 21);
-        assert_eq!(false_count, 71);
+        assert_eq!(true_count, 22);
+        assert_eq!(false_count, 70);
     }
 
     #[test]

@@ -21,6 +21,7 @@ pub enum SilentAuditCheck {
     Mhc99EsVfd,
     Up897Thermal,
     SonyRollyOel,
+    PcbEnigBus,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -41,6 +42,34 @@ pub struct BespokeAuditSpec {
 }
 
 pub const BESPOKE_AUDIT_SPECS: &[BespokeAuditSpec] = &[
+    BespokeAuditSpec {
+        preset_id: "pcb-enig-bus-rta",
+        label: "Sonora Labs ENIG-32 PCB RTA",
+        out_dir: "artifacts/pcb_enig_audit",
+        file_5k: "01_pcb_enig_faceplate_5k_5120x1440.png",
+        file_1080_tune: "02_pcb_enig_faceplate_1080p_with_tune.png",
+        file_crop_header: "03_crop_1to1_5k_pcb_enig_header_and_asic.png",
+        file_crop_display: "04_crop_1to1_5k_pcb_enig_0402_smd_matrix.png",
+        file_bare_5k: "05_pcb_enig_bare_5k_5120x1440.png",
+        file_silent_1080: "06_pcb_enig_silent_1080p.png",
+        audit_params: &[
+            ("power_on", 1.0),
+            ("dip_peak_hold", 1.0),
+            ("dip_trace_pulse", 1.0),
+            ("dip_ghost_ref", 0.0),
+            ("dip_pad_10db", 0.0),
+            ("trace_pulse", 1.10),
+            ("enig_specular", 1.05),
+            ("via_halo", 0.85),
+        ],
+        mock_params: &[
+            ("Trace Pulse", "1.10 x", 0.56),
+            ("ENIG Specular", "1.05 x", 0.52),
+            ("Via Halo", "0.85 x", 0.50),
+        ],
+        silent_check: SilentAuditCheck::PcbEnigBus,
+        rng_seed: 0xE416_0032,
+    },
     BespokeAuditSpec {
         preset_id: "sony-rolly-kinetic",
         label: "Sony Rolly SEP-10BT OEL",

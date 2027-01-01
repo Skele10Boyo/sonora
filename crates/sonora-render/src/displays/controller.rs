@@ -403,6 +403,23 @@ pub trait DisplayController: Send {
         _is_bare_viewport: bool,
     ) {}
 
+    /// Optional front-panel CNC ESD metrology bench jig state sync for `pcb-enig-bus-rta`.
+    #[allow(clippy::too_many_arguments)]
+    fn sync_pcb_enig_panel(
+        &mut self,
+        _power_on: bool,
+        _dip_peak_hold: bool,
+        _dip_trace_pulse: bool,
+        _dip_ghost_ref: bool,
+        _dip_pad_10db: bool,
+        _bypass_on: bool,
+        _clear_peaks_epoch: u32,
+        _trace_pulse: f32,
+        _enig_specular: f32,
+        _via_halo: f32,
+        _is_bare_viewport: bool,
+    ) {}
+
     /// Instantaneous colored light spill cast onto adjacent hardware chamfers and troughs.
     fn diegetic_bounce(&self) -> DiegeticBounceLight {
         DiegeticBounceLight::default()

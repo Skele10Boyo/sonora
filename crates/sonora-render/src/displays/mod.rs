@@ -23,6 +23,7 @@ pub mod mastering_wave10_helpers;
 pub mod ndsp_wave15;
 pub mod oel_pioneer_p99rs;
 pub mod oel_sony_rolly;
+pub mod pcb_enig_bus;
 pub mod physical_optics_wave20;
 pub mod rta_wave11;
 pub mod rta_wave12;
@@ -71,6 +72,10 @@ pub use oel_pioneer_p99rs::{OelPioneerP99RsController, OelPioneerP99RsProvider, 
 pub use oel_sony_rolly::{
     OelSonyRollyController, OelSonyRollyGeometry, OelSonyRollyProvider, OelSonyRollyUniform,
     RollyAudioState, RollyWingServo,
+};
+pub use pcb_enig_bus::{
+    PcbEnigAudioState, PcbEnigBusController, PcbEnigBusGeometry, PcbEnigBusProvider,
+    PcbEnigBusUniform, ENIG_COLS, ENIG_DATA_VEC4, ENIG_ROWS,
 };
 pub use up897_thermal::{
     Up897AudioState, Up897ThermalController, Up897ThermalGeometry, Up897ThermalProvider,

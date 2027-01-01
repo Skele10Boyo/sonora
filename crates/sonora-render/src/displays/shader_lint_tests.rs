@@ -396,3 +396,26 @@ fn pass_h2_sony_rolly_wgsl_has_zero_reserved_word_bindings() {
         }
     }
 }
+
+const PASS_H3_PCB_ENIG_SHADERS: [(&str, &str); 2] = [
+    ("pcb_enig_bus_rta.wgsl", include_str!("../shaders/pcb_enig_bus_rta.wgsl")),
+    ("faceplate_pcb_enig.wgsl", include_str!("../shaders/faceplate_pcb_enig.wgsl")),
+];
+
+#[test]
+fn pass_h3_pcb_enig_wgsl_has_zero_reserved_word_bindings() {
+    assert_no_reserved_word_bindings(&PASS_H3_PCB_ENIG_SHADERS);
+    const EXTRA_RESERVED: &[&str] = &["active", "meta", "target", "filter", "mod"];
+    for &(name, src) in &PASS_H3_PCB_ENIG_SHADERS {
+        for (li, line) in src.lines().enumerate() {
+            let code = line.split("//").next().unwrap_or("");
+            for tok in code.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
+                assert!(
+                    !EXTRA_RESERVED.contains(&tok),
+                    "{name}:{}: disallowed WGSL identifier `{tok}` in `{code}`",
+                    li + 1
+                );
+            }
+        }
+    }
+}

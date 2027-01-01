@@ -84,12 +84,16 @@ pub(crate) struct BespokeAuditCliFlags {
     /// Render the 5K21 palettes, 1:1 ovoid/wing crop, Dual-Bay Rolly|MHC-99ES stack, F10 Strip, and silent zero-stop audit PNGs for Sony Rolly SEP-10BT into artifacts/rolly_audit/.
     #[arg(long)]
     pub rolly_audit_renders: bool,
+
+    /// Render the 5K21 active/ghost, 1:1 QFP-64 ASIC & 0402 meniscus crop, Dual-Bay ENIG-32|UP-897MD stack, F10 Strip, and silent zero-stop audit PNGs for ENIG-32 PCB RTA into artifacts/pcb_enig_audit/.
+    #[arg(long)]
+    pub pcb_enig_audit_renders: bool,
 }
 
 impl BespokeAuditCliFlags {
     pub(crate) fn run_if_requested(&self) -> Result<bool, String> {
         let mut ran = false;
-        let checks: [(bool, fn() -> Result<(), String>); 21] = [
+        let checks: [(bool, fn() -> Result<(), String>); 22] = [
             (self.ta_e2000_audit_renders, sonora_bench::render_ta_e2000_audit_pngs),
             (self.ta_n77es_audit_renders, sonora_bench::render_ta_n77es_audit_pngs),
             (self.str_d2020_audit_renders, sonora_bench::render_str_d2020_audit_pngs),
@@ -102,6 +106,7 @@ impl BespokeAuditCliFlags {
             (self.mhc99es_audit_renders, sonora_bench::render_mhc99es_audit_pngs),
             (self.up897_audit_renders, sonora_bench::render_up897_audit_pngs),
             (self.rolly_audit_renders, sonora_bench::render_rolly_audit_pngs),
+            (self.pcb_enig_audit_renders, sonora_bench::render_pcb_enig_audit_pngs),
             (self.seq_711_audit_renders, sonora_bench::render_seq_711_audit_pngs),
             (self.sh_8066_audit_renders, sonora_bench::render_sh_8066_audit_pngs),
             (self.se_9_audit_renders, sonora_bench::render_se_9_audit_pngs),
