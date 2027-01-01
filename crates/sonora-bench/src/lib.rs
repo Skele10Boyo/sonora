@@ -11,8 +11,8 @@ pub use audits::{
     render_phase1_audit_pngs, render_pioneer_p99rs_audit_pngs, render_scope_5k_audit_pngs,
     render_se_9_audit_pngs, render_seq_333_audit_pngs,
     render_seq_711_audit_pngs, render_sh_8066_audit_pngs, render_sony_xrc900_audit_pngs,
-    render_spectrogram_5k_audit_pngs, render_ta_e2000_audit_pngs, render_ta_e9000_audit_pngs,
-    render_ta_n77es_audit_pngs,
+    render_spectrogram_5k_audit_pngs, render_ta_e1000_audit_pngs, render_ta_e2000_audit_pngs,
+    render_ta_e9000_audit_pngs, render_ta_n77es_audit_pngs,
     render_ui_decal_audit_pngs, render_vectorscope_5k_audit_pngs, BespokeAuditSpec,
     BESPOKE_AUDIT_SPECS,
 };

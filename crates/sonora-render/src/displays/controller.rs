@@ -226,6 +226,27 @@ pub trait DisplayController: Send {
         _is_bare_viewport: bool,
     ) {}
 
+    /// Optional front-panel D.R.C./PEQ/Early-Ref/input/dimmer/mute/volume sync for bespoke `hw-ta-e1000`.
+    #[allow(clippy::too_many_arguments)]
+    fn sync_ta_e1000_panel(
+        &mut self,
+        _peq_on: bool,
+        _drc_on: bool,
+        _surr_on: bool,
+        _selected_band: u8,
+        _peq_gains_db: [f32; 3],
+        _peq_q_steps: [u8; 3],
+        _drc_step: i8,
+        _vfd_center_mode: u8,
+        _sf_prog: u8,
+        _input_idx: u8,
+        _dimmer_gain: f32,
+        _phosphor_gain: f32,
+        _muted: bool,
+        _volume_norm: f32,
+        _is_bare_viewport: bool,
+    ) {}
+
     /// Instantaneous colored light spill cast onto adjacent hardware chamfers and troughs.
     fn diegetic_bounce(&self) -> DiegeticBounceLight {
         DiegeticBounceLight::default()
@@ -498,7 +519,7 @@ impl DisplayControllerRegistry {
 }
 
 /// Builds the default `DisplayControllerRegistry` with every modular display/sculpture provider
-/// (including Wave F / Pass F2 `VfdSeq333Provider`).
+/// (including Wave F / Pass F2 `VfdSeq333Provider` and Pass F3 `VfdTaE1000Provider`).
 pub(crate) fn build_default_controller_registry(
     device: &wgpu::Device,
     audio_group0: &AudioGroup0Resources,
@@ -509,8 +530,8 @@ pub(crate) fn build_default_controller_registry(
         NdspWave15Provider, OelPioneerP99RsProvider, RtaWave11Provider, RtaWave12Provider,
         ScopeProvider, ScopesWave13Provider, ScopesWave14Provider, SpectrogramProvider,
         VfdKenwoodKdcProvider, VfdSe9Provider, VfdSeq333Provider, VfdSeq711Provider,
-        VfdSh8066Provider, VfdSonyXrC900Provider, VfdTaE9000Provider, VuTaN77EsProvider,
-        Wave16FlagshipProvider,
+        VfdSh8066Provider, VfdSonyXrC900Provider, VfdTaE1000Provider, VfdTaE9000Provider,
+        VuTaN77EsProvider, Wave16FlagshipProvider,
     };
     let mut reg = DisplayControllerRegistry::new();
     reg.register(RtaWave11Provider::new(device, audio_group0));
@@ -532,6 +553,7 @@ pub(crate) fn build_default_controller_registry(
     reg.register(BioliteAlpineCda9887Provider::new(device, audio_group0));
     reg.register(VfdSonyXrC900Provider::new(device, audio_group0));
     reg.register(VfdKenwoodKdcProvider::new(device, audio_group0));
+    reg.register(VfdTaE1000Provider::new(device, audio_group0));
     reg.register(VfdTaE9000Provider::new(device, audio_group0));
     reg.register(GoniometerProvider::new(device, audio_group0));
     reg.register(SpectrogramProvider::new(device, audio_group0));

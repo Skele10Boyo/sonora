@@ -10,6 +10,7 @@ pub enum SilentAuditCheck {
     SonyXrC900Vfd,
     Cda9887BioLite,
     KenwoodKdcFl,
+    TaE1000Vfd,
     TaE2000Vfd,
     TaE9000Vfd,
 }
@@ -32,6 +33,21 @@ pub struct BespokeAuditSpec {
 }
 
 pub const BESPOKE_AUDIT_SPECS: &[BespokeAuditSpec] = &[
+    BespokeAuditSpec {
+        preset_id: "hw-ta-e1000",
+        label: "Sony TA-E1000ESD",
+        out_dir: "artifacts/ta_e1000_audit",
+        file_5k: "01_ta_e1000_faceplate_5k_5120x1440.png",
+        file_1080_tune: "02_ta_e1000_faceplate_1080p_with_tune.png",
+        file_crop_header: "03_crop_1to1_5k_ta_e1000_header_and_rosewood.png",
+        file_crop_display: "04_crop_1to1_5k_ta_e1000_3zone_vfd.png",
+        file_bare_5k: "05_ta_e1000_bare_5k_5120x1440.png",
+        file_silent_1080: "06_ta_e1000_silent_1080p.png",
+        audit_params: &[("drc_step", 4.0), ("peq_low_db", 4.0), ("peq_mid_db", -2.5), ("peq_high_db", 5.0), ("input_idx", 0.0)],
+        mock_params: &[("VFD Phosphor Gain", "1.00", 0.46), ("D.R.C. Slope", "4", 0.72), ("Dimmer", "100%", 0.0)],
+        silent_check: SilentAuditCheck::TaE1000Vfd,
+        rng_seed: 0xE100_0E5D,
+    },
     BespokeAuditSpec {
         preset_id: "hw-ta-e2000",
         label: "Sony TA-E2000ESD",

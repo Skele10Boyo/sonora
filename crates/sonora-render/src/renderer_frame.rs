@@ -307,8 +307,7 @@ impl SonoraRenderer {
                     self.displays
                         .dispatch(&mut enc, &self.audio_group0, self.active_display);
                 }
-                HardwareDisplayKind::VfdTaE1000Esd
-                | HardwareDisplayKind::VfdTaE2000Esd
+                HardwareDisplayKind::VfdTaE2000Esd
                 | HardwareDisplayKind::VfdStrD1011S
                 | HardwareDisplayKind::VfdStrAv850 => {
                     if let Some(ref mut wv_rt) = self.wave01_vfd_rt {

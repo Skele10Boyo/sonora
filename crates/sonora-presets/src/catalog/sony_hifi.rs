@@ -7,6 +7,8 @@ use sonora_core::{
 use crate::params_a::*;
 #[allow(unused_imports)]
 use crate::params_b::*;
+#[allow(unused_imports)]
+use crate::params_c::*;
 
 pub(crate) const PRESET_HW_STR_D2020: PresetMetadata = PresetMetadata {
         id: "hw-str-d2020",
@@ -83,12 +85,12 @@ pub(crate) const PRESET_MINIMETERS_QUAD: PresetMetadata = PresetMetadata {
 pub(crate) const PRESET_HW_TA_E1000: PresetMetadata = PresetMetadata {
         id: "hw-ta-e1000",
         title: "Sony TA-E1000ESD Preamp",
-        subtitle: "1989 Satin-Black ES + Rosewood · 10-Band RTA & D.R.C. Curve VFD",
+        subtitle: "1989 Rosewood & Brushed-Black ES \u{00b7} 3-Zone D.R.C., Parametric/Early-Ref & 10-Band RTA VFD",
         realm: VisualRealm::SonyEsHeritage,
         engine: SceneEngineKind::GlbHardwareDeck,
         display_kind: HardwareDisplayKind::VfdTaE1000Esd,
         has_physical_faceplate: true,
-        has_bespoke_faceplate: false,
+        has_bespoke_faceplate: true,
         glb_path: None,
         material_set: "satin_black_hairline_aluminum",
         tripod: TripodPose {
@@ -101,7 +103,7 @@ pub(crate) const PRESET_HW_TA_E1000: PresetMetadata = PresetMetadata {
             far: 40.0,
         },
         bounds: DECK_BOUNDS,
-        params: COHORT_A_VFD_PARAMS,
+        params: TA_E1000ESD_PARAMS,
     };
 
 pub(crate) const PRESET_HW_TA_E2000: PresetMetadata = PresetMetadata {

@@ -16,7 +16,7 @@ use crate::common::{copy_crop_1to1, max_snapshot_silence_residue, SAMPLE_RATE};
 
 pub use super::bespoke_audit_specs::{BespokeAuditSpec, SilentAuditCheck, BESPOKE_AUDIT_SPECS};
 
-fn pump_audit_audio(
+pub(super) fn pump_audit_audio(
     renderer: &mut SonoraRenderer,
     dummy_view: &wgpu::TextureView,
     w: u32,
@@ -85,6 +85,28 @@ fn verify_silent_cutout_pixels(
 
     match spec.silent_check {
         SilentAuditCheck::SnapshotOnly => return Ok(0),
+        SilentAuditCheck::TaE1000Vfd => {
+            let gv = sonora_render::displays::vfd_ta_e1000::VfdTaE1000Geometry::compute(vw, vh, false);
+            for rect in [gv.z1_rect, gv.z2_rect, gv.z3_rect] {
+                let x0 = (vx0 + rect[0].round() as usize + 1).min(ws);
+                let x1 = (vx0 + (rect[0] + rect[2]).round() as usize).saturating_sub(1).min(ws);
+                let y0 = (vy0 + rect[1].round() as usize + 1).min(h as usize);
+                let y1 = (vy0 + (rect[1] + rect[3]).round() as usize).saturating_sub(1).min(h as usize);
+                for y in y0..y1 {
+                    for x in x0..x1 {
+                        let off = (y * ws + x) * 4;
+                        let (r, g, b) = (rgba_silent[off], rgba_silent[off + 1], rgba_silent[off + 2]);
+                        if (r > 180 && g > 115 && b < 110)
+                            || (r > 210 && g > 185)
+                            || (g > 155 && b > 145 && g > r.saturating_add(40))
+                            || (r > 185 && g < 110 && b < 95)
+                        {
+                            bad += 1;
+                        }
+                    }
+                }
+            }
+        }
         SilentAuditCheck::TaE2000Vfd => {
             let (gy0, gy1) = ((vy0 + vh as usize / 6).min(h as usize), (vy0 + vh as usize * 5 / 6).min(h as usize));
             let (gx0, gx1) = ((vx0 + vw as usize / 8).min(ws), (vx0 + vw as usize * 7 / 8).min(ws));
@@ -266,7 +288,7 @@ fn verify_silent_cutout_pixels(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn render_bespoke_case(
+pub(super) fn render_bespoke_case(
     renderer: &mut SonoraRenderer,
     ui: &mut StudioUiOverlay,
     spec: &BespokeAuditSpec,
@@ -413,7 +435,7 @@ pub fn render_bespoke_unit_audit_with_renderer(
     Ok(())
 }
 
-fn new_audit_renderer() -> Result<(SonoraRenderer, StudioUiOverlay), String> {
+pub(super) fn new_audit_renderer() -> Result<(SonoraRenderer, StudioUiOverlay), String> {
     let mut renderer = SonoraRenderer::new_headless(
         wgpu::TextureFormat::Rgba8UnormSrgb,
         Some(Path::new("assets/hdr/studio_softbox_1k.hdr")),

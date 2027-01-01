@@ -216,7 +216,8 @@ use super::*;
         for p in PRESET_CATALOG {
             let expected = if matches!(
                 p.id,
-                "hw-ta-e2000"
+                "hw-ta-e1000"
+                    | "hw-ta-e2000"
                     | "hw-seq-333"
                     | "hw-seq-711"
                     | "car-pioneer-p99rs"
@@ -254,8 +255,8 @@ use super::*;
                 false_count += 1;
             }
         }
-        assert_eq!(true_count, 12);
-        assert_eq!(false_count, 80);
+        assert_eq!(true_count, 13);
+        assert_eq!(false_count, 79);
     }
 
     #[test]

@@ -241,3 +241,13 @@ const PASS_F2_SEQ_333_SHADERS: [(&str, &str); 2] = [
 fn pass_f2_seq_333_wgsl_has_zero_reserved_word_bindings() {
     assert_no_reserved_word_bindings(&PASS_F2_SEQ_333_SHADERS);
 }
+
+const PASS_F3_TA_E1000_SHADERS: [(&str, &str); 2] = [
+    ("vfd_ta_e1000.wgsl", include_str!("../shaders/vfd_ta_e1000.wgsl")),
+    ("faceplate_ta_e1000.wgsl", include_str!("../shaders/faceplate_ta_e1000.wgsl")),
+];
+
+#[test]
+fn pass_f3_ta_e1000_wgsl_has_zero_reserved_word_bindings() {
+    assert_no_reserved_word_bindings(&PASS_F3_TA_E1000_SHADERS);
+}

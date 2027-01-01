@@ -20,9 +20,6 @@ const PEAK_DECAY_PER_SEC: f32 = 0.62;
 pub const BANDS_13_E2000_HZ: [f32; 13] = [
     40.0, 63.0, 100.0, 160.0, 250.0, 400.0, 630.0, 1000.0, 1600.0, 2500.0, 4000.0, 8000.0, 16000.0,
 ];
-pub const BANDS_10_HZ: [f32; 10] = [
-    31.5, 63.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0,
-];
 pub const BANDS_9_D1011S_HZ: [f32; 9] = [
     40.0, 80.0, 160.0, 315.0, 630.0, 1250.0, 2500.0, 5000.0, 10000.0,
 ];
@@ -173,7 +170,6 @@ fn eval_total_eq_db(state: &DspChainState, freq_hz: f32) -> f32 {
 /// Shared Wave 01 Sony multi-band VFD compute pipelines compiled once globally.
 pub struct SonyVfdWave01Pipelines {
     bgl: wgpu::BindGroupLayout,
-    pipe_e1000: wgpu::ComputePipeline,
     pipe_e2000: wgpu::ComputePipeline,
     pipe_d1011s: wgpu::ComputePipeline,
     pipe_av850: wgpu::ComputePipeline,
@@ -225,7 +221,6 @@ impl SonyVfdWave01Pipelines {
 
         Self {
             bgl,
-            pipe_e1000: make("vfd_ta_e1000", include_str!("../shaders/vfd_ta_e1000.wgsl")),
             pipe_e2000: make("vfd_ta_e2000", include_str!("../shaders/vfd_ta_e2000.wgsl")),
             pipe_d1011s: make("vfd_str_d1011s", include_str!("../shaders/vfd_str_d1011s.wgsl")),
             pipe_av850: make("vfd_str_av850", include_str!("../shaders/vfd_str_av850.wgsl")),
@@ -235,7 +230,6 @@ impl SonyVfdWave01Pipelines {
     pub fn create_runtime(&self, device: &wgpu::Device, kind: HardwareDisplayKind) -> SonyVfdWave01Runtime {
         let (width, height, label) = match kind {
             HardwareDisplayKind::VfdTaE2000Esd => (WAVE01_W_E2000, WAVE01_H_E2000, "sonora_vfd_ta_e2000"),
-            HardwareDisplayKind::VfdTaE1000Esd => (WAVE01_W_STD, WAVE01_H_STD, "sonora_vfd_ta_e1000"),
             HardwareDisplayKind::VfdStrD1011S => (WAVE01_W_STD, WAVE01_H_STD, "sonora_vfd_str_d1011s"),
             _ => (WAVE01_W_STD, WAVE01_H_STD, "sonora_vfd_str_av850"),
         };
@@ -361,7 +355,6 @@ impl SonyVfdWave01Pipelines {
     ) {
         rt.update_uniform(queue, snap, dt_sec);
         let pipe = match rt.kind {
-            HardwareDisplayKind::VfdTaE1000Esd => &self.pipe_e1000,
             HardwareDisplayKind::VfdTaE2000Esd => &self.pipe_e2000,
             HardwareDisplayKind::VfdStrD1011S => &self.pipe_d1011s,
             _ => &self.pipe_av850,
@@ -471,11 +464,11 @@ impl SonyVfdWave01Runtime {
         let centers: &[f32] = match self.kind {
             HardwareDisplayKind::VfdStrD1011S => &BANDS_9_D1011S_HZ,
             HardwareDisplayKind::VfdStrAv850 => &BANDS_7_AV850_HZ,
-            _ => &BANDS_10_HZ,
+            _ => &BANDS_13_E2000_HZ,
         };
         self.eq_markers = [0.0; 12];
         if !is_e2000 {
-            for (i, &hz) in centers.iter().enumerate() {
+            for (i, &hz) in centers.iter().take(12).enumerate() {
                 self.eq_markers[i] = (eval_total_eq_db(state, hz) / 12.0).clamp(-1.0, 1.0);
             }
         }
@@ -508,7 +501,7 @@ impl SonyVfdWave01Runtime {
             HardwareDisplayKind::VfdTaE2000Esd => &BANDS_13_E2000_HZ,
             HardwareDisplayKind::VfdStrD1011S => &BANDS_9_D1011S_HZ,
             HardwareDisplayKind::VfdStrAv850 => &BANDS_7_AV850_HZ,
-            _ => &BANDS_10_HZ,
+            _ => &BANDS_13_E2000_HZ,
         };
         let n_bands = centers.len();
 

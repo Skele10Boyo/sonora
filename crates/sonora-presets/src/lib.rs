@@ -1,6 +1,7 @@
 mod catalog;
 mod params_a;
 mod params_b;
+mod params_c;
 mod params_mastering_e;
 
 pub use catalog::PRESET_CATALOG;
@@ -310,6 +311,7 @@ pub fn preset_faceplate_profile(preset: &PresetMetadata) -> (FaceplateFamily, Fa
 /// for the first time or when no right-bay preset has been saved yet.
 pub fn default_companion_preset_id(left_id: &str) -> &'static str {
     match left_id {
+        "hw-ta-e1000" => "hw-seq-333",
         "hw-ta-e2000" => "hw-ta-n77",
         "hw-ta-n77" => "hw-ta-e2000",
         "hw-ta-e9000" => "hw-ta-e2000",
@@ -606,11 +608,12 @@ mod tests {
         let actual: Vec<&str> = PRESET_CATALOG.iter().map(|p| p.id).collect();
         assert_eq!(actual.as_slice(), &expected);
         assert_eq!(PRESET_CATALOG.iter().filter(|p| p.has_physical_faceplate).count(), 40);
-        assert_eq!(PRESET_CATALOG.iter().filter(|p| p.has_bespoke_faceplate).count(), 12);
+        assert_eq!(PRESET_CATALOG.iter().filter(|p| p.has_bespoke_faceplate).count(), 13);
     }
 
     #[test]
     fn default_companion_preset_pairs_matched_units_cleanly() {
+        assert_eq!(default_companion_preset_id("hw-ta-e1000"), "hw-seq-333");
         assert_eq!(default_companion_preset_id("hw-ta-e2000"), "hw-ta-n77");
         assert_eq!(default_companion_preset_id("hw-ta-n77"), "hw-ta-e2000");
         assert_eq!(default_companion_preset_id("hw-ta-e9000"), "hw-ta-e2000");
